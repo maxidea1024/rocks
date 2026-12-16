@@ -17,7 +17,7 @@ public:
     using Actor::Actor;
 };
 
-ROCKS_CLASS(DisplayName = "Placement Plain")
+ROCKS_CLASS(DisplayName = "Placement Plain", Help = "A plain actor to place.")
 class PlacementFixturePlainActor final : public PlacementFixtureBaseActor {
     ROCKS_GENERATED_BODY()
 

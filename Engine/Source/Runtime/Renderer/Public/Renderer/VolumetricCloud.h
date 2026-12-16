@@ -3,6 +3,7 @@
 #include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Math/IntVector.h>
+#include <Core/Math/Matrix4.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Math/Vector4.h>
@@ -53,6 +54,29 @@ inline constexpr double VolumetricCloudMaxPhaseG = 0.999;
 inline constexpr uint32 VolumetricCloudMaxOctaveCount = 3;
 // 안전 소멸 계수(1/m — UE SafeExtinctionThreshold)다.
 inline constexpr double VolumetricCloudSafeExtinction = 0.000001;
+// 머티리얼 소멸·발광 상한(UE SampleExtinctionCoefficients·SampleEmissive — [0, 65000]로
+// 자른다)이다.
+inline constexpr double VolumetricCloudMaxCoefficient = 65000.0;
+// 구름 없음 깊이(km — UE MaxHalfFloat, 추적 RT1과 CPU 참조의 "층 없음" 값)다.
+inline constexpr double VolumetricCloudNoDepthKm = 65504.0;
+// 볼륨 렌더 타깃 방식 기본값(UE r.VolumetricRenderTarget.Mode 0)과 지원하는 가장 큰 값(1 — 2·3은
+// 후속), 픽셀 오프셋 주기(2 × 2), 재투영 최소 거리 기본값(km — UE 0)이다(44.5c절 VC3).
+inline constexpr uint32 VolumetricRenderTargetDefaultMode = 0;
+inline constexpr uint32 VolumetricRenderTargetMaxSupportedMode = 1;
+inline constexpr uint32 VolumetricRenderTargetFrameCycle = 4;
+inline constexpr float VolumetricRenderTargetDefaultMinDistanceKmToEnableReprojection = 0.0f;
+// 구름 그림자 맵 설정 기본값이다(44.5d절 VC4 — UE r.VolumetricCloud.ShadowMap.* :168–218):
+// snap 길이(km), 추적 표본 최대, 광원 거리 덮어쓰기(km — 0이면 쓰지 않음), 지평 표본 배수, 최대
+// 해상도, 공간 필터 반복 수(최대 4), 시간 필터 새 프레임 가중(1이면 끔)이다. 범위 상한은 CVar
+// 범위다(광원 거리 덮어쓰기 — far = 2 × 거리가 RGBA16Float 안, 최대 해상도 — 장치 2D 한도).
+inline constexpr float VolumetricCloudShadowMapDefaultSnapLength = 20.0f;
+inline constexpr float VolumetricCloudShadowMapDefaultRaySampleMaxCount = 128.0f;
+inline constexpr float VolumetricCloudShadowMapDefaultRaySampleHorizonMultiplier = 2.0f;
+inline constexpr uint32 VolumetricCloudShadowMapDefaultMaxResolution = 2048;
+inline constexpr uint32 VolumetricCloudShadowMapMaxResolutionLimit = 16384;
+inline constexpr uint32 VolumetricCloudShadowMapDefaultSpatialFiltering = 1;
+inline constexpr uint32 VolumetricCloudShadowMapMaxSpatialFiltering = 4;
+inline constexpr float VolumetricCloudShadowMapMaxLightDistanceOverride = 32000.0f;
 
 // 설정(render.volumetric_cloud.*)이다.
 struct VolumetricCloudSettings {
@@ -72,6 +96,26 @@ struct VolumetricCloudSettings {
     // EnableAtmosphericLightsSampling — 기본 켬).
     bool distantSkyLightSampling = true;
     bool atmosphericLightsSampling = true;
+    // 볼륨 렌더 타깃 방식(44.5c절 VC3 — 0 = 1/4 추적 + 1/2 재구성 + 업샘플, 1 = 1/2 추적 + 업샘플,
+    // 2·3은 후속이라 렌더러가 Warning 한 번 뒤 0으로 그린다 — UE r.VolumetricRenderTarget.Mode)다.
+    uint32 renderTargetMode = VolumetricRenderTargetDefaultMode;
+    // 재구성이 history를 재투영하는 최소 앞 깊이(km — UE MinimumDistanceKmToEnableReprojection)와
+    // history 상자 제약(UE ReprojectionBoxConstraint)이다.
+    float minDistanceKmToEnableReprojection =
+        VolumetricRenderTargetDefaultMinDistanceKmToEnableReprojection;
+    bool reprojectionBoxConstraint = false;
+    // 구름 그림자 맵(44.5d절 VC4 — UE r.VolumetricCloud.ShadowMap.*)이다. 시간 필터 가중이 1보다
+    // 작으면 1/2 해상도로 추적하고 프레임마다 오프셋을 돌린다(UE 실제 동작 — history 없음).
+    bool shadowMap = true;
+    float shadowMapSnapLength = VolumetricCloudShadowMapDefaultSnapLength;
+    bool shadowMapSnapToPixelGrid = true;
+    float shadowMapRaySampleMaxCount = VolumetricCloudShadowMapDefaultRaySampleMaxCount;
+    float shadowMapLightDistanceOverride = 0.0f;
+    float shadowMapRaySampleHorizonMultiplier =
+        VolumetricCloudShadowMapDefaultRaySampleHorizonMultiplier;
+    uint32 shadowMapMaxResolution = VolumetricCloudShadowMapDefaultMaxResolution;
+    uint32 shadowMapSpatialFiltering = VolumetricCloudShadowMapDefaultSpatialFiltering;
+    float shadowMapTemporalNewFrameWeight = 1.0f;
 };
 
 // 층 기하와 추적 거리다(UE FVolumetricCloudCommonShaderParameters 몫 — VolumetricCloudRendering.cpp
@@ -181,6 +225,55 @@ struct VolumetricCloudViewInputs {
 // 추적 텍스처 크기(Mode 1 — ceil(view / 2))다.
 ROCKS_RENDERER_API IntVec2 VolumetricCloudTraceSize(const IntVec2& viewSize) noexcept;
 
+// view 하나의 볼륨 렌더 타깃 배치다(44.5c절 VC3 — UE FVolumetricRenderTargetViewStateData). 크기는
+// 텍스처 크기, 오프셋은 재구성 픽셀 2 × 2 안의 이번 추적 자리다.
+struct VolumetricCloudRenderTarget {
+    uint32 mode = VolumetricRenderTargetDefaultMode;
+    // 합성이 읽는 크기(ceil(view / 2) — Mode 0 재구성, Mode 1 추적)와 추적 크기다.
+    IntVec2 reconstructSize;
+    IntVec2 traceSize;
+    // 이번 프레임 번호(0–3)와 픽셀 오프셋(Mode 1은 늘 (0, 0))이다.
+    uint32 frameId = 0;
+    IntVec2 pixelOffset;
+    // 추적 픽셀 t → 장면 픽셀 위치 t·S + B다.
+    Vec2d traceScale;
+    Vec2d traceBias;
+    // 1/2 깊이 좌표 t·Z + 오프셋이다.
+    uint32 depthScale = 1;
+    IntVec2 depthBias;
+};
+
+// 지원하는 방식이다: 0·1은 그대로, 그 밖(2·3 — 후속)은 0이다.
+ROCKS_RENDERER_API uint32 VolumetricCloudRenderTargetMode(uint32 requested) noexcept;
+
+// 배치를 정한다(UE Initialise·GetTracingCoordTo*ScaleBias·추적 view jitter). previousFrameId는 직전
+// 프레임 번호(history가 없으면 0)이고 이번 번호는 (직전 + 1) mod 4, 오프셋은 순서 {0, 2, 3, 1}이다.
+// mode는 VolumetricCloudRenderTargetMode를 거친 값이다.
+//
+// 사용 예:
+//   const VolumetricCloudRenderTarget target =
+//       VolumetricCloudRenderTargetOf(view.renderSize, mode, history ? history->frameId : 0u);
+ROCKS_RENDERER_API VolumetricCloudRenderTarget VolumetricCloudRenderTargetOf(
+    const IntVec2& viewSize, uint32 mode, uint32 previousFrameId) noexcept;
+
+// 재구성 입력이다: history가 있는가, 노출 전 배율 보정(이번 ÷ 직전), 파란 잡음 jitter를 쓰는가(주
+// view — 반사·capture는 0.5), 현재 clip → 직전 clip, TAA jitter를 뺀 clip → translated
+// world(RenderView clipToTranslatedWorldNoJitter)다.
+struct VolumetricCloudReconstructInputs {
+    bool historyValid = false;
+    float preExposureCorrection = 1.0f;
+    bool jitter = true;
+    Mat4d clipToPrevClip = Mat4d::Identity();
+    Mat4d clipToTranslatedWorld = Mat4d::Identity();
+};
+
+// 배치·재구성 값을 구름 상수에 싣는다(추적 크기·합성 크기·추적 좌표·1/2 깊이 좌표·재구성 칸).
+ROCKS_RENDERER_API void
+ApplyVolumetricCloudRenderTarget(VolumetricCloudConstants& constants,
+                                 const VolumetricCloudRenderTarget& target,
+                                 const VolumetricCloudSettings& settings,
+                                 const VolumetricCloudReconstructInputs& inputs) noexcept;
+
 // `VolumetricCloud` 상수 블록이다(44.5b절 — 층 중심은 카메라 기준 km, 먼 sky light는 셰이더가 대기
 // LUT·sky SH로 정하고 상수는 켬만 싣는다).
 ROCKS_RENDERER_API VolumetricCloudConstants ComputeVolumetricCloudConstants(
@@ -216,6 +309,8 @@ struct VolumetricCloudLayerReferenceInput {
     // 먼 sky light 휘도와 sky light 바닥 가시성(1 − 가림)이다.
     Vec3d distantSkyLuminance;
     double skyLightBottomVisibility = 1.0;
+    // 첫 표본 위치 TMin + jitter·step의 jitter(0–1 — 0.5는 반사 view 값, 주 view는 파란 잡음 값)다.
+    double jitter = 0.5;
 };
 
 // 추적 PS 출력(노출 전 배율 1)이다: color = (휘도, 회색 투과율), depthKm = (앞 깊이, 깊이 버퍼
@@ -226,7 +321,7 @@ struct VolumetricCloudLayerReferenceResult {
 };
 
 // 추적 PS 한 픽셀의 CPU 참조다(VolumetricCloudTrace.rsf와 같은 식 — 그림자 x² ray march, 표본 t =
-// TMin + (i + 0.5)·step).
+// TMin + (i + jitter)·step).
 ROCKS_RENDERER_API VolumetricCloudLayerReferenceResult
 EvaluateVolumetricCloudLayerReference(const VolumetricCloudLayerReferenceInput& input) noexcept;
 

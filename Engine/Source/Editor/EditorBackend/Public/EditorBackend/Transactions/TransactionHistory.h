@@ -5,8 +5,10 @@
 #include <Core/Delegate.h>
 #include <Core/Memory/UniquePtr.h>
 #include <EditorBackend/Documents/PackageDirtyTracker.h>
+#include <EditorBackend/Transactions/ObjectRemap.h>
 #include <EditorBackend/Transactions/StructuralStep.h>
 #include <EditorBackend/Transactions/Transaction.h>
+#include <EditorBackend/Transactions/TransactionClosingListener.h>
 #include <EditorBackend/Transactions/TransactionListener.h>
 #include <EditorBackend/Transactions/TransactionRecorder.h>
 #include <EditorBackend/Transactions/TransactionToken.h>
@@ -147,16 +149,21 @@ public:
     // 둔다, Started), 아니면 바깥 Transaction의 id다. 오류: 적용 중 Busy, 할당 실패 OutOfMemory.
     Result<uint64> Begin(StringView title, StringView context = {}) noexcept;
 
-    // id의 Transaction을 닫는다(15.3절 2). 깊이 1 → 0이면 닫는다: 확정된 기록이 없으면 버리고 떼어
-    // 둔 것을 되살린다(Canceled), 있으면 Finalized·HistoryChanged. 이미 취소된 id는 아무것도 하지
-    // 않는다. 오류: 적용 중 Busy, 열린 적 없는 id InvalidArgument.
+    // id의 Transaction을 닫는다(15.3절 2). 깊이 1 → 0이면 먼저 닫기 직전 구독자를 부르고
+    // (TransactionClosingListener — 40장 40.16절 1, 그 안의 기록은 이 Transaction에 든다) 닫는다:
+    // 확정된 기록이 없으면 버리고 떼어 둔 것을 되살린다(Canceled), 있으면 Finalized·HistoryChanged.
+    // 이미 취소된 id는 아무것도 하지 않는다. 오류: 적용 중·StepRecorded 통지 중·닫기 직전 통지 안
+    // (같은 Transaction 깊이 1)·Spawn 준비 구간 안 Busy, 열린 적 없는 id InvalidArgument. 통지가 연
+    // 중첩 Transaction·Interactive 편집·준비 구간·배타 상호작용을 닫지 않고 돌아오면 Fatal이다.
     Result<void> End(uint64 id) noexcept;
 
     // id의 바깥 Transaction 전체를 취소하고 확정된 기록을 되돌린다(15.3절 3 — UE와 달리 되쓴다).
-    // 오류: 진행 중 InteractiveEdit·편집 관찰자 안(열린 편집)·적용 중 Busy(Transaction 유지), 구조
-    // 단계를 지금 적용할 수 없으면(StructuralStep::CheckApply) 그 오류(Transaction 유지), 모르는 id
-    // InvalidArgument, 첫 단계를 쓰기 전 Failure는 그 오류(Transaction 유지). 대상별·단계별 실패는
-    // 결과로 알린다. 구조 단계가 실패하면 Transaction을 버리지 않고 닫힌 Transaction으로 남긴다
+    // 닫기 직전 구독자는 부르지 않는다. 오류: 닫기 직전 통지 안·Spawn 준비 구간 안 Busy(40장
+    // 40.16절 1), 진행 중 InteractiveEdit·편집 관찰자 안(열린 편집)·적용 중 Busy(Transaction 유지),
+    // 구조 단계를 지금 적용할 수 없으면(StructuralStep::CheckApply) 그 오류(Transaction 유지),
+    // 모르는 id InvalidArgument, 첫 단계를 쓰기 전 Failure는 그 오류(Transaction 유지).
+    // 대상별·단계별 실패는 결과로 알린다. 구조 단계가 실패하면 Transaction을 버리지 않고 닫힌
+    // Transaction으로 남긴다
     // ("없음" 쪽 hold를 잃어 삭제가 영구가 되지 않게 — 17.11절, Finalized). 그 id는 취소된 id로
     // 기억되어 같은 id의 End·Cancel은 아무것도 하지 않는 성공이다.
     Result<TransactionOutcome> Cancel(uint64 id) noexcept;
@@ -183,6 +190,11 @@ public:
     // 그 단계가 공유 기록부의 undo를 막는 시간을 줄인다. Reset이 성공하면 예약이 풀린다.
     void RequestReset() noexcept;
 
+    // 예약된 비우기(RequestReset)를 기록부가 쉬고 있으면 한다(쉬지 않으면 다시 미룬다). 기록부는
+    // End·Cancel·Undo·Redo·교체 구간 닫기 끝에 스스로 부른다. 기록부 밖에서 바쁜 구간을 끝낸
+    // 진입점(SpawnActorRecorded prepare — 40장 40.15절 3)이 기록·정리를 마친 뒤 부른다.
+    void ResetIfRequested() noexcept;
+
     bool ResetRequested() const noexcept {
         return resetRequested_;
     }
@@ -201,6 +213,79 @@ public:
     // 지금 기록부가 쉬는지다(19.5절 저장·닫기 앞검사): 열린 Transaction, 적용 중(기록부·Registry
     // undo), 통지 발행 중, 추적기 콜백 안이면 Busy다.
     Result<void> CheckIdle() const noexcept;
+
+    // 객체 교체 구간을 연다·닫는다(Docs/Design/RocksStrata/15-Transactions.ko.md 15.13절 2 — Sparks
+    // reload가 옛 객체를 끝내고 새 객체를 만든 뒤 기록부가 그것을 다시 잇기까지, UE
+    // OnObjectsReinstanced 처리 구간). 보통 ObjectReplaceScope로 쓴다. 열린 동안 CheckIdle·
+    // CheckCommandEntry·CheckStructuralEntry, Begin·BeginToken·Undo·Redo·Reset·장벽·
+    // DetachSelection이 Busy이고(아직 잇지 않은 기록을 적용하지 않게) RequestReset은 예약만 한다.
+    // 구간 안의 남의 undo 적용(코어 ReplaceReferences 등)은 세어 둔다 — 문서는 그동안 revision
+    // 올리기를 미룬다(EditDocument). 기록부 변경은 RemapObjects가 표시한다. 닫으면 예약된 비우기를
+    // 하고(그 통지가 나간다), 비우지 않았는데 기록부가 바뀌었거나 남의 적용을 보았으면
+    // HistoryChanged를 한 번 낸다(contentChanged 거짓). 오류(열기): 이미 열림·열린 편집(Before와
+    // After 사이) Busy, CheckIdle의 오류. 열지 않은 구간 닫기는 계약 위반이다(Fatal).
+    //
+    // 사용 예(셸 Tick — 15.13절 2 순서):
+    //   if (auto opened = history.BeginObjectReplace(); opened) {
+    //       ... reload 적용 → RemapObjects → SelectionSet::Remap ...
+    //       history.EndObjectReplace();
+    //   }
+    Result<void> BeginObjectReplace() noexcept;
+    void EndObjectReplace() noexcept;
+
+    // 기록을 reload가 바꾼 객체에 다시 잇는다(Docs/Design/RocksStrata/15-Transactions.ko.md 15.13절
+    // 3 — UE UTransBuffer::OnObjectsReinstanced). 교체 구간 안에서만 부른다. 값 기록은 대상마다:
+    // ended 대상은 빼고, pairs 대상은 새 handle로 바꾸고, 살아 있는 대상이 바뀌었거나 그 형이
+    // revisedTypes에 들면 필드마다 지금 형에 다시 묶으며(코어 RebindUndoValue·RebindUndoReferences
+    // — 필드가 없거나 값 형이 다르면 그 필드 기록을 버린다), 참조 기록과 값 상자 안 weak의 handle을
+    // pairs면 새 handle로, ended면 null로 바꾼다. 구조 단계는 StructuralStep::RemapObjects로
+    // 바꾼다. 비어 효과가 없어진 Transaction은 뺀다(장벽 보정). 끝에 고정을 새 handle로 다시
+    // 잡는다(옛 객체 고정이 풀려 회수된다).
+    //
+    // 구조 단계가 Destroyed를 내면(되살리거나 다시 이을 객체가 끝났다 — Info) 또는 그 밖의
+    // 실패(할당·lease·수명 조회·handle 교체 — Warning)면 기록부 전체를 구간 끝에 비운다
+    // (outcome.reset 참, 결과는 Success — 빈 기록부는 일관된다). 빈 입력은 무동작 성공이고, 같은
+    // 구간에서 비우기가 이미 예약됐으면 걷지 않고 reset 참을 돌려준다. 기록부가 쥔 것이 바뀌었을
+    // 때만 구간을 닫을 때 HistoryChanged를 낸다(outcome 수는 ObjectRemapOutcome 참고).
+    //
+    // 오류(아무것도 바꾸지 않는다): 구간 밖·pairs의 null·from 중복·to 중복·to가 from에 있음·from이
+    // ended에도 있음·to가 ended에도 있음·ended의 null InvalidArgument.
+    //
+    // 사용 예(셸 — 15.13절 2 순서):
+    //   ObjectReplaceScope scope(history);
+    //   ... reload 적용 ...
+    //   auto remapped = history.RemapObjects(input);
+    Result<ObjectRemapOutcome> RemapObjects(const ObjectRemapInput& input) noexcept;
+
+    bool IsReplacingObjects() const noexcept {
+        return replacing_;
+    }
+
+    // 기록 Spawn의 준비 구간을 연다·닫는다(Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.15절 3
+    // — UE SpawnActorDeferred와 FinishSpawning 사이의 설정). 보통 SpawnActorRecorded(…,
+    // SpawnPrepare) 진입점만 쓴다. 열린 동안 CheckStructuralEntry(열린 Transaction이 없어도 —
+    // NotFound보다 먼저 본다)·CheckCommandEntry·CheckIdle, Begin·BeginToken·Undo·Redo·Reset·장벽·
+    // DetachSelection·BeginObjectReplace가 Busy다 — prepare 안의 기록 진입점과 명령은 Busy로
+    // 돌아온다. 값 편집(EditObjects·EditField)은 관찰자가 거부할 수 없으므로(코어 EditObserver는
+    // void) 기록하지 않고 Error 로그로 알리며 위반을 표시한다(그 객체의 패키지는 기록 없는
+    // 변경으로 모은다 — prepare는 새 Actor의 필드를 직접 쓴다). 출처가 Undo인 편집(기록부 밖 코어
+    // 적용)도 같은 위반이고, 확보한 기록 자리를 쓰는 RecordStructural도 Busy다. 구간 동안 미룬
+    // 비우기(RequestReset)는 닫을 때 하지 않는다 — 진입점이 끝날 때 ResetIfRequested로 한다.
+    //
+    // 오류: 이미 열렸으면 Busy(열기), 구간에 값 편집 위반이 있었으면 Busy(닫기 — 구간은 닫힌다,
+    // 진입점은 Actor째 정리한다). 열지 않은 구간 닫기는 계약 위반이다(Fatal).
+    //
+    // 사용 예(진입점 안):
+    //   if (auto opened = history.BeginSpawnPrepare(); opened) {
+    //       auto prepared = prepare.function(world, actor, prepare.user);
+    //       auto closed = history.EndSpawnPrepare();   // 위반이면 Busy
+    //   }
+    Result<void> BeginSpawnPrepare() noexcept;
+    Result<void> EndSpawnPrepare() noexcept;
+
+    bool IsPreparingSpawn() const noexcept {
+        return preparing_;
+    }
 
     // undo 장벽이다(에셋 편집기를 연 동안 — 장벽 시점보다 앞으로는 undo하지 않는다, 중첩). 오류:
     // 적용 중·열린 Transaction이 있으면 Busy(닫힐 때 되살리는 장벽과 섞이지 않게), 할당 실패
@@ -239,7 +324,8 @@ public:
 
     // 구조 진입점의 첫 검사다(17.11절 ST4c3b — World를 바꾸기 전에 부른다). 오류: 열린
     // Transaction 없음 NotFound, 적용 중·열린 편집(관찰자 Before와 After 사이)·진행 중
-    // InteractiveEdit·배타 상호작용 Busy, 그 밖의 코어 편집 진입 거부(CheckEditEntry)는 그 오류.
+    // InteractiveEdit·배타 상호작용 Busy, 객체 교체·Spawn 준비 구간 Busy(NotFound보다 먼저), 그
+    // 밖의 코어 편집 진입 거부(CheckEditEntry)는 그 오류.
     Result<void> CheckStructuralEntry() const noexcept;
 
     // 명령 진입 검사다(18.6절 1·2단계 — 명령 계층이 Transaction을 열기 전에 부른다). 코어 편집 진입
@@ -392,6 +478,18 @@ public:
     Result<void> AddListener(TransactionListener& listener) noexcept;
     void RemoveListener(TransactionListener& listener) noexcept;
 
+    // 닫기 직전 구독자다(Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.16절 1 —
+    // TransactionClosingListener). 통지 중 추가는 다음 닫기부터, 제거는 즉시다. 오류: 이미 있으면
+    // InvalidArgument, 할당 실패 OutOfMemory.
+    Result<void> AddClosingListener(TransactionClosingListener& listener) noexcept;
+    void RemoveClosingListener(TransactionClosingListener& listener) noexcept;
+
+    // 만들 때 받은 기록부 예산이다(40.16절 2 — 바뀌지 않는다). 큰 편집 앞에서 기록 예산을 보는
+    // 쪽(지형 sink)이 쓴다.
+    const TransactionLimits& Limits() const noexcept {
+        return limits_;
+    }
+
 private:
     friend class TransactionRecorder;
 
@@ -426,8 +524,8 @@ private:
     // 닫거나 취소한 Transaction의 떼어 둔 것을 되살린다 / 버린다.
     void RestoreRemoved() noexcept;
     void ReleaseRemoved() noexcept;
-    // 예약된 비우기를 쉬고 있으면 한다(End·Cancel·Undo·Redo 끝 — RequestReset).
-    void ResetIfRequested() noexcept;
+    // 닫기 직전 구독자를 등록 순으로 부른다(40.16절 1 — End 깊이 1, 확정 전).
+    void NotifyClosing(uint64 id) noexcept;
     void Emit(TransactionEventKind kind, uint64 id, StringView title,
               Span<const ObjectHandle> revived = {}, Span<const ObjectHandle> removed = {},
               bool contentChanged = false, Span<const AssetId> packages = {},
@@ -502,6 +600,15 @@ private:
     bool exclusive_ = false;
     // 쉬게 되면 비운다(RequestReset).
     bool resetRequested_ = false;
+    // 객체 교체 구간이 열렸다(BeginObjectReplace — 15.13절 2).
+    bool replacing_ = false;
+    // 구간 안에서 기록부가 바뀌었는지(RemapObjects)·남의 undo 적용을 보았는지다(닫을 때 통지).
+    bool replaceChanged_ = false;
+    bool replaceSawApply_ = false;
+    // 기록 Spawn 준비 구간이 열렸는지(BeginSpawnPrepare — 40장 40.15절 3)와 그 안에 값 편집이
+    // 있었는지다(닫을 때 Busy).
+    bool preparing_ = false;
+    bool prepareViolated_ = false;
     // 마지막 적용이 문서 내용을 바꿨는지다(값 객체를 썼거나 내용 구조 단계가 바꿈 — 18.7절).
     bool contentApplied_ = false;
     // ReserveStructural이 만들어 둔 단계 칸이다(RecordStructural이 뒤에서부터 쓴다).
@@ -529,6 +636,11 @@ private:
     // 추적기 콜백 깊이다(콜백 안의 기록부 연산은 Busy — 19.3절).
     uint32 trackerCalls_ = 0;
     bool listenerRemoved_ = false;
+    // 닫기 직전 구독자와 통지 중인지·통지 중 제거가 있었는지다(40.16절 1 — 통지 동안 같은
+    // Transaction의 End(깊이 1)·Cancel은 Busy).
+    Array<TransactionClosingListener*> closingListeners_;
+    bool closing_ = false;
+    bool closingRemoved_ = false;
 };
 
 } // namespace rocks::editor

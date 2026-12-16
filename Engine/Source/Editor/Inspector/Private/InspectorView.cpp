@@ -216,13 +216,14 @@ void InspectorView::UpdateName() noexcept {
         name = Text::Format(MultipleObjectsText,
                             {{"Count", static_cast<int64>(source_->Targets().Size())}});
     } else {
-        String label(allocator_);
-        if (auto named = source_->TargetName(label); !named) {
+        auto named = source_->TargetName();
+        if (named) {
+            name = Move(named.Value());
+        } else {
             Log::Warning(LogInspector, "The Inspector could not name its object ({Error})",
                          ErrorCodeName(named.Error()));
+            name = Text::FromValue(StringView());
         }
-
-        name = Text::FromValue(label.View());
     }
 
     if (auto shown = nameArea_->SetSelectionName(name); !shown) {

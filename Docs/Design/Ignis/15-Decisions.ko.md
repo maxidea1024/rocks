@@ -1,0 +1,93 @@
+# Ignis — 15. 결정·UE와 다른 점·개정 기록
+
+[목차](README.ko.md)
+
+## 15. 결정·UE와 다른 점·개정 기록
+
+### 15.1 결정
+
+| ID | 결정 | 고르지 않은 안과 이유 |
+| --- | --- | --- |
+| IGD1 | 두 백엔드가 같은 추정식(GPU Lightmass식 경로 추적: NEE·MIS·Russian roulette)을 쓴다(7장) | CPU는 CPU Lightmass식 photon map + final gather: 두 백엔드 결과의 기댓값이 달라 CPU↔GPU 대조가 불가능하고, 백엔드를 바꾸면 화면이 바뀐다 |
+| IGD2 | 백엔드 선택은 `Auto`·`Cpu`·`Gpu`. `Auto`는 GPU 조건(8.4절)을 보고 고른 이유를 Info로 남긴다. `Gpu` 명시에서 조건 미달은 오류(3.3절) | `Gpu` 실패 때 CPU로 조용히 대체: 사용자가 고른 것과 다른 일이 일어난다 |
+| IGD3 | 두 백엔드 모두 자식 프로세스 `IgnisWorker`에서 돈다(3.6절) | GPU를 에디터 프로세스 안에서(GPU Lightmass): 장치 분실·TDR·crash가 에디터를 죽이고, 취소·재개·headless 경로가 갈린다 |
+| IGD4 | 런타임 데이터 형식은 UE 5.8과 같다(9장) | 자체 형식: 렌더러가 UE 표본 식을 그대로 옮길 수 없고, UE 결과를 가져오는 길이 닫힌다 |
+| IGD5 | 결정성: Owen-scrambled Sobol + 정수 hash, 표본 번호 순서 누적, seed = (굽기 키·LOD, 할당 안 texel 위치)(3.5·7.3절) | 부동소수 원자 더하기·스레드 순서 누적: 재개·반복 굽기 checksum이 달라진다 |
+| IGD6 | 머티리얼은 Material IR을 CPU에서 평가한다(6장) | UE처럼 GPU로 텍스처에 렌더: 계획 14.10절이 GPU 없는 굽기를 요구한다 |
+| IGD7 | irradiance cache를 두지 않는다 | GPU Lightmass식 cache: 원자 더하기 순서로 결과가 바뀐다. 품질은 표본 수·denoise로 맞춘다. 측정(IG-P)에서 시간이 문제면 결정적인 cache(고정 순서 2단계)를 별도 결정으로 다룬다 |
+| IGD8 | 추정식을 C++와 HLSL로 따로 쓰고 단일 경로 시험으로 같음을 확인한다(8.1·13.4절) | 한 원본에서 두 언어 생성: 생성기 비용이 크고, 디버깅이 어려워진다 |
+| IGD9 | GPU는 compute 셰이더 inline ray query. Graphics에 가속 구조 최소 API를 정식으로 넣는다(IG-RT, 14.2절) | RT pipeline(raygen·hit·SBT): 머티리얼 셰이더를 hit에서 돌리지 않아 필요 없고, API 면적이 크다 |
+| IGD10 | 경로 최대 반사 32, 첫 반사부터 러시안 룰렛(GPU Lightmass 그대로, 7.4절) | CPU Lightmass식 간접 반사 3회 상한: 닫힌 실내에서 에너지를 잃고 white furnace 정답(13.3절)과 어긋난다 |
+| IGD11 | portal은 하늘 표본 분포를 portal 방향 50% + cube 중요도 50%로 섞는다(MIS, 7.4.2절) | UE CPU Lightmass식 portal 방향만 표본: portal 밖 하늘 기여의 분산이 커진다 |
+| IGD12 | 라이트맵 텍스처는 LOD 그룹 규칙대로 스트리밍한다(9.7절) | UE 기본(`GAllowStreamingLightmaps` 거짓 — 상주): 큰 레벨의 메모리 예산을 넘는다. 계획 14.10절 "lightmap mip을 streaming budget에 포함" |
+| IGD13 | 라이트맵 UV가 없는 Static 메시는 굽기에서 가림·반사에 참여하고 라이트맵은 받지 않는다. 런타임은 볼륨 라이트맵(4.1·11.3절) | GPU Lightmass처럼 장면에서 뺌: 가림이 사라져 빛이 샌다 |
+| IGD14 | WorldSettings를 선행 단계 WT로 정식 구현하고 그 위에 레벨 굽기 설정을 둔다(14.1절) | LevelAsset 필드·프로젝트 설정에 임시로 둠: 없는 기반을 우회하는 임시안이다(사용자 결정 2026-12-16 — "임시로 하지 말고 정식 구현이 먼저") |
+| IGD15 | seam 값을 따로 맞추지 않는다(10.2절, UE와 같다) | 후처리에서 seam 양쪽을 최소 제곱으로 맞춤(개정 1): UE에 없는 추가이고 seam 표 캐시·풀이 비용이 들며 UE 결과와 멀어진다. 개정 1의 근거(GPU Lightmass seed가 가상 위치라 다름)는 리뷰에서 틀린 것으로 확인됐다 — GPU Lightmass seed도 라이트맵 안 위치다 |
+| IGD16 | 볼륨 조명은 볼륨 라이트맵만(UE 5.8 기본). indirect lighting cache는 두지 않는다 | UE 옛 방식까지: UE도 기본이 아니고, 같은 역할의 형식이 둘이 된다 |
+| IGD17 | OIDN의 TBB 의존을 받아들이고 `IgnisWorker`에만 링크한다(14.4절) | 자체 denoiser: UE가 쓰는 OIDN `RTLightmap`과 같은 품질을 내기 어렵다(어려우면 외부 lib 규칙) |
+| IGD18 | Stationary 정적 그림자는 두 백엔드 모두 SDF(UE CPU Lightmass 기본)다. 면적 그림자는 선택(7.5절) | GPU Lightmass식(SDF 없음, 가림 값): UE 런타임 형식(9.3절)의 뜻과 맞지 않고 그림자 경계 upsample 품질이 떨어진다 |
+| IGD19 | 정점 색·world 위치·인스턴스 값을 읽는 머티리얼은 인스턴스 공간에서 정확히 평가한다(6.3·6.5절) | UE CPU Lightmass식 상수화(정점 색 1·위치 0): 정점 색으로 칠한 벽이 굽기에서 흰색이 된다. GPU Lightmass(hit마다 셰이더)와 같은 뜻을 택한다 |
+| IGD20 | 바뀌거나 지워진 Static 광원을 관련 광원으로 가진 primitive와 그 광원을 포함한 볼륨 라이트맵은 에디터에서 미구움이다(11.3절) | UE처럼 광원만 무효(Guid 교체): 옛 라이트맵의 직접광과 동적 직접광이 겹친다. 계획 14.10절 이중 가산 금지에 어긋난다 |
+| IGD21 | 진행 중 미리보기는 두 백엔드 모두 tile 스냅샷(파일 + 진행 JSONL)으로 내고, 굽기 중 편집은 새 revision으로 처음부터 다시 쌓는다(12.7절) | 에디터 프로세스 안 GPU 굽기로 미리보기(GPU Lightmass): IGD3과 충돌. 편집을 무시하고 끝난 뒤 stale 표시(CPU Lightmass): 대화형 조명 작업이 안 되고 계획 14.10절 progressive preview 요구에 못 미친다 |
+| IGD23 | 조명 시나리오는 여러 벌 가운데 한 벌을 고르는 것만 한다(UE Lighting Scenario와 같다). 라이트맵·볼륨 라이트맵 여러 벌을 시간대에 따라 섞는 혼합은 하지 않는다(사용자 결정 2026-12-16 — "라이트맵 블렌딩은 고려하지마. 현실적으로 무리가 따르는듯") | 낮·밤 혼합: 벌 수만큼 메모리·스트리밍 예산, 두 벌 표본 셰이더, Stationary 그림자 마스크·반사 capture 밝기까지 섞어야 해 비용이 크다. 계획 14.10절 LT04의 "혼합" 사례는 이 결정으로 뺀다 |
+| IGD22 | LOD는 UE와 같이 LOD 원본이 있으면 LOD마다 굽고, 자동 생성 LOD만 있으면 LOD 0을 공유한다(4.1절) | 늘 LOD 0만 굽고 공유(개정 1): 가져온 LOD는 UV·형상이 달라 조명이 틀린다 |
+
+### 15.2 UE와 다른 점
+
+| 항목 | UE 5.8 | Ignis | 근거 |
+| --- | --- | --- | --- |
+| CPU 계산 방식 | photon map + final gather + irradiance cache | 경로 추적(GPU Lightmass와 같은 계열) | IGD1 |
+| GPU 실행 위치 | 에디터 프로세스 | 자식 프로세스 | IGD3 |
+| 머티리얼 내보내기 | GPU 렌더(텍스처) | CPU IR 평가, 인스턴스 공간 추가 | IGD6·IGD19 |
+| GPU RT | RT pipeline + path tracer 머티리얼 | compute ray query + 표면 데이터 | IGD9 |
+| irradiance cache | GPU Lightmass 기본 켬 | 없음 | IGD7 |
+| 라이트맵 UV 없는 Static 메시 | GPU Lightmass는 장면에서 뺌 | 가림·반사에 참여 | IGD13 |
+| 라이트맵 스트리밍 | 기본 상주 | 그룹 규칙대로 스트리밍 | IGD12 |
+| 정적 그림자(GPU) | GPU Lightmass는 SDF 없음 | SDF | IGD18 |
+| 굽기 결과 판정 | 결정성 보장 없음 | 같은 입력 같은 checksum(같은 ISA) | IGD5 |
+| 레벨 굽기 설정 위치 | `AWorldSettings` | WorldSettings(같음, 선행 구현) | IGD14 |
+| 하늘 capture의 먼 기하 | 실행 중 sky capture가 장면 전체를 렌더 | 먼 기하를 하늘 전용 기하로 경로 추적, 먼 표면 specular 없음 | 4.3절 |
+| 무효 판정 지문 | 컴포넌트·광원 Guid 바꾸기 | 입력 지문 비교(에디터만) | 11.3.1절 |
+| 볼륨 조명 옛 방식 | indirect lighting cache 선택 가능 | 없음 | IGD16 |
+| Static 광원 편집 뒤 | 광원만 무효(라이트맵 그대로 — 직접광 겹침) | 관련 primitive·볼륨 라이트맵도 미구움 | IGD20 |
+| 미리보기 전달 | 에디터 안 preview 가상 텍스처 | worker 스냅샷 파일 + 미리보기 텍스처 | IGD21 |
+| `BakeWhatYouSee` | 있음 | 가상 텍스처 스펙 뒤 | 1.3절 |
+| 화면 미분(ddx·ddy) | 머티리얼을 GPU로 렌더해 실제 미분 | 0 | 6.5절 |
+| `StaticLightingLevelScale` | CPU Lightmass 표본 간격·반경 배율 | 두지 않음(GPU Lightmass도 쓰지 않음) | 5.4절 |
+| 반사 capture | 굽기 때 capture를 찍어 결과에 저장 | 실행 중 capture가 라이트맵을 표본 | 11.7절 |
+
+### 15.3 개정 기록
+
+- 개정 3(2026-12-16): 선행 단계 코드 WS → WT와 WorldSettings 스펙 링크(14.1절), 소비자 목록 정정(28·37장 빼기), `lightBakeSettings` 형 이름. 조명 시나리오는 선택만, 혼합 제외(IGD23 — 사용자 결정, 1.3·13.1·14.5절).
+- 개정 2(2026-12-16): 리뷰 반영(15.4절)과 진행 중 미리보기(12.7절, IGD21 — 사용자 질문 "프로그레시브 방식도 지원하는거지?"에 따라 GPU Lightmass 대화형 굽기 수준으로 넓힘). LOD 규칙(IGD22), Static 광원 편집 무효 규칙(IGD20), seam 값 맞춤 철회(IGD15), 진단 IGN015–IGN025.
+- 개정 1(2026-12-16): 초안. IG0 범위 전부(1–15장). 사용자 결정 반영: 이름 Ignis·서술형 이름 유지(1.4절), WorldSettings 정식 구현 선행(IGD14), 없는 기반을 임시안으로 메우지 않음(하늘 capture 전부 계산 — 4.3절, 볼륨 라이트맵 레벨 나누기 — 9.5.2절).
+
+### 15.4 리뷰
+
+리뷰 1(2026-12-16, 서브에이전트 하나, 읽기 전용, UE 5.8.4 원본·Rocks 코드 대조). 지적 23건, 모두 반영했다.
+
+| 지적 | 반영 |
+| --- | --- |
+| LOD 0만 굽는다는 서술이 UE와 다름 | 4.1절 LOD 규칙, 8.1.1절 LOD 거르기, 9.6절 (키, LOD) 항목, IGD22 |
+| 그림자 광선 앞·뒷면, `castStaticShadow` 규칙 불일치 | 4.1·6.6·8.1.1절을 UE 규칙(직접 그림자는 한면, 그 밖은 양면, 그림자 끔은 모든 광선 투명)으로 통일 |
+| SDF upsample 식이 뒤집힘 | 7.5절 2단계를 UE 식(√(2ρ), `T − T mod 2 + 1`)으로 |
+| FLayoutUV 탐색 방향·병렬 선택 | 5.3절·2.6절: 0.5배씩 줄이는 탐색, 큰 배율 첫 성공 |
+| HQ·LQ 상수 저장 | 9.1·9.6절 `ScaleVectors[4]`·`AddVectors[4]`, 적재 때 고름 |
+| 볼륨 SH를 L1으로 줄인다는 서술 | 7.6절: L2 그대로 |
+| GPU 누적 결정성 | 8.3.2절 지속 누적 버퍼에 번호 순서로, 13.4절 구간 분할 불변 시험 |
+| OIDN·Embree 스레드 수 결정성 | 10.3절 `maxMemoryMB` 고정, 8.2절 동률 hit 규칙, 13.10절 스레드 수 시험 |
+| Static 광원 편집 뒤 이중 가산 | 11.3절 무효 규칙, IGD20 |
+| 표본점 위치(파일 안·밖) 모순 | 8.1절을 4.5절(worker가 만듦)에 맞춤 |
+| directional 원뿔 각도 이름 겹침 | 굽기 전용 필드를 빼고 런타임 `lightSourceAngle`(GPU Lightmass와 같음) |
+| 해상도 조건 셋이 다름 | > 0(UE), 1–3은 IGN015, 여백 조건(5.4절) |
+| 벽돌 거두기 순서 | 기하에서 먼 것부터(10.5절) |
+| `staticLightingLevelScale` 쓰는 곳 없음 | 필드를 빼고 15.2절에 기록 |
+| seed·seam 근거 오독 | 7.3절 seed = 굽기 키 + 라이트맵 안 위치, seam 값 맞춤 철회(IGD15) |
+| 장·절 참조 오류 10곳 | 모두 고침 |
+| stale 정의 셋 | 11.3.1절 하나로(머티리얼 캐시 키·관련 광원 포함), 1.5·12.5절이 따름 |
+| 계획 14.10절 빠진 것 | GPU 없는 굽기 시험·스레드 수 시험(13.10절), probe cell 스트리밍 예산(9.7절), required/deferred 보고(13.1절), 재베이크 영향 범위(12.5절), 이동 수신자 정책(11.6절) |
+| 진단 코드 없는 실패·저하 | IGN015–IGN025(4.6절) |
+| 단계·의존 | IG3 선행에 IG2, 모듈 의존(3.2절), 14.3절 TargetProfile·CVar 행 |
+| white furnace 정답 | 잘린 급수(13.3절) |
+| 15.2절 빠진 항목 | ddx·ddy, `StaticLightingLevelScale`, 반사 capture, Static 광원 편집, 미리보기 전달, `BakeWhatYouSee` |
+| `GMaxLightmapRadius` 뜻, `MeshOverlappingCorners` 이름 | 9.2절 경계 구 반경, 5.3절 `FindOverlappingWedges` |

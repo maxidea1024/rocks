@@ -1,6 +1,10 @@
 #include "InspectorTestFixture.h"
+#include "../Private/InspectorFieldLookup.h"
 
+#include <Base/Compiler.h>
 #include <Inspector/InspectorValueEditors.h>
+#include <Localization/CodeTextId.h>
+#include <Localization/MetadataTextId.h>
 #include <UiFramework/Controls/SelectionCause.h>
 #include <UiFramework/Controls/TextComboBox.h>
 #include <WorldTestFixtures/CommandShapeFixture.generated.h>
@@ -132,6 +136,32 @@ TEST(InspectorInstanced_FieldRows) {
     CHECK(Describe(source, range).persistId ==
           StringView("CommandShapeProbeComponent/Shapes/payload/range"));
     CHECK(source.MemberKey(payload, "range") == range);
+    // 담긴 파생 struct의 상속 멤버 이름은 기반 struct 선언 id다(Docs/Design/Localization 6.2절
+    // LZ5a3b1 — 수집기와 같은 id).
+    {
+        auto baseType =
+            fixture.types.AcquireValueType(GeneratedType<CommandShapeBase>::Id(), TypeKind::Struct);
+        auto derivedType = fixture.types.AcquireValueType(derived, TypeKind::Struct);
+        REQUIRE(baseType.IsOk() && derivedType.IsOk());
+        const usize powerIndex = editor::FindFieldByToolName(baseType.Value().Schema(), "power");
+        const usize rangeIndex = editor::FindFieldByToolName(derivedType.Value().Schema(), "range");
+        REQUIRE(powerIndex != TypeLease::NoField && rangeIndex != TypeLease::NoField);
+        const CatalogEntry entries[] = {
+            {MetadataTextId(GeneratedType<CommandShapeBase>::Id(),
+                            baseType.Value().Schema().fields[powerIndex].id,
+                            MetadataTextKind::FieldDisplayName),
+             CodeTextSourceRevision("Power"), "Kraft"},
+            {MetadataTextId(derived, derivedType.Value().Schema().fields[rangeIndex].id,
+                            MetadataTextKind::FieldDisplayName),
+             CodeTextSourceRevision("Range"), "Reichweite"}};
+        const TextContextSnapshot german = GermanTextContext(Span<const CatalogEntry>(entries));
+        CHECK(
+            ShownText(Describe(source, power).displayName.text, german, fixture.allocator).View() ==
+            StringView("Kraft"));
+        CHECK(
+            ShownText(Describe(source, range).displayName.text, german, fixture.allocator).View() ==
+            StringView("Reichweite"));
+    }
     REQUIRE(source.Handle(power).Read(read).IsOk());
     CHECK(read.signedInteger == DefaultPower);
 
@@ -184,8 +214,8 @@ TEST(InspectorInstanced_ChoicesAndRestriction) {
     CHECK(ChoiceIndex(choices, base) >= 0 && ChoiceIndex(choices, derived) >= 0 &&
           ChoiceIndex(choices, settings) >= 0);
     for (usize index = 1; index < choices.Size(); ++index) {
-        CHECK(StringView::CompareBytes(choices[index - 1].displayName.View(),
-                                       choices[index].displayName.View()) <= 0);
+        CHECK(StringView::CompareBytes(choices[index - 1].displayName.SourcePattern(),
+                                       choices[index].displayName.SourcePattern()) <= 0);
     }
 
     const uint64 restricted = source.FindKey(RestrictedRow);
@@ -193,8 +223,25 @@ TEST(InspectorInstanced_ChoicesAndRestriction) {
     CHECK(source.Handle(restricted).Type().type == base);
     REQUIRE(source.Handle(restricted).StructChoices(choices).IsOk());
     REQUIRE(choices.Size() == 2u);
-    CHECK(choices[0].type == base && choices[0].displayName.View() == "Command Shape Base");
-    CHECK(choices[1].type == derived && choices[1].displayName.View() == "Command Shape Derived");
+    CHECK(choices[0].type == base &&
+          choices[0].displayName.SourcePattern() == StringView("Command Shape Base"));
+    CHECK(choices[1].type == derived &&
+          choices[1].displayName.SourcePattern() == StringView("Command Shape Derived"));
+    // 후보 이름은 타입 표시 이름 Text이고 순서는 원문 순이다(Docs/Design/Localization 6.2절
+    // LZ5a3b2 — 번역이 순서를 뒤집어도 그대로).
+    {
+        const CatalogEntry entries[] = {
+            {MetadataTextId(base, Guid{}, MetadataTextKind::TypeDisplayName),
+             CodeTextSourceRevision("Command Shape Base"), "Zeta-Form"},
+            {MetadataTextId(derived, Guid{}, MetadataTextKind::TypeDisplayName),
+             CodeTextSourceRevision("Command Shape Derived"), "Alpha-Form"}};
+        const TextContextSnapshot german = GermanTextContext(Span<const CatalogEntry>(entries));
+        CHECK(ShownText(choices[0].displayName, german, fixture.allocator).View() ==
+              StringView("Zeta-Form"));
+        CHECK(ShownText(choices[1].displayName, german, fixture.allocator).View() ==
+              StringView("Alpha-Form"));
+    }
+
     CHECK(source.Handle(source.FindKey(PayloadsRow)).StructChoices(choices).Error() ==
           ErrorCode::Unsupported);
 
@@ -247,7 +294,7 @@ TEST(InspectorInstanced_ElementsAndTargets) {
     RebuildIfChanged(source);
     REQUIRE(source.ChildCount(rows) == 1u);
     const uint64 value = source.ChildKey(rows, 0);
-    CHECK(Describe(source, value).displayName == StringView("0"));
+    CHECK(Describe(source, value).displayName.text.SourcePattern() == StringView("0"));
     REQUIRE(source.Handle(value).SetInstancedType(derived).IsOk());
     RebuildIfChanged(source);
     REQUIRE(source.ChildCount(value) == 2u);

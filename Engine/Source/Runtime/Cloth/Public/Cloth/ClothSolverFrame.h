@@ -24,6 +24,11 @@
 // 있으면 된다.
 namespace rocks {
 
+struct ClothCollisionData;
+
+// 문맥 바람 적응 값의 기본이다(UE GetWindForCloth_GameThread의 바람 없는 갈래 — 12.2.1절).
+inline constexpr float ClothDefaultWindAdaptation = 2.0f;
+
 struct ClothSolverFrame {
     // 진행 시간(초 — 문맥 delta)이다. solver가 smoothing한 값으로 진행한다(10.2.2절). 0이면
     // 진행하지 않는다(활성 LOD가 바뀐 천이 있을 때만 skin·reset한다 — 9.8.3절). 음수·비유한은
@@ -79,6 +84,25 @@ struct ClothSolverFrame {
     // 최대 거리 배율이다(UE 컴포넌트 ClothMaxDistanceScale). 0이면 천이 skin에 붙는다. 유한하고
     // ≥ 0이어야 한다.
     float maxDistanceScale = 1.0f;
+    // 외부 충돌 형상이다(UE ExternalCollisionData — 11.7.1절). 충돌 원천·환경을 외부 충돌
+    // 공간(scale을 뺀 컴포넌트 공간, cm)으로 모은 목록이고 컴포넌트의 모든 천이 같이 쓴다.
+    // 구·연결·상자·convex만 읽고 usedBones·rootBoneScale·원소 bone은 읽지 않는다(외부 형상은 늘 뼈
+    // 없음). null이면 없음이다. Update 자리 Step만 형상으로 넣고(그때마다 다시 넣는다), AddCloth는
+    // 읽지 않는다. 연결 번호가 범위 밖·같은 구이거나 값이 비유한이거나 상자 회전이 단위가 아니면
+    // Step이 InvalidArgument다. 가리키는 자료는 그 Step 호출이 끝날 때까지만 살아 있으면 된다.
+    const ClothCollisionData* externalCollisions = nullptr;
+    // 문맥 바람 속도(m/s, solver 축 = 월드 축)다(UE Context->WindVelocity를 float으로 좁힌 값 —
+    // 12.2.1절). solver는 × 100f(cm/s)해 속도장 바람과 점 기반 바람에 쓴다. 회전·solverScale은 걸지
+    // 않는다(UE와 같다). 장면 바람 원천이 없으면 0이다. 세 성분이 유한해야 한다(아니면 Step이
+    // InvalidArgument). delta > 0 Step만 읽는다.
+    Vec3 windVelocity{0.0f, 0.0f, 0.0f};
+    // 점 기반 바람 적응 값이다(UE Context->WindAdaption — 바람이 없으면 2). 입자 법선과 바람 방향의
+    // |내적|에 곱해 1로 자른다. 유한해야 한다(음수도 받는다). delta > 0 Step만 읽는다.
+    float windAdaptation = ClothDefaultWindAdaptation;
+    // 점 기반 바람 천(설정 usePointBasedWindModel)의 속도장 공기역학을 끄는가다(CVar
+    // physics.cloth.legacyDisablesAccurateWind — UE p.ChaosCloth.LegacyDisablesAccurateWind, 기본
+    // 참). 압력은 끄지 않는다.
+    bool pointBasedWindDisablesAerodynamics = true;
 };
 
 } // namespace rocks

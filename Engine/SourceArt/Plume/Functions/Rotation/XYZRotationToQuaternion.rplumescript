@@ -1,0 +1,215 @@
+// XYZRotationToQuaternion: rotation library function (Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.15-ParticleSpawnModules.ko.md PU4f2b2).
+// Asset id 4998161b-5634-43d5-a3ca-eb6043598aed.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Function"
+  },
+  "version": {
+    "id": "ad6fdb35-88c0-449d-81ee-47bf724b53fb",
+    "properties": {
+      "version.major": 1,
+      "version.minor": 1,
+      "libraryVisibility": "Library",
+      "description": "Makes a quaternion from rotations around the X, Y and Z axes, given as normalized angles (1 = 360 degrees).",
+      "moduleUsageMask": 1,
+      "numericOutputTypeSelection": "Largest"
+    }
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "a61936e7-09c6-4df3-995e-75a71130cdbe",
+    "graphs": [
+      {
+        "id": "a61936e7-09c6-4df3-995e-75a71130cdbe",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "9a5e9c65-464d-4d92-84a5-aee1ec46db67",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "X",
+                "type": "float",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 3,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "226ce252-a227-4d0a-8f3b-04a2fb44b005",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Y",
+                "type": "float",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 4,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 80.0
+            }
+          },
+          {
+            "id": "035b0bc9-38b5-4adc-a25b-13391b52e274",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Z",
+                "type": "float",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 5,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 160.0
+            }
+          },
+          {
+            "id": "ff02fc10-4330-49c9-83a3-c0e7433b264b",
+            "type": "Plume.CustomCode",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCustomCodeNodeProperties",
+              "value": {
+                "code": "float ModulationValue = 3.1415927;\n\nfloat SP = sin(Pitch*ModulationValue);\nfloat SY = sin(Yaw*ModulationValue);\nfloat SR = sin(Roll*ModulationValue);\nfloat CP = cos(Pitch*ModulationValue);\nfloat CY = cos(Yaw*ModulationValue);\nfloat CR = cos(Roll*ModulationValue);\n\nRotationQuat.x =  CR*SP*SY - SR*CP*CY;\nRotationQuat.y = -CR*SP*CY - SR*CP*SY;\nRotationQuat.z =  CR*CP*SY - SR*SP*CY;\nRotationQuat.w =  CR*CP*CY + SR*SP*SY;",
+                "gpuOnly": false,
+                "expression": false,
+                "inputs": [
+                  {
+                    "name": "Roll",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Pitch",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Yaw",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "RotationQuat",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 300.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "e340f4ee-7583-4f98-848a-830dbd8b2f58",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "Quaternion",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ],
+                "role": "Function",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 700.0,
+              "y": 0.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "9a5e9c65-464d-4d92-84a5-aee1ec46db67",
+              "Output"
+            ],
+            "to": [
+              "ff02fc10-4330-49c9-83a3-c0e7433b264b",
+              "Roll"
+            ]
+          },
+          {
+            "from": [
+              "226ce252-a227-4d0a-8f3b-04a2fb44b005",
+              "Output"
+            ],
+            "to": [
+              "ff02fc10-4330-49c9-83a3-c0e7433b264b",
+              "Pitch"
+            ]
+          },
+          {
+            "from": [
+              "035b0bc9-38b5-4adc-a25b-13391b52e274",
+              "Output"
+            ],
+            "to": [
+              "ff02fc10-4330-49c9-83a3-c0e7433b264b",
+              "Yaw"
+            ]
+          },
+          {
+            "from": [
+              "ff02fc10-4330-49c9-83a3-c0e7433b264b",
+              "RotationQuat"
+            ],
+            "to": [
+              "e340f4ee-7583-4f98-848a-830dbd8b2f58",
+              "Quaternion"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

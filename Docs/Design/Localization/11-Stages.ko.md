@@ -101,10 +101,18 @@ LZ5도 하위 단계로 나눈다(2026-12-16). 메타데이터(LZ5a)는 현지�
 | LZ5a1 | 메타데이터 Text 기반(6.2절 "LZ5a1 구현 규칙"): `Text::Metadata`(패턴 아닌 Localized — 해석은 번역을 글자 그대로, 저장 Unsupported, pattern으로 쓰면 Fatal), `Localization/MetadataTextId.h`(`MetadataTextId`·`MetadataTextKind`·`CategoryTextId`), ObjectRuntime 조회의 원문 함수 `…Source` 개명과 Text 함수(필드·타입·enum·열거자 표시 이름·도움말, 범주) |
 | LZ5a2a | 메타데이터 동기화 핵심(7.3절 "LZ5a2a 구현 규칙"): `SyncTextFiles`의 `Meta` 범위(`en/Meta/<모듈>.json5` — 키 TextId 표준형, `source`·`context`, 언어 파일·`Meta/Retired.json5`), `TextSyncMetadata`(Keep·Sync), `TryParseMetadataTextKey` |
 | LZ5a2b | 메타데이터 catalog 읽기(7.2절 "LZ5a2b 구현 규칙"): `ReadCultureCatalog`가 `en/Meta`·`<언어>/Meta`를 읽어 TextId로 넣는다(TextService가 에디터 메타데이터 번역을 보인다), 원문 등록부(`ReadSourceTexts`)는 읽지 않는다 |
-| LZ5a2c1 | 검사용 읽기의 `Meta`(7.7절 "LZ5a2c1 구현 규칙"): `InspectCultureFiles`가 Meta를 읽고 원문·항목에 `metadata`·`context`, `text-check`(글자 그대로 검사, `Meta/Waivers.json5`, `--strict` 출시 문은 코드 문구만, Meta 개수 줄)·`text-status`(영역 `Meta.<모듈>`, 단어 수는 글자 그대로)·`text-accept`(`--key`가 메타데이터 키도 받음), `text-export`는 Meta를 아직 내보내지 않음 |
-| LZ5a2c2 | 내보내기·가져오기의 Meta 항목(PO·CSV·XLIFF의 문맥은 `context`) |
-| LZ5a2d | 리플렉션에서 모으기와 명령 연결: 모듈마다 자기 타입의 메타데이터 문구(context 경로 규칙), 모든 리플렉션 모듈을 가진 호스트에서 `text-sync`가 `Sync`로 부름(빠진 모듈이 있으면 메타데이터 범위는 오류), 엔진 `en/Meta` 생성·커밋과 `--check` 시험 |
-| LZ5a3 | 메타데이터 표시 연결: PropertyGrid 항목의 이름·툴팁을 Text로, Inspector 이름·도움말·범주 행·enum 콤보, 배치 목록·설정 화면 절 이름, LP1·LP2 허용 목록의 해당 기준선 항목 정리, pseudo 언어 스냅샷 확인 |
+| LZ5a2c1 | 검사용 읽기의 `Meta`(7.7절 "LZ5a2c1 구현 규칙"): `InspectCultureFiles`가 Meta를 읽고 원문·항목에 `metadata`·`context`, `text-check`(글자 그대로 검사, `Meta/Waivers.json5`, `--strict` 출시 문은 코드 문구만, Meta 개수 줄)·`text-status`(영역 `Meta.<모듈>`, 단어 수는 글자 그대로)·`text-accept`(`--key`가 메타데이터 키도 받음), `text-export`는 Meta를 아직 내보내지 않음(LZ5a2c2에서 바뀜) |
+| LZ5a2c2 | 내보내기·가져오기의 Meta 항목(7.7절 "LZ5a2c2 구현 규칙"): text-export가 메타데이터 원문도 내보냄(코드 문구 다음 모듈·키 순, 문맥 `context`는 PO `#.`·CSV `note`·XLIFF `<note from="developer">`, CSV `area`는 `Meta.<모듈>`, `--scope=code|metadata`), text-import가 메타데이터 키를 받음(글자 그대로 검사, 거부 파일은 범위별, 새 항목은 `<언어>/Meta/<모듈>.json5`) |
+| LZ5a2d1 | 리플렉션 등록부에서 모으기(7.3절 "LZ5a2d1 구현 규칙"): `GatherMetadataTexts`(모듈마다 귀속 타입의 표시 이름·도움말·범주 경로, 자기 필드만, 모든 필드·열거자, 문맥 `<한정 이름> DisplayName`), 등록부에 없는 타입은 problem |
+| LZ5a2d2a | 귀속 파일 읽기와 명령 연결(7.3절 "LZ5a2d2a 구현 규칙"): `text-sync` context(`TextSyncCommandContext` — 등록부)가 있으면 걷기에서 `<모듈>.rocksids.json`의 type 항목을 읽어 `GatherMetadataTexts` 뒤 `Sync`(귀속 파일 오류·problem은 진단 뒤 종료 1), 끝줄에 메타데이터 문구 수. context가 없으면(RocksCommandlet) 지금처럼 `Keep` |
+| LZ5a2d2b | 호스트: 모든 리플렉션 모듈과 프로젝트 모듈을 싣고 context를 주는 실행 파일(권장: Strata 명령 모드 — UE `UnrealEditor-Cmd -run=GatherText`, Strata가 리플렉션 모듈을 모두 싣게 한 뒤, Strata 세션과 맞춘다) |
+| LZ5a2d3 | 엔진 `en/Meta` 생성·커밋(Strata `--run=text-sync`), 메타데이터 파일 머리말을 호스트 명령으로, `--check` 저장소 확인(7.3절 "LZ5a2d3 구현 규칙") |
+| LZ5a3a | PropertyGrid 이름·툴팁 Text(6.2절 "LZ5a3 구현 규칙"): `PropertyGridItem::displayName`·`toolTip`을 Text로, 행 label·툴팁이 그대로 씀, 검색·복사·접근성 이름은 지금 언어 글자(내부 이름도 검색) |
+| LZ5a3b1 | Inspector 짓기 행 Text(6.2절 "LZ5a3 구현 규칙"): 필드 이름·도움말은 메타데이터 Text(선언 타입 기준), 범주·묶음 행은 `CategoryText`(범주 없는 필드의 범주는 `TypeDisplayName`), 객체 구획 행은 레이아웃 `Loc`, 원소·키 행은 값 Text, 남은 원소 수 행은 `Loc` 복수 서식 |
+| LZ5a3b2 | Inspector 값 편집기·머리 Text: enum 콤보 항목(`EnumeratorDisplayName`), 형 고르기 후보 `InspectorTypeChoice::displayName` Text(정렬은 원문), 이름 칸의 대상 이름 `TargetName` Text |
+| LZ5a3b3 | enum 콤보 항목 툴팁(`EnumeratorHelp`): `TextComboBox::Args::toolTipFor`(UI 세션 e9a0e9a2a — UE `SEnumComboBox`)로 선택지 도움말 Text(`InspectorEnumOptions::helps`) |
+| LZ5a3c | 배치 목록·설정 화면 이름·도움말 Text(`PlacementItem`·`SettingsCatalogSection`·`SettingsSectionDesc`), 표시 이름 없던 엔진 설정 struct에 `DisplayName`, 배치 목록 검색 규칙(PA5가 만들 때) |
+| LZ5a3d | LP1·LP2 허용 목록의 해당 기준선 항목 정리, 레이아웃 범주 표시 이름(`EditCategory` displayName — Actor Transform `Loc`), pseudo 확인(시험 — 스냅샷은 셸 한 장) |
 | LZ5b1 | 이진 catalog(7.6절 `.textcat` "RTXC"): 쓰기·읽기(검사·한도), 원문 언어 catalog의 코드 문구 등록부, TextService가 쿠킹한 catalog를 읽음 |
 | LZ5b2 | 쿠킹: 대상 타깃 링크 폐포의 코드 문구·에셋 문구로 언어별 `.textcat`, 에디터 `<언어>.editor.textcat`, 쿠킹 결정성(쿠킹 세션과 맞춤) |
 | LZ5c1 | 인스펙터 Text 편집기(6.4절): 원문 편집(번역은 옆에 읽기 전용), 코드 문구 고르기·번역하지 않음, 확정 때 서식 검사와 무작위 id 발급, 같은 에셋 안 같은 id 원문 편집의 새 id |

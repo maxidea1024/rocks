@@ -6,6 +6,7 @@
 
 #include "../Edit/TerrainEditDataInternal.h"
 #include "../TerrainToolsLog.h"
+#include "TerrainWorldMergeInputs.h"
 #include "TerrainWorldMergeState.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -14,7 +15,6 @@
 #include <Core/Move.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
 #include <Terrain/Components/TerrainWeightmapAllocation.generated.h>
-#include <Terrain/TerrainEngineAssetIds.h>
 #include <Terrain/World/TerrainInfo.h>
 #include <TerrainTools/Merge/TerrainMerge.h>
 #include <TerrainTools/Merge/TerrainWeightMergeLayer.h>
@@ -31,79 +31,6 @@ namespace {
 
 // 배치 필드 이름이다(2.4절 규칙 6).
 constexpr StringView TerrainWorldAllocationFields[] = {"weightmapLayerAllocations"};
-
-// 칠 layer 하나의 정렬 열쇠다(info 칠 layer 표 순서, 표에 없는 것은 그 뒤 AssetId 순).
-struct TerrainWorldPaintOrder {
-    usize rank = 0;
-    AssetId layerInfo{};
-};
-
-bool TerrainWorldPaintLess(const TerrainWorldPaintOrder& left,
-                           const TerrainWorldPaintOrder& right) noexcept {
-    if (left.rank != right.rank) {
-        return left.rank < right.rank;
-    }
-
-    if (left.layerInfo.value.high != right.layerInfo.value.high) {
-        return left.layerInfo.value.high < right.layerInfo.value.high;
-    }
-
-    return left.layerInfo.value.low < right.layerInfo.value.low;
-}
-
-// info 칠 layer 표의 자리다(없으면 표 크기 — 표 뒤에 놓인다).
-usize TerrainWorldPaintRank(const TerrainInfo& info, const AssetId& layerInfo) noexcept {
-    for (usize index = 0; index < info.LayerCount(); ++index) {
-        if (info.LayerAt(index).layerInfo == layerInfo) {
-            return index;
-        }
-    }
-
-    return info.LayerCount();
-}
-
-// component 하나의 칠 layer 목록을 만든다(edit layer weight 평면 layerInfo의 합집합, 정해진 순서).
-Result<void> TerrainWorldCollectPaintLayers(const TerrainWorldMergeState& state,
-                                            const TerrainComponentEditData& data,
-                                            Array<AssetId>& out) noexcept {
-    out.Clear();
-    Array<TerrainWorldPaintOrder> ordered(TerrainAllocator());
-    for (usize layerIndex = 0; layerIndex < state.edit.LayerCount(); ++layerIndex) {
-        const TerrainEditLayerData* layerData =
-            data.FindLayer(state.edit.LayerAt(layerIndex).state.layerGuid);
-        if (layerData == nullptr) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
-
-        for (const TerrainEditLayerWeights& weights : layerData->weights) {
-            bool seen = false;
-            for (const TerrainWorldPaintOrder& entry : ordered) {
-                seen = seen || entry.layerInfo == weights.layerInfo;
-            }
-
-            if (seen) {
-                continue;
-            }
-
-            if (auto pushed = ordered.TryPushBack(TerrainWorldPaintOrder{
-                    TerrainWorldPaintRank(state.info, weights.layerInfo), weights.layerInfo});
-                !pushed) {
-                return pushed;
-            }
-        }
-    }
-
-    ordered.Sort(&TerrainWorldPaintLess);
-    if (auto reserved = out.TryReserve(ordered.Size()); !reserved) {
-        return reserved;
-    }
-
-    for (const TerrainWorldPaintOrder& entry : ordered) {
-        (void)out.TryPushBack(entry.layerInfo);
-    }
-
-    return Result<void>::Success();
-}
 
 // component의 지금 배치 필드에 든 칠 layer 집합이 ids와 같은지다(순서는 보지 않는다).
 Result<bool> TerrainWorldSameLayerSet(World& world, ObjectHandle component,
@@ -143,9 +70,25 @@ ErrorCode TerrainWorldMergeComponentWeights(TerrainWorldMergeState& state, usize
     TerrainComponentEditData& data = edit.EditData(index);
     const usize vertexCount = data.VertexCount();
     const usize layerCount = edit.LayerCount();
+    Array<const TerrainEditLayerData*> entries(TerrainAllocator());
+    if (auto reserved = entries.TryReserve(layerCount); !reserved) {
+        return reserved.Error();
+    }
+
+    for (usize layerIndex = 0; layerIndex < layerCount; ++layerIndex) {
+        const TerrainEditLayerData* layerData =
+            data.FindLayer(edit.LayerAt(layerIndex).state.layerGuid);
+        if (layerData == nullptr) {
+            // 묶음 열기(TerrainEditData::Create)가 모든 layer 데이터를 확인했다.
+            return ErrorCode::InvalidArgument;
+        }
+
+        (void)entries.TryPushBack(layerData);
+    }
+
     Array<AssetId> ids(TerrainAllocator());
-    if (auto collected = TerrainWorldCollectPaintLayers(state, data, ids); !collected) {
-        return collected.Error();
+    if (auto ordered = TerrainWorldOrderPaintLayers(state.info, entries.View(), ids); !ordered) {
+        return ordered.Error();
     }
 
     const usize paintCount = ids.Size();
@@ -153,8 +96,10 @@ ErrorCode TerrainWorldMergeComponentWeights(TerrainWorldMergeState& state, usize
     Array<TerrainWeightMergePlane> planes(TerrainAllocator());
     Array<TerrainWeightMergeLayer> layers(TerrainAllocator());
     Array<uint8> output(TerrainAllocator());
-    if (auto reserved = blends.TryReserve(paintCount); !reserved) {
-        return reserved.Error();
+    if (const ErrorCode found = TerrainWorldFindPaintBlends(
+            state.info.TerrainGuid(), edit.ComponentKey(index), paintLayers, ids.View(), blends);
+        found != ErrorCode::None) {
+        return found;
     }
 
     if (auto resized = planes.TryResize(paintCount * layerCount); !resized) {
@@ -169,46 +114,10 @@ ErrorCode TerrainWorldMergeComponentWeights(TerrainWorldMergeState& state, usize
         return resized.Error();
     }
 
-    for (const AssetId& id : ids) {
-        TerrainPaintLayerBlend blend;
-        auto found = paintLayers.Find(id, blend);
-        // 원천은 물은 칠 layer의 값이어야 하고, 구멍 표지는 구멍 layer id와 맞아야 한다(틀리면
-        // 구멍이 빼기·edit layer alpha로 섞인다).
-        const bool consistent =
-            blend.layerInfo == id && blend.hole == (id == EngineTerrainHoleLayerId);
-        const ErrorCode error = !found        ? found.Error()
-                                : !consistent ? ErrorCode::InvalidArgument
-                                              : ErrorCode::None;
-        if (error != ErrorCode::None) {
-            const IntVec2 key = edit.ComponentKey(index);
-            Log::Error(LogTerrainTools,
-                       "Terrain {Terrain} paint layer {Layer} has no blend settings for the "
-                       "component at grid key ({X}, {Y}): {Error}",
-                       state.info.TerrainGuid(), id, key.x, key.y, ErrorCodeName(error));
-            return error;
-        }
-
-        (void)blends.TryPushBack(blend);
-    }
-
     for (usize layerIndex = 0; layerIndex < layerCount; ++layerIndex) {
-        const TerrainWorldEditLayer& layer = edit.LayerAt(layerIndex);
-        const TerrainEditLayerData* layerData = data.FindLayer(layer.state.layerGuid);
         Span<TerrainWeightMergePlane> row(planes.Data() + layerIndex * paintCount, paintCount);
-        for (usize paint = 0; paint < paintCount; ++paint) {
-            // 구멍 layer는 병합이 늘 Additive·alpha 1로 섞는다(TerrainMerge::MergeWeights).
-            row[paint].blendMode = layer.IsSubtractive(ids[paint])
-                                       ? TerrainWeightBlendMode::Subtractive
-                                       : TerrainWeightBlendMode::Additive;
-            if (const TerrainEditLayerWeights* weights = layerData->FindWeights(ids[paint])) {
-                row[paint].weights = weights->weights.View();
-                row[paint].alpha = weights->alpha.View();
-            }
-        }
-
-        layers[layerIndex].planes = Span<const TerrainWeightMergePlane>(row.Data(), paintCount);
-        layers[layerIndex].alpha = layer.weightAlpha;
-        layers[layerIndex].visible = layer.state.visible;
+        layers[layerIndex] = TerrainWorldWeightInput(edit.LayerAt(layerIndex), *entries[layerIndex],
+                                                     ids.View(), row);
     }
 
     if (auto merged =

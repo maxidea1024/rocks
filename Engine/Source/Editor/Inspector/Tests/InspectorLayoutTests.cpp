@@ -1,5 +1,6 @@
 #include "InspectorTestFixture.h"
 
+#include <Base/Compiler.h>
 #include <Inspector/InspectorClassLayout.h>
 
 // Inspector 클래스 배치 시험이다(Docs/Design/RocksStrata 29장 ST6d 세부 2 — 창 없이): 범주
@@ -62,13 +63,15 @@ void RootNames(const InspectorSource& source, String& out) noexcept {
             CHECK(out.TryAppend(",").IsOk());
         }
 
-        CHECK(out.TryAppend(Describe(source, source.RootKey(index)).displayName).IsOk());
+        CHECK(
+            out.TryAppend(Describe(source, source.RootKey(index)).displayName.text.SourcePattern())
+                .IsOk());
     }
 }
 
 uint64 RootNamed(const InspectorSource& source, StringView name) noexcept {
     for (uint32 index = 0; index < source.RootCount(); ++index) {
-        if (Describe(source, source.RootKey(index)).displayName == name) {
+        if (Describe(source, source.RootKey(index)).displayName.text.SourcePattern() == name) {
             return source.RootKey(index);
         }
     }
@@ -120,6 +123,17 @@ Result<void> LayoutFailing(InspectorLayoutBuilder& layout) noexcept {
     return Result<void>::Failure(ErrorCode::Unsupported);
 }
 
+// 범주 표시 이름을 준다(LZ5a3d — UE EditCategory NewLocalizedDisplayName).
+Result<void> LayoutNamedRendering(InspectorLayoutBuilder& layout) noexcept {
+    return layout.EditCategory("Rendering", InspectorCategoryPriority::Important,
+                               Text::FromValue("Look"));
+}
+
+// 우선순위만 바꾼다(부모가 준 표시 이름은 그대로다).
+Result<void> LayoutChildPriorityOnly(InspectorLayoutBuilder& layout) noexcept {
+    return layout.EditCategory("Rendering", InspectorCategoryPriority::Uncommon);
+}
+
 Result<void> LayoutRenderingFirst(InspectorLayoutBuilder& layout) noexcept {
     return layout.EditCategory("Rendering", InspectorCategoryPriority::Important);
 }
@@ -144,6 +158,43 @@ Result<void> LayoutLimits(InspectorLayoutBuilder& layout) noexcept {
 
 } // namespace
 
+// 배치가 준 범주 표시 이름이 범주 행 이름이고, 이름 없이 우선순위만 바꾼 파생 배치는 그 이름을
+// 지우지 않는다. 배치가 없으면 범주 메타데이터 Text다(Docs/Design/Localization 6.2절 LZ5a3d).
+TEST(InspectorLayout_CategoryDisplayName) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<InspectorProbeChildComponent>();
+    REQUIRE(!probe.IsNull());
+    InspectorSource source(fixture.allocator);
+    const ObjectHandle targets[] = {probe};
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
+    const uint64 plain = source.FindKey("InspectorProbeChildComponent/Rendering");
+    REQUIRE(plain != 0);
+    CHECK(Describe(source, plain).displayName.text.SourcePattern() == StringView("Rendering"));
+
+    InspectorClassLayouts layouts(fixture.allocator);
+    REQUIRE(layouts
+                .Register(GeneratedType<InspectorProbeComponent>::Id(), LayoutOwner,
+                          &LayoutNamedRendering)
+                .IsOk());
+    REQUIRE(layouts
+                .Register(GeneratedType<InspectorProbeChildComponent>::Id(), LayoutOwner,
+                          &LayoutChildPriorityOnly)
+                .IsOk());
+    source.SetClassLayouts(&layouts);
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
+    const uint64 named = source.FindKey("InspectorProbeChildComponent/Rendering");
+    REQUIRE(named != 0);
+    const ui::PropertyGridItem item = Describe(source, named);
+    CHECK(item.kind == ui::PropertyGridItemKind::Category);
+    CHECK(item.displayName.text.SourcePattern() == StringView("Look"));
+    // 묶음 찾기·펼침 저장은 범주 경로 그대로다.
+    CHECK(item.persistId == StringView("InspectorProbeChildComponent/Rendering"));
+    // 우선순위는 파생 배치(Uncommon)다 — Rendering이 맨 뒤다.
+    CHECK(source.RootKey(source.RootCount() - 1) == named);
+    CHECK(layouts.UnregisterOwner(LayoutOwner) == 2u);
+}
+
 TEST(InspectorLayout_PriorityAndHiddenFields) {
     Fixture fixture;
     REQUIRE(fixture.Start());
@@ -157,8 +208,10 @@ TEST(InspectorLayout_PriorityAndHiddenFields) {
     String defaults(fixture.allocator);
     RootNames(source, defaults);
     REQUIRE(source.RootCount() > 2u);
-    CHECK(Describe(source, source.RootKey(0)).displayName == StringView("Behavior"));
-    CHECK(Describe(source, source.RootKey(1)).displayName != StringView("Rendering"));
+    CHECK(Describe(source, source.RootKey(0)).displayName.text.SourcePattern() ==
+          StringView("Behavior"));
+    CHECK(Describe(source, source.RootKey(1)).displayName.text.SourcePattern() !=
+          StringView("Rendering"));
 
     InspectorClassLayouts layouts(fixture.allocator);
     REQUIRE(
@@ -222,18 +275,21 @@ TEST(InspectorLayout_DerivedAppliesAfterParent) {
     REQUIRE(source.SetTargets(fixture.Targets(children)).IsOk());
     CHECK(RootNamed(source, "Child") == 0);
     REQUIRE(source.RootCount() > 0u);
-    CHECK(Describe(source, source.RootKey(source.RootCount() - 1)).displayName ==
-          StringView("Rendering"));
+    CHECK(
+        Describe(source, source.RootKey(source.RootCount() - 1)).displayName.text.SourcePattern() ==
+        StringView("Rendering"));
 
     // 부모 대상에는 파생 배치가 불리지 않는다(Rendering 맨 앞).
     const ObjectHandle parents[] = {probe};
     REQUIRE(source.SetTargets(fixture.Targets(parents)).IsOk());
-    CHECK(Describe(source, source.RootKey(0)).displayName == StringView("Rendering"));
+    CHECK(Describe(source, source.RootKey(0)).displayName.text.SourcePattern() ==
+          StringView("Rendering"));
 
     // 섞인 대상의 기준 타입은 공통 조상이라 부모 배치만 불린다.
     const ObjectHandle mixed[] = {child, probe};
     REQUIRE(source.SetTargets(fixture.Targets(mixed)).IsOk());
-    CHECK(Describe(source, source.RootKey(0)).displayName == StringView("Rendering"));
+    CHECK(Describe(source, source.RootKey(0)).displayName.text.SourcePattern() ==
+          StringView("Rendering"));
 }
 
 TEST(InspectorLayout_FailingLayoutIsDiscarded) {

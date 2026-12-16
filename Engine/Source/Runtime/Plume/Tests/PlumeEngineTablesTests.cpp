@@ -1,13 +1,16 @@
+#include <Base/InitializerList.h>
 #include <Core/Text/StringView.h>
 #include <Plume/PlumeAttributeDefaults.h>
+#include <Plume/PlumeCommonAttributes.h>
 #include <Plume/PlumeEngineConstants.h>
 #include <Plume/PlumeEngineTypes.h>
 #include <Plume/PlumeExecutionState.h>
 #include <Plume/PlumeTypeRegistry.h>
 #include <TestSupport/Test.h>
 
-// 엔진 상수 표·속성 기본값 표·엔진 타입 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md
-// 6.12.4절, UE FNiagaraConstants::Init SystemParameters·AttrDefaultsValueMap).
+// 엔진 상수 표·속성 기본값 표·흔한 입자 속성 표·엔진 타입 시험이다(Docs/Design/Plume/
+// 06-ScriptGraphAndCompile.ko.md 6.12.4절·06.12.11절 PUD103, UE FNiagaraConstants::Init
+// SystemParameters·AttrDefaultsValueMap·Attributes).
 namespace plume_engine_tables_tests_file {
 
 using namespace rocks;
@@ -188,6 +191,33 @@ TEST(Plume_AttributeDefaultTable) {
     CHECK(light->ints[0] == TablesBoolTrue);
 
     CHECK(FindPlumeAttributeDefault("Particles.Age") == nullptr);
+}
+
+TEST(Plume_CommonParticleAttributeTable) {
+    // UE Attributes 38개(순서 그대로): 기본값 표에 없는 ID·UniqueID·DataInstance.Alive가 있고,
+    // 기본값만 있는 Light 셋(Exponent·VolumetricScattering·SpecularScale)은 없다.
+    const Span<const StringView> names = PlumeCommonParticleAttributes();
+    REQUIRE(names.Size() == PlumeCommonParticleAttributeCount);
+    CHECK(PlumeCommonParticleAttributeCount == 38);
+    CHECK(names[0] == "Particles.UniqueID");
+    CHECK(names[names.Size() - 1] == "DataInstance.Alive");
+    for (usize index = 0; index < names.Size(); ++index) {
+        CHECK(IsPlumeCommonParticleAttribute(names[index]));
+        for (usize other = index + 1; other < names.Size(); ++other) {
+            CHECK(!(names[index] == names[other]));
+        }
+    }
+
+    for (const StringView name : {StringView("Particles.ID"), StringView("Particles.UniqueID"),
+                                  StringView("DataInstance.Alive")}) {
+        CHECK(IsPlumeCommonParticleAttribute(name));
+        CHECK(FindPlumeAttributeDefault(name) == nullptr);
+    }
+
+    CHECK(FindPlumeAttributeDefault("Particles.LightExponent") != nullptr);
+    CHECK(!IsPlumeCommonParticleAttribute("Particles.LightExponent"));
+    CHECK(!IsPlumeCommonParticleAttribute("Particles.Age"));
+    CHECK(!IsPlumeCommonParticleAttribute("particles.position"));
 }
 
 } // namespace plume_engine_tables_tests_file

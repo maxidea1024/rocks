@@ -388,6 +388,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::CookedPayloadComponent::level",
+      "id": "f277c3802e1548d4bf6b66b3e140e31b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::EditorValueScene::asset",
       "id": "b06d6191d23f469ca56a61a63446b7aa",
       "aliases": [],
@@ -1813,6 +1820,27 @@
       "kind": "type",
       "name": "rocks::world_fixture::CommandShapeSettings",
       "id": "7027e08447484b45b9e9c23fa095907a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::CookedEditorPayloadComponent",
+      "id": "78288f5c70bb4eef96b21e899e5e592c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::CookedPayloadChildComponent",
+      "id": "d198d4f6898b4390b8780e81afa71591",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::CookedPayloadComponent",
+      "id": "82a6a8c3fc834a619c8d17bf4bf31672",
       "aliases": [],
       "retired": false
     },

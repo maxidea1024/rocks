@@ -20,7 +20,8 @@ namespace rocks {
 ScriptSession::ScriptSession(Allocator& allocator, ScriptTypeShare* share) noexcept
     : allocator_(&allocator), share_(share), modules_(allocator), groupEnds_(allocator),
       pendingReload_(allocator), reloadReason_(allocator), reloadPairs_(allocator),
-      reloadEnded_(allocator), reloadRevised_(allocator) {
+      reloadEnded_(allocator), reloadRevised_(allocator), editPairs_(allocator),
+      editEnded_(allocator), editRevised_(allocator) {
 }
 
 ScriptSession::~ScriptSession() noexcept {
@@ -564,8 +565,9 @@ Result<void> ScriptSession::EndWorld(World& world, ScriptWorldEnd end) noexcept 
 
         SetWorldCallbacks(nullptr);
         cvars_->Unwatch();
-        // 재생성 결과는 끝난 World의 handle이다(32.80절 c6c-D3).
+        // 재생성 결과와 프레임 끝 재시도 클래스는 끝난 World의 것이다(32.80절 c6c-D3·32.118절 N1).
         ClearReloadRegeneration();
+        runtime_->ClearRetriedTypes();
         world_ = nullptr;
         return Result<void>::Success();
     }

@@ -5,6 +5,8 @@
 #include <Core/Text/StringBuilder.h>
 #include <Meta/GeneratedType.h>
 #include <NodeGraph/NodePropertyReader.h>
+#include <Plume/PlumeCommonAttributes.h>
+#include <Plume/PlumeEngineConstants.h>
 #include <Plume/PlumeTypeClass.h>
 #include <Plume/PlumeTypeLayout.h>
 #include <Plume/PlumeTypeRegistry.h>
@@ -219,10 +221,15 @@ bool PlumeScriptTranslator::LowerInput(uint32 node) noexcept {
         return true;
     }
 
-    // 피호출 틀의 노출된 매개변수 입력은 호출 핀 값이다(UE GetFunctionParameter — 6.12.7절).
+    // 피호출 틀의 노출된 매개변수 입력은 호출 핀 값이다(UE GetFunctionParameter — 6.12.7절). 이름이
+    // 아는 변수(엔진 상수·흔한 입자 속성 표 — 매개변수 이름처럼 byte 비교)면 호출 핀을 보지 않는다
+    // (UE GetKnownConstant). 그 뒤 읽기는 Rocks Input 규칙(6.12.4절)이다 — UE와 다른 경우는
+    // 06.12.11절 PUD103.
     const uint32 caller = CallerOf(node);
-    const bool parameter =
-        caller != FrontNone && exposed.Value() && inputUsage == PlumeInputUsage::Parameter;
+    const bool known = FindPlumeEngineConstant(nameText.Value()) != nullptr ||
+                       IsPlumeCommonParticleAttribute(nameText.Value());
+    const bool parameter = caller != FrontNone && exposed.Value() &&
+                           inputUsage == PlumeInputUsage::Parameter && !known;
     if (type.type == PlumeTypes::ParameterMap) {
         // 이미터 틀의 맵 뿌리는 EmitterRef InputMap 값(입구 가리기 뒤)이다(06.12.11 PU4e1).
         const FrontFrame& frame = frames_[nodes_[node].frame];
@@ -250,17 +257,21 @@ bool PlumeScriptTranslator::LowerInput(uint32 node) noexcept {
         return true;
     }
 
-    if (parameter) {
-        return LowerFunctionInput(node, caller, name.Value(), type, required.Value(),
-                                  defaultBytes.Value());
-    }
-
-    // 단계 틀 Parameter Input도 컴파일 상수다(UE GetParameter — 06.12.11 PU4e1).
+    // Parameter·외부 상수 Input은 어느 틀이든 컴파일 상수를 먼저 본다(UE GetParameter가 아는
+    // 상수를 함수 매개변수보다 먼저 접는다 — 노출된 함수 매개변수도 호출 핀보다 먼저, 함수 안
+    // Emitter.LocalSpace도 상수, 06.12.11 PU4e1·PU4f2b1).
     uint32 constant = FrontNone;
-    if (caller == FrontNone && inputUsage == PlumeInputUsage::Parameter &&
+    const bool constantCandidate =
+        inputUsage == PlumeInputUsage::Parameter || inputUsage == PlumeInputUsage::SystemConstant;
+    if (constantCandidate &&
         ReadCompileConstant(node, name.Value(), type, graphNode.id, output->key, false, constant)) {
         AddOutput(node, output->key, constant);
         return true;
+    }
+
+    if (parameter) {
+        return LowerFunctionInput(node, caller, name.Value(), type, required.Value(),
+                                  defaultBytes.Value());
     }
 
     uint32 defaultValue = FrontNone;
@@ -286,9 +297,16 @@ bool PlumeScriptTranslator::LowerInput(uint32 node) noexcept {
             value = ReadParameter(name.Value(), type.type, FrontNone, defaultValue, graphNode.id,
                                   output->key);
             break;
-        case PlumeInputUsage::SystemConstant:
-            value = ReadExternal(nameText.Value(), type.type, graphNode.id, output->key);
+        case PlumeInputUsage::SystemConstant: {
+            // 외부 상수 이름도 맵 읽기와 같이 별칭을 푼다(이미터 틀의 Emitter.X → <이미터>.X —
+            // 6.12.4절).
+            const Name aliased = AliasName(node, name.Value(), graphNode.id, output->key);
+            NameLease aliasedLease;
+            value = aliased.IsNone() ? ErrorValue()
+                                     : ReadExternal(NameText(aliased, aliasedLease), type.type,
+                                                    graphNode.id, output->key);
             break;
+        }
         case PlumeInputUsage::Attribute:
             value = InstanceReadsParticles(nameText.Value(), graphNode.id, output->key)
                         ? ErrorValue()
@@ -365,7 +383,16 @@ bool PlumeScriptTranslator::LowerMapGet(uint32 node) noexcept {
         // 기본값 핀 연결 없음(타입 조건은 static이 아닌 읽기만). 맵 입력이 오류여도 이름은 모은다
         // (앞 코드 노드가 모르는 이름으로 실패해도 이 타입으로 모으기를 다시 한다).
         const Name name = AliasName(node, pin.key, id, pin.key);
-        const bool candidate = IsModuleInputName(pin.key) && DepthOf(node) <= 1 && !defaultLinked;
+        // 스크립트 변수 기본값 모드(06.12.16 PU4f2c1): Binding 읽기는 즉시 상수 후보가 아니다(UE
+        // bIsCandidateForRapidIteration 거짓).
+        const uint32 defaultsFrame = DefaultsFrame(node, pin.key);
+        const PlumeCompileVariable* variable = FindVariable(defaultsFrame, pin.key, type.type);
+        NameLease aliasedLease;
+        const StringView aliasedText = name.IsNone() ? StringView() : NameText(name, aliasedLease);
+        const PlumeDefaultMode mode = MapGetMode(variable, type, name, aliasedText);
+        const bool bound = mode == PlumeDefaultMode::Binding;
+        const bool candidate =
+            !bound && IsModuleInputName(pin.key) && DepthOf(node) <= 1 && !defaultLinked;
         const bool rapidPath = candidate && !type.isStatic && IsRapidIterationType(type.type);
         if (storedValid && !rapidPath) {
             defaultValue = BytesValue(type, stored, id, defaultPin);
@@ -383,8 +410,16 @@ bool PlumeScriptTranslator::LowerMapGet(uint32 node) noexcept {
         }
 
         uint32 value = FrontNone;
+        // Value가 아닌 모드 읽기의 기록은 숨은 기본값 핀 기록이다(FrontMapEntry::hidden).
+        recordHidden_ = mode != PlumeDefaultMode::Value;
         if (mapFailed || name.IsNone()) {
             value = ErrorValue();
+        } else if (!ModeSupported(node, defaultsFrame, mode, pin.key, name, aliasedText, type,
+                                  rapidPath, values_[map].map, id)) {
+            value = ErrorValue();
+        } else if (bound) {
+            value = ReadBound(node, defaultsFrame, *variable, name, type.type, values_[map].map, id,
+                              pin.key);
         } else if (type.isStatic) {
             NameLease lease;
             StringBuilder<> rapid(allocator_);
@@ -411,6 +446,7 @@ bool PlumeScriptTranslator::LowerMapGet(uint32 node) noexcept {
             readDefaultPin_ = Name();
         }
 
+        recordHidden_ = false;
         AddOutput(node, pin.key, value);
     }
 

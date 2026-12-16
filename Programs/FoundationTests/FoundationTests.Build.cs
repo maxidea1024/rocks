@@ -18,7 +18,7 @@ public abstract class TestsModule : ModuleRules
     protected enum TestLayer { Core, Foundation, Engine, Editor }
 
     // Tests of Editor group modules (Engine/Source/Editor), run by EditorTests only.
-    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView"];
+    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView", "SourceCodeAccess"];
 
     // Modules EditorTests compiles against beside the tested Editor modules. The asset session group copy test (Docs/Design/Prefab/31-GroupDuplicate.ko.md
     // section 16.39 PA1f3c3) registers the product type hooks like the editor shell and saves a prefab and a level that places it. The shell asset
@@ -225,6 +225,8 @@ public abstract class TestsModule : ModuleRules
         // The placement catalog tests list the world, gameplay and navigation actor types and the world fixture placement actors
         // (Docs/Design/RocksStrata section 36.4).
         ["LevelEditor"] = ["WorldTestFixtures", "Gameplay", "Navigation"],
+        // The metadata gather tests read the editor metadata fixture types (Docs/Design/Localization section 7.3 "LZ5a2d1 implementation rules").
+        ["LocalizationTools"] = ["ReflectionTestFixtures"],
         // The settings screen tests register the world fixture settings structs in their own config context (Docs/Design/RocksStrata section 31.5).
         ["SettingsEditor"] = ["WorldTestFixtures"],
         // MemoryFileSystem.h(AssetDatabase Tests — header only): the profile tests read layered JSON from memory.
@@ -263,7 +265,7 @@ public abstract class TestsModule : ModuleRules
         // The mesh type hook tests check the vertex input tag key and names (Docs/Design/MeshAnimationAssets section 5.6 MA8).
         // The static mesh cook physics tests (PhysicsModule 7.1.30 PH6e3b) compare cooked shapes with the Physics cook API, and the
         // project physics settings test (PH6e3c) reads them from a host settings context.
-        ["MeshTools"] = ["AssetTestFixtures", "Compression", "CoreTypeBindings", "Curves", "MaterialSchema", "Physics", "Config", "HostConfig"],
+        ["MeshTools"] = ["AssetTestFixtures", "Cloth", "Compression", "CoreTypeBindings", "Curves", "MaterialSchema", "Physics", "Config", "HostConfig"],
         // The lane transfer tests check the reflected fixture structs (Object references, weak references) against the schema rule.
         ["MetaSchema"] = ["ReflectionTestFixtures"],
         ["ModuleLoader"] = ["DynamicModuleTestApi"],
@@ -331,8 +333,10 @@ public abstract class TestsModule : ModuleRules
             "AssetTestFixtures", "ContentHashing", "WorldBody", "WorldTestFixtures"],
         // The script program tests hash fixture module files for the program list (Docs/Design/ScriptRuntime/34-EI6e.ko.md section 32.92
         // EI6e2); the script game subsystem tests compile Sparks sources (test only, SR-D1), reuse the script runtime and script world test
-        // support and set script.program_file through the config test support (EI6e3b).
-        ["ScriptGame"] = ["ContentHashing", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost", "ConfigTestFixtures"],
+        // support and set script.program_file through the config test support (EI6e3b). The edit bridge tests cook fixture asset packages
+        // with the script asset test scene and build an action name dictionary (Docs/Design/ScriptRuntime/35-EI6f.ko.md section 32.111).
+        ["ScriptGame"] = ["ContentHashing", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost", "ConfigTestFixtures",
+            "ScriptAssets", "AssetTestFixtures", "ObjectSerialization", "InputActions"],
         // The Plume VM tests measure the transcendental functions against the double reference (Docs/Design/Plume/07-PlumeVm.ko.md section 7.13)
         // and run the parallel chunk path on a worker scheduler (section 7.14).
         ["PlumeVm"] = ["DeterministicMath", "Task"],
@@ -399,6 +403,7 @@ public abstract class TestsModule : ModuleRules
         ["ScriptInput"] = ["AssetRuntime"],
         ["ScriptAudio"] = ["AssetRuntime"],
         ["ScriptPrefab"] = ["AssetRuntime"],
+        ["ScriptGame"] = ["AssetRuntime"],
         ["UiWorld"] = ["AssetRuntime"],
         ["WorldIntegration"] = ["AssetRuntime"],
         // VirtualMemoryTestAccess.h: the access overlap checker tests drive the virtual memory backend.

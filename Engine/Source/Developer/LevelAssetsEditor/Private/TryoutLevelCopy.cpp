@@ -123,7 +123,8 @@ Result<void> EncodeTryoutNativeData(Allocator& allocator, World& edit, ObjectHan
             allocator, edit.Objects(), out.level, encoded.bytes.View(),
             WorldBodyTables{encoded.description.types.View(),
                             encoded.description.subobjects.View()},
-            TryoutNativeCheckContext, TryoutLevelCopyUse, cooked, report, nullptr, &check);
+            TryoutNativeCheckContext, TryoutLevelCopyUse, cooked, report, nullptr, &check, nullptr,
+            nullptr);
         !recoded) {
         Log::Error(LogTryoutLevelCopy,
                    "Level {Level} native edit data nodes could not be checked against the tryout "
@@ -178,8 +179,9 @@ struct TryoutNativeRead {
 };
 
 // 편입 전 콜백이다: 노드를 찾아 native 편집 데이터를 읽는다(40.8절 6 — World 장부 전이라 Registry만
-// 본다, 다시 쓰기의 노드 확인과 같은 찾기).
-void ReadTryoutNativeData(void* user, ObjectHandle level) noexcept {
+// 본다, 다시 쓰기의 노드 확인과 같은 찾기). 실패는 read.error에 기록하고 성공을 돌려준다(복제가
+// 알린다).
+Result<void> ReadTryoutNativeData(void* user, ObjectHandle level) noexcept {
     TryoutNativeRead& read = *static_cast<TryoutNativeRead*>(user);
     const TryoutLevelBody& body = read.body;
     ObjectAccessScope scope(read.tryout.Access());
@@ -196,7 +198,7 @@ void ReadTryoutNativeData(void* user, ObjectHandle level) noexcept {
                    "Level {Level} native edit data could not be read for tryout: {Error}",
                    body.level.value, ErrorCodeName(built.Error()));
         read.error = built.Error();
-        return;
+        return Result<void>::Success();
     }
 
     for (usize index = 0; index < body.nativeNodes.Size(); ++index) {
@@ -221,6 +223,8 @@ void ReadTryoutNativeData(void* user, ObjectHandle level) noexcept {
         !applied && read.error == ErrorCode::None) {
         read.error = applied.Error();
     }
+
+    return Result<void>::Success();
 }
 
 #endif
@@ -336,7 +340,7 @@ Result<TryoutLevelAdoption> AdoptTryoutLevel(Allocator& allocator, World& tryout
     if (auto recoded = level_detail::RecodeLevelBodyCooked(
             allocator, tryout.Objects(), body.level, body.bytes.View(),
             WorldBodyTables{body.types.View(), body.subobjects.View()}, TryoutLevelRegistryContext,
-            TryoutLevelCopyUse, cooked, report);
+            TryoutLevelCopyUse, cooked, report, nullptr, nullptr, nullptr, nullptr);
         !recoded) {
         if (diagnostic != nullptr) {
             *diagnostic = report.code;

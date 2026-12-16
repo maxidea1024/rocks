@@ -36,6 +36,17 @@ public:
         float fontSize = 0;
         SelectionHandler onSelectionChanged{};
         LabelFactory labelFor{};
+        // 선택지 index의 툴팁 문구다(31.7절 개정 3 — UE SEnumComboBox 항목 툴팁). 펼침 목록의 그
+        // 행에 달고, 고른 선택지의 문구는 머리(안쪽 Combo())에 단다(처음 고름·고름이 바뀔 때·
+        // SetOptions마다 다시, 고름이 없으면 뗀다). 빈 Text(Text::IsEmpty — 기본 생성 Text·빈
+        // 원문)는 툴팁 없음이다(경고 없음). 비우면 툴팁을 달지 않는다. 행 툴팁 할당 실패는 목록
+        // 열기 실패이고, 머리는 Error 로그 뒤 뗀다(호출은 실패하지 않는다). 캡처한 대상은 콤보보다
+        // 오래 살아야 한다.
+        //
+        // 사용 예:
+        //   .toolTipFor = TextComboBox::LabelFactory::CreateLambda(
+        //       [this](usize index) noexcept { return descriptions_[index].Clone(); })
+        LabelFactory toolTipFor{};
     };
 
     TextComboBox(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept;
@@ -59,6 +70,12 @@ public:
 
 private:
     Result<SharedPtr<Element>> MakeOption(usize index) noexcept;
+    // 선택지 index의 툴팁 문구다(toolTipFor가 없거나 범위 밖이면 빈 Text).
+    Text ToolTipFor(usize index) const noexcept;
+    // 펼침 목록 행에 그 선택지의 툴팁을 단다.
+    Result<void> DecorateRow(usize index, Element& row) noexcept;
+    // 머리 툴팁(안쪽 ComboBox)을 지금 고름에 맞춘다(고름이 없으면 뗀다). 실패는 Error 로그 뒤 뗀다.
+    void RefreshHeaderToolTip() noexcept;
 
     Allocator& allocator_;
     SharedPtr<TextShaper> shaper_;
@@ -67,6 +84,10 @@ private:
     float fontSize_ = 0;
     SelectionHandler onSelectionChanged_;
     LabelFactory labelFor_;
+    LabelFactory toolTipFor_;
+    // 머리에 마지막으로 단 툴팁 문구다(같으면 다시 달지 않는다 — 다시 달면 revision이 올라 hover
+    // 중인 툴팁이 지연 전에 닫힌다).
+    Text headerToolTip_;
 };
 
 } // namespace rocks::ui

@@ -1,0 +1,355 @@
+#include <Renderer/VolumetricCloudShadow.h>
+
+#include <Core/Math/MathUtility.h>
+#include <Core/Math/Vector4.h>
+#include <Platform/PlatformMath.h>
+
+// 볼륨 구름 그림자 맵의 CPU 몫이다(Docs/Design/Renderer 44.5d절 VC4).
+namespace rocks::render {
+
+namespace {
+
+constexpr double ShadowKilometersToCentimeters = 1.0e5;
+constexpr double ShadowCentimetersToKilometers = 1.0e-5;
+constexpr double ShadowCentimetersToMeters = 0.01;
+constexpr double ShadowKilometersToMeters = 1000.0;
+// 셰이더 소멸 자르기(UE SampleExtinctionCoefficients — 44.5b절 [0, 65000])다.
+constexpr double ShadowMaxExtinction = 65000.0;
+
+// 구 교차 해 둘(가까운 것 먼저 — UE RayIntersectSphereSolution)이다. 판별식이 음이면 거짓이다.
+bool ShadowSphereRoots(const Vec3d& origin, const Vec3d& direction, const Vec3d& center,
+                       double radius, double& nearT, double& farT) noexcept {
+    const Vec3d local = origin - center;
+    const double a = Dot(direction, direction);
+    const double b = 2.0 * Dot(direction, local);
+    const double c = Dot(local, local) - radius * radius;
+    const double discriminant = b * b - 4.0 * a * c;
+    if (!(discriminant >= 0.0)) {
+        return false;
+    }
+
+    const double root = platform::PlatformMath::Sqrt(discriminant);
+    nearT = (-b - root) / (2.0 * a);
+    farT = (-b + root) / (2.0 * a);
+    return true;
+}
+
+double ShadowSnapComponent(double value, double snap) noexcept {
+    return platform::PlatformMath::Floor((value + 0.5 * snap) / snap) * snap;
+}
+
+// UE FMath::RoundToFloat(c × h) ÷ h(:1862–1867)다.
+double ShadowSnapToGrid(double component, double halfResolution) noexcept {
+    return platform::PlatformMath::Floor(component * halfResolution + 0.5) / halfResolution;
+}
+
+Vec3d ShadowProject(const Mat4d& matrix, const Vec3d& position, double& z) noexcept {
+    const Vec4d clip = Vec4d::Point(position) * matrix;
+    z = clip.z / clip.w;
+    return Vec3d(clip.x / clip.w, clip.y / clip.w, z);
+}
+
+VolumetricCloudShadowTexel ShadowLerpTexel(const VolumetricCloudShadowTexel& a,
+                                           const VolumetricCloudShadowTexel& b, double t) noexcept {
+    VolumetricCloudShadowTexel result;
+    result.frontDepthKm = a.frontDepthKm + (b.frontDepthKm - a.frontDepthKm) * t;
+    result.meanExtinction = a.meanExtinction + (b.meanExtinction - a.meanExtinction) * t;
+    result.maxOpticalDepth = a.maxOpticalDepth + (b.maxOpticalDepth - a.maxOpticalDepth) * t;
+    return result;
+}
+
+} // namespace
+
+bool VolumetricCloudShadowMapWanted(const RenderLightDesc* light,
+                                    const VolumetricCloudSettings& settings) noexcept {
+    return settings.shadowMap && light != nullptr && light->kind == RenderLightKind::Directional &&
+           light->atmosphereSunLightIndex >= 0 &&
+           static_cast<uint32>(light->atmosphereSunLightIndex) < VolumetricCloudShadowMaxLights &&
+           light->castCloudShadows && light->cloudShadowStrength > 0.0f;
+}
+
+uint32 VolumetricCloudShadowMapResolution(const RenderLightDesc& light,
+                                          const VolumetricCloudSettings& settings) noexcept {
+    // UE는 float 곱을 int32로 버린다(:429).
+    const float scaled = static_cast<float>(VolumetricCloudShadowBaseResolution) *
+                         light.cloudShadowMapResolutionScale;
+    const uint32 resolution = static_cast<uint32>(scaled);
+    return math::Min(resolution, settings.shadowMapMaxResolution);
+}
+
+VolumetricCloudShadowMap VolumetricCloudShadowMapOf(const VolumetricCloudLayer& layer,
+                                                    const RenderLightDesc& light,
+                                                    const VolumetricCloudSettings& settings,
+                                                    const Vec3d& cameraCm,
+                                                    uint64 frameIndex) noexcept {
+    VolumetricCloudShadowMap map;
+    map.resolution = VolumetricCloudShadowMapResolution(light, settings);
+    map.strength = light.cloudShadowStrength;
+    map.depthBias = light.cloudShadowDepthBias;
+    // 광원이 나아가는 방향이다(RenderLightDesc::direction은 광원 쪽).
+    map.traceDirection = -light.direction.NormalizedOr(Vec3d(0.0, 0.0, 1.0));
+    const Vec3d& d = map.traceDirection;
+
+    const double radius =
+        static_cast<double>(light.cloudShadowExtent) * ShadowKilometersToCentimeters;
+    const double lightDistance =
+        settings.shadowMapLightDistanceOverride > 0.0f
+            ? static_cast<double>(settings.shadowMapLightDistanceOverride) *
+                  ShadowKilometersToCentimeters
+            : 2.0 * radius;
+    const double farPlane = 2.0 * lightDistance;
+    map.farDepthKm = farPlane * ShadowCentimetersToKilometers;
+
+    // 기준점은 카메라 아래 행성 표면 점을 snap한 것이다(UE :1835–1845).
+    const Vec3d centerCm = layer.centerKm * ShadowKilometersToCentimeters;
+    const Vec3d planetUp = (cameraCm - centerCm).NormalizedOr(Vec3d(0.0, 0.0, 1.0));
+    Vec3d anchor = centerCm + planetUp * (layer.planetRadiusKm * ShadowKilometersToCentimeters);
+    const double snap =
+        static_cast<double>(settings.shadowMapSnapLength) * ShadowKilometersToCentimeters;
+    anchor = Vec3d(ShadowSnapComponent(anchor.x, snap), ShadowSnapComponent(anchor.y, snap),
+                   ShadowSnapComponent(anchor.z, snap));
+    map.anchorCm = anchor;
+    map.lightPositionCm = anchor - d * lightDistance;
+
+    // UE TLookAtMatrix(광원 위치, 기준점, up)·TReversedZOrthoMatrix(2R, 2R, 1/far, 0)다.
+    const Vec3d up = math::Abs(d.z) > VolumetricCloudShadowUpThreshold ? Vec3d(1.0, 0.0, 0.0)
+                                                                       : Vec3d(0.0, 0.0, 1.0);
+    const Vec3d zAxis = (anchor - map.lightPositionCm).NormalizedOr(d);
+    const Vec3d xAxis = Cross(up, zAxis).NormalizedOr(Vec3d(1.0, 0.0, 0.0));
+    const Vec3d yAxis = Cross(zAxis, xAxis);
+    const Vec3d& eye = map.lightPositionCm;
+    const Mat4d view = Mat4d::FromRows(
+        Vec4d(xAxis.x, yAxis.x, zAxis.x, 0.0), Vec4d(xAxis.y, yAxis.y, zAxis.y, 0.0),
+        Vec4d(xAxis.z, yAxis.z, zAxis.z, 0.0),
+        Vec4d(-Dot(eye, xAxis), -Dot(eye, yAxis), -Dot(eye, zAxis), 1.0));
+    const double width = 2.0 * radius;
+    const Mat4d projection =
+        Mat4d::FromRows(Vec4d(1.0 / width, 0.0, 0.0, 0.0), Vec4d(0.0, 1.0 / width, 0.0, 0.0),
+                        Vec4d(0.0, 0.0, -1.0 / farPlane, 0.0), Vec4d(0.0, 0.0, 1.0, 1.0));
+    Mat4d viewProjection = view * projection;
+    if (settings.shadowMapSnapToPixelGrid && map.resolution > 0) {
+        // world 원점이 pixel 격자에 놓이게 clip을 옮긴다(UE :1854–1880).
+        const double halfResolution =
+            static_cast<double>(map.resolution) * VolumetricCloudShadowPixelGridFactor;
+        double originZ = 0.0;
+        const Vec3d origin = ShadowProject(viewProjection, Vec3d(), originZ);
+        const Vec3d offset(ShadowSnapToGrid(origin.x, halfResolution) - origin.x,
+                           ShadowSnapToGrid(origin.y, halfResolution) - origin.y, 0.0);
+        viewProjection = viewProjection * Mat4d::Translation(offset);
+    }
+
+    map.worldToLightClip = viewProjection;
+    auto inverse = viewProjection.TryInverse();
+    map.lightClipToWorld = inverse ? inverse.Value() : Mat4d::Identity();
+
+    // 지평선의 해는 표본을 늘린다(UE :1890–1895).
+    const double base =
+        math::Max(VolumetricCloudShadowMinSampleCount,
+                  math::Min(VolumetricCloudShadowBaseSampleCount *
+                                static_cast<double>(light.cloudShadowRaySampleCountScale),
+                            static_cast<double>(settings.shadowMapRaySampleMaxCount)));
+    const double horizonScale =
+        math::Max(0.0, static_cast<double>(settings.shadowMapRaySampleHorizonMultiplier) - 1.0);
+    const double cosine = math::Abs(Dot(planetUp, -d));
+    const double horizon =
+        cosine > 0.0 ? math::Clamp(VolumetricCloudShadowHorizonNumerator / cosine, 0.0, 1.0) : 1.0;
+    map.sampleCount = base + horizonScale * base * horizon;
+
+    // 시간 필터가 켜지면 1/2 해상도로 추적하고 오프셋을 돌린다(UE :1788–1809).
+    if (settings.shadowMapTemporalNewFrameWeight < 1.0f) {
+        map.tracingResolution = map.resolution >> 1;
+        map.tracingScale = VolumetricCloudShadowHalfTracingScale;
+        const uint64 status = frameIndex % VolumetricCloudShadowFrameCycle;
+        map.tracingOffset =
+            IntVec2(status == 1 || status == 2 ? 1 : 0, status == 1 || status == 3 ? 1 : 0);
+    } else {
+        map.tracingResolution = map.resolution;
+    }
+
+    return map;
+}
+
+Mat4d VolumetricCloudShadowTranslatedToClip(const VolumetricCloudShadowMap& map,
+                                            const Vec3d& viewCameraCm) noexcept {
+    return Mat4d::Translation(viewCameraCm) * map.worldToLightClip;
+}
+
+Mat4d VolumetricCloudShadowClipToTranslated(const VolumetricCloudShadowMap& map,
+                                            const Vec3d& viewCameraCm) noexcept {
+    return map.lightClipToWorld * Mat4d::Translation(-viewCameraCm);
+}
+
+VolumetricCloudShadowTexel
+EvaluateVolumetricCloudShadowTexel(const VolumetricCloudLayer& layer,
+                                   const VolumetricCloudShadowMap& map, const IntVec2& tracingTexel,
+                                   VolumetricCloudShadowExtinction extinction,
+                                   const void* context) noexcept {
+    VolumetricCloudShadowTexel texel;
+    if (map.resolution == 0) {
+        return texel;
+    }
+
+    // SV 위치(픽셀 + 0.5) × 배율 + 오프셋 → uv → near 평면(clip z 1) world 점이다(UE :2108–2111).
+    const double resolution = static_cast<double>(map.resolution);
+    const double scale = static_cast<double>(map.tracingScale);
+    const double u =
+        ((static_cast<double>(tracingTexel.x) + 0.5) * scale + map.tracingOffset.x) / resolution;
+    const double v =
+        ((static_cast<double>(tracingTexel.y) + 0.5) * scale + map.tracingOffset.y) / resolution;
+    const Vec4d clip(u * 2.0 - 1.0, v * -2.0 + 1.0, 1.0, 1.0);
+    const Vec4d homogeneous = clip * map.lightClipToWorld;
+    const Vec3d nearCm = Vec3d(homogeneous.x, homogeneous.y, homogeneous.z) / homogeneous.w;
+    const Vec3d& d = map.traceDirection;
+
+    const Vec3d originKm = nearCm * ShadowCentimetersToKilometers;
+    double topNear = 0.0;
+    double topFar = 0.0;
+    if (!ShadowSphereRoots(originKm, d, layer.centerKm, layer.topRadiusKm, topNear, topFar)) {
+        texel.frontDepthKm = map.farDepthKm;
+        return texel;
+    }
+
+    double tMin = topNear;
+    double tMax = topFar;
+    double bottomNear = 0.0;
+    double bottomFar = 0.0;
+    if (ShadowSphereRoots(originKm, d, layer.centerKm, layer.bottomRadiusKm, bottomNear,
+                          bottomFar)) {
+        // 둘 다 앞이면 가까운 쪽, 아니면 먼 쪽이다. 바닥이 앞에 있어야 층 위에서 내려오는 광선이고
+        // 아니면 층 아래 안쪽에서 시작이라 (0, 0, 0)이다(UE :2128–2145).
+        double tempTop =
+            topNear > 0.0 && topFar > 0.0 ? math::Min(topNear, topFar) : math::Max(topNear, topFar);
+        const double tempBottom = bottomNear > 0.0 && bottomFar > 0.0
+                                      ? math::Min(bottomNear, bottomFar)
+                                      : math::Max(bottomNear, bottomFar);
+        if (bottomNear > 0.0 && bottomFar > 0.0) {
+            tempTop = math::Max(0.0, math::Min(topNear, topFar));
+        } else {
+            return texel;
+        }
+
+        tMin = math::Min(tempBottom, tempTop);
+        tMax = math::Max(tempBottom, tempTop);
+    }
+
+    tMin = math::Max(0.0, tMin) * ShadowKilometersToCentimeters;
+    tMax = math::Max(0.0, tMax) * ShadowKilometersToCentimeters;
+    const Vec3d onLayer = nearCm + d * tMin;
+
+    const double defaultFar = map.farDepthKm * ShadowKilometersToCentimeters;
+    double nearDepth = defaultFar;
+    double extinctionSum = 0.0;
+    double mediumCount = 0.0;
+    double opticalDepth = 0.0;
+    const double length = tMax - tMin;
+    const double count = map.sampleCount;
+    const double stepMeters = count > 0.0 ? length * ShadowCentimetersToMeters / count : 0.0;
+    for (double t = 0.5; t < count; t += 1.0) {
+        const double sampleT = length * (t / count);
+        double sigma = 0.0;
+        if (extinction != nullptr) {
+            sigma =
+                math::Clamp(extinction(onLayer + d * sampleT, context), 0.0, ShadowMaxExtinction);
+        }
+
+        const bool medium = sigma > 0.0;
+        if (medium) {
+            nearDepth = math::Min(nearDepth, sampleT);
+            mediumCount += 1.0;
+        }
+
+        extinctionSum += sigma;
+        opticalDepth += sigma * stepMeters;
+    }
+
+    // 회색 소멸·광학 깊이에 세기를 곱한다(UE :2211–2215).
+    texel.meanExtinction = map.strength * extinctionSum / math::Max(1.0, mediumCount);
+    texel.maxOpticalDepth = map.strength * opticalDepth;
+    const double front = nearDepth == defaultFar
+                             ? tMax * ShadowCentimetersToKilometers
+                             : (tMin + nearDepth) * ShadowCentimetersToKilometers;
+    texel.frontDepthKm = math::Max(0.0, front + map.depthBias);
+    return texel;
+}
+
+IntVec2 VolumetricCloudShadowFilteredSize(const IntVec2& size) noexcept {
+    return IntVec2(size.x / 2, size.y / 2);
+}
+
+VolumetricCloudShadowTexel
+FilterVolumetricCloudShadowQuad(const VolumetricCloudShadowTexel (&quad)[4]) noexcept {
+    double sum = 0.0;
+    for (const VolumetricCloudShadowTexel& texel : quad) {
+        sum += texel.frontDepthKm;
+    }
+
+    double deviation = 0.0;
+    double meanExtinction = 0.0;
+    double opticalDepth = 0.0;
+    for (const VolumetricCloudShadowTexel& texel : quad) {
+        deviation += math::Abs(texel.frontDepthKm - sum);
+        meanExtinction += texel.meanExtinction;
+        opticalDepth += texel.maxOpticalDepth;
+    }
+
+    // UE는 합을 Mean이라 부르고 합과의 거리 평균을 뺀다 — 깊이가 음수가 아니면 평균과 같다.
+    VolumetricCloudShadowTexel result;
+    result.frontDepthKm = sum - deviation * 0.25;
+    result.meanExtinction = meanExtinction * 0.25;
+    result.maxOpticalDepth = opticalDepth * 0.25;
+    return result;
+}
+
+IntVec2 VolumetricCloudShadowTracingSource(const IntVec2& pixel, uint32 tracingScale) noexcept {
+    const int32 scale = static_cast<int32>(math::Max(tracingScale, 1u));
+    return IntVec2(pixel.x / scale, pixel.y / scale);
+}
+
+double SampleVolumetricCloudShadow(Span<const VolumetricCloudShadowTexel> texels,
+                                   const IntVec2& size, const Mat4d& worldToLightClip,
+                                   double farDepthKm, const Vec3d& position,
+                                   double* opticalDepth) noexcept {
+    if (opticalDepth != nullptr) {
+        *opticalDepth = 0.0;
+    }
+
+    if (size.x <= 0 || size.y <= 0 ||
+        texels.Size() < static_cast<usize>(size.x) * static_cast<usize>(size.y)) {
+        return 1.0;
+    }
+
+    double z = 0.0;
+    const Vec3d clip = ShadowProject(worldToLightClip, position, z);
+    const double u = 0.5 + 0.5 * clip.x;
+    const double v = 0.5 - 0.5 * clip.y;
+    // bilinear·clamp 주소(texel 중심 (i + 0.5) ÷ 크기)다.
+    const double x = u * static_cast<double>(size.x) - 0.5;
+    const double y = v * static_cast<double>(size.y) - 0.5;
+    const double x0 = platform::PlatformMath::Floor(x);
+    const double y0 = platform::PlatformMath::Floor(y);
+    const double fx = x - x0;
+    const double fy = y - y0;
+    auto at = [&](double column, double row) noexcept -> const VolumetricCloudShadowTexel& {
+        const int32 cx =
+            static_cast<int32>(math::Clamp(column, 0.0, static_cast<double>(size.x - 1)));
+        const int32 cy = static_cast<int32>(math::Clamp(row, 0.0, static_cast<double>(size.y - 1)));
+        return texels[static_cast<usize>(cy) * static_cast<usize>(size.x) + static_cast<usize>(cx)];
+    };
+    const VolumetricCloudShadowTexel top = ShadowLerpTexel(at(x0, y0), at(x0 + 1.0, y0), fx);
+    const VolumetricCloudShadowTexel bottom =
+        ShadowLerpTexel(at(x0, y0 + 1.0), at(x0 + 1.0, y0 + 1.0), fx);
+    const VolumetricCloudShadowTexel data = ShadowLerpTexel(top, bottom, fy);
+
+    // UE GetCloudVolumetricShadow(VolumetricCloudCommon.ush:54–68)다.
+    const double sampleDepthKm = math::Clamp(1.0 - z, 0.0, 1.0) * farDepthKm;
+    double depth = data.meanExtinction * math::Max(0.0, sampleDepthKm - data.frontDepthKm) *
+                   ShadowKilometersToMeters;
+    depth = math::Min(data.maxOpticalDepth, depth);
+    if (opticalDepth != nullptr) {
+        *opticalDepth = depth;
+    }
+
+    return math::Clamp(platform::PlatformMath::Exp(-depth), 0.0, 1.0);
+}
+
+} // namespace rocks::render

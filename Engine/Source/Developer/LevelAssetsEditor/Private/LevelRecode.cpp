@@ -12,6 +12,8 @@
 #include <World/LevelStrip.h>
 #include <World/World.h>
 
+#include "LevelScriptBind.h"
+
 namespace rocks::level_detail {
 
 namespace {
@@ -137,7 +139,9 @@ Result<void> RecodeLevelBodyCooked(Allocator& allocator, ObjectRegistry& registr
                                    ContextId context, StringView use, LevelBodyEncodeResult& out,
                                    LevelRecodeReport& report,
                                    const LevelRecodePlacements* placements,
-                                   const LevelRecodeNodeCheck* nodeCheck) noexcept {
+                                   const LevelRecodeNodeCheck* nodeCheck,
+                                   const LevelRecodeComponentData* componentData,
+                                   const LevelScriptRegistryBinder* binder) noexcept {
     report = LevelRecodeReport{};
     RegistryOptions options;
     options.names = registry.Names();
@@ -148,7 +152,14 @@ Result<void> RecodeLevelBodyCooked(Allocator& allocator, ObjectRegistry& registr
     // 임시 Registry의 객체 접근은 그 Registry 문맥으로 한다 — 바깥 scope가 남으면 WrongContext다.
     ObjectAccessScope scope(access);
     ErrorCode error = ErrorCode::None;
-    {
+    // Sparks 클래스 객체를 만들 수 있게 runtime을 묶는다(03-SaveLoad.ko.md 3.7절 LP8a).
+    bool bound = false;
+    if (auto bindResult = BindLevelScriptRegistry(binder, temporary, asset, use, bound);
+        !bindResult) {
+        error = bindResult.Error();
+    }
+
+    if (error == ErrorCode::None) {
         WorldBodyLoadOptions load;
         load.configuration = ClassDefaultsConfiguration::Editor;
         load.diagnostic = &report.code;
@@ -161,14 +172,29 @@ Result<void> RecodeLevelBodyCooked(Allocator& allocator, ObjectRegistry& registr
         } else {
             ConstructionContext transaction(temporary, access);
             auto root = CommitLevelBody(*stage.Value(), transaction, {});
+            // componentData 행의 노드는 Strip 전에 찾는다(07-ComponentData.ko.md 7.4절 — Strip
+            // 뒤에는 "Strip이 뺐다"와 "원래 없다"를 가를 수 없다).
+            ErrorCode located = ErrorCode::None;
+            if (root && componentData != nullptr && componentData->locate != nullptr) {
+                if (auto locatedRows = componentData->locate(
+                        temporary, access, root.Value().Handle(), componentData->user);
+                    !locatedRows) {
+                    located = locatedRows.Error();
+                }
+            }
+
             // 쿠킹 검증(06-World 6.2·6.4절)은 Strip이 배열을 고치기 전에 한 번 돌리고 위반을
             // found로 돌려준다 — 그것을 에셋 진단으로 낸다.
             Array<LevelDiagnostic> found(allocator);
             Result<LevelStripResult> stripped =
-                root ? StripEditorOnlyLevelObjects(temporary, access, root.Value().Handle(), found)
-                     : Result<LevelStripResult>::Failure(root.Error());
+                !root ? Result<LevelStripResult>::Failure(root.Error())
+                : located != ErrorCode::None
+                    ? Result<LevelStripResult>::Failure(located)
+                    : StripEditorOnlyLevelObjects(temporary, access, root.Value().Handle(), found);
             if (!root) {
                 error = root.Error();
+            } else if (located != ErrorCode::None) {
+                error = located;
             } else if (!stripped) {
                 if (stripped.Error() == ErrorCode::InvalidArgument && !found.IsEmpty()) {
                     LogLevelDiagnostics(asset, LevelCheckPoint::Cook, found.View());
@@ -234,14 +260,28 @@ Result<void> RecodeLevelBodyCooked(Allocator& allocator, ObjectRegistry& registr
                             error = checked.Error();
                         }
                     }
+
+                    // componentData 행 쿠킹(07-ComponentData.ko.md 7.4절 — 임시 Registry가 살아
+                    // 있는 동안, 실린 노드만).
+                    if (error == ErrorCode::None && componentData != nullptr &&
+                        componentData->cook != nullptr) {
+                        if (auto cooked = componentData->cook(
+                                temporary, access, level, out.nodes.View(), componentData->user);
+                            !cooked) {
+                            error = cooked.Error();
+                        }
+                    }
                 }
             }
         }
     }
 
-    if (auto closed = temporary.Shutdown(access); !closed && error == ErrorCode::None) {
+    auto closed = temporary.Shutdown(access);
+    if (!closed && error == ErrorCode::None) {
         error = closed.Error();
     }
+
+    ReleaseLevelScriptRegistry(binder, temporary, bound, closed.IsOk(), asset, use);
 
     return error == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(error);
 }

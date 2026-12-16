@@ -1,0 +1,4015 @@
+// TransformStack_Rotation: rotation library function (Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.15-ParticleSpawnModules.ko.md PU4f2b2).
+// Asset id ef038e5f-5ecf-42ed-af88-1c0fe137bd36.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Function"
+  },
+  "version": {
+    "id": "bbf6080d-68fd-4e2d-a91b-a27cada7cd76",
+    "properties": {
+      "version.major": 1,
+      "libraryVisibility": "Unexposed",
+      "description": "Rotates a vector and its normal, tangent and bitangent by the chosen rotation mode: coordinate space, axis and angle, yaw / pitch / roll, quaternion or matrix.",
+      "moduleUsageMask": 249,
+      "numericOutputTypeSelection": "Largest"
+    }
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "6ea61a2e-7542-4e02-9230-8ab27670a529",
+    "graphs": [
+      {
+        "id": "6ea61a2e-7542-4e02-9230-8ab27670a529",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "2e139385-8451-4074-8774-4729ef391426",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Parameter Map",
+                "type": "parameterMap",
+                "defaultValue": "",
+                "callSortPriority": 1,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": -120.0
+            }
+          },
+          {
+            "id": "911d99ce-1c2f-418e-b8c6-4f87e720080e",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Input Vector",
+                "type": "vec3",
+                "defaultValue": "AAAAAAAAAAAAAAAA",
+                "callSortPriority": 2,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 160.0
+            }
+          },
+          {
+            "id": "e3b984d0-a499-4873-85f8-885fdb5e1c2a",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Input Normal",
+                "type": "vec3",
+                "defaultValue": "AAAAAAAAAAAAAAAA",
+                "callSortPriority": 12,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 960.0
+            }
+          },
+          {
+            "id": "c8a37feb-582f-4de7-9f96-3c73010f2536",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Input Tangent",
+                "type": "vec3",
+                "defaultValue": "AAAAAAAAAAAAAAAA",
+                "callSortPriority": 13,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 1040.0
+            }
+          },
+          {
+            "id": "5a2d5694-b82a-40bf-8ab4-e26ce77041fc",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Input Bitangent",
+                "type": "vec3",
+                "defaultValue": "AAAAAAAAAAAAAAAA",
+                "callSortPriority": 14,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 1120.0
+            }
+          },
+          {
+            "id": "00364453-2769-4b3a-8dd8-56e32dbbe066",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Rotation Coordinate Space",
+                "type": "PlumeCoordinateSpace",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 3,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 240.0
+            }
+          },
+          {
+            "id": "a42cb9eb-1928-4c68-bed0-8ff965411529",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Yaw / Pitch / Roll",
+                "type": "vec3",
+                "defaultValue": "AAAAAAAAAAAAAAAA",
+                "callSortPriority": 4,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 320.0
+            }
+          },
+          {
+            "id": "0de4209b-717d-4b2b-8937-7b5b650c4234",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Rotation Axis",
+                "type": "vec3",
+                "defaultValue": "AACAPwAAAAAAAAAA",
+                "callSortPriority": 5,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 400.0
+            }
+          },
+          {
+            "id": "7dd802e7-0f7f-42de-ae6f-3d7310b925fe",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Rotation Angle",
+                "type": "float",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 6,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 480.0
+            }
+          },
+          {
+            "id": "62fa0399-1da4-4065-9232-9d0350884b2e",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Rotation Quaternion",
+                "type": "quat",
+                "defaultValue": "AAAAAAAAAAAAAAAAAACAPw==",
+                "callSortPriority": 7,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 560.0
+            }
+          },
+          {
+            "id": "3da319f4-7251-4542-bb3c-b80d30edc824",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Invert Rotation Quaternion",
+                "type": "bool",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 8,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 640.0
+            }
+          },
+          {
+            "id": "b1a41aec-edee-4c73-8ad9-9d67fd09e160",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Additional Yaw / Pitch / Roll",
+                "type": "vec3",
+                "defaultValue": "AAAAAAAAAAAAAAAA",
+                "callSortPriority": 9,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 720.0
+            }
+          },
+          {
+            "id": "a464dacd-9b30-482d-9247-12a213ac4e62",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Rotation Matrix",
+                "type": "matrix",
+                "defaultValue": "AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPw==",
+                "callSortPriority": 10,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 800.0
+            }
+          },
+          {
+            "id": "91742dae-b4e2-46b3-a8d7-6a3de8f2de1a",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Rotation Mode",
+                "type": "PlumeRotationMode",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": -10,
+                "isStatic": true,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": -240.0
+            }
+          },
+          {
+            "id": "ed9e45e9-d7db-49b9-b552-8365ada02667",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Additional Quaternion Rotation",
+                "type": "bool",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 0,
+                "isStatic": true,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": -320.0
+            }
+          },
+          {
+            "id": "813f1cb3-717a-41c9-9b87-171d0dd024f6",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": false,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Engine.Owner.SystemXAxis",
+                "type": "vec3",
+                "defaultValue": "",
+                "callSortPriority": 0,
+                "isStatic": false,
+                "usage": "SystemConstant",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 1500.0
+            }
+          },
+          {
+            "id": "21c349bd-3e26-42c7-8eb3-a424264c63df",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": false,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Engine.Owner.SystemYAxis",
+                "type": "vec3",
+                "defaultValue": "",
+                "callSortPriority": 0,
+                "isStatic": false,
+                "usage": "SystemConstant",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 1580.0
+            }
+          },
+          {
+            "id": "828e963f-fcfe-4c42-ba6e-7bdafe1619f1",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": false,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Engine.Owner.SystemZAxis",
+                "type": "vec3",
+                "defaultValue": "",
+                "callSortPriority": 0,
+                "isStatic": false,
+                "usage": "SystemConstant",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 1660.0
+            }
+          },
+          {
+            "id": "27687870-a133-4d82-88c3-8a08dc666fdb",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "TransformVector",
+                "script": "89cbc8bc-a519-4f44-a1a5-0d8ac6db47c3",
+                "scriptVersion": "9fee3880-21d4-4065-93f2-b87f7a8c91c7",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "InVector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Source Space",
+                    "type": "PlumeCoordinateSpace",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Destination Space",
+                    "type": "PlumeCoordinateSpace",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Apply Scale",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "OutVector",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Destination Space": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Apply Scale": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 400.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "6ca1cf14-2f68-4f4e-a2f1-da16f23efef2",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "TransformVector001",
+                "script": "89cbc8bc-a519-4f44-a1a5-0d8ac6db47c3",
+                "scriptVersion": "9fee3880-21d4-4065-93f2-b87f7a8c91c7",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "InVector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Source Space",
+                    "type": "PlumeCoordinateSpace",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Destination Space",
+                    "type": "PlumeCoordinateSpace",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Apply Scale",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "OutVector",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Destination Space": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Apply Scale": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 400.0,
+              "y": 80.0
+            }
+          },
+          {
+            "id": "d187548c-3244-4e92-9478-167e3f36b750",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "TransformVector002",
+                "script": "89cbc8bc-a519-4f44-a1a5-0d8ac6db47c3",
+                "scriptVersion": "9fee3880-21d4-4065-93f2-b87f7a8c91c7",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "InVector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Source Space",
+                    "type": "PlumeCoordinateSpace",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Destination Space",
+                    "type": "PlumeCoordinateSpace",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Apply Scale",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "OutVector",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Destination Space": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Apply Scale": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 400.0,
+              "y": 160.0
+            }
+          },
+          {
+            "id": "f4814591-29f2-4ffc-9268-99a5a5ac53f6",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "TransformVector003",
+                "script": "89cbc8bc-a519-4f44-a1a5-0d8ac6db47c3",
+                "scriptVersion": "9fee3880-21d4-4065-93f2-b87f7a8c91c7",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "InVector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Source Space",
+                    "type": "PlumeCoordinateSpace",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Destination Space",
+                    "type": "PlumeCoordinateSpace",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Apply Scale",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "OutVector",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Destination Space": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Apply Scale": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 400.0,
+              "y": 240.0
+            }
+          },
+          {
+            "id": "f999ee63-ca1f-4b83-b114-8476392c178b",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "DirectionAndLengthSafe",
+                "script": "5b3c1e15-8e30-4d50-98c8-18f975b5dd57",
+                "scriptVersion": "fc250ee1-6d9f-469a-aee0-4d8ef4a55c1d",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Fallback Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Threshold",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Direction",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Length",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Below Threshold",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Fallback Vector": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAIA/"
+                }
+              },
+              "Threshold": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "rMUnNw=="
+                }
+              }
+            },
+            "layout": {
+              "x": 400.0,
+              "y": 400.0
+            }
+          },
+          {
+            "id": "d56919c1-ed85-46b5-b024-adc724f8a77c",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "TransformVector004",
+                "script": "89cbc8bc-a519-4f44-a1a5-0d8ac6db47c3",
+                "scriptVersion": "9fee3880-21d4-4065-93f2-b87f7a8c91c7",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "InVector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Source Space",
+                    "type": "PlumeCoordinateSpace",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Destination Space",
+                    "type": "PlumeCoordinateSpace",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Apply Scale",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "OutVector",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Destination Space": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Apply Scale": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 650.0,
+              "y": 400.0
+            }
+          },
+          {
+            "id": "9ea14936-7d56-403c-af4f-b233e89737c7",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "DirectionAndLengthSafe001",
+                "script": "5b3c1e15-8e30-4d50-98c8-18f975b5dd57",
+                "scriptVersion": "fc250ee1-6d9f-469a-aee0-4d8ef4a55c1d",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Fallback Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Threshold",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Direction",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Length",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Below Threshold",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Fallback Vector": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPwAAAAAAAAAA"
+                }
+              },
+              "Threshold": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "rMUnNw=="
+                }
+              },
+              "Vector": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAIA/"
+                }
+              }
+            },
+            "layout": {
+              "x": 900.0,
+              "y": 320.0
+            }
+          },
+          {
+            "id": "44bfc152-c96b-46f1-b8be-b1c2f5ee1f17",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "DirectionAndLengthSafe002",
+                "script": "5b3c1e15-8e30-4d50-98c8-18f975b5dd57",
+                "scriptVersion": "fc250ee1-6d9f-469a-aee0-4d8ef4a55c1d",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Fallback Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Threshold",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Direction",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Length",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Below Threshold",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Fallback Vector": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPwAAAAAAAAAA"
+                }
+              },
+              "Threshold": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "rMUnNw=="
+                }
+              }
+            },
+            "layout": {
+              "x": 900.0,
+              "y": 400.0
+            }
+          },
+          {
+            "id": "afc99312-3111-4acb-8016-6bd98de25430",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "FindQuatBetween",
+                "script": "e5e5fc68-c064-46a5-969a-92c7622d88c3",
+                "scriptVersion": "461fc80d-0b9e-4ccb-85dc-616f5aea26d2",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "From",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "To",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "NewOutput",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 1150.0,
+              "y": 360.0
+            }
+          },
+          {
+            "id": "21e77459-c903-4b17-b6da-ff664df508e2",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "AngleUnitConverter",
+                "script": "88c6db2b-4a94-40f1-b92f-7d74196ccddf",
+                "scriptVersion": "5be5a065-93fd-4b82-8e74-c3145142587a",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Angle",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Angle Input",
+                    "type": "PlumeAngleInput",
+                    "isStatic": true
+                  },
+                  {
+                    "name": "Angle Output",
+                    "type": "PlumeAngleInput",
+                    "isStatic": true
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "ConvertedAngle",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Angle Input": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Angle Output": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AgAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 400.0,
+              "y": 480.0
+            }
+          },
+          {
+            "id": "d828f938-aa5d-4020-89f8-050034171ba3",
+            "type": "Plume.CustomCode",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCustomCodeNodeProperties",
+              "value": {
+                "code": "AxisAngle = float4(0.0f, 0.0f, 1.0f, Angle);",
+                "gpuOnly": false,
+                "expression": false,
+                "inputs": [
+                  {
+                    "name": "Angle",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "AxisAngle",
+                    "type": "vec4",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 650.0,
+              "y": 480.0
+            }
+          },
+          {
+            "id": "851fe4ba-6562-48eb-ac34-6ac81e23466e",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "AxisAngleToQuaternion",
+                "script": "d544a9c9-72d1-43ab-9c47-df52c2b8527e",
+                "scriptVersion": "1b4649b9-0f8c-4d02-b940-1da4d5eae628",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Axis Angle",
+                    "type": "vec4",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Normalize Axis",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Quaternion",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Normalize Axis": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "/////w=="
+                }
+              }
+            },
+            "layout": {
+              "x": 900.0,
+              "y": 480.0
+            }
+          },
+          {
+            "id": "5eae6d5c-0fb2-424d-88b0-21e98d028de6",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "MultiplyQuaternion",
+                "script": "18fa62c0-f9c3-451a-bb36-aea490bcff81",
+                "scriptVersion": "a3968fa3-9d10-49ed-9c54-dbc511f528e8",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Quaternion A",
+                    "type": "quat",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Quaternion B",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Quaternion",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 1400.0,
+              "y": 400.0
+            }
+          },
+          {
+            "id": "77ddd657-9323-47b5-81d4-fff48fec7f85",
+            "type": "Plume.Select",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeSelectNodeProperties",
+              "value": {
+                "selectorType": "PlumeCoordinateSpace",
+                "caseCount": 2,
+                "outputs": [
+                  {
+                    "name": "X",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Y",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Z",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "X if Simulation": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPwAAAAAAAAAA"
+                }
+              },
+              "X if Local": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPwAAAAAAAAAA"
+                }
+              },
+              "Y if Simulation": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAgD8AAAAA"
+                }
+              },
+              "Y if Local": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAgD8AAAAA"
+                }
+              },
+              "Z if Simulation": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAIA/"
+                }
+              },
+              "Z if Local": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAIA/"
+                }
+              }
+            },
+            "layout": {
+              "x": 400.0,
+              "y": 640.0
+            }
+          },
+          {
+            "id": "316afdc8-a95d-4bcc-a9d5-4c408877efd6",
+            "type": "Plume.Select",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeSelectNodeProperties",
+              "value": {
+                "selectorType": "PlumeCoordinateSpace",
+                "caseCount": 2,
+                "outputs": [
+                  {
+                    "name": "X",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Y",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Z",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "X if Simulation": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPwAAAAAAAAAA"
+                }
+              },
+              "X if World": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPwAAAAAAAAAA"
+                }
+              },
+              "Y if Simulation": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAgD8AAAAA"
+                }
+              },
+              "Y if World": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAgD8AAAAA"
+                }
+              },
+              "Z if Simulation": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAIA/"
+                }
+              },
+              "Z if World": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAIA/"
+                }
+              }
+            },
+            "layout": {
+              "x": 400.0,
+              "y": 760.0
+            }
+          },
+          {
+            "id": "2b9cd7f2-97bd-4273-bf46-64dd7d8bd01a",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Bool",
+                "enumType": "",
+                "caseCount": 2,
+                "inputParameter": "",
+                "exposeAsPin": false,
+                "switchConstant": "Emitter.LocalSpace",
+                "outputs": [
+                  {
+                    "name": "X",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Y",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Z",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 650.0,
+              "y": 700.0
+            }
+          },
+          {
+            "id": "54bc19c8-f92c-489b-b0e5-fa61e63aee04",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "MakeQuaternionFrom3BasisVectors",
+                "script": "bf2b1c4a-620f-41a5-be81-bf62fb32c916",
+                "scriptVersion": "1c3bd3e6-7a79-46b1-b387-12455403da91",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "X Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Y Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Z Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Quat",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 900.0,
+              "y": 700.0
+            }
+          },
+          {
+            "id": "d2e3e89e-377c-481d-ab6b-c4bf66e243fc",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "InvertQuaternion",
+                "script": "462f5660-0bac-4863-98f1-bb17db3922ff",
+                "scriptVersion": "7e955c6a-d343-4b73-a7f5-cc44ae8eb4c4",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Quat A",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Quaternion",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 1150.0,
+              "y": 700.0
+            }
+          },
+          {
+            "id": "23c03f40-ad14-42bf-be82-8c8c5f5a1e84",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Bool",
+                "enumType": "",
+                "caseCount": 2,
+                "inputParameter": "",
+                "exposeAsPin": false,
+                "switchConstant": "Emitter.LocalSpace",
+                "outputs": [
+                  {
+                    "name": "Quat",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 1400.0,
+              "y": 700.0
+            }
+          },
+          {
+            "id": "fa688212-0f87-4fd9-8e1b-b82daaaa3537",
+            "type": "Plume.CustomCode",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCustomCodeNodeProperties",
+              "value": {
+                "code": "Yaw = Angles.x;\nPitch = Angles.y;\nRoll = Angles.z;",
+                "gpuOnly": false,
+                "expression": false,
+                "inputs": [
+                  {
+                    "name": "Angles",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Yaw",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Pitch",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Roll",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 400.0,
+              "y": 880.0
+            }
+          },
+          {
+            "id": "b81acdb1-90bc-4ab7-8ef8-964af798038b",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "AngleUnitConverter001",
+                "script": "88c6db2b-4a94-40f1-b92f-7d74196ccddf",
+                "scriptVersion": "5be5a065-93fd-4b82-8e74-c3145142587a",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Angle",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Angle Input",
+                    "type": "PlumeAngleInput",
+                    "isStatic": true
+                  },
+                  {
+                    "name": "Angle Output",
+                    "type": "PlumeAngleInput",
+                    "isStatic": true
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "ConvertedAngle",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Angle Input": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Angle Output": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AQAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 650.0,
+              "y": 880.0
+            }
+          },
+          {
+            "id": "0f255d11-dab8-43ba-ae07-67958544e06d",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "AngleUnitConverter002",
+                "script": "88c6db2b-4a94-40f1-b92f-7d74196ccddf",
+                "scriptVersion": "5be5a065-93fd-4b82-8e74-c3145142587a",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Angle",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Angle Input",
+                    "type": "PlumeAngleInput",
+                    "isStatic": true
+                  },
+                  {
+                    "name": "Angle Output",
+                    "type": "PlumeAngleInput",
+                    "isStatic": true
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "ConvertedAngle",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Angle Input": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Angle Output": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AQAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 650.0,
+              "y": 960.0
+            }
+          },
+          {
+            "id": "8ed49f73-7f81-49a5-89ce-32308eefbb23",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "AngleUnitConverter003",
+                "script": "88c6db2b-4a94-40f1-b92f-7d74196ccddf",
+                "scriptVersion": "5be5a065-93fd-4b82-8e74-c3145142587a",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Angle",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Angle Input",
+                    "type": "PlumeAngleInput",
+                    "isStatic": true
+                  },
+                  {
+                    "name": "Angle Output",
+                    "type": "PlumeAngleInput",
+                    "isStatic": true
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "ConvertedAngle",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Angle Input": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Angle Output": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AQAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 650.0,
+              "y": 1040.0
+            }
+          },
+          {
+            "id": "1f86166f-fd21-4fcc-a79a-f674ad342b4d",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "XYZRotationToQuaternion",
+                "script": "4998161b-5634-43d5-a3ca-eb6043598aed",
+                "scriptVersion": "ad6fdb35-88c0-449d-81ee-47bf724b53fb",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "X",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Y",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Z",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Quaternion",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 900.0,
+              "y": 880.0
+            }
+          },
+          {
+            "id": "c478f7bf-e320-4314-8d79-59b7babfe378",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "MultiplyQuaternion001",
+                "script": "18fa62c0-f9c3-451a-bb36-aea490bcff81",
+                "scriptVersion": "a3968fa3-9d10-49ed-9c54-dbc511f528e8",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Quaternion A",
+                    "type": "quat",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Quaternion B",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Quaternion",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 1650.0,
+              "y": 760.0
+            }
+          },
+          {
+            "id": "58b4c72b-5390-4320-bd6e-47f89cd2a947",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "InvertQuaternion001",
+                "script": "462f5660-0bac-4863-98f1-bb17db3922ff",
+                "scriptVersion": "7e955c6a-d343-4b73-a7f5-cc44ae8eb4c4",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Quat A",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Quaternion",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 400.0,
+              "y": 1120.0
+            }
+          },
+          {
+            "id": "4e58403a-04fa-4a03-9942-5b65c76a5f6b",
+            "type": "Plume.Select",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeSelectNodeProperties",
+              "value": {
+                "selectorType": "bool",
+                "caseCount": 2,
+                "outputs": [
+                  {
+                    "name": "Quat",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 650.0,
+              "y": 1120.0
+            }
+          },
+          {
+            "id": "d032d9d5-8834-421f-b39b-2380929c65dd",
+            "type": "Plume.CustomCode",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCustomCodeNodeProperties",
+              "value": {
+                "code": "Yaw = Angles.x;\nPitch = Angles.y;\nRoll = Angles.z;",
+                "gpuOnly": false,
+                "expression": false,
+                "inputs": [
+                  {
+                    "name": "Angles",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Yaw",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Pitch",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Roll",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 400.0,
+              "y": 1200.0
+            }
+          },
+          {
+            "id": "e55e7a9d-764c-42e4-9ce4-a89dd593568f",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "AngleUnitConverter004",
+                "script": "88c6db2b-4a94-40f1-b92f-7d74196ccddf",
+                "scriptVersion": "5be5a065-93fd-4b82-8e74-c3145142587a",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Angle",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Angle Input",
+                    "type": "PlumeAngleInput",
+                    "isStatic": true
+                  },
+                  {
+                    "name": "Angle Output",
+                    "type": "PlumeAngleInput",
+                    "isStatic": true
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "ConvertedAngle",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Angle Input": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Angle Output": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AQAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 650.0,
+              "y": 1200.0
+            }
+          },
+          {
+            "id": "0362f762-f299-41e8-93b9-4fc3eceb779d",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "AngleUnitConverter005",
+                "script": "88c6db2b-4a94-40f1-b92f-7d74196ccddf",
+                "scriptVersion": "5be5a065-93fd-4b82-8e74-c3145142587a",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Angle",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Angle Input",
+                    "type": "PlumeAngleInput",
+                    "isStatic": true
+                  },
+                  {
+                    "name": "Angle Output",
+                    "type": "PlumeAngleInput",
+                    "isStatic": true
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "ConvertedAngle",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Angle Input": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Angle Output": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AQAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 650.0,
+              "y": 1280.0
+            }
+          },
+          {
+            "id": "40772344-c2af-4089-ba99-c36faba434fe",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "AngleUnitConverter006",
+                "script": "88c6db2b-4a94-40f1-b92f-7d74196ccddf",
+                "scriptVersion": "5be5a065-93fd-4b82-8e74-c3145142587a",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Angle",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Angle Input",
+                    "type": "PlumeAngleInput",
+                    "isStatic": true
+                  },
+                  {
+                    "name": "Angle Output",
+                    "type": "PlumeAngleInput",
+                    "isStatic": true
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "ConvertedAngle",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Angle Input": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Angle Output": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AQAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 650.0,
+              "y": 1360.0
+            }
+          },
+          {
+            "id": "5eed9950-85d9-4698-b518-66c95eae09f2",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "XYZRotationToQuaternion001",
+                "script": "4998161b-5634-43d5-a3ca-eb6043598aed",
+                "scriptVersion": "ad6fdb35-88c0-449d-81ee-47bf724b53fb",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "X",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Y",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Z",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Quaternion",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 900.0,
+              "y": 1200.0
+            }
+          },
+          {
+            "id": "5b3ce846-449d-41bf-b097-94ae03725f0a",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "MultiplyQuaternion002",
+                "script": "18fa62c0-f9c3-451a-bb36-aea490bcff81",
+                "scriptVersion": "a3968fa3-9d10-49ed-9c54-dbc511f528e8",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Quaternion A",
+                    "type": "quat",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Quaternion B",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Quaternion",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 1150.0,
+              "y": 1160.0
+            }
+          },
+          {
+            "id": "d97725f2-a2c6-4900-b438-3040fa25b8b3",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Bool",
+                "enumType": "",
+                "caseCount": 2,
+                "inputParameter": "Additional Quaternion Rotation",
+                "exposeAsPin": false,
+                "switchConstant": "",
+                "outputs": [
+                  {
+                    "name": "Quat",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 1400.0,
+              "y": 1120.0
+            }
+          },
+          {
+            "id": "e2ed990d-ccfd-4bde-8bb2-5a6d58401ba6",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Enum",
+                "enumType": "PlumeRotationMode",
+                "caseCount": 2,
+                "inputParameter": "Rotation Mode",
+                "exposeAsPin": false,
+                "switchConstant": "",
+                "outputs": [
+                  {
+                    "name": "TransformedVector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "TransformedNormal",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "TransformedTangent",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "TransformedBitangent",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 2200.0,
+              "y": 400.0
+            }
+          },
+          {
+            "id": "e38126f5-11c3-4892-be68-0d0500fb7855",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "MultiplyVectorWithQuaternion",
+                "script": "d3f77936-b4d3-48c1-9d83-71043d7a9593",
+                "scriptVersion": "40805781-557b-4e2c-a20e-49e90897311d",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Quaternion",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 1900.0,
+              "y": 520.0
+            }
+          },
+          {
+            "id": "4e0dff6b-1754-430c-b19d-3d6a31024c82",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "MultiplyVectorWithQuaternion001",
+                "script": "d3f77936-b4d3-48c1-9d83-71043d7a9593",
+                "scriptVersion": "40805781-557b-4e2c-a20e-49e90897311d",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Quaternion",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 1900.0,
+              "y": 840.0
+            }
+          },
+          {
+            "id": "b40eb3e3-35d0-486e-9468-6352e68b0f02",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "MultiplyVectorWithQuaternion002",
+                "script": "d3f77936-b4d3-48c1-9d83-71043d7a9593",
+                "scriptVersion": "40805781-557b-4e2c-a20e-49e90897311d",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Quaternion",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 1900.0,
+              "y": 1160.0
+            }
+          },
+          {
+            "id": "8e6514e2-1d6b-4e9e-aff2-bc6ec6931889",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Matrix::TransformVector"
+              }
+            },
+            "layout": {
+              "x": 1900.0,
+              "y": 1500.0
+            }
+          },
+          {
+            "id": "a8d30b3f-799a-409d-ab59-7918f4e29028",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "MultiplyVectorWithQuaternion003",
+                "script": "d3f77936-b4d3-48c1-9d83-71043d7a9593",
+                "scriptVersion": "40805781-557b-4e2c-a20e-49e90897311d",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Quaternion",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 1900.0,
+              "y": 600.0
+            }
+          },
+          {
+            "id": "29ca4f2f-34e6-4a1e-8ac5-800e5a36250f",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "MultiplyVectorWithQuaternion004",
+                "script": "d3f77936-b4d3-48c1-9d83-71043d7a9593",
+                "scriptVersion": "40805781-557b-4e2c-a20e-49e90897311d",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Quaternion",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 1900.0,
+              "y": 920.0
+            }
+          },
+          {
+            "id": "0e11f45c-7998-4110-aed6-dfed7eb53b77",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "MultiplyVectorWithQuaternion005",
+                "script": "d3f77936-b4d3-48c1-9d83-71043d7a9593",
+                "scriptVersion": "40805781-557b-4e2c-a20e-49e90897311d",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Quaternion",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 1900.0,
+              "y": 1240.0
+            }
+          },
+          {
+            "id": "c823091f-5a9a-4f52-81a7-29238c3e72c9",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Matrix::TransformVector"
+              }
+            },
+            "layout": {
+              "x": 1900.0,
+              "y": 1580.0
+            }
+          },
+          {
+            "id": "0a1628d6-bdc3-47ff-a79f-28be92268de4",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "MultiplyVectorWithQuaternion006",
+                "script": "d3f77936-b4d3-48c1-9d83-71043d7a9593",
+                "scriptVersion": "40805781-557b-4e2c-a20e-49e90897311d",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Quaternion",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 1900.0,
+              "y": 680.0
+            }
+          },
+          {
+            "id": "9c5d56f0-6993-47d8-9895-78cbf6b90759",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "MultiplyVectorWithQuaternion007",
+                "script": "d3f77936-b4d3-48c1-9d83-71043d7a9593",
+                "scriptVersion": "40805781-557b-4e2c-a20e-49e90897311d",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Quaternion",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 1900.0,
+              "y": 1000.0
+            }
+          },
+          {
+            "id": "a0dc5278-6a65-4967-992c-c421c76193fe",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "MultiplyVectorWithQuaternion008",
+                "script": "d3f77936-b4d3-48c1-9d83-71043d7a9593",
+                "scriptVersion": "40805781-557b-4e2c-a20e-49e90897311d",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Quaternion",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 1900.0,
+              "y": 1320.0
+            }
+          },
+          {
+            "id": "ea14c794-5ae9-4ecb-a705-e371b07c32d7",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Matrix::TransformVector"
+              }
+            },
+            "layout": {
+              "x": 1900.0,
+              "y": 1660.0
+            }
+          },
+          {
+            "id": "fa80a21a-5349-4c53-a640-afeedaa7d2bd",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "MultiplyVectorWithQuaternion009",
+                "script": "d3f77936-b4d3-48c1-9d83-71043d7a9593",
+                "scriptVersion": "40805781-557b-4e2c-a20e-49e90897311d",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Quaternion",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 1900.0,
+              "y": 760.0
+            }
+          },
+          {
+            "id": "22e856c2-342a-4cbc-a7ba-de33f59b1587",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "MultiplyVectorWithQuaternion010",
+                "script": "d3f77936-b4d3-48c1-9d83-71043d7a9593",
+                "scriptVersion": "40805781-557b-4e2c-a20e-49e90897311d",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Quaternion",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 1900.0,
+              "y": 1080.0
+            }
+          },
+          {
+            "id": "a2a161af-1248-4adf-b4e6-da08b0d4c792",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "MultiplyVectorWithQuaternion011",
+                "script": "d3f77936-b4d3-48c1-9d83-71043d7a9593",
+                "scriptVersion": "40805781-557b-4e2c-a20e-49e90897311d",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Quaternion",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 1900.0,
+              "y": 1400.0
+            }
+          },
+          {
+            "id": "314e433f-fe66-4ac6-bed1-192049492e64",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Matrix::TransformVector"
+              }
+            },
+            "layout": {
+              "x": 1900.0,
+              "y": 1740.0
+            }
+          },
+          {
+            "id": "30d6daa8-7a40-4cdf-a748-e52a0ba20b47",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "TransformedVector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "TransformedNormal",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "TransformedTangent",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "TransformedBitangent",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ],
+                "role": "Function",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 2500.0,
+              "y": 400.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "911d99ce-1c2f-418e-b8c6-4f87e720080e",
+              "Output"
+            ],
+            "to": [
+              "27687870-a133-4d82-88c3-8a08dc666fdb",
+              "InVector"
+            ]
+          },
+          {
+            "from": [
+              "00364453-2769-4b3a-8dd8-56e32dbbe066",
+              "Output"
+            ],
+            "to": [
+              "27687870-a133-4d82-88c3-8a08dc666fdb",
+              "Source Space"
+            ]
+          },
+          {
+            "from": [
+              "e3b984d0-a499-4873-85f8-885fdb5e1c2a",
+              "Output"
+            ],
+            "to": [
+              "6ca1cf14-2f68-4f4e-a2f1-da16f23efef2",
+              "InVector"
+            ]
+          },
+          {
+            "from": [
+              "00364453-2769-4b3a-8dd8-56e32dbbe066",
+              "Output"
+            ],
+            "to": [
+              "6ca1cf14-2f68-4f4e-a2f1-da16f23efef2",
+              "Source Space"
+            ]
+          },
+          {
+            "from": [
+              "c8a37feb-582f-4de7-9f96-3c73010f2536",
+              "Output"
+            ],
+            "to": [
+              "d187548c-3244-4e92-9478-167e3f36b750",
+              "InVector"
+            ]
+          },
+          {
+            "from": [
+              "00364453-2769-4b3a-8dd8-56e32dbbe066",
+              "Output"
+            ],
+            "to": [
+              "d187548c-3244-4e92-9478-167e3f36b750",
+              "Source Space"
+            ]
+          },
+          {
+            "from": [
+              "5a2d5694-b82a-40bf-8ab4-e26ce77041fc",
+              "Output"
+            ],
+            "to": [
+              "f4814591-29f2-4ffc-9268-99a5a5ac53f6",
+              "InVector"
+            ]
+          },
+          {
+            "from": [
+              "00364453-2769-4b3a-8dd8-56e32dbbe066",
+              "Output"
+            ],
+            "to": [
+              "f4814591-29f2-4ffc-9268-99a5a5ac53f6",
+              "Source Space"
+            ]
+          },
+          {
+            "from": [
+              "0de4209b-717d-4b2b-8937-7b5b650c4234",
+              "Output"
+            ],
+            "to": [
+              "f999ee63-ca1f-4b83-b114-8476392c178b",
+              "Vector"
+            ]
+          },
+          {
+            "from": [
+              "f999ee63-ca1f-4b83-b114-8476392c178b",
+              "Direction"
+            ],
+            "to": [
+              "d56919c1-ed85-46b5-b024-adc724f8a77c",
+              "InVector"
+            ]
+          },
+          {
+            "from": [
+              "00364453-2769-4b3a-8dd8-56e32dbbe066",
+              "Output"
+            ],
+            "to": [
+              "d56919c1-ed85-46b5-b024-adc724f8a77c",
+              "Source Space"
+            ]
+          },
+          {
+            "from": [
+              "d56919c1-ed85-46b5-b024-adc724f8a77c",
+              "OutVector"
+            ],
+            "to": [
+              "44bfc152-c96b-46f1-b8be-b1c2f5ee1f17",
+              "Vector"
+            ]
+          },
+          {
+            "from": [
+              "9ea14936-7d56-403c-af4f-b233e89737c7",
+              "Direction"
+            ],
+            "to": [
+              "afc99312-3111-4acb-8016-6bd98de25430",
+              "From"
+            ]
+          },
+          {
+            "from": [
+              "44bfc152-c96b-46f1-b8be-b1c2f5ee1f17",
+              "Direction"
+            ],
+            "to": [
+              "afc99312-3111-4acb-8016-6bd98de25430",
+              "To"
+            ]
+          },
+          {
+            "from": [
+              "7dd802e7-0f7f-42de-ae6f-3d7310b925fe",
+              "Output"
+            ],
+            "to": [
+              "21e77459-c903-4b17-b6da-ff664df508e2",
+              "Angle"
+            ]
+          },
+          {
+            "from": [
+              "21e77459-c903-4b17-b6da-ff664df508e2",
+              "ConvertedAngle"
+            ],
+            "to": [
+              "d828f938-aa5d-4020-89f8-050034171ba3",
+              "Angle"
+            ]
+          },
+          {
+            "from": [
+              "d828f938-aa5d-4020-89f8-050034171ba3",
+              "AxisAngle"
+            ],
+            "to": [
+              "851fe4ba-6562-48eb-ac34-6ac81e23466e",
+              "Axis Angle"
+            ]
+          },
+          {
+            "from": [
+              "afc99312-3111-4acb-8016-6bd98de25430",
+              "NewOutput"
+            ],
+            "to": [
+              "5eae6d5c-0fb2-424d-88b0-21e98d028de6",
+              "Quaternion A"
+            ]
+          },
+          {
+            "from": [
+              "851fe4ba-6562-48eb-ac34-6ac81e23466e",
+              "Quaternion"
+            ],
+            "to": [
+              "5eae6d5c-0fb2-424d-88b0-21e98d028de6",
+              "Quaternion B"
+            ]
+          },
+          {
+            "from": [
+              "00364453-2769-4b3a-8dd8-56e32dbbe066",
+              "Output"
+            ],
+            "to": [
+              "77ddd657-9323-47b5-81d4-fff48fec7f85",
+              "Selector"
+            ]
+          },
+          {
+            "from": [
+              "813f1cb3-717a-41c9-9b87-171d0dd024f6",
+              "Output"
+            ],
+            "to": [
+              "77ddd657-9323-47b5-81d4-fff48fec7f85",
+              "X if World"
+            ]
+          },
+          {
+            "from": [
+              "21c349bd-3e26-42c7-8eb3-a424264c63df",
+              "Output"
+            ],
+            "to": [
+              "77ddd657-9323-47b5-81d4-fff48fec7f85",
+              "Y if World"
+            ]
+          },
+          {
+            "from": [
+              "828e963f-fcfe-4c42-ba6e-7bdafe1619f1",
+              "Output"
+            ],
+            "to": [
+              "77ddd657-9323-47b5-81d4-fff48fec7f85",
+              "Z if World"
+            ]
+          },
+          {
+            "from": [
+              "00364453-2769-4b3a-8dd8-56e32dbbe066",
+              "Output"
+            ],
+            "to": [
+              "316afdc8-a95d-4bcc-a9d5-4c408877efd6",
+              "Selector"
+            ]
+          },
+          {
+            "from": [
+              "813f1cb3-717a-41c9-9b87-171d0dd024f6",
+              "Output"
+            ],
+            "to": [
+              "316afdc8-a95d-4bcc-a9d5-4c408877efd6",
+              "X if Local"
+            ]
+          },
+          {
+            "from": [
+              "21c349bd-3e26-42c7-8eb3-a424264c63df",
+              "Output"
+            ],
+            "to": [
+              "316afdc8-a95d-4bcc-a9d5-4c408877efd6",
+              "Y if Local"
+            ]
+          },
+          {
+            "from": [
+              "828e963f-fcfe-4c42-ba6e-7bdafe1619f1",
+              "Output"
+            ],
+            "to": [
+              "316afdc8-a95d-4bcc-a9d5-4c408877efd6",
+              "Z if Local"
+            ]
+          },
+          {
+            "from": [
+              "77ddd657-9323-47b5-81d4-fff48fec7f85",
+              "X"
+            ],
+            "to": [
+              "2b9cd7f2-97bd-4273-bf46-64dd7d8bd01a",
+              "X if true"
+            ]
+          },
+          {
+            "from": [
+              "316afdc8-a95d-4bcc-a9d5-4c408877efd6",
+              "X"
+            ],
+            "to": [
+              "2b9cd7f2-97bd-4273-bf46-64dd7d8bd01a",
+              "X if false"
+            ]
+          },
+          {
+            "from": [
+              "77ddd657-9323-47b5-81d4-fff48fec7f85",
+              "Y"
+            ],
+            "to": [
+              "2b9cd7f2-97bd-4273-bf46-64dd7d8bd01a",
+              "Y if true"
+            ]
+          },
+          {
+            "from": [
+              "316afdc8-a95d-4bcc-a9d5-4c408877efd6",
+              "Y"
+            ],
+            "to": [
+              "2b9cd7f2-97bd-4273-bf46-64dd7d8bd01a",
+              "Y if false"
+            ]
+          },
+          {
+            "from": [
+              "77ddd657-9323-47b5-81d4-fff48fec7f85",
+              "Z"
+            ],
+            "to": [
+              "2b9cd7f2-97bd-4273-bf46-64dd7d8bd01a",
+              "Z if true"
+            ]
+          },
+          {
+            "from": [
+              "316afdc8-a95d-4bcc-a9d5-4c408877efd6",
+              "Z"
+            ],
+            "to": [
+              "2b9cd7f2-97bd-4273-bf46-64dd7d8bd01a",
+              "Z if false"
+            ]
+          },
+          {
+            "from": [
+              "2b9cd7f2-97bd-4273-bf46-64dd7d8bd01a",
+              "X"
+            ],
+            "to": [
+              "54bc19c8-f92c-489b-b0e5-fa61e63aee04",
+              "X Vector"
+            ]
+          },
+          {
+            "from": [
+              "2b9cd7f2-97bd-4273-bf46-64dd7d8bd01a",
+              "Y"
+            ],
+            "to": [
+              "54bc19c8-f92c-489b-b0e5-fa61e63aee04",
+              "Y Vector"
+            ]
+          },
+          {
+            "from": [
+              "2b9cd7f2-97bd-4273-bf46-64dd7d8bd01a",
+              "Z"
+            ],
+            "to": [
+              "54bc19c8-f92c-489b-b0e5-fa61e63aee04",
+              "Z Vector"
+            ]
+          },
+          {
+            "from": [
+              "54bc19c8-f92c-489b-b0e5-fa61e63aee04",
+              "Quat"
+            ],
+            "to": [
+              "d2e3e89e-377c-481d-ab6b-c4bf66e243fc",
+              "Quat A"
+            ]
+          },
+          {
+            "from": [
+              "d2e3e89e-377c-481d-ab6b-c4bf66e243fc",
+              "Quaternion"
+            ],
+            "to": [
+              "23c03f40-ad14-42bf-be82-8c8c5f5a1e84",
+              "Quat if true"
+            ]
+          },
+          {
+            "from": [
+              "54bc19c8-f92c-489b-b0e5-fa61e63aee04",
+              "Quat"
+            ],
+            "to": [
+              "23c03f40-ad14-42bf-be82-8c8c5f5a1e84",
+              "Quat if false"
+            ]
+          },
+          {
+            "from": [
+              "a42cb9eb-1928-4c68-bed0-8ff965411529",
+              "Output"
+            ],
+            "to": [
+              "fa688212-0f87-4fd9-8e1b-b82daaaa3537",
+              "Angles"
+            ]
+          },
+          {
+            "from": [
+              "fa688212-0f87-4fd9-8e1b-b82daaaa3537",
+              "Roll"
+            ],
+            "to": [
+              "b81acdb1-90bc-4ab7-8ef8-964af798038b",
+              "Angle"
+            ]
+          },
+          {
+            "from": [
+              "fa688212-0f87-4fd9-8e1b-b82daaaa3537",
+              "Pitch"
+            ],
+            "to": [
+              "0f255d11-dab8-43ba-ae07-67958544e06d",
+              "Angle"
+            ]
+          },
+          {
+            "from": [
+              "fa688212-0f87-4fd9-8e1b-b82daaaa3537",
+              "Yaw"
+            ],
+            "to": [
+              "8ed49f73-7f81-49a5-89ce-32308eefbb23",
+              "Angle"
+            ]
+          },
+          {
+            "from": [
+              "b81acdb1-90bc-4ab7-8ef8-964af798038b",
+              "ConvertedAngle"
+            ],
+            "to": [
+              "1f86166f-fd21-4fcc-a79a-f674ad342b4d",
+              "X"
+            ]
+          },
+          {
+            "from": [
+              "0f255d11-dab8-43ba-ae07-67958544e06d",
+              "ConvertedAngle"
+            ],
+            "to": [
+              "1f86166f-fd21-4fcc-a79a-f674ad342b4d",
+              "Y"
+            ]
+          },
+          {
+            "from": [
+              "8ed49f73-7f81-49a5-89ce-32308eefbb23",
+              "ConvertedAngle"
+            ],
+            "to": [
+              "1f86166f-fd21-4fcc-a79a-f674ad342b4d",
+              "Z"
+            ]
+          },
+          {
+            "from": [
+              "23c03f40-ad14-42bf-be82-8c8c5f5a1e84",
+              "Quat"
+            ],
+            "to": [
+              "c478f7bf-e320-4314-8d79-59b7babfe378",
+              "Quaternion A"
+            ]
+          },
+          {
+            "from": [
+              "1f86166f-fd21-4fcc-a79a-f674ad342b4d",
+              "Quaternion"
+            ],
+            "to": [
+              "c478f7bf-e320-4314-8d79-59b7babfe378",
+              "Quaternion B"
+            ]
+          },
+          {
+            "from": [
+              "62fa0399-1da4-4065-9232-9d0350884b2e",
+              "Output"
+            ],
+            "to": [
+              "58b4c72b-5390-4320-bd6e-47f89cd2a947",
+              "Quat A"
+            ]
+          },
+          {
+            "from": [
+              "58b4c72b-5390-4320-bd6e-47f89cd2a947",
+              "Quaternion"
+            ],
+            "to": [
+              "4e58403a-04fa-4a03-9942-5b65c76a5f6b",
+              "Quat if True"
+            ]
+          },
+          {
+            "from": [
+              "62fa0399-1da4-4065-9232-9d0350884b2e",
+              "Output"
+            ],
+            "to": [
+              "4e58403a-04fa-4a03-9942-5b65c76a5f6b",
+              "Quat if False"
+            ]
+          },
+          {
+            "from": [
+              "3da319f4-7251-4542-bb3c-b80d30edc824",
+              "Output"
+            ],
+            "to": [
+              "4e58403a-04fa-4a03-9942-5b65c76a5f6b",
+              "Selector"
+            ]
+          },
+          {
+            "from": [
+              "b1a41aec-edee-4c73-8ad9-9d67fd09e160",
+              "Output"
+            ],
+            "to": [
+              "d032d9d5-8834-421f-b39b-2380929c65dd",
+              "Angles"
+            ]
+          },
+          {
+            "from": [
+              "d032d9d5-8834-421f-b39b-2380929c65dd",
+              "Roll"
+            ],
+            "to": [
+              "e55e7a9d-764c-42e4-9ce4-a89dd593568f",
+              "Angle"
+            ]
+          },
+          {
+            "from": [
+              "d032d9d5-8834-421f-b39b-2380929c65dd",
+              "Pitch"
+            ],
+            "to": [
+              "0362f762-f299-41e8-93b9-4fc3eceb779d",
+              "Angle"
+            ]
+          },
+          {
+            "from": [
+              "d032d9d5-8834-421f-b39b-2380929c65dd",
+              "Yaw"
+            ],
+            "to": [
+              "40772344-c2af-4089-ba99-c36faba434fe",
+              "Angle"
+            ]
+          },
+          {
+            "from": [
+              "e55e7a9d-764c-42e4-9ce4-a89dd593568f",
+              "ConvertedAngle"
+            ],
+            "to": [
+              "5eed9950-85d9-4698-b518-66c95eae09f2",
+              "X"
+            ]
+          },
+          {
+            "from": [
+              "0362f762-f299-41e8-93b9-4fc3eceb779d",
+              "ConvertedAngle"
+            ],
+            "to": [
+              "5eed9950-85d9-4698-b518-66c95eae09f2",
+              "Y"
+            ]
+          },
+          {
+            "from": [
+              "40772344-c2af-4089-ba99-c36faba434fe",
+              "ConvertedAngle"
+            ],
+            "to": [
+              "5eed9950-85d9-4698-b518-66c95eae09f2",
+              "Z"
+            ]
+          },
+          {
+            "from": [
+              "4e58403a-04fa-4a03-9942-5b65c76a5f6b",
+              "Quat"
+            ],
+            "to": [
+              "5b3ce846-449d-41bf-b097-94ae03725f0a",
+              "Quaternion A"
+            ]
+          },
+          {
+            "from": [
+              "5eed9950-85d9-4698-b518-66c95eae09f2",
+              "Quaternion"
+            ],
+            "to": [
+              "5b3ce846-449d-41bf-b097-94ae03725f0a",
+              "Quaternion B"
+            ]
+          },
+          {
+            "from": [
+              "5b3ce846-449d-41bf-b097-94ae03725f0a",
+              "Quaternion"
+            ],
+            "to": [
+              "d97725f2-a2c6-4900-b438-3040fa25b8b3",
+              "Quat if true"
+            ]
+          },
+          {
+            "from": [
+              "4e58403a-04fa-4a03-9942-5b65c76a5f6b",
+              "Quat"
+            ],
+            "to": [
+              "d97725f2-a2c6-4900-b438-3040fa25b8b3",
+              "Quat if false"
+            ]
+          },
+          {
+            "from": [
+              "27687870-a133-4d82-88c3-8a08dc666fdb",
+              "OutVector"
+            ],
+            "to": [
+              "e2ed990d-ccfd-4bde-8bb2-5a6d58401ba6",
+              "TransformedVector if Default"
+            ]
+          },
+          {
+            "from": [
+              "911d99ce-1c2f-418e-b8c6-4f87e720080e",
+              "Output"
+            ],
+            "to": [
+              "e38126f5-11c3-4892-be68-0d0500fb7855",
+              "Vector"
+            ]
+          },
+          {
+            "from": [
+              "5eae6d5c-0fb2-424d-88b0-21e98d028de6",
+              "Quaternion"
+            ],
+            "to": [
+              "e38126f5-11c3-4892-be68-0d0500fb7855",
+              "Quaternion"
+            ]
+          },
+          {
+            "from": [
+              "e38126f5-11c3-4892-be68-0d0500fb7855",
+              "Vector#Out"
+            ],
+            "to": [
+              "e2ed990d-ccfd-4bde-8bb2-5a6d58401ba6",
+              "TransformedVector if AxisAngle"
+            ]
+          },
+          {
+            "from": [
+              "911d99ce-1c2f-418e-b8c6-4f87e720080e",
+              "Output"
+            ],
+            "to": [
+              "4e0dff6b-1754-430c-b19d-3d6a31024c82",
+              "Vector"
+            ]
+          },
+          {
+            "from": [
+              "c478f7bf-e320-4314-8d79-59b7babfe378",
+              "Quaternion"
+            ],
+            "to": [
+              "4e0dff6b-1754-430c-b19d-3d6a31024c82",
+              "Quaternion"
+            ]
+          },
+          {
+            "from": [
+              "4e0dff6b-1754-430c-b19d-3d6a31024c82",
+              "Vector#Out"
+            ],
+            "to": [
+              "e2ed990d-ccfd-4bde-8bb2-5a6d58401ba6",
+              "TransformedVector if YawPitchRoll"
+            ]
+          },
+          {
+            "from": [
+              "911d99ce-1c2f-418e-b8c6-4f87e720080e",
+              "Output"
+            ],
+            "to": [
+              "b40eb3e3-35d0-486e-9468-6352e68b0f02",
+              "Vector"
+            ]
+          },
+          {
+            "from": [
+              "d97725f2-a2c6-4900-b438-3040fa25b8b3",
+              "Quat"
+            ],
+            "to": [
+              "b40eb3e3-35d0-486e-9468-6352e68b0f02",
+              "Quaternion"
+            ]
+          },
+          {
+            "from": [
+              "b40eb3e3-35d0-486e-9468-6352e68b0f02",
+              "Vector#Out"
+            ],
+            "to": [
+              "e2ed990d-ccfd-4bde-8bb2-5a6d58401ba6",
+              "TransformedVector if Quaternion"
+            ]
+          },
+          {
+            "from": [
+              "a464dacd-9b30-482d-9247-12a213ac4e62",
+              "Output"
+            ],
+            "to": [
+              "8e6514e2-1d6b-4e9e-aff2-bc6ec6931889",
+              "M"
+            ]
+          },
+          {
+            "from": [
+              "911d99ce-1c2f-418e-b8c6-4f87e720080e",
+              "Output"
+            ],
+            "to": [
+              "8e6514e2-1d6b-4e9e-aff2-bc6ec6931889",
+              "V"
+            ]
+          },
+          {
+            "from": [
+              "8e6514e2-1d6b-4e9e-aff2-bc6ec6931889",
+              "Result"
+            ],
+            "to": [
+              "e2ed990d-ccfd-4bde-8bb2-5a6d58401ba6",
+              "TransformedVector if Matrix"
+            ]
+          },
+          {
+            "from": [
+              "911d99ce-1c2f-418e-b8c6-4f87e720080e",
+              "Output"
+            ],
+            "to": [
+              "e2ed990d-ccfd-4bde-8bb2-5a6d58401ba6",
+              "TransformedVector if None"
+            ]
+          },
+          {
+            "from": [
+              "6ca1cf14-2f68-4f4e-a2f1-da16f23efef2",
+              "OutVector"
+            ],
+            "to": [
+              "e2ed990d-ccfd-4bde-8bb2-5a6d58401ba6",
+              "TransformedNormal if Default"
+            ]
+          },
+          {
+            "from": [
+              "e3b984d0-a499-4873-85f8-885fdb5e1c2a",
+              "Output"
+            ],
+            "to": [
+              "a8d30b3f-799a-409d-ab59-7918f4e29028",
+              "Vector"
+            ]
+          },
+          {
+            "from": [
+              "5eae6d5c-0fb2-424d-88b0-21e98d028de6",
+              "Quaternion"
+            ],
+            "to": [
+              "a8d30b3f-799a-409d-ab59-7918f4e29028",
+              "Quaternion"
+            ]
+          },
+          {
+            "from": [
+              "a8d30b3f-799a-409d-ab59-7918f4e29028",
+              "Vector#Out"
+            ],
+            "to": [
+              "e2ed990d-ccfd-4bde-8bb2-5a6d58401ba6",
+              "TransformedNormal if AxisAngle"
+            ]
+          },
+          {
+            "from": [
+              "e3b984d0-a499-4873-85f8-885fdb5e1c2a",
+              "Output"
+            ],
+            "to": [
+              "29ca4f2f-34e6-4a1e-8ac5-800e5a36250f",
+              "Vector"
+            ]
+          },
+          {
+            "from": [
+              "c478f7bf-e320-4314-8d79-59b7babfe378",
+              "Quaternion"
+            ],
+            "to": [
+              "29ca4f2f-34e6-4a1e-8ac5-800e5a36250f",
+              "Quaternion"
+            ]
+          },
+          {
+            "from": [
+              "29ca4f2f-34e6-4a1e-8ac5-800e5a36250f",
+              "Vector#Out"
+            ],
+            "to": [
+              "e2ed990d-ccfd-4bde-8bb2-5a6d58401ba6",
+              "TransformedNormal if YawPitchRoll"
+            ]
+          },
+          {
+            "from": [
+              "e3b984d0-a499-4873-85f8-885fdb5e1c2a",
+              "Output"
+            ],
+            "to": [
+              "0e11f45c-7998-4110-aed6-dfed7eb53b77",
+              "Vector"
+            ]
+          },
+          {
+            "from": [
+              "d97725f2-a2c6-4900-b438-3040fa25b8b3",
+              "Quat"
+            ],
+            "to": [
+              "0e11f45c-7998-4110-aed6-dfed7eb53b77",
+              "Quaternion"
+            ]
+          },
+          {
+            "from": [
+              "0e11f45c-7998-4110-aed6-dfed7eb53b77",
+              "Vector#Out"
+            ],
+            "to": [
+              "e2ed990d-ccfd-4bde-8bb2-5a6d58401ba6",
+              "TransformedNormal if Quaternion"
+            ]
+          },
+          {
+            "from": [
+              "a464dacd-9b30-482d-9247-12a213ac4e62",
+              "Output"
+            ],
+            "to": [
+              "c823091f-5a9a-4f52-81a7-29238c3e72c9",
+              "M"
+            ]
+          },
+          {
+            "from": [
+              "e3b984d0-a499-4873-85f8-885fdb5e1c2a",
+              "Output"
+            ],
+            "to": [
+              "c823091f-5a9a-4f52-81a7-29238c3e72c9",
+              "V"
+            ]
+          },
+          {
+            "from": [
+              "c823091f-5a9a-4f52-81a7-29238c3e72c9",
+              "Result"
+            ],
+            "to": [
+              "e2ed990d-ccfd-4bde-8bb2-5a6d58401ba6",
+              "TransformedNormal if Matrix"
+            ]
+          },
+          {
+            "from": [
+              "e3b984d0-a499-4873-85f8-885fdb5e1c2a",
+              "Output"
+            ],
+            "to": [
+              "e2ed990d-ccfd-4bde-8bb2-5a6d58401ba6",
+              "TransformedNormal if None"
+            ]
+          },
+          {
+            "from": [
+              "d187548c-3244-4e92-9478-167e3f36b750",
+              "OutVector"
+            ],
+            "to": [
+              "e2ed990d-ccfd-4bde-8bb2-5a6d58401ba6",
+              "TransformedTangent if Default"
+            ]
+          },
+          {
+            "from": [
+              "c8a37feb-582f-4de7-9f96-3c73010f2536",
+              "Output"
+            ],
+            "to": [
+              "0a1628d6-bdc3-47ff-a79f-28be92268de4",
+              "Vector"
+            ]
+          },
+          {
+            "from": [
+              "5eae6d5c-0fb2-424d-88b0-21e98d028de6",
+              "Quaternion"
+            ],
+            "to": [
+              "0a1628d6-bdc3-47ff-a79f-28be92268de4",
+              "Quaternion"
+            ]
+          },
+          {
+            "from": [
+              "0a1628d6-bdc3-47ff-a79f-28be92268de4",
+              "Vector#Out"
+            ],
+            "to": [
+              "e2ed990d-ccfd-4bde-8bb2-5a6d58401ba6",
+              "TransformedTangent if AxisAngle"
+            ]
+          },
+          {
+            "from": [
+              "c8a37feb-582f-4de7-9f96-3c73010f2536",
+              "Output"
+            ],
+            "to": [
+              "9c5d56f0-6993-47d8-9895-78cbf6b90759",
+              "Vector"
+            ]
+          },
+          {
+            "from": [
+              "c478f7bf-e320-4314-8d79-59b7babfe378",
+              "Quaternion"
+            ],
+            "to": [
+              "9c5d56f0-6993-47d8-9895-78cbf6b90759",
+              "Quaternion"
+            ]
+          },
+          {
+            "from": [
+              "9c5d56f0-6993-47d8-9895-78cbf6b90759",
+              "Vector#Out"
+            ],
+            "to": [
+              "e2ed990d-ccfd-4bde-8bb2-5a6d58401ba6",
+              "TransformedTangent if YawPitchRoll"
+            ]
+          },
+          {
+            "from": [
+              "c8a37feb-582f-4de7-9f96-3c73010f2536",
+              "Output"
+            ],
+            "to": [
+              "a0dc5278-6a65-4967-992c-c421c76193fe",
+              "Vector"
+            ]
+          },
+          {
+            "from": [
+              "d97725f2-a2c6-4900-b438-3040fa25b8b3",
+              "Quat"
+            ],
+            "to": [
+              "a0dc5278-6a65-4967-992c-c421c76193fe",
+              "Quaternion"
+            ]
+          },
+          {
+            "from": [
+              "a0dc5278-6a65-4967-992c-c421c76193fe",
+              "Vector#Out"
+            ],
+            "to": [
+              "e2ed990d-ccfd-4bde-8bb2-5a6d58401ba6",
+              "TransformedTangent if Quaternion"
+            ]
+          },
+          {
+            "from": [
+              "a464dacd-9b30-482d-9247-12a213ac4e62",
+              "Output"
+            ],
+            "to": [
+              "ea14c794-5ae9-4ecb-a705-e371b07c32d7",
+              "M"
+            ]
+          },
+          {
+            "from": [
+              "c8a37feb-582f-4de7-9f96-3c73010f2536",
+              "Output"
+            ],
+            "to": [
+              "ea14c794-5ae9-4ecb-a705-e371b07c32d7",
+              "V"
+            ]
+          },
+          {
+            "from": [
+              "ea14c794-5ae9-4ecb-a705-e371b07c32d7",
+              "Result"
+            ],
+            "to": [
+              "e2ed990d-ccfd-4bde-8bb2-5a6d58401ba6",
+              "TransformedTangent if Matrix"
+            ]
+          },
+          {
+            "from": [
+              "c8a37feb-582f-4de7-9f96-3c73010f2536",
+              "Output"
+            ],
+            "to": [
+              "e2ed990d-ccfd-4bde-8bb2-5a6d58401ba6",
+              "TransformedTangent if None"
+            ]
+          },
+          {
+            "from": [
+              "f4814591-29f2-4ffc-9268-99a5a5ac53f6",
+              "OutVector"
+            ],
+            "to": [
+              "e2ed990d-ccfd-4bde-8bb2-5a6d58401ba6",
+              "TransformedBitangent if Default"
+            ]
+          },
+          {
+            "from": [
+              "5a2d5694-b82a-40bf-8ab4-e26ce77041fc",
+              "Output"
+            ],
+            "to": [
+              "fa80a21a-5349-4c53-a640-afeedaa7d2bd",
+              "Vector"
+            ]
+          },
+          {
+            "from": [
+              "5eae6d5c-0fb2-424d-88b0-21e98d028de6",
+              "Quaternion"
+            ],
+            "to": [
+              "fa80a21a-5349-4c53-a640-afeedaa7d2bd",
+              "Quaternion"
+            ]
+          },
+          {
+            "from": [
+              "fa80a21a-5349-4c53-a640-afeedaa7d2bd",
+              "Vector#Out"
+            ],
+            "to": [
+              "e2ed990d-ccfd-4bde-8bb2-5a6d58401ba6",
+              "TransformedBitangent if AxisAngle"
+            ]
+          },
+          {
+            "from": [
+              "5a2d5694-b82a-40bf-8ab4-e26ce77041fc",
+              "Output"
+            ],
+            "to": [
+              "22e856c2-342a-4cbc-a7ba-de33f59b1587",
+              "Vector"
+            ]
+          },
+          {
+            "from": [
+              "c478f7bf-e320-4314-8d79-59b7babfe378",
+              "Quaternion"
+            ],
+            "to": [
+              "22e856c2-342a-4cbc-a7ba-de33f59b1587",
+              "Quaternion"
+            ]
+          },
+          {
+            "from": [
+              "22e856c2-342a-4cbc-a7ba-de33f59b1587",
+              "Vector#Out"
+            ],
+            "to": [
+              "e2ed990d-ccfd-4bde-8bb2-5a6d58401ba6",
+              "TransformedBitangent if YawPitchRoll"
+            ]
+          },
+          {
+            "from": [
+              "5a2d5694-b82a-40bf-8ab4-e26ce77041fc",
+              "Output"
+            ],
+            "to": [
+              "a2a161af-1248-4adf-b4e6-da08b0d4c792",
+              "Vector"
+            ]
+          },
+          {
+            "from": [
+              "d97725f2-a2c6-4900-b438-3040fa25b8b3",
+              "Quat"
+            ],
+            "to": [
+              "a2a161af-1248-4adf-b4e6-da08b0d4c792",
+              "Quaternion"
+            ]
+          },
+          {
+            "from": [
+              "a2a161af-1248-4adf-b4e6-da08b0d4c792",
+              "Vector#Out"
+            ],
+            "to": [
+              "e2ed990d-ccfd-4bde-8bb2-5a6d58401ba6",
+              "TransformedBitangent if Quaternion"
+            ]
+          },
+          {
+            "from": [
+              "a464dacd-9b30-482d-9247-12a213ac4e62",
+              "Output"
+            ],
+            "to": [
+              "314e433f-fe66-4ac6-bed1-192049492e64",
+              "M"
+            ]
+          },
+          {
+            "from": [
+              "5a2d5694-b82a-40bf-8ab4-e26ce77041fc",
+              "Output"
+            ],
+            "to": [
+              "314e433f-fe66-4ac6-bed1-192049492e64",
+              "V"
+            ]
+          },
+          {
+            "from": [
+              "314e433f-fe66-4ac6-bed1-192049492e64",
+              "Result"
+            ],
+            "to": [
+              "e2ed990d-ccfd-4bde-8bb2-5a6d58401ba6",
+              "TransformedBitangent if Matrix"
+            ]
+          },
+          {
+            "from": [
+              "5a2d5694-b82a-40bf-8ab4-e26ce77041fc",
+              "Output"
+            ],
+            "to": [
+              "e2ed990d-ccfd-4bde-8bb2-5a6d58401ba6",
+              "TransformedBitangent if None"
+            ]
+          },
+          {
+            "from": [
+              "e2ed990d-ccfd-4bde-8bb2-5a6d58401ba6",
+              "TransformedVector"
+            ],
+            "to": [
+              "30d6daa8-7a40-4cdf-a748-e52a0ba20b47",
+              "TransformedVector"
+            ]
+          },
+          {
+            "from": [
+              "e2ed990d-ccfd-4bde-8bb2-5a6d58401ba6",
+              "TransformedNormal"
+            ],
+            "to": [
+              "30d6daa8-7a40-4cdf-a748-e52a0ba20b47",
+              "TransformedNormal"
+            ]
+          },
+          {
+            "from": [
+              "e2ed990d-ccfd-4bde-8bb2-5a6d58401ba6",
+              "TransformedTangent"
+            ],
+            "to": [
+              "30d6daa8-7a40-4cdf-a748-e52a0ba20b47",
+              "TransformedTangent"
+            ]
+          },
+          {
+            "from": [
+              "e2ed990d-ccfd-4bde-8bb2-5a6d58401ba6",
+              "TransformedBitangent"
+            ],
+            "to": [
+              "30d6daa8-7a40-4cdf-a748-e52a0ba20b47",
+              "TransformedBitangent"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

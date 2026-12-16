@@ -49,8 +49,8 @@ enum class InspectorNodeKind : uint8 {
 };
 
 // 행 마디 하나다(Docs/Design/RocksStrata 29.3절 InspectorNode). 경로는 표의 단계 저장소 안
-// 범위(pathStart·pathCount — 기준 타입 기준 PropertyPath)이고, field·toolTip·internalName은 기준
-// 타입 lease가 지키는 스키마를 가리킨다(원본이 lease를 쥐는 동안 유효하다).
+// 범위(pathStart·pathCount — 기준 타입 기준 PropertyPath)이고, field·internalName은 기준 타입
+// lease가 지키는 스키마를 가리킨다(원본이 lease를 쥐는 동안 유효하다).
 struct InspectorNode {
     explicit InspectorNode(Allocator& allocator) noexcept
         : children(allocator), displayName(allocator), persistId(allocator), keyText(allocator),
@@ -76,12 +76,19 @@ struct InspectorNode {
     bool countKnown = false;
     // Optional·Instanced 마디의 지을 때 모양이다(다시 읽기가 견준다 — 29장 ST6b3c 세부 3·4).
     InspectorShape shape{};
+    // 원문 이름 글자다(묶음 찾기·편집 Transaction 제목·구획 이름·struct 글자 복사의 성분 이름 —
+    // 표시는 nameText). 남은 원소 수 행은 비어 있다.
     String displayName;
     String persistId;
     // Key 마디(Set 원소)의 키 글자다(값 칸 — 지을 때 읽은 키).
     String keyText;
     StringView internalName{};
-    StringView toolTip{};
+    // 격자에 넘기는 이름·툴팁 Text다(짓기가 마디를 만들 때 한 번 — Describe마다 만들지 않는다,
+    // Docs/Design/Localization 6.2절 "LZ5a3 구현 규칙" LZ5a3b1): 필드는 메타데이터 Text, 범주·
+    // 묶음은 CategoryText(범주 없는 필드의 범주는 TypeDisplayName), 객체 구획 행은 레이아웃 Loc,
+    // 원소·키 행은 값 Text, 남은 원소 수 행은 복수 서식. 툴팁이 없으면 빈 Text다.
+    Text nameText{};
+    Text toolTipText{};
     bool advanced = false;
     bool readOnly = false;
     // 행 hook 상태다(InspectorEditGate — ReadValues가 채운다, 31장 세부 14 c1): hook이 읽기

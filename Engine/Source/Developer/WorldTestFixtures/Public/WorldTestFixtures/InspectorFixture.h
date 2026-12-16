@@ -30,12 +30,14 @@ struct InspectorProbeTint {
     ROCKS_PROPERTY(Edit) float green = 1.0f;
 };
 
-// enum 값 칸 fixture다(29.5절 — 표시 이름 있는 열거자, 숨김 열거자는 콤보에 없다).
+// enum 값 칸 fixture다(29.5절 — 표시 이름 있는 열거자, 숨김 열거자는 콤보에 없다). 숨김 뒤의
+// 열거자(Pause)는 선택지 번호와 열거자 번호가 다른 경우다(Docs/Design/Localization LZ5a3b2).
 ROCKS_ENUM()
 enum class InspectorProbeMode : uint8 {
     Idle = 0,
-    Run ROCKS_ENUMERATOR(DisplayName = "Running") = 1,
+    Run ROCKS_ENUMERATOR(DisplayName = "Running", Help = "The probe runs.") = 1,
     Debug ROCKS_ENUMERATOR(Hidden) = 2,
+    Pause ROCKS_ENUMERATOR(DisplayName = "Paused") = 3,
 };
 
 // Inspector 행 생성 fixture다(29.5절): 범주·묶음(Behavior|Limits)·PrioritizeCategories(Behavior가
@@ -55,14 +57,14 @@ public:
     ROCKS_PROPERTY(DisplayOnly, Category = "Rendering") int32 drawCount = 0;
     ROCKS_PROPERTY(Edit, Category = "Rendering", FlattenStruct) InspectorProbeTint tint;
     ROCKS_PROPERTY(Edit, Category = "Behavior", DisplayAfter = "speed") int32 acceleration = 2;
-    ROCKS_PROPERTY(Edit, Category = "Behavior") int32 speed = 3;
+    ROCKS_PROPERTY(Edit, Category = "Behavior", Help = "Units per second.") int32 speed = 3;
     ROCKS_PROPERTY(Edit, Category = "Behavior", Advanced) bool verbose = false;
     ROCKS_PROPERTY(ReadOnly, Edit, Category = "Behavior") int32 fixedLimit = 4;
     ROCKS_PROPERTY(Edit, Category = "Behavior|Limits") InspectorProbeRange range;
     ROCKS_PROPERTY(Edit, Category = "Internal") int32 secret = 0;
     ROCKS_PROPERTY(Edit) String note;
     ROCKS_PROPERTY(Edit) Name tag;
-    ROCKS_PROPERTY(Edit, Category = "Behavior") Array<int32> values;
+    ROCKS_PROPERTY(Edit, Category = "Behavior", Help = "Values to keep.") Array<int32> values;
     ROCKS_PROPERTY(Edit, Category = "Behavior") InspectorProbeMode mode = InspectorProbeMode::Idle;
     ROCKS_PROPERTY() int32 notShown = 0;
 };

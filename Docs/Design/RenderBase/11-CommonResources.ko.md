@@ -94,3 +94,14 @@
 6. **생성.** 두 표는 컴파일 때 constexpr로 만든다(실행 중 할당·스택 사용이 없다 — UE는 시작 때 CPU로 만든다. 데이터는 같다). 공개 헤더 `RenderBase/NoiseTextures.h`가 크기·형식 상수, texel byte(`PerlinGradient2DTexels()`·`PerlinGradient3DTexels()` — 정적 수명), 장치 desc(`PerlinGradient2DDesc()`·`PerlinGradient3DDesc()`)를 낸다. 팩 `Create`가 이 byte를 생성 업로드(GX8)로 넘긴다. 실패는 다른 팩 자원과 같이 시작 실패다(6.3절). 난수 stream은 UE 순서 재현 전용이라 RenderBase 비공개 구현에 둔다(Core `RandomStream`은 PCG32로 순서가 다르다 — 공용 기능 중복이 아니다).
 7. **바인딩(Renderer RS0).** View 공유 자원(Renderer View 상수·자원 묶음)에 두 텍스처를 묶는 것은 RS0 일이다. 이 절은 자원·이름·형식·샘플러·복원 규칙까지만 정한다.
 8. **시험.** EngineTests `RenderBase_NoiseTexturesMatchUeData`: 두 표의 SHA-256 golden(독립 Python 모델로 UE 알고리즘을 따라 계산한 값 — 2D `b5912ef5…8d56`, 3D `fd01a19c…8006`), 크기·desc(형식·차원·mip·샘플러), 앞 texel 값, 2D 성분이 표 값만·A 0, 3D 경계 복제·A = d + 127 성질. 팩 시험은 팩에 두 텍스처가 있음을 본다. Sandbox `--self-test` `RunRenderUtilityChecks`가 여덟 장치에서 두 텍스처를 `ReadTexture`로 읽어 CPU 표와 byte 단위로 대조한다.
+
+### 11.6 파란 잡음 시스템 텍스처(개정 83)
+
+화면 공간 jitter(Renderer 44.5c절 VC3 — 볼륨 구름 표본 위치)가 읽는 파란 잡음이다. UE 5.8은 엔진 콘텐츠 텍스처 에셋(STBN 128×128×64 — Wolfe 외 2022 "Spatiotemporal Blue Noise Masks", `BlueNoise.ush` `BlueNoiseScalar(화면 좌표, 프레임)`)을 읽는다. Rocks에는 그 에셋이 없다 — 외부 에셋을 들이지 않고 결정적으로 다시 만들 수 있는 2D 표를 둔다.
+
+1. **자리.** 내장 자원 팩 `BuiltinTexture::BlueNoise2D`(11.5절 Perlin 표 다음)다.
+2. **형식.** 128×128 `R8Unorm`, mip 1, `Sampled`, 샘플러 point·wrap(셰이더는 `Load`만 쓴다).
+3. **내용.** Ulichney void-and-cluster(1993)로 만든 순위 표다: 토러스 Gaussian 에너지(σ = 1.5 texel, 반지름 무제한 — 128 주기로 감는다), 초기 패턴은 10%(1638점)를 결정적 난수(SplitMix64 seed 0x524F434B53424E31)로 뿌린 뒤 가장 빽빽한 점 → 가장 큰 빈 곳 교환을 수렴까지 한다. 순위 r(0–16383)을 byte = floor(r · 256 / 16384)로 둔다 — 8bit 값마다 texel 64개다(고른 분포). 셰이더 값은 (byte + 0.5) / 256이다.
+4. **생성.** `Tools/BlueNoise/generate.py`(numpy)가 표를 만들어 `RenderBase/Private/BlueNoiseTable.h`(byte 배열)로 쓴다. 실행마다 같은 결과다. 표는 저장소에 둔다(UE가 텍스처 에셋을 두는 것과 같다 — 실행 중 생성 비용 없음). 공개 헤더 `RenderBase/NoiseTextures.h`에 `BlueNoise2DExtent`·`BlueNoise2DTexels()`·`BlueNoise2DDesc()`를 더한다.
+5. **셰이더.** `Math/ScreenNoise.rsh` `BlueNoiseScalar(texture, 화면 좌표, 프레임)` = `texture.Load(BlueNoiseTexel(좌표, 프레임, 7)) × 255/256 + 0.5/256`이다(R8Unorm `Load`는 byte / 255이므로 이렇게 해야 (byte + 0.5)/256 — [0, 1) — 이다, 개정 84). 프레임마다 R2 오프셋으로 타일을 옮긴다(EngineShaders 4.2절 A02의 `BlueNoiseTexel`). 주의: UE STBN은 시간 축(64 slice)도 파란 잡음이다 — Rocks는 공간 파란 잡음 + 프레임 R2 이동이다(시간 축은 저불일치 수열). 같은 화면·프레임 좌표 규칙(UE `View.StateFrameIndexMod8`)으로 부른다.
+6. **시험.** EngineTests `RenderBase_BlueNoiseTable`: 크기·desc, byte 값마다 64개, 저주파 에너지(2D DFT 반지름 < 8 고리 평균 power가 전체 평균의 0.1 미만 — 백색 잡음이면 1 근처), 표 SHA-256 golden(생성기 출력과 같음).

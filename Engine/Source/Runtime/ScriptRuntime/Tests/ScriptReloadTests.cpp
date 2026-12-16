@@ -1465,6 +1465,8 @@ TEST(ScriptReload_BorrowedObjectWaits) {
         CHECK(bench.runtime.RetiredClassRecords() == 1);
         bench.runtime.NotifyFrameEnd();
         CHECK(bench.runtime.PendingReplacements() == 1);
+        // 재시도가 아직 바꾸지 못했다(36-EI6f4.ko.md 32.113절 rm-D2).
+        CHECK(bench.runtime.RetriedTypes().IsEmpty());
     }
 
     REQUIRE(bench.Tick(counter));
@@ -1474,6 +1476,12 @@ TEST(ScriptReload_BorrowedObjectWaits) {
     CHECK(bench.Score(counter) == 40);
     bench.runtime.NotifyFrameEnd();
     CHECK(bench.runtime.PendingReplacements() == 0);
+    // 프레임 끝 재시도가 바꾼 클래스가 남고, 가져간 쪽이 비운다(다음 reload는 비우지 않는다).
+    REQUIRE(bench.runtime.RetriedTypes().Size() == 1);
+    CHECK(bench.runtime.RetriedTypes()[0] == CounterType);
+    CHECK(!bench.runtime.RetriedTypesIncomplete());
+    bench.runtime.ClearRetriedTypes();
+    CHECK(bench.runtime.RetriedTypes().IsEmpty());
     CHECK(bench.runtime.RetiredClassRecords() == 0);
     CHECK(bench.CurrentRevision(counter) == 2);
     CHECK(bench.Field(counter, LeadId) == 6);
@@ -2004,6 +2012,12 @@ TEST(ScriptReload_SharedFieldRevision) {
     REQUIRE(Applied(revised, owner));
     CHECK(revised.Value().modules == 2);
     CHECK(revised.Value().typeRevisions == 2);
+    // 각 runtime의 revisedTypes는 자기 클래스 기록의 revision이다(35장 32.110절 — 사슬 합계·중복
+    // 아님).
+    REQUIRE(owner.runtime.LastRevisedTypes().Size() == 1);
+    CHECK(owner.runtime.LastRevisedTypes()[0] == CounterType);
+    REQUIRE(joined.runtime.LastRevisedTypes().Size() == 1);
+    CHECK(joined.runtime.LastRevisedTypes()[0] == CounterType);
     CHECK(revised.Value().replacedObjects == 2);
     CHECK(revised.Value().pendingReplacements == 0);
     CHECK(owner.CurrentRevision(a) == 2);

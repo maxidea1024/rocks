@@ -33,6 +33,11 @@ struct ROCKS_TERRAIN_API TerrainEditLayerData {
     TerrainEditLayerWeights* FindWeights(const AssetId& layerInfo) noexcept;
     const TerrainEditLayerWeights* FindWeights(const AssetId& layerInfo) const noexcept;
 
+    // layerInfo weight 평면의 weights 자리다. 없으면 weights 길이다(쓰기가 붙일 자리 —
+    // Docs/Design/Terrain 5.7절 TN2d4 기록의 planeIndex). 예:
+    //   const usize index = layer.FindWeightsIndex(rockInfo);
+    usize FindWeightsIndex(const AssetId& layerInfo) const noexcept;
+
     // layerInfo의 weight 평면을 정점 vertexCount개의 0으로 더한다(alpha 없음). vertexCount는 이
     // layer를 가진 component의 정점 수(TerrainComponentEditData::VertexCount())여야 한다 — 이
     // 객체는 component 크기를 모르므로 다른 값은 여기서 잡지 못하고 component Validate가
@@ -40,6 +45,13 @@ struct ROCKS_TERRAIN_API TerrainEditLayerData {
     // AlreadyExists, 할당 실패는 OutOfMemory. 포인터는 weights를 바꾸기 전까지 유효하다.
     Result<TerrainEditLayerWeights*> TryAddWeights(const AssetId& layerInfo,
                                                    usize vertexCount) noexcept;
+
+    // TryAddWeights와 같지만 weights의 index 자리에 넣는다(Docs/Design/Terrain 5.7절 TN2d4 — 쓰기가
+    // 모두 0이 된 평면을 그 자리에서 뺀 것을 undo가 같은 자리에 되살린다). index는 0 – weights
+    // 길이이고, 넘으면 InvalidArgument다. 나머지 실패는 TryAddWeights와 같다. 예:
+    //   auto revived = layer.TryInsertWeights(1, rockInfo, component.VertexCount());
+    Result<TerrainEditLayerWeights*> TryInsertWeights(usize index, const AssetId& layerInfo,
+                                                      usize vertexCount) noexcept;
 
     // 모든 평면을 새 저장소로 깊게 복사한다(Docs/Design/Terrain 5.5절 TN2d2 — layer 항목 기록을
     // 남기는 sink가 뺀 항목을 쥘 때). 실패: 할당 실패 OutOfMemory. 예:

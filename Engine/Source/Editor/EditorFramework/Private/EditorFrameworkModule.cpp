@@ -32,7 +32,9 @@
 #include "Shell/ShellSaveContent.h"
 #include "Shell/ShellSelfTestProject.h"
 #include "Shell/ShellSparksDictionary.h"
+#include "Shell/ShellSparksCommands.h"
 #include "Shell/ShellSparksSave.h"
+#include "Shell/ShellStatusBarToolBar.h"
 #include "Shell/ShellStartupLevel.h"
 #include "Shell/ShellTags.h"
 #include "Shell/ShellToolBar.h"
@@ -55,6 +57,10 @@
 #include <EditorBackend/Documents/EditorStartupSettings.h>
 #include <EditorBackend/Documents/LoadingSavingSettings.generated.h>
 #include <EditorBackend/Documents/LoadingSavingSettings.h>
+#include <EditorBackend/SourceCode/SourceCodeAccessSettings.generated.h>
+#include <EditorBackend/SourceCode/SourceCodeAccessSettings.h>
+#include <EditorFramework/SourceCode/SourceCodeAccess.h>
+#include <SourceCodeAccess/SourceCodeLauncher.h>
 #include <Graphics/GraphicsBackendRegistry.h>
 #include <HostConfig/HostSettings.h>
 #include <ModuleLoader/HostServices.h>
@@ -495,6 +501,17 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ROCKS_ON_SCOPE_EXIT {
         levels.SetAssetBrowsing(nullptr);
     };
+    // 원천 열기 서비스다(ScriptRuntime 32.122절 d1-D2 — 패널 재료라 등록부보다 먼저 만들어 나중에
+    // 부순다). VS Code 첫 인자는 연 프로젝트 폴더다.
+    source_code::PlatformSourceCodeLauncher sourceLauncher(allocator);
+    SourceCodeAccess sourceCode(allocator, sourceLauncher, args.settings, notifications);
+    if (auto set = sourceCode.SetProjectDirectory(projectDirectory); !set) {
+        Log::Warning(LogEditorFramework,
+                     "The project folder could not be kept for opening source files ({Error}); "
+                     "Visual Studio Code opens files without it",
+                     ErrorCodeName(set.Error()));
+    }
+
     PanelRegistry panels(allocator, *content.Value().area, MakeLabelFactory(allocator, labelShaper),
                          PanelServices{.shaper = shaper.Value(),
                                        .assets = &assets.Session(),
@@ -510,7 +527,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                        .assetBrowsing = &assetBrowsing,
                                        .saving = &folderSaving,
                                        .settings = args.settings,
-                                       .modules = args.modules});
+                                       .modules = args.modules,
+                                       .sourceCode = &sourceCode});
     // 일반 에셋 창이다(33장 STD150 — 여는 함수가 없는 종류의 대체 여는 쪽). 에셋 편집 세션 뒤에
     // 만들어 먼저 부순다. 창 집합에는 주 창을 만든 뒤 붙고 집합보다 먼저 뗀다.
     ShellAssetWindows assetWindows(allocator, assetEditing, extensions, shellCommands.Generic(),
@@ -612,6 +630,17 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         tryout.SetSparksSave(nullptr);
     };
 
+    // Compile Sparks Scripts 명령이다(ScriptRuntime 36장 32.121절 c2-D4 — Ctrl+Alt+F11, Tools ›
+    // Programming, 상태 표시줄 Compile 단추). 저장 compile보다 나중에 만들어 먼저 부순다(항목
+    // 동작이 가리킨다). 메뉴 factory·프레임 갱신이 가리키므로 창 집합보다 먼저 만든다.
+    ShellSparksCommands sparksCommands(allocator, menus, sparksSave);
+    if (auto initialized = sparksCommands.Initialize(shellCommands.Sparks(), commands.Bindings());
+        !initialized) {
+        Log::Error(LogEditorFramework, "The Sparks commands could not be made ({Error})",
+                   ErrorCodeName(initialized.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
     // 시작 때 자동 저장 복구 창이다(32장 STD144 — 지난 세션 항목이 있으면 첫 프레임 뒤 연다).
     // 프레임 갱신이 가리키므로 창 집합보다 먼저 만들고, 창 집합이 부서지기 전에 뗀다.
     AutosaveRestoreWindow restoreWindow(allocator, shaper.Value(), autosave.Get(), &levels);
@@ -651,6 +680,13 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                           projectsWindow);
     if (auto registered = shellMenus.Register(); !registered) {
         Log::Error(LogEditorFramework, "The shell menus could not be registered ({Error})",
+                   ErrorCodeName(registered.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
+    if (auto registered = sparksCommands.Register(); !registered) {
+        Log::Error(LogEditorFramework,
+                   "The Compile Sparks Scripts menu entries could not be registered ({Error})",
                    ErrorCodeName(registered.Error()));
         return ExitCode(ShellExit::WindowFailed);
     }
@@ -744,6 +780,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         ui::UiWindowSet* windows;
         ShellSparksDictionary* sparks;
         ShellSparksSave* sparksSave;
+        ShellSparksCommands* sparksCommands;
         // 셸 프레임 번호다(로그 프레임 칸 — STD180 3, 1부터).
         uint64 shellFrame = 0;
     };
@@ -757,7 +794,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                               .assetWindows = &assetWindows,
                               .windows = &windows,
                               .sparks = &sparksDictionary,
-                              .sparksSave = &sparksSave};
+                              .sparksSave = &sparksSave,
+                              .sparksCommands = &sparksCommands};
     FrameTargets* frame = &frameTargets;
     ShellAutosave* shellAutosave = autosave.Get();
     windows.SetFrameUpdate(Delegate<void()>::CreateLambda([frame]() noexcept {
@@ -774,6 +812,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                static_cast<double>(platform::MonotonicTickFrequency());
         frame->sparks->Tick(seconds);
         frame->sparksSave->Tick(seconds);
+        // 저장 compile이 꺼지면(프로젝트 폴더가 지워짐) 명령 항목 툴팁이 사유로 바뀐다(c2-D4).
+        frame->sparksCommands->Refresh();
         frame->tryout->Tick();
         frame->progress->SyncWindow();
         frame->assetWindows->Tick();
@@ -859,12 +899,14 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         ShellMenuBar& bar;
         ShellLevels& levels;
         ShellTryout& tryout;
+        ShellSparksCommands& sparksCommands;
         ShellElementTree& elementTree;
     };
     MenuParts menuParts{.menus = shellMenus,
                         .bar = menuBar,
                         .levels = levels,
                         .tryout = tryout,
+                        .sparksCommands = sparksCommands,
                         .elementTree = elementTree};
     windows.SetMainMenu(ui::UiWindowSet::MainMenuFactory::CreateLambda(
         [&menuParts](ui::Application& app,
@@ -889,6 +931,15 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
             if (auto attached = parts.tryout.AttachCommands(app); !attached) {
                 Log::Error(LogEditorFramework,
                            "The Tryout commands could not be attached ({Error})",
+                           ErrorCodeName(attached.Error()));
+                return Result<SharedPtr<ui::Element>>::Failure(attached.Error());
+            }
+
+            // Compile Sparks Scripts(Ctrl+Alt+F11)도 주 창의 창 단위
+            // 명령이다(ScriptRuntime 32.121절 c2-D4).
+            if (auto attached = parts.sparksCommands.AttachCommands(app); !attached) {
+                Log::Error(LogEditorFramework,
+                           "The Sparks commands could not be attached ({Error})",
                            ErrorCodeName(attached.Error()));
                 return Result<SharedPtr<ui::Element>>::Failure(attached.Error());
             }
@@ -1090,6 +1141,21 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::WindowFailed);
     }
 
+    // 상태 표시줄 도구 막대다(ScriptRuntime 36장 32.121절 c2-D6 — 상태 글과 진행 영역 사이, 등록부
+    // 메뉴 Shell.StatusBar.ToolBar). 주 툴바와 같이 창 집합보다 나중에 만들어 먼저 부순다.
+    ShellStatusBarToolBar statusToolBar(allocator, menus, shaper.Value());
+    Result<void> statusToolBarReady = statusToolBar.Register();
+    if (statusToolBarReady) {
+        statusToolBarReady =
+            statusToolBar.Build(primary.Value()->App(), content.Value().statusToolBar);
+    }
+
+    if (!statusToolBarReady) {
+        Log::Error(LogEditorFramework, "The status bar tool bar could not be built ({Error})",
+                   ErrorCodeName(statusToolBarReady.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
     // 상태 표시줄 서랍이다(20.10절 STD163 — Output Log는 셸 서랍, Content Drawer는 Asset Browser
     // 확장 서랍). 확장 등록부가 끊기(Detach) 전에 만들어 나중에 부순다 — 부술 때 서랍 내용(모듈
     // 코드)·에셋 찾아가기 대체·창 명령을 놓는다.
@@ -1142,14 +1208,14 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     }
 
     if (args.selfTest) {
-        return RunShellSelfTest(allocator, windows, *primary.Value(), content.Value(), panels,
-                                layout, outputLog, args.logs, menuBar, menus, extensions, assets,
-                                levels, commands, shortcuts, notifications, fileNotices, progress,
-                                elementTree, recent, projectSwitch, projectsWindow, args.settings,
-                                autosave.Get(), args.selfTestType, scratchProject, shaper.Value(),
-                                kinds, assetEditing.IsStarted() ? &assetWindows : nullptr, drawers,
-                                toolBar, exits, assetEditing.IsStarted() ? &saveContent : nullptr,
-                                sparksDictionary, tryout, assetSource, *args.modules);
+        return RunShellSelfTest(
+            allocator, windows, *primary.Value(), content.Value(), panels, layout, outputLog,
+            args.logs, menuBar, menus, extensions, assets, levels, commands, shortcuts,
+            notifications, fileNotices, progress, elementTree, recent, projectSwitch,
+            projectsWindow, args.settings, autosave.Get(), args.selfTestType, scratchProject,
+            shaper.Value(), kinds, assetEditing.IsStarted() ? &assetWindows : nullptr, drawers,
+            toolBar, statusToolBar, exits, assetEditing.IsStarted() ? &saveContent : nullptr,
+            sparksDictionary, tryout, assetSource, *args.modules);
     }
 
     if (args.snapshot) {
@@ -1361,6 +1427,11 @@ Result<void> EditorFrameworkModule::RegisterSettings(config::ConfigContext& cont
     }
 
     if (auto registered = context.RegisterSettings<EditorStartupSettings>(); !registered) {
+        return registered;
+    }
+
+    // 원천 열기 편집기(ScriptRuntime 32.122절 d1-D1)다.
+    if (auto registered = context.RegisterSettings<SourceCodeAccessSettings>(); !registered) {
         return registered;
     }
 

@@ -823,7 +823,12 @@ struct ScriptEventOps {
             frame = allocated;
         }
 
-        ConstructFrame(*event, frame, allocator);
+        if (auto made = ConstructFrame(*event, frame, allocator); !made) {
+            call.Fail(made.Error());
+            ReleaseEmitFrame(allocator, allocated);
+            return sparks::VmFaultKind::None;
+        }
+
         // 엔진 값으로 담을 수 없는 인자(InvalidArgument)는 C++ 전달만 건너뛴다 — 조각의 결과가 C++
         // 구독 유무로 달라지지 않게 fault를 내지 않는다(Sparks handler 큐는 그대로, 17.7절 R1). 창
         // 불일치(손상)는 계약 위반, 할당 실패는 실행 실패다.
@@ -855,25 +860,42 @@ struct ScriptEventOps {
         }
 
         DestroyFrame(*event, frame);
-        if (allocated != nullptr) {
-            if (auto freed = allocator.Deallocate(allocated); !freed) {
-                Log::Error(LogScriptEvent, "Sparks event frame could not be freed ({Error})",
-                           ErrorCodeName(freed.Error()));
-            }
-        }
-
+        ReleaseEmitFrame(allocator, allocated);
         return fault;
     }
 
-    static void ConstructFrame(const ScriptEventRecord& event, void* frame,
-                               Allocator& allocator) noexcept {
+    // 큰 frame을 따로 할당했으면 놓는다(null이면 지역 저장소라 할 일이 없다).
+    static void ReleaseEmitFrame(Allocator& allocator, void* allocated) noexcept {
+        if (allocated == nullptr) {
+            return;
+        }
+
+        if (auto freed = allocator.Deallocate(allocated); !freed) {
+            Log::Error(LogScriptEvent, "Sparks event frame could not be freed ({Error})",
+                       ErrorCodeName(freed.Error()));
+        }
+    }
+
+    // 인자 칸을 기본 값으로 만들고 오류 칸을 None으로 둔다(32.118절 — 값 표 생성은
+    // detail::ConstructValue). 실패하면 이미 만든 칸을 소멸하고 그 오류다(frame은 빈 저장소).
+    static Result<void> ConstructFrame(const ScriptEventRecord& event, void* frame,
+                                       Allocator& allocator) noexcept {
         auto* bytes = static_cast<unsigned char*>(frame);
         for (usize at = 0; at < event.parameterOps.Size(); ++at) {
-            event.parameterOps[at].value->construct(bytes + event.layout.slots[at].offset,
-                                                    allocator);
+            auto made = ::rocks::detail::ConstructValue(
+                *event.parameterOps[at].value, bytes + event.layout.slots[at].offset, allocator);
+            if (!made) {
+                for (usize built = at; built > 0; --built) {
+                    event.parameterOps[built - 1].value->destroy(
+                        bytes + event.layout.slots[built - 1].offset);
+                }
+
+                return made;
+            }
         }
 
         ::new (static_cast<void*>(bytes + event.layout.errorOffset)) ErrorCode(ErrorCode::None);
+        return Result<void>::Success();
     }
 
     static void DestroyFrame(const ScriptEventRecord& event, void* frame) noexcept {
@@ -885,8 +907,7 @@ struct ScriptEventOps {
 
     static Result<void> Construct(const RuntimeEventOps& self, void* frame,
                                   Allocator& allocator) noexcept {
-        ConstructFrame(RecordOf(self), frame, allocator);
-        return Result<void>::Success();
+        return ConstructFrame(RecordOf(self), frame, allocator);
     }
 
     static void Destroy(const RuntimeEventOps& self, void* frame) noexcept {

@@ -18,8 +18,10 @@ struct TerrainEditLayerData;
 // - position: 그 항목의 layers 자리(Added는 넣을 자리, Removed는 빼기 전 자리 — 되돌릴 때 같은
 //   자리에 넣는다).
 // - removed: Removed일 때 빼기 전 항목 전체(Added는 null).
+// - added: Added일 때 넣는 항목 전체(Clear·Collapse의 바꿔 넣기 — 개정 46). null이면 중립 항목
+//   (높이 32768·평면 없음 — Create)이다. redo는 이 내용(null이면 중립)을 넣는다. Removed는 null.
 //
-// 수명: removed는 RecordLayerEntry 호출 동안만 유효하다. 남기려면 sink가
+// 수명: removed·added는 RecordLayerEntry 호출 동안만 유효하다. 남기려면 sink가
 // TerrainEditLayerData::TryClone으로 복사한다.
 struct TerrainLayerEntryRecord {
     ObjectHandle component{};
@@ -27,6 +29,7 @@ struct TerrainLayerEntryRecord {
     TerrainLayerEntryChange change = TerrainLayerEntryChange::Added;
     usize position = 0;
     const TerrainEditLayerData* removed = nullptr;
+    const TerrainEditLayerData* added = nullptr;
 };
 
 } // namespace rocks

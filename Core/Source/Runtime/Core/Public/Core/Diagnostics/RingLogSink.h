@@ -29,6 +29,18 @@ struct RingLogEntry {
     bool lost = false;
 };
 
+// RingLogSink::ReadSince 결과다.
+struct RingLogReadSince {
+    // 읽는 쪽 기준(clearEpoch)과 sink의 Clear 횟수가 달랐다. out은 앞 내용 대신 sink의 모든
+    // 항목이다 — 읽는 쪽은 쥔 줄을 모두 버리고 다시 짓는다(처음 읽기 포함).
+    bool reset = false;
+    // sink가 지금 쥔 가장 오래된 순서 번호다(비었으면 다음에 받을 번호). 읽는 쪽은 이보다 작은
+    // 항목을 버린다(가득 차서 덮어쓴 항목).
+    uint64 oldestSequence = 0;
+    // out에 넣은 항목 수다.
+    usize added = 0;
+};
+
 // 최근 로그만 고리로 쥐는 sink다(Docs/Design/UiToolkit 37.2절 — UE FOutputLogHistory). Output Log
 // 같은 화면이 읽는다. 모든 함수는 어느 스레드에서든 부를 수 있다(안쪽 잠금 하나). LogSystem이
 // 출력 스레드(Async)·로그를 남긴 스레드(Sync)에서 Write를 부르고, 화면은 LogSystem을 거치지 않고
@@ -61,6 +73,20 @@ public:
     // revision을 갱신해 참이다. 같으면 아무것도 하지 않고 거짓이다. 할당 실패는 OutOfMemory이고
     // out·revision은 그대로다.
     Result<bool> Read(uint64& revision, Array<RingLogEntry>& out) noexcept;
+    // 새 항목만 읽는다(Docs/Design/UiToolkit 50.6절 — UE SOutputLog가 새 메시지만 덧붙이듯).
+    // 순서 번호가 afterSequence보다 큰 항목을 오래된 순으로 out 끝에 덧붙인다. clearEpoch가 sink의
+    // Clear 횟수와 다르면(처음 읽는 쪽의 0 포함) reset이고 out을 모든 항목으로 바꾼 뒤 clearEpoch를
+    // 맞춘다. 할당 실패는 OutOfMemory이고 out·clearEpoch는 그대로다. 찾기는 O(log 항목 수), 복사는
+    // 새 항목 수만큼이다.
+    //
+    // 사용 예:
+    //   uint64 epoch = 0;
+    //   uint64 last = 0;
+    //   auto read = sink.ReadSince(last, epoch, entries);
+    //   if (read && read.Value().reset) { /* 모두 다시 짓는다 */ }
+    //   if (!entries.IsEmpty()) { last = entries[entries.Size() - 1].sequence; }
+    Result<RingLogReadSince> ReadSince(uint64 afterSequence, uint64& clearEpoch,
+                                       Array<RingLogEntry>& out) noexcept;
     // 항목을 모두 지우고 판을 올린다(같은 sink를 읽는 모든 화면이 비워진다 — 한 화면만 비우려면
     // 그 화면의 기준선을 쓴다, OutputLog::ClearLog).
     void Clear() noexcept;
@@ -76,6 +102,8 @@ private:
     // 판은 1부터다(처음 읽는 쪽의 0과 다르다).
     uint64 revision_ = 1;
     uint64 nextSequence_ = 1;
+    // Clear 횟수다(1부터 — ReadSince를 처음 읽는 쪽의 0과 다르다).
+    uint64 clearEpoch_ = 1;
 };
 
 } // namespace rocks

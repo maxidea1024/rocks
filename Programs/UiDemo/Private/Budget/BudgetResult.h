@@ -55,6 +55,17 @@ struct BudgetCaseResult {
     // 칸").
     double recordingsPerFrame = 0.0;
     uint64 timestampInvalid = 0;
+    // 장면 데움(BudgetWarmupFrames) 뒤 데움이 최소 길이가 될 때까지 더 돈 빈 프레임 수다(장면 갱신
+    // 없음 — 50.6절 UB3c). 부하를 읽지 못하는 플랫폼이면 0이다.
+    uint64 warmupIdleFrames = 0;
+    // 측정 프레임 동안 다른 프로세스 부하(0–1) 평균·구간 최댓값, 표본 간격을 채운 구간 수(0이면
+    // 최댓값은 평균)와 창 길이(ms)다(50.6절 UB3c). 이 플랫폼에서 읽지 못하면(Unsupported)
+    // cpuLoadKnown이 거짓이고 결과 JSON은 null이다.
+    bool cpuLoadKnown = false;
+    double otherCpuLoad = 0.0;
+    double otherCpuLoadPeak = 0.0;
+    uint32 otherCpuLoadIntervals = 0;
+    double otherCpuLoadWindowMilliseconds = 0.0;
     // VirtualList 경우만 참이다 — 아래 둘이 측정 범위의 횟수다.
     bool counted = false;
     ListViewStats listStats{};

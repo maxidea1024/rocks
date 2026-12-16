@@ -39,7 +39,7 @@ void ShrinkClothArrays(Array<Vec3>* const (&vectors)[VectorCount],
 // UE 시간 스텝 smoothing 비율이다(prev + (dt − prev) × 0.1f — ChaosClothingSimulation.cpp:579–583).
 constexpr float ClothTimeStepSmoothingRate = 0.1f;
 
-// 10.2.1절: frame 문맥 값 검사다(UE는 검사하지 않는다).
+// 10.2.1절·12.2.1절: frame 문맥 값 검사다(UE는 검사하지 않는다).
 bool ValidClothContextValues(const ClothSolverFrame& frame) noexcept {
     return static_cast<uint8>(frame.teleportMode) <=
                static_cast<uint8>(ClothTeleportMode::HardReset) &&
@@ -51,13 +51,71 @@ bool ValidClothContextValues(const ClothSolverFrame& frame) noexcept {
            math::IsFinite(frame.globalMaxAngularVelocity) &&
            frame.globalMaxAngularVelocity >= 0.0f &&
            math::IsFinite(frame.globalMaxAngularAcceleration) &&
-           frame.globalMaxAngularAcceleration >= 0.0f;
+           frame.globalMaxAngularAcceleration >= 0.0f && math::IsFinite(frame.windVelocity.x) &&
+           math::IsFinite(frame.windVelocity.y) && math::IsFinite(frame.windVelocity.z) &&
+           math::IsFinite(frame.windAdaptation);
 }
 
 void SwapClothArrays(Array<Vec3>& a, Array<Vec3>& b) noexcept {
     Array<Vec3> held = Move(a);
     a = Move(b);
     b = Move(held);
+}
+
+template <typename Element>
+void SwapClothExternalArrays(Array<Element>& a, Array<Element>& b) noexcept {
+    Array<Element> held = Move(a);
+    a = Move(b);
+    b = Move(held);
+}
+
+// 11.7.2절·11.7.4절·11.7.5절: Update 자리의 외부 형상 목록을 작업 배열에 만들고, 활성 천의 외부
+// 입자 용량과 CCD 작업 배열 용량을 잡은 뒤 지금 목록과 맞바꾼다. 실패하면 지금 목록과 입자 값은
+// 그대로다(작업 배열·용량만 바뀐다).
+Result<void> PrepareClothExternalCollisions(ClothSolverState& state,
+                                            const ClothSolverFrame& frame) noexcept {
+    Array<ClothCollisionShape>& shapes = state.externalBuildShapes;
+    Array<cloth_convex::ClothConvexFaces>& convexes = state.externalBuildConvexes;
+    if (frame.externalCollisions != nullptr) {
+        // 배율은 상태 solver 배율이다(delta > 0 Step은 frame 값과 같음을 보았고, delta 0 Step은
+        // frame 배율을 읽지 않는다 — 9.8.2절).
+        if (auto built = cloth_solver::BuildClothExternalShapes(
+                *frame.externalCollisions, state.solverScale, shapes, convexes);
+            !built) {
+            return built;
+        }
+    } else {
+        shapes.Clear();
+        convexes.Clear();
+    }
+
+    for (ClothSolverCloth& cloth : state.cloths) {
+        if (cloth.activeLod == ClothNoLod) {
+            continue;
+        }
+
+        if (auto reserved = cloth_solver::ReserveClothExternalParticles(cloth, shapes.Size());
+            !reserved) {
+            return reserved;
+        }
+    }
+
+    usize planeCapacity = 0;
+    for (const cloth_convex::ClothConvexFaces& convex : convexes) {
+        if (convex.planes.Size() > planeCapacity) {
+            planeCapacity = convex.planes.Size();
+        }
+    }
+
+    if (planeCapacity > state.ccdHits.Capacity()) {
+        if (auto reserved = state.ccdHits.TryReserve(planeCapacity); !reserved) {
+            return reserved;
+        }
+    }
+
+    SwapClothExternalArrays(state.externalShapes, shapes);
+    SwapClothExternalArrays(state.externalConvexes, convexes);
+    return Result<void>::Success();
 }
 
 } // namespace
@@ -109,9 +167,24 @@ Result<uint32> ClothSolver::AddCloth(const ClothingData& data, const ClothSolver
     // 11.2.3절: 충돌 형상 목록(배율은 이 frame의 컴포넌트 scale·solver 배율)이다.
     if (collision != nullptr) {
         if (auto built = cloth_solver::BuildClothCollisionShapes(
-                *collision, frame.componentToWorld.scale, frame.solverScale, cloth.collisionShapes);
+                *collision, frame.componentToWorld.scale, frame.solverScale, cloth.collisionShapes,
+                cloth.collisionConvexes);
             !built) {
             return Result<uint32>::Failure(built.Error());
+        }
+    }
+
+    // 11.6.7절: CCD convex 교차 후보 배열 용량을 이 천의 convex 평면 수 최댓값 이상으로 잡는다.
+    usize planeCapacity = 0;
+    for (const cloth_convex::ClothConvexFaces& convex : cloth.collisionConvexes) {
+        if (convex.planes.Size() > planeCapacity) {
+            planeCapacity = convex.planes.Size();
+        }
+    }
+
+    if (planeCapacity > state.ccdHits.Capacity()) {
+        if (auto reserved = state.ccdHits.TryReserve(planeCapacity); !reserved) {
+            return Result<uint32>::Failure(reserved.Error());
         }
     }
 
@@ -239,6 +312,12 @@ Result<uint32> ClothSolver::AddCloth(const ClothingData& data, const ClothSolver
 
     // 천이 있으면 frame 원점은 지금 원점과 같다(위에서 보았다). 지난 원점도 같게 두어 첫 진행 전의
     // delta 0 Update 자리가 입자를 옮기지 않는다(10.2.5절).
+    // 11.7.3절: UE AddCloth는 외부 범위를 지워 기존 천의 외부 범위가 다음 Update에서 다시
+    // 만들어진다(바뀜 — 시작 pose).
+    for (uint32 index = 0; index < clothIndex; ++index) {
+        state.cloths[index].externalRangeReset = true;
+    }
+
     state.solverOrigin = frame.solverOrigin;
     state.oldSolverOrigin = frame.solverOrigin;
     state.solverScale = frame.solverScale;
@@ -286,6 +365,12 @@ Result<void> ClothSolver::Step(const ClothSolverFrame& frame) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 11.7.1절: 외부 목록 검사는 모든 Step에서 한다.
+    if (frame.externalCollisions != nullptr &&
+        !cloth_solver::ValidExternalCollisions(*frame.externalCollisions)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     if (!state_) {
         return Result<void>::Success();
     }
@@ -323,6 +408,13 @@ Result<void> ClothSolver::Step(const ClothSolverFrame& frame) noexcept {
         updateSite = updateSite || cloth.activeLod != cloth.steppedLod;
     }
 
+    // 11.7.2절: Update 자리마다 외부 목록을 다시 넣는다(실패하면 상태를 바꾸기 전에 끝난다).
+    if (updateSite) {
+        if (auto prepared = PrepareClothExternalCollisions(state, frame); !prepared) {
+            return prepared;
+        }
+    }
+
     state.lastIterationCount = 0;
     state.lastSubstepCount = 0;
     if (!updateSite) {
@@ -342,6 +434,10 @@ Result<void> ClothSolver::Step(const ClothSolverFrame& frame) noexcept {
         const bool needsTeleport = frame.teleportMode > ClothTeleportMode::None;
         state.solverOrigin = frame.solverOrigin;
         state.componentRotation = frame.componentToWorld.rotation;
+        // 12.2.1절: solver 바람(UE SetWindVelocity — × WorldScale, float)·적응 값·끔 표지다.
+        state.windVelocity = frame.windVelocity * cloth_solver::ClothWorldScale;
+        state.windAdaptation = frame.windAdaptation;
+        state.pointBasedWindDisablesAerodynamics = frame.pointBasedWindDisablesAerodynamics;
         if (needsReset) {
             state.oldSolverOrigin = frame.solverOrigin;
         }
@@ -383,6 +479,9 @@ Result<void> ClothSolver::Step(const ClothSolverFrame& frame) noexcept {
         // 11.3.2절: 충돌 변환은 기준 공간을 잡은 뒤·skin 앞이다(UE collider Update). 없음 LOD 천은
         // 건너뛴다(다시 켜는 Step은 늘 reset이라 덮는다).
         cloth_solver::UpdateCollisionTransforms(cloth, frame, componentToSolver);
+        // 11.7.4절 1–3: 외부 충돌 입자(바뀌면 다시 채우고 시작 pose)다.
+        cloth_solver::UpdateExternalCollisions(cloth, state.externalShapes, frame,
+                                               componentToSolver);
         const usize lodIndex = static_cast<usize>(cloth.activeLod);
         const ClothSolverLod& lod = cloth.lods[lodIndex];
         cloth_solver::SkinLod(*cloth.data, cloth.data->lods[lodIndex].simMesh, frame,
@@ -438,6 +537,9 @@ Result<void> ClothSolver::Step(const ClothSolverFrame& frame) noexcept {
     // Update(0)).
     cloth_solver::ApplyPreSimulationTransforms(state, frame.maxRelativeVelocity);
 
+    // 12.3.6절(CXD26): 자기 충돌 구 쌍 목록을 늘리지 못한 substep이 있으면 Step을 끝까지 마친 뒤
+    // OutOfMemory다.
+    bool sphereFailure = false;
     if (solverDelta > 0.0f && state.cloths.Size() != 0) {
         // 반복·substep 수는 천 0의 공유 설정이다(모든 천에서 같다 — 7.4절). delta는 smoothing
         // 값이다.
@@ -460,7 +562,11 @@ Result<void> ClothSolver::Step(const ClothSolverFrame& frame) noexcept {
                 cloth_solver::UpdateCollisionKinematics(cloth, collisionAlpha, substepDelta);
                 ClothSolverLod& lod = cloth.lods[static_cast<usize>(cloth.activeLod)];
                 cloth_solver::InterpolateAnimation(state, lod, alpha);
-                cloth_solver::AdvanceOneTimeStep(state, cloth, lod, substepDelta, iterationCount);
+                if (auto advanced = cloth_solver::AdvanceOneTimeStep(state, cloth, lod,
+                                                                     substepDelta, iterationCount);
+                    !advanced) {
+                    sphereFailure = true;
+                }
             }
         }
 
@@ -479,6 +585,10 @@ Result<void> ClothSolver::Step(const ClothSolverFrame& frame) noexcept {
     state.oldSolverOrigin = state.solverOrigin;
     if (delta > 0.0f) {
         state.simulated = true;
+    }
+
+    if (sphereFailure) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     return Result<void>::Success();

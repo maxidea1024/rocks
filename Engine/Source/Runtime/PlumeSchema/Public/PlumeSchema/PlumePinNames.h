@@ -26,6 +26,8 @@ inline constexpr StringView PlumeInputNodeOutputPinName = "Output";
 inline constexpr StringView PlumeInputNodeDefaultPinName = "Default";
 // MapGet 기본값 입력 핀 키의 접미다("<출력> Default").
 inline constexpr StringView PlumeDefaultPinSuffix = " Default";
+// 입력과 이름이 같은 호출 출력 핀 키의 접미다("<이름>#Out" — 6.11.3절 핀 세부, PUD100).
+inline constexpr StringView PlumeCallSharedOutputPinSuffix = "#Out";
 // 분기 노드 경우 입력 핀 키의 가운데다("<출력> if <경우>").
 inline constexpr StringView PlumeCasePinInfix = " if ";
 

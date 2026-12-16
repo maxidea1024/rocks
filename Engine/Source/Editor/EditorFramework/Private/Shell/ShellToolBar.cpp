@@ -292,6 +292,8 @@ void ShellToolBar::Rebuild() noexcept {
     // 예약은 한 번이다(콜백 안에서 놓아도 된다 — UiTimer 계약).
     rebuild_.Reset();
     SharedPtr<ui::Element> previous = row_;
+    SharedPtr<ui::ToolBar> previousMain = main_;
+    SharedPtr<ui::ToolBar> previousSettings = settings_;
     auto row = MakeRow();
     if (!row) {
         Log::Error(LogEditorFramework,
@@ -300,13 +302,21 @@ void ShellToolBar::Rebuild() noexcept {
         return;
     }
 
-    if (previous) {
-        (void)host_->RemoveChild(*previous);
+    // 새 줄을 먼저 놓고 앞 줄을 뺀다(놓지 못하면 앞 툴바가 그대로 남는다 — 같은 프레임 안이라 둘이
+    // 함께 그려지지 않는다).
+    if (auto added = host_->TryAddChild(row.Value()); !added) {
+        row_ = Move(previous);
+        main_ = Move(previousMain);
+        settings_ = Move(previousSettings);
+        Log::Error(LogEditorFramework,
+                   "The rebuilt main tool bar could not be placed ({Error}); the old tool bar "
+                   "stays",
+                   ErrorCodeName(added.Error()));
+        return;
     }
 
-    if (auto added = host_->TryAddChild(row.Value()); !added) {
-        Log::Error(LogEditorFramework, "The rebuilt main tool bar could not be placed ({Error})",
-                   ErrorCodeName(added.Error()));
+    if (previous) {
+        (void)host_->RemoveChild(*previous);
     }
 }
 

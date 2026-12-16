@@ -721,7 +721,15 @@ Result<void> BuildLodConstraints(const ClothSolverState& state, ClothSolverLod& 
         return attached;
     }
 
-    return BuildLodPressure(lod, mesh);
+    if (auto field = BuildLodVelocityField(lod, mesh); !field) {
+        return field;
+    }
+
+    if (auto spheres = BuildLodSelfCollisionSpheres(lod, config, mesh); !spheres) {
+        return spheres;
+    }
+
+    return BuildLodCollisionSprings(state, lod, config, allocator);
 }
 
 void PrepareStiffness(ClothStiffness& stiffness, const ClothWeightedValue& value, float dt,

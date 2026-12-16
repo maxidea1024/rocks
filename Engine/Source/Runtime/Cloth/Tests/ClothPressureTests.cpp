@@ -84,6 +84,20 @@ struct PressureTestDirect {
     ClothSolverLod lod;
 };
 
+// 압력만 켠 속도장 값으로 가속도를 계산한다(공기 계수 0 — 9.7절 시험은 공기역학을 보지 않는다).
+bool PressureTestUpdate(PressureTestDirect& direct, const ClothWeightedValue& pressure,
+                        const Vec3& gravity) noexcept {
+    ClothConfig config;
+    config.drag = ClothWeightedValue{0.0f, 0.0f};
+    config.lift = ClothWeightedValue{0.0f, 0.0f};
+    config.pressure = pressure;
+    const cloth_solver::ClothVelocityFieldValues values =
+        cloth_solver::MakeClothVelocityFieldValues(direct.lod.velocityField, config,
+                                                   cloth_solver::ClothAirInput{});
+    return cloth_solver::UpdateVelocityFieldAccelerations(direct.state, direct.lod, values,
+                                                          gravity);
+}
+
 bool PressureTestAddMap(ClothSimMesh& mesh, Allocator& allocator, ClothWeightTarget target,
                         Span<const float> values) noexcept {
     auto weights = mesh.weightMaps.TryEmplaceBack(allocator);
@@ -95,7 +109,7 @@ bool PressureTestAddMap(ClothSimMesh& mesh, Allocator& allocator, ClothWeightTar
     return static_cast<bool>(weights.Value()->values.TryAppend(values));
 }
 
-// 평면 삼각형 하나(모두 동적, 정지)의 요소 힘이다. map이 있으면 BuildLodPressure로 만든다.
+// 평면 삼각형 하나(모두 동적, 정지)의 요소 힘이다. map이 있으면 BuildLodVelocityField로 만든다.
 Vec3 PressureTestFlatForce(Allocator& allocator, const ClothWeightedValue& pressure,
                            Span<const float> map, bool& outEnabled) noexcept {
     const Vec3 still[] = {Vec3(0.0f, 0.0f, 0.0f), Vec3(0.0f, 0.0f, 0.0f), Vec3(0.0f, 0.0f, 0.0f)};
@@ -108,13 +122,12 @@ Vec3 PressureTestFlatForce(Allocator& allocator, const ClothWeightedValue& press
                      Span<const uint32>(PressureTestFlatIndices, 3), 0) ||
         (map.Size() != 0 &&
          !PressureTestAddMap(mesh, allocator, ClothWeightTarget::Pressure, map)) ||
-        !cloth_solver::BuildLodPressure(direct.lod, mesh)) {
+        !cloth_solver::BuildLodVelocityField(direct.lod, mesh)) {
         return PressureTestSentinel;
     }
 
-    outEnabled = cloth_solver::UpdatePressureAccelerations(direct.state, direct.lod, pressure,
-                                                           Vec3(0.0f, 0.0f, 0.0f));
-    return direct.lod.pressure.forces[0];
+    outEnabled = PressureTestUpdate(direct, pressure, Vec3(0.0f, 0.0f, 0.0f));
+    return direct.lod.velocityField.forces[0];
 }
 
 // 구속·감쇠를 끈 천 설정이다(압력과 고정만 남는다).
@@ -228,18 +241,17 @@ TEST(ClothPressure_Enable) {
                         Span<const float>(inverseMasses, 3),
                         Span<const uint32>(PressureTestFlatIndices, 3), 0));
     ClothSimMesh mesh(allocator);
-    REQUIRE(cloth_solver::BuildLodPressure(direct.lod, mesh));
-    REQUIRE(direct.lod.pressure.forces.Size() == 1);
-    REQUIRE(direct.lod.pressure.accelerations.Size() == 3);
-    CHECK(direct.lod.pressure.weights.Size() == 0);
+    REQUIRE(cloth_solver::BuildLodVelocityField(direct.lod, mesh));
+    REQUIRE(direct.lod.velocityField.forces.Size() == 1);
+    REQUIRE(direct.lod.velocityField.accelerations.Size() == 3);
+    CHECK(direct.lod.velocityField.pressureWeights.Size() == 0);
     const Vec3 gravity(0.25f, -0.5f, -980.0f);
-    for (Vec3& acceleration : direct.lod.pressure.accelerations) {
+    for (Vec3& acceleration : direct.lod.velocityField.accelerations) {
         acceleration = PressureTestSentinel;
     }
 
-    CHECK(!cloth_solver::UpdatePressureAccelerations(direct.state, direct.lod,
-                                                     ClothWeightedValue{0.0f, 0.0f}, gravity));
-    CHECK(PressureTestSameVec(direct.lod.pressure.accelerations[0], PressureTestSentinel));
+    CHECK(!PressureTestUpdate(direct, ClothWeightedValue{0.0f, 0.0f}, gravity));
+    CHECK(PressureTestSameVec(direct.lod.velocityField.accelerations[0], PressureTestSentinel));
 
     const float nan = platform::PlatformMath::QuietNaN<float>();
     const ClothWeightedValue enabled[] = {
@@ -247,15 +259,13 @@ TEST(ClothPressure_Enable) {
         ClothWeightedValue{-1.0f, -1.0f}, ClothWeightedValue{1.0f, -1.0f},
         ClothWeightedValue{nan, 0.0f}};
     for (const ClothWeightedValue& pressure : enabled) {
-        direct.lod.pressure.accelerations[0] = PressureTestSentinel;
-        CHECK(
-            cloth_solver::UpdatePressureAccelerations(direct.state, direct.lod, pressure, gravity));
+        direct.lod.velocityField.accelerations[0] = PressureTestSentinel;
+        CHECK(PressureTestUpdate(direct, pressure, gravity));
     }
 
     // map 없는 (0, 1)은 Cp = 0이라 힘이 0이고 가속도는 중력 그대로다.
-    CHECK(cloth_solver::UpdatePressureAccelerations(direct.state, direct.lod,
-                                                    ClothWeightedValue{0.0f, 1.0f}, gravity));
-    for (const Vec3& acceleration : direct.lod.pressure.accelerations) {
+    CHECK(PressureTestUpdate(direct, ClothWeightedValue{0.0f, 1.0f}, gravity));
+    for (const Vec3& acceleration : direct.lod.velocityField.accelerations) {
         CHECK(PressureTestSameVec(acceleration, gravity));
     }
 }
@@ -281,8 +291,8 @@ TEST(ClothPressure_MapValues) {
         ClothSimMesh mesh(allocator);
         REQUIRE(PressureTestAddMap(mesh, allocator, ClothWeightTarget::Pressure,
                                    Span<const float>(map, 6)));
-        REQUIRE(cloth_solver::BuildLodPressure(direct.lod, mesh));
-        const Array<float>& weights = direct.lod.pressure.weights;
+        REQUIRE(cloth_solver::BuildLodVelocityField(direct.lod, mesh));
+        const Array<float>& weights = direct.lod.velocityField.pressureWeights;
         REQUIRE(weights.Size() == 2);
         CHECK(weights[0] == 2.0f / 3.0f);
         // numpy float32: ((0.225 + 0.3) + 0.874) / 3이다. 역수 곱은 0x1.dd867cp-2, 다른 합 순서는
@@ -303,10 +313,10 @@ TEST(ClothPressure_MapValues) {
         ClothSimMesh mesh(allocator);
         REQUIRE(PressureTestAddMap(mesh, allocator, ClothWeightTarget::Pressure,
                                    Span<const float>(map, 5)));
-        REQUIRE(cloth_solver::BuildLodPressure(direct.lod, mesh));
-        CHECK(direct.lod.pressure.weights.Size() == 0);
-        CHECK(direct.lod.pressure.forces.Size() == 2);
-        CHECK(direct.lod.pressure.accelerations.Size() == 6);
+        REQUIRE(cloth_solver::BuildLodVelocityField(direct.lod, mesh));
+        CHECK(direct.lod.velocityField.pressureWeights.Size() == 0);
+        CHECK(direct.lod.velocityField.forces.Size() == 2);
+        CHECK(direct.lod.velocityField.accelerations.Size() == 6);
     }
 
     // 평면 삼각형 법선은 −z, 두 배 넓이 × 0.5 = 50이라 힘 z = −(50 × Cp)다.
@@ -377,11 +387,11 @@ TEST(ClothPressure_ForceGolden) {
                             Span<const float>(inverseMasses, 3),
                             Span<const uint32>(PressureTestFlatIndices, 3), 0));
         ClothSimMesh mesh(allocator);
-        REQUIRE(cloth_solver::BuildLodPressure(direct.lod, mesh));
-        REQUIRE(cloth_solver::UpdatePressureAccelerations(
-            direct.state, direct.lod, ClothWeightedValue{37.3f, 37.3f}, Vec3(0.0f, 0.0f, 0.0f)));
+        REQUIRE(cloth_solver::BuildLodVelocityField(direct.lod, mesh));
+        REQUIRE(
+            PressureTestUpdate(direct, ClothWeightedValue{37.3f, 37.3f}, Vec3(0.0f, 0.0f, 0.0f)));
         // numpy float32 (-0x1.8d9e34p+2, -0x1.deee96p+1, -0x1.320be6p+4)다.
-        CHECK(PressureTestSameVec(direct.lod.pressure.forces[0],
+        CHECK(PressureTestSameVec(direct.lod.velocityField.forces[0],
                                   PressureTestBits(0xc0c6cf1au, 0xc06f774bu, 0xc19905f3u)));
     }
 
@@ -393,10 +403,10 @@ TEST(ClothPressure_ForceGolden) {
                             Span<const float>(inverseMasses, 3),
                             Span<const uint32>(PressureTestFlatIndices, 3), 0));
         ClothSimMesh mesh(allocator);
-        REQUIRE(cloth_solver::BuildLodPressure(direct.lod, mesh));
-        REQUIRE(cloth_solver::UpdatePressureAccelerations(
-            direct.state, direct.lod, ClothWeightedValue{37.3f, 37.3f}, Vec3(0.0f, 0.0f, 0.0f)));
-        CHECK(PressureTestSameVec(direct.lod.pressure.forces[0],
+        REQUIRE(cloth_solver::BuildLodVelocityField(direct.lod, mesh));
+        REQUIRE(
+            PressureTestUpdate(direct, ClothWeightedValue{37.3f, 37.3f}, Vec3(0.0f, 0.0f, 0.0f)));
+        CHECK(PressureTestSameVec(direct.lod.velocityField.forces[0],
                                   PressureTestBits(0xc0668395u, 0xc0a77a1cu, 0xc1821570u)));
     }
 
@@ -414,12 +424,12 @@ TEST(ClothPressure_ForceGolden) {
                             Span<const float>(inverseMasses, 3),
                             Span<const uint32>(PressureTestFlatIndices, 3), 0));
         ClothSimMesh mesh(allocator);
-        REQUIRE(cloth_solver::BuildLodPressure(direct.lod, mesh));
-        REQUIRE(cloth_solver::UpdatePressureAccelerations(
-            direct.state, direct.lod, ClothWeightedValue{250.0f, 250.0f}, Vec3(0.0f, 0.0f, 0.0f)));
+        REQUIRE(cloth_solver::BuildLodVelocityField(direct.lod, mesh));
+        REQUIRE(
+            PressureTestUpdate(direct, ClothWeightedValue{250.0f, 250.0f}, Vec3(0.0f, 0.0f, 0.0f)));
         const Vec3 expected = index == 0 ? PressureTestBits(0x00000000u, 0x00000000u, 0xbc4cccccu)
                                          : Vec3(0.0f, 0.0f, 0.0f);
-        CHECK(PressureTestSameVec(direct.lod.pressure.forces[0], expected));
+        CHECK(PressureTestSameVec(direct.lod.velocityField.forces[0], expected));
     }
 
     const Vec3 collinear[] = {Vec3(0.0f, 0.0f, 0.0f), Vec3(1.0f, 0.0f, 0.0f),
@@ -433,10 +443,10 @@ TEST(ClothPressure_ForceGolden) {
                             Span<const float>(inverseMasses, 3),
                             Span<const uint32>(PressureTestFlatIndices, 3), 0));
         ClothSimMesh mesh(allocator);
-        REQUIRE(cloth_solver::BuildLodPressure(direct.lod, mesh));
-        REQUIRE(cloth_solver::UpdatePressureAccelerations(
-            direct.state, direct.lod, ClothWeightedValue{250.0f, 250.0f}, Vec3(0.0f, 0.0f, 0.0f)));
-        CHECK(PressureTestSameVec(direct.lod.pressure.forces[0], Vec3(0.0f, 0.0f, 0.0f)));
+        REQUIRE(cloth_solver::BuildLodVelocityField(direct.lod, mesh));
+        REQUIRE(
+            PressureTestUpdate(direct, ClothWeightedValue{250.0f, 250.0f}, Vec3(0.0f, 0.0f, 0.0f)));
+        CHECK(PressureTestSameVec(direct.lod.velocityField.forces[0], Vec3(0.0f, 0.0f, 0.0f)));
     }
 
     // 꼭짓점 0·1·2 고정, 3 동적이다. 요소 0(고정만)도 힘을 계산하지만 받는 입자가 없다.
@@ -450,17 +460,16 @@ TEST(ClothPressure_ForceGolden) {
                         Span<const float>(mixedInverseMasses, 4),
                         Span<const uint32>(mixedTriangles, 6), 0));
     ClothSimMesh mesh(allocator);
-    REQUIRE(cloth_solver::BuildLodPressure(direct.lod, mesh));
+    REQUIRE(cloth_solver::BuildLodVelocityField(direct.lod, mesh));
     const Vec3 gravity(0.0f, 0.0f, -980.0f);
-    REQUIRE(cloth_solver::UpdatePressureAccelerations(direct.state, direct.lod,
-                                                      ClothWeightedValue{250.0f, 250.0f}, gravity));
-    CHECK(PressureTestSameVec(direct.lod.pressure.forces[0], Vec3(0.0f, 0.0f, -125.0f)));
+    REQUIRE(PressureTestUpdate(direct, ClothWeightedValue{250.0f, 250.0f}, gravity));
+    CHECK(PressureTestSameVec(direct.lod.velocityField.forces[0], Vec3(0.0f, 0.0f, -125.0f)));
     for (usize i = 0; i < 3; ++i) {
-        CHECK(PressureTestSameVec(direct.lod.pressure.accelerations[i], gravity));
+        CHECK(PressureTestSameVec(direct.lod.velocityField.accelerations[i], gravity));
     }
 
-    CHECK(PressureTestSameVec(direct.lod.pressure.accelerations[3],
-                              gravity + 1.0f * direct.lod.pressure.forces[1]));
+    CHECK(PressureTestSameVec(direct.lod.velocityField.accelerations[3],
+                              gravity + 1.0f * direct.lod.velocityField.forces[1]));
 }
 
 // 공유 꼭짓점(9.7.4절): 꼭짓점 2는 요소 0·1·2, 3은 1·2, 1은 0·1에 속한다. 가속도 = g + 요소 번호 순
@@ -483,18 +492,22 @@ TEST(ClothPressure_SharedGolden) {
     ClothSimMesh mesh(allocator);
     REQUIRE(PressureTestAddMap(mesh, allocator, ClothWeightTarget::Pressure,
                                Span<const float>(map, 4)));
-    REQUIRE(cloth_solver::BuildLodPressure(direct.lod, mesh));
+    REQUIRE(cloth_solver::BuildLodVelocityField(direct.lod, mesh));
 
     ClothingData data(allocator);
     data.config.pressure = ClothWeightedValue{23.0f, -5.3f};
+    // 공기역학(12.2절)은 끈다(이 golden은 압력 힘만 모사한다).
+    data.config.drag = ClothWeightedValue{0.0f, 0.0f};
+    data.config.lift = ClothWeightedValue{0.0f, 0.0f};
     data.config.dampingCoefficient = 0.0f;
     data.config.localDampingCoefficient = 0.0f;
     ClothSolverCloth cloth(allocator);
     cloth.data = &data;
     cloth.gravity = Vec3(0.25f, -0.5f, -980.0f);
-    cloth_solver::AdvanceOneTimeStep(direct.state, cloth, direct.lod, PressureTestDelta, 1);
+    REQUIRE(
+        cloth_solver::AdvanceOneTimeStep(direct.state, cloth, direct.lod, PressureTestDelta, 1));
 
-    const Array<Vec3>& forces = direct.lod.pressure.forces;
+    const Array<Vec3>& forces = direct.lod.velocityField.forces;
     REQUIRE(forces.Size() == 3);
     // numpy float32: (0, 0, -0x1.2a4b1ap+2), (0x1.6317e8p+0, 0x1.6317e8p+0, -0x1.6317e8p+0),
     // (-0x1.84da76p+1, 0, 0x1.103286p+2)다.
@@ -502,7 +515,7 @@ TEST(ClothPressure_SharedGolden) {
     CHECK(PressureTestSameVec(forces[1], PressureTestBits(0x3fb18bf4u, 0x3fb18bf4u, 0xbfb18bf4u)));
     CHECK(PressureTestSameVec(forces[2], PressureTestBits(0xc0426d3bu, 0x00000000u, 0x40881943u)));
 
-    const Array<Vec3>& accelerations = direct.lod.pressure.accelerations;
+    const Array<Vec3>& accelerations = direct.lod.velocityField.accelerations;
     CHECK(PressureTestSameVec(accelerations[0], cloth.gravity));
     CHECK(PressureTestSameVec(accelerations[1],
                               PressureTestBits(0x3f9c485eu, 0x3ef12178u, 0xc4760ef2u)));

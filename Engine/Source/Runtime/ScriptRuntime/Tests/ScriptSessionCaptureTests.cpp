@@ -398,13 +398,16 @@ TEST(ScriptSession_NeedsInitForEffectsAndFaults) {
     CHECK(scene.host.nativeCalls == 1);
     CHECK(scene.host.writeCount == 0);
 
-    // fault는 결과로 알리고 instance는 남는다.
+    // fault는 결과로 알리고 기록하며(32.110절 f3c-D3) instance는 남는다.
+    const usize faultsBefore = scene.session.Faults().Size();
     scene.PatchInitializer("Effects", "FaultInit");
     auto broken = scene.session.AttachInstance(202, scene.linked, effects, nullptr);
     REQUIRE(broken);
     auto faulted = scene.session.RunInit(broken.Value());
     REQUIRE(faulted);
     CHECK(faulted.Value().outcome == VmOutcome::Faulted);
+    REQUIRE(scene.session.Faults().Size() == faultsBefore + 1);
+    CHECK(scene.session.Faults()[faultsBefore].instance == 202);
     CHECK(scene.session.Find(202) == broken.Value());
     CHECK(scene.session.RunInit(999).Error() == ErrorCode::InvalidArgument);
 

@@ -41,6 +41,12 @@ public:
     // 광선 축 가림 기본값이다(UE DirectionalLightComponent.cpp:1033–1034, Renderer 40.5g절 LS1).
     static constexpr float DefaultOcclusionMaskDarkness = 0.05f;
     static constexpr float DefaultOcclusionDepthRange = 100000.0f;
+    // 구름 그림자 맵 기본값·범위다(UE DirectionalLightComponent.cpp:1074–1080, Renderer 44.5d절
+    // VC4). extent 상한은 Rocks 차이다(맵 깊이 far km = 4 × extent가 RGBA16Float 최대 안).
+    static constexpr float DefaultCloudShadowExtent = 150.0f;
+    static constexpr float MinCloudShadowExtent = 1.0f;
+    static constexpr float MaxCloudShadowExtent = 16000.0f;
+    static constexpr float MinCloudShadowScale = 0.25f;
 
     explicit DirectionalLightComponent(Allocator& allocator) noexcept : LightComponent(allocator) {
         intensity_ = DefaultDirectionalIntensity;
@@ -204,6 +210,81 @@ public:
     // 오류: 비유한 성분, Mobility.
     Result<void> SetLightShaftOverrideDirection(const Vec3d& direction) noexcept;
 
+    // 볼륨 구름이 이 광원의 그림자 맵을 만든다(UE bCastCloudShadows — 기본 끔, Renderer 44.5d절
+    // VC4). 대기 태양 광원일 때만 쓴다. 맵은 표면·볼륨 안개·대기·구름 자기 그림자에 쓰인다.
+    //   (void)sun.SetCastCloudShadows(true);
+    bool CastsCloudShadows() const noexcept {
+        return castCloudShadows_;
+    }
+
+    // 오류: Mobility.
+    Result<void> SetCastCloudShadows(bool cast) noexcept;
+
+    // 구름 그림자 전체 세기다(UE CloudShadowStrength — 기본 1, 맵 소멸·광학 깊이에 곱한다).
+    float CloudShadowStrength() const noexcept {
+        return cloudShadowStrength_;
+    }
+
+    // 오류: 음수·비유한, Mobility.
+    Result<void> SetCloudShadowStrength(float strength) noexcept;
+
+    // 대기에 드리우는 구름 그림자 세기다(UE CloudShadowOnAtmosphereStrength — 기본 1, 0이면 끔).
+    float CloudShadowOnAtmosphereStrength() const noexcept {
+        return cloudShadowOnAtmosphereStrength_;
+    }
+
+    // 오류: 음수·비유한, Mobility.
+    Result<void> SetCloudShadowOnAtmosphereStrength(float strength) noexcept;
+
+    // 표면·볼륨 안개에 드리우는 구름 그림자 세기다(UE CloudShadowOnSurfaceStrength — 기본 1, 0이면
+    // 끔).
+    float CloudShadowOnSurfaceStrength() const noexcept {
+        return cloudShadowOnSurfaceStrength_;
+    }
+
+    // 오류: 음수·비유한, Mobility.
+    Result<void> SetCloudShadowOnSurfaceStrength(float strength) noexcept;
+
+    // 맵 앞 깊이에 더하는 bias다(km — UE CloudShadowDepthBias, 기본 0).
+    float CloudShadowDepthBias() const noexcept {
+        return cloudShadowDepthBias_;
+    }
+
+    // 오류: 비유한, Mobility.
+    Result<void> SetCloudShadowDepthBias(float bias) noexcept;
+
+    // 카메라 주변 맵 반경이다(km — UE CloudShadowExtent, 기본 150). 맵 한 변은 4배를 덮는다.
+    float CloudShadowExtent() const noexcept {
+        return cloudShadowExtent_;
+    }
+
+    // 오류: [MinCloudShadowExtent, MaxCloudShadowExtent] 밖·비유한, Mobility.
+    Result<void> SetCloudShadowExtent(float extent) noexcept;
+
+    // 맵 해상도 배율이다(UE CloudShadowMapResolutionScale — 기본 1, 기준 512).
+    float CloudShadowMapResolutionScale() const noexcept {
+        return cloudShadowMapResolutionScale_;
+    }
+
+    // 오류: MinCloudShadowScale 미만·비유한, Mobility.
+    Result<void> SetCloudShadowMapResolutionScale(float scale) noexcept;
+
+    // 맵 추적 표본 수 배율이다(UE CloudShadowRaySampleCountScale — 기본 1, 기준 16).
+    float CloudShadowRaySampleCountScale() const noexcept {
+        return cloudShadowRaySampleCountScale_;
+    }
+
+    // 오류: MinCloudShadowScale 미만·비유한, Mobility.
+    Result<void> SetCloudShadowRaySampleCountScale(float scale) noexcept;
+
+    // 불투명 물체 그림자를 구름에 드리운다(UE bCastShadowsOnClouds — 기본 끔, 대기 광원 0만).
+    bool CastsShadowsOnClouds() const noexcept {
+        return castShadowsOnClouds_;
+    }
+
+    // 오류: Mobility.
+    Result<void> SetCastShadowsOnClouds(bool cast) noexcept;
+
 protected:
     bool LimitsShadowBias() const noexcept override {
         return true;
@@ -310,6 +391,51 @@ private:
                    Help = "Makes light shafts come from another direction. Zero uses the light "
                           "direction.")
     Vec3d lightShaftOverrideDirection_;
+    ROCKS_PROPERTY(ReadOnly, Name = "castShadowsOnClouds", Edit, Category = "Atmosphere And Cloud",
+                   EnableIf = "atmosphereSunLight",
+                   Help = "Cast shadows from opaque meshes onto the volumetric clouds.")
+    bool castShadowsOnClouds_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "castCloudShadows", Edit, Category = "Atmosphere And Cloud",
+                   EnableIf = "atmosphereSunLight",
+                   Help = "Cast cloud shadows onto the atmosphere and other scene elements.")
+    bool castCloudShadows_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "cloudShadowStrength", Edit, Advanced,
+                   Category = "Atmosphere And Cloud",
+                   EnableIf = "atmosphereSunLight && castCloudShadows", Min = 0, SliderMax = 1,
+                   Help = "Overall strength of the cloud shadow. Higher values block more light.")
+    float cloudShadowStrength_ = 1.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "cloudShadowOnAtmosphereStrength", Edit, Advanced,
+                   Category = "Atmosphere And Cloud",
+                   EnableIf = "atmosphereSunLight && castCloudShadows", Min = 0, SliderMax = 1,
+                   Help = "Strength of the cloud shadow on the atmosphere. Zero disables it.")
+    float cloudShadowOnAtmosphereStrength_ = 1.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "cloudShadowOnSurfaceStrength", Edit, Advanced,
+                   Category = "Atmosphere And Cloud",
+                   EnableIf = "atmosphereSunLight && castCloudShadows", Min = 0, SliderMax = 1,
+                   Help = "Strength of the cloud shadow on surfaces and volumetric fog. Zero "
+                          "disables it.")
+    float cloudShadowOnSurfaceStrength_ = 1.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "cloudShadowDepthBias", Edit, Advanced,
+                   Category = "Atmosphere And Cloud",
+                   EnableIf = "atmosphereSunLight && castCloudShadows", SliderMin = -1,
+                   SliderMax = 1, Units = "Kilometers",
+                   Help = "Bias applied to the front depth of the cloud shadow map.")
+    float cloudShadowDepthBias_ = 0.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "cloudShadowExtent", Edit, Advanced,
+                   Category = "Atmosphere And Cloud",
+                   EnableIf = "atmosphereSunLight && castCloudShadows", Min = 1, Max = 16000,
+                   Units = "Kilometers", Help = "Radius of the cloud shadow map around the camera.")
+    float cloudShadowExtent_ = DefaultCloudShadowExtent;
+    ROCKS_PROPERTY(ReadOnly, Name = "cloudShadowMapResolutionScale", Edit, Advanced,
+                   Category = "Atmosphere And Cloud",
+                   EnableIf = "atmosphereSunLight && castCloudShadows", Min = 0.25, SliderMax = 8,
+                   Help = "Scales the cloud shadow map resolution. The base resolution is 512.")
+    float cloudShadowMapResolutionScale_ = 1.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "cloudShadowRaySampleCountScale", Edit, Advanced,
+                   Category = "Atmosphere And Cloud",
+                   EnableIf = "atmosphereSunLight && castCloudShadows", Min = 0.25, SliderMax = 8,
+                   Help = "Scales the cloud shadow map tracing sample count.")
+    float cloudShadowRaySampleCountScale_ = 1.0f;
 };
 
 } // namespace rocks

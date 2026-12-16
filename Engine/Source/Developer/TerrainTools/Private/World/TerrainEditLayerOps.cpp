@@ -1,198 +1,48 @@
-// edit layer 목록·속성 조작(Docs/Design/Terrain 5.5절 TN2d2 세부).
+// edit layer 목록·속성 조작(Docs/Design/Terrain 5.5절 TN2d2 세부 — TN2d2a2).
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../TerrainToolsLog.h"
+#include "TerrainEditLayerOpsShared.h"
 
 #include <Base/Guid.h>
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
+#include <Core/Guid.h>
 #include <Core/Move.h>
+#include <Core/Text/NameComponent.h>
 #include <Core/Text/NamePool.h>
+#include <Core/Text/String.h>
+#include <Meta/TypeSchema.h>
 #include <Object/EditObjects.h>
 #include <Object/PropertyPath.h>
 #include <Object/RuntimeTypeOps.h>
+#include <Object/TypeLease.h>
 #include <Terrain/Actors/Terrain.generated.h>
+#include <Terrain/Components/TerrainComponent.generated.h>
+#include <Terrain/Edit/TerrainComponentEditData.h>
+#include <Terrain/Edit/TerrainEditLayerData.h>
 #include <Terrain/EditLayers/TerrainEditLayer.generated.h>
+#include <Terrain/EditLayers/TerrainSplineLayer.generated.h>
 #include <Terrain/TerrainAllocator.h>
+#include <Terrain/TerrainEngineAssetIds.h>
+#include <Terrain/TerrainHeightCodec.h>
+#include <Terrain/TerrainSettings.h>
 #include <Terrain/World/TerrainMergeKind.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
+#include <TerrainTools/Edit/TerrainChangeSink.h>
+#include <TerrainTools/Edit/TerrainLayerEntryRecord.h>
 #include <TerrainTools/World/TerrainEditLayerOps.h>
+#include <TerrainTools/World/TerrainWorldEdit.h>
 #include <World/World.h>
 
 namespace rocks {
 
 namespace {
-
-// 경로 단계 수다(최상위 필드 하나 — 원소 index는 같은 단계에 둔다).
-constexpr usize TerrainLayerOpsPathSteps = 1;
-
-// 조작이 쓰는 필드 id다(처음 부를 때 생성 스키마에서 한 번 만든다).
-struct TerrainLayerOpsFields {
-    Guid editLayers{};
-    Guid name{};
-    Guid visible{};
-    Guid locked{};
-    Guid heightAlpha{};
-    Guid weightAlpha{};
-    Guid subtractiveLayers{};
-    // 위 id를 모두 찾았는지다(생성 스키마 필드 이름이 바뀌면 거짓).
-    bool complete = false;
-};
-
-TerrainLayerOpsFields TerrainLayerOpsMakeFields() noexcept {
-    TerrainLayerOpsFields fields;
-    for (const FieldSchema& schema : GeneratedType<Terrain>::Schema().fields) {
-        if (StringView(schema.name.Data(), schema.name.Size()) == StringView("editLayers")) {
-            fields.editLayers = schema.id;
-        }
-    }
-
-    for (const FieldSchema& schema : GeneratedType<TerrainEditLayer>::Schema().fields) {
-        const StringView name(schema.name.Data(), schema.name.Size());
-        if (name == StringView("name")) {
-            fields.name = schema.id;
-        } else if (name == StringView("visible")) {
-            fields.visible = schema.id;
-        } else if (name == StringView("locked")) {
-            fields.locked = schema.id;
-        } else if (name == StringView("heightAlpha")) {
-            fields.heightAlpha = schema.id;
-        } else if (name == StringView("weightAlpha")) {
-            fields.weightAlpha = schema.id;
-        } else if (name == StringView("subtractiveLayers")) {
-            fields.subtractiveLayers = schema.id;
-        }
-    }
-
-    const Guid none{};
-    fields.complete = fields.editLayers != none && fields.name != none && fields.visible != none &&
-                      fields.locked != none && fields.heightAlpha != none &&
-                      fields.weightAlpha != none && fields.subtractiveLayers != none;
-    return fields;
-}
-
-const TerrainLayerOpsFields& TerrainLayerOpsFieldIds() noexcept {
-    static const TerrainLayerOpsFields fields = TerrainLayerOpsMakeFields();
-    return fields;
-}
-
-// 필드 id를 모두 찾았는지 본다. 못 찾으면 Error와 InvalidArgument다(5.5절 — 불변식 위반).
-Result<void> TerrainLayerOpsCheckFields() noexcept {
-    if (TerrainLayerOpsFieldIds().complete) {
-        return Result<void>::Success();
-    }
-
-    Log::Error(LogTerrainTools, "Terrain edit layer operations could not find their reflected "
-                                "fields in the generated schema");
-    return Result<void>::Failure(ErrorCode::InvalidArgument);
-}
-
-// 주인의 edit layer 목록 사본(handle과 GUID — 색인이 같다)과 찾은 layer다.
-struct TerrainLayerOpsStack {
-    Array<ObjectHandle> layers{TerrainAllocator()};
-    Array<Guid> guids{TerrainAllocator()};
-    Guid terrainGuid{};
-    usize target = 0;
-};
-
-// 조작이 보는 layer 값이다.
-struct TerrainLayerOpsFacts {
-    bool locked = false;
-    bool collapsesTo = false;
-    bool collapsedAway = false;
-    bool heightAlpha = false;
-    bool weightAlpha = false;
-    bool visibilityAlpha = false;
-    Name name{};
-};
-
-// 주인 editLayers를 읽는다. null 항목은 InvalidArgument, 읽을 수 없는 항목(사라진 handle·다른
-// 형)은 그 읽기 오류이고 둘 다 Error 로그다(불변식 위반).
-Result<void> TerrainLayerOpsRead(World& world, ObjectHandle terrain,
-                                 TerrainLayerOpsStack& out) noexcept {
-    if (auto fields = TerrainLayerOpsCheckFields(); !fields) {
-        return fields;
-    }
-
-    auto read = world.With<Terrain>(terrain, [&](Terrain& owner) noexcept -> Result<void> {
-        out.terrainGuid = owner.terrainGuid;
-        if (auto reserved = out.layers.TryReserve(owner.editLayers.Size()); !reserved) {
-            return reserved;
-        }
-
-        for (usize index = 0; index < owner.editLayers.Size(); ++index) {
-            const ObjectHandle handle = owner.editLayers[index];
-            if (handle.IsNull()) {
-                Log::Error(LogTerrainTools,
-                           "Terrain {Terrain} edit layer {Index} is null and cannot be edited",
-                           owner.terrainGuid, index);
-                return Result<void>::Failure(ErrorCode::InvalidArgument);
-            }
-
-            (void)out.layers.TryPushBack(handle);
-        }
-
-        return Result<void>::Success();
-    });
-    if (!read) {
-        return read;
-    }
-
-    if (auto reserved = out.guids.TryReserve(out.layers.Size()); !reserved) {
-        return reserved;
-    }
-
-    for (usize index = 0; index < out.layers.Size(); ++index) {
-        auto guid = world.With<TerrainEditLayer>(
-            out.layers[index], [](TerrainEditLayer& value) noexcept { return value.guid; });
-        if (!guid) {
-            Log::Error(LogTerrainTools,
-                       "Terrain {Terrain} edit layer {Index} cannot be read and cannot be edited: "
-                       "{Error}",
-                       out.terrainGuid, index, ErrorCodeName(guid.Error()));
-            return Result<void>::Failure(guid.Error());
-        }
-
-        (void)out.guids.TryPushBack(guid.Value());
-    }
-
-    return Result<void>::Success();
-}
-
-// 주인 목록을 읽고 layer(GUID)의 번호를 찾는다. 없는 GUID는 NotFound다.
-Result<void> TerrainLayerOpsOpen(World& world, ObjectHandle terrain, const Guid& layer,
-                                 TerrainLayerOpsStack& out) noexcept {
-    if (auto read = TerrainLayerOpsRead(world, terrain, out); !read) {
-        return read;
-    }
-
-    for (usize index = 0; index < out.guids.Size(); ++index) {
-        if (out.guids[index] == layer) {
-            out.target = index;
-            return Result<void>::Success();
-        }
-    }
-
-    return Result<void>::Failure(ErrorCode::NotFound);
-}
-
-Result<TerrainLayerOpsFacts> TerrainLayerOpsReadFacts(World& world, ObjectHandle layer) noexcept {
-    return world.With<TerrainEditLayer>(layer, [](TerrainEditLayer& value) noexcept {
-        TerrainLayerOpsFacts facts;
-        facts.locked = value.locked;
-        facts.collapsesTo = value.SupportsCollapsingTo();
-        facts.collapsedAway = value.SupportsBeingCollapsedAway();
-        facts.heightAlpha = value.SupportsAlphaForTargetType(TerrainToolTargetType::Heightmap);
-        facts.weightAlpha = value.SupportsAlphaForTargetType(TerrainToolTargetType::Weightmap);
-        facts.visibilityAlpha = value.SupportsAlphaForTargetType(TerrainToolTargetType::Visibility);
-        facts.name = value.name;
-        return facts;
-    });
-}
 
 bool TerrainLayerOpsSupportsAlpha(const TerrainLayerOpsFacts& facts,
                                   TerrainToolTargetType type) noexcept {
@@ -206,18 +56,6 @@ bool TerrainLayerOpsSupportsAlpha(const TerrainLayerOpsFacts& facts,
     }
 
     return false;
-}
-
-// 대상 layer가 잠겼으면 Locked다.
-Result<TerrainEditLayerRefusal>
-TerrainLayerOpsLockedRefusal(World& world, const TerrainLayerOpsStack& stack) noexcept {
-    auto facts = TerrainLayerOpsReadFacts(world, stack.layers[stack.target]);
-    if (!facts) {
-        return Result<TerrainEditLayerRefusal>::Failure(facts.Error());
-    }
-
-    return Result<TerrainEditLayerRefusal>::Success(
-        facts.Value().locked ? TerrainEditLayerRefusal::Locked : TerrainEditLayerRefusal::None);
 }
 
 Result<TerrainEditLayerRefusal> TerrainLayerOpsRenameRefusal(World& world,
@@ -260,30 +98,6 @@ Result<TerrainEditLayerRefusal> TerrainLayerOpsAlphaRefusal(World& world,
         facts.Value().locked ? TerrainEditLayerRefusal::Locked : TerrainEditLayerRefusal::None);
 }
 
-// 이름 토큰의 표시 문자열이다(읽지 못하면 빈 문자열 — 로그에만 쓴다).
-StringView TerrainLayerOpsNameText(World& world, Name name, NameLease& holder) noexcept {
-    NamePool* pool = world.Objects().Names();
-    if (pool == nullptr) {
-        return StringView();
-    }
-
-    auto acquired = pool->Acquire(name);
-    if (!acquired) {
-        return StringView();
-    }
-
-    holder = Move(acquired.Value());
-    return holder.View();
-}
-
-// 거부를 알린다: Warning 하나(UE 이유 글)와 InvalidArgument.
-Result<bool> TerrainLayerOpsRefuse(const TerrainLayerOpsStack& stack, const Guid& layer,
-                                   StringView reason) noexcept {
-    Log::Warning(LogTerrainTools, "{Reason} (terrain {Terrain}, edit layer {Layer})", reason,
-                 stack.terrainGuid, layer);
-    return Result<bool>::Failure(ErrorCode::InvalidArgument);
-}
-
 // alpha 미지원 거부의 이유 글이다(layer 이름과 종류 이름을 채운다).
 Result<bool> TerrainLayerOpsRefuseAlpha(World& world, const TerrainLayerOpsStack& stack,
                                         const Guid& layer) noexcept {
@@ -297,7 +111,11 @@ Result<bool> TerrainLayerOpsRefuseAlpha(World& world, const TerrainLayerOpsStack
     StringView typeName;
     auto type = world.Objects().AcquireType(world.Access(), handle);
     if (type) {
-        typeName = type.Value().Name();
+        typeName = TerrainLayerOpsTypeBaseName(type.Value());
+    } else {
+        Log::Error(LogTerrainTools,
+                   "Terrain {Terrain} edit layer {Layer} type cannot be read: {Error}",
+                   stack.terrainGuid, layer, ErrorCodeName(type.Error()));
     }
 
     Log::Warning(LogTerrainTools,
@@ -305,51 +123,6 @@ Result<bool> TerrainLayerOpsRefuseAlpha(World& world, const TerrainLayerOpsStack
                  "(terrain {Terrain}, edit layer {Layer})",
                  layerName, typeName, stack.terrainGuid, layer);
     return Result<bool>::Failure(ErrorCode::InvalidArgument);
-}
-
-// 편집 결과를 정리한다: 쓰기 실패는 Error 로그와 그 오류, 바뀌었고 결과에 영향을 주면 지형 전체
-// 병합을 예약한다. 결과는 바뀌었는지다.
-Result<bool> TerrainLayerOpsFinish(World& world, const TerrainLayerOpsStack& stack,
-                                   StringView operation, const Result<EditOutcome>& edited,
-                                   bool requestsMerge) noexcept {
-    if (!edited) {
-        return Result<bool>::Failure(edited.Error());
-    }
-
-    const EditOutcome& outcome = edited.Value();
-    if (outcome.failed != 0 || outcome.partial != 0) {
-        const ErrorCode error =
-            outcome.firstError == ErrorCode::None ? ErrorCode::InvalidArgument : outcome.firstError;
-        Log::Error(LogTerrainTools,
-                   "Terrain {Terrain} edit layer {Operation} failed to write: {Error}",
-                   stack.terrainGuid, operation, ErrorCodeName(error));
-        return Result<bool>::Failure(error);
-    }
-
-    const bool changed = outcome.written != 0;
-    if (!changed || !requestsMerge) {
-        return Result<bool>::Success(changed);
-    }
-
-    TerrainWorldSubsystem* subsystem = world.GetSubsystem<TerrainWorldSubsystem>();
-    if (subsystem == nullptr) {
-        Log::Error(LogTerrainTools,
-                   "Terrain {Terrain} edit layer {Operation} could not request a merge: the world "
-                   "has no TerrainWorldSubsystem",
-                   stack.terrainGuid, operation);
-        return Result<bool>::Failure(ErrorCode::NotFound);
-    }
-
-    auto requested = subsystem->RequestFullMerge(
-        stack.terrainGuid, TerrainMergeKind::Heightmap | TerrainMergeKind::Weightmap);
-    if (!requested) {
-        Log::Error(LogTerrainTools,
-                   "Terrain {Terrain} edit layer {Operation} could not request a merge: {Error}",
-                   stack.terrainGuid, operation, ErrorCodeName(requested.Error()));
-        return Result<bool>::Failure(requested.Error());
-    }
-
-    return Result<bool>::Success(true);
 }
 
 // layer 하나의 필드 하나를 value로 쓴다(출처 Tool, 같은 값이면 쓰지 않는다).
@@ -616,20 +389,6 @@ Result<bool> TerrainLayerOpsShow(World& world, const TerrainLayerOpsStack& stack
 
 } // namespace
 
-Result<TerrainEditLayerRefusal> CanDeleteTerrainEditLayer(World& world, ObjectHandle terrain,
-                                                          const Guid& layer) noexcept {
-    TerrainLayerOpsStack stack;
-    if (auto opened = TerrainLayerOpsOpen(world, terrain, layer, stack); !opened) {
-        return Result<TerrainEditLayerRefusal>::Failure(opened.Error());
-    }
-
-    if (stack.layers.Size() <= 1) {
-        return Result<TerrainEditLayerRefusal>::Success(TerrainEditLayerRefusal::LastLayer);
-    }
-
-    return TerrainLayerOpsLockedRefusal(world, stack);
-}
-
 Result<TerrainEditLayerRefusal> CanReorderTerrainEditLayer(World& world, ObjectHandle terrain,
                                                            const Guid& layer) noexcept {
     TerrainLayerOpsStack stack;
@@ -670,87 +429,6 @@ Result<TerrainEditLayerRefusal> CanSetTerrainEditLayerAlpha(World& world, Object
     }
 
     return TerrainLayerOpsAlphaRefusal(world, stack, type);
-}
-
-Result<TerrainEditLayerRefusal> CanCollapseTerrainEditLayer(World& world, ObjectHandle terrain,
-                                                            const Guid& layer) noexcept {
-    using RefusalResult = Result<TerrainEditLayerRefusal>;
-    TerrainLayerOpsStack stack;
-    if (auto opened = TerrainLayerOpsOpen(world, terrain, layer, stack); !opened) {
-        return RefusalResult::Failure(opened.Error());
-    }
-
-    if (stack.layers.Size() <= 1) {
-        return RefusalResult::Success(TerrainEditLayerRefusal::NotEnoughLayers);
-    }
-
-    if (stack.target == 0) {
-        return RefusalResult::Success(TerrainEditLayerRefusal::FirstLayer);
-    }
-
-    auto top = TerrainLayerOpsReadFacts(world, stack.layers[stack.target]);
-    if (!top) {
-        return RefusalResult::Failure(top.Error());
-    }
-
-    auto bottom = TerrainLayerOpsReadFacts(world, stack.layers[stack.target - 1]);
-    if (!bottom) {
-        return RefusalResult::Failure(bottom.Error());
-    }
-
-    // UE CanCollapseLayer 순서다.
-    if (!top.Value().collapsesTo) {
-        return RefusalResult::Success(TerrainEditLayerRefusal::CannotCollapseTo);
-    }
-
-    if (!bottom.Value().collapsedAway) {
-        return RefusalResult::Success(TerrainEditLayerRefusal::CannotBeCollapsedAway);
-    }
-
-    if (top.Value().locked) {
-        return RefusalResult::Success(TerrainEditLayerRefusal::TopLocked);
-    }
-
-    if (bottom.Value().locked) {
-        return RefusalResult::Success(TerrainEditLayerRefusal::BottomLocked);
-    }
-
-    return RefusalResult::Success(TerrainEditLayerRefusal::None);
-}
-
-Result<TerrainEditLayerRefusal> CanCollapseAllTerrainEditLayers(World& world,
-                                                                ObjectHandle terrain) noexcept {
-    using RefusalResult = Result<TerrainEditLayerRefusal>;
-    TerrainLayerOpsStack stack;
-    if (auto read = TerrainLayerOpsRead(world, terrain, stack); !read) {
-        return RefusalResult::Failure(read.Error());
-    }
-
-    if (stack.layers.Size() <= 1) {
-        return RefusalResult::Success(TerrainEditLayerRefusal::NotEnoughLayers);
-    }
-
-    auto base = TerrainLayerOpsReadFacts(world, stack.layers[0]);
-    if (!base) {
-        return RefusalResult::Failure(base.Error());
-    }
-
-    if (!base.Value().collapsedAway) {
-        return RefusalResult::Success(TerrainEditLayerRefusal::CannotBeCollapsedAway);
-    }
-
-    for (const ObjectHandle handle : stack.layers) {
-        auto facts = TerrainLayerOpsReadFacts(world, handle);
-        if (!facts) {
-            return RefusalResult::Failure(facts.Error());
-        }
-
-        if (facts.Value().locked) {
-            return RefusalResult::Success(TerrainEditLayerRefusal::Locked);
-        }
-    }
-
-    return RefusalResult::Success(TerrainEditLayerRefusal::None);
 }
 
 Result<bool> ReorderTerrainEditLayer(World& world, ObjectHandle terrain, const Guid& layer,

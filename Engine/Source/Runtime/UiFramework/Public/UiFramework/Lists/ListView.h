@@ -197,6 +197,24 @@ public:
     // 항목을 다시 읽도록 표시한다. 배치 중(행 묶기·행 배치 콜백 안)에 부르면 그 배치가 끝난 뒤로
     // 미룬다 — 배치 도중 항목 목록이 바뀌지 않는다(Docs/Design/UiToolkit 26.10절).
     virtual void Refresh() noexcept;
+    // 항목 목록이 바뀌었음을 알리되 붙은 행을 키로 유지한다(UE STableViewBase::RequestListRefresh —
+    // Refresh는 UE RebuildList다). 다음 배치가 보일 범위의 항목마다 같은 키의 붙은 행을 찾아 그대로
+    // 쓰고(찾기는 붙은 행 수만큼), 없는 항목만 새로 묶는다. 같은 키인데 TableItem(목록 번호·깊이·
+    // 펼침 등)이 다르면 TableRowSource::UpdateRow를 부른다. 같은 키의 내용이 바뀌어 다시 묶어야
+    // 하면 Refresh를 쓴다. 상태는 키로 이어 간다(UE는 항목 자체를 쥔다 — RangeSelectionStart·
+    // SelectorItem): 요청 항목·키보드 자리·범위 기준은 그 키의 새 번호로 옮기고(빠진 키면 지운다),
+    // 누르고 있는 행 기록은 남은 행의 것을 둔다. 고정 높이 목록은 보던 맨 위 남은 항목이 같은
+    // 자리에 오게 스크롤 위치를 옮긴다(요청 항목이 없을 때 — 앞 항목이 빠져도 글이 밀리지 않는다).
+    // 키로 다시 찾는 일은 LocateItem이다(기본 원본은 항목 수 비례 — 큰 원본은
+    // TableRowSource::FindRootIndex를 재정의한다). 다음 배치 전에 온 입력도 붙은 행의 키로 번호를
+    // 낸다.
+    // 배치 중이면 배치 뒤로 미룬다(Refresh가 함께 걸리면 Refresh가 이긴다).
+    //
+    // 사용 예(로그 끝에 줄을 덧붙임):
+    //   AppendLines();
+    //   view.RefreshItems();
+    //   (void)view.ScrollToEnd();
+    virtual void RefreshItems() noexcept;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
     PointerReply OnPointerEvent(const PointerEvent& event) noexcept override;
     PointerReply OnDragDetected(const PointerEvent& event) noexcept override;
@@ -227,6 +245,9 @@ protected:
     virtual Result<void> PrepareItems() noexcept;
     virtual uint32 ItemCount() const noexcept;
     virtual TableItem ItemAt(uint32 index) const noexcept;
+    // PrepareItems 뒤 항목 목록에서 key의 번호를 찾는다(없으면 빈 값). 기본은
+    // TableRowSource::FindRootIndex다 — 평탄화한 목록을 쓰는 파생 보기(TreeView)가 재정의한다.
+    virtual Optional<uint32> LocateItem(uint64 key) const noexcept;
     TableRowSource& source_;
     Allocator& allocator_;
 
@@ -251,6 +272,28 @@ private:
     bool IsControlDown(uint32 user) const noexcept;
     Result<void> SelectRange(uint32 first, uint32 last, SelectionCause cause) noexcept;
     Result<void> AttachRow(uint32 index, bool prepend) noexcept;
+    // 항목 index의 행을 자식 자리 position에 붙인다(first_는 바꾸지 않는다).
+    Result<void> AttachRowAt(uint32 index, usize position) noexcept;
+    // RefreshItems 뒤 첫 맞추기다: [start, end) 항목에 같은 키의 붙은 행을 순서대로 다시 쓰고
+    // 나머지는 반납·새로 붙인다.
+    Result<void> KeepRows(uint32 start, uint32 end) noexcept;
+    // 반납 행을 붙은 행 수만큼만 남긴다.
+    void TrimSpareRows() noexcept;
+    // [from, end)에서 key 항목을 찾는다(붙은 행 순서라 보통 바로 찾는다).
+    Optional<uint32> FindKeyFrom(uint64 key, uint32 from, uint32 end) const noexcept;
+    // 번호로 쥔 상태를 키와 함께 둔다(RefreshItems 뒤 ReanchorIndices가 키로 번호를 다시 찾는다).
+    void SetRangeAnchor(uint32 index, uint64 key) noexcept;
+    void SetNavigationIndex(uint32 index, uint64 key) noexcept;
+    void ResetIndexState() noexcept;
+    // RefreshItems가 걸렸으면 키로 쥔 상태의 번호를 새 항목 목록에서 다시 찾는다(빠진 키는 지운다).
+    // 항목 준비가 실패하면 다음 기회로 미룬다.
+    void ReanchorIndices() noexcept;
+    // 고정 높이 배치에서 RefreshItems 전 맨 위에 보이던 남은 항목이 같은 자리에 오게 offset_을
+    // 옮긴다(요청 항목이 있으면 하지 않는다).
+    void KeepTopItemInPlace(uint32 columns) noexcept;
+    // 붙은 행 row의 지금 항목 번호다. 다시 채움이 걸려 있으면(배치 전 — 붙은 행이 옛 항목 목록
+    // 기준) 키로 찾고, 빠졌으면 빈 값이다.
+    Optional<uint32> RowIndex(usize row) noexcept;
     Result<void> ArrangeRows(const Geometry& geometry) noexcept;
     // 막대 위치(전체를 1로 둔 비율)로 스크롤한다(막대 끌기).
     void ScrollToFraction(float fraction) noexcept;
@@ -272,10 +315,17 @@ private:
     void AlignRequested(double top, double bottom, float viewHeight) noexcept;
     // Measured 배치다(보이는 행을 재고 앞 행 기준으로 스크롤 위치를 지킨다).
     Result<void> ArrangeMeasured(const Geometry& geometry, uint32 count) noexcept;
-    // Measured에서 항목 index의 높이(잰 값 또는 추정)다.
-    float MeasuredHeight(uint32 index, float estimate) const noexcept;
-    // tops_를 다시 계산한다(tops_[i]는 항목 i의 위 y, 마지막은 전체 높이).
+    // Measured에서 키 key 항목의 높이(잰 값 또는 추정)다. 번호 대신 키로 찾아 배치 중 원본이 줄어도
+    // 원본을 읽지 않는다.
+    float MeasuredHeight(uint64 key, float estimate) const noexcept;
+    // 위치 누적 트리 둘을 항목 count개로 다시 만든다(O(N) — 잰 높이 표에서 항목마다 찾는다).
     Result<void> RebuildTops(uint32 count) noexcept;
+    // 항목 index의 잰 높이가 heightDelta만큼 바뀌었다(newlyMeasured면 처음 잰 것 — 잰 수도 늘린다).
+    void UpdateTop(uint32 index, double heightDelta, bool newlyMeasured) noexcept;
+    // 항목 index의 위 y다(앞 항목 높이 합 — 잰 높이 합 + 추정 × 안 잰 수, O(log N)).
+    double TopOf(uint32 index, float estimate) const noexcept;
+    // 앞 p개의 높이 합이 limit 이하(strict면 미만)인 가장 큰 p다(0..항목 수 — 트리 내림 O(log N)).
+    uint32 CountWithinTop(double limit, float estimate, bool strict) const noexcept;
     // 붙은 행과 같은 종류의 반납 행을 찾는다(없으면 spare_.Size()).
     usize FindSpare(uint32 kind) const noexcept;
     void RecycleRow(usize row) noexcept;
@@ -289,12 +339,23 @@ private:
     // Measured: 항목 키별 잰 높이와 그 합·수(추정 높이), 항목 위치 누적이다.
     HashMap<uint64, float> measured_;
     double measuredSum_ = 0;
-    Array<double> tops_;
+    // Measured: 항목 번호 위 누적(Fenwick) 트리 둘이다(1부터 — 칸 i는 항목 i−lowbit(i)..i−1을
+    // 덮는다). 잰 높이 합 M과 잰 항목 수 C로 항목 i의 위 y = M(i) + 추정 × (i − C(i))다(추정이
+    // 바뀌어도 트리는 그대로 — 50.6절 UB3b).
+    Array<double> heightTree_;
+    Array<uint32> countTree_;
+    uint32 treeCount_ = 0;
+    // 트리를 다시 만들어야 한다(Refresh·RefreshItems·높이 모드·잰 높이 지움·행 높이).
+    bool treeDirty_ = true;
     // Measured: 지난 배치에서 맨 위에 보이던 항목과 그 행 위에서 화면 위까지의 거리다. 높이가 바뀐
     // 다음 배치에서 이 항목이 같은 자리에 오게 한다(SetScrollOffset·스크롤 요청이 지운다).
     Optional<uint64> anchorKey_;
+    // anchorKey_ 항목의 지난 번호다(그 번호의 키가 같으면 찾지 않는다).
+    uint32 anchorIndex_ = 0;
     double anchorDelta_ = 0;
     uint32 first_ = 0;
+    // 지난 고정 높이 배치의 한 줄 항목 수다(KeepTopItemInPlace가 옛 줄을 낸다).
+    uint32 arrangedColumns_ = 1;
     float rowHeight_ = 24;
     // 목록 스크롤 막대다(38장). 안쪽 막대는 늘 행 뒤 마지막 자식이다(행 번호와 섞이지 않는다).
     SharedPtr<ScrollBar> bar_;
@@ -315,9 +376,14 @@ private:
     double offset_ = 0;
     double maxOffset_ = 0;
     bool refresh_ = true;
+    // RefreshItems가 걸렸다(다음 SyncRows가 KeepRows로 맞춘다 — refresh_가 참이면 무시).
+    bool refreshItems_ = false;
     ListViewStats stats_;
     bool arranging_ = false;
     bool refreshDeferred_ = false;
+    bool refreshItemsDeferred_ = false;
+    // KeepRows가 남긴 행의 새 항목 번호다(붙은 행 순서 — 칸은 다시 쓴다).
+    Array<uint32> keptIndices_;
     bool pointerScrolling_ = true;
     bool selectOnNavigation_ = true;
     bool selectOnSpace_ = false;
@@ -327,6 +393,7 @@ private:
     ListSelectionMode selectionMode_ = ListSelectionMode::Single;
     ScrollIntoViewAlignment scrollAlignment_ = ScrollIntoViewAlignment::Nearest;
     Optional<uint32> rangeAnchor_;
+    Optional<uint64> rangeAnchorKey_;
     struct PressedRow {
         uint32 user;
         uint32 pointer;
@@ -353,8 +420,12 @@ private:
     Delegate<void(SelectionCause)> selectionChanged_;
     Delegate<void(uint64)> itemScrolled_;
     Optional<uint32> requestedIndex_;
+    Optional<uint64> requestedKey_;
     Optional<uint32> focusUser_;
     Optional<uint32> navigationIndex_;
+    Optional<uint64> navigationKey_;
+    // RefreshItems 뒤 위 키들의 번호를 아직 다시 찾지 않았다.
+    bool reanchor_ = false;
 };
 
 } // namespace rocks::ui

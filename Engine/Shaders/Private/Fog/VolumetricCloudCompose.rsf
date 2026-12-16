@@ -15,7 +15,7 @@ static const float VolumetricCloudComposeWeightMultiplier = 1000.0;
 static const float VolumetricCloudComposeBilinearThreshold = 0.1;
 
 int2 VolumetricCloudComposeClamp(int2 coord) {
-    return clamp(coord, int2(0, 0), int2(cloudTraceSize.xy) - int2(1, 1));
+    return clamp(coord, int2(0, 0), int2(cloudReconstructSize.xy) - int2(1, 1));
 }
 
 float4 VolumetricCloudComposePixel(float4 svPosition : SV_Position) : SV_Target0 {
@@ -52,7 +52,7 @@ float4 VolumetricCloudComposePixel(float4 svPosition : SV_Position) : SV_Target0
                  weights.z * cloudColor.Load(int3(coord2, 0)) + weights.w * cloudColor.Load(int3(coord3, 0));
     } else {
         // 경계가 없으면 bilinear다.
-        const float2 uv = (float2(coord0) + 0.25 + (float2(offsetX, offsetY) * 0.5 + 0.5) * 0.5) * cloudTraceSize.zw;
+        const float2 uv = (float2(coord0) + 0.25 + (float2(offsetX, offsetY) * 0.5 + 0.5) * 0.5) * cloudReconstructSize.zw;
         result = cloudColor.SampleLevel(cloudColorSampler, uv, 0.0);
     }
 

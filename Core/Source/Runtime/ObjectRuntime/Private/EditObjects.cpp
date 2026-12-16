@@ -1387,17 +1387,6 @@ UndoTargetWidth CheckUndoTargets(Span<const UndoTarget> targets) noexcept {
     return width;
 }
 
-// 두 필드가 같은 FieldId·같은 모양(종류·값·원소·키 형식·원소 상한)인지다(AssignDetachedValues의
-// 다시 묶기).
-bool AssignSameFieldShape(const FieldSchema& left, const FieldSchema& right) noexcept {
-    const auto same = [](const ValueType& a, const ValueType& b) noexcept {
-        return a.kind == b.kind && a.type == b.type;
-    };
-    return left.id == right.id && left.kind == right.kind && same(left.value, right.value) &&
-           same(left.element, right.element) && same(left.key, right.key) &&
-           left.maxElements == right.maxElements;
-}
-
 // 같은 객체가 두 대상이면 참이다(objects를 제자리 정렬 — O(n log n), 호출자가 대상 순서로 다시
 // 채운다).
 bool HasDuplicateObjects(Span<ObjectHandle> objects) noexcept {
@@ -1412,6 +1401,45 @@ bool HasDuplicateObjects(Span<ObjectHandle> objects) noexcept {
 }
 
 } // namespace
+
+Result<void> RebindUndoValue(ObjectRegistry& registry, const ObjectAccessContext& access,
+                             ObjectHandle object, DetachedValue& box) noexcept {
+    if (box.IsEmpty() || box.Field() == nullptr || !detail::PathRunner::IsTopLevelRestoreBox(box)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto lease = registry.AcquireType(access, object);
+    if (!lease) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    const usize position = lease.Value().FieldIndex(box.FieldId());
+    if (position == TypeLease::NoField) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    const FieldSchema& field = lease.Value().Schema().fields[position];
+    if (box.Field() == &field) {
+        return Result<void>::Success();
+    }
+
+    if (!detail::SameFieldShape(*box.Field(), field)) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    // 지금 필드로 한 번 분리해 그 값 형 레코드를 상자의 것과 맞댄다(배치가 같다는 근거).
+    DetachedValue probe(registry.ObjectAllocator());
+    if (auto captured = CaptureUndoValue(registry, access, object, field.id, probe); !captured) {
+        return captured;
+    }
+
+    if (probe.Field() != &field || !detail::PathRunner::SameValueBinding(box, probe)) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    detail::PathRunner::AdoptBinding(box, probe, Move(lease.Value()));
+    return Result<void>::Success();
+}
 
 Result<EditOutcome> ApplyUndo(ObjectRegistry& registry, const ObjectAccessContext& access,
                               Span<const UndoTarget> targets, Span<ErrorCode> perTarget) noexcept {
@@ -1592,7 +1620,7 @@ Result<void> AssignDetachedValues(ObjectRegistry& registry, const ObjectAccessCo
         }
 
         const FieldSchema& field = lease.Value().Schema().fields[position];
-        if (box.Field() != &field && !AssignSameFieldShape(*box.Field(), field)) {
+        if (box.Field() != &field && !detail::SameFieldShape(*box.Field(), field)) {
             return Result<void>::Failure(ErrorCode::TypeMismatch);
         }
 

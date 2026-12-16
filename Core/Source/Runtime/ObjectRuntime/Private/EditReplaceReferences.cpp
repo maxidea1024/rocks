@@ -26,13 +26,6 @@ bool FromLess(const ObjectReplacement& left, const ObjectReplacement& right) noe
     return ObjectHandleLess(left.from, right.from);
 }
 
-// 기록 교체의 replace다(user는 정렬한 표의 Span).
-ObjectHandle ReplaceFromTable(void* user, ObjectHandle handle) noexcept {
-    const auto& table = *static_cast<const Span<const ObjectReplacement>*>(user);
-    const usize at = detail::FindReplacement(table, handle);
-    return at == table.Size() ? handle : table[at].to;
-}
-
 // owner 타입에서 field가 객체 밖 필드인지다.
 bool IsExternalField(const TypeLease& lease, Guid field) noexcept {
     for (const RuntimeFieldOps& ops : lease.Ops().fields) {
@@ -188,8 +181,9 @@ Result<void> ReplaceReferences(ObjectRegistry& registry, const ObjectAccessConte
                 return captured;
             }
 
-            const usize count = record.Value()->ReplaceTargets(
-                &ReplaceFromTable, const_cast<Span<const ObjectReplacement>*>(&lookup));
+            const usize count =
+                record.Value()->ReplaceTargets(&detail::ReplaceFromSortedTable,
+                                               const_cast<Span<const ObjectReplacement>*>(&lookup));
             if (count == 0) {
                 continue;
             }

@@ -15,14 +15,15 @@ public sealed class SettingsEditor : EngineModuleRules
     // Loaded after the shell module, like the other editor feature modules (Docs/Design/RocksStrata section 6.3 step 4).
     protected override LoadingPhase LoadingPhase => LoadingPhase.PostEngineInit;
 
-    // Public: section overrides name settings struct types (MetaSchema TypeId); the proxy object is a reflected class (ObjectRuntime).
-    protected override string[] PublicDependencies => ["Core", "MetaSchema", "ObjectRuntime"];
+    // Public: section overrides name settings struct types (MetaSchema TypeId) and carry Text names (Localization); the proxy object is a
+    // reflected class (ObjectRuntime).
+    protected override string[] PublicDependencies => ["Core", "MetaSchema", "ObjectRuntime", "Localization"];
 
     // ModuleLoader: the module entry. Config: the settings struct list, layer writes and sources. EditorBackend: the proxy edit document,
     // its history and commands. Inspector: the defaults hook and the property view. ReflectionText: proxy and config value export for comparison.
-    // EditorFramework and EditorShellApi: the panels, Edit menu entries and panel context. UiFramework, UiCore and Localization: the category tree,
-    // labels and panel text. PlatformWindow: the Inspector clipboard. ToolElements: the Reset to Defaults confirmation dialog.
+    // EditorFramework and EditorShellApi: the panels, Edit menu entries and panel context. UiFramework and UiCore: the category tree, labels
+    // and panel text. PlatformWindow: the Inspector clipboard. ToolElements: the Reset to Defaults confirmation dialog.
     protected override string[] PrivateDependencies =>
         ["ModuleLoader", "Config", "EditorBackend", "Inspector", "ReflectionText", "EditorFramework", "EditorShellApi", "UiFramework", "UiCore",
-         "Localization", "PlatformWindow", "ToolElements"];
+         "PlatformWindow", "ToolElements"];
 }

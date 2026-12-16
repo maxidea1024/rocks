@@ -2,6 +2,7 @@
 
 #include "../Private/InspectorSource.h"
 
+#include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/NamePool.h>
@@ -9,8 +10,13 @@
 #include <EditorBackend/Documents/EditDocuments.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
+#include <Localization/Catalog.h>
+#include <Localization/CultureTag.h>
+#include <Localization/Text.h>
+#include <Localization/TextContext.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/TypeRegistry.h>
+#include <Platform/Fatal.h>
 #include <TestSupport/Test.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -20,7 +26,6 @@
 #include <World/Component.generated.h>
 #include <World/World.h>
 #include <WorldTestFixtures/InspectorFixture.generated.h>
-#include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
 // Inspector 시험 공용 준비다(Docs/Design/RocksStrata 29.5절): 편집 World 하나, 그 문서(문서 표에
 // 등록)와 편집 명령, 시험 Actor 타입.
@@ -29,6 +34,10 @@
 namespace rocks::inspector_test_fixture {
 
 inline constexpr double FrameSeconds = 1.0 / 60.0;
+
+// WorldTestFixtures 모듈 타입(과 의존 모듈 타입)을 modules에 등록한다(모듈 생성 헤더는 손으로 쓴
+// 헤더가 include하지 않는다 — 정의는 InspectorTestFixture.cpp). 오류는 생성 등록 함수의 것이다.
+Result<void> RegisterInspectorFixtureTypes(ModuleRegistration& modules) noexcept;
 
 class InspectorActor final : public Actor {
     ROCKS_NATIVE_TYPE(InspectorActor, Actor, 0x5d0f2a7c94e13b68ull, 0xb2c6e41f08a97d35ull)
@@ -44,7 +53,7 @@ struct Fixture {
         : types(allocator), modules(types, allocator), names(allocator), documents(allocator),
           commands(allocator, documents) {
         registered = names.Initialize().IsOk() && RegisterWorldTypes(modules).IsOk() &&
-                     generated::WorldTestFixtures::RegisterModuleTypes(modules).IsOk();
+                     RegisterInspectorFixtureTypes(modules).IsOk();
         auto token = RegisterNativeClass<InspectorActor>(types);
         registered = registered && token.IsOk();
         if (token) {
@@ -198,6 +207,57 @@ inline ui::PropertyGridItem Describe(const editor::InspectorSource& source, uint
     ui::PropertyGridItem item;
     CHECK(source.Describe(key, item));
     return item;
+}
+
+// 시험 catalog 하나짜리 "de" 해석 문맥이다(Docs/Design/Localization 6.2절 LZ5a3b1 — 행 이름 번역
+// 시험). 만들지 못하면 Fatal이다.
+inline TextContextSnapshot GermanTextContext(Span<const CatalogEntry> entries) noexcept {
+    auto catalog = CatalogSnapshot::Create("de", 1, entries);
+    if (!catalog) {
+        platform::Fatal("The Inspector test catalog could not be created");
+    }
+
+    auto culture = CultureTag::Parse("de");
+    if (!culture) {
+        platform::Fatal("The Inspector test culture could not be parsed");
+    }
+
+    auto context = TextContextSnapshot::Create(culture.Value(),
+                                               Span<const CatalogSnapshot>(&catalog.Value(), 1));
+    if (!context) {
+        platform::Fatal("The Inspector test text context could not be created");
+    }
+
+    return Move(context.Value());
+}
+
+// pseudo 언어 문맥이다(Docs/Design/Localization 8.5절 — 원문 문구가 `[...]` 꼴로 보인다, LZ5a3d).
+// 만들지 못하면 Fatal이다.
+inline TextContextSnapshot PseudoTextContext() noexcept {
+    auto culture = CultureTag::Parse("pseudo");
+    if (!culture) {
+        platform::Fatal("The Inspector test pseudo culture could not be parsed");
+    }
+
+    auto context = TextContextSnapshot::Create(culture.Value(), Span<const CatalogSnapshot>());
+    if (!context) {
+        platform::Fatal("The Inspector test pseudo text context could not be created");
+    }
+
+    return Move(context.Value());
+}
+
+// text를 context로 푼 글자다(풀지 못하면 CHECK 실패와 빈 글자).
+inline String ShownText(const Text& text, const TextContextSnapshot& context,
+                        Allocator& allocator) noexcept {
+    String out(allocator);
+    auto shown = ResolveText(text, context);
+    CHECK(shown.IsOk());
+    if (shown) {
+        CHECK(out.TryAssign(shown.Value().value.View()).IsOk());
+    }
+
+    return out;
 }
 
 } // namespace rocks::inspector_test_fixture

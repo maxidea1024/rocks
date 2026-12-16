@@ -445,6 +445,91 @@ constinit CVar<int32> VolumetricCloudAtmosphericLightsSamplingVar =
               "r.VolumetricCloud.EnableAtmosphericLightsSampling).")
         .Range(0, 1);
 
+// 볼륨 렌더 타깃(Renderer 44.5c절 VC3 — UE r.VolumetricRenderTarget.Mode·
+// MinimumDistanceKmToEnableReprojection·ReprojectionBoxConstraint 기본값)이다.
+constinit CVar<int32> VolumetricRenderTargetModeVar =
+    cvar::Var("render.volumetric_render_target.mode",
+              static_cast<int32>(VolumetricRenderTargetDefaultMode))
+        .Help("Volumetric render target mode: 0 traces clouds at quarter resolution and "
+              "reconstructs half resolution with history, 1 traces at half resolution; 2 and 3 "
+              "are not supported yet and draw as 0 (UE r.VolumetricRenderTarget.Mode).")
+        .Range(0, 3);
+
+constinit CVar<float> VolumetricRenderTargetMinDistanceKmToEnableReprojectionVar =
+    cvar::Var("render.volumetric_render_target.min_distance_km_to_enable_reprojection",
+              VolumetricRenderTargetDefaultMinDistanceKmToEnableReprojection)
+        .Help("Smallest cloud front depth in kilometers whose history is reprojected (UE "
+              "r.VolumetricRenderTarget.MinimumDistanceKmToEnableReprojection).")
+        .Range(0.0f, 65504.0f);
+
+constinit CVar<int32> VolumetricRenderTargetReprojectionBoxConstraintVar =
+    cvar::Var("render.volumetric_render_target.reprojection_box_constraint", 0)
+        .Help("Clamp reprojected cloud history to the neighborhood of the new samples (UE "
+              "r.VolumetricRenderTarget.ReprojectionBoxConstraint).")
+        .Range(0, 1);
+
+// 구름 그림자 맵(Renderer 44.5d절 VC4 — UE r.VolumetricCloud.ShadowMap.* 기본값,
+// VolumetricCloudRendering.cpp:168–218)이다. UE TemporalFiltering.LightRotationCutHistory는 UE에서
+// history가 늘 무효라 효과가 없어 두지 않는다.
+constinit CVar<int32> VolumetricCloudShadowMapVar =
+    cvar::Var("render.volumetric_cloud.shadow_map", 1)
+        .Help("Render the volumetric cloud shadow map of atmosphere sun lights that cast cloud "
+              "shadows (UE r.VolumetricCloud.ShadowMap).")
+        .Range(0, 1);
+
+constinit CVar<float> VolumetricCloudShadowMapSnapLengthVar =
+    cvar::Var("render.volumetric_cloud.shadow_map.snap_length",
+              VolumetricCloudShadowMapDefaultSnapLength)
+        .Help("Snapping size in kilometers of the cloud shadow map position (UE "
+              "r.VolumetricCloud.ShadowMap.SnapLength).")
+        .Range(0.001f, 65504.0f);
+
+constinit CVar<int32> VolumetricCloudShadowMapSnapToPixelGridVar =
+    cvar::Var("render.volumetric_cloud.shadow_map.snap_to_pixel_grid", 1)
+        .Help("Snap the world origin to the cloud shadow map pixel grid (UE "
+              "r.VolumetricCloud.ShadowMap.SnapToPixelGrid).")
+        .Range(0, 1);
+
+constinit CVar<float> VolumetricCloudShadowMapRaySampleMaxCountVar =
+    cvar::Var("render.volumetric_cloud.shadow_map.ray_sample_max_count",
+              VolumetricCloudShadowMapDefaultRaySampleMaxCount)
+        .Help("Largest number of samples of cloud shadow map rays (UE "
+              "r.VolumetricCloud.ShadowMap.RaySampleMaxCount).")
+        .Range(0.0f, 65536.0f);
+
+constinit CVar<float> VolumetricCloudShadowMapLightDistanceOverrideVar =
+    cvar::Var("render.volumetric_cloud.shadow_map.light_distance_override", 0.0f)
+        .Help("Light distance from the ground in kilometers of the cloud shadow map when above "
+              "zero (UE r.VolumetricCloud.ShadowMap.LightDistanceOverride).")
+        .Range(0.0f, VolumetricCloudShadowMapMaxLightDistanceOverride);
+
+constinit CVar<float> VolumetricCloudShadowMapRaySampleHorizonMultiplierVar =
+    cvar::Var("render.volumetric_cloud.shadow_map.ray_sample_horizon_multiplier",
+              VolumetricCloudShadowMapDefaultRaySampleHorizonMultiplier)
+        .Help("Sample count multiplier of cloud shadow map rays when the light reaches the "
+              "horizon (UE r.VolumetricCloud.ShadowMap.RaySampleHorizonMultiplier).")
+        .Range(0.0f, 65536.0f);
+
+constinit CVar<int32> VolumetricCloudShadowMapMaxResolutionVar =
+    cvar::Var("render.volumetric_cloud.shadow_map.max_resolution",
+              static_cast<int32>(VolumetricCloudShadowMapDefaultMaxResolution))
+        .Help("Largest resolution of the cloud shadow map (UE "
+              "r.VolumetricCloud.ShadowMap.MaxResolution).")
+        .Range(1, static_cast<int32>(VolumetricCloudShadowMapMaxResolutionLimit));
+
+constinit CVar<int32> VolumetricCloudShadowMapSpatialFilteringVar =
+    cvar::Var("render.volumetric_cloud.shadow_map.spatial_filtering",
+              static_cast<int32>(VolumetricCloudShadowMapDefaultSpatialFiltering))
+        .Help("Number of 2x2 downsampling blur passes of the cloud shadow map (UE "
+              "r.VolumetricCloud.ShadowMap.SpatialFiltering).")
+        .Range(0, static_cast<int32>(VolumetricCloudShadowMapMaxSpatialFiltering));
+
+constinit CVar<float> VolumetricCloudShadowMapTemporalNewFrameWeightVar =
+    cvar::Var("render.volumetric_cloud.shadow_map.temporal_filtering.new_frame_weight", 1.0f)
+        .Help("Below one, traces the cloud shadow map at half resolution with a rotating pixel "
+              "offset (UE r.VolumetricCloud.ShadowMap.TemporalFiltering.NewFrameWeight).")
+        .Range(0.0f, 1.0f);
+
 // whole-scene 그림자 캐시(Renderer 43.5c절 BW3a — UE r.Shadow.CacheWholeSceneShadows·
 // r.Shadow.WholeSceneShadowCacheMb 기본값, ShadowSetup.cpp:125–157)다.
 constinit CVar<int32> ShadowCacheWholeSceneVar =
@@ -675,6 +760,18 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::VolumetricCloudShadowViewRaySampleMaxCountVar,
         renderer_settings_detail::VolumetricCloudDistantSkyLightSamplingVar,
         renderer_settings_detail::VolumetricCloudAtmosphericLightsSamplingVar,
+        renderer_settings_detail::VolumetricRenderTargetModeVar,
+        renderer_settings_detail::VolumetricRenderTargetMinDistanceKmToEnableReprojectionVar,
+        renderer_settings_detail::VolumetricRenderTargetReprojectionBoxConstraintVar,
+        renderer_settings_detail::VolumetricCloudShadowMapVar,
+        renderer_settings_detail::VolumetricCloudShadowMapSnapLengthVar,
+        renderer_settings_detail::VolumetricCloudShadowMapSnapToPixelGridVar,
+        renderer_settings_detail::VolumetricCloudShadowMapRaySampleMaxCountVar,
+        renderer_settings_detail::VolumetricCloudShadowMapLightDistanceOverrideVar,
+        renderer_settings_detail::VolumetricCloudShadowMapRaySampleHorizonMultiplierVar,
+        renderer_settings_detail::VolumetricCloudShadowMapMaxResolutionVar,
+        renderer_settings_detail::VolumetricCloudShadowMapSpatialFilteringVar,
+        renderer_settings_detail::VolumetricCloudShadowMapTemporalNewFrameWeightVar,
         renderer_settings_detail::ShadowCacheWholeSceneVar,
         renderer_settings_detail::ShadowWholeSceneCacheMbVar,
         renderer_settings_detail::ShadowCsmCachingVar,
@@ -760,6 +857,25 @@ VolumetricCloudSettings VolumetricCloudSettingsFromCVars() noexcept {
     settings.shadowViewRaySampleMaxCount = VolumetricCloudShadowViewRaySampleMaxCountVar.Get();
     settings.distantSkyLightSampling = VolumetricCloudDistantSkyLightSamplingVar.Get() != 0;
     settings.atmosphericLightsSampling = VolumetricCloudAtmosphericLightsSamplingVar.Get() != 0;
+    settings.renderTargetMode = static_cast<uint32>(VolumetricRenderTargetModeVar.Get());
+    settings.minDistanceKmToEnableReprojection =
+        VolumetricRenderTargetMinDistanceKmToEnableReprojectionVar.Get();
+    settings.reprojectionBoxConstraint =
+        VolumetricRenderTargetReprojectionBoxConstraintVar.Get() != 0;
+    settings.shadowMap = VolumetricCloudShadowMapVar.Get() != 0;
+    settings.shadowMapSnapLength = VolumetricCloudShadowMapSnapLengthVar.Get();
+    settings.shadowMapSnapToPixelGrid = VolumetricCloudShadowMapSnapToPixelGridVar.Get() != 0;
+    settings.shadowMapRaySampleMaxCount = VolumetricCloudShadowMapRaySampleMaxCountVar.Get();
+    settings.shadowMapLightDistanceOverride =
+        VolumetricCloudShadowMapLightDistanceOverrideVar.Get();
+    settings.shadowMapRaySampleHorizonMultiplier =
+        VolumetricCloudShadowMapRaySampleHorizonMultiplierVar.Get();
+    settings.shadowMapMaxResolution =
+        static_cast<uint32>(VolumetricCloudShadowMapMaxResolutionVar.Get());
+    settings.shadowMapSpatialFiltering =
+        static_cast<uint32>(VolumetricCloudShadowMapSpatialFilteringVar.Get());
+    settings.shadowMapTemporalNewFrameWeight =
+        VolumetricCloudShadowMapTemporalNewFrameWeightVar.Get();
     return settings;
 }
 

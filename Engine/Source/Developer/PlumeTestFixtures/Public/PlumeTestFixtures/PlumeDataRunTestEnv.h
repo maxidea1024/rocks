@@ -84,8 +84,10 @@ inline bool DataRunSourceFits(const PlumeCompiledUniformData& uniform,
 
 // run의 uniform을 근원으로 채운다. instance는 인스턴스 속성을 읽을 시스템 갱신 실행이다(없으면
 // 인스턴스 근원이 없어야 한다). values(kind, name, component)는 엔진 값(name = 엔진 상수 표 이름)과
-// User 값(name = userNames 원소)의 bit다. Unbound는 0이다. 근원이 맞지 않으면(DataRunSourceFits가
-// 판정 실패로 보고) 그 uniform 칸 전부를 0으로 둔다(읽은 형식이 시험 대상이다).
+// User 값(name = userNames 원소)의 bit다. 값 함수가 넷째 인자(int32 emitter — 엔진 값의 근원 이미터
+// 번호, 없으면 −1)를 받으면 엔진 값에 넘긴다. Unbound는 0이다. 근원이 맞지
+// 않으면(DataRunSourceFits가 판정 실패로 보고) 그 uniform 칸 전부를 0으로 둔다(읽은 형식이 시험
+// 대상이다).
 template <class Values>
 void DataRunFill(DataRun& run, const PlumeCompiledSystemData& data, VmRun* instance,
                  Values&& values) noexcept {
@@ -107,10 +109,19 @@ void DataRunFill(DataRun& run, const PlumeCompiledSystemData& data, VmRun* insta
                                                                       DataRunInstanceRow));
                     break;
                 }
-                case PlumeUniformSourceKind::Engine:
-                    bits = values(source.kind, PlumeEngineConstants()[source.index].name,
-                                  component);
+                case PlumeUniformSourceKind::Engine: {
+                    const StringView name = PlumeEngineConstants()[source.index].name;
+                    // 값 함수가 이미터 번호도 받으면 넘긴다(이미터 값의 근원 이미터 — 없으면 −1).
+                    if constexpr (requires {
+                                      values(source.kind, name, component, source.emitter);
+                                  }) {
+                        bits = values(source.kind, name, component, source.emitter);
+                    } else {
+                        bits = values(source.kind, name, component);
+                    }
+
                     break;
+                }
                 case PlumeUniformSourceKind::User:
                     bits = values(source.kind, data.userNames[source.index].View(), component);
                     break;

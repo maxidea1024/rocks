@@ -1,3 +1,4 @@
+#include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 #include <DeterministicMath/DeterministicMath.h>
 
@@ -94,9 +95,11 @@ Quat ClothCollisionSlerp(const Quat& from, const Quat& to, float alpha) noexcept
                 inverseLength * blended.w);
 }
 
-Result<void> InitClothCollisionParticles(ClothSolverCloth& cloth) noexcept {
-    ClothCollisionParticles& particles = cloth.collisionParticles;
-    const usize count = cloth.collisionShapes.Size();
+namespace {
+
+// 입자 상태 일곱 배열을 count개로 다시 채운다(변환 항등, X 0, R 항등, V·W 0). 용량이 count
+// 이상이면 실패하지 않는다.
+Result<void> ClothCollisionFillParticles(ClothCollisionParticles& particles, usize count) noexcept {
     const Vec3 zero(0.0f, 0.0f, 0.0f);
     if (auto filled = ClothCollisionFill(particles.transforms, count, Transform3f::Identity());
         !filled) {
@@ -129,23 +132,13 @@ Result<void> InitClothCollisionParticles(ClothSolverCloth& cloth) noexcept {
     return ClothCollisionFill(particles.w, count, zero);
 }
 
-bool ValidCollisionBones(const ClothSolverCloth& cloth, const ClothSolverFrame& frame) noexcept {
-    for (const ClothCollisionShape& shape : cloth.collisionShapes) {
-        if (shape.bone >= 0 && static_cast<usize>(shape.bone) < frame.boneTransforms.Size() &&
-            !frame.boneTransforms[static_cast<usize>(shape.bone)].IsValid()) {
-            return false;
-        }
-    }
-
-    return true;
-}
-
-void UpdateCollisionTransforms(ClothSolverCloth& cloth, const ClothSolverFrame& frame,
-                               const Transform3f& componentToSolver) noexcept {
-    ClothCollisionParticles& particles = cloth.collisionParticles;
+// 11.3.3절: 형상마다 (기준 × 본) × C, 본이 범위 밖이면 기준 × C다.
+void ClothCollisionTransforms(const Array<ClothCollisionShape>& shapes,
+                              ClothCollisionParticles& particles, const ClothSolverFrame& frame,
+                              const Transform3f& componentToSolver) noexcept {
     ClothCollisionSwap(particles.oldTransforms, particles.transforms);
-    for (usize index = 0; index < cloth.collisionShapes.Size(); ++index) {
-        const ClothCollisionShape& shape = cloth.collisionShapes[index];
+    for (usize index = 0; index < shapes.Size(); ++index) {
+        const ClothCollisionShape& shape = shapes[index];
         const Transform3f base(shape.baseRotation, shape.baseTranslation, ClothCollisionUnitScale);
         const int32 bone = shape.bone;
         if (bone >= 0 && static_cast<usize>(bone) < frame.boneTransforms.Size()) {
@@ -160,8 +153,7 @@ void UpdateCollisionTransforms(ClothSolverCloth& cloth, const ClothSolverFrame& 
     }
 }
 
-void ResetCollisionStartPose(ClothSolverCloth& cloth) noexcept {
-    ClothCollisionParticles& particles = cloth.collisionParticles;
+void ClothCollisionStartPose(ClothCollisionParticles& particles) noexcept {
     for (usize index = 0; index < particles.transforms.Size(); ++index) {
         const Transform3f& current = particles.transforms[index];
         particles.oldTransforms[index] = current;
@@ -171,10 +163,8 @@ void ResetCollisionStartPose(ClothSolverCloth& cloth) noexcept {
     }
 }
 
-void ApplyCollisionPreSimulationTransforms(ClothSolverCloth& cloth,
-                                           const Vec3& deltaLocation) noexcept {
-    ClothCollisionParticles& particles = cloth.collisionParticles;
-    const Transform3f group(cloth.groupRotation, cloth.groupTranslation, ClothCollisionUnitScale);
+void ClothCollisionPreSimulation(ClothCollisionParticles& particles, const Transform3f& group,
+                                 const Vec3& deltaLocation) noexcept {
     for (usize index = 0; index < particles.oldTransforms.Size(); ++index) {
         Transform3f& old = particles.oldTransforms[index];
         old = Transform3f::MultiplyDiscardShear(old, group);
@@ -184,26 +174,50 @@ void ApplyCollisionPreSimulationTransforms(ClothSolverCloth& cloth,
     }
 }
 
-void ApplyClothCollisions(ClothSolverState& state, const ClothSolverCloth& cloth,
-                          const ClothSolverLod& lod, float dt, float thickness,
-                          float friction) noexcept {
-    const ClothCollisionParticles& particles = cloth.collisionParticles;
+void ClothCollisionKinematics(ClothCollisionParticles& particles, float alpha,
+                              float deltaTime) noexcept {
+    const float oldWeight = 1.0f - alpha;
+    for (usize index = 0; index < particles.transforms.Size(); ++index) {
+        particles.lastSubframeTransforms[index] =
+            Transform3f(particles.r[index], particles.x[index], ClothCollisionUnitScale);
+        const Transform3f& current = particles.transforms[index];
+        const Transform3f& old = particles.oldTransforms[index];
+        const Vec3 position = current.translation * alpha + old.translation * oldWeight;
+        particles.v[index] = (position - particles.x[index]) / deltaTime;
+        particles.x[index] = position;
+        const Quat rotation = ClothCollisionSlerp(old.rotation, current.rotation, alpha);
+        const Quat delta = rotation * particles.r[index].Conjugate();
+        const float angle = 2.0f * ClothCollisionAcos(delta.w);
+        particles.w[index] = (ClothCollisionRotationAxis(delta) * angle) / deltaTime;
+        particles.r[index] = rotation;
+    }
+}
+
+// 11.4.4절: 형상 범위 하나를 활성 LOD 입자에 차례로 건다. 입자는 자기 x·p만 읽고 쓰므로 범위마다
+// 모든 입자를 돌아도 입자마다의 형상 차례가 같다(11.7.5절).
+void ClothCollisionApplyRange(ClothSolverState& state, const Array<ClothCollisionShape>& shapes,
+                              const Array<cloth_convex::ClothConvexFaces>& convexes,
+                              const ClothCollisionParticles& particles, const ClothSolverLod& lod,
+                              float dt, float thickness, float friction) noexcept {
     const bool withFriction = friction > ClothCollisionFrictionMinimum;
     for (uint32 i = lod.offset; i < lod.offset + lod.count; ++i) {
         if (state.invM[i] == 0.0f) {
             continue;
         }
 
-        for (usize j = 0; j < cloth.collisionShapes.Size(); ++j) {
+        for (usize j = 0; j < shapes.Size(); ++j) {
+            const ClothCollisionShape& shape = shapes[j];
+            const cloth_convex::ClothConvexFaces* convex =
+                shape.convex >= 0 ? &convexes[static_cast<usize>(shape.convex)] : nullptr;
             const Quat& rotation = particles.r[j];
             const Vec3& origin = particles.x[j];
             const Vec3 local = rotation.UnrotateVector(state.p[i] - origin);
             Vec3d normal;
             const float phi = static_cast<float>(
-                ClothCollisionPhi(cloth.collisionShapes[j],
+                ClothCollisionPhi(shape,
                                   Vec3d(static_cast<double>(local.x), static_cast<double>(local.y),
                                         static_cast<double>(local.z)),
-                                  normal));
+                                  normal, convex));
             const float penetration = thickness - phi;
             if (!(penetration > 0.0f)) {
                 continue;
@@ -238,23 +252,98 @@ void ApplyClothCollisions(ClothSolverState& state, const ClothSolverCloth& cloth
     }
 }
 
-void UpdateCollisionKinematics(ClothSolverCloth& cloth, float alpha, float deltaTime) noexcept {
-    ClothCollisionParticles& particles = cloth.collisionParticles;
-    const float oldWeight = 1.0f - alpha;
-    for (usize index = 0; index < particles.transforms.Size(); ++index) {
-        particles.lastSubframeTransforms[index] =
-            Transform3f(particles.r[index], particles.x[index], ClothCollisionUnitScale);
-        const Transform3f& current = particles.transforms[index];
-        const Transform3f& old = particles.oldTransforms[index];
-        const Vec3 position = current.translation * alpha + old.translation * oldWeight;
-        particles.v[index] = (position - particles.x[index]) / deltaTime;
-        particles.x[index] = position;
-        const Quat rotation = ClothCollisionSlerp(old.rotation, current.rotation, alpha);
-        const Quat delta = rotation * particles.r[index].Conjugate();
-        const float angle = 2.0f * ClothCollisionAcos(delta.w);
-        particles.w[index] = (ClothCollisionRotationAxis(delta) * angle) / deltaTime;
-        particles.r[index] = rotation;
+} // namespace
+
+Result<void> InitClothCollisionParticles(ClothSolverCloth& cloth) noexcept {
+    return ClothCollisionFillParticles(cloth.collisionParticles, cloth.collisionShapes.Size());
+}
+
+Result<void> ReserveClothExternalParticles(ClothSolverCloth& cloth, usize count) noexcept {
+    ClothCollisionParticles& particles = cloth.externalParticles;
+    Array<Transform3f>* const transforms[] = {&particles.transforms, &particles.oldTransforms,
+                                              &particles.lastSubframeTransforms};
+    for (Array<Transform3f>* values : transforms) {
+        if (auto reserved = values->TryReserve(count); !reserved) {
+            return reserved;
+        }
     }
+
+    Array<Vec3>* const vectors[] = {&particles.x, &particles.v, &particles.w};
+    for (Array<Vec3>* values : vectors) {
+        if (auto reserved = values->TryReserve(count); !reserved) {
+            return reserved;
+        }
+    }
+
+    return particles.r.TryReserve(count);
+}
+
+bool ValidCollisionBones(const ClothSolverCloth& cloth, const ClothSolverFrame& frame) noexcept {
+    for (const ClothCollisionShape& shape : cloth.collisionShapes) {
+        if (shape.bone >= 0 && static_cast<usize>(shape.bone) < frame.boneTransforms.Size() &&
+            !frame.boneTransforms[static_cast<usize>(shape.bone)].IsValid()) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+void UpdateCollisionTransforms(ClothSolverCloth& cloth, const ClothSolverFrame& frame,
+                               const Transform3f& componentToSolver) noexcept {
+    ClothCollisionTransforms(cloth.collisionShapes, cloth.collisionParticles, frame,
+                             componentToSolver);
+}
+
+void UpdateExternalCollisions(ClothSolverCloth& cloth,
+                              const Array<ClothCollisionShape>& externalShapes,
+                              const ClothSolverFrame& frame,
+                              const Transform3f& componentToSolver) noexcept {
+    // 11.7.3절 바뀜: 외부 형상 수가 입자 수와 다르거나 이 천 뒤에 AddCloth가 있었다.
+    ClothCollisionParticles& particles = cloth.externalParticles;
+    const bool changed =
+        cloth.externalRangeReset || particles.transforms.Size() != externalShapes.Size();
+    if (changed) {
+        // 용량은 Step이 상태를 바꾸기 전에 잡았다(ReserveClothExternalParticles).
+        const auto filled = ClothCollisionFillParticles(particles, externalShapes.Size());
+        ROCKS_ASSERT(filled.IsOk());
+        (void)filled;
+    }
+
+    ClothCollisionTransforms(externalShapes, particles, frame, componentToSolver);
+    if (changed) {
+        ClothCollisionStartPose(particles);
+    }
+
+    cloth.externalRangeReset = false;
+}
+
+void ResetCollisionStartPose(ClothSolverCloth& cloth) noexcept {
+    ClothCollisionStartPose(cloth.collisionParticles);
+    ClothCollisionStartPose(cloth.externalParticles);
+}
+
+void ApplyCollisionPreSimulationTransforms(ClothSolverCloth& cloth,
+                                           const Vec3& deltaLocation) noexcept {
+    const Transform3f group(cloth.groupRotation, cloth.groupTranslation, ClothCollisionUnitScale);
+    ClothCollisionPreSimulation(cloth.collisionParticles, group, deltaLocation);
+    ClothCollisionPreSimulation(cloth.externalParticles, group, deltaLocation);
+}
+
+void ApplyClothCollisions(ClothSolverState& state, const ClothSolverCloth& cloth,
+                          const ClothSolverLod& lod, float dt, float thickness,
+                          float friction) noexcept {
+    ClothCollisionApplyRange(state, cloth.collisionShapes, cloth.collisionConvexes,
+                             cloth.collisionParticles, lod, dt, thickness, friction);
+    // 11.7.5절: physics asset 형상 뒤 외부 형상이다.
+    ROCKS_ASSERT(cloth.externalParticles.x.Size() == state.externalShapes.Size());
+    ClothCollisionApplyRange(state, state.externalShapes, state.externalConvexes,
+                             cloth.externalParticles, lod, dt, thickness, friction);
+}
+
+void UpdateCollisionKinematics(ClothSolverCloth& cloth, float alpha, float deltaTime) noexcept {
+    ClothCollisionKinematics(cloth.collisionParticles, alpha, deltaTime);
+    ClothCollisionKinematics(cloth.externalParticles, alpha, deltaTime);
 }
 
 } // namespace rocks::cloth_solver

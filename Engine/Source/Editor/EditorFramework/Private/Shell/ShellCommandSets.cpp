@@ -18,16 +18,18 @@ constexpr TextLiteral AssetEditorCommandCategory =
     Loc("Shell.Commands.AssetEditorCategory", "Asset Editor");
 constexpr TextLiteral PlayWorldCommandCategory =
     Loc("Shell.Commands.PlayWorldCategory", "Play World");
+constexpr TextLiteral SparksCommandCategory = Loc("Shell.Commands.SparksCategory", "Sparks");
 
 } // namespace
 
 ShellCommandSets::ShellCommandSets(Allocator& allocator) noexcept
-    : generic_(allocator), mainFrame_(allocator), assetEditor_(allocator), playWorld_(allocator) {
+    : generic_(allocator), mainFrame_(allocator), assetEditor_(allocator), playWorld_(allocator),
+      sparks_(allocator) {
 }
 
 Result<void> ShellCommandSets::Register(EditorCommands& commands) noexcept {
     if (genericToken_.IsActive() || mainFrameToken_.IsActive() || assetEditorToken_.IsActive() ||
-        playWorldToken_.IsActive()) {
+        playWorldToken_.IsActive() || sparksToken_.IsActive()) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
@@ -202,6 +204,16 @@ Result<void> ShellCommandSets::Register(EditorCommands& commands) noexcept {
                                    PlayWorldCommandCategory);
         }
 
+        // Compile Sparks Scripts다(ScriptRuntime 32.121절 c2-D4 — UE Live Coding Ctrl+Alt+F11).
+        if (added) {
+            added = sparks_.Add(
+                SparksCompileScriptsCommand,
+                Loc("Shell.Commands.CompileSparksScripts", "Compile Sparks Scripts"),
+                Loc("Shell.Commands.CompileSparksScriptsToolTip",
+                    "Compiles the project's Sparks scripts now"),
+                {.primary = SparksCompileScriptsChord, .secondary = {}}, SparksCommandCategory);
+        }
+
         if (!added) {
             return added;
         }
@@ -229,14 +241,21 @@ Result<void> ShellCommandSets::Register(EditorCommands& commands) noexcept {
         return Result<void>::Failure(playWorld.Error());
     }
 
+    auto sparks = commands.RegisterSet(SparksCommandSetName, sparks_);
+    if (!sparks) {
+        return Result<void>::Failure(sparks.Error());
+    }
+
     genericToken_ = Move(generic.Value());
     mainFrameToken_ = Move(mainFrame.Value());
     assetEditorToken_ = Move(assetEditor.Value());
     playWorldToken_ = Move(playWorld.Value());
+    sparksToken_ = Move(sparks.Value());
     return Result<void>::Success();
 }
 
 void ShellCommandSets::Reset() noexcept {
+    sparksToken_.Reset();
     playWorldToken_.Reset();
     assetEditorToken_.Reset();
     mainFrameToken_.Reset();

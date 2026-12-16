@@ -1,10 +1,20 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
+#include <Base/Types.h>
+#include <Core/Containers/Span.h>
 #include <Core/Result.h>
+#include <Core/Text/StringView.h>
+#include <Meta/TypeSchema.h>
+#include <Object/ObjectHandle.h>
 #include <TerrainTools/Edit/TerrainChangeRecord.h>
 #include <TerrainTools/Edit/TerrainLayerEntryRecord.h>
+#include <TerrainTools/Edit/TerrainSpawnPrepare.h>
 
 namespace rocks {
+
+class World;
+struct SpawnParams;
 
 // TerrainEditData 쓰기의 변경 기록 받는 쪽이다(Docs/Design/Terrain 5.5절, TND10). 에디터는
 // Transaction에 사각형 차이 단계를 쌓는 sink(TerrainEditor — 5.7절)를, commandlet·쿠커는
@@ -16,20 +26,66 @@ namespace rocks {
 //       Result<void> RecordLayerEntry(const TerrainLayerEntryRecord& entry) noexcept override;
 //   };
 //
+// 구조 함수 셋(CreateSubobject·DestroySubobjects — 5.5절 TN2d2a3, SpawnActor — 8.5절 TN2d3)은
+// 기록하지 않는 기본 구현이 있다. 실행 취소가 있는 sink만 바꾼다.
+//
 // 수명: TerrainEditData가 사는 동안 빌린다. 같은 스레드에서만 불린다.
-class TerrainChangeSink {
+class ROCKS_TERRAINTOOLS_API TerrainChangeSink {
 public:
     virtual ~TerrainChangeSink() = default;
 
     // 쓰기가 component 하나의 평면을 바꾸기 전에 부른다. 실패를 돌려주면 쓰기는 그 오류로 끝나고
-    // 아무 평면도 바꾸지 않는다(에디터 sink는 열린 Transaction이 없으면 InvalidState — 조용히
-    // 기록 없이 쓰지 않는다). change의 span은 이 호출 동안만 유효하다.
+    // 아무 평면도 바꾸지 않는다(에디터 sink는 열린 Transaction이 없으면 NotFound,
+    // change.component가 null이면 InvalidArgument — 조용히 기록 없이 쓰지 않는다). change의 span은
+    // 이 호출 동안만 유효하다.
     virtual Result<void> RecordChange(const TerrainChangeRecord& change) noexcept = 0;
 
     // edit layer 조작이 component의 layer 항목을 넣거나 빼기 전에 부른다(5.5절 TN2d2). 실패를
-    // 돌려주면 조작은 그 오류로 끝나고 아무 component도 바꾸지 않는다. entry.removed는 이 호출
-    // 동안만 유효하다.
+    // 돌려주면 조작은 그 오류로 끝나고 아무 component도 바꾸지 않는다. entry.removed와
+    // entry.added는 이 호출 동안만 유효하다(sink가 복사한다).
     virtual Result<void> RecordLayerEntry(const TerrainLayerEntryRecord& entry) noexcept = 0;
+
+    // 한 조작이 남길 수 있는 기록 byte 예산이다(5.5절 TN2d2b1 — 큰 Clear·Delete가 넘으면
+    // Warning). 에디터 sink는 TransactionLimits::maxSnapshotBytes를 돌려준다(그 Transaction은
+    // 다음 Begin 때 기록부에서 버려져 되돌릴 수 없게 된다). 기본값은 한없음이다(기록하지 않는
+    // sink).
+    virtual usize SnapshotBudgetBytes() const noexcept {
+        return NumericLimits<usize>::Max();
+    }
+
+    // edit layer Create가 layer 객체를 만든다(5.5절 TN2d2a3 — 구조 함수). outer(지형 주인) 아래
+    // name으로 type 객체를 만들어 handle을 돌려준다. 기본 구현은 기록하지 않고 World Registry
+    // 생성(ConstructionContext — 형이 선언한 subobject도 함께)으로 만든다. 에디터 sink(TN2d4)는
+    // Strata NewSubobjectRecorded로 만들어 undo가 객체를 없애고 redo가 같은 handle로 되살리게
+    // 한다. 실패는 그 오류이고(생성의 AlreadyExists·Busy 등) 조작이 원인을 적은 Error를 남긴다.
+    // 돌려준 handle은 강한 참조로 쥐지 않으므로(World Registry에서 Outer는 Inner를 살리지 않는다)
+    // 조작이 같은 게임 스레드 안에서 바로 주인 목록(editLayers)에 잇거나 없앤다(그 사이 GC가 돌지
+    // 않는다). 예:
+    //   auto made = sink.CreateSubobject(world, terrain, ObjectTypeIdOf<TerrainStandardLayer>(),
+    //                                    "TerrainStandardLayer_0");
+    virtual Result<ObjectHandle> CreateSubobject(World& world, ObjectHandle outer, TypeId type,
+                                                 StringView name) noexcept;
+
+    // edit layer Create 되돌림·Delete가 layer 객체를 없앤다(5.5절 TN2d2a3 — 구조 함수). 기본
+    // 구현은 기록하지 않고 객체마다 ObjectRegistry::Discard다(이름이 바로 풀리고 CollectInners·
+    // 이름 찾기에서 빠진다). 에디터 sink는 Strata DestroySubobjectsRecorded로 없애 undo가 같은
+    // handle로 되살리게 한다. 실패는 처음 실패한 객체의 오류이고(Busy 등 — 앞 객체는 이미 없앴을
+    // 수 있다) 조작이 원인을 적은 Error를 남긴다. 예:
+    //   const ObjectHandle doomed[] = {layer};
+    //   auto destroyed = sink.DestroySubobjects(world, Span<const ObjectHandle>(doomed));
+    virtual Result<void> DestroySubobjects(World& world, Span<const ObjectHandle> objects) noexcept;
+
+    // 새 지형 만들기가 Actor를 만든다(8.5절 TN2d3 — 구조 함수). type Actor를 params로 지연 생성하고
+    // prepare.Prepare(world, actor)로 채운 뒤 FinishSpawning한다. 기본 구현은 기록하지 않는다.
+    // 에디터 sink(TN2d4)는 Strata SpawnActorRecorded(준비 단계 — TNR22)로 만들어 undo가 Actor를
+    // 없애고 redo가 같은 handle·부분 트리(prepare가 만든 component·하위 객체 포함)로 되살리게 한다.
+    // 실패: SpawnActorDeferred의 오류(등록되지 않은 형 TypeMismatch, 없는 Level·파괴 대기 Level 등
+    // — World.h), prepare나 FinishSpawning의 오류 — 둘 다 Actor를 파괴 요청한 뒤 돌려준다(World에
+    // 남는 것이 없다. 파괴 요청이 실패하면 Error를 남긴다). 조작이 원인을 적은 Error를 남긴다.
+    // prepare는 이 호출 동안만 쓴다. 예:
+    //   auto spawned = sink.SpawnActor(world, ObjectTypeIdOf<Terrain>(), params, prepare);
+    virtual Result<ObjectHandle> SpawnActor(World& world, TypeId type, const SpawnParams& params,
+                                            TerrainSpawnPrepare& prepare) noexcept;
 };
 
 } // namespace rocks

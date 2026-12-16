@@ -65,6 +65,31 @@ UE 붓 집합(`LE/Private/LandscapeEdModeBrushes.cpp:1666–1689`): Circle(Smoot
 | Splines | 8.6절 |
 | Import/Export | 8.8절 |
 
+**TN2d3 세부 — 새 지형 만들기**(개정 52 — UE `FLandscapeEditorDetailCustomization_NewLandscape::OnCreateButtonClicked`(`LE/Private/LandscapeEditorDetailCustomization_NewLandscape.cpp:1145–1293`)·`ALandscapeProxy::Import`(`L/Private/LandscapeEdit.cpp:3156–3866`)·`ALandscape::CreateDefaultLayer`(`L/Private/LandscapeEditLayers.cpp:8821`)·`ULandscapeEditorObject::ClampLandscapeSize`(`LE/Public/LandscapeEditorObject.h:837–841`)·`InitializeDefaultHeightData`(`LE/Private/LandscapeEditorObject.cpp:823`)). 함수만 둔다(화면·도구 전환은 TN6).
+
+- **함수.** `CreateTerrain(World&, const TerrainCreateParams&, Span<const uint16> heights, TerrainChangeSink&)` → `Result<ObjectHandle>`(만든 `Terrain`)이다(`TerrainTools/World/TerrainCreate.h`). `TerrainCreateParams`: `sizing`(`TerrainSizing` — subsection quad·subsection 수·component 수 X·Y), `location`·`rotation`·`scale`(기본 0·0·(100, 100, 100) — 8.5절 New), `level`(null이면 영구 Level — `SpawnParams::level`), `targetLayers`(`TerrainCreateTargetLayer{name, layerInfo}` 목록 — layerInfo는 null일 수 있다, UE `NewLandscape_Layers`).
+- **입력 검사**(어기면 `InvalidArgument`와 Warning — 아무것도 만들지 않는다):
+  - `sizing.Validate()`(2.2절 TND4).
+  - 한 변 component 수 ≤ min(256, ⌊8191 / component quad 수⌋)(UE `ClampLandscapeSize` — "8192 정점 아래의 온전한 component"). UE는 화면이 값을 자르고, Rocks 함수는 거부한다(화면 TN6이 자른다). 256 상한은 `TerrainSizing::Validate`가 먼저 거부한다(크기 범위 글 — 개정 54).
+  - `heights`는 비었거나 정점 수(`VertexCountX × VertexCountY`, 행 우선)와 같다. 비면 모두 32768이다(UE `HEIGHTDATA` — 빈 배열은 `GetTexHeight(0)`, 새 지형 화면의 `InitializeDefaultHeightData`도 `MidValue`).
+  - `scale` 세 값과 `location`·`rotation`이 유한하고 scale은 0이 아니다(UE는 보지 않는다 — Rocks는 0 scale 지형을 만들지 않는다).
+  - 칠 layer 이름은 None이 아니고 서로 다르다(`Name` 비교 — 대소문자 무시, UE `TargetLayers`는 `FName` 키). 키는 받은 이름이다. UE는 layerInfo가 있으면 그 에셋의 `GetLayerName()`을 키로 쓰지만(`LE/Private/LandscapeEditorDetailCustomization_NewLandscape.cpp:1259–1269`) 이 함수는 에셋을 읽지 않는다 — 화면(TN6·TN8)이 에셋의 이름을 `name`으로 넘긴다(개정 55). 구멍 layer 이름 "Hole"이 layerInfo 없이 오면 2.7절 TN2c2a처럼 사용 표가 구멍 layer로 채운다.
+- **자리.** Actor 위치 = `location` + (`rotation`·`scale` 변환한 (−X·CSQ/2, −Y·CSQ/2, 0))이다(UE `Offset` — 지형 가운데가 `location`). 회전·scale은 Actor root Transform이다(UE `SpawnActor(Location + Offset, Rotation)`·`SetActorRelativeScale3D`).
+- **만드는 것**(UE `Import` 순서를 Rocks 등록 규칙에 맞춘다 — proxy는 `terrainGuid`가 있어야 등록되므로(2.7절 TN2c1) 모두 `FinishSpawning` 전에 채운다):
+  1. GUID 둘(지형·기본 layer — `TryNewGuid`)과 component 편집 원천을 모두 먼저 만든다(행 우선 — cy 바깥, cx 안). component마다 `TerrainComponentEditData::TryCreate(CSQ)`에 기본 layer 항목 하나(높이 = 가져온 높이의 그 칸 — 이웃과 경계 줄을 함께 쓴다, 평면 없음). 할당 실패면 아무것도 만들지 않는다.
+  2. sink 구조 함수 `SpawnActor(world, Terrain 형, params, prepare)`로 Actor를 만든다. prepare(Spawn과 `FinishSpawning` 사이)가 proxy 값(`terrainGuid`·`componentSizeQuads`·`subsectionSizeQuads`·`numSubsections`)과 `targetLayers`(받은 순서 — UE `AddTargetLayer` 순서)를 쓰고, component를 `AddComponent`해 `sectionBase` = (cx·CSQ, cy·CSQ), 크기 필드 셋(`componentSizeQuads`·`subsectionSizeQuads`·`numSubsections` — 주인과 같아야 등록되고 편집 원천 크기도 이 값으로 본다, 개정 54), 상대 위치(`TerrainComponent::ExpectedRelativeLocation`)와 편집 원천을 넣고, 기본 layer 객체(`TerrainStandardLayer`, 이름 "Layer" — UE `CreateDefaultLayer`의 `FName("Layer")`, 객체 이름 `TerrainStandardLayer_0` — 5.5절 TN2d2a3 규칙)를 World Registry 생성으로 만들어 `editLayers`에 잇는다(sink 기본 `CreateSubobject`와 같은 내부 함수 — prepare 안에서는 sink 기록 함수를 부르지 않는다). 기본 layer는 보임·잠기지 않음·alpha 1이다(Create와 같다).
+  3. `FinishSpawning`이 proxy·component를 지형 색인에 등록한다(UE `CreateLandscapeInfo`·`RegisterAllComponents`).
+  4. 전체 병합을 예약한다(높이·weight — UE `RequestLayersContentUpdateForceAll`). 병합 처리는 에디터가 정한 시점에 한다(5.4절 — 처리한 뒤 병합 결과 = 가져온 높이).
+- **sink 구조 함수 `SpawnActor`**(TerrainChangeSink에 더함). prepare는 interface `TerrainSpawnPrepare`(`TerrainTools/Edit/TerrainSpawnPrepare.h` — `Prepare(World&, ObjectHandle actor)` → `Result<void>`)다. 에디터 sink는 이것을 Strata `SpawnPrepare{함수 포인터, user}`(TNR22 접수 형태)로 감싼다. 기본 구현은 기록하지 않고 `SpawnActorDeferred` → prepare → `FinishSpawning`이다. prepare나 `FinishSpawning`이 실패하면 Actor를 파괴 요청하고 그 오류를 돌려준다(World에 남는 것이 없다). 에디터 sink(TN2d4)는 Spawn과 prepare를 한 구조 단계로 기록한다(undo는 Actor를 없애고 redo는 같은 handle·부분 트리로 되살림 — 기본 layer 객체와 component 편집 원천(TN2f 부가 byte)도 그 부분 트리에 든다). Strata `SpawnActorRecorded`에는 `FinishSpawning` 전 준비 단계가 없어 요청한다(TNR22).
+- **실패.** 입력 오류는 위 Warning. 이름 pool이 없으면 Error와 `NotReady`, 지형 색인(`TerrainWorldSubsystem`)이 없으면 Error와 `NotFound`다(GUID를 만들기 전에 본다 — 아무것도 만들지 않는다, 개정 55). GUID·할당·Spawn·prepare·`FinishSpawning` 실패는 원인을 적은 Error 하나("Terrain creation could not {무엇}: {오류}" — 무엇은 실패한 단계: spawn the terrain owner·set up the terrain owner·add the terrain components·create the default edit layer·finish spawning the terrain owner)와 그 오류이고 Actor를 남기지 않는다(파괴 요청 — 등록·병합 예약 없음). 기본 sink는 실패 뒤 파괴 요청이 실패하면 그것도 Error로 남긴다. 등록 hook은 실패를 Terrain Error로만 남기고 `FinishSpawning`은 성공하므로, Spawn 뒤 색인이 이 주인과 모든 component를 받았는지 본다. 아니면 Error("could not register the terrain: …")·파괴 요청·`InvalidArgument`다(개정 55). 병합 예약 실패는 Error와 그 오류이고 Actor는 남는다(호출자 Cancel — 에디터 Transaction이 되돌린다).
+- **하지 않는 것**(근거와 단계):
+  - World Partition region으로 나눠 만들기(UE `bNeedsLandscapeRegions` — region Actor·LocationVolume)는 region 단계 TN12다. 지금은 주인 하나에 모든 component다.
+  - 머티리얼(`LandscapeMaterial`)은 렌더 단계 TN4에서 proxy 필드와 함께 더한다. `StaticLightingLOD`는 Rocks에 lightmass가 없어 두지 않는다. Actor label 고유화(`SetActorLabelUnique`)는 Strata 배치 명령(TN6)이 한다.
+  - 칠 layer info 에셋 만들기(UE `AutoFillTargetLayers` — `CreateTargetLayerInfo`, 2.6절 기본값 함수)는 에셋을 쓰는 일이라 TN8(TargetLayers·Create Layer Info)이 화면과 함께 한다. 여기서는 받은 layerInfo를 그대로 쓴다.
+  - 칠 layer weight 가져오기와 alphamap 형식(Additive·Layered — `Import` 3289–3387)은 가져오기 단계(8.8절)다. 이 함수는 높이만 받는다.
+  - 편집 모드 전환(Sculpt 도구·선택 layer 0·대상 Heightmap)과 Transaction 이름 "Creating New Terrain"·"Creating and Importing New Terrain"은 TN6이다.
+- **시험**(12장): 크기 경계(subsection 7·255, subsection 수 1·2, component 수 1과 상한 — 255 quad × 2면 16은 되고 17은 거부, 7 quad면 256은 되고 257은 거부), 높이 길이 틀림·0 scale·같은 칠 layer 이름 거부(아무것도 만들지 않음), 만든 지형의 등록(색인의 크기·component 수·범위·주인), 기본 layer 하나("Layer"·객체 이름·항목), component 경계 줄 높이, Actor 위치(가운데 맞춤·회전·scale), `targetLayers` 순서, 전체 병합 예약, 병합 처리 뒤 병합 높이 = 가져온 높이와 높이 질의, prepare 실패 뒤 World에 남는 Actor 없음, Spawn 거부·이름 pool 없음·지형 색인 없음.
+
 ### 8.6 Splines 도구
 
 `LE/Private/LandscapeEdModeSplineTools.cpp`의 조작을 그대로 옮긴다:

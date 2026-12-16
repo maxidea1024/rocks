@@ -8,6 +8,7 @@
 #include <Plume/PlumeScriptRole.h>
 #include <PlumeSchema/PlumeAssignmentNodeProperties.generated.h>
 #include <PlumeSchema/PlumeCallNodeProperties.generated.h>
+#include <PlumeSchema/PlumeGraphSchema.h>
 #include <PlumeSchema/PlumeOutputNodeProperties.generated.h>
 #include <PlumeSchema/PlumePinType.h>
 
@@ -30,6 +31,18 @@ bool CallIsCalleeRole(int64 role, bool& module) noexcept {
 
 bool CallSamePinType(const PlumePinTypeRef& left, const PlumePinTypeRef& right) noexcept {
     return left.type == right.type && left.isStatic == right.isStatic;
+}
+
+// 호출 핀(call)이 피호출 핀(callee)에 맞는가: 같은 타입이거나, 피호출 핀이 genericNumeric이고 호출
+// 핀이 그 자리에 대입할 수 있는 수치 타입이다(UE 함수 permutation — 호출 핀이 구체 타입으로 정해진
+// 호출, 6.12.15절 PUD97 일반 수치 함수 입력). static 표지는 같아야 한다.
+bool CallPinFits(const PlumePinTypeRef& call, const PlumePinTypeRef& callee) noexcept {
+    if (CallSamePinType(call, callee)) {
+        return true;
+    }
+
+    return callee.type == PlumeTypes::GenericNumeric && call.isStatic == callee.isStatic &&
+           PlumeGraphSchema::Assignable(call, callee);
 }
 
 } // namespace
@@ -72,7 +85,7 @@ uint32 PlumeScriptTranslator::OpenCallFrame(uint32 node, StringView callName, As
     }
 
     auto document = request_.scripts->ResolveScript(script, version);
-    if (!document || document.Value() == nullptr) {
+    if (!document || document.Value().document == nullptr) {
         if (!document && document.Error() == ErrorCode::OutOfMemory) {
             outOfMemory_ = true;
             return FrontNone;
@@ -86,13 +99,13 @@ uint32 PlumeScriptTranslator::OpenCallFrame(uint32 node, StringView callName, As
     // 버전이 같은 문서면 같은 키다).
     const uint32 parent = nodes_[node].frame;
     for (uint32 frame = parent; frame != FrontNone; frame = frames_[frame].parent) {
-        if (frames_[frame].document == document.Value()) {
+        if (frames_[frame].document == document.Value().document) {
             Report(PlumeCompileMessageCode::CallCycle, id, Name(), callName);
             return FrontNone;
         }
     }
 
-    const nodegraph::GraphDocument& calleeDocument = *document.Value();
+    const nodegraph::GraphDocument& calleeDocument = *document.Value().document;
     const nodegraph::GraphReadView view(calleeDocument, request_.registry);
     const nodegraph::Graph* graph = view.FindGraph(calleeDocument.mainGraph);
     bool module = false;
@@ -139,7 +152,8 @@ uint32 PlumeScriptTranslator::OpenCallFrame(uint32 node, StringView callName, As
         return FrontNone;
     }
 
-    const uint32 frame = OpenFrame(calleeDocument, *graph, parent, node, alias.Value());
+    const uint32 frame =
+        OpenFrame(calleeDocument, document.Value().variables, *graph, parent, node, alias.Value());
     if (frame == FrontNone) {
         return FrontNone;
     }
@@ -310,14 +324,33 @@ bool PlumeScriptTranslator::LowerCall(uint32 node) noexcept {
                 value = FindOutput(calleeOutput, sourcePin_);
             }
         } else {
-            const nodegraph::PinDescriptor* calleePin = FindPin(calleeOutput, pin.key);
-            if (calleePin != nullptr && CallSamePinType(PlumePinTypeOf(calleePin->type), type)) {
-                value = FindOutput(calleeOutput, pin.key);
+            // 피호출 출력 이름은 목록 이름(표시 이름)이다: 입력과 이름이 같은 출력은 키가
+            // "<이름>#Out"이다(6.11.3절 핀 세부, PUD100). 피호출에 없는 이름이면 낡은 호출이다.
+            auto calleeName = request_.registry.Names().TryFind(pin.displayName);
+            // genericNumeric 출력은 피호출이 정한 타입이다: 호출 핀이 구체 타입이면 그 타입과
+            // 같아야 한다(다르면 낡은 호출 — 조용히 바꾸지 않는다).
+            // 피호출 출력이 구체 타입이면 값 타입은 그 타입이다(다르면 번역기 결함).
+            const nodegraph::PinDescriptor* calleePin =
+                calleeName ? FindPin(calleeOutput, calleeName.Value()) : nullptr;
+            const PlumePinTypeRef calleeType =
+                calleePin != nullptr ? PlumePinTypeOf(calleePin->type) : PlumePinTypeRef{};
+            if (calleePin != nullptr && CallPinFits(type, calleeType)) {
+                value = FindOutput(calleeOutput, calleePin->key);
+                const bool concrete = type.type != PlumeTypes::GenericNumeric;
+                const bool differs = value != FrontNone && !values_[value].IsError() && concrete &&
+                                     values_[value].type != type.type;
+                if (differs && calleeType.type != PlumeTypes::GenericNumeric) {
+                    Report(PlumeCompileMessageCode::InternalError, id, pin.key, StringView());
+                    value = ErrorValue();
+                } else if (differs) {
+                    value = FrontNone;
+                }
             }
         }
 
         if (value == FrontNone) {
-            ReportName(PlumeCompileMessageCode::CallInterfaceMismatch, id, pin.key, pin.key);
+            // subject는 목록 이름(표시 이름)이다 — 키 "<이름>#Out"은 화면에 없다(PUD100).
+            Report(PlumeCompileMessageCode::CallInterfaceMismatch, id, pin.key, pin.displayName);
             value = ErrorValue();
         }
 
@@ -338,11 +371,18 @@ bool PlumeScriptTranslator::LowerFunctionInput(uint32 node, uint32 caller, Name 
         }
     }
 
-    if (callPin == nullptr || !CallSamePinType(PlumePinTypeOf(callPin->type), type)) {
+    if (callPin == nullptr || !CallPinFits(PlumePinTypeOf(callPin->type), type)) {
         ReportName(PlumeCompileMessageCode::CallInterfaceMismatch, GraphNodeOf(caller).id, name,
                    name);
         AddOutput(node, outputPin_, ErrorValue());
         return true;
+    }
+
+    // genericNumeric 입력은 호출 핀 타입으로 값을 받는다(구체 타입 호출 핀의 저장 값도 그
+    // 타입이다). 호출 핀도 genericNumeric이면 연결된 값의 타입을 그대로 받는다(PUD97).
+    const PlumePinTypeRef callType = PlumePinTypeOf(callPin->type);
+    if (type.type == PlumeTypes::GenericNumeric) {
+        type = callType;
     }
 
     // 연결 → 그 값, 연결 없는 required → 호출 핀 저장 값(없으면 피호출 기본값 — PUD65), optional
@@ -361,6 +401,12 @@ bool PlumeScriptTranslator::LowerFunctionInput(uint32 node, uint32 caller, Name 
     uint32 value = FrontNone;
     if (linked) {
         value = InputValue(caller, name, type);
+    } else if (type.type == PlumeTypes::GenericNumeric) {
+        // 연결도 구체 타입 호출 핀도 없으면 타입을 정할 수 없다(UE와 같다 — 기본값으로 메우지
+        // 않는다).
+        Report(PlumeCompileMessageCode::UnresolvedNumeric, GraphNodeOf(caller).id, name,
+               StringView());
+        value = ErrorValue();
     } else if (storedValue) {
         value = valid ? BytesValue(type, stored, GraphNodeOf(caller).id, name) : ErrorValue();
     } else {

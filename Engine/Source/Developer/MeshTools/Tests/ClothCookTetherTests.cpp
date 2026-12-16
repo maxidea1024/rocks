@@ -7,7 +7,7 @@
 #include <MeshTools/Clothing/ClothSelfCollisionCook.h>
 #include <MeshTools/Clothing/ClothTetherCook.h>
 #include <TestSupport/Test.h>
-#include "../Private/Clothing/ClothUeAlgo.h"
+#include <Cloth/ClothUeAlgo.h>
 
 // 천 쿠킹의 tether·자기 충돌·UE 정렬 옮김 시험이다(Docs/Design/ClothSimulation 8.4·8.5·8.8절).
 // 거리는 손 계산 값이고, 정렬·heap 순서는 UE 규칙(선택 정렬 뒤집힘·quicksort·깊이 한도 heap sort,

@@ -789,6 +789,9 @@ TEST(ClothAttach_InterpolatedAnimation) {
     ClothingData data(allocator);
     REQUIRE(AttachTestCloth(data, allocator, AttachTestFree, false));
     data.config.tetherStiffness = ClothWeightedValue{0.0f, 0.0f};
+    // 보간 위치 식에는 공기 힘이 없다(12.2절 공기역학을 끈다).
+    data.config.drag = ClothWeightedValue{0.0f, 0.0f};
+    data.config.lift = ClothWeightedValue{0.0f, 0.0f};
     data.sharedConfig.subdivisionCount = 2;
     ClothSolver solver(allocator);
     REQUIRE(solver.AddCloth(data, frame));

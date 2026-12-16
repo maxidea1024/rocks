@@ -64,6 +64,14 @@ TEST(UiWindowHost_FrameSamplesHoldReservedRowsAndExcludeSlotWait) {
     const ui::FramePercentiles wait = samples.Stage(ui::FrameStage::SlotWait);
     CHECK(wait.p50 == 20 && wait.maximum == 30);
     CHECK(samples.Row(0).drawnWindows == 1);
+    // Clear는 행만 버리고 칸은 둔다(데움 행을 측정 직전에 비울 때) — 다시 3행까지 받는다.
+    samples.Clear();
+    CHECK(samples.Count() == 0 && !samples.IsFull());
+    for (uint32 frame = 1; frame <= 3; ++frame) {
+        REQUIRE(samples.Add({}));
+    }
+
+    CHECK(samples.IsFull() && samples.Add({}).Error() == ErrorCode::CapacityExceeded);
     // 다시 잡으면 앞 표본을 버린다.
     REQUIRE(samples.Reserve(1));
     CHECK(samples.Count() == 0 && !samples.IsFull());

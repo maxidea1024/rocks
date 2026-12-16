@@ -1,6 +1,9 @@
 #include "EditReplaceWeak.h"
+#include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
+
+#include "PropertyPathInternal.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Object/ObjectRegistry.h>
@@ -42,14 +45,18 @@ bool MayHoldWeakReference(const FieldSchema& field, StructView target) noexcept 
     return false;
 }
 
+// weak handle 하나의 교체 함수다(같은 handle을 돌려주면 바꾸지 않는다).
+using WeakReplaceFunction = ObjectHandle (*)(void* user, ObjectHandle handle) noexcept;
+
 // 최상위 필드 하나의 weak 자리 순회다. 시작 위치(상자 또는 객체)의 경로 연산으로 struct 멤버·배열
-// 원소·Map 값·Optional<struct>·InstancedStruct 내용으로 내려가며 weak 값이 교체 표의 from이면
-// 세고, 교체 모드면 to를 쓴다(상자 위 PathWrite — 대상 생존·기대 타입 검사).
+// 원소·Map 값·Optional<struct>·InstancedStruct 내용으로 내려가며 weak 값을 교체 함수가 다른
+// handle로 바꾸면 세고, 교체 모드면 그 handle을 쓴다(상자 위 PathWrite — 대상 생존·기대 타입
+// 검사, null은 지우기).
 class WeakReferenceWalker {
 public:
     WeakReferenceWalker(ObjectRegistry& registry, const ObjectAccessContext& access,
-                        Span<const ObjectReplacement> table, Allocator& allocator) noexcept
-        : registry_(registry), access_(access), table_(table), allocator_(allocator),
+                        WeakReplaceFunction map, void* user, Allocator& allocator) noexcept
+        : registry_(registry), access_(access), map_(map), user_(user), allocator_(allocator),
           wires_(allocator), keys_(allocator), target_(ObjectHandle{}) {
     }
 
@@ -269,8 +276,8 @@ private:
             return Result<void>::Success();
         }
 
-        const usize at = FindReplacement(table_, value.reference);
-        if (at == table_.Size()) {
+        const ObjectHandle to = map_(user_, value.reference);
+        if (to == value.reference) {
             return Result<void>::Success();
         }
 
@@ -281,13 +288,14 @@ private:
 
         FieldValue next(allocator_);
         next.kind = ValueKind::WeakObjectReference;
-        next.reference = table_[at].to;
+        next.reference = to;
         return PathWrite(registry_, access_, target_, Path(), next);
     }
 
     ObjectRegistry& registry_;
     const ObjectAccessContext& access_;
-    Span<const ObjectReplacement> table_;
+    WeakReplaceFunction map_;
+    void* user_;
     Allocator& allocator_;
     Array<Array<uint8>> wires_;
     Array<PathKey> keys_;
@@ -318,7 +326,7 @@ Result<void> CollectWeakEdits(ObjectRegistry& registry, const ObjectAccessContex
         return Result<void>::Failure(error);
     };
 
-    WeakReferenceWalker walker(registry, access, table, allocator);
+    WeakReferenceWalker walker(registry, access, &ReplaceFromSortedTable, &table, allocator);
     for (const ObjectHandle object : objects) {
         // 곧 사라질 from 객체 안의 weak는 둔다.
         if (FindReplacement(table, object) != table.Size()) {
@@ -391,5 +399,39 @@ Result<void> CollectWeakEdits(ObjectRegistry& registry, const ObjectAccessContex
 }
 
 } // namespace rocks::detail
+
+namespace rocks {
+
+Result<usize> ReplaceUndoValueHandles(
+    ObjectRegistry& registry, const ObjectAccessContext& access, DetachedValue& box,
+    ObjectHandle (*replace)(void* user, ObjectHandle handle) noexcept, void* user) noexcept {
+    if (replace == nullptr) {
+        return Result<usize>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (box.IsEmpty() || box.Field() == nullptr) {
+        return Result<usize>::Success(0);
+    }
+
+    const FieldSchema& field = *box.Field();
+    const StructView fieldStruct = detail::PathRunner::BoxStruct(box);
+    if (!detail::MayHoldWeakReference(field, fieldStruct)) {
+        return Result<usize>::Success(0);
+    }
+
+    // 기록 상자의 되쓰기는 ReadOnly 자리도 바꾼다 — 순회 동안만 받고 원래대로 둔다.
+    const bool acceptedReadOnly = box.AcceptsReadOnlyWrites();
+    box.AcceptReadOnlyWrites();
+    detail::WeakReferenceWalker walker(registry, access, replace, user, registry.ObjectAllocator());
+    auto replaced = walker.Walk(PathTarget::Value(box), field, fieldStruct, true);
+    detail::PathRunner::SetAcceptsReadOnly(box, acceptedReadOnly);
+    if (!replaced) {
+        return Result<usize>::Failure(replaced.Error());
+    }
+
+    return Result<usize>::Success(replaced.Value());
+}
+
+} // namespace rocks
 
 #endif
