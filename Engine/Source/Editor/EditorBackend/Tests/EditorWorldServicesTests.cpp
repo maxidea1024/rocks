@@ -4,19 +4,24 @@
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
+#include <EditorBackend/AssetEditing/AssetEditing.h>
+#include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/AutosaveService.h>
 #include <EditorBackend/Documents/LoadingSavingSettings.h>
 #include <EditorBackend/Transactions/TransactionClosingListener.h>
 #include <EditorBackend/Transactions/TransactionListener.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <EditorBackend/WorldEditing/EditorWorldAssetNotices.h>
 #include <EditorBackend/WorldEditing/EditorWorldServices.h>
 #include <Object/EditObjects.h>
+#include <Object/PropertyPath.h>
 #include <TestSupport/Test.h>
 #include <World/World.h>
 
 // 편집 World 서비스 시험이다(Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.16절 4 — EW1, 저장 전
-// 함수 40.17절 1 — PS1, 에셋 열기 40.18절 — WA1): 레벨 세션이 여는 World마다 시작·끝, 늦은
-// 등록·놓기, 시작 실패, 닫기 직전 구독 수명, 저장 전 함수, 에셋 열기 자리.
+// 함수 40.17절 1 — PS1, 에셋 열기 40.18절 — WA1, 집합 읽기·변경 알림·tick 40.19절 — WA2): 레벨
+// 세션이 여는 World마다 시작·끝, 늦은 등록·놓기, 시작 실패, 닫기 직전 구독 수명, 저장 전 함수,
+// 에셋 열기 자리, 패키지 변경 알림과 그 원천(EditorWorldAssetNotices), 프레임 처리.
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -25,8 +30,12 @@ namespace editor_world_services_tests_file {
 
 using namespace rocks::editor_session_test;
 using namespace rocks::editor_level_session_test;
+using editor::AnyRevision;
+using editor::AssetDocument;
+using editor::AssetEditing;
 using editor::CommandHeader;
 using editor::EditorLevelSession;
+using editor::EditorWorldAssetNotices;
 using editor::EditorWorldEndHook;
 using editor::EditorWorldService;
 using editor::EditorWorldServices;
@@ -898,6 +907,335 @@ TEST(EditorWorldServices_OpenAssetSites) {
     auto after = setup.services.OpenAsset(FixedId(PlainAssetId));
     CHECK(!after && after.Error() == ErrorCode::NotReady);
     CHECK(setup.log.Is({1, 2, -2, -1}));
+}
+
+namespace {
+
+// 변경 알림·tick 기록의 표지다(서비스 +id·-id와 겹치지 않는다 — 알림은 NoticeEventBase + id, tick은
+// TickEventBase + id).
+constexpr int32 NoticeEventBase = 100;
+constexpr int32 TickEventBase = 200;
+// 알림 시험이 기억하는 마지막 목록의 최대 길이다.
+constexpr usize MaxNoticePackages = 4;
+// 에셋 값 편집 시험의 level 값이다(기록 편집·기록 없는 편집).
+constexpr int32 NoticeRecordedLevel = 5;
+constexpr int32 NoticeUnrecordedLevel = 7;
+// 알림 고리를 끊는 차례 수다(EditorWorldServices.cpp MaxNoticeRounds — 40.19절 2).
+constexpr uint32 NoticeRoundLimit = 16;
+
+// 변경 알림·tick을 받는 서비스다(context). 시작·끝 순서는 ServiceProbe가 기록한다.
+struct NoticeProbe {
+    ServiceProbe service;
+    // 받은 알림 수와 마지막 목록이다.
+    uint32 notices = 0;
+    AssetId last[MaxNoticePackages] = {};
+    usize lastCount = 0;
+    uint32 ticks = 0;
+    // started·ended 안에서 본 집합이다.
+    EditorPackageSet* startedSet = nullptr;
+    EditorPackageSet* endedSet = nullptr;
+    bool endedSeen = false;
+    // null이 아니면 그 자리에서 이 id로 알린다(started·tick·ended는 매번, echo는 한 번).
+    AssetId startedNotice{};
+    AssetId tickNotice{};
+    AssetId echoNotice{};
+    AssetId endedNotice{};
+    // 참이면 packagesChanged마다 자기 id로 다시 알린다(고리 — MaxNoticeRounds 시험).
+    bool echoForever = false;
+    // null이 아니면 tick 안에서 연다.
+    AssetId tickOpen{};
+    ErrorCode tickOpenError = ErrorCode::None;
+    // 자기 packagesChanged 안에서 다시 불렸는지다(전달이 미뤄지면 거짓이다).
+    bool inside = false;
+    bool reentered = false;
+};
+
+void NotifyOne(NoticeProbe& probe, AssetId package) noexcept {
+    const AssetId one[] = {package};
+    probe.service.log->services->NotifyPackagesChanged(one);
+}
+
+Result<void> NoticeStarted(void* context, World& world, TransactionHistory& history) noexcept {
+    auto& probe = *static_cast<NoticeProbe*>(context);
+    probe.startedSet = probe.service.log->services->AssetPackages();
+    auto started = ProbeStarted(&probe.service, world, history);
+    if (!probe.startedNotice.IsNull()) {
+        NotifyOne(probe, probe.startedNotice);
+    }
+
+    return started;
+}
+
+void NoticeEnded(void* context, World& world) noexcept {
+    auto& probe = *static_cast<NoticeProbe*>(context);
+    probe.endedSet = probe.service.log->services->AssetPackages();
+    probe.endedSeen = true;
+    if (!probe.endedNotice.IsNull()) {
+        NotifyOne(probe, probe.endedNotice);
+    }
+
+    ProbeEnded(&probe.service, world);
+}
+
+void NoticeChanged(void* context, World& world, Span<const AssetId> packages) noexcept {
+    (void)world;
+    auto& probe = *static_cast<NoticeProbe*>(context);
+    probe.reentered = probe.reentered || probe.inside;
+    probe.inside = true;
+    probe.service.log->Push(NoticeEventBase + probe.service.id);
+    ++probe.notices;
+    probe.lastCount = packages.Size();
+    for (usize index = 0; index < packages.Size() && index < MaxNoticePackages; ++index) {
+        probe.last[index] = packages[index];
+    }
+
+    if (probe.echoForever) {
+        NotifyOne(probe, FixedId(PlainAssetId));
+    }
+
+    if (!probe.echoNotice.IsNull()) {
+        const AssetId echo = probe.echoNotice;
+        probe.echoNotice = {};
+        NotifyOne(probe, echo);
+    }
+
+    probe.inside = false;
+}
+
+void NoticeTick(void* context, World& world) noexcept {
+    (void)world;
+    auto& probe = *static_cast<NoticeProbe*>(context);
+    probe.service.log->Push(TickEventBase + probe.service.id);
+    ++probe.ticks;
+    if (!probe.tickOpen.IsNull()) {
+        auto opened = probe.service.log->services->OpenAsset(probe.tickOpen);
+        probe.tickOpenError = opened ? ErrorCode::None : opened.Error();
+    }
+
+    if (!probe.tickNotice.IsNull()) {
+        NotifyOne(probe, probe.tickNotice);
+    }
+}
+
+// withTick이 거짓이면 tick을 비운다(건너뛰기 확인).
+EditorWorldService MakeNoticeService(StringView name, NoticeProbe& probe, bool withTick) noexcept {
+    return {.name = name,
+            .started = &NoticeStarted,
+            .ended = &NoticeEnded,
+            .packagesChanged = &NoticeChanged,
+            .tick = withTick ? &NoticeTick : nullptr,
+            .context = &probe};
+}
+
+// 마지막 알림이 package 하나인지다.
+bool LastIs(const NoticeProbe& probe, AssetId package) noexcept {
+    return probe.lastCount == 1 && probe.last[0] == package;
+}
+
+FieldValue NoticeLevelValue(Allocator& allocator, int32 value) noexcept {
+    FieldValue field(allocator);
+    field.kind = ValueKind::Int32;
+    field.signedInteger = value;
+    return field;
+}
+
+} // namespace
+
+// 40.19절 1·2·3·5(WA2): World가 없으면 집합이 null이고 알림·tick은 아무에게도 가지 않는다. 열린
+// World에서는 started 안에서도 그 세션의 집합이고, 알림은 시작한 서비스마다 등록 순서로 목록(빈
+// 목록은 그대로 — 모름)을 받는다. tick은 비운 서비스를 건너뛴다. ended 안에서는 집합이 null이고 그
+// 안의 알림은 버린다.
+TEST(EditorWorldServices_PackageNoticesAndTick) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ServiceScene setup(env);
+    NoticeProbe first{.service = {.log = &setup.log, .id = 1}};
+    NoticeProbe second{.service = {.log = &setup.log, .id = 2}};
+    auto firstToken = setup.services.Add(MakeNoticeService("First", first, true));
+    auto secondToken = setup.services.Add(MakeNoticeService("Second", second, false));
+    REQUIRE(firstToken && secondToken);
+    REQUIRE(setup.Start(env));
+    EditorLevelSession& levels = *setup.scene.levels;
+    EditorPackageSet& set = setup.scene.base.session.Packages();
+    const AssetId plain = FixedId(PlainAssetId);
+    const AssetId one[] = {plain};
+
+    CHECK(setup.services.AssetPackages() == nullptr);
+    setup.services.NotifyPackagesChanged(one);
+    setup.services.Tick();
+    CHECK(setup.log.count == 0 && first.notices == 0 && first.ticks == 0);
+
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    CHECK(first.startedSet == &set && second.startedSet == &set);
+    CHECK(setup.services.AssetPackages() == &set);
+    setup.services.NotifyPackagesChanged(one);
+    CHECK(first.notices == 1 && second.notices == 1 && LastIs(first, plain) &&
+          LastIs(second, plain));
+    setup.services.NotifyPackagesChanged({});
+    CHECK(first.notices == 2 && first.lastCount == 0 && second.lastCount == 0);
+    setup.services.Tick();
+    CHECK(first.ticks == 1 && second.ticks == 0);
+
+    second.endedNotice = plain;
+    REQUIRE(levels.Close());
+    CHECK(first.endedSeen && second.endedSeen);
+    CHECK(first.endedSet == nullptr && second.endedSet == nullptr);
+    CHECK(first.notices == 2 && second.notices == 2);
+    CHECK(setup.log.Is({1, 2, 101, 102, 101, 102, 201, -2, -1}));
+    CHECK(setup.services.AssetPackages() == nullptr);
+}
+
+// 40.19절 2·3·5(WA2): 콜백 안에서 온 알림은 그 바깥 호출이 콜백을 다 부른 뒤 전달된다 — tick 안
+// 알림은 모든 tick 뒤, packagesChanged 안 알림은 그 전달 뒤, 늦은 Add의 started 안 알림은 그
+// 서비스를 더한 뒤(새 서비스도 받는다). 같은 서비스가 자기 콜백 안에서 다시 불리지 않는다. tick
+// 안에서 에셋을 열 수 있다.
+TEST(EditorWorldServices_NoticesInsideCallbacksWait) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ServiceScene setup(env);
+    NoticeProbe first{.service = {.log = &setup.log, .id = 1}};
+    NoticeProbe second{.service = {.log = &setup.log, .id = 2}};
+    auto firstToken = setup.services.Add(MakeNoticeService("First", first, true));
+    auto secondToken = setup.services.Add(MakeNoticeService("Second", second, true));
+    REQUIRE(firstToken && secondToken);
+    REQUIRE(setup.Start(env));
+    LevelScene& scene = setup.scene;
+    EditorLevelSession& levels = *scene.levels;
+    REQUIRE(scene.base.CreateSaved(PlainAssetPath, PlainAssetId));
+    REQUIRE(scene.base.session.Packages().Close(FixedId(PlainAssetId)));
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    setup.log.Clear();
+
+    const AssetId other = FixedId(OtherLevelId);
+    const AssetId main = FixedId(MainLevelId);
+    first.tickNotice = other;
+    first.echoNotice = main;
+    first.tickOpen = FixedId(PlainAssetId);
+    setup.services.Tick();
+    CHECK(setup.log.Is({201, 202, 101, 102, 101, 102}));
+    CHECK(LastIs(first, main) && LastIs(second, main));
+    CHECK(!first.reentered && !second.reentered);
+    CHECK(first.tickOpenError == ErrorCode::None);
+    CHECK(scene.base.session.Packages().Find(FixedId(PlainAssetId)) != nullptr);
+
+    first.tickNotice = {};
+    setup.log.Clear();
+    NoticeProbe late{.service = {.log = &setup.log, .id = 3}, .startedNotice = other};
+    auto lateToken = setup.services.Add(MakeNoticeService("Late", late, false));
+    REQUIRE(lateToken);
+    CHECK(setup.log.Is({3, 101, 102, 103}));
+    CHECK(LastIs(late, other));
+    lateToken.Value().Reset();
+
+    // 늦은 Add의 started가 알린 뒤 실패해도 그 알림은 Add가 돌아오기 전에 전달된다(개정 40).
+    setup.log.Clear();
+    NoticeProbe failing{.service = {.log = &setup.log, .id = 4, .fail = true},
+                        .startedNotice = main};
+    auto failed = setup.services.Add(MakeNoticeService("Failing", failing, false));
+    CHECK(!failed && failed.Error() == ServiceStartError);
+    CHECK(setup.log.Is({4, 101, 102}) && failing.notices == 0);
+    REQUIRE(levels.Close());
+}
+
+// 40.19절 2(WA2, 개정 40): packagesChanged마다 다시 알리는 서비스는 첫 전달 뒤 MaxNoticeRounds
+// 차례에서 끊긴다(남은 알림은 Error 로그와 함께 버린다 — 다음 알림은 다시 전달된다).
+TEST(EditorWorldServices_NoticeLoopStops) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ServiceScene setup(env);
+    NoticeProbe looping{.service = {.log = &setup.log, .id = 1}, .echoForever = true};
+    auto token = setup.services.Add(MakeNoticeService("Looping", looping, false));
+    REQUIRE(token);
+    REQUIRE(setup.Start(env));
+    REQUIRE(setup.scene.levels->Open(FixedId(MainLevelId)));
+    const AssetId one[] = {FixedId(MainLevelId)};
+    setup.services.NotifyPackagesChanged(one);
+    CHECK(looping.notices == 1 + NoticeRoundLimit && !looping.reentered);
+    looping.echoForever = false;
+    setup.services.NotifyPackagesChanged(one);
+    CHECK(looping.notices == 2 + NoticeRoundLimit);
+    REQUIRE(setup.scene.levels->Close());
+}
+
+// 40.19절 2·5(WA2): EditorWorldAssetNotices가 에셋 편집 기록부의 값 편집(Finalized)·undo·redo·기록
+// 없는 편집 구간(Unrecorded)과 패키지 닫기(다음 Tick에서 — 개정 40)를 그 패키지 id로 넘긴다. 부순
+// 뒤에는 넘기지 않는다.
+TEST(EditorWorldAssetNotices_ForwardsAssetChanges) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ServiceScene setup(env);
+    NoticeProbe probe{.service = {.log = &setup.log, .id = 1}};
+    auto token = setup.services.Add(MakeNoticeService("Merge", probe, false));
+    REQUIRE(token);
+    REQUIRE(setup.Start(env));
+    LevelScene& scene = setup.scene;
+    EditorLevelSession& levels = *scene.levels;
+    EditorPackageSet& set = scene.base.session.Packages();
+    REQUIRE(scene.base.CreateSaved(PlainAssetPath, PlainAssetId));
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    AssetEditing editing(scene.allocator, set, levels.Documents());
+    REQUIRE(editing.Start());
+    const AssetId plain = FixedId(PlainAssetId);
+    uint64 requests = 0;
+    const auto header = [&requests](const AssetDocument& document) noexcept {
+        CommandHeader made;
+        made.requestId = ++requests;
+        made.document = document.Id();
+        made.expectedRevision = AnyRevision;
+        return made;
+    };
+
+    {
+        EditorWorldAssetNotices notices(editing, setup.services);
+        REQUIRE(notices.Start());
+        auto again = notices.Start();
+        CHECK(!again && again.Error() == ErrorCode::InvalidArgument);
+        auto opened = editing.OpenDocument(plain);
+        REQUIRE(opened);
+        AssetDocument& document = *opened.Value();
+        const ObjectHandle targets[] = {RepresentativeOf(set, PlainAssetId)};
+        PropertyPathBuffer path;
+        REQUIRE(ParsePropertyPath(set.Registry(), set.Access(), targets[0], "level", path));
+
+        REQUIRE(levels.Commands()
+                    .SetProperty(header(document), targets, path.View(),
+                                 NoticeLevelValue(scene.allocator, NoticeRecordedLevel))
+                    .IsSuccess());
+        CHECK(probe.notices == 1 && LastIs(probe, plain));
+        REQUIRE(levels.Commands().Undo(header(document)).IsSuccess());
+        CHECK(probe.notices == 2 && LastIs(probe, plain));
+        REQUIRE(levels.Commands().Redo(header(document)).IsSuccess());
+        CHECK(probe.notices == 3 && LastIs(probe, plain));
+
+        {
+            auto scope = editing.History().BeginUnrecorded();
+            REQUIRE(scope);
+            REQUIRE(EditField(set.Registry(), set.Access(), targets, path.View(),
+                              NoticeLevelValue(scene.allocator, NoticeUnrecordedLevel),
+                              EditChangeKind::Committed, EditOrigin::User));
+            CHECK(probe.notices == 3);
+        }
+
+        CHECK(probe.notices == 4 && LastIs(probe, plain));
+        // 닫기 알림은 닫는 도중이 아니라 다음 Tick에서 전달된다(개정 40).
+        REQUIRE(editing.ClosePackage(plain, true));
+        CHECK(probe.notices == 4);
+        setup.services.Tick();
+        CHECK(probe.notices == 5 && LastIs(probe, plain));
+    }
+
+    REQUIRE(set.Open(plain));
+    auto reopened = editing.OpenDocument(plain);
+    REQUIRE(reopened);
+    const ObjectHandle targets[] = {RepresentativeOf(set, PlainAssetId)};
+    PropertyPathBuffer path;
+    REQUIRE(ParsePropertyPath(set.Registry(), set.Access(), targets[0], "level", path));
+    REQUIRE(levels.Commands()
+                .SetProperty(header(*reopened.Value()), targets, path.View(),
+                             NoticeLevelValue(scene.allocator, NoticeRecordedLevel))
+                .IsSuccess());
+    CHECK(probe.notices == 5);
+    CHECK(setup.log.Is({1, 101, 101, 101, 101, 101}));
 }
 
 } // namespace editor_world_services_tests_file

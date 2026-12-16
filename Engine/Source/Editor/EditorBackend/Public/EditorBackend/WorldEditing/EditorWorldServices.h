@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/String.h>
 #include <EditorBackend/WorldEditing/EditorWorldService.h>
@@ -9,6 +10,7 @@
 
 namespace rocks {
 struct AssetDiagnostic;
+class EditorPackageSet;
 struct EditorWarning;
 class LogicalPath;
 } // namespace rocks
@@ -34,6 +36,7 @@ class EditorAssetSession;
 //   token.Value().Reset();                       // 기능 모듈 Shutdown
 //   // 서비스 안(콜백·기록부 구독자)에서 에셋 열기 — 40.18절 WA1:
 //   auto layer = services.OpenAsset(layerInfoId);  // 열린 패키지면 그 handle
+//   EditorPackageSet* set = services.AssetPackages();  // 읽기 — 40.19절 1
 //
 // 수명: 이 목록을 쓰는 세션보다 오래 산다(세션이 World를 연 채 목록이 끝나면 Fatal). 토큰은
 // 목록보다 먼저 놓는다 — 남은 등록이 있으면 소멸자가 Fatal이다(남은 토큰이 나중에 부서진 목록에
@@ -90,7 +93,39 @@ public:
                                    Array<EditorWarning>* warnings = nullptr,
                                    AssetDiagnostic* failure = nullptr) noexcept;
 
-    // 서비스 콜백(started·ended)을 부르는 중인지다(세션이 Open·Close·ClosePackage를 막는다).
+    // 열린 World의 에셋 세션 패키지 집합이다(40.19절 1 — OpenAsset이 연 handle을 읽는 길). World가
+    // 없거나 ended 안이면 null이다. 쓰임은 읽기다(Find, Registry().Resolve(Access(), handle),
+    // 해석한 객체의 값). 에셋 값은 에셋 편집 기록부(AssetEditing)로 바꾼다 — 여기서 직접 쓰면
+    // undo·dirty가 남지 않는다. 닫기·저장은 에셋 세션 몫이라 부르지 않는다. 해석한 포인터의 수명은
+    // OpenAsset과 같다.
+    //
+    // 사용 예:
+    //   if (EditorPackageSet* set = services.AssetPackages()) {
+    //       auto layer = set->Registry().Resolve(set->Access(), handle);
+    //   }
+    EditorPackageSet* AssetPackages() noexcept;
+
+    // 에셋 패키지가 바뀌었다(40.19절 2 — EditorWorldAssetNotices가 부른다): 시작한 서비스의
+    // packagesChanged를 등록 순서대로 부른다(비운 것은 건너뛴다). packages가 비면 "모름"이다.
+    // 열린 World가 없으면 할 일이 없고, ended 안이면 버린다(그 World는 끝나는 중이다). 서비스
+    // 콜백 안에서 오면 모아 두었다가 가장 바깥 호출(StartWorld·Add — 실패해도·NotifySaving·Tick·이
+    // 함수)이 콜백을 다 부른 뒤 한 번에 전달한다(모으기 할당이 실패하면 "모름"으로 바꾼다). 전달이
+    // 다시 알림을 낳는 고리는 MaxNoticeRounds(16) 차례에서 끊고 남은 알림을 Error 로그와 함께
+    // 버린다(이 함수에서 온 첫 전달 뒤 16 차례).
+    void NotifyPackagesChanged(Span<const AssetId> packages) noexcept;
+
+    // 패키지가 닫혔다(40.19절 2 — 닫기·다시 읽기·삭제, EditorWorldAssetNotices가 부른다). 바로
+    // 전달하지 않고 늘 모아 두었다가 다음 바깥 호출(보통 Tick)에서 packagesChanged로 전달한다 —
+    // 집합 Close 도중에 서비스가 다시 열면 삭제가 Busy로 실패하고 Reload의 다시 열기가
+    // 건너뛰어진다. 열린 World가 없거나 ended 안이면 버린다.
+    void NotifyPackagesClosed(Span<const AssetId> ids) noexcept;
+
+    // 프레임 처리다(40.19절 3 — 셸 프레임 갱신이 Tryout Tick 앞에서, Tryout 세션이 없을 때
+    // 부른다): 시작한 서비스의 tick을 등록 순서대로 부른다(비운 것은 건너뛴다). 열린 World가
+    // 없으면 할 일이 없다. 서비스 콜백 안에서 부르면 Fatal이다.
+    void Tick() noexcept;
+
+    // 서비스 콜백을 부르는 중인지다(세션이 Open·Close·ClosePackage를 막는다).
     bool IsCalling() const noexcept {
         return calling_;
     }
@@ -118,6 +153,9 @@ private:
                                 TransactionHistory& history) noexcept = nullptr;
         void (*ended)(void* context, World& world) noexcept = nullptr;
         void (*saving)(void* context, World& world, AssetId level, bool copy) noexcept = nullptr;
+        void (*packagesChanged)(void* context, World& world,
+                                Span<const AssetId> packages) noexcept = nullptr;
+        void (*tick)(void* context, World& world) noexcept = nullptr;
         void* context = nullptr;
         ModuleLease lease{};
         // 열린 World에 started가 성공했는지다.
@@ -133,6 +171,15 @@ private:
     // OpenAsset이 열 수 있는지다(None이면 연다).
     ErrorCode OpenAssetBlock() const noexcept;
 
+    // 콜백 안에서 온 변경 알림을 모은다(할당 실패면 "모름").
+    void QueuePackages(Span<const AssetId> packages) noexcept;
+
+    // 시작한 서비스의 packagesChanged를 부른다.
+    void DispatchPackages(Span<const AssetId> packages) noexcept;
+
+    // 콜백 밖이면 모은 알림을 전달한다(전달 중 다시 모인 것도 — MaxNoticeRounds까지).
+    void FlushPackages() noexcept;
+
     Allocator* allocator_;
     Array<Entry> entries_;
     World* world_ = nullptr;
@@ -143,6 +190,10 @@ private:
     bool calling_ = false;
     // ended를 부르는 중인지다(OpenAsset Busy — 40.18절 3).
     bool ending_ = false;
+    // 콜백 안에서 온 변경 알림이다(40.19절 2): 모은 패키지, 모은 것이 있는지, "모름"인지.
+    Array<AssetId> pendingPackages_;
+    bool pending_ = false;
+    bool pendingUnknown_ = false;
 };
 
 } // namespace rocks::editor
