@@ -331,6 +331,32 @@ TEST(PhysicsWeld_ChildOverlapUsesItsPart) {
     }
 }
 
+// overlap 결과 body는 그 장면 body다: 루트 결과는 루트 body, weld 자식 결과도 루트 body다(UE
+// FOverlapResult::PhysicsObject — Docs/Design/ClothSimulation 13.4.9절).
+TEST(PhysicsWeld_OverlapBodyIsRootBody) {
+    BodyWorldFixture fixture;
+    REQUIRE(StartWorld(fixture));
+    ObjectHandle root;
+    ObjectHandle child;
+    REQUIRE(SpawnPair(fixture, root, child, true, true));
+    REQUIRE(IsWelded(fixture, child));
+    const PhysicsBodyHandle rootBody = fixture.Body(root);
+    REQUIRE(!rootBody.IsNull());
+    const CollisionShape probe = CollisionShape::Sphere(static_cast<float>(ChildHalf));
+    Array<OverlapResult> childOverlaps(fixture.allocator);
+    REQUIRE(OverlapAll(*fixture.world, Vec3d(0.0, 0.0, ChildOffset), Quatd::Identity(), probe,
+                       StaticObjects(), {}, childOverlaps));
+    REQUIRE(childOverlaps.Size() == 1u);
+    CHECK(childOverlaps[0].component == child);
+    CHECK(childOverlaps[0].body == rootBody);
+    Array<OverlapResult> rootOverlaps(fixture.allocator);
+    REQUIRE(OverlapAll(*fixture.world, Vec3d::Zero(), Quatd::Identity(), probe, StaticObjects(), {},
+                       rootOverlaps));
+    REQUIRE(rootOverlaps.Size() == 1u);
+    CHECK(rootOverlaps[0].component == root);
+    CHECK(rootOverlaps[0].body == rootBody);
+}
+
 // 루트가 잠들면 weld 자식에도 잠듦 이벤트가 간다(UE DispatchWakeEvents의 weld 자식 재귀 — 자식의
 // generateWakeEvents로 거른다).
 TEST(PhysicsWeld_WakeEventsReachWeldedChild) {

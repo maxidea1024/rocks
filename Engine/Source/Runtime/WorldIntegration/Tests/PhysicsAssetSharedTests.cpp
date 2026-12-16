@@ -24,6 +24,7 @@ constexpr float MaterialFriction = 0.25f;
 constexpr float BadRestitution = 2.0f;
 constexpr float CapsuleRadius = 10.0f;
 constexpr float CapsuleLength = 20.0f;
+const Vec3d CapsuleCenter(0.0, 0.0, 5.0);
 constexpr float BodyLinearDamping = 0.5f;
 constexpr float ProfileStrength = 1000.0f;
 constexpr double SlerpStiffness = 250.0;
@@ -141,7 +142,7 @@ struct SharedRig {
                 CollisionCapsule capsule;
                 capsule.radius = CapsuleRadius;
                 capsule.length = CapsuleLength;
-                capsule.center = Vec3d(0.0, 0.0, 5.0);
+                capsule.center = CapsuleCenter;
                 capsule.collisionEnabled = CollisionEnabled::QueryOnly;
                 pelvis.physicsType = BodyPhysicsType::Kinematic;
                 pelvis.settings.linearDamping = BodyLinearDamping;
@@ -251,6 +252,34 @@ struct SharedRig {
     ObjectHandle loadedMaterial;
 };
 
+// body마다 천 환경 몫이다(Docs/Design/ClothSimulation 13.4.9절 — CXD45): 원소 값 사본(뼈 공간
+// 캡슐), convex 캐시(package bulk의 점 — 모든 구성에서 present, 사면체 면 넷), 형상 없는 body는 빈
+// 사본, 삼각형 메시는 늘 0이다.
+TEST(PhysicsAssetShared_ClothEnvironmentPerBody) {
+    constexpr usize TetrahedronFaceCount = 4;
+    SharedRig rig;
+    REQUIRE(rig.ready && rig.MakeMaterial(true) && rig.MakeAsset() && rig.Load());
+    PhysicsAssetShared shared(rig.env.allocator);
+    REQUIRE(rig.Read(shared));
+    REQUIRE(shared.bodies.Size() == 3);
+    const ClothEnvironmentGeometry& pelvis = shared.bodies[0].clothEnvironment;
+    REQUIRE(pelvis.geometry.capsules.Size() == 1);
+    CHECK(pelvis.geometry.ElementCount() == 1);
+    CHECK(pelvis.geometry.capsules[0].radius == CapsuleRadius);
+    CHECK(pelvis.geometry.capsules[0].length == CapsuleLength);
+    CHECK(pelvis.geometry.capsules[0].center.Equals(CapsuleCenter, 0.0));
+    CHECK(pelvis.convexes.IsEmpty() && pelvis.triangleMeshCount == 0);
+    const ClothEnvironmentGeometry& spine = shared.bodies[1].clothEnvironment;
+    REQUIRE(spine.geometry.convexes.Size() == 1);
+    CHECK(spine.geometry.ElementCount() == 1);
+    REQUIRE(spine.convexes.Size() == 1);
+    CHECK(spine.convexes[0].present && spine.convexes[0].faces.Size() == TetrahedronFaceCount);
+    CHECK(spine.triangleMeshCount == 0);
+    const ClothEnvironmentGeometry& head = shared.bodies[2].clothEnvironment;
+    CHECK(head.geometry.ElementCount() == 0 && head.convexes.IsEmpty() &&
+          head.triangleMeshCount == 0);
+}
+
 // 읽은 사본: body 값·형상(캡슐 반높이 = length/2 + 반경, 중심·질의 전용 플래그, convex 점 넷 —
 // Release는 미룸), BodySettings·프로필 복사, 재질(원천 = 재질 에셋 id·마찰), 형상 없는 body는 원소
 // 0, constraint 값·프로필, 쌍·이름 표, 에셋 id·notForDedicatedServer. Warning 없음.
@@ -271,7 +300,7 @@ TEST(PhysicsAssetShared_ReadCopiesValues) {
     CHECK(pelvis.elements[0].kind == BodyGeometryKind::Capsule);
     CHECK(pelvis.elements[0].radius == CapsuleRadius);
     CHECK(pelvis.elements[0].halfHeight == CapsuleLength * 0.5 + CapsuleRadius);
-    CHECK(pelvis.elements[0].center.Equals(Vec3d(0.0, 0.0, 5.0), 0.0));
+    CHECK(pelvis.elements[0].center.Equals(CapsuleCenter, 0.0));
     CHECK(pelvis.elements[0].collisionEnabled == CollisionEnabled::QueryOnly);
     CHECK(pelvis.settings.linearDamping == BodyLinearDamping);
     REQUIRE(pelvis.physicalAnimationProfiles.Size() == 1);
