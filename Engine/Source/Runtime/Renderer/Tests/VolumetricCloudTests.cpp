@@ -332,6 +332,13 @@ TEST(Renderer_VolumetricCloudSettingsFromCVars) {
           cloud.atmosphericLightsSampling);
     CHECK(cloud.renderTargetMode == 0 && cloud.minDistanceKmToEnableReprojection == 0.0f &&
           !cloud.reprojectionBoxConstraint);
+    // 구름 그림자 맵(44.5d절 VC4 — UE 기본값).
+    CHECK(cloud.shadowMap && cloud.shadowMapSnapLength == 20.0f && cloud.shadowMapSnapToPixelGrid);
+    CHECK(cloud.shadowMapRaySampleMaxCount == 128.0f &&
+          cloud.shadowMapLightDistanceOverride == 0.0f);
+    CHECK(cloud.shadowMapRaySampleHorizonMultiplier == 2.0f &&
+          cloud.shadowMapMaxResolution == 2048);
+    CHECK(cloud.shadowMapSpatialFiltering == 1 && cloud.shadowMapTemporalNewFrameWeight == 1.0f);
 }
 
 // VC3 볼륨 렌더 타깃 배치(44.5c절): Mode 0은 재구성 ceil(view / 2)·추적 그 1/2, 오프셋은 직전 번호
@@ -374,6 +381,7 @@ TEST(Renderer_VolumetricCloudRenderTarget) {
     inputs.preExposureCorrection = 0.5f;
     inputs.jitter = true;
     inputs.clipToPrevClip = Mat4d::Translation(Vec3d(0.25, 0.0, 0.0));
+    inputs.clipToTranslatedWorld = Mat4d::Translation(Vec3d(0.0, 0.5, 0.0));
     const render::VolumetricCloudRenderTarget target =
         render::VolumetricCloudRenderTargetOf(viewSize, 0, 0);
     render::VolumetricCloudConstants constants;
@@ -389,7 +397,8 @@ TEST(Renderer_VolumetricCloudRenderTarget) {
           constants.cloudReconstructControl.z == 1 && constants.cloudReconstructControl.w == 1);
     CHECK(CloudNear(constants.cloudReconstructHistory.x, 0.5) &&
           CloudNear(constants.cloudReconstructHistory.y, 2.5));
-    CHECK(CloudNear(constants.cloudClipToPrevClip.m[3][0], 0.25));
+    CHECK(CloudNear(constants.cloudClipToPrevClip.m[3][0], 0.25) &&
+          CloudNear(constants.cloudClipToTranslatedWorld.m[3][1], 0.5));
 }
 
 // VC2 상수(44.5b절): 층 중심은 카메라 기준 km, 거리 cm, 표본 수 최대 96, 그림자 표본 10·거리 15 km,

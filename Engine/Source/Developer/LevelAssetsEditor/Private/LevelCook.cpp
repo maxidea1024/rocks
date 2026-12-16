@@ -462,7 +462,8 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
             allocator, registry, context.entry->id, editorBytes.Value(),
             WorldBodyTables{values.types.View(), values.subobjects.View()},
             LevelCookRegistryContext, "cooking", cooked, report, &placements, nullptr,
-            cookComponents ? &componentData : nullptr);
+            cookComponents ? &componentData : nullptr,
+            FindLevelScriptRegistryBinder(context.hooks));
         if (!recoded) {
             // 배치 쿠커가 둔 진단은 그대로 둔다(본문 진단이 없을 때).
             if (report.code == AssetDiagnosticCode::None && context.failure != nullptr &&
@@ -759,7 +760,8 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         return Result<void>::Failure(writeError);
     }
 
-    return Result<void>::Success();
+    // 미적중 행 너겟은 쿠킹 패키지를 다 쓴 뒤 byte를 옮겨 넣는다(07-ComponentData.ko.md 7.5절).
+    return level_detail::StoreLevelComponentNuggets(components);
 }
 
 Result<bool> LevelCookProcessor::WriteDerivedKey(NuggetKeyWriter& writer,
@@ -795,6 +797,46 @@ Result<bool> LevelCookProcessor::WriteDerivedKey(NuggetKeyWriter& writer,
         writer.WriteGuid(row.type);
         if (auto written = row.cooker->WriteLevelKey(writer, entry, index); !written) {
             return Result<bool>::Failure(written.Error());
+        }
+    }
+
+    // Sparks 클래스 입력(03-SaveLoad.ko.md 3.7절 LP8a): 본문 형마다 공급이 쓴 byte의 digest다.
+    // Sparks 클래스가 하나라도 있을 때만 목록을 쓴다(없으면 공급이 없을 때와 같은 키). 길이 표지
+    // 없이 빠질 수 있는 구간이라 늘 키의 마지막이다(뒤에 입력을 더하면 framing이 필요하다).
+    if (scriptClassKeys_ != nullptr) {
+        Array<ContentHash> classKeys(*allocator_);
+        Array<TypeId> classTypes(*allocator_);
+        for (const TypeId& type : bodyTypes) {
+            NuggetKeyWriter part;
+            auto scripted = scriptClassKeys_->WriteClassKey(part, type);
+            if (!scripted) {
+                return Result<bool>::Failure(scripted.Error());
+            }
+
+            if (!scripted.Value()) {
+                continue;
+            }
+
+            auto digest = part.Finish();
+            if (!digest) {
+                return Result<bool>::Failure(digest.Error());
+            }
+
+            if (auto pushed = classTypes.TryPushBack(type); !pushed) {
+                return Result<bool>::Failure(pushed.Error());
+            }
+
+            if (auto pushed = classKeys.TryPushBack(digest.Value()); !pushed) {
+                return Result<bool>::Failure(pushed.Error());
+            }
+        }
+
+        if (!classTypes.IsEmpty()) {
+            writer.WriteList(classTypes.Size());
+            for (usize at = 0; at < classTypes.Size(); ++at) {
+                writer.WriteGuid(classTypes[at]);
+                writer.WriteDigest(classKeys[at]);
+            }
         }
     }
 

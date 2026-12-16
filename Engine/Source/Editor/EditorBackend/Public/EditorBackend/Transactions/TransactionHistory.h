@@ -8,9 +8,11 @@
 #include <EditorBackend/Transactions/ObjectRemap.h>
 #include <EditorBackend/Transactions/StructuralStep.h>
 #include <EditorBackend/Transactions/Transaction.h>
+#include <EditorBackend/Transactions/TransactionClosingListener.h>
 #include <EditorBackend/Transactions/TransactionListener.h>
 #include <EditorBackend/Transactions/TransactionRecorder.h>
 #include <EditorBackend/Transactions/TransactionToken.h>
+#include <EditorBackend/Transactions/UnrecordedEditScope.h>
 #include <Object/EditObjects.h>
 #include <Object/ObjectAccessContext.h>
 
@@ -148,16 +150,21 @@ public:
     // 둔다, Started), 아니면 바깥 Transaction의 id다. 오류: 적용 중 Busy, 할당 실패 OutOfMemory.
     Result<uint64> Begin(StringView title, StringView context = {}) noexcept;
 
-    // id의 Transaction을 닫는다(15.3절 2). 깊이 1 → 0이면 닫는다: 확정된 기록이 없으면 버리고 떼어
-    // 둔 것을 되살린다(Canceled), 있으면 Finalized·HistoryChanged. 이미 취소된 id는 아무것도 하지
-    // 않는다. 오류: 적용 중 Busy, 열린 적 없는 id InvalidArgument.
+    // id의 Transaction을 닫는다(15.3절 2). 깊이 1 → 0이면 먼저 닫기 직전 구독자를 부르고
+    // (TransactionClosingListener — 40장 40.16절 1, 그 안의 기록은 이 Transaction에 든다) 닫는다:
+    // 확정된 기록이 없으면 버리고 떼어 둔 것을 되살린다(Canceled), 있으면 Finalized·HistoryChanged.
+    // 이미 취소된 id는 아무것도 하지 않는다. 오류: 적용 중·StepRecorded 통지 중·닫기 직전 통지 안
+    // (같은 Transaction 깊이 1)·Spawn 준비 구간 안 Busy, 열린 적 없는 id InvalidArgument. 통지가 연
+    // 중첩 Transaction·Interactive 편집·준비 구간·배타 상호작용을 닫지 않고 돌아오면 Fatal이다.
     Result<void> End(uint64 id) noexcept;
 
     // id의 바깥 Transaction 전체를 취소하고 확정된 기록을 되돌린다(15.3절 3 — UE와 달리 되쓴다).
-    // 오류: 진행 중 InteractiveEdit·편집 관찰자 안(열린 편집)·적용 중 Busy(Transaction 유지), 구조
-    // 단계를 지금 적용할 수 없으면(StructuralStep::CheckApply) 그 오류(Transaction 유지), 모르는 id
-    // InvalidArgument, 첫 단계를 쓰기 전 Failure는 그 오류(Transaction 유지). 대상별·단계별 실패는
-    // 결과로 알린다. 구조 단계가 실패하면 Transaction을 버리지 않고 닫힌 Transaction으로 남긴다
+    // 닫기 직전 구독자는 부르지 않는다. 오류: 닫기 직전 통지 안·Spawn 준비 구간 안 Busy(40장
+    // 40.16절 1), 진행 중 InteractiveEdit·편집 관찰자 안(열린 편집)·적용 중 Busy(Transaction 유지),
+    // 구조 단계를 지금 적용할 수 없으면(StructuralStep::CheckApply) 그 오류(Transaction 유지),
+    // 모르는 id InvalidArgument, 첫 단계를 쓰기 전 Failure는 그 오류(Transaction 유지).
+    // 대상별·단계별 실패는 결과로 알린다. 구조 단계가 실패하면 Transaction을 버리지 않고 닫힌
+    // Transaction으로 남긴다
     // ("없음" 쪽 hold를 잃어 삭제가 영구가 되지 않게 — 17.11절, Finalized). 그 id는 취소된 id로
     // 기억되어 같은 id의 End·Cancel은 아무것도 하지 않는 성공이다.
     Result<TransactionOutcome> Cancel(uint64 id) noexcept;
@@ -205,7 +212,7 @@ public:
     Result<void> DetachSelection(const SelectionSet& selection) noexcept;
 
     // 지금 기록부가 쉬는지다(19.5절 저장·닫기 앞검사): 열린 Transaction, 적용 중(기록부·Registry
-    // undo), 통지 발행 중, 추적기 콜백 안이면 Busy다.
+    // undo), 통지 발행 중, 추적기 콜백 안, 기록 없는 편집 구간(40.17절 2)이면 Busy다.
     Result<void> CheckIdle() const noexcept;
 
     // 객체 교체 구간을 연다·닫는다(Docs/Design/RocksStrata/15-Transactions.ko.md 15.13절 2 — Sparks
@@ -342,6 +349,12 @@ public:
         return exclusive_;
     }
 
+    // 열린 Interactive 편집 수다(Before와 After 사이 — 저장 전 hook 재검사가 hook 전과 견준다,
+    // 40장 40.17절 1).
+    usize OpenEditCount() const noexcept {
+        return openEditCount_;
+    }
+
     // 구조 단계 steps개를 더할 자리(단계 칸·단계 목록 자리 — 구조 진입 사이 hook이 여는 값 단계
     // 하나 몫까지)를 미리 확보한다(17.11절 c2 리뷰). 진입점은 World를 바꾸기 전에 부른다 — 확보한
     // 칸이 남아 있는 동안 RecordStructural은 진입 검사를 다시 하지 않고(열린 Transaction만 본다)
@@ -467,13 +480,46 @@ public:
         tracker_ = tracker;
     }
 
+    // 패키지 dirty 추적기가 걸려 있는지다(40.17절 3 — 없으면 MarkPackages가 아무것도 하지
+    // 않는다).
+    bool HasPackageTracker() const noexcept {
+        return tracker_ != nullptr;
+    }
+
+    // 기록 없는 편집 구간을 연다(Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.17절 2 —
+    // UnrecordedEditScope). 열린 동안 Transaction 밖 편집은 Warning 없이 패키지만 dirty로 두고,
+    // NoteUnrecorded는 닫을 때 한 번으로 모은다. 통지 구독자(UndoApplied·RedoApplied·Canceled·
+    // Finalized — 적용이 끝나고 Transaction이 닫힌 뒤) 안에서도 열 수 있다. 구간 안에서 연
+    // Interactive 편집은 닫기 전에 끝낸다(남으면 닫을 때 Fatal). 오류: 열린 Transaction·적용 중·
+    // 추적기 콜백 안·준비 구간·객체 교체 구간·열린 Interactive 편집(Before와 After 사이)·이미 열린
+    // 구간 Busy. 수명: 구간은 이 기록부보다 먼저 닫는다(열린 채 기록부가 끝나면 Fatal).
+    Result<UnrecordedEditScope> BeginUnrecorded() noexcept;
+
+    // 기록 없는 편집 구간이 열렸는지다.
+    bool IsUnrecordedOpen() const noexcept {
+        return unrecorded_;
+    }
+
     // 상태 구독자다(15.7절 — 발행 중 추가는 다음부터, 제거는 즉시). 오류: 이미 있으면
     // InvalidArgument, 할당 실패 OutOfMemory.
     Result<void> AddListener(TransactionListener& listener) noexcept;
     void RemoveListener(TransactionListener& listener) noexcept;
 
+    // 닫기 직전 구독자다(Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.16절 1 —
+    // TransactionClosingListener). 통지 중 추가는 다음 닫기부터, 제거는 즉시다. 오류: 이미 있으면
+    // InvalidArgument, 할당 실패 OutOfMemory.
+    Result<void> AddClosingListener(TransactionClosingListener& listener) noexcept;
+    void RemoveClosingListener(TransactionClosingListener& listener) noexcept;
+
+    // 만들 때 받은 기록부 예산이다(40.16절 2 — 바뀌지 않는다). 큰 편집 앞에서 기록 예산을 보는
+    // 쪽(지형 sink)이 쓴다.
+    const TransactionLimits& Limits() const noexcept {
+        return limits_;
+    }
+
 private:
     friend class TransactionRecorder;
+    friend class UnrecordedEditScope;
 
     // 기록기 콜백이다(15.4절).
     void RecordBefore(const EditBatch& batch) noexcept;
@@ -506,6 +552,11 @@ private:
     // 닫거나 취소한 Transaction의 떼어 둔 것을 되살린다 / 버린다.
     void RestoreRemoved() noexcept;
     void ReleaseRemoved() noexcept;
+    // 닫기 직전 구독자를 등록 순으로 부른다(40.16절 1 — End 깊이 1, 확정 전).
+    void NotifyClosing(uint64 id) noexcept;
+    // 기록 없는 편집 구간을 닫는다(UnrecordedEditScope — 바뀐 것이 있었으면 NoteUnrecorded 한
+    // 번).
+    void EndUnrecorded() noexcept;
     void Emit(TransactionEventKind kind, uint64 id, StringView title,
               Span<const ObjectHandle> revived = {}, Span<const ObjectHandle> removed = {},
               bool contentChanged = false, Span<const AssetId> packages = {},
@@ -616,6 +667,15 @@ private:
     // 추적기 콜백 깊이다(콜백 안의 기록부 연산은 Busy — 19.3절).
     uint32 trackerCalls_ = 0;
     bool listenerRemoved_ = false;
+    // 닫기 직전 구독자와 통지 중인지·통지 중 제거가 있었는지다(40.16절 1 — 통지 동안 같은
+    // Transaction의 End(깊이 1)·Cancel은 Busy).
+    Array<TransactionClosingListener*> closingListeners_;
+    bool closing_ = false;
+    bool closingRemoved_ = false;
+    // 기록 없는 편집 구간이 열렸는지와 그 안에서 바뀐 것(Transaction 밖 편집·NoteUnrecorded)이
+    // 있었는지다(40.17절 2 — 닫을 때 Unrecorded 통지 하나).
+    bool unrecorded_ = false;
+    bool unrecordedTouched_ = false;
 };
 
 } // namespace rocks::editor

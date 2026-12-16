@@ -108,3 +108,5 @@
 | PUD102 | `MatrixToQuaternion`은 UE VM 판 `FastMatrixToQuaternion` 식(같은 값 대각은 앞 index 가지), GPU 판도 같은 규칙 | UE GPU HLSL 판 식 | 6.12.15절 |
 | PUD103 | 노출된 함수 매개변수라도 이름이 엔진 상수 표·흔한 입자 속성 표(UE `GetCommonParticleAttributes`)에 있으면 호출 핀을 보지 않고(UE `GetKnownConstant`) Rocks `Plume.Input` 읽기 규칙으로 읽는다. 판정은 byte 비교다(Rocks 매개변수 이름 규칙). UE와 다른 점: `DataInstance.Alive`는 남김 mask(UE `Emitter.` uniform), `Particles.*`는 사슬 쓰기를 보지 않는 속성 읽기(UE는 HLSL 방출 차례의 맵 값), 대소문자가 다른 철자는 아는 이름이 아님 | 그런 이름을 컴파일 오류로 막음(UE 자산과 다르게 동작) | 6.12.11절 |
 | PUD104 | sin·cos가 든 시험 기대값은 같은 시스템 probe 연산으로 VM bit를 얻어 계산(bit 비교) | 절대 오차 4e−6, PlumeVm 스칼라 sin·cos 공개 | 6.12.15절 |
+| PUD105 | 스크립트 변수 기본값 모드를 버전 `variables`(원본 `version.variables` — 원본이 전부 정함)에 두고 컴파일 부분을 PU4f2c에서 앞당김: Value·Binding은 UE와 같고(푸는 틀·표·안쪽 읽기는 UE 함수 호출 입구 규칙 — 24.39절), FailIfPreviouslyNotSet은 UE에서 진단이 없는 경우만(앞선 쓰기는 보이는 핀 기록만), 나머지와 Custom은 `UnsupportedFeature`(PU17) | PU17까지 Binding을 Value로(조용한 값 차이) | 6.12.16절 |
+| PUD106 | 엔진 모듈 `moduleDependencies`는 UE `RequiredDependencies`를 그대로 옮김(Gravity Force에 빠진 `SolveForcesAndVelocity` 더함) | 의존은 스택 편집기 단계에서 | 6.12.16절 |

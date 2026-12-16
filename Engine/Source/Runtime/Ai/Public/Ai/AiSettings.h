@@ -22,7 +22,7 @@ class World;
 //   if (const AiSettings* settings = AiSettings::Find(world)) {
 //       node.ApplyAiSettings(*settings);
 //   }
-ROCKS_STRUCT(Settings(Branch = "Engine", Section = "Ai"))
+ROCKS_STRUCT(Settings(Branch = "Engine", Section = "Ai"), DisplayName = "Ai")
 struct AiSettings {
     ROCKS_GENERATED_BODY()
 

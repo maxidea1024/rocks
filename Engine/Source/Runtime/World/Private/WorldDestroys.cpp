@@ -49,6 +49,7 @@ void World::DestroyComponentNow(ObjectHandle actor, ObjectHandle component,
         RunComponentDestroyHooks(component);
     }
 
+    UnregisterTickFunctions(component);
     auto unregistering = With<Component>(component, [this](Component& value) noexcept {
         const bool registered = value.registered_;
         value.registered_ = false;

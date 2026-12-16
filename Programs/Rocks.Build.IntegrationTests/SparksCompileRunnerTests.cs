@@ -34,6 +34,7 @@ internal static class SparksCompileRunnerTests
             PackageRoots(Path.Combine(root, "roots"));
             Arguments();
             await ErrorsAsync(Path.Combine(root, "errors"));
+            await RunnerCancelSignalTests.RunAsync(Path.Combine(root, "cancel"));
             if (tool is not null)
             {
                 await RealToolAsync(Path.Combine(root, "tool"), Path.GetFullPath(tool));
@@ -166,6 +167,24 @@ internal static class SparksCompileRunnerTests
         Require(noted == SparksRunOutput.LogLine("info", "sparks: note: C:/Game/Content: a link outside the Sparks packages is not followed") +
             Environment.NewLine + SparksRunOutput.LogLine("error", "sparks: something failed") + Environment.NewLine, "JSON tool error lines: " + noted);
         Require(Capture(() => new SparksRunOutput(json: false).ToolErrorLine("sparks: note: x")).Length == 0, "text tool error lines go to stderr");
+
+        // 정상 취소 신호다(32.122절 M1): 어느 자리의 쌍이든 떼어 내고, 값 오류 셋을 거부한다. 끝난 입력을 본 감시는 토큰을 취소한다.
+        Require(CancelSignal.Take(["--cancel-signal", "stdin", "sparks", "--project", "P"], out bool signalFirst).SequenceEqual(["sparks", "--project", "P"]) &&
+            signalFirst, "a leading cancel signal is taken");
+        Require(CancelSignal.Take(["sparks", "--cancel-signal", "stdin", "--project", "P"], out bool signalMiddle).SequenceEqual(["sparks", "--project", "P"]) &&
+            signalMiddle, "a middle cancel signal is taken");
+        Require(CancelSignal.Take(["sparks", "--project", "P", "--cancel-signal", "stdin"], out bool signalLast).SequenceEqual(["sparks", "--project", "P"]) &&
+            signalLast, "a trailing cancel signal is taken");
+        Require(CancelSignal.Take(["sparks", "--project", "P"], out bool noSignal).Length == 3 && !noSignal, "no cancel signal");
+        Throws<ArgumentException>(() => CancelSignal.Take(["sparks", "--cancel-signal"], out _), "Option --cancel-signal needs a value.");
+        Throws<ArgumentException>(() => CancelSignal.Take(["sparks", "--cancel-signal", "pipe"], out _), "Option --cancel-signal takes stdin, not 'pipe'.");
+        Throws<ArgumentException>(() => CancelSignal.Take(["--cancel-signal", "stdin", "sparks", "--cancel-signal", "stdin"], out _),
+            "Option --cancel-signal is given twice.");
+        using (var watched = new CancellationTokenSource())
+        {
+            CancelSignal.WatchAsync(new MemoryStream(), watched).GetAwaiter().GetResult();
+            Require(watched.IsCancellationRequested, "the end of the input cancels");
+        }
 
         // sparks 명령 옵션 검사다(b-D1).
         Require(!SparksCommand.Format(new Dictionary<string, string>()) && SparksCommand.Format(new Dictionary<string, string> { ["format"] = "json" }) &&

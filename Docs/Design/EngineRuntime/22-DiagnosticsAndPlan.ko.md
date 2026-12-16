@@ -79,6 +79,7 @@ S14 구현:
 
 | 요청한 문서 | 고칠 절 | 요청 | 필요한 때 | 상태 |
 |---|---|---|---|---|
+| [천 시뮬레이션](../ClothSimulation/13-CX7Component/13.02-CX7aTickFunctions.ko.md) 13.2절 CXR9 | 15절(World 코드) | Component 보조 Tick 항목(UE 추가 `FTickFunction` — 천 시작·합류 항목): 생성자 선언 4칸, `TickHook::Function0`–`3` 의존 지점, `RegisterTickFunction`·`UnregisterTickFunction`·`IsTickFunctionRegistered`, `OnTickFunction`, hook `OnRegisterTickFunctions`·`OnTickEnabledChanged` — ERD148 | CX7b 전 | 반영함(2026-12-16 — 15.6절, World 코드는 물리 세션 CX7a) |
 | [Rocks Strata](../RocksStrata/35-Tryout.ko.md) 35장 주의(ST10c) | 5절(Core GameClock·World) | World pause가 하나라 에디터 Resume이 게임 스스로 건 pause도 푼다. UE `bDebugPauseExecution`처럼 디버그 pause를 게임 pause와 따로 두고, 둘 중 하나라도 켜져 있으면 멈추며 단일 스텝은 한 tick 동안 둘 다 무시한다 | ST10d 전 | 반영함(2026-12-16 — 5.1절, Tryout `SetPaused`도 디버그 pause로 바꿈 — Strata 35장 주의·대응표 갱신은 Strata 몫) |
 | [물리 모듈](../PhysicsModule/07-StagesDecisions.ko.md) 7.4절 | 8·15절 | Physics 단계 고정 스텝마다 사용자 Fixed hook 뒤에 엔진 자리 `PhysicsSimulate`를 하나 더한다(지금은 단계 끝 자리 PhysicsResults·SkeletalPhysicsFinalize 둘). 등록은 `SetEngineStage`와 같은 방식 | PH1 전 | 반영함(2026-11-25 — 8·15.4절, rocks-45 요청으로 CR21 중간에 앞당김) |
 | 같음 | 23절 | 즉시 다시 만들기 `RecreateSystemStateNow(kind)`(UE `EnsurePhysicsStateCreated`). ERD25의 PreRender 일괄과 별도이고 실패 정책은 같다(값 변경은 성공, Warning `SystemStateRecreateFailed`) | PH2 전 | 반영함(2026-11-26 — 23.2절 "즉시 다시 만들기") |

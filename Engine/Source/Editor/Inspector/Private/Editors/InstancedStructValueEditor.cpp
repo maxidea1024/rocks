@@ -80,8 +80,9 @@ Result<InspectorValueCell> MakeInstancedStructValue(const InspectorValueArgs& ar
 
     // 예약한 만큼이라 실패하지 않는다.
     (void)state.views.TryPushBack(NoneStructOption);
+    // 선택지 값은 원문 표시 이름이고 보이는 문구는 그 Text다(labelFor — LZ5a3b2).
     for (const InspectorTypeChoice& choice : state.choices) {
-        (void)state.views.TryPushBack(choice.displayName.View());
+        (void)state.views.TryPushBack(choice.displayName.SourcePattern());
     }
 
     auto combo =
@@ -100,7 +101,7 @@ Result<InspectorValueCell> MakeInstancedStructValue(const InspectorValueArgs& ar
                  shared->Selected(index, cause);
              }),
          .labelFor = ui::TextComboBox::LabelFactory::CreateLambda([shared](usize index) noexcept {
-             return InspectorComboOptionText(shared->views.View(), index, true);
+             return InspectorTypeComboText(shared->choices.View(), index, true);
          })});
     if (!made) {
         return Result<InspectorValueCell>::Failure(made.Error());

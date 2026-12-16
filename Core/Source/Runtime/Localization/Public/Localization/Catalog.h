@@ -10,6 +10,7 @@ namespace rocks {
 using TextId = Guid;
 
 namespace detail {
+struct CatalogAccess;
 struct CatalogData;
 class TextResolver;
 } // namespace detail
@@ -60,6 +61,23 @@ public:
     //   auto catalog = CatalogSnapshot::Create("fr", 1, Span<const CatalogEntry>(entries));
     static Result<CatalogSnapshot> Create(StringView culture, uint64 revision,
                                           Span<const CatalogEntry>, CatalogLimits = {}) noexcept;
+
+    // 쿠킹한 이진 catalog(`.textcat` 판 1 — Docs/Design/Localization 7.6절 "LZ5b1a 구현 규칙")를
+    // 읽어 snapshot을 만든다. 쓰기는 Localization/CatalogBinary.h의 WriteCatalogBinary다.
+    // bytes는 이 호출 동안만 빌린다(번역 묶음은 한 번 복사한다). revision은 파일에 없고 caller가
+    // 게시 순서로 준다. 키 묶음(HasCodeKeys)은 검사만 하고 snapshot에 올리지 않는다.
+    //
+    // 오류: revision=0이나 한도가 MaxCatalogEntries·MaxCatalogBytes를 넘으면 InvalidArgument,
+    // 판이 1이 아니면 Unsupported, 항목 수나 culture+번역+키 byte가 한도를 넘으면
+    // CapacityExceeded, 그 밖의 형식 위반(표지·길이·해시·순서·범위·UTF-8·정규화되지 않은 culture
+    // 등)은 CorruptData, 할당 실패는 OutOfMemory다. 내용은 모두 검사한 뒤 할당하므로 손상 파일은
+    // allocator 상태와 상관없이 CorruptData다. 실패는 아무것도 남기지 않는다.
+    //
+    // 사용 예:
+    //   auto catalog = CatalogSnapshot::FromBinary(fileBytes.View(), nextRevision);
+    //   if (!catalog) { /* 파일 이름과 catalog.Error()를 기록한다 */ }
+    static Result<CatalogSnapshot> FromBinary(Span<const uint8> bytes, uint64 revision,
+                                              CatalogLimits = {}) noexcept;
     Result<CatalogSnapshot> Clone() const noexcept;
     void Reset() noexcept;
     bool IsValid() const noexcept;
@@ -73,8 +91,12 @@ private:
     explicit CatalogSnapshot(detail::CatalogData* data) noexcept : data_(data) {
     }
 
+    // 빈 데이터(culture·revision만 채움)를 문구 allocator에 만든다(Create·FromBinary가 쓴다).
+    static Result<CatalogSnapshot> Allocate(StringView culture, uint64 revision) noexcept;
+
     detail::CatalogData* data_ = nullptr;
     friend class detail::TextResolver;
+    friend struct detail::CatalogAccess;
 };
 
 // 현재 snapshot 한 개를 게시한다. Publish/Acquire/Close는 서로 동시 호출할 수 있다.

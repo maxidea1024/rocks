@@ -14,6 +14,10 @@ namespace rocks {
 // 3: 갱신만 읽는 입자 속성을 합성이 모으고 입자 생성이 기본값을 쓴다(06.12.13절 PU4f1b).
 // 4: 갱신만 읽는 속성 기본값이 UE 순회(연결된 맵 읽기 binding)를 따르고, 갱신이 먼저 읽고 나중에
 // 쓰는 속성도 생성 기본값을 쓴다(06.12.13절 PU4f1b 리뷰 반영).
-inline constexpr uint32 PlumeCompilerVersion = 4;
+// 5: 스크립트 변수 기본값 모드(Binding·FailIfPreviouslyNotSet)를 맵 읽기가 따른다(06.12.16절
+// PU4f2c1).
+// 6: binding 이름 컴파일 상수·입구 기본값 표·보이는 읽기의 숨은 기록 명시(06.12.16절 PU4f2c1
+// 구현 리뷰 반영 — 24.40절).
+inline constexpr uint32 PlumeCompilerVersion = 6;
 
 } // namespace rocks

@@ -323,6 +323,7 @@ void ApplyVolumetricCloudRenderTarget(VolumetricCloudConstants& constants,
         inputs.preExposureCorrection,
         math::Max(0.0, static_cast<double>(settings.minDistanceKmToEnableReprojection)), 0.0, 0.0);
     constants.cloudClipToPrevClip = ToShaderMatrix(inputs.clipToPrevClip);
+    constants.cloudClipToTranslatedWorld = ToShaderMatrix(inputs.clipToTranslatedWorld);
 }
 
 VolumetricCloudConstants ComputeVolumetricCloudConstants(

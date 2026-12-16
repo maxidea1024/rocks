@@ -1,0 +1,685 @@
+#pragma once
+
+#include "PlumeModuleBench.h"
+
+#include <Base/InitializerList.h>
+#include <Platform/Memory.h>
+#include <Platform/PlatformMath.h>
+#include <Plume/PlumeLibraryEnums.h>
+#include <PlumeSchema/PlumeCallNodeProperties.generated.h>
+#include <PlumeSchema/PlumeCustomCodeNodeProperties.generated.h>
+#include <PlumeSchema/PlumeNodeKind.h>
+#include <PlumeSchema/PlumeOpNodeProperties.generated.h>
+
+#include <stdio.h>
+
+// 라이브러리 함수 golden 시험 틀이다(Docs/Design/Plume/06-ScriptGraphAndCompile/
+// 06.12.16-AddVelocity.ko.md PU4f2c2 시험): 함수 호출을 입자 생성 사슬에 넣는 이미터
+// (BenchFunctionEmitter), VM 규칙(7.12절) 기준 연산, seed 난수 기준 구현(6.12.5절 rand3·rand4),
+// 같은 시스템의 probe가 낸 bit를 쓰는 기대값 표(FunctionProbes — PUD104: sin·cos·acos·pow, 그리고
+// 제 시험이 bit로 고정한 부품 라이브러리 함수 호출).
+//
+// 사용 예:
+//   FunctionProbes probes;
+//   for (usize pass = 0; pass < FunctionProbePasses; ++pass) {
+//       probes.Begin();
+//       Expected(probes, out);              // 모르는 probe는 0을 돌려주고 적어 둔다
+//       BenchFunctionEmitter bench;
+//       ... 호출을 넣는다 ...
+//       probes.Add(bench);                  // 적어 둔 probe를 모두 넣는다
+//       BenchFunctionCompile compiled(bench, false);
+//       BenchExecution run(compiled.compiled.data);
+//       probes.Read(run);
+//       if (probes.Complete()) { ... out과 실행 값을 비교 ... }
+//   }
+namespace rocks::plume_cook_test {
+
+// ---- VM 규칙 연산(7.12절) ----
+
+// VM 나눗셈·rsq·sqrt의 0 보호 문턱이다(UE VectorVM Epsilon).
+inline constexpr float VmGuardEpsilon = 1.0e-8f;
+// UE 셰이더 PI·TWO_PI다(번역기 낮추기와 같은 float 계산).
+inline constexpr float VmPi = 3.1415926535897932f;
+inline constexpr float VmTwoPi = VmPi * 2.0f;
+inline constexpr usize VmVector3 = 3;
+inline constexpr usize VmVector4 = 4;
+// bool 참의 int 값이다.
+inline constexpr int32 VmTrue = -1;
+
+struct VmVec3 {
+    float v[VmVector3] = {};
+};
+
+struct VmQuat {
+    float v[VmVector4] = {};
+};
+
+// GuardedDiv: |b| > ε이면 a ÷ b, 아니면 0.
+inline float VmDiv(float a, float b) noexcept {
+    const float magnitude = b < 0.0f ? -b : b;
+    return VmGuardEpsilon < magnitude ? a / b : 0.0f;
+}
+
+// GuardedRsq: a > ε이면 1 ÷ √a, 아니면 0.
+inline float VmRsq(float value) noexcept {
+    return VmGuardEpsilon < value ? 1.0f / platform::PlatformMath::Sqrt(value) : 0.0f;
+}
+
+// MinF·MaxF(SSE minps·maxps 규칙 — 비교가 거짓이면 b).
+inline float VmMin(float a, float b) noexcept {
+    return a < b ? a : b;
+}
+
+inline float VmMax(float a, float b) noexcept {
+    return b < a ? a : b;
+}
+
+// Clamp = MinF(MaxF(a, low), high).
+inline float VmClamp(float value, float low, float high) noexcept {
+    return VmMin(VmMax(value, low), high);
+}
+
+// dot: d = a0 × b0, d = ak × bk + d(mad는 반올림 두 번 — 곱 뒤 더하기).
+inline float VmDot(const float* a, const float* b, usize count) noexcept {
+    float sum = a[0] * b[0];
+    for (usize index = 1; index < count; ++index) {
+        const float term = a[index] * b[index];
+        sum = term + sum;
+    }
+
+    return sum;
+}
+
+// cross: (a.y b.z − a.z b.y, a.z b.x − a.x b.z, a.x b.y − a.y b.x).
+inline VmVec3 VmCross(const VmVec3& a, const VmVec3& b) noexcept {
+    VmVec3 out;
+    for (usize axis = 0; axis < VmVector3; ++axis) {
+        const usize first = (axis + 1) % VmVector3;
+        const usize second = (axis + 2) % VmVector3;
+        const float left = a.v[first] * b.v[second];
+        const float right = a.v[second] * b.v[first];
+        out.v[axis] = left - right;
+    }
+
+    return out;
+}
+
+// normalize: a × rsq(dot(a, a)).
+inline VmVec3 VmNormalize(const VmVec3& value) noexcept {
+    const float inverse = VmRsq(VmDot(value.v, value.v, VmVector3));
+    VmVec3 out;
+    for (usize axis = 0; axis < VmVector3; ++axis) {
+        out.v[axis] = value.v[axis] * inverse;
+    }
+
+    return out;
+}
+
+inline VmVec3 VmScale(float scalar, const VmVec3& value) noexcept {
+    VmVec3 out;
+    for (usize axis = 0; axis < VmVector3; ++axis) {
+        out.v[axis] = scalar * value.v[axis];
+    }
+
+    return out;
+}
+
+inline VmVec3 VmAdd(const VmVec3& a, const VmVec3& b) noexcept {
+    VmVec3 out;
+    for (usize axis = 0; axis < VmVector3; ++axis) {
+        out.v[axis] = a.v[axis] + b.v[axis];
+    }
+
+    return out;
+}
+
+// ---- seed 난수 기준 구현(6.12.5절 — UE NiagaraEmitterInstanceShader.usf rand3·rand4) ----
+
+inline constexpr uint32 RandomLcgMultiplier = 1664525u;
+inline constexpr uint32 RandomLcgIncrement = 1013904223u;
+inline constexpr uint32 RandomRounds = 2;
+inline constexpr uint32 RandomSeedShift = 16;
+inline constexpr uint32 RandomMantissaShift = 8;
+inline constexpr uint32 RandomMantissaMask = 0x00FFFFFFu;
+inline constexpr float RandomMantissaScale = 1.0f / 16777216.0f;
+inline constexpr usize RandomLanes = 4;
+inline constexpr usize RandomRand3Width = 3;
+
+inline float RandomUnit(uint32 value) noexcept {
+    return static_cast<float>((value >> RandomMantissaShift) & RandomMantissaMask) *
+           RandomMantissaScale;
+}
+
+inline uint32 RandomLcg(int32 seed) noexcept {
+    return static_cast<uint32>(seed) * RandomLcgMultiplier + RandomLcgIncrement;
+}
+
+// seed 난수 기준 구현이다: 폭 3 이하는 rand3(int3(s1, s2, c | (s3 << 16))), 4는
+// rand4(int4(c, s1, s2, s3)). 정수 결과는 폭 1이다.
+inline void RandomReference(int32 s1, int32 s2, int32 s3, int32 counter, usize width,
+                            float (&out)[RandomLanes]) noexcept {
+    if (width <= RandomRand3Width) {
+        uint32 v[RandomRand3Width] = {
+            RandomLcg(s1), RandomLcg(s2),
+            RandomLcg(static_cast<int32>(static_cast<uint32>(counter) |
+                                         (static_cast<uint32>(s3) << RandomSeedShift)))};
+        for (uint32 round = 0; round < RandomRounds; ++round) {
+            v[0] += v[1] * v[2];
+            v[1] += v[2] * v[0];
+            v[2] += v[0] * v[1];
+        }
+
+        for (usize lane = 0; lane < RandomRand3Width; ++lane) {
+            out[lane] = RandomUnit(v[lane]);
+        }
+
+        out[RandomRand3Width] = 0.0f;
+        return;
+    }
+
+    uint32 v[RandomLanes] = {RandomLcg(counter), RandomLcg(s1), RandomLcg(s2), RandomLcg(s3)};
+    for (uint32 round = 0; round < RandomRounds; ++round) {
+        v[0] += v[1] * v[3];
+        v[1] += v[2] * v[0];
+        v[2] += v[0] * v[1];
+        v[3] += v[1] * v[2];
+    }
+
+    for (usize lane = 0; lane < RandomLanes; ++lane) {
+        out[lane] = RandomUnit(v[lane]);
+    }
+}
+
+// seed 난수 하나다.
+struct RandomSeeds {
+    int32 s1 = 0;
+    int32 s2 = 0;
+    int32 s3 = 0;
+    // 번역 안 seed 난수 호출 번호(1부터 — UE RandomCounterDeterministic)다.
+    int32 counter = 1;
+};
+
+// Calculate Random Range Float 기대값이다: Min + r × (Max − Min)(곱 다음 덧셈 — VM 차례).
+inline float RandomExpectedFloat(const RandomSeeds& seeds, float min, float max) noexcept {
+    float lanes[RandomLanes] = {};
+    RandomReference(seeds.s1, seeds.s2, seeds.s3, seeds.counter, 1, lanes);
+    const float width = max - min;
+    const float product = lanes[0] * width;
+    return min + product;
+}
+
+// ---- 함수 시험 이미터 ----
+
+// 라이브러리 함수 시험 이미터다: 입자 생성 사슬(시험이 호출·probe를 넣는다), 나머지 단계는 통과.
+struct BenchFunctionEmitter {
+    BenchFunctionEmitter() noexcept
+        : emitter(bench.env), spawn(emitter.doc, emitter.map), update(emitter.doc, emitter.map) {
+        // 가져오기는 PlumeCook_EngineScriptSources가 시험한다 — 여기서는 준비다.
+        plume_compiler_test::Need(bench.ready && bench.ImportAll(), "function bench import failed");
+    }
+
+    // 함수 호출 노드다(인터페이스 핀은 시험이 고른다 — 저장 값은 Set으로 넣는다).
+    Guid Call(StringView name, AssetId function,
+              std::initializer_list<plume_compiler_test::ScriptPin> inputs,
+              std::initializer_list<plume_compiler_test::ScriptPin> outputs) noexcept {
+        const PlumeEngineScriptEntry& entry = BenchEntry(function);
+        PlumeCallNodeProperties properties(emitter.doc.env.allocator);
+        properties.name = emitter.doc.env.Intern(name);
+        properties.script = entry.id;
+        properties.scriptVersion = entry.versionId;
+        emitter.doc.env.Pins(properties.inputs, inputs);
+        emitter.doc.env.Pins(properties.outputs, outputs);
+        return emitter.doc.Add(PlumeNodeKind::Call, properties);
+    }
+
+    // 연산 노드다(pinTypes는 리터럴 핀 타입 — 6.12.5절).
+    Guid Op(StringView op,
+            std::initializer_list<plume_compiler_test::ScriptPin> pinTypes) noexcept {
+        PlumeOpNodeProperties properties(emitter.doc.env.allocator);
+        properties.op = emitter.doc.env.Intern(op);
+        for (const plume_compiler_test::ScriptPin& pin : pinTypes) {
+            plume_compiler_test::Need(
+                properties.pinTypes.TryPushBack(emitter.doc.env.Pin(pin)).IsOk(),
+                "function bench op pin failed");
+        }
+
+        return emitter.doc.Add(PlumeNodeKind::Op, properties);
+    }
+
+    void SetFloats(Guid node, StringView pin, const float* values, usize count) noexcept {
+        Array<uint8> bytes(emitter.doc.env.allocator);
+        for (usize index = 0; index < count; ++index) {
+            const Array<uint8> next = plume_compiler_test::FloatBytes({values[index]});
+            plume_compiler_test::Need(bytes.TryAppend(next.View()).IsOk(),
+                                      "function bench bytes failed");
+        }
+
+        emitter.doc.SetValue(node, pin, bytes);
+    }
+
+    void SetFloat(Guid node, StringView pin, float value) noexcept {
+        emitter.doc.SetValue(node, pin, plume_compiler_test::FloatBytes({value}));
+    }
+
+    void SetInt(Guid node, StringView pin, int32 value) noexcept {
+        emitter.doc.SetValue(node, pin, plume_compiler_test::IntBytes({value}));
+    }
+
+    void SetBool(Guid node, StringView pin, bool value) noexcept {
+        SetInt(node, pin, value ? VmTrue : 0);
+    }
+
+    // 행 번호 Engine.ExecIndex를 Index 핀에 받는 코드 노드다(출력은 outputs — 코드는 호출 앞
+    // 사슬에서 읽는다).
+    Guid RowCode(StringView code,
+                 std::initializer_list<plume_compiler_test::ScriptPin> outputs) noexcept {
+        PlumeCustomCodeNodeProperties properties(emitter.doc.env.allocator);
+        plume_compiler_test::Need(properties.code.TryAssign(code).IsOk(),
+                                  "function bench row code failed");
+        emitter.doc.env.Pins(properties.inputs, {{"Index", "int"}});
+        emitter.doc.env.Pins(properties.outputs, outputs);
+        const Guid node = emitter.doc.Add(PlumeNodeKind::CustomCode, properties);
+        const Guid get = emitter.doc.MapGet({{"Engine.ExecIndex", "int"}});
+        emitter.doc.Connect(spawn.node, spawn.pin, get, "Source");
+        emitter.doc.Connect(get, "Engine.ExecIndex", node, "Index");
+        return node;
+    }
+
+    // 사슬을 출력에 잇고 이미터 원소(로컬 공간·결정성 표지)를 만든다.
+    ModuleBench& Finish(bool localSpace, bool determinism) noexcept {
+        spawn.End(emitter.particleSpawn);
+        update.End(emitter.particleUpdate);
+        emitter.Pass(emitter.emitterSpawn);
+        emitter.Pass(emitter.emitterUpdate);
+        entries[0] = emitter.Entry(0, plume_compiler_test::SystemEmitterA);
+        entries[0].localSpace = localSpace;
+        entries[0].determinism = determinism;
+        return bench;
+    }
+
+    Span<const PlumeSystemCompileEmitter> Emitters() const noexcept {
+        return Span<const PlumeSystemCompileEmitter>(entries);
+    }
+
+    ModuleBench bench;
+    plume_compiler_test::SystemEmitterDoc emitter;
+    BenchChain spawn;
+    BenchChain update;
+    PlumeSystemCompileEmitter entries[1];
+};
+
+// 함수 시험 시스템 컴파일이다(사슬을 끝내고 합성한다).
+struct BenchFunctionCompile {
+    BenchFunctionCompile(BenchFunctionEmitter& function, bool determinism) noexcept
+        : system(function.bench.env),
+          compiled(function.Finish(false, determinism), system, function.Emitters()) {
+    }
+
+    bool Clean() const noexcept {
+        return compiled.succeeded && compiled.messages.IsEmpty();
+    }
+
+    plume_compiler_test::SystemDoc system;
+    BenchCompile compiled;
+};
+
+// 입자 생성 결과 name의 행 row가 expected(성분 count개)와 bit까지 같은가.
+inline bool BenchFloatsAt(BenchExecution& run, StringView name, usize row, const float* expected,
+                          usize count) noexcept {
+    for (usize component = 0; component < count; ++component) {
+        const float actual = run.particleSpawn.OutFloat(name, static_cast<uint32>(component), row);
+        if (plume_compiler_test::FloatBits(actual) !=
+            plume_compiler_test::FloatBits(expected[component])) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 모든 행이 같은 값인 결과(저장 값 입력)의 비교다.
+inline bool BenchFloatsAre(BenchExecution& run, StringView name, const float* expected,
+                           usize count) noexcept {
+    for (usize row = 0; row < BenchRows; ++row) {
+        if (!BenchFloatsAt(run, name, row, expected, count)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// ---- probe 표(PUD104) ----
+
+// probe 종류다: 연산은 그 연산 노드 하나(같은 op·같은 입력 — 번역기 낮추기 그대로), 함수는 그
+// 함수 호출 하나다.
+enum class FunctionProbeKind : uint8 {
+    // Numeric::Cosine(Radians)·Sine(Radians)·ArcCosine(Radians)(입력 A).
+    CosineRadians,
+    SineRadians,
+    ArcCosineRadians,
+    // Numeric::Cosine(Angle, Period = 1).
+    CosinePeriodOne,
+    // Numeric::Pow(A, B).
+    Pow,
+    // Angle Unit Converter(Angle, Angle Input·Angle Output static) → ConvertedAngle.
+    AngleConvert,
+    // Direction And Length Safe(Vector, Fallback Vector, Threshold) → Direction·Length·Below.
+    SafeDirection,
+    // Find Quat Between(From, To) → quat.
+    QuatBetween,
+    // Multiply Vector With Quaternion(Vector, Quaternion) → vec3.
+    RotateVector,
+};
+
+inline constexpr usize FunctionProbeInputs = 7;
+inline constexpr usize FunctionProbeOutputs = 5;
+inline constexpr usize FunctionProbeCapacity = 128;
+// 기대값 계산·실행을 되풀이하는 상한이다(probe 입력이 앞 probe 값에 기대는 깊이보다 크다).
+inline constexpr usize FunctionProbePasses = 8;
+// 번호 붙은 이름 하나의 byte 상한이다(끝 0 포함).
+inline constexpr usize BenchNumberedNameBytes = 32;
+
+// 번호 붙은 이름 표다: index번 이름은 prefix + index(10진)다(시험 속성·호출 노드 이름 — 호출마다
+// 다른 이름이 필요하다). 표가 살아 있는 동안 이름이 유효하다.
+//
+// 사용 예:
+//   const BenchNumberedNames<4> names("Particles.Out");
+//   names[2]; // "Particles.Out2"
+template <usize Capacity>
+struct BenchNumberedNames {
+    explicit BenchNumberedNames(StringView prefix) noexcept {
+        for (usize index = 0; index < Capacity; ++index) {
+            const int written = snprintf(text[index], BenchNumberedNameBytes, "%.*s%u",
+                                         static_cast<int>(prefix.ByteCount()), prefix.Data(),
+                                         static_cast<uint32>(index));
+            plume_compiler_test::Need(written > 0 &&
+                                          static_cast<usize>(written) < BenchNumberedNameBytes,
+                                      "numbered name is too long");
+            bytes[index] = static_cast<usize>(written);
+        }
+    }
+
+    StringView operator[](usize index) const noexcept {
+        return StringView(text[index], bytes[index]);
+    }
+
+    char text[Capacity][BenchNumberedNameBytes] = {};
+    usize bytes[Capacity] = {};
+};
+
+// probe 하나다: 종류·입력 bit(float — 정수 static은 angleIn·angleOut)·결과.
+struct FunctionProbe {
+    FunctionProbeKind kind = FunctionProbeKind::CosineRadians;
+    float inputs[FunctionProbeInputs] = {};
+    usize inputCount = 0;
+    int32 angleIn = 0;
+    int32 angleOut = 0;
+    float outputs[FunctionProbeOutputs] = {};
+    bool known = false;
+};
+
+// 기대값 계산이 쓰는 probe 표다. Begin 뒤 기대값을 계산하면 모르는 probe를 적고 0을 돌려준다.
+// Add가 적은 probe를 모두 시스템에 넣고, Read가 실행 값을 담는다. 기대값 계산이 모르는 probe를
+// 하나도 찾지 않으면(Complete) 그 패스의 기대값은 실행 값과 비교할 수 있다.
+struct FunctionProbes {
+    void Begin() noexcept {
+        missing = false;
+    }
+
+    bool Complete() const noexcept {
+        return !missing;
+    }
+
+    float CosineRadians(float angle) noexcept {
+        return Find(FunctionProbeKind::CosineRadians, &angle, 1)[0];
+    }
+
+    float SineRadians(float angle) noexcept {
+        return Find(FunctionProbeKind::SineRadians, &angle, 1)[0];
+    }
+
+    float ArcCosineRadians(float value) noexcept {
+        return Find(FunctionProbeKind::ArcCosineRadians, &value, 1)[0];
+    }
+
+    float CosinePeriodOne(float angle) noexcept {
+        return Find(FunctionProbeKind::CosinePeriodOne, &angle, 1)[0];
+    }
+
+    float Pow(float base, float exponent) noexcept {
+        const float inputs[] = {base, exponent};
+        return Find(FunctionProbeKind::Pow, inputs, 2)[0];
+    }
+
+    float AngleConvert(float angle, int32 input, int32 output) noexcept {
+        return Find(FunctionProbeKind::AngleConvert, &angle, 1, input, output)[0];
+    }
+
+    // Direction And Length Safe다: direction(3)·length·below(참이면 1).
+    void SafeDirection(const VmVec3& vector, const VmVec3& fallback, float threshold,
+                       VmVec3& direction, float& length, bool& below) noexcept {
+        const float inputs[] = {vector.v[0],   vector.v[1],   vector.v[2], fallback.v[0],
+                                fallback.v[1], fallback.v[2], threshold};
+        const float* outputs = Find(FunctionProbeKind::SafeDirection, inputs, 7);
+        for (usize axis = 0; axis < VmVector3; ++axis) {
+            direction.v[axis] = outputs[axis];
+        }
+
+        length = outputs[VmVector3];
+        below = outputs[VmVector3 + 1] != 0.0f;
+    }
+
+    VmQuat QuatBetween(const VmVec3& from, const VmVec3& to) noexcept {
+        const float inputs[] = {from.v[0], from.v[1], from.v[2], to.v[0], to.v[1], to.v[2]};
+        const float* outputs = Find(FunctionProbeKind::QuatBetween, inputs, 6);
+        VmQuat out;
+        for (usize component = 0; component < VmVector4; ++component) {
+            out.v[component] = outputs[component];
+        }
+
+        return out;
+    }
+
+    VmVec3 RotateVector(const VmVec3& vector, const VmQuat& quaternion) noexcept {
+        const float inputs[] = {vector.v[0],     vector.v[1],     vector.v[2],    quaternion.v[0],
+                                quaternion.v[1], quaternion.v[2], quaternion.v[3]};
+        const float* outputs = Find(FunctionProbeKind::RotateVector, inputs, 7);
+        VmVec3 out;
+        for (usize axis = 0; axis < VmVector3; ++axis) {
+            out.v[axis] = outputs[axis];
+        }
+
+        return out;
+    }
+
+    // 적은 probe를 모두 입자 생성 사슬에 넣는다(결과는 names 등에 쓴다).
+    void Add(BenchFunctionEmitter& function) noexcept {
+        for (usize index = 0; index < count; ++index) {
+            AddOne(function, index);
+        }
+    }
+
+    // 실행이 낸 probe 값을 담는다(행 0 — probe 입력은 저장 값이라 모든 행이 같다).
+    void Read(BenchExecution& run) noexcept {
+        for (usize index = 0; index < count; ++index) {
+            FunctionProbe& probe = probes[index];
+            const usize width = OutputWidth(probe.kind);
+            for (usize component = 0; component < width; ++component) {
+                probe.outputs[component] =
+                    run.particleSpawn.OutFloat(names[index], static_cast<uint32>(component), 0);
+            }
+
+            if (probe.kind == FunctionProbeKind::SafeDirection) {
+                probe.outputs[VmVector3] = run.particleSpawn.OutFloat(lengthNames[index], 0, 0);
+                probe.outputs[VmVector3 + 1] =
+                    run.particleSpawn.OutInt(belowNames[index], 0, 0) != 0 ? 1.0f : 0.0f;
+            }
+
+            probe.known = true;
+        }
+    }
+
+    FunctionProbe probes[FunctionProbeCapacity];
+    usize count = 0;
+    bool missing = false;
+    // probe 결과 속성·호출 노드·Direction And Length Safe 둘째·셋째 출력 이름이다(probe 번호마다).
+    const BenchNumberedNames<FunctionProbeCapacity> names{"Particles.Probe"};
+    const BenchNumberedNames<FunctionProbeCapacity> callNames{"Probe"};
+    const BenchNumberedNames<FunctionProbeCapacity> lengthNames{"Particles.Length"};
+    const BenchNumberedNames<FunctionProbeCapacity> belowNames{"Particles.Below"};
+
+private:
+    static usize OutputWidth(FunctionProbeKind kind) noexcept {
+        switch (kind) {
+        case FunctionProbeKind::SafeDirection:
+        case FunctionProbeKind::RotateVector:
+            return VmVector3;
+        case FunctionProbeKind::QuatBetween:
+            return VmVector4;
+        default:
+            return 1;
+        }
+    }
+
+    static StringView OutputType(FunctionProbeKind kind) noexcept {
+        switch (kind) {
+        case FunctionProbeKind::SafeDirection:
+        case FunctionProbeKind::RotateVector:
+            return "vec3";
+        case FunctionProbeKind::QuatBetween:
+            return "quat";
+        default:
+            return "float";
+        }
+    }
+
+    const float* Find(FunctionProbeKind kind, const float* inputs, usize inputCount,
+                      int32 angleIn = 0, int32 angleOut = 0) noexcept {
+        for (usize index = 0; index < count; ++index) {
+            const FunctionProbe& probe = probes[index];
+            bool same = probe.kind == kind && probe.inputCount == inputCount &&
+                        probe.angleIn == angleIn && probe.angleOut == angleOut;
+            for (usize input = 0; same && input < inputCount; ++input) {
+                same = plume_compiler_test::FloatBits(probe.inputs[input]) ==
+                       plume_compiler_test::FloatBits(inputs[input]);
+            }
+
+            if (same) {
+                missing = missing || !probe.known;
+                return probe.outputs;
+            }
+        }
+
+        plume_compiler_test::Need(count < FunctionProbeCapacity, "function probe table is full");
+        FunctionProbe& probe = probes[count++];
+        probe.kind = kind;
+        probe.inputCount = inputCount;
+        probe.angleIn = angleIn;
+        probe.angleOut = angleOut;
+        for (usize input = 0; input < inputCount; ++input) {
+            probe.inputs[input] = inputs[input];
+        }
+
+        missing = true;
+        return probe.outputs;
+    }
+
+    void AddOne(BenchFunctionEmitter& function, usize index) noexcept {
+        const FunctionProbe& probe = probes[index];
+        Guid node;
+        StringView pin = "Result";
+        switch (probe.kind) {
+        case FunctionProbeKind::CosineRadians:
+        case FunctionProbeKind::SineRadians:
+        case FunctionProbeKind::ArcCosineRadians: {
+            constexpr StringView ops[] = {"Numeric::Cosine(Radians)", "Numeric::Sine(Radians)",
+                                          "Numeric::ArcCosine(Radians)"};
+            node = function.Op(ops[static_cast<usize>(probe.kind)], {{"A", "float"}});
+            function.SetFloat(node, "A", probe.inputs[0]);
+            break;
+        }
+        case FunctionProbeKind::CosinePeriodOne:
+            // Angle·Period는 float 고정 핀이라 pinTypes에 두지 않는다(6.11.3절).
+            node = function.Op("Numeric::Cosine", {});
+            function.SetFloat(node, "Angle", probe.inputs[0]);
+            function.SetFloat(node, "Period", 1.0f);
+            break;
+        case FunctionProbeKind::Pow:
+            node = function.Op("Numeric::Pow", {{"A", "float"}, {"B", "float"}});
+            function.SetFloat(node, "A", probe.inputs[0]);
+            function.SetFloat(node, "B", probe.inputs[1]);
+            break;
+        case FunctionProbeKind::AngleConvert:
+            node = function.Call(callNames[index], PlumeEngineScriptAngleUnitConverterId,
+                                 {{"Angle", "float"},
+                                  {"Angle Input", PlumeAngleInputTypeName, true},
+                                  {"Angle Output", PlumeAngleInputTypeName, true}},
+                                 {{"ConvertedAngle", "float"}});
+            function.SetFloat(node, "Angle", probe.inputs[0]);
+            function.SetInt(node, "Angle Input", probe.angleIn);
+            function.SetInt(node, "Angle Output", probe.angleOut);
+            pin = "ConvertedAngle";
+            break;
+        case FunctionProbeKind::SafeDirection:
+            node = function.Call(
+                callNames[index], PlumeEngineScriptDirectionAndLengthSafeId,
+                {{"Vector", "vec3"}, {"Fallback Vector", "vec3"}, {"Threshold", "float"}},
+                {{"Direction", "vec3"}, {"Length", "float"}, {"Below Threshold", "bool"}});
+            function.SetFloats(node, "Vector", probe.inputs, VmVector3);
+            function.SetFloats(node, "Fallback Vector", probe.inputs + VmVector3, VmVector3);
+            function.SetFloat(node, "Threshold", probe.inputs[2 * VmVector3]);
+            function.spawn.Store(node, "Length", lengthNames[index], "float");
+            function.spawn.Store(node, "Below Threshold", belowNames[index], "bool");
+            pin = "Direction";
+            break;
+        case FunctionProbeKind::QuatBetween:
+            node = function.Call(callNames[index], PlumeEngineScriptFindQuatBetweenId,
+                                 {{"From", "vec3"}, {"To", "vec3"}}, {{"NewOutput", "quat"}});
+            function.SetFloats(node, "From", probe.inputs, VmVector3);
+            function.SetFloats(node, "To", probe.inputs + VmVector3, VmVector3);
+            pin = "NewOutput";
+            break;
+        case FunctionProbeKind::RotateVector:
+            node =
+                function.Call(callNames[index], PlumeEngineScriptMultiplyVectorWithQuaternionId,
+                              {{"Vector", "vec3"}, {"Quaternion", "quat"}}, {{"Vector", "vec3"}});
+            function.SetFloats(node, "Vector", probe.inputs, VmVector3);
+            function.SetFloats(node, "Quaternion", probe.inputs + VmVector3, VmVector4);
+            // 입력과 같은 이름 출력의 키는 "Vector#Out"이다(PUD100).
+            pin = "Vector#Out";
+            break;
+        }
+
+        function.spawn.Store(node, pin, names[index], OutputType(probe.kind));
+    }
+};
+
+// build(function)으로 시험 호출을 넣고 expect(probes)로 기대값을 계산해, 기대값 계산이 모르는
+// probe를 찾지 않을 때까지 probe와 함께 컴파일·실행을 되풀이한 뒤 check(run)을 부른다.
+// determinism은 이미터 결정성 표지다.
+template <typename Build, typename Expect, typename Check>
+void BenchWithProbes(bool determinism, Build&& build, Expect&& expect, Check&& check) noexcept {
+    FunctionProbes probes;
+    for (usize pass = 0; pass < FunctionProbePasses; ++pass) {
+        probes.Begin();
+        expect(probes);
+        const bool complete = probes.Complete();
+        BenchFunctionEmitter function;
+        build(function);
+        probes.Add(function);
+        BenchFunctionCompile compiled(function, determinism);
+        REQUIRE(compiled.Clean());
+        BenchExecution run(compiled.compiled.data);
+        probes.Read(run);
+        if (complete) {
+            check(run);
+            return;
+        }
+    }
+
+    // probe 깊이가 FunctionProbePasses를 넘었다(시험 결함).
+    CHECK(false);
+}
+
+} // namespace rocks::plume_cook_test

@@ -14,11 +14,14 @@
 #include <Plume/PlumeEngineScriptIds.h>
 #include <Plume/PlumeEngineTypes.h>
 #include <Plume/PlumeModule.h>
+#include <PlumeCompiler/PlumeCompileVariables.h>
 #include <PlumeCompiler/PlumeCompiledSystemWriter.h>
 #include <PlumeCompiler/PlumeLiveConstantValues.h>
 #include <PlumeCompiler/PlumeScriptResolver.h>
 #include <PlumeCook/PlumeScriptSourceImporter.h>
 #include <TestSupport/Test.h>
+
+#include <stdio.h>
 
 // 엔진 Plume 스크립트 golden 틀이다(Docs/Design/Plume/06-ScriptGraphAndCompile/
 // 06.12.13-BasicModules.ko.md "golden 틀 PlumeModuleBench"): 엔진 원본(고정 id 표의 sourcePath)을
@@ -160,7 +163,8 @@ class ModuleBench final : public PlumeScriptResolver {
 public:
     ModuleBench() noexcept
         : ready(RegisterPlumeTypes(env.modules).IsOk()), roots(env.allocator), ids_(env.allocator),
-          versionIds_(env.allocator), scripts_(env.allocator), versions_(env.allocator) {
+          versionIds_(env.allocator), scripts_(env.allocator), versions_(env.allocator),
+          variables_(env.allocator) {
     }
 
     // entry의 원본을 읽어 가져오고 노출 버전을 빌려 둔다. 원본을 읽지 못하거나 가져오기가
@@ -205,10 +209,17 @@ public:
             return false;
         }
 
+        // 스크립트 변수 기본값 모드를 컴파일 변수로 풀어 둔다(해석 결과가 빌린다).
+        Array<PlumeCompileVariable> variables(env.allocator);
+        if (!BuildPlumeCompileVariables(env.names, value.Value()->variables.View(), variables)) {
+            return false;
+        }
+
         return ids_.TryPushBack(entry.id).IsOk() &&
                versionIds_.TryPushBack(entry.versionId).IsOk() &&
                scripts_.TryPushBack(Move(script.Value())).IsOk() &&
-               versions_.TryPushBack(Move(borrowed.Value())).IsOk();
+               versions_.TryPushBack(Move(borrowed.Value())).IsOk() &&
+               variables_.TryPushBack(Move(variables)).IsOk();
     }
 
     // 고정 id 표의 모든 엔진 스크립트를 가져온다.
@@ -246,15 +257,21 @@ public:
         return Version(index).graph;
     }
 
-    Result<const nodegraph::GraphDocument*> ResolveScript(AssetId script,
-                                                          Guid version) const noexcept override {
+    // index번째 가져온 스크립트의 컴파일 변수다(노출 버전 variables를 푼 목록).
+    Span<const PlumeCompileVariable> Variables(usize index) const noexcept {
+        return Span<const PlumeCompileVariable>(variables_[index].Data(), variables_[index].Size());
+    }
+
+    Result<PlumeResolvedScript> ResolveScript(AssetId script,
+                                              Guid version) const noexcept override {
         for (usize index = 0; index < ids_.Size(); ++index) {
             if (ids_[index] == script && (version == Guid{} || version == versionIds_[index])) {
-                return Result<const nodegraph::GraphDocument*>::Success(&Graph(index));
+                return Result<PlumeResolvedScript>::Success(
+                    PlumeResolvedScript{&Graph(index), Variables(index)});
             }
         }
 
-        return Result<const nodegraph::GraphDocument*>::Failure(ErrorCode::NotFound);
+        return Result<PlumeResolvedScript>::Failure(ErrorCode::NotFound);
     }
 
     plume_compiler_test::ScriptEnv env;
@@ -266,6 +283,7 @@ private:
     Array<Guid> versionIds_;
     Array<Borrow<PlumeScript>> scripts_;
     Array<Borrow<PlumeScriptVersion>> versions_;
+    Array<Array<PlumeCompileVariable>> variables_;
 };
 
 // 엔진 모듈 호출 노드다(Source 맵 입력·Dest 맵 출력, 값 입력 핀 없음 — 연결하지 않은 모듈 입력은
@@ -357,7 +375,11 @@ struct BenchCompile {
         }
 
         succeeded = compiled.Value().succeeded;
+        // 메시지는 원인 진단을 위해 stderr에도 남긴다(시험은 code만 비교한다).
         for (const PlumeCompileMessage& message : compiled.Value().messages) {
+            fprintf(stderr, "bench message %u \"%.*s\"\n", static_cast<uint32>(message.code),
+                    static_cast<int>(message.subject.View().ByteCount()),
+                    message.subject.View().Data());
             plume_compiler_test::Need(messages.TryPushBack(message.code).IsOk(),
                                       "bench messages failed");
         }

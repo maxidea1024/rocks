@@ -77,8 +77,21 @@ const FrontAttribute* PlumeScriptTranslator::FindAttribute(Name name) const noex
 bool PlumeScriptTranslator::ReadWritten(Name name, PlumeTypeId type, uint32 head, Guid node,
                                         Name pin, uint32& value) noexcept {
     // 1. 맵 사슬에 쓴 값, 2. 앞선 읽기가 정한 기본값(떨어진 값 기록 — PUD62).
-    if (!LatestWrite(head, name, value) && !FindImplicit(name, value)) {
-        return false;
+    if (!LatestWrite(head, name, value)) {
+        if (!FindImplicit(name, value)) {
+            return false;
+        }
+
+        // 보이는 기본값 핀 읽기는 숨은 기록도 명시 정의로 만든다(UE는 맵 읽기마다
+        // RecordParamMapDefinedAttributeToNamespaceVar를 부르고 bDefaultExplicit를 |=로 합친다 —
+        // 7896). 코드 노드 읽기는 그 길이 아니다.
+        if (!recordHidden_ && !codeRead_) {
+            for (FrontMapEntry& entry : implicit_) {
+                if (entry.name == name) {
+                    entry.hidden = false;
+                }
+            }
+        }
     }
 
     if (!values_[value].IsError() && values_[value].type != type) {
@@ -166,6 +179,13 @@ uint32 PlumeScriptTranslator::ReadParameter(Name name, PlumeTypeId type, uint32 
     return RecordImplicit(name, ZeroValue(PlumePinTypeRef{type, false}, node, pin));
 }
 
+bool PlumeScriptTranslator::ReadsAttribute(StringView text) const noexcept {
+    // ReadParameter의 속성 길과 같은 조건이다(수식 속성도 입자 이름공간이다).
+    return MapIsAttribute(text) ||
+           (instance_ && (IsInstanceName(text) ||
+                          text.StartsWith(MapEmitterPrefix, StringComparison::CaseSensitive)));
+}
+
 bool PlumeScriptTranslator::FindImplicit(Name name, uint32& value) const noexcept {
     for (const FrontMapEntry& entry : implicit_) {
         if (entry.name == name) {
@@ -187,6 +207,7 @@ uint32 PlumeScriptTranslator::RecordImplicit(Name name, uint32 value) noexcept {
     FrontMapEntry entry;
     entry.name = name;
     entry.value = value;
+    entry.hidden = recordHidden_;
     if (!implicit_.TryPushBack(entry)) {
         outOfMemory_ = true;
         return ErrorValue();

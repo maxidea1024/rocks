@@ -831,20 +831,35 @@ Result<void> InspectorBuilder::AddCategoryFields(StringView top,
     }
 
     {
-        // 범주 행 Text: 범주 없는 필드의 범주(선언 타입 표시 이름)는 TypeDisplayName, 그 밖은
-        // CategoryText(맨 위 조각)다. 같은 맨 위 범주의 첫 항목이 정한다(LZ5a3b1).
-        const TypeSchema* categoryType = nullptr;
-        if (!order.IsEmpty()) {
-            categoryType = entries[order[0]].categoryType;
+        // 범주 행 Text: 배치가 EditCategory로 준 표시 이름이 먼저다(LZ5a3d — UE
+        // NewLocalizedDisplayName). 없으면 범주 없는 필드의 범주(선언 타입 표시 이름)는
+        // TypeDisplayName, 그 밖은 CategoryText(맨 위 조각)다. 같은 맨 위 범주의 첫 항목이
+        // 정한다(LZ5a3b1).
+        const Text* layoutName = nullptr;
+        if (layout_ != nullptr) {
+            layoutName = layout_->CategoryDisplayNameOf(top);
         }
 
-        auto heading = categoryType != nullptr ? TypeDisplayName(*categoryType) : CategoryText(top);
-        if (!heading) {
-            return Result<void>::Failure(heading.Error());
+        Text headingText;
+        if (layoutName != nullptr) {
+            headingText = layoutName->Clone();
+        } else {
+            const TypeSchema* categoryType = nullptr;
+            if (!order.IsEmpty()) {
+                categoryType = entries[order[0]].categoryType;
+            }
+
+            auto heading =
+                categoryType != nullptr ? TypeDisplayName(*categoryType) : CategoryText(top);
+            if (!heading) {
+                return Result<void>::Failure(heading.Error());
+            }
+
+            headingText = Move(heading.Value());
         }
 
         InspectorNode& node = table_.nodes[category.Value()];
-        node.nameText = Move(heading.Value());
+        node.nameText = Move(headingText);
         if (auto named = node.displayName.TryAssign(top); !named) {
             return named;
         }

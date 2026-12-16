@@ -107,10 +107,12 @@ enum class PlumeCompileMessageCode : uint16 {
     SystemStateNotWritten,
     LiveConstantTypeMismatch,
     // 같은 이름 매개변수가 요청에 둘 이상(PU4e4 리뷰 반영 — 입력 순서가 결과를 바꾸지 않게).
-    DuplicateParameter
+    DuplicateParameter,
+    // 스크립트 변수 기본값 Binding의 이름을 읽지 못함(06.12.16 PU4f2c1 — subject는 binding 이름).
+    CannotFindBinding
 };
 
-inline constexpr uint32 PlumeCompileMessageCodeCount = 74;
+inline constexpr uint32 PlumeCompileMessageCodeCount = 75;
 
 // code의 영어 문구 틀(Loc 원문 — ICU 서식이라 따옴표로 싼 '{Name}'은 ''{Name}''로 쓰여 있다)이다.
 // 표시용이 아니다(화면 문구는 FormatPlumeCompileMessage). 모르는 값이면 빈 문자열이다.

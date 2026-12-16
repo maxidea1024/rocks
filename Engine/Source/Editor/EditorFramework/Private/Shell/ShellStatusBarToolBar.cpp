@@ -64,10 +64,10 @@ Result<void> ShellStatusBarToolBar::Build(ui::Application& app,
             (void)host->RemoveChild(*made.Value());
         }
 
-        toolBar_.Reset();
         return ready;
     }
 
+    toolBar_ = made.Value();
     listening_ = true;
     app_ = &app;
     host_ = host;
@@ -101,18 +101,12 @@ Result<SharedPtr<ui::ToolBar>> ShellStatusBarToolBar::MakeToolBar() noexcept {
         return Result<SharedPtr<ui::ToolBar>>::Failure(filled.Error());
     }
 
-    auto made = builder.MakeToolBar();
-    if (made) {
-        toolBar_ = made.Value();
-    }
-
-    return made;
+    return builder.MakeToolBar();
 }
 
 void ShellStatusBarToolBar::Rebuild() noexcept {
     // 예약은 한 번이다(콜백 안에서 놓아도 된다 — UiTimer 계약).
     rebuild_.Reset();
-    SharedPtr<ui::ToolBar> previous = toolBar_;
     auto made = MakeToolBar();
     if (!made) {
         Log::Error(LogEditorFramework,
@@ -121,15 +115,20 @@ void ShellStatusBarToolBar::Rebuild() noexcept {
         return;
     }
 
-    if (previous) {
-        (void)host_->RemoveChild(*previous);
-    }
-
+    // 새 막대를 먼저 붙이고, 붙은 뒤에 앞 막대를 뗀다(실패하면 앞 막대가 그대로 — 32.122절 N1).
     if (auto added = host_->TryAddChild(made.Value()); !added) {
         Log::Error(LogEditorFramework,
-                   "The rebuilt status bar tool bar could not be placed ({Error})",
+                   "The rebuilt status bar tool bar could not be placed ({Error}); the old tool "
+                   "bar stays",
                    ErrorCodeName(added.Error()));
+        return;
     }
+
+    if (toolBar_) {
+        (void)host_->RemoveChild(*toolBar_);
+    }
+
+    toolBar_ = made.Value();
 }
 
 } // namespace rocks::editor

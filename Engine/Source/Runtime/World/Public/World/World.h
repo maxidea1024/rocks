@@ -1153,6 +1153,38 @@ public:
     // hook이 지금 실행되는 단계(늦춤 반영)다. Tick을 등록하지 않았으면 NotFound다.
     Result<TickPhase> GetTickEffectivePhase(TickPoint point) const noexcept;
 
+    // --- 보조 Tick 항목(Docs/Design/EngineRuntime 15.6절 ERD148 — UE 추가 FTickFunction) ---
+
+    // Component의 보조 Tick 항목 function(0–3)을 등록한다. Component::OnTickFunction이 그 단계에서
+    // 불린다. 의존 지점은 {component, TickFunctionHook(function)}이고 선언해 둔 의존은 등록 때
+    // 걸린다. 반영은 다음 단계 경계부터다(지금 단계가 지났으면 다음 프레임). 켜짐은 Component
+    // 활성(Enable·Disable, Start 보류)을 따르고 주 Tick 켜짐(SetTickEnabled)과는 따로다.
+    // Component가 Tick에서 빠지는 모든 경로(파괴·EndPlay·정리)가 함께 해제한다.
+    //
+    // 사용 예(Component::OnRegisterTickFunctions에서):
+    //   TickFunctionSettings settings;
+    //   settings.phase = TickPhase::PostPhysics;
+    //   if (auto registered = GetWorld().RegisterTickFunction(Handle(), 1, settings); !registered)
+    //   {
+    //       ...
+    //   }
+    //
+    // 오류(실패하면 아무것도 바꾸지 않는다): 이 World의 Component가 아니면 StaleHandle, Component나
+    // 소유 Actor가 파괴 대기면 Destroyed, 번호 ≥ ComponentTickFunctionCount·선언하지 않은 번호·
+    // 잘못된 설정(Physics·범위 밖 단계, 음수·비유한 interval)은 InvalidArgument, Component나 소유
+    // Actor가 아직 Playing이 아니면 NotReady, 이미 등록됐으면 AlreadyExists, 할당 실패
+    // OutOfMemory다.
+    Result<void> RegisterTickFunction(ObjectHandle component, uint8 function,
+                                      const TickFunctionSettings& settings) noexcept;
+
+    // 보조 Tick 항목 등록을 푼다(실행 중이면 남은 실행에서 바로 빠진다). 선언한 의존은 남는다.
+    // 오류: 이 World의 Component가 아니면 StaleHandle, 번호 범위 밖 InvalidArgument, 등록돼 있지
+    // 않으면 NotFound.
+    Result<void> UnregisterTickFunction(ObjectHandle component, uint8 function) noexcept;
+
+    // 보조 Tick 항목이 등록돼 있는지다(아닌 대상·범위 밖 번호는 거짓).
+    bool IsTickFunctionRegistered(ObjectHandle component, uint8 function) const noexcept;
+
     // 외부 instance 수명 통로의 Start가 끝났다(ScriptRuntime 11장 14절 EI3b1a): 통로 Start가
     // Pending을 돌려줘 보류한 object(Actor·Component)의 Tick 보류를 풀고, 활성이고 Tick이 켜져
     // 있으면 바로 켠다(그 프레임의 다음 해당 단계부터 돈다). 스크립트 bridge가 Start 실행의 끝을
@@ -2179,6 +2211,10 @@ private:
         // Component의 ticks_ 사본이다(등록 때 맞춘다). 이미 해제된 handle이 남아도 해제는 세대로
         // 거부되므로 안전하다.
         TickHandle ticks[detail::TickHookCount];
+        // 보조 Tick 항목 등록이다(15.6절 — Component 객체가 아니라 여기에만 둔다).
+        TickHandle functions[ComponentTickFunctionCount];
+        // OnRegisterTickFunctions를 불렀다(시작 처리의 주 Tick 등록이 두 길로 올 수 있어 한 번만).
+        bool tickFunctionsOffered = false;
         // 우회 파괴 정리가 파괴 큐에 넣었다(Tick 실행과 복구가 같은 Component를 두 번 넣지 않게).
         bool bypassQueued = false;
         // 정리 끝에 부분 트리의 이름을 Discard로 놓는다(DestroyComponent(component, hold)).
@@ -2520,6 +2556,10 @@ private:
                        TickHandle (&handles)[detail::TickHookCount],
                        uint8 externalOnly = 0) noexcept;
     void UnregisterTicks(TickHandle (&handles)[detail::TickHookCount]) noexcept;
+    // Component 레코드의 보조 Tick 항목 등록을 모두 푼다(레코드가 없으면 아무것도 하지 않는다).
+    void UnregisterTickFunctions(ObjectHandle component) noexcept;
+    // 보조 Tick 항목 켜짐을 Component 활성(enabledApplied_ ∧ Start 보류 아님)에 맞춘다.
+    void SyncTickFunctionsEnabled(ObjectHandle component, bool active) noexcept;
     // Playing Component의 Tick을 등록하고 소유 Actor의 같은 hook Tick 뒤에 오도록 선행 의존을 건다.
     // 소유 Actor가 아직 Playing이 아니면 아무것도 하지 않는다(Actor 시작 때 등록된다).
     void RegisterComponentTicks(ObjectHandle component) noexcept;
@@ -2710,10 +2750,13 @@ private:
     void PruneTickDeclarations(TickDeclarations& node) noexcept;
     Result<bool> TickDeclarationReaches(const TickPoint& from, const TickPoint& to) noexcept;
     void WarnTickCycle(const TickPoint& before, const TickPoint& after, bool automatic) noexcept;
-    // 막 등록한 hook에 선언된 의존(양방향)을 스케줄러에 건다. handles는 그 객체의 등록 중인
-    // 배열이다(같은 객체의 다른 hook을 여기서 찾는다).
-    void ApplyTickDeclarations(ObjectHandle object, uint8 hook,
-                               const TickHandle (&handles)[detail::TickHookCount]) noexcept;
+    // 막 등록한 지점 self(handle)에 선언된 의존(양방향)을 스케줄러에 건다. primary가 있으면 그
+    // 객체의 등록 중인 주 hook 배열이다(같은 객체의 주 hook을 레코드 사본 대신 여기서 찾는다).
+    void ApplyTickDeclarations(const TickPoint& self, TickHandle handle,
+                               const TickHandle* primary) noexcept;
+    // 의존 선언 판정: 그 지점의 hook을 받는지다(주 hook은 실효 Tick 설정, 보조 항목은 선언 비트).
+    // 이 World의 대상이 아니면 StaleHandle이다.
+    Result<bool> IsTickPointDeclared(const TickPoint& point) noexcept;
     // 파괴 대기(PendingDestroy)인 Actor·Component다.
     bool IsTickTargetDestroying(ObjectHandle object) noexcept;
     // 파괴되는 객체의 선언을 지운다(다른 선언의 참조는 다음 정리 때 지운다).

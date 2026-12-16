@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Assert.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
@@ -180,11 +181,53 @@ struct TickSettings {
 bool IsValidTickSettings(const TickSettings& settings) noexcept;
 
 // Tick hook 종류다. Update는 OnTick(TickSettings::phase), Fixed는 OnFixedTick(Physics), Late는
-// OnLateTick(LateUpdate)이다.
+// OnLateTick(LateUpdate)이다. Function0–3은 Component 보조 Tick 항목(OnTickFunction — 등록 때
+// 정한 단계, Docs/Design/EngineRuntime 15.6절 ERD148)이다.
 enum class TickHook : uint8 {
     Update,
     Fixed,
-    Late
+    Late,
+    Function0,
+    Function1,
+    Function2,
+    Function3
+};
+
+// Component 하나의 보조 Tick 항목 수다(번호 0–3 — 15.6절).
+inline constexpr uint8 ComponentTickFunctionCount = 4;
+
+// 보조 Tick 항목 번호의 의존 지점 hook이다. 범위 밖 번호는 계약 위반이다.
+//
+// 사용 예:
+//   world.AddTickPrerequisite({cloth, TickFunctionHook(0)}, {cloth, TickHook::Update});
+constexpr TickHook TickFunctionHook(uint8 function) noexcept {
+    ROCKS_ASSERT(function < ComponentTickFunctionCount);
+    return static_cast<TickHook>(static_cast<uint8>(TickHook::Function0) + function);
+}
+
+// 보조 Tick 항목 hook인지다.
+constexpr bool IsTickFunctionHook(TickHook hook) noexcept {
+    return static_cast<uint8>(hook) >= static_cast<uint8>(TickHook::Function0) &&
+           static_cast<uint8>(hook) <= static_cast<uint8>(TickHook::Function3);
+}
+
+// 보조 Tick 항목의 등록 설정이다(15.6절 — UE FTickFunction TickGroup·TickPriority·TickInterval·
+// bTickEvenWhenPaused, 기본값도 같다). 등록할 때 정하고, 바꾸려면 해제한 뒤 다시 등록한다.
+//
+// 사용 예:
+//   TickFunctionSettings settings;
+//   settings.phase = TickPhase::PostPhysics;
+//   auto registered = world.RegisterTickFunction(Handle(), 1, settings);
+struct TickFunctionSettings {
+    // 실행 단계다(PrePhysics·PostPhysics·LateUpdate·PreRender — Physics는 안 된다). 선행이 더
+    // 늦은 단계면 늦춰진다(15.3절 ERD3).
+    TickPhase phase = TickPhase::PrePhysics;
+    // 같은 단계 안의 순서(작을수록 먼저)다.
+    int32 priority = 0;
+    // 실행 간격(초, 0이면 매번 — 0 이상 유한)이다.
+    double intervalSeconds = 0.0;
+    // World pause 중에도 unscaled delta로 실행한다.
+    bool tickWhenPaused = false;
 };
 
 // Tick 의존의 한쪽이다(이 World의 Actor·Component와 그 hook).
@@ -364,6 +407,8 @@ inline constexpr uint8 TickHookUpdate = 0;
 inline constexpr uint8 TickHookFixed = 1;
 inline constexpr uint8 TickHookLate = 2;
 inline constexpr uint32 TickHookCount = 3;
+// 보조 Tick 항목의 첫 hook 번호다(TickHook::Function0 — TickTarget::hook에 그대로 쓴다).
+inline constexpr uint8 TickHookFunctionFirst = 3;
 } // namespace detail
 
 // 레벨 편입 옵션이다(World::AdoptLevel — Docs/Design/LevelPackage/06-World.ko.md 6.6·6.8절).

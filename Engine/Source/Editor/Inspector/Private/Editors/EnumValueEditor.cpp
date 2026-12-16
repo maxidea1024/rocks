@@ -83,7 +83,17 @@ Result<InspectorValueCell> MakeEnumValue(const InspectorValueArgs& args) noexcep
          .onSelectionChanged = ui::TextComboBox::SelectionHandler::CreateLambda(
              [shared](int32 index, StringView, ui::SelectionCause cause) noexcept {
                  shared->Selected(index, cause);
-             })});
+             }),
+         // 보이는 문구는 열거자 표시 이름 Text다(창 언어로 풀린다 — LZ5a3b2).
+         .labelFor = ui::TextComboBox::LabelFactory::CreateLambda([shared](usize index) noexcept {
+             const Array<Text>& texts = shared->options.texts;
+             return index < texts.Size() ? texts[index].Clone() : Text{};
+         }),
+         // 툴팁은 열거자 도움말 Text다(빈 Text면 툴팁 없음 — LZ5a3b3, UE SEnumComboBox).
+         .toolTipFor = ui::TextComboBox::LabelFactory::CreateLambda([shared](usize index) noexcept {
+             const Array<Text>& helps = shared->options.helps;
+             return index < helps.Size() ? helps[index].Clone() : Text{};
+         })});
     if (!made) {
         return Result<InspectorValueCell>::Failure(made.Error());
     }
