@@ -1,3 +1,4 @@
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Matrix4.h>
@@ -406,6 +407,87 @@ TEST(ClothSolver_ActivationResetsToFrameSkin) {
     CHECK(SolverTestSame(solver.Positions(0), Span<const Vec3>(expected, 3)));
     CHECK(solver.ActiveLod(0) == 1);
     CHECK(solver.DynamicParticleCount(0) == 3);
+}
+
+// bounds(13.3.10절): 천이 없거나 진행 전이면 (L, 0, 0), 진행한 LOD 입자의 상자·구를 L·s로 옮긴다.
+// 기대 값은 시험 안에서 같은 식(float 상자·반지름, double 배율)으로 계산한다.
+TEST(ClothSolver_CalculateBounds) {
+    SystemAllocator allocator;
+    ClothSolver empty(allocator);
+    const BoxSphereBounds<double> none = empty.CalculateBounds();
+    CHECK(none.origin == Vec3d(0.0, 0.0, 0.0) && none.boxExtent == Vec3d(0.0, 0.0, 0.0) &&
+          none.sphereRadius == 0.0);
+
+    ClothingData data(allocator);
+    REQUIRE(SolverTestPrepare(data));
+    const float maxDistances[] = {0.0f, SolverTestFree, SolverTestFree, SolverTestFree};
+    REQUIRE(SolverTestAddLod(data, allocator, Span<const Vec3>(SolverTestSquare, 4),
+                             Span<const uint32>(SolverTestSquareIndices, 6),
+                             Span<const float>(maxDistances, 4)));
+    REQUIRE(SolverTestAddLod(data, allocator, Span<const Vec3>(SolverTestTriangle, 3),
+                             Span<const uint32>(SolverTestTriangleIndices, 3),
+                             Span<const float>(SolverTestTriangleFree, 3)));
+    Mat4 bones[] = {Mat4::Identity()};
+    ClothSolverFrame frame = SolverTestFrame(bones, 1, SolverTestDelta);
+    frame.gravity = Vec3(0.0f, 0.0f, 0.0f);
+    frame.solverOrigin = Vec3d(100.0, -20.0, 5.0);
+    frame.solverScale = 2.0;
+    ClothSolver solver(allocator);
+    REQUIRE(solver.AddCloth(data, frame));
+    REQUIRE(solver.AddCloth(data, frame));
+    REQUIRE(solver.SetActiveLod(0, 0));
+    // 진행 전에는 진행한 LOD가 없다.
+    const BoxSphereBounds<double> before = solver.CalculateBounds();
+    CHECK(before.origin == frame.solverOrigin && before.sphereRadius == 0.0);
+
+    REQUIRE(solver.SetActiveLod(1, 1));
+    REQUIRE(solver.Step(frame));
+    const Span<const Vec3> first = solver.Positions(0);
+    const Span<const Vec3> second = solver.Positions(1);
+    REQUIRE(first.Size() == 4 && second.Size() == 3);
+    const float largest = NumericLimits<float>::Max();
+    Vec3 low(largest, largest, largest);
+    Vec3 high(-largest, -largest, -largest);
+    const auto grow = [&](Span<const Vec3> points) noexcept {
+        for (const Vec3& x : points) {
+            low = Vec3(x.x <= low.x ? x.x : low.x, x.y <= low.y ? x.y : low.y,
+                       x.z <= low.z ? x.z : low.z);
+            high = Vec3(x.x >= high.x ? x.x : high.x, x.y >= high.y ? x.y : high.y,
+                        x.z >= high.z ? x.z : high.z);
+        }
+    };
+    grow(first);
+    grow(second);
+    const Vec3 size = high - low;
+    const Vec3 center = size * 0.5f + low;
+    float squared = 0.0f;
+    const auto radius = [&](Span<const Vec3> points) noexcept {
+        for (const Vec3& x : points) {
+            const Vec3 d = x - center;
+            const float length = d.x * d.x + d.y * d.y + d.z * d.z;
+            squared = length >= squared ? length : squared;
+        }
+    };
+    radius(first);
+    radius(second);
+    const BoxSphereBounds<double> bounds = solver.CalculateBounds();
+    const Vec3d expectedOrigin =
+        frame.solverOrigin + Vec3d(static_cast<double>(static_cast<float>(center.x * 2.0)),
+                                   static_cast<double>(static_cast<float>(center.y * 2.0)),
+                                   static_cast<double>(static_cast<float>(center.z * 2.0)));
+    CHECK(bounds.origin == expectedOrigin);
+    CHECK(bounds.boxExtent == Vec3d(static_cast<double>(size.x * 0.5f) * 2.0,
+                                    static_cast<double>(size.y * 0.5f) * 2.0,
+                                    static_cast<double>(size.z * 0.5f) * 2.0));
+    CHECK(bounds.sphereRadius == static_cast<double>(math::Sqrt(squared)) * 2.0);
+    // 두 천 입자가 모두 들었다(천 1은 월드 z = 100이라 상자 z 반 크기가 50이다).
+    CHECK(bounds.boxExtent.z > 45.0);
+
+    // 진행한 LOD를 끄고 진행하면 그 천은 빠진다.
+    REQUIRE(solver.SetActiveLod(1, ClothNoLod));
+    REQUIRE(solver.Step(frame));
+    const BoxSphereBounds<double> single = solver.CalculateBounds();
+    CHECK(single.boxExtent.z < 1.0);
 }
 
 // 감쇠 0이면 한 스텝 뒤 x = x0 + (g dt) dt(적분 식 그대로), 감쇠 0.01이면 x = x0 + g dt ×
