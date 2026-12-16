@@ -286,8 +286,11 @@ public abstract class TestsModule : ModuleRules
         // LevelAssetsEditor and adopts it into a Tryout World with types registered by the asset test support.
         ["TerrainTools"] = ["AssetDatabase", "AssetTestFixtures", "ContentHashing", "LevelAssetsEditor"],
         // The terrain editor drag merge tests (Docs/Design/Terrain section 5.7, TN2d4c2) turn the project setting
-        // TerrainSettings::updateEditLayersDuringInteractiveChanges on through a config fixture (ConfigTestSupportSource).
-        ["TerrainEditor"] = ["ConfigTestFixtures"],
+        // TerrainSettings::updateEditLayersDuringInteractiveChanges on through a config fixture (ConfigTestSupportSource). The world
+        // service tests (TN2d4c3) open levels in the EditorBackend level session scene (EditorLevelSessionTestSupport.h — asset and
+        // world fixtures, level assets, tags) and read layer info packages from its editor package set.
+        ["TerrainEditor"] = ["ConfigTestFixtures", "AssetTestFixtures", "WorldTestFixtures", "ContentHashing", "ObjectSerialization", "LevelAssets",
+            "LevelAssetsEditor", "Tags", "AssetDatabase"],
         ["NodeGraph"] = ["ReflectionText"],
         ["NodeGraphTools"] = ["ReflectionTestFixtures"],
         ["ObjectRuntime"] = ["CoreTypeBindings", "GcSoak", "ObjectSerialization", "ReflectionTestFixtures"],

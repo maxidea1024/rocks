@@ -34,7 +34,7 @@
   - 제목은 에셋 이름이고, dirty면 "*"를 붙인다(일반 에셋 창과 같음 — Strata 33장).
   - 창을 닫아도 패키지는 dirty 그대로 남는다(UE·Strata 33장과 같음). 나가기·프로젝트 바꾸기의 Save Content 물음이 다룬다.
 - **MED2a 창 메뉴 막대.** 메뉴는 UE 에셋 편집기와 같은 File·Edit·Asset·Window·Tools·Help다(1.3절). host가 MenuRegistry 메뉴 `AssetEditor.<name>.MainMenu`(부모 `AssetEditor.MainMenu` — 공통 항목)로 만들고, 편집기 모듈이 항목을 더한다. 이름 규칙은 툴바(MED4)와 같다.
-  - File: Save·Save As(공통)
+  - File: Save(공통). Save As는 셸에 기능이 생기는 단계에서 공통 항목으로 더한다(ME1에 넣지 않음 — 5.7절).
   - Edit: Undo·Redo(공통)
   - Asset: Find in Asset Browser(공통)
   - Window: 이 창 DockManager의 탭 목록이다(UE 탭 생성기 묶음). 닫은 탭을 다시 연다. 셸 Window 메뉴는 주 창 패널 등록부를 쓰므로, host가 창마다 탭 목록을 채우는 메뉴 채우기를 새로 둔다(ME1 선행).
@@ -82,7 +82,7 @@
   - 진단 표지는 MaterialCompiler 진단(E4)이다(ME5).
   - 키 눌러 노드 만들기(1.4절 `[MaterialEditorSpawnNodes]`, UE 키 표 그대로)는 ME3이다.
 - **MED6 Details.** Inspector 하나다(UE와 같은 고르기 규칙 — 1.5절). 고를 때마다 Details 탭을 앞으로 가져온다(UE `FocusDetailsPanel`).
-  - 선택 없음·결과 노드: 머티리얼 에셋 객체다. `graph`·`layout`처럼 그래프 화면이 고치는 필드는 숨긴다.
+  - 선택 없음·결과 노드: 머티리얼 에셋 객체다. `graph`·`layout`처럼 그래프 화면이 고치는 필드는 Edit 노출이 없어 행이 없다(Inspector는 노출 필드만 보인다 — 5.1절).
   - ME1 동안(ME2 전)은 무엇을 골라도 머티리얼 에셋 객체다. 아래 노드·여럿·주석 규칙은 ME2부터다.
   - 노드 하나:
     - 그 노드 속성 struct를 보인다(MaterialSchema 노드 정의의 리플렉션 struct — Record 바이트를 풀어 보임).
@@ -117,15 +117,15 @@
 - **MED11 저장.**
   - Save는 에셋 편집 세션 저장이다(Strata 33장). 그래프 화면 편집(위치·주석)도 에셋 `layout`에 들어가 dirty가 된다(UE와 같음).
   - 저장 전 참조 맞춤: `SyncMaterialReferences`(MaterialSystem 12.8절 — 그래프와 함수 닫힘이 쓰는 텍스처·파라미터 컬렉션·subsurface profile을 에셋 참조 목록에 맞춤)를 저장마다 부른다. 실패하면 그 패키지 저장이 실패한다(원인 Error — 조용히 낡은 참조로 저장하지 않는다).
-    - 자리: EditorBackend `AssetEditing::Save`(Save·Save Content·Save All·에셋 창 Save가 모두 지나는 공통 경로)에 타입별 저장 전 hook 표를 새로 둔다(UE `UObject::PreSave` 대응 — ME1 선행). 편집기 창 Save 명령에만 걸지 않는다(다른 저장 경로가 건너뛰면 쿠킹이 "다시 저장" 진단으로 실패한다).
-    - EditorMaterial이 Material 타입(과 ME9에서 함수·인스턴스 타입)에 등록한다. hook 인자는 저장할 대표 객체, 원본 공급(gather — 에셋 세션의 열린 패키지에서 함수 닫힘을 읽는 공급자, host가 만든다), 진단 sink다.
+    - 자리: EditorBackend `AssetEditing::Save`(Save·Save Content·Save All·에셋 창 Save가 모두 지나는 공통 경로 — 새 에셋의 첫 저장과 자동 저장 사본은 지나지 않는다, 5.4절)에 타입별 저장 전 hook 표를 새로 둔다(UE `UObject::PreSave` 대응 — ME1 선행). 편집기 창 Save 명령에만 걸지 않는다(다른 저장 경로가 건너뛰면 쿠킹이 "다시 저장" 진단으로 실패한다).
+    - EditorMaterial이 Material 타입(과 ME9에서 함수·인스턴스 타입)에 등록한다. hook 인자와 표 소유는 5.4절이다(hook이 에셋 세션의 패키지 집합 위에 의존 열기를 만들어 함수 닫힘을 읽는다).
     - 결과는 기록하지 않는 편집(`BeginUnrecorded` — 파생 값이라 undo 대상이 아님)으로 대표 객체에 쓴다.
   - 저장은 번역을 기다리지 않는다. 번역은 Apply·쿠킹 몫이다(ME5).
 - **MED12 열기 실패.**
   - 패키지를 열지 못하거나 그래프 세션·모델을 만들지 못하면 창을 만들지 않고 Error 로그와 오류 대화상자다(여는 쪽 몫 — `AssetOpener` 계약).
   - 그래프가 비면(결과 노드 없음) 그대로 연다. 결과 노드를 몰래 만들지 않는다. 진단(결과 노드 없음)은 ME5부터 Stats에 보인다. ME1에서는 열 때 Warning 로그를 남긴다.
 - **MED13 새 머티리얼.** Asset Browser 새로 만들기의 Material 항목은 EditorMaterial이 등록하는 종류의 `create`(`AssetCreator`)다.
-  - 결과 노드 하나만 든 그래프와 그 배치로 만든다(UE `UMaterialFactoryNew`).
+  - 결과 노드 하나만 든 그래프와 그 배치로 만든다(`MaterialGraphSchema::CreateDefaultNodes`, 자리 (0, 0)). UE `UMaterialFactoryNew`는 노드를 만들지 않고, 결과 노드는 편집기 그래프(`UMaterialGraph`)의 root 노드이며 자리는 `EditorX·EditorY`(기본 0)다.
   - 만든 뒤 바로 이 편집기로 연다.
   - ME1의 일이다.
 
@@ -154,3 +154,6 @@
   - Rocks는 에셋 문서를 바로 고친다. undo·dirty는 에셋 편집 기록부가 맡는다.
   - Apply는 번역·미리보기 갱신만 한다. 그래서 닫기 물음이 없고, 저장하지 않은 변경은 Save Content 물음이 다룬다.
 - 배치 판이 바뀐 배치 파일은 Info다(판 올림은 의도한 일).
+- 에셋 편집기 메뉴의 공통 부모 `AssetEditor.MainMenu`를 둔다(UE는 부모가 `MainFrame.MainMenu` — `SStandaloneAssetEditorToolkitHost.cpp` 64행). 주 창 메뉴의 레벨 전용 항목이 에셋 창에 오지 않게 한다.
+- 탭 줄 숨김에 UE의 0.15초 접힘 애니메이션이 없다(바로 바뀐다).
+- File 메뉴에 Save As가 없다(셸에 기능이 없다 — 생기면 더한다).
