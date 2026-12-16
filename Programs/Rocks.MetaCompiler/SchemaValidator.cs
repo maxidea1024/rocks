@@ -888,20 +888,20 @@ internal static partial class SchemaValidator
                         "Remove TextMapMergeByKey; it makes JSON import merge a reflected map field by key instead of replacing it.").At(field.Site);
                 }
 
-                // AssetBundles(에셋 A4e2a)는 소프트 참조·struct·InstancedStruct 값에만, EditorOnly가 아닌 필드에만 쓴다 — 쿠킹 패키지에서
+                // AssetBundles(에셋 A4e2a)는 소프트 참조·struct·InstancedStruct·PropertyBag 값에만, EditorOnly가 아닌 필드에만 쓴다 — 쿠킹 패키지에서
                 // 빠지는 참조는 bundle 구성원(그 항목의 런타임 의존)이 될 수 없다. EditorOnly struct 필드 안 멤버의 목록은 막지 않는다(같은 struct를
                 // 다른 자리에 쓸 수 있고 Registry도 볼 수 없다) — 태그 수집이 EditorOnly 경로를 건너뛴다(A4e2b).
                 if (field.Spec.AssetBundles.Length != 0 && !field.AcceptsAssetBundles)
                 {
-                    throw new MetadataException($"{field.Owner}::{field.Name}: AssetBundles applies only to soft object reference, struct and instanced struct fields and containers of them", "RMC2202",
+                    throw new MetadataException($"{field.Owner}::{field.Name}: AssetBundles applies only to soft object reference, struct, instanced struct and property bag fields and containers of them", "RMC2202",
                         "Put AssetBundles on a SoftObjectRef field (or an array, static array, set, optional or map of them) or on a struct field that holds such fields; an AssetId value is not a reference and cannot be a bundle member.").At(field.Site);
                 }
 
-                // LazyLoad(LevelPackage 2.4절)는 AssetBundles와 같은 값 종류(소프트 참조·struct·InstancedStruct와 그 컨테이너)에만 쓴다 — struct
-                // 필드에 달면 안쪽 소프트 참조로 전파된다(유효 플래그).
+                // LazyLoad(LevelPackage 2.4절)는 AssetBundles와 같은 값 종류(소프트 참조·struct·InstancedStruct·PropertyBag과 그 컨테이너)에만
+                // 쓴다 — struct 필드에 달면 안쪽 소프트 참조로 전파된다(유효 플래그).
                 if (field.Spec.LazyLoad && !field.AcceptsAssetBundles)
                 {
-                    throw new MetadataException($"{field.Owner}::{field.Name}: LazyLoad applies only to soft object reference, struct and instanced struct fields and containers of them", "RMC2202",
+                    throw new MetadataException($"{field.Owner}::{field.Name}: LazyLoad applies only to soft object reference, struct, instanced struct and property bag fields and containers of them", "RMC2202",
                         "Put LazyLoad on a SoftObjectRef field (or an array, static array, set or map of them) or on a struct field that holds such fields; it makes a level or prefab load the target on demand instead of with the package.").At(field.Site);
                 }
 

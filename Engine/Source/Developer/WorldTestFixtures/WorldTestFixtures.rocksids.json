@@ -493,6 +493,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::EntityBagsComponent::bag",
+      "id": "a1ee1be9b25a44968f13e745a2836465",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::EntityBagsComponent::byKey",
+      "id": "acbcb7c7531746c3b89d65caca58aa31",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::EntityBagsComponent::list",
+      "id": "bd2e394d25e74136943c377435f6d798",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::EntityLinksComponent::bag",
+      "id": "a3e60c26a5564508924ad4f2f6630cad",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::EntityLinksComponent::byKey",
       "id": "a65de724a94646788ee1420167c9e405",
       "aliases": [],
@@ -1375,6 +1403,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::PrefabSoftActor::lazyBag",
+      "id": "5d801c0a7d144e5c869c590196be5c78",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::PrefabSoftActor::plain",
       "id": "c35a7ac50123431e81fe5f70df55d029",
       "aliases": [],
@@ -2037,6 +2072,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::EditorValueScene",
       "id": "b59eb3b751064f45a969edce01f7ee3d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::EntityBagsComponent",
+      "id": "c16264f68ee14bbebd74103ec4052ad5",
       "aliases": [],
       "retired": false
     },

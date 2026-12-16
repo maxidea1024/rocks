@@ -767,7 +767,8 @@ TEST(PropertyBagPath_ElementPositionsAndReadOnlyMembers) {
 
 // 배치 등록은 생성 스레드 전용이다: 다른 스레드의 서술 바꾸기는 새 배치면 WrongThread(InvalidValue)
 // 이고, 생성 스레드가 같은 서술의 배치를 먼저 등록하면 된다(struct 값 시작 위치 — Registry 소유
-// 스레드와 무관한 시작 위치로 TypeRegistry 스레드 규칙만 본다).
+// 스레드와 무관한 시작 위치로 TypeRegistry 스레드 규칙만 본다). 빈 서술 목록은 다른 스레드에서도
+// 된다.
 TEST(PropertyBagPath_OffThreadNewLayoutIsWrongThread) {
     SystemAllocator allocator;
     TypeRegistry types(allocator);
@@ -793,6 +794,12 @@ TEST(PropertyBagPath_OffThreadNewLayoutIsWrongThread) {
             SetDescsOffThread(objects, target, PropertyPath{bagStep}, descs.View());
         CHECK(accepted.error == ErrorCode::None);
         CHECK(!host.bag.IsEmpty() && host.bag.Descs().Size() == 3);
+        // 빈 서술 목록(비우기 — 클래스 기본값 되돌리기 ClearPropertyBag, B9n4a)은 새 배치가
+        // 필요 없어 다른 스레드에서도 된다.
+        const OffThreadBagWrite cleared = SetDescsOffThread(objects, target, PropertyPath{bagStep},
+                                                            Span<const PropertyBagPropertyDesc>());
+        CHECK(cleared.error == ErrorCode::None);
+        CHECK(host.bag.IsEmpty());
         host.bag.Reset();
         registered.Value().Reset();
         lease.Value().Reset();

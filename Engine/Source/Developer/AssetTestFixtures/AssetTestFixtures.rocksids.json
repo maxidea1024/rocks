@@ -3,6 +3,13 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::asset_fixture::BagBundleAsset::bag",
+      "id": "67735e28368a4f029c92b7e0ea548d6c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::asset_fixture::BaseGameAsset::baseName",
       "id": "6a71d550601e4c66b3e2c2f3e605e6bd",
       "aliases": [],
@@ -40,6 +47,27 @@
       "kind": "field",
       "name": "rocks::asset_fixture::BulkAsset::incompressible",
       "id": "e9946a5c95b049379690169aa8c06722",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::BundleAsset::bagged",
+      "id": "5610902b0f504a51b8ec5ad098801157",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::BundleAsset::baggedList",
+      "id": "dd7a9a4b042f4b6f9b0fbe150705b13d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::BundleAsset::editorBag",
+      "id": "18e904c4856d4b5281f728be29fb4ef8",
       "aliases": [],
       "retired": false
     },
@@ -94,6 +122,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::asset_fixture::BundleAsset::tail",
+      "id": "2c20d784ca284f9499d6afdb5136c72f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::asset_fixture::BundleAsset::weights",
       "id": "991cf4d2daff490884b04440c41192a9",
       "aliases": [],
@@ -131,6 +166,13 @@
       "kind": "field",
       "name": "rocks::asset_fixture::ComboAsset::fAssetId",
       "id": "cacb9adc54c0473cab905e50cf616b56",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::ComboAsset::fBag",
+      "id": "d3a5c1f717b34310a17064bf33965373",
       "aliases": [],
       "retired": false
     },
@@ -465,6 +507,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::asset_fixture::ComboBag::array",
+      "id": "6c408243685c4350bab3040e101b15b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::ComboBag::fixed",
+      "id": "dede6f24716e42d08edacdfe98c3bb1b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::ComboBag::mapped",
+      "id": "91bb638e5b7b4e9daae9fcb74cff60a5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::ComboBag::value",
+      "id": "0ba3f92344c14eceb737126845b20a42",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::asset_fixture::ComboBits::first",
       "id": "46daa594d6784d6ea357d70a2d1ec2d4",
       "aliases": [],
@@ -733,6 +803,13 @@
       "kind": "field",
       "name": "rocks::asset_fixture::ComboEditorAsset::fAssetId",
       "id": "6317642fcae94c6b928d7ef7166e6a3c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::ComboEditorAsset::fBag",
+      "id": "a589f96213e44ad3956410b3f43b668c",
       "aliases": [],
       "retired": false
     },
@@ -2166,6 +2243,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::asset_fixture::ComboValues::cBag",
+      "id": "fe61e01c180449308053188d97c40b12",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::asset_fixture::ComboValues::cBool",
       "id": "dab5ae498881406398ef77b349170b0b",
       "aliases": [],
@@ -3440,6 +3524,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::asset_fixture::BagBundleAsset",
+      "id": "699eef1bac6a4de9923facc4dadcf75b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::asset_fixture::BaseGameAsset",
       "id": "044d473346c24619bda2b556bb2f62df",
       "aliases": [],
@@ -3484,6 +3575,13 @@
       "kind": "type",
       "name": "rocks::asset_fixture::ComboAssetId",
       "id": "9c77ca8fb62b4d76a5e2b940b9485057",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::asset_fixture::ComboBag",
+      "id": "bc71d121e7f845fc8f470d786b85debc",
       "aliases": [],
       "retired": false
     },
