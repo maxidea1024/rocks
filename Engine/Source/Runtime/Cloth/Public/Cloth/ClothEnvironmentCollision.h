@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Compiler.h>
+#include <Core/Containers/Span.h>
 #include <Core/Math/Transform.h>
 #include <Core/Result.h>
 #include <Cloth/ClothCollisionData.h>
@@ -65,6 +66,26 @@ ROCKS_CLOTH_API Result<void> BuildClothEnvironmentConvex(const CollisionConvex& 
 // OutOfMemory다. 실패하면 out은 그대로다.
 ROCKS_CLOTH_API Result<void> AppendClothEnvironmentCollision(
     const ClothEnvironmentBody& body, const Transform& clothComponentToWorld,
+    const ClothEnvironmentSettings& settings, ClothCollisionData& out) noexcept;
+
+// 여러 부분으로 된 body 하나를 out 끝에 붙인다(weld body — UE는 weld 뿌리 actor의 모든 형상을
+// 읽는다, 11.7.7절·13.4.8절). 형상 수는 부분마다 센 수(부분마다 자기 complexity 규칙)의 합이고,
+// 합이 0이거나 settings.maxShapes를 넘으면 아무것도 붙이지 않는다. 그 밖에는 부분 차례로 body 하나
+// 판과 같은 식으로 붙인다(부분마다 자기 componentToWorld). body 하나 판은 부분 하나로 이것과 같다.
+//
+// 사용 예:
+//   ClothEnvironmentBody parts[2];   // 뿌리 원소, weld 자식 원소
+//   ...
+//   (void)AppendClothEnvironmentCollision(Span<const ClothEnvironmentBody>(parts, 2), clothToWorld,
+//                                         settings, external);
+//
+// 인자: parts는 한 body의 부분들이다(빈 목록이면 아무것도 붙이지 않고 성공). 나머지는 body 하나
+// 판과 같다.
+//
+// 오류: 부분 하나라도 body 하나 판의 검사에 걸리면 InvalidArgument, 할당 실패는 OutOfMemory다.
+// 실패하면 out은 그대로다(모든 부분 몫을 되돌린다).
+ROCKS_CLOTH_API Result<void> AppendClothEnvironmentCollision(
+    Span<const ClothEnvironmentBody> parts, const Transform& clothComponentToWorld,
     const ClothEnvironmentSettings& settings, ClothCollisionData& out) noexcept;
 
 } // namespace rocks

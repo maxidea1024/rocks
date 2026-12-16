@@ -303,7 +303,8 @@ Result<void> ShellMenus::RegisterWindow() noexcept {
                           }),
                           .isChecked = Delegate<bool()>::CreateLambda(
                               [registry, id]() noexcept { return registry->IsOpen(id); }),
-                          .check = ui::MenuCheckKind::Check});
+                          .check = ui::MenuCheckKind::Check,
+                          .toolTip = registry->ToolTipAt(index).Clone()});
                  }
 
                  return Result<void>::Success();
