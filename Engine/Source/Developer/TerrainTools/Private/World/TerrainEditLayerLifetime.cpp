@@ -44,36 +44,6 @@ namespace rocks {
 
 namespace {
 
-// Create·Delete가 객체 이름·layer 이름에 붙이는 번호의 최대 자릿수다(usize 10진수).
-constexpr usize TerrainLayerOpsMaxDigits = 20;
-
-// 10진수 기수다.
-constexpr usize TerrainLayerOpsDecimalBase = 10;
-
-// 요청 이름이 None일 때 새 layer 이름의 base다(UE GenerateUniqueLayerName의 "Layer").
-constexpr StringView TerrainLayerOpsDefaultLayerName("Layer");
-
-// 객체 이름의 형 조각과 번호 사이 구분자다(`TerrainStandardLayer_0`).
-constexpr StringView TerrainLayerOpsObjectNameSeparator("_");
-
-// prefix 뒤에 number를 10진수로 붙인 글을 out에 쓴다(Create 이름 후보).
-Result<void> TerrainLayerOpsNumbered(StringView prefix, usize number, String& out) noexcept {
-    char digits[TerrainLayerOpsMaxDigits];
-    usize count = 0;
-    do {
-        digits[TerrainLayerOpsMaxDigits - 1 - count] =
-            static_cast<char>('0' + number % TerrainLayerOpsDecimalBase);
-        number /= TerrainLayerOpsDecimalBase;
-        ++count;
-    } while (number != 0);
-
-    if (auto assigned = out.TryAssign(prefix); !assigned) {
-        return assigned;
-    }
-
-    return out.TryAppend(StringView(digits + TerrainLayerOpsMaxDigits - count, count));
-}
-
 // 종류 입력을 본다(5.5절 TN2d2a3 "종류 입력"): 등록된 형, TerrainEditLayer 파생, 추상이 아님.
 // 아니면 InvalidArgument이고 logs면(조작) 원인을 적은 Error를 남긴다(질의는 로그 없음). 형을
 // 읽는 다른 오류(WrongThread 등)는 그 오류다(logs면 Error). 결과는 그 형의 lease다(이름에 쓴다).
@@ -252,46 +222,6 @@ Result<Name> TerrainLayerOpsUniqueLayerName(World& world, const TerrainLayerOpsS
 
     // layer 수 + 1개 후보 가운데 하나는 늘 빈다(오지 않는다).
     return Result<Name>::Failure(ErrorCode::InvalidArgument);
-}
-
-// 새 layer 객체 이름이다(`<형 조각>_<n>` — UE MakeUniqueObjectName의 클래스 이름·번호). n은
-// 0부터 주인 아래 IsNameTaken이 거짓인 첫 수이고, 이름이 MaxNameComponentBytes를 넘지 않게 형
-// 조각을 자른다(Component 이름과 같다).
-Result<void> TerrainLayerOpsUniqueObjectName(World& world, ObjectHandle terrain,
-                                             const TypeLease& type, String& out) noexcept {
-    const StringView base = TerrainLayerOpsTypeBaseName(type);
-    String prefix(TerrainAllocator());
-    for (usize number = 0;; ++number) {
-        usize digits = 1;
-        for (usize rest = number / TerrainLayerOpsDecimalBase; rest != 0;
-             rest /= TerrainLayerOpsDecimalBase) {
-            ++digits;
-        }
-
-        // `_`와 번호 자리를 남긴다.
-        const usize room = MaxNameComponentBytes - 1 - digits;
-        const usize keep = base.ByteCount() < room ? base.ByteCount() : room;
-        if (auto assigned = prefix.TryAssign(base.SliceBytes(0, keep)); !assigned) {
-            return assigned;
-        }
-
-        if (auto appended = prefix.TryAppend(TerrainLayerOpsObjectNameSeparator); !appended) {
-            return appended;
-        }
-
-        if (auto made = TerrainLayerOpsNumbered(prefix.View(), number, out); !made) {
-            return made;
-        }
-
-        auto taken = world.Objects().IsNameTaken(world.Access(), terrain, out.View());
-        if (!taken) {
-            return Result<void>::Failure(taken.Error());
-        }
-
-        if (!taken.Value()) {
-            return Result<void>::Success();
-        }
-    }
 }
 
 // 중립 항목이다(높이 32768·평면 없음 — Create).

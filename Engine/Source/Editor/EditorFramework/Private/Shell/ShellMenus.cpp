@@ -26,6 +26,8 @@ constexpr TextLiteral MenuFileText = Loc("Shell.Menu.File", "File");
 constexpr TextLiteral MenuEditText = Loc("Shell.Menu.Edit", "Edit");
 constexpr TextLiteral EditConfigurationText = Loc("Shell.Menu.Edit.Configuration", "Configuration");
 constexpr TextLiteral MenuWindowText = Loc("Shell.Menu.Window", "Window");
+constexpr TextLiteral MenuToolsText = Loc("Shell.Menu.Tools", "Tools");
+constexpr TextLiteral ToolsProgrammingText = Loc("Shell.Menu.Tools.Programming", "Programming");
 constexpr TextLiteral MenuHelpText = Loc("Shell.Menu.Help", "Help");
 constexpr TextLiteral FileExitText = Loc("Shell.Menu.File.Exit", "Exit");
 constexpr TextLiteral FileExitToolTipText =
@@ -68,7 +70,8 @@ Result<void> ShellMenus::Register() noexcept {
     owner_ = Move(owner.Value());
     auto registered =
         registry_.RegisterMenu(owner_, ShellMainMenuName, {.kind = MenuKind::MenuBar});
-    // 막대 메뉴 넷이다(UE MainFrame.MainMenu — 막대 항목은 하위 메뉴, Help는 맨 끝).
+    // 막대 메뉴 다섯이다(UE MainFrame.MainMenu — 막대 항목은 하위 메뉴, Tools는 Window 뒤, Help는
+    // 맨 끝).
     const struct {
         StringView name;
         StringView menu;
@@ -78,6 +81,7 @@ Result<void> ShellMenus::Register() noexcept {
         {"File", ShellFileMenuName, MenuFileText, MenuInsertPosition::First},
         {"Edit", ShellEditMenuName, MenuEditText, MenuInsertPosition::Default},
         {"Window", ShellWindowMenuName, MenuWindowText, MenuInsertPosition::Default},
+        {"Tools", ShellToolsMenuName, MenuToolsText, MenuInsertPosition::Default},
         {ShellHelpBarEntry, ShellHelpMenuName, MenuHelpText, MenuInsertPosition::Last},
     };
     for (const auto& item : bar) {
@@ -106,6 +110,14 @@ Result<void> ShellMenus::Register() noexcept {
 
     if (registered) {
         registered = RegisterWindow();
+    }
+
+    // Tools의 Programming 묶음은 머리글만 미리 둔다(UE MainMenu.cpp 549행 — 항목은 기능이 단다,
+    // ScriptRuntime 32.121절 c2-D5).
+    if (registered) {
+        registered = registry_.AddSection(
+            owner_, ShellToolsMenuName,
+            {.name = ShellToolsProgrammingSection, .heading = ToolsProgrammingText});
     }
 
     if (registered) {

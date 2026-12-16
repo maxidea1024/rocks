@@ -228,9 +228,10 @@ Quat ClothCollisionSlerp(const Quat& from, const Quat& to, float alpha) noexcept
 void InterpolateAnimation(ClothSolverState& state, const ClothSolverLod& lod, float alpha) noexcept;
 
 // 9.2.6절: 천 하나의 활성 LOD를 dt만큼 진행한다. 구속 init(강성 표)과 iterationCount번의 구속
-// 반복(9.3절 순서)이 적분과 속도 갱신 사이에 낀다.
-void AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth& cloth, ClothSolverLod& lod,
-                        float dt, uint32 iterationCount) noexcept;
+// 반복(9.3절 순서)이 적분과 속도 갱신 사이에 낀다. 자기 충돌 구 쌍 목록을 늘리지 못하면 그
+// substep은 구 규칙 없이 끝까지 진행한 뒤 OutOfMemory다(CXD26 — 진행은 되돌리지 않는다).
+Result<void> AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth& cloth,
+                                ClothSolverLod& lod, float dt, uint32 iterationCount) noexcept;
 
 // UE FMath::Loge·Exp(float) 자리다. DeterministicMath double 계산을 float로 돌린다(9.2.6절 2).
 float ClothLoge(float value) noexcept;
@@ -398,5 +399,30 @@ bool ValidExternalCollisions(const ClothCollisionData& external) noexcept;
 Result<void> BuildClothExternalShapes(const ClothCollisionData& external, double solverScale,
                                       Array<ClothCollisionShape>& out,
                                       Array<cloth_convex::ClothConvexFaces>& convexes) noexcept;
+
+// 12.3.3절 4: UE CellIdxForPoint(float) 성분 하나의 칸 번호다. t = position / cellSize,
+// u = t + (t − 0.5f)를 x86 cvtps2dq 규칙(짝수 반올림, 범위 밖·NaN은 INT32_MIN)으로 바꾼 뒤 >>
+// 1이다.
+int32 ClothSelfCollisionCell(float position, float cellSize) noexcept;
+
+// 12.3.3절 5: UE FHashIndex::GetTypeHash(x, y, z, LOD −1)다(int32 wrap 곱의 xor — 버킷은
+// & (크기 − 1)).
+uint32 ClothSelfCollisionHash(int32 x, int32 y, int32 z) noexcept;
+
+// 12.3.1절·12.3.6절: 켜진 LOD(useSelfCollisionSpheres ∧ ¬useSelfCollisions ∧ 집합이 비지 않음)의
+// 구 자료(항목 입자 번호, 칸·사슬·버킷, 쌍 목록 처음 용량 3 × 항목)를 잡고 반경을 정한다. 실패는
+// 할당 오류다.
+Result<void> BuildLodSelfCollisionSpheres(ClothSolverLod& lod, const ClothConfig& config,
+                                          const ClothSimMesh& mesh) noexcept;
+
+// 12.3.3절: substep init — 쌍 목록을 비우고 x로 점 공간 해시를 만들어 쌍을 찾는다(단일 스레드
+// 차례 — CXD10). stiffness는 Clamp(설정, 0, 1)다. 쌍 목록을 늘리지 못하면 OutOfMemory이고 목록은
+// 찾은 앞부분이 남는다(부르는 쪽이 비운다 — CXD26).
+Result<void> InitSelfCollisionSpheres(const ClothSolverState& state,
+                                      ClothSelfCollisionSpheres& spheres, float stiffness) noexcept;
+
+// 12.3.4절: 충돌 뒤 규칙 — 쌍 차례로 겹친 두 입자의 p를 밀어낸다(Gauss-Seidel).
+void ApplySelfCollisionSpheres(ClothSolverState& state, const ClothSelfCollisionSpheres& spheres,
+                               float stiffness) noexcept;
 
 } // namespace rocks::cloth_solver

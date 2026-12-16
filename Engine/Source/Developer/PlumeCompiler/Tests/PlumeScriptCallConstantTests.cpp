@@ -9,7 +9,8 @@
 // 호출 틀의 컴파일 상수와 같은 이름 입력·출력 호출 시험이다(Docs/Design/Plume/
 // 06-ScriptGraphAndCompile/06.12.11-Composition.ko.md 컴파일 상수, 06.12.7·6.11.3절 핀 세부 —
 // PUD100, 리뷰 24.36절): 함수 안 Parameter·SystemConstant Input은 어느 틀이든 상수를 먼저 보고
-// (노출 매개변수도 호출 핀보다 먼저), 출력 키 "<이름>#Out"은 목록 이름으로 짝 짓는다.
+// (노출 매개변수도 호출 핀보다 먼저), 아는 이름(엔진 상수·속성 기본값 표)인 노출 매개변수는 호출
+// 핀을 보지 않고(PUD103, 리뷰 24.37절), 출력 키 "<이름>#Out"은 목록 이름으로 짝 짓는다.
 namespace rocks::plume_compiler_test {
 namespace {
 
@@ -17,6 +18,7 @@ constexpr usize CallConstantRows = 4;
 constexpr float CallConstantTrue = 1.0f;
 constexpr float CallConstantFalse = 0.0f;
 constexpr float CallSharedStored = 13.0f;
+constexpr uint32 CallKnownPositionComponents = 3;
 
 // 함수 상수 Input 한 꼴이다.
 enum class CallConstantForm {
@@ -82,6 +84,38 @@ float CallConstantRun(CallConstantForm form, StringView name, bool localSpace, b
     return run.OutFloat("Particles.Age", 0, 0);
 }
 
+// 노출 입력 name(type) → 출력 Value 함수를 입자 갱신에서 불러(호출 핀에 CallSharedStored를 저장)
+// Particles.Probe에 쓴 스크립트다(attributes: Particles.Probe·Particles.Lifetime·
+// Particles.LightExponent).
+PlumeCompiledScript CallKnownNameCompile(StringView name, StringView type,
+                                         const Array<uint8>& stored) noexcept {
+    ScriptEnv env;
+    ScriptDoc callee(env);
+    const Guid value = ExposedInput(callee, name, type, true);
+    const Guid out = FunctionOutput(callee, PlumeScriptRole::Function, {{"Value", type}});
+    callee.Connect(value, "Output", out, "Value");
+    ScriptLibrary scripts;
+    scripts.Add(CallScriptId(1), callee);
+    ScriptDoc doc(env);
+    doc.scripts = &scripts;
+    const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
+    const Guid call = CallNode(doc, "Fn", CallScriptId(1), {{name, type}}, {{"Value", type}});
+    doc.SetValue(call, name, stored);
+    const Guid set = doc.MapSet({{"Particles.Probe", type}});
+    const Guid output = doc.Output(PlumeScriptRole::ParticleUpdate);
+    doc.Connect(map, "Output", set, "Source");
+    doc.Connect(call, "Value", set, "Particles.Probe");
+    doc.Connect(set, "Dest", output, "Source");
+    const PlumeTypeId probeType = type == "position" ? PlumeTypes::Position
+                                  : type == "bool"   ? PlumeTypes::Bool
+                                                     : PlumeTypes::Float;
+    const PlumeScriptAttribute attributes[] = {
+        {env.Intern("Particles.Probe"), probeType},
+        {env.Intern("Particles.Lifetime"), PlumeTypes::Float},
+        {env.Intern("Particles.LightExponent"), PlumeTypes::Float}};
+    return doc.Compile(output, PlumeScriptRole::ParticleUpdate, attributes);
+}
+
 // 입력 Value·출력 Value(같은 이름) 함수: 출력 = 입력.
 void CallSharedFunction(ScriptDoc& callee) noexcept {
     const Guid value = ExposedInput(callee, "Value", "float", true);
@@ -127,6 +161,79 @@ TEST(PlumeCompiler_ScriptCallFunctionConstantTypeMismatch) {
     const PlumeCompiledScript compiled = doc.Compile(output, PlumeScriptRole::ParticleUpdate);
     CHECK(
         OnlyMessage(compiled, PlumeCompileMessageCode::ConstantTypeMismatch, "Emitter.LocalSpace"));
+}
+
+TEST(PlumeCompiler_ScriptCallKnownNameParameter) {
+    // 노출 매개변수라도 이름이 아는 변수(엔진 상수·흔한 입자 속성 — byte 비교)면 호출 핀 저장
+    // 값을 쓰지 않는다(UE GetKnownConstant, PUD103). 그 뒤 읽기는 Rocks Input 규칙이다: 엔진
+    // 상수(Engine.Owner.Position)는 외부 상수 uniform, 흔한 입자 속성(Particles.Lifetime)은 속성,
+    // DataInstance.Alive는 남김 mask(참 — UE는 Emitter. uniform 기본값, 06.12.11절 차이)다.
+    // 기본값 표에만 있는 이름(Particles.LightExponent)과 철자가 다른 이름
+    // (engine.owner.position — Rocks 매개변수 이름은 대소문자를 구별, UE와 다름)은 아는 이름이
+    // 아니라 호출 핀 값이다.
+    constexpr float position[] = {1.5f, -2.0f, 4.25f};
+    constexpr float lifetime = 0.75f;
+    {
+        const PlumeCompiledScript compiled = CallKnownNameCompile(
+            "Engine.Owner.Position", "position", FloatBytes({CallSharedStored, 0.0f, 0.0f}));
+        REQUIRE(compiled.succeeded);
+        CHECK(compiled.messages.IsEmpty());
+        ScriptRun run(compiled, CallConstantRows);
+        for (uint32 component = 0; component < CallKnownPositionComponents; ++component) {
+            run.SetUniform("Engine.Owner.Position", component, FloatBits(position[component]));
+        }
+
+        run.Execute();
+        for (uint32 component = 0; component < CallKnownPositionComponents; ++component) {
+            CHECK(run.OutFloat("Particles.Probe", component, 0) == position[component]);
+        }
+    }
+
+    {
+        const PlumeCompiledScript compiled = CallKnownNameCompile(
+            "engine.owner.position", "position", FloatBytes({CallSharedStored, 0.0f, 0.0f}));
+        REQUIRE(compiled.succeeded);
+        CHECK(compiled.messages.IsEmpty());
+        CHECK(compiled.uniforms.IsEmpty());
+        ScriptRun run(compiled, CallConstantRows);
+        run.Execute();
+        CHECK(run.OutFloat("Particles.Probe", 0, 0) == CallSharedStored);
+    }
+
+    {
+        const PlumeCompiledScript compiled =
+            CallKnownNameCompile("Particles.Lifetime", "float", FloatBytes({CallSharedStored}));
+        REQUIRE(compiled.succeeded);
+        CHECK(compiled.messages.IsEmpty());
+        CHECK(compiled.uniforms.IsEmpty());
+        ScriptRun run(compiled, CallConstantRows);
+        for (usize row = 0; row < CallConstantRows; ++row) {
+            run.SetFloat("Particles.Lifetime", 0, row, lifetime);
+        }
+
+        run.Execute();
+        CHECK(run.OutFloat("Particles.Probe", 0, 0) == lifetime);
+    }
+
+    {
+        const PlumeCompiledScript compiled =
+            CallKnownNameCompile("DataInstance.Alive", "bool", IntBytes({0}));
+        REQUIRE(compiled.succeeded);
+        CHECK(compiled.messages.IsEmpty());
+        ScriptRun run(compiled, CallConstantRows);
+        run.Execute();
+        CHECK(run.OutInt("Particles.Probe", 0, 0) == -1);
+    }
+
+    {
+        const PlumeCompiledScript compiled = CallKnownNameCompile(
+            "Particles.LightExponent", "float", FloatBytes({CallSharedStored}));
+        REQUIRE(compiled.succeeded);
+        CHECK(compiled.messages.IsEmpty());
+        ScriptRun run(compiled, CallConstantRows);
+        run.Execute();
+        CHECK(run.OutFloat("Particles.Probe", 0, 0) == CallSharedStored);
+    }
 }
 
 TEST(PlumeCompiler_ScriptCallSharedNameOutput) {

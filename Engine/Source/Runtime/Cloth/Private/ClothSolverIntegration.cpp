@@ -257,8 +257,8 @@ Vec3 ClothBaseAcceleration(const ClothSolverState& state, uint32 particle, const
     return gravity + narrowed * state.invM[particle];
 }
 
-void AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth& cloth, ClothSolverLod& lod,
-                        float dt, uint32 iterationCount) noexcept {
+Result<void> AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth& cloth,
+                                ClothSolverLod& lod, float dt, uint32 iterationCount) noexcept {
     const ClothConfig& config = cloth.data->config;
     const uint32 begin = lod.offset;
     const uint32 end = lod.offset + lod.count;
@@ -358,6 +358,19 @@ void AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth& cloth, 
         PrepareStiffness(animDrive.damping, config.animDriveDamping, dt, iterationCount);
     }
 
+    // 12.3.2절: 자기 충돌 구 init은 anim drive 뒤·tether 앞이다(x로 쌍을 찾는다). 강성은 Step마다
+    // 설정을 읽는다(UE Animatable). 쌍 목록을 늘리지 못하면 이 substep은 구 규칙 없이 진행한다
+    // (CXD26).
+    ClothSelfCollisionSpheres& spheres = lod.selfCollisionSpheres;
+    const float sphereStiffness = ClothClamp(config.selfCollisionSphereStiffness, 0.0f, 1.0f);
+    Result<void> sphereResult = Result<void>::Success();
+    if (spheres.enabled) {
+        sphereResult = InitSelfCollisionSpheres(state, spheres, sphereStiffness);
+        if (!sphereResult) {
+            spheres.pairs.Clear();
+        }
+    }
+
     // 9.6.4절: tether는 init 마지막에 강성 표(반복 1)·배율 표를 준비하고 한 번 적용한다.
     ClothTetherConstraints& tethers = lod.tethers;
     if (tethers.enabled) {
@@ -371,7 +384,7 @@ void AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth& cloth, 
     const bool collides = cloth.collisionShapes.Size() != 0 || state.externalShapes.Size() != 0;
     const float thickness = config.collisionThickness * cloth.meshScale;
 
-    // 반복마다 구속 규칙이다(9.3절 순서). 충돌 뒤 규칙·후처리는 CX6b가 끼운다.
+    // 반복마다 구속 규칙 → 충돌 규칙 → 충돌 뒤 규칙(자기 충돌 구 — 12.3.2절)이다(9.3절 순서).
     for (uint32 iteration = 0; iteration < iterationCount; ++iteration) {
         if (edgeSprings.enabled) {
             ApplySprings(state, edgeSprings);
@@ -409,12 +422,18 @@ void AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth& cloth, 
                 ApplyClothCollisions(state, cloth, lod, dt, thickness, config.frictionCoefficient);
             }
         }
+
+        if (spheres.pairs.Size() != 0) {
+            ApplySelfCollisionSpheres(state, spheres, sphereStiffness);
+        }
     }
 
     for (uint32 i = begin; i < end; ++i) {
         state.v[i] = (state.p[i] - state.x[i]) / dt;
         state.x[i] = state.p[i];
     }
+
+    return sphereResult;
 }
 
 } // namespace rocks::cloth_solver
