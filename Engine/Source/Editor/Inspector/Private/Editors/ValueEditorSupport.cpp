@@ -59,12 +59,14 @@ ui::NumericUnitOptions FieldUnitOptions(const FieldSchema* field) noexcept {
     return units;
 }
 
-Text InspectorComboOptionText(Span<const StringView> options, usize index, bool hasNone) noexcept {
+Text InspectorTypeComboText(Span<const InspectorTypeChoice> choices, usize index,
+                            bool hasNone) noexcept {
     if (hasNone && index == 0) {
         return Text(InspectorComboNoneText);
     }
 
-    return index < options.Size() ? Text::FromValue(options[index]) : Text{};
+    const usize choice = hasNone ? index - 1 : index;
+    return choice < choices.Size() ? choices[choice].displayName.Clone() : Text{};
 }
 
 void WarnHandleError(const FieldHandle& handle, StringView action, ErrorCode error) noexcept {
@@ -183,37 +185,33 @@ int32 InspectorEnumOptions::IndexOf(int64 value) const noexcept {
 }
 
 Result<void> BuildEnumOptions(const EnumSchema& schema, InspectorEnumOptions& out) noexcept {
-    out.labels.Clear();
     out.views.Clear();
     out.values.Clear();
-    for (const EnumeratorSchema& enumerator : schema.values) {
+    out.texts.Clear();
+    for (usize enumeratorIndex = 0; enumeratorIndex < schema.values.Size(); ++enumeratorIndex) {
+        const EnumeratorSchema& enumerator = schema.values[enumeratorIndex];
         if ((enumerator.flags & static_cast<uint32>(EnumeratorFlags::Hidden)) != 0) {
             continue;
-        }
-
-        String label(out.labels.GetAllocator());
-        auto named = enumerator.displayName.Size() != 0
-                         ? label.TryAssign(EditorTextView(enumerator.displayName))
-                         : DefaultDisplayName(EditorTextView(enumerator.toolName.Size() != 0
-                                                                 ? enumerator.toolName
-                                                                 : enumerator.name),
-                                              label);
-        if (!named) {
-            return named;
-        }
-
-        if (auto pushed = out.labels.TryPushBack(Move(label)); !pushed) {
-            return pushed;
         }
 
         if (auto pushed = out.values.TryPushBack(enumerator.value); !pushed) {
             return pushed;
         }
+
+        auto shown = EnumeratorDisplayName(schema, enumeratorIndex);
+        if (!shown) {
+            return Result<void>::Failure(shown.Error());
+        }
+
+        if (auto pushed = out.texts.TryPushBack(Move(shown.Value())); !pushed) {
+            return pushed;
+        }
     }
 
-    // 글자 view는 글자 배열이 다 찬 뒤에 만든다(배열이 자라면 옮겨진다).
-    for (const String& label : out.labels) {
-        if (auto pushed = out.views.TryPushBack(label.View()); !pushed) {
+    // 원문 view는 Text 배열이 다 찬 뒤에 만든다(SourcePattern은 그 Text를 바꾸기 전까지 유효하다 —
+    // 배열이 자라며 옮기기 전에 만들지 않는다).
+    for (const Text& text : out.texts) {
+        if (auto pushed = out.views.TryPushBack(text.SourcePattern()); !pushed) {
             return pushed;
         }
     }

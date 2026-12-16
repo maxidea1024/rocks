@@ -83,7 +83,12 @@ Result<InspectorValueCell> MakeEnumValue(const InspectorValueArgs& args) noexcep
          .onSelectionChanged = ui::TextComboBox::SelectionHandler::CreateLambda(
              [shared](int32 index, StringView, ui::SelectionCause cause) noexcept {
                  shared->Selected(index, cause);
-             })});
+             }),
+         // 보이는 문구는 열거자 표시 이름 Text다(창 언어로 풀린다 — LZ5a3b2).
+         .labelFor = ui::TextComboBox::LabelFactory::CreateLambda([shared](usize index) noexcept {
+             const Array<Text>& texts = shared->options.texts;
+             return index < texts.Size() ? texts[index].Clone() : Text{};
+         })});
     if (!made) {
         return Result<InspectorValueCell>::Failure(made.Error());
     }
