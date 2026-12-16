@@ -1,6 +1,6 @@
 ## 31. 에디터 기본 부품(UW4c — 9.1절)
 
-- 상태: 설계 개정 2(2026-12-02 — 개정 1 초안, 개정 2 교차 검증 반영: self-test 종료 코드 8비트 문제, EditableComboBox를 UE 구조로, SuggestionTextBox 키 규칙·키 가로채기·재진입, ActionButton 여백·콤보 조건·스타일 기반, ErrorHint는 Hidden, ExpandableArea 높이 한도·통지 규칙, ExpanderArrow와 TableItem·Shift 토글, SegmentedControl 스타일·빈 고름·알림 개선, 기반 보강(접근성 역할·easing·펼침 배율·아이콘·글자 셰이퍼 주입), `ErrorText` 이름 충돌 → `InlineErrorText`, 갤러리 행 이름, 줄 번호·값 정정, 시험 보강). 이 장이 UW4c의 기준이다.
+- 상태: 설계 개정 3(2026-12-16 — 개정 3: `TextComboBox` 선택지별 툴팁(`toolTipFor` — Localization LZ5a3b3 요청, UE `SEnumComboBox`)과 `ComboBox` 펼침 행 꾸미기(`decorateRow`). 개정 1 초안, 개정 2 교차 검증 반영: self-test 종료 코드 8비트 문제, EditableComboBox를 UE 구조로, SuggestionTextBox 키 규칙·키 가로채기·재진입, ActionButton 여백·콤보 조건·스타일 기반, ErrorHint는 Hidden, ExpandableArea 높이 한도·통지 규칙, ExpanderArrow와 TableItem·Shift 토글, SegmentedControl 스타일·빈 고름·알림 개선, 기반 보강(접근성 역할·easing·펼침 배율·아이콘·글자 셰이퍼 주입), `ErrorText` 이름 충돌 → `InlineErrorText`, 갤러리 행 이름, 줄 번호·값 정정, 시험 보강). 이 장이 UW4c의 기준이다.
 - 목표: 에디터 화면이 쓰는 남은 기본 부품을 UiFramework Element로 만든다. 갤러리 흉내가 아니라 디테일 패널(UW4d3)·메뉴·툴바(UW4d1)·도구 창이 그대로 쓸 부품이다. UE 5.8 Slate·ToolWidgets와 같은 구조·스타일 값에 Rocks 이름을 쓴다(UE 이름은 대응표에만).
 - 바탕: 26장(UW4w)이 분할기·열 머리·검색 상자·경로 표시·제자리 이름 편집을 먼저 채웠고, 25장(UW4p)이 색 견본(`ColorBlock`)을, 24장(UW4n)이 `NumericEntryBox`를 채웠다. 16.4절 표의 그 행은 상태만 고친다(31.8). 남은 것은 아래 대응표의 부품이다.
 - 공통 규칙: 글자를 그리는 부품은 모두 생성자에서 `SharedPtr<TextShaper>`를 받는다(SearchBox와 같다 — UiFramework에는 글꼴 서비스가 없다). 수정키는 `Application::IsShiftDown·IsControlDown`(누른 사용자 — `Button::ActivatingUser`)로 보고, 키보드 활성(Space·Enter)도 그때 눌린 수정키를 같은 규칙으로 쓴다. 콜백은 상태를 먼저 바꾼 뒤 부르고, 콜백 안에서 위젯이 지워지거나 다시 설정돼도 안전하다(SharedPtr로 자신을 붙잡고 부른다).
@@ -69,6 +69,13 @@
 ### 31.7 UW4c5 콤보 가족
 
 - `TextComboBox`: `ComboBox` 위 문자열 선택지(소유 복사) — `SetOptions(Span<const StringView>)`, `Select(index)`, `SelectedText()`, `OnSelectionChanged(index, text, cause)`, 표시 글자 콜백 선택(UE OnGetTextLabelForItem).
+  - 선택지별 툴팁(개정 3): `Args::toolTipFor`(`LabelFactory` — `Delegate<Text(usize)>`). UE `SEnumComboBox`(EditorWidgets `SEnumCombo.cpp`)는 펼침 항목마다 enum ToolTip 메타를 툴팁으로 달고(206행 `AddMenuEntry`의 툴팁 인자), 머리에는 고른 값의 툴팁을 단다(113·161행 `GetCurrentValueTooltip`). 같게 한다.
+    - 펼침 목록: 행마다 `SetTextToolTip`(공용 글자 툴팁)으로 그 Text를 단다. 내용(글자)은 HitTestInvisible이라 툴팁은 행(`ComboRow`)에 건다 — `ComboBox::Args::decorateRow`(아래)로.
+    - 머리: 고른 선택지의 Text를 `TextComboBox` 자신에 단다. 고름이 바뀌면(사용자·`Select`·`SetOptions`가 옮기거나 푼 경우) 다시 단다. 고른 것이 없으면 뗀다.
+    - 빈 Text(`Text::IsEmpty`)는 툴팁 없음이다. 무효 Text는 `labelFor`처럼 Warning을 남기고 툴팁 없이 둔다 — `labelFor`와 달리 그 칸·목록을 만드는 것은 실패시키지 않는다(툴팁은 덧붙임이다).
+    - `toolTipFor`가 비면 지금과 같다(툴팁 없음).
+- `ComboBox::Args::decorateRow`(개정 3, `Delegate<Result<void>(usize, Element&)>`): 펼침 목록 행을 만들어 내용을 넣은 뒤, 목록에 붙이기 전에 (선택지 번호, 행)으로 부른다. 행 툴팁처럼 행에 거는 것을 위한 자리다(내용은 ComboBox가 HitTestInvisible로 두어 행이 누름·hover를 받는다 — UE는 생성 위젯이 툴팁을 가져도 되는 차이를 여기서 메운다). 실패를 돌려주면 목록을 열지 못한다(그 오류). 비면 부르지 않는다.
+  - 시험: 펼친 목록 각 행이 그 Text의 툴팁을 가진다(`HasToolTip`·`MakeToolTip` 글자), 빈 Text 행은 툴팁이 없다, 무효 Text는 Warning과 툴팁 없음(목록은 열림), 머리 툴팁은 고름을 따라 바뀌고 고름 해제 때 떨어진다, `toolTipFor` 없으면 행·머리 모두 툴팁 없음, `decorateRow` 실패는 목록 열기 실패.
 - `EditableComboBox`(UE SEditableComboBox 105–347행 구조): 평소에는 콤보(여백 (4, 2)) + 이름 바꾸기 버튼(Ellipsis 12, 보이기 선택), 이름 바꾸기 중에는 같은 자리에 `EditableTextBox` + 확인 버튼(Check 16)을 겹쳐 보인다. 오른쪽 끝에 더하기(Plus 12)·지우기(Cross 12). 버튼은 모두 NoBorder·안 여백 2·칸 여백 1, 툴팁 인자. 이름 바꾸기는 `onGetEditableText`가 있어야 시작한다(편집 시작 글자). 편집 중에는 더하기·지우기·이름 바꾸기가 꺼지고, 고른 항목이 없으면 지우기·이름 바꾸기가 꺼진다. 확정은 `OnSelectionRenamed(text, reason)` — Escape(취소)면 부르지 않는다(UE 333행). 목록 최대 높이 450.
 - `SuggestionTextBox`(UE 199–419행): `EditableTextBox` + 제안 팝업(목록 — 최대 높이 250, 여백 2). 키는 `SetOnKeyPreview`로 편집기보다 먼저 받는다.
   - 글자가 바뀌면: 비었으면 콜백 없이 닫는다(371행). 아니면 `OnShowingSuggestions(text, out)`(동기)로 채우고 비면 닫는다. 제안에서 입력과 같은 앞부분은 강조(27장 `LabelDecoration` highlight — UE는 `\t`로 나눠 굵게, 381행).

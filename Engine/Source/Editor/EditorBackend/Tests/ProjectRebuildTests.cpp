@@ -135,9 +135,10 @@ TEST(ProjectRebuild_PassesSdkProjectTargetAndConfiguration) {
     CHECK(rebuild.State() == ProjectRebuildState::Running);
     CHECK(process.starts == 1);
     CHECK(process.Tool() == TestRequest.tool);
-    const StringView expected[] = {"game",         "--sdk",           "C:/Sdk",
-                                   "--project",    "D:/Games/EdGame", "--target",
-                                   "EdGameEditor", "--configuration", "Development"};
+    const StringView expected[] = {
+        "game",     "--sdk",        "C:/Sdk",          "--project",   "D:/Games/EdGame",
+        "--target", "EdGameEditor", "--configuration", "Development", "--cancel-signal",
+        "stdin"};
     REQUIRE(process.argumentCount == ProjectRebuild::CommandArgumentCount);
     REQUIRE(rebuild.ArgumentCountUsed() == ProjectRebuild::CommandArgumentCount);
     for (usize index = 0; index < ProjectRebuild::CommandArgumentCount; ++index) {
@@ -160,9 +161,10 @@ TEST(ProjectRebuild_SparksArguments) {
     request.log = &SparksTestLog;
     REQUIRE(rebuild.Start(request));
     CHECK(rebuild.Command() == ProjectToolCommand::Sparks);
-    const StringView expected[] = {"sparks",       "--sdk",           "C:/Sdk",
-                                   "--project",    "D:/Games/EdGame", "--target",
-                                   "EdGameEditor", "--configuration", "Development"};
+    const StringView expected[] = {
+        "sparks",          "--sdk",           "C:/Sdk",       "--project",
+        "D:/Games/EdGame", "--target",        "EdGameEditor", "--configuration",
+        "Development",     "--cancel-signal", "stdin"};
     REQUIRE(process.argumentCount == ProjectRebuild::CommandArgumentCount);
     for (usize index = 0; index < ProjectRebuild::CommandArgumentCount; ++index) {
         CHECK(process.argumentViews[index] == expected[index]);
@@ -579,25 +581,71 @@ TEST(ProjectRebuild_LimitsBytesReadPerPump) {
     CHECK(listener.totalLines == sizeof(flood) / 64);
 }
 
-TEST(ProjectRebuild_CancelTerminatesAndReportsCancelled) {
+// 취소는 러너에 정상 취소를 알리고(입력 닫기) 죽이지 않는다(ScriptRuntime 32.122절 M1). 러너가
+// 끝날 때까지 Running이고, 그 사이 출력도 받는다. 끝나면 Cancelled다.
+TEST(ProjectRebuild_CancelSignalsStopAndWaitsForTheRunner) {
     FakeBuildProcess process;
     ProjectRebuild rebuild(process);
     RecordingListener listener;
     REQUIRE(rebuild.Start(TestRequest));
+    CHECK(!rebuild.CancelRequested());
     process.Push("compiling\n");
     rebuild.Pump(listener);
     rebuild.Cancel();
     rebuild.Cancel();
-    CHECK(process.terminates == 1);
+    CHECK(rebuild.CancelRequested());
+    CHECK(process.stopRequests == 1);
+    CHECK(process.terminates == 0);
+    rebuild.Pump(listener);
     CHECK(rebuild.State() == ProjectRebuildState::Running);
+    process.Push("ROCKS-BUILD-CANCELLED: Build cancelled before successful completion.\n");
+    process.Exit(project_build_test::StopExitCode);
     rebuild.Pump(listener);
     CHECK(rebuild.State() == ProjectRebuildState::Cancelled);
     CHECK(listener.finishedState == ProjectRebuildState::Cancelled);
+    CHECK(listener.lineCount == 2);
     CHECK(rebuild.FailureText().IsEmpty());
 
     // 끝난 뒤 Cancel은 할 일이 없다.
     rebuild.Cancel();
-    CHECK(process.terminates == 1);
+    CHECK(process.stopRequests == 1);
+    CHECK(process.terminates == 0);
+}
+
+// WaitToFinish는 조각마다 출력을 읽고 기다린다. 끝나면 OnFinished까지 보내고, 끝나지 않으면 조각
+// 수만큼 기다린 뒤 Running으로 돌아온다(32.122절 M1).
+TEST(ProjectRebuild_WaitToFinishPumpsUntilTheEnd) {
+    FakeBuildProcess process;
+    ProjectRebuild rebuild(process);
+    RecordingListener listener;
+    REQUIRE(rebuild.Start(TestRequest));
+    rebuild.Cancel();
+    process.Push("still writing\n");
+    process.exitAfterWaits = 3;
+    rebuild.WaitToFinish(listener, 1000);
+    CHECK(rebuild.State() == ProjectRebuildState::Cancelled);
+    CHECK(listener.finishedCount == 1);
+    CHECK(listener.lineCount == 1);
+    CHECK(process.waits == 3);
+    CHECK(process.waitedMilliseconds == 3 * ProjectRebuild::WaitSliceMilliseconds);
+    CHECK(process.terminates == 0);
+
+    // 끝나지 않는 러너: 조각 수만큼 기다리고 Running 그대로다.
+    process.resetOnStart = true;
+    REQUIRE(rebuild.Start(TestRequest));
+    rebuild.Cancel();
+    rebuild.WaitToFinish(listener, 4 * ProjectRebuild::WaitSliceMilliseconds);
+    CHECK(rebuild.State() == ProjectRebuildState::Running);
+    CHECK(process.waits == 4);
+    CHECK(listener.finishedCount == 1);
+
+    // 이미 끝난 실행은 기다리지 않는다.
+    process.Exit(project_build_test::StopExitCode);
+    rebuild.Pump(listener);
+    REQUIRE(rebuild.State() == ProjectRebuildState::Cancelled);
+    rebuild.WaitToFinish(listener, 1000);
+    CHECK(process.waits == 4);
+    CHECK(listener.finishedCount == 2);
 }
 
 TEST(ProjectRebuild_StartFailureBusyAndEmptyInput) {

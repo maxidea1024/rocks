@@ -31,7 +31,7 @@ inline constexpr ui::KeyChord SparksCompileScriptsChord{
     .key = input::Key::F11, .control = true, .alt = true};
 
 // 셸 명령 셋 다섯이다(Docs/Design/RocksStrata 26장 STD85·33.10절 8·35.13절 1):
-// `Strata.Generic`(Undo· Redo·Rename·Delete·Duplicate — UE FGenericCommands),
+// `Strata.Generic`(Undo·Redo·Rename·Delete·Duplicate — UE FGenericCommands),
 // `Strata.MainFrame`(Save Current Level·Open Element Tree·서랍 둘 — UE
 // FMainFrameCommands·FStatusBarCommands), `Strata.AssetEditor`(에셋 창 Save — UE
 // FAssetEditorCommonCommands), `Strata.PlayWorld`(Tryout Play·Stop·Toggle Play/Pause·
