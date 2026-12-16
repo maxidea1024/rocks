@@ -9,6 +9,7 @@
 
 namespace rocks::ui {
 
+class MenuAnchor;
 class TextShaper;
 class UiTimer;
 
@@ -159,6 +160,40 @@ public:
     // 있으면 nullptr다. 탭 위치를 찾거나(시험·튜토리얼 강조) 머리 둘레에 표시를 그릴 때 쓴다.
     const Element* TabHeader(StringView id) const noexcept;
 
+    // 탭 줄 숨김이다(Docs/Design/UiToolkit 33.20절 — UE SDockingTabStack::CanHideTabWell,
+    // FTabManager::FStack::SetHideTabWell). 숨김은 탭 id가 든 묶음의 상태다. 숨긴 묶음은 탭 줄
+    // 높이를 내용에 주고, 왼쪽 위에 작은 삼각 단추(툴팁 "Show Tabs")를 둔다 — 누르면 다시 보인다.
+    // 그 묶음에 탭이 더해지면(끌어 놓기·Dock·OpenTab·배치 복원) 숨김이 꺼진다. 숨김은 배치 저장에
+    // 남는다("hideTabWell").
+    //
+    // 사용 예(머티리얼 에디터의 Viewport·Graph 탭):
+    //   if (area.CanHideTabWell("Viewport")) {
+    //       (void)area.SetHideTabWell("Viewport", true);
+    //   }
+    //
+    // 오류: 모르는 id·닫힌 탭 NotFound, 숨길 수 없는 묶음을 숨기면 InvalidArgument(아무것도 바꾸지
+    // 않는다). 보이게 하기(hide 거짓)는 언제나 된다.
+    Result<void> SetHideTabWell(StringView id, bool hide) noexcept;
+    // 탭 id가 든 묶음을 숨길 수 있는지다: 열린 탭이고, 묶음의 탭이 하나이고, 떠 있는 창의 왼쪽 위
+    // 묶음이 아니다(창을 끌 손잡이가 사라진다 — UE 예외). 모르는 id·닫힌 탭은 거짓이다.
+    bool CanHideTabWell(StringView id) const noexcept;
+    // 탭 id가 든 묶음이 지금 숨겨졌는지다(모르는 id·닫힌 탭은 거짓).
+    bool IsTabWellHidden(StringView id) const noexcept;
+    // 이 영역이 떠 있는 독 창인지 알린다(독 창 제어가 떼어 낸 창의 영역에 부른다). 참이면 왼쪽 위
+    // 묶음의 숨김이 꺼진다.
+    void SetFloatingWindow(bool floating) noexcept;
+    // 떠 있는 창의 영역인지다(SetFloatingWindow로 둔 값 — 왼쪽 위 묶음 숨김 금지 판정).
+    bool IsFloatingWindow() const noexcept;
+    // 탭 문맥 메뉴("Options" 묶음의 "Hide Tabs" — UE SDockingTabStack::MakeContextMenu)를
+    // local(영역 좌표) 자리에 연다. 탭 머리를 오른쪽으로 누르면 영역이 스스로 부른다. 오류: 모르는
+    // id·닫힌 탭 NotFound, 셰이퍼(SetTextShaper)가 없거나 창에 붙지 않았으면 NotReady, 그 밖은 메뉴
+    // 열기 오류다.
+    Result<void> OpenTabContextMenu(StringView id, Vec2 local, uint32 user = 0) noexcept;
+    // 탭 문맥 메뉴("Hide Tabs")가 열려 있는지다.
+    bool IsTabContextMenuOpen() const noexcept;
+    // 숨긴 묶음의 "Show Tabs" 단추다(시험·튜토리얼 강조용). 숨기지 않았거나 모르는 id면 nullptr다.
+    const Element* UnhideTabWellButton(StringView id) const noexcept;
+
     // 이 창의 도킹 트리를 들여쓰기한 UTF-8 JSON으로 쓴다. 탭은 등록 ID로 식별하며
     // 묶음 안의 순서와 활성 탭, 분할 방향과 첫 영역의 비율을 보존한다. 빈 창은 root가 null이다.
     // version은 에디터가 정한 배치 버전이다. 저장에 성공한 경우에만 output을 교체한다.
@@ -204,6 +239,13 @@ private:
         float fraction = 0.5f;
         Box2<float> bounds{};
         Box2<float> handle{};
+        // 묶음의 탭 줄을 숨겼는지다(33.20절 — 탭이 하나인 묶음만 참일 수 있다).
+        bool hideTabWell = false;
+    };
+    // 숨긴 묶음의 "Show Tabs" 단추다.
+    struct UnhideButton {
+        SlotHandle stack{};
+        SharedPtr<Element> button;
     };
     struct Tab {
         explicit Tab(Allocator& allocator) noexcept;
@@ -280,6 +322,20 @@ private:
     // 닫기 버튼 누름의 닫기다(다음 프레임 — 버튼 콜백 안에서 그 버튼을 지우지 않는다).
     void RequestCloseTab(StringView id) noexcept;
     void FlushPendingCloses() noexcept;
+    // 탭 줄 숨김 도우미다(33.20절). 왼쪽 위 묶음은 루트에서 첫 가지만 따라 내려간 묶음이다.
+    bool CanHideStack(SlotHandle stack) const noexcept;
+    SlotHandle TopLeftStack() const noexcept;
+    // 묶음의 탭 줄 높이다(숨겼으면 0).
+    float WellHeight(const Node& node) const noexcept;
+    // 숨길 수 없게 된 묶음의 숨김을 끄고 "Show Tabs" 단추를 숨긴 묶음과 맞춘다(RebuildChildren이
+    // 부른다).
+    void SyncTabWellHiding() noexcept;
+    Result<SharedPtr<Element>> MakeUnhideButton(SlotHandle stack) noexcept;
+    const UnhideButton* FindUnhideButton(SlotHandle stack) const noexcept;
+    // 영역 좌표 local 아래 보이는 탭 머리의 탭 위치다(없으면 MaxSize).
+    usize TabAtHeader(Vec2 local) const noexcept;
+    Result<SharedPtr<Element>> MakeTabContextMenu() noexcept;
+    void OnTabContextMenuOpenChanged(bool open) noexcept;
 
     Allocator& allocator_;
     const DockTabMode tabMode_;
@@ -309,6 +365,12 @@ private:
     bool overDesktop_ = false;
     bool showOuterGuides_ = false;
     SharedPtr<TextShaper> textShaper_;
+    Array<UnhideButton> unhideButtons_;
+    // 탭 문맥 메뉴의 자리 anchor와 그 메뉴를 연 탭이다(열린 동안만 자식).
+    SharedPtr<MenuAnchor> contextAnchor_;
+    String contextTab_;
+    bool contextMenuOpen_ = false;
+    bool floating_ = false;
 };
 
 } // namespace rocks::ui

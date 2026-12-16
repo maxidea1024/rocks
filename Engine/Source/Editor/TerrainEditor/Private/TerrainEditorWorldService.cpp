@@ -98,8 +98,20 @@ Result<void> TerrainEditorWorldService::Started(void* context, World& world,
         return attached;
     }
 
-    // 레벨 적재 때 등록 맞추기가 바꾼 region은 열자마자 수정됨이다(5.7절 TN2d5).
-    self.entries_[self.entries_.Size() - 1].merge->MarkModifiedProxies();
+    // 열기 검사(2.3절 TN2e)와 재저장 목록(5.7절 TN2d5 — 레벨 적재 때 등록 맞추기가 바꾼 region은
+    // 열자마자 수정됨이다)을 기록 없는 구간 하나로 묶어 통지를 한 번으로 모은다.
+    TerrainEditorMerge& merge = *self.entries_[self.entries_.Size() - 1].merge;
+    auto scope = history.BeginUnrecorded();
+    if (scope) {
+        merge.CheckOpenedTerrains();
+    } else {
+        Log::Warning(LogTerrainEditor,
+                     "Terrains were not checked at level open: an unrecorded edit scope could not "
+                     "be opened: {Error}",
+                     ErrorCodeName(scope.Error()));
+    }
+
+    merge.MarkModifiedProxies();
     return Result<void>::Success();
 }
 

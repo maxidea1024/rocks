@@ -3,6 +3,7 @@
 #include "GraphForwardingModel.h"
 #include "GraphViewTestLogs.h"
 
+#include <Core/Math/MathUtility.h>
 #include <GraphView/GraphCanvasClipboard.h>
 #include <GraphView/GraphNodeElement.h>
 #include <GraphView/GraphNodeLayout.h>
@@ -12,6 +13,7 @@
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
 #include <TestSupport/Test.h>
+#include <UiCore/Styles/MetricStyles.h>
 #include <ToolElements/Colors/ColorPicker.h>
 #include <ToolElements/Colors/ColorPickerButton.h>
 #include <UiFramework/Controls/CheckBox.h>
@@ -426,16 +428,23 @@ TEST(GraphView_PinValueEditorVectorAxisBars) {
         CHECK(barBounds.min.x >= bounds.min.x && barBounds.max.x <= bounds.max.x);
         CHECK(barBounds.min.y >= bounds.min.y && barBounds.max.y <= bounds.max.y);
         CHECK(barBounds.Size().x < bounds.Size().y);
-        // 글자는 막대 뒤에서 시작한다(벡터 칸 글자 여백 pinValueAxisTextPadding — 막대를 가리지
-        // 않는다).
+        // 글 상자 여백은 다른 값 칸과 같고, 글자는 테마 계산(막대 여백 + 막대 폭 + 간격 —
+        // 인스펙터와 같은 식)으로 막대 뒤에서 시작한다(막대를 가리지 않는다).
         REQUIRE(entry->TextBox() != nullptr);
         const Box2<float> textBounds = entry->TextBox()->GetGeometry().WindowBounds().Value();
         CHECK(textBounds.min.x == bounds.min.x);
-        const Vec4 padding = bench.canvas->NodeStyle().pinValueAxisTextPadding;
-        CHECK(entry->TextBox()->GetStyle().padding == padding);
-        // 막대 끝과 글자 시작 사이는 5다(UE 3은 그래프 배율에서 붙어 보인다).
-        constexpr float AxisBarTextGap = 5.0f;
-        CHECK(textBounds.min.x + padding.x - barBounds.max.x >= AxisBarTextGap);
+        CHECK(entry->TextBox()->GetStyle().padding ==
+              bench.canvas->NodeStyle().pinValueTextPadding);
+        const float barEnd = ui::DefaultMetricValue(ui::VectorInputLabelPaddingMetric).x +
+                             ui::NumericNarrowColorLabelWidth;
+        const float textLeft = barEnd + ui::DefaultMetricValue(ui::VectorInputAxisBarTextGapMetric);
+        CHECK(entry->TextBox()->Editor().ContentPadding().x == textLeft);
+        // 막대 끝과 글자 시작 사이는 칸 단위로 테마 간격(기본 5 — UE 3은 그래프 배율에서 붙어
+        // 보인다)이다. 창 좌표는 캔버스 배율이 곱해져 있어 칸 단위로 되돌린다.
+        const float scale = bounds.Size().x / entry->GetGeometry().size.x;
+        const float gap = (textBounds.min.x - barBounds.max.x) / scale +
+                          entry->TextBox()->Editor().ContentPadding().x;
+        CHECK(math::Abs(gap - ui::VectorInputAxisBarTextGapValue) < 0.001f);
     }
 }
 

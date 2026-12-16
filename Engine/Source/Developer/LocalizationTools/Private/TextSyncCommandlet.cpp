@@ -23,8 +23,18 @@ constexpr StringView SyncCommandUsageText =
     "[--date=YYYY-MM-DD] [--check]\n";
 constexpr StringView SyncCommandDateOption = "--date=";
 constexpr StringView SyncCommandCheckOption = "--check";
-// 메타데이터 범위 요약 줄에서 언어 뒤에 붙는 표지다.
+// 메타데이터·에셋 범위 요약 줄에서 언어 뒤에 붙는 표지다.
 constexpr StringView SyncCommandMetadataTag = " Meta";
+constexpr StringView SyncCommandAssetsTag = " Assets";
+
+// 요약 줄의 범위 표지다(코드 문구는 없음).
+StringView SyncCommandScopeTag(TextSyncScope scope) noexcept {
+    if (scope == TextSyncScope::Metadata) {
+        return SyncCommandMetadataTag;
+    }
+
+    return scope == TextSyncScope::Assets ? SyncCommandAssetsTag : StringView();
+}
 
 // 명령 한 번의 실행이다.
 class TextSyncCommandRun {
@@ -253,9 +263,8 @@ private:
                     "{} {}{}: added {}, needs-review {}, renamed {}, retired {}, dropped {}, "
                     "revived {}\n",
                     tool_.Shown(summary.localizationFolder.View()), summary.culture.View(),
-                    summary.metadata ? SyncCommandMetadataTag : StringView(), summary.added,
-                    summary.needsReview, summary.renamed, summary.retired, summary.dropped,
-                    summary.revived);
+                    SyncCommandScopeTag(summary.scope), summary.added, summary.needsReview,
+                    summary.renamed, summary.retired, summary.dropped, summary.revived);
                 !printed) {
                 return Result<int32>::Failure(printed.Error());
             }

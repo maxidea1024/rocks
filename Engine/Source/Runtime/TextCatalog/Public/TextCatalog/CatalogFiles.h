@@ -35,6 +35,11 @@ inline constexpr StringView TextCatalogWaiversStem = "Waivers";
 // 공간이 따로다. 그 안의 Retired·Waivers도 메타데이터 몫이다.
 inline constexpr StringView TextCatalogMetadataFolder = "Meta";
 
+// 에셋 문구의 하위 폴더 이름이다(7.1절 — `en/Assets/<Content 아래 첫 폴더>.json5`,
+// `<언어>/Assets/<폴더>.json5`). 키는 TextId 표준형이고 메타데이터와 꼴이 같지만 폴더로 나뉜다.
+// 그 안의 Retired·Waivers도 에셋 몫이다. 실행 중 읽기는 LZ5c3b부터다(7.3절 "LZ5c3 나눔").
+inline constexpr StringView TextCatalogAssetsFolder = "Assets";
+
 // 원문이 바뀌거나 이름이 바뀐 항목에 text-sync가 붙이는 확인 요청 state다(7.2절). 출시 문
 // (`text-check --strict`)은 이 state의 확정 항목을 받지 않는다.
 inline constexpr StringView TextCatalogStateNeedsReview = "needs-review";

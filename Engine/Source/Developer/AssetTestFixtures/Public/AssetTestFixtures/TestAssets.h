@@ -9,7 +9,6 @@
 #include <Object/ObjectRefArray.h>
 #include <Object/ObjectRefs.h>
 #include <Object/SoftObjectRef.h>
-#include <Platform/Fatal.h>
 
 namespace rocks::asset_fixture {
 
@@ -64,27 +63,25 @@ inline constexpr Guid DuplicableClassTitleId{0xd7e2, 1};
 inline constexpr Guid DuplicableClassLineId{0xd7e2, 2};
 inline constexpr uint64 DuplicableClassRevision = 7;
 
-// 클래스 기본값 에셋 문구다(만들지 못하면 Fatal — 시험 fixture).
+// 클래스 기본값 에셋 문구다. 만들지 못하면(문구 allocator 할당 실패) 빈 Text다.
 inline Text DuplicableClassText(Guid id, StringView source) noexcept {
     auto made = Text::Localized(id, DuplicableClassRevision, source);
-    if (!made) {
-        platform::Fatal("DuplicableAsset class text creation failed");
-    }
-
-    return Move(made.Value());
+    return made ? Move(made.Value()) : Text{};
 }
 
 ROCKS_CLASS()
 struct DuplicableAsset final : Asset {
     ROCKS_GENERATED_BODY()
 
+    // 생성자는 실패를 알릴 길이 없고, 할당 실패 시험(AssetCommands_AllocationFailures 등)은 모든
+    // 할당 지점을 실패시킨 allocator로 인스턴스를 만든다. 그래서 기본값 할당이 실패하면 Fatal이
+    // 아니라 빈 값(빈 Text·빈 배열)으로 둔다(ClassDefaultsFixture DefaultsSoftList와 같은 관례 —
+    // 클래스 기본값 레코드는 실패하지 않는 allocator로 만든다).
     explicit DuplicableAsset(Allocator& allocator) noexcept
         : self(allocator), other(allocator), slots(allocator), lines(allocator),
           classTitle(DuplicableClassText(DuplicableClassTitleId, "Class title")),
           classLines(allocator) {
-        if (!classLines.TryPushBack(DuplicableClassText(DuplicableClassLineId, "Class line"))) {
-            platform::Fatal("DuplicableAsset class line allocation failed");
-        }
+        (void)classLines.TryPushBack(DuplicableClassText(DuplicableClassLineId, "Class line"));
     }
 
     ROCKS_PROPERTY() int32 kept = 0;
