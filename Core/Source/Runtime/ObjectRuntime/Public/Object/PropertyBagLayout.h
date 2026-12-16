@@ -90,6 +90,17 @@ public:
         return *types_;
     }
 
+    // 멤버 값 형식·Map 키 형식 lease 중 현재 revision이 아닌 것이 있는지다(리플렉션 B9n4c — 멤버
+    // enum·struct·클래스가 RegisterRevision된 뒤의 낡은 배치는 새 묶음이 쓰지 않는다). 소유
+    // 스레드의 RegisterRevision이 바꾸므로 다른 스레드에서는 돌려받은 직후 달라질 수 있다.
+    bool HoldsRetiredType() const noexcept;
+
+    // 묶음 struct 등록의 revision 번호다(TR-D1 — 처음 1, 멤버 형식 revision 뒤 낡은 배치를 올리면 1
+    // 증가. 현재 기록이 거둬진 뒤의 새 등록은 다시 1이다).
+    uint32 Revision() const noexcept {
+        return revision_;
+    }
+
     // 런타임 struct 배치다(값 칸 — detail::ErasedStructSlots — 의 순서가 서술 순서다).
     const detail::ErasedStructLayout& StructLayout() const noexcept {
         return layout_;
@@ -115,6 +126,9 @@ private:
     TypeRegistry* types_ = nullptr;
     TypeId type_{};
     TypeRegistrationToken token_{};
+    uint32 revision_ = 0;
+    // 새 revision 배치로 바뀐 옛 기록이다(옛 묶음이 쥔 레코드가 회수되면 표에서 뺀다).
+    bool retired_ = false;
 };
 
 // lease(묶음 struct — PropertyBagLayouts가 등록한 것)의 배치다. 묶음 struct가 아니면(빈 lease 포함)

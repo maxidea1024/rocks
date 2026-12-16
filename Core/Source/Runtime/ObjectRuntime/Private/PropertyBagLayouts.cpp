@@ -412,7 +412,7 @@ Guid PropertyBagLayouts::IdFromName(StringView name) noexcept {
 
 Result<UniquePtr<PropertyBagLayout>>
 PropertyBagLayouts::Build(Span<const PropertyBagPropertyDesc> descs, TypeId type,
-                          PropertyBagError& reason) noexcept {
+                          PropertyBagLayout* stale, PropertyBagError& reason) noexcept {
     using Made = Result<UniquePtr<PropertyBagLayout>>;
     auto made = UniquePtr<PropertyBagLayout>::TryMake(allocator_, allocator_);
     if (!made) {
@@ -587,7 +587,12 @@ PropertyBagLayouts::Build(Span<const PropertyBagPropertyDesc> descs, TypeId type
     // 함수표 nativeType은 배치 주소다(PropertyBagLayoutOf가 lease에서 배치를 읽는다).
     RuntimeStructOps ops =
         detail::MakeErasedStructOps(layout.layout_, &layout, layout.fieldOps_.View());
-    auto token = types_.RegisterStruct(schema, Move(ops));
+    // 낡은 기록은 lease와 상관없이 새 revision으로 올린다(B9n4c — 옛 묶음이 쥔 옛 레코드는
+    // retired로 남는다). revision 번호는 TR-D1 규칙(처음 1, revision마다 1 증가)이고, 현재 기록이
+    // 거둬진 뒤의 새 등록은 1부터 다시 센다 — retired 기록은 번호가 아니라 token(generation)으로
+    // 가린다.
+    auto token = stale != nullptr ? types_.RegisterRevision(stale->token_, schema, Move(ops))
+                                  : types_.RegisterStruct(schema, Move(ops));
     if (!token) {
         return Made::Failure(token.Error());
     }
@@ -595,6 +600,12 @@ PropertyBagLayouts::Build(Span<const PropertyBagPropertyDesc> descs, TypeId type
     layout.types_ = &types_;
     layout.type_ = type;
     layout.token_ = token.Value();
+    layout.revision_ = stale != nullptr ? stale->revision_ + 1 : 1;
+    if (stale != nullptr) {
+        stale->retired_ = true;
+        ++retiredCount_;
+    }
+
     return made;
 }
 
@@ -635,20 +646,30 @@ Result<TypeLease> PropertyBagLayouts::Acquire(Span<const PropertyBagPropertyDesc
         }
 
         checkSame(lease.Value());
+        // 낡은 배치는 생성 스레드가 새 revision으로 올린다(처음 등록과 같은 사유).
+        if (PropertyBagLayoutOf(lease.Value())->HoldsRetiredType()) {
+            reason = PropertyBagError::LayoutNotRegistered;
+            return finish(Result<TypeLease>::Failure(ErrorCode::WrongThread));
+        }
+
         return finish(Move(lease));
     }
 
-    bool found = false;
+    // 같은 TypeId의 현재 기록은 하나다(retired 기록은 옛 묶음만 쓴다).
+    PropertyBagLayout* current = nullptr;
     for (const UniquePtr<PropertyBagLayout>& record : records_) {
-        found = found || record->Type() == type;
+        if (!record->retired_ && record->Type() == type) {
+            current = record.Get();
+        }
     }
 
+    const bool found = current != nullptr && !current->HoldsRetiredType();
     if (!found) {
         if (auto reserved = records_.TryReserve(records_.Size() + 1); !reserved) {
             return finish(Result<TypeLease>::Failure(reserved.Error()));
         }
 
-        auto built = Build(descs, type, reason);
+        auto built = Build(descs, type, current, reason);
         if (!built) {
             return finish(Result<TypeLease>::Failure(built.Error()));
         }
@@ -684,6 +705,11 @@ Result<usize> PropertyBagLayouts::Collect() noexcept {
     usize collected = 0;
     usize index = 0;
     while (index < records_.Size()) {
+        if (records_[index]->retired_) {
+            ++index;
+            continue;
+        }
+
         auto removed = types_.Unregister(records_[index]->token_);
         if (!removed) {
             // lease가 남았거나 그사이 생겼다 — 다음 Collect가 다시 본다.
@@ -698,6 +724,31 @@ Result<usize> PropertyBagLayouts::Collect() noexcept {
         // 등록이 풀린 뒤에만 배치를 해제한다(XF10 — 등록된 동안 배치가 산다).
         static_cast<void>(records_.TryRemoveAt(index));
         ++collected;
+    }
+
+    // 옛 revision 배치(B9n4c)는 그 레코드가 회수된 뒤에만 뺀다(레코드가 남은 동안 그 함수표가
+    // 배치를 가리킨다). 레코드는 token(generation)으로 가린다 — 현재 기록이 거둬진 뒤의 새 등록은
+    // revision을 1부터 다시 세므로 (TypeId, revision)으로는 옛 레코드와 구분되지 않는다. 등록·해제
+    // 진행 중의 CollectRetired는 Busy다 — 이번에는 회수 없이 이미 회수된 것만 빼고, 나머지는 다음
+    // Collect가 본다. retired 기록이 없으면 이 갈래를 돌지 않는다(대부분의 Collect).
+    if (retiredCount_ != 0) {
+        auto retired = types_.CollectRetired();
+        if (!retired && retired.Error() != ErrorCode::Busy) {
+            platform::Fatal("PropertyBag retired layout collection failed");
+        }
+
+        index = 0;
+        while (index < records_.Size()) {
+            const PropertyBagLayout& record = *records_[index];
+            if (!record.retired_ || types_.HoldsRecord(record.token_)) {
+                ++index;
+                continue;
+            }
+
+            static_cast<void>(records_.TryRemoveAt(index));
+            --retiredCount_;
+            ++collected;
+        }
     }
 
     collecting_ = false;

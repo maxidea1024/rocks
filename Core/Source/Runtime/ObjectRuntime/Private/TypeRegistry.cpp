@@ -294,6 +294,21 @@ bool TypeRegistry::IsCurrentRecord(const void* pointer) const noexcept {
     return !static_cast<const Record*>(pointer)->retired;
 }
 
+bool TypeRegistry::HoldsRecord(TypeRegistrationToken token) const noexcept {
+    platform::LockGuard lock(gate_);
+    if (token.registry != domain_) {
+        return false;
+    }
+
+    for (const Record* record = records_; record; record = record->next) {
+        if (record->generation == token.generation && record->schema.id == token.type) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 void TypeRegistry::Release(void* pointer) noexcept {
     platform::LockGuard lock(gate_);
     auto* record = static_cast<Record*>(pointer);

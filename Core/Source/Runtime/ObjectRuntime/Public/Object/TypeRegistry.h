@@ -435,6 +435,10 @@ private:
     void Release(void*) noexcept;
     // TypeLease::IsCurrent의 본문이다(retired 표지는 잠금 안에서 바뀐다).
     bool IsCurrentRecord(const void*) const noexcept;
+    // token이 가리킨 레코드(generation으로 가린다)가 현재이거나 retired로 아직 목록에 있는지다
+    // (PropertyBagLayouts가 옛 revision 배치를 뺄 때를 정한다 — 리플렉션 B9n4c. 같은
+    // TypeId·revision 번호의 다른 레코드와 섞지 않는다).
+    bool HoldsRecord(TypeRegistrationToken token) const noexcept;
     void DestroyRecord(Record*) noexcept;
     // gate_를 쥔 채 부른다. fields의 대상 형식(FieldTargetType — 배열이면 원소)이 Enum·Struct인
     // 필드가 가리키는 레코드를 찾아 종류·native 키(thunkType)·의존 계수 여유를 확인하고, targets가

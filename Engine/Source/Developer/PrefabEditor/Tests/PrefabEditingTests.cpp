@@ -1441,7 +1441,8 @@ TEST(PrefabEditSession_OpenSaveRoundTripKeepsNodeGuids) {
     EditWorld edit(scene, cache, 1);
     REQUIRE(edit.Ready());
     PrefabEditSession session(scene.env.allocator);
-    REQUIRE(OpenPrefabForEditing(*edit.prefabs, archetype.Value(), edit.level, session));
+    REQUIRE(OpenPrefabForEditing(*edit.prefabs, archetype.Value(), edit.level,
+                                 RetypedFieldPolicy::Reject, session));
     CHECK(session.Asset() == FixedId(PrefabId));
     REQUIRE(session.Actors().Size() == 1);
     const ObjectHandle opened = session.Actors()[0];
@@ -1497,7 +1498,8 @@ TEST(PrefabEditSession_OpenSaveRoundTripKeepsNodeGuids) {
     REQUIRE(reread);
     CHECK(reread.Value()->ResolvedRevision() != archetype.Value()->ResolvedRevision());
     PrefabEditSession again(scene.env.allocator);
-    REQUIRE(OpenPrefabForEditing(*edit.prefabs, reread.Value(), edit.level, again));
+    REQUIRE(OpenPrefabForEditing(*edit.prefabs, reread.Value(), edit.level,
+                                 RetypedFieldPolicy::Reject, again));
     REQUIRE(again.Actors().Size() == 1);
     CHECK(again.NodeCount() == 2);
     usize matched = 0;
@@ -1534,9 +1536,11 @@ TEST(PrefabEditSession_NoGameHooks) {
     usize awakened = 0;
     PrefabHookActor::SetAwakeHook(&CountAwake, &awakened);
     PrefabEditSession session(scene.env.allocator);
-    auto opened = OpenPrefabForEditing(*edit.prefabs, archetype.Value(), edit.level, session);
+    auto opened = OpenPrefabForEditing(*edit.prefabs, archetype.Value(), edit.level,
+                                       RetypedFieldPolicy::Reject, session);
     PrefabEditSession twice(scene.env.allocator);
-    auto again = OpenPrefabForEditing(*edit.prefabs, archetype.Value(), edit.level, twice);
+    auto again = OpenPrefabForEditing(*edit.prefabs, archetype.Value(), edit.level,
+                                      RetypedFieldPolicy::Reject, twice);
     PrefabHookActor::SetAwakeHook(nullptr, nullptr);
     REQUIRE(opened);
     CHECK(awakened == 0);
@@ -1547,8 +1551,9 @@ TEST(PrefabEditSession_NoGameHooks) {
     EditWorld game(scene, cache, 3, WorldKind::Game);
     REQUIRE(game.Ready());
     PrefabEditSession rejected(scene.env.allocator);
-    CHECK(OpenPrefabForEditing(*game.prefabs, archetype.Value(), game.level, rejected).Error() ==
-          ErrorCode::Unsupported);
+    CHECK(OpenPrefabForEditing(*game.prefabs, archetype.Value(), game.level,
+                               RetypedFieldPolicy::Reject, rejected)
+              .Error() == ErrorCode::Unsupported);
     CHECK(rejected.Actors().IsEmpty());
     CHECK(game.prefabs->UsageCount() == 0);
 
@@ -1556,9 +1561,9 @@ TEST(PrefabEditSession_NoGameHooks) {
     EditWorld cooked(scene, cache, 5, WorldKind::Editor, ClassDefaultsConfiguration::Cooked);
     REQUIRE(cooked.Ready());
     PrefabEditSession stripped(scene.env.allocator);
-    CHECK(
-        OpenPrefabForEditing(*cooked.prefabs, archetype.Value(), cooked.level, stripped).Error() ==
-        ErrorCode::Unsupported);
+    CHECK(OpenPrefabForEditing(*cooked.prefabs, archetype.Value(), cooked.level,
+                               RetypedFieldPolicy::Reject, stripped)
+              .Error() == ErrorCode::Unsupported);
     CHECK(stripped.Actors().IsEmpty());
 }
 
@@ -1581,7 +1586,8 @@ TEST(PrefabEditSession_KeepsDuplicateTransientValues) {
     EditWorld edit(scene, cache, 4);
     REQUIRE(edit.Ready());
     PrefabEditSession session(scene.env.allocator);
-    REQUIRE(OpenPrefabForEditing(*edit.prefabs, archetype.Value(), edit.level, session));
+    REQUIRE(OpenPrefabForEditing(*edit.prefabs, archetype.Value(), edit.level,
+                                 RetypedFieldPolicy::Reject, session));
     REQUIRE(session.Actors().Size() == 1);
     auto values = edit.world->With<PrefabCacheActor>(
         session.Actors()[0], [](PrefabCacheActor& value) noexcept {

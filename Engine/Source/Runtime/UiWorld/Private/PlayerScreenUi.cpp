@@ -46,11 +46,16 @@ public:
         return Result<void>::Success();
     }
 
-    // PC의 지금 바인딩으로 바꾼다(PC가 없으면 비운다). 같은 action·key는 한 번이다. 자리를 잡지
-    // 못하면 Warning을 남기고 앞 표를 그대로 둔다.
-    void Refresh(const PlayerController* controller) noexcept {
+    // PC의 지금 바인딩으로 바꾼다. PC handle이 없거나 바뀌었는데 PC를 풀지 못했으면 비우고, 같은
+    // handle을 이 프레임에 풀지 못했으면 앞 표를 그대로 둔다(PC 교체가 아니다 — 51.6절 개정 20).
+    // 같은 action·key는 한 번이다. 자리를 잡지 못하면 Warning을 남기고 앞 표를 그대로 둔다.
+    void Refresh(const PlayerController* controller, bool controllerChanged,
+                 bool noController) noexcept {
         if (controller == nullptr) {
-            entries.Clear();
+            if (controllerChanged || noController) {
+                entries.Clear();
+            }
+
             return;
         }
 
@@ -124,6 +129,11 @@ struct PlayerScreenUi::State {
     // this를 쓰지 않는다).
     bool removed = false;
 
+    // 라우팅이나 Sync 중이다(UI 처리기가 돌 수 있다 — 라우터를 지우거나 바꾸지 않는다).
+    bool Busy() const noexcept {
+        return routing || syncing;
+    }
+
     // 마지막으로 적용한 화면 설정이다(없으면 아직 적용 전 — 가운데로 옮기기·PC 교체 때 커서).
     Optional<ui::ScreenInputConfig> lastConfig;
     bool showCursor = false;
@@ -189,13 +199,20 @@ void PlayerScreenUi::Deinitialize(LocalPlayer&) noexcept {
             (void)viewport->SetPlayerRouter(player_, nullptr);
         }
 
-        if (state_->routing || state_->syncing) {
+        if (state_->Busy()) {
             // 이 Subsystem은 Deinitialize 뒤 바로 파괴된다. 라우팅·Sync 중(UI 처리기가 이
             // 플레이어를 지움)이면 지금 도는 라우터가 이 객체를 입력 호스트로 부르지 않게 떼기만
             // 하고, 라우터는 돌아온 RouteInput이 State 사본을 놓을 때 지운다(51.6절 "UG2b 세부"
             // 빌림 순서 2).
             if (state_->active != nullptr && state_->hostAttached) {
                 state_->active->SetInputHost(nullptr);
+            }
+
+            // 도는 라우터는 처리기 다음 단계에서 막은 것으로 끝난다(뒤로·focus 복구 없음).
+            for (auto& screens : state_->screens) {
+                if (screens.router) {
+                    screens.router->Abandon();
+                }
             }
 
             state_->active = nullptr;
@@ -321,7 +338,7 @@ Result<void> PlayerScreenUi::RemoveScreens(ObjectHandle container) noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    if (state_->routing) {
+    if (state_->Busy()) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -353,7 +370,7 @@ Result<void> PlayerScreenUi::AddActionMapping(ui::ScreenActionMapping mapping) n
     }
 
     State& state = *state_;
-    if (state.routing) {
+    if (state.Busy()) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -400,7 +417,7 @@ Result<void> PlayerScreenUi::RemoveActionMapping(Guid domain, Guid action) noexc
     }
 
     State& state = *state_;
-    if (state.routing) {
+    if (state.Busy()) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -427,7 +444,7 @@ Result<InputRoute> PlayerScreenUi::RouteInput(const input::InputEvent& event) no
         return Result<InputRoute>::Failure(ErrorCode::NotReady);
     }
 
-    if (state_->routing || state_->syncing) {
+    if (state_->Busy()) {
         return Result<InputRoute>::Failure(ErrorCode::Busy);
     }
 
@@ -462,7 +479,7 @@ void PlayerScreenUi::Sync(ObjectHandle controllerHandle, PlayerController* contr
         return;
     }
 
-    if (state_->routing || state_->syncing) {
+    if (state_->Busy()) {
         // UI 처리기 안의 Sync는 라우팅 중인 라우터를 지울 수 있다 — 하지 않는다(호스트 순서 위반).
         Log::Warning(LogPlayerScreenUi,
                      "PlayerScreenUi::Sync was called while routing input or syncing; it is "
@@ -471,7 +488,9 @@ void PlayerScreenUi::Sync(ObjectHandle controllerHandle, PlayerController* contr
     }
 
     // 설정 적용이 UI 처리기(focus 잃음)를 부르고 그 처리기가 이 플레이어를 지울 수 있다 — State를
-    // 사본으로 쥐고, 지워졌으면 this를 쓰지 않는다.
+    // 사본으로 쥐고, 지워졌으면 this를 쓰지 않는다. 창이 떨어졌으면 Sync 표시 전에 옛 라우터를
+    // 지운다(Sync 중의 LiveViewport는 라우터를 지우지 않는다).
+    (void)LiveViewport();
     const SharedPtr<State> keep = state_;
     State& state = *keep;
     state.syncing = true;
@@ -479,7 +498,8 @@ void PlayerScreenUi::Sync(ObjectHandle controllerHandle, PlayerController* contr
         keep->syncing = false;
     };
 
-    if (controllerHandle != state.controller) {
+    const bool controllerChanged = controllerHandle != state.controller;
+    if (controllerChanged) {
         // 새 PC의 무시 수는 0부터이고 커서는 그 PC 값이다 — 마지막 설정에서 PC 부분을 다시 적용한다
         // (UE는 다시 적용하지 않는다 — 51.6절 "UE와 다른 점"). PC를 보기 전에 정한 커서 값은 이
         // PC의 것이다.
@@ -497,7 +517,7 @@ void PlayerScreenUi::Sync(ObjectHandle controllerHandle, PlayerController* contr
     }
 
     state.hasController = controller != nullptr;
-    state.boundKeys.Refresh(controller);
+    state.boundKeys.Refresh(controller, controllerChanged, controllerHandle.IsNull());
     ReportCursor();
     if (GameViewportUi* viewport = LiveViewport(); viewport != nullptr) {
         SelectRouter(*viewport);
@@ -642,8 +662,9 @@ GameViewportUi* PlayerScreenUi::LiveViewport() noexcept {
     // 지운다.
     if (const uint64 generation = viewports_->AttachGeneration();
         generation != state_->generation) {
-        if (state_->routing) {
-            // 라우팅 중인 라우터는 지우지 않는다 — RouteInput이 끝에서 다시 본다.
+        if (state_->Busy()) {
+            // 라우팅·Sync 중인 라우터는 지우지 않는다 — RouteInput 끝과 다음 Sync 앞에서 다시
+            // 본다.
             return nullptr;
         }
 

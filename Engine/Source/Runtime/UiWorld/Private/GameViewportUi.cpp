@@ -393,6 +393,11 @@ Result<InputRoute> GameViewportUi::RoutePointer(ObjectHandle player, const input
         return Result<InputRoute>::Failure(blocked.Error());
     }
 
+    // 화면 동작 처리기가 이 플레이어를 지웠다 — capture 없이 UI 몫으로 끝난다.
+    if (FindPlayer(player) == nullptr) {
+        return Result<InputRoute>::Success(InputRoute::ToUi);
+    }
+
     // 그 밖의 모드는 라우팅(게임 입력) 뒤에 capture한다. 라우팅이 설정을 바꿨으면(메뉴를 열어
     // capture 없음 — UE bNewMenuWasOpened) 바뀐 상태로 정하고, 이미 capture가 걸렸으면(영구 capture
     // 설정 적용) 다시 걸지 않는다.
@@ -438,6 +443,11 @@ Result<InputRoute> GameViewportUi::RouteKey(ObjectHandle player, const input::In
     auto blocked = RouteUnhandled(router, event);
     if (!blocked) {
         return Result<InputRoute>::Failure(blocked.Error());
+    }
+
+    // 화면 동작 처리기가 이 플레이어를 지웠다 — UI 몫으로 끝난다.
+    if (FindPlayer(player) == nullptr) {
+        return Result<InputRoute>::Success(InputRoute::ToUi);
     }
 
     return Result<InputRoute>::Success(blocked.Value() ? InputRoute::ToUi : InputRoute::ToGame);

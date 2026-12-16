@@ -174,7 +174,7 @@ XF10 칸 정규형에는 Name 단일 값이 없다(`ErasedExternalMap.cpp:43-66`
 
 - 기록은 배치 표가 소유한다. 묶음 값(InstancedStruct)이 쥔 TypeLease가 등록을 붙잡는다.
 - 마지막 lease가 놓여도 그 자리에서 해제하지 않는다. lease 반환은 어느 스레드에서든 일어나기 때문이다.
-- 생성 스레드의 회수 `PropertyBagLayouts::Collect()`가 기록마다 `Unregister`를 시도한다. 성공했을 때만 표에서 빼고 배치를 해제한다. 그 사이 다른 스레드가 lease를 얻어 `Busy`가 나오면 그 기록은 건너뛴다(다음 Collect가 다시 본다). retired 레코드 회수(`TypeRegistry::CollectRetired` — `TypeRegistry.h:143-147`)와 같은 방식이다. 등록이 살아 있는 동안 배치가 먼저 사라지는 일은 없다.
+- 생성 스레드의 회수 `PropertyBagLayouts::Collect()`가 기록마다 `Unregister`를 시도한다. 성공했을 때만 표에서 빼고 배치를 해제한다. 멤버 형식 revision 뒤 옛 묶음이 쥔 retired 배치는 레코드가 회수된 뒤에 뺀다(리플렉션 B9n4c — Docs/Design/ReflectionExtensions.ko.md 28.6절). 그 사이 다른 스레드가 lease를 얻어 `Busy`가 나오면 그 기록은 건너뛴다(다음 Collect가 다시 본다). retired 레코드 회수(`TypeRegistry::CollectRetired` — `TypeRegistry.h:143-147`)와 같은 방식이다. 등록이 살아 있는 동안 배치가 먼저 사라지는 일은 없다.
 - `Collect`를 부르는 곳:
   - `Acquire`의 끝(생성 스레드일 때);
   - 엔진 프레임 끝(Engine Tick 끝 단계 — 객체 Registry의 TypeRegistry)과 에셋 회수 뒤. 다른 스레드에서만 묶음을 놓는 경우에도 기록이 쌓이지 않게 하는 주기 자리다. 엔진 자리는 묶음을 처음 쓰는 단계(StateTree SR2)가 단다;
