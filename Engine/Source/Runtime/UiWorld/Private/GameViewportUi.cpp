@@ -10,6 +10,9 @@ namespace rocks {
 namespace {
 
 constexpr LogCategory LogGameViewportUi{"UiWorld"};
+// 어느 플레이어에게도 가지 않은 패드 상태를 UI에 맞출 때의 사용자 번호다(플레이어 번호는 0부터
+// 빈 번호를 쓰므로 닿지 않는다 — focus가 없어 키 취소가 아무에게도 가지 않는다).
+constexpr uint32 GameViewportUnroutedPadUser = ~uint32{0};
 
 // 창 대상의 clear 색이다(장면 위 Load라 쓰이지 않는다 — 계약상 값만 둔다).
 constexpr LinearColor GameViewportUnusedClear{0.0f, 0.0f, 0.0f, 1.0f};
@@ -446,19 +449,28 @@ Result<InputRoute> GameViewportUi::RouteKey(ObjectHandle player, const input::In
         return Result<InputRoute>::Failure(blocked.Error());
     }
 
+    // focus가 없어 UI가 이 패드 상태를 받지 않았다 — UI의 패드 상태를 맞춘다(같은 상태면 아무것도
+    // 바꾸지 않는다). 맞추지 않으면 그동안 놓은 단추를 UI가 눌린 것으로 기억해 다음에 focus를 얻은
+    // 뒤의 첫 누름을 새 누름으로 보지 않는다(51.6절 개정 26). 화면 동작 처리기가 이 플레이어를
+    // 지웠어도 맞춘다(개정 27 — UI 패드 상태는 패드 번호마다 하나다).
+    const bool removed = FindPlayer(player) == nullptr;
+    if (!focused && event.type == input::InputEventType::GamepadState) {
+        app_.SyncGamepadState(removed ? GameViewportUnroutedPadUser : event.userId,
+                              event.gamepadIndex, event.gamepad);
+    }
+
     // 화면 동작 처리기가 이 플레이어를 지웠다 — UI 몫으로 끝난다.
-    if (FindPlayer(player) == nullptr) {
+    if (removed) {
         return Result<InputRoute>::Success(InputRoute::ToUi);
     }
 
-    // focus가 없어 UI가 이 패드 상태를 받지 않았다 — UI의 패드 상태를 맞춘다(같은 상태면 아무것도
-    // 바꾸지 않는다). 맞추지 않으면 그동안 놓은 단추를 UI가 눌린 것으로 기억해 다음에 focus를 얻은
-    // 뒤의 첫 누름을 새 누름으로 보지 않는다(51.6절 개정 26).
-    if (!focused && event.type == input::InputEventType::GamepadState) {
-        app_.SyncGamepadState(event.userId, event.gamepadIndex, event.gamepad);
-    }
-
     return Result<InputRoute>::Success(blocked.Value() ? InputRoute::ToUi : InputRoute::ToGame);
+}
+
+void GameViewportUi::NoteUnroutedGamepad(const input::InputEvent& event) noexcept {
+    if (event.type == input::InputEventType::GamepadState) {
+        app_.SyncGamepadState(GameViewportUnroutedPadUser, event.gamepadIndex, event.gamepad);
+    }
 }
 
 Result<void> GameViewportUi::SetPlayerRouter(ObjectHandle player,

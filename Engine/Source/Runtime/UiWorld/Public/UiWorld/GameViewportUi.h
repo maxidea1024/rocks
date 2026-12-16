@@ -133,6 +133,14 @@ public:
     // 6항). 참이면(화면이 처리했거나 Menu·modal 차단) 게임에 주지 않는다(ToUi). capture 중 포인터도
     // 라우터가 차단을 정한다.
     Result<InputRoute> RouteInput(ObjectHandle player, const input::InputEvent& event) noexcept;
+    // 어느 플레이어에게도 보내지 않은 패드 상태(맞는 플레이어·layer 없음)를 UI 패드 상태에 맞춘다.
+    // UI 패드 상태는 패드 번호마다 앱 전체 하나라, 맞추지 않으면 그동안 놓은 단추를 눌린 것으로
+    // 기억해 나중에 그 패드를 쓰는 플레이어의 첫 누름을 놓친다(51.6절 개정 27). 누름 사건은 만들지
+    // 않는다. 패드 상태가 아닌 사건은 무시한다.
+    //
+    // 사용 예(GameInputFilter):
+    //   if (target == nullptr) { viewport.NoteUnroutedGamepad(event); }
+    void NoteUnroutedGamepad(const input::InputEvent& event) noexcept;
 
     // 플레이어의 화면 라우터를 건다(PlayerScreenUi가 활성 라우터를 고를 때마다 부른다). null이면
     // 뗀다. router는 걸려 있는 동안 살아 있어야 한다. 없는 플레이어는 NotFound다.

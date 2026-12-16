@@ -2977,7 +2977,8 @@ TEST(UiWorld_ScreenActionMatchesGamepadButtonsOnTheGamePath) {
     CHECK(padFrame(south) == 0 && confirms == 1);
     CHECK(padFrame(0) == 0);
 
-    // focus 대상(UI)이 처리한 South는 화면 동작에 맞추지 않고 게임에서도 가린다.
+    // focus 대상(UI)이 처리한 South는 화면 동작에 맞추지 않고 게임에서도 가린다. 개정 26 회귀:
+    // focus 없는 동안 놓은 South가 UI에 눌린 채 남으면 이 누름을 놓친다.
     auto accept = PadAcceptPlace(fixture, player);
     REQUIRE(accept);
     auto user = fixture.viewport.PlayerUser(player);
@@ -3261,4 +3262,74 @@ TEST(UiWorld_ScreenInputMappingMovesToANewController) {
         screens->Sync(thirdHandle, &second);
         CHECK(!second.ActionInput().HasContext(menuId));
     }
+}
+
+// 4d85f76b5 리뷰 L1: 패드 1 플레이어가 South를 쥔 채 East 화면 동작으로 자기를 지운 뒤 놓은
+// South는 어느 플레이어에게도 가지 않지만 UI 패드 상태에 맞춘다 — 같은 ControllerId로 다시 들어온
+// 플레이어가 focus 대상에서 누른 첫 South를 UI가 받는다(맞추지 않으면 UI는 South를 눌린 채로
+// 기억해 이 누름을 새 누름으로 보지 않는다).
+TEST(UiWorld_GamepadLeaveAndRejoinKeepsTheFirstPress) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    auto* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    auto second = fixture.AddPlayer(1);
+    REQUIRE(second);
+    REQUIRE(fixture.SetMode(second.Value(), InputModeGameAndUi{}));
+    auto stack = fixture.PlaceStack(second.Value(), 0);
+    REQUIRE(stack);
+    ui::ScreenInputConfig config;
+    config.mode = ui::ScreenInputMode::GameAndMenu;
+    auto screen = fixture.PushScreen(stack.Value(), config);
+    REQUIRE(screen);
+    constexpr Guid leave{0x55473243, 0x61};
+    PlayerScreenUi* screens = fixture.ScreenUi(second.Value());
+    REQUIRE(screens != nullptr);
+    REQUIRE(screens->AddActionMapping({Guid{}, leave, 0}));
+    const Guid actions[] = {leave};
+    const char* const keys[] = {"Gamepad_FaceButton_Right"};
+    REQUIRE(ScreenActionSetContext(fixture, second.Value(), Span<const Guid>(actions, 1),
+                                   Span<const char* const>(keys, 1)));
+    SelfLeaveAction leaveAction{fixture.viewport.PlayerLayer(second.Value()),
+                                stack.Value().element.Get(), fixture.client.Get(), second.Value()};
+    REQUIRE(SelfLeaveBind(fixture, screen.Value(), leave, leaveAction));
+
+    GameInputFilter filter;
+    Array<input::InputEvent> toGame(fixture.allocator);
+    const uint32 south = 1u << static_cast<uint32>(input::GamepadButton::South);
+    const uint32 east = 1u << static_cast<uint32>(input::GamepadButton::East);
+    const auto padFrame = [&](uint32 buttons) noexcept {
+        input::GamepadSnapshot snapshot;
+        snapshot.connected = true;
+        snapshot.buttons = buttons;
+        const auto event = input::InputEvent::Gamepad(1, snapshot);
+        toGame.Clear();
+        return filter
+            .Filter(*fixture.client, fixture.viewport, Span<const input::InputEvent>(&event, 1),
+                    toGame)
+            .IsOk();
+    };
+
+    // 한 프레임 돌려 키 표를 복사하고, South를 쥔 채(focus가 없어 UI 패드 상태에 맞춘다) East로
+    // 나간 뒤 모두 놓는다(놓음은 어느 플레이어에게도 가지 않는다).
+    REQUIRE(padFrame(0));
+    REQUIRE(padFrame(south));
+    CHECK(leaveAction.calls == 0);
+    REQUIRE(padFrame(south | east));
+    CHECK(leaveAction.calls == 1 && leaveAction.removed == ErrorCode::None);
+    REQUIRE(padFrame(0));
+
+    auto rejoined = fixture.AddPlayer(1);
+    REQUIRE(rejoined);
+    REQUIRE(fixture.SetMode(rejoined.Value(), InputModeGameAndUi{}));
+    auto accept = PadAcceptPlace(fixture, rejoined.Value());
+    REQUIRE(accept);
+    auto user = fixture.viewport.PlayerUser(rejoined.Value());
+    REQUIRE(user);
+    REQUIRE(fixture.viewport.App().SetFocus(user.Value(), accept.Value()));
+    REQUIRE(padFrame(south));
+    CHECK(accept.Value()->accepts == 1);
+    REQUIRE(padFrame(0));
+    CHECK(fixture.viewport.PlayerLayer(rejoined.Value())->RemoveChild(*accept.Value()));
+    CHECK(fixture.ReleaseStack(stack.Value()));
 }

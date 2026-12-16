@@ -70,6 +70,10 @@ Result<void> GameInputFilter::Filter(GameInstanceClient& client, GameViewportUi&
             if (auto gathered = Gather(client, players); !gathered) {
                 return gathered;
             }
+        } else {
+            // UI를 거치지 않은 패드 상태도 UI 패드 상태에 맞춘다(패드 번호마다 앱 하나 — 나갔다
+            // 다시 들어온 플레이어의 첫 누름을 놓치지 않게, 51.6절 개정 27).
+            viewport.NoteUnroutedGamepad(event);
         }
 
         input::InputEvent forwarded = event;
