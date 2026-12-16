@@ -54,6 +54,10 @@ Result<void> FrameSamples::Reserve(uint32 frames) noexcept {
     return Result<void>::Success();
 }
 
+void FrameSamples::Clear() noexcept {
+    rows_.Clear();
+}
+
 Result<void> FrameSamples::Add(const FrameSampleRow& row) noexcept {
     if (rows_.Size() >= capacity_) {
         return Result<void>::Failure(ErrorCode::CapacityExceeded);

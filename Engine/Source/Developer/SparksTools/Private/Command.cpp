@@ -68,6 +68,15 @@ int32 LoadContext(CommandContext& context) noexcept {
         return ioFailure ? ExitError : ExitFailure;
     }
 
+    for (const String& link : context.workspace.SkippedLinks()) {
+        StringBuilder<OutputInlineBytes> note(context.allocator);
+        note.AppendFormat("sparks: note: {}: a link outside the Sparks packages is not followed\n",
+                          link.View());
+        if (note.HasFailed() || !context.output.WriteError(note.View())) {
+            return ExitError;
+        }
+    }
+
     return ExitSuccess;
 }
 
@@ -493,17 +502,9 @@ int32 RunCommand(Allocator& allocator, platform::FileSystem& files,
         }
     }
 
-    // `--json`이면 본문 글은 버리고 진단·result 객체를 쓴다(32.112절 f4-D1).
+    // 진단은 본문 뒤에 만든다: 은퇴를 쓰지 못한 ids는 그 S1005를 다시 연다(32.115절). `--json`이면
+    // 본문 글은 버리고 진단·result 객체를 쓴다(32.112절 f4-D1).
     StringBuilder<OutputInlineBytes> text(allocator);
-    StringBuilder<OutputInlineBytes> json(allocator);
-    if (!detail::AppendOpenDiagnostics(text, context)) {
-        return ExitError;
-    }
-
-    if (parsed.json && !detail::AppendJsonDiagnostics(json, context)) {
-        return ExitError;
-    }
-
     int32 code = detail::OpenDiagnosticCount(context) == 0 ? ExitSuccess : ExitFailure;
     if (parsed.command == "dump") {
         // 모듈 목록(진단 경로 byte 순 — 파일 인자는 고른 모듈만).
@@ -536,14 +537,18 @@ int32 RunCommand(Allocator& allocator, platform::FileSystem& files,
     }
 
     if (parsed.json) {
-        if (!detail::AppendJsonResult(json, context) || !output.WriteOutput(json.View())) {
+        StringBuilder<OutputInlineBytes> json(allocator);
+        if (!detail::AppendJsonDiagnostics(json, context) ||
+            !detail::AppendJsonResult(json, context) || !output.WriteOutput(json.View())) {
             return ExitError;
         }
 
         return code;
     }
 
-    if (text.HasFailed() || !output.WriteOutput(text.View())) {
+    StringBuilder<OutputInlineBytes> diagnostics(allocator);
+    if (!detail::AppendOpenDiagnostics(diagnostics, context) || text.HasFailed() ||
+        !output.WriteOutput(diagnostics.View()) || !output.WriteOutput(text.View())) {
         return ExitError;
     }
 

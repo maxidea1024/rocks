@@ -1413,6 +1413,45 @@ bool HasDuplicateObjects(Span<ObjectHandle> objects) noexcept {
 
 } // namespace
 
+Result<void> RebindUndoValue(ObjectRegistry& registry, const ObjectAccessContext& access,
+                             ObjectHandle object, DetachedValue& box) noexcept {
+    if (box.IsEmpty() || box.Field() == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto lease = registry.AcquireType(access, object);
+    if (!lease) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    const usize position = lease.Value().FieldIndex(box.FieldId());
+    if (position == TypeLease::NoField) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    const FieldSchema& field = lease.Value().Schema().fields[position];
+    if (box.Field() == &field) {
+        return Result<void>::Success();
+    }
+
+    if (!AssignSameFieldShape(*box.Field(), field)) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    // 지금 필드로 한 번 분리해 그 값 형 레코드를 상자의 것과 맞댄다(배치가 같다는 근거).
+    DetachedValue probe(registry.ObjectAllocator());
+    if (auto captured = CaptureUndoValue(registry, access, object, field.id, probe); !captured) {
+        return captured;
+    }
+
+    if (probe.Field() != &field || !detail::PathRunner::SameValueBinding(box, probe)) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    detail::PathRunner::AdoptBinding(box, probe, Move(lease.Value()));
+    return Result<void>::Success();
+}
+
 Result<EditOutcome> ApplyUndo(ObjectRegistry& registry, const ObjectAccessContext& access,
                               Span<const UndoTarget> targets, Span<ErrorCode> perTarget) noexcept {
     if (targets.IsEmpty() || (!perTarget.IsEmpty() && perTarget.Size() != targets.Size())) {

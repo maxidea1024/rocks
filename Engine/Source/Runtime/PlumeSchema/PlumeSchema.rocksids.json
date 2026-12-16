@@ -311,6 +311,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeOpNodeProperties::pinTypes",
+      "id": "a905f736c4d44afb9e7317507da71fda",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeOutputNodeProperties::outputs",
       "id": "53c680b788ca47b9ba54ab4e8bd1a238",
       "aliases": [],

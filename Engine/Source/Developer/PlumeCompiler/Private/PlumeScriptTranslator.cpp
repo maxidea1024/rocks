@@ -707,7 +707,10 @@ uint32 PlumeScriptTranslator::OpPinDefault(uint32 node, Name pin, PlumePinTypeRe
     NameLease lease;
     const StringView pinText = NameText(pin, lease);
     for (const PlumeOpPin& opPin : op->inputs) {
-        if (opPin.name != pinText || opPin.defaultValue.IsEmpty()) {
+        // 일반 수치 표 핀의 기본값 문자열은 pinTypes로 정한 타입에 쓰지 않는다(그 타입의 0
+        // — 6.12.5절).
+        if (opPin.name != pinText || opPin.defaultValue.IsEmpty() ||
+            opPin.type == PlumeTypes::GenericNumeric) {
             continue;
         }
 

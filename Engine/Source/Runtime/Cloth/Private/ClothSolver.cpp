@@ -116,6 +116,20 @@ Result<uint32> ClothSolver::AddCloth(const ClothingData& data, const ClothSolver
         }
     }
 
+    // 11.6.7절: CCD convex 교차 후보 배열 용량을 이 천의 convex 평면 수 최댓값 이상으로 잡는다.
+    usize planeCapacity = 0;
+    for (const cloth_convex::ClothConvexFaces& convex : cloth.collisionConvexes) {
+        if (convex.planes.Size() > planeCapacity) {
+            planeCapacity = convex.planes.Size();
+        }
+    }
+
+    if (planeCapacity > state.ccdHits.Capacity()) {
+        if (auto reserved = state.ccdHits.TryReserve(planeCapacity); !reserved) {
+            return Result<uint32>::Failure(reserved.Error());
+        }
+    }
+
     if (auto particles = cloth_solver::InitClothCollisionParticles(cloth); !particles) {
         return Result<uint32>::Failure(particles.Error());
     }
