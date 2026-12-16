@@ -21,8 +21,8 @@ class World;
 // PlayerScreenUi::Sync를 부른다(사건이 없는 프레임에도).
 //
 // UI 처리기는 엔진·GameInstance 빌림을 쓸 수 있다 — UI로 보낸 사건 뒤에는 플레이어와 World를
-// 다시 모은다. 처리기가 라우팅 중인 플레이어 자신을 지우면 Fatal이다(그 PlayerScreenUi가 그
-// 자리에서 파괴된다 — 제거는 그 프레임 뒤에 한다).
+// 다시 모은다. 처리기는 라우팅 중인 플레이어 자신도 지울 수 있다(그 사건은 UI 몫으로 끝나고 다음
+// 사건부터 그 플레이어가 없다).
 //
 // 장치 → 플레이어: 키보드·마우스·터치·창 사건은 첫 LocalPlayer, 패드 i는 ControllerId가 i인
 // LocalPlayer다. 맞는 플레이어·PlayerScreenUi·layer가 없으면 그대로 게임에 준다.

@@ -32,7 +32,7 @@ namespace {
 constexpr StringView ExportName = "text-export";
 constexpr StringView ExportUsageText =
     "usage: text-export --culture=<tag> --out=<file> [--format=po|xliff|csv] "
-    "[--only=<state>,...] [--scope=code|metadata] [--date=YYYY-MM-DD] "
+    "[--only=<state>,...] [--scope=code|metadata|assets] [--date=YYYY-MM-DD] "
     "[--root=<repository folder>] [--project=<project folder>]\n";
 constexpr StringView ExportCultureOption = "--culture=";
 constexpr StringView ExportOutOption = "--out=";
@@ -45,6 +45,10 @@ constexpr StringView ExportFormatXliff = "xliff";
 constexpr StringView ExportFormatCsv = "csv";
 constexpr StringView ExportScopeCode = "code";
 constexpr StringView ExportScopeMetadata = "metadata";
+constexpr StringView ExportScopeAssets = "assets";
+// 에셋 원문 메모 두 줄의 머리다(7.7절 "LZ5c3b2 구현 규칙" — 원문 파일의 asset·field).
+constexpr StringView ExportAssetLabel = "asset: ";
+constexpr StringView ExportFieldLabel = "field: ";
 // --only의 묶음 이름이다(translated·reviewed를 뺀 다섯).
 constexpr StringView ExportTodoName = "todo";
 constexpr char ExportListSeparator = ',';
@@ -178,17 +182,45 @@ enum class ExportFormat : uint8 {
     Csv
 };
 
-// 내보내는 원문의 범위다(--scope — 없으면 둘 다).
-enum class ExportScope : uint8 {
-    All,
-    Code,
-    Metadata
-};
-
 // 번역자에게 보일 메모다. 메타데이터에는 메모가 없고 문맥(사람이 읽는 경로)이 그 자리에 간다
-// (7.7절 "LZ5a2c2 구현 규칙").
+// (7.7절 "LZ5a2c2 구현 규칙"). 에셋 원문은 메모가 없고 asset·field 두 줄이 따로 간다
+// (AppendExportAssetNote).
 StringView ExportNoteOf(const TextSourceInspection& source) noexcept {
-    return source.metadata ? source.context : source.note;
+    return source.scope == TextCatalogScope::Metadata ? source.context : source.note;
+}
+
+// 에셋 원문의 메모 두 줄(`asset: <asset>`·`field: <field>`)을 lineBreak로 이어 out 뒤에 붙인다
+// (out이 비어 있지 않으면 lineBreak를 먼저 — CSV `note` 열과 XLIFF 메모가 쓴다). 에셋이 아니면
+// 아무것도 붙이지 않는다.
+void AppendExportAssetNote(StringBuilderBase& out, const TextSourceInspection& source,
+                           StringView lineBreak) noexcept {
+    if (source.scope != TextCatalogScope::Assets) {
+        return;
+    }
+
+    if (!out.IsEmpty()) {
+        out.Append(lineBreak);
+    }
+
+    out.Append(ExportAssetLabel)
+        .Append(source.asset)
+        .Append(lineBreak)
+        .Append(ExportFieldLabel)
+        .Append(source.field);
+}
+
+// 내보내기 차례의 범위 순위다(코드 → 메타데이터 → 에셋).
+uint8 ExportScopeRank(TextCatalogScope scope) noexcept {
+    switch (scope) {
+    case TextCatalogScope::Code:
+        return 0;
+    case TextCatalogScope::Metadata:
+        return 1;
+    case TextCatalogScope::Assets:
+        break;
+    }
+
+    return 2;
 }
 
 // XLIFF 조립이다. 글자와 속성 값은 Core XML 이스케이프로 쓰고, XML이 담을 수 없는 글자를 만나면
@@ -458,12 +490,15 @@ private:
         } else if (option == ExportOnlyOption) {
             return ReadOnly(value);
         } else if (option == ExportScopeOption) {
+            scopeGiven_ = true;
             if (value == ExportScopeCode) {
-                scope_ = ExportScope::Code;
+                scope_ = TextCatalogScope::Code;
             } else if (value == ExportScopeMetadata) {
-                scope_ = ExportScope::Metadata;
+                scope_ = TextCatalogScope::Metadata;
+            } else if (value == ExportScopeAssets) {
+                scope_ = TextCatalogScope::Assets;
             } else {
-                return tool_.Usage("--scope must be code or metadata");
+                return tool_.Usage("--scope must be code, metadata or assets");
             }
         } else if (auto assigned = date_.TryAssign(value); !assigned) {
             return tool_.Failed(assigned.Error());
@@ -664,9 +699,7 @@ private:
         }
 
         for (usize index = 0; index < states_.Size(); ++index) {
-            const bool metadata = inspection_.sources[index].metadata;
-            const bool inScope =
-                scope_ == ExportScope::All || (scope_ == ExportScope::Metadata) == metadata;
+            const bool inScope = !scopeGiven_ || inspection_.sources[index].scope == scope_;
             if (inScope && wanted_[static_cast<usize>(states_[index])]) {
                 if (auto pushed = exported_.TryPushBack(index); !pushed) {
                     return Result<int32>::Failure(pushed.Error());
@@ -675,15 +708,16 @@ private:
         }
 
         // 코드 문구(키 순) 다음 메타데이터(모듈 순, 모듈 안은 키 순 — TextId는 무작위라 키
-        // 순만으로는 모듈이 섞인다). 기록의 texts도 이 차례다.
+        // 순만으로는 모듈이 섞인다), 그다음 에셋(폴더 순, 폴더 안은 키 순). 기록의 texts도 이
+        // 차례다.
         algo::Sort(exported_.View(), [this](usize left, usize right) noexcept {
             const TextSourceInspection& first = inspection_.sources[left];
             const TextSourceInspection& second = inspection_.sources[right];
-            if (first.metadata != second.metadata) {
-                return second.metadata;
+            if (first.scope != second.scope) {
+                return ExportScopeRank(first.scope) < ExportScopeRank(second.scope);
             }
 
-            if (first.metadata) {
+            if (first.scope != TextCatalogScope::Code) {
                 const int module =
                     StringView::CompareBytes(TextFileStem(inspection_.files[first.file].View()),
                                              TextFileStem(inspection_.files[second.file].View()));
@@ -1001,6 +1035,11 @@ private:
             AppendPoComment(po, StringView(), note);
         }
 
+        if (source.scope == TextCatalogScope::Assets) {
+            AppendPoComment(po, ExportAssetLabel, source.asset);
+            AppendPoComment(po, ExportFieldLabel, source.field);
+        }
+
         for (usize argument = 0; argument < source.argumentCount; ++argument) {
             const TextArgumentInspection& declared =
                 inspection_.arguments[source.firstArgument + argument];
@@ -1140,6 +1179,7 @@ private:
             entryIndex == IndexNone ? nullptr : &inspection_.entries[entryIndex];
         StringBuilder<ExportLineBytes> note(tool_.TextMemory());
         note.Append(ExportNoteOf(source));
+        AppendExportAssetNote(note, source, TextCsvLineBreak);
         if (entry != nullptr) {
             for (usize at = entry->firstFinding; at < entry->firstFinding + entry->findingCount;
                  ++at) {
@@ -1189,10 +1229,11 @@ private:
 
         StringBuilder<ExportLineBytes> base(tool_.TextMemory());
         AppendBase(base, source, entry);
-        // 영역은 text-status와 같다(코드 문구는 키의 첫 segment, 메타데이터는 `Meta.<모듈>`).
+        // 영역은 text-status와 같다(코드 문구는 키의 첫 segment, 메타데이터는 `Meta.<모듈>`, 에셋은
+        // `Assets.<폴더>`).
         StringBuilder<ExportLineBytes> area(tool_.TextMemory());
-        if (source.metadata) {
-            area.Append(TextMetadataAreaPrefix)
+        if (source.scope != TextCatalogScope::Code) {
+            area.Append(TextAreaPrefixOf(source.scope))
                 .Append(TextFileStem(inspection_.files[source.file].View()));
         } else {
             area.Append(TextKeyArea(source.key));
@@ -1326,7 +1367,9 @@ private:
                 .Append(declared.kind == TextArgumentKind::Number ? ExportPoNumber : ExportPoText);
         }
 
-        const StringBuilderBase* parts[] = {&base, &arguments};
+        StringBuilder<ExportLineBytes> assetNote(tool_.TextMemory());
+        AppendExportAssetNote(assetNote, source, ExportXliffLineEnd);
+        const StringBuilderBase* parts[] = {&base, &arguments, &assetNote};
         for (const StringBuilderBase* part : parts) {
             if (auto built = part->Status(); !built) {
                 return built;
@@ -1356,6 +1399,11 @@ private:
         if (const StringView note = ExportNoteOf(source); !note.IsEmpty()) {
             writer.TextElement(ExportXliffChildDepth, TextXliffNoteElement, TextXliffFromAttribute,
                                TextXliffDeveloperNote, note);
+        }
+
+        if (source.scope == TextCatalogScope::Assets) {
+            writer.TextElement(ExportXliffChildDepth, TextXliffNoteElement, TextXliffFromAttribute,
+                               TextXliffDeveloperNote, assetNote.View());
         }
 
         if (source.argumentCount != 0) {
@@ -1434,7 +1482,9 @@ private:
     String out_;
     bool outGiven_ = false;
     ExportFormat format_ = ExportFormat::Po;
-    ExportScope scope_ = ExportScope::All;
+    // --scope로 고른 범위다(scopeGiven_가 거짓이면 모든 범위).
+    TextCatalogScope scope_ = TextCatalogScope::Code;
+    bool scopeGiven_ = false;
     String date_;
     String id_;
     // 내보낼 상태다(TextSourceState 값 차례).

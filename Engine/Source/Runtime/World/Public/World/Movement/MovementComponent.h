@@ -156,7 +156,8 @@ public:
     // |velocity|² > max(0, maxSpeed)² × MaxSpeedSlack다(UE IsExceedingMaxSpeed).
     bool IsExceedingMaxSpeed(double maxSpeed) const noexcept;
 
-    // 중력 Z(cm/s²)다(UE GetGravityZ — 34.2절): World가 있으면 World::GravityZ(물리 장면 설정),
+    // 중력 Z(cm/s²)다(UE GetGravityZ — 34.2절): World가 있으면 World::GravityZ(WorldSettings
+    // override 또는 프로젝트 기본 — WorldSettings 3.4.3절),
     // 없으면 DefaultGravityZ. 발사체가 scale을 곱한다.
     virtual double GravityZ() const noexcept;
 

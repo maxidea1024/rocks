@@ -568,19 +568,19 @@ TEST(TextCatalogMeta_InspectionReadsMeta) {
     const TextSourceInspection& intensity = result.sources[0];
     CHECK(intensity.key == IntensityKey);
     CHECK(result.sources[1].key == LightKey);
-    CHECK(result.sources[1].metadata);
+    CHECK(result.sources[1].scope == TextCatalogScope::Metadata);
     CHECK(result.sources[1].context == "Light.Intensity");
     CHECK(result.sources[1].source == "Use {name}");
-    CHECK(intensity.metadata);
+    CHECK(intensity.scope == TextCatalogScope::Metadata);
     CHECK(intensity.context.IsEmpty());
     CHECK(result.sources[2].key == "Edit.Copy");
-    CHECK(!result.sources[2].metadata);
+    CHECK(result.sources[2].scope == TextCatalogScope::Code);
 
     REQUIRE(result.entries.Size() == 3);
     CHECK(result.entries[0].key == "Edit.Copy");
-    CHECK(!result.entries[0].metadata);
+    CHECK(result.entries[0].scope == TextCatalogScope::Code);
     CHECK(result.entries[1].key == LightKey);
-    CHECK(result.entries[1].metadata);
+    CHECK(result.entries[1].scope == TextCatalogScope::Metadata);
     CHECK(result.entries[1].status == TextEntryStatus::Current);
     CHECK(result.entries[2].key == IntensityKey);
     CHECK(result.entries[2].status == TextEntryStatus::Unaccepted);
@@ -631,7 +631,7 @@ TEST(TextCatalogMeta_FileNamesAndOrder) {
     REQUIRE(result.sources.Size() == 2);
     CHECK(result.sources[0].key == "Edit.Copy");
     CHECK(result.sources[1].key == SpeedKey);
-    CHECK(result.sources[1].metadata);
+    CHECK(result.sources[1].scope == TextCatalogScope::Metadata);
 
     // 실행 중 읽기도 같은 규칙이다.
     auto read = ReadCatalog(Span<const StringView>(roots), "ko", TextCatalogReadMode::Accepted);

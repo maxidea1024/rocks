@@ -4,7 +4,11 @@
 
 #include <Cloth/ClothCollisionSourceBodies.h>
 #include <Cloth/ClothEnvironmentSettings.h>
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
+#include <Platform/Fatal.h>
 #include <Task/WorkerScheduler.h>
+#include <WorldIntegration/Components/ClothSimulationUpdate.h>
 #include <World/Physics/MoveOptions.h>
 #include <World/Physics/WorldCollision.h>
 #include <World/Physics/QueryFilter.h>
@@ -22,7 +26,7 @@
 // teleport 문턱 거리, GetCurrentClothingData 기다림 칸, hitch 식, bounds·HardReset(CX7b1b2b),
 // worker 작업·합류 자리·합류 항목 등록·물리 섞기 시작·진행 중 지우기(CX7b2 — 13.3.12절), 충돌
 // 원천·다시 모으기 표지·transform teleport·pose 확정 알림(CX7c1 — 13.4절), 환경 충돌(CX7c2a·b —
-// 13.4.7–13.4.9절).
+// 13.4.7–13.4.9절), leader pose 묶기·렌더 값·합류·되돌림(CX7d — 13.5절).
 namespace rocks::test::skeletal_mesh_cloth_simulation_tests_file {
 
 // 천 결과 관찰 항목이 부르는 동작과 기록이다(13.3.12절 시험).
@@ -73,6 +77,7 @@ using skinned_mesh_component_tests_file::Fixture;
 using skinned_mesh_component_tests_file::HeroAsset;
 using skinned_mesh_component_tests_file::SettingsFixture;
 using skinned_mesh_component_tests_file::SkinnedAssets;
+using skinned_mesh_component_tests_file::VillainAsset;
 
 namespace {
 
@@ -172,23 +177,42 @@ struct ClothSimRig {
         return Apply(mesh, clothLodMask, lodCount) ? mesh : ObjectHandle{};
     }
 
-    // 메시 사본을 바꿔 넣는다(메시 교체).
-    bool Apply(ObjectHandle mesh, uint32 clothLodMask, uint32 lodCount = ClothSimLods) noexcept {
-        auto shared = assets.ReadWithLods(fixture.allocator, lodCount, 0, {}, false, clothLodMask);
+    // 메시 사본을 바꿔 넣는다(메시 교체). asset은 컴포넌트 메시 에셋 id다.
+    bool Apply(ObjectHandle mesh, uint32 clothLodMask, uint32 lodCount = ClothSimLods,
+               AssetId asset = HeroAsset) noexcept {
+        return ApplyShared(
+            mesh, asset,
+            assets.ReadWithLods(fixture.allocator, lodCount, 0, {}, false, clothLodMask));
+    }
+
+    // 읽어 둔 메시 사본을 asset 메시로 넣는다.
+    bool ApplyShared(ObjectHandle mesh, AssetId asset,
+                     const SharedPtr<const SkinnedMeshShared>& shared) noexcept {
         auto applied = fixture.world->With<SkeletalMeshComponent>(
             mesh, [&](SkeletalMeshComponent& component) noexcept -> Result<void> {
-                SoftObjectRef<SkinnedAsset> hero(fixture.allocator);
-                if (auto assigned = hero.TryAssign(HeroAsset, {}); !assigned) {
+                SoftObjectRef<SkinnedAsset> reference(fixture.allocator);
+                if (auto assigned = reference.TryAssign(asset, {}); !assigned) {
                     return assigned;
                 }
 
-                if (auto set = component.SetSkinnedAsset(hero); !set) {
+                if (auto set = component.SetSkinnedAsset(reference); !set) {
                     return set;
                 }
 
-                return component.ApplyLoadedSkinnedMesh(HeroAsset, shared);
+                return component.ApplyLoadedSkinnedMesh(asset, shared);
             });
         return shared && applied.IsOk();
+    }
+
+    // 메시 없는 메시 컴포넌트를 새 Actor에 더한다(실패면 빈 handle).
+    ObjectHandle AddBareMesh() noexcept {
+        auto actor = fixture.world->SpawnActor<EmptyActor>(SpawnParams{});
+        if (!actor) {
+            return {};
+        }
+
+        auto added = fixture.world->AddComponent<SkeletalMeshComponent>(actor.Value());
+        return added ? added.Value() : ObjectHandle{};
     }
 
     // 관찰 Component가 있는 World를 먼저 없앤 뒤 그 타입 등록을 푼다.
@@ -1970,6 +1994,353 @@ TEST(SkeletalMeshClothSim_EnvironmentSkeletalWeldedChild) {
         REQUIRE(bone >= 0);
         CHECK(child == bone + 1);
     });
+}
+
+// --- CX7d leader pose·렌더 값(13.5절) ---
+
+namespace {
+
+// 렌더 값 시험의 섞기 무게(leader·follower가 다르다)와 leader scale이다.
+constexpr float ClothLeadLeaderBlend = 0.75f;
+constexpr float ClothLeadFollowerBlend = 0.25f;
+const Vec3d ClothLeadScale(2.0, 2.0, 2.0);
+// 기준 본 Warning 시험의 프레임 수다(첫 결과 뒤 두 번 되돌린다).
+constexpr int ClothLeadWarningFrames = ClothSimFirstResultFrames + 2;
+// 메시 없는 leader를 따르는 follower의 프레임 수다(첫 결과 자리 뒤 한 번 더 되돌린다).
+constexpr int ClothLeadBareFrames = ClothSimFirstResultFrames + 1;
+constexpr StringView ClothLeadCategory = "WorldIntegration.SkeletalMeshCloth";
+constexpr StringView ClothLeadWarningText = "as bone transforms are invalid";
+
+// Manual 모드 로그에서 기준 본 Warning을 센다.
+class ClothLeadWarnings final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        if (event.level == LogLevel::Warning && event.category == ClothLeadCategory &&
+            StringView(event.message)
+                .Contains(ClothLeadWarningText, StringComparison::CaseSensitive)) {
+            ++count;
+        }
+
+        return Result<void>::Success();
+    }
+
+    uint32 count = 0;
+};
+
+struct ClothLeadLogs {
+    ClothLeadLogs() noexcept : logs(allocator, MakeConfig()) {
+        {
+            LogSystem reset(allocator, LogSystemConfig::ForTool());
+            (void)reset.Start();
+            LogInstallScope drained(reset);
+        }
+
+        if (!logs.Start() || !logs.AddSink(warnings)) {
+            platform::Fatal("Manual log system did not start");
+        }
+    }
+
+    static LogSystemConfig MakeConfig() noexcept {
+        LogSystemConfig config;
+        config.mode = LogMode::Manual;
+        config.globalMinimum = LogLevel::Debug;
+        return config;
+    }
+
+    uint32 Pumped() noexcept {
+        (void)logs.Pump();
+        return warnings.count;
+    }
+
+    SystemAllocator allocator;
+    ClothLeadWarnings warnings;
+    LogSystem logs;
+};
+
+// follower를 leader pose에 잇는다(leader가 null이면 끊는다).
+bool ClothLeadFollow(ClothSimRig& rig, ObjectHandle follower, ObjectHandle leader) noexcept {
+    bool set = false;
+    CHECK(rig.With(follower, [&](SkeletalMeshComponent& c) noexcept {
+        set = c.SetLeaderPoseComponent(leader).IsOk();
+    }));
+    return set;
+}
+
+// 묶기를 부르고 묶였는지 돌려준다.
+bool ClothLeadBind(ClothSimRig& rig, ObjectHandle follower) noexcept {
+    bool bound = false;
+    CHECK(rig.With(follower, [&](SkeletalMeshComponent& c) noexcept {
+        c.BindClothToLeaderPoseComponent();
+        bound = c.IsClothBoundToLeaderComponent();
+    }));
+    return bound;
+}
+
+bool ClothLeadDisabled(ClothSimRig& rig, ObjectHandle mesh) noexcept {
+    bool disabled = false;
+    CHECK(rig.With(
+        mesh, [&](SkeletalMeshComponent& c) noexcept { disabled = c.DisablesClothSimulation(); }));
+    return disabled;
+}
+
+bool ClothLeadUpdate(ClothSimRig& rig, ObjectHandle mesh, ClothSimulationUpdate& update) noexcept {
+    bool filled = false;
+    CHECK(rig.With(mesh, [&](SkeletalMeshComponent& c) noexcept {
+        filled = c.GetUpdateClothSimulationData(update).IsOk();
+    }));
+    return filled;
+}
+
+// 지금 천 0번 결과 위치를 out에 복사한다(기다림 칸을 켠다 — 결과가 없으면 out이 빈다).
+bool ClothLeadPositions(ClothSimRig& rig, ObjectHandle mesh, Array<Vec3>& out) noexcept {
+    bool copied = false;
+    CHECK(rig.With(mesh, [&](SkeletalMeshComponent& c) noexcept {
+        c.SetWaitForParallelClothTask(true);
+        const Span<const ClothSimResult> data = c.GetCurrentClothingData();
+        out.Clear();
+        copied = !data.IsEmpty() && out.TryAppend(data[0].positions.View()).IsOk();
+    }));
+    return copied;
+}
+
+bool ClothLeadSame(Span<const Vec3> a, Span<const Vec3> b) noexcept {
+    if (a.Size() != b.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < a.Size(); ++index) {
+        if (!(a[index] == b[index])) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+} // namespace
+
+// 묶기는 leader가 SkeletalMeshComponent이고 메시가 같고 둘 다 천 인스턴스일 때만이다(진행을 끈다).
+// 풀기는 진행을 다시 켠다. leader를 뗀 뒤 풀기는 아무것도 하지 않는다(13.5.1절).
+TEST(SkeletalMeshClothSim_LeaderBind) {
+    ClothSimRig rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle leader = rig.AddMesh(ClothSimAllLods);
+    const ObjectHandle follower = rig.AddMesh(ClothSimAllLods);
+    REQUIRE(!leader.IsNull() && !follower.IsNull());
+
+    // leader 없음.
+    CHECK(!ClothLeadBind(rig, follower));
+    REQUIRE(ClothLeadFollow(rig, follower, leader));
+
+    // leader 인스턴스 없음(allow 끔).
+    CHECK(rig.With(leader, [](SkeletalMeshComponent& c) noexcept {
+        c.SetAllowClothActors(false);
+        CHECK(c.RecreateClothingActors());
+        CHECK(!c.HasClothingSimulation());
+    }));
+    CHECK(!ClothLeadBind(rig, follower));
+    CHECK(rig.With(leader, [](SkeletalMeshComponent& c) noexcept {
+        c.SetAllowClothActors(true);
+        CHECK(c.RecreateClothingActors());
+        CHECK(c.HasClothingSimulation());
+    }));
+
+    // 다른 메시.
+    REQUIRE(rig.Apply(follower, ClothSimAllLods, ClothSimLods, VillainAsset));
+    REQUIRE(rig.HasSimulation(follower));
+    CHECK(!ClothLeadBind(rig, follower));
+    CHECK(!ClothLeadDisabled(rig, follower));
+
+    // 같은 메시·둘 다 인스턴스.
+    REQUIRE(rig.Apply(follower, ClothSimAllLods));
+    CHECK(ClothLeadBind(rig, follower));
+    CHECK(ClothLeadDisabled(rig, follower));
+    CHECK(!ClothLeadDisabled(rig, leader));
+
+    CHECK(rig.With(follower, [](SkeletalMeshComponent& c) noexcept {
+        c.UnbindClothFromLeaderPoseComponent();
+        CHECK(!c.IsClothBoundToLeaderComponent());
+        CHECK(!c.DisablesClothSimulation());
+    }));
+
+    // leader를 떼면 묶음은 남고 풀기는 아무것도 하지 않는다.
+    CHECK(ClothLeadBind(rig, follower));
+    REQUIRE(ClothLeadFollow(rig, follower, ObjectHandle{}));
+    CHECK(rig.With(follower, [](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.IsClothBoundToLeaderComponent());
+        c.UnbindClothFromLeaderPoseComponent(false);
+        CHECK(c.IsClothBoundToLeaderComponent());
+        CHECK(c.DisablesClothSimulation());
+    }));
+}
+
+// 렌더 값(13.5.4절): 묶지 않은 컴포넌트는 자기 결과·섞기 무게·컴포넌트 transform(scale 포함),
+// 진행을 끈 컴포넌트는 빈 결과·0, 묶은 follower는 leader 결과(자기 결과가 비어 있어도)·자기 섞기
+// 무게, 묶은 뒤 leader를 떼면 빈 결과·0, 결과가 없으면 0이다.
+TEST(SkeletalMeshClothSim_LeaderRenderValues) {
+    ClothSimRig rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle leader = rig.AddMesh(ClothSimAllLods);
+    const ObjectHandle follower = rig.AddMesh(ClothSimAllLods);
+    const ObjectHandle other = rig.AddMesh(ClothSimAllLods);
+    REQUIRE(!leader.IsNull() && !follower.IsNull() && !other.IsNull());
+    CHECK(rig.With(leader, [](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.SetRelativeScale(ClothLeadScale));
+        CHECK(c.SetClothBlendWeight(ClothLeadLeaderBlend));
+    }));
+    CHECK(rig.With(follower, [](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.SetClothBlendWeight(ClothLeadFollowerBlend));
+    }));
+    REQUIRE(ClothLeadFollow(rig, follower, leader));
+    REQUIRE(ClothLeadBind(rig, follower));
+
+    // 첫 진행 전에는 결과가 없다.
+    ClothSimulationUpdate update(rig.fixture.allocator);
+    REQUIRE(ClothLeadUpdate(rig, leader, update));
+    CHECK(update.results.IsEmpty());
+    CHECK(update.blendWeight == 0.0f);
+    CHECK(update.componentToWorld.scale == ClothLeadScale);
+    REQUIRE(ClothLeadUpdate(rig, follower, update));
+    CHECK(update.results.IsEmpty());
+    CHECK(update.blendWeight == 0.0f);
+
+    rig.Frames(ClothSimFirstResultFrames);
+    Array<Vec3> leaderPositions(rig.fixture.allocator);
+    REQUIRE(ClothLeadPositions(rig, leader, leaderPositions));
+    REQUIRE(!leaderPositions.IsEmpty());
+    REQUIRE(ClothLeadUpdate(rig, leader, update));
+    REQUIRE(update.results.Size() == 1);
+    CHECK(ClothLeadSame(update.results[0].positions.View(), leaderPositions.View()));
+    CHECK(update.blendWeight == ClothLeadLeaderBlend);
+    CHECK(update.componentToWorld.scale == ClothLeadScale);
+
+    // 묶은 follower: 자기 결과는 비어 있고 렌더 값은 leader 결과다.
+    Array<Vec3> followerPositions(rig.fixture.allocator);
+    CHECK(ClothLeadPositions(rig, follower, followerPositions));
+    CHECK(followerPositions.IsEmpty());
+    REQUIRE(ClothLeadUpdate(rig, follower, update));
+    REQUIRE(update.results.Size() == 1);
+    CHECK(ClothLeadSame(update.results[0].positions.View(), leaderPositions.View()));
+    CHECK(update.blendWeight == ClothLeadFollowerBlend);
+    CHECK(update.componentToWorld.scale == Vec3d::One());
+
+    // 진행을 끈 컴포넌트는 결과가 남아 있어도 빈다.
+    Array<Vec3> otherPositions(rig.fixture.allocator);
+    REQUIRE(ClothLeadPositions(rig, other, otherPositions));
+    REQUIRE(!otherPositions.IsEmpty());
+    CHECK(rig.With(other,
+                   [](SkeletalMeshComponent& c) noexcept { c.SetDisableClothSimulation(true); }));
+    REQUIRE(ClothLeadUpdate(rig, other, update));
+    CHECK(update.results.IsEmpty());
+    CHECK(update.blendWeight == 0.0f);
+
+    // 묶은 뒤 leader를 떼면 빈다. 진행을 다시 켜 자기 결과가 생겨도 묶여 있으면 빈다(3 갈래는
+    // 묶임이 거짓일 때만).
+    REQUIRE(ClothLeadFollow(rig, follower, ObjectHandle{}));
+    REQUIRE(ClothLeadUpdate(rig, follower, update));
+    CHECK(update.results.IsEmpty());
+    CHECK(update.blendWeight == 0.0f);
+    CHECK(rig.With(follower, [](SkeletalMeshComponent& c) noexcept {
+        c.SetDisableClothSimulation(false);
+        CHECK(c.IsClothBoundToLeaderComponent());
+    }));
+    rig.Frames(ClothSimFirstResultFrames);
+    REQUIRE(ClothLeadPositions(rig, follower, followerPositions));
+    REQUIRE(!followerPositions.IsEmpty());
+    REQUIRE(ClothLeadUpdate(rig, follower, update));
+    CHECK(update.results.IsEmpty());
+    CHECK(update.blendWeight == 0.0f);
+}
+
+// 묶은 follower의 기다림은 leader의 진행 중 작업까지 합류한다(13.5.3절 — worker 갈래). 기다림
+// 꺼짐이면 LateUpdate의 leader 결과는 앞 프레임 것이고 follower 기다림 뒤 그 자리에서 바뀐다.
+TEST(SkeletalMeshClothSim_LeaderJoin) {
+    SystemAllocator schedulerAllocator;
+    WorkerScheduler scheduler(schedulerAllocator);
+    REQUIRE(scheduler.Start(ClothSimSchedulerConfig(ClothSimInFlight)));
+    {
+        ClothSimRig rig(true, &scheduler);
+        REQUIRE(rig.ready);
+        ClothSimProbe probe;
+        probe.mesh = rig.AddMesh(ClothSimAllLods);
+        ObjectHandle follower = rig.AddMesh(ClothSimAllLods);
+        REQUIRE(!probe.mesh.IsNull() && !follower.IsNull());
+        REQUIRE(ClothLeadFollow(rig, follower, probe.mesh));
+        REQUIRE(ClothLeadBind(rig, follower));
+        probe.context = &follower;
+        REQUIRE(rig.AddObserver(probe));
+        rig.Frames(ClothSimFirstResultFrames);
+
+        probe.late = [](World& world, ClothSimProbe& p) noexcept {
+            ++p.calls;
+            Vec3 before;
+            Vec3 after;
+            bool beforeFound = false;
+            bool afterFound = false;
+            const ObjectHandle bound = *static_cast<const ObjectHandle*>(p.context);
+            CHECK(world.With<SkeletalMeshComponent>(p.mesh, [&](SkeletalMeshComponent& c) noexcept {
+                beforeFound = ClothSimPeek(c, ClothSimFreeVertex, before);
+            }));
+            CHECK(world.With<SkeletalMeshComponent>(bound, [](SkeletalMeshComponent& c) noexcept {
+                c.WaitForExistingParallelClothSimulation();
+            }));
+            CHECK(world.With<SkeletalMeshComponent>(p.mesh, [&](SkeletalMeshComponent& c) noexcept {
+                afterFound = ClothSimPeek(c, ClothSimFreeVertex, after);
+            }));
+            p.found = beforeFound && afterFound && !(after == before);
+            p.late = nullptr;
+        };
+        rig.Frames(1);
+        CHECK(probe.calls == 1);
+        CHECK(probe.found);
+    }
+
+    CHECK(scheduler.Shutdown());
+}
+
+// 되돌림(13.5.2절): leader 메시가 없으면 결과를 모두 비운다. leader 메시에 천 기준 본이 없으면(다른
+// 이름 pool — 본 표가 모두 −1) 결과가 비고 Warning은 인스턴스마다 한 번이다.
+TEST(SkeletalMeshClothSim_LeaderWriteback) {
+    ClothLeadLogs logs;
+    LogInstallScope installed(logs.logs);
+    ClothSimRig rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle bare = rig.AddBareMesh();
+    const ObjectHandle follower = rig.AddMesh(ClothSimAllLods);
+    REQUIRE(!bare.IsNull() && !follower.IsNull());
+    REQUIRE(ClothLeadFollow(rig, follower, bare));
+    rig.Frames(ClothLeadBareFrames);
+    // 천이 모든 LOD에 있으니 follower LOD가 메시 LOD 안이면 진행한다(빈 결과는 되돌림 때문이다).
+    CHECK(rig.With(follower, [](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.PredictedLod() >= 0);
+        CHECK(c.PredictedLod() < static_cast<int32>(ClothSimLods));
+    }));
+    Array<Vec3> positions(rig.fixture.allocator);
+    CHECK(ClothLeadPositions(rig, follower, positions));
+    CHECK(positions.IsEmpty());
+    CHECK(logs.Pumped() == 0);
+
+    // 대조: leader를 떼면 같은 follower가 다시 결과를 낸다.
+    REQUIRE(ClothLeadFollow(rig, follower, ObjectHandle{}));
+    rig.Frames(ClothSimFirstResultFrames);
+    CHECK(ClothLeadPositions(rig, follower, positions));
+    CHECK(!positions.IsEmpty());
+
+    {
+        SkinnedAssets foreign(rig.fixture);
+        REQUIRE(foreign.ready);
+        const ObjectHandle leader = rig.AddBareMesh();
+        REQUIRE(!leader.IsNull());
+        REQUIRE(rig.ApplyShared(leader, VillainAsset,
+                                foreign.ReadWithLods(rig.fixture.allocator, ClothSimLods)));
+        REQUIRE(ClothLeadFollow(rig, follower, leader));
+        rig.Frames(ClothLeadWarningFrames);
+        CHECK(ClothLeadPositions(rig, follower, positions));
+        CHECK(positions.IsEmpty());
+        CHECK(logs.Pumped() == 1);
+        // foreign 이름 pool을 쥔 메시 사본을 그 pool보다 먼저 놓는다.
+        rig.fixture.world.Reset();
+    }
 }
 
 } // namespace rocks::test::skeletal_mesh_cloth_simulation_tests_file

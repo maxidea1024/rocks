@@ -34,8 +34,10 @@ public:
     PropertyBagLayouts& operator=(const PropertyBagLayouts&) = delete;
 
     // descs 서술 목록의 묶음 struct lease를 준다(PropertyBagLayoutOf로 배치를 읽는다). 생성
-    // 스레드에서는 없으면 검사한 뒤 등록하고, 끝에 Collect를 부른다. 생성 스레드 밖에서는 이미
-    // 등록된 배치만 연다.
+    // 스레드에서는 없으면 검사한 뒤 등록하고, 끝에 Collect를 부른다. 멤버 형식이 RegisterRevision된
+    // 낡은 배치(HoldsRetiredType)는 다시 쓰지 않고 새 멤버 모양으로 묶음 struct의 새 revision을
+    // 등록한다(리플렉션 B9n4c — 옛 묶음은 옛 배치를 계속 쓴다). 생성 스레드 밖에서는 이미 등록된
+    // 낡지 않은 배치만 연다.
     //
     // 오류(reason에 사유):
     //   InvalidArgument — 이름(NameEmpty·NameInvalidCharacters), 종류 범위 밖(UnknownType), id 0
@@ -46,7 +48,7 @@ public:
     //   NotFound        — enum·struct·클래스 미등록(TypeNotFound)
     //   Unsupported     — 컨테이너(ContainerPending — SR0a2에서 연다)
     //   CapacityExceeded — 속성 수 상한(TooManyProperties)
-    //   WrongThread     — 생성 스레드 밖에서 등록되지 않은 배치(LayoutNotRegistered)
+    //   WrongThread     — 생성 스레드 밖에서 등록되지 않았거나 낡은 배치(LayoutNotRegistered)
     //   그 밖           — 등록·할당 오류
     //
     // 사용 예:
@@ -56,11 +58,12 @@ public:
                               PropertyBagError* reason = nullptr) noexcept;
 
     // lease가 0인 배치를 거둔다(Unregister가 성공한 배치만 표에서 빼고 해제한다 — 그사이 lease가
-    // 생겨 Busy면 건너뛴다). 거둔 수를 돌려준다. 생성 스레드 전용(WrongThread)이다. 다시 들어오면
-    // 0이다(Unregister 안에서 불러도 안전하다).
+    // 생겨 Busy면 건너뛴다). 새 revision으로 바뀐 옛 배치(B9n4c)는 CollectRetired가 그 레코드를
+    // 회수한 뒤에 뺀다. 거둔 수를 돌려준다. 생성 스레드 전용(WrongThread)이다. 다시 들어오면 0이다
+    // (Unregister 안에서 불러도 안전하다).
     Result<usize> Collect() noexcept;
 
-    // 표의 배치 수다(생성 스레드 — 거두지 않은 lease 0 배치 포함).
+    // 표의 배치 수다(생성 스레드 — 거두지 않은 lease 0 배치와 옛 묶음이 쥔 옛 revision 배치 포함).
     usize Count() const noexcept {
         return records_.Size();
     }
@@ -79,13 +82,17 @@ public:
     static Guid IdFromName(StringView name) noexcept;
 
 private:
-    // descs를 검사하고 배치를 만들어 등록한다(실패하면 아무것도 남기지 않는다).
+    // descs를 검사하고 배치를 만들어 등록한다(실패하면 아무것도 남기지 않는다). stale이 있으면 그
+    // 기록의 새 revision으로 등록한다(B9n4c — 성공하면 stale은 retired가 된다).
     Result<UniquePtr<PropertyBagLayout>> Build(Span<const PropertyBagPropertyDesc> descs,
-                                               TypeId type, PropertyBagError& reason) noexcept;
+                                               TypeId type, PropertyBagLayout* stale,
+                                               PropertyBagError& reason) noexcept;
 
     TypeRegistry& types_;
     Allocator& allocator_;
     Array<UniquePtr<PropertyBagLayout>> records_;
+    // records_ 중 retired 기록 수다(0이면 Collect가 옛 revision 갈래를 돌지 않는다).
+    usize retiredCount_ = 0;
     bool collecting_ = false;
 };
 
