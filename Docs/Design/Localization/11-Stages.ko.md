@@ -125,7 +125,9 @@ LZ5도 하위 단계로 나눈다(2026-12-16). 메타데이터(LZ5a)는 현지�
 | LZ5c1 | 인스펙터 Text 편집기(6.4절 "LZ5c1 구현 규칙"): 원문 편집(번역은 메뉴·툴팁에 읽기 전용), 코드 문구 고르기·Unlink·번역하지 않음, 확정 때 서식 검사와 무작위 id 발급, 같은 에셋 안 같은 id 원문 편집의 새 id — 편집 명령 `SetText`(EditorBackend)·값 칸(Inspector)·`CopyCodeTextRegistry`(Strata 세션과 맞춤) |
 | LZ5c2a1 | 복제 쓰기의 에셋 문구 재발급 — 패키지 객체 그래프(6.4절 "LZ5c2 구현 규칙"): 저장 hook `FieldCodecHooks::SubstituteTextId`, `WriteTextValue`가 문맥을 받음, 패키지 복제·ID 수정 쓰기가 한 쓰기 안 같은 옛 id → 같은 새 id로 재발급, 클래스 소유 문구(차이 쓰기 기준의 같은 자리가 같은 id)는 그대로 |
 | LZ5c2a2 | 값 그래프 본문(레벨·Prefab) 복제의 재발급: 복제 hook이 임시 객체 id를 바꾼 뒤 revision·인코딩, 에셋 문구가 있으면 bulk 그대로 복사 지름길을 타지 않음(본문 소유 쪽과 맞춘 뒤) |
-| LZ5c2b | Prefab 인스턴스 덮어쓰기의 새 id: 문서 hook으로 물려받은 Text id를 묻고 `SetText`가 새 id(Prefab 쪽 구조 확인 뒤) |
+| LZ5c2b1 | Prefab 인스턴스 덮어쓰기의 새 id — 편집 쪽(6.4절 "LZ5c2b" 구현): `EditDocument::InheritedTextId`, `WorldDocument` 등록 hook `WorldInheritedTextHook`, `SetText`가 지금 id = 물려받은 id면 새 id |
+| LZ5c2b2 | 원형 질의 PrefabEditor `FindPrefabInheritedTextId`(Prefab 담당 세션)와 등록(편집 World에 PrefabWorld를 두는 Strata 레벨 편집 단계) |
+| LZ5c2b3 | Prefab 에셋 문서(변형 Prefab이 기반 원형에서 물려받은 Text)의 `InheritedTextId` — 에셋 문서가 Prefab 편집을 맡을 때(후속) |
 | LZ5c2c | 다른 에셋으로 붙여 넣기의 재발급(클립보드 출처 에셋 id) — Text를 옮기는 클립보드 경로가 생길 때 그 단계가 따른다(지금 경로 없음) |
 | LZ5c3 | 에셋 문구 수집(`en/Assets/`)·`text-check`의 에셋 간 같은 id 오류·CodeLiteral 키 없음 오류·`text-fix-ids`(미리보기·`--apply`·`--keep`) |
 | LZ5d | 언어별 에셋 판(6.5절): `Content/Localized/<언어>/` 경로 해석기(언어 사슬 순, 언어를 바꾸면 해석 cache만 다시), 형식 불일치 쿠킹 오류, `text-check --assets`, 지정 언어 판만 쿠킹(에셋 세션과 맞춤) |

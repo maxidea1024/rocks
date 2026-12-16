@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <EditorBackend/Documents/DocumentId.h>
 #include <EditorBackend/Documents/DocumentListener.h>
@@ -7,6 +8,7 @@
 #include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/Transactions/TransactionListener.h>
 #include <Meta/EditorMetadata.h>
+#include <Meta/PropertyPathSchema.h>
 #include <Object/EditObjects.h>
 
 namespace rocks::editor {
@@ -153,6 +155,23 @@ public:
         (void)path;
         (void)value;
         return Result<void>::Success();
+    }
+
+    // 대상 target의 자리 path(Text 필드)가 물려받은 에셋 문구 id를 돌려준다(Docs/Design/
+    // Localization 6.4절 "LZ5c2b" — Prefab 인스턴스가 원형에서 물려받은 값). 물려받지 않았으면 null
+    // Guid다. 편집 명령 SetText가 id를 둘 수 있는 대상에만 묻고, 지금 id와 같으면 새 id를 준다.
+    // 기본은 null Guid(물려받는 값이 없는 문서)이고, World 문서는 등록
+    // hook(WorldInheritedTextHook)으로 답한다. 오류: 구현의 오류(예: 원형 본문을 읽지 못함
+    // CorruptData, 할당 실패 OutOfMemory) — 그 명령이 그 오류로 실패하고 아무것도 쓰지 않는다.
+    //
+    // 사용 예:
+    //   auto inherited = document.InheritedTextId(target, path);
+    //   if (!inherited) { return inherited.Error(); }
+    //   const bool fresh = inherited.Value() == currentId;
+    virtual Result<Guid> InheritedTextId(ObjectHandle target, PropertyPath path) const noexcept {
+        (void)target;
+        (void)path;
+        return Result<Guid>::Success(Guid{});
     }
 
     // revision 구독자를 더한다(이미 있으면 InvalidArgument, 할당 실패 OutOfMemory). Remove까지
