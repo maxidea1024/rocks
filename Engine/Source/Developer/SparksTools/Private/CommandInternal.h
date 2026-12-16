@@ -187,8 +187,9 @@ Result<void> CompileContext(CommandContext& context, CompilationStage stage) noe
 // (`ids` 본문 — 7.2절). text에 manifest마다 `<경로>: N new, R renamed` 줄(은퇴가 있으면
 // `, T retired`)을 붙인다. verified가 있으면 확인 컴파일을
 // 거기에 남긴다. 종료 코드를 돌려준다.
-int32 IssueIds(CommandContext& context, StringBuilderBase& text,
-               VerifiedCompile* verified) noexcept;
+// issuePending이 거짓이면(남은 진단이 있는 ids) 은퇴만 쓰고 확인 컴파일을 하지 않는다(32.115절).
+int32 IssueIds(CommandContext& context, StringBuilderBase& text, VerifiedCompile* verified,
+               bool issuePending = true) noexcept;
 
 // 명령 본문이다. text에는 진단이 붙어 있고 본문이 표준 출력 내용을 더 붙인다. 종료 코드를
 // 돌려준다.

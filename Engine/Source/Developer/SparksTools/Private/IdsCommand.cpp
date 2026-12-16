@@ -46,10 +46,12 @@ uint32 PackageOf(const CommandContext& context, StringView key) noexcept {
     return NoPackage;
 }
 
-// 편집할 패키지마다 기존 항목과 대상 경로를 채운다. 값은 계속하면 ExitSuccess, 아니면 종료 코드.
-int32 PrepareEdits(CommandContext& context, Array<PackageEdit>& edits) noexcept {
+// 편집할 패키지마다 기존 항목과 대상 경로를 채운다(issuePending이면 발급 대기 패키지도). 값은
+// 계속하면 ExitSuccess, 아니면 종료 코드.
+int32 PrepareEdits(CommandContext& context, Array<PackageEdit>& edits, bool issuePending) noexcept {
     const Span<const WorkspaceFile> files = context.workspace.Files();
-    for (uint32 index = 0; index < context.compilation.PendingIdCount(); ++index) {
+    const uint32 pendingCount = issuePending ? context.compilation.PendingIdCount() : 0;
+    for (uint32 index = 0; index < pendingCount; ++index) {
         const uint32 package = PackageOf(context, context.compilation.PendingIdAt(index).name);
         if (package == NoPackage) {
             return ReportProblem(context, StringView(),
@@ -117,7 +119,7 @@ int32 PrepareEdits(CommandContext& context, Array<PackageEdit>& edits) noexcept 
 
 // 대기를 세 차례로 적용한다: type rename(멤버 승계), 멤버 rename, 새 발급. 값은 계속하면
 // ExitSuccess, 아니면 종료 코드.
-int32 ApplyPending(CommandContext& context, Array<PackageEdit>& edits) noexcept {
+int32 ApplyPending(CommandContext& context, Array<PackageEdit>& edits, bool issuePending) noexcept {
     const Compilation& compilation = context.compilation;
     // 은퇴(f4-D2)는 발급 전이다: 은퇴한 이름은 새 발급이 다시 쓰지 못한다(S1007).
     for (const RetireTarget& target : context.retireTargets) {
@@ -130,8 +132,9 @@ int32 ApplyPending(CommandContext& context, Array<PackageEdit>& edits) noexcept 
         ++edit.retired;
     }
 
+    const uint32 pendingCount = issuePending ? compilation.PendingIdCount() : 0;
     for (uint32 pass = 0; pass < 3; ++pass) {
-        for (uint32 index = 0; index < compilation.PendingIdCount(); ++index) {
+        for (uint32 index = 0; index < pendingCount; ++index) {
             const PendingId pending = compilation.PendingIdAt(index);
             const bool type = pending.kind == "type";
             const bool rename = !pending.formerName.IsEmpty();
@@ -437,21 +440,31 @@ int32 ResolveRetire(CommandContext& context) noexcept {
 }
 
 int32 RunIds(CommandContext& context, StringBuilderBase& text) noexcept {
+    // 발급은 오류가 없는 컴파일에서만 한다(SparksBytecode 6.1절 — 오류가 있으면 이름이 흔들린다).
+    // 은퇴는 남은 진단과 무관하게 쓴다: 대상은 S1005가 성립한 항목(그 모듈이 오류 없이 판정됨)이다
+    // (32.115절). 쓰지 못하면 고친 진단이 아니므로 다시 연다.
+    const bool clean = OpenDiagnosticCount(context) == 0;
+    const bool retiring = !context.retireTargets.IsEmpty();
+    StringBuilder<OutputInlineBytes> lines(context.allocator);
+    int32 code = clean ? ExitSuccess : ExitFailure;
+    if (retiring || (clean && context.compilation.PendingIdCount() != 0)) {
+        const int32 issued = IssueIds(context, lines, nullptr, clean);
+        if (issued != ExitSuccess) {
+            context.settled.Clear();
+            context.settledCount = 0;
+            code = issued;
+        }
+    } else if (clean) {
+        lines.Append("no pending IDs\n");
+    }
+
     AppendSummary(text, context);
-    if (OpenDiagnosticCount(context) != 0) {
-        return ExitFailure; // 오류가 있는 컴파일에서는 발급하지 않는다(SparksBytecode 6.1절)
-    }
-
-    if (context.compilation.PendingIdCount() == 0 && context.retireTargets.IsEmpty()) {
-        text.Append("no pending IDs\n");
-        return ExitSuccess;
-    }
-
-    return IssueIds(context, text, nullptr);
+    text.Append(lines.View());
+    return code;
 }
 
-int32 IssueIds(CommandContext& context, StringBuilderBase& text,
-               VerifiedCompile* verified) noexcept {
+int32 IssueIds(CommandContext& context, StringBuilderBase& text, VerifiedCompile* verified,
+               bool issuePending) noexcept {
     VerifiedCompile local(context.allocator);
     VerifiedCompile& checked = verified != nullptr ? *verified : local;
     Array<PackageEdit> edits(context.allocator);
@@ -461,22 +474,26 @@ int32 IssueIds(CommandContext& context, StringBuilderBase& text,
         }
     }
 
-    const uint32 work =
-        context.compilation.PendingIdCount() + static_cast<uint32>(context.retireTargets.Size());
+    const uint32 work = (issuePending ? context.compilation.PendingIdCount() : 0) +
+                        static_cast<uint32>(context.retireTargets.Size());
     if (!EmitProgress(context, "issue", 0, work)) {
         return ExitError;
     }
 
-    if (const int32 code = PrepareEdits(context, edits); code != ExitSuccess) {
+    if (const int32 code = PrepareEdits(context, edits, issuePending); code != ExitSuccess) {
         return code;
     }
 
-    if (const int32 code = ApplyPending(context, edits); code != ExitSuccess) {
+    if (const int32 code = ApplyPending(context, edits, issuePending); code != ExitSuccess) {
         return code;
     }
 
-    if (const int32 code = Verify(context, edits, checked); code != ExitSuccess) {
-        return code;
+    // 확인 컴파일은 오류 없는 컴파일에서만이다(남은 진단이 있는 은퇴만 쓰기는 확인할 깨끗한 결과가
+    // 없다 — 은퇴는 S1005가 성립한 항목에 표지만 세우므로 새 진단을 만들지 않는다, 32.115절).
+    if (issuePending) {
+        if (const int32 code = Verify(context, edits, checked); code != ExitSuccess) {
+            return code;
+        }
     }
 
     // manifest 진단 경로 byte 순으로 쓴다(출력 순서가 인자 순서와 무관 — T4).

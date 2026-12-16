@@ -2,6 +2,8 @@
 
 이 문서는 Sparks 언어 코어의 LC8(도구)을 정한다: CLI `sparks`(`check`·`dump`·`build`·`ids`·`fmt`·`test`), 공식 formatter, `@test` 실행기, 언어 서버 `sparks-lsp`(진단·의미 강조 → 자동완성·hover·정의 이동·빠른 수정·서식). 언어 의미·진단 형식은 SparksLanguage(SL) §8.1·§13이 정본이고, 이 문서는 그것을 어떤 모듈·프로그램·형식으로 실현하는지 정한다. 선행은 표준 입출력 API(SparksEngineIntegration SE-B7)뿐이며 LC8a가 함께 만든다.
 
+- 개정 28(2026-12-16): 7.6절 — 은퇴는 남은 진단과 무관하게 쓰고(발급·확인 컴파일만 막는다), 고친 진단은 쓴 뒤에만 뺀다. 패키지 밖 링크는 note 줄로 알리고 따라가지 않는다(패키지 안만 오류). ids result는 발급 수를 늘 싣는다(ScriptRuntime 36장 32.115절).
+- 개정 27(2026-12-16): 7.6절 — `--json`(JSON Lines 구조 출력), `ids --retire <kind>:<키>`(S1005 항목 은퇴), 훑기의 링크 거부(ScriptRuntime 36장 32.112절 EI6f4a). 7.2절의 "ids는 발급 대기만 처리한다"에 은퇴를 더한다.
 - 개정 26(2026-12-16): 7.5절 — 목록 수정 시각은 작업 공간을 읽기 전에 잡은 시각(compile 시작)이다(새로 쓴 목록도 — compile 도중 저장한 원천이 목록보다 늦게 남는다, ScriptRuntime 35장 32.97절 EI6f2a 리뷰).
 - 개정 25(2026-12-16): 7.5절 — 목록 내용이 같아 다시 쓰지 않을 때도 목록의 수정 시각을 지금으로 바꾼다(목록 시각이 "마지막 성공한 compile"을 뜻한다 — 편집기 Tryout의 원천보다 오래됨 판정, ScriptRuntime 35장 32.94절 EI6f1 리뷰 S1).
 - 개정 24(2026-12-15): 7.5절 — 목록 항목의 `file`은 목록 파일 폴더 기준 상대 경로이고 `--out`은 목록 폴더이거나 그 아래여야 한다(적재 쪽이 목록 하나로 모듈을 찾는다 — ScriptRuntime 34장 32.92절 EI6e2).
@@ -150,6 +152,18 @@ Rocks.Build compile action(ScriptRuntime 33장 32.83절)이 쓰는 모드다. �
   - 목록의 수정 시각은 작업 공간을 읽기 전에 잡은 시각으로 찍는다(개정 26 — 새로 쓴 목록도, compile 도중 저장한 원천이 목록보다 늦게 남아 원천보다 오래됨으로 보이게). `program unchanged`여도 그렇다(개정 25 — 목록 시각은 마지막 성공한 compile 시각이다. 주석만 고친 저장도 원천보다 오래된 목록으로 보이지 않게). 바꾸지 못하면 "cannot update the file time"과 1이다.
   - 경로가 없으면(개정 23) 작업 공간을 읽지 않고 빈 프로그램(`"modules": []`)을 쓰고 정리한다(`0 errors in 0 modules`). 경로를 줬는데 패키지가 없으면 지금처럼 오류다(`no package found`). 관리 출력이 아닌 명령은 지금처럼 `no path given`이다.
 - **사용법 오류:** `'--program' is only for 'build'`, `'build' takes one --program`, `'--program' needs a file`, `'--issue-ids' is only for 'build'`, `'--issue-ids' is given twice`, `'--out' must be the folder of the --program file or a folder below it`(개정 24 — 작업 공간을 읽기 전에 본다).
+
+### 7.6 구조 출력·은퇴·링크 거부(개정 27 — EI6f4a)
+
+편집기 저장 compile이 진단·진행을 구조로 받고 S1005를 편집기에서 고치기 위한 도구 쪽 계약이다. 결정과 근거는 ScriptRuntime 36장 32.112절(f4-D1–D3)이 정본이고, 여기에는 도구 계약만 적는다.
+
+- **`--json`(`check`·`build`·`ids`만 — 다른 명령은 사용법 오류, 두 번도 사용법 오류):** 표준 출력이 JSON Lines다(compact 객체 한 줄씩). 글 줄은 쓰지 않고 표준 오류는 글 그대로다.
+  - `{"kind":"progress","stage":"load|compile|issue|write","done":k,"total":n}`: 단계 경계(0/n·n/n)와 `write`의 모듈마다다. 그 자리에서 쓴다(`CommandOutput::WriteOutput`은 돌아오기 전에 대상에 넘긴다). `load`는 total 0(모름)이다.
+  - `{"kind":"diagnostic","code","name","path","line","column","endLine","endColumn","message","explanation","fix","actions"}`: 글 출력과 같은 순서다. `path`는 작업 폴더 기준 절대 경로이고 구분자는 `/`다. 위치는 1부터, 열은 code point, 끝은 범위 뒤 위치다. span 없는 진단은 위치 넷이 없고, 빈 `explanation`·`fix`와 없는 `actions`도 키가 없다. S1005는 `actions:[{"kind":"retireId","entry":"<kind>:<manifest 키>"}]`를 단다(진단 범위 시작에 `name` 값이 있는 manifest 항목).
+  - `{"kind":"result","command","diagnostics","modules",...}`: 본문까지 간 실행의 마지막 줄이다(종료 0·진단·본문의 1). `build`는 `written`과, `--program`이면 `program`(`changed`·`unchanged`)·`removed`다. `ids`는 늘, `build --issue-ids`는 발급까지 갔을 때 `issued`·`renamed`·`retired`다. 사용법 오류(2), 본문 전 작업 공간 오류(1), 입출력·할당 오류(3)에는 result가 없다.
+- **`ids --retire <kind>:<키>`(반복 — 같은 항목 두 번은 사용법 오류):** kind는 `type`·`field`·`subobject`·`enumCase`다. 항목마다 이 컴파일이 S1005로 알린 manifest 항목이어야 한다. 아니면 `<manifest>: cannot retire <kind> <키>: <사유>`(사유 `there is no such entry`·`it is already retired`·`it is not reported as lost (still declared, named by @formerly, or its module has errors)`)로 종료 1이고, 아무것도 쓰지 않는다. 은퇴는 남은 진단과 무관하게 쓴다(개정 28). 남은 진단이 없으면 은퇴(`retired: true`)가 발급 대기 처리보다 먼저 같은 편집에 들어가고 확인 컴파일을 한다. 남은 진단이 있으면 은퇴만 쓰고 종료 1이다(발급·확인 컴파일 없음). 잠금·교체 규칙은 7.2절 그대로다. 은퇴한 항목의 S1005는 쓰기가 성공했을 때만 출력과 수에서 빠진다. 결과 줄은 `<manifest>: N new, R renamed, T retired`다(T가 0이면 `, T retired`가 없다 — 지금 줄 그대로).
+- **링크:** `Workspace::Walk`는 숨은 이름(`.`로 시작)이 아닌 링크를 종류와 상관없이 따라가지 않는다. 패키지 안이면 `<경로>: the Sparks tools do not follow links inside a Sparks package`로 종료 1이고, 패키지를 찾는 폴더면 `sparks: note: <경로>: a link outside the Sparks packages is not followed`를 stderr에 쓰고 계속한다(개정 28). 인자로 받은 경로 자체는 보지 않는다.
+- **시험:** `SparksToolsJsonRetireTests.cpp` — check JSON 줄(진행·진단 위치·빠른 수정·파일 전체 진단·result), build result(written·program 두 번째는 unchanged·진단 있는 build), 사용법 오류, 은퇴 양성(글·JSON)·음성(없는 항목·다른 kind·아직 선언·다른 패키지·모듈 오류 — 아무것도 쓰지 않음), 폴더·파일 링크 거부와 숨은 링크(링크를 만들 수 없는 호스트는 NOTE 줄).
 
 ## 8. LC8c 설계(개정 5)
 
