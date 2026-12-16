@@ -30,8 +30,6 @@ constexpr ThemeSlot SeriesSlots[] = {ThemeSlot::AccentBlue,   ThemeSlot::AccentG
 // 영역 채움 알파·축 글자와 축 사이 간격·범례 항목 간격(px)이다.
 constexpr float AreaFillAlpha = 0.35f;
 constexpr float GridThickness = 1;
-// 비AA 선 화소 중심(UE GraphTrack +0.5 px)이다.
-constexpr float PixelCenter = 0.5f;
 
 Brush Solid() noexcept {
     Brush brush;
@@ -920,8 +918,6 @@ Result<void> XYChart::OnPaint(PaintList& list, int32 layer) const noexcept {
     const Vec2 plotSize = plot.max - plot.min;
     const Geometry plotGeometry =
         geometry.MakeChild(plotSize, {1, 0, 0, 1, plot.min.x, plot.min.y}, {}, {});
-    const Geometry pixelGeometry = geometry.MakeChild(
-        plotSize, {1, 0, 0, 1, plot.min.x + PixelCenter, plot.min.y + PixelCenter}, {}, {});
     auto painted = list.TryAddBrush(plotGeometry, Solid(), theme.Get(ThemeSlot::Recessed), layer);
     // 격자선: y 눈금마다 가로, x 큰 눈금마다 세로(White25)다.
     const LinearColor grid = theme.Get(ThemeSlot::White25);
@@ -932,7 +928,7 @@ Result<void> XYChart::OnPaint(PaintList& list, int32 layer) const noexcept {
 
         const float y = math::Round(plotSize.y - tick.pixel);
         const Vec2 line[] = {{0, y}, {plotSize.x, y}};
-        painted = list.TryAddLines(pixelGeometry, line,
+        painted = list.TryAddLines(plotGeometry, line,
                                    {.color = grid, .thickness = GridThickness, .antialias = false},
                                    layer);
     }
@@ -944,7 +940,7 @@ Result<void> XYChart::OnPaint(PaintList& list, int32 layer) const noexcept {
 
         const float x = math::Round(tick.pixel);
         const Vec2 line[] = {{x, 0}, {x, plotSize.y}};
-        painted = list.TryAddLines(pixelGeometry, line,
+        painted = list.TryAddLines(plotGeometry, line,
                                    {.color = grid, .thickness = GridThickness, .antialias = false},
                                    layer);
     }
@@ -992,8 +988,8 @@ Result<void> XYChart::OnPaint(PaintList& list, int32 layer) const noexcept {
             for (usize first = begin; drawn && first + 1 < end; first += MaxPaintLinePoints - 1) {
                 const usize count =
                     end - first < MaxPaintLinePoints ? end - first : MaxPaintLinePoints;
-                drawn = list.TryAddLines(series.antialias ? plotGeometry : pixelGeometry,
-                                         line.points.View().Slice(first, count), style, layer);
+                drawn = list.TryAddLines(plotGeometry, line.points.View().Slice(first, count),
+                                         style, layer);
             }
         }
 
@@ -1010,7 +1006,7 @@ Result<void> XYChart::OnPaint(PaintList& list, int32 layer) const noexcept {
     const Vec2 axes[] = {{0, 0},
                          {0, math::Round(plotSize.y) - 1},
                          {math::Round(plotSize.x), math::Round(plotSize.y) - 1}};
-    return list.TryAddLines(pixelGeometry, axes,
+    return list.TryAddLines(plotGeometry, axes,
                             {.color = axis, .thickness = GridThickness, .antialias = false}, layer);
 }
 

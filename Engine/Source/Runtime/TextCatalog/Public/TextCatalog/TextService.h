@@ -158,12 +158,12 @@ public:
     // 파일 변경 하나(경로는 루트 기준)를 본다. 지금 언어 사슬(BuildCultureChain)의 언어 부분 태그
     // 폴더(ko-KR이면 ko·ko-KR·ko-KP, nb면 nb·no — 부모가 다른 언어인 CLDR parentLocales)나 원문
     // 언어 폴더(en…) 바로 아래 .json5 파일, 루트 바로 아래 그 언어 폴더 자체, 그 언어 폴더의
-    // Meta 하위 폴더(메타데이터 — TextCatalogMetadataFolder, 대소문자 무시) 자체와 그 바로 아래
-    // .json5 파일,
+    // Meta 하위 폴더(메타데이터 — TextCatalogMetadataFolder)·Assets 하위 폴더(에셋 문구 —
+    // TextCatalogAssetsFolder, 둘 다 대소문자 무시) 자체와 그 바로 아래 .json5 파일,
     // Overflow·RootRemoved면 재게시 대기를 표시한다(Renamed는 두 경로 모두 본다). 코드 문구
     // 등록부의 소유자(FillCodeTextRegistry)면 원문 언어 폴더(en — 변형 아님) 자체·그 바로 아래
-    // .json5 변경과 Overflow·RootRemoved에 등록부 다시 채우기 대기도 표시한다(en/Meta는 등록부에
-    // 없으므로 아니다). 폴더 이름은 ASCII
+    // .json5 변경과 Overflow·RootRemoved에 등록부 다시 채우기 대기도 표시한다(en/Meta·en/Assets는
+    // 등록부에 없으므로 아니다). 폴더 이름은 ASCII
     // 대소문자를 가리지 않는다. 시험은 이것으로 이벤트를 직접 넣는다. 쿠킹 방식은 아무것도 하지
     // 않는다.
     void NoteFileChange(const platform::DirectoryChange& change) noexcept;
@@ -234,8 +234,8 @@ private:
     static void OnConfigSync(void* context, config::ConfigContext& config) noexcept;
     // FollowCultureSetting의 OnSynced 리스너다.
     void OnSettingsSynced(const config::SyncChanges& changes) noexcept;
-    // path(루트 기준)가 지금 언어나 원문 언어의 번역 파일·언어 폴더이거나 그 Meta 하위 폴더·그
-    // 바로 아래 번역 파일인지다.
+    // path(루트 기준)가 지금 언어나 원문 언어의 번역 파일·언어 폴더이거나 그 Meta·Assets 하위
+    // 폴더·그 바로 아래 번역 파일인지다.
     bool IsWatchedPath(StringView path) const noexcept;
     // path(루트 기준)가 원문 언어 폴더(en — 변형 아님) 자체나 그 바로 아래 번역 파일인지다.
     static bool IsSourceTextPath(StringView path) noexcept;

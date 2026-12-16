@@ -6,6 +6,7 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Platform/File.h>
+#include <TextCatalog/CatalogFiles.h>
 
 // text-sync의 파일 동기화 핵심이다(Docs/Design/Localization 7.3절 "LZ3h 구현 규칙" — 동기화 핵심,
 // LZ3h2). 모은 코드 문구로 루트마다 원문 언어 파일(`en/<domain>.json5`)을 다시 만들고, 언어 파일에
@@ -44,8 +45,9 @@ inline constexpr StringView TextSyncAssetsGeneratedComment =
     "and run text-sync again.";
 
 // 마운트 바로 아래 에셋(`/Game/Hero` — Content 아래 폴더가 없음)의 에셋 문구 domain 이름이다.
-// 논리 경로 구성 요소는 `_`로 시작할 수 없어 폴더 이름과 겹치지 않는다.
-inline constexpr StringView TextSyncAssetsRootDomain = "_Root";
+// 논리 경로 구성 요소는 `_`로 시작할 수 없어 폴더 이름과 겹치지 않는다. catalog 읽기가 받는 이름과
+// 같은 값이다(TextCatalogAssetsRootStem).
+inline constexpr StringView TextSyncAssetsRootDomain = TextCatalogAssetsRootStem;
 
 // Retired.json5의 항목 객체 이름이다.
 inline constexpr StringView TextSyncRetiredMember = "retired";

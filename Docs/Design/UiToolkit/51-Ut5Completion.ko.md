@@ -1,6 +1,6 @@
 ## 51. UT5 판정과 게임 연결(UG)
 
-- 상태: 개정 15(2026-12-17) — 판정과 단계 계획, UG1 세부 설계(51.5절), UG2 세부 설계(51.6절). UG1은 끝났고(6b9b797b1·2ea8614c1), UG2a부터 구현한다.
+- 상태: 개정 16(2026-12-17) — 판정과 단계 계획, UG1 세부 설계(51.5절), UG2 세부 설계(51.6절, c54961791 리뷰 반영). UG1은 끝났고(6b9b797b1·2ea8614c1), UG2a부터 구현한다.
   - 개정 1: 50장으로 UT3가 끝난 뒤 9장 UT5(UiWidget·UiScreens)의 범위·완료 조건을 지금 코드·시험과 맞춰 본 판정이다. Widget 층 객체와 화면 스택은 대부분 있다. 빈자리는 게임 쪽 연결(LocalPlayer 화면 layer·게임 viewport 앞 입력·입력 모드·입력 동작), 파생 WidgetAsset, 검증·쿠킹, 견본, Widget으로 다시 잰 예산이다. 단계 UG1–UG6을 둔다. Designer 기초는 Strata ST12(`WidgetDesigner`)로 넘긴다(결정 — 51.3절).
   - 개정 2(82fcfe1c7 리뷰 반영):
     - Sparks 컨트롤러 행을 더하고, `WidgetController`는 Sparks EI5 UI 단계로 둔다(51.3절 결정 4).
@@ -70,6 +70,12 @@
     - `GameViewportHost::FocusViewport`를 더한다(Tryout ST10e 전).
     - UI가 받은 사건은 UiWorld `GameInputFilter`가 게임 `InputState` 앞에서 거른다. 게임에 준 누름의 놓음은 늘 게임에 준다. Sandbox 입력 다리는 이것을 부르기만 하므로 UG2 선행 요청은 알림으로 바뀐다.
     - 화면 동작의 키는 그 플레이어 PC 평가기 바인딩에서 읽는다(UE `QueryKeysMappedToAction`). 화면 mapping context는 활성 화면 사슬대로 PC에 들고 난다. InputActions·Gameplay API는 바꾸지 않는다.
+  - 개정 16(c54961791·51.6절 리뷰 반영):
+    - viewport 라우팅은 UI가 먼저다. 라우터는 UI가 처리하지 않은 사건만 새 `ScreenInputRouter::RouteUnhandled`로 본다(UE `InputKey` → `ProcessInput`). 개정 15대로 라우터 `Route`를 쓰면 Game 모드에서 화면·HUD 위젯이 포인터 입력을 못 받는다.
+    - UI 라우팅은 World 빌림 밖에서 하고, PC 쪽(무시·Flush·커서·context)은 `PlayerScreenUi::Sync(controller)`가 한 번의 World 빌림에서 적용한다. Flush는 UE처럼 한 프레임 늦춘다.
+    - 누름의 반복·놓음은 그 누름을 받은 쪽을 따른다(UI가 받은 키 반복·패드 단추가 게임 새 누름이 되지 않음 — UE `HeldKeys`).
+    - 컨테이너 여럿을 `AddScreens(container, layer)`로 받고 활성 라우터를 고른다. 영구 capture 잠금 규칙·`WithCapture` 도우미·다시 보일 때 커서 가운데 옮김(`GameViewportHost::SetCursorPosition`)을 더했다. PC 커서 값은 PC가 있는 첫 LocalPlayer의 것이고 PC가 바뀌면 거짓으로 돌아간다.
+    - 화면 `inputMapping`은 WidgetAsset hard 의존으로 정했다(UE hard `TObjectPtr`). PC 교체 뒤 다시 맞춤의 UE 인용을 바로잡고, UE와 다른 점을 한곳에 모았다.
 - 근거: 9장 UT5 행, 5장 Widget 층, 8장 UV7·UV9, [엔진 구현 계획](../EngineImplementationPlan.ko.md) 21.5절, 21장 21.5절(UV7 음성 시험), [Rocks Strata](../RocksStrata/09-Milestones.ko.md) ST12, [Sparks 언어](../SparksLanguage/18-Phases.ko.md) EI5.
 
 ### 51.1 판정(2026-12-16)
@@ -297,25 +303,34 @@ Rocks에서는 세 단계로 나눈다. 각 단계는 이 절을 따른다.
 
 | 단계 | 범위 | 완료 판정 |
 |---|---|---|
-| UG2a | 화면 입력 설정을 UE `FUIInputConfig`로 넓힘, PC 커서 표시, viewport focus 요청, 플레이어별 라우터 소유와 viewport 라우팅 연결(UiScreens·UiWorld) | 시험: 메뉴·modal 화면은 처리하지 않은 키·포인터도 게임에 주지 않음(ToUi), Game 모드 화면은 게임에 줌, 화면 설정이 viewport capture·잠금·커서와 그 PC 이동·시선 무시·Flush에 맞게 적용됨, 커서 표시 규칙 셋, 두 플레이어 라우터가 서로의 입력을 받지 않음 |
-| UG2b | 게임 입력 거르기 `GameInputFilter`(UiWorld)와 Sandbox 입력 다리 연결 | 시험: UI가 받은 사건은 게임 `InputState`에 들어가지 않음, 게임에 준 누름의 놓음은 UI가 받아도 게임에 감, UI로 간 패드 상태는 새 누름 없이 놓음만 감, 장치별 플레이어. Sandbox self-test: UiOnly에서 넣은 W가 pawn에 가지 않고 GameOnly로 돌리면 감 |
+| UG2a | 화면 입력 설정을 UE `FUIInputConfig`로 넓힘, PC 커서 표시, viewport focus 요청, 플레이어별 라우터 소유(컨테이너 여럿)와 viewport 라우팅 연결(UiScreens·UiWorld) | 시험: UI가 먼저 받음(Game 모드 화면·화면 밖 HUD의 위젯도 클릭을 받음), 메뉴·modal 화면은 처리하지 않은 키·포인터도 게임에 주지 않음(ToUi), Game 모드 화면은 처리하지 않은 입력을 게임에 줌, 화면 설정이 viewport capture·잠금·커서와 그 PC 이동·시선 무시·Flush(한 프레임 뒤)에 맞게 적용됨, 커서 표시 규칙과 다시 보일 때 가운데로 옮김, 컨테이너 여럿 중 활성 라우터 고름, PC 교체 뒤 다시 맞춤, 두 플레이어 라우터가 서로의 입력을 받지 않음 |
+| UG2b | 게임 입력 거르기 `GameInputFilter`(UiWorld)와 Sandbox 입력 다리 연결 | 시험: UI가 받은 사건은 게임 `InputState`에 들어가지 않음, 누름의 반복·놓음은 그 누름을 받은 쪽을 따라감(게임에 준 누름의 놓음은 UI가 받아도 게임에 감, UI가 받은 누름의 반복·놓음은 게임에 가지 않음), 게임에 주는 패드 상태는 UI가 가진 단추를 놓일 때까지 가림, 장치별 플레이어. Sandbox self-test: UiOnly에서 넣은 W가 pawn에 가지 않고 GameOnly로 돌리면 감 |
 | UG2c | 화면 동작을 InputActions로(원시 키 mapping 제거, 화면 mapping context·우선순위) | 시험: 화면이 처리한 동작의 키는 게임의 같은 키 동작을 일으키지 않음, 화면이 처리하지 않은 동작은 게임으로 감, 리바인딩한 키로 화면 동작이 따라감, 화면 활성·비활성에 따라 그 화면의 context가 PC 평가기에 들고 남 |
 
 **UG2a 세부.**
 1. **화면 입력 설정.** `ScreenInputConfig`를 UE `FUIInputConfig`의 여섯 값으로 바꾼다: `mode`, `captureMode`(`MouseCaptureMode`), `lockMode`(`MouseLockMode`), `hideCursorDuringCapture`, `ignoreMove`, `ignoreLook`.
-   - `showCursor`·`captureMouse`는 지운다. legacy를 고려하지 않으므로 stable ID를 retire한다. 기본값은 UE 기본 생성자와 같다. 지금 Rocks 기본값(`ignoreMove`·`ignoreLook` 참)은 UE와 달라서 거짓으로 바꾼다.
-   - `MouseCaptureMode`·`MouseLockMode` 열거는 UiWorld에서 UiScreens로 옮긴다. UiScreens는 Gameplay·UiWorld에 기대지 않기 때문이다. UiWorld는 UiScreens를 더 링크한다.
+   - `showCursor`·`captureMouse`는 지운다. legacy를 고려하지 않으므로 stable ID를 retire한다.
+   - 기본값은 UE 기본 생성자와 같다: Menu·NoCapture·DoNotLock(`UIActionRouterTypes.cpp` 684–688행), 숨김 참·무시 거짓(`UIActionBindingHandle.h` 123·126·145행). 지금 Rocks 기본값(`ignoreMove`·`ignoreLook` 참)은 UE와 달라서 거짓으로 바꾼다.
+   - UE 세 인자 생성자(690–704행)처럼 영구 capture면 `LockOnCapture`, 아니면 `DoNotLock`을 고르는 `ScreenInputConfig::WithCapture(mode, captureMode, hideCursorDuringCapture)`를 둔다. 영구 capture 화면이 모르고 잠금 없이 남지 않게 한다.
+   - `MouseCaptureMode`·`MouseLockMode` 열거는 UiWorld에서 UiScreens(`rocks::ui`)로 옮기고 리플렉션 열거(`ROCKS_ENUM`)로 만든다. 저장 속성의 형식이 되기 때문이다. UiWorld의 두 열거는 리플렉션이 아니어서 옮길 stable ID가 없으므로 UiScreens에 새로 등록한다. UiScreens는 Gameplay·UiWorld에 기대지 않으므로 UiWorld가 UiScreens를 더 링크한다.
 2. **`ScreenInputHost` 바꿈**(21.3절 개정).
-   - `SetIgnoreMoveInput`·`SetIgnoreLookInput`·`FlushPressedKeys`는 그대로다.
+   - `SetIgnoreMoveInput`·`SetIgnoreLookInput`·`FlushPressedKeys`는 그대로다. 다만 호스트는 같은 값이 다시 와도 한 번 적용한 것처럼 다뤄야 한다(원하는 값을 든다). 활성 라우터가 바뀌면 새 라우터가 처음부터 다시 적용하기 때문이다(5항).
    - `SetMouseCapture(captured, cursorVisible)`는 `ApplyViewportInput(const ScreenInputConfig&)`로 바꾼다. 라우터는 설정이 바뀔 때마다 이것을 부른다.
-   - 구현(`PlayerScreenUi`)은 UE 1907–1955행과 같다:
-     - viewport 상태에 capture 모드·잠금 모드·capture 중 숨김을 쓴다.
+   - 구현(`PlayerScreenUi`)은 UE 1907–1985행과 같다:
+     - viewport 상태에 capture 모드·잠금 모드·capture 중 숨김을 쓴다. UE는 숨김에 `!ShouldAlwaysShowCursor()`를 곱한다. Rocks에는 늘 커서 보임 설정(가상 포인터)이 없어 숨김 그대로다.
      - 영구 capture 모드면 PC 커서 = `!hideCursorDuringCapture`, viewport focus 요청, 바로 capture(상대 이동)다.
      - 아니면 PC 커서를 켜고 capture를 푼다.
+     - 잠금: 영구 capture면 잠금 모드가 `LockAlways`·`LockOnCapture`이거나 PC 커서가 숨을 때 잠근다. 아니면 `LockAlways`(전체 화면이면 `LockInFullscreen`도)일 때만 잠근다(1925–1950행). PC 커서 때문에 잠그는 것은 이 적용의 한 번 동작이다(`FSceneViewport` capture는 `LockDuringCapture`만 본다 — `SceneViewport.cpp` 748–751행). Rocks viewport는 잠금을 상태에서 계산하므로, 영구 capture이고 PC 커서가 숨는데 잠금 모드가 `DoNotLock`이면 viewport 상태의 잠금 모드를 `LockOnCapture`로 쓴다. capture가 걸린 동안 잠기는 같은 결과다.
+     - 다시 보일 때 가운데로: PC 커서가 숨었다가 이 적용으로 보이게 되면(첫 적용 제외) 커서를 그 플레이어 영역 가운데로 옮긴다(1957–1985행). 라우터 장치가 터치면 옮기지 않는다. 옮기기는 `GameViewportHost::SetCursorPosition(x, y)`(새 순수 가상 — Sandbox는 `Window::SetCursorPosition`)이고, 실패하면 Warning이다.
    - 입력 무시(`ViewportInputState::ignoreInput`)는 라우터가 쓰지 않는다. 메뉴 모드의 게임 입력 차단은 라우터 결과로 한다(UE BlockGameInput — viewport `SetIgnoreInput`과 다르다).
 3. **PC 커서 표시.** `PlayerScreenUi::SetShowMouseCursor(bool)`·`ShowMouseCursor()`를 둔다(UE `APlayerController::SetShowMouseCursor`).
    - PlayerController가 아니라 PlayerScreenUi에 두는 이유: Rocks PlayerController는 UI를 모르고 Gameplay는 UI에 기대지 않는다.
-   - 기본은 거짓(UE)이다. `GameViewportUi`는 플레이어 항목마다 값을 들고 첫 플레이어 layer(`PlayerLayerAt(0)`)의 값을 쓴다(UE `GetFirstLocalPlayerController`). 플레이어가 없으면 보임이다(UE PC가 없으면 `GetCursor` 기본).
+   - 값은 지금 PC의 것이다. `Sync`(7항)가 PC handle이 바뀐 것을 보면 거짓으로 돌린다(UE 새 PC의 `bShowMouseCursor` 기본 거짓).
+   - 기본은 거짓(UE)이다. viewport가 쓰는 값은 UE `GetFirstLocalPlayerController`(`GameInstance.cpp` 1092–1105행)처럼 PC가 있는 첫 LocalPlayer의 값이다.
+     - `GameViewportUi`는 플레이어 항목에 커서 값과 PC 있음을 든다. `PlayerScreenUi`가 `GameViewportUi::SetPlayerCursor(player, hasController, show)`로 알린다.
+     - 항목 순서는 `AddPlayer` 순서이고 이것은 GameInstance의 LocalPlayer 순서와 같다(둘 다 만든 순서에 붙이고 제거는 순서를 지킨다).
+     - PC가 있는 플레이어가 없을 때는 쓰는 곳마다 UE와 같다. capture 규칙(capture 중 숨김·누름 capture의 상대 이동)은 `PC && ShouldShowMouseCursor()`라 숨김으로 본다(`SceneViewport.cpp` 753–754행). 커서 보임과 놓음 때 capture 해제는 `GetCursor` 기본이라 보임으로 본다(`GameViewportClient.cpp` 1131–1152행).
+     - 상대 이동(`LockPointer`) 중에는 커서를 늘 숨긴다. 커서가 기준점에 붙어 있어 보여도 움직이지 않기 때문이다(UE high precision도 OS 커서를 쓰지 않는다).
    - 이 값으로 51.5절 "UE와 다른 점"이 없어진다:
      - capture 중 커서 숨김은 `hideCursorDuringCapture`이고 PC가 보일 때만이다. 누름 capture의 상대 이동은 숨김 capture이거나 PC가 숨길 때다.
      - `GameOnly` 적용의 바로 capture와 영구 capture 화면 설정 적용은 늘 상대 이동이다(UE `UseHighPrecisionMouseMovement`). 그래서 `ViewportInputState::relativeMovement`는 지운다.
@@ -325,27 +340,46 @@ Rocks에서는 세 단계로 나눈다. 각 단계는 이 절을 따른다.
    - `GameOnly` 적용과 영구 capture 화면 설정 적용이 부른다. 실패하면 Warning을 남기고 적용은 계속한다.
    - Sandbox(창 전체 viewport)는 성공이고 할 일이 없다. viewport가 곧 창이고, UE도 OS 창을 앞으로 내지 않는다.
    - Strata Tryout은 viewport 패널에 에디터 키보드 focus를 준다(ST10e).
-5. **라우터 소유.** `PlayerScreenUi::SetScreens(ObjectHandle container)`가 그 플레이어의 root 화면 컨테이너 Widget(`ScreenStackWidget`·`ScreenQueueWidget` — 그 플레이어 layer나 전체 화면 canvas에 붙은 것)을 받아 `ScreenInputRouter`를 만든다.
-   - UE 라우터는 활성 화면 트리를 스스로 찾지만, Rocks 라우터는 컨테이너 하나를 받기 때문이다.
-   - 라우터의 Application은 `GameViewportUi::App()`, 입력 호스트는 `PlayerScreenUi`다. 컨테이너는 `BindPlayer(PlayerUser(player))`로 그 플레이어 UI 사용자에 묶는다.
-   - 오류: 창이 붙지 않았으면 NotReady, Element가 없거나 화면 컨테이너가 아니면 InvalidArgument다. null handle은 라우터를 지운다.
-   - `Detach`·플레이어 제거·`Deinitialize` 때 라우터를 지운다.
-6. **viewport 라우팅 연결.** `GameViewportUi::SetPlayerRouter(player, ScreenInputRouter*)`.
-   - 라우터가 있으면 그 플레이어의 키·문자·패드·포인터 사건의 UI 부분을 `adapter_.Route` 대신 `ScreenInputRouter::Route`로 보낸다. 결과가 참이면(처리, 또는 메뉴·modal 차단 — UE Handled·BlockGameInput) ToUi다.
-   - 판정 순서는 그대로다(입력 무시 → capture 중 포인터 → UI). 다만 라우터가 있으면 "UI focus가 없으면 키는 게임" 지름길을 쓰지 않는다. 라우터가 동작 mapping·focus 없는 navigation·뒤로를 보기 때문이다(UE도 viewport `InputKey`에서 라우터가 본다).
-   - 처리하지 않은 포인터 누름은 지금처럼 capture 상태 기계로 간다.
-7. **PC 쪽 적용 — 호스트 입구 `PlayerScreenUi::RouteInput(event, PlayerController* controller)`.**
-   - controller는 그 플레이어의 지금 PC다(없으면 null). 이 호출 동안 `ScreenInputHost`의 PC 부분이 이 controller에 적용된다.
-   - 이동·시선 무시는 원하는 값과 그 PC에 적용한 값을 따로 든다. PC가 오면 둘을 맞춘다. PC handle이 바뀌면 새 PC의 무시 수는 0부터이므로 적용 값을 비우고 다시 맞춘다(UE는 PC가 바뀌면 `bForceRefresh`로 다시 적용).
-   - `FlushPressedKeys`는 PC가 있으면 `ActionInput().Flush()`다. PC가 없으면 할 일이 없다(눌린 게임 입력이 없다).
-   - PC를 인자로 받는 이유: LocalPlayer Subsystem은 World를 모르고(개정 8), 엔진 Registry 빌림과 World Registry 빌림을 겹칠 수 없다. 그래서 호스트가 GameInstance 빌림을 벗어난 뒤 World 빌림 안에서 부른다.
+5. **라우터 소유 — 컨테이너 여럿.** UE 라우터는 여러 activatable root(Lyra의 GameLayer·GameMenu·Menu·Modal 스택)를 따라가며 활성 root를 고른다. Rocks 라우터는 컨테이너 하나를 받으므로 `PlayerScreenUi`가 컨테이너마다 라우터를 든다.
+   - `PlayerScreenUi::AddScreens(ObjectHandle container, int32 layer)`·`RemoveScreens(ObjectHandle container)`다. container는 그 플레이어 layer나 전체 화면 canvas에 붙은 화면 컨테이너 Widget(`ScreenStackWidget`·`ScreenQueueWidget`)이다.
+   - 더할 때 `ScreenInputRouter`를 만든다. 라우터의 Application은 `GameViewportUi::App()`이고, 컨테이너는 `BindPlayer(PlayerUser(player))`로 그 플레이어 UI 사용자에 묶는다.
+   - 활성 라우터는 활성 화면이 있는 컨테이너 중 layer가 가장 큰 것이다(같으면 나중에 더한 것). UE는 가장 위에 그려진 활성 root를 고른다. 활성 화면이 있는 컨테이너가 없으면 마지막 활성 라우터를 그대로 쓴다. 그 빈 컨테이너의 설정은 Game 기본이다(지금 Rocks 규칙).
+   - 입력 호스트(`SetInputHost(this)`)는 활성 라우터에만 건다. 바뀌면 옛 라우터는 `SetInputHost(nullptr)`, 새 라우터는 처음부터 다시 적용한다(호스트가 원하는 값을 들어 겹쳐 세지 않는다 — 2항).
+   - 고르기는 사건마다 라우팅 전과 `Sync`에서 한다.
+   - 오류: 창이 붙지 않았으면 NotReady, Element가 없거나 화면 컨테이너가 아니면 InvalidArgument, 이미 있으면 AlreadyExists, 지울 것이 없으면 NotFound다.
+   - `Detach`·플레이어 제거·`Deinitialize` 때 라우터를 모두 지운다.
+6. **viewport 라우팅 — UI가 먼저.** `GameViewportUi::SetPlayerRouter(player, ScreenInputRouter*)`로 그 플레이어의 활성 라우터를 건다(`PlayerScreenUi`가 고를 때마다 부른다).
+   - UE는 Slate가 포인터·focus 경로로 먼저 받는다. 이것은 CommonUI 입력 모드와 상관없다. 처리하지 않은 것만 viewport `InputKey` → `HandleRerouteInput` → `ProcessInput`으로 간다. `ProcessInput`은 동작 처리를 모드로 거르고 BlockGameInput을 정한다(`CommonGameViewportClient.cpp` 26–61·122–150행).
+   - 그래서 Rocks도 UI 경로(`adapter_.Route`, viewport 트리 전체)가 먼저이고 지금 판정 순서(입력 무시 → capture 중 포인터 → UI)를 지킨다.
+   - 라우터가 있으면 UI가 처리하지 않은 사건은 새 `ScreenInputRouter::RouteUnhandled(event)`로 보낸다(UE `ProcessInput`). 이것이 하는 일:
+     - 설정 적용, 장치 관찰, 패드 상태 추적.
+     - 동작 mapping(UG2c).
+     - focus 없는 navigation 복구, 뒤로(Escape·East).
+     - 처리했거나 차단(모드가 Game이 아니고 Menu이거나 modal)이면 참이다. 참이면 ToUi다(게임에 주지 않음).
+   - 라우터가 있으면 "UI focus가 없으면 키는 게임" 지름길 대신 `RouteUnhandled`로 간다. UE도 viewport가 focus일 때 키가 `InputKey`로 가 라우터가 본다.
+   - capture 중 포인터는 UI를 거치지 않지만 `RouteUnhandled`가 차단을 정한다. UE도 capture한 viewport의 단추 누름은 `InputKey`로 라우터를 거친다.
+   - 처리하지 않은 포인터 누름은 차단과 상관없이 지금처럼 capture 상태 기계로 간다. UE는 `InputKey` 전에 capture를 건다(`SceneViewport.cpp` 692–700행).
+   - 창 사건은 지금처럼 UI에 알린 뒤 ToGame이고, 라우터에도 알린다(FocusLost면 패드 추적을 비운다).
+   - 이미 있는 `ScreenInputRouter::Route`(화면 범위 안 UI 라우팅까지 하는 단독 입구 — UiDemo·UiScreens 시험)는 그대로 둔다. 둘이 같은 후처리 함수를 쓴다.
+7. **PC 쪽 적용 — 라우팅과 World 빌림을 나눔.**
+   - UI 라우팅은 World 빌림 밖에서 한다. 이유: UI 처리기(위젯 delegate·화면 push·pop·Subsystem 호출)가 엔진·GameInstance 빌림을 쓸 수 있고, 엔진 Registry 빌림과 World Registry 빌림은 겹칠 수 없다.
+   - 호스트 입구는 `PlayerScreenUi::RouteInput(event)`다. 그동안 `ScreenInputHost`의 PC 부분은 의도만 적는다: 원하는 이동·시선 무시, Flush 요청.
+   - `PlayerScreenUi::Sync(PlayerController* controller)`가 그 의도를 한 번의 World 빌림 안에서 PC에 적용한다. 호스트는 프레임마다 라우팅 뒤 플레이어마다 부른다. controller는 그 플레이어의 지금 PC다(없으면 null). Sync가 하는 일:
+     - 이동·시선 무시는 원하는 값과 그 PC에 적용한 값을 맞춘다. PC handle이 바뀌면 새 PC의 무시 수는 0부터이므로 적용 값을 비우고 다시 맞춘다. 이것은 Rocks 규칙이다. UE는 PC가 바뀌어도 다시 적용하지 않는다(`bForceRefresh`는 첫 적용과 가상 포인터 전환에서만 오고, 그때도 같은 값은 다시 부르지 않는다 — 1885–1896행).
+     - Flush 요청은 한 프레임 늦춘다. UE `SetTimerForNextTick`(1900–1905행 — 이 프레임 끝에 잡힌 입력까지 지우려고)과 같다. 프레임 N 라우팅에서 온 요청은 프레임 N+1의 `Sync`에서 `ActionInput().Flush()`다. 그래서 프레임 N 평가가 눌림으로 본 게임 키도 풀린다(`PlayerActionInput::Flush`는 직전 평가에서 눌린 바인딩만 무시한다). PC가 없으면 버린다.
+     - PC handle이 바뀌면 PC 커서 값을 거짓으로 돌리고, PC 있음과 커서 값을 viewport에 알린다(3항).
+     - 활성 라우터를 다시 고르고 설정을 적용한다(화면을 바꾼 프레임에 입력 없이도 적용 — 21.3절).
 8. 시험(UiWorld):
-   - 메뉴 화면과 Game 화면의 ToUi·ToGame.
-   - 화면 바꿈에 따른 viewport 상태와 PC 무시 수.
-   - PC 교체 뒤 다시 맞춤.
-   - PC 커서 표시 셋.
+   - Game 모드 화면의 버튼과 화면 밖 HUD 버튼이 클릭을 받음. 메뉴 화면이 위에 있어도 HUD 버튼은 받음.
+   - 메뉴 화면과 Game 화면의 처리하지 않은 입력 ToUi·ToGame. capture 중 포인터도 메뉴면 ToUi.
+   - 화면 바꿈에 따른 viewport 상태(capture·잠금·숨김)와 PC 무시 수.
+   - Flush가 다음 프레임 `Sync`에서 한 번.
+   - PC 교체 뒤 무시 수 다시 맞춤과 커서 값 초기화.
+   - PC 커서 표시 규칙, 다시 보일 때 가운데로 옮김(터치면 안 옮김), 숨은 커서 capture의 잠금.
+   - 컨테이너 둘(layer 0 Game·layer 1 메뉴)에서 활성 라우터 고름과 메뉴를 닫은 뒤 되돌아감.
    - `FocusViewport` 호출 횟수.
    - 두 플레이어의 분리(각자 라우터, 다른 사용자 번호).
+9. Sandbox는 UG2b까지 라우터를 연결하지 않는다. 거르기 없이 연결하면 같은 입력이 UI와 게임에 둘 다 가기 때문이다. UG2a의 Sandbox 변경은 `FocusViewport`·`SetCursorPosition` 구현뿐이다.
 
 **UG2b 세부: `GameInputFilter`(UiWorld).**
 - 호스트가 프레임 입력 사건을 넘기면 게임에 줄 사건만 남긴다(UE: Handled면 PlayerController로 보내지 않음).
@@ -356,12 +390,15 @@ Rocks에서는 세 단계로 나눈다. 각 단계는 이 절을 따른다.
   - 키보드·마우스·터치·창 사건은 첫 LocalPlayer다(UE 기본 장치 mapper — 기본 입력 장치는 첫 플랫폼 사용자).
   - 패드 i는 `ControllerId == i`인 LocalPlayer다.
   - 맞는 플레이어나 layer가 없으면 그대로 게임에 준다.
-- **빌림 순서.** GameInstance 빌림 안에서 플레이어마다 handle·`PlayerScreenUi` 포인터·PC handle을 모으고 `CurrentWorld`를 읽은 뒤 나온다. 그 다음 사건마다 World 빌림 안에서 `PlayerScreenUi::RouteInput(event, &pc)`를 부른다. PC가 없으면 빌림 없이 null로 부른다. 사건이 없는 프레임에도 플레이어마다 한 번 맞춤 호출(`PlayerScreenUi::Sync(controller)`)을 해서, 화면을 바꾼 프레임의 설정과 context가 입력 없이도 적용된다(21.3절 "화면을 바꾼 프레임에는 호스트가 입력 전에 한 번 부른다").
-- **놓음 맞춤.** 게임에 준 누름은 놓음도 게임에 준다. 라우터 결과와 상관없다.
-  - 이유: 게임 `InputState`에 눌린 채 남지 않게 한다. UE는 메뉴로 들어갈 때 `FlushPressedKeys`가 PlayerInput 키 상태를 비워 같은 결과를 낸다.
-  - 키별·마우스 단추별·터치 손가락별로 게임에 준 누름을 기록한다.
-  - UI로 간 패드 상태 사건이면 게임에는 같은 패드의 상태를 주되, 단추는 "게임에 준 단추 중 아직 눌린 것"만 남기고 축은 0이다. 그래서 새 누름은 새지 않고 놓음은 간다.
-  - 창 사건(focus 상실 등)은 `RouteInput`이 이미 ToGame이다. `Consumed`는 어디에도 주지 않는다(51.5절).
+- **빌림 순서**(UG2a 7항).
+  1. GameInstance 빌림 안에서 플레이어마다 handle·`PlayerScreenUi` 포인터·PC handle을 모으고 `CurrentWorld`를 읽은 뒤 나온다.
+  2. 사건마다 빌림 없이 `PlayerScreenUi::RouteInput(event)`를 부른다.
+  3. 플레이어마다 World 빌림 한 번 안에서 `PlayerScreenUi::Sync(&pc)`를 부른다. PC가 없으면 빌림 없이 null로 부른다. 사건이 없는 프레임에도 부른다.
+- **누름 주인.** 누름은 그것을 받은 쪽이 주인이고, 그 누름의 반복과 놓음은 주인을 따른다. 라우터 결과와 상관없다. 키별·마우스 단추별·터치 손가락별·패드 단추별로 주인을 기록한다.
+  - 게임에 준 누름의 반복·놓음은 늘 게임에 준다. 게임 `InputState`에 눌린 채 남지 않게 한다. UE는 메뉴로 들어갈 때 `FlushPressedKeys`가 PlayerInput 키 상태를 비워 같은 결과를 낸다.
+  - UI가 받은 누름의 반복·놓음은 게임에 주지 않는다. 게임 `InputState`는 눌리지 않은 키의 반복 `KeyDown`을 새 누름으로 본다(`InputState.cpp` 246–258행). 그래서 UI로 연 메뉴를 같은 키로 닫은 뒤 그 키 반복이 게임 동작을 다시 일으키면 안 된다. UE 라우터는 이것을 `HeldKeys`로 막는다(`ProcessInput` 555–563행).
+  - 게임에 주는 패드 상태 사건은 주인이 UI인 단추를 놓일 때까지 가린다. 패드 사건이 UI로 가면 게임에는 같은 패드의 상태를 주되, 단추는 주인이 게임이고 아직 눌린 것만 남기고 축은 0이다. 그래서 UI 누름은 Game 모드로 돌아간 뒤에도 게임의 새 누름이 되지 않고, 게임 누름의 놓음은 간다.
+  - 창 사건(focus 상실 등)은 `RouteInput`이 이미 ToGame이고 주인 기록을 비운다. `Consumed`는 어디에도 주지 않는다(51.5절).
 - **Sandbox 연결**(Sandbox `HostLoopBridge::PumpEvents` — 공용 파일이라 엔진 런타임 세션에 알림).
   - `GameViewportUi`가 붙어 있으면 큐 사건을 거른 배열을 `input_.BeginFrame`에 넣는다. 붙지 않은 실행(헤드리스)은 지금 그대로다.
   - 순서: `--ignore-input` 비우기 → 시험 주입 → 거르기.
@@ -371,9 +408,9 @@ Rocks에서는 세 단계로 나눈다. 각 단계는 이 절을 따른다.
 **UG2c 세부: 화면 동작과 InputActions.**
 - **`ScreenActionMapping`.** `{domain, action, priority}`만 남기고 `key`·`button`은 지운다(51.3절 결정 3). action은 InputActions 액션 Guid다.
   - 키는 라우터의 키 원천 `ScreenActionKeys`(UiScreens interface — `Result<void> KeysFor(const Guid& action, Array<input::InputKey>& keys)`)에서 읽는다(UE `QueryKeysMappedToAction`).
-  - `PlayerScreenUi`는 그 PC 평가기의 지금 바인딩(`PlayerActionInput::Binding(i)` 중 action이 같은 것의 `key`)으로 구현한다. 그래서 리바인딩·context 우선순위를 따른다.
+  - `PlayerScreenUi`는 그 PC 평가기의 지금 바인딩(`PlayerActionInput::Binding(i)` 중 action이 같은 것의 `key`)으로 구현한다. 그래서 리바인딩·context 우선순위를 따른다. 라우팅은 World 빌림 밖이므로 `Sync`가 바인딩 키 표를 복사해 두고 다음 라우팅이 그것을 읽는다.
   - Gameplay가 없는 호스트(UiDemo 갤러리·UiScreens 시험)는 `PlayerActionInput` 하나를 감싼 `PlayerActionInputKeys`(UiScreens)를 쓴다. UiScreens는 InputActions를 링크한다.
-  - 키가 없는 action은 그 프레임에 아무 키에도 맞지 않는다(진단 없음 — context가 아직 안 든 것은 정상).
+  - 키가 없는 action은 그 프레임에 아무 키에도 맞지 않는다. Verbose 로그를 action마다 한 번 남긴다(context가 아직 안 든 것은 정상일 수 있다).
 - **맞춤.**
   - 처리하지 않은 키 누름(`KeyDown`·반복 아님): `InputKey::FromKey`.
   - 패드 새 누름: `FromGamepadButton`.
@@ -381,7 +418,16 @@ Rocks에서는 세 단계로 나눈다. 각 단계는 이 절을 따른다.
   - 셋을 mapping 우선순위 순으로 맞춘다. 맞으면 `ScreenContainer::DispatchAction`이고, 처리되면 ToUi다. 그래서 게임 `InputState`에 그 누름이 들어가지 않고, 같은 키의 게임 동작이 일어나지 않는다.
 - **화면 mapping context.**
   - `Screen`에 저장 속성 `inputMapping`(InputContext 에셋 참조)·`inputMappingPriority`(int32)를 더한다(UE `UCommonActivatableWidget::InputMapping`·`InputMappingPriority`).
-  - `PlayerScreenUi`는 활성 화면 사슬의 context 집합을 원하는 값으로 들고, PC가 오는 호출(`RouteInput`·`Sync`)에서 그 PC에 맞춘다: 새로 든 것은 `PlayerController::AddInputContext(assets, lease, priority)`, 빠진 것은 `RemoveInputContext`(UE `ActivateMappingContext`·`DeactivateMappingContext`).
-  - 에셋 lease는 `PlayerScreenUi`가 `AssetManager::LoadBlocking`으로 얻는다. 화면 활성화는 게임 스레드라 초기화 전용 동기 로드 규칙(AssetSystem 11.7절 8)에 어긋나지 않는지 UG2c 시작 때 확인한다. 어긋나면 비동기 요청 뒤 다음 맞춤에서 넣는다.
-- **원시 키 경로 제거.** 시험·UiDemo 갤러리 Game UI 탭의 `AddMapping{key, button}`을 InputActions 액션·context로 바꾼다. 원시 키 경로는 남기지 않는다.
+  - `inputMapping`은 WidgetAsset의 hard 의존이다(결정 — UE `InputMapping`은 Widget과 함께 로드되는 hard `TObjectPtr`, `CommonActivatableWidget.h` 231행). 쿠킹이 의존으로 기록하고 Widget을 만들 때 lease를 Widget 인스턴스가 든다. 그래서 활성화 때 로드가 없고(AssetSystem 11.7절 8 초기화 전용 동기 로드 규칙과 맞음) 로드 전이라 동작이 조용히 죽는 길도 없다. 구체 형식(hard 에셋 참조 속성)은 UG2c 시작 때 AssetSystem 참조 규칙에서 고른다.
+  - `PlayerScreenUi`는 활성 화면 사슬의 context 집합을 원하는 값으로 들고, `Sync`에서 그 PC에 맞춘다: 새로 든 것은 `PlayerController::AddInputContext(assets, lease, priority)`, 빠진 것은 `RemoveInputContext`(UE `ActivateMappingContext`·`DeactivateMappingContext`).
+- **원시 키 경로 제거.** 시험·UiDemo 갤러리 Game UI 탭의 `AddMapping{key, button}`을 InputActions 액션·context로 바꾼다. 원시 키 경로는 남기지 않는다(아래 "UE와 다른 점").
 - **다른 세션.** InputActions·Gameplay API는 바꾸지 않는다(바인딩 보기·`AddInputContext`·`Flush`·`SetIgnoreMoveInput`이 이미 있다). InputActions 스펙에는 UI가 바인딩 보기를 키 조회에 쓴다는 것만 알린다.
+
+**UG2의 UE와 다른 점.**
+- PC가 바뀌면 이동·시선 무시를 새 PC에 다시 맞춘다(UE는 다시 적용하지 않음 — 7항). 새 PC가 무시 없이 시작해 메뉴 중 pawn이 움직이는 일을 막는다.
+- PC가 없어도 viewport 부분(capture·잠금·숨김)은 적용한다. UE는 PC가 없으면 Warning을 남기고 viewport 부분도 적용하지 않는다(1990–1993행). Rocks는 PC 부분만 `Sync`로 미루므로 viewport 부분을 미룰 이유가 없다.
+- 메뉴·modal 차단은 포인터 이동·휠·문자 사건에도 적용한다. UE는 `InputKey`·`InputTouch`만 라우터로 다시 보낸다. 다만 UE Menu 기본 설정은 capture가 없어 이동 축이 게임 시선으로 가지 않으므로 보이는 결과는 같다.
+- 활성 화면이 있는 컨테이너가 없으면 빈 컨테이너 설정(Game 기본)을 적용한다. UE는 활성 root가 없어지면 마지막 설정을 그대로 둔다(`bResetUIInputConfigOnActivatableTreeDeactivation`은 휴면·트리 끔일 때만 — 1622–1632행).
+- 늘 커서 보임 설정·가상 포인터(`ShouldAlwaysShowCursor`·`FCommonAnalogCursor`)가 없다.
+- Enhanced Input 입력 모드 tag(`AppendTagsToInputMode` — 2005–2010행)가 없다. Rocks InputActions에 입력 모드 tag가 없기 때문이다. 생기면 모드가 바뀔 때 같은 tag를 옮긴다.
+- 화면 동작은 InputActions 키만 쓴다. UE는 InputAction 키와 원시 키 mapping(`NormalMappings`)을 둘 다 본다(`UIActionRouterTypes.cpp` 896–915행). Rocks는 legacy를 두지 않는다.

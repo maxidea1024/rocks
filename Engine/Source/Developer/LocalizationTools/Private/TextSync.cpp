@@ -259,7 +259,7 @@ public:
         : allocator_(TextAllocator()), files_(files), roots_(roots), date_(date), mode_(mode),
           scope_(scope), out_(out), keys_(allocator_), keyRoots_(allocator_),
           documents_(allocator_), paths_(allocator_), planned_(allocator_), removals_(allocator_),
-          bytes_(allocator_), assetKeys_(allocator_) {
+          bytes_(allocator_), assetKeys_(allocator_), metadataKeys_(allocator_) {
     }
 
     Result<void> Plan() noexcept {
@@ -498,7 +498,8 @@ private:
 
     // 에셋 문구 무리 [begin, end)를 검사해 받으면 keys_에 넣는다(7.3절 "LZ5c3a 구현 규칙" — 표준형
     // TextId 키, 한 에셋, 한 폴더·루트, 같은 원문, 비지 않고 MaxTextSourceBytes 이하인 원문, 서식
-    // 문법). 처음 걸린 검사 하나만 낸다. 같은 에셋 같은 원문의 여러 자리는 byte 순 첫 field 하나다.
+    // 문법, 메타데이터 문구와 다른 id — 둘째 검사 뒤). 처음 걸린 검사 하나만 낸다. 같은 에셋 같은
+    // 원문의 여러 자리는 byte 순 첫 field 하나다.
     Result<void> MergeAssets(const Array<SyncUse>& uses, usize begin, usize end) noexcept {
         const TextSyncText& first = TextOf(uses[begin]);
         if (!TryParseMetadataTextKey(first.key.View())) {
@@ -526,6 +527,14 @@ private:
                                 "asset text id '{}' is used by more than one asset ({} uses — all "
                                 "of them are listed); run text-fix-ids to give the copies new ids",
                                 first.key.View(), end - begin);
+        }
+
+        // 실행 중 catalog는 메타데이터·에셋 문구를 한 표에 넣는다(7.2절 "LZ5c3b1 구현 규칙").
+        if (IsMetadataKey(first.key.View())) {
+            return DiagnoseUses(uses, begin, end,
+                                "asset text id '{}' of {} is also a metadata text id; run "
+                                "text-fix-ids to give the asset text a new id",
+                                first.key.View(), first.asset.View());
         }
 
         // 한 에셋은 한 폴더·루트에 있다(모으는 쪽의 잘못을 조용히 하나로 고르지 않는다).
@@ -591,6 +600,12 @@ private:
 
     // 모든 루트의 문구를 키로 모아 소유 루트·domain을 정한다(7.3절 "합치기").
     Result<void> Merge() noexcept {
+        if (scope_ == TextSyncScope::Assets) {
+            if (auto collected = CollectMetadataKeys(); !collected) {
+                return collected;
+            }
+        }
+
         Array<SyncUse> uses(allocator_);
         for (usize root = 0; root < roots_.Size(); ++root) {
             for (usize domain = 0; domain < DomainsOf(root).Size(); ++domain) {
@@ -717,6 +732,34 @@ private:
         }
 
         return Result<void>::Success();
+    }
+
+    // 모든 루트의 메타데이터 문구 키를 metadataKeys_에 byte 순으로 모은다(메타데이터가 Keep이면
+    // 입력에 없어 비어 있다 — 7.2절 "LZ5c3b1 구현 규칙").
+    Result<void> CollectMetadataKeys() noexcept {
+        metadataKeys_.Clear();
+        for (const TextSyncRoot& root : roots_) {
+            for (const TextSyncDomain& domain : root.metadataDomains) {
+                for (const TextSyncText& entry : domain.texts) {
+                    if (auto pushed = metadataKeys_.TryPushBack(entry.key.View()); !pushed) {
+                        return pushed;
+                    }
+                }
+            }
+        }
+
+        algo::Sort(metadataKeys_.View(), [](StringView left, StringView right) noexcept {
+            return StringView::CompareBytes(left, right) < 0;
+        });
+        return Result<void>::Success();
+    }
+
+    // key가 모은 메타데이터 문구 키에 있는지다.
+    bool IsMetadataKey(StringView key) const noexcept {
+        return algo::BinarySearch(metadataKeys_.View(), key,
+                                  [](StringView left, StringView right) noexcept {
+                                      return StringView::CompareBytes(left, right) < 0;
+                                  }) != algo::NotFound;
     }
 
     // 에셋 domain 이름 검사(7.3절 "LZ5c3a 구현 규칙"): TextSyncAssetsRootDomain이거나 논리 경로
@@ -2263,6 +2306,9 @@ private:
     TextPatternOutline outline_;
     // 에셋 범위에서 지금 검사하는 루트의 domain 비교 키(domain 순 — CheckAssetDomainName)다.
     Array<String> assetKeys_;
+    // 에셋 범위에서 모든 루트의 메타데이터 문구 키(byte 순)다. 같은 id가 메타데이터 문구이기도 한
+    // 에셋 문구를 찾는다(MergeAssets).
+    Array<StringView> metadataKeys_;
 };
 
 } // namespace
