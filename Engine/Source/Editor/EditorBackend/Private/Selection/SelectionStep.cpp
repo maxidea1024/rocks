@@ -1,8 +1,24 @@
 #include "SelectionStep.h"
 
+#include <EditorBackend/Transactions/ObjectRemapTable.h>
+
 namespace rocks::editor::detail {
 
 namespace {
+
+// list의 handle을 table로 바꾸고 ended를 뺀다(순서 유지 — 제자리, 할당 없음). 새 handle은 reload가
+// 만든 객체라(세대가 다르다) 기록된 목록에 이미 있을 수 없어 겹침을 보지 않는다.
+void RemapSelectionHandles(Array<ObjectHandle>& list, const ObjectRemapTable& table) noexcept {
+    usize kept = 0;
+    for (usize index = 0; index < list.Size(); ++index) {
+        const ObjectHandle mapped = table.Map(list[index]);
+        if (!mapped.IsNull()) {
+            list[kept++] = mapped;
+        }
+    }
+
+    (void)list.TryResize(kept); // 축소는 실패하지 않는다
+}
 
 // to를 from으로 바꾼다(실패하면 to는 그대로다).
 Result<void> AssignHandles(Array<ObjectHandle>& to, Span<const ObjectHandle> from) noexcept {
@@ -54,6 +70,12 @@ Result<void> SelectionStep::Init(Span<const ObjectHandle> before,
 
 Result<void> SelectionStep::SetAfter(Span<const ObjectHandle> after) noexcept {
     return AssignHandles(after_, after);
+}
+
+Result<void> SelectionStep::RemapObjects(const ObjectRemapTable& table) noexcept {
+    RemapSelectionHandles(before_, table);
+    RemapSelectionHandles(after_, table);
+    return Result<void>::Success();
 }
 
 Result<void> SelectionStep::CheckApply() const noexcept {

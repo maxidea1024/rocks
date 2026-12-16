@@ -37,12 +37,14 @@ struct SelectionOutcome {
 };
 
 // 선택 통지의 원인이다. Undo는 기록부의 undo 방향 적용(Transaction Cancel 포함), Redo는 redo
-// 방향이다.
+// 방향이다. Reinstanced는 Sparks reload가 원소 객체를 새 객체·새 revision으로 바꿨다는 뜻이다
+// (SelectionSet::Remap — handle이 같아도 Inspector가 새 스키마로 다시 짓는다).
 enum class SelectionCause : uint8 {
     Command,
     Undo,
     Redo,
-    Prune
+    Prune,
+    Reinstanced
 };
 
 // 선택 통지 하나다. serial은 바뀐 뒤의 SelectionSet::Serial()이다.
