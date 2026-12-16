@@ -32,7 +32,8 @@ SkeletalMeshClothInstance::SkeletalMeshClothInstance(Allocator& allocator,
                                                      SharedPtr<const SkinnedMeshShared> mesh,
                                                      float maxPhysicsDelta) noexcept
     : allocator_(&allocator), mesh_(Move(mesh)), dataIndices_(allocator), lodHasCloth_(allocator),
-      context_(allocator), external_(allocator), maxPhysicsDelta_(maxPhysicsDelta) {
+      context_(allocator), external_(allocator), environmentOverlaps_(allocator),
+      maxPhysicsDelta_(maxPhysicsDelta) {
     ROCKS_ASSERT(mesh_);
 }
 

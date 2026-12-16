@@ -235,7 +235,7 @@ Result<uint32> EncodeArrayElements(const Elements& array, usize count, ArchiveWr
                 }
             } else if constexpr (IsSameV<Element, Text>) {
                 // Text 원소(리플렉션 B9l)는 노드를 복사하지 않고 영속 형태를 쓴다.
-                if (auto written = WriteTextValue(out, array[index]); !written) {
+                if (auto written = WriteTextValue(out, array[index], context); !written) {
                     return Result<uint32>::Failure(written.Error());
                 }
             } else {

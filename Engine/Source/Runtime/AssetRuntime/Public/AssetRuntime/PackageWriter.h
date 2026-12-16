@@ -205,7 +205,9 @@ struct PackageWriteOptions {
     // 복제다(AssetSystem 7.1절 17 A2e3b — 에디터 패키지만, null이면 복제가 아니다). 주면 헤더
     // id가 이것이고, DuplicateTransient·NonTryoutDuplicateTransient 필드를 쓰지 않으며(로드가
     // 클래스 기본값 — UE DuplicateObject), 패키지의 지금 id를 가리키는 Soft 참조 값을 이 id로
-    // 바꾼다(자기 의존 제외도 이 id로 한다). 쿠킹 패키지에서 주거나 지금 id와 같으면
+    // 바꾼다(자기 의존 제외도 이 id로 한다). 에셋 문구(Text Localized) 값은 새 id를 받는다(한 쓰기
+    // 안에서 같은 옛 id는 같은 새 id, 원문·sourceRevision 그대로 — Docs/Design/Localization 6.4절
+    // "LZ5c2 구현 규칙", 발급 실패는 그 오류). 쿠킹 패키지에서 주거나 지금 id와 같으면
     // InvalidArgument다.
     AssetId duplicateId{};
     // 복제 쓰기의 참조 바꾸기 표다(AssetSystem 7.1절 26 A2k — 함께 복사한 에셋을 가리키는 참조를

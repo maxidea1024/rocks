@@ -221,7 +221,7 @@ public:
     static inline bool overrideBToA = false;
 };
 
-Result<void> PopulateRecording(World& world, void*) noexcept {
+Result<void> PopulateRecording(World& world, PreparedLevel*, void*) noexcept {
     auto spawned = world.SpawnActor<RecordingActor>();
     return spawned ? Result<void>::Success() : Result<void>::Failure(spawned.Error());
 }

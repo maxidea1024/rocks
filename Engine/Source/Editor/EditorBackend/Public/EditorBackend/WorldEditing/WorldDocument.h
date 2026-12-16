@@ -5,6 +5,7 @@
 #include <EditorBackend/Documents/AutosaveParticipant.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Documents/PackageDirtyTracker.h>
+#include <EditorBackend/WorldEditing/WorldInheritedTextHook.h>
 #include <EditorBackend/WorldEditing/WorldSaveHook.h>
 #include <LevelAssetsEditor/LevelEditing.h>
 #include <World/World.h>
@@ -77,6 +78,16 @@ public:
         saveHook_ = hook;
     }
 
+    // 물려받은 Text 질의 hook을 건다(Docs/Design/Localization 6.4절 "LZ5c2b" —
+    // WorldInheritedTextHook, query가 null인 빈 hook이면 뗀다). InheritedTextId가 부른다. hook의
+    // context는 걸린 동안 산다.
+    void SetInheritedTextHook(WorldInheritedTextHook hook) noexcept {
+        inheritedTextHook_ = hook;
+    }
+
+    // 등록 hook의 답이다(hook이 없으면 null Guid — 물려받는 값을 모른다).
+    Result<Guid> InheritedTextId(ObjectHandle target, PropertyPath path) const noexcept override;
+
     bool Contains(ObjectHandle object) const noexcept override;
 
     EditScope TargetScope(ObjectHandle object) const noexcept override;
@@ -120,6 +131,7 @@ private:
     RegistryEditing editing_;
     EditorPackageSet* levels_ = nullptr;
     WorldSaveHook saveHook_{};
+    WorldInheritedTextHook inheritedTextHook_{};
     // 저장 전 hook을 부르는 중인지다(같은 문서 저장 재진입 Busy).
     bool saving_ = false;
 };
