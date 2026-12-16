@@ -1,7 +1,10 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Memory/UniquePtr.h>
 #include <EditorBackend/AssetEditing/AssetEditing.h>
+#include <EditorBackend/GraphEditing/GraphCommands.h>
+#include <EditorBackend/GraphEditing/GraphEditing.h>
 
 namespace rocks {
 
@@ -21,7 +24,10 @@ class EditorLevelSession;
 // 집합의 편집 기반(AssetEditing)을 쥐고 레벨 세션의 문서 표에 에셋 문서를 등록한다 — 레벨 세션의
 // 편집 명령(EditCommands)이 에셋 문서도 쓴다. 일반 에셋 창(ST8d2b)과 에셋 편집기 모듈이 문서를
 // 연다. 창을 닫아도 패키지는 열린 채(dirty 그대로) 남고, 나가기 물음(ST8d2c)이 dirty 패키지를
-// 묻는다(UE 에셋 편집기와 같다). UI 스레드 전용이다.
+// 묻는다(UE 에셋 편집기와 같다). 저장은 셸 확장 등록부의 저장 전 hook 표를 거친다(preSave —
+// MaterialEditor 5.4절, null이면 hook 없음 — 표는 이 객체보다 오래 산다). 그래프 편집 기반
+// (GraphEditing·GraphCommands — MaterialEditor 5.6절)도 하나씩 가진다. 시작 순서는 AssetEditing →
+// GraphEditing → GraphCommands이고 부수는 순서는 그 반대다. UI 스레드 전용이다.
 //
 // 사용 예:
 //   ShellAssetEditing editing(allocator, assets.Session(), levels.Session());
@@ -34,15 +40,17 @@ class EditorLevelSession;
 // 세션보다 먼저 부순다). 자동 저장 서비스는 SetAutosave(nullptr)까지 산다.
 class ShellAssetEditing final {
 public:
-    ShellAssetEditing(Allocator& allocator, EditorAssetSession& assets,
-                      EditorLevelSession& levels) noexcept;
+    ShellAssetEditing(Allocator& allocator, EditorAssetSession& assets, EditorLevelSession& levels,
+                      const AssetPreSaveHooks* preSave = nullptr) noexcept;
     ~ShellAssetEditing() noexcept;
 
     ShellAssetEditing(const ShellAssetEditing&) = delete;
     ShellAssetEditing& operator=(const ShellAssetEditing&) = delete;
 
     // 편집 기반을 시작한다. 오류: AssetEditing::Start의 오류(이미 시작 InvalidArgument, 집합에 다른
-    // 닫기 guard Busy, 할당 실패).
+    // 닫기 guard Busy, 할당 실패 — 그래프 기반도 만들지 않는다). AssetEditing 뒤 그래프 기반을
+    // 만들거나 시작하지 못하면(할당 실패) Error 로그 한 줄이고 둘 다 null인 채 성공이다(일반 에셋
+    // 창은 그대로 쓴다).
     Result<void> Start() noexcept;
 
     bool IsStarted() const noexcept {
@@ -60,7 +68,9 @@ public:
     // 오류.
     Result<void> Save(AssetId id, AssetDiagnostic* failure = nullptr) noexcept;
 
-    // 문서를 닫는다(패키지는 열린 채 — 창 닫기). 오류는 AssetEditing::CloseDocument의 것이다.
+    // 문서를 닫는다(패키지는 열린 채 — 창 닫기). 셸의 유일한 문서 닫기 경로다: 그 문서의 열린
+    // 그래프 bracket을 먼저 취소한다(GraphCommands::CancelDocumentInteractions). 오류: 취소 실패(그
+    // 오류 — 문서는 열린 채다), AssetEditing::CloseDocument의 오류.
     Result<void> CloseDocument(AssetDocument& document) noexcept;
 
     // 레벨 세션이 연 레벨 밖의 dirty 패키지 id를 out 끝에 붙인다(집합 순서 — 나가기 물음). 오류:
@@ -75,6 +85,16 @@ public:
         return editing_;
     }
 
+    // 그래프 편집 기반이다(편집기 공장 인자 — MaterialEditor 5.6절). 시작 전이거나 만들지 못했으면
+    // null이다.
+    GraphEditing* Graphs() noexcept {
+        return graphs_.Get();
+    }
+
+    GraphCommands* GraphCommandsOf() noexcept {
+        return graphCommands_.Get();
+    }
+
     // 에셋 문서를 쓰는 편집 명령이다(레벨 세션의 것 — 문서 표가 같다).
     EditCommands& Commands() noexcept;
 
@@ -83,9 +103,16 @@ public:
     }
 
 private:
+    // 그래프 기반을 만들고 시작한다(Start가 AssetEditing 뒤에 부른다). 실패하면 둘 다 null이다.
+    Result<void> StartGraphs() noexcept;
+
     EditorAssetSession& assets_;
     EditorLevelSession& levels_;
+    Allocator& allocator_;
     AssetEditing editing_;
+    // 선언 순서가 부수는 순서의 반대다(GraphCommands → GraphEditing → AssetEditing).
+    UniquePtr<GraphEditing> graphs_;
+    UniquePtr<GraphCommands> graphCommands_;
     AutosaveService* autosave_ = nullptr;
 };
 

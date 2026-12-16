@@ -32,6 +32,9 @@ public static class UeUiParityDifferenceTable
     private const int SceneCell = 1;
     private const int ItemCell = 2;
     private const int MinimumCells = 3;
+    // 차이 표 칸 수와, 행 앞뒤 '|' 바깥의 빈 칸 수다.
+    private const int DifferenceColumns = 5;
+    private const int RowEdgeCells = 2;
 
     private static readonly Regex EntryPattern = new("\\{\\s*\"(?<scene>[^\"]+)\"\\s*,\\s*\"(?<item>[^\"]+)\"\\s*,");
     private static readonly Regex ItemPattern = new("`(?<item>[^`]+)`");
@@ -163,6 +166,16 @@ public static class UeUiParityDifferenceTable
         {
             failures.Add(new(DocumentPath, markers[0] + 1, RuleId,
                 $"the '{TableMarker}' line must sit right above the difference table header"));
+            return rows;
+        }
+
+        // 표식 아래 표가 차이 표 모양(장면·항목·UE·Rocks·사유 다섯 칸)인지 본다 — 다른 표가 놓여도
+        // 장면·항목 칸으로 잘못 읽지 않게.
+        int columns = SplitCells(lines[tableHeader]).Count - RowEdgeCells;
+        if (columns != DifferenceColumns)
+        {
+            failures.Add(new(DocumentPath, tableHeader + 1, RuleId,
+                $"the difference table needs {DifferenceColumns} columns (scene, item, UE, Rocks, reason), found {columns}"));
             return rows;
         }
 

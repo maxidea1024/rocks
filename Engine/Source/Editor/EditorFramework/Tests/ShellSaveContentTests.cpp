@@ -5,6 +5,7 @@
 
 #include <Base/Compiler.h>
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
+#include <EditorBackend/AssetEditing/AssetPreSaveHooks.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
@@ -14,7 +15,8 @@
 
 // Save Content 물음 시험이다(Docs/Design/RocksStrata/33-AssetKinds.ko.md 33.10절 10 ST8d2c): dirty
 // 패키지 행(이름·색인 경로), 고른 것만 저장, 닫힌 패키지 저장은 그 id와 오류를 돌려주고 앞 저장은
-// 남긴다. 대화상자 흐름은 RocksStrata self-test가 본다.
+// 남긴다, 저장 전 hook을 거친다(MaterialEditor 5.4절). 대화상자 흐름은 RocksStrata self-test가
+// 본다.
 #if ROCKS_WITH_EDITOR_DATA
 
 namespace shell_save_content_tests_file {
@@ -103,6 +105,52 @@ TEST(ShellSaveContent_CollectsAndSavesSelected) {
     auto saved = content.SaveSelected(both, &failure);
     CHECK(!saved && failure.id == FixedId(SecondSaveContentId) && failure.error == saved.Error());
     CHECK(!set.Find(FixedId(FirstSaveContentId))->dirty);
+}
+
+// Save Content 저장도 저장 전 hook 표를 거친다(MaterialEditor 5.4절 — 셸 저장 경로): 대표 객체
+// 타입의 hook이 한 번 불리고, 실패하면 그 id·오류로 멈춰 패키지는 dirty로 남는다. 성공하면 dirty가
+// 지워진다.
+TEST(ShellSaveContent_RunsPreSaveHook) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SessionScene scene(env, "shell-save-presave-project", "shell-save-presave-engine");
+    REQUIRE(scene.Prepare(env, nullptr) && scene.Open(env));
+    REQUIRE(scene.CreateSaved(FirstSaveContentPath, FirstSaveContentId));
+    EditorPackageSet& set = scene.session.Packages();
+
+    EditorLevelSessionConfig levelConfig;
+    levelConfig.assets = &scene.session;
+    levelConfig.types = &env.types;
+    EditorLevelSession levels(env.allocator, levelConfig);
+    editor::AssetPreSaveHooks preSave(env.allocator);
+    usize calls = 0;
+    ErrorCode fail = ErrorCode::CorruptData;
+    auto token = preSave.Register(GeneratedType<EditableAsset>::Id(),
+                                  editor::AssetPreSaveHook::CreateLambda(
+                                      [&calls, &fail](const editor::AssetPreSaveArgs&) noexcept {
+                                          ++calls;
+                                          return fail == ErrorCode::None
+                                                     ? Result<void>::Success()
+                                                     : Result<void>::Failure(fail);
+                                      }));
+    REQUIRE(token);
+    {
+        ShellAssetEditing editing(env.allocator, scene.session, levels, &preSave);
+        REQUIRE(editing.Start());
+        ShellSaveContent content(env.allocator, editing, SharedPtr<ui::TextShaper>());
+        REQUIRE(set.MarkDirty(FixedId(FirstSaveContentId)));
+        const AssetId chosen[] = {FixedId(FirstSaveContentId)};
+        SaveContentFailure failure;
+        auto saved = content.SaveSelected(chosen, &failure);
+        CHECK(!saved && saved.Error() == ErrorCode::CorruptData);
+        CHECK(failure.id == FixedId(FirstSaveContentId) && failure.error == ErrorCode::CorruptData);
+        CHECK(calls == 1 && set.Find(FixedId(FirstSaveContentId))->dirty);
+        fail = ErrorCode::None;
+        REQUIRE(content.SaveSelected(chosen, &failure));
+        CHECK(calls == 2 && !set.Find(FixedId(FirstSaveContentId))->dirty);
+    }
+
+    token.Value().Reset();
 }
 
 // 폴더 Save All(36장 36.3절 13 PA1c2): 폴더 아래 dirty 에셋만 저장한다(형제 폴더·이름이 앞부분만

@@ -1,3 +1,4 @@
+#include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <UiFramework/Controls/AxisColors.h>
 #include <UiFramework/Controls/VectorInputBox.h>
@@ -14,10 +15,20 @@ constexpr TextLiteral ComponentToolTipFormat =
 constexpr LinearColor DefaultComponentColors[MaxVectorComponents] = {AxisColorX, AxisColorY,
                                                                      AxisColorZ, AxisColorW};
 
-// 축 막대 성분 칸 글자 왼쪽 시작이다 — 막대 여백 x + 막대 폭 + 간격(52.4절). 테마가 음수를
-// 주면 0으로 둔다(간격이 막대 안으로 들어가지 않는다).
+constexpr LogCategory LogVectorInputBox{"UiFramework.VectorInputBox"};
+
+// 축 막대 성분 칸 글자 왼쪽 시작이다 — 막대 여백 x + 막대 폭 + 간격(52.4절). 테마가 음수 간격을
+// 주면 Warning을 남기고 0으로 쓴다(글자가 막대 위로 겹치지 않게 — 테마 값 오류다).
 float AxisTextLeft(Vec4 labelPadding, float gap) noexcept {
-    return math::Max(0.0f, labelPadding.x + NumericNarrowColorLabelWidth + math::Max(0.0f, gap));
+    if (!(gap >= 0.0f) || !math::IsFinite(gap)) {
+        Log::Warning(LogVectorInputBox,
+                     "The theme metric VectorInputBox.AxisBarTextGap is {Gap}; using 0 instead "
+                     "(it must be a finite value of 0 or more)",
+                     gap);
+        gap = 0.0f;
+    }
+
+    return math::Max(0.0f, labelPadding.x + NumericNarrowColorLabelWidth + gap);
 }
 
 // swizzle이 성분 수 안의 순열인지다.
