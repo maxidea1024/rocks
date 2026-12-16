@@ -41,6 +41,10 @@ struct TerrainWorldMergeEntry {
     bool weightsFailed = false;
     bool layerSetChanged = false;
     bool allocationsWritten = false;
+    // 미룸 처리(deferFieldWrites)에서 bounds 값이 바뀌어 쓰지 않았다(Heightmap 예약을 되돌린다).
+    bool heightsDeferred = false;
+    // 미룸 처리에서 칠 layer 집합이 배치와 달라 weight를 넣지 않았다(Weightmap 예약을 되돌린다).
+    bool weightsDeferred = false;
 };
 
 // World 병합 처리 한 번의 상태다(TerrainWorldMerge::Process가 만들고 단계 함수가 고친다).
@@ -69,6 +73,8 @@ struct TerrainWorldMergeState {
     HashMap<ObjectHandle, usize> indices{TerrainAllocator()};
     ErrorCode firstError = ErrorCode::None;
     TerrainMergeOutcome outcome;
+    // EditObjects 필드 쓰기를 미루는지다(TerrainWorldMergeOptions::deferFieldWrites).
+    bool deferFieldWrites = false;
 };
 
 // 칸 키의 묶음 번호다(칸이 비었으면 entries.Size()).

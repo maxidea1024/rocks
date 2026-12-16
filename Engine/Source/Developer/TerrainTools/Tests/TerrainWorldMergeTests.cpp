@@ -36,6 +36,7 @@
 #include <TerrainTools/World/TerrainPaintLayerSource.h>
 #include <TerrainTools/World/TerrainWorldEdit.h>
 #include <TerrainTools/World/TerrainWorldMerge.h>
+#include <TerrainTools/World/TerrainWorldMergeOptions.h>
 #include <TestSupport/Test.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
@@ -72,6 +73,10 @@ constexpr int32 MergeBaseSlopeY = 25;
 constexpr int32 MergeBumpModulo = 64;
 constexpr int32 MergeBumpScale = 8;
 constexpr uint8 MergeSentinelWeight = 77;
+// 미룸 시험이 올리는 base 높이·모래·흙 weight다.
+constexpr uint16 MergeDeferRaise = 2000;
+constexpr uint8 MergeDeferSand = 40;
+constexpr uint8 MergeDeferDirt = 9;
 const Vec3d MergeRootScale(100.0, 150.0, 50.0);
 
 constexpr Guid MergeTerrainGuid() noexcept {
@@ -1302,6 +1307,158 @@ TEST(TerrainTools_WorldMergeRejectsInconsistentBlends) {
     CHECK(fixed.Value().weightComponents == 1u && fixed.Value().allocationComponents == 1u);
     CHECK(!subsystem->HasMergeRequests(guid));
     CHECK(logs.ToolErrors() == 4u && logs.ToolWarnings() == 0);
+}
+
+// 미룸 처리(deferFieldWrites — 5.7절 TN2d4c2): (0, 0)은 높이를 바꿔 경계 값이 달라지고, (1, 0)은
+// 모래 weight를 칠해 칠 layer 집합이 늘고, (2, 0)은 흙 weight 값만 바꾼다. 미룸은 높이·법선과 (2,
+// 0) weight만 넣고 경계·(1, 0) weight·배치를 그대로 두며 두 component의 예약을 되돌린다(Error
+// 없음). 보통 처리가 그 둘을 마저 쓴다.
+TEST(TerrainTools_WorldMergeDeferFieldWrites) {
+    TerrainTestLogs logs;
+    TerrainTestWorld fixture;
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    TerrainWorldSubsystem* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem != nullptr);
+    MergePaintTable table;
+    const Guid guid = MergeTerrainGuid();
+    Array<ObjectHandle> components(TerrainAllocator());
+    REQUIRE(MergeSpawn(fixture, Span<const IntVec2>(MergeThreeKeys), components));
+    REQUIRE(subsystem->RequestFullMerge(guid,
+                                        TerrainMergeKind::Heightmap | TerrainMergeKind::Weightmap));
+    REQUIRE(TerrainWorldMerge::Process(world, guid, table, world.Access()));
+    REQUIRE(!subsystem->HasMergeRequests(guid));
+
+    Box<double> box{};
+    uint16 height = 0;
+    usize allocations = 0;
+    usize weightPlanes = 0;
+    Array<uint8> dirtBefore(TerrainAllocator());
+    MergeReadComponent(world, components[0], [&](TerrainComponent& value) noexcept {
+        box = value.cachedLocalBox;
+        height = value.EditData()->merged.heights[0];
+    });
+    Array<uint8> neighborNormals(TerrainAllocator());
+    MergeReadComponent(world, components[1], [&](TerrainComponent& value) noexcept {
+        allocations = value.weightmapLayerAllocations.Size();
+        weightPlanes = value.EditData()->merged.weights.Size();
+        CHECK(neighborNormals.TryAppend(value.EditData()->merged.normalX.View()));
+    });
+    Box<double> unchangedBox{};
+    MergeReadComponent(world, components[2], [&](TerrainComponent& value) noexcept {
+        unchangedBox = value.cachedLocalBox;
+    });
+    MergeReadComponent(world, components[2], [&](TerrainComponent& value) noexcept {
+        for (const TerrainMergedWeights& weights : value.EditData()->merged.weights) {
+            if (weights.layerInfo == MergeDirt) {
+                CHECK(dirtBefore.TryAppend(weights.weights.View()));
+            }
+        }
+    });
+    REQUIRE(!dirtBefore.IsEmpty());
+
+    MergeChangeData(world, components[0], [](TerrainComponentEditData& data) noexcept {
+        TerrainEditLayerData* base = data.FindLayer(MergeBaseGuid());
+        REQUIRE(base != nullptr);
+        for (uint16& value : base->heights) {
+            value = static_cast<uint16>(value + MergeDeferRaise);
+        }
+    });
+    MergeChangeData(world, components[1], [](TerrainComponentEditData& data) noexcept {
+        TerrainEditLayerWeights* sand = data.FindLayer(MergeBaseGuid())->FindWeights(MergeSand);
+        REQUIRE(sand != nullptr);
+        for (uint8& value : sand->weights) {
+            value = MergeDeferSand;
+        }
+    });
+    MergeChangeData(world, components[2], [](TerrainComponentEditData& data) noexcept {
+        TerrainEditLayerWeights* dirt = data.FindLayer(MergeBaseGuid())->FindWeights(MergeDirt);
+        REQUIRE(dirt != nullptr);
+        for (uint8& value : dirt->weights) {
+            value = MergeDeferDirt;
+        }
+    });
+
+    REQUIRE(subsystem->RequestMerge(guid, components[0], TerrainMergeKind::Heightmap));
+    REQUIRE(subsystem->RequestMerge(guid, components[1], TerrainMergeKind::Weightmap));
+    // components[2]의 높이는 그대로라 병합해도 경계가 같다: 미루지 않고 예약도 되돌리지 않는다.
+    REQUIRE(subsystem->RequestMerge(guid, components[2],
+                                    TerrainMergeKind::Heightmap | TerrainMergeKind::Weightmap));
+    TerrainWorldMergeOptions defer;
+    defer.deferFieldWrites = true;
+    auto deferred = TerrainWorldMerge::Process(world, guid, table, world.Access(), defer);
+    REQUIRE(deferred);
+    CHECK(deferred.Value().heightComponents == 2u);
+    CHECK(deferred.Value().normalComponents >= 2u);
+    CHECK(deferred.Value().weightComponents == 1u);
+    CHECK(deferred.Value().allocationComponents == 0u);
+    CHECK(deferred.Value().deferredComponents == 2u);
+    MergeReadComponent(world, components[0], [&](TerrainComponent& value) noexcept {
+        CHECK(value.EditData()->merged.heights[0] != height);
+        CHECK(value.cachedLocalBox.min == box.min && value.cachedLocalBox.max == box.max);
+    });
+    MergeReadComponent(world, components[1], [&](TerrainComponent& value) noexcept {
+        CHECK(value.weightmapLayerAllocations.Size() == allocations);
+        CHECK(value.EditData()->merged.weights.Size() == weightPlanes);
+        // 이웃(높이를 바꾼 components[0]에 붙은 줄)의 법선도 끄는 동안 병합한다.
+        const Array<uint8>& normals = value.EditData()->merged.normalX;
+        REQUIRE(normals.Size() == neighborNormals.Size());
+        bool changed = false;
+        for (usize vertex = 0; vertex < normals.Size(); ++vertex) {
+            changed = changed || normals[vertex] != neighborNormals[vertex];
+        }
+
+        CHECK(changed);
+    });
+    MergeReadComponent(world, components[2], [&](TerrainComponent& value) noexcept {
+        bool changed = false;
+        for (const TerrainMergedWeights& weights : value.EditData()->merged.weights) {
+            if (weights.layerInfo == MergeDirt) {
+                REQUIRE(weights.weights.Size() == dirtBefore.Size());
+                for (usize vertex = 0; vertex < dirtBefore.Size(); ++vertex) {
+                    changed = changed || weights.weights[vertex] != dirtBefore[vertex];
+                }
+            }
+        }
+
+        CHECK(changed);
+        CHECK(value.cachedLocalBox.min == unchangedBox.min &&
+              value.cachedLocalBox.max == unchangedBox.max);
+    });
+
+    TerrainMergeBatch batch;
+    REQUIRE(subsystem->TakeMergeRequests(guid, batch));
+    CHECK(batch.full == TerrainMergeKind::None);
+    REQUIRE(batch.components.Size() == 2u);
+    for (const TerrainMergeRequest& request : batch.components) {
+        if (request.component == components[0]) {
+            CHECK(request.kind == TerrainMergeKind::Heightmap);
+        } else {
+            CHECK(request.component == components[1]);
+            CHECK(request.kind == TerrainMergeKind::Weightmap);
+        }
+
+        REQUIRE(subsystem->RequestMerge(guid, request.component, request.kind));
+    }
+
+    auto written = TerrainWorldMerge::Process(world, guid, table, world.Access());
+    REQUIRE(written);
+    CHECK(written.Value().deferredComponents == 0u);
+    CHECK(written.Value().allocationComponents >= 1u);
+    CHECK(!subsystem->HasMergeRequests(guid));
+    MergeReadComponent(world, components[0], [&](TerrainComponent& value) noexcept {
+        CHECK(!(value.cachedLocalBox.min == box.min && value.cachedLocalBox.max == box.max));
+    });
+    MergeReadComponent(world, components[1], [&](TerrainComponent& value) noexcept {
+        bool sand = false;
+        for (const TerrainWeightmapAllocation& allocation : value.weightmapLayerAllocations) {
+            sand = sand || allocation.layerInfo.asset == MergeSand;
+        }
+
+        CHECK(sand);
+        CHECK(value.EditData()->merged.weights.Size() == weightPlanes + 1);
+    });
+    CHECK(logs.ToolErrors() == 0 && logs.ToolWarnings() == 0);
 }
 
 } // namespace rocks::test::terrain_world_merge_tests_file

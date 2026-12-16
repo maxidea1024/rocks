@@ -8,6 +8,7 @@
 #include <Core/Result.h>
 #include <Object/ObjectAccessContext.h>
 #include <TerrainTools/World/TerrainMergeOutcome.h>
+#include <TerrainTools/World/TerrainWorldMergeOptions.h>
 
 namespace rocks {
 
@@ -37,6 +38,10 @@ struct ROCKS_TERRAINTOOLS_API TerrainWorldMerge {
     //   proxy 묶음 전체로 TerrainWeightmapLayout을 다시 만들어 값이 바뀐 component에
     //   EditObjects(origin Tool)로 쓴다(열린 Transaction이 있으면 그 Transaction이 기록한다).
     // - 알림: 바꾼 component마다 NotifyMergedDataChanged(바꾼 종류)를 부른다.
+    // - 미룸(options.deferFieldWrites — 5.7절 TN2d4c2): bounds·배치 필드를 쓰지 않는다. 경계 값이
+    //   지금 필드와 다른 component는 Heightmap 예약을, 0 아닌 칠 layer 집합이 배치와 다른
+    //   component는 merged weight를 그대로 두고 Weightmap 예약을 되돌린다(Error 없음 —
+    //   outcome.deferredComponents). 높이·법선·집합이 같은 weight는 넣고 알린다.
     //
     // 실패: 지형 색인이 없거나 지형이 없으면 NotFound, 묶음 열기(TerrainWorldEdit::Open)의
     // 오류는 그대로다. component마다 독립이라 한 component의 실패(섞기 값 없음·병합 입력 오류·
@@ -45,9 +50,10 @@ struct ROCKS_TERRAINTOOLS_API TerrainWorldMerge {
     // 한다 — 되돌리기도 실패하면 Error 로그). 이미 바꾼 component는 그대로이고 알림도 했다.
     //
     // 스레드: World 게임 스레드 전용이다. access는 EditObjects에 넘기는 부르는 쪽 문맥이다.
-    static Result<TerrainMergeOutcome> Process(World& world, const Guid& terrainGuid,
-                                               TerrainPaintLayerSource& paintLayers,
-                                               const ObjectAccessContext& access) noexcept;
+    static Result<TerrainMergeOutcome>
+    Process(World& world, const Guid& terrainGuid, TerrainPaintLayerSource& paintLayers,
+            const ObjectAccessContext& access,
+            const TerrainWorldMergeOptions& options = {}) noexcept;
 };
 
 } // namespace rocks
