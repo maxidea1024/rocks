@@ -21,8 +21,8 @@
 
 // 하드웨어 미분 샘플을 mip 0으로 읽는가(UE USE_FORCE_TEXTURE_MIP — Common.ush:166–420, Docs/Design/Renderer
 // 44.5b절). 루프 안에서 머티리얼을 여러 번 평가하는 PS(볼륨 구름 추적)가 켠다. 켜면 암묵 샘플은 mip 0, 2D
-// bias 샘플은 mip = bias, 나머지 bias 샘플은 mip 0이다(UE ray cone LOD·전역 mip bias는 0). Level·Grad·
-// Gather·Decal은 그대로다.
+// bias 샘플은 mip = bias, 나머지 bias 샘플은 mip 0, Decal 샘플은 mip 0이다(UE ray cone LOD·전역 mip bias는
+// 0). Level·Grad·Gather는 그대로다.
 #ifndef MATERIAL_FORCE_TEXTURE_MIP
 #define MATERIAL_FORCE_TEXTURE_MIP 0
 #endif
@@ -56,7 +56,7 @@
                                                                                                    \
     /* DeferredDecal 픽셀 샘플(UE *Sample_Decal). */                                               \
     float4 MaterialSample##Name##_Decal(Texture t, SamplerState s, Uv uv) {                        \
-        if (MATERIAL_DECAL_SAMPLE_LEVEL_ZERO) {                                                    \
+        if (MATERIAL_DECAL_SAMPLE_LEVEL_ZERO || MATERIAL_FORCE_TEXTURE_MIP) {                      \
             return t.SampleLevel(s, uv, 0.0);                                                      \
         }                                                                                          \
                                                                                                    \

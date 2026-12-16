@@ -82,7 +82,8 @@ static float3 VolumetricCloudPassWorldPosition;
 static const float VolumetricCloudShadowEnd = 1.00001;
 static const float VolumetricCloudShadowJitter = 0.5;
 static const float VolumetricCloudNoCloudTransmittance = 0.99;
-// 추적 픽셀 → 장면 픽셀 배율(Mode 1 — 1/2 해상도)이다.
+// 추적 픽셀 → 장면 픽셀 배율(Mode 1 — 1/2 해상도)과 reversed-Z 근평면 장치 깊이다.
+static const float VolumetricCloudNearDeviceDepth = 1.0;
 static const float VolumetricCloudTraceToScene = 2.0;
 
 static MaterialInputs VolumetricCloudInputs;
@@ -182,8 +183,9 @@ void VolumetricCloudTracePixel(float4 svPosition : SV_Position, out float4 outCo
     const float2 scenePixel = svPosition.xy * VolumetricCloudTraceToScene;
     const float2 viewUv = scenePixel * invRenderSize;
     const float2 ndc = float2(viewUv.x * 2.0 - 1.0, 1.0 - viewUv.y * 2.0);
-    const float4 farPoint = mul(float4(ndc, 0.0, 1.0), clipToTranslatedWorld);
-    const float3 direction = normalize(farPoint.xyz / farPoint.w);
+    // reversed-Z 근평면(장치 깊이 1) 점이다 — 먼 평면(0)은 무한 원평면에서 w가 0이다. 카메라가 translated 원점이다.
+    const float4 nearPoint = mul(float4(ndc, VolumetricCloudNearDeviceDepth, 1.0), clipToTranslatedWorld);
+    const float3 direction = normalize(nearPoint.xyz / nearPoint.w);
 
     VolumetricCloudInputs = (MaterialInputs)0;
     MATERIAL_PASS_FILL_VIEW_FIELDS(VolumetricCloudInputs);
