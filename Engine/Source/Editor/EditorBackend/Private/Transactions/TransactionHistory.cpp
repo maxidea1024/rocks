@@ -290,7 +290,8 @@ Result<void> TransactionHistory::RecordStructural(UniquePtr<StructuralStep>& ste
         if (auto entered = CheckStructuralEntry(); !entered) {
             return entered;
         }
-    } else if (Reentered() || recordNotifying_ > 0) {
+    } else if (Reentered() || recordNotifying_ > 0 || preparing_) {
+        // 준비 구간 안이면 확보한 자리는 바깥 Spawn의 것이다(40장 40.15절 3).
         return Result<void>::Failure(ErrorCode::Busy);
     } else if (depth_ == 0) {
         return Result<void>::Failure(ErrorCode::NotFound);
@@ -2380,20 +2381,22 @@ Span<const EditCompanion> TransactionCompanionsOf(Span<const EditCompanion> comp
 void TransactionHistory::RecordBefore(const EditBatch& batch) noexcept {
     // 열린 편집은 기록 여부와 관계없이 센다(구조 진입 Busy — 17.11절 ST4c3b).
     TrackEdit(batch.serial, batch.kind == EditChangeKind::Interactive);
-    if (applying_ || batch.origin == EditOrigin::Undo || registry_.IsApplyingUndo()) {
+    if (applying_) {
         return;
     }
 
     // Spawn 준비 구간의 값 편집은 기록하지 않는다(40장 40.15절 3 — 관찰자는 편집을 거부할 수
-    // 없다). 바뀐 패키지는 기록 없이 dirty로 두고 위반을 표시한다(닫기가 Busy, 진입점이 정리한다).
+    // 없다). 기록부의 Undo·Redo는 Busy라 출처가 Undo인 편집(기록부 밖 코어 적용)도 위반이다. 바뀐
+    // 패키지는 기록 없는 변경으로 모으고 위반을 표시한다(닫기가 Busy, 진입점이 정리·알린다).
     if (preparing_) {
         prepareViolated_ = true;
         Log::Error(LogEditorBackend, "A recorded edit ran inside a spawn prepare; prepare writes "
                                      "the new actor's fields directly");
-        for (const ObjectHandle object : batch.objects) {
-            NotePackage(nullptr, object);
-        }
+        MarkPackages(batch.objects);
+        return;
+    }
 
+    if (batch.origin == EditOrigin::Undo || registry_.IsApplyingUndo()) {
         return;
     }
 

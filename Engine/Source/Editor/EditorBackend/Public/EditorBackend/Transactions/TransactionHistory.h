@@ -184,6 +184,11 @@ public:
     // 그 단계가 공유 기록부의 undo를 막는 시간을 줄인다. Reset이 성공하면 예약이 풀린다.
     void RequestReset() noexcept;
 
+    // 예약된 비우기(RequestReset)를 기록부가 쉬고 있으면 한다(쉬지 않으면 다시 미룬다). 기록부는
+    // End·Cancel·Undo·Redo·교체 구간 닫기 끝에 스스로 부른다. 기록부 밖에서 바쁜 구간을 끝낸
+    // 진입점(SpawnActorRecorded prepare — 40장 40.15절 3)이 기록·정리를 마친 뒤 부른다.
+    void ResetIfRequested() noexcept;
+
     bool ResetRequested() const noexcept {
         return resetRequested_;
     }
@@ -256,8 +261,10 @@ public:
     // NotFound보다 먼저 본다)·CheckCommandEntry·CheckIdle, Begin·BeginToken·Undo·Redo·Reset·장벽·
     // DetachSelection·BeginObjectReplace가 Busy다 — prepare 안의 기록 진입점과 명령은 Busy로
     // 돌아온다. 값 편집(EditObjects·EditField)은 관찰자가 거부할 수 없으므로(코어 EditObserver는
-    // void) 기록하지 않고 Error 로그로 알리며 위반을 표시한다(패키지 dirty는 켠다 — prepare는 새
-    // Actor의 필드를 직접 쓴다). 예약된 비우기(RequestReset)는 닫을 때 한다.
+    // void) 기록하지 않고 Error 로그로 알리며 위반을 표시한다(그 객체의 패키지는 기록 없는
+    // 변경으로 모은다 — prepare는 새 Actor의 필드를 직접 쓴다). 출처가 Undo인 편집(기록부 밖 코어
+    // 적용)도 같은 위반이고, 확보한 기록 자리를 쓰는 RecordStructural도 Busy다. 구간 동안 미룬
+    // 비우기(RequestReset)는 닫을 때 하지 않는다 — 진입점이 끝날 때 ResetIfRequested로 한다.
     //
     // 오류: 이미 열렸으면 Busy(열기), 구간에 값 편집 위반이 있었으면 Busy(닫기 — 구간은 닫힌다,
     // 진입점은 Actor째 정리한다). 열지 않은 구간 닫기는 계약 위반이다(Fatal).
@@ -499,8 +506,6 @@ private:
     // 닫거나 취소한 Transaction의 떼어 둔 것을 되살린다 / 버린다.
     void RestoreRemoved() noexcept;
     void ReleaseRemoved() noexcept;
-    // 예약된 비우기를 쉬고 있으면 한다(End·Cancel·Undo·Redo 끝 — RequestReset).
-    void ResetIfRequested() noexcept;
     void Emit(TransactionEventKind kind, uint64 id, StringView title,
               Span<const ObjectHandle> revived = {}, Span<const ObjectHandle> removed = {},
               bool contentChanged = false, Span<const AssetId> packages = {},

@@ -821,21 +821,33 @@ Result<ObjectHandle> SpawnActorRecorded(TransactionHistory& history, World& worl
         }
     }
 
-    // FinishSpawning이 실패하면 World가 Actor를 정리 대기에 둔다 — 파괴 요청은 이미 요청됐으면
-    // 성공이라 같은 정리를 한다(40.15절 4).
-    if (prepared) {
-        prepared = world.FinishSpawning(actor);
-    }
-
     if (!prepared) {
         Log::Warning(LogEditorBackend,
                      "Preparing spawned actor #{Slot} failed ({Error}); the actor is deleted",
                      actor.slot, ErrorCodeName(prepared.Error()));
-        DeleteUnrecordedActor(history, world, actor);
-        return Result<ObjectHandle>::Failure(prepared.Error());
+    } else {
+        // FinishSpawning이 실패하면 World가 Actor를 정리 대기에 둔다 — 파괴 요청은 이미
+        // 요청됐으면 성공이라 같은 정리를 한다(40.15절 4).
+        prepared = world.FinishSpawning(actor);
+        if (!prepared) {
+            Log::Warning(LogEditorBackend,
+                         "Finishing prepared spawned actor #{Slot} failed ({Error}); the actor is "
+                         "deleted",
+                         actor.slot, ErrorCodeName(prepared.Error()));
+        }
     }
 
-    return RecordSpawnedActor(history, world, reservation, entered.Value(), actor);
+    Result<ObjectHandle> finished = Result<ObjectHandle>::Failure(ErrorCode::InvalidArgument);
+    if (prepared) {
+        finished = RecordSpawnedActor(history, world, reservation, entered.Value(), actor);
+    } else {
+        DeleteUnrecordedActor(history, world, actor);
+        finished = Result<ObjectHandle>::Failure(prepared.Error());
+    }
+
+    // 준비 구간 동안 미룬 비우기를 기록·정리를 마친 뒤 한다(40.15절 3).
+    history.ResetIfRequested();
+    return finished;
 }
 
 Result<void> DestroyActorsRecorded(TransactionHistory& history, World& world,

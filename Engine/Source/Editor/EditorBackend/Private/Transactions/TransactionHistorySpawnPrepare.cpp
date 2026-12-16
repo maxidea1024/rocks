@@ -24,8 +24,8 @@ Result<void> TransactionHistory::EndSpawnPrepare() noexcept {
     preparing_ = false;
     const bool violated = prepareViolated_;
     prepareViolated_ = false;
-    // 구간 동안 쉬지 않아 미룬 비우기를 한다(ResetIfRequested는 쉬지 않으면 다시 미룬다).
-    ResetIfRequested();
+    // 미룬 비우기는 여기서 하지 않는다(FinishSpawning 전에 HistoryChanged를 받은 쪽이 Transaction을
+    // 열지 않게 — 진입점이 끝날 때 ResetIfRequested로 한다, 40.15절 3).
     return violated ? Result<void>::Failure(ErrorCode::Busy) : Result<void>::Success();
 }
 
