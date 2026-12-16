@@ -235,37 +235,6 @@ int32 RemoveStale(CommandContext& context, Span<const ProgramModule> modules, Ar
     return ExitSuccess;
 }
 
-// path를 작업 폴더 기준 절대 경로로 만든다(절대 경로는 정규화만 한다).
-Result<String> BuildAbsolutePath(Allocator& allocator, StringView path) noexcept {
-    auto root = Path::Root(path);
-    if (!root) {
-        return Result<String>::Failure(root.Error());
-    }
-
-    if (root.Value() != PathRoot::Relative) {
-        return Path::Normalize(allocator, path);
-    }
-
-    usize bytes = 0;
-    const platform::FileStatus sized =
-        platform::GetStandardDirectory(platform::StandardDirectory::Working, nullptr, 0, bytes);
-    if (sized.code != platform::FileCode::Overflow) {
-        return Result<String>::Failure(sized ? ErrorCode::InvalidArgument : ErrorCode::NotFound);
-    }
-
-    Array<char> working(allocator);
-    if (!working.TryResize(bytes + 1)) {
-        return Result<String>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    if (!platform::GetStandardDirectory(platform::StandardDirectory::Working, working.Data(),
-                                        working.Size(), bytes)) {
-        return Result<String>::Failure(ErrorCode::NotFound);
-    }
-
-    return Path::MakeAbsolute(allocator, StringView(working.Data(), bytes), path);
-}
-
 // 프로그램 목록을 쓴다(내용이 같으면 쓰지 않는다). 목록의 수정 시각은 명령 시작 시각이다(7.5절
 // 개정 26 — compile 도중 저장한 원천이 목록보다 늦게 남는다). 값은 종료 코드, changed는 쓴 여부다.
 int32 WriteProgram(CommandContext& context, const Compilation& compilation,
@@ -382,6 +351,12 @@ int32 WriteModules(CommandContext& context, const Compilation& compilation,
     Array<uint8> bytes(context.allocator);
     Array<ProgramModule> program(context.allocator);
     uint32 written = 0;
+    uint32 done = 0;
+    const uint32 total = static_cast<uint32>(order.Size());
+    if (!EmitProgress(context, "write", done, total)) {
+        return ExitError;
+    }
+
     for (const usize at : order) {
         const WorkspaceFile& file = files[at];
         const BytecodeModule* module = compilation.ModuleBytecode(modules[at]);
@@ -443,6 +418,10 @@ int32 WriteModules(CommandContext& context, const Compilation& compilation,
         }
 
         if (compared.Value().same) {
+            if (!EmitProgress(context, "write", ++done, total)) {
+                return ExitError;
+            }
+
             continue;
         }
 
@@ -460,8 +439,12 @@ int32 WriteModules(CommandContext& context, const Compilation& compilation,
         }
 
         ++written;
+        if (!EmitProgress(context, "write", ++done, total)) {
+            return ExitError;
+        }
     }
 
+    context.report.written = written;
     text.AppendFormat("wrote {} of {} modules\n", written, order.Size());
     if (!managed) {
         return ExitSuccess;
@@ -484,6 +467,10 @@ int32 WriteModules(CommandContext& context, const Compilation& compilation,
     if (RemoveStale(context, program.View(), kept, removed) == ExitError) {
         return ExitError;
     }
+
+    context.report.program = true;
+    context.report.programChanged = changed;
+    context.report.removed = removed;
 
     text.AppendFormat("program {}\n", changed ? StringView("changed") : StringView("unchanged"));
     if (removed != 0) {
@@ -542,6 +529,36 @@ int32 WithOutputLock(CommandContext& context, Body&& body) noexcept {
 }
 
 } // namespace
+
+Result<String> BuildAbsolutePath(Allocator& allocator, StringView path) noexcept {
+    auto root = Path::Root(path);
+    if (!root) {
+        return Result<String>::Failure(root.Error());
+    }
+
+    if (root.Value() != PathRoot::Relative) {
+        return Path::Normalize(allocator, path);
+    }
+
+    usize bytes = 0;
+    const platform::FileStatus sized =
+        platform::GetStandardDirectory(platform::StandardDirectory::Working, nullptr, 0, bytes);
+    if (sized.code != platform::FileCode::Overflow) {
+        return Result<String>::Failure(sized ? ErrorCode::InvalidArgument : ErrorCode::NotFound);
+    }
+
+    Array<char> working(allocator);
+    if (!working.TryResize(bytes + 1)) {
+        return Result<String>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    if (!platform::GetStandardDirectory(platform::StandardDirectory::Working, working.Data(),
+                                        working.Size(), bytes)) {
+        return Result<String>::Failure(ErrorCode::NotFound);
+    }
+
+    return Path::MakeAbsolute(allocator, StringView(working.Data(), bytes), path);
+}
 
 Result<bool> ProgramModuleFolder(Allocator& allocator, StringView out, StringView program,
                                  String& folder) noexcept {

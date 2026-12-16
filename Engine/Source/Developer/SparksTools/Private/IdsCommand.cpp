@@ -26,6 +26,7 @@ struct PackageEdit {
     bool touched = false;
     uint32 added = 0;
     uint32 renamed = 0;
+    uint32 retired = 0;
 };
 
 // 이름 키의 패키지(첫 `/` 앞 이름)를 작업 공간 패키지 번호로 찾는다. 없으면 NoPackage.
@@ -56,6 +57,10 @@ int32 PrepareEdits(CommandContext& context, Array<PackageEdit>& edits) noexcept 
         }
 
         edits[package].touched = true;
+    }
+
+    for (const RetireTarget& target : context.retireTargets) {
+        edits[target.package].touched = true;
     }
 
     for (uint32 package = 0; package < edits.Size(); ++package) {
@@ -114,6 +119,17 @@ int32 PrepareEdits(CommandContext& context, Array<PackageEdit>& edits) noexcept 
 // ExitSuccess, 아니면 종료 코드.
 int32 ApplyPending(CommandContext& context, Array<PackageEdit>& edits) noexcept {
     const Compilation& compilation = context.compilation;
+    // 은퇴(f4-D2)는 발급 전이다: 은퇴한 이름은 새 발급이 다시 쓰지 못한다(S1007).
+    for (const RetireTarget& target : context.retireTargets) {
+        PackageEdit& edit = edits[target.package];
+        if (!RetireIdEntry(edit.entries, target.kind.View(), target.name.View())) {
+            return ReportProblem(context, edit.display.View(),
+                                 "the ID manifest changed while the IDs were retired", ExitFailure);
+        }
+
+        ++edit.retired;
+    }
+
     for (uint32 pass = 0; pass < 3; ++pass) {
         for (uint32 index = 0; index < compilation.PendingIdCount(); ++index) {
             const PendingId pending = compilation.PendingIdAt(index);
@@ -191,6 +207,54 @@ int32 ApplyPending(CommandContext& context, Array<PackageEdit>& edits) noexcept 
     }
 
     return ExitSuccess;
+}
+
+// 진단 경로가 path인 ID manifest의 작업 공간 패키지 번호다. 없으면 NoPackage.
+uint32 PackageOfIdsFile(const CommandContext& context, StringView path) noexcept {
+    const Span<const WorkspaceFile> files = context.workspace.Files();
+    for (uint32 package = 0; package < context.workspace.PackageCount(); ++package) {
+        const uint32 ids = context.workspace.IdsFile(package);
+        if (ids != NoPackage && files[ids].path.View() == path) {
+            return package;
+        }
+    }
+
+    return NoPackage;
+}
+
+// 은퇴할 수 없는 항목의 사유를 표준 오류에 쓴다(f4-D2 — 종료 1, 아무것도 쓰지 않는다).
+int32 ReportUnretirable(CommandContext& context, StringView kind, StringView name) noexcept {
+    StringView path;
+    StringView reason = "there is no such entry";
+    const uint32 package = PackageOf(context, name);
+    const uint32 ids = package != NoPackage ? context.workspace.IdsFile(package) : NoPackage;
+    if (ids != NoPackage) {
+        const WorkspaceFile& file = context.workspace.Files()[ids];
+        path = file.path.View();
+        Array<IdEntry> entries(context.allocator);
+        auto read = ReadIdEntries(context.allocator, StringView(file.text.Data(), file.text.Size()),
+                                  entries);
+        if (!read) {
+            return ExitError;
+        }
+
+        const IdEntryState state =
+            read.Value() ? FindIdEntryState(entries, kind, name) : IdEntryState::Missing;
+        if (state == IdEntryState::Retired) {
+            reason = "it is already retired";
+        } else if (state == IdEntryState::Active) {
+            reason = "it is not reported as lost (still declared, named by @formerly, or its "
+                     "module has errors)";
+        }
+    }
+
+    StringBuilder<OutputInlineBytes> message(context.allocator);
+    message.AppendFormat("cannot retire {} {}: {}", kind, name, reason);
+    if (message.HasFailed()) {
+        return ExitError;
+    }
+
+    return ReportProblem(context, path, message.View(), ExitFailure);
 }
 
 // 새 manifest로 작업 공간을 다시 컴파일해 진단·대기가 없는지 본다.
@@ -309,13 +373,76 @@ int32 WriteManifest(CommandContext& context, const PackageEdit& edit, uint32 pac
 
 } // namespace
 
+int32 ResolveRetire(CommandContext& context) noexcept {
+    const Span<const StringView> wanted = context.arguments.retire.View();
+    if (wanted.IsEmpty()) {
+        return ExitSuccess;
+    }
+
+    const DiagnosticList& diagnostics = context.diagnostics;
+    if (!context.settled.TryResize(diagnostics.Count())) {
+        return ExitError;
+    }
+
+    for (const StringView entry : wanted) {
+        usize colon = 0;
+        while (entry.Data()[colon] != ':') {
+            ++colon; // Parse가 `<kind>:<이름>`을 확인했다
+        }
+
+        const StringView kind(entry.Data(), colon);
+        const StringView name(entry.Data() + colon + 1, entry.ByteCount() - colon - 1);
+        bool matched = false;
+        for (usize index = 0; index < diagnostics.Count() && !matched; ++index) {
+            const Diagnostic& diagnostic = diagnostics[index];
+            if (diagnostic.Code() != DiagnosticCode::DataIdLost || !diagnostic.HasSpan() ||
+                context.settled[index] != 0) {
+                continue;
+            }
+
+            const SourceFile& file = context.sources.Get(diagnostic.Source());
+            RetireTarget target(context.allocator);
+            auto found = FindIdEntryAt(context.allocator, file.Text(), diagnostic.Span().begin,
+                                       target.kind, target.name);
+            if (!found) {
+                return ExitError;
+            }
+
+            if (!found.Value() || target.kind.View() != kind || target.name.View() != name) {
+                continue;
+            }
+
+            target.package = PackageOfIdsFile(context, file.Path());
+            if (target.package == NoPackage) {
+                return ReportProblem(context, file.Path(),
+                                     "the ID manifest of a lost ID is not a package manifest",
+                                     ExitFailure);
+            }
+
+            if (!context.retireTargets.TryPushBack(Move(target))) {
+                return ExitError;
+            }
+
+            context.settled[index] = 1;
+            ++context.settledCount;
+            matched = true;
+        }
+
+        if (!matched) {
+            return ReportUnretirable(context, kind, name);
+        }
+    }
+
+    return ExitSuccess;
+}
+
 int32 RunIds(CommandContext& context, StringBuilderBase& text) noexcept {
     AppendSummary(text, context);
-    if (context.diagnostics.Count() != 0) {
+    if (OpenDiagnosticCount(context) != 0) {
         return ExitFailure; // 오류가 있는 컴파일에서는 발급하지 않는다(SparksBytecode 6.1절)
     }
 
-    if (context.compilation.PendingIdCount() == 0) {
+    if (context.compilation.PendingIdCount() == 0 && context.retireTargets.IsEmpty()) {
         text.Append("no pending IDs\n");
         return ExitSuccess;
     }
@@ -332,6 +459,12 @@ int32 IssueIds(CommandContext& context, StringBuilderBase& text,
         if (!edits.TryPushBack(PackageEdit(context.allocator))) {
             return ExitError;
         }
+    }
+
+    const uint32 work =
+        context.compilation.PendingIdCount() + static_cast<uint32>(context.retireTargets.Size());
+    if (!EmitProgress(context, "issue", 0, work)) {
+        return ExitError;
     }
 
     if (const int32 code = PrepareEdits(context, edits); code != ExitSuccess) {
@@ -364,11 +497,19 @@ int32 IssueIds(CommandContext& context, StringBuilderBase& text,
             return code;
         }
 
-        text.AppendFormat("{}: {} new, {} renamed\n", edit.display.View(), edit.added,
-                          edit.renamed);
+        text.AppendFormat("{}: {} new, {} renamed", edit.display.View(), edit.added, edit.renamed);
+        if (edit.retired != 0) {
+            text.AppendFormat(", {} retired", edit.retired);
+        }
+
+        text.Append("\n");
+        context.report.issued += edit.added;
+        context.report.renamed += edit.renamed;
+        context.report.retired += edit.retired;
     }
 
-    return ExitSuccess;
+    context.report.issuedIds = true;
+    return EmitProgress(context, "issue", work, work) ? ExitSuccess : ExitError;
 }
 
 } // namespace rocks::sparks::tools::detail
