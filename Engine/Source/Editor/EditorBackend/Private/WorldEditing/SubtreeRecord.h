@@ -162,7 +162,7 @@ public:
     // 기록을 바꾸고 덮개 목록을 다시 만든 뒤 고정(import·있음)을 놓는다(15장 15.13절 4 — 기록부가
     // RefreshAllPins로 다시 잡는다). root·owner·import·부착 child·parent가 ended면 아무것도 바꾸지
     // 않고 Destroyed다. 덮개 목록 할당 실패는 그 오류다(handle은 이미 바뀌었다 — 기록부가 비운다).
-    Result<void> RemapObjects(const ObjectRemapTable& table) noexcept override;
+    Result<bool> RemapObjects(const ObjectRemapTable& table) noexcept override;
     usize BoxCount() const noexcept override;
     Span<const ObjectHandle> Objects() const noexcept override;
     usize SnapshotBytes() const noexcept override;

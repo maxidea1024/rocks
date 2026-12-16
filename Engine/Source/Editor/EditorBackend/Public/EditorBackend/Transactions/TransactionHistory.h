@@ -232,11 +232,13 @@ public:
     // 잡는다(옛 객체 고정이 풀려 회수된다).
     //
     // 구조 단계가 Destroyed를 내면(되살리거나 다시 이을 객체가 끝났다 — Info) 또는 그 밖의
-    // 실패(할당· lease·handle 교체 — Warning)면 기록부 전체를 구간 끝에 비운다(outcome.reset 참,
-    // 결과는 Success — 빈 기록부는 일관된다). 빈 입력은 무동작 성공이다.
+    // 실패(할당·lease·수명 조회·handle 교체 — Warning)면 기록부 전체를 구간 끝에 비운다
+    // (outcome.reset 참, 결과는 Success — 빈 기록부는 일관된다). 빈 입력은 무동작 성공이고, 같은
+    // 구간에서 비우기가 이미 예약됐으면 걷지 않고 reset 참을 돌려준다. 기록부가 쥔 것이 바뀌었을
+    // 때만 구간을 닫을 때 HistoryChanged를 낸다(outcome 수는 ObjectRemapOutcome 참고).
     //
     // 오류(아무것도 바꾸지 않는다): 구간 밖·pairs의 null·from 중복·to 중복·to가 from에 있음·from이
-    // ended에도 있음·ended의 null InvalidArgument.
+    // ended에도 있음·to가 ended에도 있음·ended의 null InvalidArgument.
     //
     // 사용 예(셸 — 15.13절 2 순서):
     //   ObjectReplaceScope scope(history);
