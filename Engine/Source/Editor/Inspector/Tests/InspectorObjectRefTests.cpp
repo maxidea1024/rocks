@@ -10,13 +10,15 @@
 #include <UiFramework/Controls/ComboBox.h>
 #include <UiFramework/Controls/SelectionCause.h>
 #include <UiFramework/Layout/HorizontalStack.h>
+#include <World/SceneComponent.generated.h>
+#include <World/SceneComponent.h>
 #include <WorldTestFixtures/CommandShapeFixture.generated.h>
 
 // Inspector 객체 참조 시험이다(Docs/Design/RocksStrata 29장 ST6b3d 세부 4): 후보(World의 Actor·
 // Component, 기대 형식·ExcludedTypes, 표시 이름 — Actor label·빈 label은 타입 이름·Component는
-// "{Actor}.{타입}", 표시 이름 순, 파괴 대기 빠짐), 값 칸(검색 콤보 선택지·고름·쓰기·NoClear·다시
-// 보이기의 후보 다시 읽기·대상마다 다른 값), Use Selected(선택 순서의 처음 맞는 객체)·찾아가기
-// (선택 바꾸기).
+// "{Actor}.{타입}", 표시 이름 순, 파괴 대기·WorldSettings 빠짐 — 41장 41.5절 3), 값 칸(검색 콤보
+// 선택지·고름·쓰기·NoClear·다시 보이기의 후보 다시 읽기·대상마다 다른 값), Use Selected(선택 순서의
+// 처음 맞는 객체)·찾아가기(선택 바꾸기).
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -221,6 +223,30 @@ TEST(InspectorObjectRef_Choices) {
     CHECK(source.Handle(source.FindKey(KindRow)).ObjectChoices(choices).Error() ==
           ErrorCode::Unsupported);
     CHECK(editor::FieldHandle().ObjectChoices(choices).Error() == ErrorCode::NotFound);
+}
+
+// 후보: Level의 WorldSettings와 그 Component는 Actor·Component 참조 후보 어디에도 없다
+// (Docs/Design/RocksStrata 41장 41.5절 3 — UE IsActorDisplayable).
+TEST(InspectorObjectRef_ChoicesSkipWorldSettings) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    Scene scene(fixture);
+    REQUIRE(scene.ready);
+    const ObjectHandle settings = fixture.world->WorldSettingsActor();
+    REQUIRE(!settings.IsNull());
+    // 편집 명령은 WorldSettings에 Component를 붙이지 않으므로 World API로 붙인다(빈 단언 막기).
+    auto settingsPart = fixture.world->AddComponent<SceneComponent>(settings);
+    REQUIRE(settingsPart);
+
+    InspectorSource source(fixture.allocator);
+    const ObjectHandle targets[] = {scene.door};
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
+    Array<InspectorObjectChoice> choices(fixture.allocator);
+    REQUIRE(source.Handle(source.FindKey(TargetRow)).ObjectChoices(choices).IsOk());
+    CHECK(NameOf(choices, settings).IsEmpty() && !NameOf(choices, scene.doorActor).IsEmpty());
+    REQUIRE(source.Handle(source.FindKey(PartRow)).ObjectChoices(choices).IsOk());
+    CHECK(!NameOf(choices, scene.door).IsEmpty());
+    CHECK(NameOf(choices, settingsPart.Value()).IsEmpty() && NameOf(choices, settings).IsEmpty());
 }
 
 // 값 칸: "None" + 후보이고 고름은 지금 값이다. 코드 고름은 쓰지 않고 사용자 고름은 "Edit {Name}"

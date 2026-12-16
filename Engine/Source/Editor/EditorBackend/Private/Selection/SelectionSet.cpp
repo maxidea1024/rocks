@@ -65,7 +65,8 @@ Result<SelectionOutcome> SelectionSet::BuildNext(const SelectionEdit& edit,
         return Result<SelectionOutcome>::Failure(reserved.Error());
     }
 
-    // 넣을 handle이면 참이다(처음 보는 문서의 살아 있는 객체 — 아니면 skipped를 센다).
+    // 넣을 handle이면 참이다(처음 보는 문서의 살아 있는 고를 수 있는 객체 — 아니면 skipped·
+    // unselectable을 센다). 넣는 쪽은 모두 이 관문을 지난다(명령 밖 Apply 포함 — 41장 41.5절 1).
     auto admit = [&](ObjectHandle handle) noexcept {
         auto added = seen.Add(handle);
         if (!added || added.Value() != InsertOutcome::Inserted) {
@@ -74,6 +75,11 @@ Result<SelectionOutcome> SelectionSet::BuildNext(const SelectionEdit& edit,
 
         if (!document_.Contains(handle)) {
             ++outcome.skipped;
+            return false;
+        }
+
+        if (!document_.IsSelectable(handle)) {
+            ++outcome.unselectable;
             return false;
         }
 
@@ -90,6 +96,16 @@ Result<SelectionOutcome> SelectionSet::BuildNext(const SelectionEdit& edit,
 
                 outcome.added += selected(handle) ? 0 : 1;
             }
+        }
+
+        // 넣을 것이 없고 고를 수 없는 것만 받았으면 그대로 둔다(WorldSettings만 누른 Replace가
+        // 선택을 비우지 않게 — 41장 41.5절 1).
+        if (next.IsEmpty() && outcome.unselectable != 0) {
+            if (auto copied = AssignHandles(next, current); !copied) {
+                return Result<SelectionOutcome>::Failure(copied.Error());
+            }
+
+            break;
         }
 
         for (const ObjectHandle handle : current) {

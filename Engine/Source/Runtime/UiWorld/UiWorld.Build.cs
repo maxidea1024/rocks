@@ -15,4 +15,8 @@ public sealed class UiWorld : EngineModuleRules
     // UiScreens: the screen input router each player's screens route through and the capture and lock modes the
     // viewport input state shares with screen input configs (Docs/Design/UiToolkit section 51.6, UG2a).
     protected override string[] PublicDependencies => ["World", "UiWidget", "UiRender", "WorldIntegration", "Gameplay", "Engine", "UiScreens"];
+
+    // EngineAssets: the engine AssetManager the players' screen input contexts are leased from when the host sets none
+    // (Docs/Design/UiToolkit section 51.6, UG2c2).
+    protected override string[] PrivateDependencies => ["EngineAssets"];
 }

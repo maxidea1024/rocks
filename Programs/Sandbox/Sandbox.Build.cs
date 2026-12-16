@@ -25,7 +25,7 @@ using Rocks.Build.Rules;
 // UiCore, UiFramework and UiRender: the --engine window draws a UI status panel over the scene on the same swap chain, and the window swap
 // chain is a UI window surface (Docs/Design/RenderBase section 18.5 item 9); UiRender's module lifetime object registers the UI shader types.
 // UiWidget is an asset type module (WidgetAsset, Docs/Design/UiToolkit section 5 and 51.5): the SandboxSource project asset session starts every
-// module of AssetTypeModules, and the --engine game HUD reads widget assets (Docs/Design/UiToolkit/51-Ut5Completion.ko.md section 51.5).
+// module of AssetTypeModules, and the --engine game HUD reads widget assets (Docs/Design/UiToolkit/51-Ut5Completion/51.05-Ug1Design.ko.md section 51.5).
 // UiWorld hosts the game viewport UI (GameViewportUi, GameViewportUiSubsystem, PlayerScreenUi) that shows that HUD; UiScreens is the game
 // screen stack the later UG stages add to the same viewport (section 51.2).
 // RendererShaders registers the renderer mesh pass shader types and the StaticMesh vertex input type (Docs/Design/Renderer section 21.2); the

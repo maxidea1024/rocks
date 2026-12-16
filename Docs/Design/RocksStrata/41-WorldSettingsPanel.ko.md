@@ -4,7 +4,7 @@
 
 Ignis 요청 WTR1(40.1절)과 [WorldSettings](../WorldSettings/05-Editor.ko.md) 5장(WT4)의 Strata 몫이다. 40장 단계 표의 WSP1·WSP1b를 이 장이 자세히 정한다. 40장이 500줄 한도에 가까워 장을 따로 둔다. 배치·문구·조작 흐름은 UE 5.8 그대로다.
 
-상태: 개정 3(2026-12-17 — WSP1b 세부: World 항목 표현·행 아이콘 칸·선택·메뉴 묶음·놓기·시험).
+상태: 개정 4(2026-12-17 — WSP1c 세부와 리뷰 반영: 판정 함수 IsWorldSettingsActor(Borrow 없음·오류 그대로), 거르기는 SelectionSet 넣는 관문·unselectable 칸, SpawnActor·AddComponent 거부, 시험).
 
 ### 41.1 확인한 사실
 
@@ -70,6 +70,7 @@ UE `FWorldTreeItem`·`SWorldTreeLabel`(`WorldTreeItem.cpp`)·`FActorBrowsingMode
    - Actor 행은 클래스 아이콘이다 — 배치 목록·Attach To와 같은 표(`PlacementCatalog::ClassIconName`, 부모 사슬, 없으면 Actor). 보기가 TypeId마다 기억한다(다시 만들 때마다 사슬을 오르지 않는다). 모델 항목은 `typeId`를 쥔다. 찾지 못하면(타입 등록부 없음·모르는 타입·조회 실패) Actor 아이콘을 쓰고 이유를 담은 Warning을 한 번 남긴다 — 실패는 기억하지 않는다(등록부가 나중에 채워지면 다음 행에서 찾는다).
    - World 행은 새 `Engine/Content/Editor/Icons/ClassIcons/World.svg`(지구 — 16×16, 다른 클래스 아이콘과 같은 꼴, UE `ClassIcon.World`).
    - World 행 글자는 `Loc("Outliner.World.Label", "{Level} (Editor)")`(UE `GetWorldDescription` 편집 World), Type 열은 `Loc("Outliner.World.Type", "World")`, 이름 칸 툴팁은 `Loc("Outliner.World.ToolTip", "The {Level} level. Double-click to edit World Settings.")`(UE `SWorldTreeLabel` — 이름 칸에 단다). 행이 Actor 항목에 다시 묶이면 툴팁을 뗀다.
+   - 글자 칸(이름·World 이름·Type)은 넘치면 칸 경계에서 자른다(`ElementClipping::OnDemand` — UE `SMultiColumnTableRow` 칸·`STextBlock` 기본). 긴 레벨 이름이 Type 열을 덮지 않는다(WSP1c 병합 뒤 캡처에서 발견).
    - World 행은 이름 편집이 없다(다시 누름·F2·Rename 명령 모두 — Rename 켜짐은 "고른 것이 Actor 하나"). 끌기 원본이 아니다.
 3. **선택.** World 줄은 트리에서 고를 수 있다(UE `CanInteract` — 편집 World). 트리 선택을 문서 선택으로 보낼 때 World 키는 Actor가 없어 빠진다: World 줄만 고르면 Actor 선택이 비워진다(UE `OnItemSelectionChanged`가 고른 Actor 집합으로 맞추는 것과 같다). World 줄 고름은 트리에만 있다 — 트리를 문서 선택에 맞출 때 Outliner가 보낸 선택이거나, 트리에 고른 Actor 줄이 문서 선택 전부와 같으면(숨은 선택 없음) 남고, 그 밖(밖에서 Actor를 고르거나 비움)이면 풀린다(UE 레벨 선택 동기가 Actor 집합으로 바꾼다). Self-check의 선택 비교는 World 키를 빼고 한다. Delete는 고른 Actor만 지운다(World 줄만이면 꺼짐).
 4. **두 번 누르기.** World 줄 → World Settings 패널 열기(UE `SWorldTreeLabel::HandleDoubleClick` → `OpenWorldSettings`). 아웃라이너는 Inspector를 모르므로 패널 id 상수 `ShellWorldSettingsPanelId`(셸 `ShellPanelIds.h`)와 셸 확장(`ShellExtensions::OpenPanel`)을 쓴다 — LevelEditor 모듈이 패널을 만들 때 넘긴다. 실패는 Warning. Actor 줄 두 번 누르기(UE 뷰포트 카메라 이동)는 뷰포트 단계 몫이다.
@@ -86,10 +87,18 @@ UE `FWorldTreeItem`·`SWorldTreeLabel`(`WorldTreeItem.cpp`)·`FActorBrowsingMode
 
 ### 41.5 WSP1c — 선택·삭제·후보에서 빼기
 
-1. **선택(D6).** `EditDocument::IsSelectable(ObjectHandle) const`(기본 참). `WorldDocument`는 `World::IsWorldSettingsActor`(없으면 형 검사) 참이면 거짓. `EditCommands::Select`는 edit의 handle 가운데 고를 수 없는 것을 빼고 Warning "{Count} objects cannot be selected (a level's world settings)"를 한 번 남긴다. 남은 것으로 평소대로 한다(바뀜이 없으면 Transaction 없음).
-2. **삭제·교체.** 선택에 들 수 없으므로 편집기 삭제 명령은 닿지 않는다. 경로·스크립트의 `WorldCommands::DestroyObjects`는 대상에 WorldSettings가 있으면 아무것도 지우지 않고 InvalidArgument, Warning "Can't delete or replace a level's world settings."(UE `CanDeleteSelectedActor` 문구 — 런타임 거부보다 먼저 전체를 본다: 일부만 지워지지 않게). Replace Selected Actors 명령은 아직 없다(생기면 같은 검사).
-3. **Inspector 후보.** `ObjectChoiceCollector`가 WorldSettings 형 Actor와 그 Component를 건너뛴다(UE 액터 선택기는 `IsActorDisplayable`로 거른다).
-4. **시험.** EditorTests: `EditCommands_SelectSkipsUnselectable`(WorldSettings만 → 바뀜 없음·Warning, 섞이면 나머지만), `WorldCommands_DestroyRefusesWorldSettings`(섞인 대상 → 하나도 안 지움), `InspectorSource_ObjectChoicesSkipWorldSettings`.
+0. **판정 — `IsWorldSettingsActor(World&, ObjectHandle) -> Result<bool>`**(EditorBackend 공개 헤더 `EditorBackend/WorldEditing/WorldSettingsActorCheck.h`). 객체 형을 `ObjectRegistry::AcquireType`으로 읽고 `TypeRegistry::IsA(형, WorldSettings)`로 본다(Borrow 없음 — 다른 Borrow가 있어도 Busy로 새지 않는다). 프로젝트 WorldSettings 파생도 참이다. Actor가 아니면 거짓, 조회 오류는 그대로 돌려준다(StaleHandle 등 — 아래 쓰는 곳이 각자 처리, "아님"으로 바꾸지 않는다).
+1. **선택(D6).** `EditDocument::IsSelectable(ObjectHandle) const`(기본 참). `WorldDocument`는 0항이 참이면 거짓이다. 조회 오류면 Warning "The selection could not check whether an object is a level's world settings ({Error})" 뒤 거짓(고르지 않는다).
+   - 거르는 자리는 `SelectionSet::BuildNext`의 넣는 관문(admit)이다 — 넣는 쪽 전부(Replace·Add·Toggle의 새 원소)와 명령을 거치지 않는 `Apply`(구조 명령의 `select` 등)가 같은 관문을 지난다. Clear·Remove·Toggle의 빼는 쪽은 거르지 않는다(이미 든 것을 뺄 수 있다).
+   - 뺀 수는 새 칸 `SelectionOutcome::unselectable`이다(같은 handle은 한 번 — `skipped`는 지금처럼 문서 객체가 아닌 handle 수).
+   - Replace가 넣을 것이 하나도 없고 고를 수 없는 것이 있으면 선택을 그대로 둔다(WorldSettings만 누른 Replace가 선택을 비우지 않게 — 바뀜 없음, Transaction 없음).
+   - `EditCommands::Select`는 결과의 `unselectable`이 0이 아니면 Warning "{Count} objects cannot be selected (a level's world settings)"를 한 번 남긴다.
+2. **삭제·교체·만들기.** 선택에 들 수 없으므로 편집기 삭제 명령은 닿지 않는다.
+   - `WorldCommands::DestroyObjects`는 대상 Actor에 WorldSettings가 있으면 아무것도 지우지 않고 거부(`CommandIssue::InvalidTarget`, 그 대상 번호, InvalidArgument), Warning "Can't delete or replace a level's world settings."(UE `CanDeleteSelectedActor` 문구 — 쓰기 전에 전체를 본다: 일부만 지워지지 않게). 판정 오류는 Failed(그 오류)다. Replace Selected Actors 명령은 아직 없다(생기면 같은 검사).
+   - `WorldCommands::SpawnActor`는 WorldSettings 파생 형을 거부한다(`CommandIssue::InvalidValue`, InvalidArgument, Warning "A level's world settings are created with the level and can't be spawned."). Level마다 하나는 World가 만든다 — 떠도는 WorldSettings는 고를 수도 지울 수도 없게 되기 때문이다(UE WorldSettings는 배치 불가 클래스).
+   - `WorldCommands::AddComponent`는 대상이 WorldSettings면 거부한다(`InvalidTarget`, 0, InvalidArgument, Warning "Can't add components to a level's world settings."). WorldSettings에는 Component가 없다(UE Details에도 컴포넌트 추가가 없다) — 그래서 1항·3항은 Actor만 본다.
+3. **Inspector 후보.** `ObjectChoiceCollector`가 WorldSettings 형 Actor(와 그 Component)를 건너뛴다(UE 액터 선택기는 `IsActorDisplayable`로 거른다). 판정 오류는 후보 읽기 오류로 돌려준다(StaleHandle — 순회 사이에 사라진 Actor는 지금처럼 건너뛴다).
+4. **시험.** EditorTests(`WorldSettingsCommandTests.cpp`·Inspector): `WorldSettingsActorCheck_Judges`(기본·파생 WorldSettings 참, 보통 Actor·Component 거짓, 빈 handle 오류), `EditCommands_SelectSkipsUnselectable`(WorldSettings만 → Replace·Add·Toggle 바뀜 없음·`unselectable` 1·Warning, 중복은 한 번, 섞이면 나머지만, Clear·Remove는 거르지 않음, 이미 든 WorldSettings는 Toggle로 빠짐, 만들며 고르기도 관문을 지남), `WorldCommands_DestroyRefusesWorldSettings`(섞인 대상·혼자 → 하나도 안 지움·기록 없음·이유·오류), `WorldCommands_SpawnAndAddComponentRefuseWorldSettings`, `InspectorObjectRef_ChoicesSkipWorldSettings`(Actor 참조 후보, World API로 붙인 Component도 Component 참조 후보에 없음).
 
 ### 41.6 WSP1d — World Override(뒤)
 
@@ -102,3 +111,4 @@ UE Blueprints 콤보(`LevelEditorToolBar.cpp:1998–1999`)의 "World Override" �
 | 1 | 2026-12-17 | 초판: 확인한 사실, 결정 D1–D6, 단계 WSP1a(패널·여는 길·프로젝트 클래스)·WSP1b(World 줄)·WSP1c(선택·삭제·후보)·WSP1d(World Override — 뒤) |
 | 2 | 2026-12-17 | WSP1a 구현에 맞춤: 해석 헤더 `WorldSettingsClassResolve.h`·셸 `ShellWorldSettingsClass`·시험 이름, WorldSettings `HideCategories = "Actor;Activation"`(UE hidecategories), 연 뒤 읽기 전용 규칙, 패널 캡처 때 알림 층 숨김, self-test 분담(셸 메뉴 실행·패널 탭 묶음), 프레임 미룸·툴팁 시험, WorldSettings 클래스 배치가 Actor `hidden`을 숨김(WT5a 뒤 — UE FWorldSettingsDetails) |
 | 3 | 2026-12-17 | WSP1b 세부(41.4절): World 항목은 Actor 항목 밖의 표지(키 `OutlinerWorldItemKey`)·트리 뿌리 하나, 모든 행 아이콘 칸(클래스 아이콘 — UE IconSize·IconPadding), World 줄 고르기(UE CanInteract — Actor 선택 비움), 같은 문맥 메뉴의 Hierarchy 동적 묶음(별도 메뉴 아님 — UE FillDefaultContextBaseMenu), 놓기는 빈 자리 떼기와 같은 판정, 셸 확장 `ClosePanel`. 리뷰 반영: World 줄 고름 유지 규칙(트리 Actor 줄 = 문서 선택 전부), null 레벨은 표지 없음, World 줄 따로 펼침, 클래스 아이콘 실패 Warning 한 번·기억 안 함, 툴팁 떼기, self-test 건너뜀 Info·두 번째 캡처 |
+| 4 | 2026-12-17 | WSP1c 세부(41.5절)와 리뷰 반영, 41.4절 2 행 글자 칸 OnDemand 자르기: 판정 `IsWorldSettingsActor`(형 질의 — Borrow 실패를 "아님"으로 바꾸지 않음), 거르기는 `SelectionSet::BuildNext` 넣는 관문(명령 밖 Apply·Toggle 빼기·Clear 정합)·`SelectionOutcome::unselectable`, Replace에 넣을 것이 없으면 그대로, DestroyObjects 거부 InvalidTarget·대상 번호, SpawnActor·AddComponent의 WorldSettings 거부, Inspector 시험 `InspectorObjectRef_ChoicesSkipWorldSettings` |

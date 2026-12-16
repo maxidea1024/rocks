@@ -420,7 +420,8 @@ Result<InputRoute> GameViewportUi::RouteKey(ObjectHandle player, const input::In
     // UI focus가 있으면 focus 경로가 먼저다(UE Slate). 없으면 viewport focus라 키는 viewport
     // InputKey로 간다 — 라우터가 있으면 라우터가 먼저 보고(동작·focus 없는 navigation·뒤로·차단),
     // 없으면 게임이다.
-    if (app_.GetFocus(event.userId)) {
+    const bool focused = static_cast<bool>(app_.GetFocus(event.userId));
+    if (focused) {
         auto handled = adapter_.Route(event);
         if (!handled) {
             return Result<InputRoute>::Failure(handled.Error());
@@ -448,6 +449,13 @@ Result<InputRoute> GameViewportUi::RouteKey(ObjectHandle player, const input::In
     // 화면 동작 처리기가 이 플레이어를 지웠다 — UI 몫으로 끝난다.
     if (FindPlayer(player) == nullptr) {
         return Result<InputRoute>::Success(InputRoute::ToUi);
+    }
+
+    // focus가 없어 UI가 이 패드 상태를 받지 않았다 — UI의 패드 상태를 맞춘다(같은 상태면 아무것도
+    // 바꾸지 않는다). 맞추지 않으면 그동안 놓은 단추를 UI가 눌린 것으로 기억해 다음에 focus를 얻은
+    // 뒤의 첫 누름을 새 누름으로 보지 않는다(51.6절 개정 26).
+    if (!focused && event.type == input::InputEventType::GamepadState) {
+        app_.SyncGamepadState(event.userId, event.gamepadIndex, event.gamepad);
     }
 
     return Result<InputRoute>::Success(blocked.Value() ? InputRoute::ToUi : InputRoute::ToGame);

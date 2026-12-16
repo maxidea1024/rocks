@@ -100,7 +100,9 @@ public:
     // 없어도). controllerHandle은 LocalPlayer::PlayerControllerHandle()이고 controller는 그 World
     // 빌림 안에서 푼 PC다(없으면 null). 하는 일: PC가 바뀌면 무시 적용 값을 비우고 PC 커서를 마지막
     // 설정에서 다시 정함, PC 있음과 커서를 viewport에 알림, 활성 라우터 고르기와 설정 적용, 이동·
-    // 시선 무시 맞춤, 앞 프레임에 요청한 Flush(PC가 없으면 버림). RouteInput 안(UI 처리기)에서
+    // 시선 무시 맞춤, 앞 프레임에 요청한 Flush(PC가 없으면 버림), 컨테이너마다 활성 화면의 mapping
+    // context(Screen::InputMapping)를 PC 에셋 컨텍스트로 맞춤(51.6절 "UG2c 세부" — 상주가 아니면
+    // Warning 한 번·다음 Sync 재시도). RouteInput 안(UI 처리기)에서
     // 부르면 Warning을 남기고 아무것도 하지 않는다(라우팅 중인 라우터를 지울 수 있다).
     void Sync(ObjectHandle controllerHandle, PlayerController* controller) noexcept;
 
@@ -134,6 +136,8 @@ private:
     void SelectRouter(GameViewportUi& viewport) noexcept;
     void DropRouters() noexcept;
     void ReportCursor() noexcept;
+    // 활성 화면들의 mapping context로 PC의 에셋 컨텍스트를 맞춘다(Sync — PC의 World 빌림 안).
+    void SyncInputContexts(State& state, PlayerController& controller) noexcept;
 
     // RouteInput이 라우팅 동안 사본을 쥔다(처리기가 이 플레이어를 지워도 라우터가 산다).
     SharedPtr<State> state_;

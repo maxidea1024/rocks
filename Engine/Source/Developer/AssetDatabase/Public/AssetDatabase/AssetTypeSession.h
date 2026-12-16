@@ -27,8 +27,8 @@ class ModuleLoader;
 // 스크립트 원본 임포터 등록이 출력 타입을 찾으므로 빠지면 asset-import가 임포터 등록 NotFound로,
 // Plume만 있으면 스크립트 원본 그래프 읽기가 등록 안 된 record로 실패한다(목록 호스트는
 // ProductAssetHooks를 거쳐 링크한다). UiWidget은 Widget 에셋(WidgetAsset)과 Widget·slot
-// 타입이다(Docs/Design/UiToolkit/51-Ut5Completion.ko.md 51.5절 — 빠지면 Widget 패키지 열기·
-// asset-new·asset-cook이 모르는 타입으로 실패한다).
+// 타입이다(Docs/Design/UiToolkit/51-Ut5Completion/51.05-Ug1Design.ko.md 51.5절 — 빠지면 Widget
+// 패키지 열기· asset-new·asset-cook이 모르는 타입으로 실패한다).
 inline constexpr StringView AssetTypeModules[] = {
     "Animation",  "Mesh",        "Texture", "AudioAssets", "SoundGraph",  "CurveAssets",
     "CurveAtlas", "LevelAssets", "Prefab",  "Terrain",     "PlumeSchema", "UiWidget"};

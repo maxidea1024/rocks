@@ -30,10 +30,13 @@ struct SelectionEdit {
 // 선택 변경 결과다. skipped는 문서의 살아 있는 객체가 아니어서 넣지 않은 handle 수다(UE는 조용히
 // 건너뛴다 — Rocks는 센다). 넣는 경우(Replace·Add·Toggle의 새 원소)만 센다 — Remove와 Toggle의 빼는
 // 쪽은 죽은 handle을 세지 않는다.
+// unselectable은 문서의 살아 있는 객체지만 EditDocument::IsSelectable이 거짓이라 넣지 않은 handle
+// 수다(Level의 WorldSettings — Docs/Design/RocksStrata 41장 41.5절 1, 같은 handle은 한 번).
 struct SelectionOutcome {
     usize added = 0;
     usize removed = 0;
     usize skipped = 0;
+    usize unselectable = 0;
 };
 
 // 선택 통지의 원인이다. Undo는 기록부의 undo 방향 적용(Transaction Cancel 포함), Redo는 redo
