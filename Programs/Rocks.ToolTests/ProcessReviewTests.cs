@@ -5,6 +5,10 @@ namespace Rocks.ToolTests;
 
 internal static class ProcessReviewTests
 {
+    // --review-lines 자식이 부모의 표시 파일을 기다리는 기한과 확인 간격이다.
+    private static readonly TimeSpan ReviewLinesDeadline = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan ReviewLinesPoll = TimeSpan.FromMilliseconds(10);
+
     public static void Register(TestSuite suite, Options options)
     {
         suite.Add("process-review-invalid-timeout-cannot-start-child", async () =>
@@ -29,6 +33,44 @@ internal static class ProcessReviewTests
             await Verify.ThrowsAsync<OperationCanceledException>(() => ProcessRunner.RunAsync(
                 SelfProcess.Command(["child", "--review-marker", marker], options.Root), cancellation.Token));
             Verify.That(!File.Exists(marker), "Pre-cancelled call launched a child");
+        });
+        // 줄 콜백은 줄이 오는 대로 불린다(ScriptRuntime 36-EI6f4.ko.md 32.114절 b-D2): 자식은 첫 줄을 쓴 뒤 부모 콜백이 만드는 표시 파일을
+        // 기다리므로, 끝에 모아 부르면 자식이 자기 기한에 실패한다(명시 gate — 시간 운이 없다).
+        suite.Add("process-review-line-callbacks-stream", async () =>
+        {
+            using TemporaryDirectory temporary = new();
+            string marker = temporary.FilePath("seen-first.txt");
+            var gate = new Lock();
+            var output = new List<string>();
+            var errors = new List<string>();
+            ProcessSpec command = SelfProcess.Command(["child", "--review-lines", marker], options.Root) with
+            {
+                OnOutputLine = line =>
+                {
+                    lock (gate)
+                    {
+                        output.Add(line);
+                    }
+
+                    if (line == "first")
+                    {
+                        File.WriteAllText(marker, "seen");
+                    }
+                },
+                OnErrorLine = line =>
+                {
+                    lock (gate)
+                    {
+                        errors.Add(line);
+                    }
+                }
+            };
+            ProcessResult result = await ProcessRunner.RunAsync(command);
+            Verify.Equal(0, result.ExitCode, "Exit code");
+            Verify.Equal("", result.StdOut, "Streamed stdout string");
+            Verify.Equal("", result.StdErr, "Streamed stderr string");
+            Verify.That(output.SequenceEqual(["first", "second"]), "Output lines: " + string.Join("|", output));
+            Verify.That(errors.SequenceEqual(["problem"]), "Error lines: " + string.Join("|", errors));
         });
         suite.Add("process-review-running-cancellation-drains", async () =>
         {
@@ -121,6 +163,28 @@ internal static class ProcessReviewTests
         if (arguments.Length == 2 && arguments[0] == "--review-marker")
         {
             await File.WriteAllTextAsync(arguments[1], "started");
+            return 0;
+        }
+
+        if (arguments.Length == 2 && arguments[0] == "--review-lines")
+        {
+            Console.Out.WriteLine("first");
+            Console.Out.Flush();
+            // 부모가 첫 줄을 받았다는 표시를 기다린다. 부모가 줄을 모아 끝에 넘기면 오지 않으므로 기한 뒤 실패한다.
+            DateTime deadline = DateTime.UtcNow + ReviewLinesDeadline;
+            while (!File.Exists(arguments[1]))
+            {
+                if (DateTime.UtcNow > deadline)
+                {
+                    await Console.Error.WriteLineAsync("the parent did not see the first line");
+                    return 2;
+                }
+
+                await Task.Delay(ReviewLinesPoll);
+            }
+
+            Console.Out.WriteLine("second");
+            Console.Error.WriteLine("problem");
             return 0;
         }
 

@@ -225,6 +225,23 @@ uint32 PackageOfIdsFile(const CommandContext& context, StringView path) noexcept
     return NoPackage;
 }
 
+// 패키지의 모듈 원문에 진단이 있는가다(CheckStableIds의 unstable과 같은 기준 — 그 모듈은 판정하지
+// 않는다).
+bool PackageHasModuleDiagnostics(const CommandContext& context, uint32 package) noexcept {
+    const Span<const WorkspaceFile> files = context.workspace.Files();
+    for (usize index = 0; index < context.diagnostics.Count(); ++index) {
+        const StringView path = context.sources.Get(context.diagnostics[index].Source()).Path();
+        for (const WorkspaceFile& file : files) {
+            if (file.kind == WorkspaceFileKind::Module && file.package == package &&
+                file.path.View() == path) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
 // 은퇴할 수 없는 항목의 사유를 표준 오류에 쓴다(f4-D2 — 종료 1, 아무것도 쓰지 않는다).
 int32 ReportUnretirable(CommandContext& context, StringView kind, StringView name) noexcept {
     StringView path;
@@ -422,6 +439,22 @@ int32 ResolveRetire(CommandContext& context) noexcept {
                                      ExitFailure);
             }
 
+            // 진단이 난 모듈의 `@formerly`는 판정되지 않으므로(SL §12.2) 그 모듈로 옮긴 선언이
+            // S1005로 보일 수 있다. `@formerly`는 패키지 안에서만 잇으므로 같은 패키지만
+            // 본다(32.116절).
+            if (PackageHasModuleDiagnostics(context, target.package)) {
+                StringBuilder<OutputInlineBytes> message(context.allocator);
+                message.AppendFormat("cannot retire {} {}: a module of its package has errors (an "
+                                     "@formerly there is not judged)",
+                                     kind, name);
+                if (message.HasFailed()) {
+                    return ExitError;
+                }
+
+                return ReportProblem(context, file.Path(), message.View(), ExitFailure);
+            }
+
+            target.diagnostic = index;
             if (!context.retireTargets.TryPushBack(Move(target))) {
                 return ExitError;
             }
@@ -450,8 +483,15 @@ int32 RunIds(CommandContext& context, StringBuilderBase& text) noexcept {
     if (retiring || (clean && context.compilation.PendingIdCount() != 0)) {
         const int32 issued = IssueIds(context, lines, nullptr, clean);
         if (issued != ExitSuccess) {
-            context.settled.Clear();
-            context.settledCount = 0;
+            // 앞 패키지를 쓴 뒤 실패하면(N3) 쓴 것은 은퇴했다. 쓰지 못한 패키지의 S1005만 다시
+            // 연다.
+            for (const RetireTarget& target : context.retireTargets) {
+                if (!target.written && context.settled[target.diagnostic] != 0) {
+                    context.settled[target.diagnostic] = 0;
+                    --context.settledCount;
+                }
+            }
+
             code = issued;
         }
     } else if (clean) {
@@ -523,6 +563,9 @@ int32 IssueIds(CommandContext& context, StringBuilderBase& text, VerifiedCompile
         context.report.issued += edit.added;
         context.report.renamed += edit.renamed;
         context.report.retired += edit.retired;
+        for (RetireTarget& target : context.retireTargets) {
+            target.written = target.written || target.package == package;
+        }
     }
 
     context.report.issuedIds = true;
