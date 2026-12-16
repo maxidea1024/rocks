@@ -1,6 +1,7 @@
 #include "../Private/InspectorGalleryScene.h"
 #include "../Private/InspectorSource.h"
 
+#include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <InspectorGallery/InspectorGalleryComponent.generated.h>

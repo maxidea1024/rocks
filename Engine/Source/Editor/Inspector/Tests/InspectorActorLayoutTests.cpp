@@ -2,6 +2,7 @@
 
 #include "../Private/InspectorActorLayout.h"
 
+#include <Base/Compiler.h>
 #include <Inspector/InspectorClassLayout.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>

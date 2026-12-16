@@ -1,5 +1,6 @@
 #include "InspectorTestFixture.h"
 
+#include <Base/Compiler.h>
 #include <Inspector/InspectorClassLayout.h>
 
 // Inspector 클래스 배치 시험이다(Docs/Design/RocksStrata 29장 ST6d 세부 2 — 창 없이): 범주

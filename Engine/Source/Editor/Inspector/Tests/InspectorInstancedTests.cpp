@@ -1,5 +1,6 @@
 #include "InspectorTestFixture.h"
 
+#include <Base/Compiler.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <UiFramework/Controls/SelectionCause.h>
 #include <UiFramework/Controls/TextComboBox.h>

@@ -1,5 +1,6 @@
 #include "InspectorTestFixture.h"
 
+#include <Base/Compiler.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <WorldTestFixtures/CommandContainerFixture.generated.h>
 

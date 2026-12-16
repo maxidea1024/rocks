@@ -3,6 +3,7 @@
 #include "../Private/InspectorActorLayout.h"
 #include "../Private/InspectorStructText.h"
 
+#include <Base/Compiler.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Rotator.h>
 #include <Inspector/InspectorClassLayout.h>
