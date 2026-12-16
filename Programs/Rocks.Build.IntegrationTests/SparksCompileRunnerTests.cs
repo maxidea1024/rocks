@@ -34,6 +34,7 @@ internal static class SparksCompileRunnerTests
             PackageRoots(Path.Combine(root, "roots"));
             Arguments();
             await ErrorsAsync(Path.Combine(root, "errors"));
+            await RunnerCancelSignalTests.RunAsync(Path.Combine(root, "cancel"));
             if (tool is not null)
             {
                 await RealToolAsync(Path.Combine(root, "tool"), Path.GetFullPath(tool));
