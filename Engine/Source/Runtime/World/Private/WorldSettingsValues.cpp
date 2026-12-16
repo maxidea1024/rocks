@@ -3,18 +3,29 @@
 #include "WorldInternal.h"
 
 #include <Base/Compiler.h>
+#include <Config/CVar.h>
+#include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogContext.h>
 #include <Core/Math/MathUtility.h>
 #include <World/Actor.generated.h>
 #include <World/Physics/PhysicsScene.h>
 #include <World/World.h>
+#include <World/WorldBoundsSettings.h>
 #include <World/WorldLog.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
 #include <string.h>
 
 namespace rocks {
+
+namespace world_bounds_settings {
+
+constinit CVar<bool> DisableChecksVar =
+    cvar::Var("world.bounds.disable_checks", false)
+        .Help("Ignores all world bounds checks when true (UE WorldBounds.DisableChecks).");
+
+} // namespace world_bounds_settings
 
 namespace {
 
@@ -52,6 +63,28 @@ struct RawSettings {
 };
 
 } // namespace
+
+Result<void> RegisterWorldBoundsSettings(config::ConfigContext& context) noexcept {
+    if (auto region = context.RegisterConsoleRegion("world");
+        !region && region.Error() != ErrorCode::AlreadyExists) {
+        return region;
+    }
+
+    return context.Register(world_bounds_settings::DisableChecksVar);
+}
+
+bool World::AreWorldBoundsChecksEnabled() const noexcept {
+    if (!settingsValues_.enableWorldBoundsChecks) {
+        return false;
+    }
+
+    // 설정 문맥이 없는 World(시험·도구)에는 CVar가 없다 — CVar 기본값(끄지 않음)대로 검사 켬이다.
+    if (Settings() == nullptr) {
+        return true;
+    }
+
+    return !world_bounds_settings::DisableChecksVar.Get(CVarScope());
+}
 
 void World::RefreshWorldSettingsValues() noexcept {
     RefreshSettingsValues(false);

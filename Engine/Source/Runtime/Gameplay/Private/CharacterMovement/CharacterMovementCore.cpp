@@ -1149,6 +1149,14 @@ void CharacterMovementComponent::OnTick(const TickContext& context) noexcept {
         return;
     }
 
+    // 월드 밖으로 떨어졌는지 본다(UE CMC:1709–1714 — 치트 비행이 없어 늘 보고, 물리 시뮬레이션
+    // 중에도 본다, Docs/Design/WorldSettings 3.4.4절). 거짓이면 정리 중이다.
+    auto inWorld = GetWorld().With<Actor>(
+        CharacterOwner(), [](Actor& owner) noexcept { return owner.CheckStillInWorld(); });
+    if (!inWorld || !inWorld.Value()) {
+        return;
+    }
+
     // 물리 시뮬레이션(ragdoll 등) 중이면 움직이지 않는다.
     if (IsUpdatedSimulatingPhysics()) {
         ClearAccumulatedForces();

@@ -392,6 +392,8 @@ void FloatingPawnMovement::TickFloating(const TickContext& context, double delta
         velocity_ = component_checks::SafeNormal(velocity_) * maxSpeed_;
     }
 
+    // KillZ 아래면 속도 Z를 위로 고친다(UE FPM:52 — 입력 적용 뒤·이동 전).
+    (void)LimitWorldBounds();
     positionCorrected_ = false;
     const Vec3d delta = velocity_ * deltaSeconds;
     if (!delta.IsNearlyZero(MinMoveDelta)) {
@@ -456,6 +458,27 @@ SpectatorPawnMovement::SpectatorPawnMovement(Allocator& allocator) noexcept
     deceleration_ = DefaultSpectatorDeceleration;
     // UE ASpectatorPawn 생성자(SpectatorPawn.cpp:25): 관전자는 물리 볼륨을 추적하지 않는다.
     SetComponentShouldUpdatePhysicsVolume(false);
+}
+
+bool FloatingPawnMovement::LimitWorldBounds() noexcept {
+    // UE LimitWorldBounds(FloatingPawnMovement.cpp:87–103).
+    if (UpdatedComponent().IsNull() || !HasWorld()) {
+        return false;
+    }
+
+    World& world = GetWorld();
+    if (!world.AreWorldBoundsChecksEnabled()) {
+        return false;
+    }
+
+    const double killZ = world.SettingsValues().killZ;
+    const double z = UpdatedLocation().z;
+    if (z < killZ) {
+        velocity_.z = math::Min(MaxSpeed(), killZ - z + 2.0);
+        return true;
+    }
+
+    return false;
 }
 
 void SpectatorPawnMovement::OnTick(const TickContext& context) noexcept {

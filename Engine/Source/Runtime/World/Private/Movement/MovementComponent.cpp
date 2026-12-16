@@ -13,6 +13,7 @@
 #include <World/Primitives/PrimitiveComponent.h>
 #include <World/World.h>
 #include <World/WorldLog.h>
+#include <World/WorldSettingsValues.h>
 #include <Core/Diagnostics/Log.h>
 
 // 이동 컴포넌트 기반이다(Docs/Design/EngineRuntime 26.3절 D4, 34.2절 CM12). sweep 이동·침투 해소
@@ -342,6 +343,58 @@ Quatd MovementComponent::UpdatedRotation() const noexcept {
     auto rotation = GetWorld().With<SceneComponent>(
         updatedComponent_, [](SceneComponent& scene) noexcept { return scene.WorldQuaternion(); });
     return rotation ? rotation.Value() : Quatd::Identity();
+}
+
+MovementComponent::UpdatedWorldPresence
+MovementComponent::UpdatedInWorld(bool checkPosition) noexcept {
+    // UE UProjectileMovementComponent·UInterpToMovementComponent::CheckStillInWorld 공통 몸통.
+    const ObjectHandle updated = UpdatedComponent();
+    if (updated.IsNull() || !HasWorld()) {
+        return UpdatedWorldPresence::Gone;
+    }
+
+    World& world = GetWorld();
+    if (!world.AreWorldBoundsChecksEnabled()) {
+        return UpdatedWorldPresence::Inside;
+    }
+
+    const ObjectHandle owner = UpdatedOwner();
+    if (owner.IsNull() || world.IsPendingDestroy(owner)) {
+        return UpdatedWorldPresence::Gone;
+    }
+
+    if (!checkPosition) {
+        return UpdatedWorldPresence::Inside;
+    }
+
+    // 소유 Actor 위치(root)로 KillZ를 본다. root가 없으면 위치가 없어 건너뛴다(Actor 판정과 같다).
+    struct OwnerView {
+        bool hasRoot = false;
+        double z = 0.0;
+    };
+
+    auto view = world.With<Actor>(owner, [](Actor& actor) noexcept {
+        return OwnerView{!actor.RootComponent().IsNull(), actor.ActorLocation().z};
+    });
+    if (view && view.Value().hasRoot && view.Value().z < world.SettingsValues().killZ) {
+        (void)world.With<Actor>(owner, [](Actor& actor) noexcept { actor.FellOutOfWorld(); });
+        return UpdatedWorldPresence::FellOut;
+    }
+
+    // 대상 경계가 월드 밖이다.
+    auto bounds = world.With<SceneComponent>(
+        updated, [](SceneComponent& scene) noexcept { return scene.Bounds(); });
+    if (bounds && IsOutsideWorldBounds(bounds.Value())) {
+        Log::Warning(LogWorld, "Actor #{Actor} is outside the world bounds", owner.slot);
+        (void)world.With<Actor>(owner, [](Actor& actor) noexcept {
+            actor.OutsideWorldBounds();
+            // 이 뒤로는 충돌을 쓰지 않는다(UE와 같다).
+            (void)actor.SetActorEnableCollision(false);
+        });
+        return UpdatedWorldPresence::OutsideBounds;
+    }
+
+    return UpdatedWorldPresence::Inside;
 }
 
 ObjectHandle MovementComponent::UpdatedOwner() const noexcept {

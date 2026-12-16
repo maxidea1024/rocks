@@ -742,7 +742,39 @@ Result<void> Pawn::OnFrameworkPostAwake() noexcept {
 }
 
 void Pawn::OnFrameworkEndPlay(EndPlayReason) noexcept {
-    // UE DetachFromControllerPendingDestroy(Pawn.cpp:550–562).
+    DetachFromControllerPendingDestroy();
+}
+
+void Pawn::OutsideWorldBounds() noexcept {
+    // UE APawn::OutsideWorldBounds(Pawn.cpp:1058–1077 — 권한 판정은 네트워크 단계).
+    if (processingOutsideWorldBounds_) {
+        return;
+    }
+
+    processingOutsideWorldBounds_ = true;
+    bool player = false;
+    if (!controller_.IsNull()) {
+        auto checked =
+            GetWorld().With<Controller>(controller_, [](Controller& controller) noexcept {
+                return controller.IsPlayerController();
+            });
+        player = checked && checked.Value();
+    }
+
+    if (!player) {
+        (void)Destroy();
+    } else {
+        DetachFromControllerPendingDestroy();
+        TurnOff();
+        (void)SetActorHiddenInGame(true);
+        (void)SetLifeSpan(math::Clamp(InitialLifeSpan(), 0.1, 1.0));
+    }
+
+    processingOutsideWorldBounds_ = false;
+}
+
+void Pawn::DetachFromControllerPendingDestroy() noexcept {
+    // UE DetachFromControllerPendingDestroy(Pawn.cpp:1112–1124).
     if (controller_.IsNull()) {
         return;
     }
