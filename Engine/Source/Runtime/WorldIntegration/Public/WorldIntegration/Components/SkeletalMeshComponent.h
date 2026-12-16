@@ -39,6 +39,7 @@
 
 namespace rocks {
 
+class ClothSimulationInteractor;
 class SkeletalMeshClothInstance;
 struct ClothEnvironmentBody;
 struct ClothSimulationUpdate;
@@ -491,6 +492,26 @@ public:
     bool HasClothingSimulation() const noexcept {
         return clothInstance_.Get() != nullptr;
     }
+
+    // 천 시뮬레이션 interactor다(UE GetClothingSimulationInteractor — Docs/Design/ClothSimulation
+    // 13.6.8절, 게임 스레드). 천 인스턴스가 없으면 null이다. clothingDataName이 있으면 그 이름
+    // 천(ClothingData::name)이 인스턴스에 있을 때만 interactor이고 아니면 null이다. 쌓은 명령은
+    // 다음 천 진행 전 동기화(진행하는 LOD일 때)에서 한다.
+    //
+    // 사용 예(망토 천만 바람을 세게 — capeName은 천 데이터 이름 Name이다):
+    //   if (ClothSimulationInteractor* simulation = mesh.GetClothingSimulationInteractor()) {
+    //       if (ClothInteractor* cape = simulation->GetClothingInteractor(capeName)) {
+    //           if (auto set = cape->SetAerodynamics(0.07f, 0.035f, Vec3d(800.0, 0.0, 0.0)); !set)
+    //           {
+    //               ...  // 유한하지 않은 값
+    //           }
+    //       }
+    //   }
+    //
+    // 수명: 포인터는 천 인스턴스를 지울 때(RecreateClothingActors·ReleaseAllClothingResources·메시
+    // 교체·등록 해제)까지 유효하다.
+    ClothSimulationInteractor*
+    GetClothingSimulationInteractor(Name clothingDataName = Name()) noexcept;
 
     // 지금 천 결과다(메시 천 데이터 번호 순 — UE GetCurrentClothingData_GameThread, 13.3.8절).
     // 결과가 없는 천은 positions가 빈다. waitForParallelClothTask와 CVar

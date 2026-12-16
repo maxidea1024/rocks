@@ -1,3 +1,4 @@
+#include <Cloth/ClothRuntimeProperties.h>
 #include <Cloth/ClothRuntimeSettings.h>
 #include <Cloth/ClothSolver.h>
 
@@ -150,6 +151,23 @@ float ClothStiffnessFromLinear(float linear) noexcept {
     const float inverseLogBase = 1.0f / cloth_solver::ClothLoge(ClothLinearStiffnessBase);
     return cloth_solver::ClothClamp(cloth_solver::ClothLoge(linear) * inverseLogBase + 1.0f, 0.0f,
                                     1.0f);
+}
+
+ClothRuntimeProperties MakeClothRuntimeProperties(const ClothConfig& config) noexcept {
+    // 구속 만들기(ClothSolverConstraints.cpp·ClothSolverAttach.cpp)와 같은 켜짐 규칙이다.
+    using cloth_solver::ClothWeightedEnabled;
+    const bool bending = ClothWeightedEnabled(config.bendingStiffnessWeighted);
+    const bool buckling = ClothWeightedEnabled(config.bucklingStiffnessWeighted);
+    ClothRuntimeProperties properties;
+    properties.edgeSpring = ClothWeightedEnabled(config.edgeStiffnessWeighted);
+    properties.bendingSpring = !config.useBendingElements && bending;
+    properties.bendingElement = config.useBendingElements && (bending || buckling);
+    properties.areaSpring = ClothWeightedEnabled(config.areaStiffnessWeighted);
+    properties.tether = ClothWeightedEnabled(config.tetherStiffness);
+    properties.animDrive = ClothWeightedEnabled(config.animDriveStiffness);
+    properties.outerDrag = config.enableOuterDrag;
+    properties.outerLift = config.enableOuterLift;
+    return properties;
 }
 
 Result<ClothRuntimeSettings> ClothSolver::RuntimeSettings(uint32 cloth) const noexcept {
