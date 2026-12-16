@@ -1,4 +1,4 @@
-param([string]$ProjectDir, [double]$ControlSeconds = 0)
+﻿param([string]$ProjectDir, [double]$ControlSeconds = 0)
 # Records the CPU load of processes other than the UE editor from the gate file until measure.done
 # (Rocks UiToolkit 50.6 UB3c: (delta busy - delta editor - delta interrupt/DPC) / delta total, average and
 # 250 ms interval peak). Interrupt and DPC time are read directly (NtQuerySystemInformation
@@ -8,6 +8,8 @@ param([string]$ProjectDir, [double]$ControlSeconds = 0)
 # 다른 프로세스이고, 측정 중 끝난 UnrealEditor 프로세스의 시간도 빠진다. 빼는 인터럽트·DPC에는 다른
 # 프로세스가 일으킨 것(빌드의 디스크 I/O 등)도 들어 있다 — 대조 창의 몫으로 크기를 본다.
 # 끝 표시 뒤 한 번 더 읽어 짧은 끝 구간은 평균에만 넣는다(Rocks BudgetCpuLoadWatch와 같다).
+# 구간 최대에는 잰 길이가 250 ms를 채운 구간만 넣는다 — Sleep은 timer 틱 단위로 일찍 깰 수 있다.
+# 대조 창은 UnrealEditor가 떠 있으면 거절한다(앞 실행이 닫히는 중이면 그 몫이 빠진 값이 된다).
 Add-Type @"
 using System;
 using System.Runtime.InteropServices;
@@ -38,6 +40,8 @@ public static class BudgetCpu {
     }
 }
 "@
+if ([string]::IsNullOrEmpty($ProjectDir)) { Write-Error "usage: watch_load.ps1 -ProjectDir <work dir> [-ControlSeconds N]"; exit 2 }
+New-Item -ItemType Directory -Force -Path $ProjectDir | Out-Null
 $limit = 0.10
 $intervalMilliseconds = 250
 $doneFile = Join-Path $ProjectDir "measure.done"
@@ -47,7 +51,10 @@ function Read-Times {
     $idle = 0L; $kernel = 0L; $user = 0L
     if (-not [BudgetCpu]::GetSystemTimes([ref]$idle, [ref]$kernel, [ref]$user)) { throw "GetSystemTimes failed" }
     $own = 0L
-    foreach ($process in Get-Process UnrealEditor -ErrorAction SilentlyContinue) { $own += $process.TotalProcessorTime.Ticks }
+    $editors = 0
+    foreach ($process in Get-Process UnrealEditor -ErrorAction SilentlyContinue) { $own += $process.TotalProcessorTime.Ticks; $editors++ }
+    if ($ControlSeconds -gt 0 -and $editors -gt 0) { Write-Error "control window needs no UnrealEditor process ($editors running)"; exit 1 }
+
     [pscustomobject]@{ Busy = $kernel - $idle + $user; Total = $kernel + $user; Own = $own; Isr = [BudgetCpu]::InterruptAndDpc() }
 }
 
@@ -68,6 +75,7 @@ $rawPeak = 0.0
 $isrPeak = 0.0
 $intervals = 0
 $clock = [Diagnostics.Stopwatch]::StartNew()
+$intervalClock = [Diagnostics.Stopwatch]::StartNew()
 while ($true) {
     if ($ControlSeconds -gt 0) {
         if ($clock.Elapsed.TotalSeconds -ge $ControlSeconds) { break }
@@ -76,8 +84,14 @@ while ($true) {
         if ($null -eq (Get-Process UnrealEditor -ErrorAction SilentlyContinue)) { Write-Output "editor exited"; break }
     }
 
-    Start-Sleep -Milliseconds $intervalMilliseconds
+    $remaining = $intervalMilliseconds - $intervalClock.Elapsed.TotalMilliseconds
+    if ($remaining -gt 0) {
+        Start-Sleep -Milliseconds ([int][Math]::Ceiling($remaining))
+        continue
+    }
+
     $now = Read-Times
+    $intervalClock.Restart()
     $load = Get-Load $last $now
     if ($load.Other -gt $peak) { $peak = $load.Other }
     if ($load.Raw -gt $rawPeak) { $rawPeak = $load.Raw }
