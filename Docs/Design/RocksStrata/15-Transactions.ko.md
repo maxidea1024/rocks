@@ -1,6 +1,6 @@
 ## 15. Transaction(ST4a 상세 설계)
 
-`EditorBackend`의 undo/redo 기반이다. 이 장은 ST4b(값 변경 Transaction)의 기준이고, 구조 변경(ST4c)·문서(ST4e)·노드 그래프(ST4f)가 붙을 자리를 정한다. 상태: 개정 6(2026-12-16 — 편집 동반 필드 기록, 15.4절·15.6 (b) — [40장](40-PeerRequests.ko.md) 40.9절 EF1). 개정 5(2026-12-08 — 15.5절 dirty 임시 규칙을 [19장](19-EditDocuments.ko.md) 19.3절로 대신함). 개정 4(2026-12-08 — ST4c 해소 표기: 15.4절 대상 순서·15.6 (e), [17장](17-StructuralChanges.ko.md)). 개정 3(2026-12-04 — ST4b 구현과 구현 리뷰 반영, 15.12절). 개정 1 초안, 개정 2 교차 검증 반영(15.10절).
+`EditorBackend`의 undo/redo 기반이다. 이 장은 ST4b(값 변경 Transaction)의 기준이고, 구조 변경(ST4c)·문서(ST4e)·노드 그래프(ST4f)가 붙을 자리를 정한다. 상태: 개정 7(2026-12-16 — reload remap, 15.13절 — [40장](40-PeerRequests.ko.md) RM1). 개정 6(2026-12-16 — 편집 동반 필드 기록, 15.4절·15.6 (b) — [40장](40-PeerRequests.ko.md) 40.9절 EF1). 개정 5(2026-12-08 — 15.5절 dirty 임시 규칙을 [19장](19-EditDocuments.ko.md) 19.3절로 대신함). 개정 4(2026-12-08 — ST4c 해소 표기: 15.4절 대상 순서·15.6 (e), [17장](17-StructuralChanges.ko.md)). 개정 3(2026-12-04 — ST4b 구현과 구현 리뷰 반영, 15.12절). 개정 1 초안, 개정 2 교차 검증 반영(15.10절).
 
 UE 근거는 5.8.4(`release`, commit `f45729c0b6f0`)의 `Editor/UnrealEd/Classes/Editor/TransBuffer.h`(`UTransBuffer` — 66–135행 `BeginInternal`), `Editor/UnrealEd/Private/EditorTransaction.cpp`(`FTransaction::IsTransient` 515–527행, `SaveObject` 701–783행, `Apply` 814–957행, `UTransBuffer::End` 1299–1371행, `Reset` 1373–1409행, `Cancel` 1411–1463행, `CanUndo` 1465–1500행, `CanRedo` 1502행, `Undo` 1615행, `Redo` 1682행), `Editor/UnrealEd/Private/ScopedTransaction.cpp`(`FScopedTransaction`)다.
 
@@ -100,7 +100,7 @@ UE `UTransBuffer`의 중첩 규칙을 따르고, Transaction마다 id(늘어나�
 | (c) 강한 참조 필드는 상자로 기록할 수 없다 | 해소(ST4c3b): 최상위 참조 필드는 참조 기록, 받지 않는 모양만 15.4절 "기록 실패" |
 | (d) undo의 패키지 dirty 상태 | 해소 — 19장 19.3절(패키지 기록·dirty fence, ST4e1) |
 | (e) 삭제 취소로 다시 만든 객체의 handle 재매핑 | 해소(ST4c): 재매핑하지 않는다. 삭제 undo는 붙잡은 슬롯(`ObjectSlotHold`)에 같은 handle로 되살린다(17.3·17.4절 STD17). 값·참조 기록의 handle은 그대로 맞다 |
-| (f) reload(type revision 교체) 뒤 기록은 적용이 `TypeMismatch` | 그 대상을 결과로 알린다. Strata가 reload 때 전체 기록을 비울지는 ST4e(UE는 맵 열기·hot reload에서 `Reset`) |
+| (f) reload(type revision 교체) 뒤 기록은 적용이 `TypeMismatch` | 해소(RM1 — 15.13절): Sparks reload는 비우지 않고 handle을 바꾸고 FieldId로 다시 묶는다(UE `OnObjectsReinstanced`). 다시 묶지 않은 기록이 남으면 적용이 그 대상을 결과로 알린다 |
 
 ### 15.7 그 밖의 연산과 재진입
 
@@ -142,6 +142,7 @@ UE `UTransBuffer`의 중첩 규칙을 따르고, Transaction마다 id(늘어나�
 | 4 | ST4c 해소 표기: 15.4절 대상 순서(Outer 깊이 안정 정렬 구현 — 17장 개정 19), 15.6 (e)(같은 handle로 되살려 재매핑 없음) |
 | 5 | 15.5절 dirty 임시 규칙·15.6 (d)·15.12절 `SetRewriteHandler`를 19장 19.3절로 대신함(ST4e1) |
 | 6 | 편집 동반 필드(`EditBatch::companions` — CN-D31, 40장 40.9절 EF1)를 항목 필드와 같은 첫 기록 규칙으로 기록·확정, 15.6 (b) hook 쪽 해소 |
+| 7 | reload remap(15.13절 — 40장 RM1, Sparks EI6f3): 교체 구간, `RemapObjects`(handle 교체·FieldId 다시 묶기·ended면 비움), 구조 단계 `RemapObjects`, 저장 중 `HoldBusy`, 15.6 (f) 해소 |
 
 ### 15.11 UE와 다른 점(요약)
 
@@ -167,3 +168,42 @@ UE `UTransBuffer`의 중첩 규칙을 따르고, Transaction마다 id(늘어나�
   - `FindTarget`이 선형이다. 큰 다중 선택에서는 색인을 둔다.
   - drag 진행 중의 토큰 End는 경고하고 drag 기록을 버린다. 명령 계층은 끌기 중 그 문서의 다른 명령(End 포함)을 `Busy`로 막는다([18장](18-SelectionAndCommands/README.ko.md) 18.6절 2단계). 기록부 직접 호출은 지금 규칙 그대로다.
   - drag Cancel의 되쓰기 실패와 `ApplyUndo` Failure 때 Cancel이 Transaction을 유지하는 경로는 코어로 재현하기 어려워 시험이 없다.
+
+### 15.13 reload remap(RM1 — 개정 7)
+
+Sparks 저장 compile 뒤 레벨 편집 World 적용(ScriptRuntime [35장](../ScriptRuntime/35-EI6f.ko.md) 32.102–32.103절 f3-D5·f3-D6)은 R3 재생성으로 옛 객체를 끝내고 같은 정체의 새 handle 객체를 만들며(짝 `pairs`, 짝 없이 끝난 `ended`), R2 제자리 교체와 R3 모두 클래스의 새 TypeSchema revision을 등록한다(`revisedTypes`). 기록부는 기록을 비우지 않고 handle을 바꾸고 값 기록을 새 revision에 다시 묶는다([40장](40-PeerRequests.ko.md) 40.4절 RM1).
+
+UE 근거: `UTransBuffer::OnObjectsReinstanced`(`Editor/UnrealEd/Private/EditorTransaction.cpp` 1220행 — 1187행에서 `FCoreUObjectDelegates::OnObjectsReinstanced`를 구독)는 reference collector로 버퍼가 쥔 옛 객체 포인터를 새 객체로 바꾼다. UE 기록 값은 직렬화(속성 이름)라 배치가 바뀌어도 읽힌다. Rocks 기록은 필드 스키마에 묶인 상자라 FieldId로 다시 묶어야 하고, 짝 없이 끝난 객체를 가리키는 기록은 되돌릴 수 없으므로 기록부를 비운다(UE에서는 그 기록이 null을 되쓴다).
+
+1. **형식(`EditorBackend/Transactions/ObjectRemap.h`).**
+   - `ObjectReplacement{ObjectHandle old; ObjectHandle fresh;}`.
+   - `ObjectRemapInput{Span<const ObjectReplacement> pairs; Span<const ObjectHandle> ended; Span<const TypeId> revisedTypes;}`. 셸이 `ScriptSessionReload`(`regeneration.pairs`·`ended`·`revisedTypes`)에서 만든다(EditorBackend는 ScriptRuntime에 의존하지 않는다 — 4장).
+   - `ObjectRemapOutcome{usize replaced; usize rebound; usize droppedFields; usize droppedTransactions; bool reset;}`: 바꾼 handle 자리 수, 새 필드에 다시 묶은 기록 수, 버린 필드 기록 수, 비어 뺀 Transaction 수, 기록부를 비웠는지다.
+2. **교체 구간 `ObjectReplaceScope`(같은 폴더, RAII — `TransactionHistory::BeginObjectReplace`·`EndObjectReplace`).**
+   - 열기: `CheckIdle`이 성공해야 한다(아니면 그 오류 — Busy). 이미 열렸으면 Busy.
+   - 열린 동안: `CheckIdle`·`CheckCommandEntry`·`CheckStructuralEntry`, Begin·`BeginToken`·Undo·Redo·Reset·장벽·`DetachSelection`이 Busy다(옛 객체가 끝났는데 아직 잇지 않은 기록을 적용하지 않게). `RequestReset`은 예약만 한다. 기록부는 통지를 내지 않는다. 선택 집합의 `Prune`은 미룬다(18.4절 — 끝난 옛 handle을 Remap 전에 떨구지 않게).
+   - 닫기: 예약된 Reset(Remap의 reset 포함)이 있으면 비운다. Remap이 무엇이든 바꿨으면 `HistoryChanged`를 한 번 낸다(contentChanged 거짓 — 내용은 reload가 바꿨고 기록이 아니다).
+   - 쓰는 순서(셸 Tick — f3-D5): `CheckIdle` → 구간 열기 → `ScriptSession::ApplyPendingReload()` → `RemapObjects` → `SelectionSet::Remap` → 구간 닫기 → `ScriptProgramHost::Collect()` → 알림.
+3. **`TransactionHistory::RemapObjects(const ObjectRemapInput&)` → `Result<ObjectRemapOutcome>`.**
+   - 검사(실패하면 아무것도 바꾸지 않는다): 교체 구간 밖, pairs의 old·fresh가 null, old 중복, old가 ended에도 있음은 InvalidArgument다. 빈 입력은 무동작 성공이다.
+   - 끝난 객체: 기록(값 대상 객체, 참조 기록이 담은 handle, 구조 단계가 쥔 handle — 선택 단계 제외)이 ended를 가리키면 기록부 전체를 비운다(구간 끝 Reset, Info `The Sparks reload ended {Count} object(s) the undo history refers to; the undo history was reset`, reset 참). 일부만 남기지 않는다 — 끝난 객체를 되돌릴 기록이 없다.
+   - handle 교체: 값 대상의 객체, 참조 기록의 handle(`UndoReferenceValue::ReplaceTargets`), 구조 단계가 쥔 모든 handle(4)을 pairs로 바꾼다(UE collector와 같다). 고정(A2·import·있음 고정)은 끝에 `RefreshAllPins`로 새 handle에 다시 잡는다(옛 객체 고정이 풀려 회수된다).
+   - 다시 묶기: 값 대상 객체가 바뀌었거나(pairs) 그 형이 revisedTypes에 들면, 필드마다 코어 `RebindUndoValue`·`RebindUndoReferences`([ChangeNotification](../ChangeNotification.ko.md) CN-D32)로 지금 형의 같은 FieldId 필드에 묶는다. 필드가 없거나(NotFound) 모양이 바뀌었으면(TypeMismatch) 그 필드 기록을 버리고 센다(droppedFields). 대상의 마지막 필드면 대상도, 값 단계의 마지막 대상이면 단계도 뺀다. 확정 기록이 하나도 남지 않은 Transaction은 목록에서 빼고(장벽은 15.7절 버리기처럼 보정한다) 센다(droppedTransactions). 버린 것이 있으면 Info `The Sparks reload dropped {Fields} recorded field value(s) that no longer match their class; {Transactions} undo step(s) became empty and were removed`.
+   - 그 밖의 실패(할당·lease·구조 단계 Remap 실패)는 일부 교체가 남을 수 있으므로 기록부 전체를 비운다(Warning, reset 참). 결과는 Success다 — 빈 기록부는 일관된다.
+   - undo 쪽·redo 쪽 기록이 같은 규칙이다(교환 상태는 그대로 — 상자는 어느 쪽 값이든 같은 필드다).
+4. **구조 단계 계약 `StructuralStep::RemapObjects(const ObjectRemapTable&)`.** 17장 17.6절 인터페이스에 더한다(17장은 500줄 한도라 여기 적는다). `ObjectRemapTable`은 정렬한 pairs·ended 조회(`Fresh(old)` — 없으면 null, `IsEnded(handle)`)다. 단계는 쥔 handle을 모두 바꾸고, ended를 쥐면 Destroyed, 바꿀 수 없으면 그 오류다(기록부가 전체를 비운다). 기본 구현은 `TouchesObjects()`가 거짓이면 무동작 성공, 참이면 Unsupported다(모르는 단계는 비운다 — 낡은 handle을 조용히 남기지 않는다). 구현:
+   - `SubtreeRecord`: 항목의 root·owner·nodes·imports·strongImports·orders(부모·자식), 안의 부착 기록. hold(없음 쪽 슬롯)는 바꾸지 않는다 — 없음 쪽 루트는 살아 있지 않아 pairs에 없다. 있음 쪽 루트가 ended면 Destroyed다. 덮개 목록을 다시 만든다. 스냅샷 byte 안 내부 참조는 graph 안 번호라 바꿀 것이 없고 외부 참조는 imports로 바뀐다. 스냅샷 안 Sparks 형 노드는 되살릴 때 지금 revision으로 FieldId로 읽힌다(레벨 로드와 같다 — 기반이 바뀐 R3 형이면 그때 로드 실패로 알린다, 한계).
+   - `AttachRecord`: 항목의 child·parent. `RootRecord`: actor·before·after.
+   - `SelectionStep`: 앞·뒤 목록의 handle을 바꾸고 ended는 목록에서 뺀다(선택은 내용이 아니다 — Destroyed를 내지 않는다).
+5. **저장 중 Busy(f3-D5 nit 4).** 진행 창 UI pump(`ProgressHub` → `PumpModalFrame`)는 저장 같은 긴 작업 안에서도 창 프레임을 돌린다. `TransactionHistory::HoldBusy()` → `TransactionBusyHold`(RAII, 중첩 수)가 있는 동안 `CheckIdle`과 `BeginObjectReplace`는 Busy다. `EditorLevelSession::Save`가 쓰기 구간 동안 쥔다.
+6. **World 끝 전 놓기(f3-D9).** 레벨 세션은 이미 문서(기록부·선택)를 먼저 부순 뒤 World를 Shutdown한다(`Teardown`: 문서 해제 → `ReleaseWorld` → `worldEnded` hook). 그래서 hook 시점에 기록부 고정·선택이 없다. 바꾸지 않고 시험으로 지킨다.
+7. **시험(EditorTests).**
+   - handle 교체: 값 기록(값·참조 필드)·생성·삭제·부착·선택 단계가 있는 기록부에서 옛→새 pairs → undo·redo가 새 객체에 적용되고 고정이 새 handle을 쥔다(옛 객체는 회수된다).
+   - 다시 묶기: `TypeRegistry::RegisterRevision`으로 시험 클래스 v2(필드 하나 지움·하나 형 바꿈·하나 그대로)를 등록하고 v2 새 객체로 pairs → 그대로인 필드만 undo로 되돌고 droppedFields 2, 필드가 다 빠진 Transaction은 빠진다(droppedTransactions, 장벽 보정).
+   - ended: ended를 가리키는 값 기록·구조 기록이 있으면 구간 끝에 비운다(reset, Info). 선택 단계만 가리키면 비우지 않고 뺀다.
+   - 교체 구간: 열린 동안 Begin·Undo·Redo·`CheckIdle` Busy, Prune 미룸, 닫힐 때 `HistoryChanged` 한 번, 구간 밖 `RemapObjects` InvalidArgument, 열린 Transaction이 있으면 열기 Busy.
+   - 입력 오류: null·중복 old·ended에도 든 old — 아무것도 바뀌지 않는다.
+   - 저장 Busy: `HoldBusy` 동안 `CheckIdle`·`BeginObjectReplace` Busy.
+   - World 끝 hook 시점에 세션 문서가 없다.
+   - 실제 Sparks R2·R3 왕복은 Sparks EI6f3c(셸 끝까지 시험)가 본다.
+8. **나눔.** RM1a: 코어 CN-D32, 형식·교체 구간·`HoldBusy`(저장 연결 포함). RM1b: `RemapObjects`·구조 단계 Remap·`SelectionSet::Remap`·시험. 끝나면 Sparks에 알린다(EI6f3b가 쓴다).
