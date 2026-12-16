@@ -269,6 +269,7 @@ TEST(ScriptProgramHost_EditBridgesMissingRefuseLink) {
         REQUIRE(fixture.Open());
         CHECK(fixture.host->Session().BoundWorld() == fixture.world.Get());
         CHECK(fixture.world->SpawnActor(SignalType));
+        CHECK(logs.Errors() == 1);
     }
 }
 
