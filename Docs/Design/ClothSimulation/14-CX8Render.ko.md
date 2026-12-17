@@ -11,10 +11,10 @@
 | 단계 | 하는 곳 | 내용 | 선행 |
 | --- | --- | --- | --- |
 | CX8a | 천 | CPU 참조 `ApplyClothToRenderVertices`(Cloth 공개 — 14.2절). UE 정점 셰이더 식을 double로 옮긴다. 렌더 구현(CX8b)은 이 함수와 GPU 결과를 대조한다(5.3절) | CX7 |
-| CX8b | 렌더 | 정점 입력 `SkinnedMeshCloth`·매핑 stream 업로드·장면 API(5.2절 — 요청 CXR1) | CX8a, 렌더 RS12d |
+| CX8b | 천(렌더 코드 — 렌더 세션 동의) | 정점 입력 `SkinnedMeshCloth`·매핑 stream·장면 API(5.2절 — 요청 CXR1). 설계는 [렌더러 38.5e절](../Renderer/38-RS12Design.ko.md) RS12e(CX8b1 자료 경로·CX8b2 셰이더·렌더러·CX8b3 Sandbox 장면 W) | CX8a, 렌더 RS12d |
 | CX8c | 천 | 컴포넌트가 CX8b 장면 API로 천 결과를 넘긴다(`GetUpdateClothSimulationData` 값 — 13.5.4절, 이전 위치·reset 프레임 규칙 — 5.2절). 세부는 CX8b의 API가 정해진 뒤 이 장에 더한다 | CX8b |
 
-- CXR1은 렌더 문서에 아직 행이 없다. 렌더 세션은 급한 요청만 받으므로(세션 합의) CX8a가 끝나도 바로 보내지 않는다. 렌더가 skinned 다음 정점 입력을 다룰 때 이 장과 5장을 넘긴다.
+- CX8b는 물리 세션이 렌더 코드를 직접 고친다(2026-12-18 — RS12d가 끝나 막힌 것이 CX8b뿐이었고, 렌더 세션이 동의). 렌더 세션의 제약: 새 공유 상수 slot 없이 SceneResources buffer SRV, 현재·이전 위치(R18), GLES 정점 단계 텍스처 단위 수, 캐시 없는 쿠킹·형식 넷, 렌더러 개정 445 이후.
 
 ### 14.2 CX8a CPU 참조
 

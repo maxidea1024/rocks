@@ -281,6 +281,8 @@ uint32 SyntaxTreeBuilder::ParsePrimary() noexcept {
         return Leaf(SyntaxKind::VerbatimString, Advance());
     case TokenKind::This:
         return Leaf(SyntaxKind::This, Advance());
+    case TokenKind::Base:
+        return Leaf(SyntaxKind::Base, Advance());
     case TokenKind::Identifier: {
         const uint32 begin = CurrentBegin();
         const uint32 name = Advance();

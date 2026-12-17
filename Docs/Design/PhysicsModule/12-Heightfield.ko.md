@@ -50,9 +50,10 @@
 
 ## 12.4 데이터 바꾸기(PH13c)
 
-- `PhysicsScene::ReplaceHeightfield(body, part, elementIndex, data) → Result<void>`: 원소가 쥔 `HeightfieldData`를 `data`로 바꾸고 body 형상을 다시 만든다(`ReplaceDeformableVertices`·`ApplyShape`와 같은 길 — `JoltPhysicsScene.cpp:1009–1063`). Jolt를 제자리에서 고치지 않는다: 원소가 둘이면 body 형상이 `StaticCompoundShape`라 만들 때 저장한 자식 경계가 낡고(`BodyInterface.cpp:328–349`), Jolt도 제자리 수정이 질의와 경합한다고 적는다(`HeightFieldShape.h:113–117`). 다시 만들기는 256² 표본에서도 작고 정밀도 누적이 없다. 칸 재질을 바꾸는 것은 Rocks 확장이다(UE `EditHeights`는 높이만).
+- `PhysicsScene::ReplaceHeightfield(body, part, elementIndex, data) → Result<void>`(`part`는 부분의 컴포넌트 `ObjectHandle` — null이면 루트, `elementIndex`는 그 부분 원소 배열의 번호, `data`는 `SharedPtr<HeightfieldData>` — 복사하지 않고 나눠 쥔다): 원소가 쥔 `HeightfieldData`를 `data`로 바꾸고 body 형상을 다시 만든다(`ReplaceDeformableVertices`·`ApplyShape`와 같은 길 — `JoltPhysicsScene.cpp:1009–1063`). Jolt를 제자리에서 고치지 않는다: 원소가 둘이면 body 형상이 `StaticCompoundShape`라 만들 때 저장한 자식 경계가 낡고(`BodyInterface.cpp:328–349`), Jolt도 제자리 수정이 질의와 경합한다고 적는다(`HeightFieldShape.h:113–117`). 다시 만들기는 256² 표본에서도 작고 정밀도 누적이 없다. 칸 재질을 바꾸는 것은 Rocks 확장이다(UE `EditHeights`는 높이만).
+- 다른 값은 그대로다: body scale·다른 원소·원소의 center와 질의 역할·재질 표. 질량·질량 중심도 다시 계산하지 않는다(heightfield 질량은 0이라 바뀌지 않는다 — `ApplyShape`의 정점 교체 `ShapeChange::Deform`과 같은 길이라 붙은 constraint도 다시 맞추지 않는다). 바꾼 데이터는 장면 원소 값이 쥐므로 뒤의 scale 변경·weld 다시 만들기도 새 데이터를 쓴다. 컴포넌트가 `SetBodyGeometry`를 다시 부르면 그 값이 이기므로 부르는 쪽도 자기 원천을 같이 바꾼다.
 - 접촉 cache는 형상 교체가 무효화한다. 영역 위 잠든 dynamic body는 깨우지 않는다(UE `EditHeights`도 깨우지 않는다 — 다음 step 접촉에서 다시 찾는다).
-- 쓰기 규칙은 3.2절(step 밖, 게임 스레드)이다. 오류: 없는·옛 body(`StaleHandle`), 범위 밖 부분·원소, heightfield가 아닌 원소, 쿠킹 형상만 가진 원소(`InvalidArgument`), `data` 입력 오류(12.2절). 실패하면 이전 형상·데이터 그대로다.
+- 쓰기 규칙은 3.2절(step 밖, 게임 스레드)이다. 오류: 없는·옛 body와 body에 없는 부분(`StaleHandle` — 다른 부분 질의와 같다, 부르는 쪽 장부가 어긋났다), 범위 밖 원소·heightfield가 아닌 원소·쿠킹 형상만 가진 원소(`InvalidArgument`), `data` 없음·입력 오류(12.2절 — Warning과 `InvalidArgument`), Release(`Unsupported` — handle 검사 뒤 늘, 12.5절). 실패하면 이전 형상·데이터 그대로다. 쿠킹 형상과 원천을 함께 가진 원소는 쿠킹 형상을 떼고 새 원천으로 만든다(쿠킹 byte는 옛 표본이다).
 
 ## 12.5 쿠킹(PH13d)
 
@@ -78,6 +79,12 @@ PH13a·PH13b는 지형 TN3의 선행, PH13c는 TN3의 편집 획 충돌 갱신, 
 ## 12.8 리뷰 반영(개정 117)
 
 리뷰어 1명(높음 3·중간 8·낮음 7)을 모두 반영했다: 부분 갱신을 제자리 수정에서 형상 다시 만들기로(compound 경계·경합), 양자화 범위를 uint16 전체로 고정(갱신 잘림·쿠킹 결정성), 재질 표를 늘 256칸, 양면 태그, 쿠킹 복원 재질, 구멍 수정 경로 정리(`WalkHeightField` 한 곳·생성자·`SetHeights`·`Clone`), 허용 오차, Static 전용, switch 목록, 표본 채우기는 Jolt 몫(N = 2만 늘림), 오류 코드 `StaleHandle`, UE 인용 정정.
+
+## 12.10 PH13c 구현(개정 119)
+
+- **코드**: `PhysicsScene::ReplaceHeightfield`(World 공개 API — 주석에 사용 예·오류), `JoltPhysicsScene::ReplaceHeightfield`(부분·원소 찾기 → `CopyParts` → 원소 데이터 바꾸기·쿠킹 떼기 → `ApplyShape(ShapeChange::Deform)` — data 검사·Warning은 `MakeHeightfield`가 처음 만들 때와 같이 한다). `ShapeChange::Deform` 설명을 "질량에 들지 않는 표면 값"(정점·heightfield 표본)으로 넓혔다.
+- **시험**(`PhysicsHeightfieldSceneTests.cpp`): 바꾼 뒤 질의 = 새로 만든 body 질의(처음 최대 높이보다 높이기, 구멍 더하기, 표본 수 바꾸기, 되돌리기 — 칸마다 두 삼각형의 hit·높이·법선), 원소 둘(복잡 전용·단순 전용 compound) 하나씩 바꾸기와 다른 원소 그대로, 바꾼 뒤 body scale 변경이 새 데이터를 씀, weld 부분 고르기, 잠든 body를 깨우지 않음·깨우면 더한 구멍으로 떨어짐, 오류(옛·없는 handle·없는 부분 `StaleHandle`, 범위 밖·다른 종류 원소·data 없음·표본 길이·0 높이 단위 `InvalidArgument`)와 실패 뒤 질의 그대로·다시 바꾸기.
+- **구현 리뷰 반영**: 리뷰어 1명(막는 문제 없음, 중간 2·낮음 7)을 모두 반영했다 — 칸 재질 바꾸기를 hit 재질로 견줌, 실패 뒤 원소 데이터 그대로를 scale 변경으로 다시 만들어 확인, 탐침을 대각선 밖으로(전치 검출), 오류 시험 주석(쿠킹만 가진 원소는 PH13d), Release는 handle 검사 뒤 늘 `Unsupported`, weld 다시 하기가 바꾼 데이터를 씀·부분 원소 범위 오류 시험, `ApplyShape`의 Deform 갈래에 질량 중심 불변 단언, 이 절.
 
 ## 12.9 PH13a·PH13b 구현(개정 118)
 

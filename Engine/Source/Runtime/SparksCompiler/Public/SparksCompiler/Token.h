@@ -64,6 +64,7 @@ enum class TokenKind : uint8 {
     Try,
     Override,
     This,
+    Base, // `base.F(...)` — 재정의한 기반 구현 호출(ScriptRuntime 41장 33.8.3)
     True,
     False,
     Null,

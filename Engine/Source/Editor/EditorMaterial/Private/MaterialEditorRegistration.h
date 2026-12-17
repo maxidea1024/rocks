@@ -1,0 +1,97 @@
+#pragma once
+
+#include <EditorFramework/Shell/AssetEditorExtension.h>
+#include <EditorFramework/Shell/AssetKindToken.h>
+#include <EditorFramework/Shell/ShellExtensionToken.h>
+
+#include <Core/Lifetime/ModuleLease.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <EditorBackend/AssetEditing/AssetPreSaveHook.h>
+
+namespace rocks {
+class MaterialCookCatalog;
+} // namespace rocks
+
+namespace rocks::editor {
+
+class AssetKindRegistry;
+class EditorCommands;
+class ShellExtensions;
+
+// 편집기 catalog의 deleter다(allocator에 직접 할당한다 — 그래프 세션을 닫지 못하면 Release로
+// 소유를 놓아 등록부를 남길 수 있게, Docs/Design/MaterialEditor 5.8절 ME1c 세부 8).
+struct MaterialEditorCatalogDeleter {
+    Allocator* allocator = nullptr;
+
+    void operator()(MaterialCookCatalog* catalog) const noexcept;
+};
+
+// 머티리얼 편집기 모듈의 셸 등록이다(Docs/Design/MaterialEditor 5.8절 ME1c1): Material 종류
+// (셸 표에서 옮겨 온 표시 이름·아이콘·색·분류 — open 비움), 에셋 편집기 MaterialEditor(독 영역
+// Viewport·Details·Graph — MaterialEditorWindow), 저장 전 hook(참조 맞춤 SyncMaterialReferences)을
+// 올리고 놓는다. 그래프 결합의 노드 종류 등록부는 편집기 전용 MaterialCookCatalog다(첫 창을 열 때
+// 에셋 Registry의 Name pool로 만든다 — 쿠킹·원천 구독자 catalog와 따로, 5.9절). catalog 소멸은
+// pool에 손대지 않는다(이름 lease를 쥐지 않는다 — 셸이 끝난 뒤 Shutdown에서 부서져도 된다). 소유
+// 스레드 전용이다.
+//
+// 사용 예(모듈 Startup·Shutdown):
+//   (void)registration.Register({.extensions = shell->Extensions(), .kinds = shell->AssetKinds(),
+//                                .commands = shell->Commands()}, context.Lease());
+//   registration.Release();
+class MaterialEditorRegistration final {
+public:
+    // 셸 재료다(Release까지 산다).
+    struct Shell {
+        ShellExtensions& extensions;
+        AssetKindRegistry& kinds;
+        EditorCommands& commands;
+    };
+
+    explicit MaterialEditorRegistration(Allocator& allocator) noexcept;
+    ~MaterialEditorRegistration() noexcept;
+
+    MaterialEditorRegistration(const MaterialEditorRegistration&) = delete;
+    MaterialEditorRegistration& operator=(const MaterialEditorRegistration&) = delete;
+
+    // 종류·편집기·저장 전 hook을 올린다. 오류: 두 번 AlreadyExists, 각 등록의 오류(올린 것은 놓는다
+    // — 셸 표에 Material 줄이 남아 있으면 종류 등록이 AlreadyExists).
+    Result<void> Register(const Shell& shell, ModuleLease lease) noexcept;
+
+    // 편집기(host가 그 창 내용을 놓는다)·hook·종류 등록을 놓고, 셸 그래프 편집 기반이 살아 있으면
+    // 편집기 등록부의 그래프 세션을 닫은 뒤 catalog를 부순다(5.8절 ME1c 세부 8 — 닫지 못하면 Error
+    // 뒤 catalog를 남긴다). 올리지 않았으면 아무것도 하지 않는다.
+    void Release() noexcept;
+
+    bool IsRegistered() const noexcept {
+        return extensions_ != nullptr;
+    }
+
+    // 편집기 노드 catalog다(첫 창을 열기 전이면 null — 시험).
+    const MaterialCookCatalog* Catalog() const noexcept {
+        return catalog_.Get();
+    }
+
+    // 저장 전 hook 몸체다: 의존 패키지를 여는 쪽으로 머티리얼 참조를 그래프에 맞춘다(5.4절 — 연
+    // 패키지는 열어 둔다).
+    static Result<void> SyncReferences(const AssetPreSaveArgs& args) noexcept;
+
+private:
+    Result<AssetEditorContent> Make(const AssetEditorArgs& args) noexcept;
+    // 첫 창에서 편집기 catalog를 만든다(에셋 Registry의 Name pool — 그래프 세션 Open이 같은 pool을
+    // 요구한다).
+    Result<void> EnsureCatalog(const AssetEditorArgs& args) noexcept;
+
+    Allocator& allocator_;
+    // Register가 받은 셸 재료다(Release까지).
+    ShellExtensions* extensions_ = nullptr;
+    EditorCommands* commands_ = nullptr;
+    // 편집기 catalog는 등록 토큰보다 먼저 선언된다(토큰을 먼저 놓아 창 내용이 catalog를 놓은 뒤
+    // 부서진다).
+    UniquePtr<MaterialCookCatalog, MaterialEditorCatalogDeleter> catalog_;
+    AssetKindToken kind_;
+    ShellExtensionToken editor_;
+    ShellExtensionToken preSave_;
+};
+
+} // namespace rocks::editor
