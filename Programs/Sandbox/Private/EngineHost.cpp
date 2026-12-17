@@ -1384,6 +1384,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
             // 시험용 카메라 경로(--camera-path — Docs/Design/Renderer 29.9절 RS6d3)다.
             if (host) {
                 host.Value()->SetCameraPath(options.cameraPath);
+                host.Value()->SetHudOnly(options.hudOnly);
             }
 
             if (host &&
@@ -1420,7 +1421,10 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
                         sceneConnection->AttachShaderHost(
                             modules.Services().Find<render::EngineShaderHost>());
                         bridge.AttachSceneCaches(sceneCaches.Get());
-                        screenHost->AttachRenderScenes(sceneConnection.Get(), sceneCaches.Get());
+                        // HUD만 그리는 시험(UG6b 2항)은 장면 연결을 화면·월드에 붙이지 않는다
+                        // (캐시는 HUD 에셋 해석기가 쓴다).
+                        screenHost->AttachRenderScenes(
+                            options.hudOnly ? nullptr : sceneConnection.Get(), sceneCaches.Get());
                         // HUD 아이콘·이미지의 쿠킹 텍스처·머티리얼을 UI id로 푼다(UG3c4c).
                         auto brushes = UniquePtr<ui::UiAssetBrushes>::TryMake(
                             allocator, allocator, engine.Types(), assets->Manifest(),
@@ -1435,11 +1439,18 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
                                          ErrorCodeName(brushes.Error()));
                         }
 
-                        if (auto* scenes = engine.GetSubsystem<RenderSceneEngineSubsystem>()) {
-                            scenes->Attach(sceneConnection.Get());
+                        auto* sceneEngine = options.hudOnly
+                                                ? nullptr
+                                                : engine.GetSubsystem<RenderSceneEngineSubsystem>();
+                        if (sceneEngine != nullptr) {
+                            sceneEngine->Attach(sceneConnection.Get());
                         }
 
                         (void)client.WithInstance([&](GameInstance& instance) noexcept {
+                            if (options.hudOnly) {
+                                return;
+                            }
+
                             World* world = instance.CurrentWorld();
                             auto* scene = world != nullptr
                                               ? world->GetSubsystem<RenderSceneSubsystem>()
@@ -3723,11 +3734,140 @@ uint32 CheckSandboxPauseMenu() noexcept {
     return 0;
 }
 
+// HUD 화소 검사(Docs/Design/UiToolkit/51-Ut5Completion/51.10-Ug6Design.ko.md UG6b 3항)의 값이다.
+// 기준은 UiDemo `--pixel-check` 장면 SandboxHud의 기준 이미지(쿠킹 루트 기준 상대 경로)이고,
+// 동작 표시줄 자리(오른쪽 아래 — UiDemo에는 플레이어가 없어 빈다)는 대조에서 뺀다.
+constexpr const char SandboxHudPixelReferenceFromCook[] =
+    "/../../../../../UiDemo/Content/PixelReference/SandboxHud.png";
+constexpr const char SandboxHudPixelCaptureFromCook[] = "/../../SandboxHudOnly.png";
+constexpr double SandboxHudPixelBarLeft = 0.6;
+constexpr double SandboxHudPixelBarTop = 0.8;
+// 하드웨어 D3D12와 기준 장치(D3D11 WARP)의 채널 차이 상한이다(49장 다른 장치 허용치에서 시작 —
+// 잰 값은 51.10절 UG6b 결과).
+constexpr int32 SandboxHudPixelTolerance = 4;
+
+// HUD 화소 검사다(UG6b 3항): TestContent 쿠킹으로 `--hud --hud-only` 창 엔진을 표시줄 준비 gate로
+// 찍어, 캡처가 UiDemo 기준 이미지와 표시줄 자리 밖에서 허용치 안인지 본다. 쿠킹이 없으면 NOT
+// RUN(2), 실패 수(0·1)다.
+uint32 CheckSandboxHudPixels() noexcept {
+    SystemAllocator allocator;
+    String root(allocator);
+    if (!FindTestContentCook(root)) {
+        printf("  [NOT RUN] engine host: sandbox HUD pixels (no TestContent cook)\n");
+        return 2;
+    }
+
+    String assignment(allocator);
+    String capture(allocator);
+    String reference(allocator);
+    if (!assignment.TryAppend("--set=asset.cooked_root=") || !assignment.TryAppend(root.View()) ||
+        !capture.TryAppend(root.View()) || !capture.TryAppend(SandboxHudPixelCaptureFromCook) ||
+        !reference.TryAppend(root.View()) ||
+        !reference.TryAppend(SandboxHudPixelReferenceFromCook)) {
+        printf("  [FAIL] engine host: sandbox HUD pixels (could not build the arguments)\n");
+        return 1;
+    }
+
+    char frames[24];
+    FixedStringBuilder framesText{Span<char>(frames)};
+    (void)framesText.TryAppendFormat("{}", SandboxHudFrames);
+    const platform::ProcessArgument arguments[] = {
+        {"--engine", 8},
+        {"--window", 8},
+        {"--no-splash", 11},
+        {"--frames", 8},
+        {frames, framesText.ByteCount()},
+        {"--graphics=d3d12", 16},
+        {"--ignore-input", 14},
+        {"--fixed-frame-delta", 19},
+        {"--hud", 5},
+        {"--hud-only", 10},
+        {"--capture", 9},
+        {capture.CStr(), capture.View().ByteCount()},
+        {"--capture-after-hud-ready", 25},
+        {SandboxHudCaptureAfter, 1},
+        {assignment.CStr(), assignment.View().ByteCount()}};
+    static char errorText[SelfTestOutputBytes];
+    const ChildRun child = RunChild(arguments, errorText, sizeof(errorText));
+    if (child.unsupported) {
+        printf("  [NOT RUN] engine host: sandbox HUD pixels (this platform cannot start "
+               "processes)\n");
+        return 2;
+    }
+
+    raster::DecodeResult actual(allocator);
+    raster::DecodeResult expected(allocator);
+    const bool captured =
+        child.exited && child.code == 0 && LoadPng(allocator, capture.CStr(), actual);
+    const bool referenced = LoadPng(allocator, reference.CStr(), expected);
+    const bool clean =
+        !child.stderrText.Contains(StringView("[Error]"), StringComparison::CaseSensitive);
+    if (!captured || !referenced || !clean) {
+        printf("  [FAIL] engine host: sandbox HUD pixels (exit %u, captured %d, reference %s read "
+               "%d, no error lines %d — write the reference with UiDemo --pixel-check "
+               "--write-reference on D3D11 WARP)\n%.*s\n",
+               child.code, captured ? 1 : 0, reference.CStr(), referenced ? 1 : 0, clean ? 1 : 0,
+               static_cast<int>(child.stderrText.ByteCount()), child.stderrText.Data());
+        return 1;
+    }
+
+    const raster::RasterImage& a = actual.image;
+    const raster::RasterImage& b = expected.image;
+    if (a.width != b.width || a.height != b.height || a.format != raster::PixelFormat::RGBA8 ||
+        b.format != raster::PixelFormat::RGBA8) {
+        printf("  [FAIL] engine host: sandbox HUD pixels (capture %ux%u, reference %ux%u, both "
+               "must be RGBA8 of the same size)\n",
+               a.width, a.height, b.width, b.height);
+        return 1;
+    }
+
+    const uint32 barLeft = static_cast<uint32>(a.width * SandboxHudPixelBarLeft);
+    const uint32 barTop = static_cast<uint32>(a.height * SandboxHudPixelBarTop);
+    uint64 different = 0;
+    int32 maxDifference = 0;
+    uint32 firstX = 0;
+    uint32 firstY = 0;
+    for (uint32 y = 0; y < a.height; ++y) {
+        for (uint32 x = 0; x < a.width; ++x) {
+            if (x >= barLeft && y >= barTop) {
+                continue;
+            }
+
+            const usize at = (usize{y} * a.width + x) * 4;
+            int32 pixelDifference = 0;
+            for (usize channel = 0; channel < 3; ++channel) {
+                const int32 delta = static_cast<int32>(a.pixels[at + channel]) -
+                                    static_cast<int32>(b.pixels[at + channel]);
+                pixelDifference = math::Max(pixelDifference, delta < 0 ? -delta : delta);
+            }
+
+            maxDifference = math::Max(maxDifference, pixelDifference);
+            if (pixelDifference > SandboxHudPixelTolerance) {
+                if (different == 0) {
+                    firstX = x;
+                    firstY = y;
+                }
+
+                ++different;
+            }
+        }
+    }
+
+    const bool passed = different == 0;
+    printf("  [%s] engine host: sandbox HUD pixels match the UiDemo SandboxHud reference outside "
+           "the action bar (%llu pixels beyond tolerance %d, max color difference %d, first at "
+           "%u,%u, D3D12)\n",
+           passed ? "PASS" : "FAIL", static_cast<unsigned long long>(different),
+           SandboxHudPixelTolerance, maxDifference, firstX, firstY);
+    return passed ? 0u : 1u;
+}
+
 uint32 RunGameHudSelfTest() noexcept {
     const uint32 hud = CheckSandboxHud();
     const uint32 input = CheckHudUiOnlyInput();
     const uint32 menu = CheckSandboxPauseMenu();
-    return hud == 1 || input == 1 || menu == 1 ? 1u : hud;
+    const uint32 pixels = CheckSandboxHudPixels();
+    return hud == 1 || input == 1 || menu == 1 || pixels == 1 ? 1u : hud;
 }
 
 uint32 RunEngineHostSelfTest() noexcept {

@@ -6,11 +6,13 @@
 #include <Core/AtomicFileWrite.h>
 #include <Core/FileError.h>
 #include <Core/FileRead.h>
+#include <Core/Text/Path.h>
 #include <Core/Time/DateTime.h>
 #include <Localization/TextMemory.h>
 #include <LocalizationTools/CodeTextScan.h>
 #include <LocalizationTools/TextSync.h>
 #include <Platform/Fatal.h>
+#include <Platform/Path.h>
 #include <Projects/EngineDirectory.h>
 #include <TextCatalog/CatalogFiles.h>
 
@@ -56,6 +58,11 @@ constexpr StringView ToolEngineLocalizationFolder = "Engine/Content/Localization
 constexpr StringView ToolSourceFolder = "Source";
 constexpr StringView ToolPluginsFolder = "Plugins";
 constexpr StringView ToolLocalizationFolder = "Content/Localization";
+// 에셋 마운트의 Content 폴더다(`/Engine`·`/Game` — 7.3절 "LZ5c3d1 구현 규칙").
+constexpr StringView ToolEngineContentFolder = "Engine/Content";
+constexpr StringView ToolContentFolder = "Content";
+// 작업 폴더를 읽는 처음 버퍼 크기다(모자라면 OS가 알려 준 길이로 다시 읽는다).
+constexpr usize ToolWorkingFolderBytes = 1024;
 
 // 소스 파일 하나의 크기 상한이다(생성 표 같은 큰 파일도 들어간다).
 constexpr uint64 ToolMaxSourceBytes = 64ull * 1024 * 1024;
@@ -271,6 +278,55 @@ Result<void> TextToolCommand::JoinPath(StringView directory, StringView name,
     return out.TryAssign(path.View());
 }
 
+Result<void> TextToolCommand::ContentFolder(bool project, String& out) const noexcept {
+    String joined(allocator_);
+    if (auto built = project ? JoinPath(project_.View(), ToolContentFolder, joined)
+                             : JoinPath(repository_.View(), ToolEngineContentFolder, joined);
+        !built) {
+        return built;
+    }
+
+    auto kind = Path::Root(joined.View());
+    if (!kind) {
+        return Result<void>::Failure(kind.Error());
+    }
+
+    if (kind.Value() != PathRoot::Relative) {
+        return out.TryAssign(joined.View());
+    }
+
+    // 상대 경로(`--root=.` 등)는 현재 작업 폴더 기준 절대 경로로 바꾼다(버퍼가 모자라면 알려 준
+    // 길이로 한 번 더 읽는다).
+    Array<char> working(allocator_);
+    usize bytes = 0;
+    for (usize capacity = ToolWorkingFolderBytes;;) {
+        if (auto sized = working.TryResize(capacity); !sized) {
+            return sized;
+        }
+
+        const platform::FileStatus got = platform::GetStandardDirectory(
+            platform::StandardDirectory::Working, working.Data(), working.Size(), bytes);
+        if (got) {
+            break;
+        }
+
+        const ErrorCode error = FileErrorCode(got);
+        if (error != ErrorCode::Overflow || capacity > bytes) {
+            return Result<void>::Failure(error);
+        }
+
+        capacity = bytes + 1;
+    }
+
+    auto absolute =
+        Path::MakeAbsolute(allocator_, StringView(working.Data(), bytes), joined.View());
+    if (!absolute) {
+        return Result<void>::Failure(absolute.Error());
+    }
+
+    return out.TryAssign(absolute.Value().View());
+}
+
 Result<void> TextToolCommand::Collect(bool invariants) noexcept {
     collectInvariants_ = invariants;
     walkCode_ = true;
@@ -304,6 +360,7 @@ Result<void> TextToolCommand::Gather() noexcept {
 
     if (!project_.View().IsEmpty()) {
         base_ = project_.View();
+        projectRoot_ = roots_.Size();
         if (auto added = AddRoot(ToolLocalizationFolder, StringView()); !added) {
             return added;
         }

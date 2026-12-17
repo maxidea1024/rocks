@@ -12,8 +12,8 @@ class PlayerCharacter : Character {                  // Pawn 파생(Character는
     var CurrentTarget: Enemy?;                       // 다른 Actor: 파괴되면 null (기본값 null)
     var EquippedSword: Sword?;
 
-    fn CalculateDamage(base: float, multiplier: float): float {
-        return base * multiplier;
+    fn CalculateDamage(baseDamage: float, multiplier: float): float {
+        return baseDamage * multiplier;
     }
 
     on Start() {

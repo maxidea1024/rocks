@@ -134,6 +134,7 @@ bool SyntaxTreeBuilder::StartsValue(TokenKind kind) noexcept {
     case TokenKind::False:
     case TokenKind::Null:
     case TokenKind::This:
+    case TokenKind::Base:
     case TokenKind::LeftParen:
     case TokenKind::LeftBracket:
     case TokenKind::Bang:

@@ -292,6 +292,13 @@ public:
         sceneCaches_ = caches;
     }
 
+    // HUD만 그린다(시험 인자 `--hud-only` — Docs/Design/UiToolkit/51-Ut5Completion/
+    // 51.10-Ug6Design.ko.md UG6b 2항): 화면 물체를 싣지 않고 바탕은 불투명 검정이다. 장면 연결은
+    // 붙이지 않고(호스트 몫) 붙은 자원 캐시만 프레임마다 올린다(HUD 에셋 해석기가 쓴다).
+    void SetHudOnly(bool hudOnly) noexcept {
+        hudOnly_ = hudOnly;
+    }
+
     // 검사를 거치지 않은 업로드 값을 그대로 게시하고 항목을 더한다(self-test 음성 — 장치 생성
     // 실패의 ResourceFailed 경로). upload.handle은 이 함수가 예약해 채운다.
     Result<uint32> AddUnchecked(StringView name, render::CookedTextureUpload&& upload,
@@ -388,6 +395,8 @@ private:
     RenderSceneCaches* sceneCaches_ = nullptr;
     CameraView sceneCamera_;
     ScreenCameraPath cameraPath_ = ScreenCameraPath::None;
+    // HUD만 그리는가다(SetHudOnly).
+    bool hudOnly_ = false;
     // 이번 장면 view가 cut인가(카메라 경로 — SceneViewOf가 ViewDesc::cut에 준다)다.
     bool sceneCut_ = false;
     bool scenesWarned_ = false;

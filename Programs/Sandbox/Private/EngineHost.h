@@ -79,6 +79,9 @@ struct EngineHostOptions {
     // GameOnly로 돌린다(`--hud-ui-only-until-frame N` — Docs/Design/UiToolkit 51.6절 "UG2b 세부").
     // --hud가 있어야 한다.
     rocks::uint64 hudUiOnlyUntilFrame = 0;
+    // 시험용: 화면이 월드를 그리지 않고 HUD만 검정 바탕에 그린다(`--hud-only` — Docs/Design/
+    // UiToolkit/51-Ut5Completion/51.10-Ug6Design.ko.md UG6b 2항). --hud가 있어야 한다.
+    bool hudOnly = false;
     // 시험용: 0이 아니면 이 번째 PumpEvents에서 창 client 크기를 시험 크기(1000×600)로 바꾼다
     // (`--resize-at-frame N` — Docs/Design/Renderer 29.8절 RS6c resize 뒤 대조).
     rocks::uint64 resizeAtFrame = 0;

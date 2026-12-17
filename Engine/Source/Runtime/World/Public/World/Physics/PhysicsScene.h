@@ -5,6 +5,7 @@
 #include <Collision/CollisionShape.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/Transform.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <World/Physics/BodyCreateDesc.h>
 #include <World/Physics/BodyForce.h>
@@ -16,6 +17,7 @@
 #include <Collision/ConstraintDrives.h>
 #include <Collision/ConstraintLimits.h>
 #include <World/Physics/ConstraintState.h>
+#include <World/Physics/HeightfieldData.h>
 #include <World/Physics/HitResult.h>
 #include <World/Physics/MtdResult.h>
 #include <World/Physics/OverlapMode.h>
@@ -130,6 +132,29 @@ public:
     // 값·모든 삼각형 퇴화(InvalidArgument), 할당 실패.
     virtual Result<void> ReplaceDeformableVertices(PhysicsBodyHandle body,
                                                    Span<const Vec3d> vertices) noexcept = 0;
+
+    // heightfield 원소의 표본·칸 재질을 통째로 바꾼다(PhysicsModule 12.4절 PH13c — 지형 편집 획의
+    // 충돌 갱신, UE UpdateHeightfieldRegion 자리). part는 부분의 컴포넌트(null이면 루트 —
+    // ComputePenetration과 같다), elementIndex는 그 부분 원소 배열의 번호다. data는 복사하지 않고
+    // 나눠 쥐므로 넘긴 뒤 바꾸지 않는다. 표본 수·간격·구멍이 달라도 된다. body scale·다른 원소·
+    // 재질 표·질량은 그대로이고, 위에서 잠든 body를 깨우지 않는다(깨우기는 부르는 쪽 몫).
+    // 컴포넌트가 SetBodyGeometry를 다시 부르면 그 값이 이기므로 컴포넌트 원천도 같이 바꾼다.
+    //
+    // 사용 예(편집 획이 높이를 바꾼 뒤):
+    //   auto next = SharedPtr<HeightfieldData>::TryMake(allocator, allocator);
+    //   ...                            // 새 표본·칸 재질을 채운다
+    //   if (auto replaced = scene.ReplaceHeightfield(body, {}, 0, Move(next.Value()));
+    //       !replaced) {
+    //       // 이전 형상이 남는다 — 호출자가 원인을 남긴다
+    //   }
+    //
+    // 오류(이전 형상을 둔다): 없는 handle·옛 세대·없는 부분(StaleHandle), 범위 밖
+    // 원소·heightfield가 아닌 원소·쿠킹 형상만 가진 원소·data 없음·잘못된 data(InvalidArgument —
+    // data가 원인이면 Warning), 실행 중 heightfield를 만들지 않는 Release 구성(Unsupported —
+    // handle 검사 뒤 늘), 할당 실패.
+    virtual Result<void> ReplaceHeightfield(PhysicsBodyHandle body, ObjectHandle part,
+                                            usize elementIndex,
+                                            SharedPtr<HeightfieldData> data) noexcept = 0;
 
     // 부분(part — body의 컴포넌트 또는 weld 자식 컴포넌트, 7.1.22절)의 물리 재질 값을 바꾼다
     // (PhysicsModule 7.1.31절 PH7a1 — 형상을 다시 만들어 밀도·질량을 고치고 다음 접촉부터 결합에

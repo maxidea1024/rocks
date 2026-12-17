@@ -1,9 +1,10 @@
-// Physics 모듈 PH13a·PH13b heightfield 장면 시험이다(Docs/Design/PhysicsModule 12.3절): 삼각형
+// Physics 모듈 PH13a–PH13c heightfield 장면 시험이다(Docs/Design/PhysicsModule 12.3절): 삼각형
 // 열거(구멍·라이브러리가 늘린 표본 빼기, 나눠 받기·상자 거르기 — Rocks 수정), 구멍 옆 활성
 // 모서리(Rocks 수정), 칸 슬롯 재질(전치), Clone이 구멍을 지킴, N = 3·최대, 칸 재질의 hit 재질·
-// 접촉 마찰·표 밖 번호, 동적 삼각형 메시 body와의 쌍. Rocks 형상 만들기(MakeJoltShape)로 만든
-// 형상을 Jolt로 직접 보거나 장면(JoltPhysicsScene)에 둔다. Jolt를 직접 쓰므로 Monolithic
-// 시험(EngineTests)에서만 돈다. Release 구성은 실행 중 heightfield를 만들지 않는다.
+// 접촉 마찰·표 밖 번호, 동적 삼각형 메시 body와의 쌍, 데이터 바꾸기(12.4절 PH13c). Rocks 형상
+// 만들기(MakeJoltShape)로 만든 형상을 Jolt로 직접 보거나 장면(JoltPhysicsScene)에 둔다. Jolt를 직접
+// 쓰므로 Monolithic 시험(EngineTests)에서만 돈다. Release 구성은 실행 중 heightfield를 만들지
+// 않는다.
 #include "../Private/JoltBodyBuild.h"
 #include "../Private/JoltConversions.h"
 #include "../Private/JoltLayers.h"
@@ -21,6 +22,7 @@
 #include <World/Physics/BodyCreateDesc.h>
 #include <World/Physics/BodyKinematics.h>
 #include <World/Physics/BodyShapeElement.h>
+#include <World/Physics/BodyWeldDesc.h>
 #include <World/Physics/HeightfieldData.h>
 #include <World/Physics/HitResult.h>
 #include <World/Physics/QueryFilter.h>
@@ -88,6 +90,15 @@ constexpr double FrictionlessTolerance = 1.0;
 constexpr double FallingMeshHalf = 20.0;
 constexpr double FallingMeshHeight = 50.0;
 constexpr int FallSteps = 60;
+// 데이터 바꾸기: 기울기(높이 단위/표본)와 올림(cm — 처음 격자의 최대 높이보다 높다), 높이 비교
+// 허용 오차(cm — 같은 길로 만든 두 형상), 잠들 때까지 돌리는 step 수다.
+constexpr uint32 ReplaceSlopeX = 300;
+constexpr uint32 ReplaceSlopeY = 500;
+constexpr double ReplaceRaise = 150.0;
+constexpr double ReplaceTolerance = 1.0e-6;
+constexpr double ReplaceHeightTolerance = 0.05;
+constexpr double ReplaceTraceTop = 1000.0;
+constexpr int SleepSteps = 180;
 
 constexpr AssetId SlotAsset{Guid{0x4846534c4f540000ull, 1}};
 constexpr AssetId GrippyAsset{Guid{0x4846534c4f540000ull, 2}};
@@ -389,6 +400,90 @@ double RowSlideSpeed(uint32 row) noexcept {
     return read ? read.Value().linearVelocity.x : -1.0;
 }
 
+// 높이가 base(cm)에서 x·y로 다르게 기우는 격자다(비대칭 — 대각선 밖 탐침에서 전치 오류를
+// 드러낸다). holes면 가운데 칸이 구멍이고, rows면 칸 재질이 RowField처럼 행마다 다르다(표본 수는
+// FieldSamples).
+SharedPtr<HeightfieldData> SlopedField(uint32 samples, double base, bool holes,
+                                       bool rows = false) noexcept {
+    SharedPtr<HeightfieldData> field = rows ? RowField() : MakeField(samples, holes, false);
+    if (!field) {
+        return {};
+    }
+
+    const uint32 origin = static_cast<uint32>(HeightfieldZeroHeight + base / HeightUnit);
+    for (uint32 y = 0; y < samples; ++y) {
+        for (uint32 x = 0; x < samples; ++x) {
+            field->heights[static_cast<usize>(y) * samples + x] =
+                static_cast<uint16>(origin + ReplaceSlopeX * x + ReplaceSlopeY * y);
+        }
+    }
+
+    return field;
+}
+
+// 기운 격자의 (x, y)(표본 단위) 높이(cm)다(평면이라 칸 안 어디서나 선형이다).
+double SlopedHeight(double base, double x, double y) noexcept {
+    return base + (ReplaceSlopeX * x + ReplaceSlopeY * y) * HeightUnit;
+}
+
+// (x, y)에서 아래로 쏜 정적 body trace다(hit 재질을 싣는다).
+bool TraceGround(const FieldScene& scene, double x, double y, bool complex,
+                 HitResult& hit) noexcept {
+    QueryParams params;
+    params.traceComplex = complex;
+    params.returnPhysicalMaterial = true;
+    const QueryFilter filter =
+        QueryFilter::ByObjectTypes(CollisionObjectTypeBit(CollisionChannel::WorldStatic));
+    const Vec3d top(x, y, ReplaceTraceTop);
+    auto traced = scene.scene->TraceLine(top, Vec3d(x, y, -ReplaceTraceTop), filter, params,
+                                         TraceMode::First, &hit, nullptr);
+    return traced && traced.Value();
+}
+
+// 두 장면의 지형을 칸마다 두 삼각형 안에서 쏜 ray로 견준다(맞음·높이·법선·칸 재질).
+bool SameGround(const FieldScene& first, const FieldScene& second, uint32 samples) noexcept {
+    for (uint32 y = 0; y + 1 < samples; ++y) {
+        for (uint32 x = 0; x + 1 < samples; ++x) {
+            for (const double inside : {0.25, 0.75}) {
+                const double px = (x + inside) * FieldSpacing;
+                const double py = (y + 1.0 - inside) * FieldSpacing;
+                HitResult one;
+                HitResult other;
+                const bool hit = TraceGround(first, px, py, true, one);
+                if (hit != TraceGround(second, px, py, true, other)) {
+                    return false;
+                }
+
+                if (!hit) {
+                    continue;
+                }
+
+                const bool same =
+                    math::Abs(one.impactPoint.z - other.impactPoint.z) <= ReplaceTolerance &&
+                    (one.impactNormal - other.impactNormal).Length() <= ReplaceTolerance &&
+                    one.physicalMaterial == other.physicalMaterial;
+                if (!same) {
+                    return false;
+                }
+            }
+        }
+    }
+
+    return true;
+}
+
+// heightfield 하나뿐인 정적 body를 둔다(슬롯 표 {Slippery, Grippy}, 부분 재질 Slippery — 칸 재질을
+// hit 재질로 가른다).
+PhysicsBodyHandle AddField(FieldScene& scene, SharedPtr<HeightfieldData> data) noexcept {
+    const BodyShapeElement ground[] = {BodyShapeElement::Heightfield(Move(data))};
+    const BodyMaterial table[] = {Slippery(SlotAsset), Grippy()};
+    if (!ground[0].heightfield) {
+        return {};
+    }
+
+    return scene.Add(ground, Vec3d::Zero(), BodyMotion::Static, Slippery(PartAsset), table);
+}
+
 } // namespace
 
 // 삼각형 열거: 칸마다 둘, 구멍 칸은 빠진다. N = 2는 라이브러리가 표본을 늘려도 삼각형 둘이고 N =
@@ -619,6 +714,229 @@ TEST(PhysicsHeightfield_DynamicMeshPassesThrough) {
     auto read = scene.scene->ReadKinematics(body);
     REQUIRE(read);
     CHECK(read.Value().location.z < -FallingMeshHalf);
+}
+
+// 데이터 바꾸기(PH13c): 처음 최대 높이보다 높은 새 격자로 바꾼 뒤의 질의가 새로 만든 body와 같다.
+// 구멍이 없던 격자에 구멍을 더하기·칸 재질 바꾸기·표본 수 바꾸기·되돌리기도 같다.
+TEST(PhysicsHeightfield_ReplaceMatchesRebuilt) {
+    if constexpr (!RuntimeHeightfields) {
+        return;
+    }
+
+    FieldScene edited;
+    REQUIRE(edited.scene);
+    const PhysicsBodyHandle body = AddField(edited, SlopedField(FieldSamples, 0.0, false));
+    REQUIRE(!body.IsNull());
+    struct Step {
+        uint32 samples;
+        double base;
+        bool holes;
+        bool rows;
+    };
+
+    // 대각선 밖 탐침(칸 (2, GrippyRow))이다 — 전치하면 높이가 다르다.
+    const double probeX = 2.0;
+    const double probeY = GrippyRow + 0.25;
+    for (const Step step :
+         {Step{FieldSamples, ReplaceRaise, false, false},
+          Step{FieldSamples, -ReplaceRaise, true, false}, Step{FieldSamples, 0.0, false, true},
+          Step{FieldSamples - 4, 0.0, false, false}, Step{FieldSamples, 0.0, false, false}}) {
+        REQUIRE(edited.scene->ReplaceHeightfield(
+            body, {}, 0, SlopedField(step.samples, step.base, step.holes, step.rows)));
+        FieldScene rebuilt;
+        REQUIRE(rebuilt.scene);
+        const PhysicsBodyHandle fresh =
+            AddField(rebuilt, SlopedField(step.samples, step.base, step.holes, step.rows));
+        REQUIRE(!fresh.IsNull());
+        CHECK(SameGround(edited, rebuilt, FieldSamples));
+
+        // 높이·칸 재질이 정말 새 값이다(두 장면이 함께 틀린 경우를 가른다).
+        HitResult hit;
+        REQUIRE(TraceGround(edited, probeX * FieldSpacing, probeY * FieldSpacing, true, hit));
+        CHECK(math::Abs(hit.impactPoint.z - SlopedHeight(step.base, probeX, probeY)) <=
+              ReplaceHeightTolerance);
+        CHECK(hit.physicalMaterial == (step.rows ? GrippyAsset : SlotAsset));
+    }
+}
+
+// 원소 둘(복잡 전용·단순 전용 — 지형의 단순 충돌 mip) 가운데 하나만 바꾼다: compound 경계가 새
+// 높이를 따르고(낡은 경계면 ray가 빗나간다) 다른 원소는 그대로다. 바꾼 데이터는 body scale을 바꿔
+// 형상을 다시 만들어도 남는다.
+TEST(PhysicsHeightfield_ReplaceCompoundElement) {
+    if constexpr (!RuntimeHeightfields) {
+        return;
+    }
+
+    FieldScene scene;
+    REQUIRE(scene.scene);
+    BodyShapeElement ground[] = {
+        BodyShapeElement::Heightfield(MakeField(FieldSamples, false, false)),
+        BodyShapeElement::Heightfield(MakeField(FieldSamples, false, false))};
+    ground[0].simpleQuery = false;
+    ground[1].complexQuery = false;
+    const PhysicsBodyHandle body = scene.Add(ground, Vec3d::Zero(), BodyMotion::Static);
+    REQUIRE(!body.IsNull());
+
+    // 대각선 밖 탐침이다(전치하면 높이가 다르다).
+    const double probeX = 2.5;
+    const double probeY = 1.25;
+    const auto height = [&](bool complex) noexcept {
+        HitResult hit;
+        const bool found =
+            TraceGround(scene, probeX * FieldSpacing, probeY * FieldSpacing, complex, hit);
+        return found ? hit.impactPoint.z : -ReplaceTraceTop;
+    };
+
+    const double raised = SlopedHeight(ReplaceRaise, probeX, probeY);
+    REQUIRE(scene.scene->ReplaceHeightfield(body, {}, 1,
+                                            SlopedField(FieldSamples, ReplaceRaise, false)));
+    CHECK(math::Abs(height(false) - raised) <= ReplaceHeightTolerance);
+    CHECK(math::Abs(height(true)) <= ReplaceHeightTolerance);
+
+    REQUIRE(scene.scene->ReplaceHeightfield(body, {}, 0,
+                                            SlopedField(FieldSamples, ReplaceRaise, false)));
+    CHECK(math::Abs(height(true) - raised) <= ReplaceHeightTolerance);
+
+    // Z만 두 배로 한다.
+    Transform scaled = Transform::Identity();
+    scaled.scale = Vec3d(1.0, 1.0, 2.0);
+    scene.scene->SetBodyTransform(body, scaled, TeleportMode::None);
+    CHECK(math::Abs(height(true) - 2.0 * raised) <= 2.0 * ReplaceHeightTolerance);
+    CHECK(math::Abs(height(false) - 2.0 * raised) <= 2.0 * ReplaceHeightTolerance);
+}
+
+// weld한 부분의 heightfield는 부분 컴포넌트로 고르고 루트는 그대로다. 부분 원소 번호는 그 부분
+// 안에서 센다. 루트를 바꾼 뒤 weld로 형상을 다시 만들어도 새 데이터가 남는다.
+TEST(PhysicsHeightfield_ReplaceWeldedPart) {
+    if constexpr (!RuntimeHeightfields) {
+        return;
+    }
+
+    FieldScene scene;
+    REQUIRE(scene.scene);
+    const PhysicsBodyHandle body = AddField(scene, MakeField(FieldSamples, false, false));
+    REQUIRE(!body.IsNull());
+    const BodyShapeElement childGround[] = {
+        BodyShapeElement::Heightfield(MakeField(FieldSamples, false, false))};
+    const double childX = FieldSamples * FieldSpacing;
+    BodyWeldDesc child;
+    child.component = ObjectHandle{FakeRegistry, ++scene.tags, FakeGeneration};
+    child.actor = child.component;
+    child.geometry = childGround;
+    child.relative.translation = Vec3d(childX, 0.0, 0.0);
+    REQUIRE(scene.scene->WeldBody(body, child));
+
+    REQUIRE(scene.scene->ReplaceHeightfield(body, child.component, 0,
+                                            SlopedField(FieldSamples, ReplaceRaise, false)));
+    HitResult hit;
+    REQUIRE(TraceGround(scene, childX + FieldSpacing, FieldSpacing, true, hit));
+    CHECK(hit.impactPoint.z > ReplaceRaise);
+    REQUIRE(TraceGround(scene, FieldSpacing, FieldSpacing, true, hit));
+    CHECK(math::Abs(hit.impactPoint.z) <= ReplaceHeightTolerance);
+    CHECK(scene.scene
+              ->ReplaceHeightfield(body, child.component, 1,
+                                   SlopedField(FieldSamples, ReplaceRaise, false))
+              .Error() == ErrorCode::InvalidArgument);
+
+    // weld 다시 하기는 장면 원소 값으로 형상을 다시 만든다(바꾼 루트 데이터가 남는다).
+    REQUIRE(scene.scene->ReplaceHeightfield(body, {}, 0,
+                                            SlopedField(FieldSamples, -ReplaceRaise, false)));
+    REQUIRE(scene.scene->WeldBody(body, child));
+    REQUIRE(TraceGround(scene, 2.0 * FieldSpacing, FieldSpacing, true, hit));
+    CHECK(math::Abs(hit.impactPoint.z - SlopedHeight(-ReplaceRaise, 2.0, 1.0)) <=
+          ReplaceHeightTolerance);
+}
+
+// 위에서 잠든 body는 깨우지 않고(UE EditHeights와 같다), 깨우면 새 접촉을 쓴다 — 구멍을 더한 자리의
+// 상자가 떨어진다.
+TEST(PhysicsHeightfield_ReplaceKeepsSleepers) {
+    if constexpr (!RuntimeHeightfields) {
+        return;
+    }
+
+    FieldScene scene;
+    REQUIRE(scene.scene);
+    const PhysicsBodyHandle ground = AddField(scene, MakeField(FieldSamples, false, false));
+    REQUIRE(!ground.IsNull());
+    const BodyShapeElement cube[] = {BodyShapeElement::Box(Vec3d(BoxHalf, BoxHalf, BoxHalf))};
+    const double middle = (HoleFirstCell + HoleLastCell + 1) * 0.5 * FieldSpacing;
+    const PhysicsBodyHandle box =
+        scene.Add(cube, Vec3d(middle, middle, BoxHalf), BodyMotion::Dynamic);
+    REQUIRE(!box.IsNull() && scene.Steps(SleepSteps));
+    auto resting = scene.scene->ReadKinematics(box);
+    REQUIRE(resting && !resting.Value().awake);
+
+    REQUIRE(scene.scene->ReplaceHeightfield(ground, {}, 0, MakeField(FieldSamples, true, false)));
+    REQUIRE(scene.Steps(SettleSteps));
+    auto asleep = scene.scene->ReadKinematics(box);
+    REQUIRE(asleep);
+    CHECK(!asleep.Value().awake);
+    CHECK(asleep.Value().location.z == resting.Value().location.z);
+
+    scene.scene->SetBodyLinearVelocity(box, Vec3d(0.0, 0.0, -1.0), true);
+    REQUIRE(scene.Steps(FallSteps));
+    auto fallen = scene.scene->ReadKinematics(box);
+    REQUIRE(fallen);
+    CHECK(fallen.Value().location.z < -BoxHalf);
+}
+
+// 오류는 이전 형상·데이터를 둔다: 옛 handle·없는 부분(StaleHandle), 범위 밖 원소·다른 종류·data
+// 없음·잘못된 data(InvalidArgument). 실패 뒤 scale을 바꿔 원소 값으로 형상을 다시 만들어도
+// 같다(원소 데이터가 그대로다). 쿠킹 형상만 가진 원소는 쿠킹 heightfield(PH13d) 뒤에 시험한다.
+TEST(PhysicsHeightfield_ReplaceErrorsKeepShape) {
+    if constexpr (!RuntimeHeightfields) {
+        return;
+    }
+
+    FieldScene scene;
+    REQUIRE(scene.scene);
+    const BodyShapeElement ground[] = {
+        BodyShapeElement::Heightfield(SlopedField(FieldSamples, 0.0, false)),
+        BodyShapeElement::Box(Vec3d(BoxHalf, BoxHalf, BoxHalf))};
+    const PhysicsBodyHandle body = scene.Add(ground, Vec3d::Zero(), BodyMotion::Static);
+    REQUIRE(!body.IsNull());
+    const auto replace = [&](PhysicsBodyHandle target, ObjectHandle part, usize element,
+                             SharedPtr<HeightfieldData> data) noexcept {
+        return scene.scene->ReplaceHeightfield(target, part, element, Move(data));
+    };
+    const auto good = []() noexcept { return SlopedField(FieldSamples, ReplaceRaise, false); };
+
+    PhysicsBodyHandle stale = body;
+    ++stale.generation;
+    CHECK(replace(stale, {}, 0, good()).Error() == ErrorCode::StaleHandle);
+    CHECK(replace(PhysicsBodyHandle{}, {}, 0, good()).Error() == ErrorCode::StaleHandle);
+    const ObjectHandle stranger{FakeRegistry, scene.tags + 1, FakeGeneration};
+    CHECK(replace(body, stranger, 0, good()).Error() == ErrorCode::StaleHandle);
+    CHECK(replace(body, {}, 1, good()).Error() == ErrorCode::InvalidArgument);
+    CHECK(replace(body, {}, 2, good()).Error() == ErrorCode::InvalidArgument);
+    CHECK(replace(body, {}, 0, {}).Error() == ErrorCode::InvalidArgument);
+
+    SharedPtr<HeightfieldData> shortHeights = good();
+    REQUIRE(shortHeights);
+    REQUIRE(shortHeights->heights.TryPopBack());
+    CHECK(replace(body, {}, 0, Move(shortHeights)).Error() == ErrorCode::InvalidArgument);
+    SharedPtr<HeightfieldData> flatScale = good();
+    REQUIRE(flatScale);
+    flatScale->sampleScale.z = 0.0;
+    CHECK(replace(body, {}, 0, Move(flatScale)).Error() == ErrorCode::InvalidArgument);
+
+    FieldScene untouched;
+    REQUIRE(untouched.scene);
+    const PhysicsBodyHandle untouchedBody =
+        untouched.Add(ground, Vec3d::Zero(), BodyMotion::Static);
+    REQUIRE(!untouchedBody.IsNull());
+    CHECK(SameGround(scene, untouched, FieldSamples));
+
+    // Z만 두 배로 해 두 body 모두 원소 값으로 형상을 다시 만든다.
+    Transform scaled = Transform::Identity();
+    scaled.scale = Vec3d(1.0, 1.0, 2.0);
+    scene.scene->SetBodyTransform(body, scaled, TeleportMode::None);
+    untouched.scene->SetBodyTransform(untouchedBody, scaled, TeleportMode::None);
+    CHECK(SameGround(scene, untouched, FieldSamples));
+
+    // 실패 뒤에도 바꿀 수 있다.
+    REQUIRE(replace(body, {}, 0, good()));
+    CHECK(!SameGround(scene, untouched, FieldSamples));
 }
 
 } // namespace physics_heightfield_scene_tests_file

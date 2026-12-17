@@ -35,6 +35,50 @@ void PushReserved(Array<uint32>& values, uint32 value) noexcept {
     (void)values.TryPushBack(value);
 }
 
+// 천 갱신 하나가 쓰는 값 수다(위치 + 법선 — 38.5e절 RS12e).
+usize ClothUpdateValueCount(const RenderClothUpdate& update) noexcept {
+    usize count = 0;
+    for (const RenderClothData& data : update.data) {
+        count += data.positions.Size() + data.normals.Size();
+    }
+
+    return count;
+}
+
+bool IsClothBoneFinite(const RenderSkinBone& bone) noexcept {
+    for (const auto& column : bone.columns) {
+        for (const float value : column) {
+            if (!math::IsFinite(value)) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+bool AreClothVectorsFinite(Span<const Vec3> values) noexcept {
+    for (const Vec3& value : values) {
+        if (!value.IsFinite()) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool SameClothBone(const RenderSkinBone& left, const RenderSkinBone& right) noexcept {
+    for (usize column = 0; column < 3; ++column) {
+        for (usize component = 0; component < 4; ++component) {
+            if (left.columns[column][component] != right.columns[column][component]) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
 } // namespace
 
 RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
@@ -43,7 +87,8 @@ RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
       flags_(allocator), wireframeColor_(allocator), maxDrawDistance_(allocator),
       worldBounds_(allocator), negativeDeterminant_(allocator), dirtyFrame_(allocator),
       shapeFrame_(allocator), transformFrame_(allocator), teleportFrame_(allocator),
-      rows_(allocator), kind_(allocator), skins_(allocator), dirtyRows_(allocator),
+      rows_(allocator), kind_(allocator), skins_(allocator), cloths_(allocator),
+      clothScratchEntries_(allocator), clothScratchValues_(allocator), dirtyRows_(allocator),
       removedRows_(allocator), movedThisFrame_(allocator), movedLastFrame_(allocator),
       lights_(allocator), captures_(allocator), decals_(allocator), localFogVolumes_(allocator) {
 }
@@ -99,6 +144,7 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ensure(rows_, rows);
     ensure(kind_, rows);
     ensure(skins_, rows);
+    ensure(cloths_, rows);
     ensure(dirtyRows_, rows);
     ensure(removedRows_, rows);
     ensure(movedThisFrame_, rows);
@@ -131,6 +177,10 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
         (void)skins_.TryEmplaceBack(*allocator_);
     }
 
+    while (cloths_.Size() < rows) {
+        (void)cloths_.TryEmplaceBack(*allocator_);
+    }
+
     // pose 복사 용량이다(38.5a절 RS12a — 적용은 실패하지 않는다).
     for (const RenderSkinPose& pose : changes.skinPoses) {
         if (pose.id.IsNull() || pose.id.slot.index >= rows) {
@@ -153,6 +203,45 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
         if (auto grown = skin.previousWeights.TryEnsureCapacity(pose.morphWeights.Size()); !grown) {
             return grown;
         }
+    }
+
+    // 천 결과 복사 용량이다(38.5e절 RS12e — 갱신은 행의 천 자료 전체를 바꾸므로 갱신 하나의 크기면
+    // 된다).
+    usize scratchEntries = 0;
+    usize scratchValues = 0;
+    for (const RenderClothUpdate& update : changes.clothUpdates) {
+        if (update.id.IsNull() || update.id.slot.index >= rows) {
+            continue;
+        }
+
+        RowCloth& cloth = cloths_[update.id.slot.index];
+        const usize entries = update.data.Size();
+        const usize values = ClothUpdateValueCount(update);
+        scratchEntries = scratchEntries < entries ? entries : scratchEntries;
+        scratchValues = scratchValues < values ? values : scratchValues;
+        if (auto grown = cloth.current.TryEnsureCapacity(entries); !grown) {
+            return grown;
+        }
+
+        if (auto grown = cloth.previous.TryEnsureCapacity(entries); !grown) {
+            return grown;
+        }
+
+        if (auto grown = cloth.currentValues.TryEnsureCapacity(values); !grown) {
+            return grown;
+        }
+
+        if (auto grown = cloth.previousValues.TryEnsureCapacity(values); !grown) {
+            return grown;
+        }
+    }
+
+    if (auto grown = clothScratchEntries_.TryEnsureCapacity(scratchEntries); !grown) {
+        return grown;
+    }
+
+    if (auto grown = clothScratchValues_.TryEnsureCapacity(scratchValues); !grown) {
+        return grown;
     }
 
     // 추가 행의 section 목록 용량이다(빈 행만 늘어나는 것은 무해하다 — 적용은 실패하지 않는다).
@@ -281,6 +370,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         skins_[row].currentWeights.Clear();
         skins_[row].previousWeights.Clear();
         skins_[row].poseFrame = 0;
+        ResetCloth(row);
         RowSections& sections = rows_[row];
         sections.materials.Clear();
         (void)sections.materials.TryAppend(desc.sectionMaterials);
@@ -406,6 +496,21 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         }
 
         MarkShapeDirty(row, frame);
+    }
+
+    // 천 결과(38.5e절 RS12e — skin pose 뒤)다. 갱신은 행의 천 자료 전체를 바꾼다(빈 자료는 끈다).
+    for (const RenderClothUpdate& update : changes.clothUpdates) {
+        if (!CheckLive(update.id, "cloth")) {
+            continue;
+        }
+
+        if (const char* reason = ClothUpdateViolation(update, meshes); reason != nullptr) {
+            Violation("cloth", update.id, reason);
+            continue;
+        }
+
+        ApplyClothUpdate(update, frame);
+        MarkShapeDirty(update.id.slot.index, frame);
     }
 
     for (const RenderInstanceFlagsUpdate& update : changes.flagUpdates) {
@@ -539,6 +644,13 @@ bool RenderScene::IsSkinMoving(uint32 row) const noexcept {
         return false;
     }
 
+    // 천 결과는 pose와 따로 온다(38.5e절 RS12e).
+    for (uint32 slot = 0; slot < ClothSlotCount(row); ++slot) {
+        if (IsClothSlotMoving(row, slot, lastFrame_)) {
+            return true;
+        }
+    }
+
     const RowSkin& skin = skins_[row];
     if (skin.poseFrame != lastFrame_ || skin.previous.Size() != skin.current.Size() ||
         skin.previousWeights.Size() != skin.currentWeights.Size()) {
@@ -552,17 +664,184 @@ bool RenderScene::IsSkinMoving(uint32 row) const noexcept {
     }
 
     for (usize bone = 0; bone < skin.current.Size(); ++bone) {
-        for (usize column = 0; column < 3; ++column) {
-            for (usize component = 0; component < 4; ++component) {
-                if (skin.current[bone].columns[column][component] !=
-                    skin.previous[bone].columns[column][component]) {
-                    return true;
-                }
-            }
+        if (!SameClothBone(skin.current[bone], skin.previous[bone])) {
+            return true;
         }
     }
 
     return false;
+}
+
+uint32 RenderScene::FindClothSlot(uint32 row, uint32 dataIndex) const noexcept {
+    const RowCloth& cloth = cloths_[row];
+    for (usize slot = 0; slot < cloth.current.Size(); ++slot) {
+        if (cloth.current[slot].dataIndex == dataIndex) {
+            return static_cast<uint32>(slot);
+        }
+    }
+
+    return RenderNoClothSlot;
+}
+
+RenderClothSlot RenderScene::ClothSlot(uint32 row, uint32 slot) const noexcept {
+    const RowCloth& cloth = cloths_[row];
+    const ClothEntry& entry = cloth.current[slot];
+    const Span<const Vec3> values = cloth.currentValues.View();
+    return RenderClothSlot{entry.dataIndex, values.Slice(entry.start, entry.count),
+                           values.Slice(entry.start + entry.count, entry.count),
+                           entry.clothToLocal};
+}
+
+RenderClothSlot RenderScene::PreviousClothSlot(uint32 row, uint32 slot,
+                                               uint64 frame) const noexcept {
+    const RowCloth& cloth = cloths_[row];
+    if (cloth.updateFrame != frame) {
+        return ClothSlot(row, slot);
+    }
+
+    const ClothEntry& entry = cloth.previous[slot];
+    const Span<const Vec3> values = cloth.previousValues.View();
+    return RenderClothSlot{entry.dataIndex, values.Slice(entry.start, entry.count),
+                           values.Slice(entry.start + entry.count, entry.count),
+                           entry.clothToLocal};
+}
+
+bool RenderScene::IsClothSlotMoving(uint32 row, uint32 slot, uint64 frame) const noexcept {
+    const RowCloth& cloth = cloths_[row];
+    return cloth.updateFrame == frame && cloth.current[slot].moving;
+}
+
+const char* RenderScene::ClothUpdateViolation(const RenderClothUpdate& update,
+                                              const RenderMeshTable& meshes) const noexcept {
+    const uint32 row = update.id.slot.index;
+    const RenderMesh* mesh = meshes.Find(mesh_[row]);
+    if (kind_[row] != RenderInstanceKind::SkinnedMesh || mesh == nullptr ||
+        mesh->clothSections.IsEmpty()) {
+        return "the instance is not skinned or its mesh has no cloth sections";
+    }
+
+    if (!math::IsFinite(update.blendWeight) || !update.worldScale.IsFinite()) {
+        return "the blend weight or world scale is not finite";
+    }
+
+    for (usize index = 0; index < update.data.Size(); ++index) {
+        const RenderClothData& data = update.data[index];
+        const RenderMeshClothSection* section = nullptr;
+        for (const RenderMeshClothSection& candidate : mesh->clothSections) {
+            if (candidate.dataIndex == data.dataIndex) {
+                section = &candidate;
+            }
+        }
+
+        if (section == nullptr) {
+            return "a cloth data index is not a cloth section of the mesh";
+        }
+
+        for (usize other = 0; other < index; ++other) {
+            if (update.data[other].dataIndex == data.dataIndex) {
+                return "a cloth data index appears twice";
+            }
+        }
+
+        if (data.positions.Size() != data.normals.Size() ||
+            data.positions.Size() < section->requiredSimVertices) {
+            return "cloth positions and normals differ in size or are fewer than the mapping needs";
+        }
+
+        if (!AreClothVectorsFinite(data.positions) || !AreClothVectorsFinite(data.normals) ||
+            !IsClothBoneFinite(data.clothToLocal)) {
+            return "a cloth position, normal or transform is not finite";
+        }
+    }
+
+    return nullptr;
+}
+
+void RenderScene::ApplyClothUpdate(const RenderClothUpdate& update, uint64 frame) noexcept {
+    RowCloth& cloth = cloths_[update.id.slot.index];
+    // 이전 값의 출처다: 이 프레임 첫 갱신이면 직전 현재, 두 번째부터는 이미 정한 이전(프레임 시작
+    // 값)이다. 출처에 없는 dataIndex와 teleport는 새 값이다. teleport는 그 프레임 동안 유지한다.
+    if (update.teleport) {
+        cloth.teleportFrame = frame;
+    }
+
+    const bool teleport = cloth.teleportFrame == frame;
+    const bool sameFrame = cloth.updateFrame == frame;
+    const Span<const ClothEntry> sourceEntries =
+        sameFrame ? cloth.previous.View() : cloth.current.View();
+    const Span<const Vec3> sourceValues =
+        sameFrame ? cloth.previousValues.View() : cloth.currentValues.View();
+    clothScratchEntries_.Clear();
+    clothScratchValues_.Clear();
+    for (const RenderClothData& data : update.data) {
+        const ClothEntry* source = nullptr;
+        if (!teleport) {
+            for (const ClothEntry& entry : sourceEntries) {
+                if (entry.dataIndex == data.dataIndex && entry.count == data.positions.Size()) {
+                    source = &entry;
+                }
+            }
+        }
+
+        ClothEntry previous;
+        previous.dataIndex = data.dataIndex;
+        previous.start = clothScratchValues_.Size();
+        previous.count = data.positions.Size();
+        if (source != nullptr) {
+            previous.clothToLocal = source->clothToLocal;
+            (void)clothScratchValues_.TryAppend(
+                sourceValues.Slice(source->start, 2 * source->count));
+        } else {
+            previous.clothToLocal = data.clothToLocal;
+            (void)clothScratchValues_.TryAppend(data.positions);
+            (void)clothScratchValues_.TryAppend(data.normals);
+        }
+
+        (void)clothScratchEntries_.TryPushBack(previous);
+    }
+
+    cloth.previous.Clear();
+    (void)cloth.previous.TryAppend(clothScratchEntries_.View());
+    cloth.previousValues.Clear();
+    (void)cloth.previousValues.TryAppend(clothScratchValues_.View());
+    cloth.current.Clear();
+    cloth.currentValues.Clear();
+    for (usize index = 0; index < update.data.Size(); ++index) {
+        const RenderClothData& data = update.data[index];
+        ClothEntry current;
+        current.dataIndex = data.dataIndex;
+        current.start = cloth.currentValues.Size();
+        current.count = data.positions.Size();
+        current.clothToLocal = data.clothToLocal;
+        (void)cloth.currentValues.TryAppend(data.positions);
+        (void)cloth.currentValues.TryAppend(data.normals);
+        const ClothEntry& previous = cloth.previous[index];
+        bool moving = !SameClothBone(current.clothToLocal, previous.clothToLocal);
+        for (usize value = 0; value < 2 * current.count && !moving; ++value) {
+            const Vec3& now = cloth.currentValues[current.start + value];
+            const Vec3& before = cloth.previousValues[previous.start + value];
+            moving = now.x != before.x || now.y != before.y || now.z != before.z;
+        }
+
+        current.moving = moving;
+        (void)cloth.current.TryPushBack(current);
+    }
+
+    cloth.blendWeight = update.blendWeight;
+    cloth.worldScale = update.worldScale;
+    cloth.updateFrame = frame;
+}
+
+void RenderScene::ResetCloth(uint32 row) noexcept {
+    RowCloth& cloth = cloths_[row];
+    cloth.current.Clear();
+    cloth.currentValues.Clear();
+    cloth.previous.Clear();
+    cloth.previousValues.Clear();
+    cloth.blendWeight = 1.0f;
+    cloth.worldScale = Vec3(1.0f, 1.0f, 1.0f);
+    cloth.updateFrame = 0;
+    cloth.teleportFrame = 0;
 }
 
 bool RenderScene::CheckLive(RenderInstanceId id, const char* command) noexcept {

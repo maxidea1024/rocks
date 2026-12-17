@@ -18,6 +18,7 @@
 #include "BoxShadowSelfTest.h"
 #include "LineSelfTest.h"
 #include "PixelCheck/PixelCheck.h"
+#include "PixelCheck/PixelSandboxHud.h"
 #include "ToolFontSelfTest.h"
 #include "AssetBrushSelfTest.h"
 #include "UiMaterialSelfTest.h"
@@ -705,12 +706,22 @@ int Run(launch::ApplicationContext& context) noexcept {
     if (pixelCheck) {
         // adapter 이름은 장치가 사는 동안 유효하다.
         const graphics::DeviceInfo device = created.Value()->Info();
+        // 같은 쿠킹 HUD 장면(Docs/Design/UiToolkit/51-Ut5Completion/51.10-Ug6Design.ko.md UG6b
+        // 1항)이다. 읽기 오류는 원인 Error 뒤 실패, 쿠킹 없음은 RunPixelCheck가 판정한다.
+        SandboxHudPixelSource sandboxHud(allocator);
+        auto hudLoaded = sandboxHud.Load(context.Modules());
+        if (!hudLoaded) {
+            return PixelCheckFailedExitCode;
+        }
+
         const PixelCheckOptions options{
             .writeReference = writeReference,
             .backend = StringView(graphics::BackendName(device.backend)),
             .software = device.software,
             .adapter = device.adapterName,
-            .lane = inlineLane ? PixelCheckInlineLane : PixelCheckThreadLane};
+            .lane = inlineLane ? PixelCheckInlineLane : PixelCheckThreadLane,
+            .sandboxHud = sandboxHud.Root(),
+            .sandboxHudCookRoot = sandboxHud.CookRoot()};
         return RunPixelCheck(allocator, renderer, icons, font, fonts.Spec(), options);
     }
 

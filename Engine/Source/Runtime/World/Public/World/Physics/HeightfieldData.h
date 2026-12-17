@@ -22,7 +22,7 @@ inline constexpr int32 HeightfieldZeroHeight = 32768;
 // cellMaterials는 (N − 1)² 칸 재질 번호(행 우선, 비면 모든 칸 0)로 body 부분의 삼각형 재질 표
 // 번호이고 HeightfieldHoleMaterial은 구멍이다. 칸 대각선은 (x, y)–(x + 1, y + 1)이다(UE와 같다).
 // 넘긴 뒤 바꾸지 않는다: 형상이 공유 사본을 쥐므로 BodyShapeElement에 SharedPtr로 넣고, 바꿀 때는
-// 새 값을 PhysicsScene::ReplaceHeightfield(PH13c)로 넘긴다.
+// 새 값을 PhysicsScene::ReplaceHeightfield로 넘긴다.
 //
 // 사용 예:
 //   auto data = SharedPtr<HeightfieldData>::TryMake(allocator, allocator);
