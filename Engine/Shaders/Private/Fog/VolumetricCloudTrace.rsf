@@ -442,13 +442,15 @@ void VolumetricCloudTracePixel(float4 svPosition : SV_Position, out float4 outCo
         const float grayTransmittance = meanTransmittance < cloudTracing.w ? 0.0 : meanTransmittance;
         const float tAp = weights == 0.0 ? tMax : weightedT / max(0.0000000001, weights);
         // 공중 원근(44.5f절 VC6a — UE :1516–1541): tAP 한 점의 AP(근거리 fade 1 cm)를 휘도 위에 덮는다. 대기가 없으면
-        // 빈 볼륨은 값을 쓰지 않은 자원이라 읽지 않는다. clip은 AP 볼륨 CS와 같은 jitter 없는 행렬이다.
-        if (cloudAerialPerspective.x > 0.0 && weights > 0.0 && SkyAtmospherePresent()) {
+        // 빈 볼륨은 값을 쓰지 않은 자원이라 읽지 않고, 대기를 주 pass에 그리지 않는 view(반사 capture 아님)는 AP가
+        // (0, 1)이다(UE SkyAtmosphereCommon.ush:54). clip은 UE(:1501 PrimaryView.TranslatedWorldToClip)·AP 볼륨 CS
+        // (SkyScreenDirection)와 같은 jitter 든 행렬이다.
+        if (cloudAerialPerspective.x > 0.0 && weights > 0.0 && SkyAerialPerspectiveOnSurfaces()) {
             const float3 apPosition = direction * tAp;
-            const float4 apClip = mul(float4(apPosition, 1.0), translatedWorldToClipNoJitter);
+            const float4 apClip = mul(float4(apPosition, 1.0), translatedWorldToClip);
             const float2 apNdc = apClip.xy / apClip.w;
             float4 ap = float4(0.0, 0.0, 0.0, 1.0);
-            if (cloudAerialPerspective.y > 0.0) {
+            if (SkyAerialPerspectiveSeparated()) {
                 // Mie·Rayleigh 분리(44.5f절 VC6a2 — UE :1520–1528): 각자 시작(view 시작과 max)·fade로 읽어 휘도는
                 // 더하고 투과율은 곱한다. Mie는 slice 0–15, Rayleigh는 16–31이다.
                 const float4 distances = cloudAerialPerspectiveDistances;

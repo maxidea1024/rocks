@@ -10,6 +10,7 @@
 #include "SandboxGame.h"
 #include "SandboxShaders.h"
 #include "SandboxGameHud.h"
+#include "SandboxMenuScreens.h"
 #include "ScreenHost.h"
 
 #include <Platform/File.h>
@@ -161,6 +162,16 @@ uint32 WriteLocalPlayerMotors(GameInstanceClient& client, platform::GamepadBacke
 // 헤드리스 실행의 고정 프레임 시간이다(결정적 시간 진행).
 constexpr double HeadlessFrameSeconds = 1.0 / 60.0;
 
+// 엔진 호스트의 native 타입이다: Sandbox 게임 타입과 HUD 메뉴 화면(Docs/Design/UiToolkit/
+// 51-Ut5Completion/51.10-Ug6Design.ko.md UG6a — ui::Screen이 등록된 엔진 호스트 엔진만).
+Result<void> RegisterSandboxEngineHostTypes(TypeRegistry& types) noexcept {
+    if (auto game = RegisterSandboxTypes(types); !game) {
+        return game;
+    }
+
+    return RegisterSandboxMenuScreens(types);
+}
+
 // 자체 시험이 띄우는 자식의 프레임 수와 대기 상한이다(상한은 멈춘 자식을 끊는 장치일 뿐이다).
 constexpr uint64 SelfTestFrames = 3;
 constexpr uint32 SelfTestTimeoutMilliseconds = 60000;
@@ -308,6 +319,9 @@ public:
         // captureAtFrame은 0으로 시작하고 준비된 프레임에 정해진다.
         uint64 captureAfterHudReady = 0;
         uint64 hudReadyDeadline = 0;
+        // 준비 프레임 R 기준 패드 주입이다(UG6a 3항 — 앞 padInjectionCount개).
+        EnginePadInjection padInjections[MaxEnginePadInjections] = {};
+        usize padInjectionCount = 0;
 #if SANDBOX_EDITOR_SOURCE
         // 에디터 에셋 원천 호스트(선택 — `--editor-source`, Docs/Design/RocksStrata 39.3절 3)다.
         // PumpEvents 끝에서 Tick한다. 원천 모드가 아니면 null이다. hook보다 오래 산다.
@@ -485,6 +499,8 @@ public:
             }
         }
 
+        InjectPadButtons();
+
         // 이번 프레임 이벤트를 모으는 동안 큐가 버렸으면 손실 복구를
         // 한다(Docs/Design/TouchInput.ko.md 3.3절).
         const uint64 dropped = queue_.DroppedCount();
@@ -630,6 +646,33 @@ public:
     }
 
 private:
+    // 준비 프레임 R 기준 패드 주입을 큐에 넣는다(UG6a 3항): R+frame에 누른 snapshot, 다음 프레임에
+    // 놓은 snapshot(패드 0, 연결됨). 준비 전이면 아무것도 하지 않는다.
+    void InjectPadButtons() noexcept {
+        if (hudReadyFrame_ == 0) {
+            return;
+        }
+
+        for (usize index = 0; index < options_.padInjectionCount; ++index) {
+            const EnginePadInjection& injection = options_.padInjections[index];
+            const uint64 at = hudReadyFrame_ + injection.frame;
+            if (pumped_ != at && pumped_ != at + 1) {
+                continue;
+            }
+
+            input::GamepadSnapshot snapshot;
+            snapshot.connected = true;
+            snapshot.buttons =
+                pumped_ == at ? 1u << static_cast<uint32>(injection.button) : uint32{0};
+            if (auto pushed = queue_.Push(input::InputEvent::Gamepad(0, snapshot)); !pushed) {
+                Log::Error(LogSandboxHost,
+                           "The test gamepad input could not be queued at frame "
+                           "{Frame}",
+                           pumped_);
+            }
+        }
+    }
+
     // HUD 표시줄 준비를 판정한다(UG3c4c 명시 gate). 처음 준비된 프레임 R에 Info를 쓰고 capture
     // 프레임을 R + K, 종료 프레임을 R + K + 1로 정한다. 준비는 entry 수가 기대 수이고, CVar
     // `ui.input.show_keys`가 참이면 모든 아이콘이 보이고 해석기가 읽는 키가 없으며 한 번 이상
@@ -1217,6 +1260,11 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         hookOptions.captureAtFrame = 0;
         hookOptions.captureAfterHudReady = options.captureAfterHudReady;
         hookOptions.hudReadyDeadline = options.frames;
+        for (usize index = 0; index < options.padInjectionCount; ++index) {
+            hookOptions.padInjections[index] = options.padInjections[index];
+        }
+
+        hookOptions.padInjectionCount = options.padInjectionCount;
     }
 
 #if SANDBOX_EDITOR_SOURCE
@@ -1252,7 +1300,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     config.settings = &settings;
     config.fixedFrameDeltaSeconds =
         options.window && !options.fixedFrameDelta ? 0.0 : HeadlessFrameSeconds;
-    config.registerTypes = &RegisterSandboxTypes;
+    config.registerTypes = &RegisterSandboxEngineHostTypes;
     config.subsystems = engineCook || sourceMode ? Span<const EngineSubsystemType>(withAssets)
                                                  : Span<const EngineSubsystemType>(audioOnly);
 
@@ -3527,10 +3575,159 @@ uint32 RunMaterialShowcaseSelfTest() noexcept {
     return showcase == 1 || tunnel == 1 || hdri == 1 ? 1u : showcase;
 }
 
+// 일시 정지 메뉴 검사(Docs/Design/UiToolkit/51-Ut5Completion/51.10-Ug6Design.ko.md UG6a 4항)의
+// 프레임 상한과 주입이다(준비 프레임 R 기준). 흐름 실행: Start → DPadDown → South(설정 화면) →
+// South(InvertLook 켬) → East(메뉴로) → East(메뉴 닫힘). 캡처 실행: Start → DPadDown 뒤 찍는다.
+constexpr uint32 PauseMenuFrames = 480;
+constexpr const char* const PauseMenuFlowInjections[] = {"2:Start",  "6:DPadDown", "10:South",
+                                                         "14:South", "18:East",    "22:East"};
+constexpr const char PauseMenuFlowCaptureAfter[] = "26";
+constexpr const char* const PauseMenuShotInjections[] = {"2:Start", "6:DPadDown"};
+constexpr const char PauseMenuShotCaptureAfter[] = "10";
+// 흐름 실행의 기대 로그 줄(순서대로)과 나오면 안 되는 줄이다.
+constexpr StringView PauseMenuFlowLines[] = {
+    "[Info][Sandbox.Menu] The pause menu is active",
+    "[Info][Sandbox.Menu] The pad settings are active (invert look false)",
+    "[Info][Sandbox.Menu] Invert look is true", "[Info][Sandbox.Menu] The pause menu is active",
+    "[Info][Sandbox.Menu] The pause menu is closed"};
+constexpr StringView PauseMenuResumeLine = "[Info][Sandbox.Menu] Resume is clicked";
+// 자식 인자 수의 상한이다(고정 인자 + 주입 둘씩).
+constexpr usize PauseMenuMaxArguments = 32;
+
+// lines가 text에 이 순서로 나오는지다(앞 줄 다음부터 찾는다).
+bool SandboxLinesInOrder(StringView text, Span<const StringView> lines) noexcept {
+    usize from = 0;
+    for (const StringView line : lines) {
+        const usize found = text.Find(line, StringComparison::CaseSensitive,
+                                      StringSearchDirection::FromStart, from);
+        if (found == StringView::NotFound) {
+            return false;
+        }
+
+        from = found + line.ByteCount();
+    }
+
+    return true;
+}
+
+// 메뉴 자식 실행 하나다: HUD 창 엔진에 injections를 준비 프레임 기준으로 넣고 준비 뒤 captureAfter
+// 프레임에 capture를 찍는다.
+ChildRun RunPauseMenuChild(StringView root, StringView capture, Span<const char* const> injections,
+                           StringView captureAfter, char* errorText, usize errorBytes) noexcept {
+    SystemAllocator allocator;
+    String assignment(allocator);
+    if (!assignment.TryAppend("--set=asset.cooked_root=") || !assignment.TryAppend(root)) {
+        return ChildRun{};
+    }
+
+    char frames[24];
+    FixedStringBuilder framesText{Span<char>(frames)};
+    (void)framesText.TryAppendFormat("{}", PauseMenuFrames);
+    platform::ProcessArgument arguments[PauseMenuMaxArguments] = {
+        {"--engine", 8},
+        {"--window", 8},
+        {"--no-splash", 11},
+        {"--frames", 8},
+        {frames, framesText.ByteCount()},
+        {"--graphics=d3d12", 16},
+        {"--ignore-input", 14},
+        {"--fixed-frame-delta", 19},
+        {"--hud", 5},
+        {"--capture", 9},
+        {capture.Data(), capture.ByteCount()},
+        {"--capture-after-hud-ready", 25},
+        {captureAfter.Data(), captureAfter.ByteCount()},
+        {assignment.CStr(), assignment.View().ByteCount()}};
+    usize count = 14;
+    for (const char* injection : injections) {
+        if (count + 2 > PauseMenuMaxArguments) {
+            return ChildRun{};
+        }
+
+        arguments[count++] = {"--inject-pad-after-hud-ready", 28};
+        arguments[count++] = {injection, StringView(injection).ByteCount()};
+    }
+
+    return RunChild(Span<const platform::ProcessArgument>(arguments, count), errorText, errorBytes);
+}
+
+// 일시 정지 메뉴 검사다(UG6a 4항): TestContent 쿠킹으로 HUD 창 엔진을 패드 주입으로 돌려, 흐름
+// 실행은 메뉴 열기·설정 화면·체크·뒤로 두 번의 로그 순서와 Resume 클릭이 없음(초점이 Settings로
+// 옮겨졌다)을, 캡처 실행은 메뉴가 열린 채 찍힌 캡처(SandboxPauseMenu.png — 그림은 사람이 본다)를
+// 본다. 쿠킹이 없으면 NOT RUN(2), 실패 수(0·1)다.
+uint32 CheckSandboxPauseMenu() noexcept {
+    SystemAllocator allocator;
+    String root(allocator);
+    if (!FindTestContentCook(root)) {
+        printf("  [NOT RUN] engine host: sandbox pause menu (no TestContent cook)\n");
+        return 2;
+    }
+
+    String flowCapture(allocator);
+    String shotCapture(allocator);
+    if (!flowCapture.TryAppend(root.View()) ||
+        !flowCapture.TryAppend("/../../SandboxPauseMenuFlow.png") ||
+        !shotCapture.TryAppend(root.View()) ||
+        !shotCapture.TryAppend("/../../SandboxPauseMenu.png")) {
+        printf("  [FAIL] engine host: sandbox pause menu (could not build the arguments)\n");
+        return 1;
+    }
+
+    static char errorText[SelfTestOutputBytes];
+    const ChildRun flow = RunPauseMenuChild(
+        root.View(), flowCapture.View(), Span<const char* const>(PauseMenuFlowInjections),
+        PauseMenuFlowCaptureAfter, errorText, sizeof(errorText));
+    if (flow.unsupported) {
+        printf("  [NOT RUN] engine host: sandbox pause menu (this platform cannot start "
+               "processes)\n");
+        return 2;
+    }
+
+    const bool flowClean =
+        flow.exited && flow.code == 0 &&
+        !flow.stderrText.Contains(StringView("[Error]"), StringComparison::CaseSensitive);
+    const bool ordered = SandboxLinesInOrder(flow.stderrText, PauseMenuFlowLines);
+    const bool noResume =
+        !flow.stderrText.Contains(PauseMenuResumeLine, StringComparison::CaseSensitive);
+    const bool flowPassed = flowClean && ordered && noResume;
+    printf("  [%s] engine host: sandbox pause menu opens with the pad, moves the focus, toggles "
+           "the pad setting and goes back twice (D3D12)\n",
+           flowPassed ? "PASS" : "FAIL");
+    if (!flowPassed) {
+        printf("    exit %u, no error lines %d, lines in order %d, no resume %d, stderr:\n%.*s\n",
+               flow.code, flowClean ? 1 : 0, ordered ? 1 : 0, noResume ? 1 : 0,
+               static_cast<int>(flow.stderrText.ByteCount()), flow.stderrText.Data());
+        return 1;
+    }
+
+    const ChildRun shot = RunPauseMenuChild(
+        root.View(), shotCapture.View(), Span<const char* const>(PauseMenuShotInjections),
+        PauseMenuShotCaptureAfter, errorText, sizeof(errorText));
+    raster::DecodeResult decoded(allocator);
+    const bool captured =
+        shot.exited && shot.code == 0 && LoadPng(allocator, shotCapture.CStr(), decoded);
+    const bool open =
+        shot.stderrText.Contains(PauseMenuFlowLines[0], StringComparison::CaseSensitive);
+    const bool shotClean =
+        !shot.stderrText.Contains(StringView("[Error]"), StringComparison::CaseSensitive);
+    const bool shotPassed = captured && open && shotClean;
+    printf("  [%s] engine host: sandbox pause menu capture with the menu open (%s)\n",
+           shotPassed ? "PASS" : "FAIL", shotCapture.CStr());
+    if (!shotPassed) {
+        printf("    exit %u, captured %d, menu log %d, no error lines %d, stderr:\n%.*s\n",
+               shot.code, captured ? 1 : 0, open ? 1 : 0, shotClean ? 1 : 0,
+               static_cast<int>(shot.stderrText.ByteCount()), shot.stderrText.Data());
+        return 1;
+    }
+
+    return 0;
+}
+
 uint32 RunGameHudSelfTest() noexcept {
     const uint32 hud = CheckSandboxHud();
     const uint32 input = CheckHudUiOnlyInput();
-    return hud == 1 || input == 1 ? 1u : hud;
+    const uint32 menu = CheckSandboxPauseMenu();
+    return hud == 1 || input == 1 || menu == 1 ? 1u : hud;
 }
 
 uint32 RunEngineHostSelfTest() noexcept {

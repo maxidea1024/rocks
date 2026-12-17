@@ -101,10 +101,14 @@ enum class VolumetricCloudSceneMode : rocks::uint8 {
     CloudAerialOff,
     CloudAerialStart,
     CloudTiltedAerialOff,
-    // 장면 CL 공중 원근 분리(44.5f절 VC6a2): CloudAerial에 구름 렌더 값 공중 원근 Mie 시작 거리 5
-    // km — AP CS가 Mie·Rayleigh 분리 볼륨을 쓰고 구름 추적이 둘을 따로 읽는다. 해의 대기 구름
-    // 그림자 강도는 0이다(분리 볼륨 CPU 대조가 그림자 표본기 없이 맞게).
-    CloudAerialSeparated
+    // 장면 CL 공중 원근 분리(44.5f절 VC6a2): CloudAerial에 구름 렌더 값 공중 원근 Mie 시작 5 km·
+    // fade 3 km, Rayleigh 시작 1 km·fade 1 km(ApplyVolumetricCloudAerialSeparated) — AP CS가
+    // Mie·Rayleigh 분리 볼륨을 쓰고 구름 추적이 둘을 각자 시작·fade로 읽는다. 해의 대기 구름 그림자
+    // 강도는 0이다(분리 볼륨 CPU 대조가 그림자 표본기 없이 맞게).
+    CloudAerialSeparated,
+    // 장면 CL 공중 원근 숨김(44.5f절 — UE SkyAtmosphereCommon.ush:54): CloudAerial에 대기
+    // renderInMainPass 끔 — 구름 추적이 AP를 적용하지 않아 CloudAerialOff와 byte 같다.
+    CloudAerialHidden
 };
 
 // 장면 CS run 수와 1/2 추적 run 프레임 수(오프셋 넷을 한 바퀴 돈다)다.
@@ -120,7 +124,7 @@ inline constexpr rocks::uint32 VolumetricCloudSkySceneRunCount = 3;
 inline constexpr rocks::uint32 VolumetricCloudSkyAoSceneRunCount = 6;
 // 장면 CL 공중 원근 run 수(44.5f절 VC6a — 켬·끔·시작 거리·대기 없는 끔)와 시작 거리 run의 대기
 // AP 시작 거리(km)다.
-inline constexpr rocks::uint32 VolumetricCloudAerialSceneRunCount = 5;
+inline constexpr rocks::uint32 VolumetricCloudAerialSceneRunCount = 6;
 inline constexpr float VolumetricCloudAerialStartKm = 3.0f;
 // 분리 run의 구름 공중 원근 Mie 시작 거리(km)다.
 inline constexpr float VolumetricCloudAerialMieStartKm = 5.0f;
@@ -178,6 +182,8 @@ rocks::uint32 VolumetricCloudSceneRenderTargetMode(VolumetricCloudSceneMode mode
 rocks::uint32 VolumetricCloudSceneFrames(VolumetricCloudSceneMode mode) noexcept;
 // 장면 구름 값이다(머티리얼은 호출자가 넣는다).
 rocks::render::RenderVolumetricCloudDesc VolumetricCloudSceneCloud() noexcept;
+// 공중 원근 분리 run(44.5f절 VC6a2)의 구름 공중 원근 Mie·Rayleigh 시작·fade 거리를 넣는다.
+void ApplyVolumetricCloudAerialSeparated(rocks::render::RenderVolumetricCloudDesc& cloud) noexcept;
 // 장면 구름 층(균일 M_VolumeConstant)을 다 지나는 해 광선의 평면 해석 광학 깊이다:
 // cloudShadowStrength × σ × 두께 ÷ cosθ × (표본 수 ÷ N)(44.5d절 VC4a 맵 시험의 식 — 행렬 코드와
 // 따로). space는 그 해의 맵 공간이다.
@@ -409,13 +415,14 @@ void CheckVolumetricCloudSkyScene(
 // 끔 run의 장면 색·LUT 둘·capture가 컴포넌트 끔 run과 byte 같다. allocator는 CPU LUT·맵 texel에
 // 쓴다.
 // 장면 CL 공중 원근 run을 대조한다(44.5f절 VC6a·VC6a2 — runs는 CloudAerial·CloudAerialOff·
-// CloudAerialStart·CloudTiltedAerialOff·CloudAerialSeparated 순서, tilted는 장면 CL 기운 run). 분리
-// run은 readback 분리 볼륨 두 반이 CPU Mie만·Rayleigh만 볼륨과 맞고, 추적 텍셀 몫은 두 반을 각자
-// 시작·fade로 표본해 더한(투과율은 곱한) AP로 본다: (1) 대기 없는 CVar 끔
-// run의 추적 결과가 기운 run과 byte 같다, (2) 켬·시작 거리 run의 추적 텍셀이 끔 run에서 바뀐 몫(켬
-// − 끔)이 readback AP 볼륨을 tAP 점에서 CPU로 표본해 덮은 몫(L = AP × (1 − T) + AP.a × L_끔)과 몫의
-// 상대 10% + fp16 반올림 안에서 같고 투과율·앞 깊이는 같으며, tAP ≥ 20 km 텍셀이 8개 이상이고 AP가
-// 휘도를 5% 넘게 바꾸는 텍셀이 있다.
+// CloudAerialStart·CloudTiltedAerialOff·CloudAerialSeparated·CloudAerialHidden 순서, tilted는 장면
+// CL 기운 run). 분리 run은 readback 분리 볼륨 두 반의 합친 볼륨 대비 몫이 CPU 몫과 맞고(투과율은
+// CPU 분리 볼륨과), GPU 두 반 휘도 합이 합친 볼륨과 fp16 안에서 같으며, 추적 텍셀 몫은 두 반을 각자
+// 시작·fade로 표본해 더한(투과율은 곱한) AP로 본다. 숨김 run(대기 renderInMainPass 끔)은 추적
+// 결과가 끔 run과 byte 같다: (1) 대기 없는 CVar 끔 run의 추적 결과가 기운 run과 byte 같다, (2)
+// 켬·시작 거리 run의 추적 텍셀이 끔 run에서 바뀐 몫(켬 − 끔)이 readback AP 볼륨을 tAP 점에서 CPU로
+// 표본해 덮은 몫(L = AP × (1 − T) + AP.a × L_끔)과 몫의 상대 10% + fp16 반올림 안에서 같고
+// 투과율·앞 깊이는 같으며, tAP ≥ 20 km 텍셀이 8개 이상이고 AP가 휘도를 5% 넘게 바꾸는 텍셀이 있다.
 void CheckVolumetricCloudAerialScene(
     const VolumetricCloudSceneReadback (&runs)[VolumetricCloudAerialSceneRunCount],
     const VolumetricCloudSceneReadback& tilted, rocks::Allocator& allocator,

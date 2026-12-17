@@ -57,8 +57,9 @@ constexpr usize HudBorderCount = sizeof(HudBorderNames) / sizeof(HudBorderNames[
 constexpr usize HudBarCount = sizeof(HudBarNames) / sizeof(HudBarNames[0]);
 // HUD Widget 수다(canvas 하나, 화면 스택, 틀 둘, 막대 둘, 조준선 둘, 동작 표시줄).
 constexpr usize HudWidgetCount = 9;
-// 아이콘 자료 하나의 항목 수다(장치마다 그림 둘).
-constexpr usize SampleIconsPerSet = 2;
+// 아이콘 자료의 항목 수다(키보드 그림 둘, 패드 그림 셋).
+constexpr usize SampleKeyboardIcons = 2;
+constexpr usize SampleGamepadIcons = 3;
 // BuildSandboxHud의 진행 값이다(SandboxHud.cpp 상수 — setter가 값을 버리는 회귀를 잡는다).
 constexpr float HudHealthValue = 0.72f;
 constexpr float HudEnergyValue = 0.45f;
@@ -118,7 +119,7 @@ struct SampleRun {
     Captured captured;
 };
 
-// 성공 출력이다(쓰는 순서 — 그림 넷, 액션, context, 키보드·패드 자료, HUD).
+// 성공 출력이다(쓰는 순서 — 그림 다섯, 액션 둘, context, 키보드·패드 자료, HUD).
 bool ExpectedSampleLines(FixedStringBuilder& out) noexcept {
     for (const SandboxIconImage& image : SandboxIconImages()) {
         if (!out.TryAppendFormat("{} {}\n", image.path, image.id)) {
@@ -127,8 +128,9 @@ bool ExpectedSampleLines(FixedStringBuilder& out) noexcept {
     }
 
     return out
-        .TryAppendFormat("{} {}\n{} {}\n{} {}\n{} {}\n{} {}\n", SandboxJumpActionPath,
-                         SandboxJumpActionAssetId, SandboxHudContextPath, SandboxHudContextAssetId,
+        .TryAppendFormat("{} {}\n{} {}\n{} {}\n{} {}\n{} {}\n{} {}\n", SandboxJumpActionPath,
+                         SandboxJumpActionAssetId, SandboxPauseActionPath,
+                         SandboxPauseActionAssetId, SandboxHudContextPath, SandboxHudContextAssetId,
                          SandboxKeyboardIconsPath, SandboxKeyboardIconsAssetId,
                          SandboxGamepadIconsPath, SandboxGamepadIconsAssetId, SandboxHudPath,
                          SandboxHudAssetId)
@@ -494,6 +496,7 @@ void CheckSavedSampleInputs(Allocator& allocator, SampleRun& run, CommandScene& 
     }
 
     const ObjectHandle action = open(SandboxJumpActionAssetId);
+    const ObjectHandle pauseAction = open(SandboxPauseActionAssetId);
     const ObjectHandle context = open(SandboxHudContextAssetId);
     const ObjectHandle keyboard = open(SandboxKeyboardIconsAssetId);
     const ObjectHandle gamepad = open(SandboxGamepadIconsAssetId);
@@ -505,19 +508,28 @@ void CheckSavedSampleInputs(Allocator& allocator, SampleRun& run, CommandScene& 
         CHECK(jump.Value().Get().Value()->settings.description.SourcePattern() ==
               SandboxJumpDisplayName);
         CHECK(jump.Value().Get().Value()->EffectiveId() == SandboxJumpActionAssetId.value);
+        auto pause = objects.Resolve<input::InputAction>(access, pauseAction);
+        REQUIRE(pause);
+        CHECK(pause.Value().Get().Value()->settings.description.SourcePattern() ==
+              SandboxPauseDisplayName);
+        CHECK(pause.Value().Get().Value()->EffectiveId() == SandboxPauseActionAssetId.value);
     }
 
     {
         auto hud = objects.Resolve<input::InputContext>(access, context);
         REQUIRE(hud);
         const input::InputContext& value = *hud.Value().Get().Value();
-        REQUIRE(value.actions.Size() == 1);
+        REQUIRE(value.actions.Size() == 2);
         CHECK(value.actions[0] == action);
-        REQUIRE(value.data.bindings.Size() == 2);
+        CHECK(value.actions[1] == pauseAction);
+        REQUIRE(value.data.bindings.Size() == 3);
         for (usize index = 0; index < 2; ++index) {
             CHECK(value.data.bindings[index].action == SandboxJumpActionAssetId.value);
             CHECK(value.data.bindings[index].key.View() == SandboxJumpKeys[index]);
         }
+
+        CHECK(value.data.bindings[2].action == SandboxPauseActionAssetId.value);
+        CHECK(value.data.bindings[2].key.View() == SandboxPauseKey);
     }
 
     const ObjectHandle sets[] = {keyboard, gamepad};
@@ -529,7 +541,8 @@ void CheckSavedSampleInputs(Allocator& allocator, SampleRun& run, CommandScene& 
         const InputIconSet& value = *icons.Value().Get().Value();
         CHECK(value.device == devices[which]);
         CHECK(value.gamepadName.View() == (which == 0 ? StringView() : SandboxGamepadName));
-        REQUIRE(value.keyIcons.Size() == SampleIconsPerSet);
+        const usize expectedIcons = which == 0 ? SampleKeyboardIcons : SampleGamepadIcons;
+        REQUIRE(value.keyIcons.Size() == expectedIcons);
         usize matched = 0;
         for (usize entry = 0; entry < value.keyIcons.Size(); ++entry) {
             for (usize index = 0; index < SandboxIconImageCount; ++index) {
@@ -544,7 +557,7 @@ void CheckSavedSampleInputs(Allocator& allocator, SampleRun& run, CommandScene& 
             }
         }
 
-        CHECK(matched == SampleIconsPerSet);
+        CHECK(matched == expectedIcons);
         Array<InputIconDiagnostic> diagnostics(allocator);
         REQUIRE(value.Diagnose(diagnostics));
         CHECK(diagnostics.IsEmpty());

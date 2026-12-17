@@ -1,5 +1,6 @@
 #include "SandboxGameHud.h"
 
+#include "SandboxMenuScreens.h"
 #include "ScreenHost.h"
 
 #include <AssetRuntime/AssetManager.h>
@@ -261,6 +262,7 @@ void SandboxGameHud::Hide() noexcept {
     actionBar_ = {};
     actionScreen_ = {};
     jumpAction_ = {};
+    pauseAction_ = {};
     context_ = {};
 }
 
@@ -321,8 +323,9 @@ Result<bool> SandboxGameHud::PrepareActions(Engine& engine, AssetManager& manage
     }
 
     auto jump = manager.FindByPath(SandboxGameHudJumpActionPath);
+    auto pause = manager.FindByPath(SandboxGameHudPauseActionPath);
     auto context = manager.FindByPath(SandboxGameHudContextPath);
-    if (screens.IsNull() || bar.IsNull() || !jump || !context) {
+    if (screens.IsNull() || bar.IsNull() || !jump || !pause || !context) {
         if (!required) {
             Log::Info(LogSandboxHud,
                       "The game HUD is not shown: the cook has a HUD without the action bar sample "
@@ -332,11 +335,12 @@ Result<bool> SandboxGameHud::PrepareActions(Engine& engine, AssetManager& manage
 
         Log::Error(LogSandboxHud,
                    "The game HUD {Path} has no action bar sample (screens {Screens}, action bar "
-                   "{Bar}, {Jump} {JumpFound}, {Context} {ContextFound}) — write it with "
-                   "ui-sample-content and cook again",
+                   "{Bar}, {Jump} {JumpFound}, {Pause} {PauseFound}, {Context} {ContextFound}) — "
+                   "write it with ui-sample-content and cook again",
                    SandboxGameHudPath, !screens.IsNull(), !bar.IsNull(),
-                   SandboxGameHudJumpActionPath, static_cast<bool>(jump), SandboxGameHudContextPath,
-                   static_cast<bool>(context));
+                   SandboxGameHudJumpActionPath, static_cast<bool>(jump),
+                   SandboxGameHudPauseActionPath, static_cast<bool>(pause),
+                   SandboxGameHudContextPath, static_cast<bool>(context));
         return Result<bool>::Failure(ErrorCode::NotFound);
     }
 
@@ -354,6 +358,7 @@ Result<bool> SandboxGameHud::PrepareActions(Engine& engine, AssetManager& manage
     screens_ = screens;
     actionBar_ = bar;
     jumpAction_ = jump.Value();
+    pauseAction_ = pause.Value();
     context_ = context.Value();
     contextLease_ = Move(lease.Value());
     return Result<bool>::Success(true);
@@ -397,12 +402,59 @@ Result<void> SandboxGameHud::PushActionScreen(Engine& engine) noexcept {
             return bound;
         }
 
+        // 일시 정지(51.10절 UG6a 2항): 패드 Start가 같은 스택에 메뉴를 올린다. 면제 장치를 비워
+        // key가 없는 키보드·터치 표시줄에서는 뺀다(UE 기본 면제는 마우스·터치 — 단추로 누를 수
+        // 있게 남긴다. 견본은 키보드·마우스 메뉴 열기를 다루지 않는다).
+        ui::ScreenActionDisplay pauseDisplay;
+        pauseDisplay.exemptDevices = 0;
+        if (auto bound = value.BindAction(
+                pauseAction_.value,
+                Delegate<bool()>::CreateLambda([this]() noexcept { return OpenPauseMenu(); }),
+                pauseDisplay);
+            !bound) {
+            return bound;
+        }
+
         value.SetDisplayBackInActionBar(true);
     }
 
     return WithPlayerScreens([this](PlayerScreenUi& screens) noexcept {
-        return screens.AddActionMapping({Guid{}, jumpAction_.value, 0});
+        if (auto jump = screens.AddActionMapping({Guid{}, jumpAction_.value, 0}); !jump) {
+            return jump;
+        }
+
+        return screens.AddActionMapping({Guid{}, pauseAction_.value, 0});
     });
+}
+
+bool SandboxGameHud::OpenPauseMenu() noexcept {
+    if (engine_ == nullptr || screens_.IsNull()) {
+        Log::Error(LogSandboxHud, "The pause menu needs the shown game HUD");
+        return false;
+    }
+
+    ObjectRegistry& objects = engine_->Objects();
+    const ObjectAccessContext access = objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    auto stack = objects.ResolveForWrite<ui::ScreenStackWidget>(access, screens_);
+    auto pushed = stack ? stack.Value().Get().Value()->PushScreen(
+                              ClassRef<ui::Screen>(ObjectTypeIdOf<SandboxPauseScreen>()))
+                        : Result<ObjectHandle>::Failure(stack.Error());
+    if (!pushed) {
+        Log::Error(LogSandboxHud, "The pause menu could not be pushed on the HUD screens: {Error}",
+                   ErrorCodeName(pushed.Error()));
+        return false;
+    }
+
+    auto menu = objects.ResolveForWrite<SandboxPauseScreen>(access, pushed.Value());
+    if (!menu) {
+        Log::Error(LogSandboxHud, "The pushed pause menu could not be read: {Error}",
+                   ErrorCodeName(menu.Error()));
+        return false;
+    }
+
+    menu.Value().Get().Value()->SetStack(screens_);
+    return true;
 }
 
 Result<SandboxGameHudActionBarState> SandboxGameHud::ActionBarState() noexcept {

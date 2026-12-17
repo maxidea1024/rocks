@@ -817,6 +817,10 @@ SkyAtmosphereConstants ComputeSkyAtmosphereConstants(
         atmosphere.absorptionDensity1ConstantTerm, atmosphere.absorptionDensity1LinearTerm);
     out.atmosphereGroundAlbedo = SkyFloat4(atmosphere.groundAlbedo, 0.0);
     out.atmosphereSkyLuminanceFactor = SkyFloat4(atmosphere.skyLuminanceFactor, 0.0);
+    // 주 pass에 그리는 대기만 표면에 AP를 준다(44.5f절 — 반사 capture view는 부르는 쪽이 켠다).
+    out.atmosphereFlags = {
+        atmosphere.renderInMainPass ? SkyAtmosphereFlagAerialPerspectiveOnSurfaces : 0u, 0u, 0u,
+        0u};
     out.atmosphereSampleCounts =
         SkyFloat4(counts.sampleCountMax, counts.viewSampleCountMax,
                   counts.aerialPerspectiveSamplesPerSlice, view.aerialPerspectiveStartDepthKm);

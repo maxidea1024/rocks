@@ -41,6 +41,10 @@
 //                                  같은 종료 요청 표시를 남긴다
 //                                  --inject-key-at-frame N은 시험용으로 N번째 프레임에 입력 큐에
 //                                  W 키 눌림을, 다음 프레임에 놓음을 넣는다(두 번까지)
+//                                  --inject-pad-after-hud-ready N:<단추>는 시험용으로 HUD 표시줄
+//                                  준비 프레임 R 뒤 R+N번째 프레임에 패드 0 단추 누름을, 다음
+//                                  프레임에 놓음을 넣는다(여덟 번까지, N은 앞보다 2 이상 크다,
+//                                  --capture-after-hud-ready 필요 — UiToolkit 51.10절 UG6a)
 //                                  --hud-ui-only-until-frame N은 시험용으로 HUD 첫 플레이어를
 //                                  UiOnly로 두고 N번째 프레임에 GameOnly로 돌린다(--hud 필요)
 //                                  --ignore-input은 시험용으로 창·게임패드 입력을 pawn에 넘기지
@@ -144,6 +148,7 @@ int Usage() noexcept {
             "[--graphics=auto|d3d12|d3d11|vulkan|opengl] [--graphics-validation] "
             "[--no-render] [--no-splash] [--ignore-input] [--fixed-frame-delta] [--hud] "
             "[--hud-ui-only-until-frame N] [--inject-key-at-frame N]... "
+            "[--inject-pad-after-hud-ready N:<South|East|DPadDown|Start|...>]... "
             "[--preview-mesh <asset-id>] "
             "[--preview-placement x y z pitch yaw roll scale] "
             "[--capture <png> [--capture-frame N | --capture-after-supply K | "
@@ -163,6 +168,14 @@ constexpr StringView CookedRootSetting = "--set=asset.cooked_root=";
 constexpr StringView EditorSourcePrefix = "--editor-source=";
 // --inject-key-at-frame을 받는 횟수다(EngineHostOptions::injectKeyAtFrames).
 constexpr rocks::usize InjectKeyFrameCount = 2;
+
+// 패드 주입 단추 이름이다(input::GamepadButton 열거자 순서).
+constexpr StringView PadInjectionButtonNames[] = {
+    "South", "East",      "West",       "North",  "LeftShoulder", "RightShoulder", "Back",
+    "Start", "LeftThumb", "RightThumb", "DPadUp", "DPadDown",     "DPadLeft",      "DPadRight"};
+static_assert(sizeof(PadInjectionButtonNames) / sizeof(PadInjectionButtonNames[0]) ==
+                  static_cast<rocks::usize>(rocks::input::GamepadButton::Count),
+              "pad injection button names must match input::GamepadButton");
 
 bool Is(StringView argument, const char* text) noexcept {
     return argument == StringView(text);
@@ -186,6 +199,29 @@ bool ParseFrames(StringView text, rocks::uint64& frames) noexcept {
 
     frames = value;
     return value != 0;
+}
+
+// `N:<단추>`를 읽는다(N은 ParseFrames 규칙, 단추는 PadInjectionButtonNames 중 하나).
+bool ParsePadInjection(StringView text, sandbox::EnginePadInjection& out) noexcept {
+    const rocks::usize colon = text.Find(":", rocks::StringComparison::CaseSensitive);
+    if (colon == StringView::NotFound) {
+        return false;
+    }
+
+    if (!ParseFrames(text.SliceBytes(0, colon), out.frame)) {
+        return false;
+    }
+
+    const StringView name = text.SliceBytes(colon + 1, text.ByteCount() - colon - 1);
+    for (rocks::usize index = 0;
+         index < sizeof(PadInjectionButtonNames) / sizeof(PadInjectionButtonNames[0]); ++index) {
+        if (name == PadInjectionButtonNames[index]) {
+            out.button = static_cast<rocks::input::GamepadButton>(index);
+            return true;
+        }
+    }
+
+    return false;
 }
 
 // 자체 검사(Launch 도구 로그가 설치된 상태)다. 도구 로그를 시작하지 못했어도 검사는 돈다(Warning
@@ -410,6 +446,15 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
                    ParseFrames(arguments[index + 1], options.injectKeyAtFrames[injectKeyCount])) {
             ++injectKeyCount;
             ++index;
+        } else if (Is(argument, "--inject-pad-after-hud-ready") && hasValue &&
+                   options.padInjectionCount < sandbox::MaxEnginePadInjections &&
+                   ParsePadInjection(arguments[index + 1],
+                                     options.padInjections[options.padInjectionCount]) &&
+                   (options.padInjectionCount == 0 ||
+                    options.padInjections[options.padInjectionCount].frame >=
+                        options.padInjections[options.padInjectionCount - 1].frame + 2)) {
+            ++options.padInjectionCount;
+            ++index;
         } else if (Is(argument, "--hud-ui-only-until-frame") && hasValue &&
                    ParseFrames(arguments[index + 1], options.hudUiOnlyUntilFrame)) {
             ++index;
@@ -464,6 +509,11 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     }
 
     if (options.hudUiOnlyUntilFrame != 0 && !options.hud) {
+        return Usage();
+    }
+
+    // 패드 주입은 HUD 표시줄 준비 프레임 기준이다(UiToolkit 51.10절 UG6a 3항).
+    if (options.padInjectionCount != 0 && options.captureAfterHudReady == 0) {
         return Usage();
     }
 

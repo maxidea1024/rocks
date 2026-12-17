@@ -28,9 +28,10 @@ constexpr StringView UiSampleContentName = "ui-sample-content";
 constexpr StringView UiSampleContentUsage =
     "usage: ui-sample-content [--project=<dir>] [--replace] [--wait=<seconds>]\n"
     "  Take the project write lock and write the Sandbox HUD sample assets with their\n"
-    "  fixed AssetIds through the asset service: four icon textures under\n"
+    "  fixed AssetIds through the asset service: five icon textures under\n"
     "  /Game/Ui/Icons (drawn to PNG sources under Sources/Ui/Icons and imported), the\n"
-    "  jump input action and the HUD input context under /Game/Input, the keyboard\n"
+    "  jump and pause input actions and the HUD input context under /Game/Input, the\n"
+    "  keyboard\n"
     "  and gamepad icon sets under /Game/Ui/Icons and the HUD widget asset\n"
     "  /Game/Ui/W_SandboxHud. Prints '<path> <AssetId>' per asset in writing order.\n"
     "  If any of the paths has a package the command fails with DuplicatePath and\n"
@@ -65,6 +66,7 @@ struct UiSampleContentArgs {
 enum class SampleAssetKind : uint8 {
     IconImage,
     JumpAction,
+    PauseAction,
     HudContext,
     KeyboardIcons,
     GamepadIcons,
@@ -79,8 +81,8 @@ struct SampleAsset {
     usize image = 0;
 };
 
-// 생성 에셋 수다(그림 넷, 액션, context, 아이콘 자료 둘, HUD).
-constexpr usize SampleAssetCount = ui::SandboxIconImageCount + 5;
+// 생성 에셋 수다(그림, 액션 둘, context, 아이콘 자료 둘, HUD).
+constexpr usize SampleAssetCount = ui::SandboxIconImageCount + 6;
 
 // 휴지통으로 옮긴 원본 하나다.
 struct TrashedPackage {
@@ -115,6 +117,8 @@ void FillSampleAssets(SampleAsset (&out)[SampleAssetCount]) noexcept {
 
     out[next++] = {ui::SandboxJumpActionPath, ui::SandboxJumpActionAssetId,
                    SampleAssetKind::JumpAction};
+    out[next++] = {ui::SandboxPauseActionPath, ui::SandboxPauseActionAssetId,
+                   SampleAssetKind::PauseAction};
     out[next++] = {ui::SandboxHudContextPath, ui::SandboxHudContextAssetId,
                    SampleAssetKind::HudContext};
     out[next++] = {ui::SandboxKeyboardIconsPath, ui::SandboxKeyboardIconsAssetId,
@@ -463,17 +467,29 @@ Result<int32> WriteSampleAsset(CommandletOutput& output, Allocator& allocator, E
                             [](EditorPackageSet& set, ObjectHandle object) noexcept {
                                 return ui::BuildSandboxJumpAction(set.Registry(), object);
                             });
+    case SampleAssetKind::PauseAction:
+        return WritePackage(output, allocator, session, asset,
+                            GeneratedType<input::InputAction>::Id(), "input action",
+                            [](EditorPackageSet& set, ObjectHandle object) noexcept {
+                                return ui::BuildSandboxPauseAction(set.Registry(), object);
+                            });
     case SampleAssetKind::HudContext:
         return WritePackage(
             output, allocator, session, asset, GeneratedType<input::InputContext>::Id(),
             "input context",
             [](EditorPackageSet& set, ObjectHandle object) noexcept -> Result<void> {
-                auto action = OpenAssetObject(set, ui::SandboxJumpActionAssetId);
-                if (!action) {
-                    return Result<void>::Failure(action.Error());
+                auto jump = OpenAssetObject(set, ui::SandboxJumpActionAssetId);
+                if (!jump) {
+                    return Result<void>::Failure(jump.Error());
                 }
 
-                return ui::BuildSandboxHudContext(set.Registry(), object, action.Value());
+                auto pause = OpenAssetObject(set, ui::SandboxPauseActionAssetId);
+                if (!pause) {
+                    return Result<void>::Failure(pause.Error());
+                }
+
+                return ui::BuildSandboxHudContext(set.Registry(), object, jump.Value(),
+                                                  pause.Value());
             });
     case SampleAssetKind::KeyboardIcons:
         return WriteIconSet(output, allocator, session, asset,

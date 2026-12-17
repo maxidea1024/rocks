@@ -682,6 +682,9 @@ void Renderer::BuildSkyLightFrame(RenderScene& scene) noexcept {
             atmosphere, sky.capturePosition, Vec3d(1.0, 0.0, 0.0), SkyLightCaptureNearPlane);
         skyLight_.atmosphere = true;
         skyLight_.atmosphereConstants = ComputeSkyAtmosphereConstants(atmosphere, view, lights);
+        // sky light capture는 반사 capture view다(표면 AP — 44.5f절).
+        skyLight_.atmosphereConstants.atmosphereFlags.x |=
+            SkyAtmosphereFlagAerialPerspectiveOnSurfaces;
     }
 
     const RenderHeightFogDesc& fog = scene.Lights().HeightFog();
@@ -1254,12 +1257,15 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
             SkyAtmosphereViewForward(result.view.viewToTranslatedWorld), result.view.nearPlane);
         result.skyAtmosphereConstants =
             ComputeSkyAtmosphereConstants(atmosphere, result.skyAtmosphereView, atmosphereLights);
-        // AP CS의 Mie·Rayleigh 분리 표지(44.5f절 VC6a2 — UE는 장면 구름 값으로 정한다).
-        result.skyAtmosphereConstants.atmosphereSkyLuminanceFactor.w =
-            VolumetricCloudWantsSeparatedAerialPerspective(scene.Lights().VolumetricCloud(),
-                                                           volumetricCloud_)
-                ? 1.0f
-                : 0.0f;
+        // 반사 capture view는 대기를 주 pass에 그리지 않아도 표면 AP를 준다(UE
+        // RenderingReflectionCaptureMask — SkyAtmosphereCommon.ush:54). AP CS의 Mie·Rayleigh 분리
+        // 표지(44.5f절 VC6a2)는 UE처럼 장면 구름 값으로 정한다.
+        uint32& flags = result.skyAtmosphereConstants.atmosphereFlags.x;
+        flags |= reflectionCapture ? SkyAtmosphereFlagAerialPerspectiveOnSurfaces : 0u;
+        flags |= VolumetricCloudWantsSeparatedAerialPerspective(scene.Lights().VolumetricCloud(),
+                                                                volumetricCloud_)
+                     ? SkyAtmosphereFlagSeparatedAerialPerspective
+                     : 0u;
     }
 
     // Forward+ 광원 View 상수(24.5절 RS1d)다.
