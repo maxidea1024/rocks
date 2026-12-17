@@ -26,8 +26,8 @@ namespace {
 constexpr int32 ShellContentLayer = 0;
 constexpr int32 ShellNotificationLayer = 1;
 // 독 영역 칸 Overlay 층이다(독 영역 위에 서랍 몸체 — 20.10절 STD158).
-constexpr int32 ShellAreaLayer = 0;
-constexpr int32 ShellDrawerLayer = 1;
+constexpr int32 ShellAreaLayer = ShellDrawerCellContentLayer;
+constexpr int32 ShellDrawerLayer = ShellDrawerCellDrawerLayer;
 // 빈 패널 안내다.
 constexpr TextLiteral OutputLogNameText = Loc("Shell.Panel.OutputLog.Name", "Output Log");
 constexpr TextLiteral OutputLogUnavailableText =

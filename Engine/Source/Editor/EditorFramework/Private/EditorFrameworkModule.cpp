@@ -1134,8 +1134,12 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
     // 에셋 편집 세션이 시작되지 않았으면 일반 에셋 창은 없다(대체 여는 쪽 없음 — 원인은 앞 Error).
     if (assetEditing.IsStarted()) {
-        if (auto attached = assetEditors.Attach(windows, *primary.Value(), content.Value().root,
-                                                kinds, resources, &progress);
+        if (auto attached =
+                assetEditors.Attach(windows, *primary.Value(), content.Value().root, kinds,
+                                    {.resources = &resources,
+                                     .progress = &progress,
+                                     .panels = &panels,
+                                     .mainFrame = &shellCommands.MainFrame()});
             !attached) {
             Log::Error(LogEditorFramework,
                        "The asset windows could not be attached ({Error}); assets without an "

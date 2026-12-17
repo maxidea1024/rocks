@@ -17,6 +17,11 @@ class TextShaper;
 
 namespace rocks::editor {
 
+// 서랍 몸체를 겹치는 칸(Overlay)의 층이다: 칸 내용(주 창 독 영역·에셋 편집기 창 내용) 위에 서랍
+// 층(Strata 20.10절 STD158 — 서랍 아래 끝 = 상태 표시줄 위 끝). 주 창과 에셋 편집기 창이 같이 쓴다.
+inline constexpr int32 ShellDrawerCellContentLayer = 0;
+inline constexpr int32 ShellDrawerCellDrawerLayer = 1;
+
 // 상태 표시줄 한 줄의 부품이다(Docs/Design/RocksStrata 28장 STD100·20.10절 STD158, MaterialEditor
 // 5.7절 ME1b2b 세부 4 — UE SStatusBar: 서랍 단추·메시지·도구 막대·진행 순).
 struct ShellStatusBar {
