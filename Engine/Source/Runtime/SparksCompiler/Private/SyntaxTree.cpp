@@ -150,6 +150,8 @@ StringView SyntaxKindName(SyntaxKind kind) noexcept {
         return "Identifier";
     case SyntaxKind::This:
         return "This";
+    case SyntaxKind::Base:
+        return "Base";
     case SyntaxKind::IntegerLiteral:
         return "IntegerLiteral";
     case SyntaxKind::FloatLiteral:

@@ -268,6 +268,70 @@ ExpressionValue TypeChecker::MemberOfValue(const CheckContext& context, uint32 n
     return finish(result);
 }
 
+ExpressionValue TypeChecker::BaseMember(const CheckContext& context, uint32 baseNode,
+                                        uint32 member) noexcept {
+    const Compilation& c = compilation_;
+    const StringView name = TokenText(context.module, member);
+    const uint32 method = context.function;
+    const bool overriding = method != NoSymbol && c.symbols_[method].kind == SymbolKind::Method &&
+                            (c.symbols_[method].flags & SymbolFlags::Override) != 0 &&
+                            c.symbols_[method].owner != NoSymbol &&
+                            c.symbols_[c.symbols_[method].owner].kind == SymbolKind::Class;
+    if (!overriding || c.symbols_[method].name != name) {
+        ReportBaseCall(context, baseNode, name);
+        return ExpressionValue{};
+    }
+
+    const uint32 target = OverriddenMember(method);
+    if (target == NoSymbol) {
+        return ExpressionValue{}; // 대신할 기반이 없다(S0314가 알렸다)
+    }
+
+    // `override fn`은 타입 매개변수를 쓸 수 없고 기반과 시그니처가 같으므로(S0315) 기반 호출에
+    // 타입 인자 자리가 없다. `base.F<T>(...)`의 타입 인자는 S0320이다.
+    const SyntaxTree& tree = c.trees_[context.module];
+    if (RejectTypeArguments(context, tree.Child(member, 1), name)) {
+        return ExpressionValue{};
+    }
+
+    const Symbol& entry = c.symbols_[target];
+    if (entry.kind == SymbolKind::EngineFunction &&
+        c.schemas_[entry.index].schema.Functions()[entry.item].isAbstract) {
+        StringBuilder<CompilationMessageInlineBytes> message(allocator_);
+        message.AppendFormat("'{}.{}' is abstract and has no base implementation.",
+                             entry.owner == NoSymbol ? StringView() : c.symbols_[entry.owner].name,
+                             name);
+        StringBuilder<CompilationMessageInlineBytes> fix(allocator_);
+        fix.AppendFormat("Remove the 'base.{}(...)' call.", name);
+        if (binder_.Succeeded(message) && binder_.Succeeded(fix)) {
+            Report(context, DiagnosticCode::BaseCall, baseNode, message.View(),
+                   "An abstract engine function has no C++ body to call.", fix.View());
+        }
+
+        return ExpressionValue{};
+    }
+
+    binder_.SetNodeSymbol(context.module, member, target);
+    return ValueOfSymbol(context, target, context.thisType, true);
+}
+
+void TypeChecker::ReportBaseCall(const CheckContext& context, uint32 baseNode,
+                                 StringView name) noexcept {
+    StringBuilder<CompilationMessageInlineBytes> fix(allocator_);
+    if (name.IsEmpty()) {
+        fix.Append("Remove 'base', or call 'base.F(...)' inside 'override fn F'.");
+    } else {
+        fix.AppendFormat("Call '{}' directly, or move the call into 'override fn {}'.", name, name);
+    }
+
+    if (binder_.Succeeded(fix)) {
+        Report(context, DiagnosticCode::BaseCall, baseNode,
+               "'base' calls the base implementation of the overriding function only.",
+               "Write 'base.F(...)' inside 'override fn F' to run the implementation it replaces.",
+               fix.View());
+    }
+}
+
 void TypeChecker::ReportStaticInstance(const CheckContext& context, uint32 node, StringView name,
                                        uint32 valueType) noexcept {
     StringBuilder<CompilationMessageInlineBytes> message(allocator_);

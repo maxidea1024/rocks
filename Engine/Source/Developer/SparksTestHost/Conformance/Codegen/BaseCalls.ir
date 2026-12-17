@@ -1,0 +1,110 @@
+function Root.Step(s1)
+  r0 this: Root
+  s1 count: int [I64]
+  s2: int [I64]
+  s3: int [I64]
+L0:
+    s2 = LOADINT 1    ; 7:24
+    s3 = ADD.I64 s1, s2    ; 7:16
+    RETURN s3    ; 7:9
+
+function Root.DescribeState(s1)
+  r0 this: Root
+  s1 detailed: bool [Bool]
+  b2: string
+L0:
+    b2 = CALL.BASE ScriptableComponent.DescribeState(r0, s1)    ; 11:16
+    RETURN b2    ; 11:9
+
+function Root.Settle(s1)
+  r0 this: Root
+  s1 count: int [I64]
+L0:
+    RETURN s1    ; 15:9
+
+function Root.Pause()
+  r0 this: Root
+  r1: wait
+L0:
+    r1 = CALL NextTick()    ; 19:15
+    AWAIT r1 -> L1    ; 19:9
+L1:
+    RETURN    ; 20:5
+
+function Leaf.Step(s1)
+  r0 this: Leaf
+  s1 count: int [I64]
+  s2: int [I64]
+  s3: int [I64]
+  s4: int [I64]
+L0:
+    s2 = CALL.BASE Root.Step(r0, s1)    ; 28:16
+    s3 = LOADINT 2    ; 28:35
+    s4 = MUL.I64 s2, s3    ; 28:16
+    RETURN s4    ; 28:9
+
+function Leaf.DescribeState(s1)
+  r0 this: Leaf
+  s1 detailed: bool [Bool]
+  s2: bool [Bool]
+  b3: string
+L0:
+    s2 = NOT.Bool s1    ; 32:35
+    b3 = CALL.BASE Root.DescribeState(r0, s2)    ; 32:16
+    RETURN b3    ; 32:9
+
+function Leaf.Settle(s1)
+  r0 this: Leaf
+  s1 count: int [I64]
+  s2: int [I64]
+  s3 settled: int [I64]
+  s4: int [I64]
+  s5: int [I64]
+L0:
+    s2 = CALL.BASE Root.Settle(r0, s1)    ; 36:29
+    s3 = MOVE s2    ; 36:9
+    s4 = LOADINT 1    ; 37:26
+    s5 = ADD.I64 s3, s4    ; 37:16
+    RETURN s5    ; 37:9
+
+function Meter.Reading()
+  r0 this: Meter
+  s1: float32 [F32]
+L0:
+    s1 = LOADFLOAT 1    ; 43:16
+    RETURN s1    ; 43:9
+
+function Meter.Tare(s1)
+  r0 this: Meter
+  s1 offset: float32 [F32]
+L0:
+    CALL.BASE Gauge.Tare(r0, s1)    ; 47:9
+    RETURN    ; 48:5
+
+function Meter.Interact(r1)
+  r0 this: Meter
+  r1 by: Actor
+L0:
+    CALL.BASE Gauge.Interact(r0, r1)    ; 51:9
+    RETURN    ; 52:5
+
+function Joined.Pause()
+  r0 this: Joined
+  r1: wait
+  r2: wait
+  r3: wait
+L0:
+    r1 = CALL.BASE.CHILD Root.Pause(r0)    ; 57:19
+    r2 = CALL NextTick()    ; 57:33
+    r3 = CALL All(r1, r2)    ; 57:15
+    AWAIT r3 -> L1    ; 57:9
+L1:
+    RETURN    ; 58:5
+
+function Late.DescribeState(s1)
+  r0 this: Late
+  s1 detailed: bool [Bool]
+  b2: string
+L0:
+    b2 = CALL.BASE ScriptableComponent.DescribeState(r0, s1)    ; 66:16
+    RETURN b2    ; 66:9
