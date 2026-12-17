@@ -6,6 +6,7 @@
 #include <GraphicsTypes/IndexFormat.h>
 #include <GraphicsTypes/VertexFormat.h>
 #include <RenderData/RenderIds.h>
+#include <RenderData/RenderMeshClothSection.h>
 
 // 렌더 메시 기술이다(Docs/Design/Renderer 22.5절). 게임 lane이 버퍼를 렌더 lane에 올린
 // 뒤(PostResource) 메시 추가 명령으로 넘긴다. 정점 stream의 location은 21.5절 표다(0 위치 필수, 1
@@ -98,6 +99,9 @@ struct RenderMeshDesc {
     uint32 morphTargetCount = 0;
     RenderMorphBufferDesc morphOffsets;
     RenderMorphBufferDesc morphEntries;
+    // 천 섹션이다(Renderer 38.5e절 RS12e — skinned 메시만, section 번호 엄격 증가, dataIndex
+    // 중복 없음). 그 section은 SkinnedMeshCloth 정점 입력으로 그린다(morph는 적용하지 않는다 — UE).
+    Span<const RenderMeshClothSection> clothSections;
 };
 
 } // namespace rocks::render

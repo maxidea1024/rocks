@@ -47,9 +47,9 @@ public:
         lastValue = value;
     }
 
-    ROCKS_FUNCTION(ScriptOverridable) virtual int32 Score(int32 base) noexcept {
+    ROCKS_FUNCTION(ScriptOverridable) virtual int32 Score(int32 start) noexcept {
         ++calls;
-        return base + 1;
+        return start + 1;
     }
 
     ROCKS_FUNCTION(ScriptOverridable) virtual Result<bool> Check(int32 value) noexcept {

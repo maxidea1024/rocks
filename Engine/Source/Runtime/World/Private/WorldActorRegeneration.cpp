@@ -797,6 +797,7 @@ Result<void> World::PrepareRegenerationSlots(Span<const ObjectHandle> actors) no
         slot.ledgerInstance = entry->ledgerInstance;
         const LevelRecord* levelEntry = FindLevelRecord(entry->level);
         slot.worldSettings = levelEntry != nullptr && levelEntry->worldSettings == actor;
+        slot.levelScript = levelEntry != nullptr && levelEntry->levelScript == actor;
         static_cast<void>(regenerationSlots_.TryPushBack(slot)); // 예약했다
     }
 
@@ -1039,12 +1040,12 @@ Result<void> World::EndActorsNow(Span<const ObjectHandle> actors) noexcept {
             }
         }
 
-        // Level의 WorldSettings도 끝낸다(재생성 자리가 새 Actor로 잇는다 — Docs/Design/
-        // WorldSettings 2.5절).
-        const bool teardown = worldSettingsTeardown_;
-        worldSettingsTeardown_ = true;
+        // Level의 WorldSettings·레벨 스크립트도 끝낸다(재생성 자리가 새 Actor로 잇는다 — Docs/
+        // Design/WorldSettings 2.5절, LevelScript 11.7절 — 레벨 스크립트 간선은 여기서 끊긴다).
+        const bool teardown = levelActorTeardown_;
+        levelActorTeardown_ = true;
         auto requested = DestroyActorFor(actor, EndPlayReason::Destroyed);
-        worldSettingsTeardown_ = teardown;
+        levelActorTeardown_ = teardown;
         if (!requested) {
             // 용량은 Spawn에서 확보했으므로 실패하지 않는다.
             platform::Fatal("World could not request a regeneration destroy");
@@ -1089,6 +1090,25 @@ World::SpawnActorForRegeneration(TypeId type, const ActorRegenerationRecord& rec
         }
     }
 
+    // 레벨 스크립트 자리는 LevelScript 파생만, 아닌 자리는 LevelScript 파생이 아닌 클래스만
+    // 채운다(기반을 바꾸면 Level에 둘째가 생기거나 Level이 잃는다 — LevelScript 11.7절).
+    if (IsLevelScriptClass(type) != slot.levelScript) {
+        LogContextScope context("World", Name());
+        if (slot.levelScript) {
+            Log::Error(LogWorld,
+                       "Regeneration cannot replace the level script of a Level with a class that "
+                       "does not derive from LevelScript ({Code})",
+                       DiagLevelScriptSpawnRejected);
+        } else {
+            Log::Error(LogWorld,
+                       "Regeneration cannot replace an actor with a class that derives from "
+                       "LevelScript ({Code})",
+                       DiagLevelScriptSpawnRejected);
+        }
+
+        return Result<ObjectHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
     ActorPlacement placement;
     placement.spawnedList = slot.spawnedList;
     placement.origin = slot.origin;
@@ -1117,6 +1137,20 @@ World::SpawnActorForRegeneration(TypeId type, const ActorRegenerationRecord& rec
     auto spawned = SpawnActorPlaced(type, params, &placement);
     if (!spawned) {
         return spawned;
+    }
+
+    // 레벨 스크립트는 선언 subobject에 충돌체가 없어야 하고, 채우면 Level 간선을 새 Actor로 잇는다
+    // (LevelScript 11.7절 — 옛 간선은 끝내기가 끊었다).
+    if (regenerationSlots_[at].levelScript) {
+        auto linked = CheckLevelScriptComponents(spawned.Value());
+        if (linked) {
+            linked = LinkLevelScript(regenerationSlots_[at].level, spawned.Value());
+        }
+
+        if (!linked) {
+            (void)DestroyActorFor(spawned.Value(), EndPlayReason::Destroyed);
+            return Result<ObjectHandle>::Failure(linked.Error());
+        }
     }
 
     // 장부 칸을 새 레코드로 옮긴다(칸은 늘 한 곳에만 있다).

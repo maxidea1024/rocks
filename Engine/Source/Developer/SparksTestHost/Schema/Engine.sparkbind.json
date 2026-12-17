@@ -607,6 +607,55 @@
           "id": "5a7e0000000000000000000000000321"
         }
       ]
+    },
+    {
+      "name": "Gauge",
+      "id": "5a7e0000000000000000000000000040",
+      "kind": "object",
+      "base": "Component",
+      "scriptExtensible": true,
+      "interfaces": [
+        "Interactable"
+      ],
+      "functions": [
+        {
+          "name": "Reading",
+          "id": "5a7e0000000000000000000000000401",
+          "overridable": true,
+          "abstract": true,
+          "returns": "float32"
+        },
+        {
+          "name": "Tare",
+          "id": "5a7e0000000000000000000000000402",
+          "overridable": true,
+          "parameters": [
+            {
+              "name": "offset",
+              "type": "float32"
+            }
+          ]
+        },
+        {
+          "name": "Label",
+          "id": "5a7e0000000000000000000000000403",
+          "overridable": true,
+          "const": true,
+          "returns": "string"
+        },
+        {
+          "name": "Interact",
+          "id": "5a7e0000000000000000000000000311",
+          "overridable": true,
+          "interface": "Interactable",
+          "parameters": [
+            {
+              "name": "by",
+              "type": "Actor"
+            }
+          ]
+        }
+      ]
     }
   ]
 }

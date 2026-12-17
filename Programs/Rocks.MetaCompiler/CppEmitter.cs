@@ -1222,7 +1222,9 @@ internal static partial class CppEmitter
             FieldModel field = type.OwnFields[index];
             string member = CppType(field.NativeSpelling);
             Body($"static_assert(::rocks::IsSameV<decltype(BoundType::{field.Name}), {member}>, \"Binds mirror {type.Name}::{field.Name} must have the type of {type.Binds}::{field.Name}\");");
-            Body($"static_assert(::rocks::IsSameV<decltype(&BoundType::{field.Name}), {member} (BoundType::*)>, \"Binds mirror {type.Name}::{field.Name} must be declared directly in {type.Binds}, not in a base\");");
+            // 멤버 포인터 형은 TypeIdentityT로 감싸 쓴다: 정적 배열 멤버(T[N])도 `T (BoundType::*)[N]`을 따로 만들지 않고 같은
+            // 철자로 맞는 형이 된다.
+            Body($"static_assert(::rocks::IsSameV<decltype(&BoundType::{field.Name}), ::rocks::TypeIdentityT<{member}> BoundType::*>, \"Binds mirror {type.Name}::{field.Name} must be declared directly in {type.Binds}, not in a base\");");
             Body($"static_assert(::rocks::IsSameV<::rocks::RemoveCvT<decltype(m{index})>, {member}>, \"Binds mirror {type.Name}: member {index} of {type.Binds} must be {field.Name} with the mirror's type (same count and order)\");");
             if (index != 0)
             {

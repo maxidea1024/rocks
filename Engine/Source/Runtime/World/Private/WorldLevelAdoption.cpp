@@ -122,6 +122,13 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
         return Result<LevelAdoption>::Failure(collected.Error());
     }
 
+    // 레벨 스크립트(Docs/Design/LevelScript 11.5절 — 바꾸지 않는다): 많아야 하나, Level의
+    // levelScript와 같고 충돌체가 없어야 한다.
+    auto levelScript = CheckAdoptedLevelScript(batch);
+    if (!levelScript) {
+        return Result<LevelAdoption>::Failure(levelScript.Error());
+    }
+
     if (!levels_.TryEnsureCapacity(levels_.Size() + 1)) {
         return Result<LevelAdoption>::Failure(ErrorCode::OutOfMemory);
     }
@@ -146,6 +153,7 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
     levelEntry.Value()->levelAsset = options.levelAsset;
     levelEntry.Value()->clustered = options.clustered;
     levelEntry.Value()->worldSettings = listedSettings.Value().first;
+    levelEntry.Value()->levelScript = levelScript.Value();
     root.Reset();
     (void)With<Level>(level, [this](Level& value) noexcept {
         value.world_ = this;
@@ -220,8 +228,15 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
         NotifyWorldSettingsIfChanged();
     }
 
-    // --- 6. 수명(29.2절 6) ---
+    // --- 6. 수명(29.2절 6) — WorldSettings → 나머지 Actor → 레벨 스크립트(LevelScript 11.5절) ---
     report.failedActors = FinishActorBatchLifetimes(batch) + settingsFailed;
+    // 배치 펼치기·참조 되살리기가 뒤따르는 호출자(AdoptPreparedLevel)는 미루고 그 뒤에 깨운다.
+    if (!options.deferLevelScript && !levelScript.Value().IsNull()) {
+        if (!FinishLevelScript(level)) {
+            ++report.failedActors;
+        }
+    }
+
     return Result<LevelAdoption>::Success(report);
 }
 
@@ -252,6 +267,7 @@ Result<void> World::CollectActorBatch(detail::ActorBatch& batch,
 
             rootComponent = value.RootComponent();
             entry.entityGuid = value.entityGuid_;
+            entry.levelScript = value.IsLevelScript();
             return owned.TryAppend(value.Components());
         });
         if (!read) {
@@ -722,9 +738,10 @@ uint32 World::FinishActorBatchLifetimes(detail::ActorBatch& batch,
     // 수명(29.2절 6 — Level 배열 순서). 앞 Actor의 hook이 뒤 Actor를 파괴하거나 직접 진행했으면
     // 건너뛴다(실패로 세지 않는다).
     uint32 failed = 0;
+    // 레벨 스크립트는 그 Level에서 마지막이다 — FinishLevelScript가 깨운다(LevelScript 11.5절).
     for (const detail::BatchActor& actor : batch.actors) {
         const ActorRecord* record = FindActorRecord(actor.handle);
-        if (record == nullptr || record->state != ActorState::Constructed) {
+        if (actor.levelScript || record == nullptr || record->state != ActorState::Constructed) {
             continue;
         }
 

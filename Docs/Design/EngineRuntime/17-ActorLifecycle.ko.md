@@ -69,7 +69,7 @@ hook 이름과 Component·Actor 사이 호출 순서(World.h의 hook 순서)는 
 4. 바깥 Subsystem 조회 창을 닫는다(16.3절 ERD10).
 5. 상태를 `Initialized`로 돌린다(UE도 EndPlay 뒤 World는 정리 전까지 남는다). 끝난 World는 다시 `BeginPlay`하지 않는다(`InvalidArgument` — UE도 새 World를 만든다). 정리 hook·`OnWorldEndPlay`에서 Spawn한 Actor는 Initialized로 남아 `Shutdown`에서 정리되고, `OnWorldEndPlay`가 요청한 파괴는 EndPlay 안에서 끝낸다.
 
-`Shutdown(reason = Quit)`은 Playing이면 먼저 `EndPlay(reason)`를 부르고 남은 Actor도 그 이유로 정리한다(그 뒤 `Shutdown`은 `OnWorldEndPlay`를 다시 부르지 않는다). LevelScript는 아직 코드에 없어(LevelScript 문서 — 설계만) 2단계의 LevelScript 먼저 규칙은 LevelScript 구현 때 붙인다. `Engine::DestroyWorld(world, reason)`은 `EndPlay(reason)` 뒤 `Shutdown`이다(미룬 파괴는 먼저 정한 이유를 유지). `Engine::DestroyWorld(world, reason)`은 사유를 받는다(기본 `Quit`).
+`Shutdown(reason = Quit)`은 Playing이면 먼저 `EndPlay(reason)`를 부르고 남은 Actor도 그 이유로 정리한다(그 뒤 `Shutdown`은 `OnWorldEndPlay`를 다시 부르지 않는다). 2단계의 LevelScript 먼저 규칙은 `DestroyAllActors`가 Level마다 LevelScript를 먼저 큐에 넣어 지킨다(같은 flush 안 — [LevelScript](../LevelScript/README.ko.md) 11.6절, 2026-12-18 LS1). `Engine::DestroyWorld(world, reason)`은 `EndPlay(reason)` 뒤 `Shutdown`이다(미룬 파괴는 먼저 정한 이유를 유지). `Engine::DestroyWorld(world, reason)`은 사유를 받는다(기본 `Quit`).
 
 ### 17.7 파괴 시점 규칙
 

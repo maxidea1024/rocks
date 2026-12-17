@@ -328,6 +328,63 @@ TEST(ScriptExposure_InterfaceOverrideCalls) {
     REQUIRE(types.Shutdown());
 }
 
+// 엔진 기반 구현 호출(`base.F(...)` — ScriptRuntime 41장 33.8.3)은 CALLN과 NativeBaseFunction
+// 참조로 컴파일되지만, 그 참조의 묶음은 EI10d다. 그 전까지 host가 그 참조를 거부하고 링크는
+// InvalidArgument로 끝난다(조용히 다른 함수로 묶지 않는다).
+TEST(ScriptExposure_NativeBaseRefused) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration registration(types, allocator);
+    REQUIRE(generated::ReflectionTestFixtures::RegisterModuleTypes(registration));
+    {
+        ObjectRegistry registry(allocator, types, {0x5347, 2});
+        const ObjectAccessContext access = registry.OwnerAccess();
+        StringBuilder<SchemaBytes> schema(allocator);
+        REQUIRE(ExpandSchema(types, {},
+                             R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
+{ "name": "Probe", "id": @{ScriptOverrideBase}, "kind": "object", "scriptExtensible": true, "functions": [
+  { "name": "Score", "id": @{ScriptOverrideBase:Score}, "overridable": true, "parameters": [ { "name": "start", "type": "int32" } ], "returns": "int32" } ] }
+] })",
+                             schema));
+        Compiled compiled(allocator);
+        const sparks::BytecodeModule* module =
+            compiled.Build(schema.View(), R"(class Doubler : Probe {
+    override fn Score(start: int32): int32 {
+        return base.Score(start) * 2;
+    }
+}
+)");
+        if (module == nullptr) {
+            FailWith("compile", compiled.FirstDiagnostic());
+        }
+
+        REQUIRE(module);
+        bool based = false;
+        for (const sparks::BytecodeRef& ref : module->refs) {
+            based = based || ref.kind == sparks::BytecodeRefKind::NativeBaseFunction;
+        }
+
+        CHECK(based);
+        {
+            ScriptRuntime runtime(allocator, registry, access);
+            StringBuilder<256> reason(allocator);
+            auto linked = runtime.AddModule(*module, reason);
+            REQUIRE(!linked);
+            if (linked.Error() != ErrorCode::InvalidArgument) {
+                FailWith("link", reason.View());
+            }
+
+            CHECK(linked.Error() == ErrorCode::InvalidArgument);
+            CHECK(reason.View().Contains("not bound by the host", StringComparison::CaseSensitive));
+        }
+
+        REQUIRE(registry.Shutdown(access));
+    }
+
+    REQUIRE(registration.Unregister());
+    REQUIRE(types.Shutdown());
+}
+
 // 컴파일한 모듈의 링크: 노출 멤버의 읽기·쓰기·호출·생성은 링크되고, 위조 schema로 컴파일된 읽기
 // 노출 멤버의 일반 쓰기는 host가 막는다. 같은 위조 schema에서도 struct 생성 인자(초기화)는 받는다.
 TEST(ScriptExposure_LinkClassifiesWrites) {

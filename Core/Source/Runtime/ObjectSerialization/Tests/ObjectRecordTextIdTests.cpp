@@ -230,6 +230,50 @@ bool SameBytes(Span<const uint8> left, Span<const uint8> right) noexcept {
 // InstancedStruct 6, Map 키 7, Set 8, PropertyBag 9.
 constexpr usize LocalizedSpots = 11;
 
+// 읽기 걷기(ScanWireTexts)가 넘긴 값의 집계다.
+struct ScanTally {
+    usize localizedById[TextCount]{};
+    usize codeLiterals = 0;
+    // 시험 값과 다른 원문·sourceRevision·key, 넘기면 안 되는 형태(비어 있음·Invariant), 모르는
+    // id다.
+    usize wrong = 0;
+    // 이 수만큼 넘긴 뒤에는 실패를 돌려준다(0이면 실패하지 않는다).
+    usize failAfter = 0;
+    usize calls = 0;
+};
+
+// 읽기 콜백이다(user는 ScanTally).
+Result<void> TallyTexts(void* user, const TextWireValue& value) noexcept {
+    ScanTally& tally = *static_cast<ScanTally*>(user);
+    ++tally.calls;
+    if (tally.failAfter != 0 && tally.calls > tally.failAfter) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    if (value.form == TextWireForm::CodeLiteral) {
+        ++tally.codeLiterals;
+        tally.wrong +=
+            value.key == StringView("Test.Key") && value.source == StringView("Code") ? 0 : 1;
+        return Result<void>::Success();
+    }
+
+    if (value.form != TextWireForm::Localized || value.sourceRevision != TextRevision ||
+        value.source != StringView("Hello")) {
+        ++tally.wrong;
+        return Result<void>::Success();
+    }
+
+    for (uint64 index = 0; index < TextCount; ++index) {
+        if (value.textId == OldId(index)) {
+            ++tally.localizedById[index];
+            return Result<void>::Success();
+        }
+    }
+
+    ++tally.wrong;
+    return Result<void>::Success();
+}
+
 } // namespace
 
 // 모든 자리의 Localized id를 바꾸고(같은 옛 id 0 둘은 같은 새 id) 비어 있음·Invariant·코드 문구는
@@ -389,6 +433,125 @@ TEST(ObjectRecord_RewriteWireTextIdsErrors) {
                                Span<uint8>(record.Value().Data(), record.Value().Size() - CutBytes),
                                &ShiftTextIds, &asked)
                 .Error() == ErrorCode::CorruptData);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 읽기 걷기(LZ5c3d2a): 모든 자리의 Localized를 한 번씩(같은 옛 id 0 둘), 코드 문구를 하나 넘기고
+// 비어 있음·Invariant는 넘기지 않는다. Bytes는 opaque 1이다. payload byte는 그대로다. 단위 값
+// 입구도 같다.
+TEST(ObjectRecord_ScanWireTextsAllPositions) {
+    SystemAllocator allocator;
+    {
+        auto record = AllPositions(allocator);
+        REQUIRE(record);
+        auto before = AllPositions(allocator);
+        REQUIRE(before);
+
+        ScanTally tally;
+        auto scanned = ScanWireTexts(allocator, Tag(WireType::Record), record.Value().View(),
+                                     &TallyTexts, &tally);
+        REQUIRE(scanned);
+        CHECK(scanned.Value().visited == LocalizedSpots + 1);
+        CHECK(scanned.Value().opaque == 1);
+        CHECK(tally.calls == LocalizedSpots + 1);
+        CHECK(tally.localizedById[0] == 2);
+        for (uint64 index = 1; index < TextCount; ++index) {
+            CHECK(tally.localizedById[index] == 1);
+        }
+
+        CHECK(tally.codeLiterals == 1);
+        CHECK(tally.wrong == 0);
+        CHECK(SameBytes(record.Value().View(), before.Value().View()));
+
+        ArchiveWriter single(allocator);
+        REQUIRE(AppendLocalized(single, 2));
+        ScanTally unit;
+        auto one = ScanWireTexts(allocator, Tag(WireType::Text), single.View(), &TallyTexts, &unit);
+        REQUIRE(one);
+        CHECK(one.Value().visited == 1);
+        CHECK(one.Value().opaque == 0);
+        CHECK(unit.localizedById[2] == 1);
+
+        ArchiveWriter code(allocator);
+        REQUIRE(AppendCodeLiteral(code));
+        ScanTally coded;
+        auto literal =
+            ScanWireTexts(allocator, Tag(WireType::Text), code.View(), &TallyTexts, &coded);
+        REQUIRE(literal);
+        CHECK(literal.Value().visited == 1);
+        CHECK(coded.codeLiterals == 1);
+        CHECK(coded.wrong == 0);
+
+        ArchiveWriter others(allocator);
+        TextWireValue emptyValue;
+        REQUIRE(WriteTextWire(others, emptyValue));
+        ArchiveWriter invariant(allocator);
+        REQUIRE(AppendInvariant(invariant));
+        ArchiveWriter* writers[] = {&others, &invariant};
+        for (ArchiveWriter* writer : writers) {
+            ScanTally skipped;
+            auto kept = ScanWireTexts(allocator, Tag(WireType::Text), writer->View(), &TallyTexts,
+                                      &skipped);
+            REQUIRE(kept);
+            CHECK(kept.Value().visited == 0);
+            CHECK(skipped.calls == 0);
+        }
+
+        const uint8 bytes[] = {1, 2, 3};
+        ScanTally opaque;
+        auto blind = ScanWireTexts(allocator, Tag(WireType::Bytes), Span<const uint8>(bytes),
+                                   &TallyTexts, &opaque);
+        REQUIRE(blind);
+        CHECK(blind.Value().visited == 0);
+        CHECK(blind.Value().opaque == 1);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 읽기 걷기 오류: visit null InvalidArgument, visit 실패는 그 오류로 멈춤(그 뒤는 부르지 않는다),
+// 없는 형태 byte·남는 byte·잘린 Record CorruptData.
+TEST(ObjectRecord_ScanWireTextsErrors) {
+    SystemAllocator allocator;
+    {
+        auto record = AllPositions(allocator);
+        REQUIRE(record);
+        CHECK(
+            ScanWireTexts(allocator, Tag(WireType::Record), record.Value().View(), nullptr, nullptr)
+                .Error() == ErrorCode::InvalidArgument);
+
+        constexpr usize FailAfter = 3;
+        ScanTally failing;
+        failing.failAfter = FailAfter;
+        CHECK(ScanWireTexts(allocator, Tag(WireType::Record), record.Value().View(), &TallyTexts,
+                            &failing)
+                  .Error() == ErrorCode::Unsupported);
+        CHECK(failing.calls == FailAfter + 1);
+
+        ArchiveWriter single(allocator);
+        REQUIRE(AppendLocalized(single, 0));
+        Array<uint8> badForm(allocator);
+        REQUIRE(badForm.TryAppend(single.View()));
+        badForm[0] = BadTextForm;
+        ScanTally tally;
+        CHECK(ScanWireTexts(allocator, Tag(WireType::Text), badForm.View(), &TallyTexts, &tally)
+                  .Error() == ErrorCode::CorruptData);
+        Array<uint8> longer(allocator);
+        REQUIRE(longer.TryAppend(single.View()));
+        REQUIRE(longer.TryPushBack(0));
+        CHECK(ScanWireTexts(allocator, Tag(WireType::Text), longer.View(), &TallyTexts, &tally)
+                  .Error() == ErrorCode::CorruptData);
+        // 손상 값은 넘기기 전에 거른다.
+        CHECK(tally.calls == 0);
+
+        constexpr usize CutBytes = 3;
+        CHECK(ScanWireTexts(
+                  allocator, Tag(WireType::Record),
+                  Span<const uint8>(record.Value().Data(), record.Value().Size() - CutBytes),
+                  &TallyTexts, &tally)
+                  .Error() == ErrorCode::CorruptData);
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

@@ -192,7 +192,7 @@ WE1a가 먼저다(레벨 패키지와 Strata 구조 명령이 기다린다). WE1
 | [프리팹](Prefab/README.ko.md) 3.4절, 4장 Unpack, 5장 World 단계 표·D12 | `DeriveGuid` 해시(WE-D14), Component 노드 파생 ID와 World 색인의 관계(2.4절), 원형 인코딩에서 `entityGuid` 제외(WE-D13), Actor 영속 Entity Guid = WE1, D12의 `SoftEntityId` = WE2 | WE1·WE2 |
 | [변경 통지](ChangeNotification.ko.md) CN5, CN-D14 | World 필드 setter의 담당·기준 = 이 문서 3장, CN-D14의 "setter가 거부하는 값(Static Mobility)" 문장을 CN-D13(setter는 거부하지 않는다)과 맞게 — 거부는 `Validate`(형식 전체 불변식만)·`BeforeEdit`·실행 중 API | WE3 |
 | [전체 계획](EngineImplementationPlan.ko.md) 22.1절 | `SetProperty`의 `actorGuid`·`componentGuid`를 `EntityRef`로 | WE2 |
-| [레벨 스크립트](LevelScript.ko.md) LD6 | 셀 사이 참조 거부를 `SoftEntityId`로 풀기 | WE2 |
+| [레벨 스크립트](LevelScript/README.ko.md) LD6 | 셀 사이 참조 거부를 `SoftEntityId`로 풀기 | WE2 |
 | [Rocks Strata](RocksStrata/08-Prerequisites.ko.md) 8.5절 | SP-WD1 = WE1·WE2, SP-WD2 = WE3, SP-AS2 = WE4 | 지금 |
 
 ## 8. 개정 기록

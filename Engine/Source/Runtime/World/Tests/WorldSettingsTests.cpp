@@ -366,6 +366,23 @@ TEST(WorldSettings_PersistentLevelHasOne) {
             return value.Label() == StringView("WorldSettings");
         });
         CHECK(label && label.Value());
+        // label은 사용자·도구 편집으로 바꾸지 못한다(UE bActorLabelEditable = false). undo·복사는
+        // 거치지 않는다. LabelFieldName은 도구 이름이라 실효 도구 이름으로 찾는다.
+        Guid labelField{};
+        for (const FieldSchema& schema : GeneratedType<Actor>::Schema().fields) {
+            const Span<const char> name = EffectiveToolName(schema);
+            if (StringView(name.Data(), name.Size()) == Actor::LabelFieldName) {
+                labelField = schema.id;
+            }
+        }
+
+        REQUIRE(labelField != Guid{});
+        auto locked = world.With<WorldSettings>(settings, [&](WorldSettings& value) noexcept {
+            return !value.CanEdit(EditQuery{labelField, PropertyPath{}, EditOrigin::User}) &&
+                   !value.CanEdit(EditQuery{labelField, PropertyPath{}, EditOrigin::Tool}) &&
+                   value.CanEdit(EditQuery{labelField, PropertyPath{}, EditOrigin::Undo});
+        });
+        CHECK(locked && locked.Value());
 #endif
         REQUIRE(world.Shutdown());
         CHECK(world.WorldSettingsActor().IsNull());

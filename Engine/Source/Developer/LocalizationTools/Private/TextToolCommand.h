@@ -187,6 +187,20 @@ public:
         return metadataErrors_;
     }
 
+    // 엔진 루트(Roots()의 0번 — 저장소)와 프로젝트 루트(`--project`가 없으면 IndexNone)의 Roots()
+    // 자리다(Collect·CollectRoots 뒤 — 7.3절 "LZ5c3d1 구현 규칙"의 마운트 루트).
+    static constexpr usize EngineRoot = 0;
+
+    usize ProjectRoot() const noexcept {
+        return projectRoot_;
+    }
+
+    // 엔진 루트(project가 거짓 — `<저장소>/Engine/Content`)나 프로젝트 루트(`<프로젝트>/Content`)의
+    // Content 폴더 절대 경로를 out에 둔다(ResolveRoots 뒤 — 상대 `--root`·`--project`는 현재 작업
+    // 폴더 기준). 오류: 작업 폴더 읽기 실패(그 파일 오류), 경로 합치기 오류(Path::MakeAbsolute —
+    // 드라이브 상대 경로 등 InvalidArgument), 할당 실패.
+    Result<void> ContentFolder(bool project, String& out) const noexcept;
+
 private:
     // 출력 줄·경로 조립 버퍼의 처음 크기다(넘치면 allocator로 자란다).
     static constexpr usize LineBytes = 512;
@@ -221,6 +235,8 @@ private:
     // 모듈 폴더의 귀속 파일도 읽는지다(IncludeMetadata).
     bool collectMetadata_ = false;
     Array<TextSyncRoot> roots_;
+    // roots_ 안 프로젝트 루트의 자리다(없으면 IndexNone).
+    usize projectRoot_ = IndexNone;
     // roots_와 같은 순서의 메타데이터 모듈 목록이다.
     Array<Array<MetadataGatherModule>> metadataModules_;
     Array<String> pluginNames_;

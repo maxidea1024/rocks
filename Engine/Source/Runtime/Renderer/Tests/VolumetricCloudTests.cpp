@@ -366,6 +366,8 @@ TEST(Renderer_VolumetricCloudSettingsFromCVars) {
           cloud.atmosphericLightsSampling && cloud.aerialPerspectiveSampling);
     CHECK(cloud.renderTargetMode == 0 && cloud.minDistanceKmToEnableReprojection == 0.0f &&
           !cloud.reprojectionBoxConstraint);
+    // 구름 안개(44.5f절 VC6b — UE 기본 늦게 1·모든 픽셀 0).
+    CHECK(cloud.applyFogLate && !cloud.applyFogOnAllPixel);
     // 구름 그림자 맵(44.5d절 VC4 — UE 기본값).
     CHECK(cloud.shadowMap && cloud.shadowMapSnapLength == 20.0f && cloud.shadowMapSnapToPixelGrid);
     CHECK(cloud.shadowMapRaySampleMaxCount == 128.0f &&
@@ -397,9 +399,15 @@ TEST(Renderer_VolumetricCloudSettingsFromCVars) {
     REQUIRE(noAerialContext.AddAssignment(
         config::ConfigLayer::Session, "test",
         "render.volumetric_cloud.enable_aerial_perspective_sampling", "0"));
+    REQUIRE(noAerialContext.AddAssignment(config::ConfigLayer::Session, "test",
+                                          "render.volumetric_cloud.apply_fog_late", "0"));
+    REQUIRE(noAerialContext.AddAssignment(config::ConfigLayer::Session, "test",
+                                          "render.volumetric_cloud.apply_fog_on_all_pixel", "1"));
     REQUIRE(noAerialContext.Sync());
     REQUIRE(noAerialContext.CompleteStartup());
-    CHECK(!render::VolumetricCloudSettingsFromCVars().aerialPerspectiveSampling);
+    const render::VolumetricCloudSettings overridden = render::VolumetricCloudSettingsFromCVars();
+    CHECK(!overridden.aerialPerspectiveSampling && !overridden.applyFogLate &&
+          overridden.applyFogOnAllPixel);
 }
 
 // 반투명·물 정점 구름 그림자 CVar(44.5d절 VC4b3b)는 부팅 변수다: 시작 전 값을 읽고, 시작 뒤 콘솔
@@ -538,6 +546,27 @@ TEST(Renderer_VolumetricCloudConstants) {
     render::VolumetricCloudSettings cloudsOff;
     cloudsOff.enabled = false;
     CHECK(!render::VolumetricCloudWantsSeparatedAerialPerspective(separated, cloudsOff));
+    // 구름 안개(44.5f절 VC6b — UE :742–752·:2377–2388): 기본(늦게 켬)은 Mode 0이면 추적 안 둘
+    // 끔·합성 켬(안개 pass가 있을 때), Mode 1이면 추적 안 height fog 1·볼륨 안개(그릴 때)·합성 끔,
+    // 모든 픽셀이면 height fog 2다. height fog가 없으면 추적 안 height fog 0, 안개 pass가 없으면
+    // 합성 끔이다.
+    render::VolumetricCloudConstants fogged = constants;
+    CHECK(fogged.cloudFog.x == 0.0f && fogged.cloudFog.y == 0.0f && fogged.cloudFog.z == 0.0f);
+    render::ApplyVolumetricCloudFog(fogged, settings, true, true, true, 0u);
+    CHECK(fogged.cloudFog.x == 0.0f && fogged.cloudFog.y == 0.0f && fogged.cloudFog.z == 1.0f);
+    render::ApplyVolumetricCloudFog(fogged, settings, true, true, true, 1u);
+    CHECK(fogged.cloudFog.x == 1.0f && fogged.cloudFog.y == 1.0f && fogged.cloudFog.z == 0.0f);
+    render::ApplyVolumetricCloudFog(fogged, settings, true, true, false, 1u);
+    CHECK(fogged.cloudFog.x == 1.0f && fogged.cloudFog.y == 0.0f);
+    render::VolumetricCloudSettings fogInTrace = settings;
+    fogInTrace.applyFogLate = false;
+    fogInTrace.applyFogOnAllPixel = true;
+    render::ApplyVolumetricCloudFog(fogged, fogInTrace, true, true, true, 0u);
+    CHECK(fogged.cloudFog.x == 2.0f && fogged.cloudFog.y == 1.0f && fogged.cloudFog.z == 0.0f);
+    render::ApplyVolumetricCloudFog(fogged, fogInTrace, false, true, false, 1u);
+    CHECK(fogged.cloudFog.x == 0.0f && fogged.cloudFog.y == 0.0f && fogged.cloudFog.z == 0.0f);
+    render::ApplyVolumetricCloudFog(fogged, settings, false, false, false, 0u);
+    CHECK(fogged.cloudFog.z == 0.0f);
     CHECK(CloudNear(constants.cloudTraceSize.x, 100.0) &&
           CloudNear(constants.cloudTraceSize.w, 1.0 / 50.0, 1.0e-9));
     // 그림자 배율 100이면 그림자 view 최대 80이다.

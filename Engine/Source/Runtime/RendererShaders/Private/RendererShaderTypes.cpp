@@ -1139,7 +1139,8 @@ constexpr shader::ShaderParameterLayout VolumetricCloudTraceLayouts[] = {
     shader::ShaderParameterLayoutOf<SkyLightConstants>(),
     shader::ShaderParameterLayoutOf<VolumetricCloudConstants>(),
     shader::ShaderParameterLayoutOf<CloudShadowSamplingConstants>(),
-    shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>()};
+    shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
+    shader::ShaderParameterLayoutOf<HeightFogConstants>()};
 
 bool VolumetricCloudTraceShouldCompile(Span<const uint8> traitsBytes, shader::VertexInputTypeId,
                                        uint32, const shader::ShaderFormatFacts& format) noexcept {
@@ -1228,6 +1229,7 @@ constexpr shader::ShaderParameterLayout VolumetricCloudDepthDownsampleLayouts[] 
 constexpr shader::ShaderParameterLayout VolumetricCloudComposeLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<VolumetricCloudConstants>(),
+    shader::ShaderParameterLayoutOf<HeightFogConstants>(),
     shader::ShaderParameterLayoutOf<VolumetricCloudComposeParameters>()};
 // 재구성 PS(44.5c절 VC3)다.
 constexpr shader::ShaderParameterLayout VolumetricCloudReconstructLayouts[] = {
