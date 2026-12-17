@@ -20,7 +20,7 @@ ME1(4.1절)을 하위 단계 넷으로 나눈다. 단계마다 리뷰어 하나�
 - `AssetEditing`은 RunShell 안의 `ShellAssetEditing` 인스턴스다. 프로젝트 바꾸기는 프로세스를 다시 띄운다(`ShellProjectSwitch`). 그래서 셸 쪽 편집 기반의 수명은 RunShell 수명이다.
 - `ui::DockManager`(ToolElements)에는 탭 줄 숨김(UE `FTabManager::FStack::SetHideTabWell`)과 탭 문맥 메뉴가 없다. 배치 JSON은 판 `DockLayoutJsonFormat` = 1이고, 판이 다르면 `Unsupported`(셸 주 창을 포함한 모든 `LayoutFile`이 기본 배치로 돌아간다)이며, 모르는 키는 무시한다.
 - Inspector는 노출(Edit·DisplayOnly)이 있는 필드만 행을 만든다(`InspectorBuilder.cpp` `IsShownField`). `Material::graph`·`layout`은 `ROCKS_PROPERTY(EditorOnly)`이고 Edit가 없어 이미 행이 없다. 명시적 숨김은 클래스 배치 등록(`InspectorModuleApi::ClassLayouts().Register` + `InspectorLayoutBuilder::HideField` — UE `RegisterCustomClassLayout`·`HideProperty`)으로 한다.
-- 메뉴 막대는 주 창 전용이다: `UiWindowSet::SetMainMenu`는 주 창(첫 창)만 받고, `ShellMenuBar`는 `Shell.MainMenu`를 하드코드하며 `AddMenuContext`는 `LevelEditorMenuContext`만 받는다. `ui::MenuAction`에는 문맥 인자가 없다(25.5절 7).
+- 메뉴 막대는 주 창 전용이었다: `UiWindowSet::SetMainMenu`는 주 창(첫 창)만 받고, `ShellMenuBar`는 `Shell.MainMenu`를 하드코드하며 `AddMenuContext`는 `LevelEditorMenuContext`만 받았다. ME1b1부터는 `UiWindowSet::Add` 넷째 인자로 창마다 메뉴 공장을 받고(UiToolkit 33.21절), `ShellMenuBar::Build(app, menuName)`·`AddMenuContext<T>`다(Strata 25장 개정 9). `ui::MenuAction`에는 문맥 인자가 없다(25.5절 7).
 - 서랍은 주 창 하나다: `ShellExtensions`는 서랍 자리(`drawers_` — `PanelDrawerHost*`) 하나만 받고, `ShellDrawers`는 에셋 찾아가기 대체(`revealsAssets` 서랍)와 주 창 명령 둘(`MainFrameContentDrawerCommand` Ctrl+Space·`MainFrameOutputLogDrawerCommand` Alt+~)을 맡는다.
 - 배치 파일 이름은 `LayoutFile::IsValidName`(영문자·숫자·`_`·`-`)을 따른다.
 - 셸에 Save As 기능이 없다.
