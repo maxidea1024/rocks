@@ -39,6 +39,8 @@
 #include <UiWorld/GameInputFilter.h>
 #include <UiWorld/GameViewportDpiScale.h>
 #include <UiWorld/GameViewportUiSubsystem.h>
+#include <UiWorld/InputIconSubsystem.h>
+#include <UiWorld/UiAssetBrushes.h>
 #include <UiWorld/PlayerScreenUi.h>
 #include <EngineAudio/AudioEngineSubsystem.h>
 #include <Gameplay/GameInstance.generated.h>
@@ -301,6 +303,11 @@ public:
         StartupShaderStep* shaderStep = nullptr;
         // 0이 아니면 이 번째 프레임 끝에서 화면 capture를 요청한다(`--capture` — RS0b4e).
         uint64 captureAtFrame = 0;
+        // HUD 표시줄 준비 캡처의 K와 상한 프레임이다(`--capture-after-hud-ready` — Docs/Design/
+        // UiToolkit/51-Ut5Completion/51.07-Ug3Design.ko.md UG3c4c). 0이면 쓰지 않는다. 쓰면
+        // captureAtFrame은 0으로 시작하고 준비된 프레임에 정해진다.
+        uint64 captureAfterHudReady = 0;
+        uint64 hudReadyDeadline = 0;
 #if SANDBOX_EDITOR_SOURCE
         // 에디터 에셋 원천 호스트(선택 — `--editor-source`, Docs/Design/RocksStrata 39.3절 3)다.
         // PumpEvents 끝에서 Tick한다. 원천 모드가 아니면 null이다. hook보다 오래 산다.
@@ -335,6 +342,21 @@ public:
 
     void AttachTextures(CookedTextureLibrary* textures) noexcept {
         textures_ = textures;
+    }
+
+    // 게임 viewport UI 에셋 해석기를 붙인다(UG3c4c). EndFrame이 텍스처 캐시 Update 뒤에 Update하고,
+    // 엔진 종료 hook이 장면·텍스처 캐시보다 먼저 Shutdown한다. brushes는 엔진 Shutdown 뒤까지 산다.
+    void AttachUiBrushes(ui::UiAssetBrushes* brushes) noexcept {
+        brushes_ = brushes;
+    }
+
+    // HUD 표시줄 준비 캡처가 계획한 프레임(R + K + 1)에 종료를 요청했는가와 준비된 프레임 R이다.
+    bool HudReadyExitRequested() const noexcept {
+        return hudReadyExitRequested_;
+    }
+
+    uint64 HudReadyFrame() const noexcept {
+        return hudReadyFrame_;
     }
 
     // 게임 HUD를 붙인다(null이면 뗀다). 붙은 동안 프레임 입력을 HUD viewport의 화면 입력에 먼저
@@ -494,14 +516,17 @@ public:
 
 #if SANDBOX_EDITOR_SOURCE
         UpdateShowcaseSupply(engine);
-#else
-        static_cast<void>(engine);
 #endif
         if (screen_ != nullptr) {
             if (textures_ != nullptr) {
                 textures_->Update();
             }
 
+            if (brushes_ != nullptr) {
+                brushesLoading_ = brushes_->Update();
+            }
+
+            UpdateHudReadyCapture(engine);
             screen_->HandleInspectorInput(input_);
             if (options_.captureAtFrame != 0 && pumped_ == options_.captureAtFrame) {
                 if (auto requested = screen_->RequestCapture(); !requested) {
@@ -570,6 +595,11 @@ public:
 
     // 엔진 종료 hook을 렌더 lane 종료 단계에 잇는다(Docs/Design/RenderBase 5.5절).
     void BeginShutdown(Engine&) noexcept override {
+        // UI 해석기가 먼저 놓는다(머티리얼이 잡은 텍스처 → 캐시 Release — UiAssetBrushes 수명).
+        if (brushes_ != nullptr) {
+            brushes_->Shutdown();
+        }
+
         if (sceneCaches_ != nullptr) {
             sceneCaches_->Shutdown();
         }
@@ -600,6 +630,49 @@ public:
     }
 
 private:
+    // HUD 표시줄 준비를 판정한다(UG3c4c 명시 gate). 처음 준비된 프레임 R에 Info를 쓰고 capture
+    // 프레임을 R + K, 종료 프레임을 R + K + 1로 정한다. 준비는 entry 수가 기대 수이고, CVar
+    // `ui.input.show_keys`가 참이면 모든 아이콘이 보이고 해석기가 읽는 키가 없으며 한 번 이상
+    // 상태를 바꿨을 때, 거짓이면 보이는 아이콘이 없을 때다. 상한 프레임까지 준비되지 않으면
+    // Error다.
+    void UpdateHudReadyCapture(Engine& engine) noexcept {
+        if (options_.captureAfterHudReady == 0 || hudReadyExitRequested_) {
+            return;
+        }
+
+        if (hudReadyFrame_ == 0 && hud_ != nullptr) {
+            auto state = hud_->ActionBarState();
+            const bool shown = state && state.Value().entries == SandboxGameHudActionCount &&
+                               state.Value().iconsShown == state.Value().entries &&
+                               brushes_ != nullptr && !brushesLoading_ && brushes_->Revision() != 0;
+            const bool hidden = state && state.Value().entries == SandboxGameHudActionCount &&
+                                state.Value().iconsShown == 0;
+            if (state && (state.Value().showKeys ? shown : hidden)) {
+                hudReadyFrame_ = pumped_;
+                options_.captureAtFrame = pumped_ + options_.captureAfterHudReady;
+                hudReadyExitFrame_ = options_.captureAtFrame + 1;
+                Log::Info(
+                    LogSandboxHost,
+                    "The HUD action bar is ready at frame {Frame}: {Entries} entries, {Icons} "
+                    "icons shown",
+                    pumped_, state.Value().entries, state.Value().iconsShown);
+            } else if (pumped_ == options_.hudReadyDeadline && !hudReadyWarned_) {
+                hudReadyWarned_ = true;
+                Log::Error(LogSandboxHost,
+                           "The HUD action bar was not ready by frame {Frame} ({Entries} entries, "
+                           "{Icons} icons shown, show keys {Show}, resolver loading {Loading})",
+                           pumped_, state ? state.Value().entries : 0,
+                           state ? state.Value().iconsShown : 0,
+                           state ? state.Value().showKeys : false, brushesLoading_);
+            }
+        }
+
+        if (hudReadyExitFrame_ != 0 && pumped_ == hudReadyExitFrame_) {
+            hudReadyExitRequested_ = true;
+            engine.RequestExit();
+        }
+    }
+
     // HUD가 붙었으면 창 focus를 viewport에 알리고 프레임 입력을 화면 입력에 먼저 보낸 뒤 게임에 줄
     // 사건을 돌려준다(51.6절 "UG2b 세부" — 순서: --ignore-input 비우기 → 시험 주입 → 창 focus
     // 알림 → 거르기). 붙지 않았으면 그대로다. 거르기가 실패하면 그 프레임 사건을 버리고 lost를
@@ -686,6 +759,14 @@ private:
     screen::ScreenHost* screen_ = nullptr;
     CookedTextureLibrary* textures_ = nullptr;
     RenderSceneCaches* sceneCaches_ = nullptr;
+    // 게임 viewport UI 에셋 해석기(선택)와 지난 Update가 읽는 키를 남겼는지다.
+    ui::UiAssetBrushes* brushes_ = nullptr;
+    bool brushesLoading_ = false;
+    // HUD 표시줄 준비 캡처의 준비 프레임(R)·종료 프레임(R + K + 1)이다. 0이면 아직 아니다.
+    uint64 hudReadyFrame_ = 0;
+    uint64 hudReadyExitFrame_ = 0;
+    bool hudReadyExitRequested_ = false;
+    bool hudReadyWarned_ = false;
     input::InputState input_;
     // 게임 HUD(선택)와 게임 입력 거르기, 그 결과 버퍼다.
     SandboxGameHud* hud_ = nullptr;
@@ -1046,9 +1127,11 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     // 붙인다 — 그 뒤 만드는 월드가 연결에 등록된다).
     // 게임 viewport UI(Docs/Design/UiToolkit 51.5절 — 게임 HUD)는 늘 넣는다. 엔진 Subsystem
     // catalog가 없어 호스트가 넣고, LocalPlayer의 PlayerScreenUi와 짝이다(아래).
+    // 입력 아이콘 자료(51.7절 UG3c4c — HUD 동작 표시줄 아이콘)는 쿠킹이 있을 때만 넣는다.
     const EngineSubsystemType withAssets[] = {
         EngineAssetsSubsystemType(), AudioEngineSubsystemType(), RenderSceneEngineSubsystemType(),
-        MakeSubsystemType<EngineSubsystem, GameViewportUiSubsystem>("GameViewportUi")};
+        MakeSubsystemType<EngineSubsystem, GameViewportUiSubsystem>("GameViewportUi"),
+        InputIconSubsystemType()};
     const EngineSubsystemType audioOnly[] = {
         AudioEngineSubsystemType(), RenderSceneEngineSubsystemType(),
         MakeSubsystemType<EngineSubsystem, GameViewportUiSubsystem>("GameViewportUi")};
@@ -1068,6 +1151,9 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     // 게임 월드 렌더 장면 캐시·연결이다(RS0b4d). 월드(엔진 Shutdown)보다 오래 살고 텍스처 목록보다
     // 먼저 부서진다.
     UniquePtr<RenderSceneCaches> sceneCaches;
+    // 게임 viewport UI 에셋 해석기다(UG3c4c — 장면 캐시·텍스처 목록을 빌리므로 그 뒤에 선언해 먼저
+    // 부서진다. 엔진 종료 hook이 먼저 Shutdown한다).
+    UniquePtr<ui::UiAssetBrushes> uiBrushes;
     UniquePtr<RenderSceneConnection> sceneConnection;
     if (options.window) {
         auto created = CreateSandboxWindow(allocator, splash == nullptr);
@@ -1123,6 +1209,14 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         hookOptions.captureAtFrame =
             options.captureFrame != 0 ? options.captureFrame
                                       : (options.frames > 1 ? options.frames - 1 : options.frames);
+    }
+
+    // HUD 표시줄 준비 캡처는 준비된 프레임에 capture 프레임을 정한다(상한은 --frames).
+    const bool hudReadyCapture = options.captureAfterHudReady != 0;
+    if (hudReadyCapture) {
+        hookOptions.captureAtFrame = 0;
+        hookOptions.captureAfterHudReady = options.captureAfterHudReady;
+        hookOptions.hudReadyDeadline = options.frames;
     }
 
 #if SANDBOX_EDITOR_SOURCE
@@ -1279,6 +1373,20 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
                             modules.Services().Find<render::EngineShaderHost>());
                         bridge.AttachSceneCaches(sceneCaches.Get());
                         screenHost->AttachRenderScenes(sceneConnection.Get(), sceneCaches.Get());
+                        // HUD 아이콘·이미지의 쿠킹 텍스처·머티리얼을 UI id로 푼다(UG3c4c).
+                        auto brushes = UniquePtr<ui::UiAssetBrushes>::TryMake(
+                            allocator, allocator, engine.Types(), assets->Manifest(),
+                            textures->Cache(), sceneCaches->Materials(), screenHost->UiRenderer());
+                        if (brushes) {
+                            uiBrushes = Move(brushes.Value());
+                            bridge.AttachUiBrushes(uiBrushes.Get());
+                        } else {
+                            Log::Warning(LogSandboxHost,
+                                         "The HUD asset images are not drawn: the UI asset "
+                                         "resolver could not be made ({Error})",
+                                         ErrorCodeName(brushes.Error()));
+                        }
+
                         if (auto* scenes = engine.GetSubsystem<RenderSceneEngineSubsystem>()) {
                             scenes->Attach(sceneConnection.Get());
                         }
@@ -1371,6 +1479,10 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
 
     if (screenHost && (!capturing || options.hud)) {
         auto made = UniquePtr<SandboxGameHud>::TryMake(allocator, allocator, *window);
+        if (made) {
+            made.Value()->SetAssetResolver(uiBrushes.Get());
+        }
+
         auto shown = made ? made.Value()->Show(engine, client, *screenHost, options.hud)
                           : Result<bool>::Failure(made.Error());
         if (!shown) {
@@ -1418,6 +1530,18 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     }
 
     if (capturing && !WriteScreenCapture(allocator, screenHost.Get(), options.capturePath)) {
+        exitCode = 1;
+    }
+
+    // HUD 표시줄 준비 캡처의 결과다(UG3c4c — 준비되지 않았거나 capture 전에 끝났으면 실패).
+    if (hudReadyCapture && !bridge.HudReadyExitRequested()) {
+        if (bridge.HudReadyFrame() != 0) {
+            Log::Error(LogSandboxHost,
+                       "The HUD action bar was ready at frame {Ready} but the run ended before the "
+                       "capture frame",
+                       bridge.HudReadyFrame());
+        }
+
         exitCode = 1;
     }
 
@@ -3058,8 +3182,16 @@ uint32 CheckHdriSky() noexcept {
 // 게임 HUD 검사(Docs/Design/UiToolkit 51.5절 "Sandbox HUD")의 프레임 수와 표본이다. 배치는
 // UiSampleContent SandboxHud.cpp 상수(UI 단위 — 왼쪽 아래 기준 여백 32, 틀 320×28·안쪽 4, 줄 간격
 // 12, 체력 0.72·기운 0.45)를 GameViewportDpiScale 배율로 픽셀에 옮긴다. 표본은 채운 부분 안이다.
-constexpr uint32 SandboxHudFrames = 30;
+// 프레임 수는 동작 표시줄 준비 gate의 상한이다(UG3c4c — 준비된 프레임의 SandboxHudCaptureAfter
+// 뒤에 찍고 끝난다).
+constexpr uint32 SandboxHudFrames = 240;
+constexpr const char SandboxHudCaptureAfter[] = "2";
 constexpr int32 SandboxHudRegionRadius = 2;
+// 동작 표시줄 준비 Info 줄과 그 뒤 기대 문구다(아이콘이 보이는 실행·`ui.input.show_keys` 거짓
+// 실행).
+constexpr StringView SandboxHudReadyLine = "[Info][Sandbox] The HUD action bar is ready at frame";
+constexpr StringView SandboxHudReadyShown = "2 entries, 2 icons shown";
+constexpr StringView SandboxHudReadyHidden = "2 entries, 0 icons shown";
 // 막대 표본의 UI x(채운 길이 안)와 아래에서 잰 UI y(틀 가운데)다.
 constexpr double SandboxHudHealthX = 36.0 + 312.0 * 0.3;
 constexpr double SandboxHudHealthFromBottom = 32.0 + 40.0 + 14.0;
@@ -3141,10 +3273,70 @@ bool SandboxHudChannelLeads(const double (&channels)[3], usize lead) noexcept {
     return true;
 }
 
+// 동작 표시줄 준비 Info 줄이 있고 그 줄에 expected가 있는지다.
+bool SandboxHudReadyLogged(StringView log, StringView expected) noexcept {
+    const usize at = log.Find(SandboxHudReadyLine, StringComparison::CaseSensitive);
+    if (at == StringView::NotFound) {
+        return false;
+    }
+
+    const StringView rest = log.SliceBytes(at, log.ByteCount() - at);
+    const usize end = rest.Find("\n", StringComparison::CaseSensitive);
+    const StringView line = end == StringView::NotFound ? rest : rest.SliceBytes(0, end);
+    return line.Contains(expected, StringComparison::CaseSensitive);
+}
+
+// CVar `ui.input.show_keys` 거짓이면 동작 표시줄 아이콘이 접히는지 본다(51.7절 UG3c4c — UG3c2·
+// UG3c3 시험이 빌림 때문에 미룬 것): 같은 HUD 자식 실행에 `--set=ui.input.show_keys=false`를 더해
+// 준비 줄이 "2 entries, 0 icons shown"이고 Error 줄이 없는지다. 통과면 참이고, 실패면 자식 출력을
+// 찍는다.
+bool CheckSandboxHudHiddenKeys(StringView root) noexcept {
+    SystemAllocator allocator;
+    String assignment(allocator);
+    String capture(allocator);
+    if (!assignment.TryAppend("--set=asset.cooked_root=") || !assignment.TryAppend(root) ||
+        !capture.TryAppend(root) || !capture.TryAppend("/../../SandboxHudHiddenKeys.png")) {
+        return false;
+    }
+
+    char frames[24];
+    FixedStringBuilder framesText{Span<char>(frames)};
+    (void)framesText.TryAppendFormat("{}", SandboxHudFrames);
+    const platform::ProcessArgument arguments[] = {
+        {"--engine", 8},
+        {"--window", 8},
+        {"--no-splash", 11},
+        {"--frames", 8},
+        {frames, framesText.ByteCount()},
+        {"--graphics=d3d12", 16},
+        {"--ignore-input", 14},
+        {"--fixed-frame-delta", 19},
+        {"--hud", 5},
+        {"--capture", 9},
+        {capture.CStr(), capture.View().ByteCount()},
+        {"--capture-after-hud-ready", 25},
+        {SandboxHudCaptureAfter, 1},
+        {"--set=ui.input.show_keys=false", 30},
+        {assignment.CStr(), assignment.View().ByteCount()}};
+    static char errorText[SelfTestOutputBytes];
+    const ChildRun child = RunChild(arguments, errorText, sizeof(errorText));
+    const bool hidden =
+        child.exited && child.code == 0 &&
+        SandboxHudReadyLogged(child.stderrText, SandboxHudReadyHidden) &&
+        !child.stderrText.Contains(StringView("[Error]"), StringComparison::CaseSensitive);
+    if (!hidden) {
+        printf("%.*s\n", static_cast<int>(child.stderrText.ByteCount()), child.stderrText.Data());
+    }
+
+    return hidden;
+}
+
 // 게임 HUD 검사다(51.5절): TestContent 쿠킹으로 D3D12 창 엔진을 `--hud --capture`로 자식 실행해
 // HUD를 띄웠다는 Info 줄이 있고 Error 줄이 없는지, 캡처의 체력 막대가 빨강·기운 막대가 파랑이고
-// 가운데 조준선이 밝은지 본다. 쿠킹이 없으면 NOT RUN(2), 쿠킹에 HUD가 없으면(낡은 쿠킹) 자식이
-// 실패해 FAIL이다. 실패 수(0·1)를 돌려준다.
+// 가운데 조준선이 밝은지 본다. 동작 표시줄(51.7절 UG3c4c)은 준비
+// gate(`--capture-after-hud-ready`)로 찍고 준비 줄이 "2 entries, 2 icons shown"인지,
+// `ui.input.show_keys` 거짓 자식 실행은 "2 entries, 0 icons shown"인지 본다. 쿠킹이 없으면 NOT
+// RUN(2), 쿠킹에 HUD가 없으면(낡은 쿠킹) 자식이 실패해 FAIL이다. 실패 수(0·1)를 돌려준다.
 uint32 CheckSandboxHud() noexcept {
     SystemAllocator allocator;
     String root(allocator);
@@ -3177,6 +3369,8 @@ uint32 CheckSandboxHud() noexcept {
         {"--hud", 5},
         {"--capture", 9},
         {capture.CStr(), capture.View().ByteCount()},
+        {"--capture-after-hud-ready", 25},
+        {SandboxHudCaptureAfter, 1},
         {assignment.CStr(), assignment.View().ByteCount()}};
     static char errorText[SelfTestOutputBytes];
     const ChildRun child = RunChild(arguments, errorText, sizeof(errorText));
@@ -3192,11 +3386,21 @@ uint32 CheckSandboxHud() noexcept {
                                                  StringComparison::CaseSensitive);
     const bool clean =
         !child.stderrText.Contains(StringView("[Error]"), StringComparison::CaseSensitive);
-    if (!captured || !shown || !clean) {
+    const bool actions = SandboxHudReadyLogged(child.stderrText, SandboxHudReadyShown);
+    if (!captured || !shown || !clean || !actions) {
         printf("  [FAIL] engine host: sandbox HUD run (exit %u, captured %d, HUD log %d, no error "
-               "lines %d — a cook without the HUD needs ui-sample-content and asset-cook)\n%.*s\n",
-               child.code, captured ? 1 : 0, shown ? 1 : 0, clean ? 1 : 0,
+               "lines %d, action bar ready with icons %d — a cook without the HUD needs "
+               "ui-sample-content and asset-cook)\n%.*s\n",
+               child.code, captured ? 1 : 0, shown ? 1 : 0, clean ? 1 : 0, actions ? 1 : 0,
                static_cast<int>(child.stderrText.ByteCount()), child.stderrText.Data());
+        return 1;
+    }
+
+    const bool hiddenKeys = CheckSandboxHudHiddenKeys(root.View());
+    printf("  [%s] engine host: sandbox HUD action bar shows 2 entries with their key icons and "
+           "collapses the icons when ui.input.show_keys is false (D3D12)\n",
+           hiddenKeys ? "PASS" : "FAIL");
+    if (!hiddenKeys) {
         return 1;
     }
 
@@ -3321,6 +3525,12 @@ uint32 RunMaterialShowcaseSelfTest() noexcept {
     const uint32 tunnel = CheckMaterialShowcaseTunnelExposure();
     const uint32 hdri = CheckHdriSky();
     return showcase == 1 || tunnel == 1 || hdri == 1 ? 1u : showcase;
+}
+
+uint32 RunGameHudSelfTest() noexcept {
+    const uint32 hud = CheckSandboxHud();
+    const uint32 input = CheckHudUiOnlyInput();
+    return hud == 1 || input == 1 ? 1u : hud;
 }
 
 uint32 RunEngineHostSelfTest() noexcept {

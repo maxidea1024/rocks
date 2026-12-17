@@ -138,7 +138,7 @@ void BoundActionBarWidget::Connect(ObjectRegistry& objects) noexcept {
             Log::Warning(LogBoundActionBar,
                          "The action bar has no player screen context ({Error}): set an owning "
                          "player with PlayerScreenUi; the bar stays empty",
-                         owning.Error());
+                         ErrorCodeName(owning.Error()));
         }
 
         return;
@@ -163,7 +163,7 @@ void BoundActionBarWidget::Connect(ObjectRegistry& objects) noexcept {
         if (!added || !removed) {
             Log::Warning(LogBoundActionBar,
                          "The action bar could not follow added and removed players: {Error}",
-                         !added ? added.Error() : removed.Error());
+                         ErrorCodeName(!added ? added.Error() : removed.Error()));
         }
     }
 
@@ -175,7 +175,7 @@ void BoundActionBarWidget::Connect(ObjectRegistry& objects) noexcept {
         if (!handle) {
             Log::Warning(LogBoundActionBar,
                          "The action bar could not follow a player's actions: {Error}",
-                         handle.Error());
+                         ErrorCodeName(handle.Error()));
             return;
         }
 
@@ -245,7 +245,7 @@ void BoundActionBarWidget::RequestRebuild() noexcept {
         Log::Warning(LogBoundActionBar,
                      "The action bar could not schedule its rebuild: {Error}; it rebuilds when "
                      "built again",
-                     timer.Error());
+                     ErrorCodeName(timer.Error()));
         return;
     }
 
@@ -266,7 +266,8 @@ void BoundActionBarWidget::OnRebuildFrame() noexcept {
     auto self = objects.ResolveForWrite<BoundActionBarWidget>(access, Handle());
     if (!self) {
         Log::Warning(LogBoundActionBar,
-                     "The action bar could not borrow itself to rebuild: {Error}", self.Error());
+                     "The action bar could not borrow itself to rebuild: {Error}",
+                     ErrorCodeName(self.Error()));
         return;
     }
 
@@ -312,7 +313,7 @@ void BoundActionBarWidget::Rebuild(ObjectRegistry& objects) noexcept {
 
     if (auto reset = ResetEntries(objects); !reset) {
         Log::Warning(LogBoundActionBar, "The action bar could not remove its entries: {Error}",
-                     reset.Error());
+                     ErrorCodeName(reset.Error()));
         return;
     }
 
@@ -368,7 +369,7 @@ void BoundActionBarWidget::Rebuild(ObjectRegistry& objects) noexcept {
             auto entry = CreateEntryInternal(objects, entryClass);
             if (!entry) {
                 Log::Warning(LogBoundActionBar, "The action bar could not create an entry: {Error}",
-                             entry.Error());
+                             ErrorCodeName(entry.Error()));
                 continue;
             }
 
@@ -377,7 +378,7 @@ void BoundActionBarWidget::Rebuild(ObjectRegistry& objects) noexcept {
             if (!button) {
                 Log::Warning(LogBoundActionBar,
                              "The action bar entry is not a bound action button: {Error}",
-                             button.Error());
+                             ErrorCodeName(button.Error()));
                 continue;
             }
 
@@ -386,7 +387,7 @@ void BoundActionBarWidget::Rebuild(ObjectRegistry& objects) noexcept {
                 !set) {
                 Log::Warning(LogBoundActionBar,
                              "The action bar could not show an action on its entry: {Error}",
-                             set.Error());
+                             ErrorCodeName(set.Error()));
             }
         }
     }

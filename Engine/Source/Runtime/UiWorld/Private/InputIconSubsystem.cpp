@@ -299,7 +299,7 @@ void InputIconSubsystem::Start() noexcept {
             Log::Warning(LogInputIcons,
                          "Could not follow InputIcons settings changes: {Error}; reloads are "
                          "ignored",
-                         subscribed.Error());
+                         ErrorCodeName(subscribed.Error()));
         }
     }
 
@@ -379,7 +379,7 @@ void InputIconSubsystem::Rebuild() noexcept {
                 Log::Error(LogInputIcons,
                            "The input icon set {Path} is not in the asset manifest: "
                            "{Error}",
-                           path.View(), id.Error());
+                           path.View(), ErrorCodeName(id.Error()));
             } else {
                 AssetRequest request;
                 request.id = id.Value();
@@ -389,7 +389,7 @@ void InputIconSubsystem::Rebuild() noexcept {
                     slot.failed = true;
                     Log::Error(LogInputIcons,
                                "Could not request the input icon set {Path}: {Error}", path.View(),
-                               ticket.Error());
+                               ErrorCodeName(ticket.Error()));
                 } else {
                     slot.ticket = Move(ticket.Value());
                     slot.pending = true;
@@ -424,7 +424,7 @@ void InputIconSubsystem::Rebuild() noexcept {
             stored.failed = true;
             stored.ticket = LoadTicket{};
             Log::Error(LogInputIcons, "Could not wait for the input icon set {Path}: {Error}",
-                       stored.path.View(), registered.Error());
+                       stored.path.View(), ErrorCodeName(registered.Error()));
         }
     }
 
@@ -454,11 +454,11 @@ void InputIconSubsystem::OnIconSetReady(uint64 serial, Result<AssetLease> lease)
     if (!lease) {
         slot->failed = true;
         Log::Error(LogInputIcons, "Could not load the input icon set {Path}: {Error}",
-                   slot->path.View(), lease.Error());
+                   slot->path.View(), ErrorCodeName(lease.Error()));
     } else if (auto adopted = Adopt(*slot, Move(lease.Value())); !adopted) {
         slot->failed = true;
         Log::Error(LogInputIcons, "Could not read the input icon set {Path}: {Error}",
-                   slot->path.View(), adopted.Error());
+                   slot->path.View(), ErrorCodeName(adopted.Error()));
     }
 
     if (PendingIconSets() == 0) {
@@ -489,7 +489,7 @@ Result<void> InputIconSubsystem::Adopt(InputIconSlot& slot, AssetLease&& lease) 
 
         if (auto diagnosed = value.Diagnose(diagnostics); !diagnosed) {
             Log::Warning(LogInputIcons, "Could not check the input icon set {Path}: {Error}",
-                         slot.path.View(), diagnosed.Error());
+                         slot.path.View(), ErrorCodeName(diagnosed.Error()));
         }
     });
     if (!opened) {
@@ -596,7 +596,7 @@ Result<InputIcon> InputIconSubsystem::FindIn(InputIconSlotList& list,
         });
         if (!opened) {
             Log::Warning(LogInputIcons, "Could not read the input icon set {Path}: {Error}",
-                         slot->path.View(), opened.Error());
+                         slot->path.View(), ErrorCodeName(opened.Error()));
             continue;
         }
 
@@ -610,7 +610,7 @@ Result<InputIcon> InputIconSubsystem::FindIn(InputIconSlotList& list,
                 Log::Warning(LogInputIcons,
                              "The input icon set {Path} could not be resolved as an "
                              "InputIconSet: {Error}",
-                             slot->path.View(), found.Error());
+                             slot->path.View(), ErrorCodeName(found.Error()));
             }
 
             return found;

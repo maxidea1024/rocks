@@ -154,7 +154,17 @@ Result<void> BoundActionButtonWidget::SetRepresentedAction(ObjectRegistry& objec
     // 1).
     const ObjectHandle owner = OwningPlayer();
     const bool other = !player.IsNull() && player != owner;
-    if (name) {
+    // 글꼴 서비스가 없는 트리(Sandbox — FT3 전)는 비지 않은 글자를 그리지 못한다(TextLabelWidget
+    // NotReady). 이름 칸을 비워 두고 아이콘·클릭은 그대로 쓴다(Warning 한 번).
+    const bool canShape = static_cast<bool>(widgets.GetTextShaper());
+    if (name && !canShape && !shaperWarned_) {
+        shaperWarned_ = true;
+        Log::Warning(LogBoundActionButton,
+                     "The action bar button tree has no text shaper; action names are not drawn "
+                     "(set WidgetTree::SetTextShaper on the bar's tree)");
+    }
+
+    if (name && canShape) {
         Text shown = action.displayName.Clone();
         if (other && !shown.IsEmpty()) {
             // 그 플레이어 문맥을 못 찾으면 접두 없이 쓴다("[P0]"을 만들지 않는다 — 34c566519 리뷰
@@ -169,7 +179,7 @@ Result<void> BoundActionButtonWidget::SetRepresentedAction(ObjectRegistry& objec
                 Log::Warning(LogBoundActionButton,
                              "The action bar button could not find the other player ({Error}); "
                              "its action name has no player prefix",
-                             context.Error());
+                             ErrorCodeName(context.Error()));
             }
         }
 
@@ -264,7 +274,7 @@ bool BoundActionButtonWidget::ExecuteRepresentedAction(ObjectRegistry& objects) 
     auto back = container->Back();
     if (!back) {
         Log::Warning(LogBoundActionButton, "The action bar back button could not go back: {Error}",
-                     back.Error());
+                     ErrorCodeName(back.Error()));
         return false;
     }
 

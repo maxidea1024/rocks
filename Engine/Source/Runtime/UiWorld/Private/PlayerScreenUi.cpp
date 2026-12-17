@@ -428,7 +428,7 @@ Result<void> PlayerScreenUi::Initialize(LocalPlayer& player) noexcept {
             Log::Warning(LogPlayerScreenUi,
                          "Could not follow InputIcons settings changes: {Error}; supported "
                          "devices stay as they started",
-                         subscribed.Error());
+                         ErrorCodeName(subscribed.Error()));
         }
     }
 
@@ -893,7 +893,7 @@ void PlayerScreenUi::SyncInputContexts(State& state, PlayerController& controlle
                 Log::Warning(LogPlayerScreenUi,
                              "Could not gather the screen input contexts: {Error}; the applied "
                              "contexts stay as they are",
-                             pushed.Error());
+                             ErrorCodeName(pushed.Error()));
                 return;
             }
         }
@@ -922,7 +922,7 @@ void PlayerScreenUi::SyncInputContexts(State& state, PlayerController& controlle
             !removed && removed.Error() != ErrorCode::NotFound) {
             Log::Error(LogPlayerScreenUi,
                        "Could not remove the screen input context {High}:{Low}: {Error}",
-                       asset.value.high, asset.value.low, removed.Error());
+                       asset.value.high, asset.value.low, ErrorCodeName(removed.Error()));
         }
 
         (void)state.appliedContexts.TryRemoveAt(index - 1);
@@ -968,7 +968,7 @@ void PlayerScreenUi::SyncInputContexts(State& state, PlayerController& controlle
             !reserved) {
             Log::Warning(LogPlayerScreenUi,
                          "Could not record the screen input contexts: {Error}; they are retried",
-                         reserved.Error());
+                         ErrorCodeName(reserved.Error()));
             return;
         }
 
@@ -978,12 +978,14 @@ void PlayerScreenUi::SyncInputContexts(State& state, PlayerController& controlle
                 (void)PlayerScreenFirstWarning(state.failedContexts, wanted.asset);
                 Log::Error(LogPlayerScreenUi,
                            "Could not hold the screen input context {High}:{Low}: {Error}",
-                           wanted.asset.value.high, wanted.asset.value.low, lease.Error());
+                           wanted.asset.value.high, wanted.asset.value.low,
+                           ErrorCodeName(lease.Error()));
             } else if (PlayerScreenFirstWarning(state.warnedContexts, wanted.asset)) {
                 Log::Warning(LogPlayerScreenUi,
                              "The screen input context {High}:{Low} is not resident ({Error}); "
                              "the screen creator keeps it loaded. It is retried",
-                             wanted.asset.value.high, wanted.asset.value.low, lease.Error());
+                             wanted.asset.value.high, wanted.asset.value.low,
+                             ErrorCodeName(lease.Error()));
             }
 
             continue;
@@ -998,7 +1000,8 @@ void PlayerScreenUi::SyncInputContexts(State& state, PlayerController& controlle
                 Log::Error(LogPlayerScreenUi,
                            "Could not change the priority of the screen input context "
                            "{High}:{Low}: {Error}",
-                           wanted.asset.value.high, wanted.asset.value.low, removed.Error());
+                           wanted.asset.value.high, wanted.asset.value.low,
+                           ErrorCodeName(removed.Error()));
                 continue;
             }
 
@@ -1011,12 +1014,14 @@ void PlayerScreenUi::SyncInputContexts(State& state, PlayerController& controlle
                 (void)PlayerScreenFirstWarning(state.failedContexts, wanted.asset);
                 Log::Error(LogPlayerScreenUi,
                            "Could not add the screen input context {High}:{Low}: {Error}",
-                           wanted.asset.value.high, wanted.asset.value.low, added.Error());
+                           wanted.asset.value.high, wanted.asset.value.low,
+                           ErrorCodeName(added.Error()));
             } else if (PlayerScreenFirstWarning(state.warnedContexts, wanted.asset)) {
                 Log::Warning(LogPlayerScreenUi,
                              "Could not add the screen input context {High}:{Low}: {Error}; it "
                              "is retried",
-                             wanted.asset.value.high, wanted.asset.value.low, added.Error());
+                             wanted.asset.value.high, wanted.asset.value.low,
+                             ErrorCodeName(added.Error()));
             }
 
             continue;
@@ -1102,7 +1107,7 @@ void PlayerScreenUi::ApplyViewportInput(const ui::ScreenInputConfig& config,
         if (auto cleared = viewport->ClearUserFocus(player_); !cleared) {
             Log::Warning(LogPlayerScreenUi,
                          "Could not move the player focus to the viewport: {Error}",
-                         cleared.Error());
+                         ErrorCodeName(cleared.Error()));
         }
 
         if (state.removed) {
@@ -1138,7 +1143,7 @@ bool PlayerScreenUi::InjectScreenAction(Guid action) noexcept {
         !pushed) {
         Log::Warning(LogPlayerScreenUi,
                      "Could not queue the injection of screen action {High}:{Low}: {Error}",
-                     action.high, action.low, pushed.Error());
+                     action.high, action.low, ErrorCodeName(pushed.Error()));
         return false;
     }
 
@@ -1201,9 +1206,9 @@ void PlayerScreenUi::ApplyInjections(State& state, ObjectHandle controllerHandle
                            "has no such input action",
                            injection.action.high, injection.action.low);
             } else {
-                Log::Warning(LogPlayerScreenUi,
-                             "Could not inject screen action {High}:{Low}: {Error}",
-                             injection.action.high, injection.action.low, injected.Error());
+                Log::Warning(
+                    LogPlayerScreenUi, "Could not inject screen action {High}:{Low}: {Error}",
+                    injection.action.high, injection.action.low, ErrorCodeName(injected.Error()));
             }
         }
     }
@@ -1269,7 +1274,7 @@ void PlayerScreenUi::SelectRouter(GameViewportUi& viewport) noexcept {
                 if (!router) {
                     Log::Warning(LogPlayerScreenUi,
                                  "Could not create the screen input router: {Error}",
-                                 router.Error());
+                                 ErrorCodeName(router.Error()));
                     continue;
                 }
 
@@ -1277,7 +1282,7 @@ void PlayerScreenUi::SelectRouter(GameViewportUi& viewport) noexcept {
                     Log::Warning(LogPlayerScreenUi,
                                  "Could not share the player input device with a screen "
                                  "router: {Error}",
-                                 shared.Error());
+                                 ErrorCodeName(shared.Error()));
                     continue;
                 }
 
@@ -1288,7 +1293,7 @@ void PlayerScreenUi::SelectRouter(GameViewportUi& viewport) noexcept {
                         Log::Warning(LogPlayerScreenUi,
                                      "Could not add the screen actions to a screen router: "
                                      "{Error}",
-                                     added.Error());
+                                     ErrorCodeName(added.Error()));
                         mapped = false;
                         break;
                     }
@@ -1410,7 +1415,7 @@ void PlayerScreenUi::RefreshActions(State& state) noexcept {
                 Log::Warning(LogPlayerScreenUi,
                              "Could not gather the active screen actions: {Error}; the previous "
                              "list stays until the next sync",
-                             gathered.Error());
+                             ErrorCodeName(gathered.Error()));
                 return;
             }
         }
