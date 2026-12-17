@@ -1,6 +1,6 @@
 ## 20. 배치 저장·복원과 패널 메뉴(ST5a 상세 설계)
 
-ST5a(09장)의 기준이다. 셸(16장)의 주 독 영역 배치를 사용자 폴더에 저장하고 다음 실행에 되살리며, Window 메뉴가 패널 열림 상태와 배치 저장·되돌리기를 보인다. 상태: 개정 8(2026-12-12 — 20.12절 패널 여는 자리 UE 규칙). 개정 6(2026-12-12 — 20.10절 L2 구현 끝, 구현 중 정한 것 반영). 개정 5(20.9절 UE 기본 배치, 20.10절 상태 표시줄 서랍 설계). 개정 3(모르는 탭은 빼고 복원). 개정 1(설계와 ST5a1 구현).
+ST5a(09장)의 기준이다. 셸(16장)의 주 독 영역 배치를 사용자 폴더에 저장하고 다음 실행에 되살리며, Window 메뉴가 패널 열림 상태와 배치 저장·되돌리기를 보인다. 상태: 개정 9(2026-12-17 — 20.10절 10 에셋 편집기 창 상태 표시줄·서랍 줄, MaterialEditor 5.7절 ME1b). 개정 8(2026-12-12 — 20.12절 패널 여는 자리 UE 규칙). 개정 6(2026-12-12 — 20.10절 L2 구현 끝, 구현 중 정한 것 반영). 개정 5(20.9절 UE 기본 배치, 20.10절 상태 표시줄 서랍 설계). 개정 3(모르는 탭은 빼고 복원). 개정 1(설계와 ST5a1 구현).
 
 ### 20.1 확인한 사실
 
@@ -80,6 +80,7 @@ public:
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 9 | 2026-12-17 | 20.10절 10: 에셋 편집기 창은 상태 표시줄·서랍 줄이 있음(창마다 자기 서랍 — MaterialEditor 5.7절 ME1b2·ME1b3), 띄운 패널 창은 없음 |
 | 8 | 2026-12-12 | 패널 여는 자리를 UE 규칙으로(20.12절 STD167–STD169, 단계 L4) — 사용자 지적: Preferences가 뷰포트에 붙음. 열린 탭 앞으로 → 닫힌 자리 되살림 → 새 창 1000×600, Run 끝 떠 있는 탭은 닫힌 채 돌아감 |
 | 7 | 2026-12-12 | 주 툴바 설계·구현(20.11절 STD164–STD166, 단계 L3 완료) — 등록부 메뉴 `Shell.MainToolBar`·`Shell.MainToolBar.Settings`, `ShellToolBar`, File·Play·Settings 셸 항목 |
 | 6 | 2026-12-12 | L2 구현 끝: `PanelDrawer`·`PanelDrawerHost`·`ShellDrawers`, `DrawerDesc::order`, `FinishAnimations`, `SearchBox` 초점 위임, Content Drawer 문구는 Asset Browser 모듈 키 |
@@ -167,7 +168,7 @@ public:
 | L2b | 완료 — `PanelHost`·`PanelContext::host·panel`·`PanelRegistry::Reveal·MakeContent`, `ShellAssetBrowsing` 보기 여럿(`AddProvider`·`NoteActive`·`SetFallbackRevealer`), Asset Browser 연결 | EditorTests `ShellAssetBrowsing_*` 3개·`ShellExtensions_*`·Inspector·Asset Browser 시험 |
 | L2c | 완료 — 셸 서랍(`ShellDrawers`·`PanelDrawer`, 상태 표시줄 `DrawerBar`, Dock in Layout, 명령 둘, 아이콘 `OutputLog.svg`), 기본 배치 판 7, UiToolkit 15장 G7 고침 | self-test `CheckDrawers` 캡처 둘 직접 확인 |
 
-10. **한계·후속**: 서랍 높이 저장(UE `DrawerSizes`)이 없다. 열린 서랍의 단추를 강조하지 않는다(UE는 열린 서랍 단추가 눌린 모양 — 후속). Dock in Layout은 서랍 보기 상태(폴더·검색)를 탭으로 복사하지 않는다. 떠 있는 창(띄운 탭)에는 서랍 줄이 없다(UE는 주요 탭마다 상태 표시줄이 있다 — 에셋 편집기 창 ST12 때 정한다). 서랍 단추에 단축키 글자를 붙이지 않는다(툴팁에 단축키 없음 — 명령 표시 공용 도우미가 생기면 더한다).
+10. **한계·후속**: 서랍 높이 저장(UE `DrawerSizes`)이 없다. 열린 서랍의 단추를 강조하지 않는다(UE는 열린 서랍 단추가 눌린 모양 — 후속). Dock in Layout은 서랍 보기 상태(폴더·검색)를 탭으로 복사하지 않는다. 에셋 편집기 창은 상태 표시줄과 서랍 줄이 있다(창마다 자기 서랍 — MaterialEditor 5.7절, ME1b2 상태 표시줄·ME1b3 서랍). 띄운 패널 창(띄운 탭)은 지금처럼 없다(UE는 주요 탭마다 상태 표시줄이 있다 — 후속). 서랍 단추에 단축키 글자를 붙이지 않는다(툴팁에 단축키 없음 — 명령 표시 공용 도우미가 생기면 더한다).
 
 ### 20.11 주 툴바(L3, 개정 7)
 

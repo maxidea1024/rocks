@@ -10,9 +10,21 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Module/ModuleEntry.h>
 #include <Core/Text/StringView.h>
+#include <Input/InputTypes.h>
 #include <Launch/Application.h>
 
 namespace sandbox {
+
+// 시험용 패드 주입 하나다(`--inject-pad-after-hud-ready N:<button>` — Docs/Design/UiToolkit/
+// 51-Ut5Completion/51.10-Ug6Design.ko.md UG6a 3항): HUD 표시줄 준비 프레임 R 뒤 R+frame번째
+// PumpEvents에 패드 0의 button을 누른 snapshot, 다음 PumpEvents에 놓은 snapshot을 넣는다.
+struct EnginePadInjection {
+    rocks::uint64 frame = 0;
+    rocks::input::GamepadButton button = rocks::input::GamepadButton::South;
+};
+
+// `--inject-pad-after-hud-ready`를 받는 횟수다.
+inline constexpr rocks::usize MaxEnginePadInjections = 8;
 
 // 실행 이름이다(모듈 이름 — Game 타깃 `Sandbox`, 원천 모드 Program 타깃 `SandboxSource`).
 // 충돌 보고 프로그램 이름·로그 호스트 이름·시작 단계 보정 대상 이름이 이것이라 두 실행의 값이
@@ -67,6 +79,9 @@ struct EngineHostOptions {
     // GameOnly로 돌린다(`--hud-ui-only-until-frame N` — Docs/Design/UiToolkit 51.6절 "UG2b 세부").
     // --hud가 있어야 한다.
     rocks::uint64 hudUiOnlyUntilFrame = 0;
+    // 시험용: 화면이 월드를 그리지 않고 HUD만 검정 바탕에 그린다(`--hud-only` — Docs/Design/
+    // UiToolkit/51-Ut5Completion/51.10-Ug6Design.ko.md UG6b 2항). --hud가 있어야 한다.
+    bool hudOnly = false;
     // 시험용: 0이 아니면 이 번째 PumpEvents에서 창 client 크기를 시험 크기(1000×600)로 바꾼다
     // (`--resize-at-frame N` — Docs/Design/Renderer 29.8절 RS6c resize 뒤 대조).
     rocks::uint64 resizeAtFrame = 0;
@@ -91,6 +106,16 @@ struct EngineHostOptions {
     // 하고 captureFrame과 같이 쓰지 않는다(Main이 확인한다). frames는 상한이다 — 그 전에 끝나거나
     // 판정할 수 없거나(장면 연결·머티리얼 없음) 실패한 머티리얼이 있으면 실행 실패(1)다.
     rocks::uint64 captureAfterSupply = 0;
+    // 0이 아니면 HUD 동작 표시줄이 준비된 프레임 R의 이 수만큼 뒤(R + K)에 capture하고 R + K +
+    // 1에서 끝낸다(`--capture-after-hud-ready K` — Docs/Design/UiToolkit/51-Ut5Completion/
+    // 51.07-Ug3Design.ko.md UG3c4c). hud·capturePath·frames가 있어야 하고 captureFrame·
+    // captureAfterSupply와 같이 쓰지 않는다(Main이 확인한다). frames는 상한이다 — 그 전에 준비되지
+    // 않거나 capture 전에 끝나면 실행 실패(1)다.
+    rocks::uint64 captureAfterHudReady = 0;
+    // 시험용 패드 주입이다(앞 padInjectionCount개 — frame이 2 이상씩 오른다. captureAfterHudReady가
+    // 있어야 한다 — Main이 확인한다).
+    EnginePadInjection padInjections[MaxEnginePadInjections] = {};
+    rocks::usize padInjectionCount = 0;
     // Sparks 리터럴 사전 경로다(`--export-sparks-dictionary <path>`, Docs/Design/ScriptRuntime/
     // 24-EI5h.ko.md 28.6절 h2-D4). null이 아니면 엔진을 시작해 첫 프레임 전에 사전(엔진 태그 사전·
     // GameInstance 액션 이름 사전·호스트 설정 문맥)을 쓰고 엔진을 끝낸다(종료 코드 0, 실패 1).
@@ -129,5 +154,10 @@ rocks::uint32 RunEngineHostSelfTest() noexcept;
 // HDRI 하늘 기본 맵 Renderer 28.10.2절, RunEngineHostSelfTest에도 들어 있다). 통과 0, 실패 1,
 // TestContent 쿠킹이 없어 돌지 않았으면 NOT RUN을 찍고 2다.
 rocks::uint32 RunMaterialShowcaseSelfTest() noexcept;
+
+// 게임 HUD 화면 시험만 돈다(`--hud-self-test` — Docs/Design/UiToolkit 51.5절 "Sandbox HUD"·51.6절
+// HUD 입력 모드·51.7절 UG3c4c 동작 표시줄, RunEngineHostSelfTest에도 들어 있다). 통과 0, 실패 1,
+// TestContent 쿠킹이 없어 돌지 않았으면 NOT RUN을 찍고 2다.
+rocks::uint32 RunGameHudSelfTest() noexcept;
 
 } // namespace sandbox

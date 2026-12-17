@@ -5,6 +5,9 @@
 
 namespace rocks::ui {
 
+WidgetTree::WidgetTree(Allocator& allocator) noexcept : namedSlotBindings_(allocator) {
+}
+
 Result<RootRef<Widget>> WidgetTree::ConstructWidget(ObjectRegistry& objects, TypeId type,
                                                     StringView name) noexcept {
     auto id = TryNewGuid();
@@ -51,6 +54,82 @@ Platform WidgetTree::GetPlatform() const noexcept {
 
 ObjectHandle WidgetTree::RootWidget() const noexcept {
     return root_.Handle();
+}
+
+ObjectHandle WidgetTree::NamedSlotContent(StringView slot) const noexcept {
+    for (usize index = 0; index < namedSlotBindings_.Size(); ++index) {
+        if (EqualsIgnoringAsciiCase(namedSlotBindings_[index].slotName.View(), slot)) {
+            return namedSlotBindings_[index].content.Handle();
+        }
+    }
+
+    return ObjectHandle{};
+}
+
+const StructRefArray<WidgetNamedSlotBinding>& WidgetTree::NamedSlotBindings() const noexcept {
+    return namedSlotBindings_;
+}
+
+Result<void> WidgetTree::SetNamedSlotContent(ObjectRegistry& objects, StringView slot,
+                                             ObjectHandle widget) noexcept {
+    if (slot.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const auto access = objects.OwnerAccess();
+    usize found = namedSlotBindings_.Size();
+    for (usize index = 0; index < namedSlotBindings_.Size(); ++index) {
+        if (EqualsIgnoringAsciiCase(namedSlotBindings_[index].slotName.View(), slot)) {
+            found = index;
+            break;
+        }
+    }
+
+    if (widget.IsNull()) {
+        return found == namedSlotBindings_.Size()
+                   ? Result<void>::Success()
+                   : objects.RemoveElementAt(access, Handle(), namedSlotBindings_, found);
+    }
+
+    auto outer = objects.GetOuter(access, widget);
+    if (!outer) {
+        return Result<void>::Failure(outer.Error());
+    }
+
+    if (outer.Value() != Handle()) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    auto content = objects.Resolve<Widget>(access, widget);
+    if (!content) {
+        return Result<void>::Failure(content.Error());
+    }
+
+    if (widget == root_.Handle() || !content.Value().Get().Value()->slot_.Handle().IsNull()) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    for (usize index = 0; index < namedSlotBindings_.Size(); ++index) {
+        if (index != found && namedSlotBindings_[index].content.Handle() == widget) {
+            return Result<void>::Failure(ErrorCode::AlreadyExists);
+        }
+    }
+
+    if (found == namedSlotBindings_.Size()) {
+        auto added = objects.AddElement(access, Handle(), namedSlotBindings_);
+        if (!added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        found = added.Value();
+        if (auto named = namedSlotBindings_[found].slotName.TryAssign(slot); !named) {
+            (void)objects.RemoveElementAt(access, Handle(), namedSlotBindings_, found);
+            return named;
+        }
+    }
+
+    return objects.SetElementReference(access, Handle(), namedSlotBindings_, found,
+                                       namedSlotBindings_[found].content, widget);
 }
 
 Result<void> WidgetTree::SetRoot(ObjectRegistry& objects, ObjectHandle widget) noexcept {

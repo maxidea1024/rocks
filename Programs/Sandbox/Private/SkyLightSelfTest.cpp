@@ -429,6 +429,8 @@ bool AddSkyTestCloudShadow(render::RenderGraph& graph, const SkyRunDesc& desc,
 
     out.maps[0] = black.Value();
     out.maps[1] = black.Value();
+    // 이 시험 capture에는 구름 sky AO 맵이 없다(44.5e절 VC5b — 표본 값 present 0, 1×1 검정).
+    out.skyAo = black.Value();
     if (desc.cloud != nullptr) {
         graphics::TextureDesc mapDesc;
         mapDesc.width = SkyCloudMapSize;
@@ -452,9 +454,10 @@ bool AddSkyTestCloudShadow(render::RenderGraph& graph, const SkyRunDesc& desc,
     }
 
     shader::ShaderFloat4 rows[render::CloudShadowSamplingBufferFloat4Count];
-    render::PackCloudShadowSamplingBuffer(render::ComputeCloudShadowSamplingConstants(
-                                              spaces, lights, directional, 0u, capturePosition),
-                                          rows);
+    render::PackCloudShadowSamplingBuffer(
+        render::ComputeCloudShadowSamplingConstants(spaces, lights, directional, 0u,
+                                                    capturePosition),
+        render::ComputeCloudSkyAoSamplingConstants(nullptr, capturePosition), rows);
     auto sampling = render::UploadFloat4Buffer(graph, Span<const shader::ShaderFloat4>(rows),
                                                "SkyTestCloudShadowSampling");
     if (!sampling) {

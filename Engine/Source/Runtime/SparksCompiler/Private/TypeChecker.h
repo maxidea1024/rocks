@@ -338,6 +338,9 @@ private:
     uint32 OverriddenMember(uint32 function) const noexcept;
     // 재정의 사슬이 엔진 overridable 함수에 닿는지다(엔진이 직접 부르는 진입 본문).
     bool OverridesEngineFunction(uint32 function) const noexcept;
+    // 재정의 사슬이 닿는 엔진 함수 심볼이다(닿지 않으면 NoSymbol — 형식 21 재정의 항목·const 재정의
+    // 문맥, ScriptRuntime 41장 33.8).
+    uint32 OverriddenEngineFunction(uint32 function) const noexcept;
     // `@rpc` 함수의 대상 접두 이름(`Server` 등)이다. 재정의는 기반의 것을 잇는다. RPC가 아니면
     // 빈 글자, 대상을 모르면 "?".
     StringView RpcTarget(uint32 function) const noexcept;

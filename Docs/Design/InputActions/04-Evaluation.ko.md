@@ -56,7 +56,8 @@ API: `AddContext(bundle, priority, ContextOptions)` / `UpdateContext(bundle, for
    - 새로 생긴 Boolean 바인딩의 키가 지금 눌려 있고 `ignorePressedKeysUntilRelease`면, 놓을 때까지 무시한다.
    - 다시 만든 뒤 모든 바인딩에 dt 0으로 모디파이어를 한 번 돌려 상태를 맞춘다(UE :1188-1192).
 7. **사라진 액션**: 바인딩에서 사라진 액션(진행 중 — 상태가 None이 아니거나 이벤트가 있던 것)은 값을 0으로 두고 표에 남긴다. 다음 평가에서 이벤트 없는 액션으로 마무리되어(상태 None) Canceled·Completed를 낸 뒤 지운다(UE `EnhancedPlayerInput.cpp:1171-1200`). 평가 전에 다시 만들기가 또 오면 다시 남긴다(UE도 매번 다시 모은다).
-8. **액션 표**: 설정 원천은 정렬 순 bundle의 `actions`에서 처음 나온 사본이다(키 소비·필터와 무관 — 2.7절). 표 순서는 바인딩이 가리키는 액션(바인딩에 처음 나온 순) → 사라진 액션 → 주입 전용 액션(4.3절 3)이다. chord 색인은 앞쪽만 가리킨다(사라진 액션은 chord 대상이 아니다). 표 색인은 다시 만들 때와 평가 끝 정리(사라진 액션·놓인 주입 전용 액션을 지움)에서 바뀐다. chord 상태 작업 배열(앞쪽 칸 수)은 다시 만들 때 할당한다(평가 무할당 — 4.6절).
+8. **바인딩 세대**: 다시 만들기가 성공할 때마다 `BindingRevision()`(`uint64`, 처음 0)이 1 오른다(IA11 — UE `ControlMappingsRebuiltDelegate` 대용 — 다시 만들면 표시를 세우고(`EnhancedInputSubsystemInterface.cpp:1202`) 그 틱 끝에 한 번 알린 뒤 내린다(`:1286-1294`, `EnhancedInputSubsystems.cpp:135-138`)). 컨텍스트 추가·제거·갱신, 프로필·사용자 설정(리바인딩) 변경, 즉시 다시 만들기가 모두 이 길이다. 실패한 다시 만들기(이전 목록이 남음)는 올리지 않는다. 읽는 쪽은 값을 기억해 두고 달라졌는지 본다(UE는 그 틱에 다시 만들었으면 한 번 알린다 — IAD19).
+9. **액션 표**: 설정 원천은 정렬 순 bundle의 `actions`에서 처음 나온 사본이다(키 소비·필터와 무관 — 2.7절). 표 순서는 바인딩이 가리키는 액션(바인딩에 처음 나온 순) → 사라진 액션 → 주입 전용 액션(4.3절 3)이다. chord 색인은 앞쪽만 가리킨다(사라진 액션은 chord 대상이 아니다). 표 색인은 다시 만들 때와 평가 끝 정리(사라진 액션·놓인 주입 전용 액션을 지움)에서 바뀐다. chord 상태 작업 배열(앞쪽 칸 수)은 다시 만들 때 할당한다(평가 무할당 — 4.6절).
 
 ### 4.3 평가 한 번(`Evaluate(const InputState&, const ActionEvalContext&)`)
 
@@ -90,6 +91,7 @@ UE `EnhancedPlayerInput.cpp:488-717` 순서와 같다.
    - 직전 평가에도 주입되었으면 Held, 아니면 Actuated다. 이번에 다시 주입하지 않은 액션은 값 0으로 한 번 평가한다(놓기).
    - 연속 주입(`StartContinuousInjection`·`UpdateContinuousInjection`·`StopContinuousInjection`)은 평가마다 다시 주입한다.
    - 주입의 트리거·모디파이어 상태는 (액션, 주입 트리거·모디파이어 종류 열)마다 평가기가 둔다(4.6절). 매개변수는 마지막으로 넘긴 값이다.
+   - `InjectValue(const Guid& actionId, value)`(IA11): 표에 있는 액션의 id 판이다(트리거·모디파이어 없음 — UE CommonUI `InjectEnhancedInputForAction`이 `InjectInputForAction(Action, Value, {}, {})`로 부르는 꼴, `CommonUITypes.cpp:363-372`, `UIActionRouterTypes.cpp:869-877`). 표의 설정을 쓰고 뜻은 액션 판과 같다. 0 id는 `InvalidArgument`, 표에 없으면 `NotFound`(설정을 모르므로 주입 전용 항목을 만들 수 없다), 할당 실패는 `OutOfMemory`이고 셋 다 상태가 그대로다.
    - 주입은 넘긴 설정과 트리거·모디파이어를 검증한다(2.7절 규칙 — 실패면 `InvalidArgument`). 할당 실패는 `OutOfMemory`이고 상태는 그대로다. 놓기 평가는 트리거·모디파이어 없이 값 0이다(UE :640-650).
 4. **액션 마무리**: 이번 평가에 이벤트(바인딩·주입)가 있었던 액션만 한다(UE :671-717). 없던 액션은 상태 None이고 액션 트리거를 돌리지 않는다.
    1. 액션 모디파이어를 적용한다.
@@ -101,6 +103,7 @@ UE `EnhancedPlayerInput.cpp:488-717` 순서와 같다.
    - 사라진 액션(4.2절 7)은 바인딩이 없으므로 이벤트 없는 액션으로 마무리된다.
 5. **결과**:
    - `ActionState(actionId)` → `ActionStateView`: 값·트리거 상태·이번 이벤트·경과/Triggered 시간, 표에 있는지다. 표에 없는 액션은 빈 상태다.
+   - `ActionSettings(actionId)` → `const InputActionSettings*`(IA11): 표에 있는 액션(바인딩이 가리키는 액션·사라진 액션·주입 전용 액션)의 설정 사본이다. 없으면 null이다. 포인터는 `PlayerActionInput`의 다음 비const 호출(컨텍스트·설정 변경, 다시 만들기, 평가, 전달 뒤 정리, 주입, flush)까지 유효하다 — 읽는 쪽은 그 안에서 필요한 칸(설명·`mappingSettings.metadata`)을 복사해 둔다.
    - `Events()` → `ActionEventRecord` 목록: 이번 평가에 이벤트가 있는 액션마다 (액션 id, ActionEvent, 값, 경과·Triggered 시간)이다. 액션 표 순서(바인딩에 처음 나온 순 → 사라진 액션 → 주입 전용)다.
    - `ChordDependencies()`: 다시 만들 때 모은 (chord 트리거를 가진 액션, 그 대상 액션) 짝이다(4.4절·5.1절 전달 억제용 — UE `DependentChordActions`).
 6. **전달 뒤**(`FinishDispatch()` — 전달을 마친 쪽이 부른다. 안 부르면 다음 `Evaluate`가 처음에 한다, UE :455-480):

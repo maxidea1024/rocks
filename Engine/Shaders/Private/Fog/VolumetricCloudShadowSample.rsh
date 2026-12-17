@@ -5,6 +5,9 @@
 // 없는 광원(있음 0)은 광학 깊이 0·투과율 1이다. CPU 참조는 Renderer/VolumetricCloudShadow.h SampleVolumetricCloudShadow다.
 // CLOUD_SHADOW_SAMPLING_BUFFER(float4 buffer 이름)를 정의하면 상수 대신 같은 값을 올린 buffer를 읽는다(44.5d절 VC4b4 —
 // GLES uniform 상한을 넘는 볼륨 안개 LightScattering, C++ PackCloudShadowSamplingBuffer 배치).
+// CLOUD_SKY_AO_MAP을 정의하면 구름 sky AO 맵 표본(Renderer 44.5e절 VC5b — SampleCloudSkyAoTransmittance)을 연다: 파라미터 구조체의
+// cloudSkyAoMap(짝 샘플러 cloudSkyAoMapSampler)과, buffer가 아니면 공유 slot CloudSkyAoSampling 상수
+// (/Engine/Generated/RendererShaders/CloudSkyAoSamplingConstants.rsh)를 먼저 선언해야 한다.
 #pragma once
 
 #if defined(CLOUD_SHADOW_SAMPLING_BUFFER)
@@ -29,6 +32,24 @@ float4 CloudShadowSamplingOf(uint light) {
 float4 CloudShadowLightsValue() {
     return CLOUD_SHADOW_SAMPLING_BUFFER[CloudShadowSamplingBufferLights];
 }
+
+#if defined(CLOUD_SKY_AO_MAP)
+// sky AO 칸 번호다(행렬의 행 넷, 표본 — C++ CloudShadowSamplingBufferSkyAo*와 같다).
+static const uint CloudShadowSamplingBufferSkyAoMatrix = 11u;
+static const uint CloudShadowSamplingBufferSkyAoSampling = 15u;
+
+// translated → sky AO 맵 clip 행렬이다.
+float4x4 CloudSkyAoTranslatedToClip() {
+    const uint base = CloudShadowSamplingBufferSkyAoMatrix;
+    return float4x4(CLOUD_SHADOW_SAMPLING_BUFFER[base], CLOUD_SHADOW_SAMPLING_BUFFER[base + 1u],
+                    CLOUD_SHADOW_SAMPLING_BUFFER[base + 2u], CLOUD_SHADOW_SAMPLING_BUFFER[base + 3u]);
+}
+
+// (far km, 있음, 0, 0)이다.
+float4 CloudSkyAoSamplingValue() {
+    return CLOUD_SHADOW_SAMPLING_BUFFER[CloudShadowSamplingBufferSkyAoSampling];
+}
+#endif
 #else
 float4x4 CloudShadowTranslatedToClip(uint light) {
     return light == 0u ? cloudShadowTranslatedToClip0 : cloudShadowTranslatedToClip1;
@@ -41,6 +62,16 @@ float4 CloudShadowSamplingOf(uint light) {
 float4 CloudShadowLightsValue() {
     return cloudShadowLights;
 }
+
+#if defined(CLOUD_SKY_AO_MAP)
+float4x4 CloudSkyAoTranslatedToClip() {
+    return cloudSkyAoTranslatedToClip;
+}
+
+float4 CloudSkyAoSamplingValue() {
+    return cloudSkyAoSampling;
+}
+#endif
 #endif
 
 // km → m다.
@@ -81,6 +112,23 @@ float SampleCloudShadowOpticalDepth(uint light, float3 translated) {
 float SampleCloudShadowTransmittance(uint light, float3 translated) {
     return saturate(exp(-SampleCloudShadowOpticalDepth(light, translated)));
 }
+
+#if defined(CLOUD_SKY_AO_MAP)
+// 구름 sky AO 투과율 saturate(exp(−광학 깊이))다(Renderer 44.5e절 VC5b — UE SkyAtmosphere.usf:734–738 GetCloudVolumetricShadow,
+// 세기 lerp 없음 — 맵 값에 세기가 있다). 맵이 없으면(있음 0) 1이다. CPU 참조는 Renderer/VolumetricCloudShadow.h
+// SampleVolumetricCloudShadow(sky AO 맵)다.
+float SampleCloudSkyAoTransmittance(float3 translated) {
+    float transmittance = 1.0;
+    const float4 sampling = CloudSkyAoSamplingValue();
+    if (sampling.y > 0.0) {
+        const float3 clip = CloudShadowSampleClip(CloudSkyAoTranslatedToClip(), translated);
+        const float3 texel = cloudSkyAoMap.SampleLevel(cloudSkyAoMapSampler, clip.xy, 0.0).rgb;
+        transmittance = saturate(exp(-CloudShadowSampleOpticalDepthOf(texel, clip.z, sampling.x)));
+    }
+
+    return transmittance;
+}
+#endif
 
 // 대표 directional 광원(view directional 번호 0)의 구름 그림자다(Renderer 44.5d절 VC4b3b·VC4b4 — UE
 // SelectedForwardDirectionalLightProxy가 대기 광원이고 맵이 있고 표면 강도 > 0일 때). 대표 맵 번호

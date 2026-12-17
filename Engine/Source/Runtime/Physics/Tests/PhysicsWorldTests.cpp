@@ -126,6 +126,11 @@ struct NullScene final : PhysicsScene {
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
+    Result<void> ReplaceHeightfield(PhysicsBodyHandle, ObjectHandle, usize,
+                                    SharedPtr<HeightfieldData>) noexcept override {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
     void SetBodyNotifyContacts(PhysicsBodyHandle, bool) noexcept override {
     }
 

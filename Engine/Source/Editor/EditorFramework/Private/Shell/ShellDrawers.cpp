@@ -126,13 +126,18 @@ Result<void> ShellDrawers::AddPanelDrawer(StringView panel, PanelDrawer& drawer)
             Log::Warning(LogEditorFramework,
                          "Drawer '{Drawer}' also reveals assets; '{Current}' keeps that role",
                          drawer.id, assets_->id.View());
-        } else if (browsing_ != nullptr) {
+        } else {
+            // Content Drawer 토글 대상이다. 대체 보이기는 찾아가기가 있을 때만(주 창) 건다
+            // (MaterialEditor 5.7절 ME1b3a 세부 2 — 에셋 편집기 창은 걸지 않는다).
             assets_ = target;
-            browsing_->SetFallbackRevealer(
-                ShellAssetBrowsing::FallbackRevealer::CreateLambda([self]() noexcept {
-                    return self->assets_ != nullptr ? self->Reveal(self->assets_->id.View())
-                                                    : Result<void>::Failure(ErrorCode::NotFound);
-                }));
+            if (browsing_ != nullptr) {
+                browsing_->SetFallbackRevealer(
+                    ShellAssetBrowsing::FallbackRevealer::CreateLambda([self]() noexcept {
+                        return self->assets_ != nullptr
+                                   ? self->Reveal(self->assets_->id.View())
+                                   : Result<void>::Failure(ErrorCode::NotFound);
+                    }));
+            }
         }
     }
 

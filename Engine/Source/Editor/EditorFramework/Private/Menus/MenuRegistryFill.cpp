@@ -201,9 +201,10 @@ Result<void> MenuRegistry::Fill(StringView menu, ui::MenuBuilder& builder,
                 builder.AddEntry(entry->label, ForwardAction(entry), entry->shortcut);
                 break;
             case MenuEntryKind::Command:
+                // 항목 글이 있으면 명령 글 대신이다(STD76 — UE LabelOverride).
                 if (const ui::CommandList* commands = FindEntryCommands(menu, *entry, context)) {
                     builder.AddCommand(entry->command, *commands, entry->action.check,
-                                       entry->action.icon);
+                                       entry->action.icon, entry->label);
                 }
 
                 break;
@@ -294,7 +295,7 @@ Result<void> MenuRegistry::FillToolBar(StringView menu, ui::ToolBarBuilder& buil
                 }
 
                 builder.AddCommand(entry->command, *commands, entry->action.check,
-                                   entry->action.icon);
+                                   entry->action.icon, entry->label);
                 continue;
             }
 

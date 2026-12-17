@@ -1,4 +1,5 @@
 #include <ReflectionTestFixtures/ScriptExposureFixture.generated.h>
+#include <ReflectionTestFixtures/ScriptOverrideFixture.generated.h>
 #include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
 #include <Core/Error.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -16,8 +17,11 @@
 // 시험이다 — 컴파일러가 놓친 쓰기도 host가 막는지 본다.
 using namespace rocks;
 using namespace rocks::test::script_runtime;
+using reflection_fixture::IScriptOverrideQuiet;
 using reflection_fixture::ScriptExposurePair;
 using reflection_fixture::ScriptExposureTarget;
+using reflection_fixture::ScriptOverrideBase;
+using reflection_fixture::ScriptOverrideQuiet;
 namespace script_exposure_tests_file {
 
 namespace {
@@ -211,6 +215,110 @@ TEST(ScriptExposure_RefusesUnexposedBindings) {
             request.initialized = entry.initialized;
             REQUIRE(!request.getter.IsZero());
             Expect(host, request, entry.error, entry.expected, allocator);
+        }
+
+        REQUIRE(registry.Shutdown(access));
+    }
+
+    REQUIRE(registration.Unregister());
+    REQUIRE(types.Shutdown());
+}
+
+// 재정의 가능 함수(ScriptOverridable — 노출 포함, 40장 e10-D1)는 ScriptCallable 없이 묶인다. IR-D14
+// 재정의는 클래스 owner와 interface 함수 ID로 묶이고, interface 함수에 노출 표지가 없어도 클래스
+// override의 표지로 받는다(41장 33.8.7). interface 자신을 owner로 주면 그 함수의 표지만 본다.
+TEST(ScriptExposure_OverridableFunctionsBind) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration registration(types, allocator);
+    REQUIRE(generated::ReflectionTestFixtures::RegisterModuleTypes(registration));
+    {
+        ObjectRegistry registry(allocator, types, {0x5346, 1});
+        const ObjectAccessContext access = registry.OwnerAccess();
+        ScriptHost host(allocator, registry, access);
+        auto ping = types.FindFunctionByName(TypeIdOf<ScriptOverrideBase>(), "Ping");
+        auto whisper = types.FindFunctionByName(TypeIdOf<IScriptOverrideQuiet>(), "Whisper");
+        REQUIRE(ping);
+        REQUIRE(whisper);
+        sparks::VmBindRequest request;
+        request.kind = sparks::BytecodeRefKind::NativeFunction;
+        request.owner = StableOf(TypeIdOf<ScriptOverrideBase>());
+        request.name = "ScriptOverrideBase.Ping";
+        request.descriptor = "x,i32>void";
+        request.id = StableOf(ping.Value().Schema().id);
+        Expect(host, request, ErrorCode::None, {}, allocator);
+
+        request.owner = StableOf(TypeIdOf<ScriptOverrideQuiet>());
+        request.name = "ScriptOverrideQuiet.Whisper";
+        request.descriptor = "x,i32>i32";
+        request.id = StableOf(whisper.Value().Schema().id);
+        Expect(host, request, ErrorCode::None, {}, allocator);
+
+        request.owner = StableOf(TypeIdOf<IScriptOverrideQuiet>());
+        request.name = "IScriptOverrideQuiet.Whisper";
+        Expect(host, request, ErrorCode::InvalidArgument,
+               "the engine function is not exposed to scripts (ScriptCallable)", allocator);
+        REQUIRE(registry.Shutdown(access));
+    }
+
+    REQUIRE(registration.Unregister());
+    REQUIRE(types.Shutdown());
+}
+
+// IR-D14 호출(41장 33.8.10 리뷰 S5): 클래스 owner와 interface 함수 ID로 묶은 호출이 interface
+// 함수 handle의 thunk를 거쳐 클래스의 C++ 구현에 닿는다.
+TEST(ScriptExposure_InterfaceOverrideCalls) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration registration(types, allocator);
+    REQUIRE(generated::ReflectionTestFixtures::RegisterModuleTypes(registration));
+    {
+        ObjectRegistry registry(allocator, types, {0x5346, 2});
+        const ObjectAccessContext access = registry.OwnerAccess();
+        StringBuilder<SchemaBytes> schema(allocator);
+        REQUIRE(ExpandSchema(types, {},
+                             R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
+{ "name": "Quiet", "id": @{ScriptOverrideQuiet}, "kind": "object", "scriptExtensible": true, "functions": [
+  { "name": "Whisper", "id": @{IScriptOverrideQuiet:Whisper}, "parameters": [ { "name": "value", "type": "int32" } ], "returns": "int32" } ] }
+] })",
+                             schema));
+        Compiled compiled(allocator);
+        const sparks::BytecodeModule* module =
+            compiled.Build(schema.View(), R"(class Listener : Quiet {
+    fn Use(): int32 {
+        return Whisper(4);
+    }
+}
+)");
+        if (module == nullptr) {
+            FailWith("compile", compiled.FirstDiagnostic());
+        }
+
+        REQUIRE(module);
+        {
+            ScriptRuntime runtime(allocator, registry, access);
+            StringBuilder<256> reason(allocator);
+            auto linked = runtime.AddModule(*module, reason);
+            if (!linked) {
+                FailWith("link", reason.View());
+            }
+
+            REQUIRE(linked);
+            auto quiet = registry.NewObject<ScriptOverrideQuiet>(
+                access, TypeIdOf<ScriptOverrideQuiet>(), {}, {});
+            REQUIRE(quiet);
+            sparks::VmCallResult init;
+            auto instance = runtime.Session().CreateInstance(
+                runtime.Host().ToVm(quiet.Value().Handle()).Value(), *linked.Value(), 0, init);
+            REQUIRE(instance);
+            REQUIRE(instance.Value() != sparks::NoBytecodeIndex);
+            auto called =
+                runtime.Session().Call(instance.Value(), *linked.Value(),
+                                       FunctionNamed(*module, "Listener.Use"), {}, {}, {});
+            REQUIRE(called);
+            CHECK(called.Value().outcome == sparks::VmOutcome::Returned);
+            CHECK(static_cast<int32>(runtime.Session().Execution().ReturnedSlots()[0]) == 5);
+            runtime.Session().DetachAll();
         }
 
         REQUIRE(registry.Shutdown(access));

@@ -62,22 +62,65 @@ bool SameSummary(const StatusBarProgressSummary& a, const StatusBarProgressSumma
 ShellProgress::ShellProgress(Allocator& allocator, EditorNotifications& notifications,
                              StatusBarProgressArea* statusBar) noexcept
     : allocator_(allocator), notifications_(notifications), statusBar_(statusBar),
-      snapshot_(allocator), model_(allocator), kept_(allocator) {
+      added_(allocator), snapshot_(allocator), model_(allocator), kept_(allocator) {
 }
 
 ShellProgress::~ShellProgress() noexcept {
     if (statusBar_ != nullptr) {
         statusBar_->ClearTaskSource();
     }
+
+    for (StatusBarProgressArea* area : added_) {
+        area->ClearTaskSource();
+    }
 }
 
 void ShellProgress::Initialize() noexcept {
     if (statusBar_ != nullptr) {
-        statusBar_->SetTaskSource(StatusBarProgressArea::TaskSource::CreateLambda(
-                                      [this]() noexcept { return model_.BackgroundTasks(); }),
-                                  StatusBarProgressList::CancelAction::CreateLambda(
-                                      [this](ProgressTaskId id) noexcept { CancelTask(id); }));
+        AttachTaskSource(*statusBar_);
     }
+}
+
+Result<void> ShellProgress::AddStatusBar(StatusBarProgressArea& area) noexcept {
+    if (&area == statusBar_) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    for (const StatusBarProgressArea* added : added_) {
+        if (added == &area) {
+            return Result<void>::Failure(ErrorCode::AlreadyExists);
+        }
+    }
+
+    if (auto pushed = added_.TryPushBack(&area); !pushed) {
+        return pushed;
+    }
+
+    // 새 창도 지금 상태를 바로 보인다(다음 요약 변화를 기다리지 않는다).
+    AttachTaskSource(area);
+    area.Apply(applied_);
+    area.UpdateList(model_.BackgroundTasks());
+    return Result<void>::Success();
+}
+
+void ShellProgress::RemoveStatusBar(StatusBarProgressArea& area) noexcept {
+    for (usize at = 0; at < added_.Size(); ++at) {
+        if (added_[at] == &area) {
+            area.ClearTaskSource();
+            (void)added_.TryRemoveAt(at);
+            return;
+        }
+    }
+
+    Log::Warning(LogEditorFramework,
+                 "A status bar progress area that was not added cannot be removed; it is ignored");
+}
+
+void ShellProgress::AttachTaskSource(StatusBarProgressArea& area) noexcept {
+    area.SetTaskSource(StatusBarProgressArea::TaskSource::CreateLambda(
+                           [this]() noexcept { return model_.BackgroundTasks(); }),
+                       StatusBarProgressList::CancelAction::CreateLambda(
+                           [this](ProgressTaskId id) noexcept { CancelTask(id); }));
 }
 
 bool ShellProgress::Pull() noexcept {
@@ -113,6 +156,10 @@ bool ShellProgress::Pull() noexcept {
         statusBar_->UpdateList(model_.BackgroundTasks());
     }
 
+    for (StatusBarProgressArea* area : added_) {
+        area->UpdateList(model_.BackgroundTasks());
+    }
+
     for (const ProgressFailureNotice& failure : model_.Failures()) {
         Notify(failure);
     }
@@ -123,6 +170,10 @@ bool ShellProgress::Pull() noexcept {
 void ShellProgress::ApplyStatusBar(const StatusBarProgressSummary& summary) noexcept {
     if (statusBar_ != nullptr) {
         statusBar_->Apply(summary);
+    }
+
+    for (StatusBarProgressArea* area : added_) {
+        area->Apply(summary);
     }
 }
 

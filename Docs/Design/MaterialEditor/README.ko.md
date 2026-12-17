@@ -1,6 +1,6 @@
 # 머티리얼 에디터(MaterialEditor) 설계
 
-기준일: 2026-12-17, 개정 3. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
+기준일: 2026-12-17, 개정 9. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
 
 기준은 UE 5.8 Material Editor(`ED/MaterialEditor`)다. 목표는 UE와 같은 수준으로 실제 머티리얼을 만들 수 있는 편집기다. 축소하지 않는다(사용자 결정 2026-12-13). 화면 모양은 UE 구성을 따르되, 노드 그래프 그림은 NodeGraphProcessor처럼 깔끔하게 정돈한다(사용자 지시 2026-12-13, 3장).
 
@@ -44,3 +44,9 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | 1 | 2026-12-13 | 첫 초안. 사용자 지시(툴바 없음·실사용 불가 지적, NodeGraphProcessor 수준의 정돈, UE 5.8 구성 — 왼쪽 미리보기·가운데 그래프·오른쪽 인스펙터·아래 통계)로 머티리얼 에디터를 NG7 뒤에서 앞당겼다 |
 | 2 | 2026-12-16 | 교차 리뷰(2026-12-13) 반영 — 5장 대기 목록을 1–4장에 녹이고 지움. Stats·Platform Stats 탭 이름과 토글 정정, Home = `RecenterEditor`, Viewport 구성(UI 미리보기·"Shaders: N"·툴바), 섞인 선택 Details, 탭 이름 Parameters·Overview, 창 1000×600(UE), 창 메뉴 막대, `SetOpener` 철회 → STD148 등록 + 공개 에셋 편집기 host, GraphEditing 소유, Inspector struct 값 대상, 저장 전 참조 맞춤, 새 머티리얼, `/Game` 저장 왕복, ME0 범위와 대체되는 NodeGraph 결정, 연결선 흰색 고정, 단계 선행·비동기 gate, 권장 항목 단계 배정, 창 상태 표시줄 |
 | 3 | 2026-12-17 | ME0 완료(NodeGraph 11.4.10절, a061552ec). 5장 ME1 세부(리뷰 반영) — ME1a 기반(DockManager `SetHideTabWell`·선택 키 `hideTabWell`·탭 문맥 메뉴 "Hide Tabs", 셸 소유 `AssetPreSaveHooks`·의존 패키지는 열어 둠, `GraphEditing::CloseSessions`, 셸 `GraphCommands`·`GraphEditing` 소유, `EditorAssetSession::CreateAsset`), ME1b 공개 host(`RegisterAssetEditor`·창 틀·주 창과 같은 상태 표시줄·창마다 서랍·명령 항목 메뉴·Find in Asset Browser Ctrl+B·배치 `AssetEditor-<name>`), ME1c `EditorMaterial`(`MaterialCookCatalog` 재사용·지연 생성, 왼쪽 기둥 1:1, self-test 대상 옮김), ME1d 시험 텍스처·머티리얼 임포트·`/Game` 왕복. Inspector 숨길 필드 철회(노출 필드만 보이는 사실), Save As는 ME1에 넣지 않음 |
+| 4 | 2026-12-17 | ME1a 완료(ba2030791). 5장 ME1b를 하위 단계 ME1b1–ME1b3으로 나눔(5.7절 끝·5.10절), 공통 툴바 묶음 이름 `CommonActions`·Find in Asset Browser 명령 글(UE 이름) |
+| 5 | 2026-12-17 | ME1b1 완료(9c04d0293). ME1b2를 ME1b2a(host·메뉴 막대·명령)·ME1b2b(툴바·상태 표시줄)로 나눔, ME1b2 세부(5.7절 — 대표 객체 타입으로 편집기 고르기, 등록 목록·`AssetEditorListener`, 기본 공장, 창 공장 주입, 메뉴 등록과 Window·Tools·Help 부모, 명령 항목 글 바꾸기, 창 명령 목록은 공장이 만들어 `AssetEditorContent::commands`로 돌려줌) |
+| 6 | 2026-12-17 | ME1b2a 완료(5.7절 표). `AssetEditorDesc::name`은 `StringView`(등록부가 복사), 이름 중복은 타입이 달라도 AlreadyExists(5.7절 세부 2), release 때 공장 명령 목록을 창 Application에서 뗌 |
+| 7 | 2026-12-17 | ME1b2b 세부(5.7절 — 툴바 메뉴 `AssetEditor.DefaultToolBar` CommonActions, `ShellMenuToolBar`, `BuildShellStatusBar` 옮김, `ShellProgress` 영역 여럿, host Attach 재료). ME1b2b 완료 — Browse 뒤 구분선은 묶음 구분선이 맡음, 새 창 영역은 마지막으로 당긴 요약, `Shell.StatusBar.ToolBar`는 Attach 전 등록 |
+| 8 | 2026-12-17 | ME1b3을 ME1b3a(창마다 서랍 — 서랍 자리 목록, `ShellDrawers` 선택화, host `Services`)·ME1b3b(`displayName`, Window 탭 목록 동적 묶음, 배치 `EnableLayoutFiles`·release 직전 저장)로 나눔(5.7절 ME1b3 세부). ME1b3a 완료 — 서랍 재료 하나만이면 InvalidArgument, 주 창 자리는 늘 첫 자리, 서랍 층 공용 상수 |
+| 9 | 2026-12-17 | ME1b3b 구현 결정(5.7절 ME1b3 세부 11): 편집기 이름 한도 52바이트(배치 이름 한도 안), LayoutFile은 편집기 메뉴 기록에 늦게 만듦, `UserLayoutsDirectory` 공용, 창 entry가 표시 이름 복제, 탭 항목은 id 복사. ME1b3b 완료(ME1b 끝) — 탭 항목·묶음은 내용을 놓지 않은 창만, 등록이 빠지면 배치 파일을 놓음, 복원 호출 실패 창은 저장 안 함 |

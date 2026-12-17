@@ -1,5 +1,6 @@
 #include "SandboxGameHud.h"
 
+#include "SandboxMenuScreens.h"
 #include "ScreenHost.h"
 
 #include <AssetRuntime/AssetManager.h>
@@ -15,7 +16,16 @@
 #include <UiWidget/Core/WidgetAsset.h>
 #include <Gameplay/LocalPlayer.generated.h>
 #include <Gameplay/LocalPlayer.h>
+#include <InputActions/InputContext.generated.h>
+#include <UiScreens/Screen.generated.h>
+#include <UiScreens/ScreenInputRouter.h>
+#include <UiScreens/ScreenStackWidget.generated.h>
+#include <UiWidget/Core/WidgetTree.generated.h>
+#include <UiWorld/ActionIconWidget.generated.h>
+#include <UiWorld/BoundActionBarWidget.generated.h>
+#include <UiWorld/BoundActionButtonWidget.generated.h>
 #include <UiWorld/GameViewportUiSubsystem.h>
+#include <UiWorld/InputIconSubsystem.h>
 #include <UiWorld/PlayerScreenUi.h>
 
 namespace sandbox {
@@ -26,6 +36,13 @@ inline constexpr LogCategory LogSandboxHud{"Sandbox.Hud"};
 
 // HUD 동기 로드 위치 이름이다(AssetManager::LoadBlocking site).
 constexpr const char SandboxHudLoadSite[] = "Sandbox HUD";
+constexpr const char SandboxHudContextLoadSite[] = "Sandbox HUD input context";
+// 견본 단추의 아이콘 하위 Widget 이름이다(BoundActionButtonWidget 기본 트리 — 51.7절 UG3c 2항).
+constexpr StringView SandboxHudActionIconName = "actionIcon";
+// 화면 스택 등록 layer다(HUD 화면 하나뿐).
+constexpr int32 SandboxHudScreensLayer = 0;
+// 견본 화면 입력 context 우선순위다.
+constexpr int32 SandboxHudContextPriority = 0;
 
 // 첫 LocalPlayer와 지금 World다(없으면 빈 handle·null).
 struct SandboxHudOwner {
@@ -133,6 +150,13 @@ Result<bool> SandboxGameHud::Show(Engine& engine, GameInstanceClient& client,
         return Result<bool>::Failure(ErrorCode::NotFound);
     }
 
+    // 동작 표시줄 견본(51.7절 UG3c4c): 화면 스택·표시줄·입력 에셋을 찾는다(낡은 쿠킹이면 HUD
+    // 경로가 없을 때와 같은 규칙).
+    auto prepared = PrepareActions(engine, manager, instance.Value().Handle(), required);
+    if (!prepared || !prepared.Value()) {
+        return prepared;
+    }
+
     if (auto created = viewport_.Create(); !created) {
         Log::Error(LogSandboxHud, "The game viewport UI could not be created: {Error}",
                    ErrorCodeName(created.Error()));
@@ -142,7 +166,34 @@ Result<bool> SandboxGameHud::Show(Engine& engine, GameInstanceClient& client,
     if (auto attached = subsystem->Attach(viewport_); !attached) {
         Log::Error(LogSandboxHud, "The game viewport UI could not be attached: {Error}",
                    ErrorCodeName(attached.Error()));
+        contextLease_ = AssetLease{};
         return Result<bool>::Failure(attached.Error());
+    }
+
+    // 쿠킹 텍스처 아이콘을 그리는 해석기다(Hide가 뗀다).
+    if (resolver_ != nullptr) {
+        if (auto resolved = viewport_.App().SetAssetResolver(resolver_); !resolved) {
+            subsystem->Detach();
+            contextLease_ = AssetLease{};
+            Log::Error(LogSandboxHud, "The game HUD asset resolver could not be set: {Error}",
+                       ErrorCodeName(resolved.Error()));
+            return Result<bool>::Failure(resolved.Error());
+        }
+    }
+
+    // 화면 스택은 Element를 만들기 전에 그 플레이어 화면 입력에 등록한다(AddScreens 계약).
+    if (auto registered = WithScreensOf(client, owner.player,
+                                        [this](PlayerScreenUi& screens) noexcept {
+                                            return screens.AddScreens(screens_,
+                                                                      SandboxHudScreensLayer);
+                                        });
+        !registered) {
+        (void)viewport_.App().SetAssetResolver(nullptr);
+        subsystem->Detach();
+        contextLease_ = AssetLease{};
+        Log::Error(LogSandboxHud, "The game HUD screen stack could not be registered: {Error}",
+                   ErrorCodeName(registered.Error()));
+        return Result<bool>::Failure(registered.Error());
     }
 
     // UE AddToPlayerScreen처럼 첫 플레이어 화면에 붙이고 World가 사라지면 뗀다(기본 slot).
@@ -150,7 +201,9 @@ Result<bool> SandboxGameHud::Show(Engine& engine, GameInstanceClient& client,
     slot.world = owner.world;
     if (auto added = subsystem->AddWidgetForPlayer(instance.Value().Handle(), owner.player, slot);
         !added) {
+        (void)viewport_.App().SetAssetResolver(nullptr);
         subsystem->Detach();
+        contextLease_ = AssetLease{};
         Log::Error(LogSandboxHud, "The game HUD could not be added to the player screen: {Error}",
                    ErrorCodeName(added.Error()));
         return Result<bool>::Failure(added.Error());
@@ -159,7 +212,15 @@ Result<bool> SandboxGameHud::Show(Engine& engine, GameInstanceClient& client,
     hud_ = Move(instance.Value());
     subsystem_ = subsystem;
     client_ = &client;
+    engine_ = &engine;
     player_ = owner.player;
+    if (auto pushed = PushActionScreen(engine); !pushed) {
+        Log::Error(LogSandboxHud, "The game HUD action screen could not be shown: {Error}",
+                   ErrorCodeName(pushed.Error()));
+        Hide();
+        return Result<bool>::Failure(pushed.Error());
+    }
+
     // UE AddToPlayerScreen만으로는 입력 모드가 바뀌지 않는다. Sandbox는 HUD와 게임을 같이 쓰므로
     // GameAndUi다 — GameOnly의 영구 capture면 첫 클릭이 커서를 가둔다.
     auto mode = WithPlayerScreens([](PlayerScreenUi& screens) noexcept {
@@ -187,12 +248,22 @@ void SandboxGameHud::Hide() noexcept {
         screen_->AttachGameViewport(nullptr);
     }
 
+    (void)viewport_.App().SetAssetResolver(nullptr);
+    // Detach가 화면 스택 등록을 지운다(창을 떼면 등록이 모두 지워진다 — AddScreens).
     subsystem_->Detach();
     hud_.Reset();
+    contextLease_ = AssetLease{};
     screen_ = nullptr;
     subsystem_ = nullptr;
     client_ = nullptr;
+    engine_ = nullptr;
     player_ = {};
+    screens_ = {};
+    actionBar_ = {};
+    actionScreen_ = {};
+    jumpAction_ = {};
+    pauseAction_ = {};
+    context_ = {};
 }
 
 GameViewportUi* SandboxGameHud::Viewport() noexcept {
@@ -212,15 +283,218 @@ Result<void> SandboxGameHud::WithPlayerScreens(Fn&& fn) noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
+    return WithScreensOf(*client_, player_, fn);
+}
+
+template <class Fn>
+Result<void> SandboxGameHud::WithScreensOf(GameInstanceClient& client, ObjectHandle player,
+                                           Fn&& fn) noexcept {
     Result<void> result = Result<void>::Failure(ErrorCode::NotFound);
-    auto borrowed = client_->WithInstance([&](GameInstance& game) noexcept {
-        return game.WithLocalPlayer(player_, [&](LocalPlayer& local) noexcept {
+    auto borrowed = client.WithInstance([&](GameInstance& game) noexcept {
+        return game.WithLocalPlayer(player, [&](LocalPlayer& local) noexcept {
             if (auto* screens = local.GetSubsystem<PlayerScreenUi>(); screens != nullptr) {
                 result = fn(*screens);
             }
         });
     });
     return borrowed ? Move(result) : Result<void>::Failure(borrowed.Error());
+}
+
+Result<bool> SandboxGameHud::PrepareActions(Engine& engine, AssetManager& manager, ObjectHandle hud,
+                                            bool required) noexcept {
+    ObjectHandle screens;
+    ObjectHandle bar;
+    {
+        ObjectRegistry& objects = engine.Objects();
+        const ObjectAccessContext access = objects.OwnerAccess();
+        ObjectAccessScope scope(access);
+        auto widget = objects.Resolve<ui::UserWidget>(access, hud);
+        auto tree =
+            widget ? objects.Resolve<ui::WidgetTree>(access, widget.Value().Get().Value()->Tree())
+                   : Result<Borrow<ui::WidgetTree>>::Failure(widget.Error());
+        if (tree) {
+            auto foundScreens =
+                tree.Value().Get().Value()->FindWidget(objects, SandboxGameHudScreensName);
+            auto foundBar =
+                tree.Value().Get().Value()->FindWidget(objects, SandboxGameHudActionBarName);
+            screens = foundScreens ? foundScreens.Value() : ObjectHandle{};
+            bar = foundBar ? foundBar.Value() : ObjectHandle{};
+        }
+    }
+
+    auto jump = manager.FindByPath(SandboxGameHudJumpActionPath);
+    auto pause = manager.FindByPath(SandboxGameHudPauseActionPath);
+    auto context = manager.FindByPath(SandboxGameHudContextPath);
+    if (screens.IsNull() || bar.IsNull() || !jump || !pause || !context) {
+        if (!required) {
+            Log::Info(LogSandboxHud,
+                      "The game HUD is not shown: the cook has a HUD without the action bar sample "
+                      "(write it with ui-sample-content and cook again)");
+            return Result<bool>::Success(false);
+        }
+
+        Log::Error(LogSandboxHud,
+                   "The game HUD {Path} has no action bar sample (screens {Screens}, action bar "
+                   "{Bar}, {Jump} {JumpFound}, {Pause} {PauseFound}, {Context} {ContextFound}) — "
+                   "write it with ui-sample-content and cook again",
+                   SandboxGameHudPath, !screens.IsNull(), !bar.IsNull(),
+                   SandboxGameHudJumpActionPath, static_cast<bool>(jump),
+                   SandboxGameHudPauseActionPath, static_cast<bool>(pause),
+                   SandboxGameHudContextPath, static_cast<bool>(context));
+        return Result<bool>::Failure(ErrorCode::NotFound);
+    }
+
+    // 화면이 PC에 넣는 context는 로드하지 않는다(Screen::SetInputMapping) — HUD가 상주시킨다.
+    AssetRequest request;
+    request.id = context.Value();
+    request.expectedType = GeneratedType<input::InputContext>::Id();
+    auto lease = manager.LoadBlocking(request, SandboxHudContextLoadSite);
+    if (!lease) {
+        Log::Error(LogSandboxHud, "The game HUD input context {Path} could not be loaded: {Error}",
+                   SandboxGameHudContextPath, ErrorCodeName(lease.Error()));
+        return Result<bool>::Failure(lease.Error());
+    }
+
+    screens_ = screens;
+    actionBar_ = bar;
+    jumpAction_ = jump.Value();
+    pauseAction_ = pause.Value();
+    context_ = context.Value();
+    contextLease_ = Move(lease.Value());
+    return Result<bool>::Success(true);
+}
+
+Result<void> SandboxGameHud::PushActionScreen(Engine& engine) noexcept {
+    {
+        ObjectRegistry& objects = engine.Objects();
+        const ObjectAccessContext access = objects.OwnerAccess();
+        ObjectAccessScope scope(access);
+        auto stack = objects.ResolveForWrite<ui::ScreenStackWidget>(access, screens_);
+        if (!stack) {
+            return Result<void>::Failure(stack.Error());
+        }
+
+        auto pushed =
+            stack.Value().Get().Value()->PushScreen(ClassRef<ui::Screen>::Of<ui::Screen>());
+        if (!pushed) {
+            return Result<void>::Failure(pushed.Error());
+        }
+
+        actionScreen_ = pushed.Value();
+        auto screen = objects.ResolveForWrite<ui::Screen>(access, actionScreen_);
+        if (!screen) {
+            return Result<void>::Failure(screen.Error());
+        }
+
+        // HUD는 게임과 같이 쓴다: 맞지 않은 누름은 게임에 간다(GameAndMenu).
+        ui::Screen& value = *screen.Value().Get().Value();
+        ui::ScreenInputConfig config;
+        config.mode = ui::ScreenInputMode::GameAndMenu;
+        value.SetInputConfig(config);
+        if (auto mapped = value.SetInputMapping(context_, SandboxHudContextPriority); !mapped) {
+            return mapped;
+        }
+
+        // 표시 전용이다: 거짓이면 HandleAction(기본 거짓)을 거쳐 누름이 게임에 간다.
+        if (auto bound = value.BindAction(
+                jumpAction_.value, Delegate<bool()>::CreateLambda([]() noexcept { return false; }));
+            !bound) {
+            return bound;
+        }
+
+        // 일시 정지(51.10절 UG6a 2항): 패드 Start가 같은 스택에 메뉴를 올린다. 면제 장치를 비워
+        // key가 없는 키보드·터치 표시줄에서는 뺀다(UE 기본 면제는 마우스·터치 — 단추로 누를 수
+        // 있게 남긴다. 견본은 키보드·마우스 메뉴 열기를 다루지 않는다).
+        ui::ScreenActionDisplay pauseDisplay;
+        pauseDisplay.exemptDevices = 0;
+        if (auto bound = value.BindAction(
+                pauseAction_.value,
+                Delegate<bool()>::CreateLambda([this]() noexcept { return OpenPauseMenu(); }),
+                pauseDisplay);
+            !bound) {
+            return bound;
+        }
+
+        value.SetDisplayBackInActionBar(true);
+    }
+
+    return WithPlayerScreens([this](PlayerScreenUi& screens) noexcept {
+        if (auto jump = screens.AddActionMapping({Guid{}, jumpAction_.value, 0}); !jump) {
+            return jump;
+        }
+
+        return screens.AddActionMapping({Guid{}, pauseAction_.value, 0});
+    });
+}
+
+bool SandboxGameHud::OpenPauseMenu() noexcept {
+    if (engine_ == nullptr || screens_.IsNull()) {
+        Log::Error(LogSandboxHud, "The pause menu needs the shown game HUD");
+        return false;
+    }
+
+    ObjectRegistry& objects = engine_->Objects();
+    const ObjectAccessContext access = objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    auto stack = objects.ResolveForWrite<ui::ScreenStackWidget>(access, screens_);
+    auto pushed = stack ? stack.Value().Get().Value()->PushScreen(
+                              ClassRef<ui::Screen>(ObjectTypeIdOf<SandboxPauseScreen>()))
+                        : Result<ObjectHandle>::Failure(stack.Error());
+    if (!pushed) {
+        Log::Error(LogSandboxHud, "The pause menu could not be pushed on the HUD screens: {Error}",
+                   ErrorCodeName(pushed.Error()));
+        return false;
+    }
+
+    auto menu = objects.ResolveForWrite<SandboxPauseScreen>(access, pushed.Value());
+    if (!menu) {
+        Log::Error(LogSandboxHud, "The pushed pause menu could not be read: {Error}",
+                   ErrorCodeName(menu.Error()));
+        return false;
+    }
+
+    menu.Value().Get().Value()->SetStack(screens_);
+    return true;
+}
+
+Result<SandboxGameHudActionBarState> SandboxGameHud::ActionBarState() noexcept {
+    if (engine_ == nullptr || actionBar_.IsNull()) {
+        return Result<SandboxGameHudActionBarState>::Failure(ErrorCode::NotReady);
+    }
+
+    SandboxGameHudActionBarState state;
+    if (auto* icons = engine_->GetSubsystem<InputIconSubsystem>(); icons != nullptr) {
+        state.showKeys = icons->ShowKeys();
+    }
+
+    ObjectRegistry& objects = engine_->Objects();
+    const ObjectAccessContext access = objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    auto bar = objects.Resolve<BoundActionBarWidget>(access, actionBar_);
+    if (!bar) {
+        return Result<SandboxGameHudActionBarState>::Failure(bar.Error());
+    }
+
+    const BoundActionBarWidget& value = *bar.Value().Get().Value();
+    state.entries = value.ChildCount();
+    for (usize index = 0; index < state.entries; ++index) {
+        auto entry = value.EntryAt(objects, index);
+        auto button = entry ? objects.Resolve<BoundActionButtonWidget>(access, entry.Value())
+                            : Result<Borrow<BoundActionButtonWidget>>::Failure(entry.Error());
+        auto tree =
+            button ? objects.Resolve<ui::WidgetTree>(access, button.Value().Get().Value()->Tree())
+                   : Result<Borrow<ui::WidgetTree>>::Failure(button.Error());
+        auto found = tree
+                         ? tree.Value().Get().Value()->FindWidget(objects, SandboxHudActionIconName)
+                         : Result<ObjectHandle>::Failure(tree.Error());
+        auto icon = found ? objects.Resolve<ActionIconWidget>(access, found.Value())
+                          : Result<Borrow<ActionIconWidget>>::Failure(found.Error());
+        if (icon && icon.Value().Get().Value()->IsIconShown()) {
+            ++state.iconsShown;
+        }
+    }
+
+    return Result<SandboxGameHudActionBarState>::Success(state);
 }
 
 } // namespace sandbox

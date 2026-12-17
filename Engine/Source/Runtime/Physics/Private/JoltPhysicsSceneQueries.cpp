@@ -883,9 +883,10 @@ CollisionShapeKind QueryKindOf(BodyGeometryKind kind) noexcept {
     // 테이퍼드 캡슐은 캡슐 규칙이다(UE Chaos가 캡슐로 만든다 — 7.1.21절).
     case BodyGeometryKind::TaperedCapsule:
         return CollisionShapeKind::Capsule;
-    // convex·삼각형 메시는 다면체라 상자 규칙이다(7.1.27·7.1.29절).
+    // convex·삼각형 메시·heightfield는 다면체라 상자 규칙이다(7.1.27·7.1.29절·12장).
     case BodyGeometryKind::Convex:
     case BodyGeometryKind::TriangleMesh:
+    case BodyGeometryKind::Heightfield:
         return CollisionShapeKind::Box;
     // 원기둥은 원기둥 질의 규칙이다(normal 그대로 — CY2).
     case BodyGeometryKind::Cylinder:

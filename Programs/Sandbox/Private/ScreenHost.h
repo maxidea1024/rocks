@@ -272,6 +272,12 @@ public:
         gameViewportHeight_ = 0;
     }
 
+    // 게임 lane UI 렌더러다(UI 에셋 해석기 UiAssetBrushes가 텍스처를 잇는다 — Docs/Design/
+    // UiToolkit/51-Ut5Completion/51.07-Ug3Design.ko.md UG3c4c). 이 객체가 사는 동안 유효하다.
+    ui::LaneUiRenderer& UiRenderer() noexcept {
+        return ui_;
+    }
+
     // 렌더 통지를 함께 받을 텍스처 렌더 캐시를 붙인다(null이면 뗀다). ProcessNotices가 거둔 통지를
     // 캐시에도 넘긴다(통지 큐 소비자는 하나 — RenderBase 5.2절). cache는 붙어 있는 동안 산다.
     void AttachTextureCache(TextureRenderCache* cache) noexcept {
@@ -284,6 +290,13 @@ public:
     void AttachRenderScenes(RenderSceneConnection* connection, RenderSceneCaches* caches) noexcept {
         scenes_ = connection;
         sceneCaches_ = caches;
+    }
+
+    // HUD만 그린다(시험 인자 `--hud-only` — Docs/Design/UiToolkit/51-Ut5Completion/
+    // 51.10-Ug6Design.ko.md UG6b 2항): 화면 물체를 싣지 않고 바탕은 불투명 검정이다. 장면 연결은
+    // 붙이지 않고(호스트 몫) 붙은 자원 캐시만 프레임마다 올린다(HUD 에셋 해석기가 쓴다).
+    void SetHudOnly(bool hudOnly) noexcept {
+        hudOnly_ = hudOnly;
     }
 
     // 검사를 거치지 않은 업로드 값을 그대로 게시하고 항목을 더한다(self-test 음성 — 장치 생성
@@ -382,6 +395,8 @@ private:
     RenderSceneCaches* sceneCaches_ = nullptr;
     CameraView sceneCamera_;
     ScreenCameraPath cameraPath_ = ScreenCameraPath::None;
+    // HUD만 그리는가다(SetHudOnly).
+    bool hudOnly_ = false;
     // 이번 장면 view가 cut인가(카메라 경로 — SceneViewOf가 ViewDesc::cut에 준다)다.
     bool sceneCut_ = false;
     bool scenesWarned_ = false;

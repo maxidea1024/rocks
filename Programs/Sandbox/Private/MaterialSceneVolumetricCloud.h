@@ -76,7 +76,39 @@ enum class VolumetricCloudSceneMode : rocks::uint8 {
     // 둔다 — 구름은 둘째 프레임에 넣는다(첫 프레임 capture가 구름 없는 기준).
     CloudSky,
     CloudSkyLight1,
-    CloudSkySpace
+    CloudSkySpace,
+    // 장면 CS sky AO(44.5e절 VC5b): 대기 안 run의 카메라·대기·반공간 구름에 sky light가 구름 sky
+    // AO를 켠다(해는 구름 그림자 맵을 만들지 않는다 — castCloudShadows 끔, sky light 실시간
+    // capture를 두고 구름은 둘째 프레임에 넣는다). 세기 1, 세기 0(맵은 있고 값이 0), 컴포넌트 끔,
+    // CVar render.volumetric_cloud.sky_ao 끔(마지막 셋은 결과가 byte 같다)이다.
+    CloudSkyAo,
+    CloudSkyAoNoStrength,
+    CloudSkyAoOff,
+    CloudSkyAoDisabled,
+    // 장면 CS sky AO 대기 밖(44.5e절 VC5b 리뷰): 대기 밖 run(CloudSkySpace)의 카메라에 해가 구름
+    // 그림자 맵을 만들고(castCloudShadows) sky light가 구름 sky AO를 켠다 — 하늘 PS 직접 ray
+    // march가 공유 slot CloudShadowSampling·CloudSkyAoSampling을 함께 읽고, sky light capture CS가
+    // float4 buffer 0–15칸을 함께 읽는다. 세기 1과 컴포넌트 끔(구름 그림자만)이다.
+    CloudSkyAoSpace,
+    CloudSkyAoSpaceOff,
+    // 장면 CL 공중 원근(44.5f절 VC6a): 장면 E 대기(지면 world z −1 km)에 장면 CL 구름(ray march
+    // 머티리얼, 주 pass)을 지면 위 0.5 km 카메라가 낮게(pitch 8°·yaw 30°) 본다 — 지평 가까운 텍셀의
+    // tAP가 20 km를 넘는다. 기운 해가 대기 광원 0이다. AP 켬, CVar
+    // render.volumetric_cloud.enable_aerial_perspective_sampling 끔, 대기 AP 시작 거리 3
+    // km(켬)이고, 마지막은 대기 없는 기운 run(CloudTilted)에 CVar 끔이다(추적 결과가 CloudTilted와
+    // byte 같다).
+    CloudAerial,
+    CloudAerialOff,
+    CloudAerialStart,
+    CloudTiltedAerialOff,
+    // 장면 CL 공중 원근 분리(44.5f절 VC6a2): CloudAerial에 구름 렌더 값 공중 원근 Mie 시작 5 km·
+    // fade 3 km, Rayleigh 시작 1 km·fade 1 km(ApplyVolumetricCloudAerialSeparated) — AP CS가
+    // Mie·Rayleigh 분리 볼륨을 쓰고 구름 추적이 둘을 각자 시작·fade로 읽는다. 해의 대기 구름 그림자
+    // 강도는 0이다(분리 볼륨 CPU 대조가 그림자 표본기 없이 맞게).
+    CloudAerialSeparated,
+    // 장면 CL 공중 원근 숨김(44.5f절 — UE SkyAtmosphereCommon.ush:54): CloudAerial에 대기
+    // renderInMainPass 끔 — 구름 추적이 AP를 적용하지 않아 CloudAerialOff와 byte 같다.
+    CloudAerialHidden
 };
 
 // 장면 CS run 수와 1/2 추적 run 프레임 수(오프셋 넷을 한 바퀴 돈다)다.
@@ -88,6 +120,14 @@ inline constexpr rocks::uint32 VolumetricCloudSurfaceSceneRunCount = 6;
 inline constexpr rocks::uint32 VolumetricCloudVertexSceneRunCount = 6;
 // 장면 CS 대기 run 수다(44.5d절 VC4b5).
 inline constexpr rocks::uint32 VolumetricCloudSkySceneRunCount = 3;
+// 장면 CS sky AO run 수다(44.5e절 VC5b).
+inline constexpr rocks::uint32 VolumetricCloudSkyAoSceneRunCount = 6;
+// 장면 CL 공중 원근 run 수(44.5f절 VC6a — 켬·끔·시작 거리·대기 없는 끔)와 시작 거리 run의 대기
+// AP 시작 거리(km)다.
+inline constexpr rocks::uint32 VolumetricCloudAerialSceneRunCount = 6;
+inline constexpr float VolumetricCloudAerialStartKm = 3.0f;
+// 분리 run의 구름 공중 원근 Mie 시작 거리(km)다.
+inline constexpr float VolumetricCloudAerialMieStartKm = 5.0f;
 
 // 가림 상자 중심(cm)과 반 크기(cm)다.
 inline const rocks::Vec3d VolumetricCloudSceneBoxCenter(0.0, 0.0, 50000.0);
@@ -121,9 +161,18 @@ bool VolumetricCloudSceneOpaqueCaster(VolumetricCloudSceneMode mode) noexcept;
 // 읽는 번호 — 대기 광원 1 run만 1)다.
 bool VolumetricCloudSceneSky(VolumetricCloudSceneMode mode) noexcept;
 // sky light 실시간 capture를 두는 run인가와 그 sky light다(44.5d절 VC4b5b — capture 위치 = 카메라,
-// cube 32, 아래 반구를 덮지 않음).
+// cube 32, 아래 반구를 덮지 않음). sky AO run(44.5e절 VC5b)은 구름 sky AO를 켠다(맵 해상도 배율
+// 0.25 — 128, 세기 0 run은 세기 0, 컴포넌트 끔 run은 끔).
 bool VolumetricCloudSceneSkyCapture(VolumetricCloudSceneMode mode) noexcept;
-rocks::render::RenderSkyLightDesc VolumetricCloudSceneSkyLight() noexcept;
+bool VolumetricCloudSceneSkyAo(VolumetricCloudSceneMode mode) noexcept;
+// sky AO 대기 밖 run(CloudSkyAoSpace·CloudSkyAoSpaceOff — 해가 구름 그림자 맵도 만든다)인가다.
+bool VolumetricCloudSceneSkyAoSpace(VolumetricCloudSceneMode mode) noexcept;
+// 공중 원근 run(대기가 있는 셋 — 44.5f절 VC6a)인가와, 공중 원근 CVar를 끄는 run(CloudAerialOff·
+// CloudTiltedAerialOff)인가다.
+bool VolumetricCloudSceneAerial(VolumetricCloudSceneMode mode) noexcept;
+bool VolumetricCloudSceneAerialDisabled(VolumetricCloudSceneMode mode) noexcept;
+rocks::render::RenderSkyLightDesc
+VolumetricCloudSceneSkyLight(VolumetricCloudSceneMode mode) noexcept;
 rocks::uint32 VolumetricCloudSceneSunIndex(VolumetricCloudSceneMode mode) noexcept;
 // run의 해와 카메라 회전이다.
 rocks::render::RenderLightDesc VolumetricCloudSceneSun(VolumetricCloudSceneMode mode) noexcept;
@@ -133,6 +182,8 @@ rocks::uint32 VolumetricCloudSceneRenderTargetMode(VolumetricCloudSceneMode mode
 rocks::uint32 VolumetricCloudSceneFrames(VolumetricCloudSceneMode mode) noexcept;
 // 장면 구름 값이다(머티리얼은 호출자가 넣는다).
 rocks::render::RenderVolumetricCloudDesc VolumetricCloudSceneCloud() noexcept;
+// 공중 원근 분리 run(44.5f절 VC6a2)의 구름 공중 원근 Mie·Rayleigh 시작·fade 거리를 넣는다.
+void ApplyVolumetricCloudAerialSeparated(rocks::render::RenderVolumetricCloudDesc& cloud) noexcept;
 // 장면 구름 층(균일 M_VolumeConstant)을 다 지나는 해 광선의 평면 해석 광학 깊이다:
 // cloudShadowStrength × σ × 두께 ÷ cosθ × (표본 수 ÷ N)(44.5d절 VC4a 맵 시험의 식 — 행렬 코드와
 // 따로). space는 그 해의 맵 공간이다.
@@ -156,7 +207,8 @@ struct VolumetricCloudSceneReadback {
         : color(allocator), cloudColor(allocator), cloudDepth(allocator),
           reconstructColor(allocator), reconstructDepth(allocator), shadowTraced(allocator),
           shadowMap(allocator), skyViewLut(allocator), skyAerialPerspective(allocator),
-          skyCaptureClear(allocator), skyCaptureClouded(allocator) {
+          skyCaptureClear(allocator), skyCaptureClouded(allocator), skyAoTraced(allocator),
+          skyAoMap(allocator), skyAerialPerspectiveSeparated(allocator) {
     }
 
     bool present = false;
@@ -195,6 +247,19 @@ struct VolumetricCloudSceneReadback {
     rocks::Array<rocks::uint8> skyCaptureClear;
     rocks::Array<rocks::uint8> skyCaptureClouded;
     rocks::uint32 skyCaptureSize = 0;
+    // sky AO run(44.5e절 VC5b)의 구름 sky AO 맵(렌더러 export — 칸 VolumetricCloudSkyAoSlot)이다:
+    // 있는가, 추적 결과·최종 맵과 그 크기, 렌더러가 쓴 맵 공간이다.
+    bool skyAoPresent = false;
+    rocks::IntVec2 skyAoTracedSize;
+    rocks::IntVec2 skyAoMapSize;
+    rocks::Array<rocks::uint8> skyAoTraced;
+    rocks::Array<rocks::uint8> skyAoMap;
+    rocks::render::VolumetricCloudShadowMap skyAoSpace;
+    // 렌더러 view의 구름 설정(마지막 프레임 — 맵 공간 대조가 run의 실제 설정을 쓴다)이다.
+    rocks::render::VolumetricCloudSettings cloudSettings;
+    // 공중 원근 분리 run(44.5f절 VC6a2)의 Mie·Rayleigh 분리 AP 볼륨(RGBA16Float — Mie slice 0–15,
+    // Rayleigh 16–31)이다.
+    rocks::Array<rocks::uint8> skyAerialPerspectiveSeparated;
     // 1/2 추적 run의 프레임별 렌더러 오프셋과 그 프레임의 최종 맵이 추적 맵의 CPU 복제·2×2
     // 축소와 같았는가다.
     rocks::uint32 shadowFrameCount = 0;
@@ -311,6 +376,24 @@ bool VolumetricCloudSceneMapTexels(
     const VolumetricCloudSceneReadback& run,
     rocks::Array<rocks::render::VolumetricCloudShadowTexel>& texels) noexcept;
 
+// RGBA16Float 행 우선 맵 byte(size)를 CPU texel로 바꾼다(sky AO 맵 등). 크기가 틀리거나 할당에
+// 실패하면 거짓이다.
+bool VolumetricCloudSceneTexels(
+    const rocks::Array<rocks::uint8>& bytes, const rocks::IntVec2& size,
+    rocks::Array<rocks::render::VolumetricCloudShadowTexel>& texels) noexcept;
+
+// 추적 맵(RGBA16Float 행 우선 byte, tracedSize)의 texel(4 간격)을 CPU 참조
+// (EvaluateVolumetricCloudShadowTexel — 대기 atmosphere 아래 장면 구름 층, halfSpace면
+// M_VolumeHalfSpace 매질, 아니면 고른 매질)와 견준다. 층 반지름·반공간 경계를 ±1 m 흔든 참조가
+// 서로 다른 texel(스침)은 빼고, 스침이 2%를 넘거나 비교한 texel이 없거나 크기가 틀리면 거짓이다.
+// label은 출력 머리다. 예: VolumetricCloudSceneTracedMatches("scene CS sky AO", run.skyAoTraced,
+// run.skyAoTracedSize, run.skyAtmosphere, space, true).
+bool VolumetricCloudSceneTracedMatches(const char* label, const rocks::Array<rocks::uint8>& traced,
+                                       const rocks::IntVec2& tracedSize,
+                                       const rocks::render::RenderSkyAtmosphereDesc& atmosphere,
+                                       const rocks::render::VolumetricCloudShadowMap& space,
+                                       bool halfSpace) noexcept;
+
 // 장면 CS 대기 run을 대조한다(44.5d절 VC4b5): (1) 각 run이 해의 대기 광원 번호로 구름 그림자 맵을
 // 만들고 대기 LUT를 읽어 온다, (2) 대기 안 run 둘의 GPU sky view LUT·AP 볼륨이 readback 맵을
 // 표본하는 CPU 구름 그림자 콜백(saturate(lerp(1, T, 대기 강도)))으로 만든 CPU LUT와 같다(장면 E
@@ -319,6 +402,34 @@ bool VolumetricCloudSceneMapTexels(
 // sky view LUT, 대기 밖 run은 픽셀). allocator는 CPU LUT·맵 texel에 쓴다.
 void CheckVolumetricCloudSkyScene(
     const VolumetricCloudSceneReadback (&runs)[VolumetricCloudSkySceneRunCount],
+    rocks::Allocator& allocator, VolumetricCloudSceneCheck check) noexcept;
+
+// 장면 CS sky AO run을 대조한다(44.5e절 VC5b — runs는 VolumetricCloudSceneMode의 CloudSkyAo…
+// 순서): (1) 세기 1·0 run은 sky AO 맵을 만들고 구름 그림자 맵은 없으며, 컴포넌트 끔·CVar 끔 run은
+// 맵이 없다, (2) 맵 공간이 렌더러와 따로 구한 VolumetricCloudSkyAoMapOf와 같다, (3) 추적 맵
+// texel이 CPU 참조(EvaluateVolumetricCloudShadowTexel — 반공간 매질)와 같다(스침 texel 제외, 2%
+// 이하), (4) 최종 맵이 readback 추적 맵의 CPU 원뿔 필터(FilterVolumetricCloudSkyAoTexel)와 같다,
+// (5) GPU sky view LUT·AP 볼륨이 readback 최종 맵을 표본하는 CPU sky AO 콜백으로 만든 CPU LUT와
+// 같고 sky AO 끔 run보다 어두운 채널이 있다(더 밝은 채널은 없다), (6) sky light capture가 CPU
+// ray march(같은 콜백) 비율만큼 어두워진다, (7) 세기 0 run의 맵 광학 깊이는 모두 0이고 세기 0·CVar
+// 끔 run의 장면 색·LUT 둘·capture가 컴포넌트 끔 run과 byte 같다. allocator는 CPU LUT·맵 texel에
+// 쓴다.
+// 장면 CL 공중 원근 run을 대조한다(44.5f절 VC6a·VC6a2 — runs는 CloudAerial·CloudAerialOff·
+// CloudAerialStart·CloudTiltedAerialOff·CloudAerialSeparated·CloudAerialHidden 순서, tilted는 장면
+// CL 기운 run). 분리 run은 readback 분리 볼륨 두 반의 합친 볼륨 대비 몫이 CPU 몫과 맞고(투과율은
+// CPU 분리 볼륨과), GPU 두 반 휘도 합이 합친 볼륨과 fp16 안에서 같으며, 추적 텍셀 몫은 두 반을 각자
+// 시작·fade로 표본해 더한(투과율은 곱한) AP로 본다. 숨김 run(대기 renderInMainPass 끔)은 추적
+// 결과가 끔 run과 byte 같다: (1) 대기 없는 CVar 끔 run의 추적 결과가 기운 run과 byte 같다, (2)
+// 켬·시작 거리 run의 추적 텍셀이 끔 run에서 바뀐 몫(켬 − 끔)이 readback AP 볼륨을 tAP 점에서 CPU로
+// 표본해 덮은 몫(L = AP × (1 − T) + AP.a × L_끔)과 몫의 상대 10% + fp16 반올림 안에서 같고
+// 투과율·앞 깊이는 같으며, tAP ≥ 20 km 텍셀이 8개 이상이고 AP가 휘도를 5% 넘게 바꾸는 텍셀이 있다.
+void CheckVolumetricCloudAerialScene(
+    const VolumetricCloudSceneReadback (&runs)[VolumetricCloudAerialSceneRunCount],
+    const VolumetricCloudSceneReadback& tilted, rocks::Allocator& allocator,
+    VolumetricCloudSceneCheck check) noexcept;
+
+void CheckVolumetricCloudSkyAoScene(
+    const VolumetricCloudSceneReadback (&runs)[VolumetricCloudSkyAoSceneRunCount],
     rocks::Allocator& allocator, VolumetricCloudSceneCheck check) noexcept;
 
 } // namespace sandbox

@@ -60,6 +60,7 @@ JPH_IMPLEMENT_SERIALIZABLE_VIRTUAL(HeightFieldShapeSettings)
 	JPH_ADD_ATTRIBUTE(HeightFieldShapeSettings, mMaterialIndices)
 	JPH_ADD_ATTRIBUTE(HeightFieldShapeSettings, mMaterials)
 	JPH_ADD_ATTRIBUTE(HeightFieldShapeSettings, mActiveEdgeCosThresholdAngle)
+	JPH_ADD_ATTRIBUTE(HeightFieldShapeSettings, mHoleMaterialIndex)
 }
 
 const uint HeightFieldShape::sGridOffsets[] =
@@ -244,7 +245,8 @@ void HeightFieldShape::CalculateActiveEdges(uint inX, uint inY, uint inSizeX, ui
 					const float *height_samples = inHeights + (inY - inHeightsStartY + y) * inHeightsStride + (inX - inHeightsStartX + x);
 					float x1y1_h = height_samples[0];
 					float x2y2_h = height_samples[inHeightsStride + 1];
-					if (x1y1_h != cNoCollisionValue && x2y2_h != cNoCollisionValue)
+					// Rocks modification: the triangles of a hole cell are missing (zero normals make the edges next to it active)
+					if (x1y1_h != cNoCollisionValue && x2y2_h != cNoCollisionValue && !IsHoleCell(inX + x, inY + y))
 					{
 						// Calculate normal for lower left triangle (e.g. T1A)
 						float x1y2_h = height_samples[inHeightsStride];
@@ -440,7 +442,8 @@ HeightFieldShape::HeightFieldShape(const HeightFieldShapeSettings &inSettings, S
 	mScale(inSettings.mScale),
 	mSampleCount(((inSettings.mSampleCount + inSettings.mBlockSize - 1) / inSettings.mBlockSize) * inSettings.mBlockSize), // Round sample count to nearest block size
 	mBlockSize(inSettings.mBlockSize),
-	mBitsPerSample(uint8(inSettings.mBitsPerSample))
+	mBitsPerSample(uint8(inSettings.mBitsPerSample)),
+	mHoleMaterialIndex(inSettings.mHoleMaterialIndex)
 {
 	CacheValues();
 
@@ -734,12 +737,13 @@ HeightFieldShape::HeightFieldShape(const HeightFieldShapeSettings &inSettings, S
 			sample += inSettings.mBitsPerSample;
 		}
 
-	// Calculate the active edges
-	CalculateActiveEdges(inSettings);
-
 	// Compress material indices
+	// Rocks modification: before the active edges, which read the hole cells
 	if (mMaterials.size() > 1 || inSettings.mMaterialsCapacity > 1)
 		StoreMaterialIndices(inSettings);
+
+	// Calculate the active edges
+	CalculateActiveEdges(inSettings);
 
 	outResult.Set(this);
 }
@@ -771,6 +775,7 @@ Ref<HeightFieldShape> HeightFieldShape::Clone() const
 	clone->mMaterials = mMaterials;
 	clone->mMaterialIndices = mMaterialIndices;
 	clone->mNumBitsPerMaterialIndex = mNumBitsPerMaterialIndex;
+	clone->mHoleMaterialIndex = mHoleMaterialIndex; // Rocks modification
 
 #ifdef JPH_DEBUG_RENDERER
 	clone->mGeometry = mGeometry;
@@ -896,6 +901,10 @@ bool HeightFieldShape::ProjectOntoSurface(Vec3Arg inLocalPosition, Vec3 &outSurf
 
 	// If one of the diagonal points doesn't have collision, we don't have a height at this location
 	if (IsNoCollision(x, y) || IsNoCollision(x + 1, y + 1))
+		return false;
+
+	// Rocks modification: a hole cell has no surface
+	if (IsHoleCell(x, y))
 		return false;
 
 	if (y_frac >= x_frac)
@@ -1450,6 +1459,28 @@ const PhysicsMaterial *HeightFieldShape::GetMaterial(uint inX, uint inY) const
 	return mMaterials[material_index];
 }
 
+bool HeightFieldShape::IsHoleCell(uint inX, uint inY) const
+{
+	// Rocks modification: see HeightFieldShapeSettings::mHoleMaterialIndex
+	if (mHoleMaterialIndex == cNoHoleMaterialIndex || mMaterialIndices.empty())
+		return mHoleMaterialIndex == 0;
+
+	uint count_min_1 = mSampleCount - 1;
+	JPH_ASSERT(inX < count_min_1);
+	JPH_ASSERT(inY < count_min_1);
+
+	uint bit_pos = (inX + inY * count_min_1) * mNumBitsPerMaterialIndex;
+	uint byte_pos = bit_pos >> 3;
+	bit_pos &= 0b111;
+
+	JPH_ASSERT(byte_pos + 1 < mMaterialIndices.size());
+	const uint8 *material_indices = mMaterialIndices.data() + byte_pos;
+	uint16 material_index = uint16(material_indices[0]) + uint16(uint16(material_indices[1]) << 8);
+	material_index >>= bit_pos;
+	material_index &= (1 << mNumBitsPerMaterialIndex) - 1;
+	return material_index == mHoleMaterialIndex;
+}
+
 uint HeightFieldShape::GetSubShapeIDBits() const
 {
 	// Need to store X, Y and 1 extra bit to specify the triangle number in the quad
@@ -1618,7 +1649,7 @@ void HeightFieldShape::Draw(DebugRenderer *inRenderer, RMat44Arg inCenterOfMassT
 				DebugRenderer::Triangle *out_tri = &triangles[0];
 				for (uint32 y = by, max_y = min(by + block_size, mSampleCount - 1); y < max_y; ++y)
 					for (uint32 x = bx, max_x = min(bx + block_size, mSampleCount - 1); x < max_x; ++x)
-						if (!IsNoCollision(x, y) && !IsNoCollision(x + 1, y + 1))
+						if (!IsNoCollision(x, y) && !IsNoCollision(x + 1, y + 1) && !IsHoleCell(x, y)) // Rocks modification: skip hole cells
 						{
 							Vec3 x1y1 = GetPosition(x, y);
 							Vec3 x2y2 = GetPosition(x + 1, y + 1);
@@ -1974,7 +2005,8 @@ public:
 							const bool *start_no_collision = no_collision + offset;
 
 							// Check if vertices shared by both triangles have collision
-							if (!start_no_collision[0] && !start_no_collision[block_size_plus_1 + 1])
+							// Rocks modification: and if the cell is not a hole
+							if (!start_no_collision[0] && !start_no_collision[block_size_plus_1 + 1] && !mShape->IsHoleCell(v_x, v_y))
 							{
 								// Loop 2 triangles
 								for (uint t = 0; t < 2; ++t)
@@ -2460,17 +2492,31 @@ struct HeightFieldShape::HSGetTrianglesContext
 		// Filter out invalid bounding boxes
 		collides = UVec4::sAnd(collides, Vec4::sLessOrEqual(inBoundsMinY, inBoundsMaxY));
 
+		// Rocks modification: a leaf block starts after this call, count its triangles from here
+		mLeafTriangles = 0;
+
 		return CountAndSortTrues(collides, ioProperties);
 	}
 
 	void	VisitTriangle(uint inX, uint inY, [[maybe_unused]] uint inTriangle, Vec3Arg inV0, Vec3Arg inV1, Vec3Arg inV2)
 	{
+		// Rocks modification: an aborted walk restarts the whole leaf block, skip the triangles of that block that were already returned
+		if (mResumeSkip > 0)
+		{
+			--mResumeSkip;
+			++mLeafTriangles;
+			return;
+		}
+
 		// When the buffer is full and we cannot process the triangles, abort the height field walk. The next time GetTrianglesNext is called we will continue here.
 		if (mNumTrianglesFound + 1 > mMaxTrianglesRequested)
 		{
+			mResumeSkip = mLeafTriangles; // Rocks modification
 			mShouldAbort = true;
 			return;
 		}
+
+		++mLeafTriangles; // Rocks modification
 
 		// Store vertices as Float3
 		if (mIsInsideOut)
@@ -2507,6 +2553,8 @@ struct HeightFieldShape::HSGetTrianglesContext
 	const PhysicsMaterial **	mMaterials;
 	bool						mShouldAbort;
 	bool						mIsInsideOut;
+	mutable int					mLeafTriangles = 0;							///< Rocks modification: triangles visited in the current leaf block
+	int							mResumeSkip = 0;							///< Rocks modification: triangles to skip when the walk restarts the aborted leaf block
 };
 
 void HeightFieldShape::GetTrianglesStart(GetTrianglesContext &ioContext, const AABox &inBox, Vec3Arg inPositionCOM, QuatArg inRotation, Vec3Arg inScale) const
@@ -2672,6 +2720,7 @@ void HeightFieldShape::SaveBinaryState(StreamOut &inStream) const
 	inStream.Write(mMaxSample);
 	inStream.Write(mMaterialIndices);
 	inStream.Write(mNumBitsPerMaterialIndex);
+	inStream.Write(mHoleMaterialIndex); // Rocks modification
 
 	if (mRangeBlocks != nullptr)
 	{
@@ -2697,6 +2746,7 @@ void HeightFieldShape::RestoreBinaryState(StreamIn &inStream)
 	inStream.Read(mMaxSample);
 	inStream.Read(mMaterialIndices);
 	inStream.Read(mNumBitsPerMaterialIndex);
+	inStream.Read(mHoleMaterialIndex); // Rocks modification
 
 	// We don't have the exact number of reserved materials anymore, but ensure that our array is big enough
 	// TODO: Next time when we bump the binary serialization format of this class we should store the capacity and allocate the right amount, for now we accept a little bit of waste

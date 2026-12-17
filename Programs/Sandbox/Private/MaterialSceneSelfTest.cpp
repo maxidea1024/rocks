@@ -6350,6 +6350,11 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     desc.volumetricCloud.shadowMapTemporalNewFrameWeight = VolumetricCloudSceneShadowWeight(mode);
     // 맵을 만들지 않는 run 하나는 CVar render.volumetric_cloud.shadow_map을 끈다(44.5d절).
     desc.volumetricCloud.shadowMap = mode != VolumetricCloudSceneMode::CloudShadowDisabled;
+    // sky AO run 하나는 CVar render.volumetric_cloud.sky_ao를 끈다(44.5e절 VC5b).
+    desc.volumetricCloud.skyAo = mode != VolumetricCloudSceneMode::CloudSkyAoDisabled;
+    // 공중 원근 끔 run은 CVar render.volumetric_cloud.enable_aerial_perspective_sampling을
+    // 끈다(44.5f절 VC6a).
+    desc.volumetricCloud.aerialPerspectiveSampling = !VolumetricCloudSceneAerialDisabled(mode);
     // 불투명 그림자를 끄는 run은 CVar
     // render.volumetric_cloud.shadow.sample_atmospheric_light_shadowmap을 끈다(44.5d절 VC4b2).
     desc.volumetricCloud.sampleAtmosphericLightShadowmap =
@@ -6402,6 +6407,8 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     const bool vertex = VolumetricCloudSceneVertex(mode);
     // 대기 run(44.5d절 VC4b5)은 물체 없이 장면 E 대기만 그린다(모든 픽셀이 하늘).
     const bool sky = VolumetricCloudSceneSky(mode);
+    // 대기를 두는 run이다: 대기 run과 공중 원근 run(44.5f절 VC6a — 구름은 주 pass에 그린다).
+    const bool atmosphere = sky || VolumetricCloudSceneAerial(mode);
     TestMaterial boxTestMaterial =
         surface ? TestMaterial::LitOccluded : TestMaterial::UnlitConstant;
     if (vertex) {
@@ -6436,7 +6443,7 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     instances[1].desc.actorWorldPosition = VolumetricCloudSceneCasterCenter;
     instances[1].desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
     usize instanceCount = VolumetricCloudSceneOpaqueCaster(mode) ? 2 : 1;
-    instanceCount = sky ? 0 : instanceCount;
+    instanceCount = atmosphere ? 0 : instanceCount;
     const render::RenderLightAdd light{render::RenderLightId{SlotHandle{0, 1}},
                                        VolumetricCloudSceneSun(mode)};
     render::ViewDesc view;
@@ -6464,6 +6471,10 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     if (withCloud) {
         packet.changes.volumetricCloudChanged = true;
         packet.changes.volumetricCloud = VolumetricCloudSceneCloud();
+        // 공중 원근 분리 run(44.5f절 VC6a2)은 Mie·Rayleigh 시작·fade 거리를 둔다.
+        if (mode == VolumetricCloudSceneMode::CloudAerialSeparated) {
+            ApplyVolumetricCloudAerialSeparated(packet.changes.volumetricCloud);
+        }
         // 장면 CL·맵 없는 CS run은 ray march 머티리얼, 맵을 만들거나 읽는 CS run은 노드 없는
         // 머티리얼(경계 run은 반공간)이다(44.5d절 VC4b).
         TestMaterial cloudMaterial = TestMaterial::VolumeConstant;
@@ -6479,9 +6490,19 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         packet.changes.volumetricCloud.renderInMainPass = !sky;
     }
 
-    if (sky) {
+    if (atmosphere) {
         packet.changes.skyAtmosphereChanged = true;
         packet.changes.skyAtmosphere = SceneEAtmosphere();
+        if (mode == VolumetricCloudSceneMode::CloudAerialStart) {
+            packet.changes.skyAtmosphere.aerialPerspectiveStartDepthKm =
+                VolumetricCloudAerialStartKm;
+        }
+
+        // 공중 원근 숨김 run(44.5f절)은 대기를 주 pass에 그리지 않는다.
+        if (mode == VolumetricCloudSceneMode::CloudAerialHidden) {
+            packet.changes.skyAtmosphere.renderInMainPass = false;
+        }
+
         out.skyAtmosphere = packet.changes.skyAtmosphere;
     }
 
@@ -6489,7 +6510,7 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     render::SceneChangeList cloudChanges;
     if (skyCapture) {
         packet.changes.skyLightChanged = true;
-        packet.changes.skyLight = VolumetricCloudSceneSkyLight();
+        packet.changes.skyLight = VolumetricCloudSceneSkyLight(mode);
         cloudChanges.volumetricCloudChanged = packet.changes.volumetricCloudChanged;
         cloudChanges.volumetricCloud = packet.changes.volumetricCloud;
         packet.changes.volumetricCloudChanged = false;
@@ -6519,8 +6540,9 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
 
     const uint32 frames = VolumetricCloudSceneFrames(mode);
     Array<render::RenderHandle> frameRetired(allocator);
-    // 장면 색, 구름 추적 둘, 대기 run의 sky view LUT·AP 볼륨이다.
-    render::RenderHandle exported[5] = {};
+    // 장면 색, 구름 추적 둘, 대기 run의 sky view LUT·AP 볼륨, 분리 run의 분리 AP 볼륨이다.
+    render::RenderHandle exported[6] = {};
+    const bool separatedAerial = mode == VolumetricCloudSceneMode::CloudAerialSeparated;
     bool ok = true;
     bool cloudExported = false;
     for (uint32 frameIndex = 0; ok && frameIndex < frames; ++frameIndex) {
@@ -6560,6 +6582,7 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         if (ok && last) {
             out.view = renderer.Views()[0].view;
             out.skyView = renderer.Views()[0].skyAtmosphereView;
+            out.cloudSettings = renderer.Views()[0].volumetricCloudSettings;
             out.lastFrame = frame;
             auto handle = graph.ExportTexture(outputs[0].sceneColor);
             ok = handle.IsOk();
@@ -6574,18 +6597,24 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
                 Check(ok, "scene CL cloud tracing textures export");
             }
 
-            if (ok && sky) {
+            if (ok && atmosphere) {
                 ok = !outputs[0].skyViewLut.IsNull() &&
                      !outputs[0].skyAerialPerspectiveVolume.IsNull();
                 Check(ok, "scene CS sky run builds its sky view LUT and aerial perspective volume");
             }
 
-            if (ok && sky) {
+            if (ok && atmosphere) {
                 auto skyView = graph.ExportTexture(outputs[0].skyViewLut);
                 auto aerial = graph.ExportTexture(outputs[0].skyAerialPerspectiveVolume);
                 ok = skyView.IsOk() && aerial.IsOk();
                 exported[3] = skyView ? skyView.Value() : render::RenderHandle{};
                 exported[4] = aerial ? aerial.Value() : render::RenderHandle{};
+                if (ok && separatedAerial) {
+                    auto separated = graph.ExportTexture(outputs[0].skyAerialPerspectiveSeparated);
+                    ok = separated.IsOk();
+                    exported[5] = separated ? separated.Value() : render::RenderHandle{};
+                }
+
                 Check(ok,
                       "scene CS sky run exports its sky view LUT and aerial perspective volume");
             }
@@ -6647,7 +6676,7 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         }
 
         Check(out.present, "scene CL output reads back");
-        if (sky) {
+        if (atmosphere) {
             const usize skyViewBytes =
                 static_cast<usize>(render::SkyViewLutWidth) * render::SkyViewLutHeight * 8;
             const usize aerialBytes = static_cast<usize>(render::SkyAerialPerspectiveLutSize) *
@@ -6655,7 +6684,9 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
                                       render::SkyAerialPerspectiveLutDepth * 8;
             out.skyPresent =
                 ReadExported(device, handles, exported[3], skyViewBytes, out.skyViewLut) &&
-                ReadExported(device, handles, exported[4], aerialBytes, out.skyAerialPerspective);
+                ReadExported(device, handles, exported[4], aerialBytes, out.skyAerialPerspective) &&
+                (!separatedAerial || ReadExported(device, handles, exported[5], aerialBytes * 2,
+                                                  out.skyAerialPerspectiveSeparated));
             Check(out.skyPresent, "scene CS sky run reads back its sky LUTs");
         }
 
@@ -6677,6 +6708,26 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
                 ReadExported(device, handles, shadow.map, mapBytes, out.shadowMap);
             Check(shadowRead, "scene CS cloud shadow maps read back");
             out.shadowPresent = shadowRead;
+        }
+
+        // 구름 sky AO 맵(44.5e절 VC5b): 칸 VolumetricCloudSkyAoSlot의 추적·최종 맵이다.
+        const render::RendererGpu::VolumetricCloudShadowHandles skyAo =
+            gpu.LatestVolumetricCloudShadow(VolumetricCloudSceneId, view.id,
+                                            render::VolumetricCloudSkyAoSlot);
+        out.skyAoPresent = !skyAo.traced.IsNull() && !skyAo.map.IsNull();
+        if (out.skyAoPresent) {
+            out.skyAoTracedSize = skyAo.tracedSize;
+            out.skyAoMapSize = skyAo.mapSize;
+            out.skyAoSpace = skyAo.space;
+            const bool skyAoRead =
+                ReadExported(device, handles, skyAo.traced,
+                             static_cast<usize>(skyAo.tracedSize.x) * skyAo.tracedSize.y * 8,
+                             out.skyAoTraced) &&
+                ReadExported(device, handles, skyAo.map,
+                             static_cast<usize>(skyAo.mapSize.x) * skyAo.mapSize.y * 8,
+                             out.skyAoMap);
+            Check(skyAoRead, "scene CS cloud sky AO maps read back");
+            out.skyAoPresent = skyAoRead;
         }
     }
 
@@ -15695,6 +15746,25 @@ ROCKS_NOINLINE void RunVolumetricCloudScenes(graphics::Device& device, Allocator
     }
 
     CheckVolumetricCloudScene(cloudRuns, &Check);
+    // 장면 CL 공중 원근(44.5f절 VC6a·VC6a2): 켬·끔·시작 거리 3 km·대기 없는 끔·분리·숨김이다.
+    VolumetricCloudSceneReadback aerialRuns[] = {
+        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
+        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
+        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator)};
+    const VolumetricCloudSceneMode aerialModes[] = {VolumetricCloudSceneMode::CloudAerial,
+                                                    VolumetricCloudSceneMode::CloudAerialOff,
+                                                    VolumetricCloudSceneMode::CloudAerialStart,
+                                                    VolumetricCloudSceneMode::CloudTiltedAerialOff,
+                                                    VolumetricCloudSceneMode::CloudAerialSeparated,
+                                                    VolumetricCloudSceneMode::CloudAerialHidden};
+    static_assert(sizeof(aerialModes) / sizeof(aerialModes[0]) ==
+                  VolumetricCloudAerialSceneRunCount);
+    for (uint32 index = 0; index < VolumetricCloudAerialSceneRunCount; ++index) {
+        RunVolumetricCloudScene(device, allocator, handles, engineShaders, projectShaders, slots,
+                                content, cube, aerialModes[index], removals, aerialRuns[index]);
+    }
+
+    CheckVolumetricCloudAerialScene(aerialRuns, cloudRuns[2], allocator, &Check);
     // 장면 CS(구름 그림자 맵 — 44.5d절 VC4a): 기운 해·1/2 추적·반공간 경계·맵 없음
     // 둘(강도 0·CVar 끔), 적용·맵 없음(VC4b), 불투명 그림자 켬·끔(VC4b2).
     VolumetricCloudSceneReadback shadowRuns[] = {
@@ -15774,6 +15844,23 @@ ROCKS_NOINLINE void RunVolumetricCloudScenes(graphics::Device& device, Allocator
     }
 
     CheckVolumetricCloudSkyScene(skyRuns, allocator, &Check);
+    // 장면 CS sky AO(44.5e절 VC5b): 세기 1·세기 0·컴포넌트 끔·CVar 끔, 대기 밖 세기 1·컴포넌트
+    // 끔이다.
+    VolumetricCloudSceneReadback skyAoRuns[] = {
+        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
+        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
+        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator)};
+    const VolumetricCloudSceneMode skyAoModes[] = {
+        VolumetricCloudSceneMode::CloudSkyAo,      VolumetricCloudSceneMode::CloudSkyAoNoStrength,
+        VolumetricCloudSceneMode::CloudSkyAoOff,   VolumetricCloudSceneMode::CloudSkyAoDisabled,
+        VolumetricCloudSceneMode::CloudSkyAoSpace, VolumetricCloudSceneMode::CloudSkyAoSpaceOff};
+    static_assert(sizeof(skyAoModes) / sizeof(skyAoModes[0]) == VolumetricCloudSkyAoSceneRunCount);
+    for (uint32 index = 0; index < VolumetricCloudSkyAoSceneRunCount; ++index) {
+        RunVolumetricCloudScene(device, allocator, handles, engineShaders, projectShaders, slots,
+                                content, cube, skyAoModes[index], removals, skyAoRuns[index]);
+    }
+
+    CheckVolumetricCloudSkyAoScene(skyAoRuns, allocator, &Check);
 }
 
 UniquePtr<ShadingModelSceneReadback> NewSceneReadback(Allocator& allocator) noexcept {
