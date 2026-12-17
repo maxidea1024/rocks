@@ -129,7 +129,7 @@ AddSkyAtmosphereSceneLutPasses(RenderGraph& graph, PipelineCache& cache, ShaderS
 // 산란에 곱하는 구름 sky AO(44.5e절 VC5b)다. 실패: 맵 하나라도 null이거나 buffer가 없음
 // InvalidArgument(Log Error), 그래프 arena·파이프라인 오류.
 // separateMieRayleigh면 AP CS가 Mie·Rayleigh 분리 볼륨도 쓴다(44.5f절 VC6a2 — bindings의
-// SkyAtmosphere 상수 atmosphereSkyLuminanceFactor.w도 1이어야 한다).
+// SkyAtmosphere 상수 분리 표지 SkyAtmosphereFlagSeparatedAerialPerspective도 켜져야 한다).
 ROCKS_RENDERER_API Result<SkyAtmosphereViewLuts> AddSkyAtmosphereViewLutPasses(
     RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
     const SkyAtmosphereShaders& opened, const SkyAtmosphereSceneLuts& sceneLuts,

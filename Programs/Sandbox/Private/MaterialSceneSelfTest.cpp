@@ -6471,10 +6471,9 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     if (withCloud) {
         packet.changes.volumetricCloudChanged = true;
         packet.changes.volumetricCloud = VolumetricCloudSceneCloud();
-        // 공중 원근 분리 run(44.5f절 VC6a2)은 Mie 시작 거리를 둔다.
+        // 공중 원근 분리 run(44.5f절 VC6a2)은 Mie·Rayleigh 시작·fade 거리를 둔다.
         if (mode == VolumetricCloudSceneMode::CloudAerialSeparated) {
-            packet.changes.volumetricCloud.aerialPerspectiveMieScatteringStartDistanceKm =
-                VolumetricCloudAerialMieStartKm;
+            ApplyVolumetricCloudAerialSeparated(packet.changes.volumetricCloud);
         }
         // 장면 CL·맵 없는 CS run은 ray march 머티리얼, 맵을 만들거나 읽는 CS run은 노드 없는
         // 머티리얼(경계 run은 반공간)이다(44.5d절 VC4b).
@@ -6497,6 +6496,11 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         if (mode == VolumetricCloudSceneMode::CloudAerialStart) {
             packet.changes.skyAtmosphere.aerialPerspectiveStartDepthKm =
                 VolumetricCloudAerialStartKm;
+        }
+
+        // 공중 원근 숨김 run(44.5f절)은 대기를 주 pass에 그리지 않는다.
+        if (mode == VolumetricCloudSceneMode::CloudAerialHidden) {
+            packet.changes.skyAtmosphere.renderInMainPass = false;
         }
 
         out.skyAtmosphere = packet.changes.skyAtmosphere;
@@ -15742,15 +15746,17 @@ ROCKS_NOINLINE void RunVolumetricCloudScenes(graphics::Device& device, Allocator
     }
 
     CheckVolumetricCloudScene(cloudRuns, &Check);
-    // 장면 CL 공중 원근(44.5f절 VC6a): 켬·끔·시작 거리 3 km·대기 없는 끔이다.
+    // 장면 CL 공중 원근(44.5f절 VC6a·VC6a2): 켬·끔·시작 거리 3 km·대기 없는 끔·분리·숨김이다.
     VolumetricCloudSceneReadback aerialRuns[] = {
         VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
         VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
-        VolumetricCloudSceneReadback(allocator)};
-    const VolumetricCloudSceneMode aerialModes[] = {
-        VolumetricCloudSceneMode::CloudAerial, VolumetricCloudSceneMode::CloudAerialOff,
-        VolumetricCloudSceneMode::CloudAerialStart, VolumetricCloudSceneMode::CloudTiltedAerialOff,
-        VolumetricCloudSceneMode::CloudAerialSeparated};
+        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator)};
+    const VolumetricCloudSceneMode aerialModes[] = {VolumetricCloudSceneMode::CloudAerial,
+                                                    VolumetricCloudSceneMode::CloudAerialOff,
+                                                    VolumetricCloudSceneMode::CloudAerialStart,
+                                                    VolumetricCloudSceneMode::CloudTiltedAerialOff,
+                                                    VolumetricCloudSceneMode::CloudAerialSeparated,
+                                                    VolumetricCloudSceneMode::CloudAerialHidden};
     static_assert(sizeof(aerialModes) / sizeof(aerialModes[0]) ==
                   VolumetricCloudAerialSceneRunCount);
     for (uint32 index = 0; index < VolumetricCloudAerialSceneRunCount; ++index) {

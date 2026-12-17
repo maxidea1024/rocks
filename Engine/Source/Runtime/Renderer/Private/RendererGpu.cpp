@@ -8100,8 +8100,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             skyCloudShadow.sampling = skySampling.Value();
             // 구름 렌더 값의 공중 원근 Mie·Rayleigh 시작 거리 > 0이면 AP CS가 분리 볼륨도
             // 쓴다(44.5f절 VC6a2 — Renderer가 SkyAtmosphere 상수 표지를 같이 켠다).
-            const bool separateMieRayleigh =
-                view.skyAtmosphereConstants.atmosphereSkyLuminanceFactor.w > 0.0f;
+            const bool separateMieRayleigh = (view.skyAtmosphereConstants.atmosphereFlags.x &
+                                              SkyAtmosphereFlagSeparatedAerialPerspective) != 0u;
             auto viewLuts = AddSkyAtmosphereViewLutPasses(graph, cache, *shaders_, skyAtmosphere_,
                                                           skySceneLuts, *skyCopy.Value(),
                                                           skyCloudShadow, separateMieRayleigh);

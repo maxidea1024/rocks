@@ -552,6 +552,11 @@ TEST(SkyAtmosphere_SecondLight) {
     const render::SkyAtmosphereConstants alone =
         render::ComputeSkyAtmosphereConstants(earth, view, sunAlone);
     CHECK(alone.atmosphereLight1Illuminance.w == 0.0f);
+    // 표지(44.5f절): 주 pass에 그리는 대기만 표면 AP 켬, 분리 표지는 Renderer가 켠다(여기서는 끔).
+    CHECK(constants.atmosphereFlags.x == render::SkyAtmosphereFlagAerialPerspectiveOnSurfaces);
+    render::RenderSkyAtmosphereDesc hidden = earth;
+    hidden.renderInMainPass = false;
+    CHECK(render::ComputeSkyAtmosphereConstants(hidden, view, lights).atmosphereFlags.x == 0u);
 }
 
 // 시험: 구름 그림자 표본(44.5d절 VC4b5). null과 상수 1 표본은 sky view LUT·AP 볼륨이 byte 같고,

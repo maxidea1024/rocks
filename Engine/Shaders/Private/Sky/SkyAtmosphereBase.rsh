@@ -47,6 +47,21 @@ bool SkyAtmospherePresent() {
     return atmospherePlanetKm.y > 0.0;
 }
 
+// atmosphereFlags.x 표지 bit다(RendererShaderParameters.h SkyAtmosphereFlag*와 같은 값).
+static const uint SkyAtmosphereFlagAerialPerspectiveOnSurfaces = 1u;
+static const uint SkyAtmosphereFlagSeparatedAerialPerspective = 2u;
+
+// 표면(반투명·구름)에 카메라 AP를 적용하는가다(44.5f절 — UE GetAerialPerspectiveLuminanceTransmittance
+// :54: 반사 capture가 아닌 view에서 대기를 주 pass에 그리지 않으면 (0, 1)).
+bool SkyAerialPerspectiveOnSurfaces() {
+    return SkyAtmospherePresent() && (atmosphereFlags.x & SkyAtmosphereFlagAerialPerspectiveOnSurfaces) != 0u;
+}
+
+// AP CS가 Mie·Rayleigh 분리 볼륨을 만들었는가다(44.5f절 VC6a2).
+bool SkyAerialPerspectiveSeparated() {
+    return (atmosphereFlags.x & SkyAtmosphereFlagSeparatedAerialPerspective) != 0u;
+}
+
 float SkyBottomRadiusKm() {
     return atmospherePlanetKm.x;
 }

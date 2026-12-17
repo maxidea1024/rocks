@@ -29,6 +29,11 @@ constexpr double SceneClTiltedYaw = 30.0;
 // 공중 원근 run(44.5f절 VC6a)의 카메라 pitch·yaw(도 — 지평 가까이 본다)다.
 constexpr double SceneClAerialPitch = 8.0;
 constexpr double SceneClAerialYaw = 30.0;
+// 공중 원근 분리 run의 Mie fade·Rayleigh 시작·fade 거리(km — 서로 다른 0 아닌 값으로 fade 칸을
+// 본다)다.
+constexpr float SceneClAerialMieFadeKm = 3.0f;
+constexpr float SceneClAerialRayleighStartKm = 1.0f;
+constexpr float SceneClAerialRayleighFadeKm = 1.0f;
 constexpr double SceneClDegreesToRadians = 3.14159265358979323846 / 180.0;
 constexpr double SceneClLightLevel = 3.0;
 // 장면 CS 적용 run의 cloudShadowStrength다(44.5d절 VC4b — 맵 값이 절반이라 자기 그림자도 약해진다).
@@ -501,11 +506,19 @@ bool VolumetricCloudSceneSkyAo(VolumetricCloudSceneMode mode) noexcept {
            VolumetricCloudSceneSkyAoSpace(mode);
 }
 
+void ApplyVolumetricCloudAerialSeparated(rocks::render::RenderVolumetricCloudDesc& cloud) noexcept {
+    cloud.aerialPerspectiveMieScatteringStartDistanceKm = VolumetricCloudAerialMieStartKm;
+    cloud.aerialPerspectiveMieScatteringFadeDistanceKm = SceneClAerialMieFadeKm;
+    cloud.aerialPerspectiveRayleighScatteringStartDistanceKm = SceneClAerialRayleighStartKm;
+    cloud.aerialPerspectiveRayleighScatteringFadeDistanceKm = SceneClAerialRayleighFadeKm;
+}
+
 bool VolumetricCloudSceneAerial(VolumetricCloudSceneMode mode) noexcept {
     return mode == VolumetricCloudSceneMode::CloudAerial ||
            mode == VolumetricCloudSceneMode::CloudAerialOff ||
            mode == VolumetricCloudSceneMode::CloudAerialStart ||
-           mode == VolumetricCloudSceneMode::CloudAerialSeparated;
+           mode == VolumetricCloudSceneMode::CloudAerialSeparated ||
+           mode == VolumetricCloudSceneMode::CloudAerialHidden;
 }
 
 bool VolumetricCloudSceneAerialDisabled(VolumetricCloudSceneMode mode) noexcept {
