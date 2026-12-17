@@ -354,8 +354,9 @@ Span<const ObjectHandle> GameViewportUiSubsystem::Players() const noexcept {
 
 MulticastDelegate<void(ObjectHandle)>& GameViewportUiSubsystem::OnPlayerAdded() noexcept {
     if (!state_) {
-        Log::Fatal(LogGameViewportSubsystem,
-                   "GameViewportUiSubsystem::OnPlayerAdded was called before Initialize");
+        Log::Fatal(
+            LogGameViewportSubsystem,
+            "GameViewportUiSubsystem::OnPlayerAdded was called outside Initialize-Deinitialize");
     }
 
     return state_->playerAdded;
@@ -363,8 +364,9 @@ MulticastDelegate<void(ObjectHandle)>& GameViewportUiSubsystem::OnPlayerAdded() 
 
 MulticastDelegate<void(ObjectHandle)>& GameViewportUiSubsystem::OnPlayerRemoved() noexcept {
     if (!state_) {
-        Log::Fatal(LogGameViewportSubsystem,
-                   "GameViewportUiSubsystem::OnPlayerRemoved was called before Initialize");
+        Log::Fatal(
+            LogGameViewportSubsystem,
+            "GameViewportUiSubsystem::OnPlayerRemoved was called outside Initialize-Deinitialize");
     }
 
     return state_->playerRemoved;
@@ -380,18 +382,22 @@ void GameViewportUiSubsystem::RemovePlayer(ObjectHandle player) noexcept {
             continue;
         }
 
-        GameViewportDetachingScope detaching(detaching_);
-        RemoveWidgetsWhere(
-            [player](const State::Entry& entry) noexcept { return entry.player == player; });
-        if (viewport_ != nullptr) {
-            if (auto removed = viewport_->RemovePlayerLayer(player); !removed) {
-                Log::Warning(LogGameViewportSubsystem,
-                             "Could not remove the layer of a removed player: {Error}",
-                             removed.Error());
+        {
+            GameViewportDetachingScope detaching(detaching_);
+            RemoveWidgetsWhere(
+                [player](const State::Entry& entry) noexcept { return entry.player == player; });
+            if (viewport_ != nullptr) {
+                if (auto removed = viewport_->RemovePlayerLayer(player); !removed) {
+                    Log::Warning(LogGameViewportSubsystem,
+                                 "Could not remove the layer of a removed player: {Error}",
+                                 removed.Error());
+                }
             }
+
+            (void)state_->players.TryRemoveAt(index);
         }
 
-        (void)state_->players.TryRemoveAt(index);
+        // 떼는 범위를 닫은 뒤 알린다(처리기가 viewport Widget을 다룰 수 있다 — aeff2f473 리뷰 L3).
         state_->playerRemoved.Broadcast(player);
         return;
     }

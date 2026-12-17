@@ -395,15 +395,21 @@ Result<void> PlayerScreenUi::Initialize(LocalPlayer& player) noexcept {
     state.Value()->info = Move(info.Value());
     state.Value()->device = Move(device.Value());
 
-    if (auto added = viewports->AddPlayer(player.Handle()); !added) {
-        return added;
-    }
-
-    state.Value()->generation = viewports->AttachGeneration();
+    // AddPlayer의 추가 알림 처리기가 이 플레이어의 문맥(Info)을 찾을 수 있게 먼저 채운다
+    // (aeff2f473 리뷰 L1). 실패하면 되돌린다.
     state_ = Move(state.Value());
     engine_ = &engine;
     viewports_ = viewports;
     player_ = player.Handle();
+    if (auto added = viewports->AddPlayer(player.Handle()); !added) {
+        state_.Reset();
+        engine_ = nullptr;
+        viewports_ = nullptr;
+        player_ = {};
+        return added;
+    }
+
+    state_->generation = viewports->AttachGeneration();
 
     // 설정 다시 읽기는 프레임 시작 sync 안에서 온다 — 표시만 하고 다음 Sync가 지원 장치를 넣는다.
     if (settings != nullptr) {

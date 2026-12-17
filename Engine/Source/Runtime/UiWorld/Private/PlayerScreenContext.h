@@ -16,6 +16,8 @@ class PlayerScreenInfo;
 // - icons: 엔진의 InputIconSubsystem이다(없으면 null — 아이콘만 접힌다).
 // - viewports: 엔진의 GameViewportUiSubsystem이다(PlayerScreenUi가 있으면 늘 있다 — 플레이어
 //   목록·추가 제거 알림).
+// 두 포인터는 엔진 Subsystem 정리 전까지만 유효하다 — 위젯은 Element를 놓을 때(그 전) 구독을
+// 끊는다.
 struct PlayerScreenContext {
     SharedPtr<PlayerScreenInfo> info;
     InputIconSubsystem* icons = nullptr;

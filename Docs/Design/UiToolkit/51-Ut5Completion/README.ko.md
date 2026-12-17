@@ -1,6 +1,6 @@
 ## 51. UT5 판정과 게임 연결(UG)
 
-- 상태: 개정 40(2026-12-17) — 판정과 단계 계획, UG1 세부 설계(51.5절), UG2 세부 설계(51.6절), UG3 세부 설계(51.7절). UG1은 끝났고(6b9b797b1·2ea8614c1), UG2a(96cf059dc)·UG2b(d6b36a6aa·리뷰 반영 2b4f4c5ef·727a45f2a) 구현을 마쳤다. UG2c를 UG2c1(화면 동작 키를 InputActions 바인딩에서)·UG2c2(화면 mapping context)로 나누었고(개정 21) UG2c1을 구현했다(개정 22, 리뷰 반영 개정 24). UG2c2 형식을 정하고(개정 23) 구현했다(개정 25, 리뷰 반영 개정 26–29·31). UG3 설계는 사전 리뷰를 반영해 다시 썼고(개정 32) 재리뷰를 반영했다(개정 33). UG3a를 구현했고(개정 34) 리뷰를 반영했다(개정 35). UG3b1을 구현했다(개정 36). UG3b2를 구현하고 UG3b1 리뷰를 반영했다(개정 37). UG3b3을 구현하고 UG3b2 리뷰를 반영해 UG3b를 마쳤다(개정 38). UG3b3 리뷰를 반영했다(개정 39). UG3c를 넷으로 나누고 UG3c1을 구현했다(개정 40).
+- 상태: 개정 41(2026-12-17) — 판정과 단계 계획, UG1 세부 설계(51.5절), UG2 세부 설계(51.6절), UG3 세부 설계(51.7절). UG1은 끝났고(6b9b797b1·2ea8614c1), UG2a(96cf059dc)·UG2b(d6b36a6aa·리뷰 반영 2b4f4c5ef·727a45f2a) 구현을 마쳤다. UG2c를 UG2c1(화면 동작 키를 InputActions 바인딩에서)·UG2c2(화면 mapping context)로 나누었고(개정 21) UG2c1을 구현했다(개정 22, 리뷰 반영 개정 24). UG2c2 형식을 정하고(개정 23) 구현했다(개정 25, 리뷰 반영 개정 26–29·31). UG3 설계는 사전 리뷰를 반영해 다시 썼고(개정 32) 재리뷰를 반영했다(개정 33). UG3a를 구현했고(개정 34) 리뷰를 반영했다(개정 35). UG3b1을 구현했다(개정 36). UG3b2를 구현하고 UG3b1 리뷰를 반영했다(개정 37). UG3b3을 구현하고 UG3b2 리뷰를 반영해 UG3b를 마쳤다(개정 38). UG3b3 리뷰를 반영했다(개정 39). UG3c를 넷으로 나누고 UG3c1을 구현했다(개정 40). UG3c2를 구현하고 UG3c1 리뷰를 반영했다(개정 41).
   - 개정 1: 50장으로 UT3가 끝난 뒤 9장 UT5(UiWidget·UiScreens)의 범위·완료 조건을 지금 코드·시험과 맞춰 본 판정이다. Widget 층 객체와 화면 스택은 대부분 있다. 빈자리는 게임 쪽 연결(LocalPlayer 화면 layer·게임 viewport 앞 입력·입력 모드·입력 동작), 파생 WidgetAsset, 검증·쿠킹, 견본, Widget으로 다시 잰 예산이다. 단계 UG1–UG6을 둔다. Designer 기초는 Strata ST12(`WidgetDesigner`)로 넘긴다(결정 — 51.3절).
   - 개정 2(82fcfe1c7 리뷰 반영):
     - Sparks 컨트롤러 행을 더하고, `WidgetController`는 Sparks EI5 UI 단계로 둔다(51.3절 결정 4).
@@ -170,6 +170,7 @@
     - PC가 없을 때: key 표도 비어 화면 동작이 맞지 않으므로 주입도 콜백도 없다(UE와 결과가 같다). 리뷰 L1의 "콜백으로 간다"는 시험으로 확인해 바로잡았고 5항 문구를 고쳤다.
     - 시험: 다른 PC handle의 Sync가 버림, 같은 handle을 못 푼 Sync가 남김, 주입 전용 항목 들고 남의 알림, PC 없음, 라우팅 중 지움의 알림 한 번(미룬 b), 등록 안 된 문맥의 ignore_opt_out 기본값(f), Game 입력 모드의 `Key::Back`(i). 편집기 직접 편집(c)은 Strata 속성 쓰기 경로가 생길 때, Warning 수(로그 수집 도구 없음)와 `UserIndex` 바뀜(j)은 UG3c와 함께 본다.
   - 개정 40(UG3c1 — 51.7절 "UG3c 구현 세부"): UG3c를 UG3c1(기반)·UG3c2(`ActionIconWidget`)·UG3c3(단추·표시줄)·UG3c4(Sandbox HUD)로 나눴다. UG3c1을 구현했다 — `DynamicEntryBoxBaseWidget`이 entry 회수 pool과 protected `CreateEntryInternal`·`RemoveChild`를 갖는다(옮긴 반사 필드는 옛 id retire·새 id add — `ids rename`은 형식 사이 이동을 거부한다), `GameViewportUiSubsystem::Players`·`OnPlayerAdded`·`OnPlayerRemoved`, UiWorld 내부 `FindPlayerScreenContext`.
+  - 개정 41(UG3c2 — 51.7절 "UG3c 구현 세부" 4항): `ActionIconWidget`(UiWorld)을 구현했다. Image 하나, 지금 장치 첫 key의 아이콘, `PlayerScreenInfo::OnChanged`·`OnIconsChanged`에 바로 다시 고름. 구독은 Element에 약하게 묶고 공유 상태 블록을 쥔다(subsystem 구독은 끊지 않는다). aeff2f473 리뷰 반영: `PlayerScreenUi::Initialize`가 상태를 채운 뒤 `AddPlayer`를 불러 추가 알림 때 문맥이 있다(L1), 구독 수명 계약과 Fatal 문구(L2), 제거 알림은 detaching 범위 밖(L3), 3항 문구·`Players()` 주석(nit), 남겨 둔 주입의 합침(TakeHighest — 2bcfc9861 리뷰 nit).
 - 근거: 9장 UT5 행, 5장 Widget 층, 8장 UV7·UV9, [엔진 구현 계획](../../EngineImplementationPlan.ko.md) 21.5절, 21장 21.5절(UV7 음성 시험), [Rocks Strata](../../RocksStrata/09-Milestones.ko.md) ST12, [Sparks 언어](../../SparksLanguage/18-Phases.ko.md) EI5.
 
 ## 절 목차

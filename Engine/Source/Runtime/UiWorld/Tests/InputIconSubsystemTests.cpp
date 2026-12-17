@@ -7,7 +7,15 @@
 #include <Gameplay/GameInstance.h>
 #include <Gameplay/GameInstanceClient.h>
 #include <Gameplay/LocalPlayer.generated.h>
+#include <Gameplay/PlayerController.generated.h>
+#include <Gameplay/PlayerController.h>
+#include <Input/InputState.h>
 #include <TestSupport/Test.h>
+#include <UiFramework/Controls/Image.h>
+#include <UiWidget/Core/UserWidget.generated.h>
+#include <UiWidget/Core/WidgetTree.generated.h>
+#include <UiWorld/ActionIconWidget.generated.h>
+#include <UiWorld/ActionIconWidget.h>
 #include <UiScreens/InputIconSet.generated.h>
 #include <UiScreens/InputIconSet.h>
 #include <UiScreens/Screen.h>
@@ -534,6 +542,183 @@ TEST(UiWorld_PlayerDeviceStateFollowsInputIconSettings) {
         CHECK(device->GamepadName() == "XSX");
         return Result<void>::Success();
     }));
+}
+
+namespace {
+
+constexpr Guid ActionIconContextId{0x55473351, 0x10};
+
+// 첫 플레이어의 PlayerScreenUi와 PC로 fn(PlayerScreenUi&, ObjectHandle pcHandle,
+// PlayerController&)을 부른다(PC를 풀었으면 참).
+template <class Fn>
+bool ActionIconWithPlayer(InputIconEngine& fixture, Fn&& fn) noexcept {
+    bool called = false;
+    (void)fixture.client->WithInstance([&](GameInstance& instance) noexcept {
+        PlayerScreenUi* screens = nullptr;
+        ObjectHandle controller;
+        (void)instance.WithLocalPlayer(instance.LocalPlayerAt(0), [&](LocalPlayer& local) noexcept {
+            screens = local.GetSubsystem<PlayerScreenUi>();
+            controller = local.PlayerControllerHandle();
+        });
+        World* world = instance.CurrentWorld();
+        if (screens == nullptr || world == nullptr || controller.IsNull()) {
+            return;
+        }
+
+        (void)world->With<PlayerController>(controller, [&](PlayerController& pc) noexcept {
+            fn(*screens, controller, pc);
+            called = true;
+        });
+    });
+    return called;
+}
+
+// action을 keys(UE 키 이름)에 묶은 컨텍스트를 PC 평가기에 넣고 다시 만든 뒤 Sync한다.
+bool ActionIconBind(InputIconEngine& fixture, Guid action, Span<const char* const> keys) noexcept {
+    bool bound = false;
+    const bool called = ActionIconWithPlayer(fixture, [&](PlayerScreenUi& screens,
+                                                          ObjectHandle controller,
+                                                          PlayerController& pc) noexcept {
+        input::InputContextBundle bundle(fixture.allocator);
+        bundle.id = ActionIconContextId;
+        input::InputActionData data(fixture.allocator);
+        data.id = action;
+        if (!bundle.actions.TryPushBack(Move(data))) {
+            return;
+        }
+
+        for (const char* key : keys) {
+            input::InputBinding binding(fixture.allocator);
+            binding.action = action;
+            if (!binding.key.TryAssign(key) || !bundle.data.bindings.TryPushBack(Move(binding))) {
+                return;
+            }
+        }
+
+        input::PlayerActionInput& input = pc.ActionInput();
+        bound =
+            input.AddContext(Move(bundle), 0) && input.ApplyPendingChanges(input::InputState{}, 0);
+        screens.Sync(controller, &pc);
+    });
+    return called && bound;
+}
+
+// 첫 플레이어를 Sync한다.
+bool ActionIconSync(InputIconEngine& fixture) noexcept {
+    return ActionIconWithPlayer(
+        fixture, [](PlayerScreenUi& screens, ObjectHandle controller,
+                    PlayerController& pc) noexcept { screens.Sync(controller, &pc); });
+}
+
+} // namespace
+
+// UG3c2(51.7절 UG3c 1항, "UG3c 구현 세부" 4항): 동작 아이콘은 소유 플레이어 지금 장치의 첫 key로
+// 아이콘을 찾아 그림 AssetId를 그린다. 장치·패드 이름이 바뀌면 다시 고르고, 아이콘이 없거나
+// alwaysHidden이면 접힌다. 소유 플레이어가 없으면 접힌다. (`ui.input.show_keys`는 Sandbox HUD
+// self-test(UG3c4)가 엔진 프레임으로 본다 — 여기서는 빌림을 쥔 채 프레임을 돌리지 않는다.)
+TEST(UiWorld_ActionIconFollowsDeviceAndHides) {
+    asset_test::AssetEnv env;
+    input_asset_test::InputAssetScene scene(env);
+    REQUIRE(scene.Ready() && ui::RegisterScreenTypes(env.modules).IsOk());
+    REQUIRE(InputIconBuild(scene) && scene.Start());
+    InputIconSettingsFixture settings(
+        R"({ "InputIcons": { "iconSets": ["/Game/P32", "/Game/P33"] } })");
+    REQUIRE(settings.ready);
+    InputIconEngine fixture(&settings.config.Context(), true);
+    REQUIRE(fixture.Start());
+    fixture.UseAssets(*scene.manager);
+    REQUIRE(fixture.engine->RunFrame());
+    REQUIRE(fixture.Settle());
+
+    constexpr Guid jump{0x55473351, 1};
+    const char* const keys[] = {"SpaceBar", "Gamepad_FaceButton_Bottom"};
+    REQUIRE(ActionIconBind(fixture, jump, Span<const char* const>(keys, 2)));
+    const ObjectHandle player = fixture.client
+                                    ->WithInstance([](GameInstance& instance) noexcept {
+                                        return instance.LocalPlayerAt(0);
+                                    })
+                                    .Value();
+    ObjectRegistry& objects = fixture.engine->Objects();
+    const auto access = objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    {
+        auto root = objects.NewObject<ui::UserWidget>(access, GeneratedType<ui::UserWidget>::Id());
+        REQUIRE(root);
+        auto hud = objects.ResolveForWrite<ui::UserWidget>(access, root.Value().Handle());
+        REQUIRE(hud && hud.Value().Get().Value()->Initialize(objects));
+        REQUIRE(hud.Value().Get().Value()->SetOwningPlayer(objects, player));
+        auto tree =
+            objects.ResolveForWrite<ui::WidgetTree>(access, hud.Value().Get().Value()->Tree());
+        REQUIRE(tree);
+        auto made = tree.Value().Get().Value()->ConstructWidget(
+            objects, GeneratedType<ActionIconWidget>::Id(), "JumpIcon");
+        REQUIRE(made);
+        REQUIRE(tree.Value().Get().Value()->SetRoot(objects, made.Value().Handle()));
+        auto widget = objects.ResolveForWrite<ActionIconWidget>(access, made.Value().Handle());
+        REQUIRE(widget);
+        ActionIconWidget& icon = *widget.Value().Get().Value();
+        icon.SetAction(jump);
+        auto element = icon.TakeElement(objects);
+        REQUIRE(element);
+        const auto& image = ui::StaticElementCast<ui::Image>(*element.Value());
+        const ui::UiAssetKey spaceImage{asset_test::FixedId(IconImageSpaceLow).value};
+        const ui::UiAssetKey southImage{asset_test::FixedId(IconImageSouthLow).value};
+        CHECK(icon.IsIconShown() && image.GetAssetBrush() == spaceImage);
+        CHECK(image.GetVisibility() == ui::Visibility::SelfHitTestInvisible);
+        CHECK(image.GetBrush().imageSize.x == 48.0f);
+
+        // 패드 XSX: 패드 key의 아이콘으로 바뀐다(다음 Sync의 알림).
+        REQUIRE(ActionIconWithPlayer(
+            fixture, [](PlayerScreenUi& screens, ObjectHandle, PlayerController&) noexcept {
+                CHECK(screens.SetGamepadName("XSX"));
+                screens.DeviceState()->SetDevice(ui::ScreenInputDevice::Gamepad);
+            }));
+        REQUIRE(ActionIconSync(fixture));
+        CHECK(icon.IsIconShown() && image.GetAssetBrush() == southImage);
+
+        // 자료에 없는 패드 이름은 아이콘이 없어 접힌다.
+        REQUIRE(ActionIconWithPlayer(
+            fixture, [](PlayerScreenUi& screens, ObjectHandle, PlayerController&) noexcept {
+                CHECK(screens.SetGamepadName("Switch"));
+            }));
+        REQUIRE(ActionIconSync(fixture));
+        CHECK(!icon.IsIconShown() && image.GetVisibility() == ui::Visibility::Collapsed);
+
+        REQUIRE(ActionIconWithPlayer(
+            fixture, [](PlayerScreenUi& screens, ObjectHandle, PlayerController&) noexcept {
+                screens.DeviceState()->SetDevice(ui::ScreenInputDevice::KeyboardMouse);
+            }));
+        REQUIRE(ActionIconSync(fixture));
+        CHECK(icon.IsIconShown() && image.GetAssetBrush() == spaceImage);
+        icon.SetAlwaysHidden(true);
+        CHECK(!icon.IsIconShown() && image.GetVisibility() == ui::Visibility::Collapsed);
+        icon.SetAlwaysHidden(false);
+        CHECK(icon.IsIconShown() && image.GetVisibility() == ui::Visibility::SelfHitTestInvisible);
+        hud.Value().Get().Value()->ReleaseElements();
+        icon.ReleaseElements();
+    }
+
+    // 소유 플레이어가 없는 동작 아이콘은 접힌다(Warning 한 번).
+    {
+        auto root = objects.NewObject<ui::UserWidget>(access, GeneratedType<ui::UserWidget>::Id());
+        REQUIRE(root);
+        auto hud = objects.ResolveForWrite<ui::UserWidget>(access, root.Value().Handle());
+        REQUIRE(hud && hud.Value().Get().Value()->Initialize(objects));
+        auto tree =
+            objects.ResolveForWrite<ui::WidgetTree>(access, hud.Value().Get().Value()->Tree());
+        REQUIRE(tree);
+        auto made = tree.Value().Get().Value()->ConstructWidget(
+            objects, GeneratedType<ActionIconWidget>::Id(), "Orphan");
+        REQUIRE(made);
+        auto widget = objects.ResolveForWrite<ActionIconWidget>(access, made.Value().Handle());
+        REQUIRE(widget);
+        widget.Value().Get().Value()->SetAction(jump);
+        auto element = widget.Value().Get().Value()->TakeElement(objects);
+        REQUIRE(element);
+        CHECK(!widget.Value().Get().Value()->IsIconShown());
+        CHECK(element.Value()->GetVisibility() == ui::Visibility::Collapsed);
+        widget.Value().Get().Value()->ReleaseElements();
+    }
 }
 
 } // namespace rocks

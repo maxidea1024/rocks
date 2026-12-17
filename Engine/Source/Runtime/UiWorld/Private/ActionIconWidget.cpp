@@ -1,0 +1,275 @@
+#include <UiWorld/ActionIconWidget.h>
+
+#include "PlayerScreenContext.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <UiFramework/Controls/Image.h>
+#include <UiScreens/ScreenActionInfo.h>
+#include <UiScreens/ScreenDeviceKeys.h>
+#include <UiWidget/Core/UserWidget.h>
+#include <UiWorld/InputIcon.h>
+#include <UiWorld/InputIconSubsystem.h>
+#include <UiWorld/PlayerScreenInfo.h>
+
+namespace rocks {
+
+namespace {
+
+constexpr LogCategory LogActionIcon{"UiWorld.ActionIcon"};
+
+} // namespace
+
+// 구독과 위젯이 나누는 상태다. 구독은 이것을 약하게 쥐고 Element도 약하게 본다.
+struct ActionIconState {
+    explicit ActionIconState(Allocator& allocator) noexcept : scratch(allocator) {
+    }
+
+    SharedPtr<PlayerScreenInfo> info;
+    InputIconSubsystem* icons = nullptr;
+    Guid action{};
+    bool alwaysHidden = false;
+    // 보일 때 넣는 가시성이다(위젯의 저장 가시성).
+    ui::Visibility shownVisibility = ui::Visibility::SelfHitTestInvisible;
+    ui::ScreenActionInfo scratch;
+    InputIcon icon{};
+    bool shown = false;
+};
+
+namespace {
+
+// 상태의 값으로 아이콘을 고른다(그리지 않는다).
+void ActionIconChoose(ActionIconState& state) noexcept {
+    state.shown = false;
+    if (!state.info || state.icons == nullptr || state.alwaysHidden || state.action == Guid{} ||
+        !state.icons->ShowKeys()) {
+        return;
+    }
+
+    auto known = state.info->InfoFor(state.action, state.scratch);
+    if (!known) {
+        Log::Warning(LogActionIcon, "Could not read the keys of input action {High}:{Low}: {Error}",
+                     state.action.high, state.action.low, known.Error());
+        return;
+    }
+
+    if (!known.Value()) {
+        return;
+    }
+
+    const SharedPtr<ui::ScreenDeviceState> device = state.info->DeviceState();
+    const input::InputKey key =
+        ui::FirstKeyForScreenDevice(state.scratch.keys.View(), device->Device());
+    if (key.kind == input::InputKeyKind::None) {
+        return;
+    }
+
+    // NotFound는 subsystem이 진단하고, NotReady는 OnIconsChanged에 다시 본다.
+    auto found = state.icons->FindIcon(Span<const input::InputKey>(&key, 1), device->Device(),
+                                       device->GamepadName());
+    if (found) {
+        state.icon = found.Value();
+        state.shown = true;
+    }
+}
+
+// 고른 아이콘을 Image에 넣는다.
+Result<void> ActionIconPushBrush(const ActionIconState& state, ui::Image& image) noexcept {
+    ui::Brush brush;
+    brush.mode = ui::BrushMode::None;
+    brush.imageSize = state.icon.imageSize;
+    brush.tint = state.icon.tint;
+    auto set = image.SetBrush(brush);
+    image.SetAssetBrush(state.shown ? ui::UiAssetKey{state.icon.image.value} : ui::UiAssetKey{});
+    return set;
+}
+
+void ActionIconPush(const ActionIconState& state, ui::Image& image) noexcept {
+    image.SetVisibility(state.shown ? state.shownVisibility : ui::Visibility::Collapsed);
+    if (auto set = ActionIconPushBrush(state, image); !set) {
+        Log::Warning(LogActionIcon, "Could not set the action icon brush: {Error}", set.Error());
+    }
+}
+
+} // namespace
+
+ActionIconWidget::ActionIconWidget([[maybe_unused]] Allocator& allocator) noexcept
+#if ROCKS_WITH_EDITOR_DATA
+    : designTimeKey_(allocator)
+#endif
+{
+    // UE UCommonActionWidget::UpdateActionWidget이 보일 때 넣는 값이다.
+    InitDefaultVisibility(ui::WidgetVisibility::SelfHitTestInvisible);
+}
+
+ActionIconWidget::~ActionIconWidget() noexcept {
+    Disconnect();
+}
+
+void ActionIconWidget::SetAction(Guid action) noexcept {
+    action_ = action;
+    Refresh();
+}
+
+Guid ActionIconWidget::Action() const noexcept {
+    return action_;
+}
+
+void ActionIconWidget::SetAlwaysHidden(bool hidden) noexcept {
+    alwaysHidden_ = hidden;
+    Refresh();
+}
+
+bool ActionIconWidget::AlwaysHidden() const noexcept {
+    return alwaysHidden_;
+}
+
+void ActionIconWidget::SetRepresentedPlayer(ObjectRegistry& objects, ObjectHandle player) noexcept {
+    representedPlayer_ = player;
+    if (auto live = CachedElement()) {
+        Connect(objects, live);
+        Refresh();
+    }
+}
+
+ObjectHandle ActionIconWidget::RepresentedPlayer() const noexcept {
+    return representedPlayer_;
+}
+
+bool ActionIconWidget::IsIconShown() const noexcept {
+    return state_ && state_->shown;
+}
+
+void ActionIconWidget::ReleaseElements() noexcept {
+    Disconnect();
+    ui::Widget::ReleaseElements();
+}
+
+Result<SharedPtr<ui::Element>> ActionIconWidget::BuildElement(ObjectRegistry& objects) noexcept {
+    Allocator& allocator = objects.ObjectAllocator();
+    if (!state_) {
+        auto state = SharedPtr<ActionIconState>::TryMake(allocator, allocator);
+        if (!state) {
+            return Result<SharedPtr<ui::Element>>::Failure(state.Error());
+        }
+
+        state_ = Move(state.Value());
+    }
+
+    auto image = SharedPtr<ui::Image>::TryMake(allocator, allocator);
+    if (!image) {
+        return Result<SharedPtr<ui::Element>>::Failure(image.Error());
+    }
+
+    SharedPtr<ui::Element> live = Move(image.Value());
+    Connect(objects, live);
+    state_->action = action_;
+    state_->alwaysHidden = alwaysHidden_;
+    ActionIconChoose(*state_);
+    return Result<SharedPtr<ui::Element>>::Success(Move(live));
+}
+
+void ActionIconWidget::ApplyVisibility(ui::Element& element) noexcept {
+    const ui::Visibility shown = AssignedVisibility();
+    if (state_) {
+        state_->shownVisibility = shown;
+    }
+
+    element.SetVisibility(IsIconShown() ? shown : ui::Visibility::Collapsed);
+}
+
+void ActionIconWidget::ApplyProperties(ui::Element& element,
+                                       ui::PropertyApplyReport& report) noexcept {
+    if (state_) {
+        report.Check("icon",
+                     ActionIconPushBrush(*state_, ui::StaticElementCast<ui::Image>(element)));
+    }
+}
+
+void ActionIconWidget::Connect(ObjectRegistry& objects,
+                               const SharedPtr<ui::Element>& live) noexcept {
+    Disconnect();
+    const ObjectHandle player = representedPlayer_.IsNull()
+                                    ? ui::UserWidget::NearestOwningPlayer(objects, Handle())
+                                    : representedPlayer_;
+    auto context = FindPlayerScreenContext(objects, player);
+    if (!context) {
+        if (!contextWarned_) {
+            contextWarned_ = true;
+            Log::Warning(LogActionIcon,
+                         "The action icon has no player screen context ({Error}): set an owning "
+                         "player with PlayerScreenUi; the icon stays collapsed",
+                         context.Error());
+        }
+
+        return;
+    }
+
+    contextWarned_ = false;
+    if (context.Value().icons == nullptr && !iconsWarned_) {
+        iconsWarned_ = true;
+        Log::Warning(LogActionIcon,
+                     "The action icon needs InputIconSubsystem in EngineConfig::subsystems; the "
+                     "icon stays collapsed");
+    }
+
+    ActionIconState& state = *state_;
+    state.info = Move(context.Value().info);
+    state.icons = context.Value().icons;
+    const WeakPtr<ActionIconState> weak = state_;
+    ui::Element* view = live.Get();
+    const auto redraw = [weak, view]() noexcept {
+        if (SharedPtr<ActionIconState> locked = weak.Lock()) {
+            ActionIconChoose(*locked);
+            ActionIconPush(*locked, ui::StaticElementCast<ui::Image>(*view));
+        }
+    };
+
+    auto infoHandle = state.info->OnChanged().TryAddWeakLambda(live, redraw);
+    if (infoHandle) {
+        infoHandle_ = infoHandle.Value();
+    } else {
+        Log::Warning(LogActionIcon,
+                     "The action icon could not follow device and binding changes: {Error}",
+                     infoHandle.Error());
+    }
+
+    // subsystem 구독은 끊지 않는다 — Element에 약하게 묶여 Element가 사라지면 무력해지고, 엔진 종료
+    // 때 위젯이 subsystem보다 늦게 사라져도 죽은 delegate를 만지지 않는다("UG3c 구현 세부" 4항).
+    if (state.icons != nullptr) {
+        if (auto iconsHandle = state.icons->OnIconsChanged().TryAddWeakLambda(live, redraw);
+            !iconsHandle) {
+            Log::Warning(LogActionIcon,
+                         "The action icon could not follow input icon changes: {Error}",
+                         iconsHandle.Error());
+        }
+    }
+}
+
+void ActionIconWidget::Disconnect() noexcept {
+    if (state_ && state_->info && infoHandle_.IsValid()) {
+        (void)state_->info->OnChanged().Remove(infoHandle_);
+    }
+
+    infoHandle_.Reset();
+    if (state_) {
+        state_->info.Reset();
+        state_->icons = nullptr;
+        state_->shown = false;
+    }
+}
+
+void ActionIconWidget::Refresh() noexcept {
+    if (!state_) {
+        return;
+    }
+
+    state_->action = action_;
+    state_->alwaysHidden = alwaysHidden_;
+    ActionIconChoose(*state_);
+    if (auto live = CachedElement()) {
+        ApplyVisibility(*live);
+        ReapplyProperties(*live);
+    }
+}
+
+} // namespace rocks
