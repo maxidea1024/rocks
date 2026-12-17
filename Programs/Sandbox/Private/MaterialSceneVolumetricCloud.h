@@ -90,7 +90,17 @@ enum class VolumetricCloudSceneMode : rocks::uint8 {
     // march가 공유 slot CloudShadowSampling·CloudSkyAoSampling을 함께 읽고, sky light capture CS가
     // float4 buffer 0–15칸을 함께 읽는다. 세기 1과 컴포넌트 끔(구름 그림자만)이다.
     CloudSkyAoSpace,
-    CloudSkyAoSpaceOff
+    CloudSkyAoSpaceOff,
+    // 장면 CL 공중 원근(44.5f절 VC6a): 장면 E 대기(지면 world z −1 km)에 장면 CL 구름(ray march
+    // 머티리얼, 주 pass)을 지면 위 0.5 km 카메라가 낮게(pitch 8°·yaw 30°) 본다 — 지평 가까운 텍셀의
+    // tAP가 20 km를 넘는다. 기운 해가 대기 광원 0이다. AP 켬, CVar
+    // render.volumetric_cloud.enable_aerial_perspective_sampling 끔, 대기 AP 시작 거리 3
+    // km(켬)이고, 마지막은 대기 없는 기운 run(CloudTilted)에 CVar 끔이다(추적 결과가 CloudTilted와
+    // byte 같다).
+    CloudAerial,
+    CloudAerialOff,
+    CloudAerialStart,
+    CloudTiltedAerialOff
 };
 
 // 장면 CS run 수와 1/2 추적 run 프레임 수(오프셋 넷을 한 바퀴 돈다)다.
@@ -104,6 +114,10 @@ inline constexpr rocks::uint32 VolumetricCloudVertexSceneRunCount = 6;
 inline constexpr rocks::uint32 VolumetricCloudSkySceneRunCount = 3;
 // 장면 CS sky AO run 수다(44.5e절 VC5b).
 inline constexpr rocks::uint32 VolumetricCloudSkyAoSceneRunCount = 6;
+// 장면 CL 공중 원근 run 수(44.5f절 VC6a — 켬·끔·시작 거리·대기 없는 끔)와 시작 거리 run의 대기
+// AP 시작 거리(km)다.
+inline constexpr rocks::uint32 VolumetricCloudAerialSceneRunCount = 4;
+inline constexpr float VolumetricCloudAerialStartKm = 3.0f;
 
 // 가림 상자 중심(cm)과 반 크기(cm)다.
 inline const rocks::Vec3d VolumetricCloudSceneBoxCenter(0.0, 0.0, 50000.0);
@@ -143,6 +157,10 @@ bool VolumetricCloudSceneSkyCapture(VolumetricCloudSceneMode mode) noexcept;
 bool VolumetricCloudSceneSkyAo(VolumetricCloudSceneMode mode) noexcept;
 // sky AO 대기 밖 run(CloudSkyAoSpace·CloudSkyAoSpaceOff — 해가 구름 그림자 맵도 만든다)인가다.
 bool VolumetricCloudSceneSkyAoSpace(VolumetricCloudSceneMode mode) noexcept;
+// 공중 원근 run(대기가 있는 셋 — 44.5f절 VC6a)인가와, 공중 원근 CVar를 끄는 run(CloudAerialOff·
+// CloudTiltedAerialOff)인가다.
+bool VolumetricCloudSceneAerial(VolumetricCloudSceneMode mode) noexcept;
+bool VolumetricCloudSceneAerialDisabled(VolumetricCloudSceneMode mode) noexcept;
 rocks::render::RenderSkyLightDesc
 VolumetricCloudSceneSkyLight(VolumetricCloudSceneMode mode) noexcept;
 rocks::uint32 VolumetricCloudSceneSunIndex(VolumetricCloudSceneMode mode) noexcept;
@@ -381,6 +399,17 @@ void CheckVolumetricCloudSkyScene(
 // ray march(같은 콜백) 비율만큼 어두워진다, (7) 세기 0 run의 맵 광학 깊이는 모두 0이고 세기 0·CVar
 // 끔 run의 장면 색·LUT 둘·capture가 컴포넌트 끔 run과 byte 같다. allocator는 CPU LUT·맵 texel에
 // 쓴다.
+// 장면 CL 공중 원근 run을 대조한다(44.5f절 VC6a — runs는 CloudAerial·CloudAerialOff·
+// CloudAerialStart·CloudTiltedAerialOff 순서, tilted는 장면 CL 기운 run): (1) 대기 없는 CVar 끔
+// run의 추적 결과가 기운 run과 byte 같다, (2) 켬·시작 거리 run의 추적 텍셀이 끔 run에서 바뀐 몫(켬
+// − 끔)이 readback AP 볼륨을 tAP 점에서 CPU로 표본해 덮은 몫(L = AP × (1 − T) + AP.a × L_끔)과 몫의
+// 상대 10% + fp16 반올림 안에서 같고 투과율·앞 깊이는 같으며, tAP ≥ 20 km 텍셀이 8개 이상이고 AP가
+// 휘도를 5% 넘게 바꾸는 텍셀이 있다.
+void CheckVolumetricCloudAerialScene(
+    const VolumetricCloudSceneReadback (&runs)[VolumetricCloudAerialSceneRunCount],
+    const VolumetricCloudSceneReadback& tilted, rocks::Allocator& allocator,
+    VolumetricCloudSceneCheck check) noexcept;
+
 void CheckVolumetricCloudSkyAoScene(
     const VolumetricCloudSceneReadback (&runs)[VolumetricCloudSkyAoSceneRunCount],
     rocks::Allocator& allocator, VolumetricCloudSceneCheck check) noexcept;

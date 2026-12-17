@@ -3,6 +3,8 @@
 #include <EditorFramework/Panels/PanelDrawer.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
+#include <EditorFramework/Shell/AssetEditorExtension.h>
+#include <EditorFramework/Shell/AssetEditorListener.h>
 #include <EditorFramework/Shell/AssetPickerExtension.h>
 #include <EditorFramework/Shell/AssetPreSaveExtension.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
@@ -13,6 +15,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Lifetime/ModuleLease.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Text/String.h>
 #include <EditorBackend/AssetEditing/AssetPreSaveHooks.h>
 
 namespace rocks::editor {
@@ -197,6 +200,29 @@ public:
         detailsListener_ = listener;
     }
 
+    // type 에셋의 편집기를 등록한다(Docs/Design/MaterialEditor 5.7절 — 타입마다 하나, 셸 에셋
+    // 편집기 host가 정확한 타입으로 찾는다). 토큰을 놓으면 알림 쪽(SetAssetEditorListener)을 먼저
+    // 부르고 등록(그 lease)을 놓는다. 오류: 빈 type·공장 없음·이름 규칙 밖(영문자·숫자 1–64바이트,
+    // 예약 이름 GenericAssetEditor)·창 크기 0 InvalidArgument, 같은 type·같은 이름 AlreadyExists,
+    // 할당 실패.
+    Result<ShellExtensionToken> RegisterAssetEditor(TypeId type, AssetEditorDesc&& desc) noexcept;
+
+    // type에 정확히 등록된 편집기의 이름이다(없으면 빈 값 — 이름은 등록을 놓을 때까지 산다).
+    StringView AssetEditorName(TypeId type) const noexcept;
+    // type 편집기의 첫 창 크기다(없으면 거짓).
+    bool AssetEditorWindowSize(TypeId type, uint32& width, uint32& height) const noexcept;
+
+    // type 편집기로 창 내용을 만든다(등록 중계 — content.lease에 등록 lease 사본을 넣는다). 오류:
+    // 등록 없음 NotFound, 공장이 빈 element를 돌려줌 InvalidArgument(release는 부른다), 그 밖은
+    // 공장의 오류.
+    Result<AssetEditorContent> MakeAssetEditor(TypeId type, const AssetEditorArgs& args) noexcept;
+
+    // 편집기 등록이 빠지기 직전 알림을 받는 쪽이다(셸 에셋 편집기 host 하나 — null이면 뗀다).
+    // 받는 쪽은 이 등록부보다 먼저 null로 뗀다.
+    void SetAssetEditorListener(AssetEditorListener* listener) noexcept {
+        editorListener_ = listener;
+    }
+
     // 에셋 선택기 공장을 등록한다(Docs/Design/RocksStrata/33-AssetKinds.ko.md 33.13절 4 — 하나).
     // 토큰을 놓으면 공장(그 lease)을 놓는다 — 이미 만든 선택기는 lease 사본으로 코드를 보존한다.
     // 오류: 공장 없음 InvalidArgument, 이미 있음 AlreadyExists.
@@ -269,6 +295,17 @@ private:
         GalleryPageExtension page;
     };
 
+    // 에셋 편집기 등록 하나다(이름은 복사해 쥔다).
+    struct EditorEntry {
+        explicit EditorEntry(Allocator& allocator) noexcept : name(allocator) {
+        }
+
+        uint64 handle = 0;
+        TypeId type{};
+        String name;
+        AssetEditorDesc desc;
+    };
+
     // 저장 전 hook 등록 하나다(표 토큰과 모듈 lease). 멤버는 선언의 역순으로 부서지므로 lease를
     // token 앞에 둔다 — token(표의 hook Delegate)이 먼저 부서지고 그 뒤 lease가 모듈을 놓는다.
     struct PreSaveEntry {
@@ -280,6 +317,9 @@ private:
     void Release(uint64 handle) noexcept;
     Entry* FindHandle(uint64 handle) noexcept;
     PageEntry* FindPage(StringView id) noexcept;
+    const EditorEntry* FindEditor(TypeId type) const noexcept;
+    // handle이 편집기 등록이면 알림 뒤 놓고 참이다(ShellExtensionsAssetEditors.cpp).
+    bool ReleaseEditor(uint64 handle) noexcept;
     // entry를 panels_에 올리고 기본 배치 자리에 연다.
     Result<void> Publish(Entry& entry) noexcept;
     // entry의 배치 기준(relativeTo)이 Attach가 아직 올리지 않은 다른 확장인지다.
@@ -307,6 +347,9 @@ private:
     AssetDetailsExtension details_{};
     uint64 detailsHandle_ = 0;
     AssetDetailsListener* detailsListener_ = nullptr;
+    // 에셋 편집기 등록과 알림 쪽이다.
+    Array<UniquePtr<EditorEntry>> editors_;
+    AssetEditorListener* editorListener_ = nullptr;
     // 에셋 선택기 공장과 그 토큰 handle이다(없으면 0).
     AssetPickerExtension picker_{};
     uint64 pickerHandle_ = 0;

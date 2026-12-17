@@ -46,6 +46,9 @@ inline constexpr Guid MainFrameNewLevelCommand{MainFrameCommandDomain, 6};
 
 // Strata.AssetEditor 명령이다(UE FAssetEditorCommonCommands::SaveAsset — 창의 에셋을 저장한다).
 inline constexpr Guid AssetEditorSaveCommand{AssetEditorCommandDomain, 1};
+// 창의 에셋을 주 창 Asset Browser에서 고른다(UE FGlobalEditorCommonCommands::FindInContentBrowser
+// "Browse to Asset" — RocksStrata 26장 26.5절 7, MaterialEditor 5.7절).
+inline constexpr Guid AssetEditorFindInAssetBrowserCommand{AssetEditorCommandDomain, 2};
 
 // Tryout 명령 셋 이름이다(Docs/Design/RocksStrata 35.13절 1 — UE FPlayWorldCommands).
 inline constexpr StringView PlayWorldCommandSetName = "Strata.PlayWorld";

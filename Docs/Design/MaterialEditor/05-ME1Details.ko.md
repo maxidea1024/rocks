@@ -102,7 +102,7 @@ UE 근거: `SDockingTabStack.cpp`, `TabManager.cpp`(JSON 키 `HideTabWell` 347·
 
 ```cpp
 struct AssetEditorDesc {
-    String name;                // 편집기 이름(예 "MaterialEditor") — 메뉴·툴바·배치 파일 이름
+    StringView name;            // 편집기 이름(예 "MaterialEditor") — 메뉴·툴바·배치 파일 이름(등록부가 복사)
     AssetEditorFactory make;    // 창 내용 공장
     uint32 windowWidth = 1000;  // 첫 창 크기(논리 픽셀 — UE FallbackWindowSize)
     uint32 windowHeight = 600;
@@ -119,11 +119,11 @@ Result<ShellExtensionToken> ShellExtensions::RegisterAssetEditor(TypeId type, As
 
 **공장 인자 `AssetEditorArgs`.** 지금 `AssetDetailsArgs`(문서·편집 명령·대표 객체·에셋 세션·탐색·종류 등록부·셰이퍼)에 다음을 더한다.
 - `GraphEditing*`·`GraphCommands*`(5.6절 — null일 수 있다)
-- 창 명령 목록 `ui::CommandList&`(공장이 편집기 명령을 이 목록에 Map한다 — 창에만 걸린다)
+- 바인딩 관리자 `const ui::BindingManager*`(공장이 자기 명령 셋으로 창 명령 목록을 만든다 — 개정 5. `CommandList`는 셋 하나에 묶이므로 host가 미리 만들어 줄 수 없다)
 - 메뉴 이름 둘(`AssetEditor.<name>.MainMenu`·`AssetEditor.<name>.ToolBar`)
-- 창 서비스 `AssetEditorWindow&`: 에셋 id, 창 닫기 요청
+- 창 서비스 `AssetEditorWindow*`: 에셋 id, 창 닫기 요청
 
-**공장 결과 `AssetEditorContent`.** `element`(내용 — 툴바 줄과 상태 표시줄 사이), `docks`(내용 안 독 영역 — 없으면 null), `release`, `lease`. `lease`는 host가 desc의 lease로 채운다(`MakeAssetDetails`와 같다). `docks`가 있으면 host가 Window 메뉴 탭 목록을 채우고 배치를 저장·복원한다.
+**공장 결과 `AssetEditorContent`.** `element`(내용 — 툴바 줄과 상태 표시줄 사이), `commands`(공장이 만든 창 명령 목록 — 없어도 된다. host가 그 창 Application·메뉴·툴바 채우기 문맥에 단다 — 창에만 걸린다, 개정 5), `docks`(내용 안 독 영역 — 없으면 null), `release`, `lease`. `lease`는 host가 desc의 lease로 채운다(`MakeAssetDetails`와 같다). `docks`가 있으면 host가 Window 메뉴 탭 목록을 채우고 배치를 저장·복원한다.
 
 **창 틀.** 위에서 아래로 다음과 같다.
 1. 제목 막대 왼쪽 메뉴 막대(주 창 `ShellMenuBar`와 같은 부품 — 메뉴 `AssetEditor.<name>.MainMenu`).
@@ -167,12 +167,28 @@ Result<ShellExtensionToken> ShellExtensions::RegisterAssetEditor(TypeId type, As
 
 **옮김.** 지금 `ShellAssetWindows`의 열기·제목 dirty 표시·명령·닫기·lease 처리는 host가 그대로 맡는다. 시험(`ShellAssetWindows` self-check·EditorTests)은 새 이름으로 옮긴다.
 
+**ME1b2 세부(개정 5).**
+1. **편집기 고르기.** 대체 여는 쪽(`AssetOpener`)은 id만 받으므로 host는 문서를 연 뒤 대표 객체의 타입(`ObjectRegistry::AcquireType(...).Id()` — 색인에 없는 새 패키지도 같다)으로 정확한 타입의 등록 편집기를 찾고, 없으면 기본 공장이다. 공장이 실패하면 기본 공장으로 넘어가지 않는다(Error·오류 대화상자 — MED12).
+2. **등록부.** `ShellExtensions::RegisterAssetEditor`는 타입마다 하나다(목록). 토큰을 놓으면 알림 쪽(`SetAssetEditorListener` — `AssetEditorListener::OnAssetEditorReleasing(TypeId)`)을 먼저 부르고 등록(그 lease)을 놓는다. host는 그 편집기 창의 내용을 놓고 문서를 닫고 다음 Step에 창을 닫으며, 그 편집기 메뉴 소유자를 놓는다. 이름은 영문자·숫자 1–64자이고 `GenericAssetEditor`는 예약이다(InvalidArgument). 다른 타입이 쓰는 이름이면 AlreadyExists다(메뉴·배치 파일 이름의 열쇠 — 개정 6). `MakeAssetEditor(type, args)`는 등록 중계다(빈 element InvalidArgument, content.lease에 등록 lease 사본).
+3. **기본 공장.** `GenericAssetEditor`는 host 안의 편집기다: 내용은 `MakeAssetDetails`(Inspector 등록)이고 창 명령 목록·독 영역이 없다. 등록 세부 공장이 없으면 NotFound(지금과 같다).
+4. **OS 창.** host는 창 공장(`ShellAssetEditors::WindowMaker` — 기본은 `platform::Window::Create`, Custom을 못 쓰면 System)을 받는다. EditorTests는 가짜 창을 넣는다.
+5. **메뉴 등록.** host `RegisterMenus()`(셸이 주 메뉴 등록 뒤에 부른다 — 소유자 "AssetEditor"):
+   - 막대 `AssetEditor.MainMenu`(하위 메뉴 항목 File·Edit·Asset·Window·Tools·Help — 이름이 곧 항목 이름, Help는 Last)와 하위 메뉴 여섯 `AssetEditor.MainMenu.<항목>`.
+   - File 묶음 `FileAsset`: Save 명령 항목. Edit 묶음 `EditHistory`: Undo·Redo 명령 항목(창 Generic 목록 — 그 문서 기록부). Asset 묶음 `AssetEditorActions`: Find in Asset Browser 명령 항목(글 "Find in Asset Browser..." — 아래 7).
+   - Window·Tools·Help는 각각 부모가 `Shell.MainMenu.Window`·`.Tools`·`.Help`다(주 창 채우기 재사용 — 패널 목록·배치, Programming 묶음, About). 주 창 목록의 명령 항목은 에셋 창 문맥에 그 목록이 없으므로 Warning 뒤 빠진다(25.5절 4).
+   - 편집기마다(처음 열 때, `GenericAssetEditor` 포함) host가 그 편집기 소유자로 막대 `AssetEditor.<name>.MainMenu`(부모 `AssetEditor.MainMenu` — 같은 이름 하위 메뉴 항목 여섯이 자기 하위 메뉴를 가리켜 부모 항목을 대신한다, 25.5절 1)와 하위 메뉴 여섯 `AssetEditor.<name>.MainMenu.<항목>`(부모 `AssetEditor.MainMenu.<항목>`)을 등록한다. 편집기 등록이 풀리거나 host가 떨어지면 놓는다.
+6. **창 메뉴 막대.** 창마다 `ShellMenuBar` 하나(`UiWindowSet::Add` 넷째 인자). 채우기 문맥은 창 명령 목록(Generic·AssetEditor·공장의 `commands`)과 `AssetEditorMenuContext`(에셋 id·공장 `commands`·`docks`·창 서비스)다. 막대는 창보다 먼저 부순다(창 빠짐 알림에서 놓는다 — UiToolkit 33.21절 4).
+7. **명령 항목 글.** `MenuEntryDesc::label`이 Command 항목에도 쓰인다: 비지 않았으면 명령 글 대신이다(UE `FToolMenuEntry::InitMenuEntry` LabelOverride — 툴팁·단축키·켜짐은 명령 그대로). 메뉴는 `MenuBuilder::AddCommand(…, labelOverride)`, 툴바는 `ToolBarBuilder::AddCommand(…, labelOverride)`(이미 있다)로 넘긴다.
+8. **Find in Asset Browser.** 창 AssetEditor 목록에 Map한다: 실행 = `ShellAssetBrowsing::ShowAsset(id)`(주 창 Asset Browser·서랍 — Outliner Browse to Asset과 같은 길, 실패는 Warning), 켜짐 = 찾아가기가 있고 그 창 문서가 열려 있음. 기본 Ctrl+B는 `Strata.AssetEditor` 셋이다.
+9. **로그(영어).** "The asset editor '{Editor}' for {Asset} is open", 공장 실패는 "The asset editor window for {Id} could not be opened at {Stage} ({Error}, {Diagnostic})"(지금 문구에 편집기 이름 단계).
+
 **하위 단계.** 단계마다 리뷰어 하나를 거쳐 push한다.
 
 | 단계 | 내용 | 확인 |
 |---|---|---|
 | ME1b1 | 창별 주 메뉴 기반: UiToolkit 33.21절 `UiWindowSet::Add` 넷째 인자(창 메뉴 공장 — 자리·가속키·수명), `ShellMenuBar`가 메뉴 이름과 일반 채우기 문맥을 받음(주 창은 `Shell.MainMenu`·레벨 편집기 문맥 그대로) | EngineTests UiToolkit 33.21절 5 시험, EditorTests `ShellMenuBar_*` 회귀·다른 메뉴 이름 막대 |
-| ME1b2 | host: `RegisterAssetEditor`·`AssetEditorDesc`·`AssetEditorArgs`·`AssetEditorContent`, `ShellAssetWindows` → `ShellAssetEditors`(기본 공장 `GenericAssetEditor`), 창 틀(메뉴 막대·툴바·내용·상태 표시줄 — 상태 글·진행 영역·상태 툴바), 공통 메뉴(`AssetEditor.MainMenu`와 하위 메뉴, 창마다 `AssetEditor.<name>.MainMenu…` 등록)·툴바(`AssetEditor.DefaultToolBar` `CommonActions`), `AssetEditorMenuContext`, 명령 `AssetEditorFindInAssetBrowserCommand`(Ctrl+B) | EditorTests `AssetEditorHost_*`(5.10절 ME1b2), self-test `AssetProperties.ppm`에 메뉴·툴바·상태 표시줄(직접 확인) |
+| ME1b2a | 완료 — host: `RegisterAssetEditor`·`AssetEditorDesc`·`AssetEditorArgs`·`AssetEditorContent`·`AssetEditorWindow`·`AssetEditorListener`, `ShellAssetWindows` → `ShellAssetEditors`(기본 공장 `GenericAssetEditor`), 창 메뉴 막대와 공통 메뉴(`AssetEditor.MainMenu`와 하위 메뉴, 편집기마다 `AssetEditor.<name>.MainMenu…` 등록), `AssetEditorMenuContext`, 명령 `AssetEditorFindInAssetBrowserCommand`(Ctrl+B), 명령 항목 글 바꾸기(Strata 25장 STD76·UiToolkit 32.6절) | EditorTests `AssetEditorHost_*`(5.10절 ME1b2a), self-test `AssetProperties.ppm`에 메뉴 막대(직접 확인) |
+| ME1b2b | 창 틀 나머지: 툴바 줄(`AssetEditor.DefaultToolBar` `CommonActions`, 편집기마다 `AssetEditor.<name>.ToolBar`), 상태 표시줄(상태 글·진행 영역·상태 툴바 — 셸 진행 소비자가 영역 여럿에 옮김) | EditorTests `AssetEditorHost_*`(5.10절 ME1b2b), self-test `AssetProperties.ppm`에 툴바·상태 표시줄(직접 확인) |
 | ME1b3 | 창마다 서랍(`AttachDrawerHost`·`DetachDrawerHost`, 서랍 줄, Ctrl+Space·Alt+~, 내용 놓기), Window 메뉴 탭 목록, 배치 저장·복원(`AssetEditor-<name>`) | EditorTests `AssetEditorHost_*`(5.10절 ME1b3), self-test 캡처 서랍 줄 |
 
 ### 5.8 EditorMaterial 모듈(ME1c — MED1·MED3·MED4·MED5·MED6·MED10·MED11·MED12)
@@ -239,17 +255,21 @@ Result<ShellExtensionToken> ShellExtensions::RegisterAssetEditor(TypeId type, As
 - UiToolkit 33.21절 5(두 창 Alt+F가 자기 메뉴만, 창을 빼면 가속키 떨어짐, 메뉴 없는 창 제목 막대 그대로, 공장 실패면 창 없음)
 - `ShellMenuBar`: 주 창 막대 회귀, 다른 메뉴 이름·문맥으로 지은 막대가 그 메뉴 최상위를 보임
 
-**ME1b2(EditorTests `AssetEditorHost_*`).**
-- 등록·거부(두 번 AlreadyExists, 빈 이름·영문자 숫자 밖·공장 없음 InvalidArgument)
-- 여는 순서 셋
+**ME1b2a(EditorTests `AssetEditorHost_*`).**
+- 등록·거부(두 번 AlreadyExists, 빈 이름·영문자 숫자 밖·예약 이름·공장 없음 InvalidArgument)
+- 여는 순서 셋(종류 `open` → 등록 편집기 → 기본 공장), 공장 실패면 창 없음·기본 공장으로 넘어가지 않음
 - 같은 에셋 다시 열기
 - 제목 dirty
-- 메뉴 막대 묶음과 하위 메뉴 부모
-- 툴바 공통 묶음, Find in Asset Browser(Ctrl+B)
-- 상태 표시줄 구성(상태 글·진행 영역·상태 툴바)
-- 모듈 내릴 때 창 닫힘, 창을 닫았지만 dirty 패키지가 열린 채 모듈을 내림(세션 닫힘·패키지 dirty 유지)
-- 닫기 경로의 `CancelDocumentInteractions`
-- 기본 공장 창
+- 메뉴 막대 묶음과 하위 메뉴 부모(편집기 막대가 자기 하위 메뉴를 가리킴, 공통 항목이 채워짐)
+- Find in Asset Browser(Ctrl+B — 명령 글·메뉴 글 바꾸기, 실행이 찾아가기로 감)
+- 모듈 내릴 때 창 닫힘·편집기 메뉴 놓음, 창을 닫았지만 dirty 패키지가 열린 채 모듈을 내림(패키지 dirty 유지)
+- 닫기 경로의 `CancelDocumentInteractions`(열린 bracket이 취소됨)
+- 기본 공장 창(세부 내용·명령 목록 없음)
+- `MenuBuilder::AddCommand` 글 바꾸기(EngineTests — 바꾼 글, 툴팁·단축키는 명령 그대로)
+
+**ME1b2b(EditorTests `AssetEditorHost_*`).**
+- 툴바 공통 묶음(Save·Browse 뒤 구분선, 편집기 툴바가 부모를 물려받음)
+- 상태 표시줄 구성(상태 글·진행 영역·상태 툴바), 진행 요약이 모든 창 영역에 옮겨짐
 
 **ME1b3(EditorTests `AssetEditorHost_*`).**
 - Window 메뉴로 닫은 탭 다시 열기

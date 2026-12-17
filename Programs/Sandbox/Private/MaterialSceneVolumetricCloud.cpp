@@ -26,6 +26,9 @@ constexpr float SceneClHalfSurfaceStrength = 0.5f;
 constexpr float SceneClSurfaceShadowExtentKm = 2.0f;
 constexpr double SceneClTiltedPitch = 60.0;
 constexpr double SceneClTiltedYaw = 30.0;
+// 공중 원근 run(44.5f절 VC6a)의 카메라 pitch·yaw(도 — 지평 가까이 본다)다.
+constexpr double SceneClAerialPitch = 8.0;
+constexpr double SceneClAerialYaw = 30.0;
 constexpr double SceneClDegreesToRadians = 3.14159265358979323846 / 180.0;
 constexpr double SceneClLightLevel = 3.0;
 // 장면 CS 적용 run의 cloudShadowStrength다(44.5d절 VC4b — 맵 값이 절반이라 자기 그림자도 약해진다).
@@ -418,7 +421,8 @@ rocks::render::RenderLightDesc VolumetricCloudSceneSun(VolumetricCloudSceneMode 
                         mode == VolumetricCloudSceneMode::CloudShadowBoundary ||
                         mode == VolumetricCloudSceneMode::CloudShadowApplied ||
                         mode == VolumetricCloudSceneMode::CloudShadowNone || opaque || surface ||
-                        sky;
+                        sky || VolumetricCloudSceneAerial(mode) ||
+                        mode == VolumetricCloudSceneMode::CloudTiltedAerialOff;
     light.direction = tilted ? SceneClTiltedToLight : SceneClToLight;
     // 장면 CS run만 castCloudShadows를 켠다(44.5d절 VC4a — 맵 없음 run 제외). 강도 0 run은 맵을
     // 만들지 않고, 적용 run은 강도 0.5다.
@@ -490,6 +494,17 @@ bool VolumetricCloudSceneSkyAo(VolumetricCloudSceneMode mode) noexcept {
            VolumetricCloudSceneSkyAoSpace(mode);
 }
 
+bool VolumetricCloudSceneAerial(VolumetricCloudSceneMode mode) noexcept {
+    return mode == VolumetricCloudSceneMode::CloudAerial ||
+           mode == VolumetricCloudSceneMode::CloudAerialOff ||
+           mode == VolumetricCloudSceneMode::CloudAerialStart;
+}
+
+bool VolumetricCloudSceneAerialDisabled(VolumetricCloudSceneMode mode) noexcept {
+    return mode == VolumetricCloudSceneMode::CloudAerialOff ||
+           mode == VolumetricCloudSceneMode::CloudTiltedAerialOff;
+}
+
 bool VolumetricCloudSceneSkyAoSpace(VolumetricCloudSceneMode mode) noexcept {
     return mode == VolumetricCloudSceneMode::CloudSkyAoSpace ||
            mode == VolumetricCloudSceneMode::CloudSkyAoSpaceOff;
@@ -537,7 +552,12 @@ rocks::Rotator<double> VolumetricCloudSceneRotation(VolumetricCloudSceneMode mod
         return rocks::Rotator<double>(SceneClSkyPitch, SceneClSkyYaw, 0.0);
     }
 
-    return mode == VolumetricCloudSceneMode::CloudTilted
+    if (VolumetricCloudSceneAerial(mode)) {
+        return rocks::Rotator<double>(SceneClAerialPitch, SceneClAerialYaw, 0.0);
+    }
+
+    return mode == VolumetricCloudSceneMode::CloudTilted ||
+                   mode == VolumetricCloudSceneMode::CloudTiltedAerialOff
                ? rocks::Rotator<double>(SceneClTiltedPitch, SceneClTiltedYaw, 0.0)
                : rocks::Rotator<double>(SceneClUpPitch, 0.0, 0.0);
 }
@@ -589,7 +609,7 @@ rocks::Vec3d VolumetricCloudSceneCamera(VolumetricCloudSceneMode mode) noexcept 
         return SceneClSpaceCamera;
     }
 
-    if (VolumetricCloudSceneSky(mode)) {
+    if (VolumetricCloudSceneSky(mode) || VolumetricCloudSceneAerial(mode)) {
         return SceneClSkyCamera;
     }
 

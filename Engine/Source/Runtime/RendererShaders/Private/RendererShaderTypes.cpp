@@ -1138,7 +1138,8 @@ constexpr shader::ShaderParameterLayout VolumetricCloudTraceLayouts[] = {
     shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
     shader::ShaderParameterLayoutOf<SkyLightConstants>(),
     shader::ShaderParameterLayoutOf<VolumetricCloudConstants>(),
-    shader::ShaderParameterLayoutOf<CloudShadowSamplingConstants>()};
+    shader::ShaderParameterLayoutOf<CloudShadowSamplingConstants>(),
+    shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>()};
 
 bool VolumetricCloudTraceShouldCompile(Span<const uint8> traitsBytes, shader::VertexInputTypeId,
                                        uint32, const shader::ShaderFormatFacts& format) noexcept {

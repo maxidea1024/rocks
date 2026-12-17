@@ -889,4 +889,64 @@ TEST(SkyAtmosphere_RayMarchMatchesSpacePixel) {
     CHECK(up.transmittance == 1.0);
 }
 
+// AP 볼륨 조회(44.5f절 VC6a — SampleSkyAerialPerspective): (1) view 시작 거리·1 cm fade면 하늘 pass
+// AP 경로(EvaluateSkyAtmospherePixel 깊이 있는 픽셀)와 같다, (2) 시작 거리를 Δ 늘리면 같은 방향의
+// Δ 가까운 점과 같다(깊이 slice를 그 시작에서 잰다 — UE 그대로), (3) 시작 거리보다 가까우면 (0,
+// 1)이고 fade가 느리면 같은 점이 더 옅다.
+TEST(SkyAtmosphere_AerialPerspectiveSample) {
+    const render::RenderSkyAtmosphereDesc atmosphere = UniformAtmosphere();
+    render::SkyAtmosphereViewData view;
+    view.aerialPerspectiveStartDepthKm = 0.1;
+    render::SkyAtmosphereLuts luts(TestAllocator());
+    const usize texels = static_cast<usize>(render::SkyAerialPerspectiveLutSize) *
+                         render::SkyAerialPerspectiveLutSize * render::SkyAerialPerspectiveLutDepth;
+    REQUIRE(luts.aerialPerspective.TryResize(texels * render::SkyLutChannels));
+    for (usize texel = 0; texel < texels; ++texel) {
+        const double slice =
+            static_cast<double>(texel / (static_cast<usize>(render::SkyAerialPerspectiveLutSize) *
+                                         render::SkyAerialPerspectiveLutSize));
+        const double column = static_cast<double>(texel % render::SkyAerialPerspectiveLutSize);
+        luts.aerialPerspective[texel * 4] = static_cast<float>(0.01 * (slice + 1.0));
+        luts.aerialPerspective[texel * 4 + 1] = static_cast<float>(0.001 * (column + 1.0));
+        luts.aerialPerspective[texel * 4 + 2] = 0.05f;
+        luts.aerialPerspective[texel * 4 + 3] = static_cast<float>(1.0 - 0.02 * slice);
+    }
+
+    const Vec3d direction = Vec3d(0.3, 0.8, 0.2).TryNormalize().Value();
+    const double ndcX = 0.25;
+    const double ndcY = -0.4;
+    const render::SkyAtmosphereLight lights[render::RenderAtmosphereLightCount] = {};
+    const double distancesKm[] = {0.5, 7.25, 31.0, 80.0};
+    for (const double distanceKm : distancesKm) {
+        const Vec3d position = direction * (distanceKm * 1.0e5);
+        const Vec4d sampled = render::SampleSkyAerialPerspective(
+            view, luts.aerialPerspective.View(), position, ndcX, ndcY, 0.1,
+            render::SkyAerialPerspectiveNearFadeInvKm);
+        const render::SkyAtmospherePixel pixel = render::EvaluateSkyAtmospherePixel(
+            atmosphere, view, lights, luts, direction, 0.5, position, ndcX, ndcY);
+        CHECK(Near(sampled.x, pixel.luminance.x, 1.0e-12) &&
+              Near(sampled.y, pixel.luminance.y, 1.0e-12) &&
+              Near(sampled.w, pixel.transmittance, 1.0e-12));
+        const double deltaKm = 0.3;
+        const Vec4d later = render::SampleSkyAerialPerspective(
+            view, luts.aerialPerspective.View(), position, ndcX, ndcY, 0.1 + deltaKm,
+            render::SkyAerialPerspectiveNearFadeInvKm);
+        const Vec4d closer = render::SampleSkyAerialPerspective(
+            view, luts.aerialPerspective.View(), direction * ((distanceKm - deltaKm) * 1.0e5), ndcX,
+            ndcY, 0.1, render::SkyAerialPerspectiveNearFadeInvKm);
+        CHECK(Near(later.x, closer.x, 1.0e-9) && Near(later.w, closer.w, 1.0e-9));
+    }
+
+    const Vec4d before = render::SampleSkyAerialPerspective(
+        view, luts.aerialPerspective.View(), direction * 0.05e5, ndcX, ndcY, 0.1,
+        render::SkyAerialPerspectiveNearFadeInvKm);
+    CHECK(before.x == 0.0 && before.y == 0.0 && before.z == 0.0 && before.w == 1.0);
+    const Vec3d nearPoint = direction * (20.0 * 1.0e5);
+    const Vec4d sharp = render::SampleSkyAerialPerspective(view, luts.aerialPerspective.View(),
+                                                           nearPoint, ndcX, ndcY, 19.0, 100000.0);
+    const Vec4d soft = render::SampleSkyAerialPerspective(view, luts.aerialPerspective.View(),
+                                                          nearPoint, ndcX, ndcY, 19.0, 0.5);
+    CHECK(soft.x < sharp.x && soft.w > sharp.w);
+}
+
 } // namespace sky_atmosphere_tests_file

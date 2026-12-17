@@ -160,6 +160,16 @@ Result<void> ShellCommandSets::Register(EditorCommands& commands) noexcept {
                                      AssetEditorCommandCategory);
         }
 
+        // Browse to Asset이다(26.5절 7 — UE GlobalEditorCommonCommands.cpp 56행).
+        if (added) {
+            added = assetEditor_.Add(
+                AssetEditorFindInAssetBrowserCommand,
+                Loc("Strata.AssetEditor.FindInAssetBrowser", "Browse to Asset"),
+                Loc("Strata.AssetEditor.FindInAssetBrowserToolTip",
+                    "Browses and selects the asset in the Asset Browser"),
+                {.primary = FindInAssetBrowserChord, .secondary = {}}, AssetEditorCommandCategory);
+        }
+
         // Tryout Play·Stop이다(35.13절 1 — UE DebuggerCommands.cpp FPlayWorldCommands). Pause
         // 묶음은 아래다(35.14절 2).
         if (added) {
