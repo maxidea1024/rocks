@@ -38,8 +38,11 @@ inline constexpr StringView SandboxGameHudPath = "/Game/Ui/W_SandboxHud";
 inline constexpr StringView SandboxGameHudScreensName = "Screens";
 inline constexpr StringView SandboxGameHudActionBarName = "ActionBar";
 inline constexpr StringView SandboxGameHudJumpActionPath = "/Game/Input/IA_SandboxJump";
+// 일시 정지 입력 액션이다(UiSampleContent SandboxPauseActionPath와 같다 — 51.10-Ug6Design.ko.md
+// UG6a 2항).
+inline constexpr StringView SandboxGameHudPauseActionPath = "/Game/Input/IA_SandboxPause";
 inline constexpr StringView SandboxGameHudContextPath = "/Game/Input/IC_SandboxHud";
-// 표시줄 기대 항목 수다(점프, 뒤로).
+// 표시줄 기대 항목 수다(키보드 장치 — 점프, 뒤로. 일시 정지는 패드 key만 있어 빠진다).
 inline constexpr usize SandboxGameHudActionCount = 2;
 // --hud가 넣는 아이콘 자료 설정이다(Sandbox는 프로젝트 설정 층이 없다 — TestContent
 // Config/Game.json5의 InputIcons와 같은 값).
@@ -61,7 +64,8 @@ struct SandboxGameHudActionBarState {
 // 가두지 않게 — 51.6절 "UG2b 세부"). 입력은 호스트가 Viewport()로 GameInputFilter에 넘긴다.
 // 동작 표시줄 견본(51.7절 UG3c4c): HUD의 화면 스택을 플레이어 화면 입력에 등록하고 화면 하나를
 // 올려 HUD 입력 context·점프 바인딩(표시 전용)·뒤로 표시를 건다 — 표시줄이 점프·뒤로 두 항목을
-// 보인다.
+// 보인다. 일시 정지 메뉴(51.10절 UG6a): 견본 화면의 일시 정지 바인딩(패드 Start)이 같은 스택에
+// SandboxPauseScreen을 올린다.
 //
 // 사용 예(RunEngine — 화면 시작 뒤, 엔진 Run 전·Shutdown 전):
 //   auto hud = UniquePtr<SandboxGameHud>::TryMake(allocator, allocator, *window);
@@ -124,8 +128,12 @@ private:
     // 없으면(낡은 쿠킹) required가 아니면 Info 뒤 false, 아니면 Error와 NotFound다.
     Result<bool> PrepareActions(Engine& engine, AssetManager& manager, ObjectHandle hud,
                                 bool required) noexcept;
-    // 화면 스택에 견본 화면을 올리고 입력 context·점프 바인딩·뒤로 표시와 점프 mapping을 건다.
+    // 화면 스택에 견본 화면을 올리고 입력 context·점프·일시 정지 바인딩·뒤로 표시와 두 mapping을
+    // 건다.
     Result<void> PushActionScreen(Engine& engine) noexcept;
+    // 일시 정지 바인딩 콜백이다: 화면 스택에 일시 정지 메뉴를 올리고 그 스택을 메뉴에 준다. 참이면
+    // 처리했다(실패는 Error 로그 뒤 거짓 — 누름이 게임에 간다).
+    bool OpenPauseMenu() noexcept;
 
     Allocator& allocator_;
     SandboxViewportHost host_;
@@ -141,8 +149,10 @@ private:
     ObjectHandle screens_{};
     ObjectHandle actionBar_{};
     ObjectHandle actionScreen_{};
-    // 점프 입력 액션 id(실효 id = AssetId)와 HUD 입력 context다(상주 lease — 화면이 PC에 넣는다).
+    // 점프·일시 정지 입력 액션 id(실효 id = AssetId)와 HUD 입력 context다(상주 lease — 화면이 PC에
+    // 넣는다).
     AssetId jumpAction_{};
+    AssetId pauseAction_{};
     AssetId context_{};
     AssetLease contextLease_;
 };

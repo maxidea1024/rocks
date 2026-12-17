@@ -15,9 +15,10 @@ class ObjectRegistry;
 } // namespace rocks
 
 // Sandbox HUD 동작 표시줄 견본의 입력·아이콘 에셋이다(Docs/Design/UiToolkit/51-Ut5Completion/
-// 51.07-Ug3Design.ko.md "UG3c 구현 세부" 8항 UG3c4b). ui-sample-content가 HUD와 함께 만든다: 아이콘
-// 그림 넷(SVG → PNG 원본 → Texture2D), 점프 입력 액션, HUD 입력 context, 아이콘 자료 둘(키보드·
-// 패드). 모두 고정 id라 다시 만들어도 참조가 이어진다.
+// 51.07-Ug3Design.ko.md "UG3c 구현 세부" 8항 UG3c4b, 51.10-Ug6Design.ko.md UG6a 2항).
+// ui-sample-content가 HUD와 함께 만든다: 아이콘 그림 다섯(SVG → PNG 원본 → Texture2D), 점프·일시
+// 정지 입력 액션, HUD 입력 context, 아이콘 자료 둘(키보드·패드). 모두 고정 id라 다시 만들어도
+// 참조가 이어진다.
 namespace rocks::ui {
 
 // 아이콘 그림 하나다: Texture2D 경로·고정 id, 원본 PNG 파일 이름(`<프로젝트>/Sources/Ui/Icons/`
@@ -32,7 +33,7 @@ struct SandboxIconImage {
 };
 
 // 아이콘 그림 수와 PNG 한 변(px)이다.
-inline constexpr usize SandboxIconImageCount = 4;
+inline constexpr usize SandboxIconImageCount = 5;
 inline constexpr uint32 SandboxIconPixels = 64;
 // 아이콘 자료가 그림에 주는 그리기 크기(UI 단위)다.
 inline constexpr float SandboxIconDrawSize = 32;
@@ -49,6 +50,12 @@ inline constexpr StringView SandboxJumpDisplayName = "Jump";
 inline constexpr Guid SandboxJumpTextId{0x53414e4454455854ull, 1};
 // 점프 바인딩 key다(키보드·패드 — 아이콘 그림의 key와 같다).
 inline constexpr StringView SandboxJumpKeys[] = {"SpaceBar", "Gamepad_FaceButton_Bottom"};
+// 일시 정지 입력 액션이다(UG6a — 패드 Start만 묶는다, 키보드 메뉴 열기는 없다).
+inline constexpr StringView SandboxPauseActionPath = "/Game/Input/IA_SandboxPause";
+inline constexpr AssetId SandboxPauseActionAssetId{Guid{0x53414e44494e5054ull, 3}};
+inline constexpr StringView SandboxPauseDisplayName = "Pause";
+inline constexpr Guid SandboxPauseTextId{0x53414e4454455854ull, 2};
+inline constexpr StringView SandboxPauseKey = "Gamepad_Special_Right";
 
 // 아이콘 자료다(키보드, 패드 — 패드 이름은 InputIconSettings::GenericGamepad).
 inline constexpr StringView SandboxKeyboardIconsPath = "/Game/Ui/Icons/IIS_Keyboard";
@@ -57,7 +64,7 @@ inline constexpr StringView SandboxGamepadIconsPath = "/Game/Ui/Icons/IIS_Gamepa
 inline constexpr AssetId SandboxGamepadIconsAssetId{Guid{0x53414e4449495353ull, 2}};
 inline constexpr StringView SandboxGamepadName = "Generic";
 
-// 아이콘 그림 표다(SandboxIconImageCount개 — 키보드 SpaceBar·Escape, 패드 South·East 순서).
+// 아이콘 그림 표다(SandboxIconImageCount개 — 키보드 SpaceBar·Escape, 패드 South·East·Start 순서).
 ROCKS_UISAMPLECONTENT_API Span<const SandboxIconImage> SandboxIconImages() noexcept;
 
 // image의 SVG를 SandboxIconPixels 정사각 RGBA로 그려 PNG byte를 png 끝에 쓴다. 오류: rasterize·
@@ -70,10 +77,18 @@ EncodeSandboxIcon(Allocator& allocator, const SandboxIconImage& image, Array<uin
 ROCKS_UISAMPLECONTENT_API Result<void> BuildSandboxJumpAction(ObjectRegistry& objects,
                                                               ObjectHandle asset) noexcept;
 
-// context(InputContext)의 actions에 action(점프 액션 에셋)을 잇고 SandboxJumpKeys 바인딩을 더한다.
-// 바인딩의 액션 id는 action의 실효 id(SandboxJumpActionAssetId)다. 오류: Resolve·참조·할당 오류.
-ROCKS_UISAMPLECONTENT_API Result<void>
-BuildSandboxHudContext(ObjectRegistry& objects, ObjectHandle context, ObjectHandle action) noexcept;
+// asset(InputAction)을 일시 정지 액션으로 채운다(description = SandboxPauseDisplayName, Boolean).
+// 오류: Resolve·Text 만들기 오류.
+ROCKS_UISAMPLECONTENT_API Result<void> BuildSandboxPauseAction(ObjectRegistry& objects,
+                                                               ObjectHandle asset) noexcept;
+
+// context(InputContext)의 actions에 jump·pause(두 액션 에셋)를 잇고 SandboxJumpKeys 바인딩과
+// SandboxPauseKey 바인딩을 더한다. 바인딩의 액션 id는 액션의 실효 id(SandboxJumpActionAssetId·
+// SandboxPauseActionAssetId)다. 오류: Resolve·참조·할당 오류.
+ROCKS_UISAMPLECONTENT_API Result<void> BuildSandboxHudContext(ObjectRegistry& objects,
+                                                              ObjectHandle context,
+                                                              ObjectHandle jump,
+                                                              ObjectHandle pause) noexcept;
 
 // set(InputIconSet)을 device의 아이콘 자료로 채운다: 패드면 패드 이름 SandboxGamepadName, 항목은
 // SandboxIconImages() 중 그 장치의 것(key → images의 같은 번호 그림, 크기 SandboxIconDrawSize).

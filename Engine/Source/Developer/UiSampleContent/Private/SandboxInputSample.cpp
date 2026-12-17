@@ -1,5 +1,6 @@
 #include <UiSampleContent/SandboxInputSample.h>
 
+#include <Base/InitializerList.h>
 #include <InputActions/InputAction.generated.h>
 #include <InputActions/InputContext.generated.h>
 #include <Localization/CodeTextId.h>
@@ -39,6 +40,13 @@ constexpr StringView SandboxPadEastSvg =
     "<circle cx=\"32\" cy=\"51\" r=\"8\"/></g>"
     "<circle cx=\"51\" cy=\"32\" r=\"10\" fill=\"#E6E8EB\"/></svg>";
 
+// 패드 Start(가운데 오른쪽 작은 단추)를 채운 그림이다 — 가로 막대 셋(메뉴 기호)을 얹는다.
+constexpr StringView SandboxPadStartSvg =
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\" viewBox=\"0 0 64 64\">"
+    "<rect x=\"6\" y=\"16\" width=\"52\" height=\"32\" rx=\"16\" fill=\"#E6E8EB\"/>"
+    "<path d=\"M22 25h20M22 32h20M22 39h20\" fill=\"none\" stroke=\"#2B2F36\" stroke-width=\"4\""
+    " stroke-linecap=\"round\"/></svg>";
+
 // 그림 id의 앞 절반이다(뒤 절반이 번호).
 constexpr uint64 SandboxIconIdHigh = 0x53414e4449434f4eull;
 
@@ -50,7 +58,9 @@ constexpr SandboxIconImage SandboxIconTable[SandboxIconImageCount] = {
     {"/Game/Ui/Icons/T_PadSouth", AssetId{Guid{SandboxIconIdHigh, 3}}, "PadSouth.png",
      ScreenInputDevice::Gamepad, "Gamepad_FaceButton_Bottom", SandboxPadSouthSvg},
     {"/Game/Ui/Icons/T_PadEast", AssetId{Guid{SandboxIconIdHigh, 4}}, "PadEast.png",
-     ScreenInputDevice::Gamepad, "Gamepad_FaceButton_Right", SandboxPadEastSvg}};
+     ScreenInputDevice::Gamepad, "Gamepad_FaceButton_Right", SandboxPadEastSvg},
+    {"/Game/Ui/Icons/T_PadStart", AssetId{Guid{SandboxIconIdHigh, 5}}, "PadStart.png",
+     ScreenInputDevice::Gamepad, SandboxPauseKey, SandboxPadStartSvg}};
 
 } // namespace
 
@@ -74,7 +84,9 @@ Result<void> EncodeSandboxIcon(Allocator& allocator, const SandboxIconImage& ima
     return raster::EncodePng(raster, allocator, png);
 }
 
-Result<void> BuildSandboxJumpAction(ObjectRegistry& objects, ObjectHandle asset) noexcept {
+// asset(InputAction)에 Boolean 값과 고정 id 문구 description을 준다.
+Result<void> BuildSandboxAction(ObjectRegistry& objects, ObjectHandle asset, Guid textId,
+                                StringView displayName) noexcept {
     const ObjectAccessContext access = objects.OwnerAccess();
     ObjectAccessScope scope(access);
     auto borrow = objects.ResolveForWrite<input::InputAction>(access, asset);
@@ -82,8 +94,7 @@ Result<void> BuildSandboxJumpAction(ObjectRegistry& objects, ObjectHandle asset)
         return Result<void>::Failure(borrow.Error());
     }
 
-    auto name = Text::Localized(SandboxJumpTextId, CodeTextSourceRevision(SandboxJumpDisplayName),
-                                SandboxJumpDisplayName);
+    auto name = Text::Localized(textId, CodeTextSourceRevision(displayName), displayName);
     if (!name) {
         return Result<void>::Failure(name.Error());
     }
@@ -94,8 +105,16 @@ Result<void> BuildSandboxJumpAction(ObjectRegistry& objects, ObjectHandle asset)
     return Result<void>::Success();
 }
 
+Result<void> BuildSandboxJumpAction(ObjectRegistry& objects, ObjectHandle asset) noexcept {
+    return BuildSandboxAction(objects, asset, SandboxJumpTextId, SandboxJumpDisplayName);
+}
+
+Result<void> BuildSandboxPauseAction(ObjectRegistry& objects, ObjectHandle asset) noexcept {
+    return BuildSandboxAction(objects, asset, SandboxPauseTextId, SandboxPauseDisplayName);
+}
+
 Result<void> BuildSandboxHudContext(ObjectRegistry& objects, ObjectHandle context,
-                                    ObjectHandle action) noexcept {
+                                    ObjectHandle jump, ObjectHandle pause) noexcept {
     const ObjectAccessContext access = objects.OwnerAccess();
     ObjectAccessScope scope(access);
     auto borrow = objects.ResolveForWrite<input::InputContext>(access, context);
@@ -104,24 +123,29 @@ Result<void> BuildSandboxHudContext(ObjectRegistry& objects, ObjectHandle contex
     }
 
     input::InputContext& owner = *borrow.Value().Get().Value();
-    if (auto linked = objects.AddReference(access, context, owner.actions, action); !linked) {
-        return linked;
+    for (const ObjectHandle action : {jump, pause}) {
+        if (auto linked = objects.AddReference(access, context, owner.actions, action); !linked) {
+            return linked;
+        }
     }
 
     Allocator& allocator = objects.ObjectAllocator();
-    for (const StringView key : SandboxJumpKeys) {
+    const auto bind = [&](Guid action, StringView key) noexcept -> Result<void> {
         input::InputBinding binding(allocator);
-        binding.action = SandboxJumpActionAssetId.value;
+        binding.action = action;
         if (auto assigned = binding.key.TryAssign(key); !assigned) {
             return assigned;
         }
 
-        if (auto added = owner.data.bindings.TryPushBack(Move(binding)); !added) {
+        return owner.data.bindings.TryPushBack(Move(binding));
+    };
+    for (const StringView key : SandboxJumpKeys) {
+        if (auto added = bind(SandboxJumpActionAssetId.value, key); !added) {
             return added;
         }
     }
 
-    return Result<void>::Success();
+    return bind(SandboxPauseActionAssetId.value, SandboxPauseKey);
 }
 
 Result<void> BuildSandboxIconSet(ObjectRegistry& objects, ObjectHandle set,
