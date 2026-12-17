@@ -225,11 +225,21 @@ void World::DestroyBypassedActor(ObjectHandle actor) noexcept {
                    actor.slot);
     }
 
-    const bool teardown = worldSettingsTeardown_;
-    worldSettingsTeardown_ = true;
+    // 레벨 스크립트도 Level과 함께만 지운다 — 계약 위반을 알리고 간선을 끊어 정리한다(아래
+    // DestroyActorFor — Docs/Design/LevelScript 11.6절).
+    if (IsProtectedLevelScript(actor)) {
+        LogContextScope context("World", Name());
+        Log::Error(LogWorld,
+                   "Level script #{Actor} was destroyed outside the World API; its level has no "
+                   "level script now ({Code})",
+                   actor.slot, DiagLevelScriptDestroyRejected);
+    }
+
+    const bool teardown = levelActorTeardown_;
+    levelActorTeardown_ = true;
     auto destroyed = DestroyActorFor(actor, EndPlayReason::Destroyed);
     (void)destroyed;
-    worldSettingsTeardown_ = teardown;
+    levelActorTeardown_ = teardown;
     if (settings) {
         NotifyWorldSettingsIfChanged();
     }
