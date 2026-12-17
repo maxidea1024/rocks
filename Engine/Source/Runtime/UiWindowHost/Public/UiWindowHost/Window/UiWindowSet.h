@@ -177,6 +177,26 @@ public:
     Result<UiWindow*> Add(UniquePtr<platform::Window> window, const SharedPtr<Element>& content,
                           const Text& title) noexcept;
 
+    // 위 Add에 그 창의 주 메뉴 공장을 더한 것이다(Docs/Design/UiToolkit 33.21절 — UE 에셋 편집기
+    // 창마다 자기 메뉴 막대). 메뉴는 직접 그린 테두리면 제목 막대 왼쪽, OS 테두리면 내용 위 줄이다.
+    // 공장은 창을 더할 때 그 창의 Application과 창으로 한 번 부른다 — 메뉴 막대는 가속키(Alt+글자·
+    // F10)를 그 창 Application에 붙이므로 창 사이에 충돌이 없고, 창을 빼면 Application과 함께
+    // 떨어진다. makeMenu가 비면 세 인자 Add와 같다(주 창이면 SetMainMenu의 공장, 아니면 메뉴
+    // 없음). 주 창도 makeMenu가 있으면 그것을 쓴다. 오류: 세 인자 Add의 오류와 공장의 오류(창은
+    // 더해지지 않는다). 공장이 성공한 뒤 뒤 단계가 실패해도 그 창의 Application은 함께 사라진다 —
+    // 공장이 창 밖에 만든 것(메뉴 막대 소유자 등)은 부르는 쪽이 Add 실패나 창을 뺄 때 버린다.
+    //
+    // 사용 예(에셋 편집기 창 — bar는 창과 같이 사는 메뉴 막대 소유자):
+    //   auto added = windows.Add(Move(window), content, title,
+    //                            UiWindowSet::MainMenuFactory::CreateLambda(
+    //                                [&bar, menuName](Application& app, platform::Window&) noexcept
+    //                                {
+    //                                    return bar.Build(app, menuName);
+    //                                }));
+    //   if (!added) { /* bar를 버린다 */ }
+    Result<UiWindow*> Add(UniquePtr<platform::Window> window, const SharedPtr<Element>& content,
+                          const Text& title, MainMenuFactory&& makeMenu) noexcept;
+
     // 주 창이 아닌 window를 바로 뺀다(listener OnWindowRemoved 뒤 — 주 창이면 Error 로그만). 그
     // 창의 프레임이 제출 버퍼에 쌓인 동안(Step의 창 갱신과 제출 사이)에는 부르지 않는다 — 입력 콜백
     // 안에서 방금 더한 창을 되돌릴 때처럼 아직 그리지 않은 창에 쓴다. 그 창의 OS 파일 끌기 처리기
@@ -361,19 +381,21 @@ public:
 private:
     // 창·제출 FrameStats의 켜짐·로그를 --frame-stats와 표본 연결에 맞춘다.
     void ApplyFrameStats() noexcept;
-    // Custom 창이면 제목 막대와 테두리를 만들어 루트로 둔다(창 버튼은 그 창의 동작에 건다). OS
-    // 테두리 주 창은 내용 위 줄에 주 메뉴를 둔다.
+    // Custom 창이면 제목 막대와 테두리를 만들어 루트로 둔다(창 버튼은 그 창의 동작에 건다). 메뉴가
+    // 있는 OS 테두리 창은 내용 위 줄에 주 메뉴를 둔다. makeMenu는 그 창의 메뉴 공장이다(비었고 주
+    // 창이면 SetMainMenu의 공장 — 33.21절 1).
     // modal이면 제목 막대의 최소화·최대화 단추를 끈다(41.3절 — UE SWindowTitleBar IsEnabled).
-    Result<void> AttachChrome(UiWindow& window, bool modal) noexcept;
+    Result<void> AttachChrome(UiWindow& window, bool modal,
+                              const MainMenuFactory& makeMenu) noexcept;
     Result<UiWindow*> AddWindow(UniquePtr<platform::Window> window,
-                                const SharedPtr<Element>& content, const Text& title,
-                                bool modal) noexcept;
+                                const SharedPtr<Element>& content, const Text& title, bool modal,
+                                const MainMenuFactory& makeMenu) noexcept;
     // 호스트 revision이 마지막으로 제목을 푼 때와 다르면 제목을 풀어, 마지막으로 넘긴 글자와 다를
     // 때만 OS 창에 넘긴다(호스트 문맥은 부르는 쪽이 맞춘다). 해석 실패는 ResolveDisplayText가
     // 로그를 남기고 원문 패턴으로, SetTitle 실패는 Error 로그(Unsupported는 Info 한 번 뒤 다시
     // 넘기지 않음) — 메모리 부족만 오류다.
     Result<void> SyncTitle(UiWindow& window) noexcept;
-    Result<void> AttachMenuRow(UiWindow& window) noexcept;
+    Result<void> AttachMenuRow(UiWindow& window, const MainMenuFactory& makeMenu) noexcept;
     Result<bool> Update(UiWindow& window, UiDrawBuffer& buffer) noexcept;
     // 펌프 없이 크기 반영·배치·표면 기록을 하고, 다시 그려야 하면 창 대상을 buffer에 쌓는다(true).
     // 크기 조절 콜백(UiToolkit 9.1절 UW7a)도 쓴다.

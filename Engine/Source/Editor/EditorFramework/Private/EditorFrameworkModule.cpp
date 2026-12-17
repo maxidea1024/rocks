@@ -46,6 +46,7 @@
 #include "Shell/ShellTryout.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Menus/LevelEditorMenuContext.h>
 #include <EditorFramework/MessageLog/MessageLogRegistry.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
@@ -955,6 +956,12 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // Element Tree 명령 목록·본체 약한 참조다(28장 STD105). 메뉴 막대가 목록을 가리키므로 막대보다
     // 먼저 만든다.
     ShellElementTree elementTree;
+    // 주 메뉴 Select(LevelEditor)가 찾는 레벨 편집 문맥이다(36장 36.3절 18 — 툴바와 같은 값).
+    // 막대가 가리키므로 막대보다 먼저 만든다.
+    LevelEditorMenuContext levelMenuContext{.levels = &levels.Session(),
+                                            .types = &assets.Types(),
+                                            .settings = args.settings,
+                                            .tryout = &tryout};
     ShellMenuBar menuBar(allocator, menus, makeLabel);
     // 막대 메뉴의 명령 항목(Save Current Level)이 찾을 창 단위 목록이다(26장 STD89).
     Result<void> menuCommands = menuBar.AddCommands(*levels.MainFrameCommands());
@@ -971,12 +978,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         menuCommands = menuBar.AddCommands(*elementTree.commands);
     }
 
-    // 주 메뉴 Select(LevelEditor)가 찾는 레벨 편집 문맥이다(36장 36.3절 18 — 툴바와 같은 값).
     if (menuCommands) {
-        menuCommands = menuBar.AddMenuContext({.levels = &levels.Session(),
-                                               .types = &assets.Types(),
-                                               .settings = args.settings,
-                                               .tryout = &tryout});
+        menuCommands = menuBar.AddMenuContext(levelMenuContext);
     }
 
     if (!menuCommands) {
@@ -1005,7 +1008,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                      platform::Window& owner) noexcept -> Result<SharedPtr<ui::Element>> {
             MenuParts& parts = menuParts;
             parts.menus.AttachWindow(owner);
-            auto built = parts.bar.Build(app);
+            auto built = parts.bar.Build(app, ShellMainMenuName);
             if (!built) {
                 Log::Error(LogEditorFramework, "The main menu could not be built ({Error})",
                            ErrorCodeName(built.Error()));
