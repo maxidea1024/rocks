@@ -6355,6 +6355,15 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     // 공중 원근 끔 run은 CVar render.volumetric_cloud.enable_aerial_perspective_sampling을
     // 끈다(44.5f절 VC6a).
     desc.volumetricCloud.aerialPerspectiveSampling = !VolumetricCloudSceneAerialDisabled(mode);
+    // 안개 run(44.5f절 VC6b)은 CVar render.volumetric_cloud.apply_fog_late·apply_fog_on_all_pixel을
+    // run마다 고른다.
+    desc.volumetricCloud.applyFogLate = mode != VolumetricCloudSceneMode::CloudFogInTrace;
+    desc.volumetricCloud.applyFogOnAllPixel = mode == VolumetricCloudSceneMode::CloudFogAllPixel;
+    // 볼륨 안개는 CPU 열 참조가 그대로 맞게 jitter·history·장면 깊이 컬링 없이 그린다.
+    desc.volumetricFog.temporalReprojection = false;
+    desc.volumetricFog.conservativeDepth = false;
+    desc.localFogVolume.renderIntoVolumetricFog = VolumetricCloudSceneLocalFogInto(mode);
+    desc.localFogVolume.maxDensityIntoVolumetricFog = VolumetricCloudSceneLocalFogMaxDensity;
     // 불투명 그림자를 끄는 run은 CVar
     // render.volumetric_cloud.shadow.sample_atmospheric_light_shadowmap을 끈다(44.5d절 VC4b2).
     desc.volumetricCloud.sampleAtmosphericLightShadowmap =
@@ -6467,7 +6476,20 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
     packet.changes.adds = Span<const render::RenderInstanceAdd>(instances, instanceCount);
     packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
-    const bool withCloud = mode != VolumetricCloudSceneMode::NoCloud;
+    const bool withCloud = !VolumetricCloudSceneWithoutCloud(mode);
+    // 안개 run(44.5f절 VC6b)이다.
+    if (VolumetricCloudSceneFog(mode)) {
+        packet.changes.fogChanged = true;
+        packet.changes.fog = VolumetricCloudSceneFogDesc(mode);
+    }
+
+    const render::RenderLocalFogVolumeAdd localFog{render::RenderLocalFogVolumeId{SlotHandle{0, 1}},
+                                                   VolumetricCloudSceneLocalFogDesc()};
+    if (VolumetricCloudSceneLocalFog(mode)) {
+        packet.changes.localFogVolumeAdds =
+            Span<const render::RenderLocalFogVolumeAdd>(&localFog, 1);
+    }
+
     if (withCloud) {
         packet.changes.volumetricCloudChanged = true;
         packet.changes.volumetricCloud = VolumetricCloudSceneCloud();
@@ -6583,6 +6605,16 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
             out.view = renderer.Views()[0].view;
             out.skyView = renderer.Views()[0].skyAtmosphereView;
             out.cloudSettings = renderer.Views()[0].volumetricCloudSettings;
+            out.volumetricFog = renderer.Views()[0].volumetricFog;
+            const render::LocalFogVolumeView& localFogVolumes = renderer.Views()[0].localFogVolumes;
+            out.localFogVolumes.globalStartDistance = localFogVolumes.globalStartDistance;
+            out.localFogVolumes.intoVolumetricFog = localFogVolumes.intoVolumetricFog;
+            out.localFogVolumes.maxDensityIntoVolumetricFog =
+                localFogVolumes.maxDensityIntoVolumetricFog;
+            out.localFogVolumes.volumetricFogEmissive = localFogVolumes.volumetricFogEmissive;
+            out.localFogVolumeLighting = renderer.Views()[0].localFogVolumeLighting;
+            Check(out.localFogVolumes.instances.TryAppend(localFogVolumes.instances.View()).IsOk(),
+                  "scene CL copies its local fog volumes");
             out.lastFrame = frame;
             auto handle = graph.ExportTexture(outputs[0].sceneColor);
             ok = handle.IsOk();
@@ -15722,30 +15754,40 @@ constexpr bool ContentHasMaterial(SceneContent kind, uint32 index) noexcept {
 // 시험 도구라 Fatal이다.
 inline constexpr LogCategory LogSandboxMaterialScene{"Sandbox.MaterialScene"};
 
-// 장면 CL(볼륨 구름 — 44.5b절 VC2·44.5c절 VC3)과 장면 CS(구름 그림자 — 44.5d절 VC4)를 그려
-// 대조한다: 구름 run 넷, 맵 run 아홉, 표면 run 여섯, 정점 run 여섯, 대기 run 셋이다.
-// readback(view·대기 값을 담아 크다) 배열은 이 함수 frame에만 있다(부르는 쪽 frame에 남지 않게
-// ROCKS_NOINLINE).
-ROCKS_NOINLINE void RunVolumetricCloudScenes(graphics::Device& device, Allocator& allocator,
-                                             render::RenderHandleTable& handles,
-                                             render::ShaderSet& engineShaders,
-                                             render::ShaderSet& projectShaders,
-                                             const render::SharedConstantSlotTable& slots,
-                                             LoadedContent& content, const MaterialMesh& cube,
-                                             Array<render::RenderHandle>& removals) noexcept {
-    VolumetricCloudSceneReadback cloudRuns[] = {
-        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
-        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator)};
-    const VolumetricCloudSceneMode cloudModes[] = {
-        VolumetricCloudSceneMode::NoCloud, VolumetricCloudSceneMode::Cloud,
-        VolumetricCloudSceneMode::CloudTilted, VolumetricCloudSceneMode::CloudTemporal};
-    static_assert(sizeof(cloudModes) / sizeof(cloudModes[0]) == VolumetricCloudSceneRunCount);
-    for (uint32 index = 0; index < VolumetricCloudSceneRunCount; ++index) {
-        RunVolumetricCloudScene(device, allocator, handles, engineShaders, projectShaders, slots,
-                                content, cube, cloudModes[index], removals, cloudRuns[index]);
-    }
+// 장면 CL·CS run이 함께 쓰는 장치·표·쿠킹 내용이다.
+struct VolumetricCloudSceneTarget {
+    graphics::Device& device;
+    Allocator& allocator;
+    render::RenderHandleTable& handles;
+    render::ShaderSet& engineShaders;
+    render::ShaderSet& projectShaders;
+    const render::SharedConstantSlotTable& slots;
+    LoadedContent& content;
+    const MaterialMesh& cube;
+    Array<render::RenderHandle>& removals;
+};
 
-    CheckVolumetricCloudScene(cloudRuns, &Check);
+// 모드마다 run 하나를 그려 같은 번호 readback에 담는다.
+template <uint32 Count>
+void RunVolumetricCloudSceneModes(const VolumetricCloudSceneTarget& target,
+                                  const VolumetricCloudSceneMode (&modes)[Count],
+                                  VolumetricCloudSceneReadback (&runs)[Count]) noexcept {
+    for (uint32 index = 0; index < Count; ++index) {
+        RunVolumetricCloudScene(target.device, target.allocator, target.handles,
+                                target.engineShaders, target.projectShaders, target.slots,
+                                target.content, target.cube, modes[index], target.removals,
+                                runs[index]);
+    }
+}
+
+// 아래 묶음 함수는 readback 배열(view·대기 값을 담아 크다)을 제 frame에만 둔다. debug 빌드는
+// 블록 지역을 겹치지 않아 묶음을 한 함수에 두면 주 스레드 스택이 넘친다(0xC00000FD — 44.5f절
+// VC6b에서 안개 run이 열셋이 되며 드러남). 그래서 묶음마다 ROCKS_NOINLINE 함수로 나눠 frame이
+// 차례로 풀리게 한다.
+ROCKS_NOINLINE void RunVolumetricCloudAerialScenes(
+    const VolumetricCloudSceneTarget& target,
+    const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount]) noexcept {
+    Allocator& allocator = target.allocator;
     // 장면 CL 공중 원근(44.5f절 VC6a·VC6a2): 켬·끔·시작 거리 3 km·대기 없는 끔·분리·숨김이다.
     VolumetricCloudSceneReadback aerialRuns[] = {
         VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
@@ -15759,12 +15801,48 @@ ROCKS_NOINLINE void RunVolumetricCloudScenes(graphics::Device& device, Allocator
                                                     VolumetricCloudSceneMode::CloudAerialHidden};
     static_assert(sizeof(aerialModes) / sizeof(aerialModes[0]) ==
                   VolumetricCloudAerialSceneRunCount);
-    for (uint32 index = 0; index < VolumetricCloudAerialSceneRunCount; ++index) {
-        RunVolumetricCloudScene(device, allocator, handles, engineShaders, projectShaders, slots,
-                                content, cube, aerialModes[index], removals, aerialRuns[index]);
-    }
+    RunVolumetricCloudSceneModes(target, aerialModes, aerialRuns);
 
     CheckVolumetricCloudAerialScene(aerialRuns, cloudRuns[2], allocator, &Check);
+}
+
+ROCKS_NOINLINE void RunVolumetricCloudFogScenes(
+    const VolumetricCloudSceneTarget& target,
+    const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount]) noexcept {
+    Allocator& allocator = target.allocator;
+    // 장면 CL 안개(44.5f절 VC6b): 기운 추적 안·모든 픽셀·시간 늦게·시간 추적 안·구름 없는 안개,
+    // 볼륨 안개·지역 안개 볼륨 run(설명은 VolumetricCloudSceneMode)이다.
+    VolumetricCloudSceneReadback fogRuns[] = {
+        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
+        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
+        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
+        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
+        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
+        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
+        VolumetricCloudSceneReadback(allocator)};
+    const VolumetricCloudSceneMode fogModes[] = {VolumetricCloudSceneMode::CloudFogTrace,
+                                                 VolumetricCloudSceneMode::CloudFogAllPixel,
+                                                 VolumetricCloudSceneMode::CloudFogLate,
+                                                 VolumetricCloudSceneMode::CloudFogInTrace,
+                                                 VolumetricCloudSceneMode::NoCloudFog,
+                                                 VolumetricCloudSceneMode::CloudVolumetricFogTrace,
+                                                 VolumetricCloudSceneMode::CloudLocalFogTrace,
+                                                 VolumetricCloudSceneMode::CloudVolumetricFogLate,
+                                                 VolumetricCloudSceneMode::CloudLocalFogInto,
+                                                 VolumetricCloudSceneMode::CloudLocalFogNotInto,
+                                                 VolumetricCloudSceneMode::NoCloudVolumetricFog,
+                                                 VolumetricCloudSceneMode::NoCloudLocalFogInto,
+                                                 VolumetricCloudSceneMode::NoCloudLocalFogNotInto};
+    static_assert(sizeof(fogModes) / sizeof(fogModes[0]) == VolumetricCloudFogSceneRunCount);
+    RunVolumetricCloudSceneModes(target, fogModes, fogRuns);
+
+    CheckVolumetricCloudFogScene(fogRuns, cloudRuns[2], cloudRuns[3], &Check);
+}
+
+ROCKS_NOINLINE void RunVolumetricCloudShadowScenes(
+    const VolumetricCloudSceneTarget& target,
+    const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount]) noexcept {
+    Allocator& allocator = target.allocator;
     // 장면 CS(구름 그림자 맵 — 44.5d절 VC4a): 기운 해·1/2 추적·반공간 경계·맵 없음
     // 둘(강도 0·CVar 끔), 적용·맵 없음(VC4b), 불투명 그림자 켬·끔(VC4b2).
     VolumetricCloudSceneReadback shadowRuns[] = {
@@ -15785,12 +15863,14 @@ ROCKS_NOINLINE void RunVolumetricCloudScenes(graphics::Device& device, Allocator
         VolumetricCloudSceneMode::CloudOpaqueShadowDisabled};
     static_assert(sizeof(shadowModes) / sizeof(shadowModes[0]) ==
                   VolumetricCloudShadowSceneRunCount);
-    for (uint32 index = 0; index < VolumetricCloudShadowSceneRunCount; ++index) {
-        RunVolumetricCloudScene(device, allocator, handles, engineShaders, projectShaders, slots,
-                                content, cube, shadowModes[index], removals, shadowRuns[index]);
-    }
+    RunVolumetricCloudSceneModes(target, shadowModes, shadowRuns);
 
     CheckVolumetricCloudShadowScene(cloudRuns, shadowRuns, allocator, &Check);
+}
+
+ROCKS_NOINLINE void
+RunVolumetricCloudSurfaceScenes(const VolumetricCloudSceneTarget& target) noexcept {
+    Allocator& allocator = target.allocator;
     // 장면 CS 표면(44.5d절 VC4b3): Deferred 강도 1·0.5·0·해 끔, Forward+ 강도 1·0.
     VolumetricCloudSceneReadback surfaceRuns[] = {
         VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
@@ -15805,12 +15885,14 @@ ROCKS_NOINLINE void RunVolumetricCloudScenes(graphics::Device& device, Allocator
         VolumetricCloudSceneMode::CloudSurfaceForwardNone};
     static_assert(sizeof(surfaceModes) / sizeof(surfaceModes[0]) ==
                   VolumetricCloudSurfaceSceneRunCount);
-    for (uint32 index = 0; index < VolumetricCloudSurfaceSceneRunCount; ++index) {
-        RunVolumetricCloudScene(device, allocator, handles, engineShaders, projectShaders, slots,
-                                content, cube, surfaceModes[index], removals, surfaceRuns[index]);
-    }
+    RunVolumetricCloudSceneModes(target, surfaceModes, surfaceRuns);
 
     CheckVolumetricCloudSurfaceScene(surfaceRuns, allocator, &Check);
+}
+
+ROCKS_NOINLINE void
+RunVolumetricCloudVertexScenes(const VolumetricCloudSceneTarget& target) noexcept {
+    Allocator& allocator = target.allocator;
     // 장면 CS 정점(44.5d절 VC4b3b): 반투명·물 판마다 표지 켬·끔·켬 강도 0.
     VolumetricCloudSceneReadback vertexRuns[] = {
         VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
@@ -15824,12 +15906,13 @@ ROCKS_NOINLINE void RunVolumetricCloudScenes(graphics::Device& device, Allocator
                                                     VolumetricCloudSceneMode::CloudWaterNone};
     static_assert(sizeof(vertexModes) / sizeof(vertexModes[0]) ==
                   VolumetricCloudVertexSceneRunCount);
-    for (uint32 index = 0; index < VolumetricCloudVertexSceneRunCount; ++index) {
-        RunVolumetricCloudScene(device, allocator, handles, engineShaders, projectShaders, slots,
-                                content, cube, vertexModes[index], removals, vertexRuns[index]);
-    }
+    RunVolumetricCloudSceneModes(target, vertexModes, vertexRuns);
 
     CheckVolumetricCloudVertexScene(vertexRuns, allocator, &Check);
+}
+
+ROCKS_NOINLINE void RunVolumetricCloudSkyScenes(const VolumetricCloudSceneTarget& target) noexcept {
+    Allocator& allocator = target.allocator;
     // 장면 CS 대기(44.5d절 VC4b5): 대기 안 광원 0·광원 1, 대기 밖 광원 0.
     VolumetricCloudSceneReadback skyRuns[] = {VolumetricCloudSceneReadback(allocator),
                                               VolumetricCloudSceneReadback(allocator),
@@ -15838,12 +15921,14 @@ ROCKS_NOINLINE void RunVolumetricCloudScenes(graphics::Device& device, Allocator
                                                  VolumetricCloudSceneMode::CloudSkyLight1,
                                                  VolumetricCloudSceneMode::CloudSkySpace};
     static_assert(sizeof(skyModes) / sizeof(skyModes[0]) == VolumetricCloudSkySceneRunCount);
-    for (uint32 index = 0; index < VolumetricCloudSkySceneRunCount; ++index) {
-        RunVolumetricCloudScene(device, allocator, handles, engineShaders, projectShaders, slots,
-                                content, cube, skyModes[index], removals, skyRuns[index]);
-    }
+    RunVolumetricCloudSceneModes(target, skyModes, skyRuns);
 
     CheckVolumetricCloudSkyScene(skyRuns, allocator, &Check);
+}
+
+ROCKS_NOINLINE void
+RunVolumetricCloudSkyAoScenes(const VolumetricCloudSceneTarget& target) noexcept {
+    Allocator& allocator = target.allocator;
     // 장면 CS sky AO(44.5e절 VC5b): 세기 1·세기 0·컴포넌트 끔·CVar 끔, 대기 밖 세기 1·컴포넌트
     // 끔이다.
     VolumetricCloudSceneReadback skyAoRuns[] = {
@@ -15855,12 +15940,41 @@ ROCKS_NOINLINE void RunVolumetricCloudScenes(graphics::Device& device, Allocator
         VolumetricCloudSceneMode::CloudSkyAoOff,   VolumetricCloudSceneMode::CloudSkyAoDisabled,
         VolumetricCloudSceneMode::CloudSkyAoSpace, VolumetricCloudSceneMode::CloudSkyAoSpaceOff};
     static_assert(sizeof(skyAoModes) / sizeof(skyAoModes[0]) == VolumetricCloudSkyAoSceneRunCount);
-    for (uint32 index = 0; index < VolumetricCloudSkyAoSceneRunCount; ++index) {
-        RunVolumetricCloudScene(device, allocator, handles, engineShaders, projectShaders, slots,
-                                content, cube, skyAoModes[index], removals, skyAoRuns[index]);
-    }
+    RunVolumetricCloudSceneModes(target, skyAoModes, skyAoRuns);
 
     CheckVolumetricCloudSkyAoScene(skyAoRuns, allocator, &Check);
+}
+
+// 장면 CL(볼륨 구름 — 44.5b절 VC2·44.5c절 VC3)과 장면 CS(구름 그림자 — 44.5d절 VC4)를 그려
+// 대조한다: 구름 run 넷, 맵 run 아홉, 표면 run 여섯, 정점 run 여섯, 대기 run 셋이다.
+// readback(view·대기 값을 담아 크다) 배열은 이 함수 frame에만 있다(부르는 쪽 frame에 남지 않게
+// ROCKS_NOINLINE).
+ROCKS_NOINLINE void RunVolumetricCloudScenes(graphics::Device& device, Allocator& allocator,
+                                             render::RenderHandleTable& handles,
+                                             render::ShaderSet& engineShaders,
+                                             render::ShaderSet& projectShaders,
+                                             const render::SharedConstantSlotTable& slots,
+                                             LoadedContent& content, const MaterialMesh& cube,
+                                             Array<render::RenderHandle>& removals) noexcept {
+    const VolumetricCloudSceneTarget target{
+        device, allocator, handles, engineShaders, projectShaders, slots, content, cube, removals};
+    VolumetricCloudSceneReadback cloudRuns[] = {
+        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
+        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator)};
+    const VolumetricCloudSceneMode cloudModes[] = {
+        VolumetricCloudSceneMode::NoCloud, VolumetricCloudSceneMode::Cloud,
+        VolumetricCloudSceneMode::CloudTilted, VolumetricCloudSceneMode::CloudTemporal};
+    static_assert(sizeof(cloudModes) / sizeof(cloudModes[0]) == VolumetricCloudSceneRunCount);
+    RunVolumetricCloudSceneModes(target, cloudModes, cloudRuns);
+
+    CheckVolumetricCloudScene(cloudRuns, &Check);
+    RunVolumetricCloudAerialScenes(target, cloudRuns);
+    RunVolumetricCloudFogScenes(target, cloudRuns);
+    RunVolumetricCloudShadowScenes(target, cloudRuns);
+    RunVolumetricCloudSurfaceScenes(target);
+    RunVolumetricCloudVertexScenes(target);
+    RunVolumetricCloudSkyScenes(target);
+    RunVolumetricCloudSkyAoScenes(target);
 }
 
 UniquePtr<ShadingModelSceneReadback> NewSceneReadback(Allocator& allocator) noexcept {
