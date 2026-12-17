@@ -352,6 +352,14 @@ void MeshRenderCache::Upload(const RenderMeshKey& key, Entry& entry) noexcept {
             return;
         }
 
+        if (auto cloth = MakeSkinnedClothRenderSections(
+                lod, bytes.Value(), render::RenderBufferRef{entry.info.buffer.slot},
+                *entry.skinnedStreams);
+            !cloth) {
+            error = cloth.Error();
+            return;
+        }
+
         upload(bytes.Value(), layout.totalBytes, [&](uint8* data) noexcept {
             if (csr.offsets.IsEmpty()) {
                 return;

@@ -215,12 +215,12 @@
    - 이전 구간은 정점마다 uint 4개 (P′_prev.xyz, w_t_prev)다. 이전 시뮬레이션 값·이전 `clothToLocal`과 지금 blendWeight·worldScale로 계산한다. 이전이 지금과 같으면 따로 계산하지 않고 이전 구간 = 현재 구간이다(stride 3 quad).
 3. **메시 자료 `RenderMeshDesc::clothSections`**(`Span<const RenderMeshClothSection>` — section 번호 엄격 증가). 항목마다 다음 값이다.
    - `section`(메시 section 번호), `dataIndex`(천 데이터 번호 — 쿠킹 `SkinnedClothSection::dataIndex`), `firstVertex`·`vertexCount`(섹션 정점 구간), `influenceCount`(1·5), `requiredSimVertices`(매핑이 쓰는 시뮬레이션 정점 번호 최댓값 + 1 — 업로드 때 매핑을 한 번 훑어 구한다, 0xFFFF 영향의 번호는 보지 않음).
-   - `mappings`(`RenderMorphBufferDesc` — 메시 버퍼와 그 안 시작 byte, 4 byte 배수)다. 쿠킹 LOD 덩어리 안 매핑 stream을 그대로 쓴다(64 byte 매핑 — 천 7.7.3절 배치). 덩어리 안 시작이 4 byte 정렬일 뿐이라 R32Uint view로 읽는다.
-   - 검사(메시 추가 거부): skinned 메시가 아님, section 범위 밖·순서, 영향 수, 정점 구간이 메시 밖, 시작 byte가 4의 배수가 아님, `requiredSimVertices` 0.
+   - `mappingsBuffer`·`mappingsOffset`(메시 버퍼와 그 안 시작 byte, 4 byte 배수)이다. 쿠킹 LOD 덩어리 안 매핑 stream을 그대로 쓴다(64 byte 매핑 — 천 7.7.3절 배치). 덩어리 안 시작이 4 byte 정렬일 뿐이라 R32Uint view로 읽는다.
+   - 검사(메시 추가 거부): skinned 메시가 아님, section 범위 밖·순서, 영향 수, 정점 구간이 메시 밖, 시작 byte가 4의 배수가 아님, `requiredSimVertices` 0, dataIndex 중복(섹션 하나에 dataIndex 하나 — 쿠킹 검사와 같음).
 4. **장면 API `SceneChangeList::clothUpdates`**(skinPoses 다음에 적용). `RenderClothUpdate{id, data, blendWeight, worldScale, teleport}`이고 `data`는 `Span<const RenderClothData>`다.
    - `RenderClothData{dataIndex, positions, normals, clothToLocal}`이다. positions·normals는 `Span<const Vec3>`(출력 공간 — 기준 본 공간, 천 3.2절)이다. `clothToLocal`은 `RenderSkinBone`(행 벡터 4×3 affine의 열 셋 — 기준 본 → 컴포넌트, 컴포넌트 scale의 역 포함)이다.
-   - 갱신은 그 인스턴스의 천 자료 전체를 바꾼다. 빈 `data`면 천을 끈다(천 섹션은 skin만). 갱신이 없는 프레임은 직전 값을 현재·이전으로 쓴다(skin pose 규칙과 같음). 처음 받은 dataIndex와 teleport는 이전 = 현재다.
-   - 거부(그 갱신 전체 — Error, 계약 위반 수): skinned가 아님, 메시에 천 섹션이 없음, 메시 천 섹션에 없는 dataIndex·중복, positions·normals 길이가 다르거나 그 dataIndex 섹션들의 `requiredSimVertices` 최댓값보다 작음, 유한하지 않은 값(위치·법선·행렬·blendWeight·worldScale).
+   - 갱신은 그 인스턴스의 천 자료 전체를 바꾼다. 빈 `data`면 천을 끈다(천 섹션은 skin만). 갱신이 없는 프레임은 직전 값을 현재·이전으로 쓴다(skin pose 규칙과 같음). 처음 받은 dataIndex와 teleport는 이전 = 현재다. teleport는 그 프레임 동안 유지한다(같은 프레임 뒤 갱신도 이전 = 새 값 — 변환 teleport 규칙과 같음).
+   - 거부(그 갱신 전체 — Error, 계약 위반 수): skinned가 아님, 메시에 천 섹션이 없음, 메시 천 섹션에 없는 dataIndex·중복, positions·normals 길이가 다르거나 그 dataIndex 섹션의 `requiredSimVertices`보다 작음, 유한하지 않은 값(위치·법선·행렬·blendWeight·worldScale).
    - 결과 LOD 판정(결과 LOD ≠ 그리는 LOD면 보내지 않음 — 천 5.2절)은 보내는 쪽(CX8c 컴포넌트) 몫이다. 렌더러 메시는 LOD 하나라 LOD를 모른다.
    - `IsSkinMoving`은 이번 프레임 천 갱신이 있고 이전 ≠ 현재(위치·법선·행렬 중 하나)여도 참이다. 갱신은 `ShapeFrame`을 올리고 `HasSceneChanges`도 참이다(PathTracing 누적 무효화 — pose와 같음).
 5. **프레임 자료**(`BuildSkinRecords` 확장 — `ClothFrameData`).
@@ -265,6 +265,16 @@
   - 각 run을 CPU 참조(같은 pose CPU skin → `ApplyClothToRenderVertices` → 정적 메시)와 Forward+·Deferred 깊이·장면 색·GBuffer A 법선으로 대조한다(RS12a 허용·경계 비율). velocity는 38.5b절 방식이다.
   - 천이 움직인 픽셀 하한(같은 pose skinned run 대비)을 둔다.
   - 형식 넷 모두 어긋남 0이어야 한다. 셰이더 include가 바뀌므로 캐시 없는 쿠킹으로 확인한다.
+
+**구현 기록 RS12e1(천 CX8b1, 2026-12-18).**
+
+- RenderData: `RenderMeshClothSection`(`RenderMeshClothSection.h`), `RenderClothData`, `RenderClothUpdate`(파일마다 하나)다. 매핑 자리는 morph 전용 이름 `RenderMorphBufferDesc`를 빌리지 않고 `mappingsBuffer`·`mappingsOffset` 두 칸으로 했다(결정 3 문구 고침). `RenderSkinBone`은 `RenderClothData`도 쓰므로 `SceneChangeList.h`에서 `RenderSkinBone.h`로 옮겼다(SceneChangeList가 계속 include — 쓰는 쪽 변경 없음).
+- 메시 표: `ValidateRenderMeshDesc`에 결정 3 검사와 매핑 버퍼 null·`vertexCount` 0(천 섹션이 있을 때)을 더했다. `RenderMesh::clothSections`로 복사하고 제거 때 비운다.
+- 장면: 행마다 천 결과(현재·이전 자리와 값 배열)를 두고 `ClothSlotCount`·`FindClothSlot`·`ClothSlot`·`PreviousClothSlot`·`IsClothSlotMoving`·`ClothBlendWeight`·`ClothWorldScale`로 읽는다(보기 `RenderClothSlot` — `Renderer/RenderClothSlot.h`). 이전 값 출처는 그 프레임 첫 갱신이면 직전 현재, 같은 프레임 두 번째부터는 이미 정한 이전(프레임 시작 값)이다. 처음 받은 dataIndex와 정점 수가 바뀐 dataIndex(천 LOD 전환 등 — 이전과 현재 정점 대응이 없음), teleport는 이전 = 새 값이다(teleport는 행의 `teleportFrame`으로 그 프레임 뒤 갱신까지 유지 — 리뷰 반영). 레코드는 float 번호(data 원소·천 결과 quad)가 2^24를 넘어도 Unsupported이고, 레코드가 실패한 프레임은 호출자가 천 섹션 그리기를 건너뛴다(RS12e2). 용량은 `Reserve`가 갱신마다 확보한다(적용은 실패하지 않음). 인스턴스 추가는 천 상태를 지운다.
+- 레코드: `RendererGpu.cpp`를 건드리지 않도록 `BuildSkinRecords`는 그대로 두고 `BuildClothRecords`(`Renderer/ClothRecords.h`)가 skin 자료 끝에 천 묶음을 붙인다. 그리기 레코드 함수 이름은 `ClothSectionSkinRecord`다(`RendererGpu::SkinRecordOf` 멤버가 같은 이름의 자유 함수를 가린다). 원소 번호는 uint32로 담으므로 상한은 min(`texelBufferElements`, 2^32 − 1)이다.
+- WorldIntegration: `MakeSkinnedClothRenderSections`(`MakeSkinnedMeshRenderDesc` 뒤 — 그 함수가 desc를 새로 채운다)를 메시 렌더 캐시가 부른다. 모든 정점이 skin만인 천 섹션의 `requiredSimVertices`는 1이다(메시 표가 0을 거부하므로 — 천 결과 정점 하나 이상이면 된다).
+- `HasSceneChanges`의 `clothUpdates`는 `Renderer.cpp`라 RS12e2로 옮겼다(렌더 VC6b push 전 편집 금지 파일).
+- 시험: `RenderMeshTable_ClothSectionsAreValidated`, `RenderScene_ClothUpdates`, `ClothRecords_SectionBlocksAndJobs`(Renderer), `WorldIntegration_SkinnedClothRenderSections`.
 
 #### 38.5f 이후
 
