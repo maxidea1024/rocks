@@ -5,6 +5,7 @@
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Actors/TerrainRegion.generated.h>
 #include <Terrain/Actors/TerrainSharedProperties.h>
+#include <Terrain/Components/TerrainCollisionComponent.generated.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
 #include <Terrain/TerrainEngineAssetIds.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
@@ -313,6 +314,39 @@ void TerrainWorldSubsystem::RegisterProxy(TerrainProxy& proxy) noexcept {
         }
     }
 
+    // 충돌 component도 같은 규칙으로 충돌 칸 표에 넣는다(4.6절 1).
+    if (auto listed = proxy.TerrainCollisionComponents(components); !listed) {
+        Log::Error(terrain::LogTerrain,
+                   "The collision components of terrain actor '{Name}' (slot {Slot}) were not "
+                   "added to the terrain index: {Error}",
+                   TerrainWorldObjectName(world, handle).View(), handle.slot,
+                   ErrorCodeName(listed.Error()));
+    }
+
+    for (const ObjectHandle component : components) {
+        struct CollisionPlacement {
+            bool registered = false;
+            IntVec2 sectionBase{};
+        };
+
+        auto placement = world.With<TerrainCollisionComponent>(
+            component, [](TerrainCollisionComponent& value) noexcept {
+                return CollisionPlacement{value.IsRegistered(), value.sectionBase};
+            });
+        if (!placement) {
+            Log::Error(terrain::LogTerrain,
+                       "Terrain collision component (slot {Slot}) of terrain actor '{Name}' (slot "
+                       "{ActorSlot}) was not added to the terrain index: {Error}",
+                       component.slot, TerrainWorldObjectName(world, handle).View(), handle.slot,
+                       ErrorCodeName(placement.Error()));
+            continue;
+        }
+
+        if (placement.Value().registered) {
+            AddCollisionComponent(info, handle, component, placement.Value().sectionBase);
+        }
+    }
+
 #if ROCKS_WITH_EDITOR_DATA
     // 주인과 region이 둘 다 등록되는 순간 region을 맞춘다(편집 World만 — UE FixupSharedData·
     // FixupProxiesTransform). 주인이 늦게 오면 그때까지 등록된 region 모두다.
@@ -372,6 +406,16 @@ void TerrainWorldSubsystem::DropProxy(TerrainInfo& info, ObjectHandle proxy) noe
         info.RecomputeBounds();
         info.ComponentsChanged();
     }
+
+    (void)info.collisionComponents_.EraseIf(
+        [&](const uint64, const TerrainInfo::ComponentEntry& value) noexcept {
+            if (value.proxy != proxy) {
+                return false;
+            }
+
+            (void)info.collisionKeys_.Erase(value.component);
+            return true;
+        });
 
     (void)proxies_.Erase(proxy);
     for (usize index = 0; index < info.proxies_.Size(); ++index) {
@@ -457,6 +501,23 @@ bool TerrainWorldSubsystem::PurgeGone(TerrainInfo& info) noexcept {
         purged = true;
     }
 
+    auto erasedCollision = info.collisionComponents_.EraseIf(
+        [&](const uint64, const TerrainInfo::ComponentEntry& value) noexcept {
+            if (!terrain::IsObjectGone(world, value.component)) {
+                return false;
+            }
+
+            Log::Warning(terrain::LogTerrain,
+                         "Terrain collision component (slot {Slot}) was destroyed outside the "
+                         "World API and was removed from the terrain index",
+                         value.component.slot);
+            (void)info.collisionKeys_.Erase(value.component);
+            return true;
+        });
+    if (erasedCollision && erasedCollision.Value() != 0) {
+        purged = true;
+    }
+
     return purged;
 }
 
@@ -480,6 +541,31 @@ void TerrainWorldSubsystem::UnregisterComponent(TerrainComponent& component) noe
 
     if (TerrainInfo* info = FindMutableInfo(entry->guid)) {
         RemoveComponent(*info, component.Handle());
+    }
+}
+
+void TerrainWorldSubsystem::RegisterCollisionComponent(
+    TerrainCollisionComponent& component) noexcept {
+    const ObjectHandle owner = component.GetOwner();
+    const ProxyEntry* entry = proxies_.Find(owner);
+    if (entry == nullptr) {
+        return;
+    }
+
+    if (TerrainInfo* info = FindMutableInfo(entry->guid)) {
+        AddCollisionComponent(*info, owner, component.Handle(), component.sectionBase);
+    }
+}
+
+void TerrainWorldSubsystem::UnregisterCollisionComponent(
+    TerrainCollisionComponent& component) noexcept {
+    const ProxyEntry* entry = proxies_.Find(component.GetOwner());
+    if (entry == nullptr) {
+        return;
+    }
+
+    if (TerrainInfo* info = FindMutableInfo(entry->guid)) {
+        RemoveCollisionComponent(*info, component.Handle());
     }
 }
 
@@ -617,6 +703,91 @@ void TerrainWorldSubsystem::RemoveComponent(TerrainInfo& info, ObjectHandle comp
     // 칸을 빼면 범위를 다시 구한다(UE와 같다).
     info.RecomputeBounds();
     info.ComponentsChanged();
+}
+
+void TerrainWorldSubsystem::AddCollisionComponent(TerrainInfo& info, ObjectHandle proxy,
+                                                  ObjectHandle component,
+                                                  IntVec2 sectionBase) noexcept {
+    World& world = *world_;
+    const int32 size = info.componentSizeQuads_;
+    if (size <= 0 || sectionBase.x % size != 0 || sectionBase.y % size != 0) {
+        Log::Error(terrain::LogTerrain,
+                   "Terrain collision component '{Name}' (slot {Slot}) was not added to the "
+                   "terrain index: its section base ({X}, {Y}) is not a multiple of the component "
+                   "size {Size}",
+                   TerrainWorldObjectName(world, component).View(), component.slot, sectionBase.x,
+                   sectionBase.y, size);
+        return;
+    }
+
+    const IntVec2 key{sectionBase.x / size, sectionBase.y / size};
+    const uint64 packed = TerrainInfo::PackKey(key);
+    const TerrainInfo::ComponentEntry* existing = info.collisionComponents_.Find(packed);
+    // 칸을 가진 충돌 component가 해제 hook 없이 사라졌으면 비운다.
+    if (existing != nullptr && existing->component != component &&
+        terrain::IsObjectGone(world, existing->component)) {
+        (void)PurgeGone(info);
+        existing = info.collisionComponents_.Find(packed);
+    }
+
+    if (existing != nullptr) {
+        if (existing->component == component) {
+            return;
+        }
+
+        // 렌더 칸 표와 같다: 먼저 온 것을 지킨다.
+        Log::Error(terrain::LogTerrain,
+                   "Terrain collision component '{Name}' (slot {Slot}) overlaps '{Other}' (slot "
+                   "{OtherSlot}) at section ({X}, {Y}) and was not added to the terrain index",
+                   TerrainWorldObjectName(world, component).View(), component.slot,
+                   TerrainWorldObjectName(world, existing->component).View(),
+                   existing->component.slot, sectionBase.x, sectionBase.y);
+        return;
+    }
+
+    if (const uint64* previous = info.collisionKeys_.Find(component)) {
+        const IntVec2 previousKey = TerrainInfo::UnpackKey(*previous);
+        Log::Error(terrain::LogTerrain,
+                   "Terrain collision component '{Name}' (slot {Slot}) is already in the terrain "
+                   "index at component ({PreviousX}, {PreviousY}) and was not added again at ({X}, "
+                   "{Y})",
+                   TerrainWorldObjectName(world, component).View(), component.slot, previousKey.x,
+                   previousKey.y, key.x, key.y);
+        return;
+    }
+
+    Result<void> added = Result<void>::Success();
+    if (auto inserted =
+            info.collisionComponents_.Insert(packed, TerrainInfo::ComponentEntry{component, proxy});
+        !inserted) {
+        added = Result<void>::Failure(inserted.Error());
+    } else if (auto keyed = info.collisionKeys_.Insert(component, packed); !keyed) {
+        (void)info.collisionComponents_.Erase(packed);
+        added = Result<void>::Failure(keyed.Error());
+    }
+
+    if (!added) {
+        Log::Error(terrain::LogTerrain,
+                   "Terrain collision component '{Name}' (slot {Slot}) was not added to the "
+                   "terrain index: {Error}",
+                   TerrainWorldObjectName(world, component).View(), component.slot,
+                   ErrorCodeName(added.Error()));
+    }
+}
+
+void TerrainWorldSubsystem::RemoveCollisionComponent(TerrainInfo& info,
+                                                     ObjectHandle component) noexcept {
+    const uint64* packed = info.collisionKeys_.Find(component);
+    if (packed == nullptr) {
+        return;
+    }
+
+    const uint64 key = *packed;
+    (void)info.collisionKeys_.Erase(component);
+    const TerrainInfo::ComponentEntry* found = info.collisionComponents_.Find(key);
+    if (found != nullptr && found->component == component) {
+        (void)info.collisionComponents_.Erase(key);
+    }
 }
 
 #if ROCKS_WITH_EDITOR_DATA

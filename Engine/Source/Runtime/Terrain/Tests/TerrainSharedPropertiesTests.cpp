@@ -4,6 +4,7 @@
 // region transform 맞춤(회전·scale·위치 각각, 주인을 옮긴 뒤 다시 맞춤, 두 번째는 그대로, Info
 // 로그, 붙은 root 거부).
 #include <Base/Compiler.h>
+#include <Collision/BodyCollisionDefaults.generated.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Math/Transform.h>
@@ -124,8 +125,8 @@ bool TerrainSharedNear(double left, double right) noexcept {
     return difference <= TerrainSharedTolerance && -difference <= TerrainSharedTolerance;
 }
 
-// 공유 속성 수다(에디터 데이터 빌드 — maxPaintedLayersPerComponent 포함).
-constexpr usize TerrainSharedFieldCount = 29;
+// 공유 속성 수다(에디터 데이터 빌드 — maxPaintedLayersPerComponent 포함, 충돌 다섯 — TN3a).
+constexpr usize TerrainSharedFieldCount = 34;
 
 // 주인에 둘 값이다(모두 TerrainProxy 기본과 다르다).
 constexpr uint64 TerrainSharedGuidHigh = 0x11;
@@ -148,6 +149,10 @@ constexpr float TerrainSharedDrawDistance = 3000.0f;
 constexpr float TerrainSharedNegativeZ = 25.0f;
 constexpr float TerrainSharedPositiveZ = 50.0f;
 constexpr int32 TerrainSharedPaintedLayers = 4;
+constexpr uint64 TerrainSharedPhysicalMaterialHigh = 0x55;
+constexpr uint64 TerrainSharedPhysicalMaterialLow = 0x66;
+constexpr int32 TerrainSharedCollisionMip = 1;
+constexpr int32 TerrainSharedSimpleCollisionMip = 2;
 // 덮어쓴 region에서 주인과 다른 채 남는 필드 수다(castShadow·holdout·stencil·castFarShadow).
 constexpr usize TerrainSharedKeptOverrides = 4;
 
@@ -212,6 +217,22 @@ Result<void> TerrainSharedSetEveryOwnerValue(TerrainProxy& proxy, Name layer,
     proxy.negativeZBoundsExtension = TerrainSharedNegativeZ;
     proxy.positiveZBoundsExtension = TerrainSharedPositiveZ;
     proxy.maxPaintedLayersPerComponent = TerrainSharedPaintedLayers;
+    proxy.collisionMipLevel = TerrainSharedCollisionMip;
+    proxy.simpleCollisionMipLevel = TerrainSharedSimpleCollisionMip;
+    proxy.generateOverlapEvents = true;
+    proxy.bodyCollision.objectType = CollisionChannel::WorldDynamic;
+    if (auto named = proxy.bodyCollision.profileName.TryAssign("Custom"); !named) {
+        return named;
+    }
+
+    AssetId physicalMaterial;
+    physicalMaterial.value.high = TerrainSharedPhysicalMaterialHigh;
+    physicalMaterial.value.low = TerrainSharedPhysicalMaterialLow;
+    if (auto assigned = proxy.defaultPhysicalMaterial.TryAssign(physicalMaterial, StringView());
+        !assigned) {
+        return assigned;
+    }
+
     TerrainTargetLayerSettings settings(allocator);
     AssetId info;
     info.value.high = TerrainSharedLayerInfoHigh;
@@ -273,6 +294,12 @@ void TerrainSharedCompare(const TerrainProxy& region, const TerrainProxy& owner,
         region.positiveZBoundsExtension == owner.positiveZBoundsExtension);
     put("maxPaintedLayersPerComponent",
         region.maxPaintedLayersPerComponent == owner.maxPaintedLayersPerComponent);
+    put("defaultPhysicalMaterial",
+        detail::SameValue(region.defaultPhysicalMaterial, owner.defaultPhysicalMaterial));
+    put("collisionMipLevel", region.collisionMipLevel == owner.collisionMipLevel);
+    put("simpleCollisionMipLevel", region.simpleCollisionMipLevel == owner.simpleCollisionMipLevel);
+    put("bodyCollision", detail::SameValue(region.bodyCollision, owner.bodyCollision));
+    put("generateOverlapEvents", region.generateOverlapEvents == owner.generateOverlapEvents);
 }
 
 // 대조 목록에서 name 필드가 같은지다(없는 이름이면 거짓).

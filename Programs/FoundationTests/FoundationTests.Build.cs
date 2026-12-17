@@ -286,8 +286,9 @@ public abstract class TestsModule : ModuleRules
         // The world navigation system tests (Docs/Design/Navigation 4.6 NV2e) read supported agents from a sealed settings context.
         ["Navigation"] = ["ConfigTestFixtures", "ObjectSerialization"],
         // The terrain asset tests (Docs/Design/Terrain section 12.1, TN2a) use the asset test support, which includes ContentHashing. The
-        // terrain actor tests (TN2b1) save and read the terrain actors with the graph codec.
-        ["Terrain"] = ["AssetTestFixtures", "ConfigTestFixtures", "ObjectSerialization"],
+        // terrain actor tests (TN2b1) save and read the terrain actors with the graph codec. The terrain collision tests (TN3a) trace
+        // the collision bodies in a World with the physics subsystem.
+        ["Terrain"] = ["AssetTestFixtures", "ConfigTestFixtures", "ObjectSerialization", "Physics"],
         // The terrain tryout copy test (Docs/Design/Terrain section 12.1 "edit source hook", TN2f) encodes an edit World level with
         // LevelAssetsEditor and adopts it into a Tryout World with types registered by the asset test support.
         ["TerrainTools"] = ["AssetDatabase", "AssetTestFixtures", "ContentHashing", "LevelAssetsEditor"],

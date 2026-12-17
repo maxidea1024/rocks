@@ -54,6 +54,20 @@ ObjectHandle TerrainInfo::FindComponent(IntVec2 key) const noexcept {
     return found != nullptr ? found->component : ObjectHandle{};
 }
 
+ObjectHandle TerrainInfo::FindCollisionComponent(IntVec2 key) const noexcept {
+    const ComponentEntry* found = collisionComponents_.Find(PackKey(key));
+    return found != nullptr ? found->component : ObjectHandle{};
+}
+
+Optional<IntVec2> TerrainInfo::CollisionComponentKey(ObjectHandle component) const noexcept {
+    const uint64* packed = collisionKeys_.Find(component);
+    if (packed == nullptr) {
+        return Optional<IntVec2>{};
+    }
+
+    return Optional<IntVec2>{UnpackKey(*packed)};
+}
+
 Optional<IntVec2> TerrainInfo::ComponentKey(ObjectHandle component) const noexcept {
     const uint64* packed = componentKeys_.Find(component);
     if (packed == nullptr) {
