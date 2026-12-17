@@ -53,6 +53,7 @@ private:
     ROCKS_NATIVE() ObjectHandle clickSource_ {};
     ROCKS_NATIVE() bool missingWarned_ = false;
     ROCKS_NATIVE() bool prefixWarned_ = false;
+    ROCKS_NATIVE() bool shaperWarned_ = false;
 };
 
 } // namespace rocks

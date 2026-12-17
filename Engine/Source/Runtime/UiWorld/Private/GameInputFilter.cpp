@@ -36,7 +36,7 @@ void GameInputNoteWindowEvents(GameViewportUi& viewport,
             Log::Warning(LogGameInputFilter,
                          "A window event of a dropped input frame could not be reported to the "
                          "game UI: {Error}",
-                         noted.Error());
+                         ErrorCodeName(noted.Error()));
         }
     }
 }
@@ -85,7 +85,7 @@ Result<void> GameInputFilter::Filter(GameInstanceClient& client, GameViewportUi&
                 Log::Warning(LogGameInputFilter,
                              "An input event could not be routed to the game UI: {Error}; it goes "
                              "to the game",
-                             routed.Error());
+                             ErrorCodeName(routed.Error()));
             }
 
             if (auto gathered = Gather(client, players); !gathered) {
@@ -102,7 +102,7 @@ Result<void> GameInputFilter::Filter(GameInstanceClient& client, GameViewportUi&
         if (auto noted = viewport.NoteWindowEvent(targetHandle, event); !noted) {
             Log::Warning(LogGameInputFilter,
                          "A window event could not be reported to the game UI: {Error}",
-                         noted.Error());
+                         ErrorCodeName(noted.Error()));
         }
 
         viewport.NoteGamepadState(targetHandle, event);

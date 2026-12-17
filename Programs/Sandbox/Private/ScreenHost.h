@@ -272,6 +272,12 @@ public:
         gameViewportHeight_ = 0;
     }
 
+    // 게임 lane UI 렌더러다(UI 에셋 해석기 UiAssetBrushes가 텍스처를 잇는다 — Docs/Design/
+    // UiToolkit/51-Ut5Completion/51.07-Ug3Design.ko.md UG3c4c). 이 객체가 사는 동안 유효하다.
+    ui::LaneUiRenderer& UiRenderer() noexcept {
+        return ui_;
+    }
+
     // 렌더 통지를 함께 받을 텍스처 렌더 캐시를 붙인다(null이면 뗀다). ProcessNotices가 거둔 통지를
     // 캐시에도 넘긴다(통지 큐 소비자는 하나 — RenderBase 5.2절). cache는 붙어 있는 동안 산다.
     void AttachTextureCache(TextureRenderCache* cache) noexcept {

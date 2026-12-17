@@ -134,7 +134,7 @@ void GameViewportUiSubsystem::Detach() noexcept {
             Log::Warning(LogGameViewportSubsystem,
                          "Could not remove a player layer while detaching the game viewport: "
                          "{Error}",
-                         removed.Error());
+                         ErrorCodeName(removed.Error()));
         }
     }
 
@@ -390,7 +390,7 @@ void GameViewportUiSubsystem::RemovePlayer(ObjectHandle player) noexcept {
                 if (auto removed = viewport_->RemovePlayerLayer(player); !removed) {
                     Log::Warning(LogGameViewportSubsystem,
                                  "Could not remove the layer of a removed player: {Error}",
-                                 removed.Error());
+                                 ErrorCodeName(removed.Error()));
                 }
             }
 
@@ -440,7 +440,7 @@ void GameViewportUiSubsystem::RemoveWidgetsWhere(Predicate&& predicate) noexcept
             Log::Warning(LogGameViewportSubsystem,
                          "Could not remove a game viewport widget cleanly ({Error}); it is dropped "
                          "from the table",
-                         removed ? ErrorCode::None : removed.Error());
+                         ErrorCodeName(removed ? ErrorCode::None : removed.Error()));
             OnViewportWidgetRemoved(widget);
             ForgetOwnerOf(widget);
         }
@@ -455,7 +455,7 @@ void GameViewportUiSubsystem::ForgetOwnerOf(ObjectHandle widget) noexcept {
     if (!borrowed) {
         Log::Warning(LogGameViewportSubsystem,
                      "Could not clear the viewport owner of a dropped widget ({Error})",
-                     borrowed.Error());
+                     ErrorCodeName(borrowed.Error()));
         return;
     }
 

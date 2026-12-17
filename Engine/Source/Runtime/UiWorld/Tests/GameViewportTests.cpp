@@ -3008,10 +3008,11 @@ private:
 };
 
 // 엔진 Registry에 소유 플레이어가 정해진 HUD UserWidget을 만들고 트리 root에 표시줄을 둔다. HUD
-// 트리에 시험 글꼴 서비스를 준다(entry 단추 트리가 잇는다).
+// 트리에 시험 글꼴 서비스를 준다(entry 단추 트리가 잇는다 — withShaper가 거짓이면 주지 않는다).
 Result<ObjectHandle> ActionBarMakeHud(ViewportFixture& fixture, RootRef<ui::UserWidget>& root,
                                       ObjectHandle player,
-                                      ClassRef<BoundActionButtonWidget> buttons) noexcept {
+                                      ClassRef<BoundActionButtonWidget> buttons,
+                                      bool withShaper = true) noexcept {
     auto shaper = SharedPtr<ActionBarShaper>::TryMake(fixture.allocator, fixture.allocator);
     if (!shaper) {
         return Result<ObjectHandle>::Failure(shaper.Error());
@@ -3037,7 +3038,10 @@ Result<ObjectHandle> ActionBarMakeHud(ViewportFixture& fixture, RootRef<ui::User
         return Result<ObjectHandle>::Failure(tree.Error());
     }
 
-    tree.Value().Get().Value()->SetTextShaper(shaper.Value());
+    if (withShaper) {
+        tree.Value().Get().Value()->SetTextShaper(shaper.Value());
+    }
+
     auto bar = tree.Value().Get().Value()->ConstructWidget(
         objects, GeneratedType<BoundActionBarWidget>::Id(), "Bar");
     if (!bar || !tree.Value().Get().Value()->SetRoot(objects, bar.Value().Handle())) {
@@ -3110,6 +3114,10 @@ usize ActionBarScreenCount(ViewportFixture& fixture, const PlacedScreenStack& st
     return native ? native->ScreenCount() : 0;
 }
 
+// 표시줄 index번 entry 단추의 이름 칸 Text 원문 서식이다(아래 정의).
+StringView ActionBarEntryNamePattern(ViewportFixture& fixture, ObjectHandle bar,
+                                     usize index) noexcept;
+
 bool ActionBarQueued(ViewportFixture& fixture, ObjectHandle bar) noexcept {
     ObjectRegistry& objects = fixture.engine->Objects();
     ObjectAccessScope scope(objects.OwnerAccess());
@@ -3148,6 +3156,27 @@ TEST(UiWorld_ActionBarFollowsScreenActions) {
     REQUIRE(screens->AddActionMapping({Guid{}, confirm, 0}));
     GameInputFilter filter;
     (void)ScreenActionFilter(fixture, filter, {});
+
+    // 글꼴 서비스가 없는 HUD 트리(Sandbox — FT3 전)도 항목을 만든다: 이름 칸은 비고(Warning 한 번
+    // — 단추마다) 항목·아이콘·클릭은 그대로다(51.7절 UG3c4c).
+    {
+        RootRef<ui::UserWidget> hud;
+        auto bar = ActionBarMakeHud(
+            fixture, hud, player, ClassRef<BoundActionButtonWidget>::Of<BoundActionButtonWidget>(),
+            false);
+        REQUIRE(bar);
+        REQUIRE(subsystem->AddWidgetForPlayer(hud.Handle(), player, WorldlessSlot()));
+        auto entries = ActionBarEntries(fixture, bar.Value());
+        REQUIRE(entries.Size() == 2);
+        CHECK(entries[0].action == confirm && entries[1].back);
+        CHECK(ActionBarEntryNamePattern(fixture, bar.Value(), 0).IsEmpty());
+        CHECK(ActionBarEntryNamePattern(fixture, bar.Value(), 1).IsEmpty());
+        REQUIRE(ActionBarClick(fixture, bar.Value(), 0));
+        CHECK(confirms == 1);
+        confirms = 0;
+        REQUIRE(subsystem->RemoveWidget(hud.Handle()));
+        (void)fixture.viewport.App().RunDeferredTeardown();
+    }
 
     {
         RootRef<ui::UserWidget> hud;

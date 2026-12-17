@@ -57,7 +57,7 @@ void ActionIconChoose(ActionIconState& state) noexcept {
         if (!known) {
             Log::Warning(LogActionIcon,
                          "Could not read the keys of input action {High}:{Low}: {Error}",
-                         state.action.high, state.action.low, known.Error());
+                         state.action.high, state.action.low, ErrorCodeName(known.Error()));
             return;
         }
 
@@ -95,7 +95,8 @@ Result<void> ActionIconPushBrush(const ActionIconState& state, ui::Image& image)
 void ActionIconPush(const ActionIconState& state, ui::Image& image) noexcept {
     image.SetVisibility(state.shown ? state.shownVisibility : ui::Visibility::Collapsed);
     if (auto set = ActionIconPushBrush(state, image); !set) {
-        Log::Warning(LogActionIcon, "Could not set the action icon brush: {Error}", set.Error());
+        Log::Warning(LogActionIcon, "Could not set the action icon brush: {Error}",
+                     ErrorCodeName(set.Error()));
     }
 }
 
@@ -225,7 +226,7 @@ void ActionIconWidget::Connect(ObjectRegistry& objects,
             Log::Warning(LogActionIcon,
                          "The action icon has no player screen context ({Error}): set an owning "
                          "player with PlayerScreenUi; the icon stays collapsed",
-                         context.Error());
+                         ErrorCodeName(context.Error()));
         }
 
         return;
@@ -257,7 +258,7 @@ void ActionIconWidget::Connect(ObjectRegistry& objects,
     } else {
         Log::Warning(LogActionIcon,
                      "The action icon could not follow device and binding changes: {Error}",
-                     infoHandle.Error());
+                     ErrorCodeName(infoHandle.Error()));
     }
 
     // subsystem 구독은 Element에 약하게 묶는다. 끊기는 다시 연결과 ReleaseElements(엔진 Subsystem
@@ -269,7 +270,7 @@ void ActionIconWidget::Connect(ObjectRegistry& objects,
         } else {
             Log::Warning(LogActionIcon,
                          "The action icon could not follow input icon changes: {Error}",
-                         iconsHandle.Error());
+                         ErrorCodeName(iconsHandle.Error()));
         }
     }
 }

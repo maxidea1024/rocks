@@ -132,7 +132,7 @@ void PlayerScreenInfo::RefreshKeys(const PlayerController* controller, bool cont
 
         Log::Warning(LogPlayerScreenInfo,
                      "Could not copy the input bindings for screen actions: {Error}; {Kept}",
-                     reserved.Error(),
+                     ErrorCodeName(reserved.Error()),
                      controllerChanged ? "they are empty until the next sync"
                                        : "the previous keys stay");
         return;
@@ -197,7 +197,8 @@ void PlayerScreenInfo::RefreshActionInfo(const input::PlayerActionInput& input,
         }
 
         Log::Warning(LogPlayerScreenInfo,
-                     "Could not copy the input action display data: {Error}; {Kept}", built.Error(),
+                     "Could not copy the input action display data: {Error}; {Kept}",
+                     ErrorCodeName(built.Error()),
                      controllerChanged ? "it is empty until the next sync"
                                        : "the previous action data stays");
         return;

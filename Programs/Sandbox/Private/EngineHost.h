@@ -91,6 +91,12 @@ struct EngineHostOptions {
     // 하고 captureFrame과 같이 쓰지 않는다(Main이 확인한다). frames는 상한이다 — 그 전에 끝나거나
     // 판정할 수 없거나(장면 연결·머티리얼 없음) 실패한 머티리얼이 있으면 실행 실패(1)다.
     rocks::uint64 captureAfterSupply = 0;
+    // 0이 아니면 HUD 동작 표시줄이 준비된 프레임 R의 이 수만큼 뒤(R + K)에 capture하고 R + K +
+    // 1에서 끝낸다(`--capture-after-hud-ready K` — Docs/Design/UiToolkit/51-Ut5Completion/
+    // 51.07-Ug3Design.ko.md UG3c4c). hud·capturePath·frames가 있어야 하고 captureFrame·
+    // captureAfterSupply와 같이 쓰지 않는다(Main이 확인한다). frames는 상한이다 — 그 전에 준비되지
+    // 않거나 capture 전에 끝나면 실행 실패(1)다.
+    rocks::uint64 captureAfterHudReady = 0;
     // Sparks 리터럴 사전 경로다(`--export-sparks-dictionary <path>`, Docs/Design/ScriptRuntime/
     // 24-EI5h.ko.md 28.6절 h2-D4). null이 아니면 엔진을 시작해 첫 프레임 전에 사전(엔진 태그 사전·
     // GameInstance 액션 이름 사전·호스트 설정 문맥)을 쓰고 엔진을 끝낸다(종료 코드 0, 실패 1).
@@ -129,5 +135,10 @@ rocks::uint32 RunEngineHostSelfTest() noexcept;
 // HDRI 하늘 기본 맵 Renderer 28.10.2절, RunEngineHostSelfTest에도 들어 있다). 통과 0, 실패 1,
 // TestContent 쿠킹이 없어 돌지 않았으면 NOT RUN을 찍고 2다.
 rocks::uint32 RunMaterialShowcaseSelfTest() noexcept;
+
+// 게임 HUD 화면 시험만 돈다(`--hud-self-test` — Docs/Design/UiToolkit 51.5절 "Sandbox HUD"·51.6절
+// HUD 입력 모드·51.7절 UG3c4c 동작 표시줄, RunEngineHostSelfTest에도 들어 있다). 통과 0, 실패 1,
+// TestContent 쿠킹이 없어 돌지 않았으면 NOT RUN을 찍고 2다.
+rocks::uint32 RunGameHudSelfTest() noexcept;
 
 } // namespace sandbox
