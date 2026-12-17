@@ -1797,6 +1797,13 @@
     },
     {
       "kind": "subobject",
+      "name": "rocks::world_fixture::ColliderLevelScript::sensor",
+      "id": "cfcafed0863742c5aff218b46e0ce244",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
       "name": "rocks::world_fixture::InheritedTextHolder::part",
       "id": "9d4399266dfc4857a6ae32be89145d33",
       "aliases": [],
@@ -1881,6 +1888,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::AbstractLevelScript",
+      "id": "8ef6f108c79044dcb2eb4b4be88f1dfd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::AbstractWorldSettings",
       "id": "f9c9642850dc435abd95b38f3056ed6e",
       "aliases": [],
@@ -1925,6 +1939,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::AvoidanceAgentFixture",
       "id": "1311c54581374cd69e78517c693be4b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::ColliderLevelScript",
+      "id": "8c6b7b47866044dfb2836323e9f370c7",
       "aliases": [],
       "retired": false
     },
@@ -2308,6 +2329,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::PlainLevelScript",
+      "id": "3a9daa67484541368f2e173ece08e63e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::PrefabCacheActor",
       "id": "91fa04428f6d46358fb133c17461a329",
       "aliases": [],
@@ -2618,6 +2646,20 @@
       "kind": "type",
       "name": "rocks::world_fixture::TaggedActor",
       "id": "07223a0a4910492693bfba07c16eb602",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::TraceActor",
+      "id": "af0dda7026af40959f1f7cf2e28c172a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::TraceLevelScript",
+      "id": "edf3f6e16fe149158cdc4edd4050bc11",
       "aliases": [],
       "retired": false
     },

@@ -160,6 +160,9 @@ Result<LevelAdoption> AdoptPreparedLevel(World& world, PreparedLevel&& prepared)
     }
 
     const LevelBodyAdoptChecks checks = prepared.checks_;
+    // 레벨 스크립트는 배치 펼치기·참조 되살리기 뒤에 깨운다(Docs/Design/LevelScript 11.5절 —
+    // LD8, 그 Awake·Enable이 펼친 Actor와 되살린 참조를 본다).
+    prepared.options_.deferLevelScript = true;
     auto adopted = world.AdoptLevel(Move(prepared.root_), Move(prepared.options_));
     prepared.world_ = nullptr;
     if (!adopted) {
@@ -198,6 +201,14 @@ Result<LevelAdoption> AdoptPreparedLevel(World& world, PreparedLevel&& prepared)
                    "references): {Error}",
                    checks.level.value, count, applied.Error());
         result.orphanedReferences = static_cast<uint32>(count);
+    }
+
+    // 마지막으로 레벨 스크립트를 깨우고 켠다. 깨울 것이 있었는데 실패하면 까닭(hook의 파괴 요청으로
+    // FinishSpawning이 Destroyed를 낸 경우 포함)과 상관없이 Actor 실패로 센다(정리는
+    // FinishSpawning이 했다 — 비지연 편입과 같은 수). 앞 hook이 그 Level을 지웠으면 깨울 것이 없다.
+    const bool hadScript = !world.GetLevelScript(result.level).IsNull();
+    if (auto finished = world.FinishLevelScript(result.level); !finished && hadScript) {
+        ++result.failedActors;
     }
 
     // 편입이 끝났다(Navigation 5.5절 NV5d — 내비게이션 편입 창을 BeginPlay 전에 닫는다).

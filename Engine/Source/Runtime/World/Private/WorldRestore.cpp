@@ -154,6 +154,12 @@ Result<ObjectHandle> World::RestoreActor(ObjectHandle level, Span<const uint8> s
         return undoInsert(collected.Error());
     }
 
+    // 레벨 스크립트는 삭제가 막혀 있어 되살릴 일이 없다(LS4 undo가 따로 정한다 — LevelScript
+    // 11.4절).
+    if (auto allowed = RejectLevelScriptBatch(batch); !allowed) {
+        return undoInsert(allowed.Error());
+    }
+
     if (auto recorded = RecordActorBatch(batch); !recorded) {
         return undoInsert(recorded.Error());
     }

@@ -306,6 +306,12 @@ void Actor::RequestDestroy() noexcept {
         return;
     }
 
+    // 레벨 스크립트 거부는 World가 instance마다 한 번 알렸다(LevelScriptDestroyRejected — Docs/
+    // Design/LevelScript 11.4절). 매 요청마다 다시 알리지 않는다.
+    if (IsLevelScript() && requested.Error() == ErrorCode::InvalidArgument) {
+        return;
+    }
+
     Log::Warning(LogWorld, "Actor #{Slot} could not be destroyed on request ({Error}, {Code})",
                  Handle().slot, ErrorCodeName(requested.Error()), DiagRequestDestroyFailed);
 }
