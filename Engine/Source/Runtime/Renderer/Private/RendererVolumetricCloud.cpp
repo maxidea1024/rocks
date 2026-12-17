@@ -136,7 +136,8 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
         }
     }
 
-    if (inputs.lightData.IsNull() || inputs.shadowAtlas.IsNull()) {
+    if (inputs.lightData.IsNull() || inputs.shadowAtlas.IsNull() ||
+        inputs.aerialPerspective.IsNull()) {
         return ResultType::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -239,6 +240,9 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     parameters->forwardLight.shadowAtlas.texture = inputs.shadowAtlas;
     accesses.BufferView(inputs.lightData, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.shadowAtlas, graphics::ResourceAccess::SrvGraphics);
+    // 공중 원근(44.5f절 VC6a)은 view의 카메라 AP 볼륨을 읽는다.
+    parameters->aerialPerspectiveVolume.texture = inputs.aerialPerspective;
+    accesses.Texture(inputs.aerialPerspective, graphics::ResourceAccess::SrvGraphics);
 
     if (!sceneParameters.systemTextures.perlinNoiseGradient.texture.IsNull()) {
         accesses

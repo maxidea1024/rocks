@@ -78,7 +78,7 @@ TN2는 열 묶음으로 나눠 묶음마다 커밋·리뷰한다. TN2b2b1은 끝
 | 카탈로그 CM6(ISM·SplineMesh) | TN10b·TN11·TN12b | 대기 |
 | 카탈로그 CR22(World Partition) | TN12b·TN14 | 없음 |
 | 카탈로그 CR36(HLOD) | TN14 | 없음 |
-| 물리 PA07(heightfield 형상) | TN3 | 계획 — TNR8(물리 모듈 7.1절 "받은 요청"에 적음, 접수 전 — 개정 74) |
+| 물리 PA07(heightfield 형상) | TN3 | 물리 PH13(12장) — 지형 세션이 구현(개정 75). TN3은 PH13a·PH13b 뒤, 편집 획 충돌 갱신은 PH13c, TN12 쿠킹은 PH13d |
 | 레벨 패키지 component별 bulk(TNR13) | TN2e·TN12 | 설계 끝(LevelPackage 7장 개정 5 — a28b671ec, LP-D17–D25), 구현 TNR13a부터(TN2e는 TNR13a 뒤). TNR13b(쿠커·로드)·TNR13c(행 너겟) 끝(f67b10754 — LevelPackage 7장 개정 11 7.4–7.6절, 개정 59): `WriteComponentKey`에 이웃 8방향 가장자리 hash·없음 표지, 읽는 노드 리플렉션 값, 읽는 에셋 지문(간접 포함)을 모두 쓴다. 쿠커는 같은 레벨 행만 본다(LP-D24 — 다른 레벨 패키지의 이웃은 없음으로 키에 들고 가장자리도 이웃 없이 구한다. 레벨 사이 조회는 TN12b에서 CR22 셀 경계와 함께 정한다). 표 `LevelAsset::componentData`(`LevelComponentData{entity, subPath, type, data, codec, rawBytes, hash}` — 키는 레벨 값 entityGuid와 Actor 아래 이름 경로), 에디터 용도 `NativeEditDataPurpose::LevelSave`, 쿠킹 `LevelComponentDataCooker`(`WriteLevelKey`·`WriteComponentKey`·`CookComponent` — `LevelCookProcessor::AddComponentDataCooker(TypeId, cooker)`, base 사슬로 찾음), 런타임 타입 hook `ReadCookedLevelData(CookedLevelDataReader&)`(쿠커를 건 형에 없으면 쿠킹 `Unsupported`) |
 | 편집 World subsystem(TNR14) | TN6 | 끝(Strata WS1 624924c9f) |
 | 편집 동반 필드(TNR17) | — | 끝, 지형은 쓰지 않음(개정 36 — UE 5.8은 명시 토글이라 동반 필드가 없다) — Strata EF1(09d7d4f55, engine-runtime 병합 918730652): 형의 `CollectEditCompanions(EditCompanions& out) const`(`Object/EditChange.h`)가 `out.Add(fieldId)`로 알리고 Transaction이 같은 첫 기록 규칙으로 기록한다(Strata 40.9절, ChangeNotification CN-D31). origin으로만 거르고 kind로는 거르지 않는다 |
@@ -97,7 +97,7 @@ TN2는 열 묶음으로 나눠 묶음마다 커밋·리뷰한다. TN2b2b1은 끝
 | TNR5 | 렌더 세션 | 받는 곳 문서에 적음, 접수 전(개정 74 — 렌더러 17.3절, 렌더 요청을 한 번에). 지형 처리기의 편집 표시 상태(붓 감쇠 색·선택 mask·구멍 칸·보기 모드 — 3.9절). 선·원·상자는 기존 simple element 묶음(RS13) | TN6 |
 | TNR6 | EditorMetadata·Inspector | meta `TerrainInherited`(읽기 전용 표시)·`TerrainOverridable`(override 표지) | TN2 |
 | TNR7 | Navigation | 수집 원소에 heightfield(칸 → 삼각형, 구멍 칸 빼기 — 4.5절), 수집 방식(Default·Instant·Lazy) | TN13 |
-| TNR8 | 물리(PhysicsModule·PhysicsJoltAdapter) | 받는 곳 문서에 적음, 접수 전(개정 74 — 물리 모듈 7.1절 "받은 요청", 어댑터 heightfield "구멍(한계)" 항목). PA07 heightfield 형상 원소(정사각 표본·`uint16` 높이·높이 scale·offset·칸 재질 번호, Static body), Jolt 칸 구멍 patch(재질 번호 255 — CastRay·CastShape·CollideShape·삼각형 열거 모두), 칸 물리 재질 표(삼각형 메시 재질 표와 같은 길), 편집 획의 사각형 높이·칸 재질 부분 갱신, heightfield 쿠킹 형상. 단순·복잡 형상 거르기는 원소 표지 `simpleQuery`·`complexQuery`가 이미 있어(물리 7.1.29절) heightfield 원소에 같이 쓰기만 하면 된다(4.2절 — 개정 74 확인) | TN3·TN12·TN13 |
+| TNR8 | 물리(PhysicsModule·PhysicsJoltAdapter) | 사용자 결정(2026-12-17 "니가 다 해도 되지 않아?")으로 지형 세션이 구현한다 — 설계 [물리 모듈 12장](../PhysicsModule/12-Heightfield.ko.md) PH13a–PH13d(물리 개정 116·117 리뷰 반영, 어댑터 개정 12, 지형 개정 75). PA07 heightfield 형상 원소(정사각 표본·`uint16` 높이·표본 scale(offset은 UE처럼 −32768 고정)·칸 재질 번호, Static body), Jolt 칸 구멍 patch(재질 번호 255 — CastRay·CastShape·CollideShape·삼각형 열거 모두), 칸 물리 재질 표(삼각형 메시 재질 표와 같은 길), 편집 획의 높이·칸 재질 갱신(물리 12.4절 — 형상 다시 만들기), heightfield 쿠킹 형상. 단순·복잡 형상 거르기는 원소 표지 `simpleQuery`·`complexQuery`가 이미 있어(물리 7.1.29절) heightfield 원소에 같이 쓰기만 하면 된다(4.2절 — 개정 74 확인) | TN3·TN12·TN13 |
 | TNR9 | (지움 — 개정 1) | 요청하던 "사용자 변경 기록 단계"는 기존 `StructuralStep`(EditorBackend)으로 충족한다(5.7절). 번호는 다시 쓰지 않는다 | — |
 | TNR10 | 렌더 세션 | 받는 곳 문서에 적음, 접수 전(개정 74 — 렌더러 17.3절). 고정 LOD 오프스크린 그리기로 머티리얼 `Terrain.GrassOutput` 값 읽기(6.6절) | TN11 |
 | TNR11 | Strata | 편집 모드 틀(7.3절) — Strata 새 장, 모드 콤보·Modes 패널·입력 먼저 받기·ray·편집 명령 가로채기 | TN6 |

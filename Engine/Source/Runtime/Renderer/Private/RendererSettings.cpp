@@ -439,6 +439,12 @@ constinit CVar<int32> VolumetricCloudDistantSkyLightSamplingVar =
               "r.VolumetricCloud.EnableDistantSkyLightSampling).")
         .Range(0, 1);
 
+constinit CVar<int32> VolumetricCloudAerialPerspectiveSamplingVar =
+    cvar::Var("render.volumetric_cloud.enable_aerial_perspective_sampling", 1)
+        .Help("Apply the aerial perspective over clouds (UE "
+              "r.VolumetricCloud.EnableAerialPerspectiveSampling).")
+        .Range(0, 1);
+
 constinit CVar<int32> VolumetricCloudAtmosphericLightsSamplingVar =
     cvar::Var("render.volumetric_cloud.enable_atmospheric_lights_sampling", 1)
         .Help("Light clouds with the atmosphere sun lights (UE "
@@ -828,6 +834,7 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::VolumetricCloudStepSizeOnZeroConservativeDensityVar,
         renderer_settings_detail::VolumetricCloudShadowViewRaySampleMaxCountVar,
         renderer_settings_detail::VolumetricCloudDistantSkyLightSamplingVar,
+        renderer_settings_detail::VolumetricCloudAerialPerspectiveSamplingVar,
         renderer_settings_detail::VolumetricCloudAtmosphericLightsSamplingVar,
         renderer_settings_detail::VolumetricCloudSampleAtmosphericLightShadowmapVar,
         renderer_settings_detail::SkyAtmosphereSampleLightShadowmapVar,
@@ -935,6 +942,7 @@ VolumetricCloudSettings VolumetricCloudSettingsFromCVars() noexcept {
     settings.shadowViewRaySampleMaxCount = VolumetricCloudShadowViewRaySampleMaxCountVar.Get();
     settings.distantSkyLightSampling = VolumetricCloudDistantSkyLightSamplingVar.Get() != 0;
     settings.atmosphericLightsSampling = VolumetricCloudAtmosphericLightsSamplingVar.Get() != 0;
+    settings.aerialPerspectiveSampling = VolumetricCloudAerialPerspectiveSamplingVar.Get() != 0;
     settings.renderTargetMode = static_cast<uint32>(VolumetricRenderTargetModeVar.Get());
     settings.minDistanceKmToEnableReprojection =
         VolumetricRenderTargetMinDistanceKmToEnableReprojectionVar.Get();

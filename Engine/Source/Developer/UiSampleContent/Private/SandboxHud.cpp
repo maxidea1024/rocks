@@ -6,6 +6,9 @@
 #include <UiWidget/Core/WidgetTree.generated.h>
 #include <UiWidget/Layout/AnchorCanvasWidget.generated.h>
 #include <UiWidget/Layout/BorderWidget.generated.h>
+#include <UiWorld/BoundActionBarWidget.generated.h>
+#include <UiWorld/BoundActionButtonWidget.generated.h>
+#include <UiScreens/ScreenStackWidget.generated.h>
 
 namespace rocks::ui {
 
@@ -23,6 +26,8 @@ constexpr float SandboxHudFramePadding = 4;
 // 조준선 선 하나의 길이·두께(px)다.
 constexpr float SandboxHudCrosshairLength = 20;
 constexpr float SandboxHudCrosshairThickness = 2;
+// 동작 표시줄 단추 사이(px)다.
+constexpr float SandboxHudActionBarSpacing = 12;
 // 막대 고정 값이다(견본 — 게임 값 연결은 UG3 binding).
 constexpr float SandboxHudHealthValue = 0.72f;
 constexpr float SandboxHudEnergyValue = 0.45f;
@@ -52,6 +57,21 @@ CanvasSlot SandboxHudBarSlot(uint32 row) noexcept {
                       .alignment = {0, 1}};
 }
 
+// 캔버스 전체 칸이다(화면 스택 — 여백 0).
+CanvasSlot SandboxHudFillSlot() noexcept {
+    return CanvasSlot{
+        .anchorMin = {0, 0}, .anchorMax = {1, 1}, .offset = {0, 0, 0, 0}, .alignment = {0, 0}};
+}
+
+// 오른쪽 아래 기준으로 내용 크기대로 놓는 칸이다(동작 표시줄).
+CanvasSlot SandboxHudActionBarSlot() noexcept {
+    return CanvasSlot{.anchorMin = {1, 1},
+                      .anchorMax = {1, 1},
+                      .offset = {-SandboxHudMargin, -SandboxHudMargin, 0, 0},
+                      .alignment = {1, 1},
+                      .autoSize = true};
+}
+
 // 화면 가운데에 놓는 size 크기 칸이다.
 CanvasSlot SandboxHudCenterSlot(Vec2 size) noexcept {
     return CanvasSlot{.anchorMin = {0.5f, 0.5f},
@@ -66,6 +86,45 @@ struct SandboxHudBuilder {
     ObjectAccessContext access;
     WidgetTree& tree;
     AnchorCanvasWidget& canvas;
+
+    // type의 name Widget을 만들어 layout에 놓는다.
+    Result<ObjectHandle> AddWidget(TypeId type, StringView name,
+                                   const CanvasSlot& layout) noexcept {
+        auto made = tree.ConstructWidget(objects, type, name);
+        if (!made) {
+            return Result<ObjectHandle>::Failure(made.Error());
+        }
+
+        const ObjectHandle handle = made.Value().Handle();
+        if (auto placed = canvas.AddAt(objects, handle, layout); !placed) {
+            return Result<ObjectHandle>::Failure(placed.Error());
+        }
+
+        return Result<ObjectHandle>::Success(handle);
+    }
+
+    // 오른쪽 아래 동작 표시줄(가로, 기본 단추 클래스)을 놓는다.
+    Result<void> AddActionBar() noexcept {
+        auto made = AddWidget(GeneratedType<BoundActionBarWidget>::Id(), SandboxHudActionBarName,
+                              SandboxHudActionBarSlot());
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        auto bar = objects.ResolveForWrite<BoundActionBarWidget>(access, made.Value());
+        if (!bar) {
+            return Result<void>::Failure(bar.Error());
+        }
+
+        BoundActionBarWidget* widget = bar.Value().Get().Value();
+        widget->SetActionButtonClass(
+            ClassRef<BoundActionButtonWidget>::Of<BoundActionButtonWidget>());
+        if (auto boxed = widget->SetBoxType(DynamicBoxType::Horizontal); !boxed) {
+            return boxed;
+        }
+
+        return widget->SetEntrySpacing(Vec2{SandboxHudActionBarSpacing, 0});
+    }
 
     // name의 BorderWidget을 tint로 만들어 layout에 놓는다.
     Result<ObjectHandle> AddBorder(StringView name, LinearColor tint, Vec4 padding,
@@ -182,6 +241,13 @@ Result<void> BuildSandboxHud(ObjectRegistry& objects, ObjectHandle asset) noexce
     }
 
     SandboxHudBuilder builder{objects, access, *tree, *canvasBorrow.Value().Get().Value()};
+    // 화면 스택은 맨 앞 자식이다(같은 zOrder는 추가 순서로 그려진다 — 화면이 HUD 뒤에 깔린다).
+    if (auto screens = builder.AddWidget(GeneratedType<ScreenStackWidget>::Id(),
+                                         SandboxHudScreensName, SandboxHudFillSlot());
+        !screens) {
+        return Result<void>::Failure(screens.Error());
+    }
+
     if (auto health = builder.AddBar("HealthFrame", "HealthBar", 1, SandboxHudHealthValue,
                                      SandboxHudHealthColor);
         !health) {
@@ -209,7 +275,7 @@ Result<void> BuildSandboxHud(ObjectRegistry& objects, ObjectHandle asset) noexce
         return Result<void>::Failure(line.Error());
     }
 
-    return Result<void>::Success();
+    return builder.AddActionBar();
 }
 
 } // namespace rocks::ui

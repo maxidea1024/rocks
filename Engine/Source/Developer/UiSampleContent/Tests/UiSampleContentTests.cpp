@@ -1,14 +1,19 @@
 #include "../../AssetCommandlets/Tests/AssetCommandletTestSupport.h"
 
 #include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/AssetTypeSession.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/Commandlet/Commandlet.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Platform/File.h>
 #include <Platform/Memory.h>
+#include <InputActions/InputAction.generated.h>
+#include <InputActions/InputContext.generated.h>
 #include <TestSupport/Test.h>
+#include <TextureTools/TextureImport.h>
 #include <UiSampleContent/SandboxHud.h>
+#include <UiSampleContent/SandboxInputSample.h>
 #include <UiSampleContent/UiSampleContentCommandlet.h>
 #include <UiWidget/Controls/ImageWidget.generated.h>
 #include <UiWidget/Controls/ProgressBarWidget.generated.h>
@@ -18,13 +23,19 @@
 #include <UiWidget/Layout/AnchorCanvasWidget.generated.h>
 #include <UiWidget/Layout/AnchorCanvasWidgetSlot.generated.h>
 #include <UiWidget/Layout/BorderWidget.generated.h>
+#include <UiScreens/InputIconSet.generated.h>
+#include <UiScreens/ScreenStackWidget.generated.h>
+#include <UiWorld/BoundActionBarWidget.generated.h>
+#include <UiWorld/BoundActionButtonWidget.generated.h>
 
 // ui-sample-content 명령 시험이다(UiToolkit 51.5절 "Sandbox HUD" —
-// Docs/Design/UiToolkit/51-Ut5Completion/51.05-Ug1Design.ko.md): 새 프로젝트에 HUD 패키지를 쓰고
-// `<경로> <AssetId>` 줄을 낸다. 다시 열면 트리(Widget 종류·이름· slot 배치·틀 색·진행 값·채움 색)가
-// 메모리에서 BuildSandboxHud로 지은 것과 같다. 같은 경로에 다시 부르면 DuplicatePath 1이고 파일
-// byte가 그대로다. --replace는 원본을 휴지통으로 옮겨 같은 id로 다시 쓰고(편집해 둔 값이 기준으로
-// 돌아온다) 휴지통 파일을 지운다. 사용법 위반은 2와 사용법이다.
+// Docs/Design/UiToolkit/51-Ut5Completion/51.05-Ug1Design.ko.md, 51.07-Ug3Design.ko.md "UG3c 구현
+// 세부" 8항 UG3c4b): 새 프로젝트에 견본 에셋(아이콘 그림 넷·점프 액션·HUD context·아이콘 자료 둘·
+// HUD)을 쓰고 에셋마다 `<경로> <AssetId>` 줄을 낸다. 다시 열면 HUD 트리(Widget 종류·이름· slot
+// 배치·틀 색·진행 값·채움 색·화면 스택·동작 표시줄)가 메모리에서 BuildSandboxHud로 지은 것과 같고,
+// 입력·아이콘 자료가 서로 잇는다. 같은 경로에 다시 부르면 DuplicatePath 1이고 파일 byte가 그대로다.
+// --replace는 원본을 휴지통으로 옮겨 같은 id로 다시 쓰고(편집해 둔 값이 기준으로 돌아온다) 휴지통
+// 파일을 지운다. 쓰다가 실패하면 쓴 것을 지우고 원본을 되살린다. 사용법 위반은 2와 사용법이다.
 using namespace rocks;
 namespace ui_sample_content_tests_file {
 
@@ -42,8 +53,10 @@ constexpr StringView HudBarNames[] = {"HealthBar", "EnergyBar"};
 // 틀·조준선 Border 수와 막대 수다(막대 i는 틀 i 안).
 constexpr usize HudBorderCount = sizeof(HudBorderNames) / sizeof(HudBorderNames[0]);
 constexpr usize HudBarCount = sizeof(HudBarNames) / sizeof(HudBarNames[0]);
-// HUD Widget 수다(canvas 하나, 틀 둘, 막대 둘, 조준선 둘).
-constexpr usize HudWidgetCount = 7;
+// HUD Widget 수다(canvas 하나, 화면 스택, 틀 둘, 막대 둘, 조준선 둘, 동작 표시줄).
+constexpr usize HudWidgetCount = 9;
+// 아이콘 자료 하나의 항목 수다(장치마다 그림 둘).
+constexpr usize SampleIconsPerSet = 2;
 // BuildSandboxHud의 진행 값이다(SandboxHud.cpp 상수 — setter가 값을 버리는 회귀를 잡는다).
 constexpr float HudHealthValue = 0.72f;
 constexpr float HudEnergyValue = 0.45f;
@@ -83,7 +96,10 @@ struct SampleRun {
     explicit SampleRun(Allocator& allocator) noexcept : captured(allocator) {
         context.allocator = &allocator;
         context.modules = &test::ProcessModules();
-        context.typeModule = "UiWidget";
+        // UiWorld의 의존 폐포가 Widget·화면·입력·텍스처 타입을 모두 든다.
+        context.typeModule = "UiWorld";
+        context.importers = {&RegisterTextureImporters, &textures};
+        context.typeHooks = {&RegisterTextureTypeHooks, nullptr};
     }
 
     int32 Call(Span<const StringView> args,
@@ -95,9 +111,27 @@ struct SampleRun {
         return ran ? ran.Value() : -1;
     }
 
+    TextureImporterSet textures;
     AssetCommandContext context;
     Captured captured;
 };
+
+// 성공 출력이다(쓰는 순서 — 그림 넷, 액션, context, 키보드·패드 자료, HUD).
+bool ExpectedSampleLines(FixedStringBuilder& out) noexcept {
+    for (const SandboxIconImage& image : SandboxIconImages()) {
+        if (!out.TryAppendFormat("{} {}\n", image.path, image.id)) {
+            return false;
+        }
+    }
+
+    return out
+        .TryAppendFormat("{} {}\n{} {}\n{} {}\n{} {}\n{} {}\n", SandboxJumpActionPath,
+                         SandboxJumpActionAssetId, SandboxHudContextPath, SandboxHudContextAssetId,
+                         SandboxKeyboardIconsPath, SandboxKeyboardIconsAssetId,
+                         SandboxGamepadIconsPath, SandboxGamepadIconsAssetId, SandboxHudPath,
+                         SandboxHudAssetId)
+        .IsOk();
+}
 
 // 한 Registry에서 읽은 HUD 트리 값이다(두 Registry를 같은 접근 범위에서 읽지 않도록 값으로 옮긴다).
 struct HudFacts {
@@ -113,6 +147,13 @@ struct HudFacts {
     WidgetProgressBarStyle styles[HudBarCount]{};
     // 막대가 제 틀의 내용인지다.
     bool barInFrame[HudBarCount]{};
+    // 화면 스택이 캔버스 첫 자식이고 캔버스 전체 칸인지다.
+    bool screensFirst = false;
+    CanvasSlot screensSlot{};
+    // 동작 표시줄 칸·가로 배치·단추 클래스다.
+    CanvasSlot actionBarSlot{};
+    bool actionBarHorizontal = false;
+    bool actionBarHasClass = false;
 };
 
 // 트리에서 name Widget을 찾는다(없으면 null).
@@ -187,6 +228,31 @@ bool ReadHudFacts(ObjectRegistry& objects, ObjectHandle asset, HudFacts& out) no
         out.barInFrame[index] = content && content.Value() == barHandle;
     }
 
+    auto screens = objects.Resolve<ScreenStackWidget>(
+        access, FindHudWidget(objects, tree, SandboxHudScreensName));
+    auto bar = objects.Resolve<BoundActionBarWidget>(
+        access, FindHudWidget(objects, tree, SandboxHudActionBarName));
+    auto canvas = objects.Resolve<AnchorCanvasWidget>(access, root);
+    if (!screens || !bar || !canvas) {
+        return false;
+    }
+
+    auto first = canvas.Value().Get().Value()->GetChildAt(objects, 0);
+    out.screensFirst =
+        first && first.Value() == FindHudWidget(objects, tree, SandboxHudScreensName);
+    auto screensSlot =
+        objects.Resolve<AnchorCanvasWidgetSlot>(access, screens.Value().Get().Value()->Slot());
+    auto barSlot =
+        objects.Resolve<AnchorCanvasWidgetSlot>(access, bar.Value().Get().Value()->Slot());
+    if (!screensSlot || !barSlot) {
+        return false;
+    }
+
+    out.screensSlot = screensSlot.Value().Get().Value()->Layout();
+    out.actionBarSlot = barSlot.Value().Get().Value()->Layout();
+    out.actionBarHorizontal = bar.Value().Get().Value()->BoxType() == DynamicBoxType::Horizontal;
+    out.actionBarHasClass = bar.Value().Get().Value()->ActionButtonClass() ==
+                            ClassRef<BoundActionButtonWidget>::Of<BoundActionButtonWidget>();
     return true;
 }
 
@@ -313,10 +379,10 @@ bool MenuReferencesHud(Allocator& allocator, SampleRun& run, StringView project)
 
 // 메모리에서 지은 기준 HUD와 다시 연 패키지를 비교한다(종류·이름·배치·색·값).
 void CheckSavedHud(Allocator& allocator, SampleRun& run, StringView project) noexcept {
-    TypeRegistry types(allocator);
-    ModuleRegistration modules(types, allocator);
-    REQUIRE(RegisterWidgetTypes(modules));
-    ObjectRegistry reference(allocator, types, HudReferenceContext);
+    // 기준 트리는 UiWorld 타입(동작 표시줄)까지 든 세션 타입 표로 짓는다.
+    AssetTypeSession types(allocator, test::ProcessModules(), "UiWorld");
+    REQUIRE(types.Start());
+    ObjectRegistry reference(allocator, types.Types(), HudReferenceContext);
     ObjectHandle referenceAsset;
     {
         const auto referenceAccess = reference.OwnerAccess();
@@ -348,6 +414,17 @@ void CheckSavedHud(Allocator& allocator, SampleRun& run, StringView project) noe
         CHECK(expected.styles[index].fillImage.drawAs == WidgetBrushDrawType::Image);
     }
 
+    // 화면 스택은 맨 앞(맨 뒤에 그려짐)의 캔버스 전체 칸, 표시줄은 오른쪽 아래 내용 크기다.
+    CHECK(expected.screensFirst);
+    CHECK(expected.screensSlot.anchorMin == Vec2(0, 0));
+    CHECK(expected.screensSlot.anchorMax == Vec2(1, 1));
+    CHECK(expected.screensSlot.offset == Vec4(0, 0, 0, 0));
+    CHECK(expected.actionBarSlot.anchorMin == Vec2(1, 1));
+    CHECK(expected.actionBarSlot.alignment == Vec2(1, 1));
+    CHECK(expected.actionBarSlot.autoSize);
+    CHECK(expected.actionBarHorizontal);
+    CHECK(expected.actionBarHasClass);
+
     EditSession session(run.context);
     Result<int32> failure = Result<int32>::Success(1);
     CommandletOutput output = run.captured.Output();
@@ -375,6 +452,101 @@ void CheckSavedHud(Allocator& allocator, SampleRun& run, StringView project) noe
         CHECK(actual.styles[index] == expected.styles[index]);
         CHECK(actual.barInFrame[index]);
     }
+
+    CHECK(actual.screensFirst);
+    CHECK(actual.screensSlot == expected.screensSlot);
+    CHECK(actual.actionBarSlot == expected.actionBarSlot);
+    CHECK(actual.actionBarHorizontal);
+    CHECK(actual.actionBarHasClass);
+}
+
+// 저장한 입력·아이콘 자료를 본다: 점프 액션 이름, context가 액션을 잇고 바인딩 둘, 아이콘 자료가
+// 장치·패드 이름·항목(key → 그림 텍스처)을 갖고 진단이 없음, PNG 원본이 있음.
+void CheckSavedSampleInputs(Allocator& allocator, SampleRun& run, CommandScene& scene) noexcept {
+    for (const SandboxIconImage& image : SandboxIconImages()) {
+        char source[256] = {};
+        FixedStringBuilder file{Span<char>(source)};
+        REQUIRE(file.TryAppendFormat("{}/{}", SandboxIconSourceDirectory, image.sourceFile));
+        CHECK(scene.Exists(file.View()));
+    }
+
+    EditSession session(run.context);
+    Result<int32> failure = Result<int32>::Success(1);
+    CommandletOutput output = run.captured.Output();
+    REQUIRE(OpenSession(output, allocator, "ui-sample-content-test", scene.root.Root(), {}, {},
+                        false, session, failure));
+    EditorPackageSet& set = session.service->Packages();
+    ObjectRegistry& objects = set.Registry();
+    // 못 열면 빈 handle이다(뒤의 Resolve가 실패해 잡힌다).
+    auto open = [&](AssetId id) noexcept {
+        auto package = set.Open(id);
+        auto asset = package ? objects.FindChild(set.Access(), package.Value(), StringView())
+                             : Result<ObjectHandle>::Failure(package.Error());
+        CHECK(asset);
+        return asset ? asset.Value() : ObjectHandle{};
+    };
+
+    ObjectHandle images[SandboxIconImageCount] = {};
+    for (usize index = 0; index < SandboxIconImageCount; ++index) {
+        images[index] = open(SandboxIconImages()[index].id);
+    }
+
+    const ObjectHandle action = open(SandboxJumpActionAssetId);
+    const ObjectHandle context = open(SandboxHudContextAssetId);
+    const ObjectHandle keyboard = open(SandboxKeyboardIconsAssetId);
+    const ObjectHandle gamepad = open(SandboxGamepadIconsAssetId);
+    const ObjectAccessContext access = objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    {
+        auto jump = objects.Resolve<input::InputAction>(access, action);
+        REQUIRE(jump);
+        CHECK(jump.Value().Get().Value()->settings.description.SourcePattern() ==
+              SandboxJumpDisplayName);
+        CHECK(jump.Value().Get().Value()->EffectiveId() == SandboxJumpActionAssetId.value);
+    }
+
+    {
+        auto hud = objects.Resolve<input::InputContext>(access, context);
+        REQUIRE(hud);
+        const input::InputContext& value = *hud.Value().Get().Value();
+        REQUIRE(value.actions.Size() == 1);
+        CHECK(value.actions[0] == action);
+        REQUIRE(value.data.bindings.Size() == 2);
+        for (usize index = 0; index < 2; ++index) {
+            CHECK(value.data.bindings[index].action == SandboxJumpActionAssetId.value);
+            CHECK(value.data.bindings[index].key.View() == SandboxJumpKeys[index]);
+        }
+    }
+
+    const ObjectHandle sets[] = {keyboard, gamepad};
+    const ScreenInputDevice devices[] = {ScreenInputDevice::KeyboardMouse,
+                                         ScreenInputDevice::Gamepad};
+    for (usize which = 0; which < 2; ++which) {
+        auto icons = objects.Resolve<InputIconSet>(access, sets[which]);
+        REQUIRE(icons);
+        const InputIconSet& value = *icons.Value().Get().Value();
+        CHECK(value.device == devices[which]);
+        CHECK(value.gamepadName.View() == (which == 0 ? StringView() : SandboxGamepadName));
+        REQUIRE(value.keyIcons.Size() == SampleIconsPerSet);
+        usize matched = 0;
+        for (usize entry = 0; entry < value.keyIcons.Size(); ++entry) {
+            for (usize index = 0; index < SandboxIconImageCount; ++index) {
+                const SandboxIconImage& image = SandboxIconImages()[index];
+                if (image.device == devices[which] &&
+                    value.keyIcons[entry].key.View() == image.key) {
+                    CHECK(value.keyIcons[entry].icon.image.Handle() == images[index]);
+                    CHECK(value.keyIcons[entry].icon.imageSize ==
+                          Vec2(SandboxIconDrawSize, SandboxIconDrawSize));
+                    ++matched;
+                }
+            }
+        }
+
+        CHECK(matched == SampleIconsPerSet);
+        Array<InputIconDiagnostic> diagnostics(allocator);
+        REQUIRE(value.Diagnose(diagnostics));
+        CHECK(diagnostics.IsEmpty());
+    }
 }
 
 } // namespace
@@ -389,9 +561,9 @@ TEST(UiSampleContent_WritesSandboxHud) {
     char project[512] = {};
     FixedStringBuilder projectOption{Span<char>(project)};
     REQUIRE(projectOption.TryAppendFormat("--project={}", scene.root.Root()));
-    char expected[256] = {};
+    char expected[1024] = {};
     FixedStringBuilder line{Span<char>(expected)};
-    REQUIRE(line.TryAppendFormat("{} {}\n", SandboxHudPath, SandboxHudAssetId));
+    REQUIRE(ExpectedSampleLines(line));
 
     const StringView write[] = {projectOption.View()};
     CHECK(run.Call(write) == 0);
@@ -399,12 +571,14 @@ TEST(UiSampleContent_WritesSandboxHud) {
     CHECK(run.captured.error.IsEmpty());
     CHECK(scene.Exists("Content/Ui/W_SandboxHud.rasset"));
     CheckSavedHud(allocator, run, scene.root.Root());
+    CheckSavedSampleInputs(allocator, run, scene);
     Array<uint8> before(allocator);
     REQUIRE(ReadSceneFile(scene, "Content/Ui/W_SandboxHud.rasset", before));
 
     CHECK(run.Call(write) == 1);
+    // 첫 생성 경로(첫 그림)에서 멈추고 아무것도 쓰지 않는다.
     CHECK(StringView(run.captured.error.View())
-              .StartsWith("ui-sample-content: DuplicatePath: /Game/Ui/W_SandboxHud: "));
+              .StartsWith("ui-sample-content: DuplicatePath: /Game/Ui/Icons/T_KeySpaceBar: "));
     CHECK(run.captured.out.IsEmpty());
     Array<uint8> after(allocator);
     REQUIRE(ReadSceneFile(scene, "Content/Ui/W_SandboxHud.rasset", after));
@@ -417,6 +591,7 @@ TEST(UiSampleContent_WritesSandboxHud) {
     CHECK(StringView(run.captured.out.View()) == line.View());
     CHECK(run.captured.error.IsEmpty());
     CheckSavedHud(allocator, run, scene.root.Root());
+    CheckSavedSampleInputs(allocator, run, scene);
     char trash[256] = {};
     FixedStringBuilder trashFile{Span<char>(trash)};
     REQUIRE(trashFile.TryAppendFormat("{}/{}.rasset", HudTrashDirectory, SandboxHudAssetId));
@@ -445,6 +620,8 @@ TEST(UiSampleContent_ReplaceRestoresTheOriginalWhenWritingFails) {
     const StringView error(run.captured.error.View());
     CHECK(error.Contains("InvalidArgument: /Game/Ui/W_SandboxHud: failed to build the HUD"));
     CHECK(error.Contains("/Game/Ui/W_SandboxHud: restored the original package\n"));
+    CHECK(error.Contains("/Game/Input/IA_SandboxJump: restored the original package\n"));
+    CHECK(error.Contains("/Game/Ui/Icons/T_PadEast: restored the original package\n"));
     Array<uint8> after(allocator);
     REQUIRE(ReadSceneFile(scene, HudPackageFile, after));
     CHECK(before.Size() == after.Size() &&
@@ -457,6 +634,34 @@ TEST(UiSampleContent_ReplaceRestoresTheOriginalWhenWritingFails) {
     // 되돌린 패키지는 다시 --replace할 수 있다.
     CHECK(run.Call(replace) == 0);
     CheckSavedHud(allocator, run, scene.root.Root());
+    CheckSavedSampleInputs(allocator, run, scene);
+}
+
+// --replace 없이 쓰다가 실패하면(HUD는 마지막) 앞서 쓴 에셋을 모두 지운다 — 패키지가 남지 않아
+// 다시 부르면 그냥 쓴다.
+TEST(UiSampleContent_FailedWriteLeavesNoPackage) {
+    SystemAllocator allocator;
+    SampleRun run(allocator);
+    CommandScene scene("ui-sample-content-rollback");
+    REQUIRE(scene.ready);
+    char project[512] = {};
+    FixedStringBuilder projectOption{Span<char>(project)};
+    REQUIRE(projectOption.TryAppendFormat("--project={}", scene.root.Root()));
+    const StringView write[] = {projectOption.View()};
+    CHECK(run.Call(write, &FailingHudBuild) == 1);
+    CHECK(run.captured.out.IsEmpty());
+    CHECK(StringView(run.captured.error.View())
+              .Contains("InvalidArgument: /Game/Ui/W_SandboxHud: failed to build the HUD"));
+    CHECK(!StringView(run.captured.error.View()).Contains("restored"));
+    CHECK(!scene.Exists("Content/Ui/Icons/T_KeySpaceBar.rasset"));
+    CHECK(!scene.Exists("Content/Ui/Icons/IIS_Gamepad.rasset"));
+    CHECK(!scene.Exists("Content/Input/IA_SandboxJump.rasset"));
+    CHECK(!scene.Exists("Content/Input/IC_SandboxHud.rasset"));
+    CHECK(!scene.Exists(HudPackageFile));
+
+    CHECK(run.Call(write) == 0);
+    CheckSavedHud(allocator, run, scene.root.Root());
+    CheckSavedSampleInputs(allocator, run, scene);
 }
 
 // 휴지통에 같은 이름이 있으면 옮기기 전에 실패하고 원본은 그대로다.
@@ -498,7 +703,7 @@ TEST(UiSampleContent_ReplaceKeepsTheOriginalWhenTheTrashIsTaken) {
 }
 
 // 되돌리기도 실패하면(패키지 자리를 다른 파일이 차지) 되돌리기 원인 줄과 "휴지통에 있다" 줄을
-// 쓰고 1이다. 원본은 휴지통에 남는다.
+// 쓰고 1이다. 그 원본은 휴지통에 남고, 다른 원본은 되살린다.
 TEST(UiSampleContent_ReplaceReportsWhereTheOriginalIsWhenRestoreFails) {
     SystemAllocator allocator;
     SampleRun run(allocator);
@@ -535,7 +740,10 @@ TEST(UiSampleContent_ReplaceReportsWhereTheOriginalIsWhenRestoreFails) {
     const usize lineEnd = rest.Find("\n", StringComparison::CaseSensitive);
     REQUIRE(lineEnd != StringView::NotFound);
     CHECK(rest.SliceBytes(0, lineEnd + 1).EndsWith(trashName.View()));
-    CHECK(!error.Contains("restored the original package\n"));
+    // HUD만 되살리지 못하고 다른 원본은 되살린다(종료 코드는 1).
+    CHECK(!error.Contains("/Game/Ui/W_SandboxHud: restored the original package\n"));
+    CHECK(error.Contains("/Game/Input/IC_SandboxHud: restored the original package\n"));
+    CHECK(error.Contains("/Game/Ui/Icons/T_KeySpaceBar: restored the original package\n"));
     Array<uint8> kept(allocator);
     REQUIRE(ReadSceneFile(scene, trashFile.View(), kept));
     CHECK(kept.Size() == original.Size() &&
@@ -583,7 +791,7 @@ TEST(UiSampleContent_ReplaceKeepsReferencersPointingAtTheHud) {
 
     const StringView replace[] = {"--replace", projectOption.View()};
     CHECK(run.Call(replace) == 0);
-    CHECK(StringView(run.captured.out.View()).StartsWith(SandboxHudPath));
+    CHECK(StringView(run.captured.out.View()).Contains(SandboxHudPath));
     CHECK(MenuReferencesHud(allocator, run, scene.root.Root()));
     Array<uint8> menuAfter(allocator);
     REQUIRE(ReadSceneFile(scene, HudMenuFile, menuAfter));
@@ -604,7 +812,10 @@ TEST(UiSampleContent_ReplaceOnEmptyProjectWrites) {
 
     const StringView replace[] = {projectOption.View(), "--replace"};
     CHECK(run.Call(replace) == 0);
-    CHECK(StringView(run.captured.out.View()).StartsWith(SandboxHudPath));
+    char expected[1024] = {};
+    FixedStringBuilder line{Span<char>(expected)};
+    REQUIRE(ExpectedSampleLines(line));
+    CHECK(StringView(run.captured.out.View()) == line.View());
     CHECK(run.captured.error.IsEmpty());
 }
 

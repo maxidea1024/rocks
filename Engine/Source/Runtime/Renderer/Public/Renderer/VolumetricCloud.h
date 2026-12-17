@@ -102,6 +102,10 @@ struct VolumetricCloudSettings {
     // EnableAtmosphericLightsSampling — 기본 켬).
     bool distantSkyLightSampling = true;
     bool atmosphericLightsSampling = true;
+    // 구름에 공중 원근을 덮는가다(44.5f절 VC6a — UE
+    // r.VolumetricCloud.EnableAerialPerspectiveSampling, 기본 켬). 대기가 없는 view는 켜도 적용하지
+    // 않는다.
+    bool aerialPerspectiveSampling = true;
     // 볼륨 렌더 타깃 방식(44.5c절 VC3 — 0 = 1/4 추적 + 1/2 재구성 + 업샘플, 1 = 1/2 추적 + 업샘플,
     // 2·3은 후속이라 렌더러가 Warning 한 번 뒤 0으로 그린다 — UE r.VolumetricRenderTarget.Mode)다.
     uint32 renderTargetMode = VolumetricRenderTargetDefaultMode;
@@ -325,6 +329,11 @@ using VolumetricCloudShadowOpticalDepthFunction = double (*)(uint32 light,
 using VolumetricCloudOpaqueShadowFunction = double (*)(const Vec3d& translatedCm,
                                                        const void* context) noexcept;
 
+// 공중 원근 콜백이다(44.5f절 VC6a): tAP 표본의 translated 위치(cm — 카메라 상대)를 받아 (휘도 rgb,
+// 회색 투과율)을 돌려준다(노출 전 배율 1). context는 입력의 aerialPerspectiveContext다.
+using VolumetricCloudAerialPerspectiveFunction = Vec4d (*)(const Vec3d& translatedCm,
+                                                           const void* context) noexcept;
+
 // 그림자 맵 경로의 항 octave 투과율 exp(−광학 깊이 × f^octave)다(UE :1156–1164
 // pow(MsExtinctionFactor, ms) — ray march 갈래의 항 2 = f³과 다르다). f는 다중 산란 소멸
 // 배율(saturate 뒤)이다.
@@ -373,6 +382,11 @@ struct VolumetricCloudLayerReferenceInput {
     // 모두에 곱한다(UE PMC.TransmittanceToLight0 *= OpaqueShadow). 없으면 곱하지 않는다.
     VolumetricCloudOpaqueShadowFunction opaqueShadow = nullptr;
     const void* opaqueShadowContext = nullptr;
+    // 공중 원근 콜백·문맥이다(44.5f절 VC6a). 있으면 소멸 있는 표본이 하나라도 있는 광선(tAP 가중 합
+    // > 0 — UE bApplyFogOnCloud)의 휘도를 L = AP.rgb × (1 − T̄) + AP.a × L로 덮는다(T̄ = 평균
+    // 투과율 — 멈춤 문턱으로 0을 만들기 전 값, 출력 투과율은 바꾸지 않는다). 없으면 덮지 않는다.
+    VolumetricCloudAerialPerspectiveFunction aerialPerspective = nullptr;
+    const void* aerialPerspectiveContext = nullptr;
 };
 
 // 추적 PS 출력(노출 전 배율 1)이다: color = (휘도, 회색 투과율), depthKm = (앞 깊이, 깊이 버퍼
