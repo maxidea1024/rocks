@@ -52,7 +52,7 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
 - `AssetCategory`(같은 폴더 `AssetCategory.h`): bit enum과 `AssetCategoryText(category) → Text`.
 - `ShellAssetKinds`(EditorFramework private `Shell/`): 기본 종류 표와 등록·해제. `ShellLevels`는 LevelAsset 종류(열기·만들기)를 등록하고 표에는 LevelAsset이 없다.
 - `ShellAssetEditing`(EditorFramework private `Shell/`): `AssetEditing` 소유, 에셋 세션 연결, 자동 저장 참여자 등록(32장 STD141 확장), 에셋 하나 저장(`Save(AssetId)`). Save All은 없다(후속).
-- `ShellAssetWindows`(EditorFramework private `Shell/`) — 일반 에셋 창. 셸이 `SetFallbackOpener`를 걸고, 창 내용은 Inspector가 확장 공장으로 준다(33.10절).
+- `ShellAssetEditors`(EditorFramework private `Shell/` — ME1b2a까지 `ShellAssetWindows`) — 에셋 편집기 host, 일반 에셋 창은 기본 공장 `GenericAssetEditor`다. 셸이 `SetFallbackOpener`를 걸고, 일반 창 내용은 Inspector가 확장 공장으로 준다(33.10절·MaterialEditor 5.7절).
 - AssetBrowser:
   - `AssetBrowserType`이 종류 등록부를 본다(이름 = 표시 이름 문자열, 없으면 도구 이름 — 표시 이름은 Text라 언어가 바뀌면 캐시를 다시 만든다).
   - `AssetPicker`(AssetBrowser private `Picker/`), 선택기 대화상자. 다른 모듈은 `ShellAssetBrowsing::OpenAssetPicker`로 쓴다.
@@ -155,7 +155,7 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
    - `DirtyPackages(out)`: 레벨 밖 dirty 패키지(나가기 물음).
    - 자동 저장: `ShellAutosave`가 `editing.Autosave()`를 참여자로 더 건다.
 3. **에셋 세부 공장**(`ShellExtensions::RegisterAssetDetails(AssetDetailsExtension&&)` — 하나, 두 번은 AlreadyExists, 토큰은 `ShellExtensionToken`): `AssetDetailsArgs { Allocator* allocator; EditDocument* document; EditCommands* commands; ObjectHandle object; EditorAssetSession* assets; ShellAssetBrowsing* browsing; SharedPtr<ui::TextShaper> shaper; }` → `Result<AssetDetailsContent>`. `AssetDetailsContent { SharedPtr<ui::Element> element; Delegate<void()> release; }` — 셸은 문서를 닫기 전에(창 닫기·패키지 닫기·셸 끝) `release`를 부르고, 내용은 그 뒤 문서·명령·객체를 쓰지 않는다(문서 구독을 푼다). 창이 내용 Element를 쥐므로 문서보다 오래 살 수 있어서다. `ShellExtensions::MakeAssetDetails(args)`는 등록 중계다(없으면 NotFound). Inspector 모듈이 `InspectorView`(보기 ID `AssetDetails`, 보기 상태는 모듈이 쥔 것 하나 — 창마다 따로 두지 않는다, 잠금 없음)로 만들고 `release`는 빈 대상 `SetTargets({})`다.
-4. **`ShellAssetWindows`**(EditorFramework private `Shell/` — ME1b2에서 `ShellAssetEditors`로 이름을 바꿔 옮기고 기본 공장 `GenericAssetEditor`가 된다. 아래 열기·제목·명령·닫기는 그대로이고 창 틀에 메뉴 막대·툴바·상태 표시줄이 더해진다 — MaterialEditor 5.7절):
+4. **`ShellAssetWindows`**(EditorFramework private `Shell/` — ME1b2a에서 `ShellAssetEditors`로 이름을 바꿔 옮겼고 기본 공장 `GenericAssetEditor`가 됐다. 아래 열기·제목·명령·닫기는 그대로이고 창 틀에 메뉴 막대(ME1b2a)·툴바·상태 표시줄(ME1b2b)이 더해진다 — MaterialEditor 5.7절):
    - 대체 여는 쪽: 같은 에셋 창이 있으면 `ShowAndActivate`. 없으면 `ShellAssetEditing::Open` → 공장 → `UiWindowSet::Add`(owner 주 창, 480×640, 최소화 가능·최대화 가능 — 편집 창이다).
    - 창 제목은 에셋 이름이고 dirty면 "*"를 붙인다(프레임마다 바뀔 때만).
    - 창 명령: Undo·Redo(Generic — 레벨 세션 `EditCommands::Undo`·`Redo`에 그 에셋 문서 header, 가능 여부는 문서 기록부), Save(새 셸 명령 셋 `Strata.AssetEditor` — 그 에셋 저장). 저장 실패는 오류 대화상자다. 창마다 명령 목록을 만들어 그 창의 Application에 건다.
