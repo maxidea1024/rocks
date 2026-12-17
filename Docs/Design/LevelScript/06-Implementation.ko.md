@@ -1,0 +1,116 @@
+# 레벨 스크립트 — 구현 단계
+
+[목차](README.ko.md)
+
+## 11. 구현 단계(개정 2)
+
+설계일 2026-12-18. 6절 선행 조건 가운데 네트워크(LD12 배치 Actor 정체성)만 남았고 나머지(Sparks 동적 schema·레벨 패키지·PF4·PF5·`SoftEntityId`·Actor 물리 이벤트·`NotPlaceable`)는 끝났다. 그래서 엔진 쪽을 지금 구현한다. 네트워크 규칙은 네트워크 단계가 정하며 LevelScript만의 일은 없다(LD12 — 모든 process에 있다).
+
+| 단계 | 내용 | 맡는 곳 |
+|---|---|---|
+| LS1a | `LevelScript` 타입, `Level.levelScript`, `World::SetLevelScript`·`GetLevelScript`, spawn·파괴·PrimitiveComponent 거부(11.1–11.4절) | 엔진 런타임 |
+| LS1b | 편입 순서(배치 펼치기 뒤 마지막 `FinishSpawning`), 언로드·종료 순서, 우회 파괴 복구, 재생성 자리(11.5–11.7절) | 엔진 런타임 |
+| LS2 | 저장·쿠킹·cooked 로드 검증(LD5·LD6 `SoftEntityId`·LD18), prefab 본문 거부, 로더·쿠킹 키·Tryout 시험(11.8절) | 엔진 런타임 |
+| LS3 | Sparks `class X : LevelScript` 끝단 시험, `RequestDestroy` 거부의 위치별 보고, R3 재생성 묶음의 LevelScript 순서(11.9절) | Sparks |
+| LS4 | 편집기: Outliner "레벨 스크립트" 항목, 열기·참조 추가·이벤트 추가·제거 명령, undo, `DefaultLevelScriptClass`, LSP 명령(4.8절, 11.10절) | Strata·Sparks |
+
+### 11.1 타입(LS1a)
+
+- 파일: `WD/LevelScript.h`·`World/Private/LevelScript.cpp`. `ROCKS_CLASS(WorldOnly, ScriptExtensible, NotPlaceable, HideCategories = "Collision;Rendering")`, `class ROCKS_WORLD_API LevelScript : public Actor`. UE `ALevelScriptActor`(`LevelScriptActor.h:24` — `HideCategories=(Collision,Rendering,Transformation)`)를 따른다. Rocks Actor에는 Transformation 범주가 없다(Transform은 root Component 값이다).
+- Actor에 가상 함수 `virtual bool IsLevelScript() const noexcept { return false; }`를 더하고 `LevelScript`가 `final`로 참을 돌려준다. World가 Actor마다 타입 lease 없이 판정한다(1M Actor 편입 — `With<Actor>` 하나로 본다). Sparks 파생도 C++ `LevelScript` 객체이므로 같다.
+- 물리 hook(LD18): C++ Actor의 `OnHit`·`OnBeginOverlap`·`OnEndOverlap`을 `LevelScript`에서 `final`(빈 본문)로 막는다. 파생의 재정의는 C++ 컴파일 오류다. 4.6절의 "C++ 물리 hook 가상 함수"가 이 셋이다(Sparks hook 이름 `TriggerEnter` 등은 ScriptWorld 물리 batch가 부른다 — C++ 가상 함수가 아니다).
+- 편집 잠금(4.1절 Outliner·Details): `CanEdit`가 사용자·도구 편집의 label만 거짓이다(WorldSettings 2.2절과 같은 본체 — UE `bActorLabelEditable = false`). Outliner 숨김·명령 거부는 LS4 편집기 규칙이다.
+- 생성자는 아무 Component도 만들지 않는다(root 없음 — 4.1절).
+
+### 11.2 Level 필드와 조회(LS1a)
+
+- `Level`에 `ROCKS_PROPERTY(ReadOnly, Name = "levelScript") ObjectRef<LevelScript> levelScript_;`(강한 간선 — LD4) 와 `ObjectHandle LevelScriptActor() const noexcept`(Borrow 범위)를 더한다. stable ID를 등록한다(`ids add --field rocks::Level::levelScript_`).
+- `World::LevelRecord::levelScript`가 같은 handle을 들고 있다(WorldSettings와 같이 레코드가 빠른 판정을 맡는다). 둘은 같은 자리에서만 바뀐다: 편입, `SetLevelScript`, 간선 끊기(11.4절), 재생성 채우기(11.7절).
+- `ObjectHandle World::GetLevelScript(ObjectHandle level) const noexcept` — 편입한 Level의 LevelScript다. 없거나 파괴 대기면 null이다.
+- 레벨 그래프 형식: Level 스키마에 필드가 하나 는다. 옛 본문은 필드가 없으니 null로 읽힌다(필드 ID 기반 graph v2). 쿠킹 본문의 Level 클래스 레코드가 바뀌므로 Sandbox TestContent를 다시 쿠킹한다(본문 형식 번호는 그대로다).
+
+### 11.3 `World::SetLevelScript`(LS1a)
+
+```cpp
+// 편집 World 전용. scriptClass가 비면 지금 LevelScript를 지우기만 하고 null을 돌려준다.
+Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
+                                           const ClassRef<LevelScript>& scriptClass) noexcept;
+```
+
+1. 상태: Created면 `InvalidArgument`, 종료 중이면 `ShuttingDown`, 게임·Tryout World면 `Unsupported`(LevelScript는 레벨 데이터다 — 4.1절), hook·스크립트 진입 안이면 `Busy`, Level 레코드가 없으면 `StaleHandle`, 파괴 대기 Level이면 `Destroyed`.
+2. 클래스: 등록됐고 `LevelScript` 파생이며 Abstract가 아니고 만들 수 있어야 한다. 아니면 Error 한 줄 뒤 `InvalidArgument`이고 아무것도 바뀌지 않는다.
+3. 새 것을 만든다: `SpawnActorPlaced`(영속 목록 끝 — UE `RegenerateLevelScriptActor`도 새로 spawn한다, `Level.cpp:5095-5141`) → PrimitiveComponent 검사(11.4절) → label `LevelScript` → `FinishSpawning`(편집 World라 게임 hook은 없다). 어느 단계든 실패하면 새 것을 지우고 그 오류다. 옛 것은 그대로다.
+4. 바꿔 단다: `levelScript_`를 새 handle로 대입하고(대입이 옛 간선을 끊는다) 레코드를 고친 뒤, 옛 것을 파괴 요청한다(`DestroyActorFor` — 간선은 이미 끊겼다). 파괴는 다음 정리 단계(Tick·`Settle`)가 한다.
+5. 같은 클래스를 다시 줘도 바꾼다(UE와 같다 — 값을 처음으로 돌린다). undo는 LS4가 정한다(지금 API는 기록을 남기지 않는다).
+
+### 11.4 거부와 간선 끊기(LS1a)
+
+| 경로 | 규칙 | 진단(World 로그) |
+|---|---|---|
+| `SpawnActor`·`SpawnActorDeferred` | `LevelScript` 파생 클래스면 `InvalidArgument`(타입 `IsA` 한 번 — 만들기 전) | Error `LevelScriptSpawnRejected` |
+| `AdoptActors`(prefab spawn·붙여넣기·복제) | 묶음에 LevelScript Actor가 있으면 `InvalidArgument`(바꾸지 않는다) | Error `LevelScriptSpawnRejected` |
+| `RestoreActor`(구조 되살리기) | 되살린 Actor가 LevelScript면 `InvalidArgument`(삭제가 막혀 있으니 정상 경로에는 없다 — LS4 undo가 따로 정한다) | Error `LevelScriptSpawnRejected` |
+| `DestroyActor`(두 overload)·`RequestDestroy`·수명 만료·KillZ | 보호된 LevelScript(Level 레코드의 것, 생성 중 아님, Level이 파괴 대기 아님)면 `InvalidArgument`. 스크립트 진입 안이어도 요청 때 거부한다(지연 큐에 넣지 않는다) | Warning `LevelScriptDestroyRejected` — LevelScript instance마다 한 번 |
+| `AddComponent`(재생성 포함) | 대상이 LevelScript이고 타입이 `PrimitiveComponent` 파생이면 `InvalidArgument` | Error `LevelScriptCollider` |
+| `SetLevelScript`·편입·재생성 | 선언 subobject·저장 Component에 PrimitiveComponent가 있으면 그 경로의 실패(11.3·11.5·11.7절) | Error `LevelScriptCollider` |
+
+- 4.6절 "PrimitiveComponent subobject 선언은 타입 등록이 거부"를 고친다: 타입 등록은 World를 모른다. 위 표의 만들기 경로 셋(`SetLevelScript`·편입·재생성)과 `AddComponent`가 모든 길을 덮는다. Sparks는 컴파일이 S0802로 먼저 막는다.
+- 4.4절 "Sparks `RequestDestroy`는 단계 끝 적용에서 거부"를 고친다: World가 요청 때 거부한다(지연 큐에 넣으면 적용 때 아무도 결과를 받지 못한다). 위치별 1회 보고는 Sparks가 native 결과로 한다(LS3).
+- **간선 끊기**: `DestroyActorFor`가 대상이 Level 레코드의 LevelScript면 파괴 대기에 넣기 전에 `levelScript_`를 null로 쓰고 레코드를 비운다(4.4절 — 강한 간선이 회수를 막지 않게). 허용된 파괴(Level 파괴 대기·생성 중 되돌리기·전체 정리·우회 복구·재생성 끝내기·`SetLevelScript`)가 모두 이 한 곳을 지난다. 보호 판정과 허용 표지는 WorldSettings와 같은 표지(`worldSettingsTeardown_` → 이름을 `levelActorTeardown_`으로 바꾼다)를 쓴다. Level 객체가 World API 밖에서 파괴돼 빌릴 수 없으면(`Destroyed`) 레코드만 비운다(Level째 회수된다).
+
+### 11.5 편입 순서(LS1b)
+
+- `AdoptLevel` 검증(바꾸지 않는다): `actors`의 LevelScript Actor(`IsLevelScript`)가 많아야 하나이고, `levelScript_`가 null이 아니면 그 하나와 같아야 한다. 어기면 Error 한 줄(`DuplicateLevelScript`·`LevelScriptNotInLevel`) 뒤 `InvalidArgument`다(편집 열기도 수리하지 않는다 — 저장이 막으므로 정상 파일에는 없다, UE `RepairLevelScript`보다 엄격 — LD5). `levelScript_`가 null인데 LevelScript Actor가 하나 있어도 `DuplicateLevelScript`다(4.9절 표). LevelScript의 PrimitiveComponent는 `LevelScriptCollider`로 같다.
+- 수명: WorldSettings → 나머지 Actor(배열 순서) → LevelScript다. 레코드는 편입 장부 단계에서 채운다.
+- 배치 펼치기와 펼친 노드 참조(LP 3.3절 5단계 — `SpawnLevelPlacements`·`ApplyLevelExpandedReferences`)는 `AdoptLevel` 뒤다. LD8은 펼친 Actor도 LevelScript보다 먼저다. 그래서 `LevelAdoptOptions::deferLevelScript`(기본 거짓)를 둔다. 참이면 `AdoptLevel`이 LevelScript를 Constructed로 두고, 호출자가 펼치기·참조 되살리기 뒤 `World::FinishLevelScript(level)`을 부른다. `AdoptPreparedLevel`(레벨 본문 편입)은 늘 참으로 부르고, 참조 되살리기 다음·내비게이션 편입 창 닫기 전에 끝낸다. 그래서 LevelScript의 Awake·Enable은 펼친 Actor와 되살린 `@edit` 참조를 본다.
+- `Result<void> World::FinishLevelScript(ObjectHandle level) noexcept`: Level이 없으면 `StaleHandle`, 파괴 대기면 `Destroyed`, LevelScript가 없거나 이미 진행했으면(Constructed가 아님) 성공, 그 밖은 `FinishSpawning`의 결과다. 실패하면 LevelScript는 Spawn 실패처럼 정리되고(간선을 먼저 끊는다 — 4.4절 `OnAwake` 실패) Level은 이번 실행 동안 LevelScript 없이 돈다. `AdoptPreparedLevel`은 그 실패를 `failedActors`에 센다.
+- Start(4.3절): `FinishSpawning`이 시작 큐에 넣는 순서가 그대로 시작 순서다. LevelScript가 그 Level에서 마지막으로 큐에 들어가므로 따로 하는 일이 없다.
+
+### 11.6 언로드·종료 순서(LS1b)
+
+- `DestroyLevel`: 소속 Actor를 파괴 대기에 넣기 전에 LevelScript를 먼저 넣는다(간선은 `DestroyActorFor`가 끊는다). 정리 round는 큐 순서라 LevelScript의 Disable·Destroy가 그 Level의 다른 Actor보다 먼저 돈다. 다른 Actor는 이미 파괴 대기지만 아직 살아 있어 읽을 수 있다(4.3절 표).
+- `DestroyAllActors`(EndPlay·Shutdown·초기화 실패): Level마다 LevelScript를 먼저 큐에 넣고, 그다음 다른 Actor, 끝으로 WorldSettings(지금 순서)다. 같은 flush 안이라 LevelScript가 먼저 정리된다.
+- 우회 파괴 복구(`DestroyBypassedActor`): LevelScript면 Error(`LevelScriptDestroyRejected` — 계약 위반) 뒤 간선을 끊고 정리한다(4.4절).
+
+### 11.7 재생성(LS1b)
+
+- `RegenerationSlot::levelScript`: 옛 Actor가 그 Level의 LevelScript였다. 끝내기는 허용 표지로 간선을 끊는다.
+- 채우기(`SpawnActorForRegeneration`): LevelScript 자리는 LevelScript 파생만, 아닌 자리는 LevelScript 파생이 아닌 클래스만 채운다(R3이 일반 Actor의 기반을 LevelScript로 바꾸면 Level에 둘째가 생긴다). 어기면 Error 뒤 `InvalidArgument`다(그 Actor는 잃는다 — 다른 기반 변경 실패와 같다). 채우면 간선과 레코드를 새 Actor로 잇는다(4.4절 R3).
+- 재생성 묶음의 깨우기 순서(LD8 — 묶음 안 LevelScript를 마지막에)는 Sparks 재생성 묶음이 정한다(LS3).
+
+### 11.8 저장·쿠킹·로드(LS2)
+
+- `ValidateLevelForSave`(LevelPackage 6.4절 표의 LD5·LD6 `SoftEntityId` 행): 세 지점 모두 LD5(`LevelScriptNotInLevel`·`DuplicateLevelScript`)와 LD18(`LevelScriptCollider` — 새 `LevelDiagnosticCode`·`AssetDiagnosticCode`)을 본다. EditorSave·Cook은 LevelScript와 그 Component의 `SoftEntityId`가 다른 Level을 가리키면 `CrossLevelReference`다. CookedLoad 위반은 로더가 `CorruptData`로 바꾼다(지금 길 그대로).
+- prefab 본문: 원형 Actor·세션 추가 Actor가 LevelScript면 `PrefabUnsaveableNode`(4.7절 표).
+- 시험: 넘겨받은 CookedLoad 로더 위반 시험(LevelPackage 03 3.7절), LevelScript 파생 클래스 cookKey 시험, Tryout 복제가 간선을 복제본 안으로 잇는 시험(`LevelScript_TryoutCopyRebindsInsideCopy`).
+- 세부는 LS1 push 뒤 이 절에 더한다.
+
+### 11.9 Sparks(LS3 — Sparks 세션)
+
+- `class Stage1 : LevelScript` 끝단: 저장·쿠킹·로드·수명 순서 시험(8절 수명 행), S0413·S0801·S0802는 이미 있다.
+- `RequestDestroy`의 거부(World `InvalidArgument`)를 위치별 1회 보고(fault 아님 — 4.4절).
+- R3 재생성 묶음이 LevelScript를 그 Level의 묶음에서 마지막에 깨운다(LD8).
+
+### 11.10 편집기(LS4 — Strata)
+
+- Outliner "레벨 스크립트" 항목·Details 편집·명령 거부(4.1절), 4.8절 명령, `SetLevelScript`의 undo 기록(구조 기록 — 옛 LevelScript를 붙잡는 World API가 필요하면 그때 엔진 런타임에 요청한다), 프로젝트 설정 `DefaultLevelScriptClass`, LSP `sparks.levelScript.*`.
+
+### 11.11 시험(LS1)
+
+`World/Tests/LevelScriptTests.cpp`(`LevelScript_` 접두). 8절 목록 가운데 World 몫과 이 장의 규칙이다.
+
+- 타입: `IsLevelScript`(LevelScript·C++ 파생 참, Actor 거짓), label 잠금, root 없음.
+- `SetLevelScript`: 게임 World `Unsupported`, 없는·파괴 대기 Level, 추상·비파생·미등록 클래스(아무것도 바뀌지 않음), 새로 만들기(배열 끝·간선·`GetLevelScript`), 바꾸기(옛 것 파괴 대기·회수 — 간선이 붙잡지 않음), 비우기(null), PrimitiveComponent 선언 subobject 클래스 거부.
+- 거부: `SpawnActor`·`SpawnActorDeferred`, `AdoptActors`, `DestroyActor`(두 overload·스크립트 진입 안), 수명 만료, `AddComponent` PrimitiveComponent(Scene Component는 허용), 경고는 instance마다 한 번.
+- 편입: 순서(WorldSettings → 배치 Actor → LevelScript, `deferLevelScript`면 `FinishLevelScript`까지 Constructed), LevelScript `OnEnable`이 같은 Level 배치 Actor를 활성으로 봄(저장 때 꺼진 Actor는 Awake만), Start 순서, 중복·소속 밖·`levelScript_` null인데 하나·Collider 거부(아무것도 바뀌지 않음), OnAwake 실패면 간선 끊김·나머지 편입 유지.
+- 언로드·종료: `DestroyLevel`·`EndPlay`·`Shutdown`에서 LevelScript Disable·Destroy가 먼저, `DestroyLevel` 뒤 회수(간선 없음), 우회 파괴 복구 Error·간선 끊김.
+- 재생성: LevelScript 자리 채우기(간선 이음), 자리·클래스 어긋남 거부.
+- LevelAssets: `AdoptPreparedLevel`이 배치 펼치기·참조 되살리기 뒤 LevelScript를 깨움(펼친 Actor가 먼저 활성).
+
+### 11.12 고칠 문서
+
+- 이 문서 3장(4.1·4.4·4.6절 — 위 11.1·11.4절의 정정), 5장 6절 상태 표.
+- 엔진 런타임 29.2절 6(LevelScript 마지막 — 지금 "필드가 생길 때"), 07장 `DestroyLevel`, 17장 종료 순서(LevelScript 먼저 — 지금 "구현 때"), World.cpp `EndPlay` 주석.
+- LevelPackage 06-World 6.4절 표·LD6 `SoftEntityId` 문단(LS2), 03 3.7절 넘겨받은 시험 상태(LS2).
+- Prefab 08-Pf2 "LevelScript 파생 거부는 LS에서"(LS2).
+- ScriptRuntime 15-EI3f 표 "LevelScript 막힘"(LS1 push 뒤 Sparks에 알림 — EI3f 통로에 Level 순서를 더하는 일은 LS3).

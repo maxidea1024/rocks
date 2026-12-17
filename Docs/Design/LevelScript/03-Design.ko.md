@@ -14,7 +14,7 @@ class Level : public Object {          // ROCKS_CLASS(WorldOnly)
 };
 
 class LevelScript : public Actor {     // ROCKS_CLASS(WorldOnly, NotPlaceable)
-    // 물리 hook 가상 함수(OnTriggerEnter·OnTriggerExit·OnCollisionEnter·OnCollisionExit)는 final로 막는다(LD18).
+    // C++ 물리 hook 가상 함수(OnHit·OnBeginOverlap·OnEndOverlap)는 final로 막는다(LD18 — 11.1절).
     // C++ 파생을 허용한다 — 프로젝트 공통 기반(LD20).
 };
 
@@ -56,7 +56,7 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level, ClassRef<LevelScr
 
 ### 4.4 파괴와 `levelScript` 간선(LD16)
 
-- LevelScript는 `World::DestroyActor`로 파괴할 수 없다. `InvalidArgument`(진단 `LevelScriptDestroyRejected`)다. Sparks의 `RequestDestroy()`도 같은 규칙이다: 스크립트 단계 끝의 적용(SL 4.3절)에서 거부되며, 그 요청은 무시하고 위치별로 1회 보고한다(fault 아님 — 권한 없는 `@net` 쓰기와 같은 처리, SL 14절).
+- LevelScript는 `World::DestroyActor`로 파괴할 수 없다. `InvalidArgument`(진단 `LevelScriptDestroyRejected`)다. Sparks의 `RequestDestroy()`도 같은 규칙이다: World가 요청 때 거부하며(개정 2 — 11.4절, 지연 큐에 넣지 않는다), 그 요청은 무시하고 위치별로 1회 보고한다(fault 아님 — 권한 없는 `@net` 쓰기와 같은 처리, SL 14절).
 - LevelScript를 파괴하는 길은 `DestroyLevel`(World 종료·travel 포함)과 편집 World의 `SetLevelScript`뿐이다. 둘 다 파괴 대기에 넣기 전에 `levelScript` 간선을 먼저 끊는다. 그래서 파괴 요청된 Actor를 강한 간선이 붙잡아 회수되지 않는 문제(ER 7.4절 — "DestroyRequested여도 강한 간선이 붙잡으면 회수되지 않는다")가 생기지 않는다.
 - 엔진 내부 예외 셋은 같은 규칙(간선을 먼저 끊는다)으로 처리한다: `OnAwake` 실패(ER 7.2절 — 그 Level은 이번 실행 동안 LevelScript 없이 돈다), Registry 우회 파괴의 복구(ER 7.4절 `RepairBypassedObjects` — 계약 위반이므로 `LevelScriptDestroyRejected`를 Error로 기록하고 간선을 끊은 뒤 정리한다), 핫 리로드 R3 재생성(새 instance로 간선을 바꿔 단다).
 - fault 격리(SL 8.3절)는 파괴가 아니므로 간선을 유지한다. 격리된 LevelScript는 그 Level이 내려갈 때 Destroy를 1회 받는다.
@@ -76,7 +76,7 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level, ClassRef<LevelScr
   - 이름은 과거형이다. hook 이름·`On`+hook·Unity hook 이름은 수명 클래스와 기반 타입의 멤버 이름으로 쓸 수 없기 때문이다(SL 3.1·3.7절).
 - **LevelScript의 물리 금지**(LD18): LevelScript는 물리 hook(`on TriggerEnter` 등)을 선언할 수 없고 PrimitiveComponent를 가질 수 없다. 트리거가 필요하면 트리거 Actor를 배치하고 그 이벤트를 받는다(3.6절 (나)).
   - Sparks: 물리 hook 선언은 S0801, `let` PrimitiveComponent 필드는 S0802 컴파일 오류다. 실행 중 추가(full)는 `AddComponent`가 거부한다.
-  - C++ 파생: 물리 hook 가상 함수는 `LevelScript`에서 `final`이라 재정의가 C++ 컴파일 오류다. PrimitiveComponent subobject 선언은 타입 등록이 거부하고, `World::AddComponent`의 PrimitiveComponent 추가는 `InvalidArgument`, 레벨 저장 검증은 `LevelScriptCollider`다.
+  - C++ 파생: 물리 hook 가상 함수는 `LevelScript`에서 `final`이라 재정의가 C++ 컴파일 오류다. PrimitiveComponent subobject는 만들기 경로(`SetLevelScript`·편입·재생성 — 개정 2, 11.4절)가 거부하고, `World::AddComponent`의 PrimitiveComponent 추가는 `InvalidArgument`, 레벨 저장 검증은 `LevelScriptCollider`다.
   - 근거: UE LSA도 충돌·겹침 이벤트 재정의를 숨기고 Collision 범주를 숨긴다(`LevelScriptActor.h:24` `KismetHideOverrides`·`HideCategories` — 2.2절). LevelScript에 Transform 의미가 없으므로 위치를 갖는 충돌체는 오해만 만든다.
 
 ### 4.7 스트리밍·네트워크·핫 리로드·편집 World
