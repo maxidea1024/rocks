@@ -587,6 +587,21 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                        ErrorCodeName(enabled.Error()));
             return ExitCode(ShellExit::WindowFailed);
         }
+
+        // 에셋 편집기 배치 파일도 셸 배치 폴더다(MaterialEditor 5.7절 ME1b3 세부 9·11). 폴더를 찾지
+        // 못하면 에셋 편집기 배치 없이 연다.
+        String editorLayouts(allocator);
+        Result<void> editorLayoutsReady = UserLayoutsDirectory(editorLayouts);
+        if (editorLayoutsReady) {
+            editorLayoutsReady = assetEditors.EnableLayoutFiles(editorLayouts.View());
+        }
+
+        if (!editorLayoutsReady) {
+            Log::Error(LogEditorFramework,
+                       "The asset editor layout files could not be set up ({Error}); asset "
+                       "editor layouts are not saved or restored this run",
+                       ErrorCodeName(editorLayoutsReady.Error()));
+        }
     }
 
     // 셸 주 메뉴 등록이다(25장 STD81). 메뉴 동작이 패널 등록부·배치·레벨을 가리키므로 그보다 나중에

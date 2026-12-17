@@ -1,6 +1,6 @@
 # 머티리얼 에디터(MaterialEditor) 설계
 
-기준일: 2026-12-17, 개정 8. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
+기준일: 2026-12-17, 개정 9. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
 
 기준은 UE 5.8 Material Editor(`ED/MaterialEditor`)다. 목표는 UE와 같은 수준으로 실제 머티리얼을 만들 수 있는 편집기다. 축소하지 않는다(사용자 결정 2026-12-13). 화면 모양은 UE 구성을 따르되, 노드 그래프 그림은 NodeGraphProcessor처럼 깔끔하게 정돈한다(사용자 지시 2026-12-13, 3장).
 
@@ -49,3 +49,4 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | 6 | 2026-12-17 | ME1b2a 완료(5.7절 표). `AssetEditorDesc::name`은 `StringView`(등록부가 복사), 이름 중복은 타입이 달라도 AlreadyExists(5.7절 세부 2), release 때 공장 명령 목록을 창 Application에서 뗌 |
 | 7 | 2026-12-17 | ME1b2b 세부(5.7절 — 툴바 메뉴 `AssetEditor.DefaultToolBar` CommonActions, `ShellMenuToolBar`, `BuildShellStatusBar` 옮김, `ShellProgress` 영역 여럿, host Attach 재료). ME1b2b 완료 — Browse 뒤 구분선은 묶음 구분선이 맡음, 새 창 영역은 마지막으로 당긴 요약, `Shell.StatusBar.ToolBar`는 Attach 전 등록 |
 | 8 | 2026-12-17 | ME1b3을 ME1b3a(창마다 서랍 — 서랍 자리 목록, `ShellDrawers` 선택화, host `Services`)·ME1b3b(`displayName`, Window 탭 목록 동적 묶음, 배치 `EnableLayoutFiles`·release 직전 저장)로 나눔(5.7절 ME1b3 세부). ME1b3a 완료 — 서랍 재료 하나만이면 InvalidArgument, 주 창 자리는 늘 첫 자리, 서랍 층 공용 상수 |
+| 9 | 2026-12-17 | ME1b3b 구현 결정(5.7절 ME1b3 세부 11): 편집기 이름 한도 52바이트(배치 이름 한도 안), LayoutFile은 편집기 메뉴 기록에 늦게 만듦, `UserLayoutsDirectory` 공용, 창 entry가 표시 이름 복제, 탭 항목은 id 복사. ME1b3b 완료(ME1b 끝) — 탭 항목·묶음은 내용을 놓지 않은 창만, 등록이 빠지면 배치 파일을 놓음, 복원 호출 실패 창은 저장 안 함 |

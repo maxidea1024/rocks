@@ -10,6 +10,12 @@ class DockManager;
 
 } // namespace rocks::ui
 
+namespace rocks {
+
+class Text;
+
+} // namespace rocks
+
 namespace rocks::editor {
 
 class AssetEditorWindow;
@@ -33,6 +39,9 @@ struct AssetEditorMenuContext {
     ui::DockManager* docks = nullptr;
     // 창 서비스다.
     AssetEditorWindow* window = nullptr;
+    // 편집기 표시 이름이다(AssetEditorDesc::displayName 복제 — 기본 공장은 null, Window 메뉴 탭
+    // 묶음 머리글).
+    const Text* displayName = nullptr;
 };
 
 } // namespace rocks::editor

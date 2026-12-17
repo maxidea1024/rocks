@@ -11,9 +11,17 @@ namespace rocks::editor {
 namespace {
 
 // 사용자 폴더 아래 배치 폴더다(Docs/Design/RocksStrata 20.2절 STD33).
-constexpr StringView UserLayoutsDirectory = "/RocksStrata/Config/Layouts";
+constexpr StringView UserLayoutsSubdirectory = "/RocksStrata/Config/Layouts";
 
 } // namespace
+
+Result<void> UserLayoutsDirectory(String& out) noexcept {
+    if (auto found = UserDataDirectory(out); !found) {
+        return found;
+    }
+
+    return out.TryAppend(UserLayoutsSubdirectory);
+}
 
 ShellLayout::ShellLayout(Allocator& allocator, ui::DockManager& area) noexcept
     : allocator_(allocator), area_(area), directory_(allocator), defaultLayout_(allocator) {
@@ -21,7 +29,7 @@ ShellLayout::ShellLayout(Allocator& allocator, ui::DockManager& area) noexcept
 
 Result<void> ShellLayout::EnableUserFile() noexcept {
     String root(allocator_);
-    if (auto found = UserDataDirectory(root); !found) {
+    if (auto found = UserLayoutsDirectory(root); !found) {
         if (found.Error() == ErrorCode::OutOfMemory) {
             return found;
         }
@@ -31,10 +39,6 @@ Result<void> ShellLayout::EnableUserFile() noexcept {
                    "saved or restored this run",
                    ErrorCodeName(found.Error()));
         return Result<void>::Success();
-    }
-
-    if (auto appended = root.TryAppend(UserLayoutsDirectory); !appended) {
-        return appended;
     }
 
     return EnableFile(root.View());

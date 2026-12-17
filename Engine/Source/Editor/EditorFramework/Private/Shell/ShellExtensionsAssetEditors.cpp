@@ -8,8 +8,8 @@ namespace rocks::editor {
 
 namespace {
 
-// 편집기 이름 규칙이다: 영문자·숫자 1–64바이트, 기본 공장 이름은 예약(배치 파일 이름
-// `AssetEditor-<name>`과 메뉴 이름 `AssetEditor.<name>.…` 안에 든다).
+// 편집기 이름 규칙이다: 영문자·숫자 1–52바이트(AssetEditorNameMaxBytes), 기본 공장 이름은 예약(배치
+// 파일 이름 `AssetEditor-<name>`과 메뉴 이름 `AssetEditor.<name>.…` 안에 든다).
 bool IsAssetEditorNameValid(StringView name) noexcept {
     if (name.IsEmpty() || name.ByteCount() > AssetEditorNameMaxBytes ||
         name == GenericAssetEditorName) {
@@ -33,7 +33,7 @@ bool IsAssetEditorNameValid(StringView name) noexcept {
 Result<ShellExtensionToken> ShellExtensions::RegisterAssetEditor(TypeId type,
                                                                  AssetEditorDesc&& desc) noexcept {
     if (type == TypeId{} || !desc.make.IsBound() || !IsAssetEditorNameValid(desc.name) ||
-        desc.windowWidth == 0 || desc.windowHeight == 0) {
+        desc.displayName.IsEmpty() || desc.windowWidth == 0 || desc.windowHeight == 0) {
         return Result<ShellExtensionToken>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -78,6 +78,16 @@ Result<ShellExtensionToken> ShellExtensions::RegisterAssetEditor(TypeId type,
 StringView ShellExtensions::AssetEditorName(TypeId type) const noexcept {
     const EditorEntry* entry = FindEditor(type);
     return entry != nullptr ? entry->name.View() : StringView();
+}
+
+const Text* ShellExtensions::AssetEditorDisplayName(TypeId type) const noexcept {
+    const EditorEntry* entry = FindEditor(type);
+    return entry != nullptr ? &entry->desc.displayName : nullptr;
+}
+
+uint32 ShellExtensions::AssetEditorLayoutVersion(TypeId type) const noexcept {
+    const EditorEntry* entry = FindEditor(type);
+    return entry != nullptr ? entry->desc.layoutVersion : 0;
 }
 
 bool ShellExtensions::AssetEditorWindowSize(TypeId type, uint32& width,

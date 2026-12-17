@@ -68,8 +68,8 @@ ShellAssetEditors::ShellAssetEditors(
     SharedPtr<ui::TextShaper> shaper, ShellAssetBrowsing* browsing, bool hidden) noexcept
     : allocator_(allocator), editing_(editing), extensions_(extensions), menus_(menus),
       makeLabel_(makeLabel), generic_(generic), assetEditor_(assetEditor), bindings_(bindings),
-      shaper_(Move(shaper)), browsing_(browsing), editorMenus_(allocator), entries_(allocator),
-      retired_(allocator), hidden_(hidden) {
+      shaper_(Move(shaper)), browsing_(browsing), layoutDirectory_(allocator),
+      editorMenus_(allocator), entries_(allocator), retired_(allocator), hidden_(hidden) {
 }
 
 ShellAssetEditors::~ShellAssetEditors() noexcept {
@@ -171,6 +171,19 @@ void ShellAssetEditors::Detach() noexcept {
     menuOwner_.Reset();
 }
 
+Result<void> ShellAssetEditors::EnableLayoutFiles(StringView directory) noexcept {
+    if (directory.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 편집기 배치 파일이 폴더 문자열을 가리키므로 한 번만 정한다.
+    if (!layoutDirectory_.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    return layoutDirectory_.TryAssign(directory);
+}
+
 Result<void> ShellAssetEditors::Open(AssetId id) noexcept {
     if (windows_ == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
@@ -259,6 +272,10 @@ Result<void> ShellAssetEditors::OpenNew(AssetId id) noexcept {
     const StringView registered = extensions_.AssetEditorName(type.Value().Id());
     if (!registered.IsEmpty()) {
         entry.editorType = type.Value().Id();
+        // 표시 이름은 복제해 쥔다(창 메뉴 문맥이 가리킨다 — 등록이 먼저 빠져도 된다).
+        if (const Text* display = extensions_.AssetEditorDisplayName(entry.editorType)) {
+            entry.displayName = display->Clone();
+        }
     } else if (!extensions_.HasAssetDetails()) {
         undo();
         return fail(ErrorCode::NotFound, "the details factory");
@@ -283,6 +300,9 @@ Result<void> ShellAssetEditors::OpenNew(AssetId id) noexcept {
         undo();
         return fail(content.Error(), "the editor content");
     }
+
+    // 저장 배치는 공장의 기본 배치 위에 덮는다(ME1b3 세부 9 — 없거나 거부면 기본 배치가 남는다).
+    RestoreLayout(entry);
 
     // 문서를 닫기 전에 내용을 놓는다(되돌림 경로 공통).
     const auto undoContent = [&entry, &undo]() noexcept {
@@ -509,10 +529,12 @@ Result<void> ShellAssetEditors::MakeMenuBar(Entry& entry) noexcept {
     }
 
     // 채우기 문맥: 창 명령 목록(Generic·AssetEditor·공장 목록)과 창 메뉴 문맥(세부 6).
-    entry.menuContext = AssetEditorMenuContext{.asset = entry.id,
-                                               .commands = entry.content.commands.Get(),
-                                               .docks = entry.content.docks,
-                                               .window = &entry};
+    entry.menuContext = AssetEditorMenuContext{
+        .asset = entry.id,
+        .commands = entry.content.commands.Get(),
+        .docks = entry.content.docks,
+        .window = &entry,
+        .displayName = entry.displayName.IsValid() ? &entry.displayName : nullptr};
     Result<void> ready = bar.Value()->AddCommands(*entry.generic);
     if (ready) {
         ready = bar.Value()->AddCommands(*entry.assetEditor);
@@ -839,14 +861,28 @@ void ShellAssetEditors::OnAssetEditorReleasing(TypeId type) noexcept {
             entry->closing = true;
         }
     }
+
+    // 저장을 마친 배치 파일은 놓는다 — 같은 이름으로 다시 등록하면 그 판으로 새로 만든다(옛 창이
+    // 닫히는 중이라 메뉴 기록이 남아 있어도).
+    const StringView name = extensions_.AssetEditorName(type);
+    for (UniquePtr<EditorMenus>& menus : editorMenus_) {
+        if (menus->name.View() == name) {
+            menus->layout.Reset();
+        }
+    }
 }
 
 void ShellAssetEditors::ReleaseContent(Entry& entry) noexcept {
+    // 배치는 내용을 놓기 전에 한 번 저장한다(창 닫기·패키지 닫기·편집기 등록 놓기·셸 끝).
+    SaveLayout(entry);
     if (entry.content.release.IsBound()) {
         Delegate<void()> release = Move(entry.content.release);
         release.Execute();
     }
 
+    // 놓은 내용의 독 영역은 메뉴·툴바 문맥에서 뺀다(Window 탭 묶음·모듈 동적 묶음이 놓인 내용의 탭
+    // 생성기를 부르지 않게).
+    entry.menuContext.docks = nullptr;
     // 놓은 내용의 명령은 단축키로 닿지 않게 창에서 뗀다(메뉴 문맥은 창이 닫힐 때까지 남는다 —
     // AssetEditorContent 계약).
     if (entry.window != nullptr && entry.content.commands) {
