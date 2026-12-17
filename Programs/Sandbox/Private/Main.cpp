@@ -45,6 +45,8 @@
 //                                  준비 프레임 R 뒤 R+N번째 프레임에 패드 0 단추 누름을, 다음
 //                                  프레임에 놓음을 넣는다(여덟 번까지, N은 앞보다 2 이상 크다,
 //                                  --capture-after-hud-ready 필요 — UiToolkit 51.10절 UG6a)
+//                                  --hud-only는 시험용으로 월드를 그리지 않고 HUD만 검정
+//                                  바탕에 그린다(--hud 필요 — UiToolkit 51.10절 UG6b)
 //                                  --hud-ui-only-until-frame N은 시험용으로 HUD 첫 플레이어를
 //                                  UiOnly로 두고 N번째 프레임에 GameOnly로 돌린다(--hud 필요)
 //                                  --ignore-input은 시험용으로 창·게임패드 입력을 pawn에 넘기지
@@ -147,6 +149,7 @@ int Usage() noexcept {
             "--engine [--window] [--frames N] "
             "[--graphics=auto|d3d12|d3d11|vulkan|opengl] [--graphics-validation] "
             "[--no-render] [--no-splash] [--ignore-input] [--fixed-frame-delta] [--hud] "
+            "[--hud-only] "
             "[--hud-ui-only-until-frame N] [--inject-key-at-frame N]... "
             "[--inject-pad-after-hud-ready N:<South|East|DPadDown|Start|...>]... "
             "[--preview-mesh <asset-id>] "
@@ -446,6 +449,8 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
                    ParseFrames(arguments[index + 1], options.injectKeyAtFrames[injectKeyCount])) {
             ++injectKeyCount;
             ++index;
+        } else if (Is(argument, "--hud-only")) {
+            options.hudOnly = true;
         } else if (Is(argument, "--inject-pad-after-hud-ready") && hasValue &&
                    options.padInjectionCount < sandbox::MaxEnginePadInjections &&
                    ParsePadInjection(arguments[index + 1],
@@ -508,7 +513,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         return Usage();
     }
 
-    if (options.hudUiOnlyUntilFrame != 0 && !options.hud) {
+    if ((options.hudUiOnlyUntilFrame != 0 || options.hudOnly) && !options.hud) {
         return Usage();
     }
 
