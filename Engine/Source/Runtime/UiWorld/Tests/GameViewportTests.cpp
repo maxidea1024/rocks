@@ -18,6 +18,12 @@
 #include <UiScreens/ScreenInputDevice.generated.h>
 #include <UiScreens/ScreenInputRouter.h>
 #include <UiScreens/ScreenStackWidget.generated.h>
+#include <UiFramework/Text/TextLabel.h>
+#include <UiFramework/Text/TextShaper.h>
+#include <UiWorld/BoundActionBarWidget.generated.h>
+#include <UiWorld/BoundActionBarWidget.h>
+#include <UiWorld/BoundActionButtonWidget.generated.h>
+#include <UiWorld/BoundActionButtonWidget.h>
 #include <UiWorld/GameInputFilter.h>
 #include <UiWorld/GameViewportDpiScale.h>
 #include <UiWorld/GameViewportUiSubsystem.h>
@@ -2961,6 +2967,241 @@ TEST(UiWorld_PlayerScreenInfoIgnoreOptOutShowsHiddenActions) {
     CHECK(changes == 2);
     REQUIRE(info->Actions().Size() == 1);
     CHECK(info->Actions()[0].action == quickSave);
+    CHECK(fixture.Unplace(player, stack.Value()));
+}
+
+namespace {
+
+// 표시줄 entry가 보이는 동작이다(시험 비교용 사본).
+struct ActionBarEntryView {
+    Guid action;
+    bool back = false;
+    ObjectHandle player;
+};
+
+// 글자마다 고정 폭인 시험 글꼴 서비스다(표시줄 단추 이름).
+class ActionBarShaper final : public ui::TextShaper {
+public:
+    explicit ActionBarShaper(Allocator& allocator) noexcept : allocator_(allocator) {
+    }
+
+    Result<void> Shape(ui::TextLabel& label, const Text& text, float size) noexcept override {
+        TextPersistentView view;
+        if (auto got = text.TryGetPersistentForm(view); !got) {
+            return got;
+        }
+
+        Array<text::TextCluster> clusters(allocator_);
+        for (usize index = 0; index < view.source.ByteCount(); ++index) {
+            if (auto added = clusters.TryPushBack({.byteEnd = index + 1, .advance = 7}); !added) {
+                return added;
+            }
+        }
+
+        return label.SetShapedText(view.source, clusters.View(), {}, size + 4, false);
+    }
+
+private:
+    Allocator& allocator_;
+};
+
+// 엔진 Registry에 소유 플레이어가 정해진 HUD UserWidget을 만들고 트리 root에 표시줄을 둔다. HUD
+// 트리에 시험 글꼴 서비스를 준다(entry 단추 트리가 잇는다).
+Result<ObjectHandle> ActionBarMakeHud(ViewportFixture& fixture, RootRef<ui::UserWidget>& root,
+                                      ObjectHandle player,
+                                      ClassRef<BoundActionButtonWidget> buttons) noexcept {
+    auto shaper = SharedPtr<ActionBarShaper>::TryMake(fixture.allocator, fixture.allocator);
+    if (!shaper) {
+        return Result<ObjectHandle>::Failure(shaper.Error());
+    }
+
+    auto made = fixture.NewScreen();
+    if (!made) {
+        return Result<ObjectHandle>::Failure(made.Error());
+    }
+
+    root = Move(made.Value());
+    ObjectRegistry& objects = fixture.engine->Objects();
+    const auto access = objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    auto hud = objects.ResolveForWrite<ui::UserWidget>(access, root.Handle());
+    if (!hud || !hud.Value().Get().Value()->Initialize(objects) ||
+        !hud.Value().Get().Value()->SetOwningPlayer(objects, player)) {
+        return Result<ObjectHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto tree = objects.ResolveForWrite<ui::WidgetTree>(access, hud.Value().Get().Value()->Tree());
+    if (!tree) {
+        return Result<ObjectHandle>::Failure(tree.Error());
+    }
+
+    tree.Value().Get().Value()->SetTextShaper(shaper.Value());
+    auto bar = tree.Value().Get().Value()->ConstructWidget(
+        objects, GeneratedType<BoundActionBarWidget>::Id(), "Bar");
+    if (!bar || !tree.Value().Get().Value()->SetRoot(objects, bar.Value().Handle())) {
+        return Result<ObjectHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto widget = objects.ResolveForWrite<BoundActionBarWidget>(access, bar.Value().Handle());
+    if (!widget) {
+        return Result<ObjectHandle>::Failure(widget.Error());
+    }
+
+    widget.Value().Get().Value()->SetActionButtonClass(buttons);
+    return Result<ObjectHandle>::Success(bar.Value().Handle());
+}
+
+// 표시줄 entry들이 보이는 동작이다.
+Array<ActionBarEntryView> ActionBarEntries(ViewportFixture& fixture, ObjectHandle bar) noexcept {
+    Array<ActionBarEntryView> views(fixture.allocator);
+    ObjectRegistry& objects = fixture.engine->Objects();
+    const auto access = objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    auto widget = objects.Resolve<BoundActionBarWidget>(access, bar);
+    if (!widget) {
+        return views;
+    }
+
+    for (usize index = 0; index < widget.Value().Get().Value()->ChildCount(); ++index) {
+        auto entry = widget.Value().Get().Value()->EntryAt(objects, index);
+        auto button = entry ? objects.Resolve<BoundActionButtonWidget>(access, entry.Value())
+                            : Result<Borrow<BoundActionButtonWidget>>::Failure(entry.Error());
+        if (button) {
+            const BoundActionButtonWidget& value = *button.Value().Get().Value();
+            (void)views.TryPushBack({value.RepresentedAction().action,
+                                     value.RepresentedAction().back, value.RepresentedPlayer()});
+        }
+    }
+
+    return views;
+}
+
+// 표시줄 index번 entry 단추를 누른다(실행했으면 참).
+bool ActionBarClick(ViewportFixture& fixture, ObjectHandle bar, usize index) noexcept {
+    ObjectRegistry& objects = fixture.engine->Objects();
+    const auto access = objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    ObjectHandle entryHandle;
+    {
+        auto widget = objects.Resolve<BoundActionBarWidget>(access, bar);
+        auto entry = widget ? widget.Value().Get().Value()->EntryAt(objects, index)
+                            : Result<ObjectHandle>::Failure(widget.Error());
+        if (!entry) {
+            return false;
+        }
+
+        entryHandle = entry.Value();
+    }
+
+    auto button = objects.ResolveForWrite<BoundActionButtonWidget>(access, entryHandle);
+    return button && button.Value().Get().Value()->ExecuteRepresentedAction(objects);
+}
+
+// 스택의 화면 수다(Element가 없으면 0).
+usize ActionBarScreenCount(ViewportFixture& fixture, const PlacedScreenStack& stack) noexcept {
+    ObjectRegistry& objects = fixture.engine->Objects();
+    ObjectAccessScope scope(objects.OwnerAccess());
+    auto widget = objects.ResolveForWrite<ui::ScreenStackWidget>(objects.OwnerAccess(),
+                                                                 stack.widget.Handle());
+    auto native =
+        widget ? widget.Value().Get().Value()->NativeContainer() : SharedPtr<ui::ScreenContainer>{};
+    return native ? native->ScreenCount() : 0;
+}
+
+bool ActionBarQueued(ViewportFixture& fixture, ObjectHandle bar) noexcept {
+    ObjectRegistry& objects = fixture.engine->Objects();
+    ObjectAccessScope scope(objects.OwnerAccess());
+    auto widget = objects.Resolve<BoundActionBarWidget>(objects.OwnerAccess(), bar);
+    return widget && widget.Value().Get().Value()->IsRebuildQueued();
+}
+
+} // namespace
+
+// UG3c3(51.7절 UG3c 2·3항, "UG3c 구현 세부" 6·7항): 표시줄은 붙을 때 바로 활성 화면 동작과 같은
+// entry를 만들고(뒤로 항목 끝), 동작이 바뀌면 다음 UI frame에 한 번 다시 만든다. 단추는 바인딩
+// 콜백을 부르고, 바인딩이 바뀐 낡은 단추는 아무것도 하지 않는다. 뒤로 단추는 화면 뒤로 가기다.
+// 단추 클래스가 없으면 빈 표시줄이다.
+TEST(UiWorld_ActionBarFollowsScreenActions) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    GameViewportUiSubsystem* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    const ObjectHandle player = fixture.Player(0);
+    REQUIRE(fixture.SetMode(player, InputModeGameAndUi{}));
+    auto stack = fixture.PlaceStack(player, 0);
+    REQUIRE(stack);
+    auto screen = ScreenInfoPush(fixture, stack.Value());
+    REQUIRE(screen);
+    constexpr Guid confirm{0x55473352, 1};
+    constexpr Guid save{0x55473352, 2};
+    const ScreenInfoAction table[] = {{confirm, "E"}, {save, "F5"}};
+    REQUIRE(ScreenInfoSetContext(fixture, player, table));
+    uint32 confirms = 0;
+    REQUIRE(ScreenActionBind(fixture, screen.Value(), confirm, confirms, true));
+    REQUIRE(ScreenInfoEdit(fixture, screen.Value(), [](ui::Screen& value) noexcept {
+        value.SetDisplayBackInActionBar(true);
+    }));
+    PlayerScreenUi* screens = fixture.ScreenUi(player);
+    REQUIRE(screens != nullptr);
+    REQUIRE(screens->AddActionMapping({Guid{}, confirm, 0}));
+    GameInputFilter filter;
+    (void)ScreenActionFilter(fixture, filter, {});
+
+    {
+        RootRef<ui::UserWidget> hud;
+        auto bar = ActionBarMakeHud(
+            fixture, hud, player, ClassRef<BoundActionButtonWidget>::Of<BoundActionButtonWidget>());
+        REQUIRE(bar);
+        REQUIRE(subsystem->AddWidgetForPlayer(hud.Handle(), player, WorldlessSlot()));
+        auto entries = ActionBarEntries(fixture, bar.Value());
+        REQUIRE(entries.Size() == 2);
+        CHECK(entries[0].action == confirm && !entries[0].back);
+        CHECK(entries[1].back && entries[1].action == Guid{});
+
+        REQUIRE(ActionBarClick(fixture, bar.Value(), 0));
+        CHECK(confirms == 1);
+
+        // 동작이 늘면 다음 UI frame에 한 번 다시 만든다.
+        uint32 saves = 0;
+        REQUIRE(ScreenActionBind(fixture, screen.Value(), save, saves, true));
+        REQUIRE(screens->AddActionMapping({Guid{}, save, 0}));
+        (void)ScreenActionFilter(fixture, filter, {});
+        CHECK(ActionBarQueued(fixture, bar.Value()));
+        // 낡은 단추(바인딩이 바뀐 화면)는 아무것도 하지 않는다.
+        CHECK(!ActionBarClick(fixture, bar.Value(), 0));
+        CHECK(confirms == 1);
+        CHECK(ActionBarEntries(fixture, bar.Value()).Size() == 2);
+        // 다음 UI frame(프레임 시작 뒤 배치가 프레임 타이머를 돌린다).
+        fixture.viewport.App().BeginFrame();
+        const Vec2 size(static_cast<float>(ViewportWidth), static_cast<float>(ViewportHeight));
+        REQUIRE(fixture.viewport.App().UpdatePaintCache(ui::Geometry::Root(size, {}), 1.0f));
+        CHECK(!ActionBarQueued(fixture, bar.Value()));
+        entries = ActionBarEntries(fixture, bar.Value());
+        REQUIRE(entries.Size() == 3);
+        CHECK(entries[0].action == confirm && entries[1].action == save && entries[2].back);
+        REQUIRE(ActionBarClick(fixture, bar.Value(), 1));
+        CHECK(saves == 1 && confirms == 1);
+
+        // 뒤로 단추는 화면 뒤로 가기다(화면 하나라 스택이 빈다).
+        REQUIRE(ActionBarClick(fixture, bar.Value(), 2));
+        CHECK(ActionBarScreenCount(fixture, stack.Value()) == 0);
+        REQUIRE(subsystem->RemoveWidget(hud.Handle()));
+        // 뗀 UserWidget의 미룬 해체가 RootRef를 쥐므로 지금 돌린다.
+        (void)fixture.viewport.App().RunDeferredTeardown();
+    }
+
+    // 단추 클래스가 없으면 빈 표시줄이다(Error 한 번).
+    {
+        RootRef<ui::UserWidget> hud;
+        auto bar = ActionBarMakeHud(fixture, hud, player, ClassRef<BoundActionButtonWidget>{});
+        REQUIRE(bar);
+        REQUIRE(subsystem->AddWidgetForPlayer(hud.Handle(), player, WorldlessSlot()));
+        CHECK(ActionBarEntries(fixture, bar.Value()).IsEmpty());
+        REQUIRE(subsystem->RemoveWidget(hud.Handle()));
+        // 뗀 UserWidget의 미룬 해체가 RootRef를 쥐므로 지금 돌린다.
+        (void)fixture.viewport.App().RunDeferredTeardown();
+    }
+
     CHECK(fixture.Unplace(player, stack.Value()));
 }
 

@@ -111,6 +111,22 @@ uint64 Screen::BindingRevision() const noexcept {
     return bindingRevision_;
 }
 
+bool Screen::ExecuteBinding(Guid action) noexcept {
+    for (const auto& entry : bindings_) {
+        if (entry.action == action) {
+            // 콜백 안에서 등록을 해제하거나 화면을 닫아도 실행 중인 함수는 유지한다.
+            auto callback = entry.callback;
+            return *callback && callback->Execute();
+        }
+    }
+
+    return false;
+}
+
+ScreenContainer* Screen::Container() const noexcept {
+    return container_;
+}
+
 bool Screen::DispatchBoundAction(Guid action) noexcept {
     for (const auto& entry : bindings_) {
         if (entry.action == action) {

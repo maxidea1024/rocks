@@ -40,6 +40,13 @@ public:
     Result<void> SetActionDisplay(Guid action, const ScreenActionDisplay& display) noexcept;
     // 바인딩의 표시 값이다(없으면 null — 다음 바인딩 변경까지 유효).
     const ScreenActionDisplay* FindActionDisplay(Guid action) const noexcept;
+    // 그 action 바인딩의 콜백만 부르고 그 반환값을 돌려준다(UE FUIActionBinding::OnExecuteAction —
+    // HandleAction으로 넘기지 않고 주입도 하지 않는다. 동작 표시줄 단추 — Docs/Design/UiToolkit
+    // 51.7절 UG3c 2항). 바인딩이 없으면 거짓이다. 콜백 안에서 바인딩을 풀거나 화면을 닫아도 된다.
+    bool ExecuteBinding(Guid action) noexcept;
+    // 이 화면을 든 컨테이너다(붙어 있는 동안 — 없으면 null). 화면 빌림을 놓은 뒤 컨테이너의 Back을
+    // 부르는 데 쓴다(Back이 이 화면을 다시 빌린다 — 동작 표시줄의 뒤로 단추).
+    ScreenContainer* Container() const noexcept;
     void SetActionDomain(Guid domain) noexcept;
     // 활성인 동안 동작 표시줄 끝에 뒤로 항목을 둘지와 그 이름이다(UE
     // bIsBackActionDisplayedInActionBar·OverrideBackActionDisplayName — 빈 이름은 "Back").

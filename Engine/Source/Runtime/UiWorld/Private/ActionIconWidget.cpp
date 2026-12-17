@@ -27,6 +27,8 @@ struct ActionIconState {
     SharedPtr<PlayerScreenInfo> info;
     InputIconSubsystem* icons = nullptr;
     Guid action{};
+    // 비어 있지 않으면 action 대신 이 key의 아이콘이다(뒤로 항목 — SetFixedKey).
+    input::InputKey fixedKey{};
     bool alwaysHidden = false;
     // 보일 때 넣는 가시성이다(위젯의 저장 가시성).
     ui::Visibility shownVisibility = ui::Visibility::SelfHitTestInvisible;
@@ -40,25 +42,30 @@ namespace {
 // 상태의 값으로 아이콘을 고른다(그리지 않는다).
 void ActionIconChoose(ActionIconState& state) noexcept {
     state.shown = false;
-    if (!state.info || state.icons == nullptr || state.alwaysHidden || state.action == Guid{} ||
-        !state.icons->ShowKeys()) {
-        return;
-    }
-
-    auto known = state.info->InfoFor(state.action, state.scratch);
-    if (!known) {
-        Log::Warning(LogActionIcon, "Could not read the keys of input action {High}:{Low}: {Error}",
-                     state.action.high, state.action.low, known.Error());
-        return;
-    }
-
-    if (!known.Value()) {
+    const bool fixed = state.fixedKey.kind != input::InputKeyKind::None;
+    if (!state.info || state.icons == nullptr || state.alwaysHidden ||
+        (!fixed && state.action == Guid{}) || !state.icons->ShowKeys()) {
         return;
     }
 
     const SharedPtr<ui::ScreenDeviceState> device = state.info->DeviceState();
-    const input::InputKey key =
-        ui::FirstKeyForScreenDevice(state.scratch.keys.View(), device->Device());
+    input::InputKey key = state.fixedKey;
+    if (!fixed) {
+        auto known = state.info->InfoFor(state.action, state.scratch);
+        if (!known) {
+            Log::Warning(LogActionIcon,
+                         "Could not read the keys of input action {High}:{Low}: {Error}",
+                         state.action.high, state.action.low, known.Error());
+            return;
+        }
+
+        if (!known.Value()) {
+            return;
+        }
+
+        key = ui::FirstKeyForScreenDevice(state.scratch.keys.View(), device->Device());
+    }
+
     if (key.kind == input::InputKeyKind::None) {
         return;
     }
@@ -102,7 +109,9 @@ ActionIconWidget::ActionIconWidget([[maybe_unused]] Allocator& allocator) noexce
 }
 
 ActionIconWidget::~ActionIconWidget() noexcept {
-    Disconnect();
+    // 엔진 종료 때 위젯이 InputIconSubsystem보다 늦게 사라질 수 있다 — 그 구독은 건드리지 않는다
+    // (Element에 약하게 묶여 무력하다).
+    Disconnect(false);
 }
 
 void ActionIconWidget::SetAction(Guid action) noexcept {
@@ -112,6 +121,15 @@ void ActionIconWidget::SetAction(Guid action) noexcept {
 
 Guid ActionIconWidget::Action() const noexcept {
     return action_;
+}
+
+void ActionIconWidget::SetFixedKey(input::InputKey key) noexcept {
+    fixedKey_ = key;
+    Refresh();
+}
+
+input::InputKey ActionIconWidget::FixedKey() const noexcept {
+    return fixedKey_;
 }
 
 void ActionIconWidget::SetAlwaysHidden(bool hidden) noexcept {
@@ -124,6 +142,11 @@ bool ActionIconWidget::AlwaysHidden() const noexcept {
 }
 
 void ActionIconWidget::SetRepresentedPlayer(ObjectRegistry& objects, ObjectHandle player) noexcept {
+    // 같은 플레이어면 다시 연결하지 않는다(e017351df 리뷰 M1).
+    if (representedPlayer_ == player) {
+        return;
+    }
+
     representedPlayer_ = player;
     if (auto live = CachedElement()) {
         Connect(objects, live);
@@ -140,7 +163,7 @@ bool ActionIconWidget::IsIconShown() const noexcept {
 }
 
 void ActionIconWidget::ReleaseElements() noexcept {
-    Disconnect();
+    Disconnect(true);
     ui::Widget::ReleaseElements();
 }
 
@@ -164,6 +187,7 @@ Result<SharedPtr<ui::Element>> ActionIconWidget::BuildElement(ObjectRegistry& ob
     Connect(objects, live);
     state_->action = action_;
     state_->alwaysHidden = alwaysHidden_;
+    state_->fixedKey = fixedKey_;
     ActionIconChoose(*state_);
     return Result<SharedPtr<ui::Element>>::Success(Move(live));
 }
@@ -187,7 +211,7 @@ void ActionIconWidget::ApplyProperties(ui::Element& element,
 
 void ActionIconWidget::Connect(ObjectRegistry& objects,
                                const SharedPtr<ui::Element>& live) noexcept {
-    Disconnect();
+    Disconnect(true);
     const ObjectHandle player = representedPlayer_.IsNull()
                                     ? ui::UserWidget::NearestOwningPlayer(objects, Handle())
                                     : representedPlayer_;
@@ -233,11 +257,13 @@ void ActionIconWidget::Connect(ObjectRegistry& objects,
                      infoHandle.Error());
     }
 
-    // subsystem 구독은 끊지 않는다 — Element에 약하게 묶여 Element가 사라지면 무력해지고, 엔진 종료
-    // 때 위젯이 subsystem보다 늦게 사라져도 죽은 delegate를 만지지 않는다("UG3c 구현 세부" 4항).
+    // subsystem 구독은 Element에 약하게 묶는다. 끊기는 다시 연결과 ReleaseElements(엔진 Subsystem
+    // 정리 전)에서 하고 소멸자에서는 하지 않는다("UG3c 구현 세부" 4항).
     if (state.icons != nullptr) {
-        if (auto iconsHandle = state.icons->OnIconsChanged().TryAddWeakLambda(live, redraw);
-            !iconsHandle) {
+        if (auto iconsHandle = state.icons->OnIconsChanged().TryAddWeakLambda(live, redraw)) {
+            iconsHandle_ = iconsHandle.Value();
+            iconsSource_ = state.icons;
+        } else {
             Log::Warning(LogActionIcon,
                          "The action icon could not follow input icon changes: {Error}",
                          iconsHandle.Error());
@@ -245,12 +271,18 @@ void ActionIconWidget::Connect(ObjectRegistry& objects,
     }
 }
 
-void ActionIconWidget::Disconnect() noexcept {
+void ActionIconWidget::Disconnect(bool releaseIcons) noexcept {
     if (state_ && state_->info && infoHandle_.IsValid()) {
         (void)state_->info->OnChanged().Remove(infoHandle_);
     }
 
     infoHandle_.Reset();
+    if (releaseIcons && iconsSource_ != nullptr && iconsHandle_.IsValid()) {
+        (void)iconsSource_->OnIconsChanged().Remove(iconsHandle_);
+    }
+
+    iconsHandle_.Reset();
+    iconsSource_ = nullptr;
     if (state_) {
         state_->info.Reset();
         state_->icons = nullptr;
@@ -259,17 +291,19 @@ void ActionIconWidget::Disconnect() noexcept {
 }
 
 void ActionIconWidget::Refresh() noexcept {
-    if (!state_) {
+    // Element가 없으면 고르지 않는다 — 붙지 않은 위젯이 아이콘 자료를 깨우지 않고, Element 없이
+    // 남은 문맥 포인터도 쓰지 않는다(e017351df 리뷰 L2). 다음 BuildElement가 고른다.
+    auto live = CachedElement();
+    if (!state_ || !live) {
         return;
     }
 
     state_->action = action_;
     state_->alwaysHidden = alwaysHidden_;
+    state_->fixedKey = fixedKey_;
     ActionIconChoose(*state_);
-    if (auto live = CachedElement()) {
-        ApplyVisibility(*live);
-        ReapplyProperties(*live);
-    }
+    ApplyVisibility(*live);
+    ReapplyProperties(*live);
 }
 
 } // namespace rocks
