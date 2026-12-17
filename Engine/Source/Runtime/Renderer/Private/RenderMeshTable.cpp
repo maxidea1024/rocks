@@ -17,6 +17,39 @@ bool IsNonNegativeVector(const Vec3d& value) noexcept {
     return value.x >= 0.0 && value.y >= 0.0 && value.z >= 0.0;
 }
 
+// 천 섹션 목록 계약이다(38.5e절 RS12e).
+bool AreClothSectionsValid(const RenderMeshDesc& desc) noexcept {
+    if (desc.clothSections.IsEmpty()) {
+        return true;
+    }
+
+    if (desc.boneCount == 0 || desc.vertexCount == 0) {
+        return false;
+    }
+
+    for (usize i = 0; i < desc.clothSections.Size(); ++i) {
+        const RenderMeshClothSection& cloth = desc.clothSections[i];
+        if (cloth.section >= desc.sections.Size() ||
+            (i > 0 && cloth.section <= desc.clothSections[i - 1].section) ||
+            (cloth.influenceCount != RenderClothInfluencesSingle &&
+             cloth.influenceCount != RenderClothInfluencesMultiple) ||
+            cloth.vertexCount == 0 ||
+            static_cast<uint64>(cloth.firstVertex) + cloth.vertexCount > desc.vertexCount ||
+            cloth.requiredSimVertices == 0 || cloth.mappingsBuffer.IsNull() ||
+            cloth.mappingsOffset % RenderClothMappingAlignment != 0) {
+            return false;
+        }
+
+        for (usize j = 0; j < i; ++j) {
+            if (desc.clothSections[j].dataIndex == cloth.dataIndex) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
 } // namespace
 
 Result<void> ValidateRenderMeshDesc(const RenderMeshDesc& desc) noexcept {
@@ -100,6 +133,10 @@ Result<void> ValidateRenderMeshDesc(const RenderMeshDesc& desc) noexcept {
                desc.morphEntries.buffer.IsNull() ||
                desc.morphOffsets.offset % RenderMorphOffsetBytes != 0 ||
                desc.morphEntries.offset % RenderMorphEntryBytes != 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!AreClothSectionsValid(desc)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -188,6 +225,7 @@ Result<void> RenderMeshTable::Add(RenderMeshId id, const RenderMeshDesc& desc) n
     RenderMesh& mesh = meshes_[index];
     mesh.streams.Clear();
     mesh.sections.Clear();
+    mesh.clothSections.Clear();
     if (auto copied = mesh.streams.TryAppend(desc.streams); !copied) {
         mesh.streams.Clear();
         return copied;
@@ -196,6 +234,13 @@ Result<void> RenderMeshTable::Add(RenderMeshId id, const RenderMeshDesc& desc) n
     if (auto copied = mesh.sections.TryAppend(desc.sections); !copied) {
         mesh.streams.Clear();
         mesh.sections.Clear();
+        return copied;
+    }
+
+    if (auto copied = mesh.clothSections.TryAppend(desc.clothSections); !copied) {
+        mesh.streams.Clear();
+        mesh.sections.Clear();
+        mesh.clothSections.Clear();
         return copied;
     }
 
@@ -228,6 +273,7 @@ Result<void> RenderMeshTable::Remove(RenderMeshId id) noexcept {
     alive_[index] = false;
     meshes_[index].streams.Clear();
     meshes_[index].sections.Clear();
+    meshes_[index].clothSections.Clear();
     --liveCount_;
     return Result<void>::Success();
 }

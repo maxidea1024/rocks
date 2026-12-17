@@ -64,6 +64,8 @@ bool SkeletalMeshClothInstance::UsesCloth(const SkinnedMeshShared& mesh) noexcep
 }
 
 Result<void> SkeletalMeshClothInstance::Create() noexcept {
+    // 새 천(만들기·HardReset)의 결과는 앞 결과와 이어지지 않는다(천 14.3절).
+    resultsDiscontinuous_ = true;
     const SkinnedMeshShared& mesh = *mesh_;
     // 쓰이는 천 표다(UE GetClothingAssetsInUse — 천 데이터 번호 순으로 더한다).
     Array<bool> used(*allocator_);
@@ -208,6 +210,13 @@ Result<void> SkeletalMeshClothInstance::SyncInteractor() noexcept {
         }
     }
 
+    // 천 reset·teleport 명령은 결과를 끊는다(천 14.3절 — 렌더 이전 = 현재).
+    for (const ClothInteractor& cloth : interactor.cloths_) {
+        if (cloth.resetPending_ || cloth.teleportPending_) {
+            resultsDiscontinuous_ = true;
+        }
+    }
+
     // 2. 반복 설정, 3. 통계, 4. 천 명령·설정이다.
     interactor.ApplyIterations(*solver_);
     CopyStats();
@@ -320,6 +329,11 @@ bool SkeletalMeshClothInstance::PrepareStep() noexcept {
     frame_ = MakeFrame();
     if (resetPending_ && frame_.teleportMode < ClothTeleportMode::TeleportAndReset) {
         frame_.teleportMode = ClothTeleportMode::TeleportAndReset;
+    }
+
+    // teleport·reset 진행의 결과는 앞 결과와 이어지지 않는다(천 14.3절).
+    if (frame_.teleportMode != ClothTeleportMode::None) {
+        resultsDiscontinuous_ = true;
     }
 
     resetPending_ = false;

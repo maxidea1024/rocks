@@ -6,9 +6,13 @@
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
 #include <RenderData/RenderLightDesc.h>
+#include <RenderData/RenderLocalFogVolumeDesc.h>
+#include <Renderer/HeightFog.h>
+#include <Renderer/LocalFogVolume.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/SkyAtmosphere.h>
 #include <Renderer/VolumetricCloudShadow.h>
+#include <Renderer/VolumetricFog.h>
 
 // 장면 CL(볼륨 구름 — Docs/Design/Renderer 44.5b절 VC2·개정 421)이다. 카메라(지면 원점)가 위를
 // 보고, 해가 바로 위(대기 광원 0, 대기·sky light 없음)이며, 바닥 1 km·두께 1 km 구름 층(Volume 상수
@@ -108,7 +112,26 @@ enum class VolumetricCloudSceneMode : rocks::uint8 {
     CloudAerialSeparated,
     // 장면 CL 공중 원근 숨김(44.5f절 — UE SkyAtmosphereCommon.ush:54): CloudAerial에 대기
     // renderInMainPass 끔 — 구름 추적이 AP를 적용하지 않아 CloudAerialOff와 byte 같다.
-    CloudAerialHidden
+    CloudAerialHidden,
+    // 장면 CL 안개(44.5f절 VC6b — 안개는 VolumetricCloudSceneFogDesc): 기운 run에 안개(Mode 1이라
+    // 추적 안 적용), 그것에 모든 추적 픽셀 CVar, 시간 run(Mode 0)에 안개(늦게 — 합성 적용), 그것에
+    // 늦게 끔(추적 안 적용), 구름 없는 run에 안개(늦은 합성 대조의 장면 색)다.
+    CloudFogTrace,
+    CloudFogAllPixel,
+    CloudFogLate,
+    CloudFogInTrace,
+    NoCloudFog,
+    // 안개에 볼륨 안개를 켠 run이다: 기운 추적 안, 그것에 지역 안개 볼륨(추적은 읽지 않아 byte 같다
+    // — VC8 CS 몫), 늦게, 늦게에 지역 안개 볼륨(볼륨 안개 주입·비주입), 늦은 셋의 구름 없는
+    // 배경이다.
+    CloudVolumetricFogTrace,
+    CloudLocalFogTrace,
+    CloudVolumetricFogLate,
+    CloudLocalFogInto,
+    CloudLocalFogNotInto,
+    NoCloudVolumetricFog,
+    NoCloudLocalFogInto,
+    NoCloudLocalFogNotInto
 };
 
 // 장면 CS run 수와 1/2 추적 run 프레임 수(오프셋 넷을 한 바퀴 돈다)다.
@@ -125,6 +148,8 @@ inline constexpr rocks::uint32 VolumetricCloudSkyAoSceneRunCount = 6;
 // 장면 CL 공중 원근 run 수(44.5f절 VC6a — 켬·끔·시작 거리·대기 없는 끔)와 시작 거리 run의 대기
 // AP 시작 거리(km)다.
 inline constexpr rocks::uint32 VolumetricCloudAerialSceneRunCount = 6;
+// 장면 CL 안개 run 수다(44.5f절 VC6b).
+inline constexpr rocks::uint32 VolumetricCloudFogSceneRunCount = 13;
 inline constexpr float VolumetricCloudAerialStartKm = 3.0f;
 // 분리 run의 구름 공중 원근 Mie 시작 거리(km)다.
 inline constexpr float VolumetricCloudAerialMieStartKm = 5.0f;
@@ -182,6 +207,18 @@ rocks::uint32 VolumetricCloudSceneRenderTargetMode(VolumetricCloudSceneMode mode
 rocks::uint32 VolumetricCloudSceneFrames(VolumetricCloudSceneMode mode) noexcept;
 // 장면 구름 값이다(머티리얼은 호출자가 넣는다).
 rocks::render::RenderVolumetricCloudDesc VolumetricCloudSceneCloud() noexcept;
+// 안개 run인가(44.5f절 VC6b), 구름 없는 배경 run인가와 그 height fog(한 층 — 구름 층 높이까지
+// 이어지는 km 규모 밀도·감쇠, 방향성 없음, 볼륨 안개 run은 볼륨 안개 켬)다.
+bool VolumetricCloudSceneFog(VolumetricCloudSceneMode mode) noexcept;
+bool VolumetricCloudSceneWithoutCloud(VolumetricCloudSceneMode mode) noexcept;
+rocks::render::RenderHeightFogDesc
+VolumetricCloudSceneFogDesc(VolumetricCloudSceneMode mode) noexcept;
+// 지역 안개 볼륨을 두는 run인가, 그 볼륨(구름 층 앞의 발광하는 구 하나), 볼륨 안개에 넣는 run인가와
+// 볼륨 안개에 넣는 최대 밀도(1/cm)다.
+bool VolumetricCloudSceneLocalFog(VolumetricCloudSceneMode mode) noexcept;
+rocks::render::RenderLocalFogVolumeDesc VolumetricCloudSceneLocalFogDesc() noexcept;
+bool VolumetricCloudSceneLocalFogInto(VolumetricCloudSceneMode mode) noexcept;
+inline constexpr float VolumetricCloudSceneLocalFogMaxDensity = 1.0e-5f;
 // 공중 원근 분리 run(44.5f절 VC6a2)의 구름 공중 원근 Mie·Rayleigh 시작·fade 거리를 넣는다.
 void ApplyVolumetricCloudAerialSeparated(rocks::render::RenderVolumetricCloudDesc& cloud) noexcept;
 // 장면 구름 층(균일 M_VolumeConstant)을 다 지나는 해 광선의 평면 해석 광학 깊이다:
@@ -208,7 +245,8 @@ struct VolumetricCloudSceneReadback {
           reconstructColor(allocator), reconstructDepth(allocator), shadowTraced(allocator),
           shadowMap(allocator), skyViewLut(allocator), skyAerialPerspective(allocator),
           skyCaptureClear(allocator), skyCaptureClouded(allocator), skyAoTraced(allocator),
-          skyAoMap(allocator), skyAerialPerspectiveSeparated(allocator) {
+          skyAoMap(allocator), skyAerialPerspectiveSeparated(allocator),
+          localFogVolumes(allocator) {
     }
 
     bool present = false;
@@ -260,6 +298,11 @@ struct VolumetricCloudSceneReadback {
     // 공중 원근 분리 run(44.5f절 VC6a2)의 Mie·Rayleigh 분리 AP 볼륨(RGBA16Float — Mie slice 0–15,
     // Rayleigh 16–31)이다.
     rocks::Array<rocks::uint8> skyAerialPerspectiveSeparated;
+    // 안개 run(44.5f절 VC6b)의 렌더러 view 볼륨 안개 격자, 지역 안개 볼륨 목록(tile 목록은
+    // 비운다)과 그 조명이다.
+    rocks::render::VolumetricFogView volumetricFog;
+    rocks::render::LocalFogVolumeView localFogVolumes;
+    rocks::render::LocalFogVolumeLighting localFogVolumeLighting;
     // 1/2 추적 run의 프레임별 렌더러 오프셋과 그 프레임의 최종 맵이 추적 맵의 CPU 복제·2×2
     // 축소와 같았는가다.
     rocks::uint32 shadowFrameCount = 0;
@@ -423,6 +466,20 @@ void CheckVolumetricCloudSkyScene(
 // 켬·시작 거리 run의 추적 텍셀이 끔 run에서 바뀐 몫(켬 − 끔)이 readback AP 볼륨을 tAP 점에서 CPU로
 // 표본해 덮은 몫(L = AP × (1 − T) + AP.a × L_끔)과 몫의 상대 10% + fp16 반올림 안에서 같고
 // 투과율·앞 깊이는 같으며, tAP ≥ 20 km 텍셀이 8개 이상이고 AP가 휘도를 5% 넘게 바꾸는 텍셀이 있다.
+// 장면 CL 안개 run을 대조한다(44.5f절 VC6b — runs는 VolumetricCloudSceneMode의 CloudFogTrace부터
+// NoCloudLocalFogNotInto까지 순서, tilted·temporal은 장면 CL 기운·시간 run): (1) 기운 안개 run의
+// 추적 텍셀이 기운 run에서 바뀐 몫이 tAP 점 CPU height fog를 덮은 몫(L = fog × 노출 × (1 − T) +
+// fog.a × L)과 맞고 투과율·앞 깊이는 같다, (2) 모든 픽셀 run은 (1)과 byte 같다(덮개 0인 텍셀은 안개
+// 몫 0), (3) 늦게 끔 run의 재구성 텍셀이 시간 run 재구성 텍셀에 같은 식으로 맞는다, (4) 늦게 run의
+// 추적·재구성 결과는 시간 run과 byte 같고(추적에 안개 없음) 하늘 합성 픽셀 = 안개 장면 색(구름 없는
+// run) × T + (rgb × fog.a + (1 − T) × fog × 노출)이다(재구성 텍셀·앞 깊이와 그 픽셀 방향의 CPU 안개
+// — 합성 허용), (5) 볼륨 안개 추적 안 run은 (1)의 안개에 CPU 볼륨 안개 열을 얹은 값이고 지역 안개
+// 볼륨을 더한 run은 그것과 byte 같다, (6) 볼륨 안개·지역 안개 주입·비주입 늦은 run은 (4)와 같은
+// 식이고, 지역 안개 두 run은 순서를 바꾼 기대값과 허용 밖으로 갈리는 픽셀이 있다.
+void CheckVolumetricCloudFogScene(
+    const VolumetricCloudSceneReadback (&runs)[VolumetricCloudFogSceneRunCount],
+    const VolumetricCloudSceneReadback& tilted, const VolumetricCloudSceneReadback& temporal,
+    VolumetricCloudSceneCheck check) noexcept;
 void CheckVolumetricCloudAerialScene(
     const VolumetricCloudSceneReadback (&runs)[VolumetricCloudAerialSceneRunCount],
     const VolumetricCloudSceneReadback& tilted, rocks::Allocator& allocator,

@@ -1,0 +1,158 @@
+module "Main"
+compiler "sparks 0.4.0"
+profile full
+content b4cf20665599120d6515b2ef47eff164157b0f99ff664f32bd7bb651b3bf0dca
+interface 76b79e42322334dad29d138f5f9242ec33bcc009b8c311853352fd7b7346ea03
+k0 = 0x3ff0000000000000
+t0 = "Root.Step"
+t1 = "Root.DescribeState"
+t2 = "x,b>s"
+t3 = "ScriptableComponent.DescribeState"
+t4 = "Root.Settle"
+t5 = "Root.Pause"
+t6 = ">w"
+t7 = "NextTick"
+t8 = "Leaf.Step"
+t9 = "Leaf.DescribeState"
+t10 = "Leaf.Settle"
+t11 = "Meter.Reading"
+t12 = "Meter.Tare"
+t13 = "x,f32>void"
+t14 = "Gauge.Tare"
+t15 = "Meter.Interact"
+t16 = "x,x>void"
+t17 = "Gauge.Interact"
+t18 = "Joined.Pause"
+t19 = "w,w>w"
+t20 = "All"
+t21 = "Late.DescribeState"
+t22 = "Root"
+t23 = "ScriptableComponent"
+t24 = "Mid"
+t25 = "Leaf"
+t26 = "Meter"
+t27 = "Gauge"
+t28 = "Joined"
+t29 = "Plain"
+t30 = "Late"
+t31 = "sparks 0.4.0"
+t32 = "Main"
+ref0 = native-base ScriptableComponent.DescribeState args "x,b>s" id 5a7e0000000000000000000000000271 owner 5a7e0000000000000000000000000007
+ref1 = language NextTick args ">w"
+ref2 = function Root.Step #0
+ref3 = function Root.DescribeState #1
+ref4 = function Root.Settle #2
+ref5 = native-base Gauge.Tare args "x,f32>void" id 5a7e0000000000000000000000000402 owner 5a7e0000000000000000000000000040
+ref6 = native-base Gauge.Interact args "x,x>void" id 5a7e0000000000000000000000000311 owner 5a7e0000000000000000000000000040
+ref7 = function Root.Pause #3
+ref8 = language All args "w,w>w"
+class0 = Root : ScriptableComponent s0 r0 b0 base 5a7e0000000000000000000000000007
+  native override owner 5a7e0000000000000000000000000007 function 5a7e0000000000000000000000000271 -> Root.DescribeState
+class1 = Mid : class0 s0 r0 b0
+class2 = Leaf : class1 s0 r0 b0
+  native override owner 5a7e0000000000000000000000000007 function 5a7e0000000000000000000000000271 -> Leaf.DescribeState
+class3 = Meter : Gauge s0 r0 b0 base 5a7e0000000000000000000000000040
+  native override owner 5a7e0000000000000000000000000040 function 5a7e0000000000000000000000000401 -> Meter.Reading
+  native override owner 5a7e0000000000000000000000000040 function 5a7e0000000000000000000000000402 -> Meter.Tare
+  native override owner 5a7e0000000000000000000000000040 function 5a7e0000000000000000000000000311 -> Meter.Interact
+class4 = Joined : class0 s0 r0 b0
+class5 = Plain : ScriptableComponent s0 r0 b0 base 5a7e0000000000000000000000000007
+class6 = Late : class5 s0 r0 b0
+  native override owner 5a7e0000000000000000000000000007 function 5a7e0000000000000000000000000271 -> Late.DescribeState
+
+function Root.Step  scalar=2/2 ref=1/1 buf=0/0 params=1/1/0 returns sx1
+  body e631abb30407ef5b4f856ec7846b7d028089aa9dbefbc7c31edef27e9db9c668
+  0000  LOADI  s1, 1    ; 7:24
+  0001  ADD.I64  s1, s0, s1    ; 7:16
+  0002  RET  s1 x1    ; 7:9
+
+function Root.DescribeState  scalar=1/2 ref=1/2 buf=1/2 params=1/1/0 returns bx1
+  body 74168b5752902bcd9df7a4416ca58feed7ee1bb94ecbe27bf69f136d3da1e648
+  0000  MOV.R  r1, r0    ; 11:16
+  0001  MOV.S  s1, s0    ; 11:16
+  0002  CALLN  ref0    ; 11:16
+  0003  MOV.B  b0, b1    ; 11:16
+  0004  RET  b0 x1    ; 11:9
+
+function Root.Settle  scalar=1/1 ref=1/1 buf=0/0 params=1/1/0 returns sx1
+  body 9fdfff465464089c6221f403a69dcceb3600c537e3f09a717c54007012d17c8f
+  0000  RET  s0 x1    ; 15:9
+
+function Root.Pause  scalar=0/0 ref=2/3 buf=0/0 params=0/1/0 returns sx0
+  body 5d23d5dc536252738f8cfe96bbb5ff1fa7a9d1a5318309e3ce28fa034e680002
+  await 0002  live
+  0000  CALLL  ref1    ; 19:15
+  0001  MOV.R  r1, r2    ; 19:15
+  0002  AWAIT  -, r1    ; 19:9
+  0004  RET  -    ; 20:5
+
+function Leaf.Step  scalar=3/4 ref=1/2 buf=0/0 params=1/1/0 returns sx1
+  body 88be85fb7e03d1974e80724720909bf8ab2d26f490e0ff25eadd740777988eb9
+  0000  MOV.R  r1, r0    ; 28:16
+  0001  MOV.S  s3, s0    ; 28:16
+  0002  CALL  ref2    ; 28:16
+  0003  MOV.S  s1, s3    ; 28:16
+  0004  LOADI  s2, 2    ; 28:35
+  0005  MUL.I64  s1, s1, s2    ; 28:16
+  0006  RET  s1 x1    ; 28:9
+
+function Leaf.DescribeState  scalar=2/3 ref=1/2 buf=1/2 params=1/1/0 returns bx1
+  body 73b45f4d1890a279a7114f3afec74c62713e65aa48480bdcf0dee02f5c646c47
+  0000  NOT  s1, s0    ; 32:35
+  0001  MOV.R  r1, r0    ; 32:16
+  0002  MOV.S  s2, s1    ; 32:16
+  0003  CALL  ref3    ; 32:16
+  0004  MOV.B  b0, b1    ; 32:16
+  0005  RET  b0 x1    ; 32:9
+
+function Leaf.Settle  scalar=3/4 ref=1/2 buf=0/0 params=1/1/0 returns sx1
+  body 0b15b38dfbcfc05bc4b95c021ff901f0e6971d3bd85e52208b530c99ae46b7b0
+  0000  MOV.R  r1, r0    ; 36:29
+  0001  MOV.S  s3, s0    ; 36:29
+  0002  CALL  ref4    ; 36:29
+  0003  MOV.S  s1, s3    ; 36:29
+  0004  LOADI  s2, 1    ; 37:26
+  0005  ADD.I64  s1, s1, s2    ; 37:16
+  0006  RET  s1 x1    ; 37:9
+
+function Meter.Reading  scalar=1/1 ref=1/1 buf=0/0 params=0/1/0 returns sx1
+  body 696267b2b1a9b32f193082fe3d99cf2860cb5956b8e21343845dfcc0eda8791f
+  0000  LOADK  s0, k0    ; 43:16
+  0001  RET  s0 x1    ; 43:9
+
+function Meter.Tare  scalar=1/2 ref=1/2 buf=0/0 params=1/1/0 returns sx0
+  body 674a8c6ec1c2f44158b9ebd4d44c8f960e2ae7a69322123cd7caf4f5ea5a755b
+  0000  MOV.R  r1, r0    ; 47:9
+  0001  MOV.S  s1, s0    ; 47:9
+  0002  CALLN  ref5    ; 47:9
+  0003  RET  -    ; 48:5
+
+function Meter.Interact  scalar=0/0 ref=2/4 buf=0/0 params=0/2/0 returns sx0
+  body d11d1ca142465126d87c70de9ab7f16feb18713f4722e5bb11c771930af57237
+  0000  MOV.R  r2, r0    ; 51:9
+  0001  MOV.R  r3, r1    ; 51:9
+  0002  CALLN  ref6    ; 51:9
+  0003  RET  -    ; 52:5
+
+function Joined.Pause  scalar=0/0 ref=3/5 buf=0/0 params=0/1/0 returns sx0
+  body e0e50c33ba155fe5196735bbfebbe9825e0f245d2fea59469f14c89bb9a9310c
+  await 0009  live
+  0000  MOV.R  r3, r0    ; 57:19
+  0001  CALLW  ref7    ; 57:19
+  0002  MOV.R  r1, r3    ; 57:19
+  0003  CALLL  ref1    ; 57:33
+  0004  MOV.R  r2, r3    ; 57:33
+  0005  MOV.R  r3, r1    ; 57:15
+  0006  MOV.R  r4, r2    ; 57:15
+  0007  CALLL  ref8    ; 57:15
+  0008  MOV.R  r1, r3    ; 57:15
+  0009  AWAIT  -, r1    ; 57:9
+  0011  RET  -    ; 58:5
+
+function Late.DescribeState  scalar=1/2 ref=1/2 buf=1/2 params=1/1/0 returns bx1
+  body 8894073fc1d101fad61df6c6ad179e1749e7e4a8111a7bf7447e3b9b24d78b7e
+  0000  MOV.R  r1, r0    ; 66:16
+  0001  MOV.S  s1, s0    ; 66:16
+  0002  CALLN  ref0    ; 66:16
+  0003  MOV.B  b0, b1    ; 66:16
+  0004  RET  b0 x1    ; 66:9

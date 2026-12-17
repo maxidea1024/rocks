@@ -536,6 +536,7 @@ Component 7 5Component | class Rocks.Component
 Connection 7 5Connection | class Rocks.Connection
 DataAsset 7 5DataAsset | class Rocks.DataAsset
 Error 13 5Error | enum Rocks.Error
+Gauge 7 5Gauge | class Rocks.Gauge : Rocks.Component
 HandleBase 7 5HandleBase | class Rocks.HandleBase
 HitResult 22 5HitResult | struct Rocks.HitResult
 InputSystem 7 5InputSystem | class Rocks.InputSystem
@@ -558,6 +559,7 @@ WorldService 7 5WorldService | class Rocks.WorldService
 as 14 6as | keyword
 async 14 6async | keyword
 await 14 6await | keyword
+base 14 6base | keyword
 break 14 6break | keyword
 case 14 6case | keyword
 class 14 6class | keyword
@@ -776,6 +778,7 @@ Kit 9 3Kit | import Tools.Kit
 Actor 7 5Actor | class Rocks.Actor
 Character 7 5Character | class Rocks.Character : Rocks.Pawn
 DataAsset 7 5DataAsset | class Rocks.DataAsset
+Gauge 7 5Gauge | class Rocks.Gauge : Rocks.Component
 LevelScript 7 5LevelScript | class Rocks.LevelScript : Rocks.Actor
 Pawn 7 5Pawn | class Rocks.Pawn : Rocks.Actor
 ScriptableComponent 7 5ScriptableComponent | class Rocks.ScriptableComponent : Rocks.Component
@@ -800,6 +803,7 @@ Util 9 2Util | import Shared.Util
 Actor 7 5Actor | class Rocks.Actor
 Character 7 5Character | class Rocks.Character : Rocks.Pawn
 DataAsset 7 5DataAsset | class Rocks.DataAsset
+Gauge 7 5Gauge | class Rocks.Gauge : Rocks.Component
 LevelScript 7 5LevelScript | class Rocks.LevelScript : Rocks.Actor
 Pawn 7 5Pawn | class Rocks.Pawn : Rocks.Actor
 ScriptableComponent 7 5ScriptableComponent | class Rocks.ScriptableComponent : Rocks.Component

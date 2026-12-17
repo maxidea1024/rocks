@@ -137,7 +137,8 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     }
 
     if (inputs.lightData.IsNull() || inputs.shadowAtlas.IsNull() ||
-        inputs.aerialPerspective.IsNull() || inputs.aerialPerspectiveSeparated.IsNull()) {
+        inputs.aerialPerspective.IsNull() || inputs.aerialPerspectiveSeparated.IsNull() ||
+        inputs.volumetricFogIntegrated.IsNull()) {
         return ResultType::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -245,6 +246,9 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     parameters->aerialPerspectiveSeparated.texture = inputs.aerialPerspectiveSeparated;
     accesses.Texture(inputs.aerialPerspective, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.aerialPerspectiveSeparated, graphics::ResourceAccess::SrvGraphics);
+    // 추적 안 볼륨 안개(44.5f절 VC6b)다.
+    parameters->volumetricFogIntegrated.texture = inputs.volumetricFogIntegrated;
+    accesses.Texture(inputs.volumetricFogIntegrated, graphics::ResourceAccess::SrvGraphics);
 
     if (!sceneParameters.systemTextures.perlinNoiseGradient.texture.IsNull()) {
         accesses

@@ -241,6 +241,9 @@ struct RenderViewResult {
     ViewConstants constants;
     // 장면에 height fog가 있는가와 그 view 상수(28.2절 RS5a — 없으면 NoHeightFogConstants)다.
     bool fog = false;
+    // 장면 height fog를 그리는가다(fog는 지역 안개 볼륨만 있어도 참 — 44.5f절 VC6b 구름 추적 안
+    // height fog는 UE HasAnyExponentialHeightFog처럼 이것만 본다).
+    bool heightFog = false;
     HeightFogConstants fogConstants = NoHeightFogConstants();
     // 볼륨 안개(40.5b절 VF2 — 켜졌으면 격자, 상수는 fogConstants의 volumetricFog* 칸)다.
     VolumetricFogView volumetricFog;

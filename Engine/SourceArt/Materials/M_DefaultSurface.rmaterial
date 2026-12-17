@@ -18,43 +18,43 @@
         "id": "00000000-0000-0ec4-0000-000000000001",
         "role": "Main",
         "nodes": [
-          {"id": "00000000-0000-0ec4-0001-000000000001", "type": "Material.Output", "typeVersion": 1},
-          {"id": "00000000-0000-0ec4-0001-000000000002", "type": "Material.SurfaceUnlit", "typeVersion": 1},
+          {"id": "00000000-0000-0ec4-0001-000000000001", "type": "Material.Output", "typeVersion": 1, "layout": {"x": 0.0, "y": 0.0}},
+          {"id": "00000000-0000-0ec4-0001-000000000002", "type": "Material.SurfaceUnlit", "typeVersion": 1, "layout": {"x": -300.0, "y": 0.0}},
           {
-            "id": "00000000-0000-0ec4-0001-000000000003", "type": "Material.WorldPosition", "typeVersion": 1,
+            "id": "00000000-0000-0ec4-0001-000000000003", "type": "Material.WorldPosition", "typeVersion": 1, "layout": {"x": -2200.0, "y": 40.0},
             "properties": {"type": "WorldPositionProperties", "value": {"worldPositionShaderOffset": "Default"}}
           },
           {
-            "id": "00000000-0000-0ec4-0001-000000000004", "type": "Material.Constant", "typeVersion": 1,
+            "id": "00000000-0000-0ec4-0001-000000000004", "type": "Material.Constant", "typeVersion": 1, "layout": {"x": -2200.0, "y": 220.0},
             "properties": {"type": "ConstantProperties", "value": {"r": 100.0}}
           },
-          {"id": "00000000-0000-0ec4-0001-000000000005", "type": "Material.Divide", "typeVersion": 1},
-          {"id": "00000000-0000-0ec4-0001-000000000006", "type": "Material.Floor", "typeVersion": 1},
+          {"id": "00000000-0000-0ec4-0001-000000000005", "type": "Material.Divide", "typeVersion": 1, "layout": {"x": -1940.0, "y": 40.0}},
+          {"id": "00000000-0000-0ec4-0001-000000000006", "type": "Material.Floor", "typeVersion": 1, "layout": {"x": -1720.0, "y": 40.0}},
           {
-            "id": "00000000-0000-0ec4-0001-000000000007", "type": "Material.Constant3", "typeVersion": 1,
+            "id": "00000000-0000-0ec4-0001-000000000007", "type": "Material.Constant3", "typeVersion": 1, "layout": {"x": -1720.0, "y": 180.0},
             "properties": {"type": "Constant3Properties", "value": {"constant": {"r": 1.0, "g": 1.0, "b": 1.0, "a": 1.0}}}
           },
-          {"id": "00000000-0000-0ec4-0001-000000000008", "type": "Material.DotProduct", "typeVersion": 1},
+          {"id": "00000000-0000-0ec4-0001-000000000008", "type": "Material.DotProduct", "typeVersion": 1, "layout": {"x": -1500.0, "y": 40.0}},
           {
-            "id": "00000000-0000-0ec4-0001-000000000009", "type": "Material.Constant", "typeVersion": 1,
+            "id": "00000000-0000-0ec4-0001-000000000009", "type": "Material.Constant", "typeVersion": 1, "layout": {"x": -1500.0, "y": 180.0},
             "properties": {"type": "ConstantProperties", "value": {"r": 0.5}}
           },
-          {"id": "00000000-0000-0ec4-0001-00000000000a", "type": "Material.Multiply", "typeVersion": 1},
-          {"id": "00000000-0000-0ec4-0001-00000000000b", "type": "Material.Frac", "typeVersion": 1},
+          {"id": "00000000-0000-0ec4-0001-00000000000a", "type": "Material.Multiply", "typeVersion": 1, "layout": {"x": -1280.0, "y": 40.0}},
+          {"id": "00000000-0000-0ec4-0001-00000000000b", "type": "Material.Frac", "typeVersion": 1, "layout": {"x": -1080.0, "y": 40.0}},
           {
-            "id": "00000000-0000-0ec4-0001-00000000000c", "type": "Material.Constant", "typeVersion": 1,
+            "id": "00000000-0000-0ec4-0001-00000000000c", "type": "Material.Constant", "typeVersion": 1, "layout": {"x": -1080.0, "y": 180.0},
             "properties": {"type": "ConstantProperties", "value": {"r": 2.0}}
           },
-          {"id": "00000000-0000-0ec4-0001-00000000000d", "type": "Material.Multiply", "typeVersion": 1},
+          {"id": "00000000-0000-0ec4-0001-00000000000d", "type": "Material.Multiply", "typeVersion": 1, "layout": {"x": -860.0, "y": 40.0}},
           {
-            "id": "00000000-0000-0ec4-0001-00000000000e", "type": "Material.Constant3", "typeVersion": 1,
+            "id": "00000000-0000-0ec4-0001-00000000000e", "type": "Material.Constant3", "typeVersion": 1, "layout": {"x": -860.0, "y": -350.0},
             "properties": {"type": "Constant3Properties", "value": {"constant": {"r": 0.2, "g": 0.2, "b": 0.2, "a": 1.0}}}
           },
           {
-            "id": "00000000-0000-0ec4-0001-00000000000f", "type": "Material.Constant3", "typeVersion": 1,
+            "id": "00000000-0000-0ec4-0001-00000000000f", "type": "Material.Constant3", "typeVersion": 1, "layout": {"x": -860.0, "y": -160.0},
             "properties": {"type": "Constant3Properties", "value": {"constant": {"r": 0.5, "g": 0.5, "b": 0.5, "a": 1.0}}}
           },
-          {"id": "00000000-0000-0ec4-0001-000000000010", "type": "Material.LinearInterpolate", "typeVersion": 1}
+          {"id": "00000000-0000-0ec4-0001-000000000010", "type": "Material.LinearInterpolate", "typeVersion": 1, "layout": {"x": -560.0, "y": 0.0}}
         ],
         "edges": [
           {"from": ["00000000-0000-0ec4-0001-000000000002", "Result"], "to": ["00000000-0000-0ec4-0001-000000000001", "Surface"]},

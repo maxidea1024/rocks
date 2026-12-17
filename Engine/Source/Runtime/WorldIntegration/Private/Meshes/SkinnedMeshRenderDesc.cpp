@@ -2,6 +2,8 @@
 
 #include "MeshRenderDescCommon.h"
 
+#include <Mesh/SkeletalMesh/Clothing/ClothRenderMapping.h>
+#include <Mesh/SkeletalMesh/Clothing/ClothRenderMappingCodec.h>
 #include <Platform/Memory.h>
 
 namespace rocks {
@@ -32,6 +34,42 @@ uint16 ReadHalf(const uint8* bytes, uint32 index) noexcept {
 
 uint32 PackHalves(uint16 low, uint16 high) noexcept {
     return static_cast<uint32>(low) | (static_cast<uint32>(high) << HalfBits);
+}
+
+static_assert(render::RenderClothMappingBytes == ClothRenderMappingBytes);
+static_assert(render::RenderClothInfluencesSingle == ClothRenderInfluencesSingle &&
+              render::RenderClothInfluencesMultiple == ClothRenderInfluencesMultiple);
+
+// 천 매핑의 삼각형 꼭짓점 칸 수와 천 ↔ skin 비율 칸 번호다(ClothRenderMapping::sourceIndices).
+constexpr uint32 ClothMappingCorners = 3;
+constexpr uint32 ClothMappingRatioSlot = 3;
+
+// 천 섹션 하나의 매핑을 훑어 쓰는 시뮬레이션 정점 수(최대 번호 + 1, 최소 1)를 구한다.
+uint32 ClothRequiredSimVertices(const uint8* mappings, uint32 vertexCount,
+                                uint32 influenceCount) noexcept {
+    uint32 required = 1;
+    for (uint32 vertex = 0; vertex < vertexCount; ++vertex) {
+        const uint8* first = mappings + uint64{vertex} * influenceCount * ClothRenderMappingBytes;
+        if (ReadClothRenderMapping(first).sourceIndices[ClothMappingRatioSlot] ==
+            ClothRenderMappingSkinOnly) {
+            continue;
+        }
+
+        for (uint32 influence = 0; influence < influenceCount; ++influence) {
+            const ClothRenderMapping mapping =
+                ReadClothRenderMapping(first + uint64{influence} * ClothRenderMappingBytes);
+            if (mapping.sourceIndices[ClothMappingRatioSlot] == ClothRenderMappingSkinOnly) {
+                continue;
+            }
+
+            for (uint32 corner = 0; corner < ClothMappingCorners; ++corner) {
+                const uint32 needed = static_cast<uint32>(mapping.sourceIndices[corner]) + 1;
+                required = required < needed ? needed : required;
+            }
+        }
+    }
+
+    return required;
 }
 
 // 영향 stream 하나(번호 또는 가중치)를 location 둘(영향 8개면)로 놓는다.
@@ -215,6 +253,61 @@ Result<void> MakeSkinnedMeshRenderDesc(const SkinnedRenderLod& lod, render::Rend
         desc.morphEntries = {bulk, layout.entriesByte};
     }
 
+    return Result<void>::Success();
+}
+
+Result<void> MakeSkinnedClothRenderSections(const SkinnedRenderLod& lod, Span<const uint8> lodBytes,
+                                            render::RenderBufferRef bulk,
+                                            SkinnedMeshRenderStreams& out) noexcept {
+    out.clothSections.Clear();
+    out.desc.clothSections = {};
+    if (auto reserved = out.clothSections.TryEnsureCapacity(lod.clothSections.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (usize index = 0; index < lod.clothSections.Size(); ++index) {
+        const SkinnedClothSection& cloth = lod.clothSections[index];
+        const bool ordered =
+            index == 0 || cloth.sectionIndex > lod.clothSections[index - 1].sectionIndex;
+        if (!ordered || cloth.sectionIndex >= lod.sections.Size() ||
+            (cloth.influenceCount != render::RenderClothInfluencesSingle &&
+             cloth.influenceCount != render::RenderClothInfluencesMultiple)) {
+            out.clothSections.Clear();
+            return mesh_render_desc::Invalid();
+        }
+
+        const MeshRenderSection& section = lod.sections[cloth.sectionIndex];
+        const MeshRenderStream& mappings = cloth.mappings;
+        if (section.triangleCount == 0 || section.minVertex > section.maxVertex ||
+            section.maxVertex >= lod.vertexCount) {
+            out.clothSections.Clear();
+            return mesh_render_desc::Invalid();
+        }
+
+        const uint32 vertexCount = section.maxVertex - section.minVertex + 1;
+        const uint64 bytes =
+            uint64{vertexCount} * cloth.influenceCount * render::RenderClothMappingBytes;
+        if (mappings.offset > lodBytes.Size() ||
+            mappings.byteSize > lodBytes.Size() - mappings.offset || mappings.byteSize != bytes ||
+            mappings.offset % render::RenderClothMappingAlignment != 0) {
+            out.clothSections.Clear();
+            return mesh_render_desc::Invalid();
+        }
+
+        render::RenderMeshClothSection result;
+        result.section = cloth.sectionIndex;
+        result.dataIndex = cloth.dataIndex;
+        result.firstVertex = section.minVertex;
+        result.vertexCount = vertexCount;
+        result.influenceCount = cloth.influenceCount;
+        result.requiredSimVertices = ClothRequiredSimVertices(lodBytes.Data() + mappings.offset,
+                                                              vertexCount, cloth.influenceCount);
+        result.mappingsBuffer = bulk;
+        result.mappingsOffset = mappings.offset;
+        (void)out.clothSections.TryPushBack(result);
+    }
+
+    out.desc.clothSections = out.clothSections.View();
     return Result<void>::Success();
 }
 
