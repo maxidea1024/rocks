@@ -96,10 +96,10 @@ IG1은 런타임 자료(`StaticLighting`), 인코딩(`IgnisCore`), 그 자료가
 
 | 모듈 | 위치 | 하는 일 | 의존 |
 | --- | --- | --- | --- |
-| `StaticLighting` | `Engine/Source/Runtime/StaticLighting` | 굽기 키 해시, 자료 타입, `LevelLightingData`, CPU 디코딩, 텍스처 설정 규칙 | Core, ObjectRuntime, AssetRuntime, Texture, CoreTypeBindings, ContentHashing |
+| `StaticLighting` | `Engine/Source/Runtime/StaticLighting` | 굽기 키 해시, 자료 타입, `LevelLightingData`, CPU 디코딩, 텍스처 설정 규칙 | 공개: Core, ObjectRuntime, AssetRuntime, Texture, GraphicsTypes(볼륨 층 `PixelFormat`), CoreTypeBindings. 비공개: ContentHashing |
 | `StaticLightingWorld` | `Engine/Source/Runtime/StaticLightingWorld` | 등록부(World subsystem), 컴포넌트 → 굽기 키, 유효성 hook | StaticLighting, World, EngineAssets(AssetManager 묶기), ModuleLoader(subsystem catalog) |
 
-`IgnisCore`·`IgnisWorker`는 `StaticLighting`만 링크한다(World 없음). `LevelAssets`는 `StaticLighting`만 의존한다(필드 형).
+`IgnisCore`·`IgnisWorker`는 `StaticLighting`만 링크한다(World 없음). `LevelAssets`는 `StaticLighting`만 의존한다(필드 형). Strata는 `StaticLighting`을 엔진 런타임 리플렉션 모듈로 싣는다(`StrataRuntimeModules` — text-sync 호스트는 모든 리플렉션 모듈을 올려야 한다, Strata 40.14절 7).
 
 #### 14.6.2 굽기 키(IG1a·IG1b)
 
@@ -109,15 +109,15 @@ IG1은 런타임 자료(`StaticLighting`), 인코딩(`IgnisCore`), 그 자료가
 
 #### 14.6.3 자료 타입(IG1a)
 
-UE `FMeshMapBuildData`·`FLightMap2D`·`FShadowMap2D`·`FLightComponentMapBuildData`·`FPrecomputedVolumetricLightmapData`(2.4절)의 직렬화 값을 Rocks 이름으로 옮긴다. 모두 ROCKS_STRUCT이고 수학 형은 Rocks 형(`Vec4`·`IntVec3`·`Box<double>`·`Mat4d`)이다.
+UE `FMeshMapBuildData`·`FLightMap2D`·`FShadowMap2D`·`FLightComponentMapBuildData`·`FPrecomputedVolumetricLightmapData`(2.4절)의 직렬화 값을 Rocks 이름으로 옮긴다. 모두 ROCKS_STRUCT이고 수학 형은 Rocks 형(`Vec4`·`IntVec3`·`Box<double>`·`Mat4d`)이다. `Mat4`·`Mat4d`는 리플렉션 미러가 없어서 IG1a가 CoreTypeBindings에 `Mat4Binding`·`Mat4dBinding`(Atomic, `m[16]` — 리플렉션 기반 4.5절 대상 목록)을 더한다(`double[16]` 같은 우회 형을 쓰지 않는다).
 
 | 타입 | 필드 | UE 대응 |
 | --- | --- | --- |
 | `LightmapAtlas` | `ObjectRef<Texture2D>` 넷: `hqCoefficients`·`lqCoefficients`·`skyOcclusion`·`staticShadow`(없으면 null). AO mask는 IG11이 더한다 | `FLightMapPendingTexture`의 텍스처들(그림자는 같은 배치 — 9.3절) |
 | `LightmapInstanceEntry` | `key`·`lod`(uint32), `atlas`(int32, −1 = 라이트맵 없음), `lightmapCoordinateScaleBias`·`shadowmapCoordinateScaleBias`(Vec4 — xy scale, zw bias), `scaleVectors[4]`·`addVectors[4]`(Vec4 — HQ 0·1, LQ 2·3), `shadowChannelMask`(uint8, bit 0–3), `invUniformPenumbraSize`(Vec4), `irrelevantLights`(Array&lt;LightBakeKey&gt;). EditorOnly: `relevantStaticLights`, `inputFingerprint`(uint64) | `FMeshMapBuildData`, `FLightMap2D` 상수, `FShadowMap2D::bChannelValid`·`InvUniformPenumbraSize` |
 | `StaticShadowDepthMap` | `worldToLight`(Mat4d), `sizeX`·`sizeY`(uint32, 0 = 없음), `depthSamples`(BulkDataRef — half float, sizeX × sizeY) | `FStaticShadowDepthMapData`(`MapBuildDataRegistry.h`) |
-| `LightBakeLightEntry` | `key`, `shadowMapChannel`(int8, −1 = 없음 — 9.3절 넘침 포함), `hasStaticLighting`(bool — Static 광원의 빛이 결과에 들어 있음), `depthMap`(StaticShadowDepthMap). EditorOnly: `inputFingerprint` | `FLightComponentMapBuildData` |
-| `VolumeLightmapLayer` | `pixelFormat`(GraphicsTypes PixelFormat 번호), `data`(BulkDataRef — 비면 빈 층) | `FVolumetricLightmapDataLayer` |
+| `LightBakeLightEntry` | `key`, `shadowMapChannel`(int32 — `atlas`와 같은 번호 형, −1 = 없음 — 9.3절 넘침 포함), `hasStaticLighting`(bool — Static 광원의 빛이 결과에 들어 있음), `depthMap`(StaticShadowDepthMap). EditorOnly: `inputFingerprint` | `FLightComponentMapBuildData` |
+| `VolumeLightmapLayer` | `pixelFormat`(uint8 — GraphicsTypes `PixelFormat` 번호. `PixelFormat`은 ROCKS_ENUM이 아니라 번호로 저장하고 `Format()`이 형을 돌려준다), `data`(BulkDataRef — 비면 빈 층). 받는 형식은 층마다 UE와 같다(`ImportVolumetricLightmap.cpp:1075–1115`): indirection `RGBA8Uint`, ambient `RG11B10Ufloat`, SH·하늘 `BGRA8Unorm`(BGRA8 volume이 없는 플랫폼용 변환 `RGBA8Unorm`도 받음), 그림자 `R8Unorm` | `FVolumetricLightmapDataLayer` |
 | `VolumeLightmapData` | `bounds`(Box&lt;double&gt; — cm), `indirectionDimensions`(IntVec3), `indirection`(층), `brickSize`(int32, 0 = 자료 없음), `brickDataDimensions`(IntVec3), 층 `ambientVector`·`shCoefficients[6]`·`skyBentNormal`·`directionalLightShadowing`, `subLevelBrickPositions`(Array&lt;IntVec3&gt;), `indirectionOriginalValues`(Array&lt;uint32&gt; — RGBA8). EditorOnly: `includedStaticLights` | `FPrecomputedVolumetricLightmapData`(직렬화되는 칸) |
 | `VolumeLightmapEntry` | `levelInstance`(Guid — 비면 이 자료를 가진 Level 자신, 아니면 그 Level 인스턴스 몫), `data`(VolumeLightmapData) | `UMapBuildDataRegistry`의 Level Guid → 볼륨 자료 맵 |
 
@@ -130,18 +130,19 @@ UE `FMeshMapBuildData`·`FLightMap2D`·`FShadowMap2D`·`FLightComponentMapBuildD
 - `ROCKS_CLASS() class LevelLightingData final : public Asset`(9.6절). 필드:
   - `formatVersion`(uint32 — `LevelLightingDataFormatVersion` = 1).
   - EditorOnly 머리: `bakeSceneRevision`(ContentHash), `checksum`(ContentHash — 3.5절), `seed`(uint64), `backendVersion`(String), `levelFingerprint`(uint64 — 12.5절). 백엔드 종류·품질 등급·설정 snapshot 칸은 그 형(`LightBakeWorldSettings`와 그 enum — World 모듈)을 만드는 IG3가 더하고 형식 판을 올린다.
-  - `atlases`(Array&lt;LightmapAtlas&gt;), `instances`((key, lod) 오름차순, 중복 없음), `lights`(key 오름차순, 중복 없음), `volumes`(Array&lt;VolumeLightmapEntry&gt; — `levelInstance` 오름차순, 중복 없음).
+  - `atlases`(StructRefArray&lt;LightmapAtlas&gt; — 원소가 강한 참조를 가져 `Array`에 둘 수 없다(RMC2304). 원소 추가는 `ObjectRegistry::AddElement`, 참조 쓰기는 `SetElementReference`), `instances`((key, lod) 오름차순, 중복 없음), `lights`(key 오름차순, 중복 없음), `volumes`(Array&lt;VolumeLightmapEntry&gt; — `levelInstance` 오름차순, 중복 없음).
 - **atlas 텍스처는 별도 `Texture2D` 패키지다**(결정 IGD24). Rocks 에셋 규칙은 "Asset의 Outer는 Package, 패키지당 대표 에셋 하나"라(에셋 시스템 6.1절) UE처럼 `_BuiltData` 패키지 안에 텍스처를 둘 수 없다. Font 페이지(Font 4장 FD18)와 같이 `<레벨>_LightingData_<종류><n>`(종류 `HqCoefficients`·`LqCoefficients`·`SkyOcclusion`·`StaticShadow`, n = atlas 번호) 패키지를 만들고 그 ImportRecord 소유자를 `LevelLightingData`로 둔다(에셋 시스템 6.2절 ImportOwner). `LevelLightingData`가 Hard로 참조한다. 텍스처 파이프라인(압축·LOD 그룹·스트리밍·쿠킹)을 그대로 탄다.
 - **텍스처 설정 규칙**(에디터 데이터 빌드만): `ConfigureLightmapTexture(Texture2D&, LightmapTextureKind, bool compress)`가 10.4절 표의 뜻을 텍스처 설정으로 둔다: sRGB 끔, LOD 그룹 `Lightmap`(그림자는 `Shadowmap`), mip 생성은 원본 mip 유지(UE `TMGS_LeaveExistingMips`), 압축 설정은 HQ 계수·하늘 가림 `Default`, LQ 계수 `Default` + alpha 없음, 그림자 압축 없음(`compress` 거짓이면 모두 압축 없음). 플랫폼별 형식(데스크톱 BC3·BC1, 모바일 ASTC·ETC2)은 텍스처 파이프라인이 고른다. 게시(IG7)와 시험이 같은 함수를 쓴다.
 - **찾기**: `FindInstance(LightBakeKey, uint32 lod)`·`FindLight(LightBakeKey)`·`FindVolume(const Guid& levelInstance)`는 정렬 배열의 이분 탐색이다(없으면 null).
-- **검사**: `Validate()`는 형식 판, 정렬·중복, atlas 번호 범위, `shadowMapChannel` −1–3, `shadowChannelMask` 하위 4 bit, 볼륨 층 형식·byte 수(차원 × texel byte, 빈 층 허용), `brickSize` 0일 때 빈 층, 깊이 맵 byte 수를 본다. 적재 검증 hook이 부르고 어기면 `CorruptData`다(13.8절 — 등록부는 그 자료를 올리지 않고 그 Level은 미구움 규칙으로 그린다).
+- **검사**: `Validate()`는 형식 판, 정렬·중복, atlas 번호 범위, `shadowMapChannel` −1–3, `shadowChannelMask` 하위 4 bit, 볼륨 층 형식·byte 수(차원 × texel byte, 빈 층 허용), `brickSize` 0일 때 빈 층, 깊이 맵 byte 수(sizeX × sizeY × 2, 한 축만 0이면 위반)를 본다. 어기면 `CorruptData`다(13.8절). 에셋 단위 자동 검증 hook은 없으므로(구조체 `Validate` hook만 있고 그 오류는 `InvalidArgument`) 등록부(IG1b)가 올리기 전에, 쿠킹 처리기(IG1c)가 쓰기 전에 부른다. 등록부는 어긴 자료를 올리지 않고 그 Level은 미구움 규칙으로 그린다.
 
 #### 14.6.5 CPU 디코딩과 인코딩(IG1a)
 
 - **디코딩**(`StaticLighting`, `LightmapDecode.h`): UE 셰이더 식을 그대로 옮긴 CPU 함수다. 렌더러 RS7e 시험의 기준이고 13.6절 셰이더 대조도 이것과 비교한다.
   - `DecodeLightmapHq`·`DecodeLightmapLq`: 계수 두 texel(BGRA8)·그 몫의 scale·add·법선·방향성 유무·뒷면 평가 여부 → 조도 RGB와 뒷면(subsurface) 조도 RGB(`SH/LightmapCommon.ush:78–190` — HQ 잔차·−0.01858136, LQ `exp2(LogL × 16 − 8) − 2^-8`, 비방향 상수 0.6, `bEvaluateBackface`·`OutSubsurfaceLighting` 포함).
   - `NormalizeLightmapScaleAdd`: 적재 규칙(UE `EN/Private/LightMap.cpp:3214–3221` — LQ `scaleVectors[2].xyz` ≥ 0, `addVectors[2].xyz` ≥ 0.01). 등록부가 복사할 때 부른다.
-  - `DecodeStaticShadow`(texel byte·`invUniformPenumbraSize` → 가림, `:230–291`), `DecodeSkyOcclusion`(BGRA8 → bent normal·가림, `:198–212`), `DecodeVolumeLightmapTexel`(층 texel들 → SH L2 RGB·하늘 bent normal·directional 가림, `SH/VolumetricLightmapShared.ush`).
+  - LQ의 LogL은 인코딩과 같은 휘도 계수 0.3·0.59·0.11로 구한다(결정 IGD26 — UE 5.8 셰이더 `Luminance()`는 작업 색 공간 계수라 Lightmass 인코딩과 어긋난다). RS7e 셰이더도 이 계수를 직접 쓴다.
+  - `DecodeStaticShadow`(채널 넷의 표본 거리 Vec4(텍스처 표본을 [0, 1]로 바꾼 값)·`invUniformPenumbraSize`·채널 mask → 채널별 가림, `:230–291`), `DecodeSkyOcclusion`(BGRA8 → bent normal·가림, `:198–212`), `DecodeVolumeLightmapTexel`(층 texel들 → SH L2 RGB·하늘 bent normal·directional 가림, `SH/VolumetricLightmapShared.ush`). SH 계수 정규화 배율 `VolumeLightmapShNormalizationScale`·역정규화 `VolumeLightmapShDenormalizationScale`(계수 1–8, 서로 역수)은 인코딩과 같이 쓴다.
 - **인코딩**(`IgnisCore`, namespace `rocks::ignis`): UE Lightmass 식 그대로다.
   - `ConvertLightmapTexel`(HQ·LQ 입사 SH L1·법선 조도·SH 보정 → 계수 넷 — 9.1절, `LM/Lighting/LightingSystem.cpp:33–78`).
   - `QuantizeLightmap`(할당 하나의 texel들 → texel마다 덮음·계수 4 × BGRA8·하늘 가림 BGRA8과 할당의 `scaleVectors[4]`·`addVectors[4]` — `LM/Lighting/LightmapData.cpp:98–337`).

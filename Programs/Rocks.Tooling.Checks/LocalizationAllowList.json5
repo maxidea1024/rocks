@@ -444,6 +444,7 @@
     {symbol: "LayerStackLayer", name: "displayName", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "Level", name: "name_", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "LevelComponentData", name: "subPath", reason: "path or URL, not translated"},
+    {symbol: "LevelLightingData", name: "backendVersion", reason: "bake backend version identifier recorded for reproduction (Ignis 3.5), not translated"},
     {symbol: "LodSyncMapping", name: "component", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "LodSyncTarget", name: "component", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "MapsSettings", name: "editorStartupLevel", reason: "path or URL, not translated"},

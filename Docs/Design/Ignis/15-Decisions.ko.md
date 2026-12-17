@@ -33,6 +33,7 @@
 | IGD22 | LOD는 UE와 같이 LOD 원본이 있으면 LOD마다 굽고, 자동 생성 LOD만 있으면 LOD 0을 공유한다(4.1절) | 늘 LOD 0만 굽고 공유(개정 1): 가져온 LOD는 UV·형상이 달라 조명이 틀린다 |
 | IGD24 | 라이트맵 atlas 텍스처는 `LevelLightingData` 옆 별도 `Texture2D` 패키지이고 ImportRecord 소유자가 `LevelLightingData`다(14.6.4절, Font FD18과 같다) | UE처럼 `_BuiltData` 패키지 안 하위 텍스처: Rocks 에셋 규칙(Asset의 Outer는 Package, 패키지당 대표 에셋 하나 — 에셋 시스템 6.1절)과 맞지 않고, 쿠킹 처리기·스트리밍·컴포넌트 로더가 대표 에셋 단위다 |
 | IGD25 | `LevelAsset.lightingData`는 Soft 참조이고 게임 레벨 로더가 레벨과 함께 읽는다(14.6.7절). World에는 AssetId만 넘기고 등록부가 lease를 얻어 표를 복사한다(14.6.6·14.6.8절) | Hard 참조: 자료 실패가 레벨 적재 실패가 되어 미구움 규칙(13.8절)과 맞지 않는다. World에 에셋 객체 handle: Registry가 달라 수명이 맞지 않는다(에셋 시스템 6.1절) |
+| IGD26 | LQ 라이트맵 디코딩의 LogL은 인코딩(Lightmass `GetLUVW`)과 같은 휘도 계수 0.3·0.59·0.11로 구한다(14.6.5절). CPU 디코딩과 RS7e 셰이더가 이 계수를 직접 쓴다 | UE 5.8 셰이더의 `Luminance()`: 기본이 작업 색 공간 계수(0.2126·0.7152·0.0722)라 Lightmass가 0.3·0.59·0.11로 인코딩한 값과 어긋나 색 있는 빛의 LQ 밝기가 달라진다. 인코딩과 디코딩은 같은 계수여야 왕복이 맞는다 |
 
 ### 15.2 UE와 다른 점
 
@@ -57,9 +58,11 @@
 | 화면 미분(ddx·ddy) | 머티리얼을 GPU로 렌더해 실제 미분 | 0 | 6.5절 |
 | `StaticLightingLevelScale` | CPU Lightmass 표본 간격·반경 배율 | 두지 않음(GPU Lightmass도 쓰지 않음) | 5.4절 |
 | 반사 capture | 굽기 때 capture를 찍어 결과에 저장 | 실행 중 capture가 라이트맵을 표본 | 11.7절 |
+| LQ 디코딩 휘도 계수 | 셰이더 `Luminance()`(작업 색 공간 계수) — 인코딩 0.3·0.59·0.11과 다름 | 인코딩과 같은 0.3·0.59·0.11 | IGD26 |
 
 ### 15.3 개정 기록
 
+- 개정 5(2026-12-18): IG1a 구현 반영(14.6절) — `StaticLighting` 의존에 GraphicsTypes, `Mat4`·`Mat4d` 리플렉션 미러(CoreTypeBindings), `shadowMapChannel` int32, 볼륨 층 `pixelFormat` uint8 번호와 층별 받는 형식, `atlases`는 StructRefArray, `Validate`는 등록부·쿠킹 처리기가 부름(에셋 단위 자동 hook 없음), `DecodeStaticShadow` 인자(표본 거리), SH 정규화 배율 함수, LQ 디코딩 휘도 계수(IGD26), Strata 런타임 모듈에 `StaticLighting`.
 - 개정 4(2026-12-17): 14.6절 IG1 세부 — IG1a(굽기 키·자료 타입·`LevelLightingData`·CPU 디코딩·인코딩)·IG1b(World 레벨 조명 자료 통로·레벨 listener·`LevelAsset.lightingData`·`StaticLightingWorld` 등록부·유효성 hook)·IG1c(TargetProfile 두 칸·폐포 걸러내기·쿠킹 처리기). 리뷰 2 반영(15.4절): atlas 텍스처 별도 패키지(IGD24), `lightingData` Soft·AssetId 통로(IGD25), persistent Level → 주 Level(9.5.2·9.6·12·13장), 모듈 `StaticLightingWorld`·`StaticLightingCook`(3.2절), 볼륨 인스턴스별, 정적 그림자 깊이 맵.
 - 개정 3(2026-12-16): 선행 단계 코드 WS → WT와 WorldSettings 스펙 링크(14.1절), 소비자 목록 정정(28·37장 빼기), `lightBakeSettings` 형 이름. 조명 시나리오는 선택만, 혼합 제외(IGD23 — 사용자 결정, 1.3·13.1·14.5절).
 - 개정 2(2026-12-16): 리뷰 반영(15.4절)과 진행 중 미리보기(12.7절, IGD21 — 사용자 질문 "프로그레시브 방식도 지원하는거지?"에 따라 GPU Lightmass 대화형 굽기 수준으로 넓힘). LOD 규칙(IGD22), Static 광원 편집 무효 규칙(IGD20), seam 값 맞춤 철회(IGD15), 진단 IGN015–IGN025.
