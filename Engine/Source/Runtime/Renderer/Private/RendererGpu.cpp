@@ -5349,13 +5349,21 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 구름 sky AO 맵 공간(44.5e절 VC5b — 같은 주인 view 카메라)이다.
     VolumetricCloudShadowMap cloudSkyAoSpace;
     bool cloudSkyAoPresent = false;
-    // 맵 공간 주인 view 번호다(그림자 맵이나 sky AO 맵을 원하는 첫 non-capture view — 없으면
-    // views.Size()).
+    // 구름 그림자 맵을 그리는 view인가다(44.5d절 VC4 — 머티리얼 pass를 그리는 non-capture view.
+    // 반사·sky capture view는 VC6까지 만들지 않는다).
+    const auto cloudShadowMapsDrawn = [&](const RenderViewResult& view) noexcept {
+        const ViewMaterialSupport support = viewMaterialSupport(view);
+        return materials && support.pathCooked && support.deferredSupported &&
+               !view.view.wireframe && (view.volumetricCloudShadow || view.volumetricCloudSkyAo) &&
+               !view.skyLightCapture && !view.reflectionCapture && volumetricCloud_.IsOpen();
+    };
+    // 맵 공간 주인 view 번호다(그림자 맵이나 sky AO 맵을 그리는 첫 view — 없으면 views.Size()).
+    // 그리지 못하는 view(wireframe·경로 미쿠킹)는 주인이 되지 않는다: 주인이면 sky light capture와
+    // 다른 view가 맵 없이(1×1 검정) 진행되기 때문이다.
     usize cloudShadowOwner = views.Size();
     for (usize candidateIndex = 0; candidateIndex < views.Size(); ++candidateIndex) {
         const RenderViewResult& candidate = views[candidateIndex];
-        if ((candidate.volumetricCloudShadow || candidate.volumetricCloudSkyAo) &&
-            !candidate.skyLightCapture && !candidate.reflectionCapture) {
+        if (cloudShadowMapsDrawn(candidate)) {
             cloudShadowOwner = candidateIndex;
             cloudSkyAoPresent = candidate.volumetricCloudSkyAo;
             if (cloudSkyAoPresent) {
@@ -5379,20 +5387,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
     }
 
-    // 구름 그림자 맵을 그리는 view인가다(44.5d절 VC4 — 머티리얼 pass를 그리는 non-capture view.
-    // 반사·sky capture view는 VC6까지 만들지 않는다).
-    const auto cloudShadowMapsDrawn = [&](const RenderViewResult& view) noexcept {
-        const ViewMaterialSupport support = viewMaterialSupport(view);
-        return materials && support.pathCooked && support.deferredSupported &&
-               !view.view.wireframe && (view.volumetricCloudShadow || view.volumetricCloudSkyAo) &&
-               !view.skyLightCapture && !view.reflectionCapture && volumetricCloud_.IsOpen();
-    };
     // 맵 공간 주인 view의 맵(44.5d절 VC4b5b — UE InitVolumetricCloudsForViews가 실시간 sky light
     // capture 앞이다)은 sky light 준비 앞에 만들고 view 루프는 그 결과를 쓴다. 그 view의 View
     // 블록도 여기서 채운다(view 0이면 그림자 pass가 이미 채웠을 수 있다).
     VolumetricCloudShadowOutputs ownerCloudShadows;
     bool ownerViewCommitted = false;
-    if (cloudShadowOwner < views.Size() && cloudShadowMapsDrawn(views[cloudShadowOwner])) {
+    if (cloudShadowOwner < views.Size()) {
         const RenderViewResult& owner = views[cloudShadowOwner];
         auto skyLightBlock = SkyLightConstantBlock(buffers);
         auto ownerBlock = ViewConstantBlock(buffers, cloudShadowOwner);

@@ -900,6 +900,11 @@ TEST(Renderer_VolumetricCloudSkyAoFilterConstants) {
     const double folded = static_cast<double>(constants.skyAoFilter.z) / cosTheta *
                           static_cast<double>(constants.skyAoFilter.y);
     CHECK(ShadowNear(folded, reference, reference * 1e-6));
+    // 해상도 0(맵 없음)은 모두 0이다(0으로 나누지 않는다).
+    const render::VolumetricCloudSkyAoFilterConstants none =
+        render::ComputeVolumetricCloudSkyAoFilterConstants(layer, sky, 0);
+    CHECK(none.skyAoFilter.x == 0.0f && none.skyAoFilter.y == 0.0f && none.skyAoFilter.z == 0.0f &&
+          none.skyAoFilter.w == 0.0f);
 }
 
 TEST(Renderer_SkyLightCloudAoValidation) {

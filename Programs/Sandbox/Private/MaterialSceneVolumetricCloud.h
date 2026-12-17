@@ -84,7 +84,13 @@ enum class VolumetricCloudSceneMode : rocks::uint8 {
     CloudSkyAo,
     CloudSkyAoNoStrength,
     CloudSkyAoOff,
-    CloudSkyAoDisabled
+    CloudSkyAoDisabled,
+    // 장면 CS sky AO 대기 밖(44.5e절 VC5b 리뷰): 대기 밖 run(CloudSkySpace)의 카메라에 해가 구름
+    // 그림자 맵을 만들고(castCloudShadows) sky light가 구름 sky AO를 켠다 — 하늘 PS 직접 ray
+    // march가 공유 slot CloudShadowSampling·CloudSkyAoSampling을 함께 읽고, sky light capture CS가
+    // float4 buffer 0–15칸을 함께 읽는다. 세기 1과 컴포넌트 끔(구름 그림자만)이다.
+    CloudSkyAoSpace,
+    CloudSkyAoSpaceOff
 };
 
 // 장면 CS run 수와 1/2 추적 run 프레임 수(오프셋 넷을 한 바퀴 돈다)다.
@@ -97,7 +103,7 @@ inline constexpr rocks::uint32 VolumetricCloudVertexSceneRunCount = 6;
 // 장면 CS 대기 run 수다(44.5d절 VC4b5).
 inline constexpr rocks::uint32 VolumetricCloudSkySceneRunCount = 3;
 // 장면 CS sky AO run 수다(44.5e절 VC5b).
-inline constexpr rocks::uint32 VolumetricCloudSkyAoSceneRunCount = 4;
+inline constexpr rocks::uint32 VolumetricCloudSkyAoSceneRunCount = 6;
 
 // 가림 상자 중심(cm)과 반 크기(cm)다.
 inline const rocks::Vec3d VolumetricCloudSceneBoxCenter(0.0, 0.0, 50000.0);
@@ -135,6 +141,8 @@ bool VolumetricCloudSceneSky(VolumetricCloudSceneMode mode) noexcept;
 // 0.25 — 128, 세기 0 run은 세기 0, 컴포넌트 끔 run은 끔).
 bool VolumetricCloudSceneSkyCapture(VolumetricCloudSceneMode mode) noexcept;
 bool VolumetricCloudSceneSkyAo(VolumetricCloudSceneMode mode) noexcept;
+// sky AO 대기 밖 run(CloudSkyAoSpace·CloudSkyAoSpaceOff — 해가 구름 그림자 맵도 만든다)인가다.
+bool VolumetricCloudSceneSkyAoSpace(VolumetricCloudSceneMode mode) noexcept;
 rocks::render::RenderSkyLightDesc
 VolumetricCloudSceneSkyLight(VolumetricCloudSceneMode mode) noexcept;
 rocks::uint32 VolumetricCloudSceneSunIndex(VolumetricCloudSceneMode mode) noexcept;
@@ -217,6 +225,8 @@ struct VolumetricCloudSceneReadback {
     rocks::Array<rocks::uint8> skyAoTraced;
     rocks::Array<rocks::uint8> skyAoMap;
     rocks::render::VolumetricCloudShadowMap skyAoSpace;
+    // 렌더러 view의 구름 설정(마지막 프레임 — 맵 공간 대조가 run의 실제 설정을 쓴다)이다.
+    rocks::render::VolumetricCloudSettings cloudSettings;
     // 1/2 추적 run의 프레임별 렌더러 오프셋과 그 프레임의 최종 맵이 추적 맵의 CPU 복제·2×2
     // 축소와 같았는가다.
     rocks::uint32 shadowFrameCount = 0;
