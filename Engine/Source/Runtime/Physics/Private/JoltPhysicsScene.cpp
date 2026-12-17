@@ -1063,6 +1063,51 @@ Result<void> JoltPhysicsScene::ReplaceDeformableVertices(PhysicsBodyHandle body,
     return ApplyShape(slot, Move(values), Move(parts), slot.scale, ShapeChange::Deform);
 }
 
+Result<void> JoltPhysicsScene::ReplaceHeightfield(PhysicsBodyHandle body, ObjectHandle part,
+                                                  usize elementIndex,
+                                                  SharedPtr<HeightfieldData> data) noexcept {
+    AssertNotStepping();
+    if (FindSlot(body) == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    // Release는 실행 중 heightfield를 만들지 않는다(12.5절 — 쿠킹 형상만 쓴다).
+    if constexpr (!RuntimeShapeBuilding) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    BodySlot& slot = slots_[body.index];
+    const usize partIndex = QueryPartIndex(slot, part);
+    if (partIndex == IndexNone) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    const BodyPart& owner = slot.parts[partIndex];
+    if (elementIndex >= owner.count) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const usize index = owner.first + elementIndex;
+    const BodyShapeElement& current = slot.geometry[index];
+    if (current.kind != BodyGeometryKind::Heightfield || !current.heightfield) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // Jolt 형상을 제자리에서 고치지 않고 다시 만든다(12.4절 — compound 자식 경계가 낡고, 제자리
+    // 수정은 질의와 경합한다). data 검사와 Warning은 처음 만들 때와 같은 곳(MakeHeightfield)이
+    // 한다.
+    Array<BodyShapeElement> values(slots_.GetAllocator());
+    Array<BodyPart> parts(slots_.GetAllocator());
+    if (auto copied = CopyParts(slot, IndexNone, nullptr, values, parts); !copied) {
+        return copied;
+    }
+
+    // 쿠킹 형상은 옛 표본이라 뗀다(새 원천으로 만든다).
+    values[index].heightfield = Move(data);
+    values[index].cooked = {};
+    return ApplyShape(slot, Move(values), Move(parts), slot.scale, ShapeChange::Deform);
+}
+
 Result<void> JoltPhysicsScene::CopyParts(const BodySlot& slot, usize skip,
                                          const Span<const BodyShapeElement>* replaceRoot,
                                          Array<BodyShapeElement>& values,
@@ -1138,6 +1183,9 @@ Result<void> JoltPhysicsScene::ApplyShape(BodySlot& slot, Array<BodyShapeElement
 
     const BodyMass bodyMass =
         ComputeBodyMass(shape.Value().inner, elementShapes.View(), parts.View(), scale);
+    // 표면 값 교체는 질량 중심을 옮기지 않는다(아래 Deform 갈래가 constraint frame을 다시 맞추지
+    // 않는 근거 — 메시·heightfield 질량 중심은 늘 0).
+    ROCKS_ASSERT(change != ShapeChange::Deform || bodyMass.shift == slot.massShift);
     JPH::BodyInterface& bodies = system_.GetBodyInterface();
     if (change == ShapeChange::Resize) {
         // UE UpdateBodyScale: 형상을 바꾸고 깨운다(BodyInstance.cpp:2545-2575). Jolt는 Static을
