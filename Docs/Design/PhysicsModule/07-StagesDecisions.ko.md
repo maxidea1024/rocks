@@ -21,11 +21,12 @@
 | PH10 | 접촉 쌍 시작·끝 이벤트(5.4.1절 — Rocks 확장, Sparks Collision hook 요청) — 완료 | PH4 | 5.4.1절 |
 | PH11 | (하위 단계 PH11a·PH11b — 10장) 큰 월드: float·double 위치 build 비용·정밀도 측정(PH11a — 완료, double 채택), double 전환(PH11b — 완료) | PH2 | 10.3–10.6절 |
 | PH12 | (하위 단계 PH12a–PH12c — 11장) 캐릭터 이동(CM13) 접점: 컴포넌트 대상 질의, 묶은 이동 갱신(UE `FScopedMovementUpdate`), base 무시 이동 | PH4, CM13 | 11장 |
-| (후속) | 지형 heightfield(CM18 — 지형 요청 TNR8, 아래 "받은 요청"), 서버 다중 physics system·region 이관(계획 16.5절 — PC07 나머지, 전용 서버 단계), 플랫폼 결정성(PC04·PC08) | | |
+| PH13 | (하위 단계 PH13a–PH13d — 12장) heightfield 형상(지형 CM18 — 지형 요청 TNR8): `HeightfieldData`·원소 종류, Jolt 칸 구멍 수정, 칸 물리 재질·표면 꺼내기, 데이터 바꾸기, 쿠킹. 지형 세션이 구현(사용자 결정 2026-12-17) | PH6(삼각형 메시·쿠킹 형상), PH7b(삼각형 재질 표) | 12.6절 |
+| (후속) | 서버 다중 physics system·region 이관(계획 16.5절 — PC07 나머지, 전용 서버 단계), 플랫폼 결정성(PC04·PC08) | | |
 
-PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1–PH3)](07a-StageDetailsPH1-PH3.ko.md), PH4(7.1.10절 이후)는 [PH4](07b-StageDetailsPH4.ko.md), PH5(7.1.15절 이후)는 [PH5](07c-StageDetailsPH5.ko.md), PH6(7.1.20절 이후)는 [PH6](07d-StageDetailsPH6.ko.md), PH7(7.1.31절)은 [PH7](07e-StageDetailsPH7.ko.md)에 있다. PH8은 설계와 세부를 [8장](08-Constraints.ko.md)에 함께 둔다.
+PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1–PH3)](07a-StageDetailsPH1-PH3.ko.md), PH4(7.1.10절 이후)는 [PH4](07b-StageDetailsPH4.ko.md), PH5(7.1.15절 이후)는 [PH5](07c-StageDetailsPH5.ko.md), PH6(7.1.20절 이후)는 [PH6](07d-StageDetailsPH6.ko.md), PH7(7.1.31절)은 [PH7](07e-StageDetailsPH7.ko.md)에 있다. PH13은 [12장](12-Heightfield.ko.md)에 설계와 세부를 함께 둔다. PH8은 설계와 세부를 [8장](08-Constraints.ko.md)에 함께 둔다.
 
-**받은 요청(접수 전).** 다른 문서가 이 모듈에 보낸 요청을 보낸 쪽이 적어 둔 것이다. 단계 번호·순서·세부 API는 물리 세션이 접수할 때 정하고 이 표의 상태를 고친다(개정 번호도 그때 붙인다).
+**받은 요청.** 다른 문서가 이 모듈에 보낸 요청이다. TNR8은 사용자 결정(2026-12-17)으로 보낸 지형 세션이 직접 구현한다 — 설계는 [12장](12-Heightfield.ko.md) PH13(개정 116). 아래 행은 요청 원문이다.
 
 | 요청 | 보낸 곳 | 내용 | 쓰는 단계 |
 |---|---|---|---|
@@ -99,6 +100,8 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 117(2026-12-17): PH13 설계 리뷰 반영(12.8절 — 데이터 바꾸기는 형상 다시 만들기 `ReplaceHeightfield`, 양자화 범위 uint16 전체 고정, 재질 표 늘 256칸, 양면 태그, Static 전용, 쿠킹 복원 재질, 구멍 수정은 `WalkHeightField` 칸 조건·활성 모서리·`Clone`·직렬화, 표본 채우기는 Jolt 몫).
+- 개정 116(2026-12-17): PH13 heightfield 설계(12장 — 지형 요청 TNR8을 사용자 결정으로 지형 세션이 구현: `HeightfieldData`(UE `uint16` (h − 32768)·칸 재질 255 구멍), 원소 종류 `Heightfield`(회전 없음, body scale은 `ScaledShape`, 양면), Jolt 칸 구멍 Rocks 수정(`mHoleMaterialIndex` — 걷기·삼각형 열거·표면·활성 모서리·직렬화, `PhysicsLibraryPatch` 2), 블록 올림 칸은 구멍, 칸 재질은 삼각형 재질 표 길, 부분 갱신 `UpdateHeightfield`, 쿠킹 `CookHeightfieldShape`·표면 꺼내기, 단계 PH13a–PH13d).
 - 개정 115(2026-12-16): 6.8절 물리 설정에 `maxPhysicsDeltaTime`(1/30, 0.0013–1 — UE `MaxPhysicsDeltaTime`)을 더함(천 시뮬레이션 13.3.2절 CX7b1 hitch 처리).
 - 개정 114(2026-12-15): 개정 113 리뷰 반영(11.3.3절 — body 기준 자세는 `PrimitiveComponent::BodyReferencePose` 재정의, skeletal이 뼈 body 생성·`PushBonesToBodies`·`SyncComponentToRootBody`에서 적는다, `SceneComponent` 기준 필드·통지 때 적기 제거, 시험 9 보강).
 - 개정 113(2026-12-15): PH12b·PH12c 구현 리뷰 반영(11.3절 — 범위 번호, 기록한 body 기준 자세, 끝 처리 전 미룬 목록 꺼냄, `ScopedOverlapDropped`, 시험 12·13. 11.4절 — 놓는 쪽 UE 차이, `IsConvexGeometryKind`, `UsesBoneBodies`, `ComponentQueryTargetMissing`, 저장소 상한 16).
