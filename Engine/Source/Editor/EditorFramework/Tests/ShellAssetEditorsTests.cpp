@@ -9,11 +9,14 @@
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
+#include <EditorFramework/Panels/PanelDrawer.h>
+#include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorFramework/Shell/AssetBrowsingProvider.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorFramework/Shell/ShellMenuNames.h>
+#include <EditorFramework/Shell/ShellPanelIds.h>
 #include <EditorFramework/Style/StrataStyle.h>
 
 #include <Base/Compiler.h>
@@ -26,6 +29,8 @@
 #include <Localization/Loc.h>
 #include <NodeGraph/GraphClone.h>
 #include <TestSupport/Test.h>
+#include <ToolElements/Docking/DockManager.h>
+#include <ToolElements/Drawers/DrawerBar.h>
 #include <ToolElements/Menus/MenuBar.h>
 #include <ToolElements/ToolBars/ToolBar.h>
 #include <ToolElements/ToolBars/ToolBarBlock.h>
@@ -121,6 +126,9 @@ constexpr StringView HostShellWindowSection = "HostShellPanels";
 // 주 창 상태 표시줄 도구 막대에 시험이 더하는 묶음이다(창 상태 표시줄 도구 막대가 같은 메뉴를
 // 쓴다).
 constexpr StringView HostStatusSection = "HostStatus";
+// 서랍이 있는 시험 확장이다(창 서랍 — Content Drawer 자리).
+constexpr StringView HostContentPanelId = "HostContent";
+constexpr StringView HostContentDrawerId = "HostContentDrawer";
 // 창 툴바 공통 블록 수다(Save·Browse).
 constexpr usize AssetEditorToolBarBlocks = 2;
 constexpr Guid HostProbeCommand{0x484F535450524F42ULL, 1};
@@ -130,15 +138,35 @@ ErrorCode HostErrorOf(const Result<T>& result) noexcept {
     return result ? ErrorCode::None : result.Error();
 }
 
-// 넣은 크기로 답하는 가짜 OS 창이다(입력 없음).
+// 넣은 크기로 답하고 넣은 입력을 TakeEvents로 내주는 가짜 OS 창이다.
 class HostFakeWindow final : public platform::Window {
 public:
-    HostFakeWindow(uint32 width, uint32 height, platform::WindowFrame frame) noexcept
-        : width_(width), height_(height), frame_(frame) {
+    HostFakeWindow(Allocator& allocator, uint32 width, uint32 height,
+                   platform::WindowFrame frame) noexcept
+        : pending(allocator), width_(width), height_(height), frame_(frame) {
     }
 
-    void TakeEvents(input::InputQueue&) noexcept override {
+    void TakeEvents(input::InputQueue& queue) noexcept override {
+        for (const input::InputEvent& event : pending) {
+            pushed = queue.Push(event) && pushed;
+        }
+
+        pending.Clear();
     }
+
+    // modifier를 누른 채 key를 누르고 뗀다(다음 Step에 그 창 Application이 받는다).
+    bool PressChord(input::Key modifier, input::Key key) noexcept {
+        return static_cast<bool>(pending.TryPushBack(input::InputEvent::KeyDown(modifier))) &&
+               static_cast<bool>(pending.TryPushBack(input::InputEvent::KeyDown(key))) &&
+               static_cast<bool>(pending.TryPushBack(input::InputEvent::KeyUp(key))) &&
+               static_cast<bool>(pending.TryPushBack(input::InputEvent::KeyUp(modifier)));
+    }
+
+    Array<input::InputEvent> pending;
+    // 큐가 넘치지 않았다.
+    bool pushed = true;
+    // 초점이 있는 창으로 답한다(키 입력 시험).
+    bool focused = false;
 
     bool IsCloseRequested() const noexcept override {
         return false;
@@ -160,7 +188,7 @@ public:
     }
 
     bool HasFocus() const noexcept override {
-        return false;
+        return focused;
     }
 
     bool IsMinimized() const noexcept override {
@@ -383,11 +411,17 @@ AssetKindDesc MakeHostKind(TypeId type, StringView name, AssetOpener open = {}) 
             .lease = {}};
 }
 
-// 가짜 창 공장 기록이다(마지막 창 크기).
+// 패널 내용 기록이다(만든 수 — 서랍 내용).
+struct HostPanelLog {
+    int made = 0;
+};
+
+// 가짜 창 공장 기록이다(마지막 창 크기와 그 창 — 창 집합이 쥔다).
 struct HostWindowLog {
     int made = 0;
     uint32 width = 0;
     uint32 height = 0;
+    HostFakeWindow* last = nullptr;
 };
 
 // 시험 장면이다: 에셋 세션(세 에셋), 레벨 세션·셸 에셋 편집, 셸 명령 셋, 메뉴 등록부(주 창
@@ -408,6 +442,8 @@ struct HostBench {
         if (host) {
             host->Detach();
         }
+
+        extensions.Detach();
     }
 
     EditorLevelSessionConfig LevelConfig() noexcept {
@@ -536,8 +572,9 @@ struct HostBench {
         }
 
         auto mainContent = SharedPtr<ui::Frame>::TryMake(env.allocator, env.allocator);
-        auto mainWindow = UniquePtr<HostFakeWindow>::TryMake(
-            env.allocator, HostWindowFallback, HostWindowFallback, platform::WindowFrame::System);
+        auto mainWindow =
+            UniquePtr<HostFakeWindow>::TryMake(env.allocator, env.allocator, HostWindowFallback,
+                                               HostWindowFallback, platform::WindowFrame::System);
         if (!mainContent || !mainWindow) {
             return false;
         }
@@ -565,8 +602,8 @@ struct HostBench {
                     return Result<UniquePtr<platform::Window>>::Failure(ErrorCode::Unsupported);
                 }
 
-                auto window = UniquePtr<HostFakeWindow>::TryMake(allocator, desc.width, desc.height,
-                                                                 desc.frame);
+                auto window = UniquePtr<HostFakeWindow>::TryMake(allocator, allocator, desc.width,
+                                                                 desc.height, desc.frame);
                 if (!window) {
                     return Result<UniquePtr<platform::Window>>::Failure(window.Error());
                 }
@@ -574,6 +611,7 @@ struct HostBench {
                 ++log->made;
                 log->width = desc.width;
                 log->height = desc.height;
+                log->last = window.Value().Get();
                 return Result<UniquePtr<platform::Window>>::Success(
                     UniquePtr<platform::Window>(Move(window.Value())));
             }));
@@ -594,8 +632,77 @@ struct HostBench {
         }
 
         resources = Move(madeResources.Value());
+        if (!StartPanels()) {
+            return false;
+        }
+
         return host->RegisterMenus() &&
-               host->Attach(windows, *primary.Value(), {}, kinds, *resources, &progress);
+               host->Attach(windows, *primary.Value(), {}, kinds,
+                            {.resources = resources.Get(),
+                             .progress = &progress,
+                             .panels = drawerServices ? panels.Get() : nullptr,
+                             .mainFrame = drawerServices ? &sets.MainFrame() : nullptr});
+    }
+
+    // 주 독 영역·패널 등록부(Output Log 패널)와 서랍이 있는 확장(Content Drawer — 창 서랍 시험)을
+    // 올린다(확장 등록부 Attach — 주 창 서랍 자리 없음).
+    bool StartPanels() noexcept {
+        auto madeArea = SharedPtr<ui::DockManager>::TryMake(env.allocator, env.allocator);
+        if (!madeArea) {
+            return false;
+        }
+
+        area = Move(madeArea.Value());
+        Allocator* labels = &env.allocator;
+        SharedPtr<ui::TextShaper> labelShaper = shaper;
+        auto madePanels = UniquePtr<editor::PanelRegistry>::TryMake(
+            env.allocator, env.allocator, *area,
+            PanelLabelFactory::CreateLambda(
+                [labels, labelShaper](const Text& text, const ui::FontStyle& style) noexcept {
+                    return ui::MakeStyledLabel(*labels, labelShaper, text, style);
+                }));
+        if (!madePanels) {
+            return false;
+        }
+
+        panels = Move(madePanels.Value());
+        HostPanelLog* made = &panelLog;
+        const auto content =
+            [made](const editor::PanelContext& context) noexcept -> Result<SharedPtr<ui::Element>> {
+            ++made->made;
+            auto frame = SharedPtr<ui::Frame>::TryMake(context.allocator, context.allocator);
+            if (!frame) {
+                return Result<SharedPtr<ui::Element>>::Failure(frame.Error());
+            }
+
+            return Result<SharedPtr<ui::Element>>::Success(SharedPtr<ui::Element>(frame.Value()));
+        };
+
+        if (!panels->Register(
+                {.id = editor::ShellOutputLogPanelId,
+                 .displayName = Invariant("Output Log"),
+                 .owner = "HostShell",
+                 .makeContent = editor::PanelContentFactory::CreateLambda(content)})) {
+            return false;
+        }
+
+        auto drawer = extensions.RegisterPanel(
+            {.panel = {.id = HostContentPanelId,
+                       .displayName = Invariant("Content"),
+                       .owner = "HostModule",
+                       .makeContent = editor::PanelContentFactory::CreateLambda(content)},
+             .openOnRegister = false,
+             .drawer = {.id = HostContentDrawerId,
+                        .buttonText = Invariant("Content Drawer"),
+                        .order = editor::PanelDrawerOrderContent,
+                        .revealsAssets = true}});
+        if (!drawer) {
+            return false;
+        }
+
+        drawerToken = Move(drawer.Value());
+        extensions.Attach(*panels, nullptr);
+        return true;
     }
 
     bool RegisterGraphEditor() noexcept {
@@ -665,9 +772,16 @@ struct HostBench {
     SharedPtr<ui::StyleRegistry> styleRegistry;
     SharedPtr<ui::StyleSet> strataStyles;
     UniquePtr<ShellResources> resources;
+    // 주 독 영역·패널 등록부다(창 서랍 패널 내용 — 확장 등록부가 Detach까지 가리킨다).
+    SharedPtr<ui::DockManager> area;
+    UniquePtr<editor::PanelRegistry> panels;
+    HostPanelLog panelLog;
+    // 거짓이면 host에 서랍 재료(패널 등록부·MainFrame 셋)를 넘기지 않는다(Start 전에 정한다).
+    bool drawerServices = true;
     // 확장 등록은 host보다 먼저 놓는다(멤버 역순 — host가 마지막 멤버라 먼저 부서진다).
     ShellExtensionToken detailsToken;
     ShellExtensionToken editorToken;
+    ShellExtensionToken drawerToken;
     UniquePtr<ShellAssetEditors> host;
 };
 
@@ -1064,6 +1178,118 @@ TEST(AssetEditorHost_ToolBarCommonActions) {
     CHECK(rebuilt.BlockAt(AssetEditorToolBarBlocks)->kind == ui::ToolBarBlockKind::Separator);
     CHECK(rebuilt.BlockAt(AssetEditorToolBarBlocks + 1)->command == HostProbeCommand);
     owner.Value().Reset();
+}
+
+// 창마다 서랍(ME1b3a 세부 2·3·4): 창 서랍 줄에 확장 서랍(Content Drawer)과 Output Log가 상태 글
+// 앞에 있고, 그 창의 Ctrl+Space·Alt+~가 그 창 서랍만 연다. 에셋 창은 찾아가기 대체를 바꾸지 않는다.
+// 창을 닫으면 확장 서랍 자리가 빠지고 서랍 내용을 놓으며, 확장을 풀면 남은 창 서랍에서도 빠진다.
+TEST(AssetEditorHost_WindowDrawers) {
+    HostBench bench;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    // 주 창 몫의 대체 보이기다(에셋 창이 바꾸지 않는다).
+    int fallbacks = 0;
+    int* counted = &fallbacks;
+    bench.browsing.SetFallbackRevealer(
+        editor::ShellAssetBrowsing::FallbackRevealer::CreateLambda([counted]() noexcept {
+            ++*counted;
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }));
+    CHECK(bench.extensions.DrawerHostCount() == 0);
+    REQUIRE(host.Open(FixedId(GraphHostId)));
+    HostFakeWindow* graphWindow = bench.windowLog.last;
+    REQUIRE(host.Open(FixedId(PlainHostId)));
+    editor::ShellDrawers* graph = host.FindDrawers(FixedId(GraphHostId));
+    editor::ShellDrawers* plain = host.FindDrawers(FixedId(PlainHostId));
+    REQUIRE(graphWindow != nullptr && graph != nullptr && plain != nullptr);
+    CHECK(graph->Bar().DrawerCount() == 2 && plain->Bar().DrawerCount() == 2);
+    CHECK(graph->Bar().FindButton(HostContentDrawerId) != nullptr);
+    CHECK(graph->Bar().FindButton(editor::OutputLogDrawerId) != nullptr);
+    CHECK(graph->AssetsDrawer() == HostContentDrawerId);
+    CHECK(bench.extensions.DrawerHostCount() == 2);
+
+    // 상태 표시줄 서랍 줄은 상태 글 앞이다(배치 뒤 왼쪽 끝을 비교한다).
+    const editor::ShellStatusBar* status = host.FindStatusBar(FixedId(GraphHostId));
+    REQUIRE(status != nullptr && status->statusText != nullptr);
+    CHECK(graph->Bar().IsWithin(*status->root));
+    REQUIRE(bench.windows.Step());
+    auto barBounds = graph->Bar().GetGeometry().WindowBounds();
+    auto textBounds = status->statusText->GetGeometry().WindowBounds();
+    REQUIRE(barBounds && textBounds);
+    CHECK(barBounds.Value().max.x <= textBounds.Value().min.x);
+
+    // 그 창 단축키가 그 창 서랍만 연다(Ctrl+Space Content Drawer, Alt+~ Output Log).
+    graphWindow->focused = true;
+    REQUIRE(graphWindow->PressChord(input::Key::LeftControl, input::Key::Space));
+    REQUIRE(bench.windows.Step());
+    CHECK(graphWindow->pushed);
+    CHECK(graph->Bar().IsOpen(HostContentDrawerId));
+    CHECK(plain->Bar().OpenedId().IsEmpty());
+    CHECK(bench.panelLog.made == 1);
+    REQUIRE(graphWindow->PressChord(input::Key::LeftAlt, input::Key::Grave));
+    REQUIRE(bench.windows.Step());
+    CHECK(graph->Bar().IsOpen(editor::OutputLogDrawerId));
+    CHECK(plain->Bar().OpenedId().IsEmpty());
+    CHECK(bench.panelLog.made == 2);
+
+    // 창을 닫으면 그 자리가 빠지고 서랍 내용을 놓는다(확장을 풀어도 닫힌 창 자리를 부르지 않는다).
+    WeakPtr<ui::Element> content(graph->PanelContent(HostContentDrawerId));
+    REQUIRE(content.Lock());
+    REQUIRE(host.Close(FixedId(GraphHostId)));
+    REQUIRE(bench.windows.Step());
+    CHECK(host.FindDrawers(FixedId(GraphHostId)) == nullptr);
+    CHECK(bench.extensions.DrawerHostCount() == 1);
+    CHECK(!content.Lock());
+    bench.drawerToken.Reset();
+    CHECK(plain->Bar().DrawerCount() == 1);
+    CHECK(plain->AssetsDrawer().IsEmpty());
+
+    // 찾아가기 대체는 주 창 것 그대로다(브라우저가 없으면 그것을 부른다).
+    REQUIRE(host.Close(FixedId(PlainHostId)));
+    REQUIRE(bench.windows.Step());
+    bench.browsing.RemoveProvider(bench.provider);
+    CHECK(!bench.browsing.ShowAsset(FixedId(PlainHostId)));
+    CHECK(fallbacks == 1);
+    bench.browsing.SetFallbackRevealer({});
+}
+
+// 서랍 재료(ME1b3a 세부 5): 패널 등록부·MainFrame 셋이 둘 다 없으면 서랍 줄 없이 열고(자리도 붙지
+// 않는다), 하나만 있으면 Attach가 InvalidArgument다.
+TEST(AssetEditorHost_WindowWithoutDrawers) {
+    HostBench bench;
+    bench.drawerServices = false;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    REQUIRE(host.Open(FixedId(PlainHostId)));
+    CHECK(host.FindDrawers(FixedId(PlainHostId)) == nullptr);
+    CHECK(bench.extensions.DrawerHostCount() == 0);
+    const editor::ShellStatusBar* status = host.FindStatusBar(FixedId(PlainHostId));
+    CHECK(status != nullptr && status->statusText != nullptr);
+
+    ShellAssetEditors other(bench.env.allocator, *bench.editing, bench.extensions, bench.menus,
+                            bench.makeLabel, bench.sets.Generic(), bench.sets.AssetEditor(),
+                            bench.commands.Bindings(), bench.shaper, &bench.browsing, true);
+    ui::UiWindow* primary = bench.windows.Primary();
+    REQUIRE(primary != nullptr);
+    CHECK(HostErrorOf(other.Attach(bench.windows, *primary, {}, bench.kinds,
+                                   {.resources = bench.resources.Get(),
+                                    .panels = bench.panels.Get()})) == ErrorCode::InvalidArgument);
+}
+
+// 셸 끝 순서(ME1b3a 세부 1·4): 확장 Detach가 host Detach보다 먼저다 — 창 서랍에서 확장 서랍이
+// 빠지고 자리 목록이 비며, 그 뒤 host Detach가 창을 닫는다.
+TEST(AssetEditorHost_ExtensionsDetachFirst) {
+    HostBench bench;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    REQUIRE(host.Open(FixedId(GraphHostId)));
+    editor::ShellDrawers* drawers = host.FindDrawers(FixedId(GraphHostId));
+    REQUIRE(drawers != nullptr && drawers->Bar().DrawerCount() == 2);
+    bench.extensions.Detach();
+    CHECK(drawers->Bar().DrawerCount() == 1 && drawers->AssetsDrawer().IsEmpty());
+    CHECK(bench.extensions.DrawerHostCount() == 0);
+    host.Detach();
+    CHECK(host.Count() == 0);
 }
 
 // 상태 표시줄(ME1b2b 세부 4·5): 상태 글 "Ready", 상태 표시줄 도구 막대(주 창과 같은 메뉴), 진행

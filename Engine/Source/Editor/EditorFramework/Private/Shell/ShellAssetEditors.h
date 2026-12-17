@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ShellDrawers.h"
 #include "ShellMenuBar.h"
 #include "ShellMenuToolBar.h"
 #include "ShellResources.h"
@@ -30,6 +31,7 @@ namespace rocks::ui {
 class BindingManager;
 class CommandList;
 class CommandSet;
+class DrawerBar;
 class Element;
 class MessageDialog;
 class Overlay;
@@ -44,6 +46,7 @@ namespace rocks::editor {
 class AssetDocument;
 class AssetKindRegistry;
 class MenuRegistry;
+class PanelRegistry;
 class ShellAssetBrowsing;
 class ShellAssetEditing;
 class ShellExtensions;
@@ -65,7 +68,8 @@ inline constexpr uint32 GenericAssetEditorHeight = 640;
 //   AssetOpener 계약). 등록 공장이 실패하면 기본 공장으로 넘어가지 않는다(MED12).
 // - 창 틀: 제목 막대 왼쪽 메뉴 막대(`AssetEditor.<name>.MainMenu` — 창마다 ShellMenuBar), 툴바 줄
 //   (`AssetEditor.<name>.ToolBar` — 부모 `AssetEditor.DefaultToolBar`의 CommonActions가 먼저),
-//   내용, 상태 표시줄(상태 글·상태 표시줄 도구 막대·진행 영역 — 주 창과 같은 구성, ME1b2b).
+//   내용, 상태 표시줄(서랍 줄·상태 글·상태 표시줄 도구 막대·진행 영역 — 주 창과 같은 구성,
+//   ME1b2b·ME1b3a). 창마다 서랍(Output Log·확장 서랍, Ctrl+Space·Alt+~)이 있다.
 // - 제목: 에셋 이름, dirty면 "*"(Tick이 바뀔 때만 고친다).
 // - 명령: 창마다 Undo·Redo(Strata.Generic — 레벨 세션 편집 명령에 그 문서 header), Save·Browse to
 //   Asset(Strata.AssetEditor), 공장의 창 명령 목록.
@@ -77,7 +81,9 @@ inline constexpr uint32 GenericAssetEditorHeight = 640;
 //                                  shellCommands.Generic(), shellCommands.AssetEditor(),
 //                                  commands.Bindings(), shaper, &assetBrowsing, headless);
 //   (void)assetEditors.RegisterMenus();
-//   (void)assetEditors.Attach(windows, *primary, content.root, kinds, resources, &progress);
+//   (void)assetEditors.Attach(windows, *primary, content.root, kinds,
+//                             {.resources = &resources, .progress = &progress, .panels = &panels,
+//                              .mainFrame = &shellCommands.MainFrame()});
 //   ROCKS_ON_SCOPE_EXIT { assetEditors.Detach(); };   // 창 집합·에셋 편집 세션보다 먼저
 //   ... 프레임 갱신: assetEditors.Tick();
 //
@@ -112,15 +118,25 @@ public:
     // AlreadyExists, 나머지는 등록부 오류다(실패하면 더한 것을 모두 뺀다).
     Result<void> RegisterMenus() noexcept;
 
-    // 창 집합·owner 주 창·대화상자 기준(주 창 내용)을 달고 대체 여는 쪽을 건다. resources는 창
-    // 상태 표시줄 모양(StrataStyle), progress는 창 진행 영역을 갱신할 진행 소비자다(null이면 영역은
-    // 접힌 채 — ME1b2b 세부 7). 둘 다 Detach까지 산다. 상태 표시줄 도구 막대 메뉴
-    // `Shell.StatusBar.ToolBar`는 Attach 전부터 Detach 뒤까지 등록돼 있다(없으면 창 열기가
-    // NotFound). 편집 세션이 시작되지 않았으면 NotReady(대체 여는 쪽 없음). 오류: 두 번째 호출
-    // AlreadyExists, listener·여는 쪽 걸기의 오류(건 것은 되돌린다).
+    // 창 틀 재료다(MaterialEditor 5.7절 ME1b2b 세부 7·ME1b3a 세부 5). resources는 창 상태 표시줄
+    // 모양(StrataStyle — 필수), progress는 창 진행 영역을 갱신할 진행 소비자(null이면 영역은 접힌
+    // 채), panels·mainFrame은 창 서랍(패널 내용·Dock in Layout·Ctrl+Space·Alt+~ — 둘 다 null이면
+    // 서랍 줄 없이 연다, 하나만 null이면 Attach가 InvalidArgument)이다. 모두 Detach까지 산다.
+    struct Services {
+        const ShellResources* resources = nullptr;
+        ShellProgress* progress = nullptr;
+        PanelRegistry* panels = nullptr;
+        const ui::CommandSet* mainFrame = nullptr;
+    };
+
+    // 창 집합·owner 주 창·대화상자 기준(주 창 내용)·창 틀 재료를 달고 대체 여는 쪽을 건다. 상태
+    // 표시줄 도구 막대 메뉴 `Shell.StatusBar.ToolBar`는 Attach 전부터 Detach 뒤까지 등록돼
+    // 있다(없으면 창 열기가 NotFound). 편집 세션이 시작되지 않았으면 NotReady(대체 여는 쪽 없음).
+    // 오류: resources null InvalidArgument, 두 번째 호출 AlreadyExists, listener·여는 쪽 걸기의
+    // 오류(건 것은 되돌린다).
     Result<void> Attach(ui::UiWindowSet& windows, ui::UiWindow& primary,
                         const SharedPtr<ui::Element>& anchor, AssetKindRegistry& kinds,
-                        const ShellResources& resources, ShellProgress* progress) noexcept;
+                        const Services& services) noexcept;
 
     // 열린 창의 내용을 놓고 문서를 닫고 집합·여는 쪽에서 떼며 편집기 메뉴를 놓는다(창은 집합이
     // 닫는다 — 그 뒤 프레임 없이 부서진다). 붙지 않았으면 메뉴만 놓는다.
@@ -158,6 +174,8 @@ public:
     ShellMenuToolBar* FindToolBar(AssetId id) const noexcept;
     const ShellStatusBar* FindStatusBar(AssetId id) const noexcept;
     ShellMenuToolBar* FindStatusToolBar(AssetId id) const noexcept;
+    // id 창의 서랍이다(없거나 서랍 재료가 없으면 null — 시험·self-test).
+    ShellDrawers* FindDrawers(AssetId id) const noexcept;
     // 메뉴를 등록해 둔 편집기 수다(시험 — 기본 공장 포함).
     usize EditorMenuCount() const noexcept {
         return editorMenus_.Size();
@@ -205,6 +223,10 @@ private:
         UniquePtr<ShellMenuToolBar> statusToolBar;
         // 진행 영역을 진행 소비자에 달았다.
         bool progressAdded = false;
+        // 창 서랍이다(서랍 줄·서랍 — ME1b3a 세부 3, 재료가 없으면 null). 확장 서랍 자리로 붙었다.
+        SharedPtr<ui::DrawerBar> drawerBar;
+        UniquePtr<ShellDrawers> drawers;
+        bool drawerHostAttached = false;
         // 마지막으로 건 제목 글자다.
         String title;
         bool closing = false;
@@ -247,8 +269,9 @@ private:
     Result<SharedPtr<ui::Element>> MakeWindowFrame(Entry& entry) noexcept;
     // 창을 더한 뒤 그 창 Application으로 툴바 둘을 짓고 진행 영역을 진행 소비자에 단다.
     Result<void> BuildWindowBars(Entry& entry) noexcept;
-    // 진행 소비자에서 창 진행 영역을 뗀다(창 빠짐·되돌림).
-    void RemoveProgressArea(Entry& entry) noexcept;
+    // 진행 소비자에서 창 진행 영역을 떼고 확장 서랍 자리를 뗀다(창 빠짐·Detach·되돌림 — entry를
+    // 부수기 전).
+    void DetachWindowServices(Entry& entry) noexcept;
     // 창에 단 명령 목록을 뗀다(Detach — 창 명령이 이 객체를 부르지 않게).
     void RemoveWindowCommands(Entry& entry) noexcept;
     Entry* FindEntry(AssetId id) const noexcept;
@@ -279,9 +302,8 @@ private:
     Array<UniquePtr<EditorMenus>> editorMenus_;
     // Attach가 받은 종류 등록부다(에셋 칸 메뉴 Edit — Detach까지).
     AssetKindRegistry* kinds_ = nullptr;
-    // Attach가 받은 상태 표시줄 모양·진행 소비자다(Detach까지).
-    const ShellResources* resources_ = nullptr;
-    ShellProgress* progress_ = nullptr;
+    // Attach가 받은 창 틀 재료다(Detach까지).
+    Services services_{};
     ui::UiWindowSet* windows_ = nullptr;
     ui::UiWindow* primary_ = nullptr;
     SharedPtr<ui::Element> anchor_;

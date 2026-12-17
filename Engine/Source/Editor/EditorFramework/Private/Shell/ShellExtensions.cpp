@@ -7,7 +7,7 @@ namespace rocks::editor {
 
 ShellExtensions::ShellExtensions(Allocator& allocator) noexcept
     : allocator_(allocator), entries_(allocator), pages_(allocator), galleryListeners_(allocator),
-      editors_(allocator), preSaveHooks_(allocator), preSaves_(allocator) {
+      drawerHosts_(allocator), editors_(allocator), preSaveHooks_(allocator), preSaves_(allocator) {
 }
 
 ShellExtensions::~ShellExtensions() noexcept {
@@ -105,7 +105,7 @@ Result<ShellExtensionToken> ShellExtensions::RegisterPanel(PanelExtension&& exte
         }
     }
 
-    auto made = UniquePtr<Entry>::TryMake(allocator_);
+    auto made = UniquePtr<Entry>::TryMake(allocator_, allocator_);
     if (!made) {
         return Result<ShellExtensionToken>::Failure(made.Error());
     }
@@ -157,7 +157,7 @@ Result<void> ShellExtensions::Publish(Entry& entry) noexcept {
     // 등록부 항목이 이 확장 것이다(뺄 때 이 표지가 있는 것만 등록부에서 뺀다 — 같은 id의 셸 패널을
     // 건드리지 않는다).
     entry.published = true;
-    AddDrawer(entry);
+    AddDrawers(entry);
     // 열지 않는 확장은 등록만 한다(Window 메뉴로 연다 — 22.4절 4). placement가 있으면 그 자리가
     // 닫힌 자리다(UE 기본 배치의 ClosedTab — 20.12절 STD168). 없으면 열 때 새 창이다.
     if (!entry.extension.openOnRegister) {
@@ -200,13 +200,28 @@ Result<void> ShellExtensions::Publish(Entry& entry) noexcept {
     return Result<void>::Success();
 }
 
-void ShellExtensions::AddDrawer(Entry& entry) noexcept {
+void ShellExtensions::AddDrawer(Entry& entry, PanelDrawerHost& host) noexcept {
     PanelDrawer& drawer = entry.extension.drawer;
-    if (drawers_ == nullptr || drawer.id.IsEmpty() || entry.drawerAdded) {
+    if (drawer.id.IsEmpty()) {
         return;
     }
 
-    if (auto added = drawers_->AddPanelDrawer(entry.extension.panel.id, drawer); !added) {
+    for (const PanelDrawerHost* added : entry.drawerHosts) {
+        if (added == &host) {
+            return;
+        }
+    }
+
+    if (auto reserved = entry.drawerHosts.TryReserve(entry.drawerHosts.Size() + 1); !reserved) {
+        Log::Error(
+            LogEditorFramework,
+            "Panel extension '{Panel}' drawer '{Drawer}' could not be tracked ({Error}); the "
+            "drawer is not added",
+            entry.extension.panel.id, drawer.id, ErrorCodeName(reserved.Error()));
+        return;
+    }
+
+    if (auto added = host.AddPanelDrawer(entry.extension.panel.id, drawer); !added) {
         Log::Error(LogEditorFramework,
                    "Panel extension '{Panel}' drawer '{Drawer}' could not be added ({Error}); the "
                    "panel opens only in the layout",
@@ -214,20 +229,92 @@ void ShellExtensions::AddDrawer(Entry& entry) noexcept {
         return;
     }
 
-    entry.drawerAdded = true;
+    // 위에서 자리를 잡았다(실패하지 않는다).
+    (void)entry.drawerHosts.TryPushBack(&host);
 }
 
-void ShellExtensions::RemoveDrawer(Entry& entry) noexcept {
-    if (drawers_ != nullptr && entry.drawerAdded) {
-        drawers_->RemovePanelDrawer(entry.extension.drawer.id);
+void ShellExtensions::RemoveDrawer(Entry& entry, PanelDrawerHost& host) noexcept {
+    for (usize at = 0; at < entry.drawerHosts.Size(); ++at) {
+        if (entry.drawerHosts[at] == &host) {
+            // 목록에서 먼저 뺀 뒤 자리를 부른다(서랍 내용 — 모듈 코드 — 가 부서지는 동안 목록이
+            // 바뀌어도 낡은 번호를 쓰지 않게).
+            (void)entry.drawerHosts.TryRemoveAt(at);
+            host.RemovePanelDrawer(entry.extension.drawer.id);
+            return;
+        }
+    }
+}
+
+void ShellExtensions::AddDrawers(Entry& entry) noexcept {
+    for (PanelDrawerHost* host : drawerHosts_) {
+        AddDrawer(entry, *host);
+    }
+}
+
+void ShellExtensions::RemoveDrawers(Entry& entry) noexcept {
+    while (!entry.drawerHosts.IsEmpty()) {
+        RemoveDrawer(entry, *entry.drawerHosts[entry.drawerHosts.Size() - 1]);
+    }
+}
+
+Result<void> ShellExtensions::AttachDrawerHost(PanelDrawerHost& host) noexcept {
+    for (const PanelDrawerHost* attached : drawerHosts_) {
+        if (attached == &host) {
+            return Result<void>::Failure(ErrorCode::AlreadyExists);
+        }
     }
 
-    entry.drawerAdded = false;
+    if (auto pushed = drawerHosts_.TryPushBack(&host); !pushed) {
+        return pushed;
+    }
+
+    // 올라간 확장만 단다(아직 올라가지 않은 확장은 Publish가 단다).
+    for (const UniquePtr<Entry>& entry : entries_) {
+        if (entry->published) {
+            AddDrawer(*entry, host);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void ShellExtensions::DetachDrawerHost(PanelDrawerHost& host) noexcept {
+    for (usize at = 0; at < drawerHosts_.Size(); ++at) {
+        if (drawerHosts_[at] != &host) {
+            continue;
+        }
+
+        // 목록에서 먼저 빼고 확장마다 뗀다(번호로 돈다 — 떼는 동안 확장 목록이 바뀌어도 된다).
+        (void)drawerHosts_.TryRemoveAt(at);
+        for (usize index = 0; index < entries_.Size(); ++index) {
+            RemoveDrawer(*entries_[index], host);
+        }
+
+        return;
+    }
 }
 
 void ShellExtensions::Attach(PanelRegistry& panels, PanelDrawerHost* drawers) noexcept {
     panels_ = &panels;
-    drawers_ = drawers;
+    // 주 창 자리는 목록의 첫 자리다(에셋 편집기 창 자리는 뒤에 붙는다 — 이미 목록에 있으면 첫
+    // 자리로 옮긴다).
+    if (drawers != nullptr) {
+        for (usize at = 0; at < drawerHosts_.Size(); ++at) {
+            if (drawerHosts_[at] == drawers) {
+                (void)drawerHosts_.TryRemoveAt(at);
+                break;
+            }
+        }
+
+        // 뺀 자리가 있으면 용량이 남아 실패하지 않는다.
+        if (auto inserted = drawerHosts_.TryInsert(drawers, 0); !inserted) {
+            Log::Error(LogEditorFramework,
+                       "The main window drawer host could not be attached ({Error}); extension "
+                       "drawers are not shown",
+                       ErrorCodeName(inserted.Error()));
+        }
+    }
+
     // 등록 순서가 아니라 배치 기준 순서로 올린다(22장 22.4절 4): relativeTo가 아직 올리지 않은 다른
     // 확장이면 그 뒤다(모듈 시작 순서가 바뀌어도 같은 배치 — UE 선언형 FLayout). 실패 원인은
     // Publish가 Error로 남겼다 — 그 확장만 빠진다.
@@ -306,12 +393,12 @@ bool ShellExtensions::InPendingPlacementCycle(const Entry& entry) const noexcept
 
 void ShellExtensions::Detach() noexcept {
     for (const UniquePtr<Entry>& entry : entries_) {
-        RemoveDrawer(*entry);
+        RemoveDrawers(*entry);
         entry->published = false;
     }
 
     panels_ = nullptr;
-    drawers_ = nullptr;
+    drawerHosts_.Clear();
     restart_ = RestartAction{};
 }
 
@@ -632,8 +719,8 @@ void ShellExtensions::Release(uint64 handle) noexcept {
             continue;
         }
 
-        // 서랍 내용(모듈 코드)을 먼저 놓는다.
-        RemoveDrawer(*entries_[at]);
+        // 서랍 내용(모듈 코드)을 모든 자리에서 먼저 놓는다.
+        RemoveDrawers(*entries_[at]);
         if (panels_ != nullptr && entries_[at]->published) {
             if (auto removed = panels_->Unregister(entries_[at]->extension.panel.id);
                 !removed && removed.Error() != ErrorCode::NotFound) {

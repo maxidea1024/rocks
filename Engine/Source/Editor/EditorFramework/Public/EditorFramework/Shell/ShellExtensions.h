@@ -135,10 +135,31 @@ public:
     // 기준 순이다(relativeTo가 다른 확장이면 그 확장 뒤 — 모듈 시작 순서와 무관, 순환이면 등록이
     // 가장 앞선 하나를 올려 끊는다). 등록 실패는 Error와 그 확장만 빠진다(나머지는 계속). 배치
     // 자리(relativeTo)가 열려 있지 않으면 Warning과 따로 연다. drawers가 있으면 서랍이 있는 확장의
-    // 서랍을 단다(실패는 Error — 패널은 남는다). panels·drawers는 Detach까지 산다.
+    // 서랍을 단다(실패는 Error — 패널은 남는다). drawers는 서랍 자리 목록의 첫 자리다(주 창 — 이미
+    // AttachDrawerHost로 붙었으면 첫 자리로 옮긴다). panels·drawers는 Detach까지 산다.
     void Attach(PanelRegistry& panels, PanelDrawerHost* drawers = nullptr) noexcept;
 
-    // 셸 실행이 끝날 때 서랍을 떼고 등록부·재시작 동작과 끊는다(등록부보다 먼저).
+    // 서랍 자리 목록의 index 번째 자리다(시험 — 범위 밖이면 null).
+    const PanelDrawerHost* DrawerHostAt(usize index) const noexcept {
+        return index < drawerHosts_.Size() ? drawerHosts_[index] : nullptr;
+    }
+
+    // 서랍 자리를 더한다(Docs/Design/MaterialEditor 5.7절 ME1b3a 세부 1 — 에셋 편집기 창 서랍).
+    // 올라간 확장의 서랍을 모두 달고(실패는 그 서랍만 Error), 뒤에 올라가는 확장도 단다. 확장을
+    // 풀면 모든 자리에서 뗀다. host는 DetachDrawerHost나 Detach까지 산다. 오류: 같은 자리 두 번
+    // AlreadyExists, 할당 실패.
+    Result<void> AttachDrawerHost(PanelDrawerHost& host) noexcept;
+    // 자리에서 확장 서랍을 모두 떼고 목록에서 뺀다. 목록에 없으면 아무것도 하지 않는다(Detach가
+    // 목록을 비운 뒤 — 셸 끝에는 확장 Detach가 창보다 먼저다).
+    void DetachDrawerHost(PanelDrawerHost& host) noexcept;
+
+    // 붙은 서랍 자리 수다(주 창 포함 — 시험·self-test).
+    usize DrawerHostCount() const noexcept {
+        return drawerHosts_.Size();
+    }
+
+    // 셸 실행이 끝날 때 모든 자리에서 서랍을 떼고(자리 목록을 비운다) 등록부·재시작 동작과
+    // 끊는다(등록부보다 먼저).
     void Detach() noexcept;
 
     // 셸 self-test: 확장 패널마다 기본 배치 자리(Center면 relativeTo와 같은 탭 묶음)에 있는지 보고,
@@ -279,13 +300,16 @@ private:
     friend class ShellExtensionToken;
 
     struct Entry {
+        explicit Entry(Allocator& allocator) noexcept : drawerHosts(allocator) {
+        }
+
         uint64 handle = 0;
         PanelExtension extension;
         // 패널 등록부에 이 확장으로 올라갔는지다(Attach에서 등록이 실패한 확장 — 셸 패널과 같은 id
         // — 은 거짓이라 놓아도 등록부를 건드리지 않는다).
         bool published = false;
-        // 서랍 자리에 이 확장의 서랍을 달았는지다.
-        bool drawerAdded = false;
+        // 이 확장의 서랍을 단 자리들이다(MaterialEditor 5.7절 ME1b3a 세부 1).
+        Array<PanelDrawerHost*> drawerHosts;
         // Attach가 아직 올리지 않았는지다(배치 기준 순서 — 22장 22.4절 4).
         bool attachPending = false;
     };
@@ -328,9 +352,12 @@ private:
     const Entry* PendingTargetOf(const Entry& entry) const noexcept;
     // 기다리는 기준을 따라가면 entry로 돌아오는지다(배치 순환 — Attach가 하나씩 끊는다).
     bool InPendingPlacementCycle(const Entry& entry) const noexcept;
-    // entry의 서랍을 drawers_에 단다·뗀다(서랍이 없거나 자리가 없으면 아무것도 하지 않는다).
-    void AddDrawer(Entry& entry) noexcept;
-    void RemoveDrawer(Entry& entry) noexcept;
+    // entry의 서랍을 host에 단다·뗀다(서랍이 없거나 이미 달았거나 달지 않았으면 아무것도 하지
+    // 않는다). AddDrawers·RemoveDrawers는 모든 자리다.
+    void AddDrawer(Entry& entry, PanelDrawerHost& host) noexcept;
+    void RemoveDrawer(Entry& entry, PanelDrawerHost& host) noexcept;
+    void AddDrawers(Entry& entry) noexcept;
+    void RemoveDrawers(Entry& entry) noexcept;
     // 닫혀 있는 entry 패널을 등록부로 열어(닫힌 자리나 새 창) selfCheck를 부른 뒤
     // 닫는다(self-test).
     bool CheckClosedExtension(const Entry& entry, const PanelSelfCheckContext& context) noexcept;
@@ -341,7 +368,8 @@ private:
     Array<UniquePtr<PageEntry>> pages_;
     Array<ShellGalleryListener*> galleryListeners_;
     PanelRegistry* panels_ = nullptr;
-    PanelDrawerHost* drawers_ = nullptr;
+    // 서랍 자리 목록이다(첫 자리는 Attach의 주 창 자리 — 에셋 편집기 창이 더한다).
+    Array<PanelDrawerHost*> drawerHosts_;
     const ui::Element* checkSubject_ = nullptr;
     // 에셋 세부 공장과 그 토큰 handle이다(없으면 0).
     AssetDetailsExtension details_{};
