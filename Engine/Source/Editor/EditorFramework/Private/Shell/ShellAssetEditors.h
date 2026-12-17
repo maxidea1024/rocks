@@ -6,6 +6,8 @@
 #include "ShellResources.h"
 #include "ShellStatusBar.h"
 
+#include <EditorFramework/Layouts/LayoutFile.h>
+#include <EditorFramework/Menus/MenuFillContext.h>
 #include <EditorFramework/Menus/MenuOwnerToken.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
@@ -33,6 +35,7 @@ class CommandList;
 class CommandSet;
 class DrawerBar;
 class Element;
+class MenuBuilder;
 class MessageDialog;
 class Overlay;
 class TextShaper;
@@ -114,9 +117,19 @@ public:
         makeWindow_ = Move(maker);
     }
 
-    // 공통 메뉴(`AssetEditor.MainMenu`와 하위 메뉴 여섯 — 세부 5)를 등록한다. 두 번 부르면
-    // AlreadyExists, 나머지는 등록부 오류다(실패하면 더한 것을 모두 뺀다).
+    // 공통 메뉴(`AssetEditor.MainMenu`와 하위 메뉴 여섯 — 세부 5, Window 탭 묶음 — ME1b3 세부 8)를
+    // 등록한다. 두 번 부르면 AlreadyExists, 나머지는 등록부 오류다(실패하면 더한 것을 모두 뺀다).
     Result<void> RegisterMenus() noexcept;
+
+    // 편집기 배치 파일(`<directory>/AssetEditor-<name>.json`)을 켠다(MaterialEditor 5.7절 ME1b3
+    // 세부 9 — 사람 있는 실행만, 셸 배치 폴더). 켜지 않으면 배치를 저장·복원하지 않는다. 폴더는
+    // 복사해 쥔다. 오류: 빈 폴더 InvalidArgument, 두 번 AlreadyExists, 할당 실패.
+    Result<void> EnableLayoutFiles(StringView directory) noexcept;
+
+    // 편집기 배치 파일이 켜졌는지다(시험).
+    bool HasLayoutFiles() const noexcept {
+        return !layoutDirectory_.IsEmpty();
+    }
 
     // 창 틀 재료다(MaterialEditor 5.7절 ME1b2b 세부 7·ME1b3a 세부 5). resources는 창 상태 표시줄
     // 모양(StrataStyle — 필수), progress는 창 진행 영역을 갱신할 진행 소비자(null이면 영역은 접힌
@@ -192,6 +205,9 @@ private:
             : editorName(allocator), mainMenu(allocator), toolBar(allocator), title(allocator) {
         }
 
+        Entry(const Entry&) = delete;
+        Entry& operator=(const Entry&) = delete;
+
         AssetId Asset() const noexcept override {
             return id;
         }
@@ -204,6 +220,8 @@ private:
         // 등록 편집기의 타입이다(기본 공장이면 빈 값).
         TypeId editorType{};
         String editorName;
+        // 편집기 표시 이름 복제다(등록 편집기만 — 창 메뉴 문맥이 가리킨다, ME1b3 세부 11).
+        Text displayName;
         String mainMenu;
         String toolBar;
         ui::UiWindow* window = nullptr;
@@ -230,17 +248,24 @@ private:
         // 마지막으로 건 제목 글자다.
         String title;
         bool closing = false;
+        // 내용을 놓기 전에 배치를 저장했다(한 번만 — ME1b3 세부 9).
+        bool layoutSaved = false;
     };
 
-    // 편집기 하나의 메뉴 등록이다(그 편집기 소유자 — 놓으면 막대·하위 메뉴가 빠진다).
+    // 편집기 하나의 메뉴 등록과 배치 파일이다(그 편집기 소유자 — 놓으면 막대·하위 메뉴가 빠진다).
     struct EditorMenus {
-        explicit EditorMenus(Allocator& allocator) noexcept : name(allocator) {
+        explicit EditorMenus(Allocator& allocator) noexcept
+            : name(allocator), layoutName(allocator) {
         }
 
         String name;
         // 등록 편집기 타입이다(기본 공장이면 빈 값 — host가 떨어질 때만 놓는다).
         TypeId type{};
         MenuOwnerToken owner;
+        // 배치 파일 이름(`AssetEditor-<name>`)과 파일이다(배치 파일이 켜진 뒤 docks 창을 처음 열 때
+        // 만든다 — LayoutFile은 이름을 복사하지 않으므로 layoutName이 먼저 선언돼 나중에 부서진다).
+        String layoutName;
+        UniquePtr<LayoutFile> layout;
     };
 
     void OnDocumentClosing(AssetDocument& document) noexcept override;
@@ -261,6 +286,16 @@ private:
     Result<void> NameEditorMenus(Entry& entry) noexcept;
     // 등록이 빠졌고 창도 없는 편집기 메뉴를 놓는다.
     void DropOrphanEditorMenus() noexcept;
+    // Window 메뉴 탭 묶음을 채운다(창 docks의 listed 탭 — ME1b3 세부 8, ShellAssetEditorMenus.cpp).
+    Result<void> FillTabs(ui::MenuBuilder& menu, const MenuFillContext& context) noexcept;
+    // asset 창 독 영역의 tab을 연다(Window 탭 항목 — 창이 닫히는 중이거나 내용을 놓았으면 아무것도
+    // 하지 않는다, 실패는 Warning).
+    void OpenEditorTab(AssetId asset, StringView tab) noexcept;
+    // entry 편집기의 배치 파일이다(배치 파일이 꺼졌거나 docks가 없으면 null — 처음이면 만든다).
+    LayoutFile* LayoutOf(Entry& entry) noexcept;
+    // 저장 배치를 docks에 적용한다·docks 배치를 저장한다(ME1b3 세부 9 — 원인 로그는 LayoutFile).
+    void RestoreLayout(Entry& entry) noexcept;
+    void SaveLayout(Entry& entry) noexcept;
     // 내용 release를 한 번 부르고 공장 명령 목록을 창 Application에서 뗀다.
     void ReleaseContent(Entry& entry) noexcept;
     // 내용을 놓고(release) 문서를 닫는다(entry.document가 null이 된다 — 패키지는 남는다).
@@ -299,6 +334,8 @@ private:
     WindowMaker makeWindow_;
     // 공통 메뉴 소유자다(RegisterMenus).
     MenuOwnerToken menuOwner_;
+    // 편집기 배치 폴더다(EnableLayoutFiles — 비면 배치 파일 없음, 편집기 배치 파일이 가리킨다).
+    String layoutDirectory_;
     Array<UniquePtr<EditorMenus>> editorMenus_;
     // Attach가 받은 종류 등록부다(에셋 칸 메뉴 Edit — Detach까지).
     AssetKindRegistry* kinds_ = nullptr;

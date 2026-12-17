@@ -223,13 +223,17 @@ public:
 
     // type 에셋의 편집기를 등록한다(Docs/Design/MaterialEditor 5.7절 — 타입마다 하나, 셸 에셋
     // 편집기 host가 정확한 타입으로 찾는다). 토큰을 놓으면 알림 쪽(SetAssetEditorListener)을 먼저
-    // 부르고 등록(그 lease)을 놓는다. 오류: 빈 type·공장 없음·이름 규칙 밖(영문자·숫자 1–64바이트,
-    // 예약 이름 GenericAssetEditor)·창 크기 0 InvalidArgument, 같은 type·같은 이름 AlreadyExists,
-    // 할당 실패.
+    // 부르고 등록(그 lease)을 놓는다. 오류: 빈 type·공장 없음·이름 규칙 밖(영문자·숫자 1–52바이트,
+    // 예약 이름 GenericAssetEditor)·빈 표시 이름·창 크기 0 InvalidArgument, 같은 type·같은 이름
+    // AlreadyExists, 할당 실패.
     Result<ShellExtensionToken> RegisterAssetEditor(TypeId type, AssetEditorDesc&& desc) noexcept;
 
     // type에 정확히 등록된 편집기의 이름이다(없으면 빈 값 — 이름은 등록을 놓을 때까지 산다).
     StringView AssetEditorName(TypeId type) const noexcept;
+    // type 편집기의 표시 이름이다(없으면 null — 등록을 놓을 때까지 산다).
+    const Text* AssetEditorDisplayName(TypeId type) const noexcept;
+    // type 편집기의 배치 판이다(없으면 0).
+    uint32 AssetEditorLayoutVersion(TypeId type) const noexcept;
     // type 편집기의 첫 창 크기다(없으면 거짓).
     bool AssetEditorWindowSize(TypeId type, uint32& width, uint32& height) const noexcept;
 

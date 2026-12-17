@@ -7,6 +7,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
+#include <Localization/Text.h>
 
 namespace rocks::ui {
 
@@ -52,8 +53,11 @@ inline constexpr StringView AssetEditorEditHistorySection = "EditHistory";
 inline constexpr StringView AssetEditorAssetSection = "AssetEditorActions";
 // 기본 공장 편집기 이름이다(예약 — 등록할 수 없다).
 inline constexpr StringView GenericAssetEditorName = "GenericAssetEditor";
-// 편집기 이름 최대 바이트다(영문자·숫자만 — 배치 파일 이름 `AssetEditor-<name>` 규칙 안).
-inline constexpr usize AssetEditorNameMaxBytes = 64;
+// 편집기 이름 최대 바이트다(영문자·숫자만 — 배치 파일 이름 `AssetEditor-<name>`이 LayoutFile 이름
+// 한도 64바이트 안에 들게, MaterialEditor 5.7절 ME1b3 세부 11).
+inline constexpr usize AssetEditorNameMaxBytes = 52;
+// Window 메뉴의 편집기 탭 묶음이다(동적 — 창 docks의 listed 탭, ME1b3 세부 8).
+inline constexpr StringView AssetEditorTabsSection = "AssetEditorTabs";
 
 // 에셋 편집기 창 내용을 만들 재료다(MaterialEditor 5.7절 `AssetEditorArgs`). details는 일반 에셋
 // 창과 같은 재료(문서·편집 명령·대표 객체·에셋 세션·찾아가기·종류 등록부·셰이퍼)다. graphs·
@@ -91,18 +95,22 @@ struct AssetEditorContent {
 using AssetEditorFactory = Delegate<Result<AssetEditorContent>(const AssetEditorArgs&)>;
 
 // 에셋 편집기 등록이다(MaterialEditor 5.7절 — UE FAssetEditorToolkit 등록 자리). name은 영문자·
-// 숫자(1–64바이트, `GenericAssetEditor`는 예약)이고 등록부가 복사한다. 창 크기는 첫 창 크기(논리
-// 픽셀 — UE FallbackWindowSize), layoutVersion은 배치 판이다(기본 배치를 바꾸면 올린다 — ME1b3).
-// lease는 등록한 모듈의 코드 lease다(등록이 남은 동안 공장·release 코드를 보존한다).
+// 숫자(1–52바이트, `GenericAssetEditor`는 예약)이고 등록부가 복사한다. displayName은 사람에게
+// 보이는 편집기 이름이다(UE GetBaseToolkitName "Material Editor" — Window 메뉴 탭 묶음 머리글, 비면
+// InvalidArgument, 등록부가 옮겨 쥔다). 창 크기는 첫 창 크기(논리 픽셀 — UE FallbackWindowSize),
+// layoutVersion은 배치 판이다(기본 배치를 바꾸면 올린다 — 다르면 저장 배치를 버린다). lease는
+// 등록한 모듈의 코드 lease다(등록이 남은 동안 공장·release 코드를 보존한다).
 //
 // 사용 예(편집기 모듈 Startup):
 //   auto token = shell->Extensions().RegisterAssetEditor(
 //       materialType, {.name = "MaterialEditor",
+//                      .displayName = Loc("MaterialEditor.Name", "Material Editor"),
 //                      .make = AssetEditorFactory::CreateLambda(
 //                          [this](const AssetEditorArgs& args) noexcept { return Make(args); }),
 //                      .lease = context.Lease()});
 struct AssetEditorDesc {
     StringView name{};
+    Text displayName{};
     AssetEditorFactory make{};
     uint32 windowWidth = 1000;
     uint32 windowHeight = 600;
