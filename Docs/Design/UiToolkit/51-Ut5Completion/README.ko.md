@@ -1,6 +1,6 @@
 ## 51. UT5 판정과 게임 연결(UG)
 
-- 상태: 개정 43(2026-12-17) — 판정과 단계 계획, UG1 세부 설계(51.5절), UG2 세부 설계(51.6절), UG3 세부 설계(51.7절). UG1은 끝났고(6b9b797b1·2ea8614c1), UG2a(96cf059dc)·UG2b(d6b36a6aa·리뷰 반영 2b4f4c5ef·727a45f2a) 구현을 마쳤다. UG2c를 UG2c1(화면 동작 키를 InputActions 바인딩에서)·UG2c2(화면 mapping context)로 나누었고(개정 21) UG2c1을 구현했다(개정 22, 리뷰 반영 개정 24). UG2c2 형식을 정하고(개정 23) 구현했다(개정 25, 리뷰 반영 개정 26–29·31). UG3 설계는 사전 리뷰를 반영해 다시 썼고(개정 32) 재리뷰를 반영했다(개정 33). UG3a를 구현했고(개정 34) 리뷰를 반영했다(개정 35). UG3b1을 구현했다(개정 36). UG3b2를 구현하고 UG3b1 리뷰를 반영했다(개정 37). UG3b3을 구현하고 UG3b2 리뷰를 반영해 UG3b를 마쳤다(개정 38). UG3b3 리뷰를 반영했다(개정 39). UG3c를 넷으로 나누고 UG3c1을 구현했다(개정 40). UG3c2를 구현하고 UG3c1 리뷰를 반영했다(개정 41). UG3c3을 구현하고 UG3c2 리뷰를 반영했다(개정 42). UG3c3 리뷰를 반영하고 UG3c4를 조사로 다시 썼다(개정 43).
+- 상태: 개정 44(2026-12-17) — 판정과 단계 계획, UG1 세부 설계(51.5절), UG2 세부 설계(51.6절), UG3 세부 설계(51.7절). UG1은 끝났고(6b9b797b1·2ea8614c1), UG2a(96cf059dc)·UG2b(d6b36a6aa·리뷰 반영 2b4f4c5ef·727a45f2a) 구현을 마쳤다. UG2c를 UG2c1(화면 동작 키를 InputActions 바인딩에서)·UG2c2(화면 mapping context)로 나누었고(개정 21) UG2c1을 구현했다(개정 22, 리뷰 반영 개정 24). UG2c2 형식을 정하고(개정 23) 구현했다(개정 25, 리뷰 반영 개정 26–29·31). UG3 설계는 사전 리뷰를 반영해 다시 썼고(개정 32) 재리뷰를 반영했다(개정 33). UG3a를 구현했고(개정 34) 리뷰를 반영했다(개정 35). UG3b1을 구현했다(개정 36). UG3b2를 구현하고 UG3b1 리뷰를 반영했다(개정 37). UG3b3을 구현하고 UG3b2 리뷰를 반영해 UG3b를 마쳤다(개정 38). UG3b3 리뷰를 반영했다(개정 39). UG3c를 넷으로 나누고 UG3c1을 구현했다(개정 40). UG3c2를 구현하고 UG3c1 리뷰를 반영했다(개정 41). UG3c3을 구현하고 UG3c2 리뷰를 반영했다(개정 42). UG3c3 리뷰를 반영하고 UG3c4를 조사로 다시 썼다(개정 43). UG3c4a를 구현했다(개정 44).
   - 개정 1: 50장으로 UT3가 끝난 뒤 9장 UT5(UiWidget·UiScreens)의 범위·완료 조건을 지금 코드·시험과 맞춰 본 판정이다. Widget 층 객체와 화면 스택은 대부분 있다. 빈자리는 게임 쪽 연결(LocalPlayer 화면 layer·게임 viewport 앞 입력·입력 모드·입력 동작), 파생 WidgetAsset, 검증·쿠킹, 견본, Widget으로 다시 잰 예산이다. 단계 UG1–UG6을 둔다. Designer 기초는 Strata ST12(`WidgetDesigner`)로 넘긴다(결정 — 51.3절).
   - 개정 2(82fcfe1c7 리뷰 반영):
     - Sparks 컨트롤러 행을 더하고, `WidgetController`는 Sparks EI5 UI 단계로 둔다(51.3절 결정 4).
@@ -177,6 +177,7 @@
     - 남은 타이머를 비워 다시 지은 표시줄도 예약한다(L3), 타이머 콜백은 자기를 먼저 빌린다(L4), 단추 클릭은 handle로 다시 빌린다(L6), 다른 플레이어 문맥이 없으면 접두 없이(L7), 연결 실패 뒤 같은 플레이어도 다시 찾는다(L9), 패널 Element 없이 다시 만들 때 남은 entry Element를 먼저 놓는다(L10), `Screen::Container`는 non-const.
     - 새 시험이 찾은 결함: 패널보다 먼저 만든 entry는 소유 플레이어를 아직 받지 않아 자기 동작에도 "[P{n}]"이 붙었다 — `SetRepresentedAction`이 바깥 사슬의 소유 플레이어를 받아 둔다.
     - UG3c4를 착수 전 조사로 다시 썼다: 입력 액션·에셋 타입 모듈·해석기·글꼴 서비스·아이콘 그림이 없어 UG3c4a(타입 모듈)·UG3c4b(견본 생성)·UG3c4c(Sandbox 연결·self-test)로 나눈다(8항).
+  - 개정 44(UG3c4a): 에셋 타입 모듈 목록(`AssetTypeModules`)에 InputActions·UiScreens·UiWorld를 더하고, 목록 호스트가 링크하도록 `ProductAssetHooks` 의존에 넣었다(Terrain·PlumeSchema와 같은 방식). EngineTests·Commandlet·Sandbox·SandboxSource·RocksStrata 빌드와 `asset-list`(TestContent) 확인. 공용 파일이라 에셋·Strata 세션 알림 대상이다 — 이 세션(OpenCode)은 세션 사이 메시지가 없어 사용자 보고로 알렸다.
 - 근거: 9장 UT5 행, 5장 Widget 층, 8장 UV7·UV9, [엔진 구현 계획](../../EngineImplementationPlan.ko.md) 21.5절, 21장 21.5절(UV7 음성 시험), [Rocks Strata](../../RocksStrata/09-Milestones.ko.md) ST12, [Sparks 언어](../../SparksLanguage/18-Phases.ko.md) EI5.
 
 ## 절 목차
