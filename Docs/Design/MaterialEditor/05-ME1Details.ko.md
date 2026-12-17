@@ -182,13 +182,24 @@ Result<ShellExtensionToken> ShellExtensions::RegisterAssetEditor(TypeId type, As
 8. **Find in Asset Browser.** 창 AssetEditor 목록에 Map한다: 실행 = `ShellAssetBrowsing::ShowAsset(id)`(주 창 Asset Browser·서랍 — Outliner Browse to Asset과 같은 길, 실패는 Warning), 켜짐 = 찾아가기가 있고 그 창 문서가 열려 있음. 기본 Ctrl+B는 `Strata.AssetEditor` 셋이다.
 9. **로그(영어).** "The asset editor '{Editor}' for {Asset} is open", 공장 실패는 "The asset editor window for {Id} could not be opened at {Stage} ({Error}, {Diagnostic})"(지금 문구에 편집기 이름 단계).
 
+**ME1b2b 세부(개정 7).** 코드 사실: 셸 상태 표시줄은 `BuildShellContent`가 주 창 내용 안에서 짓고(StrataStyle 값 — 바탕·여백·진행 영역 치수), `ShellProgress`는 진행 영역 하나(생성자 인자)만 갱신하며, `ShellStatusBarToolBar`는 메뉴 등록(`Register`)과 툴바 짓기(`Build` — 주 창 하나)를 한 객체가 한다.
+1. **툴바 메뉴.** host `RegisterMenus()`가 툴바 메뉴 `AssetEditor.DefaultToolBar`(MenuKind::ToolBar)와 묶음 `CommonActions`를 더 등록한다: Save 명령 항목(`AssetEditorSaveCommand`, 아이콘 `ui::icons::Save`), Browse 명령 항목(`AssetEditorFindInAssetBrowserCommand`, 글 "Browse" — 세부 7 글 바꾸기, 아이콘 `ui::icons::BrowseContent`)(UE `GenerateCommonActionsToolbar` — AssetEditorToolkit.cpp 1414–1442행). UE의 Browse 뒤 구분선은 따로 등록하지 않는다: 툴바 채우기가 묶음마다 묶음 구분선을 넣으므로(앞 블록이 있을 때) 편집기 묶음 앞에 구분선 하나가 생기고, 편집기 묶음이 없으면 끝 구분선이 남지 않는다(개정 7 구현 — 등록하면 구분선이 둘 겹친다). 편집기마다(세부 5 마지막 줄과 같은 때·소유자) `AssetEditor.<name>.ToolBar`(ToolBar, 부모 `AssetEditor.DefaultToolBar`)를 등록한다. 결정: UE는 공통 툴바와 편집기 툴바가 위젯 둘이다 — Rocks는 부모 합치기로 툴바 하나에 공통 묶음이 먼저 온다(편집기 묶음은 그 뒤).
+2. **등록부 툴바 부품.** 새 private `ShellMenuToolBar`(EditorFramework `Shell/`): 등록부 툴바 메뉴 하나를 Slim 툴바로 지어 자리(Overlay)에 넣고 등록부가 바뀌면 다음 프레임에 다시 짓는다(실패하면 Error 뒤 앞 툴바). 채우기 문맥(명령 목록·형식 있는 문맥)을 쥐고 글 보이기(켬·끔)를 받는다. 창 Application은 `ShellMenuBar`처럼 약하게 쥔다(창보다 오래 살면 Error 뒤 무시). `ShellStatusBarToolBar`의 짓기·다시 짓기는 이 부품으로 옮긴다(등록은 그대로 — 주 창 동작 같음).
+3. **창 툴바 줄.** 창마다 `ShellMenuToolBar` 하나(메뉴 `AssetEditor.<name>.ToolBar`, 글 보임 — UE 에셋 편집기 툴바는 아이콘과 글). 채우기 문맥은 메뉴 막대와 같다(창 Generic·AssetEditor·공장 `commands`, `AssetEditorMenuContext`).
+4. **상태 표시줄.** 새 private `ShellStatusBar.{h,cpp}`의 `BuildShellStatusBar(allocator, makeLabel, resources, shaper, drawers)`가 상태 표시줄 한 줄을 짓는다(`BuildShellContent`에서 옮김 — 주 창은 서랍 줄을 넘기고 에셋 창은 ME1b3까지 null): [서랍 줄][상태 글 "Ready"(Fill)][상태 툴바 자리][진행 영역], StrataStyle 바탕·여백. 에셋 창 상태 툴바는 창마다 `ShellMenuToolBar`(메뉴 `Shell.StatusBar.ToolBar`, 아이콘만, 채우기 문맥 없음 — 주 창과 같음)다.
+5. **진행 영역 여럿.** `ShellProgress::AddStatusBar(StatusBarProgressArea&)`·`RemoveStatusBar(StatusBarProgressArea&)`: 더하면 그 영역에 작업 목록 공급·Cancel을 달고 마지막으로 당긴(Pull) 요약과 목록을 바로 옮긴다(`ApplyStatusBar`로 직접 준 요약은 기억하지 않는다 — self-test 요약을 다음 Pull이 덮지 않게). `Pull`·`ApplyStatusBar`는 생성자 영역과 더한 영역 모두에 옮긴다. 빼면 공급을 뗀다(영역이 더 오래 살아도 된다 — 더하지 않은 영역이면 Warning). 같은 영역 두 번이면 AlreadyExists.
+6. **창 틀 조립.** 창 내용은 세로 쌓기 [툴바 자리(Auto)][공장 element(Fill)][상태 표시줄(Auto)]이다. 두 툴바는 창을 더한 뒤 그 창 Application으로 짓는다(실패하면 명령 붙이기 실패와 같은 되돌림 — 창 없음). 진행 영역은 창을 더한 뒤 `AddStatusBar`, 창 빠짐 알림에서 `RemoveStatusBar`다. 두 툴바는 메뉴 막대처럼 entry와 함께 창보다 먼저 부순다.
+7. **host 재료.** `Attach(windows, primary, anchor, kinds, resources, progress)`: `ShellResources`(StrataStyle — 상태 표시줄)와 `ShellProgress*`(null이면 영역을 더하지 않는다 — EditorTests 일부). 진행 소비자는 host Detach보다 오래 산다(RunWindows는 이미 그 순서다). `Shell.StatusBar.ToolBar` 메뉴는 Attach 전에 등록하고 Detach 뒤에 놓는다(RunWindows는 `ShellStatusBarToolBar`를 Attach 앞에 만든다 — 없으면 창 열기가 NotFound).
+8. **self-test.** `AssetProperties.ppm`(직접 확인)에 툴바(Save·Browse 글과 아이콘)와 상태 표시줄("Ready")이 보인다. 검사: 툴바 항목 수(명령 단추 둘), 상태 글, 진행 영역이 진행 소비자에 붙음(창을 닫으면 빠짐).
+9. **EditorTests 재료.** host 시험 장면은 엔진 공용 그림(`RegisterEngineUiImages` — 툴바 아이콘)·StrataStyle 등록부·`Shell.StatusBar.ToolBar` 메뉴를 셸처럼 준비한다(없으면 창 그리기가 NotFound).
+
 **하위 단계.** 단계마다 리뷰어 하나를 거쳐 push한다.
 
 | 단계 | 내용 | 확인 |
 |---|---|---|
 | ME1b1 | 창별 주 메뉴 기반: UiToolkit 33.21절 `UiWindowSet::Add` 넷째 인자(창 메뉴 공장 — 자리·가속키·수명), `ShellMenuBar`가 메뉴 이름과 일반 채우기 문맥을 받음(주 창은 `Shell.MainMenu`·레벨 편집기 문맥 그대로) | EngineTests UiToolkit 33.21절 5 시험, EditorTests `ShellMenuBar_*` 회귀·다른 메뉴 이름 막대 |
 | ME1b2a | 완료 — host: `RegisterAssetEditor`·`AssetEditorDesc`·`AssetEditorArgs`·`AssetEditorContent`·`AssetEditorWindow`·`AssetEditorListener`, `ShellAssetWindows` → `ShellAssetEditors`(기본 공장 `GenericAssetEditor`), 창 메뉴 막대와 공통 메뉴(`AssetEditor.MainMenu`와 하위 메뉴, 편집기마다 `AssetEditor.<name>.MainMenu…` 등록), `AssetEditorMenuContext`, 명령 `AssetEditorFindInAssetBrowserCommand`(Ctrl+B), 명령 항목 글 바꾸기(Strata 25장 STD76·UiToolkit 32.6절) | EditorTests `AssetEditorHost_*`(5.10절 ME1b2a), self-test `AssetProperties.ppm`에 메뉴 막대(직접 확인) |
-| ME1b2b | 창 틀 나머지: 툴바 줄(`AssetEditor.DefaultToolBar` `CommonActions`, 편집기마다 `AssetEditor.<name>.ToolBar`), 상태 표시줄(상태 글·진행 영역·상태 툴바 — 셸 진행 소비자가 영역 여럿에 옮김) | EditorTests `AssetEditorHost_*`(5.10절 ME1b2b), self-test `AssetProperties.ppm`에 툴바·상태 표시줄(직접 확인) |
+| ME1b2b | 완료 — 창 틀 나머지: 툴바 줄(`AssetEditor.DefaultToolBar` `CommonActions`, 편집기마다 `AssetEditor.<name>.ToolBar`), 상태 표시줄(상태 글·진행 영역·상태 툴바 — 셸 진행 소비자가 영역 여럿에 옮김) | EditorTests `AssetEditorHost_*`(5.10절 ME1b2b), self-test `AssetProperties.ppm`에 툴바·상태 표시줄(직접 확인) |
 | ME1b3 | 창마다 서랍(`AttachDrawerHost`·`DetachDrawerHost`, 서랍 줄, Ctrl+Space·Alt+~, 내용 놓기), Window 메뉴 탭 목록, 배치 저장·복원(`AssetEditor-<name>`) | EditorTests `AssetEditorHost_*`(5.10절 ME1b3), self-test 캡처 서랍 줄 |
 
 ### 5.8 EditorMaterial 모듈(ME1c — MED1·MED3·MED4·MED5·MED6·MED10·MED11·MED12)
@@ -268,8 +279,10 @@ Result<ShellExtensionToken> ShellExtensions::RegisterAssetEditor(TypeId type, As
 - `MenuBuilder::AddCommand` 글 바꾸기(EngineTests — 바꾼 글, 툴팁·단축키는 명령 그대로)
 
 **ME1b2b(EditorTests `AssetEditorHost_*`).**
-- 툴바 공통 묶음(Save·Browse 뒤 구분선, 편집기 툴바가 부모를 물려받음)
-- 상태 표시줄 구성(상태 글·진행 영역·상태 툴바), 진행 요약이 모든 창 영역에 옮겨짐
+- 툴바 공통 묶음(Save·Browse, 편집기 툴바가 부모를 물려받음), 창 툴바가 그 순서로 지어지고 Browse 글이 바뀐 글
+- 등록부가 바뀌면 다음 프레임에 창 툴바를 다시 지음(편집기 묶음은 구분선 하나 뒤)
+- 상태 표시줄 구성(상태 글·진행 영역·상태 툴바), 진행 요약이 모든 창 영역에 옮겨짐, 창을 닫으면 영역이 빠짐
+- `ShellProgress_StatusBarAreas`: 더한 영역이 마지막 요약을 바로 받음, 두 번 AlreadyExists, 뺀 영역은 더 받지 않음
 
 **ME1b3(EditorTests `AssetEditorHost_*`).**
 - Window 메뉴로 닫은 탭 다시 열기

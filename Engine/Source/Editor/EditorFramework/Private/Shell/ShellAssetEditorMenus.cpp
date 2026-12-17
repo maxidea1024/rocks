@@ -6,6 +6,7 @@
 #include <EditorFramework/Shell/ShellMenuNames.h>
 
 #include <Localization/Loc.h>
+#include <UiCore/Styles/CoreIcons.h>
 
 // 에셋 편집기 메뉴 등록이다(Docs/Design/MaterialEditor 5.7절 ME1b2 세부 5 — UE 에셋 편집기 메뉴
 // 막대 File·Edit·Asset·Window·Tools·Help).
@@ -33,6 +34,9 @@ constexpr TextLiteral AssetEditorHelpText = Loc("AssetEditor.Menu.Help", "Help")
 // "Browse to Asset").
 constexpr TextLiteral AssetEditorFindInAssetBrowserText =
     Loc("AssetEditor.Menu.Asset.FindInAssetBrowser", "Find in Asset Browser...");
+// 툴바 공통 묶음 항목이다(UE AssetEditorToolkit.cpp 1436행 툴바 글 "Browse").
+constexpr StringView AssetEditorBrowseEntry = "Browse";
+constexpr TextLiteral AssetEditorBrowseText = Loc("AssetEditor.ToolBar.Browse", "Browse");
 
 // 막대 항목 하나다(항목 이름·공통 하위 메뉴·글·자리, 주 창 하위 메뉴를 부모로 쓰면 그 이름).
 struct AssetEditorBarItem {
@@ -89,9 +93,13 @@ MenuEntryDesc AssetEditorBarEntry(const AssetEditorBarItem& item, StringView sub
                          .insert = {.position = item.position}};
 }
 
-MenuEntryDesc AssetEditorCommandEntry(StringView name, Guid command, Text label = {}) noexcept {
-    return MenuEntryDesc{
-        .kind = MenuEntryKind::Command, .name = name, .label = Move(label), .command = command};
+MenuEntryDesc AssetEditorCommandEntry(StringView name, Guid command, Text label = {},
+                                      ui::VectorImageKey icon = {}) noexcept {
+    return MenuEntryDesc{.kind = MenuEntryKind::Command,
+                         .name = name,
+                         .label = Move(label),
+                         .action = {.icon = icon},
+                         .command = command};
 }
 
 } // namespace
@@ -146,6 +154,27 @@ Result<void> ShellAssetEditors::RegisterMenus() noexcept {
                                      AssetEditorCommandEntry(AssetEditorFindInAssetBrowserEntry,
                                                              AssetEditorFindInAssetBrowserCommand,
                                                              AssetEditorFindInAssetBrowserText));
+    }
+
+    // 툴바 공통 묶음이다(ME1b2b 세부 1 — UE GenerateCommonActionsToolbar Save·Browse). 뒤 구분선은
+    // 편집기 묶음의 묶음 구분선이 맡는다(툴바 채우기가 묶음마다 BeginSection — 겹치지 않게).
+    if (registered) {
+        registered = menus_.RegisterMenu(menuOwner_, AssetEditorDefaultToolBarName,
+                                         {.kind = MenuKind::ToolBar});
+    }
+
+    if (registered) {
+        registered = menus_.AddEntry(
+            menuOwner_, AssetEditorDefaultToolBarName, AssetEditorCommonActionsSection,
+            AssetEditorCommandEntry(AssetEditorSaveEntry, AssetEditorSaveCommand, {},
+                                    ui::icons::Save));
+    }
+
+    if (registered) {
+        registered = menus_.AddEntry(
+            menuOwner_, AssetEditorDefaultToolBarName, AssetEditorCommonActionsSection,
+            AssetEditorCommandEntry(AssetEditorBrowseEntry, AssetEditorFindInAssetBrowserCommand,
+                                    AssetEditorBrowseText, ui::icons::BrowseContent));
     }
 
     if (!registered) {
@@ -231,6 +260,17 @@ Result<void> ShellAssetEditors::EnsureEditorMenus(StringView name, TypeId type) 
             registered =
                 menus_.AddEntry(menus.owner, bar.View(), {}, AssetEditorBarEntry(item, sub.View()));
         }
+    }
+
+    // 편집기 툴바는 공통 툴바를 부모로 둔다(공통 묶음이 먼저 온다 — ME1b2b 세부 1).
+    if (registered) {
+        registered = AppendAssetEditorMenuName(bar, name, AssetEditorToolBarSuffix);
+    }
+
+    if (registered) {
+        registered = menus_.RegisterMenu(
+            menus.owner, bar.View(),
+            {.kind = MenuKind::ToolBar, .parent = AssetEditorDefaultToolBarName});
     }
 
     if (!registered) {

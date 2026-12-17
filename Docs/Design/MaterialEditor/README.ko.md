@@ -1,6 +1,6 @@
 # 머티리얼 에디터(MaterialEditor) 설계
 
-기준일: 2026-12-17, 개정 6. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
+기준일: 2026-12-17, 개정 7. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
 
 기준은 UE 5.8 Material Editor(`ED/MaterialEditor`)다. 목표는 UE와 같은 수준으로 실제 머티리얼을 만들 수 있는 편집기다. 축소하지 않는다(사용자 결정 2026-12-13). 화면 모양은 UE 구성을 따르되, 노드 그래프 그림은 NodeGraphProcessor처럼 깔끔하게 정돈한다(사용자 지시 2026-12-13, 3장).
 
@@ -47,3 +47,4 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | 4 | 2026-12-17 | ME1a 완료(ba2030791). 5장 ME1b를 하위 단계 ME1b1–ME1b3으로 나눔(5.7절 끝·5.10절), 공통 툴바 묶음 이름 `CommonActions`·Find in Asset Browser 명령 글(UE 이름) |
 | 5 | 2026-12-17 | ME1b1 완료(9c04d0293). ME1b2를 ME1b2a(host·메뉴 막대·명령)·ME1b2b(툴바·상태 표시줄)로 나눔, ME1b2 세부(5.7절 — 대표 객체 타입으로 편집기 고르기, 등록 목록·`AssetEditorListener`, 기본 공장, 창 공장 주입, 메뉴 등록과 Window·Tools·Help 부모, 명령 항목 글 바꾸기, 창 명령 목록은 공장이 만들어 `AssetEditorContent::commands`로 돌려줌) |
 | 6 | 2026-12-17 | ME1b2a 완료(5.7절 표). `AssetEditorDesc::name`은 `StringView`(등록부가 복사), 이름 중복은 타입이 달라도 AlreadyExists(5.7절 세부 2), release 때 공장 명령 목록을 창 Application에서 뗌 |
+| 7 | 2026-12-17 | ME1b2b 세부(5.7절 — 툴바 메뉴 `AssetEditor.DefaultToolBar` CommonActions, `ShellMenuToolBar`, `BuildShellStatusBar` 옮김, `ShellProgress` 영역 여럿, host Attach 재료). ME1b2b 완료 — Browse 뒤 구분선은 묶음 구분선이 맡음, 새 창 영역은 마지막으로 당긴 요약, `Shell.StatusBar.ToolBar`는 Attach 전 등록 |

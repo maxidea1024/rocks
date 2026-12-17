@@ -55,6 +55,9 @@
     "AssetEditor.Menu.Window": {
       "source": "Window"
     },
+    "AssetEditor.ToolBar.Browse": {
+      "source": "Browse"
+    },
     "AssetKind.AnimationClip": {
       "source": "Animation Clip"
     },

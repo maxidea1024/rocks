@@ -1,12 +1,14 @@
 #include "ShellAssetEditors.h"
 
 #include "ShellAssetEditing.h"
+#include "ShellProgress.h"
 
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
+#include <EditorFramework/Shell/ShellMenuNames.h>
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetService.h>
@@ -25,6 +27,8 @@
 #include <ToolElements/Dialogs/MessageDialog.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
+#include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Layout/VerticalStack.h>
 #include <UiWindowHost/Window/UiWindow.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
 
@@ -71,7 +75,8 @@ ShellAssetEditors::~ShellAssetEditors() noexcept {
 
 Result<void> ShellAssetEditors::Attach(ui::UiWindowSet& windows, ui::UiWindow& primary,
                                        const SharedPtr<ui::Element>& anchor,
-                                       AssetKindRegistry& kinds) noexcept {
+                                       AssetKindRegistry& kinds, const ShellResources& resources,
+                                       ShellProgress* progress) noexcept {
     if (windows_ != nullptr) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
@@ -100,6 +105,8 @@ Result<void> ShellAssetEditors::Attach(ui::UiWindowSet& windows, ui::UiWindow& p
 
     fallback_ = Move(fallback.Value());
     kinds_ = &kinds;
+    resources_ = &resources;
+    progress_ = progress;
     extensions_.SetAssetDetailsListener(this);
     extensions_.SetAssetEditorListener(this);
     windows_ = &windows;
@@ -123,6 +130,7 @@ void ShellAssetEditors::Detach() noexcept {
             Entry& entry = *entries_[last];
             ReleaseDocument(entry);
             RemoveWindowCommands(entry);
+            RemoveProgressArea(entry);
             if (entry.window != nullptr) {
                 windows_->Remove(*entry.window);
             }
@@ -148,6 +156,8 @@ void ShellAssetEditors::Detach() noexcept {
         windows_ = nullptr;
         primary_ = nullptr;
         anchor_.Reset();
+        resources_ = nullptr;
+        progress_ = nullptr;
     }
 
     editorMenus_.Clear();
@@ -300,6 +310,12 @@ Result<void> ShellAssetEditors::OpenNew(AssetId id) noexcept {
         return fail(built.Error(), "the commands and title");
     }
 
+    auto frame = MakeWindowFrame(entry);
+    if (!frame) {
+        undoContent();
+        return fail(frame.Error(), "the window frame");
+    }
+
     platform::WindowDesc desc;
     desc.title = entry.title.View();
     desc.width = GenericAssetEditorWidth;
@@ -334,12 +350,12 @@ Result<void> ShellAssetEditors::OpenNew(AssetId id) noexcept {
     // 메뉴 막대는 창마다 자기 것이다(UiToolkit 33.21절 — 가속키는 그 창 Application에 붙는다).
     ShellMenuBar* bar = entry.menuBar.Get();
     const StringView mainMenu = entry.mainMenu.View();
-    auto added = windows_->Add(
-        Move(window.Value()), entry.content.element, Text::FromValue(entry.title.View()),
-        ui::UiWindowSet::MainMenuFactory::CreateLambda(
-            [bar, mainMenu](ui::Application& app, platform::Window&) noexcept {
-                return bar->Build(app, mainMenu);
-            }));
+    auto added =
+        windows_->Add(Move(window.Value()), frame.Value(), Text::FromValue(entry.title.View()),
+                      ui::UiWindowSet::MainMenuFactory::CreateLambda(
+                          [bar, mainMenu](ui::Application& app, platform::Window&) noexcept {
+                              return bar->Build(app, mainMenu);
+                          }));
     if (!added) {
         undoContent();
         return fail(added.Error(), "the window set");
@@ -356,16 +372,24 @@ Result<void> ShellAssetEditors::OpenNew(AssetId id) noexcept {
         attached = app.AddWindowCommands(entry.content.commands);
     }
 
+    // 툴바 둘은 그 창 Application으로 짓는다(ME1b2b 세부 6).
+    if (attached) {
+        attached = BuildWindowBars(entry);
+    }
+
     if (!attached) {
         // 아직 그리지 않은 창이라 바로 뺀다(집합 Remove 계약 — 걸지 않은 목록 떼기는 아무것도 하지
-        // 않는다). 메뉴 막대는 창보다 먼저 부순다(entry와 함께 — 아래 return).
+        // 않는다). 막대·툴바는 창보다 먼저 부순다(entry와 함께 — 아래 return).
         RemoveWindowCommands(entry);
+        RemoveProgressArea(entry);
         ui::UiWindow* removing = entry.window;
         entry.window = nullptr;
         undoContent();
         entry.menuBar.Reset();
+        entry.toolBarRow.Reset();
+        entry.statusToolBar.Reset();
         windows_->Remove(*removing);
-        return fail(attached.Error(), "the window commands");
+        return fail(attached.Error(), "the window commands and bars");
     }
 
     // 자리를 미리 잡았다(실패하지 않는다).
@@ -502,6 +526,102 @@ Result<void> ShellAssetEditors::MakeMenuBar(Entry& entry) noexcept {
     return Result<void>::Success();
 }
 
+Result<SharedPtr<ui::Element>> ShellAssetEditors::MakeWindowFrame(Entry& entry) noexcept {
+    if (resources_ == nullptr) {
+        return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
+    }
+
+    // 상태 표시줄은 주 창과 같은 구성이다(서랍 줄은 ME1b3 — 세부 4).
+    auto status = BuildShellStatusBar(allocator_, makeLabel_, *resources_, shaper_, {});
+    if (!status) {
+        return Result<SharedPtr<ui::Element>>::Failure(status.Error());
+    }
+
+    auto host = SharedPtr<ui::Overlay>::TryMake(allocator_, allocator_);
+    auto stack = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
+    if (!host || !stack) {
+        return Result<SharedPtr<ui::Element>>::Failure(!host ? host.Error() : stack.Error());
+    }
+
+    // 위에서 아래로 툴바 줄·내용·상태 표시줄이다(세부 6 — UE 에셋 편집기 창).
+    Result<void> added = stack.Value()->TryAddSlot(host.Value(), ui::Auto);
+    if (added) {
+        added = stack.Value()->TryAddSlot(entry.content.element, ui::Fill(1));
+    }
+
+    if (added) {
+        added = stack.Value()->TryAddSlot(status.Value().root, ui::Auto);
+    }
+
+    if (!added) {
+        return Result<SharedPtr<ui::Element>>::Failure(added.Error());
+    }
+
+    entry.toolBarHost = Move(host.Value());
+    entry.status = Move(status.Value());
+    return Result<SharedPtr<ui::Element>>::Success(Move(stack.Value()));
+}
+
+Result<void> ShellAssetEditors::BuildWindowBars(Entry& entry) noexcept {
+    // 툴바 줄은 글도 보이고(UE 에셋 편집기 툴바), 상태 표시줄 도구 막대는 아이콘만이다(주 창과
+    // 같다).
+    auto row = UniquePtr<ShellMenuToolBar>::TryMake(allocator_, allocator_, menus_, shaper_, true);
+    auto status =
+        UniquePtr<ShellMenuToolBar>::TryMake(allocator_, allocator_, menus_, shaper_, false);
+    if (!row || !status) {
+        return Result<void>::Failure(!row ? row.Error() : status.Error());
+    }
+
+    // 툴바 채우기 문맥은 메뉴 막대와 같다(창 명령 목록과 창 메뉴 문맥 — 세부 3).
+    ShellMenuToolBar& toolBar = *row.Value();
+    Result<void> ready = toolBar.AddCommands(*entry.generic);
+    if (ready) {
+        ready = toolBar.AddCommands(*entry.assetEditor);
+    }
+
+    if (ready && entry.content.commands) {
+        ready = toolBar.AddCommands(*entry.content.commands);
+    }
+
+    if (ready) {
+        ready = toolBar.AddMenuContext(entry.menuContext);
+    }
+
+    ui::Application& app = entry.window->App();
+    if (ready) {
+        ready = toolBar.Build(app, entry.toolBar.View(), entry.toolBarHost);
+    }
+
+    if (ready) {
+        ready = status.Value()->Build(app, ShellStatusBarToolBarName, entry.status.toolBar);
+    }
+
+    if (!ready) {
+        return ready;
+    }
+
+    entry.toolBarRow = Move(row.Value());
+    entry.statusToolBar = Move(status.Value());
+    // 진행 요약은 모든 창 영역에 옮긴다(세부 5).
+    if (progress_ != nullptr) {
+        if (auto added = progress_->AddStatusBar(*entry.status.progress); !added) {
+            return added;
+        }
+
+        entry.progressAdded = true;
+    }
+
+    return Result<void>::Success();
+}
+
+void ShellAssetEditors::RemoveProgressArea(Entry& entry) noexcept {
+    if (entry.progressAdded && progress_ != nullptr) {
+        progress_->RemoveStatusBar(*entry.status.progress);
+    }
+
+    entry.progressAdded = false;
+}
+
 Result<void> ShellAssetEditors::Close(AssetId id) noexcept {
     Entry* entry = FindEntry(id);
     if (entry == nullptr) {
@@ -559,6 +679,21 @@ ShellMenuBar* ShellAssetEditors::FindMenuBar(AssetId id) const noexcept {
     return entry != nullptr ? entry->menuBar.Get() : nullptr;
 }
 
+ShellMenuToolBar* ShellAssetEditors::FindToolBar(AssetId id) const noexcept {
+    const Entry* entry = FindEntry(id);
+    return entry != nullptr ? entry->toolBarRow.Get() : nullptr;
+}
+
+const ShellStatusBar* ShellAssetEditors::FindStatusBar(AssetId id) const noexcept {
+    const Entry* entry = FindEntry(id);
+    return entry != nullptr ? &entry->status : nullptr;
+}
+
+ShellMenuToolBar* ShellAssetEditors::FindStatusToolBar(AssetId id) const noexcept {
+    const Entry* entry = FindEntry(id);
+    return entry != nullptr ? entry->statusToolBar.Get() : nullptr;
+}
+
 bool ShellAssetEditors::ShouldCloseWindow(ui::UiWindow& window) noexcept {
     const Entry* entry = FindWindowEntry(window);
     return entry != nullptr && entry->closing;
@@ -581,8 +716,9 @@ void ShellAssetEditors::OnWindowRemoved(ui::UiWindow& window) noexcept {
         }
 
         ReleaseDocument(entry);
-        // 창(내용)은 이 알림 뒤에 부서진다 — lease는 다음 Tick에 놓는다. 메뉴 막대·명령 목록은
-        // entry와 함께 지금 부서진다(lease는 아직 쥐고 있다).
+        RemoveProgressArea(entry);
+        // 창(내용)은 이 알림 뒤에 부서진다 — lease는 다음 Tick에 놓는다. 메뉴 막대·툴바·명령
+        // 목록은 entry와 함께 지금 부서진다(lease는 아직 쥐고 있다).
         if (auto kept = retired_.TryPushBack(Move(entry.content.lease)); !kept) {
             Log::Warning(LogEditorFramework,
                          "The asset editor content lease could not be kept until the window is "

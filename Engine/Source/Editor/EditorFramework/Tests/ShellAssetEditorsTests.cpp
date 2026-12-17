@@ -3,15 +3,18 @@
 #include "../Private/Shell/ShellAssetEditing.h"
 #include "../Private/Shell/ShellAssetEditors.h"
 #include "../Private/Shell/ShellCommandSets.h"
+#include "../Private/Shell/ShellProgress.h"
 
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
+#include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorFramework/Shell/AssetBrowsingProvider.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorFramework/Shell/ShellMenuNames.h>
+#include <EditorFramework/Style/StrataStyle.h>
 
 #include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
@@ -24,6 +27,10 @@
 #include <NodeGraph/GraphClone.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Menus/MenuBar.h>
+#include <ToolElements/ToolBars/ToolBar.h>
+#include <ToolElements/ToolBars/ToolBarBlock.h>
+#include <UiCore/StyleRegistry.h>
+#include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Rendering/NullUiRenderer.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Layout/Frame.h>
@@ -34,6 +41,7 @@
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 #include <UiRender/VectorImageAtlas.h>
+#include <UiWindowHost/Rendering/EngineUiImages.h>
 #include <UiWindowHost/Window/UiWindow.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
 
@@ -71,8 +79,10 @@ using editor::CommandHeader;
 using editor::EditorCommands;
 using editor::EditorLevelSession;
 using editor::EditorLevelSessionConfig;
+using editor::EditorNotifications;
 using editor::GraphBinding;
 using editor::MenuEntryKind;
+using editor::MenuKind;
 using editor::MenuOutlineItem;
 using editor::MenuOutlineKind;
 using editor::MenuOwnerToken;
@@ -84,6 +94,9 @@ using editor::ShellAssetEditors;
 using editor::ShellCommandSets;
 using editor::ShellExtensions;
 using editor::ShellExtensionToken;
+using editor::ShellProgress;
+using editor::ShellResources;
+using editor::StatusBarProgressSummary;
 
 namespace {
 
@@ -105,6 +118,11 @@ constexpr float HostGlyphAdvance = 8.0f;
 constexpr usize AssetEditorBarMenus = 6;
 // 주 창 Window 메뉴에 시험이 더하는 묶음이다(에셋 편집기 Window가 물려받는지 본다).
 constexpr StringView HostShellWindowSection = "HostShellPanels";
+// 주 창 상태 표시줄 도구 막대에 시험이 더하는 묶음이다(창 상태 표시줄 도구 막대가 같은 메뉴를
+// 쓴다).
+constexpr StringView HostStatusSection = "HostStatus";
+// 창 툴바 공통 블록 수다(Save·Browse).
+constexpr usize AssetEditorToolBarBlocks = 2;
 constexpr Guid HostProbeCommand{0x484F535450524F42ULL, 1};
 
 template <typename T>
@@ -381,7 +399,8 @@ struct HostBench {
           extensions(env.allocator), kinds(env.allocator), nodes(env.names),
           renderer(env.allocator), icons(env.allocator, renderer),
           windows(env.allocator, renderer, {}, icons, {}), browsing(env.allocator),
-          provider(env.allocator), editorLog(env.allocator), detailsLog(env.allocator) {
+          provider(env.allocator), editorLog(env.allocator), detailsLog(env.allocator),
+          progress(env.allocator, notifications, nullptr) {
     }
 
     ~HostBench() noexcept {
@@ -475,7 +494,14 @@ struct HostBench {
                             {.kind = MenuEntryKind::Action,
                              .name = "HostPanel",
                              .label = Invariant("Host Panel"),
-                             .action = {}})) {
+                             .action = {}}) ||
+            !menus.RegisterMenu(shellOwner, editor::ShellStatusBarToolBarName,
+                                {.kind = MenuKind::ToolBar}) ||
+            !menus.AddEntry(shellOwner, editor::ShellStatusBarToolBarName, HostStatusSection,
+                            {.kind = MenuEntryKind::Action,
+                             .name = "HostCompile",
+                             .label = Invariant("Compile"),
+                             .action = {.icon = ui::icons::Save}})) {
             return false;
         }
 
@@ -501,6 +527,11 @@ struct HostBench {
         kindTokens[2] = Move(linkKind.Value());
         detailsToken = Move(details.Value());
         if (registerEditor && !RegisterGraphEditor()) {
+            return false;
+        }
+
+        // 창 툴바 아이콘(Save·Browse)은 엔진 공용 그림이다(셸 RunWindows와 같다).
+        if (!ui::RegisterEngineUiImages(icons)) {
             return false;
         }
 
@@ -546,7 +577,25 @@ struct HostBench {
                 return Result<UniquePtr<platform::Window>>::Success(
                     UniquePtr<platform::Window>(Move(window.Value())));
             }));
-        return host->RegisterMenus() && host->Attach(windows, *primary.Value(), {}, kinds);
+        // 창 상태 표시줄 모양이다(셸과 같은 StrataStyle).
+        auto registry = ui::CreateStandardStyleRegistry(env.allocator);
+        auto strata = SharedPtr<ui::StyleSet>::TryMake(env.allocator, env.allocator);
+        if (!registry || !strata || !editor::AddStrataStyles(*strata.Value()) ||
+            !registry.Value()->Register(editor::StrataStyleName, strata.Value())) {
+            return false;
+        }
+
+        styleRegistry = registry.Value();
+        strataStyles = strata.Value();
+        auto madeResources = UniquePtr<ShellResources>::TryMake(
+            env.allocator, ShellResources{.styles = *styleRegistry, .strata = *strataStyles});
+        if (!madeResources) {
+            return false;
+        }
+
+        resources = Move(madeResources.Value());
+        return host->RegisterMenus() &&
+               host->Attach(windows, *primary.Value(), {}, kinds, *resources, &progress);
     }
 
     bool RegisterGraphEditor() noexcept {
@@ -610,6 +659,12 @@ struct HostBench {
     SharedPtr<ui::TextShaper> shaper;
     PanelLabelFactory makeLabel;
     AssetKindToken kindTokens[3];
+    // 창 상태 표시줄 재료다(StrataStyle·진행 소비자 — host보다 오래 산다).
+    EditorNotifications notifications;
+    ShellProgress progress;
+    SharedPtr<ui::StyleRegistry> styleRegistry;
+    SharedPtr<ui::StyleSet> strataStyles;
+    UniquePtr<ShellResources> resources;
     // 확장 등록은 host보다 먼저 놓는다(멤버 역순 — host가 마지막 멤버라 먼저 부서진다).
     ShellExtensionToken detailsToken;
     ShellExtensionToken editorToken;
@@ -961,6 +1016,90 @@ TEST(AssetEditorHost_GenericEditorWindow) {
     CHECK(host.FindWindow(FixedId(GraphHostId)) != nullptr);
     REQUIRE(bench.windows.Step());
     CHECK(host.Count() == 1);
+}
+
+// 툴바(ME1b2b 세부 1·3): 공통 툴바 CommonActions는 Save·Browse이고(편집기 묶음 앞 구분선은 묶음
+// 구분선) 편집기 툴바가 부모로 물려받는다. 창 툴바는 그 순서로 지어지고 Browse 글은 바꾼 글, 명령은
+// 창 목록에서 실행된다. 편집기 툴바에 항목을 더하면 다음 프레임에 다시 짓는다.
+TEST(AssetEditorHost_ToolBarCommonActions) {
+    HostBench bench;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    CHECK(bench.OutlineHas(editor::AssetEditorDefaultToolBarName, "Save", MenuEntryKind::Command));
+    CHECK(
+        bench.OutlineHas(editor::AssetEditorDefaultToolBarName, "Browse", MenuEntryKind::Command));
+    REQUIRE(host.Open(FixedId(GraphHostId)));
+    CHECK(bench.OutlineHas(GraphToolBar, "Save", MenuEntryKind::Command));
+    CHECK(bench.OutlineHas(GraphToolBar, "Browse", MenuEntryKind::Command));
+
+    editor::ShellMenuToolBar* toolBar = host.FindToolBar(FixedId(GraphHostId));
+    REQUIRE(toolBar != nullptr && toolBar->Current() != nullptr);
+    const ui::ToolBar& row = *toolBar->Current();
+    REQUIRE(row.BlockCount() == AssetEditorToolBarBlocks);
+    CHECK(row.BlockAt(0)->command == editor::AssetEditorSaveCommand);
+    CHECK(row.BlockAt(0)->icon == ui::icons::Save);
+    CHECK(row.BlockAt(1)->command == editor::AssetEditorFindInAssetBrowserCommand);
+    CHECK(row.BlockAt(1)->label.SourcePattern() == "Browse");
+    CHECK(row.BlockAt(1)->icon == ui::icons::BrowseContent);
+    CHECK(toolBar->FillContext().Find<AssetEditorMenuContext>() != nullptr);
+    row.BlockAt(1)->execute.Execute();
+    REQUIRE(bench.provider.shown.Size() == 1);
+    CHECK(bench.provider.shown[0] == FixedId(GraphHostId));
+
+    // 편집기 묶음은 공통 묶음 뒤에 구분선 하나를 두고 온다(다음 프레임 다시 짓기).
+    auto owner = bench.menus.CreateOwner("HostEditorModule");
+    REQUIRE(owner);
+    REQUIRE(bench.menus.AddEntry(owner.Value(), GraphToolBar, "HostEditorActions",
+                                 {.kind = MenuEntryKind::Command,
+                                  .name = "Probe",
+                                  .label = Invariant("Probe"),
+                                  .action = {.icon = ui::icons::Save},
+                                  .command = HostProbeCommand}));
+    CHECK(toolBar->IsRebuildPending());
+    REQUIRE(bench.windows.Step());
+    REQUIRE(toolBar->Current() != nullptr);
+    CHECK(!toolBar->IsRebuildPending());
+    const ui::ToolBar& rebuilt = *toolBar->Current();
+    REQUIRE(rebuilt.BlockCount() == AssetEditorToolBarBlocks + 2);
+    CHECK(rebuilt.BlockAt(AssetEditorToolBarBlocks)->kind == ui::ToolBarBlockKind::Separator);
+    CHECK(rebuilt.BlockAt(AssetEditorToolBarBlocks + 1)->command == HostProbeCommand);
+    owner.Value().Reset();
+}
+
+// 상태 표시줄(ME1b2b 세부 4·5): 상태 글 "Ready", 상태 표시줄 도구 막대(주 창과 같은 메뉴), 진행
+// 영역이 진행 소비자에 붙어 요약이 모든 창 영역에 옮겨진다. 창을 닫으면 영역이 빠진다.
+TEST(AssetEditorHost_StatusBar) {
+    HostBench bench;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    REQUIRE(host.Open(FixedId(GraphHostId)));
+    REQUIRE(host.Open(FixedId(PlainHostId)));
+    const editor::ShellStatusBar* graph = host.FindStatusBar(FixedId(GraphHostId));
+    const editor::ShellStatusBar* plain = host.FindStatusBar(FixedId(PlainHostId));
+    REQUIRE(graph != nullptr && plain != nullptr);
+    REQUIRE(graph->statusText != nullptr && graph->progress != nullptr);
+    CHECK(graph->statusText->GetText() == "Ready");
+    editor::ShellMenuToolBar* statusToolBar = host.FindStatusToolBar(FixedId(GraphHostId));
+    REQUIRE(statusToolBar != nullptr && statusToolBar->Current() != nullptr);
+    CHECK(statusToolBar->Current()->BlockCount() == 1);
+    CHECK(bench.progress.AddedStatusBarCount() == 2);
+    CHECK(!graph->progress->IsShown() && !plain->progress->IsShown());
+
+    StatusBarProgressSummary shown;
+    shown.visible = true;
+    shown.fraction = 0.5f;
+    shown.message = Text::FromValue("Cooking");
+    bench.progress.ApplyStatusBar(shown);
+    CHECK(graph->progress->IsShown() && plain->progress->IsShown());
+    CHECK(plain->progress->ShownText() == "Cooking");
+
+    SharedPtr<editor::StatusBarProgressArea> kept = graph->progress;
+    REQUIRE(host.Close(FixedId(GraphHostId)));
+    REQUIRE(bench.windows.Step());
+    CHECK(bench.progress.AddedStatusBarCount() == 1);
+    bench.progress.ApplyStatusBar({});
+    CHECK(!plain->progress->IsShown());
+    CHECK(kept->IsShown());
 }
 
 } // namespace shell_asset_editors_tests_file
