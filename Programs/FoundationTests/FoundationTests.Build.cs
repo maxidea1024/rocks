@@ -237,8 +237,9 @@ public abstract class TestsModule : ModuleRules
         ["LocalizationTools"] = ["ReflectionTestFixtures"],
         // The settings screen tests register the world fixture settings structs in their own config context (Docs/Design/RocksStrata section 31.5).
         ["SettingsEditor"] = ["WorldTestFixtures"],
-        // The sample command tests run the command in process with the asset command test scene (AssetCommandlets/Tests).
-        ["UiSampleContent"] = ["AssetCommandlets", "AssetTestFixtures", "CoreTypeBindings", "Curves"],
+        // The sample command tests run the command in process with the asset command test scene (AssetCommandlets/Tests). TextureTools: the
+        // texture importers the command imports the sample icon PNGs with (Docs/Design/UiToolkit/51-Ut5Completion/51.07-Ug3Design.ko.md UG3c4b).
+        ["UiSampleContent"] = ["AssetCommandlets", "AssetTestFixtures", "CoreTypeBindings", "Curves", "TextureTools"],
         // MemoryFileSystem.h(AssetDatabase Tests — header only): the profile tests read layered JSON from memory.
         ["TargetProfiles"] = ["AssetDatabase"],
         ["Texture"] = ["ObjectSerialization"],

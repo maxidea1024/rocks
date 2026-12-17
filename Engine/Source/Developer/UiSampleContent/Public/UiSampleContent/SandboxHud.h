@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Result.h>
+#include <Core/Text/StringView.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 
@@ -21,11 +22,18 @@ inline constexpr StringView SandboxHudPath = "/Game/Ui/W_SandboxHud";
 // HUD 에셋의 고정 id다. 다시 만들어도(`ui-sample-content --replace`) 같아서 참조가 바뀌지 않는다.
 inline constexpr AssetId SandboxHudAssetId{Guid{0x5244424855443031ull, 0x53414e44424f5848ull}};
 
-// asset(WidgetAsset handle)의 템플릿 트리를 HUD로 짓는다: root `AnchorCanvasWidget` "Hud", 왼쪽
-// 아래에 어두운 반투명 `BorderWidget` 틀 둘("HealthFrame"·"EnergyFrame")과 그 안
-// `ProgressBarWidget` 둘("HealthBar" — 빨강, "EnergyBar" — 파랑, 고정 값), 가운데에 가로·세로
-// `BorderWidget` 조준선("CrosshairHorizontal"·"CrosshairVertical"). 트리가 없으면 먼저
-// WidgetAsset::Initialize로 만든다. 소유 스레드에서 부른다(안에서 objects의 소유 문맥 범위를 연다).
+// HUD의 화면 스택과 동작 표시줄 Widget 이름이다(Docs/Design/UiToolkit/51-Ut5Completion/
+// 51.07-Ug3Design.ko.md "UG3c 구현 세부" 8항 — Sandbox가 이름으로 찾아 화면을 올린다).
+inline constexpr StringView SandboxHudScreensName = "Screens";
+inline constexpr StringView SandboxHudActionBarName = "ActionBar";
+
+// asset(WidgetAsset handle)의 템플릿 트리를 HUD로 짓는다: root `AnchorCanvasWidget` "Hud", 맨
+// 앞(맨 뒤에 그려짐)에 캔버스 전체 `ScreenStackWidget` "Screens", 왼쪽 아래에 어두운 반투명
+// `BorderWidget` 틀 둘("HealthFrame"·"EnergyFrame")과 그 안 `ProgressBarWidget` 둘("HealthBar" —
+// 빨강, "EnergyBar" — 파랑, 고정 값), 가운데에 가로·세로 `BorderWidget`
+// 조준선("CrosshairHorizontal"·"CrosshairVertical"), 오른쪽 아래에 가로 `BoundActionBarWidget`
+// "ActionBar"(기본 단추 클래스, 크기는 내용대로). 트리가 없으면 먼저 WidgetAsset::Initialize로
+// 만든다. 소유 스레드에서 부른다(안에서 objects의 소유 문맥 범위를 연다).
 //
 // 사용 예(열린 패키지의 대표 에셋):
 //   auto asset = set.Registry().FindChild(set.Access(), package, StringView());
