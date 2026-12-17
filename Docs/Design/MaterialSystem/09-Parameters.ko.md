@@ -45,6 +45,9 @@
 | Double Vector(절대 위치 등) | `Double4`(5.3절 — uniform은 double high·low 두 slot) | 없음 | MS2c(19장) |
 | 가상 텍스처·텍스처 컬렉션·sparse volume·커브 atlas | 해당 에셋 참조 | 없음 | TODO — 노드 서술과 속성은 MS1b, lowering은 선행(19.4.1절 `MPQ-RuntimeVirtualTexture`·`MPQ-TextureCollection`·`MPQ-SparseVolumeTexture`) 뒤. 커브 atlas는 MS2c5(6.10절)에서 구현 — 행 번호 scalar 파라미터 |
 | font | — | — | TODO(`MPQ-Font`, 19.4.1절). 파라미터 노드 `FontSampleParameter`, 값은 (미리 구운 Font, 페이지). 함께 들일 비파라미터 노드 `FontSample`·`FontSignedDistance`, 단계 FT7 — [글꼴 설계](../Font/07-Consumers.ko.md) 7.4절 |
+| 지형 layer weight | (layer 이름, weightmap 번호) | static 변형 | 받은 요청(접수 전) — 지형 TNR4, 아래 |
+
+- **받은 요청 TNR4 정적 파라미터(접수 전).** [지형](../Terrain/10-StagesRequests.ko.md) 10.3절이 보낸 요청을 보낸 쪽이 적어 둔 것이다(2026-12-17, 설계 [지형 3.4절](../Terrain/03-Rendering.ko.md)). 지형 조합 instance가 칠 layer마다 (layer 이름, weightmap 번호)를 static 값으로 갖는다(UE `FStaticTerrainLayerWeightParameter{LayerName, WeightmapIndex}` — `RE/Public/StaticParameterSet.h:238`, 9.1절 static 행). `Terrain.LayerBlend`·`LayerSample`·`LayerWeight`·`LayerSwitch` 노드가 이 값으로 weightmap 채널을 고르거나 layer 없음을 정적으로 해석한다. 값 칸·override 규칙·번역 키 자리는 머티리얼 세션이 접수할 때 정한다(개정 번호도 그때). 쓰는 단계: 지형 TN5.
 
 - **IR 정체(6.12절 MS2e2).** 번역은 파라미터를 ParameterKey에서 만든 정체 Guid로 구분한다: 주 그래프 파라미터는 ParameterId, 함수 안은 SHA-256(소유 에셋, ParameterId[, 호출 경로 — "공유"가 아니면]) 앞 128 bit. IR 파라미터·텍스처 표는 이 정체로 찾고, static 값 입력은 원래 ParameterId로 찾는다(개정 74 — 12.9절 MS6c 10항, UE StaticParameters 이름 일치).
 
