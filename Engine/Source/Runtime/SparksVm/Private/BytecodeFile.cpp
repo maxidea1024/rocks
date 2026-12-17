@@ -28,7 +28,8 @@ constexpr usize RefBytes = 13 + 64; // 종류·이름·보조·인자 + id·owne
 constexpr usize TypeBytes = 4 + 1 + 4 + 4 + 2 * BytecodeBankCount + 1 + 16 + 4;
 constexpr usize TypeFieldBytes = 4 + 1 + 1 + 4;
 constexpr usize TypeEntryFieldBytes = TypeFieldBytes + 4 + 16 + 4 + 16 + 16;
-constexpr usize ClassBytes = 4 * 11 + 2 * BytecodeBankCount + 4 + 16 + 16 + 4;
+// 형식 21: 엔진 재정의·interface 구현 표의 범위.
+constexpr usize ClassBytes = 4 * 11 + 2 * BytecodeBankCount + 4 + 16 + 16 + 4 + 4 + 4;
 // 형식 14: `@tick` 표지·phase·interval·priority, 18: 재진입 정책.
 constexpr usize HookBytes = 1 + 4 + 1 + 1 + 8 + 4 + 1;
 constexpr usize HandlerBytes = 4 + 4 + 4 + 1 + 1 + 4 + 4 + 4;
@@ -39,6 +40,9 @@ constexpr usize EventBytes = 4 + 4 + 16 + 4;
 constexpr usize CVarBytes = 4 * 4 + 1 + 1 + 8 + 8 + 8;
 // 형식 20: owner·종류·표지, 필드, Min·Max.
 constexpr usize EditRangeBytes = 1 + 1 + 1 + 4 + 8 + 8;
+// 형식 21: 종류·채움 3 byte, owner, function, body.
+constexpr usize ClassNativeBytes = 1 + 3 + 16 + 16 + 4;
+constexpr usize ClassNativePadding = 3;
 constexpr usize FunctionBytes =
     4 * 3 + 2 * 3 * BytecodeBankCount + 2 + BytecodeHashBytes + 4 * 4 + 2 * 2;
 constexpr usize WordBytes = 4;
@@ -292,6 +296,8 @@ Result<void> WriteBytecodeFile(const BytecodeModule& module, Array<uint8>& out) 
             writer.WriteU64LE(entry.baseId.high);
             writer.WriteU64LE(entry.baseId.low);
             writer.WriteU32LE(entry.flags);
+            writer.WriteU32LE(entry.firstNative);
+            writer.WriteU32LE(entry.nativeCount);
         }
 
         writer.WriteU32LE(static_cast<uint32>(module.classFields.Size()));
@@ -371,6 +377,20 @@ Result<void> WriteBytecodeFile(const BytecodeModule& module, Array<uint8>& out) 
             writer.WriteU32LE(range.field);
             writer.WriteU64LE(range.min);
             writer.WriteU64LE(range.max);
+        }
+
+        writer.WriteU32LE(static_cast<uint32>(module.classNatives.Size()));
+        for (const BytecodeClassNative& native : module.classNatives) {
+            writer.WriteU8(static_cast<uint8>(native.kind));
+            for (usize pad = 0; pad < ClassNativePadding; ++pad) {
+                writer.WriteU8(0);
+            }
+
+            writer.WriteU64LE(native.owner.high);
+            writer.WriteU64LE(native.owner.low);
+            writer.WriteU64LE(native.function.high);
+            writer.WriteU64LE(native.function.low);
+            writer.WriteU32LE(native.body);
         }
     });
     WriteSection(writer, FunctionsTag, [&]() noexcept {
@@ -618,7 +638,7 @@ private:
 
         for (BytecodeRef& ref : out_.refs) {
             const uint8 kind = reader.ReadU8();
-            if (kind > static_cast<uint8>(BytecodeRefKind::Literal)) {
+            if (kind > static_cast<uint8>(BytecodeRefKind::NativeBaseFunction)) {
                 return Reject(BytecodeLoadError::BadTable);
             }
 
@@ -712,6 +732,8 @@ private:
             entry.baseId.high = reader.ReadU64LE();
             entry.baseId.low = reader.ReadU64LE();
             entry.flags = reader.ReadU32LE();
+            entry.firstNative = reader.ReadU32LE();
+            entry.nativeCount = reader.ReadU32LE();
         }
 
         if (!Count(reader, ClassFieldBytes, count) || !Resize(out_.classFields, count)) {
@@ -844,6 +866,29 @@ private:
             range.field = reader.ReadU32LE();
             range.min = reader.ReadU64LE();
             range.max = reader.ReadU64LE();
+        }
+
+        if (!Count(reader, ClassNativeBytes, count) || !Resize(out_.classNatives, count)) {
+            return Failure();
+        }
+
+        for (BytecodeClassNative& native : out_.classNatives) {
+            const uint8 kind = reader.ReadU8();
+            uint8 padding = 0;
+            for (usize pad = 0; pad < ClassNativePadding; ++pad) {
+                padding |= reader.ReadU8();
+            }
+
+            if (kind >= static_cast<uint8>(BytecodeClassNativeKind::Count) || padding != 0) {
+                return Reject(BytecodeLoadError::BadTable);
+            }
+
+            native.kind = static_cast<BytecodeClassNativeKind>(kind);
+            native.owner.high = reader.ReadU64LE();
+            native.owner.low = reader.ReadU64LE();
+            native.function.high = reader.ReadU64LE();
+            native.function.low = reader.ReadU64LE();
+            native.body = reader.ReadU32LE();
         }
 
         return Result<void>::Success();
@@ -1062,6 +1107,7 @@ public:
                 ((ref.kind == BytecodeRefKind::Literal ||
                   ref.kind == BytecodeRefKind::LanguageFunction ||
                   ref.kind == BytecodeRefKind::NativeFunction ||
+                  ref.kind == BytecodeRefKind::NativeBaseFunction ||
                   ref.kind == BytecodeRefKind::ImportedFunction ||
                   ref.kind == BytecodeRefKind::VirtualFunction ||
                   ref.kind == BytecodeRefKind::Event || ref.kind == BytecodeRefKind::Field ||
@@ -1169,6 +1215,7 @@ public:
         // CLASS 표(형식 버전 3 — 함수 검사 뒤: 함수 표의 사유가 먼저다) — SparksRuntime 2.1절):
         // 범위, 기반은 앞선 클래스, 필드는 자기 bank 구역 안, hook 종류는 클래스 안에서 하나, 함수
         // 번호, 초기화 함수는 this(Ref 1) 하나.
+        uint32 natives = 0;
         for (uint32 index = 0; index < module_.classes.Size(); ++index) {
             const BytecodeClass& entry = module_.classes[index];
             const bool ranges =
@@ -1211,6 +1258,20 @@ public:
             // 모듈 사이는 host 등록이 본다).
             if (!UniqueStableIds(index)) {
                 return Reject(BytecodeLoadError::BadTable);
+            }
+
+            // 엔진 재정의·interface 구현 표(형식 21 — ScriptRuntime 41장 33.8.2): 클래스 순서대로
+            // 빈틈없이, 항목 규칙은 ValidClassNative.
+            if (entry.firstNative != natives ||
+                usize(entry.firstNative) + entry.nativeCount > module_.classNatives.Size()) {
+                return Reject(BytecodeLoadError::BadTable);
+            }
+
+            natives += entry.nativeCount;
+            for (uint32 at = entry.firstNative; at < entry.firstNative + entry.nativeCount; ++at) {
+                if (!ValidClassNative(entry, at)) {
+                    return Reject(BytecodeLoadError::BadTable);
+                }
             }
 
             // 필드는 선언 순으로 bank마다 빈틈없이 놓이고, bank별 합이 클래스 slot 수다(LC6a 리뷰
@@ -1377,6 +1438,11 @@ public:
             return Reject(BytecodeLoadError::BadTable);
         }
 
+        // 엔진 재정의·interface 구현 표는 클래스 범위가 모두 덮는다(남는 항목 없음).
+        if (natives != module_.classNatives.Size()) {
+            return Reject(BytecodeLoadError::BadTable);
+        }
+
         for (const BytecodeCVar& cvar : module_.cvars) {
             if (!ValidCVar(cvar, strings)) {
                 return Reject(BytecodeLoadError::BadTable);
@@ -1406,6 +1472,61 @@ public:
     }
 
 private:
+    // 클래스 owner의 엔진 재정의·interface 구현 항목 at의 규칙이다(형식 21 — ScriptRuntime 41장
+    // 33.8.2): owner·function은 0이 아니고(엔진 ID는 발급 대기가 없다), body는 그 클래스의
+    // 메서드(이름 `<클래스>.`로 시작)이며 Interface만 NoBytecodeIndex(물려받은 구현)일 수 있고,
+    // 같은 클래스 안에서 function은 종류와 상관없이 하나다(e10-D12 — Override와 Interface가 같은
+    // ID를 갖지 않는다).
+    bool ValidClassNative(const BytecodeClass& owner, uint32 at) const noexcept {
+        const BytecodeClassNative& native = module_.classNatives[at];
+        if (native.kind >= BytecodeClassNativeKind::Count || native.owner.IsZero() ||
+            native.function.IsZero()) {
+            return false;
+        }
+
+        if (native.body == NoBytecodeIndex) {
+            if (native.kind != BytecodeClassNativeKind::Interface) {
+                return false;
+            }
+        } else {
+            if (native.body >= module_.functions.Size()) {
+                return false;
+            }
+
+            const StringView className = module_.String(owner.name);
+            const StringView function = module_.String(module_.functions[native.body].name);
+            if (function.ByteCount() <= className.ByteCount() + 1 ||
+                StringView(function.Data(), className.ByteCount()) != className ||
+                function.Data()[className.ByteCount()] != '.' || native.body == owner.initializer) {
+                return false;
+            }
+
+            // 메서드만이다: 같은 접두를 가진 hook·handler 본문은 받지 않는다(범위는 부르는 쪽이
+            // 먼저 봤다).
+            for (uint32 hook = owner.firstHook; hook < owner.firstHook + owner.hookCount; ++hook) {
+                if (module_.hooks[hook].function == native.body) {
+                    return false;
+                }
+            }
+
+            for (uint32 handler = owner.firstHandler;
+                 handler < owner.firstHandler + owner.handlerCount; ++handler) {
+                if (module_.handlers[handler].function == native.body) {
+                    return false;
+                }
+            }
+        }
+
+        for (uint32 before = owner.firstNative; before < at; ++before) {
+            const BytecodeStableId& other = module_.classNatives[before].function;
+            if (other.high == native.function.high && other.low == native.function.low) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     // `@edit` 범위 항목 하나의 규칙이다(순서는 부르는 쪽이 본다).
     bool ValidEditRange(const BytecodeEditRange& range) const noexcept {
         if (range.flags == 0 || (range.flags & ~BytecodeEditRangeMask) != 0 ||
@@ -1585,7 +1706,8 @@ private:
         case Opcode::CallV:
             return kind == BytecodeRefKind::VirtualFunction;
         case Opcode::CallN:
-            return kind == BytecodeRefKind::NativeFunction;
+            return kind == BytecodeRefKind::NativeFunction ||
+                   kind == BytecodeRefKind::NativeBaseFunction;
         case Opcode::CallL:
             return kind == BytecodeRefKind::LanguageFunction;
         case Opcode::CallRpc:

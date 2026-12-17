@@ -712,6 +712,24 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         binding.member = GuidOf(request.id);
         binding.flags = schema.flags;
         exposure = schema.flags;
+        // IR-D14 재정의(ScriptRuntime 41장 33.8.7): 클래스 C의 항목은 interface 함수 ID를 싣고,
+        // ID로 찾으면 interface 함수다. 노출은 C의 같은 C++ 이름 리플렉션
+        // override(ScriptOverridable — 노출 포함)로만 더한다. 이름 조회는 대소문자를 무시하고
+        // 기반 사슬도 보므로, 이름이 정확히 같고 ScriptOverridable인 것만 받는다(같은 이름의 다른
+        // ScriptCallable 함수가 노출을 빌려주지 않는다 — 33.8.10 리뷰 S2). interface 함수 handle로
+        // 부르는 것은 그대로다(thunk가 C의 구현에 닿는다).
+        if (lease.Value().Kind() == TypeKind::Interface &&
+            lease.Value().Id() != GuidOf(request.owner)) {
+            const StringView name(schema.name.Data(), schema.name.Size());
+            auto own = types.FindFunctionByName(GuidOf(request.owner), name);
+            if (own && own.Value().Owner().Kind() != TypeKind::Interface &&
+                StringView(own.Value().Schema().name.Data(), own.Value().Schema().name.Size()) ==
+                    name &&
+                HasFunctionFlag(own.Value().Schema().flags, FunctionFlags::ScriptOverridable)) {
+                exposure |= own.Value().Schema().flags;
+            }
+        }
+
         binding.functionOwner = Move(lease.Value());
         binding.function = &schema;
         binding.functionOps = &function.Value().Ops();
@@ -1217,8 +1235,11 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
     // 노출 검사(10장 g-D4): 엔진 함수는 ScriptCallable, 저장 필드·struct 멤버는 읽기·쓰기 노출
     // 표지가 있어야 하고, 일반 쓰기는 ScriptWritable이어야 한다 — 생성 쓰기(NEWC·NEWS 인자)는 읽기
     // 노출로 충분하다(UE 생성 핀, SL 생성 인자). 계산 속성은 BindComputed가 접근자 표지로 봤다.
+    // ScriptOverridable은 노출을 포함한다(ScriptRuntime 40장 e10-D1 — ScriptCallable을 따로 쓰지
+    // 않는다).
     if (request.kind == sparks::BytecodeRefKind::NativeFunction &&
-        !HasFunctionFlag(exposure, FunctionFlags::ScriptCallable)) {
+        !HasFunctionFlag(exposure, FunctionFlags::ScriptCallable) &&
+        !HasFunctionFlag(exposure, FunctionFlags::ScriptOverridable)) {
         return refuse(ErrorCode::InvalidArgument,
                       "the engine function is not exposed to scripts (ScriptCallable)");
     }
