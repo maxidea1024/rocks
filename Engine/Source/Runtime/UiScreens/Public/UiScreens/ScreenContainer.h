@@ -32,6 +32,10 @@ public:
     // 때와 초점이 사라진 채 navigation·확인 입력이 올 때 쓴다. 초점을 주었으면 true다.
     bool FocusDesiredTarget() noexcept;
     Result<bool> DispatchAction(Guid domain, Guid action) noexcept;
+    // 활성 화면이 있고 domain이 맞고(빈 domain이거나 화면 domain과 같음 — DispatchAction과 같은
+    // 판정) 그 화면에 action의 BindAction 바인딩이 있는지다(UE 바인딩이 도달할 수 있음 —
+    // Docs/Design/UiToolkit 51.7절 "UG3b3 구현 세부" 2항). 활성 화면을 읽지 못하면 거짓이다.
+    bool HasBoundAction(Guid domain, Guid action) const noexcept;
 
     Result<void> AttachPopupLayer(const PopupRequest& popup) noexcept override;
     Result<void> TryAddChild(const SharedPtr<Element>& child) noexcept override;

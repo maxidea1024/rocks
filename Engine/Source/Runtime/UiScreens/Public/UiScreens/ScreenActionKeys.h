@@ -30,6 +30,11 @@ public:
     // 평가기 표에 있는 action(바인딩된 것·주입 전용 것 모두)의 표시 자료를 out에 쓰고 참이다. 표에
     // 없으면 거짓이고 out은 그대로다. 오류: 할당 실패 OutOfMemory(out은 그대로다).
     virtual Result<bool> InfoFor(const Guid& action, ScreenActionInfo& out) const noexcept = 0;
+    // action이 generic(화면 바인딩 콜백으로 처리 —
+    // ScreenActionMetadata::isGenericInputAction)인지다. 평가기 표에 없으면 참이다(metadata
+    // 기본값). 라우터가 누를 때마다 부르므로 할당하지 않는다 (Docs/Design/UiToolkit 51.7절 "UG3b3
+    // 구현 세부" 1항).
+    virtual bool IsGenericAction(const Guid& action) const noexcept = 0;
 };
 
 } // namespace rocks::ui

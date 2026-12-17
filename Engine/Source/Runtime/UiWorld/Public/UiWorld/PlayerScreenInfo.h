@@ -39,18 +39,27 @@ class PlayerController;
 //   auto handle = info->OnChanged().TryAddLambda([this]() noexcept { rebuildQueued_ = true; });
 //   for (const ui::BoundScreenAction& action : info->Actions()) { /* 단추 하나 */ }
 //
-// 수명: SharedPtr라 플레이어가 지워져도 쥔 동안 읽을 수 있다(빈 목록). 스레드: 게임 스레드
-// 전용이다.
+// 수명: SharedPtr라 플레이어가 지워져도 쥔 동안 읽을 수 있다(빈 목록·빈 key·표시 자료 없음). 엔진
+// allocator로 만들어지므로 쥔 쪽은 엔진이 끝나기 전에(엔진 allocator가 살아 있는 동안) 놓는다.
+// 스레드: 게임 스레드 전용이다.
 class ROCKS_UIWORLD_API PlayerScreenInfo final : public ui::ScreenActionKeys {
 public:
-    // device는 그 플레이어 라우터들이 나누는 장치 상태다(비어 있으면 안 된다 — PlayerScreenUi가
-    // 만든다).
-    PlayerScreenInfo(Allocator& allocator, SharedPtr<ui::ScreenDeviceState> device) noexcept;
+    // PlayerScreenUi만 만들 수 있게 하는 표지다.
+    class ConstructKey {
+        friend class PlayerScreenUi;
+        ConstructKey() noexcept = default;
+    };
+
+    // PlayerScreenUi가 엔진 allocator로 만든다. device는 그 플레이어 라우터들이 나누는 장치
+    // 상태다(비어 있으면 안 된다).
+    PlayerScreenInfo(ConstructKey key, Allocator& allocator,
+                     SharedPtr<ui::ScreenDeviceState> device) noexcept;
     // 장치 상태 구독을 끊는다.
     ~PlayerScreenInfo() noexcept override;
     PlayerScreenInfo(const PlayerScreenInfo&) = delete;
     PlayerScreenInfo& operator=(const PlayerScreenInfo&) = delete;
 
+    // 그 플레이어의 입력 장치 상태다(라우터들과 같은 것 — 지운 뒤에도 마지막 상태를 읽는다).
     SharedPtr<ui::ScreenDeviceState> DeviceState() const noexcept;
     // 이 snapshot의 LocalPlayer handle이다. 플레이어를 지운 뒤 null이다.
     ObjectHandle Player() const noexcept;
@@ -60,11 +69,13 @@ public:
     Span<const ui::BoundScreenAction> Actions() const noexcept;
     // 알릴 때마다 1씩 오른다.
     uint64 Revision() const noexcept;
+    // 바뀜 알림이다(위 "알림" — Sync 안이나 플레이어를 지울 때 온다). 처리기는 표시만 한다.
     MulticastDelegate<void()>& OnChanged() noexcept;
 
     // ScreenActionKeys — 마지막 Sync가 복사한 그 PC 평가기의 바인딩·액션 표시 자료다.
     Result<void> KeysFor(const Guid& action, Array<input::InputKey>& keys) const noexcept override;
     Result<bool> InfoFor(const Guid& action, ui::ScreenActionInfo& out) const noexcept override;
+    bool IsGenericAction(const Guid& action) const noexcept override;
 
 private:
     friend class PlayerScreenUi;
@@ -87,6 +98,8 @@ private:
     // 장치 상태 알림을 센다(Sync 밖의 장치 바뀜·같은 패드 이름 다시 정하기도 바뀜이다). 오류: 구독
     // 할당 실패.
     Result<void> FollowDevice() noexcept;
+    // key·표시 자료를 비운다(비울 것이 있었을 때만 표시 자료 세대를 올린다).
+    void ClearTables() noexcept;
     // PC의 지금 바인딩으로 바꾼다. PC handle이 없거나 바뀌었는데 PC를 풀지 못했으면 비우고, 같은
     // handle을 이 프레임에 풀지 못했으면 앞 표를 그대로 둔다(PC 교체가 아니다 — 51.6절 개정 20).
     // 같은 action·key는 한 번이다. 자리를 잡지 못하면 Warning을 남기고 앞 표를 그대로 둔다.
@@ -100,7 +113,7 @@ private:
     bool SameActionTable(const input::PlayerActionInput& input) const noexcept;
     // 목록을 바꾸고 revision을 올린 뒤 알린다.
     void Publish(Array<ui::BoundScreenAction>&& actions) noexcept;
-    // 플레이어를 지운다: 목록을 비우고 Player()를 null로 한 뒤 한 번 알린다.
+    // 플레이어를 지운다: 목록·key·표시 자료를 비우고 Player()를 null로 한 뒤 한 번 알린다.
     void Remove() noexcept;
 
     SharedPtr<ui::ScreenDeviceState> device_;

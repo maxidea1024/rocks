@@ -145,6 +145,10 @@ public:
     void ApplyViewportInput(const ui::ScreenInputConfig& config,
                             bool touchDevice) noexcept override;
     void FlushPressedKeys() noexcept override;
+    // generic이 아닌 화면 동작을 마지막 Sync의 PC handle과 함께 쌓고 참이다. 다음 Sync가 그 PC
+    // 평가기에 크기 1 값으로 넣는다(PC가 바뀌었거나 없으면 Debug 뒤 버림 — 51.7절 UG3b 7항,
+    // "UG3b3 구현 세부" 5·6항). 자리를 잡지 못하면 Warning 뒤 거짓이다(라우터가 콜백으로 처리한다).
+    bool InjectScreenAction(Guid action) noexcept override;
 
 private:
     struct State;
@@ -160,8 +164,12 @@ private:
     // 활성 화면들의 mapping context로 PC의 에셋 컨텍스트를 맞춘다(Sync — PC의 World 빌림 안).
     void SyncInputContexts(State& state, PlayerController& controller) noexcept;
     // 활성 동작 목록의 지문을 비교해 다르면 다시 모으고 snapshot에 알린다(Sync — 라우터 고르기 뒤,
-    // 51.7절 UG3b 4·6항). controller는 그 프레임에 푼 PC다(없으면 null).
-    void RefreshActions(State& state, const PlayerController* controller) noexcept;
+    // 51.7절 UG3b 4·6항).
+    void RefreshActions(State& state) noexcept;
+    // 쌓인 주입을 그 PC 평가기에 넣는다(Sync — PC의 World 빌림 안). controller가 null이면 모두
+    // 버린다.
+    void ApplyInjections(State& state, ObjectHandle controllerHandle,
+                         PlayerController* controller) noexcept;
 
     // RouteInput이 라우팅 동안 사본을 쥔다(처리기가 이 플레이어를 지워도 라우터가 산다).
     SharedPtr<State> state_;

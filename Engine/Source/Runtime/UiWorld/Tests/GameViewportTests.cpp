@@ -2458,14 +2458,16 @@ constexpr TextLiteral ScreenInfoConfirmText = Loc("Test.UiWorld.Confirm", "Confi
 constexpr TextLiteral ScreenInfoMapText = Loc("Test.UiWorld.Map", "Map");
 constexpr TextLiteral ScreenInfoLeaveText = Loc("Test.UiWorld.Leave", "Leave");
 
-// 시험 컨텍스트의 액션 하나다(key 이름은 둘까지, 없으면 null). priority가 0이 아니면 액션 설정에
-// ScreenActionMetadata를 넣는다.
+// 시험 컨텍스트의 액션 하나다(key 이름은 둘까지, 없으면 null). priority가 0이 아니거나 generic이
+// 거짓이면 액션 설정에 ScreenActionMetadata를 넣는다.
 struct ScreenInfoAction {
     Guid action;
     const char* firstKey = nullptr;
     const char* secondKey = nullptr;
     int32 priority = 0;
     const TextLiteral* description = nullptr;
+    bool generic = true;
+    input::InputValueType valueType = input::InputValueType::Boolean;
 };
 
 // 그 플레이어 PC에서 fn(PlayerController&)을 부른다(PC를 풀었으면 참).
@@ -2504,8 +2506,9 @@ bool ScreenInfoSetContext(ViewportFixture& fixture, ObjectHandle player,
             data.settings.description = *entry.description;
         }
 
-        if (entry.priority != 0) {
-            if (index >= 8) {
+        data.settings.valueType = entry.valueType;
+        if (entry.priority != 0 || !entry.generic) {
+            if (index >= sizeof(mappingNames) / sizeof(mappingNames[0])) {
                 return false;
             }
 
@@ -2517,7 +2520,9 @@ bool ScreenInfoSetContext(ViewportFixture& fixture, ObjectHandle player,
                 return false;
             }
 
-            mapping.metadata.Get<ui::ScreenActionMetadata>()->navBarPriority = entry.priority;
+            ui::ScreenActionMetadata* metadata = mapping.metadata.Get<ui::ScreenActionMetadata>();
+            metadata->navBarPriority = entry.priority;
+            metadata->isGenericInputAction = entry.generic;
         }
 
         if (!bundle.actions.TryPushBack(Move(data))) {
@@ -2794,9 +2799,65 @@ TEST(UiWorld_PlayerScreenInfoNotifiesOncePerChange) {
     sync();
     CHECK(changes == 10 && info->Actions().IsEmpty());
 
-    // PC 바뀜.
+    // PC 바뀜. PC handle이 없는 동안은 Sync마다 알리지 않고, 표시 자료는 빈다(f09d1ac7b 리뷰 M1).
     screens->Sync(SecondControllerHandle, nullptr);
     CHECK(changes == 11 && info->Revision() == 11);
+    screens->Sync(ObjectHandle{}, nullptr);
+    CHECK(changes == 12);
+    screens->Sync(ObjectHandle{}, nullptr);
+    screens->Sync(ObjectHandle{}, nullptr);
+    CHECK(changes == 12);
+    ui::ScreenActionInfo actionInfo(fixture.allocator);
+    auto known = info->InfoFor(confirm, actionInfo);
+    REQUIRE(known);
+    CHECK(!known.Value());
+    CHECK(fixture.Unplace(player, stack.Value()));
+}
+
+// UG3b2(51.7절 UG3b 4항): 같은 priority는 mapping 순서이고, 같은 action이 빈 domain과 화면 domain에
+// 함께 있으면 두 번 나온다(줄이지 않는다 — 표시줄이 거른다).
+TEST(UiWorld_PlayerScreenInfoKeepsMappingOrderAndDomains) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    REQUIRE(fixture.Subsystem()->Attach(fixture.viewport));
+    const ObjectHandle player = fixture.Player(0);
+    REQUIRE(fixture.SetMode(player, InputModeGameAndUi{}));
+    auto stack = fixture.PlaceStack(player, 0);
+    REQUIRE(stack);
+    auto screen = ScreenInfoPush(fixture, stack.Value());
+    REQUIRE(screen);
+    constexpr Guid first{0x55473344, 1};
+    constexpr Guid second{0x55473344, 2};
+    constexpr Guid third{0x55473344, 3};
+    constexpr Guid twice{0x55473344, 4};
+    constexpr Guid domain{0x55473344, 0x10};
+    const ScreenInfoAction table[] = {{first, "A"}, {second, "B"}, {third, "C"}, {twice, "D"}};
+    REQUIRE(ScreenInfoSetContext(fixture, player, table));
+    const Guid bound[] = {first, second, third, twice};
+    for (const Guid& action : bound) {
+        REQUIRE(ScreenInfoBind(fixture, screen.Value(), action, ui::ScreenActionDisplay{}));
+    }
+
+    REQUIRE(ScreenInfoEdit(fixture, screen.Value(),
+                           [&](ui::Screen& value) noexcept { value.SetActionDomain(domain); }));
+    PlayerScreenUi* screens = fixture.ScreenUi(player);
+    REQUIRE(screens != nullptr);
+    const ui::ScreenActionMapping mappings[] = {{Guid{}, third, 0},
+                                                {Guid{}, first, 0},
+                                                {Guid{}, second, 0},
+                                                {domain, twice, 0},
+                                                {Guid{}, twice, 0}};
+    for (const ui::ScreenActionMapping& mapping : mappings) {
+        REQUIRE(screens->AddActionMapping(mapping));
+    }
+
+    GameInputFilter filter;
+    (void)ScreenActionFilter(fixture, filter, {});
+    Span<const ui::BoundScreenAction> actions = screens->Info()->Actions();
+    REQUIRE(actions.Size() == 5);
+    CHECK(actions[0].action == third && actions[1].action == first && actions[2].action == second);
+    CHECK(actions[3].action == twice && actions[3].domain == domain);
+    CHECK(actions[4].action == twice && actions[4].domain == Guid{});
     CHECK(fixture.Unplace(player, stack.Value()));
 }
 
@@ -2867,6 +2928,114 @@ TEST(UiWorld_PlayerScreenInfoIgnoreOptOutShowsHiddenActions) {
     CHECK(changes == 2);
     REQUIRE(info->Actions().Size() == 1);
     CHECK(info->Actions()[0].action == quickSave);
+    CHECK(fixture.Unplace(player, stack.Value()));
+}
+
+namespace {
+
+// 그 PC 평가기를 빈 입력으로 한 번 평가하고 actions의 상태를 out에 적는다(주입만 값이 된다).
+bool ScreenInjectEvaluate(ViewportFixture& fixture, ObjectHandle player, Span<const Guid> actions,
+                          input::ActionStateView* out) noexcept {
+    return ScreenInfoWithController(fixture, player, [&](PlayerController& pc) noexcept {
+        input::PlayerActionInput& input = pc.ActionInput();
+        if (!input.Evaluate(input::InputState{}, input::ActionEvalContext{})) {
+            return false;
+        }
+
+        for (usize index = 0; index < actions.Size(); ++index) {
+            out[index] = input.ActionState(actions[index]);
+        }
+
+        input.FinishDispatch();
+        return true;
+    });
+}
+
+} // namespace
+
+// UG3b3(51.7절 UG3b 7항, "UG3b3 구현 세부"): generic 아닌 화면 동작은 바인딩 콜백을 부르지 않고 그
+// PC 평가기에 크기 1 값(Boolean 참·Axis1D 1·Axis2D (1, 0))으로 주입된다. 쌓은 주입은 PC가 없는
+// Sync(Sync(nullptr))에서 버려지고, Sync가 불리지 않은 프레임의 주입은 다음 Sync에 들어간다. 화면에
+// 바인딩이 없으면 주입하지 않고 일반 처리(게임에 감)다.
+TEST(UiWorld_ScreenActionNonGenericInjectsIntoController) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    REQUIRE(fixture.Subsystem()->Attach(fixture.viewport));
+    const ObjectHandle player = fixture.Player(0);
+    REQUIRE(fixture.SetMode(player, InputModeGameAndUi{}));
+    auto stack = fixture.PlaceStack(player, 0);
+    REQUIRE(stack);
+    auto screen = ScreenInfoPush(fixture, stack.Value());
+    REQUIRE(screen);
+    constexpr Guid press{0x55473343, 1};
+    constexpr Guid axis{0x55473343, 2};
+    constexpr Guid stick{0x55473343, 3};
+    constexpr Guid generic{0x55473343, 4};
+    constexpr Guid unbound{0x55473343, 5};
+    const ScreenInfoAction table[] = {
+        {press, "E", nullptr, 0, nullptr, false, input::InputValueType::Boolean},
+        {axis, "R", nullptr, 0, nullptr, false, input::InputValueType::Axis1D},
+        {stick, "T", nullptr, 0, nullptr, false, input::InputValueType::Axis2D},
+        {generic, "G"},
+        {unbound, "U", nullptr, 0, nullptr, false, input::InputValueType::Boolean}};
+    REQUIRE(ScreenInfoSetContext(fixture, player, table));
+    uint32 calls[4] = {};
+    const Guid bound[] = {press, axis, stick, generic};
+    for (usize index = 0; index < 4; ++index) {
+        REQUIRE(ScreenActionBind(fixture, screen.Value(), bound[index], calls[index], true));
+    }
+
+    PlayerScreenUi* screens = fixture.ScreenUi(player);
+    REQUIRE(screens != nullptr);
+    const Guid mapped[] = {press, axis, stick, generic, unbound};
+    for (const Guid& action : mapped) {
+        REQUIRE(screens->AddActionMapping({Guid{}, action, 0}));
+    }
+
+    GameInputFilter filter;
+    (void)ScreenActionFilter(fixture, filter, {});
+    const input::InputEvent frame[] = {
+        input::InputEvent::KeyDown(input::Key::E), input::InputEvent::KeyDown(input::Key::R),
+        input::InputEvent::KeyDown(input::Key::T), input::InputEvent::KeyDown(input::Key::G),
+        input::InputEvent::KeyDown(input::Key::U)};
+    auto toGame = ScreenActionFilter(fixture, filter, Span<const input::InputEvent>(frame, 5));
+    CHECK(calls[0] == 0 && calls[1] == 0 && calls[2] == 0 && calls[3] == 1);
+    // 바인딩이 없는 동작의 key는 일반 처리로 게임에 간다.
+    REQUIRE(toGame.Size() == 1);
+    CHECK(toGame[0].key == input::Key::U);
+
+    input::ActionStateView states[4];
+    const Guid observed[] = {press, axis, stick, unbound};
+    REQUIRE(ScreenInjectEvaluate(fixture, player, Span<const Guid>(observed, 4), states));
+    CHECK(states[0].found && states[0].value.type == input::InputValueType::Boolean &&
+          states[0].value.value.x == 1.0);
+    CHECK(states[1].found && states[1].value.type == input::InputValueType::Axis1D &&
+          states[1].value.value.x == 1.0);
+    CHECK(states[2].found && states[2].value.type == input::InputValueType::Axis2D &&
+          states[2].value.value.x == 1.0 && states[2].value.value.y == 0.0);
+    CHECK(!states[3].value.IsNonZero());
+
+    // Sync(nullptr)는 쌓인 주입을 버린다.
+    const input::InputEvent upFrame[] = {
+        input::InputEvent::KeyUp(input::Key::E), input::InputEvent::KeyUp(input::Key::R),
+        input::InputEvent::KeyUp(input::Key::T), input::InputEvent::KeyUp(input::Key::G),
+        input::InputEvent::KeyUp(input::Key::U)};
+    (void)ScreenActionFilter(fixture, filter, Span<const input::InputEvent>(upFrame, 5));
+    REQUIRE(ScreenInjectEvaluate(fixture, player, Span<const Guid>(observed, 1), states));
+    (void)ScreenRouteOf(*screens, input::InputEvent::KeyDown(input::Key::E));
+    (void)ScreenRouteOf(*screens, input::InputEvent::KeyUp(input::Key::E));
+    screens->Sync(ObjectHandle{}, nullptr);
+    (void)ScreenActionFilter(fixture, filter, {});
+    REQUIRE(ScreenInjectEvaluate(fixture, player, Span<const Guid>(observed, 1), states));
+    CHECK(!states[0].value.IsNonZero());
+
+    // Sync가 불리지 않은 프레임의 주입은 다음 Sync에 들어간다.
+    (void)ScreenRouteOf(*screens, input::InputEvent::KeyDown(input::Key::E));
+    (void)ScreenRouteOf(*screens, input::InputEvent::KeyUp(input::Key::E));
+    CHECK(calls[0] == 0);
+    (void)ScreenActionFilter(fixture, filter, {});
+    REQUIRE(ScreenInjectEvaluate(fixture, player, Span<const Guid>(observed, 1), states));
+    CHECK(states[0].found && states[0].value.IsNonZero());
     CHECK(fixture.Unplace(player, stack.Value()));
 }
 

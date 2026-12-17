@@ -71,6 +71,12 @@ bool PlayerScreenReadIgnoreOptOut(Engine& engine) noexcept {
                : PlayerScreenIgnoreOptOutVar.DefaultValue();
 }
 
+// 라우팅이 쌓은 주입 하나다(쌓을 때 Sync가 마지막으로 본 PC handle).
+struct PlayerScreenInjection {
+    ObjectHandle controller{};
+    Guid action{};
+};
+
 // 활성 동작 목록의 바뀜 지문이다(51.7절 UG3b 6항, "UG3b2 구현 세부" 7항). 다르면 목록을 다시
 // 만들고 알린다.
 struct PlayerScreenFingerprint {
@@ -83,7 +89,7 @@ struct PlayerScreenFingerprint {
     uint64 mappingRevision = 0;
     ui::ScreenInputDevice device = ui::ScreenInputDevice::KeyboardMouse;
     uint64 deviceNotices = 0;
-    uint64 bindingRevision = 0;
+    uint32 userIndex = 0;
     uint64 actionInfoGeneration = 0;
     bool ignoreOptOut = false;
 };
@@ -94,8 +100,7 @@ bool PlayerScreenSameFingerprint(const PlayerScreenFingerprint& left,
            left.screen == right.screen && left.screenRevision == right.screenRevision &&
            left.displayBack == right.displayBack && left.backName.IsIdentical(right.backName) &&
            left.mappingRevision == right.mappingRevision && left.device == right.device &&
-           left.deviceNotices == right.deviceNotices &&
-           left.bindingRevision == right.bindingRevision &&
+           left.deviceNotices == right.deviceNotices && left.userIndex == right.userIndex &&
            left.actionInfoGeneration == right.actionInfoGeneration &&
            left.ignoreOptOut == right.ignoreOptOut;
 }
@@ -259,8 +264,9 @@ struct PlayerScreenUi::State {
     };
 
     explicit State(Allocator& allocator) noexcept
-        : allocator(allocator), mappings(allocator), screens(allocator), appliedContexts(allocator),
-          desiredContexts(allocator), warnedContexts(allocator), failedContexts(allocator) {
+        : allocator(allocator), mappings(allocator), injections(allocator), screens(allocator),
+          appliedContexts(allocator), desiredContexts(allocator), warnedContexts(allocator),
+          failedContexts(allocator) {
     }
 
     Allocator& allocator;
@@ -273,6 +279,8 @@ struct PlayerScreenUi::State {
     // 마지막으로 알린 활성 동작 목록의 지문이다(없으면 아직 알리기 전).
     PlayerScreenFingerprint fingerprint;
     bool fingerprinted = false;
+    // 라우팅이 쌓은 generic 아닌 동작의 주입이다(다음 Sync가 넣는다 — "UG3b3 구현 세부" 5·6항).
+    Array<PlayerScreenInjection> injections;
     Array<Screens> screens;
     ui::ScreenInputRouter* active = nullptr;
     // 활성 라우터에 입력 호스트를 걸었는지다(활성 화면이 없으면 뗀다).
@@ -372,8 +380,9 @@ Result<void> PlayerScreenUi::Initialize(LocalPlayer& player) noexcept {
         return named;
     }
 
-    auto info = SharedPtr<PlayerScreenInfo>::TryMake(engine.GetAllocator(), engine.GetAllocator(),
-                                                     device.Value());
+    auto info = SharedPtr<PlayerScreenInfo>::TryMake(engine.GetAllocator(),
+                                                     PlayerScreenInfo::ConstructKey{},
+                                                     engine.GetAllocator(), device.Value());
     if (!info) {
         return Result<void>::Failure(info.Error());
     }
@@ -801,12 +810,16 @@ void PlayerScreenUi::Sync(ObjectHandle controllerHandle, PlayerController* contr
 
     // 라우터를 고른 뒤 활성 동작 목록의 지문을 본다(PC가 없어도 — "UG3b2 구현 세부" 7항).
     if (!state.removed) {
-        RefreshActions(state, controller);
+        RefreshActions(state);
     }
 
     if (state.removed || controller == nullptr) {
         state.flushDue = false;
         state.flushRequested = false;
+        if (!state.removed) {
+            ApplyInjections(state, controllerHandle, nullptr);
+        }
+
         return;
     }
 
@@ -828,6 +841,8 @@ void PlayerScreenUi::Sync(ObjectHandle controllerHandle, PlayerController* contr
 
     state.flushDue = state.flushRequested;
     state.flushRequested = false;
+    // 평가 전에 넣는다(UE CommonUI 주입 — 그 프레임 평가가 본다).
+    ApplyInjections(state, controllerHandle, controller);
     SyncInputContexts(state, *controller);
 }
 
@@ -1107,6 +1122,66 @@ void PlayerScreenUi::FlushPressedKeys() noexcept {
     }
 }
 
+bool PlayerScreenUi::InjectScreenAction(Guid action) noexcept {
+    if (!state_) {
+        return false;
+    }
+
+    if (auto pushed =
+            state_->injections.TryPushBack(PlayerScreenInjection{state_->controller, action});
+        !pushed) {
+        Log::Warning(LogPlayerScreenUi,
+                     "Could not queue the injection of screen action {High}:{Low}: {Error}",
+                     action.high, action.low, pushed.Error());
+        return false;
+    }
+
+    return true;
+}
+
+void PlayerScreenUi::ApplyInjections(State& state, ObjectHandle controllerHandle,
+                                     PlayerController* controller) noexcept {
+    for (const PlayerScreenInjection& injection : state.injections) {
+        if (controller == nullptr || injection.controller != controllerHandle) {
+            // 쌓을 때의 PC가 아니다 — 다른 PC에 넣지 않는다(UG3b 7항).
+            Log::Debug(LogPlayerScreenUi,
+                       "Dropped the injection of screen action {High}:{Low}: its player "
+                       "controller is gone",
+                       injection.action.high, injection.action.low);
+            continue;
+        }
+
+        input::PlayerActionInput& input = controller->ActionInput();
+        const input::InputActionSettings* settings = input.ActionSettings(injection.action);
+        if (settings == nullptr) {
+            Log::Debug(LogPlayerScreenUi,
+                       "Dropped the injection of screen action {High}:{Low}: the controller has "
+                       "no such input action",
+                       injection.action.high, injection.action.low);
+            continue;
+        }
+
+        // 크기 1 값이다(Boolean 참, Axis1D 1, Axis2D (1, 0), Axis3D (1, 0, 0) — UE
+        // FInputActionValue(true)를 그 형식으로 바꾼 값).
+        const input::InputValue value =
+            input::InputValue::FromBool(true).ConvertTo(settings->valueType);
+        if (auto injected = input.InjectValue(injection.action, value); !injected) {
+            if (injected.Error() == ErrorCode::NotFound) {
+                Log::Debug(LogPlayerScreenUi,
+                           "Dropped the injection of screen action {High}:{Low}: the controller "
+                           "has no such input action",
+                           injection.action.high, injection.action.low);
+            } else {
+                Log::Warning(LogPlayerScreenUi,
+                             "Could not inject screen action {High}:{Low}: {Error}",
+                             injection.action.high, injection.action.low, injected.Error());
+            }
+        }
+    }
+
+    state.injections.Clear();
+}
+
 Result<void> PlayerScreenUi::FocusWidget(ObjectHandle widget) noexcept {
     return viewports_->FocusWidget(player_, widget);
 }
@@ -1252,7 +1327,7 @@ void PlayerScreenUi::ReportCursor() noexcept {
     }
 }
 
-void PlayerScreenUi::RefreshActions(State& state, const PlayerController* controller) noexcept {
+void PlayerScreenUi::RefreshActions(State& state) noexcept {
     PlayerScreenInfo& info = *state.info;
     if (GameViewportUi* viewport = viewports_->Viewport(); viewport != nullptr) {
         if (auto user = viewport->PlayerUser(player_)) {
@@ -1266,7 +1341,7 @@ void PlayerScreenUi::RefreshActions(State& state, const PlayerController* contro
     print.mappingRevision = state.mappingRevision;
     print.device = state.device->Device();
     print.deviceNotices = info.deviceNotices_;
-    print.bindingRevision = controller != nullptr ? controller->ActionInput().BindingRevision() : 0;
+    print.userIndex = info.userIndex_;
     print.actionInfoGeneration = info.actionInfoGeneration_;
     print.ignoreOptOut = PlayerScreenReadIgnoreOptOut(*engine_);
 

@@ -12,8 +12,8 @@ namespace rocks::ui {
 // 활성 화면의 바인딩에서 모아 PlayerScreenInfo에 둔다.
 //
 // - domain·action: 맞춘 화면 동작 mapping이다(back이면 둘 다 비었다).
-// - displayName: 바인딩 표시 값의 이름, 없으면 액션 설명, 뒤로 항목이면 화면의 뒤로 이름 또는
-// "Back".
+// - displayName: 바인딩 표시 값의 이름, 없으면 액션 설명이다. 뒤로 항목이면 화면의 뒤로 이름,
+//   없으면 "Back"이다.
 // - key: 지금 장치의 첫 key다. 면제 장치에서 key가 없으면 빈 key(InputKeyKind::None)이고 아이콘만
 //   접힌다.
 // - navBarPriority: 액션 metadata의 정렬 순서다(작을수록 앞).

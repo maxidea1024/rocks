@@ -248,6 +248,24 @@ Result<bool> ScreenInputRouter::Dispatch(Span<const input::InputKey> pressed) no
             continue;
         }
 
+        // generic이 아닌 동작은 화면 콜백 대신 게임 입력 액션으로 주입한다 — 활성 화면에 그
+        // 바인딩이 있을 때만이다(UE UIActionRouterTypes.cpp 846–885행, 51.7절 "UG3b3 구현 세부"
+        // 4항).
+        if (!source->IsGenericAction(mapping.action) &&
+            screens_.HasBoundAction(mapping.domain, mapping.action)) {
+            if (inputHost_ != nullptr && inputHost_->InjectScreenAction(mapping.action)) {
+                return Result<bool>::Success(true);
+            }
+
+            if (!injectWarned_) {
+                injectWarned_ = true;
+                Log::Warning(LogScreenInputRouter,
+                             "Screen action {High}:{Low} is not generic but the input host does "
+                             "not inject it; the screen binding handles it instead",
+                             mapping.action.high, mapping.action.low);
+            }
+        }
+
         auto result = screens_.DispatchAction(mapping.domain, mapping.action);
         // 처리기가 이 라우터의 플레이어를 지웠으면 막은 것으로 끝난다.
         if (abandoned_) {

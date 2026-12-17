@@ -1,6 +1,6 @@
 ## 51. UT5 판정과 게임 연결(UG)
 
-- 상태: 개정 37(2026-12-17) — 판정과 단계 계획, UG1 세부 설계(51.5절), UG2 세부 설계(51.6절), UG3 세부 설계(51.7절). UG1은 끝났고(6b9b797b1·2ea8614c1), UG2a(96cf059dc)·UG2b(d6b36a6aa·리뷰 반영 2b4f4c5ef·727a45f2a) 구현을 마쳤다. UG2c를 UG2c1(화면 동작 키를 InputActions 바인딩에서)·UG2c2(화면 mapping context)로 나누었고(개정 21) UG2c1을 구현했다(개정 22, 리뷰 반영 개정 24). UG2c2 형식을 정하고(개정 23) 구현했다(개정 25, 리뷰 반영 개정 26–29·31). UG3 설계는 사전 리뷰를 반영해 다시 썼고(개정 32) 재리뷰를 반영했다(개정 33). UG3a를 구현했고(개정 34) 리뷰를 반영했다(개정 35). UG3b1을 구현했다(개정 36). UG3b2를 구현하고 UG3b1 리뷰를 반영했다(개정 37).
+- 상태: 개정 38(2026-12-17) — 판정과 단계 계획, UG1 세부 설계(51.5절), UG2 세부 설계(51.6절), UG3 세부 설계(51.7절). UG1은 끝났고(6b9b797b1·2ea8614c1), UG2a(96cf059dc)·UG2b(d6b36a6aa·리뷰 반영 2b4f4c5ef·727a45f2a) 구현을 마쳤다. UG2c를 UG2c1(화면 동작 키를 InputActions 바인딩에서)·UG2c2(화면 mapping context)로 나누었고(개정 21) UG2c1을 구현했다(개정 22, 리뷰 반영 개정 24). UG2c2 형식을 정하고(개정 23) 구현했다(개정 25, 리뷰 반영 개정 26–29·31). UG3 설계는 사전 리뷰를 반영해 다시 썼고(개정 32) 재리뷰를 반영했다(개정 33). UG3a를 구현했고(개정 34) 리뷰를 반영했다(개정 35). UG3b1을 구현했다(개정 36). UG3b2를 구현하고 UG3b1 리뷰를 반영했다(개정 37). UG3b3을 구현하고 UG3b2 리뷰를 반영해 UG3b를 마쳤다(개정 38).
   - 개정 1: 50장으로 UT3가 끝난 뒤 9장 UT5(UiWidget·UiScreens)의 범위·완료 조건을 지금 코드·시험과 맞춰 본 판정이다. Widget 층 객체와 화면 스택은 대부분 있다. 빈자리는 게임 쪽 연결(LocalPlayer 화면 layer·게임 viewport 앞 입력·입력 모드·입력 동작), 파생 WidgetAsset, 검증·쿠킹, 견본, Widget으로 다시 잰 예산이다. 단계 UG1–UG6을 둔다. Designer 기초는 Strata ST12(`WidgetDesigner`)로 넘긴다(결정 — 51.3절).
   - 개정 2(82fcfe1c7 리뷰 반영):
     - Sparks 컨트롤러 행을 더하고, `WidgetController`는 Sparks EI5 UI 단계로 둔다(51.3절 결정 4).
@@ -159,6 +159,11 @@
     - 모바일 뒤로(`Key::Back`)는 장치를 Touch로 본다(UE `IsMobileGamepadKey` — M2, 5항에 적음).
     - `Screen` setter는 같은 값이면 revision을 올리지 않는다(UE와 같다 — M3). 장치 bit 밖 `exemptDevices`는 InvalidArgument다(L5).
     - 표시 자료 채우기는 `ReadScreenActionInfo` 하나로 모았다. 공개 주석을 고쳤다(UG3b3·UG3c 시점, `ScreenActionKeys`, `UnbindAction`, `InputIconSubsystem` 다시 읽기). 시험 공백 A–G를 채웠다.
+  - 개정 38(UG3b3 — 51.7절 "UG3b3 구현 세부"): generic 아닌 화면 동작 주입을 구현했다. `ScreenActionKeys::IsGenericAction`(할당 없음 — 3abe2574c 리뷰 nit 11), `ScreenContainer::HasBoundAction`, `ScreenInputHost::InjectScreenAction`(기본 거짓)을 더했다. `PlayerScreenUi`는 {PC handle, action}을 쌓아 다음 Sync에 크기 1 값으로 넣는다. f09d1ac7b 리뷰 반영:
+    - PC가 없는 동안 매 Sync 알리던 것을 고쳤다(비울 것이 있을 때만 표시 자료 세대를 올림 — M1).
+    - 지문에서 평가기 `BindingRevision`을 빼고 표시 자료 세대로 대신했다(같은 PC를 풀지 못한 프레임의 헛알림 — L2). `UserIndex`를 지문에 넣었다(L3).
+    - `SameActionTable`은 O(A)다(L4). `Key::Back` 장치 분류가 UE와 다른 점을 2항에 적었다(L5). `PlayerScreenInfo` 생성은 `PlayerScreenUi`만 하고(ConstructKey), 엔진 allocator 수명 계약을 적었다(L6). 지울 때 key·표시 자료도 비운다(L7).
+    - 정렬 근거(UE 비교 함수가 strict weak order가 아님)와 부분 등록 주석을 적었다. 시험 공백 a·d·e·h를 채웠다. b·c·f·g·i·j는 UG3c 표시줄 시험과 함께 본다.
 - 근거: 9장 UT5 행, 5장 Widget 층, 8장 UV7·UV9, [엔진 구현 계획](../../EngineImplementationPlan.ko.md) 21.5절, 21장 21.5절(UV7 음성 시험), [Rocks Strata](../../RocksStrata/09-Milestones.ko.md) ST12, [Sparks 언어](../../SparksLanguage/18-Phases.ko.md) EI5.
 
 ## 절 목차

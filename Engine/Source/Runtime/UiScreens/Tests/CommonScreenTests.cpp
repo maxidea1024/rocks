@@ -549,4 +549,129 @@ TEST(UiScreens_ActionInfoDefaultsAndInjectedActions) {
     CHECK(info.description.SourcePattern() == CommonScreenInventoryText.Source());
 }
 
+namespace {
+
+// 주입을 받거나 거절하는 입력 호스트다(설정 적용은 하지 않는다).
+class CommonScreenInjectHost final : public ScreenInputHost {
+public:
+    void SetIgnoreMoveInput(bool) noexcept override {
+    }
+
+    void SetIgnoreLookInput(bool) noexcept override {
+    }
+
+    void ApplyViewportInput(const ScreenInputConfig&, bool) noexcept override {
+    }
+
+    void FlushPressedKeys() noexcept override {
+    }
+
+    bool InjectScreenAction(Guid action) noexcept override {
+        ++offers;
+        last = action;
+        return accept;
+    }
+
+    bool accept = true;
+    uint32 offers = 0;
+    Guid last{};
+};
+
+} // namespace
+
+// generic 아닌 동작(51.7절 UG3b 7항, "UG3b3 구현 세부"): 활성 화면에 바인딩이 있으면 호스트에
+// 주입하고 콜백을 부르지 않는다. 호스트가 없거나 거절하면 콜백이다(Warning은 라우터마다 한 번).
+// 화면에 바인딩이 없거나 domain이 다르면 주입하지 않는다. IsGenericAction은 표에 없는 action에
+// 참이다.
+TEST(UiScreens_NonGenericActionGoesToInputHost) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration modules(types, allocator);
+    REQUIRE(RegisterScreenTypes(modules));
+    ObjectRegistry objects(allocator, types, {0x534352, 17});
+    const auto access = objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    auto stackRoot =
+        objects.NewObject<ScreenStackWidget>(access, GeneratedType<ScreenStackWidget>::Id());
+    REQUIRE(stackRoot);
+    auto stackRef = objects.ResolveForWrite<ScreenStackWidget>(access, stackRoot.Value().Handle());
+    REQUIRE(stackRef);
+    auto* stack = stackRef.Value().Get().Value();
+    Application app(allocator);
+    REQUIRE(stack->BindPlayer(0));
+    auto entry = stack->TakeElement(objects);
+    REQUIRE(entry);
+    app.SetRoot(entry.Value());
+    ScreenInputRouter router(allocator, app, *stack->NativeContainer());
+    auto pushed = stack->PushScreen(ClassRef<Screen>::Of<Screen>());
+    REQUIRE(pushed);
+    auto page = objects.ResolveForWrite<Screen>(access, pushed.Value());
+    REQUIRE(page);
+    Screen& screen = *page.Value().Get().Value();
+    ScreenInputConfig config;
+    config.mode = ScreenInputMode::GameAndMenu;
+    screen.SetInputConfig(config);
+
+    constexpr Guid leave{0x55473363, 1};
+    constexpr Guid otherDomain{0x55473363, 2};
+    input::InputContextBundle bundle(allocator);
+    const char* const leaveKeys[] = {"E"};
+    REQUIRE(CommonScreenBundle(allocator, leave, Span<const char* const>(leaveKeys, 1), bundle));
+    input::PlayerMappingSettings& mapping =
+        bundle.actions[0].settings.mappingSettings.Emplace(allocator);
+    REQUIRE(mapping.name.TryAssign("Leave"));
+    REQUIRE(mapping.metadata.Emplace<ScreenActionMetadata>(types, allocator));
+    mapping.metadata.Get<ScreenActionMetadata>()->isGenericInputAction = false;
+    input::PlayerActionInput actions(allocator);
+    REQUIRE(actions.AddContext(Move(bundle), 0));
+    REQUIRE(actions.ApplyPendingChanges(input::InputState{}, 0));
+    PlayerActionInputKeys keys(actions);
+    CHECK(!keys.IsGenericAction(leave));
+    CHECK(keys.IsGenericAction(Guid{0x55473363, 9}));
+    router.SetActionKeys(&keys);
+
+    uint32 calls = 0;
+    REQUIRE(screen.BindAction(leave, Delegate<bool()>::CreateLambda([&calls]() noexcept {
+                                  ++calls;
+                                  return true;
+                              })));
+    REQUIRE(router.AddMapping({Guid{}, leave, 0}));
+    CHECK(stack->NativeContainer()->HasBoundAction(Guid{}, leave));
+    CHECK(!stack->NativeContainer()->HasBoundAction(otherDomain, leave));
+
+    // 호스트가 없으면 콜백으로 처리한다.
+    REQUIRE(router.Route(input::InputEvent::KeyDown(input::Key::E)).Value());
+    CHECK(calls == 1);
+
+    CommonScreenInjectHost host;
+    router.SetInputHost(&host);
+    auto routed = router.Route(input::InputEvent::KeyDown(input::Key::E));
+    REQUIRE(routed);
+    CHECK(routed.Value() && calls == 1 && host.offers == 1 && host.last == leave);
+
+    host.accept = false;
+    REQUIRE(router.Route(input::InputEvent::KeyDown(input::Key::E)).Value());
+    CHECK(calls == 2 && host.offers == 2);
+
+    // 화면에 바인딩이 없으면 주입하지 않는다(HandleAction으로 간다).
+    host.accept = true;
+    CHECK(screen.UnbindAction(leave));
+    REQUIRE(router.Route(input::InputEvent::KeyDown(input::Key::E)));
+    CHECK(host.offers == 2 && calls == 2);
+    // domain이 다른 mapping도 주입하지 않는다.
+    REQUIRE(screen.BindAction(leave, Delegate<bool()>::CreateLambda([&calls]() noexcept {
+                                  ++calls;
+                                  return true;
+                              })));
+    REQUIRE(router.RemoveMapping(Guid{}, leave));
+    REQUIRE(router.AddMapping({otherDomain, leave, 0}));
+    REQUIRE(router.Route(input::InputEvent::KeyDown(input::Key::E)));
+    CHECK(host.offers == 2 && calls == 2);
+
+    router.SetInputHost(nullptr);
+    router.SetActionKeys(nullptr);
+    REQUIRE(stack->ClearScreens());
+    app.SetRoot({});
+}
+
 } // namespace rocks::ui

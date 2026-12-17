@@ -58,4 +58,9 @@ Result<bool> PlayerActionInputKeys::InfoFor(const Guid& action,
     return Result<bool>::Success(true);
 }
 
+bool PlayerActionInputKeys::IsGenericAction(const Guid& action) const noexcept {
+    const input::InputActionSettings* settings = input_.ActionSettings(action);
+    return settings == nullptr || ScreenActionMetadataOf(*settings).isGenericInputAction;
+}
+
 } // namespace rocks::ui

@@ -13,7 +13,7 @@ constexpr LogCategory LogPlayerScreenInfo{"UiWorld"};
 
 } // namespace
 
-PlayerScreenInfo::PlayerScreenInfo(Allocator& allocator,
+PlayerScreenInfo::PlayerScreenInfo(ConstructKey, Allocator& allocator,
                                    SharedPtr<ui::ScreenDeviceState> device) noexcept
     : device_(Move(device)), keys_(allocator), actionInfo_(allocator), actions_(allocator),
       changed_(allocator) {
@@ -79,6 +79,16 @@ Result<bool> PlayerScreenInfo::InfoFor(const Guid& action,
     return Result<bool>::Success(false);
 }
 
+bool PlayerScreenInfo::IsGenericAction(const Guid& action) const noexcept {
+    for (const ActionEntry& entry : actionInfo_) {
+        if (entry.action == action) {
+            return entry.info.isGeneric;
+        }
+    }
+
+    return true;
+}
+
 Result<void> PlayerScreenInfo::FollowDevice() noexcept {
     auto subscribed = device_->OnChanged().TryAddLambda(
         [this](ui::ScreenInputDevice) noexcept { ++deviceNotices_; });
@@ -91,14 +101,23 @@ Result<void> PlayerScreenInfo::FollowDevice() noexcept {
     return Result<void>::Success();
 }
 
+void PlayerScreenInfo::ClearTables() noexcept {
+    // 비울 것이 있을 때만 세대를 올린다 — PC가 없는 동안 매 Sync 알리지 않는다(f09d1ac7b 리뷰 M1).
+    if (keys_.IsEmpty() && actionInfo_.IsEmpty() && !actionInfoCopied_) {
+        return;
+    }
+
+    keys_.Clear();
+    actionInfo_.Clear();
+    actionInfoCopied_ = false;
+    ++actionInfoGeneration_;
+}
+
 void PlayerScreenInfo::RefreshKeys(const PlayerController* controller, bool controllerChanged,
                                    bool noController) noexcept {
     if (controller == nullptr) {
         if (controllerChanged || noController) {
-            keys_.Clear();
-            actionInfo_.Clear();
-            ++actionInfoGeneration_;
-            actionInfoCopied_ = false;
+            ClearTables();
         }
 
         return;
@@ -108,10 +127,7 @@ void PlayerScreenInfo::RefreshKeys(const PlayerController* controller, bool cont
     if (auto reserved = keys_.TryReserve(input.BindingCount()); !reserved) {
         // PC가 바뀌었으면 옛 PC의 키·자료를 남기지 않는다(리뷰 L4).
         if (controllerChanged) {
-            keys_.Clear();
-            actionInfo_.Clear();
-            ++actionInfoGeneration_;
-            actionInfoCopied_ = false;
+            ClearTables();
         }
 
         Log::Warning(LogPlayerScreenInfo,
@@ -175,7 +191,7 @@ void PlayerScreenInfo::RefreshActionInfo(const input::PlayerActionInput& input,
     if (!built) {
         // 다음 Sync에 다시 복사한다. PC가 바뀌었으면 옛 PC의 자료를 남기지 않는다(리뷰 L4).
         actionInfoCopied_ = false;
-        if (controllerChanged) {
+        if (controllerChanged && !actionInfo_.IsEmpty()) {
             actionInfo_.Clear();
             ++actionInfoGeneration_;
         }
@@ -196,8 +212,9 @@ void PlayerScreenInfo::RefreshActionInfo(const input::PlayerActionInput& input,
 bool PlayerScreenInfo::SameActionTable(const input::PlayerActionInput& input) const noexcept {
     usize copied = 0;
     for (usize index = 0; index < input.ActionCount(); ++index) {
+        // 표 항목은 늘 설정을 가지므로 0 id만 거른다(RefreshActionInfo와 같은 열 — O(A)).
         const Guid id = input.ActionId(index);
-        if (id == Guid{} || input.ActionSettings(id) == nullptr) {
+        if (id == Guid{}) {
             continue;
         }
 
@@ -219,6 +236,9 @@ void PlayerScreenInfo::Publish(Array<ui::BoundScreenAction>&& actions) noexcept 
 
 void PlayerScreenInfo::Remove() noexcept {
     actions_.Clear();
+    keys_.Clear();
+    actionInfo_.Clear();
+    actionInfoCopied_ = false;
     player_ = {};
     ++revision_;
     changed_.Broadcast();
