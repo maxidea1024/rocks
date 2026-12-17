@@ -10,7 +10,8 @@
 
 // 쿠킹 skinned 메시 LOD → 렌더 메시 기술 변환과 morph 정점 순 CSR 변환이다(Docs/Design/Renderer
 // 38.5d절 RS12d1). 렌더 메시 버퍼 하나에 LOD 덩어리를 그대로 두고 그 뒤(16 byte 정렬)에 morph
-// offsets·entries를 붙인다(SkinnedMeshUploadLayout).
+// offsets·entries를 붙인다(SkinnedMeshUploadLayout). 천 섹션(38.5e절 RS12e)의 매핑은 덩어리 안
+// stream을 그대로 쓴다.
 namespace rocks {
 
 // skinned 렌더 메시 stream 칸 수다(location 0–7 공통, 8·9 영향, 영향 8개면 10·11).
@@ -58,7 +59,7 @@ ROCKS_WORLDINTEGRATION_API Result<void> BuildSkinnedMorphCsr(const SkinnedRender
 // 옮기거나 복사하지 않는다.
 struct SkinnedMeshRenderStreams {
     explicit SkinnedMeshRenderStreams(Allocator& allocator) noexcept
-        : sections(allocator), sectionMaterialIndices(allocator) {
+        : sections(allocator), sectionMaterialIndices(allocator), clothSections(allocator) {
     }
 
     SkinnedMeshRenderStreams(const SkinnedMeshRenderStreams&) = delete;
@@ -67,6 +68,7 @@ struct SkinnedMeshRenderStreams {
     render::RenderVertexStreamDesc streams[SkinnedMeshRenderStreamSlots];
     Array<render::RenderMeshSection> sections;
     Array<uint32> sectionMaterialIndices;
+    Array<render::RenderMeshClothSection> clothSections;
     render::RenderMeshDesc desc;
 };
 
@@ -89,5 +91,23 @@ ROCKS_WORLDINTEGRATION_API Result<void>
 MakeSkinnedMeshRenderDesc(const SkinnedRenderLod& lod, render::RenderBufferRef bulk,
                           const SkinnedMeshUploadLayout& layout, const MeshBounds& bounds,
                           SkinnedMeshRenderStreams& out) noexcept;
+
+// lod의 천 섹션(SkinnedRenderLod::clothSections)을 out.clothSections로 옮기고
+// out.desc.clothSections가 그것을 가리키게 한다(Renderer 38.5e절 RS12e).
+// MakeSkinnedMeshRenderDesc가 desc를 새로 채우므로 그 뒤에 부른다. 섹션 정점 구간은 그 section의
+// minVertex·maxVertex이고, 매핑은 bulk 안 같은 byte(덩어리가 버퍼 앞에 그대로 있다)다.
+// requiredSimVertices는 매핑을 한 번 훑어 쓰는 시뮬레이션 정점 번호의 최댓값
+// + 1이다(첫 영향이 skin만이면 그 정점은 보지 않고, 나머지 영향도 skin만인 칸의 번호는 세지 않는다
+// — 천 14.2절 CPU 참조와 같음). 모든 정점이 skin만이면 1이다(천 결과는 정점 하나 이상이면 된다).
+// lodBytes는 LOD 덩어리 전체다. 천 섹션이 없으면 out.clothSections는 비었다. 오류:
+// InvalidArgument(section 번호 범위 밖·엄격 증가 아님, 빈 section, 영향 수 1·5 아님, 정점 구간이
+// 메시 밖, 매핑 stream이 덩어리 밖·4 byte 정렬 아님·byteSize ≠ 정점 수 × 영향 수 × 64), 할당 실패.
+//
+// 사용 예(MakeSkinnedMeshRenderDesc 뒤):
+//   if (auto cloth = MakeSkinnedClothRenderSections(lod, bytes, bulk, streams); !cloth) { ... }
+ROCKS_WORLDINTEGRATION_API Result<void>
+MakeSkinnedClothRenderSections(const SkinnedRenderLod& lod, Span<const uint8> lodBytes,
+                               render::RenderBufferRef bulk,
+                               SkinnedMeshRenderStreams& out) noexcept;
 
 } // namespace rocks

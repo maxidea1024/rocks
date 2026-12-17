@@ -11,6 +11,7 @@
 #include <RenderData/RenderIds.h>
 #include <RenderData/SceneChangeList.h>
 #include <Renderer/DrawItemKey.h>
+#include <Renderer/RenderClothSlot.h>
 #include <Renderer/RenderLightTable.h>
 #include <Renderer/ReflectionCaptureTable.h>
 #include <Renderer/RenderDecalTable.h>
@@ -139,9 +140,38 @@ public:
     }
 
     // skinned 행의 pose가 이번 프레임(LastFrame)에 바뀌었는가다(38.5b절 RS12b — 이전 본·morph
-    // 가중치와 현재가 한 값이라도 다름, 38.5c절). 첫 pose·teleport·pose 없는 프레임은 거짓이다.
-    // 정적 행은 거짓이다.
+    // 가중치와 현재가 한 값이라도 다름, 38.5c절 — 천 결과 하나라도 움직임, 38.5e절). 첫 pose·
+    // teleport·pose 없는 프레임은 거짓이다. 정적 행은 거짓이다.
     bool IsSkinMoving(uint32 row) const noexcept;
+
+    // skinned 행의 천 결과다(38.5e절 RS12e — 마지막 천 갱신의 자료 순). 갱신이 한 번도 오지
+    // 않았거나 빈 갱신으로 껐으면 0개다(천 섹션은 skin만으로 그린다).
+    uint32 ClothSlotCount(uint32 row) const noexcept {
+        return static_cast<uint32>(cloths_[row].current.Size());
+    }
+
+    // dataIndex의 천 결과 번호다(없으면 RenderNoClothSlot).
+    uint32 FindClothSlot(uint32 row, uint32 dataIndex) const noexcept;
+
+    // 천 결과 slot번(< ClothSlotCount)의 현재 값이다.
+    RenderClothSlot ClothSlot(uint32 row, uint32 slot) const noexcept;
+
+    // 천 결과 slot번의 이전 값이다. frame에 천 갱신이 없었으면 현재와 같다. 그 갱신에서 처음
+    // 받은(또는 정점 수가 바뀐) dataIndex·teleport도 현재와 같다.
+    RenderClothSlot PreviousClothSlot(uint32 row, uint32 slot, uint64 frame) const noexcept;
+
+    // 천 결과 slot번의 이전과 현재가 다른가다(frame에 천 갱신이 있었고 위치·법선·행렬 중 한
+    // 값이라도 다름).
+    bool IsClothSlotMoving(uint32 row, uint32 slot, uint64 frame) const noexcept;
+
+    // 마지막 천 갱신의 섞기 무게와 world scale이다(갱신이 없으면 1·(1, 1, 1)).
+    float ClothBlendWeight(uint32 row) const noexcept {
+        return cloths_[row].blendWeight;
+    }
+
+    const Vec3& ClothWorldScale(uint32 row) const noexcept {
+        return cloths_[row].worldScale;
+    }
 
     RenderMeshId Mesh(uint32 row) const noexcept {
         return mesh_[row];
@@ -358,6 +388,43 @@ private:
         uint64 poseFrame = 0;
     };
 
+    // 천 결과 하나의 자리다(38.5e절 RS12e). 값은 행 값 배열의 [start, start + count)가 위치,
+    // [start + count, start + 2 × count)가 법선이다.
+    struct ClothEntry {
+        uint32 dataIndex = 0;
+        usize start = 0;
+        usize count = 0;
+        RenderSkinBone clothToLocal;
+        // 이전과 현재가 다른가다(현재 자리에만 쓴다).
+        bool moving = false;
+    };
+
+    // 행 하나의 천 결과다(skinned 인스턴스만 채운다). previous는 current와 같은 순서·같은 수다.
+    struct RowCloth {
+        explicit RowCloth(Allocator& allocator) noexcept
+            : current(allocator), currentValues(allocator), previous(allocator),
+              previousValues(allocator) {
+        }
+
+        Array<ClothEntry> current;
+        Array<Vec3> currentValues;
+        Array<ClothEntry> previous;
+        Array<Vec3> previousValues;
+        float blendWeight = 1.0f;
+        Vec3 worldScale = Vec3(1.0f, 1.0f, 1.0f);
+        // 천 갱신을 받은 마지막 프레임이다(그 프레임에만 이전이 따로 있다).
+        uint64 updateFrame = 0;
+        // teleport 갱신을 받은 마지막 프레임이다(그 프레임 뒤 갱신도 이전 = 새 값 — 변환 규칙).
+        uint64 teleportFrame = 0;
+    };
+
+    // 천 갱신 하나를 검사한다(위반이면 이유 — 통과면 nullptr).
+    const char* ClothUpdateViolation(const RenderClothUpdate& update,
+                                     const RenderMeshTable& meshes) const noexcept;
+    // 검사를 통과한 천 갱신을 적용한다(용량은 Reserve가 확보했다).
+    void ApplyClothUpdate(const RenderClothUpdate& update, uint64 frame) noexcept;
+    void ResetCloth(uint32 row) noexcept;
+
     Allocator* allocator_;
     RenderSceneId id_;
     Array<uint32> generation_;
@@ -380,6 +447,10 @@ private:
     Array<RowSections> rows_;
     Array<RenderInstanceKind> kind_;
     Array<RowSkin> skins_;
+    Array<RowCloth> cloths_;
+    // 천 갱신 적용 중 이전 값을 모으는 자리다(행 사이 공용).
+    Array<ClothEntry> clothScratchEntries_;
+    Array<Vec3> clothScratchValues_;
     Array<uint32> dirtyRows_;
     Array<uint32> removedRows_;
     Array<uint32> movedThisFrame_;
