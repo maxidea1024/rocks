@@ -196,11 +196,11 @@ Result<ShellExtensionToken> ShellExtensions::RegisterAssetEditor(TypeId type, As
 **ME1b3 세부(개정 8).** ME1b3을 ME1b3a(창마다 서랍)·ME1b3b(Window 메뉴 탭 목록·배치)로 나눈다. 코드 사실: `ShellExtensions`는 서랍 자리 하나(`Attach(panels, PanelDrawerHost*)` — 확장마다 `drawerAdded` 하나)를 쥔다. `ShellDrawers`(주 창)는 Content Drawer 토글 대상(`assets_`)을 찾아가기(`ShellAssetBrowsing`)가 있을 때만 정하고, 같은 때 대체 보이기를 건다. Asset Browser 보기는 내용마다 찾아가기 provider로 붙는다(여럿 — 마지막으로 쓴 것이 주). RunWindows에서 확장 Detach(`extensions.Detach` scope exit)는 host Detach보다 먼저 돈다. `LayoutFile`은 이름·판·폴더로 파일 하나를 읽고 쓰며(판 다름 Info·손상 Rejected·읽기 실패 Unreadable — 덮어쓰지 않음), 셸 배치 폴더는 `UserDataDirectory + /RocksStrata/Config/Layouts`(`ShellLayout`)다.
 
 ME1b3a — 창마다 서랍.
-1. **서랍 자리 목록.** `ShellExtensions::AttachDrawerHost(PanelDrawerHost&) → Result<void>`·`DetachDrawerHost(PanelDrawerHost&)`. 확장 항목은 서랍을 단 자리 목록을 쥔다(`drawerAdded` 대신). `Attach(panels, drawers)`의 자리는 목록의 첫 자리다(주 창 — 동작 그대로). 자리를 더하면 올라간(published) 확장 서랍을 모두 단다(실패는 그 서랍만 Error — 지금 문구). 확장을 풀면 모든 자리에서 뗀다. `Detach()`는 모든 자리에서 떼고 목록을 비운다 — 그 뒤 `DetachDrawerHost`는 아무것도 하지 않는다(셸 끝 순서: 확장 Detach가 host Detach보다 먼저). 같은 자리 두 번이면 AlreadyExists.
+1. **서랍 자리 목록.** `ShellExtensions::AttachDrawerHost(PanelDrawerHost&) → Result<void>`·`DetachDrawerHost(PanelDrawerHost&)`. 확장 항목은 서랍을 단 자리 목록을 쥔다(`drawerAdded` 대신). `Attach(panels, drawers)`의 자리는 목록의 첫 자리다(주 창 — 동작 그대로, 이미 붙은 자리면 첫 자리로 옮긴다). 자리를 더하면 올라간(published) 확장 서랍을 모두 단다(실패는 그 서랍만 Error — 지금 문구). 확장을 풀면 모든 자리에서 뗀다. `Detach()`는 모든 자리에서 떼고 목록을 비운다 — 그 뒤 `DetachDrawerHost`는 아무것도 하지 않는다(셸 끝 순서: 확장 Detach가 host Detach보다 먼저). 같은 자리 두 번이면 AlreadyExists.
 2. **`ShellDrawers` 선택화.** Content Drawer 토글 대상은 찾아가기가 없어도 정한다(`revealsAssets` 첫 서랍). 대체 보이기(`SetFallbackRevealer`)는 찾아가기가 있을 때만 건다(주 창). 에셋 창은 찾아가기에 null을 넘긴다(세부 문구 "대체 보이기는 걸지 않는다").
 3. **창 서랍.** 창마다 `ShellDrawers` 하나: 상태 표시줄 서랍 줄(`DrawerBar` — `BuildShellStatusBar`의 drawers 인자), 서랍 층은 내용 칸 위 Overlay(주 창 독 영역 칸과 같은 층 번호), Output Log 서랍(`AddOutputLog(ShellOutputLogPanelId)`), 확장 서랍(`AttachDrawerHost`). 창 명령 `AttachCommands(창 App, MainFrame 셋, 바인딩)` — Ctrl+Space(Content Drawer)·Alt+~(Output Log)이 그 창 서랍을 연다(UE 에셋 편집기 창 상태 표시줄도 자기 서랍). Dock in Layout은 주 창 패널 등록부로 연다(지금 `ShellDrawers::DockInLayout`).
 4. **수명.** 창을 닫으면(창 빠짐 알림·Detach·열기 실패 되돌림) `DetachDrawerHost` 뒤 `ShellDrawers`를 부순다(서랍 내용·창 명령을 놓는다 — 창보다 먼저). 서랍 내용은 확장 모듈(Asset Browser) 코드라, 확장 등록이 풀리면 확장 등록부가 모든 자리에서 뗀다.
-5. **host 재료.** `Attach`의 둘째 묶음을 구조체 `ShellAssetEditors::Services{resources, progress, panels, mainFrame}`로 받는다(`PanelRegistry*` — 서랍 패널 내용·Dock in Layout, `const ui::CommandSet*` MainFrame — 서랍 명령). panels·mainFrame이 null이면 서랍 줄 없이 연다(EditorTests 일부 — 지금 ME1b2b 창). 확장 등록부는 생성자에 이미 있다.
+5. **host 재료.** `Attach`의 둘째 묶음을 구조체 `ShellAssetEditors::Services{resources, progress, panels, mainFrame}`로 받는다(`PanelRegistry*` — 서랍 패널 내용·Dock in Layout, `const ui::CommandSet*` MainFrame — 서랍 명령). panels·mainFrame이 둘 다 null이면 서랍 줄 없이 연다(EditorTests 일부 — ME1b2b 창). 하나만 null이면 InvalidArgument다(서랍이 말없이 꺼지지 않게). 서랍 몸체 층 번호는 주 창과 공용 상수(`ShellDrawerCellContentLayer`·`ShellDrawerCellDrawerLayer` — `ShellStatusBar.h`)다. 확장 등록부는 생성자에 이미 있다.
 6. **self-test.** `AssetProperties.ppm`에 서랍 줄(Content Drawer·Output Log 단추)이 보인다(직접 확인). 검사: 창 서랍 줄에 두 서랍, 그 창 Ctrl+Space가 그 창 서랍을 연다(주 창 서랍은 닫힌 채), 창을 닫으면 확장 서랍 자리가 빠진다.
 
 ME1b3b — Window 메뉴 탭 목록·배치.
@@ -216,7 +216,7 @@ ME1b3b — Window 메뉴 탭 목록·배치.
 | ME1b1 | 창별 주 메뉴 기반: UiToolkit 33.21절 `UiWindowSet::Add` 넷째 인자(창 메뉴 공장 — 자리·가속키·수명), `ShellMenuBar`가 메뉴 이름과 일반 채우기 문맥을 받음(주 창은 `Shell.MainMenu`·레벨 편집기 문맥 그대로) | EngineTests UiToolkit 33.21절 5 시험, EditorTests `ShellMenuBar_*` 회귀·다른 메뉴 이름 막대 |
 | ME1b2a | 완료 — host: `RegisterAssetEditor`·`AssetEditorDesc`·`AssetEditorArgs`·`AssetEditorContent`·`AssetEditorWindow`·`AssetEditorListener`, `ShellAssetWindows` → `ShellAssetEditors`(기본 공장 `GenericAssetEditor`), 창 메뉴 막대와 공통 메뉴(`AssetEditor.MainMenu`와 하위 메뉴, 편집기마다 `AssetEditor.<name>.MainMenu…` 등록), `AssetEditorMenuContext`, 명령 `AssetEditorFindInAssetBrowserCommand`(Ctrl+B), 명령 항목 글 바꾸기(Strata 25장 STD76·UiToolkit 32.6절) | EditorTests `AssetEditorHost_*`(5.10절 ME1b2a), self-test `AssetProperties.ppm`에 메뉴 막대(직접 확인) |
 | ME1b2b | 완료 — 창 틀 나머지: 툴바 줄(`AssetEditor.DefaultToolBar` `CommonActions`, 편집기마다 `AssetEditor.<name>.ToolBar`), 상태 표시줄(상태 글·진행 영역·상태 툴바 — 셸 진행 소비자가 영역 여럿에 옮김) | EditorTests `AssetEditorHost_*`(5.10절 ME1b2b), self-test `AssetProperties.ppm`에 툴바·상태 표시줄(직접 확인) |
-| ME1b3a | 창마다 서랍(`AttachDrawerHost`·`DetachDrawerHost`, `ShellDrawers` 선택화, 서랍 줄·층, Ctrl+Space·Alt+~, 내용 놓기, host `Services`) | EditorTests `AssetEditorHost_*`·`ShellExtensions_*`(5.10절 ME1b3a), self-test 캡처 서랍 줄 |
+| ME1b3a | 완료 — 창마다 서랍(`AttachDrawerHost`·`DetachDrawerHost`, `ShellDrawers` 선택화, 서랍 줄·층, Ctrl+Space·Alt+~, 내용 놓기, host `Services`) | EditorTests `AssetEditorHost_*`·`ShellExtensions_*`(5.10절 ME1b3a), self-test 캡처 서랍 줄 |
 | ME1b3b | Window 메뉴 탭 목록(`displayName`, 동적 묶음 `AssetEditorTabs`), 배치 저장·복원(`AssetEditor-<name>`, `EnableLayoutFiles`) | EditorTests `AssetEditorHost_*`(5.10절 ME1b3b) |
 
 ### 5.8 EditorMaterial 모듈(ME1c — MED1·MED3·MED4·MED5·MED6·MED10·MED11·MED12)
@@ -305,6 +305,8 @@ ME1b3b — Window 메뉴 탭 목록·배치.
 - `ShellExtensions_DrawerHosts`: 자리 둘에 확장 서랍이 모두 달림, 뒤에 더한 자리도 받음, 같은 자리 두 번 AlreadyExists, 확장을 풀면 모든 자리에서 빠짐, 자리를 떼면 그 자리만 빠짐, Detach 뒤 DetachDrawerHost는 아무것도 하지 않음
 - 창마다 서랍: 창 서랍 줄에 Output Log·확장 서랍, Ctrl+Space·Alt+~가 그 창 서랍을 엶(다른 창 서랍은 닫힌 채), 대체 보이기 없음(찾아가기 대체가 주 창 것 그대로), 창을 닫으면 자리가 빠지고 서랍 내용을 놓음
 - 상태 표시줄 서랍 줄(서랍 줄 칸이 상태 글 앞)
+- 서랍 재료가 둘 다 없으면 서랍 없음·자리 없음, 하나만 있으면 Attach InvalidArgument
+- 셸 끝 순서: 확장 Detach가 먼저여도 창 서랍에서 확장 서랍이 빠지고 host Detach가 창을 닫음
 
 **ME1b3b(EditorTests `AssetEditorHost_*`).**
 - 등록 검사: 빈 displayName InvalidArgument
