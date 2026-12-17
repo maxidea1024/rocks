@@ -419,6 +419,10 @@ AddVolumetricCloudSkyAoFilterPass(RenderGraph& graph, PipelineCache& cache, Shad
                                   uint32 size,
                                   const VolumetricCloudSkyAoFilterConstants& constants) noexcept {
     if (!opened.IsOpen() || source.IsNull() || size == 0) {
+        Log::Error(LogRenderer,
+                   "Renderer volumetric cloud sky AO filter needs open shaders, a source map and a "
+                   "nonzero size (size {Size}); the frame fails",
+                   size);
         return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
     }
 

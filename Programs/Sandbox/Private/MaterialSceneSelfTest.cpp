@@ -6562,6 +6562,7 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         if (ok && last) {
             out.view = renderer.Views()[0].view;
             out.skyView = renderer.Views()[0].skyAtmosphereView;
+            out.cloudSettings = renderer.Views()[0].volumetricCloudSettings;
             out.lastFrame = frame;
             auto handle = graph.ExportTexture(outputs[0].sceneColor);
             ok = handle.IsOk();
@@ -15796,13 +15797,16 @@ ROCKS_NOINLINE void RunVolumetricCloudScenes(graphics::Device& device, Allocator
     }
 
     CheckVolumetricCloudSkyScene(skyRuns, allocator, &Check);
-    // 장면 CS sky AO(44.5e절 VC5b): 세기 1·세기 0·컴포넌트 끔·CVar 끔이다.
+    // 장면 CS sky AO(44.5e절 VC5b): 세기 1·세기 0·컴포넌트 끔·CVar 끔, 대기 밖 세기 1·컴포넌트
+    // 끔이다.
     VolumetricCloudSceneReadback skyAoRuns[] = {
+        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
         VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
         VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator)};
     const VolumetricCloudSceneMode skyAoModes[] = {
-        VolumetricCloudSceneMode::CloudSkyAo, VolumetricCloudSceneMode::CloudSkyAoNoStrength,
-        VolumetricCloudSceneMode::CloudSkyAoOff, VolumetricCloudSceneMode::CloudSkyAoDisabled};
+        VolumetricCloudSceneMode::CloudSkyAo,      VolumetricCloudSceneMode::CloudSkyAoNoStrength,
+        VolumetricCloudSceneMode::CloudSkyAoOff,   VolumetricCloudSceneMode::CloudSkyAoDisabled,
+        VolumetricCloudSceneMode::CloudSkyAoSpace, VolumetricCloudSceneMode::CloudSkyAoSpaceOff};
     static_assert(sizeof(skyAoModes) / sizeof(skyAoModes[0]) == VolumetricCloudSkyAoSceneRunCount);
     for (uint32 index = 0; index < VolumetricCloudSkyAoSceneRunCount; ++index) {
         RunVolumetricCloudScene(device, allocator, handles, engineShaders, projectShaders, slots,

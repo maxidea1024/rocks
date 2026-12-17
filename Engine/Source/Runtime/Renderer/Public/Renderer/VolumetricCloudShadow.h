@@ -236,7 +236,8 @@ ROCKS_RENDERER_API VolumetricCloudShadowTexel FilterVolumetricCloudSkyAoTexel(
 
 // sky AO 필터 CS 상수다(44.5e절 VC5b — VolumetricCloudSkyAoFilterCompute): (해상도, 1 ÷ (texel 세계
 // 크기 cm × 해상도), 층 바닥 고도 cm, aperture 배율)다. FilterVolumetricCloudSkyAoTexel과 같은
-// 값이다.
+// 값이다. 해상도 0(맵 없음)이면 모두 0이고 필터 pass(AddVolumetricCloudSkyAoFilterPass)는 크기 0을
+// Error로 거부한다.
 ROCKS_RENDERER_API VolumetricCloudSkyAoFilterConstants ComputeVolumetricCloudSkyAoFilterConstants(
     const VolumetricCloudLayer& layer, const RenderSkyLightDesc& sky, uint32 resolution) noexcept;
 

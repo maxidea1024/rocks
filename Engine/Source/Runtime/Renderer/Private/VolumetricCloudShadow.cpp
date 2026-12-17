@@ -643,13 +643,17 @@ FilterVolumetricCloudSkyAoTexel(Span<const VolumetricCloudShadowTexel> texels, c
 
 VolumetricCloudSkyAoFilterConstants ComputeVolumetricCloudSkyAoFilterConstants(
     const VolumetricCloudLayer& layer, const RenderSkyLightDesc& sky, uint32 resolution) noexcept {
+    VolumetricCloudSkyAoFilterConstants constants{};
+    if (resolution == 0) {
+        return constants;
+    }
+
     // FilterVolumetricCloudSkyAoTexel의 오프셋 ÷ texel 세계 크기 ÷ 해상도를 한 곱으로 접는다.
-    const double size = static_cast<double>(math::Max(resolution, 1u));
+    const double size = static_cast<double>(resolution);
     const double texelWorldSize = static_cast<double>(sky.cloudAmbientOcclusionExtentKm) *
                                   ShadowKilometersToCentimeters / size;
     const double startHeightCm =
         (layer.bottomRadiusKm - layer.planetRadiusKm) * ShadowKilometersToCentimeters;
-    VolumetricCloudSkyAoFilterConstants constants;
     constants.skyAoFilter =
         ShadowFloat4(size, 1.0 / (texelWorldSize * size), startHeightCm,
                      static_cast<double>(sky.cloudAmbientOcclusionApertureScale));

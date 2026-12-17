@@ -521,6 +521,8 @@ Result<RendererGpu::VolumetricCloudShadowOutputs> RendererGpu::AddVolumetricClou
                 }
 
                 map = filtered.Value();
+                mapSize = IntVec2(static_cast<int32>(space.resolution),
+                                  static_cast<int32>(space.resolution));
             }
         } else if (space.tracingScale > 1) {
             mapSize =
