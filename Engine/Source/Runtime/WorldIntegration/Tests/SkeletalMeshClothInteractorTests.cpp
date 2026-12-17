@@ -7,6 +7,7 @@
 #include <Cloth/ClothSolver.h>
 #include <Platform/PlatformMath.h>
 #include <WorldIntegration/Components/ClothInteractor.h>
+#include <WorldIntegration/Components/ClothSimulationUpdate.h>
 #include <WorldIntegration/Components/ClothSimulationInteractor.h>
 
 // 천 interactor 시험이다(Docs/Design/ClothSimulation 13.6.9절 CX7e2): 천 명령의 칸·변환·마지막 값,
@@ -657,6 +658,19 @@ TEST(SkeletalMeshClothInteractor_ClothCommandsAndRecreate) {
     rig.Frames(1);
     REQUIRE(rig.Free(mesh, free));
     CHECK(InteractorDistance(free, InteractorFreeRest) > InteractorFar);
+    // 천 명령 뒤 되돌림은 렌더 갱신에서 이어지지 않는 결과다(천 14.3절). 그다음 진행은 아니다.
+    const auto teleported = [&]() noexcept {
+        bool value = false;
+        CHECK(rig.With(mesh, [&](SkeletalMeshComponent& component) noexcept {
+            ClothSimulationUpdate update(rig.fixture.allocator);
+            CHECK(component.GetUpdateClothSimulationData(update).IsOk());
+            value = update.teleported;
+        }));
+        return value;
+    };
+    CHECK(teleported());
+    rig.Frames(1);
+    CHECK(!teleported());
 
     CHECK(rig.WithInteractor(mesh, [&](ClothSimulationInteractor& s) noexcept {
         ClothInteractor* cloth = s.GetClothingInteractor(edit.name);
@@ -667,6 +681,7 @@ TEST(SkeletalMeshClothInteractor_ClothCommandsAndRecreate) {
     rig.Frames(1);
     REQUIRE(rig.Free(mesh, free));
     CHECK(InteractorDistance(free, InteractorFreeRest) < InteractorNear);
+    CHECK(teleported());
     rig.Frames(InteractorHangFrames);
     REQUIRE(rig.Free(mesh, free));
     CHECK(InteractorDistance(free, InteractorFreeRest) < InteractorNear);

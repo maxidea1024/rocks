@@ -82,9 +82,6 @@
     "AssetKind.LevelAsset": {
       "source": "Level"
     },
-    "AssetKind.Material": {
-      "source": "Material"
-    },
     "AssetKind.MaterialAggregate": {
       "source": "Material Aggregate"
     },
@@ -126,6 +123,9 @@
     },
     "AssetKind.SubsurfaceProfile": {
       "source": "Subsurface Profile"
+    },
+    "AssetKind.TerrainLayerInfo": {
+      "source": "Terrain Layer Info"
     },
     "AssetKind.Texture2D": {
       "source": "Texture"

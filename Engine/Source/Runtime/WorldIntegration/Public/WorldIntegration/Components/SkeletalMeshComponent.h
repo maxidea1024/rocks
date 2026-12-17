@@ -1775,6 +1775,9 @@ private:
     // 천 인스턴스(13.3.5절 — 없으면 천 없음)와 천 결과(메시 천 데이터 번호 순, 13.3.8절)다.
     ROCKS_NATIVE() UniquePtr<SkeletalMeshClothInstance> clothInstance_;
     ROCKS_NATIVE() Array<ClothSimResult> clothData_;
+    // 천 결과 되돌림 수와 마지막 되돌림이 teleport·reset 진행이었는지다(렌더 갱신 — 14.3절).
+    ROCKS_NATIVE() uint64 clothResultRevision_ = 0;
+    ROCKS_NATIVE() bool clothResultTeleported_ = false;
     // 외부 충돌 다시 모으기 표지와 대기 teleport다(UE bPendingClothTransformUpdate·
     // PendingTeleportType — 13.4.1절).
     ROCKS_NATIVE() bool pendingClothTransformUpdate_ = false;

@@ -475,8 +475,10 @@ TEST(ShellAssetKinds_TableRowsAreDistinctAndNamed) {
             Span<const char>(rows[at].toolName.Data(), rows[at].toolName.ByteCount())));
         CHECK(!Text(rows[at].displayName).IsEmpty());
         CHECK(!rows[at].icon.IsNull());
-        // LevelAsset은 ShellLevels 몫이다(겹치면 셸 등록이 AlreadyExists).
+        // LevelAsset은 ShellLevels 몫, Material은 EditorMaterial 몫이다(겹치면 그 등록이
+        // AlreadyExists — MaterialEditor 5.8절).
         CHECK(rows[at].toolName != "LevelAsset");
+        CHECK(rows[at].toolName != "Material");
         for (usize other = at + 1; other < rows.Size(); ++other) {
             CHECK(rows[at].toolName != rows[other].toolName);
         }

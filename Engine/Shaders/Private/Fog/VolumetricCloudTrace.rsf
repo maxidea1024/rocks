@@ -58,6 +58,11 @@ static float3 VolumetricCloudPassWorldPosition;
 #include "/Engine/Private/Fog/VolumetricCloudCommon.rsh"
 #include "/Engine/Private/Fog/VolumetricCloudShadowSample.rsh"
 #include "/Engine/Private/Sky/SkyAtmosphereBase.rsh"
+// 구름 안개(44.5f절 VC6b): height fog(공유 slot Fog — 먼 하늘빛 LUT skyDistantLightLut는 mesh pass 파라미터)와 볼륨
+// 안개(적분 볼륨 volumetricFogIntegrated — UE처럼 삼선형)다. 지역 안개 볼륨은 추적 PS에 없다(UE CS 전용 — VC8).
+#include "/Engine/Private/Fog/HeightFog.rsh"
+#define VOLUMETRIC_FOG_INTEGRATED volumetricFogIntegrated
+#include "/Engine/Private/Fog/VolumetricFogCommon.rsh"
 
 #if defined(MATERIAL_VOLUMETRIC_ADVANCED) && MATERIAL_VOLUMETRIC_ADVANCED
 #define VOLUMETRIC_CLOUD_ADVANCED 1
@@ -445,7 +450,9 @@ void VolumetricCloudTracePixel(float4 svPosition : SV_Position, out float4 outCo
         // 빈 볼륨은 값을 쓰지 않은 자원이라 읽지 않고, 대기를 주 pass에 그리지 않는 view(반사 capture 아님)는 AP가
         // (0, 1)이다(UE SkyAtmosphereCommon.ush:54). clip은 UE(:1501 PrimaryView.TranslatedWorldToClip)·AP 볼륨 CS
         // (SkyScreenDirection)와 같은 jitter 든 행렬이다.
-        if (cloudAerialPerspective.x > 0.0 && weights > 0.0 && SkyAerialPerspectiveOnSurfaces()) {
+        // AP·안개 적용 조건(UE bApplyFogOnCloud :1510 — 모든 추적 픽셀 표지 2이거나 tAP 가중 합 > 0)이다.
+        const bool applyFogOnCloud = cloudFog.x >= 2.0 || weights > 0.0;
+        if (cloudAerialPerspective.x > 0.0 && applyFogOnCloud && SkyAerialPerspectiveOnSurfaces()) {
             const float3 apPosition = direction * tAp;
             const float4 apClip = mul(float4(apPosition, 1.0), translatedWorldToClip);
             const float2 apNdc = apClip.xy / apClip.w;
@@ -466,6 +473,27 @@ void VolumetricCloudTracePixel(float4 svPosition : SV_Position, out float4 outCo
             }
 
             luminance = ap.rgb * (1.0 - meanTransmittance) + ap.a * luminance;
+        }
+
+        // 추적 안 안개(44.5f절 VC6b — UE :1563–1614, 늦게 적용이면 두 표지가 0): tAP 점에서 height fog(볼륨 안개
+        // 구간을 뺀다 — UE CalculateHeightFog ExcludeDistance) 위에 볼륨 안개(그 점의 clip — UE ComputeVolumeUVFromNDC)를
+        // 얹고 AP처럼 덮는다.
+        if (applyFogOnCloud) {
+            const float3 fogPosition = direction * tAp;
+            const float3 viewForward =
+                float3(translatedWorldToView[0].z, translatedWorldToView[1].z, translatedWorldToView[2].z);
+            float4 fog = float4(0.0, 0.0, 0.0, 1.0);
+            if (cloudFog.x > 0.0) {
+                fog = EvaluateHeightFogExcluding(fogPosition, VolumetricFogExcludeDistance(fogPosition, viewForward));
+            }
+
+            if (cloudFog.y > 0.0) {
+                const float4 fogClip = mul(float4(fogPosition, 1.0), translatedWorldToClip);
+                const float2 fogUv = float2(fogClip.x / fogClip.w * 0.5 + 0.5, 0.5 - fogClip.y / fogClip.w * 0.5);
+                fog = CombineVolumetricFog(fog, fogUv / invRenderSize, fogClip.w, length(fogPosition));
+            }
+
+            luminance = fog.rgb * (1.0 - meanTransmittance) + fog.a * luminance;
         }
 
         outColor = float4(luminance * preExposure, grayTransmittance);

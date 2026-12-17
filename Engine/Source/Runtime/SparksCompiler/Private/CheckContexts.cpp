@@ -40,7 +40,10 @@ struct EffectBits {
     static constexpr uint32 Rpc = 1u << 16;      // RPC 호출(3.15절)
     // 자리 표지: 권한 구역 안이다(그 자리의 `@net` 쓰기는 전하지 않는다 — 효과가 아니다).
     static constexpr uint32 InAuthority = 1u << 17;
-    static constexpr uint32 Markers = ForeignReceiver | InAuthority;
+    // 호출 자리 표지: `base.F(...)`다(기반 구현만 — 재정의 dispatch 본문의 효과는 오지 않는다,
+    // ScriptRuntime 41장 33.8.3).
+    static constexpr uint32 NonVirtual = 1u << 19;
+    static constexpr uint32 Markers = ForeignReceiver | InAuthority | NonVirtual;
 };
 
 // 진단 문장의 효과 설명(비트 순서 — 표 순서로 처음 걸린 효과를 알린다)이다.
@@ -1358,18 +1361,22 @@ void TypeChecker::CollectBodyEffects(uint32 bodyIndex) noexcept {
                 object = tree.Child(object, 0);
             }
 
-            const bool foreign = object != NoNode && tree.Node(object).kind != SyntaxKind::This;
+            const bool based = object != NoNode && tree.Node(object).kind == SyntaxKind::Base;
+            const bool foreign =
+                object != NoNode && tree.Node(object).kind != SyntaxKind::This && !based;
+            const uint32 receiverBits =
+                (foreign ? EffectBits::ForeignReceiver : 0) | (based ? EffectBits::NonVirtual : 0);
             const uint32 prefix = object == NoNode ? NoSymbol : c.NodeSymbol(module, object);
             if (prefix != NoSymbol && c.symbols_[prefix].kind == SymbolKind::RpcPrefix) {
                 site(EffectBits::Rpc, node,
                      NoSymbol); // RPC는 보내기만 한다(그 함수의 효과는 오지 않는다)
             } else if (target.kind == SymbolKind::Function || target.kind == SymbolKind::Method ||
                        target.kind == SymbolKind::InterfaceMethod) {
-                site(foreign ? EffectBits::ForeignReceiver : 0, node, symbol);
+                site(receiverBits, node, symbol);
             } else if (target.kind == SymbolKind::EngineFunction) {
                 const SchemaFunction& schema =
                     c.schemas_[target.index].schema.Functions()[target.item];
-                uint32 bits = foreign ? EffectBits::ForeignReceiver : 0;
+                uint32 bits = receiverBits;
                 bits |= (schema.effects & SchemaEffects::Spawn) != 0 ? EffectBits::Spawn : 0;
                 bits |= (schema.effects & SchemaEffects::Acquire) != 0 ? EffectBits::Acquire : 0;
                 bits |= (schema.effects & (SchemaEffects::Io | SchemaEffects::WallClock)) != 0
@@ -1571,7 +1578,7 @@ void TypeChecker::AddInheritedImplementations() noexcept {
 }
 
 template <typename Visit>
-void TypeChecker::ForEachCallTarget(uint32 callee, Visit&& visit) const noexcept {
+void TypeChecker::ForEachCallTarget(uint32 callee, bool dispatch, Visit&& visit) const noexcept {
     if (callee == NoSymbol) {
         return;
     }
@@ -1581,6 +1588,10 @@ void TypeChecker::ForEachCallTarget(uint32 callee, Visit&& visit) const noexcept
         visit(own);
     }
 
+    if (!dispatch) {
+        return; // `base.F(...)`는 기반 구현 본문만이다
+    }
+
     for (uint32 index = dispatchFirst_[callee]; index < dispatchFirst_[callee + 1]; ++index) {
         visit(dispatchBodies_[index]);
     }
@@ -1588,7 +1599,7 @@ void TypeChecker::ForEachCallTarget(uint32 callee, Visit&& visit) const noexcept
 
 uint32 TypeChecker::SiteEffects(const EffectSite& site) const noexcept {
     uint32 bits = site.bits & ~EffectBits::Markers;
-    ForEachCallTarget(site.callee,
+    ForEachCallTarget(site.callee, (site.bits & EffectBits::NonVirtual) == 0,
                       [&](uint32 body) noexcept { bits |= effectBodies_[body].total; });
     // 다른 객체의 함수가 바꾸는 필드는 이 본문에서 보면 객체 쓰기다.
     if ((site.bits & EffectBits::ForeignReceiver) != 0 && (bits & EffectBits::Write) != 0) {
@@ -1697,12 +1708,13 @@ void TypeChecker::AnalyzeEffects() noexcept {
     // 역호출(부른 본문 → 부른 쪽 본문) 표다.
     Array<uint64> reversePairs(allocator_);
     for (const EffectSite& site : effectSites_) {
-        ForEachCallTarget(site.callee, [&](uint32 target) noexcept {
-            if (auto pushed = reversePairs.TryPushBack((uint64(target) << 32) | site.body);
-                !pushed) {
-                binder_.error_ = pushed.Error();
-            }
-        });
+        ForEachCallTarget(
+            site.callee, (site.bits & EffectBits::NonVirtual) == 0, [&](uint32 target) noexcept {
+                if (auto pushed = reversePairs.TryPushBack((uint64(target) << 32) | site.body);
+                    !pushed) {
+                    binder_.error_ = pushed.Error();
+                }
+            });
     }
 
     if (binder_.error_ != ErrorCode::None) {
@@ -1841,11 +1853,22 @@ bool TypeChecker::StatementWaits(uint32 module, uint32 node) noexcept {
                 call = tree.Child(call, 0);
             }
 
-            const uint32 callee = call != NoNode && tree.Node(call).kind == SyntaxKind::Call
-                                      ? c.NodeSymbol(module, tree.Child(call, 0))
-                                      : NoSymbol;
+            const uint32 calleeNode = call != NoNode && tree.Node(call).kind == SyntaxKind::Call
+                                          ? tree.Child(call, 0)
+                                          : NoNode;
+            const uint32 callee =
+                calleeNode == NoNode ? NoSymbol : c.NodeSymbol(module, calleeNode);
+            uint32 receiver =
+                calleeNode != NoNode && tree.Node(calleeNode).kind == SyntaxKind::Member
+                    ? tree.Child(calleeNode, 0)
+                    : NoNode;
+            while (receiver != NoNode && tree.Node(receiver).kind == SyntaxKind::Parenthesized) {
+                receiver = tree.Child(receiver, 0);
+            }
+
+            const bool based = receiver != NoNode && tree.Node(receiver).kind == SyntaxKind::Base;
             bool waits = false;
-            ForEachCallTarget(callee, [&](uint32 body) noexcept {
+            ForEachCallTarget(callee, !based, [&](uint32 body) noexcept {
                 waits = waits || (effectBodies_[body].total & EffectBits::AnyAwait) != 0;
             });
             if (waits) {

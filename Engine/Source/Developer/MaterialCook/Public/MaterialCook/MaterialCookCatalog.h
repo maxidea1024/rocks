@@ -37,6 +37,15 @@ public:
         return registry_;
     }
 
+    // 바꿀 수 있는 등록부다(Docs/Design/MaterialEditor 5.8절 — 머티리얼 편집기의 그래프 세션 결합이
+    // NodeTypeRegistry&를 받는다). 스레드: 구독 붙이기·떼기(AddListener·RemoveListener —
+    // GraphEditing::Watch)는 등록부를 바꾸므로 소유 스레드에서 다른 스레드가 읽지 않을 때만 부른다.
+    // 노드 종류 등록·해제는 하지 않는다(엔진 노드 묶음은 Initialize만 등록한다). 편집기용 catalog는
+    // 쿠킹·원천 구독자의 catalog와 따로 둔다(그쪽은 준비 스레드에서 읽는다).
+    nodegraph::NodeTypeRegistry& MutableRegistry() noexcept {
+        return registry_;
+    }
+
     NamePool& Names() const noexcept {
         return *names_;
     }
