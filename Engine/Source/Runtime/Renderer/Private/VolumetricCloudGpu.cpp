@@ -131,6 +131,23 @@ graphics::SamplerDesc VolumetricCloudSampler() noexcept {
     return sampler;
 }
 
+void FillCloudShadowMapResources(const GraphTexture (&maps)[VolumetricCloudShadowMaxLights],
+                                 CloudShadowMapResources& out) noexcept {
+    out.map0.texture = maps[0];
+    out.map0.sampler = SamplerOverride::Of(VolumetricCloudSampler());
+    out.map1.texture = maps[1];
+    out.map1.sampler = SamplerOverride::Of(VolumetricCloudSampler());
+}
+
+void AddCloudShadowMapAccesses(const GraphTexture (&maps)[VolumetricCloudShadowMaxLights],
+                               graphics::ResourceAccess access,
+                               GraphPassAccesses& accesses) noexcept {
+    accesses.Texture(maps[0], access);
+    if (maps[1] != maps[0]) {
+        accesses.Texture(maps[1], access);
+    }
+}
+
 Result<GraphTexture> CreateVolumetricCloudShadowBlackTexture(RenderGraph& graph) noexcept {
     graphics::TextureDesc desc;
     desc.width = 1;

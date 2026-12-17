@@ -5,6 +5,7 @@
 #include <Core/Text/String.h>
 #include <Localization/Text.h>
 #include <Meta/Annotations.h>
+#include <Object/InstancedStruct.h>
 
 namespace rocks::input {
 
@@ -32,6 +33,14 @@ struct PlayerMappingSettings {
     ROCKS_PROPERTY(Edit, Category = "Settings", DisplayName = "Supported Key Profile Ids",
                    Help = "Key profiles that use this mapping. Empty means every profile.")
     Array<String> supportedProfiles;
+    // 매핑에 딸린 표시·연결 정보다(UE Metadata — 2.5절 IA11). 아무 리플렉션 struct나 담을 수
+    // 있고(InstancedStruct 담기 조건 — 강한 참조 없음) 비어 있을 수 있다. 평가는 읽지 않고, 같은 id
+    // 액션의 설정 충돌 진단도 보지 않는다. 예: UiScreens가 동작 표시줄 순서·generic 여부 struct를
+    // 넣고, 비었거나 모르는 struct면 자기 기본값을 쓴다. UI는 액션 수준 매핑의 metadata만 읽는다
+    // (PlayerActionInput::ActionSettings — 바인딩 수준 Override의 metadata는 평가기 표에 없다).
+    ROCKS_PROPERTY(Edit, Category = "Settings", DisplayName = "Metadata",
+                   Help = "Extra data for this mapping, such as action bar settings for the UI.")
+    InstancedStruct<> metadata;
 };
 
 } // namespace rocks::input

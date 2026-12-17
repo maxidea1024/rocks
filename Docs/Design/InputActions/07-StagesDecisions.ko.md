@@ -23,6 +23,7 @@
 | IA8 | `InputComponent`(priority·blockInput·바인딩)와 PlayerController 입력 스택(쌓기·정렬·위층부터 전달·층 사이 소비·막기·Push/Pop·EnableInput/DisableInput), Pawn 플레이어 입력 컴포넌트·`OnSetupPlayerInput` — 5.5절(CR26·CM4 입력 부분, 2026-11-27 당김) | 쌓는 순서·priority 정렬(같으면 쌓인 순)·위층부터 실행, 층 사이 consumes, blockInput 아래층 미전달·값 0, Push 자리·같은 priority 순서·중복 제거·Pop 값 0·사라진 항목 정리, 전달 중 Pop·파괴·UnPossess·Push(재진입), EnableInput 생성·재사용·조종 Pawn은 켜기·자기 층 끄기·다른 Controller Pawn 거부, Pawn 층 순서·Push한 Pawn 컴포넌트 한 번, Possess 때 hook·UnPossess 때 파괴·다시 Possess, Pawn 입력 끄기 |
 | IA9 | 커브 에셋 slot(2.9절 — 응답 커브 모디파이어·진동 채널, CurveAssets CA5) | 액션·바인딩(기본·프로필)·채널 slot의 평탄화(인라인 대체·slot 비움), 범위 밖·null 원소·풀리지 않는 참조의 오류와 출력 그대로, 평탄화되지 않은 slot 검증 거부, 코드로 만든 값(slot 없음) 그대로, 쿠킹 로드 뒤 모으기(Hard 참조 함께 로드) |
 | IA10 | 액션 이름 사전(8절 — 이름 → 실효 id, 설정 폴더 원천, `GameInstance` 소유, ScriptRuntime EI5c1) | 이름 규칙·충돌(같은 이름 다른 id·다른 이름 같은 id·대소문자만 다름)·모르는 키·id 없음·0 id·결정적 번호·조회 양성·음성·폴더(이름 순·없는 폴더)·GameInstance 초기화 실패 |
+| IA11 | UI 동작 표시줄 지원(UiToolkit 51.7절 UG3b 요청): `PlayerMappingSettings::metadata`(2.5절), `PlayerActionInput::ActionSettings`·`InjectValue(actionId, value)`(4.3절)·`BindingRevision`(4.2절 8) | metadata 기본 빈 값·리플렉션 왕복(빈 값·담긴 struct)·사본 깊은 복사·충돌 진단 무시, ActionSettings 양성(바인딩·사라진·주입 전용 액션)·음성(없는 id), id 주입이 액션 판과 같은 이벤트·0 id·없는 id·상태 그대로, BindingRevision이 추가·제거·갱신·프로필·리바인딩·즉시 다시 만들기마다 1 오르고 예약만·실패한 다시 만들기·평가는 그대로 |
 
 단계마다 구현 → 바뀐 시험 → 리뷰어 1명 → 커밋·push다.
 
@@ -47,6 +48,7 @@
 | IAD16 | 입력 스택 | `InputComponent`가 바인딩 층, PlayerController가 매 틱 UE 순서로 쌓고 priority 정렬, Actor 입력 켜기는 PlayerController API | UE BuildInputStack·ProcessInputStack. World는 Gameplay 아래라 Actor에 입력 API·필드를 두지 않는다. 레벨 스크립트 고정 자리는 Sparks 연결 뒤 |
 | IAD17 | 커브 에셋 | 소유 에셋의 `curveAssets` 참조 목록 + 값 struct의 slot 번호, 사본을 만들 때 평탄화 | 값 struct에 참조를 둘 수 없다(2.7절). UE 하드 참조와 같은 로드·쿠킹 의미, 평가 경로는 Registry 없이 그대로 |
 | IAD18 | 액션 이름 사전 | 이름 → 실효 id 사전(태그 이름 문법, id 필수, 액션 하나에 이름 하나), `GameInstance` 소유(8절) | 스크립트 글자 참조용(UE는 에셋 참조라 대응 없음). 버린 대안: 이름에서 id 유도(에셋 실효 id와 맞지 않는다), 에셋에 이름 필드(링크 때 에셋이 로드돼 있지 않다), Engine 소유(Engine이 InputActions·AssetRuntime에 기대게 된다) |
+| IAD19 | UI용 조회(IA11) | 매핑 metadata는 `InstancedStruct<>` 값, 다시 만들기 알림은 세대 숫자 `BindingRevision`, 액션 설정은 표 사본의 포인터, 주입은 id 판 | 설정은 값 사본이라 객체 참조를 담지 않는다(IAD10 — UE `TObjectPtr<UObject>`). 평가기는 콜백을 두지 않고 읽는 쪽이 지문에 넣는다(결정적·전달 순서 문제 없음). 버린 대안: 다시 만들기 delegate(평가기가 콜백 수명·재진입을 떠안는다), metadata를 `ObjectRef`(값 struct에 둘 수 없다 — 2.7절) |
 | IAD9 | slot | 이름마다 slot 한 열(장치 칸 없음) | UE 기본 구현이 장치 ID를 Invalid로 돌려줘 실제로 한 열이다 |
 
 ### 7.3 UE와 다른 점
@@ -83,6 +85,9 @@
 | 겹친 바인딩 합치기 | 뒤 바인딩 값으로 앞 항목을 다시 만든다 | 정렬 순 첫 항목을 둔다 | 2.7절 첫 사본 규칙과 같게(종류가 같아 값만 다르다) |
 | 매핑 이름 slot 넘침 | 8번째 Unspecified, 그 뒤 Max 칸 | 7개 넘는 바인딩은 행에 넣지 않고 경고 | 칸 7개만 둔다(5.2절) |
 | 사용자 설정 불러오기 | 저장본에서 새 객체 | 같은 객체에 덮어쓰기(모든 매핑을 기본 키로 되돌린 뒤 적용) | 평가기가 가리키는 설정을 그대로 둔다(5.3절) |
+| 매핑 metadata | `TObjectPtr<UObject>` | `InstancedStruct<>` 값 | IAD19 |
+| 다시 만들기 알림 | `ControlMappingsRebuiltDelegate`(그 틱에 다시 만들었으면 한 번) | `BindingRevision()` 세대 숫자(읽는 쪽이 비교) | IAD19 |
+| id로 주입 | 없음(액션 객체를 넘긴다) | `InjectValue(actionId, value)` — 표에 있는 액션만 | 액션을 id로 가리킨다(IAD10) |
 
 ### 7.4 들이지 않는 것(사유)
 

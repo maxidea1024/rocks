@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Result.h>
+#include <Platform/PlatformMath.h>
 
 // 게임 시계와 프레임 스텝 계획이다(엔진 구현 계획 8.3절의 StepPlanner). 한 프레임의 실제 경과
 // 시간을 받아 가변 Update에 쓸 게임 delta와 고정 Update를 몇 번 실행할지 계산한다. OS 시계를 읽지
@@ -23,8 +24,8 @@
 // - 실제 시간(real): 측정값 그대로. 통계용이다.
 // - unscaled: maxFrameDeltaSeconds로 자른 실제 시간. pause·scale과 무관하게 흐르며
 //   UI·timeout에 쓴다.
-// - 게임 시간(game): unscaled × timeScale, pause면 0. 가변 Update와 고정 accumulator가
-//   같은 값을 쓰므로 scale·pause를 두 번 적용하지 않는다.
+// - 게임 시간(game): Clamp(unscaled, 게임 프레임 시간 범위) × timeScale, pause면 0. 가변
+//   Update와 고정 accumulator가 같은 값을 쓰므로 scale·pause를 두 번 적용하지 않는다.
 // - 고정 시간: 정수 스텝 번호 × fixedStepSeconds. 누적 덧셈 오차가 쌓이지 않는다.
 //
 // 스레드: 동기화하지 않는 값 타입이다. 한 스레드(보통 게임 스레드)에서만 변경한다.
@@ -121,6 +122,43 @@ public:
     // 시간 배율 상한이다. 큰 배율은 고정 스텝 상한에 걸려 대부분 버려지므로 의미가 없다.
     static constexpr double MaxTimeScale = 1000.0;
 
+    // 게임 프레임 시간 범위(초 — UE Min/MaxUndilatedFrameTime·FixupDeltaSeconds, Docs/Design/
+    // WorldSettings 3.4.5절)를 정한다. 다음 Advance부터 게임 delta는
+    // ClampGameFrameSeconds(unscaled delta) × timeScale이다.
+    // 0 delta도 min으로 올라간다. unscaled·실제 delta와 디버그 단일 스텝 delta는 자르지 않는다.
+    // 기본 범위 [0, +∞)는 자르지 않음이고 SetGameFrameTimeRange(0, +∞)가 되돌린다. World는 유효
+    // WorldSettings 값을 다시 읽을 때마다 넣는다.
+    //
+    // 사용 예:
+    //   (void)clock.SetGameFrameTimeRange(0.0005, 0.4);   // 한 프레임 0.5 ms–0.4초
+    //
+    // 오류: minSeconds가 비유한·음수·MaxGameFrameMinSeconds 초과, maxSeconds가 NaN·음수면
+    // InvalidArgument이고 범위는 그대로다(maxSeconds +∞ 허용).
+    Result<void> SetGameFrameTimeRange(double minSeconds, double maxSeconds) noexcept;
+
+    // 게임 프레임 시간 최소의 상한(초)이다. 자른 게임 delta가 이 값 × MaxTimeScale을 넘지 않는다.
+    static constexpr double MaxGameFrameMinSeconds = TimeStepPolicy::MaxFrameDeltaSeconds;
+
+    // unscaled 프레임 시간을 게임 프레임 시간 범위로 자른다(UE 5.8 FMath::Clamp = Max(Min(x, max),
+    // min) — min > max면 늘 min). Advance가 게임 delta에 쓰고, 같은 값이 필요한 쪽(렌더 view의
+    // delta — pause 중에도 흐름)도 쓴다. 예: const double frame =
+    // clock.ClampGameFrameSeconds(plan.unscaledDeltaSeconds);
+    double ClampGameFrameSeconds(double unscaledSeconds) const noexcept {
+        const double capped =
+            unscaledSeconds < maxGameFrameSeconds_ ? unscaledSeconds : maxGameFrameSeconds_;
+        return minGameFrameSeconds_ < capped ? capped : minGameFrameSeconds_;
+    }
+
+    // 게임 프레임 시간 최소(초)다. 기본 0이다.
+    double MinGameFrameSeconds() const noexcept {
+        return minGameFrameSeconds_;
+    }
+
+    // +∞면 자르지 않는다.
+    double MaxGameFrameSeconds() const noexcept {
+        return maxGameFrameSeconds_;
+    }
+
     double TimeScale() const noexcept {
         return timeScale_;
     }
@@ -210,6 +248,8 @@ private:
     uint64 fixedStepsBase_ = 0;
     double singleStepDelta_ = 0.0;
     bool singleStepPending_ = false;
+    double minGameFrameSeconds_ = 0.0;
+    double maxGameFrameSeconds_ = platform::PlatformMath::Infinity<double>();
 };
 
 } // namespace rocks

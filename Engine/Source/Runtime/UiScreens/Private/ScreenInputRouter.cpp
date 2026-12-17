@@ -146,8 +146,13 @@ Result<void> ScreenInputRouter::ShareDevice(SharedPtr<ScreenDeviceState> state) 
         return Result<void>::Success();
     }
 
-    // 상태가 바뀌면(입력 관찰이든 바깥 SetDevice든) 라우터 장치와 알림을 맞춘다.
+    // 상태가 바뀌면(입력 관찰이든 바깥 SetDevice든) 라우터 장치와 알림을 맞춘다. 상태는 패드
+    // 이름만 바뀌어도 알리므로(51.7절 UG3a 3항) 장치가 실제로 바뀐 것만 넘긴다.
     auto subscribed = state->OnChanged().TryAddLambda([this](ScreenInputDevice device) noexcept {
+        if (device_ == device) {
+            return;
+        }
+
         device_ = device;
         deviceChanged_.ExecuteIfBound(device);
     });

@@ -407,6 +407,15 @@ ActionStateView PlayerActionInput::ActionState(const Guid& actionId) const noexc
     return view;
 }
 
+const InputActionSettings* PlayerActionInput::ActionSettings(const Guid& actionId) const noexcept {
+    if (actionId == Guid{}) {
+        return nullptr;
+    }
+
+    const usize index = FindAction(actionId);
+    return index < actions_.Size() ? &actions_[index].settings : nullptr;
+}
+
 void PlayerActionInput::Flush() noexcept {
     // 무시와 함께 트리거·모디파이어 상태를 처음으로 둔다(UE FlushPressedKeys가 키 상태를 0으로 둬서
     // 놓을 때 Released·Tap이 늦게 나지 않는 것과 같은 결과 — 4.3절).

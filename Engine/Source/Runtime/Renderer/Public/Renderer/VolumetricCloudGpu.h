@@ -15,6 +15,7 @@
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/FullscreenPixelShader.h>
 #include <Renderer/VolumetricCloudShadow.h>
+#include <RendererShaders/RendererShaderParameters.h>
 
 // 볼륨 구름 엔진 PS 셋(1/2 깊이·재구성·합성)이다(Docs/Design/Renderer 44.5b절 VC2·44.5c절 VC3 — UE
 // DownsampleDepthPixelShader CBMINMAX, ReconstructVolumetricRenderTargetPS,
@@ -66,6 +67,20 @@ struct VolumetricCloudShaders {
 
 // 추적 결과의 짝 샘플러다(bilinear, clamp — UE 합성의 bilinear 표본).
 ROCKS_RENDERER_API graphics::SamplerDesc VolumetricCloudSampler() noexcept;
+
+// 대기 광원 0·1의 구름 그림자 맵(44.5d절 VC4b — 맵 없는 광원은 호출자가 넣은 검정 1×1)을 파라미터
+// 묶음에 넣는다. 짝 샘플러는 VolumetricCloudSampler(bilinear·clamp — UE GetCloudVolumetricShadow
+// SamplerLinearClamp)다. 대기 LUT·sky light capture(44.5d절 VC4b5·VC4b5b)가 쓴다.
+// 예: FillCloudShadowMapResources(cloudShadow.maps, parameters->cloudShadowMaps);
+ROCKS_RENDERER_API void
+FillCloudShadowMapResources(const GraphTexture (&maps)[VolumetricCloudShadowMaxLights],
+                            CloudShadowMapResources& out) noexcept;
+
+// 구름 그림자 맵 둘의 읽기 접근을 accesses에 더한다. 두 광원이 같은 텍스처(맵 없는 광원 둘의 검정
+// 1×1)면 한 번만 선언한다.
+ROCKS_RENDERER_API void
+AddCloudShadowMapAccesses(const GraphTexture (&maps)[VolumetricCloudShadowMaxLights],
+                          graphics::ResourceAccess access, GraphPassAccesses& accesses) noexcept;
 
 // view 하나의 입력이다(그래프 자원 — 같은 그래프의 것).
 struct VolumetricCloudPassInputs {

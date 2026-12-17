@@ -66,6 +66,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::CommandBagProbeComponent::bag",
+      "id": "a5f8fad0996a4d79a55796371a2152b5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CommandBagProbeComponent::bagRows",
+      "id": "323a04a6ec3f47d2a8e9b7448b3202a9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CommandBagProbeComponent::bags",
+      "id": "f97bd6bfb4714a14b04dda64b009d9dc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CommandBagProbeComponent::shownBag",
+      "id": "b332641840274ab68f970a29c105c9f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::CommandContainerEntry::weight",
       "id": "549b28f8cbfb45e38710fa69da8317cf",
       "aliases": [],
@@ -1897,6 +1925,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::AvoidanceAgentFixture",
       "id": "1311c54581374cd69e78517c693be4b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::CommandBagProbeComponent",
+      "id": "d06a78279f26426cac54d2bf85e61af0",
       "aliases": [],
       "retired": false
     },

@@ -1,7 +1,15 @@
 #pragma once
 
 #include <Core/Module/ModuleImplementation.h>
+#include <Core/Result.h>
+#include <Core/Text/StringView.h>
+#include <Meta/TypeSchema.h>
+#include <SettingsEditor/ProjectSettingWrite.h>
 #include <SettingsEditor/SettingsSections.h>
+
+namespace rocks::config {
+class ConfigContext;
+} // namespace rocks::config
 
 namespace rocks::editor {
 
@@ -23,6 +31,27 @@ public:
     static constexpr const char* ModuleName = "SettingsEditor";
 
     virtual SettingsSections& Sections() noexcept = 0;
+
+    // config에 프로젝트 층이 있어 WriteProjectSetting을 쓸 수 있는지다(31장 세부 16 — UE
+    // CanSelectGameModeBlueprint 자리, 소스 관리 연동은 없다).
+    virtual bool CanWriteProjectSettings(const config::ConfigContext& config) noexcept = 0;
+
+    // 설정 화면 밖에서 프로젝트 설정 struct type의 필드 하나를 쓴다(31장 세부 16 — UE
+    // UGameMapsSettings::SetGlobalDefaultGameMode + Maps 절 Save). jsonValue는 compact JSON 값
+    // 글자다. 프로젝트 층 파일 `<Project>/Config/<Branch>.json5`에 쓰고 Sync한다(열린 설정 화면은
+    // 바깥 변경으로 다시 읽는다). 기록부 밖이다. 오류: 빈 field·jsonValue InvalidArgument, 미등록
+    // type NotFound, Editor branch InvalidArgument, 프로젝트 층 없음 PermissionDenied, 층 입력 거부
+    // InvalidArgument, 파일 읽기·쓰기 오류(config 값은 그대로). 파일·층 오류와 가려진 멤버는 이
+    // 모듈이 LogSettingsEditor로 남기고, 부르는 쪽은 자기 동작의 결과만 남긴다. shadowed는 이
+    // 필드의 출처 맨 위가 프로젝트 층보다 강한지다(같은 값을 다시 써도 본다).
+    //
+    // 사용 예:
+    //   auto written = settings->WriteProjectSetting(config, GeneratedType<MapsSettings>::Id(),
+    //                                                "globalDefaultDirector", "\"ArenaDirector\"");
+    //   if (written && written.Value().shadowed) { /* 더 강한 층이 가린다 — 알린다 */ }
+    virtual Result<ProjectSettingWrite> WriteProjectSetting(config::ConfigContext& config,
+                                                            TypeId type, StringView field,
+                                                            StringView jsonValue) noexcept = 0;
 };
 
 } // namespace rocks::editor

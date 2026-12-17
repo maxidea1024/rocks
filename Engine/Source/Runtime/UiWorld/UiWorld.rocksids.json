@@ -3,6 +3,55 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::InputIconSettings::canChangeGamepadType",
+      "id": "b31461100ec9415c98eb012311d47285",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::InputIconSettings::defaultDevice",
+      "id": "dfdef6e0a4084cd9b5ae5724d2629c8d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::InputIconSettings::defaultGamepadName",
+      "id": "f7eeb14ed2c045dfbb4bbbd808a47f5e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::InputIconSettings::iconSets",
+      "id": "a7ac273f094e4da7afb7cc7e3c82c280",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::InputIconSettings::supportsGamepad",
+      "id": "bb30b165664243bba88b16361451306c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::InputIconSettings::supportsKeyboardMouse",
+      "id": "c1e34900e3c24ae8b4a27951baae9d05",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::InputIconSettings::supportsTouch",
+      "id": "06872d5a8bd644e68c090b9e0da47426",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::WorldWidgetComponent::drawSize_",
       "id": "79e3d3eb2d4d45e5831c48f8a1b1b6da",
       "aliases": [],
@@ -40,6 +89,13 @@
       "kind": "field",
       "name": "rocks::ui::WorldWidgetComponent::widget_",
       "id": "e9c23321986c449fa18ebe4152b774ab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::InputIconSettings",
+      "id": "4a9786753bbd4acbb63ef219f7f6661c",
       "aliases": [],
       "retired": false
     },

@@ -2,8 +2,11 @@
 #include "../Private/WorldOverride/WorldOverrideMenu.h"
 
 #include <Base/Compiler.h>
+#include <Config/ConfigContext.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Text/NamePool.h>
+#include <Core/Text/StringBuilder.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocuments.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
@@ -12,8 +15,13 @@
 #include <Gameplay/GameDirector.generated.h>
 #include <Gameplay/GameDirector.h>
 #include <Gameplay/LocalPlayer.h>
+#include <LevelAssets/LevelAssetsModule.h>
+#include <LevelAssets/MapsSettings.generated.h>
+#include <LevelAssets/MapsSettings.h>
+#include <Object/ClassRef.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/NativeClass.h>
+#include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
@@ -23,7 +31,9 @@
 
 // World Override 메뉴 시험이다(Docs/Design/RocksStrata 41장 41.6절 1 — WSP1d1): Director 후보
 // (GameDirector 자신·파생, 추상·GameDirector 아닌 Actor 제외, 표시 이름 순), override 쓰기(기록
-// 하나·제목·undo, 같은 값은 기록 없음, None으로 비움), 대상 없음 거부, 켜짐 조건.
+// 하나·제목·undo, 같은 값은 기록 없음, None으로 비움), 대상 없음 거부, 켜짐 조건. 41.6절 3(WSP1d3):
+// 프로젝트 기본 Director 풀이(빈 값·none·도구 이름·TypeId 텍스트·없는 이름·GameDirector 아님·설정
+// 미등록)와 쓰기 글자.
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -41,7 +51,10 @@ using editor::EditCommands;
 using editor::EditDocuments;
 using editor::LevelEditorMenuContext;
 using editor::OutlinerEditTarget;
+using editor::ProjectDirectorText;
+using editor::ProjectDirectorValue;
 using editor::ReadDirectorOverride;
+using editor::ReadProjectDirector;
 using editor::SetDirectorOverride;
 using editor::WorldCommands;
 using editor::WorldDocument;
@@ -186,6 +199,61 @@ struct Fixture {
     bool started = false;
 };
 
+// 프로젝트 Director 시험 config 문맥의 객체 Registry 문맥이다.
+constexpr ContextId ProjectDirectorConfigContext{0x50524f4a44495200ull, 1};
+
+RegistryOptions ProjectDirectorRegistryOptions(NamePool& pool) noexcept {
+    RegistryOptions options;
+    options.names = &pool;
+    return options;
+}
+
+// 프로젝트 Director 시험 config 문맥이다(fixture 형식 등록부에 LevelAssets 형식을 더하고,
+// registerMaps면 MapsSettings를 등록한다). 값은 세션 층으로 둔다. 소멸: 문맥 → Registry → 등록 →
+// pool(fixture보다 먼저 사라진다).
+struct ProjectDirectorConfig {
+    ProjectDirectorConfig(Fixture& fixture, bool registerMaps) noexcept
+        : allocator(fixture.allocator), levelAssets(fixture.types, fixture.allocator),
+          names(fixture.allocator),
+          objects(fixture.allocator, fixture.types, ProjectDirectorConfigContext,
+                  ProjectDirectorRegistryOptions(names)) {
+        REQUIRE(names.Initialize());
+        REQUIRE(RegisterLevelAssetsTypes(levelAssets));
+        auto made = UniquePtr<config::ConfigContext>::TryMake(allocator, allocator, objects,
+                                                              config::ConfigContextOptions{});
+        REQUIRE(made);
+        config = Move(made.Value());
+        REQUIRE(config->Initialize());
+        if (registerMaps) {
+            REQUIRE(config->RegisterSettings<MapsSettings>());
+        }
+
+        REQUIRE(config->Sync());
+    }
+
+    ~ProjectDirectorConfig() noexcept {
+        config = nullptr;
+        CHECK(objects.Shutdown(objects.OwnerAccess()));
+        CHECK(levelAssets.Unregister());
+        CHECK(names.Shutdown());
+    }
+
+    // globalDefaultDirector를 name으로 둔다(앞 값을 바꾼다).
+    bool Set(StringView name) noexcept {
+        StringBuilder<> text(allocator);
+        return text.TryAppendFormat("{{\"Maps\":{{\"globalDefaultDirector\":\"{}\"}}}}", name) &&
+               config->ReplaceLayerText(config::ConfigLayer::Session, "probe", "Engine", "<test>",
+                                        text.View()) &&
+               config->Sync();
+    }
+
+    Allocator& allocator;
+    ModuleRegistration levelAssets;
+    NamePool names;
+    ObjectRegistry objects;
+    UniquePtr<config::ConfigContext> config;
+};
+
 } // namespace
 
 TEST(WorldOverrideMenu_CollectsDirectorClasses) {
@@ -270,6 +338,84 @@ TEST(WorldOverrideMenu_RejectsWithoutTarget) {
     CHECK(fixture.Current() == TypeId{});
     // 레벨 편집 문맥이 비면(레벨 세션 없음) 목록 항목은 꺼진다.
     CHECK(!WorldOverrideMenu::CanChoose(LevelEditorMenuContext{}));
+}
+
+TEST(WorldOverrideMenu_ReadsProjectDirector) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    {
+        // MapsSettings가 등록되지 않은 문맥은 NotFound다(failure는 None).
+        ProjectDirectorConfig unregistered(fixture, false);
+        ClassReferenceTextFailure why = ClassReferenceTextFailure::UnknownClass;
+        CHECK(ReadProjectDirector(*unregistered.config, fixture.types, &why).Error() ==
+              ErrorCode::NotFound);
+        CHECK(why == ClassReferenceTextFailure::None);
+    }
+
+    ProjectDirectorConfig project(fixture, true);
+    // 빈 값과 none은 지정하지 않음(빈 TypeId — 기본 GameDirector)이다.
+    auto empty = ReadProjectDirector(*project.config, fixture.types);
+    REQUIRE(empty);
+    CHECK(empty.Value() == TypeId{});
+    REQUIRE(project.Set("none"));
+    auto none = ReadProjectDirector(*project.config, fixture.types);
+    REQUIRE(none);
+    CHECK(none.Value() == TypeId{});
+
+    // 타입 도구 이름과 TypeId 텍스트는 그 클래스다.
+    REQUIRE(project.Set("GameDirector"));
+    auto named = ReadProjectDirector(*project.config, fixture.types);
+    REQUIRE(named);
+    CHECK(named.Value() == ObjectTypeIdOf<GameDirector>());
+    String alpha(fixture.allocator);
+    REQUIRE(ProjectDirectorText(fixture.types, ObjectTypeIdOf<AlphaOverrideDirector>(), alpha));
+    REQUIRE(project.Set(alpha.View()));
+    auto byId = ReadProjectDirector(*project.config, fixture.types);
+    REQUIRE(byId);
+    CHECK(byId.Value() == ObjectTypeIdOf<AlphaOverrideDirector>());
+
+    // 없는 이름은 NotFound, GameDirector가 아닌 클래스는 InvalidArgument다(종류를 싣는다).
+    ClassReferenceTextFailure why{};
+    REQUIRE(project.Set("NoSuchOverrideDirector"));
+    CHECK(ReadProjectDirector(*project.config, fixture.types, &why).Error() == ErrorCode::NotFound);
+    CHECK(why == ClassReferenceTextFailure::UnknownClass);
+    String notDirector(fixture.allocator);
+    REQUIRE(ProjectDirectorText(fixture.types, ObjectTypeIdOf<NotOverrideDirector>(), notDirector));
+    REQUIRE(project.Set(notDirector.View()));
+    CHECK(ReadProjectDirector(*project.config, fixture.types, &why).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(why == ClassReferenceTextFailure::NotDerived);
+}
+
+TEST(WorldOverrideMenu_ProjectDirectorText) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    String text(fixture.allocator);
+    // 생성 클래스는 타입 도구 이름이다.
+    REQUIRE(ProjectDirectorText(fixture.types, ObjectTypeIdOf<GameDirector>(), text));
+    CHECK(text.View() == "GameDirector");
+
+    // 도구 이름이 없는 형(수동 등록 native 형)은 TypeId 텍스트다.
+    REQUIRE(ProjectDirectorText(fixture.types, ObjectTypeIdOf<BetaOverrideDirector>(), text));
+    char storage[editor::DirectorIdTextBytes];
+    FixedStringBuilder expected{Span<char>(storage)};
+    REQUIRE(expected.TryAppendFormat("{}", ObjectTypeIdOf<BetaOverrideDirector>()));
+    CHECK(text.View() == expected.View());
+
+    // 빈 TypeId(None)는 빈 글자다(앞 값을 비운다).
+    REQUIRE(ProjectDirectorText(fixture.types, TypeId{}, text));
+    CHECK(text.View().IsEmpty());
+
+    // 등록되지 않은 형은 형 빌리기 오류다.
+    CHECK(!ProjectDirectorText(fixture.types, TypeId{0x51ull, 0x52ull}, text));
+
+    // 쓰기 값(WriteProjectSetting jsonValue)은 그 글자의 JSON 문자열이다. None은 빈 문자열이다.
+    String value(fixture.allocator);
+    REQUIRE(ProjectDirectorValue(fixture.types, ObjectTypeIdOf<GameDirector>(), value));
+    CHECK(value.View() == "\"GameDirector\"");
+    REQUIRE(ProjectDirectorValue(fixture.types, TypeId{}, value));
+    CHECK(value.View() == "\"\"");
+    CHECK(!ProjectDirectorValue(fixture.types, TypeId{0x51ull, 0x52ull}, value));
 }
 
 } // namespace world_override_menu_tests_file

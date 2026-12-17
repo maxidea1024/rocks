@@ -38,6 +38,15 @@ bool IsPrefabApplyEditorWorld(const World& world, const PrefabWorld& prefabs) no
 bool IsPrefabEditorOpen(Span<const AssetId> openAssets, Span<PrefabEditSession* const> sessions,
                         AssetId asset) noexcept;
 
+// 원 World가 형이 바뀐 값을 클래스 기본값으로 읽은 수다(16.41.5절 J2): sourceRetypedFields에
+// sessions(원 World에 열린 세션 전부) 각각의 RetypedFields()를 더한다. null 세션은 건너뛴다.
+uint64 PrefabSourceRetypedFields(uint32 sourceRetypedFields,
+                                 Span<PrefabEditSession* const> sessions) noexcept;
+
+// 원 World 거부의 실패다(16.41.5절 J3): failure가 아직 비었으면 NewerVersion·Unsupported·asset을
+// 채우고 Unsupported를 돌려준다(Error 로그는 호출자 몫).
+Result<void> PrefabRefuseRetypedSource(AssetDiagnostic* failure, AssetId asset) noexcept;
+
 // set에서 asset 패키지를 찾는다(열려 있지 않으면 연다). 오류: 패키지 열기 오류.
 Result<ObjectHandle> FindPrefabApplyPackage(EditorPackageSet& set, AssetId asset,
                                             AssetDiagnostic* failure) noexcept;

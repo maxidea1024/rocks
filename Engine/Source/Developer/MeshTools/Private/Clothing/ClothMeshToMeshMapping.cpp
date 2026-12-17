@@ -444,6 +444,15 @@ Result<void> ClothMappingNearestTriangles(
 
     cloth_ue_algo::Heapify(nearest, influenceCount, farther);
     for (; position < considered; ++position) {
+        if (!useCandidates) {
+            // 전수 갈래는 heap을 바꿀 수 없는(거리 ≥ root) 삼각형을 건너뛴다. 순서·비교·Heapify는
+            // 그대로라 결과가 같다(8.12절 CX2c2).
+            position = grid.NextPossiblyCloser(point, position, nearest[0].distance);
+            if (position >= considered) {
+                break;
+            }
+        }
+
         const usize baseIndex = triangleAt(position) * 3;
         const float distance = ClothMappingDistanceToTriangle(source, point, baseIndex);
         if (distance < nearest[0].distance) {

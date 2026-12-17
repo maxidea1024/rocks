@@ -250,6 +250,16 @@ ROCKS_RENDERER_API Vec4d SampleSkyLut2D(Span<const float> lut, uint32 width, uin
 ROCKS_RENDERER_API Vec4d SampleSkyLut3D(Span<const float> lut, uint32 width, uint32 height,
                                         uint32 depth, double u, double v, double w) noexcept;
 
+// view 위치에서 world 단위 방향 direction으로 대기를 직접 ray march한다(44.5d절 VC4b5b — 대기 밖
+// 하늘 픽셀과 sky light capture CS 공용: 대기 꼭대기로 옮긴 뒤 가변 표본 수, 원반 없음). 결과는
+// 휘도 × skyLuminanceFactor(노출·출력 상한 전)와 회색 transmittance이고, 광선이 대기를 지나지
+// 않으면 휘도 0·transmittance 1이다. cloudShadow는 선택 구름 그림자 표본이다(null이면 곱하지
+// 않는다). 예(capture texel): min(EvaluateSkyAtmosphereRayMarch(…).luminance × 노출, half 최대).
+ROCKS_RENDERER_API SkyAtmospherePixel EvaluateSkyAtmosphereRayMarch(
+    const RenderSkyAtmosphereDesc& atmosphere, const SkyAtmosphereViewData& view,
+    const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount], const SkyAtmosphereLuts& luts,
+    const Vec3d& direction, const SkyCloudShadowSampler* cloudShadow = nullptr) noexcept;
+
 // 하늘 pass 한 픽셀이다. direction은 world 단위 시선 방향, deviceDepth가 0이면 하늘(원반·sky view
 // LUT), 아니면 translatedPosition(cm)의 AP 볼륨 조회다. ndc는 그 픽셀의 (x, y)다. lights는 대기
 // 광원 둘(원반)이다. cloudShadow는 대기 밖 카메라의 직접 ray march가 곱하는 선택 구름 그림자

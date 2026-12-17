@@ -19,6 +19,7 @@
 #include <Localization/Loc.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <ModuleLoader/ModuleStartContext.h>
+#include <SettingsEditor/SettingsEditorModuleApi.h>
 #include <UiFramework/Application/Commands.h>
 
 // LevelEditor 모듈의 수명 객체다(Docs/Design/RocksStrata/24-LevelOutliner.ko.md STD63): Startup이
@@ -103,6 +104,16 @@ public:
             return Result<void>::Failure(ErrorCode::NotFound);
         }
 
+        // Sparks 메뉴 Project Settings 절의 프로젝트 값 쓰기 길이다(41장 41.6절 3 — 의존 모듈이라
+        // 먼저 올라 있다).
+        auto* settings =
+            context.Loader().Find<SettingsEditorModuleApi>(SettingsEditorModuleApi::ModuleName);
+        if (settings == nullptr) {
+            Log::Error(LogLevelEditor, "The level editor needs the settings editor module {Module}",
+                       StringView(SettingsEditorModuleApi::ModuleName));
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
         // 명령 셋을 먼저 올린다(Outliner가 열 때 범위 목록을 만든다 — 36장 36.3절 18).
         if (auto commands = RegisterCommands(*shell, context); !commands) {
             return commands;
@@ -154,9 +165,10 @@ public:
             }
         }
 
-        // 주 툴바 Sparks 콤보와 World Override 절(41장 41.6절 1)도 같은 소유자다.
+        // 주 툴바 Sparks 콤보와 Project Settings·World Override 절(41장 41.6절 1·3)도 같은
+        // 소유자다.
         if (added) {
-            added = worldOverride_.Register(shell->Menus(), menus.Value());
+            added = worldOverride_.Register(shell->Menus(), menus.Value(), *settings);
             if (!added) {
                 Log::Error(LogLevelEditor,
                            "The Sparks tool bar menu could not be registered ({Error})",

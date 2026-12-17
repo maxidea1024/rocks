@@ -183,6 +183,8 @@ constexpr StringView SparksDirectorNotOverriddenLabel = "Director: Not overridde
 constexpr StringView SparksDirectorLabelPrefix = "Director: ";
 constexpr StringView SparksSelectDirectorClassLabel = "Select GameDirector Class";
 constexpr StringView SparksDirectorNoneLabel = "None";
+// Sparks 메뉴 첫 단 행 수다(Project Settings 행·World Override 행 — 41.6절 1·3).
+constexpr usize SparksMenuRowCount = 2;
 // 일반 에셋 창 검사가 여는 엔진 머티리얼이다(여는 함수 없는 종류 — 33.10절 6).
 constexpr StringView AssetWindowSelfTestPath = "/Engine/Materials/M_DefaultSurface";
 constexpr StringView AssetWindowSelfTestName = "M_DefaultSurface";
@@ -2157,6 +2159,50 @@ String SelfTestTypeDisplayName(Allocator& allocator, ShellLevels& levels, TypeId
     return name;
 }
 
+// 기본 GameDirector 행 글이다("Director: {GameDirector 표시 이름}" — self-test 프로젝트는 프로젝트
+// Director 값이 비어 기본이 쓰인다). 표시 이름을 못 읽으면 빈 글이다.
+String SelfTestDefaultDirectorLabel(Allocator& allocator) noexcept {
+    String label(allocator);
+    auto shown = TypeDisplayName(GeneratedType<GameDirector>::Schema());
+    if (!shown || !label.TryAssign(SparksDirectorLabelPrefix) ||
+        !label.TryAppend(shown.Value().SourcePattern())) {
+        label.Clear();
+    }
+
+    return label;
+}
+
+// Sparks 콤보 Project Settings 절 검사다(41장 41.6절 3): 첫 행이 켜진 "Director: {기본
+// GameDirector}" 라디오이고 World override가 없어 체크다. 그 행을 실제로 열어 Select GameDirector
+// Class 행이 있고, self-test 실행에는 프로젝트 층이 없어(31장 세부 15) 꺼져 있는지 본다(UE
+// CanSelectGameModeBlueprint — 설정 파일을 쓰지 않는다, 목록은 World 쪽과 같은 채우기라 World
+// 검사가 본다). 끝나면 콤보를 닫는다.
+void CheckSparksProjectDirector(Allocator& allocator, ui::UiWindowSet& windows,
+                                ui::ToolBarComboButton* combo, const auto& expect) noexcept {
+    const bool opened =
+        combo != nullptr && combo->Open().IsOk() && DrawShellFrames(windows) && combo->IsOpen();
+    Array<ui::MenuRow*> rows(allocator);
+    const bool collected = opened && CollectSelfTestMenuRows(combo->MenuContent(), rows);
+    ui::MenuRow* project = collected && rows.Size() == SparksMenuRowCount ? rows[0] : nullptr;
+    const String label = SelfTestDefaultDirectorLabel(allocator);
+    expect(project != nullptr && !label.IsEmpty() && project->LabelText() == label.View() &&
+               project->HasSubMenu() && project->IsEnabled() &&
+               project->CheckKind() == ui::MenuCheckKind::Radio && project->IsChecked(),
+           "the Sparks menu starts with the checked default project Director row");
+    const bool projectOpened = project != nullptr && project->Open().IsOk() &&
+                               DrawShellFrames(windows) && project->IsOpen();
+    ui::MenuRow* select =
+        FindSelfTestMenuRow(allocator, projectOpened ? project->MenuContent() : nullptr,
+                            SparksSelectDirectorClassLabel);
+    expect(select != nullptr && select->HasSubMenu() && !select->IsEnabled(),
+           "the project Director class selection is off without a project settings layer");
+    if (combo != nullptr) {
+        combo->Close();
+        expect(!combo->IsOpen() && DrawShellFrames(windows),
+               "the Sparks menu closes after the project Director checks");
+    }
+}
+
 // Sparks 콤보 World Override 검사다(41장 41.6절 1 — Tryout 검사가 레벨을 열고 Actor를 둔 뒤 Play
 // 전에 부른다). 새 레벨이라 행이 "Director: Not overridden!"(라디오, 체크 없음)이고, 하위 메뉴 두
 // 단계(Select GameDirector Class → 목록)를 실제로 열어 캡처(ToolBarSparksMenu.ppm)한 뒤 대상 행을
@@ -2176,6 +2222,7 @@ TypeId PickSparksDirector(Allocator& allocator, ui::UiWindowSet& windows, ui::Ui
     auto* combo = toolBar.Main() != nullptr ? ui::ElementCast<ui::ToolBarComboButton>(
                                                   toolBar.Main()->BlockElement(ToolBarSparksBlock))
                                             : nullptr;
+    CheckSparksProjectDirector(allocator, windows, combo, expect);
     const bool opened =
         combo != nullptr && combo->Open().IsOk() && DrawShellFrames(windows) && combo->IsOpen();
     ui::MenuRow* director = FindSelfTestMenuRow(allocator, opened ? combo->MenuContent() : nullptr,
@@ -2236,16 +2283,23 @@ TypeId PickSparksDirector(Allocator& allocator, ui::UiWindowSet& windows, ui::Ui
                SelfTestTypeDisplayName(allocator, levels, picked).View() == chosen.View(),
            "the chosen Director class becomes the level's World Override");
 
-    // 다시 열면 행 글이 고른 이름이고 체크다(UE "GameMode: {0}" — 라디오 체크).
+    // 다시 열면 World 행(둘째 — 첫 행은 Project 행이고 같은 글일 수 있다) 글이 고른 이름이고
+    // 체크다(UE "GameMode: {0}" — 라디오 체크).
     String label(allocator);
     const bool named = label.TryAssign(SparksDirectorLabelPrefix) && label.TryAppend(chosen.View());
     const bool reopened =
         combo != nullptr && combo->Open().IsOk() && DrawShellFrames(windows) && combo->IsOpen();
-    ui::MenuRow* overridden =
-        named && reopened ? FindSelfTestMenuRow(allocator, combo->MenuContent(), label.View())
-                          : nullptr;
-    expect(overridden != nullptr && overridden->IsChecked(),
+    Array<ui::MenuRow*> reopenedRows(allocator);
+    const bool listedAgain = reopened &&
+                             CollectSelfTestMenuRows(combo->MenuContent(), reopenedRows) &&
+                             reopenedRows.Size() == SparksMenuRowCount;
+    ui::MenuRow* overridden = named && listedAgain ? reopenedRows[1] : nullptr;
+    expect(overridden != nullptr && overridden->LabelText() == label.View() &&
+               overridden->IsChecked(),
            "the Sparks menu row names the chosen Director and is checked");
+    // World override가 서면 Project 행 체크가 빠진다(UE IsGameModeActive — 실제로 쓰이는 쪽).
+    expect(listedAgain && !reopenedRows[0]->IsChecked(),
+           "the project Director row is unchecked while the world overrides it");
     if (combo != nullptr) {
         combo->Close();
         expect(!combo->IsOpen() && DrawShellFrames(windows), "the Sparks menu closes");
@@ -2719,7 +2773,8 @@ void CheckToolBar(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
         expect(false, "the main window is captured with the main tool bar");
     }
 
-    // 레벨이 없으면 Sparks 메뉴는 빈 팝업이 아니라 꺼진 Director 행 하나다(41.6절 1).
+    // 레벨이 없으면 Sparks 메뉴는 켜진 Project 행과 꺼진 World Director 행이다(41.6절 1·3 — 빈
+    // 팝업이 아니다).
     if (sparks) {
         auto* sparksCombo =
             ui::ElementCast<ui::ToolBarComboButton>(main->BlockElement(ToolBarSparksBlock));
@@ -2727,10 +2782,18 @@ void CheckToolBar(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
                             DrawShellFrames(windows) && sparksCombo->IsOpen();
         Array<ui::MenuRow*> rows(allocator);
         const bool collected = opened && CollectSelfTestMenuRows(sparksCombo->MenuContent(), rows);
-        expect(collected && rows.Size() == 1 &&
-                   rows[0]->LabelText() == SparksDirectorNotOverriddenLabel &&
-                   rows[0]->HasSubMenu() && !rows[0]->IsEnabled(),
-               "without a level the Sparks menu has one disabled 'Director: Not overridden!' row");
+        // Project Settings 행(프로젝트 값 — 레벨과 무관, 41.6절 3)이 앞이고 켜져 있다.
+        const String projectLabel = SelfTestDefaultDirectorLabel(allocator);
+        expect(collected && rows.Size() == SparksMenuRowCount && !projectLabel.IsEmpty() &&
+                   rows[0]->LabelText() == projectLabel.View() && rows[0]->HasSubMenu() &&
+                   rows[0]->IsEnabled() && rows[0]->IsChecked() &&
+                   rows[0]->CheckKind() == ui::MenuCheckKind::Radio,
+               "without a level the Sparks menu starts with the checked default project Director "
+               "row");
+        expect(collected && rows.Size() == SparksMenuRowCount &&
+                   rows[1]->LabelText() == SparksDirectorNotOverriddenLabel &&
+                   rows[1]->HasSubMenu() && !rows[1]->IsEnabled(),
+               "without a level the Sparks menu has a disabled 'Director: Not overridden!' row");
         if (sparksCombo != nullptr) {
             sparksCombo->Close();
             expect(!sparksCombo->IsOpen() && DrawShellFrames(windows),

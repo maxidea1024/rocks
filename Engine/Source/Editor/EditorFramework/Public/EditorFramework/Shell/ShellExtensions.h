@@ -128,10 +128,11 @@ public:
     // 셸 실행이 재시작 동작을 단다(Detach가 뗀다).
     void AttachRestart(RestartAction&& restart) noexcept;
 
-    // 셸 실행이 확장을 panels에 올리고 기본 배치 자리에 연다(셸 기본 패널을 연 뒤). 등록 실패는
-    // Error와 그 확장만 빠진다(나머지는 계속). 배치 자리(relativeTo)가 열려 있지 않으면 Warning과
-    // 따로 연다. drawers가 있으면 서랍이 있는 확장의 서랍을 단다(실패는 Error — 패널은 남는다).
-    // panels·drawers는 Detach까지 산다.
+    // 셸 실행이 확장을 panels에 올리고 기본 배치 자리에 연다(셸 기본 패널을 연 뒤). 순서는 배치
+    // 기준 순이다(relativeTo가 다른 확장이면 그 확장 뒤 — 모듈 시작 순서와 무관, 순환이면 등록이
+    // 가장 앞선 하나를 올려 끊는다). 등록 실패는 Error와 그 확장만 빠진다(나머지는 계속). 배치
+    // 자리(relativeTo)가 열려 있지 않으면 Warning과 따로 연다. drawers가 있으면 서랍이 있는 확장의
+    // 서랍을 단다(실패는 Error — 패널은 남는다). panels·drawers는 Detach까지 산다.
     void Attach(PanelRegistry& panels, PanelDrawerHost* drawers = nullptr) noexcept;
 
     // 셸 실행이 끝날 때 서랍을 떼고 등록부·재시작 동작과 끊는다(등록부보다 먼저).
@@ -259,6 +260,8 @@ private:
         bool published = false;
         // 서랍 자리에 이 확장의 서랍을 달았는지다.
         bool drawerAdded = false;
+        // Attach가 아직 올리지 않았는지다(배치 기준 순서 — 22장 22.4절 4).
+        bool attachPending = false;
     };
 
     struct PageEntry {
@@ -279,6 +282,12 @@ private:
     PageEntry* FindPage(StringView id) noexcept;
     // entry를 panels_에 올리고 기본 배치 자리에 연다.
     Result<void> Publish(Entry& entry) noexcept;
+    // entry의 배치 기준(relativeTo)이 Attach가 아직 올리지 않은 다른 확장인지다.
+    bool WaitsForPendingTarget(const Entry& entry) const noexcept;
+    // 그 기준 확장이다(없으면 null).
+    const Entry* PendingTargetOf(const Entry& entry) const noexcept;
+    // 기다리는 기준을 따라가면 entry로 돌아오는지다(배치 순환 — Attach가 하나씩 끊는다).
+    bool InPendingPlacementCycle(const Entry& entry) const noexcept;
     // entry의 서랍을 drawers_에 단다·뗀다(서랍이 없거나 자리가 없으면 아무것도 하지 않는다).
     void AddDrawer(Entry& entry) noexcept;
     void RemoveDrawer(Entry& entry) noexcept;

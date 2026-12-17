@@ -77,6 +77,12 @@ inline constexpr uint32 VolumetricCloudShadowMapMaxResolutionLimit = 16384;
 inline constexpr uint32 VolumetricCloudShadowMapDefaultSpatialFiltering = 1;
 inline constexpr uint32 VolumetricCloudShadowMapMaxSpatialFiltering = 4;
 inline constexpr float VolumetricCloudShadowMapMaxLightDistanceOverride = 32000.0f;
+// 구름 sky AO 설정 기본값이다(44.5e절 VC5 — UE r.VolumetricCloud.SkyAO.* :138–166): snap 길이(km),
+// 최대 해상도(상한은 그림자 맵과 같다), 추적 표본 수, 필터 켬. 표본 수 상한은 CVar 범위다.
+inline constexpr float VolumetricCloudSkyAoDefaultSnapLength = 20.0f;
+inline constexpr uint32 VolumetricCloudSkyAoDefaultMaxResolution = 2048;
+inline constexpr uint32 VolumetricCloudSkyAoDefaultTraceSampleCount = 10;
+inline constexpr uint32 VolumetricCloudSkyAoMaxTraceSampleCount = 65536;
 
 // 설정(render.volumetric_cloud.*)이다.
 struct VolumetricCloudSettings {
@@ -125,6 +131,13 @@ struct VolumetricCloudSettings {
     // CloudShadowSampling의 정점 경로 표지가 된다.
     bool cloudShadowOnForwardLitTranslucent = false;
     bool cloudShadowOnSingleLayerWater = false;
+    // 구름 sky AO 맵(44.5e절 VC5 — UE r.VolumetricCloud.SkyAO.*)이다. 켜도 sky light의
+    // cloudAmbientOcclusion이 켜져 있어야 맵을 만든다. 필터는 켜면 한 번이다.
+    bool skyAo = true;
+    float skyAoSnapLength = VolumetricCloudSkyAoDefaultSnapLength;
+    uint32 skyAoMaxResolution = VolumetricCloudSkyAoDefaultMaxResolution;
+    uint32 skyAoTraceSampleCount = VolumetricCloudSkyAoDefaultTraceSampleCount;
+    bool skyAoFiltering = true;
 };
 
 // 층 기하와 추적 거리다(UE FVolumetricCloudCommonShaderParameters 몫 — VolumetricCloudRendering.cpp

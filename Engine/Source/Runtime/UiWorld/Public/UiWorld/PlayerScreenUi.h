@@ -2,6 +2,7 @@
 
 #include <Core/Memory/SharedPtr.h>
 #include <Gameplay/LocalPlayer.h>
+#include <UiScreens/ScreenDeviceState.h>
 #include <UiScreens/ScreenInputHost.h>
 #include <UiWorld/InputModeGameAndUi.h>
 #include <UiWorld/InputModeGameOnly.h>
@@ -113,6 +114,15 @@ public:
     // 보면 마지막 화면 설정에서 다시 정한다(설정이 없으면 거짓).
     void SetShowMouseCursor(bool show) noexcept;
     bool ShowMouseCursor() const noexcept;
+
+    // 이 플레이어의 입력 장치 상태다(라우터들이 나누는 것 — 장치·패드 이름·지원 장치, 51.7절 UG3a
+    // 3항). 설정(InputIconSettings)의 기본 장치·지원 장치·기본 패드 이름으로 시작하고, 설정을 다시
+    // 읽으면 다음 Sync가 지원 장치를 다시 넣는다. Initialize 전 null이다.
+    SharedPtr<ui::ScreenDeviceState> DeviceState() const noexcept;
+    // 패드 종류 이름을 정한다(UE UCommonInputSubsystem::SetGamepadInputType — 같은 이름이어도 장치
+    // 상태가 알려 아이콘을 다시 고른다). 오류: Initialize 전 NotReady, 설정 canChangeGamepadType이
+    // 거짓이면 Unsupported, 할당 실패.
+    Result<void> SetGamepadName(StringView name) noexcept;
 
     ObjectHandle Player() const noexcept;
     // 지금 활성 라우터다(없으면 nullptr). 다음 고르기까지 유효하다(시험·진단용).

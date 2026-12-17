@@ -689,4 +689,80 @@ TEST(SkyAtmosphere_CloudShadowSkyViewIsWorldAnchored) {
     }
 }
 
+// 대기 밖 ray march 시험(44.5d절 VC4b5b)의 카메라 고도(cm — 대기 꼭대기 60 km 밖), 아래쪽 시선
+// 고도(° — 대기를 스치는 쪽과 지면에 닿는 쪽), 경도 수·간격(°)이다.
+constexpr double RayMarchCameraAltitudeCm = 2.0e7;
+constexpr double RayMarchElevationsDegrees[] = {-13.0, -30.0};
+constexpr uint32 RayMarchLongitudeCount = 8;
+constexpr double RayMarchLongitudeStepDegrees = 45.0;
+
+// 시험: 대기 밖 view의 하늘 픽셀은 원반 + 직접 ray march다(44.5d절 VC4b5b — sky light capture CS와
+// 같은 함수 EvaluateSkyAtmosphereRayMarch). 원반이 없는 아래쪽 시선(대기를 스치는 −13°, 지면에 닿는
+// −30°)에서 픽셀과 ray march가 byte 같고, 구름 그림자 상수 1은 null과 byte 같으며, 상수 0은 휘도를
+// 줄이되 0보다 크다(다중 산란 항은 곱하지 않는다). 대기를 지나지 않는 위쪽 시선은 휘도 0·
+// transmittance 1이다.
+TEST(SkyAtmosphere_RayMarchMatchesSpacePixel) {
+    const render::RenderSkyAtmosphereDesc earth = EarthAtmosphere();
+    render::SkyAtmosphereLuts luts(TestAllocator());
+    REQUIRE(render::BuildSkyTransmittanceLut(earth, luts.transmittance).IsOk());
+    REQUIRE(
+        render::BuildSkyMultiScatteringLut(earth, luts.transmittance.View(), luts.multiScattering)
+            .IsOk());
+    render::RenderLightDesc sunDesc = Sun(10.0, 0);
+    sunDesc.direction = Vec3d(0.0, 0.6, 0.8);
+    const render::SkyAtmosphereLight lights[render::RenderAtmosphereLightCount] = {
+        render::MakeSkyAtmosphereLight(&sunDesc), render::SkyAtmosphereLight{}};
+    const render::SkyAtmosphereViewData view = render::ComputeSkyAtmosphereViewData(
+        earth, Vec3d(0.0, 0.0, RayMarchCameraAltitudeCm), Vec3d(1.0, 0.0, 0.0), 10.0);
+    const double one = 1.0;
+    const double zero = 0.0;
+    const render::SkyCloudShadowSampler unit{&ConstantCloudShadow, &one};
+    const render::SkyCloudShadowSampler dark{&ConstantCloudShadow, &zero};
+    bool samePixel = true;
+    bool sameUnit = true;
+    bool darker = true;
+    bool lit = true;
+    for (const double elevationDegrees : RayMarchElevationsDegrees) {
+        for (uint32 step = 0; step < RayMarchLongitudeCount; ++step) {
+            const double elevation = math::DegreesToRadians(elevationDegrees);
+            const double longitude = math::DegreesToRadians(RayMarchLongitudeStepDegrees * step);
+            const double horizontal = platform::PlatformMath::Cos(elevation);
+            const Vec3d direction(horizontal * platform::PlatformMath::Cos(longitude),
+                                  horizontal * platform::PlatformMath::Sin(longitude),
+                                  platform::PlatformMath::Sin(elevation));
+            const render::SkyAtmospherePixel pixel = render::EvaluateSkyAtmospherePixel(
+                earth, view, lights, luts, direction, 0.0, Vec3d(), 0.0, 0.0);
+            const render::SkyAtmospherePixel marched =
+                render::EvaluateSkyAtmosphereRayMarch(earth, view, lights, luts, direction);
+            const render::SkyAtmospherePixel unitMarched =
+                render::EvaluateSkyAtmosphereRayMarch(earth, view, lights, luts, direction, &unit);
+            const render::SkyAtmospherePixel darkMarched =
+                render::EvaluateSkyAtmosphereRayMarch(earth, view, lights, luts, direction, &dark);
+            samePixel = samePixel && pixel.luminance.x == marched.luminance.x &&
+                        pixel.luminance.y == marched.luminance.y &&
+                        pixel.luminance.z == marched.luminance.z &&
+                        pixel.transmittance == marched.transmittance;
+            sameUnit = sameUnit && unitMarched.luminance.x == marched.luminance.x &&
+                       unitMarched.luminance.y == marched.luminance.y &&
+                       unitMarched.luminance.z == marched.luminance.z &&
+                       unitMarched.transmittance == marched.transmittance;
+            const double plainSum = marched.luminance.x + marched.luminance.y + marched.luminance.z;
+            const double darkSum =
+                darkMarched.luminance.x + darkMarched.luminance.y + darkMarched.luminance.z;
+            lit = lit && plainSum > 0.0;
+            darker = darker && darkSum > 0.0 && darkSum < plainSum &&
+                     darkMarched.transmittance == marched.transmittance;
+        }
+    }
+
+    CHECK(samePixel);
+    CHECK(sameUnit);
+    CHECK(lit);
+    CHECK(darker);
+    const render::SkyAtmospherePixel up =
+        render::EvaluateSkyAtmosphereRayMarch(earth, view, lights, luts, Vec3d(0.0, 0.0, 1.0));
+    CHECK(up.luminance.x == 0.0 && up.luminance.y == 0.0 && up.luminance.z == 0.0);
+    CHECK(up.transmittance == 1.0);
+}
+
 } // namespace sky_atmosphere_tests_file
