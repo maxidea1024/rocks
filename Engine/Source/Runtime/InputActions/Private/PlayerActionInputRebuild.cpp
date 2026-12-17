@@ -820,6 +820,7 @@ Result<void> PlayerActionInput::Rebuild(const InputState* state, uint32 gamepad)
     }
 
     rebuildPending_ = false;
+    ++bindingRevision_;
     pendingIgnorePressed_ = true;
     settingsRevision_ = settings_ != nullptr ? settings_->Revision() : 0;
     return Result<void>::Success();

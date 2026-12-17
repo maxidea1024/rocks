@@ -100,6 +100,14 @@ public:
         return rebuildPending_;
     }
 
+    // 바인딩 세대다(4.2절 8 — IA11, UE ControlMappingsRebuiltDelegate 대용): 다시 만들기가 성공할
+    // 때마다 1 오른다(처음 0). 컨텍스트 추가·제거·갱신, 프로필·사용자 설정 변경, 즉시 다시 만들기가
+    // 모두 이 길이다. 예약만으로는, 실패한 다시 만들기로는 오르지 않는다. 읽는 쪽은 값을 기억해
+    // 두고 달라졌는지 본다.
+    uint64 BindingRevision() const noexcept {
+        return bindingRevision_;
+    }
+
     // 예약된 다시 만들기를 한다(4.2절). state·gamepad는 "지금 눌려 있음" 판정에 쓴다. 할당 실패면
     // OutOfMemory이고 이전 목록과 예약이 남는다.
     Result<void> ApplyPendingChanges(const InputState& state, uint32 gamepad) noexcept;
@@ -120,6 +128,21 @@ public:
     // 액션·사라진 액션·주입 전용 액션)에 없는 액션은 found 거짓이고 나머지는 기본값이다. 시간은
     // FinishDispatch 전까지 이번 평가의 누적값이다.
     ActionStateView ActionState(const Guid& actionId) const noexcept;
+
+    // 표에 있는 액션(바인딩이 가리키는 액션·사라진 액션·주입 전용 액션)의 설정 사본이다(4.3절 5 —
+    // IA11). 없거나 0 id면 null이다. 포인터는 이 객체의 다음 비const 호출(컨텍스트·설정 변경, 다시
+    // 만들기, 평가, 전달 뒤 정리, 주입, flush)까지 유효하다 — 읽는 쪽은 필요한 칸을 그 안에서
+    // 복사한다.
+    //
+    // 사용 예(UI 동작 표시줄):
+    //   if (const InputActionSettings* settings = input.ActionSettings(id);
+    //       settings != nullptr && settings->mappingSettings.HasValue()) {
+    //       if (const ScreenActionMetadata* bar =
+    //               settings->mappingSettings->metadata.Get<ScreenActionMetadata>()) {
+    //           priority = bar->navBarPriority;   // 비었거나 다른 struct면 기본값
+    //       }
+    //   }
+    const InputActionSettings* ActionSettings(const Guid& actionId) const noexcept;
 
     // 마지막 평가의 이벤트다(다음 Evaluate까지 유효하다 — 전달 중 즉시 다시 만들기·주입도 무효로
     // 만들지 않는다).
@@ -143,6 +166,12 @@ public:
     Result<void> InjectValue(const InputActionData& action, const InputValue& value,
                              Span<const InputTrigger> triggers = {},
                              Span<const InputModifier> modifiers = {}) noexcept;
+
+    // 표에 있는 액션의 id로 다음 Evaluate에 값을 한 번 넣는다(트리거·모디파이어 없음 — UE CommonUI
+    // InjectEnhancedInputForAction, 4.3절 3 IA11). 표의 설정을 쓰고 뜻은 위 InjectValue와 같다. 0
+    // id는 InvalidArgument, 표에 없으면 NotFound(설정을 모른다), 할당 실패는 OutOfMemory이고 셋 다
+    // 상태가 그대로다.
+    Result<void> InjectValue(const Guid& actionId, const InputValue& value) noexcept;
 
     // 평가마다 다시 넣는 주입이다(UE StartContinuousInjectionForAction). 같은 액션의 이전 연속
     // 주입을 대신한다. 오류는 InjectValue와 같다.
@@ -269,9 +298,10 @@ private:
                         Span<InputModifierState> modifierStates,
                         const ModifierContext& modifierContext,
                         const TriggerContext& triggerContext) noexcept;
-    Result<void> Inject(const InputActionData& action, const InputValue& value,
-                        Span<const InputTrigger> triggers, Span<const InputModifier> modifiers,
-                        bool continuous) noexcept;
+    // settings는 표에 actionId가 없을 때 주입 전용 칸의 설정이다(검증한다).
+    Result<void> Inject(const Guid& actionId, const InputActionSettings& settings,
+                        const InputValue& value, Span<const InputTrigger> triggers,
+                        Span<const InputModifier> modifiers, bool continuous) noexcept;
     void EvaluateInjections(const ModifierContext& modifierContext,
                             const TriggerContext& triggerContext) noexcept;
     void RecordDownKeys(const InputState& state, uint32 gamepad) noexcept;
@@ -300,6 +330,8 @@ private:
     uint64 settingsRevision_ = 0;
     String profile_;
     uint64 nextOrder_ = 0;
+    // 성공한 다시 만들기 수다(BindingRevision).
+    uint64 bindingRevision_ = 0;
     bool rebuildPending_ = false;
     bool pendingIgnorePressed_ = true;
 };

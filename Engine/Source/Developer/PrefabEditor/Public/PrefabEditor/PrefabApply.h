@@ -33,7 +33,8 @@ struct PrefabApplyInput {
     // 원 World의 편집기 sync다(null 가능 — null이면 레벨 인스턴스는 전파하지 않으므로 I는 sessions
     // 원소여야 한다).
     PrefabPlacementSync* sync = nullptr;
-    // 원 World에 열린 편집 세션이다(전파 대상이고, 그 Asset()은 열린 편집기다 — 16.29.3절 S2).
+    // 원 World에 열린 편집 세션이다(전파 대상이고, 그 Asset()은 열린 편집기다 — 16.29.3절 S2. 그
+    // RetypedFields()도 센다 — 16.41.5절 J2).
     Span<PrefabEditSession* const> sessions{};
     // 전파의 세션 입력 콜백이다(RebasePrefabWorldInstances와 같다).
     PrefabSessionInputs sessionInputs;
@@ -58,6 +59,11 @@ struct PrefabApplyInput {
     PrefabExplicitOverrides* explicitOverrides = nullptr;
     // 전파 선택이다(before면 전파 결과마다 undo 입력).
     PrefabRebaseOptions rebase;
+    // 원 World에 연 레벨들의 RetypedField 보고 수 합이다(LevelOpenResult::retypedFields — I가 세션
+    // 원소여도 같은 World의 레벨 수를 준다, 레벨이 없으면 0). sessions 각각의 RetypedFields()와
+    // 더해 0이 아니면 아무것도 바꾸기 전에 Unsupported·NewerVersion으로 거부한다(Docs/Design/Prefab
+    // 16.41.5절 PF7h2 — 클래스 기본값으로 되돌린 값을 다른 asset에 굳히지 않는다).
+    uint32 sourceRetypedFields = 0;
 };
 
 // 저장 하나의 결과다(목표 T 또는 사이 층 X — 16.29.13절 저장·전파·표지).
@@ -102,7 +108,8 @@ struct PrefabApplyResult {
 // plan.targets[target].asset이다. 순서:
 //   1. 입력 검사(필수 칸, scratch ≠ source, 두 World가 편집 World·편집기 구성, 같은 Name pool,
 //      sync가 source의 것, null 세션 없음, explicitOverrides가 prepare의 표지와 같은 객체, I가 전파
-//      대상 — 전파가 아무것도 하지 않고 거부할 입력을 저장 전에 막는다)
+//      대상 — 전파가 아무것도 하지 않고 거부할 입력을 저장 전에 막는다, 원 World가 형이 바뀐
+//      값을 읽었으면 거부 — 16.41.5절 PF7h2)
 //   2. T 열린 편집기 거부(openAssets·sessions의 Asset())
 //   3. 같은 준비 입력으로 다시 모아 plan과 대조(정체·목표 표·기준 목표·HashPrefabOverrideSet) — 그
 //      뒤는 다시 모은 plan을 쓴다
@@ -146,9 +153,10 @@ struct PrefabApplyResult {
 //       if (save.written) { /* undo에 save.asset의 save.previousRevision 등록 */ }
 //   }
 //
-// 오류(돌려준 오류 — failure 진단): 입력 검사 InvalidArgument(Error 로그), 열린 편집기
-// Unsupported(Error 로그), PlanPrefabApply의 오류, 다시 모은 결과가 plan과 다름
-// InvalidArgument(Error 로그), I 추적 항목 없음 StaleHandle, T 원형 공급 오류(Error 로그),
+// 오류(돌려준 오류 — failure 진단): 입력 검사 InvalidArgument(Error 로그), 원 World가 형이 바뀐
+// 값을 읽음 Unsupported·NewerVersion(Error 로그), 열린 편집기 Unsupported(Error 로그),
+// PlanPrefabApply의 오류, 다시 모은 결과가 plan과 다름 InvalidArgument(Error 로그), I 추적 항목
+// 없음 StaleHandle, T 원형 공급 오류(Error 로그),
 // ClosePrefabApplySelection·SplitPrefabApplyLayers의 오류, 미리 빼기 오류(사이 층 읽기·공급·
 // 저장물이 목표 표와 다름 InvalidArgument·SubtractPrefabOverrideSet의 오류), 패키지 열기 오류,
 // OpenPrefabAssetForEditing·SavePrefab의 오류, 할당 실패. 메모리를 바꾼 저장이 있으면 첫 저장

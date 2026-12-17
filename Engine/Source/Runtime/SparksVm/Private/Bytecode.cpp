@@ -51,6 +51,19 @@ const char* BytecodeTickPhaseName(BytecodeTickPhase phase) noexcept {
     return "?";
 }
 
+const char* BytecodeClassNativeKindName(BytecodeClassNativeKind kind) noexcept {
+    switch (kind) {
+    case BytecodeClassNativeKind::Override:
+        return "override";
+    case BytecodeClassNativeKind::Interface:
+        return "interface";
+    case BytecodeClassNativeKind::Count:
+        break;
+    }
+
+    return "?";
+}
+
 const char* BytecodeHookKindName(BytecodeHookKind kind) noexcept {
     switch (kind) {
     case BytecodeHookKind::Awake:
@@ -112,6 +125,8 @@ const char* BytecodeRefKindName(BytecodeRefKind kind) noexcept {
         return "context";
     case BytecodeRefKind::Literal:
         return "literal";
+    case BytecodeRefKind::NativeBaseFunction:
+        return "native-base";
     }
 
     return "?";

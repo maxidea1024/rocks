@@ -16,7 +16,7 @@ uint32 Mask(input::GamepadButton button) noexcept {
 ScreenInputRouter::ScreenInputRouter(Allocator& allocator, Application& application,
                                      ScreenContainer& screens) noexcept
     : app_(application), screens_(screens), adapter_(application), mappings_(allocator),
-      keyScratch_(allocator), keylessLogged_(allocator) {
+      keyScratch_(allocator), keylessLogged_(allocator), injectWarned_(allocator) {
 }
 
 Result<void> ScreenInputRouter::AddMapping(ScreenActionMapping mapping) noexcept {
@@ -248,6 +248,31 @@ Result<bool> ScreenInputRouter::Dispatch(Span<const input::InputKey> pressed) no
             continue;
         }
 
+        // generic이 아닌 동작은 화면 콜백 대신 게임 입력 액션으로 주입한다 — 활성 화면에 그
+        // 바인딩이 있을 때만이다(UE UIActionRouterTypes.cpp 846–885행, 51.7절 "UG3b3 구현 세부"
+        // 4항).
+        if (!source->IsGenericAction(mapping.action) &&
+            screens_.HasBoundAction(mapping.domain, mapping.action)) {
+            if (inputHost_ != nullptr && inputHost_->InjectScreenAction(mapping.action)) {
+                return Result<bool>::Success(true);
+            }
+
+            bool warned = false;
+            for (const Guid& action : injectWarned_) {
+                warned = warned || action == mapping.action;
+            }
+
+            // action마다 한 번이다(조용히 대체하지 않는다 — 325bab754 리뷰 L3). 기록하지 못하면
+            // 다음 누름도 경고한다.
+            if (!warned) {
+                (void)injectWarned_.TryPushBack(mapping.action);
+                Log::Warning(LogScreenInputRouter,
+                             "Screen action {High}:{Low} is not generic but the input host does "
+                             "not inject it; the screen binding handles it instead",
+                             mapping.action.high, mapping.action.low);
+            }
+        }
+
         auto result = screens_.DispatchAction(mapping.domain, mapping.action);
         // 처리기가 이 라우터의 플레이어를 지웠으면 막은 것으로 끝난다.
         if (abandoned_) {
@@ -298,7 +323,10 @@ uint32 ScreenInputRouter::TrackGamepad(const input::InputEvent& event) noexcept 
 
 void ScreenInputRouter::ObservePointerOrKey(const input::InputEvent& event) noexcept {
     using input::InputEventType;
-    if (event.type == InputEventType::TouchBegan || event.type == InputEventType::TouchMoved) {
+    // 모바일 뒤로(Key::Back)는 기기 단추라 Touch다(UE FCommonInputPreprocessor::GetInputType —
+    // IsMobileGamepadKey, Docs/Design/UiToolkit 51.7절 UG3b 5항).
+    if (event.type == InputEventType::TouchBegan || event.type == InputEventType::TouchMoved ||
+        (event.type == InputEventType::KeyDown && event.key == input::Key::Back)) {
         Observe(ScreenInputDevice::Touch);
     } else if (event.type == InputEventType::MouseDown || event.type == InputEventType::MouseMove ||
                event.type == InputEventType::MouseWheel || event.type == InputEventType::KeyDown) {
@@ -495,7 +523,10 @@ Result<bool> ScreenInputRouter::RouteImpl(const input::InputEvent& event, bool r
         }
     }
 
-    if (event.type == InputEventType::KeyDown && event.key == input::Key::Escape && !event.repeat) {
+    // 뒤로 key는 Escape와 모바일 뒤로(UE Android_Back)다 — 패드 East는 위 패드 경로가 본다(UE
+    // CommonUI 뒤로 key 셋, 51.7절 UG3b 5항).
+    if (event.type == InputEventType::KeyDown &&
+        (event.key == input::Key::Escape || event.key == input::Key::Back) && !event.repeat) {
         return screens_.Back();
     }
 

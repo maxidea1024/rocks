@@ -17,7 +17,10 @@ public sealed class ProductAssetHooks : EngineModuleRules
     // The modules that define the hooks. Terrain and PlumeSchema define no hook yet: they are linked so that every host of the asset type
     // module list (AssetTypeSession AssetTypeModules — the command-line tool, the editor shell and the Sandbox editor asset source) links
     // the terrain asset types and the Plume graph record and asset types (Docs/Design/Plume/06-ScriptGraphAndCompile/
-    // 06.12.13-BasicModules.ko.md PU4f1a).
+    // 06.12.13-BasicModules.ko.md PU4f1a). InputActions, UiScreens and UiWorld are asset type modules too (input action and context
+    // assets, input icon sets, screen and game screen widgets — Docs/Design/UiToolkit/51-Ut5Completion/51.07-Ug3Design.ko.md UG3c4a): linked
+    // here for the same reason.
     protected override string[] PrivateDependencies =>
-        ["AnimationTools", "AudioAssets", "CurveAtlasTools", "LevelAssetsEditor", "Material", "MeshTools", "PrefabEditor", "SoundGraph", "Terrain", "PlumeSchema", "TextureTools"];
+        ["AnimationTools", "AudioAssets", "CurveAtlasTools", "LevelAssetsEditor", "Material", "MeshTools", "PrefabEditor", "SoundGraph", "Terrain", "PlumeSchema", "TextureTools",
+            "InputActions", "UiScreens", "UiWorld"];
 }

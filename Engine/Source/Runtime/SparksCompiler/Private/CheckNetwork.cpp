@@ -179,15 +179,19 @@ uint32 TypeChecker::OverriddenMember(uint32 function) const noexcept {
 }
 
 bool TypeChecker::OverridesEngineFunction(uint32 function) const noexcept {
+    return OverriddenEngineFunction(function) != NoSymbol;
+}
+
+uint32 TypeChecker::OverriddenEngineFunction(uint32 function) const noexcept {
     const Compilation& c = compilation_;
     for (uint32 step = 0; step < c.symbols_.Size() && function != NoSymbol; ++step) {
         function = OverriddenMember(function);
         if (function != NoSymbol && c.symbols_[function].kind == SymbolKind::EngineFunction) {
-            return true;
+            return function;
         }
     }
 
-    return false;
+    return NoSymbol;
 }
 
 StringView TypeChecker::RpcTarget(uint32 function) const noexcept {

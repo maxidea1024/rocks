@@ -1,6 +1,8 @@
 #pragma once
 
+#include <Object/ClassRef.h>
 #include <UiWidget/Core/PanelWidget.h>
+#include <UiWidget/Core/UserWidget.h>
 #include <UiWidget/Lists/RadialBoxSettings.h>
 
 namespace rocks::ui {
@@ -36,11 +38,25 @@ public:
     Result<ObjectHandle> EntryAt(ObjectRegistry& objects, usize index) const noexcept;
     // 엔트리를 뒤에서부터 반납한다. 제거 실패 시 남은 엔트리는 패널과 풀의 소유권을 유지한다.
     Result<void> ResetEntries(ObjectRegistry& objects) noexcept;
+    // UserWidget 엔트리는 회수 풀에 넣고 패널에서 뗀다(다음 CreateEntryInternal이 같은 클래스면
+    // 다시 쓴다). 그 밖의 자식은 그냥 뗀다. 오류: 엔트리를 만들거나 떼는 중 Busy, 그 밖은
+    // PanelWidget::RemoveChild와 같다.
+    Result<void> RemoveChild(ObjectRegistry& objects, ObjectHandle child) noexcept override;
 
 protected:
     Result<SharedPtr<Element>> CreatePanel(Allocator& allocator) noexcept override;
+    // type의 엔트리를 끝에 붙인다(UE UDynamicEntryBoxBase::CreateEntryInternal — Docs/Design/
+    // UiToolkit 51.7절 "UG3c 구현 세부" 1항). 회수 풀에 같은 클래스가 있으면 다시 쓰고, 없으면 이
+    // 위젯의 WidgetTree에 "Entry{n}" 이름으로 만든다. 다시 쓴 엔트리의 모델 값은 부르는 쪽이 다시
+    // 넣는다. 오류: 만드는 중 다시 부르면 Busy, 클래스를 풀지 못하면 그 오류, outer가
+    // WidgetTree가 아니면 그 Resolve 오류, 만들기·붙이기 오류.
+    Result<ObjectHandle> CreateEntryInternal(ObjectRegistry& objects,
+                                             ClassRef<UserWidget> type) noexcept;
 
 private:
+    ROCKS_PROPERTY(Transient, ReadOnly, Name = "inactive") ObjectRefArray<UserWidget> inactive_;
+    ROCKS_NATIVE() uint64 nextEntry_ = 0;
+    ROCKS_NATIVE() bool changing_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "spacingPattern", Edit, Category = "Entry Layout",
                    EnableIf = "boxType == DynamicBoxType::Overlay")
     Array<Vec2> spacingPattern_;

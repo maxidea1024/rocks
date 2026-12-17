@@ -159,12 +159,15 @@ Result<void> AddSkyLutPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& 
         accesses.Texture(inputs.multiScattering, graphics::ResourceAccess::SrvCompute);
     }
 
-    // view LUT 둘은 대기 광원의 구름 그림자를 곱한다(44.5d절 VC4b5).
+    // view LUT 둘은 대기 광원의 구름 그림자(44.5d절 VC4b5)와 구름 sky AO(44.5e절 VC5b)를 곱한다.
     if (cloudShadow != nullptr) {
         FillCloudShadowMapResources(cloudShadow->maps, parameters->cloudShadowMaps);
+        FillCloudSkyAoMapResource(cloudShadow->skyAo, parameters->cloudSkyAoMap);
         parameters->cloudShadowSamplingData.view = cloudShadow->sampling;
         AddCloudShadowMapAccesses(cloudShadow->maps, graphics::ResourceAccess::SrvCompute,
                                   accesses);
+        AddCloudSkyAoMapAccess(cloudShadow->maps, cloudShadow->skyAo,
+                               graphics::ResourceAccess::SrvCompute, accesses);
         accesses.BufferView(cloudShadow->sampling, graphics::ResourceAccess::SrvCompute);
     }
 
@@ -330,10 +333,10 @@ Result<SkyAtmosphereViewLuts> AddSkyAtmosphereViewLutPasses(
     const SkyAtmosphereShaders& opened, const SkyAtmosphereSceneLuts& sceneLuts,
     const SharedConstantBindings& bindings, const SkyAtmosphereCloudShadow& cloudShadow) noexcept {
     if (cloudShadow.maps[0].IsNull() || cloudShadow.maps[1].IsNull() ||
-        cloudShadow.sampling.IsNull()) {
+        cloudShadow.skyAo.IsNull() || cloudShadow.sampling.IsNull()) {
         Log::Error(LogRenderer, "Renderer sky atmosphere view LUTs need both cloud shadow maps "
-                                "(black when absent) and the cloud shadow sampling buffer; the "
-                                "view LUTs are not built");
+                                "and the cloud sky AO map (black when absent) and the cloud "
+                                "shadow sampling buffer; the view LUTs are not built");
         return Result<SkyAtmosphereViewLuts>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -432,9 +435,10 @@ Result<void> AddSkyAtmospherePass(RenderGraph& graph, PipelineCache& cache, Shad
 
     // 구름 그림자 맵은 대기 밖 카메라의 직접 ray march가 읽는다(44.5d절 VC4b5 — 없는 광원도 검정
     // 1×1).
-    if (inputs.cloudShadowMaps[0].IsNull() || inputs.cloudShadowMaps[1].IsNull()) {
-        Log::Error(LogRenderer, "Renderer sky atmosphere pass needs both cloud shadow maps (black "
-                                "when absent); the sky is not drawn");
+    if (inputs.cloudShadowMaps[0].IsNull() || inputs.cloudShadowMaps[1].IsNull() ||
+        inputs.cloudSkyAoMap.IsNull()) {
+        Log::Error(LogRenderer, "Renderer sky atmosphere pass needs both cloud shadow maps and "
+                                "the cloud sky AO map (black when absent); the sky is not drawn");
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -474,6 +478,7 @@ Result<void> AddSkyAtmospherePass(RenderGraph& graph, PipelineCache& cache, Shad
             parameters->skyViewLut.texture = inputs.viewLuts.skyView;
             parameters->aerialPerspectiveVolume.texture = inputs.viewLuts.aerialPerspective;
             FillCloudShadowMapResources(inputs.cloudShadowMaps, parameters->cloudShadowMaps);
+            FillCloudSkyAoMapResource(inputs.cloudSkyAoMap, parameters->cloudSkyAoMap);
         }
 
         return static_cast<const void*>(parameters);
@@ -498,6 +503,8 @@ Result<void> AddSkyAtmospherePass(RenderGraph& graph, PipelineCache& cache, Shad
         .Texture(inputs.viewLuts.aerialPerspective, graphics::ResourceAccess::SrvGraphics);
     AddCloudShadowMapAccesses(inputs.cloudShadowMaps, graphics::ResourceAccess::SrvGraphics,
                               accesses);
+    AddCloudSkyAoMapAccess(inputs.cloudShadowMaps, inputs.cloudSkyAoMap,
+                           graphics::ResourceAccess::SrvGraphics, accesses);
 
     SkyAtmosphereRecord record(*inputs.bindings);
     record.slotMap = pixel->slotMap;

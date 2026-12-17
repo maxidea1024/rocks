@@ -102,6 +102,30 @@ bool IsPrefabEditorOpen(Span<const AssetId> openAssets, Span<PrefabEditSession* 
     return false;
 }
 
+uint64 PrefabSourceRetypedFields(uint32 sourceRetypedFields,
+                                 Span<PrefabEditSession* const> sessions) noexcept {
+    uint64 count = sourceRetypedFields;
+    for (const PrefabEditSession* session : sessions) {
+        if (session != nullptr) {
+            count += session->RetypedFields();
+        }
+    }
+
+    return count;
+}
+
+Result<void> PrefabRefuseRetypedSource(AssetDiagnostic* failure, AssetId asset) noexcept {
+    if (failure != nullptr && failure->error == ErrorCode::None) {
+        failure->code = AssetDiagnosticCode::NewerVersion;
+        failure->error = ErrorCode::Unsupported;
+        if (failure->asset.IsNull()) {
+            failure->asset = asset;
+        }
+    }
+
+    return Result<void>::Failure(ErrorCode::Unsupported);
+}
+
 Result<ObjectHandle> FindPrefabApplyPackage(EditorPackageSet& set, AssetId asset,
                                             AssetDiagnostic* failure) noexcept {
     if (const EditorPackageInfo* info = set.Find(asset)) {

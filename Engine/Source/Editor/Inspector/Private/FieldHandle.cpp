@@ -36,6 +36,14 @@ Result<InspectorShape> FieldHandle::Shape() const noexcept {
     return source_->ShapeOf(key_);
 }
 
+Result<uint32> FieldHandle::PropertyBagCount() const noexcept {
+    if (source_ == nullptr) {
+        return Result<uint32>::Failure(ErrorCode::NotFound);
+    }
+
+    return source_->PropertyBagCountOf(key_);
+}
+
 Result<CommandResult> FieldHandle::SetOptional(bool set) const noexcept {
     return source_ != nullptr ? source_->SetOptional(key_, set) : NoSource();
 }

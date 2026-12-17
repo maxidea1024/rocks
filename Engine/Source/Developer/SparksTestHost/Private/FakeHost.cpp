@@ -253,8 +253,18 @@ static bool FakeDescribe(const Compilation& compilation, StringView text,
     return true;
 }
 
-Result<VmHostBinding> FakeHost::Bind(const VmBindRequest& request,
+Result<VmHostBinding> FakeHost::Bind(const VmBindRequest& original,
                                      StringBuilderBase& reason) noexcept {
+    // 엔진 함수의 기반 구현 호출(`base.F` — ScriptRuntime 41장 33.8.2)은 엔진 함수와 같이 묶고
+    // 부른다(가짜 host에는 C++ 기반 구현이 따로 없다 — 엔진 함수 호출과 같은 결과).
+    // 주의: 가짜 host가 엔진 가상 호출을 Sparks 재정의로 보내게 되면(EI10d·e) 이 치환을 그대로 두면
+    // `base.F`가 재정의로 돌아와 끝없이 되부른다. 그때는 binding에 기반 호출 표지를 두고 dispatch를
+    // 건너뛴다(41장 33.8.10 리뷰 S3).
+    VmBindRequest request = original;
+    if (request.kind == BytecodeRefKind::NativeBaseFunction) {
+        request.kind = BytecodeRefKind::NativeFunction;
+    }
+
     // 엔진 Event(ScriptRuntime 13장 d1-D2): 묶음 번호와 정규 key만 준다. key 글자는 참조 이름
     // 그대로다(모듈 문자열 표 — 실행기가 모듈을 시험 끝까지 쥔다). 연결 통지는 받지 않는다(golden의
     // `emit #n.Event(...)`는 Emit으로 들어온다). 번호는 0이 아니어야 하므로 표 번호 + 1이다.

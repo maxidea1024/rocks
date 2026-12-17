@@ -407,6 +407,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::DynamicEntryBoxBaseWidget::inactive_",
+      "id": "d6458dc8f37349c688000240f3fb98a2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::DynamicEntryBoxBaseWidget::radialSettings_",
       "id": "21dde46359ad44599a815f851db2509f",
       "aliases": [],
@@ -424,7 +431,7 @@
       "name": "rocks::ui::DynamicEntryBoxWidget::inactive_",
       "id": "d622563dd3c549079975b9e0598c4fab",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",

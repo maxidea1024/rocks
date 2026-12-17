@@ -126,4 +126,28 @@ public:
     }
 };
 
+// 노출 표지가 없는 interface 함수를 구현 클래스가 재정의 가능 override(IR-D14 — 노출 포함)로 내는
+// 경우다(ScriptRuntime 41장 33.8.7). Sparks 호출은 interface 함수 ID로 묶이고 host는 클래스
+// override의 표지로 노출을 본다.
+ROCKS_INTERFACE()
+class IScriptOverrideQuiet {
+    ROCKS_GENERATED_BODY()
+
+public:
+    ROCKS_FUNCTION() virtual int32 Whisper(int32 value) noexcept = 0;
+
+protected:
+    ~IScriptOverrideQuiet() = default;
+};
+
+ROCKS_CLASS(ScriptExtensible)
+class ScriptOverrideQuiet : public Object, public IScriptOverrideQuiet {
+    ROCKS_GENERATED_BODY()
+
+public:
+    ROCKS_FUNCTION(ScriptOverridable) int32 Whisper(int32 value) noexcept override {
+        return value + 1;
+    }
+};
+
 } // namespace rocks::reflection_fixture

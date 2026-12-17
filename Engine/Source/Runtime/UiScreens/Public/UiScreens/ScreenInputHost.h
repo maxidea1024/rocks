@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Guid.h>
 #include <UiScreens/ScreenInputConfig.h>
 
 namespace rocks::ui {
@@ -28,6 +29,16 @@ public:
     // 눌린 채 남은 게임 입력을 푼다(UE FlushPressedKeys — Menu로 바뀔 때 한 번). 구현은 한 프레임
     // 늦춰도 된다(UE SetTimerForNextTick).
     virtual void FlushPressedKeys() noexcept = 0;
+    // generic이 아닌 화면 동작(ScreenActionMetadata::isGenericInputAction 거짓)을 게임 입력
+    // 액션으로 주입한다(UE UCommonUIActionRouterBase가 Enhanced Input에 넣는
+    // FInputActionValue(true) — Docs/Design/UiToolkit 51.7절 UG3b 7항, "UG3b3 구현 세부"). 받으면
+    // 참이고 라우터는 화면 콜백을 부르지 않는다. 거짓이면 라우터가 Warning을 한 번 남기고 바인딩
+    // 콜백으로 처리한다. 기본 구현은 거짓이다(평가기가 없는 호스트 — UiDemo). 라우팅 중에 불리므로
+    // 구현은 쌓기만 하고 평가기에는 나중에(PC 빌림 안에서) 넣는다.
+    virtual bool InjectScreenAction(Guid action) noexcept {
+        (void)action;
+        return false;
+    }
 };
 
 } // namespace rocks::ui

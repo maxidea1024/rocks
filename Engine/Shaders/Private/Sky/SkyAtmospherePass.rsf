@@ -15,9 +15,11 @@
 #else
 #include "/Engine/Generated/RendererShaders/SkyAtmospherePassParameters.rsh"
 #endif
-// 대기 밖 카메라의 직접 ray march는 대기 광원의 구름 그림자를 곱한다(Renderer 44.5d절 VC4b5 — 공유 slot
-// CloudShadowSampling).
+// 대기 밖 카메라의 직접 ray march는 대기 광원의 구름 그림자(Renderer 44.5d절 VC4b5 — 공유 slot CloudShadowSampling)와
+// 광원 0 다중 산란의 구름 sky AO(44.5e절 VC5b — 공유 slot CloudSkyAoSampling)를 곱한다.
 #include "/Engine/Generated/RendererShaders/CloudShadowSamplingConstants.rsh"
+#include "/Engine/Generated/RendererShaders/CloudSkyAoSamplingConstants.rsh"
+#define CLOUD_SKY_AO_MAP 1
 #include "/Engine/Private/Fog/VolumetricCloudShadowSample.rsh"
 #define SKY_CLOUD_SHADOW 1
 #include "/Engine/Private/Sky/SkyAtmosphereCommon.rsh"

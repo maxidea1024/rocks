@@ -33,6 +33,11 @@ Result<SharedPtr<ui::Button>> MakeValueIconButton(const InspectorValueArgs& args
 inline constexpr TextLiteral InspectorMultipleValuesText =
     Loc("Inspector.MultipleValues", "Multiple Values");
 
+// PropertyBag 행의 읽기 전용 요약이다(Docs/Design/ReflectionExtensions.ko.md 28.6절 B9n4b — Count는
+// 서술 수, 묶음 편집기는 StateTree 편집 단계). 검색 글자는 이 원문이다.
+inline constexpr TextLiteral InspectorPropertyBagSummaryText =
+    Loc("Inspector.PropertyBag.Summary", "PropertyBag ({Count})");
+
 // 값 칸 공장들이 함께 쓰는 변환·제출이다(Docs/Design/RocksStrata 29.4절 4). 헤드리스 시험이 위젯
 // 없이 이것을 본다.
 

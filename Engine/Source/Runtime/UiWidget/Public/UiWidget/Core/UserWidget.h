@@ -114,6 +114,17 @@ public:
     virtual void OnDestruct() noexcept;
 
 protected:
+    // Initialize가 WidgetTree를 만든 뒤 한 번, OnInitialized 앞에서 부른다(Docs/Design/UiToolkit
+    // 51.7절 "UG3c 구현 세부" 5항). C++ UserWidget이 자기 기본 트리를 코드로 짓는 자리다(UE는 위젯
+    // 블루프린트가 트리를 준다). 에셋으로 만든 인스턴스는 트리가 이미 있으므로 root가 비었을 때만
+    // 짓는다. 기본 구현은 아무것도 하지 않는다. 오류면 Initialize가 그 오류로 실패한다.
+    //
+    // 사용 예:
+    //   Result<void> OnInitializeTree(ObjectRegistry& objects) noexcept override {
+    //       auto tree = objects.ResolveForWrite<WidgetTree>(objects.OwnerAccess(), Tree());
+    //       ...  // root가 비었으면 ConstructWidget·SetRoot
+    //   }
+    virtual Result<void> OnInitializeTree(ObjectRegistry& objects) noexcept;
     Result<SharedPtr<Element>> BuildElement(ObjectRegistry& objects) noexcept final;
     void OnRebuilt() noexcept override;
 

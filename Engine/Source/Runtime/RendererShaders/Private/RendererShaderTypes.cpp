@@ -71,6 +71,8 @@ constexpr char VolumetricCloudReconstructSource[] =
 constexpr char VolumetricCloudShadowSource[] = "/Engine/Private/Fog/VolumetricCloudShadow.rsf";
 constexpr char VolumetricCloudShadowFilterSource[] =
     "/Engine/Private/Fog/VolumetricCloudShadowFilter.rsf";
+constexpr char VolumetricCloudSkyAoFilterSource[] =
+    "/Engine/Private/Fog/VolumetricCloudSkyAoFilter.rsf";
 constexpr char DeferredDecalEmissiveSource[] = "/Engine/Private/Decal/DeferredDecalEmissive.rsf";
 constexpr char DeferredDecalAmbientOcclusionSource[] =
     "/Engine/Private/Decal/DeferredDecalAmbientOcclusion.rsf";
@@ -1200,6 +1202,23 @@ constexpr shader::ShaderTypeDesc VolumetricCloudShadowFilterComputeDesc =
 constexpr shader::ShaderTypeDesc VolumetricCloudShadowTemporalComputeDesc =
     MakeVolumetricCloudShadowCompute(VolumetricCloudShadowTemporalComputeType);
 
+// sky AO 필터 CS(44.5e절 VC5b — 엔진 타입, 퍼뮤테이션 없음, 모든 경로)다.
+constexpr shader::ShaderParameterLayout VolumetricCloudSkyAoFilterLayouts[] = {
+    shader::ShaderParameterLayoutOf<VolumetricCloudSkyAoFilterConstants>(),
+    shader::ShaderParameterLayoutOf<VolumetricCloudShadowFilterParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeVolumetricCloudSkyAoFilterCompute() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        VolumetricCloudSkyAoFilterComputeType, VolumetricCloudSkyAoFilterSource,
+        VolumetricCloudSkyAoFilterComputeType.name, shader::ShaderStageCompute,
+        shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = VolumetricCloudSkyAoFilterLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc VolumetricCloudSkyAoFilterComputeDesc =
+    MakeVolumetricCloudSkyAoFilterCompute();
+
 // 볼륨 구름 1/2 깊이·합성 PS(44.5b절 VC2 — 엔진 타입, 두 렌더 경로, 퍼뮤테이션 없음)다.
 constexpr shader::ShaderParameterLayout VolumetricCloudDepthDownsampleLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
@@ -1363,7 +1382,8 @@ constexpr shader::ShaderParameterLayout SkyAtmospherePassLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
     shader::ShaderParameterLayoutOf<SkyAtmospherePassParameters>(),
-    shader::ShaderParameterLayoutOf<CloudShadowSamplingConstants>()};
+    shader::ShaderParameterLayoutOf<CloudShadowSamplingConstants>(),
+    shader::ShaderParameterLayoutOf<CloudSkyAoSamplingConstants>()};
 
 constexpr shader::ShaderTypeDesc MakeSkyAtmospherePixel() noexcept {
     shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
@@ -1389,7 +1409,8 @@ constexpr shader::ShaderParameterLayout SkyAtmospherePassMsaaLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
     shader::ShaderParameterLayoutOf<SkyAtmospherePassMsaaParameters>(),
-    shader::ShaderParameterLayoutOf<CloudShadowSamplingConstants>()};
+    shader::ShaderParameterLayoutOf<CloudShadowSamplingConstants>(),
+    shader::ShaderParameterLayoutOf<CloudSkyAoSamplingConstants>()};
 constexpr shader::ShaderParameterLayout DistortionApplyMsaaLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<DistortionApplyMsaaParameters>()};
@@ -1587,6 +1608,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &VolumetricCloudShadowPixelDesc,
                                                    &VolumetricCloudShadowFilterComputeDesc,
                                                    &VolumetricCloudShadowTemporalComputeDesc,
+                                                   &VolumetricCloudSkyAoFilterComputeDesc,
                                                    &SkyTransmittanceLutComputeDesc,
                                                    &SkyMultiScatteringLutComputeDesc,
                                                    &SkyViewLutComputeDesc,
@@ -1879,6 +1901,8 @@ Span<const SharedConstantSlotDesc> RendererSharedConstantSlots() noexcept {
          &shader::ShaderParameterLayoutOf<VolumetricCloudShadowConstants>(),
          ConstantBlockLifetime::PerFrame},
         {"CloudShadowSampling", &shader::ShaderParameterLayoutOf<CloudShadowSamplingConstants>(),
+         ConstantBlockLifetime::PerFrame},
+        {"CloudSkyAoSampling", &shader::ShaderParameterLayoutOf<CloudSkyAoSamplingConstants>(),
          ConstantBlockLifetime::PerFrame}};
     return Span<const SharedConstantSlotDesc>(Slots);
 }

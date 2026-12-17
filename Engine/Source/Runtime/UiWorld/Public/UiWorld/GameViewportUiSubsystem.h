@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Core/Containers/Span.h>
+#include <Core/Delegate.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Engine/Engine.h>
 #include <UiWidget/Core/ViewportWidgetOwner.h>
@@ -53,7 +55,9 @@ public:
     // 화면 mapping context(Screen::InputMapping)를 상주 lease로 쥘 AssetManager다(51.6절 "UG2c
     // 세부"). 호스트가 정한 것, 없으면 엔진의 EngineAssetsSubsystem Manager, 둘 다 없으면 null이다.
     // 호스트 지정은 엔진 밖 AssetManager로 읽은 에셋(시험·도구)을 위한 것이고 assets는 이
-    // Subsystem보다 오래 살아야 한다(null은 해제).
+    // Subsystem보다 오래 살아야 한다(null은 해제). 엔진보다 오래 사는 assets에는 엔진 Subsystem
+    // (InputIconSubsystem)이 엔진 allocator로 만든 준비 callback이 종료 뒤에도 Cancelled로 남아
+    // 다음 Pump나 파괴 때 놓인다 — 그때까지 엔진 allocator가 살아 있어야 한다(51.7절 UG3a 4항).
     //
     // 사용 예:
     //   viewports->SetInputAssets(&toolAssets);
@@ -83,6 +87,22 @@ public:
     Result<void> AddPlayer(ObjectHandle player) noexcept;
     // 그 플레이어의 Widget을 떼고 layer를 지운 뒤 플레이어를 잊는다. 모르면 아무것도 하지 않는다.
     void RemovePlayer(ObjectHandle player) noexcept;
+    // PlayerScreenUi가 알린 LocalPlayer handle이다(알린 순서 — 보통 GameInstance 생성 순서이고,
+    // PlayerScreenUi가 없는 LocalPlayer는 빠진다). 다음 AddPlayer·RemovePlayer까지 유효하다.
+    // Initialize 전·Deinitialize 뒤는 빈 목록이다.
+    Span<const ObjectHandle> Players() const noexcept;
+    // AddPlayer가 성공한 뒤·RemovePlayer가 표에서 지운 뒤 그 플레이어로 알린다(Docs/Design/
+    // UiToolkit 51.7절 "UG3c 구현 세부" 2항 — 동작 표시줄이 다른 플레이어 동작을 다시 모은다).
+    // 추가 알림 때 그 플레이어의 PlayerScreenUi 문맥(Info)은 이미 있다. LocalPlayer 생성·제거
+    // 중(GameInstance 빌림 안)에 오므로 처리기는 다시 만들기를 표시만 한다. 구독과 해제는
+    // Initialize와 Deinitialize 사이에서만 한다(위젯은 Element를 놓을 때 — 엔진 Subsystem 정리 전,
+    // Detach가 viewport Widget을 먼저 뗀다). 그 밖에서 부르면 Fatal이다.
+    //
+    // 사용 예:
+    //   auto handle = viewports->OnPlayerAdded().TryAddLambda(
+    //       [this](ObjectHandle) noexcept { rebuildQueued_ = true; });
+    MulticastDelegate<void(ObjectHandle)>& OnPlayerAdded() noexcept;
+    MulticastDelegate<void(ObjectHandle)>& OnPlayerRemoved() noexcept;
 
     void OnViewportWidgetRemoved(ObjectHandle widget) noexcept override;
 
