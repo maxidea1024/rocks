@@ -18,6 +18,8 @@
 #include <UiScreens/ScreenInputDevice.generated.h>
 #include <UiScreens/ScreenInputRouter.h>
 #include <UiScreens/ScreenStackWidget.generated.h>
+#include <UiWidget/Text/TextLabelWidget.generated.h>
+#include <UiWidget/Text/TextLabelWidget.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 #include <UiWorld/BoundActionBarWidget.generated.h>
@@ -3186,7 +3188,10 @@ TEST(UiWorld_ActionBarFollowsScreenActions) {
         REQUIRE(ActionBarClick(fixture, bar.Value(), 2));
         CHECK(ActionBarScreenCount(fixture, stack.Value()) == 0);
         REQUIRE(subsystem->RemoveWidget(hud.Handle()));
-        // 뗀 UserWidget의 미룬 해체가 RootRef를 쥐므로 지금 돌린다.
+        // 다시 만들기로 뗀 entry·뒤로 간 화면·뗀 HUD UserWidget의 해체는 다음 UI frame에
+        // 돈다(21.4절 미룬 해체 — 대기열이 RootRef를 쥔다). 시험은 frame을 더 돌리지 않으므로 지금
+        // 돌린다.
+        CHECK(fixture.viewport.App().PendingTeardownCount() > 0);
         (void)fixture.viewport.App().RunDeferredTeardown();
     }
 
@@ -3198,11 +3203,134 @@ TEST(UiWorld_ActionBarFollowsScreenActions) {
         REQUIRE(subsystem->AddWidgetForPlayer(hud.Handle(), player, WorldlessSlot()));
         CHECK(ActionBarEntries(fixture, bar.Value()).IsEmpty());
         REQUIRE(subsystem->RemoveWidget(hud.Handle()));
-        // 뗀 UserWidget의 미룬 해체가 RootRef를 쥐므로 지금 돌린다.
+        // 뗀 HUD UserWidget의 해체는 다음 UI frame이다 — 지금 돌린다.
         (void)fixture.viewport.App().RunDeferredTeardown();
     }
 
     CHECK(fixture.Unplace(player, stack.Value()));
+}
+
+namespace {
+
+// 표시줄 index번 entry 단추의 이름 칸 Text 원문 서식이다(없으면 빈 문자열).
+StringView ActionBarEntryNamePattern(ViewportFixture& fixture, ObjectHandle bar,
+                                     usize index) noexcept {
+    ObjectRegistry& objects = fixture.engine->Objects();
+    const auto access = objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    auto widget = objects.Resolve<BoundActionBarWidget>(access, bar);
+    auto entry = widget ? widget.Value().Get().Value()->EntryAt(objects, index)
+                        : Result<ObjectHandle>::Failure(widget.Error());
+    auto button = entry ? objects.Resolve<BoundActionButtonWidget>(access, entry.Value())
+                        : Result<Borrow<BoundActionButtonWidget>>::Failure(entry.Error());
+    auto tree = button
+                    ? objects.Resolve<ui::WidgetTree>(access, button.Value().Get().Value()->Tree())
+                    : Result<Borrow<ui::WidgetTree>>::Failure(button.Error());
+    auto name = tree ? tree.Value().Get().Value()->FindWidget(objects, "actionName")
+                     : Result<ObjectHandle>::Failure(tree.Error());
+    auto label = name ? objects.Resolve<ui::TextLabelWidget>(access, name.Value())
+                      : Result<Borrow<ui::TextLabelWidget>>::Failure(name.Error());
+    return label ? label.Value().Get().Value()->GetText().SourcePattern() : StringView{};
+}
+
+// 표시줄의 설정을 고친다.
+template <class Fn>
+bool ActionBarEdit(ViewportFixture& fixture, ObjectHandle bar, Fn&& fn) noexcept {
+    ObjectRegistry& objects = fixture.engine->Objects();
+    ObjectAccessScope scope(objects.OwnerAccess());
+    auto widget = objects.ResolveForWrite<BoundActionBarWidget>(objects.OwnerAccess(), bar);
+    if (!widget) {
+        return false;
+    }
+
+    fn(*widget.Value().Get().Value());
+    return true;
+}
+
+} // namespace
+
+// UG3c3(51.7절 UG3c 3항, "UG3c 구현 세부" 7항): displayOwningPlayerActionsOnly가 거짓이면 다른
+// 플레이어 동작이 먼저, 소유 플레이어가 맨 뒤이고 다른 플레이어 단추 이름은 "[P{n}] 이름" 서식이다.
+// ignoreDuplicateActions를 끄면 같은 action(빈 domain과 화면 domain mapping)이 두 번 나온다.
+// 플레이어를 더하면 다시 만들기를 요청한다.
+TEST(UiWorld_ActionBarShowsOtherPlayersAndDuplicates) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    GameViewportUiSubsystem* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    const ObjectHandle first = fixture.Player(0);
+    auto second = fixture.AddPlayer(1);
+    REQUIRE(second);
+    constexpr Guid confirm{0x55473353, 1};
+    constexpr Guid firstDomain{0x55473353, 0x10};
+    const ObjectHandle players[] = {first, second.Value()};
+    PlacedScreenStack stacks[2];
+    uint32 confirms[2] = {};
+    for (usize index = 0; index < 2; ++index) {
+        REQUIRE(fixture.SetMode(players[index], InputModeGameAndUi{}));
+        auto stack = fixture.PlaceStack(players[index], 0);
+        REQUIRE(stack);
+        stacks[index] = Move(stack.Value());
+        auto screen = ScreenInfoPush(fixture, stacks[index]);
+        REQUIRE(screen);
+        const ScreenInfoAction table[] = {{confirm, "E", nullptr, 0, &ScreenInfoConfirmText}};
+        REQUIRE(ScreenInfoSetContext(fixture, players[index], table));
+        REQUIRE(ScreenActionBind(fixture, screen.Value(), confirm, confirms[index], true));
+        PlayerScreenUi* screens = fixture.ScreenUi(players[index]);
+        REQUIRE(screens != nullptr);
+        REQUIRE(screens->AddActionMapping({Guid{}, confirm, 0}));
+        if (index == 0) {
+            // 첫 플레이어 화면은 domain을 갖고 같은 action을 그 domain에도 묶는다.
+            REQUIRE(ScreenInfoEdit(fixture, screen.Value(), [&](ui::Screen& value) noexcept {
+                value.SetActionDomain(firstDomain);
+            }));
+            REQUIRE(screens->AddActionMapping({firstDomain, confirm, 0}));
+        }
+    }
+
+    GameInputFilter filter;
+    (void)ScreenActionFilter(fixture, filter, {});
+    {
+        RootRef<ui::UserWidget> hud;
+        auto bar = ActionBarMakeHud(
+            fixture, hud, first, ClassRef<BoundActionButtonWidget>::Of<BoundActionButtonWidget>());
+        REQUIRE(bar);
+        REQUIRE(ActionBarEdit(fixture, bar.Value(), [](BoundActionBarWidget& value) noexcept {
+            value.SetDisplayOwningPlayerActionsOnly(false);
+        }));
+        REQUIRE(subsystem->AddWidgetForPlayer(hud.Handle(), first, WorldlessSlot()));
+        auto entries = ActionBarEntries(fixture, bar.Value());
+        REQUIRE(entries.Size() == 2);
+        CHECK(entries[0].player == second.Value() && entries[0].action == confirm);
+        CHECK(entries[1].player == first && entries[1].action == confirm);
+        CHECK(ActionBarEntryNamePattern(fixture, bar.Value(), 0) ==
+              StringView("[P{PlayerNum}] {ActionName}"));
+        CHECK(ActionBarEntryNamePattern(fixture, bar.Value(), 1) == ScreenInfoConfirmText.Source());
+
+        // 같은 action 거르기를 끄면 첫 플레이어 동작이 두 번이다(다음 UI frame).
+        REQUIRE(ActionBarEdit(fixture, bar.Value(), [](BoundActionBarWidget& value) noexcept {
+            value.SetIgnoreDuplicateActions(false);
+        }));
+        CHECK(ActionBarQueued(fixture, bar.Value()));
+        fixture.viewport.App().BeginFrame();
+        const Vec2 size(static_cast<float>(ViewportWidth), static_cast<float>(ViewportHeight));
+        REQUIRE(fixture.viewport.App().UpdatePaintCache(ui::Geometry::Root(size, {}), 1.0f));
+        entries = ActionBarEntries(fixture, bar.Value());
+        REQUIRE(entries.Size() == 3);
+        CHECK(entries[1].player == first && entries[2].player == first);
+
+        // 플레이어를 더하면 다시 만들기를 요청한다.
+        auto third = fixture.AddPlayer(2);
+        REQUIRE(third);
+        CHECK(ActionBarQueued(fixture, bar.Value()));
+        REQUIRE(subsystem->RemoveWidget(hud.Handle()));
+        (void)fixture.viewport.App().RunDeferredTeardown();
+        REQUIRE(fixture.RemovePlayer(third.Value()));
+    }
+
+    for (usize index = 0; index < 2; ++index) {
+        CHECK(fixture.Unplace(players[index], stacks[index]));
+    }
 }
 
 namespace {

@@ -38,10 +38,10 @@ public:
     // 아이콘을 보일 InputActions 액션 Guid다. Element가 있으면 바로 다시 고른다.
     void SetAction(Guid action) noexcept;
     Guid Action() const noexcept;
-    // 비어 있지 않으면 action 대신 이 key의 아이콘을 보인다(표시줄의 화면 뒤로 항목 — 그 장치의
-    // 뒤로 key, BoundScreenAction::key). 빈 key(InputKeyKind::None)면 action을 쓴다.
-    void SetFixedKey(input::InputKey key) noexcept;
-    input::InputKey FixedKey() const noexcept;
+    // 참이면 action 대신 지금 장치의 화면 뒤로 key(ScreenBackKeyFor) 아이콘을 보인다(표시줄의 화면
+    // 뒤로 항목). 장치가 바뀌면 그 장치의 뒤로 key로 다시 고른다.
+    void SetBackAction(bool back) noexcept;
+    bool IsBackAction() const noexcept;
     // 참이면 늘 접힌다(UE bAlwaysHideOverride).
     void SetAlwaysHidden(bool hidden) noexcept;
     bool AlwaysHidden() const noexcept;
@@ -81,7 +81,7 @@ private:
     String designTimeKey_;
 #endif
     ROCKS_NATIVE() ObjectHandle representedPlayer_ {};
-    ROCKS_NATIVE() input::InputKey fixedKey_ {};
+    ROCKS_NATIVE() bool backAction_ = false;
     // 구독이 쥐는 공유 상태다(위젯이 먼저 사라져도 구독이 안전하다).
     ROCKS_NATIVE() SharedPtr<ActionIconState> state_;
     ROCKS_NATIVE() DelegateHandle infoHandle_ {};

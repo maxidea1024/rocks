@@ -4,6 +4,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <UiFramework/Application/Application.h>
+#include <UiWidget/Core/Widget.generated.h>
 #include <UiWorld/BoundActionBarWidget.generated.h>
 #include <UiWorld/BoundActionButtonWidget.generated.h>
 #include <UiWorld/GameViewportUiSubsystem.h>
@@ -48,7 +49,9 @@ BoundActionBarWidget::BoundActionBarWidget(Allocator& allocator) noexcept
 }
 
 BoundActionBarWidget::~BoundActionBarWidget() noexcept {
-    Disconnect();
+    // 엔진 종료 때 위젯이 GameViewportUiSubsystem보다 늦게 사라질 수 있다 — 그 구독은 건드리지
+    // 않는다(owner를 지우면 람다가 무력하다 — 34c566519 리뷰 M1, ActionIconWidget과 같다).
+    Disconnect(false);
     if (state_) {
         state_->owner = nullptr;
         state_->timer.Reset();
@@ -92,7 +95,7 @@ bool BoundActionBarWidget::IsRebuildQueued() const noexcept {
 }
 
 void BoundActionBarWidget::ReleaseElements() noexcept {
-    Disconnect();
+    Disconnect(true);
     if (state_) {
         state_->timer.Reset();
         state_->queued = false;
@@ -115,13 +118,17 @@ BoundActionBarWidget::BuildElement(ObjectRegistry& objects) noexcept {
 
     state_->owner = this;
     state_->objects = &objects;
+    // 버려진 Element의 타이머가 남아 있으면 다시 만들기를 예약하지 못한다(34c566519 리뷰 L3).
+    state_->timer.Reset();
     // 붙을 때 바로 만든다(UE OnWidgetRebuilt). entry를 먼저 만들어 패널이 그 Element를 함께 짓는다.
+    // 그래서 이때의 OnActionBarUpdated 처리기는 entry Element를 아직 볼 수 없다(UE는 Slate 위젯을
+    // 지은 뒤 알린다).
     Rebuild(objects);
     return ui::DynamicEntryBoxBaseWidget::BuildElement(objects);
 }
 
 void BoundActionBarWidget::Connect(ObjectRegistry& objects) noexcept {
-    Disconnect();
+    Disconnect(true);
     BoundActionBarState& state = *state_;
     const ObjectHandle owner = ui::UserWidget::NearestOwningPlayer(objects, Handle());
     auto owning = FindPlayerScreenContext(objects, owner);
@@ -188,7 +195,7 @@ void BoundActionBarWidget::Connect(ObjectRegistry& objects) noexcept {
     }
 }
 
-void BoundActionBarWidget::Disconnect() noexcept {
+void BoundActionBarWidget::Disconnect(bool releaseViewports) noexcept {
     if (!state_) {
         return;
     }
@@ -199,7 +206,7 @@ void BoundActionBarWidget::Disconnect() noexcept {
     }
 
     state.subscriptions.Clear();
-    if (state.viewports != nullptr) {
+    if (releaseViewports && state.viewports != nullptr) {
         (void)state.viewports->OnPlayerAdded().Remove(state.playerAdded);
         (void)state.viewports->OnPlayerRemoved().Remove(state.playerRemoved);
     }
@@ -255,11 +262,20 @@ void BoundActionBarWidget::OnRebuildFrame() noexcept {
     ObjectRegistry& objects = *state.objects;
     const auto access = objects.OwnerAccess();
     ObjectAccessScope scope(access);
+    // 자기를 먼저 쓰기 빌림한다(타이머 콜백은 UI frame 안 — 다른 빌림이 없다. 34c566519 리뷰 L4).
+    auto self = objects.ResolveForWrite<BoundActionBarWidget>(access, Handle());
+    if (!self) {
+        Log::Warning(LogBoundActionBar,
+                     "The action bar could not borrow itself to rebuild: {Error}", self.Error());
+        return;
+    }
+
+    BoundActionBarWidget& bar = *self.Value().Get().Value();
     // 단추가 마우스 capture를 쥐고 있으면 놓은 다음 frame까지 미룬다(UE IsSafeToUpdateDisplay).
-    if (const SharedPtr<ui::Element> live = CachedElement()) {
+    if (const SharedPtr<ui::Element> live = bar.CachedElement()) {
         if (ui::Application* app = ui::Application::Find(*live)) {
-            for (usize index = 0; index < ChildCount(); ++index) {
-                auto entry = EntryAt(objects, index);
+            for (usize index = 0; index < bar.ChildCount(); ++index) {
+                auto entry = bar.EntryAt(objects, index);
                 auto button = entry
                                   ? objects.Resolve<BoundActionButtonWidget>(access, entry.Value())
                                   : Result<Borrow<BoundActionButtonWidget>>::Failure(entry.Error());
@@ -271,22 +287,29 @@ void BoundActionBarWidget::OnRebuildFrame() noexcept {
         }
     }
 
-    // 다시 만들기는 이 위젯을 쓰기 빌림해 한다(타이머 콜백은 UI frame 안 — 다른 빌림이 없다).
-    auto self = objects.ResolveForWrite<BoundActionBarWidget>(access, Handle());
-    if (!self) {
-        Log::Warning(LogBoundActionBar,
-                     "The action bar could not borrow itself to rebuild: {Error}", self.Error());
-        return;
-    }
-
     state.timer.Reset();
-    self.Value().Get().Value()->Rebuild(objects);
+    bar.Rebuild(objects);
 }
 
 void BoundActionBarWidget::Rebuild(ObjectRegistry& objects) noexcept {
     BoundActionBarState& state = *state_;
     state.queued = false;
     Connect(objects);
+    // 패널 Element가 없으면 RemoveChild가 entry Element를 놓지 않는다(PanelWidget) — 버려진
+    // Element를 다시 지을 때 옛 entry가 명시 해제 없이 떨어지지 않게 먼저 놓는다(34c566519 리뷰
+    // L10).
+    if (!CachedElement()) {
+        for (usize index = 0; index < ChildCount(); ++index) {
+            auto entry = EntryAt(objects, index);
+            auto widget =
+                entry ? objects.ResolveForWrite<ui::Widget>(objects.OwnerAccess(), entry.Value())
+                      : Result<Borrow<ui::Widget>>::Failure(entry.Error());
+            if (widget) {
+                widget.Value().Get().Value()->ReleaseElements();
+            }
+        }
+    }
+
     if (auto reset = ResetEntries(objects); !reset) {
         Log::Warning(LogBoundActionBar, "The action bar could not remove its entries: {Error}",
                      reset.Error());

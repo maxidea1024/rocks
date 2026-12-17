@@ -27,8 +27,8 @@ struct ActionIconState {
     SharedPtr<PlayerScreenInfo> info;
     InputIconSubsystem* icons = nullptr;
     Guid action{};
-    // 비어 있지 않으면 action 대신 이 key의 아이콘이다(뒤로 항목 — SetFixedKey).
-    input::InputKey fixedKey{};
+    // 참이면 action 대신 지금 장치의 화면 뒤로 key 아이콘이다(뒤로 항목 — SetBackAction).
+    bool backAction = false;
     bool alwaysHidden = false;
     // 보일 때 넣는 가시성이다(위젯의 저장 가시성).
     ui::Visibility shownVisibility = ui::Visibility::SelfHitTestInvisible;
@@ -42,14 +42,16 @@ namespace {
 // 상태의 값으로 아이콘을 고른다(그리지 않는다).
 void ActionIconChoose(ActionIconState& state) noexcept {
     state.shown = false;
-    const bool fixed = state.fixedKey.kind != input::InputKeyKind::None;
+    const bool fixed = state.backAction;
     if (!state.info || state.icons == nullptr || state.alwaysHidden ||
         (!fixed && state.action == Guid{}) || !state.icons->ShowKeys()) {
         return;
     }
 
     const SharedPtr<ui::ScreenDeviceState> device = state.info->DeviceState();
-    input::InputKey key = state.fixedKey;
+    // 뒤로 항목은 고를 때의 장치로 key를 정한다 — 장치가 바뀐 프레임에도 맞는 key다(UE
+    // CommonBoundActionBar.cpp 240–249행, 34c566519 리뷰 M2).
+    input::InputKey key = fixed ? ui::ScreenBackKeyFor(device->Device()) : input::InputKey{};
     if (!fixed) {
         auto known = state.info->InfoFor(state.action, state.scratch);
         if (!known) {
@@ -123,13 +125,13 @@ Guid ActionIconWidget::Action() const noexcept {
     return action_;
 }
 
-void ActionIconWidget::SetFixedKey(input::InputKey key) noexcept {
-    fixedKey_ = key;
+void ActionIconWidget::SetBackAction(bool back) noexcept {
+    backAction_ = back;
     Refresh();
 }
 
-input::InputKey ActionIconWidget::FixedKey() const noexcept {
-    return fixedKey_;
+bool ActionIconWidget::IsBackAction() const noexcept {
+    return backAction_;
 }
 
 void ActionIconWidget::SetAlwaysHidden(bool hidden) noexcept {
@@ -142,8 +144,9 @@ bool ActionIconWidget::AlwaysHidden() const noexcept {
 }
 
 void ActionIconWidget::SetRepresentedPlayer(ObjectRegistry& objects, ObjectHandle player) noexcept {
-    // 같은 플레이어면 다시 연결하지 않는다(e017351df 리뷰 M1).
-    if (representedPlayer_ == player) {
+    // 같은 플레이어이고 이미 연결됐으면 다시 연결하지 않는다(e017351df 리뷰 M1 — 연결에 실패했던
+    // 상태면 같은 값이어도 다시 찾는다, 34c566519 리뷰 L9).
+    if (representedPlayer_ == player && state_ && state_->info) {
         return;
     }
 
@@ -187,7 +190,7 @@ Result<SharedPtr<ui::Element>> ActionIconWidget::BuildElement(ObjectRegistry& ob
     Connect(objects, live);
     state_->action = action_;
     state_->alwaysHidden = alwaysHidden_;
-    state_->fixedKey = fixedKey_;
+    state_->backAction = backAction_;
     ActionIconChoose(*state_);
     return Result<SharedPtr<ui::Element>>::Success(Move(live));
 }
@@ -300,7 +303,7 @@ void ActionIconWidget::Refresh() noexcept {
 
     state_->action = action_;
     state_->alwaysHidden = alwaysHidden_;
-    state_->fixedKey = fixedKey_;
+    state_->backAction = backAction_;
     ActionIconChoose(*state_);
     ApplyVisibility(*live);
     ReapplyProperties(*live);

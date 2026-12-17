@@ -123,7 +123,7 @@ bool Screen::ExecuteBinding(Guid action) noexcept {
     return false;
 }
 
-ScreenContainer* Screen::Container() const noexcept {
+ScreenContainer* Screen::Container() noexcept {
     return container_;
 }
 
