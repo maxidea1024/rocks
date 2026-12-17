@@ -6327,6 +6327,13 @@
     },
     {
       "kind": "function",
+      "name": "rocks::reflection_fixture::IScriptOverrideQuiet::Whisper",
+      "id": "ec27d887d6024dcca8cff59108b3b625",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::reflection_fixture::MathTarget::Broken",
       "id": "3235727e9bd049e3bb68521bf0f361ac",
       "aliases": [],
@@ -6553,6 +6560,13 @@
       "kind": "function",
       "name": "rocks::reflection_fixture::ScriptOverrideBase::Sum",
       "id": "f24e48394935412aa8458c6077b7f087",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ScriptOverrideQuiet::Whisper",
+      "id": "868bc8b0adff482dbbca568c80bc2f59",
       "aliases": [],
       "retired": false
     },
@@ -7505,6 +7519,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::reflection_fixture::IScriptOverrideQuiet",
+      "id": "4c1d5013f2b34ea2a412d11ae6fff67e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::reflection_fixture::InheritAtomicBase",
       "id": "3a41dffe56e1429c99c0a476f59846fd",
       "aliases": [],
@@ -8424,6 +8445,13 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::ScriptOverrideDerived",
       "id": "604851212e18440b807f5c74e20ebd8b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ScriptOverrideQuiet",
+      "id": "1cbce664be604b55b9f03a96be02c996",
       "aliases": [],
       "retired": false
     },

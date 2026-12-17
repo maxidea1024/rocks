@@ -44,7 +44,10 @@ enum class BytecodeRefKind : uint8 {
     Type,             // 타입(생성·`as?`·enum 이름)
     Event,            // 이벤트(멤버·확장·엔진)
     Context,          // 문맥 이름(`World`·`Time`…)
-    Literal           // 검증 리터럴(name = 종류, detail = 글자의 문자열 번호)
+    Literal,          // 검증 리터럴(name = 종류, detail = 글자의 문자열 번호)
+    // 엔진 함수의 C++ 기반 구현(`base.F(...)` — 형식 21, ScriptRuntime 41장 33.8.2). CALLN이
+    // 부르고 host가 `FunctionCall::InvokeBase`로 묶는다. id·owner는 NativeFunction과 같다.
+    NativeBaseFunction
 };
 
 ROCKS_SPARKSVM_API const char* BytecodeRefKindName(BytecodeRefKind kind) noexcept;
@@ -88,7 +91,7 @@ struct BytecodeRef {
 constexpr bool BytecodeRefCarriesStableId(BytecodeRefKind kind) noexcept {
     return kind == BytecodeRefKind::NativeFunction || kind == BytecodeRefKind::Field ||
            kind == BytecodeRefKind::StructField || kind == BytecodeRefKind::Type ||
-           kind == BytecodeRefKind::Event;
+           kind == BytecodeRefKind::Event || kind == BytecodeRefKind::NativeBaseFunction;
 }
 
 // 명령 단어 하나의 원문 위치다(분리 디버그 정보 — 1부터 센 줄·열).
@@ -246,6 +249,33 @@ struct BytecodeClass {
     BytecodeStableId baseId{};
     // 클래스 표지다(형식 17 — BytecodeClassService 등, ScriptRuntime 15장 19.3절 f2-D1).
     uint32 flags = 0;
+    // 엔진 재정의·interface 구현 표의 범위다(형식 21 — BytecodeModule::classNatives, ScriptRuntime
+    // 41장 33.8.2). 클래스 순서대로 빈틈없이 이어진다.
+    uint32 firstNative = 0;
+    uint32 nativeCount = 0;
+};
+
+// 엔진 재정의·interface 구현 항목의 종류다(형식 21).
+enum class BytecodeClassNativeKind : uint8 {
+    Override,  // 엔진 재정의 가능 함수(IR-D14 재정의 포함)를 Sparks 메서드가 재정의한다
+    Interface, // 엔진 interface 함수를 Sparks 메서드가 구현한다
+    Count
+};
+
+ROCKS_SPARKSVM_API const char* BytecodeClassNativeKindName(BytecodeClassNativeKind kind) noexcept;
+
+// 클래스의 엔진 재정의·interface 구현 항목 하나다(형식 21 — ScriptRuntime 41장 33.8.2). host가
+// C++ 가상 호출·interface 호출을 Sparks 함수로 잇는 표다(VM은 쓰지 않는다).
+// - owner: Override는 엔진 함수를 싣는 schema 타입의 TypeId(IR-D14는 구현 클래스), Interface는
+//   함수를 선언한 interface TypeId다.
+// - function: 엔진 FunctionId(IR-D14 재정의·interface 구현은 interface 함수 ID)다.
+// - body: 이 모듈 함수 표 번호(그 클래스의 메서드)다. Interface 항목의 NoBytecodeIndex는 구현을
+//   Sparks 기반 클래스에서 물려받았다는 뜻이고 host가 등록 때 기반 사슬에서 같은 이름으로 잇는다.
+struct BytecodeClassNative {
+    BytecodeClassNativeKind kind = BytecodeClassNativeKind::Override;
+    BytecodeStableId owner{};
+    BytecodeStableId function{};
+    uint32 body = NoBytecodeIndex;
 };
 
 // CLASS 클래스 표지 비트다(형식 17). 패키지 manifest `services`가 가리킨 `WorldService` 파생
@@ -412,7 +442,7 @@ public:
           classes(allocator), classFields(allocator), hooks(allocator), handlers(allocator),
           handlerPaths(allocator), events(allocator), functions(allocator), words(allocator),
           locations(allocator), switches(allocator), cases(allocator), awaits(allocator),
-          liveRanges(allocator), cvars(allocator), editRanges(allocator) {
+          liveRanges(allocator), cvars(allocator), editRanges(allocator), classNatives(allocator) {
     }
 
     BytecodeModule(BytecodeModule&&) noexcept = default;
@@ -457,6 +487,8 @@ public:
     Array<BytecodeCVar> cvars;
     // 형식 20: `@edit` 범위 표(CLAS 구역 끝 cvars 뒤 — owner·필드 순).
     Array<BytecodeEditRange> editRanges;
+    // 형식 21: 엔진 재정의·interface 구현 표(CLAS 구역 끝 editRanges 뒤 — 클래스 순).
+    Array<BytecodeClassNative> classNatives;
 };
 
 // 모듈의 bytecode 덤프(Docs/Design/SparksBytecode.ko.md 4.6절 `.bc`)를 out에 붙인다:
