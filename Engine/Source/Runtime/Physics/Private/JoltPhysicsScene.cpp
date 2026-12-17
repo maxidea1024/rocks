@@ -1553,6 +1553,12 @@ bool SimStageTag(const JPH::Body& body, const JPH::Shape& shape, const JPH::SubS
     return UnpackElementUserData(ElementUserDataAt(*body.GetShape(), subShape), tag);
 }
 
+// Jolt 삼각형 면 잎(메시·heightfield)이다 — 둘끼리는 충돌 함수가 없다.
+bool IsTriangleSurface(const JPH::Shape& shape) noexcept {
+    const JPH::EShapeSubType subType = shape.GetSubType();
+    return subType == JPH::EShapeSubType::Mesh || subType == JPH::EShapeSubType::HeightField;
+}
+
 } // namespace
 
 bool JoltPhysicsScene::ElementSimFilter::ShouldCollide(
@@ -1562,10 +1568,10 @@ bool JoltPhysicsScene::ElementSimFilter::ShouldCollide(
         return false;
     }
 
-    // Jolt는 메시끼리 충돌을 만들지 않는다(CollisionDispatch 미지원 쌍 — UE Chaos도 trimesh끼리
-    // 없다, 7.1.29절). 동적 body의 메시는 만들 때 Warning을 남겼다.
-    if (shape1->GetSubType() == JPH::EShapeSubType::Mesh &&
-        shape2->GetSubType() == JPH::EShapeSubType::Mesh) {
+    // Jolt는 메시·heightfield끼리 충돌을 만들지 않는다(CollisionDispatch 미지원 쌍 — UE Chaos도
+    // trimesh끼리·trimesh와 heightfield가 없다, 7.1.29절·12.3절). 동적 body의 메시는 만들 때
+    // Warning을 남겼다.
+    if (IsTriangleSurface(*shape1) && IsTriangleSurface(*shape2)) {
         return false;
     }
 

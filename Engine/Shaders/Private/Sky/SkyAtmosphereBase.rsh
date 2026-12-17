@@ -173,11 +173,15 @@ float4 SkySampleLut3D(Texture3D<float4> lut, uint3 size, float3 uvw) {
 
 // 카메라 AP 볼륨 조회다(UE GetAerialPerspectiveLuminanceTransmittance — 노출 전 배율은 부르는 쪽이 곱한다).
 // translatedPosition은 translated world(cm), ndc는 그 픽셀의 (x, y)다. 반환은 (휘도, 회색 transmittance)다.
-float4 SkyAerialPerspective(Texture3D<float4> volume, float3 translatedPosition, float2 ndc) {
+// startDepthKm은 깊이 slice를 재는 시작 거리(UE AerialPerspectiveVolumeStartDepth), nearFadeInvKm은
+// 근거리 fade(1/km)다(44.5f절 VC6a — 구름은 view 시작 거리·1 cm fade, Mie·Rayleigh 분리는 각자 시작·
+// fade). CPU 참조는 Renderer/SkyAtmosphere.h SampleSkyAerialPerspective다.
+float4 SkyAerialPerspectiveWithStart(Texture3D<float4> volume, float3 translatedPosition, float2 ndc,
+                                     float startDepthKm, float nearFadeInvKm) {
     const float3 relativeKm = (translatedPosition - atmosphereSkyCameraTranslated.xyz) * 0.00001;
     const float depthResolution = float(SkyAerialPerspectiveLutSize.z);
     const float sliceLengthKm = SkyAerialPerspectiveDepthKm / depthResolution;
-    const float tDepth = max(0.0, length(relativeKm) - atmosphereSampleCounts.w);
+    const float tDepth = max(0.0, length(relativeKm) - startDepthKm);
     const float linearW = tDepth / sliceLengthKm / depthResolution;
     const float nonLinearW = sqrt(linearW);
     const float nonLinearSlice = nonLinearW * depthResolution;
@@ -186,10 +190,15 @@ float4 SkyAerialPerspective(Texture3D<float4> volume, float3 translatedPosition,
         weight = saturate(nonLinearSlice * nonLinearSlice * 2.0);
     }
 
-    weight *= saturate(tDepth * SkyAerialPerspectiveNearFadeInvKm);
+    weight *= saturate(tDepth * nearFadeInvKm);
     const float4 ap = SkySampleLut3D(volume, SkyAerialPerspectiveLutSize,
                                      float3(ndc.x * 0.5 + 0.5, -ndc.y * 0.5 + 0.5, nonLinearW));
     return float4(ap.rgb * weight, 1.0 - weight * (1.0 - ap.a));
+}
+
+float4 SkyAerialPerspective(Texture3D<float4> volume, float3 translatedPosition, float2 ndc) {
+    return SkyAerialPerspectiveWithStart(volume, translatedPosition, ndc, atmosphereSampleCounts.w,
+                                         SkyAerialPerspectiveNearFadeInvKm);
 }
 
 #endif

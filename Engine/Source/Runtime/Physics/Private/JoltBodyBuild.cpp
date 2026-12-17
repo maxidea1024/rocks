@@ -21,6 +21,7 @@
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/DecoratedShape.h>
+#include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
@@ -453,6 +454,111 @@ Result<LeafShape> MakeTriangleMesh(const BodyShapeElement& element, const Vec3d&
         });
 }
 
+// heightfield 원소를 거부하고 원인을 남긴다(body는 생기지 않는다 — 12.2절).
+Result<LeafShape> RejectHeightfield(const char* reason, uint32 samples, ErrorCode error) noexcept {
+    WarnHeightfieldRejected(reason, samples);
+    return Result<LeafShape>::Failure(error);
+}
+
+// 물리 라이브러리 heightfield 블록 크기와 블록 수 2를 맞추는 최소 표본 수다(12.3절 — N = 2만
+// 늘리고 늘린 표본은 충돌 없음).
+constexpr uint32 HeightfieldBlockSize = 2;
+constexpr uint32 HeightfieldMinLibrarySamples = 3;
+constexpr uint32 HeightfieldBitsPerSample = 16;
+constexpr uint32 HeightfieldMaterialCount = 256;
+constexpr int32 HeightfieldMaxSample = 65535;
+
+// heightfield다(PhysicsModule 12.3절 PH13 — UE Chaos FHeightField). Rocks 표본 (x, y)를 Jolt 표본
+// (y, x)에 옮기고(전치 — 축 A), 높이는 (h − 32768) × sampleScale.z, 양자화 범위는 uint16 전체로
+// 고정한다(데이터와 무관한 양자화). 칸 재질은 256칸 슬롯 재질 표의 번호이고 255는 구멍이다(Rocks
+// 수정 mHoleMaterialIndex). center는 Jolt offset으로 굽는다(scale이 함께 곱한다). body scale은
+// ScaledShape로 씌우고 캐시에 넣지 않는다. 오류(Warning): 데이터 없음·표본 수 범위 밖·배열 길이·
+// sampleScale·단위가 아닌 회전·Jolt 실패(InvalidArgument), Release 실행 중 만들기(Unsupported).
+Result<LeafShape> MakeHeightfield(const BodyShapeElement& element, const Vec3d& scale) noexcept {
+    const uint32 count = element.heightfield ? element.heightfield->sampleCount : 0;
+    if (const char* reason = HeightfieldRejection(element)) {
+        return RejectHeightfield(reason, count, ErrorCode::InvalidArgument);
+    }
+
+    const HeightfieldData* data = element.heightfield.Get();
+    const Vec3d& sampleScale = data->sampleScale;
+    if constexpr (!RuntimeShapeBuilding) {
+        return RejectHeightfield("runtime heightfield building is disabled in Release builds",
+                                 count, ErrorCode::Unsupported);
+    }
+
+    const Vec3d net(SignedScaleAxis(scale.x), SignedScaleAxis(scale.y), SignedScaleAxis(scale.z));
+    return WrapSharedInner(
+        element, SharedShapeKey{}, net, nullptr,
+        [&]() noexcept -> Result<JPH::RefConst<JPH::Shape>> {
+            const uint32 joltCount = math::Max(count, HeightfieldMinLibrarySamples);
+            const double unit = sampleScale.z;
+            JPH::HeightFieldShapeSettings settings;
+            settings.mSampleCount = joltCount;
+            settings.mBlockSize = HeightfieldBlockSize;
+            settings.mBitsPerSample = HeightfieldBitsPerSample;
+            // Jolt 격자 x = Rocks Y(간격 sampleScale.y), y = Rocks X(간격 sampleScale.x), 높이 =
+            // Jolt Y(어댑터 J7).
+            settings.mScale =
+                JPH::Vec3(ToJoltLength(sampleScale.y), 1.0f, ToJoltLength(sampleScale.x));
+            settings.mOffset = ToJoltDisplacement(element.center);
+            settings.mMinHeightValue =
+                ToJoltLength(-static_cast<double>(HeightfieldZeroHeight) * unit);
+            settings.mMaxHeightValue = ToJoltLength(
+                static_cast<double>(HeightfieldMaxSample - HeightfieldZeroHeight) * unit);
+            // 구멍 칸이 있을 때만 구멍 번호를 단다(없으면 Jolt가 칸 재질을 읽지 않는 빠른 길).
+            bool holes = false;
+            for (const uint8 material : data->cellMaterials) {
+                holes = holes || material == HeightfieldHoleMaterial;
+            }
+
+            if (holes) {
+                settings.mHoleMaterialIndex = HeightfieldHoleMaterial;
+            }
+
+            settings.mHeightSamples.resize(static_cast<usize>(joltCount) * joltCount,
+                                           JPH::HeightFieldShapeConstants::cNoCollisionValue);
+            for (uint32 y = 0; y < count; ++y) {
+                for (uint32 x = 0; x < count; ++x) {
+                    const double height =
+                        (static_cast<double>(data->heights[static_cast<usize>(y) * count + x]) -
+                         HeightfieldZeroHeight) *
+                        unit;
+                    settings.mHeightSamples[static_cast<usize>(x) * joltCount + y] =
+                        ToJoltLength(height);
+                }
+            }
+
+            const uint32 joltCells = joltCount - 1;
+            settings.mMaterialIndices.resize(static_cast<usize>(joltCells) * joltCells, 0);
+            if (!data->cellMaterials.IsEmpty()) {
+                for (uint32 y = 0; y + 1 < count; ++y) {
+                    for (uint32 x = 0; x + 1 < count; ++x) {
+                        settings.mMaterialIndices[static_cast<usize>(x) * joltCells + y] =
+                            data->cellMaterials[static_cast<usize>(y) * (count - 1) + x];
+                    }
+                }
+            }
+
+            // 모든 heightfield가 256칸 슬롯 재질 표를 쥔다(12.3절 — Jolt는 모든 번호가 표보다
+            // 작아야 하고, 표가 하나면 칸 번호를 버린다).
+            settings.mMaterials.reserve(HeightfieldMaterialCount);
+            for (uint32 slot = 0; slot < HeightfieldMaterialCount; ++slot) {
+                settings.mMaterials.push_back(new SlotPhysicsMaterial(static_cast<uint16>(slot)));
+            }
+
+            JPH::ShapeSettings::ShapeResult created = settings.Create();
+            if (created.HasError()) {
+                auto rejected = RejectHeightfield(created.GetError().c_str(), count,
+                                                  ErrorCode::InvalidArgument);
+                return Result<JPH::RefConst<JPH::Shape>>::Failure(rejected.Error());
+            }
+
+            return Result<JPH::RefConst<JPH::Shape>>::Success(
+                JPH::RefConst<JPH::Shape>(created.Get()));
+        });
+}
+
 // 원소 하나의 잎 형상이다(UE GetFinalScaled — 7.1.21절). magnitude는 |scale|(0 축은
 // KindaSmallNumber)다.
 Result<LeafShape> MakeLeafShape(const BodyShapeElement& element, const Vec3d& scale,
@@ -547,6 +653,9 @@ Result<LeafShape> MakeLeafShape(const BodyShapeElement& element, const Vec3d& sc
     case BodyGeometryKind::TriangleMesh:
         return MakeTriangleMesh(element, scale, options, cache);
 
+    case BodyGeometryKind::Heightfield:
+        return MakeHeightfield(element, scale);
+
     case BodyGeometryKind::None:
         break;
     }
@@ -585,6 +694,54 @@ bool ArePartsValid(Span<const BodyShapeElement> geometry, Span<const ShapePart> 
 }
 
 } // namespace
+
+void WarnHeightfieldRejected(const char* reason, uint32 samples) noexcept {
+    Log::Warning(LogPhysics,
+                 "Heightfield collision element rejected: {Reason} ({Samples} samples per side)",
+                 reason, samples);
+}
+
+const char* HeightfieldRejection(const BodyShapeElement& element) noexcept {
+    const HeightfieldData* data = element.heightfield.Get();
+    if (data == nullptr) {
+        return "the element has no heightfield data";
+    }
+
+    const uint32 count = data->sampleCount;
+    if (count < HeightfieldMinSampleCount || count > HeightfieldMaxSampleCount) {
+        return "the sample count is out of range";
+    }
+
+    if (data->heights.Size() != static_cast<usize>(count) * count) {
+        return "the height count is not the sample count squared";
+    }
+
+    const usize cells = static_cast<usize>(count - 1) * (count - 1);
+    if (!data->cellMaterials.IsEmpty() && data->cellMaterials.Size() != cells) {
+        return "the cell material count is neither zero nor the cell count";
+    }
+
+    const Vec3d& sampleScale = data->sampleScale;
+    const bool positive = math::IsFinite(sampleScale.x) && math::IsFinite(sampleScale.y) &&
+                          math::IsFinite(sampleScale.z) && sampleScale.x > 0.0 &&
+                          sampleScale.y > 0.0 && sampleScale.z > 0.0;
+    if (!positive) {
+        return "the sample scale is not finite and positive";
+    }
+
+    // 회전은 단위여야 한다(Jolt heightfield 높이 축은 고정이고, 비균일 scale 아래 회전은 형상
+    // 하나로 나타낼 수 없다 — 12.2절). 정규화한 값의 벡터 부분으로 본다(−단위도 단위다).
+    auto rotation = element.rotation.TryNormalize();
+    const double tolerance = math::KindaSmallNumber<double>;
+    const bool identity = rotation && math::Abs(rotation.Value().x) <= tolerance &&
+                          math::Abs(rotation.Value().y) <= tolerance &&
+                          math::Abs(rotation.Value().z) <= tolerance;
+    if (!identity) {
+        return "the element rotation is not identity";
+    }
+
+    return nullptr;
+}
 
 ElementRoles EffectiveElementRoles(const BodyShapeElement& element, BodyMotion motion) noexcept {
     ElementRoles roles;
@@ -668,8 +825,18 @@ Result<JPH::RefConst<JPH::Shape>> MakeJoltShape(Span<const BodyShapeElement> geo
             // BodySetup.cpp:2048-2064, 7.1.22절). 루트만이면 7.1.21절 그대로다.
             // convex는 점이 원소 변환·scale을 이미 담으므로 자리가 부분 원점·부분 회전이다(UE
             // ConvexTransform = (RelativeTM 회전, Scale·RelativeTM 이동) — 7.1.27절).
+            // heightfield도 원소 변환을 형상에 굽는다(center는 Jolt offset, 회전 없음 — 12.2절).
             const bool baked = element.kind == BodyGeometryKind::Convex ||
-                               element.kind == BodyGeometryKind::TriangleMesh;
+                               element.kind == BodyGeometryKind::TriangleMesh ||
+                               element.kind == BodyGeometryKind::Heightfield;
+            // heightfield는 Static body만 받는다(12.2절 — 지형 충돌, Jolt heightfield는 동적
+            // 물체가 될 수 없다).
+            if (element.kind == BodyGeometryKind::Heightfield && motion != BodyMotion::Static) {
+                WarnHeightfieldRejected("heightfields only take static bodies",
+                                        element.heightfield ? element.heightfield->sampleCount : 0);
+                return Invalid();
+            }
+
             Quatd placedRotation = partRotation.Value();
             if (!baked) {
                 auto localRotation = ScaledElementRotation(normalized.Value(), relativeScale);
@@ -703,8 +870,11 @@ Result<JPH::RefConst<JPH::Shape>> MakeJoltShape(Span<const BodyShapeElement> geo
                                       : element.collisionEnabled;
             tag.simpleQuery = roles.simpleQuery;
             tag.complexQuery = roles.complexQuery;
-            tag.triangleMesh = element.kind == BodyGeometryKind::TriangleMesh;
-            tag.doubleSided = element.doubleSided;
+            // heightfield는 양면 삼각형 잎이다(뒷면을 거르지 않고 법선을 ray 쪽으로 뒤집는다 — UE
+            // heightfield ray, 12.2절).
+            const bool heightfield = element.kind == BodyGeometryKind::Heightfield;
+            tag.triangleMesh = element.kind == BodyGeometryKind::TriangleMesh || heightfield;
+            tag.doubleSided = element.doubleSided || heightfield;
             if (index == 0) {
                 firstEnabled = tag.enabled;
             }

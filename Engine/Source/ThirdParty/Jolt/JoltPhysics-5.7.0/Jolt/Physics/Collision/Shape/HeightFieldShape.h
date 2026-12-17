@@ -36,6 +36,9 @@ namespace HeightFieldShapeConstants
 
 	/// Maximum value for HeightFieldShapeSettings::mBitsPerSample
 	constexpr uint32				cMaxBitsPerSample = 16;
+
+	/// Rocks modification: value of HeightFieldShapeSettings::mHoleMaterialIndex that means the height field has no hole cells
+	constexpr uint32				cNoHoleMaterialIndex = 0xffffffff;
 };
 
 /// Class that constructs a HeightFieldShape
@@ -108,6 +111,11 @@ public:
 	/// Setting this value too small can cause ghost collisions with edges, setting it too big can cause depenetration artifacts (objects not depenetrating quickly).
 	/// Valid ranges are between cos(0 degrees) and cos(90 degrees). The default value is cos(5 degrees).
 	float							mActiveEdgeCosThresholdAngle = 0.996195f;	// cos(5 degrees)
+
+	/// Rocks modification: cells whose material index equals this value are holes, both of their triangles are absent from every query, from GetTrianglesStart/Next
+	/// and from the active edge calculation (the edges next to a hole are active like the outer border). Cell holes match UE Chaos height fields (material index 255);
+	/// cNoCollisionValue samples remove every triangle that touches the sample. HeightFieldShape::SetMaterials does not recalculate active edges, replace the shape instead.
+	uint32							mHoleMaterialIndex = HeightFieldShapeConstants::cNoHoleMaterialIndex;
 };
 
 /// A height field shape. Cannot be used as a dynamic object.
@@ -232,6 +240,12 @@ public:
 
 	/// Get the current list of materials, the indices returned by GetMaterials() will index into this list.
 	const PhysicsMaterialList &		GetMaterialList() const						{ return mMaterials; }
+
+	/// Rocks modification: material index of hole cells (see HeightFieldShapeSettings::mHoleMaterialIndex)
+	uint32							GetHoleMaterialIndex() const				{ return mHoleMaterialIndex; }
+
+	/// Rocks modification: if cell (inX, inY) is a hole (both of its triangles are absent), inX and inY must be in the range [0, mSampleCount - 2]
+	bool							IsHoleCell(uint inX, uint inY) const;
 
 	/// Get the material indices of a block of data.
 	/// @param inX Start X position, must in the range [0, mSampleCount - 1]
@@ -372,6 +386,7 @@ private:
 	PhysicsMaterialList				mMaterials;									///< The materials of square at (x, y) is: mMaterials[mMaterialIndices[x + y * (mSampleCount - 1)]]
 	Array<uint8>					mMaterialIndices;							///< Compressed to the minimum amount of bits per material index (mSampleCount - 1) * (mSampleCount - 1) * mNumBitsPerMaterialIndex bits of data
 	uint32							mNumBitsPerMaterialIndex = 0;				///< Number of bits per material index
+	uint32							mHoleMaterialIndex = HeightFieldShapeConstants::cNoHoleMaterialIndex; ///< Rocks modification: see HeightFieldShapeSettings::mHoleMaterialIndex
 
 #ifdef JPH_DEBUG_RENDERER
 	/// Temporary rendering data

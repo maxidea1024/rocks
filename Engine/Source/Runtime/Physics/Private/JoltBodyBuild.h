@@ -146,6 +146,14 @@ enum class TriangleMeshReport : uint8 {
 void WarnConvexRejected(const char* reason, usize points) noexcept;
 void WarnTriangleMeshRejected(const char* reason, usize vertices) noexcept;
 
+void WarnHeightfieldRejected(const char* reason, uint32 samples) noexcept;
+
+// heightfield 원소 입력 검사다(PhysicsModule 12.2절 — body 경로와 표면 꺼내기가 같이 쓴다): 데이터
+// 없음·표본 수 범위 밖·높이 수 ≠ N²·칸 재질 수가 0도 (N − 1)²도 아님·sampleScale이 양수 유한이
+// 아님·단위가 아닌 회전이면 원인 글(로그용 영어)이고, 받으면 nullptr이다. Warning은 부르는 쪽이
+// 남긴다.
+const char* HeightfieldRejection(const BodyShapeElement& element) noexcept;
+
 // hull을 만들 점(원소 변환을 적용한 Jolt 축 m)과 Jolt convex radius다.
 struct HullInput {
     JPH::Array<JPH::Vec3> points;

@@ -6,10 +6,12 @@
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Layout/AnchorCanvas.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Application/Commands.h>
 #include <ToolElements/Menus/MenuBar.h>
 #include <UiFramework/Menus/MenuHeading.h>
 #include <Localization/CultureTag.h>
 #include <Localization/Catalog.h>
+#include <Localization/Loc.h>
 #include <Localization/TextContext.h>
 #include <UiFramework/Menus/MenuSeparator.h>
 #include <UiFramework/Text/PlainLabel.h>
@@ -35,6 +37,8 @@ constexpr char ToolsMenuSource[] = "Tools";
 constexpr char ToolsMenuGerman[] = "Werkzeuge";
 // Tools 메뉴의 막대 순서다(File · Edit · View 뒤).
 constexpr usize ToolsMenuIndex = 3;
+// 글 바꾸기 시험 명령이다(UiToolkit 32.6절).
+constexpr Guid MenuBrowseCommandId{0x4C4142454C4F5652ULL, 1};
 
 double ReadMenuClock() noexcept {
     return menuClock;
@@ -278,6 +282,21 @@ MenuRow* RowAt(MenuPanel& panel, usize index) noexcept {
     return StaticElementCast<MenuRow>(panel.ChildAt(index));
 }
 
+// element 아래(자신 포함) 첫 레이블이다(툴팁 글 — 없으면 null).
+TextLabel* MenuToolTipLabel(Element& element) noexcept {
+    if (TextLabel* label = ElementCast<TextLabel>(&element)) {
+        return label;
+    }
+
+    for (usize at = 0; at < element.ChildCount(); ++at) {
+        if (TextLabel* found = MenuToolTipLabel(*element.ChildAt(at))) {
+            return found;
+        }
+    }
+
+    return nullptr;
+}
+
 } // namespace
 
 TEST(ToolElements_MenuBuilderLaysOutEntriesSeparatorsAndSections) {
@@ -322,6 +341,59 @@ TEST(ToolElements_MenuBuilderLaysOutEntriesSeparatorsAndSections) {
     // UiFramework_KeyChordTextEmptyAndInvalidChords).
     CHECK(RowAt(*panel, 3)->ChildCount() == 1);
     CHECK(!RowAt(*panel, 3)->KeybindingText().IsValid());
+}
+
+// 명령 항목의 바꾼 글(UiToolkit 32.6절 — UE LabelOverride): 바꾼 글이 명령 이름 대신 보이고 툴팁·
+// 단축키·실행은 명령 그대로다. 바꾼 글이 비면 명령 이름이다.
+TEST(ToolElements_MenuCommandLabelOverride) {
+    MenuBench bench;
+    REQUIRE(bench.Build());
+    CommandSet set(bench.allocator);
+    BindingManager bindings(bench.allocator);
+    REQUIRE(set.Add(MenuBrowseCommandId, Invariant("Browse to Asset"),
+                    Invariant("Browses the asset"),
+                    {.primary = {.key = input::Key::B, .control = true}, .secondary = {}}));
+    REQUIRE(bindings.Register(set));
+    CommandList commands(bench.allocator, set, bindings);
+    uint32 browsed = 0;
+    REQUIRE(commands.Map(MenuBrowseCommandId, {.execute = Delegate<void()>::CreateLambda(
+                                                   [&browsed]() noexcept { ++browsed; })}));
+    // 막대 하나짜리 막대를 벤치 막대 아래에 둔다(벤치 막대는 폭이 차 넷째 메뉴가 넘친다).
+    auto made = SharedPtr<MenuBar>::TryMake(bench.allocator, bench.allocator, bench.context);
+    REQUIRE(made);
+    SharedPtr<MenuBar> asset = Move(made.Value());
+    REQUIRE(asset->AddMenu(Text::FromValue("Asset"),
+                           MenuFill::CreateLambda([&commands](MenuBuilder& menu) noexcept {
+                               menu.AddCommand(MenuBrowseCommandId, commands, MenuCheckKind::None,
+                                               {}, Text::FromValue("Find in Asset Browser..."));
+                               menu.AddCommand(MenuBrowseCommandId, commands);
+                               return Result<void>::Success();
+                           })));
+    REQUIRE(bench.canvas->TryAddSlot(asset, {.offset = {0, 30, 200, 24}, .alignment = {0, 0}}));
+    REQUIRE(bench.Frame());
+    REQUIRE(bench.Click(*asset->Button(0)));
+    REQUIRE(bench.Frame());
+    MenuPanel* panel = StaticElementCast<MenuPanel>(asset->Button(0)->MenuContent());
+    REQUIRE(panel != nullptr);
+    REQUIRE(panel->ChildCount() == 2);
+    MenuRow* overridden = RowAt(*panel, 0);
+    MenuRow* plain = RowAt(*panel, 1);
+    REQUIRE(overridden->ChildCount() == 2 && plain->ChildCount() == 2);
+    CHECK(StaticElementCast<TextLabel>(overridden->ChildAt(0))->GetText() ==
+          "Find in Asset Browser...");
+    CHECK(StaticElementCast<TextLabel>(plain->ChildAt(0))->GetText() == "Browse to Asset");
+    CHECK(StaticElementCast<TextLabel>(overridden->ChildAt(1))->GetText() == "Ctrl+B");
+    // 툴팁은 명령 설명 그대로다.
+    auto tip = overridden->MakeToolTip();
+    REQUIRE(tip);
+    TextLabel* tipLabel = MenuToolTipLabel(*tip.Value());
+    REQUIRE(tipLabel != nullptr);
+    CHECK(tipLabel->GetText() == "Browses the asset");
+    overridden->Invoke();
+    CHECK(browsed == 1);
+    REQUIRE(bench.canvas->RemoveChild(*asset));
+    asset.Reset();
+    bindings.Unregister(set);
 }
 
 TEST(ToolElements_MenuBarLabelsAreBoundToTheirText) {

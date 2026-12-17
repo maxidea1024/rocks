@@ -338,6 +338,9 @@ struct alignas(16) VolumetricCloudConstants {
     // 데이터의 광원 데이터 float4 위치, 거리 fade 배율, 거리 fade 오프셋, 켬 1·0)이다. 렌더러
     // 그림자 frame이 채운다(끄면 0).
     shader::ShaderFloat4 cloudOpaqueShadow;
+    // 공중 원근(44.5f절 VC6a — UE EnableAerialPerspectiveSampling): (켬 1·0, 0, 0, 0)이다. 켜도
+    // 대기가 없으면(SkyAtmospherePresent 거짓) 셰이더가 AP를 읽지 않는다.
+    shader::ShaderFloat4 cloudAerialPerspective;
 };
 
 // 볼륨 구름 그림자 맵 상수 slot `VolumetricCloudShadow`다(Renderer 44.5d절 VC4 — view·광원마다

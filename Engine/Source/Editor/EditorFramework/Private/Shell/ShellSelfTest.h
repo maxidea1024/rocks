@@ -33,7 +33,7 @@ class ShellLevels;
 class ProjectsWindow;
 class RecentProjects;
 class AssetKindRegistry;
-class ShellAssetWindows;
+class ShellAssetEditors;
 class ShellDrawers;
 class ShellExitPrompts;
 class ShellSaveContent;
@@ -78,7 +78,7 @@ int32 RunShellSelfTest(
     RecentProjects& recent, ShellProjectSwitch& projectSwitch, ProjectsWindow& projectsWindow,
     config::ConfigContext* settings, const ShellAutosave* autosave, StringView selfTestType,
     bool scratchProject, const SharedPtr<ui::TextShaper>& shaper, AssetKindRegistry& kinds,
-    ShellAssetWindows* assetWindows, ShellDrawers& drawers, ShellToolBar& toolBar,
+    ShellAssetEditors* assetEditors, ShellDrawers& drawers, ShellToolBar& toolBar,
     const ShellStatusBarToolBar& statusToolBar, ShellExitPrompts& exits,
     ShellSaveContent* saveContent, ShellSparksDictionary& sparksDictionary, ShellTryout& tryout,
     const ShellAssetSource& assetSource, ModuleLoader& modules) noexcept;

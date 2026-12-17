@@ -8036,10 +8036,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 쓰고(대기 없는 view는 0 상수), 투명 pass는 AP 볼륨(대기가 없으면 빈 볼륨 — RS5d3)을
         // 읽는다. 안개·투명 pass는 먼 하늘빛 LUT(28.8절 RS5g — 대기가 없으면 1×1 검정)를 읽는다.
         const bool translucentDraws = drawMaterials && !view.translucentBatches.IsEmpty();
+        // 구름 추적(44.5f절 VC6a)도 SkyAtmosphere 상수(대기 없으면 0)와 AP 볼륨을 읽는다.
+        const bool cloudDraws = drawMaterials && view.volumetricCloud;
         ConstantBlock* skyConstants = nullptr;
         GraphTexture skyAerialPerspective{};
         GraphTexture skyDistantLight{};
-        if (drawMaterials && (view.skyAtmosphere || translucentDraws)) {
+        if (drawMaterials && (view.skyAtmosphere || translucentDraws || cloudDraws)) {
             auto skyBlock = SkyAtmosphereConstantBlock(buffers, viewIndex);
             if (!skyBlock) {
                 return Result<void>::Failure(skyBlock.Error());
@@ -8129,7 +8131,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
-        if (translucentDraws && skyAerialPerspective.IsNull()) {
+        if ((translucentDraws || cloudDraws) && skyAerialPerspective.IsNull()) {
             auto empty = AddSkyAtmosphereEmptyVolume(graph);
             if (!empty) {
                 return Result<void>::Failure(empty.Error());
@@ -8603,7 +8605,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     return Result<void>::Failure(cloudBindings.Error());
                 }
 
-                if (!cloudBindings.Value()->Bind("VolumetricCloud", cloudBlock.Value())) {
+                if (!cloudBindings.Value()->Bind("VolumetricCloud", cloudBlock.Value()) ||
+                    !cloudBindings.Value()->Bind("SkyAtmosphere", skyConstants)) {
                     return Result<void>::Failure(ErrorCode::InvalidArgument);
                 }
 
@@ -8650,6 +8653,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 traceInputs.blueNoise = blueNoise.Value();
                 traceInputs.lightData = lightGridOutput.lightDataView;
                 traceInputs.shadowAtlas = sampledAtlas;
+                traceInputs.aerialPerspective = skyAerialPerspective;
                 if (auto sampled = sampledCloudShadowMaps(traceInputs.cloudShadowMaps); !sampled) {
                     return sampled;
                 }

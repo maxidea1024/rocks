@@ -7,6 +7,7 @@
 #include <Core/Move.h>
 #include <World/Physics/ConvexHullPoints.h>
 #include <World/Physics/CookedShape.h>
+#include <World/Physics/HeightfieldData.h>
 #include <World/Physics/TriangleMeshData.h>
 #include <World/Physics/BodyGeometryKind.h>
 
@@ -42,6 +43,8 @@ enum class BodyElementMotionRule : uint8 {
 //   0·단위 — 점이 이미 메시 공간이다).
 // - TriangleMesh: triangles(원소 공간 정점·삼각형 — 7.1.29절). center·rotation은 점에 먼저
 //   적용한다.
+// - Heightfield: heightfield(PhysicsModule 12장 PH13 — 정사각 높이 격자, 칸 재질·구멍). center는
+//   원소 원점이고 rotation은 단위여야 한다. Static body만 받는다. 질량에 들지 않고 양면이다.
 // - Convex·TriangleMesh는 cooked(쿠킹 형상 — 7.1.30절 PH6e3a)를 함께 또는 홀로 가질 수 있다. 형식이
 //   장면 값과 맞으면 물리가 복원해 쓰고(점·삼각형은 보지 않는다), 다르면 원인 Warning 뒤 개발
 //   구성은 점·삼각형으로 만들고 Release·원천 없음은 거부한다. 쿠킹 원소는 center 0·rotation
@@ -72,6 +75,8 @@ struct BodyShapeElement {
     SharedPtr<ConvexHullPoints> convex;
     // TriangleMesh의 정점·삼각형이다(공유 — 바꾸지 않는다). 다른 종류는 비어 있다.
     SharedPtr<TriangleMeshData> triangles;
+    // Heightfield의 표본·칸 재질이다(공유 — 바꾸지 않는다). 다른 종류는 비어 있다.
+    SharedPtr<HeightfieldData> heightfield;
     // Convex·TriangleMesh의 쿠킹 형상이다(공유 — 바꾸지 않는다, 위 설명). 없으면 비어 있다.
     SharedPtr<CookedShape> cooked;
     // 질의 역할이다(위 설명).
@@ -141,6 +146,13 @@ struct BodyShapeElement {
         BodyShapeElement element;
         element.kind = BodyGeometryKind::TriangleMesh;
         element.triangles = Move(mesh);
+        return element;
+    }
+
+    static BodyShapeElement Heightfield(SharedPtr<HeightfieldData> data) noexcept {
+        BodyShapeElement element;
+        element.kind = BodyGeometryKind::Heightfield;
+        element.heightfield = Move(data);
         return element;
     }
 
