@@ -158,14 +158,14 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 | SR1 | `StateTree` 모듈 골격과 실행 핵심:<br>에셋·상태·전환·노드 기반(condition 식 — 연산자·들여쓰기·평가 방식 포함), 컴파일(계층·task·enter condition·전환 condition·전환 켜기 — binding 없이, 결정적), instance data, Start(시작 인자 중 `RandomSeed`·태그 시작 상태)·Tick·나눠 부르는 Tick·Stop, 판정 반복 5;<br>선택(None·TryEnterState·TrySelectChildrenInOrder·TryFollowTransitions);<br>전환(완료·성공·실패·tick 전환, 대상 종류 전부, 우선순위);<br>task 완료 방식, evaluator·전역 task, 상태 변화 Changed·Sustained, `RequestTransition`·`FinishTask`.<br>세부 착수 때 다시 나눈다 | — |
 | SR2 | 데이터 연결: 문맥 data·스키마, 외부 data·linker, property binding(복사 묶음·출력 binding·형 변환 규칙), 전역·상태 매개변수, property ref | SR0b(묶음 저장), SR1 |
 | SR3 | event(대기열·소비·필요 event·OnEvent 전환·payload binding), delegate(dispatcher·listener·OnDelegate 전환), 전환 지연, 약한 실행 문맥, 일정 tick(잠들기) | SR2 |
-| SR4 | 연결 하위 트리(Linked·Subtree)·연결 에셋(LinkedAsset)과 frame, 연결 에셋 override, utility·무작위 선택(consideration), property function, 평가 범위 data·실행 runtime data, 상태 선택 규칙·fallback | SR3 |
+| SR4 | 연결 하위 트리(Linked·Subtree)·연결 에셋(LinkedAsset)과 frame, 연결 에셋 override, utility·무작위 선택(consideration), property function, consideration·property function의 평가 범위 data(condition 평가 범위는 SR1b)·실행 runtime data, 상태 선택 규칙(fallback NextSelectableSibling은 SR1b) | SR3 |
 | SR5 | 표준 노드(1.1절 목록 중 World가 필요 없는 것) | SR4 |
 | SR6 | `GameplayStateTree`: `StateTreeComponent`(BrainComponent·gameplay task owner·override·event·일정 tick)·스키마 둘·AI 컴포넌트, AI task(MoveTo·RunEnvQuery)·AI condition, behavior tree task 둘, World 객체를 쓰는 표준 노드, 에셋 로드(33장)·패키지 왕복. DebugText task(UE `DrawDebugString`)는 화면 글자가 필요해 CR23(렌더 RS13)을 기다린다 — 그 전에는 들이지 않는다 | SR5, AI8 |
 | SR7 | 스크립트 노드(Sparks — UE `UStateTreeTaskBlueprintBase`·`ConditionBlueprintBase`·`EvaluatorBlueprintBase`·`ConsiderationBlueprintBase`)와 UObject instance data. **함수 리플렉션 FR3을 기다린다**(AI7과 같은 선행 — Sparks 연동 EI10) | SR6, EI10 |
 | SR8 | debugger trace·실행 기록(TraceSystem 위)과 실행 중 검증. 편집기 표시는 Strata, 화면 디버그 그리기는 CR23 | SR6, [trace 시스템](../TraceSystem.ko.md)(T 단계 — 기록 채널·분석) |
 
 - 단계마다 설계 세부 → 구현 → 리뷰어 1명 → 커밋·push다. 세부는 그 단계 장에 쓴다(SR0 = 2장).
-- SR1은 UE 실행기 몫이 커서 착수 때 SR1a(에셋·컴파일·instance data)와 SR1b(실행기)처럼 나눈다.
+- SR1은 UE 실행기 몫이 커서 SR1a(에셋·컴파일·instance data 배치 — 3장)·SR1b(실행기 핵심)·SR1c(시작 인자·나눠 부르는 Tick·요청 API)로 나눈다(SRD16).
 
 ### 1.7 결정
 
@@ -184,6 +184,9 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 
 ### 1.8 개정 이력
 
+- 개정 8(2026-12-17): SR1a 설계(3장)와 설계 리뷰 반영 — SR1을 SR1a·SR1b·SR1c로 나눔, 에셋·상태·전환(에셋 하위 객체)·노드 칸, 컴파일 순서(둘째 차례 포함)·진단, 자리 종류별 번호, 완료 mask, instance 기본값은 노드 필드(SRD17), 뒤 단계 값과 지연은 `Unsupported`(SRD18), 빈 condition Error(SRD20), UE 결함 둘 고침(SRD21), SR4 줄 평가 범위·fallback 정정. 결정 SRD16–SRD21.
+- 개정 7(2026-12-16): SR0a2 컨테이너 설계(2.13절).
+- 개정 6(2026-12-16): SR0a1 리뷰 반영.
 - 개정 5(2026-12-16): 2장 재확인 반영 — 숨김 묶음 struct는 전체 나열(쿠커 지문)에서도 빠짐, 생성 스레드 밖 열기는 TypeRegistry lease 먼저·Collect는 Unregister 성공 때만, 컨테이너 상자 표(Name Map 거부), 같음은 값 단위, 주기 Collect 자리.
 - 개정 4(2026-12-16): 2장 리뷰 반영 — 배치 표 소유·생성 스레드 회수·숨김 표지, Name·Text 상자 멤버(SRD15 — XF 칸 확장 없음), 담기 규칙, Object는 실행 중 handle이고 에셋은 SoftObject, wire 형식 버전·도메인 접두·TypeId 재계산, 옮기기·키·이름 규칙 정정, SR2 선행 SR0b.
 - 개정 3(2026-12-16): 1장 리뷰 반영 — SRD2 컴파일 규칙(실행 스키마만·EditorOnly 경계·결정성·로드 준비 때 컴파일), 범위 보강(전환 대상 둘·전환 condition·식 연산자·상태·task 플래그·시작 인자·나눠 부르는 Tick·선택 규칙·CVar 고정), 연결 에셋 template 표(묶음 번호 대신), 태그 사전 문맥 인자와 `NotReady`, 1.4 Tick 흐름 정정(prelude·지연·계층 Tick·판정 순서·반복 5·postlude·Start 결과), 상한 표 정정, 모듈 나눔 문구, 대응표 보강.

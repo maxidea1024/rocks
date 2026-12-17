@@ -263,8 +263,23 @@ uint32 CloudShadowVertexPasses(const VolumetricCloudSettings& settings) noexcept
            (settings.cloudShadowOnSingleLayerWater ? CloudShadowVertexWater : 0u);
 }
 
+CloudSkyAoSamplingConstants ComputeCloudSkyAoSamplingConstants(const VolumetricCloudShadowMap* map,
+                                                               const Vec3d& viewCameraCm) noexcept {
+    CloudSkyAoSamplingConstants constants;
+    if (map == nullptr) {
+        constants.cloudSkyAoTranslatedToClip = ToShaderMatrix(Mat4d::Identity());
+        constants.cloudSkyAoSampling = ShadowFloat4(1.0, 0.0, 0.0, 0.0);
+        return constants;
+    }
+
+    constants.cloudSkyAoTranslatedToClip =
+        ToShaderMatrix(VolumetricCloudShadowTranslatedToClip(*map, viewCameraCm));
+    constants.cloudSkyAoSampling = ShadowFloat4(map->farDepthKm, 1.0, 0.0, 0.0);
+    return constants;
+}
+
 void PackCloudShadowSamplingBuffer(
-    const CloudShadowSamplingConstants& constants,
+    const CloudShadowSamplingConstants& constants, const CloudSkyAoSamplingConstants& skyAo,
     shader::ShaderFloat4 (&out)[CloudShadowSamplingBufferFloat4Count]) noexcept {
     static_assert(CloudShadowSamplingBufferSampling ==
                       VolumetricCloudShadowMaxLights * CloudShadowSamplingBufferMatrixRows,
@@ -272,7 +287,12 @@ void PackCloudShadowSamplingBuffer(
     static_assert(CloudShadowSamplingBufferLights ==
                       CloudShadowSamplingBufferSampling + VolumetricCloudShadowMaxLights,
                   "the lights row follows the sampling rows");
-    static_assert(sizeof(CloudShadowSamplingConstants) ==
+    static_assert(CloudShadowSamplingBufferSkyAoMatrix == CloudShadowSamplingBufferLights + 1,
+                  "the sky AO matrix rows follow the lights row");
+    static_assert(CloudShadowSamplingBufferSkyAoSampling ==
+                      CloudShadowSamplingBufferSkyAoMatrix + CloudShadowSamplingBufferMatrixRows,
+                  "the sky AO sampling row follows its matrix rows");
+    static_assert(sizeof(CloudShadowSamplingConstants) + sizeof(CloudSkyAoSamplingConstants) ==
                       CloudShadowSamplingBufferFloat4Count * sizeof(shader::ShaderFloat4),
                   "the buffer holds every constant");
     const shader::ShaderFloat4x4* matrices[VolumetricCloudShadowMaxLights] = {
@@ -291,6 +311,16 @@ void PackCloudShadowSamplingBuffer(
     out[CloudShadowSamplingBufferSampling] = constants.cloudShadowSampling0;
     out[CloudShadowSamplingBufferSampling + 1] = constants.cloudShadowSampling1;
     out[CloudShadowSamplingBufferLights] = constants.cloudShadowLights;
+    for (uint32 row = 0; row < CloudShadowSamplingBufferMatrixRows; ++row) {
+        const float (&values)[4] = skyAo.cloudSkyAoTranslatedToClip.m[row];
+        shader::ShaderFloat4& target = out[CloudShadowSamplingBufferSkyAoMatrix + row];
+        target.x = values[0];
+        target.y = values[1];
+        target.z = values[2];
+        target.w = values[3];
+    }
+
+    out[CloudShadowSamplingBufferSkyAoSampling] = skyAo.cloudSkyAoSampling;
 }
 
 VolumetricCloudShadowTexel
@@ -484,6 +514,151 @@ double ShadowHalfToward(double value, bool up) noexcept {
 }
 
 } // namespace
+
+bool VolumetricCloudSkyAoWanted(const RenderSkyLightDesc& sky,
+                                const VolumetricCloudSettings& settings) noexcept {
+    return settings.skyAo && sky.present && sky.cloudAmbientOcclusion;
+}
+
+uint32 VolumetricCloudSkyAoResolution(const RenderSkyLightDesc& sky,
+                                      const VolumetricCloudSettings& settings) noexcept {
+    // UE는 float 곱을 int32로 버린다(:488).
+    const float scaled = static_cast<float>(VolumetricCloudShadowBaseResolution) *
+                         sky.cloudAmbientOcclusionMapResolutionScale;
+    const uint32 resolution = static_cast<uint32>(scaled);
+    return math::Min(resolution, settings.skyAoMaxResolution);
+}
+
+VolumetricCloudShadowMap VolumetricCloudSkyAoMapOf(const VolumetricCloudLayer& layer,
+                                                   const RenderSkyLightDesc& sky,
+                                                   const VolumetricCloudSettings& settings,
+                                                   const Vec3d& cameraCm) noexcept {
+    VolumetricCloudShadowMap map;
+    map.resolution = VolumetricCloudSkyAoResolution(sky, settings);
+    map.tracingResolution = map.resolution;
+    map.strength = static_cast<double>(sky.cloudAmbientOcclusionStrength);
+    map.sampleCount = static_cast<double>(settings.skyAoTraceSampleCount);
+
+    // 기준점은 카메라 아래 행성 표면 점을 snap한 것이다(UE :1932–1940).
+    const double snap =
+        static_cast<double>(settings.skyAoSnapLength) * ShadowKilometersToCentimeters;
+    const Vec3d centerCm = layer.centerKm * ShadowKilometersToCentimeters;
+    const Vec3d planetUp = (cameraCm - centerCm).NormalizedOr(Vec3d(0.0, 0.0, 1.0));
+    Vec3d anchor = centerCm + planetUp * (layer.planetRadiusKm * ShadowKilometersToCentimeters);
+    anchor = Vec3d(ShadowSnapComponent(anchor.x, snap), ShadowSnapComponent(anchor.y, snap),
+                   ShadowSnapComponent(anchor.z, snap));
+    map.anchorCm = anchor;
+    // 추적 방향은 층 중심 쪽(아래)이다(UE :1946–1947).
+    map.traceDirection = (centerCm - anchor).NormalizedOr(Vec3d(0.0, 0.0, -1.0));
+    const Vec3d& d = map.traceDirection;
+
+    // 깊이 범위 = (층 바닥 고도 + 두께) + snap, far = 2 × 범위다(UE :1923–1927).
+    const double depthRange =
+        (layer.topRadiusKm - layer.planetRadiusKm) * ShadowKilometersToCentimeters + snap;
+    const double farPlane = 2.0 * depthRange;
+    map.farDepthKm = farPlane * ShadowCentimetersToKilometers;
+    map.lightPositionCm = anchor - d * depthRange;
+
+    // UE TLookAtMatrix(광원 위치, 기준점, up)·TReversedZOrthoMatrix(2R, 2R, 1/far,
+    // 0)이다(:1949–1953 — 그림자 맵과 같은 식, pixel 격자 snap 없음).
+    const Vec3d up = math::Abs(d.z) > VolumetricCloudShadowUpThreshold ? Vec3d(1.0, 0.0, 0.0)
+                                                                       : Vec3d(0.0, 0.0, 1.0);
+    const Vec3d zAxis = (anchor - map.lightPositionCm).NormalizedOr(d);
+    const Vec3d xAxis = Cross(up, zAxis).NormalizedOr(Vec3d(1.0, 0.0, 0.0));
+    const Vec3d yAxis = Cross(zAxis, xAxis);
+    const Vec3d& eye = map.lightPositionCm;
+    const Mat4d view = Mat4d::FromRows(
+        Vec4d(xAxis.x, yAxis.x, zAxis.x, 0.0), Vec4d(xAxis.y, yAxis.y, zAxis.y, 0.0),
+        Vec4d(xAxis.z, yAxis.z, zAxis.z, 0.0),
+        Vec4d(-Dot(eye, xAxis), -Dot(eye, yAxis), -Dot(eye, zAxis), 1.0));
+    const double width = 2.0 * static_cast<double>(sky.cloudAmbientOcclusionExtentKm) *
+                         ShadowKilometersToCentimeters;
+    const Mat4d projection =
+        Mat4d::FromRows(Vec4d(1.0 / width, 0.0, 0.0, 0.0), Vec4d(0.0, 1.0 / width, 0.0, 0.0),
+                        Vec4d(0.0, 0.0, -1.0 / farPlane, 0.0), Vec4d(0.0, 0.0, 1.0, 1.0));
+    map.worldToLightClip = view * projection;
+    auto inverse = map.worldToLightClip.TryInverse();
+    map.lightClipToWorld = inverse ? inverse.Value() : Mat4d::Identity();
+    return map;
+}
+
+Vec3d VolumetricCloudSkyAoFilterDirection(uint32 index, double apertureScale) noexcept {
+    if (index >= VolumetricCloudSkyAoFilterSampleCount) {
+        return Vec3d(0.0, 0.0, 1.0);
+    }
+
+    // UE 루프는 U = 0.5 × 0.25에서 1씩 늘린다(가운데가 아니다 — :2300–2306).
+    constexpr double Grid = static_cast<double>(VolumetricCloudSkyAoFilterGrid);
+    constexpr double Start = 0.5 / Grid;
+    const double u = Start + static_cast<double>(index / VolumetricCloudSkyAoFilterGrid);
+    const double v = Start + static_cast<double>(index % VolumetricCloudSkyAoFilterGrid);
+    const double phi = 2.0 * math::Pi<double> * (u / Grid);
+    const double cosTheta = (1.0 - apertureScale) + apertureScale * (v / Grid);
+    const double sinTheta = platform::PlatformMath::Sqrt(math::Max(0.0, 1.0 - cosTheta * cosTheta));
+    return Vec3d(sinTheta * platform::PlatformMath::Cos(phi),
+                 sinTheta * platform::PlatformMath::Sin(phi), cosTheta);
+}
+
+VolumetricCloudShadowTexel
+FilterVolumetricCloudSkyAoTexel(Span<const VolumetricCloudShadowTexel> texels, const IntVec2& size,
+                                const IntVec2& texel, const VolumetricCloudLayer& layer,
+                                const RenderSkyLightDesc& sky) noexcept {
+    VolumetricCloudShadowTexel result;
+    if (!ShadowSampleSizeValid(texels, size)) {
+        return result;
+    }
+
+    const double resolution = static_cast<double>(size.x);
+    const double texelWorldSize = static_cast<double>(sky.cloudAmbientOcclusionExtentKm) *
+                                  ShadowKilometersToCentimeters / resolution;
+    const double startHeightCm =
+        (layer.bottomRadiusKm - layer.planetRadiusKm) * ShadowKilometersToCentimeters;
+    const double aperture = static_cast<double>(sky.cloudAmbientOcclusionApertureScale);
+    const double centerU = (static_cast<double>(texel.x) + 0.5) / resolution;
+    const double centerV = (static_cast<double>(texel.y) + 0.5) / resolution;
+    double depthSum = 0.0;
+    double extinctionSum = 0.0;
+    double transmittanceSum = 0.0;
+    for (uint32 index = 0; index < VolumetricCloudSkyAoFilterSampleCount; ++index) {
+        const Vec3d direction = VolumetricCloudSkyAoFilterDirection(index, aperture);
+        const double scale = startHeightCm / math::Max(VolumetricCloudSkyAoMinCosine, direction.z) /
+                             texelWorldSize / resolution;
+        const double u = centerU + direction.x * scale;
+        const double v = centerV + direction.y * scale;
+        const VolumetricCloudShadowTexel data =
+            ShadowFilterAt(texels, size, u * resolution - 0.5, v * resolution - 0.5);
+        depthSum += data.frontDepthKm;
+        extinctionSum += data.meanExtinction;
+        transmittanceSum += platform::PlatformMath::Exp(-data.maxOpticalDepth);
+    }
+
+    constexpr double Count = static_cast<double>(VolumetricCloudSkyAoFilterSampleCount);
+    result.frontDepthKm = depthSum / Count;
+    result.meanExtinction = extinctionSum / Count;
+    result.maxOpticalDepth = transmittanceSum > 0.0
+                                 ? -platform::PlatformMath::Log(transmittanceSum / Count)
+                                 : VolumetricCloudSkyAoOpaqueOpticalDepth;
+    return result;
+}
+
+VolumetricCloudSkyAoFilterConstants ComputeVolumetricCloudSkyAoFilterConstants(
+    const VolumetricCloudLayer& layer, const RenderSkyLightDesc& sky, uint32 resolution) noexcept {
+    VolumetricCloudSkyAoFilterConstants constants{};
+    if (resolution == 0) {
+        return constants;
+    }
+
+    // FilterVolumetricCloudSkyAoTexel의 오프셋 ÷ texel 세계 크기 ÷ 해상도를 한 곱으로 접는다.
+    const double size = static_cast<double>(resolution);
+    const double texelWorldSize = static_cast<double>(sky.cloudAmbientOcclusionExtentKm) *
+                                  ShadowKilometersToCentimeters / size;
+    const double startHeightCm =
+        (layer.bottomRadiusKm - layer.planetRadiusKm) * ShadowKilometersToCentimeters;
+    constants.skyAoFilter =
+        ShadowFloat4(size, 1.0 / (texelWorldSize * size), startHeightCm,
+                     static_cast<double>(sky.cloudAmbientOcclusionApertureScale));
+    return constants;
+}
 
 double SampleVolumetricCloudShadow(Span<const VolumetricCloudShadowTexel> texels,
                                    const IntVec2& size, const Mat4d& worldToLightClip,

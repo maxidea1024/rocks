@@ -105,6 +105,8 @@ public:
                                  Span<const BodyShapeElement> geometry) noexcept override;
     Result<void> ReplaceDeformableVertices(PhysicsBodyHandle body,
                                            Span<const Vec3d> vertices) noexcept override;
+    Result<void> ReplaceHeightfield(PhysicsBodyHandle body, ObjectHandle part, usize elementIndex,
+                                    SharedPtr<HeightfieldData> data) noexcept override;
     Result<void> WeldBody(PhysicsBodyHandle root, const BodyWeldDesc& child) noexcept override;
     void UnweldBody(PhysicsBodyHandle root, ObjectHandle child) noexcept override;
     Result<PhysicsConstraintHandle>
@@ -284,9 +286,10 @@ private:
         // 부분 물리 재질이 바뀜(7.1.31절 PH7a1 — 밀도, 깨우지 않고 질량을 늘 다시 계산, 진단
         // 없음).
         Material,
-        // deformable 원소의 정점이 바뀜(9.9.1절 PH9e2b1 — UE UpdateTriMeshVertices: 깨우지 않고
+        // 질량에 들지 않는 표면 값만 바뀜: deformable 원소의 정점(9.9.1절 PH9e2b1 — UE
+        // UpdateTriMeshVertices)과 heightfield 표본(12.4절 PH13c — UE EditHeights). 깨우지 않고
         // 질량·질량 중심을 다시 계산하지 않고 자유도 구속·constraint frame을 다시 잡지 않으며 진단
-        // 없음).
+        // 없음.
         Deform
     };
 

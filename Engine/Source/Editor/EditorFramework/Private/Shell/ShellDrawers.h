@@ -30,11 +30,13 @@ inline constexpr StringView OutputLogDrawerId = "OutputLogDrawer";
 // 셸 상태 표시줄 서랍이다(Docs/Design/RocksStrata 20.10절 STD161·STD163 — UE SWidgetDrawer를 쓰는
 // StatusBarSubsystem). 상태 표시줄 DrawerBar에 패널 서랍을 달고, 처음 열 때 패널 내용 함수로 서랍
 // 전용 내용을 만든다(PanelRegistry::MakeContent — host는 이 객체, panel은 서랍 id). 서랍 몸체 위
-// 머리 줄에 "Dock in Layout" 단추가 있다. 에셋 찾아가기 대체(revealsAssets 서랍)와 주 창 명령 둘
-// (Content Drawer Ctrl+Space·Output Log Alt+~)을 맡는다. 소유 스레드(UI 스레드) 전용이다.
+// 머리 줄에 "Dock in Layout" 단추가 있다. 창 명령 둘(Content Drawer Ctrl+Space — 첫 revealsAssets
+// 서랍, Output Log Alt+~)을 맡고, browsing이 있으면(주 창) 에셋 찾아가기 대체(revealsAssets 서랍)도
+// 건다. 에셋 편집기 창은 창마다 하나를 browsing 없이 만든다(Docs/Design/MaterialEditor 5.7절
+// ME1b3a). 소유 스레드(UI 스레드) 전용이다.
 //
-// 수명: bar·panels·browsing은 이 객체보다 오래 산다. 소멸자가 서랍을 모두 떼고(내용을 놓는다)
-// 대체 보이기·창 명령을 뗀다.
+// 수명: bar·panels·browsing·AttachCommands의 Application은 이 객체보다 오래 산다. 소멸자가 서랍을
+// 모두 떼고(내용을 놓는다) 대체 보이기·창 명령을 뗀다.
 class ShellDrawers final : public PanelHost, public PanelDrawerHost {
 public:
     ShellDrawers(Allocator& allocator, SharedPtr<ui::DrawerBar> bar, PanelRegistry& panels,

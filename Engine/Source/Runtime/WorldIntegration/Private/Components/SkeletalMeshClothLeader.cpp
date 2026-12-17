@@ -108,14 +108,24 @@ SkeletalMeshComponent::GetUpdateClothSimulationData(ClothSimulationUpdate& out) 
     // UE SMCP:3849–3875 차례다(13.5.4절).
     out.results.Clear();
     out.blendWeight = 0.0f;
+    out.revision = 0;
+    out.teleported = false;
+    out.source = ObjectHandle{};
     out.componentToWorld = Transform(WorldQuaternion(), WorldLocation(), WorldScale3D());
     // 묶인 follower는 leader 결과다(2). leader가 SkeletalMeshComponent가 아니면(없음 포함) 빌리지
-    // 못해 3·4로 간다 — 묶여 있으니 4다.
+    // 못해 3·4로 간다 — 묶여 있으니 4다. revision·teleported는 결과 출처의 값이다(14.3절).
     bool copiedFromLeader = false;
     bool copied = true;
+    uint64 revision = clothResultRevision_;
+    bool teleported = clothResultTeleported_;
+    ObjectHandle source = Handle();
     if (bindClothToLeader_ && HasWorld()) {
         auto leaderCopy = GetWorld().With<SkeletalMeshComponent>(
-            LeaderPoseComponent(), [&out](SkeletalMeshComponent& leader) noexcept {
+            LeaderPoseComponent(),
+            [&out, &revision, &teleported, &source](SkeletalMeshComponent& leader) noexcept {
+                revision = leader.clothResultRevision_;
+                teleported = leader.clothResultTeleported_;
+                source = leader.Handle();
                 return static_cast<bool>(
                     CopyClothLeaderResults(leader.clothData_.View(), out.results));
             });
@@ -144,6 +154,9 @@ SkeletalMeshComponent::GetUpdateClothSimulationData(ClothSimulationUpdate& out) 
     }
 
     out.blendWeight = clothBlendWeight_;
+    out.revision = revision;
+    out.teleported = teleported;
+    out.source = source;
     return Result<void>::Success();
 }
 

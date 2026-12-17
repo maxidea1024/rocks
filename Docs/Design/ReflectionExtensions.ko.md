@@ -1940,6 +1940,14 @@ InstancedStruct 내용으로 내려가는 곳은 PropertyBag 값도 같은 방�
       - 생성 스레드 밖 `Acquire`: lease로 연 배치가 낡았으면 WrongThread·`LayoutNotRegistered`다(새 배치는 생성 스레드만 만든다 — 처음 등록과 같다). host reload 직후에는 생성 스레드가 같은 서술을 한 번 다시 열 때까지 worker가 그 서술의 묶음을 만들지 못한다(이미 만든 묶음은 옛 배치로 계속 쓴다).
       - `Count()`는 retired 기록을 포함한다(Shutdown은 Collect 뒤 남은 기록이 있으면 Busy).
       - 시험: struct·enum 멤버 revision 뒤 재사용 안 함(lease 0 → 배치 revision 2, 옛 기록 바로 회수, Count 그대로), 옛 묶음이 살아 있으면 새 revision 배치와 옛 배치가 공존(옛 값 읽기·새 값의 새 멤버 모양), 옛 묶음을 놓고 Collect하면 retired 기록 회수, Shutdown, 생성 스레드 밖의 낡은 배치 WrongThread, Map 키 enum revision, retired 기록을 레코드로 가림(옛 묶음이 쥔 rev 1 배치와 거둔 뒤 새로 등록한 rev 1 배치가 공존하다 옛 묶음을 놓으면 옛 배치만 빠짐), 그리고 B9n4a의 `RevertRevision` Busy 재시도(lease 0 배치가 현재 revision을 붙잡은 채 되돌리기 성공).
+  - **B9n4b(에디터 — SR0b4b) 구현에서 정한 점**:
+    - Inspector 행: PropertyBag 필드(struct 멤버 포함)·Array 원소·Map 값은 값 행(Value 마디)이다. 묶음 행은 필드 메타와 상관없이 늘 읽기 전용이고(지을 때 `readOnly` — 쓰기·기본값 되돌리기·붙여넣기가 모두 막힌다) 자식(멤버) 행이 없다. 묶음 편집기는 StateTree 편집 단계가 만든다. 지금까지는 `IsShownField`가 묶음 필드를 조용히 숨겼다 — 이 단계가 고친다.
+    - 값 칸: 기본 공장 표의 `ValueKind::PropertyBag` → `MakePropertyBagValue`. 읽기 전용 글자 `Loc("Inspector.PropertyBag.Summary", "PropertyBag ({Count})")`(Count = 서술 수, 빈 묶음 0)이고, 대상마다 배치(서술 목록)가 다르면 "Multiple Values"다. 폭은 글자 칸 폭(`PropertyGridTextValueWidth`)이다.
+    - 값 읽기: 묶음은 aggregate라 FieldValue로 읽지 않는다. 원본의 값 다시 읽기(`ReadValues`)가 묶음 값 행은 대상마다 `PathReadInstancedType`(묶음 끝에서 배치 lease — 빈 묶음은 빈 lease)으로 배치 TypeId와 서술 수를 읽어 행 글자(검색 글자 겸)와 다름을 정한다. 읽기 실패는 다른 값 행과 같이 unreadable이고 경고 묶음에 든다.
+    - 컨테이너 명령(`EditContainer`): Array·Map의 묶음 원소·값은 aggregate다(넣기·Map Add는 빈 묶음 — aggregate 판정을 `ValueKindHoldsContent`로 넓힌다). 복제는 묶음을 복사한다(`PathElementDuplicable`이 참 — 묶음 Object 멤버는 weak이라 강한 참조가 없다). 지우기·비우기·옮기기는 그대로다. 컨테이너 머리 행은 묶음 원소여도 읽기 전용이 아니다(원소 행만 읽기 전용).
+    - 시험(EditorTests): 묶음 필드·원소·Map 값 행이 보이고 읽기 전용, 요약 글자(서술 수·빈 묶음·대상마다 다름), 다른 쪽 편집 뒤 다시 읽기, 값 칸 공장, 원소 넣기(빈 묶음)·복제(서술·값 복사)·지우기와 되돌리기.
+    - 한 행 다시 읽기(`ReadOne` — 끌기·Ratio·Rotation 갱신)도 묶음 행은 같은 배치 읽기 갈래다(지금은 읽기 전용이라 닿지 않지만 경로가 늘면 값 읽기 실패 경고가 나지 않게).
+    - 후속(StateTree 편집 단계): 묶음 행 복사·붙여넣기(UE `FInstancedPropertyBag` 행 Copy — B9n3b 줄 형식 `bag(...)` + 멤버 줄을 쓴다). 지금은 복사 대상 종류가 아니고 읽기 전용이라 둘 다 막힌다.
   - 모듈 해제: lease 0인 배치도 멤버 struct·enum·클래스를 의존으로 붙잡으므로, 묶음을 모두 놓은 뒤에도 그 모듈의 `ModuleRegistration::Unregister`가 Busy였다(B9n4a 시험에서 발견 — 묶음을 쓴 World·에셋 시험의 모듈 해제). `TypeRegistry::Unregister`·`RevertRevision`은 한 번 시도가 Busy이고 배치 표가 비지 않았으면 `PropertyBags().Collect()`로 lease 0 배치를 거두고, 거둔 것이 있으면 한 번 다시 한다(생성 스레드 — 같은 조건, 거둔 것이 없으면 처음 Busy 그대로, Collect 안의 배치 해제가 다시 들어오면 Collect 재진입 표지로 0). 매 호출마다 표 전체를 돌지 않는다. 묶음이 남아 lease가 있는 배치는 그대로 남고 해제는 Busy다(SRD13과 같다).
 
 ### 28.7 나눔

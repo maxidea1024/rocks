@@ -8,7 +8,7 @@
 
 1. **충돌 component.** 렌더 component마다 `ULandscapeHeightfieldCollisionComponent` 하나(`Within=LandscapeProxy` — `L/Classes/LandscapeHeightfieldCollisionComponent.h:40`). 렌더 component와 서로 가리킨다(`RenderComponentRef` — `:97`, `CollisionComponentRef` — `LandscapeComponent.h:525`).
 2. **해상도와 단순·복잡 구분.** 복잡 충돌은 heightmap mip `CollisionMipLevel`, 단순 충돌은 `SimpleCollisionMipLevel`이다. `CollisionSizeQuads` = 그 mip의 subsection quad 수 × subsection 수, `CollisionScale` = `ComponentSizeQuads / CollisionSizeQuads`(`L/Private/LandscapeEdit.cpp:1730–1732`). 단순 충돌 배율 = `CollisionScale × CollisionSizeQuads / SimpleCollisionSizeQuads`(`L/Private/LandscapeCollision.cpp:385`). 단순·복잡은 채널이 아니라 **shape filter 표지**로 나뉜다: 단순 형상을 따로 만들지 않으면 heightfield 하나가 SimpleCollision·ComplexCollision 표지를 모두 갖고, 따로 만들면 복잡 형상은 Complex만, 단순 형상은 Simple만 갖는다(`LandscapeCollision.cpp:418–450`). 질의가 trace-complex인지, 시뮬레이션인지가 어느 형상을 볼지 정한다. Pawn·Visibility는 렌더 충돌 보기 대응일 뿐이다(`LandscapeRender.cpp:1607–1608`). 높이 표본은 그 mip의 높이다(`UpdateCollisionHeightData` — `LandscapeEdit.cpp:1515`).
-3. **칸 표지**(`ECollisionQuadFlags` — `…CollisionComponent.h:188–193`): 하위 6 bit = 물리 머티리얼 번호(`ComponentLayerInfos` 색인, 최대 63), 64 = 대각선 뒤집힘(옛 값), 128 = 충돌 없음(구멍).
+3. **칸 표지는 쓰지 않는다.** `ECollisionQuadFlags`(`…CollisionComponent.h:188–193` — 하위 6 bit 물리 머티리얼 번호, 64 대각선 뒤집힘, 128 구멍)는 5.8에서 선언만 있고 Landscape 모듈 어디서도 쓰지 않는다(개정 78 정정). 실제 데이터는 충돌 정점마다의 우세 layer 번호 `DominantLayerData`(255 = 없음)와 그 번호가 가리키는 `ComponentLayerInfos`(`…CollisionComponent.h:51–52`)이고, 칸 물리 머티리얼·구멍은 형상을 만들 때 그것으로 정한다(4).
 4. **우세 layer와 구멍**(`UpdateDominantLayerBuffer` — `LandscapeEdit.cpp:1831–1900`): 충돌 정점마다 weight가 가장 큰 칠 layer. `MinimumCollisionRelevanceWeight` × 255 미만 weight는 후보에서 뺀다(`:1881`, `:1891`). **구멍 layer는 weight 경쟁에 끼지 않는다**: 그 정점의 구멍 weight가 170(255 × 2/3)을 넘으면 다른 layer와 상관없이 구멍이 이긴다(`:1883–1889`). 칸의 물리 머티리얼·구멍은 **그 칸 왼쪽 위 정점**의 우세 layer로 정하고(마지막 행·열 정점은 칸을 갖지 않는다), 구멍이면 Chaos 재질 번호 255를 쓴다(`LandscapeCollision.cpp:1266–1279`). 그 밖은 그 layer의 `PhysMaterial`, 없으면 `DefaultPhysMaterial`이다.
 5. **질의 원천**(`EHeightfieldSource` — `:32–38`): None·Simple·Complex·Editor. Editor는 편집 중 최신 높이를 쓰는 에디터 전용 형상이다(`EditorHeightfieldGeometry` — `:117`).
 6. **높이 질의**(`ALandscapeProxy::GetHeightAtLocation` — `LandscapeCollision.cpp:2714–2733`): Actor 공간 좌표로 component를 찾고 그 충돌 형상에서 높이를 읽어 world Z로 돌린다. 물리 머티리얼 질의 `GetPhysicalMaterialAtLocation`(`:2735`). 형상 없으면 값 없음.
@@ -17,12 +17,12 @@
 
 ### 4.2 Rocks 구조
 
-- **`TerrainCollisionComponent`**(`PrimitiveComponent` 하위, World 모듈 물리 접점 사용): 2.5절 충돌 설정, `collisionSizeQuads`·`collisionScale`·`simpleCollisionSizeQuads`, 칸 표지 `uint8[collisionSizeQuads²]`(UE 3의 뜻 그대로 — 하위 6 bit 물리 머티리얼 번호, 128 구멍. 64는 UE에서도 옛 값이라 쓰지 않는다), 물리 머티리얼 표(`Array<SoftObjectRef<PhysicalMaterial>>`), 높이 `uint16[(collisionSizeQuads + 1)²]`, 단순 충돌 같은 쌍, `heightfieldGuid`, `cachedLocalBox`. 큰 배열은 리플렉션 필드가 아니라 쿠킹 bulk(TNR13)이고, 에디터에서는 병합 결과에서 만든다.
-- **물리 형상**: 물리 모듈의 heightfield 형상(PA07 — [물리 단계](../PhysicsModule/07a-StageDetailsPH1-PH3.ko.md) 표). 지형은 형상 데이터(높이 16 bit 정사각 격자, 칸 물리 머티리얼 번호, 칸 구멍)만 넘기고 Jolt를 모른다. Jolt 사상은 물리 어댑터 J7(`PhysicsJoltAdapter.ko.md` heightfield 항목)을 따른다: `mBitsPerSample` 16, 표본 수 블록 배수 올림은 가장자리 복제.
-- **단순·복잡 구분.** Rocks body 형상 원소의 질의 표지 `simpleQuery`·`complexQuery`(`BodyShapeElement.h:50·78–79`)로 사상한다: 단순 mip이 복잡 mip과 같으면 형상 하나에 두 표지를 모두, 다르면 복잡 형상은 `complexQuery`만, 단순 형상은 `simpleQuery`만 세운다(UE 2와 같다). Jolt 형상 두 개를 이 표지로 질의마다 거르는 것은 물리 요청 TNR8에 넣는다.
-- **칸 구멍(TND11).** UE는 칸 단위, Jolt는 표본 단위 구멍이다(어댑터 문서 "구멍(한계)"). 권장안은 Jolt를 Rocks patch로 고쳐 **칸 물리 머티리얼 번호의 예약 값(255)이 그 칸 두 삼각형을 뺀다**는 규칙을 더하는 것이다(UE Chaos도 재질 번호 255를 구멍으로 쓴다 — 어댑터 문서 `HeightField.cpp:83` 인용). 칸 표지 128(구멍)은 형상을 만들 때 재질 번호 255로 바뀐다. patch는 CastRay·CastShape·CollideShape와 삼각형 열거(내비 수집 — 4.5절)를 모두 덮어야 한다. 대안(구멍 칸 주변을 mesh 조각으로 대신)은 형상이 둘로 갈라져 질의·접촉 일관성이 나빠 버린다. 물리 세션 요청 TNR8.
+- **`TerrainCollisionComponent`**(`PrimitiveComponent` 하위, World 모듈 물리 접점 사용): `collisionSizeQuads`·`collisionScale`·`simpleCollisionSizeQuads`, 칠 layer info id 표 `componentLayerInfos`, 풀어 둔 칸 재질과 재질 표, 충돌 정점 높이 `uint16[(collisionSizeQuads + 1)²]`과 우세 layer `uint8[(collisionSizeQuads + 1)²]`(UE 3·4 — 칸 표지가 아니다), 단순 충돌 같은 쌍, `cachedLocalBox`. 큰 배열은 리플렉션 밖 데이터이고 에디터에서는 병합 결과에서 만든다(모두 리플렉션 밖 — 세부 4.6절, 게임은 쿠킹 bulk — TN12).
+- **물리 형상**: 물리 모듈의 heightfield 형상(PA07 — [물리 단계](../PhysicsModule/07a-StageDetailsPH1-PH3.ko.md) 표). 지형은 형상 데이터(높이 16 bit 정사각 격자, 칸 물리 머티리얼 번호, 칸 구멍)만 넘기고 Jolt를 모른다. Jolt 사상은 물리 어댑터 J7(`PhysicsJoltAdapter.ko.md` heightfield 항목)을 따른다: `mBitsPerSample` 16, 양자화 범위 uint16 전체 고정, 블록 배수 올림 표본은 Jolt가 충돌 없음으로 채운다(물리 모듈 [12장](../PhysicsModule/12-Heightfield.ko.md) PH13 — 개정 75).
+- **단순·복잡 구분.** Rocks body 형상 원소의 질의 표지 `simpleQuery`·`complexQuery`(`BodyShapeElement.h:50·78–79`)로 사상한다: 단순 mip이 복잡 mip과 같으면 형상 하나에 두 표지를 모두, 다르면 복잡 형상은 `complexQuery`만, 단순 형상은 `simpleQuery`만 세운다(UE 2와 같다). 원소 표지로 질의마다 거르는 것은 물리에 이미 있다(물리 모듈 7.1.29절 — Jolt 원소 user data bit, 개정 74 확인). TNR8은 heightfield 원소가 같은 표지를 받게만 하면 된다.
+- **칸 구멍(TND11).** UE는 칸 단위, Jolt는 표본 단위 구멍이다(어댑터 문서 "구멍(한계)"). Jolt를 Rocks patch로 고쳐 **칸 재질 번호의 예약 값(255)이 그 칸 두 삼각형을 뺀다**는 규칙을 더했다(UE Chaos도 재질 번호 255를 구멍으로 쓴다 — 어댑터 문서 `HeightField.cpp:83` 인용, 물리 PH13a). 우세 layer가 구멍 layer인 칸이 형상을 만들 때 재질 번호 255가 된다. patch는 CastRay·CastShape·CollideShape와 삼각형 열거(내비 수집 — 4.5절)를 모두 덮는다. 대안(구멍 칸 주변을 mesh 조각으로 대신)은 형상이 둘로 갈라져 질의·접촉 일관성이 나빠 버렸다.
 - **우세 layer.** UE 4 규칙 그대로다: 구멍 layer는 경쟁 밖에서 weight > 170이면 무조건 이기고, 칸 값은 왼쪽 위 정점의 우세 layer다.
-- **충돌 갱신.** 에디터 병합(5.4절)이 끝난 영역의 충돌 높이·칸 표지를 다시 계산하고 형상을 바꾼다. 편집 획 동안에는 UE `Editor` 원천처럼 최신 높이 형상 하나만 갱신하고 쿠킹 형상(단순·복잡)은 획이 끝난 뒤 다시 만든다(TND12).
+- **충돌 갱신.** 에디터 병합(5.4절)이 끝난 component의 충돌 높이·우세 layer를 다시 만들고 형상을 바꾼다(`PhysicsScene::ReplaceHeightfield` — 물리 PH13c). 에디터 전용 형상(UE `Editor` 원천)은 두지 않는다(TND12 — 붓 trace는 편집 높이와 직접 교차, TND14). 세부 4.6절.
 - **쿠킹.** `TerrainTools`가 충돌 형상을 물리 모듈 쿠킹 함수로 쿠킹해 레벨 패키지 쿠킹 bulk(TNR13)에 둔다. 서버·클라이언트 strip 표지는 쿠킹 프로필 종류(빌드 타깃 문서의 서버·클라이언트 프로필)로 판단한다.
 
 ### 4.3 물리 머티리얼
@@ -38,7 +38,7 @@
 | 함수 | 원천 | 결과 |
 | --- | --- | --- |
 | `TerrainProxy::GetHeightAtLocation(worldPos, source = Complex) → Optional<double>` | 충돌 형상(UE 6과 같다) | world Z. component·형상 없으면 비움 |
-| `TerrainProxy::GetPhysicalMaterialAtLocation(worldPos, source)` | 칸 표지 | 물리 머티리얼 또는 null |
+| `TerrainProxy::GetPhysicalMaterialAtLocation(worldPos, source)` | 충돌 데이터의 칸 재질(4.6절 5) | 물리 머티리얼 또는 null |
 | `TerrainWorldSubsystem::SampleHeight(terrainGuid, vertex)` | 병합 높이 배열(에디터 — TN2c2b) 또는 쿠킹 충돌 높이(게임 — TN3) | 정수 격자 높이(cm, 로컬) |
 | `TerrainWorldSubsystem::SampleHeightAt(terrainGuid, x, y)`·`SampleNormalAt` | 같음, 칸 삼각형 보간(대각선 (x, y)–(x + 1, y + 1) — 물리 U3) | 로컬 높이·world 법선 |
 | `TerrainWorldSubsystem::HeightAtLocation(terrainGuid, worldLocation)` | 같음 | 표면 점의 world Z |
@@ -77,3 +77,112 @@
 - `navigationGeometryGatheringMode`(Default·Instant·Lazy)는 UE와 같은 뜻으로 Navigation 수집 시점에 넘긴다(TNR7).
 - 편집으로 높이가 바뀌면 그 영역을 dirty 영역으로 알린다(Navigation NV4 `NavigationSystem` 접점).
 - `usedForNavigation`이 꺼지면 내지 않는다.
+
+### 4.6 TN3 세부(개정 78·79)
+
+TN3는 UE `ULandscapeHeightfieldCollisionComponent`(`L/Classes/LandscapeHeightfieldCollisionComponent.h`, `L/Private/LandscapeCollision.cpp`)와 그 데이터를 만드는 편집 경로(`L/Private/LandscapeEdit.cpp` `UpdateCollisionHeightData`·`UpdateCollisionLayerData`)를 들인다. 물리 형상은 물리 PH13(heightfield 원소·칸 구멍·`ReplaceHeightfield`)을 쓴다.
+
+**1. component.** `TerrainCollisionComponent`(Runtime `Terrain`, `PrimitiveComponent` 하위).
+
+- **리플렉션 필드는 `sectionBase`뿐이다.** UE는 크기·layer 표·bounds를 UPROPERTY로 두지만 데이터 갱신은 기록하지 않는다(`LandscapeEdit.cpp:1533` 주석 — 충돌 component를 새로 만드는 `RecreateCollisionComponent`만 `Proxy->Modify()`·`RF_Transactional`, `:1717`·`:1722`). Rocks에서는 병합 처리가 열린 Transaction 안(닫기 직전 처리 — 5.7절)에서도 돌기 때문에, 리플렉션 필드에 쓰면 기록되고 리플렉션 밖 데이터는 기록되지 않아 undo 뒤 둘이 어긋난다. 그래서 충돌 값은 모두 리플렉션 밖 데이터 하나에 둔다(개정 79 — 리뷰 M1).
+- **데이터** `TerrainCollisionData`(UE 에디터 전용 bulk `CollisionHeightData`·`DominantLayerData`와 UPROPERTY `CollisionSizeQuads`·`CollisionScale`·`SimpleCollisionSizeQuads`·`ComponentLayerInfos`·`CachedLocalBox`·`CookedPhysicalMaterials`에 해당):
+  - `collisionSizeQuads`·`collisionScale`(float — UE와 같다)·`simpleCollisionSizeQuads`(0 = 단순 형상을 따로 두지 않음).
+  - `cachedLocalBox`: 짝 `TerrainComponent`의 값을 그대로 넣는다(UE `LandscapeEdit.cpp:469`·`:1560`·`:1733`).
+  - `heights`: (`collisionSizeQuads` + 1)², 행 우선, 2.1절 부호.
+  - `componentLayerInfos`: 칠 layer info `AssetId` 목록(layer info는 soft 참조 에셋이다 — `TerrainWeightmapAllocation`·`TerrainPaintLayerSource`와 같다, 리뷰 B1).
+  - `dominantLayers`: `heights`와 같은 길이이거나 비움(칠 layer 없음). 값은 `componentLayerInfos` 번호이고 255는 우세 layer 없음이다.
+  - `simpleHeights`·`simpleDominantLayers`: (`simpleCollisionSizeQuads` + 1)², 단순 형상이 없으면 비움. `simpleDominantLayers`는 `dominantLayers`가 비면 함께 빈다(UE는 한 bulk에 이어 둔다).
+  - **풀어 둔 재질**(UE `CookedPhysicalMaterials`·`UsedChaosMaterials`에 해당, 리뷰 B2): `cellMaterials`(복잡 칸 `collisionSizeQuads`², 이어서 단순 칸 — 2의 규칙으로 정한 재질 표 번호, 255 = 구멍)와 재질 표 `materials`(항목마다 물리 재질 `AssetId` — 빈 id는 엔진 기본 — 와 그 `BodyMaterial` 값). body를 만들 때는 이 값만 읽는다. `BuildBodyGeometry`·`BuildTriangleMaterials`는 등록·재생성 중 불리는 const 경로라 에셋을 읽을 수 없기 때문이다(메시 component도 로드 때 값을 풀어 둔다 — `StaticMeshComponent.cpp:276–303`).
+- **데이터 넣기** `SetCollisionData(TerrainCollisionData&&)`:
+  - 검사(`InvalidArgument`, 값 그대로): `collisionSizeQuads` 1 이상이고 `collisionScale`이 양수 유한, `simpleCollisionSizeQuads`가 0이거나 `collisionSizeQuads`보다 작음, 배열 길이가 크기와 맞음, 우세 layer 값이 표 범위 안이거나 255, `componentLayerInfos` 254개 이하(255는 구멍 재질 번호로 예약되어 있다), `cellMaterials` 값이 `materials` 범위 안이거나 255, `materials` 255칸 이하.
+  - 넣은 뒤 물리에 반영한다(3). `ResetCollisionData()`는 비우고 body를 지운다.
+- **편집 원천 hook 짝** `WriteNativeEditData`·`ReadNativeEditData`(에디터 데이터 빌드 — `TerrainComponent`와 같은 용도: Undo 스냅샷·Tryout·Duplicate·레벨 저장 행).
+  - 형식 `TerrainCollisionDataFormat`은 판 번호 1이다. 손상은 `CorruptData`, 새 판은 `Unsupported`이고, 어느 경우든 데이터를 비운다. 0 byte는 데이터 없음이다.
+  - UE도 이 데이터를 저장하므로 여는 데 다시 만들지 않는다(재질 값이 낡았으면 5의 재질 갱신이 고친다).
+  - 게임 빌드는 TN12 쿠킹 데이터가 올 때까지 데이터가 없어 body가 없다.
+- **생성 기본**(UE 생성자 `LandscapeCollision.cpp:2496–2503`): profile `BlockAll`, overlap 사건 없음, 그림자 끔, Mobility Static, 내비 관여 켬, occluder 켬, cull distance volume 무시.
+- **등록.**
+  - 규칙은 `TerrainComponent`와 같다(2.2절 TN2b: 주인 proxy 검사, root 붙이기, 상대 transform 맞춤).
+  - 지형 색인에 충돌 칸 표 `TerrainInfo::FindCollisionComponent(key)`를 둔다(UE `XYtoCollisionComponentMap`). 같은 칸 두 번과 `componentSizeQuads` 배수가 아닌 `sectionBase`는 거부하고 Error를 남긴다.
+  - 짝은 같은 칸 키의 `TerrainComponent`다. UE는 서로 참조(`RenderComponentRef`·`CollisionComponentRef`)를 저장하지만, Rocks는 색인으로 찾는다(복제·Tryout에서 참조를 고칠 일이 없다).
+- **주인 값.** proxy의 충돌 공유 속성(2.5절) 가운데 component 값인 것을 `TerrainSharedCollisionSettings`로 묶어 렌더 값(TN2b)과 같은 때(등록, proxy 편집·편집 취소·undo·redo 뒤)에 넣는다:
+  - `bodyCollision`(`BodyCollisionDefaults` — profile·충돌 켬·object type·응답, UE `Proxy->BodyInstance`에서 읽는 값 — `LandscapeCollision.cpp:320–352`)은 `UseExternalCollision`으로 넣는다.
+  - `generateOverlapEvents`는 `SetGenerateOverlapEvents`로 넣고, 값이 바뀌었으면 `UpdateOverlaps`를 부른다. UE는 이 값이 바뀌면 충돌 component를 다시 만들어 등록이 겹침을 다시 구하므로 같은 결과다(Rocks setter는 값만 바꾼다 — 리뷰 m4).
+  - 데이터를 만들 때 쓰는 값(`defaultPhysicalMaterial` — `SoftObjectRef<PhysicalMaterial>`, `collisionMipLevel`·`simpleCollisionMipLevel`)은 넣지 않는다. 바뀌면 5의 Collision 예약을 낸다.
+
+**2. body 형상**(`BuildBodyGeometry`·`BuildTriangleMaterials` — UE `OnCreatePhysicsState` `:363–540`, `ResolveMaterials` `:1259–1301`).
+
+- 데이터가 없으면 원소가 없다(body 없음).
+- **복잡 원소**:
+  - 표본 수 N = `collisionSizeQuads` + 1, `sampleScale` = (`collisionScale`, `collisionScale`, 1/128), 칸 재질은 `cellMaterials` 앞부분.
+  - 질의 역할: `complexQuery` 참, `simpleQuery` = (`simpleCollisionSizeQuads` == 0)(UE `:418–450`).
+- **단순 원소**(`simpleCollisionSizeQuads` > 0):
+  - N = `simpleCollisionSizeQuads` + 1, 표본 간격 = `collisionScale` × `collisionSizeQuads` / `simpleCollisionSizeQuads`(UE `:385`), 칸 재질은 `cellMaterials` 뒷부분.
+  - `simpleQuery`만 켠다.
+- **`BuildTriangleMaterials`**는 `materials`의 `BodyMaterial` 값을 그대로 낸다. body override 재질(`bodySettings.physMaterialOverride`)이 있어도 칸 재질 표는 그대로다. UE는 지형 칸 재질에 override를 쓰지 않는다(`SetMaterials` `:425`·`:447` — 리뷰 m6). 기반 규칙(override면 표를 비움)과 다르므로 재정의에서 밝힌다.
+- **칸 재질 정하기**(데이터를 만들 때 — 4). 두 원소가 재질 표 하나를 나눠 쓴다. 복잡 다음 단순 순서로 칸을 행 우선으로 훑는다. 칸 값은 왼쪽 위 정점의 우세 layer d로 정한다:
+  - d가 구멍 layer(`componentLayerInfos[d]` == `EngineTerrainHoleLayerId`)면 `HeightfieldHoleMaterial`(255)이다.
+  - 아니면 재질은 그 layer info의 `physicalMaterial`이다. 없거나 d = 255이거나 우세 layer가 비었으면 proxy `defaultPhysicalMaterial`, 그것도 없으면 엔진 기본(빈 id)이다.
+  - 칸 번호는 재질 id를 표에 처음 나온 순서로 더한 번호다(UE `AddUnique`).
+- **거울 scale.** Rocks는 높이와 칸 재질을 모두 그대로 넣고 음수 scale은 물리 형상 scale이 받는다(물리 12.2절 — 거울 scale 시험). UE는 Chaos에 거울 부호를 넘기면서(`:411`·`:465` — 단순 형상 `:443`은 넘기지 않는다) 재질 열만 뒤집는다(`bIsMirrored` `:1245`·`:1266`, 높이는 `:1319`에서 그대로). 옛 처리가 남은 불일치라(물리 12.1절) 따르지 않는다. 거울 지형에서는 칸 재질이 UE와 열 방향으로 다르다(리뷰 m2).
+- **UE 에디터 전용 형상**(`EditorHeightfieldGeometry` — 비게임 World의 Visibility 채널 전용, 구멍 없음)은 두지 않는다(TND12·TND14).
+
+**3. 물리 반영**(`SetCollisionData`).
+
+- 등록돼 있고 body가 있으며 원소 구성(원소 수·각 N)이 같고 에디터 데이터 빌드이면, 바뀐 원소만 `PhysicsScene::ReplaceHeightfield`로 바꾼다(물리 PH13c — 정적 body 재생성 없음, 잠든 body를 깨우지 않음). 재질 표가 바뀌었으면 `RefreshBodyContactMaterial`(protected — 삼각형 재질 표를 다시 넣는다)을 부른다. `ReplaceHeightfield`는 Release에서 `Unsupported`라(`PhysicsScene.h:151–154`) 이 길은 에디터 데이터 빌드 전용이다.
+- 그 밖(원소 구성이 다름·body 없음·다른 빌드)은 `Component::RecreateSystemStateNow(SystemStateKind::Physics)`로 물리 상태를 다시 만든다.
+- 반영 뒤 `UpdateOverlaps`와 내비 알림(`NotifyNavigationDataChanged`)을 부른다(`UpdateBodyGeometry`와 같은 뒤처리).
+- 실패는 Warning `BodyShapeUpdateFailed`를 남긴다. 이전 형상은 두되 데이터는 새 값이다. 다음 반영이 다시 맞춘다.
+
+**4. 데이터 만들기**(`TerrainTools` `TerrainCollisionBuild` — UE `LandscapeEdit.cpp:1476–1990`).
+
+- **원천.** 새 접점 `TerrainCollisionSource`(에디터 데이터 빌드, `TerrainPaintLayerSource`와 같은 수명·스레드 규칙 — 리뷰 B2·B3):
+  - `FindLayer(layerInfo, out)` → `TerrainCollisionLayer`(`minimumCollisionRelevanceWeight`, `physicalMaterial` `AssetId`).
+  - `FindBodyMaterial(physicalMaterial, out)` → `BodyMaterial`(에디터는 에셋을 불러 `ReadPhysicalBodyMaterial`, 시험은 표).
+  - 에디터 구현은 `TerrainEditor`가 칠 layer 원천과 같은 에셋 길로 둔다. 실패는 그 component 충돌을 그대로 두고 Error와 예약 되돌림이다(weight 원천 실패와 같다). 단, 물리 재질 읽기 실패는 그 항목만 기본 재질과 Warning `PhysMaterialUnresolved`다(메시 슬롯과 같다).
+- **mip.** clamp(`collisionMipLevel`, 0, CeilLogTwo(SSQ + 1) − 1)다(UE `:5389–5390`). 단순 mip도 같다. UE는 저장 값 자체를 clamp하지만(`:6735–6741`) Rocks는 저장 값을 두고 쓸 때 clamp한다(결과는 같다, 크기 셋이 바뀌어도 사용자 값이 남는다 — 리뷰 m8). 단순 형상은 단순 mip > 복잡 mip일 때만 둔다.
+- **크기**(UE `FCollisionSize` `:1476–1482`): subsection 정점 수 = (SSQ + 1) >> mip, `collisionSizeQuads` = NS × (그 값 − 1), `collisionScale` = CSQ / `collisionSizeQuads`(float).
+- **높이**(`UpdateCollisionHeightBuffer` `:1757–1829`):
+  - 병합 높이·법선으로 heightmap mip 사슬을 만든다(`TerrainRenderData::BuildHeightmapMips` — 렌더 데이터와 같은 사슬).
+  - mip의 texel (subX × subVerts + vx, subY × subVerts + vy)를 충돌 정점 (subX × (subVerts − 1) + vx, …)에 R << 8 | G로 넣는다.
+  - subsection은 행 우선 순서이고 공유 경계는 뒤 subsection이 덮는다(UE 반복 순서). mip 0은 병합 높이와 같다.
+- **우세 layer**(`UpdateCollisionLayerData`·`UpdateDominantLayerBuffer` `:1831–1908`):
+  - 후보는 component `weightmapLayerAllocations` 순서의 layer 가운데 layer info가 있는 것이고, 그 순서가 `componentLayerInfos`가 된다.
+  - 후보마다 병합 weight 평면을 texel 배치에 넣고 `TerrainRenderData::GenerateMips(Weightmap)`로 같은 mip을 만들어 읽는다(weightmap channel의 mip과 같다).
+  - 정점마다 우세 = 255, weight = 0에서 시작해 후보를 차례로 본다:
+    - 구멍 layer는 weight > 170(`TerrainHoleWeightThreshold`)이면 무조건 이긴다.
+    - 다른 layer는 weight > 지금 우세 weight이고 weight ≥ uint8(`minimumCollisionRelevanceWeight` × 255)(버림)이면 이긴다. 같은 weight면 앞 layer가 남는다.
+  - 후보가 없으면 표와 우세 layer를 모두 비운다.
+- 단순 데이터는 단순 mip으로 같게 만든다. 칸 재질·재질 표는 2의 규칙으로 정하고 `FindBodyMaterial`로 값을 푼다.
+- 입력 오류(크기 불일치·평면 길이)는 `InvalidArgument`다.
+
+**5. 갱신 시점**(`TerrainTools`·`TerrainEditor`).
+
+- **만들기.** `TerrainCreate`가 component마다 같은 proxy에 충돌 component 짝을 더한다(spawn prepare 안). 데이터는 첫 병합이 채운다.
+- **병합.** `TerrainWorldMerge::Process`(인자에 `TerrainCollisionSource` 추가)는 Heightmap·Weightmap·Collision 예약을 처리한 component마다 충돌 데이터를 다시 만들어 지금 데이터와 다르면(재질 표 값 포함 — 리뷰 M2) 짝에 넣는다.
+  - 높이를 미룬 component(`deferFieldWrites` — Heightmap 예약을 되돌린 것)는 충돌도 미룬다. 그래서 획 중 경계 값이 바뀌는 component의 충돌은 미룬 처리(놓은 뒤)에 따라온다. UE도 획 중(`Update_Heightmap_Editing`)에는 에디터 형상만 고치고 쓰는 형상은 획 끝(`All_Modes` → `RecreateCollision`)에 다시 만든다.
+  - 짝이 없으면 Warning을 남기고 건너뛴다. 병합은 데이터 처리라 구조 변경(component 더하기)을 하지 않는다 — 구조 변경은 기록되는 단계여야 한다(리뷰 M3). 짝째 더하기는 만들기와 component 추가 도구(TN7)가, 짝째 지우기는 component 삭제 도구(TN6·TN7)가 한다(리뷰 m9). legacy 레벨(TN3 전에 만든 짝 없는 지형)은 고려하지 않는다.
+- **새 예약 종류 `TerrainMergeKind::Collision`(4).** 높이·weight 병합 없이 충돌만 다시 만든다.
+  - `TerrainProxy::AfterEdit`·`AfterUndo`(에디터 데이터 빌드)가 `collisionMipLevel`·`simpleCollisionMipLevel`·`defaultPhysicalMaterial` 값이 바뀐 것을 보면 그 proxy의 component 전체에 예약한다(UE `RecreateCollisionComponents` `:6092–6104`, `ChangedPhysMaterial` `:6088–6090`·`:6255`). 진행 중 미리보기 편집은 예약하지 않는다(UE `Interactive` 제외). 바뀜은 proxy가 마지막으로 예약한 값과 비교한다.
+  - layer info 변경(`physicalMaterial`·`minimumCollisionRelevanceWeight`)은 이미 그 layer를 쓰는 지형의 weight 전체 병합을 예약하므로(`ReservePaintLayersChanged` — 5.7절 TN2d4c3) 충돌도 다시 만든다. 재질만 바뀌어도 재질 표 비교가 잡는다.
+  - 물리 재질 에셋 변경: 같은 패키지 변경 알림(셸 `packagesChanged`)에서, 바뀐 패키지가 어느 충돌 component의 `materials`에 있으면 그 지형에 Collision 전체 예약을 한다(`ReservePhysicalMaterialsChanged` — UE는 물리 재질 값이 Chaos 재질 handle로 공유되어 바로 반영된다).
+- **기록하지 않음.** 충돌 데이터는 Transaction이 기록하지 않는다(UE 데이터 갱신도 기록하지 않는다 — 1). undo·redo 뒤 병합 처리(TN2d4)가 다시 만든다. 기록되는 리플렉션 필드는 `sectionBase`뿐이라 어긋남이 없다.
+- **열기 검사**(`CheckOpenedTerrains` — TN2e). 짝 없는 component는 Warning을 남긴다. 데이터가 없거나 크기가 지금 proxy mip과 다른 짝은 Collision 예약을 한다.
+- **TND12(개정 78 정정).** Rocks에는 편집 중 형상이 따로 없다. 병합이 충돌을 다시 만들 때 쓰는 형상을 `ReplaceHeightfield`로 바꾼다(미룬 component는 미룬 처리 때). 붓 trace는 편집 높이와 직접 교차하므로(TND14) 형상 갱신을 기다리지 않는다. 획 중 갱신이 느린지는 TN7 도구에서 재고, 느리면 UE `Update_*_Editing_NoCollision`처럼 획 중 미루기 표지를 그때 더한다.
+- **들이지 않는 것.** `bBakeMaterialPositionOffsetIntoCollision`(머티리얼 WPO를 충돌에 굽기)과 렌더 물리 머티리얼(`PhysicalMaterialRenderData` — TN15)은 이 단계 밖이다.
+
+**6. 질의**(TN3d — 4.4절 표의 둘, UE `ALandscapeProxy::GetHeightAtLocation`·`GetPhysicalMaterialAtLocation` `:2714–2760`, `ULandscapeHeightfieldCollisionComponent::GetHeight`·`GetPhysicalMaterial` `:2528–2600`).
+
+- 원천 enum `TerrainHeightfieldSource`는 None·Simple·Complex다(Editor는 없다 — 2). Simple인데 단순 형상이 따로 없으면 값이 없다(UE와 같다 — 단순 형상 포인터가 null).
+- **component 찾기.** world 점을 frame 역변환해 칸 키(floor(x / CSQ), floor(y / CSQ))의 충돌 component를 고른다. 없거나 데이터가 없으면 값이 없다.
+- **`GetHeightAtLocation(location, source = Complex) → Optional<double>`.**
+  - component 로컬 (x, y)를 원소 격자 좌표(÷ 표본 간격)로 바꾸고 격자 안으로 clamp한다(Chaos `FlatGrid.Clamp`).
+  - 그 원소 높이를 칸 삼각형 보간한다. 대각선과 식은 `TerrainHeightQuery::SampleHeightAt`과 같다(4.4절 TN1f). 구멍 칸도 값을 준다.
+  - 로컬 높이((h − 32768) / 128)를 component transform으로 world Z로 바꾼다. UE도 형상 scale(`SetScale(… LANDSCAPE_ZSCALE …)` `:388`·`:411`)과 `GetPointsScaled`(Chaos `HeightField.cpp:921–937`)로 같은 world Z를 준다.
+  - UE와 다른 점 하나: UE는 격자 좌표에 component 로컬 좌표를 그대로 넣어 mip > 0이면 `collisionScale`만큼 어긋난다(물리 재질 질의도 같다). Rocks는 표본 간격으로 나눈다. 그래서 mip 0 복잡 원천은 TN2c2b `HeightAtLocation`과 같은 값이다(리뷰 m1).
+- **`GetPhysicalMaterialAtLocation(location, source) → Optional<AssetId>`.**
+  - 같은 칸(clamp)의 재질 번호다. 구멍·표 밖이면 값이 없다.
+  - 값은 표의 물리 재질 에셋 id다. 빈 id는 엔진 기본 재질이다(UE `GEngine->DefaultPhysMaterial`).
+- 게임 빌드의 원천(쿠킹 충돌)과 `TerrainWorldSubsystem::SampleHeight`의 게임 원천은 TN12다.
+
+**7. 시험.** 12.1절 충돌 행.

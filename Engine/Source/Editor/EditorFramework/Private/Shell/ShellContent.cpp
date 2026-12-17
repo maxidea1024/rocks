@@ -1,5 +1,6 @@
 #include "ShellContent.h"
 
+#include "ShellStatusBar.h"
 #include "ToolPartsGallery.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
@@ -12,11 +13,8 @@
 #include <ToolElements/Logs/OutputLog.h>
 #include <UiCore/Brush.h>
 #include <UiCore/Styles/CoreStyles.h>
-#include <UiCore/Styles/MenuStyle.h>
 #include <UiFramework/Layout/Frame.h>
-#include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/Overlay.h>
-#include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Notifications/NotificationList.h>
 
@@ -28,15 +26,9 @@ namespace {
 constexpr int32 ShellContentLayer = 0;
 constexpr int32 ShellNotificationLayer = 1;
 // 독 영역 칸 Overlay 층이다(독 영역 위에 서랍 몸체 — 20.10절 STD158).
-constexpr int32 ShellAreaLayer = 0;
-constexpr int32 ShellDrawerLayer = 1;
-// 서랍 단추 줄과 상태 글 사이 간격이다.
-constexpr float StatusBarDrawerGap = 8.0f;
-// 진행 펼침 목록의 작업 사이 간격이다(UE SStatusBarProgressArea 목록 줄 사이 여백).
-constexpr float StatusBarProgressListRowSpacing = 8.0f;
-
-// 상태 표시줄 글과 빈 패널 안내다.
-constexpr TextLiteral StatusReadyText = Loc("Shell.Status.Ready", "Ready");
+constexpr int32 ShellAreaLayer = ShellDrawerCellContentLayer;
+constexpr int32 ShellDrawerLayer = ShellDrawerCellDrawerLayer;
+// 빈 패널 안내다.
 constexpr TextLiteral OutputLogNameText = Loc("Shell.Panel.OutputLog.Name", "Output Log");
 constexpr TextLiteral OutputLogUnavailableText =
     Loc("Shell.Panel.OutputLog.Unavailable", "Log output is not available in this run.");
@@ -49,19 +41,6 @@ constexpr TextLiteral ToolPartsHintText =
     Loc("Shell.Panel.ToolParts.Hint", "The tool parts gallery will appear here.");
 constexpr TextLiteral ToolPartsPageFailedText =
     Loc("Shell.Panel.ToolParts.PageFailed", "The page could not be built.");
-
-// StrataStyle 값을 찾는다(부모 EditorStyle까지). 없으면 계약 위반이라 Error와 NotFound다.
-template <typename T>
-Result<T> FindShellStyle(const ShellResources& resources, StringView key) noexcept {
-    const T* found = resources.styles.FindStyle<T>(resources.strata, key);
-    if (!found) {
-        Log::Error(LogEditorFramework, "Shell style '{Key}' is missing from {Set}", key,
-                   StrataStyleName);
-        return Result<T>::Failure(ErrorCode::NotFound);
-    }
-
-    return Result<T>::Success(*found);
-}
 
 // content를 여백 Frame에 담는다.
 Result<SharedPtr<ui::Frame>> MakeFrame(Allocator& allocator, SharedPtr<ui::Element> content,
@@ -200,29 +179,7 @@ Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFac
         return Result<ShellContent>::Failure(area.Error());
     }
 
-    auto statusBrush =
-        FindShellStyle<ui::StyleBrush>(resources, StrataStyleKeys::StatusBarBackground);
-    auto statusPadding = FindShellStyle<Vec4>(resources, StrataStyleKeys::StatusBarPadding);
-    if (!statusBrush || !statusPadding) {
-        return Result<ShellContent>::Failure(ErrorCode::NotFound);
-    }
-
-    auto progressWidth = FindShellStyle<float>(resources, StrataStyleKeys::StatusBarProgressWidth);
-    auto progressBarHeight =
-        FindShellStyle<float>(resources, StrataStyleKeys::StatusBarProgressBarHeight);
-    auto progressSpacing =
-        FindShellStyle<float>(resources, StrataStyleKeys::StatusBarProgressSpacing);
-    if (!progressWidth || !progressBarHeight || !progressSpacing) {
-        return Result<ShellContent>::Failure(ErrorCode::NotFound);
-    }
-
-    // 상태 표시줄 한 줄: 왼쪽 상태 글, 오른쪽 진행 영역(28장 STD100 — 보일 작업이 없으면 접힌다).
-    auto statusLabel = makeLabel.Execute(StatusReadyText, ui::FontStyle{});
-    if (!statusLabel) {
-        return Result<ShellContent>::Failure(statusLabel.Error());
-    }
-
-    // 펼침 목록은 메뉴 패널 모양을 따른다(UE 진행 펼침 목록도 메뉴 바탕 — 28.5절 4).
+    // 진행 창 모양이다(28장 STD102).
     auto windowBackground =
         FindShellStyle<ui::StyleBrush>(resources, StrataStyleKeys::ProgressWindowBackground);
     auto windowWidth = FindShellStyle<float>(resources, StrataStyleKeys::ProgressWindowWidth);
@@ -242,78 +199,21 @@ Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFac
                             .width = windowWidth.Value(),
                             .mainBarHeight = windowMainBar.Value(),
                             .secondaryBarHeight = windowSecondaryBar.Value()};
-    auto menuStyle = FindShellStyle<ui::MenuStyle>(resources, ui::MenuStyleName);
-    if (!menuStyle) {
-        return Result<ShellContent>::Failure(menuStyle.Error());
-    }
-
-    auto progress = SharedPtr<StatusBarProgressArea>::TryMake(allocator, allocator, shaper);
-    if (!progress) {
-        return Result<ShellContent>::Failure(progress.Error());
-    }
-
-    const StatusBarProgressListStyle listStyle{.background = menuStyle.Value().background,
-                                               .padding = menuStyle.Value().panelPadding,
-                                               .width = progressWidth.Value(),
-                                               .barHeight = progressBarHeight.Value(),
-                                               .rowSpacing = StatusBarProgressListRowSpacing};
-    if (auto built = progress.Value()->Build({.width = progressWidth.Value(),
-                                              .barHeight = progressBarHeight.Value(),
-                                              .spacing = progressSpacing.Value()},
-                                             listStyle, ProgressCancelText);
-        !built) {
-        return Result<ShellContent>::Failure(built.Error());
-    }
-
-    auto statusRow = SharedPtr<ui::HorizontalStack>::TryMake(allocator, allocator);
+    // 상태 표시줄 한 줄이다(왼쪽 서랍 단추 줄 — 서랍 몸체는 아래 독 영역 칸 위에 겹친다).
     auto drawers =
         SharedPtr<ui::DrawerBar>::TryMake(allocator, allocator, shaper, ui::DefaultDrawerStyle());
-    auto statusToolBar = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
-    if (!statusRow || !drawers || !statusToolBar) {
-        return Result<ShellContent>::Failure(!statusRow ? statusRow.Error()
-                                             : !drawers ? drawers.Error()
-                                                        : statusToolBar.Error());
+    if (!drawers) {
+        return Result<ShellContent>::Failure(drawers.Error());
     }
 
-    // 왼쪽 서랍 단추 줄(UE 상태 표시줄 Content Drawer·Output Log), 상태 글, 도구 막대, 오른쪽 진행
-    // 영역이다.
-    Result<void> rowAdded = statusRow.Value()->TryAddSlot(
-        drawers.Value(), ui::StackSlot{.alignment = ui::StackAlignment::Center});
-    if (rowAdded) {
-        rowAdded = statusRow.Value()->TryAddSlot(
-            statusLabel.Value(), ui::StackSlot{.rule = ui::StackSizeRule::Fill,
-                                               .weight = 1.0f,
-                                               .before = StatusBarDrawerGap,
-                                               .alignment = ui::StackAlignment::Center});
-    }
-
-    if (rowAdded) {
-        rowAdded = statusRow.Value()->TryAddSlot(
-            statusToolBar.Value(), ui::StackSlot{.alignment = ui::StackAlignment::Center});
-    }
-
-    if (rowAdded) {
-        rowAdded = statusRow.Value()->TryAddSlot(progress.Value()->Root(), ui::Auto);
-    }
-
-    if (!rowAdded) {
-        return Result<ShellContent>::Failure(rowAdded.Error());
-    }
-
-    auto status = MakeFrame(allocator, statusRow.Value(), NoBrush(), statusPadding.Value());
+    auto status = BuildShellStatusBar(allocator, makeLabel, resources, shaper, drawers.Value());
     if (!status) {
         return Result<ShellContent>::Failure(status.Error());
     }
 
-    content.statusText = statusLabel.Value();
-    content.statusToolBar = statusToolBar.Value();
-    content.progress = progress.Value();
-
-    // 테마를 따르는 바탕이다(테마가 바뀌면 다시 풀린다).
-    if (auto styled = status.Value()->SetStyleBrush(statusBrush.Value()); !styled) {
-        return Result<ShellContent>::Failure(styled.Error());
-    }
-
+    content.statusText = status.Value().statusText;
+    content.statusToolBar = status.Value().toolBar;
+    content.progress = status.Value().progress;
     auto stack = SharedPtr<ui::VerticalStack>::TryMake(allocator, allocator);
     if (!stack) {
         return Result<ShellContent>::Failure(stack.Error());
@@ -340,7 +240,7 @@ Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFac
     }
 
     if (added) {
-        added = stack.Value()->TryAddSlot(status.Value(), ui::Auto);
+        added = stack.Value()->TryAddSlot(status.Value().root, ui::Auto);
     }
 
     if (!added) {
@@ -370,7 +270,7 @@ Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFac
     content.toolBar = toolBar.Value();
     content.area = area.Value();
     content.drawers = drawers.Value();
-    content.statusBar = status.Value();
+    content.statusBar = status.Value().root;
     content.notifications = notifications.Value();
     content.root = overlay.Value();
     return Result<ShellContent>::Success(Move(content));

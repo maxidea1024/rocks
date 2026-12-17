@@ -36,6 +36,19 @@ constexpr double SceneCsSkySpaceDarkeningAgreement = 0.25;
 // sky light capture view의 근평면(cm — 렌더러 SkyLightCaptureNearPlane, ray march에는 쓰이지
 // 않는다)이다.
 constexpr double SceneCsSkyCaptureNearPlane = 5.0;
+// sky AO 맵 공간 대조 허용이다(렌더러와 같은 double 식 — 반올림만 덮는다): 스칼라·방향과 기준점
+// cm다.
+constexpr double SceneCsSkyAoSpaceTolerance = 1.0e-9;
+constexpr double SceneCsSkyAoSpaceToleranceCm = 1.0e-3;
+// sky AO 최종 맵의 CPU 원뿔 필터 대조 허용이다: 상대 2%에 채널별 절대(앞 깊이 km, 평균 소멸,
+// 광학 깊이)를 더한다. 하드웨어 bilinear(8비트 subtexel)·fp16 저장이 반공간 경계를 지나는 표본의
+// 값을 조금 옮긴다.
+constexpr double SceneCsSkyAoFilterRelative = 0.02;
+constexpr double SceneCsSkyAoFilterDepthKm = 0.05;
+constexpr double SceneCsSkyAoFilterExtinction = 1.0e-3;
+constexpr double SceneCsSkyAoFilterOpticalDepth = 0.02;
+// sky AO run 가운데 대기 안 run 수다(세기 1·세기 0·컴포넌트 끔·CVar 끔 — 뒤 둘은 대기 밖 run).
+constexpr rocks::uint32 SceneCsSkyAoInsideRunCount = 4;
 
 // 구름 그림자 표본 문맥이다: readback 최종 맵 texel과 크기, view 카메라 기준 translated → 광원
 // clip, far km, 맵을 만든 대기 광원 번호와 그 광원의 대기 강도, 그리고 표본 값이다: bounded가
@@ -247,16 +260,17 @@ SceneCsSkyPixelResult SceneCsSkyPixels(
     return result;
 }
 
-// sky light 실시간 capture(44.5d절 VC4b5b)의 대조다: 구름 없는 첫 프레임·구름 넣은 마지막 프레임의
-// convolved cube mip 0 입체각 가중 휘도 합의 감소가 CPU capture mip 0(readback 맵 정확 표본 —
-// capture 위치 기준 translated) 합의 감소 ±25% 안이고 CPU 감소가 0.5%를 넘는다. convolved mip 0은
-// 좁은 GGX 필터라 합이 capture 합과 거의 같고, 두 프레임이 같은 필터를 지나므로 비로 본다.
+// sky light 실시간 capture(44.5d절 VC4b5b·44.5e절 VC5b)의 대조다: 구름 없는 첫 프레임·구름 넣은
+// 마지막 프레임의 convolved cube mip 0 입체각 가중 휘도 합의 감소가 CPU capture mip 0(sampler —
+// readback 맵 정확 표본, capture 위치 기준 translated) 합의 감소 ±25% 안이고 CPU 감소가 0.5%를
+// 넘는다. convolved mip 0은 좁은 GGX 필터라 합이 capture 합과 거의 같고, 두 프레임이 같은 필터를
+// 지나므로 비로 본다. label은 출력 머리, message는 check 문구다.
 void SceneCsSkyCaptureDarkening(
-    const VolumetricCloudSceneReadback& run,
+    const char* label, const char* message, const VolumetricCloudSceneReadback& run,
     const rocks::render::RenderSkyAtmosphereDesc& atmosphere,
     const rocks::render::SkyAtmosphereLight (&lights)[rocks::render::RenderAtmosphereLightCount],
-    const rocks::render::SkyAtmosphereLuts& luts, SceneCsSkySampler context,
-    VolumetricCloudSceneCheck check) noexcept {
+    const rocks::render::SkyAtmosphereLuts& luts,
+    const rocks::render::SkyCloudShadowSampler& sampler, VolumetricCloudSceneCheck check) noexcept {
     const rocks::uint32 size = run.skyCaptureSize;
     const rocks::usize bytes =
         rocks::usize{rocks::render::CubeFaceCount} * size * size * SceneCsSkyTexelBytes;
@@ -267,14 +281,9 @@ void SceneCsSkyCaptureDarkening(
         return;
     }
 
-    const rocks::Vec3d capturePosition = VolumetricCloudSceneSkyLight().capturePosition;
+    const rocks::Vec3d capturePosition = VolumetricCloudSceneSkyLight(run.mode).capturePosition;
     const rocks::render::SkyAtmosphereViewData view = rocks::render::ComputeSkyAtmosphereViewData(
         atmosphere, capturePosition, rocks::Vec3d(1.0, 0.0, 0.0), SceneCsSkyCaptureNearPlane);
-    context.translatedToClip =
-        rocks::render::VolumetricCloudShadowTranslatedToClip(run.shadowSpace, capturePosition);
-    rocks::render::SkyCloudShadowSampler sampler;
-    sampler.function = &SceneCsSkyCloudShadow;
-    sampler.context = &context;
     double clearSum = 0.0;
     double cloudedSum = 0.0;
     double cpuPlainSum = 0.0;
@@ -309,12 +318,320 @@ void SceneCsSkyCaptureDarkening(
 
     const double cpuDarkening = cpuPlainSum > 0.0 ? 1.0 - cpuShadowSum / cpuPlainSum : 0.0;
     const double gpuDarkening = clearSum > 0.0 ? 1.0 - cloudedSum / clearSum : 0.0;
-    printf("    scene CS sky light capture darkening: GPU %g, CPU %g\n", gpuDarkening,
+    printf("    scene CS sky %s light capture darkening: GPU %g, CPU %g\n", label, gpuDarkening,
            cpuDarkening);
     check(cpuDarkening > SceneCsSkySpaceMinimumDarkening &&
               rocks::math::Abs(gpuDarkening - cpuDarkening) <=
                   SceneCsSkySpaceDarkeningAgreement * cpuDarkening,
-          "scene CS sky light real-time capture is darkened by the cloud shadow");
+          message);
+}
+
+// sky AO 표본 문맥이다(44.5e절 VC5b): readback 최종 sky AO 맵 texel과 크기, 표본 위치 기준
+// translated → 맵 clip, far km, 그리고 표본 값이다: bounded가 거짓이면 정확한 값
+// (SampleVolumetricCloudShadow), 참이면 bound 쪽 하드웨어 정밀도 끝
+// (SampleVolumetricCloudShadowBound)이다.
+struct SceneCsSkyAoSampler {
+    rocks::Span<const rocks::render::VolumetricCloudShadowTexel> texels;
+    rocks::IntVec2 size;
+    rocks::Mat4d translatedToClip;
+    double farDepthKm = 0.0;
+    bool bounded = false;
+    rocks::render::VolumetricCloudShadowBound bound =
+        rocks::render::VolumetricCloudShadowBound::Lower;
+};
+
+// 셰이더 SampleCloudSkyAoTransmittance와 같은 식이다: saturate(exp(−광학 깊이))다(세기는 추적할 때
+// 맵 광학 깊이에 들었다).
+double SceneCsSkyAo(const rocks::Vec3d& translatedCm, const void* context) noexcept {
+    const SceneCsSkyAoSampler& sampler = *static_cast<const SceneCsSkyAoSampler*>(context);
+    return sampler.bounded ? rocks::render::SampleVolumetricCloudShadowBound(
+                                 sampler.texels, sampler.size, sampler.translatedToClip,
+                                 sampler.farDepthKm, translatedCm, sampler.bound)
+                           : rocks::render::SampleVolumetricCloudShadow(
+                                 sampler.texels, sampler.size, sampler.translatedToClip,
+                                 sampler.farDepthKm, translatedCm, nullptr);
+}
+
+// sky AO만 표본하는 대기 표본기다(sky AO run의 해는 구름 그림자 맵을 만들지 않는다).
+rocks::render::SkyCloudShadowSampler
+SceneCsSkyAoSamplerOf(const SceneCsSkyAoSampler& context) noexcept {
+    rocks::render::SkyCloudShadowSampler sampler;
+    sampler.context = &context;
+    sampler.skyAo = &SceneCsSkyAo;
+    return sampler;
+}
+
+bool SceneCsSkySameBytes(const rocks::Array<rocks::uint8>& left,
+                         const rocks::Array<rocks::uint8>& right) noexcept {
+    return left.Size() == right.Size() &&
+           (left.Size() == 0 || memcmp(left.Data(), right.Data(), left.Size()) == 0);
+}
+
+// (2) 렌더러 맵 공간이 따로 구한 공간과 같은가다(같은 double 식이라 허용은 반올림만 덮는다).
+bool SceneCsSkyAoSameSpace(const rocks::render::VolumetricCloudShadowMap& actual,
+                           const rocks::render::VolumetricCloudShadowMap& expected) noexcept {
+    return actual.resolution == expected.resolution &&
+           actual.tracingResolution == expected.tracingResolution &&
+           actual.tracingScale == expected.tracingScale &&
+           actual.tracingOffset == expected.tracingOffset &&
+           rocks::math::Abs(actual.strength - expected.strength) <= SceneCsSkyAoSpaceTolerance &&
+           rocks::math::Abs(actual.sampleCount - expected.sampleCount) <=
+               SceneCsSkyAoSpaceTolerance &&
+           rocks::math::Abs(actual.farDepthKm - expected.farDepthKm) <=
+               SceneCsSkyAoSpaceTolerance &&
+           (actual.anchorCm - expected.anchorCm).Length() <= SceneCsSkyAoSpaceToleranceCm &&
+           (actual.traceDirection - expected.traceDirection).Length() <= SceneCsSkyAoSpaceTolerance;
+}
+
+bool SceneCsSkyAoNear(double actual, double expected, double absolute) noexcept {
+    return SceneCsSkyNear(actual, expected, absolute, SceneCsSkyAoFilterRelative);
+}
+
+// (4) 최종 sky AO 맵이 readback 추적 맵의 CPU 원뿔 필터(FilterVolumetricCloudSkyAoTexel)와 같은
+// texel 수를 센다. 틀린 texel 수를 돌려주고 첫 틀림과 가장 나쁜 광학 깊이 차를 출력한다.
+rocks::uint32 SceneCsSkyAoFilterMismatches(
+    const char* label, rocks::Span<const rocks::render::VolumetricCloudShadowTexel> traced,
+    rocks::Span<const rocks::render::VolumetricCloudShadowTexel> map, const rocks::IntVec2& size,
+    const rocks::render::VolumetricCloudLayer& layer,
+    const rocks::render::RenderSkyLightDesc& sky) noexcept {
+    rocks::uint32 mismatches = 0;
+    double worst = 0.0;
+    for (rocks::int32 y = 0; y < size.y; ++y) {
+        for (rocks::int32 x = 0; x < size.x; ++x) {
+            const rocks::render::VolumetricCloudShadowTexel expected =
+                rocks::render::FilterVolumetricCloudSkyAoTexel(traced, size, rocks::IntVec2(x, y),
+                                                               layer, sky);
+            const rocks::render::VolumetricCloudShadowTexel& actual =
+                map[static_cast<rocks::usize>(y) * size.x + x];
+            worst = rocks::math::Max(
+                worst, rocks::math::Abs(actual.maxOpticalDepth - expected.maxOpticalDepth));
+            const bool matches = SceneCsSkyAoNear(actual.frontDepthKm, expected.frontDepthKm,
+                                                  SceneCsSkyAoFilterDepthKm) &&
+                                 SceneCsSkyAoNear(actual.meanExtinction, expected.meanExtinction,
+                                                  SceneCsSkyAoFilterExtinction) &&
+                                 SceneCsSkyAoNear(actual.maxOpticalDepth, expected.maxOpticalDepth,
+                                                  SceneCsSkyAoFilterOpticalDepth);
+            if (!matches) {
+                if (mismatches == 0) {
+                    printf("    scene CS sky AO %s filtered texel (%d, %d): GPU (%.4f, %.6f, "
+                           "%.4f) CPU (%.4f, %.6f, %.4f)\n",
+                           label, x, y, actual.frontDepthKm, actual.meanExtinction,
+                           actual.maxOpticalDepth, expected.frontDepthKm, expected.meanExtinction,
+                           expected.maxOpticalDepth);
+                }
+
+                ++mismatches;
+            }
+        }
+    }
+
+    printf("    scene CS sky AO %s filtered map: %u mismatching texels, worst optical depth "
+           "difference %g\n",
+           label, mismatches, worst);
+    return mismatches;
+}
+
+// GPU LUT 둘(RGBA16Float readback)의 채널을 견준다: darker는 허용보다 어두운, brighter는 허용보다
+// 밝은 채널 수다(기준은 reference 값).
+void SceneCsSkyAoCompareLuts(const rocks::Array<rocks::uint8>& actual,
+                             const rocks::Array<rocks::uint8>& reference, rocks::uint32& darker,
+                             rocks::uint32& brighter) noexcept {
+    darker = 0;
+    brighter = 0;
+    if (actual.Size() != reference.Size()) {
+        brighter = 1;
+        return;
+    }
+
+    for (rocks::usize index = 0; index < actual.Size() / 2; ++index) {
+        const double value = SceneCsSkyHalf(actual, index);
+        const double base = SceneCsSkyHalf(reference, index);
+        const double tolerance =
+            SceneCsSkyLutTolerance + SceneCsSkyLutRelativeTolerance * rocks::math::Abs(base);
+        darker += value < base - tolerance ? 1u : 0u;
+        brighter += value > base + tolerance ? 1u : 0u;
+    }
+}
+
+// sky AO 몫 대조 허용이다: CPU 몫(sky AO 없음 − sky AO 표본)의 상대 10%에 절대 허용(LUT 절대 허용과
+// fp16 두 값의 반올림 — 큰 값의 2^-10)을 더한다. 끔 run도 GPU 적분이 CPU와 1.8%까지 갈리므로(같은
+// 비율로 몫도 갈린다) 몫의 상대 허용은 그보다 넉넉해야 하고, 몫 자체(하늘 휘도의 약 8%)보다는 훨씬
+// 작아 표본 위치·칸 번호 오류를 잡는다.
+constexpr double SceneCsSkyAoDifferenceRelative = 0.1;
+constexpr double SceneCsSkyAoHalfRounding = 1.0 / 1024.0;
+
+// sky AO run의 GPU LUT가 같은 view의 끔 run GPU LUT에서 줄어든 몫(끔 − 켬)이 CPU 몫(cpuOff − cpu,
+// 하한·상한 LUT의 몫까지가 범위)과 허용 안에서 같은 rgb 채널을 센다(a는 sky AO가 바꾸지 않는다).
+// 틀린 채널 수를 돌려주고 첫 틀림과 가장 나쁜 비율을 출력한다. 크기가 다르면 채널 수 + 1이다.
+rocks::usize SceneCsSkyAoDifferenceMismatches(const char* label,
+                                              const rocks::Array<rocks::uint8>& gpu,
+                                              const rocks::Array<rocks::uint8>& gpuOff,
+                                              const rocks::Array<float>& cpu,
+                                              const rocks::Array<float>& cpuOff,
+                                              const rocks::Array<float>& low,
+                                              const rocks::Array<float>& high) noexcept {
+    const rocks::usize channels = cpu.Size();
+    if (gpu.Size() != channels * sizeof(rocks::uint16) || gpuOff.Size() != gpu.Size() ||
+        cpuOff.Size() != channels || low.Size() != channels || high.Size() != channels) {
+        printf("    scene CS sky AO %s difference: sizes differ\n", label);
+        return channels + 1;
+    }
+
+    rocks::usize mismatches = 0;
+    double worst = 0.0;
+    for (rocks::usize index = 0; index < channels; ++index) {
+        if (index % rocks::render::SkyLutChannels == SceneCsSkyTransmittanceChannel) {
+            continue;
+        }
+
+        const double on = SceneCsSkyHalf(gpu, index);
+        const double off = SceneCsSkyHalf(gpuOff, index);
+        const double actual = off - on;
+        const double base = cpuOff[index];
+        const double expected = base - cpu[index];
+        const double lowest = rocks::math::Min(
+            expected, rocks::math::Min<double>(base - low[index], base - high[index]));
+        const double highest = rocks::math::Max(
+            expected, rocks::math::Max<double>(base - low[index], base - high[index]));
+        const double tolerance = SceneCsSkyLutTolerance +
+                                 SceneCsSkyAoDifferenceRelative * rocks::math::Abs(expected) +
+                                 SceneCsSkyAoHalfRounding *
+                                     rocks::math::Max(rocks::math::Abs(on), rocks::math::Abs(off));
+        worst = rocks::math::Max(worst, rocks::math::Abs(actual - expected) / tolerance);
+        if (actual < lowest - tolerance || actual > highest + tolerance) {
+            if (mismatches == 0) {
+                printf(
+                    "    scene CS sky AO %s texel %u channel %u: GPU decrease %g, CPU %g (range %g "
+                    "to %g)\n",
+                    label, static_cast<rocks::uint32>(index / rocks::render::SkyLutChannels),
+                    static_cast<rocks::uint32>(index % rocks::render::SkyLutChannels), actual,
+                    expected, lowest, highest);
+            }
+
+            ++mismatches;
+        }
+    }
+
+    printf("    scene CS sky AO %s decrease: %u mismatching channels, worst %g x tolerance\n",
+           label, static_cast<rocks::uint32>(mismatches), worst);
+    return mismatches;
+}
+
+// 구름 그림자와 sky AO를 함께 표본하는 문맥이다(대기 밖 sky AO run — 하늘 PS가 공유 slot 둘을,
+// capture CS가 buffer 0–15칸을 함께 읽는다).
+struct SceneCsSkyBothSampler {
+    SceneCsSkySampler shadow;
+    SceneCsSkyAoSampler skyAo;
+};
+
+double SceneCsSkyBothCloudShadow(rocks::uint32 light, const rocks::Vec3d& translatedCm,
+                                 const void* context) noexcept {
+    return SceneCsSkyCloudShadow(light, translatedCm,
+                                 &static_cast<const SceneCsSkyBothSampler*>(context)->shadow);
+}
+
+double SceneCsSkyBothSkyAo(const rocks::Vec3d& translatedCm, const void* context) noexcept {
+    return SceneCsSkyAo(translatedCm, &static_cast<const SceneCsSkyBothSampler*>(context)->skyAo);
+}
+
+// run의 해 구름 그림자 표본 문맥이다(카메라 기준 translated → 맵 clip). texels는 그 run의 최종
+// 맵이다.
+SceneCsSkySampler
+SceneCsSkyShadowSamplerOf(const VolumetricCloudSceneReadback& run,
+                          const rocks::Array<rocks::render::VolumetricCloudShadowTexel>& texels,
+                          const rocks::Vec3d& position) noexcept {
+    SceneCsSkySampler sampler;
+    sampler.texels =
+        rocks::Span<const rocks::render::VolumetricCloudShadowTexel>(texels.Data(), texels.Size());
+    sampler.size = run.shadowMapSize;
+    sampler.translatedToClip =
+        rocks::render::VolumetricCloudShadowTranslatedToClip(run.shadowSpace, position);
+    sampler.farDepthKm = run.shadowSpace.farDepthKm;
+    sampler.light = run.shadowLight;
+    sampler.strength = VolumetricCloudSceneSun(run.mode).cloudShadowOnAtmosphereStrength;
+    return sampler;
+}
+
+// 대기 밖 sky AO run 둘(세기 1·컴포넌트 끔 — 둘 다 해가 구름 그림자 맵을 만든다)을 대조한다: 하늘
+// PS 직접 ray march 픽셀이 CPU(구름 그림자 + sky AO 표본, 끔 run은 구름 그림자만)와 맞고, sky AO가
+// 화면 휘도 합을 줄인 비율이 CPU 비율 ±25% 안이며(픽셀 하나하나의 변화는 허용보다 작을 수 있다 —
+// 장면 CS 대기 밖 run과 같다), sky light capture가 두 맵을 함께 읽어 CPU 비율만큼 어두워진다.
+void CheckSceneCsSkyAoSpace(const VolumetricCloudSceneReadback& run,
+                            const VolumetricCloudSceneReadback& off,
+                            const rocks::render::RenderSkyAtmosphereDesc& atmosphere,
+                            const rocks::render::SkyAtmosphereLuts& shared,
+                            rocks::Allocator& allocator, VolumetricCloudSceneCheck check) noexcept {
+    printf("    scene CS sky AO space: sky AO map %s/%s, cloud shadow map %s/%s\n",
+           run.skyAoPresent ? "yes" : "no", off.skyAoPresent ? "yes" : "no",
+           run.shadowPresent ? "yes" : "no", off.shadowPresent ? "yes" : "no");
+    check(run.skyAoPresent && !off.skyAoPresent && run.shadowPresent && off.shadowPresent,
+          "scene CS sky AO space runs make the cloud shadow map and only the sky AO run makes the "
+          "sky AO map");
+    rocks::Array<rocks::render::VolumetricCloudShadowTexel> shadowTexels(allocator);
+    rocks::Array<rocks::render::VolumetricCloudShadowTexel> offShadowTexels(allocator);
+    rocks::Array<rocks::render::VolumetricCloudShadowTexel> skyAoTexels(allocator);
+    const bool converted = run.present && off.present && run.skyAoPresent && run.shadowPresent &&
+                           off.shadowPresent && VolumetricCloudSceneMapTexels(run, shadowTexels) &&
+                           VolumetricCloudSceneMapTexels(off, offShadowTexels) &&
+                           VolumetricCloudSceneTexels(run.skyAoMap, run.skyAoMapSize, skyAoTexels);
+    check(converted, "scene CS sky AO space run maps convert to CPU texels");
+    if (!converted) {
+        return;
+    }
+
+    const rocks::render::RenderLightDesc sun = VolumetricCloudSceneSun(run.mode);
+    rocks::render::SkyAtmosphereLight lights[rocks::render::RenderAtmosphereLightCount];
+    lights[run.shadowLight] = rocks::render::MakeSkyAtmosphereLight(&sun);
+    const auto bothAt = [&](const rocks::Vec3d& position) noexcept {
+        SceneCsSkyBothSampler both;
+        both.shadow = SceneCsSkyShadowSamplerOf(run, shadowTexels, position);
+        both.skyAo.texels = rocks::Span<const rocks::render::VolumetricCloudShadowTexel>(
+            skyAoTexels.Data(), skyAoTexels.Size());
+        both.skyAo.size = run.skyAoMapSize;
+        both.skyAo.translatedToClip =
+            rocks::render::VolumetricCloudShadowTranslatedToClip(run.skyAoSpace, position);
+        both.skyAo.farDepthKm = run.skyAoSpace.farDepthKm;
+        return both;
+    };
+    const SceneCsSkyBothSampler both = bothAt(run.view.cameraLocation);
+    rocks::render::SkyCloudShadowSampler sampler;
+    sampler.function = &SceneCsSkyBothCloudShadow;
+    sampler.skyAo = &SceneCsSkyBothSkyAo;
+    sampler.context = &both;
+    const SceneCsSkySampler offShadow =
+        SceneCsSkyShadowSamplerOf(off, offShadowTexels, off.view.cameraLocation);
+    rocks::render::SkyCloudShadowSampler offSampler;
+    offSampler.function = &SceneCsSkyCloudShadow;
+    offSampler.context = &offShadow;
+
+    // 대기 밖 카메라는 sky view LUT를 읽지 않는다(직접 ray march) — 투과율·다중 산란 LUT만 쓴다.
+    const SceneCsSkyPixelResult pixels =
+        SceneCsSkyPixels("sky AO space", run, atmosphere, lights, shared, shared, sampler);
+    check(pixels.mismatches == 0, "scene CS sky AO space pixels match the CPU ray march with the "
+                                  "cloud shadow and sky AO samplers");
+    const SceneCsSkyPixelResult offPixels =
+        SceneCsSkyPixels("sky AO space off", off, atmosphere, lights, shared, shared, offSampler);
+    check(offPixels.mismatches == 0,
+          "scene CS sky AO space off-run pixels match the CPU ray march with the cloud shadow "
+          "sampler");
+    const double cpuDarkening =
+        offPixels.expectedSum > 0.0 ? 1.0 - pixels.expectedSum / offPixels.expectedSum : 0.0;
+    const double gpuDarkening =
+        offPixels.actualSum > 0.0 ? 1.0 - pixels.actualSum / offPixels.actualSum : 0.0;
+    printf("    scene CS sky AO space darkening: GPU %g, CPU %g\n", gpuDarkening, cpuDarkening);
+    check(cpuDarkening > SceneCsSkySpaceMinimumDarkening &&
+              rocks::math::Abs(gpuDarkening - cpuDarkening) <=
+                  SceneCsSkySpaceDarkeningAgreement * cpuDarkening,
+          "scene CS sky AO darkens the ray march from space by the CPU ratio");
+
+    const SceneCsSkyBothSampler captureBoth =
+        bothAt(VolumetricCloudSceneSkyLight(run.mode).capturePosition);
+    rocks::render::SkyCloudShadowSampler captureSampler = sampler;
+    captureSampler.context = &captureBoth;
+    SceneCsSkyCaptureDarkening(
+        "sky AO space",
+        "scene CS sky light real-time capture is darkened by the cloud shadow and sky AO maps", run,
+        atmosphere, lights, shared, captureSampler, check);
 }
 
 } // namespace
@@ -463,9 +780,256 @@ void CheckVolumetricCloudSkyScene(
         }
 
         if (VolumetricCloudSceneSkyCapture(run.mode)) {
-            SceneCsSkyCaptureDarkening(run, atmosphere, lights, shared, context, check);
+            SceneCsSkySampler captureContext = context;
+            captureContext.translatedToClip = rocks::render::VolumetricCloudShadowTranslatedToClip(
+                run.shadowSpace, VolumetricCloudSceneSkyLight(run.mode).capturePosition);
+            rocks::render::SkyCloudShadowSampler captureSampler = sampler;
+            captureSampler.context = &captureContext;
+            SceneCsSkyCaptureDarkening(
+                "cloud shadow",
+                "scene CS sky light real-time capture is darkened by the cloud shadow", run,
+                atmosphere, lights, shared, captureSampler, check);
         }
     }
+}
+
+void CheckVolumetricCloudSkyAoScene(
+    const VolumetricCloudSceneReadback (&runs)[VolumetricCloudSkyAoSceneRunCount],
+    rocks::Allocator& allocator, VolumetricCloudSceneCheck check) noexcept {
+    const VolumetricCloudSceneMode modes[VolumetricCloudSkyAoSceneRunCount] = {
+        VolumetricCloudSceneMode::CloudSkyAo,      VolumetricCloudSceneMode::CloudSkyAoNoStrength,
+        VolumetricCloudSceneMode::CloudSkyAoOff,   VolumetricCloudSceneMode::CloudSkyAoDisabled,
+        VolumetricCloudSceneMode::CloudSkyAoSpace, VolumetricCloudSceneMode::CloudSkyAoSpaceOff};
+    bool ordered = true;
+    for (rocks::uint32 index = 0; index < VolumetricCloudSkyAoSceneRunCount; ++index) {
+        ordered = ordered && runs[index].mode == modes[index] && runs[index].present &&
+                  runs[index].skyPresent;
+    }
+
+    check(ordered, "scene CS sky AO runs read back color and sky LUTs in mode order");
+    if (!ordered) {
+        return;
+    }
+
+    const VolumetricCloudSceneReadback& occluded = runs[0];
+    const VolumetricCloudSceneReadback& off = runs[2];
+
+    // (1) sky light가 sky AO를 켜고 CVar가 켜진 run만 맵을 만들고, 해는 대기 밖 run에서만 구름
+    // 그림자 맵을 만든다.
+    for (const VolumetricCloudSceneReadback& run : runs) {
+        const bool wanted = VolumetricCloudSceneSkyLight(run.mode).cloudAmbientOcclusion &&
+                            run.mode != VolumetricCloudSceneMode::CloudSkyAoDisabled;
+        printf("    scene CS sky AO mode %u: sky AO map %s, cloud shadow map %s\n",
+               static_cast<rocks::uint32>(run.mode), run.skyAoPresent ? "yes" : "no",
+               run.shadowPresent ? "yes" : "no");
+        check(run.skyAoPresent == wanted &&
+                  run.shadowPresent == VolumetricCloudSceneSkyAoSpace(run.mode),
+              "scene CS sky AO map is made only when the sky light and the CVar want it, and the "
+              "sun makes a cloud shadow map only in the space runs");
+    }
+
+    // (7) 세기 0·CVar 끔 run은 sky AO 끔 run과 byte 같다(세기 0 맵은 광학 깊이 0이라 곱이 정확히
+    // 1이다).
+    for (rocks::uint32 index = 1; index < SceneCsSkyAoInsideRunCount; index += 2) {
+        const VolumetricCloudSceneReadback& run = runs[index];
+        const bool same = SceneCsSkySameBytes(run.color, off.color) &&
+                          SceneCsSkySameBytes(run.skyViewLut, off.skyViewLut) &&
+                          SceneCsSkySameBytes(run.skyAerialPerspective, off.skyAerialPerspective) &&
+                          SceneCsSkySameBytes(run.skyCaptureClear, off.skyCaptureClear) &&
+                          SceneCsSkySameBytes(run.skyCaptureClouded, off.skyCaptureClouded);
+        printf("    scene CS sky AO mode %u: same bytes as the run without sky AO %s\n",
+               static_cast<rocks::uint32>(run.mode), same ? "yes" : "no");
+        check(same, index == 1 ? "scene CS zero-strength sky AO run matches the run without sky "
+                                 "AO byte for byte"
+                               : "scene CS run with the sky AO CVar off matches the run without "
+                                 "sky AO byte for byte");
+    }
+
+    const rocks::render::RenderSkyAtmosphereDesc& atmosphere = occluded.skyAtmosphere;
+    const rocks::render::VolumetricCloudLayer layer =
+        rocks::render::VolumetricCloudLayerOf(VolumetricCloudSceneCloud(), atmosphere);
+    rocks::render::SkyAtmosphereLuts shared(allocator);
+    const bool sharedBuilt =
+        rocks::render::BuildSkyTransmittanceLut(atmosphere, shared.transmittance).IsOk() &&
+        rocks::render::BuildSkyMultiScatteringLut(atmosphere, shared.transmittance.View(),
+                                                  shared.multiScattering)
+            .IsOk();
+    check(sharedBuilt, "scene CS sky AO CPU transmittance and multi-scattering LUTs build");
+    if (!sharedBuilt) {
+        return;
+    }
+
+    const char* const labels[] = {"strength 1", "strength 0"};
+    for (rocks::uint32 index = 0; index < 2; ++index) {
+        const VolumetricCloudSceneReadback& run = runs[index];
+        const char* label = labels[index];
+        if (!run.skyAoPresent) {
+            continue;
+        }
+
+        // (2) 맵 공간이 렌더러와 따로 구한 공간과 같다.
+        const rocks::render::RenderSkyLightDesc skyLight = VolumetricCloudSceneSkyLight(run.mode);
+        const rocks::render::VolumetricCloudShadowMap space =
+            rocks::render::VolumetricCloudSkyAoMapOf(layer, skyLight, run.cloudSettings,
+                                                     run.view.cameraLocation);
+        check(SceneCsSkyAoSameSpace(run.skyAoSpace, space),
+              "scene CS renderer sky AO map space matches the CPU map space");
+        const rocks::int32 resolution = static_cast<rocks::int32>(space.resolution);
+        const rocks::IntVec2 size(resolution, resolution);
+        rocks::Array<rocks::render::VolumetricCloudShadowTexel> traced(allocator);
+        rocks::Array<rocks::render::VolumetricCloudShadowTexel> map(allocator);
+        const bool converted = run.skyAoTracedSize == size && run.skyAoMapSize == size &&
+                               VolumetricCloudSceneTexels(run.skyAoTraced, size, traced) &&
+                               VolumetricCloudSceneTexels(run.skyAoMap, size, map);
+        printf("    scene CS sky AO %s: map %d x %d (traced %d x %d, final %d x %d)\n", label,
+               resolution, resolution, run.skyAoTracedSize.x, run.skyAoTracedSize.y,
+               run.skyAoMapSize.x, run.skyAoMapSize.y);
+        check(converted, "scene CS sky AO maps have the map space resolution and convert to CPU "
+                         "texels");
+        if (!converted) {
+            continue;
+        }
+
+        // (3) 추적 맵이 반공간 매질의 CPU 참조와 같다.
+        char traceLabel[64];
+        snprintf(traceLabel, sizeof(traceLabel), "scene CS sky AO %s", label);
+        check(VolumetricCloudSceneTracedMatches(traceLabel, run.skyAoTraced, run.skyAoTracedSize,
+                                                atmosphere, space, true),
+              "scene CS traced sky AO texels match the CPU reference");
+
+        // (4) 최종 맵이 추적 맵의 CPU 원뿔 필터와 같다.
+        const rocks::Span<const rocks::render::VolumetricCloudShadowTexel> tracedSpan(
+            traced.Data(), traced.Size());
+        const rocks::Span<const rocks::render::VolumetricCloudShadowTexel> mapSpan(map.Data(),
+                                                                                   map.Size());
+        check(SceneCsSkyAoFilterMismatches(label, tracedSpan, mapSpan, size, layer, skyLight) == 0,
+              "scene CS final sky AO map is the CPU cone filter of the traced map");
+
+        if (run.mode == VolumetricCloudSceneMode::CloudSkyAoNoStrength) {
+            bool zero = true;
+            for (const rocks::render::VolumetricCloudShadowTexel& texel : map) {
+                zero = zero && texel.maxOpticalDepth == 0.0;
+            }
+
+            check(zero, "scene CS zero-strength sky AO map has zero optical depth everywhere");
+            continue;
+        }
+
+        // (5) GPU LUT·하늘 픽셀이 readback 최종 맵을 표본하는 CPU sky AO와 같고 sky AO 끔 run보다
+        // 어둡다.
+        const rocks::render::RenderLightDesc sun = VolumetricCloudSceneSun(run.mode);
+        rocks::render::SkyAtmosphereLight lights[rocks::render::RenderAtmosphereLightCount];
+        lights[VolumetricCloudSceneSunIndex(run.mode)] =
+            rocks::render::MakeSkyAtmosphereLight(&sun);
+        SceneCsSkyAoSampler context;
+        context.texels = mapSpan;
+        context.size = size;
+        context.translatedToClip =
+            rocks::render::VolumetricCloudShadowTranslatedToClip(space, run.view.cameraLocation);
+        context.farDepthKm = space.farDepthKm;
+        SceneCsSkyAoSampler lowContext = context;
+        lowContext.bounded = true;
+        lowContext.bound = rocks::render::VolumetricCloudShadowBound::Lower;
+        SceneCsSkyAoSampler highContext = context;
+        highContext.bounded = true;
+        highContext.bound = rocks::render::VolumetricCloudShadowBound::Upper;
+        const rocks::render::SkyCloudShadowSampler sampler = SceneCsSkyAoSamplerOf(context);
+        const rocks::render::SkyCloudShadowSampler lowSampler = SceneCsSkyAoSamplerOf(lowContext);
+        const rocks::render::SkyCloudShadowSampler highSampler = SceneCsSkyAoSamplerOf(highContext);
+        rocks::render::SkyAtmosphereLuts withAo(allocator);
+        rocks::render::SkyAtmosphereLuts withoutAo(allocator);
+        rocks::render::SkyAtmosphereLuts lowLuts(allocator);
+        rocks::render::SkyAtmosphereLuts highLuts(allocator);
+        const rocks::Mat4d& clipToTranslated = run.view.clipToTranslatedWorld;
+        const bool built =
+            withAo.transmittance.TryAppend(shared.transmittance.View()).IsOk() &&
+            withAo.multiScattering.TryAppend(shared.multiScattering.View()).IsOk() &&
+            withoutAo.transmittance.TryAppend(shared.transmittance.View()).IsOk() &&
+            withoutAo.multiScattering.TryAppend(shared.multiScattering.View()).IsOk() &&
+            rocks::render::BuildSkyViewLut(atmosphere, run.skyView, lights, shared, withAo.skyView,
+                                           &sampler)
+                .IsOk() &&
+            rocks::render::BuildSkyAerialPerspectiveVolume(atmosphere, run.skyView, lights,
+                                                           clipToTranslated, shared,
+                                                           withAo.aerialPerspective, &sampler)
+                .IsOk() &&
+            rocks::render::BuildSkyViewLut(atmosphere, run.skyView, lights, shared,
+                                           withoutAo.skyView)
+                .IsOk() &&
+            rocks::render::BuildSkyAerialPerspectiveVolume(atmosphere, run.skyView, lights,
+                                                           clipToTranslated, shared,
+                                                           withoutAo.aerialPerspective)
+                .IsOk() &&
+            rocks::render::BuildSkyViewLut(atmosphere, run.skyView, lights, shared, lowLuts.skyView,
+                                           &lowSampler)
+                .IsOk() &&
+            rocks::render::BuildSkyAerialPerspectiveVolume(atmosphere, run.skyView, lights,
+                                                           clipToTranslated, shared,
+                                                           lowLuts.aerialPerspective, &lowSampler)
+                .IsOk() &&
+            rocks::render::BuildSkyViewLut(atmosphere, run.skyView, lights, shared,
+                                           highLuts.skyView, &highSampler)
+                .IsOk() &&
+            rocks::render::BuildSkyAerialPerspectiveVolume(atmosphere, run.skyView, lights,
+                                                           clipToTranslated, shared,
+                                                           highLuts.aerialPerspective, &highSampler)
+                .IsOk();
+        check(built, "scene CS sky AO CPU sky view LUTs and aerial perspective volumes build");
+        if (!built) {
+            continue;
+        }
+
+        // sky AO 끔 run의 GPU LUT가 CPU LUT(sky AO 없음)와 맞고, sky AO run의 GPU LUT는 그 끔 run
+        // 기준으로 옮긴 CPU LUT(sky AO 표본, 하드웨어 정밀도 범위)와 맞는다.
+        check(SceneCsSkyLutMismatches("sky AO off sky view LUT", off.skyViewLut, withoutAo.skyView,
+                                      withoutAo.skyView, withoutAo.skyView) == 0 &&
+                  SceneCsSkyLutMismatches("sky AO off aerial perspective volume",
+                                          off.skyAerialPerspective, withoutAo.aerialPerspective,
+                                          withoutAo.aerialPerspective,
+                                          withoutAo.aerialPerspective) == 0,
+              "scene CS sky AO off-run LUTs match the CPU LUTs without sky AO");
+        check(SceneCsSkyAoDifferenceMismatches("sky view LUT", run.skyViewLut, off.skyViewLut,
+                                               withAo.skyView, withoutAo.skyView, lowLuts.skyView,
+                                               highLuts.skyView) == 0,
+              "scene CS sky AO sky view LUT decrease matches the CPU decrease with the sky AO "
+              "sampler");
+        check(SceneCsSkyAoDifferenceMismatches(
+                  "aerial perspective volume", run.skyAerialPerspective, off.skyAerialPerspective,
+                  withAo.aerialPerspective, withoutAo.aerialPerspective, lowLuts.aerialPerspective,
+                  highLuts.aerialPerspective) == 0,
+              "scene CS sky AO aerial perspective volume decrease matches the CPU decrease with "
+              "the sky AO sampler");
+        rocks::uint32 darker = 0;
+        rocks::uint32 brighter = 0;
+        SceneCsSkyAoCompareLuts(run.skyViewLut, off.skyViewLut, darker, brighter);
+        printf("    scene CS sky AO sky view LUT: %u channels darker and %u brighter than without "
+               "sky AO\n",
+               darker, brighter);
+        check(darker > 0 && brighter == 0,
+              "scene CS sky AO darkens the sky view LUT and brightens nothing");
+        SceneCsSkyAoCompareLuts(run.skyAerialPerspective, off.skyAerialPerspective, darker,
+                                brighter);
+        printf("    scene CS sky AO aerial perspective volume: %u channels darker and %u brighter "
+               "than without sky AO\n",
+               darker, brighter);
+        check(darker > 0 && brighter == 0,
+              "scene CS sky AO darkens the aerial perspective volume and brightens nothing");
+        const SceneCsSkyPixelResult pixels =
+            SceneCsSkyPixels("sky AO", run, atmosphere, lights, withAo, withoutAo, sampler);
+        check(pixels.mismatches == 0,
+              "scene CS sky AO pixels match the CPU sky pass with the sky AO sampler");
+
+        // (6) sky light capture가 CPU ray march(capture 위치 기준 같은 표본) 비율만큼 어두워진다.
+        SceneCsSkyAoSampler captureContext = context;
+        captureContext.translatedToClip =
+            rocks::render::VolumetricCloudShadowTranslatedToClip(space, skyLight.capturePosition);
+        SceneCsSkyCaptureDarkening(
+            "sky AO", "scene CS sky light real-time capture is darkened by the cloud sky AO", run,
+            atmosphere, lights, shared, SceneCsSkyAoSamplerOf(captureContext), check);
+    }
+
+    CheckSceneCsSkyAoSpace(runs[SceneCsSkyAoInsideRunCount], runs[SceneCsSkyAoInsideRunCount + 1],
+                           atmosphere, shared, allocator, check);
 }
 
 } // namespace sandbox

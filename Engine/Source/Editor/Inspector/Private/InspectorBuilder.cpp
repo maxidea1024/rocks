@@ -86,8 +86,11 @@ bool IsShownField(const FieldSchema& field) noexcept {
         return false;
     }
 
+    // PropertyBag은 읽기 전용 요약 행이다(리플렉션 28.6절 B9n4b — 묶음 편집기는 StateTree 편집
+    // 단계).
     return field.value.kind == ValueKind::Struct || field.value.kind == ValueKind::Optional ||
-           field.value.kind == ValueKind::InstancedStruct || IsContainerField(field) ||
+           field.value.kind == ValueKind::InstancedStruct ||
+           field.value.kind == ValueKind::PropertyBag || IsContainerField(field) ||
            HasValueKindProperty(field.value.kind, ValueKindProperty::WholeFieldValue);
 }
 
@@ -1127,7 +1130,9 @@ Result<void> InspectorBuilder::FillFieldNode(uint32 index, const FieldSchema& fi
     node.value = field.value;
     node.internalName = BuilderTextView(EffectiveToolName(field));
     node.advanced = topLevel && HasFlag(field.editor->flags, FieldEditFlags::Advanced);
-    node.readOnly = frame.displayOnly || (frame.flagReadOnly && !frame.topSetter);
+    // PropertyBag 행은 늘 읽기 전용이다(요약만 — 28.6절 B9n4b).
+    node.readOnly = frame.displayOnly || (frame.flagReadOnly && !frame.topSetter) ||
+                    field.value.kind == ValueKind::PropertyBag;
     if (auto named = FieldDisplayNameSource(field, node.displayName); !named) {
         return named;
     }
@@ -1358,7 +1363,8 @@ Result<void> InspectorBuilder::FillElementNode(uint32 index, uint32 container, u
     node.element = element;
     node.internalName = head.internalName;
     node.toolTipText = head.toolTipText.Clone();
-    node.readOnly = head.readOnly;
+    // PropertyBag 원소·Map 값 행은 늘 읽기 전용이다(머리 행은 컨테이너 편집이 된다 — 28.6절 B9n4b).
+    node.readOnly = head.readOnly || node.value.kind == ValueKind::PropertyBag;
     if (auto named = AppendIndex(node.displayName, element); !named) {
         return named;
     }

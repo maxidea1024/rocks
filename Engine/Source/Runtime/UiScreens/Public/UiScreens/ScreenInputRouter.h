@@ -118,6 +118,9 @@ private:
     ScreenInputHost* inputHost_ = nullptr;
     // 마지막으로 호스트에 적용한 설정이다(없으면 아직 적용 전).
     Optional<ScreenInputConfig> appliedConfig_;
+    // generic이 아닌 동작을 호스트가 주입하지 않아 콜백으로 처리했다고 경고한 action이다(action마다
+    // 한 번).
+    Array<Guid> injectWarned_;
     bool routing_ = false;
     bool abandoned_ = false;
 };

@@ -318,6 +318,19 @@ Result<void> ApplyPrefabInstance(Allocator& allocator, const PrefabApplyInput& i
         return FinishFail(failure, ErrorCode::InvalidArgument, asset);
     }
 
+    // 형이 바뀐 값을 클래스 기본값으로 읽은 원 World는 다른 asset에 쓰지 않는다(Docs/Design/Prefab
+    // 16.41.5절 J2·J3 — 다시 모으기·열기 전에 본다).
+    if (const uint64 retyped = prefab_editor_detail::PrefabSourceRetypedFields(
+            input.sourceRetypedFields, input.sessions);
+        retyped != 0) {
+        Log::Error(LogPrefabApplyFinish,
+                   "Prefab {Prefab} apply from instance {Instance} is refused: its world opened "
+                   "{Retyped} stored field values with a changed type; restore the old field types "
+                   "before applying",
+                   asset.value, input.plan->instanceGuid, retyped);
+        return prefab_editor_detail::PrefabRefuseRetypedSource(failure, asset);
+    }
+
     // 목표 T다(목표 기준 plan이면 목표 표의 그 원소 — 범위는 다시 모은 plan 대조가 본다).
     const PrefabApplyPlan& given = *input.plan;
     const AssetId target = given.target == 0                     ? asset

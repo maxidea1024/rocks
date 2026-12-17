@@ -64,15 +64,15 @@ Result<void> InjectCopyElements(Array<InputTrigger>& triggers, Array<InputModifi
 
 } // namespace
 
-Result<void> PlayerActionInput::Inject(const InputActionData& action, const InputValue& value,
-                                       Span<const InputTrigger> triggers,
+Result<void> PlayerActionInput::Inject(const Guid& actionId, const InputActionSettings& settings,
+                                       const InputValue& value, Span<const InputTrigger> triggers,
                                        Span<const InputModifier> modifiers,
                                        bool continuous) noexcept {
-    if (action.id == Guid{}) {
+    if (actionId == Guid{}) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (auto validated = ValidateInputActionSettings(action.settings); !validated) {
+    if (auto validated = ValidateInputActionSettings(settings); !validated) {
         return validated;
     }
 
@@ -82,11 +82,11 @@ Result<void> PlayerActionInput::Inject(const InputActionData& action, const Inpu
 
     Allocator& allocator = *allocator_;
     // 새 칸은 따로 다 만든 뒤 넣는다(실패면 상태 그대로).
-    const bool hasAction = FindAction(action.id) < actions_.Size();
+    const bool hasAction = FindAction(actionId) < actions_.Size();
     usize found = injections_.Size();
     for (usize index = 0; index < injections_.Size(); ++index) {
         const InjectionEntry& entry = injections_[index];
-        if (entry.action == action.id &&
+        if (entry.action == actionId &&
             InjectSameShape(entry.triggers, entry.modifiers, triggers, modifiers)) {
             found = index;
             break;
@@ -95,10 +95,9 @@ Result<void> PlayerActionInput::Inject(const InputActionData& action, const Inpu
 
     ActionEntry newAction(allocator);
     if (!hasAction) {
-        newAction.id = action.id;
+        newAction.id = actionId;
         newAction.injectedOnly = true;
-        if (auto copied = detail::TryCopyValue(newAction.settings, action.settings, allocator);
-            !copied) {
+        if (auto copied = detail::TryCopyValue(newAction.settings, settings, allocator); !copied) {
             return copied;
         }
 
@@ -130,7 +129,7 @@ Result<void> PlayerActionInput::Inject(const InputActionData& action, const Inpu
 
     // 매개변수는 마지막으로 넘긴 값이다(같은 종류 열이면 상태는 그대로 — 4.3절 3).
     InjectionEntry entry(allocator);
-    entry.action = action.id;
+    entry.action = actionId;
     if (auto copied =
             InjectCopyElements(entry.triggers, entry.modifiers, triggers, modifiers, allocator);
         !copied) {
@@ -173,7 +172,7 @@ Result<void> PlayerActionInput::Inject(const InputActionData& action, const Inpu
     if (continuous) {
         // 같은 액션의 이전 연속 주입을 대신한다.
         for (InjectionEntry& other : injections_) {
-            if (other.action == action.id) {
+            if (other.action == actionId) {
                 other.continuous = false;
             }
         }
@@ -203,14 +202,29 @@ Result<void> PlayerActionInput::Inject(const InputActionData& action, const Inpu
 Result<void> PlayerActionInput::InjectValue(const InputActionData& action, const InputValue& value,
                                             Span<const InputTrigger> triggers,
                                             Span<const InputModifier> modifiers) noexcept {
-    return Inject(action, value, triggers, modifiers, false);
+    return Inject(action.id, action.settings, value, triggers, modifiers, false);
+}
+
+Result<void> PlayerActionInput::InjectValue(const Guid& actionId,
+                                            const InputValue& value) noexcept {
+    if (actionId == Guid{}) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const usize index = FindAction(actionId);
+    if (index >= actions_.Size()) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    // 표에 있으므로 Inject는 새 액션 칸을 만들지 않는다(actions_가 자라지 않아 설정 참조가 산다).
+    return Inject(actionId, actions_[index].settings, value, {}, {}, false);
 }
 
 Result<void>
 PlayerActionInput::StartContinuousInjection(const InputActionData& action, const InputValue& value,
                                             Span<const InputTrigger> triggers,
                                             Span<const InputModifier> modifiers) noexcept {
-    return Inject(action, value, triggers, modifiers, true);
+    return Inject(action.id, action.settings, value, triggers, modifiers, true);
 }
 
 Result<void> PlayerActionInput::UpdateContinuousInjection(const Guid& actionId,

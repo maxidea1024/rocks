@@ -90,7 +90,7 @@
   - CLASS 항목에 `firstNative`·`nativeCount`를 더한다. 범위는 새 `classNatives` 표다.
   - 항목은 `{kind(Override·Interface), owner(BytecodeStableId), function(BytecodeStableId — 엔진 FunctionId, IR-D14 재정의와 interface 구현은 interface 함수 ID), body(uint32 — 이 모듈 함수 표 번호)}`다.
     - `owner`는 재정의면 함수를 선언한 엔진 클래스 TypeId이고, IR-D14 재정의면 구현 클래스 C이고, interface 구현이면 interface TypeId다.
-  - interface 구현은 그 class가 직접 base 목록에 쓴 엔진 interface와 그 조상 interface의 모든 함수를 펼쳐 싣는다. 상속분은 기반 Sparks class의 항목이다.
+  - interface 구현은 그 class가 직접 base 목록에 쓴 엔진 interface와 그 조상 interface의 모든 함수를 펼쳐 싣는다. 상속분은 기반 Sparks class의 항목이다. (정정 — 41장 33.8.2: 물려받은 interface 함수를 이 class가 재정의하면 그 항목도 싣고, 물려받은 구현은 body NoIndex다.)
   - 참조 종류 `NativeBaseFunction`을 더한다(`BytecodeRefCarriesStableId` 참).
   - verifier 규칙:
     - `body`는 그 class의 메서드여야 한다(이름 `Class.Name`).
@@ -247,13 +247,14 @@ Result<bool> ScriptProxy<BtDecoratorScriptBase>::Evaluate(const BtConditionConte
 | 단계 | 내용 | 완료 조건 |
 |---|---|---|
 | EI10a C++ 표시·대리 | 메타(clang 앞단과 헤더 앞단 둘 다): `ScriptOverridable` 지정자·RMC2710–2714·IR-D14 표시·schema `overridable`·`abstract`·`const`·`interface`·descriptor flag·`FunctionFlags::ScriptOverridable`, `ScriptProxy<X>` 생성(e10-D2)·`static_assert`, `RuntimeScriptProxyOps`(e10-D3) 생성. Core: `Object/ScriptProxy.h`, `RuntimeExternalInstanceOps::overrides`·`invoke`, `detail::ScriptOverrides`·`InvokeScript`·`ReportOffThreadOverride`, `FunctionCall::InvokeBase`, `invokeBase` 칸 삭제(e10-D4), 등록 검사 | meta 시험(규칙마다 양성·음성, 생성 코드 컴파일, sizeof 단언, private 가상, IR-D14 override), ObjectRuntime 시험(가짜 external ops로 재정의 있음·없음·OffThread·`called` 거짓, InvokeBase가 가장 가까운 C++ 구현 — X·Y 사슬과 리플렉션하지 않은 재구현, 추상 기반 대리 생성, native 파생이 대리를 물려받지 않음) |
-| EI10b 언어·bytecode | `base` 예약어·`base.F` 검사(S0327)·순수 가상 구현 강제(S0328)·const 재정의 문맥(S0602 새 행)·이미 구현한 interface(S0329), schema 새 key 읽기, SL 문서(3.2·3.7·3.9·3.13·10.2), 형식 21 `classNatives`·`NativeBaseFunction`(e10-D7), verifier·덤프·corpus | 컴파일러 시험(규칙마다 양성·음성·golden), conformance expect 재생성, verifier 음성 |
+| EI10b 언어·bytecode(41장 33.8절 — b1 형식 21, b2 언어: b2a `base`·b2b 재정의 규칙·b2c const 재정의) | `base` 예약어·`base.F` 검사(S0327)·순수 가상 구현 강제(S0328)·const 재정의 문맥(S0602 새 행)·이미 구현한 interface(S0329), schema 새 key 읽기, SL 문서(3.2·3.7·3.9·3.13·10.2), 형식 21 `classNatives`·`NativeBaseFunction`(e10-D7), verifier·덤프·corpus | 컴파일러 시험(규칙마다 양성·음성·golden), conformance expect 재생성, verifier 음성 |
+| EI10b3 ScriptHost 가상 호출(EI2 잔여 — 41장 33.8.7) | ScriptHost `VirtualFunction` 묶기·`ResolveVirtual`(Sparks 클래스 메서드 표 사슬 합침) | ScriptRuntime 시험: 엔진에서 `open`·`override` fn과 Sparks interface 호출(같은 모듈·다른 모듈 기반), 파생 재정의 선택, 죽은 수신자, 표에 없는 이름 |
 | EI10c VM 동기 호출 | `CallSync`·`VmSyncResult`(e10-D8) | SparksVm 시험: 새 진입·중첩 진입(예산·깊이 공유, 발행 순서), 같은 instance 재진입의 필드 재읽기, 중첩 fault 뒤 바깥 계속, 중첩 예산 소진, 반환 bank별, buffer 소유, 격리 skipped |
 | EI10d FR3 dispatch | ScriptRuntime 재정의 표·`overrides`·`invoke`(e10-D10), 링크 대조(e10-D11), 33.4절 결과 표, 스레드 동기 진입 깊이, 편집 모드(e10-D15), 추상 기반 수용, `NativeBaseFunction` 묶기, reload 표 교체·의존 재구성(e10-D13) | ScriptRuntime 시험: fixture `ScriptExtensible` 클래스(본문 있는 `void`·값 반환·`Result<bool>`·순수 가상·const)를 Sparks가 재정의 — C++ 호출·Sparks 호출(`VirtualFunction`·중첩)·`base.F`·Y 사슬·Sparks 재정의의 재정의, 33.4절 행마다, 링크 대조 거부, R2로 재정의 추가·삭제, Collect·reload가 실행 중 돌지 않음 |
-| EI10e IF3 | `ScriptImplemented` 항목 등록·thunk 분기·host 연결(e10-D12), IR-D14 재정의, interface 집합 변경 R3 재생성(e10-D13) | ScriptRuntime 시험: Sparks class가 엔진 interface 구현 → interface `FunctionCall`, `Implements`·`is`, `ObjectCast` null, 조상 interface, IR-D14 C++ 구현 재정의, 33.4절 순수 가상 열, reload로 interface 추가·삭제 |
+| EI10e IF3 | `ScriptImplemented` 항목 등록·thunk 분기·host 연결(e10-D12), Interface 항목 NoIndex 잇기(41장 33.8.2), IR-D14 재정의, interface 집합 변경 R3 재생성(e10-D13) | ScriptRuntime 시험: Sparks class가 엔진 interface 구현 → interface `FunctionCall`, `Implements`·`is`, `ObjectCast` null, 조상 interface, IR-D14 C++ 구현 재정의, 33.4절 순수 가상 열, reload로 interface 추가·삭제 |
 | EI10f 경계·정리 | e10-D14 기반 시험(World 범위 생성·`ClassRef`·PropertyBag), 연동 목록 EI10 행·SE 항목, FunctionReflection FD7·FD13·InterfaceReflection IR-D4·IR-D14·IF3 문장, AiRuntime·StateTree 알림(Game lane 전용 포함) | 시험 통과, 문서 |
 
-순서는 a → b → c → d → e → f다. a·b·c는 서로 의존하지 않지만, 리뷰를 한 단계씩 받으므로 이 순서로 간다. 단계마다 상세 절(33.6 이후)을 먼저 쓰고 구현한다.
+순서는 a → b(b1 → b2 → b3) → c → d → e → f다. a·b·c는 서로 의존하지 않지만, 리뷰를 한 단계씩 받으므로 이 순서로 간다. 단계마다 상세 절(33.6 이후)을 먼저 쓰고 구현한다.
 
 ### 33.6 EI10a 상세 — C++ 표시와 대리 클래스(개정 386, 리뷰 반영 387)
 

@@ -1,0 +1,121 @@
+#pragma once
+
+#include <EditorFramework/Shell/AssetDetailsExtension.h>
+
+#include <Core/Delegate.h>
+#include <Core/Lifetime/ModuleLease.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Result.h>
+#include <Core/Text/StringView.h>
+#include <Localization/Text.h>
+
+namespace rocks::ui {
+
+class BindingManager;
+class CommandList;
+class DockManager;
+class Element;
+
+} // namespace rocks::ui
+
+namespace rocks::editor {
+
+class AssetEditorWindow;
+class GraphCommands;
+class GraphEditing;
+
+// 에셋 편집기 메뉴·툴바 이름이다(Docs/Design/RocksStrata 25장 25.5절 9·MaterialEditor 5.7절 —
+// UE 에셋 편집기 메뉴). 셸 host가 공통 부모를 등록하고, 편집기마다 `AssetEditor.<name>.MainMenu`·
+// 그 하위 메뉴 `AssetEditor.<name>.MainMenu.<항목>`·툴바 `AssetEditor.<name>.ToolBar`를 등록한다.
+// 편집기 모듈은 공장 인자의 메뉴 이름(AssetEditorArgs::mainMenu·toolBar)과 아래 항목 이름으로
+// 묶음을 더한다(등록 전 이름도 받는다 — 25장 STD74).
+inline constexpr StringView AssetEditorMainMenuName = "AssetEditor.MainMenu";
+inline constexpr StringView AssetEditorDefaultToolBarName = "AssetEditor.DefaultToolBar";
+// 툴바 공통 묶음이다(UE AssetEditorToolkit.cpp 1428행 "CommonActions" — Save·Browse).
+inline constexpr StringView AssetEditorCommonActionsSection = "CommonActions";
+// 막대 항목(하위 메뉴) 이름이다 — 하위 메뉴 이름은 `<막대 메뉴>.<항목>`이다.
+inline constexpr StringView AssetEditorFileEntry = "File";
+inline constexpr StringView AssetEditorEditEntry = "Edit";
+inline constexpr StringView AssetEditorAssetEntry = "Asset";
+inline constexpr StringView AssetEditorWindowEntry = "Window";
+inline constexpr StringView AssetEditorToolsEntry = "Tools";
+inline constexpr StringView AssetEditorHelpEntry = "Help";
+// 공통 하위 메뉴다(편집기 하위 메뉴의 부모).
+inline constexpr StringView AssetEditorFileMenuName = "AssetEditor.MainMenu.File";
+inline constexpr StringView AssetEditorEditMenuName = "AssetEditor.MainMenu.Edit";
+inline constexpr StringView AssetEditorAssetMenuName = "AssetEditor.MainMenu.Asset";
+inline constexpr StringView AssetEditorWindowMenuName = "AssetEditor.MainMenu.Window";
+inline constexpr StringView AssetEditorToolsMenuName = "AssetEditor.MainMenu.Tools";
+inline constexpr StringView AssetEditorHelpMenuName = "AssetEditor.MainMenu.Help";
+// 공통 묶음이다(File Save, Edit Undo·Redo, Asset Find in Asset Browser).
+inline constexpr StringView AssetEditorFileSection = "FileAsset";
+inline constexpr StringView AssetEditorEditHistorySection = "EditHistory";
+inline constexpr StringView AssetEditorAssetSection = "AssetEditorActions";
+// 기본 공장 편집기 이름이다(예약 — 등록할 수 없다).
+inline constexpr StringView GenericAssetEditorName = "GenericAssetEditor";
+// 편집기 이름 최대 바이트다(영문자·숫자만 — 배치 파일 이름 `AssetEditor-<name>`이 LayoutFile 이름
+// 한도 64바이트 안에 들게, MaterialEditor 5.7절 ME1b3 세부 11).
+inline constexpr usize AssetEditorNameMaxBytes = 52;
+// Window 메뉴의 편집기 탭 묶음이다(동적 — 창 docks의 listed 탭, ME1b3 세부 8).
+inline constexpr StringView AssetEditorTabsSection = "AssetEditorTabs";
+
+// 에셋 편집기 창 내용을 만들 재료다(MaterialEditor 5.7절 `AssetEditorArgs`). details는 일반 에셋
+// 창과 같은 재료(문서·편집 명령·대표 객체·에셋 세션·찾아가기·종류 등록부·셰이퍼)다. graphs·
+// graphCommands는 셸 그래프 편집 기반(없으면 null — 5.6절), bindings는 편집기가 자기 명령 셋으로 창
+// 명령 목록을 만들 바인딩 관리자다. mainMenu·toolBar는 이 편집기 메뉴 이름, window는 창 서비스다.
+// 모두 내용의 release까지 산다.
+struct AssetEditorArgs {
+    AssetDetailsArgs details{};
+    GraphEditing* graphs = nullptr;
+    GraphCommands* graphCommands = nullptr;
+    const ui::BindingManager* bindings = nullptr;
+    StringView mainMenu{};
+    StringView toolBar{};
+    AssetEditorWindow* window = nullptr;
+};
+
+// 공장이 만든 창 내용이다. element는 창 틀의 내용 칸에 들어간다(창이 쥐므로 문서보다 오래 살 수
+// 있다). commands는 공장이 만든 창 명령 목록이다(없어도 된다 — host가 그 창 Application·메뉴·툴바
+// 채우기 문맥에 단다). docks는 내용 안 독 영역이다(없으면 null — ME1b3 탭 목록·배치). release는
+// host가 문서를 닫기 전에 한 번 부른다(창 닫기·패키지 닫기·편집기 등록 놓기·셸 끝 — 그 뒤 내용은
+// 문서·명령·객체를 쓰지 않는다). release 때 host는 commands를 창 Application에서 떼지만(단축키),
+// 창이 닫히는 다음 Step까지 메뉴 막대 문맥에는 남는다 — 모듈은 release 뒤 명령의 canExecute를
+// 거짓으로 둔다. lease는 공장이 아니라 ShellExtensions::MakeAssetEditor가 채운다(등록 lease 사본 —
+// 창이 내용을 놓을 때까지 내용 코드를 보존한다). lease는 마지막 멤버라 가장 먼저 부서지지만 계수만
+// 줄이고 코드는 host가 창이 부서진 뒤 놓는다(retired lease).
+struct AssetEditorContent {
+    SharedPtr<ui::Element> element{};
+    SharedPtr<ui::CommandList> commands{};
+    ui::DockManager* docks = nullptr;
+    Delegate<void()> release{};
+    ModuleLease lease{};
+};
+
+// 창 내용 공장이다. 오류: 재료가 모자람 InvalidArgument·NotReady, 내용 짓기의 오류.
+using AssetEditorFactory = Delegate<Result<AssetEditorContent>(const AssetEditorArgs&)>;
+
+// 에셋 편집기 등록이다(MaterialEditor 5.7절 — UE FAssetEditorToolkit 등록 자리). name은 영문자·
+// 숫자(1–52바이트, `GenericAssetEditor`는 예약)이고 등록부가 복사한다. displayName은 사람에게
+// 보이는 편집기 이름이다(UE GetBaseToolkitName "Material Editor" — Window 메뉴 탭 묶음 머리글, 비면
+// InvalidArgument, 등록부가 옮겨 쥔다). 창 크기는 첫 창 크기(논리 픽셀 — UE FallbackWindowSize),
+// layoutVersion은 배치 판이다(기본 배치를 바꾸면 올린다 — 다르면 저장 배치를 버린다). lease는
+// 등록한 모듈의 코드 lease다(등록이 남은 동안 공장·release 코드를 보존한다).
+//
+// 사용 예(편집기 모듈 Startup):
+//   auto token = shell->Extensions().RegisterAssetEditor(
+//       materialType, {.name = "MaterialEditor",
+//                      .displayName = Loc("MaterialEditor.Name", "Material Editor"),
+//                      .make = AssetEditorFactory::CreateLambda(
+//                          [this](const AssetEditorArgs& args) noexcept { return Make(args); }),
+//                      .lease = context.Lease()});
+struct AssetEditorDesc {
+    StringView name{};
+    Text displayName{};
+    AssetEditorFactory make{};
+    uint32 windowWidth = 1000;
+    uint32 windowHeight = 600;
+    uint32 layoutVersion = 1;
+    ModuleLease lease{};
+};
+
+} // namespace rocks::editor

@@ -71,8 +71,8 @@ Result<bool> NavModifierConvexBounds(const BodyShapeElement& element,
 }
 
 // body 원소 하나의 돌린 상자다(UE PopulateComponentBounds — 42.4.2절). 내지 않는 원소(TriangleMesh·
-// TaperedCapsule·종류 없음·점 없는 convex)면 거짓이다. 오류: InvalidArgument(비유한 크기·center·
-// rotation), 표면 꺼내기 오류.
+// TaperedCapsule·Heightfield(PhysicsModule 12.6절)·종류 없음·점 없는 convex)면 거짓이다. 오류:
+// InvalidArgument(비유한 크기·center· rotation), 표면 꺼내기 오류.
 Result<bool> NavModifierElementBox(const BodyShapeElement& element, const Quatd& componentRotation,
                                    const Vec3d& componentLocation, const Vec3d& componentScale,
                                    const PhysicsSettings& physics,
@@ -84,6 +84,7 @@ Result<bool> NavModifierElementBox(const BodyShapeElement& element, const Quatd&
     case BodyGeometryKind::Cylinder:
     case BodyGeometryKind::Convex:
         break;
+    case BodyGeometryKind::Heightfield:
     default:
         return Result<bool>::Success(false);
     }

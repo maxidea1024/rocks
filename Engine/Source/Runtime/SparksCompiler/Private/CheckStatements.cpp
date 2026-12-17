@@ -363,6 +363,7 @@ void TypeChecker::CheckFunction(const CheckContext& outer, uint32 function,
     CheckContext context = outer;
     context.returnKnown = true;
     context.returnType = voidType_;
+    context.function = handler ? NoSymbol : symbol;
     if (!handler) {
         const uint32 signature = symbol == NoSymbol ? NoSignature : c.symbols_[symbol].signature;
         context.returnType =

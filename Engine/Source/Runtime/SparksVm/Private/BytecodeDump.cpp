@@ -243,6 +243,20 @@ public:
 
                 out_.Append("\n");
             }
+
+            // 엔진 재정의·interface 구현(형식 21): 종류, owner·function ID, 본문(물려받은 구현은
+            // `(inherited)`).
+            for (uint32 at = entry.firstNative; at < entry.firstNative + entry.nativeCount; ++at) {
+                const BytecodeClassNative& native = module_.classNatives[at];
+                out_.AppendFormat("  native {}", BytecodeClassNativeKindName(native.kind));
+                AppendStableId(native.owner, " owner ");
+                AppendStableId(native.function, " function ");
+                out_.AppendFormat(" -> {}",
+                                  native.body == NoBytecodeIndex
+                                      ? StringView("(inherited)")
+                                      : module_.String(module_.functions[native.body].name));
+                out_.Append("\n");
+            }
         }
 
         // `@cvar` 표(형식 19): 클래스.필드, 이름, 종류, 기본값, 쓴 범위, 도움말.

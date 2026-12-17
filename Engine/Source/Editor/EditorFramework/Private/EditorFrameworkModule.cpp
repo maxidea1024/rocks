@@ -4,7 +4,7 @@
 #include "Shell/ProjectRebuildWindow.h"
 #include "Shell/ProjectsWindow.h"
 #include "Shell/ShellAssetEditing.h"
-#include "Shell/ShellAssetWindows.h"
+#include "Shell/ShellAssetEditors.h"
 #include "Shell/ShellAssetKinds.h"
 #include "Shell/ShellAssetSource.h"
 #include "Shell/ShellAssets.h"
@@ -46,6 +46,7 @@
 #include "Shell/ShellTryout.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Menus/LevelEditorMenuContext.h>
 #include <EditorFramework/MessageLog/MessageLogRegistry.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
@@ -569,11 +570,12 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                        .modules = args.modules,
                                        .sourceCode = &sourceCode,
                                        .messageLogs = &messageLogs});
-    // 일반 에셋 창이다(33장 STD150 — 여는 함수가 없는 종류의 대체 여는 쪽). 에셋 편집 세션 뒤에
-    // 만들어 먼저 부순다. 창 집합에는 주 창을 만든 뒤 붙고 집합보다 먼저 뗀다.
-    ShellAssetWindows assetWindows(allocator, assetEditing, extensions, shellCommands.Generic(),
-                                   shellCommands.AssetEditor(), commands.Bindings(), shaper.Value(),
-                                   &assetBrowsing, headless);
+    // 에셋 편집기 host다(33장 STD150·MaterialEditor 5.7절 — 여는 함수가 없는 종류의 대체 여는 쪽,
+    // 등록 편집기 또는 기본 공장). 에셋 편집 세션 뒤에 만들어 먼저 부순다. 창 집합에는 주 창을 만든
+    // 뒤 붙고 집합보다 먼저 뗀다.
+    ShellAssetEditors assetEditors(allocator, assetEditing, extensions, menus, makeLabel,
+                                   shellCommands.Generic(), shellCommands.AssetEditor(),
+                                   commands.Bindings(), shaper.Value(), &assetBrowsing, headless);
     // 주 독 영역의 배치 저장·복원이다(Docs/Design/RocksStrata 20.4절). 사람 없는 실행은 사용자
     // 파일을 쓰지 않는다(STD36).
     ShellLayout layout(allocator, *content.Value().area);
@@ -584,6 +586,21 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
             Log::Error(LogEditorFramework, "The panel layout file could not be set up ({Error})",
                        ErrorCodeName(enabled.Error()));
             return ExitCode(ShellExit::WindowFailed);
+        }
+
+        // 에셋 편집기 배치 파일도 셸 배치 폴더다(MaterialEditor 5.7절 ME1b3 세부 9·11). 폴더를 찾지
+        // 못하면 에셋 편집기 배치 없이 연다.
+        String editorLayouts(allocator);
+        Result<void> editorLayoutsReady = UserLayoutsDirectory(editorLayouts);
+        if (editorLayoutsReady) {
+            editorLayoutsReady = assetEditors.EnableLayoutFiles(editorLayouts.View());
+        }
+
+        if (!editorLayoutsReady) {
+            Log::Error(LogEditorFramework,
+                       "The asset editor layout files could not be set up ({Error}); asset "
+                       "editor layouts are not saved or restored this run",
+                       ErrorCodeName(editorLayoutsReady.Error()));
         }
     }
 
@@ -752,6 +769,14 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::WindowFailed);
     }
 
+    // 에셋 편집기 공통 메뉴다(MaterialEditor 5.7절 세부 5 — Window·Tools·Help가 주 창 메뉴를
+    // 부모로 둔다).
+    if (auto registered = assetEditors.RegisterMenus(); !registered) {
+        Log::Error(LogEditorFramework, "The asset editor menus could not be registered ({Error})",
+                   ErrorCodeName(registered.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
     if (auto registered = sparksCommands.Register(); !registered) {
         Log::Error(LogEditorFramework,
                    "The Compile Sparks Scripts menu entries could not be registered ({Error})",
@@ -848,7 +873,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         ShellAutosave* autosave;
         AutosaveRestoreWindow* restore;
         ShellStartupLevel* startup;
-        ShellAssetWindows* assetWindows;
+        ShellAssetEditors* assetEditors;
         ui::UiWindowSet* windows;
         ShellSparksDictionary* sparks;
         ShellSparksSave* sparksSave;
@@ -867,7 +892,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                               .autosave = autosave.Get(),
                               .restore = &restoreWindow,
                               .startup = &startupLevel,
-                              .assetWindows = &assetWindows,
+                              .assetEditors = &assetEditors,
                               .windows = &windows,
                               .sparks = &sparksDictionary,
                               .sparksSave = &sparksSave,
@@ -908,7 +933,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
         frame->tryout->Tick();
         frame->progress->SyncWindow();
-        frame->assetWindows->Tick();
+        frame->assetEditors->Tick();
         if (frame->rebuild != nullptr) {
             frame->rebuild->Tick();
         }
@@ -955,6 +980,12 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // Element Tree 명령 목록·본체 약한 참조다(28장 STD105). 메뉴 막대가 목록을 가리키므로 막대보다
     // 먼저 만든다.
     ShellElementTree elementTree;
+    // 주 메뉴 Select(LevelEditor)가 찾는 레벨 편집 문맥이다(36장 36.3절 18 — 툴바와 같은 값).
+    // 막대가 가리키므로 막대보다 먼저 만든다.
+    LevelEditorMenuContext levelMenuContext{.levels = &levels.Session(),
+                                            .types = &assets.Types(),
+                                            .settings = args.settings,
+                                            .tryout = &tryout};
     ShellMenuBar menuBar(allocator, menus, makeLabel);
     // 막대 메뉴의 명령 항목(Save Current Level)이 찾을 창 단위 목록이다(26장 STD89).
     Result<void> menuCommands = menuBar.AddCommands(*levels.MainFrameCommands());
@@ -971,12 +1002,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         menuCommands = menuBar.AddCommands(*elementTree.commands);
     }
 
-    // 주 메뉴 Select(LevelEditor)가 찾는 레벨 편집 문맥이다(36장 36.3절 18 — 툴바와 같은 값).
     if (menuCommands) {
-        menuCommands = menuBar.AddMenuContext({.levels = &levels.Session(),
-                                               .types = &assets.Types(),
-                                               .settings = args.settings,
-                                               .tryout = &tryout});
+        menuCommands = menuBar.AddMenuContext(levelMenuContext);
     }
 
     if (!menuCommands) {
@@ -1005,7 +1032,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                      platform::Window& owner) noexcept -> Result<SharedPtr<ui::Element>> {
             MenuParts& parts = menuParts;
             parts.menus.AttachWindow(owner);
-            auto built = parts.bar.Build(app);
+            auto built = parts.bar.Build(app, ShellMainMenuName);
             if (!built) {
                 Log::Error(LogEditorFramework, "The main menu could not be built ({Error})",
                            ErrorCodeName(built.Error()));
@@ -1103,10 +1130,31 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ROCKS_ON_SCOPE_EXIT {
         projectsWindow.Detach();
     };
+    // 상태 표시줄 도구 막대다(ScriptRuntime 36장 32.121절 c2-D6 — 상태 글과 진행 영역 사이, 등록부
+    // 메뉴 Shell.StatusBar.ToolBar). 창 집합보다 나중에 만들어 먼저 부순다. 에셋 편집기 창도 같은
+    // 메뉴로 상태 표시줄 도구 막대를 지으므로 host Attach보다 먼저 등록하고 Detach 뒤에 놓는다
+    // (MaterialEditor 5.7절 ME1b2b 세부 7).
+    ShellStatusBarToolBar statusToolBar(allocator, menus, shaper.Value());
+    Result<void> statusToolBarReady = statusToolBar.Register();
+    if (statusToolBarReady) {
+        statusToolBarReady =
+            statusToolBar.Build(primary.Value()->App(), content.Value().statusToolBar);
+    }
+
+    if (!statusToolBarReady) {
+        Log::Error(LogEditorFramework, "The status bar tool bar could not be built ({Error})",
+                   ErrorCodeName(statusToolBarReady.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
     // 에셋 편집 세션이 시작되지 않았으면 일반 에셋 창은 없다(대체 여는 쪽 없음 — 원인은 앞 Error).
     if (assetEditing.IsStarted()) {
         if (auto attached =
-                assetWindows.Attach(windows, *primary.Value(), content.Value().root, kinds);
+                assetEditors.Attach(windows, *primary.Value(), content.Value().root, kinds,
+                                    {.resources = &resources,
+                                     .progress = &progress,
+                                     .panels = &panels,
+                                     .mainFrame = &shellCommands.MainFrame()});
             !attached) {
             Log::Error(LogEditorFramework,
                        "The asset windows could not be attached ({Error}); assets without an "
@@ -1116,7 +1164,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     }
 
     ROCKS_ON_SCOPE_EXIT {
-        assetWindows.Detach();
+        assetEditors.Detach();
     };
     // 주 창 입력은 자동 저장의 조작이다(32장 세부 4 — 소비하지 않는다). 다른 전처리기가 소비하기
     // 전에 모든 입력을 보도록 Overlay 구간이다(UiToolkit 48.4절). 주 창 Application이 자동 저장보다
@@ -1249,21 +1297,6 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::WindowFailed);
     }
 
-    // 상태 표시줄 도구 막대다(ScriptRuntime 36장 32.121절 c2-D6 — 상태 글과 진행 영역 사이, 등록부
-    // 메뉴 Shell.StatusBar.ToolBar). 주 툴바와 같이 창 집합보다 나중에 만들어 먼저 부순다.
-    ShellStatusBarToolBar statusToolBar(allocator, menus, shaper.Value());
-    Result<void> statusToolBarReady = statusToolBar.Register();
-    if (statusToolBarReady) {
-        statusToolBarReady =
-            statusToolBar.Build(primary.Value()->App(), content.Value().statusToolBar);
-    }
-
-    if (!statusToolBarReady) {
-        Log::Error(LogEditorFramework, "The status bar tool bar could not be built ({Error})",
-                   ErrorCodeName(statusToolBarReady.Error()));
-        return ExitCode(ShellExit::WindowFailed);
-    }
-
     // 상태 표시줄 서랍이다(20.10절 STD163 — Output Log는 셸 서랍, Content Drawer는 Asset Browser
     // 확장 서랍). 확장 등록부가 끊기(Detach) 전에 만들어 나중에 부순다 — 부술 때 서랍 내용(모듈
     // 코드)·에셋 찾아가기 대체·창 명령을 놓는다.
@@ -1286,6 +1319,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 기능 모듈의 확장 패널을 올리고 기본 배치 자리에 연다(셸 패널 뒤 — 22.4절 3). 확장 서랍은
     // 상태 표시줄에 단다. 등록부·서랍보다 먼저 끊는다.
     extensions.Attach(panels, &drawers);
+    // 편집기 모듈이 Shutdown에서 자기 그래프 세션을 닫을 기반이다(MaterialEditor 5.8절 ME1c 세부 8
+    // — 확장 Detach가 비운다, 셸 그래프 편집 기반이 부서지기 전).
+    extensions.AttachGraphEditing(assetEditing.Graphs());
     // 설정 화면 Restart Now가 부르는 재시작이다(31장 세부 14 c3 — 저장 물음 뒤 같은 인자로).
     ShellProjectSwitch* switcher = &projectSwitch;
     extensions.AttachRestart(ShellExtensions::RestartAction::CreateLambda(
@@ -1321,7 +1357,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
             args.logs, menuBar, menus, extensions, assets, levels, commands, shortcuts,
             notifications, fileNotices, progress, elementTree, recent, projectSwitch,
             projectsWindow, args.settings, autosave.Get(), args.selfTestType, scratchProject,
-            shaper.Value(), kinds, assetEditing.IsStarted() ? &assetWindows : nullptr, drawers,
+            shaper.Value(), kinds, assetEditing.IsStarted() ? &assetEditors : nullptr, drawers,
             toolBar, statusToolBar, exits, assetEditing.IsStarted() ? &saveContent : nullptr,
             sparksDictionary, tryout, assetSource, *args.modules);
     }

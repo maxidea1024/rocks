@@ -44,6 +44,7 @@ namespace {
 constexpr StringView LogId = "Log";
 constexpr StringView BrowserId = "Browser";
 constexpr StringView LoneId = "Lone";
+constexpr StringView ClosedId = "Closed";
 
 struct Counters {
     uint32 made = 0;
@@ -336,6 +337,100 @@ TEST(ShellExtensions_AttachFailures) {
     CHECK(panels.Count() == 2 && panels.IsOpen(LogId));
     alone.Value().Reset();
     CHECK(panels.Count() == 1 && panels.IsOpen(LogId) && !panels.IsOpen(LoneId));
+    extensions.Detach();
+}
+
+// Attach 게시 순서다(Docs/Design/RocksStrata 22장 22.4절 4): 기준 확장보다 먼저 등록된 확장도 기준
+// 확장 뒤에 올라 그 옆(같은 탭 묶음)에 열리고, 열지 않는 확장의 닫힌 자리도 기준 확장 옆이다.
+// 기준이 순환하면 순환에 든 것 중 등록이 앞선 하나를 올려 끊고, 순환 밖 확장은 제 기준 옆이다.
+TEST(ShellExtensions_AttachFollowsPlacementOrder) {
+    SystemAllocator allocator;
+    ShellScene scene(allocator);
+    REQUIRE(scene.Start(allocator));
+    PanelRegistry& panels = *scene.panels;
+    ui::DockManager& area = scene.Area();
+    Counters lone;
+    Counters browser;
+    Counters closed;
+    ShellExtensions extensions(allocator);
+
+    // Lone(기준 Browser)과 닫힌 Closed(기준 Browser)를 Browser(기준 Log)보다 먼저 등록한다.
+    auto early = extensions.RegisterPanel(MakeExtension(LoneId, BrowserId, lone));
+    PanelExtension closedPanel = MakeExtension(ClosedId, BrowserId, closed);
+    closedPanel.openOnRegister = false;
+    auto closedToken = extensions.RegisterPanel(Move(closedPanel));
+    auto target = extensions.RegisterPanel(MakeExtension(BrowserId, LogId, browser));
+    REQUIRE(early && closedToken && target);
+    extensions.Attach(panels);
+    REQUIRE(panels.IsOpen(LoneId) && panels.IsOpen(BrowserId) && !panels.IsOpen(ClosedId));
+
+    // 셋(Log·Browser·Lone)이 같은 탭 묶음이다.
+    REQUIRE(area.ActivateTab(LoneId));
+    CHECK(area.IsActive(LoneId) && !area.IsActive(BrowserId) && !area.IsActive(LogId));
+    REQUIRE(area.ActivateTab(BrowserId));
+    CHECK(area.IsActive(BrowserId) && !area.IsActive(LoneId));
+
+    // 닫힌 Closed는 선언된 자리(Browser 옆)로 열린다.
+    REQUIRE(panels.Open(ClosedId));
+    REQUIRE(area.ActivateTab(ClosedId));
+    CHECK(area.IsActive(ClosedId) && !area.IsActive(BrowserId));
+
+    closedToken.Value().Reset();
+    early.Value().Reset();
+    target.Value().Reset();
+    extensions.Detach();
+}
+
+TEST(ShellExtensions_AttachPlacementCycleOpensAll) {
+    SystemAllocator allocator;
+    ShellScene scene(allocator);
+    REQUIRE(scene.Start(allocator));
+    PanelRegistry& panels = *scene.panels;
+    Counters lone;
+    Counters browser;
+    Counters outside;
+    ShellExtensions extensions(allocator);
+    // Closed(기준 Browser)가 먼저 등록되고, Browser·Lone은 서로를 기준으로 한다. 순환은 등록이
+    // 앞선 Browser 하나를 올려 끊고(기준 Lone이 아직 없어 따로 열린다), 순환 밖 Closed는 Browser
+    // 옆에 오른다.
+    auto outer = extensions.RegisterPanel(MakeExtension(ClosedId, BrowserId, outside));
+    auto first = extensions.RegisterPanel(MakeExtension(BrowserId, LoneId, browser));
+    auto second = extensions.RegisterPanel(MakeExtension(LoneId, BrowserId, lone));
+    REQUIRE(outer && first && second);
+    extensions.Attach(panels);
+    REQUIRE(panels.IsOpen(LoneId) && panels.IsOpen(BrowserId) && panels.IsOpen(ClosedId));
+    ui::DockManager& area = scene.Area();
+    REQUIRE(area.ActivateTab(ClosedId));
+    CHECK(area.IsActive(ClosedId) && !area.IsActive(BrowserId) && !area.IsActive(LoneId));
+    REQUIRE(area.ActivateTab(BrowserId));
+    CHECK(area.IsActive(BrowserId) && !area.IsActive(ClosedId));
+    outer.Value().Reset();
+    first.Value().Reset();
+    second.Value().Reset();
+    extensions.Detach();
+}
+
+// 올리지 못한 확장(셸 패널과 같은 id — AlreadyExists)을 기준으로 하는 확장은 기다리다 막히지 않고
+// 기준 id가 가리키는 열린 셸 패널 옆에 오른다.
+TEST(ShellExtensions_AttachDoesNotWaitForFailedTarget) {
+    SystemAllocator allocator;
+    ShellScene scene(allocator);
+    REQUIRE(scene.Start(allocator));
+    PanelRegistry& panels = *scene.panels;
+    Counters lone;
+    Counters clash;
+    ShellExtensions extensions(allocator);
+    auto dependent = extensions.RegisterPanel(MakeExtension(LoneId, LogId, lone));
+    auto clashing = extensions.RegisterPanel(MakeExtension(LogId, {}, clash));
+    REQUIRE(dependent && clashing);
+    extensions.Attach(panels);
+    REQUIRE(panels.IsOpen(LoneId));
+    CHECK(clash.made == 0);
+    ui::DockManager& area = scene.Area();
+    REQUIRE(area.ActivateTab(LoneId));
+    CHECK(area.IsActive(LoneId) && !area.IsActive(LogId));
+    dependent.Value().Reset();
+    clashing.Value().Reset();
     extensions.Detach();
 }
 
@@ -921,6 +1016,92 @@ TEST(ShellExtensions_DrawersFollowExtensions) {
     lateToken.Value().Reset();
     plain.Value().Reset();
     CHECK(drawers.removed == 2);
+}
+
+namespace {
+
+// 서랍 자리 하나다(단 서랍 id를 남긴다 — 자리 목록 시험).
+struct DrawerHostProbe final : editor::PanelDrawerHost {
+    explicit DrawerHostProbe(Allocator& allocator) noexcept : drawers(allocator) {
+    }
+
+    Result<void> AddPanelDrawer(StringView, editor::PanelDrawer& drawer) noexcept override {
+        return drawers.TryPushBack(drawer.id);
+    }
+
+    void RemovePanelDrawer(StringView drawer) noexcept override {
+        for (usize at = 0; at < drawers.Size(); ++at) {
+            if (drawers[at] == drawer) {
+                (void)drawers.TryRemoveAt(at);
+                return;
+            }
+        }
+    }
+
+    Array<StringView> drawers;
+};
+
+} // namespace
+
+// 서랍 자리 목록이다(Docs/Design/MaterialEditor 5.7절 ME1b3a 세부 1): Attach의 주 창 자리와 더한
+// 자리 모두에 확장 서랍이 달리고, 뒤에 더한 자리도 올라간 확장 서랍을 받는다. 같은 자리 두 번은
+// AlreadyExists, 자리를 떼면 그 자리만 빠지고, 확장을 풀면 모든 자리에서 빠진다. Detach는 모든
+// 자리에서 떼고 목록을 비운다(그 뒤 DetachDrawerHost는 아무것도 하지 않는다).
+TEST(ShellExtensions_DrawerHosts) {
+    SystemAllocator allocator;
+    ShellScene scene(allocator);
+    REQUIRE(scene.Start(allocator));
+    PanelRegistry& panels = *scene.panels;
+    DrawerHostProbe main(allocator);
+    DrawerHostProbe window(allocator);
+    DrawerHostProbe late(allocator);
+    Counters browser;
+    ShellExtensions extensions(allocator);
+
+    // 올라가기 전에 붙인 자리도 Publish가 채운다.
+    REQUIRE(extensions.AttachDrawerHost(window));
+    CHECK(extensions.AttachDrawerHost(window).Error() == ErrorCode::AlreadyExists);
+    PanelExtension withDrawer = MakeExtension(BrowserId, LogId, browser);
+    withDrawer.openOnRegister = false;
+    withDrawer.drawer.id = "BrowserDrawer";
+    withDrawer.drawer.buttonText = Text::FromValue("Browser");
+    auto token = extensions.RegisterPanel(Move(withDrawer));
+    REQUIRE(token);
+    CHECK(window.drawers.IsEmpty());
+    extensions.Attach(panels, &main);
+    CHECK(main.drawers.Size() == 1 && window.drawers.Size() == 1);
+    // 주 창 자리는 먼저 붙은 자리보다 앞이다.
+    CHECK(extensions.DrawerHostCount() == 2 && extensions.DrawerHostAt(0) == &main &&
+          extensions.DrawerHostAt(1) == &window);
+
+    // 뒤에 더한 자리도 받는다. 자리를 떼면 그 자리만 빠진다.
+    REQUIRE(extensions.AttachDrawerHost(late));
+    REQUIRE(late.drawers.Size() == 1);
+    CHECK(late.drawers[0] == "BrowserDrawer");
+    extensions.DetachDrawerHost(late);
+    CHECK(late.drawers.IsEmpty() && main.drawers.Size() == 1 && window.drawers.Size() == 1);
+    extensions.DetachDrawerHost(late);
+    CHECK(late.drawers.IsEmpty());
+
+    // 확장을 풀면 모든 자리에서 빠진다.
+    token.Value().Reset();
+    CHECK(main.drawers.IsEmpty() && window.drawers.IsEmpty());
+
+    // Detach는 모든 자리에서 떼고 목록을 비운다.
+    PanelExtension again = MakeExtension(BrowserId, LogId, browser);
+    again.openOnRegister = false;
+    again.drawer.id = "BrowserDrawer";
+    again.drawer.buttonText = Text::FromValue("Browser");
+    auto againToken = extensions.RegisterPanel(Move(again));
+    REQUIRE(againToken);
+    CHECK(main.drawers.Size() == 1 && window.drawers.Size() == 1);
+    extensions.Detach();
+    CHECK(main.drawers.IsEmpty() && window.drawers.IsEmpty());
+    CHECK(extensions.DrawerHostCount() == 0);
+    extensions.DetachDrawerHost(window);
+    REQUIRE(extensions.AttachDrawerHost(window));
+    extensions.DetachDrawerHost(window);
+    againToken.Value().Reset();
 }
 
 namespace {

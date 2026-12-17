@@ -124,6 +124,11 @@ struct SkyMediumSample {
     Vec3d extinction;
     Vec3d scatteringMie;
     Vec3d scatteringRay;
+    // 소멸의 Mie·Rayleigh·오존 몫이다(합 = extinction — UE
+    // ExtinctionMie·ExtinctionRay·ExtinctionOzo, 44.5f절 VC6a2 Mie·Rayleigh 분리 투과율이 쓴다).
+    Vec3d extinctionMie;
+    Vec3d extinctionRay;
+    Vec3d extinctionOzone;
 };
 
 // CPU LUT 넷이다(RGBA float, 행 우선 — AP는 (z × 높이 + y) × 너비 + x). GPU 읽기 결과와 같은
@@ -155,10 +160,18 @@ ROCKS_RENDERER_API Vec3d ComputeSkyDistantLightDirection(uint32 index) noexcept;
 using SkyCloudShadowFunction = double (*)(uint32 light, const Vec3d& translatedCm,
                                           const void* context);
 
-// 구름 그림자 표본 함수와 문맥이다(function이 null이면 곱하지 않는다 — 없음과 byte 같다).
+// 구름 sky AO 표본 콜백이다(44.5e절 VC5b — 셰이더 SkyCloudSkyAo): 적분 표본의 translated 위치(cm —
+// SkyCloudShadowFunction과 같은 변환)를 받아 대기 광원 0의 다중 산란 항에 곱할 값을 돌려준다(세기
+// lerp 없음 — 맵 값에 세기가 있다, 광원 1에는 곱하지 않는다). 보통 Renderer/VolumetricCloudShadow.h
+// SampleVolumetricCloudShadow(sky AO 맵)다. context는 SkyCloudShadowSampler::context다.
+using SkyCloudSkyAoFunction = double (*)(const Vec3d& translatedCm, const void* context);
+
+// 구름 그림자·sky AO 표본 함수와 문맥이다(함수가 null이면 그 항에 곱하지 않는다 — 없음과 byte
+// 같다).
 struct SkyCloudShadowSampler {
     SkyCloudShadowFunction function = nullptr;
     const void* context = nullptr;
+    SkyCloudSkyAoFunction skyAo = nullptr;
 };
 
 // 하늘 pass 한 픽셀의 결과다: 섞기는 dst = luminance + dst × transmittance다(UE 블렌드
@@ -228,11 +241,16 @@ BuildSkyViewLut(const RenderSkyAtmosphereDesc& atmosphere, const SkyAtmosphereVi
                 const SkyAtmosphereLuts& luts, Array<float>& out,
                 const SkyCloudShadowSampler* cloudShadow = nullptr) noexcept;
 // 카메라 AP 볼륨이다. clipToTranslatedWorld는 view 행렬(화면 방향 — 직교 투영은 후속)이다.
+// mieOnly·rayOnly를 주면 Mie만·Rayleigh만 볼륨도 같은 배치로 쓴다(44.5f절 VC6a2 — UE
+// SEPARATE_MIE_RAYLEIGH_SCATTERING: 휘도는 산란·다중 산란을 Mie·Rayleigh로 나눈 source를 전체
+// throughput·소멸로 적분해 합이 합친 휘도이고, 투과율은 각자 소멸 + 오존(양쪽에 다 든다)의 회색
+// 평균이다).
 ROCKS_RENDERER_API Result<void> BuildSkyAerialPerspectiveVolume(
     const RenderSkyAtmosphereDesc& atmosphere, const SkyAtmosphereViewData& view,
     const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount],
     const Mat4d& clipToTranslatedWorld, const SkyAtmosphereLuts& luts, Array<float>& out,
-    const SkyCloudShadowSampler* cloudShadow = nullptr) noexcept;
+    const SkyCloudShadowSampler* cloudShadow = nullptr, Array<float>* mieOnly = nullptr,
+    Array<float>* rayOnly = nullptr) noexcept;
 
 // 먼 하늘빛 LUT 값(1×1의 rgb — 노출 전)이다(28.8절 RS5g): (0, 0, 바닥 + 6 km)에서 방향 64개의
 // 단일 산란 휘도(균일 위상, 지면 끔, 표본 10, 다중 산란 LUT 포함 — UE
@@ -259,6 +277,20 @@ ROCKS_RENDERER_API SkyAtmospherePixel EvaluateSkyAtmosphereRayMarch(
     const RenderSkyAtmosphereDesc& atmosphere, const SkyAtmosphereViewData& view,
     const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount], const SkyAtmosphereLuts& luts,
     const Vec3d& direction, const SkyCloudShadowSampler* cloudShadow = nullptr) noexcept;
+
+// 카메라 AP 볼륨 조회다(UE GetAerialPerspectiveLuminanceTransmittance — 셰이더
+// SkyAerialPerspectiveWithStart와 같은 식, 출력 상한 없음). volume은 AP 볼륨 texel(RGBA float —
+// SkyAerialPerspectiveLutSize² × SkyAerialPerspectiveLutDepth), translatedPosition은 표본
+// 위치(cm), ndc는 그 점의 (x, y)다. startDepthKm은 깊이 slice를 재는 시작 거리(보통 view의
+// aerialPerspectiveStartDepthKm), nearFadeInvKm은 근거리 fade(1/km — 보통
+// SkyAerialPerspectiveNearFadeInvKm)다. 반환은 (휘도, 회색 transmittance)다(노출 전 배율 1).
+// 예(구름 tAP 점 — 44.5f절 VC6a): SampleSkyAerialPerspective(view, ap, 방향 × tAP, x, y,
+// view.aerialPerspectiveStartDepthKm, SkyAerialPerspectiveNearFadeInvKm).
+ROCKS_RENDERER_API Vec4d SampleSkyAerialPerspective(const SkyAtmosphereViewData& view,
+                                                    Span<const float> volume,
+                                                    const Vec3d& translatedPosition, double ndcX,
+                                                    double ndcY, double startDepthKm,
+                                                    double nearFadeInvKm) noexcept;
 
 // 하늘 pass 한 픽셀이다. direction은 world 단위 시선 방향, deviceDepth가 0이면 하늘(원반·sky view
 // LUT), 아니면 translatedPosition(cm)의 AP 볼륨 조회다. ndc는 그 픽셀의 (x, y)다. lights는 대기

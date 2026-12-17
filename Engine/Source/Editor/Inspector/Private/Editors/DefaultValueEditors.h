@@ -82,4 +82,9 @@ Result<InspectorValueCell> MakeTextValue(const InspectorValueArgs& args) noexcep
 // Guid·Digest256: 읽기 전용 글자.
 Result<InspectorValueCell> MakeReadOnlyValue(const InspectorValueArgs& args) noexcept;
 
+// PropertyBag: 읽기 전용 요약 "PropertyBag (n)"(n = 서술 수 — 대상마다 배치가 다르면 "Multiple
+// Values", Docs/Design/ReflectionExtensions.ko.md 28.6절 B9n4b). 묶음 편집기는 StateTree 편집
+// 단계다.
+Result<InspectorValueCell> MakePropertyBagValue(const InspectorValueArgs& args) noexcept;
+
 } // namespace rocks::editor

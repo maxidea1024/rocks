@@ -439,6 +439,25 @@ constinit CVar<int32> VolumetricCloudDistantSkyLightSamplingVar =
               "r.VolumetricCloud.EnableDistantSkyLightSampling).")
         .Range(0, 1);
 
+constinit CVar<int32> VolumetricCloudAerialPerspectiveSamplingVar =
+    cvar::Var("render.volumetric_cloud.enable_aerial_perspective_sampling", 1)
+        .Help("Apply the aerial perspective over clouds (UE "
+              "r.VolumetricCloud.EnableAerialPerspectiveSampling).")
+        .Range(0, 1);
+
+constinit CVar<int32> VolumetricCloudApplyFogLateVar =
+    cvar::Var("render.volumetric_cloud.apply_fog_late", 1)
+        .Help("Apply the height fog, local fog volumes and volumetric fog over clouds when "
+              "composing them instead of while tracing (volumetric render target mode 0 only — UE "
+              "r.VolumetricCloud.ApplyFogLate).")
+        .Range(0, 1);
+
+constinit CVar<int32> VolumetricCloudApplyFogOnAllPixelVar =
+    cvar::Var("render.volumetric_cloud.apply_fog_on_all_pixel", 0)
+        .Help("Apply the fog and aerial perspective on every traced pixel, also where no cloud "
+              "was hit (UE r.VolumetricCloud.ApplyFogOnAllPixel).")
+        .Range(0, 1);
+
 constinit CVar<int32> VolumetricCloudAtmosphericLightsSamplingVar =
     cvar::Var("render.volumetric_cloud.enable_atmospheric_lights_sampling", 1)
         .Help("Light clouds with the atmosphere sun lights (UE "
@@ -564,6 +583,40 @@ constinit CVar<float> VolumetricCloudShadowMapTemporalNewFrameWeightVar =
         .Help("Below one, traces the cloud shadow map at half resolution with a rotating pixel "
               "offset (UE r.VolumetricCloud.ShadowMap.TemporalFiltering.NewFrameWeight).")
         .Range(0.0f, 1.0f);
+
+// 구름 sky AO 맵(Renderer 44.5e절 VC5 — UE r.VolumetricCloud.SkyAO.* 기본값,
+// VolumetricCloudRendering.cpp:138–166)이다. UE SkyAO.Debug(선 그리기)는 두지 않는다.
+constinit CVar<int32> VolumetricCloudSkyAoVar =
+    cvar::Var("render.volumetric_cloud.sky_ao", 1)
+        .Help("Render the cloud sky ambient occlusion map when the sky light enables cloud ambient "
+              "occlusion (UE r.VolumetricCloud.SkyAO).")
+        .Range(0, 1);
+
+constinit CVar<float> VolumetricCloudSkyAoSnapLengthVar =
+    cvar::Var("render.volumetric_cloud.sky_ao.snap_length", VolumetricCloudSkyAoDefaultSnapLength)
+        .Help("Snapping size in kilometers of the cloud sky ambient occlusion map position (UE "
+              "r.VolumetricCloud.SkyAO.SnapLength).")
+        .Range(0.001f, 65504.0f);
+
+constinit CVar<int32> VolumetricCloudSkyAoMaxResolutionVar =
+    cvar::Var("render.volumetric_cloud.sky_ao.max_resolution",
+              static_cast<int32>(VolumetricCloudSkyAoDefaultMaxResolution))
+        .Help("Largest resolution of the cloud sky ambient occlusion map (UE "
+              "r.VolumetricCloud.SkyAO.MaxResolution).")
+        .Range(1, static_cast<int32>(VolumetricCloudShadowMapMaxResolutionLimit));
+
+constinit CVar<int32> VolumetricCloudSkyAoTraceSampleCountVar =
+    cvar::Var("render.volumetric_cloud.sky_ao.trace_sample_count",
+              static_cast<int32>(VolumetricCloudSkyAoDefaultTraceSampleCount))
+        .Help("Number of samples of each cloud sky ambient occlusion ray (UE "
+              "r.VolumetricCloud.SkyAO.TraceSampleCount).")
+        .Range(0, static_cast<int32>(VolumetricCloudSkyAoMaxTraceSampleCount));
+
+constinit CVar<int32> VolumetricCloudSkyAoFilteringVar =
+    cvar::Var("render.volumetric_cloud.sky_ao.filtering", 1)
+        .Help("Gather the cloud sky ambient occlusion over a cone above each texel (UE "
+              "r.VolumetricCloud.SkyAO.Filtering).")
+        .Range(0, 1);
 
 // whole-scene 그림자 캐시(Renderer 43.5c절 BW3a — UE r.Shadow.CacheWholeSceneShadows·
 // r.Shadow.WholeSceneShadowCacheMb 기본값, ShadowSetup.cpp:125–157)다.
@@ -794,6 +847,9 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::VolumetricCloudStepSizeOnZeroConservativeDensityVar,
         renderer_settings_detail::VolumetricCloudShadowViewRaySampleMaxCountVar,
         renderer_settings_detail::VolumetricCloudDistantSkyLightSamplingVar,
+        renderer_settings_detail::VolumetricCloudAerialPerspectiveSamplingVar,
+        renderer_settings_detail::VolumetricCloudApplyFogLateVar,
+        renderer_settings_detail::VolumetricCloudApplyFogOnAllPixelVar,
         renderer_settings_detail::VolumetricCloudAtmosphericLightsSamplingVar,
         renderer_settings_detail::VolumetricCloudSampleAtmosphericLightShadowmapVar,
         renderer_settings_detail::SkyAtmosphereSampleLightShadowmapVar,
@@ -811,6 +867,11 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::VolumetricCloudShadowMapMaxResolutionVar,
         renderer_settings_detail::VolumetricCloudShadowMapSpatialFilteringVar,
         renderer_settings_detail::VolumetricCloudShadowMapTemporalNewFrameWeightVar,
+        renderer_settings_detail::VolumetricCloudSkyAoVar,
+        renderer_settings_detail::VolumetricCloudSkyAoSnapLengthVar,
+        renderer_settings_detail::VolumetricCloudSkyAoMaxResolutionVar,
+        renderer_settings_detail::VolumetricCloudSkyAoTraceSampleCountVar,
+        renderer_settings_detail::VolumetricCloudSkyAoFilteringVar,
         renderer_settings_detail::ShadowCacheWholeSceneVar,
         renderer_settings_detail::ShadowWholeSceneCacheMbVar,
         renderer_settings_detail::ShadowCsmCachingVar,
@@ -896,6 +957,9 @@ VolumetricCloudSettings VolumetricCloudSettingsFromCVars() noexcept {
     settings.shadowViewRaySampleMaxCount = VolumetricCloudShadowViewRaySampleMaxCountVar.Get();
     settings.distantSkyLightSampling = VolumetricCloudDistantSkyLightSamplingVar.Get() != 0;
     settings.atmosphericLightsSampling = VolumetricCloudAtmosphericLightsSamplingVar.Get() != 0;
+    settings.aerialPerspectiveSampling = VolumetricCloudAerialPerspectiveSamplingVar.Get() != 0;
+    settings.applyFogLate = VolumetricCloudApplyFogLateVar.Get() != 0;
+    settings.applyFogOnAllPixel = VolumetricCloudApplyFogOnAllPixelVar.Get() != 0;
     settings.renderTargetMode = static_cast<uint32>(VolumetricRenderTargetModeVar.Get());
     settings.minDistanceKmToEnableReprojection =
         VolumetricRenderTargetMinDistanceKmToEnableReprojectionVar.Get();
@@ -920,6 +984,12 @@ VolumetricCloudSettings VolumetricCloudSettingsFromCVars() noexcept {
     settings.cloudShadowOnForwardLitTranslucent =
         SupportCloudShadowOnForwardLitTranslucentVar.Get() != 0;
     settings.cloudShadowOnSingleLayerWater = SingleLayerWaterSupportCloudShadowVar.Get() != 0;
+    settings.skyAo = VolumetricCloudSkyAoVar.Get() != 0;
+    settings.skyAoSnapLength = VolumetricCloudSkyAoSnapLengthVar.Get();
+    settings.skyAoMaxResolution = static_cast<uint32>(VolumetricCloudSkyAoMaxResolutionVar.Get());
+    settings.skyAoTraceSampleCount =
+        static_cast<uint32>(VolumetricCloudSkyAoTraceSampleCountVar.Get());
+    settings.skyAoFiltering = VolumetricCloudSkyAoFilteringVar.Get() != 0;
     return settings;
 }
 

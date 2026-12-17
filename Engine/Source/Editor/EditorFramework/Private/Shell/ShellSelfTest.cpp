@@ -8,7 +8,7 @@
 #include "ProjectsWindow.h"
 #include "../Projects/RecentProjects.h"
 #include "ShellAssetSource.h"
-#include "ShellAssetWindows.h"
+#include "ShellAssetEditors.h"
 #include "ShellCommandSets.h"
 #include "ShellDrawers.h"
 #include "KeyboardShortcutsView.h"
@@ -45,6 +45,9 @@
 #include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellPanelIds.h>
+#include <EditorBackend/AssetEditing/AssetDocument.h>
+#include <EditorBackend/GraphEditing/GraphEditSession.h>
+#include <EditorBackend/GraphEditing/GraphEditing.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <Gameplay/GameDirector.generated.h>
 #include <Gameplay/GameDirector.h>
@@ -52,11 +55,13 @@
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeLease.h>
 #include <Object/TypeRegistry.h>
+#include <NodeGraph/GraphDocument.h>
 #include <World/World.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
 
 #include <Core/AtomicFileWrite.h>
+#include <Core/Optional.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/ScopeExit.h>
 #include <AssetDatabase/AssetIndex.h>
@@ -81,6 +86,7 @@
 #include <ToolElements/Menus/MenuBarButton.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <ToolElements/ToolBars/ToolBar.h>
+#include <ToolElements/ToolBars/ToolBarBlock.h>
 #include <ToolElements/ToolBars/ToolBarComboButton.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiFramework/Controls/Button.h>
@@ -183,9 +189,27 @@ constexpr StringView SparksDirectorNotOverriddenLabel = "Director: Not overridde
 constexpr StringView SparksDirectorLabelPrefix = "Director: ";
 constexpr StringView SparksSelectDirectorClassLabel = "Select GameDirector Class";
 constexpr StringView SparksDirectorNoneLabel = "None";
-// 일반 에셋 창 검사가 여는 엔진 머티리얼이다(여는 함수 없는 종류 — 33.10절 6).
-constexpr StringView AssetWindowSelfTestPath = "/Engine/Materials/M_DefaultSurface";
-constexpr StringView AssetWindowSelfTestName = "M_DefaultSurface";
+// Sparks 메뉴 첫 단 행 수다(Project Settings 행·World Override 행 — 41.6절 1·3).
+constexpr usize SparksMenuRowCount = 2;
+// 일반 에셋 창(기본 공장) 검사 대상이다 — 편집기가 없는 형식(MaterialEditor 5.10절 — 그 형식에
+// 편집기가 생기면 그 단계가 대상을 다시 고른다).
+constexpr StringView AssetWindowSelfTestPath = "/Engine/Terrain/HoleLayer";
+constexpr StringView AssetWindowSelfTestName = "HoleLayer";
+// 머티리얼 창 검사 대상이다(EditorMaterial 편집기 — MaterialEditor 5.8절, Save Content 물음도 이
+// 패키지를 쓴다).
+constexpr StringView MaterialWindowSelfTestPath = "/Engine/Materials/M_DefaultSurface";
+constexpr StringView MaterialWindowEditorName = "MaterialEditor";
+constexpr StringView MaterialWindowFileName = "MaterialWindow.ppm";
+// 머티리얼 창 그래프 편집 검사가 초점을 주려고 누르는 빈 캔버스 자리다(창 내용 칸 비율 — 오른쪽
+// 위, 기본 배치에서 Graph 탭이고 엔진 머티리얼 노드가 없는 곳).
+constexpr float MaterialWindowCanvasClickX = 0.92f;
+constexpr float MaterialWindowCanvasClickY = 0.08f;
+// 에셋 편집기 창 메뉴 막대의 메뉴 수다(File·Edit·Asset·Window·Tools·Help).
+constexpr usize AssetWindowMenuCount = 6;
+// 에셋 편집기 창 툴바 블록 수다(Save·Browse — 기본 공장은 자기 묶음이 없다).
+constexpr usize AssetWindowToolBarBlocks = 2;
+// 에셋 편집기 창 서랍 수다(Content Drawer·Output Log).
+constexpr usize AssetWindowDrawerCount = 2;
 // 에셋 칸 메뉴 캡처다(33.13절 5 ST8d5c). 검색어는 머티리얼의 Preview Mesh 묶음 아래 에셋 칸을
 // 남긴다.
 constexpr StringView AssetFieldMenuFileName = "AssetFieldMenu.ppm";
@@ -1186,6 +1210,15 @@ void CheckNotifications(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWi
     expect(layout.Reset().IsOk(), "Reset Layout returns to the default layout after Show Log");
 }
 
+// app에 modifier를 누른 채 key를 누르고 뗀다(사용자 0). key 누름이 처리됐으면 참이다.
+bool RouteSelfTestChord(ui::Application& app, input::Key modifier, input::Key key) noexcept {
+    const bool held = static_cast<bool>(app.RouteKey(0, input::InputEvent::KeyDown(modifier)));
+    auto handled = app.RouteKey(0, input::InputEvent::KeyDown(key));
+    (void)app.RouteKey(0, input::InputEvent::KeyUp(key));
+    (void)app.RouteKey(0, input::InputEvent::KeyUp(modifier));
+    return held && handled && handled.Value();
+}
+
 // 상태 표시줄 서랍 검사다(20.10절 STD163): 단추가 Content Drawer·Output Log 순이다. Ctrl+Space가
 // Content Drawer를 열고(끝 높이는 독 영역 칸 × 처음 비율, 서랍 전용 Asset Browser 내용, 그 안에
 // 초점) 캡처 ContentDrawer.ppm을 쓴다. 독 영역 누름이 닫는다. Alt+~가 Output Log 서랍을 열고 캡처
@@ -1207,11 +1240,7 @@ void CheckDrawers(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
 
     ui::Application& app = primary.App();
     const auto press = [&app](input::Key modifier, input::Key key) noexcept {
-        const bool held = static_cast<bool>(app.RouteKey(0, input::InputEvent::KeyDown(modifier)));
-        auto handled = app.RouteKey(0, input::InputEvent::KeyDown(key));
-        (void)app.RouteKey(0, input::InputEvent::KeyUp(key));
-        (void)app.RouteKey(0, input::InputEvent::KeyUp(modifier));
-        return held && handled && handled.Value();
+        return RouteSelfTestChord(app, modifier, key);
     };
     const auto click = [&app](Vec2 point) noexcept {
         auto down = app.RoutePointer({.type = ui::PointerEventType::Down, .position = point});
@@ -1791,16 +1820,52 @@ void CheckAssetFieldMenu(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
     expect(!combo->IsOpen() && DrawShellFrames(windows), "the asset field menu closes");
 }
 
-// 일반 에셋 창 검사다(33장 33.10절 6 ST8d2b). 엔진 머티리얼(종류는 있고 여는 함수 없음)을 종류
-// 등록부로 열면 대체 여는 쪽이 에셋 창을 연다. 주 창을 막지 않는 별도 창이고 제목은 에셋 이름이며,
-// 다시 열면 같은 창이다. 내용(Inspector)이 그려졌는지 보고 캡처를 AssetProperties.ppm에 쓴다. 창을
-// 닫으면 문서가 닫히고 패키지는 열린 채 남는다.
+// 에셋 창 검사가 보는 셸 재료다(진행 소비자·확장 등록부·주 창 서랍 줄).
+struct AssetWindowShell {
+    const ShellProgress& progress;
+    const ShellExtensions& extensions;
+    const ui::DrawerBar& mainDrawers;
+};
+
+// 에셋 창 서랍 검사다(ME1b3a 세부 6): 서랍 줄에 Content Drawer·Output Log, 확장 서랍 자리 하나가
+// 늘었고, 그 창 Ctrl+Space가 그 창 Content Drawer만 연다(주 창 서랍은 닫힌 채). 끝나면 바로 닫는다.
+void CheckAssetWindowDrawers(ShellAssetEditors& assetEditors, AssetId asset, ui::UiWindow& window,
+                             const AssetWindowShell& shell, usize drawerHostsBefore,
+                             const auto& expect) noexcept {
+    ShellDrawers* drawers = assetEditors.FindDrawers(asset);
+    const StringView contentDrawer = drawers != nullptr ? drawers->AssetsDrawer() : StringView();
+    expect(drawers != nullptr && drawers->Bar().DrawerCount() == AssetWindowDrawerCount &&
+               !contentDrawer.IsEmpty() &&
+               drawers->Bar().FindButton(OutputLogDrawerId) != nullptr &&
+               shell.extensions.DrawerHostCount() == drawerHostsBefore + 1,
+           "the asset window has its own Content Drawer and Output Log drawers");
+    if (drawers == nullptr || contentDrawer.IsEmpty()) {
+        return;
+    }
+
+    const bool mainClosed = shell.mainDrawers.OpenedId().IsEmpty();
+    const bool pressed =
+        RouteSelfTestChord(window.App(), input::Key::LeftControl, input::Key::Space);
+    expect(mainClosed && pressed && drawers->Bar().IsOpen(contentDrawer) &&
+               shell.mainDrawers.OpenedId().IsEmpty(),
+           "Ctrl+Space in the asset window opens its own Content Drawer");
+    drawers->Bar().CloseImmediately();
+}
+
+// 일반 에셋 창 검사다(33장 33.10절 6 ST8d2b). 편집기가 없는 엔진 에셋(지형 층 정보 — 종류는 있고
+// 여는 함수 없음)을 종류 등록부로 열면 대체 여는 쪽이 에셋 창을 연다. 주 창을 막지 않는 별도 창이고
+// 제목은 에셋 이름이며, 다시 열면 같은 창이다. 내용(Inspector)이 그려졌는지 보고 캡처를
+// AssetProperties.ppm에 쓴다. 창을 닫으면 문서가 닫히고 패키지는 열린 채 남는다. 창
+// 틀(MaterialEditor 5.7절 ME1b2·ME1b3a): 메뉴 막대, 툴바(Save·Browse), 상태 표시줄(서랍
+// 줄·"Ready"·도구 막대·진행 영역), 창마다 서랍(닫으면 확장 서랍 자리가 빠진다).
 void CheckAssetWindows(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
                        ShellAssets& assets, AssetKindRegistry& kinds,
-                       ShellAssetWindows* assetWindows, const auto& expect) noexcept {
-    expect(assetWindows != nullptr && kinds.HasFallbackOpener(),
+                       ShellAssetEditors* assetEditors, const AssetWindowShell& shell,
+                       const auto& expect) noexcept {
+    const ShellProgress& progress = shell.progress;
+    expect(assetEditors != nullptr && kinds.HasFallbackOpener(),
            "the asset windows are the fallback opener");
-    if (assetWindows == nullptr) {
+    if (assetEditors == nullptr) {
         return;
     }
 
@@ -1808,34 +1873,56 @@ void CheckAssetWindows(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     auto found = path ? assets.Session().Service().Index().FindByPath(path.Value())
                       : Result<const AssetIndexEntry*>::Failure(path.Error());
     if (!found) {
-        expect(false, "the engine material for the asset window is in the index");
+        expect(false, "the engine terrain layer info for the asset window is in the index");
         return;
     }
 
     const AssetIndexEntry& entry = *found.Value();
     const AssetKindDesc* kind = kinds.Find(entry.type);
     expect(kind != nullptr && !kind->open.IsBound() && kinds.CanOpen(entry.type),
-           "the material kind has no opener and opens through the fallback");
-    const usize before = assetWindows->Count();
+           "the asset kind has no opener and opens through the fallback");
+    const usize before = assetEditors->Count();
+    const usize areasBefore = progress.AddedStatusBarCount();
+    const usize drawerHostsBefore = shell.extensions.DrawerHostCount();
     const bool opened = kinds.Open(entry.type, entry.id).IsOk();
-    ui::UiWindow* window = assetWindows->FindWindow(entry.id);
-    ui::Element* details = assetWindows->FindContent(entry.id);
+    ui::UiWindow* window = assetEditors->FindWindow(entry.id);
+    ui::Element* details = assetEditors->FindContent(entry.id);
     expect(opened && window != nullptr && !window->IsPrimary() && details != nullptr &&
-               assetWindows->Count() == before + 1,
+               assetEditors->Count() == before + 1,
            "the asset window opens");
     if (!opened || window == nullptr || details == nullptr || !DrawShellFrames(windows)) {
         expect(false, "the asset window is shown");
-        (void)assetWindows->Close(entry.id);
+        (void)assetEditors->Close(entry.id);
         (void)DrawShellFrames(windows);
         return;
     }
 
     expect(windows.ActiveModalWindow() == nullptr && !windows.IsInputBlocked(primary),
            "the asset window leaves the main window usable");
-    expect(assetWindows->FindTitle(entry.id) == AssetWindowSelfTestName,
+    expect(assetEditors->FindTitle(entry.id) == AssetWindowSelfTestName,
            "the asset window title is the asset name");
+    // 기본 공장 창은 자기 메뉴 막대가 있다(MaterialEditor 5.7절 ME1b2a — 공통 막대 메뉴 여섯).
+    const ShellMenuBar* bar = assetEditors->FindMenuBar(entry.id);
+    expect(assetEditors->FindEditorName(entry.id) == GenericAssetEditorName && bar != nullptr &&
+               bar->Current() != nullptr && bar->Current()->MenuCount() == AssetWindowMenuCount,
+           "the asset window has its own menu bar");
+    // 툴바 줄은 공통 묶음(Save·Browse)이고 상태 표시줄은 주 창과 같은 구성이다(ME1b2b).
+    const ShellMenuToolBar* toolBar = assetEditors->FindToolBar(entry.id);
+    const ui::ToolBar* row = toolBar != nullptr ? toolBar->Current() : nullptr;
+    expect(row != nullptr && row->BlockCount() == AssetWindowToolBarBlocks &&
+               row->BlockAt(0)->command == AssetEditorSaveCommand &&
+               row->BlockAt(1)->command == AssetEditorFindInAssetBrowserCommand &&
+               row->BlockAt(1)->label.SourcePattern() == "Browse",
+           "the asset window tool bar has Save and Browse");
+    const ShellStatusBar* status = assetEditors->FindStatusBar(entry.id);
+    const ShellMenuToolBar* statusToolBar = assetEditors->FindStatusToolBar(entry.id);
+    expect(status != nullptr && status->statusText != nullptr &&
+               status->statusText->GetText() == "Ready" && statusToolBar != nullptr &&
+               statusToolBar->Current() != nullptr && statusToolBar->Current()->BlockCount() >= 1 &&
+               progress.AddedStatusBarCount() == areasBefore + 1,
+           "the asset window has its status bar with the progress area");
     expect(kinds.Open(entry.type, entry.id).IsOk() &&
-               assetWindows->FindWindow(entry.id) == window && assetWindows->Count() == before + 1,
+               assetEditors->FindWindow(entry.id) == window && assetEditors->Count() == before + 1,
            "opening the asset again brings back its window");
     ShellImage image(allocator);
     if (DrawShellFrames(windows) && Capture(windows, *window, image)) {
@@ -1849,14 +1936,136 @@ void CheckAssetWindows(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
         expect(false, "the asset window is captured");
     }
 
-    CheckAssetFieldMenu(allocator, windows, *window, *details, expect);
+    CheckAssetWindowDrawers(*assetEditors, entry.id, *window, shell, drawerHostsBefore, expect);
 
     // 닫으면 다음 Step에 창이 빠지고 문서가 닫힌다. 패키지는 열린 채다(UE 에셋 편집기).
-    expect(assetWindows->Close(entry.id).IsOk() && DrawShellFrames(windows),
+    expect(assetEditors->Close(entry.id).IsOk() && DrawShellFrames(windows),
            "the asset window closes");
-    expect(assetWindows->FindWindow(entry.id) == nullptr && assetWindows->Count() == before &&
-               assets.Session().Packages().Find(entry.id) != nullptr,
+    expect(assetEditors->FindWindow(entry.id) == nullptr && assetEditors->Count() == before &&
+               assets.Session().Packages().Find(entry.id) != nullptr &&
+               progress.AddedStatusBarCount() == areasBefore &&
+               shell.extensions.DrawerHostCount() == drawerHostsBefore,
            "closing the asset window closes its document and keeps the package");
+}
+
+// 머티리얼 창 그래프의 노드 수다(모든 그래프 — 세션이 없거나 읽지 못하면 비었다).
+Optional<usize> MaterialWindowNodeCount(GraphEditing* graphs, ShellAssets& assets,
+                                        ShellAssetEditors& assetEditors, AssetId asset) noexcept {
+    AssetDocument* document = assetEditors.FindDocument(asset);
+    if (graphs == nullptr || document == nullptr) {
+        return {};
+    }
+
+    EditorPackageSet& set = assets.Session().Packages();
+    auto object = set.Registry().FindChild(set.Access(), document->Package(), "");
+    GraphEditSession* session = object ? graphs->Find(asset, object.Value()) : nullptr;
+    if (session == nullptr) {
+        return {};
+    }
+
+    auto read = session->Read();
+    if (!read) {
+        return {};
+    }
+
+    usize count = 0;
+    for (const nodegraph::Graph& graph : read.Value().Document().graphs) {
+        count += graph.nodes.Size();
+    }
+
+    return count;
+}
+
+// 머티리얼 창 그래프 편집 검사다(MaterialEditor 5.2절 ME1c1 완료 기준 — 그래프 편집·undo 하나):
+// 빈 캔버스를 눌러 초점을 주고 Ctrl+A·Delete로 노드를 지우면 노드가 줄고 패키지가 dirty다. Ctrl+Z
+// 한 번이 지우기 전 노드 수로 되돌린다(셸 명령 셋 → 캔버스 → 그래프 세션 기록부 경로).
+void CheckMaterialGraphEdit(ui::UiWindow& window, ui::Element& content, ShellAssets& assets,
+                            ShellAssetEditors& assetEditors, GraphEditing* graphs, AssetId asset,
+                            const auto& expect) noexcept {
+    const Optional<usize> before = MaterialWindowNodeCount(graphs, assets, assetEditors, asset);
+    auto bounds = content.GetGeometry().WindowBounds();
+    expect(before.HasValue() && before.Value() > 0 && bounds.IsOk(),
+           "the material window has a graph session with nodes");
+    if (!before || !bounds) {
+        return;
+    }
+
+    ui::Application& app = window.App();
+    const Box2<float> area = bounds.Value();
+    const Vec2 point{area.min.x + (area.max.x - area.min.x) * MaterialWindowCanvasClickX,
+                     area.min.y + (area.max.y - area.min.y) * MaterialWindowCanvasClickY};
+    auto down = app.RoutePointer({.type = ui::PointerEventType::Down, .position = point});
+    auto up = app.RoutePointer({.type = ui::PointerEventType::Up, .position = point});
+    const bool selected =
+        down && up && RouteSelfTestChord(app, input::Key::LeftControl, input::Key::A);
+    auto deleted = app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Delete));
+    (void)app.RouteKey(0, input::InputEvent::KeyUp(input::Key::Delete));
+    const Optional<usize> edited = MaterialWindowNodeCount(graphs, assets, assetEditors, asset);
+    const EditorPackageInfo* package = assets.Session().Packages().Find(asset);
+    expect(selected && deleted && deleted.Value() && edited.HasValue() &&
+               edited.Value() < before.Value() && package != nullptr && package->dirty,
+           "Ctrl+A and Delete in the material graph remove nodes and dirty the package");
+    const bool undone = RouteSelfTestChord(app, input::Key::LeftControl, input::Key::Z);
+    const Optional<usize> restored = MaterialWindowNodeCount(graphs, assets, assetEditors, asset);
+    expect(undone && restored.HasValue() && restored.Value() == before.Value(),
+           "one Ctrl+Z in the material window restores the deleted nodes");
+}
+
+// 머티리얼 창 검사다(MaterialEditor 5.8절 ME1c1·5.10절): 엔진 머티리얼을 종류 등록부로 열면
+// EditorMaterial 편집기 창(독 영역 — Viewport·Details·Graph)이 열린다. 그려졌는지 보고 캡처를
+// MaterialWindow.ppm에 쓴 뒤, Details 탭에서 에셋 칸 메뉴 검사를 하고(같은 머티리얼 객체 — Preview
+// Mesh), 그래프 편집·undo 하나를 보고 닫는다. 패키지는 열린 채다(Save Content 검사가 쓴다).
+void CheckMaterialWindow(Allocator& allocator, ui::UiWindowSet& windows, ShellAssets& assets,
+                         AssetKindRegistry& kinds, ShellAssetEditors* assetEditors,
+                         const ShellExtensions& extensions, const auto& expect) noexcept {
+    if (assetEditors == nullptr) {
+        return;
+    }
+
+    auto path = ParseLogicalPath(allocator, MaterialWindowSelfTestPath);
+    auto found = path ? assets.Session().Service().Index().FindByPath(path.Value())
+                      : Result<const AssetIndexEntry*>::Failure(path.Error());
+    if (!found) {
+        expect(false, "the engine material for the material window is in the index");
+        return;
+    }
+
+    const AssetIndexEntry& entry = *found.Value();
+    const bool opened = kinds.Open(entry.type, entry.id).IsOk();
+    ui::UiWindow* window = assetEditors->FindWindow(entry.id);
+    ui::Element* content = assetEditors->FindContent(entry.id);
+    expect(opened && window != nullptr && content != nullptr &&
+               assetEditors->FindEditorName(entry.id) == MaterialWindowEditorName &&
+               ui::ElementCast<ui::DockManager>(content) != nullptr,
+           "the engine material opens in the material editor window");
+    if (!opened || window == nullptr || content == nullptr || !DrawShellFrames(windows)) {
+        expect(false, "the material editor window is shown");
+        (void)assetEditors->Close(entry.id);
+        (void)DrawShellFrames(windows);
+        return;
+    }
+
+    ShellImage image(allocator);
+    if (DrawShellFrames(windows) && Capture(windows, *window, image)) {
+        auto bounds = content->GetGeometry().WindowBounds();
+        const PixelRect rect =
+            bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
+        expect(HasMarksOnOwnBackground(image.View(), rect),
+               "the material editor window content is drawn");
+        expect(WriteCapture(allocator, image, MaterialWindowFileName),
+               "the material editor window capture is written");
+    } else {
+        expect(false, "the material editor window is captured");
+    }
+
+    CheckAssetFieldMenu(allocator, windows, *window, *content, expect);
+    expect(DrawShellFrames(windows), "the material window draws after the asset field menu");
+    CheckMaterialGraphEdit(*window, *content, assets, *assetEditors, extensions.Graphs(), entry.id,
+                           expect);
+    expect(assetEditors->Close(entry.id).IsOk() && DrawShellFrames(windows) &&
+               assetEditors->FindWindow(entry.id) == nullptr &&
+               assets.Session().Packages().Find(entry.id) != nullptr,
+           "the material editor window closes and keeps the package");
 }
 
 // Open Level 대화상자 검사다(33.13절 4 ST8d5b): 명령이 켜져 있고, 열면 활성 모달 창에 선택기가
@@ -2157,6 +2366,50 @@ String SelfTestTypeDisplayName(Allocator& allocator, ShellLevels& levels, TypeId
     return name;
 }
 
+// 기본 GameDirector 행 글이다("Director: {GameDirector 표시 이름}" — self-test 프로젝트는 프로젝트
+// Director 값이 비어 기본이 쓰인다). 표시 이름을 못 읽으면 빈 글이다.
+String SelfTestDefaultDirectorLabel(Allocator& allocator) noexcept {
+    String label(allocator);
+    auto shown = TypeDisplayName(GeneratedType<GameDirector>::Schema());
+    if (!shown || !label.TryAssign(SparksDirectorLabelPrefix) ||
+        !label.TryAppend(shown.Value().SourcePattern())) {
+        label.Clear();
+    }
+
+    return label;
+}
+
+// Sparks 콤보 Project Settings 절 검사다(41장 41.6절 3): 첫 행이 켜진 "Director: {기본
+// GameDirector}" 라디오이고 World override가 없어 체크다. 그 행을 실제로 열어 Select GameDirector
+// Class 행이 있고, self-test 실행에는 프로젝트 층이 없어(31장 세부 15) 꺼져 있는지 본다(UE
+// CanSelectGameModeBlueprint — 설정 파일을 쓰지 않는다, 목록은 World 쪽과 같은 채우기라 World
+// 검사가 본다). 끝나면 콤보를 닫는다.
+void CheckSparksProjectDirector(Allocator& allocator, ui::UiWindowSet& windows,
+                                ui::ToolBarComboButton* combo, const auto& expect) noexcept {
+    const bool opened =
+        combo != nullptr && combo->Open().IsOk() && DrawShellFrames(windows) && combo->IsOpen();
+    Array<ui::MenuRow*> rows(allocator);
+    const bool collected = opened && CollectSelfTestMenuRows(combo->MenuContent(), rows);
+    ui::MenuRow* project = collected && rows.Size() == SparksMenuRowCount ? rows[0] : nullptr;
+    const String label = SelfTestDefaultDirectorLabel(allocator);
+    expect(project != nullptr && !label.IsEmpty() && project->LabelText() == label.View() &&
+               project->HasSubMenu() && project->IsEnabled() &&
+               project->CheckKind() == ui::MenuCheckKind::Radio && project->IsChecked(),
+           "the Sparks menu starts with the checked default project Director row");
+    const bool projectOpened = project != nullptr && project->Open().IsOk() &&
+                               DrawShellFrames(windows) && project->IsOpen();
+    ui::MenuRow* select =
+        FindSelfTestMenuRow(allocator, projectOpened ? project->MenuContent() : nullptr,
+                            SparksSelectDirectorClassLabel);
+    expect(select != nullptr && select->HasSubMenu() && !select->IsEnabled(),
+           "the project Director class selection is off without a project settings layer");
+    if (combo != nullptr) {
+        combo->Close();
+        expect(!combo->IsOpen() && DrawShellFrames(windows),
+               "the Sparks menu closes after the project Director checks");
+    }
+}
+
 // Sparks 콤보 World Override 검사다(41장 41.6절 1 — Tryout 검사가 레벨을 열고 Actor를 둔 뒤 Play
 // 전에 부른다). 새 레벨이라 행이 "Director: Not overridden!"(라디오, 체크 없음)이고, 하위 메뉴 두
 // 단계(Select GameDirector Class → 목록)를 실제로 열어 캡처(ToolBarSparksMenu.ppm)한 뒤 대상 행을
@@ -2176,6 +2429,7 @@ TypeId PickSparksDirector(Allocator& allocator, ui::UiWindowSet& windows, ui::Ui
     auto* combo = toolBar.Main() != nullptr ? ui::ElementCast<ui::ToolBarComboButton>(
                                                   toolBar.Main()->BlockElement(ToolBarSparksBlock))
                                             : nullptr;
+    CheckSparksProjectDirector(allocator, windows, combo, expect);
     const bool opened =
         combo != nullptr && combo->Open().IsOk() && DrawShellFrames(windows) && combo->IsOpen();
     ui::MenuRow* director = FindSelfTestMenuRow(allocator, opened ? combo->MenuContent() : nullptr,
@@ -2236,16 +2490,23 @@ TypeId PickSparksDirector(Allocator& allocator, ui::UiWindowSet& windows, ui::Ui
                SelfTestTypeDisplayName(allocator, levels, picked).View() == chosen.View(),
            "the chosen Director class becomes the level's World Override");
 
-    // 다시 열면 행 글이 고른 이름이고 체크다(UE "GameMode: {0}" — 라디오 체크).
+    // 다시 열면 World 행(둘째 — 첫 행은 Project 행이고 같은 글일 수 있다) 글이 고른 이름이고
+    // 체크다(UE "GameMode: {0}" — 라디오 체크).
     String label(allocator);
     const bool named = label.TryAssign(SparksDirectorLabelPrefix) && label.TryAppend(chosen.View());
     const bool reopened =
         combo != nullptr && combo->Open().IsOk() && DrawShellFrames(windows) && combo->IsOpen();
-    ui::MenuRow* overridden =
-        named && reopened ? FindSelfTestMenuRow(allocator, combo->MenuContent(), label.View())
-                          : nullptr;
-    expect(overridden != nullptr && overridden->IsChecked(),
+    Array<ui::MenuRow*> reopenedRows(allocator);
+    const bool listedAgain = reopened &&
+                             CollectSelfTestMenuRows(combo->MenuContent(), reopenedRows) &&
+                             reopenedRows.Size() == SparksMenuRowCount;
+    ui::MenuRow* overridden = named && listedAgain ? reopenedRows[1] : nullptr;
+    expect(overridden != nullptr && overridden->LabelText() == label.View() &&
+               overridden->IsChecked(),
            "the Sparks menu row names the chosen Director and is checked");
+    // World override가 서면 Project 행 체크가 빠진다(UE IsGameModeActive — 실제로 쓰이는 쪽).
+    expect(listedAgain && !reopenedRows[0]->IsChecked(),
+           "the project Director row is unchecked while the world overrides it");
     if (combo != nullptr) {
         combo->Close();
         expect(!combo->IsOpen() && DrawShellFrames(windows), "the Sparks menu closes");
@@ -2368,7 +2629,7 @@ void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ShellLe
     }
 }
 
-// Save Content 물음 검사다(33.10절 10 ST8d2c). 에셋 창 검사가 열어 둔 엔진 머티리얼 패키지를
+// Save Content 물음 검사다(33.10절 10 ST8d2c). 머티리얼 창 검사가 열어 둔 엔진 머티리얼 패키지를
 // dirty로 표시하고(저장하지 않는다 — 엔진 콘텐츠) 나가기 사슬을 부른다. 물음이 활성 모달이고 행
 // 하나(고름 켬)를 보이는지 보고 캡처를 SaveContent.ppm에 쓴다. Cancel은 다음 할 일을 부르지 않고,
 // 고름을 끈 Save Selected는 아무것도 저장하지 않고 부르며, Don't Save도 부른다. 패키지는 dirty
@@ -2376,7 +2637,7 @@ void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ShellLe
 void CheckSaveContent(Allocator& allocator, ui::UiWindowSet& windows, ShellAssets& assets,
                       ShellExitPrompts& exits, ShellSaveContent& saveContent,
                       const auto& expect) noexcept {
-    auto path = ParseLogicalPath(allocator, AssetWindowSelfTestPath);
+    auto path = ParseLogicalPath(allocator, MaterialWindowSelfTestPath);
     auto found = path ? assets.Session().Service().Index().FindByPath(path.Value())
                       : Result<const AssetIndexEntry*>::Failure(path.Error());
     EditorPackageSet& packages = assets.Session().Packages();
@@ -2719,7 +2980,8 @@ void CheckToolBar(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
         expect(false, "the main window is captured with the main tool bar");
     }
 
-    // 레벨이 없으면 Sparks 메뉴는 빈 팝업이 아니라 꺼진 Director 행 하나다(41.6절 1).
+    // 레벨이 없으면 Sparks 메뉴는 켜진 Project 행과 꺼진 World Director 행이다(41.6절 1·3 — 빈
+    // 팝업이 아니다).
     if (sparks) {
         auto* sparksCombo =
             ui::ElementCast<ui::ToolBarComboButton>(main->BlockElement(ToolBarSparksBlock));
@@ -2727,10 +2989,18 @@ void CheckToolBar(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
                             DrawShellFrames(windows) && sparksCombo->IsOpen();
         Array<ui::MenuRow*> rows(allocator);
         const bool collected = opened && CollectSelfTestMenuRows(sparksCombo->MenuContent(), rows);
-        expect(collected && rows.Size() == 1 &&
-                   rows[0]->LabelText() == SparksDirectorNotOverriddenLabel &&
-                   rows[0]->HasSubMenu() && !rows[0]->IsEnabled(),
-               "without a level the Sparks menu has one disabled 'Director: Not overridden!' row");
+        // Project Settings 행(프로젝트 값 — 레벨과 무관, 41.6절 3)이 앞이고 켜져 있다.
+        const String projectLabel = SelfTestDefaultDirectorLabel(allocator);
+        expect(collected && rows.Size() == SparksMenuRowCount && !projectLabel.IsEmpty() &&
+                   rows[0]->LabelText() == projectLabel.View() && rows[0]->HasSubMenu() &&
+                   rows[0]->IsEnabled() && rows[0]->IsChecked() &&
+                   rows[0]->CheckKind() == ui::MenuCheckKind::Radio,
+               "without a level the Sparks menu starts with the checked default project Director "
+               "row");
+        expect(collected && rows.Size() == SparksMenuRowCount &&
+                   rows[1]->LabelText() == SparksDirectorNotOverriddenLabel &&
+                   rows[1]->HasSubMenu() && !rows[1]->IsEnabled(),
+               "without a level the Sparks menu has a disabled 'Director: Not overridden!' row");
         if (sparksCombo != nullptr) {
             sparksCombo->Close();
             expect(!sparksCombo->IsOpen() && DrawShellFrames(windows),
@@ -2772,7 +3042,7 @@ void CheckToolBar(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
 // 확장 검사는 주 창 캡처를 쓸 수 있다(Inspector.ppm — 29장 29.5절).
 void CheckAssets(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
                  const ShellContent& content, PanelRegistry& panels, ShellExtensions& extensions,
-                 ShellAssets& assets, ShellAssetWindows* assetWindows, bool scratchProject,
+                 ShellAssets& assets, ShellAssetEditors* assetEditors, bool scratchProject,
                  StringView selfTestType, const auto& expect) noexcept {
     EditorAssetSession& session = assets.Session();
     expect(session.IsOpen() && !session.IsEngineOnly(), "the asset session is open with a project");
@@ -2835,12 +3105,12 @@ void CheckAssets(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& p
         return Capture(windows, *modal, image) && WriteCapture(allocator, image, fileName);
     };
     // 패널 검사가 연 에셋 창은 그 검사가 닫는다(36장 36.3절 20 — 뒤 CheckAssetWindows가 새로 연다).
-    const auto editorOpen = [assetWindows](AssetId asset) noexcept {
-        return assetWindows != nullptr && assetWindows->FindWindow(asset) != nullptr;
+    const auto editorOpen = [assetEditors](AssetId asset) noexcept {
+        return assetEditors != nullptr && assetEditors->FindWindow(asset) != nullptr;
     };
-    const auto closeEditor = [assetWindows, &windows](AssetId asset) noexcept {
-        return assetWindows != nullptr && assetWindows->Close(asset).IsOk() &&
-               DrawShellFrames(windows) && assetWindows->FindWindow(asset) == nullptr;
+    const auto closeEditor = [assetEditors, &windows](AssetId asset) noexcept {
+        return assetEditors != nullptr && assetEditors->Close(asset).IsOk() &&
+               DrawShellFrames(windows) && assetEditors->FindWindow(asset) == nullptr;
     };
     expect(extensions.RunSelfChecks(
                *content.area,
@@ -2954,7 +3224,7 @@ int32 RunShellSelfTest(
     RecentProjects& recent, ShellProjectSwitch& projectSwitch, ProjectsWindow& projectsWindow,
     config::ConfigContext* settings, const ShellAutosave* autosave, StringView selfTestType,
     bool scratchProject, const SharedPtr<ui::TextShaper>& shaper, AssetKindRegistry& kinds,
-    ShellAssetWindows* assetWindows, ShellDrawers& drawers, ShellToolBar& toolBar,
+    ShellAssetEditors* assetEditors, ShellDrawers& drawers, ShellToolBar& toolBar,
     const ShellStatusBarToolBar& statusToolBar, ShellExitPrompts& exits,
     ShellSaveContent* saveContent, ShellSparksDictionary& sparksDictionary, ShellTryout& tryout,
     const ShellAssetSource& assetSource, ModuleLoader& modules) noexcept {
@@ -2992,7 +3262,7 @@ int32 RunShellSelfTest(
     CheckAddMenu(allocator, windows, primary, panels, toolBar, menus, levels, tryout, expect);
     CheckSettingsMenu(allocator, windows, primary, panels, toolBar, expect);
     CheckSparksDictionary(allocator, sparksDictionary, settings, expect);
-    CheckAssets(allocator, windows, primary, content, panels, extensions, assets, assetWindows,
+    CheckAssets(allocator, windows, primary, content, panels, extensions, assets, assetEditors,
                 scratchProject, selfTestType, expect);
     CheckMenuRegistry(windows, primary, menuBar, menus, allocator, expect);
     CheckCommands(commands, menuBar, menus, levels, allocator, expect);
@@ -3009,7 +3279,10 @@ int32 RunShellSelfTest(
     CheckProjectRebuildWindow(allocator, windows, content, shaper, expect);
     CheckAutosaveRestoreWindow(allocator, windows, content, autosave, shaper, expect);
     CheckSettings(allocator, settings, scratchProject, expect);
-    CheckAssetWindows(allocator, windows, primary, assets, kinds, assetWindows, expect);
+    CheckAssetWindows(
+        allocator, windows, primary, assets, kinds, assetEditors,
+        {.progress = progress, .extensions = extensions, .mainDrawers = *content.drawers}, expect);
+    CheckMaterialWindow(allocator, windows, assets, kinds, assetEditors, extensions, expect);
     CheckOpenLevelDialog(allocator, windows, primary, levels, expect);
     CheckNewLevelDialog(allocator, windows, primary, levels, expect);
     CheckImportContentDialog(allocator, windows, primary, toolBar, expect);

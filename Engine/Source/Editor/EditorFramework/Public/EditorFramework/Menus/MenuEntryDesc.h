@@ -34,7 +34,8 @@ enum class MenuEntryKind : uint8 {
 struct MenuEntryDesc {
     MenuEntryKind kind = MenuEntryKind::Action;
     StringView name{};
-    // Action·SubMenu의 글자다(빈 Text면 InvalidArgument).
+    // Action·SubMenu의 글자다(빈 Text면 InvalidArgument). Command는 비지 않았으면 명령 글
+    // 대신이다(Docs/Design/RocksStrata 25장 STD76 — UE LabelOverride, 툴팁·단축키는 명령).
     Text label{};
     // Action의 동작(execute·canExecute·isChecked·check·icon·toolTip), Command의 check·icon,
     // SubMenu의 icon·toolTip(툴바 콤보)이다.

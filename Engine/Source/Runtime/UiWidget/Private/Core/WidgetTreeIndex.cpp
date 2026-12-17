@@ -13,10 +13,6 @@ Result<void> WidgetTree::ForEachWidget(ObjectRegistry& objects, const Visitor& v
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (RootWidget().IsNull()) {
-        return Result<void>::Success();
-    }
-
     struct Edge {
         ObjectHandle widget;
         ObjectHandle slot;
@@ -26,10 +22,25 @@ Result<void> WidgetTree::ForEachWidget(ObjectRegistry& objects, const Visitor& v
     const auto access = objects.OwnerAccess();
     Array<Edge> stack(allocator);
     HashSet<ObjectHandle> visited(allocator);
-    auto added = stack.TryPushBack({RootWidget(), {}, Handle()});
-    if (!added) {
-        return added;
+    // 스택이라 slot 내용을 거꾸로 먼저 넣고 root를 맨 위에 둔다(root 아래 → slot 내용 저장 순서).
+    Result<void> added = Result<void>::Success();
+    for (usize index = namedSlotBindings_.Size(); index > 0; --index) {
+        const ObjectHandle content = namedSlotBindings_[index - 1].content.Handle();
+        if (!content.IsNull()) {
+            added = stack.TryPushBack({content, {}, Handle()});
+            if (!added) {
+                return added;
+            }
+        }
     }
+
+    if (!RootWidget().IsNull()) {
+        added = stack.TryPushBack({RootWidget(), {}, Handle()});
+        if (!added) {
+            return added;
+        }
+    }
+
     while (!stack.IsEmpty()) {
         const auto edge = stack.TryPopBack().Value();
         auto outer = objects.GetOuter(access, edge.widget);

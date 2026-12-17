@@ -246,6 +246,11 @@ uint32 IrBuilder::LowerCall(uint32 node, uint32 expected) noexcept {
             objectNode = tree_->Child(objectNode, 0);
         }
 
+        // `base.F(...)`(41장 33.8.3): 수신자는 this, 기반 구현을 비가상으로 부른다.
+        if (objectNode != NoNode && tree_->Node(objectNode).kind == SyntaxKind::Base) {
+            return EmitCall(node, callee, this_, arguments, type, IrCallBase);
+        }
+
         const uint32 objectSymbol = tree_->Node(objectNode).kind == SyntaxKind::Identifier
                                         ? c_.NodeSymbol(module_, objectNode)
                                         : NoSymbol;
@@ -370,12 +375,13 @@ uint32 IrBuilder::EmitCall(uint32 node, uint32 callee, uint32 receiver,
     // Sparks async 함수를 대기 값으로 쓰는 호출(`All(F(), G())` — 하위 실행은 LC6c2): 지금은 함수를
     // 부르고 대기 자리를 null로 둔다(묶음·AWAIT가 ContractViolation으로 확정적으로 멈춘다 — 반환
     // 창의 남은 값을 대기로 읽지 않게, LC6c1 리뷰 S4).
-    const bool virtualCall = entry.kind == SymbolKind::InterfaceMethod ||
-                             (entry.flags & (SymbolFlags::Open | SymbolFlags::Override)) != 0;
+    const bool virtualCall =
+        sub != IrCallBase && (entry.kind == SymbolKind::InterfaceMethod ||
+                              (entry.flags & (SymbolFlags::Open | SymbolFlags::Override)) != 0);
     if (wait && IsDirectAwaitCallee(callee) && !virtualCall) {
         // 하위 실행(CALLW — SparksRuntime 2.5절): 결과는 하위 대기 handle이다.
         Add(IrOp::Call, result, operands, static_cast<uint32>(values.Size()), callee, node,
-            IrCallChild);
+            sub == IrCallBase ? IrCallBaseChild : IrCallChild);
     } else if (wait && IsDirectAwaitCallee(callee)) {
         // 가상 async 호출의 하위 실행(CALLV 경계)은 아직 없다: 부르지 않고 그 자리에서
         // ContractViolation으로 멈춘다(동기로 부르면 그 안의 정지가 사슬 전체를 멈춰 묶음 의미가

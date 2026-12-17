@@ -40,7 +40,7 @@ public:
     ShellProgress(Allocator& allocator, EditorNotifications& notifications,
                   StatusBarProgressArea* statusBar) noexcept;
 
-    // 상태 표시줄 목록 공급을 뗀다(영역이 더 오래 산다).
+    // 상태 표시줄 목록 공급을 뗀다(영역이 더 오래 산다 — 더한 영역도).
     ~ShellProgress() noexcept;
 
     ShellProgress(const ShellProgress&) = delete;
@@ -48,6 +48,22 @@ public:
 
     // 상태 표시줄 펼침 목록에 작업 줄·Cancel을 단다(28.5절 4).
     void Initialize() noexcept;
+
+    // 다른 창의 진행 영역을 더한다(MaterialEditor 5.7절 ME1b2b 세부 5 — 에셋 편집기 창 상태
+    // 표시줄): 작업 줄·Cancel을 달고 마지막으로 당긴(Pull) 요약과 목록을 바로
+    // 옮긴다(ApplyStatusBar로 직접 준 요약은 아니다 — 다음 Pull이 덮지 않게 기억하지 않는다). 그 뒤
+    // Pull· ApplyStatusBar는 생성자 영역과 더한 영역 모두에 옮긴다. 같은 영역(생성자 영역 포함) 두
+    // 번이면 AlreadyExists, 할당 실패는 그 오류다. 영역은 RemoveStatusBar나 이 객체가 부서질 때까지
+    // 산다.
+    Result<void> AddStatusBar(StatusBarProgressArea& area) noexcept;
+    // 더한 영역을 뺀다(작업 줄 공급을 뗀다 — 영역은 더 오래 살아도 된다). 더하지 않은 영역이면
+    // 계약 위반이라 Warning 뒤 아무것도 하지 않는다.
+    void RemoveStatusBar(StatusBarProgressArea& area) noexcept;
+
+    // 더한 영역 수다(생성자 영역은 세지 않는다 — 시험).
+    usize AddedStatusBarCount() const noexcept {
+        return added_.Size();
+    }
 
     // 스냅샷을 당겨 상태 표시줄(요약이 바뀐 때만)·실패 알림을 맞춘다(28.5절 3). 살아 있는 최상위
     // Background·Blocking 작업이 있으면 참이다(셸이 유휴 대기를 줄여 막대가 움직인다). hub가 꺼져
@@ -122,6 +138,8 @@ private:
     // 프레임 늦은 경우라 다음 Pull이 줄을 뺀다).
     void CancelTask(ProgressTaskId id) noexcept;
     void PruneKept() noexcept;
+    // area에 작업 줄 공급과 Cancel을 단다.
+    void AttachTaskSource(StatusBarProgressArea& area) noexcept;
     Result<void> OpenWindow(Span<const ProgressWindowItem> items) noexcept;
     void CloseWindow() noexcept;
     // 창 닫기 요청(X·Alt+F4)은 취소할 수 있는 작업을 모두 Cancel한 것과 같다(취소할 작업이 없으면
@@ -131,6 +149,8 @@ private:
     Allocator& allocator_;
     EditorNotifications& notifications_;
     StatusBarProgressArea* statusBar_;
+    // 더한 영역이다(에셋 편집기 창 — 생성자 영역은 넣지 않는다).
+    Array<StatusBarProgressArea*> added_;
     ProgressSnapshot snapshot_;
     // 0은 "지금부터"다(ProgressReporting 7.3절).
     uint64 cursor_ = 0;

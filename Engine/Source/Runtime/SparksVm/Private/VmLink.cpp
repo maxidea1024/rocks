@@ -83,9 +83,9 @@ Result<void> MarkBranchTargets(const BytecodeModule& module, const BytecodeFunct
 // host가 묶는 참조인지다(TYPE이 없는 Type·StructField — 엔진 타입·Sparks 클래스 — 포함, 6.5절).
 bool HostBound(const BytecodeRef& ref) noexcept {
     const BytecodeRefKind kind = ref.kind;
-    return kind == BytecodeRefKind::NativeFunction || kind == BytecodeRefKind::Field ||
-           kind == BytecodeRefKind::Context || kind == BytecodeRefKind::Literal ||
-           kind == BytecodeRefKind::VirtualFunction ||
+    return kind == BytecodeRefKind::NativeFunction || kind == BytecodeRefKind::NativeBaseFunction ||
+           kind == BytecodeRefKind::Field || kind == BytecodeRefKind::Context ||
+           kind == BytecodeRefKind::Literal || kind == BytecodeRefKind::VirtualFunction ||
            ((kind == BytecodeRefKind::Type || kind == BytecodeRefKind::StructField) &&
             ref.detail == NoBytecodeIndex);
 }
@@ -575,8 +575,9 @@ Result<void> LinkModule(const BytecodeModule& module, VmHost* host, VmLinkedModu
             request.namedArguments = TextOf(module, entry.arguments);
         } else {
             request.descriptor = TextOf(module, entry.arguments);
-            if (entry.kind == BytecodeRefKind::NativeFunction && entry.detail != NoBytecodeIndex &&
-                entry.detail < count) {
+            if ((entry.kind == BytecodeRefKind::NativeFunction ||
+                 entry.kind == BytecodeRefKind::NativeBaseFunction) &&
+                entry.detail != NoBytecodeIndex && entry.detail < count) {
                 request.typeArgument = module.String(module.refs[entry.detail].name);
                 request.typeArgumentId = module.refs[entry.detail].id;
             }

@@ -5,6 +5,7 @@
 #include "../DistanceFieldFont.h"
 #include "PixelCompare.h"
 #include "PixelMask.h"
+#include "PixelSandboxHud.h"
 #include "PixelScenes.h"
 
 #include <Core/AtomicFileWrite.h>
@@ -19,6 +20,7 @@
 #include <UiFramework/Application/Application.h>
 #include <UiRender/VectorImageAtlas.h>
 #include <UiWindowHost/Text/FontText.h>
+#include <UiWorld/GameViewportDpiScale.h>
 
 namespace rocks::ui {
 
@@ -33,16 +35,19 @@ constexpr double PixelCheckFrameSeconds = 1.0 / 60.0;
 constexpr uint64 PixelReferenceMaxBytes = 16ull * 1024 * 1024;
 // 렌더 타깃 배치 배율이다(캡처는 배율 1 — 19.2절).
 constexpr float PixelCheckLayoutScale = 1;
+// 장면 SandboxHud의 바탕이다(Sandbox --hud-only 화면 바탕과 같은 불투명 검정 — UG6b 1·2항).
+constexpr LinearColor SandboxHudPixelClear{0, 0, 0, 1};
 
-// 장면을 font(장면 글꼴)로 그려 RGBA8을 읽는다.
-Result<void> RenderPixelScene(Allocator& allocator, UiRenderer& renderer, VectorImageAtlas& icons,
-                              FontText& font, const PixelScene& scene,
-                              Array<uint8>& rgba) noexcept {
-    auto root = scene.build(allocator, font);
-    if (!root) {
-        return Result<void>::Failure(root.Error());
-    }
+// 장면 SandboxHud의 표 칸이다(트리는 options.sandboxHud — build·mask 없음).
+constexpr PixelScene SandboxHudPixelScene{.name = SandboxHudPixelSceneName,
+                                          .width = SandboxHudPixelWidth,
+                                          .height = SandboxHudPixelHeight};
 
+// root를 scene 크기·layoutScale로 배치해 clear 바탕에 그려 RGBA8을 읽는다.
+Result<void> RenderPixelRoot(Allocator& allocator, UiRenderer& renderer, VectorImageAtlas& icons,
+                             FontText& font, const PixelScene& scene,
+                             const SharedPtr<Element>& root, float layoutScale, LinearColor clear,
+                             Array<uint8>& rgba) noexcept {
     auto target = renderer.CreateRenderTarget(scene.width, scene.height, UiTextureSampling::Image);
     if (!target) {
         return Result<void>::Failure(target.Error());
@@ -55,7 +60,7 @@ Result<void> RenderPixelScene(Allocator& allocator, UiRenderer& renderer, Vector
     ManualClock clock;
     Application app(allocator);
     app.SetClock(clock.Function());
-    app.SetRoot(root.Value());
+    app.SetRoot(root);
     app.SetVectorImageResolver(&icons);
     ROCKS_ON_SCOPE_EXIT {
         app.SetRoot({});
@@ -66,16 +71,19 @@ Result<void> RenderPixelScene(Allocator& allocator, UiRenderer& renderer, Vector
         return synced;
     }
 
-    const Vec2 size(static_cast<float>(scene.width), static_cast<float>(scene.height));
-    if (auto arranged = app.PrepareLayout(Geometry::Root(size, {}), PixelCheckLayoutScale);
+    // 배율은 게임 viewport처럼 루트 변환이다(GameViewportUi — 논리 크기 = 화소 크기 / 배율).
+    const Vec2 size(static_cast<float>(scene.width) / layoutScale,
+                    static_cast<float>(scene.height) / layoutScale);
+    const AffineTransform2D rootScale{.m00 = layoutScale, .m11 = layoutScale};
+    if (auto arranged = app.PrepareLayout(Geometry::Root(size, rootScale), layoutScale);
         !arranged) {
         return arranged;
     }
 
     CaptureCounts counts;
-    if (auto captured = RecordAndCapture(allocator, renderer, target.Value(), app, root.Value(),
-                                         icons, font, scene.width, scene.height, 0, PixelCheckClear,
-                                         rgba, scene.surfaces != PixelSceneSurfaces::Skip, &counts);
+    if (auto captured = RecordAndCapture(allocator, renderer, target.Value(), app, root, icons,
+                                         font, scene.width, scene.height, 0, clear, rgba,
+                                         scene.surfaces != PixelSceneSurfaces::Skip, &counts);
         !captured) {
         return captured;
     }
@@ -99,6 +107,19 @@ Result<void> RenderPixelScene(Allocator& allocator, UiRenderer& renderer, Vector
     const usize expected = static_cast<usize>(scene.width) * scene.height * PixelRgbaBytes;
     return rgba.Size() == expected ? Result<void>::Success()
                                    : Result<void>::Failure(ErrorCode::CorruptData);
+}
+
+// 표 장면을 font(장면 글꼴)로 그려 RGBA8을 읽는다.
+Result<void> RenderPixelScene(Allocator& allocator, UiRenderer& renderer, VectorImageAtlas& icons,
+                              FontText& font, const PixelScene& scene,
+                              Array<uint8>& rgba) noexcept {
+    auto root = scene.build(allocator, font);
+    if (!root) {
+        return Result<void>::Failure(root.Error());
+    }
+
+    return RenderPixelRoot(allocator, renderer, icons, font, scene, root.Value(),
+                           PixelCheckLayoutScale, PixelCheckClear, rgba);
 }
 
 // RGBA8을 PNG로 directory/name에 쓴다.
@@ -375,9 +396,32 @@ int RunPixelCheck(Allocator& allocator, UiRenderer& renderer, VectorImageAtlas& 
     bool passed = true;
     Array<uint8> rgba(allocator);
     StringBuilder<> name(allocator);
-    for (const PixelScene& scene : PixelScenes()) {
+    // 표 장면 뒤에 SandboxHud(UG6b)를 본다. 쿠킹이 없으면 대조는 건너뛰고 기준 쓰기는 실패다.
+    const usize tableScenes = PixelScenes().Size();
+    for (usize index = 0; index <= tableScenes; ++index) {
+        const bool sandboxHud = index == tableScenes;
+        const PixelScene& scene = sandboxHud ? SandboxHudPixelScene : PixelScenes()[index];
+        if (sandboxHud && !options.sandboxHud) {
+            if (options.writeReference) {
+                Log::Error(LogPixelCheck,
+                           "The {Scene} reference needs the TestContent cook at {Root} "
+                           "(ui-sample-content and asset-cook)",
+                           scene.name, options.sandboxHudCookRoot);
+                passed = false;
+            } else {
+                Log::Warning(LogPixelCheck, "{Scene} is skipped: no TestContent cook at {Root}",
+                             scene.name, options.sandboxHudCookRoot);
+            }
+
+            break;
+        }
+
         const Result<void> rendered =
-            scene.font == PixelSceneFont::DistanceField
+            sandboxHud
+                ? RenderPixelRoot(allocator, renderer, icons, font, scene, options.sandboxHud,
+                                  GameViewportDpiScale(scene.width, scene.height),
+                                  SandboxHudPixelClear, rgba)
+            : scene.font == PixelSceneFont::DistanceField
                 ? RenderDistanceFieldScene(allocator, renderer, icons, toolFonts, scene, rgba)
                 : RenderPixelScene(allocator, renderer, icons, font, scene, rgba);
         if (!rendered) {

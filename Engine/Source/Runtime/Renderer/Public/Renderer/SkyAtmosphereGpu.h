@@ -13,6 +13,7 @@
 #include <RenderBase/SharedConstantSlotTable.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/FullscreenPixelShader.h>
+#include <Renderer/SkyAtmosphere.h>
 #include <Renderer/VolumetricCloudShadow.h>
 
 // sky atmosphere의 그래프 쪽이다(Docs/Design/Renderer 28.5절 RS5d2). 장면마다 transmittance·다중
@@ -62,18 +63,27 @@ struct SkyAtmosphereSceneLuts {
     GraphTexture distantSkyLight;
 };
 
-// view LUT 둘이다(sky view 2D, AP 볼륨 3D).
+// Mie·Rayleigh 분리 AP 볼륨의 깊이(Mie slice 0–15, Rayleigh 16–31 — 44.5f절 VC6a2)와 분리하지 않을
+// 때 자리 볼륨의 깊이(3D 텍스처라 2)다.
+inline constexpr uint32 SkyAerialPerspectiveSeparatedLutDepth = 2 * SkyAerialPerspectiveLutDepth;
+inline constexpr uint32 SkyAerialPerspectiveSeparatedUnusedDepth = 2;
+
+// view LUT 둘이다(sky view 2D, AP 볼륨 3D)와 Mie·Rayleigh 분리 AP 볼륨(44.5f절 VC6a2 — 분리하지
+// 않으면 1 × 1 × 2 자리)이다.
 struct SkyAtmosphereViewLuts {
     GraphTexture skyView;
     GraphTexture aerialPerspective;
+    GraphTexture aerialPerspectiveSeparated;
 };
 
 // view LUT 둘이 읽는 구름 그림자다(44.5d절 VC4b5 — 같은 그래프의 것): 대기 광원 0·1의 최종 맵(없는
-// 광원은 1×1 검정 — 렌더러 sampledCloudShadowMaps)과 그 view의 CloudShadowSamplingConstants를
-// PackCloudShadowSamplingBuffer로 올린 float4 buffer view다.
+// 광원은 1×1 검정 — 렌더러 sampledCloudShadowMaps), 그 view의 CloudShadowSamplingConstants·
+// CloudSkyAoSamplingConstants를 PackCloudShadowSamplingBuffer로 올린 float4 buffer view, 구름 sky
+// AO 맵(44.5e절 VC5b — 광원 0 다중 산란에 곱한다, 없으면 1×1 검정)이다.
 struct SkyAtmosphereCloudShadow {
     GraphTexture maps[VolumetricCloudShadowMaxLights];
     GraphBufferView sampling;
+    GraphTexture skyAo;
 };
 
 // view 하나의 하늘 pass 입력이다(그래프 자원 — 같은 그래프의 것).
@@ -85,12 +95,15 @@ struct SkyAtmospherePassInputs {
     SkyAtmosphereSceneLuts sceneLuts;
     SkyAtmosphereViewLuts viewLuts;
     // 대기 광원 0·1의 구름 그림자 맵(44.5d절 VC4b5 — 대기 밖 카메라의 직접 ray march, 없는 광원은
-    // 1×1 검정)이다. 표본 값은 bindings의 공유 slot CloudShadowSampling이다.
+    // 1×1 검정)과 구름 sky AO 맵(44.5e절 VC5b — 없으면 1×1 검정)이다. 표본 값은 bindings의 공유
+    // slot CloudShadowSampling·CloudSkyAoSampling이다.
     GraphTexture cloudShadowMaps[VolumetricCloudShadowMaxLights];
+    GraphTexture cloudSkyAoMap;
     // view 사각형(픽셀)이다.
     IntVec2 viewRectMin;
     IntVec2 renderSize;
-    // View·SkyAtmosphere·CloudShadowSampling 상수가 묶인 공유 상수 묶음이다(값으로 잡는다).
+    // View·SkyAtmosphere·CloudShadowSampling·CloudSkyAoSampling 상수가 묶인 공유 상수
+    // 묶음이다(값으로 잡는다).
     const SharedConstantBindings* bindings = nullptr;
 };
 
@@ -112,12 +125,16 @@ AddSkyAtmosphereSceneLutPasses(RenderGraph& graph, PipelineCache& cache, ShaderS
                                const SharedConstantBindings& bindings) noexcept;
 
 // view LUT 둘(sky view, AP 볼륨)을 compute pass로 넣는다. bindings는 그 view의 View·SkyAtmosphere
-// 묶음이고 cloudShadow는 두 LUT가 행성 그림자 항에 곱하는 구름 그림자(44.5d절 VC4b5)다. 실패: 맵
-// 하나라도 null이거나 buffer가 없음 InvalidArgument(Log Error), 그래프 arena·파이프라인 오류.
+// 묶음이고 cloudShadow는 두 LUT가 행성 그림자 항에 곱하는 구름 그림자(44.5d절 VC4b5)와 광원 0 다중
+// 산란에 곱하는 구름 sky AO(44.5e절 VC5b)다. 실패: 맵 하나라도 null이거나 buffer가 없음
+// InvalidArgument(Log Error), 그래프 arena·파이프라인 오류.
+// separateMieRayleigh면 AP CS가 Mie·Rayleigh 분리 볼륨도 쓴다(44.5f절 VC6a2 — bindings의
+// SkyAtmosphere 상수 분리 표지 SkyAtmosphereFlagSeparatedAerialPerspective도 켜져야 한다).
 ROCKS_RENDERER_API Result<SkyAtmosphereViewLuts> AddSkyAtmosphereViewLutPasses(
     RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
     const SkyAtmosphereShaders& opened, const SkyAtmosphereSceneLuts& sceneLuts,
-    const SharedConstantBindings& bindings, const SkyAtmosphereCloudShadow& cloudShadow) noexcept;
+    const SharedConstantBindings& bindings, const SkyAtmosphereCloudShadow& cloudShadow,
+    bool separateMieRayleigh = false) noexcept;
 
 // 대기가 없는 view의 투명 pass가 묶는 빈 AP 볼륨을 만든다(28.5절 RS5d3 — 1×1×1 RGBA16Float, 빈
 // compute pass가 쓰기 상태로 연다). 셰이더는 SkyAtmosphere 상수가 0이면 읽지 않는다(UE 검은 볼륨

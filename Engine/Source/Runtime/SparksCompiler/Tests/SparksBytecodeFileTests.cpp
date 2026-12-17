@@ -162,14 +162,74 @@ class Ranged : WorldService {
 }
 )";
 
-// program(기본 Program)을 컴파일한 모듈의 `.sparkc` byte를 out에 둔다.
-bool CompileFile(Allocator& allocator, Array<uint8>& out, StringView program = Program) noexcept {
+// 엔진 재정의·interface 구현 표(형식 21 — ScriptRuntime 41장 33.8.2) 시험의 schema다. Pawn은
+// 재정의 가능 Ping·순수 Signal·IR-D14 Score(IScore 함수 ID)와 보통 함수 Jump를 갖고, IWave는
+// IGreet의 파생 interface다.
+constexpr StringView NativeSchema =
+    R"({ "format": 1, "package": "Rocks", "module": "Engine", "types": [
+{ "name": "Actor", "id": "5a7e0000000000000000000000000001", "kind": "object", "scriptExtensible": true },
+{ "name": "IScore", "id": "5a7e000000000000000000000000000c", "kind": "interface", "functions": [ { "name": "Score", "id": "5a7e0000000000000000000000000c01", "returns": "int" } ] },
+{ "name": "IGreet", "id": "5a7e000000000000000000000000000d", "kind": "interface", "functions": [ { "name": "Greet", "id": "5a7e0000000000000000000000000d01" } ] },
+{ "name": "IWave", "id": "5a7e000000000000000000000000000e", "kind": "interface", "base": "IGreet", "functions": [ { "name": "Wave", "id": "5a7e0000000000000000000000000e01" } ] },
+{ "name": "Walker", "id": "5a7e000000000000000000000000000f", "kind": "object", "base": "Actor", "scriptExtensible": true, "functions": [ { "name": "Greet", "id": "5a7e0000000000000000000000000f01" } ] },
+{ "name": "Pawn", "id": "5a7e000000000000000000000000000b", "kind": "object", "base": "Actor", "scriptExtensible": true, "interfaces": [ "IScore" ], "functions": [
+  { "name": "Ping", "id": "5a7e0000000000000000000000000b01", "overridable": true, "parameters": [ { "name": "value", "type": "int" } ] },
+  { "name": "Signal", "id": "5a7e0000000000000000000000000b02", "overridable": true, "abstract": true },
+  { "name": "Score", "id": "5a7e0000000000000000000000000c01", "overridable": true, "interface": "IScore", "returns": "int" },
+  { "name": "Jump", "id": "5a7e0000000000000000000000000b03" } ] }
+] })";
+
+// Hero: 엔진 재정의 셋(IR-D14 포함)과 직접 쓴 IWave(조상 IGreet 포함)의 구현. Base가 IGreet를 쓰고
+// Kid는 IWave만 새로 구현(Greet는 Base 항목 — 필드 초기화 본문 `Kid.$init`도 가진다), Late는
+// 물려받은 IGreet의 Greet를 재정의, Inh는 IGreet를 처음 쓰고 구현을 Plainer에서
+// 물려받는다(NoIndex). Leaf는 Sparks 재정의(Mid.Ping)를 다시 재정의한다.
+constexpr StringView NativeProgram = R"(class Hero : Pawn, IWave {
+    override fn Ping(value: int) { _ = value; Jump(); Helper(); }
+    fn Helper() {}
+    override fn Signal() {}
+    override fn Score(): int { return 1; }
+    fn Wave() {}
+    fn Greet() {}
+}
+
+open class Base : Actor, IGreet {
+    open fn Greet() {}
+}
+
+class Kid : Base, IWave {
+    var Hp: int = 3;
+    fn Wave() {}
+}
+
+class Late : Base {
+    override fn Greet() {}
+}
+
+open class Plainer : Actor {
+    fn Greet() {}
+}
+
+class Inh : Plainer, IGreet {}
+
+open class Mid : Pawn {
+    override fn Ping(value: int) { _ = value; }
+    override fn Signal() {}
+}
+
+class Leaf : Mid {
+    override fn Ping(value: int) { _ = value; }
+}
+)";
+
+// program(기본 Program)을 schema(기본 EngineSchema)로 컴파일한 모듈의 `.sparkc` byte를 out에 둔다.
+bool CompileFile(Allocator& allocator, Array<uint8>& out, StringView program = Program,
+                 StringView engineSchema = EngineSchema) noexcept {
     SourceSet sources(allocator);
     DiagnosticList diagnostics(allocator);
     Compilation compilation(allocator, sources);
     auto manifest = sources.TryAdd("Game/SparksPackage.json5",
                                    R"({ name: "Game", sparks: 1, profile: "full" })", diagnostics);
-    auto schema = sources.TryAdd("Schema/Engine.sparkbind.json", EngineSchema, diagnostics);
+    auto schema = sources.TryAdd("Schema/Engine.sparkbind.json", engineSchema, diagnostics);
     if (!manifest || !schema || !compilation.AddBindingSchema(schema.Value())) {
         return false;
     }
@@ -187,6 +247,68 @@ bool CompileFile(Allocator& allocator, Array<uint8>& out, StringView program = P
 
     const BytecodeModule* bytecode = compilation.ModuleBytecode(module.Value());
     return bytecode != nullptr && WriteBytecodeFile(*bytecode, out);
+}
+
+// 덤프에서 클래스 이름과 그 native 줄을 모은다. native 줄은 "  kind owner function body"이고 ID는
+// 끝 4자리다(항목의 소속 클래스·순서·개수를 한 번에 본다).
+bool AppendNativeSummary(StringView dump, StringBuilderBase& out) noexcept {
+    constexpr StringView Native = "  native ";
+    constexpr usize Words = 7; // kind owner <id> function <id> -> body
+    constexpr usize IdTail = 4;
+    const auto next = [](StringView& rest, StringView separator) noexcept {
+        const usize found = rest.Find(separator, StringComparison::CaseSensitive);
+        const usize end = found == StringView::NotFound ? rest.ByteCount() : found;
+        const StringView piece = rest.SliceBytes(0, end);
+        rest = end == rest.ByteCount()
+                   ? StringView()
+                   : rest.SliceBytes(end + separator.ByteCount(),
+                                     rest.ByteCount() - end - separator.ByteCount());
+        return piece;
+    };
+    StringView rest = dump;
+    while (!rest.IsEmpty()) {
+        const StringView line = next(rest, "\n");
+        if (line.StartsWith("class", StringComparison::CaseSensitive)) {
+            const usize equals = line.Find(" = ", StringComparison::CaseSensitive);
+            const usize colon = line.Find(" : ", StringComparison::CaseSensitive);
+            if (equals == StringView::NotFound || colon == StringView::NotFound ||
+                colon < equals + 3) {
+                return false;
+            }
+
+            out.Append(line.SliceBytes(equals + 3, colon - equals - 3)).Append("\n");
+            continue;
+        }
+
+        if (!line.StartsWith(Native, StringComparison::CaseSensitive)) {
+            continue;
+        }
+
+        StringView tail =
+            line.SliceBytes(Native.ByteCount(), line.ByteCount() - Native.ByteCount());
+        StringView words[Words];
+        usize count = 0;
+        while (!tail.IsEmpty() && count < Words) {
+            words[count++] = next(tail, " ");
+        }
+
+        if (count != Words || !tail.IsEmpty() || words[2].ByteCount() < IdTail ||
+            words[4].ByteCount() < IdTail) {
+            return false;
+        }
+
+        out.Append("  ")
+            .Append(words[0])
+            .Append(" ")
+            .Append(words[2].SliceBytes(words[2].ByteCount() - IdTail, IdTail))
+            .Append(" ")
+            .Append(words[4].SliceBytes(words[4].ByteCount() - IdTail, IdTail))
+            .Append(" ")
+            .Append(words[6])
+            .Append("\n");
+    }
+
+    return !out.HasFailed();
 }
 
 // bytes를 읽어 거부 사유를 돌려준다(통과면 None).
@@ -1046,6 +1168,195 @@ TEST(SparksBytecodeFile_AllocationFailureEverywhere) {
     }
 
     CHECK(failures > 0);
+}
+
+// 컴파일러가 표에서 빼는 두 경로(41장 33.8.10): IR-D14 interface를 다시 쓴 class는 같은 function
+// ID의 재정의 항목만 남기고(Again — b2의 S0329가 이 모듈을 거부하게 된다), 엔진 함수가 interface를
+// 구현하면 싣지 않는다(Strider — b2의 S0324 확장). 두 경우 모두 verifier를 지난다.
+TEST(SparksBytecodeFile_ClassNativeSkips) {
+    SystemAllocator allocator;
+    Array<uint8> file(allocator);
+    REQUIRE(CompileFile(allocator, file, R"(class Again : Pawn, IScore {
+    override fn Score(): int { return 2; }
+    override fn Signal() {}
+}
+
+class Strider : Walker, IGreet {}
+)",
+                        NativeSchema));
+    BytecodeModule loaded(allocator);
+    BytecodeRejection rejection;
+    REQUIRE(ReadBytecodeFile(file.View(), loaded, rejection));
+    CHECK(VerifyBytecode(loaded).error == BytecodeLoadError::None);
+    StringBuilder<8192> dump(allocator);
+    REQUIRE(AppendBytecodeDump(dump, loaded));
+    StringBuilder<512> summary(allocator);
+    REQUIRE(AppendNativeSummary(dump.View(), summary));
+    CHECK(summary.View() == StringView("Again\n"
+                                       "  override 000b 0c01 Again.Score\n"
+                                       "  override 000b 0b02 Again.Signal\n"
+                                       "Strider\n"));
+}
+
+// 엔진 재정의·interface 구현 표(형식 21 — ScriptRuntime 41장 33.8.2): 컴파일러가 싣는 항목, 왕복,
+// 덤프, verifier 거부(범위·종류·ID·본문·function 중복·CALLN 참조 종류)와 읽기 거부(종류·채움 byte).
+TEST(SparksBytecodeFile_ClassNativeTable) {
+    SystemAllocator allocator;
+    Array<uint8> file(allocator);
+    REQUIRE(CompileFile(allocator, file, NativeProgram, NativeSchema));
+    BytecodeModule loaded(allocator);
+    BytecodeRejection rejection;
+    REQUIRE(ReadBytecodeFile(file.View(), loaded, rejection));
+    StringBuilder<16384> dump(allocator);
+    REQUIRE(AppendBytecodeDump(dump, loaded));
+    CHECK(dump.View().Contains("  native override owner 5a7e000000000000000000000000000b function "
+                               "5a7e0000000000000000000000000b01 -> Hero.Ping\n"));
+    // 클래스마다 항목(소속·순서·개수 — 리뷰 S5): Hero 5, Base 1, Kid 1(Greet는 Base 항목), Late 1,
+    // Plainer 0, Inh 1(NoIndex), Mid 2, Leaf 1.
+    StringBuilder<2048> summary(allocator);
+    REQUIRE(AppendNativeSummary(dump.View(), summary));
+    CHECK(summary.View() == StringView("Hero\n"
+                                       "  override 000b 0b01 Hero.Ping\n"
+                                       "  override 000b 0b02 Hero.Signal\n"
+                                       "  override 000b 0c01 Hero.Score\n"
+                                       "  interface 000e 0e01 Hero.Wave\n"
+                                       "  interface 000d 0d01 Hero.Greet\n"
+                                       "Base\n"
+                                       "  interface 000d 0d01 Base.Greet\n"
+                                       "Kid\n"
+                                       "  interface 000e 0e01 Kid.Wave\n"
+                                       "Late\n"
+                                       "  interface 000d 0d01 Late.Greet\n"
+                                       "Plainer\n"
+                                       "Inh\n"
+                                       "  interface 000d 0d01 (inherited)\n"
+                                       "Mid\n"
+                                       "  override 000b 0b01 Mid.Ping\n"
+                                       "  override 000b 0b02 Mid.Signal\n"
+                                       "Leaf\n"
+                                       "  override 000b 0b01 Leaf.Ping\n"));
+    CHECK(loaded.classNatives.Size() == 12);
+    uint32 kid = NoBytecodeIndex;
+    for (uint32 index = 0; index < loaded.classes.Size(); ++index) {
+        kid = loaded.String(loaded.classes[index].name) == "Kid" ? index : kid;
+    }
+
+    REQUIRE(kid != NoBytecodeIndex);
+    REQUIRE(loaded.classes[kid].nativeCount == 1);
+    REQUIRE(loaded.classes[kid].initializer != NoBytecodeIndex);
+
+    Array<uint8> again(allocator);
+    REQUIRE(WriteBytecodeFile(loaded, again));
+    REQUIRE(again.Size() == file.Size());
+    bool same = true;
+    for (usize index = 0; index < file.Size(); ++index) {
+        same = same && file[index] == again[index];
+    }
+
+    CHECK(same);
+
+    auto verify = [&](auto&& change) noexcept {
+        BytecodeModule module(allocator);
+        BytecodeRejection read;
+        if (!ReadBytecodeFile(file.View(), module, read)) {
+            return BytecodeLoadError::Truncated;
+        }
+
+        change(module);
+        return VerifyBytecode(module).error;
+    };
+    // Hero는 첫 클래스이고 항목 0–2가 재정의, 3–4가 interface 구현이다.
+    REQUIRE(loaded.String(loaded.classes[0].name) == "Hero");
+    REQUIRE(loaded.classes[0].nativeCount == 5);
+    const uint32 baseGreet = loaded.classNatives[loaded.classes[1].firstNative].body;
+    constexpr BytecodeLoadError Bad = BytecodeLoadError::BadTable;
+    CHECK(verify([](BytecodeModule&) noexcept {}) == BytecodeLoadError::None);
+    CHECK(verify([](BytecodeModule& m) noexcept { ++m.classes[0].nativeCount; }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept { --m.classes[0].nativeCount; }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              m.classes[m.classes.Size() - 1].nativeCount = 0;
+          }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept { m.classes[1].firstNative = 0; }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              m.classNatives[0].kind = static_cast<BytecodeClassNativeKind>(2);
+          }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              m.classNatives[0].owner = BytecodeStableId{};
+          }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              m.classNatives[0].function = BytecodeStableId{};
+          }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept { m.classNatives[0].body = NoBytecodeIndex; }) ==
+          Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              m.classNatives[0].body = static_cast<uint32>(m.functions.Size());
+          }) == Bad);
+    CHECK(verify([&](BytecodeModule& m) noexcept { m.classNatives[0].body = baseGreet; }) == Bad);
+    // 본문은 그 클래스의 메서드만이다: 같은 접두의 초기화 본문(`Kid.$init`)은 거부한다(리뷰 S7).
+    CHECK(verify([&](BytecodeModule& m) noexcept {
+              m.classNatives[m.classes[kid].firstNative].body = m.classes[kid].initializer;
+          }) == Bad);
+    // 같은 클래스 안 function 중복: 같은 종류(재정의 둘)와 다른 종류(재정의·interface).
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              m.classNatives[1].function = m.classNatives[0].function;
+          }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              m.classNatives[3].function = m.classNatives[0].function;
+          }) == Bad);
+    // interface 구현은 물려받은 구현(NoIndex)일 수 있다.
+    CHECK(verify([](BytecodeModule& m) noexcept { m.classNatives[3].body = NoBytecodeIndex; }) ==
+          BytecodeLoadError::None);
+    // NativeBaseFunction은 CALLN이 부를 수 있고, CALL은 부를 수 없다.
+    uint32 native = NoBytecodeIndex;
+    uint32 local = NoBytecodeIndex;
+    for (uint32 index = 0; index < loaded.refs.Size(); ++index) {
+        native = loaded.refs[index].kind == BytecodeRefKind::NativeFunction ? index : native;
+        local = loaded.refs[index].kind == BytecodeRefKind::Function ? index : local;
+    }
+
+    REQUIRE(native != NoBytecodeIndex);
+    REQUIRE(local != NoBytecodeIndex);
+    CHECK(verify([&](BytecodeModule& m) noexcept {
+              m.refs[native].kind = BytecodeRefKind::NativeBaseFunction;
+          }) == BytecodeLoadError::None);
+    CHECK(verify([&](BytecodeModule& m) noexcept {
+              m.refs[native].kind = BytecodeRefKind::NativeBaseFunction;
+              m.refs[native].id = BytecodeStableId{};
+              m.refs[native].owner = BytecodeStableId{};
+              m.refs[local].kind = BytecodeRefKind::NativeBaseFunction;
+          }) != BytecodeLoadError::None);
+    BytecodeModule based(allocator);
+    BytecodeRejection basedRead;
+    REQUIRE(ReadBytecodeFile(file.View(), based, basedRead));
+    based.refs[native].kind = BytecodeRefKind::NativeBaseFunction;
+    StringBuilder<16384> basedDump(allocator);
+    REQUIRE(AppendBytecodeDump(basedDump, based));
+    CHECK(basedDump.View().Contains("native-base"));
+
+    // 읽기: 마지막 항목(CLAS 구역 끝 40 byte)의 종류와 채움 byte.
+    usize classes = NoBytecodeIndex;
+    for (usize section = 0; section < 16 && classes == NoBytecodeIndex; ++section) {
+        const usize at = SectionAt(file.View(), section);
+        if (at + 8 <= file.Size() && file[at] == 'C' && file[at + 1] == 'L' &&
+            file[at + 2] == 'A' && file[at + 3] == 'S') {
+            classes = at;
+        }
+    }
+
+    REQUIRE(classes != NoBytecodeIndex);
+    const usize length = uint32(file[classes + 4]) | (uint32(file[classes + 5]) << 8) |
+                         (uint32(file[classes + 6]) << 16) | (uint32(file[classes + 7]) << 24);
+    const usize last = classes + 8 + length - (1 + 3 + 16 + 16 + 4);
+    auto tampered = [&](usize offset, uint8 value) noexcept {
+        Array<uint8> copy(allocator);
+        static_cast<void>(copy.TryAppend(file.View()));
+        copy[offset] = value;
+        return ReadError(allocator, copy.View());
+    };
+    CHECK(file[last] == static_cast<uint8>(BytecodeClassNativeKind::Override));
+    CHECK(tampered(last, 2) == Bad);
+    CHECK(tampered(last + 1, 1) == Bad);
+    CHECK(tampered(last + 3, 0x80) == Bad);
 }
 
 } // namespace sparks_bytecode_file_tests_file

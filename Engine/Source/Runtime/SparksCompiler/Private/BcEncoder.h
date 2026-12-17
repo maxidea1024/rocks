@@ -73,6 +73,9 @@ private:
     // `@cvar` 필드(symbol — 선언 declaration, classFields 번호 field)의 cvars 항목을 붙인다(형식
     // 19 — 클래스 번호는 부르는 쪽이 클래스를 쓴 뒤 채운다). 실패하면 false(원인은 Fail).
     bool AddCVar(uint32 symbol, uint32 declaration, uint32 field) noexcept;
+    // class symbol(선언 node)의 엔진 재정의·interface 구현 항목을 classNatives에 붙이고 stored의
+    // 범위를 채운다(형식 21 — ScriptRuntime 41장 33.8.2). 실패하면 false(원인은 Fail).
+    bool AppendClassNatives(uint32 symbol, uint32 node, BytecodeClass& stored) noexcept;
     // `@edit` 필드(symbol — module의 선언 declaration, owner 표의 번호 field)에 범위가 있으면
     // editRanges 항목을 붙인다(형식 20 — ScriptRuntime 35장 32.107절 f3b-D1·D3). struct 멤버
     // 항목은 모았다가 EncodeDeclaredTypes 끝에 클래스 항목 뒤로 붙인다. 실패하면 false(원인은

@@ -17,10 +17,10 @@ constexpr ui::VectorImageKey KindIcon(const char* name) noexcept {
 }
 
 // 도구 이름 → 종류다(표시 이름은 UE 클래스 표시 이름을 따르고 Rocks 고유 형식은 Rocks 이름 — 색은
-// 견본 Content Browser 형식 색과 같다). 같은 아이콘을 쓰는 형식이 여럿일 수 있다.
+// 견본 Content Browser 형식 색과 같다). 같은 아이콘을 쓰는 형식이 여럿일 수 있다. Material은
+// EditorMaterial 모듈이 같은 표시 이름·아이콘·색·분류로 등록한다(Docs/Design/MaterialEditor 5.8절 —
+// 표에 두면 그 등록이 AlreadyExists다, STD148).
 constexpr ShellAssetKindRow ShellAssetKindTable[] = {
-    {"Material", Loc("AssetKind.Material", "Material"), KindIcon("AssetBrowser/Material"),
-     ui::ThemeSlot::AccentGreen, AssetCategory::Material},
     {"MaterialInstance", Loc("AssetKind.MaterialInstance", "Material Instance"),
      KindIcon("AssetBrowser/MaterialInstance"), ui::ThemeSlot::AccentGreen,
      AssetCategory::Material},
@@ -80,6 +80,10 @@ constexpr ShellAssetKindRow ShellAssetKindTable[] = {
      KindIcon("AssetBrowser/PhysicsAsset"), ui::ThemeSlot::AccentBlue, AssetCategory::Physics},
     {"WidgetAsset", Loc("AssetKind.WidgetAsset", "Widget"), KindIcon("AssetBrowser/WidgetAsset"),
      ui::ThemeSlot::AccentBlue, AssetCategory::UI},
+    // 지형 칠하기 층 정보다(UE ULandscapeLayerInfoObject "Landscape Layer Info" — 편집기 없이 일반
+    // 에셋 창으로 연다).
+    {"TerrainLayerInfo", Loc("AssetKind.TerrainLayerInfo", "Terrain Layer Info"),
+     KindIcon("AssetBrowser/Landscape"), ui::ThemeSlot::AccentBlue, AssetCategory::Misc},
 };
 
 } // namespace

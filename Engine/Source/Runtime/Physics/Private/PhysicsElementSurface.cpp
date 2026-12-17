@@ -224,16 +224,87 @@ Result<void> AppendTriangleMesh(const BodyShapeElement& element,
     return AppendMeshTriangles(element, vertices, indices);
 }
 
+// heightfield 칸마다 두 삼각형(UE 순서 (P0, P1, P3)·(P0, P3, P2) — 앞면 +Z)을 원소 공간 cm로
+// 더한다. 구멍 칸은 뺀다(PhysicsModule 12.5절). 정점은 표본마다 하나이고 삼각형이 나눠 쓴다.
+Result<void> AppendHeightfield(const BodyShapeElement& element, Array<Vec3d>& vertices,
+                               Array<uint32>& indices) noexcept {
+    const uint32 count = element.heightfield ? element.heightfield->sampleCount : 0;
+    // 쿠킹 heightfield는 아직 없다(PH13d) — body 만들기처럼 거부한다(조용히 원천을 쓰지 않는다).
+    if (element.cooked) {
+        physics::WarnHeightfieldRejected("cooked heightfield shapes are not supported", count);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (const char* reason = physics::HeightfieldRejection(element)) {
+        physics::WarnHeightfieldRejected(reason, count);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const HeightfieldData& data = *element.heightfield;
+    const usize samples = static_cast<usize>(count) * count;
+    if (!FitsIndexRange(vertices.Size(), samples)) {
+        return SurfaceTooLarge(vertices.Size());
+    }
+
+    const uint32 base = static_cast<uint32>(vertices.Size());
+    for (uint32 y = 0; y < count; ++y) {
+        for (uint32 x = 0; x < count; ++x) {
+            const double height =
+                (static_cast<double>(data.heights[static_cast<usize>(y) * count + x]) -
+                 HeightfieldZeroHeight) *
+                data.sampleScale.z;
+            const Vec3d point(x * data.sampleScale.x, y * data.sampleScale.y, height);
+            if (!vertices.TryPushBack(element.center + point)) {
+                return SurfaceOutOfMemory();
+            }
+        }
+    }
+
+    for (uint32 y = 0; y + 1 < count; ++y) {
+        for (uint32 x = 0; x + 1 < count; ++x) {
+            if (!data.cellMaterials.IsEmpty() &&
+                data.cellMaterials[static_cast<usize>(y) * (count - 1) + x] ==
+                    HeightfieldHoleMaterial) {
+                continue;
+            }
+
+            const uint32 p0 = base + y * count + x;
+            const uint32 p1 = p0 + 1;
+            const uint32 p2 = p0 + count;
+            const uint32 p3 = p2 + 1;
+            const uint32 corners[] = {p0, p1, p3, p0, p3, p2};
+            for (const uint32 corner : corners) {
+                if (!indices.TryPushBack(corner)) {
+                    return SurfaceOutOfMemory();
+                }
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 Result<void> ExtractBodyElementSurface(const BodyShapeElement& element,
                                        const PhysicsSettings& settings, Array<Vec3d>& vertices,
                                        Array<uint32>& indices) noexcept {
+    if (element.kind == BodyGeometryKind::Heightfield) {
+        // 원천 표본에서 바로 꺼낸다(물리 라이브러리 형상을 만들지 않는다 — Release에서도 된다).
+        SurfaceRollback rollback(vertices, indices);
+        Result<void> appended = AppendHeightfield(element, vertices, indices);
+        if (appended) {
+            rollback.Keep();
+        }
+
+        return appended;
+    }
+
     if (element.kind != BodyGeometryKind::Convex &&
         element.kind != BodyGeometryKind::TriangleMesh) {
         Log::Warning(physics::LogPhysics,
-                     "Collision element surface is only extracted from convex and triangle mesh "
-                     "elements");
+                     "Collision element surface is only extracted from convex, triangle mesh and "
+                     "heightfield elements");
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

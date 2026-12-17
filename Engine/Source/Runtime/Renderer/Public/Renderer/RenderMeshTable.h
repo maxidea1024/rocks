@@ -24,7 +24,8 @@ namespace rocks::render {
 
 // 표 안의 메시 하나다(desc의 복사본).
 struct RenderMesh {
-    explicit RenderMesh(Allocator& allocator) noexcept : streams(allocator), sections(allocator) {
+    explicit RenderMesh(Allocator& allocator) noexcept
+        : streams(allocator), sections(allocator), clothSections(allocator) {
     }
 
     Array<RenderVertexStreamDesc> streams;
@@ -40,6 +41,8 @@ struct RenderMesh {
     uint32 morphTargetCount = 0;
     RenderMorphBufferDesc morphOffsets;
     RenderMorphBufferDesc morphEntries;
+    // 천 섹션이다(38.5e절 RS12e — section 번호 오름차순, 없으면 비움).
+    Array<RenderMeshClothSection> clothSections;
 };
 
 class ROCKS_RENDERER_API RenderMeshTable {
@@ -95,7 +98,9 @@ private:
 // 겹치지 않음, stream마다 버퍼 있음·stride > 0, index 버퍼 있음·형식 유효, section 하나
 // 이상·indexCount가 3의 배수 > 0, texCoordCount ≤ 8, bounds 유한·extent·반지름 ≥ 0. 위반이면
 // InvalidArgument다. stream offset은 4 byte, index offset은 index 크기의 배수여야 한다(Vulkan은
-// 어긋난 index offset의 그리기를 조용히 무시한다).
+// 어긋난 index offset의 그리기를 조용히 무시한다). 천 섹션(38.5e절 RS12e)은 skinned 메시·정점 수
+// 있음, section 번호 범위 안·엄격 증가, dataIndex 중복 없음, 영향 수 1·5, 정점 구간이 비지 않고
+// 메시 정점 안, requiredSimVertices > 0, 매핑 버퍼 있음·시작 byte 4의 배수여야 한다.
 ROCKS_RENDERER_API Result<void> ValidateRenderMeshDesc(const RenderMeshDesc& desc) noexcept;
 
 } // namespace rocks::render

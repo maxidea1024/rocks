@@ -7,6 +7,7 @@
 //   3. 산란이 있으면 대기 광원마다 volume 그림자를 ray march하거나(x² 분포 — 머티리얼 고급 출력 노드가 켰을 때) 구름 그림자
 //      맵에서 읽고(44.5d절 VC4b — 그 밖, UE와 같다), 광원 0에는 whole-scene directional 그림자(44.5d절 VC4b2)를 곱해 다중 산란
 //      항마다 에너지 보존 적분을 더한다.
+//   4. 소멸 있는 표본이 있으면 tAP 한 점의 카메라 AP 볼륨을 휘도 위에 덮는다(44.5f절 VC6a — 대기가 있을 때만).
 // CPU 참조는 Renderer/VolumetricCloud.h EvaluateVolumetricCloudLayerReference다. 표본 위치는 TMin + (i + jitter)·step이고 주
 // view의 jitter는 파란 잡음(UE :796–805 — 44.5c절), 그 밖은 0.5다.
 
@@ -56,6 +57,12 @@ static float3 VolumetricCloudPassWorldPosition;
 #include "/Engine/Private/Lighting/SkyLightingSh.rsh"
 #include "/Engine/Private/Fog/VolumetricCloudCommon.rsh"
 #include "/Engine/Private/Fog/VolumetricCloudShadowSample.rsh"
+#include "/Engine/Private/Sky/SkyAtmosphereBase.rsh"
+// 구름 안개(44.5f절 VC6b): height fog(공유 slot Fog — 먼 하늘빛 LUT skyDistantLightLut는 mesh pass 파라미터)와 볼륨
+// 안개(적분 볼륨 volumetricFogIntegrated — UE처럼 삼선형)다. 지역 안개 볼륨은 추적 PS에 없다(UE CS 전용 — VC8).
+#include "/Engine/Private/Fog/HeightFog.rsh"
+#define VOLUMETRIC_FOG_INTEGRATED volumetricFogIntegrated
+#include "/Engine/Private/Fog/VolumetricFogCommon.rsh"
 
 #if defined(MATERIAL_VOLUMETRIC_ADVANCED) && MATERIAL_VOLUMETRIC_ADVANCED
 #define VOLUMETRIC_CLOUD_ADVANCED 1
@@ -439,6 +446,56 @@ void VolumetricCloudTracePixel(float4 svPosition : SV_Position, out float4 outCo
         const float meanTransmittance = dot(transmittance, float3(1.0, 1.0, 1.0) / 3.0);
         const float grayTransmittance = meanTransmittance < cloudTracing.w ? 0.0 : meanTransmittance;
         const float tAp = weights == 0.0 ? tMax : weightedT / max(0.0000000001, weights);
+        // 공중 원근(44.5f절 VC6a — UE :1516–1541): tAP 한 점의 AP(근거리 fade 1 cm)를 휘도 위에 덮는다. 대기가 없으면
+        // 빈 볼륨은 값을 쓰지 않은 자원이라 읽지 않고, 대기를 주 pass에 그리지 않는 view(반사 capture 아님)는 AP가
+        // (0, 1)이다(UE SkyAtmosphereCommon.ush:54). clip은 UE(:1501 PrimaryView.TranslatedWorldToClip)·AP 볼륨 CS
+        // (SkyScreenDirection)와 같은 jitter 든 행렬이다.
+        // AP·안개 적용 조건(UE bApplyFogOnCloud :1510 — 모든 추적 픽셀 표지 2이거나 tAP 가중 합 > 0)이다.
+        const bool applyFogOnCloud = cloudFog.x >= 2.0 || weights > 0.0;
+        if (cloudAerialPerspective.x > 0.0 && applyFogOnCloud && SkyAerialPerspectiveOnSurfaces()) {
+            const float3 apPosition = direction * tAp;
+            const float4 apClip = mul(float4(apPosition, 1.0), translatedWorldToClip);
+            const float2 apNdc = apClip.xy / apClip.w;
+            float4 ap = float4(0.0, 0.0, 0.0, 1.0);
+            if (SkyAerialPerspectiveSeparated()) {
+                // Mie·Rayleigh 분리(44.5f절 VC6a2 — UE :1520–1528): 각자 시작(view 시작과 max)·fade로 읽어 휘도는
+                // 더하고 투과율은 곱한다. Mie는 slice 0–15, Rayleigh는 16–31이다.
+                const float4 distances = cloudAerialPerspectiveDistances;
+                const float4 mie = SkyAerialPerspectiveSlices(aerialPerspectiveSeparated, apPosition, apNdc,
+                                                              max(atmosphereSampleCounts.w, distances.z), distances.w, 0u);
+                const float4 ray = SkyAerialPerspectiveSlices(aerialPerspectiveSeparated, apPosition, apNdc,
+                                                              max(atmosphereSampleCounts.w, distances.x), distances.y,
+                                                              SkyAerialPerspectiveLutSize.z);
+                ap = float4(mie.rgb + ray.rgb, mie.a * ray.a);
+            } else {
+                ap = SkyAerialPerspectiveWithStart(aerialPerspectiveVolume, apPosition, apNdc, atmosphereSampleCounts.w,
+                                                   SkyAerialPerspectiveNearFadeInvKm);
+            }
+
+            luminance = ap.rgb * (1.0 - meanTransmittance) + ap.a * luminance;
+        }
+
+        // 추적 안 안개(44.5f절 VC6b — UE :1563–1614, 늦게 적용이면 두 표지가 0): tAP 점에서 height fog(볼륨 안개
+        // 구간을 뺀다 — UE CalculateHeightFog ExcludeDistance) 위에 볼륨 안개(그 점의 clip — UE ComputeVolumeUVFromNDC)를
+        // 얹고 AP처럼 덮는다.
+        if (applyFogOnCloud) {
+            const float3 fogPosition = direction * tAp;
+            const float3 viewForward =
+                float3(translatedWorldToView[0].z, translatedWorldToView[1].z, translatedWorldToView[2].z);
+            float4 fog = float4(0.0, 0.0, 0.0, 1.0);
+            if (cloudFog.x > 0.0) {
+                fog = EvaluateHeightFogExcluding(fogPosition, VolumetricFogExcludeDistance(fogPosition, viewForward));
+            }
+
+            if (cloudFog.y > 0.0) {
+                const float4 fogClip = mul(float4(fogPosition, 1.0), translatedWorldToClip);
+                const float2 fogUv = float2(fogClip.x / fogClip.w * 0.5 + 0.5, 0.5 - fogClip.y / fogClip.w * 0.5);
+                fog = CombineVolumetricFog(fog, fogUv / invRenderSize, fogClip.w, length(fogPosition));
+            }
+
+            luminance = fog.rgb * (1.0 - meanTransmittance) + fog.a * luminance;
+        }
+
         outColor = float4(luminance * preExposure, grayTransmittance);
         outDepth = float2((grayTransmittance > VolumetricCloudNoCloudTransmittance ? tMax : tAp) * VolumetricCloudCentimetersToKilometers,
                           depthKm);

@@ -3,6 +3,7 @@
 #include <Core/Text/NamePool.h>
 #include <Input/InputState.h>
 #include <InputActions/PlayerActionInput.h>
+#include <Localization/Loc.h>
 #include <TestSupport/Test.h>
 #include <UiScreens/ScreenStackWidget.generated.h>
 #include <UiScreens/ScreenSwitcherWidget.generated.h>
@@ -10,6 +11,9 @@
 #include <UiScreens/HardwareVisibilityWidget.generated.h>
 #include <UiScreens/Screen.generated.h>
 #include <UiScreens/PlayerActionInputKeys.h>
+#include <UiScreens/ScreenActionMetadata.generated.h>
+#include <UiScreens/ScreenActionMetadata.h>
+#include <UiScreens/ScreenInputConfig.generated.h>
 #include <UiScreens/ScreenInputRouter.h>
 #include <UiWidget/Controls/ButtonWidget.generated.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
@@ -20,6 +24,7 @@ namespace rocks::ui {
 namespace {
 
 constexpr Guid CommonScreenContextId{0x55473243, 1};
+constexpr TextLiteral CommonScreenInventoryText = Loc("Test.UiScreens.Inventory", "Inventory");
 
 // action을 keyNames(UE 키 이름)에 묶은 컨텍스트 bundle이다.
 bool CommonScreenBundle(Allocator& allocator, Guid action, Span<const char* const> keyNames,
@@ -428,6 +433,242 @@ TEST(UiScreens_ScreenActionFollowsRebindingAndKeylessActionsMatchNothing) {
     CHECK(router.RemoveMapping(Guid{}, confirm).Error() == ErrorCode::NotFound);
     REQUIRE(router.Route(input::InputEvent::KeyDown(input::Key::R)));
     CHECK(confirms == 3);
+    router.SetActionKeys(nullptr);
+    REQUIRE(stack->ClearScreens());
+    app.SetRoot({});
+}
+
+// 액션 표시 자료(51.7절 UG3b 2·3항): 평가기 표의 액션 설명, PlayerMappingSettings::metadata의
+// ScreenActionMetadata, 지금 키(같은 키는 한 번)를 준다. metadata가 없으면 기본값(우선순위 0·
+// generic)이고, 표에 없는 액션은 거짓이다.
+TEST(UiScreens_ActionKeysInfoReadsDescriptionMetadataAndKeys) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration modules(types, allocator);
+    REQUIRE(RegisterScreenTypes(modules));
+    constexpr Guid inventory{0x55473362, 11};
+    constexpr Guid plain{0x55473362, 12};
+    input::InputContextBundle bundle(allocator);
+    const char* const inventoryKeys[] = {"I", "Gamepad_Special_Right", "I"};
+    REQUIRE(CommonScreenBundle(allocator, inventory, Span<const char* const>(inventoryKeys, 3),
+                               bundle));
+    input::InputActionSettings& settings = bundle.actions[0].settings;
+    settings.description = CommonScreenInventoryText;
+    input::PlayerMappingSettings& mapping = settings.mappingSettings.Emplace(allocator);
+    REQUIRE(mapping.name.TryAssign("Inventory"));
+    REQUIRE(mapping.metadata.Emplace<ScreenActionMetadata>(types, allocator));
+    ScreenActionMetadata* metadata = mapping.metadata.Get<ScreenActionMetadata>();
+    REQUIRE(metadata != nullptr);
+    metadata->navBarPriority = 7;
+    metadata->isGenericInputAction = false;
+
+    input::InputActionData other(allocator);
+    other.id = plain;
+    REQUIRE(bundle.actions.TryPushBack(Move(other)));
+    input::InputBinding otherBinding(allocator);
+    otherBinding.action = plain;
+    REQUIRE(otherBinding.key.TryAssign("Escape"));
+    REQUIRE(bundle.data.bindings.TryPushBack(Move(otherBinding)));
+
+    input::PlayerActionInput actions(allocator);
+    REQUIRE(actions.AddContext(Move(bundle), 0));
+    REQUIRE(actions.ApplyPendingChanges(input::InputState{}, 0));
+    PlayerActionInputKeys keys(actions);
+
+    ScreenActionInfo info(allocator);
+    auto known = keys.InfoFor(inventory, info);
+    REQUIRE(known);
+    CHECK(known.Value());
+    REQUIRE(info.keys.Size() == 2);
+    CHECK(info.keys[0] == input::InputKey::FromKey(input::Key::I));
+    CHECK(info.description.SourcePattern() == CommonScreenInventoryText.Source());
+    CHECK(info.navBarPriority == 7 && !info.isGeneric);
+
+    known = keys.InfoFor(plain, info);
+    REQUIRE(known);
+    CHECK(known.Value());
+    REQUIRE(info.keys.Size() == 1);
+    CHECK(info.keys[0] == input::InputKey::FromKey(input::Key::Escape));
+    CHECK(info.description.IsEmpty() && info.navBarPriority == 0 && info.isGeneric);
+
+    known = keys.InfoFor(Guid{0x55473362, 13}, info);
+    REQUIRE(known);
+    CHECK(!known.Value());
+    CHECK(info.keys.Size() == 1);
+}
+
+// metadata 칸이 비었거나 다른 struct면 기본값이다(3abe2574c 리뷰 시험 C). 주입 전용 액션(바인딩
+// 없이 InjectValue로 표에 든 것)도 표시 자료가 있다(리뷰 시험 B — UG3b 3항 "모든 action").
+TEST(UiScreens_ActionInfoDefaultsAndInjectedActions) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration modules(types, allocator);
+    REQUIRE(RegisterScreenTypes(modules));
+    constexpr Guid empty{0x55473362, 31};
+    constexpr Guid foreign{0x55473362, 32};
+    constexpr Guid injected{0x55473362, 33};
+    input::InputContextBundle bundle(allocator);
+    const char* const emptyKeys[] = {"E"};
+    REQUIRE(CommonScreenBundle(allocator, empty, Span<const char* const>(emptyKeys, 1), bundle));
+    input::PlayerMappingSettings& emptyMapping =
+        bundle.actions[0].settings.mappingSettings.Emplace(allocator);
+    REQUIRE(emptyMapping.name.TryAssign("Empty"));
+
+    input::InputActionData other(allocator);
+    other.id = foreign;
+    input::PlayerMappingSettings& foreignMapping =
+        other.settings.mappingSettings.Emplace(allocator);
+    REQUIRE(foreignMapping.name.TryAssign("Foreign"));
+    REQUIRE(foreignMapping.metadata.Emplace<ScreenInputConfig>(types, allocator));
+    REQUIRE(bundle.actions.TryPushBack(Move(other)));
+    input::InputBinding foreignBinding(allocator);
+    foreignBinding.action = foreign;
+    REQUIRE(foreignBinding.key.TryAssign("F"));
+    REQUIRE(bundle.data.bindings.TryPushBack(Move(foreignBinding)));
+
+    input::PlayerActionInput actions(allocator);
+    REQUIRE(actions.AddContext(Move(bundle), 0));
+    REQUIRE(actions.ApplyPendingChanges(input::InputState{}, 0));
+    PlayerActionInputKeys keys(actions);
+    ScreenActionInfo info(allocator);
+    const Guid defaulted[] = {empty, foreign};
+    for (const Guid& action : defaulted) {
+        auto known = keys.InfoFor(action, info);
+        REQUIRE(known);
+        CHECK(known.Value() && info.navBarPriority == 0 && info.isGeneric);
+    }
+
+    CHECK(!keys.InfoFor(injected, info).Value());
+    input::InputActionData injectOnly(allocator);
+    injectOnly.id = injected;
+    injectOnly.settings.description = CommonScreenInventoryText;
+    REQUIRE(actions.InjectValue(injectOnly, input::InputValue::FromBool(true)));
+    auto known = keys.InfoFor(injected, info);
+    REQUIRE(known);
+    CHECK(known.Value() && info.keys.IsEmpty());
+    CHECK(info.description.SourcePattern() == CommonScreenInventoryText.Source());
+}
+
+namespace {
+
+// 주입을 받거나 거절하는 입력 호스트다(설정 적용은 하지 않는다).
+class CommonScreenInjectHost final : public ScreenInputHost {
+public:
+    void SetIgnoreMoveInput(bool) noexcept override {
+    }
+
+    void SetIgnoreLookInput(bool) noexcept override {
+    }
+
+    void ApplyViewportInput(const ScreenInputConfig&, bool) noexcept override {
+    }
+
+    void FlushPressedKeys() noexcept override {
+    }
+
+    bool InjectScreenAction(Guid action) noexcept override {
+        ++offers;
+        last = action;
+        return accept;
+    }
+
+    bool accept = true;
+    uint32 offers = 0;
+    Guid last{};
+};
+
+} // namespace
+
+// generic 아닌 동작(51.7절 UG3b 7항, "UG3b3 구현 세부"): 활성 화면에 바인딩이 있으면 호스트에
+// 주입하고 콜백을 부르지 않는다. 호스트가 없거나 거절하면 콜백이다(Warning은 라우터마다 한 번).
+// 화면에 바인딩이 없거나 domain이 다르면 주입하지 않는다. IsGenericAction은 표에 없는 action에
+// 참이다.
+TEST(UiScreens_NonGenericActionGoesToInputHost) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration modules(types, allocator);
+    REQUIRE(RegisterScreenTypes(modules));
+    ObjectRegistry objects(allocator, types, {0x534352, 17});
+    const auto access = objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    auto stackRoot =
+        objects.NewObject<ScreenStackWidget>(access, GeneratedType<ScreenStackWidget>::Id());
+    REQUIRE(stackRoot);
+    auto stackRef = objects.ResolveForWrite<ScreenStackWidget>(access, stackRoot.Value().Handle());
+    REQUIRE(stackRef);
+    auto* stack = stackRef.Value().Get().Value();
+    Application app(allocator);
+    REQUIRE(stack->BindPlayer(0));
+    auto entry = stack->TakeElement(objects);
+    REQUIRE(entry);
+    app.SetRoot(entry.Value());
+    ScreenInputRouter router(allocator, app, *stack->NativeContainer());
+    auto pushed = stack->PushScreen(ClassRef<Screen>::Of<Screen>());
+    REQUIRE(pushed);
+    auto page = objects.ResolveForWrite<Screen>(access, pushed.Value());
+    REQUIRE(page);
+    Screen& screen = *page.Value().Get().Value();
+    ScreenInputConfig config;
+    config.mode = ScreenInputMode::GameAndMenu;
+    screen.SetInputConfig(config);
+
+    constexpr Guid leave{0x55473363, 1};
+    constexpr Guid otherDomain{0x55473363, 2};
+    input::InputContextBundle bundle(allocator);
+    const char* const leaveKeys[] = {"E"};
+    REQUIRE(CommonScreenBundle(allocator, leave, Span<const char* const>(leaveKeys, 1), bundle));
+    input::PlayerMappingSettings& mapping =
+        bundle.actions[0].settings.mappingSettings.Emplace(allocator);
+    REQUIRE(mapping.name.TryAssign("Leave"));
+    REQUIRE(mapping.metadata.Emplace<ScreenActionMetadata>(types, allocator));
+    mapping.metadata.Get<ScreenActionMetadata>()->isGenericInputAction = false;
+    input::PlayerActionInput actions(allocator);
+    REQUIRE(actions.AddContext(Move(bundle), 0));
+    REQUIRE(actions.ApplyPendingChanges(input::InputState{}, 0));
+    PlayerActionInputKeys keys(actions);
+    CHECK(!keys.IsGenericAction(leave));
+    CHECK(keys.IsGenericAction(Guid{0x55473363, 9}));
+    router.SetActionKeys(&keys);
+
+    uint32 calls = 0;
+    REQUIRE(screen.BindAction(leave, Delegate<bool()>::CreateLambda([&calls]() noexcept {
+                                  ++calls;
+                                  return true;
+                              })));
+    REQUIRE(router.AddMapping({Guid{}, leave, 0}));
+    CHECK(stack->NativeContainer()->HasBoundAction(Guid{}, leave));
+    CHECK(!stack->NativeContainer()->HasBoundAction(otherDomain, leave));
+
+    // 호스트가 없으면 콜백으로 처리한다.
+    REQUIRE(router.Route(input::InputEvent::KeyDown(input::Key::E)).Value());
+    CHECK(calls == 1);
+
+    CommonScreenInjectHost host;
+    router.SetInputHost(&host);
+    auto routed = router.Route(input::InputEvent::KeyDown(input::Key::E));
+    REQUIRE(routed);
+    CHECK(routed.Value() && calls == 1 && host.offers == 1 && host.last == leave);
+
+    host.accept = false;
+    REQUIRE(router.Route(input::InputEvent::KeyDown(input::Key::E)).Value());
+    CHECK(calls == 2 && host.offers == 2);
+
+    // 화면에 바인딩이 없으면 주입하지 않는다(HandleAction으로 간다).
+    host.accept = true;
+    CHECK(screen.UnbindAction(leave));
+    REQUIRE(router.Route(input::InputEvent::KeyDown(input::Key::E)));
+    CHECK(host.offers == 2 && calls == 2);
+    // domain이 다른 mapping도 주입하지 않는다.
+    REQUIRE(screen.BindAction(leave, Delegate<bool()>::CreateLambda([&calls]() noexcept {
+                                  ++calls;
+                                  return true;
+                              })));
+    REQUIRE(router.RemoveMapping(Guid{}, leave));
+    REQUIRE(router.AddMapping({otherDomain, leave, 0}));
+    REQUIRE(router.Route(input::InputEvent::KeyDown(input::Key::E)));
+    CHECK(host.offers == 2 && calls == 2);
+
+    router.SetInputHost(nullptr);
     router.SetActionKeys(nullptr);
     REQUIRE(stack->ClearScreens());
     app.SetRoot({});

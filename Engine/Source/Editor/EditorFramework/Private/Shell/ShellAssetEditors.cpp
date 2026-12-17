@@ -1,0 +1,1092 @@
+#include "ShellAssetEditors.h"
+
+#include "ShellAssetEditing.h"
+#include "ShellProgress.h"
+
+#include <EditorFramework/Commands/GenericCommandIds.h>
+#include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Shell/AssetKindRegistry.h>
+#include <EditorFramework/Shell/ShellAssetBrowsing.h>
+#include <EditorFramework/Shell/ShellExtensions.h>
+#include <EditorFramework/Shell/ShellMenuNames.h>
+#include <EditorFramework/Shell/ShellPanelIds.h>
+
+#include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/AssetService.h>
+#include <AssetDatabase/EditorPackageSet.h>
+#include <AssetDatabase/LogicalPath.h>
+#include <AssetRuntime/AssetDiagnostic.h>
+#include <Core/Diagnostics/Log.h>
+#include <EditorBackend/AssetEditing/AssetDocument.h>
+#include <EditorBackend/AssetEditing/AssetEditing.h>
+#include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorBackend/Commands/EditCommands.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
+#include <Localization/Loc.h>
+#include <Object/ObjectRegistry.h>
+#include <PlatformWindow/Clipboard.h>
+#include <ToolElements/Dialogs/MessageDialog.h>
+#include <ToolElements/Drawers/DrawerBar.h>
+#include <ToolElements/Drawers/DrawerStyle.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Application/Commands.h>
+#include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Layout/VerticalStack.h>
+#include <UiWindowHost/Window/UiWindow.h>
+#include <UiWindowHost/Window/UiWindowSet.h>
+
+namespace rocks::editor {
+
+namespace {
+
+// dirty 에셋 창 제목 끝 표지다(UE 에셋 편집기 탭 "*").
+constexpr StringView AssetEditorDirtyMark = "*";
+constexpr TextLiteral AssetEditorErrorTitleText = Loc("AssetWindow.Error.Title", "Asset");
+constexpr TextLiteral AssetEditorOpenFailedText =
+    Loc("AssetWindow.Error.Open", "The asset could not be opened ({Error}, {Diagnostic}).");
+constexpr TextLiteral AssetEditorSaveFailedText =
+    Loc("AssetWindow.Error.Save", "The asset could not be saved ({Error}, {Diagnostic}).");
+
+Text AssetEditorFailureText(const TextLiteral& pattern, ErrorCode error,
+                            const AssetDiagnostic& diagnostic) noexcept {
+    return Text::Format(pattern,
+                        {{"Error", Text::FromValue(ErrorCodeName(error))},
+                         {"Diagnostic", Text::FromValue(AssetDiagnosticName(diagnostic.code))}});
+}
+
+Result<UniquePtr<platform::Window>>
+CreateAssetEditorWindow(Allocator& allocator, const platform::WindowDesc& desc) noexcept {
+    return platform::Window::Create(allocator, desc);
+}
+
+} // namespace
+
+ShellAssetEditors::ShellAssetEditors(
+    Allocator& allocator, ShellAssetEditing& editing, ShellExtensions& extensions,
+    MenuRegistry& menus, const PanelLabelFactory& makeLabel, const ui::CommandSet& generic,
+    const ui::CommandSet& assetEditor, const ui::BindingManager& bindings,
+    SharedPtr<ui::TextShaper> shaper, ShellAssetBrowsing* browsing, bool hidden) noexcept
+    : allocator_(allocator), editing_(editing), extensions_(extensions), menus_(menus),
+      makeLabel_(makeLabel), generic_(generic), assetEditor_(assetEditor), bindings_(bindings),
+      shaper_(Move(shaper)), browsing_(browsing), layoutDirectory_(allocator),
+      editorMenus_(allocator), entries_(allocator), retired_(allocator), hidden_(hidden) {
+}
+
+ShellAssetEditors::~ShellAssetEditors() noexcept {
+    Detach();
+}
+
+Result<void> ShellAssetEditors::Attach(ui::UiWindowSet& windows, ui::UiWindow& primary,
+                                       const SharedPtr<ui::Element>& anchor,
+                                       AssetKindRegistry& kinds,
+                                       const Services& services) noexcept {
+    if (windows_ != nullptr) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    // 서랍 재료는 둘 다 있거나 둘 다 없다(하나만이면 서랍이 말없이 꺼진다 — 계약 위반).
+    if (services.resources == nullptr ||
+        (services.panels == nullptr) != (services.mainFrame == nullptr)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!editing_.IsStarted()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (auto added = windows.AddListener(*this); !added) {
+        return added;
+    }
+
+    if (auto added = editing_.Editing().AddListener(*this); !added) {
+        windows.RemoveListener(*this);
+        return added;
+    }
+
+    ShellAssetEditors* self = this;
+    auto fallback = kinds.SetFallbackOpener(
+        AssetOpener::CreateLambda([self](AssetId id) noexcept { return self->Open(id); }));
+    if (!fallback) {
+        editing_.Editing().RemoveListener(*this);
+        windows.RemoveListener(*this);
+        return Result<void>::Failure(fallback.Error());
+    }
+
+    fallback_ = Move(fallback.Value());
+    kinds_ = &kinds;
+    services_ = services;
+    extensions_.SetAssetDetailsListener(this);
+    extensions_.SetAssetEditorListener(this);
+    windows_ = &windows;
+    primary_ = &primary;
+    anchor_ = anchor;
+    listening_ = true;
+    return Result<void>::Success();
+}
+
+void ShellAssetEditors::Detach() noexcept {
+    if (windows_ != nullptr) {
+        fallback_.Reset();
+        kinds_ = nullptr;
+        extensions_.SetAssetDetailsListener(nullptr);
+        extensions_.SetAssetEditorListener(nullptr);
+        // 남은 창을 집합에서 뺀다: 창 빠짐 알림이 내용·문서를 놓고 메뉴 막대를 창보다 먼저
+        // 부순다(UiToolkit 33.21절 4 — 정상 닫기와 같은 길). 빼기가 미뤄지면(OS 끌기 콜백 중)
+        // 여기서 놓고 창 명령이 이 객체를 부르지 않게 뗀다.
+        while (!entries_.IsEmpty()) {
+            const usize last = entries_.Size() - 1;
+            Entry& entry = *entries_[last];
+            ReleaseDocument(entry);
+            RemoveWindowCommands(entry);
+            DetachWindowServices(entry);
+            if (entry.window != nullptr) {
+                windows_->Remove(*entry.window);
+            }
+
+            if (entries_.Size() > last) {
+                (void)entries_.TryRemoveAt(last);
+            }
+        }
+
+        if (listening_) {
+            editing_.Editing().RemoveListener(*this);
+            listening_ = false;
+        }
+
+        windows_->RemoveListener(*this);
+        // 셸 끝이다(창은 이미 부서졌고 기능 모듈은 그 뒤에 내려간다) — lease를 바로 놓는다.
+        retired_.Clear();
+        if (message_ && message_->IsOpen()) {
+            (void)message_->Close();
+        }
+
+        message_.Reset();
+        windows_ = nullptr;
+        primary_ = nullptr;
+        anchor_.Reset();
+        services_ = {};
+    }
+
+    editorMenus_.Clear();
+    menuOwner_.Reset();
+}
+
+Result<void> ShellAssetEditors::EnableLayoutFiles(StringView directory) noexcept {
+    if (directory.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 편집기 배치 파일이 폴더 문자열을 가리키므로 한 번만 정한다.
+    if (!layoutDirectory_.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    return layoutDirectory_.TryAssign(directory);
+}
+
+Result<void> ShellAssetEditors::Open(AssetId id) noexcept {
+    if (windows_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    // 하나만 연다: 있는 창을 앞으로 가져온다(UE FAssetEditorManager::OpenEditorForAsset의
+    // FocusWindow).
+    if (Entry* existing = FindEntry(id)) {
+        if (!hidden_) {
+            existing->window->NativeWindow().ShowAndActivate();
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 닫기를 요청했지만 아직 닫히지 않은 창(Close 뒤 Step 전)은 되살린다 — 새 창을 열면 같은 문서를
+    // 두 창이 쓰다가 옛 창이 문서를 닫아 새 창까지 닫힌다.
+    for (UniquePtr<Entry>& entry : entries_) {
+        if (entry->id == id && entry->closing && entry->document != nullptr) {
+            entry->closing = false;
+            if (!hidden_) {
+                entry->window->NativeWindow().ShowAndActivate();
+            }
+
+            return Result<void>::Success();
+        }
+    }
+
+    return OpenNew(id);
+}
+
+Result<void> ShellAssetEditors::OpenNew(AssetId id) noexcept {
+    // 실패 알림은 여는 쪽 몫이다(AssetOpener 계약).
+    AssetDiagnostic failure;
+    const auto fail = [this, id, &failure](ErrorCode error, StringView stage) noexcept {
+        Log::Error(LogEditorFramework,
+                   "The asset editor window for {Id} could not be opened at {Stage} ({Error}, "
+                   "{Diagnostic})",
+                   id, stage, ErrorCodeName(error), AssetDiagnosticName(failure.code));
+        ShowError(AssetEditorFailureText(AssetEditorOpenFailedText, error, failure));
+        return Result<void>::Failure(error);
+    };
+
+    // 이 호출이 연 문서만 실패하면 닫는다(다른 쪽이 연 문서는 그대로).
+    const bool hadDocument = editing_.Editing().FindDocument(id) != nullptr;
+    auto document = editing_.Open(id, &failure);
+    if (!document) {
+        return fail(document.Error(), "the document");
+    }
+
+    AssetDocument* opened = document.Value();
+    const auto undo = [this, opened, hadDocument]() noexcept {
+        if (!hadDocument) {
+            if (auto closed = editing_.CloseDocument(*opened); !closed) {
+                Log::Warning(LogEditorFramework,
+                             "The asset document opened for a failed window could not be closed "
+                             "({Error})",
+                             ErrorCodeName(closed.Error()));
+            }
+        }
+    };
+
+    EditorPackageSet& set = editing_.Assets().Packages();
+    auto object = set.Registry().FindChild(set.Access(), opened->Package(), "");
+    if (!object) {
+        undo();
+        return fail(object.Error(), "the asset object");
+    }
+
+    // 편집기는 대표 객체의 정확한 타입으로 고른다(ME1b2 세부 1 — 색인에 없는 새 패키지도 같다).
+    auto type = set.Registry().AcquireType(set.Access(), object.Value());
+    if (!type) {
+        undo();
+        return fail(type.Error(), "the asset type");
+    }
+
+    auto made = UniquePtr<Entry>::TryMake(allocator_, allocator_);
+    if (!made) {
+        undo();
+        return fail(made.Error(), "the window entry");
+    }
+
+    Entry& entry = *made.Value();
+    entry.id = id;
+    entry.document = opened;
+    const StringView registered = extensions_.AssetEditorName(type.Value().Id());
+    if (!registered.IsEmpty()) {
+        entry.editorType = type.Value().Id();
+        // 표시 이름은 복제해 쥔다(창 메뉴 문맥이 가리킨다 — 등록이 먼저 빠져도 된다).
+        if (const Text* display = extensions_.AssetEditorDisplayName(entry.editorType)) {
+            entry.displayName = display->Clone();
+        }
+    } else if (!extensions_.HasAssetDetails()) {
+        undo();
+        return fail(ErrorCode::NotFound, "the details factory");
+    }
+
+    const StringView editorName = registered.IsEmpty() ? GenericAssetEditorName : registered;
+    Result<void> named = entry.editorName.TryAssign(editorName);
+    if (named) {
+        named = NameEditorMenus(entry);
+    }
+
+    if (named) {
+        named = EnsureEditorMenus(editorName, entry.editorType);
+    }
+
+    if (!named) {
+        undo();
+        return fail(named.Error(), "the editor menus");
+    }
+
+    if (auto content = MakeContent(entry, object.Value()); !content) {
+        undo();
+        return fail(content.Error(), "the editor content");
+    }
+
+    // 저장 배치는 공장의 기본 배치 위에 덮는다(ME1b3 세부 9 — 없거나 거부면 기본 배치가 남는다).
+    RestoreLayout(entry);
+
+    // 문서를 닫기 전에 내용을 놓는다(되돌림 경로 공통).
+    const auto undoContent = [&entry, &undo]() noexcept {
+        if (entry.content.release.IsBound()) {
+            Delegate<void()> release = Move(entry.content.release);
+            release.Execute();
+        }
+
+        undo();
+    };
+
+    // 창을 더한 뒤 목록 넣기·창 빠짐의 lease 넘기기가 실패하지 않게 미리 자리를 잡는다.
+    Result<void> built = entries_.TryReserve(entries_.Size() + 1);
+    if (built) {
+        built = retired_.TryReserve(retired_.Size() + entries_.Size() + 1);
+    }
+
+    if (built) {
+        built = MakeCommands(entry);
+    }
+
+    if (built) {
+        built = MakeMenuBar(entry);
+    }
+
+    if (built) {
+        built = BuildTitle(entry, entry.title);
+    }
+
+    if (!built) {
+        undoContent();
+        return fail(built.Error(), "the commands and title");
+    }
+
+    auto frame = MakeWindowFrame(entry);
+    if (!frame) {
+        undoContent();
+        return fail(frame.Error(), "the window frame");
+    }
+
+    platform::WindowDesc desc;
+    desc.title = entry.title.View();
+    desc.width = GenericAssetEditorWidth;
+    desc.height = GenericAssetEditorHeight;
+    if (entry.editorType != TypeId{}) {
+        (void)extensions_.AssetEditorWindowSize(entry.editorType, desc.width, desc.height);
+    }
+
+    desc.visible = !hidden_;
+    desc.icons = windows_->WindowIcons();
+    // 주 창 위의 편집 창이다(owner — 작업 표시줄 단추 없음). 크기를 바꾸고 최소화·최대화한다.
+    desc.owner = &primary_->NativeWindow();
+    desc.centerOnOwner = true;
+    desc.minimizable = true;
+    desc.maximizable = true;
+    desc.frame = platform::WindowFrame::Custom;
+    const WindowMaker& maker = makeWindow_;
+    auto window = maker.IsBound() ? maker.Execute(allocator_, desc)
+                                  : CreateAssetEditorWindow(allocator_, desc);
+    // 직접 그린 테두리를 지원하지 않는 플랫폼은 OS 테두리로 연다(주 창과 같다).
+    if (!window && window.Error() == ErrorCode::Unsupported) {
+        desc.frame = platform::WindowFrame::System;
+        window = maker.IsBound() ? maker.Execute(allocator_, desc)
+                                 : CreateAssetEditorWindow(allocator_, desc);
+    }
+
+    if (!window) {
+        undoContent();
+        return fail(window.Error(), "the OS window");
+    }
+
+    // 메뉴 막대는 창마다 자기 것이다(UiToolkit 33.21절 — 가속키는 그 창 Application에 붙는다).
+    ShellMenuBar* bar = entry.menuBar.Get();
+    const StringView mainMenu = entry.mainMenu.View();
+    auto added =
+        windows_->Add(Move(window.Value()), frame.Value(), Text::FromValue(entry.title.View()),
+                      ui::UiWindowSet::MainMenuFactory::CreateLambda(
+                          [bar, mainMenu](ui::Application& app, platform::Window&) noexcept {
+                              return bar->Build(app, mainMenu);
+                          }));
+    if (!added) {
+        undoContent();
+        return fail(added.Error(), "the window set");
+    }
+
+    entry.window = added.Value();
+    ui::Application& app = entry.window->App();
+    Result<void> attached = app.AddWindowCommands(entry.generic);
+    if (attached) {
+        attached = app.AddWindowCommands(entry.assetEditor);
+    }
+
+    if (attached && entry.content.commands) {
+        attached = app.AddWindowCommands(entry.content.commands);
+    }
+
+    // 툴바 둘은 그 창 Application으로 짓는다(ME1b2b 세부 6).
+    if (attached) {
+        attached = BuildWindowBars(entry);
+    }
+
+    if (!attached) {
+        // 아직 그리지 않은 창이라 바로 뺀다(집합 Remove 계약 — 걸지 않은 목록 떼기는 아무것도 하지
+        // 않는다). 막대·툴바는 창보다 먼저 부순다(entry와 함께 — 아래 return).
+        RemoveWindowCommands(entry);
+        DetachWindowServices(entry);
+        ui::UiWindow* removing = entry.window;
+        entry.window = nullptr;
+        undoContent();
+        entry.menuBar.Reset();
+        entry.toolBarRow.Reset();
+        entry.statusToolBar.Reset();
+        entry.drawers.Reset();
+        windows_->Remove(*removing);
+        return fail(attached.Error(), "the window commands and bars");
+    }
+
+    // 자리를 미리 잡았다(실패하지 않는다).
+    (void)entries_.TryPushBack(Move(made.Value()));
+    // 이름은 entry 복사본이다(공장 안에서 등록이 풀렸을 수 있다). 제목의 dirty 표지는 뺀다.
+    StringView assetName = entry.title.View();
+    if (assetName.EndsWith(AssetEditorDirtyMark)) {
+        assetName =
+            assetName.SliceBytes(0, assetName.ByteCount() - AssetEditorDirtyMark.ByteCount());
+    }
+
+    Log::Info(LogEditorFramework, "The asset editor '{Editor}' for {Asset} is open",
+              entry.editorName.View(), assetName);
+    return Result<void>::Success();
+}
+
+Result<void> ShellAssetEditors::MakeContent(Entry& entry, ObjectHandle object) noexcept {
+    const AssetDetailsArgs details{.allocator = &allocator_,
+                                   .document = entry.document,
+                                   .commands = &editing_.Commands(),
+                                   .object = object,
+                                   .assets = &editing_.Assets(),
+                                   .browsing = browsing_,
+                                   .kinds = kinds_,
+                                   .shaper = shaper_};
+    if (entry.editorType == TypeId{}) {
+        // 기본 공장이다(세부 3 — 창 명령 목록·독 영역 없음).
+        auto made = extensions_.MakeAssetDetails(details);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        entry.content = AssetEditorContent{.element = Move(made.Value().element),
+                                           .release = Move(made.Value().release),
+                                           .lease = Move(made.Value().lease)};
+        return Result<void>::Success();
+    }
+
+    auto made =
+        extensions_.MakeAssetEditor(entry.editorType, {.details = details,
+                                                       .graphs = editing_.Graphs(),
+                                                       .graphCommands = editing_.GraphCommandsOf(),
+                                                       .bindings = &bindings_,
+                                                       .mainMenu = entry.mainMenu.View(),
+                                                       .toolBar = entry.toolBar.View(),
+                                                       .window = &entry});
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    entry.content = Move(made.Value());
+    return Result<void>::Success();
+}
+
+Result<void> ShellAssetEditors::MakeCommands(Entry& entry) noexcept {
+    auto generic = SharedPtr<ui::CommandList>::TryMake(allocator_, allocator_, generic_, bindings_);
+    auto assetEditor =
+        SharedPtr<ui::CommandList>::TryMake(allocator_, allocator_, assetEditor_, bindings_);
+    if (!generic || !assetEditor) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    // 창 명령은 id로 창을 다시 찾는다(창이 닫히는 중이면 아무것도 하지 않는다).
+    ShellAssetEditors* self = this;
+    const AssetId id = entry.id;
+    auto mapped = generic.Value()->Map(
+        GenericUndoCommand,
+        {.execute = Delegate<void()>::CreateLambda([self, id]() noexcept { self->Step(id, true); }),
+         .canExecute = Delegate<bool()>::CreateLambda(
+             [self, id]() noexcept { return self->CanStep(id, true); })});
+    if (mapped) {
+        mapped = generic.Value()->Map(
+            GenericRedoCommand, {.execute = Delegate<void()>::CreateLambda(
+                                     [self, id]() noexcept { self->Step(id, false); }),
+                                 .canExecute = Delegate<bool()>::CreateLambda(
+                                     [self, id]() noexcept { return self->CanStep(id, false); })});
+    }
+
+    if (mapped) {
+        mapped = assetEditor.Value()->Map(
+            AssetEditorSaveCommand,
+            {.execute = Delegate<void()>::CreateLambda([self, id]() noexcept { self->Save(id); }),
+             .canExecute = Delegate<bool()>::CreateLambda(
+                 [self, id]() noexcept { return self->CanSave(id); })});
+    }
+
+    if (mapped) {
+        mapped = assetEditor.Value()->Map(
+            AssetEditorFindInAssetBrowserCommand,
+            {.execute = Delegate<void()>::CreateLambda(
+                 [self, id]() noexcept { self->FindInAssetBrowser(id); }),
+             .canExecute = Delegate<bool()>::CreateLambda(
+                 [self, id]() noexcept { return self->CanFindInAssetBrowser(id); })});
+    }
+
+    if (!mapped) {
+        return mapped;
+    }
+
+    entry.generic = Move(generic.Value());
+    entry.assetEditor = Move(assetEditor.Value());
+    return Result<void>::Success();
+}
+
+Result<void> ShellAssetEditors::MakeMenuBar(Entry& entry) noexcept {
+    auto bar = UniquePtr<ShellMenuBar>::TryMake(allocator_, allocator_, menus_, makeLabel_);
+    if (!bar) {
+        return Result<void>::Failure(bar.Error());
+    }
+
+    // 채우기 문맥: 창 명령 목록(Generic·AssetEditor·공장 목록)과 창 메뉴 문맥(세부 6).
+    entry.menuContext = AssetEditorMenuContext{
+        .asset = entry.id,
+        .commands = entry.content.commands.Get(),
+        .docks = entry.content.docks,
+        .window = &entry,
+        .displayName = entry.displayName.IsValid() ? &entry.displayName : nullptr};
+    Result<void> ready = bar.Value()->AddCommands(*entry.generic);
+    if (ready) {
+        ready = bar.Value()->AddCommands(*entry.assetEditor);
+    }
+
+    if (ready && entry.content.commands) {
+        ready = bar.Value()->AddCommands(*entry.content.commands);
+    }
+
+    if (ready) {
+        ready = bar.Value()->AddMenuContext(entry.menuContext);
+    }
+
+    if (!ready) {
+        return ready;
+    }
+
+    entry.menuBar = Move(bar.Value());
+    return Result<void>::Success();
+}
+
+Result<SharedPtr<ui::Element>> ShellAssetEditors::MakeWindowFrame(Entry& entry) noexcept {
+    if (services_.resources == nullptr) {
+        return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
+    }
+
+    // 창 서랍은 재료(패널 등록부·MainFrame 셋)가 있을 때만이다(ME1b3a 세부 3·5).
+    SharedPtr<ui::DrawerBar> drawerBar;
+    UniquePtr<ShellDrawers> drawers;
+    if (services_.panels != nullptr && services_.mainFrame != nullptr) {
+        auto bar = SharedPtr<ui::DrawerBar>::TryMake(allocator_, allocator_, shaper_,
+                                                     ui::DefaultDrawerStyle());
+        if (!bar) {
+            return Result<SharedPtr<ui::Element>>::Failure(bar.Error());
+        }
+
+        // 에셋 창 서랍은 찾아가기 대체를 걸지 않는다(주 창 몫 — 세부 2).
+        auto made = UniquePtr<ShellDrawers>::TryMake(allocator_, allocator_, bar.Value(),
+                                                     *services_.panels, nullptr, shaper_);
+        if (!made) {
+            return Result<SharedPtr<ui::Element>>::Failure(made.Error());
+        }
+
+        if (auto log = made.Value()->AddOutputLog(ShellOutputLogPanelId); !log) {
+            return Result<SharedPtr<ui::Element>>::Failure(log.Error());
+        }
+
+        drawerBar = Move(bar.Value());
+        drawers = Move(made.Value());
+    }
+
+    // 상태 표시줄은 주 창과 같은 구성이다(세부 4).
+    auto status =
+        BuildShellStatusBar(allocator_, makeLabel_, *services_.resources, shaper_, drawerBar);
+    if (!status) {
+        return Result<SharedPtr<ui::Element>>::Failure(status.Error());
+    }
+
+    auto host = SharedPtr<ui::Overlay>::TryMake(allocator_, allocator_);
+    auto stack = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
+    auto cell = SharedPtr<ui::Overlay>::TryMake(allocator_, allocator_);
+    if (!host || !stack || !cell) {
+        return Result<SharedPtr<ui::Element>>::Failure(!host    ? host.Error()
+                                                       : !stack ? stack.Error()
+                                                                : cell.Error());
+    }
+
+    // 내용 칸은 내용 위에 서랍 층을 겹친다(서랍 아래 끝 = 상태 표시줄 위 끝 — 주 창 독 영역 칸과
+    // 같다).
+    Result<void> added =
+        cell.Value()->TryAddSlot(entry.content.element, ShellDrawerCellContentLayer);
+    if (added && drawerBar) {
+        added = drawerBar->Attach(cell.Value(), ShellDrawerCellDrawerLayer);
+    }
+
+    // 위에서 아래로 툴바 줄·내용·상태 표시줄이다(세부 6 — UE 에셋 편집기 창).
+    if (added) {
+        added = stack.Value()->TryAddSlot(host.Value(), ui::Auto);
+    }
+
+    if (added) {
+        added = stack.Value()->TryAddSlot(cell.Value(), ui::Fill(1));
+    }
+
+    if (added) {
+        added = stack.Value()->TryAddSlot(status.Value().root, ui::Auto);
+    }
+
+    if (!added) {
+        return Result<SharedPtr<ui::Element>>::Failure(added.Error());
+    }
+
+    entry.toolBarHost = Move(host.Value());
+    entry.status = Move(status.Value());
+    entry.drawerBar = Move(drawerBar);
+    entry.drawers = Move(drawers);
+    return Result<SharedPtr<ui::Element>>::Success(Move(stack.Value()));
+}
+
+Result<void> ShellAssetEditors::BuildWindowBars(Entry& entry) noexcept {
+    // 툴바 줄은 글도 보이고(UE 에셋 편집기 툴바), 상태 표시줄 도구 막대는 아이콘만이다(주 창과
+    // 같다).
+    auto row = UniquePtr<ShellMenuToolBar>::TryMake(allocator_, allocator_, menus_, shaper_, true);
+    auto status =
+        UniquePtr<ShellMenuToolBar>::TryMake(allocator_, allocator_, menus_, shaper_, false);
+    if (!row || !status) {
+        return Result<void>::Failure(!row ? row.Error() : status.Error());
+    }
+
+    // 툴바 채우기 문맥은 메뉴 막대와 같다(창 명령 목록과 창 메뉴 문맥 — 세부 3).
+    ShellMenuToolBar& toolBar = *row.Value();
+    Result<void> ready = toolBar.AddCommands(*entry.generic);
+    if (ready) {
+        ready = toolBar.AddCommands(*entry.assetEditor);
+    }
+
+    if (ready && entry.content.commands) {
+        ready = toolBar.AddCommands(*entry.content.commands);
+    }
+
+    if (ready) {
+        ready = toolBar.AddMenuContext(entry.menuContext);
+    }
+
+    ui::Application& app = entry.window->App();
+    if (ready) {
+        ready = toolBar.Build(app, entry.toolBar.View(), entry.toolBarHost);
+    }
+
+    if (ready) {
+        ready = status.Value()->Build(app, ShellStatusBarToolBarName, entry.status.toolBar);
+    }
+
+    if (!ready) {
+        return ready;
+    }
+
+    entry.toolBarRow = Move(row.Value());
+    entry.statusToolBar = Move(status.Value());
+    // 진행 요약은 모든 창 영역에 옮긴다(ME1b2b 세부 5).
+    if (services_.progress != nullptr) {
+        if (auto added = services_.progress->AddStatusBar(*entry.status.progress); !added) {
+            return added;
+        }
+
+        entry.progressAdded = true;
+    }
+
+    // 창 서랍 명령(Ctrl+Space·Alt+~ — 그 창 서랍)과 확장 서랍 자리다(ME1b3a 세부 3).
+    if (entry.drawers) {
+        if (auto commands = entry.drawers->AttachCommands(app, *services_.mainFrame, bindings_);
+            !commands) {
+            return commands;
+        }
+
+        if (auto attached = extensions_.AttachDrawerHost(*entry.drawers); !attached) {
+            return attached;
+        }
+
+        entry.drawerHostAttached = true;
+    }
+
+    return Result<void>::Success();
+}
+
+void ShellAssetEditors::DetachWindowServices(Entry& entry) noexcept {
+    if (entry.progressAdded && services_.progress != nullptr) {
+        services_.progress->RemoveStatusBar(*entry.status.progress);
+    }
+
+    entry.progressAdded = false;
+    // 확장 서랍(모듈 코드 내용)을 이 창 자리에서 뗀다 — 서랍·창 명령은 entry와 함께 놓인다.
+    if (entry.drawerHostAttached) {
+        extensions_.DetachDrawerHost(*entry.drawers);
+    }
+
+    entry.drawerHostAttached = false;
+}
+
+Result<void> ShellAssetEditors::Close(AssetId id) noexcept {
+    Entry* entry = FindEntry(id);
+    if (entry == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    entry->closing = true;
+    return Result<void>::Success();
+}
+
+void ShellAssetEditors::Tick() noexcept {
+    // 지난 프레임까지 빠진 창은 집합이 부쉈다 — 내용 코드 lease를 놓는다.
+    retired_.Clear();
+    for (UniquePtr<Entry>& entry : entries_) {
+        if (entry->document != nullptr && !entry->closing) {
+            SyncTitle(*entry);
+        }
+    }
+
+    DropOrphanEditorMenus();
+}
+
+ui::UiWindow* ShellAssetEditors::FindWindow(AssetId id) const noexcept {
+    const Entry* entry = FindEntry(id);
+    return entry != nullptr ? entry->window : nullptr;
+}
+
+ui::Element* ShellAssetEditors::FindContent(AssetId id) const noexcept {
+    const Entry* entry = FindEntry(id);
+    return entry != nullptr ? entry->content.element.Get() : nullptr;
+}
+
+AssetDocument* ShellAssetEditors::FindDocument(AssetId id) const noexcept {
+    const Entry* entry = FindEntry(id);
+    return entry != nullptr ? entry->document : nullptr;
+}
+
+StringView ShellAssetEditors::FindTitle(AssetId id) const noexcept {
+    const Entry* entry = FindEntry(id);
+    return entry != nullptr ? entry->title.View() : StringView();
+}
+
+StringView ShellAssetEditors::FindEditorName(AssetId id) const noexcept {
+    const Entry* entry = FindEntry(id);
+    return entry != nullptr ? entry->editorName.View() : StringView();
+}
+
+StringView ShellAssetEditors::FindMainMenu(AssetId id) const noexcept {
+    const Entry* entry = FindEntry(id);
+    return entry != nullptr ? entry->mainMenu.View() : StringView();
+}
+
+ShellMenuBar* ShellAssetEditors::FindMenuBar(AssetId id) const noexcept {
+    const Entry* entry = FindEntry(id);
+    return entry != nullptr ? entry->menuBar.Get() : nullptr;
+}
+
+ShellMenuToolBar* ShellAssetEditors::FindToolBar(AssetId id) const noexcept {
+    const Entry* entry = FindEntry(id);
+    return entry != nullptr ? entry->toolBarRow.Get() : nullptr;
+}
+
+const ShellStatusBar* ShellAssetEditors::FindStatusBar(AssetId id) const noexcept {
+    const Entry* entry = FindEntry(id);
+    return entry != nullptr ? &entry->status : nullptr;
+}
+
+ShellMenuToolBar* ShellAssetEditors::FindStatusToolBar(AssetId id) const noexcept {
+    const Entry* entry = FindEntry(id);
+    return entry != nullptr ? entry->statusToolBar.Get() : nullptr;
+}
+
+ShellDrawers* ShellAssetEditors::FindDrawers(AssetId id) const noexcept {
+    const Entry* entry = FindEntry(id);
+    return entry != nullptr ? entry->drawers.Get() : nullptr;
+}
+
+bool ShellAssetEditors::ShouldCloseWindow(ui::UiWindow& window) noexcept {
+    const Entry* entry = FindWindowEntry(window);
+    return entry != nullptr && entry->closing;
+}
+
+Result<void> ShellAssetEditors::OnWindowClosing(ui::UiWindow& window, bool) noexcept {
+    // 묻지 않는다(UE 에셋 편집기 — 패키지는 dirty로 남고 나가기 물음이 묻는다).
+    if (Entry* entry = FindWindowEntry(window)) {
+        ReleaseDocument(*entry);
+    }
+
+    return Result<void>::Success();
+}
+
+void ShellAssetEditors::OnWindowRemoved(ui::UiWindow& window) noexcept {
+    for (usize at = 0; at < entries_.Size(); ++at) {
+        Entry& entry = *entries_[at];
+        if (entry.window != &window) {
+            continue;
+        }
+
+        ReleaseDocument(entry);
+        DetachWindowServices(entry);
+        // 창(내용)은 이 알림 뒤에 부서진다 — lease는 다음 Tick에 놓는다. 메뉴 막대·툴바·명령
+        // 목록은 entry와 함께 지금 부서진다(lease는 아직 쥐고 있다).
+        if (auto kept = retired_.TryPushBack(Move(entry.content.lease)); !kept) {
+            Log::Warning(LogEditorFramework,
+                         "The asset editor content lease could not be kept until the window is "
+                         "gone ({Error})",
+                         ErrorCodeName(kept.Error()));
+        }
+
+        (void)entries_.TryRemoveAt(at);
+        return;
+    }
+}
+
+void ShellAssetEditors::OnDocumentClosing(AssetDocument& document) noexcept {
+    // 패키지가 닫히거나 지워졌다: 내용을 놓고 다음 Step에 창을 닫는다(이 콜백 안에서는 편집 기반
+    // 연산을 하지 않는다).
+    for (UniquePtr<Entry>& entry : entries_) {
+        if (entry->document != &document) {
+            continue;
+        }
+
+        ReleaseContent(*entry);
+        entry->document = nullptr;
+        entry->closing = true;
+    }
+}
+
+void ShellAssetEditors::OnAssetDetailsReleasing() noexcept {
+    // 기본 공장 내용을 만든 모듈이 내려간다: 그 창들의 내용을 놓고 문서를 닫고 창을 닫는다.
+    for (UniquePtr<Entry>& entry : entries_) {
+        if (entry->editorType == TypeId{}) {
+            ReleaseDocument(*entry);
+            entry->closing = true;
+        }
+    }
+}
+
+void ShellAssetEditors::OnAssetEditorReleasing(TypeId type) noexcept {
+    // 편집기 등록이 빠진다(세부 2): 그 편집기 창들의 내용을 놓고 문서를 닫고 창을 닫는다. 메뉴는
+    // 창이 다 빠진 뒤 Tick이 놓는다(열린 막대가 사라진 메뉴로 다시 짓지 않게).
+    for (UniquePtr<Entry>& entry : entries_) {
+        if (entry->editorType == type) {
+            ReleaseDocument(*entry);
+            entry->closing = true;
+        }
+    }
+
+    // 저장을 마친 배치 파일은 놓는다 — 같은 이름으로 다시 등록하면 그 판으로 새로 만든다(옛 창이
+    // 닫히는 중이라 메뉴 기록이 남아 있어도).
+    const StringView name = extensions_.AssetEditorName(type);
+    for (UniquePtr<EditorMenus>& menus : editorMenus_) {
+        if (menus->name.View() == name) {
+            menus->layout.Reset();
+        }
+    }
+}
+
+void ShellAssetEditors::ReleaseContent(Entry& entry) noexcept {
+    // 배치는 내용을 놓기 전에 한 번 저장한다(창 닫기·패키지 닫기·편집기 등록 놓기·셸 끝).
+    SaveLayout(entry);
+    if (entry.content.release.IsBound()) {
+        Delegate<void()> release = Move(entry.content.release);
+        release.Execute();
+    }
+
+    // 놓은 내용의 독 영역은 메뉴·툴바 문맥에서 뺀다(Window 탭 묶음·모듈 동적 묶음이 놓인 내용의 탭
+    // 생성기를 부르지 않게).
+    entry.menuContext.docks = nullptr;
+    // 놓은 내용의 명령은 단축키로 닿지 않게 창에서 뗀다(메뉴 문맥은 창이 닫힐 때까지 남는다 —
+    // AssetEditorContent 계약).
+    if (entry.window != nullptr && entry.content.commands) {
+        entry.window->App().RemoveWindowCommands(*entry.content.commands);
+    }
+}
+
+void ShellAssetEditors::ReleaseDocument(Entry& entry) noexcept {
+    ReleaseContent(entry);
+    AssetDocument* document = entry.document;
+    entry.document = nullptr;
+    if (document == nullptr) {
+        return;
+    }
+
+    // 닫기 경로가 그래프 bracket을 먼저 취소한다(ShellAssetEditing::CloseDocument — MaterialEditor
+    // 5.6절). 닫기가 실패하면 문서는 집합 쪽에 열린 채 남는다.
+    if (auto closed = editing_.CloseDocument(*document); !closed) {
+        Log::Error(LogEditorFramework,
+                   "The asset document of a closed window could not be closed ({Error}); it stays "
+                   "open",
+                   ErrorCodeName(closed.Error()));
+    }
+}
+
+void ShellAssetEditors::RemoveWindowCommands(Entry& entry) noexcept {
+    if (entry.window == nullptr) {
+        return;
+    }
+
+    ui::Application& app = entry.window->App();
+    if (entry.generic) {
+        app.RemoveWindowCommands(*entry.generic);
+    }
+
+    if (entry.assetEditor) {
+        app.RemoveWindowCommands(*entry.assetEditor);
+    }
+
+    if (entry.content.commands) {
+        app.RemoveWindowCommands(*entry.content.commands);
+    }
+}
+
+ShellAssetEditors::Entry* ShellAssetEditors::FindEntry(AssetId id) const noexcept {
+    for (const UniquePtr<Entry>& entry : entries_) {
+        if (entry->id == id && !entry->closing && entry->document != nullptr) {
+            return entry.Get();
+        }
+    }
+
+    return nullptr;
+}
+
+ShellAssetEditors::Entry*
+ShellAssetEditors::FindWindowEntry(const ui::UiWindow& window) const noexcept {
+    for (const UniquePtr<Entry>& entry : entries_) {
+        if (entry->window == &window) {
+            return entry.Get();
+        }
+    }
+
+    return nullptr;
+}
+
+Result<void> ShellAssetEditors::BuildTitle(const Entry& entry, String& out) const noexcept {
+    const EditorPackageInfo* info = editing_.Assets().Packages().Find(entry.id);
+    if (info == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    // 색인 경로가 먼저다(이동·이름 바꾸기를 따라간다). 저장하지 않은 새 패키지는 색인에 없고 집합이
+    // 첫 저장 경로를 쥔다(EditorLevelSession::LevelPath와 같다).
+    EditorAssetSession& assets = editing_.Assets();
+    StringView text = info->logicalPath.View();
+    if (auto indexed = assets.Service().Index().FindById(entry.id); indexed) {
+        text = indexed.Value()->path.View();
+    }
+
+    auto path = ParseLogicalPath(allocator_, text);
+    if (!path) {
+        return Result<void>::Failure(path.Error());
+    }
+
+    out.Clear();
+    auto added = out.TryAppend(path.Value().Name());
+    if (added && info->dirty) {
+        added = out.TryAppend(AssetEditorDirtyMark);
+    }
+
+    return added;
+}
+
+void ShellAssetEditors::SyncTitle(Entry& entry) noexcept {
+    String title(allocator_);
+    if (auto built = BuildTitle(entry, title); !built) {
+        return;
+    }
+
+    if (title.View() == entry.title.View()) {
+        return;
+    }
+
+    if (auto set = windows_->SetTitle(*entry.window, Text::FromValue(title.View())); !set) {
+        Log::Warning(LogEditorFramework, "The asset window title could not be set ({Error})",
+                     ErrorCodeName(set.Error()));
+    }
+
+    // 실패해도 같은 상태를 다시 묻지 않게 기억한다(원인은 남겼다).
+    entry.title = Move(title);
+}
+
+void ShellAssetEditors::Step(AssetId id, bool undo) noexcept {
+    const Entry* entry = FindEntry(id);
+    if (entry == nullptr) {
+        return;
+    }
+
+    const CommandHeader header{.requestId = ++requestId_, .document = entry->document->Id()};
+    EditCommands& commands = editing_.Commands();
+    const CommandResult result = undo ? commands.Undo(header) : commands.Redo(header);
+    if (result.status != CommandStatus::Success) {
+        Log::Warning(LogEditorFramework, "The asset {Step} failed ({Error})",
+                     StringView(undo ? "undo" : "redo"), ErrorCodeName(result.error));
+    }
+}
+
+bool ShellAssetEditors::CanStep(AssetId id, bool undo) const noexcept {
+    const Entry* entry = FindEntry(id);
+    if (entry == nullptr) {
+        return false;
+    }
+
+    TransactionHistory& history = entry->document->History();
+    return undo ? history.CanUndo().allowed : history.CanRedo().allowed;
+}
+
+void ShellAssetEditors::Save(AssetId id) noexcept {
+    if (FindEntry(id) == nullptr) {
+        return;
+    }
+
+    AssetDiagnostic failure;
+    if (auto saved = editing_.Save(id, &failure); !saved) {
+        Log::Error(LogEditorFramework, "The asset {Id} could not be saved ({Error}, {Diagnostic})",
+                   id, ErrorCodeName(saved.Error()), AssetDiagnosticName(failure.code));
+        ShowError(AssetEditorFailureText(AssetEditorSaveFailedText, saved.Error(), failure));
+    }
+}
+
+bool ShellAssetEditors::CanSave(AssetId id) const noexcept {
+    const Entry* entry = FindEntry(id);
+    return entry != nullptr && !entry->document->IsReadOnly();
+}
+
+void ShellAssetEditors::FindInAssetBrowser(AssetId id) noexcept {
+    if (!CanFindInAssetBrowser(id)) {
+        return;
+    }
+
+    // 주 창 Asset Browser(없으면 서랍)에서 고른다(Outliner Browse to Asset과 같은 길 — 세부 8).
+    if (auto shown = browsing_->ShowAsset(id); !shown) {
+        Log::Warning(LogEditorFramework,
+                     "The asset {Id} could not be shown in the Asset Browser ({Error})", id,
+                     ErrorCodeName(shown.Error()));
+    }
+}
+
+bool ShellAssetEditors::CanFindInAssetBrowser(AssetId id) const noexcept {
+    return browsing_ != nullptr && FindEntry(id) != nullptr;
+}
+
+void ShellAssetEditors::ShowError(const Text& message) noexcept {
+    if (!anchor_) {
+        return;
+    }
+
+    if (message_ && message_->IsOpen()) {
+        (void)message_->Close();
+    }
+
+    auto dialog = SharedPtr<ui::MessageDialog>::TryMake(
+        allocator_, allocator_, shaper_,
+        ui::Platform{.readClipboardText = &platform::ReadClipboardText,
+                     .writeClipboardText = &platform::WriteClipboardText});
+    Result<void> shown = dialog ? Result<void>::Success() : Result<void>::Failure(dialog.Error());
+    if (shown) {
+        shown = dialog.Value()->Initialize({.category = ui::AppMessageCategory::Error,
+                                            .type = ui::AppMessageType::Ok,
+                                            .message = message.Clone(),
+                                            .title = AssetEditorErrorTitleText});
+    }
+
+    if (shown) {
+        message_ = dialog.Value();
+        shown = message_->Show(*anchor_, ui::MessageDialog::ResultCallback::CreateLambda(
+                                             [](ui::AppReturnType) noexcept {}));
+    }
+
+    if (!shown) {
+        Log::Warning(LogEditorFramework,
+                     "The asset window error message could not be shown ({Error})",
+                     ErrorCodeName(shown.Error()));
+    }
+}
+
+} // namespace rocks::editor

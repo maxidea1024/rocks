@@ -91,18 +91,31 @@ Result<void> OpenVolumetricCloudPixel(Allocator& allocator, ShaderSet& shaders,
                                       const SharedConstantSlotTable& slots, uint32 vertexEntry,
                                       shader::ShaderTypeName type,
                                       const shader::ShaderParameterLayout& layout, const char* what,
-                                      FullscreenPixelShader& out) noexcept {
+                                      FullscreenPixelShader& out,
+                                      const graphics::PipelineBindingNames& names = {}) noexcept {
     auto pixel = shaders.FindEntry(type.hash, shader::NoVertexInputType);
     if (!pixel) {
         return Result<void>::Failure(pixel.Error());
     }
 
     return OpenFullscreenPixelShader(allocator, shaders, slots, vertexEntry, pixel.Value(), layout,
-                                     graphics::PipelineBindingNames{}, what, out);
+                                     names, what, out);
+}
+
+// 합성 PS의 지역 안개 볼륨 buffer view 이름이다(44.5f절 VC6b — height fog pass와 같은 HLSL 이름).
+constexpr uint32 VolumetricCloudComposeFogVolumeDataSlot = 0;
+constexpr uint32 VolumetricCloudComposeFogVolumeTilesSlot = 1;
+
+graphics::PipelineBindingNames VolumetricCloudComposeBindingNames() noexcept {
+    graphics::PipelineBindingNames names;
+    names.bufferViews[VolumetricCloudComposeFogVolumeDataSlot] = "localFogVolumeData";
+    names.bufferViews[VolumetricCloudComposeFogVolumeTilesSlot] = "localFogVolumeTiles";
+    return names;
 }
 
 TraceScopeName VolumetricCloudShadowFilterPassName("Renderer.VolumetricCloudShadowFilter");
 TraceScopeName VolumetricCloudShadowExpandPassName("Renderer.VolumetricCloudShadowExpand");
+TraceScopeName VolumetricCloudSkyAoFilterPassName("Renderer.VolumetricCloudSkyAoFilter");
 // 그림자 맵 CS 묶음 크기(8 × 8 — UE와 같다)다.
 constexpr uint32 VolumetricCloudShadowGroupSize = 8;
 
@@ -118,6 +131,9 @@ struct VolumetricCloudShadowRecord {
     graphics::PipelineHandle pipeline;
     ComputeGroupCount groups;
     uint32* failures = nullptr;
+    // sky AO 필터(44.5e절 VC5b)만 root 상수를 넣는다.
+    bool skyAoFilter = false;
+    VolumetricCloudSkyAoFilterConstants skyAoConstants{};
 };
 
 } // namespace
@@ -145,6 +161,20 @@ void AddCloudShadowMapAccesses(const GraphTexture (&maps)[VolumetricCloudShadowM
     accesses.Texture(maps[0], access);
     if (maps[1] != maps[0]) {
         accesses.Texture(maps[1], access);
+    }
+}
+
+void FillCloudSkyAoMapResource(GraphTexture map,
+                               GraphTextureParameter<shader::ShaderTexture2D<>>& out) noexcept {
+    out.texture = map;
+    out.sampler = SamplerOverride::Of(VolumetricCloudSampler());
+}
+
+void AddCloudSkyAoMapAccess(const GraphTexture (&maps)[VolumetricCloudShadowMaxLights],
+                            GraphTexture skyAo, graphics::ResourceAccess access,
+                            GraphPassAccesses& accesses) noexcept {
+    if (skyAo != maps[0] && skyAo != maps[1]) {
+        accesses.Texture(skyAo, access);
     }
 }
 
@@ -194,7 +224,7 @@ Result<void> OpenVolumetricCloud(Allocator& allocator, ShaderSet& shaders,
     if (auto built = OpenVolumetricCloudPixel(
             allocator, shaders, slots, opened.vertexEntry, VolumetricCloudComposePixelType,
             shader::ShaderParameterLayoutOf<VolumetricCloudComposeParameters>(), "compose",
-            opened.compose);
+            opened.compose, VolumetricCloudComposeBindingNames());
         !built) {
         return built;
     }
@@ -237,31 +267,60 @@ Result<void> OpenVolumetricCloud(Allocator& allocator, ShaderSet& shaders,
         opened.shadowMaps[index] = Move(map.Value());
     }
 
+    // sky AO 필터 CS(44.5e절 VC5b)다. 공유 상수를 쓰지 않고 root 상수 하나를 쓴다.
+    auto skyAoEntry =
+        shaders.FindEntry(VolumetricCloudSkyAoFilterComputeType.hash, shader::NoVertexInputType);
+    if (!skyAoEntry) {
+        return Result<void>::Failure(skyAoEntry.Error());
+    }
+
+    const shader::ShaderBindingLayout* skyAoStages[] = {shaders.BindingLayout(skyAoEntry.Value())};
+    const char* skyAoReason = nullptr;
+    auto skyAoResourceMap = ShaderResourceMap::Build(
+        allocator, shader::ShaderParameterLayoutOf<VolumetricCloudShadowFilterParameters>(),
+        skyAoStages, VolumetricCloudShadowBindingNames(), &skyAoReason);
+    if (!skyAoResourceMap) {
+        Log::Error(LogRenderer, "Renderer volumetric cloud {Type} resource map failed: {Reason}",
+                   VolumetricCloudSkyAoFilterComputeType.name,
+                   skyAoReason != nullptr ? skyAoReason : "no reason");
+        return Result<void>::Failure(skyAoResourceMap.Error());
+    }
+
+    auto skyAoMap =
+        UniquePtr<ShaderResourceMap>::TryMake(allocator, Move(skyAoResourceMap.Value()));
+    if (!skyAoMap) {
+        return Result<void>::Failure(skyAoMap.Error());
+    }
+
+    opened.skyAoFilterEntry = skyAoEntry.Value();
+    opened.skyAoFilterMap = Move(skyAoMap.Value());
     out = Move(opened);
     return Result<void>::Success();
 }
 
-Result<GraphTexture> AddVolumetricCloudShadowComputePass(RenderGraph& graph, PipelineCache& cache,
-                                                         ShaderSet& shaders,
-                                                         const VolumetricCloudShaders& opened,
-                                                         VolumetricCloudShadowCompute kind,
-                                                         GraphTexture source,
-                                                         const IntVec2& outputSize) noexcept {
-    using ResultType = Result<GraphTexture>;
-    const uint32 index = static_cast<uint32>(kind);
-    if (!opened.IsOpen() || source.IsNull() || outputSize.x <= 0 || outputSize.y <= 0) {
-        return ResultType::Failure(ErrorCode::InvalidArgument);
-    }
+namespace {
 
+// 그림자·sky AO 맵 CS pass 하나다(44.5d절 VC4·44.5e절 VC5b): 출력(outputSize, 저장소)을 만들고
+// 원본·대상을 묶어 dispatch한다. skyAo가 있으면 그 root 상수를 넣는다.
+Result<GraphTexture>
+AddCloudMapComputePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders, uint32 entry,
+                       const ShaderResourceMap* resourceMap, GraphTexture source,
+                       const IntVec2& outputSize, const char* outputName, TraceScopeName& passName,
+                       const VolumetricCloudSkyAoFilterConstants* skyAo) noexcept {
+    using ResultType = Result<GraphTexture>;
     ComputePipelineRequest request;
     request.set = &shaders;
-    request.computeEntry = opened.shadowEntries[index];
+    request.computeEntry = entry;
     request.state.bindings = VolumetricCloudShadowBindingNames();
+    if (skyAo != nullptr) {
+        request.state.drawConstantBytes = sizeof(VolumetricCloudSkyAoFilterConstants);
+    }
+
     auto pipeline = cache.FindOrCreate(request);
     if (!pipeline) {
         Log::Error(LogRenderer,
-                   "Renderer volumetric cloud shadow pipeline could not be created: {Error}",
-                   ErrorCodeName(pipeline.Error()));
+                   "Renderer volumetric cloud {Output} pipeline could not be created: {Error}",
+                   outputName, ErrorCodeName(pipeline.Error()));
         return ResultType::Failure(pipeline.Error());
     }
 
@@ -270,9 +329,7 @@ Result<GraphTexture> AddVolumetricCloudShadowComputePass(RenderGraph& graph, Pip
     desc.height = static_cast<uint32>(outputSize.y);
     desc.format = VolumetricCloudShadowFormat;
     desc.usage = graphics::TextureUsage::Storage;
-    auto output = graph.CreateTexture(desc, kind == VolumetricCloudShadowCompute::Filter
-                                                ? "VolumetricCloudShadowFiltered"
-                                                : "VolumetricCloudShadowExpanded");
+    auto output = graph.CreateTexture(desc, outputName);
     if (!output) {
         return ResultType::Failure(output.Error());
     }
@@ -287,8 +344,12 @@ Result<GraphTexture> AddVolumetricCloudShadowComputePass(RenderGraph& graph, Pip
     }
 
     parameters->cloudShadowSource.texture = source;
+    if (skyAo != nullptr) {
+        // sky AO 필터는 원본을 bilinear·clamp로 읽는다(UE SamplerLinearClamp).
+        parameters->cloudShadowSource.sampler = SamplerOverride::Of(VolumetricCloudSampler());
+    }
+
     parameters->cloudShadowTarget.view = write.Value();
-    const ShaderResourceMap* resourceMap = opened.shadowMaps[index].Get();
     GraphPassAccesses accesses(graph);
     if (auto collected = CollectGraphPassAccesses(
             accesses, GraphPassKind::Compute,
@@ -309,15 +370,21 @@ Result<GraphTexture> AddVolumetricCloudShadowComputePass(RenderGraph& graph, Pip
                               VolumetricCloudShadowGroupSize,
                           1};
     record.failures = failures.Value();
-    TraceScopeName& name = kind == VolumetricCloudShadowCompute::Filter
-                               ? VolumetricCloudShadowFilterPassName
-                               : VolumetricCloudShadowExpandPassName;
+    if (skyAo != nullptr) {
+        record.skyAoFilter = true;
+        record.skyAoConstants = *skyAo;
+    }
+
     auto added = graph.AddPass(
-        name, GraphPassKind::Compute, GraphPassFlags::None, accesses,
+        passName, GraphPassKind::Compute, GraphPassFlags::None, accesses,
         [record](GraphPassContext& context) noexcept {
             graphics::CommandContext& commands = context.Commands();
             commands.SetPipeline(record.pipeline);
-            if (!context.SetParameters(*record.resourceMap, record.parameters)) {
+            const bool bound =
+                context.SetParameters(*record.resourceMap, record.parameters) &&
+                (!record.skyAoFilter ||
+                 commands.SetDrawConstants(graphics::DrawConstantBytes(record.skyAoConstants)));
+            if (!bound) {
                 // 틀린 값을 조용히 쓰지 않는다(그래프마다 Error 한 번 — 결과는 지우지 않은 값이다).
                 if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
                     Log::Error(LogRenderer,
@@ -335,6 +402,46 @@ Result<GraphTexture> AddVolumetricCloudShadowComputePass(RenderGraph& graph, Pip
     }
 
     return ResultType::Success(output.Value());
+}
+
+} // namespace
+
+Result<GraphTexture> AddVolumetricCloudShadowComputePass(RenderGraph& graph, PipelineCache& cache,
+                                                         ShaderSet& shaders,
+                                                         const VolumetricCloudShaders& opened,
+                                                         VolumetricCloudShadowCompute kind,
+                                                         GraphTexture source,
+                                                         const IntVec2& outputSize) noexcept {
+    const uint32 index = static_cast<uint32>(kind);
+    if (!opened.IsOpen() || source.IsNull() || outputSize.x <= 0 || outputSize.y <= 0) {
+        return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const bool filter = kind == VolumetricCloudShadowCompute::Filter;
+    return AddCloudMapComputePass(
+        graph, cache, shaders, opened.shadowEntries[index], opened.shadowMaps[index].Get(), source,
+        outputSize, filter ? "VolumetricCloudShadowFiltered" : "VolumetricCloudShadowExpanded",
+        filter ? VolumetricCloudShadowFilterPassName : VolumetricCloudShadowExpandPassName,
+        nullptr);
+}
+
+Result<GraphTexture>
+AddVolumetricCloudSkyAoFilterPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                                  const VolumetricCloudShaders& opened, GraphTexture source,
+                                  uint32 size,
+                                  const VolumetricCloudSkyAoFilterConstants& constants) noexcept {
+    if (!opened.IsOpen() || source.IsNull() || size == 0) {
+        Log::Error(LogRenderer,
+                   "Renderer volumetric cloud sky AO filter needs open shaders, a source map and a "
+                   "nonzero size (size {Size}); the frame fails",
+                   size);
+        return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const IntVec2 outputSize(static_cast<int32>(size), static_cast<int32>(size));
+    return AddCloudMapComputePass(
+        graph, cache, shaders, opened.skyAoFilterEntry, opened.skyAoFilterMap.Get(), source,
+        outputSize, "VolumetricCloudSkyAoFiltered", VolumetricCloudSkyAoFilterPassName, &constants);
 }
 
 Result<GraphTexture>
@@ -500,10 +607,12 @@ AddVolumetricCloudReconstructPass(RenderGraph& graph, PipelineCache& cache, Shad
 Result<void> AddVolumetricCloudComposePass(RenderGraph& graph, PipelineCache& cache,
                                            ShaderSet& shaders, const VolumetricCloudShaders& opened,
                                            const VolumetricCloudPassInputs& inputs,
-                                           GraphTexture cloudColor,
-                                           GraphTexture cloudDepth) noexcept {
+                                           GraphTexture cloudColor, GraphTexture cloudDepth,
+                                           const VolumetricCloudComposeFogInputs& fog) noexcept {
     if (!VolumetricCloudInputsUsable(opened, inputs) || inputs.sceneColor.IsNull() ||
-        cloudColor.IsNull() || cloudDepth.IsNull()) {
+        cloudColor.IsNull() || cloudDepth.IsNull() || fog.distantSkyLightLut.IsNull() ||
+        fog.volumetricFogIntegrated.IsNull() || fog.localFogVolumeData.IsNull() ||
+        fog.localFogVolumeTiles.IsNull() || fog.localFogVolumeSkyIrradiance.IsNull()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -515,6 +624,8 @@ Result<void> AddVolumetricCloudComposePass(RenderGraph& graph, PipelineCache& ca
 
     GraphicsPipelineRequest pipeline = request.Value();
     pipeline.vertexEntry = opened.vertexEntry;
+    // 지역 안개 볼륨 buffer view 이름(44.5f절 VC6b — 셰이더 자원 지도와 같은 자리)이다.
+    pipeline.state.bindings = VolumetricCloudComposeBindingNames();
     // 장면 색 = 장면 색 × 투과율 + 휘도(UE TStaticBlendState<CW_RGB, BO_Add, BF_One,
     // BF_SourceAlpha>)다.
     graphics::ColorTargetBlend blend;
@@ -544,6 +655,13 @@ Result<void> AddVolumetricCloudComposePass(RenderGraph& graph, PipelineCache& ca
     parameters->cloudColor.texture = cloudColor;
     parameters->cloudColor.sampler = SamplerOverride::Of(VolumetricCloudSampler());
     parameters->cloudDepth.texture = cloudDepth;
+    // 늦은 안개의 bilinear 갈래는 앞 깊이도 bilinear로 읽는다(UE SafeSampleVolumetricDepthTexture).
+    parameters->cloudDepth.sampler = SamplerOverride::Of(VolumetricCloudSampler());
+    parameters->skyDistantLightLut.texture = fog.distantSkyLightLut;
+    parameters->volumetricFogIntegrated.texture = fog.volumetricFogIntegrated;
+    parameters->localFogVolumeData.view = fog.localFogVolumeData;
+    parameters->localFogVolumeTiles.view = fog.localFogVolumeTiles;
+    parameters->localFogVolumeSkyIrradiance.texture = fog.localFogVolumeSkyIrradiance;
     GraphColorTarget color;
     color.texture = inputs.sceneColor;
     color.load = GraphLoadAction::Load;
@@ -551,7 +669,12 @@ Result<void> AddVolumetricCloudComposePass(RenderGraph& graph, PipelineCache& ca
     accesses.ColorTarget(color)
         .Texture(inputs.sceneDepth, graphics::ResourceAccess::SrvGraphics)
         .Texture(cloudColor, graphics::ResourceAccess::SrvGraphics)
-        .Texture(cloudDepth, graphics::ResourceAccess::SrvGraphics);
+        .Texture(cloudDepth, graphics::ResourceAccess::SrvGraphics)
+        .Texture(fog.distantSkyLightLut, graphics::ResourceAccess::SrvGraphics)
+        .Texture(fog.volumetricFogIntegrated, graphics::ResourceAccess::SrvGraphics)
+        .Texture(fog.localFogVolumeSkyIrradiance, graphics::ResourceAccess::SrvGraphics)
+        .BufferView(fog.localFogVolumeData, graphics::ResourceAccess::SrvGraphics)
+        .BufferView(fog.localFogVolumeTiles, graphics::ResourceAccess::SrvGraphics);
     VolumetricCloudEngineRecord record(*inputs.bindings);
     record.slotMap = opened.compose.slotMap;
     record.resourceMap = opened.compose.resourceMap.Get();

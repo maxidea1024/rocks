@@ -63,6 +63,7 @@ constexpr Keyword Keywords[] = {
     {"try", "'try'", TokenKind::Try},
     {"override", "'override'", TokenKind::Override},
     {"this", "'this'", TokenKind::This},
+    {"base", "'base'", TokenKind::Base},
     {"true", "'true'", TokenKind::True},
     {"false", "'false'", TokenKind::False},
     {"null", "'null'", TokenKind::Null},

@@ -96,4 +96,43 @@ Result<void> SkyLightComponent::SetLowerHemisphereColor(const LinearColor& color
     return ChangeLightData(lowerHemisphereColor_, color, "lowerHemisphereColor");
 }
 
+Result<void> SkyLightComponent::SetCloudAmbientOcclusion(bool enabled) noexcept {
+    return ChangeLightData(cloudAmbientOcclusion_, enabled, "cloudAmbientOcclusion");
+}
+
+Result<void> SkyLightComponent::SetCloudAmbientOcclusionStrength(float strength) noexcept {
+    if (!component_checks::NonNegative(strength)) {
+        return component_checks::Invalid();
+    }
+
+    return ChangeLightData(cloudAmbientOcclusionStrength_, strength,
+                           "cloudAmbientOcclusionStrength");
+}
+
+Result<void> SkyLightComponent::SetCloudAmbientOcclusionExtent(float extentKm) noexcept {
+    if (!component_checks::AtLeast(extentKm, MinCloudAmbientOcclusionExtent)) {
+        return component_checks::Invalid();
+    }
+
+    return ChangeLightData(cloudAmbientOcclusionExtent_, extentKm, "cloudAmbientOcclusionExtent");
+}
+
+Result<void> SkyLightComponent::SetCloudAmbientOcclusionMapResolutionScale(float scale) noexcept {
+    if (!component_checks::AtLeast(scale, MinCloudAmbientOcclusionMapResolutionScale)) {
+        return component_checks::Invalid();
+    }
+
+    return ChangeLightData(cloudAmbientOcclusionMapResolutionScale_, scale,
+                           "cloudAmbientOcclusionMapResolutionScale");
+}
+
+Result<void> SkyLightComponent::SetCloudAmbientOcclusionApertureScale(float scale) noexcept {
+    if (!component_checks::InRange(scale, 0.0f, 1.0f)) {
+        return component_checks::Invalid();
+    }
+
+    return ChangeLightData(cloudAmbientOcclusionApertureScale_, scale,
+                           "cloudAmbientOcclusionApertureScale");
+}
+
 } // namespace rocks

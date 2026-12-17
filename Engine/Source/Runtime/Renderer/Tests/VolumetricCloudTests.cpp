@@ -363,9 +363,11 @@ TEST(Renderer_VolumetricCloudSettingsFromCVars) {
     const render::VolumetricCloudSettings cloud = render::VolumetricCloudSettingsFromCVars();
     CHECK(!cloud.enabled && cloud.viewRaySampleMaxCount == 256.0f);
     CHECK(cloud.shadowViewRaySampleMaxCount == 80.0f && cloud.distantSkyLightSampling &&
-          cloud.atmosphericLightsSampling);
+          cloud.atmosphericLightsSampling && cloud.aerialPerspectiveSampling);
     CHECK(cloud.renderTargetMode == 0 && cloud.minDistanceKmToEnableReprojection == 0.0f &&
           !cloud.reprojectionBoxConstraint);
+    // 구름 안개(44.5f절 VC6b — UE 기본 늦게 1·모든 픽셀 0).
+    CHECK(cloud.applyFogLate && !cloud.applyFogOnAllPixel);
     // 구름 그림자 맵(44.5d절 VC4 — UE 기본값).
     CHECK(cloud.shadowMap && cloud.shadowMapSnapLength == 20.0f && cloud.shadowMapSnapToPixelGrid);
     CHECK(cloud.shadowMapRaySampleMaxCount == 128.0f &&
@@ -389,6 +391,23 @@ TEST(Renderer_VolumetricCloudSettingsFromCVars) {
     REQUIRE(offContext.CompleteStartup());
     CHECK(!render::VolumetricCloudSettingsFromCVars().sampleAtmosphericLightShadowmap &&
           !render::SkyAtmosphereSampleLightShadowmapSetting());
+
+    // 공중 원근(44.5f절 VC6a — UE 기본 1)을 끄는 CVar다.
+    test::config::ConfigFixture noAerial(test::config::DevelopmentRules());
+    config::ConfigContext& noAerialContext = noAerial.Context();
+    REQUIRE(render::RegisterRendererSettings(noAerialContext));
+    REQUIRE(noAerialContext.AddAssignment(
+        config::ConfigLayer::Session, "test",
+        "render.volumetric_cloud.enable_aerial_perspective_sampling", "0"));
+    REQUIRE(noAerialContext.AddAssignment(config::ConfigLayer::Session, "test",
+                                          "render.volumetric_cloud.apply_fog_late", "0"));
+    REQUIRE(noAerialContext.AddAssignment(config::ConfigLayer::Session, "test",
+                                          "render.volumetric_cloud.apply_fog_on_all_pixel", "1"));
+    REQUIRE(noAerialContext.Sync());
+    REQUIRE(noAerialContext.CompleteStartup());
+    const render::VolumetricCloudSettings overridden = render::VolumetricCloudSettingsFromCVars();
+    CHECK(!overridden.aerialPerspectiveSampling && !overridden.applyFogLate &&
+          overridden.applyFogOnAllPixel);
 }
 
 // 반투명·물 정점 구름 그림자 CVar(44.5d절 VC4b3b)는 부팅 변수다: 시작 전 값을 읽고, 시작 뒤 콘솔
@@ -502,6 +521,52 @@ TEST(Renderer_VolumetricCloudConstants) {
     CHECK(constants.cloudLight0Direction.w == 1.0f && constants.cloudLight1Direction.w == 0.0f);
     CHECK(constants.cloudLight0Illuminance.z == 4.0f &&
           constants.cloudDistantSkyLuminance.w == 1.0f);
+    // 공중 원근 표지(44.5f절 VC6a)는 설정을 따른다.
+    CHECK(constants.cloudAerialPerspective.x == 1.0f && constants.cloudAerialPerspective.y == 0.0f);
+    render::VolumetricCloudSettings noAerial;
+    noAerial.aerialPerspectiveSampling = false;
+    CHECK(render::ComputeVolumetricCloudConstants(cloud, render::RenderSkyAtmosphereDesc{},
+                                                  noAerial, view)
+              .cloudAerialPerspective.x == 0.0f);
+    // Mie·Rayleigh 분리(44.5f절 VC6a2): 시작 거리가 0이면 끔, Mie 시작 5 km면 켬이고 fade 역수는 1
+    // cm 하한(fade 0 → 1e5/km), 구름 CVar를 끄면 끔이다.
+    CHECK(!render::VolumetricCloudWantsSeparatedAerialPerspective(cloud, settings));
+    render::RenderVolumetricCloudDesc separated = cloud;
+    separated.aerialPerspectiveMieScatteringStartDistanceKm = 5.0f;
+    separated.aerialPerspectiveRayleighScatteringFadeDistanceKm = 2.0f;
+    CHECK(render::VolumetricCloudWantsSeparatedAerialPerspective(separated, settings));
+    const render::VolumetricCloudConstants split = render::ComputeVolumetricCloudConstants(
+        separated, render::RenderSkyAtmosphereDesc{}, settings, view);
+    CHECK(split.cloudAerialPerspective.y == 0.0f);
+    CHECK(CloudNear(render::VolumetricCloudAerialPerspectiveFadeInverse(4.0f), 0.25, 1.0e-12));
+    CHECK(split.cloudAerialPerspectiveDistances.x == 0.0f &&
+          CloudNear(split.cloudAerialPerspectiveDistances.y, 0.5, 1.0e-7) &&
+          split.cloudAerialPerspectiveDistances.z == 5.0f &&
+          CloudNearRelative(split.cloudAerialPerspectiveDistances.w, 1.0e5, 1.0e-6));
+    render::VolumetricCloudSettings cloudsOff;
+    cloudsOff.enabled = false;
+    CHECK(!render::VolumetricCloudWantsSeparatedAerialPerspective(separated, cloudsOff));
+    // 구름 안개(44.5f절 VC6b — UE :742–752·:2377–2388): 기본(늦게 켬)은 Mode 0이면 추적 안 둘
+    // 끔·합성 켬(안개 pass가 있을 때), Mode 1이면 추적 안 height fog 1·볼륨 안개(그릴 때)·합성 끔,
+    // 모든 픽셀이면 height fog 2다. height fog가 없으면 추적 안 height fog 0, 안개 pass가 없으면
+    // 합성 끔이다.
+    render::VolumetricCloudConstants fogged = constants;
+    CHECK(fogged.cloudFog.x == 0.0f && fogged.cloudFog.y == 0.0f && fogged.cloudFog.z == 0.0f);
+    render::ApplyVolumetricCloudFog(fogged, settings, true, true, true, 0u);
+    CHECK(fogged.cloudFog.x == 0.0f && fogged.cloudFog.y == 0.0f && fogged.cloudFog.z == 1.0f);
+    render::ApplyVolumetricCloudFog(fogged, settings, true, true, true, 1u);
+    CHECK(fogged.cloudFog.x == 1.0f && fogged.cloudFog.y == 1.0f && fogged.cloudFog.z == 0.0f);
+    render::ApplyVolumetricCloudFog(fogged, settings, true, true, false, 1u);
+    CHECK(fogged.cloudFog.x == 1.0f && fogged.cloudFog.y == 0.0f);
+    render::VolumetricCloudSettings fogInTrace = settings;
+    fogInTrace.applyFogLate = false;
+    fogInTrace.applyFogOnAllPixel = true;
+    render::ApplyVolumetricCloudFog(fogged, fogInTrace, true, true, true, 0u);
+    CHECK(fogged.cloudFog.x == 2.0f && fogged.cloudFog.y == 1.0f && fogged.cloudFog.z == 0.0f);
+    render::ApplyVolumetricCloudFog(fogged, fogInTrace, false, true, false, 1u);
+    CHECK(fogged.cloudFog.x == 0.0f && fogged.cloudFog.y == 0.0f && fogged.cloudFog.z == 0.0f);
+    render::ApplyVolumetricCloudFog(fogged, settings, false, false, false, 0u);
+    CHECK(fogged.cloudFog.z == 0.0f);
     CHECK(CloudNear(constants.cloudTraceSize.x, 100.0) &&
           CloudNear(constants.cloudTraceSize.w, 1.0 / 50.0, 1.0e-9));
     // 그림자 배율 100이면 그림자 view 최대 80이다.
@@ -691,6 +756,82 @@ TEST(Renderer_VolumetricCloudLayerReferenceOpaqueShadow) {
 
     input.opaqueShadow = &CloudOpaqueProbeVisibility;
     input.lights[0].illuminance = Vec3d(1.0, 1.0, 1.0);
+    input.cameraKm = Vec3d(0.0, 0.0, 20000.0);
+    input.direction = Vec3d(1.0, 0.0, 0.0);
+    probe.calls = 0;
+    (void)render::EvaluateVolumetricCloudLayerReference(input);
+    CHECK(probe.calls == 0);
+}
+
+namespace {
+
+// 공중 원근 콜백 시험 문맥이다: 돌려줄 (휘도, 투과율), 부른 수, 마지막으로 받은 위치다.
+struct CloudAerialProbe {
+    Vec4d value{0.0, 0.0, 0.0, 1.0};
+    uint32 calls = 0;
+    Vec3d position;
+};
+
+Vec4d CloudAerialProbeValue(const Vec3d& translatedCm, const void* context) noexcept {
+    CloudAerialProbe& probe = *static_cast<CloudAerialProbe*>(const_cast<void*>(context));
+    ++probe.calls;
+    probe.position = translatedCm;
+    return probe.value;
+}
+
+} // namespace
+
+// 공중 원근(44.5f절 VC6a — UE :1516–1541): (1) (0, 1)을 돌려주면 콜백 없음과 byte 같고, (2) 상수
+// (L_ap, T_ap)면 L = L_ap × (1 − T̄) + T_ap × L이고 투과율은 그대로이며 콜백은 tAP 점(광선 위, 층
+// 안)에서 한 번 불린다, (3) 층과 만나지 않는 광선은 부르지 않는다.
+TEST(Renderer_VolumetricCloudLayerReferenceAerialPerspective) {
+    render::RenderVolumetricCloudDesc cloud = DefaultCloud();
+    cloud.layerBottomAltitudeKm = 1.0f;
+    cloud.layerHeightKm = 1.0f;
+    render::VolumetricCloudLayerReferenceInput input;
+    input.layer = render::VolumetricCloudLayerOf(cloud, render::RenderSkyAtmosphereDesc{});
+    input.cameraKm = Vec3d();
+    input.direction = Vec3d(0.6, 0.0, 0.8);
+    input.depthCm = 1.0e12;
+    input.sampleCountMax = 64.0;
+    input.settings.sampleMinCount = 64;
+    input.shadowSampleCount = 10.0;
+    input.shadowTracingDistanceCm = 15.0 * CloudKm;
+    input.extinction = Vec3d(0.0005, 0.0005, 0.0005);
+    input.albedo = Vec3d(0.5, 0.5, 0.5);
+    input.emissive = Vec3d(0.001, 0.002, 0.003);
+    input.lights[0].toLight = Vec3d(0.0, 0.0, 1.0);
+    input.lights[0].illuminance = Vec3d(1.0, 1.0, 1.0);
+    input.lights[0].enabled = true;
+    const render::VolumetricCloudLayerReferenceResult plain =
+        render::EvaluateVolumetricCloudLayerReference(input);
+
+    CloudAerialProbe probe;
+    input.aerialPerspective = &CloudAerialProbeValue;
+    input.aerialPerspectiveContext = &probe;
+    const render::VolumetricCloudLayerReferenceResult identity =
+        render::EvaluateVolumetricCloudLayerReference(input);
+    CHECK(identity.color.x == plain.color.x && identity.color.y == plain.color.y &&
+          identity.color.z == plain.color.z && identity.color.w == plain.color.w);
+    CHECK(probe.calls == 1);
+
+    probe.value = Vec4d(0.2, 0.3, 0.4, 0.25);
+    probe.calls = 0;
+    const render::VolumetricCloudLayerReferenceResult covered =
+        render::EvaluateVolumetricCloudLayerReference(input);
+    CHECK(probe.calls == 1);
+    // 투과율은 넓게(멈춤 문턱 위) 남아 회색 값이 평균 그대로다.
+    const double mean = plain.color.w;
+    CHECK(mean > 0.1 && mean < 0.99);
+    CHECK(CloudNearRelative(covered.color.x, 0.2 * (1.0 - mean) + 0.25 * plain.color.x, 1.0e-12));
+    CHECK(CloudNearRelative(covered.color.y, 0.3 * (1.0 - mean) + 0.25 * plain.color.y, 1.0e-12));
+    CHECK(CloudNearRelative(covered.color.z, 0.4 * (1.0 - mean) + 0.25 * plain.color.z, 1.0e-12));
+    CHECK(covered.color.w == plain.color.w && covered.depthKm.x == plain.depthKm.x);
+    // tAP 점은 광선 위이고 앞 깊이 출력과 같은 거리다.
+    const double alongCm = Dot(probe.position, input.direction);
+    CHECK(CloudNearRelative(alongCm, plain.depthKm.x * CloudKm, 1.0e-9));
+    CHECK((probe.position - input.direction * alongCm).Length() < 1.0e-6);
+
     input.cameraKm = Vec3d(0.0, 0.0, 20000.0);
     input.direction = Vec3d(1.0, 0.0, 0.0);
     probe.calls = 0;

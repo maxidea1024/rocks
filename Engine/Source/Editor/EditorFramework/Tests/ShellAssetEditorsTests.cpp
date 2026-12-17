@@ -1,0 +1,1755 @@
+#include "../../../Runtime/NodeGraph/Tests/NodeGraphMutatorTestSupport.h"
+#include "../../EditorBackend/Tests/EditorAssetSessionTestSupport.h"
+#include "../Private/Shell/ShellAssetEditing.h"
+#include "../Private/Shell/ShellAssetEditors.h"
+#include "../Private/Shell/ShellCommandSets.h"
+#include "../Private/Shell/ShellProgress.h"
+
+#include <EditorFramework/Commands/EditorCommands.h>
+#include <EditorFramework/Commands/GenericCommandIds.h>
+#include <EditorFramework/Menus/MenuRegistry.h>
+#include <EditorFramework/Notifications/EditorNotifications.h>
+#include <EditorFramework/Panels/PanelDrawer.h>
+#include <EditorFramework/Panels/PanelRegistry.h>
+#include <EditorFramework/Shell/AssetBrowsingProvider.h>
+#include <EditorFramework/Shell/AssetKindRegistry.h>
+#include <EditorFramework/Shell/ShellAssetBrowsing.h>
+#include <EditorFramework/Shell/ShellExtensions.h>
+#include <EditorFramework/Shell/ShellMenuNames.h>
+#include <EditorFramework/Shell/ShellPanelIds.h>
+#include <EditorFramework/Style/StrataStyle.h>
+
+#include <Base/Compiler.h>
+#include <Core/Containers/Array.h>
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
+#include <EditorBackend/AssetEditing/AssetDocument.h>
+#include <EditorBackend/Commands/EditCommands.h>
+#include <EditorBackend/GraphEditing/GraphCommands.h>
+#include <EditorBackend/GraphEditing/GraphEditing.h>
+#include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <Localization/Loc.h>
+#include <NodeGraph/GraphClone.h>
+#include <Platform/File.h>
+#include <TestSupport/Test.h>
+#include <ToolElements/Docking/DockManager.h>
+#include <ToolElements/Drawers/DrawerBar.h>
+#include <ToolElements/Menus/MenuBar.h>
+#include <ToolElements/ToolBars/ToolBar.h>
+#include <ToolElements/ToolBars/ToolBarBlock.h>
+#include <UiCore/StyleRegistry.h>
+#include <UiCore/Styles/CoreIcons.h>
+#include <UiCore/Rendering/NullUiRenderer.h>
+#include <UiFramework/Application/Commands.h>
+#include <UiFramework/Layout/Frame.h>
+#include <UiFramework/Menus/MenuBuilder.h>
+#include <UiFramework/Menus/MenuContext.h>
+#include <UiFramework/Menus/MenuRow.h>
+#include <UiFramework/Text/PlainLabel.h>
+#include <UiFramework/Text/TextLabel.h>
+#include <UiFramework/Text/TextShaper.h>
+#include <UiRender/VectorImageAtlas.h>
+#include <UiWindowHost/Rendering/EngineUiImages.h>
+#include <UiWindowHost/Window/UiWindow.h>
+#include <UiWindowHost/Window/UiWindowSet.h>
+
+// 공개 에셋 편집기 host 시험이다(Docs/Design/MaterialEditor 5.7절·5.10절 ME1b2a): 등록·거부와 빠질
+// 때 알림, 여는 순서 셋(종류 open → 등록 편집기 → 기본 공장)과 공장 실패, 같은 에셋 다시 열기·제목
+// dirty, 편집기 메뉴 막대와 하위 메뉴 부모·공통 항목·창 메뉴 문맥, Find in Asset Browser(Ctrl+B),
+// 편집기 등록을 놓을 때 창 닫힘·메뉴 놓음·패키지 dirty 유지, 닫기 경로의 그래프 bracket 취소, 기본
+// 공장 창. OS 창 대신 가짜 창을 넣는다(창 공장 주입 — 세부 4).
+#if ROCKS_WITH_EDITOR_DATA
+
+namespace shell_asset_editors_tests_file {
+
+using namespace rocks;
+using namespace rocks::editor_session_test;
+using asset_fixture::EditableGraphAsset;
+using asset_fixture::EditableLinkAsset;
+using editor::AnyRevision;
+using editor::AssetBrowsingProvider;
+using editor::AssetDetailsArgs;
+using editor::AssetDetailsContent;
+using editor::AssetDetailsExtension;
+using editor::AssetDetailsFactory;
+using editor::AssetEditorArgs;
+using editor::AssetEditorContent;
+using editor::AssetEditorDesc;
+using editor::AssetEditorFactory;
+using editor::AssetEditorListener;
+using editor::AssetEditorMenuContext;
+using editor::AssetEditorWindow;
+using editor::AssetKindDesc;
+using editor::AssetKindRegistry;
+using editor::AssetKindToken;
+using editor::AssetOpener;
+using editor::CommandHeader;
+using editor::EditorCommands;
+using editor::EditorLevelSession;
+using editor::EditorLevelSessionConfig;
+using editor::EditorNotifications;
+using editor::GraphBinding;
+using editor::MenuEntryKind;
+using editor::MenuKind;
+using editor::MenuOutlineItem;
+using editor::MenuOutlineKind;
+using editor::MenuOwnerToken;
+using editor::MenuRegistry;
+using editor::PanelLabelFactory;
+using editor::ShellAssetBrowsing;
+using editor::ShellAssetEditing;
+using editor::ShellAssetEditors;
+using editor::ShellCommandSets;
+using editor::ShellExtensions;
+using editor::ShellExtensionToken;
+using editor::ShellProgress;
+using editor::ShellResources;
+using editor::StatusBarProgressSummary;
+
+namespace {
+
+constexpr uint64 PlainHostId = 3290;
+constexpr uint64 GraphHostId = 3291;
+constexpr uint64 LinkHostId = 3292;
+constexpr StringView PlainHostPath = "/Game/HostEdit/Plain";
+constexpr StringView GraphHostPath = "/Game/HostEdit/Graph";
+constexpr StringView LinkHostPath = "/Game/HostEdit/Link";
+constexpr StringView PlainHostName = "Plain";
+constexpr StringView GraphEditorName = "GraphProbe";
+constexpr StringView GraphMainMenu = "AssetEditor.GraphProbe.MainMenu";
+constexpr StringView GraphToolBar = "AssetEditor.GraphProbe.ToolBar";
+constexpr StringView GenericMainMenu = "AssetEditor.GenericAssetEditor.MainMenu";
+constexpr uint32 GraphEditorWidth = 900;
+constexpr uint32 GraphEditorHeight = 500;
+constexpr uint32 HostWindowFallback = 320;
+constexpr float HostGlyphAdvance = 8.0f;
+constexpr usize AssetEditorBarMenus = 6;
+// 주 창 Window 메뉴에 시험이 더하는 묶음이다(에셋 편집기 Window가 물려받는지 본다).
+constexpr StringView HostShellWindowSection = "HostShellPanels";
+// 주 창 상태 표시줄 도구 막대에 시험이 더하는 묶음이다(창 상태 표시줄 도구 막대가 같은 메뉴를
+// 쓴다).
+constexpr StringView HostStatusSection = "HostStatus";
+// 서랍이 있는 시험 확장이다(창 서랍 — Content Drawer 자리).
+constexpr StringView HostContentPanelId = "HostContent";
+constexpr StringView HostContentDrawerId = "HostContentDrawer";
+// 시험 독 영역 탭이다(A·B는 Window 목록에 있고 Hidden은 없다).
+constexpr StringView HostTabA = "ProbeTabA";
+constexpr StringView HostTabB = "ProbeTabB";
+constexpr StringView HostTabHidden = "ProbeHidden";
+// 시험 편집기 배치 판이다(판을 올린 등록은 저장 배치를 버린다).
+constexpr uint32 HostLayoutVersion = 1;
+// 창 툴바 공통 블록 수다(Save·Browse).
+constexpr usize AssetEditorToolBarBlocks = 2;
+constexpr Guid HostProbeCommand{0x484F535450524F42ULL, 1};
+
+template <typename T>
+ErrorCode HostErrorOf(const Result<T>& result) noexcept {
+    return result ? ErrorCode::None : result.Error();
+}
+
+// 넣은 크기로 답하고 넣은 입력을 TakeEvents로 내주는 가짜 OS 창이다.
+class HostFakeWindow final : public platform::Window {
+public:
+    HostFakeWindow(Allocator& allocator, uint32 width, uint32 height,
+                   platform::WindowFrame frame) noexcept
+        : pending(allocator), width_(width), height_(height), frame_(frame) {
+    }
+
+    void TakeEvents(input::InputQueue& queue) noexcept override {
+        for (const input::InputEvent& event : pending) {
+            pushed = queue.Push(event) && pushed;
+        }
+
+        pending.Clear();
+    }
+
+    // modifier를 누른 채 key를 누르고 뗀다(다음 Step에 그 창 Application이 받는다).
+    bool PressChord(input::Key modifier, input::Key key) noexcept {
+        return static_cast<bool>(pending.TryPushBack(input::InputEvent::KeyDown(modifier))) &&
+               static_cast<bool>(pending.TryPushBack(input::InputEvent::KeyDown(key))) &&
+               static_cast<bool>(pending.TryPushBack(input::InputEvent::KeyUp(key))) &&
+               static_cast<bool>(pending.TryPushBack(input::InputEvent::KeyUp(modifier)));
+    }
+
+    Array<input::InputEvent> pending;
+    // 큐가 넘치지 않았다.
+    bool pushed = true;
+    // 초점이 있는 창으로 답한다(키 입력 시험).
+    bool focused = false;
+
+    bool IsCloseRequested() const noexcept override {
+        return false;
+    }
+
+    void ClearCloseRequest() noexcept override {
+    }
+
+    uint32 Width() const noexcept override {
+        return width_;
+    }
+
+    uint32 Height() const noexcept override {
+        return height_;
+    }
+
+    bool ConsumeResize(uint32&, uint32&) noexcept override {
+        return false;
+    }
+
+    bool HasFocus() const noexcept override {
+        return focused;
+    }
+
+    bool IsMinimized() const noexcept override {
+        return false;
+    }
+
+    platform::NativeWindowHandle NativeHandle() const noexcept override {
+        return {};
+    }
+
+    Result<void> SetTitle(StringView) noexcept override {
+        return Result<void>::Success();
+    }
+
+    platform::WindowFrame Frame() const noexcept override {
+        return frame_;
+    }
+
+private:
+    uint32 width_;
+    uint32 height_;
+    platform::WindowFrame frame_;
+};
+
+// 코드 포인트마다 폭을 같게 셰이핑하는 시험 셰이퍼다(메뉴 레이블은 Text에 묶여야 한다).
+class HostTestShaper final : public ui::TextShaper {
+public:
+    explicit HostTestShaper(Allocator& allocator) noexcept : allocator_(allocator) {
+    }
+
+    Result<void> Shape(ui::TextLabel& label, const Text& text, float size) noexcept override {
+        TextPersistentView view;
+        if (auto got = text.TryGetPersistentForm(view); !got) {
+            return got;
+        }
+
+        return ShapePlain(label, view.source, size);
+    }
+
+    // 묶인 레이블(메뉴 묶음 머리글 대문자 포함)은 양식을 보지 않고 같은 폭으로 셰이핑한다.
+    Result<void> ShapeStyled(ui::TextLabel& label, StringView resolved,
+                             const ui::FontStyle& style) noexcept override {
+        return ShapePlain(label, resolved, style.size);
+    }
+
+private:
+    Result<void> ShapePlain(ui::TextLabel& label, StringView source, float size) noexcept {
+        auto count = source.TryCountCodePoints();
+        if (!count) {
+            return Result<void>::Failure(count.Error());
+        }
+
+        Array<text::TextCluster> clusters(allocator_);
+        for (usize index = 1; index <= count.Value(); ++index) {
+            auto offset = source.TryByteOffsetOfCodePoint(index);
+            if (!offset) {
+                return Result<void>::Failure(offset.Error());
+            }
+
+            auto added =
+                clusters.TryPushBack({.byteEnd = offset.Value(), .advance = HostGlyphAdvance});
+            if (!added) {
+                return added;
+            }
+        }
+
+        return label.SetShapedText(source, clusters.View(), {}, size, false);
+    }
+
+    Allocator& allocator_;
+};
+
+// 찾아가기 provider다(보인 에셋을 남긴다).
+class HostBrowsingProvider final : public AssetBrowsingProvider {
+public:
+    explicit HostBrowsingProvider(Allocator& allocator) noexcept : shown(allocator) {
+    }
+
+    Result<void> SelectedAssets(Array<AssetId>&) noexcept override {
+        return Result<void>::Success();
+    }
+
+    Result<void> ShowAssets(Span<const AssetId> assets) noexcept override {
+        for (const AssetId asset : assets) {
+            if (auto added = shown.TryPushBack(asset); !added) {
+                return added;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    Result<void> ImportInto(StringView) noexcept override {
+        return Result<void>::Success();
+    }
+
+    Array<AssetId> shown;
+};
+
+// 편집기 등록이 빠질 때 받은 타입을 남긴다.
+class HostEditorListener final : public AssetEditorListener {
+public:
+    explicit HostEditorListener(Allocator& allocator) noexcept : types(allocator) {
+    }
+
+    void OnAssetEditorReleasing(TypeId type) noexcept override {
+        (void)types.TryPushBack(type);
+    }
+
+    Array<TypeId> types;
+};
+
+// 편집기 공장 기록이다: 부른 수·놓은 수, 받은 재료, 실패 주입, 그래프 bracket 열기.
+struct HostEditorLog {
+    explicit HostEditorLog(Allocator& owner) noexcept
+        : allocator(owner), set(owner), mainMenu(owner), toolBar(owner) {
+    }
+
+    bool Initialize() noexcept {
+        return static_cast<bool>(
+            set.Add(HostProbeCommand, Invariant("Probe"), {}, {.primary = {}, .secondary = {}}));
+    }
+
+    Allocator& allocator;
+    ui::CommandSet set;
+    int calls = 0;
+    int releases = 0;
+    int probes = 0;
+    String mainMenu;
+    String toolBar;
+    AssetEditorWindow* window = nullptr;
+    bool hadGraphs = false;
+    bool hadBindings = false;
+    // None이 아니면 공장이 이 오류로 실패한다.
+    ErrorCode fail = ErrorCode::None;
+    // 참이면 그래프 세션을 열고 bracket을 연다(닫기 경로 취소 시험).
+    bool beginInteraction = false;
+    bool interactionBegun = false;
+    GraphBinding* binding = nullptr;
+    WeakPtr<ui::CommandList> commands;
+    // 참이면 내용이 독 영역이다(탭 A·B 열림, 목록에 없는 탭 하나 — Window 탭 목록·배치 시험).
+    bool withDocks = false;
+    WeakPtr<ui::DockManager> docks;
+};
+
+// 시험 독 영역 탭 하나를 만드는 생성기다(머리·내용 Frame).
+ui::DockTabSpawner MakeHostTabSpawner() noexcept {
+    return ui::DockTabSpawner::CreateLambda(
+        [](Allocator& allocator) noexcept -> Result<ui::DockTabViews> {
+            auto header = SharedPtr<ui::Frame>::TryMake(allocator, allocator);
+            auto body = SharedPtr<ui::Frame>::TryMake(allocator, allocator);
+            if (!header || !body) {
+                return Result<ui::DockTabViews>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            return Result<ui::DockTabViews>::Success(
+                {.header = SharedPtr<ui::Element>(header.Value()),
+                 .content = SharedPtr<ui::Element>(body.Value())});
+        });
+}
+
+// 시험 독 영역이다: 탭 A·B를 열어 둔다(B는 A 오른쪽), 목록에 없는 탭은 닫힌 채.
+Result<SharedPtr<ui::DockManager>> MakeHostDocks(Allocator& allocator) noexcept {
+    auto made = SharedPtr<ui::DockManager>::TryMake(allocator, allocator);
+    if (!made) {
+        return made;
+    }
+
+    ui::DockManager& docks = *made.Value();
+    Result<void> ready = docks.RegisterSpawner(
+        HostTabA, Invariant("Probe A"), {}, ui::DockRole::Panel, true, true, MakeHostTabSpawner());
+    if (ready) {
+        ready = docks.RegisterSpawner(HostTabB, Invariant("Probe B"), {}, ui::DockRole::Panel, true,
+                                      true, MakeHostTabSpawner());
+    }
+
+    if (ready) {
+        ready = docks.RegisterSpawner(HostTabHidden, Invariant("Probe Hidden"), {},
+                                      ui::DockRole::Panel, false, true, MakeHostTabSpawner());
+    }
+
+    if (ready) {
+        ready = docks.OpenTab(HostTabA);
+    }
+
+    if (ready) {
+        ready = docks.Dock(HostTabB, HostTabA, ui::DockSide::Right);
+    }
+
+    if (!ready) {
+        return Result<SharedPtr<ui::DockManager>>::Failure(ready.Error());
+    }
+
+    return made;
+}
+
+AssetEditorFactory MakeHostEditorFactory(HostEditorLog& log) noexcept {
+    HostEditorLog* self = &log;
+    return AssetEditorFactory::CreateLambda([self](const AssetEditorArgs& args) noexcept
+                                                -> Result<AssetEditorContent> {
+        ++self->calls;
+        (void)self->mainMenu.TryAssign(args.mainMenu);
+        (void)self->toolBar.TryAssign(args.toolBar);
+        self->window = args.window;
+        self->hadGraphs = args.graphs != nullptr && args.graphCommands != nullptr;
+        self->hadBindings = args.bindings != nullptr;
+        if (self->fail != ErrorCode::None) {
+            return Result<AssetEditorContent>::Failure(self->fail);
+        }
+
+        SharedPtr<ui::Element> element;
+        ui::DockManager* docks = nullptr;
+        if (self->withDocks) {
+            auto made = MakeHostDocks(self->allocator);
+            if (!made) {
+                return Result<AssetEditorContent>::Failure(made.Error());
+            }
+
+            docks = made.Value().Get();
+            self->docks = WeakPtr<ui::DockManager>(made.Value());
+            element = SharedPtr<ui::Element>(made.Value());
+        } else {
+            auto frame = SharedPtr<ui::Frame>::TryMake(self->allocator, self->allocator);
+            if (!frame) {
+                return Result<AssetEditorContent>::Failure(frame.Error());
+            }
+
+            element = SharedPtr<ui::Element>(frame.Value());
+        }
+
+        auto commands = SharedPtr<ui::CommandList>::TryMake(self->allocator, self->allocator,
+                                                            self->set, *args.bindings);
+        if (!commands) {
+            return Result<AssetEditorContent>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        auto mapped = commands.Value()->Map(
+            HostProbeCommand,
+            {.execute = Delegate<void()>::CreateLambda([self]() noexcept { ++self->probes; })});
+        if (!mapped) {
+            return Result<AssetEditorContent>::Failure(mapped.Error());
+        }
+
+        if (self->beginInteraction) {
+            auto session =
+                args.graphs->Open(args.details.document->Id(), args.details.object, *self->binding);
+            CommandHeader header;
+            header.requestId = 1;
+            header.document = args.details.document->Id();
+            header.expectedRevision = AnyRevision;
+            self->interactionBegun =
+                session &&
+                args.graphCommands->BeginInteraction(header, args.details.object).IsSuccess();
+        }
+
+        self->commands = WeakPtr<ui::CommandList>(commands.Value());
+        return Result<AssetEditorContent>::Success(
+            {.element = Move(element),
+             .commands = commands.Value(),
+             .docks = docks,
+             .release = Delegate<void()>::CreateLambda([self]() noexcept { ++self->releases; })});
+    });
+}
+
+// 기본 공장(에셋 세부) 기록이다.
+struct HostDetailsLog {
+    explicit HostDetailsLog(Allocator& owner) noexcept : allocator(owner) {
+    }
+
+    Allocator& allocator;
+    int calls = 0;
+    int releases = 0;
+};
+
+AssetDetailsFactory MakeHostDetailsFactory(HostDetailsLog& log) noexcept {
+    HostDetailsLog* self = &log;
+    return AssetDetailsFactory::CreateLambda(
+        [self](const AssetDetailsArgs&) noexcept -> Result<AssetDetailsContent> {
+            ++self->calls;
+            auto element = SharedPtr<ui::Frame>::TryMake(self->allocator, self->allocator);
+            if (!element) {
+                return Result<AssetDetailsContent>::Failure(element.Error());
+            }
+
+            return Result<AssetDetailsContent>::Success(
+                {.element = SharedPtr<ui::Element>(element.Value()),
+                 .release =
+                     Delegate<void()>::CreateLambda([self]() noexcept { ++self->releases; })});
+        });
+}
+
+// 종류 열기 기록이다(종류 open — 여는 순서 첫째).
+struct HostOpenLog {
+    int calls = 0;
+};
+
+AssetKindDesc MakeHostKind(TypeId type, StringView name, AssetOpener open = {}) noexcept {
+    return {.type = type,
+            .displayName = Text::FromValue(name),
+            .icon = ui::VectorImageKey::FromPath("AssetBrowser/Level"),
+            .tint = ui::ThemeSlot::AccentOrange,
+            .categories = 0,
+            .open = Move(open),
+            .lease = {}};
+}
+
+// element 아래 레이블 글을 트리 순서로 out에 더한다(메뉴 줄·묶음 머리글).
+bool HostLabelTexts(ui::Element& element, Allocator& allocator, Array<String>& out) noexcept {
+    if (ui::TextLabel* label = ui::ElementCast<ui::TextLabel>(&element)) {
+        String text(allocator);
+        return text.TryAssign(label->GetText()) && out.TryPushBack(Move(text));
+    }
+
+    for (usize at = 0; at < element.ChildCount(); ++at) {
+        if (!HostLabelTexts(*element.ChildAt(at), allocator, out)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool HostTextsHave(const Array<String>& texts, StringView text) noexcept {
+    for (const String& candidate : texts) {
+        if (candidate.View() == text) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// path에 파일(또는 폴더)이 있는지다.
+bool HostPathExists(StringView path) noexcept {
+    bool exists = false;
+    const platform::FileStatus status =
+        platform::PhysicalFileSystem().FileExists(path.Data(), path.ByteCount(), exists);
+    return static_cast<bool>(status) && exists;
+}
+
+// 패널 내용 기록이다(만든 수 — 서랍 내용).
+struct HostPanelLog {
+    int made = 0;
+};
+
+// 가짜 창 공장 기록이다(마지막 창 크기와 그 창 — 창 집합이 쥔다).
+struct HostWindowLog {
+    int made = 0;
+    uint32 width = 0;
+    uint32 height = 0;
+    HostFakeWindow* last = nullptr;
+};
+
+// 시험 장면이다: 에셋 세션(세 에셋), 레벨 세션·셸 에셋 편집, 셸 명령 셋, 메뉴 등록부(주 창
+// Window·Tools·Help 자리), 확장 등록부, 종류 등록부, 창 집합(주 창), 찾아가기, host.
+struct HostBench {
+    HostBench() noexcept
+        : scene(env, "shell-asset-editors-project", "shell-asset-editors-engine"),
+          commands(env.allocator), sets(env.allocator), menus(env.allocator),
+          extensions(env.allocator), kinds(env.allocator), nodes(env.names),
+          renderer(env.allocator), icons(env.allocator, renderer),
+          windows(env.allocator, renderer, {}, icons, {}), browsing(env.allocator),
+          provider(env.allocator), editorLog(env.allocator), detailsLog(env.allocator),
+          progress(env.allocator, notifications, nullptr) {
+    }
+
+    ~HostBench() noexcept {
+        browsing.RemoveProvider(provider);
+        if (host) {
+            host->Detach();
+        }
+
+        extensions.Detach();
+    }
+
+    EditorLevelSessionConfig LevelConfig() noexcept {
+        EditorLevelSessionConfig config;
+        config.assets = &scene.session;
+        config.types = &env.types;
+        return config;
+    }
+
+    bool CreateAsset(StringView text, TypeId type, uint64 id) noexcept {
+        auto path = ParseLogicalPath(env.allocator, text);
+        auto scope = scene.session.BeginWrite();
+        return path && scope && scene.session.Packages().Create(path.Value(), type, FixedId(id)) &&
+               scene.session.Packages().Save(FixedId(id), scope.Value().Lock(),
+                                             EditorSaveOptions{});
+    }
+
+    // 그래프 에셋에 표본 그래프를 넣는다(세션을 열 수 있게).
+    bool SeedGraph() noexcept {
+        EditorPackageSet& set = scene.session.Packages();
+        nodegraph_test::Sample sample(nodes);
+        return WithBorrow<EditableGraphAsset>(
+            set.Registry(), RepresentativeOf(set, GraphHostId),
+            [&](EditableGraphAsset& asset) noexcept {
+                return nodegraph::CloneGraphDocument(sample.document, asset.graph).IsOk() &&
+                       nodegraph::CloneGraphDocumentLayout(sample.layout, asset.layout).IsOk();
+            });
+    }
+
+    bool Start(bool registerEditor = true) noexcept {
+        if (!env.Ready() || !scene.Prepare(env, nullptr) || !scene.Open(env) ||
+            !CreateAsset(PlainHostPath, GeneratedType<asset_fixture::EditableAsset>::Id(),
+                         PlainHostId) ||
+            !CreateAsset(GraphHostPath, GeneratedType<EditableGraphAsset>::Id(), GraphHostId) ||
+            !CreateAsset(LinkHostPath, GeneratedType<EditableLinkAsset>::Id(), LinkHostId) ||
+            !nodes.ready || !SeedGraph() || !sets.Register(commands) || !editorLog.Initialize()) {
+            return false;
+        }
+
+        // 레벨 세션·셸 에셋 편집은 에셋 세션이 열린 뒤에 만든다(집합을 붙잡는다).
+        auto madeLevels =
+            UniquePtr<EditorLevelSession>::TryMake(env.allocator, env.allocator, LevelConfig());
+        if (!madeLevels) {
+            return false;
+        }
+
+        levels = Move(madeLevels.Value());
+        auto madeEditing = UniquePtr<ShellAssetEditing>::TryMake(env.allocator, env.allocator,
+                                                                 scene.session, *levels);
+        if (!madeEditing || !madeEditing.Value()->Start()) {
+            return false;
+        }
+
+        editing = Move(madeEditing.Value());
+
+        binding = editor::MakeGraphBinding<EditableGraphAsset, &EditableGraphAsset::graph,
+                                           &EditableGraphAsset::layout>(nodes.registry, "graph",
+                                                                        "layout", &ids);
+        editorLog.binding = &binding;
+        auto shaped = SharedPtr<HostTestShaper>::TryMake(env.allocator, env.allocator);
+        if (!shaped || !binding.IsValid()) {
+            return false;
+        }
+
+        shaper = SharedPtr<ui::TextShaper>(shaped.Value());
+        Allocator* labels = &env.allocator;
+        SharedPtr<ui::TextShaper> labelShaper = shaper;
+        makeLabel = PanelLabelFactory::CreateLambda(
+            [labels, labelShaper](const Text& text, const ui::FontStyle& style) noexcept {
+                return ui::MakeStyledLabel(*labels, labelShaper, text, style);
+            });
+
+        // 주 창 Window·Tools·Help 자리(공통 하위 메뉴의 부모)와 Window의 항목 하나다.
+        auto owner = menus.CreateOwner("HostShell");
+        if (!owner) {
+            return false;
+        }
+
+        shellOwner = Move(owner.Value());
+        if (!menus.RegisterMenu(shellOwner, editor::ShellWindowMenuName) ||
+            !menus.RegisterMenu(shellOwner, editor::ShellToolsMenuName) ||
+            !menus.RegisterMenu(shellOwner, editor::ShellHelpMenuName) ||
+            !menus.AddEntry(shellOwner, editor::ShellWindowMenuName, HostShellWindowSection,
+                            {.kind = MenuEntryKind::Action,
+                             .name = "HostPanel",
+                             .label = Invariant("Host Panel"),
+                             .action = {}}) ||
+            !menus.RegisterMenu(shellOwner, editor::ShellStatusBarToolBarName,
+                                {.kind = MenuKind::ToolBar}) ||
+            !menus.AddEntry(shellOwner, editor::ShellStatusBarToolBarName, HostStatusSection,
+                            {.kind = MenuEntryKind::Action,
+                             .name = "HostCompile",
+                             .label = Invariant("Compile"),
+                             .action = {.icon = ui::icons::Save}})) {
+            return false;
+        }
+
+        HostOpenLog* opens = &linkOpens;
+        auto plainKind = kinds.Register(
+            MakeHostKind(GeneratedType<asset_fixture::EditableAsset>::Id(), "Plain"));
+        auto graphKind =
+            kinds.Register(MakeHostKind(GeneratedType<EditableGraphAsset>::Id(), "Graph"));
+        auto linkKind =
+            kinds.Register(MakeHostKind(GeneratedType<EditableLinkAsset>::Id(), "Link",
+                                        AssetOpener::CreateLambda([opens](AssetId) noexcept {
+                                            ++opens->calls;
+                                            return Result<void>::Success();
+                                        })));
+        auto details =
+            extensions.RegisterAssetDetails({.make = MakeHostDetailsFactory(detailsLog)});
+        if (!plainKind || !graphKind || !linkKind || !details) {
+            return false;
+        }
+
+        kindTokens[0] = Move(plainKind.Value());
+        kindTokens[1] = Move(graphKind.Value());
+        kindTokens[2] = Move(linkKind.Value());
+        detailsToken = Move(details.Value());
+        if (registerEditor && !RegisterGraphEditor()) {
+            return false;
+        }
+
+        // 창 툴바 아이콘(Save·Browse)은 엔진 공용 그림이다(셸 RunWindows와 같다).
+        if (!ui::RegisterEngineUiImages(icons)) {
+            return false;
+        }
+
+        auto mainContent = SharedPtr<ui::Frame>::TryMake(env.allocator, env.allocator);
+        auto mainWindow =
+            UniquePtr<HostFakeWindow>::TryMake(env.allocator, env.allocator, HostWindowFallback,
+                                               HostWindowFallback, platform::WindowFrame::System);
+        if (!mainContent || !mainWindow) {
+            return false;
+        }
+
+        auto primary = windows.Add(UniquePtr<platform::Window>(Move(mainWindow.Value())),
+                                   mainContent.Value(), Invariant("Main"));
+        if (!primary || !browsing.AddProvider(provider, nullptr, {})) {
+            return false;
+        }
+
+        auto made = UniquePtr<ShellAssetEditors>::TryMake(
+            env.allocator, env.allocator, *editing, extensions, menus, makeLabel, sets.Generic(),
+            sets.AssetEditor(), commands.Bindings(), shaper, &browsing, true);
+        if (!made) {
+            return false;
+        }
+
+        host = Move(made.Value());
+        HostWindowLog* log = &windowLog;
+        host->SetWindowMaker(ShellAssetEditors::WindowMaker::CreateLambda(
+            [log](Allocator& allocator, const platform::WindowDesc& desc) noexcept
+                -> Result<UniquePtr<platform::Window>> {
+                // 직접 그린 테두리는 못 쓴다(시험 창은 OS 테두리 — host가 System으로 다시 연다).
+                if (desc.frame == platform::WindowFrame::Custom) {
+                    return Result<UniquePtr<platform::Window>>::Failure(ErrorCode::Unsupported);
+                }
+
+                auto window = UniquePtr<HostFakeWindow>::TryMake(allocator, allocator, desc.width,
+                                                                 desc.height, desc.frame);
+                if (!window) {
+                    return Result<UniquePtr<platform::Window>>::Failure(window.Error());
+                }
+
+                ++log->made;
+                log->width = desc.width;
+                log->height = desc.height;
+                log->last = window.Value().Get();
+                return Result<UniquePtr<platform::Window>>::Success(
+                    UniquePtr<platform::Window>(Move(window.Value())));
+            }));
+        // 창 상태 표시줄 모양이다(셸과 같은 StrataStyle).
+        auto registry = ui::CreateStandardStyleRegistry(env.allocator);
+        auto strata = SharedPtr<ui::StyleSet>::TryMake(env.allocator, env.allocator);
+        if (!registry || !strata || !editor::AddStrataStyles(*strata.Value()) ||
+            !registry.Value()->Register(editor::StrataStyleName, strata.Value())) {
+            return false;
+        }
+
+        styleRegistry = registry.Value();
+        strataStyles = strata.Value();
+        auto madeResources = UniquePtr<ShellResources>::TryMake(
+            env.allocator, ShellResources{.styles = *styleRegistry, .strata = *strataStyles});
+        if (!madeResources) {
+            return false;
+        }
+
+        resources = Move(madeResources.Value());
+        if (!StartPanels()) {
+            return false;
+        }
+
+        return host->RegisterMenus() &&
+               host->Attach(windows, *primary.Value(), {}, kinds,
+                            {.resources = resources.Get(),
+                             .progress = &progress,
+                             .panels = drawerServices ? panels.Get() : nullptr,
+                             .mainFrame = drawerServices ? &sets.MainFrame() : nullptr});
+    }
+
+    // 주 독 영역·패널 등록부(Output Log 패널)와 서랍이 있는 확장(Content Drawer — 창 서랍 시험)을
+    // 올린다(확장 등록부 Attach — 주 창 서랍 자리 없음).
+    bool StartPanels() noexcept {
+        auto madeArea = SharedPtr<ui::DockManager>::TryMake(env.allocator, env.allocator);
+        if (!madeArea) {
+            return false;
+        }
+
+        area = Move(madeArea.Value());
+        Allocator* labels = &env.allocator;
+        SharedPtr<ui::TextShaper> labelShaper = shaper;
+        auto madePanels = UniquePtr<editor::PanelRegistry>::TryMake(
+            env.allocator, env.allocator, *area,
+            PanelLabelFactory::CreateLambda(
+                [labels, labelShaper](const Text& text, const ui::FontStyle& style) noexcept {
+                    return ui::MakeStyledLabel(*labels, labelShaper, text, style);
+                }));
+        if (!madePanels) {
+            return false;
+        }
+
+        panels = Move(madePanels.Value());
+        HostPanelLog* made = &panelLog;
+        const auto content =
+            [made](const editor::PanelContext& context) noexcept -> Result<SharedPtr<ui::Element>> {
+            ++made->made;
+            auto frame = SharedPtr<ui::Frame>::TryMake(context.allocator, context.allocator);
+            if (!frame) {
+                return Result<SharedPtr<ui::Element>>::Failure(frame.Error());
+            }
+
+            return Result<SharedPtr<ui::Element>>::Success(SharedPtr<ui::Element>(frame.Value()));
+        };
+
+        if (!panels->Register(
+                {.id = editor::ShellOutputLogPanelId,
+                 .displayName = Invariant("Output Log"),
+                 .owner = "HostShell",
+                 .makeContent = editor::PanelContentFactory::CreateLambda(content)})) {
+            return false;
+        }
+
+        auto drawer = extensions.RegisterPanel(
+            {.panel = {.id = HostContentPanelId,
+                       .displayName = Invariant("Content"),
+                       .owner = "HostModule",
+                       .makeContent = editor::PanelContentFactory::CreateLambda(content)},
+             .openOnRegister = false,
+             .drawer = {.id = HostContentDrawerId,
+                        .buttonText = Invariant("Content Drawer"),
+                        .order = editor::PanelDrawerOrderContent,
+                        .revealsAssets = true}});
+        if (!drawer) {
+            return false;
+        }
+
+        drawerToken = Move(drawer.Value());
+        extensions.Attach(*panels, nullptr);
+        return true;
+    }
+
+    bool RegisterGraphEditor() noexcept {
+        auto token = extensions.RegisterAssetEditor(GeneratedType<EditableGraphAsset>::Id(),
+                                                    {.name = GraphEditorName,
+                                                     .displayName = Invariant("Graph Probe Editor"),
+                                                     .make = MakeHostEditorFactory(editorLog),
+                                                     .windowWidth = GraphEditorWidth,
+                                                     .windowHeight = GraphEditorHeight,
+                                                     .layoutVersion = graphLayoutVersion});
+        if (!token) {
+            return false;
+        }
+
+        editorToken = Move(token.Value());
+        return true;
+    }
+
+    Result<void> OpenKind(TypeId type, uint64 id) noexcept {
+        return kinds.Open(type, FixedId(id));
+    }
+
+    // 등록부 menu를 window의 펼침 메뉴로 채운다(창 메뉴 막대 문맥 — 시험이 줄을 본다).
+    Result<SharedPtr<ui::MenuPanel>> FillMenu(ui::UiWindow& window, StringView menu,
+                                              const editor::MenuFillContext& context) noexcept {
+        Allocator* labels = &env.allocator;
+        SharedPtr<ui::TextShaper> labelShaper = shaper;
+        auto menuContext = SharedPtr<ui::MenuContext>::TryMake(
+            env.allocator, env.allocator, window.App(),
+            ui::MenuLabelFactory::CreateLambda(
+                [labels, labelShaper](const Text& text, const ui::FontStyle& style) noexcept {
+                    return ui::MakeStyledLabel(*labels, labelShaper, text, style);
+                }));
+        if (!menuContext) {
+            return Result<SharedPtr<ui::MenuPanel>>::Failure(menuContext.Error());
+        }
+
+        ui::MenuBuilder builder(menuContext.Value(), nullptr);
+        if (auto filled = menus.Fill(menu, builder, context); !filled) {
+            return Result<SharedPtr<ui::MenuPanel>>::Failure(filled.Error());
+        }
+
+        return builder.MakePanel();
+    }
+
+    // menu의 채운 순서에 name 항목이 kind로 있는지다(묶음 줄은 건너뛴다).
+    bool OutlineHas(StringView menu, StringView name, MenuEntryKind kind,
+                    StringView subMenu = {}) noexcept {
+        Array<MenuOutlineItem> outline(env.allocator);
+        if (!menus.Outline(menu, outline)) {
+            return false;
+        }
+
+        for (const MenuOutlineItem& item : outline) {
+            if (item.kind == MenuOutlineKind::Entry && item.name == name && item.entry == kind &&
+                (subMenu.IsEmpty() || item.subMenu == subMenu)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    AssetEnv env;
+    SessionScene scene;
+    UniquePtr<EditorLevelSession> levels;
+    UniquePtr<ShellAssetEditing> editing;
+    EditorCommands commands;
+    ShellCommandSets sets;
+    MenuRegistry menus;
+    MenuOwnerToken shellOwner;
+    ShellExtensions extensions;
+    AssetKindRegistry kinds;
+    nodegraph_test::TestEnv nodes;
+    nodegraph_test::SeededGraphIdSource ids{nodegraph_test::TestIdSeed, nodegraph_test::Id(0x47E)};
+    GraphBinding binding;
+    ui::NullUiRenderer renderer;
+    ui::VectorImageAtlas icons;
+    ui::UiWindowSet windows;
+    ShellAssetBrowsing browsing;
+    HostBrowsingProvider provider;
+    HostEditorLog editorLog;
+    HostDetailsLog detailsLog;
+    HostOpenLog linkOpens;
+    HostWindowLog windowLog;
+    SharedPtr<ui::TextShaper> shaper;
+    PanelLabelFactory makeLabel;
+    AssetKindToken kindTokens[3];
+    // 창 상태 표시줄 재료다(StrataStyle·진행 소비자 — host보다 오래 산다).
+    EditorNotifications notifications;
+    ShellProgress progress;
+    SharedPtr<ui::StyleRegistry> styleRegistry;
+    SharedPtr<ui::StyleSet> strataStyles;
+    UniquePtr<ShellResources> resources;
+    // 주 독 영역·패널 등록부다(창 서랍 패널 내용 — 확장 등록부가 Detach까지 가리킨다).
+    SharedPtr<ui::DockManager> area;
+    UniquePtr<editor::PanelRegistry> panels;
+    HostPanelLog panelLog;
+    // 거짓이면 host에 서랍 재료(패널 등록부·MainFrame 셋)를 넘기지 않는다(Start 전에 정한다).
+    bool drawerServices = true;
+    // 그래프 편집기 등록의 배치 판이다(RegisterGraphEditor 전에 정한다).
+    uint32 graphLayoutVersion = HostLayoutVersion;
+    // 확장 등록은 host보다 먼저 놓는다(멤버 역순 — host가 마지막 멤버라 먼저 부서진다).
+    ShellExtensionToken detailsToken;
+    ShellExtensionToken editorToken;
+    ShellExtensionToken drawerToken;
+    UniquePtr<ShellAssetEditors> host;
+};
+
+} // namespace
+
+// 등록 검사(세부 2): 빈 타입·공장 없음·이름 규칙 밖·예약 이름·창 크기 0은 InvalidArgument, 같은
+// 타입 AlreadyExists. 이름은 복사한다. 공장이 빈 element면 InvalidArgument이고 release를 부른다.
+// 토큰을 놓으면 알림 뒤 등록이 빠진다.
+TEST(AssetEditorHost_RegisterValidates) {
+    SystemAllocator allocator;
+    ShellExtensions extensions(allocator);
+    HostEditorListener listener(allocator);
+    extensions.SetAssetEditorListener(&listener);
+    HostEditorLog log(allocator);
+    REQUIRE(log.Initialize());
+    constexpr TypeId ProbeType{0x48, 0x1};
+    const auto make = [&log](StringView name, uint32 width = GraphEditorWidth) noexcept {
+        return AssetEditorDesc{.name = name,
+                               .displayName = Invariant("Probe Editor"),
+                               .make = MakeHostEditorFactory(log),
+                               .windowWidth = width,
+                               .windowHeight = GraphEditorHeight};
+    };
+
+    CHECK(HostErrorOf(extensions.RegisterAssetEditor(TypeId{}, make("Probe"))) ==
+          ErrorCode::InvalidArgument);
+    CHECK(HostErrorOf(extensions.RegisterAssetEditor(ProbeType, {.name = "Probe"})) ==
+          ErrorCode::InvalidArgument);
+    CHECK(HostErrorOf(extensions.RegisterAssetEditor(ProbeType, make(""))) ==
+          ErrorCode::InvalidArgument);
+    CHECK(HostErrorOf(extensions.RegisterAssetEditor(ProbeType, make("Bad Name"))) ==
+          ErrorCode::InvalidArgument);
+    CHECK(HostErrorOf(extensions.RegisterAssetEditor(ProbeType, make("Bad.Name"))) ==
+          ErrorCode::InvalidArgument);
+    CHECK(HostErrorOf(extensions.RegisterAssetEditor(
+              ProbeType, make("A1234567890123456789012345678901234567890123456789012"))) ==
+          ErrorCode::InvalidArgument);
+    // 표시 이름이 비면 거부한다(ME1b3 세부 7).
+    CHECK(HostErrorOf(extensions.RegisterAssetEditor(
+              ProbeType, {.name = "Probe", .make = MakeHostEditorFactory(log)})) ==
+          ErrorCode::InvalidArgument);
+    CHECK(HostErrorOf(extensions.RegisterAssetEditor(
+              ProbeType, make(editor::GenericAssetEditorName))) == ErrorCode::InvalidArgument);
+    CHECK(HostErrorOf(extensions.RegisterAssetEditor(ProbeType, make("Probe", 0))) ==
+          ErrorCode::InvalidArgument);
+    CHECK(extensions.AssetEditorName(ProbeType).IsEmpty());
+
+    String name(allocator);
+    REQUIRE(name.TryAssign("Probe64"));
+    auto token = extensions.RegisterAssetEditor(ProbeType, make(name.View()));
+    REQUIRE(token);
+    name.Clear();
+    CHECK(extensions.AssetEditorName(ProbeType) == "Probe64");
+    uint32 width = 0;
+    uint32 height = 0;
+    CHECK(extensions.AssetEditorWindowSize(ProbeType, width, height) && width == GraphEditorWidth &&
+          height == GraphEditorHeight);
+    CHECK(HostErrorOf(extensions.RegisterAssetEditor(ProbeType, make("Other"))) ==
+          ErrorCode::AlreadyExists);
+    // 이름은 타입 사이에서도 하나다(메뉴·배치 파일 열쇠).
+    constexpr TypeId OtherType{0x48, 0x3};
+    CHECK(HostErrorOf(extensions.RegisterAssetEditor(OtherType, make("Probe64"))) ==
+          ErrorCode::AlreadyExists);
+    // 52바이트는 받는다(경계 — 배치 이름 `AssetEditor-<name>`이 64바이트 안).
+    {
+        auto longest = extensions.RegisterAssetEditor(
+            OtherType, make("A123456789012345678901234567890123456789012345678901"));
+        REQUIRE(longest);
+        CHECK(extensions.AssetEditorName(OtherType).ByteCount() == editor::AssetEditorNameMaxBytes);
+        longest.Value().Reset();
+        REQUIRE(listener.types.Size() == 1);
+        listener.types.Clear();
+    }
+
+    CHECK(HostErrorOf(extensions.MakeAssetEditor(TypeId{0x49, 0x1}, {})) == ErrorCode::NotFound);
+
+    // 빈 element는 InvalidArgument이고 공장이 만든 것을 놓는다.
+    constexpr TypeId EmptyType{0x48, 0x2};
+    int emptyReleases = 0;
+    int* releases = &emptyReleases;
+    auto empty = extensions.RegisterAssetEditor(
+        EmptyType,
+        {.name = "Empty",
+         .displayName = Invariant("Empty Editor"),
+         .make = AssetEditorFactory::CreateLambda([releases](const AssetEditorArgs&) noexcept {
+             return Result<AssetEditorContent>::Success(
+                 {.release =
+                      Delegate<void()>::CreateLambda([releases]() noexcept { ++*releases; })});
+         })});
+    REQUIRE(empty);
+    CHECK(HostErrorOf(extensions.MakeAssetEditor(EmptyType, {})) == ErrorCode::InvalidArgument);
+    CHECK(emptyReleases == 1);
+
+    token.Value().Reset();
+    REQUIRE(listener.types.Size() == 1);
+    CHECK(listener.types[0] == ProbeType);
+    CHECK(extensions.AssetEditorName(ProbeType).IsEmpty());
+    empty.Value().Reset();
+    extensions.SetAssetEditorListener(nullptr);
+}
+
+// 여는 순서(ME1b2 세부 1): 종류 open이 있으면 그것, 없으면 정확한 타입의 등록 편집기, 없으면 기본
+// 공장이다. 등록 공장이 실패하면 창이 없고 기본 공장으로 넘어가지 않으며 이 호출이 연 문서를
+// 닫는다.
+TEST(AssetEditorHost_OpensInOrder) {
+    HostBench bench;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+
+    // 종류 open이 있는 에셋은 host가 열지 않는다.
+    REQUIRE(bench.OpenKind(GeneratedType<EditableLinkAsset>::Id(), LinkHostId));
+    CHECK(bench.linkOpens.calls == 1 && host.Count() == 0);
+
+    // 등록 편집기다(편집기 창 크기, 공장 재료).
+    REQUIRE(bench.OpenKind(GeneratedType<EditableGraphAsset>::Id(), GraphHostId));
+    CHECK(host.Count() == 1);
+    CHECK(host.FindEditorName(FixedId(GraphHostId)) == GraphEditorName);
+    CHECK(bench.editorLog.calls == 1 && bench.detailsLog.calls == 0);
+    CHECK(bench.editorLog.mainMenu.View() == GraphMainMenu);
+    CHECK(bench.editorLog.toolBar.View() == GraphToolBar);
+    REQUIRE(bench.editorLog.window != nullptr);
+    CHECK(bench.editorLog.window->Asset() == FixedId(GraphHostId));
+    CHECK(bench.editorLog.hadGraphs && bench.editorLog.hadBindings);
+    CHECK(bench.windowLog.width == GraphEditorWidth && bench.windowLog.height == GraphEditorHeight);
+
+    // 등록이 없는 타입은 기본 공장이다.
+    REQUIRE(bench.OpenKind(GeneratedType<asset_fixture::EditableAsset>::Id(), PlainHostId));
+    CHECK(host.Count() == 2);
+    CHECK(host.FindEditorName(FixedId(PlainHostId)) == editor::GenericAssetEditorName);
+    CHECK(bench.detailsLog.calls == 1);
+    CHECK(bench.windowLog.width == editor::GenericAssetEditorWidth &&
+          bench.windowLog.height == editor::GenericAssetEditorHeight);
+
+    // 공장 실패: 창 없음, 기본 공장으로 넘어가지 않음, 문서 닫음.
+    REQUIRE(host.Close(FixedId(GraphHostId)));
+    REQUIRE(bench.windows.Step());
+    CHECK(host.Count() == 1);
+    bench.editorLog.fail = ErrorCode::DependencyFailed;
+    const int made = bench.windowLog.made;
+    auto failed = bench.OpenKind(GeneratedType<EditableGraphAsset>::Id(), GraphHostId);
+    REQUIRE(!failed);
+    CHECK(failed.Error() == ErrorCode::DependencyFailed);
+    CHECK(host.Count() == 1 && bench.windowLog.made == made && bench.detailsLog.calls == 1);
+    CHECK(bench.editing->Editing().FindDocument(FixedId(GraphHostId)) == nullptr);
+}
+
+// 같은 에셋을 다시 열면 같은 창이다. 패키지가 dirty가 되면 Tick이 제목 끝에 "*"를 단다.
+TEST(AssetEditorHost_ReopenAndTitle) {
+    HostBench bench;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    REQUIRE(host.Open(FixedId(PlainHostId)));
+    ui::UiWindow* window = host.FindWindow(FixedId(PlainHostId));
+    REQUIRE(window != nullptr);
+    CHECK(host.FindTitle(FixedId(PlainHostId)) == PlainHostName);
+    REQUIRE(host.Open(FixedId(PlainHostId)));
+    CHECK(host.Count() == 1 && host.FindWindow(FixedId(PlainHostId)) == window);
+    CHECK(bench.detailsLog.calls == 1);
+
+    REQUIRE(bench.scene.session.Packages().MarkDirty(FixedId(PlainHostId)));
+    host.Tick();
+    CHECK(host.FindTitle(FixedId(PlainHostId)) == "Plain*");
+}
+
+// 메뉴(세부 5·6): 편집기 막대가 공통 막대를 부모로 두고 하위 메뉴 여섯이 자기 하위 메뉴를
+// 가리킨다. 공통 항목(Save·Undo·Redo·Find in Asset Browser)이 물려지고, Window는 주 창 Window를
+// 물려받는다. 창 메뉴 막대는 여섯 메뉴이고 채우기 문맥에 창 메뉴 문맥과 공장 명령 목록이 있다.
+TEST(AssetEditorHost_MenusAndParents) {
+    HostBench bench;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    REQUIRE(host.Open(FixedId(GraphHostId)));
+    REQUIRE(host.Open(FixedId(PlainHostId)));
+    CHECK(host.EditorMenuCount() == 2);
+    CHECK(host.FindMainMenu(FixedId(GraphHostId)) == GraphMainMenu);
+    CHECK(host.FindMainMenu(FixedId(PlainHostId)) == GenericMainMenu);
+    CHECK(bench.menus.IsRegistered(editor::AssetEditorMainMenuName));
+    CHECK(bench.menus.IsRegistered(GraphMainMenu));
+    CHECK(bench.menus.IsRegistered(GenericMainMenu));
+
+    // 편집기 막대 항목은 자기 하위 메뉴를 가리킨다(같은 이름이 부모 항목을 대신한다).
+    CHECK(bench.OutlineHas(GraphMainMenu, editor::AssetEditorFileEntry, MenuEntryKind::SubMenu,
+                           "AssetEditor.GraphProbe.MainMenu.File"));
+    CHECK(bench.OutlineHas(GraphMainMenu, editor::AssetEditorHelpEntry, MenuEntryKind::SubMenu,
+                           "AssetEditor.GraphProbe.MainMenu.Help"));
+    CHECK(bench.OutlineHas("AssetEditor.GraphProbe.MainMenu.File", "Save", MenuEntryKind::Command));
+    CHECK(bench.OutlineHas("AssetEditor.GraphProbe.MainMenu.Edit", "Undo", MenuEntryKind::Command));
+    CHECK(bench.OutlineHas("AssetEditor.GraphProbe.MainMenu.Edit", "Redo", MenuEntryKind::Command));
+    CHECK(bench.OutlineHas("AssetEditor.GraphProbe.MainMenu.Asset", "FindInAssetBrowser",
+                           MenuEntryKind::Command));
+    CHECK(bench.OutlineHas("AssetEditor.GraphProbe.MainMenu.Window", "HostPanel",
+                           MenuEntryKind::Action));
+    CHECK(bench.OutlineHas("AssetEditor.GenericAssetEditor.MainMenu.File", "Save",
+                           MenuEntryKind::Command));
+
+    // 창 메뉴 막대와 채우기 문맥이다.
+    editor::ShellMenuBar* bar = host.FindMenuBar(FixedId(GraphHostId));
+    REQUIRE(bar != nullptr && bar->Current() != nullptr);
+    CHECK(bar->Current()->MenuCount() == AssetEditorBarMenus);
+    const AssetEditorMenuContext* context = bar->FillContext().Find<AssetEditorMenuContext>();
+    REQUIRE(context != nullptr);
+    CHECK(context->asset == FixedId(GraphHostId));
+    CHECK(context->window == bench.editorLog.window);
+    auto editorCommands = bench.editorLog.commands.Lock();
+    REQUIRE(editorCommands);
+    CHECK(context->commands == editorCommands.Get());
+    CHECK(bar->FillContext().FindCommands(HostProbeCommand) == editorCommands.Get());
+    CHECK(bar->FillContext().FindCommands(editor::AssetEditorSaveCommand) != nullptr);
+    CHECK(bar->FillContext().FindCommands(editor::GenericUndoCommand) != nullptr);
+
+    // 공장 명령 목록은 창에 붙는다(실행된다).
+    CHECK(editorCommands->Execute(HostProbeCommand) && bench.editorLog.probes == 1);
+}
+
+// Find in Asset Browser(세부 8 — 26장 26.5절 7): 명령 글 "Browse to Asset"·Ctrl+B, 창 목록 실행과
+// 단축키가 주 찾아가기로 그 에셋을 보인다.
+TEST(AssetEditorHost_FindInAssetBrowser) {
+    HostBench bench;
+    REQUIRE(bench.Start());
+    const ui::CommandInfo* info =
+        bench.sets.AssetEditor().Find(editor::AssetEditorFindInAssetBrowserCommand);
+    REQUIRE(info != nullptr);
+    CHECK(info->label.SourcePattern() == "Browse to Asset");
+    CHECK(info->defaults.primary == editor::FindInAssetBrowserChord);
+
+    ShellAssetEditors& host = *bench.host;
+    REQUIRE(host.Open(FixedId(PlainHostId)));
+    editor::ShellMenuBar* bar = host.FindMenuBar(FixedId(PlainHostId));
+    REQUIRE(bar != nullptr);
+    const ui::CommandList* list =
+        bar->FillContext().FindCommands(editor::AssetEditorFindInAssetBrowserCommand);
+    REQUIRE(list != nullptr);
+    CHECK(list->IsEnabled(editor::AssetEditorFindInAssetBrowserCommand));
+    CHECK(list->Execute(editor::AssetEditorFindInAssetBrowserCommand));
+    REQUIRE(bench.provider.shown.Size() == 1);
+    CHECK(bench.provider.shown[0] == FixedId(PlainHostId));
+    CHECK(list->Process(editor::FindInAssetBrowserChord, false));
+    CHECK(bench.provider.shown.Size() == 2);
+
+    // 등록부 채우기(세부 7): 메뉴 글은 항목 label("Find in Asset Browser...")이고 단축키는 명령
+    // 그대로다.
+    ui::UiWindow* window = host.FindWindow(FixedId(PlainHostId));
+    REQUIRE(window != nullptr);
+    Allocator* labels = &bench.env.allocator;
+    SharedPtr<ui::TextShaper> labelShaper = bench.shaper;
+    auto menuContext = SharedPtr<ui::MenuContext>::TryMake(
+        bench.env.allocator, bench.env.allocator, window->App(),
+        ui::MenuLabelFactory::CreateLambda(
+            [labels, labelShaper](const Text& text, const ui::FontStyle& style) noexcept {
+                return ui::MakeStyledLabel(*labels, labelShaper, text, style);
+            }));
+    REQUIRE(menuContext);
+    ui::MenuBuilder builder(menuContext.Value(), nullptr);
+    REQUIRE(bench.menus.Fill("AssetEditor.GenericAssetEditor.MainMenu.Asset", builder,
+                             bar->FillContext()));
+    auto panel = builder.MakePanel();
+    REQUIRE(panel && panel.Value()->ChildCount() == 1);
+    auto* row = ui::ElementCast<ui::MenuRow>(panel.Value()->ChildAt(0));
+    REQUIRE(row != nullptr && row->ChildCount() == 2);
+    CHECK(ui::StaticElementCast<ui::TextLabel>(row->ChildAt(0))->GetText() ==
+          "Find in Asset Browser...");
+    CHECK(ui::StaticElementCast<ui::TextLabel>(row->ChildAt(1))->GetText() == "Ctrl+B");
+    row->Invoke();
+    CHECK(bench.provider.shown.Size() == 3);
+
+    // 창이 닫히는 중이면 꺼진다.
+    REQUIRE(host.Close(FixedId(PlainHostId)));
+    CHECK(!list->IsEnabled(editor::AssetEditorFindInAssetBrowserCommand));
+}
+
+// 편집기 등록을 놓으면(세부 2): 그 창의 내용을 놓고 문서를 닫고 다음 Step에 창이 닫힌다. 패키지는
+// dirty로 남는다. 창이 다 빠진 뒤 Tick이 편집기 메뉴를 놓는다. 창을 먼저 닫고 등록을 놓아도 패키지
+// dirty는 그대로다.
+TEST(AssetEditorHost_ReleasingEditorClosesWindows) {
+    HostBench bench;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    REQUIRE(host.Open(FixedId(GraphHostId)));
+    REQUIRE(host.Open(FixedId(PlainHostId)));
+    EditorPackageSet& set = bench.scene.session.Packages();
+    REQUIRE(set.MarkDirty(FixedId(GraphHostId)));
+
+    bench.editorToken.Reset();
+    CHECK(bench.editorLog.releases == 1);
+    CHECK(host.FindWindow(FixedId(GraphHostId)) == nullptr);
+    CHECK(bench.editing->Editing().FindDocument(FixedId(GraphHostId)) == nullptr);
+    CHECK(host.FindWindow(FixedId(PlainHostId)) != nullptr);
+    // 창이 아직 있으면 Tick이 편집기 메뉴를 놓지 않는다(열린 막대가 사라진 메뉴로 짓지 않게).
+    host.Tick();
+    CHECK(bench.menus.IsRegistered(GraphMainMenu));
+    CHECK(host.EditorMenuCount() == 2);
+    REQUIRE(bench.windows.Step());
+    CHECK(host.Count() == 1);
+    CHECK(set.Find(FixedId(GraphHostId)) != nullptr && set.Find(FixedId(GraphHostId))->dirty);
+    host.Tick();
+    CHECK(host.EditorMenuCount() == 1);
+    CHECK(!bench.menus.IsRegistered(GraphMainMenu));
+    CHECK(bench.menus.IsRegistered(GenericMainMenu));
+
+    // 창을 먼저 닫고 등록을 놓는다.
+    REQUIRE(bench.RegisterGraphEditor());
+    REQUIRE(host.Open(FixedId(GraphHostId)));
+    CHECK(host.FindEditorName(FixedId(GraphHostId)) == GraphEditorName);
+    REQUIRE(host.Close(FixedId(GraphHostId)));
+    REQUIRE(bench.windows.Step());
+    CHECK(bench.editorLog.releases == 2);
+    bench.editorToken.Reset();
+    CHECK(bench.editorLog.releases == 2);
+    host.Tick();
+    CHECK(set.Find(FixedId(GraphHostId))->dirty);
+    CHECK(!bench.menus.IsRegistered(GraphMainMenu));
+}
+
+// 닫기 경로(MaterialEditor 5.6절): 창을 닫으면 문서를 닫기 전에 그 문서의 열린 그래프 bracket이
+// 취소된다.
+TEST(AssetEditorHost_CloseCancelsGraphInteraction) {
+    HostBench bench;
+    bench.editorLog.beginInteraction = true;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    REQUIRE(host.Open(FixedId(GraphHostId)));
+    REQUIRE(bench.editorLog.interactionBegun);
+    REQUIRE(bench.editing->GraphCommandsOf() != nullptr);
+    CHECK(bench.editing->GraphCommandsOf()->InteractionOpen());
+
+    REQUIRE(host.Close(FixedId(GraphHostId)));
+    REQUIRE(bench.windows.Step());
+    CHECK(host.Count() == 0);
+    CHECK(!bench.editing->GraphCommandsOf()->InteractionOpen());
+    CHECK(bench.editing->Editing().FindDocument(FixedId(GraphHostId)) == nullptr);
+}
+
+// 기본 공장 창(세부 3): 세부 공장 내용이고 창 명령 목록·독 영역이 없으며 480×640이다. 세부 공장
+// 등록을 놓으면 그 창만 닫힌다.
+TEST(AssetEditorHost_GenericEditorWindow) {
+    HostBench bench;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    REQUIRE(host.Open(FixedId(PlainHostId)));
+    REQUIRE(host.Open(FixedId(GraphHostId)));
+    CHECK(host.FindContent(FixedId(PlainHostId)) != nullptr);
+    editor::ShellMenuBar* bar = host.FindMenuBar(FixedId(PlainHostId));
+    REQUIRE(bar != nullptr);
+    const AssetEditorMenuContext* context = bar->FillContext().Find<AssetEditorMenuContext>();
+    REQUIRE(context != nullptr);
+    CHECK(context->commands == nullptr && context->docks == nullptr);
+
+    bench.detailsToken.Reset();
+    CHECK(bench.detailsLog.releases == 1);
+    CHECK(host.FindWindow(FixedId(PlainHostId)) == nullptr);
+    CHECK(host.FindWindow(FixedId(GraphHostId)) != nullptr);
+    REQUIRE(bench.windows.Step());
+    CHECK(host.Count() == 1);
+}
+
+// 툴바(ME1b2b 세부 1·3): 공통 툴바 CommonActions는 Save·Browse이고(편집기 묶음 앞 구분선은 묶음
+// 구분선) 편집기 툴바가 부모로 물려받는다. 창 툴바는 그 순서로 지어지고 Browse 글은 바꾼 글, 명령은
+// 창 목록에서 실행된다. 편집기 툴바에 항목을 더하면 다음 프레임에 다시 짓는다.
+TEST(AssetEditorHost_ToolBarCommonActions) {
+    HostBench bench;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    CHECK(bench.OutlineHas(editor::AssetEditorDefaultToolBarName, "Save", MenuEntryKind::Command));
+    CHECK(
+        bench.OutlineHas(editor::AssetEditorDefaultToolBarName, "Browse", MenuEntryKind::Command));
+    REQUIRE(host.Open(FixedId(GraphHostId)));
+    CHECK(bench.OutlineHas(GraphToolBar, "Save", MenuEntryKind::Command));
+    CHECK(bench.OutlineHas(GraphToolBar, "Browse", MenuEntryKind::Command));
+
+    editor::ShellMenuToolBar* toolBar = host.FindToolBar(FixedId(GraphHostId));
+    REQUIRE(toolBar != nullptr && toolBar->Current() != nullptr);
+    const ui::ToolBar& row = *toolBar->Current();
+    REQUIRE(row.BlockCount() == AssetEditorToolBarBlocks);
+    CHECK(row.BlockAt(0)->command == editor::AssetEditorSaveCommand);
+    CHECK(row.BlockAt(0)->icon == ui::icons::Save);
+    CHECK(row.BlockAt(1)->command == editor::AssetEditorFindInAssetBrowserCommand);
+    CHECK(row.BlockAt(1)->label.SourcePattern() == "Browse");
+    CHECK(row.BlockAt(1)->icon == ui::icons::BrowseContent);
+    CHECK(toolBar->FillContext().Find<AssetEditorMenuContext>() != nullptr);
+    row.BlockAt(1)->execute.Execute();
+    REQUIRE(bench.provider.shown.Size() == 1);
+    CHECK(bench.provider.shown[0] == FixedId(GraphHostId));
+
+    // 편집기 묶음은 공통 묶음 뒤에 구분선 하나를 두고 온다(다음 프레임 다시 짓기).
+    auto owner = bench.menus.CreateOwner("HostEditorModule");
+    REQUIRE(owner);
+    REQUIRE(bench.menus.AddEntry(owner.Value(), GraphToolBar, "HostEditorActions",
+                                 {.kind = MenuEntryKind::Command,
+                                  .name = "Probe",
+                                  .label = Invariant("Probe"),
+                                  .action = {.icon = ui::icons::Save},
+                                  .command = HostProbeCommand}));
+    CHECK(toolBar->IsRebuildPending());
+    REQUIRE(bench.windows.Step());
+    REQUIRE(toolBar->Current() != nullptr);
+    CHECK(!toolBar->IsRebuildPending());
+    const ui::ToolBar& rebuilt = *toolBar->Current();
+    REQUIRE(rebuilt.BlockCount() == AssetEditorToolBarBlocks + 2);
+    CHECK(rebuilt.BlockAt(AssetEditorToolBarBlocks)->kind == ui::ToolBarBlockKind::Separator);
+    CHECK(rebuilt.BlockAt(AssetEditorToolBarBlocks + 1)->command == HostProbeCommand);
+    owner.Value().Reset();
+}
+
+// 창마다 서랍(ME1b3a 세부 2·3·4): 창 서랍 줄에 확장 서랍(Content Drawer)과 Output Log가 상태 글
+// 앞에 있고, 그 창의 Ctrl+Space·Alt+~가 그 창 서랍만 연다. 에셋 창은 찾아가기 대체를 바꾸지 않는다.
+// 창을 닫으면 확장 서랍 자리가 빠지고 서랍 내용을 놓으며, 확장을 풀면 남은 창 서랍에서도 빠진다.
+TEST(AssetEditorHost_WindowDrawers) {
+    HostBench bench;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    // 주 창 몫의 대체 보이기다(에셋 창이 바꾸지 않는다).
+    int fallbacks = 0;
+    int* counted = &fallbacks;
+    bench.browsing.SetFallbackRevealer(
+        editor::ShellAssetBrowsing::FallbackRevealer::CreateLambda([counted]() noexcept {
+            ++*counted;
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }));
+    CHECK(bench.extensions.DrawerHostCount() == 0);
+    REQUIRE(host.Open(FixedId(GraphHostId)));
+    HostFakeWindow* graphWindow = bench.windowLog.last;
+    REQUIRE(host.Open(FixedId(PlainHostId)));
+    editor::ShellDrawers* graph = host.FindDrawers(FixedId(GraphHostId));
+    editor::ShellDrawers* plain = host.FindDrawers(FixedId(PlainHostId));
+    REQUIRE(graphWindow != nullptr && graph != nullptr && plain != nullptr);
+    CHECK(graph->Bar().DrawerCount() == 2 && plain->Bar().DrawerCount() == 2);
+    CHECK(graph->Bar().FindButton(HostContentDrawerId) != nullptr);
+    CHECK(graph->Bar().FindButton(editor::OutputLogDrawerId) != nullptr);
+    CHECK(graph->AssetsDrawer() == HostContentDrawerId);
+    CHECK(bench.extensions.DrawerHostCount() == 2);
+
+    // 상태 표시줄 서랍 줄은 상태 글 앞이다(배치 뒤 왼쪽 끝을 비교한다).
+    const editor::ShellStatusBar* status = host.FindStatusBar(FixedId(GraphHostId));
+    REQUIRE(status != nullptr && status->statusText != nullptr);
+    CHECK(graph->Bar().IsWithin(*status->root));
+    REQUIRE(bench.windows.Step());
+    auto barBounds = graph->Bar().GetGeometry().WindowBounds();
+    auto textBounds = status->statusText->GetGeometry().WindowBounds();
+    REQUIRE(barBounds && textBounds);
+    CHECK(barBounds.Value().max.x <= textBounds.Value().min.x);
+
+    // 그 창 단축키가 그 창 서랍만 연다(Ctrl+Space Content Drawer, Alt+~ Output Log).
+    graphWindow->focused = true;
+    REQUIRE(graphWindow->PressChord(input::Key::LeftControl, input::Key::Space));
+    REQUIRE(bench.windows.Step());
+    CHECK(graphWindow->pushed);
+    CHECK(graph->Bar().IsOpen(HostContentDrawerId));
+    CHECK(plain->Bar().OpenedId().IsEmpty());
+    CHECK(bench.panelLog.made == 1);
+    REQUIRE(graphWindow->PressChord(input::Key::LeftAlt, input::Key::Grave));
+    REQUIRE(bench.windows.Step());
+    CHECK(graph->Bar().IsOpen(editor::OutputLogDrawerId));
+    CHECK(plain->Bar().OpenedId().IsEmpty());
+    CHECK(bench.panelLog.made == 2);
+
+    // 창을 닫으면 그 자리가 빠지고 서랍 내용을 놓는다(확장을 풀어도 닫힌 창 자리를 부르지 않는다).
+    WeakPtr<ui::Element> content(graph->PanelContent(HostContentDrawerId));
+    REQUIRE(content.Lock());
+    REQUIRE(host.Close(FixedId(GraphHostId)));
+    REQUIRE(bench.windows.Step());
+    CHECK(host.FindDrawers(FixedId(GraphHostId)) == nullptr);
+    CHECK(bench.extensions.DrawerHostCount() == 1);
+    CHECK(!content.Lock());
+    bench.drawerToken.Reset();
+    CHECK(plain->Bar().DrawerCount() == 1);
+    CHECK(plain->AssetsDrawer().IsEmpty());
+
+    // 찾아가기 대체는 주 창 것 그대로다(브라우저가 없으면 그것을 부른다).
+    REQUIRE(host.Close(FixedId(PlainHostId)));
+    REQUIRE(bench.windows.Step());
+    bench.browsing.RemoveProvider(bench.provider);
+    CHECK(!bench.browsing.ShowAsset(FixedId(PlainHostId)));
+    CHECK(fallbacks == 1);
+    bench.browsing.SetFallbackRevealer({});
+}
+
+// 서랍 재료(ME1b3a 세부 5): 패널 등록부·MainFrame 셋이 둘 다 없으면 서랍 줄 없이 열고(자리도 붙지
+// 않는다), 하나만 있으면 Attach가 InvalidArgument다.
+TEST(AssetEditorHost_WindowWithoutDrawers) {
+    HostBench bench;
+    bench.drawerServices = false;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    REQUIRE(host.Open(FixedId(PlainHostId)));
+    CHECK(host.FindDrawers(FixedId(PlainHostId)) == nullptr);
+    CHECK(bench.extensions.DrawerHostCount() == 0);
+    const editor::ShellStatusBar* status = host.FindStatusBar(FixedId(PlainHostId));
+    CHECK(status != nullptr && status->statusText != nullptr);
+
+    ShellAssetEditors other(bench.env.allocator, *bench.editing, bench.extensions, bench.menus,
+                            bench.makeLabel, bench.sets.Generic(), bench.sets.AssetEditor(),
+                            bench.commands.Bindings(), bench.shaper, &bench.browsing, true);
+    ui::UiWindow* primary = bench.windows.Primary();
+    REQUIRE(primary != nullptr);
+    CHECK(HostErrorOf(other.Attach(bench.windows, *primary, {}, bench.kinds,
+                                   {.resources = bench.resources.Get(),
+                                    .panels = bench.panels.Get()})) == ErrorCode::InvalidArgument);
+}
+
+// 셸 끝 순서(ME1b3a 세부 1·4): 확장 Detach가 host Detach보다 먼저다 — 창 서랍에서 확장 서랍이
+// 빠지고 자리 목록이 비며, 그 뒤 host Detach가 창을 닫는다.
+TEST(AssetEditorHost_ExtensionsDetachFirst) {
+    HostBench bench;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    REQUIRE(host.Open(FixedId(GraphHostId)));
+    editor::ShellDrawers* drawers = host.FindDrawers(FixedId(GraphHostId));
+    REQUIRE(drawers != nullptr && drawers->Bar().DrawerCount() == 2);
+    bench.extensions.Detach();
+    CHECK(drawers->Bar().DrawerCount() == 1 && drawers->AssetsDrawer().IsEmpty());
+    CHECK(bench.extensions.DrawerHostCount() == 0);
+    host.Detach();
+    CHECK(host.Count() == 0);
+}
+
+// Window 탭 목록(ME1b3 세부 7·8): 등록 편집기 창 Window 메뉴 맨 앞 묶음은 머리글이 표시 이름이고
+// listed 탭만 항목이다. 닫은 탭은 그 항목으로 다시 열린다. 기본 공장 창은 탭 묶음이 없다.
+TEST(AssetEditorHost_WindowTabs) {
+    HostBench bench;
+    bench.editorLog.withDocks = true;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    REQUIRE(host.Open(FixedId(GraphHostId)));
+    REQUIRE(host.Open(FixedId(PlainHostId)));
+    ui::UiWindow* window = host.FindWindow(FixedId(GraphHostId));
+    editor::ShellMenuBar* bar = host.FindMenuBar(FixedId(GraphHostId));
+    auto docks = bench.editorLog.docks.Lock();
+    REQUIRE(window != nullptr && bar != nullptr && docks);
+    const AssetEditorMenuContext* context = bar->FillContext().Find<AssetEditorMenuContext>();
+    REQUIRE(context != nullptr && context->displayName != nullptr);
+    CHECK(context->displayName->SourcePattern() == "Graph Probe Editor");
+
+    auto panel =
+        bench.FillMenu(*window, "AssetEditor.GraphProbe.MainMenu.Window", bar->FillContext());
+    REQUIRE(panel);
+    Array<String> texts(bench.env.allocator);
+    REQUIRE(HostLabelTexts(*panel.Value(), bench.env.allocator, texts));
+    REQUIRE(texts.Size() >= 3);
+    // 탭 묶음이 맨 앞이고 그 뒤에 주 창 Window 항목이 온다.
+    // 묶음 머리글은 대문자로 보인다(MenuBuilder 머리글 ToUpper — 셰이핑한 글).
+    CHECK(texts[0].View() == "GRAPH PROBE EDITOR");
+    CHECK(texts[1].View() == "Probe A" && texts[2].View() == "Probe B");
+    CHECK(!HostTextsHave(texts, "Probe Hidden"));
+    CHECK(HostTextsHave(texts, "Host Panel"));
+
+    // 닫은 탭을 항목으로 다시 연다.
+    REQUIRE(docks->CloseTab(HostTabB));
+    REQUIRE(!docks->IsOpen(HostTabB));
+    ui::MenuRow* reopen = nullptr;
+    for (usize at = 0; at < panel.Value()->ChildCount(); ++at) {
+        auto* row = ui::ElementCast<ui::MenuRow>(panel.Value()->ChildAt(at));
+        auto* label = row != nullptr && row->ChildCount() > 0
+                          ? ui::ElementCast<ui::TextLabel>(row->ChildAt(0))
+                          : nullptr;
+        if (label != nullptr && label->GetText() == "Probe B") {
+            reopen = row;
+        }
+    }
+
+    REQUIRE(reopen != nullptr);
+    reopen->Invoke();
+    CHECK(docks->IsOpen(HostTabB));
+
+    // 기본 공장 창은 탭 묶음이 없다.
+    ui::UiWindow* plainWindow = host.FindWindow(FixedId(PlainHostId));
+    editor::ShellMenuBar* plainBar = host.FindMenuBar(FixedId(PlainHostId));
+    REQUIRE(plainWindow != nullptr && plainBar != nullptr);
+    const AssetEditorMenuContext* plainContext =
+        plainBar->FillContext().Find<AssetEditorMenuContext>();
+    REQUIRE(plainContext != nullptr);
+    CHECK(plainContext->displayName == nullptr && plainContext->docks == nullptr);
+    auto plainPanel = bench.FillMenu(*plainWindow, "AssetEditor.GenericAssetEditor.MainMenu.Window",
+                                     plainBar->FillContext());
+    REQUIRE(plainPanel);
+    Array<String> plainTexts(bench.env.allocator);
+    REQUIRE(HostLabelTexts(*plainPanel.Value(), bench.env.allocator, plainTexts));
+    CHECK(!HostTextsHave(plainTexts, "Probe A"));
+    REQUIRE(!plainTexts.IsEmpty());
+    CHECK(plainTexts[0].View() == "Host Panel");
+}
+
+namespace {
+
+// 배치 로그를 센다(EditorFramework 범주 — 판 다름 Info·저장 실패 Warning·Error).
+class HostLayoutSink final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        if (event.category != "EditorFramework") {
+            return Result<void>::Success();
+        }
+
+        if (event.level == LogLevel::Info &&
+            event.messageTemplate.Contains("has another layout version")) {
+            ++versionInfos;
+        }
+
+        if (event.level == LogLevel::Warning &&
+            event.messageTemplate.Contains("layout could not be saved")) {
+            ++saveWarnings;
+        }
+
+        if (event.level == LogLevel::Error) {
+            ++errors;
+        }
+
+        return Result<void>::Success();
+    }
+
+    uint32 versionInfos = 0;
+    uint32 saveWarnings = 0;
+    uint32 errors = 0;
+};
+
+// 시험 범위에 설치할 로그 체계와 그 sink다(Manual — Pump로 보낸다).
+struct HostLayoutLog {
+    explicit HostLayoutLog(Allocator& allocator) noexcept : system(allocator, MakeConfig()) {
+    }
+
+    static LogSystemConfig MakeConfig() noexcept {
+        LogSystemConfig config;
+        config.mode = LogMode::Manual;
+        config.globalMinimum = LogLevel::Trace;
+        return config;
+    }
+
+    bool Start() noexcept {
+        return system.AddSink(sink) && system.Start();
+    }
+
+    HostLayoutSink sink;
+    LogSystem system;
+};
+
+// 시험 편집기 배치 폴더와 그래프 편집기 배치 파일 경로를 짓는다.
+bool HostLayoutPaths(HostBench& bench, String& directory, String& file) noexcept {
+    return directory.TryAssign(bench.scene.project.Root()) && directory.TryAppend("/Layouts") &&
+           file.TryAssign(directory.View()) && file.TryAppend("/AssetEditor-GraphProbe.json");
+}
+
+} // namespace
+
+// 배치(ME1b3 세부 9): 켜지 않으면 파일이 없다. 켜면 창을 닫을 때·편집기 등록을 놓을 때 저장하고
+// 열 때 복원한다(없으면 공장 기본 배치). 판을 올린 등록은 저장 배치를 버린다(기본 배치).
+TEST(AssetEditorHost_Layouts) {
+    HostBench bench;
+    bench.editorLog.withDocks = true;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    String directory(bench.env.allocator);
+    String file(bench.env.allocator);
+    REQUIRE(HostLayoutPaths(bench, directory, file));
+
+    // 켜지 않으면 저장하지 않는다.
+    CHECK(!host.HasLayoutFiles());
+    REQUIRE(host.Open(FixedId(GraphHostId)));
+    REQUIRE(host.Close(FixedId(GraphHostId)));
+    REQUIRE(bench.windows.Step());
+    CHECK(!HostPathExists(file.View()));
+
+    CHECK(HostErrorOf(host.EnableLayoutFiles({})) == ErrorCode::InvalidArgument);
+    REQUIRE(host.EnableLayoutFiles(directory.View()));
+    CHECK(HostErrorOf(host.EnableLayoutFiles(directory.View())) == ErrorCode::AlreadyExists);
+
+    // 저장 파일이 없으면 공장 기본 배치(A·B 열림)다. 닫을 때 저장한다.
+    REQUIRE(host.Open(FixedId(GraphHostId)));
+    auto docks = bench.editorLog.docks.Lock();
+    REQUIRE(docks && docks->IsOpen(HostTabA) && docks->IsOpen(HostTabB));
+    REQUIRE(docks->CloseTab(HostTabB));
+    docks.Reset();
+    REQUIRE(host.Close(FixedId(GraphHostId)));
+    REQUIRE(bench.windows.Step());
+    CHECK(HostPathExists(file.View()));
+
+    // 다시 열면 저장 배치(B 닫힘)다. 편집기 등록을 놓을 때도 저장한다(B 다시 엶).
+    REQUIRE(host.Open(FixedId(GraphHostId)));
+    docks = bench.editorLog.docks.Lock();
+    REQUIRE(docks);
+    CHECK(docks->IsOpen(HostTabA) && !docks->IsOpen(HostTabB));
+    REQUIRE(docks->OpenTab(HostTabB));
+    docks.Reset();
+    bench.editorToken.Reset();
+    REQUIRE(bench.windows.Step());
+    host.Tick();
+    REQUIRE(bench.RegisterGraphEditor());
+    REQUIRE(host.Open(FixedId(GraphHostId)));
+    docks = bench.editorLog.docks.Lock();
+    REQUIRE(docks);
+    CHECK(docks->IsOpen(HostTabB));
+    REQUIRE(docks->CloseTab(HostTabB));
+    docks.Reset();
+    REQUIRE(host.Close(FixedId(GraphHostId)));
+    REQUIRE(bench.windows.Step());
+
+    // 판을 올린 등록은 저장 배치(B 닫힘)를 버리고 기본 배치다(Info 한 줄 — LayoutFile).
+    bench.editorToken.Reset();
+    host.Tick();
+    bench.graphLayoutVersion = HostLayoutVersion + 1;
+    REQUIRE(bench.RegisterGraphEditor());
+    HostLayoutLog log(bench.env.allocator);
+    REQUIRE(log.Start());
+    {
+        LogInstallScope installed(log.system);
+        REQUIRE(host.Open(FixedId(GraphHostId)));
+        (void)log.system.Pump();
+    }
+
+    CHECK(log.sink.versionInfos == 1);
+    docks = bench.editorLog.docks.Lock();
+    REQUIRE(docks);
+    CHECK(docks->IsOpen(HostTabB));
+}
+
+// 배치(ME1b3 세부 9): 셸 끝(host Detach)에도 저장한다.
+TEST(AssetEditorHost_LayoutsShellEnd) {
+    HostBench bench;
+    bench.editorLog.withDocks = true;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    String directory(bench.env.allocator);
+    String file(bench.env.allocator);
+    REQUIRE(HostLayoutPaths(bench, directory, file));
+    REQUIRE(host.EnableLayoutFiles(directory.View()));
+
+    // 셸 끝 저장: 닫은 탭 B가 저장 배치에 남는다(새 독 영역으로 읽어 본다).
+    REQUIRE(host.Open(FixedId(GraphHostId)));
+    auto docks = bench.editorLog.docks.Lock();
+    REQUIRE(docks);
+    REQUIRE(docks->CloseTab(HostTabB));
+    docks.Reset();
+    host.Detach();
+    REQUIRE(HostPathExists(file.View()));
+    auto fresh = MakeHostDocks(bench.env.allocator);
+    REQUIRE(fresh);
+    editor::LayoutFile reader(bench.env.allocator, directory.View(), "AssetEditor-GraphProbe",
+                              HostLayoutVersion);
+    auto restored = reader.Restore(*fresh.Value());
+    REQUIRE(restored);
+    CHECK(restored.Value() == editor::LayoutRestoreState::Restored);
+    CHECK(fresh.Value()->IsOpen(HostTabA) && !fresh.Value()->IsOpen(HostTabB));
+}
+
+// 읽지 못한 배치 파일(그 이름의 폴더)은 덮어쓰지 않고 창은 공장 기본 배치로 연다.
+TEST(AssetEditorHost_LayoutUnreadableKept) {
+    HostBench bench;
+    bench.editorLog.withDocks = true;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    String directory(bench.env.allocator);
+    String file(bench.env.allocator);
+    REQUIRE(HostLayoutPaths(bench, directory, file));
+    REQUIRE(platform::MakeDirectoryTree(platform::PhysicalFileSystem(), file.View().Data(),
+                                        file.View().ByteCount()));
+    REQUIRE(host.EnableLayoutFiles(directory.View()));
+    // 읽기 실패 Error는 복원 때 한 번이고, 닫을 때 저장을 시도하지 않는다(저장 Warning·Error 없음).
+    HostLayoutLog log(bench.env.allocator);
+    REQUIRE(log.Start());
+    {
+        LogInstallScope installed(log.system);
+        REQUIRE(host.Open(FixedId(GraphHostId)));
+        auto docks = bench.editorLog.docks.Lock();
+        REQUIRE(docks);
+        CHECK(docks->IsOpen(HostTabA) && docks->IsOpen(HostTabB));
+        REQUIRE(docks->CloseTab(HostTabB));
+        docks.Reset();
+        REQUIRE(host.Close(FixedId(GraphHostId)));
+        REQUIRE(bench.windows.Step());
+        (void)log.system.Pump();
+    }
+
+    CHECK(log.sink.errors == 1);
+    CHECK(log.sink.saveWarnings == 0);
+    // 폴더가 그대로다(파일로 덮어쓰지 않았다).
+    bool isDirectory = false;
+    const platform::FileStatus status = platform::PhysicalFileSystem().DirectoryExists(
+        file.View().Data(), file.View().ByteCount(), isDirectory);
+    CHECK(static_cast<bool>(status) && isDirectory);
+}
+
+// 상태 표시줄(ME1b2b 세부 4·5): 상태 글 "Ready", 상태 표시줄 도구 막대(주 창과 같은 메뉴), 진행
+// 영역이 진행 소비자에 붙어 요약이 모든 창 영역에 옮겨진다. 창을 닫으면 영역이 빠진다.
+TEST(AssetEditorHost_StatusBar) {
+    HostBench bench;
+    REQUIRE(bench.Start());
+    ShellAssetEditors& host = *bench.host;
+    REQUIRE(host.Open(FixedId(GraphHostId)));
+    REQUIRE(host.Open(FixedId(PlainHostId)));
+    const editor::ShellStatusBar* graph = host.FindStatusBar(FixedId(GraphHostId));
+    const editor::ShellStatusBar* plain = host.FindStatusBar(FixedId(PlainHostId));
+    REQUIRE(graph != nullptr && plain != nullptr);
+    REQUIRE(graph->statusText != nullptr && graph->progress != nullptr);
+    CHECK(graph->statusText->GetText() == "Ready");
+    editor::ShellMenuToolBar* statusToolBar = host.FindStatusToolBar(FixedId(GraphHostId));
+    REQUIRE(statusToolBar != nullptr && statusToolBar->Current() != nullptr);
+    CHECK(statusToolBar->Current()->BlockCount() == 1);
+    CHECK(bench.progress.AddedStatusBarCount() == 2);
+    CHECK(!graph->progress->IsShown() && !plain->progress->IsShown());
+
+    StatusBarProgressSummary shown;
+    shown.visible = true;
+    shown.fraction = 0.5f;
+    shown.message = Text::FromValue("Cooking");
+    bench.progress.ApplyStatusBar(shown);
+    CHECK(graph->progress->IsShown() && plain->progress->IsShown());
+    CHECK(plain->progress->ShownText() == "Cooking");
+
+    SharedPtr<editor::StatusBarProgressArea> kept = graph->progress;
+    REQUIRE(host.Close(FixedId(GraphHostId)));
+    REQUIRE(bench.windows.Step());
+    CHECK(bench.progress.AddedStatusBarCount() == 1);
+    bench.progress.ApplyStatusBar({});
+    CHECK(!plain->progress->IsShown());
+    CHECK(kept->IsShown());
+}
+
+} // namespace shell_asset_editors_tests_file
+
+#endif
