@@ -72,7 +72,9 @@ float4 TranslucentFog(MaterialInputs inputs) {
         float3(translatedWorldToView[0].z, translatedWorldToView[1].z, translatedWorldToView[2].z);
     float4 fog = EvaluateHeightFogExcluding(inputs.translatedWorldPosition,
                                             VolumetricFogExcludeDistance(inputs.translatedWorldPosition, viewForward));
-    if (SkyAtmospherePresent()) {
+    // 대기를 주 pass에 그리지 않는 view(반사 capture 아님)는 AP가 (0, 1)이다(44.5f절 — UE
+    // SkyAtmosphereCommon.ush:54).
+    if (SkyAerialPerspectiveOnSurfaces()) {
         // 안개를 AP 위에(AP가 보통 더 옅다): rgb = 안개 + AP × 안개 투과율, 투과율은 곱이다.
         const float2 viewUv = (inputs.svPosition.xy - viewRectMin) * invRenderSize;
         const float2 ndc = float2(viewUv.x * 2.0 - 1.0, 1.0 - viewUv.y * 2.0);

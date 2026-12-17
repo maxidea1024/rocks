@@ -339,11 +339,12 @@ struct alignas(16) VolumetricCloudConstants {
     // 그림자 frame이 채운다(끄면 0).
     shader::ShaderFloat4 cloudOpaqueShadow;
     // 공중 원근(44.5f절 VC6a — UE EnableAerialPerspectiveSampling): (켬 1·0, 0, 0, 0)이다. 켜도
-    // 대기가 없으면(SkyAtmospherePresent 거짓) 셰이더가 AP를 읽지 않는다.
+    // 대기가 없거나 표면 AP 표지가 꺼졌으면(SkyAerialPerspectiveOnSurfaces 거짓) 셰이더가 AP를 읽지
+    // 않는다.
     shader::ShaderFloat4 cloudAerialPerspective;
     // Mie·Rayleigh 분리 공중 원근(44.5f절 VC6a2 — UE
     // AerialPerspective*OnlyStart·FadeDistanceKmInv): (Rayleigh 시작 km, Rayleigh 1 ÷ max(fade km,
-    // 1e-5), Mie 시작 km, Mie 1 ÷ max(fade km, 1e-5))다. cloudAerialPerspective.y가 1일 때만
+    // 1e-5), Mie 시작 km, Mie 1 ÷ max(fade km, 1e-5))다. SkyAtmosphere 분리 표지가 켜졌을 때만
     // 쓴다(시작은 셰이더가 view AP 시작 거리와 max).
     shader::ShaderFloat4 cloudAerialPerspectiveDistances;
 };
@@ -462,6 +463,13 @@ inline constexpr uint32 VolumetricFogFlagTemporal = 1u << 1;
 inline constexpr uint32 VolumetricFogFlagConservativeDepth = 1u << 2;
 inline constexpr uint32 VolumetricFogFlagPrevConservativeDepth = 1u << 3;
 
+// sky atmosphere 상수 atmosphereFlags.x의 표지 bit다(HLSL은 Sky/SkyAtmosphereBase.rsh에 같은 값):
+// 표면(반투명·구름)에 카메라 AP를 적용하는가(Renderer 44.5f절 — UE IsSkyAtmosphereRenderedInMain ∨
+// 반사 capture view, SkyAtmosphereCommon.ush:54)와 AP CS가 Mie·Rayleigh 분리 볼륨을 쓰는가(44.5f절
+// VC6a2 — 구름 렌더 값의 공중 원근 Mie·Rayleigh 시작 거리 > 0)다.
+inline constexpr uint32 SkyAtmosphereFlagAerialPerspectiveOnSurfaces = 1u << 0;
+inline constexpr uint32 SkyAtmosphereFlagSeparatedAerialPerspective = 1u << 1;
+
 // sky atmosphere 상수 slot `SkyAtmosphere`다(Renderer 28.5절 RS5d2 — view마다 블록 하나, 수명
 // PerFrame, UE FAtmosphereUniformShaderParameters·FSkyAtmosphereInternalCommonParameters·view 몫을
 // 한 블록으로). Renderer/SkyAtmosphere.h ComputeSkyAtmosphereConstants가 채운다. 대기가 없는 view는
@@ -483,8 +491,7 @@ struct alignas(16) SkyAtmosphereConstants {
     shader::ShaderFloat4 atmosphereAbsorptionDensity;
     // 선형 지면 albedo(xyz)와 0이다.
     shader::ShaderFloat4 atmosphereGroundAlbedo;
-    // 하늘 휘도 배율(xyz)과 AP CS의 Mie·Rayleigh 분리 볼륨 켬(w 1·0 — Renderer 44.5f절 VC6a2, 구름
-    // 렌더 값의 공중 원근 Mie·Rayleigh 시작 거리 > 0일 때 1)이다.
+    // 하늘 휘도 배율(xyz)과 0이다.
     shader::ShaderFloat4 atmosphereSkyLuminanceFactor;
     // (하늘 최대 표본, sky view 최대 표본, AP 조각당 표본, AP 시작 깊이 km)다.
     shader::ShaderFloat4 atmosphereSampleCounts;
@@ -504,6 +511,8 @@ struct alignas(16) SkyAtmosphereConstants {
     shader::ShaderFloat4 atmosphereLight1Direction;
     shader::ShaderFloat4 atmosphereLight1Illuminance;
     shader::ShaderFloat4 atmosphereLight1DiskLuminance;
+    // 표지 bit(x — SkyAtmosphereFlag*)와 0 셋이다.
+    shader::ShaderUint4 atmosphereFlags;
 };
 
 // 그리기 flag bit: 이 base pass 묶음의 인스턴스가 decal을 받는다(Renderer 30.5절 RS7d3 — UE

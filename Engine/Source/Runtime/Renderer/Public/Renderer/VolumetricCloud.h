@@ -332,6 +332,9 @@ using VolumetricCloudOpaqueShadowFunction = double (*)(const Vec3d& translatedCm
 // 분리 공중 원근 fade 거리 하한(km — UE One centimeter minimum, :2370·:2372)이다.
 inline constexpr double VolumetricCloudMinAerialPerspectiveFadeKm = 0.00001;
 
+// 분리 공중 원근 fade 역수(1/km — 1 ÷ max(fade, 1 cm), UE :2370·:2372)다.
+ROCKS_RENDERER_API double VolumetricCloudAerialPerspectiveFadeInverse(float fadeKm) noexcept;
+
 // 구름 장면이 Mie·Rayleigh 분리 AP 볼륨을 원하는가다(44.5f절 VC6a2 — UE
 // VolumetricCloudWantsSeparatedAtmosphereMieRayLeigh: 구름이 있고 켜졌으며 공중 원근 Mie 또는
 // Rayleigh 시작 거리 > 0).

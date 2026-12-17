@@ -192,16 +192,21 @@ SkyLightSource SkyLightSampleSource(SkyIntegration input, SkyMedium medium, floa
     const float planetT =
         SkyRaySphereIntersectNearest(samplePosition, lightDirection, up * SkyPlanetRadiusOffsetKm, SkyBottomRadiusKm());
     const float planetShadow = (planetT >= 0.0 ? 0.0 : 1.0) * cloudShadow;
-    const float uniformPhase = 1.0 / (4.0 * Pi);
-    const float3 phaseMie = medium.scatteringMie * (input.mieRayPhase ? miePhase : uniformPhase);
-    const float3 phaseRay = medium.scatteringRay * (input.mieRayPhase ? rayleighPhase : uniformPhase);
     SkyLightSource source;
     source.total = lightIlluminance * (transmittanceToLight * phaseTimesScattering * planetShadow +
                                        multiScattered * medium.scattering);
-    source.mie =
-        lightIlluminance * (transmittanceToLight * phaseMie * planetShadow + multiScattered * medium.scatteringMie);
-    source.ray =
-        lightIlluminance * (transmittanceToLight * phaseRay * planetShadow + multiScattered * medium.scatteringRay);
+    source.mie = float3(0.0, 0.0, 0.0);
+    source.ray = float3(0.0, 0.0, 0.0);
+    if (input.separateMieRayleigh) {
+        const float uniformPhase = 1.0 / (4.0 * Pi);
+        const float3 phaseMie = medium.scatteringMie * (input.mieRayPhase ? miePhase : uniformPhase);
+        const float3 phaseRay = medium.scatteringRay * (input.mieRayPhase ? rayleighPhase : uniformPhase);
+        source.mie = lightIlluminance *
+                     (transmittanceToLight * phaseMie * planetShadow + multiScattered * medium.scatteringMie);
+        source.ray = lightIlluminance *
+                     (transmittanceToLight * phaseRay * planetShadow + multiScattered * medium.scatteringRay);
+    }
+
     return source;
 }
 

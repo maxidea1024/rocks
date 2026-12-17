@@ -37,6 +37,13 @@ constexpr double SceneApVolumeRelative = 0.02;
 // 합친 볼륨이 CPU와 어긋나도 되는 texel 상한(지평선 아래 voxel 갈래 경계 — 화면 아래 모서리 먼
 // slice)이다.
 constexpr rocks::uint32 SceneApMaximumCombinedOff = 8;
+// 분리 몫 대조(리뷰 반영): 합친 휘도 대비 몫의 절대 허용(fp16 반올림 둘 — 2^-11 × 2의 넉넉한 값)과
+// 몫을 볼 합친 휘도 하한(그 아래는 절대 SceneApVolumeAbsolute)이다.
+constexpr double SceneApShareAbsolute = 0.002;
+constexpr double SceneApShareMinimum = 1.0e-3;
+// GPU 두 반 휘도 합 = 합친 휘도 허용(fp16 반올림 셋 — 상대 0.5% + 절대 1e-5)이다.
+constexpr double SceneApSumRelative = 0.005;
+constexpr double SceneApSumAbsolute = 1.0e-5;
 
 double SceneApHalf(const rocks::Array<rocks::uint8>& bytes, rocks::usize index) noexcept {
     rocks::uint16 half = 0;
@@ -215,6 +222,17 @@ void CheckVolumetricCloudAerialScene(
            same ? "yes" : "no");
     check(same, "scene CL clouds without an atmosphere ignore the aerial perspective CVar");
 
+    // 숨김 run(44.5f절 — UE SkyAtmosphereCommon.ush:54): 대기를 주 pass에 그리지 않으면 AP를
+    // 적용하지 않아 끔 run과 byte 같다.
+    const VolumetricCloudSceneReadback& hidden = runs[5];
+    const bool hiddenSame = hidden.present && SceneApSameBytes(hidden.cloudColor, off.cloudColor) &&
+                            SceneApSameBytes(hidden.cloudDepth, off.cloudDepth) &&
+                            !off.cloudColor.IsEmpty();
+    printf("    scene CL aerial hidden atmosphere: same bytes as the off run %s\n",
+           hiddenSame ? "yes" : "no");
+    check(hiddenSame, "scene CL clouds skip the aerial perspective of an atmosphere that is not "
+                      "rendered in the main pass");
+
     const VolumetricCloudSceneReadback* const runsWithAp[] = {&on, &start};
     const char* const labels[] = {"default start", "start 3 km"};
     for (rocks::uint32 index = 0; index < 2; ++index) {
@@ -311,6 +329,10 @@ void CheckVolumetricCloudAerialScene(
 
     printf("    scene CL aerial separated combined volume: %u texels off the CPU volume\n",
            combinedMismatches);
+    // 몫 대조: 휘도 채널은 합친 볼륨 대비 몫(GPU 몫 ÷ GPU 합친 = CPU 몫 ÷ CPU 합친 — 공유 적분의
+    // LUT 표본 오차가 약분된다)을 CPU 몫의 상대 2% + SceneApShareAbsolute로 보고, 합친 휘도가
+    // SceneApShareMinimum보다 작으면 값을 절대 SceneApVolumeAbsolute로 본다. 투과율(a)은 CPU 분리
+    // 볼륨과 제 값의 2% + 1e-4다. 합친 볼륨도 CPU와 어긋난 texel은 따로 센다.
     const auto volumeMismatches = [&](rocks::usize offset, const rocks::Array<float>& cpu,
                                       const char* name) noexcept {
         rocks::uint32 mismatches = 0;
@@ -319,32 +341,39 @@ void CheckVolumetricCloudAerialScene(
         for (rocks::usize index = 0; index < half; ++index) {
             const double expected = cpu[index];
             const double actual = split[offset + index];
-            // 휘도 몫의 오차는 공유 적분(투과율·다중 산란 LUT 표본)에서 오므로 합친 휘도에 비례한다
-            // — 허용의 상대 몫은 CPU 합친 휘도로 잰다. 투과율(a)은 제 값이다.
-            const bool luminance = index % rocks::render::SkyLutChannels != 3;
-            const double scale =
-                luminance
-                    ? rocks::math::Max(rocks::math::Abs(expected),
-                                       rocks::math::Abs(static_cast<double>(combinedCpu[index])))
-                    : rocks::math::Abs(expected);
-            const double tolerance = SceneApVolumeAbsolute + SceneApVolumeRelative * scale;
-            if (rocks::math::Abs(actual - expected) <= tolerance) {
-                worst = rocks::math::Max(worst, rocks::math::Abs(actual - expected) / tolerance);
-                continue;
+            const double cpuTotal = combinedCpu[index];
+            const double gpuTotal = combinedGpu[index];
+            double error = rocks::math::Abs(actual - expected);
+            double tolerance =
+                SceneApVolumeAbsolute + SceneApVolumeRelative * rocks::math::Abs(expected);
+            if (index % rocks::render::SkyLutChannels != 3) {
+                if (cpuTotal >= SceneApShareMinimum && gpuTotal >= SceneApShareMinimum) {
+                    const double expectedShare = expected / cpuTotal;
+                    error = rocks::math::Abs(actual / gpuTotal - expectedShare);
+                    tolerance = SceneApShareAbsolute + SceneApVolumeRelative * expectedShare;
+                } else {
+                    tolerance = SceneApVolumeAbsolute;
+                }
             }
 
             const rocks::usize texel = index / rocks::render::SkyLutChannels;
+            if (error <= tolerance) {
+                worst = rocks::math::Max(worst, error / tolerance);
+                continue;
+            }
+
             if (combinedOff(texel)) {
                 ++shared;
                 continue;
             }
 
             if (mismatches == 0) {
-                printf("    scene CL aerial separated %s volume texel %u channel %u: %g, "
-                       "expected %g\n",
+                printf("    scene CL aerial separated %s volume texel %u channel %u: %g (combined "
+                       "%g), "
+                       "expected %g (combined %g)\n",
                        name, static_cast<rocks::uint32>(texel),
                        static_cast<rocks::uint32>(index % rocks::render::SkyLutChannels), actual,
-                       expected);
+                       gpuTotal, expected, cpuTotal);
             }
 
             ++mismatches;
@@ -357,33 +386,46 @@ void CheckVolumetricCloudAerialScene(
     };
     check(volumeMismatches(0, mieCpu, "Mie") == 0 &&
               volumeMismatches(half, rayCpu, "Rayleigh") == 0,
-          "scene CL separated aerial perspective volumes match the CPU Mie-only and Rayleigh-only "
-          "volumes");
+          "scene CL separated aerial perspective volume shares match the CPU Mie-only and "
+          "Rayleigh-only shares");
+    check(combinedMismatches <= SceneApMaximumCombinedOff,
+          "scene CL separated aerial run's combined volume is off the CPU volume only at a few "
+          "horizon boundary texels");
 
-    // GPU 안에서: Mie + Rayleigh 휘도 = 합친 휘도(같은 적분 루프 — 반올림만)다.
+    // GPU 안에서: Mie + Rayleigh 휘도 = 합친 휘도(같은 적분 루프 — fp16 반올림만)다.
     rocks::uint32 sumMismatches = 0;
+    double sumWorst = 0.0;
     for (rocks::usize texel = 0; texel < texelCount; ++texel) {
         for (rocks::usize channel = 0; channel < 3; ++channel) {
             const rocks::usize index = texel * rocks::render::SkyLutChannels + channel;
             const double sum = static_cast<double>(split[index]) + split[half + index];
-            sumMismatches += near(sum, combinedGpu[index]) ? 0u : 1u;
+            const double total = combinedGpu[index];
+            const double tolerance =
+                SceneApSumAbsolute + SceneApSumRelative * rocks::math::Abs(total);
+            sumWorst = rocks::math::Max(sumWorst, rocks::math::Abs(sum - total) / tolerance);
+            sumMismatches += rocks::math::Abs(sum - total) <= tolerance ? 0u : 1u;
         }
     }
 
     printf("    scene CL aerial separated Mie + Rayleigh luminance vs combined: %u mismatching "
-           "channels\n",
-           sumMismatches);
-    check(sumMismatches == 0 && combinedMismatches <= SceneApMaximumCombinedOff,
+           "channels, worst %g x tolerance\n",
+           sumMismatches, sumWorst);
+    check(sumMismatches == 0,
           "scene CL separated aerial Mie and Rayleigh luminance add up to the combined volume");
 
     SceneApSampler sampler;
     sampler.separated = true;
     sampler.mie = rocks::Span<const float>(split.Data(), half);
     sampler.ray = rocks::Span<const float>(split.Data() + half, half);
-    sampler.mieStartKm = VolumetricCloudAerialMieStartKm;
-    sampler.mieFadeInvKm = 1.0 / rocks::render::VolumetricCloudMinAerialPerspectiveFadeKm;
-    sampler.rayStartKm = 0.0;
-    sampler.rayFadeInvKm = 1.0 / rocks::render::VolumetricCloudMinAerialPerspectiveFadeKm;
+    // 시작·fade는 run의 구름 렌더 값에서 읽는다(fade 역수는 렌더러와 같은 함수).
+    rocks::render::RenderVolumetricCloudDesc separatedCloud = VolumetricCloudSceneCloud();
+    ApplyVolumetricCloudAerialSeparated(separatedCloud);
+    sampler.mieStartKm = separatedCloud.aerialPerspectiveMieScatteringStartDistanceKm;
+    sampler.mieFadeInvKm = rocks::render::VolumetricCloudAerialPerspectiveFadeInverse(
+        separatedCloud.aerialPerspectiveMieScatteringFadeDistanceKm);
+    sampler.rayStartKm = separatedCloud.aerialPerspectiveRayleighScatteringStartDistanceKm;
+    sampler.rayFadeInvKm = rocks::render::VolumetricCloudAerialPerspectiveFadeInverse(
+        separatedCloud.aerialPerspectiveRayleighScatteringFadeDistanceKm);
     const SceneApResult result = SceneApCompare("separated", separated, off, sampler);
     check(result.mismatches == 0 && result.compared >= SceneApMinimumCompared &&
               result.far >= SceneApMinimumFar,
