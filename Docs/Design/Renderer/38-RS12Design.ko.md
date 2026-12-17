@@ -194,6 +194,78 @@
   - **구현 기록(개정 331).** 머티리얼 원문의 목록 값은 쉼표 목록 텍스트(`"usage.vertexInputs": "StaticMesh,SkinnedMesh"`)다. JSON 배열은 값 텍스트가 아니라 거부되고, 괄호는 이름에 들어가 등록되지 않은 정점 입력이 된다. 결과: 네 형식 모두 투명 기둥 픽셀 967, 두 경로 색 어긋남 0.
   - **RS12 끝.** 남은 후속: 조각 view(skin 레코드 넘침 — RS12d 측정 뒤), skin cache(compute), 컴포넌트 경로 시연(최종 화면).
 
-#### 38.5e 이후
+#### 38.5e RS12e 천 정점 입력 SkinnedMeshCloth(개정 445 — 천 CX8b)
+
+[천 시뮬레이션](../ClothSimulation/05-Render.ko.md) 5.2절 요청 CXR1의 구현 설계다. 렌더 세션이 동의해(2026-12-18) 물리 세션이 구현한다. 식은 천 14.2절 CPU 참조 `ApplyClothToRenderVertices`(UE 정점 팩토리 천 갈래)이고, GPU 결과는 그 함수와 대조한다.
+
+**UE 근거**(EP/ = `Engine/Source/Runtime/Engine/Private`, SH/ = `Engine/Shaders/Private`).
+
+- 천 데이터가 있는 섹션은 늘 천 정점 팩토리(`TGPUSkinAPEXClothVertexFactory` — `GPUSKIN_APEX_CLOTH`)로 그린다. 시뮬레이션 결과가 없거나 결과 LOD가 그리는 LOD보다 크면 `bEnabled`가 거짓이고 skin만 쓴다(EP/SkeletalRenderGPUSkin.cpp:1143–1182).
+- 천 섹션에는 morph를 적용하지 않는다(`bSectionUsingMorph`에 `!bSectionUsingCloth` — :1147).
+- 천 섹션 머티리얼에 `MATUSAGE_Clothing`이 없으면 Warning 뒤 기본 머티리얼이다(EP/SkeletalMeshSceneProxy.cpp:242–255).
+- 위치·기저 식은 SH/GpuSkinVertexFactory.ush `ClothingPosition`(:419–489)·`SkinTangents`(:649–768)·`VertexFactoryGetInstanceSpacePosition`(:840–849)이다. 이전 위치는 이전 시뮬레이션 버퍼와 `PreviousClothToLocal`로 같은 식을 부르고, 섞기 무게·world scale은 지금 값이다(:941–947). 이전 버퍼가 아직 없으면(첫 프레임) 지금 버퍼를 쓴다(EP/GPUSkinVertexFactory.cpp `GetClothBufferIndexForReading`).
+- 시뮬레이션 위치·법선은 프레임마다 정점당 float 6개로 올린다(`UpdateClothSimulationData`).
+- skin cache compute 갈래의 세 차이는 따르지 않는다(천 14.2절).
+
+**결정(권장안).**
+
+1. **compute 한 번 + VS 섞기.** UE VS는 정점마다 영향 다섯을 pass마다 다시 계산한다(depth·base·그림자 cascade·velocity). Rocks는 morph gather(38.5c절)처럼 CS `ClothDeformCompute`가 프레임에 한 번, 천 섹션 정점마다 천 점·기저·섞기 무게를 버퍼에 쓴다. VS는 그 값과 skin 결과를 섞기만 한다. 원자 연산이 없고 정점마다 독립이라 결정적이다. 식은 UE 정점 팩토리 경로와 같다(합 순서도 영향 순서 그대로).
+2. **천 결과 버퍼 `SceneResources::clothVertices`**(`ShaderBuffer<uint32>`, R32Uint — 자원 자리 `ClothVerticesSlot` 6). 새 공유 상수 slot은 만들지 않는다(16 중 12 사용). 천 그리기가 없으면 1원소 0이다. `SkinnedMeshCloth` 정점 입력만 읽는다.
+   - 현재 구간은 섹션 정점마다 uint 12개(float 비트)다: (P′.xyz, w_t), (X_c.xyz, 0), (Z_c.xyz, 0). P′ = `clothToLocal`로 옮긴 천 점, w_t = blendWeight × simul이다. X_c·Z_c는 천 14.2절 6의 천 기저다(`TransformVector` 뒤 정규화하지 않음). w_t가 0인 정점(영향 0이 0xFFFF, W ≤ 1e-4)은 모두 0이다(VS가 0을 곱한다 — UE의 단위 기저 대신 0이어도 결과가 같다).
+   - 이전 구간은 정점마다 uint 4개 (P′_prev.xyz, w_t_prev)다. 이전 시뮬레이션 값·이전 `clothToLocal`과 지금 blendWeight·worldScale로 계산한다. 이전이 지금과 같으면 따로 계산하지 않고 이전 구간 = 현재 구간이다(stride 3 quad).
+3. **메시 자료 `RenderMeshDesc::clothSections`**(`Span<const RenderMeshClothSection>` — section 번호 엄격 증가). 항목마다 다음 값이다.
+   - `section`(메시 section 번호), `dataIndex`(천 데이터 번호 — 쿠킹 `SkinnedClothSection::dataIndex`), `firstVertex`·`vertexCount`(섹션 정점 구간), `influenceCount`(1·5), `requiredSimVertices`(매핑이 쓰는 시뮬레이션 정점 번호 최댓값 + 1 — 업로드 때 매핑을 한 번 훑어 구한다, 0xFFFF 영향의 번호는 보지 않음).
+   - `mappings`(`RenderMorphBufferDesc` — 메시 버퍼와 그 안 시작 byte, 4 byte 배수)다. 쿠킹 LOD 덩어리 안 매핑 stream을 그대로 쓴다(64 byte 매핑 — 천 7.7.3절 배치). 덩어리 안 시작이 4 byte 정렬일 뿐이라 R32Uint view로 읽는다.
+   - 검사(메시 추가 거부): skinned 메시가 아님, section 범위 밖·순서, 영향 수, 정점 구간이 메시 밖, 시작 byte가 4의 배수가 아님, `requiredSimVertices` 0.
+4. **장면 API `SceneChangeList::clothUpdates`**(skinPoses 다음에 적용). `RenderClothUpdate{id, data, blendWeight, worldScale, teleport}`이고 `data`는 `Span<const RenderClothData>`다.
+   - `RenderClothData{dataIndex, positions, normals, clothToLocal}`이다. positions·normals는 `Span<const Vec3>`(출력 공간 — 기준 본 공간, 천 3.2절)이다. `clothToLocal`은 `RenderSkinBone`(행 벡터 4×3 affine의 열 셋 — 기준 본 → 컴포넌트, 컴포넌트 scale의 역 포함)이다.
+   - 갱신은 그 인스턴스의 천 자료 전체를 바꾼다. 빈 `data`면 천을 끈다(천 섹션은 skin만). 갱신이 없는 프레임은 직전 값을 현재·이전으로 쓴다(skin pose 규칙과 같음). 처음 받은 dataIndex와 teleport는 이전 = 현재다.
+   - 거부(그 갱신 전체 — Error, 계약 위반 수): skinned가 아님, 메시에 천 섹션이 없음, 메시 천 섹션에 없는 dataIndex·중복, positions·normals 길이가 다르거나 그 dataIndex 섹션들의 `requiredSimVertices` 최댓값보다 작음, 유한하지 않은 값(위치·법선·행렬·blendWeight·worldScale).
+   - 결과 LOD 판정(결과 LOD ≠ 그리는 LOD면 보내지 않음 — 천 5.2절)은 보내는 쪽(CX8c 컴포넌트) 몫이다. 렌더러 메시는 LOD 하나라 LOD를 모른다.
+   - `IsSkinMoving`은 이번 프레임 천 갱신이 있고 이전 ≠ 현재(위치·법선·행렬 중 하나)여도 참이다. 갱신은 `ShapeFrame`을 올리고 `HasSceneChanges`도 참이다(PathTracing 누적 무효화 — pose와 같음).
+5. **프레임 자료**(`BuildSkinRecords` 확장 — `ClothFrameData`).
+   - 천 섹션(skinned 행 × 메시 천 섹션)마다 레코드 묶음 2원소를 행 레코드 뒤에 붙인다. 머리 복사본(x·y·z는 행 머리와 같음, w = 천 머리 원소 또는 -1)과 천 머리(정수값 float — 현재 quad, 이전 quad, `firstVertex`, 이전 stride quad 수 1·3)다. 그 섹션 dataIndex의 자료가 없으면 w = -1(skin만)이다.
+   - 그리기는 `SkinRecordOf(row, section)`으로 묶음 머리를 받는다(천 섹션이 아니면 행 레코드). 천 섹션 정점 입력은 w를 천 머리로만 읽는다(morph 없음 — UE).
+   - 시뮬레이션 자료 `ClothSimData`(RGBA32Float typed, CS만 읽음)는 작업마다 머리 4원소(clothToLocal 열 셋, (|worldScale|.xyz, blendWeight))와 시뮬레이션 정점마다 2원소((위치, 0), (법선, 0))다. 작업은 섹션마다 현재 하나, 움직였으면 이전 하나 더다(이전 자료 구간은 따로).
+   - 원소 합(레코드·`ClothSimData`·`clothVertices`)이 `texelBufferElements`를 넘으면 결정 R18 넘침 규칙이다(`Unsupported` — 조용히 빼지 않는다).
+6. **CS `ClothDeformCompute`**(64 스레드, 원문 `/Engine/Private/Skinning/ClothDeform.rsf`, 퍼뮤테이션 없음, 모든 형식).
+   - 읽기 `Buffer<uint> ClothMappings`(메시 버퍼 R32Uint view), `Buffer<float4> ClothSimData`, 쓰기 `RWBuffer<uint> ClothVerticesOut`(r32ui)다.
+   - 상수 `ClothDeformConstants{counts(정점 수, 영향 수, 자료 머리 원소, 출력 첫 uint), sources(매핑 첫 uint 원소, 시뮬레이션 정점 수, 출력 stride quad 수 3·1, 0)}`이다.
+   - 시뮬레이션 번호는 `min(번호, 정점 수 − 1)`로 읽는다(장면 검사를 통과했으면 무동작 — 범위 밖 GPU 읽기만 막는다).
+   - 파이프라인이 없거나 메시 버퍼가 준비되지 않으면 그 천 섹션 묶음을 `NoSkinRecord`로 지워 그 프레임 그리지 않는다(Error 한 번 — 천 없이 조용히 그리지 않는다, morph와 같은 규칙).
+7. **정점 입력 `SkinnedMeshCloth`**(`SkinnedMeshClothVertexInput.rsh` — `STATIC_MESH_SKINNED 1`·`STATIC_MESH_CLOTH 1`, MORPH와 함께 쓰면 `#error`). 입력에 `SV_VertexID`를 더한다(base vertex 0).
+   - 위치 = lerp(skin 위치, P′, w_t), 이전 위치 = lerp(이전 skin 위치, P′_prev, w_t_prev)다.
+   - 기저: skin X·Z(정규화 — RS12a)를 X = X_c·w_t + X·(1 − w_t), Z = Z_c·w_t + Z·(1 − w_t)로 섞고 그 뒤 scale 없는 local → world로 옮긴다(UE `CalcTangentToWorld` — 다시 정규화하지 않음). 부호는 skin과 같다(N.w × 행렬식 부호).
+   - 머리 w가 -1이면 skin만이다.
+8. **셰이더 타입·머티리얼.**
+   - 이름 `SkinnedMeshCloth`(MaterialSchema `SkinnedMeshClothVertexInputName`, RendererShaders 같은 이름)다. 메시 정점 입력이 넷이 된다. 엔진 기본 머티리얼·엔진 위치 전용 pass(depth·velocity·그림자·Wireframe)는 넷 다 연다.
+   - 쿠킹 유도: SkeletalMesh 태그 훅이 어느 LOD에든 `clothSections`가 있으면 `VertexInputType = SkinnedMeshCloth`를 낸다(UE `bUsedWithClothing`). 머티리얼 쿠킹의 암시 StaticMesh 규칙(8.4절 개정 126)에 이 입력도 넣는다.
+   - 렌더러 `MaterialGpu::cloth`(그 머티리얼의 SkinnedMeshCloth pass)다. 없으면 엔진 기본 머티리얼로 그린다(Warning 한 번 — 38.4절 규칙, UE 사용 표지 경고와 같음).
+9. **pass 고르기.** skinned 그리기의 section이 메시 천 섹션이면 cloth 셰이더, 아니면 morph 수로 SkinnedMesh·SkinnedMeshMorph다(지금 규칙).
+10. **GLES 자원 수.** VS가 읽는 typed buffer가 하나 는다(instanceData·instanceIndices·skinData·morphDeltas 다음 clothVertices). GLES31_PC 상한을 낮춘 컴파일 오류 문구로 정점 단계 텍스처 단위 수를 재서 구현 기록에 적는다(44장 개정 443 방식).
+
+**나눔.**
+
+| 단계 | 천 단계 | 내용 |
+|---|---|---|
+| RS12e1 | CX8b1 | 자료 경로: `RenderMeshClothSection`·메시 표 검사, `RenderClothUpdate`·장면 적용·거부·움직임, `BuildSkinRecords` 천 묶음·작업·자료, WorldIntegration 쿠킹 LOD → `clothSections`(`requiredSimVertices` 훑기)와 단위 시험 |
+| RS12e2 | CX8b2 | 셰이더·렌더러: `ClothDeform.rsf`·정점 입력·셰이더 타입·`clothVertices` 자원·pass 고르기·`MaterialGpu::cloth`, 쿠킹 유도(태그 훅·암시 StaticMesh), 타입 열거 시험 |
+| RS12e3 | CX8b3 | Sandbox 장면 W 천 run: GPU 천과 CPU 참조(`ApplyClothToRenderVertices`로 만든 정적 메시) 대조, 형식 넷 |
+
+**시험.**
+
+- 단위:
+  - 메시 표: 천 섹션 검사(각 거부 조건).
+  - 장면: 갱신 적용·거부(조건마다)·빈 갱신 끔·갱신 없는 프레임 이전 = 현재·teleport·첫 자료·`IsSkinMoving`(천만 바뀜)·`HasSceneChanges`.
+  - 레코드: 천 섹션 묶음 배치, 자료 없는 섹션 w = -1, 움직임 여부에 따른 작업 수·이전 stride, 넘침 Unsupported.
+  - WorldIntegration: 쿠킹 LOD 시험 바이트의 천 섹션 → `clothSections`(`requiredSimVertices`·시작 byte).
+  - 셰이더 타입: 정점 입력 넷·조합 수. 태그 훅: 천 있는 메시가 `SkinnedMeshCloth`를 냄. 머티리얼 쿠킹: 암시 StaticMesh.
+- 장면 W(RS12e3): 기둥 윗마디 섹션을 천 섹션으로 한다. 시뮬레이션 메시는 기둥 정점 자체(결정 pose로 CPU skin한 위치 + 결정 변형)이고 매핑은 손으로 만든다(위치 무게중심 (1, 0, 0)·거리 0, 법선 끝점 거리 1, tangent 끝점은 이웃 정점 쪽 중점).
+  - run: 영향 하나(blend 1, `clothToLocal` 회전·이동), 영향 다섯(가중 평균·정적 비율, blend 0.75), velocity(이전 시뮬레이션 값이 다름)다.
+  - 각 run을 CPU 참조(같은 pose CPU skin → `ApplyClothToRenderVertices` → 정적 메시)와 Forward+·Deferred 깊이·장면 색·GBuffer A 법선으로 대조한다(RS12a 허용·경계 비율). velocity는 38.5b절 방식이다.
+  - 천이 움직인 픽셀 하한(같은 pose skinned run 대비)을 둔다.
+  - 형식 넷 모두 어긋남 0이어야 한다. 셰이더 include가 바뀌므로 캐시 없는 쿠킹으로 확인한다.
+
+#### 38.5f 이후
 
 (RS13부터는 새 장.)
