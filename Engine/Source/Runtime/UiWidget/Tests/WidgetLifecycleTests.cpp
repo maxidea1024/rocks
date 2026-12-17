@@ -266,9 +266,12 @@ TEST(UiWidget_BindingTableRejectsMissingAndDuplicateFields) {
     CHECK(blueprint->AddBinding({Guid{}, target, false}).Error() == ErrorCode::InvalidArgument);
     CHECK(blueprint->AddBinding({MissingField, Guid{}, false}).Error() ==
           ErrorCode::InvalidArgument);
-    auto missing = blueprint->Compile(objects, allocator);
+    WidgetCompileDiagnostic diagnostic(allocator);
+    auto missing = blueprint->Compile(objects, allocator, nullptr, &diagnostic);
     REQUIRE(!missing);
     CHECK(missing.Error() == ErrorCode::NotFound);
+    CHECK(diagnostic.code == WidgetCompileDiagnosticCode::BindingFieldMissing);
+    CHECK(diagnostic.field == MissingField);
 }
 
 TEST(UiWidget_BindingTableRejectsNonReferenceAndRepeatedFields) {
@@ -300,9 +303,11 @@ TEST(UiWidget_BindingTableRejectsNonReferenceAndRepeatedFields) {
     REQUIRE(
         ParsePropertyPath(objects, access, controller.Value().Handle(), "focusable", focusable));
     REQUIRE(blueprint->AddBinding({focusable.steps[0].fieldId, target, false}));
-    auto mistyped = blueprint->Compile(objects, allocator);
+    WidgetCompileDiagnostic diagnostic(allocator);
+    auto mistyped = blueprint->Compile(objects, allocator, nullptr, &diagnostic);
     REQUIRE(!mistyped);
     CHECK(mistyped.Error() == ErrorCode::TypeMismatch);
+    CHECK(diagnostic.code == WidgetCompileDiagnosticCode::BindingTypeMismatch);
 }
 
 } // namespace rocks::ui

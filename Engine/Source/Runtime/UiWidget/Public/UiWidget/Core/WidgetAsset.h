@@ -2,6 +2,7 @@
 
 #include <AssetRuntime/Package.h>
 #include <UiWidget/Binding/WidgetBinding.h>
+#include <UiWidget/Core/WidgetCompileDiagnostic.h>
 #include <UiWidget/Core/WidgetTemplate.h>
 
 namespace rocks::ui {
@@ -45,18 +46,20 @@ public:
     // 파생 에셋 오류(51.8절 UG4a 3항): 순환 부모·주인 위 트리 InvalidArgument, 사슬 깊이
     // CapacityExceeded, 없는 slot NotFound, 두 번 채움·원래 내용 있는 slot·안정 ID·이름 충돌
     // AlreadyExists, 컨트롤러가 사슬 컨트롤러의 파생이 아님 TypeMismatch.
+    // diagnostic이 있으면 실패 때 원인 코드와 대상을 쓴다(51.9절 RUI 표 — 성공이면 그대로 둔다).
     Result<WidgetTemplate> Compile(ObjectRegistry& source, Allocator& allocator,
-                                   const WidgetEventCatalog* events = nullptr) const noexcept;
+                                   const WidgetEventCatalog* events = nullptr,
+                                   WidgetCompileDiagnostic* diagnostic = nullptr) const noexcept;
 
 private:
     // 부모 사슬을 병합한 트리로 Compile한다.
     Result<WidgetTemplate> CompileDerived(ObjectRegistry& source, Allocator& allocator,
-                                          const WidgetEventCatalog* events) const noexcept;
+                                          const WidgetEventCatalog* events,
+                                          WidgetCompileDiagnostic* diagnostic) const noexcept;
     // 모은 트리·결합으로 템플릿을 만든다(트리는 parts.treeObjects에 있다).
-    static Result<WidgetTemplate> CompileFrom(ObjectRegistry& source,
-                                              const WidgetCompileSource& parts,
-                                              Allocator& allocator,
-                                              const WidgetEventCatalog* events) noexcept;
+    static Result<WidgetTemplate>
+    CompileFrom(ObjectRegistry& source, const WidgetCompileSource& parts, Allocator& allocator,
+                const WidgetEventCatalog* events, WidgetCompileDiagnostic* diagnostic) noexcept;
 
     ROCKS_PROPERTY(ReadOnly, Name = "templateTree") ObjectRef<WidgetTree> tree_;
     ROCKS_PROPERTY(ReadOnly, Name = "parentAsset") ObjectRef<WidgetAsset> parent_;

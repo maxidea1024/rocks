@@ -107,6 +107,23 @@ Result<void> WidgetAsset::AddEventBinding(WidgetEventBinding binding) noexcept {
 
 namespace {
 
+// 실패 원인을 diagnostic에 쓰고 error로 실패한다.
+Result<WidgetTemplate> CompileFail(WidgetCompileDiagnostic* diagnostic,
+                                   WidgetCompileDiagnosticCode code, ErrorCode error,
+                                   Guid widget = {}, Guid field = {},
+                                   StringView slot = {}) noexcept {
+    if (diagnostic != nullptr) {
+        diagnostic->code =
+            error == ErrorCode::OutOfMemory ? WidgetCompileDiagnosticCode::None : code;
+        diagnostic->widget = widget;
+        diagnostic->field = field;
+        diagnostic->slot.Clear();
+        (void)diagnostic->slot.TryAssign(slot);
+    }
+
+    return Result<WidgetTemplate>::Failure(error);
+}
+
 // 파생 Compile의 임시 Registry 문맥이다(병합한 트리를 짓는 동안만 산다).
 constexpr ContextId WidgetMergeContext{0x5747543452474d31ull, 1};
 
@@ -191,10 +208,44 @@ struct WidgetCompileSource {
     Array<WidgetPropertyBinding> properties;
 };
 
+StringView WidgetCompileDiagnosticName(WidgetCompileDiagnosticCode code) noexcept {
+    switch (code) {
+    case WidgetCompileDiagnosticCode::None:
+        return "None";
+    case WidgetCompileDiagnosticCode::BindingTargetMissing:
+        return "BindingTargetMissing";
+    case WidgetCompileDiagnosticCode::BindingFieldMissing:
+        return "BindingFieldMissing";
+    case WidgetCompileDiagnosticCode::BindingTypeMismatch:
+        return "BindingTypeMismatch";
+    case WidgetCompileDiagnosticCode::AnimationTargetMissing:
+        return "AnimationTargetMissing";
+    case WidgetCompileDiagnosticCode::NamedSlotMissing:
+        return "NamedSlotMissing";
+    case WidgetCompileDiagnosticCode::NamedSlotConflict:
+        return "NamedSlotConflict";
+    case WidgetCompileDiagnosticCode::DuplicateStableId:
+        return "DuplicateStableId";
+    case WidgetCompileDiagnosticCode::DuplicateWidgetName:
+        return "DuplicateWidgetName";
+    case WidgetCompileDiagnosticCode::NavigationTargetMissing:
+        return "NavigationTargetMissing";
+    case WidgetCompileDiagnosticCode::ParentChainInvalid:
+        return "ParentChainInvalid";
+    case WidgetCompileDiagnosticCode::ControllerMismatch:
+        return "ControllerMismatch";
+    case WidgetCompileDiagnosticCode::BindingInvalid:
+        return "BindingInvalid";
+    }
+
+    return "Unknown";
+}
+
 Result<WidgetTemplate> WidgetAsset::Compile(ObjectRegistry& source, Allocator& allocator,
-                                            const WidgetEventCatalog* events) const noexcept {
+                                            const WidgetEventCatalog* events,
+                                            WidgetCompileDiagnostic* diagnostic) const noexcept {
     if (!parent_.Handle().IsNull()) {
-        return CompileDerived(source, allocator, events);
+        return CompileDerived(source, allocator, events, diagnostic);
     }
 
     WidgetCompileSource parts(allocator);
@@ -227,24 +278,30 @@ Result<WidgetTemplate> WidgetAsset::Compile(ObjectRegistry& source, Allocator& a
         }
     }
 
-    return CompileFrom(source, parts, allocator, events);
+    return CompileFrom(source, parts, allocator, events, diagnostic);
 }
 
 Result<WidgetTemplate>
 WidgetAsset::CompileDerived(ObjectRegistry& source, Allocator& allocator,
-                            const WidgetEventCatalog* events) const noexcept {
+                            const WidgetEventCatalog* events,
+                            WidgetCompileDiagnostic* diagnostic) const noexcept {
     const auto access = source.OwnerAccess();
     // 사슬을 읽는다(자기부터 부모 쪽 — chain[0]이 자기).
     Array<ChainAsset> chain(allocator);
+    // 사슬 트리들의 안정 ID다(병합 전에 겹침을 잡는다 — 붙여 넣은 Widget은 이름도 같아 병합
+    // Registry가 이름 충돌로 먼저 막으므로 ID를 먼저 본다).
+    HashMap<Guid, usize> chainIds(allocator);
     for (ObjectHandle next = Handle(); !next.IsNull();) {
         for (const ChainAsset& seen : chain) {
             if (seen.asset == next) {
-                return Result<WidgetTemplate>::Failure(ErrorCode::InvalidArgument);
+                return CompileFail(diagnostic, WidgetCompileDiagnosticCode::ParentChainInvalid,
+                                   ErrorCode::InvalidArgument);
             }
         }
 
         if (chain.Size() == MaxWidgetAssetChain) {
-            return Result<WidgetTemplate>::Failure(ErrorCode::CapacityExceeded);
+            return CompileFail(diagnostic, WidgetCompileDiagnosticCode::ParentChainInvalid,
+                               ErrorCode::CapacityExceeded);
         }
 
         // 자기는 부른 쪽이 빌려 두었을 수 있다(쓰기 빌림 중 Compile) — 다시 빌리지 않는다.
@@ -291,6 +348,23 @@ WidgetAsset::CompileDerived(ObjectRegistry& source, Allocator& allocator,
 
             const WidgetTree& widgets = *tree.Value().Get().Value();
             entry.hasRoot = !widgets.RootWidget().IsNull();
+            auto indexed = widgets.IndexWidgets(source);
+            if (!indexed) {
+                return CompileFail(diagnostic,
+                                   indexed.Error() == ErrorCode::AlreadyExists
+                                       ? WidgetCompileDiagnosticCode::DuplicateStableId
+                                       : WidgetCompileDiagnosticCode::None,
+                                   indexed.Error());
+            }
+
+            for (const auto& item : indexed.Value()) {
+                auto inserted = chainIds.Insert(item.key, chain.Size());
+                if (!inserted || inserted.Value() != InsertOutcome::Inserted) {
+                    return CompileFail(diagnostic, WidgetCompileDiagnosticCode::DuplicateStableId,
+                                       inserted ? ErrorCode::AlreadyExists : inserted.Error(),
+                                       item.key);
+                }
+            }
             const auto& bound = widgets.NamedSlotBindings();
             for (usize index = 0; index < bound.Size(); ++index) {
                 String name(allocator);
@@ -324,7 +398,8 @@ WidgetAsset::CompileDerived(ObjectRegistry& source, Allocator& allocator,
         }
 
         if (owner != chain.Size()) {
-            return Result<WidgetTemplate>::Failure(ErrorCode::InvalidArgument);
+            return CompileFail(diagnostic, WidgetCompileDiagnosticCode::ParentChainInvalid,
+                               ErrorCode::InvalidArgument);
         }
 
         owner = index;
@@ -333,12 +408,14 @@ WidgetAsset::CompileDerived(ObjectRegistry& source, Allocator& allocator,
     // 자기 컨트롤러는 사슬의 모든 컨트롤러의 파생이다.
     auto controller = controller_.Resolve(source.Types());
     if (!controller) {
-        return Result<WidgetTemplate>::Failure(controller.Error());
+        return CompileFail(diagnostic, WidgetCompileDiagnosticCode::ControllerMismatch,
+                           controller.Error());
     }
 
     for (const ChainAsset& entry : chain) {
         if (!controller.Value().IsA(entry.controller.Id())) {
-            return Result<WidgetTemplate>::Failure(ErrorCode::TypeMismatch);
+            return CompileFail(diagnostic, WidgetCompileDiagnosticCode::ControllerMismatch,
+                               ErrorCode::TypeMismatch);
         }
     }
 
@@ -430,7 +507,12 @@ WidgetAsset::CompileDerived(ObjectRegistry& source, Allocator& allocator,
             if (auto restored =
                     RestoreGraph(*stage.Value(), transaction, slot.bytes.View(), mergedTree);
                 !restored) {
-                return Result<WidgetTemplate>::Failure(restored.Error());
+                // 병합 트리에 같은 이름의 Widget이 이미 있다(이름은 트리 안에서 유일하다).
+                return CompileFail(diagnostic,
+                                   restored.Error() == ErrorCode::AlreadyExists
+                                       ? WidgetCompileDiagnosticCode::DuplicateWidgetName
+                                       : WidgetCompileDiagnosticCode::None,
+                                   restored.Error(), {}, {}, slot.name);
             }
 
             auto kept = slotRoots.TryPushBack(stage.Value()->Nodes()[0]);
@@ -559,7 +641,8 @@ WidgetAsset::CompileDerived(ObjectRegistry& source, Allocator& allocator,
                 // 원래 트리에서든 앞 에셋에서든 이미 내용이 있으면 거절한다(UE
                 // NamedSlotAlreadyFilled).
                 if (!current.Value().IsNull()) {
-                    return Result<WidgetTemplate>::Failure(ErrorCode::AlreadyExists);
+                    return CompileFail(diagnostic, WidgetCompileDiagnosticCode::NamedSlotConflict,
+                                       ErrorCode::AlreadyExists, {}, {}, names[index]);
                 }
 
                 if (auto set = target.SetContent(merged, roots[index]); !set) {
@@ -571,9 +654,10 @@ WidgetAsset::CompileDerived(ObjectRegistry& source, Allocator& allocator,
             }
         }
 
-        for (bool done : placed) {
-            if (!done) {
-                return Result<WidgetTemplate>::Failure(ErrorCode::NotFound);
+        for (usize index = 0; index < placed.Size(); ++index) {
+            if (!placed[index]) {
+                return CompileFail(diagnostic, WidgetCompileDiagnosticCode::NamedSlotMissing,
+                                   ErrorCode::NotFound, {}, {}, names[index]);
             }
         }
 
@@ -589,7 +673,11 @@ WidgetAsset::CompileDerived(ObjectRegistry& source, Allocator& allocator,
         }
 
         if (auto indexed = tree.Value().Get().Value()->IndexWidgets(merged); !indexed) {
-            return Result<WidgetTemplate>::Failure(indexed.Error());
+            return CompileFail(diagnostic,
+                               indexed.Error() == ErrorCode::AlreadyExists
+                                   ? WidgetCompileDiagnosticCode::DuplicateStableId
+                                   : WidgetCompileDiagnosticCode::None,
+                               indexed.Error());
         }
 
         // 이름은 ASCII 대소문자를 무시해 비교한다(FindWidget과 같다).
@@ -602,7 +690,8 @@ WidgetAsset::CompileDerived(ObjectRegistry& source, Allocator& allocator,
 
             for (const String& prior : seen) {
                 if (EqualsIgnoringAsciiCase(prior.View(), name.View())) {
-                    return Result<WidgetTemplate>::Failure(ErrorCode::AlreadyExists);
+                    return CompileFail(diagnostic, WidgetCompileDiagnosticCode::DuplicateWidgetName,
+                                       ErrorCode::AlreadyExists);
                 }
             }
 
@@ -650,7 +739,7 @@ WidgetAsset::CompileDerived(ObjectRegistry& source, Allocator& allocator,
         }
     }
 
-    auto compiled = CompileFrom(source, parts, allocator, events);
+    auto compiled = CompileFrom(source, parts, allocator, events, diagnostic);
     {
         ObjectAccessScope scope(mergedAccess);
         holder.Reset();
@@ -662,17 +751,20 @@ WidgetAsset::CompileDerived(ObjectRegistry& source, Allocator& allocator,
 Result<WidgetTemplate> WidgetAsset::CompileFrom(ObjectRegistry& source,
                                                 const WidgetCompileSource& parts,
                                                 Allocator& allocator,
-                                                const WidgetEventCatalog* events) noexcept {
+                                                const WidgetEventCatalog* events,
+                                                WidgetCompileDiagnostic* diagnostic) noexcept {
     ObjectRegistry& objects = *parts.treeObjects;
     const auto access = source.OwnerAccess();
     const auto treeAccess = objects.OwnerAccess();
     auto controller = parts.controller.Resolve(source.Types());
     if (!controller) {
-        return Result<WidgetTemplate>::Failure(controller.Error());
+        return CompileFail(diagnostic, WidgetCompileDiagnosticCode::ControllerMismatch,
+                           controller.Error());
     }
 
     if (controller.Value().Schema().flags & static_cast<uint32>(TypeFlags::Abstract)) {
-        return Result<WidgetTemplate>::Failure(ErrorCode::InvalidArgument);
+        return CompileFail(diagnostic, WidgetCompileDiagnosticCode::ControllerMismatch,
+                           ErrorCode::InvalidArgument);
     }
 
     WidgetTemplate result(allocator);
@@ -699,7 +791,11 @@ Result<WidgetTemplate> WidgetAsset::CompileFrom(ObjectRegistry& source,
 
         auto members = treeBorrow.Value().Get().Value()->IndexWidgets(objects);
         if (!members) {
-            return Result<WidgetTemplate>::Failure(members.Error());
+            return CompileFail(diagnostic,
+                               members.Error() == ErrorCode::AlreadyExists
+                                   ? WidgetCompileDiagnosticCode::DuplicateStableId
+                                   : WidgetCompileDiagnosticCode::None,
+                               members.Error());
         }
 
         auto graph = SaveObjectGraphSet(allocator, objects, treeAccess, {&tree, 1}, options);
@@ -745,12 +841,41 @@ Result<WidgetTemplate> WidgetAsset::CompileFrom(ObjectRegistry& source,
 
             const Guid id = widget.Value().Get().Value()->StableId();
             if (!members.Value().Contains(id) || targets.Contains(id)) {
-                return Result<WidgetTemplate>::Failure(ErrorCode::InvalidArgument);
+                return CompileFail(diagnostic,
+                                   targets.Contains(id)
+                                       ? WidgetCompileDiagnosticCode::DuplicateStableId
+                                       : WidgetCompileDiagnosticCode::None,
+                                   ErrorCode::InvalidArgument, id);
             }
 
             auto inserted = targets.Insert(id, i);
             if (!inserted) {
                 return Result<WidgetTemplate>::Failure(inserted.Error());
+            }
+        }
+
+        // Explicit navigation 대상은 이 트리의 Widget이어야 한다(51.9절 RUI1009).
+        for (usize i = 1; i < nodes.Size(); ++i) {
+            auto widget = objects.Resolve<Widget>(treeAccess, nodes[i]);
+            if (!widget) {
+                if (widget.Error() == ErrorCode::TypeMismatch) {
+                    continue;
+                }
+
+                return Result<WidgetTemplate>::Failure(widget.Error());
+            }
+
+            const Widget& value = *widget.Value().Get().Value();
+            for (uint8 direction = 0; direction <= static_cast<uint8>(FocusDirection::Previous);
+                 ++direction) {
+                const NavigationBoundary rule =
+                    value.GetNavigationRule(static_cast<FocusDirection>(direction));
+                if (rule.rule == NavigationRule::Explicit &&
+                    !members.Value().Contains(rule.target)) {
+                    return CompileFail(diagnostic,
+                                       WidgetCompileDiagnosticCode::NavigationTargetMissing,
+                                       ErrorCode::NotFound, value.StableId());
+                }
             }
         }
 
@@ -780,13 +905,15 @@ Result<WidgetTemplate> WidgetAsset::CompileFrom(ObjectRegistry& source,
             }
 
             if (targets.Contains(clip->StableId())) {
-                return Result<WidgetTemplate>::Failure(ErrorCode::AlreadyExists);
+                return CompileFail(diagnostic, WidgetCompileDiagnosticCode::DuplicateStableId,
+                                   ErrorCode::AlreadyExists, clip->StableId());
             }
 
             auto unique = clipIds.Insert(clip->StableId(), result.animations_.Size());
             if (!unique || unique.Value() != InsertOutcome::Inserted) {
-                return Result<WidgetTemplate>::Failure(unique ? ErrorCode::AlreadyExists
-                                                              : unique.Error());
+                return CompileFail(diagnostic, WidgetCompileDiagnosticCode::DuplicateStableId,
+                                   unique ? ErrorCode::AlreadyExists : unique.Error(),
+                                   clip->StableId());
             }
 
             // 트랙 검사·중복·Scalar/Vector 혼합은 재생(Bind)과 같은 규칙이다(41.13절 3항).
@@ -796,7 +923,9 @@ Result<WidgetTemplate> WidgetAsset::CompileFrom(ObjectRegistry& source,
 
             for (const auto& track : clip->Tracks()) {
                 if (track.target != Guid{} && !targets.Contains(track.target)) {
-                    return Result<WidgetTemplate>::Failure(ErrorCode::NotFound);
+                    return CompileFail(diagnostic,
+                                       WidgetCompileDiagnosticCode::AnimationTargetMissing,
+                                       ErrorCode::NotFound, track.target);
                 }
             }
 
@@ -831,29 +960,34 @@ Result<WidgetTemplate> WidgetAsset::CompileFrom(ObjectRegistry& source,
         const WidgetBinding& binding = entry.binding;
         for (const auto& prior : result.bindings_) {
             if (prior.field == binding.field) {
-                return Result<WidgetTemplate>::Failure(ErrorCode::AlreadyExists);
+                return CompileFail(diagnostic, WidgetCompileDiagnosticCode::BindingInvalid,
+                                   ErrorCode::AlreadyExists, binding.widget, binding.field);
             }
         }
 
         if (binding.widget == Guid{}) {
-            return Result<WidgetTemplate>::Failure(ErrorCode::InvalidArgument);
+            return CompileFail(diagnostic, WidgetCompileDiagnosticCode::BindingInvalid,
+                               ErrorCode::InvalidArgument, {}, binding.field);
         }
 
         // 필드는 그 결합을 둔 에셋의 컨트롤러에서 찾는다(파생 사슬 — 51.8절 UG4a 3항).
         auto declaring = entry.controller.Resolve(source.Types());
         if (!declaring) {
-            return Result<WidgetTemplate>::Failure(declaring.Error());
+            return CompileFail(diagnostic, WidgetCompileDiagnosticCode::ControllerMismatch,
+                               declaring.Error());
         }
 
         const auto index = declaring.Value().FieldIndex(binding.field);
         if (index == TypeLease::NoField) {
-            return Result<WidgetTemplate>::Failure(ErrorCode::NotFound);
+            return CompileFail(diagnostic, WidgetCompileDiagnosticCode::BindingFieldMissing,
+                               ErrorCode::NotFound, binding.widget, binding.field);
         }
 
         const auto& field = declaring.Value().Schema().fields[index];
         const auto* ops = declaring.Value().FieldOps(index);
         if (field.value.kind != ValueKind::ObjectReference || !ops || !ops->writeStaged) {
-            return Result<WidgetTemplate>::Failure(ErrorCode::TypeMismatch);
+            return CompileFail(diagnostic, WidgetCompileDiagnosticCode::BindingTypeMismatch,
+                               ErrorCode::TypeMismatch, binding.widget, binding.field);
         }
 
         auto expected = source.Types().Acquire(field.value.type);
@@ -863,21 +997,25 @@ Result<WidgetTemplate> WidgetAsset::CompileFrom(ObjectRegistry& source,
 
         const bool animation = expected.Value().IsNativeA(NativeTypeKey<WidgetAnimation>());
         if (!animation && !expected.Value().IsNativeA(NativeTypeKey<Widget>())) {
-            return Result<WidgetTemplate>::Failure(ErrorCode::TypeMismatch);
+            return CompileFail(diagnostic, WidgetCompileDiagnosticCode::BindingTypeMismatch,
+                               ErrorCode::TypeMismatch, binding.widget, binding.field);
         }
 
         const auto* node = animation ? clipIds.Find(binding.widget) : targets.Find(binding.widget);
         if (!node &&
             (animation ? targets.Contains(binding.widget) : clipIds.Contains(binding.widget))) {
-            return Result<WidgetTemplate>::Failure(ErrorCode::TypeMismatch);
+            return CompileFail(diagnostic, WidgetCompileDiagnosticCode::BindingTypeMismatch,
+                               ErrorCode::TypeMismatch, binding.widget, binding.field);
         }
 
         if (!node && !binding.optional) {
-            return Result<WidgetTemplate>::Failure(ErrorCode::NotFound);
+            return CompileFail(diagnostic, WidgetCompileDiagnosticCode::BindingTargetMissing,
+                               ErrorCode::NotFound, binding.widget, binding.field);
         }
 
         if (node && !isA(animation ? clipTypes[*node] : nodeTypes[*node], field.value.type)) {
-            return Result<WidgetTemplate>::Failure(ErrorCode::TypeMismatch);
+            return CompileFail(diagnostic, WidgetCompileDiagnosticCode::BindingTypeMismatch,
+                               ErrorCode::TypeMismatch, binding.widget, binding.field);
         }
 
         auto stored = result.bindings_.TryPushBack(
@@ -894,7 +1032,8 @@ Result<WidgetTemplate> WidgetAsset::CompileFrom(ObjectRegistry& source,
 
         const auto* node = targets.Find(binding.widget);
         if (!node) {
-            return Result<WidgetTemplate>::Failure(ErrorCode::NotFound);
+            return CompileFail(diagnostic, WidgetCompileDiagnosticCode::BindingTargetMissing,
+                               ErrorCode::NotFound, binding.widget);
         }
 
         WidgetTemplate::EventConnection* group = nullptr;
@@ -912,7 +1051,8 @@ Result<WidgetTemplate> WidgetAsset::CompileFrom(ObjectRegistry& source,
 
         auto valid = events->Validate(actual.Value(), controller.Value(), binding);
         if (!valid) {
-            return Result<WidgetTemplate>::Failure(valid.Error());
+            return CompileFail(diagnostic, WidgetCompileDiagnosticCode::BindingInvalid,
+                               valid.Error(), binding.widget);
         }
 
         if (!group) {
@@ -927,7 +1067,8 @@ Result<WidgetTemplate> WidgetAsset::CompileFrom(ObjectRegistry& source,
 
         for (const auto& prior : group->bindings) {
             if (prior.methodId == binding.methodId) {
-                return Result<WidgetTemplate>::Failure(ErrorCode::AlreadyExists);
+                return CompileFail(diagnostic, WidgetCompileDiagnosticCode::BindingInvalid,
+                                   ErrorCode::AlreadyExists, binding.widget);
             }
         }
 
@@ -948,13 +1089,16 @@ Result<WidgetTemplate> WidgetAsset::CompileFrom(ObjectRegistry& source,
         for (const auto& binding : parts.properties) {
             const auto* node = targets.Find(binding.widget);
             if (!node) {
-                return Result<WidgetTemplate>::Failure(ErrorCode::NotFound);
+                return CompileFail(diagnostic, WidgetCompileDiagnosticCode::BindingTargetMissing,
+                                   ErrorCode::NotFound, binding.widget, binding.targetField);
             }
 
             for (const auto& existing : result.properties_) {
                 if (existing.nodeIndex == *node &&
                     existing.binding.targetField == binding.targetField) {
-                    return Result<WidgetTemplate>::Failure(ErrorCode::AlreadyExists);
+                    return CompileFail(diagnostic, WidgetCompileDiagnosticCode::BindingInvalid,
+                                       ErrorCode::AlreadyExists, binding.widget,
+                                       binding.targetField);
                 }
             }
 
@@ -965,7 +1109,8 @@ Result<WidgetTemplate> WidgetAsset::CompileFrom(ObjectRegistry& source,
 
             auto valid = ValidateWidgetPropertyBinding(model.Value(), destination.Value(), binding);
             if (!valid) {
-                return Result<WidgetTemplate>::Failure(valid.Error());
+                return CompileFail(diagnostic, WidgetCompileDiagnosticCode::BindingInvalid,
+                                   valid.Error(), binding.widget, binding.targetField);
             }
 
             auto stored =

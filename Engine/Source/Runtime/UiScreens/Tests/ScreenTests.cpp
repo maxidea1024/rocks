@@ -484,6 +484,15 @@ TEST(UiScreens_DerivedAssetBindingsResolveAcrossTheChain) {
         auto repeated = compile(second);
         REQUIRE(!repeated);
         CHECK(repeated.Error() == ErrorCode::AlreadyExists);
+        {
+            WidgetCompileDiagnostic diagnostic(allocator);
+            auto widgetAsset = source.Resolve<WidgetAsset>(access, second);
+            REQUIRE(widgetAsset);
+            CHECK(!widgetAsset.Value().Get().Value()->Compile(source, allocator, nullptr,
+                                                              &diagnostic));
+            CHECK(diagnostic.code == WidgetCompileDiagnosticCode::BindingInvalid);
+            CHECK(diagnostic.field == focusField);
+        }
 
         // 부모 결합을 지운 부모 사본 대신: 결합 없는 새 부모로 자식 결합이 자기 slot 내용을 푼다.
         const ObjectHandle plain = makeAsset(ClassRef<UserWidget>::Of<Screen>());
@@ -525,6 +534,30 @@ TEST(UiScreens_DerivedAssetBindingsResolveAcrossTheChain) {
         auto wrong = compile(mismatched);
         REQUIRE(!wrong);
         CHECK(wrong.Error() == ErrorCode::TypeMismatch);
+        {
+            WidgetCompileDiagnostic diagnostic(allocator);
+            auto widgetAsset = source.Resolve<WidgetAsset>(access, mismatched);
+            REQUIRE(widgetAsset);
+            CHECK(!widgetAsset.Value().Get().Value()->Compile(source, allocator, nullptr,
+                                                              &diagnostic));
+            CHECK(diagnostic.code == WidgetCompileDiagnosticCode::ControllerMismatch);
+        }
+
+        // 필수 결합의 대상이 트리에 없으면 RUI1001이다(대상 widget·field).
+        {
+            constexpr Guid Missing{0x5255493130303100ull, 1};
+            REQUIRE(edit(third, [&](WidgetAsset& asset) noexcept {
+                return asset.AddPropertyBinding({focusField, Missing, focusField, true, false})
+                    .IsOk();
+            }));
+            WidgetCompileDiagnostic diagnostic(allocator);
+            auto widgetAsset = source.Resolve<WidgetAsset>(access, third);
+            REQUIRE(widgetAsset);
+            CHECK(!widgetAsset.Value().Get().Value()->Compile(source, allocator, nullptr,
+                                                              &diagnostic));
+            CHECK(diagnostic.code == WidgetCompileDiagnosticCode::BindingTargetMissing);
+            CHECK(diagnostic.widget == Missing);
+        }
     }
 
     ObjectAccessScope scope(game.OwnerAccess());

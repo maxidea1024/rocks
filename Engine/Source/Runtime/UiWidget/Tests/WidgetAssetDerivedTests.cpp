@@ -180,10 +180,35 @@ ObjectHandle DerivedCopy(ObjectRegistry& objects, ObjectHandle source, ObjectHan
 }
 
 Result<WidgetTemplate> DerivedCompile(ObjectRegistry& objects, ObjectHandle asset,
-                                      Allocator& allocator) noexcept {
+                                      Allocator& allocator,
+                                      WidgetCompileDiagnostic* diagnostic = nullptr) noexcept {
     auto widgetAsset = objects.Resolve<WidgetAsset>(objects.OwnerAccess(), asset);
-    return widgetAsset ? widgetAsset.Value().Get().Value()->Compile(objects, allocator)
-                       : Result<WidgetTemplate>::Failure(widgetAsset.Error());
+    return widgetAsset
+               ? widgetAsset.Value().Get().Value()->Compile(objects, allocator, nullptr, diagnostic)
+               : Result<WidgetTemplate>::Failure(widgetAsset.Error());
+}
+
+// 실패 원인 코드다(51.9절 — 성공이면 None).
+WidgetCompileDiagnosticCode DerivedCode(ObjectRegistry& objects, ObjectHandle asset,
+                                        Allocator& allocator, StringView* slot = nullptr) noexcept {
+    static thread_local char slotText[64];
+    WidgetCompileDiagnostic diagnostic(allocator);
+    auto built = DerivedCompile(objects, asset, allocator, &diagnostic);
+    if (built) {
+        return WidgetCompileDiagnosticCode::None;
+    }
+
+    if (slot != nullptr) {
+        const usize bytes =
+            diagnostic.slot.ByteCount() < sizeof(slotText) ? diagnostic.slot.ByteCount() : 0;
+        for (usize index = 0; index < bytes; ++index) {
+            slotText[index] = diagnostic.slot.View().Data()[index];
+        }
+
+        *slot = StringView(slotText, bytes);
+    }
+
+    return diagnostic.code;
 }
 
 // 인스턴스 트리에서 slot의 내용 이름이다(없으면 빈 문자열 — game 범위 안에서 부른다).
@@ -331,6 +356,10 @@ TEST(UiWidget_DerivedAssetRejectsBrokenChains) {
         auto built = DerivedCompile(objects, child, allocator);
         REQUIRE(!built);
         CHECK(built.Error() == ErrorCode::NotFound);
+        StringView slot;
+        CHECK(DerivedCode(objects, child, allocator, &slot) ==
+              WidgetCompileDiagnosticCode::NamedSlotMissing);
+        CHECK(slot == "Missing");
     }
 
     // 이름 충돌(부모의 Frame과 같은 이름 — 대소문자 무시).
@@ -342,6 +371,8 @@ TEST(UiWidget_DerivedAssetRejectsBrokenChains) {
         auto built = DerivedCompile(objects, child, allocator);
         REQUIRE(!built);
         CHECK(built.Error() == ErrorCode::AlreadyExists);
+        CHECK(DerivedCode(objects, child, allocator) ==
+              WidgetCompileDiagnosticCode::DuplicateWidgetName);
     }
 
     // 안정 ID 충돌: 부모의 Frame을 복사해(안정 ID 그대로) 자식 slot 내용으로 쓴다.
@@ -360,6 +391,8 @@ TEST(UiWidget_DerivedAssetRejectsBrokenChains) {
         auto built = DerivedCompile(objects, child, allocator);
         REQUIRE(!built);
         CHECK(built.Error() == ErrorCode::AlreadyExists);
+        CHECK(DerivedCode(objects, child, allocator) ==
+              WidgetCompileDiagnosticCode::DuplicateStableId);
     }
 
     // 두 번 채움: 부모가 Body를 채운 뒤 자식이 또 채운다.
@@ -375,6 +408,8 @@ TEST(UiWidget_DerivedAssetRejectsBrokenChains) {
         auto built = DerivedCompile(objects, child, allocator);
         REQUIRE(!built);
         CHECK(built.Error() == ErrorCode::AlreadyExists);
+        CHECK(DerivedCode(objects, child, allocator) ==
+              WidgetCompileDiagnosticCode::NamedSlotConflict);
     }
 
     // 순환 부모(자기 → 다른 에셋 → 자기).
@@ -394,6 +429,8 @@ TEST(UiWidget_DerivedAssetRejectsBrokenChains) {
         auto built = DerivedCompile(objects, first, allocator);
         REQUIRE(!built);
         CHECK(built.Error() == ErrorCode::InvalidArgument);
+        CHECK(DerivedCode(objects, first, allocator) ==
+              WidgetCompileDiagnosticCode::ParentChainInvalid);
     }
 
     // 주인 위 트리: 자식도 root를 가지면 부모 트리를 쓰지 않는다 — 조용히 버리지 않고 거절한다.
@@ -576,6 +613,45 @@ TEST(UiWidget_DerivedAssetNavigationRulesResolveAcrossTheChain) {
     auto user = game.ResolveForWrite<UserWidget>(access, screen.Value().Handle());
     REQUIRE(user);
     user.Value().Get().Value()->ReleaseElements();
+}
+
+// Explicit navigation 대상이 트리에 없으면 Compile이 거절한다(51.9절 RUI1009 — 대상 widget은 규칙을
+// 가진 Widget). 대상을 트리 Widget으로 고치면 통과한다.
+TEST(UiWidget_CompileRejectsAMissingNavigationTarget) {
+    SystemAllocator allocator;
+    DerivedBench bench(allocator);
+    REQUIRE(RegisterWidgetTypes(bench.modules));
+    Array<RootRef<WidgetAsset>> keep(allocator);
+    ObjectRegistry& objects = bench.objects;
+    ObjectAccessScope scope(objects.OwnerAccess());
+    ObjectHandle frame;
+    const ObjectHandle asset = DerivedMakeParent(bench, keep, frame);
+    REQUIRE(!asset.IsNull());
+    Guid frameId{};
+    {
+        auto widget = objects.ResolveForWrite<Widget>(objects.OwnerAccess(), frame);
+        REQUIRE(widget);
+        frameId = widget.Value().Get().Value()->StableId();
+        REQUIRE(widget.Value().Get().Value()->SetNavigationRule(
+            FocusDirection::Down, NavigationRule::Explicit, Guid{0x5255493130303900ull, 9}));
+    }
+
+    WidgetCompileDiagnostic diagnostic(allocator);
+    auto built = DerivedCompile(objects, asset, allocator, &diagnostic);
+    REQUIRE(!built);
+    CHECK(built.Error() == ErrorCode::NotFound);
+    CHECK(diagnostic.code == WidgetCompileDiagnosticCode::NavigationTargetMissing);
+    CHECK(diagnostic.widget == frameId);
+    {
+        auto widget = objects.ResolveForWrite<Widget>(objects.OwnerAccess(), frame);
+        REQUIRE(widget);
+        REQUIRE(widget.Value().Get().Value()->SetNavigationRule(FocusDirection::Down,
+                                                                NavigationRule::Explicit, frameId));
+    }
+
+    CHECK(DerivedCompile(objects, asset, allocator));
+    CHECK(WidgetCompileDiagnosticName(WidgetCompileDiagnosticCode::NavigationTargetMissing) ==
+          "NavigationTargetMissing");
 }
 
 } // namespace rocks::ui

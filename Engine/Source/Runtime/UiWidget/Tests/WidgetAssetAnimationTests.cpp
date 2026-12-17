@@ -67,9 +67,13 @@ TEST(UiWidget_AssetAnimationInstantiatesByIdAndRejectsMissingTarget) {
     REQUIRE(box);
     CHECK(box.Value().Get().Value()->GetRenderOpacity() == 0.5f);
     REQUIRE(clip->SetTrack({1, 99}, WidgetAnimationChannel::Opacity, curve));
-    auto invalid = blueprint->Compile(objects, allocator);
+    WidgetCompileDiagnostic diagnostic(allocator);
+    auto invalid = blueprint->Compile(objects, allocator, nullptr, &diagnostic);
     REQUIRE(!invalid);
     CHECK(invalid.Error() == ErrorCode::NotFound);
+    // 원인 코드 RUI1004와 대상(51.9절).
+    CHECK(diagnostic.code == WidgetCompileDiagnosticCode::AnimationTargetMissing);
+    CHECK(diagnostic.widget == Guid(1, 99));
     screen->StopAllAnimations();
     // TakeElement를 부른 쪽이 명시 ReleaseElements로 OnDestruct 짝을 맞춘다(앱에 붙지 않은
     // Element는 미룬 통지를 전할 곳이 없다 — Docs/Design/UiToolkit 21.4절).
