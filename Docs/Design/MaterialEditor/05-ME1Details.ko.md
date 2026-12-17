@@ -240,7 +240,7 @@ ME1b3b — Window 메뉴 탭 목록·배치.
 
 **노드 등록부.** 새로 짜지 않고 `MaterialCookCatalog`를 다시 쓴다(공용 유틸 중복 금지).
 - MaterialCook에 non-const 등록부 접근(`MutableRegistry()`)을 더한다(그래프 세션 결합이 `NodeTypeRegistry&`를 받는다). MaterialCook 소유 세션에 알린다.
-- 생성 시점: 첫 공장 호출 때 `args.assets`(에셋 세션)의 Registry Name pool로 지연 생성하고 `Initialize`한다(schema 둘 등록이 catalog보다 먼저 — `Initialize`가 그 순서로 한다). 모듈 수명으로 쥔다. pool은 RunShell 수명이라 모듈보다 오래 산다.
+- 생성 시점: 첫 공장 호출 때 `args.assets`(에셋 세션)의 Registry Name pool로 지연 생성하고 `Initialize`한다(schema 둘 등록이 catalog보다 먼저 — `Initialize`가 그 순서로 한다). 모듈 수명으로 쥔다. pool은 호스트 설정 pool(SN1a — 설정이 없으면 RunWindows 지역 pool)이고, catalog 소멸은 pool에 손대지 않는다(이름 lease를 쥐지 않는다 — 셸이 끝난 뒤 모듈 Shutdown에서 부서져도 된다).
 - `GraphVisualRegistry`(노드 제목색 — MaterialSchema 분류별 UE 색, 연결선 Fixed 흰색)도 같은 시점에 만든다.
 - Shutdown: 창이 닫힌 뒤(lease) `GraphEditing::CloseSessions(registry)`(5.5절)를 부르고 등록부를 부순다.
 
@@ -249,7 +249,7 @@ ME1b3b — Window 메뉴 탭 목록·배치.
 - 기본 배치: 왼쪽 기둥 0.2(위 Viewport 0.5 — 탭 줄 숨김, 아래 Details 0.5), 가운데 0.8(Graph — 탭 줄 숨김). 왼쪽 기둥 안은 1:1이다(UE v17 두 stack에 계수가 없다 — 1.1절).
 - Graph: `GraphCanvas` + `GraphSessionModel`(`GraphEditing::Open(document, material, binding)` — 결합은 `graph`·`layout` 필드, 등록부는 위 catalog의 것). 캔버스 명령 목록은 Generic·GraphEditor 셋이다.
 - Details: Inspector, 대상은 머티리얼 객체다. `graph`·`layout`은 Edit 노출이 없어 행이 없다(5.1절 — 따로 숨기지 않는다). ME1 동안은 무엇을 골라도 머티리얼 객체다(MED6).
-- Viewport: 가운데 글 "Preview needs the editor viewport (ST9b) and the material preview session (MS5)."(Loc). 탭을 처음 만들 때 Info 로그 한 줄이다(창마다 한 번).
+- Viewport: 가운데 글 "Preview needs the editor viewport (ST9b) and the material preview session (MS5)."(Loc). 칸 폭에서 줄을 나누고(가운데 정렬) 빈 패널 안내 글처럼 흐린 색(`White25` — Reference Viewer 빈 글과 같음)이며, 칸 가장자리와는 테마 간격 `spacing.xLarge`만큼 띄운다. 탭을 처음 만들 때 Info 로그 한 줄이다(창마다 한 번 — ME1c2).
 
 **툴바.** `AssetEditor.MaterialEditor.ToolBar`에 묶음 순서대로 더한다(부모 `CommonActions` 묶음 뒤).
 - `Material`: Home
@@ -264,8 +264,13 @@ ME1b3b — Window 메뉴 탭 목록·배치.
 3. **Graph.** `MakeGraphBinding<Material, &Material::graph, &Material::layout>(catalog.MutableRegistry(), "graph", "layout", ids)` → `args.graphs->Open(document, object, binding)` → `GraphSessionModel::TryMake(…, *args.graphCommands, *args.details.commands, document)` → `GraphCanvas`(`SetModel`·`SetClipboard`·`SetCommands(Generic, GraphEditor, bindings)`). release는 `SetModel({})`·`SetClipboard({})`(갤러리 쪽과 같은 순서). 그래프 기반(`args.graphs`·`graphCommands`)이 null이면 NotReady(MED12).
 4. **Auto Arrange·연결선 모양(ME1c2).** 편집기 셋 `MaterialEditor`는 부모가 GraphEditor 셋이다 — 창 명령 목록(`AssetEditorContent::commands`)이 `GraphAutoArrangeCommand`를 Map한다(실행 = 캔버스 `AutoArrange`). 연결선 모양은 툴바 하위 메뉴 콤보(Curve·Line 라디오 동작 항목 — `SetWireShape`)다(UE도 연결선 모양은 명령이 아닌 설정).
 5. **Home(ME1c2).** 결과 노드 bounds 가운데로 보기를 옮기고 배율은 그대로다(`SetView`). 결과 노드가 없으면 원점이다.
-6. **셸 표.** "Material" 줄을 빼고(`EditorMaterial`이 같은 Loc 키·아이콘·색·분류로 등록), `TerrainLayerInfo` 줄을 더한다(Loc `AssetKind.TerrainLayerInfo` "Terrain Layer Info", 아이콘 `AssetBrowser/Landscape`, 색은 지형 줄과 같다). 시험 `ShellAssetKinds_TableRowsAreDistinctAndNamed`에 Material 제외를 더한다.
-7. **self-test 대상 옮김(ME1c1).** 일반 창 검사는 `/Engine/Terrain/HoleLayer`, `CheckSaveContent`의 전제(그 패키지가 열려 있음)는 그 검사 대상과 같이 옮긴다. Asset Field 메뉴 검사·Outliner Edit 검사는 머티리얼 창(편집기 이름 `MaterialEditor`)을 기대한다.
+6. **셸 표.** "Material" 줄을 빼고(`EditorMaterial`이 같은 Loc 키·아이콘·색·분류로 등록), `TerrainLayerInfo` 줄을 더한다(Loc `AssetKind.TerrainLayerInfo` "Terrain Layer Info", 아이콘 `AssetBrowser/Landscape`, 색 AccentBlue, 분류 Misc — 지형 줄은 이것이 처음이다). 시험 `ShellAssetKinds_TableRowsAreDistinctAndNamed`에 Material 제외를 더한다.
+8. **Shutdown의 세션 닫기.** 공장 인자 `graphs`는 내용 release까지만 유효하고, 셸이 끝난 뒤(RunShell 지역인 `GraphEditing`이 부서진 뒤) 모듈 Shutdown이 온다. 그래서 `ShellExtensions::AttachGraphEditing(GraphEditing*)`·`Graphs()`를 둔다: 셸이 RunWindows에서 걸고 `Detach`가 비운다. 모듈 Shutdown은 편집기 등록을 놓은 뒤 `Graphs()`가 있으면 `CloseSessions(catalog.Registry())`(Busy면 Error 뒤 catalog를 부수지 않고 남긴다 — 5.5절 사용 예), 없으면 부르지 않는다(셸이 끝나 세션은 이미 없다). 창을 닫아도 세션은 남으므로(5.1절) 창 수로 판단하지 않는다.
+9. **복사·붙여넣기(ME1c2).** 캔버스 클립보드(`GraphCanvasClipboard` — `GraphTextContext`)는 ME1c2다. ME1c1 캔버스는 클립보드 없이 연다(캔버스가 Info로 알린다).
+7. **self-test 대상 옮김(ME1c1).** 일반 창 검사는 `/Engine/Terrain/HoleLayer`다. 새 `CheckMaterialWindow`가 `M_DefaultSurface`를 열어 편집기 이름 `MaterialEditor`·독 영역 내용을 보고 `MaterialWindow.ppm`을 쓴 뒤 Asset Field 메뉴 검사를 그 창(Details 탭 — 같은 머티리얼 객체)에서 하고 닫는다. `CheckSaveContent`는 그 머티리얼 패키지(열린 채 남음)를 쓴다. Outliner Edit 검사는 그대로다(창이 열리는지 — 어느 편집기인지는 `CheckMaterialWindow`가 본다).
+10. **엔진 머티리얼 노드 배치(ME1c1).** `M_DefaultSurface` 원본에는 노드 위치가 없어(모두 (0, 0)) 편집기에서 노드가 한자리에 겹친다. 원본 노드마다 `layout`(x, y)을 넣는다 — 결과 노드가 원점, 왼쪽에서 오른쪽으로 흐르고(UE 그래프 관례) 상수는 받는 핀 쪽(아래 핀이면 아래, 위 핀이면 위 — Lerp A·B의 두 Constant3는 위)이며, 노드 사이 세로 틈은 40단위 안팎이다. 같은 id로 다시 임포트한다(옛 패키지를 치우고 `asset-import /Engine/Materials/M_DefaultSurface <원본> --asset-id=740a1bef-… --project=<아무 프로젝트>` — MaterialSystem 11장 EC4b 절차). layout은 EditorOnly라 쿠킹 결과는 같다. 캔버스의 첫 전체 보기(FitAll)가 그래프 전체를 보인다.
+11. **공개 헤더·catalog 수명.** 편집기 이름·탭 id는 공개 `EditorMaterial/MaterialEditorIds.h`다(배치 파일·메뉴 이름이 가리키는 약속 — 다른 모듈이 툴바·메뉴에 더할 때 쓴다). 편집기 catalog는 allocator 직접 할당(사용자 deleter `MaterialEditorCatalogDeleter`)이라 세션을 닫지 못하면 소유를 놓아 남길 수 있다(세부 8 — 의도한 누수).
+12. **Details 분류 순서(ME1c2).** 머티리얼 Details 첫 분류가 "Post Process Material"이다(UE는 Physical Material·Material이 앞). Material에 `PrioritizeCategories`가 없으므로 Inspector 배치 우선순위·평탄 구조 범주 수집 중 어디서 순서가 바뀌는지 ME1c2에서 원인을 재고 UE 순서로 맞춘다.
 
 **새 머티리얼(ME1d — MED13).**
 - 일반 만들기(ME1a): EditorBackend `EditorAssetSession::CreateAsset(StringView path, TypeId type, const AssetCreateInitializer& init, AssetOperationReport& report) → Result<void>`. `CreateLevel`의 단계를 일반화한다: 이름 규칙 검사(같은 이름이면 복제 이름 규칙) → 패키지 쓰기 시작 → 대표 객체 생성 → `init`이 내용을 채움 → 바로 저장 → 닫기. 실패하면 만들기를 되돌린다(파일·색인에 남지 않는다). `CreateLevel`은 이 함수 위에 다시 쓴다(동작 같음).
@@ -347,7 +352,7 @@ ME1b3b — Window 메뉴 탭 목록·배치.
 **self-test 대상 옮김(ME1c).** ME1c 뒤에는 `M_DefaultSurface`를 열면 머티리얼 창이 열린다.
 - `CheckAssetWindows`(`AssetProperties.ppm`): 일반 창(기본 공장) 검사 대상을 `/Engine/Terrain/HoleLayer`(편집기 없는 형식)로 바꾼다. 그 형식에 편집기가 생기면 그 단계가 대상을 다시 고른다.
 - `CheckAssetFieldMenu`(`AssetFieldMenu.ppm`): 머티리얼 창 Details 탭에서 같은 검사를 한다(Preview Mesh 묶음 아래 에셋 칸 — 대상이 같은 머티리얼 객체다).
-- Outliner AssetOptions("Edit M_DefaultSurface"): 열리는 창이 머티리얼 창인지로 기대를 바꾼다.
+- Outliner AssetOptions("Edit M_DefaultSurface"): 기대는 그대로다(창이 열리는지 — 어느 편집기인지는 `CheckMaterialWindow`가 본다, 5.8절 ME1c 세부 7).
 
 **Strata self-test(ME1d).**
 - `/Engine` 시험 콘텐츠(편집기 전용 — `Content/Editor`는 게임 쿠킹 제외 SP-AS4):
