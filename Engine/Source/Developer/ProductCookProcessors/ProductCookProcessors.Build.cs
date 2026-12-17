@@ -14,5 +14,5 @@ public sealed class ProductCookProcessors : EngineModuleRules
     // The processor set members and the cook processor table in the public header.
     protected override string[] PublicDependencies =>
         ["Core", "AssetCooker", "AnimationTools", "AudioTools", "CurveAssetTools", "LevelAssetsEditor", "MaterialCook", "MeshTools", "PrefabEditor",
-            "SoundGraphTools", "TextureTools"];
+            "SoundGraphTools", "TextureTools", "UiAssetTools"];
 }
