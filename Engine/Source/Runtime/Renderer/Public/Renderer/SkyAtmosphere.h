@@ -124,6 +124,11 @@ struct SkyMediumSample {
     Vec3d extinction;
     Vec3d scatteringMie;
     Vec3d scatteringRay;
+    // 소멸의 Mie·Rayleigh·오존 몫이다(합 = extinction — UE
+    // ExtinctionMie·ExtinctionRay·ExtinctionOzo, 44.5f절 VC6a2 Mie·Rayleigh 분리 투과율이 쓴다).
+    Vec3d extinctionMie;
+    Vec3d extinctionRay;
+    Vec3d extinctionOzone;
 };
 
 // CPU LUT 넷이다(RGBA float, 행 우선 — AP는 (z × 높이 + y) × 너비 + x). GPU 읽기 결과와 같은
@@ -236,11 +241,16 @@ BuildSkyViewLut(const RenderSkyAtmosphereDesc& atmosphere, const SkyAtmosphereVi
                 const SkyAtmosphereLuts& luts, Array<float>& out,
                 const SkyCloudShadowSampler* cloudShadow = nullptr) noexcept;
 // 카메라 AP 볼륨이다. clipToTranslatedWorld는 view 행렬(화면 방향 — 직교 투영은 후속)이다.
+// mieOnly·rayOnly를 주면 Mie만·Rayleigh만 볼륨도 같은 배치로 쓴다(44.5f절 VC6a2 — UE
+// SEPARATE_MIE_RAYLEIGH_SCATTERING: 휘도는 산란·다중 산란을 Mie·Rayleigh로 나눈 source를 전체
+// throughput·소멸로 적분해 합이 합친 휘도이고, 투과율은 각자 소멸 + 오존(양쪽에 다 든다)의 회색
+// 평균이다).
 ROCKS_RENDERER_API Result<void> BuildSkyAerialPerspectiveVolume(
     const RenderSkyAtmosphereDesc& atmosphere, const SkyAtmosphereViewData& view,
     const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount],
     const Mat4d& clipToTranslatedWorld, const SkyAtmosphereLuts& luts, Array<float>& out,
-    const SkyCloudShadowSampler* cloudShadow = nullptr) noexcept;
+    const SkyCloudShadowSampler* cloudShadow = nullptr, Array<float>* mieOnly = nullptr,
+    Array<float>* rayOnly = nullptr) noexcept;
 
 // 먼 하늘빛 LUT 값(1×1의 rgb — 노출 전)이다(28.8절 RS5g): (0, 0, 바닥 + 6 km)에서 방향 64개의
 // 단일 산란 휘도(균일 위상, 지면 끔, 표본 10, 다중 산란 LUT 포함 — UE

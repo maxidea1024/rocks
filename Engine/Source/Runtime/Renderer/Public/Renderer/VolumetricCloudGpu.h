@@ -129,8 +129,10 @@ struct VolumetricCloudTraceInputs {
     GraphTexture cloudShadowMaps[VolumetricCloudShadowMaxLights];
     GraphBufferView lightData;
     GraphTexture shadowAtlas;
-    // 카메라 AP 볼륨(44.5f절 VC6a — 대기가 없으면 빈 볼륨, 셰이더가 읽지 않는다)이다.
+    // 카메라 AP 볼륨(44.5f절 VC6a — 대기가 없으면 빈 볼륨, 셰이더가 읽지 않는다)과 Mie·Rayleigh
+    // 분리 AP 볼륨(VC6a2 — 분리하지 않으면 읽지 않는 자리)이다.
     GraphTexture aerialPerspective;
+    GraphTexture aerialPerspectiveSeparated;
 };
 
 // 재구성 pass 입력이다(44.5c절 VC3): 이번 추적 결과 둘, 직전 재구성 결과 둘(history가 없으면 null —

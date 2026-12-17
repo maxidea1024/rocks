@@ -329,6 +329,16 @@ using VolumetricCloudShadowOpticalDepthFunction = double (*)(uint32 light,
 using VolumetricCloudOpaqueShadowFunction = double (*)(const Vec3d& translatedCm,
                                                        const void* context) noexcept;
 
+// 분리 공중 원근 fade 거리 하한(km — UE One centimeter minimum, :2370·:2372)이다.
+inline constexpr double VolumetricCloudMinAerialPerspectiveFadeKm = 0.00001;
+
+// 구름 장면이 Mie·Rayleigh 분리 AP 볼륨을 원하는가다(44.5f절 VC6a2 — UE
+// VolumetricCloudWantsSeparatedAtmosphereMieRayLeigh: 구름이 있고 켜졌으며 공중 원근 Mie 또는
+// Rayleigh 시작 거리 > 0).
+ROCKS_RENDERER_API bool
+VolumetricCloudWantsSeparatedAerialPerspective(const RenderVolumetricCloudDesc& cloud,
+                                               const VolumetricCloudSettings& settings) noexcept;
+
 // 공중 원근 콜백이다(44.5f절 VC6a): tAP 표본의 translated 위치(cm — 카메라 상대)를 받아 (휘도 rgb,
 // 회색 투과율)을 돌려준다(노출 전 배율 1). context는 입력의 aerialPerspectiveContext다.
 using VolumetricCloudAerialPerspectiveFunction = Vec4d (*)(const Vec3d& translatedCm,

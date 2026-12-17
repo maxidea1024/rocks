@@ -20,6 +20,8 @@
 #include <UiWidget/Core/Widget.generated.h>
 #include <UiWidget/Core/WidgetAsset.generated.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
+#include <UiWidget/Core/NamedSlotWidget.generated.h>
+#include <UiWidget/Controls/CheckBoxWidget.generated.h>
 #include <UiWidget/Layout/AnchorCanvasWidget.generated.h>
 #include <UiWidget/Layout/AnchorCanvasWidgetSlot.generated.h>
 #include <UiWidget/Layout/BorderWidget.generated.h>
@@ -842,6 +844,102 @@ TEST(UiSampleContent_RejectsBadUsage) {
     CHECK(run.Call(help) == 0);
     CHECK(StringView(run.captured.out.View()).StartsWith("usage: ui-sample-content"));
     CHECK(run.captured.error.IsEmpty());
+}
+
+// 파생 WidgetAsset 패키지 왕복(Docs/Design/UiToolkit/51-Ut5Completion/51.08-Ug4Design.ko.md UG4a
+// 4항): 부모 패키지(트리 Frame 안 slot Body)와 파생 패키지(parentAsset — 다른 패키지 Hard 참조,
+// slot 내용 Accept)를 저장하고 새 세션에서 다시 열면 parentAsset·namedSlotBindings가 남고 Compile이
+// 된다.
+TEST(UiSampleContent_DerivedWidgetAssetSurvivesSaveAndOpen) {
+    SystemAllocator allocator;
+    SampleRun run(allocator);
+    CommandScene scene("ui-sample-content-derived");
+    REQUIRE(scene.ready);
+    constexpr AssetId ParentId{Guid{0x5547344150415245ull, 1}};
+    constexpr AssetId ChildId{Guid{0x5547344150415245ull, 2}};
+    {
+        EditSession session(run.context);
+        Result<int32> failure = Result<int32>::Success(1);
+        CommandletOutput output = run.captured.Output();
+        REQUIRE(OpenSession(output, allocator, "ui-sample-content-test", scene.root.Root(), {}, {},
+                            true, session, failure));
+        EditorPackageSet& set = session.service->Packages();
+        ObjectRegistry& objects = set.Registry();
+        auto parentPath = ParseLogicalPath(allocator, "/Game/Ui/W_Parent");
+        auto childPath = ParseLogicalPath(allocator, "/Game/Ui/W_Child");
+        REQUIRE(parentPath && childPath);
+        auto parentPackage =
+            set.Create(parentPath.Value(), GeneratedType<WidgetAsset>::Id(), ParentId);
+        auto childPackage =
+            set.Create(childPath.Value(), GeneratedType<WidgetAsset>::Id(), ChildId);
+        REQUIRE(parentPackage && childPackage);
+        {
+            const ObjectAccessContext access = objects.OwnerAccess();
+            ObjectAccessScope scope(access);
+            auto parent = objects.FindChild(access, parentPackage.Value(), StringView());
+            auto child = objects.FindChild(access, childPackage.Value(), StringView());
+            REQUIRE(parent && child);
+            const auto build = [&](ObjectHandle asset, auto&& fn) noexcept {
+                auto widgetAsset = objects.ResolveForWrite<WidgetAsset>(access, asset);
+                if (!widgetAsset || !widgetAsset.Value().Get().Value()->Initialize(objects)) {
+                    return false;
+                }
+
+                auto tree = objects.ResolveForWrite<WidgetTree>(
+                    access, widgetAsset.Value().Get().Value()->Tree());
+                return tree && fn(*widgetAsset.Value().Get().Value(), *tree.Value().Get().Value());
+            };
+            REQUIRE(build(parent.Value(), [&](WidgetAsset&, WidgetTree& tree) noexcept {
+                auto frame =
+                    tree.ConstructWidget(objects, GeneratedType<BorderWidget>::Id(), "Frame");
+                auto body =
+                    tree.ConstructWidget(objects, GeneratedType<NamedSlotWidget>::Id(), "Body");
+                if (!frame || !body) {
+                    return false;
+                }
+
+                auto border = objects.ResolveForWrite<BorderWidget>(access, frame.Value().Handle());
+                return border &&
+                       border.Value().Get().Value()->SetContent(objects, body.Value().Handle()) &&
+                       tree.SetRoot(objects, frame.Value().Handle());
+            }));
+            REQUIRE(build(child.Value(), [&](WidgetAsset& asset, WidgetTree& tree) noexcept {
+                auto accept =
+                    tree.ConstructWidget(objects, GeneratedType<CheckBoxWidget>::Id(), "Accept");
+                return accept && asset.SetParentAsset(objects, parent.Value()) &&
+                       tree.SetNamedSlotContent(objects, "Body", accept.Value().Handle());
+            }));
+        }
+
+        REQUIRE(set.Save(ParentId, session.lock, EditorSaveOptions{}, &session.warnings));
+        REQUIRE(set.Save(ChildId, session.lock, EditorSaveOptions{}, &session.warnings));
+    }
+
+    EditSession session(run.context);
+    Result<int32> failure = Result<int32>::Success(1);
+    CommandletOutput output = run.captured.Output();
+    REQUIRE(OpenSession(output, allocator, "ui-sample-content-test", scene.root.Root(), {}, {},
+                        false, session, failure));
+    EditorPackageSet& set = session.service->Packages();
+    ObjectRegistry& objects = set.Registry();
+    auto childPackage = set.Open(ChildId);
+    REQUIRE(childPackage);
+    const ObjectAccessContext access = objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    auto child = objects.FindChild(access, childPackage.Value(), StringView());
+    REQUIRE(child);
+    auto asset = objects.Resolve<WidgetAsset>(access, child.Value());
+    REQUIRE(asset);
+    const ObjectHandle parent = asset.Value().Get().Value()->ParentAsset();
+    REQUIRE(!parent.IsNull());
+    auto parentAsset = objects.Resolve<WidgetAsset>(access, parent);
+    REQUIRE(parentAsset);
+    CHECK(parentAsset.Value().Get().Value()->Id() == ParentId);
+    auto tree = objects.Resolve<WidgetTree>(access, asset.Value().Get().Value()->Tree());
+    REQUIRE(tree);
+    CHECK(tree.Value().Get().Value()->NamedSlotBindings().Size() == 1);
+    CHECK(!tree.Value().Get().Value()->NamedSlotContent("Body").IsNull());
+    CHECK(asset.Value().Get().Value()->Compile(objects, allocator));
 }
 
 } // namespace ui_sample_content_tests_file

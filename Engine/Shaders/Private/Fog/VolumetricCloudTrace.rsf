@@ -446,8 +446,23 @@ void VolumetricCloudTracePixel(float4 svPosition : SV_Position, out float4 outCo
         if (cloudAerialPerspective.x > 0.0 && weights > 0.0 && SkyAtmospherePresent()) {
             const float3 apPosition = direction * tAp;
             const float4 apClip = mul(float4(apPosition, 1.0), translatedWorldToClipNoJitter);
-            const float4 ap = SkyAerialPerspectiveWithStart(aerialPerspectiveVolume, apPosition, apClip.xy / apClip.w,
-                                                            atmosphereSampleCounts.w, SkyAerialPerspectiveNearFadeInvKm);
+            const float2 apNdc = apClip.xy / apClip.w;
+            float4 ap = float4(0.0, 0.0, 0.0, 1.0);
+            if (cloudAerialPerspective.y > 0.0) {
+                // Mie·Rayleigh 분리(44.5f절 VC6a2 — UE :1520–1528): 각자 시작(view 시작과 max)·fade로 읽어 휘도는
+                // 더하고 투과율은 곱한다. Mie는 slice 0–15, Rayleigh는 16–31이다.
+                const float4 distances = cloudAerialPerspectiveDistances;
+                const float4 mie = SkyAerialPerspectiveSlices(aerialPerspectiveSeparated, apPosition, apNdc,
+                                                              max(atmosphereSampleCounts.w, distances.z), distances.w, 0u);
+                const float4 ray = SkyAerialPerspectiveSlices(aerialPerspectiveSeparated, apPosition, apNdc,
+                                                              max(atmosphereSampleCounts.w, distances.x), distances.y,
+                                                              SkyAerialPerspectiveLutSize.z);
+                ap = float4(mie.rgb + ray.rgb, mie.a * ray.a);
+            } else {
+                ap = SkyAerialPerspectiveWithStart(aerialPerspectiveVolume, apPosition, apNdc, atmosphereSampleCounts.w,
+                                                   SkyAerialPerspectiveNearFadeInvKm);
+            }
+
             luminance = ap.rgb * (1.0 - meanTransmittance) + ap.a * luminance;
         }
 

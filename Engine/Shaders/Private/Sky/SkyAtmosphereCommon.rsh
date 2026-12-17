@@ -27,6 +27,10 @@ struct SkyMedium {
     float3 extinction;
     float3 scatteringMie;
     float3 scatteringRay;
+    // 소멸의 Mie·Rayleigh·오존 몫이다(44.5f절 VC6a2 — UE ExtinctionMie·Ray·Ozo).
+    float3 extinctionMie;
+    float3 extinctionRay;
+    float3 extinctionOzone;
 };
 
 SkyMedium SkySampleMedium(float3 planetPosition) {
@@ -41,6 +45,9 @@ SkyMedium SkySampleMedium(float3 planetPosition) {
     medium.scatteringRay = atmosphereRayleigh.xyz * ray;
     medium.scattering = medium.scatteringMie + medium.scatteringRay;
     medium.extinction = atmosphereMieExtinction.xyz * mie + medium.scatteringRay + atmosphereAbsorption.xyz * ozone;
+    medium.extinctionMie = atmosphereMieExtinction.xyz * mie;
+    medium.extinctionRay = medium.scatteringRay;
+    medium.extinctionOzone = atmosphereAbsorption.xyz * ozone;
     return medium;
 }
 
@@ -67,6 +74,8 @@ struct SkyIntegration {
     // 구름 그림자를 곱하는가와 표본 위치가 sky view 기준 축 local인가다(44.5d절 VC4b5).
     bool cloudShadow;
     bool cloudShadowLocal;
+    // Mie만·Rayleigh만 휘도·투과율도 적분하는가다(44.5f절 VC6a2 — UE SEPARATE_MIE_RAYLEIGH_SCATTERING).
+    bool separateMieRayleigh;
 };
 
 struct SkyIntegrationResult {
@@ -74,6 +83,11 @@ struct SkyIntegrationResult {
     float3 opticalDepth;
     float3 transmittance;
     float3 multiScatteringAsOne;
+    // separateMieRayleigh일 때만 의미가 있다(UE LMieOnly·LRayOnly·TransmittanceMieOnly·RayOnly).
+    float3 luminanceMie;
+    float3 luminanceRay;
+    float3 transmittanceMie;
+    float3 transmittanceRay;
 };
 
 SkyIntegration SkyDefaultIntegration() {
@@ -84,6 +98,7 @@ SkyIntegration SkyDefaultIntegration() {
     input.maxSampleCount = 0.0;
     input.distanceToMaxInv = 0.0;
     input.ground = false;
+    input.separateMieRayleigh = false;
     input.mieRayPhase = false;
     input.useTransmittance = false;
     input.useMultiScattering = false;
@@ -147,9 +162,16 @@ float SkyCloudSkyAo(SkyIntegration input, float3 planetPosition) {
 // 다중 산란·행성 그림자). 위상 값은 광원마다 ray 전체에서 같아 부르는 쪽이 한 번 구한다. cloudShadow는 행성 그림자
 // 항에만 곱한다(다중 산란은 단일 산란 뒤 확산광 — UE 주석). multiScatteringOcclusion은 다중 산란 항에 곱한다(44.5e절
 // VC5b — 광원 0의 구름 sky AO, 광원 1은 1).
-float3 SkyLightSampleSource(SkyIntegration input, SkyMedium medium, float3 samplePosition, float height,
-                            float3 up, float3 lightDirection, float3 lightIlluminance, float miePhase,
-                            float rayleighPhase, float cloudShadow, float multiScatteringOcclusion) {
+struct SkyLightSource {
+    float3 total;
+    // Mie·Rayleigh 몫이다(44.5f절 VC6a2 — UE SMieOnly·SRayOnly, 합 = total).
+    float3 mie;
+    float3 ray;
+};
+
+SkyLightSource SkyLightSampleSource(SkyIntegration input, SkyMedium medium, float3 samplePosition, float height,
+                                    float3 up, float3 lightDirection, float3 lightIlluminance, float miePhase,
+                                    float rayleighPhase, float cloudShadow, float multiScatteringOcclusion) {
     const float lightZenithCos = dot(lightDirection, up);
     // LUT 표본은 분기로 감싼다(입력이 상수라 쓰지 않는 LUT 자원은 컴파일 결과에서 빠진다).
     float3 transmittanceToLight = float3(0.0, 0.0, 0.0);
@@ -170,8 +192,17 @@ float3 SkyLightSampleSource(SkyIntegration input, SkyMedium medium, float3 sampl
     const float planetT =
         SkyRaySphereIntersectNearest(samplePosition, lightDirection, up * SkyPlanetRadiusOffsetKm, SkyBottomRadiusKm());
     const float planetShadow = (planetT >= 0.0 ? 0.0 : 1.0) * cloudShadow;
-    return lightIlluminance * (transmittanceToLight * phaseTimesScattering * planetShadow +
-                               multiScattered * medium.scattering);
+    const float uniformPhase = 1.0 / (4.0 * Pi);
+    const float3 phaseMie = medium.scatteringMie * (input.mieRayPhase ? miePhase : uniformPhase);
+    const float3 phaseRay = medium.scatteringRay * (input.mieRayPhase ? rayleighPhase : uniformPhase);
+    SkyLightSource source;
+    source.total = lightIlluminance * (transmittanceToLight * phaseTimesScattering * planetShadow +
+                                       multiScattered * medium.scattering);
+    source.mie =
+        lightIlluminance * (transmittanceToLight * phaseMie * planetShadow + multiScattered * medium.scatteringMie);
+    source.ray =
+        lightIlluminance * (transmittanceToLight * phaseRay * planetShadow + multiScattered * medium.scatteringRay);
+    return source;
 }
 
 // 지면 한 점의 광원 하나 반사다(UE :823–832 — 행성 그림자 없음).
@@ -183,36 +214,10 @@ float3 SkyLightGroundLuminance(float3 groundPosition, float height, float3 up, f
     return lightIlluminance * transmittanceToLight * throughput * atmosphereGroundAlbedo.xyz * (nDotL / Pi);
 }
 
-// UE IntegrateSingleScatteredLuminance(SkyAtmosphere.usf:448–849 — 깊이 버퍼 제한 없는 경로).
-SkyIntegrationResult SkyIntegrate(float3 position, float3 direction, SkyIntegration input) {
-    SkyIntegrationResult result;
-    result.luminance = float3(0.0, 0.0, 0.0);
-    result.opticalDepth = float3(0.0, 0.0, 0.0);
-    result.transmittance = float3(1.0, 1.0, 1.0);
-    result.multiScatteringAsOne = float3(0.0, 0.0, 0.0);
-    const float bottom = SkyBottomRadiusKm();
-    const float top = SkyTopRadiusKm();
-    if (dot(position, position) <= bottom * bottom) {
-        return result;
-    }
-
-    const float2 bottomHit = SkyRayIntersectSphere(position, direction, float3(0.0, 0.0, 0.0), bottom);
-    const float2 topHit = SkyRayIntersectSphere(position, direction, float3(0.0, 0.0, 0.0), top);
-    const bool noBottom = bottomHit.x < 0.0 && bottomHit.y < 0.0;
-    const bool noTop = topHit.x < 0.0 && topHit.y < 0.0;
-    if (noTop) {
-        return result;
-    }
-
-    float tBottom = 0.0;
-    float tMax = 0.0;
-    if (noBottom) {
-        tMax = max(topHit.x, topHit.y);
-    } else {
-        tBottom = max(0.0, min(bottomHit.x, bottomHit.y));
-        tMax = tBottom;
-    }
-
+// 대기 ray 구간 [0, tMax]의 적분이다(UE IntegrateSingleScatteredLuminance :530–849). tBottom은 지면 교점(없으면
+// 0)이다. 반환이 하나다(FXC는 결과 구조체가 커지면 이른 반환을 초기화 안 된 값 사용으로 본다).
+SkyIntegrationResult SkyIntegrateSegment(float3 position, float3 direction, SkyIntegration input, float tBottom,
+                                         float tMax) {
     tMax = min(tMax, input.maxTraceKm);
     float sampleCount = input.sampleCount;
     float sampleCountFloor = input.sampleCount;
@@ -233,6 +238,11 @@ SkyIntegrationResult SkyIntegrate(float3 position, float3 direction, SkyIntegrat
     float3 luminance = float3(0.0, 0.0, 0.0);
     float3 throughput = float3(1.0, 1.0, 1.0);
     float3 opticalDepth = float3(0.0, 0.0, 0.0);
+    float3 multiScatteringAsOne = float3(0.0, 0.0, 0.0);
+    float3 luminanceMie = float3(0.0, 0.0, 0.0);
+    float3 luminanceRay = float3(0.0, 0.0, 0.0);
+    float3 transmittanceMie = float3(1.0, 1.0, 1.0);
+    float3 transmittanceRay = float3(1.0, 1.0, 1.0);
     [loop] for (float sampleIndex = 0.0; sampleIndex < sampleCount; sampleIndex += 1.0) {
         float t = 0.0;
         if (input.variableSampling) {
@@ -255,20 +265,35 @@ SkyIntegrationResult SkyIntegrate(float3 position, float3 direction, SkyIntegrat
         const float3 sampleTransmittance = exp(-sampleOpticalDepth);
         opticalDepth += sampleOpticalDepth;
         const float3 up = samplePosition / height;
-        float3 source = SkyLightSampleSource(input, medium, samplePosition, height, up, input.lightDirection,
-                                             input.lightIlluminance, miePhase, rayleighPhase,
-                                             SkyCloudShadow(input, 0u, samplePosition),
-                                             SkyCloudSkyAo(input, samplePosition));
+        const SkyLightSource source0 = SkyLightSampleSource(
+            input, medium, samplePosition, height, up, input.lightDirection, input.lightIlluminance, miePhase,
+            rayleighPhase, SkyCloudShadow(input, 0u, samplePosition), SkyCloudSkyAo(input, samplePosition));
+        float3 source = source0.total;
+        float3 mieSource = source0.mie;
+        float3 raySource = source0.ray;
         if (input.useLight1) {
-            source += SkyLightSampleSource(input, medium, samplePosition, height, up, input.light1Direction,
-                                           input.light1Illuminance, miePhase1, rayleighPhase1,
-                                           SkyCloudShadow(input, 1u, samplePosition), 1.0);
+            const SkyLightSource source1 = SkyLightSampleSource(
+                input, medium, samplePosition, height, up, input.light1Direction, input.light1Illuminance, miePhase1,
+                rayleighPhase1, SkyCloudShadow(input, 1u, samplePosition), 1.0);
+            source += source1.total;
+            mieSource += source1.mie;
+            raySource += source1.ray;
         }
 
         const float3 safeExtinction = max(medium.extinction, SkyMinExtinction);
-        result.multiScatteringAsOne += throughput * medium.scattering * dt;
+        multiScatteringAsOne += throughput * medium.scattering * dt;
         const float3 integrated = (source - source * sampleTransmittance) / safeExtinction;
         luminance += throughput * integrated;
+        // Mie만·Rayleigh만(44.5f절 VC6a2 — UE :654–658·:803–808): source는 나누고 throughput·소멸은 전체 값,
+        // 투과율은 각자 소멸 + 오존이다.
+        if (input.separateMieRayleigh) {
+            luminanceMie += throughput * (mieSource - mieSource * sampleTransmittance) / safeExtinction;
+            luminanceRay += throughput * (raySource - raySource * sampleTransmittance) / safeExtinction;
+            const float scaledDt = dt * input.viewDistanceScale;
+            transmittanceMie *= exp(-(medium.extinctionMie + medium.extinctionOzone) * scaledDt);
+            transmittanceRay *= exp(-(medium.extinctionRay + medium.extinctionOzone) * scaledDt);
+        }
+
         throughput *= sampleTransmittance;
     }
 
@@ -284,9 +309,51 @@ SkyIntegrationResult SkyIntegrate(float3 position, float3 direction, SkyIntegrat
         }
     }
 
+    SkyIntegrationResult result;
     result.luminance = luminance;
     result.opticalDepth = opticalDepth;
     result.transmittance = throughput;
+    result.multiScatteringAsOne = multiScatteringAsOne;
+    result.luminanceMie = luminanceMie;
+    result.luminanceRay = luminanceRay;
+    result.transmittanceMie = transmittanceMie;
+    result.transmittanceRay = transmittanceRay;
+    return result;
+}
+
+// UE IntegrateSingleScatteredLuminance(SkyAtmosphere.usf:448–849 — 깊이 버퍼 제한 없는 경로). 행성 안이거나 대기를
+// 지나지 않는 ray는 휘도 0·투과율 1이다.
+SkyIntegrationResult SkyIntegrate(float3 position, float3 direction, SkyIntegration input) {
+    SkyIntegrationResult result;
+    result.luminance = float3(0.0, 0.0, 0.0);
+    result.opticalDepth = float3(0.0, 0.0, 0.0);
+    result.transmittance = float3(1.0, 1.0, 1.0);
+    result.multiScatteringAsOne = float3(0.0, 0.0, 0.0);
+    result.luminanceMie = float3(0.0, 0.0, 0.0);
+    result.luminanceRay = float3(0.0, 0.0, 0.0);
+    result.transmittanceMie = float3(1.0, 1.0, 1.0);
+    result.transmittanceRay = float3(1.0, 1.0, 1.0);
+    const float bottom = SkyBottomRadiusKm();
+    const float top = SkyTopRadiusKm();
+    if (dot(position, position) > bottom * bottom) {
+        const float2 bottomHit = SkyRayIntersectSphere(position, direction, float3(0.0, 0.0, 0.0), bottom);
+        const float2 topHit = SkyRayIntersectSphere(position, direction, float3(0.0, 0.0, 0.0), top);
+        const bool noBottom = bottomHit.x < 0.0 && bottomHit.y < 0.0;
+        const bool noTop = topHit.x < 0.0 && topHit.y < 0.0;
+        if (!noTop) {
+            float tBottom = 0.0;
+            float tMax = 0.0;
+            if (noBottom) {
+                tMax = max(topHit.x, topHit.y);
+            } else {
+                tBottom = max(0.0, min(bottomHit.x, bottomHit.y));
+                tMax = tBottom;
+            }
+
+            result = SkyIntegrateSegment(position, direction, input, tBottom, tMax);
+        }
+    }
+
     return result;
 }
 

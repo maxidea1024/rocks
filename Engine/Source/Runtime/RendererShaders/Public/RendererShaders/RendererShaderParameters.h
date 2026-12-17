@@ -341,6 +341,11 @@ struct alignas(16) VolumetricCloudConstants {
     // 공중 원근(44.5f절 VC6a — UE EnableAerialPerspectiveSampling): (켬 1·0, 0, 0, 0)이다. 켜도
     // 대기가 없으면(SkyAtmospherePresent 거짓) 셰이더가 AP를 읽지 않는다.
     shader::ShaderFloat4 cloudAerialPerspective;
+    // Mie·Rayleigh 분리 공중 원근(44.5f절 VC6a2 — UE
+    // AerialPerspective*OnlyStart·FadeDistanceKmInv): (Rayleigh 시작 km, Rayleigh 1 ÷ max(fade km,
+    // 1e-5), Mie 시작 km, Mie 1 ÷ max(fade km, 1e-5))다. cloudAerialPerspective.y가 1일 때만
+    // 쓴다(시작은 셰이더가 view AP 시작 거리와 max).
+    shader::ShaderFloat4 cloudAerialPerspectiveDistances;
 };
 
 // 볼륨 구름 그림자 맵 상수 slot `VolumetricCloudShadow`다(Renderer 44.5d절 VC4 — view·광원마다
@@ -478,7 +483,8 @@ struct alignas(16) SkyAtmosphereConstants {
     shader::ShaderFloat4 atmosphereAbsorptionDensity;
     // 선형 지면 albedo(xyz)와 0이다.
     shader::ShaderFloat4 atmosphereGroundAlbedo;
-    // 하늘 휘도 배율(xyz)과 0이다.
+    // 하늘 휘도 배율(xyz)과 AP CS의 Mie·Rayleigh 분리 볼륨 켬(w 1·0 — Renderer 44.5f절 VC6a2, 구름
+    // 렌더 값의 공중 원근 Mie·Rayleigh 시작 거리 > 0일 때 1)이다.
     shader::ShaderFloat4 atmosphereSkyLuminanceFactor;
     // (하늘 최대 표본, sky view 최대 표본, AP 조각당 표본, AP 시작 깊이 km)다.
     shader::ShaderFloat4 atmosphereSampleCounts;
@@ -670,6 +676,9 @@ struct alignas(16) MeshPassParameters {
     // 카메라 AP 볼륨(투명 pass만 묶는다, Renderer 28.5절 RS5d3 — 대기가 없는 view는 셰이더가 읽지
     // 않는 1×1×1 빈 볼륨)이다.
     GraphTextureParameter<shader::ShaderTexture3D<>> aerialPerspectiveVolume;
+    // Mie·Rayleigh 분리 AP 볼륨(볼륨 구름 추적만 묶는다 — Renderer 44.5f절 VC6a2, Mie slice
+    // 0–15·Rayleigh 16–31, 분리하지 않으면 셰이더가 읽지 않는 1×1×2)이다.
+    GraphTextureParameter<shader::ShaderTexture3D<>> aerialPerspectiveSeparated;
     // 먼 하늘빛 LUT(투명 pass만 묶는다 — Renderer 28.8절 RS5g, 대기가 없는 view는 1×1 검정)다. 투명
     // 안개(Fog/HeightFog.rsh)가 Load로 읽는다.
     GraphTextureParameter<shader::ShaderTexture2D<>> skyDistantLightLut;
@@ -1104,6 +1113,11 @@ struct alignas(16) SkyAtmosphereLutParameters {
     GraphTextureUavParameter<
         shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
         volumeTarget;
+    // AP CS의 Mie·Rayleigh 분리 볼륨 쓰기 대상이다(Renderer 44.5f절 VC6a2 — 크기 32 × 32 × 32: Mie
+    // slice 0–15, Rayleigh 16–31, 분리하지 않으면 쓰지 않는 1 × 1 × 1).
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        volumeTargetSeparated;
     // 대기 광원 0·1의 구름 그림자 맵(44.5d절 VC4b5 — sky view LUT·AP 볼륨이 행성 그림자 항에
     // 곱한다, 없으면 1×1 검정)과 표본 값이다. 표본 값은 CloudShadowSamplingConstants·
     // CloudSkyAoSamplingConstants byte를 float4 16칸으로 올린 buffer다(상수 slot을 더하면 GLES

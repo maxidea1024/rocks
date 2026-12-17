@@ -6471,6 +6471,11 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     if (withCloud) {
         packet.changes.volumetricCloudChanged = true;
         packet.changes.volumetricCloud = VolumetricCloudSceneCloud();
+        // 공중 원근 분리 run(44.5f절 VC6a2)은 Mie 시작 거리를 둔다.
+        if (mode == VolumetricCloudSceneMode::CloudAerialSeparated) {
+            packet.changes.volumetricCloud.aerialPerspectiveMieScatteringStartDistanceKm =
+                VolumetricCloudAerialMieStartKm;
+        }
         // 장면 CL·맵 없는 CS run은 ray march 머티리얼, 맵을 만들거나 읽는 CS run은 노드 없는
         // 머티리얼(경계 run은 반공간)이다(44.5d절 VC4b).
         TestMaterial cloudMaterial = TestMaterial::VolumeConstant;
@@ -6531,8 +6536,9 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
 
     const uint32 frames = VolumetricCloudSceneFrames(mode);
     Array<render::RenderHandle> frameRetired(allocator);
-    // 장면 색, 구름 추적 둘, 대기 run의 sky view LUT·AP 볼륨이다.
-    render::RenderHandle exported[5] = {};
+    // 장면 색, 구름 추적 둘, 대기 run의 sky view LUT·AP 볼륨, 분리 run의 분리 AP 볼륨이다.
+    render::RenderHandle exported[6] = {};
+    const bool separatedAerial = mode == VolumetricCloudSceneMode::CloudAerialSeparated;
     bool ok = true;
     bool cloudExported = false;
     for (uint32 frameIndex = 0; ok && frameIndex < frames; ++frameIndex) {
@@ -6599,6 +6605,12 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
                 ok = skyView.IsOk() && aerial.IsOk();
                 exported[3] = skyView ? skyView.Value() : render::RenderHandle{};
                 exported[4] = aerial ? aerial.Value() : render::RenderHandle{};
+                if (ok && separatedAerial) {
+                    auto separated = graph.ExportTexture(outputs[0].skyAerialPerspectiveSeparated);
+                    ok = separated.IsOk();
+                    exported[5] = separated ? separated.Value() : render::RenderHandle{};
+                }
+
                 Check(ok,
                       "scene CS sky run exports its sky view LUT and aerial perspective volume");
             }
@@ -6668,7 +6680,9 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
                                       render::SkyAerialPerspectiveLutDepth * 8;
             out.skyPresent =
                 ReadExported(device, handles, exported[3], skyViewBytes, out.skyViewLut) &&
-                ReadExported(device, handles, exported[4], aerialBytes, out.skyAerialPerspective);
+                ReadExported(device, handles, exported[4], aerialBytes, out.skyAerialPerspective) &&
+                (!separatedAerial || ReadExported(device, handles, exported[5], aerialBytes * 2,
+                                                  out.skyAerialPerspectiveSeparated));
             Check(out.skyPresent, "scene CS sky run reads back its sky LUTs");
         }
 
@@ -15731,10 +15745,12 @@ ROCKS_NOINLINE void RunVolumetricCloudScenes(graphics::Device& device, Allocator
     // 장면 CL 공중 원근(44.5f절 VC6a): 켬·끔·시작 거리 3 km·대기 없는 끔이다.
     VolumetricCloudSceneReadback aerialRuns[] = {
         VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
-        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator)};
+        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
+        VolumetricCloudSceneReadback(allocator)};
     const VolumetricCloudSceneMode aerialModes[] = {
         VolumetricCloudSceneMode::CloudAerial, VolumetricCloudSceneMode::CloudAerialOff,
-        VolumetricCloudSceneMode::CloudAerialStart, VolumetricCloudSceneMode::CloudTiltedAerialOff};
+        VolumetricCloudSceneMode::CloudAerialStart, VolumetricCloudSceneMode::CloudTiltedAerialOff,
+        VolumetricCloudSceneMode::CloudAerialSeparated};
     static_assert(sizeof(aerialModes) / sizeof(aerialModes[0]) ==
                   VolumetricCloudAerialSceneRunCount);
     for (uint32 index = 0; index < VolumetricCloudAerialSceneRunCount; ++index) {

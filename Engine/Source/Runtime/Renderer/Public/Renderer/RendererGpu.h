@@ -315,6 +315,8 @@ struct RendererSceneOutput {
     GraphTexture skyDistantLightLut{};
     GraphTexture skyViewLut{};
     GraphTexture skyAerialPerspectiveVolume{};
+    // Mie·Rayleigh 분리 AP 볼륨(44.5f절 VC6a2 — 분리하는 장면만, 아니면 1 × 1 × 2 자리)이다.
+    GraphTexture skyAerialPerspectiveSeparated{};
     // 볼륨 구름 추적 결과(44.5b절 VC2 — 시험·진단이 export해 읽는다, 구름을 그린 view만): (휘도 ×
     // 노출 전 배율, 회색 투과율) RGBA16Float와 (앞 깊이 km, 추적 깊이 km) RG16Float, 크기는 view의
     // 1/2 올림이다.

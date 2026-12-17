@@ -11,6 +11,9 @@
 #include <UiWidget/Core/WidgetTree.generated.h>
 #include <UiWidget/Core/UserWidget.generated.h>
 #include <UiWidget/Controls/SliderWidget.generated.h>
+#include <UiWidget/Core/NamedSlotWidget.generated.h>
+#include <UiWidget/Core/Widget.generated.h>
+#include <UiWidget/Layout/BorderWidget.generated.h>
 
 namespace rocks::ui {
 
@@ -353,6 +356,224 @@ TEST(UiScreens_ScreenActionSettersSkipSameValues) {
     hidden.displayInActionBar = false;
     REQUIRE(screen.SetActionDisplay(confirm, hidden));
     CHECK(screen.BindingRevision() == 4);
+}
+
+// 파생 WidgetAsset 결합(Docs/Design/UiToolkit/51-Ut5Completion/51.08-Ug4Design.ko.md UG4a 3항):
+// 부모 결합은 부모 트리 Widget을, 파생 에셋의 결합은 자기 slot 내용을 푼다. 같은 필드를 사슬에서
+// 두 번 결합하면 AlreadyExists, 파생 컨트롤러가 부모 컨트롤러의 파생이 아니면 TypeMismatch다.
+TEST(UiScreens_DerivedAssetBindingsResolveAcrossTheChain) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration modules(types, allocator);
+    REQUIRE(RegisterScreenTypes(modules));
+    ObjectRegistry source(allocator, types, {0x534352, 10});
+    ObjectRegistry game(allocator, types, {0x534352, 11});
+    Guid focusField{};
+    for (const auto& field : GeneratedType<Screen>::Schema().fields) {
+        if (StringView(field.toolName.Data(), field.toolName.Size()) == "focusTarget") {
+            focusField = field.id;
+        }
+    }
+
+    REQUIRE(focusField != Guid{});
+    const auto access = source.OwnerAccess();
+    Array<RootRef<WidgetAsset>> keep(allocator);
+    // 부모: Frame(Border) 안에 slot Body, 컨트롤러 Screen.
+    const auto makeAsset = [&](ClassRef<UserWidget> controller) noexcept -> ObjectHandle {
+        auto made = source.NewObject<WidgetAsset>(access, GeneratedType<WidgetAsset>::Id());
+        if (!made) {
+            return ObjectHandle{};
+        }
+
+        auto asset = source.ResolveForWrite<WidgetAsset>(access, made.Value().Handle());
+        if (!asset || !asset.Value().Get().Value()->Initialize(source)) {
+            return ObjectHandle{};
+        }
+
+        asset.Value().Get().Value()->SetController(controller);
+        const ObjectHandle handle = made.Value().Handle();
+        return keep.TryPushBack(Move(made.Value())) ? handle : ObjectHandle{};
+    };
+    const auto construct = [&](ObjectHandle asset, TypeId type, StringView name) noexcept {
+        auto widgetAsset = source.Resolve<WidgetAsset>(access, asset);
+        auto tree = widgetAsset ? source.ResolveForWrite<WidgetTree>(
+                                      access, widgetAsset.Value().Get().Value()->Tree())
+                                : Result<Borrow<WidgetTree>>::Failure(widgetAsset.Error());
+        auto made = tree ? tree.Value().Get().Value()->ConstructWidget(source, type, name)
+                         : Result<RootRef<Widget>>::Failure(tree.Error());
+        return made ? made.Value().Handle() : ObjectHandle{};
+    };
+    const auto stableId = [&](ObjectHandle widget) noexcept {
+        auto value = source.Resolve<Widget>(access, widget);
+        return value ? value.Value().Get().Value()->StableId() : Guid{};
+    };
+    const auto compile = [&](ObjectHandle asset) noexcept {
+        auto widgetAsset = source.Resolve<WidgetAsset>(access, asset);
+        return widgetAsset ? widgetAsset.Value().Get().Value()->Compile(source, allocator)
+                           : Result<WidgetTemplate>::Failure(widgetAsset.Error());
+    };
+    const auto edit = [&](ObjectHandle asset, auto&& fn) noexcept {
+        auto widgetAsset = source.ResolveForWrite<WidgetAsset>(access, asset);
+        return widgetAsset && fn(*widgetAsset.Value().Get().Value());
+    };
+    const auto editTree = [&](ObjectHandle asset, auto&& fn) noexcept {
+        auto widgetAsset = source.Resolve<WidgetAsset>(access, asset);
+        auto tree = widgetAsset ? source.ResolveForWrite<WidgetTree>(
+                                      access, widgetAsset.Value().Get().Value()->Tree())
+                                : Result<Borrow<WidgetTree>>::Failure(widgetAsset.Error());
+        return tree && fn(*tree.Value().Get().Value());
+    };
+
+    WidgetTemplate parentBound(allocator);
+    WidgetTemplate childBound(allocator);
+    Guid frameId{};
+    Guid volumeId{};
+    {
+        ObjectAccessScope scope(access);
+        const ObjectHandle parent = makeAsset(ClassRef<UserWidget>::Of<Screen>());
+        const ObjectHandle frame = construct(parent, GeneratedType<BorderWidget>::Id(), "Frame");
+        const ObjectHandle body = construct(parent, GeneratedType<NamedSlotWidget>::Id(), "Body");
+        REQUIRE(!frame.IsNull() && !body.IsNull());
+        {
+            auto border = source.ResolveForWrite<BorderWidget>(access, frame);
+            REQUIRE(border);
+            REQUIRE(border.Value().Get().Value()->SetContent(source, body));
+        }
+
+        REQUIRE(editTree(
+            parent, [&](WidgetTree& tree) noexcept { return tree.SetRoot(source, frame).IsOk(); }));
+        frameId = stableId(frame);
+
+        // 자식: slot Body에 Volume(Slider), 컨트롤러 Screen.
+        const auto makeChild = [&](ObjectHandle base, ClassRef<UserWidget> controller,
+                                   StringView name) noexcept -> ObjectHandle {
+            const ObjectHandle child = makeAsset(controller);
+            const ObjectHandle slider = construct(child, GeneratedType<SliderWidget>::Id(), name);
+            const bool linked = !slider.IsNull() && edit(child, [&](WidgetAsset& asset) noexcept {
+                return asset.SetParentAsset(source, base).IsOk();
+            }) && editTree(child, [&](WidgetTree& tree) noexcept {
+                return tree.SetNamedSlotContent(source, "Body", slider).IsOk();
+            });
+            return linked ? child : ObjectHandle{};
+        };
+
+        // 부모 결합: focusTarget → Frame(부모 트리).
+        REQUIRE(edit(parent, [&](WidgetAsset& asset) noexcept {
+            return asset.AddBinding({focusField, frameId, false}).IsOk();
+        }));
+        const ObjectHandle first = makeChild(parent, ClassRef<UserWidget>::Of<Screen>(), "Volume");
+        REQUIRE(!first.IsNull());
+        auto built = compile(first);
+        REQUIRE(built);
+        parentBound = Move(built.Value());
+
+        // 사슬에서 같은 필드를 두 번 결합하면 AlreadyExists다.
+        const ObjectHandle second = makeChild(parent, ClassRef<UserWidget>::Of<Screen>(), "Level");
+        REQUIRE(!second.IsNull());
+        const ObjectHandle level = [&]() noexcept {
+            auto widgetAsset = source.Resolve<WidgetAsset>(access, second);
+            auto tree =
+                widgetAsset
+                    ? source.Resolve<WidgetTree>(access, widgetAsset.Value().Get().Value()->Tree())
+                    : Result<Borrow<WidgetTree>>::Failure(widgetAsset.Error());
+            return tree ? tree.Value().Get().Value()->NamedSlotContent("Body") : ObjectHandle{};
+        }();
+        REQUIRE(edit(second, [&](WidgetAsset& asset) noexcept {
+            return asset.AddBinding({focusField, stableId(level), false}).IsOk();
+        }));
+        auto repeated = compile(second);
+        REQUIRE(!repeated);
+        CHECK(repeated.Error() == ErrorCode::AlreadyExists);
+        {
+            WidgetCompileDiagnostic diagnostic(allocator);
+            auto widgetAsset = source.Resolve<WidgetAsset>(access, second);
+            REQUIRE(widgetAsset);
+            CHECK(!widgetAsset.Value().Get().Value()->Compile(source, allocator, nullptr,
+                                                              &diagnostic));
+            CHECK(diagnostic.code == WidgetCompileDiagnosticCode::BindingInvalid);
+            CHECK(diagnostic.field == focusField);
+        }
+
+        // 부모 결합을 지운 부모 사본 대신: 결합 없는 새 부모로 자식 결합이 자기 slot 내용을 푼다.
+        const ObjectHandle plain = makeAsset(ClassRef<UserWidget>::Of<Screen>());
+        const ObjectHandle plainFrame =
+            construct(plain, GeneratedType<BorderWidget>::Id(), "Frame");
+        const ObjectHandle plainBody =
+            construct(plain, GeneratedType<NamedSlotWidget>::Id(), "Body");
+        {
+            auto border = source.ResolveForWrite<BorderWidget>(access, plainFrame);
+            REQUIRE(border);
+            REQUIRE(border.Value().Get().Value()->SetContent(source, plainBody));
+        }
+
+        REQUIRE(editTree(plain, [&](WidgetTree& tree) noexcept {
+            return tree.SetRoot(source, plainFrame).IsOk();
+        }));
+        const ObjectHandle third = makeChild(plain, ClassRef<UserWidget>::Of<Screen>(), "Volume");
+        REQUIRE(!third.IsNull());
+        const ObjectHandle volume = [&]() noexcept {
+            auto widgetAsset = source.Resolve<WidgetAsset>(access, third);
+            auto tree =
+                widgetAsset
+                    ? source.Resolve<WidgetTree>(access, widgetAsset.Value().Get().Value()->Tree())
+                    : Result<Borrow<WidgetTree>>::Failure(widgetAsset.Error());
+            return tree ? tree.Value().Get().Value()->NamedSlotContent("Body") : ObjectHandle{};
+        }();
+        volumeId = stableId(volume);
+        REQUIRE(edit(third, [&](WidgetAsset& asset) noexcept {
+            return asset.AddBinding({focusField, volumeId, false}).IsOk();
+        }));
+        auto own = compile(third);
+        REQUIRE(own);
+        childBound = Move(own.Value());
+
+        // 파생 컨트롤러가 부모 컨트롤러(Screen)의 파생이 아니면 TypeMismatch다.
+        const ObjectHandle mismatched =
+            makeChild(plain, ClassRef<UserWidget>::Of<UserWidget>(), "Other");
+        REQUIRE(!mismatched.IsNull());
+        auto wrong = compile(mismatched);
+        REQUIRE(!wrong);
+        CHECK(wrong.Error() == ErrorCode::TypeMismatch);
+        {
+            WidgetCompileDiagnostic diagnostic(allocator);
+            auto widgetAsset = source.Resolve<WidgetAsset>(access, mismatched);
+            REQUIRE(widgetAsset);
+            CHECK(!widgetAsset.Value().Get().Value()->Compile(source, allocator, nullptr,
+                                                              &diagnostic));
+            CHECK(diagnostic.code == WidgetCompileDiagnosticCode::ControllerMismatch);
+        }
+
+        // 필수 결합의 대상이 트리에 없으면 RUI1001이다(대상 widget·field).
+        {
+            constexpr Guid Missing{0x5255493130303100ull, 1};
+            REQUIRE(edit(third, [&](WidgetAsset& asset) noexcept {
+                return asset.AddPropertyBinding({focusField, Missing, focusField, true, false})
+                    .IsOk();
+            }));
+            WidgetCompileDiagnostic diagnostic(allocator);
+            auto widgetAsset = source.Resolve<WidgetAsset>(access, third);
+            REQUIRE(widgetAsset);
+            CHECK(!widgetAsset.Value().Get().Value()->Compile(source, allocator, nullptr,
+                                                              &diagnostic));
+            CHECK(diagnostic.code == WidgetCompileDiagnosticCode::BindingTargetMissing);
+            CHECK(diagnostic.widget == Missing);
+        }
+    }
+
+    ObjectAccessScope scope(game.OwnerAccess());
+    auto fromParent = parentBound.Instantiate(game);
+    auto fromChild = childBound.Instantiate(game);
+    REQUIRE(fromParent && fromChild);
+    auto parentScreen = game.Resolve<Screen>(game.OwnerAccess(), fromParent.Value().Handle());
+    auto childScreen = game.Resolve<Screen>(game.OwnerAccess(), fromChild.Value().Handle());
+    REQUIRE(parentScreen && childScreen);
+    auto focused =
+        game.Resolve<Widget>(game.OwnerAccess(), parentScreen.Value().Get().Value()->FocusTarget());
+    auto own =
+        game.Resolve<Widget>(game.OwnerAccess(), childScreen.Value().Get().Value()->FocusTarget());
+    REQUIRE(focused && own);
+    CHECK(focused.Value().Get().Value()->StableId() == frameId);
+    CHECK(own.Value().Get().Value()->StableId() == volumeId);
 }
 
 } // namespace rocks::ui

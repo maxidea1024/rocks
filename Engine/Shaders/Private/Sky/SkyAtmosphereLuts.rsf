@@ -90,6 +90,16 @@ void SkyViewLutCompute(uint3 id : SV_DispatchThreadID) {
     lutTarget[id.xy] = float4(result.luminance, SkyGreyScale(result.transmittance));
 }
 
+// Mie·Rayleigh 분리 볼륨(44.5f절 VC6a2 — UE SEPARATE_MIE_RAYLEIGH_SCATTERING)은 한 3D 텍스처에 Mie slice 0–15,
+// Rayleigh 16–31로 쓴다. 켬은 SkyAtmosphere 상수 atmosphereSkyLuminanceFactor.w다(구름 렌더 값의 공중 원근
+// Mie·Rayleigh 시작 거리 > 0일 때 1). 끄면 1×1×2 자리라 쓰지 않는다.
+void SkyAerialPerspectiveWriteSeparated(uint3 id, float4 mie, float4 ray) {
+    if (atmosphereSkyLuminanceFactor.w > 0.0) {
+        volumeTargetSeparated[id] = mie;
+        volumeTargetSeparated[uint3(id.xy, id.z + SkyAerialPerspectiveLutSize.z)] = ray;
+    }
+}
+
 [numthreads(4, 4, 4)]
 void SkyAerialPerspectiveVolumeCompute(uint3 id : SV_DispatchThreadID) {
     if (any(id >= SkyAerialPerspectiveLutSize)) {
@@ -141,12 +151,14 @@ void SkyAerialPerspectiveVolumeCompute(uint3 id : SV_DispatchThreadID) {
         const float3 previous = rayStart;
         if (!SkyMoveToTopAtmosphere(rayStart, direction)) {
             volumeTarget[id] = float4(0.0, 0.0, 0.0, 1.0);
+            SkyAerialPerspectiveWriteSeparated(id, float4(0.0, 0.0, 0.0, 1.0), float4(0.0, 0.0, 0.0, 1.0));
             return;
         }
 
         const float toAtmosphere = length(previous - rayStart);
         if (tMaxMax < toAtmosphere) {
             volumeTarget[id] = float4(0.0, 0.0, 0.0, 1.0);
+            SkyAerialPerspectiveWriteSeparated(id, float4(0.0, 0.0, 0.0, 1.0), float4(0.0, 0.0, 0.0, 1.0));
             return;
         }
 
@@ -158,8 +170,11 @@ void SkyAerialPerspectiveVolumeCompute(uint3 id : SV_DispatchThreadID) {
     input.viewDistanceScale = atmosphereMieExtinction.w;
     input.maxTraceKm = tMaxMax;
     input.cloudShadow = true;
+    input.separateMieRayleigh = atmosphereSkyLuminanceFactor.w > 0.0;
     const SkyIntegrationResult result = SkyIntegrate(rayStart, direction, input);
     volumeTarget[id] = float4(result.luminance, SkyGreyScale(result.transmittance));
+    SkyAerialPerspectiveWriteSeparated(id, float4(result.luminanceMie, SkyGreyScale(result.transmittanceMie)),
+                                       float4(result.luminanceRay, SkyGreyScale(result.transmittanceRay)));
 }
 
 // 먼 하늘빛 LUT 표본 수(한 변 — group 8×8)·관측 높이(km — UE r.SkyAtmosphere.DistantSkyLightLUT.Altitude)·

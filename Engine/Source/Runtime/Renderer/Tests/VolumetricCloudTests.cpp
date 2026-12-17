@@ -520,6 +520,24 @@ TEST(Renderer_VolumetricCloudConstants) {
     CHECK(render::ComputeVolumetricCloudConstants(cloud, render::RenderSkyAtmosphereDesc{},
                                                   noAerial, view)
               .cloudAerialPerspective.x == 0.0f);
+    // Mie·Rayleigh 분리(44.5f절 VC6a2): 시작 거리가 0이면 끔, Mie 시작 5 km면 켬이고 fade 역수는 1
+    // cm 하한(fade 0 → 1e5/km), 구름 CVar를 끄면 끔이다.
+    CHECK(constants.cloudAerialPerspective.y == 0.0f &&
+          !render::VolumetricCloudWantsSeparatedAerialPerspective(cloud, settings));
+    render::RenderVolumetricCloudDesc separated = cloud;
+    separated.aerialPerspectiveMieScatteringStartDistanceKm = 5.0f;
+    separated.aerialPerspectiveRayleighScatteringFadeDistanceKm = 2.0f;
+    CHECK(render::VolumetricCloudWantsSeparatedAerialPerspective(separated, settings));
+    const render::VolumetricCloudConstants split = render::ComputeVolumetricCloudConstants(
+        separated, render::RenderSkyAtmosphereDesc{}, settings, view);
+    CHECK(split.cloudAerialPerspective.y == 1.0f);
+    CHECK(split.cloudAerialPerspectiveDistances.x == 0.0f &&
+          CloudNear(split.cloudAerialPerspectiveDistances.y, 0.5, 1.0e-7) &&
+          split.cloudAerialPerspectiveDistances.z == 5.0f &&
+          CloudNearRelative(split.cloudAerialPerspectiveDistances.w, 1.0e5, 1.0e-6));
+    render::VolumetricCloudSettings cloudsOff;
+    cloudsOff.enabled = false;
+    CHECK(!render::VolumetricCloudWantsSeparatedAerialPerspective(separated, cloudsOff));
     CHECK(CloudNear(constants.cloudTraceSize.x, 100.0) &&
           CloudNear(constants.cloudTraceSize.w, 1.0 / 50.0, 1.0e-9));
     // 그림자 배율 100이면 그림자 view 최대 80이다.
