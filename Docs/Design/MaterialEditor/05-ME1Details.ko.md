@@ -169,7 +169,7 @@ Result<ShellExtensionToken> ShellExtensions::RegisterAssetEditor(TypeId type, As
 
 **ME1b2 세부(개정 5).**
 1. **편집기 고르기.** 대체 여는 쪽(`AssetOpener`)은 id만 받으므로 host는 문서를 연 뒤 대표 객체의 타입(`ObjectRegistry::AcquireType(...).Id()` — 색인에 없는 새 패키지도 같다)으로 정확한 타입의 등록 편집기를 찾고, 없으면 기본 공장이다. 공장이 실패하면 기본 공장으로 넘어가지 않는다(Error·오류 대화상자 — MED12).
-2. **등록부.** `ShellExtensions::RegisterAssetEditor`는 타입마다 하나다(목록). 토큰을 놓으면 알림 쪽(`SetAssetEditorListener` — `AssetEditorListener::OnAssetEditorReleasing(TypeId)`)을 먼저 부르고 등록(그 lease)을 놓는다. host는 그 편집기 창의 내용을 놓고 문서를 닫고 다음 Step에 창을 닫으며, 그 편집기 메뉴 소유자를 놓는다. 이름은 영문자·숫자 1–64자이고 `GenericAssetEditor`는 예약이다(InvalidArgument). 다른 타입이 쓰는 이름이면 AlreadyExists다(메뉴·배치 파일 이름의 열쇠 — 개정 6). `MakeAssetEditor(type, args)`는 등록 중계다(빈 element InvalidArgument, content.lease에 등록 lease 사본).
+2. **등록부.** `ShellExtensions::RegisterAssetEditor`는 타입마다 하나다(목록). 토큰을 놓으면 알림 쪽(`SetAssetEditorListener` — `AssetEditorListener::OnAssetEditorReleasing(TypeId)`)을 먼저 부르고 등록(그 lease)을 놓는다. host는 그 편집기 창의 내용을 놓고 문서를 닫고 다음 Step에 창을 닫으며, 그 편집기 메뉴 소유자를 놓는다. 이름은 영문자·숫자 1–52자(개정 9 — 배치 파일 이름 한도)이고 `GenericAssetEditor`는 예약이다(InvalidArgument). 다른 타입이 쓰는 이름이면 AlreadyExists다(메뉴·배치 파일 이름의 열쇠 — 개정 6). `MakeAssetEditor(type, args)`는 등록 중계다(빈 element InvalidArgument, content.lease에 등록 lease 사본).
 3. **기본 공장.** `GenericAssetEditor`는 host 안의 편집기다: 내용은 `MakeAssetDetails`(Inspector 등록)이고 창 명령 목록·독 영역이 없다. 등록 세부 공장이 없으면 NotFound(지금과 같다).
 4. **OS 창.** host는 창 공장(`ShellAssetEditors::WindowMaker` — 기본은 `platform::Window::Create`, Custom을 못 쓰면 System)을 받는다. EditorTests는 가짜 창을 넣는다.
 5. **메뉴 등록.** host `RegisterMenus()`(셸이 주 메뉴 등록 뒤에 부른다 — 소유자 "AssetEditor"):
@@ -207,7 +207,13 @@ ME1b3b — Window 메뉴 탭 목록·배치.
 7. **표시 이름.** `AssetEditorDesc::displayName`(Text — UE `GetBaseToolkitName` "Material Editor", 등록부가 복제)을 더한다. 빈 Text면 InvalidArgument다. Window 메뉴 탭 묶음 머리글로 쓴다.
 8. **Window 탭 목록.** host `RegisterMenus()`가 `AssetEditor.MainMenu.Window`에 동적 묶음 `AssetEditorTabs`(자리 First)를 더한다: 채우기 문맥의 `AssetEditorMenuContext::docks`가 있으면 머리글(편집기 표시 이름) 아래 `listed` 탭마다 동작 항목(글 = 표시 이름, 없으면 id — 실행 `OpenTab(id)`: 닫힌 탭은 닫힌 자리에 되살리고 열린 탭은 앞으로, UE `FTabManager::PopulateTabSpawnerMenu`의 Invoke)이다. docks가 없으면(기본 공장) 묶음이 비어 사라진다. 묶음 머리글을 위해 `AssetEditorMenuContext`에 `displayName`(const Text*)을 더한다.
 9. **배치.** 편집기 이름마다 `LayoutFile` 하나(이름 `AssetEditor-<name>`, 판 `layoutVersion`, 폴더는 셸 배치 폴더). host `EnableLayoutFiles(StringView directory)`(RunWindows는 사람 있는 실행만 셸 배치 폴더로 켠다 — STD36. 켜지 않으면 저장·복원 없음). 복원: 공장 뒤 `docks`가 있으면 `Restore(*docks)`(Missing·VersionChanged·Rejected면 공장 기본 배치가 남는다 — 로그는 LayoutFile). 저장: 내용 release 직전 한 번(창 닫기·패키지 닫기·편집기 등록 놓기·셸 끝 — 모두 `ReleaseContent` 길), 읽지 못한 파일(Unreadable)은 저장하지 않는다(LayoutFile 규칙). 같은 편집기 창 여럿이면 마지막에 닫힌 창의 배치가 남는다(UE와 같다).
-10. **로그(영어).** 배치 저장 실패는 Warning "The asset editor '{Editor}' layout could not be saved ({Error})"(LayoutFile이 원인을 먼저 남긴다).
+10. **로그(영어).** 배치 저장 실패는 Warning "The asset editor '{Editor}' layout could not be saved ({Error})"(LayoutFile이 원인을 먼저 남긴다). 복원 호출 오류(Busy 등 — 상태가 아닌 실패)는 Warning "The asset editor '{Editor}' layout could not be restored ({Error})". Window 탭 항목 실행 실패는 Warning "The asset editor tab '{Tab}' could not be opened ({Error})".
+11. **구현 결정(개정 9).**
+    - 편집기 이름 한도는 52바이트다(`AssetEditorNameMaxBytes` — 배치 이름 `AssetEditor-<name>`이 `LayoutFile` 이름 한도 64바이트 안에 들게. 개정 5의 64는 모순이었다).
+    - `LayoutFile`은 편집기 메뉴 기록(`EditorMenus` — 편집기 이름마다 하나)에 두고, 배치 파일이 켜진 뒤 docks가 있는 창을 처음 열 때 만든다(이름 문자열은 기록이 쥔다 — LayoutFile은 이름·폴더를 복사하지 않는다). 기본 공장은 docks가 없어 만들지 않는다. 판은 등록의 `layoutVersion`(`ShellExtensions::AssetEditorLayoutVersion`)이다.
+    - 셸 배치 폴더 계산은 `ShellLayout.h`의 `UserLayoutsDirectory(String& out)`로 꺼내 셸 배치와 host가 같이 쓴다. 뿌리를 못 찾으면 Error 뒤 배치 파일 없이 연다.
+    - 창 메뉴 문맥의 `displayName`은 창 entry가 연 때 복제해 쥔다(등록이 먼저 빠져도 메뉴가 놓인 Text를 보지 않게).
+    - 탭 항목 실행은 탭 id를 복사해 쥐고 그때 `OpenTab`을 부른다(메뉴가 열린 동안 등록이 바뀌어도 id로 찾는다).
 
 **하위 단계.** 단계마다 리뷰어 하나를 거쳐 push한다.
 
