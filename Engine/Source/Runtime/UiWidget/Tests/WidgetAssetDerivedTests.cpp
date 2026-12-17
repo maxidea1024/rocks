@@ -2,9 +2,13 @@
 #include <Object/ConstructionContext.h>
 #include <ObjectSerialization/ObjectGraph.h>
 #include <TestSupport/Test.h>
+#include <UiFramework/Application/Application.h>
+#include <UiWidget/Controls/ButtonWidget.generated.h>
 #include <UiWidget/Controls/CheckBoxWidget.generated.h>
+#include <UiWidget/Layout/HorizontalBoxWidget.generated.h>
 #include <UiWidget/Core/ContentWidget.generated.h>
 #include <UiWidget/Core/NamedSlotWidget.generated.h>
+#include <UiWidget/Core/PanelWidget.generated.h>
 #include <UiWidget/Core/UserWidget.generated.h>
 #include <UiWidget/Core/Widget.generated.h>
 #include <UiWidget/Core/WidgetAsset.generated.h>
@@ -476,6 +480,102 @@ TEST(UiWidget_NamedSlotContentRules) {
         CHECK(tree.NamedSlotBindings().Size() == 1);
         return true;
     }));
+}
+
+// navigation 규칙(51.8절 UG4b 1항): 자식 slot 내용의 Explicit 규칙(대상 — 부모 트리 Widget의 안정
+// ID)이 Compile·인스턴스 뒤 그대로 남고, Navigate가 공간상 이웃이 아니라 그 대상으로 간다(파생
+// 사슬의 다른 에셋 Widget으로 풀린다).
+TEST(UiWidget_DerivedAssetNavigationRulesResolveAcrossTheChain) {
+    SystemAllocator allocator;
+    DerivedBench bench(allocator);
+    REQUIRE(RegisterWidgetTypes(bench.modules));
+    Array<RootRef<WidgetAsset>> keep(allocator);
+    WidgetTemplate compiled(allocator);
+    Guid rightId{};
+    {
+        ObjectRegistry& objects = bench.objects;
+        ObjectAccessScope scope(objects.OwnerAccess());
+        const ObjectHandle parent = DerivedMakeAsset(objects, keep);
+        const ObjectHandle row =
+            DerivedConstruct(objects, parent, GeneratedType<HorizontalBoxWidget>::Id(), "Row");
+        const ObjectHandle left =
+            DerivedConstruct(objects, parent, GeneratedType<ButtonWidget>::Id(), "Left");
+        const ObjectHandle body =
+            DerivedConstruct(objects, parent, GeneratedType<NamedSlotWidget>::Id(), "Body");
+        const ObjectHandle right =
+            DerivedConstruct(objects, parent, GeneratedType<ButtonWidget>::Id(), "Right");
+        {
+            auto panel = objects.ResolveForWrite<PanelWidget>(objects.OwnerAccess(), row);
+            REQUIRE(panel);
+            REQUIRE(panel.Value().Get().Value()->AddChild(objects, left));
+            REQUIRE(panel.Value().Get().Value()->AddChild(objects, body));
+            REQUIRE(panel.Value().Get().Value()->AddChild(objects, right));
+        }
+
+        REQUIRE(DerivedEditTree(objects, parent, [&](WidgetTree& tree) noexcept {
+            return tree.SetRoot(objects, row).IsOk();
+        }));
+        auto rightWidget = objects.Resolve<Widget>(objects.OwnerAccess(), right);
+        REQUIRE(rightWidget);
+        rightId = rightWidget.Value().Get().Value()->StableId();
+        rightWidget = Result<Borrow<Widget>>::Failure(ErrorCode::NotFound);
+        const ObjectHandle child = DerivedMakeAsset(objects, keep);
+        const ObjectHandle accept = DerivedFill(objects, child, parent, "Body",
+                                                GeneratedType<ButtonWidget>::Id(), "Accept");
+        REQUIRE(!accept.IsNull());
+        auto acceptWidget = objects.ResolveForWrite<Widget>(objects.OwnerAccess(), accept);
+        REQUIRE(acceptWidget);
+        REQUIRE(acceptWidget.Value().Get().Value()->SetNavigationRule(
+            FocusDirection::Left, NavigationRule::Explicit, rightId));
+        acceptWidget = Result<Borrow<Widget>>::Failure(ErrorCode::NotFound);
+        auto built = DerivedCompile(objects, child, allocator);
+        REQUIRE(built);
+        compiled = Move(built.Value());
+    }
+
+    ObjectRegistry& game = bench.game;
+    const auto access = game.OwnerAccess();
+    ObjectAccessScope scope(access);
+    auto screen = compiled.Instantiate(game);
+    REQUIRE(screen);
+    Application app(allocator);
+    SharedPtr<Element> acceptElement;
+    SharedPtr<Element> rightElement;
+    {
+        auto user = game.ResolveForWrite<UserWidget>(access, screen.Value().Handle());
+        REQUIRE(user);
+        auto element = user.Value().Get().Value()->TakeElement(game);
+        REQUIRE(element);
+        app.SetRoot(element.Value());
+        auto tree = game.Resolve<WidgetTree>(access, user.Value().Get().Value()->Tree());
+        REQUIRE(tree);
+        auto acceptHandle = tree.Value().Get().Value()->FindWidget(game, "Accept");
+        auto rightHandle = tree.Value().Get().Value()->FindWidget(game, "Right");
+        REQUIRE(acceptHandle && rightHandle);
+        auto acceptWidget = game.Resolve<Widget>(access, acceptHandle.Value());
+        auto rightWidget = game.Resolve<Widget>(access, rightHandle.Value());
+        REQUIRE(acceptWidget && rightWidget);
+        const NavigationBoundary kept =
+            acceptWidget.Value().Get().Value()->GetNavigationRule(FocusDirection::Left);
+        CHECK(kept.rule == NavigationRule::Explicit);
+        CHECK(kept.target == rightId);
+        acceptElement = acceptWidget.Value().Get().Value()->CachedElement();
+        rightElement = rightWidget.Value().Get().Value()->CachedElement();
+    }
+
+    REQUIRE(acceptElement && rightElement);
+    REQUIRE(app.UpdatePaintCache(Geometry::Root({300, 40}, {}), 1));
+    REQUIRE(app.SetFocus(0, acceptElement));
+    auto moved = app.Navigate(0, FocusDirection::Left);
+    REQUIRE(moved);
+    CHECK(moved.Value());
+    CHECK(app.GetFocus(0) == rightElement);
+    acceptElement.Reset();
+    rightElement.Reset();
+    app.SetRoot(nullptr);
+    auto user = game.ResolveForWrite<UserWidget>(access, screen.Value().Handle());
+    REQUIRE(user);
+    user.Value().Get().Value()->ReleaseElements();
 }
 
 } // namespace rocks::ui
