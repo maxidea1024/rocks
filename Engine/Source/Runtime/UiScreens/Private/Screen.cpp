@@ -18,7 +18,7 @@ Result<void> Screen::BindAction(Guid action, Delegate<bool()>&& callback) noexce
 
 Result<void> Screen::BindAction(Guid action, Delegate<bool()>&& callback,
                                 const ScreenActionDisplay& display) noexcept {
-    if (action == Guid{} || !callback) {
+    if (action == Guid{} || !callback || !display.HasValidDevices()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -55,10 +55,19 @@ bool Screen::UnbindAction(Guid action) noexcept {
 }
 
 Result<void> Screen::SetActionDisplay(Guid action, const ScreenActionDisplay& display) noexcept {
+    if (!display.HasValidDevices()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     for (auto& entry : bindings_) {
         if (entry.action == action) {
-            entry.display = display.Clone();
-            ++bindingRevision_;
+            // 같은 값이면 바뀜이 아니다(UE SetDisplayInActionBar·SetDisplayName도 다를 때만
+            // 알린다).
+            if (!entry.display.IsSame(display)) {
+                entry.display = display.Clone();
+                ++bindingRevision_;
+            }
+
             return Result<void>::Success();
         }
     }
@@ -77,8 +86,10 @@ const ScreenActionDisplay* Screen::FindActionDisplay(Guid action) const noexcept
 }
 
 void Screen::SetDisplayBackInActionBar(bool display) noexcept {
-    displayBackInActionBar_ = display;
-    ++bindingRevision_;
+    if (displayBackInActionBar_ != display) {
+        displayBackInActionBar_ = display;
+        ++bindingRevision_;
+    }
 }
 
 bool Screen::DisplayBackInActionBar() const noexcept {
@@ -86,8 +97,10 @@ bool Screen::DisplayBackInActionBar() const noexcept {
 }
 
 void Screen::SetOverrideBackDisplayName(Text name) noexcept {
-    overrideBackDisplayName_ = Move(name);
-    ++bindingRevision_;
+    if (!overrideBackDisplayName_.IsIdentical(name)) {
+        overrideBackDisplayName_ = Move(name);
+        ++bindingRevision_;
+    }
 }
 
 const Text& Screen::OverrideBackDisplayName() const noexcept {
@@ -114,8 +127,10 @@ bool Screen::DispatchBoundAction(Guid action) noexcept {
 }
 
 void Screen::SetActionDomain(Guid domain) noexcept {
-    domain_ = domain;
-    ++bindingRevision_;
+    if (domain_ != domain) {
+        domain_ = domain;
+        ++bindingRevision_;
+    }
 }
 
 void Screen::SetInputConfig(ScreenInputConfig config) noexcept {

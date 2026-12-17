@@ -53,10 +53,7 @@ Result<bool> PlayerActionInputKeys::InfoFor(const Guid& action,
         return Result<bool>::Failure(keys.Error());
     }
 
-    const ScreenActionMetadata metadata = ScreenActionMetadataOf(*settings);
-    info.description = settings->description.Clone();
-    info.navBarPriority = metadata.navBarPriority;
-    info.isGeneric = metadata.isGenericInputAction;
+    ReadScreenActionInfo(*settings, info);
     out = Move(info);
     return Result<bool>::Success(true);
 }

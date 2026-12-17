@@ -28,11 +28,14 @@ public:
     //   display.displayInActionBar = false;  // 단축키만, 표시줄에는 없음
     //   (void)screen.BindAction(quickSave, Move(callback), display);
     //
-    // 오류: 빈 action·빈 콜백 InvalidArgument, 이미 있음 AlreadyExists, 할당 실패 OutOfMemory.
+    // 오류: 빈 action·빈 콜백·장치 bit 밖 exemptDevices InvalidArgument, 이미 있음 AlreadyExists,
+    // 할당 실패 OutOfMemory.
     Result<void> BindAction(Guid action, Delegate<bool()>&& callback,
                             const ScreenActionDisplay& display) noexcept;
+    // 바인딩을 지운다(revision이 오른다). 그 action 바인딩이 없으면 거짓이다.
     bool UnbindAction(Guid action) noexcept;
-    // 바인딩의 표시 값을 바꾼다(UE FUIActionBindingHandle::SetDisplayInActionBar). 오류: 그 action
+    // 바인딩의 표시 값을 바꾼다(UE FUIActionBindingHandle::SetDisplayInActionBar — 같은 값이면
+    // revision을 올리지 않는다). 오류: 장치 bit 밖 exemptDevices InvalidArgument, 그 action
     // 바인딩이 없으면 NotFound.
     Result<void> SetActionDisplay(Guid action, const ScreenActionDisplay& display) noexcept;
     // 바인딩의 표시 값이다(없으면 null — 다음 바인딩 변경까지 유효).
@@ -45,7 +48,8 @@ public:
     void SetOverrideBackDisplayName(Text name) noexcept;
     const Text& OverrideBackDisplayName() const noexcept;
     // 바인딩·표시 값·action domain·뒤로 표시 값을 API로 바꿀 때마다 1씩 오른다(동작 표시줄이 바뀜을
-    // 아는 지문의 재료 — 51.7절 UG3b 6항). 편집기의 속성 직접 편집은 세지 않는다.
+    // 아는 지문의 재료 — 51.7절 UG3b 6항). 같은 값을 다시 넣으면 오르지 않는다. 편집기의 속성 직접
+    // 편집은 세지 않는다.
     uint64 BindingRevision() const noexcept;
     void SetInputConfig(ScreenInputConfig config) noexcept;
     void SetModal(bool modal) noexcept;

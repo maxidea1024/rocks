@@ -13,6 +13,7 @@
 #include <UiScreens/PlayerActionInputKeys.h>
 #include <UiScreens/ScreenActionMetadata.generated.h>
 #include <UiScreens/ScreenActionMetadata.h>
+#include <UiScreens/ScreenInputConfig.generated.h>
 #include <UiScreens/ScreenInputRouter.h>
 #include <UiWidget/Controls/ButtonWidget.generated.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
@@ -494,6 +495,58 @@ TEST(UiScreens_ActionKeysInfoReadsDescriptionMetadataAndKeys) {
     REQUIRE(known);
     CHECK(!known.Value());
     CHECK(info.keys.Size() == 1);
+}
+
+// metadata 칸이 비었거나 다른 struct면 기본값이다(3abe2574c 리뷰 시험 C). 주입 전용 액션(바인딩
+// 없이 InjectValue로 표에 든 것)도 표시 자료가 있다(리뷰 시험 B — UG3b 3항 "모든 action").
+TEST(UiScreens_ActionInfoDefaultsAndInjectedActions) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration modules(types, allocator);
+    REQUIRE(RegisterScreenTypes(modules));
+    constexpr Guid empty{0x55473362, 31};
+    constexpr Guid foreign{0x55473362, 32};
+    constexpr Guid injected{0x55473362, 33};
+    input::InputContextBundle bundle(allocator);
+    const char* const emptyKeys[] = {"E"};
+    REQUIRE(CommonScreenBundle(allocator, empty, Span<const char* const>(emptyKeys, 1), bundle));
+    input::PlayerMappingSettings& emptyMapping =
+        bundle.actions[0].settings.mappingSettings.Emplace(allocator);
+    REQUIRE(emptyMapping.name.TryAssign("Empty"));
+
+    input::InputActionData other(allocator);
+    other.id = foreign;
+    input::PlayerMappingSettings& foreignMapping =
+        other.settings.mappingSettings.Emplace(allocator);
+    REQUIRE(foreignMapping.name.TryAssign("Foreign"));
+    REQUIRE(foreignMapping.metadata.Emplace<ScreenInputConfig>(types, allocator));
+    REQUIRE(bundle.actions.TryPushBack(Move(other)));
+    input::InputBinding foreignBinding(allocator);
+    foreignBinding.action = foreign;
+    REQUIRE(foreignBinding.key.TryAssign("F"));
+    REQUIRE(bundle.data.bindings.TryPushBack(Move(foreignBinding)));
+
+    input::PlayerActionInput actions(allocator);
+    REQUIRE(actions.AddContext(Move(bundle), 0));
+    REQUIRE(actions.ApplyPendingChanges(input::InputState{}, 0));
+    PlayerActionInputKeys keys(actions);
+    ScreenActionInfo info(allocator);
+    const Guid defaulted[] = {empty, foreign};
+    for (const Guid& action : defaulted) {
+        auto known = keys.InfoFor(action, info);
+        REQUIRE(known);
+        CHECK(known.Value() && info.navBarPriority == 0 && info.isGeneric);
+    }
+
+    CHECK(!keys.InfoFor(injected, info).Value());
+    input::InputActionData injectOnly(allocator);
+    injectOnly.id = injected;
+    injectOnly.settings.description = CommonScreenInventoryText;
+    REQUIRE(actions.InjectValue(injectOnly, input::InputValue::FromBool(true)));
+    auto known = keys.InfoFor(injected, info);
+    REQUIRE(known);
+    CHECK(known.Value() && info.keys.IsEmpty());
+    CHECK(info.description.SourcePattern() == CommonScreenInventoryText.Source());
 }
 
 } // namespace rocks::ui

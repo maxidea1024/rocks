@@ -1,3 +1,5 @@
+#include "PlayerScreenCVars.h"
+
 #include <AssetRuntime/AssetManager.h>
 #include <AssetRuntime/Package.generated.h>
 #include <Config/CVar.h>
@@ -158,7 +160,11 @@ Result<void> RegisterInputIconSettings(config::ConfigContext& context) noexcept 
         return registered;
     }
 
-    return context.Register(InputIconShowKeysVar);
+    if (auto registered = context.Register(InputIconShowKeysVar); !registered) {
+        return registered;
+    }
+
+    return RegisterPlayerScreenCVars(context);
 }
 
 const InputIconSettings* FindInputIconSettings(const config::ConfigContext* context) noexcept {

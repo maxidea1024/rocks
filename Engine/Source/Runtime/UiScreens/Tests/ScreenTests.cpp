@@ -2,6 +2,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Localization/Loc.h>
 #include <TestSupport/Test.h>
+#include <UiScreens/ScreenDeviceKeys.h>
 #include <UiScreens/ScreenInputRouter.h>
 #include <UiScreens/Screen.generated.h>
 #include <UiWidget/Core/WidgetAsset.h>
@@ -232,6 +233,8 @@ TEST(UiScreens_RouterBackKeysIncludeMobileBack) {
     REQUIRE(stack);
     app.SetRoot(stack.Value());
     ScreenInputRouter router(allocator, app, *stack.Value());
+    auto device = router.ObserveDevice();
+    REQUIRE(device);
     auto first = stack.Value()->AddScreen(ClassRef<Screen>::Of<Screen>());
     auto second = stack.Value()->AddScreen(ClassRef<Screen>::Of<Screen>());
     REQUIRE(first && second);
@@ -239,9 +242,100 @@ TEST(UiScreens_RouterBackKeysIncludeMobileBack) {
     repeat.repeat = true;
     REQUIRE(router.Route(repeat));
     CHECK(stack.Value()->ActiveScreen() == second.Value());
+    // 모바일 뒤로는 기기 단추라 장치를 Touch로 본다(UE IsMobileGamepadKey — 3abe2574c 리뷰 M2).
+    CHECK(device.Value()->Device() == ScreenInputDevice::Touch);
+    REQUIRE(router.Route(input::InputEvent::KeyDown(input::Key::A)));
+    CHECK(device.Value()->Device() == ScreenInputDevice::KeyboardMouse);
     REQUIRE(router.Route(input::InputEvent::KeyDown(input::Key::Back)).Value());
     CHECK(stack.Value()->ActiveScreen() == first.Value());
+    CHECK(device.Value()->Device() == ScreenInputDevice::Touch);
     app.SetRoot({});
+}
+
+// 장치 key 규칙(51.7절 "UG3b2 구현 세부" 2항 — UE IsKeyValidForInputType·GetFirstKeyForInputType):
+// 키보드·마우스는 터치도 패드도 아닌 key, 첫 key는 순서대로, 뒤로 key는 라우터와 같다.
+TEST(UiScreens_ScreenDeviceKeyRules) {
+    const input::InputKey space = input::InputKey::FromKey(input::Key::Space);
+    const input::InputKey wheel = input::InputKey::FromMouseAxis(input::MouseAxisKey::MouseWheel);
+    const input::InputKey south = input::InputKey::FromGamepadButton(input::GamepadButton::South);
+    const input::InputKey stick =
+        input::InputKey::FromGamepadAxis(input::GamepadAxisKey::LeftStick);
+    const input::InputKey finger = input::InputKey::FromTouch(0);
+    CHECK(IsKeyForScreenDevice(space, ScreenInputDevice::KeyboardMouse));
+    CHECK(IsKeyForScreenDevice(wheel, ScreenInputDevice::KeyboardMouse));
+    CHECK(!IsKeyForScreenDevice(south, ScreenInputDevice::KeyboardMouse));
+    CHECK(!IsKeyForScreenDevice(finger, ScreenInputDevice::KeyboardMouse));
+    CHECK(IsKeyForScreenDevice(stick, ScreenInputDevice::Gamepad));
+    CHECK(!IsKeyForScreenDevice(space, ScreenInputDevice::Gamepad));
+    CHECK(IsKeyForScreenDevice(finger, ScreenInputDevice::Touch));
+    CHECK(!IsKeyForScreenDevice(input::InputKey{}, ScreenInputDevice::KeyboardMouse));
+
+    const input::InputKey keys[] = {south, space, stick};
+    CHECK(FirstKeyForScreenDevice(keys, ScreenInputDevice::Gamepad) == south);
+    CHECK(FirstKeyForScreenDevice(keys, ScreenInputDevice::KeyboardMouse) == space);
+    CHECK(FirstKeyForScreenDevice(keys, ScreenInputDevice::Touch).kind ==
+          input::InputKeyKind::None);
+
+    CHECK(IsScreenBackKey(input::InputKey::FromKey(input::Key::Escape)));
+    CHECK(IsScreenBackKey(input::InputKey::FromKey(input::Key::Back)));
+    CHECK(IsScreenBackKey(input::InputKey::FromGamepadButton(input::GamepadButton::East)));
+    CHECK(!IsScreenBackKey(south));
+    CHECK(ScreenBackKeyFor(ScreenInputDevice::KeyboardMouse) ==
+          input::InputKey::FromKey(input::Key::Escape));
+    CHECK(ScreenBackKeyFor(ScreenInputDevice::Gamepad) ==
+          input::InputKey::FromGamepadButton(input::GamepadButton::East));
+    CHECK(ScreenBackKeyFor(ScreenInputDevice::Touch) == input::InputKey::FromKey(input::Key::Back));
+}
+
+// 같은 값을 다시 넣는 setter는 바인딩 revision을 올리지 않는다(UE SetDisplayName·
+// SetDisplayInActionBar도 다를 때만 알린다 — 3abe2574c 리뷰 M3). 장치 bit 밖 exemptDevices는
+// InvalidArgument이고 바인딩은 그대로다(리뷰 L5).
+TEST(UiScreens_ScreenActionSettersSkipSameValues) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration modules(types, allocator);
+    REQUIRE(RegisterScreenTypes(modules));
+    ObjectRegistry objects(allocator, types, {0x534352, 4});
+    const auto access = objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    auto made = objects.NewObject<Screen>(access, GeneratedType<Screen>::Id());
+    REQUIRE(made);
+    auto resolved = objects.ResolveForWrite<Screen>(access, made.Value().Handle());
+    REQUIRE(resolved);
+    Screen& screen = *resolved.Value().Get().Value();
+    constexpr Guid confirm{0x55473362, 21};
+    constexpr Guid bad{0x55473362, 22};
+    const auto handled = []() noexcept { return true; };
+
+    ScreenActionDisplay outOfRange;
+    outOfRange.exemptDevices = static_cast<uint8>(AllScreenInputDevices + 1);
+    CHECK(screen.BindAction(bad, Delegate<bool()>::CreateLambda(handled), outOfRange).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(screen.FindActionDisplay(bad) == nullptr && screen.BindingRevision() == 0);
+
+    ScreenActionDisplay named;
+    named.displayName = ScreenTestsSaveText;
+    REQUIRE(screen.BindAction(confirm, Delegate<bool()>::CreateLambda(handled), named));
+    CHECK(screen.BindingRevision() == 1);
+    CHECK(screen.SetActionDisplay(confirm, outOfRange).Error() == ErrorCode::InvalidArgument);
+    CHECK(screen.BindingRevision() == 1);
+    REQUIRE(screen.SetActionDisplay(confirm, named));
+    CHECK(screen.BindingRevision() == 1);
+    screen.SetActionDomain(Guid{});
+    screen.SetDisplayBackInActionBar(false);
+    screen.SetOverrideBackDisplayName(Text{});
+    CHECK(screen.BindingRevision() == 1);
+
+    screen.SetOverrideBackDisplayName(ScreenTestsSaveText);
+    CHECK(screen.BindingRevision() == 2);
+    screen.SetOverrideBackDisplayName(ScreenTestsSaveText);
+    screen.SetDisplayBackInActionBar(true);
+    screen.SetDisplayBackInActionBar(true);
+    CHECK(screen.BindingRevision() == 3);
+    ScreenActionDisplay hidden = named.Clone();
+    hidden.displayInActionBar = false;
+    REQUIRE(screen.SetActionDisplay(confirm, hidden));
+    CHECK(screen.BindingRevision() == 4);
 }
 
 } // namespace rocks::ui

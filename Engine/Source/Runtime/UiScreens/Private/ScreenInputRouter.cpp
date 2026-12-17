@@ -298,7 +298,10 @@ uint32 ScreenInputRouter::TrackGamepad(const input::InputEvent& event) noexcept 
 
 void ScreenInputRouter::ObservePointerOrKey(const input::InputEvent& event) noexcept {
     using input::InputEventType;
-    if (event.type == InputEventType::TouchBegan || event.type == InputEventType::TouchMoved) {
+    // 모바일 뒤로(Key::Back)는 기기 단추라 Touch다(UE FCommonInputPreprocessor::GetInputType —
+    // IsMobileGamepadKey, Docs/Design/UiToolkit 51.7절 UG3b 5항).
+    if (event.type == InputEventType::TouchBegan || event.type == InputEventType::TouchMoved ||
+        (event.type == InputEventType::KeyDown && event.key == input::Key::Back)) {
         Observe(ScreenInputDevice::Touch);
     } else if (event.type == InputEventType::MouseDown || event.type == InputEventType::MouseMove ||
                event.type == InputEventType::MouseWheel || event.type == InputEventType::KeyDown) {

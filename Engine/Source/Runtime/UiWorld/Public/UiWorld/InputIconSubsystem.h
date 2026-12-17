@@ -24,8 +24,9 @@ struct InputIconSlot;
 // - 경로가 매니페스트에 없거나, 형식이 InputIconSet이 아니거나, 로드가 실패하면 Error 한 번 뒤 그
 //   항목을 기다리지 않는다. 준비되면 자료 진단을 Warning으로 남기고 OnIconsChanged를 알린다.
 // - 설정 문맥의 InputIcons 절이 바뀌면 다음 OnFrameBegin에서 목록을 다시 만든다(새 자료가 준비되는
-//   동안은 옛 자료가 답하고, 다 준비되면 놓는다). CVar `ui.input.show_keys`가 바뀌어도
-//   OnIconsChanged를 알린다.
+//   동안은 옛 목록과 AddIconSet 자료가 답하고, 다 준비되면 옛 목록을 놓는다). 다시 읽기가 끝나기
+//   전에 또 오면 답하던 옛 목록은 그대로 두고 준비 전 목록만 버린다. CVar `ui.input.show_keys`가
+//   바뀌어도 OnIconsChanged를 알린다.
 //
 // 등록은 InputIconSubsystemType()으로 한다(EngineAssets·GameViewportUi를 선택 의존으로 둔다).
 //

@@ -343,6 +343,10 @@ TEST(UiWorld_InputIconsFollowSettingsReloadAndShowKeys) {
         InputIconSubsystem* icons = fixture.Icons();
         REQUIRE(fixture.engine->RunFrame());
         REQUIRE(fixture.Settle());
+        auto extra = scene.Load(IconOtherPadSetLow);
+        REQUIRE(extra);
+        REQUIRE(icons->AddIconSet(*scene.manager, Move(extra.Value())));
+        REQUIRE(fixture.Settle());
         CHECK(icons->FindIcon(InputIconSouth, ui::ScreenInputDevice::Gamepad, "XSX").Error() ==
               ErrorCode::NotFound);
         CHECK(icons->ShowKeys());
@@ -360,6 +364,8 @@ TEST(UiWorld_InputIconsFollowSettingsReloadAndShowKeys) {
         CHECK(icons->FindIcon(InputIconSpace, ui::ScreenInputDevice::KeyboardMouse, ""));
         CHECK(icons->FindIcon(InputIconSouth, ui::ScreenInputDevice::Gamepad, "XSX").Error() ==
               ErrorCode::NotReady);
+        // AddIconSet 자료도 다시 읽는 동안 답한다(3abe2574c 리뷰 시험 F).
+        CHECK(icons->FindIcon(InputIconSouth, ui::ScreenInputDevice::Gamepad, "PS5"));
         // 앞 다시 읽기가 끝나기 전에 온 다시 읽기도 답하던 옛 자료를 놓지 않는다.
         REQUIRE(settings.config.Context().AddLayerText(
             config::ConfigLayer::Project, "Reload2.json", "Game", "<reload2>",

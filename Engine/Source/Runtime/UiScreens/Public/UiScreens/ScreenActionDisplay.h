@@ -9,7 +9,7 @@ namespace rocks::ui {
 // 화면 동작 바인딩 하나를 동작 표시줄에 어떻게 보일지다(UE FBindUIActionArgs의 bDisplayInActionBar·
 // OverrideDisplayName·InputTypesExemptFromValidKeyCheck — Docs/Design/UiToolkit 51.7절 UG3b 1항).
 //
-// - displayInActionBar: 거짓이면 표시줄에 나오지 않는다(CVar
+// - displayInActionBar: 거짓이면 표시줄에 나오지 않는다(UiWorld CVar
 //   `ui.action_bar.ignore_opt_out`이 참이면 무시된다).
 // - displayName: 비어 있으면 액션 설정의 description을 쓴다.
 // - exemptDevices: 이 장치(ScreenInputDeviceBit 묶음)에서는 그 장치의 key가 없어도 표시줄에 남는다
@@ -33,6 +33,18 @@ struct ScreenActionDisplay {
         copy.displayName = displayName.Clone();
         copy.exemptDevices = exemptDevices;
         return copy;
+    }
+
+    // exemptDevices가 장치 bit만 켰는지다(Screen::BindAction·SetActionDisplay가 아니면
+    // InvalidArgument).
+    bool HasValidDevices() const noexcept {
+        return (exemptDevices & ~AllScreenInputDevices) == 0;
+    }
+
+    // 같은 표시 값인지다(이름은 Text::IsIdentical — 같으면 바인딩 revision을 올리지 않는다).
+    bool IsSame(const ScreenActionDisplay& other) const noexcept {
+        return displayInActionBar == other.displayInActionBar &&
+               exemptDevices == other.exemptDevices && displayName.IsIdentical(other.displayName);
     }
 
     bool displayInActionBar = true;

@@ -10,8 +10,9 @@ namespace rocks::ui {
 
 // 화면 동작 action의 지금 키와 표시 자료를 내주는 원천이다(UE 라우터가 Enhanced Input에 묻는
 // QueryKeysMappedToAction — Docs/Design/UiToolkit 51.6절 "UG2c 세부", 51.7절 UG3b 3항).
-// ScreenInputRouter가 처리하지 않은 누름을 화면 동작에 맞출 때 mapping마다 부른다. 게임에서는
-// UiWorld PlayerScreenUi가 그 PC 평가기 표의 snapshot으로, Gameplay가 없는 호스트는
+// KeysFor는 ScreenInputRouter가 처리하지 않은 누름을 화면 동작에 맞출 때 mapping마다 부르고,
+// InfoFor는 동작 아이콘·표시줄 위젯이 부른다(UG3b3부터는 라우터도 generic 판정에 부른다).
+// 게임에서는 UiWorld PlayerScreenInfo가 그 PC 평가기 표의 snapshot으로, Gameplay가 없는 호스트는
 // PlayerActionInputKeys가 구현한다.
 //
 // 사용 예:
