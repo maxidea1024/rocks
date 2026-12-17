@@ -13,6 +13,11 @@ Screen::Screen(Allocator& allocator) noexcept
 }
 
 Result<void> Screen::BindAction(Guid action, Delegate<bool()>&& callback) noexcept {
+    return BindAction(action, Move(callback), ScreenActionDisplay{});
+}
+
+Result<void> Screen::BindAction(Guid action, Delegate<bool()>&& callback,
+                                const ScreenActionDisplay& display) noexcept {
     if (action == Guid{} || !callback) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -28,17 +33,69 @@ Result<void> Screen::BindAction(Guid action, Delegate<bool()>&& callback) noexce
         return Result<void>::Failure(owned.Error());
     }
 
-    return bindings_.TryPushBack({action, Move(owned.Value())});
+    if (auto pushed = bindings_.TryPushBack({action, Move(owned.Value()), display.Clone()});
+        !pushed) {
+        return pushed;
+    }
+
+    ++bindingRevision_;
+    return Result<void>::Success();
 }
 
 bool Screen::UnbindAction(Guid action) noexcept {
     for (usize i = 0; i < bindings_.Size(); ++i) {
         if (bindings_[i].action == action) {
-            return static_cast<bool>(bindings_.TryRemoveAt(i));
+            const bool removed = static_cast<bool>(bindings_.TryRemoveAt(i));
+            bindingRevision_ += removed ? 1 : 0;
+            return removed;
         }
     }
 
     return false;
+}
+
+Result<void> Screen::SetActionDisplay(Guid action, const ScreenActionDisplay& display) noexcept {
+    for (auto& entry : bindings_) {
+        if (entry.action == action) {
+            entry.display = display.Clone();
+            ++bindingRevision_;
+            return Result<void>::Success();
+        }
+    }
+
+    return Result<void>::Failure(ErrorCode::NotFound);
+}
+
+const ScreenActionDisplay* Screen::FindActionDisplay(Guid action) const noexcept {
+    for (const auto& entry : bindings_) {
+        if (entry.action == action) {
+            return &entry.display;
+        }
+    }
+
+    return nullptr;
+}
+
+void Screen::SetDisplayBackInActionBar(bool display) noexcept {
+    displayBackInActionBar_ = display;
+    ++bindingRevision_;
+}
+
+bool Screen::DisplayBackInActionBar() const noexcept {
+    return displayBackInActionBar_;
+}
+
+void Screen::SetOverrideBackDisplayName(Text name) noexcept {
+    overrideBackDisplayName_ = Move(name);
+    ++bindingRevision_;
+}
+
+const Text& Screen::OverrideBackDisplayName() const noexcept {
+    return overrideBackDisplayName_;
+}
+
+uint64 Screen::BindingRevision() const noexcept {
+    return bindingRevision_;
 }
 
 bool Screen::DispatchBoundAction(Guid action) noexcept {
@@ -58,6 +115,7 @@ bool Screen::DispatchBoundAction(Guid action) noexcept {
 
 void Screen::SetActionDomain(Guid domain) noexcept {
     domain_ = domain;
+    ++bindingRevision_;
 }
 
 void Screen::SetInputConfig(ScreenInputConfig config) noexcept {

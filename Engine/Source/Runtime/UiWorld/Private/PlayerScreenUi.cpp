@@ -6,6 +6,8 @@
 #include <Engine/Engine.h>
 #include <Gameplay/PlayerController.h>
 #include <UiScreens/ScreenActionKeys.h>
+#include <UiScreens/ScreenActionMetadata.generated.h>
+#include <UiScreens/ScreenActionMetadata.h>
 #include <UiScreens/ScreenContainerWidget.generated.h>
 #include <UiScreens/ScreenInputRouter.h>
 #include <UiScreens/Screen.generated.h>
@@ -55,11 +57,21 @@ struct PlayerScreenBoundKey {
     input::InputKey key;
 };
 
+// PC 평가기 표의 action 하나의 표시 자료 사본이다.
+struct PlayerScreenActionEntry {
+    explicit PlayerScreenActionEntry(Allocator& allocator) noexcept : info(allocator) {
+    }
+
+    Guid action;
+    ui::ScreenActionInfo info;
+};
+
 // 화면 라우터의 동작 키 원천이다. 라우팅은 World 빌림 밖이라 Sync가 그 PC 평가기의 바인딩을 복사해
 // 두고 다음 라우팅이 읽는다(51.6절 "UG2c 세부").
 class PlayerScreenBoundKeys final : public ui::ScreenActionKeys {
 public:
-    explicit PlayerScreenBoundKeys(Allocator& allocator) noexcept : entries(allocator) {
+    explicit PlayerScreenBoundKeys(Allocator& allocator) noexcept
+        : entries(allocator), actions(allocator) {
     }
 
     Result<void> KeysFor(const Guid& action, Array<input::InputKey>& keys) const noexcept override {
@@ -84,6 +96,8 @@ public:
         if (controller == nullptr) {
             if (controllerChanged || noController) {
                 entries.Clear();
+                actions.Clear();
+                actionsCopied = false;
             }
 
             return;
@@ -115,9 +129,73 @@ public:
                 (void)entries.TryPushBack(PlayerScreenBoundKey{binding.action, binding.key});
             }
         }
+
+        RefreshActions(input, controllerChanged);
+    }
+
+    Result<bool> InfoFor(const Guid& action, ui::ScreenActionInfo& out) const noexcept override {
+        for (const PlayerScreenActionEntry& entry : actions) {
+            if (entry.action == action) {
+                if (auto assigned = out.TryAssign(entry.info); !assigned) {
+                    return Result<bool>::Failure(assigned.Error());
+                }
+
+                return Result<bool>::Success(true);
+            }
+        }
+
+        return Result<bool>::Success(false);
     }
 
     Array<PlayerScreenBoundKey> entries;
+    Array<PlayerScreenActionEntry> actions;
+
+private:
+    // 평가기 표의 모든 action(바인딩 없는 것·주입 전용 것 포함 — HUD 아이콘도 그린다)의 표시 자료를
+    // 복사한다(51.7절 UG3b 3항). 액션 설정·바인딩은 다시 만들기에서만 바뀌므로 PC나
+    // BindingRevision이 바뀔 때만 다시 만든다. 할당이 실패하면 Warning 뒤 앞 표를 그대로 둔다.
+    void RefreshActions(const input::PlayerActionInput& input, bool controllerChanged) noexcept {
+        if (!controllerChanged && actionsCopied && input.BindingRevision() == actionsRevision) {
+            return;
+        }
+
+        Array<PlayerScreenActionEntry> copied(actions.GetAllocator());
+        Result<void> built = copied.TryReserve(input.ActionCount());
+        for (usize index = 0; built && index < input.ActionCount(); ++index) {
+            const Guid id = input.ActionId(index);
+            const input::InputActionSettings* settings = input.ActionSettings(id);
+            if (id == Guid{} || settings == nullptr) {
+                continue;
+            }
+
+            PlayerScreenActionEntry entry(actions.GetAllocator());
+            entry.action = id;
+            built = KeysFor(id, entry.info.keys);
+            const ui::ScreenActionMetadata metadata = ui::ScreenActionMetadataOf(*settings);
+            entry.info.description = settings->description.Clone();
+            entry.info.navBarPriority = metadata.navBarPriority;
+            entry.info.isGeneric = metadata.isGenericInputAction;
+            if (built) {
+                // 자리는 위에서 잡았다.
+                (void)copied.TryPushBack(Move(entry));
+            }
+        }
+
+        if (!built) {
+            Log::Warning(LogPlayerScreenUi,
+                         "Could not copy the input action display data: {Error}; the previous "
+                         "action data stays",
+                         built.Error());
+            return;
+        }
+
+        actions = Move(copied);
+        actionsRevision = input.BindingRevision();
+        actionsCopied = true;
+    }
+
+    uint64 actionsRevision = 0;
+    bool actionsCopied = false;
 };
 
 // 화면 mapping context 하나다(원하는 집합의 layer는 같은 에셋의 우선순위 고르기에만 쓴다).

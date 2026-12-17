@@ -21,6 +21,9 @@ public:
     explicit PlayerActionInputKeys(const input::PlayerActionInput& input) noexcept;
     // 그 action에 묶인 바인딩의 키다(같은 키는 한 번). 오류는 ScreenActionKeys::KeysFor와 같다.
     Result<void> KeysFor(const Guid& action, Array<input::InputKey>& keys) const noexcept override;
+    // 평가기 표의 액션 설정(description·metadata)과 지금 키다. 오류는 ScreenActionKeys::InfoFor와
+    // 같다.
+    Result<bool> InfoFor(const Guid& action, ScreenActionInfo& out) const noexcept override;
 
 private:
     const input::PlayerActionInput& input_;

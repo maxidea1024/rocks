@@ -3,6 +3,7 @@
 #include <Core/Text/NamePool.h>
 #include <Input/InputState.h>
 #include <InputActions/PlayerActionInput.h>
+#include <Localization/Loc.h>
 #include <TestSupport/Test.h>
 #include <UiScreens/ScreenStackWidget.generated.h>
 #include <UiScreens/ScreenSwitcherWidget.generated.h>
@@ -10,6 +11,8 @@
 #include <UiScreens/HardwareVisibilityWidget.generated.h>
 #include <UiScreens/Screen.generated.h>
 #include <UiScreens/PlayerActionInputKeys.h>
+#include <UiScreens/ScreenActionMetadata.generated.h>
+#include <UiScreens/ScreenActionMetadata.h>
 #include <UiScreens/ScreenInputRouter.h>
 #include <UiWidget/Controls/ButtonWidget.generated.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
@@ -20,6 +23,7 @@ namespace rocks::ui {
 namespace {
 
 constexpr Guid CommonScreenContextId{0x55473243, 1};
+constexpr TextLiteral CommonScreenInventoryText = Loc("Test.UiScreens.Inventory", "Inventory");
 
 // action을 keyNames(UE 키 이름)에 묶은 컨텍스트 bundle이다.
 bool CommonScreenBundle(Allocator& allocator, Guid action, Span<const char* const> keyNames,
@@ -431,6 +435,65 @@ TEST(UiScreens_ScreenActionFollowsRebindingAndKeylessActionsMatchNothing) {
     router.SetActionKeys(nullptr);
     REQUIRE(stack->ClearScreens());
     app.SetRoot({});
+}
+
+// 액션 표시 자료(51.7절 UG3b 2·3항): 평가기 표의 액션 설명, PlayerMappingSettings::metadata의
+// ScreenActionMetadata, 지금 키(같은 키는 한 번)를 준다. metadata가 없으면 기본값(우선순위 0·
+// generic)이고, 표에 없는 액션은 거짓이다.
+TEST(UiScreens_ActionKeysInfoReadsDescriptionMetadataAndKeys) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration modules(types, allocator);
+    REQUIRE(RegisterScreenTypes(modules));
+    constexpr Guid inventory{0x55473362, 11};
+    constexpr Guid plain{0x55473362, 12};
+    input::InputContextBundle bundle(allocator);
+    const char* const inventoryKeys[] = {"I", "Gamepad_Special_Right", "I"};
+    REQUIRE(CommonScreenBundle(allocator, inventory, Span<const char* const>(inventoryKeys, 3),
+                               bundle));
+    input::InputActionSettings& settings = bundle.actions[0].settings;
+    settings.description = CommonScreenInventoryText;
+    input::PlayerMappingSettings& mapping = settings.mappingSettings.Emplace(allocator);
+    REQUIRE(mapping.name.TryAssign("Inventory"));
+    REQUIRE(mapping.metadata.Emplace<ScreenActionMetadata>(types, allocator));
+    ScreenActionMetadata* metadata = mapping.metadata.Get<ScreenActionMetadata>();
+    REQUIRE(metadata != nullptr);
+    metadata->navBarPriority = 7;
+    metadata->isGenericInputAction = false;
+
+    input::InputActionData other(allocator);
+    other.id = plain;
+    REQUIRE(bundle.actions.TryPushBack(Move(other)));
+    input::InputBinding otherBinding(allocator);
+    otherBinding.action = plain;
+    REQUIRE(otherBinding.key.TryAssign("Escape"));
+    REQUIRE(bundle.data.bindings.TryPushBack(Move(otherBinding)));
+
+    input::PlayerActionInput actions(allocator);
+    REQUIRE(actions.AddContext(Move(bundle), 0));
+    REQUIRE(actions.ApplyPendingChanges(input::InputState{}, 0));
+    PlayerActionInputKeys keys(actions);
+
+    ScreenActionInfo info(allocator);
+    auto known = keys.InfoFor(inventory, info);
+    REQUIRE(known);
+    CHECK(known.Value());
+    REQUIRE(info.keys.Size() == 2);
+    CHECK(info.keys[0] == input::InputKey::FromKey(input::Key::I));
+    CHECK(info.description.SourcePattern() == CommonScreenInventoryText.Source());
+    CHECK(info.navBarPriority == 7 && !info.isGeneric);
+
+    known = keys.InfoFor(plain, info);
+    REQUIRE(known);
+    CHECK(known.Value());
+    REQUIRE(info.keys.Size() == 1);
+    CHECK(info.keys[0] == input::InputKey::FromKey(input::Key::Escape));
+    CHECK(info.description.IsEmpty() && info.navBarPriority == 0 && info.isGeneric);
+
+    known = keys.InfoFor(Guid{0x55473362, 13}, info);
+    REQUIRE(known);
+    CHECK(!known.Value());
+    CHECK(info.keys.Size() == 1);
 }
 
 } // namespace rocks::ui

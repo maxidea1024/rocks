@@ -495,7 +495,10 @@ Result<bool> ScreenInputRouter::RouteImpl(const input::InputEvent& event, bool r
         }
     }
 
-    if (event.type == InputEventType::KeyDown && event.key == input::Key::Escape && !event.repeat) {
+    // 뒤로 key는 Escape와 모바일 뒤로(UE Android_Back)다 — 패드 East는 위 패드 경로가 본다(UE
+    // CommonUI 뒤로 key 셋, 51.7절 UG3b 5항).
+    if (event.type == InputEventType::KeyDown &&
+        (event.key == input::Key::Escape || event.key == input::Key::Back) && !event.repeat) {
         return screens_.Back();
     }
 

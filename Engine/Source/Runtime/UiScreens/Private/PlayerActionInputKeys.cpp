@@ -1,4 +1,6 @@
 #include <UiScreens/PlayerActionInputKeys.h>
+#include <UiScreens/ScreenActionMetadata.generated.h>
+#include <UiScreens/ScreenActionMetadata.h>
 
 namespace rocks::ui {
 
@@ -37,6 +39,26 @@ Result<void> PlayerActionInputKeys::KeysFor(const Guid& action,
     }
 
     return Result<void>::Success();
+}
+
+Result<bool> PlayerActionInputKeys::InfoFor(const Guid& action,
+                                            ScreenActionInfo& out) const noexcept {
+    const input::InputActionSettings* settings = input_.ActionSettings(action);
+    if (settings == nullptr) {
+        return Result<bool>::Success(false);
+    }
+
+    ScreenActionInfo info(out.keys.GetAllocator());
+    if (auto keys = KeysFor(action, info.keys); !keys) {
+        return Result<bool>::Failure(keys.Error());
+    }
+
+    const ScreenActionMetadata metadata = ScreenActionMetadataOf(*settings);
+    info.description = settings->description.Clone();
+    info.navBarPriority = metadata.navBarPriority;
+    info.isGeneric = metadata.isGenericInputAction;
+    out = Move(info);
+    return Result<bool>::Success(true);
 }
 
 } // namespace rocks::ui

@@ -1,5 +1,6 @@
 #include <Core/ScopeExit.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Localization/Loc.h>
 #include <TestSupport/Test.h>
 #include <UiScreens/ScreenInputRouter.h>
 #include <UiScreens/Screen.generated.h>
@@ -11,6 +12,12 @@
 #include <UiWidget/Controls/SliderWidget.generated.h>
 
 namespace rocks::ui {
+
+namespace {
+
+constexpr TextLiteral ScreenTestsSaveText = Loc("Test.UiScreens.QuickSave", "Quick Save");
+
+} // namespace
 
 TEST(UiScreens_StackQueuePoolAndBackArePlayerScoped) {
     SystemAllocator allocator;
@@ -139,6 +146,102 @@ TEST(UiScreens_AssetBindsIndependentInstancesAndRestoresFocus) {
         CHECK(app.GetFocus(3).Get() == original.Get());
         app.SetRoot({});
     }
+}
+
+// 바인딩 표시 값(Docs/Design/UiToolkit 51.7절 UG3b 1항): 두 인자 판은 기본값이고 표시 값 판·
+// SetActionDisplay가 바꾼다. 바인딩·표시 값·domain·뒤로 표시 값을 API로 바꿀 때마다 revision이
+// 오르고, 실패한 바꾸기는 올리지 않는다.
+TEST(UiScreens_ScreenActionDisplayValuesRaiseBindingRevision) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration modules(types, allocator);
+    REQUIRE(RegisterScreenTypes(modules));
+    ObjectRegistry objects(allocator, types, {0x534352, 2});
+    const auto access = objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    auto made = objects.NewObject<Screen>(access, GeneratedType<Screen>::Id());
+    REQUIRE(made);
+    auto resolved = objects.ResolveForWrite<Screen>(access, made.Value().Handle());
+    REQUIRE(resolved);
+    Screen& screen = *resolved.Value().Get().Value();
+    constexpr Guid confirm{0x55473362, 1};
+    constexpr Guid quickSave{0x55473362, 2};
+    const auto handled = []() noexcept { return true; };
+    CHECK(screen.BindingRevision() == 0);
+
+    REQUIRE(screen.BindAction(confirm, Delegate<bool()>::CreateLambda(handled)));
+    CHECK(screen.BindingRevision() == 1);
+    const ScreenActionDisplay* display = screen.FindActionDisplay(confirm);
+    REQUIRE(display != nullptr);
+    CHECK(display->displayInActionBar && display->displayName.IsEmpty());
+    CHECK(display->exemptDevices == ScreenActionDisplay::DefaultExemptDevices);
+
+    ScreenActionDisplay hidden;
+    hidden.displayInActionBar = false;
+    hidden.exemptDevices = 0;
+    REQUIRE(screen.BindAction(quickSave, Delegate<bool()>::CreateLambda(handled), hidden));
+    CHECK(screen.BindingRevision() == 2);
+    CHECK(screen.BindAction(quickSave, Delegate<bool()>::CreateLambda(handled), hidden).Error() ==
+          ErrorCode::AlreadyExists);
+    CHECK(screen.BindingRevision() == 2);
+    display = screen.FindActionDisplay(quickSave);
+    REQUIRE(display != nullptr);
+    CHECK(!display->displayInActionBar && display->exemptDevices == 0);
+
+    ScreenActionDisplay named;
+    named.displayName = ScreenTestsSaveText;
+    CHECK(screen.SetActionDisplay(Guid{0x55473362, 9}, named).Error() == ErrorCode::NotFound);
+    CHECK(screen.BindingRevision() == 2);
+    REQUIRE(screen.SetActionDisplay(quickSave, named));
+    CHECK(screen.BindingRevision() == 3);
+    display = screen.FindActionDisplay(quickSave);
+    REQUIRE(display != nullptr);
+    CHECK(display->displayInActionBar &&
+          display->displayName.SourcePattern() == ScreenTestsSaveText.Source());
+
+    screen.SetActionDomain(Guid{0x55473362, 3});
+    CHECK(screen.BindingRevision() == 4);
+    CHECK(!screen.DisplayBackInActionBar() && screen.OverrideBackDisplayName().IsEmpty());
+    screen.SetDisplayBackInActionBar(true);
+    screen.SetOverrideBackDisplayName(ScreenTestsSaveText);
+    CHECK(screen.BindingRevision() == 6);
+    CHECK(screen.DisplayBackInActionBar());
+    CHECK(screen.OverrideBackDisplayName().SourcePattern() == ScreenTestsSaveText.Source());
+
+    CHECK(screen.UnbindAction(quickSave));
+    CHECK(screen.BindingRevision() == 7);
+    CHECK(screen.FindActionDisplay(quickSave) == nullptr);
+    CHECK(!screen.UnbindAction(quickSave));
+    CHECK(screen.BindingRevision() == 7);
+}
+
+// 뒤로 key는 Escape·패드 East에 더해 모바일 뒤로(UE Android_Back)다(51.7절 UG3b 5항). 반복은 새
+// 누름이 아니다.
+TEST(UiScreens_RouterBackKeysIncludeMobileBack) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration modules(types, allocator);
+    REQUIRE(RegisterScreenTypes(modules));
+    ObjectRegistry objects(allocator, types, {0x534352, 3});
+    ObjectAccessScope scope(objects.OwnerAccess());
+    Application app(allocator);
+    ROCKS_ON_SCOPE_EXIT {
+        app.Shutdown();
+    };
+    auto stack = SharedPtr<ScreenStack>::TryMake(allocator, objects, 7u);
+    REQUIRE(stack);
+    app.SetRoot(stack.Value());
+    ScreenInputRouter router(allocator, app, *stack.Value());
+    auto first = stack.Value()->AddScreen(ClassRef<Screen>::Of<Screen>());
+    auto second = stack.Value()->AddScreen(ClassRef<Screen>::Of<Screen>());
+    REQUIRE(first && second);
+    input::InputEvent repeat = input::InputEvent::KeyDown(input::Key::Back);
+    repeat.repeat = true;
+    REQUIRE(router.Route(repeat));
+    CHECK(stack.Value()->ActiveScreen() == second.Value());
+    REQUIRE(router.Route(input::InputEvent::KeyDown(input::Key::Back)).Value());
+    CHECK(stack.Value()->ActiveScreen() == first.Value());
+    app.SetRoot({});
 }
 
 } // namespace rocks::ui

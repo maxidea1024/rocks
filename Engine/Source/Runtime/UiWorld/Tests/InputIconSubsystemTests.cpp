@@ -360,6 +360,13 @@ TEST(UiWorld_InputIconsFollowSettingsReloadAndShowKeys) {
         CHECK(icons->FindIcon(InputIconSpace, ui::ScreenInputDevice::KeyboardMouse, ""));
         CHECK(icons->FindIcon(InputIconSouth, ui::ScreenInputDevice::Gamepad, "XSX").Error() ==
               ErrorCode::NotReady);
+        // 앞 다시 읽기가 끝나기 전에 온 다시 읽기도 답하던 옛 자료를 놓지 않는다.
+        REQUIRE(settings.config.Context().AddLayerText(
+            config::ConfigLayer::Project, "Reload2.json", "Game", "<reload2>",
+            R"({ "InputIcons": { "iconSets": ["/Game/P32", "/Game/P33", "/Game/P34"] } })"));
+        REQUIRE(fixture.engine->RunFrame());
+        CHECK(icons->PendingIconSets() == 3);
+        CHECK(icons->FindIcon(InputIconSpace, ui::ScreenInputDevice::KeyboardMouse, ""));
         REQUIRE(fixture.Settle());
         CHECK(icons->PendingIconSets() == 0);
         CHECK(icons->FindIcon(InputIconSouth, ui::ScreenInputDevice::Gamepad, "XSX"));
