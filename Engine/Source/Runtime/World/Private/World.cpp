@@ -635,8 +635,8 @@ Result<void> World::EndPlay(EndPlayReason reason) noexcept {
     ChangeTermination termination(*this);
     state_ = WorldState::EndingPlay;
     // 모든 Actor를 그 이유로 정리 대기에 넣고 바로 정리한다(프레임 밖이므로 안전 지점을 기다리지
-    // 않는다 — WorldSettings는 마지막, DestroyAllActors). LevelScript가 생기면 Level마다
-    // LevelScript를 먼저 넣는다(LD8 — DestroyLevel과 같은 규칙).
+    // 않는다 — Level마다 레벨 스크립트가 먼저, WorldSettings는 마지막, DestroyAllActors — LD8,
+    // DestroyLevel과 같은 규칙).
     DestroyAllActors(reason);
     {
         HookScope hooks(*this);

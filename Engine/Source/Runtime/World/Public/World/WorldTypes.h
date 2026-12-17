@@ -438,6 +438,13 @@ struct LevelAdoptOptions {
     // 형식을 모르고 NavigationSystem::OnLevelAdopting에 넘기기만 한다. AdoptLevel 호출 동안만 살아
     // 있으면 된다(호출자 소유).
     Span<const uint8> navigationData{};
+    // 레벨 스크립트의 FinishSpawning을 미룬다(Docs/Design/LevelScript 11.5절). 참이면 AdoptLevel이
+    // 레벨 스크립트를 Constructed로 두고 호출자가 배치 펼치기·참조 되살리기 뒤
+    // World::FinishLevelScript를 부른다(레벨 본문 편입 AdoptPreparedLevel이 그렇게 한다). 거짓이면
+    // AdoptLevel이 다른 Actor 뒤에 바로 진행한다. 참으로 편입했으면 호출자가 FinishLevelScript를
+    // 반드시 불러야 한다 — 부르지 않으면 레벨 스크립트는 Level과 함께 지워질 때까지 Constructed로
+    // 남는다(hook·Tick 없음, 보호는 된다).
+    bool deferLevelScript = false;
 };
 
 // 레벨 편입 결과다(World::AdoptLevel — Docs/Design/EngineRuntime 29절).

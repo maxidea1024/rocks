@@ -14,6 +14,8 @@
 | LS3 | Sparks `class X : LevelScript` 끝단 시험, `RequestDestroy` 거부의 위치별 보고, R3 재생성 묶음의 LevelScript 순서(11.9절) | Sparks |
 | LS4 | 편집기: Outliner "레벨 스크립트" 항목, 열기·참조 추가·이벤트 추가·제거 명령, undo, `DefaultLevelScriptClass`, LSP 명령(4.8절, 11.10절) | Strata·Sparks |
 
+상태(개정 3, 2026-12-18): LS1a·LS1b 구현 끝(`World/Private/WorldLevelScripts.cpp` 외, 시험 11.11절). 다음은 LS2다. LS3·LS4는 Sparks·Strata 몫이다.
+
 ### 11.1 타입(LS1a)
 
 - 파일: `WD/LevelScript.h`·`World/Private/LevelScript.cpp`. `ROCKS_CLASS(WorldOnly, ScriptExtensible, NotPlaceable, HideCategories = "Collision;Rendering")`, `class ROCKS_WORLD_API LevelScript : public Actor`. UE `ALevelScriptActor`(`LevelScriptActor.h:24` — `HideCategories=(Collision,Rendering,Transformation)`)를 따른다. Rocks Actor에는 Transformation 범주가 없다(Transform은 root Component 값이다).
@@ -106,6 +108,8 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
 - 언로드·종료: `DestroyLevel`·`EndPlay`·`Shutdown`에서 LevelScript Disable·Destroy가 먼저, `DestroyLevel` 뒤 회수(간선 없음), 우회 파괴 복구 Error·간선 끊김.
 - 재생성: LevelScript 자리 채우기(간선 이음), 자리·클래스 어긋남 거부.
 - LevelAssets: `AdoptPreparedLevel`이 배치 펼치기·참조 되살리기 뒤 LevelScript를 깨움(펼친 Actor가 먼저 활성).
+
+구현한 시험(개정 3): `LevelScript_TypeAndEditLock`, `LevelScript_SetLevelScript`, `LevelScript_SetLevelScriptGuards`, `LevelScript_EditRejects`, `LevelScript_LifeSpanDoesNotDestroy`, `LevelScript_AdoptActorsRejects`, `LevelScript_AdoptionOrder`, `LevelScript_AdoptionDisabledActorAwakeOnly`, `LevelScript_AdoptionRejects`, `LevelScript_AwakeFailureCutsEdge`, `LevelScript_DeferredWindowProtected`, `LevelScript_UnloadAndTeardownOrder`, `LevelScript_ShutdownOrder`, `LevelScript_BypassedDestroyCutsEdge`, `LevelScript_RegenerationSlot`(World), `LevelPackage_LevelScriptWakesAfterPlacements`(LevelAssets — 배치 hook 때 LevelScript가 Constructed). 8절 목록의 이름은 설계 때 이름이며, LS1 몫은 위 시험이 맡는다.
 
 ### 11.12 고칠 문서
 
