@@ -1,6 +1,6 @@
 ## 32. 메뉴·툴바 빌더(UW4d1 — 9.1절)
 
-- 상태: 설계 개정 2(2026-12-02 — 개정 1 초안, 개정 2 교차 검증 반영: 넘침은 visibility가 아닌 "잘림" 상태와 MenuBar와 공용 부품, 선택 색 상수, UE 초점·키보드 사실, 명령 상태 묶음 기반(BindEnabled·BindState), 명령 API 공용화·수명, 블록 여백 사실, 아이콘 여백 필드, 넘침 버튼 사실, 넘침 메뉴 위젯 factory, 툴팁 첫 유효 chord, 접근성, 파일·상수·행 번호). 이 장이 UW4d1의 기준이다.
+- 상태: 개정 3(2026-12-17 — 32.6절 `MenuBuilder::AddCommand` labelOverride, Rocks Strata ME1b2a). 설계 개정 2(2026-12-02 — 개정 1 초안, 개정 2 교차 검증 반영: 넘침은 visibility가 아닌 "잘림" 상태와 MenuBar와 공용 부품, 선택 색 상수, UE 초점·키보드 사실, 명령 상태 묶음 기반(BindEnabled·BindState), 명령 API 공용화·수명, 블록 여백 사실, 아이콘 여백 필드, 넘침 버튼 사실, 넘침 메뉴 위젯 factory, 툴팁 첫 유효 chord, 접근성, 파일·상수·행 번호). 이 장이 UW4d1의 기준이다.
 - 목표: 에디터 화면의 툴바를 명령 목록으로 짓는다(UE `FToolBarBuilder`·`SToolBarButtonBlock`·`FToolBarStyle`). 메뉴 쪽(`MenuBuilder`·`MenuBar`·`MenuAnchor` 하위 메뉴 스택·문맥 메뉴 `OpenAt`)은 UW7c·UW4w8이 채웠다 — 이 단계는 툴바와, 메뉴·툴바가 공유할 기반(명령 → 동작 변환, 넘침 줄, 속성 묶음)을 더한다.
 - 위치: 툴바 클래스는 도구 부품이라 Developer `ToolElements` 모듈에 둔다(Rocks Strata ST2 — 이동이 끝난 뒤 만든다). 스타일 형식 `ToolBarStyle`·`ToolBarWrapButtonStyle`은 UiCore(StyleSet이 닫힌 구조), 공용 기반(넘침 줄·속성 묶음·명령 동작 변환)은 UiFramework(MenuBar도 쓴다).
 
@@ -52,7 +52,7 @@
 ### 32.6 파일·단계
 
 - UiCore: `ToolBarStyle.h`·`ToolBarWrapButtonStyle.h`(+ CoreStyles 함수·상수), `AccessibleRole` Toolbar·MenuItem, CoreIcons `Menu`(Common/Menu.svg는 있다). UiFramework: `Element::BindEnabled`, `CheckBox::BindState`, `Menus/MakeCommandAction`, `CommandList` 접근자·`IsCheckable`, `Layout/ClippingRow`, `MenuBuilder::AddWidget`·secondary chord, MenuBar의 ClippingRow 이전. ToolElements: `ToolBarKind`·`ToolBarBuilder`·`ToolBar`·`ToolBarButton`·`ToolBarComboButton`·`ToolBarSeparator`(클래스당 파일). 상수: `ToolBarIconSize` 40·`SlimToolBarIconSize` 20·`ToolBarWrapIconSize` 16·`NarrowToolBarWidth` 160.
-- `MenuBuilder::AddCommand`는 `AddCommand(id, commands, check, icon)` 하나다(정의·바인딩은 `commands.Definitions()`·`Bindings()` — UW4d1a에서 옛 서명을 지우고 UiDemo `MainMenu`를 옮김).
+- `MenuBuilder::AddCommand`는 `AddCommand(id, commands, check, icon, labelOverride)` 하나다(정의·바인딩은 `commands.Definitions()`·`Bindings()` — UW4d1a에서 옛 서명을 지우고 UiDemo `MainMenu`를 옮김). `labelOverride`(기본 빈 Text)가 비지 않았으면 명령 글 대신 보이고 툴팁·단축키·켜짐은 명령 그대로다(`ToolBarBuilder::AddCommand`와 같다 — UE `FMenuBuilder::AddMenuEntry(command, NAME_None, LabelOverride)`, 개정 3 — Rocks Strata MaterialEditor 5.7절 ME1b2a).
 - 순서: UW4d1a 기반(속성 묶음·명령 변환·접근자·접근성 역할·아이콘 키·스타일) → d1b ClippingRow·MenuBar 이전 → d1c ToolBar·빌더·블록 → d1d 넘침 메뉴·MenuBuilder AddWidget → d1e 갤러리 Editor Parts 탭·self-test. ToolElements 이동(rocks-e8)이 끝난 뒤 d1c를 시작한다(d1a·d1b는 UiCore·UiFramework라 이동 대상 밖 — 이동 push 뒤에 시작). 단계마다 빌드·시험, 리뷰어 한 명은 UW4d1 끝에.
 - 사람 확인(끝에 모아서): 툴바 모양(Normal·Slim), 선택 색, 넘침 메뉴, 키보드 이동.
 
