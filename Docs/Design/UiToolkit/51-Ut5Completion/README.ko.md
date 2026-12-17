@@ -1,6 +1,6 @@
 ## 51. UT5 판정과 게임 연결(UG)
 
-- 상태: 개정 34(2026-12-17) — 판정과 단계 계획, UG1 세부 설계(51.5절), UG2 세부 설계(51.6절), UG3 세부 설계(51.7절). UG1은 끝났고(6b9b797b1·2ea8614c1), UG2a(96cf059dc)·UG2b(d6b36a6aa·리뷰 반영 2b4f4c5ef·727a45f2a) 구현을 마쳤다. UG2c를 UG2c1(화면 동작 키를 InputActions 바인딩에서)·UG2c2(화면 mapping context)로 나누었고(개정 21) UG2c1을 구현했다(개정 22, 리뷰 반영 개정 24). UG2c2 형식을 정하고(개정 23) 구현했다(개정 25, 리뷰 반영 개정 26–29·31). UG3 설계는 사전 리뷰를 반영해 다시 썼고(개정 32) 재리뷰를 반영했다(개정 33). UG3a를 구현했다(개정 34).
+- 상태: 개정 35(2026-12-17) — 판정과 단계 계획, UG1 세부 설계(51.5절), UG2 세부 설계(51.6절), UG3 세부 설계(51.7절). UG1은 끝났고(6b9b797b1·2ea8614c1), UG2a(96cf059dc)·UG2b(d6b36a6aa·리뷰 반영 2b4f4c5ef·727a45f2a) 구현을 마쳤다. UG2c를 UG2c1(화면 동작 키를 InputActions 바인딩에서)·UG2c2(화면 mapping context)로 나누었고(개정 21) UG2c1을 구현했다(개정 22, 리뷰 반영 개정 24). UG2c2 형식을 정하고(개정 23) 구현했다(개정 25, 리뷰 반영 개정 26–29·31). UG3 설계는 사전 리뷰를 반영해 다시 썼고(개정 32) 재리뷰를 반영했다(개정 33). UG3a를 구현했고(개정 34) 리뷰를 반영했다(개정 35).
   - 개정 1: 50장으로 UT3가 끝난 뒤 9장 UT5(UiWidget·UiScreens)의 범위·완료 조건을 지금 코드·시험과 맞춰 본 판정이다. Widget 층 객체와 화면 스택은 대부분 있다. 빈자리는 게임 쪽 연결(LocalPlayer 화면 layer·게임 viewport 앞 입력·입력 모드·입력 동작), 파생 WidgetAsset, 검증·쿠킹, 견본, Widget으로 다시 잰 예산이다. 단계 UG1–UG6을 둔다. Designer 기초는 Strata ST12(`WidgetDesigner`)로 넘긴다(결정 — 51.3절).
   - 개정 2(82fcfe1c7 리뷰 반영):
     - Sparks 컨트롤러 행을 더하고, `WidgetController`는 Sparks EI5 UI 단계로 둔다(51.3절 결정 4).
@@ -152,6 +152,7 @@
     - subsystem: 시작 지점은 `OnFrameBegin`, 설정 바뀜은 `ConfigContext::OnSynced`다. snapshot은 PC 평가기 표의 모든 action을 찍어 mapping에 없는 action의 아이콘도 그린다. 지문에 CVar `ui.action_bar.ignore_opt_out`을 넣었다.
     - 주입 hook은 받으면 참을 돌려주고, 입력 호스트가 받지 않으면 Warning 한 번과 바인딩 콜백이다. 단추 이름 칸은 `TextLabelWidget`이다. 견본 그림은 `UiRender/VectorImageRaster.h`로 rasterize한 PNG를 텍스처 파이프라인이 쿠킹한다. 완료 시험을 더했다. UE 행 번호(`CommonActivatableWidget.h` 188–197)를 고쳤다.
   - 개정 34(UG3a 구현): `InputIconSet` 에셋과 항목 struct(UiScreens), `InputIconSettings`·`InputIconSubsystem`·CVar `ui.input.show_keys`(UiWorld)를 구현했다. `PlayerScreenUi`는 설정에서 시작 장치·지원 장치·패드 이름을 받는다. 패드 하드웨어 정체 항목은 UE `FInputDeviceIdentifierPair`처럼 `{String deviceName, String hardwareId}`다.
+  - 개정 35(d8eadf8c0 리뷰 반영 — 51.7절 UG3a): lease·티켓·설정 구독은 `BeginShutdown`에서 놓고(목록 순서와 상관없이 `EngineAssetsSubsystem` 정리 전) `InputIconSubsystemType()`이 EngineAssets·GameViewportUi를 선택 의존으로 둔다. 그림 없는 항목은 단일 key도 건너뛰고(같은 key의 뒤 항목이 쓰인다), 중복 진단은 그림 있는 앞 항목과만 비교하며 같은 key 묶음 반복도 알린다. 앞 자료가 준비 전이면 뒤 자료의 답 대신 NotReady다. 다시 읽는 동안은 옛 목록이 답한다. AssetManager가 늦게 생기면 그때 읽는다. `InputIconSettings`가 등록되지 않은 문맥은 기본값과 Warning이다. 다시 읽기는 지금 장치·패드 이름을 바꾸지 않는다(UE `PostReloadConfig`와 같다 — 개정 33 문구 바로잡음). 엔진 allocator 수명 계약을 `SetInputAssets`에 적었다. 없는 key 진단은 값으로 비교한다.
 - 근거: 9장 UT5 행, 5장 Widget 층, 8장 UV7·UV9, [엔진 구현 계획](../../EngineImplementationPlan.ko.md) 21.5절, 21장 21.5절(UV7 음성 시험), [Rocks Strata](../../RocksStrata/09-Milestones.ko.md) ST12, [Sparks 언어](../../SparksLanguage/18-Phases.ko.md) EI5.
 
 ## 절 목차

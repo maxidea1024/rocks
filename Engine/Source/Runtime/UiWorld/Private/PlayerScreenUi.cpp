@@ -265,8 +265,12 @@ Result<void> PlayerScreenUi::Initialize(LocalPlayer& player) noexcept {
     // 장치 상태는 설정의 기본 장치·지원 장치·기본 패드 이름으로 시작한다(51.7절 UG3a 3항 — 설정
     // 문맥이 없는 엔진은 KeyboardMouse·모든 장치·Generic).
     config::ConfigContext* settings = engine.Settings();
-    const InputIconSettings* icons =
-        settings != nullptr ? &settings->Get<InputIconSettings>() : nullptr;
+    const InputIconSettings* icons = FindInputIconSettings(settings);
+    if (settings != nullptr && icons == nullptr) {
+        Log::Warning(LogPlayerScreenUi,
+                     "InputIconSettings is not registered in the settings context; the player "
+                     "starts with KeyboardMouse, every device supported and the Generic gamepad");
+    }
     auto device = SharedPtr<ui::ScreenDeviceState>::TryMake(
         engine.GetAllocator(), engine.GetAllocator(),
         icons != nullptr ? icons->defaultDevice : ui::ScreenInputDevice::KeyboardMouse);
@@ -651,9 +655,11 @@ void PlayerScreenUi::Sync(ObjectHandle controllerHandle, PlayerController* contr
     // 그대로다(UE PostReloadConfig도 지금 패드 종류를 바꾸지 않는다).
     if (state.deviceSettingsChanged && state.settings != nullptr) {
         state.deviceSettingsChanged = false;
-        const InputIconSettings& icons = state.settings->Get<InputIconSettings>();
-        state.canChangeGamepadType = icons.canChangeGamepadType;
-        PlayerScreenApplySupportedDevices(*state.device, icons);
+        // 바뀜 알림은 등록된 struct에서만 오므로 여기서는 늘 있다.
+        if (const InputIconSettings* icons = FindInputIconSettings(state.settings)) {
+            state.canChangeGamepadType = icons->canChangeGamepadType;
+            PlayerScreenApplySupportedDevices(*state.device, *icons);
+        }
     }
 
     const bool controllerChanged = controllerHandle != state.controller;

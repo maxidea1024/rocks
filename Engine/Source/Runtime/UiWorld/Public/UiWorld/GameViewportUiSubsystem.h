@@ -53,7 +53,9 @@ public:
     // 화면 mapping context(Screen::InputMapping)를 상주 lease로 쥘 AssetManager다(51.6절 "UG2c
     // 세부"). 호스트가 정한 것, 없으면 엔진의 EngineAssetsSubsystem Manager, 둘 다 없으면 null이다.
     // 호스트 지정은 엔진 밖 AssetManager로 읽은 에셋(시험·도구)을 위한 것이고 assets는 이
-    // Subsystem보다 오래 살아야 한다(null은 해제).
+    // Subsystem보다 오래 살아야 한다(null은 해제). 엔진보다 오래 사는 assets에는 엔진 Subsystem
+    // (InputIconSubsystem)이 엔진 allocator로 만든 준비 callback이 종료 뒤에도 Cancelled로 남아
+    // 다음 Pump나 파괴 때 놓인다 — 그때까지 엔진 allocator가 살아 있어야 한다(51.7절 UG3a 4항).
     //
     // 사용 예:
     //   viewports->SetInputAssets(&toolAssets);

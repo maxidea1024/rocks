@@ -17,6 +17,35 @@ bool InputIconHasImage(const InputIconBrush& brush) noexcept {
     return !brush.image.Handle().IsNull();
 }
 
+// 두 묶음이 같은 key 집합인지다(개수가 같고 a의 key를 b가 모두 담음 — 조회 규칙과 같다). 읽지
+// 못하는 이름이 있으면 같지 않다.
+bool InputIconSameKeys(const Array<String>& a, const Array<String>& b) noexcept {
+    if (a.Size() != b.Size()) {
+        return false;
+    }
+
+    for (const String& name : a) {
+        auto parsed = input::ParseInputKey(name.View());
+        if (!parsed) {
+            return false;
+        }
+
+        bool found = false;
+        for (const String& other : b) {
+            if (InputIconNameIs(other, parsed.Value())) {
+                found = true;
+                break;
+            }
+        }
+
+        if (!found) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 Result<void> InputIconReport(Array<InputIconDiagnostic>& out, InputIconDiagnosticKind kind,
                              bool keySet, usize index, usize keyIndex) noexcept {
     InputIconDiagnostic diagnostic;
@@ -36,10 +65,11 @@ const InputIconBrush* InputIconSet::FindIcon(Span<const input::InputKey> keys) c
 
     if (keys.Size() == 1) {
         for (usize index = 0; index < keyIcons.Size(); ++index) {
+            // UE는 그림 없는 항목을 저장 때 지운다 — 남아 있으면 건너뛰어 같은 key의 뒤 항목을
+            // 쓴다.
             const InputKeyIcon& entry = keyIcons[index];
-            if (InputIconNameIs(entry.key, keys[0])) {
-                // UE는 그림 없는 항목을 저장 때 지운다 — 남아 있으면 맞지 않는 것으로 본다.
-                return InputIconHasImage(entry.icon) ? &entry.icon : nullptr;
+            if (InputIconHasImage(entry.icon) && InputIconNameIs(entry.key, keys[0])) {
+                return &entry.icon;
             }
         }
 
@@ -107,9 +137,15 @@ Result<void> InputIconSet::Diagnose(Array<InputIconDiagnostic>& out) const noexc
             continue;
         }
 
-        // 앞 항목에 같은 key가 있으면 이 항목은 쓰이지 않는다(조회는 첫 항목이다).
+        // 그림 있는 앞 항목에 같은 key가 있으면 이 항목은 쓰이지 않는다(조회는 그림 있는 첫
+        // 항목이다). 그림 없는 항목은 조회가 건너뛰므로 MissingImage만 알린다.
+        if (!InputIconHasImage(entry.icon)) {
+            continue;
+        }
+
         for (usize earlier = 0; earlier < index; ++earlier) {
-            if (InputIconNameIs(keyIcons[earlier].key, parsed.Value())) {
+            if (InputIconHasImage(keyIcons[earlier].icon) &&
+                InputIconNameIs(keyIcons[earlier].key, parsed.Value())) {
                 if (auto reported = InputIconReport(out, InputIconDiagnosticKind::DuplicateKey,
                                                     false, index, 0);
                     !reported) {
@@ -162,6 +198,24 @@ Result<void> InputIconSet::Diagnose(Array<InputIconDiagnostic>& out) const noexc
 
                     break;
                 }
+            }
+        }
+
+        // 그림 있는 앞 묶음이 같은 key를 모두 담으면(순서 무관) 이 묶음은 쓰이지 않는다.
+        if (!InputIconHasImage(entry.icon) || entry.keys.Size() < MinKeySetSize) {
+            continue;
+        }
+
+        for (usize earlier = 0; earlier < index; ++earlier) {
+            const InputKeySetIcon& before = keySetIcons[earlier];
+            if (InputIconHasImage(before.icon) && InputIconSameKeys(before.keys, entry.keys)) {
+                if (auto reported = InputIconReport(out, InputIconDiagnosticKind::DuplicateKeySet,
+                                                    true, index, 0);
+                    !reported) {
+                    return reported;
+                }
+
+                break;
             }
         }
     }

@@ -2,6 +2,7 @@
 #include <Config/ConfigContext.h>
 #include <Config/Tests/ConfigTestSupport.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/ScopeExit.h>
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstance.h>
 #include <Gameplay/GameInstanceClient.h>
@@ -35,7 +36,36 @@ constexpr uint64 IconOtherPadSetLow = 0x22;
 
 const EngineSubsystemType InputIconEngineSubsystems[] = {
     MakeSubsystemType<EngineSubsystem, GameViewportUiSubsystem>("GameViewportUi"),
-    MakeSubsystemType<EngineSubsystem, InputIconSubsystem>("InputIcons")};
+    InputIconSubsystemType()};
+
+// 종료 순서 시험의 관찰자다. InputIcons 뒤에 만들어져 먼저 정리되며(EngineAssets 자리), 그때
+// 아이콘 자료의 lease 수와 조회 결과를 적는다 — 엔진이 부른 BeginShutdown이 이미 놓았어야 한다.
+input_asset_test::InputAssetScene* InputIconProbeScene = nullptr;
+uint32 InputIconProbeLeases = NumericLimits<uint32>::Max();
+ErrorCode InputIconProbeFind = ErrorCode::None;
+
+class InputIconShutdownProbe final : public EngineSubsystem {
+public:
+    void Deinitialize(Engine& engine) noexcept override {
+        if (InputIconProbeScene != nullptr) {
+            InputIconProbeLeases = InputIconProbeScene->LeasesAfterPump(IconKeyboardSetLow);
+        }
+
+        const input::InputKey space[] = {input::InputKey::FromKey(input::Key::Space)};
+        if (auto* icons = engine.GetSubsystem<InputIconSubsystem>()) {
+            auto found = icons->FindIcon(space, ui::ScreenInputDevice::KeyboardMouse, "");
+            InputIconProbeFind = found ? ErrorCode::None : found.Error();
+        }
+    }
+};
+
+const SubsystemKey InputIconProbeOrder[] = {SubsystemKeyOf<InputIconSubsystem>()};
+// 목록 순서를 일부러 뒤집는다(선택 의존이 만들기 순서를 정한다).
+const EngineSubsystemType InputIconReversedSubsystems[] = {
+    MakeSubsystemType<EngineSubsystem, InputIconShutdownProbe>("InputIconProbe", {},
+                                                               InputIconProbeOrder),
+    InputIconSubsystemType(),
+    MakeSubsystemType<EngineSubsystem, GameViewportUiSubsystem>("GameViewportUi")};
 const LocalPlayerSubsystemType InputIconPlayerSubsystems[] = {
     MakeSubsystemType<LocalPlayerSubsystem, PlayerScreenUi>("PlayerScreenUi")};
 
@@ -88,12 +118,13 @@ bool InputIconBuild(input_asset_test::InputAssetScene& scene) noexcept {
                 .IsNull();
 }
 
-// 설정 문맥이다(InputIconSettings·CVar 등록, Game 층 text 하나).
+// 설정 문맥이다(InputIconSettings·CVar 등록, Game 층 text 하나). registerIcons가 거짓이면 UiWorld
+// RegisterSettings를 거치지 않은 문맥이다.
 struct InputIconSettingsFixture {
-    explicit InputIconSettingsFixture(StringView text) noexcept {
+    explicit InputIconSettingsFixture(StringView text, bool registerIcons = true) noexcept {
         ready = GeneratedType<ui::ScreenInputDevice>::Register(config.types).IsOk() &&
                 GeneratedType<InputIconSettings>::Register(config.types).IsOk() &&
-                RegisterInputIconSettings(config.Context()).IsOk() &&
+                (!registerIcons || RegisterInputIconSettings(config.Context()).IsOk()) &&
                 config.Context()
                     .AddLayerText(config::ConfigLayer::Project, "Game.json", "Game", "<test>", text)
                     .IsOk() &&
@@ -324,6 +355,11 @@ TEST(UiWorld_InputIconsFollowSettingsReloadAndShowKeys) {
         REQUIRE(fixture.engine->RunFrame());
         CHECK(changes == 1);
         CHECK(icons->PendingIconSets() == 2);
+        // 새 자료가 준비되는 동안 옛 목록이 답한다(접히지 않는다). 옛 목록에 없는 것은 새 목록을
+        // 기다린다.
+        CHECK(icons->FindIcon(InputIconSpace, ui::ScreenInputDevice::KeyboardMouse, ""));
+        CHECK(icons->FindIcon(InputIconSouth, ui::ScreenInputDevice::Gamepad, "XSX").Error() ==
+              ErrorCode::NotReady);
         REQUIRE(fixture.Settle());
         CHECK(icons->PendingIconSets() == 0);
         CHECK(icons->FindIcon(InputIconSouth, ui::ScreenInputDevice::Gamepad, "XSX"));
@@ -335,6 +371,114 @@ TEST(UiWorld_InputIconsFollowSettingsReloadAndShowKeys) {
         CHECK(!icons->ShowKeys());
         CHECK(changes == 1);
     }
+}
+
+// 설정 순서가 앞인 자료가 아직 준비되지 않았으면 뒤 자료(AddIconSet)가 맞아도 NotReady다 — 앞
+// 자료가 준비되면 그 답이 이긴다(UE 동기 로드와 같은 결과).
+TEST(UiWorld_InputIconsEarlierPendingSetBlocksLaterAnswers) {
+    asset_test::AssetEnv env;
+    input_asset_test::InputAssetScene scene(env);
+    REQUIRE(scene.Ready() && ui::RegisterScreenTypes(env.modules).IsOk());
+    REQUIRE(InputIconBuild(scene) && scene.Start());
+    InputIconSettingsFixture settings(R"({ "InputIcons": { "iconSets": ["/Game/P34"] } })");
+    REQUIRE(settings.ready);
+    {
+        InputIconEngine fixture(&settings.config.Context());
+        REQUIRE(fixture.Start());
+        fixture.UseAssets(*scene.manager);
+        InputIconSubsystem* icons = fixture.Icons();
+        auto later = scene.Load(IconPadSetLow);
+        REQUIRE(later);
+        REQUIRE(icons->AddIconSet(*scene.manager, Move(later.Value())));
+        CHECK(icons->PendingIconSets() == 1);
+        CHECK(icons->FindIcon(InputIconSouth, ui::ScreenInputDevice::Gamepad, "XSX").Error() ==
+              ErrorCode::NotReady);
+
+        REQUIRE(fixture.Settle());
+        auto xsx = icons->FindIcon(InputIconSouth, ui::ScreenInputDevice::Gamepad, "XSX");
+        REQUIRE(xsx);
+        CHECK(xsx.Value().image == asset_test::FixedId(IconImageSouthLow));
+    }
+}
+
+// 시작할 때 AssetManager가 없으면 Warning 뒤 NotFound이고, 호스트가 나중에 매니저를 정하면 다음
+// 프레임에 읽는다.
+TEST(UiWorld_InputIconsLoadWhenAssetManagerAppearsLater) {
+    asset_test::AssetEnv env;
+    input_asset_test::InputAssetScene scene(env);
+    REQUIRE(scene.Ready() && ui::RegisterScreenTypes(env.modules).IsOk());
+    REQUIRE(InputIconBuild(scene) && scene.Start());
+    InputIconSettingsFixture settings(R"({ "InputIcons": { "iconSets": ["/Game/P32"] } })");
+    REQUIRE(settings.ready);
+    {
+        InputIconEngine fixture(&settings.config.Context());
+        REQUIRE(fixture.Start());
+        InputIconSubsystem* icons = fixture.Icons();
+        REQUIRE(fixture.engine->RunFrame());
+        CHECK(icons->FindIcon(InputIconSpace, ui::ScreenInputDevice::KeyboardMouse, "").Error() ==
+              ErrorCode::NotFound);
+
+        fixture.UseAssets(*scene.manager);
+        REQUIRE(fixture.engine->RunFrame());
+        CHECK(icons->PendingIconSets() == 1);
+        REQUIRE(fixture.Settle());
+        CHECK(icons->FindIcon(InputIconSpace, ui::ScreenInputDevice::KeyboardMouse, ""));
+    }
+}
+
+// lease는 BeginShutdown에서 놓는다 — 목록 순서를 뒤집어도 InputIcons 뒤에 만들어져 먼저 정리되는
+// Subsystem(EngineAssets 자리)이 정리될 때 이미 lease가 없다. 그 뒤 조회는 ShuttingDown이다.
+TEST(UiWorld_InputIconsReleaseLeasesAtBeginShutdown) {
+    asset_test::AssetEnv env;
+    input_asset_test::InputAssetScene scene(env);
+    REQUIRE(scene.Ready() && ui::RegisterScreenTypes(env.modules).IsOk());
+    REQUIRE(InputIconBuild(scene) && scene.Start());
+    InputIconSettingsFixture settings(R"({ "InputIcons": { "iconSets": ["/Game/P32"] } })");
+    REQUIRE(settings.ready);
+    InputIconProbeScene = &scene;
+    InputIconProbeLeases = NumericLimits<uint32>::Max();
+    InputIconProbeFind = ErrorCode::None;
+    ROCKS_ON_SCOPE_EXIT {
+        InputIconProbeScene = nullptr;
+    };
+    {
+        InputIconEngine fixture(&settings.config.Context());
+        fixture.config.subsystems = InputIconReversedSubsystems;
+        REQUIRE(fixture.Start());
+        fixture.UseAssets(*scene.manager);
+        REQUIRE(fixture.engine->RunFrame());
+        REQUIRE(fixture.Settle());
+        CHECK(fixture.Icons()->FindIcon(InputIconSpace, ui::ScreenInputDevice::KeyboardMouse, ""));
+        CHECK(scene.LeasesAfterPump(IconKeyboardSetLow) == 1);
+
+        REQUIRE(fixture.engine->Shutdown());
+        fixture.engine.Reset();
+        CHECK(InputIconProbeLeases == 0);
+        CHECK(InputIconProbeFind == ErrorCode::ShuttingDown);
+    }
+}
+
+// UiWorld RegisterSettings를 거치지 않은 설정 문맥이어도 죽지 않는다 — 아이콘은 기본값(자료
+// 없음)이고 플레이어 장치 상태는 KeyboardMouse·Generic으로 시작한다(각각 Warning 한 번).
+TEST(UiWorld_InputIconsUnregisteredSettingsUseDefaults) {
+    InputIconSettingsFixture settings("{}", false);
+    REQUIRE(settings.ready);
+    InputIconEngine fixture(&settings.config.Context(), true);
+    REQUIRE(fixture.Start());
+    REQUIRE(fixture.engine->RunFrame());
+    InputIconSubsystem* icons = fixture.Icons();
+    CHECK(icons->ShowKeys());
+    CHECK(icons->FindIcon(InputIconSpace, ui::ScreenInputDevice::KeyboardMouse, "").Error() ==
+          ErrorCode::NotFound);
+    REQUIRE(fixture.client->WithInstance([](GameInstance& instance) noexcept {
+        return instance.WithLocalPlayer(instance.LocalPlayerAt(0), [](LocalPlayer& local) noexcept {
+            SharedPtr<ui::ScreenDeviceState> device =
+                local.GetSubsystem<PlayerScreenUi>()->DeviceState();
+            CHECK(device->Device() == ui::ScreenInputDevice::KeyboardMouse);
+            CHECK(device->GamepadName() == InputIconSettings::GenericGamepad);
+            return Result<void>::Success();
+        });
+    }));
 }
 
 // 플레이어 장치 상태는 설정의 기본 장치·지원 장치·기본 패드 이름으로 시작하고, 패드 종류 바꾸기를
