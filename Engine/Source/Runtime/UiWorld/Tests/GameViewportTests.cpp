@@ -2814,6 +2814,39 @@ TEST(UiWorld_PlayerScreenInfoNotifiesOncePerChange) {
     CHECK(fixture.Unplace(player, stack.Value()));
 }
 
+// UG3c1(51.7절 "UG3c 구현 세부" 2항): 플레이어 목록은 등록 순서이고, 플레이어를 더하거나 지우면 그
+// handle로 한 번씩 알린다.
+TEST(UiWorld_GameViewportPlayerListAndNotices) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    GameViewportUiSubsystem* subsystem = fixture.Subsystem();
+    const ObjectHandle first = fixture.Player(0);
+    REQUIRE(subsystem->Players().Size() == 1);
+    CHECK(subsystem->Players()[0] == first);
+    ObjectHandle added;
+    ObjectHandle removed;
+    uint32 notices = 0;
+    REQUIRE(subsystem->OnPlayerAdded().TryAddLambda([&](ObjectHandle player) noexcept {
+        added = player;
+        ++notices;
+    }));
+    REQUIRE(subsystem->OnPlayerRemoved().TryAddLambda([&](ObjectHandle player) noexcept {
+        removed = player;
+        ++notices;
+    }));
+
+    auto second = fixture.AddPlayer(1);
+    REQUIRE(second);
+    CHECK(notices == 1 && added == second.Value());
+    REQUIRE(subsystem->Players().Size() == 2);
+    CHECK(subsystem->Players()[0] == first && subsystem->Players()[1] == second.Value());
+
+    REQUIRE(fixture.RemovePlayer(second.Value()));
+    CHECK(notices == 2 && removed == second.Value());
+    REQUIRE(subsystem->Players().Size() == 1);
+    CHECK(subsystem->Players()[0] == first);
+}
+
 // UG3b2(51.7절 UG3b 4항): 같은 priority는 mapping 순서이고, 같은 action이 빈 domain과 화면 domain에
 // 함께 있으면 두 번 나온다(줄이지 않는다 — 표시줄이 거른다).
 TEST(UiWorld_PlayerScreenInfoKeepsMappingOrderAndDomains) {

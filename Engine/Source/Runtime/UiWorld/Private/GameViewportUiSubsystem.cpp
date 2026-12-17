@@ -46,13 +46,16 @@ struct GameViewportUiSubsystem::State {
     };
 
     explicit State(Allocator& allocator) noexcept
-        : allocator(allocator), entries(allocator), players(allocator) {
+        : allocator(allocator), entries(allocator), players(allocator), playerAdded(allocator),
+          playerRemoved(allocator) {
     }
 
     Allocator& allocator;
     Array<Entry> entries;
     // 알려진 플레이어다(PlayerScreenUi가 알린 순서 — Attach가 이 순서로 layer를 만든다).
     Array<ObjectHandle> players;
+    MulticastDelegate<void(ObjectHandle)> playerAdded;
+    MulticastDelegate<void(ObjectHandle)> playerRemoved;
 };
 
 GameViewportUiSubsystem::GameViewportUiSubsystem() noexcept = default;
@@ -341,7 +344,30 @@ Result<void> GameViewportUiSubsystem::AddPlayer(ObjectHandle player) noexcept {
     }
 
     (void)state_->players.TryPushBack(player);
+    state_->playerAdded.Broadcast(player);
     return Result<void>::Success();
+}
+
+Span<const ObjectHandle> GameViewportUiSubsystem::Players() const noexcept {
+    return state_ ? state_->players.View() : Span<const ObjectHandle>{};
+}
+
+MulticastDelegate<void(ObjectHandle)>& GameViewportUiSubsystem::OnPlayerAdded() noexcept {
+    if (!state_) {
+        Log::Fatal(LogGameViewportSubsystem,
+                   "GameViewportUiSubsystem::OnPlayerAdded was called before Initialize");
+    }
+
+    return state_->playerAdded;
+}
+
+MulticastDelegate<void(ObjectHandle)>& GameViewportUiSubsystem::OnPlayerRemoved() noexcept {
+    if (!state_) {
+        Log::Fatal(LogGameViewportSubsystem,
+                   "GameViewportUiSubsystem::OnPlayerRemoved was called before Initialize");
+    }
+
+    return state_->playerRemoved;
 }
 
 void GameViewportUiSubsystem::RemovePlayer(ObjectHandle player) noexcept {
@@ -366,6 +392,7 @@ void GameViewportUiSubsystem::RemovePlayer(ObjectHandle player) noexcept {
         }
 
         (void)state_->players.TryRemoveAt(index);
+        state_->playerRemoved.Broadcast(player);
         return;
     }
 }

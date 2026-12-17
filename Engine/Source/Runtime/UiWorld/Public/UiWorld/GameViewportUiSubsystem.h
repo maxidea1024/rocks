@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Core/Containers/Span.h>
+#include <Core/Delegate.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Engine/Engine.h>
 #include <UiWidget/Core/ViewportWidgetOwner.h>
@@ -85,6 +87,19 @@ public:
     Result<void> AddPlayer(ObjectHandle player) noexcept;
     // 그 플레이어의 Widget을 떼고 layer를 지운 뒤 플레이어를 잊는다. 모르면 아무것도 하지 않는다.
     void RemovePlayer(ObjectHandle player) noexcept;
+    // 알려진 LocalPlayer handle이다(등록 순서 — UE GetLocalPlayers 순서). 다음 AddPlayer·
+    // RemovePlayer까지 유효하다. Initialize 전은 빈 목록이다.
+    Span<const ObjectHandle> Players() const noexcept;
+    // AddPlayer가 성공한 뒤·RemovePlayer가 표에서 지운 뒤 그 플레이어로 알린다(Docs/Design/
+    // UiToolkit 51.7절 "UG3c 구현 세부" 2항 — 동작 표시줄이 다른 플레이어 동작을 다시 모은다).
+    // LocalPlayer 생성·제거 중(GameInstance 빌림 안)에 오므로 처리기는 다시 만들기를 표시만 한다.
+    // Initialize 전에 부르면 Fatal이다.
+    //
+    // 사용 예:
+    //   auto handle = viewports->OnPlayerAdded().TryAddLambda(
+    //       [this](ObjectHandle) noexcept { rebuildQueued_ = true; });
+    MulticastDelegate<void(ObjectHandle)>& OnPlayerAdded() noexcept;
+    MulticastDelegate<void(ObjectHandle)>& OnPlayerRemoved() noexcept;
 
     void OnViewportWidgetRemoved(ObjectHandle widget) noexcept override;
 
