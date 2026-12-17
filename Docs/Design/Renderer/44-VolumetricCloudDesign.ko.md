@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 44. 볼륨 구름 설계(2026-12-16, 개정 414·VC1 세부 415·416·기록 417·VC2 세부 418·리뷰 반영 419·VC6 나눔·VC6a·b 세부 437·리뷰 반영 438·UE 요소 빼지 않음 439)
+## 44. 볼륨 구름 설계(2026-12-16, 개정 414·VC1 세부 415·416·기록 417·VC2 세부 418·리뷰 반영 419·VC6 나눔·VC6a·b 세부 437·리뷰 반영 438·UE 요소 빼지 않음 439·VC6b 추적 안 LFV는 CS(VC8)로 443)
 
 UE 볼륨 구름(UVolumetricCloudComponent·VolumetricCloudRendering)을 들인다. 40.2절이 "구름(VC)은 설계 장을 따로 둔다"고 정했고, 머티리얼 볼륨 domain(VF5 — 40.5i절)과 `VolumetricAdvancedOutput` 노드가 이미 있어 선행이 갖춰졌다. 이 장은 범위·결정·단계를 정한다. 단계마다 세부(식·시험)는 구현 전에 덧붙인다(40장과 같다).
 
@@ -39,7 +39,7 @@ UE 볼륨 구름(UVolumetricCloudComponent·VolumetricCloudRendering)을 들인�
 | VC5 | sky AO 맵과 대기 다중 산란 가림(44.5e절 — 개정 435에서 이름 정정) | VC4 |
 | VC6 | 공중 원근·height fog를 구름에 적용(늦게 적용 — `ApplyFogLate`), 반사·sky capture view, 실시간 sky capture 구름, 직교 view, 대기 투과율 표본마다·지면 기여, MSAA view(44.5f절 — 개정 437에서 VC6a–g로 나눔) | VC5 |
 | VC7 | local 광원 표본·빈 공간 건너뛰기(UE 기본 끔 — 켤 수 있게) | VC6 |
-| VC8 | 머티리얼 compute 문맥(기반) → CS 추적(UE SM5 기본) → min/max 깊이 재구성·closest 휘도(44.5f절 — 개정 439) | VC7 |
+| VC8 | 머티리얼 compute 문맥(기반) → CS 추적(UE SM5 기본) → min/max 깊이 재구성·closest 휘도(44.5f절 — 개정 439), 추적 안 지역 안개 볼륨(UE CS 전용 퍼뮤테이션 `FCloudLocalFogVolume` — 개정 443) | VC7 |
 
 ### 44.4 완료 기준
 
@@ -336,8 +336,12 @@ VC4를 둘로 나눈다. **VC4a**는 그림자 맵을 만든다(데이터·CVar�
 **VC6b 세부.**
 - **CVar.** `render.volumetric_cloud.apply_fog_late`(1 — UE), `render.volumetric_cloud.apply_fog_on_all_pixel`(0 — UE).
 - **조건.** 장면에 height fog가 있고 view가 안개를 그리면(지금 height fog pass 조건과 같다) height fog를, 볼륨 안개 view면 볼륨 안개를, 지역 안개 볼륨 tile 목록이 있으면 LFV를 적용한다. 늦게 적용(합성) = CVar 1 ∧ VRT Mode 0 ∧ 반사·capture view 아님, 아니면 추적 안 적용이다.
-- **추적 안 적용(Mode 1).** VC6a 다음, tAP 표본 위치(카메라 기준 cm)에서 fog = height fog(표본 방향·거리) → LFV → 볼륨 안개(`CombineVolumetricFog` — view 깊이·거리, 그 점의 view 픽셀) → LFV(순서는 결정 절), L = fog.rgb × (1 − T̄) + fog.a × L. 조건은 `apply_fog_on_all_pixel` 1이면 늘, 아니면 tAP 가중 합 > 0.
+- **추적 안 적용(Mode 1·반사·capture).** VC6a 다음, tAP 표본 위치(카메라 기준 cm)에서 fog = height fog(`EvaluateHeightFog` — 표본 벡터) → 볼륨 안개(`CombineVolumetricFog` — 그 점의 clip에서 view 픽셀·view 깊이, 거리는 표본 벡터 길이 — UE `ComputeVolumeUVFromNDC(ClipPos)` :1580), L = fog.rgb × (1 − T̄) + fog.a × L. 지역 안개 볼륨은 추적 PS에 없다(개정 443): UE 추적 PS에는 LFV 퍼뮤테이션이 없고 CS만 갖는다(R/VolumetricCloudRendering.cpp:908 `FCloudLocalFogVolume` — "Only for the CS"). Rocks 추적은 PS라 UE PS와 같고, 추적 안 LFV는 VC8 CS와 함께 들인다(LFV는 늦은 적용 — 합성 — 에서는 Mode 0에 늘 든다, UE `PERMUTATION_APPLY_LOCAL_FOG_VOLUME`).
+  - 조건(UE :742–752·:2365·:2377–2388): 안개 몫 `enableHeightFog` = 0(장면 height fog 없음 ∨ view가 안개를 그리지 않음 ∨ 늦게 적용), 2(`apply_fog_on_all_pixel` 1), 아니면 1. 볼륨 안개는 늦게 적용이면 끈다. 적용 조건 `applyFogOnCloud` = `enableHeightFog` ≥ 2 ∨ tAP 가중 합 > 0이고 VC6a의 AP도 이 조건을 쓴다(UE `bApplyFogOnCloud` :1510 — AP·안개 같은 조건). height fog는 `enableHeightFog` > 0일 때, 볼륨 안개는 적용 표지가 켜졌을 때만 얹는다(UE :1569·:1580).
+  - 안개도 대기처럼 주 pass 표지를 본다: UE `CombineVolumetricFog`는 반사 capture가 아닌 view에서 안개를 주 pass에 그리지 않으면 (0, 1)이다(HeightFogCommon.ush `IsExponentialFogRenderedInMain`). Rocks height fog pass 조건(view가 안개를 그림)이 이미 그것을 덮는지 구현 전에 확인하고, 아니면 Fog 상수에 같은 표지를 둔다.
 - **늦은 적용(Mode 0 — 합성 PS).** 합성이 구한 샘플(가중 평균 또는 bilinear)의 RGBT와 같은 가중으로 섞은 앞 깊이(RT1 x — 재구성이 history와 함께 옮긴 깊이)에서 fog를 구해 RGBT.rgb = RGBT.rgb × fog.a + (1 − RGBT.a) × fog.rgb × 노출 전 배율이다(UE :33–82 — 덮개 = saturate(1 − T), 0이면 건너뜀). 경계 갈래(가중 평균)의 표본 방향·LFV tile은 그 전체 해상도 픽셀이다(UE `ScreenUVNoOffset` :1197). bilinear 갈래는 방향·LFV tile·앞 깊이를 모두 표본 UV에서 되돌린 픽셀 위치로 구하고 앞 깊이는 bilinear로 읽는다(UE `ApplyFogToCloudFromUVs` :765·:775·LFV tile :53).
-- **자원.** 합성 PS uniform은 View 99 + Fog + 합성 상수로 224 안이다(구현 전에 센다). height fog는 공유 slot Fog, 볼륨 안개는 적분 볼륨(`MeshPassParameters::volumetricFogIntegrated`가 이미 있다), LFV는 height fog pass와 같은 셋(`localFogVolumeData`·`localFogVolumeTiles`·`localFogVolumeSkyIrradiance`)이다. 합성 PS(엔진 PS)는 `VolumetricCloudComposeParameters`에 셋 다 더한다. 추적 PS는 mesh pass 매개변수에 없는 LFV 셋을 더한다 — 모든 머티리얼 pass의 자원 지도를 늘리지 않도록 구름 추적 타입만 쓰는 자리인지, mesh pass 공통 칸인지는 VC6b 구현 전에 자원 상한(단계당 SRV 16 — 7.4절)을 세어 정한다. 없는 자원은 빈 대체(볼륨 안개 1×1×1 (0, 1), LFV 개수 0)다.
+- **자원(개정 443 — GLES31_PC에서 잰 값: 형식 정의 상한을 낮춘 cook·컴파일의 오류 문구).** height fog는 공유 slot Fog, 볼륨 안개는 적분 볼륨, LFV는 height fog pass와 같은 셋(`localFogVolumeData`·`localFogVolumeTiles`·`localFogVolumeSkyIrradiance`)이다. 없는 자원은 빈 대체(볼륨 안개 1×1×1 (0, 1), LFV 개수 0)다.
+  - 추적 PS: Fog slot을 layout에 더하고 `MeshPassParameters`의 `volumetricFogIntegrated`·`skyDistantLightLut`(이미 있다)를 추적 pass도 묶는다. 텍스처 단위는 지금 시험 구름 머티리얼 셋으로 8–10(상한 16)이라 볼륨 안개 하나를 더해 많아야 11이다 — 머티리얼 텍스처 몫은 5 이상 남는다. uniform vec4는 148 + Fog 블록(height fog PS 124 − View 몫으로 약 25)으로 약 173(상한 224)이다.
+  - 합성 PS: `VolumetricCloudComposeParameters`에 먼 하늘빛 LUT·볼륨 안개·LFV 셋을 더하고 layout에 Fog slot을 더한다. 텍스처 단위는 지금 3에서 9(LFV buffer 둘은 GLES에서 texture buffer)이고 uniform은 127 + 약 25다.
 - **CPU 참조.** 층 참조 콜백에 안개 콜백(표본 위치 → (inscatter, 투과율))을 더한다(추적 안). 합성 CPU 기대값은 Sandbox가 readback 추적 텍스처·깊이로 같은 식을 쓴다.
-- **시험.** 단위: 안개 콜백 null·(0, 1)이면 byte 같음, 상수 fog 식, 구름 없는 광선. 장면 CL 안개 run(형식 넷): height fog(밀도·높이 감쇠가 있는 장면 E 안개)와 구름 — Mode 1 run: 추적 텍셀 = CPU(AP + fog 콜백), Mode 0 run: 추적 텍셀은 안개 없음(CPU AP만)이고 합성 픽셀 = readback 재구성 RGBT·깊이에 CPU fog를 적용한 값, CVar 끔 run(Mode 0)은 추적 텍셀이 Mode 1 run의 CPU와 같은 식(추적 안 적용)이다. 볼륨 안개 run: 볼륨 안개 view에서 합성 픽셀 = CPU(readback 적분 볼륨 표본) 적용 값. LFV run 넷: 볼륨 주입·비주입 × Mode 0·Mode 1 — 순서 갈림(UE S/VolumetricCloud.usf:1576–1593)을 본다. 안개 몫도 스침 시선 텍셀과 끔 run 대비 차 대조(VC6a와 같은 허용)로 본다.
+- **시험.** 단위: 안개 콜백 null·(0, 1)이면 byte 같음, 상수 fog 식, 구름 없는 광선. 장면 CL 안개 run(형식 넷): height fog(밀도·높이 감쇠가 있는 장면 E 안개)와 구름 — Mode 1 run: 추적 텍셀 = CPU(AP + fog 콜백), Mode 0 run: 추적 텍셀은 안개 없음(CPU AP만)이고 합성 픽셀 = readback 재구성 RGBT·깊이에 CPU fog를 적용한 값, CVar 끔 run(Mode 0)은 추적 텍셀이 Mode 1 run의 CPU와 같은 식(추적 안 적용)이다. 볼륨 안개 run: 볼륨 안개 view에서 합성 픽셀 = CPU(readback 적분 볼륨 표본) 적용 값. LFV run 둘(Mode 0 — 합성): 볼륨 주입·비주입 — 순서 갈림(UE S/VolumetricRenderTarget.usf:51–79)을 본다. Mode 1 LFV run은 없다(추적 PS에 LFV가 없다 — Mode 1 LFV run은 추적이 LFV 없이 byte 같음을 본다). all-pixel run: `apply_fog_on_all_pixel` 1(Mode 1)은 추적 결과가 기본 run과 byte 같다(가중 합 0인 텍셀은 휘도 0·T̄ 1이라 덮개 0 — 안개 몫이 0이다. UE all-pixel의 차이는 holdout 덮개에서 나고 VC6i가 본다). 안개 몫도 스침 시선 텍셀과 끔 run 대비 차 대조(VC6a와 같은 허용)로 본다.
