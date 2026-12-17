@@ -100,7 +100,11 @@ enum class VolumetricCloudSceneMode : rocks::uint8 {
     CloudAerial,
     CloudAerialOff,
     CloudAerialStart,
-    CloudTiltedAerialOff
+    CloudTiltedAerialOff,
+    // 장면 CL 공중 원근 분리(44.5f절 VC6a2): CloudAerial에 구름 렌더 값 공중 원근 Mie 시작 거리 5
+    // km — AP CS가 Mie·Rayleigh 분리 볼륨을 쓰고 구름 추적이 둘을 따로 읽는다. 해의 대기 구름
+    // 그림자 강도는 0이다(분리 볼륨 CPU 대조가 그림자 표본기 없이 맞게).
+    CloudAerialSeparated
 };
 
 // 장면 CS run 수와 1/2 추적 run 프레임 수(오프셋 넷을 한 바퀴 돈다)다.
@@ -116,8 +120,10 @@ inline constexpr rocks::uint32 VolumetricCloudSkySceneRunCount = 3;
 inline constexpr rocks::uint32 VolumetricCloudSkyAoSceneRunCount = 6;
 // 장면 CL 공중 원근 run 수(44.5f절 VC6a — 켬·끔·시작 거리·대기 없는 끔)와 시작 거리 run의 대기
 // AP 시작 거리(km)다.
-inline constexpr rocks::uint32 VolumetricCloudAerialSceneRunCount = 4;
+inline constexpr rocks::uint32 VolumetricCloudAerialSceneRunCount = 5;
 inline constexpr float VolumetricCloudAerialStartKm = 3.0f;
+// 분리 run의 구름 공중 원근 Mie 시작 거리(km)다.
+inline constexpr float VolumetricCloudAerialMieStartKm = 5.0f;
 
 // 가림 상자 중심(cm)과 반 크기(cm)다.
 inline const rocks::Vec3d VolumetricCloudSceneBoxCenter(0.0, 0.0, 50000.0);
@@ -196,7 +202,7 @@ struct VolumetricCloudSceneReadback {
           reconstructColor(allocator), reconstructDepth(allocator), shadowTraced(allocator),
           shadowMap(allocator), skyViewLut(allocator), skyAerialPerspective(allocator),
           skyCaptureClear(allocator), skyCaptureClouded(allocator), skyAoTraced(allocator),
-          skyAoMap(allocator) {
+          skyAoMap(allocator), skyAerialPerspectiveSeparated(allocator) {
     }
 
     bool present = false;
@@ -245,6 +251,9 @@ struct VolumetricCloudSceneReadback {
     rocks::render::VolumetricCloudShadowMap skyAoSpace;
     // 렌더러 view의 구름 설정(마지막 프레임 — 맵 공간 대조가 run의 실제 설정을 쓴다)이다.
     rocks::render::VolumetricCloudSettings cloudSettings;
+    // 공중 원근 분리 run(44.5f절 VC6a2)의 Mie·Rayleigh 분리 AP 볼륨(RGBA16Float — Mie slice 0–15,
+    // Rayleigh 16–31)이다.
+    rocks::Array<rocks::uint8> skyAerialPerspectiveSeparated;
     // 1/2 추적 run의 프레임별 렌더러 오프셋과 그 프레임의 최종 맵이 추적 맵의 CPU 복제·2×2
     // 축소와 같았는가다.
     rocks::uint32 shadowFrameCount = 0;
@@ -399,8 +408,10 @@ void CheckVolumetricCloudSkyScene(
 // ray march(같은 콜백) 비율만큼 어두워진다, (7) 세기 0 run의 맵 광학 깊이는 모두 0이고 세기 0·CVar
 // 끔 run의 장면 색·LUT 둘·capture가 컴포넌트 끔 run과 byte 같다. allocator는 CPU LUT·맵 texel에
 // 쓴다.
-// 장면 CL 공중 원근 run을 대조한다(44.5f절 VC6a — runs는 CloudAerial·CloudAerialOff·
-// CloudAerialStart·CloudTiltedAerialOff 순서, tilted는 장면 CL 기운 run): (1) 대기 없는 CVar 끔
+// 장면 CL 공중 원근 run을 대조한다(44.5f절 VC6a·VC6a2 — runs는 CloudAerial·CloudAerialOff·
+// CloudAerialStart·CloudTiltedAerialOff·CloudAerialSeparated 순서, tilted는 장면 CL 기운 run). 분리
+// run은 readback 분리 볼륨 두 반이 CPU Mie만·Rayleigh만 볼륨과 맞고, 추적 텍셀 몫은 두 반을 각자
+// 시작·fade로 표본해 더한(투과율은 곱한) AP로 본다: (1) 대기 없는 CVar 끔
 // run의 추적 결과가 기운 run과 byte 같다, (2) 켬·시작 거리 run의 추적 텍셀이 끔 run에서 바뀐 몫(켬
 // − 끔)이 readback AP 볼륨을 tAP 점에서 CPU로 표본해 덮은 몫(L = AP × (1 − T) + AP.a × L_끔)과 몫의
 // 상대 10% + fp16 반올림 안에서 같고 투과율·앞 깊이는 같으며, tAP ≥ 20 km 텍셀이 8개 이상이고 AP가

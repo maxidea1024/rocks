@@ -1254,6 +1254,12 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
             SkyAtmosphereViewForward(result.view.viewToTranslatedWorld), result.view.nearPlane);
         result.skyAtmosphereConstants =
             ComputeSkyAtmosphereConstants(atmosphere, result.skyAtmosphereView, atmosphereLights);
+        // AP CS의 Mie·Rayleigh 분리 표지(44.5f절 VC6a2 — UE는 장면 구름 값으로 정한다).
+        result.skyAtmosphereConstants.atmosphereSkyLuminanceFactor.w =
+            VolumetricCloudWantsSeparatedAerialPerspective(scene.Lights().VolumetricCloud(),
+                                                           volumetricCloud_)
+                ? 1.0f
+                : 0.0f;
     }
 
     // Forward+ 광원 View 상수(24.5절 RS1d)다.

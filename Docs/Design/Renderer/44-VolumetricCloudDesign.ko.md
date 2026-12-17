@@ -316,6 +316,14 @@ VC4를 둘로 나눈다. **VC4a**는 그림자 맵을 만든다(데이터·CVar�
   - 장면 CL 시험은 끔 run 텍셀의 CPU 참조 대조 대신 켬·끔 관계로 본다: 대기 있는 구름 조명(광원 지면 투과율·먼 하늘빛 LUT)의 CPU 참조는 VC2 층 참조에 없고, AP 몫은 끔 run 출력에 덮는 뒤처리라 끔 run (L, T)·tAP readback과 CPU AP 표본으로 켬 run을 정확히 예측할 수 있다. 대기 없는 쪽은 기운 run과 byte 같음으로 본다.
   - 시험: Renderer VolumetricCloud 34·SkyAtmosphere_ 15(AP 조회 — 하늘 pass AP 경로와 같음, 시작 거리 Δ = 같은 방향 Δ 가까운 점, 시작 앞 (0, 1), fade)·RendererShaders_ 13·RendererSettings 13 통과. 장면 CL 공중 원근(형식 넷 — D3D12·D3D11·GL ES·Vulkan 소프트웨어): 대기 없는 CVar 끔 = 기운 run byte 같음, 기본 시작 구름 텍셀 2432(tAP ≥ 20 km 128, 2432개가 5% 넘게 바뀜) 어긋남 0·최대 0.37 × 허용, 시작 3 km 2432(524개 5% 넘게) 어긋남 0·최대 0.65 × 허용.
 
+- **VC6a2 구현 기록(개정 441).** 설계와 다른 점과 덧붙인 것:
+  - 분리 볼륨은 텍스처 둘이 아니라 3D 텍스처 하나(32×32×32 RGBA16Float — Mie slice 0–15, Rayleigh 16–31)다: 추적 PS의 GLES 텍스처 단위를 하나만 쓴다(설계가 넘으면 두라고 적은 대안). `MeshPassParameters::aerialPerspectiveSeparated`, 셰이더 조회는 `SkyAerialPerspectiveSlices`(slice 시작 인자 — `LoadTrilinear3DSlices`로 두 반 사이를 섞지 않는다)다. 분리하지 않는 view는 1×1×2 빈 자리를 묶는다.
+  - 켬 표지는 SkyAtmosphere 상수 `atmosphereSkyLuminanceFactor.w`(Renderer가 구름 렌더 값·CVar로 정한다 — `VolumetricCloudWantsSeparatedAerialPerspective`), 구름 상수는 `cloudAerialPerspective.y`(켬)·`cloudAerialPerspectiveDistances`(Rayleigh 시작·fade 역수, Mie 시작·fade 역수 — 역수 하한 `VolumetricCloudMinAerialPerspectiveFadeKm` 1e-5 km)다.
+  - 셰이더 적분: 결과 구조체에 Mie만·Rayleigh만 휘도·투과율을 더하면서 D3D11 FXC가 `SkyIntegrate`의 이른 반환을 초기화 안 된 값 사용(X4000 — 경고가 오류)으로 봐 ray 구간 적분을 반환 하나인 `SkyIntegrateSegment`로 떼었다(식 같음). 광원 source는 구조체 `SkyLightSource`(합·Mie·Rayleigh)로 돌려준다.
+  - CPU: `BuildSkyAerialPerspectiveVolume`에 Mie만·Rayleigh만 출력 인자 둘(null이면 분리 없음 — 합친 출력은 byte 같다).
+  - 장면 CL 분리 run(`CloudAerialSeparated` — Mie 시작 5 km)은 해의 대기 구름 그림자 강도 0이다: 분리 볼륨 readback을 그림자 표본기 없는 CPU 분리 볼륨과 그대로 견준다(이 run에 sky light가 없어 구름 조명은 그 강도를 읽지 않는다). 볼륨 대조는 같은 run의 합친 볼륨 readback도 CPU와 견주어 그 어긋난 texel(지평선 아래 voxel 끌어올림 갈래 경계 — GPU float·CPU double, 화면 아래 모서리 먼 slice: D3D12·GL ES·Vulkan 3, D3D11 1, 상한 8)은 따로 세고, 휘도 채널의 상대 허용은 CPU 합친 휘도로 잰다(몫의 오차는 공유 적분의 LUT 표본에서 와 합친 값에 비례 — 몫 자체로 재면 Rayleigh 한 채널이 2.1%로 2%를 넘었다). GPU 안 Mie + Rayleigh 휘도 = 합친 휘도도 모든 texel에서 본다.
+  - 시험: Renderer VolumetricCloud 34·SkyAtmosphere_ 16(분리 볼륨 — 합친 byte 같음, Mie + Rayleigh 휘도 = 합친 휘도, Mie 0이면 Rayleigh 투과율 = 합친 것, 오존이면 두 투과율 곱 < 합친 것)·SkyLight 17·RendererShaders_ 13 통과. 장면 CL 분리 run(형식 넷): 분리 볼륨 어긋남 0(Mie 최대 0.73 × 허용, Rayleigh 0.78 — 합친 볼륨도 어긋난 texel 몫 Mie 6·Rayleigh 8, D3D11 0), Mie + Rayleigh = 합친 휘도 어긋남 0, 추적 텍셀 2432(tAP ≥ 20 km 128) 어긋남 0·최대 0.34 × 허용. 기존 공중 원근 run 셋은 VC6a와 같은 값이다.
+
 **VC6b 세부.**
 - **CVar.** `render.volumetric_cloud.apply_fog_late`(1 — UE), `render.volumetric_cloud.apply_fog_on_all_pixel`(0 — UE).
 - **조건.** 장면에 height fog가 있고 view가 안개를 그리면(지금 height fog pass 조건과 같다) height fog를, 볼륨 안개 view면 볼륨 안개를, 지역 안개 볼륨 tile 목록이 있으면 LFV를 적용한다. 늦게 적용(합성) = CVar 1 ∧ VRT Mode 0 ∧ 반사·capture view 아님, 아니면 추적 안 적용이다.

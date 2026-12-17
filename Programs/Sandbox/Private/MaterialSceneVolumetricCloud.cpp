@@ -476,6 +476,13 @@ rocks::render::RenderLightDesc VolumetricCloudSceneSun(VolumetricCloudSceneMode 
         light.cloudShadowOnAtmosphereStrength = SceneClSkyLight1AtmosphereStrength;
     }
 
+    // 공중 원근 분리 run(44.5f절 VC6a2)은 대기 강도 0이다: 분리 AP 볼륨 readback을 구름 그림자
+    // 표본기 없는 CPU 분리 볼륨과 그대로 견준다(sky light가 없어 구름 조명은 이 강도를 읽지
+    // 않는다).
+    if (mode == VolumetricCloudSceneMode::CloudAerialSeparated) {
+        light.cloudShadowOnAtmosphereStrength = 0.0f;
+    }
+
     light.atmosphereSunLightIndex = static_cast<rocks::int32>(VolumetricCloudSceneSunIndex(mode));
     return light;
 }
@@ -497,7 +504,8 @@ bool VolumetricCloudSceneSkyAo(VolumetricCloudSceneMode mode) noexcept {
 bool VolumetricCloudSceneAerial(VolumetricCloudSceneMode mode) noexcept {
     return mode == VolumetricCloudSceneMode::CloudAerial ||
            mode == VolumetricCloudSceneMode::CloudAerialOff ||
-           mode == VolumetricCloudSceneMode::CloudAerialStart;
+           mode == VolumetricCloudSceneMode::CloudAerialStart ||
+           mode == VolumetricCloudSceneMode::CloudAerialSeparated;
 }
 
 bool VolumetricCloudSceneAerialDisabled(VolumetricCloudSceneMode mode) noexcept {

@@ -949,4 +949,88 @@ TEST(SkyAtmosphere_AerialPerspectiveSample) {
     CHECK(soft.x < sharp.x && soft.w > sharp.w);
 }
 
+// Mie·Rayleigh 분리 AP 볼륨(44.5f절 VC6a2 — UE SEPARATE_MIE_RAYLEIGH_SCATTERING): (1) 합친 볼륨은
+// 분리하지 않을 때와 byte 같다, (2) Mie만 + Rayleigh만 휘도 = 합친 휘도(상대 1e-9 — 산란 항을 나눌
+// 뿐), (3) 투과율은 각자 소멸 + 오존이라 Mie가 0이면 Rayleigh 투과율 = 합친 투과율이고 Mie 투과율은
+// 오존만 남는다(오존 0이면 1), (4) 오존이 있으면 두 투과율의 곱은 합친 투과율보다 작다(오존을
+// 양쪽에 넣는다).
+TEST(SkyAtmosphere_AerialPerspectiveSeparated) {
+    render::RenderSkyAtmosphereDesc atmosphere = UniformAtmosphere();
+    atmosphere.mieScattering = Vec3d(0.004, 0.004, 0.004);
+    atmosphere.mieExtinction = Vec3d(0.0044, 0.0044, 0.0044);
+    render::SkyAtmosphereLuts luts(TestAllocator());
+    REQUIRE(render::BuildSkyTransmittanceLut(atmosphere, luts.transmittance));
+    REQUIRE(render::BuildSkyMultiScatteringLut(atmosphere, luts.transmittance.View(),
+                                               luts.multiScattering));
+    const render::SkyAtmosphereViewData view = render::ComputeSkyAtmosphereViewData(
+        atmosphere, Vec3d(0.0, 0.0, 50000.0), Vec3d(1.0, 0.0, 0.0), 10.0);
+    render::RenderLightDesc sun;
+    sun.kind = render::RenderLightKind::Directional;
+    sun.direction = Vec3d(0.3, 0.0, 0.95).TryNormalize().Value();
+    sun.color = Vec3d(3.0, 3.0, 3.0);
+    render::SkyAtmosphereLight lights[render::RenderAtmosphereLightCount];
+    lights[0] = render::MakeSkyAtmosphereLight(&sun);
+    const Mat4d clipToTranslated = Mat4d::Identity();
+    Array<float> plain(TestAllocator());
+    Array<float> combined(TestAllocator());
+    Array<float> mie(TestAllocator());
+    Array<float> ray(TestAllocator());
+    REQUIRE(render::BuildSkyAerialPerspectiveVolume(atmosphere, view, lights, clipToTranslated,
+                                                    luts, plain));
+    REQUIRE(render::BuildSkyAerialPerspectiveVolume(atmosphere, view, lights, clipToTranslated,
+                                                    luts, combined, nullptr, &mie, &ray));
+    REQUIRE(plain.Size() == combined.Size() && mie.Size() == plain.Size() &&
+            ray.Size() == plain.Size());
+    bool same = true;
+    bool summed = true;
+    double brightest = 0.0;
+    for (usize index = 0; index < plain.Size(); ++index) {
+        same = same && plain[index] == combined[index];
+        if (index % render::SkyLutChannels != 3) {
+            const double total = static_cast<double>(mie[index]) + ray[index];
+            summed = summed && Near(total, combined[index], 1.0e-9 + 1.0e-6 * math::Abs(total));
+            brightest = math::Max(brightest, static_cast<double>(combined[index]));
+        }
+    }
+
+    CHECK(same && summed && brightest > 0.0);
+
+    // Mie 0·오존 0: Rayleigh 투과율 = 합친 투과율, Mie 투과율 1.
+    render::RenderSkyAtmosphereDesc rayleighOnly = UniformAtmosphere();
+    REQUIRE(render::BuildSkyTransmittanceLut(rayleighOnly, luts.transmittance));
+    REQUIRE(render::BuildSkyMultiScatteringLut(rayleighOnly, luts.transmittance.View(),
+                                               luts.multiScattering));
+    REQUIRE(render::BuildSkyAerialPerspectiveVolume(rayleighOnly, view, lights, clipToTranslated,
+                                                    luts, combined, nullptr, &mie, &ray));
+    bool rayMatches = true;
+    bool mieClear = true;
+    for (usize texel = 0; texel < combined.Size() / 4; ++texel) {
+        rayMatches = rayMatches && Near(ray[texel * 4 + 3], combined[texel * 4 + 3], 1.0e-6);
+        mieClear = mieClear && mie[texel * 4 + 3] == 1.0f && mie[texel * 4] == 0.0f;
+    }
+
+    CHECK(rayMatches && mieClear);
+
+    // 오존: 두 투과율 곱 < 합친 투과율(먼 slice의 가운데 texel).
+    render::RenderSkyAtmosphereDesc ozone = atmosphere;
+    ozone.absorptionExtinction = Vec3d(0.002, 0.002, 0.002);
+    ozone.absorptionDensity0LayerWidth = 1000.0f;
+    ozone.absorptionDensity0ConstantTerm = 1.0f;
+    ozone.absorptionDensity0LinearTerm = 0.0f;
+    ozone.absorptionDensity1ConstantTerm = 1.0f;
+    ozone.absorptionDensity1LinearTerm = 0.0f;
+    REQUIRE(render::BuildSkyTransmittanceLut(ozone, luts.transmittance));
+    REQUIRE(
+        render::BuildSkyMultiScatteringLut(ozone, luts.transmittance.View(), luts.multiScattering));
+    REQUIRE(render::BuildSkyAerialPerspectiveVolume(ozone, view, lights, clipToTranslated, luts,
+                                                    combined, nullptr, &mie, &ray));
+    const usize far = (static_cast<usize>(render::SkyAerialPerspectiveLutDepth - 1) *
+                           render::SkyAerialPerspectiveLutSize +
+                       render::SkyAerialPerspectiveLutSize / 2) *
+                          render::SkyAerialPerspectiveLutSize +
+                      render::SkyAerialPerspectiveLutSize / 2;
+    const double product = static_cast<double>(mie[far * 4 + 3]) * ray[far * 4 + 3];
+    CHECK(product < combined[far * 4 + 3] - 1.0e-4);
+}
+
 } // namespace sky_atmosphere_tests_file

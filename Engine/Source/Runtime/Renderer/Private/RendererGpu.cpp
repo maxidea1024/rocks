@@ -8040,6 +8040,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         const bool cloudDraws = drawMaterials && view.volumetricCloud;
         ConstantBlock* skyConstants = nullptr;
         GraphTexture skyAerialPerspective{};
+        // Mie·Rayleigh 분리 AP 볼륨(44.5f절 VC6a2 — 구름 추적만 읽는다)이다.
+        GraphTexture skyAerialPerspectiveSeparated{};
         GraphTexture skyDistantLight{};
         if (drawMaterials && (view.skyAtmosphere || translucentDraws || cloudDraws)) {
             auto skyBlock = SkyAtmosphereConstantBlock(buffers, viewIndex);
@@ -8096,9 +8098,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             skyCloudShadow.sampling = skySampling.Value();
-            auto viewLuts =
-                AddSkyAtmosphereViewLutPasses(graph, cache, *shaders_, skyAtmosphere_, skySceneLuts,
-                                              *skyCopy.Value(), skyCloudShadow);
+            // 구름 렌더 값의 공중 원근 Mie·Rayleigh 시작 거리 > 0이면 AP CS가 분리 볼륨도
+            // 쓴다(44.5f절 VC6a2 — Renderer가 SkyAtmosphere 상수 표지를 같이 켠다).
+            const bool separateMieRayleigh =
+                view.skyAtmosphereConstants.atmosphereSkyLuminanceFactor.w > 0.0f;
+            auto viewLuts = AddSkyAtmosphereViewLutPasses(graph, cache, *shaders_, skyAtmosphere_,
+                                                          skySceneLuts, *skyCopy.Value(),
+                                                          skyCloudShadow, separateMieRayleigh);
             if (!viewLuts) {
                 return Result<void>::Failure(viewLuts.Error());
             }
@@ -8109,7 +8115,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             skyDistantLight = skySceneLuts.distantSkyLight;
             output.skyViewLut = viewLuts.Value().skyView;
             output.skyAerialPerspectiveVolume = viewLuts.Value().aerialPerspective;
+            output.skyAerialPerspectiveSeparated = viewLuts.Value().aerialPerspectiveSeparated;
             skyAerialPerspective = viewLuts.Value().aerialPerspective;
+            skyAerialPerspectiveSeparated = viewLuts.Value().aerialPerspectiveSeparated;
             if (view.skyAtmosphereMainPass) {
                 SkyAtmospherePassInputs skyInputs;
                 skyInputs.sceneColor = output.sceneColor;
@@ -8654,6 +8662,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 traceInputs.lightData = lightGridOutput.lightDataView;
                 traceInputs.shadowAtlas = sampledAtlas;
                 traceInputs.aerialPerspective = skyAerialPerspective;
+                // 대기가 없으면 분리 볼륨 자리도 빈 볼륨이다(셰이더가 읽지 않는다).
+                traceInputs.aerialPerspectiveSeparated = skyAerialPerspectiveSeparated.IsNull()
+                                                             ? skyAerialPerspective
+                                                             : skyAerialPerspectiveSeparated;
                 if (auto sampled = sampledCloudShadowMaps(traceInputs.cloudShadowMaps); !sampled) {
                     return sampled;
                 }
