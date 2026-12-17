@@ -4,7 +4,7 @@
 #include "Shell/ProjectRebuildWindow.h"
 #include "Shell/ProjectsWindow.h"
 #include "Shell/ShellAssetEditing.h"
-#include "Shell/ShellAssetWindows.h"
+#include "Shell/ShellAssetEditors.h"
 #include "Shell/ShellAssetKinds.h"
 #include "Shell/ShellAssetSource.h"
 #include "Shell/ShellAssets.h"
@@ -570,11 +570,12 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                        .modules = args.modules,
                                        .sourceCode = &sourceCode,
                                        .messageLogs = &messageLogs});
-    // 일반 에셋 창이다(33장 STD150 — 여는 함수가 없는 종류의 대체 여는 쪽). 에셋 편집 세션 뒤에
-    // 만들어 먼저 부순다. 창 집합에는 주 창을 만든 뒤 붙고 집합보다 먼저 뗀다.
-    ShellAssetWindows assetWindows(allocator, assetEditing, extensions, shellCommands.Generic(),
-                                   shellCommands.AssetEditor(), commands.Bindings(), shaper.Value(),
-                                   &assetBrowsing, headless);
+    // 에셋 편집기 host다(33장 STD150·MaterialEditor 5.7절 — 여는 함수가 없는 종류의 대체 여는 쪽,
+    // 등록 편집기 또는 기본 공장). 에셋 편집 세션 뒤에 만들어 먼저 부순다. 창 집합에는 주 창을 만든
+    // 뒤 붙고 집합보다 먼저 뗀다.
+    ShellAssetEditors assetEditors(allocator, assetEditing, extensions, menus, makeLabel,
+                                   shellCommands.Generic(), shellCommands.AssetEditor(),
+                                   commands.Bindings(), shaper.Value(), &assetBrowsing, headless);
     // 주 독 영역의 배치 저장·복원이다(Docs/Design/RocksStrata 20.4절). 사람 없는 실행은 사용자
     // 파일을 쓰지 않는다(STD36).
     ShellLayout layout(allocator, *content.Value().area);
@@ -753,6 +754,14 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::WindowFailed);
     }
 
+    // 에셋 편집기 공통 메뉴다(MaterialEditor 5.7절 세부 5 — Window·Tools·Help가 주 창 메뉴를
+    // 부모로 둔다).
+    if (auto registered = assetEditors.RegisterMenus(); !registered) {
+        Log::Error(LogEditorFramework, "The asset editor menus could not be registered ({Error})",
+                   ErrorCodeName(registered.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
     if (auto registered = sparksCommands.Register(); !registered) {
         Log::Error(LogEditorFramework,
                    "The Compile Sparks Scripts menu entries could not be registered ({Error})",
@@ -849,7 +858,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         ShellAutosave* autosave;
         AutosaveRestoreWindow* restore;
         ShellStartupLevel* startup;
-        ShellAssetWindows* assetWindows;
+        ShellAssetEditors* assetEditors;
         ui::UiWindowSet* windows;
         ShellSparksDictionary* sparks;
         ShellSparksSave* sparksSave;
@@ -868,7 +877,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                               .autosave = autosave.Get(),
                               .restore = &restoreWindow,
                               .startup = &startupLevel,
-                              .assetWindows = &assetWindows,
+                              .assetEditors = &assetEditors,
                               .windows = &windows,
                               .sparks = &sparksDictionary,
                               .sparksSave = &sparksSave,
@@ -909,7 +918,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
         frame->tryout->Tick();
         frame->progress->SyncWindow();
-        frame->assetWindows->Tick();
+        frame->assetEditors->Tick();
         if (frame->rebuild != nullptr) {
             frame->rebuild->Tick();
         }
@@ -1109,7 +1118,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 에셋 편집 세션이 시작되지 않았으면 일반 에셋 창은 없다(대체 여는 쪽 없음 — 원인은 앞 Error).
     if (assetEditing.IsStarted()) {
         if (auto attached =
-                assetWindows.Attach(windows, *primary.Value(), content.Value().root, kinds);
+                assetEditors.Attach(windows, *primary.Value(), content.Value().root, kinds);
             !attached) {
             Log::Error(LogEditorFramework,
                        "The asset windows could not be attached ({Error}); assets without an "
@@ -1119,7 +1128,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     }
 
     ROCKS_ON_SCOPE_EXIT {
-        assetWindows.Detach();
+        assetEditors.Detach();
     };
     // 주 창 입력은 자동 저장의 조작이다(32장 세부 4 — 소비하지 않는다). 다른 전처리기가 소비하기
     // 전에 모든 입력을 보도록 Overlay 구간이다(UiToolkit 48.4절). 주 창 Application이 자동 저장보다
@@ -1324,7 +1333,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
             args.logs, menuBar, menus, extensions, assets, levels, commands, shortcuts,
             notifications, fileNotices, progress, elementTree, recent, projectSwitch,
             projectsWindow, args.settings, autosave.Get(), args.selfTestType, scratchProject,
-            shaper.Value(), kinds, assetEditing.IsStarted() ? &assetWindows : nullptr, drawers,
+            shaper.Value(), kinds, assetEditing.IsStarted() ? &assetEditors : nullptr, drawers,
             toolBar, statusToolBar, exits, assetEditing.IsStarted() ? &saveContent : nullptr,
             sparksDictionary, tryout, assetSource, *args.modules);
     }

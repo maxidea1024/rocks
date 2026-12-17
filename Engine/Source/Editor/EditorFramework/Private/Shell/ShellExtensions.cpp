@@ -7,7 +7,7 @@ namespace rocks::editor {
 
 ShellExtensions::ShellExtensions(Allocator& allocator) noexcept
     : allocator_(allocator), entries_(allocator), pages_(allocator), galleryListeners_(allocator),
-      preSaveHooks_(allocator), preSaves_(allocator) {
+      editors_(allocator), preSaveHooks_(allocator), preSaves_(allocator) {
 }
 
 ShellExtensions::~ShellExtensions() noexcept {
@@ -15,12 +15,14 @@ ShellExtensions::~ShellExtensions() noexcept {
     const uint32 factories = (detailsHandle_ != 0 ? 1u : 0u) + (pickerHandle_ != 0 ? 1u : 0u) +
                              (pathPickerHandle_ != 0 ? 1u : 0u) +
                              (referenceViewerHandle_ != 0 ? 1u : 0u);
-    if (!entries_.IsEmpty() || !pages_.IsEmpty() || factories != 0 || !preSaves_.IsEmpty()) {
+    if (!entries_.IsEmpty() || !pages_.IsEmpty() || factories != 0 || !preSaves_.IsEmpty() ||
+        !editors_.IsEmpty()) {
         Log::Error(LogEditorFramework,
                    "The shell extension registry is destroyed with {Count} panel extension(s), "
                    "{Pages} gallery page(s), {Factories} asset details, picker, path picker or "
-                   "reference viewer factories and {PreSaves} pre-save hook(s) still registered",
-                   entries_.Size(), pages_.Size(), factories, preSaves_.Size());
+                   "reference viewer factories, {Editors} asset editor(s) and {PreSaves} pre-save "
+                   "hook(s) still registered",
+                   entries_.Size(), pages_.Size(), factories, editors_.Size(), preSaves_.Size());
     }
 
     // 남은 hook 등록을 표보다 먼저 놓는다(표 소멸자는 남은 등록을 Fatal로 막는다). 원소마다
@@ -583,6 +585,10 @@ Result<void> ShellExtensions::ShowReferences(Span<const AssetId> assets) noexcep
 }
 
 void ShellExtensions::Release(uint64 handle) noexcept {
+    if (handle != 0 && ReleaseEditor(handle)) {
+        return;
+    }
+
     for (usize at = 0; handle != 0 && at < preSaves_.Size(); ++at) {
         if (preSaves_[at].handle == handle) {
             // 표 등록(토큰)을 먼저 놓고 lease를 놓는다(원소 소멸도 선언 역순이라 같은 순서다).
