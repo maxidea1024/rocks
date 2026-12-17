@@ -94,7 +94,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 다섯(40.5g절 LS1b)·광선 축 TAA CS(40.5h절 LS1c)가 더해졌다.
     // 볼륨 머티리얼 voxel화 VS·PS(40.5i절 VF5)가 더해졌다. 볼륨 구름 추적(머티리얼)·1/2 깊이·합성
     // PS(44.5b절 VC2)가 더해졌다. 볼륨 구름 재구성 PS(44.5c절 VC3)가 더해졌다.
-    REQUIRE(types.Size() == 132);
+    REQUIRE(types.Size() == 133);
     // StaticMesh·SkinnedMesh(38.5a절 RS12a)·SkinnedMeshMorph(38.5c절 RS12c)다.
     REQUIRE(inputs.Size() == 3);
 
@@ -394,8 +394,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 없다)다.
         constexpr usize VolumetricFogVoxelizeTypeCount = 1;
         // 볼륨 구름 1/2 깊이·합성 PS 둘(44.5b절 VC2 — 추적 PS는 머티리얼 타입), 재구성 PS(44.5c절
-        // VC3)와 그림자 맵 CS 둘(44.5d절 VC4 — 그림자 추적 PS는 머티리얼 타입)이다.
-        constexpr usize VolumetricCloudTypeCount = 5;
+        // VC3)와 그림자 맵 CS 둘(44.5d절 VC4 — 그림자 추적 PS는 머티리얼 타입), sky AO 원뿔 필터
+        // CS(44.5e절 VC5b)다.
+        constexpr usize VolumetricCloudTypeCount = 6;
         REQUIRE(combinations.Size() ==
                 EngineMeshTypeCount * MeshVertexInputCount + MorphGatherTypeCount +
                     VolumetricFogTypeCount + SimpleElementTypeCount + ShadowCacheCopyTypeCount +

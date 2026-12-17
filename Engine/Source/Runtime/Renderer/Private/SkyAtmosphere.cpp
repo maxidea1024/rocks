@@ -217,22 +217,38 @@ struct SkyIntegration {
     bool cloudShadowLocal = false;
 };
 
+// 표본 한 점(행성 중심 기준 km)의 구름 표본 translated 위치(cm)다. local 위치는 기준 축을 거꾸로
+// 돌려 world로 바꾼다(두 광원·sky AO 모두). input.cloudShadowView가 있어야 한다.
+Vec3d SkyCloudTranslated(const SkyIntegration& input, const Vec3d& point) noexcept {
+    const SkyAtmosphereViewData& view = *input.cloudShadowView;
+    const Vec3d world = input.cloudShadowLocal
+                            ? view.referential[0] * point.x + view.referential[1] * point.y +
+                                  view.referential[2] * point.z
+                            : point;
+    return view.planetCenterTranslated + world * (1.0 / SkyKilometersPerCentimeter);
+}
+
 // 표본 한 점(행성 중심 기준 km)에서 대기 광원 light의 행성 그림자 항에 곱할 구름 그림자다(44.5d절
-// VC4b5 — 셰이더 SkyCloudShadow). local 위치는 기준 축을 거꾸로 돌려 world로 바꾼다(두 광원 모두).
+// VC4b5 — 셰이더 SkyCloudShadow).
 double SkyCloudShadow(const SkyIntegration& input, uint32 light, const Vec3d& point) noexcept {
     if (input.cloudShadow == nullptr || input.cloudShadow->function == nullptr ||
         input.cloudShadowView == nullptr) {
         return 1.0;
     }
 
-    const SkyAtmosphereViewData& view = *input.cloudShadowView;
-    const Vec3d world = input.cloudShadowLocal
-                            ? view.referential[0] * point.x + view.referential[1] * point.y +
-                                  view.referential[2] * point.z
-                            : point;
-    const Vec3d translated =
-        view.planetCenterTranslated + world * (1.0 / SkyKilometersPerCentimeter);
-    return input.cloudShadow->function(light, translated, input.cloudShadow->context);
+    return input.cloudShadow->function(light, SkyCloudTranslated(input, point),
+                                       input.cloudShadow->context);
+}
+
+// 표본 한 점(행성 중심 기준 km)에서 대기 광원 0의 다중 산란 항에 곱할 구름 sky AO다(44.5e절 VC5b —
+// 셰이더 SkyCloudSkyAo, 표본 위치는 구름 그림자와 같다).
+double SkyCloudSkyAo(const SkyIntegration& input, const Vec3d& point) noexcept {
+    if (input.cloudShadow == nullptr || input.cloudShadow->skyAo == nullptr ||
+        input.cloudShadowView == nullptr) {
+        return 1.0;
+    }
+
+    return input.cloudShadow->skyAo(SkyCloudTranslated(input, point), input.cloudShadow->context);
 }
 
 struct SkyIntegrationResult {
@@ -244,11 +260,13 @@ struct SkyIntegrationResult {
 
 // 표본 한 점에서 광원 하나의 source 항이다(UE :776 — transmittance·위상·다중 산란·행성 그림자).
 // cloudShadow는 행성 그림자 항에만 곱한다(44.5d절 VC4b5 — 다중 산란은 곱하지 않는다).
+// multiScatteringOcclusion은 다중 산란 항에 곱한다(44.5e절 VC5b — 광원 0의 구름 sky AO, 광원 1은
+// 1).
 Vec3d SkyLightSampleSource(const RenderSkyAtmosphereDesc& atmosphere, const SkyIntegration& input,
                            const SkyMediumSample& medium, const Vec3d& point, double height,
                            const Vec3d& up, const Vec3d& lightDirection,
                            const Vec3d& lightIlluminance, double miePhase, double rayleighPhase,
-                           double cloudShadow) noexcept {
+                           double cloudShadow, double multiScatteringOcclusion) noexcept {
     const double lightZenithCos = Dot(lightDirection, up);
     Vec3d transmittanceToLight;
     if (!input.transmittance.IsEmpty()) {
@@ -267,7 +285,8 @@ Vec3d SkyLightSampleSource(const RenderSkyAtmosphereDesc& atmosphere, const SkyI
     Vec3d multiScattered;
     if (!input.multiScattering.IsEmpty()) {
         multiScattered =
-            SampleMultiScattering(atmosphere, input.multiScattering, point, lightZenithCos);
+            SampleMultiScattering(atmosphere, input.multiScattering, point, lightZenithCos) *
+            multiScatteringOcclusion;
     }
 
     const double planetT = RaySphereIntersectNearest(
@@ -363,14 +382,15 @@ SkyIntegrationResult Integrate(const RenderSkyAtmosphereDesc& atmosphere, const 
         const Vec3d sampleTransmittance = Exp(-sampleOpticalDepth);
         opticalDepth = opticalDepth + sampleOpticalDepth;
         const Vec3d up = point / height;
-        Vec3d source = SkyLightSampleSource(atmosphere, input, medium, point, height, up,
-                                            input.lightDirection, input.lightIlluminance, miePhase,
-                                            rayleighPhase, SkyCloudShadow(input, 0, point));
+        Vec3d source =
+            SkyLightSampleSource(atmosphere, input, medium, point, height, up, input.lightDirection,
+                                 input.lightIlluminance, miePhase, rayleighPhase,
+                                 SkyCloudShadow(input, 0, point), SkyCloudSkyAo(input, point));
         if (input.useLight1) {
             source = source + SkyLightSampleSource(atmosphere, input, medium, point, height, up,
                                                    input.light1Direction, input.light1Illuminance,
                                                    miePhase1, rayleighPhase1,
-                                                   SkyCloudShadow(input, 1, point));
+                                                   SkyCloudShadow(input, 1, point), 1.0);
         }
 
         const Vec3d safeExtinction = MaxScalar(medium.extinction, SkyMinExtinction);

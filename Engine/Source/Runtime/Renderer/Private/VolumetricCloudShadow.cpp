@@ -263,8 +263,23 @@ uint32 CloudShadowVertexPasses(const VolumetricCloudSettings& settings) noexcept
            (settings.cloudShadowOnSingleLayerWater ? CloudShadowVertexWater : 0u);
 }
 
+CloudSkyAoSamplingConstants ComputeCloudSkyAoSamplingConstants(const VolumetricCloudShadowMap* map,
+                                                               const Vec3d& viewCameraCm) noexcept {
+    CloudSkyAoSamplingConstants constants;
+    if (map == nullptr) {
+        constants.cloudSkyAoTranslatedToClip = ToShaderMatrix(Mat4d::Identity());
+        constants.cloudSkyAoSampling = ShadowFloat4(1.0, 0.0, 0.0, 0.0);
+        return constants;
+    }
+
+    constants.cloudSkyAoTranslatedToClip =
+        ToShaderMatrix(VolumetricCloudShadowTranslatedToClip(*map, viewCameraCm));
+    constants.cloudSkyAoSampling = ShadowFloat4(map->farDepthKm, 1.0, 0.0, 0.0);
+    return constants;
+}
+
 void PackCloudShadowSamplingBuffer(
-    const CloudShadowSamplingConstants& constants,
+    const CloudShadowSamplingConstants& constants, const CloudSkyAoSamplingConstants& skyAo,
     shader::ShaderFloat4 (&out)[CloudShadowSamplingBufferFloat4Count]) noexcept {
     static_assert(CloudShadowSamplingBufferSampling ==
                       VolumetricCloudShadowMaxLights * CloudShadowSamplingBufferMatrixRows,
@@ -272,7 +287,12 @@ void PackCloudShadowSamplingBuffer(
     static_assert(CloudShadowSamplingBufferLights ==
                       CloudShadowSamplingBufferSampling + VolumetricCloudShadowMaxLights,
                   "the lights row follows the sampling rows");
-    static_assert(sizeof(CloudShadowSamplingConstants) ==
+    static_assert(CloudShadowSamplingBufferSkyAoMatrix == CloudShadowSamplingBufferLights + 1,
+                  "the sky AO matrix rows follow the lights row");
+    static_assert(CloudShadowSamplingBufferSkyAoSampling ==
+                      CloudShadowSamplingBufferSkyAoMatrix + CloudShadowSamplingBufferMatrixRows,
+                  "the sky AO sampling row follows its matrix rows");
+    static_assert(sizeof(CloudShadowSamplingConstants) + sizeof(CloudSkyAoSamplingConstants) ==
                       CloudShadowSamplingBufferFloat4Count * sizeof(shader::ShaderFloat4),
                   "the buffer holds every constant");
     const shader::ShaderFloat4x4* matrices[VolumetricCloudShadowMaxLights] = {
@@ -291,6 +311,16 @@ void PackCloudShadowSamplingBuffer(
     out[CloudShadowSamplingBufferSampling] = constants.cloudShadowSampling0;
     out[CloudShadowSamplingBufferSampling + 1] = constants.cloudShadowSampling1;
     out[CloudShadowSamplingBufferLights] = constants.cloudShadowLights;
+    for (uint32 row = 0; row < CloudShadowSamplingBufferMatrixRows; ++row) {
+        const float (&values)[4] = skyAo.cloudSkyAoTranslatedToClip.m[row];
+        shader::ShaderFloat4& target = out[CloudShadowSamplingBufferSkyAoMatrix + row];
+        target.x = values[0];
+        target.y = values[1];
+        target.z = values[2];
+        target.w = values[3];
+    }
+
+    out[CloudShadowSamplingBufferSkyAoSampling] = skyAo.cloudSkyAoSampling;
 }
 
 VolumetricCloudShadowTexel
@@ -609,6 +639,21 @@ FilterVolumetricCloudSkyAoTexel(Span<const VolumetricCloudShadowTexel> texels, c
                                  ? -platform::PlatformMath::Log(transmittanceSum / Count)
                                  : VolumetricCloudSkyAoOpaqueOpticalDepth;
     return result;
+}
+
+VolumetricCloudSkyAoFilterConstants ComputeVolumetricCloudSkyAoFilterConstants(
+    const VolumetricCloudLayer& layer, const RenderSkyLightDesc& sky, uint32 resolution) noexcept {
+    // FilterVolumetricCloudSkyAoTexel의 오프셋 ÷ texel 세계 크기 ÷ 해상도를 한 곱으로 접는다.
+    const double size = static_cast<double>(math::Max(resolution, 1u));
+    const double texelWorldSize = static_cast<double>(sky.cloudAmbientOcclusionExtentKm) *
+                                  ShadowKilometersToCentimeters / size;
+    const double startHeightCm =
+        (layer.bottomRadiusKm - layer.planetRadiusKm) * ShadowKilometersToCentimeters;
+    VolumetricCloudSkyAoFilterConstants constants;
+    constants.skyAoFilter =
+        ShadowFloat4(size, 1.0 / (texelWorldSize * size), startHeightCm,
+                     static_cast<double>(sky.cloudAmbientOcclusionApertureScale));
+    return constants;
 }
 
 double SampleVolumetricCloudShadow(Span<const VolumetricCloudShadowTexel> texels,

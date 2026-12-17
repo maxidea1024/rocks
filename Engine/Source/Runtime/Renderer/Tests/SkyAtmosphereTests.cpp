@@ -123,6 +123,14 @@ double WorldFieldCloudShadow(uint32, const Vec3d& translatedCm, const void*) noe
     return math::Clamp(0.55 + 0.45 * translatedCm.x / CloudFieldWidthCm, CloudFieldMin, 1.0);
 }
 
+// 문맥(double)의 상수 sky AO다(44.5e절 VC5b).
+double ConstantCloudSkyAo(const Vec3d&, const void* context) noexcept {
+    return *static_cast<const double*>(context);
+}
+
+// sky AO 선형성 허용(상대 — LUT는 float로 담긴다)이다.
+constexpr double CloudSkyAoLinearTolerance = 1.0e-5;
+
 // 고도 CloudFieldElevationDegrees·경도 longitude(°)의 world 시선이다.
 Vec3d CloudFieldDirection(double longitudeDegrees) noexcept {
     const double elevation = math::DegreesToRadians(CloudFieldElevationDegrees);
@@ -623,6 +631,122 @@ TEST(SkyAtmosphere_CloudShadowSamplerScalesSingleScattering) {
 
     CHECK(apSame);
     CHECK(apDarker);
+}
+
+// 시험: 구름 sky AO 표본(44.5e절 VC5b — UE SAMPLE_CLOUD_SKYAO)은 대기 광원 0의 다중 산란 항에만
+// 곱한다. sky AO 1은 null과 byte 같고, sky AO 0은 휘도를 줄이되 0보다 크며(단일 산란이 남는다),
+// 휘도는 sky AO에 선형이다(0.5가 0과 1의 평균). 구름 그림자 0과 sky AO 0을 함께 쓰면 광원 0의 두
+// 항이 모두 지워져 휘도가 0이다. 광원 1만 있으면 sky AO는 결과를 바꾸지 않는다. AP 볼륨도 1은 같고
+// 0은 어둡다.
+TEST(SkyAtmosphere_CloudSkyAoScalesLightZeroMultiScattering) {
+    const render::RenderSkyAtmosphereDesc earth = EarthAtmosphere();
+    render::SkyAtmosphereLuts luts(TestAllocator());
+    REQUIRE(render::BuildSkyTransmittanceLut(earth, luts.transmittance).IsOk());
+    REQUIRE(
+        render::BuildSkyMultiScatteringLut(earth, luts.transmittance.View(), luts.multiScattering)
+            .IsOk());
+    render::RenderLightDesc sunDesc = Sun(10.0, 0);
+    sunDesc.direction = Vec3d(0.0, 0.6, 0.8);
+    const render::SkyAtmosphereLight sun = render::MakeSkyAtmosphereLight(&sunDesc);
+    render::RenderLightDesc moonDesc = Sun(10.0, 1);
+    moonDesc.direction = sunDesc.direction;
+    const render::SkyAtmosphereLight moon = render::MakeSkyAtmosphereLight(&moonDesc);
+    const render::SkyAtmosphereLight absent{};
+    const render::SkyAtmosphereViewData view = render::ComputeSkyAtmosphereViewData(
+        earth, Vec3d(0.0, 0.0, 20000.0), Vec3d(0.6, 0.8, 0.0), 10.0);
+    const double one = 1.0;
+    const double half = 0.5;
+    const double zero = 0.0;
+    const render::SkyCloudShadowSampler unitAo{nullptr, &one, &ConstantCloudSkyAo};
+    const render::SkyCloudShadowSampler halfAo{nullptr, &half, &ConstantCloudSkyAo};
+    const render::SkyCloudShadowSampler darkAo{nullptr, &zero, &ConstantCloudSkyAo};
+    const render::SkyCloudShadowSampler darkBoth{&ConstantCloudShadow, &zero, &ConstantCloudSkyAo};
+    Array<float> plain(TestAllocator());
+    Array<float> unitLut(TestAllocator());
+    Array<float> halfLut(TestAllocator());
+    Array<float> darkLut(TestAllocator());
+    Array<float> bothLut(TestAllocator());
+    REQUIRE(SkyViewOf(earth, view, sun, absent, luts, plain));
+    REQUIRE(SkyViewOf(earth, view, sun, absent, luts, unitLut, &unitAo));
+    REQUIRE(SkyViewOf(earth, view, sun, absent, luts, halfLut, &halfAo));
+    REQUIRE(SkyViewOf(earth, view, sun, absent, luts, darkLut, &darkAo));
+    REQUIRE(SkyViewOf(earth, view, sun, absent, luts, bothLut, &darkBoth));
+    REQUIRE(unitLut.Size() == plain.Size() && halfLut.Size() == plain.Size() &&
+            darkLut.Size() == plain.Size() && bothLut.Size() == plain.Size());
+    bool same = true;
+    bool darker = true;
+    bool linear = true;
+    bool bothZero = true;
+    double darkMax = 0.0;
+    double plainMax = 0.0;
+    for (usize texel = 0; texel < plain.Size() / render::SkyLutChannels; ++texel) {
+        const usize base = texel * render::SkyLutChannels;
+        for (usize channel = 0; channel < render::SkyLutChannels; ++channel) {
+            same = same && unitLut[base + channel] == plain[base + channel];
+        }
+
+        for (usize channel = 0; channel < 3; ++channel) {
+            const double full = plain[base + channel];
+            const double none = darkLut[base + channel];
+            darker = darker && none <= full;
+            linear = linear && Near(halfLut[base + channel], 0.5 * (full + none),
+                                    CloudSkyAoLinearTolerance * full + 1.0e-12);
+            bothZero = bothZero && bothLut[base + channel] == 0.0f;
+            darkMax = math::Max(darkMax, none);
+            plainMax = math::Max(plainMax, full);
+        }
+    }
+
+    CHECK(same);
+    CHECK(darker);
+    CHECK(linear);
+    CHECK(bothZero);
+    CHECK(darkMax > 0.0 && darkMax < plainMax);
+
+    // 광원 1만: sky AO 0도 결과가 byte 같다.
+    Array<float> moonPlain(TestAllocator());
+    Array<float> moonDark(TestAllocator());
+    REQUIRE(SkyViewOf(earth, view, absent, moon, luts, moonPlain));
+    REQUIRE(SkyViewOf(earth, view, absent, moon, luts, moonDark, &darkAo));
+    REQUIRE(moonPlain.Size() == moonDark.Size());
+    bool moonSame = true;
+    bool moonLit = false;
+    for (usize index = 0; index < moonPlain.Size(); ++index) {
+        moonSame = moonSame && moonPlain[index] == moonDark[index];
+        moonLit = moonLit || moonPlain[index] > 0.0f;
+    }
+
+    CHECK(moonSame);
+    CHECK(moonLit);
+
+    const Mat4d clipToTranslatedWorld =
+        Mat4d::FromRows(Vec4d(1.0, 0.0, 0.0, 0.0), Vec4d(0.0, 1.0, 0.0, 0.0),
+                        Vec4d(0.0, 0.0, 0.0, 1.0), Vec4d(0.0, 0.0, 1.0, 0.0));
+    const render::SkyAtmosphereLight pair[render::RenderAtmosphereLightCount] = {sun, absent};
+    Array<float> plainAp(TestAllocator());
+    Array<float> unitAp(TestAllocator());
+    Array<float> darkAp(TestAllocator());
+    REQUIRE(render::BuildSkyAerialPerspectiveVolume(earth, view, pair, clipToTranslatedWorld, luts,
+                                                    plainAp)
+                .IsOk());
+    REQUIRE(render::BuildSkyAerialPerspectiveVolume(earth, view, pair, clipToTranslatedWorld, luts,
+                                                    unitAp, &unitAo)
+                .IsOk());
+    REQUIRE(render::BuildSkyAerialPerspectiveVolume(earth, view, pair, clipToTranslatedWorld, luts,
+                                                    darkAp, &darkAo)
+                .IsOk());
+    bool apSame = unitAp.Size() == plainAp.Size() && darkAp.Size() == plainAp.Size();
+    bool apDarker = apSame;
+    bool apStrictlyDarker = false;
+    for (usize index = 0; apSame && index < plainAp.Size(); ++index) {
+        apSame = unitAp[index] == plainAp[index];
+        apDarker = apDarker && darkAp[index] <= plainAp[index];
+        apStrictlyDarker = apStrictlyDarker || darkAp[index] < plainAp[index];
+    }
+
+    CHECK(apSame);
+    CHECK(apDarker);
+    CHECK(apStrictlyDarker);
 }
 
 // 시험: sky view LUT의 구름 그림자는 world에 고정된다(44.5d절 VC4b5 — 기준 축 local 표본 위치를

@@ -6350,6 +6350,8 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     desc.volumetricCloud.shadowMapTemporalNewFrameWeight = VolumetricCloudSceneShadowWeight(mode);
     // 맵을 만들지 않는 run 하나는 CVar render.volumetric_cloud.shadow_map을 끈다(44.5d절).
     desc.volumetricCloud.shadowMap = mode != VolumetricCloudSceneMode::CloudShadowDisabled;
+    // sky AO run 하나는 CVar render.volumetric_cloud.sky_ao를 끈다(44.5e절 VC5b).
+    desc.volumetricCloud.skyAo = mode != VolumetricCloudSceneMode::CloudSkyAoDisabled;
     // 불투명 그림자를 끄는 run은 CVar
     // render.volumetric_cloud.shadow.sample_atmospheric_light_shadowmap을 끈다(44.5d절 VC4b2).
     desc.volumetricCloud.sampleAtmosphericLightShadowmap =
@@ -6489,7 +6491,7 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     render::SceneChangeList cloudChanges;
     if (skyCapture) {
         packet.changes.skyLightChanged = true;
-        packet.changes.skyLight = VolumetricCloudSceneSkyLight();
+        packet.changes.skyLight = VolumetricCloudSceneSkyLight(mode);
         cloudChanges.volumetricCloudChanged = packet.changes.volumetricCloudChanged;
         cloudChanges.volumetricCloud = packet.changes.volumetricCloud;
         packet.changes.volumetricCloudChanged = false;
@@ -6677,6 +6679,26 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
                 ReadExported(device, handles, shadow.map, mapBytes, out.shadowMap);
             Check(shadowRead, "scene CS cloud shadow maps read back");
             out.shadowPresent = shadowRead;
+        }
+
+        // 구름 sky AO 맵(44.5e절 VC5b): 칸 VolumetricCloudSkyAoSlot의 추적·최종 맵이다.
+        const render::RendererGpu::VolumetricCloudShadowHandles skyAo =
+            gpu.LatestVolumetricCloudShadow(VolumetricCloudSceneId, view.id,
+                                            render::VolumetricCloudSkyAoSlot);
+        out.skyAoPresent = !skyAo.traced.IsNull() && !skyAo.map.IsNull();
+        if (out.skyAoPresent) {
+            out.skyAoTracedSize = skyAo.tracedSize;
+            out.skyAoMapSize = skyAo.mapSize;
+            out.skyAoSpace = skyAo.space;
+            const bool skyAoRead =
+                ReadExported(device, handles, skyAo.traced,
+                             static_cast<usize>(skyAo.tracedSize.x) * skyAo.tracedSize.y * 8,
+                             out.skyAoTraced) &&
+                ReadExported(device, handles, skyAo.map,
+                             static_cast<usize>(skyAo.mapSize.x) * skyAo.mapSize.y * 8,
+                             out.skyAoMap);
+            Check(skyAoRead, "scene CS cloud sky AO maps read back");
+            out.skyAoPresent = skyAoRead;
         }
     }
 
@@ -15774,6 +15796,20 @@ ROCKS_NOINLINE void RunVolumetricCloudScenes(graphics::Device& device, Allocator
     }
 
     CheckVolumetricCloudSkyScene(skyRuns, allocator, &Check);
+    // 장면 CS sky AO(44.5e절 VC5b): 세기 1·세기 0·컴포넌트 끔·CVar 끔이다.
+    VolumetricCloudSceneReadback skyAoRuns[] = {
+        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
+        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator)};
+    const VolumetricCloudSceneMode skyAoModes[] = {
+        VolumetricCloudSceneMode::CloudSkyAo, VolumetricCloudSceneMode::CloudSkyAoNoStrength,
+        VolumetricCloudSceneMode::CloudSkyAoOff, VolumetricCloudSceneMode::CloudSkyAoDisabled};
+    static_assert(sizeof(skyAoModes) / sizeof(skyAoModes[0]) == VolumetricCloudSkyAoSceneRunCount);
+    for (uint32 index = 0; index < VolumetricCloudSkyAoSceneRunCount; ++index) {
+        RunVolumetricCloudScene(device, allocator, handles, engineShaders, projectShaders, slots,
+                                content, cube, skyAoModes[index], removals, skyAoRuns[index]);
+    }
+
+    CheckVolumetricCloudSkyAoScene(skyAoRuns, allocator, &Check);
 }
 
 UniquePtr<ShadingModelSceneReadback> NewSceneReadback(Allocator& allocator) noexcept {
