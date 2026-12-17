@@ -35,7 +35,8 @@ ME1(4.1절)을 하위 단계 넷으로 나눈다. 단계마다 리뷰어 하나�
 |---|---|---|
 | ME1a | 기반: DockManager 탭 줄 숨김(5.3절), 저장 전 hook 표(5.4절), 그래프 세션 닫기와 셸 소유(5.5·5.6절), 일반 에셋 만들기(5.8절 끝) | 각 기반의 시험(5.10절 ME1a) |
 | ME1b | 공개 에셋 편집기 host(5.7절): `RegisterAssetEditor`, 창 틀(메뉴 막대·툴바·내용·상태 표시줄), 창마다 서랍, Window 메뉴 탭 목록, 배치 저장, 일반 에셋 창을 기본 공장으로 옮김. 하위 단계 ME1b1–ME1b3(5.7절 끝). 스펙 먼저: Strata 20장 20.10절 10, 33장 STD150·33.10절 4·6(일반 창이 host로 옮겨감, 메뉴·툴바 생김), 25장(AssetEditor 메뉴 이름), 26장(Find in Asset Browser 명령). UI 툴킷 요청(5.9절) | 일반 에셋 창이 새 host로 열리고 메뉴·툴바·상태 표시줄이 보임(캡처 직접 확인), 셸 시험 통과 |
-| ME1c | `EditorMaterial` 모듈(5.8절): 종류·편집기·저장 전 hook 등록, 탭 셋, 툴바, Graph·Details·Viewport 글, 열기 실패, self-test 대상 옮김(5.10절) | 머티리얼을 두 번 누르거나 Edit로 열면 머티리얼 창이 열림, 그래프 편집·undo 하나·Save |
+| ME1c1 | `EditorMaterial` 모듈 뼈대(5.8절 ME1c 세부): `MutableRegistry()`, 셸 표 Material 줄 빼기·TerrainLayerInfo 줄, 종류·편집기·저장 전 hook 등록, 탭 셋·기본 배치, Graph·Details·Viewport 글, self-test 대상 옮김 | 머티리얼을 두 번 누르거나 Edit로 열면 머티리얼 창이 열림, 그래프 편집·undo 하나·Save |
+| ME1c2 | 명령 셋·Home, 툴바 묶음, 아이콘, 노드 색, 결과 노드 Warning, Viewport Info, 열기 실패 | EditorTests `MaterialEditor_*` 나머지, 캡처 |
 | ME1d | 새 머티리얼(MED13), `/Engine` 시험 머티리얼·텍스처 원본과 임포트, Strata self-test 캡처와 `/Game` 저장 왕복 | 4.1절 ME1 완료 기준 전부 |
 
 ### 5.3 DockManager 탭 줄 숨김(ME1a)
@@ -256,6 +257,15 @@ ME1b3b — Window 메뉴 탭 목록·배치.
 - 아이콘은 `Engine/Content/Editor/Icons/MaterialEditor/`의 새 SVG(Home·AutoArrange·WireStyle)다.
 
 **열기 실패(MED12).** 그래프 기반이 없거나(5.6절 null — NotReady) 그래프 세션·모델·캔버스를 만들지 못하면 공장이 오류를 돌려준다. host가 창을 만들지 않고 Error 로그와 오류 대화상자를 띄운다(여는 쪽 몫). 결과 노드가 없는 그래프는 그대로 열고 Warning 한 줄이다("The material {Asset} has no result node").
+
+**ME1c 세부(개정 10).** 코드 사실(2026-12-17): GraphEditor 셋에는 Auto Arrange(`GraphAutoArrangeCommand` — Shift+Q)만 있고 연결선 모양 명령은 없다(`GraphCanvas::SetWireShape` — 갤러리 쪽은 콤보). `GraphCanvas`에 `RecenterEditor`가 없다. `MaterialCookCatalog`에 `MutableRegistry()`가 없다. 셸 종류 표에는 줄을 건너뛰는 장치가 없다(표에서 줄을 뺀다 — STD148). `/Engine/Terrain/HoleLayer`(`TerrainLayerInfo`)는 종류가 없어 대체 여는 쪽이 열지 못한다.
+1. **나눔.** ME1c1: MaterialCook `MutableRegistry()`, 셸 표에서 Material 줄 빼기·`TerrainLayerInfo` 줄 더하기, `EditorMaterial` 모듈(종류·편집기·저장 전 hook 등록, 창 내용 독 영역 세 탭, 기본 배치, Shutdown `CloseSessions`), Strata 타깃·EditorTests 등록, self-test 대상 옮김. ME1c2: 명령 셋과 Home, 툴바 묶음 `Material`·`Graph`, 아이콘 SVG, `GraphVisualRegistry` 색, 결과 노드 없음 Warning, Viewport Info, 열기 실패 시험.
+2. **Details.** 공장이 `ShellExtensions::MakeAssetDetails(args.details)`를 부른다(Inspector 공장 재사용 — 대상은 머티리얼 객체, 보기 상태 공유). 그 `release`는 편집기 내용 release가 부르고, 그 `lease`는 편집기 내용이 쥔다(Inspector 코드 보존).
+3. **Graph.** `MakeGraphBinding<Material, &Material::graph, &Material::layout>(catalog.MutableRegistry(), "graph", "layout", ids)` → `args.graphs->Open(document, object, binding)` → `GraphSessionModel::TryMake(…, *args.graphCommands, *args.details.commands, document)` → `GraphCanvas`(`SetModel`·`SetClipboard`·`SetCommands(Generic, GraphEditor, bindings)`). release는 `SetModel({})`·`SetClipboard({})`(갤러리 쪽과 같은 순서). 그래프 기반(`args.graphs`·`graphCommands`)이 null이면 NotReady(MED12).
+4. **Auto Arrange·연결선 모양(ME1c2).** 편집기 셋 `MaterialEditor`는 부모가 GraphEditor 셋이다 — 창 명령 목록(`AssetEditorContent::commands`)이 `GraphAutoArrangeCommand`를 Map한다(실행 = 캔버스 `AutoArrange`). 연결선 모양은 툴바 하위 메뉴 콤보(Curve·Line 라디오 동작 항목 — `SetWireShape`)다(UE도 연결선 모양은 명령이 아닌 설정).
+5. **Home(ME1c2).** 결과 노드 bounds 가운데로 보기를 옮기고 배율은 그대로다(`SetView`). 결과 노드가 없으면 원점이다.
+6. **셸 표.** "Material" 줄을 빼고(`EditorMaterial`이 같은 Loc 키·아이콘·색·분류로 등록), `TerrainLayerInfo` 줄을 더한다(Loc `AssetKind.TerrainLayerInfo` "Terrain Layer Info", 아이콘 `AssetBrowser/Landscape`, 색은 지형 줄과 같다). 시험 `ShellAssetKinds_TableRowsAreDistinctAndNamed`에 Material 제외를 더한다.
+7. **self-test 대상 옮김(ME1c1).** 일반 창 검사는 `/Engine/Terrain/HoleLayer`, `CheckSaveContent`의 전제(그 패키지가 열려 있음)는 그 검사 대상과 같이 옮긴다. Asset Field 메뉴 검사·Outliner Edit 검사는 머티리얼 창(편집기 이름 `MaterialEditor`)을 기대한다.
 
 **새 머티리얼(ME1d — MED13).**
 - 일반 만들기(ME1a): EditorBackend `EditorAssetSession::CreateAsset(StringView path, TypeId type, const AssetCreateInitializer& init, AssetOperationReport& report) → Result<void>`. `CreateLevel`의 단계를 일반화한다: 이름 규칙 검사(같은 이름이면 복제 이름 규칙) → 패키지 쓰기 시작 → 대표 객체 생성 → `init`이 내용을 채움 → 바로 저장 → 닫기. 실패하면 만들기를 되돌린다(파일·색인에 남지 않는다). `CreateLevel`은 이 함수 위에 다시 쓴다(동작 같음).
