@@ -284,23 +284,31 @@ TEST(RenderScene_ClothUpdates) {
     previous = scene->PreviousClothSlot(0, 0, scene->LastFrame());
     CHECK(previous.positions[0].x == 20.0f && !scene->IsSkinMoving(0));
 
-    // 같은 값은 움직이지 않는다. 행렬만 바뀌면 움직인다.
+    // 같은 값은 움직이지 않고 ShapeFrame도 올리지 않는다(천 14.3절 — 매 packet 보냄). 행렬만
+    // 바뀌면 움직이고 올린다. 섞기 무게만 바뀌면 움직이지 않지만 올린다.
     REQUIRE(applyOne(ClothInstance(0), second));
     CHECK(!scene->IsSkinMoving(0));
+    CHECK(scene->ShapeFrame(0) != scene->LastFrame());
     RenderClothData moved = b.Data();
     moved.clothToLocal = ClothTranslation(5.0f);
     const RenderClothData movedData[] = {moved};
     REQUIRE(applyOne(ClothInstance(0), movedData));
     CHECK(scene->IsSkinMoving(0));
+    CHECK(scene->ShapeFrame(0) == scene->LastFrame());
     CHECK(scene->PreviousClothSlot(0, 0, scene->LastFrame()).clothToLocal.columns[0][3] == 0.0f);
     CHECK(scene->ClothSlot(0, 0).clothToLocal.columns[0][3] == 5.0f);
+    REQUIRE(applyOne(ClothInstance(0), movedData));
+    CHECK(scene->ShapeFrame(0) != scene->LastFrame());
+    REQUIRE(applyOne(ClothInstance(0), movedData, false, 0.5f));
+    CHECK(!scene->IsSkinMoving(0) && scene->ShapeFrame(0) == scene->LastFrame());
 
-    // teleport: 이전 = 새 값.
+    // teleport: 이전 = 새 값(움직이지 않지만 값이 바뀌었으니 ShapeFrame은 오른다).
     const ClothValues c(30.0f);
     const RenderClothData third[] = {c.Data()};
     REQUIRE(applyOne(ClothInstance(0), third, true));
     CHECK(scene->PreviousClothSlot(0, 0, scene->LastFrame()).positions[0].x == 30.0f);
     CHECK(!scene->IsSkinMoving(0));
+    CHECK(scene->ShapeFrame(0) == scene->LastFrame());
 
     // 정점 수가 바뀐 자료는 처음 받은 자료처럼 이전 = 현재다.
     const ClothValues longer(40.0f, ClothSimVertices + 1);

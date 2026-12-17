@@ -13,6 +13,7 @@
 #include <World/Lights/RenderLightScene.h>
 #include <World/Primitives/RenderVisualizerScene.h>
 #include <World/World.h>
+#include <WorldIntegration/Components/ClothSimulationUpdate.h>
 #include <WorldIntegration/Meshes/MeshRenderInfo.h>
 
 namespace rocks {
@@ -180,6 +181,14 @@ private:
         uint64 poseFrameSent = 0;
         bool poseInFlight = false;
         uint64 poseFrameInFlight = 0;
+        // 천 렌더 갱신(천 14.3절 CX8c): 마지막으로 본 결과 출처·revision, 받아들여질 때까지 남는
+        // teleport, 이번 packet에 실은 teleport, 잘못된 결과 Warning을 냈는지다.
+        ObjectHandle clothSourceSeen;
+        uint64 clothRevisionSeen = 0;
+        bool clothTeleportPending = false;
+        bool clothTeleportInFlight = false;
+        bool clothInFlight = false;
+        bool clothInvalidReported = false;
     };
 
     // 광원이 잡는 텍스처 자리다: Primary = 지정 cube(sky·반사 capture — 30.3절 RS7b5a)·rect source
@@ -288,6 +297,10 @@ private:
     // frame·다른 LOD 배치·본·가중치 수 불일치면 거짓). 오류: arena 할당 실패.
     Result<bool> BuildSkinPose(FrameArena& arena, Primitive& primitive,
                                render::RenderSkinPose& out) noexcept;
+    // 천 섹션이 있는 skinned 프리미티브(SkeletalMeshComponent)의 천 갱신을 out에 채운다(실었으면
+    // 참 — 천 14.3절 CX8c, 매 packet). 오류: 할당 실패.
+    Result<bool> BuildClothUpdate(FrameArena& arena, Primitive& primitive,
+                                  render::RenderClothUpdate& out) noexcept;
     Result<render::RenderInstanceId> AllocateInstance() noexcept;
 
     Allocator& allocator_;
@@ -295,6 +308,8 @@ private:
     RenderSceneConnection* connection_ = nullptr;
     render::RenderSceneId scene_{};
     Array<Primitive> primitives_;
+    // 천 렌더 갱신을 만들 때 컴포넌트 천 값을 받는 자리다(천 14.3절 — 결과 배열 재사용).
+    ClothSimulationUpdate clothScratch_;
     Array<uint32> freePrimitives_;
     Array<uint32> instanceGenerations_;
     Array<uint32> freeInstances_;

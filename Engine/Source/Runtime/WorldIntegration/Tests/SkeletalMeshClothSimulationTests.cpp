@@ -2252,6 +2252,80 @@ TEST(SkeletalMeshClothSim_LeaderRenderValues) {
     CHECK(update.blendWeight == 0.0f);
 }
 
+// 렌더 갱신 revision(14.3절 CX8c): 결과가 없으면 0·false, 되돌림마다 오르고, teleport 진행의
+// 결과만 teleported다(그다음 되돌림은 아님). 묶인 follower는 leader의 값을 받는다.
+TEST(SkeletalMeshClothSim_RenderRevision) {
+    ClothSimRig rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle leader = rig.AddMesh(ClothSimAllLods);
+    const ObjectHandle follower = rig.AddMesh(ClothSimAllLods);
+    REQUIRE(!leader.IsNull() && !follower.IsNull());
+    REQUIRE(ClothLeadFollow(rig, follower, leader));
+    REQUIRE(ClothLeadBind(rig, follower));
+
+    ClothSimulationUpdate update(rig.fixture.allocator);
+    REQUIRE(ClothLeadUpdate(rig, leader, update));
+    CHECK(update.results.IsEmpty() && update.revision == 0 && !update.teleported);
+
+    rig.Frames(ClothSimFirstResultFrames);
+    REQUIRE(ClothLeadUpdate(rig, leader, update));
+    REQUIRE(!update.results.IsEmpty());
+    const uint64 first = update.revision;
+    CHECK(first != 0 && !update.teleported);
+
+    // 다음 되돌림까지 한 프레임씩 진행한다(worker 갈래는 합류 프레임이 늦을 수 있다).
+    const auto nextRevision = [&](uint64 after) noexcept {
+        for (int frame = 0; frame < ClothSimFirstResultFrames + 1; ++frame) {
+            rig.Frames(1);
+            if (ClothLeadUpdate(rig, leader, update) && update.revision != after) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    REQUIRE(nextRevision(first));
+    const uint64 second = update.revision;
+    CHECK(second > first && !update.teleported);
+
+    CHECK(rig.With(leader,
+                   [](SkeletalMeshComponent& c) noexcept { c.ForceClothNextUpdateTeleport(); }));
+    REQUIRE(nextRevision(second));
+    const uint64 teleportRevision = update.revision;
+    CHECK(update.teleported);
+
+    // 묶인 follower는 leader의 revision·teleported다.
+    ClothSimulationUpdate followerUpdate(rig.fixture.allocator);
+    REQUIRE(ClothLeadUpdate(rig, follower, followerUpdate));
+    REQUIRE(!followerUpdate.results.IsEmpty());
+    CHECK(followerUpdate.revision == teleportRevision && followerUpdate.teleported);
+
+    REQUIRE(nextRevision(teleportRevision));
+    CHECK(update.revision > teleportRevision && !update.teleported);
+
+    // 천을 다시 만들면 그 자리 되돌림이 이어지지 않는 결과다. 결과가 비면(첫 진행 전) 출처·
+    // revision이 없다 — 렌더러가 천을 껐다가 다음 결과를 처음 받는 자료(이전 = 현재)로 둔다.
+    CHECK(rig.With(leader,
+                   [](SkeletalMeshComponent& c) noexcept { CHECK(c.RecreateClothingActors()); }));
+    REQUIRE(ClothLeadUpdate(rig, leader, update));
+    if (update.results.IsEmpty()) {
+        CHECK(update.revision == 0 && update.source.IsNull() && !update.teleported);
+    } else {
+        CHECK(update.teleported && update.source == leader);
+    }
+
+    // 진행을 멈춘 동안의 되돌림(결과 공간만 맞춤)은 대기 teleport가 있어도 이어진다.
+    REQUIRE(nextRevision(update.revision));
+    CHECK(rig.With(leader, [](SkeletalMeshComponent& c) noexcept {
+        c.SuspendClothingSimulation();
+        c.ForceClothNextUpdateTeleport();
+    }));
+    REQUIRE(nextRevision(update.revision));
+    CHECK(!update.teleported);
+    REQUIRE(ClothLeadUpdate(rig, follower, followerUpdate));
+    CHECK(followerUpdate.source == leader);
+}
+
 // 묶은 follower의 기다림은 leader의 진행 중 작업까지 합류한다(13.5.3절 — worker 갈래). 기다림
 // 꺼짐이면 LateUpdate의 leader 결과는 앞 프레임 것이고 follower 기다림 뒤 그 자리에서 바뀐다.
 TEST(SkeletalMeshClothSim_LeaderJoin) {
