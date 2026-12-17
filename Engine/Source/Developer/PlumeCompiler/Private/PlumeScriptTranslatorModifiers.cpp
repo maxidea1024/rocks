@@ -79,6 +79,12 @@ FrontModifier PlumeScriptTranslator::ModifierOf(StringView text, Name& source, G
     return modifier;
 }
 
+bool PlumeScriptTranslator::EngineManagedAttribute(StringView text) const noexcept {
+    StringView tail;
+    return ModifierSplit(text, tail) != FrontModifier::None || text == TranslatorParticleIdName ||
+           text == TranslatorParticleUniqueIdName;
+}
+
 bool PlumeScriptTranslator::NoteRead(Name name) noexcept {
     for (const Name read : read_) {
         if (read == name) {

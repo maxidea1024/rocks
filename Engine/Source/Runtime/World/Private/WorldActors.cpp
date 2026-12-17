@@ -18,6 +18,16 @@ namespace rocks {
 // --- Spawn ---
 
 Result<ObjectHandle> World::SpawnActorDeferred(TypeId type, const SpawnParams& params) noexcept {
+    // 레벨 스크립트는 Level마다 SetLevelScript·편입만 만든다(Docs/Design/LevelScript 11.4절 —
+    // 만들기 전에 거부한다).
+    if (IsLevelScriptClass(type)) {
+        LogContextScope context("World", Name());
+        Log::Error(LogWorld,
+                   "Cannot spawn a level script actor; use SetLevelScript on the level ({Code})",
+                   DiagLevelScriptSpawnRejected);
+        return Result<ObjectHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
     return SpawnActorPlaced(type, params, nullptr);
 }
 
@@ -862,10 +872,10 @@ Result<void> World::ActivateActor(ObjectHandle actor) noexcept {
         record->finishing = false;
         // 생성 되돌리기다 — 편입·재생성이 Level에 먼저 기록한 WorldSettings도 정리한다(유효 것이
         // 바뀌면 그 경로가 알린다).
-        const bool teardown = worldSettingsTeardown_;
-        worldSettingsTeardown_ = true;
+        const bool teardown = levelActorTeardown_;
+        levelActorTeardown_ = true;
         auto destroyed = DestroyActorFor(actor, EndPlayReason::Destroyed);
-        worldSettingsTeardown_ = teardown;
+        levelActorTeardown_ = teardown;
         (void)destroyed;
         return Result<void>::Failure(ErrorCode::DependencyFailed);
     }
@@ -886,6 +896,12 @@ Result<void> World::DestroyActor(ObjectHandle actor) noexcept {
     // 함께 정리한다).
     if (IsProtectedWorldSettings(actor)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 레벨 스크립트도 Level과 함께만 지운다 — 스크립트 진입 안이어도 요청 때 거부한다(지연 큐에
+    // 넣으면 적용 때 아무도 결과를 받지 못한다 — Docs/Design/LevelScript 11.4절).
+    if (IsProtectedLevelScript(actor)) {
+        return RejectLevelScriptDestroy(actor);
     }
 
     // 스크립트 진입 안(또는 적용 중)이면 검사만 하고 스크립트 단계 끝에 적용한다(7.4절 ERD104 —
@@ -937,6 +953,11 @@ Result<void> World::DestroyActor(ObjectHandle actor, ObjectSlotHold& hold) noexc
     // Level의 WorldSettings는 구조 편집·undo로도 지울 수 없다(Docs/Design/WorldSettings 2.5절).
     if (IsProtectedWorldSettings(actor)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 레벨 스크립트도 구조 편집으로 지울 수 없다(교체는 SetLevelScript — LevelScript 11.4절).
+    if (IsProtectedLevelScript(actor)) {
+        return RejectLevelScriptDestroy(actor);
     }
 
     // 펼친 prefab 인스턴스의 Actor(외부 장부 칸이 있는 실행 중 생성 Actor)는 되살리기가 영속 목록에
@@ -1346,8 +1367,13 @@ Result<void> World::DestroyActorFor(ObjectHandle actor, EndPlayReason reason) no
 
     // Level의 WorldSettings는 전체 정리·Level 파괴·World API 밖 파괴 복구만 지운다(Docs/Design/
     // WorldSettings 2.5절 — 수명 만료 등 다른 내부 경로도 막는다).
-    if (!worldSettingsTeardown_ && IsProtectedWorldSettings(actor)) {
+    if (!levelActorTeardown_ && IsProtectedWorldSettings(actor)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 레벨 스크립트도 같은 허용 표지만 지운다(수명 만료·KillZ 등 — LevelScript 11.4절).
+    if (!levelActorTeardown_ && IsProtectedLevelScript(actor)) {
+        return RejectLevelScriptDestroy(actor);
     }
 
     // 용량은 Spawn에서 확보했다.
@@ -1355,6 +1381,10 @@ Result<void> World::DestroyActorFor(ObjectHandle actor, EndPlayReason reason) no
     if (!queued) {
         return queued;
     }
+
+    // 허용된 레벨 스크립트 파괴는 모두 여기서 Level의 강한 간선을 끊는다(회수를 막지 않게 —
+    // LevelScript 4.4절).
+    CutLevelScriptEdge(actor);
 
     ObjectAccessScope scope(Access());
     record->state = ActorState::PendingDestroy;
@@ -1397,18 +1427,32 @@ void World::DestroyAllActors(EndPlayReason reason) noexcept {
     // 세 단계로 정리한다(Docs/Design/WorldSettings 2.4절 "늘 하나"): 다른 Actor → persistent가
     // 아닌 Level의 WorldSettings → persistent Level의 것. 단계마다 flush하므로 앞 단계의 정리
     // hook은 아직 남은 WorldSettings를 유효 것으로 본다(주 Level의 것이 정리될 때는 persistent
-    // 것). 파괴 대기 표시는 hook을 부르지 않으므로 단계마다 Actor 수에 비례한다.
+    // 것). 파괴 대기 표시는 hook을 부르지 않으므로 단계마다 Actor 수에 비례한다. 첫 단계에서는
+    // Level마다 레벨 스크립트를 먼저 큐에 넣는다 — 같은 flush 안에서 다른 Actor보다 먼저 정리된다
+    // (Docs/Design/LevelScript 11.6절). 간선 끊기는 레코드만 고치고 levels_ 길이는 그대로다.
+    const bool scriptTeardown = levelActorTeardown_;
+    levelActorTeardown_ = true;
+    for (usize index = 0; index < levels_.Size(); ++index) {
+        const ObjectHandle script = levels_[index].levelScript;
+        if (!script.IsNull()) {
+            auto destroyed = DestroyActorFor(script, reason);
+            (void)destroyed;
+        }
+    }
+
+    levelActorTeardown_ = scriptTeardown;
+    // 위에서 큐에 넣지 못한 레벨 스크립트(할당 실패)는 여기서 다시 보호 Warning을 내지 않는다.
     for (const ActorRecord& record : actors_) {
         if (record.state != ActorState::PendingDestroy &&
-            !IsProtectedWorldSettings(record.handle)) {
+            !IsProtectedWorldSettings(record.handle) && !IsProtectedLevelScript(record.handle)) {
             auto destroyed = DestroyActorFor(record.handle, reason);
             (void)destroyed;
         }
     }
 
     FlushDestroys();
-    const bool teardown = worldSettingsTeardown_;
-    worldSettingsTeardown_ = true;
+    const bool teardown = levelActorTeardown_;
+    levelActorTeardown_ = true;
     for (const bool persistentPass : {false, true}) {
         for (const ActorRecord& record : actors_) {
             if (record.state != ActorState::PendingDestroy &&
@@ -1422,7 +1466,7 @@ void World::DestroyAllActors(EndPlayReason reason) noexcept {
         FlushDestroys();
     }
 
-    worldSettingsTeardown_ = teardown;
+    levelActorTeardown_ = teardown;
     // 설정이 모두 정리됐으므로 값을 다시 읽는다(Docs/Design/WorldSettings 3.4.2절 5항 — 유효 것이
     // 없어 기본값). 전체 정리는 listener에 알리지 않는다(2.7절). 초기화 실패 되돌림은 Initialized
     // 상태라 알림 함수를 거치지 않고 직접 맞춘다.

@@ -157,6 +157,16 @@ Result<void> World::DestroyLevel(ObjectHandle level) noexcept {
         navigationSystem_->OnLevelRemoving(level);
     }
 
+    // 레벨 스크립트를 먼저 큐에 넣는다 — 정리 round가 큐 순서라 그 Disable·Destroy가 다른 Actor보다
+    // 먼저 돈다(Docs/Design/LevelScript 11.6절). Level을 빌리기 전에 넣어 간선 끊기(Level 필드
+    // 대입)가 아래 Borrow와 겹치지 않게 한다.
+    const LevelRecord* scripted = FindLevelRecord(level);
+    if (const ObjectHandle script = scripted != nullptr ? scripted->levelScript : ObjectHandle{};
+        !script.IsNull()) {
+        auto destroyed = DestroyActorFor(script, EndPlayReason::RemovedFromWorld);
+        (void)destroyed;
+    }
+
     // 소속 Actor를 모두 파괴 대기로 만든다(hook 없음). 정리 단계가 Actor를 정리한 뒤 Level을
     // 회수한다. Level 배열만 훑는다(World 전체 Actor가 아니라 — Level이 정리 중이면 Actor 파괴는
     // 배열을 고치지 않는다).

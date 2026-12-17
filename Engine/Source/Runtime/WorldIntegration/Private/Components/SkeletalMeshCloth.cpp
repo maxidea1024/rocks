@@ -579,6 +579,9 @@ void SkeletalMeshComponent::WritebackClothingSimulationData() noexcept {
                      Handle().slot);
     }
 
+    // 렌더 갱신이 같은 결과를 처음 싣는 packet과 teleport를 가린다(14.3절).
+    ++clothResultRevision_;
+    clothResultTeleported_ = clothInstance_->TakeResultsDiscontinuous();
     InvalidateBounds();
 }
 

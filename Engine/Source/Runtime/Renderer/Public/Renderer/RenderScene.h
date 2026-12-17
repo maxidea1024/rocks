@@ -421,8 +421,9 @@ private:
     // 천 갱신 하나를 검사한다(위반이면 이유 — 통과면 nullptr).
     const char* ClothUpdateViolation(const RenderClothUpdate& update,
                                      const RenderMeshTable& meshes) const noexcept;
-    // 검사를 통과한 천 갱신을 적용한다(용량은 Reserve가 확보했다).
-    void ApplyClothUpdate(const RenderClothUpdate& update, uint64 frame) noexcept;
+    // 검사를 통과한 천 갱신을 적용한다(용량은 Reserve가 확보했다). 직전 현재와 달랐으면(구성·값·
+    // 행렬·섞기 무게·world scale) true다(그때만 ShapeFrame을 올린다 — 천 14.3절).
+    bool ApplyClothUpdate(const RenderClothUpdate& update, uint64 frame) noexcept;
     void ResetCloth(uint32 row) noexcept;
 
     Allocator* allocator_;

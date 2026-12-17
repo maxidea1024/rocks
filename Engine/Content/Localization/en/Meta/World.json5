@@ -396,10 +396,6 @@
       "source": "Directionality of the scattering inside the volume.",
       "context": "rocks::LocalFogVolumeComponent::fogPhaseG_ Help"
     },
-    "1306bab7-cb0a-70f7-20ec-e621f7f64a74": {
-      "source": "Light",
-      "context": "Category Light"
-    },
     "133298b7-d32a-96aa-5a4c-999251f1800f": {
       "source": "Collision Component",
       "context": "rocks::PhysicsVolume::collisionComponent DisplayName"
@@ -475,6 +471,10 @@
     "164a59cc-b2fb-5f7e-c740-7d54ee01b894": {
       "source": "Up direction used when a point has no rotation.",
       "context": "rocks::SplineComponent::defaultUpVector_ Help"
+    },
+    "16adc93b-e07a-a3b7-8d5f-4f394a04bea7": {
+      "source": "Longest frame time the game clock advances by.",
+      "context": "rocks::WorldSettings::maxUndilatedFrameTime Help"
     },
     "16bcaed9-b5e2-a927-ce97-765e6c5ead47": {
       "source": "Spring Damping",
@@ -628,6 +628,10 @@
       "source": "Cast shadows from movable lights.",
       "context": "rocks::PrimitiveComponent::castDynamicShadow_ Help"
     },
+    "1d018efa-7ef2-d0e2-33b8-87d9a5a7e9f0": {
+      "source": "Tick",
+      "context": "Category Tick"
+    },
     "1dab46e8-fdca-c597-ae70-99c13c11e9be": {
       "source": "Offset from the tracked actor, or a world point without an actor (cm).",
       "context": "rocks::CameraTrackingFocusSettings::relativeOffset Help"
@@ -663,6 +667,10 @@
     "1ef7b4c9-f10f-ce73-beec-b1c366dba5b0": {
       "source": "Layer Bottom Altitude",
       "context": "rocks::VolumetricCloudComponent::layerBottomAltitude_ DisplayName"
+    },
+    "1f01a3e4-4cc0-59f9-43fd-dbd37f49e667": {
+      "source": "Shortest frame time the game clock advances by.",
+      "context": "rocks::WorldSettings::minUndilatedFrameTime Help"
     },
     "1f2d029f-3938-e151-3a1f-218682ab9c03": {
       "source": "Sub Path",
@@ -712,6 +720,10 @@
       "source": "Absolute Rotation",
       "context": "rocks::SceneComponent::absoluteRotation_ DisplayName"
     },
+    "208d8c37-9a7a-b868-a42d-1a53da735d5b": {
+      "source": "Smallest time dilation the game may set.",
+      "context": "rocks::WorldSettings::minGlobalTimeDilation Help"
+    },
     "20a6853d-5f08-ef51-4b6b-4fe8a5366937": {
       "source": "Override Camera Shutter Speed",
       "context": "rocks::PostProcessSettings::overrideCameraShutterSpeed DisplayName"
@@ -719,6 +731,10 @@
     "20aa92c6-8361-21dc-7cdd-5c18163d1b12": {
       "source": "Override Auto Exposure Low Percent",
       "context": "rocks::PostProcessSettings::overrideAutoExposureLowPercent DisplayName"
+    },
+    "211acab1-f04c-f429-78e9-d4bdcb81f821": {
+      "source": "Max Global Time Dilation",
+      "context": "rocks::WorldSettings::maxGlobalTimeDilation DisplayName"
     },
     "2120b126-a3ea-2cbf-a807-6b9d92d39eae": {
       "source": "Sphere Reflection Capture",
@@ -1432,6 +1448,10 @@
       "source": "Override Custom Near Clipping Plane",
       "context": "rocks::CinematicCameraComponent::overrideCustomNearClippingPlane_ DisplayName"
     },
+    "409f264f-8965-0946-b3f0-b7d64c2a7ed1": {
+      "source": "Checks whether actors fell below Kill Z or left the world bounds.",
+      "context": "rocks::WorldSettings::enableWorldBoundsChecks Help"
+    },
     "40a0ef9a-07fa-1e22-1cce-5f978652e3ee": {
       "source": "Braking distance used for paths when the fixed distance is on.",
       "context": "rocks::NavMovementProperties::fixedPathBrakingDistance Help"
@@ -1484,6 +1504,10 @@
       "source": "Focus distance for manual focus, in cm.",
       "context": "rocks::CameraFocusSettings::manualFocusDistance Help"
     },
+    "42ca6a72-5d72-1eaa-b262-82f4c0dd4b5c": {
+      "source": "World",
+      "context": "Category World"
+    },
     "42cece99-8a46-67e6-3037-dcc5ac4d8e00": {
       "source": "Mie Absorption Scale",
       "context": "rocks::SkyAtmosphereSettings::mieAbsorptionScale DisplayName"
@@ -1535,6 +1559,10 @@
     "449af2e6-dc0e-02ed-aff0-af1c965a875b": {
       "source": "Ground Albedo",
       "context": "rocks::VolumetricCloudComponent::groundAlbedo_ DisplayName"
+    },
+    "44a4f873-b17d-e192-6a0e-ac3ba288820e": {
+      "source": "Largest time dilation the game may set.",
+      "context": "rocks::WorldSettings::maxGlobalTimeDilation Help"
     },
     "450215bd-ecb6-1e46-5d4a-4d9c2db5baf7": {
       "source": "Constrain Aspect Ratio",
@@ -1763,6 +1791,10 @@
     "504874c9-7dc9-4ddc-7cfc-0842ce6ed3f1": {
       "source": "Entity Guid",
       "context": "rocks::Actor::entityGuid_ DisplayName"
+    },
+    "50538ee9-4fa7-c05b-8335-4ea2c88bcaf1": {
+      "source": "Enable World Bounds Checks",
+      "context": "rocks::WorldSettings::enableWorldBoundsChecks DisplayName"
     },
     "508d601f-d93e-8e44-aa26-1aba5609e7e7": {
       "source": "Length of the light source shape.",
@@ -2244,6 +2276,10 @@
       "source": "Focus Smoothing Interp Speed",
       "context": "rocks::CameraFocusSettings::focusSmoothingInterpSpeed DisplayName"
     },
+    "66bd5f83-02be-b9d2-ef79-7f6e523d7cb2": {
+      "source": "Actors that fall below this height are removed from the world.",
+      "context": "rocks::WorldSettings::killZ Help"
+    },
     "66c8abf3-055e-f83a-0236-4a7fe76c495f": {
       "source": "Stationary",
       "context": "rocks::ComponentMobility::Stationary DisplayName"
@@ -2315,6 +2351,10 @@
     "69a821a4-51e9-4339-818c-e0ec4ab8ae35": {
       "source": "Lock Time After Avoid",
       "context": "rocks::AvoidanceSettings::lockTimeAfterAvoid DisplayName"
+    },
+    "69c7138e-3c63-49b3-5c36-9e7c408b22e9": {
+      "source": "Min Global Time Dilation",
+      "context": "rocks::WorldSettings::minGlobalTimeDilation DisplayName"
     },
     "6a30eaaa-3244-9a47-d745-81ac30273edd": {
       "source": "Second fog layer.",
@@ -2480,6 +2520,10 @@
       "source": "Use as Occluder",
       "context": "rocks::PrimitiveComponent::useAsOccluder_ DisplayName"
     },
+    "71a91261-52d7-61bb-1f66-6e5be36d5147": {
+      "source": "Gravity along Z used when Override World Gravity is on.",
+      "context": "rocks::WorldSettings::globalGravityZ Help"
+    },
     "71ae533d-3808-7368-c7d2-cbabc912ba3d": {
       "source": "Bone Name",
       "context": "rocks::HitResult::boneName DisplayName"
@@ -2563,6 +2607,10 @@
     "764873d0-4d35-3be7-a831-d256d03d37c9": {
       "source": "Scale of the sample count in reflection views.",
       "context": "rocks::VolumetricCloudComponent::reflectionViewSampleCountScale_ Help"
+    },
+    "76770bf6-d95e-4d05-e988-135dc6fed9c6": {
+      "source": "Min Undilated Frame Time",
+      "context": "rocks::WorldSettings::minUndilatedFrameTime DisplayName"
     },
     "76ce4145-a00d-5d67-b78f-4de3ff1eeb54": {
       "source": "Not drawn in scene captures.",
@@ -4128,6 +4176,10 @@
       "source": "Height Fog Component",
       "context": "rocks::HeightFogComponent DisplayName"
     },
+    "bb5a8b2a-0aeb-a234-29be-af175bc96622": {
+      "source": "Max Undilated Frame Time",
+      "context": "rocks::WorldSettings::maxUndilatedFrameTime DisplayName"
+    },
     "bb5d537f-b517-e2cc-7a2f-229709c9d5aa": {
       "source": "Aperture (F-stop)",
       "context": "rocks::PostProcessSettings::depthOfFieldFstop DisplayName"
@@ -4335,6 +4387,10 @@
     "c5b76c9a-3659-353d-0a34-0d83f86bf951": {
       "source": "World Settings",
       "context": "rocks::WorldSettings DisplayName"
+    },
+    "c5b9a94f-38ac-1e46-5f7b-70453829553d": {
+      "source": "Kill Z",
+      "context": "rocks::WorldSettings::killZ DisplayName"
     },
     "c5dff63d-7547-4f02-71ce-559e0650d9e5": {
       "source": "Actor",
@@ -4900,6 +4956,10 @@
       "source": "Loop Position",
       "context": "rocks::SplineComponent::loopPosition_ DisplayName"
     },
+    "dea32474-50e3-2ef5-c0ae-67790cefbdaf": {
+      "source": "Override World Gravity",
+      "context": "rocks::WorldSettings::overrideWorldGravity DisplayName"
+    },
     "dec50441-a9dd-6a1b-de2d-2759570f61e7": {
       "source": "Physics",
       "context": "rocks::TickPhase::Physics DisplayName"
@@ -5284,6 +5344,10 @@
       "source": "Group 8",
       "context": "rocks::NavAvoidanceMask::Group8 DisplayName"
     },
+    "f12efa13-24c1-bc74-98e2-94fdfe45b577": {
+      "source": "Uses Global Gravity Z instead of the project physics gravity.",
+      "context": "rocks::WorldSettings::overrideWorldGravity Help"
+    },
     "f13a789b-8a1a-c168-f201-0d82412be194": {
       "source": "Field Of View",
       "context": "rocks::CameraComponent::fieldOfView_ DisplayName"
@@ -5359,6 +5423,10 @@
     "f39f8783-5195-225c-4955-15a341db34b6": {
       "source": "Tint",
       "context": "rocks::PostProcessSettings::whiteTint DisplayName"
+    },
+    "f3a6866d-5b00-f7e9-f78f-77a0f47c976f": {
+      "source": "Global Gravity Z",
+      "context": "rocks::WorldSettings::globalGravityZ DisplayName"
     },
     "f3b88de3-aeb4-3605-e599-cfb95fe04555": {
       "source": "Override Motion Blur Target Fps",

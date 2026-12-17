@@ -326,6 +326,19 @@ void ApplyVolumetricCloudRenderTarget(VolumetricCloudConstants& constants,
     constants.cloudClipToTranslatedWorld = ToShaderMatrix(inputs.clipToTranslatedWorld);
 }
 
+void ApplyVolumetricCloudFog(VolumetricCloudConstants& constants,
+                             const VolumetricCloudSettings& settings, bool heightFog, bool fog,
+                             bool volumetricFog, uint32 mode) noexcept {
+    const bool late = settings.applyFogLate && mode == 0;
+    double enableHeightFog = 0.0;
+    if (heightFog && !late) {
+        enableHeightFog = settings.applyFogOnAllPixel ? 2.0 : 1.0;
+    }
+
+    constants.cloudFog = CloudFloat4(enableHeightFog, volumetricFog && !late ? 1.0 : 0.0,
+                                     late && fog ? 1.0 : 0.0, 0.0);
+}
+
 double VolumetricCloudAerialPerspectiveFadeInverse(float fadeKm) noexcept {
     return 1.0 / math::Max(static_cast<double>(fadeKm), VolumetricCloudMinAerialPerspectiveFadeKm);
 }

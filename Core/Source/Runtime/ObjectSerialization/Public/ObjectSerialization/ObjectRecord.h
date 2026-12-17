@@ -12,6 +12,8 @@
 // 매기면).
 namespace rocks {
 
+struct TextWireValue;
+
 // 참조 값 하나를 번호(U32 wire)로 바꾸는 콜백이다. target은 살아 있고 기대 형식 검사를 지난
 // 대상이다(null은 콜백 없이 0, 죽은 weak 대상도 콜백 없이 0). weak이면 약한 참조 출현이다. 돌려준
 // 번호를 그대로 쓴다(0 = null). 실패를 돌려주면 encode가 그 오류로 끝난다.
@@ -465,5 +467,37 @@ struct WireTextRewrite {
 ROCKS_OBJECTSERIALIZATION_API Result<WireTextRewrite>
 RewriteWireTextIds(Allocator& scratch, uint32 wireType, Span<uint8> payload, WireTextRemap remap,
                    void* user) noexcept;
+
+// ScanWireTexts가 찾은 에셋 문구(Localized)·코드 문구(CodeLiteral) Text 값 하나를 받는 콜백이다.
+// value의 원문·키는 payload를 가리키는 view라 콜백 동안만 유효하다(id는 값이다). 실패를 돌려주면
+// 걷기가 그 오류로 끝난다. 값을 읽으려면 부르는 쪽이 <Serialization/TextWire.h>를 include한다(이
+// 헤더는 전방 선언만 한다).
+using WireTextVisit = Result<void> (*)(void* user, const TextWireValue& value) noexcept;
+
+// ScanWireTexts의 결과다.
+struct WireTextScan {
+    // visit에 넘긴 Text 값 수다.
+    usize visited = 0;
+    // 걸을 수 없는 자리 수다(ScanWireNumbers와 같은 뜻 — Bytes wire·모르는 wire tag·자를 수 없는
+    // 원소, 그 안의 Text는 보지 못했다). 리플렉션 byte 배열·digest도 Bytes wire라 여기에 든다.
+    usize opaque = 0;
+};
+
+// RewriteWireTextIds와 같은 곳(Set 원소·Map 키 포함)을 읽기만 하며 걸어 Text 값 가운데 에셋
+// 문구(Localized)와 코드 문구(CodeLiteral)마다 visit을 부른다. 비어 있음·Invariant는 넘기지 않는다.
+// payload를 바꾸지 않는다. text-sync가 프리팹 override payload 안 문구를 모을 때 쓴다
+// (Docs/Design/Localization 7.3절 "LZ5c3d2a 구현 규칙" — 리플렉션 순회는 payload byte 안을 보지
+// 못한다).
+//
+// 사용 예:
+//   auto scanned = ScanWireTexts(allocator, value.wireType, value.payload.View(), &CollectText,
+//                                &collected);
+//   if (scanned && scanned.Value().opaque != 0) { /* 보지 못한 자리가 있다 */ }
+//
+// 오류: visit null InvalidArgument, visit의 실패(그 오류), Text wire·Record·컨테이너 손상
+// CorruptData, 중첩 깊이 한도 CapacityExceeded, 할당 실패 OutOfMemory.
+ROCKS_OBJECTSERIALIZATION_API Result<WireTextScan>
+ScanWireTexts(Allocator& scratch, uint32 wireType, Span<const uint8> payload, WireTextVisit visit,
+              void* user) noexcept;
 
 } // namespace rocks

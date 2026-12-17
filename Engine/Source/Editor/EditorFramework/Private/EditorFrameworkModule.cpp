@@ -1319,6 +1319,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 기능 모듈의 확장 패널을 올리고 기본 배치 자리에 연다(셸 패널 뒤 — 22.4절 3). 확장 서랍은
     // 상태 표시줄에 단다. 등록부·서랍보다 먼저 끊는다.
     extensions.Attach(panels, &drawers);
+    // 편집기 모듈이 Shutdown에서 자기 그래프 세션을 닫을 기반이다(MaterialEditor 5.8절 ME1c 세부 8
+    // — 확장 Detach가 비운다, 셸 그래프 편집 기반이 부서지기 전).
+    extensions.AttachGraphEditing(assetEditing.Graphs());
     // 설정 화면 Restart Now가 부르는 재시작이다(31장 세부 14 c3 — 저장 물음 뒤 같은 인자로).
     ShellProjectSwitch* switcher = &projectSwitch;
     extensions.AttachRestart(ShellExtensions::RestartAction::CreateLambda(

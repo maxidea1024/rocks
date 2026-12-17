@@ -8189,8 +8189,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
 
         // Fog 상수 묶음(28.2절 — 안개 pass와 투명 pass가 쓴다, 안개 없는 view는
-        // NoHeightFogConstants)이다. 투명 pass용으로 SkyAtmosphere도 묶는다.
+        // NoHeightFogConstants)이다. 투명 pass용으로 SkyAtmosphere도 묶는다. 볼륨 구름(44.5f절
+        // VC6b — 추적 안·합성 안개)도 같은 블록을 묶는다.
         SharedConstantBindings* fogBindings = nullptr;
+        ConstantBlock* fogBlockForClouds = nullptr;
+        const bool cloudFogResources = drawMaterials && view.volumetricCloud;
         // 볼륨 안개(40.5b절 VF2)는 셰이더가 열렸을 때만 적용한다(아니면 적용 표지를 끈 상수 — Error
         // 한 번).
         const bool volumetricFogDrawn =
@@ -8224,7 +8227,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             VolumetricFogHistoryUsable(volumetricFogSettings, view.volumetricFog, view.historyReset,
                                        volumetricFogHistory);
 
-        if (drawMaterials && (view.fog || translucentDraws)) {
+        if (drawMaterials && (view.fog || translucentDraws || cloudFogResources)) {
             auto fogBlock = FogConstantBlock(buffers, viewIndex);
             if (!fogBlock) {
                 return Result<void>::Failure(fogBlock.Error());
@@ -8266,13 +8269,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             fogBindings = fogCopy.Value();
+            fogBlockForClouds = fogBlock.Value();
         }
 
         // 지역 안개 볼륨(40.5e절 LFV1·40.5f절 LFV2): 머리·볼륨 값과 tile 목록을 올린다(없으면
         // 머리만). 볼륨 안개 MaterialSetup과 안개 pass가 같은 buffer를 읽는다.
         GraphBufferView localFogVolumeData;
         GraphBufferView localFogVolumeTiles;
-        if (drawMaterials && view.fog) {
+        if (drawMaterials && (view.fog || cloudFogResources)) {
             Array<shader::ShaderFloat4> fogVolumeData(*allocator_);
             if (auto packed =
                     PackLocalFogVolumeData(view.localFogVolumes, view.localFogVolumeLighting,
@@ -8411,7 +8415,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     return pushed;
                 }
             }
-        } else if (drawMaterials && (view.fog || translucentDraws)) {
+        } else if (drawMaterials && (view.fog || translucentDraws || cloudFogResources)) {
             auto empty = AddSkyAtmosphereEmptyVolume(graph);
             if (!empty) {
                 return Result<void>::Failure(empty.Error());
@@ -8595,6 +8599,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 VolumetricCloudConstants cloudConstants = view.volumetricCloudConstants;
                 ApplyVolumetricCloudRenderTarget(cloudConstants, cloudTarget,
                                                  view.volumetricCloudSettings, reconstructInputs);
+                // 구름 안개(44.5f절 VC6b): 늦게 적용이면 합성, 아니면 추적 안이다.
+                ApplyVolumetricCloudFog(cloudConstants, view.volumetricCloudSettings,
+                                        view.heightFog, view.fog, volumetricFogDrawn,
+                                        cloudTarget.mode);
                 auto cloudBlock = VolumetricCloudConstantBlock(buffers, viewIndex);
                 if (!cloudBlock) {
                     return Result<void>::Failure(cloudBlock.Error());
@@ -8613,8 +8621,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     return Result<void>::Failure(cloudBindings.Error());
                 }
 
-                if (!cloudBindings.Value()->Bind("VolumetricCloud", cloudBlock.Value()) ||
-                    !cloudBindings.Value()->Bind("SkyAtmosphere", skyConstants)) {
+                if (fogBlockForClouds == nullptr ||
+                    !cloudBindings.Value()->Bind("VolumetricCloud", cloudBlock.Value()) ||
+                    !cloudBindings.Value()->Bind("SkyAtmosphere", skyConstants) ||
+                    !cloudBindings.Value()->Bind("Fog", fogBlockForClouds)) {
                     return Result<void>::Failure(ErrorCode::InvalidArgument);
                 }
 
@@ -8666,6 +8676,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 traceInputs.aerialPerspectiveSeparated = skyAerialPerspectiveSeparated.IsNull()
                                                              ? skyAerialPerspective
                                                              : skyAerialPerspectiveSeparated;
+                traceInputs.volumetricFogIntegrated = volumetricFogIntegrated;
                 if (auto sampled = sampledCloudShadowMaps(traceInputs.cloudShadowMaps); !sampled) {
                     return sampled;
                 }
@@ -8738,9 +8749,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         }
                     }
 
+                    // 늦은 안개(44.5f절 VC6b) 자원은 height fog pass와 같다.
+                    VolumetricCloudComposeFogInputs composeFog;
+                    composeFog.distantSkyLightLut = cloudDistantLight;
+                    composeFog.volumetricFogIntegrated = volumetricFogIntegrated;
+                    composeFog.localFogVolumeData = localFogVolumeData;
+                    composeFog.localFogVolumeTiles = localFogVolumeTiles;
+                    composeFog.localFogVolumeSkyIrradiance = sky.irradiance;
                     if (auto composed = AddVolumetricCloudComposePass(
                             graph, cache, *shaders_, volumetricCloud_, cloudInputs,
-                            composeSource.color, composeSource.depth);
+                            composeSource.color, composeSource.depth, composeFog);
                         !composed) {
                         return composed;
                     }

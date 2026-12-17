@@ -1,6 +1,6 @@
 # Rocks 게임플레이 작업 안내
 
-이 안내는 Rocks에서 **컴포넌트, 액터, 레벨에 동작을 넣는 방법**을 설명한다. 같은 일을 Sparks로 할 때와 C++로 할 때를 나란히 보여 준다. 블루프린트는 쓰지 않는다. 레벨마다 하나씩 두는 연출과 연결은 [레벨 스크립트](../Design/LevelScript.ko.md)(`LevelScript`)가 맡는다.
+이 안내는 Rocks에서 **컴포넌트, 액터, 레벨에 동작을 넣는 방법**을 설명한다. 같은 일을 Sparks로 할 때와 C++로 할 때를 나란히 보여 준다. 블루프린트는 쓰지 않는다. 레벨마다 하나씩 두는 연출과 연결은 [레벨 스크립트](../Design/LevelScript/README.ko.md)(`LevelScript`)가 맡는다.
 
 | 알고 싶은 것 | 읽을 절 |
 |---|---|
@@ -21,7 +21,7 @@
 
 - [Sparks 언어](../Design/SparksLanguage/README.ko.md) 초안 1.4
 - [Prefab](../Design/Prefab/README.ko.md) 개정 5
-- [레벨 스크립트](../Design/LevelScript.ko.md) 개정 1
+- [레벨 스크립트](../Design/LevelScript/README.ko.md) 개정 1
 - [엔진 구현 계획](../Design/EngineImplementationPlan.ko.md) 20·22·23절
 - 현재 코드: `Engine/Source/Runtime/World`, `Core/Delegate.h`, `Templates/Game/Foundation`
 
@@ -323,7 +323,7 @@ void Door::ApplyAngle() noexcept {
 - Sparks: 레벨 스크립트 파일 하나
 - C++: `LevelScript` 파생 클래스 하나
 
-이 절의 내용은 모두 스펙이다([레벨 스크립트](../Design/LevelScript.ko.md) 개정 1).
+이 절의 내용은 모두 스펙이다([레벨 스크립트](../Design/LevelScript/README.ko.md) 개정 1).
 
 ### 5.1 Sparks
 

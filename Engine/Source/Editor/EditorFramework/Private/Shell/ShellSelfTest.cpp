@@ -45,6 +45,9 @@
 #include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellPanelIds.h>
+#include <EditorBackend/AssetEditing/AssetDocument.h>
+#include <EditorBackend/GraphEditing/GraphEditSession.h>
+#include <EditorBackend/GraphEditing/GraphEditing.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <Gameplay/GameDirector.generated.h>
 #include <Gameplay/GameDirector.h>
@@ -52,11 +55,13 @@
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeLease.h>
 #include <Object/TypeRegistry.h>
+#include <NodeGraph/GraphDocument.h>
 #include <World/World.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
 
 #include <Core/AtomicFileWrite.h>
+#include <Core/Optional.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/ScopeExit.h>
 #include <AssetDatabase/AssetIndex.h>
@@ -186,9 +191,19 @@ constexpr StringView SparksSelectDirectorClassLabel = "Select GameDirector Class
 constexpr StringView SparksDirectorNoneLabel = "None";
 // Sparks 메뉴 첫 단 행 수다(Project Settings 행·World Override 행 — 41.6절 1·3).
 constexpr usize SparksMenuRowCount = 2;
-// 일반 에셋 창 검사가 여는 엔진 머티리얼이다(여는 함수 없는 종류 — 33.10절 6).
-constexpr StringView AssetWindowSelfTestPath = "/Engine/Materials/M_DefaultSurface";
-constexpr StringView AssetWindowSelfTestName = "M_DefaultSurface";
+// 일반 에셋 창(기본 공장) 검사 대상이다 — 편집기가 없는 형식(MaterialEditor 5.10절 — 그 형식에
+// 편집기가 생기면 그 단계가 대상을 다시 고른다).
+constexpr StringView AssetWindowSelfTestPath = "/Engine/Terrain/HoleLayer";
+constexpr StringView AssetWindowSelfTestName = "HoleLayer";
+// 머티리얼 창 검사 대상이다(EditorMaterial 편집기 — MaterialEditor 5.8절, Save Content 물음도 이
+// 패키지를 쓴다).
+constexpr StringView MaterialWindowSelfTestPath = "/Engine/Materials/M_DefaultSurface";
+constexpr StringView MaterialWindowEditorName = "MaterialEditor";
+constexpr StringView MaterialWindowFileName = "MaterialWindow.ppm";
+// 머티리얼 창 그래프 편집 검사가 초점을 주려고 누르는 빈 캔버스 자리다(창 내용 칸 비율 — 오른쪽
+// 위, 기본 배치에서 Graph 탭이고 엔진 머티리얼 노드가 없는 곳).
+constexpr float MaterialWindowCanvasClickX = 0.92f;
+constexpr float MaterialWindowCanvasClickY = 0.08f;
 // 에셋 편집기 창 메뉴 막대의 메뉴 수다(File·Edit·Asset·Window·Tools·Help).
 constexpr usize AssetWindowMenuCount = 6;
 // 에셋 편집기 창 툴바 블록 수다(Save·Browse — 기본 공장은 자기 묶음이 없다).
@@ -1837,12 +1852,12 @@ void CheckAssetWindowDrawers(ShellAssetEditors& assetEditors, AssetId asset, ui:
     drawers->Bar().CloseImmediately();
 }
 
-// 일반 에셋 창 검사다(33장 33.10절 6 ST8d2b). 엔진 머티리얼(종류는 있고 여는 함수 없음)을 종류
-// 등록부로 열면 대체 여는 쪽이 에셋 창을 연다. 주 창을 막지 않는 별도 창이고 제목은 에셋 이름이며,
-// 다시 열면 같은 창이다. 내용(Inspector)이 그려졌는지 보고 캡처를 AssetProperties.ppm에 쓴다. 창을
-// 닫으면 문서가 닫히고 패키지는 열린 채 남는다. 창 틀(MaterialEditor 5.7절 ME1b2·ME1b3a): 메뉴
-// 막대, 툴바(Save·Browse), 상태 표시줄(서랍 줄·"Ready"·도구 막대·진행 영역), 창마다 서랍(닫으면
-// 확장 서랍 자리가 빠진다).
+// 일반 에셋 창 검사다(33장 33.10절 6 ST8d2b). 편집기가 없는 엔진 에셋(지형 층 정보 — 종류는 있고
+// 여는 함수 없음)을 종류 등록부로 열면 대체 여는 쪽이 에셋 창을 연다. 주 창을 막지 않는 별도 창이고
+// 제목은 에셋 이름이며, 다시 열면 같은 창이다. 내용(Inspector)이 그려졌는지 보고 캡처를
+// AssetProperties.ppm에 쓴다. 창을 닫으면 문서가 닫히고 패키지는 열린 채 남는다. 창
+// 틀(MaterialEditor 5.7절 ME1b2·ME1b3a): 메뉴 막대, 툴바(Save·Browse), 상태 표시줄(서랍
+// 줄·"Ready"·도구 막대·진행 영역), 창마다 서랍(닫으면 확장 서랍 자리가 빠진다).
 void CheckAssetWindows(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
                        ShellAssets& assets, AssetKindRegistry& kinds,
                        ShellAssetEditors* assetEditors, const AssetWindowShell& shell,
@@ -1858,14 +1873,14 @@ void CheckAssetWindows(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     auto found = path ? assets.Session().Service().Index().FindByPath(path.Value())
                       : Result<const AssetIndexEntry*>::Failure(path.Error());
     if (!found) {
-        expect(false, "the engine material for the asset window is in the index");
+        expect(false, "the engine terrain layer info for the asset window is in the index");
         return;
     }
 
     const AssetIndexEntry& entry = *found.Value();
     const AssetKindDesc* kind = kinds.Find(entry.type);
     expect(kind != nullptr && !kind->open.IsBound() && kinds.CanOpen(entry.type),
-           "the material kind has no opener and opens through the fallback");
+           "the asset kind has no opener and opens through the fallback");
     const usize before = assetEditors->Count();
     const usize areasBefore = progress.AddedStatusBarCount();
     const usize drawerHostsBefore = shell.extensions.DrawerHostCount();
@@ -1921,7 +1936,6 @@ void CheckAssetWindows(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
         expect(false, "the asset window is captured");
     }
 
-    CheckAssetFieldMenu(allocator, windows, *window, *details, expect);
     CheckAssetWindowDrawers(*assetEditors, entry.id, *window, shell, drawerHostsBefore, expect);
 
     // 닫으면 다음 Step에 창이 빠지고 문서가 닫힌다. 패키지는 열린 채다(UE 에셋 편집기).
@@ -1932,6 +1946,126 @@ void CheckAssetWindows(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
                progress.AddedStatusBarCount() == areasBefore &&
                shell.extensions.DrawerHostCount() == drawerHostsBefore,
            "closing the asset window closes its document and keeps the package");
+}
+
+// 머티리얼 창 그래프의 노드 수다(모든 그래프 — 세션이 없거나 읽지 못하면 비었다).
+Optional<usize> MaterialWindowNodeCount(GraphEditing* graphs, ShellAssets& assets,
+                                        ShellAssetEditors& assetEditors, AssetId asset) noexcept {
+    AssetDocument* document = assetEditors.FindDocument(asset);
+    if (graphs == nullptr || document == nullptr) {
+        return {};
+    }
+
+    EditorPackageSet& set = assets.Session().Packages();
+    auto object = set.Registry().FindChild(set.Access(), document->Package(), "");
+    GraphEditSession* session = object ? graphs->Find(asset, object.Value()) : nullptr;
+    if (session == nullptr) {
+        return {};
+    }
+
+    auto read = session->Read();
+    if (!read) {
+        return {};
+    }
+
+    usize count = 0;
+    for (const nodegraph::Graph& graph : read.Value().Document().graphs) {
+        count += graph.nodes.Size();
+    }
+
+    return count;
+}
+
+// 머티리얼 창 그래프 편집 검사다(MaterialEditor 5.2절 ME1c1 완료 기준 — 그래프 편집·undo 하나):
+// 빈 캔버스를 눌러 초점을 주고 Ctrl+A·Delete로 노드를 지우면 노드가 줄고 패키지가 dirty다. Ctrl+Z
+// 한 번이 지우기 전 노드 수로 되돌린다(셸 명령 셋 → 캔버스 → 그래프 세션 기록부 경로).
+void CheckMaterialGraphEdit(ui::UiWindow& window, ui::Element& content, ShellAssets& assets,
+                            ShellAssetEditors& assetEditors, GraphEditing* graphs, AssetId asset,
+                            const auto& expect) noexcept {
+    const Optional<usize> before = MaterialWindowNodeCount(graphs, assets, assetEditors, asset);
+    auto bounds = content.GetGeometry().WindowBounds();
+    expect(before.HasValue() && before.Value() > 0 && bounds.IsOk(),
+           "the material window has a graph session with nodes");
+    if (!before || !bounds) {
+        return;
+    }
+
+    ui::Application& app = window.App();
+    const Box2<float> area = bounds.Value();
+    const Vec2 point{area.min.x + (area.max.x - area.min.x) * MaterialWindowCanvasClickX,
+                     area.min.y + (area.max.y - area.min.y) * MaterialWindowCanvasClickY};
+    auto down = app.RoutePointer({.type = ui::PointerEventType::Down, .position = point});
+    auto up = app.RoutePointer({.type = ui::PointerEventType::Up, .position = point});
+    const bool selected =
+        down && up && RouteSelfTestChord(app, input::Key::LeftControl, input::Key::A);
+    auto deleted = app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Delete));
+    (void)app.RouteKey(0, input::InputEvent::KeyUp(input::Key::Delete));
+    const Optional<usize> edited = MaterialWindowNodeCount(graphs, assets, assetEditors, asset);
+    const EditorPackageInfo* package = assets.Session().Packages().Find(asset);
+    expect(selected && deleted && deleted.Value() && edited.HasValue() &&
+               edited.Value() < before.Value() && package != nullptr && package->dirty,
+           "Ctrl+A and Delete in the material graph remove nodes and dirty the package");
+    const bool undone = RouteSelfTestChord(app, input::Key::LeftControl, input::Key::Z);
+    const Optional<usize> restored = MaterialWindowNodeCount(graphs, assets, assetEditors, asset);
+    expect(undone && restored.HasValue() && restored.Value() == before.Value(),
+           "one Ctrl+Z in the material window restores the deleted nodes");
+}
+
+// 머티리얼 창 검사다(MaterialEditor 5.8절 ME1c1·5.10절): 엔진 머티리얼을 종류 등록부로 열면
+// EditorMaterial 편집기 창(독 영역 — Viewport·Details·Graph)이 열린다. 그려졌는지 보고 캡처를
+// MaterialWindow.ppm에 쓴 뒤, Details 탭에서 에셋 칸 메뉴 검사를 하고(같은 머티리얼 객체 — Preview
+// Mesh), 그래프 편집·undo 하나를 보고 닫는다. 패키지는 열린 채다(Save Content 검사가 쓴다).
+void CheckMaterialWindow(Allocator& allocator, ui::UiWindowSet& windows, ShellAssets& assets,
+                         AssetKindRegistry& kinds, ShellAssetEditors* assetEditors,
+                         const ShellExtensions& extensions, const auto& expect) noexcept {
+    if (assetEditors == nullptr) {
+        return;
+    }
+
+    auto path = ParseLogicalPath(allocator, MaterialWindowSelfTestPath);
+    auto found = path ? assets.Session().Service().Index().FindByPath(path.Value())
+                      : Result<const AssetIndexEntry*>::Failure(path.Error());
+    if (!found) {
+        expect(false, "the engine material for the material window is in the index");
+        return;
+    }
+
+    const AssetIndexEntry& entry = *found.Value();
+    const bool opened = kinds.Open(entry.type, entry.id).IsOk();
+    ui::UiWindow* window = assetEditors->FindWindow(entry.id);
+    ui::Element* content = assetEditors->FindContent(entry.id);
+    expect(opened && window != nullptr && content != nullptr &&
+               assetEditors->FindEditorName(entry.id) == MaterialWindowEditorName &&
+               ui::ElementCast<ui::DockManager>(content) != nullptr,
+           "the engine material opens in the material editor window");
+    if (!opened || window == nullptr || content == nullptr || !DrawShellFrames(windows)) {
+        expect(false, "the material editor window is shown");
+        (void)assetEditors->Close(entry.id);
+        (void)DrawShellFrames(windows);
+        return;
+    }
+
+    ShellImage image(allocator);
+    if (DrawShellFrames(windows) && Capture(windows, *window, image)) {
+        auto bounds = content->GetGeometry().WindowBounds();
+        const PixelRect rect =
+            bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
+        expect(HasMarksOnOwnBackground(image.View(), rect),
+               "the material editor window content is drawn");
+        expect(WriteCapture(allocator, image, MaterialWindowFileName),
+               "the material editor window capture is written");
+    } else {
+        expect(false, "the material editor window is captured");
+    }
+
+    CheckAssetFieldMenu(allocator, windows, *window, *content, expect);
+    expect(DrawShellFrames(windows), "the material window draws after the asset field menu");
+    CheckMaterialGraphEdit(*window, *content, assets, *assetEditors, extensions.Graphs(), entry.id,
+                           expect);
+    expect(assetEditors->Close(entry.id).IsOk() && DrawShellFrames(windows) &&
+               assetEditors->FindWindow(entry.id) == nullptr &&
+               assets.Session().Packages().Find(entry.id) != nullptr,
+           "the material editor window closes and keeps the package");
 }
 
 // Open Level 대화상자 검사다(33.13절 4 ST8d5b): 명령이 켜져 있고, 열면 활성 모달 창에 선택기가
@@ -2495,7 +2629,7 @@ void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ShellLe
     }
 }
 
-// Save Content 물음 검사다(33.10절 10 ST8d2c). 에셋 창 검사가 열어 둔 엔진 머티리얼 패키지를
+// Save Content 물음 검사다(33.10절 10 ST8d2c). 머티리얼 창 검사가 열어 둔 엔진 머티리얼 패키지를
 // dirty로 표시하고(저장하지 않는다 — 엔진 콘텐츠) 나가기 사슬을 부른다. 물음이 활성 모달이고 행
 // 하나(고름 켬)를 보이는지 보고 캡처를 SaveContent.ppm에 쓴다. Cancel은 다음 할 일을 부르지 않고,
 // 고름을 끈 Save Selected는 아무것도 저장하지 않고 부르며, Don't Save도 부른다. 패키지는 dirty
@@ -2503,7 +2637,7 @@ void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ShellLe
 void CheckSaveContent(Allocator& allocator, ui::UiWindowSet& windows, ShellAssets& assets,
                       ShellExitPrompts& exits, ShellSaveContent& saveContent,
                       const auto& expect) noexcept {
-    auto path = ParseLogicalPath(allocator, AssetWindowSelfTestPath);
+    auto path = ParseLogicalPath(allocator, MaterialWindowSelfTestPath);
     auto found = path ? assets.Session().Service().Index().FindByPath(path.Value())
                       : Result<const AssetIndexEntry*>::Failure(path.Error());
     EditorPackageSet& packages = assets.Session().Packages();
@@ -3148,6 +3282,7 @@ int32 RunShellSelfTest(
     CheckAssetWindows(
         allocator, windows, primary, assets, kinds, assetEditors,
         {.progress = progress, .extensions = extensions, .mainDrawers = *content.drawers}, expect);
+    CheckMaterialWindow(allocator, windows, assets, kinds, assetEditors, extensions, expect);
     CheckOpenLevelDialog(allocator, windows, primary, levels, expect);
     CheckNewLevelDialog(allocator, windows, primary, levels, expect);
     CheckImportContentDialog(allocator, windows, primary, toolBar, expect);

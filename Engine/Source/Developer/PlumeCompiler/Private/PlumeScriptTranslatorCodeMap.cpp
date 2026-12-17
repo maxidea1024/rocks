@@ -209,6 +209,7 @@ bool PlumeScriptTranslator::CodeMapResolve(FrontCodeContext& context, const Plum
     if (constantType.IsValid()) {
         out.type = constantType;
         out.isStatic = false;
+        NoteCodeTouch(context.graphNode, out);
         return true;
     }
 
@@ -220,6 +221,8 @@ bool PlumeScriptTranslator::CodeMapResolve(FrontCodeContext& context, const Plum
         return false;
     }
 
+    // 맵 히스토리 걷기의 코드 낱말 등록이다(모으기 번역 — 06.12.17 PU4f2d1b).
+    NoteCodeTouch(context.graphNode, out);
     return true;
 }
 

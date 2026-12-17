@@ -94,7 +94,7 @@
 | [엔진 런타임](../EngineRuntime/README.ko.md) 4.6절·14장·29장 | 로드 호출자 = `LevelLoader`·`OpenLevel`, 외부 생성 정책, native 파생 저장 한계 해소 | LP1w·LP5 |
 | [WorldEditing](../WorldEditing.ko.md) 4장·2.5절 | 막힌 이유 (a)–(d)의 답(1.2절), WE4 = 이 문서. 4장의 "레벨 에셋 복제의 `ReissueEntityGuids`"를 WE-D17(쓰기 시점 결정적 변환)로, 2.5절의 "PackageWriter 진단"을 4.3절 자리로, "대상 레벨 힌트"를 `entityLevels`로 | 끝(WorldEditing 개정 6) |
 | [Rocks Strata](../RocksStrata/08-Prerequisites.ko.md) 8.5절 | SP-AS2 = 이 문서 | 끝 |
-| [LevelScript](../LevelScript.ko.md) 544행 표 | 레벨 패키지 단계 = 이 문서 | LP3 |
+| [LevelScript](../LevelScript/README.ko.md) 544행 표 | 레벨 패키지 단계 = 이 문서 | LP3 |
 | [ChangeNotification](../ChangeNotification.ko.md) CN-D30, [Strata](../RocksStrata/40-PeerRequests.ko.md) 40.8절 1 | `NativeEditDataPurpose::LevelSave`(레벨 저장·열기 — 7.3절) | 끝(TNR13a — ChangeNotification 개정 23, Strata 40장 개정 22) |
 | [Terrain](../Terrain/10-StagesRequests.ko.md) 10.2절 TNR13 행·2.3절 | 표 필드 이름 `componentData`, 편집 원천 저장 = `WriteNativeEditData`(용도 `LevelSave`), 쿠커 `LevelComponentDataCooker`, 런타임 hook `ReadCookedLevelData` — Terrain 담당에 알림 | TNR13a 착수 전 |
 
