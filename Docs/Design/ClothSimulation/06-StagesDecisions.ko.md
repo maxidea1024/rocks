@@ -83,6 +83,8 @@
 | CXD49 | interactor 명령은 칸 값과 칸 표지로 쌓고(같은 칸은 마지막 값), 동기화는 UE 차례(시뮬레이션 → solver 설정 → 통계 → 천 명령 → 천 설정)로 한다. `GetClothingInteractor`의 모르는 이름은 null이다 | UE 명령은 속성 칸 덮어쓰기라 칸마다 마지막 값만 남는 결과가 호출 차례 목록과 같다. 같은 프레임 `ClothConfigUpdated`와 천 명령의 결과도 같다(13.6.7절). 할당이 없어 쌓기가 실패하지 않는다. UE는 아무 일도 안 하는 기본 객체를 돌려준다. Rocks에는 그런 객체가 없고, null이 잘못된 이름을 바로 알린다 |
 | CXD45 | physics asset 로드 사본의 body마다 천 환경 몫(`ClothEnvironmentGeometry` — 단순 충돌 사본·convex 캐시)을 에셋 범위에서 만든다 | CXD43과 같은 까닭(게임 스레드는 에셋 객체를 읽지 않고, 사본 body 원소에는 UE 숫자에 필요한 원본 값이 없다). 사본은 같은 physics asset을 쓰는 컴포넌트가 나눈다 |
 | CXD34 | 진행(`Step`) 오류: `OutOfMemory`면 Warning 뒤 되돌림, 다른 오류면 Error 뒤 앞 결과 유지 | `OutOfMemory`는 진행한 결과(CXD26·CXD29)이거나 아무것도 안 바꾼 경우라 되돌려도 맞다. 다른 오류는 입력이 잘못된 프레임이라 결과를 쓰지 않는다(13.3.7절) |
+| CXD50 | 천 렌더 갱신은 매 packet 싣고 렌더러가 값으로 바뀜을 가린다(14.3절) | UE도 dynamic data마다 천 값을 복사한다. 결과 revision만으로 거르면 leader 바뀜·섞기 무게·끄기를 따로 세야 한다. 렌더러는 이미 값을 비교한다(RS12e1) |
+| CXD51 | 렌더 world scale은 지금 컴포넌트 scale(14.3절) | UE `FSkeletalMeshObject::WorldScale`은 메시 객체 만들 때 값이라 render state를 다시 만들기 전까지 옛 scale이다. Rocks는 매 packet 지금 값을 보낸다 |
 
 ### 6.3 UE와 다른 점
 
@@ -102,6 +104,8 @@
 - 엉킴 풀기: 교차 찾기·윤곽 최소화가 단일 스레드 차례(CXD10), 교차 수 버퍼 늘리기 실패는 그 substep 엉킴 풀기를 빼고 `OutOfMemory`(CXD29), 비다양체 가장자리 Warning(CXD30), 디버그 윤곽 자료·legacy 0회 뒤처리 없음(12.5.13절).
 - collision spring: 해시 넣기·제약 찾기가 단일 스레드 차례(CXD10), 삼각형 없는 정점의 이웃은 빈 집합(CXD28), 칸·LOD 정수 변환은 x86 SSE 규칙(12.4.9절).
 - 자기 충돌 구: 항목 256개 이상도 단일 스레드 차례(CXD10), 거리 0 쌍 건너뜀(CXD27), 쌍 목록 늘리기 실패는 `OutOfMemory`(CXD26), 칸 번호 변환은 모든 플랫폼에서 x86 규칙(12.3.7절).
+
+- 천 렌더 teleport: Rocks는 결과가 teleport·reset 진행이면 그 프레임 천 이전 = 현재다(5.2절·14.3절). UE는 천 이전 버퍼를 teleport로 바꾸지 않는다. 렌더 world scale은 지금 값이다(CXD51).
 
 ### 6.4 시험
 
@@ -162,6 +166,7 @@
 - 개정 32(2026-12-16): CX4a 구현 리뷰 반영 — 기준 본 float 회전은 넓힌 뒤 double 정규화(UE double pose 정밀도 — 9.8.3절, 10.2.4절 4 정정), √는 `math::Sqrt`(10.2.4절·10.3.2절), 시험 보강(성분 나눗셈 dt = float(1/7), smoothing 켠 관성 비율, 정지한 float 본의 표류 없음, 보관 속도 세 공간). reset·teleport 갈래 공간(개정 31)은 월드와 기준 본이 double 반올림만 달라 시험으로 거의 관찰할 수 없다 — 코드만 UE 순서다.
 - 개정 33(2026-12-16): CX4b 구현 리뷰 반영 — 결과 API의 지금 pose 본도 double 정규화(9.8.3절), 선속도 음수 `Sign` 시험, 성분 여럿인 각속도 golden(t × (1/√n)과 t / √n, float·double 제곱 비교를 가르는 입력은 찾지 못함 — 코드만 UE 차례). CX4c 구현 — 외력 자리는 입자별 기본 가속도(중력 + float3(원심력) × invM)로 적분과 압력 경로가 같이 쓴다. 기본 모델 FullScale이라 회전하는 기준 공간 시험은 원심력이 걸린다(그룹 회전만 보는 시험은 None).
 - 개정 63(2026-12-16): CX7b1을 CX7b1a(기반)·CX7b1b(컴포넌트)로 나눔, 로드 사본의 천 몫(13.3.14절 — Mesh `CopyClothingData`, `SkinnedMeshShared::cloth`·LOD `clothDataIndices`, 충돌은 로드 때 꺼냄), CXD35. CVar 이름을 소문자·밑줄로 고침(CVar 이름 문법 — 소문자 점 경로).
+- 개정 82(2026-12-18): CX8c 세부(14.3절) — 렌더 장면이 매 packet 천 갱신(CXD50), `BuildRenderClothUpdate`(LOD·섹션 dataIndex 거르기, `ToMatrix` 열 셋, 지금 world scale — CXD51), `ClothSimulationUpdate::revision`·`teleported`(되돌림마다), 렌더러는 값이 바뀐 천 갱신만 `ShapeFrame`(38.5e절 결정 4 개정).
 - 개정 81(2026-12-18): CX8b를 물리 세션이 구현(렌더 세션 동의) — 설계는 렌더러 38.5e절 RS12e(개정 445): compute `ClothDeformCompute`가 천 결과를 `clothVertices`에 쓰고 VS가 skin과 섞음, `RenderMeshDesc::clothSections`·`SceneChangeList::clothUpdates`, 천 섹션은 morph 없음(UE), 단계 CX8b1–CX8b3(14.1절).
 - 개정 80(2026-12-17): CX8 세부(14장) — CX8a·CX8b·CX8c로 나눔, CX8a CPU 참조 `ApplyClothToRenderVertices`(`ClothRenderVertex`·`ClothRenderDeformInput` — UE `GpuSkinVertexFactory.ush` 천 갈래: 영향 0 고정이면 skin, 정적 비율 simul, 영향 다섯은 simul을 5로 나눔, 법선·tangent 끝점 z는 저장값, 기저는 `TransformVector` 뒤 정규화 안 함, 섞기 선형), 오류는 계산 전에 모두 검사. CXR1 전달은 렌더가 skinned 다음 정점 입력을 다룰 때. CX8a 리뷰 반영: 기준은 정점 팩토리(skin cache 천 갈래와의 차이 셋은 따르지 않음), skin 기저 입력 전제, 시험 보강(저장된 셋째 무게중심·꼭짓점별 법선·W로 나눔·길이 0 기저·앞 정점이 맞아도 실패면 그대로).
 - 개정 79(2026-12-17): CX2c2(8.12절) — 영향 다섯 전수 갈래 측정(Debug 32,768 삼각형·66,049 정점 278 s), heap을 바꿀 수 없는 삼각형(AABB 거리 ≥ root × (1 + 1e-5) + 2ε, 늘 보는 목록 제외)과 64개 묶음 건너뛰기 — 순서·비교·Heapify 그대로라 결과 같음. 구현 리뷰 반영: 상대 sliver(외적 < 1e-8 × 최장 변 × 좌표 크기)는 늘 보는 목록, 원천 좌표 크기의 1e6배보다 먼 점은 거리 하한을 쓰지 않음(CX2c 최근접 포함), 여유 역할 서술 정정.

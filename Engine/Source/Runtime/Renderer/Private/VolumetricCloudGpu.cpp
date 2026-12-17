@@ -91,14 +91,26 @@ Result<void> OpenVolumetricCloudPixel(Allocator& allocator, ShaderSet& shaders,
                                       const SharedConstantSlotTable& slots, uint32 vertexEntry,
                                       shader::ShaderTypeName type,
                                       const shader::ShaderParameterLayout& layout, const char* what,
-                                      FullscreenPixelShader& out) noexcept {
+                                      FullscreenPixelShader& out,
+                                      const graphics::PipelineBindingNames& names = {}) noexcept {
     auto pixel = shaders.FindEntry(type.hash, shader::NoVertexInputType);
     if (!pixel) {
         return Result<void>::Failure(pixel.Error());
     }
 
     return OpenFullscreenPixelShader(allocator, shaders, slots, vertexEntry, pixel.Value(), layout,
-                                     graphics::PipelineBindingNames{}, what, out);
+                                     names, what, out);
+}
+
+// 합성 PS의 지역 안개 볼륨 buffer view 이름이다(44.5f절 VC6b — height fog pass와 같은 HLSL 이름).
+constexpr uint32 VolumetricCloudComposeFogVolumeDataSlot = 0;
+constexpr uint32 VolumetricCloudComposeFogVolumeTilesSlot = 1;
+
+graphics::PipelineBindingNames VolumetricCloudComposeBindingNames() noexcept {
+    graphics::PipelineBindingNames names;
+    names.bufferViews[VolumetricCloudComposeFogVolumeDataSlot] = "localFogVolumeData";
+    names.bufferViews[VolumetricCloudComposeFogVolumeTilesSlot] = "localFogVolumeTiles";
+    return names;
 }
 
 TraceScopeName VolumetricCloudShadowFilterPassName("Renderer.VolumetricCloudShadowFilter");
@@ -212,7 +224,7 @@ Result<void> OpenVolumetricCloud(Allocator& allocator, ShaderSet& shaders,
     if (auto built = OpenVolumetricCloudPixel(
             allocator, shaders, slots, opened.vertexEntry, VolumetricCloudComposePixelType,
             shader::ShaderParameterLayoutOf<VolumetricCloudComposeParameters>(), "compose",
-            opened.compose);
+            opened.compose, VolumetricCloudComposeBindingNames());
         !built) {
         return built;
     }
@@ -595,10 +607,12 @@ AddVolumetricCloudReconstructPass(RenderGraph& graph, PipelineCache& cache, Shad
 Result<void> AddVolumetricCloudComposePass(RenderGraph& graph, PipelineCache& cache,
                                            ShaderSet& shaders, const VolumetricCloudShaders& opened,
                                            const VolumetricCloudPassInputs& inputs,
-                                           GraphTexture cloudColor,
-                                           GraphTexture cloudDepth) noexcept {
+                                           GraphTexture cloudColor, GraphTexture cloudDepth,
+                                           const VolumetricCloudComposeFogInputs& fog) noexcept {
     if (!VolumetricCloudInputsUsable(opened, inputs) || inputs.sceneColor.IsNull() ||
-        cloudColor.IsNull() || cloudDepth.IsNull()) {
+        cloudColor.IsNull() || cloudDepth.IsNull() || fog.distantSkyLightLut.IsNull() ||
+        fog.volumetricFogIntegrated.IsNull() || fog.localFogVolumeData.IsNull() ||
+        fog.localFogVolumeTiles.IsNull() || fog.localFogVolumeSkyIrradiance.IsNull()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -610,6 +624,8 @@ Result<void> AddVolumetricCloudComposePass(RenderGraph& graph, PipelineCache& ca
 
     GraphicsPipelineRequest pipeline = request.Value();
     pipeline.vertexEntry = opened.vertexEntry;
+    // 지역 안개 볼륨 buffer view 이름(44.5f절 VC6b — 셰이더 자원 지도와 같은 자리)이다.
+    pipeline.state.bindings = VolumetricCloudComposeBindingNames();
     // 장면 색 = 장면 색 × 투과율 + 휘도(UE TStaticBlendState<CW_RGB, BO_Add, BF_One,
     // BF_SourceAlpha>)다.
     graphics::ColorTargetBlend blend;
@@ -639,6 +655,13 @@ Result<void> AddVolumetricCloudComposePass(RenderGraph& graph, PipelineCache& ca
     parameters->cloudColor.texture = cloudColor;
     parameters->cloudColor.sampler = SamplerOverride::Of(VolumetricCloudSampler());
     parameters->cloudDepth.texture = cloudDepth;
+    // 늦은 안개의 bilinear 갈래는 앞 깊이도 bilinear로 읽는다(UE SafeSampleVolumetricDepthTexture).
+    parameters->cloudDepth.sampler = SamplerOverride::Of(VolumetricCloudSampler());
+    parameters->skyDistantLightLut.texture = fog.distantSkyLightLut;
+    parameters->volumetricFogIntegrated.texture = fog.volumetricFogIntegrated;
+    parameters->localFogVolumeData.view = fog.localFogVolumeData;
+    parameters->localFogVolumeTiles.view = fog.localFogVolumeTiles;
+    parameters->localFogVolumeSkyIrradiance.texture = fog.localFogVolumeSkyIrradiance;
     GraphColorTarget color;
     color.texture = inputs.sceneColor;
     color.load = GraphLoadAction::Load;
@@ -646,7 +669,12 @@ Result<void> AddVolumetricCloudComposePass(RenderGraph& graph, PipelineCache& ca
     accesses.ColorTarget(color)
         .Texture(inputs.sceneDepth, graphics::ResourceAccess::SrvGraphics)
         .Texture(cloudColor, graphics::ResourceAccess::SrvGraphics)
-        .Texture(cloudDepth, graphics::ResourceAccess::SrvGraphics);
+        .Texture(cloudDepth, graphics::ResourceAccess::SrvGraphics)
+        .Texture(fog.distantSkyLightLut, graphics::ResourceAccess::SrvGraphics)
+        .Texture(fog.volumetricFogIntegrated, graphics::ResourceAccess::SrvGraphics)
+        .Texture(fog.localFogVolumeSkyIrradiance, graphics::ResourceAccess::SrvGraphics)
+        .BufferView(fog.localFogVolumeData, graphics::ResourceAccess::SrvGraphics)
+        .BufferView(fog.localFogVolumeTiles, graphics::ResourceAccess::SrvGraphics);
     VolumetricCloudEngineRecord record(*inputs.bindings);
     record.slotMap = opened.compose.slotMap;
     record.resourceMap = opened.compose.resourceMap.Get();

@@ -222,7 +222,7 @@
    - 갱신은 그 인스턴스의 천 자료 전체를 바꾼다. 빈 `data`면 천을 끈다(천 섹션은 skin만). 갱신이 없는 프레임은 직전 값을 현재·이전으로 쓴다(skin pose 규칙과 같음). 처음 받은 dataIndex와 teleport는 이전 = 현재다. teleport는 그 프레임 동안 유지한다(같은 프레임 뒤 갱신도 이전 = 새 값 — 변환 teleport 규칙과 같음).
    - 거부(그 갱신 전체 — Error, 계약 위반 수): skinned가 아님, 메시에 천 섹션이 없음, 메시 천 섹션에 없는 dataIndex·중복, positions·normals 길이가 다르거나 그 dataIndex 섹션의 `requiredSimVertices`보다 작음, 유한하지 않은 값(위치·법선·행렬·blendWeight·worldScale).
    - 결과 LOD 판정(결과 LOD ≠ 그리는 LOD면 보내지 않음 — 천 5.2절)은 보내는 쪽(CX8c 컴포넌트) 몫이다. 렌더러 메시는 LOD 하나라 LOD를 모른다.
-   - `IsSkinMoving`은 이번 프레임 천 갱신이 있고 이전 ≠ 현재(위치·법선·행렬 중 하나)여도 참이다. 갱신은 `ShapeFrame`을 올리고 `HasSceneChanges`도 참이다(PathTracing 누적 무효화 — pose와 같음).
+   - `IsSkinMoving`은 이번 프레임 천 갱신이 있고 이전 ≠ 현재(위치·법선·행렬 중 하나)여도 참이다. 값이 바뀐 갱신(자료 구성·직전 현재와 다른 값·섞기 무게·world scale)만 `ShapeFrame`을 올리고 `HasSceneChanges`도 그때만 참이다(PathTracing 누적 무효화 — 천 CX8c가 매 packet 보내므로 목록 유무로 판단하지 않는다, 천 14.3절).
 5. **프레임 자료**(`BuildSkinRecords` 확장 — `ClothFrameData`).
    - 천 섹션(skinned 행 × 메시 천 섹션)마다 레코드 묶음 2원소를 행 레코드 뒤에 붙인다. 머리 복사본(x·y·z는 행 머리와 같음, w = 천 머리 원소 또는 -1)과 천 머리(정수값 float — 현재 quad, 이전 quad, `firstVertex`, 이전 stride quad 수 1·3)다. 그 섹션 dataIndex의 자료가 없으면 w = -1(skin만)이다.
    - 그리기는 `SkinRecordOf(row, section)`으로 묶음 머리를 받는다(천 섹션이 아니면 행 레코드). 천 섹션 정점 입력은 w를 천 머리로만 읽는다(morph 없음 — UE).

@@ -16,7 +16,6 @@ namespace rocks::plume_compiler_detail {
 namespace {
 
 constexpr StringView DefaultPinParticlesPrefix = "Particles.";
-constexpr StringView DefaultPinExecIndexName = "Engine.ExecIndex";
 
 } // namespace
 
@@ -114,13 +113,24 @@ FrontDefaultUse PlumeScriptTranslator::ClassifyDefault(uint32 node, Name key, Pl
         return FrontDefaultUse::Failed;
     }
 
-    // 아래는 LowerMapGet 읽기 차례 그대로다: 맵 오류, 컴파일 상수(별칭 전 이름), 다른 틀 표가 푸는
-    // 이름(ModeSupported가 막는다), 별칭 없음, 사슬 쓰기.
+    // 아래는 LowerMapGet 읽기 차례 그대로다: 맵 오류, 컴파일 상수(별칭 전 이름), 별칭 없음, 사슬
+    // 쓰기.
     uint32 existing = FrontNone;
-    if (mapFailed || CompileConstantType(node, keyText, false) == type.type ||
-        DefaultsFrame(node, key) != nodes_[node].frame || name.IsNone() ||
+    if (mapFailed || CompileConstantType(node, keyText, false) == type.type || name.IsNone() ||
         LatestWrite(head, name, existing)) {
         return FrontDefaultUse::Unused;
+    }
+
+    // 다른 틀 표가 푸는 이름(깊이 2 이상 함수의 별칭 없는 이름)은 깊이 1 호출 입구가 첫 접촉 핀으로
+    // 정한다(06.12.17 PU4f2d1b). 입구가 정했으면 이 연결은 쓰이지 않는다. 아니면 이 연결을 깊이 1
+    // 문맥으로 컴파일해야 하는데 PU17 전이라 막는다(조용히 버리지 않는다 — 항목 유무와 상관없이).
+    if (DefaultsFrame(node, key) != nodes_[node].frame) {
+        if (FindImplicit(name, existing)) {
+            return FrontDefaultUse::Unused;
+        }
+
+        Report(PlumeCompileMessageCode::UnsupportedFeature, id, key, keyText);
+        return FrontDefaultUse::Failed;
     }
 
     FrontDefaultUse use = FrontDefaultUse::Needed;
@@ -134,7 +144,7 @@ FrontDefaultUse PlumeScriptTranslator::ClassifyDefault(uint32 node, Name key, Pl
 
         use = CallerOf(node) == FrontNone && staticSet ? FrontDefaultUse::Unused
                                                        : FrontDefaultUse::Needed;
-    } else if (FindImplicit(name, existing) || text == DefaultPinExecIndexName ||
+    } else if (FindImplicit(name, existing) || text == TranslatorExecIndexName ||
                name == dataInstanceAlive_) {
         // 읽기 규칙 2(떨어진 값 기록), 3(실행 행 번호), 6(남김 mask)은 기본값을 보지 않는다 — 실행
         // 데이터가 가리는 정상 사용이라 알리지 않는다.
@@ -164,11 +174,6 @@ FrontDefaultUse PlumeScriptTranslator::ClassifyDefault(uint32 node, Name key, Pl
 
 FrontDefaultUse PlumeScriptTranslator::AttributeDefaultUse(Name name,
                                                            StringView text) const noexcept {
-    // 생성 단계 속성은 ModeSupported가 막는다(PUD108 — d1b).
-    if (spawn_) {
-        return FrontDefaultUse::Unused;
-    }
-
     // 시스템·이미터 단계의 입자 이름은 ReadParameter가 InvalidReadNamespace로 막는다.
     if (instance_ && text.StartsWith(DefaultPinParticlesPrefix, StringComparison::CaseSensitive)) {
         return FrontDefaultUse::Unused;
@@ -178,6 +183,12 @@ FrontDefaultUse PlumeScriptTranslator::AttributeDefaultUse(Name name,
     // 않는다, 규칙 7).
     if (instance_ && !collect_ && FindAttribute(name) == nullptr) {
         return FrontDefaultUse::Ignored;
+    }
+
+    // 생성 단계 속성은 연결 값이 속성 기본값이다(PUD108 — 06.12.17 PU4f2d1b). 수식 속성·엔진 배정
+    // id는 ModeSupported가 막는다(연결 그래프를 컴파일하지 않는다).
+    if (spawn_) {
+        return EngineManagedAttribute(text) ? FrontDefaultUse::Unused : FrontDefaultUse::Needed;
     }
 
     // 갱신 단계 값은 데이터셋 입력이고, 데이터셋에 없어 미루는 속성만 연결 값이 모으기 번역의 자리
@@ -275,6 +286,32 @@ bool PlumeScriptTranslator::DefaultMapSourceValid(uint32 node, Name defaultPin, 
         }
     }
 
+    return true;
+}
+
+bool PlumeScriptTranslator::PushDefaultSite(uint32 node, uint32 head) noexcept {
+    if (nodes_[node].defaultSitePushed) {
+        return true;
+    }
+
+    // 호출 틀은 입구 맵이다(Binding 읽는 자리와 같다 — 06.12.17 규칙 6).
+    FrontDefaultSite site;
+    site.node = node;
+    site.frame = nodes_[node].frame;
+    site.head = head;
+    const uint32 caller = frames_[site.frame].caller;
+    if (caller != FrontNone) {
+        const uint32 entry =
+            InputValue(caller, sourcePin_, PlumePinTypeRef{PlumeTypes::ParameterMap, false});
+        site.head = values_[entry].IsError() ? FrontNone : values_[entry].map;
+    }
+
+    if (!defaultSites_.TryPushBack(site)) {
+        outOfMemory_ = true;
+        return false;
+    }
+
+    nodes_[node].defaultSitePushed = true;
     return true;
 }
 

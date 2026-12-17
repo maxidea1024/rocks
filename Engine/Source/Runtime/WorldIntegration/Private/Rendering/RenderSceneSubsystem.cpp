@@ -17,6 +17,9 @@
 #include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
 #include <WorldIntegration/Components/SkinnedMeshComponent.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
+#include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
+#include <WorldIntegration/Components/SkeletalMeshComponent.h>
+#include <WorldIntegration/Rendering/RenderClothUpdateBuild.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
 #include <WorldIntegration/Rendering/RenderSceneEngineSubsystem.h>
 
@@ -51,12 +54,13 @@ Result<Span<const T>> CopyToArena(FrameArena& arena, Span<const T> source) noexc
 } // namespace
 
 RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
-    : allocator_(allocator), primitives_(allocator), freePrimitives_(allocator),
-      instanceGenerations_(allocator), freeInstances_(allocator), removes_(allocator),
-      lights_(allocator), freeLights_(allocator), lightIdGenerations_(allocator),
-      freeLightIds_(allocator), lightRemoves_(allocator), captureRemoves_(allocator),
-      localFogVolumeRemoves_(allocator), visualizers_(allocator), freeVisualizers_(allocator),
-      visualizerLines_(allocator), visualizerTriangles_(allocator), visualizerSprites_(allocator) {
+    : allocator_(allocator), primitives_(allocator), clothScratch_(allocator),
+      freePrimitives_(allocator), instanceGenerations_(allocator), freeInstances_(allocator),
+      removes_(allocator), lights_(allocator), freeLights_(allocator),
+      lightIdGenerations_(allocator), freeLightIds_(allocator), lightRemoves_(allocator),
+      captureRemoves_(allocator), localFogVolumeRemoves_(allocator), visualizers_(allocator),
+      freeVisualizers_(allocator), visualizerLines_(allocator), visualizerTriangles_(allocator),
+      visualizerSprites_(allocator) {
 }
 
 RenderSceneSubsystem::~RenderSceneSubsystem() noexcept = default;
@@ -287,6 +291,9 @@ void RenderSceneSubsystem::RestartPrimitive(Primitive& primitive) noexcept {
     primitive.addSent = false;
     primitive.transformDirty = false;
     primitive.poseSent = false;
+    primitive.clothSourceSeen = ObjectHandle{};
+    primitive.clothRevisionSeen = 0;
+    primitive.clothTeleportPending = false;
     primitive.waitFrames = 0;
     primitive.waitReported = false;
 }
@@ -507,11 +514,13 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     }
 
     auto poses = arena.TryNewArray<render::RenderSkinPose>(skinnedCount);
-    if (!poses) {
-        return Result<void>::Failure(poses.Error());
+    auto cloths = arena.TryNewArray<render::RenderClothUpdate>(skinnedCount);
+    if (!poses || !cloths) {
+        return Result<void>::Failure(!poses ? poses.Error() : cloths.Error());
     }
 
     usize pose = 0;
+    usize cloth = 0;
     for (Primitive& primitive : primitives_) {
         if (primitive.state != PrimitiveState::Live) {
             continue;
@@ -533,6 +542,14 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                 return Result<void>::Failure(built.Error());
             } else if (built.Value()) {
                 ++pose;
+            }
+
+            // 천 결과(천 14.3절 CX8c): 매 packet 싣는다(값이 같으면 렌더러가 움직이지 않음으로
+            // 본다).
+            if (auto built = BuildClothUpdate(arena, primitive, cloths.Value()[cloth]); !built) {
+                return Result<void>::Failure(built.Error());
+            } else if (built.Value()) {
+                ++cloth;
             }
         }
 
@@ -616,6 +633,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     out.transforms = Span<const render::RenderInstanceTransform>(moves.Value().Data(), moveCount);
     out.removes = removes.Value();
     out.skinPoses = Span<const render::RenderSkinPose>(poses.Value().Data(), pose);
+    out.clothUpdates = Span<const render::RenderClothUpdate>(cloths.Value().Data(), cloth);
     // 아직 보내지 않은 인스턴스 수(30.3절 RS7b4 — 렌더러가 적재 중 반사 capture를 미룬다)다.
     // 적재 중 지정 cube 수는 BuildLightChanges가 더한다(RS7b5a).
     out.pendingLoads = PendingPrimitives();
@@ -669,6 +687,61 @@ Result<bool> RenderSceneSubsystem::BuildSkinPose(FrameArena& arena, Primitive& p
     return built;
 }
 
+Result<bool> RenderSceneSubsystem::BuildClothUpdate(FrameArena& arena, Primitive& primitive,
+                                                    render::RenderClothUpdate& out) noexcept {
+    MeshRenderInfo info;
+    if (connection_ == nullptr || !connection_->FindMesh(primitive.mesh, info) ||
+        info.desc == nullptr || info.desc->clothSections.IsEmpty()) {
+        return Result<bool>::Success(false);
+    }
+
+    Result<bool> built = Result<bool>::Success(false);
+    (void)world_->With<SkeletalMeshComponent>(
+        primitive.component, [&](SkeletalMeshComponent& component) noexcept {
+            if (auto filled = component.GetUpdateClothSimulationData(clothScratch_); !filled) {
+                built = Result<bool>::Failure(filled.Error());
+                return;
+            }
+
+            auto made = BuildRenderClothUpdate(arena, clothScratch_, info.desc->clothSections,
+                                               primitive.mesh.lod, out);
+            if (!made) {
+                built = Result<bool>::Failure(made.Error());
+                return;
+            }
+
+            // 잘못된 결과(쿠킹·solver 불일치·비유한 값)는 그 섹션을 skin으로 그리고 프리미티브마다
+            // 한 번 알린다(매 packet Error가 쌓이지 않게).
+            if (made.Value() != 0 && !primitive.clothInvalidReported) {
+                primitive.clothInvalidReported = true;
+                Log::Warning(LogRenderScene,
+                             "Render scene dropped {Count} invalid cloth result(s) of skeletal "
+                             "mesh component #{Slot}; those sections render skinned",
+                             made.Value(), primitive.component.slot);
+            }
+
+            // 새 결과가 이어지지 않거나(teleport·reset·새 천) 출처가 바뀌면(leader 묶기·풀기·교체)
+            // 받아들여질 때까지 teleport로 싣는다(이전 = 현재 — 5.2절).
+            if (clothScratch_.revision != primitive.clothRevisionSeen ||
+                clothScratch_.source != primitive.clothSourceSeen) {
+                const bool switched = !primitive.clothSourceSeen.IsNull() &&
+                                      !clothScratch_.source.IsNull() &&
+                                      clothScratch_.source != primitive.clothSourceSeen;
+                primitive.clothTeleportPending =
+                    primitive.clothTeleportPending || clothScratch_.teleported || switched;
+                primitive.clothRevisionSeen = clothScratch_.revision;
+                primitive.clothSourceSeen = clothScratch_.source;
+            }
+
+            out.id = primitive.instance;
+            out.teleport = primitive.clothTeleportPending;
+            primitive.clothInFlight = true;
+            primitive.clothTeleportInFlight = out.teleport;
+            built = Result<bool>::Success(true);
+        });
+    return built;
+}
+
 void RenderSceneSubsystem::Commit(bool accepted) noexcept {
     for (Primitive& primitive : primitives_) {
         if (accepted && primitive.addInFlight) {
@@ -685,9 +758,14 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
             primitive.poseFrameSent = primitive.poseFrameInFlight;
         }
 
+        if (accepted && primitive.clothInFlight && primitive.clothTeleportInFlight) {
+            primitive.clothTeleportPending = false;
+        }
+
         primitive.addInFlight = false;
         primitive.transformInFlight = false;
         primitive.poseInFlight = false;
+        primitive.clothInFlight = false;
     }
 
     if (accepted) {

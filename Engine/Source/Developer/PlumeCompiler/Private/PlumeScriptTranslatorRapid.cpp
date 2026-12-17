@@ -328,6 +328,11 @@ bool PlumeScriptTranslator::LowerAssignment(uint32 node) noexcept {
                 return FailOutputs(node);
             }
 
+            // 맵 히스토리 걷기의 읽기 이름 등록이다(모으기 번역 — 06.12.17 PU4f2d1b).
+            if (!NoteAssignmentTouch(node, readName.Value(), readName.Value(), type, false)) {
+                return FailOutputs(node);
+            }
+
             // 엔진 상수 binding은 기본값 핀이 연결된 셈이라 즉시 상수가 아니다.
             const bool candidate = topLevel && bindings[index].IsEmpty();
             uint32 written = FrontNone;
@@ -361,6 +366,18 @@ bool PlumeScriptTranslator::LowerAssignment(uint32 node) noexcept {
         const Name written = AliasName(node, target, id, target);
         if (!written.IsNone()) {
             head = WriteParameter(node, head, written, target, value, id, target);
+        }
+    }
+
+    // 히스토리 걷기의 대상 쓰기는 읽기 뒤다(모으기 번역 — UE Assignment 그래프는 MapGet 다음
+    // MapSet).
+    for (usize index = 0; collect_ && index < targets.Size(); ++index) {
+        const Name target = targets[index];
+        const Name written = AliasName(node, target, id, target);
+        if (!written.IsNone() &&
+            !NoteAssignmentTouch(node, written, target, PlumePinTypeOf(FindPin(node, target)->type),
+                                 true)) {
+            return FailOutputs(node);
         }
     }
 

@@ -304,6 +304,12 @@ bool PlumeScriptTranslator::LowerCall(uint32 node) noexcept {
         return FailOutputs(node);
     }
 
+    // 호출 입구 평가: 이 호출 구간에서 처음 등록된 변수의 기본값을 피호출 몸체보다 먼저 정한다
+    // (06.12.17 PU4f2d1b — 기본값 그래프를 기다리면 다시 들어와 이어서 한다).
+    if (!EvaluateEntry(node, child)) {
+        return false;
+    }
+
     const uint32 calleeOutput = frames_[child].output;
     if (nodes_[calleeOutput].state == FrontNodeState::Unvisited) {
         pendingNode_ = calleeOutput;
@@ -441,7 +447,8 @@ Name PlumeScriptTranslator::AliasNameIn(uint32 frameIndex, Name name, Guid id, N
     const FrontFrame& frame = frames_[frameIndex];
     // 단계 틀 별칭은 None이다(글자 "None"이 아니라 빈 별칭).
     NameLease aliasLease;
-    const StringView alias = frame.alias.IsNone() ? StringView() : NameText(frame.alias, aliasLease);
+    const StringView alias =
+        frame.alias.IsNone() ? StringView() : NameText(frame.alias, aliasLease);
     NameLease lease;
     const StringView text = NameText(name, lease);
     StringView first;

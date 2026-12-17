@@ -1066,6 +1066,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     // flag 끔).
     const bool fogDrawn = fog.present && result.view.lighting;
     result.fog = fogDrawn;
+    result.heightFog = fogDrawn;
     result.fogConstants = NoHeightFogConstants();
     if (fogDrawn) {
         result.fogConstants = ComputeHeightFogConstants(fog, result.view.cameraLocation.z,

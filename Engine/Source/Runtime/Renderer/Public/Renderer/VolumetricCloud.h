@@ -106,6 +106,10 @@ struct VolumetricCloudSettings {
     // r.VolumetricCloud.EnableAerialPerspectiveSampling, 기본 켬). 대기가 없는 view는 켜도 적용하지
     // 않는다.
     bool aerialPerspectiveSampling = true;
+    // 구름 안개(44.5f절 VC6b): 늦게 적용(합성 PS — UE r.VolumetricCloud.ApplyFogLate, 기본 켬, VRT
+    // Mode 0일 때만)과 모든 추적 픽셀에 적용(UE r.VolumetricCloud.ApplyFogOnAllPixel, 기본 끔)이다.
+    bool applyFogLate = true;
+    bool applyFogOnAllPixel = false;
     // 볼륨 렌더 타깃 방식(44.5c절 VC3 — 0 = 1/4 추적 + 1/2 재구성 + 업샘플, 1 = 1/2 추적 + 업샘플,
     // 2·3은 후속이라 렌더러가 Warning 한 번 뒤 0으로 그린다 — UE r.VolumetricRenderTarget.Mode)다.
     uint32 renderTargetMode = VolumetricRenderTargetDefaultMode;
@@ -292,6 +296,15 @@ struct VolumetricCloudReconstructInputs {
     Mat4d clipToPrevClip = Mat4d::Identity();
     Mat4d clipToTranslatedWorld = Mat4d::Identity();
 };
+
+// 구름 안개 칸 cloudFog(44.5f절 VC6b — UE :742–752·:2365·:2377–2388)를 싣는다. heightFog는 view가
+// 장면 height fog를 그리는가, fog는 view가 안개 pass를 그리는가(height fog ∨ 지역 안개 볼륨),
+// volumetricFog는 view가 볼륨 안개를 그리는가, mode는 실제로 그리는 VRT 방식(0·1)이다. 늦게 적용 =
+// applyFogLate ∧ mode 0이면 추적 안 안개 둘을 끄고 합성 표지를 켠다(fog일 때 — UE FApplyFog).
+ROCKS_RENDERER_API void ApplyVolumetricCloudFog(VolumetricCloudConstants& constants,
+                                                const VolumetricCloudSettings& settings,
+                                                bool heightFog, bool fog, bool volumetricFog,
+                                                uint32 mode) noexcept;
 
 // 배치·재구성 값을 구름 상수에 싣는다(추적 크기·합성 크기·추적 좌표·1/2 깊이 좌표·재구성 칸).
 ROCKS_RENDERER_API void
