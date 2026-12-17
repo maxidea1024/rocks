@@ -12,8 +12,6 @@ namespace {
 
 constexpr StringView ModeUserNamespace = "User";
 constexpr StringView ModeNpcNamespace = "NPC";
-// 기본값을 입구에서 푸는 모듈 깊이다(UE top-level 함수 호출 — 별칭 없는 이름은 여기서 한 번 푼다).
-constexpr uint32 ModeTopLevelDepth = 1;
 // UE GetOldPositionTypeVariables다: vec3 변수가 이 이름에 묶이면 position으로 읽는다(옛 자산의
 // vec3 입력이 지금 position인 이름에 묶인 경우 — 시뮬레이션 공간 값은 같은 float 셋이다).
 constexpr StringView ModeOldPositionNames[] = {
@@ -66,11 +64,12 @@ bool ModeNamespaceIs(StringView text, StringView segment) noexcept {
 uint32 PlumeScriptTranslator::DefaultsFrame(uint32 node, Name key) const noexcept {
     uint32 frame = nodes_[node].frame;
     NameLease keyLease;
-    if (frames_[frame].depth <= ModeTopLevelDepth || ModeIsModuleAliased(NameText(key, keyLease))) {
+    if (frames_[frame].depth <= TranslatorTopLevelDepth ||
+        ModeIsModuleAliased(NameText(key, keyLease))) {
         return frame;
     }
 
-    while (frames_[frame].depth > ModeTopLevelDepth) {
+    while (frames_[frame].depth > TranslatorTopLevelDepth) {
         frame = frames_[frame].parent;
     }
 
@@ -143,14 +142,27 @@ bool PlumeScriptTranslator::ModeSupported(uint32 node, uint32 frame, PlumeDefaul
         return true;
     }
 
-    // 속성 이름 변수의 모드는 생성 단계 미루기(PU4f1b)와 함께 정한다(규칙 5 — PUD108은 d1b).
     // Custom은 기본값 핀이 연결된 읽기다(연결 없는 Custom은 LowerMapGet이 Value로 읽는다 — 06.12.17
-    // 규칙 1·2). 갱신 단계 속성의 Custom은 연결 그래프를 컴파일하지 않고 미룬 속성 순회(PU4f1b)만
-    // 쓴다(UE HandleReadUnknownMissingDefault의 Custom 길).
-    // 속성 판정은 읽기 길과 같다(ReadsAttribute — 시스템·이미터 단계 Emitter. 접두 포함).
+    // 규칙 1·2). 속성 판정은 읽기 길과 같다(ReadsAttribute — 시스템·이미터 단계 Emitter. 접두
+    // 포함). 속성 이름 변수(PUD108 — 06.12.17 PU4f2d1b): 생성 단계는 Binding·연결 Custom을
+    // 받는다(수식 속성·엔진 배정 id는 원본·엔진 값 길이 먼저라 막는다). uniform으로 읽는 인스턴스
+    // 이름의 Binding은 값에 닿지 않아 막는다(연결 Custom은 분류가 DefaultPinLinkIgnored로 알린다).
+    // 갱신 단계 Custom은 연결 그래프를 컴파일하지 않고 미룬 속성 순회(PU4f1b)만 쓰고, 갱신 단계
+    // Binding은 막는다(UE HandleReadUnknownMissingDefault의 Custom 길). FailIfPreviouslyNotSet
+    // 속성은 막는다.
     const bool attribute = ReadsAttribute(aliased);
     const bool custom = mode == PlumeDefaultMode::Custom;
-    bool supported = attribute ? custom && !spawn_ : mode == PlumeDefaultMode::Binding || custom;
+    const bool binding = mode == PlumeDefaultMode::Binding;
+    bool supported = binding || custom;
+    if (attribute) {
+        const bool uniformRead = instance_ && !collect_ && FindAttribute(name) == nullptr;
+        if (uniformRead || !spawn_) {
+            supported = custom;
+        } else {
+            supported = (binding || custom) && !EngineManagedAttribute(aliased);
+        }
+    }
+
     if (!attribute && mode == PlumeDefaultMode::FailIfPreviouslyNotSet) {
         // 진단이 나지 않는 경우만 Value로 컴파일한다(규칙 3 — 진단은 PU17). 앞선 쓰기는 사슬
         // 쓰기와 보이는 기본값 핀 읽기의 기록이다(숨은 핀 기록은 UE에서 명시 정의가 아니다).
@@ -190,6 +202,13 @@ bool PlumeScriptTranslator::DefaultPinHidden(Name key,
                                    variable->mode == PlumeDefaultMode::FailIfPreviouslyNotSet);
 }
 
+PlumeTypeId PlumeScriptTranslator::BindingReadType(Name binding, PlumeTypeId type) const noexcept {
+    NameLease lease;
+    return type == PlumeTypes::Vec3 && ModeIsOldPosition(NameText(binding, lease))
+               ? PlumeTypes::Position
+               : type;
+}
+
 uint32 PlumeScriptTranslator::ReadBound(uint32 node, uint32 frame,
                                         const PlumeCompileVariable& variable, Name name,
                                         PlumeTypeId type, uint32 head, Guid id, Name pin) noexcept {
@@ -202,8 +221,8 @@ uint32 PlumeScriptTranslator::ReadBound(uint32 node, uint32 frame,
     // 옛 위치 고침은 별칭 전 이름으로 본다.
     NameLease bindingLease;
     const StringView bindingText = NameText(variable.binding, bindingLease);
-    const bool oldPosition = type == PlumeTypes::Vec3 && ModeIsOldPosition(bindingText);
-    const PlumeTypeId readType = oldPosition ? PlumeTypes::Position : type;
+    const PlumeTypeId readType = BindingReadType(variable.binding, type);
+    const bool oldPosition = readType != type;
     // binding 이름이 컴파일 상수면 그 값이다(UE 안쪽 HandleParameterRead가
     // GetLiteralConstantVariable· HandleBoundConstantVariableToDataSetRead를 사슬보다 먼저 본다 —
     // 별칭 전 이름, 맵 읽기).
@@ -236,6 +255,13 @@ uint32 PlumeScriptTranslator::ReadBound(uint32 node, uint32 frame,
         }
 
         value = MakeValue(PlumeTypes::Vec3, parts.View());
+    }
+
+    // 생성 단계 속성의 binding 값은 속성 읽기 길(ReadAttribute)을 지나지 않으므로 읽은 속성에 직접
+    // 넣는다(PUD108 — 앞 쓰기가 정한 값은 읽은 속성이 아니다).
+    NameLease nameLease;
+    if (ReadsAttribute(NameText(name, nameLease)) && !NoteRead(name)) {
+        return ErrorValue();
     }
 
     // 정해진 값은 떨어진 값 기록에 남는다(UE ParamMapSetVariablesToChunks — 같은 입력의 다른

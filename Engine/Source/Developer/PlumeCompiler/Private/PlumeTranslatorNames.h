@@ -34,6 +34,11 @@ inline constexpr StringView TranslatorParticleUniqueIdName = "Particles.UniqueID
 inline constexpr StringView TranslatorTotalSpawnedMember = "TotalSpawnedParticles";
 // 남김 mask 이름이다(쓰기가 bool만 받고 커밋이 행을 남길지 정한다).
 inline constexpr StringView TranslatorDataInstanceAlive = "DataInstance.Alive";
+// 실행 행 번호 엔진 이름이다(읽기 규칙 3).
+inline constexpr StringView TranslatorExecIndexName = "Engine.ExecIndex";
+// 맨 위 모듈 호출 깊이다(UE InTopLevelFunctionCall — 단계·이미터 틀이 부른 호출). 별칭 없는
+// 이름의 기본값은 이 깊이 호출 입구에서 한 번 푼다(06.12.16 PU4f2c1·06.12.17 PU4f2d1b).
+inline constexpr uint32 TranslatorTopLevelDepth = 1;
 // 인라인 노드 상태 수 상한이다(순환 없는 인라인도 지수로 늘 수 있다 — 6.12.7절). 호출 틀과 이미터
 // 틀이 같이 센다.
 inline constexpr usize TranslatorMaxNodeStates = usize{1} << 20;

@@ -16,7 +16,6 @@ namespace rocks::plume_compiler_detail {
 namespace {
 
 constexpr StringView MapParticlesPrefix = "Particles.";
-constexpr StringView MapExecIndexName = "Engine.ExecIndex";
 
 // 외부 상수 이름공간이다(UE IsExternalConstantNamespace — 입자 단계는 IsParentName 이름도).
 constexpr StringView MapConstantNamespaces[] = {"Engine.", "User.", "NPC.", "Array."};
@@ -127,7 +126,7 @@ uint32 PlumeScriptTranslator::ReadParameter(Name name, PlumeTypeId type, uint32 
         return written;
     }
     // 3. 실행 행 번호.
-    if (text == MapExecIndexName) {
+    if (text == TranslatorExecIndexName) {
         if (type != PlumeTypes::Int) {
             Report(PlumeCompileMessageCode::ConstantTypeMismatch, node, pin, text);
             return ErrorValue();

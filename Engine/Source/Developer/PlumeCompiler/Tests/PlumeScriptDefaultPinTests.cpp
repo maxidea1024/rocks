@@ -524,7 +524,7 @@ TEST(PlumeCompiler_DefaultPinLinkIgnored) {
 
 TEST(PlumeCompiler_DefaultPinAttributes) {
     // 갱신 단계 속성의 Custom 연결은 데이터셋 값이고 연결 그래프를 컴파일하지 않는다. 생성 단계
-    // 속성의 Custom 연결은 PUD108(d1b)까지 UnsupportedFeature다.
+    // 속성의 Custom 연결은 연결 값이 그 속성 값이다(PUD108 — 읽은 자리와 단계 끝 생성 값).
     ScriptEnv env;
     {
         ScriptDoc doc(env);
@@ -554,8 +554,13 @@ TEST(PlumeCompiler_DefaultPinAttributes) {
         doc.Connect(PinLinkedInput(doc), "Output", get, "Particles.Mass Default");
         doc.Connect(get, "Particles.Mass", set, "Particles.Age");
         doc.Connect(set, "Dest", output, "Source");
-        CHECK(OnlyMessage(PinCompile(doc, output, PlumeScriptRole::ParticleSpawn),
-                          PlumeCompileMessageCode::UnsupportedFeature, "Particles.Mass"));
+        const PlumeCompiledScript compiled =
+            PinCompile(doc, output, PlumeScriptRole::ParticleSpawn);
+        REQUIRE(compiled.succeeded);
+        CHECK(compiled.messages.IsEmpty());
+        CHECK(PinUniform(compiled, PinLinkedName) != nullptr);
+        CHECK(PinRun(compiled, "Particles.Age") == PinLinked);
+        CHECK(PinRun(compiled, "Particles.Mass") == PinLinked);
     }
 }
 
@@ -822,9 +827,9 @@ TEST(PlumeCompiler_DefaultPinMapSourceChecks) {
 }
 
 TEST(PlumeCompiler_DefaultPinInstanceNames) {
-    // 시스템 단계 인스턴스 이름은 속성 판정이 읽기 길과 같다(24.44 리뷰 반영 M1): 갱신 단계에서
-    // layout에 없어 uniform으로 읽으면 DefaultPinLinkIgnored, 생성 단계 Custom 연결은
-    // PUD108(d1b)까지 UnsupportedFeature다. 별칭 없는 Emitter. 이름도 같다.
+    // 시스템 단계 인스턴스 이름은 속성 판정이 읽기 길과 같다(24.44 리뷰 반영 M1):
+    // layout에 없어 uniform으로 읽으면 갱신·생성 단계 모두 DefaultPinLinkIgnored다(PUD108 —
+    // 연결이 값에 닿지 않는다). 별칭 없는 Emitter. 이름도 같다.
     ScriptEnv env;
     for (const StringView name : {StringView("System.X"), StringView("Emitter.X")}) {
         for (const PlumeScriptRole role :
@@ -846,11 +851,6 @@ TEST(PlumeCompiler_DefaultPinInstanceNames) {
             doc.Connect(get, name, set, "System.Y");
             doc.Connect(set, "Dest", output, "Source");
             const PlumeCompiledScript compiled = doc.Compile(output, role);
-            if (role == PlumeScriptRole::SystemSpawn) {
-                CHECK(OnlyMessage(compiled, PlumeCompileMessageCode::UnsupportedFeature, name));
-                continue;
-            }
-
             CHECK(OnlyWarning(compiled, PlumeCompileMessageCode::DefaultPinLinkIgnored, name));
             CHECK(PinUniform(compiled, name) != nullptr);
             CHECK(PinUniform(compiled, PinLinkedName) == nullptr);
