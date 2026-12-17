@@ -344,11 +344,17 @@ bool ExportsElement(const BodyShapeElement& element) noexcept {
     case BodyGeometryKind::Cylinder:
     case BodyGeometryKind::Convex:
         return true;
+    // 삼각형 메시·heightfield는 단순 역할일 때 낸다(UE가 단순 형상을 먼저 쓴다 — 지형은 단순 mip이
+    // 다르면 원소 둘을 내고 단순 쪽이 내비에 든다, PhysicsModule 12.5절).
     case BodyGeometryKind::TriangleMesh:
+    case BodyGeometryKind::Heightfield:
         return element.simpleQuery;
-    default:
+    case BodyGeometryKind::None:
+    case BodyGeometryKind::TaperedCapsule:
         return false;
     }
+
+    return false;
 }
 
 // UE FTransform 곱(first 먼저 — shear 버림)이다.

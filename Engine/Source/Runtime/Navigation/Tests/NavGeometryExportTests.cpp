@@ -26,6 +26,7 @@
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Physics/ConvexHullPoints.h>
+#include <World/Physics/HeightfieldData.h>
 #include <World/Physics/TriangleMeshData.h>
 #include <World/Primitives/BoxComponent.generated.h>
 #include <World/Primitives/BoxComponent.h>
@@ -230,6 +231,33 @@ TEST(NavExport_PrimitiveCountsAndWinding) {
     REQUIRE(Export(BodyShapeElement::TriangleMesh(ground), mesh));
     REQUIRE(mesh.TriangleCount() == 2u);
     CHECK(OutwardFrom(mesh, 0, 2, Vec3d(50.0, 50.0, -10.0)));
+}
+
+// heightfield(PhysicsModule 12.5절): 단순 역할이면 칸마다 두 삼각형(구멍 칸 빼기 — 앞면 +Z)을
+// 내고, 복잡 전용이면 내지 않는다(UE가 단순 형상을 먼저 쓴다).
+TEST(NavExport_Heightfield) {
+    auto made = SharedPtr<HeightfieldData>::TryMake(DataAllocator(), DataAllocator());
+    REQUIRE(made);
+    HeightfieldData& data = *made.Value();
+    data.sampleCount = 3;
+    data.sampleScale = Vec3d(100.0, 100.0, 1.0);
+    REQUIRE(data.heights.TryResize(9));
+    for (uint16& height : data.heights) {
+        height = static_cast<uint16>(HeightfieldZeroHeight);
+    }
+
+    REQUIRE(data.cellMaterials.TryResize(4));
+    data.cellMaterials[3] = HeightfieldHoleMaterial;
+    NavGeometry geometry;
+    REQUIRE(Export(BodyShapeElement::Heightfield(made.Value()), geometry));
+    CHECK(geometry.TriangleCount() == 6u);
+    CHECK(OutwardFrom(geometry, 0, 6, Vec3d(100.0, 100.0, -10.0)));
+
+    BodyShapeElement complexOnly = BodyShapeElement::Heightfield(Move(made.Value()));
+    complexOnly.simpleQuery = false;
+    NavGeometry none;
+    REQUIRE(Export(complexOnly, none));
+    CHECK(none.TriangleCount() == 0u);
 }
 
 TEST(NavExport_SkippedAndRejectedElements) {

@@ -744,8 +744,8 @@
     "Jolt/Physics/Collision/Shape/EmptyShape.cpp": "61ea0e6dc9e4e28a0ab6f7f105b17c1804279a5ba209262eb25cf2bb87473efc",
     "Jolt/Physics/Collision/Shape/EmptyShape.h": "33ca790068fb8673cb8fd89510ac7b0738ea4c606ae75c919f1791de0a2c65fd",
     "Jolt/Physics/Collision/Shape/GetTrianglesContext.h": "49473a6d387c9b21ff1a4d9949b58f1a50203b542ae1aa5c007bb3260fa47605",
-    "Jolt/Physics/Collision/Shape/HeightFieldShape.cpp": "cb23ba3303eb77aa719c496e3f2c497e5014e9fb18d4861dd596338e5fd1e1cd",
-    "Jolt/Physics/Collision/Shape/HeightFieldShape.h": "176b7a31a20d74efe6fca10728dab0115185ad16ed26615d34fe2fb9508ed153",
+    "Jolt/Physics/Collision/Shape/HeightFieldShape.cpp": "e91c1e41ad1abce4654331a8035645ad1af29a16163895c4b26edb8d5e9c3da1",
+    "Jolt/Physics/Collision/Shape/HeightFieldShape.h": "f191daf40a8ae27738e0621d2f92e17e69b004f4ac6d56f392c21c0ab0307755",
     "Jolt/Physics/Collision/Shape/MeshShape.cpp": "6f2ac4774d069e436b05ac2fbf8362b4d99421bd070e33abd64c4df1b550c10b",
     "Jolt/Physics/Collision/Shape/MeshShape.h": "41e74234697e00fdde1c059265eccfa869ee95d09612d93fa8a07ef482bb390c",
     "Jolt/Physics/Collision/Shape/MutableCompoundShape.cpp": "9a00bb8b6cac2db5ac7682ed5e1f3938777637d2e3bfe6b4241070f2c737b8e5",
@@ -967,6 +967,16 @@
   ],
   "patch": "Rocks.patch",
   "modifications": [
+    {
+      "file": "Jolt/Physics/Collision/Shape/HeightFieldShape.cpp",
+      "upstreamSha256": "cb23ba3303eb77aa719c496e3f2c497e5014e9fb18d4861dd596338e5fd1e1cd",
+      "reason": "Add cell holes: HeightFieldShapeSettings::mHoleMaterialIndex (default cNoHoleMaterialIndex, serialized with the settings and in Save/RestoreBinaryState, copied by Clone) makes both triangles of every cell whose material index equals it absent: DecodingContext::WalkHeightField skips the cell (all ray casts, shape casts, collide shape, soft body vertices and GetTrianglesStart/Next walk through it), ProjectOntoSurface finds no surface in it, Draw skips it and CalculateActiveEdges gives its triangles zero normals so the edges next to a hole are active like the outer border (the constructor now stores the material indices before calculating the active edges; SetHeights recalculates them with the stored holes). HeightFieldShape::IsHoleCell and GetHoleMaterialIndex read it. Upstream only has sample holes (cNoCollisionValue removes every triangle touching the sample); UE Chaos height fields remove single cells with material index 255, which Rocks terrain collision needs (Docs/Design/PhysicsModule chapter 12 PH13, Docs/Design/PhysicsJoltAdapter.ko.md section 4). Fix GetTrianglesNext resuming: an aborted walk restarts the whole leaf block, so a block that did not fit the buffer returned its first triangles twice when leaf blocks have fewer triangles than a multiple of the request (holes, cNoCollisionValue samples, sub-blocks rejected by the GetTrianglesStart box); HSGetTrianglesContext now counts the triangles of the current leaf block and skips that many after a restart."
+    },
+    {
+      "file": "Jolt/Physics/Collision/Shape/HeightFieldShape.h",
+      "upstreamSha256": "176b7a31a20d74efe6fca10728dab0115185ad16ed26615d34fe2fb9508ed153",
+      "reason": "Add cell holes: HeightFieldShapeSettings::mHoleMaterialIndex (default cNoHoleMaterialIndex, serialized with the settings and in Save/RestoreBinaryState, copied by Clone) makes both triangles of every cell whose material index equals it absent: DecodingContext::WalkHeightField skips the cell (all ray casts, shape casts, collide shape, soft body vertices and GetTrianglesStart/Next walk through it), ProjectOntoSurface finds no surface in it, Draw skips it and CalculateActiveEdges gives its triangles zero normals so the edges next to a hole are active like the outer border (the constructor now stores the material indices before calculating the active edges; SetHeights recalculates them with the stored holes). HeightFieldShape::IsHoleCell and GetHoleMaterialIndex read it. Upstream only has sample holes (cNoCollisionValue removes every triangle touching the sample); UE Chaos height fields remove single cells with material index 255, which Rocks terrain collision needs (Docs/Design/PhysicsModule chapter 12 PH13, Docs/Design/PhysicsJoltAdapter.ko.md section 4). Fix GetTrianglesNext resuming: an aborted walk restarts the whole leaf block, so a block that did not fit the buffer returned its first triangles twice when leaf blocks have fewer triangles than a multiple of the request (holes, cNoCollisionValue samples, sub-blocks rejected by the GetTrianglesStart box); HSGetTrianglesContext now counts the triangles of the current leaf block and skips that many after a restart."
+    },
     {
       "file": "Jolt/Physics/Constraints/ConstraintPart/AngleConstraintPart.h",
       "upstreamSha256": "035288def145aa6426ace6c625a36c6405114994b12255b5d44a386951881fe1",
