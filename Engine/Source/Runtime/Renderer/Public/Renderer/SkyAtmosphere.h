@@ -268,6 +268,20 @@ ROCKS_RENDERER_API SkyAtmospherePixel EvaluateSkyAtmosphereRayMarch(
     const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount], const SkyAtmosphereLuts& luts,
     const Vec3d& direction, const SkyCloudShadowSampler* cloudShadow = nullptr) noexcept;
 
+// 카메라 AP 볼륨 조회다(UE GetAerialPerspectiveLuminanceTransmittance — 셰이더
+// SkyAerialPerspectiveWithStart와 같은 식, 출력 상한 없음). volume은 AP 볼륨 texel(RGBA float —
+// SkyAerialPerspectiveLutSize² × SkyAerialPerspectiveLutDepth), translatedPosition은 표본
+// 위치(cm), ndc는 그 점의 (x, y)다. startDepthKm은 깊이 slice를 재는 시작 거리(보통 view의
+// aerialPerspectiveStartDepthKm), nearFadeInvKm은 근거리 fade(1/km — 보통
+// SkyAerialPerspectiveNearFadeInvKm)다. 반환은 (휘도, 회색 transmittance)다(노출 전 배율 1).
+// 예(구름 tAP 점 — 44.5f절 VC6a): SampleSkyAerialPerspective(view, ap, 방향 × tAP, x, y,
+// view.aerialPerspectiveStartDepthKm, SkyAerialPerspectiveNearFadeInvKm).
+ROCKS_RENDERER_API Vec4d SampleSkyAerialPerspective(const SkyAtmosphereViewData& view,
+                                                    Span<const float> volume,
+                                                    const Vec3d& translatedPosition, double ndcX,
+                                                    double ndcY, double startDepthKm,
+                                                    double nearFadeInvKm) noexcept;
+
 // 하늘 pass 한 픽셀이다. direction은 world 단위 시선 방향, deviceDepth가 0이면 하늘(원반·sky view
 // LUT), 아니면 translatedPosition(cm)의 AP 볼륨 조회다. ndc는 그 픽셀의 (x, y)다. lights는 대기
 // 광원 둘(원반)이다. cloudShadow는 대기 밖 카메라의 직접 ray march가 곱하는 선택 구름 그림자

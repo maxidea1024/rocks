@@ -362,6 +362,8 @@ VolumetricCloudConstants ComputeVolumetricCloudConstants(
     constants.cloudLight1Illuminance = CloudFloat4(view.lights[1].illuminance, 0.0);
     constants.cloudDistantSkyLuminance =
         CloudFloat4(0.0, 0.0, 0.0, settings.distantSkyLightSampling ? 1.0 : 0.0);
+    constants.cloudAerialPerspective =
+        CloudFloat4(settings.aerialPerspectiveSampling ? 1.0 : 0.0, 0.0, 0.0, 0.0);
     const double width = math::Max(view.traceSize.x, 1);
     const double height = math::Max(view.traceSize.y, 1);
     constants.cloudTraceSize = CloudFloat4(width, height, 1.0 / width, 1.0 / height);
@@ -566,6 +568,13 @@ EvaluateVolumetricCloudLayerReference(const VolumetricCloudLayerReferenceInput& 
     const double mean = (transmittance.x + transmittance.y + transmittance.z) / 3.0;
     const double gray = mean < input.stopTracingTransmittanceThreshold ? 0.0 : mean;
     const double tAp = weights == 0.0 ? range.tMaxCm : weightedT / math::Max(1.0e-10, weights);
+    // 공중 원근(44.5f절 VC6a — UE :1516–1541): tAP 한 점의 AP를 구름 휘도 위에 덮는다.
+    if (input.aerialPerspective != nullptr && weights > 0.0) {
+        const Vec4d ap =
+            input.aerialPerspective(input.direction * tAp, input.aerialPerspectiveContext);
+        luminance = Vec3d(ap.x, ap.y, ap.z) * (1.0 - mean) + luminance * ap.w;
+    }
+
     result.color = Vec4d(luminance.x, luminance.y, luminance.z, gray);
     result.depthKm = Vec2d((gray > CloudNoCloudTransmittance ? range.tMaxCm : tAp) *
                                CloudCentimetersToKilometers,

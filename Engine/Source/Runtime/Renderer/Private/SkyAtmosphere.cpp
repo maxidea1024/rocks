@@ -1158,11 +1158,22 @@ SkyAtmospherePixel EvaluateSkyAtmospherePixel(
     }
 
     // FASTAERIALPERSPECTIVE(:1040) — UE GetAerialPerspectiveLuminanceTransmittance.
+    const Vec4d ap = SampleSkyAerialPerspective(
+        view, luts.aerialPerspective.View(), translatedPosition, ndcX, ndcY,
+        view.aerialPerspectiveStartDepthKm, SkyAerialPerspectiveNearFadeInvKm);
+    pixel.luminance = MinScalar(Vec3d(ap.x, ap.y, ap.z), SkyMaxOutputLuminance);
+    pixel.transmittance = ap.w;
+    return pixel;
+}
+
+Vec4d SampleSkyAerialPerspective(const SkyAtmosphereViewData& view, Span<const float> volume,
+                                 const Vec3d& translatedPosition, double ndcX, double ndcY,
+                                 double startDepthKm, double nearFadeInvKm) noexcept {
     const Vec3d relativeKm =
         (translatedPosition - view.skyCameraTranslated) * SkyKilometersPerCentimeter;
     const double depthResolution = SkyAerialPerspectiveLutDepth;
     const double sliceLengthKm = SkyAerialPerspectiveDepthKm / depthResolution;
-    const double tDepth = math::Max(0.0, relativeKm.Length() - view.aerialPerspectiveStartDepthKm);
+    const double tDepth = math::Max(0.0, relativeKm.Length() - startDepthKm);
     const double linearW = tDepth / sliceLengthKm / depthResolution;
     const double nonLinearW = math::Sqrt(linearW);
     const double nonLinearSlice = nonLinearW * depthResolution;
@@ -1171,13 +1182,11 @@ SkyAtmospherePixel EvaluateSkyAtmospherePixel(
         weight = SkySaturate(nonLinearSlice * nonLinearSlice * 2.0);
     }
 
-    weight *= SkySaturate(tDepth * SkyAerialPerspectiveNearFadeInvKm);
-    const Vec4d ap = SampleSkyLut3D(luts.aerialPerspective.View(), SkyAerialPerspectiveLutSize,
+    weight *= SkySaturate(tDepth * nearFadeInvKm);
+    const Vec4d ap = SampleSkyLut3D(volume, SkyAerialPerspectiveLutSize,
                                     SkyAerialPerspectiveLutSize, SkyAerialPerspectiveLutDepth,
                                     ndcX * 0.5 + 0.5, -ndcY * 0.5 + 0.5, nonLinearW);
-    pixel.luminance = MinScalar(Vec3d(ap.x, ap.y, ap.z) * weight, SkyMaxOutputLuminance);
-    pixel.transmittance = 1.0 - weight * (1.0 - ap.w);
-    return pixel;
+    return Vec4d(ap.x * weight, ap.y * weight, ap.z * weight, 1.0 - weight * (1.0 - ap.w));
 }
 
 } // namespace rocks::render

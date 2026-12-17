@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 44. 볼륨 구름 설계(2026-12-16, 개정 414·VC1 세부 415·416·기록 417·VC2 세부 418·리뷰 반영 419·VC6 나눔·VC6a·b 세부 437·리뷰 반영 438)
+## 44. 볼륨 구름 설계(2026-12-16, 개정 414·VC1 세부 415·416·기록 417·VC2 세부 418·리뷰 반영 419·VC6 나눔·VC6a·b 세부 437·리뷰 반영 438·UE 요소 빼지 않음 439)
 
 UE 볼륨 구름(UVolumetricCloudComponent·VolumetricCloudRendering)을 들인다. 40.2절이 "구름(VC)은 설계 장을 따로 둔다"고 정했고, 머티리얼 볼륨 domain(VF5 — 40.5i절)과 `VolumetricAdvancedOutput` 노드가 이미 있어 선행이 갖춰졌다. 이 장은 범위·결정·단계를 정한다. 단계마다 세부(식·시험)는 구현 전에 덧붙인다(40장과 같다).
 
@@ -39,6 +39,7 @@ UE 볼륨 구름(UVolumetricCloudComponent·VolumetricCloudRendering)을 들인�
 | VC5 | sky AO 맵과 대기 다중 산란 가림(44.5e절 — 개정 435에서 이름 정정) | VC4 |
 | VC6 | 공중 원근·height fog를 구름에 적용(늦게 적용 — `ApplyFogLate`), 반사·sky capture view, 실시간 sky capture 구름, 직교 view, 대기 투과율 표본마다·지면 기여, MSAA view(44.5f절 — 개정 437에서 VC6a–g로 나눔) | VC5 |
 | VC7 | local 광원 표본·빈 공간 건너뛰기(UE 기본 끔 — 켤 수 있게) | VC6 |
+| VC8 | 머티리얼 compute 문맥(기반) → CS 추적(UE SM5 기본) → min/max 깊이 재구성·closest 휘도(44.5f절 — 개정 439) | VC7 |
 
 ### 44.4 완료 기준
 
@@ -275,7 +276,7 @@ VC4를 둘로 나눈다. **VC4a**는 그림자 맵을 만든다(데이터·CVar�
 - 반사·capture view: R/VolumetricCloudRendering.cpp:2744–2830(view별 `bIsReflectionRendering`·VRT 사용 여부)·:2352–2362(반사 표본 수)·:2377–2389(capture 안개), R/ReflectionEnvironmentRealTimeCapture.cpp:45–48·:65–68(face 수·해상도 나눔 CVar)·:494–545·:627–681(face별 저해상도 구름)·:976–993(capture 합성), S/ReflectionEnvironmentShaders.usf:422–470(`ApplyLowerHemisphereColorPS`).
 - 직교: S/VolumetricCloud.usf:483–485·:563–570·:625.
 
-**나눔.** VC6을 일곱으로 나눈다(개정 438에서 VC6g MSAA view를 더했다 — 44.5b절에서 미룬 것). 각 단계 세부(식·시험)는 그 단계 구현 전에 이 절에 덧붙인다(VC6a·VC6b는 아래에 적었다).
+**나눔.** VC6을 열로 나눈다(개정 438에서 VC6g MSAA view, 개정 439에서 VC6h–j를 더했다 — UE 요소를 빼지 않는다). CS 추적·min/max 깊이 경로는 VC8이다. 각 단계 세부(식·시험)는 그 단계 구현 전에 이 절에 덧붙인다(VC6a·VC6b는 아래에 적었다).
 
 | 단계 | 내용 | 선행 |
 |---|---|---|
@@ -286,10 +287,17 @@ VC4를 둘로 나눈다. **VC4a**는 그림자 맵을 만든다(데이터·CVar�
 | VC6e | 직교 view: 픽셀마다 광선 원점, 층 안 먼 평면 자르기, 먼 평면 앞만 깊이 시험(VC2부터 Warning으로 막아 둔 것) | VC6b |
 | VC6f | 대기 투과율 표본마다(`usePerSampleAtmosphericLightTransmittance`)와 지면 기여(머티리얼 고급 출력 `GroundContribution`) — VC2부터 Warning으로 무시하던 것 | VC6b |
 | VC6g | MSAA view(44.5b절 — VC2부터 Warning): 합성의 MSAA 퍼뮤테이션(UE `ComposeVolumetricRTOverScenePS` MSAA 표본 깊이) | VC6b |
+| VC6h | 기본 꺼진 둘: HighQualityAerialPerspective(구름 위 AP를 하늘 pass로 따로)·ApplyFogLate.CloudOnTranslucent(안개 든 재구성 버퍼) — 켤 수 있게 | VC6b |
+| VC6i | 구름 alpha holdout(holdout 덮개·AP·안개 holdout 표지) | HO(알파 holdout 기반) |
+| VC6j | 물 위 구름 합성(물 합성 퍼뮤테이션 — 물 픽셀 깊이 경로) | VC6b·RS9d3 |
 
 **결정.**
 - 적용 순서는 UE와 같다: 추적 PS 끝에서 공중 원근(구름 휘도 위에 덮기 — L = AP.rgb × (1 − T̄) + AP.a × L, T̄ = 평균 투과율), 그다음 안개(같은 식, 늦게 적용이면 합성에서). 추적 출력 투과율(a)은 바꾸지 않는다(UE와 같다 — 공기 투과는 합성이 장면에 이미 적용한 안개·AP가 맡는다).
-- 늦게 적용 조건은 UE와 같이 VRT Mode 0(Rocks는 2를 0으로 그린다)과 CVar 1이다. Mode 1·반사·capture view는 추적 안에서 적용한다. 들이지 않는 UE 요소(기본이 꺼졌거나 Rocks에 그 기반이 없다): `ApplyFogLate.CloudOnTranslucent`(재구성에 안개 든 버퍼 하나 더 — UE 기본 0, 주의: 구름 뒤 반투명에 안개 차이가 보일 수 있다), `r.VolumetricCloud.HighQualityAerialPerspective`(기본 0 — R/VolumetricCloudRendering.cpp:82–85·:2765–2820), primitive alpha holdout(S/VolumetricCloud.usf:1473–1483·:1503–1557 — Rocks에 holdout 경로 없음, holdout 단계 때 같이), 물 합성 퍼뮤테이션(R/VolumetricRenderTarget.cpp:932·:1113 — single layer water 구름 합성 후속, 44.5b절), min/max 깊이 합성 경로와 closest 휘도(Rocks 추적은 PS — 44.5c절).
+- 늦게 적용 조건은 UE와 같이 VRT Mode 0(Rocks는 2를 0으로 그린다)과 CVar 1이다. Mode 1·반사·capture view는 추적 안에서 적용한다. UE 요소는 빼지 않는다(개정 439 — 사용자 지시 "기반은 만들면 된다"). 기반이 없는 것은 기반 단계를 먼저 둔다:
+  - `r.VolumetricCloud.HighQualityAerialPerspective`(기본 0 — R/VolumetricCloudRendering.cpp:82–85·:2765–2820 — 구름 위 AP를 화면 해상도 하늘 pass로 따로 추적)와 `ApplyFogLate.CloudOnTranslucent`(기본 0 — 재구성이 안개 든 버퍼를 하나 더 내고 반투명이 읽는다)는 VC6h에서 기본값 그대로 끈 채 들인다.
+  - primitive alpha holdout(S/VolumetricCloud.usf:1473–1483·:1503–1557 — 구름 `holdout`·AP·안개 holdout 덮개 OutHoldOutCoverage·OutAboveCloudHoldOut)은 렌더러 전체 기반이 먼저다: UE `bHoldout`은 PrimitiveComponent(E/Classes/Components/PrimitiveComponent.h:493)·ExponentialHeightFog(:234)·SkyAtmosphere(:172)·VolumetricCloud(:144)에 있고 머티리얼 `AlphaHoldout` 블렌드(Rocks MaterialEnums.h TODO MPQ-AlphaHoldout)·Holdout 반투명 pass(10장)와 view 알파 출력(`bPrimitiveAlphaHoldoutEnabled` — R/SceneRendering.cpp:2078)을 쓴다. 렌더러 단계 HO(알파 holdout 기반 — 별도 설계 장)를 VC6 뒤에 두고 구름 holdout(VC6i)은 HO 다음이다.
+  - 물 합성 퍼뮤테이션(R/VolumetricRenderTarget.cpp:932·:1113 — single layer water 위 구름 합성, Rocks RS9d3 물 pass가 있다)은 VC6j다.
+  - min/max 깊이 합성 경로와 closest 휘도(S/VolumetricRenderTarget.usf:1221–1424·S/VolumetricCloud.usf:1619–)는 CS 추적이 선행이다(UE SM5 기본은 CS — Rocks는 머티리얼 compute 문맥이 없어 PS로 시작했다, 44.2절). VC8로 둔다: 머티리얼 compute 문맥(기반) → CS 추적 → min/max 깊이 재구성·closest 휘도.
 - 공중 원근 표본 함수는 `SkyAerialPerspective`(SkyAtmosphereBase.rsh)를 시작 거리·근거리 fade를 인자로 받는 판(`SkyAerialPerspectiveWithStart`)으로 넓힌다. 구름은 근거리 fade 1 cm(UE `NearFadeOutRangeInvDepthKm` 1/0.00001 — 지금 상수와 같다)이고 Mie·Rayleigh 따로면 시작 = max(view 시작, 컴포넌트 시작)·fade = 1/max(fade 거리, 1e-5 km)다(UE :2369–2372 — 깊이 slice도 그 시작에서 잰다, UE 그대로).
 - 안개 표본은 기존 height fog pass와 같은 함수다(`HeightFog.rsh`·`LocalFogVolumeContribution`·`CombineVolumetricFog`). 순서는 UE 구름 순서다: height fog → (지역 안개 볼륨이 볼륨 안개에 들면) LFV → 볼륨 안개 → (아니면) LFV(UE S/VolumetricCloud.usf:1566–1599, 합성 :41–79). Rocks height fog pass(`HeightFogPass.rsf:75–79`)는 UE height fog PS처럼 LFV를 늘 볼륨 안개 앞에 두지만 구름은 위 순서를 따르고, `LocalFogVolumeContribution`의 excludeDistance는 주입이면 볼륨 구간, 비주입이면 0이다. 광선 축 가림(`HeightFogPass.rsf:87`)은 구름에 곱하지 않는다(UE `CalculateHeightFog`에 없다).
 - 실시간 sky capture 시간 분할(BW4 — 지금 구름 상태는 빈 일)과 capture 합성 순서(하늘 → 구름 → 아래 반구 단색)는 VC6d에서 UE 순서대로 채운다.
@@ -301,6 +309,12 @@ VC4를 둘로 나눈다. **VC4a**는 그림자 맵을 만든다(데이터·CVar�
 - **Mie·Rayleigh 따로(VC6a2).** 구름 렌더 값 `aerialPerspectiveMieScatteringStartDistanceKm` 또는 `aerialPerspectiveRayleighScatteringStartDistanceKm` > 0이면 대기 AP CS가 Mie만·Rayleigh만 휘도·투과율을 함께 적분해 3D 텍스처 둘(같은 크기·형식)에 더 쓴다(UE `SEPARATE_MIE_RAYLEIGH_SCATTERING` — 적분 루프에서 산란 항을 Mie·Rayleigh로 나눠 누적, 투과율도 소멸을 나눠 누적). 구름 추적은 둘을 각자 시작·fade로 읽어 (Mie.rgb + Ray.rgb, Mie.a × Ray.a)를 쓴다. 장면 대기의 다른 소비자(하늘·반투명·안개)는 합친 볼륨만 읽는다. 텍스처 둘은 `MeshPassParameters`에 더하고(없으면 빈 1×1×1 — 분리하지 않는 장면은 읽지 않는다), 조건은 구름 장면 값에서 정한다(UE :370–378 — 장면에 구름이 있고 CVar가 켜졌을 때). 구현 전에 추적 PS의 SRV(머티리얼 텍스처, perlin 둘, 1/2 깊이, 파란 잡음, 먼 하늘빛 LUT, 그림자 맵 둘, AP, 볼륨 안개, VC6b LFV 셋, 이 볼륨 둘 — GLES는 buffer도 텍스처 단위)와 uniform(View 99 + SkyAtmosphere 20 + CloudShadowSampling 11 + VolumetricCloud + Fog + 머티리얼 상수)을 형식별 상한(GLES fragment 16 단위·224 vec4)으로 센다 — 넘으면 이 문서에 대안(예: 분리 볼륨을 한 3D 텍스처 두 slice로)을 먼저 적는다.
 - **CPU 참조.** `EvaluateVolumetricCloudLayerReference`에 공중 원근 콜백(tAP 표본 위치 → (휘도, 투과율), null이면 적용 없음)을 더하고 결과 부호화 전에 같은 식을 쓴다. 대기 CPU `BuildSkyAerialPerspectiveVolume`에 Mie만·Rayleigh만 출력(선택 인자)을 더한다(VC6a2).
 - **시험.** 단위: (1) AP 콜백 null·(0, 1)이면 layer 참조 byte 같음, (2) 상수 AP(L_ap, T_ap)면 L = L_ap × (1 − T̄) + T_ap × L, (3) 구름 없는 광선은 콜백을 부르지 않는다, (4) Mie만 + Rayleigh만 휘도의 합이 합친 휘도와 상대 1e-4 안이다(둘 다 전체 throughput·소멸로 적분하고 AP에는 지면 항이 없다 — UE :803–808). 투과율은 각각 exp(−(σMie 또는 σRay + σOzone)·dt·배율)의 rgb 평균과 같다(UE :654–658 — 오존을 양쪽에 넣는다, 곱은 합친 투과율이 아니다 — 오존 0이어도 회색 평균 때문에 같지 않다). 장면 CL 공중 원근 run(형식 넷): 장면 E 대기 + 구름, 스침 시선(tAP ≥ 20 km인 텍셀이 있게 — 1 km 층에서 몇 km tAP면 AP 몫이 2% 허용과 비슷해 slice·ndc 오류를 못 잡는다). 대조는 VC5b처럼 끔 run 대비 줄어든·늘어난 몫이다: 켬 − 끔 GPU 텍셀 차가 CPU(AP 콜백 = readback AP 볼륨 CPU 삼선형 표본) 차와 몫의 상대 10% + 절대 안이고, 끔 run 텍셀은 AP 없는 CPU 참조와 맞는다. view AP 시작 거리 > 0 run을 하나 더해 시작 처리를 본다. 대기 없는 run은 CVar 켬·끔이 byte 같다. VC6a2 run: Mie 시작 5 km·Rayleigh 시작 0 km, tAP > 5 km + fade인 텍셀만 Mie 몫을 본다 — 추적 텍셀이 CPU(볼륨 둘 표본)와 맞고 Mie·Rayleigh 볼륨 readback이 각각 CPU 분리 볼륨과 맞다.
+
+- **VC6a 구현 기록(개정 440).** 설계대로다(VC6a2는 다음 커밋). 다른 점과 덧붙인 것:
+  - CPU AP 조회는 공개 함수 `SampleSkyAerialPerspective`(Renderer/SkyAtmosphere.h — 하늘 pass AP 경로가 같은 함수를 쓰고 출력 상한만 거기서 건다), 셰이더는 `SkyAerialPerspectiveWithStart`(SkyAtmosphereBase.rsh — 옛 `SkyAerialPerspective`는 view 시작·1 cm fade로 부른다)다.
+  - 추적 PS 상수 `VolumetricCloudConstants::cloudAerialPerspective`(x 켬), 추적 타입 layout에 `SkyAtmosphereConstants`, 구름 view는 SkyAtmosphere 상수 블록(대기 없으면 0)과 AP 볼륨(없으면 빈 볼륨)을 늘 만든다.
+  - 장면 CL 시험은 끔 run 텍셀의 CPU 참조 대조 대신 켬·끔 관계로 본다: 대기 있는 구름 조명(광원 지면 투과율·먼 하늘빛 LUT)의 CPU 참조는 VC2 층 참조에 없고, AP 몫은 끔 run 출력에 덮는 뒤처리라 끔 run (L, T)·tAP readback과 CPU AP 표본으로 켬 run을 정확히 예측할 수 있다. 대기 없는 쪽은 기운 run과 byte 같음으로 본다.
+  - 시험: Renderer VolumetricCloud 34·SkyAtmosphere_ 15(AP 조회 — 하늘 pass AP 경로와 같음, 시작 거리 Δ = 같은 방향 Δ 가까운 점, 시작 앞 (0, 1), fade)·RendererShaders_ 13·RendererSettings 13 통과. 장면 CL 공중 원근(형식 넷 — D3D12·D3D11·GL ES·Vulkan 소프트웨어): 대기 없는 CVar 끔 = 기운 run byte 같음, 기본 시작 구름 텍셀 2432(tAP ≥ 20 km 128, 2432개가 5% 넘게 바뀜) 어긋남 0·최대 0.37 × 허용, 시작 3 km 2432(524개 5% 넘게) 어긋남 0·최대 0.65 × 허용.
 
 **VC6b 세부.**
 - **CVar.** `render.volumetric_cloud.apply_fog_late`(1 — UE), `render.volumetric_cloud.apply_fog_on_all_pixel`(0 — UE).
