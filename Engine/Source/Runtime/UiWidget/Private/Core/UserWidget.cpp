@@ -239,8 +239,16 @@ Result<void> UserWidget::Initialize(ObjectRegistry& objects) noexcept {
         }
     }
 
+    if (auto built = OnInitializeTree(objects); !built) {
+        return built;
+    }
+
     initialized_ = true;
     OnInitialized();
+    return Result<void>::Success();
+}
+
+Result<void> UserWidget::OnInitializeTree(ObjectRegistry&) noexcept {
     return Result<void>::Success();
 }
 

@@ -1,3 +1,5 @@
+#include "PlayerScreenCVars.h"
+
 #include <AssetRuntime/AssetManager.h>
 #include <AssetRuntime/Package.generated.h>
 #include <Config/CVar.h>
@@ -158,7 +160,11 @@ Result<void> RegisterInputIconSettings(config::ConfigContext& context) noexcept 
         return registered;
     }
 
-    return context.Register(InputIconShowKeysVar);
+    if (auto registered = context.Register(InputIconShowKeysVar); !registered) {
+        return registered;
+    }
+
+    return RegisterPlayerScreenCVars(context);
 }
 
 const InputIconSettings* FindInputIconSettings(const config::ConfigContext* context) noexcept {
@@ -293,7 +299,7 @@ void InputIconSubsystem::Start() noexcept {
             Log::Warning(LogInputIcons,
                          "Could not follow InputIcons settings changes: {Error}; reloads are "
                          "ignored",
-                         subscribed.Error());
+                         ErrorCodeName(subscribed.Error()));
         }
     }
 
@@ -302,13 +308,17 @@ void InputIconSubsystem::Start() noexcept {
 
 void InputIconSubsystem::Rebuild() noexcept {
     State& state = *state_;
-    // 옛 자료는 새 목록이 준비될 때까지 상주와 답을 이어 준다(같은 자료면 다시 읽지 않는다).
-    state.retiring.Clear();
-    for (auto& slot : state.slots) {
-        slot->serial = 0;
-        if (!state.retiring.TryPushBack(Move(slot))) {
-            Log::Warning(LogInputIcons, "Could not keep the previous input icon sets resident "
-                                        "while the new ones load");
+    // 옛 자료는 새 목록이 준비될 때까지 상주와 답을 이어 준다(같은 자료면 다시 읽지 않는다). 앞
+    // 다시 읽기가 아직 끝나지 않았으면 답하던 옛 자료(retiring)를 그대로 두고 준비 전 목록만 버린다
+    // — 연달아 온 다시 읽기가 옛 답을 잃지 않는다.
+    if (state.retiring.IsEmpty() || PendingIconSets() == 0) {
+        state.retiring.Clear();
+        for (auto& slot : state.slots) {
+            slot->serial = 0;
+            if (!state.retiring.TryPushBack(Move(slot))) {
+                Log::Warning(LogInputIcons, "Could not keep the previous input icon sets resident "
+                                            "while the new ones load");
+            }
         }
     }
 
@@ -369,7 +379,7 @@ void InputIconSubsystem::Rebuild() noexcept {
                 Log::Error(LogInputIcons,
                            "The input icon set {Path} is not in the asset manifest: "
                            "{Error}",
-                           path.View(), id.Error());
+                           path.View(), ErrorCodeName(id.Error()));
             } else {
                 AssetRequest request;
                 request.id = id.Value();
@@ -379,7 +389,7 @@ void InputIconSubsystem::Rebuild() noexcept {
                     slot.failed = true;
                     Log::Error(LogInputIcons,
                                "Could not request the input icon set {Path}: {Error}", path.View(),
-                               ticket.Error());
+                               ErrorCodeName(ticket.Error()));
                 } else {
                     slot.ticket = Move(ticket.Value());
                     slot.pending = true;
@@ -414,7 +424,7 @@ void InputIconSubsystem::Rebuild() noexcept {
             stored.failed = true;
             stored.ticket = LoadTicket{};
             Log::Error(LogInputIcons, "Could not wait for the input icon set {Path}: {Error}",
-                       stored.path.View(), registered.Error());
+                       stored.path.View(), ErrorCodeName(registered.Error()));
         }
     }
 
@@ -444,11 +454,11 @@ void InputIconSubsystem::OnIconSetReady(uint64 serial, Result<AssetLease> lease)
     if (!lease) {
         slot->failed = true;
         Log::Error(LogInputIcons, "Could not load the input icon set {Path}: {Error}",
-                   slot->path.View(), lease.Error());
+                   slot->path.View(), ErrorCodeName(lease.Error()));
     } else if (auto adopted = Adopt(*slot, Move(lease.Value())); !adopted) {
         slot->failed = true;
         Log::Error(LogInputIcons, "Could not read the input icon set {Path}: {Error}",
-                   slot->path.View(), adopted.Error());
+                   slot->path.View(), ErrorCodeName(adopted.Error()));
     }
 
     if (PendingIconSets() == 0) {
@@ -479,7 +489,7 @@ Result<void> InputIconSubsystem::Adopt(InputIconSlot& slot, AssetLease&& lease) 
 
         if (auto diagnosed = value.Diagnose(diagnostics); !diagnosed) {
             Log::Warning(LogInputIcons, "Could not check the input icon set {Path}: {Error}",
-                         slot.path.View(), diagnosed.Error());
+                         slot.path.View(), ErrorCodeName(diagnosed.Error()));
         }
     });
     if (!opened) {
@@ -586,7 +596,7 @@ Result<InputIcon> InputIconSubsystem::FindIn(InputIconSlotList& list,
         });
         if (!opened) {
             Log::Warning(LogInputIcons, "Could not read the input icon set {Path}: {Error}",
-                         slot->path.View(), opened.Error());
+                         slot->path.View(), ErrorCodeName(opened.Error()));
             continue;
         }
 
@@ -597,8 +607,10 @@ Result<InputIcon> InputIconSubsystem::FindIn(InputIconSlotList& list,
                              "and is not drawn",
                              input::InputKeyName(keys[0]), slot->path.View());
             } else if (!found) {
-                Log::Warning(LogInputIcons, "Could not read the input icon set {Path}: {Error}",
-                             slot->path.View(), found.Error());
+                Log::Warning(LogInputIcons,
+                             "The input icon set {Path} could not be resolved as an "
+                             "InputIconSet: {Error}",
+                             slot->path.View(), ErrorCodeName(found.Error()));
             }
 
             return found;
@@ -620,11 +632,15 @@ Result<InputIcon> InputIconSubsystem::FindIcon(Span<const input::InputKey> keys,
     }
 
     Start();
-    // 다시 읽는 동안(새 자료 준비 중)은 옛 목록이 답한다 — 아이콘이 접혔다 다시 보이지 않는다.
+    // 다시 읽는 동안(새 자료 준비 중)은 옛 목록과 AddIconSet 자료가 답한다 — 아이콘이 접혔다 다시
+    // 보이지 않는다.
     if (!state_->retiring.IsEmpty() && PendingIconSets() != 0) {
-        auto previous = FindIn(state_->retiring, keys, device, gamepadName, false);
-        if (previous || previous.Error() != ErrorCode::NotFound) {
-            return previous;
+        InputIconSlotList* const previousLists[] = {&state_->retiring, &state_->extra};
+        for (InputIconSlotList* list : previousLists) {
+            auto previous = FindIn(*list, keys, device, gamepadName, false);
+            if (previous || previous.Error() != ErrorCode::NotFound) {
+                return previous;
+            }
         }
     }
 
@@ -649,9 +665,13 @@ Result<InputIcon> InputIconSubsystem::FindIcon(Span<const input::InputKey> keys,
         (void)names.TryAppend(input::InputKeyName(keys[index]));
     }
 
-    Log::Warning(LogInputIcons, "No input icon for {Keys} on {Device} {Gamepad}", names.View(),
-                 InputIconDeviceName(device),
-                 device == ui::ScreenInputDevice::Gamepad ? gamepadName : StringView());
+    if (device == ui::ScreenInputDevice::Gamepad) {
+        Log::Warning(LogInputIcons, "No input icon for {Keys} on {Device}/{Gamepad}", names.View(),
+                     InputIconDeviceName(device), gamepadName);
+    } else {
+        Log::Warning(LogInputIcons, "No input icon for {Keys} on {Device}", names.View(),
+                     InputIconDeviceName(device));
+    }
 
     InputIconMissing record(state_->allocator);
     record.device = device;

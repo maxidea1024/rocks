@@ -75,6 +75,11 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
         return registered;
     }
 
+    if (auto registered = RegisterWidgetAssetCookProcessor(&processors.widgetAsset, table);
+        !registered) {
+        return registered;
+    }
+
     if (auto registered = RegisterCurveTableCookProcessor(&processors.curveTable, table);
         !registered) {
         return registered;

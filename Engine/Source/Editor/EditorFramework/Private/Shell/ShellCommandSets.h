@@ -15,6 +15,9 @@ inline constexpr ui::KeyChord NewLevelChord{.key = input::Key::N, .control = tru
 // 에셋 창 Save 기본 단축키다(UE FAssetEditorCommonCommands::SaveAsset과 같은 Ctrl+S — MainFrame과
 // 관계없는 셋이라 충돌하지 않는다).
 inline constexpr ui::KeyChord SaveAssetChord{.key = input::Key::S, .control = true};
+// 에셋 창 Browse to Asset 기본 단축키다(UE FGlobalEditorCommonCommands::FindInContentBrowser와 같은
+// Ctrl+B — 26장 26.5절 7).
+inline constexpr ui::KeyChord FindInAssetBrowserChord{.key = input::Key::B, .control = true};
 // Open Element Tree 기본 단축키다(UE FMainFrameCommands::OpenWidgetReflector와 같은 Ctrl+Shift+W).
 inline constexpr ui::KeyChord OpenElementTreeChord{
     .key = input::Key::W, .shift = true, .control = true};

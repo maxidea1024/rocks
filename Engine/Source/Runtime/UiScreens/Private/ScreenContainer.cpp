@@ -192,6 +192,22 @@ Result<bool> ScreenContainer::DispatchAction(Guid domain, Guid action) noexcept 
                                  value->DispatchBoundAction(action));
 }
 
+bool ScreenContainer::HasBoundAction(Guid domain, Guid action) const noexcept {
+    if (pages_.IsEmpty()) {
+        return false;
+    }
+
+    ObjectAccessScope scope(objects_.OwnerAccess());
+    auto screen = objects_.Resolve<Screen>(objects_.OwnerAccess(), ActiveScreen());
+    if (!screen) {
+        return false;
+    }
+
+    const Screen* value = screen.Value().Get().Value();
+    return (domain == Guid{} || domain == value->ActionDomain()) &&
+           value->FindActionDisplay(action) != nullptr;
+}
+
 bool ScreenContainer::IsModal() const noexcept {
     if (pages_.IsEmpty()) {
         return false;

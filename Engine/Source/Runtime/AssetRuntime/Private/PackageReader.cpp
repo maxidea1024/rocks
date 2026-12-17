@@ -1223,6 +1223,8 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "SourceCleared";
     case AssetDiagnosticCode::IgnoredSourceChunks:
         return "IgnoredSourceChunks";
+    case AssetDiagnosticCode::InvalidWidgetAsset:
+        return "InvalidWidgetAsset";
     case AssetDiagnosticCode::EncoderUnavailable:
         return "EncoderUnavailable";
     case AssetDiagnosticCode::PlatformFormatFallback:

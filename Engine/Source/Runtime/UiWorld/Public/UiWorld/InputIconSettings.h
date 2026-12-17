@@ -60,7 +60,8 @@ struct InputIconSettings {
     Array<String> iconSets;
 };
 
-// InputIconSettings와 CVar `ui.input.show_keys`를 설정 문맥에 등록한다(UiWorld 모듈의
+// InputIconSettings와 CVar `ui.input.show_keys`·`ui.action_bar.ignore_opt_out`(PlayerScreenUi —
+// 51.7절 "UG3b2 구현 세부" 6항)을 설정 문맥에 등록한다(UiWorld 모듈의
 // RegisterSettings가 부른다 — 시험은 직접 부른다). 오류: 문맥 등록 오류(봉인 뒤 등·중복).
 ROCKS_UIWORLD_API Result<void> RegisterInputIconSettings(config::ConfigContext& context) noexcept;
 

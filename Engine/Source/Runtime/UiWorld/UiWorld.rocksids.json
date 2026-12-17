@@ -3,6 +3,48 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::ActionIconWidget::action_",
+      "id": "c9ba3052451b4fa19ff4618e9ec6c30c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ActionIconWidget::alwaysHidden_",
+      "id": "24253bc6936540b0b8638024416da5e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ActionIconWidget::designTimeKey_",
+      "id": "baf0753cc23849a09431bc2318fb69fd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BoundActionBarWidget::actionButtonClass_",
+      "id": "6b106b4f7b644191a90872183845b71c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BoundActionBarWidget::displayOwningPlayerActionsOnly_",
+      "id": "2f4e7c3d3d7e403c868a0e9fa3f75476",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BoundActionBarWidget::ignoreDuplicateActions_",
+      "id": "f3e64e94f54143de93f49652bd219009",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::InputIconSettings::canChangeGamepadType",
       "id": "b31461100ec9415c98eb012311d47285",
       "aliases": [],
@@ -89,6 +131,27 @@
       "kind": "field",
       "name": "rocks::ui::WorldWidgetComponent::widget_",
       "id": "e9c23321986c449fa18ebe4152b774ab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ActionIconWidget",
+      "id": "e780e217dcb94c058f0050e0abbeb615",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BoundActionBarWidget",
+      "id": "75958c64c6eb44aca5caa9f9e030487d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BoundActionButtonWidget",
+      "id": "c97eba4bc4ac4a94b8ae52b393dd7b60",
       "aliases": [],
       "retired": false
     },

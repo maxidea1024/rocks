@@ -1,6 +1,7 @@
 #include "SandboxGame.h"
 #include "MaterialShowcase.h"
 #include "MaterialShowcaseTourCamera.h"
+#include "SandboxMenuScreens.h"
 #include "SandboxSounds.h"
 #include "SandboxSpawn.h"
 
@@ -113,7 +114,10 @@ PawnInput ReadPawnInput(const input::InputState& state, double deltaSeconds) noe
              (state.IsDown(WatchedGamepad, input::GamepadButton::RightThumb) ? 1.0 : 0.0);
     const double turn = KeyAxis(state, input::Key::Right, input::Key::Left) +
                         state.GamepadAxisValue(WatchedGamepad, input::GamepadAxis::RightX);
-    const double look = state.GamepadAxisValue(WatchedGamepad, input::GamepadAxis::RightY);
+    // 패드 설정 화면의 시선 반전(Docs/Design/UiToolkit/51-Ut5Completion/51.10-Ug6Design.ko.md
+    // UG6a 1항)은 오른쪽 스틱 상하에만 건다.
+    const double look = state.GamepadAxisValue(WatchedGamepad, input::GamepadAxis::RightY) *
+                        (PadSettings().invertLook ? -1.0 : 1.0);
     out.yaw = turn * PawnTurnRate * deltaSeconds;
     out.pitch = look * PawnTurnRate * deltaSeconds;
     // 창이 마우스를 가두지 않으므로 오른쪽 버튼을 누른 동안만 돌린다(UE 편집 viewport 방식). 화면

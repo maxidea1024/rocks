@@ -58,10 +58,14 @@ struct VolumetricCloudShaders {
     // 그림자 맵 CS 둘(44.5d절 VC4 — 공유 상수 없음)이다.
     uint32 shadowEntries[VolumetricCloudShadowComputeCount] = {NoShaderSetEntry, NoShaderSetEntry};
     UniquePtr<ShaderResourceMap> shadowMaps[VolumetricCloudShadowComputeCount];
+    // sky AO 필터 CS(44.5e절 VC5b — root 상수 VolumetricCloudSkyAoFilter)다.
+    uint32 skyAoFilterEntry = NoShaderSetEntry;
+    UniquePtr<ShaderResourceMap> skyAoFilterMap;
 
     bool IsOpen() const noexcept {
         return compose.IsOpen() && depthDownsample.IsOpen() && reconstruct.IsOpen() &&
-               shadowMaps[VolumetricCloudShadowComputeCount - 1] != nullptr;
+               shadowMaps[VolumetricCloudShadowComputeCount - 1] != nullptr &&
+               skyAoFilterMap != nullptr;
     }
 };
 
@@ -81,6 +85,20 @@ FillCloudShadowMapResources(const GraphTexture (&maps)[VolumetricCloudShadowMaxL
 ROCKS_RENDERER_API void
 AddCloudShadowMapAccesses(const GraphTexture (&maps)[VolumetricCloudShadowMaxLights],
                           graphics::ResourceAccess access, GraphPassAccesses& accesses) noexcept;
+
+// 구름 sky AO 맵(44.5e절 VC5b — 맵이 없으면 호출자가 넣은 검정 1×1)을 파라미터에 넣는다. 짝
+// 샘플러는 VolumetricCloudSampler(bilinear·clamp)다. 예: FillCloudSkyAoMapResource(skyAo,
+// parameters->cloudSkyAoMap);
+ROCKS_RENDERER_API void
+FillCloudSkyAoMapResource(GraphTexture map,
+                          GraphTextureParameter<shader::ShaderTexture2D<>>& out) noexcept;
+
+// sky AO 맵의 읽기 접근을 accesses에 더한다. 구름 그림자 맵 maps 가운데 같은 텍스처(맵 없음의 검정
+// 1×1)가 있으면 이미 선언된 것이라 더하지 않는다(AddCloudShadowMapAccesses 뒤에 부른다).
+ROCKS_RENDERER_API void
+AddCloudSkyAoMapAccess(const GraphTexture (&maps)[VolumetricCloudShadowMaxLights],
+                       GraphTexture skyAo, graphics::ResourceAccess access,
+                       GraphPassAccesses& accesses) noexcept;
 
 // view 하나의 입력이다(그래프 자원 — 같은 그래프의 것).
 struct VolumetricCloudPassInputs {
@@ -111,6 +129,10 @@ struct VolumetricCloudTraceInputs {
     GraphTexture cloudShadowMaps[VolumetricCloudShadowMaxLights];
     GraphBufferView lightData;
     GraphTexture shadowAtlas;
+    // 카메라 AP 볼륨(44.5f절 VC6a — 대기가 없으면 빈 볼륨, 셰이더가 읽지 않는다)과 Mie·Rayleigh
+    // 분리 AP 볼륨(VC6a2 — 분리하지 않으면 읽지 않는 자리)이다.
+    GraphTexture aerialPerspective;
+    GraphTexture aerialPerspectiveSeparated;
 };
 
 // 재구성 pass 입력이다(44.5c절 VC3): 이번 추적 결과 둘, 직전 재구성 결과 둘(history가 없으면 null —
@@ -162,6 +184,16 @@ AddVolumetricCloudShadowComputePass(RenderGraph& graph, PipelineCache& cache, Sh
                                     const VolumetricCloudShaders& opened,
                                     VolumetricCloudShadowCompute kind, GraphTexture source,
                                     const IntVec2& outputSize) noexcept;
+
+// sky AO 필터 CS pass를 넣고 결과(VolumetricCloudShadowFormat, size × size — 원본과 같은 크기)를
+// 돌려준다(44.5e절 VC5b — 원본은 bilinear·clamp로 읽는다, 상수는
+// ComputeVolumetricCloudSkyAoFilterConstants). 실패: 열리지 않음·크기 0(InvalidArgument), 그래프·
+// 파이프라인 오류.
+ROCKS_RENDERER_API Result<GraphTexture>
+AddVolumetricCloudSkyAoFilterPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                                  const VolumetricCloudShaders& opened, GraphTexture source,
+                                  uint32 size,
+                                  const VolumetricCloudSkyAoFilterConstants& constants) noexcept;
 
 // 합성 pass를 넣는다: 장면 색 = 장면 색 × 투과율 + 휘도(One·SrcAlpha, rgb만). 원본은 1/2 크기다.
 ROCKS_RENDERER_API Result<void>

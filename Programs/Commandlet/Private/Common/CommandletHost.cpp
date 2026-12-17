@@ -14,6 +14,7 @@
 #include <ProductAssetImporters/ProductImporterSet.h>
 #include <Config/ConfigDump.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Text/StringBuilder.h>
 #include <HostConfig/HostSettings.h>
 #include <LocalizationTools/TextAcceptCommandlet.h>
 #include <LocalizationTools/TextCheckCommandlet.h>
@@ -25,11 +26,13 @@
 #include <ModuleLoader/ModuleLoader.h>
 #include <NodeGraphTools/GraphCommandlets.h>
 #include <Platform/File.h>
+#include <ShaderCompiler/ModuleShaderCookRegistrySource.h>
 #include <ShaderCompiler/ShaderCompileCommandlet.h>
 #include <TraceAnalysis/TraceModel.h>
 #include <TextureTools/TextureCook.h>
 #include <TextureTools/TextureImport.h>
 #include <TraceAnalysis/TraceReport.h>
+#include <UiAssetTools/UiValidateCommandlet.h>
 #include <UiSampleContent/UiSampleContentCommandlet.h>
 #include <GltfImporter/GltfMeshImporter.h>
 #include <UsdImporter/UsdMeshImporter.h>
@@ -246,6 +249,22 @@ struct CookCommandContext {
 Result<int32> RunCookWithShaderStage(void* context, Span<const StringView> args,
                                      CommandletOutput& output) noexcept {
     auto* cook = static_cast<CookCommandContext*>(context);
+    // 셰이더 타입 등록부를 어느 모듈보다 먼저 올린다. 셰이더 타입 모듈(RenderBase·UiRender 등)은
+    // Startup에서만 등록부에 들어가는데, 쿠킹의 에셋 타입 세션이 에셋 타입 모듈(UiWorld 등)의 의존
+    // 폐포로 그 모듈을 먼저 시작하면 등록부가 없어 빠진다 — 그 쿠킹 라이브러리는 실행 파일과 타입
+    // 집합이 달라 TypeSetMismatch로 열리지 않는다(Docs/Design/UiToolkit/51-Ut5Completion/
+    // 51.07-Ug3Design.ko.md UG3c4c, BuildTargets 3.10절 4항). 쿠킹 단계의 등록부 원천은 이미 올린
+    // 고정 등록부를 그대로 쓴다.
+    shader::ModuleShaderCookRegistrySource shaderTypes(*cook->asset->allocator, *cook->modules);
+    if (auto acquired = shaderTypes.Acquire(); !acquired) {
+        StringBuilder<LineBytes> line(*cook->asset->allocator);
+        (void)line.TryAppendFormat("asset-cook: error: the shader type registry could not start "
+                                   "({}): {}\n",
+                                   ErrorCodeName(acquired.Error()), shaderTypes.Problem());
+        (void)output.write(output.context, CommandletStream::Error, line.View());
+        return Result<int32>::Success(1);
+    }
+
     if (const ModuleLoadReport loaded = cook->modules->Load(ShaderCookStageModule);
         !loaded.IsOk()) {
         (void)output.write(output.context, CommandletStream::Error,
@@ -425,6 +444,13 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
     registered =
         registry.Register({"ui-sample-content", "Write the Sandbox HUD widget asset and save it.",
                            &RunUiSampleContentCommand, &assetContext});
+    if (!registered) {
+        return 1;
+    }
+
+    registered =
+        registry.Register({"validate", "Check widget assets with the compile rules (--ui).",
+                           &RunUiValidateCommand, &assetContext});
     if (!registered) {
         return 1;
     }

@@ -1020,6 +1020,92 @@ TEST(ShellExtensions_DrawersFollowExtensions) {
 
 namespace {
 
+// 서랍 자리 하나다(단 서랍 id를 남긴다 — 자리 목록 시험).
+struct DrawerHostProbe final : editor::PanelDrawerHost {
+    explicit DrawerHostProbe(Allocator& allocator) noexcept : drawers(allocator) {
+    }
+
+    Result<void> AddPanelDrawer(StringView, editor::PanelDrawer& drawer) noexcept override {
+        return drawers.TryPushBack(drawer.id);
+    }
+
+    void RemovePanelDrawer(StringView drawer) noexcept override {
+        for (usize at = 0; at < drawers.Size(); ++at) {
+            if (drawers[at] == drawer) {
+                (void)drawers.TryRemoveAt(at);
+                return;
+            }
+        }
+    }
+
+    Array<StringView> drawers;
+};
+
+} // namespace
+
+// 서랍 자리 목록이다(Docs/Design/MaterialEditor 5.7절 ME1b3a 세부 1): Attach의 주 창 자리와 더한
+// 자리 모두에 확장 서랍이 달리고, 뒤에 더한 자리도 올라간 확장 서랍을 받는다. 같은 자리 두 번은
+// AlreadyExists, 자리를 떼면 그 자리만 빠지고, 확장을 풀면 모든 자리에서 빠진다. Detach는 모든
+// 자리에서 떼고 목록을 비운다(그 뒤 DetachDrawerHost는 아무것도 하지 않는다).
+TEST(ShellExtensions_DrawerHosts) {
+    SystemAllocator allocator;
+    ShellScene scene(allocator);
+    REQUIRE(scene.Start(allocator));
+    PanelRegistry& panels = *scene.panels;
+    DrawerHostProbe main(allocator);
+    DrawerHostProbe window(allocator);
+    DrawerHostProbe late(allocator);
+    Counters browser;
+    ShellExtensions extensions(allocator);
+
+    // 올라가기 전에 붙인 자리도 Publish가 채운다.
+    REQUIRE(extensions.AttachDrawerHost(window));
+    CHECK(extensions.AttachDrawerHost(window).Error() == ErrorCode::AlreadyExists);
+    PanelExtension withDrawer = MakeExtension(BrowserId, LogId, browser);
+    withDrawer.openOnRegister = false;
+    withDrawer.drawer.id = "BrowserDrawer";
+    withDrawer.drawer.buttonText = Text::FromValue("Browser");
+    auto token = extensions.RegisterPanel(Move(withDrawer));
+    REQUIRE(token);
+    CHECK(window.drawers.IsEmpty());
+    extensions.Attach(panels, &main);
+    CHECK(main.drawers.Size() == 1 && window.drawers.Size() == 1);
+    // 주 창 자리는 먼저 붙은 자리보다 앞이다.
+    CHECK(extensions.DrawerHostCount() == 2 && extensions.DrawerHostAt(0) == &main &&
+          extensions.DrawerHostAt(1) == &window);
+
+    // 뒤에 더한 자리도 받는다. 자리를 떼면 그 자리만 빠진다.
+    REQUIRE(extensions.AttachDrawerHost(late));
+    REQUIRE(late.drawers.Size() == 1);
+    CHECK(late.drawers[0] == "BrowserDrawer");
+    extensions.DetachDrawerHost(late);
+    CHECK(late.drawers.IsEmpty() && main.drawers.Size() == 1 && window.drawers.Size() == 1);
+    extensions.DetachDrawerHost(late);
+    CHECK(late.drawers.IsEmpty());
+
+    // 확장을 풀면 모든 자리에서 빠진다.
+    token.Value().Reset();
+    CHECK(main.drawers.IsEmpty() && window.drawers.IsEmpty());
+
+    // Detach는 모든 자리에서 떼고 목록을 비운다.
+    PanelExtension again = MakeExtension(BrowserId, LogId, browser);
+    again.openOnRegister = false;
+    again.drawer.id = "BrowserDrawer";
+    again.drawer.buttonText = Text::FromValue("Browser");
+    auto againToken = extensions.RegisterPanel(Move(again));
+    REQUIRE(againToken);
+    CHECK(main.drawers.Size() == 1 && window.drawers.Size() == 1);
+    extensions.Detach();
+    CHECK(main.drawers.IsEmpty() && window.drawers.IsEmpty());
+    CHECK(extensions.DrawerHostCount() == 0);
+    extensions.DetachDrawerHost(window);
+    REQUIRE(extensions.AttachDrawerHost(window));
+    extensions.DetachDrawerHost(window);
+    againToken.Value().Reset();
+}
+
+namespace {
+
 // 떠 있는 창 대역이다(창 하나에 패널 하나 — 20.12절 STD167 시험).
 class FakePanelWindows final : public editor::PanelWindowHost {
 public:

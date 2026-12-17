@@ -33,10 +33,11 @@ public:
     void AddEntry(const Text& label, MenuAction action, KeyChord shortcut = {}) noexcept;
     // 명령 항목이다(UE FMenuBuilder::AddMenuEntry(FUICommandInfo)). 이름·설명(항목 툴팁)·단축키는
     // commands의 정의·바인딩에서 찾고(단축키는 FirstValidChord — 주 chord가 없으면 보조), 실행·사용
-    // 가능·체크는 MakeCommandAction으로 그때그때 묻는다. 명령 목록은 메뉴보다 오래 살아야 한다.
-    // id가 정의에 없으면 빌더 상태가 NotFound다.
+    // 가능·체크는 MakeCommandAction으로 그때그때 묻는다. labelOverride가 비지 않았으면 명령 이름
+    // 대신 보인다(UE LabelOverride — 툴팁·단축키는 명령 그대로, UiToolkit 32.6절). 명령 목록은
+    // 메뉴보다 오래 살아야 한다. id가 정의에 없으면 빌더 상태가 NotFound다.
     void AddCommand(Guid id, const CommandList& commands, MenuCheckKind check = MenuCheckKind::None,
-                    VectorImageKey icon = {}) noexcept;
+                    VectorImageKey icon = {}, const Text& labelOverride = {}) noexcept;
     void AddSeparator() noexcept;
     // 묶음을 시작한다. heading이 비어 있지 않으면(Text::IsEmpty) 묶음 제목을 둔다(앞 묶음과는
     // 구분선으로 나눈다). 제목의 ASCII 글자는 대문자로 보인다(UE SHeadingBlock ToUpper — 레이블의

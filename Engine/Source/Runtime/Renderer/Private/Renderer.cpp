@@ -682,6 +682,9 @@ void Renderer::BuildSkyLightFrame(RenderScene& scene) noexcept {
             atmosphere, sky.capturePosition, Vec3d(1.0, 0.0, 0.0), SkyLightCaptureNearPlane);
         skyLight_.atmosphere = true;
         skyLight_.atmosphereConstants = ComputeSkyAtmosphereConstants(atmosphere, view, lights);
+        // sky light capture는 반사 capture view다(표면 AP — 44.5f절).
+        skyLight_.atmosphereConstants.atmosphereFlags.x |=
+            SkyAtmosphereFlagAerialPerspectiveOnSurfaces;
     }
 
     const RenderHeightFogDesc& fog = scene.Lights().HeightFog();
@@ -1202,6 +1205,13 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
                 result.volumetricCloudShadow || result.volumetricCloudShadowWanted[index];
         }
 
+        // 구름 sky AO 맵(44.5e절 VC5 — 대기 광원 조건 없음, 세기 0도 만든다).
+        result.volumetricCloudSkyAoLight = cloudLights.SkyLight();
+        result.volumetricCloudSkyAo =
+            cloud.present && volumetricCloud_.enabled && result.view.lighting &&
+            !cloud.material.IsNull() &&
+            VolumetricCloudSkyAoWanted(result.volumetricCloudSkyAoLight, volumetricCloud_);
+
         if (result.volumetricCloud) {
             if (cloud.usePerSampleAtmosphericLightTransmittance &&
                 !volumetricCloudPerSampleTransmittanceReported_) {
@@ -1247,6 +1257,15 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
             SkyAtmosphereViewForward(result.view.viewToTranslatedWorld), result.view.nearPlane);
         result.skyAtmosphereConstants =
             ComputeSkyAtmosphereConstants(atmosphere, result.skyAtmosphereView, atmosphereLights);
+        // 반사 capture view는 대기를 주 pass에 그리지 않아도 표면 AP를 준다(UE
+        // RenderingReflectionCaptureMask — SkyAtmosphereCommon.ush:54). AP CS의 Mie·Rayleigh 분리
+        // 표지(44.5f절 VC6a2)는 UE처럼 장면 구름 값으로 정한다.
+        uint32& flags = result.skyAtmosphereConstants.atmosphereFlags.x;
+        flags |= reflectionCapture ? SkyAtmosphereFlagAerialPerspectiveOnSurfaces : 0u;
+        flags |= VolumetricCloudWantsSeparatedAerialPerspective(scene.Lights().VolumetricCloud(),
+                                                                volumetricCloud_)
+                     ? SkyAtmosphereFlagSeparatedAerialPerspective
+                     : 0u;
     }
 
     // Forward+ 광원 View 상수(24.5절 RS1d)다.

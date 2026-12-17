@@ -17,7 +17,10 @@ enum class BodyGeometryKind : uint8 {
     // 삼각형 메시다(7.1.29절 — BodyShapeElement::triangles, 정적·Kinematic 시뮬레이션만).
     TriangleMesh,
     // 원기둥이다(CY2 — radius·halfHeight, 축은 원소 +Z, Dynamic body는 Warning).
-    Cylinder
+    Cylinder,
+    // heightfield다(PhysicsModule 12장 PH13 — BodyShapeElement::heightfield, 지형 충돌, Static
+    // body만).
+    Heightfield
 };
 
 // 볼록 원소 종류인지다(UE FImplicitObject::IsConvex). 질의 형상·놓는 형상·거리 대상은 볼록
@@ -39,6 +42,7 @@ constexpr bool IsConvexGeometryKind(BodyGeometryKind kind) noexcept {
         return true;
     case BodyGeometryKind::None:
     case BodyGeometryKind::TriangleMesh:
+    case BodyGeometryKind::Heightfield:
         break;
     }
 

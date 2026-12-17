@@ -337,7 +337,10 @@ enum class AssetDiagnosticCode : uint16 {
     // CorruptData).
     MissingWorldSettings,
     DuplicateWorldSettings,
-    WorldSettingsNotFirst
+    WorldSettingsNotFirst,
+    // WidgetAsset 쿠킹 검증(Docs/Design/UiToolkit/51-Ut5Completion/51.09-Ug5Design.ko.md — 오류):
+    // WidgetAsset::Compile이 실패했다(detail = RUI 진단 코드 번호, 코드가 없는 실패는 0).
+    InvalidWidgetAsset
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

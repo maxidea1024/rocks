@@ -14,9 +14,13 @@ public sealed class UiSampleContent : EngineModuleRules
     protected override UnityMode Unity => UnityMode.On;
 
     // Core: the commandlet output and Result types in the public headers. UiWidget: ObjectRegistry and ObjectHandle of BuildSandboxHud.
-    protected override string[] PublicDependencies => ["Core", "UiWidget"];
+    // UiScreens: the input device of the sample icon table (SandboxInputSample.h).
+    protected override string[] PublicDependencies => ["Core", "UiWidget", "UiScreens"];
 
     // AssetCommandlets: the asset session (OpenSession, write lock) and the shared command output helpers. AssetDatabase: the package set
-    // (Create, MarkDirty, Save), logical paths and AssetService::Delete for --replace.
-    protected override string[] PrivateDependencies => ["AssetCommandlets", "AssetDatabase"];
+    // (Create, MarkDirty, Save), logical paths, AssetService::Import for the icon textures and AssetService::Delete for --replace.
+    // UiWorld: the HUD action bar and its button class. InputActions: the jump action and the HUD input context. UiRender and RasterCodec:
+    // the icon SVGs drawn to PNG sources (Docs/Design/UiToolkit/51-Ut5Completion/51.07-Ug3Design.ko.md UG3c4b).
+    protected override string[] PrivateDependencies =>
+        ["AssetCommandlets", "AssetDatabase", "UiWorld", "InputActions", "UiRender", "RasterCodec"];
 }

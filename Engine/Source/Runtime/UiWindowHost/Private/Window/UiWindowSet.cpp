@@ -374,10 +374,10 @@ Result<SharedPtr<TextLabel>> UiWindowSet::MakeTitle(const Text& text,
     return makeTitle_.Execute(text, font);
 }
 
-Result<void> UiWindowSet::AttachMenuRow(UiWindow& host) noexcept {
-    // OS 테두리 창(직접 그린 테두리를 못 쓰는 플랫폼)의 주 창은 내용 위 줄에 주 메뉴를 둔다(UW7c
-    // R11). 루트는 메뉴가 팝업을 열 수 있게 Overlay(팝업 호스트)다.
-    auto menu = makeMenu_.Execute(host.app_, *host.window_);
+Result<void> UiWindowSet::AttachMenuRow(UiWindow& host, const MainMenuFactory& makeMenu) noexcept {
+    // OS 테두리 창(직접 그린 테두리를 못 쓰는 플랫폼)은 내용 위 줄에 주 메뉴를 둔다(UW7c R11).
+    // 루트는 메뉴가 팝업을 열 수 있게 Overlay(팝업 호스트)다.
+    auto menu = makeMenu.Execute(host.app_, *host.window_);
     if (!menu) {
         return Result<void>::Failure(menu.Error());
     }
@@ -405,10 +405,18 @@ Result<void> UiWindowSet::AttachMenuRow(UiWindow& host) noexcept {
     return Result<void>::Success();
 }
 
-Result<void> UiWindowSet::AttachChrome(UiWindow& host, bool modal) noexcept {
-    const bool main = host.primary_;
+Result<void> UiWindowSet::AttachChrome(UiWindow& host, bool modal,
+                                       const MainMenuFactory& windowMenu) noexcept {
+    // 창 공장이 먼저이고, 비었으면 주 창만 SetMainMenu의 공장을 쓴다(33.21절 1).
+    const MainMenuFactory* makeMenu = nullptr;
+    if (windowMenu.IsBound()) {
+        makeMenu = &windowMenu;
+    } else if (host.primary_ && makeMenu_.IsBound()) {
+        makeMenu = &makeMenu_;
+    }
+
     if (host.window_->Frame() != platform::WindowFrame::Custom) {
-        return main && makeMenu_.IsBound() ? AttachMenuRow(host) : Result<void>::Success();
+        return makeMenu != nullptr ? AttachMenuRow(host, *makeMenu) : Result<void>::Success();
     }
 
     auto bar = SharedPtr<WindowTitleBar>::TryMake(allocator_, allocator_);
@@ -428,10 +436,10 @@ Result<void> UiWindowSet::AttachChrome(UiWindow& host, bool modal) noexcept {
         titleLabel = Move(label.Value());
     }
 
-    // 주 창은 제목 막대 왼쪽에 주 메뉴를 둔다(UE 에디터 메인 프레임).
+    // 메뉴가 있는 창은 제목 막대 왼쪽에 둔다(UE 에디터 메인 프레임·에셋 편집기 창).
     SharedPtr<Element> menu;
-    if (main && makeMenu_.IsBound()) {
-        auto made = makeMenu_.Execute(host.app_, *host.window_);
+    if (makeMenu != nullptr) {
+        auto made = makeMenu->Execute(host.app_, *host.window_);
         if (!made) {
             return Result<void>::Failure(made.Error());
         }
@@ -485,12 +493,18 @@ Result<void> UiWindowSet::AttachChrome(UiWindow& host, bool modal) noexcept {
 
 Result<UiWindow*> UiWindowSet::Add(UniquePtr<platform::Window> window,
                                    const SharedPtr<Element>& content, const Text& title) noexcept {
-    return AddWindow(Move(window), content, title, false);
+    return AddWindow(Move(window), content, title, false, MainMenuFactory{});
+}
+
+Result<UiWindow*> UiWindowSet::Add(UniquePtr<platform::Window> window,
+                                   const SharedPtr<Element>& content, const Text& title,
+                                   MainMenuFactory&& makeMenu) noexcept {
+    return AddWindow(Move(window), content, title, false, makeMenu);
 }
 
 Result<UiWindow*> UiWindowSet::AddWindow(UniquePtr<platform::Window> window,
                                          const SharedPtr<Element>& content, const Text& title,
-                                         bool modal) noexcept {
+                                         bool modal, const MainMenuFactory& makeMenu) noexcept {
     if (!window || !content) {
         return Result<UiWindow*>::Failure(ErrorCode::InvalidArgument);
     }
@@ -532,7 +546,7 @@ Result<UiWindow*> UiWindowSet::AddWindow(UniquePtr<platform::Window> window,
 
     // 복제는 할당하지 않는다(같은 노드를 공유한다).
     host.title_ = title.Clone();
-    if (auto chromed = AttachChrome(host, modal); !chromed) {
+    if (auto chromed = AttachChrome(host, modal, makeMenu); !chromed) {
         return Result<UiWindow*>::Failure(chromed.Error());
     }
 

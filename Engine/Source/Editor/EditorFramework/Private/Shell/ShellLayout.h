@@ -24,6 +24,11 @@ inline constexpr StringView ShellLayoutName = "StrataShell";
 // 패널이 주 창에 붙어 저장된 배치를 버림(20.12절 STD169).
 inline constexpr uint32 ShellLayoutVersion = 8;
 
+// 셸 배치 폴더(UserDataDirectory + /RocksStrata/Config/Layouts — 20.2절 STD33)를 out에 쓴다(셸
+// 배치·에셋 편집기 배치 — MaterialEditor 5.7절 ME1b3 세부 11). 오류: 사용자 폴더를 찾지 못한
+// 오류(NotFound 등), 할당 실패.
+Result<void> UserLayoutsDirectory(String& out) noexcept;
+
 // 셸 주 독 영역의 배치 저장·복원·되돌리기다(20.4절). 기본 배치 사본(CaptureDefault)을 쥐어 Reset이
 // 되돌리고, 저장이 켜져 있으면(사람 있는 실행 — STD36) 사용자 파일을 읽고 쓴다. 소유 스레드에서만
 // 쓴다.

@@ -136,7 +136,8 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
         }
     }
 
-    if (inputs.lightData.IsNull() || inputs.shadowAtlas.IsNull()) {
+    if (inputs.lightData.IsNull() || inputs.shadowAtlas.IsNull() ||
+        inputs.aerialPerspective.IsNull() || inputs.aerialPerspectiveSeparated.IsNull()) {
         return ResultType::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -239,6 +240,11 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     parameters->forwardLight.shadowAtlas.texture = inputs.shadowAtlas;
     accesses.BufferView(inputs.lightData, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.shadowAtlas, graphics::ResourceAccess::SrvGraphics);
+    // 공중 원근(44.5f절 VC6a)은 view의 카메라 AP 볼륨을 읽는다.
+    parameters->aerialPerspectiveVolume.texture = inputs.aerialPerspective;
+    parameters->aerialPerspectiveSeparated.texture = inputs.aerialPerspectiveSeparated;
+    accesses.Texture(inputs.aerialPerspective, graphics::ResourceAccess::SrvGraphics)
+        .Texture(inputs.aerialPerspectiveSeparated, graphics::ResourceAccess::SrvGraphics);
 
     if (!sceneParameters.systemTextures.perlinNoiseGradient.texture.IsNull()) {
         accesses
@@ -328,7 +334,8 @@ Result<RendererGpu::VolumetricCloudShadowOutputs> RendererGpu::AddVolumetricClou
     const MeshPassParameters& sceneParameters, const SharedConstantBindings& bindings,
     SceneBuffers& buffers, Array<RenderHandle>& retired, const RenderViewResult& view,
     usize viewIndex, const VolumetricCloudShadowMap (&spaces)[VolumetricCloudShadowMaxLights],
-    const bool (&present)[VolumetricCloudShadowMaxLights]) noexcept {
+    const bool (&present)[VolumetricCloudShadowMaxLights],
+    const VolumetricCloudShadowMap* skyAoSpace) noexcept {
     using ResultType = Result<VolumetricCloudShadowOutputs>;
     VolumetricCloudShadowOutputs outputs;
     MaterialGpu* material = PrepareMaterial(device, view.volumetricCloudMaterial);
@@ -364,15 +371,24 @@ Result<RendererGpu::VolumetricCloudShadowOutputs> RendererGpu::AddVolumetricClou
         return ResultType::Success(outputs);
     }
 
-    for (uint32 light = 0; light < VolumetricCloudShadowMaxLights; ++light) {
-        if (!present[light] || !view.volumetricCloudShadowWanted[light] ||
-            spaces[light].tracingResolution == 0) {
+    // 맵 칸마다(대기 광원 0·1의 그림자 맵, 구름 sky AO 맵 — 44.5e절 VC5b) 같은 추적 PS로
+    // 그린다(UE도 같은 PS다).
+    for (uint32 slot = 0; slot < VolumetricCloudMapSlots; ++slot) {
+        const bool skyAo = slot == VolumetricCloudSkyAoSlot;
+        const VolumetricCloudShadowMap* wanted = nullptr;
+        if (skyAo) {
+            wanted = view.volumetricCloudSkyAo ? skyAoSpace : nullptr;
+        } else if (present[slot] && view.volumetricCloudShadowWanted[slot]) {
+            wanted = &spaces[slot];
+        }
+
+        if (wanted == nullptr || wanted->tracingResolution == 0) {
             continue;
         }
 
-        const VolumetricCloudShadowMap& space = spaces[light];
-        auto block = VolumetricCloudShadowConstantBlock(
-            buffers, viewIndex * VolumetricCloudShadowMaxLights + light);
+        const VolumetricCloudShadowMap& space = *wanted;
+        auto block =
+            VolumetricCloudShadowConstantBlock(buffers, viewIndex * VolumetricCloudMapSlots + slot);
         if (!block) {
             return ResultType::Failure(block.Error());
         }
@@ -448,7 +464,8 @@ Result<RendererGpu::VolumetricCloudShadowOutputs> RendererGpu::AddVolumetricClou
         desc.height = space.tracingResolution;
         desc.format = VolumetricCloudShadowFormat;
         desc.usage = graphics::TextureUsage::RenderTarget;
-        auto traced = graph.CreateTexture(desc, "VolumetricCloudShadowTraced");
+        auto traced = graph.CreateTexture(desc, skyAo ? "VolumetricCloudSkyAoTraced"
+                                                      : "VolumetricCloudShadowTraced");
         if (!traced) {
             return ResultType::Failure(traced.Error());
         }
@@ -494,10 +511,26 @@ Result<RendererGpu::VolumetricCloudShadowOutputs> RendererGpu::AddVolumetricClou
             return ResultType::Failure(added.Error());
         }
 
-        // 1/2 추적이면 전체 해상도로 복제하고(UE history 무효 갈래), 공간 필터를 반복한다.
+        // 그림자 맵: 1/2 추적이면 전체 해상도로 복제하고(UE history 무효 갈래), 공간 필터를
+        // 반복한다. sky AO 맵: 설정이 켜면 원뿔 필터를 한 번 돌린다(같은 크기 — 44.5e절 VC5b).
         GraphTexture map = traced.Value();
         IntVec2 mapSize = tracedSize;
-        if (space.tracingScale > 1) {
+        if (skyAo) {
+            if (view.volumetricCloudSettings.skyAoFiltering) {
+                auto filtered = AddVolumetricCloudSkyAoFilterPass(
+                    graph, cache, *shaders_, volumetricCloud_, map, space.resolution,
+                    ComputeVolumetricCloudSkyAoFilterConstants(view.volumetricCloudLayer,
+                                                               view.volumetricCloudSkyAoLight,
+                                                               space.resolution));
+                if (!filtered) {
+                    return ResultType::Failure(filtered.Error());
+                }
+
+                map = filtered.Value();
+                mapSize = IntVec2(static_cast<int32>(space.resolution),
+                                  static_cast<int32>(space.resolution));
+            }
+        } else if (space.tracingScale > 1) {
             mapSize =
                 IntVec2(static_cast<int32>(space.resolution), static_cast<int32>(space.resolution));
             auto expanded = AddVolumetricCloudShadowComputePass(
@@ -510,8 +543,10 @@ Result<RendererGpu::VolumetricCloudShadowOutputs> RendererGpu::AddVolumetricClou
             map = expanded.Value();
         }
 
-        const uint32 iterations = math::Min(view.volumetricCloudSettings.shadowMapSpatialFiltering,
-                                            VolumetricCloudShadowMapMaxSpatialFiltering);
+        const uint32 iterations =
+            skyAo ? 0u
+                  : math::Min(view.volumetricCloudSettings.shadowMapSpatialFiltering,
+                              VolumetricCloudShadowMapMaxSpatialFiltering);
         for (uint32 iteration = 0; iteration < iterations; ++iteration) {
             const IntVec2 filteredSize = VolumetricCloudShadowFilteredSize(mapSize);
             if (filteredSize.x <= 0 || filteredSize.y <= 0) {
@@ -529,7 +564,12 @@ Result<RendererGpu::VolumetricCloudShadowOutputs> RendererGpu::AddVolumetricClou
             mapSize = filteredSize;
         }
 
-        outputs.maps[light] = map;
+        if (skyAo) {
+            outputs.skyAo = map;
+        } else {
+            outputs.maps[slot] = map;
+        }
+
         // 추적·최종 맵을 export한다(UE VolumetricCloudShadowExtractedRenderTarget — 다음
         // AddScenePasses가 놓는다).
         if (auto reserved = retired.TryReserve(retired.Size() + 2); !reserved) {
@@ -554,7 +594,7 @@ Result<RendererGpu::VolumetricCloudShadowOutputs> RendererGpu::AddVolumetricClou
         }
 
         const VolumetricCloudShadowEntry entry{
-            view.view.id, light, exportedTraced.Value(), tracedSize, exportedMap, mapSize, space};
+            view.view.id, slot, exportedTraced.Value(), tracedSize, exportedMap, mapSize, space};
         if (auto pushed = buffers.latestVolumetricCloudShadow.TryPushBack(entry); !pushed) {
             (void)retired.TryPushBack(entry.traced);
             if (entry.map != entry.traced) {
