@@ -4,7 +4,10 @@
 #include <UiWidget/Binding/WidgetEventCatalog.h>
 
 #include <Core/Containers/HashMap.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Object/ConstructionContext.h>
 #include <ObjectSerialization/ObjectGraph.h>
+#include <UiWidget/Core/NamedSlotWidget.generated.h>
 #include <UiWidget/Core/WidgetAsset.generated.h>
 
 #include <UiWidget/Core/Widget.generated.h>
@@ -35,6 +38,18 @@ Result<void> WidgetAsset::Initialize(ObjectRegistry& objects) noexcept {
 
 ObjectHandle WidgetAsset::Tree() const noexcept {
     return tree_.Handle();
+}
+
+Result<void> WidgetAsset::SetParentAsset(ObjectRegistry& objects, ObjectHandle parent) noexcept {
+    if (parent == Handle() && !parent.IsNull()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return objects.SetReference(objects.OwnerAccess(), Handle(), parent_, parent);
+}
+
+ObjectHandle WidgetAsset::ParentAsset() const noexcept {
+    return parent_.Handle();
 }
 
 void WidgetAsset::SetController(ClassRef<UserWidget> controller) noexcept {
@@ -90,10 +105,568 @@ Result<void> WidgetAsset::AddEventBinding(WidgetEventBinding binding) noexcept {
     return eventBindings_.TryPushBack(binding);
 }
 
+namespace {
+
+// 파생 Compile의 임시 Registry 문맥이다(병합한 트리를 짓는 동안만 산다).
+constexpr ContextId WidgetMergeContext{0x5747543452474d31ull, 1};
+
+// 사슬 에셋 하나에서 읽어 둔 값이다(두 Registry를 오가므로 빌림 없이 값으로 옮긴다).
+struct ChainAsset {
+    explicit ChainAsset(Allocator& allocator) noexcept
+        : animations(allocator), bindings(allocator), events(allocator), properties(allocator),
+          slots(allocator), slotNames(allocator) {
+    }
+
+    ChainAsset(ChainAsset&&) noexcept = default;
+    ChainAsset& operator=(ChainAsset&&) noexcept = default;
+
+    ObjectHandle asset;
+    ObjectHandle tree;
+    bool hasRoot = false;
+    ClassRef<UserWidget> controller;
+    TypeId viewModelType{};
+    Array<ObjectHandle> animations;
+    Array<WidgetBinding> bindings;
+    Array<WidgetEventBinding> events;
+    Array<WidgetPropertyBinding> properties;
+    // 이름 있는 slot 내용(저장 순서)과 그 이름이다.
+    Array<ObjectHandle> slots;
+    Array<String> slotNames;
+};
+
+// 저장해 둔 그래프 하나를 transaction에 복원한다(base가 기준 Outer). 복원한 노드는 stage에 있다.
+Result<void> RestoreGraph(ObjectGraphStage& stage, ConstructionContext& transaction,
+                          Span<const uint8> bytes, ObjectHandle base) noexcept {
+    auto outer = transaction.DescribeOuter(base);
+    if (!outer) {
+        return Result<void>::Failure(outer.Error());
+    }
+
+    ObjectGraphInput input{};
+    input.bytes = bytes;
+    input.hasBase = true;
+    input.base = outer.Value();
+    auto loaded = stage.Validate(input);
+    if (loaded) {
+        loaded = stage.CreateObjects(transaction, base);
+    }
+
+    if (loaded) {
+        loaded = stage.ApplyFields(transaction);
+    }
+
+    if (loaded) {
+        loaded = stage.CheckRequired(transaction);
+    }
+
+    return loaded;
+}
+
+} // namespace
+
+struct WidgetCompileSource {
+    explicit WidgetCompileSource(Allocator& allocator) noexcept
+        : animations(allocator), bindings(allocator), events(allocator), properties(allocator) {
+    }
+
+    struct Clip {
+        ObjectHandle clip;
+        ObjectHandle owner;
+    };
+
+    struct Field {
+        WidgetBinding binding;
+        ClassRef<UserWidget> controller;
+    };
+
+    // 트리가 사는 Registry(파생이면 병합 임시 Registry)와 트리, 트리의 Outer여야 하는 객체다.
+    ObjectRegistry* treeObjects = nullptr;
+    ObjectHandle tree;
+    ObjectHandle treeOwner;
+    ClassRef<UserWidget> controller;
+    TypeId viewModelType{};
+    Array<Clip> animations;
+    Array<Field> bindings;
+    Array<WidgetEventBinding> events;
+    Array<WidgetPropertyBinding> properties;
+};
+
 Result<WidgetTemplate> WidgetAsset::Compile(ObjectRegistry& source, Allocator& allocator,
                                             const WidgetEventCatalog* events) const noexcept {
+    if (!parent_.Handle().IsNull()) {
+        return CompileDerived(source, allocator, events);
+    }
+
+    WidgetCompileSource parts(allocator);
+    parts.treeObjects = &source;
+    parts.tree = tree_.Handle();
+    parts.treeOwner = Handle();
+    parts.controller = controller_;
+    parts.viewModelType = viewModelType_;
+    for (const ObjectHandle clip : animations_.View()) {
+        if (auto added = parts.animations.TryPushBack({clip, Handle()}); !added) {
+            return Result<WidgetTemplate>::Failure(added.Error());
+        }
+    }
+
+    for (const auto& binding : bindings_) {
+        if (auto added = parts.bindings.TryPushBack({binding, controller_}); !added) {
+            return Result<WidgetTemplate>::Failure(added.Error());
+        }
+    }
+
+    for (const auto& binding : eventBindings_) {
+        if (auto added = parts.events.TryPushBack(binding); !added) {
+            return Result<WidgetTemplate>::Failure(added.Error());
+        }
+    }
+
+    for (const auto& binding : propertyBindings_) {
+        if (auto added = parts.properties.TryPushBack(binding); !added) {
+            return Result<WidgetTemplate>::Failure(added.Error());
+        }
+    }
+
+    return CompileFrom(source, parts, allocator, events);
+}
+
+Result<WidgetTemplate>
+WidgetAsset::CompileDerived(ObjectRegistry& source, Allocator& allocator,
+                            const WidgetEventCatalog* events) const noexcept {
     const auto access = source.OwnerAccess();
+    // 사슬을 읽는다(자기부터 부모 쪽 — chain[0]이 자기).
+    Array<ChainAsset> chain(allocator);
+    for (ObjectHandle next = Handle(); !next.IsNull();) {
+        for (const ChainAsset& seen : chain) {
+            if (seen.asset == next) {
+                return Result<WidgetTemplate>::Failure(ErrorCode::InvalidArgument);
+            }
+        }
+
+        if (chain.Size() == MaxWidgetAssetChain) {
+            return Result<WidgetTemplate>::Failure(ErrorCode::CapacityExceeded);
+        }
+
+        // 자기는 부른 쪽이 빌려 두었을 수 있다(쓰기 빌림 중 Compile) — 다시 빌리지 않는다.
+        auto borrowed = next == Handle() ? Result<Borrow<WidgetAsset>>::Failure(ErrorCode::NotFound)
+                                         : source.Resolve<WidgetAsset>(access, next);
+        if (next != Handle() && !borrowed) {
+            return Result<WidgetTemplate>::Failure(borrowed.Error());
+        }
+
+        const WidgetAsset& asset = next == Handle() ? *this : *borrowed.Value().Get().Value();
+        ChainAsset entry(allocator);
+        entry.asset = next;
+        entry.tree = asset.tree_.Handle();
+        entry.controller = asset.controller_;
+        entry.viewModelType = asset.viewModelType_;
+        auto copied = entry.animations.TryAppend(asset.animations_.View());
+        for (usize index = 0; copied && index < asset.bindings_.Size(); ++index) {
+            copied = entry.bindings.TryPushBack(asset.bindings_[index]);
+        }
+
+        for (usize index = 0; copied && index < asset.eventBindings_.Size(); ++index) {
+            copied = entry.events.TryPushBack(asset.eventBindings_[index]);
+        }
+
+        for (usize index = 0; copied && index < asset.propertyBindings_.Size(); ++index) {
+            copied = entry.properties.TryPushBack(asset.propertyBindings_[index]);
+        }
+
+        if (!copied) {
+            return Result<WidgetTemplate>::Failure(copied.Error());
+        }
+
+        if (!entry.tree.IsNull()) {
+            auto outer = source.GetOuter(access, entry.tree);
+            if (!outer || outer.Value() != next) {
+                return Result<WidgetTemplate>::Failure(outer ? ErrorCode::WrongContext
+                                                             : outer.Error());
+            }
+
+            auto tree = source.Resolve<WidgetTree>(access, entry.tree);
+            if (!tree) {
+                return Result<WidgetTemplate>::Failure(tree.Error());
+            }
+
+            const WidgetTree& widgets = *tree.Value().Get().Value();
+            entry.hasRoot = !widgets.RootWidget().IsNull();
+            const auto& bound = widgets.NamedSlotBindings();
+            for (usize index = 0; index < bound.Size(); ++index) {
+                String name(allocator);
+                auto kept = name.TryAssign(bound[index].slotName.View());
+                if (kept) {
+                    kept = entry.slots.TryPushBack(bound[index].content.Handle());
+                }
+
+                if (kept) {
+                    kept = entry.slotNames.TryPushBack(Move(name));
+                }
+
+                if (!kept) {
+                    return Result<WidgetTemplate>::Failure(kept.Error());
+                }
+            }
+        }
+
+        next = asset.parent_.Handle();
+        if (auto kept = chain.TryPushBack(Move(entry)); !kept) {
+            return Result<WidgetTemplate>::Failure(kept.Error());
+        }
+    }
+
+    // 트리 주인은 자기부터 올라가며 처음 root 있는 에셋이다. 그 위에 root가 또 있으면 거절한다(UE는
+    // 위 트리를 버린다 — 조용히 버리지 않는다).
+    usize owner = chain.Size();
+    for (usize index = 0; index < chain.Size(); ++index) {
+        if (!chain[index].hasRoot) {
+            continue;
+        }
+
+        if (owner != chain.Size()) {
+            return Result<WidgetTemplate>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        owner = index;
+    }
+
+    // 자기 컨트롤러는 사슬의 모든 컨트롤러의 파생이다.
     auto controller = controller_.Resolve(source.Types());
+    if (!controller) {
+        return Result<WidgetTemplate>::Failure(controller.Error());
+    }
+
+    for (const ChainAsset& entry : chain) {
+        if (!controller.Value().IsA(entry.controller.Id())) {
+            return Result<WidgetTemplate>::Failure(ErrorCode::TypeMismatch);
+        }
+    }
+
+    // 원본 그래프를 저장한다(원본 Registry 범위): 주인 트리, 사슬 위에서 아래 순서의 slot 내용.
+    ObjectGraphSaveOptions options;
+    options.externals = GraphExternalPolicy::Include;
+    options.writeNodeTable = true;
+    struct SavedSlot {
+        Array<uint8> bytes;
+        StringView name;
+    };
+    Array<uint8> ownerBytes(allocator);
+    Array<SavedSlot> slotGraphs(allocator);
+    if (owner != chain.Size()) {
+        const ObjectHandle tree = chain[owner].tree;
+        auto saved = SaveObjectGraphSet(allocator, source, access, {&tree, 1}, options);
+        if (!saved) {
+            return Result<WidgetTemplate>::Failure(saved.Error());
+        }
+
+        ownerBytes = saved.Value().TakeBytes();
+    }
+
+    for (usize level = chain.Size(); level > 0; --level) {
+        // 주인 트리의 slot 내용은 주인 그래프에 들어 있다(복원한 트리의 항목으로 넣는다).
+        if (level - 1 == owner) {
+            continue;
+        }
+
+        const ChainAsset& entry = chain[level - 1];
+        for (usize index = 0; index < entry.slots.Size(); ++index) {
+            const ObjectHandle content = entry.slots[index];
+            auto saved = SaveObjectGraphSet(allocator, source, access, {&content, 1}, options);
+            if (!saved) {
+                return Result<WidgetTemplate>::Failure(saved.Error());
+            }
+
+            auto kept =
+                slotGraphs.TryPushBack({saved.Value().TakeBytes(), entry.slotNames[index].View()});
+            if (!kept) {
+                return Result<WidgetTemplate>::Failure(kept.Error());
+            }
+        }
+    }
+
+    // 병합한 트리를 임시 Registry에 짓는다: 주인 트리를 복원하고 slot 내용을 같은 이름의
+    // NamedSlotWidget에 넣는다(넣을 수 없는 것이 남을 때까지 되풀이 — 내용 안의 slot도 받는다).
+    ObjectRegistry merged(allocator, source.Types(), WidgetMergeContext);
+    const auto mergedAccess = merged.OwnerAccess();
+    RootRef<WidgetAsset> holder;
+    ObjectHandle mergedTree;
+    Array<ObjectHandle> slotRoots(allocator);
+    {
+        ObjectAccessScope scope(mergedAccess);
+        ConstructionContext transaction(merged, mergedAccess);
+        auto made = transaction.Create<WidgetAsset>(GeneratedType<WidgetAsset>::Id(), {},
+                                                    "MergedWidgetAsset");
+        if (!made) {
+            return Result<WidgetTemplate>::Failure(made.Error());
+        }
+
+        ObjectGraphStage ownerStage(allocator, merged, merged.Types(), mergedAccess);
+        if (owner != chain.Size()) {
+            if (auto restored =
+                    RestoreGraph(ownerStage, transaction, ownerBytes.View(), made.Value());
+                !restored) {
+                return Result<WidgetTemplate>::Failure(restored.Error());
+            }
+
+            mergedTree = ownerStage.Nodes()[0];
+        } else {
+            auto tree = transaction.Create<WidgetTree>(GeneratedType<WidgetTree>::Id(),
+                                                       made.Value(), "WidgetTree");
+            if (!tree) {
+                return Result<WidgetTemplate>::Failure(tree.Error());
+            }
+
+            mergedTree = tree.Value();
+        }
+
+        Array<UniquePtr<ObjectGraphStage>> slotStages(allocator);
+        for (const SavedSlot& slot : slotGraphs) {
+            auto stage = UniquePtr<ObjectGraphStage>::TryMake(allocator, allocator, merged,
+                                                              merged.Types(), mergedAccess);
+            if (!stage) {
+                return Result<WidgetTemplate>::Failure(stage.Error());
+            }
+
+            if (auto restored =
+                    RestoreGraph(*stage.Value(), transaction, slot.bytes.View(), mergedTree);
+                !restored) {
+                return Result<WidgetTemplate>::Failure(restored.Error());
+            }
+
+            auto kept = slotRoots.TryPushBack(stage.Value()->Nodes()[0]);
+            if (kept) {
+                kept = slotStages.TryPushBack(Move(stage.Value()));
+            }
+
+            if (!kept) {
+                return Result<WidgetTemplate>::Failure(kept.Error());
+            }
+        }
+
+        auto committed = transaction.Commit();
+        if (!committed) {
+            return Result<WidgetTemplate>::Failure(committed.Error());
+        }
+
+        auto pinned = merged.TryPin<WidgetAsset>(mergedAccess, made.Value());
+        if (!pinned) {
+            return Result<WidgetTemplate>::Failure(pinned.Error());
+        }
+
+        holder = Move(pinned.Value());
+    }
+
+    {
+        ObjectAccessScope scope(mergedAccess);
+        // 넣을 내용 목록: 주인 트리의 slot 내용(복원한 트리의 항목 — 항목은 지워 내용이 한 번만
+        // 방문되게 한다), 그다음 다른 에셋의 내용(사슬 위에서 아래).
+        Array<String> ownerNames(allocator);
+        Array<ObjectHandle> ownerRoots(allocator);
+        {
+            auto tree = merged.ResolveForWrite<WidgetTree>(mergedAccess, mergedTree);
+            if (!tree) {
+                return Result<WidgetTemplate>::Failure(tree.Error());
+            }
+
+            WidgetTree& widgets = *tree.Value().Get().Value();
+            const auto& bound = widgets.NamedSlotBindings();
+            for (usize index = 0; index < bound.Size(); ++index) {
+                String name(allocator);
+                auto kept = name.TryAssign(bound[index].slotName.View());
+                if (kept) {
+                    kept = ownerRoots.TryPushBack(bound[index].content.Handle());
+                }
+
+                if (kept) {
+                    kept = ownerNames.TryPushBack(Move(name));
+                }
+
+                if (!kept) {
+                    return Result<WidgetTemplate>::Failure(kept.Error());
+                }
+            }
+
+            for (const String& name : ownerNames) {
+                if (auto cleared = widgets.SetNamedSlotContent(merged, name.View(), {}); !cleared) {
+                    return Result<WidgetTemplate>::Failure(cleared.Error());
+                }
+            }
+        }
+
+        Array<ObjectHandle> roots(allocator);
+        Array<StringView> names(allocator);
+        Result<void> listed = roots.TryAppend(ownerRoots.View());
+        for (usize index = 0; listed && index < ownerNames.Size(); ++index) {
+            listed = names.TryPushBack(ownerNames[index].View());
+        }
+
+        if (listed) {
+            listed = roots.TryAppend(slotRoots.View());
+        }
+
+        for (usize index = 0; listed && index < slotGraphs.Size(); ++index) {
+            listed = names.TryPushBack(slotGraphs[index].name);
+        }
+
+        if (!listed) {
+            return Result<WidgetTemplate>::Failure(listed.Error());
+        }
+
+        Array<bool> placed(allocator);
+        if (auto sized = placed.TryResize(roots.Size()); !sized) {
+            return Result<WidgetTemplate>::Failure(sized.Error());
+        }
+
+        for (bool progress = true; progress;) {
+            progress = false;
+            for (usize index = 0; index < roots.Size(); ++index) {
+                if (placed[index]) {
+                    continue;
+                }
+
+                auto tree = merged.Resolve<WidgetTree>(mergedAccess, mergedTree);
+                if (!tree) {
+                    return Result<WidgetTemplate>::Failure(tree.Error());
+                }
+
+                // 찾는 동안 넣은 내용도 보이도록 root에서 다시 찾는다(slot 내용은 아직 root
+                // 밖이다).
+                auto found = tree.Value().Get().Value()->FindWidget(merged, names[index]);
+                if (!found) {
+                    if (found.Error() == ErrorCode::NotFound) {
+                        continue;
+                    }
+
+                    return Result<WidgetTemplate>::Failure(found.Error());
+                }
+
+                auto slot = merged.ResolveForWrite<NamedSlotWidget>(mergedAccess, found.Value());
+                if (!slot) {
+                    // 이름이 같은 Widget이 slot이 아니면 그 이름의 slot은 없다.
+                    if (slot.Error() == ErrorCode::TypeMismatch) {
+                        continue;
+                    }
+
+                    return Result<WidgetTemplate>::Failure(slot.Error());
+                }
+
+                NamedSlotWidget& target = *slot.Value().Get().Value();
+                auto current = target.GetContent(merged);
+                if (!current) {
+                    return Result<WidgetTemplate>::Failure(current.Error());
+                }
+
+                // 원래 트리에서든 앞 에셋에서든 이미 내용이 있으면 거절한다(UE
+                // NamedSlotAlreadyFilled).
+                if (!current.Value().IsNull()) {
+                    return Result<WidgetTemplate>::Failure(ErrorCode::AlreadyExists);
+                }
+
+                if (auto set = target.SetContent(merged, roots[index]); !set) {
+                    return Result<WidgetTemplate>::Failure(set.Error());
+                }
+
+                placed[index] = true;
+                progress = true;
+            }
+        }
+
+        for (bool done : placed) {
+            if (!done) {
+                return Result<WidgetTemplate>::Failure(ErrorCode::NotFound);
+            }
+        }
+
+        // 사슬 전체 유일성: 안정 ID(IndexWidgets가 겹침을 AlreadyExists로 거절)와 이름.
+        auto tree = merged.Resolve<WidgetTree>(mergedAccess, mergedTree);
+        if (!tree) {
+            return Result<WidgetTemplate>::Failure(tree.Error());
+        }
+
+        auto all = tree.Value().Get().Value()->GetAllWidgets(merged);
+        if (!all) {
+            return Result<WidgetTemplate>::Failure(all.Error());
+        }
+
+        if (auto indexed = tree.Value().Get().Value()->IndexWidgets(merged); !indexed) {
+            return Result<WidgetTemplate>::Failure(indexed.Error());
+        }
+
+        // 이름은 ASCII 대소문자를 무시해 비교한다(FindWidget과 같다).
+        Array<String> seen(allocator);
+        for (const ObjectHandle widget : all.Value()) {
+            String name(allocator);
+            if (auto read = merged.GetName(mergedAccess, widget, name); !read) {
+                return Result<WidgetTemplate>::Failure(read.Error());
+            }
+
+            for (const String& prior : seen) {
+                if (EqualsIgnoringAsciiCase(prior.View(), name.View())) {
+                    return Result<WidgetTemplate>::Failure(ErrorCode::AlreadyExists);
+                }
+            }
+
+            if (auto kept = seen.TryPushBack(Move(name)); !kept) {
+                return Result<WidgetTemplate>::Failure(kept.Error());
+            }
+        }
+    }
+
+    // 결합·애니메이션은 사슬 위에서 아래 순서로 합친다. view model 형식은 자기 것, 없으면 가장
+    // 가까운 위 에셋의 것이다.
+    WidgetCompileSource parts(allocator);
+    parts.treeObjects = &merged;
+    parts.tree = mergedTree;
+    parts.treeOwner = holder.Handle();
+    parts.controller = controller_;
+    for (const ChainAsset& entry : chain) {
+        if (entry.viewModelType != TypeId{}) {
+            parts.viewModelType = entry.viewModelType;
+            break;
+        }
+    }
+
+    for (usize level = chain.Size(); level > 0; --level) {
+        const ChainAsset& entry = chain[level - 1];
+        Result<void> added = Result<void>::Success();
+        for (usize index = 0; added && index < entry.animations.Size(); ++index) {
+            added = parts.animations.TryPushBack({entry.animations[index], entry.asset});
+        }
+
+        for (usize index = 0; added && index < entry.bindings.Size(); ++index) {
+            added = parts.bindings.TryPushBack({entry.bindings[index], entry.controller});
+        }
+
+        for (usize index = 0; added && index < entry.events.Size(); ++index) {
+            added = parts.events.TryPushBack(entry.events[index]);
+        }
+
+        for (usize index = 0; added && index < entry.properties.Size(); ++index) {
+            added = parts.properties.TryPushBack(entry.properties[index]);
+        }
+
+        if (!added) {
+            return Result<WidgetTemplate>::Failure(added.Error());
+        }
+    }
+
+    auto compiled = CompileFrom(source, parts, allocator, events);
+    {
+        ObjectAccessScope scope(mergedAccess);
+        holder.Reset();
+    }
+
+    return compiled;
+}
+
+Result<WidgetTemplate> WidgetAsset::CompileFrom(ObjectRegistry& source,
+                                                const WidgetCompileSource& parts,
+                                                Allocator& allocator,
+                                                const WidgetEventCatalog* events) noexcept {
+    ObjectRegistry& objects = *parts.treeObjects;
+    const auto access = source.OwnerAccess();
+    const auto treeAccess = objects.OwnerAccess();
+    auto controller = parts.controller.Resolve(source.Types());
     if (!controller) {
         return Result<WidgetTemplate>::Failure(controller.Error());
     }
@@ -102,118 +675,160 @@ Result<WidgetTemplate> WidgetAsset::Compile(ObjectRegistry& source, Allocator& a
         return Result<WidgetTemplate>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const auto tree = tree_.Handle();
-    auto outer = source.GetOuter(access, tree);
-    if (!outer || outer.Value() != Handle()) {
-        return Result<WidgetTemplate>::Failure(ErrorCode::WrongContext);
-    }
-
-    auto treeBorrow = source.Resolve<WidgetTree>(access, tree);
-    if (!treeBorrow) {
-        return Result<WidgetTemplate>::Failure(treeBorrow.Error());
-    }
-
-    auto members = treeBorrow.Value().Get().Value()->IndexWidgets(source);
-    if (!members) {
-        return Result<WidgetTemplate>::Failure(members.Error());
-    }
-
     WidgetTemplate result(allocator);
-    result.controller_ = controller_;
+    result.controller_ = parts.controller;
     ObjectGraphSaveOptions options;
     options.externals = GraphExternalPolicy::Include;
     options.writeNodeTable = true;
-    auto graph = SaveObjectGraphSet(allocator, source, access, {&tree, 1}, options);
-    if (!graph) {
-        return Result<WidgetTemplate>::Failure(graph.Error());
-    }
-
-    const auto nodes = graph.Value().Nodes();
     HashMap<Guid, usize> targets(allocator);
-    for (usize i = 1; i < nodes.Size(); ++i) {
-        auto parent = source.GetOuter(access, nodes[i]);
-        if (!parent) {
-            return Result<WidgetTemplate>::Failure(parent.Error());
-        }
-
-        // 다른 UserWidget의 내부 트리와 슬롯은 인스턴스에 복제하되 이 컨트롤러의 결합 후보에서는
-        // 제외한다.
-        if (parent.Value() == Handle()) {
+    Array<ObjectHandle> nodes(allocator);
+    // 트리 노드 형식이다(결합 검사 — 트리 Registry 범위 밖에서 쓴다).
+    Array<TypeId> nodeTypes(allocator);
+    {
+        ObjectAccessScope scope(treeAccess);
+        const auto tree = parts.tree;
+        auto outer = objects.GetOuter(treeAccess, tree);
+        if (!outer || outer.Value() != parts.treeOwner) {
             return Result<WidgetTemplate>::Failure(ErrorCode::WrongContext);
         }
 
-        if (parent.Value() != tree) {
-            continue;
+        auto treeBorrow = objects.Resolve<WidgetTree>(treeAccess, tree);
+        if (!treeBorrow) {
+            return Result<WidgetTemplate>::Failure(treeBorrow.Error());
         }
 
-        auto widget = source.Resolve<Widget>(access, nodes[i]);
-        if (!widget) {
-            return Result<WidgetTemplate>::Failure(widget.Error());
+        auto members = treeBorrow.Value().Get().Value()->IndexWidgets(objects);
+        if (!members) {
+            return Result<WidgetTemplate>::Failure(members.Error());
         }
 
-        const Guid id = widget.Value().Get().Value()->StableId();
-        if (!members.Value().Contains(id) || targets.Contains(id)) {
-            return Result<WidgetTemplate>::Failure(ErrorCode::InvalidArgument);
+        auto graph = SaveObjectGraphSet(allocator, objects, treeAccess, {&tree, 1}, options);
+        if (!graph) {
+            return Result<WidgetTemplate>::Failure(graph.Error());
         }
 
-        auto inserted = targets.Insert(id, i);
-        if (!inserted) {
-            return Result<WidgetTemplate>::Failure(inserted.Error());
-        }
-    }
-
-    HashMap<Guid, usize> clipIds(allocator);
-    for (const auto handle : animations_.View()) {
-        auto parent = source.GetOuter(access, handle);
-        if (!parent || parent.Value() != Handle()) {
-            return Result<WidgetTemplate>::Failure(parent ? ErrorCode::WrongContext
-                                                          : parent.Error());
+        if (auto copied = nodes.TryAppend(graph.Value().Nodes()); !copied) {
+            return Result<WidgetTemplate>::Failure(copied.Error());
         }
 
-        auto borrowed = source.Resolve<WidgetAnimation>(access, handle);
-        if (!borrowed) {
-            return Result<WidgetTemplate>::Failure(borrowed.Error());
-        }
+        for (usize i = 0; i < nodes.Size(); ++i) {
+            auto type = objects.AcquireType(treeAccess, nodes[i]);
+            if (!type) {
+                return Result<WidgetTemplate>::Failure(type.Error());
+            }
 
-        const auto* clip = borrowed.Value().Get().Value();
-        if (clip->StableId() == Guid{} || clip->Tracks().IsEmpty() ||
-            !math::IsFinite(clip->Duration()) || clip->Duration() <= 0) {
-            return Result<WidgetTemplate>::Failure(ErrorCode::InvalidArgument);
-        }
-
-        if (targets.Contains(clip->StableId())) {
-            return Result<WidgetTemplate>::Failure(ErrorCode::AlreadyExists);
-        }
-
-        auto unique = clipIds.Insert(clip->StableId(), result.animations_.Size());
-        if (!unique || unique.Value() != InsertOutcome::Inserted) {
-            return Result<WidgetTemplate>::Failure(unique ? ErrorCode::AlreadyExists
-                                                          : unique.Error());
-        }
-
-        // 트랙 검사·중복·Scalar/Vector 혼합은 재생(Bind)과 같은 규칙이다(41.13절 3항).
-        if (auto valid = ValidateWidgetAnimationTracks(clip->Tracks()); !valid) {
-            return Result<WidgetTemplate>::Failure(valid.Error());
-        }
-
-        for (const auto& track : clip->Tracks()) {
-            if (track.target != Guid{} && !targets.Contains(track.target)) {
-                return Result<WidgetTemplate>::Failure(ErrorCode::NotFound);
+            if (auto kept = nodeTypes.TryPushBack(type.Value().Schema().id); !kept) {
+                return Result<WidgetTemplate>::Failure(kept.Error());
             }
         }
 
-        auto bytes = SaveObjectGraph(allocator, source, access, handle, options);
-        if (!bytes) {
-            return Result<WidgetTemplate>::Failure(bytes.Error());
+        for (usize i = 1; i < nodes.Size(); ++i) {
+            auto parent = objects.GetOuter(treeAccess, nodes[i]);
+            if (!parent) {
+                return Result<WidgetTemplate>::Failure(parent.Error());
+            }
+
+            // 다른 UserWidget의 내부 트리와 슬롯은 인스턴스에 복제하되 이 컨트롤러의 결합
+            // 후보에서는 제외한다.
+            if (parent.Value() == parts.treeOwner) {
+                return Result<WidgetTemplate>::Failure(ErrorCode::WrongContext);
+            }
+
+            if (parent.Value() != tree) {
+                continue;
+            }
+
+            auto widget = objects.Resolve<Widget>(treeAccess, nodes[i]);
+            if (!widget) {
+                return Result<WidgetTemplate>::Failure(widget.Error());
+            }
+
+            const Guid id = widget.Value().Get().Value()->StableId();
+            if (!members.Value().Contains(id) || targets.Contains(id)) {
+                return Result<WidgetTemplate>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            auto inserted = targets.Insert(id, i);
+            if (!inserted) {
+                return Result<WidgetTemplate>::Failure(inserted.Error());
+            }
         }
 
-        auto stored = result.animations_.TryPushBack(Move(bytes.Value()));
-        if (!stored) {
-            return Result<WidgetTemplate>::Failure(stored.Error());
+        result.graph_ = graph.Value().TakeBytes();
+    }
+
+    HashMap<Guid, usize> clipIds(allocator);
+    Array<TypeId> clipTypes(allocator);
+    {
+        ObjectAccessScope scope(access);
+        for (const auto& entry : parts.animations) {
+            auto parent = source.GetOuter(access, entry.clip);
+            if (!parent || parent.Value() != entry.owner) {
+                return Result<WidgetTemplate>::Failure(parent ? ErrorCode::WrongContext
+                                                              : parent.Error());
+            }
+
+            auto borrowed = source.Resolve<WidgetAnimation>(access, entry.clip);
+            if (!borrowed) {
+                return Result<WidgetTemplate>::Failure(borrowed.Error());
+            }
+
+            const auto* clip = borrowed.Value().Get().Value();
+            if (clip->StableId() == Guid{} || clip->Tracks().IsEmpty() ||
+                !math::IsFinite(clip->Duration()) || clip->Duration() <= 0) {
+                return Result<WidgetTemplate>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            if (targets.Contains(clip->StableId())) {
+                return Result<WidgetTemplate>::Failure(ErrorCode::AlreadyExists);
+            }
+
+            auto unique = clipIds.Insert(clip->StableId(), result.animations_.Size());
+            if (!unique || unique.Value() != InsertOutcome::Inserted) {
+                return Result<WidgetTemplate>::Failure(unique ? ErrorCode::AlreadyExists
+                                                              : unique.Error());
+            }
+
+            // 트랙 검사·중복·Scalar/Vector 혼합은 재생(Bind)과 같은 규칙이다(41.13절 3항).
+            if (auto valid = ValidateWidgetAnimationTracks(clip->Tracks()); !valid) {
+                return Result<WidgetTemplate>::Failure(valid.Error());
+            }
+
+            for (const auto& track : clip->Tracks()) {
+                if (track.target != Guid{} && !targets.Contains(track.target)) {
+                    return Result<WidgetTemplate>::Failure(ErrorCode::NotFound);
+                }
+            }
+
+            auto type = source.AcquireType(access, entry.clip);
+            if (!type) {
+                return Result<WidgetTemplate>::Failure(type.Error());
+            }
+
+            auto bytes = SaveObjectGraph(allocator, source, access, entry.clip, options);
+            if (!bytes) {
+                return Result<WidgetTemplate>::Failure(bytes.Error());
+            }
+
+            auto stored = result.animations_.TryPushBack(Move(bytes.Value()));
+            if (stored) {
+                stored = clipTypes.TryPushBack(type.Value().Schema().id);
+            }
+
+            if (!stored) {
+                return Result<WidgetTemplate>::Failure(stored.Error());
+            }
         }
     }
 
-    for (const auto& binding : bindings_) {
+    // 노드·클립 형식이 type의 파생인지다(형식 표로 본다 — Registry 범위가 필요 없다).
+    const auto isA = [&](TypeId actual, TypeId wanted) noexcept {
+        auto lease = source.Types().Acquire(actual);
+        return lease && lease.Value().IsA(wanted);
+    };
+
+    for (const auto& entry : parts.bindings) {
+        const WidgetBinding& binding = entry.binding;
         for (const auto& prior : result.bindings_) {
             if (prior.field == binding.field) {
                 return Result<WidgetTemplate>::Failure(ErrorCode::AlreadyExists);
@@ -224,13 +839,19 @@ Result<WidgetTemplate> WidgetAsset::Compile(ObjectRegistry& source, Allocator& a
             return Result<WidgetTemplate>::Failure(ErrorCode::InvalidArgument);
         }
 
-        const auto index = controller.Value().FieldIndex(binding.field);
+        // 필드는 그 결합을 둔 에셋의 컨트롤러에서 찾는다(파생 사슬 — 51.8절 UG4a 3항).
+        auto declaring = entry.controller.Resolve(source.Types());
+        if (!declaring) {
+            return Result<WidgetTemplate>::Failure(declaring.Error());
+        }
+
+        const auto index = declaring.Value().FieldIndex(binding.field);
         if (index == TypeLease::NoField) {
             return Result<WidgetTemplate>::Failure(ErrorCode::NotFound);
         }
 
-        const auto& field = controller.Value().Schema().fields[index];
-        const auto* ops = controller.Value().FieldOps(index);
+        const auto& field = declaring.Value().Schema().fields[index];
+        const auto* ops = declaring.Value().FieldOps(index);
         if (field.value.kind != ValueKind::ObjectReference || !ops || !ops->writeStaged) {
             return Result<WidgetTemplate>::Failure(ErrorCode::TypeMismatch);
         }
@@ -255,22 +876,18 @@ Result<WidgetTemplate> WidgetAsset::Compile(ObjectRegistry& source, Allocator& a
             return Result<WidgetTemplate>::Failure(ErrorCode::NotFound);
         }
 
-        if (node) {
-            const auto handle = animation ? animations_[*node] : nodes[*node];
-            auto actual = source.AcquireType(access, handle);
-            if (!actual || !actual.Value().IsA(field.value.type)) {
-                return Result<WidgetTemplate>::Failure(ErrorCode::TypeMismatch);
-            }
+        if (node && !isA(animation ? clipTypes[*node] : nodeTypes[*node], field.value.type)) {
+            return Result<WidgetTemplate>::Failure(ErrorCode::TypeMismatch);
         }
 
         auto stored = result.bindings_.TryPushBack(
-            {controller.Value().Schema().id, binding.field, node ? *node : IndexNone, animation});
+            {declaring.Value().Schema().id, binding.field, node ? *node : IndexNone, animation});
         if (!stored) {
             return Result<WidgetTemplate>::Failure(stored.Error());
         }
     }
 
-    for (const auto& binding : eventBindings_) {
+    for (const auto& binding : parts.events) {
         if (!events) {
             return Result<WidgetTemplate>::Failure(ErrorCode::NotReady);
         }
@@ -288,7 +905,7 @@ Result<WidgetTemplate> WidgetAsset::Compile(ObjectRegistry& source, Allocator& a
             }
         }
 
-        auto actual = source.AcquireType(access, nodes[*node]);
+        auto actual = source.Types().Acquire(nodeTypes[*node]);
         if (!actual) {
             return Result<WidgetTemplate>::Failure(actual.Error());
         }
@@ -320,15 +937,15 @@ Result<WidgetTemplate> WidgetAsset::Compile(ObjectRegistry& source, Allocator& a
         }
     }
 
-    result.viewModelType_ = viewModelType_;
-    if (!propertyBindings_.IsEmpty()) {
-        auto model =
-            source.Types().Acquire(viewModelType_ == TypeId{} ? controller_.Id() : viewModelType_);
+    result.viewModelType_ = parts.viewModelType;
+    if (!parts.properties.IsEmpty()) {
+        auto model = source.Types().Acquire(parts.viewModelType == TypeId{} ? parts.controller.Id()
+                                                                            : parts.viewModelType);
         if (!model) {
             return Result<WidgetTemplate>::Failure(model.Error());
         }
 
-        for (const auto& binding : propertyBindings_) {
+        for (const auto& binding : parts.properties) {
             const auto* node = targets.Find(binding.widget);
             if (!node) {
                 return Result<WidgetTemplate>::Failure(ErrorCode::NotFound);
@@ -341,7 +958,7 @@ Result<WidgetTemplate> WidgetAsset::Compile(ObjectRegistry& source, Allocator& a
                 }
             }
 
-            auto destination = source.AcquireType(access, nodes[*node]);
+            auto destination = source.Types().Acquire(nodeTypes[*node]);
             if (!destination) {
                 return Result<WidgetTemplate>::Failure(destination.Error());
             }
@@ -359,7 +976,6 @@ Result<WidgetTemplate> WidgetAsset::Compile(ObjectRegistry& source, Allocator& a
         }
     }
 
-    result.graph_ = graph.Value().TakeBytes();
     return Result<WidgetTemplate>::Success(Move(result));
 }
 

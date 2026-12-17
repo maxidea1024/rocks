@@ -2907,6 +2907,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::WidgetAsset::parent_",
+      "id": "4a80b2bdb58e42cdb09862d7baa5d150",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::WidgetAsset::propertyBindings_",
       "id": "bb8838e9efbd4d9fb2c9052abfa6dcb0",
       "aliases": [],
@@ -3033,6 +3040,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::WidgetNamedSlotBinding::content",
+      "id": "c58f0d35f8a5408090991f85002c2112",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WidgetNamedSlotBinding::slotName",
+      "id": "f3c0b8c867224186ab732a14e6858af4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::WidgetNavigationRule::rule",
       "id": "8f375f30a70048e5b809e0cb04983b0a",
       "aliases": [],
@@ -3140,6 +3161,13 @@
       "kind": "field",
       "name": "rocks::ui::WidgetTransform::translation",
       "id": "5b89fefbc6e44a1db8f65b9ada55d2df",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WidgetTree::namedSlotBindings_",
+      "id": "eaf8f9e1b8d248cebd78e5d47ca8f8b9",
       "aliases": [],
       "retired": false
     },
@@ -3979,6 +4007,13 @@
       "kind": "type",
       "name": "rocks::ui::WidgetMouseCursor",
       "id": "a978af9a6796462cbb682100beabeacd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetNamedSlotBinding",
+      "id": "c0052900a204443fa8d6754e69e96605",
       "aliases": [],
       "retired": false
     },
