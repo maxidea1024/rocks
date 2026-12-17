@@ -75,6 +75,8 @@ constexpr DiagnosticCodeInfo CodeTable[] = {
     {DiagnosticCode::InvalidService, "invalid-service"},
     {DiagnosticCode::UnknownMember, "unknown-member"},
     {DiagnosticCode::BaseCall, "base-call"},
+    {DiagnosticCode::AbstractNotImplemented, "abstract-not-implemented"},
+    {DiagnosticCode::InterfaceAlreadyImplemented, "interface-already-implemented"},
     {DiagnosticCode::TypeMismatch, "type-mismatch"},
     {DiagnosticCode::NotCallable, "not-callable"},
     {DiagnosticCode::ArgumentCount, "argument-count"},

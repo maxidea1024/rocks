@@ -656,6 +656,59 @@
           ]
         }
       ]
+    },
+    {
+      "name": "Dial",
+      "id": "5a7e0000000000000000000000000041",
+      "kind": "object",
+      "base": "Gauge",
+      "scriptExtensible": true,
+      "interfaces": [
+        "Pressable"
+      ],
+      "functions": [
+        {
+          "name": "Zero",
+          "id": "5a7e0000000000000000000000000411",
+          "overridable": true,
+          "abstract": true
+        },
+        {
+          "name": "Press",
+          "id": "5a7e0000000000000000000000000321",
+          "overridable": true,
+          "interface": "Pressable"
+        }
+      ]
+    },
+    {
+      "name": "Tarable",
+      "id": "5a7e0000000000000000000000000034",
+      "kind": "interface",
+      "functions": [
+        {
+          "name": "Tare",
+          "id": "5a7e0000000000000000000000000341",
+          "parameters": [
+            {
+              "name": "offset",
+              "type": "float32"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Squeezable",
+      "id": "5a7e0000000000000000000000000035",
+      "kind": "interface",
+      "base": "Interactable",
+      "functions": [
+        {
+          "name": "Squeeze",
+          "id": "5a7e0000000000000000000000000351"
+        }
+      ]
     }
   ]
 }
