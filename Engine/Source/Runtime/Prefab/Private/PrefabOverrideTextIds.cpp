@@ -39,6 +39,35 @@ Result<void> RewriteTextPayload(TextIdRewrite& walk, uint32 wireType,
     return Result<void>::Success();
 }
 
+// 읽기 걷기 동안 지금 자리와 합이다(ScanPrefabOverrideTexts).
+struct TextScanWalk {
+    Allocator& scratch;
+    PrefabOverrideTextVisit visit = nullptr;
+    void* user = nullptr;
+    PrefabOverrideTextSite site{};
+    WireTextScan total{};
+};
+
+// ScanWireTexts 콜백이다(user는 TextScanWalk — 지금 자리를 붙여 넘긴다).
+Result<void> VisitOverrideText(void* user, const TextWireValue& value) noexcept {
+    TextScanWalk& walk = *static_cast<TextScanWalk*>(user);
+    return walk.visit(walk.user, walk.site, value);
+}
+
+Result<void> ScanTextPayload(TextScanWalk& walk, PrefabOverrideTextSite::Kind kind, usize index,
+                             uint32 wireType, Span<const uint8> payload) noexcept {
+    walk.site.kind = kind;
+    walk.site.index = index;
+    auto scanned = ScanWireTexts(walk.scratch, wireType, payload, &VisitOverrideText, &walk);
+    if (!scanned) {
+        return Result<void>::Failure(scanned.Error());
+    }
+
+    walk.total.visited += scanned.Value().visited;
+    walk.total.opaque += scanned.Value().opaque;
+    return Result<void>::Success();
+}
+
 } // namespace
 
 Result<usize> RewritePrefabOverrideTextIds(Allocator& scratch, PrefabOverrideSet& set,
@@ -84,6 +113,51 @@ Result<usize> RewritePrefabOverrideTextIds(Allocator& scratch, PrefabOverrideSet
     }
 
     return Result<usize>::Success(walk.rewritten);
+}
+
+Result<WireTextScan> ScanPrefabOverrideTexts(Allocator& scratch, const PrefabOverrideSet& set,
+                                             PrefabOverrideTextVisit visit, void* user) noexcept {
+    if (visit == nullptr) {
+        return Result<WireTextScan>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    using Kind = PrefabOverrideTextSite::Kind;
+    TextScanWalk walk{scratch, visit, user};
+    for (usize i = 0; i < set.values.Size(); ++i) {
+        const PrefabValueOverride& value = set.values[i];
+        if (auto done = ScanTextPayload(walk, Kind::Value, i, value.wireType, value.payload.View());
+            !done) {
+            return Result<WireTextScan>::Failure(done.Error());
+        }
+    }
+
+    // key byte는 PathKey 정규형이라 Text가 없다 — 값 payload만 본다.
+    for (usize i = 0; i < set.keys.Size(); ++i) {
+        const PrefabKeyOverride& key = set.keys[i];
+        if (key.valueWireType == 0) {
+            continue;
+        }
+
+        if (auto done = ScanTextPayload(walk, Kind::Key, i, key.valueWireType, key.value.View());
+            !done) {
+            return Result<WireTextScan>::Failure(done.Error());
+        }
+    }
+
+    const uint32 recordWire = static_cast<uint32>(WireType::Record);
+    for (usize i = 0; i < set.added.Size(); ++i) {
+        const PrefabAddedNode& node = set.added[i];
+        if (node.record.IsEmpty()) {
+            continue;
+        }
+
+        if (auto done = ScanTextPayload(walk, Kind::Added, i, recordWire, node.record.View());
+            !done) {
+            return Result<WireTextScan>::Failure(done.Error());
+        }
+    }
+
+    return Result<WireTextScan>::Success(walk.total);
 }
 
 } // namespace rocks

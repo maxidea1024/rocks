@@ -127,6 +127,80 @@ void Fill(Allocator& allocator, PrefabOverrideSet& set) noexcept {
     CHECK(set.added.TryPushBack(Move(added)));
 }
 
+// 읽기 걷기가 넘긴 자리 하나다.
+struct SeenText {
+    PrefabOverrideTextSite site{};
+    TextWireForm form = TextWireForm::Empty;
+    Guid id;
+    // 시험 값과 같은 원문·sourceRevision(Localized)·키(코드 문구)인지다.
+    bool expected = false;
+};
+
+// 시험 코드 문구 값의 키다.
+constexpr StringView CodeKey = "Prefab.Sign";
+// 시험 코드 문구 값의 원문이다.
+constexpr StringView CodeSource = "Code";
+
+// 읽기 걷기 집계다(SeenCapacity를 넘으면 overflow를 센다).
+constexpr usize SeenCapacity = 8;
+
+struct SeenTexts {
+    SeenText items[SeenCapacity]{};
+    usize count = 0;
+    usize overflow = 0;
+    // 콜백을 부른 수다(실패한 부름 포함).
+    usize calls = 0;
+    // 이 수만큼 넘긴 뒤에는 실패를 돌려준다(0이면 실패하지 않는다).
+    usize failAfter = 0;
+};
+
+Result<void> RecordSeen(void* user, const PrefabOverrideTextSite& site,
+                        const TextWireValue& value) noexcept {
+    SeenTexts& seen = *static_cast<SeenTexts*>(user);
+    ++seen.calls;
+    if (seen.failAfter != 0 && seen.count >= seen.failAfter) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    if (seen.count == SeenCapacity) {
+        ++seen.overflow;
+        return Result<void>::Success();
+    }
+
+    SeenText& item = seen.items[seen.count];
+    item.site = site;
+    item.form = value.form;
+    item.id = value.textId;
+    if (value.form == TextWireForm::CodeLiteral) {
+        item.expected = value.key == CodeKey && value.source == CodeSource;
+    } else {
+        item.expected = value.sourceRevision == TextRevision && value.source == StringView("Sign");
+    }
+
+    ++seen.count;
+    return Result<void>::Success();
+}
+
+bool SeenAt(const SeenTexts& seen, usize at, PrefabOverrideTextSite::Kind kind, usize index,
+            Guid id) noexcept {
+    return at < seen.count && seen.items[at].site.kind == kind &&
+           seen.items[at].site.index == index && seen.items[at].form == TextWireForm::Localized &&
+           seen.items[at].id == id && seen.items[at].expected;
+}
+
+// 코드 문구 Text wire byte다.
+Array<uint8> CodeLiteralBytes(Allocator& allocator) noexcept {
+    ArchiveWriter writer(allocator);
+    TextWireValue value;
+    value.form = TextWireForm::CodeLiteral;
+    value.key = CodeKey;
+    value.source = CodeSource;
+    CHECK(WriteTextWire(writer, value));
+    Array<uint8> out(allocator);
+    CHECK(out.TryAppend(writer.View()));
+    return out;
+}
+
 } // namespace
 
 // 값 payload·Record 안·Map 값·추가 record의 Localized id가 사본 id에서 파생한 값이 되고(같은 옛
@@ -196,6 +270,106 @@ TEST(PrefabOverride_RewriteTextIdsErrors) {
         AddValue(broken, WireType::Text, Move(cut));
         CHECK(RewritePrefabOverrideTextIds(allocator, broken, CopyAsset).Error() ==
               ErrorCode::CorruptData);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 읽기 걷기(LZ5c3d2a): values → keys → added 차례로 Localized를 자리(목록·차례)와 함께 넘긴다.
+// Invariant는 넘기지 않고, 값 없는 key·빈 추가 record는 건너뛴다. Record 안 Bytes는 opaque다. 집합
+// byte는 그대로다.
+TEST(PrefabOverride_ScanTexts) {
+    SystemAllocator allocator;
+    {
+        using Kind = PrefabOverrideTextSite::Kind;
+        PrefabOverrideSet set(allocator);
+        Fill(allocator, set);
+        PrefabKeyOverride setKey(allocator);
+        setKey.address = 1;
+        setKey.keyKind = static_cast<uint32>(ValueKind::Int32);
+        const uint8 key[] = {9, 0, 0, 0, 0, 0, 0, 0};
+        CHECK(setKey.key.TryAppend(Span<const uint8>(key, sizeof(key))));
+        CHECK(setKey.path.TryPushBack(FieldOf(12)));
+        CHECK(set.keys.TryPushBack(Move(setKey)));
+        PrefabAddedNode emptyAdded(allocator);
+        emptyAdded.type = FieldOf(21);
+        emptyAdded.schemaVersion = 1;
+        CHECK(set.added.TryPushBack(Move(emptyAdded)));
+        // 빈 record 뒤 추가 노드도 차례(index 2)로 가리킨다.
+        PrefabAddedNode lastAdded(allocator);
+        lastAdded.type = FieldOf(22);
+        lastAdded.schemaVersion = 1;
+        lastAdded.record = TextRecordBytes(allocator, OldId(4));
+        CHECK(set.added.TryPushBack(Move(lastAdded)));
+        // 코드 문구 값(values[3])도 넘긴다.
+        AddValue(set, WireType::Text, CodeLiteralBytes(allocator));
+        const Array<uint8> firstBefore = LocalizedBytes(allocator, OldId(1));
+
+        SeenTexts seen;
+        auto scanned = ScanPrefabOverrideTexts(allocator, set, &RecordSeen, &seen);
+        REQUIRE(scanned);
+        constexpr usize Visits = 6;
+        CHECK(scanned.Value().visited == Visits);
+        // Record 안 Bytes 셋(값 1, 추가 0·2).
+        CHECK(scanned.Value().opaque == 3);
+        REQUIRE(seen.count == Visits);
+        CHECK(seen.overflow == 0);
+        CHECK(SeenAt(seen, 0, Kind::Value, 0, OldId(1)));
+        CHECK(SeenAt(seen, 1, Kind::Value, 1, OldId(2)));
+        CHECK(seen.items[2].site.kind == Kind::Value);
+        CHECK(seen.items[2].site.index == 3);
+        CHECK(seen.items[2].form == TextWireForm::CodeLiteral);
+        CHECK(seen.items[2].expected);
+        CHECK(SeenAt(seen, 3, Kind::Key, 0, OldId(1)));
+        CHECK(SeenAt(seen, 4, Kind::Added, 0, OldId(3)));
+        CHECK(SeenAt(seen, 5, Kind::Added, 2, OldId(4)));
+
+        REQUIRE(set.values[0].payload.Size() == firstBefore.Size());
+        bool same = true;
+        for (usize index = 0; index < firstBefore.Size(); ++index) {
+            same = same && set.values[0].payload[index] == firstBefore[index];
+        }
+
+        CHECK(same);
+
+        PrefabOverrideSet empty(allocator);
+        SeenTexts none;
+        auto nothing = ScanPrefabOverrideTexts(allocator, empty, &RecordSeen, &none);
+        REQUIRE(nothing);
+        CHECK(nothing.Value().visited == 0);
+        CHECK(nothing.Value().opaque == 0);
+        CHECK(none.count == 0);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 읽기 걷기 오류: visit null InvalidArgument, visit 실패는 그 오류로 멈춤, 손상 Text payload
+// CorruptData.
+TEST(PrefabOverride_ScanTextsErrors) {
+    SystemAllocator allocator;
+    {
+        PrefabOverrideSet set(allocator);
+        Fill(allocator, set);
+        CHECK(ScanPrefabOverrideTexts(allocator, set, nullptr, nullptr).Error() ==
+              ErrorCode::InvalidArgument);
+
+        SeenTexts failing;
+        failing.failAfter = 2;
+        CHECK(ScanPrefabOverrideTexts(allocator, set, &RecordSeen, &failing).Error() ==
+              ErrorCode::Unsupported);
+        // 세 번째(keys[0])에서 실패하고 added는 걷지 않는다.
+        CHECK(failing.count == 2);
+        CHECK(failing.calls == 3);
+
+        PrefabOverrideSet broken(allocator);
+        Array<uint8> cut = LocalizedBytes(allocator, OldId(1));
+        REQUIRE(cut.TryResize(cut.Size() - 1));
+        AddValue(broken, WireType::Text, Move(cut));
+        SeenTexts seen;
+        CHECK(ScanPrefabOverrideTexts(allocator, broken, &RecordSeen, &seen).Error() ==
+              ErrorCode::CorruptData);
+        CHECK(seen.count == 0);
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);
