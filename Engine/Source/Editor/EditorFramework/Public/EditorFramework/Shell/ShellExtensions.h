@@ -131,6 +131,18 @@ public:
     // 셸 실행이 재시작 동작을 단다(Detach가 뗀다).
     void AttachRestart(RestartAction&& restart) noexcept;
 
+    // 셸 그래프 편집 기반을 건다(Docs/Design/MaterialEditor 5.8절 ME1c 세부 8 — 셸 RunWindows가
+    // 걸고 Detach가 비운다). 편집기 모듈은 Shutdown에서 Graphs()가 있을 때만(셸이 살아 있을 때)
+    // 자기 등록부의 그래프 세션을 닫는다. graphs는 Detach까지 산다.
+    void AttachGraphEditing(GraphEditing* graphs) noexcept {
+        graphs_ = graphs;
+    }
+
+    // 셸 그래프 편집 기반이다(셸이 걸기 전이나 Detach 뒤면 null).
+    GraphEditing* Graphs() const noexcept {
+        return graphs_;
+    }
+
     // 셸 실행이 확장을 panels에 올리고 기본 배치 자리에 연다(셸 기본 패널을 연 뒤). 순서는 배치
     // 기준 순이다(relativeTo가 다른 확장이면 그 확장 뒤 — 모듈 시작 순서와 무관, 순환이면 등록이
     // 가장 앞선 하나를 올려 끊는다). 등록 실패는 Error와 그 확장만 빠진다(나머지는 계속). 배치
@@ -392,6 +404,8 @@ private:
     ReferenceViewerExtension referenceViewer_{};
     uint64 referenceViewerHandle_ = 0;
     RestartAction restart_{};
+    // 셸 그래프 편집 기반이다(AttachGraphEditing — Detach가 비운다).
+    GraphEditing* graphs_ = nullptr;
     // 저장 전 hook 표와 그 등록이다(등록이 표보다 먼저 부서진다 — 선언 순서).
     AssetPreSaveHooks preSaveHooks_;
     Array<PreSaveEntry> preSaves_;
