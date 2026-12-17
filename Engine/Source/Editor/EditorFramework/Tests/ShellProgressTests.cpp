@@ -1,4 +1,5 @@
 #include "../Private/Shell/ShellProgress.h"
+#include "../Private/Shell/StatusBarProgressArea.h"
 
 #include <EditorFramework/MessageLog/MessageLogListing.h>
 #include <EditorFramework/MessageLog/MessageLogRegistry.h>
@@ -37,6 +38,10 @@ constexpr StringView ProgressTestShowMessageLog = "Show Message Log";
 constexpr float ProgressTestGlyphAdvance = 8.0f;
 // 알림 목록 시험 창 크기다.
 constexpr Vec2 ProgressTestArea{800, 600};
+// 진행 영역 치수다(UE SStatusBarProgressArea 300·막대 8).
+constexpr float ProgressTestAreaWidth = 300.0f;
+constexpr float ProgressTestBarHeight = 8.0f;
+constexpr float ProgressTestSpacing = 4.0f;
 
 class ProgressTestShaper final : public ui::TextShaper {
 public:
@@ -80,6 +85,11 @@ private:
     Allocator& allocator_;
 };
 
+// 시험이 직접 전진하는 hub 시계다(context는 uint64 나노초).
+uint64 ProgressTestClock(void* context) noexcept {
+    return *static_cast<const uint64*>(context);
+}
+
 // 메시지가 없는 시험 listing이다(링크 대상만 된다).
 class ProgressTestListing final : public MessageLogListing {
 public:
@@ -113,8 +123,9 @@ enum class ProgressTestFinder : uint8 {
 
 // 진행 hub·알림 목록·Message Log 등록부를 단 셸 진행 소비자다.
 struct ProgressBench {
-    explicit ProgressBench(Allocator& allocator) noexcept : app(allocator), registry(allocator) {
-        hubReady = ProgressHub::Get().Initialize(allocator, {}).IsOk();
+    explicit ProgressBench(Allocator& allocator, const ProgressHubSettings& settings = {}) noexcept
+        : app(allocator), registry(allocator) {
+        hubReady = ProgressHub::Get().Initialize(allocator, settings).IsOk();
         auto shaper = SharedPtr<ProgressTestShaper>::TryMake(allocator, allocator);
         auto overlay = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
         REQUIRE(shaper && overlay);
@@ -218,6 +229,68 @@ TEST(ShellProgress_FailureLinkFollowsMessageLogFinder) {
     CHECK(FailureLinkIs(ProgressTestFinder::Empty, ProgressTestShowLog));
     CHECK(FailureLinkIs(ProgressTestFinder::Unknown, ProgressTestShowLog));
     CHECK(FailureLinkIs(ProgressTestFinder::None, ProgressTestShowLog));
+}
+
+// 진행 영역 여럿(MaterialEditor 5.7절 ME1b2b 세부 5): 더한 영역은 마지막으로 당긴(Pull) 요약을
+// 바로 받고, 그 뒤 요약은 생성자 영역과 더한 영역 모두에 간다. 같은 영역 두 번(생성자 영역
+// 포함)은 AlreadyExists, 뺀 영역은 더 받지 않는다.
+TEST(ShellProgress_StatusBarAreas) {
+    SystemAllocator allocator;
+    uint64 now = 1;
+    ProgressBench bench(allocator, {.clock = &ProgressTestClock, .clockContext = &now});
+    REQUIRE(bench.hubReady);
+    auto shaped = SharedPtr<ProgressTestShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaped);
+    const SharedPtr<ui::TextShaper> shaper(shaped.Value());
+    StatusBarProgressArea primary(allocator, shaper);
+    StatusBarProgressArea added(allocator, shaper);
+    const StatusBarProgressMetrics metrics{.width = ProgressTestAreaWidth,
+                                           .barHeight = ProgressTestBarHeight,
+                                           .spacing = ProgressTestSpacing};
+    const StatusBarProgressListStyle listStyle{.width = ProgressTestAreaWidth,
+                                               .barHeight = ProgressTestBarHeight};
+    REQUIRE(primary.Build(metrics, listStyle, Text::FromValue("Cancel")));
+    REQUIRE(added.Build(metrics, listStyle, Text::FromValue("Cancel")));
+
+    ShellProgress progress(allocator, bench.notifications, &primary);
+    progress.Initialize();
+    // 첫 Pull이 cursor를 지금에 맞춘다. Background 작업이 지연(3초)을 넘기면 요약이 보인다.
+    (void)progress.Pull();
+    const Text title = Text::FromValue(ProgressTestTitle);
+    ProgressTaskDesc desc;
+    desc.title = &title;
+    desc.presentation = ProgressPresentation::Background;
+    auto begun = ProgressHub::Get().Begin(desc);
+    REQUIRE(begun);
+    now += StatusBarProgressDelayNanoseconds;
+    (void)progress.Pull();
+    REQUIRE(primary.IsShown());
+
+    // 더한 영역은 당긴 요약을 바로 보인다(다음 요약 변화를 기다리지 않는다).
+    CHECK(!added.IsShown());
+    REQUIRE(progress.AddStatusBar(added));
+    CHECK(added.IsShown());
+    CHECK(added.ShownText() == primary.ShownText());
+    CHECK(progress.AddedStatusBarCount() == 1);
+    REQUIRE(begun.Value().Finish(ProgressOutcome::Succeeded));
+    (void)progress.Pull();
+    CHECK(!primary.IsShown() && !added.IsShown());
+
+    StatusBarProgressSummary shown;
+    shown.visible = true;
+    shown.fraction = 0.5f;
+    shown.message = Text::FromValue(ProgressTestTitle);
+    CHECK(progress.AddStatusBar(added).Error() == ErrorCode::AlreadyExists);
+    CHECK(progress.AddStatusBar(primary).Error() == ErrorCode::AlreadyExists);
+
+    progress.ApplyStatusBar(shown);
+    CHECK(primary.IsShown() && added.IsShown());
+    CHECK(added.ShownText() == ProgressTestTitle);
+
+    progress.RemoveStatusBar(added);
+    CHECK(progress.AddedStatusBarCount() == 0);
+    progress.ApplyStatusBar({});
+    CHECK(!primary.IsShown() && added.IsShown());
 }
 
 } // namespace shell_progress_tests_file

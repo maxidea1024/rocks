@@ -1115,10 +1115,27 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ROCKS_ON_SCOPE_EXIT {
         projectsWindow.Detach();
     };
+    // 상태 표시줄 도구 막대다(ScriptRuntime 36장 32.121절 c2-D6 — 상태 글과 진행 영역 사이, 등록부
+    // 메뉴 Shell.StatusBar.ToolBar). 창 집합보다 나중에 만들어 먼저 부순다. 에셋 편집기 창도 같은
+    // 메뉴로 상태 표시줄 도구 막대를 지으므로 host Attach보다 먼저 등록하고 Detach 뒤에 놓는다
+    // (MaterialEditor 5.7절 ME1b2b 세부 7).
+    ShellStatusBarToolBar statusToolBar(allocator, menus, shaper.Value());
+    Result<void> statusToolBarReady = statusToolBar.Register();
+    if (statusToolBarReady) {
+        statusToolBarReady =
+            statusToolBar.Build(primary.Value()->App(), content.Value().statusToolBar);
+    }
+
+    if (!statusToolBarReady) {
+        Log::Error(LogEditorFramework, "The status bar tool bar could not be built ({Error})",
+                   ErrorCodeName(statusToolBarReady.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
     // 에셋 편집 세션이 시작되지 않았으면 일반 에셋 창은 없다(대체 여는 쪽 없음 — 원인은 앞 Error).
     if (assetEditing.IsStarted()) {
-        if (auto attached =
-                assetEditors.Attach(windows, *primary.Value(), content.Value().root, kinds);
+        if (auto attached = assetEditors.Attach(windows, *primary.Value(), content.Value().root,
+                                                kinds, resources, &progress);
             !attached) {
             Log::Error(LogEditorFramework,
                        "The asset windows could not be attached ({Error}); assets without an "
@@ -1258,21 +1275,6 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     if (!toolBarReady) {
         Log::Error(LogEditorFramework, "The main tool bar could not be built ({Error})",
                    ErrorCodeName(toolBarReady.Error()));
-        return ExitCode(ShellExit::WindowFailed);
-    }
-
-    // 상태 표시줄 도구 막대다(ScriptRuntime 36장 32.121절 c2-D6 — 상태 글과 진행 영역 사이, 등록부
-    // 메뉴 Shell.StatusBar.ToolBar). 주 툴바와 같이 창 집합보다 나중에 만들어 먼저 부순다.
-    ShellStatusBarToolBar statusToolBar(allocator, menus, shaper.Value());
-    Result<void> statusToolBarReady = statusToolBar.Register();
-    if (statusToolBarReady) {
-        statusToolBarReady =
-            statusToolBar.Build(primary.Value()->App(), content.Value().statusToolBar);
-    }
-
-    if (!statusToolBarReady) {
-        Log::Error(LogEditorFramework, "The status bar tool bar could not be built ({Error})",
-                   ErrorCodeName(statusToolBarReady.Error()));
         return ExitCode(ShellExit::WindowFailed);
     }
 
