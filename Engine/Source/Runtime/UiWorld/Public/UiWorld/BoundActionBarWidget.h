@@ -57,7 +57,9 @@ private:
 
     // 표시 대상 플레이어들의 바뀜·플레이어 추가 제거를 구독한다(앞 구독은 끊는다).
     void Connect(ObjectRegistry& objects) noexcept;
-    void Disconnect() noexcept;
+    // 구독을 끊는다. releaseViewports가 거짓이면(소멸자) GameViewportUiSubsystem 구독은 두고 기록만
+    // 지운다.
+    void Disconnect(bool releaseViewports) noexcept;
     // 다시 만들기를 표시하고, 창 트리에 붙어 있으면 다음 UI frame 타이머를 건다.
     void RequestRebuild() noexcept;
     // 다음 UI frame 타이머가 부른다. capture 중이면 다음 frame을 기다린다.

@@ -15,6 +15,7 @@
 #include <UiWidget/Text/TextLabelWidget.generated.h>
 #include <UiWidget/Text/TextLabelWidget.h>
 #include <UiWorld/ActionIconWidget.generated.h>
+#include <UiWorld/BoundActionButtonWidget.generated.h>
 #include <UiWorld/ActionIconWidget.h>
 #include <UiWorld/PlayerScreenInfo.h>
 
@@ -116,7 +117,6 @@ Result<void> BoundActionButtonWidget::SetRepresentedAction(ObjectRegistry& objec
 
     represented_ = action.Clone();
     player_ = player;
-    objects_ = &objects;
     const auto access = objects.OwnerAccess();
     ObjectAccessScope scope(access);
     auto tree = objects.Resolve<ui::WidgetTree>(access, Tree());
@@ -137,18 +137,40 @@ Result<void> BoundActionButtonWidget::SetRepresentedAction(ObjectRegistry& objec
                    "TextLabelWidget named actionName; the missing parts stay empty");
     }
 
+    // entry는 Element를 만들 때 조상 소유 플레이어를 받는다 — 그 전(표시줄이 패널보다 먼저 entry를
+    // 만들 때)이면 지금 바깥 사슬에서 받아 둔다(이름 접두와 아이콘의 소유 플레이어).
+    if (OwningPlayer().IsNull()) {
+        auto outer = objects.GetOuter(access, Handle());
+        const ObjectHandle inherited =
+            outer ? ui::UserWidget::NearestOwningPlayer(objects, outer.Value()) : ObjectHandle{};
+        if (!inherited.IsNull()) {
+            if (auto owned = SetOwningPlayer(objects, inherited); !owned) {
+                return owned;
+            }
+        }
+    }
+
     // 소유 플레이어가 아닌 동작은 "[P{n}] 이름"이다(UE CommonBoundActionButton — n은 사용자 번호 +
     // 1).
-    const ObjectHandle owner = ui::UserWidget::NearestOwningPlayer(objects, Handle());
+    const ObjectHandle owner = OwningPlayer();
     const bool other = !player.IsNull() && player != owner;
     if (name) {
         Text shown = action.displayName.Clone();
         if (other && !shown.IsEmpty()) {
-            auto context = FindPlayerScreenContext(objects, player);
-            const int64 playerNum =
-                context ? static_cast<int64>(context.Value().info->UserIndex()) + 1 : 0;
-            shown = Text::Format(Text(BoundActionOtherPlayerText),
+            // 그 플레이어 문맥을 못 찾으면 접두 없이 쓴다("[P0]"을 만들지 않는다 — 34c566519 리뷰
+            // L7).
+            if (auto context = FindPlayerScreenContext(objects, player)) {
+                const int64 playerNum = static_cast<int64>(context.Value().info->UserIndex()) + 1;
+                shown =
+                    Text::Format(Text(BoundActionOtherPlayerText),
                                  {{"PlayerNum", playerNum}, {"ActionName", action.displayName}});
+            } else if (!prefixWarned_) {
+                prefixWarned_ = true;
+                Log::Warning(LogBoundActionButton,
+                             "The action bar button could not find the other player ({Error}); "
+                             "its action name has no player prefix",
+                             context.Error());
+            }
         }
 
         if (auto set = name.Value().Get().Value()->SetText(shown); !set) {
@@ -158,18 +180,25 @@ Result<void> BoundActionButtonWidget::SetRepresentedAction(ObjectRegistry& objec
 
     if (auto icon = objects.ResolveForWrite<ActionIconWidget>(access, iconHandle)) {
         ActionIconWidget& widget = *icon.Value().Get().Value();
-        widget.SetFixedKey(action.back ? action.key : input::InputKey{});
+        widget.SetBackAction(action.back);
         widget.SetAction(action.back ? Guid{} : action.action);
         // pool에서 다시 쓴 entry에 앞 플레이어가 남지 않게 소유 플레이어면 빈 handle로 늘 넣는다.
         widget.SetRepresentedPlayer(objects, other ? player : ObjectHandle{});
     }
 
     if (button && clickSource_ != buttonHandle) {
-        auto clicked = button.Value().Get().Value()->OnClicked().TryAddLambda([this]() noexcept {
-            if (objects_ != nullptr) {
-                (void)ExecuteRepresentedAction(*objects_);
-            }
-        });
+        // 클릭 때 이 단추를 handle로 다시 빌린다(원시 포인터를 쥐지 않는다 — 34c566519 리뷰 L6).
+        ObjectRegistry* registry = &objects;
+        const ObjectHandle self = Handle();
+        auto clicked =
+            button.Value().Get().Value()->OnClicked().TryAddLambda([registry, self]() noexcept {
+                ObjectAccessScope clickScope(registry->OwnerAccess());
+                auto owner = registry->ResolveForWrite<BoundActionButtonWidget>(
+                    registry->OwnerAccess(), self);
+                if (owner) {
+                    (void)owner.Value().Get().Value()->ExecuteRepresentedAction(*registry);
+                }
+            });
         if (!clicked) {
             return Result<void>::Failure(clicked.Error());
         }

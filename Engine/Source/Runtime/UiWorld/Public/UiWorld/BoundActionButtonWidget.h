@@ -49,11 +49,10 @@ protected:
 private:
     ROCKS_NATIVE() ui::BoundScreenAction represented_;
     ROCKS_NATIVE() ObjectHandle player_ {};
-    // 클릭 처리기가 쓰는 Registry다(SetRepresentedAction이 넣는다 — 엔진 Registry).
-    ROCKS_NATIVE() ObjectRegistry* objects_ = nullptr;
     // OnClicked를 건 button Widget이다(한 번만 건다).
     ROCKS_NATIVE() ObjectHandle clickSource_ {};
     ROCKS_NATIVE() bool missingWarned_ = false;
+    ROCKS_NATIVE() bool prefixWarned_ = false;
 };
 
 } // namespace rocks

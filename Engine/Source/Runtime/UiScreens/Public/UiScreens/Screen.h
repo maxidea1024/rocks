@@ -46,7 +46,7 @@ public:
     bool ExecuteBinding(Guid action) noexcept;
     // 이 화면을 든 컨테이너다(붙어 있는 동안 — 없으면 null). 화면 빌림을 놓은 뒤 컨테이너의 Back을
     // 부르는 데 쓴다(Back이 이 화면을 다시 빌린다 — 동작 표시줄의 뒤로 단추).
-    ScreenContainer* Container() const noexcept;
+    ScreenContainer* Container() noexcept;
     void SetActionDomain(Guid domain) noexcept;
     // 활성인 동안 동작 표시줄 끝에 뒤로 항목을 둘지와 그 이름이다(UE
     // bIsBackActionDisplayedInActionBar·OverrideBackActionDisplayName — 빈 이름은 "Back").
