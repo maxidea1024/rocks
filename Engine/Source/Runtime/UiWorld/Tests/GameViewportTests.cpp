@@ -3036,6 +3036,93 @@ TEST(UiWorld_ScreenActionNonGenericInjectsIntoController) {
     (void)ScreenActionFilter(fixture, filter, {});
     REQUIRE(ScreenInjectEvaluate(fixture, player, Span<const Guid>(observed, 1), states));
     CHECK(states[0].found && states[0].value.IsNonZero());
+
+    // 다른 PC(다른 handle)로 Sync하면 버린다(325bab754 리뷰 시험 a).
+    (void)ScreenRouteOf(*screens, input::InputEvent::KeyDown(input::Key::E));
+    (void)ScreenRouteOf(*screens, input::InputEvent::KeyUp(input::Key::E));
+    ObjectHandle realHandle;
+    REQUIRE(ScreenInfoWithController(fixture, player, [&](PlayerController& pc) noexcept {
+        realHandle = pc.Handle();
+        screens->Sync(SecondControllerHandle, &pc);
+        return true;
+    }));
+    (void)ScreenActionFilter(fixture, filter, {});
+    REQUIRE(ScreenInjectEvaluate(fixture, player, Span<const Guid>(observed, 1), states));
+    CHECK(!states[0].value.IsNonZero());
+
+    // 같은 PC handle을 그 프레임에 풀지 못하면 남겨 다음 Sync에 넣는다(리뷰 L2·시험 c).
+    (void)ScreenRouteOf(*screens, input::InputEvent::KeyDown(input::Key::E));
+    (void)ScreenRouteOf(*screens, input::InputEvent::KeyUp(input::Key::E));
+    screens->Sync(realHandle, nullptr);
+    (void)ScreenActionFilter(fixture, filter, {});
+    REQUIRE(ScreenInjectEvaluate(fixture, player, Span<const Guid>(observed, 1), states));
+    CHECK(states[0].found && states[0].value.IsNonZero());
+
+    // 주입 전용 항목이 표에 들거나 빠지면 snapshot이 한 번씩 알린다(리뷰 시험 g).
+    SharedPtr<PlayerScreenInfo> info = screens->Info();
+    REQUIRE(info);
+    uint32 changes = 0;
+    REQUIRE(info->OnChanged().TryAddLambda([&changes]() noexcept { ++changes; }));
+    constexpr Guid injectOnlyId{0x55473343, 6};
+    REQUIRE(ScreenInfoWithController(fixture, player, [&](PlayerController& pc) noexcept {
+        input::InputActionData injectOnly(fixture.allocator);
+        injectOnly.id = injectOnlyId;
+        return static_cast<bool>(
+            pc.ActionInput().InjectValue(injectOnly, input::InputValue::FromBool(true)));
+    }));
+    (void)ScreenActionFilter(fixture, filter, {});
+    CHECK(changes == 1);
+    REQUIRE(ScreenInjectEvaluate(fixture, player, Span<const Guid>(observed, 1), states));
+    REQUIRE(ScreenInjectEvaluate(fixture, player, Span<const Guid>(observed, 1), states));
+    (void)ScreenActionFilter(fixture, filter, {});
+    CHECK(changes == 2);
+    ui::ScreenActionInfo removedInfo(fixture.allocator);
+    CHECK(!info->InfoFor(injectOnlyId, removedInfo).Value());
+
+    // PC가 없으면 key 표도 비어 화면 동작이 맞지 않는다 — 주입도 콜백도 없다(리뷰 L1·시험 d).
+    screens->Sync(ObjectHandle{}, nullptr);
+    (void)ScreenRouteOf(*screens, input::InputEvent::KeyDown(input::Key::E));
+    (void)ScreenRouteOf(*screens, input::InputEvent::KeyUp(input::Key::E));
+    CHECK(calls[0] == 0);
+    screens->Sync(ObjectHandle{}, nullptr);
+    CHECK(info->Actions().Size() == 4);
+    REQUIRE(ScreenInjectEvaluate(fixture, player, Span<const Guid>(observed, 1), states));
+    CHECK(!states[0].value.IsNonZero());
+    CHECK(fixture.Unplace(player, stack.Value()));
+}
+
+// 설정 문맥에 InputIconSettings가 등록되지 않았으면 `ui.action_bar.ignore_opt_out`은
+// 기본값(거짓)이다 (51.7절 "UG3b2 구현 세부" 6항 — 325bab754 리뷰 시험 f). 읽기가 죽지 않는다.
+TEST(UiWorld_PlayerScreenInfoUnregisteredSettingsHideOptOut) {
+    test::config::ConfigFixture settings;
+    REQUIRE(settings.Context().Sync());
+    ViewportFixture fixture;
+    fixture.config.settings = &settings.Context();
+    REQUIRE(fixture.Start());
+    REQUIRE(fixture.Subsystem()->Attach(fixture.viewport));
+    const ObjectHandle player = fixture.Player(0);
+    REQUIRE(fixture.SetMode(player, InputModeGameAndUi{}));
+    auto stack = fixture.PlaceStack(player, 0);
+    REQUIRE(stack);
+    auto screen = ScreenInfoPush(fixture, stack.Value());
+    REQUIRE(screen);
+    constexpr Guid shown{0x55473345, 1};
+    constexpr Guid hidden{0x55473345, 2};
+    const ScreenInfoAction table[] = {{shown, "E"}, {hidden, "H"}};
+    REQUIRE(ScreenInfoSetContext(fixture, player, table));
+    ui::ScreenActionDisplay hiddenDisplay;
+    hiddenDisplay.displayInActionBar = false;
+    REQUIRE(ScreenInfoBind(fixture, screen.Value(), shown, ui::ScreenActionDisplay{}));
+    REQUIRE(ScreenInfoBind(fixture, screen.Value(), hidden, hiddenDisplay));
+    PlayerScreenUi* screens = fixture.ScreenUi(player);
+    REQUIRE(screens != nullptr);
+    REQUIRE(screens->AddActionMapping({Guid{}, shown, 0}));
+    REQUIRE(screens->AddActionMapping({Guid{}, hidden, 0}));
+    GameInputFilter filter;
+    (void)ScreenActionFilter(fixture, filter, {});
+    Span<const ui::BoundScreenAction> actions = screens->Info()->Actions();
+    REQUIRE(actions.Size() == 1);
+    CHECK(actions[0].action == shown);
     CHECK(fixture.Unplace(player, stack.Value()));
 }
 
@@ -3180,14 +3267,25 @@ TEST(UiWorld_GameInputFilterScreenActionRemovesItsOwnPlayer) {
 
     GameInputFilter filter;
     Array<input::InputEvent> toGame(fixture.allocator);
+    // 지워지는 플레이어의 snapshot을 쥔다(UG3b2 "구현 세부" 8항 — 라우팅 중 지움도 알림 한 번).
+    SharedPtr<PlayerScreenInfo> info = screens->Info();
+    REQUIRE(info);
+    uint32 changes = 0;
+    REQUIRE(info->OnChanged().TryAddLambda([&changes]() noexcept { ++changes; }));
     // 한 프레임 돌려 키 표를 복사한다.
     REQUIRE(filter.Filter(*fixture.client, fixture.viewport, {}, toGame));
+    CHECK(changes == 1 && info->Actions().Size() == 1);
     const input::InputEvent events[] = {input::InputEvent::KeyDown(input::Key::Escape),
                                         input::InputEvent::KeyUp(input::Key::Escape),
                                         input::InputEvent::KeyDown(input::Key::W)};
     REQUIRE(filter.Filter(*fixture.client, fixture.viewport,
                           Span<const input::InputEvent>(events, 3), toGame));
     CHECK(leaveAction.calls == 1 && leaveAction.removed == ErrorCode::None);
+    CHECK(changes == 2 && info->Player().IsNull() && info->Actions().IsEmpty());
+    ui::ScreenActionInfo leaveInfo(fixture.allocator);
+    auto leaveKnown = info->InfoFor(leave, leaveInfo);
+    REQUIRE(leaveKnown);
+    CHECK(!leaveKnown.Value());
     CHECK(fixture.Player(0) == second.Value());
     // Escape 누름은 화면 동작이 처리해 놓음까지 UI 몫이다. W는 남은 플레이어의 게임 입력이다.
     REQUIRE(toGame.Size() == 1);

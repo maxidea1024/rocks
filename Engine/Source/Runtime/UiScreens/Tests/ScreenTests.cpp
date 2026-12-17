@@ -249,6 +249,23 @@ TEST(UiScreens_RouterBackKeysIncludeMobileBack) {
     REQUIRE(router.Route(input::InputEvent::KeyDown(input::Key::Back)).Value());
     CHECK(stack.Value()->ActiveScreen() == first.Value());
     CHECK(device.Value()->Device() == ScreenInputDevice::Touch);
+
+    // Game 입력 모드 화면에서는 뒤로 key도 게임 몫이다(화면 뒤로 가기 없음 — 장치는 본다).
+    auto third = stack.Value()->AddScreen(ClassRef<Screen>::Of<Screen>());
+    REQUIRE(third);
+    {
+        auto gameScreen = objects.ResolveForWrite<Screen>(objects.OwnerAccess(), third.Value());
+        REQUIRE(gameScreen);
+        ScreenInputConfig game;
+        game.mode = ScreenInputMode::Game;
+        gameScreen.Value().Get().Value()->SetInputConfig(game);
+    }
+
+    REQUIRE(router.Route(input::InputEvent::KeyDown(input::Key::A)));
+    auto gameBack = router.Route(input::InputEvent::KeyDown(input::Key::Back));
+    REQUIRE(gameBack);
+    CHECK(!gameBack.Value() && stack.Value()->ActiveScreen() == third.Value());
+    CHECK(device.Value()->Device() == ScreenInputDevice::Touch);
     app.SetRoot({});
 }
 

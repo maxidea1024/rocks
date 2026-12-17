@@ -16,7 +16,7 @@ uint32 Mask(input::GamepadButton button) noexcept {
 ScreenInputRouter::ScreenInputRouter(Allocator& allocator, Application& application,
                                      ScreenContainer& screens) noexcept
     : app_(application), screens_(screens), adapter_(application), mappings_(allocator),
-      keyScratch_(allocator), keylessLogged_(allocator) {
+      keyScratch_(allocator), keylessLogged_(allocator), injectWarned_(allocator) {
 }
 
 Result<void> ScreenInputRouter::AddMapping(ScreenActionMapping mapping) noexcept {
@@ -257,8 +257,15 @@ Result<bool> ScreenInputRouter::Dispatch(Span<const input::InputKey> pressed) no
                 return Result<bool>::Success(true);
             }
 
-            if (!injectWarned_) {
-                injectWarned_ = true;
+            bool warned = false;
+            for (const Guid& action : injectWarned_) {
+                warned = warned || action == mapping.action;
+            }
+
+            // action마다 한 번이다(조용히 대체하지 않는다 — 325bab754 리뷰 L3). 기록하지 못하면
+            // 다음 누름도 경고한다.
+            if (!warned) {
+                (void)injectWarned_.TryPushBack(mapping.action);
                 Log::Warning(LogScreenInputRouter,
                              "Screen action {High}:{Low} is not generic but the input host does "
                              "not inject it; the screen binding handles it instead",

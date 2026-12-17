@@ -1141,6 +1141,28 @@ bool PlayerScreenUi::InjectScreenAction(Guid action) noexcept {
 
 void PlayerScreenUi::ApplyInjections(State& state, ObjectHandle controllerHandle,
                                      PlayerController* controller) noexcept {
+    // 같은 PC handle을 이 프레임에 풀지 못했으면 PC 교체가 아니다(51.6절 개정 20) — 다음 Sync까지
+    // 남긴다(325bab754 리뷰 L2).
+    if (controller == nullptr && !controllerHandle.IsNull()) {
+        usize kept = 0;
+        for (usize index = 0; index < state.injections.Size(); ++index) {
+            const PlayerScreenInjection injection = state.injections[index];
+            if (injection.controller == controllerHandle) {
+                state.injections[kept++] = injection;
+                continue;
+            }
+
+            Log::Debug(LogPlayerScreenUi,
+                       "Dropped the injection of screen action {High}:{Low}: its player "
+                       "controller is gone",
+                       injection.action.high, injection.action.low);
+        }
+
+        // 줄이기만 한다(할당 없음).
+        (void)state.injections.TryResize(kept);
+        return;
+    }
+
     for (const PlayerScreenInjection& injection : state.injections) {
         if (controller == nullptr || injection.controller != controllerHandle) {
             // 쌓을 때의 PC가 아니다 — 다른 PC에 넣지 않는다(UG3b 7항).
@@ -1166,6 +1188,7 @@ void PlayerScreenUi::ApplyInjections(State& state, ObjectHandle controllerHandle
         const input::InputValue value =
             input::InputValue::FromBool(true).ConvertTo(settings->valueType);
         if (auto injected = input.InjectValue(injection.action, value); !injected) {
+            // 위에서 설정을 찾았으므로 NotFound는 평가기 계약이 바뀔 때를 위한 방어다.
             if (injected.Error() == ErrorCode::NotFound) {
                 Log::Debug(LogPlayerScreenUi,
                            "Dropped the injection of screen action {High}:{Low}: the controller "
