@@ -53,7 +53,7 @@
    - 월드 행렬은 dirty로 둔다(처음 읽을 때 계산한다).
 6. **수명(4절 (6)).** Level 배열 순서로 Actor마다 `FinishSpawning`을 한다. 앞 Actor의 hook이 뒤 Actor를 파괴하거나 직접 진행했으면(레코드 없음·Constructed 아님) 건너뛰고 실패로 세지 않는다. 순서는 등록 → PreAwake → Awake → Enable이고, 시작은 시작 큐다(17절).
    - 실패한 Actor는 Spawn 실패와 같이 정리된다. 편입은 계속하고 `failedActors`에 센다(UE 레벨 로드도 Actor 하나의 실패로 레벨을 버리지 않는다).
-   - LevelScript Actor를 마지막에 하는 규칙([LevelScript](../LevelScript.ko.md) LD8)은 Level에 `levelScript` 필드가 생길 때 넣는다. 지금 Level에는 그 필드가 없다.
+   - LevelScript Actor를 마지막에 하는 규칙([LevelScript](../LevelScript/README.ko.md) LD8)은 Level에 `levelScript` 필드가 생길 때 넣는다. 지금 Level에는 그 필드가 없다.
 
 ### 29.3 결정·한계
 
