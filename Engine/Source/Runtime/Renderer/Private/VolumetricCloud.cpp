@@ -326,6 +326,13 @@ void ApplyVolumetricCloudRenderTarget(VolumetricCloudConstants& constants,
     constants.cloudClipToTranslatedWorld = ToShaderMatrix(inputs.clipToTranslatedWorld);
 }
 
+bool VolumetricCloudWantsSeparatedAerialPerspective(
+    const RenderVolumetricCloudDesc& cloud, const VolumetricCloudSettings& settings) noexcept {
+    return cloud.present && settings.enabled &&
+           (cloud.aerialPerspectiveMieScatteringStartDistanceKm > 0.0f ||
+            cloud.aerialPerspectiveRayleighScatteringStartDistanceKm > 0.0f);
+}
+
 VolumetricCloudConstants ComputeVolumetricCloudConstants(
     const RenderVolumetricCloudDesc& cloud, const RenderSkyAtmosphereDesc& atmosphere,
     const VolumetricCloudSettings& settings, const VolumetricCloudViewInputs& view) noexcept {
@@ -362,8 +369,19 @@ VolumetricCloudConstants ComputeVolumetricCloudConstants(
     constants.cloudLight1Illuminance = CloudFloat4(view.lights[1].illuminance, 0.0);
     constants.cloudDistantSkyLuminance =
         CloudFloat4(0.0, 0.0, 0.0, settings.distantSkyLightSampling ? 1.0 : 0.0);
-    constants.cloudAerialPerspective =
-        CloudFloat4(settings.aerialPerspectiveSampling ? 1.0 : 0.0, 0.0, 0.0, 0.0);
+    // 분리 공중 원근(44.5f절 VC6a2 — UE :2369–2372: fade 역수는 1 cm 하한)이다.
+    const bool separated = VolumetricCloudWantsSeparatedAerialPerspective(cloud, settings);
+    constants.cloudAerialPerspective = CloudFloat4(settings.aerialPerspectiveSampling ? 1.0 : 0.0,
+                                                   separated ? 1.0 : 0.0, 0.0, 0.0);
+    const auto fadeInverse = [](float fadeKm) noexcept {
+        return 1.0 /
+               math::Max(static_cast<double>(fadeKm), VolumetricCloudMinAerialPerspectiveFadeKm);
+    };
+    constants.cloudAerialPerspectiveDistances =
+        CloudFloat4(static_cast<double>(cloud.aerialPerspectiveRayleighScatteringStartDistanceKm),
+                    fadeInverse(cloud.aerialPerspectiveRayleighScatteringFadeDistanceKm),
+                    static_cast<double>(cloud.aerialPerspectiveMieScatteringStartDistanceKm),
+                    fadeInverse(cloud.aerialPerspectiveMieScatteringFadeDistanceKm));
     const double width = math::Max(view.traceSize.x, 1);
     const double height = math::Max(view.traceSize.y, 1);
     constants.cloudTraceSize = CloudFloat4(width, height, 1.0 / width, 1.0 / height);

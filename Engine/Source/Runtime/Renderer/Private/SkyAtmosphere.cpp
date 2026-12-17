@@ -215,6 +215,9 @@ struct SkyIntegration {
     const SkyCloudShadowSampler* cloudShadow = nullptr;
     const SkyAtmosphereViewData* cloudShadowView = nullptr;
     bool cloudShadowLocal = false;
+    // Mie만·Rayleigh만 휘도·투과율도 적분하는가다(44.5f절 VC6a2 — UE
+    // SEPARATE_MIE_RAYLEIGH_SCATTERING).
+    bool separateMieRayleigh = false;
 };
 
 // 표본 한 점(행성 중심 기준 km)의 구름 표본 translated 위치(cm)다. local 위치는 기준 축을 거꾸로
@@ -256,17 +259,23 @@ struct SkyIntegrationResult {
     Vec3d opticalDepth;
     Vec3d transmittance{1.0, 1.0, 1.0};
     Vec3d multiScatteringAsOne;
+    // separateMieRayleigh일 때만 채운다(UE LMieOnly·LRayOnly·TransmittanceMieOnly·RayOnly).
+    Vec3d luminanceMie;
+    Vec3d luminanceRay;
+    Vec3d transmittanceMie{1.0, 1.0, 1.0};
+    Vec3d transmittanceRay{1.0, 1.0, 1.0};
 };
 
 // 표본 한 점에서 광원 하나의 source 항이다(UE :776 — transmittance·위상·다중 산란·행성 그림자).
 // cloudShadow는 행성 그림자 항에만 곱한다(44.5d절 VC4b5 — 다중 산란은 곱하지 않는다).
 // multiScatteringOcclusion은 다중 산란 항에 곱한다(44.5e절 VC5b — 광원 0의 구름 sky AO, 광원 1은
-// 1).
+// 1). mieSource·raySource를 주면 Mie·Rayleigh 몫을 따로 쓴다(44.5f절 VC6a2 — UE SMieOnly·SRayOnly).
 Vec3d SkyLightSampleSource(const RenderSkyAtmosphereDesc& atmosphere, const SkyIntegration& input,
                            const SkyMediumSample& medium, const Vec3d& point, double height,
                            const Vec3d& up, const Vec3d& lightDirection,
                            const Vec3d& lightIlluminance, double miePhase, double rayleighPhase,
-                           double cloudShadow, double multiScatteringOcclusion) noexcept {
+                           double cloudShadow, double multiScatteringOcclusion,
+                           Vec3d* mieSource = nullptr, Vec3d* raySource = nullptr) noexcept {
     const double lightZenithCos = Dot(lightDirection, up);
     Vec3d transmittanceToLight;
     if (!input.transmittance.IsEmpty()) {
@@ -292,6 +301,19 @@ Vec3d SkyLightSampleSource(const RenderSkyAtmosphereDesc& atmosphere, const SkyI
     const double planetT = RaySphereIntersectNearest(
         point, lightDirection, up * SkyPlanetRadiusOffsetKm, atmosphere.bottomRadiusKm);
     const double planetShadow = (planetT >= 0.0 ? 0.0 : 1.0) * cloudShadow;
+    if (mieSource != nullptr && raySource != nullptr) {
+        const Vec3d phaseMie =
+            medium.scatteringMie * (input.mieRayPhase ? miePhase : SkyUniformPhase);
+        const Vec3d phaseRay =
+            medium.scatteringRay * (input.mieRayPhase ? rayleighPhase : SkyUniformPhase);
+        *mieSource =
+            Multiply(lightIlluminance, Multiply(transmittanceToLight, phaseMie) * planetShadow +
+                                           Multiply(multiScattered, medium.scatteringMie));
+        *raySource =
+            Multiply(lightIlluminance, Multiply(transmittanceToLight, phaseRay) * planetShadow +
+                                           Multiply(multiScattered, medium.scatteringRay));
+    }
+
     return Multiply(lightIlluminance,
                     Multiply(transmittanceToLight, phaseTimesScattering) * planetShadow +
                         Multiply(multiScattered, medium.scattering));
@@ -360,6 +382,7 @@ SkyIntegrationResult Integrate(const RenderSkyAtmosphereDesc& atmosphere, const 
     Vec3d luminance;
     Vec3d throughput(1.0, 1.0, 1.0);
     Vec3d opticalDepth;
+    const bool separate = input.separateMieRayleigh;
     for (double sample = 0.0; sample < sampleCount; sample += 1.0) {
         double t = 0.0;
         if (sampling.variable) {
@@ -382,15 +405,24 @@ SkyIntegrationResult Integrate(const RenderSkyAtmosphereDesc& atmosphere, const 
         const Vec3d sampleTransmittance = Exp(-sampleOpticalDepth);
         opticalDepth = opticalDepth + sampleOpticalDepth;
         const Vec3d up = point / height;
+        Vec3d mieSource;
+        Vec3d raySource;
         Vec3d source =
             SkyLightSampleSource(atmosphere, input, medium, point, height, up, input.lightDirection,
                                  input.lightIlluminance, miePhase, rayleighPhase,
-                                 SkyCloudShadow(input, 0, point), SkyCloudSkyAo(input, point));
+                                 SkyCloudShadow(input, 0, point), SkyCloudSkyAo(input, point),
+                                 separate ? &mieSource : nullptr, separate ? &raySource : nullptr);
         if (input.useLight1) {
+            Vec3d mieSource1;
+            Vec3d raySource1;
             source = source + SkyLightSampleSource(atmosphere, input, medium, point, height, up,
                                                    input.light1Direction, input.light1Illuminance,
                                                    miePhase1, rayleighPhase1,
-                                                   SkyCloudShadow(input, 1, point), 1.0);
+                                                   SkyCloudShadow(input, 1, point), 1.0,
+                                                   separate ? &mieSource1 : nullptr,
+                                                   separate ? &raySource1 : nullptr);
+            mieSource = mieSource + mieSource1;
+            raySource = raySource + raySource1;
         }
 
         const Vec3d safeExtinction = MaxScalar(medium.extinction, SkyMinExtinction);
@@ -399,6 +431,26 @@ SkyIntegrationResult Integrate(const RenderSkyAtmosphereDesc& atmosphere, const 
         const Vec3d integrated =
             Divide(source - Multiply(source, sampleTransmittance), safeExtinction);
         luminance = luminance + Multiply(throughput, integrated);
+        // Mie만·Rayleigh만(44.5f절 VC6a2 — UE :654–658·:803–808): source는 나누고 throughput·소멸은
+        // 전체 값, 투과율은 각자 소멸 + 오존이다.
+        if (separate) {
+            result.luminanceMie =
+                result.luminanceMie +
+                Multiply(throughput, Divide(mieSource - Multiply(mieSource, sampleTransmittance),
+                                            safeExtinction));
+            result.luminanceRay =
+                result.luminanceRay +
+                Multiply(throughput, Divide(raySource - Multiply(raySource, sampleTransmittance),
+                                            safeExtinction));
+            const double scaledDt = dt * input.viewDistanceScale;
+            result.transmittanceMie =
+                Multiply(result.transmittanceMie,
+                         Exp(-(medium.extinctionMie + medium.extinctionOzone) * scaledDt));
+            result.transmittanceRay =
+                Multiply(result.transmittanceRay,
+                         Exp(-(medium.extinctionRay + medium.extinctionOzone) * scaledDt));
+        }
+
         throughput = Multiply(throughput, sampleTransmittance);
     }
 
@@ -671,6 +723,9 @@ SkyMediumSample SampleSkyAtmosphereMedium(const RenderSkyAtmosphereDesc& atmosph
     sample.scattering = sample.scatteringMie + sample.scatteringRay;
     sample.extinction = atmosphere.mieExtinction * mie + sample.scatteringRay +
                         atmosphere.absorptionExtinction * ozone;
+    sample.extinctionMie = atmosphere.mieExtinction * mie;
+    sample.extinctionRay = sample.scatteringRay;
+    sample.extinctionOzone = atmosphere.absorptionExtinction * ozone;
     return sample;
 }
 
@@ -962,15 +1017,28 @@ Vec3d ComputeSkyDistantLight(const RenderSkyAtmosphereDesc& atmosphere,
     return sum * (1.0 / SkyDistantLightDirectionCount);
 }
 
-Result<void> BuildSkyAerialPerspectiveVolume(
-    const RenderSkyAtmosphereDesc& atmosphere, const SkyAtmosphereViewData& view,
-    const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount],
-    const Mat4d& clipToTranslatedWorld, const SkyAtmosphereLuts& luts, Array<float>& out,
-    const SkyCloudShadowSampler* cloudShadow) noexcept {
-    if (auto sized = Resize(out, static_cast<usize>(SkyAerialPerspectiveLutSize) *
-                                     SkyAerialPerspectiveLutSize * SkyAerialPerspectiveLutDepth);
-        !sized) {
+Result<void>
+BuildSkyAerialPerspectiveVolume(const RenderSkyAtmosphereDesc& atmosphere,
+                                const SkyAtmosphereViewData& view,
+                                const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount],
+                                const Mat4d& clipToTranslatedWorld, const SkyAtmosphereLuts& luts,
+                                Array<float>& out, const SkyCloudShadowSampler* cloudShadow,
+                                Array<float>* mieOnly, Array<float>* rayOnly) noexcept {
+    const usize texels = static_cast<usize>(SkyAerialPerspectiveLutSize) *
+                         SkyAerialPerspectiveLutSize * SkyAerialPerspectiveLutDepth;
+    if (auto sized = Resize(out, texels); !sized) {
         return sized;
+    }
+
+    const bool separate = mieOnly != nullptr && rayOnly != nullptr;
+    if (separate) {
+        if (auto sized = Resize(*mieOnly, texels); !sized) {
+            return sized;
+        }
+
+        if (auto sized = Resize(*rayOnly, texels); !sized) {
+            return sized;
+        }
     }
 
     const SkySampleCounts counts = ResolveSkySampleCounts(atmosphere);
@@ -985,6 +1053,15 @@ Result<void> BuildSkyAerialPerspectiveVolume(
     input.multiScattering = luts.multiScattering.View();
     input.cloudShadow = cloudShadow;
     input.cloudShadowView = &view;
+    input.separateMieRayleigh = separate;
+    // 대기 밖 texel(빈 값)은 분리 볼륨도 (0, 1)이다(UE :1652–1665).
+    const auto storeEmpty = [&](usize texel) noexcept {
+        Store(out, texel, Vec3d(), 1.0);
+        if (separate) {
+            Store(*mieOnly, texel, Vec3d(), 1.0);
+            Store(*rayOnly, texel, Vec3d(), 1.0);
+        }
+    };
     for (uint32 z = 0; z < SkyAerialPerspectiveLutDepth; ++z) {
         for (uint32 y = 0; y < SkyAerialPerspectiveLutSize; ++y) {
             for (uint32 x = 0; x < SkyAerialPerspectiveLutSize; ++x) {
@@ -1034,13 +1111,13 @@ Result<void> BuildSkyAerialPerspectiveVolume(
                 if (rayStart.Length() >= atmosphere.topRadiusKm) {
                     const Vec3d previous = rayStart;
                     if (!MoveToTopAtmosphere(rayStart, direction, atmosphere.topRadiusKm)) {
-                        Store(out, texel, Vec3d(), 1.0);
+                        storeEmpty(texel);
                         continue;
                     }
 
                     const double toAtmosphere = (previous - rayStart).Length();
                     if (tMaxMax < toAtmosphere) {
-                        Store(out, texel, Vec3d(), 1.0);
+                        storeEmpty(texel);
                         continue;
                     }
 
@@ -1053,6 +1130,10 @@ Result<void> BuildSkyAerialPerspectiveVolume(
                 const SkyIntegrationResult result =
                     Integrate(atmosphere, rayStart, direction, input);
                 Store(out, texel, result.luminance, GreyScale(result.transmittance));
+                if (separate) {
+                    Store(*mieOnly, texel, result.luminanceMie, GreyScale(result.transmittanceMie));
+                    Store(*rayOnly, texel, result.luminanceRay, GreyScale(result.transmittanceRay));
+                }
             }
         }
     }
