@@ -155,10 +155,18 @@ ROCKS_RENDERER_API Vec3d ComputeSkyDistantLightDirection(uint32 index) noexcept;
 using SkyCloudShadowFunction = double (*)(uint32 light, const Vec3d& translatedCm,
                                           const void* context);
 
-// 구름 그림자 표본 함수와 문맥이다(function이 null이면 곱하지 않는다 — 없음과 byte 같다).
+// 구름 sky AO 표본 콜백이다(44.5e절 VC5b — 셰이더 SkyCloudSkyAo): 적분 표본의 translated 위치(cm —
+// SkyCloudShadowFunction과 같은 변환)를 받아 대기 광원 0의 다중 산란 항에 곱할 값을 돌려준다(세기
+// lerp 없음 — 맵 값에 세기가 있다, 광원 1에는 곱하지 않는다). 보통 Renderer/VolumetricCloudShadow.h
+// SampleVolumetricCloudShadow(sky AO 맵)다. context는 SkyCloudShadowSampler::context다.
+using SkyCloudSkyAoFunction = double (*)(const Vec3d& translatedCm, const void* context);
+
+// 구름 그림자·sky AO 표본 함수와 문맥이다(함수가 null이면 그 항에 곱하지 않는다 — 없음과 byte
+// 같다).
 struct SkyCloudShadowSampler {
     SkyCloudShadowFunction function = nullptr;
     const void* context = nullptr;
+    SkyCloudSkyAoFunction skyAo = nullptr;
 };
 
 // 하늘 pass 한 픽셀의 결과다: 섞기는 dst = luminance + dst × transmittance다(UE 블렌드

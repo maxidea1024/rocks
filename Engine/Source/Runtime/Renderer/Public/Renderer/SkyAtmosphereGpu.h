@@ -69,11 +69,13 @@ struct SkyAtmosphereViewLuts {
 };
 
 // view LUT 둘이 읽는 구름 그림자다(44.5d절 VC4b5 — 같은 그래프의 것): 대기 광원 0·1의 최종 맵(없는
-// 광원은 1×1 검정 — 렌더러 sampledCloudShadowMaps)과 그 view의 CloudShadowSamplingConstants를
-// PackCloudShadowSamplingBuffer로 올린 float4 buffer view다.
+// 광원은 1×1 검정 — 렌더러 sampledCloudShadowMaps), 그 view의 CloudShadowSamplingConstants·
+// CloudSkyAoSamplingConstants를 PackCloudShadowSamplingBuffer로 올린 float4 buffer view, 구름 sky
+// AO 맵(44.5e절 VC5b — 광원 0 다중 산란에 곱한다, 없으면 1×1 검정)이다.
 struct SkyAtmosphereCloudShadow {
     GraphTexture maps[VolumetricCloudShadowMaxLights];
     GraphBufferView sampling;
+    GraphTexture skyAo;
 };
 
 // view 하나의 하늘 pass 입력이다(그래프 자원 — 같은 그래프의 것).
@@ -85,12 +87,15 @@ struct SkyAtmospherePassInputs {
     SkyAtmosphereSceneLuts sceneLuts;
     SkyAtmosphereViewLuts viewLuts;
     // 대기 광원 0·1의 구름 그림자 맵(44.5d절 VC4b5 — 대기 밖 카메라의 직접 ray march, 없는 광원은
-    // 1×1 검정)이다. 표본 값은 bindings의 공유 slot CloudShadowSampling이다.
+    // 1×1 검정)과 구름 sky AO 맵(44.5e절 VC5b — 없으면 1×1 검정)이다. 표본 값은 bindings의 공유
+    // slot CloudShadowSampling·CloudSkyAoSampling이다.
     GraphTexture cloudShadowMaps[VolumetricCloudShadowMaxLights];
+    GraphTexture cloudSkyAoMap;
     // view 사각형(픽셀)이다.
     IntVec2 viewRectMin;
     IntVec2 renderSize;
-    // View·SkyAtmosphere·CloudShadowSampling 상수가 묶인 공유 상수 묶음이다(값으로 잡는다).
+    // View·SkyAtmosphere·CloudShadowSampling·CloudSkyAoSampling 상수가 묶인 공유 상수
+    // 묶음이다(값으로 잡는다).
     const SharedConstantBindings* bindings = nullptr;
 };
 
@@ -112,8 +117,9 @@ AddSkyAtmosphereSceneLutPasses(RenderGraph& graph, PipelineCache& cache, ShaderS
                                const SharedConstantBindings& bindings) noexcept;
 
 // view LUT 둘(sky view, AP 볼륨)을 compute pass로 넣는다. bindings는 그 view의 View·SkyAtmosphere
-// 묶음이고 cloudShadow는 두 LUT가 행성 그림자 항에 곱하는 구름 그림자(44.5d절 VC4b5)다. 실패: 맵
-// 하나라도 null이거나 buffer가 없음 InvalidArgument(Log Error), 그래프 arena·파이프라인 오류.
+// 묶음이고 cloudShadow는 두 LUT가 행성 그림자 항에 곱하는 구름 그림자(44.5d절 VC4b5)와 광원 0 다중
+// 산란에 곱하는 구름 sky AO(44.5e절 VC5b)다. 실패: 맵 하나라도 null이거나 buffer가 없음
+// InvalidArgument(Log Error), 그래프 arena·파이프라인 오류.
 ROCKS_RENDERER_API Result<SkyAtmosphereViewLuts> AddSkyAtmosphereViewLutPasses(
     RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
     const SkyAtmosphereShaders& opened, const SkyAtmosphereSceneLuts& sceneLuts,

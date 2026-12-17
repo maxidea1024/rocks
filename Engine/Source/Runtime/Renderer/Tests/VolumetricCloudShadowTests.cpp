@@ -520,8 +520,17 @@ TEST(Renderer_CloudShadowSamplingBufferPacksRows) {
     constants.cloudShadowSampling0 = shader::ShaderFloat4{200.0f, 201.0f, 202.0f, 203.0f};
     constants.cloudShadowSampling1 = shader::ShaderFloat4{300.0f, 301.0f, 302.0f, 303.0f};
     constants.cloudShadowLights = shader::ShaderFloat4{400.0f, 401.0f, 402.0f, 403.0f};
+    render::CloudSkyAoSamplingConstants skyAo;
+    for (uint32 row = 0; row < 4; ++row) {
+        for (uint32 column = 0; column < 4; ++column) {
+            skyAo.cloudSkyAoTranslatedToClip.m[row][column] =
+                static_cast<float>(500 + row * 4 + column);
+        }
+    }
+
+    skyAo.cloudSkyAoSampling = shader::ShaderFloat4{600.0f, 601.0f, 602.0f, 603.0f};
     shader::ShaderFloat4 rows[render::CloudShadowSamplingBufferFloat4Count];
-    render::PackCloudShadowSamplingBuffer(constants, rows);
+    render::PackCloudShadowSamplingBuffer(constants, skyAo, rows);
     for (uint32 row = 0; row < 4; ++row) {
         const float first = static_cast<float>(row * 4);
         CHECK(rows[row].x == first && rows[row].y == first + 1.0f && rows[row].z == first + 2.0f &&
@@ -535,7 +544,19 @@ TEST(Renderer_CloudShadowSamplingBufferPacksRows) {
     CHECK(rows[render::CloudShadowSamplingBufferSampling].w == 203.0f);
     CHECK(rows[render::CloudShadowSamplingBufferSampling + 1].y == 301.0f);
     CHECK(rows[render::CloudShadowSamplingBufferLights].z == 402.0f);
-    CHECK(render::CloudShadowSamplingBufferLights + 1 ==
+    // sky AO 칸(44.5e절 VC5b): 행렬의 행 넷과 표본이 lights 뒤에 온다.
+    for (uint32 row = 0; row < 4; ++row) {
+        const float first = static_cast<float>(500 + row * 4);
+        const shader::ShaderFloat4& value =
+            rows[render::CloudShadowSamplingBufferSkyAoMatrix + row];
+        CHECK(value.x == first && value.y == first + 1.0f && value.z == first + 2.0f &&
+              value.w == first + 3.0f);
+    }
+
+    const shader::ShaderFloat4& skyAoRow = rows[render::CloudShadowSamplingBufferSkyAoSampling];
+    CHECK(skyAoRow.x == 600.0f && skyAoRow.y == 601.0f && skyAoRow.z == 602.0f &&
+          skyAoRow.w == 603.0f);
+    CHECK(render::CloudShadowSamplingBufferSkyAoSampling + 1 ==
           render::CloudShadowSamplingBufferFloat4Count);
 }
 
@@ -818,6 +839,69 @@ TEST(Renderer_VolumetricCloudSkyAoFilterTexel) {
 }
 
 // sky light 구름 sky AO 값 검사(UE ClampMin·ClampMax)다.
+// sky AO 표본 상수(44.5e절 VC5b — 공유 slot CloudSkyAoSampling): 맵이 없으면 단위 행렬·(1, 0, 0,
+// 0)이고, 있으면 view 카메라 기준 translated → sky AO clip 행렬과 (far km, 1, 0, 0)이다(세기는 싣지
+// 않는다).
+TEST(Renderer_CloudSkyAoSamplingConstants) {
+    const render::CloudSkyAoSamplingConstants none =
+        render::ComputeCloudSkyAoSamplingConstants(nullptr, Vec3d(1.0, 2.0, 3.0));
+    for (uint32 row = 0; row < 4; ++row) {
+        for (uint32 column = 0; column < 4; ++column) {
+            CHECK(none.cloudSkyAoTranslatedToClip.m[row][column] == (row == column ? 1.0f : 0.0f));
+        }
+    }
+
+    CHECK(none.cloudSkyAoSampling.x == 1.0f && none.cloudSkyAoSampling.y == 0.0f &&
+          none.cloudSkyAoSampling.z == 0.0f && none.cloudSkyAoSampling.w == 0.0f);
+
+    const render::VolumetricCloudLayer layer =
+        ShadowLayer(SkyAoPlanetKm, SkyAoBottomKm, SkyAoTopKm);
+    render::RenderSkyLightDesc sky = SkyAoLight();
+    sky.cloudAmbientOcclusionStrength = 0.3f;
+    const Vec3d cameraCm(40000.0, -25000.0, 9000.0);
+    const render::VolumetricCloudShadowMap map =
+        render::VolumetricCloudSkyAoMapOf(layer, sky, render::VolumetricCloudSettings{}, cameraCm);
+    const render::CloudSkyAoSamplingConstants some =
+        render::ComputeCloudSkyAoSamplingConstants(&map, cameraCm);
+    const Mat4d expected = render::VolumetricCloudShadowTranslatedToClip(map, cameraCm);
+    for (uint32 row = 0; row < 4; ++row) {
+        for (uint32 column = 0; column < 4; ++column) {
+            CHECK(some.cloudSkyAoTranslatedToClip.m[row][column] ==
+                  static_cast<float>(expected.At(row, column)));
+        }
+    }
+
+    CHECK(some.cloudSkyAoSampling.x == static_cast<float>(map.farDepthKm));
+    CHECK(some.cloudSkyAoSampling.y == 1.0f && some.cloudSkyAoSampling.z == 0.0f &&
+          some.cloudSkyAoSampling.w == 0.0f);
+}
+
+// sky AO 필터 CS 상수(44.5e절 VC5b): (해상도, 1 ÷ (texel 세계 크기 × 해상도), 층 바닥 고도 cm,
+// aperture)이고, 그 값으로 접은 uv 오프셋이 CPU 참조 식(오프셋 ÷ texel 세계 크기 ÷ 해상도)과 같다.
+TEST(Renderer_VolumetricCloudSkyAoFilterConstants) {
+    const render::VolumetricCloudLayer layer =
+        ShadowLayer(SkyAoPlanetKm, SkyAoBottomKm, SkyAoTopKm);
+    render::RenderSkyLightDesc sky = SkyAoLight();
+    sky.cloudAmbientOcclusionExtentKm = 120.0f;
+    sky.cloudAmbientOcclusionApertureScale = 0.25f;
+    constexpr uint32 Resolution = 384;
+    const render::VolumetricCloudSkyAoFilterConstants constants =
+        render::ComputeVolumetricCloudSkyAoFilterConstants(layer, sky, Resolution);
+    const double extentCm = 120.0 * ShadowTestKm;
+    const double texelWorld = extentCm / static_cast<double>(Resolution);
+    CHECK(constants.skyAoFilter.x == static_cast<float>(Resolution));
+    CHECK(constants.skyAoFilter.y ==
+          static_cast<float>(1.0 / (texelWorld * static_cast<double>(Resolution))));
+    CHECK(constants.skyAoFilter.z == static_cast<float>(SkyAoBottomKm * ShadowTestKm));
+    CHECK(constants.skyAoFilter.w == 0.25f);
+    const double cosTheta = 0.8;
+    const double reference =
+        SkyAoBottomKm * ShadowTestKm / cosTheta / texelWorld / static_cast<double>(Resolution);
+    const double folded = static_cast<double>(constants.skyAoFilter.z) / cosTheta *
+                          static_cast<double>(constants.skyAoFilter.y);
+    CHECK(ShadowNear(folded, reference, reference * 1e-6));
+}
+
 TEST(Renderer_SkyLightCloudAoValidation) {
     render::RenderSkyLightDesc sky = SkyAoLight();
     CHECK(render::RenderLightTable::ValidateSkyLightCloudAo(sky) == nullptr);

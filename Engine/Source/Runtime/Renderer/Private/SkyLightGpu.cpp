@@ -337,10 +337,10 @@ Result<GraphTexture> AddSkyCapturePass(RenderGraph& graph, PipelineCache& cache,
     }
 
     if (inputs.cloudShadow.maps[0].IsNull() || inputs.cloudShadow.maps[1].IsNull() ||
-        inputs.cloudShadow.sampling.IsNull()) {
-        Log::Error(LogRenderer, "Renderer sky light capture needs both cloud shadow maps (black "
-                                "when absent) and the cloud shadow sampling buffer; the sky light "
-                                "is not captured");
+        inputs.cloudShadow.skyAo.IsNull() || inputs.cloudShadow.sampling.IsNull()) {
+        Log::Error(LogRenderer, "Renderer sky light capture needs both cloud shadow maps and the "
+                                "cloud sky AO map (black when absent) and the cloud shadow "
+                                "sampling buffer; the sky light is not captured");
         return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -381,10 +381,13 @@ Result<GraphTexture> AddSkyCapturePass(RenderGraph& graph, PipelineCache& cache,
     parameters->skyDistantLightLut.texture = distantSkyLight;
     parameters->captureTarget.view = write.Value();
     FillCloudShadowMapResources(inputs.cloudShadow.maps, parameters->cloudShadowMaps);
+    FillCloudSkyAoMapResource(inputs.cloudShadow.skyAo, parameters->cloudSkyAoMap);
     parameters->cloudShadowSamplingData.view = inputs.cloudShadow.sampling;
     GraphPassAccesses accesses(graph);
     AddCloudShadowMapAccesses(inputs.cloudShadow.maps, graphics::ResourceAccess::SrvCompute,
                               accesses);
+    AddCloudSkyAoMapAccess(inputs.cloudShadow.maps, inputs.cloudShadow.skyAo,
+                           graphics::ResourceAccess::SrvCompute, accesses);
     accesses.BufferView(inputs.cloudShadow.sampling, graphics::ResourceAccess::SrvCompute);
     accesses.Texture(transmittance, graphics::ResourceAccess::SrvCompute);
     if (!(multiScattering == transmittance)) {

@@ -283,6 +283,11 @@ struct RenderViewResult {
     // 대기 광원 번호마다 그 광원의 view directional 목록 위치(광원 데이터 번호 — lights.directional
     // 순서, 목록에 없으면 −1)다(44.5d절 VC4b3 — 표면 구름 그림자를 받을 광원).
     int32 volumetricCloudShadowDirectional[VolumetricCloudShadowMaxLights] = {-1, -1};
+    // 구름 sky AO 맵(44.5e절 VC5 — UE ShouldRenderCloudSkyAO): 맵을 만드는가(장면 구름 present·설정
+    // 켬·조명 view·머티리얼 있음·VolumetricCloudSkyAoWanted — capture view는 GPU가 거른다)와 그
+    // sky light 값이다. 맵 공간은 구름 그림자 맵과 같은 주인 view 카메라로 정한다.
+    bool volumetricCloudSkyAo = false;
+    RenderSkyLightDesc volumetricCloudSkyAoLight{};
     SkyAtmosphereViewData skyAtmosphereView;
     SkyAtmosphereConstants skyAtmosphereConstants;
     // 보이는 장면 행(오름차순)이다.

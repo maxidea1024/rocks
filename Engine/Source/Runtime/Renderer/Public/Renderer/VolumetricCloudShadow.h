@@ -32,6 +32,11 @@ inline constexpr double VolumetricCloudShadowHorizonNumerator = 0.2;
 inline constexpr double VolumetricCloudShadowPixelGridFactor = 0.25;
 inline constexpr double VolumetricCloudShadowUpThreshold = 0.99;
 inline constexpr uint32 VolumetricCloudShadowMaxLights = 2;
+// 구름 맵 칸이다(44.5e절 VC5b): 대기 광원 0·1의 그림자 맵 뒤에 sky AO 맵 하나다. 추적 상수 블록
+// 번호(view × 칸 수 + 칸)와 export 기록(RendererGpu::LatestVolumetricCloudShadow의 light 인자)이
+// 쓴다.
+inline constexpr uint32 VolumetricCloudSkyAoSlot = VolumetricCloudShadowMaxLights;
+inline constexpr uint32 VolumetricCloudMapSlots = VolumetricCloudShadowMaxLights + 1;
 // 정점 경로 표지(44.5d절 VC4b3b — 상수 cloudShadowLights.w의 비트, 셰이더
 // Fog/VolumetricCloudShadowSample.rsh의 CloudShadowVertex…Bit와 같은 값)다.
 inline constexpr uint32 CloudShadowVertexTranslucent = 1u;
@@ -117,22 +122,35 @@ ROCKS_RENDERER_API CloudShadowSamplingConstants ComputeCloudShadowSamplingConsta
     const int32 (&directional)[VolumetricCloudShadowMaxLights], uint32 vertexPasses,
     const Vec3d& viewCameraCm) noexcept;
 
+// sky AO 맵을 읽는 쪽 상수다(공유 slot CloudSkyAoSampling — 44.5e절 VC5b). map이 null이면 단위
+// 행렬·(1, 0, 0, 0)(맵 없음)이고, 있으면 viewCameraCm 기준 translated → sky AO clip 행렬과 (far km,
+// 1, 0, 0)이다(세기는 맵 값에 있다).
+// 예: ComputeCloudSkyAoSamplingConstants(&skyAoSpace, view.cameraLocation).
+ROCKS_RENDERER_API CloudSkyAoSamplingConstants ComputeCloudSkyAoSamplingConstants(
+    const VolumetricCloudShadowMap* map, const Vec3d& viewCameraCm) noexcept;
+
 // 설정의 정점 경로 표지다(44.5d절 VC4b3b — 반투명 CloudShadowVertexTranslucent, 물
 // CloudShadowVertexWater).
-// 상수 값을 float4 buffer로 올리는 배치다(44.5d절 VC4b4 — 볼륨 안개 LightScattering은 GLES uniform
-// 상한 때문에 상수 slot 대신 이 buffer를 읽는다). 칸: 행렬 0의 행 넷(0–3), 행렬 1의 행 넷(4–7),
-// sampling0·1(8·9), lights(10). 셰이더 VolumetricCloudShadowSample.rsh의 buffer 칸 번호와 같다.
+ROCKS_RENDERER_API uint32 CloudShadowVertexPasses(const VolumetricCloudSettings& settings) noexcept;
+
+// 상수 값을 float4 buffer로 올리는 배치다(44.5d절 VC4b4·44.5e절 VC5b — 볼륨 안개
+// LightScattering·대기 LUT CS·sky light capture CS는 GLES compute uniform 상한 때문에 상수 slot
+// 대신 이 buffer를 읽는다). 칸: 행렬 0의 행 넷(0–3), 행렬 1의 행 넷(4–7), sampling0·1(8·9),
+// lights(10), sky AO 행렬의 행 넷(11–14), sky AO 표본(15). 셰이더 VolumetricCloudShadowSample.rsh의
+// buffer 칸 번호와 같다.
 inline constexpr uint32 CloudShadowSamplingBufferMatrixRows = 4u;
 inline constexpr uint32 CloudShadowSamplingBufferSampling = 8u;
 inline constexpr uint32 CloudShadowSamplingBufferLights = 10u;
-inline constexpr uint32 CloudShadowSamplingBufferFloat4Count = 11u;
-// constants를 위 배치로 out에 옮긴다. 예: PackCloudShadowSamplingBuffer(
-// ComputeCloudShadowSamplingConstants(...), values) 뒤 values를 buffer로 올린다.
+inline constexpr uint32 CloudShadowSamplingBufferSkyAoMatrix = 11u;
+inline constexpr uint32 CloudShadowSamplingBufferSkyAoSampling = 15u;
+inline constexpr uint32 CloudShadowSamplingBufferFloat4Count = 16u;
+// constants·skyAo를 위 배치로 out에 옮긴다. 예: PackCloudShadowSamplingBuffer(
+// ComputeCloudShadowSamplingConstants(...), ComputeCloudSkyAoSamplingConstants(...), values) 뒤
+// values를 buffer로 올린다(sky AO를 읽지 않는 pass는 ComputeCloudSkyAoSamplingConstants(nullptr,
+// …)).
 ROCKS_RENDERER_API void PackCloudShadowSamplingBuffer(
-    const CloudShadowSamplingConstants& constants,
+    const CloudShadowSamplingConstants& constants, const CloudSkyAoSamplingConstants& skyAo,
     shader::ShaderFloat4 (&out)[CloudShadowSamplingBufferFloat4Count]) noexcept;
-
-ROCKS_RENDERER_API uint32 CloudShadowVertexPasses(const VolumetricCloudSettings& settings) noexcept;
 
 // 추적 texel 하나의 값이다(UE MainPS :2100–2215 그대로 — 구 교차는 double, 층 안 판정 없음).
 // extinction은 표본 world 위치의 회색 소멸이다(null이면 매질 없음).
@@ -215,6 +233,12 @@ ROCKS_RENDERER_API Vec3d VolumetricCloudSkyAoFilterDirection(uint32 index,
 ROCKS_RENDERER_API VolumetricCloudShadowTexel FilterVolumetricCloudSkyAoTexel(
     Span<const VolumetricCloudShadowTexel> texels, const IntVec2& size, const IntVec2& texel,
     const VolumetricCloudLayer& layer, const RenderSkyLightDesc& sky) noexcept;
+
+// sky AO 필터 CS 상수다(44.5e절 VC5b — VolumetricCloudSkyAoFilterCompute): (해상도, 1 ÷ (texel 세계
+// 크기 cm × 해상도), 층 바닥 고도 cm, aperture 배율)다. FilterVolumetricCloudSkyAoTexel과 같은
+// 값이다.
+ROCKS_RENDERER_API VolumetricCloudSkyAoFilterConstants ComputeVolumetricCloudSkyAoFilterConstants(
+    const VolumetricCloudLayer& layer, const RenderSkyLightDesc& sky, uint32 resolution) noexcept;
 
 // GPU 하드웨어 bilinear의 정밀도다(44.5d절 VC4b5): subtexel 가중 정밀도(texel — D3D 하한 8비트)다.
 // 그리고 RGBA16Float 맵을 보간한 결과는 fp16으로 돌아온다(D3D12 NVIDIA에서 확인 — 앞 깊이가 약

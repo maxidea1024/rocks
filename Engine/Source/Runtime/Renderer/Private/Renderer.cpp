@@ -1202,6 +1202,13 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
                 result.volumetricCloudShadow || result.volumetricCloudShadowWanted[index];
         }
 
+        // 구름 sky AO 맵(44.5e절 VC5 — 대기 광원 조건 없음, 세기 0도 만든다).
+        result.volumetricCloudSkyAoLight = cloudLights.SkyLight();
+        result.volumetricCloudSkyAo =
+            cloud.present && volumetricCloud_.enabled && result.view.lighting &&
+            !cloud.material.IsNull() &&
+            VolumetricCloudSkyAoWanted(result.volumetricCloudSkyAoLight, volumetricCloud_);
+
         if (result.volumetricCloud) {
             if (cloud.usePerSampleAtmosphericLightTransmittance &&
                 !volumetricCloudPerSampleTransmittanceReported_) {

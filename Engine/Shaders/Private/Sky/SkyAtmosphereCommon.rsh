@@ -3,7 +3,7 @@
 // 둘을 비교한다. 상수는 공유 slot SkyAtmosphere(SkyAtmosphereConstants)다. include하는 쪽이 앞에 Texture2D
 // transmittanceLut·multiScatteringLut를 선언한다(파라미터 구조체 생성 원문). 거리는 km다. 구름 그림자(Renderer 44.5d절
 // VC4b5)를 읽는 셰이더는 SKY_CLOUD_SHADOW를 정의하고 /Engine/Private/Fog/VolumetricCloudShadowSample.rsh를 먼저
-// include한다.
+// include한다. 그 헤더 앞에 CLOUD_SKY_AO_MAP도 정의하면 구름 sky AO(44.5e절 VC5b)를 광원 0의 다중 산란 항에 곱한다.
 #ifndef ROCKS_SKY_ATMOSPHERE_COMMON_RSH
 #define ROCKS_SKY_ATMOSPHERE_COMMON_RSH
 
@@ -127,12 +127,29 @@ float SkyCloudShadow(SkyIntegration input, uint light, float3 planetPosition) {
     return shadow;
 }
 
+// 표본 한 점(행성 중심 기준 km)에서 대기 광원 0의 다중 산란 항에 곱할 구름 sky AO다(44.5e절 VC5b — UE
+// SkyAtmosphere.usf:734–738 SAMPLE_CLOUD_SKYAO, 표본 위치는 구름 그림자와 같다). SKY_CLOUD_SHADOW·CLOUD_SKY_AO_MAP이
+// 없는 셰이더와 맵이 없는 view는 1이다.
+float SkyCloudSkyAo(SkyIntegration input, float3 planetPosition) {
+    float occlusion = 1.0;
+#if defined(SKY_CLOUD_SHADOW) && defined(CLOUD_SKY_AO_MAP)
+    if (input.cloudShadow) {
+        const float3 world = input.cloudShadowLocal ? SkyFromReferential(planetPosition) : planetPosition;
+        const float3 translated =
+            atmosphereSkyCameraTranslated.xyz + (world - atmosphereCameraPlanetKm.xyz) * SkyKilometersToCentimeters;
+        occlusion = SampleCloudSkyAoTransmittance(translated);
+    }
+#endif
+    return occlusion;
+}
+
 // 표본 한 점에서 광원 하나의 source 항이다(UE IntegrateSingleScatteredLuminance :776 — transmittance·위상·
 // 다중 산란·행성 그림자). 위상 값은 광원마다 ray 전체에서 같아 부르는 쪽이 한 번 구한다. cloudShadow는 행성 그림자
-// 항에만 곱한다(다중 산란은 단일 산란 뒤 확산광 — UE 주석).
+// 항에만 곱한다(다중 산란은 단일 산란 뒤 확산광 — UE 주석). multiScatteringOcclusion은 다중 산란 항에 곱한다(44.5e절
+// VC5b — 광원 0의 구름 sky AO, 광원 1은 1).
 float3 SkyLightSampleSource(SkyIntegration input, SkyMedium medium, float3 samplePosition, float height,
                             float3 up, float3 lightDirection, float3 lightIlluminance, float miePhase,
-                            float rayleighPhase, float cloudShadow) {
+                            float rayleighPhase, float cloudShadow, float multiScatteringOcclusion) {
     const float lightZenithCos = dot(lightDirection, up);
     // LUT 표본은 분기로 감싼다(입력이 상수라 쓰지 않는 LUT 자원은 컴파일 결과에서 빠진다).
     float3 transmittanceToLight = float3(0.0, 0.0, 0.0);
@@ -147,7 +164,7 @@ float3 SkyLightSampleSource(SkyIntegration input, SkyMedium medium, float3 sampl
 
     float3 multiScattered = float3(0.0, 0.0, 0.0);
     if (input.useMultiScattering) {
-        multiScattered = SkySampleMultiScattering(samplePosition, lightZenithCos);
+        multiScattered = SkySampleMultiScattering(samplePosition, lightZenithCos) * multiScatteringOcclusion;
     }
 
     const float planetT =
@@ -240,11 +257,12 @@ SkyIntegrationResult SkyIntegrate(float3 position, float3 direction, SkyIntegrat
         const float3 up = samplePosition / height;
         float3 source = SkyLightSampleSource(input, medium, samplePosition, height, up, input.lightDirection,
                                              input.lightIlluminance, miePhase, rayleighPhase,
-                                             SkyCloudShadow(input, 0u, samplePosition));
+                                             SkyCloudShadow(input, 0u, samplePosition),
+                                             SkyCloudSkyAo(input, samplePosition));
         if (input.useLight1) {
             source += SkyLightSampleSource(input, medium, samplePosition, height, up, input.light1Direction,
                                            input.light1Illuminance, miePhase1, rayleighPhase1,
-                                           SkyCloudShadow(input, 1u, samplePosition));
+                                           SkyCloudShadow(input, 1u, samplePosition), 1.0);
         }
 
         const float3 safeExtinction = max(medium.extinction, SkyMinExtinction);

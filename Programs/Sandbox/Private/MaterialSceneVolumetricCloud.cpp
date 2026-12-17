@@ -42,6 +42,8 @@ constexpr rocks::uint32 SceneClSkyCaptureFrames = 2;
 constexpr rocks::uint32 SceneClSkyCaptureResolution = 32;
 const rocks::Vec3d SceneClSpaceCamera(0.0, 0.0, 6900000.0);
 constexpr float SceneClSkyLight1AtmosphereStrength = 0.5f;
+// sky AO run(44.5e절 VC5b)의 맵 해상도 배율(512 × 0.25 = 128)이다.
+constexpr float SceneClSkyAoMapResolutionScale = 0.25f;
 // 구름 층(km)이다.
 constexpr float SceneClBottomKm = 1.0f;
 constexpr float SceneClHeightKm = 1.0f;
@@ -425,7 +427,8 @@ rocks::render::RenderLightDesc VolumetricCloudSceneSun(VolumetricCloudSceneMode 
                              mode == VolumetricCloudSceneMode::CloudShadowBoundary ||
                              mode == VolumetricCloudSceneMode::CloudShadowNoStrength ||
                              mode == VolumetricCloudSceneMode::CloudShadowDisabled ||
-                             mode == VolumetricCloudSceneMode::CloudShadowApplied || surface || sky;
+                             mode == VolumetricCloudSceneMode::CloudShadowApplied || surface ||
+                             (sky && !VolumetricCloudSceneSkyAo(mode));
     light.cloudShadowStrength = 1.0f;
     if (mode == VolumetricCloudSceneMode::CloudShadowNoStrength) {
         light.cloudShadowStrength = 0.0f;
@@ -475,20 +478,35 @@ rocks::render::RenderLightDesc VolumetricCloudSceneSun(VolumetricCloudSceneMode 
 bool VolumetricCloudSceneSky(VolumetricCloudSceneMode mode) noexcept {
     return mode == VolumetricCloudSceneMode::CloudSky ||
            mode == VolumetricCloudSceneMode::CloudSkyLight1 ||
-           mode == VolumetricCloudSceneMode::CloudSkySpace;
+           mode == VolumetricCloudSceneMode::CloudSkySpace || VolumetricCloudSceneSkyAo(mode);
+}
+
+bool VolumetricCloudSceneSkyAo(VolumetricCloudSceneMode mode) noexcept {
+    return mode == VolumetricCloudSceneMode::CloudSkyAo ||
+           mode == VolumetricCloudSceneMode::CloudSkyAoNoStrength ||
+           mode == VolumetricCloudSceneMode::CloudSkyAoOff ||
+           mode == VolumetricCloudSceneMode::CloudSkyAoDisabled;
 }
 
 bool VolumetricCloudSceneSkyCapture(VolumetricCloudSceneMode mode) noexcept {
-    return mode == VolumetricCloudSceneMode::CloudSky;
+    return mode == VolumetricCloudSceneMode::CloudSky || VolumetricCloudSceneSkyAo(mode);
 }
 
-rocks::render::RenderSkyLightDesc VolumetricCloudSceneSkyLight() noexcept {
+rocks::render::RenderSkyLightDesc
+VolumetricCloudSceneSkyLight(VolumetricCloudSceneMode mode) noexcept {
     rocks::render::RenderSkyLightDesc sky;
     sky.present = true;
     sky.realTimeCapture = true;
     sky.capturePosition = SceneClSkyCamera;
     sky.cubemapResolution = SceneClSkyCaptureResolution;
     sky.lowerHemisphereIsBlack = false;
+    if (VolumetricCloudSceneSkyAo(mode)) {
+        sky.cloudAmbientOcclusion = mode != VolumetricCloudSceneMode::CloudSkyAoOff;
+        sky.cloudAmbientOcclusionMapResolutionScale = SceneClSkyAoMapResolutionScale;
+        sky.cloudAmbientOcclusionStrength =
+            mode == VolumetricCloudSceneMode::CloudSkyAoNoStrength ? 0.0f : 1.0f;
+    }
+
     return sky;
 }
 

@@ -6,11 +6,13 @@
 // transmittance), 먼 하늘빛은 1×1 (휘도, 0)이다. CPU 참조는 Renderer/SkyAtmosphere.cpp Build*Lut·
 // BuildSkyAerialPerspectiveVolume·ComputeSkyDistantLight다.
 // sky view LUT·AP 볼륨은 대기 광원의 구름 그림자를 곱한다(Renderer 44.5d절 VC4b5 — 표본 값은 GLES compute uniform
-// 상한 때문에 상수 slot 대신 buffer cloudShadowSamplingData, 나머지 LUT는 곱하지 않는다).
+// 상한 때문에 상수 slot 대신 buffer cloudShadowSamplingData, 나머지 LUT는 곱하지 않는다). 같은 둘은 광원 0 다중 산란에 구름
+// sky AO를 곱한다(44.5e절 VC5b — 같은 buffer 11–15칸, 맵 cloudSkyAoMap).
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 #include "/Engine/Generated/RendererShaders/SkyAtmosphereLutParameters.rsh"
 #define CLOUD_SHADOW_SAMPLING_BUFFER cloudShadowSamplingData
+#define CLOUD_SKY_AO_MAP 1
 #include "/Engine/Private/Fog/VolumetricCloudShadowSample.rsh"
 #define SKY_CLOUD_SHADOW 1
 #include "/Engine/Private/Sky/SkyAtmosphereCommon.rsh"

@@ -1,0 +1,52 @@
+// 구름 sky AO 맵 필터 CS다(엔진 타입 VolumetricCloudSkyAoFilterCompute — Docs/Design/Renderer 44.5e절 VC5b, UE VolumetricCloud.usf
+// MainShadowFilterCS PERMUTATION_SKYAO :2264–2322). 출력 texel c의 uv = (c + 0.5) ÷ 해상도에서 위쪽 원뿔 16방향(U, V ∈ {0.125, 1.125,
+// 2.125, 3.125} — UE 루프 그대로)을 bilinear·clamp로 읽어 (앞 깊이 평균, 평균 소멸 평균, −log(평균 투과율) — 합 0이면 100, 0)을 쓴다.
+// 방향 = (sinθ cos φ, sinθ sin φ, cosθ), φ = 2π U ÷ 4, cosθ = (1 − a) + a V ÷ 4이고 uv 오프셋 = 방향.xy × 층 바닥 고도 ÷ max(1e-7,
+// cosθ) × 상수 y다. CPU 참조는 Renderer/VolumetricCloudShadow.h FilterVolumetricCloudSkyAoTexel이다.
+
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/VolumetricCloudSkyAoFilterConstants.rsh"
+#include "/Engine/Generated/RendererShaders/VolumetricCloudShadowFilterParameters.rsh"
+
+// 격자 한 변(방향 4 × 4), 투과율 합이 0일 때의 광학 깊이, cos 하한이다(C++ VolumetricCloudSkyAoFilterGrid·
+// VolumetricCloudSkyAoOpaqueOpticalDepth·VolumetricCloudSkyAoMinCosine과 같다).
+static const uint SkyAoFilterGrid = 4u;
+static const float SkyAoFilterOpaqueOpticalDepth = 100.0;
+static const float SkyAoFilterMinCosine = 0.0000001;
+
+[numthreads(8, 8, 1)]
+void VolumetricCloudSkyAoFilterCompute(uint3 dispatchThread : SV_DispatchThreadID) {
+    uint width;
+    uint height;
+    cloudShadowTarget.GetDimensions(width, height);
+    if (dispatchThread.x < width && dispatchThread.y < height) {
+        const float4 values = VolumetricCloudSkyAoFilter.skyAoFilter;
+        const float2 center = (float2(dispatchThread.xy) + 0.5) / values.x;
+        const float aperture = values.w;
+        const float grid = float(SkyAoFilterGrid);
+        float depthSum = 0.0;
+        float extinctionSum = 0.0;
+        float transmittanceSum = 0.0;
+        [unroll] for (uint uIndex = 0u; uIndex < SkyAoFilterGrid; ++uIndex) {
+            [unroll] for (uint vIndex = 0u; vIndex < SkyAoFilterGrid; ++vIndex) {
+                const float u = 0.5 / grid + float(uIndex);
+                const float v = 0.5 / grid + float(vIndex);
+                const float phi = 2.0 * Pi * (u / grid);
+                const float cosTheta = (1.0 - aperture) + aperture * (v / grid);
+                const float sinTheta = sqrt(max(0.0, 1.0 - cosTheta * cosTheta));
+                const float2 direction = float2(sinTheta * cos(phi), sinTheta * sin(phi));
+                const float scale = values.z / max(SkyAoFilterMinCosine, cosTheta) * values.y;
+                const float3 data =
+                    cloudShadowSource.SampleLevel(cloudShadowSourceSampler, center + direction * scale, 0.0).rgb;
+                depthSum += data.x;
+                extinctionSum += data.y;
+                transmittanceSum += exp(-data.z);
+            }
+        }
+
+        const float count = grid * grid;
+        const float opticalDepth =
+            transmittanceSum > 0.0 ? -log(transmittanceSum / count) : SkyAoFilterOpaqueOpticalDepth;
+        cloudShadowTarget[dispatchThread.xy] = float4(depthSum / count, extinctionSum / count, opticalDepth, 0.0);
+    }
+}
