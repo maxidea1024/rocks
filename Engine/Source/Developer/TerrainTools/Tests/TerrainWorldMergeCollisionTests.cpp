@@ -7,8 +7,12 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include <Core/Math/MathUtility.h>
+#include <Core/Math/Transform.h>
+#include <Core/Math/Vector2.h>
 #include <Terrain/Components/TerrainCollisionData.h>
 #include <Terrain/Components/TerrainWeightmapAllocation.generated.h>
+#include <Terrain/Query/TerrainHeightfieldSource.h>
 #include <Terrain/World/TerrainInfo.h>
 #include <TerrainTools/Collision/TerrainCollisionBuild.h>
 #include <TerrainTools/RenderData/TerrainComponentTexels.h>
@@ -39,6 +43,23 @@ constexpr double CollisionTickStep = 1.0 / 60.0;
 constexpr int32 CollisionSubsections = 1;
 // 편집 뒤 다시 병합 시험이 Base 높이에 더하는 값이다.
 constexpr uint16 CollisionRaise = 1000;
+// 질의 시험의 울퉁불퉁한 Base 높이다: base + ((x · bumpX + y · bumpY) mod range) · step.
+constexpr usize CollisionQueryBumpBase = 30000;
+constexpr usize CollisionQueryBumpX = 37;
+constexpr usize CollisionQueryBumpY = 53;
+constexpr usize CollisionQueryBumpRange = 400;
+constexpr usize CollisionQueryBumpStep = 8;
+// 질의 점(지형 정점 공간 — 정점·대각선 양쪽·가장자리 가까이)이다.
+constexpr Vec2d CollisionQueryPoints[] = {
+    {0.0, 0.0},   {3.0, 7.0},     {10.25, 4.75}, {10.75, 4.25},
+    {31.5, 31.5}, {47.125, 12.9}, {62.99, 0.5},  {0.5, 62.99},
+};
+// 칸 재질 질의의 y와 x(왼쪽 반 rock 칸·오른쪽 반 grass 칸)다.
+constexpr double CollisionQueryMaterialY = 10.5;
+constexpr double CollisionQueryRockX = 5.5;
+constexpr double CollisionQueryGrassX = 50.5;
+// 같은 double 식이라 거의 정확하다(cm).
+constexpr double CollisionQueryTolerance = 1e-6;
 
 // 충돌 값 테이블이다: grass는 물리 재질 grass, rock은 물리 재질 없음(proxy 기본 → 엔진 기본). 물은
 // 횟수를 세고, layerError면 FindLayer가 그 오류로 실패한다.
@@ -410,6 +431,111 @@ TEST(TerrainTools_WorldMergeCollisionAllocationWithoutWeights) {
     CHECK(test.scene.logs.ToolErrors() == 2u);
     CHECK(test.scene.logs.LastToolError().Contains(StringView("(collision)")));
     CHECK(test.TakeComponentKinds() == TerrainMergeKind::Collision);
+}
+
+// 충돌 질의(4.6절 6 TN3d)다: mip 0 복잡 형상은 병합 높이로 답하는 HeightAtLocation과 같은 값이고
+// (울퉁불퉁한 Base 높이, 칸 안 여러 점), 칸 재질은 왼쪽 rock 칸이 엔진 기본(빈 id), 오른쪽 grass
+// 칸이 grass 재질이다.
+TEST(TerrainTools_WorldMergeCollisionQueryMatchesMergedHeights) {
+    CollisionScene test;
+    REQUIRE(test.ready);
+    World& world = test.scene.GetWorld();
+    CHECK(world.With<TerrainComponent>(test.scene.component, [](TerrainComponent& value) noexcept {
+        REQUIRE(value.EditData() != nullptr);
+        TerrainEditLayerData* base = value.EditData()->FindLayer(OpsLayerGuid(OpsBase));
+        REQUIRE(base != nullptr);
+        for (usize vertex = 0; vertex < base->heights.Size(); ++vertex) {
+            const usize x = vertex % static_cast<usize>(OpsSide);
+            const usize y = vertex / static_cast<usize>(OpsSide);
+            base->heights[vertex] = static_cast<uint16>(
+                CollisionQueryBumpBase +
+                ((x * CollisionQueryBumpX + y * CollisionQueryBumpY) % CollisionQueryBumpRange) *
+                    CollisionQueryBumpStep);
+        }
+    }));
+    REQUIRE(test.Process());
+    REQUIRE(test.HeightsMatchMerged());
+
+    TerrainWorldSubsystem& subsystem = test.scene.Subsystem();
+    const Optional<Transform> frame = subsystem.TerrainToWorld(OpsTerrainGuid());
+    REQUIRE(frame.HasValue());
+    for (const Vec2d local : CollisionQueryPoints) {
+        const Vec3d location = frame->TransformPoint(Vec3d(local.x, local.y, 0.0));
+        const Optional<double> merged = subsystem.HeightAtLocation(OpsTerrainGuid(), location);
+        auto collision =
+            world.With<TerrainProxy>(test.scene.owner, [&](TerrainProxy& proxy) noexcept {
+                return proxy.GetHeightAtLocation(location);
+            });
+        REQUIRE(collision);
+        REQUIRE(merged.HasValue() && collision.Value().HasValue());
+        CHECK(math::Abs(*merged - *collision.Value()) <= CollisionQueryTolerance);
+    }
+
+    const auto materialAt = [&](double x) noexcept {
+        const Vec3d location = frame->TransformPoint(Vec3d(x, CollisionQueryMaterialY, 0.0));
+        auto read = world.With<TerrainProxy>(test.scene.owner, [&](TerrainProxy& proxy) noexcept {
+            return proxy.GetPhysicalMaterialAtLocation(location);
+        });
+        CHECK(read);
+        return read ? read.Value() : Optional<AssetId>();
+    };
+    const Optional<AssetId> rock = materialAt(CollisionQueryRockX);
+    REQUIRE(rock.HasValue());
+    CHECK(rock->IsNull());
+    CHECK(materialAt(CollisionQueryGrassX) == Optional<AssetId>(CollisionGrassMaterial));
+    CHECK(test.scene.logs.ToolErrors() == 0 && test.scene.logs.ToolWarnings() == 0);
+}
+
+// mip > 0 형상(4.6절 6)이다: 표본 간격(CSQ / 형상 칸 수)으로 나눈 격자라 형상 정점 자리의 값은 그
+// 정점 높이다(복잡·단순 각자 — UE는 component 로컬 좌표를 격자 좌표로 넣어 어긋난다).
+TEST(TerrainTools_WorldMergeCollisionQueryFollowsMipGrids) {
+    CollisionScene test;
+    REQUIRE(test.ready);
+    World& world = test.scene.GetWorld();
+    CHECK(world.With<TerrainComponent>(test.scene.component, [](TerrainComponent& value) noexcept {
+        REQUIRE(value.EditData() != nullptr);
+        TerrainEditLayerData* base = value.EditData()->FindLayer(OpsLayerGuid(OpsBase));
+        REQUIRE(base != nullptr);
+        for (usize vertex = 0; vertex < base->heights.Size(); ++vertex) {
+            const usize x = vertex % static_cast<usize>(OpsSide);
+            base->heights[vertex] =
+                static_cast<uint16>(CollisionQueryBumpBase + x * CollisionQueryBumpStep);
+        }
+    }));
+    CHECK(world.With<TerrainProxy>(test.scene.owner, [](TerrainProxy& proxy) noexcept {
+        proxy.collisionMipLevel = CollisionChangedMip;
+        proxy.simpleCollisionMipLevel = CollisionChangedSimpleMip;
+    }));
+    REQUIRE(test.Process());
+    const TerrainCollisionData* data = test.Data();
+    REQUIRE(data != nullptr);
+    REQUIRE(data->collisionSizeQuads < OpsQuads && data->simpleCollisionSizeQuads > 0);
+
+    TerrainWorldSubsystem& subsystem = test.scene.Subsystem();
+    const Optional<Transform> frame = subsystem.TerrainToWorld(OpsTerrainGuid());
+    REQUIRE(frame.HasValue());
+    const auto check = [&](TerrainHeightfieldSource source, int32 cells,
+                           const Array<uint16>& heights) noexcept {
+        const double spacing = static_cast<double>(OpsQuads) / static_cast<double>(cells);
+        const usize stride = static_cast<usize>(cells) + 1;
+        for (int32 vertex = 1; vertex < cells; ++vertex) {
+            const double local = vertex * spacing;
+            const double height = TerrainHeightCodec::ToLocalHeight(
+                heights[static_cast<usize>(vertex) * stride + static_cast<usize>(vertex)]);
+            const Vec3d location = frame->TransformPoint(Vec3d(local, local, 0.0));
+            const double expected = frame->TransformPoint(Vec3d(local, local, height)).z;
+            auto read =
+                world.With<TerrainProxy>(test.scene.owner, [&](TerrainProxy& proxy) noexcept {
+                    return proxy.GetHeightAtLocation(location, source);
+                });
+            REQUIRE(read);
+            REQUIRE(read.Value().HasValue());
+            CHECK(math::Abs(*read.Value() - expected) <= CollisionQueryTolerance);
+        }
+    };
+    check(TerrainHeightfieldSource::Complex, data->collisionSizeQuads, data->heights);
+    check(TerrainHeightfieldSource::Simple, data->simpleCollisionSizeQuads, data->simpleHeights);
+    CHECK(test.scene.logs.ToolErrors() == 0 && test.scene.logs.ToolWarnings() == 0);
 }
 
 } // namespace rocks::test::terrain_edit_layer_ops::world_merge_collision_tests_file

@@ -6,6 +6,8 @@
 #include <Core/Containers/OrderedMap.h>
 #include <Core/Guid.h>
 #include <Core/Math/IntVector.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
@@ -18,6 +20,7 @@
 #include <Terrain/Actors/TerrainSharedCollisionSettings.h>
 #include <Terrain/Actors/TerrainSharedRenderSettings.h>
 #include <Terrain/Actors/TerrainTargetLayerSettings.h>
+#include <Terrain/Query/TerrainHeightfieldSource.h>
 #include <Terrain/TerrainSizing.h>
 #include <World/Actor.h>
 #include <World/Lights/LightingChannels.h>
@@ -256,6 +259,32 @@ public:
     // 오류가 아니라 건너뛴다)은 그 오류, 할당 실패 OutOfMemory(오류면 out은 빈다). 예:
     // Array<ObjectHandle> components(allocator); (void)proxy.TerrainComponents(components);
     Result<void> TerrainComponents(Array<ObjectHandle>& out) const noexcept;
+
+    // 충돌 형상의 world 높이(cm)다(Docs/Design/Terrain 4.6절 6 — UE
+    // ALandscapeProxy::GetHeightAtLocation). 같은 지형의 어느 proxy에서 불러도 같은 값이다(지형
+    // 색인의 충돌 칸 테이블에서 찾는다 — TerrainWorldSubsystem::CollisionHeightAtLocation). World에
+    // 붙지 않았거나 지형·충돌 component·데이터·고른 형상이 없으면 비움이다. 구멍 칸도 값을 준다.
+    // 이 Actor를 빌린 채(World::With 안) 불러도 된다.
+    //
+    // 사용 예:
+    //   if (auto z = proxy.GetHeightAtLocation(Vec3d(1200.0, 350.0, 0.0))) {
+    //       spawn.z = *z + clearance;
+    //   }
+    Optional<double> GetHeightAtLocation(
+        const Vec3d& location,
+        TerrainHeightfieldSource source = TerrainHeightfieldSource::Complex) const noexcept;
+
+    // 충돌 형상 칸의 물리 재질 에셋 id다(UE ALandscapeProxy::GetPhysicalMaterialAtLocation). 빈
+    // id는 엔진 기본 재질이다. 구멍 칸·재질 테이블 밖 번호는 비움이고, 나머지 비움 조건은
+    // GetHeightAtLocation과 같다.
+    //
+    // 사용 예:
+    //   if (auto material = proxy.GetPhysicalMaterialAtLocation(foot)) {
+    //       PlayFootstep(*material);
+    //   }
+    Optional<AssetId> GetPhysicalMaterialAtLocation(
+        const Vec3d& location,
+        TerrainHeightfieldSource source = TerrainHeightfieldSource::Complex) const noexcept;
 
     // 렌더 값을 모든 TerrainComponent에 넣는다(UE PostEditChangeProperty의 component 갱신). 이
     // Actor의 Borrow 범위에서 부른다. 오류: TerrainComponents의 오류, 첫 넣기 실패
