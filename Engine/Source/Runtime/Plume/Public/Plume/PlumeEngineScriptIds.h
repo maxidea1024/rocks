@@ -206,11 +206,71 @@ inline constexpr AssetId PlumeEngineScriptCalculateRandomUnitVectorId{
 inline constexpr Guid PlumeEngineScriptCalculateRandomUnitVectorVersionId{0x30844a2e5b3e4c03ull,
                                                                           0xb121907fef40b643ull};
 
+// Shape Location 라이브러리 함수(Functions/·Functions/Rotation/·Functions/V2/ — 06.12.18절
+// PU4f2e)다. UE 그래프를 노드 하나씩 옮겼다.
+// Isolate Longest Vector Component: 크기가 가장 큰 성분만 남긴 벡터(동점이면 그대로).
+inline constexpr AssetId PlumeEngineScriptIsolateLongestVectorComponentId{
+    Guid{0xe2f84ac8f0c84f21ull, 0x8d8ee104f5a483f2ull}};
+inline constexpr Guid PlumeEngineScriptIsolateLongestVectorComponentVersionId{
+    0x9d6880e7176b4d58ull, 0xa2bc18f817310dc0ull};
+
+// Normalized Execution Index: 실행 번호를 실행 수로 나눈 0–1 값(1 포함 여부 선택).
+inline constexpr AssetId PlumeEngineScriptNormalizedExecutionIndexId{
+    Guid{0x8118ad22ab5245eeull, 0x822dd7373eb584daull}};
+inline constexpr Guid PlumeEngineScriptNormalizedExecutionIndexVersionId{0xc708e8133ade48a5ull,
+                                                                         0x9bfba538c1e35bf6ull};
+
+// Parametric Torus: 정규화 각 U·V의 토러스 점과 접선·종접선·법선.
+inline constexpr AssetId PlumeEngineScriptParametricTorusId{
+    Guid{0xf4f79a1fd7eb4292ull, 0x9f8ba96ccf7d5931ull}};
+inline constexpr Guid PlumeEngineScriptParametricTorusVersionId{0xf85491c14fc7425eull,
+                                                                0xae3bca9c8c643852ull};
+
+// Parametric Torus Knot: (p, q) 토러스 매듭 위 점과 접선·종접선·법선.
+inline constexpr AssetId PlumeEngineScriptParametricTorusKnotId{
+    Guid{0xd2a95d8f6da64ad8ull, 0xb777ac399c6e9e5dull}};
+inline constexpr Guid PlumeEngineScriptParametricTorusKnotVersionId{0xf250bed4ff4345d8ull,
+                                                                    0x9c83862cf2a87bb3ull};
+
+// Polar To Cartesian Coordinates: 극좌표(각·반지름·주기)의 XY와 미분.
+inline constexpr AssetId PlumeEngineScriptPolarToCartesianCoordinatesId{
+    Guid{0x346bafa796e2460cull, 0x8f1dedf93258b634ull}};
+inline constexpr Guid PlumeEngineScriptPolarToCartesianCoordinatesVersionId{0x28713e9d73334c05ull,
+                                                                            0xb3d3014df5ded1b1ull};
+
+// Random Point In Box: 상자 부피 또는 두께 있는 겉면 위 무작위 점과 법선·접선.
+inline constexpr AssetId PlumeEngineScriptRandomPointInBoxId{
+    Guid{0x5d11de80186b4f46ull, 0xa60147857c8226c3ull}};
+inline constexpr Guid PlumeEngineScriptRandomPointInBoxVersionId{0x098688befbc744afull,
+                                                                 0x972d2d0aec5d7f7aull};
+
+// Rotate Vector 2D: 2D 벡터를 정규화 각만큼 돌리기.
+inline constexpr AssetId PlumeEngineScriptRotateVector2DId{
+    Guid{0xdf71b9f10d9f443full, 0x92e8dd52ab703f55ull}};
+inline constexpr Guid PlumeEngineScriptRotateVector2DVersionId{0xb2acb12701fa474bull,
+                                                               0x8d68f8610a9e8aeaull};
+
+// Spherical To Cartesian Coordinates: 구면 좌표(정규화 각 또는 라디안)의 3D 벡터.
+inline constexpr AssetId PlumeEngineScriptSphericalToCartesianCoordinatesId{
+    Guid{0x0e48e927209141acull, 0xae0f46887db9da8bull}};
+inline constexpr Guid PlumeEngineScriptSphericalToCartesianCoordinatesVersionId{
+    0x5b4cee97f8064101ull, 0x8daa51e30d0d0026ull};
+
+// Remap Range: 값을 입력 범위에서 출력 범위로(선택 Clamp).
+inline constexpr AssetId PlumeEngineScriptRemapRangeId{
+    Guid{0xe68091b20ba9497bull, 0x98f6964a2a43c9e2ull}};
+inline constexpr Guid PlumeEngineScriptRemapRangeVersionId{0x63776fef141d4fddull,
+                                                           0x885b7e4b3a644873ull};
+
 // 모든 엔진 스크립트다(경로 순).
 inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptDirectionAndLengthSafeId, PlumeEngineScriptDirectionAndLengthSafeVersionId,
      "/Engine/Plume/Functions/DirectionAndLengthSafe",
      "SourceArt/Plume/Functions/DirectionAndLengthSafe.rplumescript"},
+    {PlumeEngineScriptIsolateLongestVectorComponentId,
+     PlumeEngineScriptIsolateLongestVectorComponentVersionId,
+     "/Engine/Plume/Functions/IsolateLongestVectorComponent",
+     "SourceArt/Plume/Functions/IsolateLongestVectorComponent.rplumescript"},
     {PlumeEngineScriptHSVToRGBId, PlumeEngineScriptHSVToRGBVersionId,
      "/Engine/Plume/Functions/LinearColor/HSVToRGB",
      "SourceArt/Plume/Functions/LinearColor/HSVToRGB.rplumescript"},
@@ -242,6 +302,23 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptNormalizeDistanceRangeId, PlumeEngineScriptNormalizeDistanceRangeVersionId,
      "/Engine/Plume/Functions/NormalizeDistanceRange",
      "SourceArt/Plume/Functions/NormalizeDistanceRange.rplumescript"},
+    {PlumeEngineScriptNormalizedExecutionIndexId,
+     PlumeEngineScriptNormalizedExecutionIndexVersionId,
+     "/Engine/Plume/Functions/NormalizedExecutionIndex",
+     "SourceArt/Plume/Functions/NormalizedExecutionIndex.rplumescript"},
+    {PlumeEngineScriptParametricTorusId, PlumeEngineScriptParametricTorusVersionId,
+     "/Engine/Plume/Functions/ParametricTorus",
+     "SourceArt/Plume/Functions/ParametricTorus.rplumescript"},
+    {PlumeEngineScriptParametricTorusKnotId, PlumeEngineScriptParametricTorusKnotVersionId,
+     "/Engine/Plume/Functions/ParametricTorusKnot",
+     "SourceArt/Plume/Functions/ParametricTorusKnot.rplumescript"},
+    {PlumeEngineScriptPolarToCartesianCoordinatesId,
+     PlumeEngineScriptPolarToCartesianCoordinatesVersionId,
+     "/Engine/Plume/Functions/PolarToCartesianCoordinates",
+     "SourceArt/Plume/Functions/PolarToCartesianCoordinates.rplumescript"},
+    {PlumeEngineScriptRandomPointInBoxId, PlumeEngineScriptRandomPointInBoxVersionId,
+     "/Engine/Plume/Functions/RandomPointInBox",
+     "SourceArt/Plume/Functions/RandomPointInBox.rplumescript"},
     {PlumeEngineScriptAngleUnitConverterId, PlumeEngineScriptAngleUnitConverterVersionId,
      "/Engine/Plume/Functions/Rotation/AngleUnitConverter",
      "SourceArt/Plume/Functions/Rotation/AngleUnitConverter.rplumescript"},
@@ -268,12 +345,19 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
      PlumeEngineScriptMultiplyVectorWithQuaternionVersionId,
      "/Engine/Plume/Functions/Rotation/MultiplyVectorWithQuaternion",
      "SourceArt/Plume/Functions/Rotation/MultiplyVectorWithQuaternion.rplumescript"},
+    {PlumeEngineScriptRotateVector2DId, PlumeEngineScriptRotateVector2DVersionId,
+     "/Engine/Plume/Functions/Rotation/RotateVector2D",
+     "SourceArt/Plume/Functions/Rotation/RotateVector2D.rplumescript"},
     {PlumeEngineScriptTransformStack_RotationId, PlumeEngineScriptTransformStack_RotationVersionId,
      "/Engine/Plume/Functions/Rotation/TransformStack/TransformStack_Rotation",
      "SourceArt/Plume/Functions/Rotation/TransformStack/TransformStack_Rotation.rplumescript"},
     {PlumeEngineScriptXYZRotationToQuaternionId, PlumeEngineScriptXYZRotationToQuaternionVersionId,
      "/Engine/Plume/Functions/Rotation/XYZRotationToQuaternion",
      "SourceArt/Plume/Functions/Rotation/XYZRotationToQuaternion.rplumescript"},
+    {PlumeEngineScriptSphericalToCartesianCoordinatesId,
+     PlumeEngineScriptSphericalToCartesianCoordinatesVersionId,
+     "/Engine/Plume/Functions/SphericalToCartesianCoordinates",
+     "SourceArt/Plume/Functions/SphericalToCartesianCoordinates.rplumescript"},
     {PlumeEngineScriptCalculateRandomBoolId, PlumeEngineScriptCalculateRandomBoolVersionId,
      "/Engine/Plume/Functions/V2/CalculateRandomBool",
      "SourceArt/Plume/Functions/V2/CalculateRandomBool.rplumescript"},
@@ -295,6 +379,9 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptDistanceBasedFalloffId, PlumeEngineScriptDistanceBasedFalloffVersionId,
      "/Engine/Plume/Functions/V2/DistanceBasedFalloff",
      "SourceArt/Plume/Functions/V2/DistanceBasedFalloff.rplumescript"},
+    {PlumeEngineScriptRemapRangeId, PlumeEngineScriptRemapRangeVersionId,
+     "/Engine/Plume/Functions/V2/RemapRange",
+     "SourceArt/Plume/Functions/V2/RemapRange.rplumescript"},
     {PlumeEngineScriptInitializeParticleId, PlumeEngineScriptInitializeParticleVersionId,
      "/Engine/Plume/Modules/Spawn/Initialization/V2/InitializeParticle",
      "SourceArt/Plume/Modules/Spawn/Initialization/V2/InitializeParticle.rplumescript"},
