@@ -40,7 +40,7 @@
 - **MXD7 미리보기 장면.** 창마다 미리보기 World 하나다(UE `FAdvancedPreviewScene`).
   - 내용: 바닥 정적 메시, directional light, sky light, 하늘(UE 기본 프로필 "Default" — 값은 MX5 세부에서 UE `UAssetViewerSettings` 기본값으로 옮긴다)과 미리보기 컴포넌트 하나(`StaticMeshComponent` 또는 `SkeletalMeshComponent`)다.
   - 미리보기 컴포넌트는 문서의 편집 중 에셋 객체를 가리킨다(UE는 편집 중 메시를 그대로 쓴다). 저장 전 고친 값이 곧 보인다.
-  - 그리기는 Strata ST9b의 `EditorViewport`(37장 — ST9b2)와 렌더 연결이다(RS14 — 머티리얼 미리보기와 같은 길: 별도 World를 같은 연결에, `outputTarget` = viewport 렌더 타깃).
+  - 그리기는 Strata `EditorViewport`(37장 STD189 — ST9b2: 재사용 viewport 요소·편집 카메라·조작·view 채우기)다. 미리보기 World는 World 원천 추상(`EditorViewportWorldSource`)으로 넘기고, 장면 렌더는 셸 서비스 `ShellSceneRendering`(STD191 — 연결 하나에 World 여럿)이 맡는다. viewport가 `AddView(world, provider)` 토큰으로 view를 붙이고 창을 닫으면 토큰을 놓는다(STD192). 종료 순서는 STD201(패널 → World 파괴)이다.
   - 편집 중 객체의 렌더 데이터: 에셋 쿠킹 데이터(`renderData`)는 쿠킹이 채우므로, 미리보기는 편집 중 객체를 에디터 쪽에서 다시 빌드해 쓴다(MXR3 — 4.3절). 빌드는 비동기이고, 끝나면 미리보기 컴포넌트가 렌더 상태를 다시 만든다(UE `FScopedSkeletalMeshPostEditChange`). 기다림은 완료 이벤트로만 한다(시간 대기 없음).
   - World는 창이 보이고 viewport가 Realtime일 때만 Tick한다(UE 미리보기와 같음). 창을 닫으면 World를 없앤다.
 - **MXD8 Details.** Asset Details 탭(스킨 메시)·Details 탭(정적 메시)은 문서 대표 객체를 Inspector로 보인다.
@@ -57,7 +57,7 @@
   - 고친 뒤 미리보기는 MXD7의 다시 빌드로 맞춘다.
 - **MXD11 저장.** host Save(`AssetEditing::Save`)를 그대로 쓴다. 메시 전용 저장 전 hook은 없다.
 - **MXD12 공용 부품의 자리.** UE Persona가 스킨 메시·스켈레톤·애니메이션 편집기에 함께 주는 부품(Skeleton 트리, Morph Target Previewer, Anim Curves, Preview Scene Settings, 에셋 가족 바로가기 줄, Toolbox)은 처음 쓰는 `EditorMesh`가 공개 헤더로 둔다(`EditorMesh/Preview*.h`·`EditorMesh/SkeletonTree*.h`). `EditorAnimation`은 `EditorMesh`에 의존해 다시 쓴다.
-  - 미리보기 장면(MXD7)은 머티리얼 미리보기(MaterialEditor ME6)도 쓸 수 있다. 머티리얼이 쓰게 되면 `EditorViewport`로 옮기는 것을 Strata와 정한다(MXR4).
+  - 미리보기 장면 만들기(바닥·빛·하늘 — MXD7)는 머티리얼 미리보기(MaterialEditor ME6)와 같으므로 `EditorViewport`에 둔다(MXR4 — Strata가 37장 STD189로 정함).
 
 ### 2.2 UE와 다른 점
 

@@ -24,7 +24,7 @@
 
 - **MX1:** 막힘 없음.
 - **MX3:** 막힘 없음. `disabled`는 저장·쿠킹까지이고, 그리기에서 빠지는 것은 MXR6 뒤 MX5에서 확인한다(MXC15).
-- **MX2:** Inspector 사용자 정의 행(MXR1)과 제자리 재임포트 진입점(MXR5)이다.
+- **MX2:** Inspector 사용자 정의 행(MXR1)과 제자리 재임포트 진입점(MXR5)이다. 둘 다 물리 세션이 Strata 29장·23장 개정으로 직접 하므로 막힘은 아니다(Strata 스펙 확인만 기다림).
 - **MX5:**
   - Strata ST9b2 `EditorViewport`(37장 — 아직 구현 전), 렌더 연결(RS14 — 끝남).
   - 미리보기 장면이 기본 머티리얼·메시를 받는 길: ST9b4의 SP-AS5(에디터 패키지 AssetManager — 엔진 런타임)와 SP-AS6(개발 머티리얼 셰이더 — 머티리얼 세션, 그 전에는 엔진 기본 머티리얼로 그림).
@@ -36,11 +36,11 @@
 
 | 번호 | 대상 | 내용 | 단계 |
 |---|---|---|---|
-| MXR1 | Strata(29장 Inspector) | 사용자 정의 행: 범주에 이름 칸·값 칸 위젯을 주는 행(UE `IDetailCategoryBuilder::AddCustomRow`), 행 고르기·강조 상태, 다시 짓기 요청(콤보 열기 때 항목 갱신 등). 29장 개정을 Strata와 정하고, Strata가 맡지 않으면 물리 세션이 29장 개정과 함께 구현한다 | MX2 |
+| MXR1 | Strata(29장 Inspector) | 사용자 정의 행: 범주에 이름 칸·값 칸 위젯을 주는 행(UE `IDetailCategoryBuilder::AddCustomRow`), 행 고르기·강조 상태, 다시 짓기 요청(콤보 열기 때 항목 갱신 등). **물리 세션이 29장을 개정하고 구현한다**(Strata 답 2026-12-18 — 구현 전 스펙 diff를 Strata에 보여 29장 규칙 충돌을 확인받는다) | MX2 |
 | MXR2 | 렌더(Renderer 39.5d절 RS13d1 World 디버그 그리기) | `DrawDebugMesh` 판: 정점별 색(길이 = 정점 수, unlit, 색 알파로 반투명), 와이어프레임 겹치기, 앞 깊이 그룹(UE `SDPG_Foreground`), 뒷면 처리 고르기. 미리보기 `SkeletalMeshComponent`의 섹션 숨기기. 렌더가 맡지 않으면 물리 세션이 39.5d절 개정과 함께 구현한다 | MX6 |
-| MXR3 | Strata(39장 에디터 에셋 원천)·엔진 런타임·렌더 | 편집 중(저장 전) 메시 객체의 미리보기 빌드: 고친 객체에서 렌더 데이터를 다시 만들어 미리보기 컴포넌트에 주는 길과 완료 이벤트. 에셋 원천(SP-AS5)은 저장된 패키지를 쿠킹하므로, 에셋이 아닌 렌더 데이터를 올리는 길은 렌더 세션과 정한다 | MX5 |
-| MXR4 | Strata(37장 viewport) | 미리보기 장면(MXD7)의 자리: 머티리얼 미리보기(MaterialEditor ME6)와 함께 쓰면 `EditorViewport`로 옮김 | MX5 |
-| MXR5 | Strata(23장 임포트) | 열린 문서를 둔 채 제자리 재임포트하고 문서를 새 값으로 바꾸는 공개 진입점(지금 STD51은 열린 출력을 먼저 닫고 dirty면 Busy, 진입점은 AssetBrowser 안쪽). "+ LODs"(LOD 원본 재임포트)와 "Reimport Content"(Geometry·Skinning And Weights만 다시 읽기)도 포함 | MX2 |
+| MXR3 | Strata(39장 에디터 에셋 원천)·엔진 런타임·렌더 | 편집 중(저장 전) 메시 객체의 미리보기 빌드: 고친 객체에서 렌더 데이터를 다시 만들어 미리보기 컴포넌트에 주는 길과 완료 이벤트. 에셋 원천(SP-AS5)은 저장된 패키지를 쿠킹하므로, 에셋이 아닌 렌더 데이터를 올리는 길은 렌더 세션과 정한다. **Strata가 ST9b4와 같은 때 39장 개정으로 받음**(2026-12-18) | MX5 |
+| MXR4 | Strata(37장 viewport) | 미리보기 장면(MXD7)의 자리. **정해짐** — `EditorViewport`(37장 STD189, 장면 렌더 `ShellSceneRendering` STD191·`AddView` STD192). ST9b2가 끝나면 Strata가 알림 | MX5 |
+| MXR5 | Strata(23장 임포트) | 열린 문서를 둔 채 제자리 재임포트하고 문서를 새 값으로 바꾸는 공개 진입점(지금 STD51은 열린 출력을 먼저 닫고 dirty면 Busy, 진입점은 AssetBrowser 안쪽). "+ LODs"(LOD 원본 재임포트)와 "Reimport Content"(Geometry·Skinning And Weights만 다시 읽기)도 포함. **물리 세션이 23장을 개정하고 구현한다**(Strata 답 — 구현 전 스펙 diff를 보여 STD51 충돌을 확인받는다) | MX2 |
 | MXR6 | 렌더 | 쿠킹 `MeshRenderSection::disabled`(MXC15) 섹션을 그리지 않기(정적·스킨 공통 렌더 섹션 — 그림자·hit proxy 포함) | MX5 |
 
 ### 4.4 시험

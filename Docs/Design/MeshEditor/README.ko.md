@@ -1,12 +1,12 @@
 # 메시 편집기(MeshEditor) 설계
 
-기준일: 2026-12-18, 개정 1. 이 문서는 Rocks Strata의 메시 에셋 편집기(`EditorMesh` 모듈)를 정한다. 다루는 편집기는 정적 메시 편집기(Static Mesh Editor)와 스킨 메시 편집기(Skeletal Mesh Editor)다. 스켈레톤·애니메이션 클립 편집기는 `EditorAnimation`(Strata 9장 묶음 F)이 맡고 이 문서 범위 밖이다.
+기준일: 2026-12-18, 개정 2. 이 문서는 Rocks Strata의 메시 에셋 편집기(`EditorMesh` 모듈)를 정한다. 다루는 편집기는 정적 메시 편집기(Static Mesh Editor)와 스킨 메시 편집기(Skeletal Mesh Editor)다. 스켈레톤·애니메이션 클립 편집기는 `EditorAnimation`(Strata 9장 묶음 F)이 맡고 이 문서 범위 밖이다.
 
 기준은 UE 5.8 `ED/StaticMeshEditor`·`ED/SkeletalMeshEditor`(Persona 위)·`ED/ClothPainter`다. 목표는 UE와 같은 수준으로 메시를 살펴보고 고칠 수 있는 편집기다. 축소하지 않고 단계로 나눈다. 천 패널(천 시뮬레이션 CX9d — 요청 CXR4)이 이 문서의 첫 구현 목표다. 맡을 세션이 없어 물리 세션이 쓴다(2026-12-18 사용자).
 
 UE 근거는 UE 5.8 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약어는 [MaterialEditor](../MaterialEditor/README.ko.md)와 같다(`ED/` = `Engine/Source/Editor/`).
 
-상태: **설계(개정 1)**. 결정은 모두 권장안이다. 다음은 MX1이다(4장).
+상태: **설계(개정 2)**. 결정은 모두 권장안이다. 다음은 MX1이다(4장).
 
 ## 장
 
@@ -37,4 +37,5 @@ UE 근거는 UE 5.8 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약어
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 2 | 2026-12-18 | Strata 답 반영: MXR1·MXR5는 물리 세션이 Strata 29장·23장을 개정해 구현(스펙 diff는 Strata 확인), MXR4는 `EditorViewport`로 정해짐(37장 STD189·STD191·STD192 — MXD7·MXD12 글 고침), MXR3은 ST9b4 때 39장 개정 |
 | 1 | 2026-12-18 | 첫 초안. 사용자 지시("EditorMesh 스펙 써" — 천 CX9d의 선행). UE 5.8 정적·스킨 메시 편집기·ClothPainter 구성, 결정 MXD1–MXD12·MXC1–MXC15, 단계 MX1–MX9, 요청 MXR1–MXR6. 리뷰 반영: UE 글(Transaction·툴바 토글·섹션 메뉴 묶음·흐림 조건)·칠하기 기본값(Ignore Back-Facing 거짓 등)·Gradient 거리 제곱 비·마스크 켜기 배타, 고정밀 가중치·가중치 0 칸, 섹션 `disabled` 저장 자리(MXC15 — 렌더 MXR6), 제자리 재임포트(MXR5), MX5 선행(SP-AS5·SP-AS6), Clothing 탭 떠 있는 창, UE와 다른 점 3.2절 4–8 |
