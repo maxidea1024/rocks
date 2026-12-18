@@ -12,7 +12,8 @@
 namespace rocks::render {
 
 // id index 상한이다(22.2절 개정 23). 할당기는 이 수만큼만 index를 만들고(넘으면 CapacityExceeded),
-// 렌더러는 넘는 index의 명령을 계약 위반으로 무시한다(장면·메시 표가 잘못된 index로 커지지 않는다).
+// 렌더러는 넘는 index의 명령을 계약 위반으로 무시한다(장면·메시 테이블이 잘못된 index로 커지지
+// 않는다).
 inline constexpr uint32 RenderIdIndexLimit = 1u << 24;
 
 // 장면 id다(계획 11.4절 id domain — SessionId·WorldEpoch와 세션 안 장면 번호). 렌더러는 장면
@@ -36,7 +37,7 @@ struct RenderInstanceId {
     bool operator==(const RenderInstanceId&) const noexcept = default;
 };
 
-// 렌더 메시 id다(렌더러의 메시 표 — 장면들이 같이 쓴다).
+// 렌더 메시 id다(렌더러의 메시 테이블 — 장면들이 같이 쓴다).
 struct RenderMeshId {
     SlotHandle slot;
 
@@ -92,7 +93,19 @@ struct RenderLocalFogVolumeId {
     bool operator==(const RenderLocalFogVolumeId&) const noexcept = default;
 };
 
-// 렌더 머티리얼 id다(렌더러의 머티리얼 표 — 장면들이 같이 쓴다, 23.4절).
+// 장면 지형 component id다(slot + generation — Docs/Design/Renderer 45.2.2절 TNR1, 광원과 같은
+// 규칙).
+struct RenderTerrainId {
+    SlotHandle slot;
+
+    bool IsNull() const noexcept {
+        return slot.IsNull();
+    }
+
+    bool operator==(const RenderTerrainId&) const noexcept = default;
+};
+
+// 렌더 머티리얼 id다(렌더러의 머티리얼 테이블 — 장면들이 같이 쓴다, 23.4절).
 struct RenderMaterialId {
     SlotHandle slot;
 
@@ -103,7 +116,7 @@ struct RenderMaterialId {
     bool operator==(const RenderMaterialId&) const noexcept = default;
 };
 
-// subsurface profile id다(렌더러의 profile 표 — 머티리얼처럼 장면들이 같이 쓴다, 32.6.5절).
+// subsurface profile id다(렌더러의 profile 테이블 — 머티리얼처럼 장면들이 같이 쓴다, 32.6.5절).
 struct RenderSubsurfaceProfileId {
     SlotHandle slot;
 

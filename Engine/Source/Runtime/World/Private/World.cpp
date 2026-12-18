@@ -170,7 +170,7 @@ World::World(Allocator& allocator, TypeRegistry& types, const WorldDesc& desc) n
     // 이름은 진단용이다. 복사에 실패하면 빈 이름으로 둔다.
     auto named = name_.TryAssign(desc.name);
     (void)named;
-    // 맡은 기본값(3.2절 표)과 시계 범위를 만든 때부터 맞춘다(WorldSettings 3.4.5절).
+    // 맡은 기본값(3.2절 테이블)과 시계 범위를 만든 때부터 맞춘다(WorldSettings 3.4.5절).
     ApplyFrameTimeRange();
 }
 
@@ -266,6 +266,20 @@ Result<void> World::SetRenderVisualizerScene(RenderVisualizerScene* scene) noexc
     return Result<void>::Success();
 }
 
+Result<void> World::SetRenderTerrainScene(RenderTerrainScene* scene) noexcept {
+    // 광원 접점과 같은 규칙이다(Renderer 45.2.1절 TNR1).
+    if (state_ != WorldState::Initialized && state_ != WorldState::TearingDown) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (scene != nullptr && renderTerrainScene_ != nullptr && renderTerrainScene_ != scene) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    renderTerrainScene_ = scene;
+    return Result<void>::Success();
+}
+
 Result<void> World::BuildWorldCollisionProfiles() noexcept {
     if (settings_ == nullptr) {
         collisionProfiles_ = CollisionProfileTable(allocator_);
@@ -285,7 +299,7 @@ Result<void> World::BuildWorldCollisionProfiles() noexcept {
     }
 
     collisionProfiles_ = Move(built.Value());
-    // 물리 표면 이름 표도 검사한다(PhysicsModule 7.1.32절 PH7b3 — 틀린 칸은 조용히 쓰지 않고
+    // 물리 표면 이름 테이블도 검사한다(PhysicsModule 7.1.32절 PH7b3 — 틀린 칸은 조용히 쓰지 않고
     // 알린다, 같은 번호면 이름 조회는 첫 칸).
     usize badSurface = 0;
     const auto& collision = *static_cast<const CollisionSettings*>(registered);
@@ -299,7 +313,7 @@ Result<void> World::BuildWorldCollisionProfiles() noexcept {
                      entry.name.View(), DiagCollisionProfileEntryDropped);
     }
 
-    // 의미 오류로 빠진 항목은 UE처럼 경고로 남긴다(표 생성은 실패하지 않는다).
+    // 의미 오류로 빠진 항목은 UE처럼 경고로 남긴다(테이블 생성은 실패하지 않는다).
     if (!collisionProfiles_.Diagnostics().IsEmpty()) {
         LogContextScope context("World", Name());
         for (const CollisionProfileDiagnostic& diagnostic : collisionProfiles_.Diagnostics()) {
@@ -412,7 +426,8 @@ Result<void> World::Initialize() noexcept {
         }
     }
 
-    // 충돌 profile 표다(CollisionData 9절 CD2). 설정 struct가 등록되지 않은 문맥은 빈 표로 둔다.
+    // 충돌 profile 테이블이다(CollisionData 9절 CD2). 설정 struct가 등록되지 않은 문맥은 빈
+    // 테이블로 둔다.
     if (auto built = BuildWorldCollisionProfiles(); !built) {
         ReleaseCVarScope();
         return built;
@@ -495,6 +510,7 @@ Result<void> World::Initialize() noexcept {
         navigationSystem_ = nullptr;
         bodyMaterialResolver_ = nullptr;
         renderLightScene_ = nullptr;
+        renderTerrainScene_ = nullptr;
         outerOpen_ = false;
         state_ = WorldState::Created;
         return initialized;
@@ -864,6 +880,7 @@ Result<void> World::Shutdown(EndPlayReason reason) noexcept {
         navigationSystem_ = nullptr;
         bodyMaterialResolver_ = nullptr;
         renderLightScene_ = nullptr;
+        renderTerrainScene_ = nullptr;
         outerOpen_ = false;
 
         // 모든 Actor가 정리됐으므로 영구 Level을 포함한 모든 Level 루트를 반환한다.

@@ -173,9 +173,15 @@ TEST(InterfaceImplementation_Rejections) {
         CHECK(reject(missing) == ErrorCode::NotFound);
         const InterfaceImplSchema notInterface[] = {{PlainId, usable, {}, 0}};
         CHECK(reject(notInterface) == ErrorCode::TypeMismatch);
-        const InterfaceImplSchema scripted[] = {
-            {UsableId, usable, {}, static_cast<uint32>(InterfaceImplFlags::ScriptImplemented)}};
+        // Sparks 구현 항목은 offset 0이고 외부 호출(invoke·overrides)이 있어야 한다(ScriptRuntime
+        // 45장 e-D2 — User ops에는 없다). 모르는 flag bit도 거부한다.
+        constexpr uint32 Scripted = static_cast<uint32>(InterfaceImplFlags::ScriptImplemented);
+        const InterfaceImplSchema scripted[] = {{UsableId, usable, {}, Scripted}};
         CHECK(reject(scripted) == ErrorCode::InvalidArgument);
+        const InterfaceImplSchema scriptedAtZero[] = {{UsableId, 0, {}, Scripted}};
+        CHECK(reject(scriptedAtZero) == ErrorCode::InvalidArgument);
+        const InterfaceImplSchema unknownFlag[] = {{UsableId, usable, {}, 1u << 1}};
+        CHECK(reject(unknownFlag) == ErrorCode::InvalidArgument);
         const InterfaceImplSchema twice[] = {{UsableId, usable, {}, 0}, {UsableId, usable, {}, 0}};
         CHECK(reject(twice) == ErrorCode::InvalidArgument);
         const int32 size = static_cast<int32>(sizeof(User));

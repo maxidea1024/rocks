@@ -50,11 +50,23 @@ Result<InterfaceBlockLayout> ValidateInterfaceList(const TypeSchema& schema,
     // offset은 Object 하위 객체 기준이라 음수일 수 있다. 등록 때는 저장소 안 Object 위치
     // (TypeLease::ObjectOffset)를 아직 모르므로 크기로만 느슨하게 막고, 첫 객체 생성이 저장소 기준
     // 범위를 확인한다(TypeLease::RecordObjectOffset).
+    //
+    // ScriptImplemented 항목(Sparks 클래스 구현 — ScriptRuntime 45장 e-D2)은 C++ 하위 객체가 없어
+    // offset이 0이고, interface 호출이 host로 가야 하므로 외부 instance의 invoke·overrides가 있어야
+    // 한다.
     const int64 size = static_cast<int64>(ops.size);
+    constexpr uint32 KnownFlags = static_cast<uint32>(InterfaceImplFlags::ScriptImplemented);
+    const bool scriptCallable =
+        ops.externalInstance.invoke != nullptr && ops.externalInstance.overrides != nullptr;
     for (usize index = 0; index < layout.count; ++index) {
         const InterfaceImplSchema& entry = schema.interfaces[index];
-        if (entry.interfaceType == TypeId{} || entry.flags != 0 || entry.thisOffset <= -size ||
-            entry.thisOffset >= size) {
+        if (entry.interfaceType == TypeId{} || (entry.flags & ~KnownFlags) != 0 ||
+            entry.thisOffset <= -size || entry.thisOffset >= size) {
+            return Result<InterfaceBlockLayout>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        const bool scripted = (entry.flags & KnownFlags) != 0;
+        if (scripted && (entry.thisOffset != 0 || !scriptCallable)) {
             return Result<InterfaceBlockLayout>::Failure(ErrorCode::InvalidArgument);
         }
 
