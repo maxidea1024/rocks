@@ -133,4 +133,22 @@ void ViewModelDeferredBindings::Reset() noexcept {
     hasTick = false;
 }
 
+WidgetFieldBindings::Setter
+ViewModelDeferredBindings::NotifySetter(const SharedPtr<ViewModelBindingGuard>& guard,
+                                        const SharedPtr<ViewModelDeferredBindings>& state,
+                                        ViewModelExecution execution, usize key) noexcept {
+    if (execution == ViewModelExecution::Delayed) {
+        return WidgetFieldBindings::Setter::CreateLambda(
+            [state, key](ObjectRegistry&, ObjectHandle, const FieldValue&) noexcept {
+                state->Queue(key);
+                return Result<void>::Success();
+            });
+    }
+
+    return WidgetFieldBindings::Setter::CreateLambda(
+        [guard](ObjectRegistry& objects, ObjectHandle target, const FieldValue& value) noexcept {
+            return guard->Run(objects, target, value);
+        });
+}
+
 } // namespace rocks::ui

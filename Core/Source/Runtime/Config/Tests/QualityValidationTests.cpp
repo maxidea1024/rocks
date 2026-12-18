@@ -3,7 +3,7 @@
 #include <Config/QualityValidation.h>
 
 // 설정 CF4 품질 조합 검증 시험이다(Docs/Design/ConfigSystem.ko.md 6.1절,
-// Docs/Design/CVarSystem.ko.md 11절): 등급 요구가 거짓이면 정의된 바로 아래 등급으로
+// Docs/Design/CVarSystem/README.ko.md 11절): 등급 요구가 거짓이면 정의된 바로 아래 등급으로
 // 낮춘다(정의되지 않은 등급은 건너뛴다), 가장 낮은 등급도 맞지 않으면 그대로 두고 unmet, 예산은
 // 우선순위가 낮은 묶음부터(같으면 이름 순서) 비용을 줄이는 한 칸씩 낮춘다, 맞출 수 없는 예산은
 // 사유로 남는다, 기기 특성이 없거나 규칙이 없는 묶음은 요청 등급 그대로, 잘못된 요청은 거부,

@@ -360,23 +360,25 @@ TEST(GraphView_VisualRegistryPinKeyAndWireTypeColors) {
     const LinearColor green{0.0f, 1.0f, 0.0f, 1.0f};
     REQUIRE(visuals.SetPinColor(env.domain, env.typeAdd, env.pinB, red));
     CHECK(SameColor(
-        visuals.PinColor(env.domain, env.typeAdd, env.pinB, PinKind::Data, TestFloatType), red));
+        visuals.PinColor(env.domain, env.typeAdd, env.pinB, PinKind::Data, TestFloatType, false),
+        red));
     // 다른 열쇠·다른 종류는 타입 규칙이다.
-    CHECK(
-        SameColor(visuals.PinColor(env.domain, env.typeAdd, env.pinA, PinKind::Data, TestFloatType),
-                  FloatColor));
     CHECK(SameColor(
-        visuals.PinColor(env.domain, env.typeSequence, env.pinB, PinKind::Data, TestVectorType),
-        VectorColor));
+        visuals.PinColor(env.domain, env.typeAdd, env.pinA, PinKind::Data, TestFloatType, false),
+        FloatColor));
+    CHECK(SameColor(visuals.PinColor(env.domain, env.typeSequence, env.pinB, PinKind::Data,
+                                     TestVectorType, false),
+                    VectorColor));
     // 흐름 핀도 핀별 색이 있으면 그 색이다.
     REQUIRE(visuals.SetPinColor(env.domain, env.typeSequence, env.pinA, green));
-    CHECK(SameColor(
-        visuals.PinColor(env.domain, env.typeSequence, env.pinA, PinKind::Flow, TestFlowType),
-        green));
+    CHECK(SameColor(visuals.PinColor(env.domain, env.typeSequence, env.pinA, PinKind::Flow,
+                                     TestFlowType, false),
+                    green));
     // 다시 주면 바뀐다.
     REQUIRE(visuals.SetPinColor(env.domain, env.typeAdd, env.pinB, green));
     CHECK(SameColor(
-        visuals.PinColor(env.domain, env.typeAdd, env.pinB, PinKind::Data, TestFloatType), green));
+        visuals.PinColor(env.domain, env.typeAdd, env.pinB, PinKind::Data, TestFloatType, false),
+        green));
 
     // 거부: 미등록 도메인, 빈 종류·열쇠.
     const Name other = env.Intern("Other");
@@ -387,8 +389,9 @@ TEST(GraphView_VisualRegistryPinKeyAndWireTypeColors) {
     auto blankKey = visuals.SetPinColor(env.domain, env.typeAdd, Name(), red);
     CHECK(!blankKey && blankKey.Error() == ErrorCode::InvalidArgument);
     // 미등록 도메인의 핀별 조회는 공통 기본이다.
-    CHECK(SameColor(visuals.PinColor(other, env.typeAdd, env.pinB, PinKind::Data, TestFloatType),
-                    editor::GraphDefaultPinColor));
+    CHECK(SameColor(
+        visuals.PinColor(other, env.typeAdd, env.pinB, PinKind::Data, TestFloatType, false),
+        editor::GraphDefaultPinColor));
 
     // 노드 내용 builder: Add의 B 핀은 핀별 색, A 핀은 타입 색이다.
     ContentBench content(env, sample.document, &sample.layout, visuals);
@@ -408,8 +411,10 @@ TEST(GraphView_VisualRegistryPinKeyAndWireTypeColors) {
     fixed.wireColor = white;
     fixed.wireTypeColors = wireColors;
     REQUIRE(visuals.RegisterDomain(fixed));
-    CHECK(SameColor(visuals.WireColor(other, PinKind::Data, TestVectorType), purple));
-    CHECK(SameColor(visuals.WireColor(other, PinKind::Data, TestFloatType), white));
+    CHECK(SameColor(visuals.WireColor(other, PinKind::Data, TestVectorType, UnresolvedPinType),
+                    purple));
+    CHECK(SameColor(visuals.WireColor(other, PinKind::Data, TestFloatType, UnresolvedPinType),
+                    white));
 
     // OutputPin 방식은 타입 색 테이블을 보지 않는다(출력 핀 색).
     const Name third = env.Intern("Third");
@@ -418,7 +423,8 @@ TEST(GraphView_VisualRegistryPinKeyAndWireTypeColors) {
     outputPin.pinTypeColors = Span<const LinearColor>(bench.colors);
     outputPin.wireTypeColors = wireColors;
     REQUIRE(visuals.RegisterDomain(outputPin));
-    CHECK(SameColor(visuals.WireColor(third, PinKind::Data, TestVectorType), VectorColor));
+    CHECK(SameColor(visuals.WireColor(third, PinKind::Data, TestVectorType, UnresolvedPinType),
+                    VectorColor));
 
     // 같은 타입 두 번은 InvalidArgument이고 등록하지 않는다.
     const editor::GraphPinTypeColor twice[] = {{TestFloatType, white}, {TestFloatType, purple}};
@@ -429,6 +435,153 @@ TEST(GraphView_VisualRegistryPinKeyAndWireTypeColors) {
     auto duplicated = visuals.RegisterDomain(clash);
     CHECK(!duplicated && duplicated.Error() == ErrorCode::InvalidArgument);
     CHECK(visuals.DomainCount() == 3);
+}
+
+// 연결 상태별 핀 색(개정 38 — UE Substrate 핀): 현재 상태 색이 Always보다 앞서고, (종류, 핀 타입)
+// 색은 열쇠 색 뒤·연결 안 된 타입 색 앞이며, 연결 안 된 타입 색은 연결된 핀에 쓰이지 않는다.
+// Fixed 연결선은 출력 타입 → 입력 타입 → 고정 색, OutputPin 방식은 입력 타입을 보지 않는다.
+// 노드 내용 builder가 연결 상태를 넘긴다.
+TEST(GraphView_VisualRegistryPinColorStates) {
+    TestEnv env;
+    REQUIRE(env.ready);
+    Sample sample(env);
+    REQUIRE(sample.ok);
+
+    const LinearColor white{1.0f, 1.0f, 1.0f, 1.0f};
+    const LinearColor purple{0.64f, 0.06f, 0.96f, 1.0f};
+    const LinearColor blue{0.0f, 0.5f, 1.0f, 1.0f};
+    const LinearColor green{0.0f, 1.0f, 0.0f, 1.0f};
+    const LinearColor yellow{1.0f, 1.0f, 0.0f, 1.0f};
+    const editor::GraphPinTypeColor unconnected[] = {{TestVectorType, purple}};
+    const editor::GraphPinTypeColor wireColors[] = {{TestVectorType, purple}};
+    LinearColor colors[2] = {FloatColor, VectorColor};
+    GraphVisualRegistry visuals(env.allocator);
+    GraphDomainVisuals domain;
+    domain.domain = env.domain;
+    domain.pinTypeColors = Span<const LinearColor>(colors);
+    domain.wireColorMode = editor::GraphWireColorMode::Fixed;
+    domain.wireColor = white;
+    domain.wireTypeColors = wireColors;
+    domain.unconnectedPinTypeColors = unconnected;
+    REQUIRE(visuals.RegisterDomain(domain));
+
+    // 연결 안 된 타입 색: 연결 안 된 데이터 핀만이다(연결된 핀·다른 타입·흐름 핀은 타입 규칙).
+    CHECK(SameColor(
+        visuals.PinColor(env.domain, env.typeAdd, env.pinA, PinKind::Data, TestVectorType, false),
+        purple));
+    CHECK(SameColor(
+        visuals.PinColor(env.domain, env.typeAdd, env.pinA, PinKind::Data, TestVectorType, true),
+        VectorColor));
+    CHECK(SameColor(
+        visuals.PinColor(env.domain, env.typeAdd, env.pinA, PinKind::Data, TestFloatType, false),
+        FloatColor));
+    CHECK(SameColor(
+        visuals.PinColor(env.domain, env.typeAdd, env.pinA, PinKind::Flow, TestVectorType, false),
+        editor::GraphFlowPinColor));
+
+    // (종류, 핀 타입) 색은 연결 상태와 상관없이 연결 안 된 타입 색보다 앞선다(다른 종류는 그대로).
+    REQUIRE(visuals.SetNodePinTypeColor(env.domain, env.typeSequence, TestVectorType, yellow));
+    CHECK(SameColor(visuals.PinColor(env.domain, env.typeSequence, env.pinB, PinKind::Data,
+                                     TestVectorType, false),
+                    yellow));
+    CHECK(SameColor(visuals.PinColor(env.domain, env.typeSequence, env.pinB, PinKind::Data,
+                                     TestVectorType, true),
+                    yellow));
+    CHECK(SameColor(
+        visuals.PinColor(env.domain, env.typeAdd, env.pinB, PinKind::Data, TestVectorType, false),
+        purple));
+
+    // 열쇠 색: Connected는 연결됐을 때만, Unconnected는 안 됐을 때만, Always는 둘 다이고 현재
+    // 상태 색이 Always보다 앞선다. 열쇠 색은 (종류, 핀 타입) 색보다 앞선다.
+    REQUIRE(visuals.SetPinColor(env.domain, env.typeSequence, env.pinB, blue,
+                                editor::GraphPinColorState::Connected));
+    CHECK(SameColor(visuals.PinColor(env.domain, env.typeSequence, env.pinB, PinKind::Data,
+                                     TestVectorType, true),
+                    blue));
+    CHECK(SameColor(visuals.PinColor(env.domain, env.typeSequence, env.pinB, PinKind::Data,
+                                     TestVectorType, false),
+                    yellow));
+    REQUIRE(visuals.SetPinColor(env.domain, env.typeSequence, env.pinB, green));
+    CHECK(SameColor(visuals.PinColor(env.domain, env.typeSequence, env.pinB, PinKind::Data,
+                                     TestVectorType, true),
+                    blue));
+    CHECK(SameColor(visuals.PinColor(env.domain, env.typeSequence, env.pinB, PinKind::Data,
+                                     TestVectorType, false),
+                    green));
+    REQUIRE(visuals.SetPinColor(env.domain, env.typeAdd, env.pinB, yellow,
+                                editor::GraphPinColorState::Unconnected));
+    CHECK(SameColor(
+        visuals.PinColor(env.domain, env.typeAdd, env.pinB, PinKind::Data, TestVectorType, false),
+        yellow));
+    CHECK(SameColor(
+        visuals.PinColor(env.domain, env.typeAdd, env.pinB, PinKind::Data, TestVectorType, true),
+        VectorColor));
+
+    // SetNodePinTypeColor 거부: 미등록 도메인 NotFound, 빈 종류 InvalidArgument.
+    const Name other = env.Intern("Other");
+    auto unknown = visuals.SetNodePinTypeColor(other, env.typeAdd, TestVectorType, yellow);
+    CHECK(!unknown && unknown.Error() == ErrorCode::NotFound);
+    auto blank = visuals.SetNodePinTypeColor(env.domain, Name(), TestVectorType, yellow);
+    CHECK(!blank && blank.Error() == ErrorCode::InvalidArgument);
+
+    // Fixed 연결선: 출력 타입이 앞서고, 없으면 입력 타입, 둘 다 없으면 고정 색이다.
+    CHECK(SameColor(visuals.WireColor(env.domain, PinKind::Data, TestFloatType, TestVectorType),
+                    purple));
+    CHECK(SameColor(visuals.WireColor(env.domain, PinKind::Data, TestVectorType, TestFloatType),
+                    purple));
+    CHECK(SameColor(visuals.WireColor(env.domain, PinKind::Data, TestFloatType, TestFloatType),
+                    white));
+    CHECK(SameColor(visuals.WireColor(env.domain, PinKind::Data, TestFloatType, UnresolvedPinType),
+                    white));
+
+    // OutputPin 방식은 입력 타입을 보지 않는다(출력 핀 색).
+    GraphDomainVisuals outputPin;
+    outputPin.domain = other;
+    outputPin.pinTypeColors = Span<const LinearColor>(colors);
+    outputPin.wireTypeColors = wireColors;
+    REQUIRE(visuals.RegisterDomain(outputPin));
+    CHECK(SameColor(visuals.WireColor(other, PinKind::Data, TestFloatType, TestVectorType),
+                    FloatColor));
+
+    // 연결 안 된 타입 색에 같은 타입 두 번은 InvalidArgument이고 등록하지 않는다.
+    const editor::GraphPinTypeColor twice[] = {{TestFloatType, white}, {TestFloatType, purple}};
+    GraphDomainVisuals clash;
+    clash.domain = env.Intern("Clash");
+    clash.unconnectedPinTypeColors = twice;
+    auto duplicated = visuals.RegisterDomain(clash);
+    CHECK(!duplicated && duplicated.Error() == ErrorCode::InvalidArgument);
+    // UnresolvedPinType은 "타입 모름·입력 없음" 표시 값이라 두 테이블 모두 InvalidArgument다(개정
+    // 39 — 끌기 미리보기 선이 그 색이 되지 않게).
+    const editor::GraphPinTypeColor unresolved[] = {{nodegraph::UnresolvedPinType, purple}};
+    GraphDomainVisuals unresolvedWire;
+    unresolvedWire.domain = env.Intern("UnresolvedWire");
+    unresolvedWire.wireTypeColors = unresolved;
+    auto rejectedWire = visuals.RegisterDomain(unresolvedWire);
+    CHECK(!rejectedWire && rejectedWire.Error() == ErrorCode::InvalidArgument);
+    GraphDomainVisuals unresolvedPin;
+    unresolvedPin.domain = env.Intern("UnresolvedPin");
+    unresolvedPin.unconnectedPinTypeColors = unresolved;
+    auto rejectedPin = visuals.RegisterDomain(unresolvedPin);
+    CHECK(!rejectedPin && rejectedPin.Error() == ErrorCode::InvalidArgument);
+    CHECK(visuals.DomainCount() == 2);
+
+    // 노드 내용 builder: 같은 종류(Add)의 같은 열쇠 A가 연결된 노드(SampleAdd)에서는 Connected
+    // 색, 연결 안 된 노드(SampleDefaults — B만 연결)에서는 Unconnected 색이다.
+    REQUIRE(visuals.SetPinColor(env.domain, env.typeAdd, env.pinA, blue,
+                                editor::GraphPinColorState::Connected));
+    REQUIRE(visuals.SetPinColor(env.domain, env.typeAdd, env.pinA, green,
+                                editor::GraphPinColorState::Unconnected));
+    ContentBench content(env, sample.document, &sample.layout, visuals);
+    GraphNodeContent add(env.allocator);
+    REQUIRE(content.Build(SampleMain, SampleAdd, GraphPinVisibility::All, add));
+    REQUIRE(!add.inputs.IsEmpty());
+    REQUIRE(add.inputs[0].key == env.pinA && add.inputs[0].connected);
+    CHECK(SameColor(add.inputs[0].color, blue));
+    GraphNodeContent defaults(env.allocator);
+    REQUIRE(content.Build(SampleMain, SampleDefaults, GraphPinVisibility::All, defaults));
+    REQUIRE(!defaults.inputs.IsEmpty());
+    REQUIRE(defaults.inputs[0].key == env.pinA && !defaults.inputs[0].connected);
+    CHECK(SameColor(defaults.inputs[0].color, green));
 }
 
 // 보일 핀: Add는 연결된 A·B, 끝에 빨간 고아 Gone, 연결된 출력 Result다. 비활성 Toggle, 흐름

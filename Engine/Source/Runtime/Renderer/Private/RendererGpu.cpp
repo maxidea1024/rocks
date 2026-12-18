@@ -4,6 +4,7 @@
 #include "RendererSimpleElements.h"
 
 #include <Base/InitializerList.h>
+#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Graphics/ConstantBuffer.h>
@@ -160,8 +161,9 @@ graphics::RasterState RasterFor(graphics::CullMode cull) noexcept {
     return raster;
 }
 
-// pass 실행 때 그리기 하나다. 메시 값은 그래프 arena에 복사한다(실행은 기록 뒤 — 메시 표가 그 사이
-// 다른 장면 적용으로 바뀌어도 된다). 머티리얼 pass는 material이 있고 정점 stream이 여럿일 수 있다.
+// pass 실행 때 그리기 하나다. 메시 값은 그래프 arena에 복사한다(실행은 기록 뒤 — 메시 테이블이 그
+// 사이 다른 장면 적용으로 바뀌어도 된다). 머티리얼 pass는 material이 있고 정점 stream이 여럿일 수
+// 있다.
 struct DrawBatch {
     graphics::PipelineHandle pipeline;
     GraphBuffer streams[graphics::MaxVertexStreams];
@@ -191,7 +193,7 @@ struct DrawBatch {
     uint32 stencilReference = 0;
     // base pass 묶음의 인스턴스가 contact shadow를 드리운다(34.2절 RS10e1 — 그리기 flag).
     bool castContactShadow = false;
-    // skinned 그리기의 skin 레코드 머리 원소 번호다(38.5a절 RS12a — 정적은 0).
+    // skinned 그리기의 skin 레코드 헤더 원소 번호다(38.5a절 RS12a — 정적은 0).
     uint32 skinRecord = 0;
     // 머티리얼 없는 그리기의 상수 자리·자원 지도다(38.5a절 RS12a — skinned 위치 전용 셰이더는
     // skin 자료 때문에 정적 셰이더와 자리가 다르다). 없으면 pass 값이다.
@@ -274,7 +276,7 @@ bool IsRenderClothSection(const RenderMesh& mesh, uint32 section) noexcept {
 }
 
 // 천 결과 buffer의 0 대체(천 변형 pass가 없는 프레임 — 그래프는 쓰지 않은 buffer 읽기를
-// 거부한다)다. 천 결과가 없는 섹션(머리 w = -1)도 VS가 quad 0–2를 읽고 0을 곱하므로 정점 하나의
+// 거부한다)다. 천 결과가 없는 섹션(헤더 w = -1)도 VS가 quad 0–2를 읽고 0을 곱하므로 정점 하나의
 // 현재 quad만큼 둔다(범위 밖 읽기 없음 — robust access가 없는 GLES·Vulkan).
 Result<GraphBufferView> UploadZeroClothVertices(RenderGraph& graph) noexcept {
     const uint32 zeros[ClothVertexCurrentQuads * ClothVertexQuadUints] = {};
@@ -1445,6 +1447,19 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
 
     scene.latestVolumetricCloudShadow.Clear();
     // sky light capture 결과(30.2절 RS7a2)와 시간 분할 cube(43.5e절 BW4)다.
+    // 반사 capture face 장면 색 export(44.5f절 VC6c2 — 시험 readback)다.
+    if (!scene.latestReflectionCaptureFaces.IsNull()) {
+        if (auto pushed = retired.TryPushBack(scene.latestReflectionCaptureFaces); !pushed) {
+            Log::Error(LogRenderer,
+                       "Reflection capture face handle {Index} could not be handed back for "
+                       "retire: {Error}",
+                       scene.latestReflectionCaptureFaces.slot.index,
+                       ErrorCodeName(pushed.Error()));
+        }
+
+        scene.latestReflectionCaptureFaces = RenderHandle{};
+    }
+
     const RenderHandle skyHandles[] = {scene.skyCube, scene.skyIrradiance, scene.skyCaptureCube,
                                        scene.skyWorkCube};
     for (const RenderHandle handle : skyHandles) {
@@ -1530,6 +1545,8 @@ RendererGpu::LatestReflectionCaptures(RenderSceneId scene) const noexcept {
         out.cubeArray = buffers->reflectionArray;
         out.cubes = buffers->reflectionArrayCubes;
         out.size = buffers->reflectionArraySize;
+        out.faces = buffers->latestReflectionCaptureFaces;
+        out.facesSlot = buffers->latestReflectionCaptureFacesSlot;
     }
 
     return out;
@@ -1719,7 +1736,8 @@ Result<void> RendererGpu::AddReflectionCaptureFace(RenderGraph& graph, PipelineC
                                                    const RenderViewResult& view,
                                                    GraphTexture sceneColor, GraphTexture sceneDepth,
                                                    ReflectionArrayFrame& array,
-                                                   GraphTexture& scratch) noexcept {
+                                                   GraphTexture& scratch, SceneBuffers& buffers,
+                                                   Array<RenderHandle>& retired) noexcept {
     const ReflectionCaptureFrame& frame = renderer_->ReflectionCaptures();
     if (sceneColor.IsNull()) {
         if (!captureWithoutMaterialsReported_) {
@@ -1773,9 +1791,31 @@ Result<void> RendererGpu::AddReflectionCaptureFace(RenderGraph& graph, PipelineC
     }
 
     array.written = true;
-    return AddReflectionCaptureFilterPasses(graph, cache, *shaders_, skyLight_, bindings, scratch,
-                                            frame.resolution, array.array,
-                                            frame.jobs[view.captureJob].slot);
+    if (auto filtered = AddReflectionCaptureFilterPasses(
+            graph, cache, *shaders_, skyLight_, bindings, scratch, frame.resolution, array.array,
+            frame.jobs[view.captureJob].slot);
+        !filtered) {
+        return filtered;
+    }
+
+    // face 장면 색 cube(mip 0은 필터 전 face 값 — 축소는 mip 1부터 쓴다)를 시험 readback으로
+    // export한다(44.5f절 VC6c2). 같은 프레임 앞 job의 export는 retired로 넘긴다.
+    if (auto reserved = retired.TryReserve(retired.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    auto exported = graph.ExportTexture(scratch);
+    if (!exported) {
+        return Result<void>::Failure(exported.Error());
+    }
+
+    if (!buffers.latestReflectionCaptureFaces.IsNull()) {
+        (void)retired.TryPushBack(buffers.latestReflectionCaptureFaces);
+    }
+
+    buffers.latestReflectionCaptureFaces = exported.Value();
+    buffers.latestReflectionCaptureFacesSlot = frame.jobs[view.captureJob].slot;
+    return Result<void>::Success();
 }
 
 Result<void> RendererGpu::AddSkyLightCaptureFace(
@@ -2792,7 +2832,7 @@ uint32 RendererGpu::SkinRecordOf(uint32 row, const RenderMesh* mesh,
     }
 
     // 천 섹션은 천 묶음만 쓴다: 천 레코드를 못 만든 프레임·묶음이 없는 섹션은 그리지 않는다(행
-    // 레코드의 w는 천 머리가 아니다). morph 자료가 준비되지 않아 지운 행 레코드와는 무관하다(천
+    // 레코드의 w는 천 헤더가 아니다). morph 자료가 준비되지 않아 지운 행 레코드와는 무관하다(천
     // 섹션은 morph를 쓰지 않는다 — UE도 천 섹션을 그린다). records는 (행, section) 오름차순이다.
     uint32 record = NoSkinRecord;
     if (frameClothReady_) {
@@ -3656,7 +3696,7 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
     }
 
     // PreintegratedGF(Deferred EnvBRDF — 16 KB 이하, 그래프 pool 텍스처)다. 형식은 장치 능력으로
-    // 고르므로(30.2절) 처음 준비할 때 표를 만든다.
+    // 고르므로(30.2절) 처음 준비할 때 테이블을 만든다.
     if (preintegratedGf_.IsEmpty()) {
         const graphics::PixelFormat format =
             PreintegratedGfFormat(device.GetPixelFormatCaps(graphics::PixelFormat::RG16Unorm));
@@ -3693,7 +3733,8 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
     }
 
     out.preintegratedGf = gf.Value();
-    // 광원 profile atlas(32.14.6절 RS9e3 — slice 0 rect light LTC 표(32.14절 RS9e2b), 1부터 IES)다.
+    // 광원 profile atlas(32.14.6절 RS9e3 — slice 0 rect light LTC 테이블(32.14절 RS9e2b), 1부터
+    // IES)다.
     if (auto prepared = PrepareLightProfileAtlas(handles, graph, cache, buffers, retired,
                                                  out.lightProfileAtlas);
         !prepared) {
@@ -4148,7 +4189,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             buffers.latestGtaoHistory.Size() + buffers.latestSsrHistory.Size() +
             buffers.latestSubsurfaceHistory.Size() + 2 * buffers.latestVolumetricFog.Size() +
             buffers.latestLightShaft.Size() + 2 * buffers.latestVolumetricCloud.Size() +
-            2 * buffers.latestVolumetricCloudShadow.Size());
+            2 * buffers.latestVolumetricCloudShadow.Size() + 1);
         !reserved) {
         return reserved;
     }
@@ -4362,6 +4403,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     }
 
     buffers.latestVolumetricCloudShadow.Clear();
+    // 직전 반사 capture face 장면 색 export(44.5f절 VC6c2 — 시험 readback)를 놓는다(위에서 자리를
+    // 확보했다).
+    if (!buffers.latestReflectionCaptureFaces.IsNull()) {
+        (void)retired.TryPushBack(buffers.latestReflectionCaptureFaces);
+        buffers.latestReflectionCaptureFaces = RenderHandle{};
+    }
+
     // 장면 자원: GPU Scene(import, RGBA32Float typed SRV)과 InstanceIndices(그래프 버퍼, R32Uint
     // typed SRV). 모든 pass가 같은 값을 읽는다.
     auto instanceData = graph.ImportBuffer(buffers.instanceData, "GpuSceneInstanceData");
@@ -4422,7 +4470,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    // skin 레코드(38.5a절 RS12a — skinned 행마다 머리 + 현재·이전 본, RGBA32Float typed)다. 원소가
+    // skin 레코드(38.5a절 RS12a — skinned 행마다 헤더 + 현재·이전 본, RGBA32Float typed)다. 원소가
     // 장치 typed buffer 상한을 넘으면 skinned를 그리지 않는다(Error 한 번 — 조용히 빼지 않는다,
     // RenderBase 결정 R18). 비면 0 하나를 올린다(view는 0원소일 수 없다).
     Array<float> skinValues(*allocator_);
@@ -4680,8 +4728,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             view.skyLightCapture || view.reflectionCapture,
             materials && support.pathCooked && support.deferredSupported);
     };
-    // 앞 프레임에 놓기로 한 머티리얼 자원을 놓고(그 그래프는 실행됐다), 표에서 빠진 머티리얼을 놓을
-    // 목록으로 옮긴다.
+    // 앞 프레임에 놓기로 한 머티리얼 자원을 놓고(그 그래프는 실행됐다), 테이블에서 빠진 머티리얼을
+    // 놓을 목록으로 옮긴다.
     FlushRetiringMaterials(device, false);
     RetireRemovedMaterials();
 
@@ -5708,13 +5756,20 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // 구름 sky AO 맵 공간(44.5e절 VC5b — 같은 주인 view 카메라)이다.
     VolumetricCloudShadowMap cloudSkyAoSpace;
     bool cloudSkyAoPresent = false;
-    // 구름 그림자 맵을 그리는 view인가다(44.5d절 VC4 — 머티리얼 pass를 그리는 non-capture view.
-    // 반사·sky capture view는 VC6까지 만들지 않는다).
-    const auto cloudShadowMapsDrawn = [&](const RenderViewResult& view) noexcept {
+    // 구름 그림자 맵을 그리는 view인가다(44.5d절 VC4 — 머티리얼 pass를 그리는 view). capture가 아닌
+    // view는 프레임 맵 공간을 함께 쓰고, 반사·sky capture view(44.5f절 VC6c2)는 capture job마다 첫
+    // face view 카메라로 맵을 만들어 여섯 face가 함께 쓴다.
+    const auto cloudMapsDrawn = [&](const RenderViewResult& view) noexcept {
         const ViewMaterialSupport support = viewMaterialSupport(view);
         return materials && support.pathCooked && support.deferredSupported &&
                !view.view.wireframe && (view.volumetricCloudShadow || view.volumetricCloudSkyAo) &&
-               !view.skyLightCapture && !view.reflectionCapture && volumetricCloud_.IsOpen();
+               volumetricCloud_.IsOpen();
+    };
+    const auto cloudShadowMapsDrawn = [&](const RenderViewResult& view) noexcept {
+        return cloudMapsDrawn(view) && !view.skyLightCapture && !view.reflectionCapture;
+    };
+    const auto cloudCaptureMapsDrawn = [&](const RenderViewResult& view) noexcept {
+        return cloudMapsDrawn(view) && view.reflectionCapture;
     };
     // 맵 공간 주인 view 번호다(그림자 맵이나 sky AO 맵을 그리는 첫 view — 없으면 views.Size()).
     // 그리지 못하는 view(wireframe·경로 미쿠킹)는 주인이 되지 않는다: 주인이면 sky light capture와
@@ -5799,6 +5854,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         ownerCloudShadows = made.Value();
     }
+
+    // capture job 맵(44.5f절 VC6c2)이다: 지금 맵을 가진 job(sky light capture는
+    // SkyLightCaptureCloudJob, 없으면 NoCloudCaptureJob), 그 맵 공간과 결과다. 시간 누적은
+    // 없다(capture view는 view state가 없다 — UE).
+    constexpr uint64 NoCloudCaptureJob = NumericLimits<uint64>::Max();
+    constexpr uint64 SkyLightCaptureCloudJob = NoCloudCaptureJob - 1;
+    uint64 cloudCaptureJob = NoCloudCaptureJob;
+    VolumetricCloudShadowMap cloudCaptureSpaces[VolumetricCloudShadowMaxLights];
+    bool cloudCapturePresent[VolumetricCloudShadowMaxLights] = {};
+    VolumetricCloudShadowMap cloudCaptureSkyAoSpace;
+    bool cloudCaptureSkyAoPresent = false;
+    VolumetricCloudShadowOutputs cloudCaptureShadows;
 
     // 장면 sky atmosphere LUT(28.5절 RS5d2 — 대기가 있는 첫 머티리얼 view가 만든다, 장면 view들이
     // 같은 텍스처를 읽는다)다.
@@ -6260,9 +6327,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         const bool drawMaterials = materials && pathCooked && deferredSupported;
         // 구름 그림자 맵(44.5d절 VC4 — UE InitVolumetricCloudsForViews: 불투명 조명·볼륨 안개·하늘
-        // LUT 앞)이다. 반사·sky capture view는 VC6까지 만들지 않는다. 결과는 VC4b가 쓴다. 맵 공간
-        // 주인 view는 sky light 준비 앞에서 만들었다(VC4b5b).
+        // LUT 앞)이다. 결과는 VC4b가 쓴다. 맵 공간 주인 view는 sky light 준비 앞에서 만들었다
+        // (VC4b5b). 반사·sky capture view(44.5f절 VC6c2)는 그 job의 첫 face view가 만든 맵을
+        // 읽는다.
         VolumetricCloudShadowOutputs cloudShadows;
+        // 이 view가 읽는 맵 공간이다.
+        const VolumetricCloudShadowMap* viewCloudShadowSpaces = cloudShadowSpaces;
+        const VolumetricCloudShadowMap* viewCloudSkyAoSpace = &cloudSkyAoSpace;
         if (viewIndex == cloudShadowOwner) {
             cloudShadows = ownerCloudShadows;
         } else if (cloudShadowMapsDrawn(view)) {
@@ -6275,6 +6346,44 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             cloudShadows = made.Value();
+        } else if (cloudCaptureMapsDrawn(view)) {
+            const uint64 captureJob =
+                view.skyLightCapture ? SkyLightCaptureCloudJob : uint64{view.captureJob};
+            if (captureJob != cloudCaptureJob) {
+                // job의 첫 face view 카메라가 맵 공간 기준이다(UE는 face마다 렌더러가 돌지만 맵
+                // 공간은 카메라 위치·광원으로 정해져 face마다 같다).
+                cloudCaptureJob = captureJob;
+                cloudCaptureSkyAoPresent = view.volumetricCloudSkyAo;
+                if (cloudCaptureSkyAoPresent) {
+                    cloudCaptureSkyAoSpace = VolumetricCloudSkyAoMapOf(
+                        view.volumetricCloudLayer, view.volumetricCloudSkyAoLight,
+                        view.volumetricCloudSettings, view.view.cameraLocation);
+                }
+
+                for (uint32 light = 0; light < VolumetricCloudShadowMaxLights; ++light) {
+                    cloudCapturePresent[light] = view.volumetricCloudShadowWanted[light];
+                    if (cloudCapturePresent[light]) {
+                        cloudCaptureSpaces[light] = VolumetricCloudShadowMapOf(
+                            view.volumetricCloudLayer, view.volumetricCloudShadowLights[light],
+                            view.volumetricCloudSettings, view.view.cameraLocation,
+                            view.constants.frameIndexMod8);
+                    }
+                }
+
+                auto made = AddVolumetricCloudShadowPasses(
+                    device, handles, graph, cache, importedTextures, *parameters, bindings, buffers,
+                    retired, view, viewIndex, cloudCaptureSpaces, cloudCapturePresent,
+                    cloudCaptureSkyAoPresent ? &cloudCaptureSkyAoSpace : nullptr);
+                if (!made) {
+                    return Result<void>::Failure(made.Error());
+                }
+
+                cloudCaptureShadows = made.Value();
+            }
+
+            cloudShadows = cloudCaptureShadows;
+            viewCloudShadowSpaces = cloudCaptureSpaces;
+            viewCloudSkyAoSpace = &cloudCaptureSkyAoSpace;
         }
 
         // 맵을 읽는 쪽 상수(공유 slot CloudShadowSampling — 44.5d절 VC4b)를 모든 view에 묶는다.
@@ -6282,7 +6391,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         const VolumetricCloudShadowMap* cloudShadowMapSpaces[VolumetricCloudShadowMaxLights] = {};
         for (uint32 light = 0; light < VolumetricCloudShadowMaxLights; ++light) {
             if (!cloudShadows.maps[light].IsNull()) {
-                cloudShadowMapSpaces[light] = &cloudShadowSpaces[light];
+                cloudShadowMapSpaces[light] = &viewCloudShadowSpaces[light];
             }
         }
 
@@ -6342,7 +6451,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
 
         const CloudSkyAoSamplingConstants cloudSkyAoSampling = ComputeCloudSkyAoSamplingConstants(
-            cloudShadows.skyAo.IsNull() ? nullptr : &cloudSkyAoSpace, view.view.cameraLocation);
+            cloudShadows.skyAo.IsNull() ? nullptr : viewCloudSkyAoSpace, view.view.cameraLocation);
         if (auto set = cloudSkyAoSamplingBlock.Value()->SetStruct(cloudSkyAoSampling); !set) {
             return set;
         }
@@ -6606,7 +6715,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         };
 
         // GPU 인스턴스 culling 입력(27.4절 RS4b): view 항목 범위·항목마다 묶음 시작, 판정 후보(GPU
-        // Scene 행 | 늘 보임 — WPO 인스턴스와 GPU 행이 없는 행), 후보 표지.
+        // Scene 행 | 늘 보임 — WPO 인스턴스와 GPU 행이 없는 행), 후보 마커.
         InstanceCullingInputs culling;
         culling.sceneData = instanceDataView.Value();
         culling.indices = instanceIndicesView.Value();
@@ -6762,7 +6871,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return added;
             }
         } else if (culling.candidateCount > 0) {
-            // 허용되지 않으면 모두 1차 보임이다(판정 dispatch 없이 표지를 1로 올린다).
+            // 허용되지 않으면 모두 1차 보임이다(판정 dispatch 없이 마커를 1로 올린다).
             auto ones = graph.Arena().TryNewArray<uint32>(culling.candidateCount);
             if (!ones) {
                 return Result<void>::Failure(ones.Error());
@@ -7668,7 +7777,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
 
         // velocity: 이전 프레임이 이어지는 view만이다(historyReset이면 pass도 출력도 없다 — 22.9절
-        // RA8). 표지로 지우고 움직인 인스턴스만 장면 깊이와 같은 표본에 쓴다.
+        // RA8). 마커로 지우고 움직인 인스턴스만 장면 깊이와 같은 표본에 쓴다.
         if (!view.historyReset) {
             GraphPassAccesses velocityAccesses(graph);
             auto velocityDraws = recordDraws(MeshPass::Velocity, view.velocityBatches.View(),
@@ -8025,7 +8134,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 ssrInputs.gbufferC = lighting.gbufferC;
                 ssrInputs.gbufferD = lighting.gbufferD;
                 ssrInputs.hzb = finalHzb.furthest;
-                // velocity가 없으면 셰이더가 읽지 않는다(표지) — 같은 크기 자원 자리를 채운다.
+                // velocity가 없으면 셰이더가 읽지 않는다(마커) — 같은 크기 자원 자리를 채운다.
                 ssrInputs.velocity = velocityMissing ? lighting.gbufferA : output.velocity;
                 ssrInputs.sceneColor = traced;
                 ssrInputs.bufferSize = view.view.bufferSize;
@@ -8463,7 +8572,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             skyCloudShadow.sampling = skySampling.Value();
             // 구름 렌더 값의 공중 원근 Mie·Rayleigh 시작 거리 > 0이면 AP CS가 분리 볼륨도
-            // 쓴다(44.5f절 VC6a2 — Renderer가 SkyAtmosphere 상수 표지를 같이 켠다).
+            // 쓴다(44.5f절 VC6a2 — Renderer가 SkyAtmosphere 상수 마커를 같이 켠다).
             const bool separateMieRayleigh = (view.skyAtmosphereConstants.atmosphereFlags.x &
                                               SkyAtmosphereFlagSeparatedAerialPerspective) != 0u;
             auto viewLuts = AddSkyAtmosphereViewLutPasses(graph, cache, *shaders_, skyAtmosphere_,
@@ -8557,13 +8666,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // VC6b — 추적 안·합성 안개)도 같은 블록을 묶는다.
         SharedConstantBindings* fogBindings = nullptr;
         ConstantBlock* fogBlockForClouds = nullptr;
-        // 구름 pass를 그리는 view다(capture·직교·MSAA·셰이더 없음은 아래에서 그리지 않는다).
-        const bool cloudsTraced = drawMaterials && view.volumetricCloud && !view.skyLightCapture &&
-                                  !view.reflectionCapture &&
+        // 구름 pass를 그리는 view다(직교·MSAA·셰이더 없음은 아래에서 그리지 않는다 — 반사·sky
+        // capture view는 직접 배치로 그린다, 44.5f절 VC6c2).
+        const bool cloudsTraced = drawMaterials && view.volumetricCloud &&
                                   view.view.projection != ViewProjection::Orthographic &&
                                   viewSamples == 1 && volumetricCloud_.IsOpen();
         const bool cloudFogResources = cloudsTraced;
-        // 볼륨 안개(40.5b절 VF2)는 셰이더가 열렸을 때만 적용한다(아니면 적용 표지를 끈 상수 — Error
+        // 볼륨 안개(40.5b절 VF2)는 셰이더가 열렸을 때만 적용한다(아니면 적용 마커를 끈 상수 — Error
         // 한 번).
         const bool volumetricFogDrawn =
             drawMaterials && view.fog && view.volumetricFog.enabled && volumetricFog_.IsOpen();
@@ -8641,8 +8750,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             fogBlockForClouds = fogBlock.Value();
         }
 
-        // 지역 안개 볼륨(40.5e절 LFV1·40.5f절 LFV2): 머리·볼륨 값과 tile 목록을 올린다(없으면
-        // 머리만). 볼륨 안개 MaterialSetup과 안개 pass가 같은 buffer를 읽는다.
+        // 지역 안개 볼륨(40.5e절 LFV1·40.5f절 LFV2): 헤더·볼륨 값과 tile 목록을 올린다(없으면
+        // 헤더만). 볼륨 안개 MaterialSetup과 안개 pass가 같은 buffer를 읽는다.
         GraphBufferView localFogVolumeData;
         GraphBufferView localFogVolumeTiles;
         if (drawMaterials && (view.fog || cloudFogResources)) {
@@ -8668,7 +8777,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
 
         // 볼륨 안개(40.5b절 VF2 — UE ComputeVolumetricFog: 조명·그림자 뒤, 안개 pass 앞)다. 안개
-        // pass· 투명 pass가 적분 볼륨을 읽는다(끄면 1×1×1 — 적용 표지 0이라 읽지 않는다).
+        // pass· 투명 pass가 적분 볼륨을 읽는다(끄면 1×1×1 — 적용 마커 0이라 읽지 않는다).
         GraphTexture volumetricFogIntegrated;
         if (volumetricFogDrawn) {
             DeferredLightingInputs fogLighting;
@@ -8916,10 +9025,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
 
         // 볼륨 구름(44.5b절 VC2 — UE처럼 height fog 뒤·물 앞, 두 경로): 1/2 깊이 → 머티리얼 추적 →
-        // 합성이다. capture view는 그리지 않는다(VC6). MSAA·직교 view·옛 쿠킹은 그리지 않고 한 번
-        // 알린다.
-        if (drawMaterials && view.volumetricCloud && !view.skyLightCapture &&
-            !view.reflectionCapture) {
+        // 합성이다. 반사·sky capture view(44.5f절 VC6c2)는 직접 배치로 장면 색에 바로 추적한다(1/2
+        // 깊이·재구성·합성 없음). MSAA·직교 view·옛 쿠킹은 그리지 않고 한 번 알린다.
+        if (drawMaterials && view.volumetricCloud) {
             if (view.view.projection == ViewProjection::Orthographic) {
                 if (!volumetricCloudOrthoReported_) {
                     volumetricCloudOrthoReported_ = true;
@@ -8942,9 +9050,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             } else {
                 // 볼륨 렌더 타깃 배치(44.5c절 VC3): Mode 0은 직전 재구성 결과(같은 크기)의 프레임
                 // 번호를 잇고 그것을 history로 읽는다.
+                const bool cloudDirect = view.reflectionCapture;
                 const IntVec2 cloudHalfSize = VolumetricCloudTraceSize(view.view.renderSize);
                 const VolumetricCloudHistoryEntry* cloudHistory = nullptr;
-                if (view.volumetricCloudMode == 0) {
+                if (view.volumetricCloudMode == 0 && !cloudDirect) {
                     for (const VolumetricCloudHistoryEntry& entry :
                          buffers.previousVolumetricCloud) {
                         if (entry.view == view.view.id && entry.size == cloudHalfSize) {
@@ -8954,15 +9063,20 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     }
                 }
 
-                const VolumetricCloudRenderTarget cloudTarget = VolumetricCloudRenderTargetOf(
-                    view.view.renderSize, view.volumetricCloudMode,
-                    cloudHistory != nullptr ? cloudHistory->frameId : 0u);
+                const VolumetricCloudRenderTarget cloudTarget =
+                    cloudDirect ? VolumetricCloudDirectTargetOf(view.view.renderSize)
+                                : VolumetricCloudRenderTargetOf(
+                                      view.view.renderSize, view.volumetricCloudMode,
+                                      cloudHistory != nullptr ? cloudHistory->frameId : 0u);
                 VolumetricCloudReconstructInputs reconstructInputs;
                 reconstructInputs.historyValid = cloudHistory != nullptr;
                 reconstructInputs.preExposureCorrection =
                     cloudHistory != nullptr && cloudHistory->preExposure > 0.0f
                         ? view.view.preExposure / cloudHistory->preExposure
                         : 1.0f;
+                // 반사·capture view는 jitter 없이 첫 표본 0.5 × step이다(UE
+                // VolumetricCloud.usf:797–805).
+                reconstructInputs.jitter = !cloudDirect;
                 reconstructInputs.clipToPrevClip = view.clipToPrevClip;
                 reconstructInputs.clipToTranslatedWorld = view.view.clipToTranslatedWorldNoJitter;
                 VolumetricCloudConstants cloudConstants = view.volumetricCloudConstants;
@@ -9015,10 +9129,17 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 cloudInputs.halfSize = cloudTarget.reconstructSize;
                 cloudInputs.traceSize = cloudTarget.traceSize;
                 cloudInputs.bindings = cloudBindings.Value();
-                auto halfDepth = AddVolumetricCloudDepthDownsamplePass(
-                    graph, cache, *shaders_, volumetricCloud_, cloudInputs);
-                if (!halfDepth) {
-                    return Result<void>::Failure(halfDepth.Error());
+                // 추적이 읽는 깊이다: 1/2 깊이, 직접 배치는 장면 깊이(UE 불투명 교차 2 — 전체
+                // 해상도).
+                GraphTexture traceDepth = depth.Value();
+                if (!cloudDirect) {
+                    auto halfDepth = AddVolumetricCloudDepthDownsamplePass(
+                        graph, cache, *shaders_, volumetricCloud_, cloudInputs);
+                    if (!halfDepth) {
+                        return Result<void>::Failure(halfDepth.Error());
+                    }
+
+                    traceDepth = halfDepth.Value();
                 }
 
                 // 파란 잡음 시스템 텍스처(RenderBase 11.6절)다. 머티리얼 문맥이 있으면 늘 있다.
@@ -9034,7 +9155,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
                 VolumetricCloudTraceInputs traceInputs;
                 traceInputs.traceSize = cloudTarget.traceSize;
-                traceInputs.halfDepth = halfDepth.Value();
+                traceInputs.halfDepth = traceDepth;
+                if (cloudDirect) {
+                    traceInputs.directSceneColor = output.sceneColor;
+                }
+
                 traceInputs.distantSkyLightLut = cloudDistantLight;
                 traceInputs.skyIrradiance = sky.irradiance;
                 traceInputs.blueNoise = blueNoise.Value();
@@ -9065,7 +9190,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         VolumetricCloudReconstructSources sources;
                         sources.traceColor = traced.Value().color;
                         sources.traceDepth = traced.Value().depth;
-                        sources.halfDepth = halfDepth.Value();
+                        sources.halfDepth = traceDepth;
                         if (cloudHistory != nullptr) {
                             auto historyColor =
                                 graph.ImportTexture(cloudHistory->color, "VolumetricCloudHistory");
@@ -9227,9 +9352,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             waterParameters->forwardLight.rectLightAtlas.texture = rectLightAtlas;
             waterParameters->forwardLight.rectLightAtlas.sampler =
                 SamplerOverride::Of(RectLightAtlasSampler());
-            // 물 EnvBRDF 표(UE BasePassPixelShader.usf:46)다.
+            // 물 EnvBRDF 테이블(UE BasePassPixelShader.usf:46)다.
             waterParameters->forwardLight.preintegratedGf.texture = sky.preintegratedGf;
-            // 대표 directional 광원의 정점 구름 그림자(44.5d절 VC4b3b — 표지가 꺼져 있으면 VS가
+            // 대표 directional 광원의 정점 구름 그림자(44.5d절 VC4b3b — 마커가 꺼져 있으면 VS가
             // 읽지 않는다)다.
             if (auto sampled = sampledCloudShadowMaps(waterCloudShadowMaps); !sampled) {
                 return sampled;
@@ -9466,7 +9591,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         // 분리 반투명 묶음(28.4.2절 RS5c3 — UE r.SeparateTranslucency): 허용이면 투명 batch(뒤 →
         // 앞)를 머티리얼 translucencyPass로 순서를 지키며 Standard·AfterDOF·AfterMotionBlur로
-        // 나눈다. capture face view는 허용하지 않는다(UE ShowFlags.PostProcessing). 표에 없는
+        // 나눈다. capture face view는 허용하지 않는다(UE ShowFlags.PostProcessing). 테이블에 없는
         // 머티리얼은 Standard에 둔다(그리기 기록이 건너뛴다).
         const bool separateAllowed =
             view.view.translucencySeparate && !view.skyLightCapture && !view.reflectionCapture;
@@ -9597,7 +9722,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             translucentParameters->volumetricFogIntegrated.texture = volumetricFogIntegrated;
             translucentAccesses.Texture(volumetricFogIntegrated,
                                         graphics::ResourceAccess::SrvGraphics);
-            // 대표 directional 광원의 정점 구름 그림자(44.5d절 VC4b3b — 표지가 꺼져 있으면 VS가
+            // 대표 directional 광원의 정점 구름 그림자(44.5d절 VC4b3b — 마커가 꺼져 있으면 VS가
             // 읽지 않는다)다.
             GraphTexture translucentCloudShadowMaps[VolumetricCloudShadowMaxLights];
             if (auto sampled = sampledCloudShadowMaps(translucentCloudShadowMaps); !sampled) {
@@ -10014,9 +10139,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 반사 capture face view(30.3절 RS7b2)는 장면 색을 capture cube로 옮기고
         // 끝난다(후처리·이력·출력 없음).
         if (view.reflectionCapture) {
-            if (auto captured =
-                    AddReflectionCaptureFace(graph, cache, bindings, view, output.sceneColor,
-                                             output.depth, captureArray, captureScratch);
+            if (auto captured = AddReflectionCaptureFace(
+                    graph, cache, bindings, view, output.sceneColor, output.depth, captureArray,
+                    captureScratch, buffers, retired);
                 !captured) {
                 return captured;
             }

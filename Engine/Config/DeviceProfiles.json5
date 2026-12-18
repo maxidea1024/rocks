@@ -1,7 +1,7 @@
 // Device profiles (Docs/Design/ConfigSystem.ko.md section 6.2). Selection order: --device-profile=<name>, the project's "profile",
 // match rules (device traits such as gpu.memory_mib), then the platform default. Projects add profiles and values in their own
 // Config/DeviceProfiles.json5; values target console setting names or <Branch>.<Section>.<field path> (for example
-// "quality.shadow": "1" for the quality group variable, Docs/Design/CVarSystem.ko.md section 11).
+// "quality.shadow": "1" for the quality group variable, Docs/Design/CVarSystem/README.ko.md section 11).
 {
   "DeviceProfiles": {
     // Memory buckets, largest first: a device belongs to the first bucket whose minimum it reaches (memory.system_mib).

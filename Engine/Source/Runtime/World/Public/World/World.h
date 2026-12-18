@@ -4,6 +4,7 @@
 #include <Collision/CollisionProfileTable.h>
 #include <Config/CVarDefinition.h>
 #include <Base/Guid.h>
+#include <Base/NumericLimits.h>
 #include <World/LevelPlacementSyncPurpose.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/HashSet.h>
@@ -358,8 +359,9 @@ struct ActorLedgerRetag {
 // 배치 기록 원소 타입 하나의 hook이다(World::BindLevelPlacementHooks — Docs/Design/Prefab/
 // 11-Pf5Placement.ko.md 14.7절). Level::Placements의 원소 타입은 World가 모르므로 타입을 아는
 // 모듈(Prefab)이 묶는다. Game 스레드에서 hook 밖으로(World 구조를 바꿔도 된다) 부른다. 배치 hook
-// 안에서는 배치 API(SetLevelPlacements·Bind·Unbind·Spawn·SyncLevelPlacements)가 Busy다 — 표·원소
-// 위치·hook 수명이 호출 사이에 바뀌지 않는다(묶은 쪽은 hook 안에서 자신을 없애지 않는다).
+// 안에서는 배치 API(SetLevelPlacements·Bind·Unbind·Spawn·SyncLevelPlacements)가 Busy다 —
+// 테이블·원소 위치·hook 수명이 호출 사이에 바뀌지 않는다(묶은 쪽은 hook 안에서 자신을 없애지
+// 않는다).
 struct LevelPlacementHooks {
     // level의 Placements 중 elements 위치(그 타입 원소 — 오름차순)를 펼치고 펼치지 못한 수(≤
     // elements 수)를 돌려준다. 오류는 원소 전부의 실패로 센다(SpawnLevelPlacements).
@@ -394,10 +396,10 @@ struct WorldDesc {
     GcBudget gcBudget;
     // GC 일정(증분·주기 전체 수집, 전체 수집 뒤 회수 예산)이다.
     WorldGcSchedule gcSchedule;
-    // 주면 World의 GC 표식(증분 slice, 전체 수집, 종료 수집)을 이 scheduler로 병렬로 한다(GC 설계
+    // 주면 World의 GC 마킹(증분 slice, 전체 수집, 종료 수집)을 이 scheduler로 병렬로 한다(GC 설계
     // GC-S4 — ObjectRegistry::StepCollection의 scheduler 규칙). 빌림이며 시작된 scheduler여야 하고
     // World보다 오래 살아야 한다. World를 그 worker 스레드에서 tick하지 않는다. 없으면 직렬
-    // 표식이다.
+    // 마킹이다.
     WorkerScheduler* gcScheduler = nullptr;
     // 초기화할 WorldSubsystem 종류다. 배열은 Initialize가 끝날 때까지 살아 있어야 한다.
     Span<const WorldSubsystemType> subsystems;
@@ -407,9 +409,9 @@ struct WorldDesc {
     OuterSubsystemLookup outerSubsystems;
     // Level마다 GC 클러스터를 만든다(기본 — Docs/Design/GarbageCollectionScale.ko.md 13.3절).
     // Level이 클러스터 루트이고 SpawnActor·AddComponent로 만든 리플렉션 Actor·Component가 가입한다.
-    // 끄는 것은 측정 비교와 객체 단위 표식 순서를 보는 시험용이다.
+    // 끄는 것은 측정 비교와 객체 단위 마킹 순서를 보는 시험용이다.
     bool levelClusters = true;
-    // 설정 문맥이다(선택 — Docs/Design/CVarSystem.ko.md 14.2절). 있으면 Initialize가 Global의 자식
+    // 설정 문맥이다(선택 — Docs/Design/CVarSystem/README.ko.md 14.2절). 있으면 Initialize가 Global의 자식
     // CVar 범위를 만들고 Shutdown이 파괴한다(CVarScope). World와 같은 게임 lane이 소유하고
     // World보다 오래 살아야 한다(범위가 남은 채 문맥을 파괴하면 문맥이 Fatal로 잡는다).
     config::ConfigContext* settings = nullptr;
@@ -560,7 +562,7 @@ public:
     // 그 Tick 끝이다. 증분 cycle이 Marking이면 취소하고, sweep·회수 중이면 회수 없이 끝낸 뒤
     // 수집한다. 회수는 그 뒤 프레임마다 gcSchedule.reclaimBudget씩 나눈다. 외부가 Borrow를 보유해
     // 수집할 수 없으면 요청을 남겨 다음 GC 단계에서 다시 한다. 어느 스레드에서나 부를 수 있다(요청
-    // 표지는 atomic이고 게임 스레드의 Tick이 소비한다 — 메모리 압박 신호용).
+    // 마커는 atomic이고 게임 스레드의 Tick이 소비한다 — 메모리 압박 신호용).
     //
     // 사용 예(레벨을 내린 뒤):
     //   world.DestroyLevel(level);
@@ -572,7 +574,7 @@ public:
         return gcSchedule_;
     }
 
-    // GC 표식에 쓰는 병렬 scheduler다(WorldDesc::gcScheduler — 없으면 nullptr, 직렬).
+    // GC 마킹에 쓰는 병렬 scheduler다(WorldDesc::gcScheduler — 없으면 nullptr, 직렬).
     WorkerScheduler* GcScheduler() const noexcept {
         return gcScheduler_;
     }
@@ -696,10 +698,11 @@ public:
         return shutdownRequested_;
     }
 
-    // 충돌 profile 표다(Docs/Design/CollisionData.ko.md 9절 CD2): Initialize가 설정 문맥의
-    // CollisionSettings로 만든다. 문맥이 없거나 CollisionSettings가 등록되지 않았으면 빈 표다(모든
-    // 이름이 profileMissing — PrimitiveComponent가 사용자 지정 값으로 해석한다). 참조는 World 수명
-    // 동안 유효하고, Initialize가 표를 바꾸므로 그 전에 얻은 profile 포인터는 쓰지 않는다.
+    // 충돌 profile 테이블이다(Docs/Design/CollisionData.ko.md 9절 CD2): Initialize가 설정 문맥의
+    // CollisionSettings로 만든다. 문맥이 없거나 CollisionSettings가 등록되지 않았으면 빈
+    // 테이블이다(모든 이름이 profileMissing — PrimitiveComponent가 사용자 지정 값으로 해석한다).
+    // 참조는 World 수명 동안 유효하고, Initialize가 테이블을 바꾸므로 그 전에 얻은 profile 포인터는
+    // 쓰지 않는다.
     const CollisionProfileTable& CollisionProfiles() const noexcept {
         return collisionProfiles_;
     }
@@ -797,8 +800,8 @@ public:
     // 장부 release를 부르지 않는다(SpawnActorForRegeneration이 새 Actor에 넘기고,
     // ReleaseRegenerationSlot이 넘기지 못한 칸을 놓는다). 같은 Entity의 놓지 않은 자리가 남아
     // 있으면(앞 묶음이 ReleaseRegenerationSlot을 부르지 않았다) Error 로그 뒤 그 자리를 놓는다.
-    // 다른 묶음의 열린 자리가 있어도(묶음이 겹쳐도) 끝내기 전 자리를 표의 기준 목록으로 바꿔 쥐므로
-    // 순서가 맞다(32.76절 c6a2-D3). 놓지 않은 자리는 World::Shutdown이 Error 로그 뒤 놓는다.
+    // 다른 묶음의 열린 자리가 있어도(묶음이 겹쳐도) 끝내기 전 자리를 테이블의 기준 목록으로 바꿔
+    // 쥐므로 순서가 맞다(32.76절 c6a2-D3). 놓지 않은 자리는 World::Shutdown이 Error 로그 뒤 놓는다.
     // Constructed Actor(FinishSpawning 전 — 재생성이 만든 뒤 버리는 새 Actor)는 자리를 만들지 않고
     // 장부 칸이 레코드에 남아 보통처럼 release한다. 그 Entity의 채운 자리는 채우지 않음으로
     // 되돌린다(32.77절 c6a3-D1 — Error 로그 없음).
@@ -826,7 +829,8 @@ public:
     // 재생성 끝내기로 끝낸 옛 Actor oldActor의 자리를 놓는다(c6a-D2 — 재생성 묶음 끝, 처리기가
     // 기록한 Actor마다). 새 Actor를 만들지 못했으면(Spawn 실패·만들기 전 잃음) 그 장부 칸을
     // oldActor로 release한다. 채우지 않고 놓은 자리도 다른 Actor 자리 계산에 남고(빠진 Actor),
-    // 모든 자리를 놓으면 표를 비운다. 자리가 없으면 아무것도 하지 않는다(끝내기 전에 실패한 묶음).
+    // 모든 자리를 놓으면 테이블을 비운다. 자리가 없으면 아무것도 하지 않는다(끝내기 전에 실패한
+    // 묶음).
     void ReleaseRegenerationSlot(ObjectHandle oldActor) noexcept;
 
     // Constructed인 새 Actor actor에 record를 되쓴다. remap(user, old)은 같은 재생성 묶음의 옛 →
@@ -903,9 +907,9 @@ public:
     // 객체를 재생성 끝내기(EndActorsForRegeneration·EndComponentsForRegeneration·
     // EndForRegeneration)가 끝냈으면 참이다. 장부 밖 handle listener가 "옮겨지지 않았는데 끝난
     // 객체"(새 revision이 지운 선언 부분·잃은 Actor)를 가린다 — remap(old)이 old 그대로면 묶음
-    // 밖이거나 끝났다. 표는 RemapRegeneratedHandles가 listener를 다 부른 뒤와 Shutdown이 비운다.
-    // 회수된 handle도 표로 판정한다(Outer 사슬은 회수 전까지만 따라간다 — GC Sweeping 중 cutoff된
-    // 객체에서 멈춘다). 할당하지 않는다.
+    // 밖이거나 끝났다. 테이블은 RemapRegeneratedHandles가 listener를 다 부른 뒤와 Shutdown이
+    // 비운다. 회수된 handle도 테이블로 판정한다(Outer 사슬은 회수 전까지만 따라간다 — GC Sweeping
+    // 중 cutoff된 객체에서 멈춘다). 할당하지 않는다.
     //
     // 사용 예(listener 안):
     //   const ObjectHandle fresh = remap(user, old);
@@ -1095,8 +1099,8 @@ public:
 
     Result<ActorState> GetActorState(ObjectHandle actor) const noexcept;
 
-    // Actor의 게임 숨김·충돌 켬 표지다(Actor::IsHidden·GetActorEnableCollision의 장부 사본 —
-    // Docs/Design/WorldSettings 3.4.1절). 레코드가 없으면 숨김 거짓·충돌 참이다(Actor 표지가
+    // Actor의 게임 숨김·충돌 켬 마커다(Actor::IsHidden·GetActorEnableCollision의 장부 사본 —
+    // Docs/Design/WorldSettings 3.4.1절). 레코드가 없으면 숨김 거짓·충돌 참이다(Actor 마커가
     // 없으면 컴포넌트 자기 값).
     bool IsActorHiddenInGame(ObjectHandle actor) const noexcept;
     bool IsActorCollisionEnabled(ObjectHandle actor) const noexcept;
@@ -1207,12 +1211,12 @@ public:
     // 있으면 바로 켠다(그 프레임의 다음 해당 단계부터 돈다). 스크립트 bridge가 Start 실행의 끝을
     // 보고 부른다.
     //   world.CompleteExternalStart(component);
-    // 실패: 보류 표지가 없는 객체(보류하지 않았거나 이미 완료 — 호출자 버그) InvalidArgument, 다른
+    // 실패: 보류 마커가 없는 객체(보류하지 않았거나 이미 완료 — 호출자 버그) InvalidArgument, 다른
     // World의 handle StaleHandle. 파괴 대기·회수된 객체는 할 일이 없다(성공).
     Result<void> CompleteExternalStart(ObjectHandle object) noexcept;
 
     // 외부 통로의 Tick 계열(Tick·FixedTick·LateTick 전체)을 이 object(Actor·Component)에서 멈춘다
-    // (ScriptRuntime 12장 15절 EI3b2 D5 — 스크립트 Tick fault·격리, SL 8.3절). 런타임 표지(저장하지
+    // (ScriptRuntime 12장 15절 EI3b2 D5 — 스크립트 Tick fault·격리, SL 8.3절). 런타임 마커(저장하지
     // 않는다)를 세우고 Tick을 다시 등록한다: C++ Tick 계열을 원하지 않는 hook은 등록이 빠지고,
     // 원하면 등록은 남고 통로 호출만 없다. 저장된 Tick 설정은 그대로이고
     // Enable·SetTickEnabled·SetTickPhase 같은 Tick 재등록이 되살리지 않는다(되살림은 reload 뒤
@@ -1222,7 +1226,7 @@ public:
     // Destroyed.
     Result<void> StopExternalTicks(ObjectHandle object) noexcept;
 
-    // StopExternalTicks의 표지를 지우고 Tick을 다시 등록한다(ScriptRuntime 28장 32.4절 a-D7 — 멈춘
+    // StopExternalTicks의 마커를 지우고 Tick을 다시 등록한다(ScriptRuntime 28장 32.4절 a-D7 — 멈춘
     // 스크립트 모듈을 reload해 VM이 Tick 중지를 풀었다). 저장된 Tick 설정대로 되살아난다.
     //   world.RestoreExternalTicks(actor);
     // 멈추지 않았으면 할 일이 없다(성공). 실패: 이 World의 객체가 아님 StaleHandle, 회수된
@@ -1669,7 +1673,7 @@ public:
 
     // actors(이 편집 World의 한 Level에 든 Actor)를 그 Level의 목록 list로 옮긴다(Docs/Design/
     // Prefab/23-Pf7eUnpack.ko.md 16.32.3절 — prefab Unpack과 그 undo). 원래 목록에서 순서를 지켜
-    // 떼고 list 끝에 actors 순서로 붙이며, 레코드의 목록 표지·위치와 외부 장부 칸 둘을
+    // 떼고 list 끝에 actors 순서로 붙이며, 레코드의 목록 마커·위치와 외부 장부 칸 둘을
     // ledgerEntry·ledgerInstance로 바꾼다(통지 없음 — 장부 주인이 직접 센다). Placed로 옮길 때 장부
     // 칸은 0이어야 한다(영속 목록 Actor는 장부 칸이 없다). 레코드의 다른 칸(Entity ID·클러스터·hook
     // 상태·앵커)과 객체는 그대로다. 모두 검사한 뒤 바꾸고 붙이기가 실패하면 붙인 것을 떼므로
@@ -1772,7 +1776,7 @@ public:
     Result<ComponentAnchorFrame> GetComponentAnchorFrame(ObjectHandle component) const noexcept;
 
     // components 모두에 같은 앵커 anchor를 둔다(추적 프리팹 인스턴스 배치 이동 — Docs/Design/
-    // Prefab 14.6절). 먼저 모두 검사하고(레코드·파괴 대기·SceneComponent·Mobility) 표를 바꾼 뒤
+    // Prefab 14.6절). 먼저 모두 검사하고(레코드·파괴 대기·SceneComponent·Mobility) 테이블을 바꾼 뒤
     // 통지한다 — 실패하면 아무 component도 바뀌지 않고 통지도 없다. 오류는 SetComponentAnchor와
     // 같다(첫 실패 component의 오류).
     //
@@ -1806,9 +1810,9 @@ public:
     // component 앵커를 relative에 굽고 앵커·frame을 지운다(16.32.3절 — prefab Unpack). relative가
     // null이면 ComputeComponentAnchorBake 값이고, 아니면 그 값을 그대로 쓴다(지난 굽기 값으로
     // 되돌릴 때). relative 쓰기는 생성 setter라 변경 통지가 나가고 그 안 관찰자는 앵커가 없는 최종
-    // 월드 행렬을 본다(표는 쓰기 뒤에 지우므로 그 동안 GetComponentAnchor는 아직 앵커를 돌려준다 —
-    // 관찰자는 앵커를 바꾸지 않는다). Transform 효과(월드 행렬 dirty·Transform 통지)는 한 번이다.
-    // 구운 relative를 돌려준다. Game 스레드에서 부른다.
+    // 월드 행렬을 본다(테이블은 쓰기 뒤에 지우므로 그 동안 GetComponentAnchor는 아직 앵커를
+    // 돌려준다 — 관찰자는 앵커를 바꾸지 않는다). Transform 효과(월드 행렬 dirty·Transform 통지)는
+    // 한 번이다. 구운 relative를 돌려준다. Game 스레드에서 부른다.
     //
     // 사용 예:
     //   auto baked = world.BakeComponentAnchor(root);
@@ -1822,8 +1826,8 @@ public:
                                           const Transform* relative = nullptr) noexcept;
 
     // 앵커 없는 component에 relative·앵커 anchor·앵커 frame frame을 함께 둔다(16.32.3절 — prefab
-    // Unpack undo). 앵커·frame 표를 먼저 넣고(할당) relative를 쓴 뒤 Transform 효과는 한 번이다.
-    // Game 스레드에서 부른다.
+    // Unpack undo). 앵커·frame 테이블을 먼저 넣고(할당) relative를 쓴 뒤 Transform 효과는 한
+    // 번이다. Game 스레드에서 부른다.
     //
     // 사용 예:
     //   if (auto put = world.RestoreComponentAnchor(root, old, anchor, frame); !put) { return put;
@@ -1891,6 +1895,15 @@ public:
     //   if (data && !data.Value().IsNull()) { /* 자료 요청 */ }
     Result<AssetId> GetLevelLightingData(ObjectHandle level) const noexcept;
 
+    // level이 파괴 요청을 받았는지다(DestroyLevel 뒤 실제 파괴 전 — 레벨 listener Removing이 이미
+    // 지났다). 편입 뒤 이미 있는 Level을 훑는 쪽이 파괴 대기 Level을 건너뛸 때
+    // 쓴다(Docs/Design/Ignis 14.6.8절). 이 World의 Level이 아니면 StaleHandle이다.
+    //
+    // 사용 예:
+    //   auto pending = world.IsLevelPendingDestroy(level);
+    //   if (pending && !pending.Value()) { /* 맡기 */ }
+    Result<bool> IsLevelPendingDestroy(ObjectHandle level) const noexcept;
+
     // level을 레벨 인스턴스로 편입했으면 그 Guid다(LevelAdoptOptions::levelInstanceGuid — 단독
     // 편입·CreateLevel은 빈 Guid, WorldEditing 2.3절). 그 Level의 Actor는 World 안 Entity ID가
     // DeriveGuid(LevelInstanceEntityDomain, 이 Guid, 레벨 지역 값)이다(AdoptActors도 같다). 이
@@ -1908,7 +1921,7 @@ public:
     // 오류: 배치 hook 안 Busy, 이 World의 Level이 아님 StaleHandle, 파괴 대기 Destroyed, 원소 수가
     // MaxLevelPlacements 초과 CapacityExceeded, 빈 원소·참조(강한·weak)를 담은 원소 InvalidArgument
     // (직접 대입은 Registry 참조 기록을 지나지 않는다), 복제 오류(할당 실패 등). 실패하면 아무것도
-    // 바꾸지 않고 placements도 그대로다. 성공하면 SpawnLevelPlacements가 남긴 보관 못 한 표지를
+    // 바꾸지 않고 placements도 그대로다. 성공하면 SpawnLevelPlacements가 남긴 보관 못 한 마커를
     // 지운다(호출자가 기록을 통째로 정했다).
     Result<void> SetLevelPlacements(ObjectHandle level,
                                     Array<InstancedStruct<>>&& placements) noexcept;
@@ -1933,8 +1946,8 @@ public:
     //   auto bound = world.BindLevelPlacementHooks(GeneratedType<PrefabPlacement>::Id(), hooks);
     //
     // 오류: 종료 이후 ShuttingDown, 배치 hook 안 Busy, 빈 elementType·null spawn InvalidArgument,
-    // 같은 타입 이미 묶임 AlreadyExists, 표가 MaxLevelPlacementHookTypes개로 참 CapacityExceeded,
-    // 할당 실패.
+    // 같은 타입 이미 묶임 AlreadyExists, 테이블이 MaxLevelPlacementHookTypes개로 참
+    // CapacityExceeded, 할당 실패.
     Result<void> BindLevelPlacementHooks(TypeId elementType,
                                          const LevelPlacementHooks& hooks) noexcept;
 
@@ -2337,10 +2350,10 @@ private:
         uint32 ledgerEntry = 0;
         // 외부 장부 둘째 칸이다(ActorAdoptGroup::ledgerInstance — 0이면 없음).
         uint32 ledgerInstance = 0;
-        // RetagActorLedgers가 검사 중 중복을 보려고 잠시 세우는 표지다(할당 없이 중복을 찾는다 —
+        // RetagActorLedgers가 검사 중 중복을 보려고 잠시 세우는 마커다(할당 없이 중복을 찾는다 —
         // 함수가 끝나면 늘 내려가 있다).
         bool retagMark = false;
-        // 외부 instance 수명 통로 표지다(ScriptRuntime 11장 14절 EI3b1a — Component 멤버와 같은
+        // 외부 instance 수명 통로 마커다(ScriptRuntime 11장 14절 EI3b1a — Component 멤버와 같은
         // 뜻): 통로 Awake Done, 통로 Enable Done, Start Pending의 Tick 보류, 값을 decode한
         // 편입·복원 레코드(Awake의 fresh 거짓), 생성 중 Enable이 Faulted(ActivateActor가 Spawn
         // 실패로 정리).
@@ -2499,7 +2512,7 @@ private:
     void DestroyAllActors(EndPlayReason reason) noexcept;
 
     // actor의 index번째 Component와 지금의 Component 수다. 순회는 count로 끝을 판정하고 null
-    // component(로드된 목록의 null 원소)는 건너뛴다 — null을 끝 표지로 쓰지 않는다. hook이 목록을
+    // component(로드된 목록의 null 원소)는 건너뛴다 — null을 끝 마커로 쓰지 않는다. hook이 목록을
     // 바꿀 수 있으므로 원소마다 다시 얻는다. Actor에 접근할 수 없으면 count는 0이다.
     struct ComponentSlot {
         ObjectHandle component;
@@ -2526,7 +2539,7 @@ private:
     Result<void> AdvanceComponent(ObjectHandle actor, ObjectHandle component,
                                   bool* externalFault = nullptr) noexcept;
     // AddComponentAt의 목록 끝 자리다.
-    static constexpr usize AppendComponentPosition = ~static_cast<usize>(0);
+    static constexpr usize AppendComponentPosition = NumericLimits<usize>::Max();
     // AddComponent 본체다: position은 소유 목록 안 자리(끝을 넘으면 끝), advance가 거짓이면 hook
     // 단계를 미룬다(AddComponentForRegeneration — Constructed로 남는다). regeneration이 있으면 그
     // 기록의 이름·출처로 만든다(c6a-D5).
@@ -2546,26 +2559,26 @@ private:
     // 재생성 끝내기 전에 actors의 재생성 자리를 만들고 장부 칸을 자리로 옮긴다(c6a-D2 — 검사 뒤,
     // 끝내기 전). 실패(할당·출처 읽기)면 아무것도 바꾸지 않은 그 오류다.
     Result<void> PrepareRegenerationSlots(Span<const ObjectHandle> actors) noexcept;
-    // 재생성 끝내기가 끝낼 actors·components를 끝낸 객체 표에 넣을 용량을 확보한다(32.79절
-    // c6b-D1 — 검사 뒤, 무엇이든 바꾸기 전). 실패면 OutOfMemory이고 표는 그대로다.
+    // 재생성 끝내기가 끝낼 actors·components를 끝낸 객체 테이블에 넣을 용량을 확보한다(32.79절
+    // c6b-D1 — 검사 뒤, 무엇이든 바꾸기 전). 실패면 OutOfMemory이고 테이블은 그대로다.
     Result<void> ReserveRegenerationEnded(Span<const ObjectHandle> actors,
                                           Span<const ObjectHandle> components) noexcept;
-    // 확보한 표에 actors·components를 넣는다(할당하지 않는다).
+    // 확보한 테이블에 actors·components를 넣는다(할당하지 않는다).
     void RecordRegenerationEnded(Span<const ObjectHandle> actors,
                                  Span<const ObjectHandle> components) noexcept;
     // 재생성 끝내기가 object(actor면 Actor, 아니면 Component — 검사를 지난 장부 객체)를 끝낸 객체
-    // 표에 넣는지다(버리는 새 객체 Constructed는 넣지 않는다).
+    // 테이블에 넣는지다(버리는 새 객체 Constructed는 넣지 않는다).
     bool RecordsRegenerationEnd(ObjectHandle object, bool actor) noexcept;
     // entity의 아직 채우지 않고 놓지 않은 재생성 자리 번호다(없으면 NotFound 값).
     // fresh가 채운 열린 자리를 채우지 않음으로 되돌린다(새 Actor 레코드 삭제 — 32.77절 c6a3-D1,
     // 32.78절 c6a4-D2).
     void UnfillRegenerationSlot(ObjectHandle fresh) noexcept;
     usize FindOpenRegenerationSlot(Guid entity) const noexcept;
-    // level의 지금 자리 position을 표의 기준 목록 자리로 바꾼다(표의 앞 count 자리 중 채우지 않은
-    // 자리가 빠진 Actor다 — 32.76절 c6a2-D3).
+    // level의 지금 자리 position을 테이블의 기준 목록 자리로 바꾼다(테이블의 앞 count 자리 중
+    // 채우지 않은 자리가 빠진 Actor다 — 32.76절 c6a2-D3).
     uint32 OriginalRegenerationPosition(ObjectHandle level, uint32 position,
                                         usize count) const noexcept;
-    // 놓지 않은 자리를 모두 Error 로그 뒤 놓고 표를 비운다(Shutdown — c6a2-D4).
+    // 놓지 않은 자리를 모두 Error 로그 뒤 놓고 테이블을 비운다(Shutdown — c6a2-D4).
     void ReleaseOpenRegenerationSlots() noexcept;
     // index 자리를 놓는다(채우지 않았으면 장부 release — ReleaseRegenerationSlot의 본체).
     void ReleaseRegenerationSlotAt(usize index) noexcept;
@@ -2591,7 +2604,8 @@ private:
     void EnableActor(ObjectHandle actor, bool enabled, bool spawning = false) noexcept;
     bool EnableComponent(ObjectHandle component, bool enabled, bool spawning = false) noexcept;
     // ---- 외부 instance 수명 통로(ScriptRuntime 11장 14절 EI3b1a — WorldExternalLifecycle.cpp)
-    // ---- object(Borrow 안 value)의 타입이 hook을 선언했으면 그 수명 함수표, 아니면 nullptr다.
+    // ---- object(Borrow 안 value)의 타입이 hook을 선언했으면 그 수명 함수 테이블, 아니면
+    // nullptr다.
     static const RuntimeExternalInstanceOps*
     ExternalLifecycleOf(const Object& value, ExternalLifecycleHook hook) noexcept;
     // 타입이 선언한 통로 hook 비트다(통로가 없으면 0).
@@ -2647,7 +2661,7 @@ private:
     static bool InSpawnBundle(const ActorRecord& record) noexcept {
         return !record.decoded || record.spawnedList;
     }
-    // Component의 정리 hook(통로 Destroy → C++ OnDestroy)을 한 번 부른다(두 표지를 지운다).
+    // Component의 정리 hook(통로 Destroy → C++ OnDestroy)을 한 번 부른다(두 마커를 지운다).
     void RunComponentDestroyHooks(ObjectHandle component) noexcept;
     // 이 객체의 Tick을 켜도 되는지다(활성 적용 && 원하는 Tick && !Start 보류).
     static bool TicksActive(const ActorRecord& record, bool tickEnabled) noexcept {
@@ -2722,7 +2736,7 @@ private:
     void DropDeferredChanges() noexcept;
     Result<void> SetActorTickEnabled(ObjectHandle actor, bool enabled) noexcept;
     Result<void> SetComponentTickEnabled(ObjectHandle component, bool enabled) noexcept;
-    // Initialize: 설정 문맥에서 충돌 profile 표를 만든다(없으면 빈 표). 오류: 할당 실패.
+    // Initialize: 설정 문맥에서 충돌 profile 테이블을 만든다(없으면 빈 테이블). 오류: 할당 실패.
     Result<void> BuildWorldCollisionProfiles() noexcept;
     // externalOnly: 외부 통로만 원한 hook 비트(1 << TickHook) — 그 등록은 tickWhenPaused 거짓이다
     // (스크립트 Tick은 pause 중 없음 — ScriptRuntime 11장 14절 EI3b1a).
@@ -2825,11 +2839,11 @@ private:
     Result<void> RecordComponent(ObjectHandle actor, ObjectHandle component) noexcept;
     // RecordComponent를 되돌린다(색인·Actor 레코드 목록에서 빼고 world_·owner_를 비운다).
     void ForgetRecordedComponent(ObjectHandle actor, ObjectHandle component) noexcept;
-    // SpawnActor가 만든 선언 subobject(표 순서)를 장부에 넣고, 모두 넣은 뒤 타입 규칙을 보고(편입과
-    // 같다 — 하나씩 보면 필수 타입 규칙이 거짓 실패한다), 부착 부모를 검사하고 자식 목록 용량을
-    // 확보한다. 부착 부모가 앞쪽 subobject SceneComponent가 아니면 InvalidArgument, Static 자식이
-    // Static 아닌 부모에 붙으면 부착을 끊고 경고한다(ERD59 — UE AttachToComponent). 실패하면 넣은
-    // 장부를 되돌린다.
+    // SpawnActor가 만든 선언 subobject(테이블 순서)를 장부에 넣고, 모두 넣은 뒤 타입 규칙을
+    // 보고(편입과 같다 — 하나씩 보면 필수 타입 규칙이 거짓 실패한다), 부착 부모를 검사하고 자식
+    // 목록 용량을 확보한다. 부착 부모가 앞쪽 subobject SceneComponent가 아니면 InvalidArgument,
+    // Static 자식이 Static 아닌 부모에 붙으면 부착을 끊고 경고한다(ERD59 — UE AttachToComponent).
+    // 실패하면 넣은 장부를 되돌린다.
     Result<void> RecordDeclaredSubobjects(ObjectHandle actor,
                                           Span<const ObjectHandle> subobjects) noexcept;
     // 장부에 넣은 선언 subobject의 attachParent로 부착 실행 상태를 만든다(Level 간선 뒤 — 실패하지
@@ -2954,7 +2968,7 @@ private:
     Result<void> ArmActorLifeSpan(ObjectHandle actor, double seconds) noexcept;
     // Actor의 hidden·actorEnableCollision·initialLifeSpan 필드를 장부 사본에 옮긴다.
     void SyncActorFlags(ObjectHandle actor) noexcept;
-    // 숨김·충돌 표지가 바뀐 뒤의 효과다(Docs/Design/WorldSettings 3.4.1절): 가시성은
+    // 숨김·충돌 마커가 바뀐 뒤의 효과다(Docs/Design/WorldSettings 3.4.1절): 가시성은
     // SceneComponent마다, 충돌은 Component마다 OnActorEnableCollisionChanged 뒤 overlap 한 번(맨 위
     // SceneComponent마다 — 시작 처리와 같다). 둘 다 먼저 장부 사본을 맞춘다.
     void ApplyActorVisibility(ObjectHandle actor) noexcept;
@@ -3160,7 +3174,7 @@ private:
     Array<ObjectHandle> pendingComponentStart_;
     Array<ObjectHandle> destroyActors_;
     Array<ObjectHandle> destroyComponents_;
-    // 재생성 끝내기가 쥔 자리 표다(RegenerationSlot).
+    // 재생성 끝내기가 쥔 자리 테이블이다(RegenerationSlot).
     Array<RegenerationSlot> regenerationSlots_;
     // 지금 재생성 묶음이 끝낸 Actor·component다(IsEndedForRegeneration — 32.79절 c6b-D1).
     HashSet<ObjectHandle> regenerationEnded_;
@@ -3201,7 +3215,7 @@ private:
     static constexpr usize SettingsNoteFields = 6;
     SettingsNote settingsNotes_[SettingsNoteFields];
     // 전체 정리(EndPlay·Shutdown·초기화 실패)·World API 밖 파괴 복구·재생성 끝내기가 Level의
-    // WorldSettings·레벨 스크립트 파괴를 허용하는 동안 참이다(WorldSettings 2.5절 파괴 경로 표,
+    // WorldSettings·레벨 스크립트 파괴를 허용하는 동안 참이다(WorldSettings 2.5절 파괴 경로 테이블,
     // LevelScript 11.4절).
     bool levelActorTeardown_ = false;
     GcBudget gcBudget_;
@@ -3230,7 +3244,7 @@ private:
     uint32 hookDepth_ = 0;
     // 스크립트 프레임 끝 엔진 단계를 도는 동안 그 단계의 hook 깊이다(아니면 NoFrameEndStage —
     // EndActorsForRegeneration이 이 깊이에서만 Tick 안을 허용한다, ScriptRuntime 30장 32.40절).
-    static constexpr uint32 NoFrameEndStage = ~uint32(0);
+    static constexpr uint32 NoFrameEndStage = NumericLimits<uint32>::Max();
     uint32 frameEndHookDepth_ = NoFrameEndStage;
     // Subsystem Initialize 구간의 hook 깊이다(그 밖이면 0 — BindActorLedger가 이 깊이를 허용한다).
     // 예외는 Initialize만을 위한 것이다: 실패 되돌림의 Deinitialize도 같은 깊이에서 돌지만 장부를
@@ -3244,7 +3258,7 @@ private:
     double secondsSinceFullCollection_ = 0.0;
     // 이번 Tick에 넘긴 실제 경과 시간(초)이다.
     double lastRealDeltaSeconds_ = 0.0;
-    // 전체 수집 요청 표지다(0·1, platform atomic — 다른 스레드가 세우고 게임 스레드가 소비한다).
+    // 전체 수집 요청 마커다(0·1, platform atomic — 다른 스레드가 세우고 게임 스레드가 소비한다).
     uint32 fullCollectionRequested_ = 0;
     // 회수 대기를 프레임마다 나눠 회수하는 중이다(끝날 때 한 번 기록한다).
     bool drainingDeferred_ = false;

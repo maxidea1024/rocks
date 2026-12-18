@@ -9,7 +9,7 @@
 #include <Core/TypeKey.h>
 #include <Object/RuntimeTypeOps.h>
 
-// 설정 snapshot이다(Docs/Design/CVarSystem.ko.md 7.2·10.1절, ConfigSystem.ko.md 5.3절 — CVR2).
+// 설정 snapshot이다(Docs/Design/CVarSystem/README.ko.md 7.2·10.1절, ConfigSystem.ko.md 5.3절 — CVR2).
 // sync 지점(또는 CVar 등록)에서 게임 lane이 만든 불변 값 블록이고, 어느 스레드에서 읽어도 된다(참조
 // 계수만 원자적이다). 두 부분으로 된다.
 // - CVar 칸: CVar 핸들 번호(cvar::Index) 순서의 조각(ChunkSlotCount 칸) 표다. 칸은 값(8 byte —

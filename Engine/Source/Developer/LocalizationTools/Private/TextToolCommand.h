@@ -11,6 +11,7 @@
 #include <Localization/CultureTag.h>
 #include <LocalizationTools/MetadataTextGather.h>
 #include <LocalizationTools/TextSync.h>
+#include <LocalizationTools/TextSyncAssetSource.h>
 #include <Platform/File.h>
 #include <TextCatalog/CatalogFiles.h>
 
@@ -35,9 +36,30 @@ struct TextToolInvariant {
     String source;
 };
 
+// 모은 에셋의 코드 문구(CodeLiteral) 자리 하나다(text-check CodeLiteral 키 검사 — 7.3절 "LZ5c3e1
+// 구현 규칙"). asset은 `<논리 경로> <AssetId>`, field는 에셋 안 자리, file은 패키지 파일(진단
+// 위치)이고 engine은 `/Engine` 에셋인지다.
+struct TextAssetCodeUse {
+    TextAssetCodeUse() noexcept;
+
+    String key;
+    String asset;
+    String field;
+    String file;
+    bool engine = false;
+};
+
+// 에셋 모으기의 수다(모든 마운트의 합): 열거한 에셋, 모은 에셋 문구(같은 에셋 같은 원문의 여러
+// 자리는 따로 센다), 모으지 못한 에셋.
+struct TextAssetCounts {
+    usize assets = 0;
+    usize texts = 0;
+    usize failures = 0;
+};
+
 class TextToolCommand {
 public:
-    // name은 명령 이름(출력 줄 머리 — "text-sync"), usage는 사용법 줄(끝에 줄바꿈)이다. 둘 다
+    // name은 명령 이름(출력 줄 헤더 — "text-sync"), usage는 사용법 줄(끝에 줄바꿈)이다. 둘 다
     // 정적 문자열이다.
     TextToolCommand(StringView name, StringView usage, CommandletOutput& output) noexcept;
     // files로 읽고 쓴다(시험이 파일 시스템을 바꿔 끼운다). files는 이 객체보다 오래 산다.
@@ -201,6 +223,25 @@ public:
     // 드라이브 상대 경로 등 InvalidArgument), 할당 실패.
     Result<void> ContentFolder(bool project, String& out) const noexcept;
 
+    // 에셋 문구를 모아 루트의 assetDomains에 넣는다(7.3절 "LZ5c3d1 구현 규칙"·"LZ5c3e1 구현
+    // 규칙" — Collect 뒤): `/Engine`(엔진 루트)과 `--project`면 `/Game`(프로젝트 루트)을 차례로
+    // 열거해 path byte 순으로 모으고, domain은 마운트 뒤 첫 구성 요소(`_Root`)다. 모으지 못한
+    // 에셋은 진단(`the texts of asset <path> could not be gathered (<오류>)[: <이유>]`) 뒤
+    // counts.failures를 늘리고 계속한다. codeUses가 있으면 코드 문구 자리를 담는다(null이면
+    // 버린다). 끝줄·실패 요약 줄은 부른 쪽이 낸다. 반환: TextToolExitSuccess, 또는
+    // OutOfMemory·ListAssets 실패·경로 실패를 Failed로 알린 TextToolExitFailed. Result 실패는 공급
+    // 계약 위반(InvalidArgument)과 출력 실패다.
+    Result<int32> GatherAssets(TextSyncAssetSource& source, Array<TextAssetCodeUse>* codeUses,
+                               TextAssetCounts& counts) noexcept;
+
+    // 루트마다 귀속 파일의 모듈(MetadataModules)로 메타데이터 문구를 모아 metadataDomains에
+    // 넣는다(7.3절 "LZ5a2d2a 구현 규칙" — 모으기, "LZ5c3e2a 구현 규칙" — text-sync·text-fix-ids
+    // 공용, IncludeMetadata 뒤 Collect 다음). 모으지 못한 항목마다 귀속 파일 자리 진단을 쓴다.
+    // errors는 걷기가 센 귀속 파일 오류(MetadataErrors)와 모으지 못한 항목의 합, texts는 모은 문구
+    // 수다. 끝줄은 부른 쪽이 낸다. 반환: TextToolExitSuccess, 또는 모으기 실패(할당 등)를 Failed로
+    // 알린 TextToolExitFailed. Result 실패는 출력 실패다.
+    Result<int32> GatherMetadata(TypeRegistry& types, usize& texts, usize& errors) noexcept;
+
 private:
     // 출력 줄·경로 조립 버퍼의 처음 크기다(넘치면 allocator로 자란다).
     static constexpr usize LineBytes = 512;
@@ -215,6 +256,11 @@ private:
     Result<void> Walk(StringView relative, bool programs, usize domain, usize depth) noexcept;
     Result<void> ScanFile(StringView path, StringView shown, usize domain) noexcept;
     Result<void> ReadIdsFile(StringView path, StringView shown, StringView module) noexcept;
+    // 에셋 하나를 모아 root의 domain에 붙인다(GatherAssets — TextToolAssets.cpp).
+    Result<int32> GatherAssetEntry(TextSyncAssetSource& source, const TextSyncAssetEntry& entry,
+                                   StringView prefix, bool engine, TextSyncRoot& root,
+                                   Array<TextAssetCodeUse>* codeUses,
+                                   TextAssetCounts& counts) noexcept;
 
     Allocator& allocator_;
     platform::FileSystem& files_;

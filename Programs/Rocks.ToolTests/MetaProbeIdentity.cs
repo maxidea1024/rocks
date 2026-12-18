@@ -110,6 +110,16 @@ internal static class MetaProbeIdentity
          "probe::Root::count", "probe::Root::text", "probe::Root::note", "probe::Root::plain", "probe::Root::toggle", "probe::Root::gated",
          "probe::Value::own"];
 
+    // 치트 함수 지정자 시험(MetaTests.Cheats — CVarSystem 24.2절)의 타입·필드·함수다. rocks::CheatSet은 시험 원본 안의 최소 선언이다.
+    private static readonly string[] CheatTypes = ["rocks::CheatSet", "probe::Cheats", "probe::Team", "probe::Spot", "probe::Bag"];
+
+    private static readonly string[] CheatFields = ["probe::Spot::x", "probe::Spot::y", "probe::Bag::target"];
+
+    private static readonly string[] CheatFunctions =
+        ["probe::Cheats::God", "probe::Cheats::GiveItem", "probe::Cheats::Teleport", "probe::Cheats::Plain", "probe::Cheats::Count",
+            "probe::Cheats::Level", "probe::Cheats::SetLevel", "probe::Cheats::Pick", "probe::Cheats::Tune", "probe::Cheats::Long",
+            "probe::Cheats::Place", "probe::Cheats::Give_Item"];
+
     public static void Create(string path)
     {
         StableIdManifest.Update(path, true, manifest =>
@@ -126,7 +136,7 @@ internal static class MetaProbeIdentity
                 "probe::AtomicLeaf", "probe::A", "probe::B", "probe::RefBase", "probe::Range", "probe::Hidden", "probe::Child",
                 "probe::Range::Inner", "probe::ModeBinding", "probe::KeeperBinding", "probe::Tone", "probe::Hollow", "probe::Cell",
                 "probe::ViaAliasTemplate", "probe::ViaMemberTypedef", "probe::ViaDecltype", "probe::TwoTags", "probe::Tool" }
-                .Concat(Enumerable.Range(1, 17).Select(level => $"probe::Chain{level}")).Concat(SparksBindingTypes).Concat(FunctionTypes).Concat(SubobjectTypes).Concat(SetterTypes).Concat(InterfaceTypes).Concat(EditHookTypes).Concat(OverrideTypes))
+                .Concat(Enumerable.Range(1, 17).Select(level => $"probe::Chain{level}")).Concat(SparksBindingTypes).Concat(FunctionTypes).Concat(SubobjectTypes).Concat(SetterTypes).Concat(InterfaceTypes).Concat(EditHookTypes).Concat(OverrideTypes).Concat(CheatTypes))
             {
                 manifest.Register("type", name);
             }
@@ -187,7 +197,7 @@ internal static class MetaProbeIdentity
                 "probe::Holder::range", "probe::Holder::plain", "probe::Value::range", "probe::Value::child",
                 "probe::Holder::cell", "probe::Holder::array", "probe::Holder::fixed", "probe::Holder::mapKey", "probe::Holder::mapValue",
                 "probe::Holder::set", "probe::Holder::maybe", "probe::Cell::cell" }
-                .Concat(Enumerable.Range(2, 16).Select(level => $"probe::Chain{level}::inner")).Concat(SparksBindingFields).Concat(FunctionFields).Concat(EventFields).Concat(SubobjectFields).Concat(SetterFields).Append("probe::Holder2::target"))
+                .Concat(Enumerable.Range(2, 16).Select(level => $"probe::Chain{level}::inner")).Concat(SparksBindingFields).Concat(FunctionFields).Concat(EventFields).Concat(SubobjectFields).Concat(SetterFields).Concat(CheatFields).Append("probe::Holder2::target"))
             {
                 manifest.Register("field", name);
             }
@@ -207,7 +217,7 @@ internal static class MetaProbeIdentity
                 manifest.Register("function", name);
             }
 
-            foreach (string name in FunctionNames.Concat(SetterFunctions).Concat(ComputedFunctions).Concat(OverrideFunctions))
+            foreach (string name in FunctionNames.Concat(SetterFunctions).Concat(ComputedFunctions).Concat(OverrideFunctions).Concat(CheatFunctions))
             {
                 manifest.Register("function", name);
             }

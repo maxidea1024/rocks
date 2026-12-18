@@ -7,7 +7,7 @@
 #include <Platform/Atomics.h>
 #include <Platform/Memory.h>
 
-// CVar 핸들 타입이다(Docs/Design/CVarSystem.ko.md 4절 — CVR1). 핸들은 빌더(Config/CVarBuilder.h)의
+// CVar 핸들 타입이다(Docs/Design/CVarSystem/README.ko.md 4절 — CVR1). 핸들은 빌더(Config/CVarBuilder.h)의
 // consteval 변환으로만 만들어지는 상수 초기화 값이다: 전역 생성자가 없고 정적 초기화 순서 문제가
 // 없다. 사용자는 Config/CVar.h를 include한다.
 //

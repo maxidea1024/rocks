@@ -6,7 +6,7 @@
 #include <Config/CVarGroup.h>
 #include <Config/ConfigContext.h>
 
-// CVar의 공개 헤더다(Docs/Design/CVarSystem.ko.md — CVR1: 핸들·빌더·enum 이름·등록과 번호).
+// CVar의 공개 헤더다(Docs/Design/CVarSystem/README.ko.md — CVR1: 핸들·빌더·enum 이름·등록과 번호).
 // 정의는 사용하는 곳(.cpp) 근처에 빌더 한 문장으로 쓰고, 모듈 등록 함수에서
 // ConfigContext::Register로 올린다. 등록 누락은 Policy `cvar-registration`이 빌드에서 잡는다(VD1).
 //

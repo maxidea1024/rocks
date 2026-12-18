@@ -147,7 +147,9 @@ LZ5도 하위 단계로 나눈다(2026-12-16). 메타데이터(LZ5a)는 현지�
 | LZ5c3d2d3a | `EditorPackageTextSource`(생성자 types·names·layout·service·hooks)와 저장한 레벨·prefab 패키지로 열거·모으기 시험 |
 | LZ5c3d2d3b | `EditorPackageTextSourceSession::Create(types, projectRoot)`(엔진 폴더·프로젝트 레이아웃·이름 pool·읽기 전용 서비스) |
 | LZ5c3d2e | Strata 등록(Strata 세션): `RunStrataTextSync`의 `context.assets`·Build.cs 의존 |
-| LZ5c3e | `text-check` 에셋 행(에셋 간 같은 id·CodeLiteral 키 없음)·`text-fix-ids` |
+| LZ5c3e1 | `text-check` 에셋 행(공용 에셋 모으기, 에셋 범위 비교 — 에셋 간 같은 id, CodeLiteral 키 없음) |
+| LZ5c3e2a | `text-fix-ids` 계획·미리보기(남길 에셋 — 경로 순 첫 것·`--keep=`, 메타데이터 id 겹침은 모두 바꿈, 새 id `DeriveDuplicatedTextId`, 메타데이터 모으기 공용으로 옮김) |
+| LZ5c3e2b | `text-fix-ids --apply`(공급 쓰기 — 쓰기 패키지 집합·DB 잠금, 에셋 세션·Strata와 맞춤) |
 | LZ5d | 언어별 에셋 판(6.5절): `Content/Localized/<언어>/` 경로 해석기(언어 사슬 순, 언어를 바꾸면 해석 cache만 다시), 형식 불일치 쿠킹 오류, `text-check --assets`, 지정 언어 판만 쿠킹(에셋 세션과 맞춤) |
 | LZ5e | 에디터 미리보기 언어 메뉴(8.4절): 게임 미리보기 언어 고르기 UI, Tryout 창 subtree 연결(ST10e) |
 

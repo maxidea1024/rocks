@@ -366,7 +366,7 @@ UE는 root가 등록됐을 때만 경계를 본다. Rocks 컴포넌트는 World 
 
 게임 코드는 이 함수를 쓴다. `Clock().SetTimeScale`은 그대로 낮은 층이다(엔진·시험 — 배율 0 멈춤 포함). 유효 WorldSettings가 바뀌어도 지금 배율을 다시 자르지 않는다(UE와 같다).
 
-스크립트 경로: World는 반사 클래스가 아니라 `ScriptCallable`을 달 수 없다. UE 블루프린트 경로도 정적 함수 `UGameplayStatics::SetGlobalTimeDilation`(→ `SetTimeDilation`)이다. Rocks의 대응은 Sparks 내장 시간 함수(ScriptRuntime 26.2절 `Time.*`)라서, 그 문서에 `Time.SetDilation(f64) → f64`(이 함수를 부르고 실제 배율을 돌려줌 — NaN은 스크립트 오류)와 `Time.Dilation() → f64`를 요청한다(6.5절 WTR6).
+스크립트 경로: World는 반사 클래스가 아니라 `ScriptCallable`을 달 수 없다. UE 블루프린트 경로도 정적 함수 `UGameplayStatics::SetGlobalTimeDilation`(→ `SetTimeDilation`)이다. Rocks의 대응은 Sparks 내장 시간 함수(ScriptRuntime 26.6절 `Time.*`)다(WTR6 — 구현됨, ScriptRuntime 개정 400): `Time.SetDilation(value: float): float`은 이 함수를 부르고 적용한 배율을 돌려준다(잘리면 이 함수의 Warning, NaN 인자는 fault `NonFinite`이고 시계는 그대로, 버리려면 `_ = Time.SetDilation(0.5);`). 읽기는 다른 `Time` 읽기와 같은 꼴의 읽기 전용 속성 `Time.Dilation: float`(`World::Clock().TimeScale()`)이다. 바뀐 배율은 다음 프레임 `Time.Delta`부터 보인다. 권한 검사는 없다(UE도 같다 — 복제·클라이언트 호출은 WTR4).
 
 **프레임 delta 자르기**(UE `FixupDeltaSeconds`): `GameClock::SetGameFrameTimeRange(minSeconds, maxSeconds) → Result<void>`를 더한다.
 - 인자:

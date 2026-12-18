@@ -9,7 +9,7 @@
 #include <Crypto/LogFileSealer.h>
 
 // 호스트의 로그 준비다(Docs/Design/LoggingSystem.ko.md 5.1·9.1·9.2절, LG9). 설정 시스템의 log.*
-// CVar 핸들을 등록하고(RegisterLogSettings — CVarSystem.ko.md CVR7), 그 값으로 LogSystem과
+// CVar 핸들을 등록하고(RegisterLogSettings — CVarSystem/README.ko.md CVR7), 그 값으로 LogSystem과
 // sink(stderr, 선택 파일, 선택 봉인 파일)를 만든다. Core는 Config·Crypto 아래 계층이라 이 모듈이 그
 // 위에서 묶는다. 엔진은 LogSystem을 만들거나 설치하지 않는다(호스트가 이 모듈로 만들고
 // LogInstallScope로 설치한다).
