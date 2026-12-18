@@ -2,9 +2,17 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/Vector3.h>
 #include <RenderData/RenderTerrainDesc.h>
+
+namespace rocks {
+
+class WorkerScheduler;
+
+} // namespace rocks
 
 namespace rocks::render {
 
@@ -12,6 +20,8 @@ class RenderTerrainTable;
 
 // view LOD 블록의 빈 칸(빠진 이웃) 값이다(정점 셰이더가 자기 LOD로 바꾼다 — 45.2.3절).
 inline constexpr float TerrainMissingLod = -1.0f;
+// LOD 블록을 행 범위로 나눠 worker에 맡기는 최소 행 수다(45.2.9절 — terrain.async_lod_computation).
+inline constexpr usize TerrainLodMinBatchRows = 64;
 
 // 지형 LOD 계산이다(Docs/Design/Renderer 45.2.5·45.2.7절 TNR1b1 — UE FLandscapeRenderSystem·
 // FLandscapeComponentSceneProxy::ComputeLODForView). 렌더 lane에서 view마다 component마다 연속
@@ -59,5 +69,28 @@ ROCKS_RENDERER_API void FillTerrainLodBlock(const RenderTerrainTable& table,
                                             const Vec3d& viewOrigin, const Mat4d& viewToClip,
                                             TerrainLodOverrides overrides,
                                             Span<float> block) noexcept;
+
+// 행 [rowBegin, rowEnd)의 LOD 칸만 쓴다(45.2.9절 TNR1b3 — 칸이 행마다 독립이라 범위를 나눠 불러도
+// 결과가 같다). 빈 칸은 쓰지 않는다. block 크기는 table.LodCellCount()여야 하고(아니면 아무것도
+// 쓰지 않는다), rowEnd는 table.RowCount() 이하다.
+ROCKS_RENDERER_API void FillTerrainLodRows(const RenderTerrainTable& table, const Vec3d& viewOrigin,
+                                           const Mat4d& viewToClip, TerrainLodOverrides overrides,
+                                           uint32 rowBegin, uint32 rowEnd,
+                                           Span<float> block) noexcept;
+
+// FillTerrainLodBlock과 같은 결과를 만들되 행 범위를 ParallelFor로 나눈다(TerrainLodMinBatchRows씩
+// — UE r.LandscapeUseAsyncTasksForLODComputation에 대응, 같은 프레임 안 나눔). scratch는
+// ParallelFor 작업 본문을 할당한다(여러 스레드 해제 지원). 오류: 할당 실패(블록은 빈 칸만 채워져
+// 있다).
+ROCKS_RENDERER_API Result<void>
+FillTerrainLodBlockParallel(const RenderTerrainTable& table, const Vec3d& viewOrigin,
+                            const Mat4d& viewToClip, TerrainLodOverrides overrides,
+                            WorkerScheduler& scheduler, Allocator& scratch,
+                            Span<float> block) noexcept;
+
+// 칸 값에서 그리는 LOD다(floor(min(칸 값, lastLodIndex)), 음수는 0 — 셰이더 TerrainSectionLod와
+// 같은 식). ComputeTerrainLodForView는 강제 값이 아니면 lastLodIndex로 자르지 않으므로 여기서
+// 자른다.
+ROCKS_RENDERER_API uint32 TerrainDrawLod(const TerrainRenderDesc& desc, float cell) noexcept;
 
 } // namespace rocks::render

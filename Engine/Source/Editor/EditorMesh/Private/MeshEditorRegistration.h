@@ -1,0 +1,97 @@
+#pragma once
+
+#include "MeshEditorWindow.h"
+
+#include <EditorFramework/Commands/EditorCommands.h>
+#include <EditorFramework/Shell/AssetEditorExtension.h>
+#include <EditorFramework/Shell/AssetKindToken.h>
+#include <EditorFramework/Shell/ShellExtensionToken.h>
+
+#include <Core/Containers/Array.h>
+#include <Core/Lifetime/ModuleLease.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Result.h>
+#include <UiFramework/Application/Commands.h>
+
+namespace rocks::editor {
+
+class AssetKindRegistry;
+class ShellExtensions;
+
+// 메시 편집기 모듈의 셸 등록이다(Docs/Design/MeshEditor 6.4–6.6절 MX1): 명령 셋 둘
+// (Strata.StaticMeshEditor·Strata.SkeletalMeshEditor — MX1에는 명령이 없다),
+// StaticMesh·SkeletalMesh 종류(셸 테이블에서 옮겨 온 표시 이름·아이콘·색·분류 — open·create 비움),
+// 에셋 편집기 둘 (StaticMeshEditor·SkeletalMeshEditor — MeshEditorWindow)을 올리고 놓는다. 소유
+// 스레드 전용이다.
+//
+// 사용 예(모듈 Startup·Shutdown):
+//   (void)registration.Register({.extensions = shell->Extensions(), .kinds = shell->AssetKinds(),
+//                                .commands = shell->Commands()},
+//                               context.Lease());
+//   registration.Release();
+class MeshEditorRegistration final {
+public:
+    // 셸 재료다(Release까지 산다).
+    struct Shell {
+        ShellExtensions& extensions;
+        AssetKindRegistry& kinds;
+        EditorCommands& commands;
+    };
+
+    explicit MeshEditorRegistration(Allocator& allocator) noexcept;
+    ~MeshEditorRegistration() noexcept;
+
+    MeshEditorRegistration(const MeshEditorRegistration&) = delete;
+    MeshEditorRegistration& operator=(const MeshEditorRegistration&) = delete;
+
+    // 명령 셋 둘 → 종류 둘 → 편집기 둘을 올린다. 오류: 두 번 AlreadyExists, 각 등록의 오류(올린
+    // 것은 모두 놓는다 — 셸 테이블에 메시 줄이 남아 있으면 종류 등록이 AlreadyExists).
+    Result<void> Register(const Shell& shell, ModuleLease lease) noexcept;
+
+    // 편집기(host가 그 창 내용을 놓는다)·종류·명령 셋 등록을 놓는다. 올리지 않았으면 아무것도 하지
+    // 않는다.
+    void Release() noexcept;
+
+    bool IsRegistered() const noexcept {
+        return extensions_ != nullptr;
+    }
+
+    // 명령 셋이다(첫 Register 전이면 null — 시험).
+    const ui::CommandSet* StaticCommandSet() const noexcept {
+        return staticCommands_.Get();
+    }
+
+    const ui::CommandSet* SkeletalCommandSet() const noexcept {
+        return skeletalCommands_.Get();
+    }
+
+private:
+    Result<AssetEditorContent> Make(MeshEditorKind kind, const AssetEditorArgs& args) noexcept;
+    // self-test 내용 검사다(content가 이 등록이 만든 kind 종류의 창 내용이면 그 창 검사 — 아니면
+    // Error와 거짓).
+    bool SelfCheck(MeshEditorKind kind, ui::Element& content) noexcept;
+    // 명령 셋 둘을 만들고(첫 Register) 셸에 올린다(6.6절).
+    Result<void> RegisterCommands(const Shell& shell, const ModuleLease& lease) noexcept;
+    // 종류 하나와 편집기 하나를 올린다(6.4·6.5절).
+    Result<void> RegisterKind(const Shell& shell, MeshEditorKind kind, const ModuleLease& lease,
+                              AssetKindToken& kindToken, ShellExtensionToken& editorToken) noexcept;
+    // 올린 모든 토큰을 놓는다(Release·등록 실패 되감기 — 셋 정의는 남는다).
+    void ReleaseTokens() noexcept;
+
+    Allocator& allocator_;
+    // Register가 받은 셸 재료다(Release까지).
+    ShellExtensions* extensions_ = nullptr;
+    // 명령 셋 정의다(첫 Register가 만든다 — 다시 시작하면 같은 정의를 올린다, 6.6절 3).
+    SharedPtr<ui::CommandSet> staticCommands_;
+    SharedPtr<ui::CommandSet> skeletalCommands_;
+    // 만든 창 내용이다(self-test 검사가 창 내용으로 찾는다 — 놓인 창은 다음 Make가 치운다).
+    Array<WeakPtr<MeshEditorWindow>> windows_;
+    AssetKindToken staticKind_;
+    AssetKindToken skeletalKind_;
+    ShellExtensionToken staticEditor_;
+    ShellExtensionToken skeletalEditor_;
+    CommandSetToken staticCommandsToken_;
+    CommandSetToken skeletalCommandsToken_;
+};
+
+} // namespace rocks::editor

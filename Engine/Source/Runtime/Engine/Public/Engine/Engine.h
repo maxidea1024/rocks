@@ -276,6 +276,10 @@ struct EngineConfig {
     // 프레임·단계를 호스트가 알리면 거짓으로 둔다(예: Rocks Strata Tryout 세션 Engine — 셸 프레임
     // 번호를 덮어쓰지 않는다).
     bool publishProcessState = true;
+    // 에디터 안에서 도는 Engine인지다(UE `GIsEditor` 자리 — 예: Rocks Strata Tryout 세션 Engine).
+    // 참이면 에디터 규칙을 따르는 Subsystem이 게임 호스트 동작을 끈다(EngineAssets는 언어별 에셋
+    // 판으로 바꾸지 않는다 — Docs/Design/Localization 6.5절 LZ5d5). 게임·Sandbox는 거짓이다.
+    bool editor = false;
     // 프로세스 모듈 로더다(필수, Docs/Design/ModuleLoader 3.11절 — 보통
     // launch::ApplicationContext::Modules(), 시험은 test::ProcessModules()). Initialize가 엔진
     // TypeRegistry의 타입 등록기(ModuleTypeRegistrations)를 이 로더에 붙여 이미 시작한 모듈의
@@ -472,6 +476,11 @@ public:
     // 호스트가 빌려준 설정 문맥이다(EngineConfig::settings — 없으면 null). 게임 스레드에서 쓴다.
     config::ConfigContext* Settings() const noexcept {
         return config_.settings;
+    }
+
+    // 에디터 안에서 도는 Engine인지다(EngineConfig::editor).
+    bool IsEditor() const noexcept {
+        return config_.editor;
     }
 
     // 호스트가 넘긴 프로세스 모듈 로더다(EngineConfig::modules — 초기화 뒤 null이 아니다).

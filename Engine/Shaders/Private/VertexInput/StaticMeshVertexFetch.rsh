@@ -1,7 +1,7 @@
 // 정적 메시 정점 속성 읽기다(Docs/Design/Renderer 21.5절). 정점 입력 타입 StaticMesh의 원문
 // StaticMeshVertexInput.rsh가 include한다. 머티리얼 원문을 include하지 않는다(위치 전용 엔진 타입도 쓴다).
 //
-// location 표(고정, 21.5절): 0 위치 float3, 1 tangent(w = 1), 2 법선(w = 쌍법선 부호), 3–6 UV 쌍
+// location 테이블(고정, 21.5절): 0 위치 float3, 1 tangent(w = 1), 2 법선(w = 쌍법선 부호), 3–6 UV 쌍
 // 0–3(채널 2k·2k+1), 7 정점 색. 장치 정점 배치는 Renderer가 메시마다 만들고(빈 UV·색은 공용 기본
 // stream), 형식 변형(Snorm 폭·Half·Float)은 배치가 흡수해 셰이더 입력은 모두 float다.
 //
@@ -92,6 +92,12 @@ struct VertexInputAttributes {
 #if STATIC_MESH_SKINNED
 #include "/Engine/Private/VertexInput/SkinnedMeshSkinning.rsh"
 #endif
+
+// 그리기 instance의 GPU Scene 행이다(Renderer 45.2.9절 — 정점 입력 계약: 메시는 instance 번호 목록,
+// 지형은 레코드에서 읽는다).
+uint GetVertexInputInstanceIndex(uint instanceId) {
+    return GpuSceneInstanceIndex(instanceId);
+}
 
 // local 위치(cm)다(skinned는 현재 pose로 skin한 값).
 float3 GetVertexInputLocalPosition(VertexInputAttributes input) {
