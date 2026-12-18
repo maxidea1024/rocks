@@ -354,7 +354,11 @@ enum class AssetDiagnosticCode : uint16 {
     // 쿠킹 처리기의 색인 태그 대조(Docs/Design/Ignis 14.6.9절 IG1c2 — 경고): 색인 태그가 패키지
     // 자료와 맞지 않아 쿠킹 판정이 보수적으로 됐다(예: 태그가 없어 빼야 할 라이트맵 텍스처가 쿠킹
     // 대상이 됨, related = 그 의존). 다시 저장하면 사라진다.
-    StaleIndexTags
+    StaleIndexTags,
+    // 쿠킹 대상 계산(Docs/Design/Localization 6.5절 "LZ5d2b 구현 규칙" LZ5d2c — 오류): 언어별 에셋
+    // 판을 둘 수 없는 형식(쿠킹 처리기 AcceptsLocalizedVariants가 거짓 — Prefab·레벨)의 판이다
+    // (asset = 판, related = 원본).
+    LocalizedVariantTypeNotSupported
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

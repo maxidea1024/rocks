@@ -79,6 +79,12 @@ public:
 
     Result<void> Cook(CookContext& context) const noexcept override;
 
+    // prefab은 언어별 에셋 판을 가질 수 없다(Docs/Design/Localization 6.5절 LZ5d2c — 레벨 배치가
+    // 원본 prefab id·쿠킹 revision으로 원형을 맞추고 원형 안 base·nested id가 원본이다).
+    bool AcceptsLocalizedVariants() const noexcept override {
+        return false;
+    }
+
     // 레벨 level의 배치 쿠커 키다(16.37.3절 B5): 레벨의 색인 Hard 의존 가운데 대표 타입이
     // PrefabAsset인 것에서 시작해 Hard 의존을 따라 걸은 prefab들의 행·해석할 수 없는 태그 값 수·
     // 평탄화 판이다(WriteDerivedKey와 같은 걷기·행). 오류: 등록 전 InvalidArgument, 걷기 한도
