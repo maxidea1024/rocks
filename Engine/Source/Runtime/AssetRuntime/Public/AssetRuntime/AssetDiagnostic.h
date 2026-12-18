@@ -344,7 +344,11 @@ enum class AssetDiagnosticCode : uint16 {
     // 레벨 저장 검증의 LD18(Docs/Design/LevelScript 11.8절 — World LevelDiagnosticCode의 같은 이름
     // 값, 오류): 레벨 스크립트의 Component가 PrimitiveComponent다. 편집기 저장·쿠킹이 낸다(Tryout
     // 복제는 같은 검사를 로그로 남기고, 쿠킹 본문 로드 위반은 CorruptData다).
-    LevelScriptCollider
+    LevelScriptCollider,
+    // 쿠킹 처리기의 색인 태그 대조(Docs/Design/Ignis 14.6.9절 IG1c2 — 경고): 색인 태그가 패키지
+    // 자료와 맞지 않아 쿠킹 판정이 보수적으로 됐다(예: 태그가 없어 빼야 할 라이트맵 텍스처가 쿠킹
+    // 대상이 됨, related = 그 의존). 다시 저장하면 사라진다.
+    StaleIndexTags
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

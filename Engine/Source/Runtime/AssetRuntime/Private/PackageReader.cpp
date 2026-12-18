@@ -1227,6 +1227,8 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "InvalidWidgetAsset";
     case AssetDiagnosticCode::LevelScriptCollider:
         return "LevelScriptCollider";
+    case AssetDiagnosticCode::StaleIndexTags:
+        return "StaleIndexTags";
     case AssetDiagnosticCode::EncoderUnavailable:
         return "EncoderUnavailable";
     case AssetDiagnosticCode::PlatformFormatFallback:
@@ -1434,6 +1436,7 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::ClothFeatureUnsupported:
     case AssetDiagnosticCode::ClothBoneMissing:
     case AssetDiagnosticCode::ClothMappingDegenerate:
+    case AssetDiagnosticCode::StaleIndexTags:
         return true;
     default:
         return false;

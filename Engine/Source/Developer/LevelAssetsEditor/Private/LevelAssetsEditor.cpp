@@ -81,6 +81,20 @@ Result<void> LevelTags(const AssetTypeHookContext& context, AssetTagSink& sink) 
         }
     }
 
+    // 조명 자료 대상이다(Docs/Design/Ignis 14.6.9절 IG1c2 — 레벨 쿠킹 처리기가 Follow로 판정).
+    const AssetId lighting = value.Value()->lightingData.asset;
+    if (!lighting.IsNull()) {
+        char storage[GuidTextBytes];
+        FixedStringBuilder text{Span<char>(storage)};
+        if (auto formatted = text.TryAppendFormat("{}", lighting); !formatted) {
+            return formatted;
+        }
+
+        if (auto added = sink.Add(LevelLightingDataTagKey, text.View()); !added) {
+            return added;
+        }
+    }
+
 #if ROCKS_WITH_EDITOR_DATA
     // 배치 원소가 더하는 노드 타입 가운데 본문 표에 없는 것이다(Docs/Design/Prefab/
     // 29-Pf8Cook.ko.md 16.37.3절 B5 — 레벨 쿠킹 키가 그 타입 기본값을 본다).
