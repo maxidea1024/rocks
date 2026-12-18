@@ -18,7 +18,9 @@ SR1b가 하지 않는 것과 그 단계:
 
 | 빠지는 것 | 단계 |
 |---|---|
-| 시작 인자(`RandomSeed`·태그 시작 상태·초기 전역 매개변수), 나눠 부르는 Tick, `RequestTransition`·`FinishTask` | SR1c |
+| 시작 인자(태그 시작 상태), 나눠 부르는 Tick, `RequestTransition`·`FinishTask` | SR1c(5장) |
+| `RandomSeed`(SRD35) | SR3 |
+| 초기 전역 매개변수 | SR2 |
 | binding 복사(`CopyBatch`·출력 binding·`bShouldCopyBoundProperties*`의 효과), 문맥 data·외부 data 수집 | SR2 |
 | event·delegate·전환 지연·일정 tick(`cachedRequestTick` 소비)·약한 문맥 | SR3 |
 | 여러 frame(Linked·LinkedAsset·Subtree), utility·무작위 선택, 스키마의 선택 규칙 | SR4·SR6 |
@@ -85,7 +87,7 @@ frame(`StateTreeExecutionFrame` — UE `FStateTreeExecutionFrame`): `rootState`,
 - **`Initialize(templ)`**: template만 쥐고 실행 상태를 초기값으로 둔다(SRD25 — SR1a의 전역 자리 만들기는 Start로 옮긴다). `Reset`은 자리를 모두 소멸하고 template을 놓는다.
 - **전역 자리**: Start가 template 기본값 `[0, GlobalInstanceDataNum)`을 복사해 만들고, frame이 사라질 때(Start 실패·완료 전환·Stop) 소멸한다.
 - **활성 자리**: `slots[i]`가 활성 자리 번호 i다(3.8절 — 활성 경로 자리는 0부터 연속). 상태를 넣을 때 그 상태의 `instanceDataNum`개를 뒤에 더하고(매개변수 자리 = `StateTreeCompactParameters` 기본값, task 자리 = 기본값 복사, instance 없는 task 자리는 빈 값), 뺄 때 뒤에서 소멸한다. UE `UpdateInstanceData`(공통 앞부분을 두고 나머지를 새로)와 같은 결과다 — 나간 상태의 instance는 UE에서도 다시 읽히지 않는다.
-- **평가 범위 자리**: condition instance는 한 condition 목록을 평가하는 동안만 산다(4.12절). 버퍼 하나를 Start가 template 최대 요구(4.12절)만큼 만든다(SRD27). 버퍼를 쓰는 동안(목록 하나의 평가나 상태 변화 event 묶음 하나) 사용 중 마커를 두고, 쓰는 중에 다시 쓰려 하면 Fatal `StateTree evaluation scope buffer is already in use`다 — 평가는 겹치지 않는다는 계약이다(UE는 평가마다 `alloca`라 겹쳐도 되지만, 콜백 안 요청 API가 생기는 SR1c·SR3에서 겹침이 생기면 instance가 조용히 덮어써지므로 막는다).
+- **평가 범위 자리**: condition instance는 한 condition 목록을 평가하는 동안만 산다(4.12절). 버퍼 하나를 Start가 template 최대 요구(4.12절)만큼 만든다(SRD27). 버퍼를 쓰는 동안(목록 하나의 평가나 상태 변화 event 묶음 하나) 사용 중 마커를 두고, 쓰는 중에 다시 쓰려 하면 Fatal `StateTree evaluation scope buffer is already in use`다 — 평가는 겹치지 않는다는 계약이다(UE는 평가마다 `alloca`라 겹쳐도 되지만, 콜백 안 요청 API가 생기는 SR1c·SR3에서 겹침이 생기면 instance가 조용히 덮어써지므로 막는다. SR1c는 condition 안 바로 처리 요청을 막아 겹치지 않는다 — 5장 SRD37).
 - `GetMutable(handle)`·`TypeOf(handle)`(3.8절)는 `GlobalInstanceData`(frame 전역)·`ActiveInstanceData`·`StateParameterData`(활성 자리 — 범위 밖은 nullptr)를 읽는다. `EvaluationScopeInstanceData`는 평가 중 문맥 `InstanceDataOf`로만 읽는다.
 - 노드 `InstanceDataOf`의 자리 종류 판정은 handle 종류다. 실행기는 노드를 부르기 전에 문맥에 "지금 노드"(노드·handle·평가 범위 offset — UE `FNodeInstanceDataScope`)를 두고 부른 뒤 되돌린다. 다른 노드의 자리를 읽으면 Fatal이다.
 
@@ -215,20 +217,20 @@ UE 1754–2000:
 
 ### 4.11 전환 판정
 
-UE `TriggerTransitions` 5734–6386(SR1b 몫 — 외부 요청·지연·event·delegate는 SR1c·SR3):
+UE `TriggerTransitions` 5734–6386(SR1b 몫 — 외부 요청은 SR1c(5장), 지연·event·delegate는 SR3). SR1c는 이 판정 함수 전체(1–7) 동안 바로 처리 마커를 둔다(UE 5748 — 5.4절 2):
 
-1. 요청을 지운다(요청 = `{ 소스 id, 대상, 우선순위, 선택 }`).
+1. 요청을 지운다(요청 = `{ 소스 id, 대상, 우선순위, 선택 }`). SR1c는 이어서 요청 대기열을 소비한다(5.4절 4).
 2. **처리기 모으기**: 활성 상태를 잎부터 뿌리로 — `hasTransitionTasks`이면 task를 역순(들어가기를 부른 것)으로 켜졌고 `ShouldAffectTransitions()`인 것을 처리기(task, `TransitionHandlingPriority()`)로, 상태 `hasTickTriggerTransitions || hasTransitionTasks`이면 처리기(상태, Normal)로 넣는다. 끝으로 template `hasGlobalTransitionTasks`이면 전역 task를 같은 방식으로 넣는다. 처리기 배열은 고정 칸 `StateTreeMaxTransitionHandlers`(= 활성 상태 상한 × (그룹당 task 상한 + 1) + 그룹당 task 상한)이고, 넘치면 Fatal `StateTree transition handler list is full`이다(컴파일 상한으로 닿지 않는 내부 오류 — 다른 고정 칸과 같다).
 3. 처리기를 우선순위 높은 것부터 안정 정렬한다(같으면 모은 순서).
 4. 처리기마다:
-   - task 처리기: Trace `{Indent}TriggerTransitions: '{Node}'` 뒤 `TriggerTransitions(ctx)`(SR1b에서는 부르기만 — 요청 API는 SR1c).
+   - task 처리기: Trace `{Indent}TriggerTransitions: '{Node}'` 뒤 `TriggerTransitions(ctx)`(task는 요청 API·`FinishTask`를 쓸 수 있다 — 5장).
    - 상태 처리기: 전환을 순서대로 — 꺼짐, 요청이 있고 전환 우선순위 ≤ 요청 우선순위, 완료 계열 trigger는 건너뛴다. OnTick이면 전환 condition(4.12절)이 참일 때 요청(아래 5)한다. 성공해도 다음 전환으로 간다(UE `break` 6130은 event 반복만 빠진다) — 같은 상태 뒤쪽의 더 높은 우선순위 전환이 요청을 바꾼다(앞 거르기가 낮거나 같은 것을 건너뛴다).
 5. **요청**(UE `RequestTransitionInternal`): 요청이 있고 그 우선순위 ≥ 새 우선순위면 거짓. 요청 전환은 `{ sourceStateId, targetState, currentRunStatus = 그때 lastTickStatus, changeType = Changed, priority }`다(UE `SetupNextTransition`). 대상이 완료 handle이면 요청을 두고 Debug `Transition on state '{State}' -> state '{Target}'`(`State`는 마지막 활성 상태) 뒤 참. 대상이 무효(None)면 빈 대상 요청을 두고 참(낮은 전환을 가린다). 아니면 선택(4.8절 — 소스 = 활성 경로의 소스 상태까지, 전역 처리기는 뿌리까지)이 성공하면 요청을 두고 Debug `Transition request. Source: '{State}'. Target: '{Target}'. Selected: '{Selected}'`(선택의 마지막 상태 이름 — UE 5667–5671) 뒤 참, 실패면 거짓.
 6. **완료 전환**: 요청이 없고 (`lastTickStatus` ≠ Running || `hasPendingCompletedState`)면:
    - 전역 칸이 Running이 아니면 `requestedStop` = 우선순위(·, 그 값) 뒤 끝.
    - 활성 상태를 뿌리부터 보아 칸 `CompletionStatus`가 Running이 아닌 첫 상태를 찾는다. 찾으면 trigger = Succeeded면 OnStateSucceeded, 아니면 OnStateFailed. 그 상태에서 뿌리 쪽으로: 상태의 완료 전환 마커(`hasCompletedTriggerTransitions || (Succeeded && hasSucceeded…) || (Failed && hasFailed…)`)이면 전환을 순서대로 — 꺼짐 건너뜀, 받기 = Stopped가 아니면 (trigger & 완료 trigger) ≠ 0, Stopped면 trigger == OnStateCompleted. 받고 condition이 참이면 요청(우선순위 Normal, 전환 fallback·변화 규칙)하고 성공하면 끝.
    - 찾았는데 요청이 없으면(UE 6213 `CurrentStatus != Unset` 블록 안): Debug `Could not trigger completion transition, jump back to root state.` 뒤 요청(소스 = 뿌리 상태, 대상 Root, 우선순위 Normal). 실패하면 Warning `State Tree ({Asset}) failed to select the root state. Stopping the tree with failure.` 뒤 `requestedStop` = 우선순위(·, Failed).
-   - 완료된 상태를 못 찾으면 아무것도 하지 않는다(SR1c `FinishTask`의 완료 제외 task가 이 길이다).
+   - 완료된 상태를 못 찾으면 아무것도 하지 않는다(`FinishTask`로도 닿지 않는다 — 5.7절 끝).
 7. 요청 대상이 무효면 요청을 지운다. 결과 = 요청이 있음.
 8. 판정 중 노드(task `TriggerTransitions`·condition)가 Stop을 부르면 미뤄진다(4.6절).
 
@@ -283,7 +285,7 @@ OnlyOnEvents 마커(`hasTickTasksOnlyOnEvents`·`cachedRequestTickOnlyOnEvents`)
 - `InstanceDataOf`에 지금 노드가 아닌 노드를 넘기면 Fatal(죽음 시험이 없으면 계약 주석과 검토로 둔다).
 - UE `TransitionReactivateTargetState`는 binding을 쓰므로 SR2 시험이다.
 - SRD32(실패한 걷기의 `target` 되돌림)는 SR1b에서 결과로 보이지 않는다: fallback 형제는 늘 소스 뒤라 활성이 아니고(NextSelectableState·NextSelectableParent 대상은 소스·그 부모의 다음 형제), 새 상태 경로에서는 `target`이 Sustained 판정에 쓰이지 않는다. 연결 frame이 활성 형제를 대상으로 만들 수 있는 SR4가 시험한다. SR1b는 검토와 변이 확인으로 둔다.
-- SR1b 데이터로 닿지 않아 검토로 두는 길: 완료된 상태를 못 찾은 완료 판정(4.11절 6 끝 — SR1c `FinishTask`), 완료 버퍼 수 상한(4.15절), 내부 오류 Fatal 셋(실행 중 빈 활성 상태 4.10절 3, 처리기 배열 넘침 4.11절 2, 평가 범위 버퍼 겹침 4.3절).
+- SR1b 데이터로 닿지 않아 검토로 두는 길: 완료된 상태를 못 찾은 완료 판정(4.11절 6 끝 — SR1c `FinishTask`로도 닿지 않는다, 5.7절), 완료 버퍼 수 상한(4.15절), 내부 오류 Fatal 셋(실행 중 빈 활성 상태 4.10절 3, 처리기 배열 넘침 4.11절 2, 평가 범위 버퍼 겹침 4.3절).
 
 ### 4.15 컴파일과 SR1a 변경
 
