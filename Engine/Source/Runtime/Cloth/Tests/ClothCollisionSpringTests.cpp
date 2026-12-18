@@ -62,7 +62,7 @@ struct SpringTestDirect {
         data.config.collisionThickness = 0.0f;
         data.config.useSelfCollisions = true;
         data.config.selfCollisionFriction = 0.0f;
-        cloth.data = &data;
+        cloth.data = data;
     }
 
     // 입자를 놓고(x = p = 보간 애니메이션 위치) LOD sim 삼각형 triangles로 LOD를 만든다(v = 0).
@@ -114,7 +114,7 @@ struct SpringTestDirect {
         }
 
         return cloth_solver::BuildLodVelocityField(*lod.Value(), mesh).IsOk() &&
-               cloth_solver::BuildLodCollisionSprings(state, *lod.Value(), cloth.data->config,
+               cloth_solver::BuildLodCollisionSprings(state, *lod.Value(), *cloth.data.config,
                                                       allocator)
                    .IsOk();
     }
@@ -852,7 +852,7 @@ TEST(ClothCollisionSpring_AfterCollision) {
         REQUIRE(SpringTestPrepareAfter(allocator, reversed, reversedData));
 
         // 직접 만든 천의 실행 중 설정은 데이터 설정이다(13.6.1절).
-        advanced.cloth.config = advanced.cloth.data->config;
+        advanced.cloth.config = *advanced.cloth.data.config;
         REQUIRE(cloth_solver::AdvanceOneTimeStep(advanced.state, advanced.cloth,
                                                  advanced.cloth.lods[0], SpringTestDelta,
                                                  iterationCount));

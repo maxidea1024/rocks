@@ -268,14 +268,11 @@ TEST(SkinnedMeshClothLoad_ReadsClothPart) {
     CHECK(lod0.clothDataIndices[0] == 1 && lod0.clothDataIndices[1] == 0);
     CHECK(shared.lods[1].clothDataIndices.IsEmpty());
     const SkinnedMeshCloth& cape = shared.cloth[0];
-    REQUIRE(cape.data);
-    CHECK(cape.data->name == rig.Intern("Cape"));
-    CHECK(cape.data->physicsAsset.Handle().IsNull());
-    REQUIRE(cape.data->lods.Size() == 1);
-    CHECK(cape.data->lods[0].simMesh.positions.Size() == ClothLoadSide * ClothLoadSide);
-    CHECK(cape.data->lods[0].simMesh.positions[3] ==
-          Vec3(ClothLoadSpacing, ClothLoadSpacing, 0.0f));
-    CHECK(cape.data->referenceBoneIndex == ClothLoadArm);
+    CHECK(cape.data.name == rig.Intern("Cape"));
+    REQUIRE(cape.data.lods.Size() == 1);
+    CHECK(cape.data.lods[0].simMesh.positions.Size() == ClothLoadSide * ClothLoadSide);
+    CHECK(cape.data.lods[0].simMesh.positions[3] == Vec3(ClothLoadSpacing, ClothLoadSpacing, 0.0f));
+    CHECK(cape.data.referenceBoneIndex == ClothLoadArm);
     CHECK(cape.hasCollision);
     REQUIRE(cape.collision.spheres.Size() == 1);
     // 구는 body 0번에 붙고 body 0번은 arm 뼈다.
@@ -285,8 +282,7 @@ TEST(SkinnedMeshClothLoad_ReadsClothPart) {
     CHECK(cape.collision.spheres[0].radius == ClothLoadSphereRadius);
     CHECK(cape.collision.rootBoneScale == ClothLoadRootScale);
     const SkinnedMeshCloth& skirt = shared.cloth[1];
-    REQUIRE(skirt.data);
-    CHECK(skirt.data->name == rig.Intern("Skirt"));
+    CHECK(skirt.data.name == rig.Intern("Skirt"));
     CHECK(!skirt.hasCollision);
     CHECK(skirt.collision.spheres.IsEmpty() && skirt.collision.usedBones.IsEmpty());
 }

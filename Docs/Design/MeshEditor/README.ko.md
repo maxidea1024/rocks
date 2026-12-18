@@ -1,12 +1,12 @@
 # 메시 편집기(MeshEditor) 설계
 
-기준일: 2026-12-18, 개정 6. 이 문서는 Rocks Strata의 메시 에셋 편집기(`EditorMesh` 모듈)를 정한다. 다루는 편집기는 정적 메시 편집기(Static Mesh Editor)와 스킨 메시 편집기(Skeletal Mesh Editor)다. 스켈레톤·애니메이션 클립 편집기는 `EditorAnimation`(Strata 9장 묶음 F)이 맡고 이 문서 범위 밖이다.
+기준일: 2026-12-19, 개정 7. 이 문서는 Rocks Strata의 메시 에셋 편집기(`EditorMesh` 모듈)를 정한다. 다루는 편집기는 정적 메시 편집기(Static Mesh Editor)와 스킨 메시 편집기(Skeletal Mesh Editor)다. 스켈레톤·애니메이션 클립 편집기는 `EditorAnimation`(Strata 9장 묶음 F)이 맡고 이 문서 범위 밖이다.
 
 기준은 UE 5.8 `ED/StaticMeshEditor`·`ED/SkeletalMeshEditor`(Persona 위)·`ED/ClothPainter`다. 목표는 UE와 같은 수준으로 메시를 살펴보고 고칠 수 있는 편집기다. 축소하지 않고 단계로 나눈다. 천 패널(천 시뮬레이션 CX9d — 요청 CXR4)이 이 문서의 첫 구현 목표다. 맡을 세션이 없어 물리 세션이 쓴다(2026-12-18 사용자).
 
 UE 근거는 UE 5.8 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약어는 [MaterialEditor](../MaterialEditor/README.ko.md)와 같다(`ED/` = `Engine/Source/Editor/`).
 
-상태: **설계(개정 6)**. 결정은 모두 권장안이다. 다음은 MX1이다(4장).
+상태: **설계(개정 7)**. 결정은 모두 권장안이다. MX1·MX3 끝, 다음은 MX2다(4장).
 
 ## 장
 
@@ -17,6 +17,7 @@ UE 근거는 UE 5.8 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약어
 | [03-Clothing](03-Clothing.ko.md) | 천 패널(CX9d)의 결정(MXC1–MXC15): 천 편집 함수(UI 없는 층), 섹션 천 콤보, viewport 섹션 메뉴, Clothing 탭, 칠하기 모드·도구, 칠한 값 보기, 시뮬레이션 미리보기 |
 | [04-Stages](04-Stages.ko.md) | 단계 MX1–MX9, 선행·막힘·다른 세션 요청, 완료 기준, 시험 |
 | [05-MX3ClothEditing](05-MX3ClothEditing.ko.md) | MX3 세부: 천 편집 함수 API·섹션 추출·이름 규칙·진단, 쿠킹 LOD 고르기 공용화, 섹션 `disabled` 데이터 |
+| [06-MX1Frame](06-MX1Frame.ko.md) | MX1 세부: `EditorMesh` 모듈·공개 이름·종류 옮기기·편집기 등록·명령 셋 뼈대·창 내용(Details·Viewport 자리 글·UE 배치)·self-check·셸 self-test·시험 |
 
 ## 요약
 
@@ -38,6 +39,7 @@ UE 근거는 UE 5.8 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약어
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 7 | 2026-12-19 | MX1 세부(6장): UE 5.8 이름 확인(표시 이름 "StaticMesh Editor"·"SkeletalMeshEditor", 탭 "Viewport"·"Details"·"Viewport 1"·"Asset Details", 명령 문맥 "StaticMesh Editor"(부모 EditorViewport — MX5에서 잇는다)·"Skeletal Mesh Editor"), 의존은 쓰는 것만, 셸 테이블에서 메시 종류 둘을 옮김, 빈 명령 셋, 정적 배치 몫 0.25 / 0.95, self-test는 `CreateAsset`으로 빈 메시를 만들어 엶 |
 | 6 | 2026-12-18 | MX3 구현 리뷰 반영(5장): 만들기도 묶인 섹션 거부, 묶기의 천 LOD 번호 밖은 `ClothEditBind`(UE `Error_NoClothingLod`), 묶기가 본 계층 검증·쓰는 본 번호 다시 구하기, 만들기 설정 이름은 `StringView`, `DeleteCloth` 순서 문구, 되돌리기 assert |
 | 5 | 2026-12-18 | MX3 구현 맞춤(5장): allocator는 메시 Registry 객체 allocator·대상 배열 allocator(인자 없음은 그대로), 기준 본 scratch는 `cloth.lods` allocator, 예산 경고 `count`는 예산 |
 | 4 | 2026-12-18 | MX3 리뷰 반영: `ClothEditContext`(Registry StructRefArray API·Package·Name pool·경고 출력), allocator 인자 없음, `ObjectHandle physicsAsset`, 기존 공용 함수 재사용(`ResolveClothUsedBones`·`ClothReferenceBone`·`PushClothWeightMaps`·`CountClothFixedVertices`), `BindCloth`·`UnbindCloth` 규칙을 UE대로, LOD 만들기는 바인딩을 건드리지 않음·Remove From Mesh 인자, `influenceCount`, 칠한 map 기본 항목, 전환 자료 비움, `disabled`는 LOD 0 대체로 물려받지 않고 켤 때 유효 정보 사본, 쿠킹 머리 섹션 flag와 머리 판 올림, 이름 규칙(None 거부·접미), UE와 다른 점 3.2절 9–11 |

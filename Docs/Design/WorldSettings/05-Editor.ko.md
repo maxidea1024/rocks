@@ -40,7 +40,7 @@ Strata 몫이다. 셸·패널은 Strata 세션이 구현하므로 이 장은 요
 
 - 패널 편집은 Inspector 편집과 같은 트랜잭션·undo·redo·레벨 dirty다. undo·redo도 필드 알림을 낸다(2.7절 — UE `PostTransacted`).
 - 값 자르기는 2.7절이다. 소비자가 편집 결과를 시스템에 다시 거는 일(오디오 기본값, 내비게이션 설정)은 각 소비자가 필드 알림으로 한다.
-- `forceNoPrecomputedLighting`을 켜면 UE는 "build lighting once to propagate the change" 대화상자를 띄운다(`WorldSettings.cpp:963`). Rocks는 같은 뜻의 알림(Ignis 12장 굽기 흐름)을 IG3가 정한다.
+- `forceNoPrecomputedLighting`을 켜면 UE는 "build lighting once to propagate the change" 대화상자를 띄운다(`WorldSettings.cpp:963`). Rocks는 같은 뜻의 알림(Ignis 12장 굽기 흐름)을 게시 흐름 IG7이 낸다(Ignis 14.8.1절).
 
 ## 5.6 맵 검사·책갈피
 

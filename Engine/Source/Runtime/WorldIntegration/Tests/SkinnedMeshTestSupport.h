@@ -283,7 +283,7 @@ struct SkinnedAssets {
         rocks::Allocator& allocator, uint32 lodCount, uint32 noDataMask = 0,
         rocks::AssetId skeletonId = {}, bool rootOnlyLastLod = false, uint32 clothLodMask = 0,
         rocks::SharedPtr<const rocks::PhysicsAssetShared> physics = {}, uint16 clothBone = 0,
-        void (*editCloth)(rocks::ClothingData&, const void*) noexcept = nullptr,
+        void (*editCloth)(rocks::ClothingSimulationData&, const void*) noexcept = nullptr,
         const void* editContext = nullptr) noexcept {
         auto made = rocks::SharedPtr<rocks::SkinnedMeshShared>::TryMake(allocator, allocator);
         if (!made) {
@@ -356,17 +356,18 @@ struct SkinnedAssets {
     // 있으면 다 만든 천 데이터와 editContext로 부른다.
     static bool AddTestCloth(rocks::Allocator& allocator, uint32 lodCount, uint32 clothLodMask,
                              rocks::SkinnedMeshShared& shared, uint16 clothBone = 0,
-                             void (*editCloth)(rocks::ClothingData&,
+                             void (*editCloth)(rocks::ClothingSimulationData&,
                                                const void*) noexcept = nullptr,
                              const void* editContext = nullptr) noexcept {
         constexpr float TestClothSide = 10.0f;
         constexpr float TestClothFree = 1000.0f;
-        auto made = rocks::UniquePtr<rocks::ClothingData>::TryMake(allocator, allocator);
-        if (!made) {
+        auto cloth = shared.cloth.TryEmplaceBack(allocator);
+        if (!cloth) {
             return false;
         }
 
-        rocks::ClothingData& data = *made.Value();
+        // 로드 사본의 천 실행 사본에 바로 채운다(13.3.14절).
+        rocks::ClothingSimulationData& data = cloth.Value()->data;
         auto lod = data.lods.TryEmplaceBack(allocator);
         if (!lod) {
             return false;
@@ -429,12 +430,6 @@ struct SkinnedAssets {
             editCloth(data, editContext);
         }
 
-        auto cloth = shared.cloth.TryEmplaceBack(allocator);
-        if (!cloth) {
-            return false;
-        }
-
-        cloth.Value()->data = rocks::Move(made.Value());
         return true;
     }
 
