@@ -14,6 +14,14 @@ namespace static_mesh_builder_weld_tests_file {
 
 using namespace rocks::mesh_tools_test;
 
+// 이 파일은 용접·섹션·UV 채널 규칙만 보므로 라이트맵 UV 생성을 끈다(생성 채널은 seam에서 정점을
+// 더 가른다 — Docs/Design/Ignis 14.7.2절, StaticMeshLightmapUvTests가 본다).
+StaticMeshBuildInput WeldInputFor(const MeshSource& mesh) noexcept {
+    StaticMeshBuildInput input = InputFor(mesh);
+    input.settings.generateLightmapUVs = false;
+    return input;
+}
+
 // 삼각형 A (0,0,0)(100,0,0)(0,100,0)과 B (d,0,0)(0,−100,0)(100,−100,0). 정점은 따로이고 A의 0번과
 // B의 0번(코너 0과 3)만 위치가 겹친다. UV 채널 둘(채널 0 = 평면 매핑, 채널 1 = 채널 0 + 1 — 채널
 // 1은 tangent에 쓰이지 않아 UV 비교만 따로 바꿀 수 있다). 두 면 모두 법선 −Z, tangent +X다.
@@ -29,7 +37,7 @@ bool BuildTwinTriangles(MeshSource& mesh, float d) noexcept {
 
 uint32 BuildVertexCount(const MeshSource& mesh, bool removeDegenerates = true) noexcept {
     SystemAllocator allocator;
-    StaticMeshBuildInput input = InputFor(mesh);
+    StaticMeshBuildInput input = WeldInputFor(mesh);
     input.settings.removeDegenerates = removeDegenerates;
     StaticMeshBuildResult built(allocator);
     return BuildStaticMeshLod(input, built) ? built.VertexCount() : MeshNoIndex;
@@ -63,7 +71,7 @@ TEST(StaticMeshBuild_WeldPositionThreshold) {
     // 두 배로 늘리면 겹치는 후보였어도 합치지 않는다.
     MeshSource mesh(allocator);
     REQUIRE(BuildTwinTriangles(mesh, MeshPointsSameThreshold));
-    StaticMeshBuildInput input = InputFor(mesh);
+    StaticMeshBuildInput input = WeldInputFor(mesh);
     input.settings.buildScale = Vec3d(2.0, 1.0, 1.0);
     StaticMeshBuildResult built(allocator);
     REQUIRE(BuildStaticMeshLod(input, built));
@@ -98,7 +106,7 @@ TEST(StaticMeshBuild_WeldRequiresEveryAttribute) {
         CHECK(LinearColor(NextUp(0.5f), 0.25f, 0.125f, 1.0f).ToSRGB() ==
               LinearColor(0.5f, 0.25f, 0.125f, 1.0f).ToSRGB());
         StaticMeshBuildResult built(allocator);
-        REQUIRE(BuildStaticMeshLod(InputFor(mesh), built));
+        REQUIRE(BuildStaticMeshLod(WeldInputFor(mesh), built));
         CHECK(built.VertexCount() == 5);
         REQUIRE(built.colors.Size() == 5);
         CHECK(built.colors[built.indices[3]].x == 0.5f);
@@ -121,7 +129,7 @@ TEST(StaticMeshBuild_WeldRequiresEveryAttribute) {
             mesh.SetFloat(sign, 0, corner, -1.0f);
         }
 
-        StaticMeshBuildInput input = InputFor(mesh);
+        StaticMeshBuildInput input = WeldInputFor(mesh);
         input.settings.recomputeNormals = false;
         input.settings.recomputeTangents = false;
         SystemAllocator local;
@@ -150,7 +158,7 @@ TEST(StaticMeshBuild_DegenerateTriangles) {
     for (uint32 remove = 0; remove < 2; ++remove) {
         MeshSource shared(allocator);
         REQUIRE(mesh_source_test::BuildSharedMesh(shared));
-        StaticMeshBuildInput input = InputFor(shared);
+        StaticMeshBuildInput input = WeldInputFor(shared);
         input.settings.removeDegenerates = remove != 0;
         StaticMeshBuildResult built(allocator);
         REQUIRE(BuildStaticMeshLod(input, built));
@@ -197,7 +205,7 @@ TEST(StaticMeshBuild_SlotMatchingAndSectionInfo) {
     const StringView slots[] = {"glass", "PAINT", "", "paint"};
     const MeshBuildSectionInfo info[] = {
         {MeshNoIndex, false}, {7, true}, {MeshNoIndex, true}, {MeshNoIndex, true}, {2, false}};
-    StaticMeshBuildInput input = InputFor(mesh);
+    StaticMeshBuildInput input = WeldInputFor(mesh);
     input.slotNames = slots;
     input.sectionInfo = Span<const MeshBuildSectionInfo>(info, 4);
     StaticMeshBuildResult built(allocator);
@@ -230,7 +238,7 @@ TEST(StaticMeshBuild_SlotMatchingAndSectionInfo) {
     MeshSource unnamed(allocator);
     REQUIRE(BuildPolygonMesh(unnamed, points, polygons, 5, false));
     const StringView none[] = {"Body", ""};
-    StaticMeshBuildInput plain = InputFor(unnamed);
+    StaticMeshBuildInput plain = WeldInputFor(unnamed);
     plain.slotNames = none;
     REQUIRE(BuildStaticMeshLod(plain, built));
     for (const MeshBuildSection& section : built.sections) {
@@ -255,7 +263,7 @@ TEST(StaticMeshBuild_SectionsFollowGroups) {
     MeshSource mesh(allocator);
     REQUIRE(BuildPolygonMesh(mesh, points, polygons, 3, true));
     StaticMeshBuildResult built(allocator);
-    REQUIRE(BuildStaticMeshLod(InputFor(mesh), built));
+    REQUIRE(BuildStaticMeshLod(WeldInputFor(mesh), built));
     const uint32 expected[] = {3, 4, 5, 9, 10, 11, 0, 1, 2, 6, 7, 8};
     REQUIRE(built.indices.Size() == 12);
     for (uint32 index = 0; index < 12; ++index) {
@@ -283,7 +291,7 @@ TEST(StaticMeshBuild_UvChannelsAndColors) {
     }
 
     StaticMeshBuildResult built(allocator);
-    REQUIRE(BuildStaticMeshLod(InputFor(mesh), built));
+    REQUIRE(BuildStaticMeshLod(WeldInputFor(mesh), built));
     REQUIRE(built.VertexCount() == 4 && built.texCoordChannels == 3);
     REQUIRE(built.texCoords.Size() == 12 && built.colors.Size() == 4);
     for (uint32 channel = 0; channel < 3; ++channel) {
@@ -306,7 +314,7 @@ TEST(StaticMeshBuild_SanitizeWarningsUseSourceAttributes) {
     mesh.SetVec2(uv, 0, 2, Vec2(2000.0f, 0.0f));
     mesh.SetVec4(color, 0, 0, Vec4(mesh_source_test::TestInfinity(), 0.0f, 0.0f, 1.0f));
     StaticMeshBuildResult built(allocator);
-    REQUIRE(BuildStaticMeshLod(InputFor(mesh), built));
+    REQUIRE(BuildStaticMeshLod(WeldInputFor(mesh), built));
     uint32 found = 0;
     for (const MeshDiagnostic& warning : built.warnings) {
         if (warning.issue == MeshIssue::NonFiniteTexCoord ||

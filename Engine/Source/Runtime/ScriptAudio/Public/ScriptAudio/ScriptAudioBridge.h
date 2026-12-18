@@ -26,12 +26,18 @@ inline constexpr Guid ScriptAudioPlay2DFunctionId{0x53415544ull, 0x504c324401ull
 inline constexpr Guid ScriptAudioPlayAtFunctionId{0x53415544ull, 0x504c415401ull};
 inline constexpr Guid ScriptAudioStartLoopFunctionId{0x53415544ull, 0x534c4f5001ull};
 // 결과 타입 `LoopHandle`의 schema ID다(schema `held` 객체 타입 — 엔진 클래스가 없는 host 값
-// 타입이다, f-D2). 그 함수의 schema ID다(f-D5):
+// 타입이다, f-D2). 그 함수의 schema ID다(f-D5, 일시정지는 30.5절 f3-D1):
 //   IsPlaying(): bool   — pure
 //   Stop()
+//   Pause()
+//   Resume()
+//   IsPaused(): bool    — pure
 inline constexpr Guid ScriptAudioLoopHandleTypeId{0x53415544ull, 0x4c4f4f5001ull};
 inline constexpr Guid ScriptAudioIsPlayingFunctionId{0x53415544ull, 0x4953504c01ull};
 inline constexpr Guid ScriptAudioStopFunctionId{0x53415544ull, 0x53544f5001ull};
+inline constexpr Guid ScriptAudioPauseFunctionId{0x53415544ull, 0x5041555301ull};
+inline constexpr Guid ScriptAudioResumeFunctionId{0x53415544ull, 0x5245535501ull};
+inline constexpr Guid ScriptAudioIsPausedFunctionId{0x53415544ull, 0x4953504101ull};
 // 동시에 쥘 수 있는 loop 유지 자원 수 상한이다(f-D4 — 엔진 재생 표 MaxPlaybacks와 같다. 넘는
 // 획득은 null과 Warning).
 inline constexpr uint32 ScriptAudioMaxLoops = 1024;
@@ -45,7 +51,9 @@ inline constexpr uint32 ScriptAudioMaxLoops = 1024;
 // - `StartLoop(sound)`: 2D 재생을 시작하고 `LoopHandle`을 돌려준다(UE SpawnSound2D). 값이 끝나면
 //   (블록 끝·필드 덮어쓰기·소유 instance 비활성·파괴) fade-stop한다. 반복 여부는 사운드 설정을
 //   따른다(반복이 아니면 한 번 재생하고 끝난다).
-// - `LoopHandle.IsPlaying()`: 재생 대기·재생 중이면 참. `LoopHandle.Stop()`: 지금 fade-stop한다.
+// - `LoopHandle.IsPlaying()`: 재생 대기·재생 중이면 참(멈춰도 참 — UE와 같다). `LoopHandle.Stop()`:
+//   지금 fade-stop한다. `Pause()`·`Resume()`: 그 재생만 멈추고 잇는다(UE UAudioComponent::
+//   SetPaused — 30.5절). `IsPaused()`: 멈춤 요청 값이다(scene 일시정지는 들어가지 않는다).
 // 사운드 값은 에셋 bridge가 쥔 lease의 SoundSource에서 재생마다 스냅숏(MakePlayable)을 만든다.
 // 실패(상주 아님·PCM 없음·World·AudioWorldSubsystem 없음·재생 거부·칸 상한)는 원인 Warning 한
 // 줄이고, `StartLoop`은 null이다. 엔진 오디오가 없는 실행(서버·`--no-sound`)은 실패가 아니다:
@@ -95,7 +103,7 @@ public:
         return playFailures_;
     }
 
-    // 확장 install이다(ScriptSessionInstall): host 정의 함수 다섯과 host 값 종류 `AudioLoop`을
+    // 확장 install이다(ScriptSessionInstall): host 정의 함수 여덟과 host 값 종류 `AudioLoop`을
     // 등록한다. 다른 session이면 InvalidArgument, 에셋 bridge가 이 session에 없으면
     // DependencyFailed, 등록 실패는 그 오류이고 reason에 영어 한 줄 사유를 남긴다.
     static Result<void> Install(void* context, ScriptSession& session, ScriptRuntime& runtime,
@@ -108,7 +116,10 @@ private:
         PlayAt,
         StartLoop,
         IsPlaying,
-        Stop
+        Stop,
+        Pause,
+        Resume,
+        IsPaused
     };
 
     // loop 유지 자원 칸이다(f-D5). host 값 번호 = 세대 << 칸 bit | 칸.

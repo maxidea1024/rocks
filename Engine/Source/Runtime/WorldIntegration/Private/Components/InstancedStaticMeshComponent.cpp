@@ -14,7 +14,8 @@
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 
 // 인스턴스 정적 메시 컴포넌트다(Docs/Design/EngineRuntime 43장 CM6a1): 인스턴스 데이터·API·
-// 알림·bounds. 겹침 질의는 InstancedStaticMeshQueries.cpp다.
+// 알림·bounds. 겹침 질의는 InstancedStaticMeshQueries.cpp, 인스턴스 body는
+// InstancedStaticMeshPhysics.cpp다.
 namespace rocks {
 
 namespace {
@@ -48,7 +49,9 @@ bool AllFinite(Span<const float> values) noexcept {
 
 InstancedStaticMeshComponent::InstancedStaticMeshComponent(Allocator& allocator) noexcept
     : StaticMeshComponent(allocator), perInstanceSmData_(allocator),
-      perInstanceSmCustomData_(allocator), updates_(allocator), listeners_(allocator) {
+      perInstanceSmCustomData_(allocator), updates_(allocator), listeners_(allocator),
+      instanceBodies_(allocator), instanceGeometry_(allocator),
+      instanceTriangleMaterials_(allocator) {
     // UE 생성자(ISM.cpp:2354–2373): Movable(기반 기본값과 같다), 겹침은 인스턴스마다.
     SetMultiBodyOverlap(true);
 }
@@ -75,6 +78,10 @@ Result<int32> InstancedStaticMeshComponent::AddInstance(const Transform& transfo
     }
 
     if (auto reserved = ReserveUpdates(1); !reserved) {
+        return Result<int32>::Failure(reserved.Error());
+    }
+
+    if (auto reserved = ReserveInstanceBodies(static_cast<int32>(count + 1)); !reserved) {
         return Result<int32>::Failure(reserved.Error());
     }
 
@@ -129,6 +136,10 @@ Result<void> InstancedStaticMeshComponent::AddInstances(Span<const Transform> tr
         return reserved;
     }
 
+    if (auto reserved = ReserveInstanceBodies(static_cast<int32>(total)); !reserved) {
+        return reserved;
+    }
+
     if (auto reserved = ReserveInstanceStates(static_cast<int32>(total)); !reserved) {
         return reserved;
     }
@@ -177,6 +188,10 @@ Result<void> InstancedStaticMeshComponent::ReserveInstances(int32 count) noexcep
 
     // 가장 큰 묶음(RemoveAt — Removed 하나 + 당긴 인스턴스마다 Relocated)을 담는다.
     if (auto reserved = updates_.TryReserve(instances + 1); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = ReserveInstanceBodies(count); !reserved) {
         return reserved;
     }
 
@@ -257,14 +272,12 @@ InstancedStaticMeshComponent::GetInstanceTransform(int32 index, bool worldSpace)
         return Result<Transform>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const Transform& local = perInstanceSmData_[static_cast<usize>(index)].transform;
     if (!worldSpace) {
-        return Result<Transform>::Success(local);
+        return Result<Transform>::Success(perInstanceSmData_[static_cast<usize>(index)].transform);
     }
 
-    // UE FTransform(Matrix) * GetComponentTransform() — 성분별 곱(shear를 버린다).
-    return Result<Transform>::Success(
-        Transform3d::MultiplyDiscardShear(local.ToTransform3d(), ComponentToWorld()).ToTransform());
+    // body 자리와 같은 계산이다(InstancedStaticMeshPhysics.cpp).
+    return Result<Transform>::Success(InstanceWorldTransform(index));
 }
 
 Result<void> InstancedStaticMeshComponent::UpdateInstanceTransform(int32 index,
@@ -537,19 +550,15 @@ ComponentBounds InstancedStaticMeshComponent::CalcBounds(const Transform& world)
     return result;
 }
 
-bool InstancedStaticMeshComponent::WantsSystemState(SystemStateKind kind) const noexcept {
-    // CM6a1은 렌더·물리 상태를 만들지 않는다(ERD155 — 컴포넌트 위치에 메시 하나로 그리거나 body
-    // 하나를 만드는 잘못을 막는다).
-    if (kind == SystemStateKind::Render || kind == SystemStateKind::Physics) {
-        return false;
-    }
-
-    return StaticMeshComponent::WantsSystemState(kind);
-}
-
 void InstancedStaticMeshComponent::OnTransformUpdated() noexcept {
     StaticMeshComponent::OnTransformUpdated();
     if (perInstanceSmData_.IsEmpty()) {
+        // 알릴 인스턴스가 없어도 질의 기준 자세는 맞춘다. 뒤에 더하는 body는 지금 자세에 놓인다
+        // (PhysicsModule 13.3절 6). 결과 반영·skipPhysicsMove 이동은 맞추지 않는다(43.10절 한계).
+        if (HasSystemState(SystemStateKind::Physics) && !IsApplyingPhysicsResult()) {
+            RecordBodyReferencePose();
+        }
+
         return;
     }
 
@@ -733,6 +742,7 @@ void InstancedStaticMeshComponent::ReconcileInstanceFields(bool warnOnMismatch,
         OnInstanceCustomDataLayoutChanged();
     }
 
+    RebuildInstanceBodies();
     OnInstancesRebuilt();
     const InstanceIndexUpdate update{InstanceIndexUpdateType::Reset, GetInstanceCount() - 1, -1,
                                      TeleportMode::None};
@@ -798,7 +808,9 @@ void InstancedStaticMeshComponent::Dispatch() noexcept {
 
 void InstancedStaticMeshComponent::Deliver(Span<const InstanceIndexUpdate> updates) noexcept {
     ++notifyDepth_;
-    // 내부 hook이 먼저다(UE도 body 갱신 뒤 delegate — 43.5절).
+    // body가 먼저(UE UpdateInstanceBodyTransform·FInstancedMeshComponentBodies — ERD164), 그다음
+    // 내부 hook, 구독자 차례다(UE도 body 갱신 뒤 delegate — 43.5절).
+    SyncInstanceBodies(updates);
     OnInstancesChanged(updates);
     // 알림 중 추가된 구독자는 다음 알림부터다(지금 수까지만 부른다). 목록이 바뀌어도 번호로 다시
     // 읽는다(추가가 저장소를 옮길 수 있다).

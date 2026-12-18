@@ -1,11 +1,14 @@
 #include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
+#include <ReflectionTestFixtures/ScriptNodeSpecFixture.generated.h>
 #include <ReflectionTestFixtures/ScriptOverrideFixture.generated.h>
 #include <Core/Error.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Object/ModuleRegistration.h>
+#include <Object/PropertyBag.h>
 #include <Object/PropertyPath.h>
 #include <Object/ScriptProxy.h>
+#include <ObjectSerialization/ObjectGraph.h>
 #include <ScriptRuntime/ScriptRuntime.h>
 #include <ScriptRuntime/Tests/ScriptRuntimeTestSupport.h>
 #include <ScriptWorld/ScriptSession.h>
@@ -22,12 +25,14 @@
 // World 스크립트 객체 host 시험이다(Docs/Design/ScriptRuntime/46-ScriptObjects.ko.md 33.12절
 // so-D10): S1 재정의 판정 공개판, S2 만들기(`$init` → prepare → Awake → Enable)·파괴(Disable →
 // Destroy, 스크립트 호출 안이면 미룸)·World 끝, S3 대기 중 비동기 취소(아직 기다리지 않은 하위
-// 실행은 남긴다). 일반 Object 파생 Sparks 클래스는 hook·event handler를 선언할 수
-// 없어(HookUnavailable) 재정의·`$init`·실행 중 만들기·파괴는 ScriptObjectProbe 파생으로, hook
-// 순서·handler 취소는 WorldService 파생 클래스로 본다(host는 기반을 가리지 않는다).
+// 실행은 남긴다). EI10f 에셋 범위 경계(47장 33.13절 f-D1)도 본다. 일반 Object 파생 Sparks
+// 클래스는 hook·event handler를 선언할 수 없어(HookUnavailable) 재정의·`$init`·실행 중
+// 만들기·파괴는 ScriptObjectProbe 파생으로, hook 순서·handler 취소는 WorldService 파생 클래스로
+// 본다(host는 기반을 가리지 않는다).
 using namespace rocks;
 using namespace rocks::test::script_runtime;
 using namespace rocks::test::script_world;
+using reflection_fixture::ScriptNodeSpec;
 using reflection_fixture::ScriptObjectProbe;
 namespace script_world_object_tests_file {
 
@@ -497,6 +502,91 @@ Result<void> PrepareFails(void*, World&, ObjectHandle) noexcept {
     return Result<void>::Failure(ErrorCode::InvalidArgument);
 }
 
+// 에셋 범위 Registry의 문맥이다(World와 다르다 — ScriptRuntime이 묶이지 않는다).
+constexpr ContextId AssetContext{0x41535354ull, 1};
+constexpr ContextId LoadedContext{0x41535354ull, 2};
+
+// schema의 name 필드 ID다(없으면 0).
+Guid FieldNamed(const TypeSchema& schema, StringView name) noexcept {
+    for (const FieldSchema& field : schema.fields) {
+        if (StringView(field.name.Data(), field.name.Size()) == name) {
+            return field.id;
+        }
+    }
+
+    return Guid{};
+}
+
+// 정수 서술 하나를 묶음에 더하고 값을 쓴다.
+Result<void> AddInt(TypeRegistry& types, Allocator& allocator, PropertyBag& bag, StringView name,
+                    int64 number) noexcept {
+    PropertyBagPropertyDesc desc(allocator);
+    desc.valueType = PropertyBagPropertyType::Int64;
+    if (auto named = desc.name.TryAssign(name); !named) {
+        return named;
+    }
+
+    const Span<const PropertyBagPropertyDesc> descs(&desc, 1);
+    if (auto added = bag.AddProperties(types, allocator, descs); !added) {
+        return added;
+    }
+
+    return bag.SetInt64(name, number);
+}
+
+// 값 적용 prepare의 입력이다: 만드는 클래스와 적용할 묶음.
+struct AppliedValues {
+    Fixture* fixture = nullptr;
+    TypeId type;
+    const PropertyBag* values = nullptr;
+};
+
+// f-D3 시험 규칙: 서술마다 같은 이름의 Sparks 필드에 값을 경로로 쓴다(없는 이름은 NotFound).
+Result<void> ApplyValues(void* context, World& world, ObjectHandle object) noexcept {
+    const AppliedValues& applied = *static_cast<const AppliedValues*>(context);
+    Fixture& fixture = *applied.fixture;
+    auto lease = fixture.types.Acquire(applied.type);
+    if (!lease) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    for (const PropertyBagPropertyDesc& desc : applied.values->Descs()) {
+        const Guid field = FieldNamed(lease.Value().Schema(), desc.name.View());
+        if (field == Guid{}) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        FieldValue value(fixture.allocator);
+        if (auto read = applied.values->GetValue(desc.name.View(), value); !read) {
+            return read;
+        }
+
+        const PathStep step{field};
+        if (auto written = PathWrite(world.Objects(), world.Access(), object,
+                                     PropertyPath{Span<const PathStep>(&step, 1)}, value);
+            !written) {
+            return written;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 두 저장 결과의 byte가 같은지다.
+bool SameBytes(const Array<uint8>& left, const Array<uint8>& right) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.Size(); ++index) {
+        if (left[index] != right[index]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 } // namespace
 
 // S1·S2: 만들기가 `@cvar` 거울 → `$init` → prepare → Awake → Enable 순으로 돌고(prepare 값을
@@ -794,6 +884,120 @@ TEST(ScriptObjects_CancelKeepsUnawaitedChildren) {
     CHECK(fixture.IntIs(juggler, JugglerMarkId, 110));
     CHECK(fixture.Vm().SuspendedCount() == 0);
     CHECK(!logs.Contains("pending script calls"));
+}
+
+// e10-D14·f-D1: 에셋 범위 Registry에는 Sparks 객체를 만들 수 없고(WrongContext), 노드는 클래스
+// 참조(Sparks 클래스 TypeId — Base 밖은 거부)와 값 묶음으로 저장해 그래프로 왕복한다. World 범위가
+// 읽은 클래스의 객체를 만들며 prepare가 묶음 값을 Sparks 필드에 적용한다. 없는 필드 이름은 만들기
+// 실패이고 객체가 남지 않는다.
+TEST(ScriptObjects_AssetBoundary) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TypeRegistry& types = fixture.types;
+    Allocator& allocator = fixture.allocator;
+    auto specType = types.Acquire(TypeIdOf<ScriptNodeSpec>());
+    REQUIRE(specType);
+    const Guid nodeField = FieldNamed(specType.Value().Schema(), "node");
+    REQUIRE(nodeField != Guid{});
+    {
+        ObjectRegistry assets(allocator, types, AssetContext);
+        ObjectRegistry loadedAssets(allocator, types, LoadedContext);
+        {
+            const uint32 warnings = logs.Warnings();
+            auto stray = assets.NewObject<Object>(assets.OwnerAccess(), NodeType);
+            REQUIRE(!stray);
+            CHECK(stray.Error() == ErrorCode::WrongContext);
+            CHECK(logs.Warnings() == warnings + 1);
+            CHECK(logs.Contains("can only be made in the World its script session is bound to"));
+
+            auto made =
+                assets.NewObject<ScriptNodeSpec>(assets.OwnerAccess(), TypeIdOf<ScriptNodeSpec>());
+            REQUIRE(made);
+            const ObjectHandle spec = made.Value().Handle();
+            {
+                auto borrow = assets.ResolveForWrite<ScriptNodeSpec>(assets.OwnerAccess(), spec);
+                REQUIRE(borrow);
+                auto target = borrow.Value().Get();
+                REQUIRE(target);
+                ScriptNodeSpec& record = *target.Value();
+                record.node = ClassRef<ScriptObjectProbe>(NodeType);
+                REQUIRE(AddInt(types, allocator, record.values, "Seed", 9));
+                REQUIRE(AddInt(types, allocator, record.values, "Code", 4));
+            }
+
+            FieldValue keeper(allocator);
+            keeper.kind = ValueKind::ClassReference;
+            keeper.guid = KeeperType;
+            const PathStep nodeStep{nodeField};
+            auto refused = PathWrite(assets, assets.OwnerAccess(), spec,
+                                     PropertyPath{Span<const PathStep>(&nodeStep, 1)}, keeper);
+            REQUIRE(!refused);
+            CHECK(refused.Error() == ErrorCode::InvalidArgument);
+            {
+                auto kept = assets.Resolve<ScriptNodeSpec>(assets.OwnerAccess(), spec);
+                REQUIRE(kept);
+                auto keptRecord = kept.Value().Get();
+                REQUIRE(keptRecord);
+                CHECK(keptRecord.Value()->node.Id() == NodeType);
+            }
+
+            auto saved = SaveObjectGraph(allocator, assets, assets.OwnerAccess(), spec);
+            REQUIRE(saved);
+            auto loaded = LoadObjectGraph(allocator, loadedAssets, types,
+                                          loadedAssets.OwnerAccess(), saved.Value().View());
+            REQUIRE(loaded);
+            const ObjectHandle copy = loaded.Value().Handle();
+            auto again = SaveObjectGraph(allocator, loadedAssets, loadedAssets.OwnerAccess(), copy);
+            REQUIRE(again);
+            CHECK(SameBytes(saved.Value(), again.Value()));
+
+            auto read = loadedAssets.Resolve<ScriptNodeSpec>(loadedAssets.OwnerAccess(), copy);
+            REQUIRE(read);
+            auto loadedRecord = read.Value().Get();
+            REQUIRE(loadedRecord);
+            const ScriptNodeSpec& record = *loadedRecord.Value();
+            CHECK(record.node.Id() == NodeType);
+            auto seed = record.values.GetInt64("Seed");
+            CHECK(seed && seed.Value() == 9);
+            auto code = record.values.GetInt64("Code");
+            CHECK(code && code.Value() == 4);
+
+            // World 범위: 읽은 클래스 참조를 World의 타입으로 확인하고 그 객체를 만든다.
+            auto resolved = record.node.Resolve(types);
+            REQUIRE(resolved);
+            CHECK(resolved.Value().IsA(TypeIdOf<ScriptObjectProbe>()));
+            AppliedValues applied{&fixture, record.node.Id(), &record.values};
+            ScriptObjectPrepare prepare;
+            prepare.run = &ApplyValues;
+            prepare.context = &applied;
+            const ObjectHandle node = fixture.Create(record.node.Id(), prepare);
+            REQUIRE(!node.IsNull());
+            CHECK(fixture.IntIs(node, NodeSeedId, 9));
+            CHECK(fixture.IntIs(node, NodeCodeId, 4));
+            CHECK(fixture.IntIs(node, NodeMarkId, 0));
+            CHECK(fixture.Host().ScriptObjectCount() == 1);
+
+            // 없는 필드 이름은 prepare 실패 — 만들기가 그 오류이고 객체가 남지 않는다.
+            PropertyBag stale;
+            REQUIRE(AddInt(types, allocator, stale, "Seed", 1));
+            REQUIRE(AddInt(types, allocator, stale, "Missing", 2));
+            AppliedValues missing{&fixture, NodeType, &stale};
+            prepare.context = &missing;
+            const uint32 errors = logs.Errors();
+            auto failed = world.CreateScriptObject(NodeType, fixture.Host().Context(), prepare);
+            REQUIRE(!failed);
+            CHECK(failed.Error() == ErrorCode::NotFound);
+            CHECK(logs.Errors() == errors + 1);
+            CHECK(logs.Contains("its prepare step failed"));
+            CHECK(fixture.Host().ScriptObjectCount() == 1);
+        }
+
+        CHECK(assets.Shutdown(assets.OwnerAccess()).IsOk());
+        CHECK(loadedAssets.Shutdown(loadedAssets.OwnerAccess()).IsOk());
+    }
 }
 
 } // namespace script_world_object_tests_file

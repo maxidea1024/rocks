@@ -162,6 +162,14 @@ public:
         return CookDependencyRule::Default;
     }
 
+    // 이 타입의 에셋이 언어별 에셋 판(`/<마운트>/Localized/<언어>/…` —
+    // Docs/Design/Localization 6.5절)을 가질 수 있는지다. 거짓이면 대상 계산이 그 타입의 판을 쿠킹
+    // 오류 LocalizedVariantTypeNotSupported로 거부한다(LZ5d2c — 원본 AssetId로 다른 자료와 맞물리는
+    // Prefab·레벨). 기본은 참이다. 할당하지 않고 상태를 보지 않는다.
+    virtual bool AcceptsLocalizedVariants() const noexcept {
+        return true;
+    }
+
     // 쿠킹 패키지를 context.sink에 쓴다. 기본: WritePackage(kind Cooked, profileId·profileSettings·
     // cookerVersion, 프로파일 bulkCodec·bulkAlignment(0이면 PackageDefaultCookedBulkAlignment),
     // bulkSource, softReferenceCheck, sidecar·optionalSidecar — 출력이 null이면 Optional → Sidecar

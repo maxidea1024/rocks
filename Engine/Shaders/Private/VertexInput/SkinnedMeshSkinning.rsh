@@ -1,9 +1,9 @@
 // skinned 메시 정점 skin 계산이다(Docs/Design/Renderer 38.5a절 RS12a — UE GpuSkinVertexFactory.ush CalcBoneMatrix·
 // SkinPosition·SkinTangents). StaticMeshVertexFetch.rsh가 STATIC_MESH_SKINNED일 때 include한다(VertexInputAttributes 뒤).
 //
-// skin 자료(sceneResources_skinData — RGBA32Float typed buffer)의 인스턴스 레코드: 머리 float4 하나(정수값 float — 현재
+// skin 자료(sceneResources_skinData — RGBA32Float typed buffer)의 인스턴스 레코드: 헤더 float4 하나(정수값 float — 현재
 // 본 첫 원소, 이전 본 첫 원소, 본 수, morph 자리)와 본마다 float4 셋(행 벡터 4×3 affine의 열 — RenderBase 결정 R18).
-// 그리기는 머리 위치를 MeshDraw.skinRecord로 받는다.
+// 그리기는 헤더 위치를 MeshDraw.vertexInputRecord로 받는다.
 #pragma once
 
 // 본 하나의 float4 수다.
@@ -33,7 +33,7 @@ SkinBlendColumns SkinAccumulate(SkinBlendColumns blend, uint first, uint bone, f
 // 영향 여덟(둘째 벌은 영향 4개 메시면 공용 0 stream — 번호 0·가중 0)의 가중 합이다. previous면 이전
 // pose다. 반복문 대신 펼친다(FXC 단일 반복 경고를 피한다 — 엔진 셰이더 -WX).
 SkinBlendColumns SkinBlendOf(VertexInputAttributes input, bool previous) {
-    const float4 header = SkinDataLoad(MeshDraw.skinRecord);
+    const float4 header = SkinDataLoad(MeshDraw.vertexInputRecord);
     const uint first = uint(previous ? header.y : header.x);
     SkinBlendColumns blend;
     blend.column0 = float4(0.0, 0.0, 0.0, 0.0);
@@ -66,10 +66,10 @@ float3 MorphDeltaLoad3(uint element) {
                          sceneResources_morphDeltas.Load(int(element + 2u))));
 }
 
-// 이 정점의 변화량이다(previous면 이전). 레코드 머리 w가 음수면(가중치가 모두 0) 0이다. morph 머리(정수값
+// 이 정점의 변화량이다(previous면 이전). 레코드 헤더 w가 음수면(가중치가 모두 0) 0이다. morph 헤더(정수값
 // float)는 현재 변화량 첫 uint 원소, 이전 변화량 첫 uint 원소, 정점 수다.
 MorphDelta MorphDeltaOf(VertexInputAttributes input, bool previous) {
-    const float4 header = SkinDataLoad(MeshDraw.skinRecord);
+    const float4 header = SkinDataLoad(MeshDraw.vertexInputRecord);
     const float4 morph = SkinDataLoad(uint(max(header.w, 0.0)));
     const uint base = uint(previous ? morph.y : morph.x) + input.vertexId * MorphDeltaUintsPerVertex;
     const float scale = header.w >= 0.0 ? 1.0 : 0.0;
@@ -93,12 +93,12 @@ float4 ClothVertexLoad4(uint quad) {
                          sceneResources_clothVertices.Load(int(element + 3u))));
 }
 
-// 이 정점의 천 결과 첫 quad다(38.5e절 RS12e). 레코드 묶음 머리 w가 천 머리(정수값 float — 현재 첫 quad, 이전 첫
+// 이 정점의 천 결과 첫 quad다(38.5e절 RS12e). 레코드 묶음 헤더 w가 천 헤더(정수값 float — 현재 첫 quad, 이전 첫
 // quad, 섹션 첫 정점, 이전 stride quad 수)를 가리킨다. w가 음수면(그 섹션 천 결과 없음 — skin만) 0번 quad를
 // 읽고(천 결과 buffer는 늘 quad 셋 이상 — 범위 밖 읽기 없음) has가 거짓이다. 호출자는 곱하지 않고 고른다(버린
 // 작업의 초기화 안 된 값이 NaN이어도 섞이지 않는다).
 uint ClothVertexQuadOf(VertexInputAttributes input, bool previous, out bool has) {
-    const float4 header = SkinDataLoad(MeshDraw.skinRecord);
+    const float4 header = SkinDataLoad(MeshDraw.vertexInputRecord);
     const float4 cloth = SkinDataLoad(uint(max(header.w, 0.0)));
     const uint local = input.vertexId - uint(cloth.z);
     const uint quad = previous ? uint(cloth.y) + local * uint(cloth.w) : uint(cloth.x) + local * ClothVertexCurrentQuads;
