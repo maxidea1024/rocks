@@ -97,6 +97,10 @@ inline constexpr uint8 IrCallRpc = 1;
 inline constexpr uint8 IrCallMutating = 2; // 수신자 묶음(첫 인자)을 호출이 바꾼다(in/out)
 // void async 함수를 대기 값으로 부른다(`All`·`Race` 인자 — 하위 실행, 결과는 대기 handle).
 inline constexpr uint8 IrCallChild = 3;
+// `base.F(...)`: 수신자 this로 기반 구현을 비가상으로 부른다(ScriptRuntime 41장 33.8.3). 대기
+// 값으로 쓰면(하위 실행) IrCallBaseChild다.
+inline constexpr uint8 IrCallBase = 4;
+inline constexpr uint8 IrCallBaseChild = 5;
 inline constexpr uint8 IrNewStruct = 0;
 inline constexpr uint8 IrNewLiteral = 1;
 inline constexpr uint8 IrNewCollection = 2;

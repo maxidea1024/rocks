@@ -118,7 +118,7 @@ Sparks `@edit` 필드의 대응 표기(`@edit(Scope: Archetype)` 등)는 [Sparks
 | `AutoExpandCategories`·`AutoCollapseCategories` | 같은 이름, 같은 값 형식 | Inspector 초기 펼침·접힘. 부모 목록과 병합하되, 자식의 펼침 목록에 있는 범주는 상속한 접힘 목록에서 빼고 그 반대도 같다(`UhtClass.cs:1361-1380`) |
 | `PrioritizeCategories` | 같은 이름, 같은 값 형식 | 범주 표시 순서를 앞으로 올린다. 병합하지 않고, 자식 목록이 비었을 때만 부모 목록을 물려받는다(`UhtClass.cs:924-927`) |
 | `HideDropdown` | `HiddenInPicker` | 클래스 선택 목록에서 뺀다(`Abstract`는 이미 빠진다) |
-| `NotPlaceable` | `NotPlaceable` | 레벨 배치 목록에서 뺀다. `WorldOnly` 클래스에만 쓰며 파생에 상속한다(UE와 같다). 레벨 스크립트 `LevelScript`가 쓴다([레벨 스크립트](../LevelScript.ko.md) LD3 — Outliner에서 "레벨 스크립트" 항목으로만 보이는 것은 새 지정자가 아니라 편집기 규칙이다). 실행 중 spawn은 막지 않는다 |
+| `NotPlaceable` | `NotPlaceable` | 레벨 배치 목록에서 뺀다. `WorldOnly` 클래스에만 쓰며 파생에 상속한다(UE와 같다). 레벨 스크립트 `LevelScript`가 쓴다([레벨 스크립트](../LevelScript/README.ko.md) LD3 — Outliner에서 "레벨 스크립트" 항목으로만 보이는 것은 새 지정자가 아니라 편집기 규칙이다). 실행 중 spawn은 막지 않는다 |
 | `AdvancedClassDisplay` | 두지 않는다 | 기반 클래스 필드 전체를 고급 표시로 보내는 거친 수단이다. 필드 단위 고급 표지(CU1)로 충분하다 |
 
 **(f) 스크립트 재정의 함수와 interface 구현 표지(CU2·CU9 보강, UD17).** UE는 C++ 함수를 Blueprint가 재정의하게 하는 두 지정자를 둔다(`EpicGames.UHT/Specifiers/UhtFunctionSpecifiers.cs:60, 88`).

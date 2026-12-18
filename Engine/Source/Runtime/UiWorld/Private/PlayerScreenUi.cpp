@@ -1,19 +1,26 @@
 #include <UiWorld/PlayerScreenUi.h>
 
+#include "PlayerScreenCVars.h"
+
+#include <Config/CVar.h>
+#include <Config/ConfigContext.h>
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/ScopeExit.h>
 #include <Engine/Engine.h>
 #include <Gameplay/PlayerController.h>
+#include <Localization/Loc.h>
+#include <UiScreens/BoundScreenAction.h>
 #include <UiScreens/ScreenActionKeys.h>
 #include <UiScreens/ScreenContainerWidget.generated.h>
+#include <UiScreens/ScreenDeviceKeys.h>
 #include <UiScreens/ScreenInputRouter.h>
 #include <UiScreens/Screen.generated.h>
 #include <UiWorld/GameViewportUi.h>
 #include <UiWorld/GameViewportUiSubsystem.h>
 #include <UiWorld/InputIconSettings.generated.h>
 #include <UiWorld/InputIconSettings.h>
-#include <Config/ConfigContext.h>
+#include <UiWorld/PlayerScreenInfo.h>
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::PlayerScreenUi)
 
@@ -49,76 +56,152 @@ void PlayerScreenApplySupportedDevices(ui::ScreenDeviceState& device,
     }
 }
 
-// PC 평가기 바인딩 하나의 사본이다.
-struct PlayerScreenBoundKey {
-    Guid action;
-    input::InputKey key;
+constinit CVar<bool> PlayerScreenIgnoreOptOutVar =
+    cvar::Var("ui.action_bar.ignore_opt_out", false)
+        .Help("Shows screen actions on the action bar even when their binding opts out (UE "
+              "ActionBar.IgnoreOptOut).");
+
+constexpr TextLiteral PlayerScreenBackText = Loc("UiScreens.Back", "Back");
+
+// 설정 문맥이 없거나 UiWorld RegisterSettings를 거치지 않은 문맥에는 이 CVar가 없으므로 기본값이다
+// (RegisterInputIconSettings가 InputIconSettings와 함께 등록한다 — 51.7절 "UG3b2 구현 세부" 6항).
+bool PlayerScreenReadIgnoreOptOut(Engine& engine) noexcept {
+    return FindInputIconSettings(engine.Settings()) != nullptr
+               ? PlayerScreenIgnoreOptOutVar.Get()
+               : PlayerScreenIgnoreOptOutVar.DefaultValue();
+}
+
+// 라우팅이 쌓은 주입 하나다(쌓을 때 Sync가 마지막으로 본 PC handle).
+struct PlayerScreenInjection {
+    ObjectHandle controller{};
+    Guid action{};
 };
 
-// 화면 라우터의 동작 키 원천이다. 라우팅은 World 빌림 밖이라 Sync가 그 PC 평가기의 바인딩을 복사해
-// 두고 다음 라우팅이 읽는다(51.6절 "UG2c 세부").
-class PlayerScreenBoundKeys final : public ui::ScreenActionKeys {
-public:
-    explicit PlayerScreenBoundKeys(Allocator& allocator) noexcept : entries(allocator) {
+// 활성 동작 목록의 바뀜 지문이다(51.7절 UG3b 6항, "UG3b2 구현 세부" 7항). 다르면 목록을 다시
+// 만들고 알린다.
+struct PlayerScreenFingerprint {
+    const ui::ScreenInputRouter* router = nullptr;
+    ObjectHandle controller{};
+    ObjectHandle screen{};
+    uint64 screenRevision = 0;
+    bool displayBack = false;
+    Text backName;
+    uint64 mappingRevision = 0;
+    ui::ScreenInputDevice device = ui::ScreenInputDevice::KeyboardMouse;
+    uint64 deviceNotices = 0;
+    uint32 userIndex = 0;
+    uint64 actionInfoGeneration = 0;
+    bool ignoreOptOut = false;
+};
+
+bool PlayerScreenSameFingerprint(const PlayerScreenFingerprint& left,
+                                 const PlayerScreenFingerprint& right) noexcept {
+    return left.router == right.router && left.controller == right.controller &&
+           left.screen == right.screen && left.screenRevision == right.screenRevision &&
+           left.displayBack == right.displayBack && left.backName.IsIdentical(right.backName) &&
+           left.mappingRevision == right.mappingRevision && left.device == right.device &&
+           left.deviceNotices == right.deviceNotices && left.userIndex == right.userIndex &&
+           left.actionInfoGeneration == right.actionInfoGeneration &&
+           left.ignoreOptOut == right.ignoreOptOut;
+}
+
+// 모은 동작 하나를 정렬 자리에 넣는다: 뒤로 key 동작이 끝, 그다음 navBarPriority 오름차순, 같으면
+// 먼저 모은 것(mapping 순서)이 앞이다(UE CommonBoundActionBar.cpp 223–311행 — UE의 마지막 기준
+// handle hash 대신 결정적 순서). backKeys는 out과 같은 자리의 뒤로 key 여부다.
+Result<void> PlayerScreenInsertSorted(Array<ui::BoundScreenAction>& out, Array<bool>& backKeys,
+                                      ui::BoundScreenAction&& action, bool backKey) noexcept {
+    usize at = out.Size();
+    for (usize index = 0; index < out.Size(); ++index) {
+        const bool later = backKeys[index] != backKey
+                               ? backKeys[index]
+                               : out[index].navBarPriority > action.navBarPriority;
+        if (later) {
+            at = index;
+            break;
+        }
     }
 
-    Result<void> KeysFor(const Guid& action, Array<input::InputKey>& keys) const noexcept override {
-        for (const PlayerScreenBoundKey& entry : entries) {
-            if (entry.action != action) {
-                continue;
-            }
+    if (auto reserved = backKeys.TryReserve(backKeys.Size() + 1); !reserved) {
+        return reserved;
+    }
 
-            if (auto pushed = keys.TryPushBack(entry.key); !pushed) {
-                return pushed;
-            }
+    if (auto inserted = out.TryInsert(Move(action), at); !inserted) {
+        return inserted;
+    }
+
+    // 자리는 위에서 잡았다.
+    (void)backKeys.TryInsert(backKey, at);
+    return Result<void>::Success();
+}
+
+// 활성 화면의 표시 동작을 모은다(51.7절 UG3b 4항 — UE GatherActiveBindings와 표시줄 거르기·정렬).
+// router의 mapping을 우선순위 순서로 보고, 화면 domain을 받고 그 화면에 바인딩이 있으며 표시하는
+// (또는 ignoreOptOut) 것만 둔다. 면제 장치가 아니면 지금 장치의 key가 없는 동작을 뺀다. 끝에 화면
+// 뒤로 항목을 더한다. 오류: 할당 실패(out은 일부만 찼을 수 있다 — 부르는 쪽이 버린다).
+Result<void> PlayerScreenGather(const ui::ScreenInputRouter& router, const ui::Screen& screen,
+                                ObjectHandle screenHandle, const ui::ScreenActionKeys& keys,
+                                ui::ScreenInputDevice device, bool ignoreOptOut,
+                                Array<ui::BoundScreenAction>& out) noexcept {
+    Allocator& allocator = out.GetAllocator();
+    Array<bool> backKeys(allocator);
+    for (const ui::ScreenActionMapping& mapping : router.Mappings()) {
+        if (mapping.domain != Guid{} && mapping.domain != screen.ActionDomain()) {
+            continue;
         }
 
+        const ui::ScreenActionDisplay* display = screen.FindActionDisplay(mapping.action);
+        if (display == nullptr || (!display->displayInActionBar && !ignoreOptOut)) {
+            continue;
+        }
+
+        // 평가기 표에 없는 action은 설명·key가 없고 priority 0이다(5항).
+        ui::ScreenActionInfo info(allocator);
+        if (auto known = keys.InfoFor(mapping.action, info); !known) {
+            return Result<void>::Failure(known.Error());
+        }
+
+        const input::InputKey key = ui::FirstKeyForScreenDevice(info.keys.View(), device);
+        if ((display->exemptDevices & ui::ScreenInputDeviceBit(device)) == 0 &&
+            key.kind == input::InputKeyKind::None) {
+            continue;
+        }
+
+        // Touch에서 key가 없으면 키보드 첫 key로 뒤로를 판정한다(UE 227–249행).
+        const input::InputKey backProbe =
+            device == ui::ScreenInputDevice::Touch && key.kind == input::InputKeyKind::None
+                ? ui::FirstKeyForScreenDevice(info.keys.View(),
+                                              ui::ScreenInputDevice::KeyboardMouse)
+                : key;
+        ui::BoundScreenAction action;
+        action.domain = mapping.domain;
+        action.action = mapping.action;
+        action.displayName = display->displayName.IsEmpty() ? info.description.Clone()
+                                                            : display->displayName.Clone();
+        action.key = key;
+        action.navBarPriority = info.navBarPriority;
+        action.screen = screenHandle;
+        action.screenRevision = screen.BindingRevision();
+        if (auto inserted = PlayerScreenInsertSorted(out, backKeys, Move(action),
+                                                     ui::IsScreenBackKey(backProbe));
+            !inserted) {
+            return inserted;
+        }
+    }
+
+    if (!screen.DisplayBackInActionBar()) {
         return Result<void>::Success();
     }
 
-    // PC의 지금 바인딩으로 바꾼다. PC handle이 없거나 바뀌었는데 PC를 풀지 못했으면 비우고, 같은
-    // handle을 이 프레임에 풀지 못했으면 앞 표를 그대로 둔다(PC 교체가 아니다 — 51.6절 개정 20).
-    // 같은 action·key는 한 번이다. 자리를 잡지 못하면 Warning을 남기고 앞 표를 그대로 둔다.
-    void Refresh(const PlayerController* controller, bool controllerChanged,
-                 bool noController) noexcept {
-        if (controller == nullptr) {
-            if (controllerChanged || noController) {
-                entries.Clear();
-            }
-
-            return;
-        }
-
-        const input::PlayerActionInput& input = controller->ActionInput();
-        if (auto reserved = entries.TryReserve(input.BindingCount()); !reserved) {
-            Log::Warning(LogPlayerScreenUi,
-                         "Could not copy the input bindings for screen actions: {Error}; the "
-                         "previous keys stay",
-                         reserved.Error());
-            return;
-        }
-
-        entries.Clear();
-        for (usize index = 0; index < input.BindingCount(); ++index) {
-            const input::InputBindingView binding = input.Binding(index);
-            if (binding.action == Guid{} || !binding.key.IsValid()) {
-                continue;
-            }
-
-            bool known = false;
-            for (const PlayerScreenBoundKey& entry : entries) {
-                known = known || (entry.action == binding.action && entry.key == binding.key);
-            }
-
-            if (!known) {
-                // 자리는 위에서 잡았다.
-                (void)entries.TryPushBack(PlayerScreenBoundKey{binding.action, binding.key});
-            }
-        }
-    }
-
-    Array<PlayerScreenBoundKey> entries;
-};
+    ui::BoundScreenAction back;
+    back.displayName = screen.OverrideBackDisplayName().IsEmpty()
+                           ? Text(PlayerScreenBackText)
+                           : screen.OverrideBackDisplayName().Clone();
+    back.key = ui::ScreenBackKeyFor(device);
+    back.back = true;
+    back.screen = screenHandle;
+    back.screenRevision = screen.BindingRevision();
+    return out.TryPushBack(Move(back));
+}
 
 // 화면 mapping context 하나다(원하는 집합의 layer는 같은 에셋의 우선순위 고르기에만 쓴다).
 struct PlayerScreenContext {
@@ -181,15 +264,23 @@ struct PlayerScreenUi::State {
     };
 
     explicit State(Allocator& allocator) noexcept
-        : allocator(allocator), boundKeys(allocator), mappings(allocator), screens(allocator),
+        : allocator(allocator), mappings(allocator), injections(allocator), screens(allocator),
           appliedContexts(allocator), desiredContexts(allocator), warnedContexts(allocator),
           failedContexts(allocator) {
     }
 
     Allocator& allocator;
-    // 모든 라우터가 나누는 동작 키 원천과 동작 mapping이다(라우터보다 먼저 선언 — 늦게 파괴된다).
-    PlayerScreenBoundKeys boundKeys;
+    // 모든 라우터가 나누는 동작 키 원천(화면 동작 snapshot — 51.7절 "UG3b2 구현 세부" 3항)과 동작
+    // mapping이다(라우터보다 먼저 선언 — 늦게 파괴된다).
+    SharedPtr<PlayerScreenInfo> info;
     Array<ui::ScreenActionMapping> mappings;
+    // Add/RemoveActionMapping마다 오른다(바뀜 지문).
+    uint64 mappingRevision = 0;
+    // 마지막으로 알린 활성 동작 목록의 지문이다(없으면 아직 알리기 전).
+    PlayerScreenFingerprint fingerprint;
+    bool fingerprinted = false;
+    // 라우팅이 쌓은 generic 아닌 동작의 주입이다(다음 Sync가 넣는다 — "UG3b3 구현 세부" 5·6항).
+    Array<PlayerScreenInjection> injections;
     Array<Screens> screens;
     ui::ScreenInputRouter* active = nullptr;
     // 활성 라우터에 입력 호스트를 걸었는지다(활성 화면이 없으면 뗀다).
@@ -265,8 +356,12 @@ Result<void> PlayerScreenUi::Initialize(LocalPlayer& player) noexcept {
     // 장치 상태는 설정의 기본 장치·지원 장치·기본 패드 이름으로 시작한다(51.7절 UG3a 3항 — 설정
     // 문맥이 없는 엔진은 KeyboardMouse·모든 장치·Generic).
     config::ConfigContext* settings = engine.Settings();
-    const InputIconSettings* icons =
-        settings != nullptr ? &settings->Get<InputIconSettings>() : nullptr;
+    const InputIconSettings* icons = FindInputIconSettings(settings);
+    if (settings != nullptr && icons == nullptr) {
+        Log::Warning(LogPlayerScreenUi,
+                     "InputIconSettings is not registered in the settings context; the player "
+                     "starts with KeyboardMouse, every device supported and the Generic gamepad");
+    }
     auto device = SharedPtr<ui::ScreenDeviceState>::TryMake(
         engine.GetAllocator(), engine.GetAllocator(),
         icons != nullptr ? icons->defaultDevice : ui::ScreenInputDevice::KeyboardMouse);
@@ -285,17 +380,36 @@ Result<void> PlayerScreenUi::Initialize(LocalPlayer& player) noexcept {
         return named;
     }
 
-    state.Value()->device = Move(device.Value());
-
-    if (auto added = viewports->AddPlayer(player.Handle()); !added) {
-        return added;
+    auto info = SharedPtr<PlayerScreenInfo>::TryMake(engine.GetAllocator(),
+                                                     PlayerScreenInfo::ConstructKey{},
+                                                     engine.GetAllocator(), device.Value());
+    if (!info) {
+        return Result<void>::Failure(info.Error());
     }
 
+    if (auto followed = info.Value()->FollowDevice(); !followed) {
+        return followed;
+    }
+
+    info.Value()->player_ = player.Handle();
+    state.Value()->info = Move(info.Value());
+    state.Value()->device = Move(device.Value());
+
+    // AddPlayer의 추가 알림 처리기가 이 플레이어의 문맥(Info)을 찾을 수 있게 먼저 채운다
+    // (aeff2f473 리뷰 L1). 실패하면 되돌린다. 세대도 먼저 넣는다(AddPlayer는 세대를 바꾸지 않는다 —
+    // e017351df 리뷰 L4).
     state.Value()->generation = viewports->AttachGeneration();
     state_ = Move(state.Value());
     engine_ = &engine;
     viewports_ = viewports;
     player_ = player.Handle();
+    if (auto added = viewports->AddPlayer(player.Handle()); !added) {
+        state_.Reset();
+        engine_ = nullptr;
+        viewports_ = nullptr;
+        player_ = {};
+        return added;
+    }
 
     // 설정 다시 읽기는 프레임 시작 sync 안에서 온다 — 표시만 하고 다음 Sync가 지원 장치를 넣는다.
     if (settings != nullptr) {
@@ -314,7 +428,7 @@ Result<void> PlayerScreenUi::Initialize(LocalPlayer& player) noexcept {
             Log::Warning(LogPlayerScreenUi,
                          "Could not follow InputIcons settings changes: {Error}; supported "
                          "devices stay as they started",
-                         subscribed.Error());
+                         ErrorCodeName(subscribed.Error()));
         }
     }
 
@@ -323,6 +437,10 @@ Result<void> PlayerScreenUi::Initialize(LocalPlayer& player) noexcept {
 
 SharedPtr<ui::ScreenDeviceState> PlayerScreenUi::DeviceState() const noexcept {
     return state_ ? state_->device : SharedPtr<ui::ScreenDeviceState>{};
+}
+
+SharedPtr<PlayerScreenInfo> PlayerScreenUi::Info() const noexcept {
+    return state_ ? state_->info : SharedPtr<PlayerScreenInfo>{};
 }
 
 Result<void> PlayerScreenUi::SetGamepadName(StringView name) noexcept {
@@ -374,6 +492,12 @@ void PlayerScreenUi::Deinitialize(LocalPlayer&) noexcept {
 
     if (viewports_ != nullptr) {
         viewports_->RemovePlayer(player_);
+    }
+
+    // 위젯이 쥔 snapshot에 지움을 한 번 알린다(목록을 비우고 Player()가 null — "UG3b2 구현 세부"
+    // 8항). 처리기는 다시 만들기를 표시만 한다.
+    if (state_) {
+        state_->info->Remove();
     }
 
     state_.Reset();
@@ -557,6 +681,7 @@ Result<void> PlayerScreenUi::AddActionMapping(ui::ScreenActionMapping mapping) n
 
     // 자리는 위에서 잡았다.
     (void)state.mappings.TryPushBack(mapping);
+    ++state.mappingRevision;
     return Result<void>::Success();
 }
 
@@ -581,6 +706,7 @@ Result<void> PlayerScreenUi::RemoveActionMapping(Guid domain, Guid action) noexc
             }
         }
 
+        ++state.mappingRevision;
         return state.mappings.TryRemoveAt(index);
     }
 
@@ -651,9 +777,11 @@ void PlayerScreenUi::Sync(ObjectHandle controllerHandle, PlayerController* contr
     // 그대로다(UE PostReloadConfig도 지금 패드 종류를 바꾸지 않는다).
     if (state.deviceSettingsChanged && state.settings != nullptr) {
         state.deviceSettingsChanged = false;
-        const InputIconSettings& icons = state.settings->Get<InputIconSettings>();
-        state.canChangeGamepadType = icons.canChangeGamepadType;
-        PlayerScreenApplySupportedDevices(*state.device, icons);
+        // 바뀜 알림은 등록된 struct에서만 오므로 여기서는 늘 있다.
+        if (const InputIconSettings* icons = FindInputIconSettings(state.settings)) {
+            state.canChangeGamepadType = icons->canChangeGamepadType;
+            PlayerScreenApplySupportedDevices(*state.device, *icons);
+        }
     }
 
     const bool controllerChanged = controllerHandle != state.controller;
@@ -680,15 +808,24 @@ void PlayerScreenUi::Sync(ObjectHandle controllerHandle, PlayerController* contr
     }
 
     state.hasController = controller != nullptr;
-    state.boundKeys.Refresh(controller, controllerChanged, controllerHandle.IsNull());
+    state.info->RefreshKeys(controller, controllerChanged, controllerHandle.IsNull());
     ReportCursor();
     if (GameViewportUi* viewport = LiveViewport(); viewport != nullptr) {
         SelectRouter(*viewport);
     }
 
+    // 라우터를 고른 뒤 활성 동작 목록의 지문을 본다(PC가 없어도 — "UG3b2 구현 세부" 7항).
+    if (!state.removed) {
+        RefreshActions(state);
+    }
+
     if (state.removed || controller == nullptr) {
         state.flushDue = false;
         state.flushRequested = false;
+        if (!state.removed) {
+            ApplyInjections(state, controllerHandle, nullptr);
+        }
+
         return;
     }
 
@@ -710,6 +847,8 @@ void PlayerScreenUi::Sync(ObjectHandle controllerHandle, PlayerController* contr
 
     state.flushDue = state.flushRequested;
     state.flushRequested = false;
+    // 평가 전에 넣는다(UE CommonUI 주입 — 그 프레임 평가가 본다).
+    ApplyInjections(state, controllerHandle, controller);
     SyncInputContexts(state, *controller);
 }
 
@@ -754,7 +893,7 @@ void PlayerScreenUi::SyncInputContexts(State& state, PlayerController& controlle
                 Log::Warning(LogPlayerScreenUi,
                              "Could not gather the screen input contexts: {Error}; the applied "
                              "contexts stay as they are",
-                             pushed.Error());
+                             ErrorCodeName(pushed.Error()));
                 return;
             }
         }
@@ -783,7 +922,7 @@ void PlayerScreenUi::SyncInputContexts(State& state, PlayerController& controlle
             !removed && removed.Error() != ErrorCode::NotFound) {
             Log::Error(LogPlayerScreenUi,
                        "Could not remove the screen input context {High}:{Low}: {Error}",
-                       asset.value.high, asset.value.low, removed.Error());
+                       asset.value.high, asset.value.low, ErrorCodeName(removed.Error()));
         }
 
         (void)state.appliedContexts.TryRemoveAt(index - 1);
@@ -829,7 +968,7 @@ void PlayerScreenUi::SyncInputContexts(State& state, PlayerController& controlle
             !reserved) {
             Log::Warning(LogPlayerScreenUi,
                          "Could not record the screen input contexts: {Error}; they are retried",
-                         reserved.Error());
+                         ErrorCodeName(reserved.Error()));
             return;
         }
 
@@ -839,12 +978,14 @@ void PlayerScreenUi::SyncInputContexts(State& state, PlayerController& controlle
                 (void)PlayerScreenFirstWarning(state.failedContexts, wanted.asset);
                 Log::Error(LogPlayerScreenUi,
                            "Could not hold the screen input context {High}:{Low}: {Error}",
-                           wanted.asset.value.high, wanted.asset.value.low, lease.Error());
+                           wanted.asset.value.high, wanted.asset.value.low,
+                           ErrorCodeName(lease.Error()));
             } else if (PlayerScreenFirstWarning(state.warnedContexts, wanted.asset)) {
                 Log::Warning(LogPlayerScreenUi,
                              "The screen input context {High}:{Low} is not resident ({Error}); "
                              "the screen creator keeps it loaded. It is retried",
-                             wanted.asset.value.high, wanted.asset.value.low, lease.Error());
+                             wanted.asset.value.high, wanted.asset.value.low,
+                             ErrorCodeName(lease.Error()));
             }
 
             continue;
@@ -859,7 +1000,8 @@ void PlayerScreenUi::SyncInputContexts(State& state, PlayerController& controlle
                 Log::Error(LogPlayerScreenUi,
                            "Could not change the priority of the screen input context "
                            "{High}:{Low}: {Error}",
-                           wanted.asset.value.high, wanted.asset.value.low, removed.Error());
+                           wanted.asset.value.high, wanted.asset.value.low,
+                           ErrorCodeName(removed.Error()));
                 continue;
             }
 
@@ -872,12 +1014,14 @@ void PlayerScreenUi::SyncInputContexts(State& state, PlayerController& controlle
                 (void)PlayerScreenFirstWarning(state.failedContexts, wanted.asset);
                 Log::Error(LogPlayerScreenUi,
                            "Could not add the screen input context {High}:{Low}: {Error}",
-                           wanted.asset.value.high, wanted.asset.value.low, added.Error());
+                           wanted.asset.value.high, wanted.asset.value.low,
+                           ErrorCodeName(added.Error()));
             } else if (PlayerScreenFirstWarning(state.warnedContexts, wanted.asset)) {
                 Log::Warning(LogPlayerScreenUi,
                              "Could not add the screen input context {High}:{Low}: {Error}; it "
                              "is retried",
-                             wanted.asset.value.high, wanted.asset.value.low, added.Error());
+                             wanted.asset.value.high, wanted.asset.value.low,
+                             ErrorCodeName(added.Error()));
             }
 
             continue;
@@ -963,7 +1107,7 @@ void PlayerScreenUi::ApplyViewportInput(const ui::ScreenInputConfig& config,
         if (auto cleared = viewport->ClearUserFocus(player_); !cleared) {
             Log::Warning(LogPlayerScreenUi,
                          "Could not move the player focus to the viewport: {Error}",
-                         cleared.Error());
+                         ErrorCodeName(cleared.Error()));
         }
 
         if (state.removed) {
@@ -987,6 +1131,89 @@ void PlayerScreenUi::FlushPressedKeys() noexcept {
     if (state_) {
         state_->flushRequested = true;
     }
+}
+
+bool PlayerScreenUi::InjectScreenAction(Guid action) noexcept {
+    if (!state_) {
+        return false;
+    }
+
+    if (auto pushed =
+            state_->injections.TryPushBack(PlayerScreenInjection{state_->controller, action});
+        !pushed) {
+        Log::Warning(LogPlayerScreenUi,
+                     "Could not queue the injection of screen action {High}:{Low}: {Error}",
+                     action.high, action.low, ErrorCodeName(pushed.Error()));
+        return false;
+    }
+
+    return true;
+}
+
+void PlayerScreenUi::ApplyInjections(State& state, ObjectHandle controllerHandle,
+                                     PlayerController* controller) noexcept {
+    // 같은 PC handle을 이 프레임에 풀지 못했으면 PC 교체가 아니다(51.6절 개정 20) — 다음 Sync까지
+    // 남긴다(325bab754 리뷰 L2).
+    if (controller == nullptr && !controllerHandle.IsNull()) {
+        usize kept = 0;
+        for (usize index = 0; index < state.injections.Size(); ++index) {
+            const PlayerScreenInjection injection = state.injections[index];
+            if (injection.controller == controllerHandle) {
+                state.injections[kept++] = injection;
+                continue;
+            }
+
+            Log::Debug(LogPlayerScreenUi,
+                       "Dropped the injection of screen action {High}:{Low}: its player "
+                       "controller is gone",
+                       injection.action.high, injection.action.low);
+        }
+
+        // 줄이기만 한다(할당 없음).
+        (void)state.injections.TryResize(kept);
+        return;
+    }
+
+    for (const PlayerScreenInjection& injection : state.injections) {
+        if (controller == nullptr || injection.controller != controllerHandle) {
+            // 쌓을 때의 PC가 아니다 — 다른 PC에 넣지 않는다(UG3b 7항).
+            Log::Debug(LogPlayerScreenUi,
+                       "Dropped the injection of screen action {High}:{Low}: its player "
+                       "controller is gone",
+                       injection.action.high, injection.action.low);
+            continue;
+        }
+
+        input::PlayerActionInput& input = controller->ActionInput();
+        const input::InputActionSettings* settings = input.ActionSettings(injection.action);
+        if (settings == nullptr) {
+            Log::Debug(LogPlayerScreenUi,
+                       "Dropped the injection of screen action {High}:{Low}: the controller has "
+                       "no such input action",
+                       injection.action.high, injection.action.low);
+            continue;
+        }
+
+        // 크기 1 값이다(Boolean 참, Axis1D 1, Axis2D (1, 0), Axis3D (1, 0, 0) — UE
+        // FInputActionValue(true)를 그 형식으로 바꾼 값).
+        const input::InputValue value =
+            input::InputValue::FromBool(true).ConvertTo(settings->valueType);
+        if (auto injected = input.InjectValue(injection.action, value); !injected) {
+            // 위에서 설정을 찾았으므로 NotFound는 평가기 계약이 바뀔 때를 위한 방어다.
+            if (injected.Error() == ErrorCode::NotFound) {
+                Log::Debug(LogPlayerScreenUi,
+                           "Dropped the injection of screen action {High}:{Low}: the controller "
+                           "has no such input action",
+                           injection.action.high, injection.action.low);
+            } else {
+                Log::Warning(
+                    LogPlayerScreenUi, "Could not inject screen action {High}:{Low}: {Error}",
+                    injection.action.high, injection.action.low, ErrorCodeName(injected.Error()));
+            }
+        }
+    }
+
+    state.injections.Clear();
 }
 
 Result<void> PlayerScreenUi::FocusWidget(ObjectHandle widget) noexcept {
@@ -1047,7 +1274,7 @@ void PlayerScreenUi::SelectRouter(GameViewportUi& viewport) noexcept {
                 if (!router) {
                     Log::Warning(LogPlayerScreenUi,
                                  "Could not create the screen input router: {Error}",
-                                 router.Error());
+                                 ErrorCodeName(router.Error()));
                     continue;
                 }
 
@@ -1055,18 +1282,18 @@ void PlayerScreenUi::SelectRouter(GameViewportUi& viewport) noexcept {
                     Log::Warning(LogPlayerScreenUi,
                                  "Could not share the player input device with a screen "
                                  "router: {Error}",
-                                 shared.Error());
+                                 ErrorCodeName(shared.Error()));
                     continue;
                 }
 
-                router.Value()->SetActionKeys(&state.boundKeys);
+                router.Value()->SetActionKeys(state.info.Get());
                 bool mapped = true;
                 for (const ui::ScreenActionMapping& mapping : state.mappings) {
                     if (auto added = router.Value()->AddMapping(mapping); !added) {
                         Log::Warning(LogPlayerScreenUi,
                                      "Could not add the screen actions to a screen router: "
                                      "{Error}",
-                                     added.Error());
+                                     ErrorCodeName(added.Error()));
                         mapped = false;
                         break;
                     }
@@ -1132,6 +1359,75 @@ void PlayerScreenUi::ReportCursor() noexcept {
     if (viewport != nullptr && state_) {
         (void)viewport->SetPlayerCursor(player_, state_->hasController, state_->showCursor);
     }
+}
+
+void PlayerScreenUi::RefreshActions(State& state) noexcept {
+    PlayerScreenInfo& info = *state.info;
+    if (GameViewportUi* viewport = viewports_->Viewport(); viewport != nullptr) {
+        if (auto user = viewport->PlayerUser(player_)) {
+            info.userIndex_ = user.Value();
+        }
+    }
+
+    PlayerScreenFingerprint print;
+    print.router = state.active;
+    print.controller = state.controller;
+    print.mappingRevision = state.mappingRevision;
+    print.device = state.device->Device();
+    print.deviceNotices = info.deviceNotices_;
+    print.userIndex = info.userIndex_;
+    print.actionInfoGeneration = info.actionInfoGeneration_;
+    print.ignoreOptOut = PlayerScreenReadIgnoreOptOut(*engine_);
+
+    const ui::ScreenContainer* container = nullptr;
+    for (const auto& screens : state.screens) {
+        if (screens.router && screens.router.Get() == state.active) {
+            container = screens.container.Get();
+        }
+    }
+
+    Array<ui::BoundScreenAction> actions(state.allocator);
+    {
+        ObjectRegistry& objects = engine_->Objects();
+        const auto access = objects.OwnerAccess();
+        ObjectAccessScope scope(access);
+        const ObjectHandle active =
+            container != nullptr ? container->ActiveScreen() : ObjectHandle{};
+        // 읽지 못한 화면은 컨테이너의 설정 읽기가 이미 경고한다 — 빈 목록이다(5항).
+        auto screen = active.IsNull() ? Result<Borrow<ui::Screen>>::Failure(ErrorCode::NotFound)
+                                      : objects.Resolve<ui::Screen>(access, active);
+        const ui::Screen* resolved = screen ? screen.Value().Get().Value() : nullptr;
+        if (resolved != nullptr) {
+            print.screen = active;
+            print.screenRevision = resolved->BindingRevision();
+            print.displayBack = resolved->DisplayBackInActionBar();
+            print.backName = resolved->OverrideBackDisplayName().Clone();
+        }
+
+        if (state.fingerprinted && PlayerScreenSameFingerprint(state.fingerprint, print)) {
+            return;
+        }
+
+        if (resolved != nullptr) {
+            if (auto gathered = PlayerScreenGather(*state.active, *resolved, active, info,
+                                                   print.device, print.ignoreOptOut, actions);
+                !gathered) {
+                Log::Warning(LogPlayerScreenUi,
+                             "Could not gather the active screen actions: {Error}; the previous "
+                             "list stays until the next sync",
+                             ErrorCodeName(gathered.Error()));
+                return;
+            }
+        }
+    }
+
+    state.fingerprint = Move(print);
+    state.fingerprinted = true;
+    info.Publish(Move(actions));
+}
+
+Result<void> RegisterPlayerScreenCVars(config::ConfigContext& context) noexcept {
+    return context.Register(PlayerScreenIgnoreOptOutVar);
 }
 
 } // namespace rocks

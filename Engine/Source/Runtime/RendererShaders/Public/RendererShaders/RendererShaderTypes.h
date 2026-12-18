@@ -241,6 +241,9 @@ ROCKS_SHADER_TYPE_NAME(VolumetricCloudShadowFilterComputeType,
                        "VolumetricCloudShadowFilterCompute");
 ROCKS_SHADER_TYPE_NAME(VolumetricCloudShadowTemporalComputeType,
                        "VolumetricCloudShadowTemporalCompute");
+// 구름 sky AO 필터 엔진 CS(44.5e절 VC5b — 위쪽 원뿔 16방향 투과율 모으기, 파라미터
+// VolumetricCloudSkyAoFilter root 상수·VolumetricCloudShadowFilter, 모든 경로)다.
+ROCKS_SHADER_TYPE_NAME(VolumetricCloudSkyAoFilterComputeType, "VolumetricCloudSkyAoFilterCompute");
 // 후처리 사슬(29장 RS6a, 원문 /Engine/Private/PostProcess/ — 엔진 타입, 퍼뮤테이션 없음):
 // histogram CS(PostHistogramConstants, 읽기 SceneColor, 쓰기 slot 0 HistogramTarget R32Float),
 // 노출 CS(EyeAdaptationConstants, 읽기 Histogram·PreviousExposure, 쓰기 slot 0 ExposureTarget

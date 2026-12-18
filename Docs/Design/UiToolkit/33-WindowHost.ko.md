@@ -1,6 +1,6 @@
 ## 33. 창 호스트(UiWindowHost — 19장 후속)
 
-- 상태: 개정 14(2026-12-17 — 독 영역 탭 줄 숨김 33.20절·창별 주 메뉴 33.21절, Rocks Strata MaterialEditor 5.3·5.7절 ME1a·ME1b). 개정 13(2026-12-12 — 모달 프레임 갱신 hook `SetModalFrameUpdate`·갱신 중인 모달 건너뜀 33.17절 3, Rocks Strata ST5f 리뷰). 개정 12(2026-12-12 — 33.19절 1: 같은 자리 합류는 지금도 그 자리에 있는 탭만, UI 세션 지적). 개정 11(2026-12-12 — 독 영역 닫힌 자리·새 창 열기 33.19절, Rocks Strata 20.12절 L4). 개정 10(2026-12-10 — 소멸 중인 창은 창 목록에 없음 33.18절 3, Rocks Strata ST5f6). 개정 9(2026-12-10 — 창 목록 33.18절, Rocks Strata ST5f5). 개정 8(2026-12-10 — 막는 작업의 모달 프레임 33.17절, Rocks Strata ST5f4). 개정 7(2026-12-10 — 프레임 갱신 hook 33.16절, Rocks Strata ST5f3). 개정 6(2026-12-09 — 주 창 제목 바꾸기·닫기 guard 33.15절, Rocks Strata ST9a2a). 개정 5(2026-12-08 — CJK 대체 글꼴 33.14절). 개정 4(2026-12-04 — WH1·WH2 구현 33.12절, http-web-image 병합 33.13절). 설계 개정 2(2026-12-02, rocks-e8 — 에디터 Rocks Strata 착수의 선행. UI 세션 rocks-51과 합의: 모듈 위치·범위·장 번호. 개정 2는 rocks-51 리뷰 10건 반영 — 33.11절).
+- 상태: 개정 15(2026-12-17 — 33.21절 구현(ME1b1)과 공장 밖 소유물 수명 4). 개정 14(2026-12-17 — 독 영역 탭 줄 숨김 33.20절·창별 주 메뉴 33.21절, Rocks Strata MaterialEditor 5.3·5.7절 ME1a·ME1b). 개정 13(2026-12-12 — 모달 프레임 갱신 hook `SetModalFrameUpdate`·갱신 중인 모달 건너뜀 33.17절 3, Rocks Strata ST5f 리뷰). 개정 12(2026-12-12 — 33.19절 1: 같은 자리 합류는 지금도 그 자리에 있는 탭만, UI 세션 지적). 개정 11(2026-12-12 — 독 영역 닫힌 자리·새 창 열기 33.19절, Rocks Strata 20.12절 L4). 개정 10(2026-12-10 — 소멸 중인 창은 창 목록에 없음 33.18절 3, Rocks Strata ST5f6). 개정 9(2026-12-10 — 창 목록 33.18절, Rocks Strata ST5f5). 개정 8(2026-12-10 — 막는 작업의 모달 프레임 33.17절, Rocks Strata ST5f4). 개정 7(2026-12-10 — 프레임 갱신 hook 33.16절, Rocks Strata ST5f3). 개정 6(2026-12-09 — 주 창 제목 바꾸기·닫기 guard 33.15절, Rocks Strata ST9a2a). 개정 5(2026-12-08 — CJK 대체 글꼴 33.14절). 개정 4(2026-12-04 — WH1·WH2 구현 33.12절, http-web-image 병합 33.13절). 설계 개정 2(2026-12-02, rocks-e8 — 에디터 Rocks Strata 착수의 선행. UI 세션 rocks-51과 합의: 모듈 위치·범위·장 번호. 개정 2는 rocks-51 리뷰 10건 반영 — 33.11절).
 - 목표: `ui::Application`을 PlatformWindow 창에 붙이는 일(입력 전달, 텍스트 입력·커서·화면 색·링크·클립보드 서비스, 창 영역 지도, DPI, 여러 창 프레임 루프, UI 렌더 제출)을 한 모듈로 모은다. 지금 이 일은 UiDemo 데모 코드(`Demo*`·`DockWindows`)에만 있다(19장 "서비스 구현은 창 호스트가 한다 — UiDemo `DemoTextInput`"). Strata·Rocks Lens·게임(채팅 입력·IME)이 같은 것을 쓰므로 복사하지 않고 모듈로 뺀다.
 - 범위 밖: 게임 viewport 쪽 화면 layer(UiWorld), Widget 층 화면 스택(UiScreens), 장면 렌더(Strata EditorViewport — RocksStrata ST9b), 접근성 브리지(Element `AccessibleNode`·`AccessibleState` → OS UIA·NSAccessibility — PW8, 창 호스트 후속 단계), 창을 넘는 일반 끌어 놓기(33.5절 확장 지점).
 
@@ -111,6 +111,7 @@ UiDemo 편집 구간은 둘로 나눈다(rocks-51 합의): WH1 시작 ~ WH1 push
 | 7 | 프레임 갱신 hook `SetFrameUpdate`(33.16절 — Rocks Strata 28장 ST5f3 진행 창) |
 | 8 | 막는 작업의 모달 프레임 `PumpModalFrame`(33.17절 — Rocks Strata 28장 ST5f4 UI 펌프) |
 | 14 | 독 영역 탭 줄 숨김(33.20절)·창별 주 메뉴(33.21절) — Rocks Strata MaterialEditor 5.3·5.7절 |
+| 15 | 33.21절 구현(Rocks Strata ME1b1): 상태 글, 4에 공장이 창 밖에 만든 것의 수명(Add 실패·창 빼기 때 부르는 쪽이 버림), 5에 시험 이름 |
 
 ### 33.12 구현 기록(WH2)
 
@@ -221,10 +222,10 @@ Rocks Strata 머티리얼 에디터(MaterialEditor 5.3절 — ME1a)의 Viewport�
 
 ### 33.21 창별 주 메뉴(개정 14)
 
-Rocks Strata 에셋 편집기 창(MaterialEditor 5.7절 — ME1b)은 창마다 제목 막대 왼쪽에 자기 메뉴 막대가 있다(UE 에셋 편집기 창과 같음). 지금 주 메뉴는 주 창 전용(`SetMainMenu`)이다.
+Rocks Strata 에셋 편집기 창(MaterialEditor 5.7절 — ME1b)은 창마다 제목 막대 왼쪽에 자기 메뉴 막대가 있다(UE 에셋 편집기 창과 같음). 앞에는 주 메뉴가 주 창 전용(`SetMainMenu`)이었다. ME1b1에서 아래를 구현했다(개정 15).
 
 1. **`UiWindowSet::Add(window, content, title, MainMenuFactory&& makeMenu)`**: 넷째 인자가 그 창의 주 메뉴 공장이다(비면 메뉴 없음). 기존 세 인자 `Add`는 빈 공장으로 부른 것과 같다. 주 창은 이 인자가 비면 지금처럼 `SetMainMenu`의 공장을 쓴다(인자가 있으면 그것을 쓴다).
 2. **자리**: 직접 그린 테두리(Custom)는 제목 막대 왼쪽, System 테두리는 주 창처럼 내용 위 줄이다(UW7c R11). 메뉴 없는 창의 제목 막대는 그대로다.
 3. **가속키**: 창마다 `MenuBar`가 자기 가속키(Alt+글자)를 그 창 명령 목록에 붙이고(`AddWindowCommands`) 창을 빼면 뗀다(UW7c R4). 그래서 창 사이 Alt+글자 충돌이 없다.
-4. **수명**: 공장은 창을 더할 때 한 번 부른다(주 창 공장 규칙과 같다). 실패하면 `Add`가 그 오류로 실패하고 만든 것을 거꾸로 푼다.
-5. **시험**: 두 창에 서로 다른 메뉴가 있을 때 각 창 Alt+F가 자기 메뉴만 연다, 창을 빼면 그 창 가속키가 떨어진다, 메뉴 없는 창 제목 막대는 그대로다, 공장 실패면 창이 없다.
+4. **수명**: 공장은 창을 더할 때 한 번 부른다(주 창 공장 규칙과 같다). 실패하면 `Add`가 그 오류로 실패하고 만든 것을 거꾸로 푼다(listener 알림도 없다). 공장이 성공한 뒤 뒤 단계(제목 막대·표면·창 목록)가 실패해도 그 창의 Application은 함께 사라진다. 공장이 창 밖에 만든 것(Strata `ShellMenuBar`처럼 메뉴 막대를 지어 쥐는 소유자)은 부르는 쪽이 `Add` 실패나 창을 뺄 때 버린다(개정 15).
+5. **시험**(EngineTests `UiWindowHost_*`): 두 창에 서로 다른 메뉴가 있을 때 각 창 Alt+F가 자기 메뉴만 연다(`WindowMainMenuAcceleratorsStayInTheirWindow`), 창을 빼면 그 창 가속키가 떨어진다(`RemovedWindowDropsItsMenuAccelerators`), 메뉴 없는 창 제목 막대는 그대로다(`WindowWithoutMenuKeepsItsFrame`), 공장 실패면 창이 없다(`WindowMenuFactoryFailureAddsNoWindow`).

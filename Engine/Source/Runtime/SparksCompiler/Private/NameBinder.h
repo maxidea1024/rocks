@@ -180,6 +180,14 @@ private:
     void CheckMember(uint32 module, uint32 owner, uint32 member) noexcept;
     void CheckOverride(uint32 module, uint32 owner, uint32 member) noexcept;
     void CheckInterfaces(uint32 classSymbol) noexcept;
+    // 엔진 타입을 바로 기반으로 둔 class가 엔진 사슬의 abstract 함수를 모두 재정의했는지다(S0328 —
+    // ScriptRuntime 41장 33.8.4).
+    void CheckAbstracts(uint32 classSymbol) noexcept;
+    // class 기반 사슬의 첫 엔진 타입이다(없으면 NoSymbol).
+    uint32 EngineBaseOf(uint32 classSymbol) const noexcept;
+    // 엔진 타입 사슬(engineType부터)에서 엔진 interface를 C++로 구현한 타입이다(구현 interface와
+    // 그 조상 — 41장 33.8.5). 없으면 NoSymbol.
+    uint32 EngineImplementer(uint32 engineType, uint32 interfaceSymbol) const noexcept;
     void CheckInheritedNames(uint32 module) noexcept;
     void CheckServices() noexcept;
     // 기반 체인(자기 제외)에서 이름이 같은 멤버다. folded면 Sparks 멤버를 대소문자 무시로 찾는다.

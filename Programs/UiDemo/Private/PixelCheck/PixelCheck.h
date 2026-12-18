@@ -1,11 +1,13 @@
 #pragma once
 
 #include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Text/StringView.h>
 #include <TextLayout/CompositeFont.h>
 
 namespace rocks::ui {
 
+class Element;
 class FontText;
 class UiRenderer;
 class VectorImageAtlas;
@@ -35,6 +37,11 @@ struct PixelCheckOptions {
     bool software = false;
     StringView adapter;
     StringView lane;
+    // 장면 `SandboxHud`의 루트(TestContent 쿠킹 HUD — PixelSandboxHud.h, Docs/Design/UiToolkit/
+    // 51-Ut5Completion/51.10-Ug6Design.ko.md UG6b 1항)다. null이면 sandboxHudCookRoot에 쿠킹이
+    // 없다는 뜻이다: 대조는 Warning 뒤 그 장면만 건너뛰고, 기준 쓰기는 실패다.
+    SharedPtr<Element> sandboxHud;
+    StringView sandboxHudCookRoot;
 };
 
 // UV6 픽셀 비교를 한다(Docs/Design/UiToolkit 49.4절 UO3a–UO3c — `UiDemo --pixel-check`). 장면 표

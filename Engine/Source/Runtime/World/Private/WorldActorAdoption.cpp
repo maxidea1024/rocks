@@ -199,6 +199,10 @@ Result<ActorAdoption> World::AdoptActors(Span<RootRef<Object>> actors,
         return discardAll(collected.Error());
     }
 
+    if (auto allowed = RejectLevelScriptBatch(batch); !allowed) {
+        return discardAll(allowed.Error());
+    }
+
     // 앵커 표 항목은 목록에 붙이기 전(되돌릴 수 있는 단계)에 넣는다 — 새 키 삽입은 Reserve 뒤에도
     // 삭제 칸 정리(rehash)로 할당할 수 있다. 뒤 단계가 실패하면 지운다(Erase는 할당하지 않는다).
     // 객체 표지(anchored_)는 실패할 곳이 없는 값 쓰기 단계에서 세운다.

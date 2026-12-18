@@ -92,6 +92,43 @@ void BuildParameterGraph(GraphFixture& fixture, float value) noexcept {
 
 } // namespace
 
+namespace {
+
+// 등록부 변경 알림을 센다(편집기 그래프 세션 구독 대역).
+class CatalogListenerProbe final : public nodegraph::NodeTypeRegistryListener {
+public:
+    void OnNodeTypesChanged(Span<const nodegraph::NodeTypeKey>) noexcept override {
+        ++changes;
+    }
+
+    int changes = 0;
+};
+
+} // namespace
+
+// 편집기용 등록부 접근이다(Docs/Design/MaterialEditor 5.8절 — 머티리얼 세션 조건):
+// MutableRegistry는 Registry와 같은 객체이고, 구독을 붙였다 뗀 뒤에도 번역 키(Catalog 번역)가 같다.
+TEST(MaterialCook_CatalogMutableRegistry) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    KeyEnv keys(env);
+    REQUIRE(keys.ready);
+    CHECK(&keys.catalog.MutableRegistry() == &keys.catalog.Registry());
+
+    const MaterialTraitsDesc masked = Traits(BlendMode::Masked);
+    GraphFixture graph(env);
+    BuildMathGraph(graph);
+    auto before = KeyOf(env, keys, graph.document, masked);
+    REQUIRE(before);
+    CatalogListenerProbe probe;
+    REQUIRE(keys.catalog.MutableRegistry().AddListener(probe));
+    keys.catalog.MutableRegistry().RemoveListener(probe);
+    auto after = KeyOf(env, keys, graph.document, masked);
+    REQUIRE(after);
+    CHECK(before.Value() == after.Value());
+    CHECK(probe.changes == 0);
+}
+
 // MS-T1·MS-T5 번역 키다.
 TEST(MaterialCook_TranslationKeyInvalidation) {
     TranslatorEnv env;

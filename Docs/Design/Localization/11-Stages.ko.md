@@ -134,7 +134,14 @@ LZ5도 하위 단계로 나눈다(2026-12-16). 메타데이터(LZ5a)는 현지�
 | LZ5c3b1 | 실행 중 읽기의 `Assets` 폴더(7.2절 "LZ5c3b1 구현 규칙"): `ReadCultureCatalog`·키 공간·에셋 원문 항목(`source`·`args`·`asset`·`field`)·코드 파일의 `asset`·`field` 거부·`TextCatalogReadScope::assets`·감시 |
 | LZ5c3b2 | 검사용 읽기 `InspectCultureFiles`의 `Assets`와 도구(text-check·text-status·text-export·text-import·text-accept)의 에셋 범위(7.7절 "LZ5c3b2 구현 규칙"): 공개 `TextCatalogScope`, Assets Waivers, `--strict`는 에셋 포함, 영역 `Assets.<폴더>`, export `--scope=assets`·메모 `asset:`·`field:`, import 쓰기 대상 `<언어>/Assets/<폴더>.json5` |
 | LZ5c3c | 열린 패키지에서 에셋 문구·CodeLiteral 키 모으기(7.3절 "LZ5c3c 구현 규칙"): `GatherAssetTexts`(리플렉션 값 순회, EditorOnly·Transient 제외), 자리 글자 `<객체 경로>:<속성 경로>`(`FormatPropertyPath` 정규 글자) |
-| LZ5c3d | 호스트 연결: 루트마다 에셋 열거·열기·모으기, `text-sync` 에셋 범위 `Sync`(에셋·Strata 세션과 맞춤) |
+| LZ5c3d | 호스트 연결: 루트마다 에셋 열거·열기·모으기, `text-sync` 에셋 범위 `Sync`(에셋·Strata 세션과 맞춤) — 나눔은 7.3절 "LZ5c3d 나눔" |
+| LZ5c3d1 | 명령 쪽(7.3절 "LZ5c3d1 구현 규칙"): 호스트 에셋 공급 `TextSyncAssetSource`(`ListAssets`·`GatherAsset`)·`TextSyncCommandContext::assets`, 마운트별 루트·domain(`_Root`), 실패 진단과 `Sync` 안 함, 끝줄 `assets`·`asset texts` |
+| LZ5c3d2 | 호스트 공급(Strata 명령 모드): 저장된 값만 모으기 — 나눔은 7.3절 "LZ5c3d2 나눔" |
+| LZ5c3d2a | override payload 안 Text 읽기(7.3절 "LZ5c3d2a 구현 규칙"): ObjectSerialization `ScanWireTexts`, Prefab `ScanPrefabOverrideTexts`(자리 `kind`·`index`, opaque 수) |
+| LZ5c3d2b | 본문 모으기(7.3절 "LZ5c3d2b 구현 규칙"): 새 Developer 모듈 `AssetTextSource`, `GatherWorldBodyTexts`(레벨·Prefab 본문을 임시 Registry에 풀어 노드마다 모으기), `GatherAssetTexts`의 `node` 접두 |
+| LZ5c3d2c | override 모으기: 집합을 원형에 펼쳐(`ExpandPrefabOverrideSet`) 모으고 원형과 id·원문이 같은 문구 빼기, `ScanPrefabOverrideTexts` 앞 거르기 |
+| LZ5c3d2d | 공급 클래스(같은 모듈 — 필요한 것은 생성자로): 열거·열기·종류별 모으기·닫기 |
+| LZ5c3d2e | Strata 등록(Strata 세션): `RunStrataTextSync`의 `context.assets`·Build.cs 의존 |
 | LZ5c3e | `text-check` 에셋 행(에셋 간 같은 id·CodeLiteral 키 없음)·`text-fix-ids` |
 | LZ5d | 언어별 에셋 판(6.5절): `Content/Localized/<언어>/` 경로 해석기(언어 사슬 순, 언어를 바꾸면 해석 cache만 다시), 형식 불일치 쿠킹 오류, `text-check --assets`, 지정 언어 판만 쿠킹(에셋 세션과 맞춤) |
 | LZ5e | 에디터 미리보기 언어 메뉴(8.4절): 게임 미리보기 언어 고르기 UI, Tryout 창 subtree 연결(ST10e) |

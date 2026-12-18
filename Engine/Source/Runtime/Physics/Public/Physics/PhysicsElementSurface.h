@@ -13,6 +13,8 @@ namespace rocks {
 //
 // - Convex: 점의 hull 삼각형, 또는 쿠킹 형상을 복원한 hull 삼각형.
 // - TriangleMesh: 원소 삼각형 그대로, 또는 쿠킹 형상을 복원한 메시 삼각형.
+// - Heightfield: 칸마다 두 삼각형(대각선 (x, y)–(x + 1, y + 1)), 구멍 칸은 뺀다(PhysicsModule
+//   12.5절 — 원천 표본에서 꺼내므로 Release에서도 된다, 정점은 표본마다 하나).
 // 결과는 원소 공간(center·rotation을 적용한 scale 전 cm)이고 vertices·indices 뒤에 더한다(index는
 // 더하기 전 vertices 수부터). 감김은 대수 cross(v1 − v0, v2 − v0)가 바깥(앞면)을 향한다. 정점은
 // 삼각형 사이에 공유되지 않을 수 있다(hull·쿠킹 형상은 삼각형마다 꼭짓점 셋). 원천 삼각형 메시의

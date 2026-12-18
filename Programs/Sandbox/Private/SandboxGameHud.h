@@ -2,8 +2,10 @@
 
 #include "SandboxViewportHost.h"
 
+#include <AssetRuntime/AssetManager.h>
 #include <Core/Memory/Allocator.h>
 #include <Object/ObjectRefs.h>
+#include <UiFramework/Assets/UiAssetResolver.h>
 #include <UiWidget/Core/UserWidget.h>
 #include <UiWorld/GameViewportUi.h>
 
@@ -30,10 +32,40 @@ using namespace rocks;
 // 없다고 실패한다).
 inline constexpr StringView SandboxGameHudPath = "/Game/Ui/W_SandboxHud";
 
+// HUD 동작 표시줄 견본의 이름·경로다(UiSampleContent SandboxHud.h·SandboxInputSample.h와 같다 —
+// Docs/Design/UiToolkit/51-Ut5Completion/51.07-Ug3Design.ko.md UG3c4c). 화면 스택·표시줄 Widget
+// 이름, 점프 입력 액션, HUD 입력 context다.
+inline constexpr StringView SandboxGameHudScreensName = "Screens";
+inline constexpr StringView SandboxGameHudActionBarName = "ActionBar";
+inline constexpr StringView SandboxGameHudJumpActionPath = "/Game/Input/IA_SandboxJump";
+// 일시 정지 입력 액션이다(UiSampleContent SandboxPauseActionPath와 같다 — 51.10-Ug6Design.ko.md
+// UG6a 2항).
+inline constexpr StringView SandboxGameHudPauseActionPath = "/Game/Input/IA_SandboxPause";
+inline constexpr StringView SandboxGameHudContextPath = "/Game/Input/IC_SandboxHud";
+// 표시줄 기대 항목 수다(키보드 장치 — 점프, 뒤로. 일시 정지는 패드 key만 있어 빠진다).
+inline constexpr usize SandboxGameHudActionCount = 2;
+// --hud가 넣는 아이콘 자료 설정이다(Sandbox는 프로젝트 설정 층이 없다 — TestContent
+// Config/Game.json5의 InputIcons와 같은 값).
+inline constexpr StringView SandboxGameHudIconSetsTarget = "--set=Game.InputIcons.iconSets=";
+inline constexpr StringView SandboxGameHudIconSetsSetting =
+    "--set=Game.InputIcons.iconSets=/Game/Ui/Icons/IIS_Keyboard,/Game/Ui/Icons/IIS_Gamepad";
+
+// HUD 동작 표시줄의 지금 상태다(self-test gate — entry 수, 아이콘을 보이는 entry 수, CVar
+// `ui.input.show_keys`).
+struct SandboxGameHudActionBarState {
+    usize entries = 0;
+    usize iconsShown = 0;
+    bool showKeys = true;
+};
+
 // Sandbox 엔진 창의 게임 HUD다(Docs/Design/UiToolkit 51.5절 "Sandbox HUD"). 쿠킹된 WidgetAsset을
 // 읽어 UserWidget으로 만들고 첫 LocalPlayer 화면 layer에 붙인 뒤, 창 화면(ScreenHost)이 상태 패널
 // 아래에 그리게 한다. 띄우면 첫 플레이어 입력 모드를 InputModeGameAndUi{}로 건다(첫 클릭이 커서를
 // 가두지 않게 — 51.6절 "UG2b 세부"). 입력은 호스트가 Viewport()로 GameInputFilter에 넘긴다.
+// 동작 표시줄 견본(51.7절 UG3c4c): HUD의 화면 스택을 플레이어 화면 입력에 등록하고 화면 하나를
+// 올려 HUD 입력 context·점프 바인딩(표시 전용)·뒤로 표시를 건다 — 표시줄이 점프·뒤로 두 항목을
+// 보인다. 일시 정지 메뉴(51.10절 UG6a): 견본 화면의 일시 정지 바인딩(패드 Start)이 같은 스택에
+// SandboxPauseScreen을 올린다.
 //
 // 사용 예(RunEngine — 화면 시작 뒤, 엔진 Run 전·Shutdown 전):
 //   auto hud = UniquePtr<SandboxGameHud>::TryMake(allocator, allocator, *window);
@@ -75,10 +107,33 @@ public:
     // SetInputMode의 오류.
     Result<void> SetUiOnlyInput(bool uiOnly) noexcept;
 
+    // 게임 viewport Application에 걸 UI 에셋 해석기다(Show 전에 부른다 — null이면 걸지 않는다.
+    // Hide가 뗀다). resolver는 Hide까지 산다.
+    void SetAssetResolver(ui::UiAssetResolver* resolver) noexcept {
+        resolver_ = resolver;
+    }
+
+    // 동작 표시줄의 지금 상태다. 오류: 띄우지 않았음 NotReady, 표시줄을 읽지 못함(Resolve의 오류).
+    Result<SandboxGameHudActionBarState> ActionBarState() noexcept;
+
 private:
     // 첫 플레이어 PlayerScreenUi에 fn을 부른다(GameInstance 빌림 안).
     template <class Fn>
     Result<void> WithPlayerScreens(Fn&& fn) noexcept;
+    // client의 player PlayerScreenUi에 fn을 부른다(Show 중 — 아직 띄운 상태가 아닐 때).
+    template <class Fn>
+    static Result<void> WithScreensOf(GameInstanceClient& client, ObjectHandle player,
+                                      Fn&& fn) noexcept;
+    // HUD 트리의 화면 스택·표시줄 handle과 입력 에셋(점프 액션 id, context lease)을 찾는다.
+    // 없으면(낡은 쿠킹) required가 아니면 Info 뒤 false, 아니면 Error와 NotFound다.
+    Result<bool> PrepareActions(Engine& engine, AssetManager& manager, ObjectHandle hud,
+                                bool required) noexcept;
+    // 화면 스택에 견본 화면을 올리고 입력 context·점프·일시 정지 바인딩·뒤로 표시와 두 mapping을
+    // 건다.
+    Result<void> PushActionScreen(Engine& engine) noexcept;
+    // 일시 정지 바인딩 콜백이다: 화면 스택에 일시 정지 메뉴를 올리고 그 스택을 메뉴에 준다. 참이면
+    // 처리했다(실패는 Error 로그 뒤 거짓 — 누름이 게임에 간다).
+    bool OpenPauseMenu() noexcept;
 
     Allocator& allocator_;
     SandboxViewportHost host_;
@@ -86,8 +141,20 @@ private:
     screen::ScreenHost* screen_ = nullptr;
     GameViewportUiSubsystem* subsystem_ = nullptr;
     GameInstanceClient* client_ = nullptr;
+    Engine* engine_ = nullptr;
     ObjectHandle player_{};
     RootRef<ui::UserWidget> hud_;
+    ui::UiAssetResolver* resolver_ = nullptr;
+    // HUD 트리의 화면 스택·표시줄과 올린 화면이다.
+    ObjectHandle screens_{};
+    ObjectHandle actionBar_{};
+    ObjectHandle actionScreen_{};
+    // 점프·일시 정지 입력 액션 id(실효 id = AssetId)와 HUD 입력 context다(상주 lease — 화면이 PC에
+    // 넣는다).
+    AssetId jumpAction_{};
+    AssetId pauseAction_{};
+    AssetId context_{};
+    AssetLease contextLease_;
 };
 
 } // namespace sandbox

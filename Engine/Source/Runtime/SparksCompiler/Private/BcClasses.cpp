@@ -1,6 +1,7 @@
 #include "BcEncoder.h"
 #include "IrBuilder.h"
 #include "LanguageNames.h"
+#include "StableIdText.h"
 
 #include <Platform/Memory.h>
 
@@ -613,7 +614,8 @@ bool BytecodeEncoder::EncodeClasses(Span<const uint64> bodies) noexcept {
             ++stored.handlerCount;
         }
 
-        if (checker_.binder_.error_ != ErrorCode::None) {
+        if (checker_.binder_.error_ != ErrorCode::None ||
+            !AppendClassNatives(symbol, node, stored)) {
             return NoBytecodeIndex;
         }
 
@@ -710,6 +712,175 @@ bool BytecodeEncoder::MemberRangesFlushed() noexcept {
     }
 
     return true;
+}
+
+bool BytecodeEncoder::AppendClassNatives(uint32 symbol, uint32 node,
+                                         BytecodeClass& stored) noexcept {
+    const SyntaxTree& tree = c_.trees_[module_];
+    stored.firstNative = static_cast<uint32>(out_.classNatives.Size());
+    auto push = [&](BytecodeClassNativeKind kind, const BytecodeStableId& owner,
+                    const BytecodeStableId& function, uint32 body) noexcept {
+        // 같은 클래스 안에서 function은 하나다(verifier). IR-D14 interface를 다시 쓰는 class는
+        // S0329가, C++이 구현한 조상 interface는 아래 collect가 막으므로 겹침은 계약 위반이다.
+        for (usize at = stored.firstNative; at < out_.classNatives.Size(); ++at) {
+            if (out_.classNatives[at].function.high == function.high &&
+                out_.classNatives[at].function.low == function.low) {
+                return Fail(ErrorCode::InvalidArgument);
+            }
+        }
+
+        BytecodeClassNative native;
+        native.kind = kind;
+        native.owner = owner;
+        native.function = function;
+        native.body = body;
+        if (!out_.classNatives.TryPushBack(native)) {
+            return Fail(ErrorCode::OutOfMemory);
+        }
+
+        ++stored.nativeCount;
+        return true;
+    };
+    auto bodyOf = [&](uint32 method) noexcept {
+        const uint32* found = functionIndex_.Find(uint64(method));
+        return found == nullptr ? NoBytecodeIndex : *found;
+    };
+
+    // Override: 이 class가 선언한 메서드 가운데 재정의 사슬이 엔진 함수에 닿는 것(Sparks 재정의를
+    // 다시 재정의한 것도 그 엔진 함수의 ID로 — host가 사슬을 합칠 때 파생 것이 이긴다).
+    const uint32 members = tree.Child(node, 4);
+    for (const uint32 member : members == NoNode ? Span<const uint32>() : tree.Children(members)) {
+        if (tree.Node(member).kind != SyntaxKind::Function) {
+            continue;
+        }
+
+        const uint32 method = c_.NodeSymbol(module_, tree.Child(member, 2));
+        const uint32 engine =
+            method == NoSymbol ? NoSymbol : checker_.OverriddenEngineFunction(method);
+        const uint32 body = engine == NoSymbol ? NoBytecodeIndex : bodyOf(method);
+        if (body == NoBytecodeIndex) {
+            continue;
+        }
+
+        BytecodeStableId id;
+        BytecodeStableId owner;
+        EngineIds(engine, id, owner);
+        // schema reader가 타입·함수의 id를 필수로 본다(빈 ID는 계약 위반 — 조용히 빼지 않는다).
+        if (id.IsZero() || owner.IsZero()) {
+            return Fail(ErrorCode::InvalidArgument);
+        }
+
+        if (!push(BytecodeClassNativeKind::Override, owner, id, body)) {
+            return false;
+        }
+    }
+
+    // Interface: 이 class와 Sparks 기반 class들이 base 목록에 쓴 엔진 interface(조상 포함 — 엔진
+    // 사슬이 C++로 구현한 조상에서 멈춘다, 41장 33.8.5)의 함수마다 — (a) 구현이 이 class의 메서드면
+    // 그 본문, (b) 이 class가 처음 쓴 interface이고 구현을 Sparks 기반에서 물려받았으면
+    // NoIndex(host가 기반 사슬에서 잇는다), (c) 그 밖은 기반 class의 항목이 이미 있다. 구현이
+    // 없거나 엔진 함수인 class는 S0324가 막으므로 계약 위반이다(33.8.5a).
+    const uint32 engineBase = checker_.binder_.EngineBaseOf(symbol);
+    Array<uint32> own(checker_.allocator_);       // 이 class가 쓴 interface(조상 포함)
+    Array<uint32> inherited(checker_.allocator_); // Sparks 기반 class가 쓴 interface(조상 포함)
+    auto contains = [](const Array<uint32>& list, uint32 value) noexcept {
+        for (const uint32 item : list) {
+            if (item == value) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    auto collect = [&](uint32 classSymbol, Array<uint32>& out) noexcept {
+        const Symbol& classEntry = c_.symbols_[classSymbol];
+        for (uint32 index = 1; index < classEntry.baseCount; ++index) {
+            uint32 interfaceSymbol = c_.symbolBases_[classEntry.firstBase + index];
+            for (uint32 step = 0; interfaceSymbol != NoSymbol && step < c_.symbols_.Size();
+                 ++step) {
+                const Symbol& entry = c_.symbols_[interfaceSymbol];
+                if (entry.kind != SymbolKind::EngineType || entry.index >= c_.schemas_.Size() ||
+                    c_.schemas_[entry.index].schema.Types()[entry.item].kind !=
+                        SchemaTypeKind::Interface) {
+                    break;
+                }
+
+                if (engineBase != NoSymbol &&
+                    checker_.binder_.EngineImplementer(engineBase, interfaceSymbol) != NoSymbol) {
+                    break; // C++ 구현이 맡는다(조상도 같다)
+                }
+
+                if (!contains(out, interfaceSymbol)) {
+                    if (auto pushed = out.TryPushBack(interfaceSymbol); !pushed) {
+                        return Fail(pushed.Error());
+                    }
+                }
+
+                interfaceSymbol = entry.base;
+            }
+        }
+
+        return true;
+    };
+    if (!collect(symbol, own)) {
+        return false;
+    }
+
+    for (uint32 at = c_.symbols_[symbol].base, step = 0;
+         at != NoSymbol && step < c_.symbols_.Size() && c_.symbols_[at].kind == SymbolKind::Class;
+         at = c_.symbols_[at].base, ++step) {
+        if (!collect(at, inherited)) {
+            return false;
+        }
+    }
+
+    const Array<uint32>* const lists[] = {&own, &inherited};
+    for (const Array<uint32>* list : lists) {
+        for (const uint32 interfaceSymbol : *list) {
+            if (list == &inherited && contains(own, interfaceSymbol)) {
+                continue; // own에서 봤다
+            }
+
+            const Symbol& entry = c_.symbols_[interfaceSymbol];
+            const BindingSchema& schema = c_.schemas_[entry.index].schema;
+            const SchemaType& type = schema.Types()[entry.item];
+            BytecodeStableId owner;
+            BytecodeStableId unused;
+            EngineIds(interfaceSymbol, owner, unused);
+            const bool first = list == &own && !contains(inherited, interfaceSymbol);
+            for (uint32 function = type.firstFunction;
+                 function < type.firstFunction + type.functionCount; ++function) {
+                const SchemaFunction& required = schema.Functions()[function];
+                const uint32 implementation =
+                    checker_.binder_.FindMemberInChain(symbol, schema.Text(required.name));
+                if (implementation == NoSymbol ||
+                    c_.symbols_[implementation].kind != SymbolKind::Method) {
+                    return Fail(ErrorCode::InvalidArgument); // S0324가 막는다(계약 위반)
+                }
+
+                const bool declared = c_.symbols_[implementation].owner == symbol;
+                if (!declared && !first) {
+                    continue;
+                }
+
+                const uint32 body = declared ? bodyOf(implementation) : NoBytecodeIndex;
+                if (declared && body == NoBytecodeIndex) {
+                    continue;
+                }
+
+                const BytecodeStableId id = detail::ParseStableIdHex(schema.Text(required.id));
+                if (id.IsZero() || owner.IsZero()) {
+                    return Fail(ErrorCode::InvalidArgument); // 위와 같다(계약 위반)
+                }
+
+                if (!push(BytecodeClassNativeKind::Interface, owner, id, body)) {
+                    return false;
+                }
+            }
+        }
+    }
+
+    return checker_.binder_.error_ == ErrorCode::None;
 }
 
 bool BytecodeEncoder::AddCVar(uint32 symbol, uint32 declaration, uint32 field) noexcept {

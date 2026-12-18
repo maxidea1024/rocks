@@ -10,8 +10,10 @@ enum class InputIconDiagnosticKind : uint8 {
     MissingImage,
     // 읽지 못하는 key 이름(그 항목은 맞지 않는다).
     UnknownKey,
-    // 앞 항목과 같은 key(뒤 항목은 쓰이지 않는다).
+    // 그림 있는 앞 항목과 같은 key, 또는 묶음 안에서 두 번 나온 key(뒤 것은 쓰이지 않는다).
     DuplicateKey,
+    // 그림 있는 앞 묶음과 같은 key 묶음(순서 무관 — 뒤 묶음은 쓰이지 않는다).
+    DuplicateKeySet,
     // 원소가 둘 미만인 key 묶음(쓰이지 않는다 — UE와 같다).
     ShortKeySet,
     // 패드가 아닌 자료의 패드 이름(조회는 보지 않는다).

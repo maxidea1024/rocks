@@ -3,6 +3,8 @@
 #include <EditorFramework/Panels/PanelDrawer.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
+#include <EditorFramework/Shell/AssetEditorExtension.h>
+#include <EditorFramework/Shell/AssetEditorListener.h>
 #include <EditorFramework/Shell/AssetPickerExtension.h>
 #include <EditorFramework/Shell/AssetPreSaveExtension.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
@@ -13,6 +15,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Lifetime/ModuleLease.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Text/String.h>
 #include <EditorBackend/AssetEditing/AssetPreSaveHooks.h>
 
 namespace rocks::editor {
@@ -128,14 +131,47 @@ public:
     // 셸 실행이 재시작 동작을 단다(Detach가 뗀다).
     void AttachRestart(RestartAction&& restart) noexcept;
 
+    // 셸 그래프 편집 기반을 건다(Docs/Design/MaterialEditor 5.8절 ME1c 세부 8 — 셸 RunWindows가
+    // 걸고 Detach가 비운다). 편집기 모듈은 Shutdown에서 Graphs()가 있을 때만(셸이 살아 있을 때)
+    // 자기 등록부의 그래프 세션을 닫는다. graphs는 Detach까지 산다.
+    void AttachGraphEditing(GraphEditing* graphs) noexcept {
+        graphs_ = graphs;
+    }
+
+    // 셸 그래프 편집 기반이다(셸이 걸기 전이나 Detach 뒤면 null).
+    GraphEditing* Graphs() const noexcept {
+        return graphs_;
+    }
+
     // 셸 실행이 확장을 panels에 올리고 기본 배치 자리에 연다(셸 기본 패널을 연 뒤). 순서는 배치
     // 기준 순이다(relativeTo가 다른 확장이면 그 확장 뒤 — 모듈 시작 순서와 무관, 순환이면 등록이
     // 가장 앞선 하나를 올려 끊는다). 등록 실패는 Error와 그 확장만 빠진다(나머지는 계속). 배치
     // 자리(relativeTo)가 열려 있지 않으면 Warning과 따로 연다. drawers가 있으면 서랍이 있는 확장의
-    // 서랍을 단다(실패는 Error — 패널은 남는다). panels·drawers는 Detach까지 산다.
+    // 서랍을 단다(실패는 Error — 패널은 남는다). drawers는 서랍 자리 목록의 첫 자리다(주 창 — 이미
+    // AttachDrawerHost로 붙었으면 첫 자리로 옮긴다). panels·drawers는 Detach까지 산다.
     void Attach(PanelRegistry& panels, PanelDrawerHost* drawers = nullptr) noexcept;
 
-    // 셸 실행이 끝날 때 서랍을 떼고 등록부·재시작 동작과 끊는다(등록부보다 먼저).
+    // 서랍 자리 목록의 index 번째 자리다(시험 — 범위 밖이면 null).
+    const PanelDrawerHost* DrawerHostAt(usize index) const noexcept {
+        return index < drawerHosts_.Size() ? drawerHosts_[index] : nullptr;
+    }
+
+    // 서랍 자리를 더한다(Docs/Design/MaterialEditor 5.7절 ME1b3a 세부 1 — 에셋 편집기 창 서랍).
+    // 올라간 확장의 서랍을 모두 달고(실패는 그 서랍만 Error), 뒤에 올라가는 확장도 단다. 확장을
+    // 풀면 모든 자리에서 뗀다. host는 DetachDrawerHost나 Detach까지 산다. 오류: 같은 자리 두 번
+    // AlreadyExists, 할당 실패.
+    Result<void> AttachDrawerHost(PanelDrawerHost& host) noexcept;
+    // 자리에서 확장 서랍을 모두 떼고 목록에서 뺀다. 목록에 없으면 아무것도 하지 않는다(Detach가
+    // 목록을 비운 뒤 — 셸 끝에는 확장 Detach가 창보다 먼저다).
+    void DetachDrawerHost(PanelDrawerHost& host) noexcept;
+
+    // 붙은 서랍 자리 수다(주 창 포함 — 시험·self-test).
+    usize DrawerHostCount() const noexcept {
+        return drawerHosts_.Size();
+    }
+
+    // 셸 실행이 끝날 때 모든 자리에서 서랍을 떼고(자리 목록을 비운다) 등록부·재시작 동작과
+    // 끊는다(등록부보다 먼저).
     void Detach() noexcept;
 
     // 셸 self-test: 확장 패널마다 기본 배치 자리(Center면 relativeTo와 같은 탭 묶음)에 있는지 보고,
@@ -197,6 +233,33 @@ public:
         detailsListener_ = listener;
     }
 
+    // type 에셋의 편집기를 등록한다(Docs/Design/MaterialEditor 5.7절 — 타입마다 하나, 셸 에셋
+    // 편집기 host가 정확한 타입으로 찾는다). 토큰을 놓으면 알림 쪽(SetAssetEditorListener)을 먼저
+    // 부르고 등록(그 lease)을 놓는다. 오류: 빈 type·공장 없음·이름 규칙 밖(영문자·숫자 1–52바이트,
+    // 예약 이름 GenericAssetEditor)·빈 표시 이름·창 크기 0 InvalidArgument, 같은 type·같은 이름
+    // AlreadyExists, 할당 실패.
+    Result<ShellExtensionToken> RegisterAssetEditor(TypeId type, AssetEditorDesc&& desc) noexcept;
+
+    // type에 정확히 등록된 편집기의 이름이다(없으면 빈 값 — 이름은 등록을 놓을 때까지 산다).
+    StringView AssetEditorName(TypeId type) const noexcept;
+    // type 편집기의 표시 이름이다(없으면 null — 등록을 놓을 때까지 산다).
+    const Text* AssetEditorDisplayName(TypeId type) const noexcept;
+    // type 편집기의 배치 판이다(없으면 0).
+    uint32 AssetEditorLayoutVersion(TypeId type) const noexcept;
+    // type 편집기의 첫 창 크기다(없으면 거짓).
+    bool AssetEditorWindowSize(TypeId type, uint32& width, uint32& height) const noexcept;
+
+    // type 편집기로 창 내용을 만든다(등록 중계 — content.lease에 등록 lease 사본을 넣는다). 오류:
+    // 등록 없음 NotFound, 공장이 빈 element를 돌려줌 InvalidArgument(release는 부른다), 그 밖은
+    // 공장의 오류.
+    Result<AssetEditorContent> MakeAssetEditor(TypeId type, const AssetEditorArgs& args) noexcept;
+
+    // 편집기 등록이 빠지기 직전 알림을 받는 쪽이다(셸 에셋 편집기 host 하나 — null이면 뗀다).
+    // 받는 쪽은 이 등록부보다 먼저 null로 뗀다.
+    void SetAssetEditorListener(AssetEditorListener* listener) noexcept {
+        editorListener_ = listener;
+    }
+
     // 에셋 선택기 공장을 등록한다(Docs/Design/RocksStrata/33-AssetKinds.ko.md 33.13절 4 — 하나).
     // 토큰을 놓으면 공장(그 lease)을 놓는다 — 이미 만든 선택기는 lease 사본으로 코드를 보존한다.
     // 오류: 공장 없음 InvalidArgument, 이미 있음 AlreadyExists.
@@ -253,13 +316,16 @@ private:
     friend class ShellExtensionToken;
 
     struct Entry {
+        explicit Entry(Allocator& allocator) noexcept : drawerHosts(allocator) {
+        }
+
         uint64 handle = 0;
         PanelExtension extension;
         // 패널 등록부에 이 확장으로 올라갔는지다(Attach에서 등록이 실패한 확장 — 셸 패널과 같은 id
         // — 은 거짓이라 놓아도 등록부를 건드리지 않는다).
         bool published = false;
-        // 서랍 자리에 이 확장의 서랍을 달았는지다.
-        bool drawerAdded = false;
+        // 이 확장의 서랍을 단 자리들이다(MaterialEditor 5.7절 ME1b3a 세부 1).
+        Array<PanelDrawerHost*> drawerHosts;
         // Attach가 아직 올리지 않았는지다(배치 기준 순서 — 22장 22.4절 4).
         bool attachPending = false;
     };
@@ -267,6 +333,17 @@ private:
     struct PageEntry {
         uint64 handle = 0;
         GalleryPageExtension page;
+    };
+
+    // 에셋 편집기 등록 하나다(이름은 복사해 쥔다).
+    struct EditorEntry {
+        explicit EditorEntry(Allocator& allocator) noexcept : name(allocator) {
+        }
+
+        uint64 handle = 0;
+        TypeId type{};
+        String name;
+        AssetEditorDesc desc;
     };
 
     // 저장 전 hook 등록 하나다(표 토큰과 모듈 lease). 멤버는 선언의 역순으로 부서지므로 lease를
@@ -280,6 +357,9 @@ private:
     void Release(uint64 handle) noexcept;
     Entry* FindHandle(uint64 handle) noexcept;
     PageEntry* FindPage(StringView id) noexcept;
+    const EditorEntry* FindEditor(TypeId type) const noexcept;
+    // handle이 편집기 등록이면 알림 뒤 놓고 참이다(ShellExtensionsAssetEditors.cpp).
+    bool ReleaseEditor(uint64 handle) noexcept;
     // entry를 panels_에 올리고 기본 배치 자리에 연다.
     Result<void> Publish(Entry& entry) noexcept;
     // entry의 배치 기준(relativeTo)이 Attach가 아직 올리지 않은 다른 확장인지다.
@@ -288,9 +368,12 @@ private:
     const Entry* PendingTargetOf(const Entry& entry) const noexcept;
     // 기다리는 기준을 따라가면 entry로 돌아오는지다(배치 순환 — Attach가 하나씩 끊는다).
     bool InPendingPlacementCycle(const Entry& entry) const noexcept;
-    // entry의 서랍을 drawers_에 단다·뗀다(서랍이 없거나 자리가 없으면 아무것도 하지 않는다).
-    void AddDrawer(Entry& entry) noexcept;
-    void RemoveDrawer(Entry& entry) noexcept;
+    // entry의 서랍을 host에 단다·뗀다(서랍이 없거나 이미 달았거나 달지 않았으면 아무것도 하지
+    // 않는다). AddDrawers·RemoveDrawers는 모든 자리다.
+    void AddDrawer(Entry& entry, PanelDrawerHost& host) noexcept;
+    void RemoveDrawer(Entry& entry, PanelDrawerHost& host) noexcept;
+    void AddDrawers(Entry& entry) noexcept;
+    void RemoveDrawers(Entry& entry) noexcept;
     // 닫혀 있는 entry 패널을 등록부로 열어(닫힌 자리나 새 창) selfCheck를 부른 뒤
     // 닫는다(self-test).
     bool CheckClosedExtension(const Entry& entry, const PanelSelfCheckContext& context) noexcept;
@@ -301,12 +384,16 @@ private:
     Array<UniquePtr<PageEntry>> pages_;
     Array<ShellGalleryListener*> galleryListeners_;
     PanelRegistry* panels_ = nullptr;
-    PanelDrawerHost* drawers_ = nullptr;
+    // 서랍 자리 목록이다(첫 자리는 Attach의 주 창 자리 — 에셋 편집기 창이 더한다).
+    Array<PanelDrawerHost*> drawerHosts_;
     const ui::Element* checkSubject_ = nullptr;
     // 에셋 세부 공장과 그 토큰 handle이다(없으면 0).
     AssetDetailsExtension details_{};
     uint64 detailsHandle_ = 0;
     AssetDetailsListener* detailsListener_ = nullptr;
+    // 에셋 편집기 등록과 알림 쪽이다.
+    Array<UniquePtr<EditorEntry>> editors_;
+    AssetEditorListener* editorListener_ = nullptr;
     // 에셋 선택기 공장과 그 토큰 handle이다(없으면 0).
     AssetPickerExtension picker_{};
     uint64 pickerHandle_ = 0;
@@ -317,6 +404,8 @@ private:
     ReferenceViewerExtension referenceViewer_{};
     uint64 referenceViewerHandle_ = 0;
     RestartAction restart_{};
+    // 셸 그래프 편집 기반이다(AttachGraphEditing — Detach가 비운다).
+    GraphEditing* graphs_ = nullptr;
     // 저장 전 hook 표와 그 등록이다(등록이 표보다 먼저 부서진다 — 선언 순서).
     AssetPreSaveHooks preSaveHooks_;
     Array<PreSaveEntry> preSaves_;

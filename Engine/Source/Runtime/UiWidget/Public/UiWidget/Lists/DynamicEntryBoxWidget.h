@@ -14,13 +14,8 @@ class ROCKS_UIWIDGET_API DynamicEntryBoxWidget final : public DynamicEntryBoxBas
     ROCKS_GENERATED_BODY()
 public:
     explicit DynamicEntryBoxWidget(Allocator& allocator) noexcept;
+    // 오류는 DynamicEntryBoxBaseWidget::CreateEntryInternal과 같다.
     Result<ObjectHandle> CreateEntry(ObjectRegistry& objects, ClassRef<UserWidget> type) noexcept;
-    Result<void> RemoveChild(ObjectRegistry& objects, ObjectHandle child) noexcept override;
-
-private:
-    ROCKS_PROPERTY(Transient, ReadOnly, Name = "inactive") ObjectRefArray<UserWidget> inactive_;
-    ROCKS_NATIVE() uint64 nextEntry_ = 0;
-    ROCKS_NATIVE() bool changing_ = false;
 };
 
 } // namespace rocks::ui

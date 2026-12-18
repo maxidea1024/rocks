@@ -534,7 +534,7 @@ Result<void> GameViewportUi::SetPlayerCursor(ObjectHandle player, bool hasContro
 void GameViewportUi::FocusViewport() noexcept {
     if (auto focused = host_.FocusViewport(); !focused) {
         Log::Warning(LogGameViewportUi, "Could not give the game viewport keyboard focus: {Error}",
-                     focused.Error());
+                     ErrorCodeName(focused.Error()));
     }
 }
 
@@ -543,7 +543,7 @@ void GameViewportUi::CenterCursor() noexcept {
     if (auto moved = host_.SetCursorPosition(center.x, center.y); !moved) {
         Log::Warning(LogGameViewportUi,
                      "Could not move the cursor to the game viewport center: {Error}",
-                     moved.Error());
+                     ErrorCodeName(moved.Error()));
     }
 }
 
@@ -760,7 +760,7 @@ void GameViewportUi::SyncWindow() noexcept {
     if (lock != mouseLocked_) {
         if (auto set = host_.SetMouseLocked(lock); !set) {
             Log::Warning(LogGameViewportUi, "Could not change the game window mouse lock: {Error}",
-                         set.Error());
+                         ErrorCodeName(set.Error()));
         }
 
         mouseLocked_ = lock;
@@ -775,7 +775,7 @@ void GameViewportUi::SyncWindow() noexcept {
                 Log::Warning(
                     LogGameViewportUi,
                     "Could not lock the game window pointer for relative movement: {Error}",
-                    locked.Error());
+                    ErrorCodeName(locked.Error()));
             }
         } else {
             host_.UnlockPointer();
@@ -794,7 +794,7 @@ void GameViewportUi::SyncWindow() noexcept {
         if (auto set = host_.SetCursorVisible(!hidden); !set) {
             Log::Warning(LogGameViewportUi,
                          "Could not change the game window cursor visibility: {Error}",
-                         set.Error());
+                         ErrorCodeName(set.Error()));
         }
 
         cursorHidden_ = hidden;

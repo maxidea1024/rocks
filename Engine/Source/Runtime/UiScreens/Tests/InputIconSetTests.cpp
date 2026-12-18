@@ -110,7 +110,8 @@ bool InputIconSetHasDiagnostic(const Array<InputIconDiagnostic>& found,
 } // namespace
 
 // key 하나 조회(UE TryGetInputBrush 98–116행): key 표의 첫 항목이고, 이름은 UE key 이름이며, 없는
-// key와 빈 key 목록은 null이다. 그림이 없는 첫 항목은 맞지 않는다(UE는 저장 때 지운다).
+// key와 빈 key 목록은 null이다. 그림이 없는 항목은 건너뛰어 같은 key의 뒤 항목을 쓴다(UE는 저장 때
+// 그런 항목을 지운다).
 TEST(UiScreens_InputIconSetFindsSingleKeyIcons) {
     InputIconSetScene scene;
     ObjectAccessScope scope(scene.access);
@@ -134,7 +135,9 @@ TEST(UiScreens_InputIconSetFindsSingleKeyIcons) {
     CHECK(found->image.Handle() == scene.imageB.Handle());
 
     const input::InputKey enter[] = {input::InputKey::FromKey(input::Key::Enter)};
-    CHECK(set.FindIcon(enter) == nullptr);
+    found = set.FindIcon(enter);
+    REQUIRE(found != nullptr);
+    CHECK(found->image.Handle() == scene.imageA.Handle());
     const input::InputKey missing[] = {input::InputKey::FromKey(input::Key::F1)};
     CHECK(set.FindIcon(missing) == nullptr);
     CHECK(set.FindIcon(Span<const input::InputKey>{}) == nullptr);
@@ -173,8 +176,9 @@ TEST(UiScreens_InputIconSetFindsKeySetIcons) {
     CHECK(set.FindIcon(mixed) == nullptr);
 }
 
-// 자료 진단: 그림 없음·모르는 key 이름·앞 항목과 같은 key·원소 하나 묶음·묶음 안 중복 key·패드 아닌
-// 자료의 패드 이름을 모두 알린다. 문제없는 자료는 아무것도 더하지 않는다.
+// 자료 진단: 그림 없음·모르는 key 이름·그림 있는 앞 항목과 같은 key·원소 하나 묶음·묶음 안 중복
+// key·같은 key 묶음(순서·대소문자 무관)·패드 아닌 자료의 패드 이름을 모두 알린다. 문제없는 자료는
+// 아무것도 더하지 않는다.
 TEST(UiScreens_InputIconSetDiagnosesEntries) {
     InputIconSetScene scene;
     ObjectAccessScope scope(scene.access);
@@ -191,12 +195,21 @@ TEST(UiScreens_InputIconSetDiagnosesEntries) {
     const char* const repeated[] = {"A", "A", "Bogus"};
     REQUIRE(scene.AddKeySet(single, ObjectHandle{}));
     REQUIRE(scene.AddKeySet(repeated, scene.imageA.Handle()));
+    // 그림 없는 앞 Enter는 쓰이지 않으므로 그림 있는 뒤 Enter는 중복이 아니다.
+    REQUIRE(scene.AddKey("Enter", scene.imageA.Handle()));
+    const char* const upDown[] = {"Up", "Down"};
+    const char* const downUp[] = {"down", "up"};
+    REQUIRE(scene.AddKeySet(upDown, scene.imageA.Handle()));
+    REQUIRE(scene.AddKeySet(downUp, scene.imageB.Handle()));
     InputIconSet& set = scene.Set();
     REQUIRE(set.gamepadName.TryAssign("XSX"));
     REQUIRE(set.Diagnose(found));
 
     using Kind = InputIconDiagnosticKind;
-    CHECK(found.Size() == 8);
+    CHECK(found.Size() == 9);
+    CHECK(!InputIconSetHasDiagnostic(found, Kind::DuplicateKey, false, 4, 0));
+    CHECK(InputIconSetHasDiagnostic(found, Kind::DuplicateKeySet, true, 3, 0));
+    CHECK(!InputIconSetHasDiagnostic(found, Kind::DuplicateKeySet, true, 2, 0));
     CHECK(InputIconSetHasDiagnostic(found, Kind::GamepadNameOnNonGamepad, false, 0, 0));
     CHECK(InputIconSetHasDiagnostic(found, Kind::MissingImage, false, 1, 0));
     CHECK(InputIconSetHasDiagnostic(found, Kind::UnknownKey, false, 2, 0));

@@ -1,12 +1,13 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <GraphicsTypes/IndexFormat.h>
 #include <GraphicsTypes/VertexFormat.h>
+#include <Mesh/SkeletalMesh/Clothing/ClothRenderMappingCodec.h>
 #include <Platform/Memory.h>
 #include <TestSupport/Test.h>
 #include <WorldIntegration/Meshes/SkinnedMeshRenderDesc.h>
 
 // 쿠킹 skinned 메시 LOD → 렌더 메시 기술·morph CSR 변환 시험이다(Docs/Design/Renderer 38.5d절
-// RS12d1).
+// RS12d1). 천 섹션 변환은 38.5e절 RS12e1이다.
 using namespace rocks;
 
 namespace skinned_mesh_render_desc_tests_file {
@@ -272,6 +273,102 @@ TEST(WorldIntegration_SkinnedMeshRenderDescRejectsContractViolations) {
         platform::MemoryCopy(bytes.Data() + lod.morphTargets[0].deltas.offset, &outside,
                              sizeof(outside));
     }));
+}
+
+// 천 섹션 fixture: section 0(정점 0–3)을 dataIndex 2 천에 얹고 매핑 stream을 덩어리 끝에 붙인다
+// (정점마다 영향 influences개). sources[정점]은 각 정점 영향의 번호 칸 넷이다(영향 모두 같은 값).
+void AddClothSection(LodFixture& fixture, uint32 influences,
+                     const uint16 (&sources)[Vertices][4]) noexcept {
+    fixture.lod.sections[0].minVertex = 0;
+    fixture.lod.sections[0].maxVertex = Vertices - 1;
+    const uint64 offset = fixture.lod.data.rawBytes;
+    const uint64 bytes = uint64{Vertices} * influences * ClothRenderMappingBytes;
+    fixture.lod.data.rawBytes = offset + bytes;
+    (void)fixture.bytes.TryResize(static_cast<usize>(fixture.lod.data.rawBytes));
+    for (uint32 vertex = 0; vertex < Vertices; ++vertex) {
+        for (uint32 influence = 0; influence < influences; ++influence) {
+            ClothRenderMapping mapping;
+            for (uint32 slot = 0; slot < 4; ++slot) {
+                mapping.sourceIndices[slot] = sources[vertex][slot];
+            }
+
+            WriteClothRenderMapping(mapping, fixture.bytes.Data() + offset +
+                                                 (uint64{vertex} * influences + influence) *
+                                                     ClothRenderMappingBytes);
+        }
+    }
+
+    SkinnedClothSection cloth;
+    cloth.sectionIndex = 0;
+    cloth.dataIndex = 2;
+    cloth.influenceCount = influences;
+    cloth.mappings = Stream(MeshRenderStreamNone, offset, bytes);
+    (void)fixture.lod.clothSections.TryPushBack(cloth);
+}
+
+// 천 섹션: section 번호·정점 구간·영향 수·매핑 시작 byte를 옮기고, requiredSimVertices는 skin만인
+// 정점·영향(비율 칸 0xFFFF)을 빼고 쓰는 번호의 최댓값 + 1이다.
+TEST(WorldIntegration_SkinnedClothRenderSections) {
+    SystemAllocator allocator;
+    // 정점 1은 skin만(번호 100은 세지 않음), 정점 2는 부분 천(비율 0x8000 — 번호 9까지).
+    const uint16 sources[Vertices][4] = {
+        {0, 1, 2, 0}, {100, 100, 100, ClothRenderMappingSkinOnly}, {3, 4, 9, 0x8000}, {1, 1, 1, 0}};
+    LodFixture fixture(allocator, 4);
+    AddClothSection(fixture, ClothRenderInfluencesSingle, sources);
+    SkinnedMorphCsr csr(allocator);
+    REQUIRE(BuildSkinnedMorphCsr(fixture.lod, fixture.bytes.View(), csr));
+    const SkinnedMeshUploadLayout layout =
+        SkinnedMeshUploadLayoutOf(fixture.lod.data.rawBytes, csr);
+    SkinnedMeshRenderStreams out(allocator);
+    REQUIRE(MakeSkinnedMeshRenderDesc(fixture.lod, Bulk, layout, fixture.bounds, out));
+    CHECK(out.desc.clothSections.IsEmpty());
+    REQUIRE(MakeSkinnedClothRenderSections(fixture.lod, fixture.bytes.View(), Bulk, out));
+    REQUIRE(out.desc.clothSections.Size() == 1);
+    const render::RenderMeshClothSection& cloth = out.desc.clothSections[0];
+    CHECK(cloth.section == 0 && cloth.dataIndex == 2 && cloth.firstVertex == 0 &&
+          cloth.vertexCount == Vertices && cloth.influenceCount == 1);
+    CHECK(cloth.requiredSimVertices == 10);
+    CHECK(cloth.mappingsBuffer == Bulk &&
+          cloth.mappingsOffset == fixture.lod.clothSections[0].mappings.offset);
+
+    // 영향 다섯: 첫 영향이 skin만이면 그 정점은 보지 않는다(뒤 영향의 번호 100도 세지 않음).
+    const uint16 skinFirst[Vertices][4] = {
+        {0, 1, 2, 0}, {100, 100, 100, ClothRenderMappingSkinOnly}, {0, 0, 4, 0}, {1, 1, 1, 0}};
+    LodFixture multiple(allocator, 4);
+    AddClothSection(multiple, ClothRenderInfluencesMultiple, skinFirst);
+    // 정점 1의 영향 1만 번호 50인 천 영향으로 바꾼다(첫 영향이 skin만이라 무시).
+    ClothRenderMapping hidden;
+    hidden.sourceIndices[0] = 50;
+    WriteClothRenderMapping(hidden,
+                            multiple.bytes.Data() + multiple.lod.clothSections[0].mappings.offset +
+                                (1u * ClothRenderInfluencesMultiple + 1) * ClothRenderMappingBytes);
+    SkinnedMeshRenderStreams five(allocator);
+    REQUIRE(MakeSkinnedClothRenderSections(multiple.lod, multiple.bytes.View(), Bulk, five));
+    REQUIRE(five.clothSections.Size() == 1);
+    CHECK(five.clothSections[0].influenceCount == ClothRenderInfluencesMultiple &&
+          five.clothSections[0].requiredSimVertices == 5);
+
+    // 거부: section 범위 밖, 영향 수, 매핑 크기, 매핑 시작 정렬, 정점 구간 밖, 덩어리 밖.
+    const auto clothFails = [&](auto&& mutate) noexcept {
+        LodFixture bad(allocator, 4);
+        AddClothSection(bad, ClothRenderInfluencesSingle, sources);
+        mutate(bad.lod);
+        SkinnedMeshRenderStreams result(allocator);
+        auto made = MakeSkinnedClothRenderSections(bad.lod, bad.bytes.View(), Bulk, result);
+        return !made && made.Error() == ErrorCode::InvalidArgument &&
+               result.clothSections.IsEmpty();
+    };
+    CHECK(
+        clothFails([](SkinnedRenderLod& lod) noexcept { lod.clothSections[0].sectionIndex = 1; }));
+    CHECK(clothFails(
+        [](SkinnedRenderLod& lod) noexcept { lod.clothSections[0].influenceCount = 2; }));
+    CHECK(clothFails(
+        [](SkinnedRenderLod& lod) noexcept { lod.clothSections[0].mappings.byteSize -= 64; }));
+    CHECK(clothFails(
+        [](SkinnedRenderLod& lod) noexcept { lod.clothSections[0].mappings.offset -= 2; }));
+    CHECK(clothFails([](SkinnedRenderLod& lod) noexcept { lod.sections[0].maxVertex = Vertices; }));
+    CHECK(clothFails(
+        [](SkinnedRenderLod& lod) noexcept { lod.clothSections[0].mappings.offset += 64; }));
 }
 
 } // namespace skinned_mesh_render_desc_tests_file

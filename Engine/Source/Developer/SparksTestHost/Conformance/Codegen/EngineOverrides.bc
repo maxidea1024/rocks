@@ -1,0 +1,40 @@
+module "Main"
+compiler "sparks 0.4.0"
+profile full
+content 81ff1596f321883138a025d404b3ae32f7c2b360fa8904a9b94af956b837a5d0
+interface 3906afad01796f907431b48c6bea13363c4bf56f0b69254a2f8bb72951ed8435
+t0 = "Mover.CanMove"
+t1 = "Mover.Interact"
+t2 = "Mover.Press"
+t3 = "Panel.DescribeState"
+t4 = "panel"
+t5 = "Mover"
+t6 = "Pawn"
+t7 = "Panel"
+t8 = "ScriptableComponent"
+t9 = "sparks 0.4.0"
+t10 = "Main"
+class0 = Mover : Pawn s0 r0 b0 base 5a7e0000000000000000000000000002
+  native override owner 5a7e0000000000000000000000000002 function 5a7e0000000000000000000000000213 -> Mover.CanMove
+  native interface owner 5a7e0000000000000000000000000032 function 5a7e0000000000000000000000000321 -> Mover.Press
+  native interface owner 5a7e0000000000000000000000000031 function 5a7e0000000000000000000000000311 -> Mover.Interact
+class1 = Panel : ScriptableComponent s0 r0 b0 base 5a7e0000000000000000000000000007
+  native override owner 5a7e0000000000000000000000000007 function 5a7e0000000000000000000000000271 -> Panel.DescribeState
+
+function Mover.CanMove  scalar=1/1 ref=1/1 buf=0/0 params=0/1/0 returns sx1
+  body 64682027378edcf64bfa46a98040b15e71788cace44d7fbac6b889b47d3453a8
+  0000  LOADI  s0, 1    ; 4:42
+  0001  RET  s0 x1    ; 4:35
+
+function Mover.Interact  scalar=0/0 ref=2/2 buf=0/0 params=0/2/0 returns sx0
+  body dbda90f3aa8fadd1e63fe5952ed346ddaf19c843725dd46cb18b98959844025c
+  0000  RET  -    ; 5:38
+
+function Mover.Press  scalar=0/0 ref=1/1 buf=0/0 params=0/1/0 returns sx0
+  body eff4473a1af05b6e3976bf55d21b07e3532dd2d4f422020479e0e89ed24cf11a
+  0000  RET  -    ; 6:17
+
+function Panel.DescribeState  scalar=1/1 ref=1/1 buf=1/1 params=1/1/0 returns bx1
+  body cb557f6046a8083d08e3e37a1244abf266d49790306ddef2d2266ca7f8b88589
+  0000  LOADSTR  b0, t4    ; 12:16
+  0001  RET  b0 x1    ; 12:9

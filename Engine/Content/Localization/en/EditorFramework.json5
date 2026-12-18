@@ -34,6 +34,30 @@
     "AssetCategory.UI": {
       "source": "User Interface"
     },
+    "AssetEditor.Menu.Asset": {
+      "source": "Asset"
+    },
+    "AssetEditor.Menu.Asset.FindInAssetBrowser": {
+      "source": "Find in Asset Browser..."
+    },
+    "AssetEditor.Menu.Edit": {
+      "source": "Edit"
+    },
+    "AssetEditor.Menu.File": {
+      "source": "File"
+    },
+    "AssetEditor.Menu.Help": {
+      "source": "Help"
+    },
+    "AssetEditor.Menu.Tools": {
+      "source": "Tools"
+    },
+    "AssetEditor.Menu.Window": {
+      "source": "Window"
+    },
+    "AssetEditor.ToolBar.Browse": {
+      "source": "Browse"
+    },
     "AssetKind.AnimationClip": {
       "source": "Animation Clip"
     },
@@ -57,9 +81,6 @@
     },
     "AssetKind.LevelAsset": {
       "source": "Level"
-    },
-    "AssetKind.Material": {
-      "source": "Material"
     },
     "AssetKind.MaterialAggregate": {
       "source": "Material Aggregate"
@@ -102,6 +123,9 @@
     },
     "AssetKind.SubsurfaceProfile": {
       "source": "Subsurface Profile"
+    },
+    "AssetKind.TerrainLayerInfo": {
+      "source": "Terrain Layer Info"
     },
     "AssetKind.Texture2D": {
       "source": "Texture"
@@ -917,6 +941,12 @@
     },
     "Shell.WorldSettingsClass.ResolveFailedUnnamed": {
       "source": "The project WorldSettings class could not be resolved. Levels use WorldSettings until it is fixed in Project Settings."
+    },
+    "Strata.AssetEditor.FindInAssetBrowser": {
+      "source": "Browse to Asset"
+    },
+    "Strata.AssetEditor.FindInAssetBrowserToolTip": {
+      "source": "Browses and selects the asset in the Asset Browser"
     }
   }
 }

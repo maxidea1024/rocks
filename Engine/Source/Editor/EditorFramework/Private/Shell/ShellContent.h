@@ -2,6 +2,7 @@
 
 #include "ProgressWindowView.h"
 #include "ShellLayout.h"
+#include "ShellResources.h"
 #include "StatusBarProgressArea.h"
 
 #include <EditorFramework/Panels/PanelRegistry.h>
@@ -59,13 +60,6 @@ inline constexpr StringView ShellModuleName = "EditorFramework";
 
 // 부품 갤러리 패널 ID다(16.3절 4 — 레벨 뷰포트·Output Log ID는 공개 ShellPanelIds.h, 20.12절).
 inline constexpr StringView PartsPanelId = "ToolParts";
-
-// 셸 부품이 읽는 스타일이다(Docs/Design/RocksStrata 16.13절). 모두 셸 화면보다 오래 산다.
-struct ShellResources {
-    const ui::StyleRegistry& styles;
-    // StrataStyle 집합이다(styles에 등록된 것).
-    const ui::StyleSet& strata;
-};
 
 // 주 독 영역·상태 표시줄·알림 목록으로 셸 내용을 만든다. shaper는 알림 글자를 셰이핑한다(셸
 // 수명). 오류는 할당·글자 셰이핑 오류, StrataStyle 값이 없으면 NotFound(계약 위반 — Error를

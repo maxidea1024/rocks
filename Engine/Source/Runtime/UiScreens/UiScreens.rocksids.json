@@ -157,6 +157,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::Screen::displayBackInActionBar_",
+      "id": "3c496bff0d6d4ff0b84baccfd418f405",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::Screen::domain_",
       "id": "1e11321fe8a54cdebb102b1fe3490d1c",
       "aliases": [],
@@ -192,8 +199,29 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::Screen::overrideBackDisplayName_",
+      "id": "9560d9c23cd844398d3460c8e9424e01",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::Screen::restoreFocus_",
       "id": "9bf8eb38b38042188e723ea7cbd5e699",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ScreenActionMetadata::isGenericInputAction",
+      "id": "f8e3d68fa5624fe6a62079ded32592c2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ScreenActionMetadata::navBarPriority",
+      "id": "c3936ee67e254f4c86688b3b62293c65",
       "aliases": [],
       "retired": false
     },
@@ -341,6 +369,13 @@
       "kind": "type",
       "name": "rocks::ui::Screen",
       "id": "3e72af937fb54e64b7e786e247620aef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::ScreenActionMetadata",
+      "id": "02389c2c1fbd4c3d910a7a32a94dde45",
       "aliases": [],
       "retired": false
     },

@@ -410,10 +410,12 @@ private:
             break;
         case IrOp::Call:
             Assign(i.a);
-            out_.Append(i.sub == IrCallRpc        ? "CALL.RPC "
-                        : i.sub == IrCallMutating ? "CALL.MUT "
-                        : i.sub == IrCallChild    ? "CALL.CHILD "
-                                                  : "CALL ");
+            out_.Append(i.sub == IrCallRpc         ? "CALL.RPC "
+                        : i.sub == IrCallMutating  ? "CALL.MUT "
+                        : i.sub == IrCallChild     ? "CALL.CHILD "
+                        : i.sub == IrCallBase      ? "CALL.BASE "
+                        : i.sub == IrCallBaseChild ? "CALL.BASE.CHILD "
+                                                   : "CALL ");
             SymbolName(i.extra);
             if (i.types != NoIrRegister) {
                 out_.Append("<");

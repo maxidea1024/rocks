@@ -46,3 +46,14 @@
 - 모든 GPU 시험은 검증 계층 오류 0(RenderBase 8절)과 렌더 lane·인라인 모드 결과 동일을 함께 요구한다.
 - 기준 영상은 계획 29.2절대로 장면 manifest·카메라 경로·seed·build hash를 고정한다. Vulkan·GLES가 CI에서 NOT RUN이면 로컬 결과를 기록한다(RenderBase 18.1절과 같다).
 - 볼륨 안개·구름·가상 그림자·Polyte·OIT·DOF·motion blur·HDR 출력은 별도 스펙이다.
+
+### 17.3 받은 요청(접수 전)
+
+다른 문서가 렌더 세션에 보낸 요청을 보낸 쪽이 적어 둔 것이다. 단계 번호·순서·세부 API는 렌더 세션이 접수할 때 정하고 이 표의 상태를 고친다(개정 번호도 그때 붙인다).
+
+| 요청 | 보낸 곳 | 내용 | 쓰는 단계 |
+| --- | --- | --- | --- |
+| TNR1 지형 인스턴스 종류 | [지형](../Terrain/10-StagesRequests.ko.md) 10.3절(2026-12-17 기록 — 설계 [지형 3.2절](../Terrain/03-Rendering.ko.md)) | 1) World interface `RenderTerrainScene`(추가·제거·변환·값 바뀜·텍스처 부분 갱신 — 광원 `World/Lights/RenderLightScene.h`와 같은 방식)과 `WorldIntegration` `RenderSceneSubsystem`의 구현(heightmap·weightmap 삽입 텍스처 올리기, packet). 지형 모듈은 World와 `RenderData`에만 의존한다(지형 TND7). 2) `RenderInstanceKind::Terrain`과 처리기(지금 `StaticMesh`·`SkinnedMesh`뿐 — `RenderData/SceneChangeList.h:29`). 3) `RenderData`의 값 `TerrainRenderDesc`(LOD 그룹 키, component 격자 좌표, 크기 3값, heightmap·weightmap과 UV scale·bias, LOD별 머티리얼·구멍 머티리얼, LOD 설정, component LOD bias, 그림자·custom depth·표시 거리 표지, bounds, `mipToMipMaxDeltas` — 지형 3.2절). 4) 정점 입력 타입 `TerrainVertexInput`(stream 하나 `UByte4` = x, y, subX, subY — RenderBase 10.2절 등록, 머티리얼 사용 대상 이름 `Terrain` — 머티리얼 8.4절). 5) LOD: view마다 component마다 UE 식(`LandscapeRender.cpp` CalcLOD·morph·이웃 LOD·강제 LOD 우선순위 — 지형 3.1절 2–4)으로 계산해 LOD 그룹별 float 버퍼로 올리고 정점 셰이더가 읽는다. 공유 index buffer는 (subsection 정점 수, subsection 수)마다 하나. 6) 구멍: 구멍 있는 component는 Masked 구멍 머티리얼로 그린다(지형 3.5절). mip은 전체 상주(텍스처 스트리밍 전 — 지형 3.6절). 시험: 같은 입력 → 같은 이미지 해시(GL ES·Vulkan·D3D11), LOD 이음매 | 지형 TN4(이 요청이 막고 있다) |
+| TNR2 텍스처 부분 갱신 | 같음(지형 3.2절 "편집 갱신") | `RenderLane::UpdateTexture`(RenderBase `RenderLane.h:350`)는 mip 하나 전체만 바꾼다. 사각형 하나·mip 하나만 바꾸는 갱신(편집 붓이 바꾼 heightmap·weightmap texel 사각형 — UE도 바뀐 영역만 올린다)을 더한다. RenderBase 문서 몫 | 지형 TN4(편집 갱신) |
+| TNR5 지형 편집 표시 상태 | 같음(지형 3.9절) | 지형 처리기의 편집 표시 상태(view 상수 — 붓 원 중심·반경·감쇠 색, 선택 mask는 component별 작은 텍스처, 구멍 칸 표시, 보기 모드 번호: LOD 색·layer 사용·Layer Density·Layer Debug·Layer Contribution·Wireframe on Top — UE `LandscapeEditorCommands.cpp:125–131`)로 지형 정점 입력을 다시 그린다. 선·원·외곽은 기존 단순 요소 묶음(RS13) | 지형 TN6 |
+| TNR10 grass 출력 읽기 | 같음(지형 6.6절) | 고정 LOD 오프스크린 그리기로 머티리얼 `Terrain.GrassOutput` 값(grass type별 밀도·높이)을 읽어 CPU로 돌려준다(UE grass map 렌더) | 지형 TN11 |

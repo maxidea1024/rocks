@@ -1,6 +1,6 @@
 # Ignis — 정적 조명 베이커 상세 설계
 
-기준일: 2026-12-16 · 개정 3 · 상태: **설계(리뷰 반영)**
+기준일: 2026-12-18 · 개정 5(IG1a 구현 반영) · 상태: **설계(리뷰 반영) — IG1 진행**
 
 Ignis는 Rocks의 정적 조명 베이커다(이름: 사용자 결정 2026-12-16). UE 5.8.4의 CPU Lightmass와 GPU Lightmass가 하는 일을 한 기능 안의 CPU·GPU 두 백엔드로 제공한다. 이 문서는 [전체 구현 계획](../EngineImplementationPlan.ko.md) 14.10절이 요구한 "bake 스펙"이다. 렌더러 RS7e(`StaticLighting::Baked` 표본 — [RS7 설계](../Renderer/30-RS7Design.ko.md))가 이 문서를 기다린다.
 

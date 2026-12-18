@@ -1,0 +1,277 @@
+#include "../../AssetCommandlets/Tests/AssetCommandletTestSupport.h"
+
+#include <AssetDatabase/EditorPackageSet.h>
+#include <AssetDatabase/LogicalPath.h>
+#include <AssetRuntime/MemoryBulkSource.h>
+#include <AssetRuntime/Package.generated.h>
+#include <AssetRuntime/PackageWriter.h>
+#include <AssetRuntime/Tests/AssetTestSupport.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <TestSupport/Test.h>
+#include <UiAssetTools/UiValidateCommandlet.h>
+#include <UiAssetTools/WidgetAssetCook.h>
+#include <UiWidget/Controls/CheckBoxWidget.generated.h>
+#include <UiWidget/Core/Widget.generated.h>
+#include <UiWidget/Core/WidgetAsset.generated.h>
+#include <UiWidget/Core/WidgetTree.generated.h>
+
+// UI 에셋 도구 시험이다(Docs/Design/UiToolkit/51-Ut5Completion/51.09-Ug5Design.ko.md UG5):
+//   - validate --ui: 좋은·나쁜 WidgetAsset이 섞인 프로젝트에서 RUI 줄·요약·종료 코드 1, 고친 뒤 0,
+//     경로 인자, 사용법
+//   - WidgetAsset 쿠킹 처리기: 나쁜 에셋을 InvalidWidgetAsset(detail = RUI 번호)으로 거절, 고친
+//     에셋은 쿠킹 패키지를 쓴다, 등록·정체성
+using namespace rocks;
+namespace ui_asset_tools_tests_file {
+
+using namespace rocks::commandlet_host;
+using namespace rocks::commandlet_test;
+using namespace rocks::ui;
+
+namespace {
+
+constexpr AssetId GoodId{Guid{0x5549415454455354ull, 1}};
+constexpr AssetId BadId{Guid{0x5549415454455354ull, 2}};
+// navigation 대상이 없는 안정 ID다(트리에 없는 값).
+constexpr Guid MissingTarget{0x5255493130303900ull, 0x99};
+
+struct ValidateRun {
+    explicit ValidateRun(Allocator& allocator) noexcept : captured(allocator) {
+        context.allocator = &allocator;
+        context.modules = &test::ProcessModules();
+        context.typeModule = "UiWidget";
+    }
+
+    int32 Call(Span<const StringView> args) noexcept {
+        captured.out.Clear();
+        captured.error.Clear();
+        CommandletOutput output = captured.Output();
+        auto ran = RunUiValidateCommand(&context, args, output);
+        return ran ? ran.Value() : -1;
+    }
+
+    AssetCommandContext context;
+    Captured captured;
+};
+
+// asset 트리에 root CheckBox "Box"를 둔다(explicit이 참이면 Box의 아래쪽 규칙을 target으로 — 빈
+// target이면 Box 자기). Box의 handle이다.
+ObjectHandle BuildWidgetAsset(ObjectRegistry& objects, ObjectHandle asset, bool explicitRule,
+                              Guid target) noexcept {
+    const ObjectAccessContext access = objects.OwnerAccess();
+    auto widgetAsset = objects.ResolveForWrite<WidgetAsset>(access, asset);
+    if (!widgetAsset || !widgetAsset.Value().Get().Value()->Initialize(objects)) {
+        return ObjectHandle{};
+    }
+
+    auto tree =
+        objects.ResolveForWrite<WidgetTree>(access, widgetAsset.Value().Get().Value()->Tree());
+    if (!tree) {
+        return ObjectHandle{};
+    }
+
+    auto box = tree.Value().Get().Value()->ConstructWidget(
+        objects, GeneratedType<CheckBoxWidget>::Id(), "Box");
+    if (!box || !tree.Value().Get().Value()->SetRoot(objects, box.Value().Handle())) {
+        return ObjectHandle{};
+    }
+
+    if (explicitRule) {
+        auto widget = objects.ResolveForWrite<Widget>(access, box.Value().Handle());
+        if (!widget) {
+            return ObjectHandle{};
+        }
+
+        const Guid resolved = target == Guid{} ? widget.Value().Get().Value()->StableId() : target;
+        if (!widget.Value().Get().Value()->SetNavigationRule(FocusDirection::Down,
+                                                             NavigationRule::Explicit, resolved)) {
+            return ObjectHandle{};
+        }
+    }
+
+    return box.Value().Handle();
+}
+
+// 프로젝트에 W_Good(규칙 없음)과 W_Bad(대상 없는 Explicit 규칙)를 저장한다.
+void WriteValidateProject(Allocator& allocator, ValidateRun& run, StringView project) noexcept {
+    EditSession session(run.context);
+    Result<int32> failure = Result<int32>::Success(1);
+    CommandletOutput output = run.captured.Output();
+    REQUIRE(OpenSession(output, allocator, "ui-asset-tools-test", project, {}, {}, true, session,
+                        failure));
+    EditorPackageSet& set = session.service->Packages();
+    ObjectRegistry& objects = set.Registry();
+    const struct {
+        StringView path;
+        AssetId id;
+        bool broken;
+    } assets[] = {{"/Game/Ui/W_Good", GoodId, false}, {"/Game/Ui/W_Bad", BadId, true}};
+    for (const auto& item : assets) {
+        auto path = ParseLogicalPath(allocator, item.path);
+        REQUIRE(path);
+        auto package = set.Create(path.Value(), GeneratedType<WidgetAsset>::Id(), item.id);
+        REQUIRE(package);
+        {
+            ObjectAccessScope scope(objects.OwnerAccess());
+            auto asset = objects.FindChild(objects.OwnerAccess(), package.Value(), StringView());
+            REQUIRE(asset);
+            REQUIRE(!BuildWidgetAsset(objects, asset.Value(), item.broken,
+                                      item.broken ? MissingTarget : Guid{})
+                         .IsNull());
+        }
+
+        REQUIRE(set.Save(item.id, session.lock, EditorSaveOptions{}, &session.warnings));
+    }
+}
+
+// W_Bad의 규칙을 자기 대상으로 고친다.
+void FixValidateProject(Allocator& allocator, ValidateRun& run, StringView project) noexcept {
+    EditSession session(run.context);
+    Result<int32> failure = Result<int32>::Success(1);
+    CommandletOutput output = run.captured.Output();
+    REQUIRE(OpenSession(output, allocator, "ui-asset-tools-test", project, {}, {}, true, session,
+                        failure));
+    EditorPackageSet& set = session.service->Packages();
+    ObjectRegistry& objects = set.Registry();
+    auto package = set.Open(BadId);
+    REQUIRE(package);
+    {
+        const ObjectAccessContext access = objects.OwnerAccess();
+        ObjectAccessScope scope(access);
+        auto asset = objects.FindChild(access, package.Value(), StringView());
+        REQUIRE(asset);
+        auto widgetAsset = objects.Resolve<WidgetAsset>(access, asset.Value());
+        REQUIRE(widgetAsset);
+        auto tree = objects.Resolve<WidgetTree>(access, widgetAsset.Value().Get().Value()->Tree());
+        REQUIRE(tree);
+        auto widget =
+            objects.ResolveForWrite<Widget>(access, tree.Value().Get().Value()->RootWidget());
+        REQUIRE(widget);
+        REQUIRE(widget.Value().Get().Value()->SetNavigationRule(
+            FocusDirection::Down, NavigationRule::Explicit,
+            widget.Value().Get().Value()->StableId()));
+    }
+
+    REQUIRE(set.MarkDirty(BadId));
+    REQUIRE(set.Save(BadId, session.lock, EditorSaveOptions{}, &session.warnings));
+}
+
+} // namespace
+
+// validate --ui: 나쁜 에셋 하나면 RUI 줄과 요약, 1이다. 고치면 0, 경로 인자는 그 패키지만 본다.
+// --ui가 없거나 모르는 옵션이면 2와 사용법이다.
+TEST(UiAssetTools_ValidateReportsBrokenWidgetAssets) {
+    SystemAllocator allocator;
+    ValidateRun run(allocator);
+    CommandScene scene("ui-asset-tools-validate");
+    REQUIRE(scene.ready);
+    WriteValidateProject(allocator, run, scene.root.Root());
+    char project[512] = {};
+    FixedStringBuilder projectOption{Span<char>(project)};
+    REQUIRE(projectOption.TryAppendFormat("--project={}", scene.root.Root()));
+
+    const StringView all[] = {"--ui", projectOption.View()};
+    CHECK(run.Call(all) == 1);
+    CHECK(StringView(run.captured.error.View())
+              .Contains("validate: RUI1009: /Game/Ui/W_Bad: NavigationTargetMissing: widget "));
+    CHECK(!StringView(run.captured.error.View()).Contains("W_Good"));
+    CHECK(StringView(run.captured.out.View()) == "validate: 2 widget assets, 1 failed\n");
+
+    const StringView good[] = {"--ui", projectOption.View(), "/Game/Ui/W_Good"};
+    CHECK(run.Call(good) == 0);
+    CHECK(StringView(run.captured.out.View()) == "validate: 1 widget assets, 0 failed\n");
+
+    FixValidateProject(allocator, run, scene.root.Root());
+    CHECK(run.Call(all) == 0);
+    CHECK(StringView(run.captured.out.View()) == "validate: 2 widget assets, 0 failed\n");
+    CHECK(run.captured.error.IsEmpty());
+
+    const StringView noKind[] = {projectOption.View()};
+    const StringView unknown[] = {"--ui", "--deep"};
+    const Span<const StringView> bad[] = {noKind, unknown};
+    for (Span<const StringView> args : bad) {
+        CHECK(run.Call(args) == 2);
+        CHECK(StringView(run.captured.error.View()).StartsWith("usage: validate"));
+    }
+}
+
+// 쿠킹 처리기: 나쁜 에셋은 InvalidWidgetAsset(detail = 1009)으로 거절, 고친 에셋은 쿠킹 패키지를
+// 쓴다. 등록과 정체성.
+TEST(UiAssetTools_WidgetAssetCookRejectsBrokenAssets) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterWidgetTypes(env.modules));
+    ObjectRegistry& registry = *env.source;
+    const auto access = registry.OwnerAccess();
+    ObjectAccessScope scope(access);
+    auto made = NewPackage(registry, access, asset_test::FixedId(0x5549), PackageKind::Editor);
+    REQUIRE(made);
+    const ObjectHandle package = made.Value().Handle();
+    const ObjectHandle asset =
+        asset_test::Make<Asset>(registry, TypeIdOf<WidgetAsset>(), package, "");
+    REQUIRE(!asset.IsNull());
+    const ObjectHandle box = BuildWidgetAsset(registry, asset, true, MissingTarget);
+    REQUIRE(!box.IsNull());
+
+    TargetProfile profile(env.allocator);
+    REQUIRE(profile.id.TryAssign("Windows"));
+    AssetIndexEntry entry(env.allocator);
+    entry.id = asset_test::FixedId(0x5549);
+    REQUIRE(entry.path.TryAssign("/Game/Ui/W_Cook"));
+    MemoryBulkSource bulk(env.allocator);
+    const auto cook = [&](MemoryPackageSink& sink, AssetDiagnostic& failure) noexcept {
+        CookContext context;
+        context.allocator = &env.allocator;
+        context.registry = &registry;
+        context.access = access;
+        context.package = package;
+        context.entry = &entry;
+        context.profile = &profile;
+        context.cookerVersion = 1;
+        context.bulkSource = &bulk;
+        context.sink = &sink;
+        context.failure = &failure;
+        WidgetAssetCookProcessor processor;
+        return processor.Cook(context);
+    };
+
+    {
+        MemoryPackageSink sink(env.allocator);
+        AssetDiagnostic failure;
+        auto cooked = cook(sink, failure);
+        REQUIRE(!cooked);
+        CHECK(cooked.Error() == ErrorCode::NotFound);
+        CHECK(failure.code == AssetDiagnosticCode::InvalidWidgetAsset);
+        CHECK(failure.detail ==
+              static_cast<uint64>(WidgetCompileDiagnosticCode::NavigationTargetMissing));
+        CHECK(failure.asset == entry.id);
+        CHECK(sink.Bytes().IsEmpty());
+    }
+
+    {
+        auto widget = registry.ResolveForWrite<Widget>(access, box);
+        REQUIRE(widget);
+        REQUIRE(widget.Value().Get().Value()->SetNavigationRule(
+            FocusDirection::Down, NavigationRule::Explicit,
+            widget.Value().Get().Value()->StableId()));
+    }
+
+    {
+        MemoryPackageSink sink(env.allocator);
+        AssetDiagnostic failure;
+        CHECK(cook(sink, failure));
+        CHECK(!sink.Bytes().IsEmpty());
+    }
+
+    DefaultCookProcessor fallback;
+    CookProcessorTable processors(env.allocator, env.types, fallback);
+    WidgetAssetCookProcessor processor;
+    REQUIRE(RegisterWidgetAssetCookProcessor(&processor, processors));
+    auto found = processors.Find(TypeIdOf<WidgetAsset>());
+    REQUIRE(found);
+    CHECK(found.Value() == &processor);
+    CHECK(RegisterWidgetAssetCookProcessor(nullptr, processors).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(!(processor.Identity().processor == DefaultCookProcessorId.processor));
+}
+
+} // namespace ui_asset_tools_tests_file

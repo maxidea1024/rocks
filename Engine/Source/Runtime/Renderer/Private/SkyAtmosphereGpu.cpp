@@ -64,6 +64,11 @@ bool SkyLutSamplesCloudShadow(SkyAtmosphereLut lut) noexcept {
 graphics::PipelineBindingNames SkyLutBindingNames(SkyAtmosphereLut lut) noexcept {
     graphics::PipelineBindingNames names;
     names.writableTextures[0] = SkyLutTargets[static_cast<uint32>(lut)];
+    // AP CS는 Mie·Rayleigh 분리 볼륨도 쓴다(44.5f절 VC6a2).
+    if (lut == SkyAtmosphereLut::AerialPerspective) {
+        names.writableTextures[1] = "volumeTargetSeparated";
+    }
+
     if (SkyLutSamplesCloudShadow(lut)) {
         names.bufferViews[SkyLutCloudShadowSamplingSlot] = "cloudShadowSamplingData";
     }
@@ -114,8 +119,8 @@ Result<void> AddSkyLutPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& 
                            const SharedConstantBindings& bindings,
                            const SkyAtmosphereSceneLuts& inputs,
                            const SkyAtmosphereCloudShadow* cloudShadow, GraphTexture target,
-                           ComputeGroupCount groups, TraceScopeName& name,
-                           const char* what) noexcept {
+                           GraphTexture separatedTarget, ComputeGroupCount groups,
+                           TraceScopeName& name, const char* what) noexcept {
     const uint32 index = static_cast<uint32>(lut);
     ComputePipelineRequest request;
     request.set = &shaders;
@@ -142,6 +147,13 @@ Result<void> AddSkyLutPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& 
     accesses.TextureView(write.Value(), graphics::ResourceAccess::UavCompute);
     if (lut == SkyAtmosphereLut::AerialPerspective) {
         parameters->volumeTarget.view = write.Value();
+        auto separated = graph.CreateTextureView(separatedTarget, writeDesc);
+        if (!separated) {
+            return Result<void>::Failure(separated.Error());
+        }
+
+        parameters->volumeTargetSeparated.view = separated.Value();
+        accesses.TextureView(separated.Value(), graphics::ResourceAccess::UavCompute);
     } else {
         parameters->lutTarget.view = write.Value();
     }
@@ -159,12 +171,15 @@ Result<void> AddSkyLutPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& 
         accesses.Texture(inputs.multiScattering, graphics::ResourceAccess::SrvCompute);
     }
 
-    // view LUT 둘은 대기 광원의 구름 그림자를 곱한다(44.5d절 VC4b5).
+    // view LUT 둘은 대기 광원의 구름 그림자(44.5d절 VC4b5)와 구름 sky AO(44.5e절 VC5b)를 곱한다.
     if (cloudShadow != nullptr) {
         FillCloudShadowMapResources(cloudShadow->maps, parameters->cloudShadowMaps);
+        FillCloudSkyAoMapResource(cloudShadow->skyAo, parameters->cloudSkyAoMap);
         parameters->cloudShadowSamplingData.view = cloudShadow->sampling;
         AddCloudShadowMapAccesses(cloudShadow->maps, graphics::ResourceAccess::SrvCompute,
                                   accesses);
+        AddCloudSkyAoMapAccess(cloudShadow->maps, cloudShadow->skyAo,
+                               graphics::ResourceAccess::SrvCompute, accesses);
         accesses.BufferView(cloudShadow->sampling, graphics::ResourceAccess::SrvCompute);
     }
 
@@ -295,7 +310,7 @@ AddSkyAtmosphereSceneLutPasses(RenderGraph& graph, PipelineCache& cache, ShaderS
                                 distantSkyLight.Value()};
     if (auto added =
             AddSkyLutPass(graph, cache, shaders, opened, SkyAtmosphereLut::Transmittance, bindings,
-                          luts, nullptr, luts.transmittance,
+                          luts, nullptr, luts.transmittance, GraphTexture{},
                           GroupCountFor(SkyTransmittanceLutWidth, SkyTransmittanceLutHeight,
                                         SkyLutGroupSide, SkyLutGroupSide),
                           SkyTransmittanceLutPassName, "transmittance LUT");
@@ -305,7 +320,7 @@ AddSkyAtmosphereSceneLutPasses(RenderGraph& graph, PipelineCache& cache, ShaderS
 
     if (auto added =
             AddSkyLutPass(graph, cache, shaders, opened, SkyAtmosphereLut::MultiScattering,
-                          bindings, luts, nullptr, luts.multiScattering,
+                          bindings, luts, nullptr, luts.multiScattering, GraphTexture{},
                           GroupCountFor(SkyMultiScatteringLutSize, SkyMultiScatteringLutSize,
                                         SkyLutGroupSide, SkyLutGroupSide),
                           SkyMultiScatteringLutPassName, "multi-scattering LUT");
@@ -314,10 +329,10 @@ AddSkyAtmosphereSceneLutPasses(RenderGraph& graph, PipelineCache& cache, ShaderS
     }
 
     // 먼 하늘빛 LUT는 group 하나(8×8 스레드 = 표본 방향 64)가 1×1을 쓴다.
-    if (auto added =
-            AddSkyLutPass(graph, cache, shaders, opened, SkyAtmosphereLut::DistantSkyLight,
-                          bindings, luts, nullptr, luts.distantSkyLight, ComputeGroupCount{1, 1, 1},
-                          SkyDistantLightLutPassName, "distant sky light LUT");
+    if (auto added = AddSkyLutPass(graph, cache, shaders, opened, SkyAtmosphereLut::DistantSkyLight,
+                                   bindings, luts, nullptr, luts.distantSkyLight, GraphTexture{},
+                                   ComputeGroupCount{1, 1, 1}, SkyDistantLightLutPassName,
+                                   "distant sky light LUT");
         !added) {
         return Result<SkyAtmosphereSceneLuts>::Failure(added.Error());
     }
@@ -328,12 +343,13 @@ AddSkyAtmosphereSceneLutPasses(RenderGraph& graph, PipelineCache& cache, ShaderS
 Result<SkyAtmosphereViewLuts> AddSkyAtmosphereViewLutPasses(
     RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
     const SkyAtmosphereShaders& opened, const SkyAtmosphereSceneLuts& sceneLuts,
-    const SharedConstantBindings& bindings, const SkyAtmosphereCloudShadow& cloudShadow) noexcept {
+    const SharedConstantBindings& bindings, const SkyAtmosphereCloudShadow& cloudShadow,
+    bool separateMieRayleigh) noexcept {
     if (cloudShadow.maps[0].IsNull() || cloudShadow.maps[1].IsNull() ||
-        cloudShadow.sampling.IsNull()) {
+        cloudShadow.skyAo.IsNull() || cloudShadow.sampling.IsNull()) {
         Log::Error(LogRenderer, "Renderer sky atmosphere view LUTs need both cloud shadow maps "
-                                "(black when absent) and the cloud shadow sampling buffer; the "
-                                "view LUTs are not built");
+                                "and the cloud sky AO map (black when absent) and the cloud "
+                                "shadow sampling buffer; the view LUTs are not built");
         return Result<SkyAtmosphereViewLuts>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -341,15 +357,26 @@ Result<SkyAtmosphereViewLuts> AddSkyAtmosphereViewLutPasses(
     auto aerialPerspective =
         CreateSkyLut(graph, SkyAerialPerspectiveLutSize, SkyAerialPerspectiveLutSize,
                      SkyAerialPerspectiveLutDepth, "SkyAerialPerspectiveVolume");
-    if (!skyView || !aerialPerspective) {
-        return Result<SkyAtmosphereViewLuts>::Failure(!skyView ? skyView.Error()
-                                                               : aerialPerspective.Error());
+    // Mie·Rayleigh 분리 볼륨(44.5f절 VC6a2)은 켤 때만 크기를 갖고, 끄면 쓰지 않는 1×1×2 자리다(3D
+    // 크기가 2 이상이어야 3D 텍스처라 깊이 2).
+    auto aerialPerspectiveSeparated =
+        separateMieRayleigh
+            ? CreateSkyLut(graph, SkyAerialPerspectiveLutSize, SkyAerialPerspectiveLutSize,
+                           SkyAerialPerspectiveSeparatedLutDepth, "SkyAerialPerspectiveSeparated")
+            : CreateSkyLut(graph, 1, 1, SkyAerialPerspectiveSeparatedUnusedDepth,
+                           "SkyAerialPerspectiveSeparatedUnused");
+    if (!skyView || !aerialPerspective || !aerialPerspectiveSeparated) {
+        return Result<SkyAtmosphereViewLuts>::Failure(
+            !skyView ? skyView.Error()
+                     : (!aerialPerspective ? aerialPerspective.Error()
+                                           : aerialPerspectiveSeparated.Error()));
     }
 
-    SkyAtmosphereViewLuts luts{skyView.Value(), aerialPerspective.Value()};
+    SkyAtmosphereViewLuts luts{skyView.Value(), aerialPerspective.Value(),
+                               aerialPerspectiveSeparated.Value()};
     if (auto added = AddSkyLutPass(
             graph, cache, shaders, opened, SkyAtmosphereLut::SkyView, bindings, sceneLuts,
-            &cloudShadow, luts.skyView,
+            &cloudShadow, luts.skyView, GraphTexture{},
             GroupCountFor(SkyViewLutWidth, SkyViewLutHeight, SkyLutGroupSide, SkyLutGroupSide),
             SkyViewLutPassName, "sky view LUT");
         !added) {
@@ -358,7 +385,7 @@ Result<SkyAtmosphereViewLuts> AddSkyAtmosphereViewLutPasses(
 
     if (auto added = AddSkyLutPass(
             graph, cache, shaders, opened, SkyAtmosphereLut::AerialPerspective, bindings, sceneLuts,
-            &cloudShadow, luts.aerialPerspective,
+            &cloudShadow, luts.aerialPerspective, luts.aerialPerspectiveSeparated,
             GroupCountFor(SkyAerialPerspectiveLutSize, SkyAerialPerspectiveLutSize,
                           SkyAerialPerspectiveLutDepth, SkyAerialPerspectiveGroupSide,
                           SkyAerialPerspectiveGroupSide, SkyAerialPerspectiveGroupSide),
@@ -432,9 +459,10 @@ Result<void> AddSkyAtmospherePass(RenderGraph& graph, PipelineCache& cache, Shad
 
     // 구름 그림자 맵은 대기 밖 카메라의 직접 ray march가 읽는다(44.5d절 VC4b5 — 없는 광원도 검정
     // 1×1).
-    if (inputs.cloudShadowMaps[0].IsNull() || inputs.cloudShadowMaps[1].IsNull()) {
-        Log::Error(LogRenderer, "Renderer sky atmosphere pass needs both cloud shadow maps (black "
-                                "when absent); the sky is not drawn");
+    if (inputs.cloudShadowMaps[0].IsNull() || inputs.cloudShadowMaps[1].IsNull() ||
+        inputs.cloudSkyAoMap.IsNull()) {
+        Log::Error(LogRenderer, "Renderer sky atmosphere pass needs both cloud shadow maps and "
+                                "the cloud sky AO map (black when absent); the sky is not drawn");
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -474,6 +502,7 @@ Result<void> AddSkyAtmospherePass(RenderGraph& graph, PipelineCache& cache, Shad
             parameters->skyViewLut.texture = inputs.viewLuts.skyView;
             parameters->aerialPerspectiveVolume.texture = inputs.viewLuts.aerialPerspective;
             FillCloudShadowMapResources(inputs.cloudShadowMaps, parameters->cloudShadowMaps);
+            FillCloudSkyAoMapResource(inputs.cloudSkyAoMap, parameters->cloudSkyAoMap);
         }
 
         return static_cast<const void*>(parameters);
@@ -498,6 +527,8 @@ Result<void> AddSkyAtmospherePass(RenderGraph& graph, PipelineCache& cache, Shad
         .Texture(inputs.viewLuts.aerialPerspective, graphics::ResourceAccess::SrvGraphics);
     AddCloudShadowMapAccesses(inputs.cloudShadowMaps, graphics::ResourceAccess::SrvGraphics,
                               accesses);
+    AddCloudSkyAoMapAccess(inputs.cloudShadowMaps, inputs.cloudSkyAoMap,
+                           graphics::ResourceAccess::SrvGraphics, accesses);
 
     SkyAtmosphereRecord record(*inputs.bindings);
     record.slotMap = pixel->slotMap;

@@ -5,6 +5,7 @@
 #include <Core/Math/Color.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/Vector3.h>
+#include <RenderData/RenderClothUpdate.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderLightDesc.h>
 #include <RenderData/RenderMaterialDesc.h>
@@ -12,6 +13,7 @@
 #include <RenderData/RenderDecalDesc.h>
 #include <RenderData/RenderLocalFogVolumeDesc.h>
 #include <RenderData/RenderReflectionCaptureDesc.h>
+#include <RenderData/RenderSkinBone.h>
 #include <RenderData/RenderSubsurfaceProfileDesc.h>
 
 // 장면 변경 목록이다(Docs/Design/Renderer 22.2·22.3절, 23.4절, 4.2절). 게임 lane이 프레임마다
@@ -78,12 +80,6 @@ struct RenderInstanceAdd {
     RenderInstanceDesc desc;
 };
 
-// skinning 행렬 하나다(행 벡터 p·M 4×3 affine의 열 셋 — RenderBase 결정 R18, AnimationRuntime
-// SkinningMatrix와 같은 배치). 셰이더는 성분 i를 dot(float4(p, 1), columns[i])로 구한다.
-struct RenderSkinBone {
-    float columns[3][4] = {};
-};
-
 // skinned 인스턴스 pose 갱신이다(Docs/Design/Renderer 38.5a절 RS12a). bones는 메시 bone map 순이고
 // 수가 메시 boneCount와 같아야 한다(다르면 그 갱신을 거부 — Error). teleport면 이전 pose도 이
 // 값이다 (velocity 0). 장면이 복사한다(packet arena 수명).
@@ -123,6 +119,8 @@ struct SceneChangeList {
     Span<const RenderInstanceFlagsUpdate> flagUpdates;
     // skinned 인스턴스 pose(38.5a절 RS12a — 인스턴스 추가·변환 뒤에 적용)다.
     Span<const RenderSkinPose> skinPoses;
+    // skinned 인스턴스 천 결과(38.5e절 RS12e — pose 다음에 적용)다.
+    Span<const RenderClothUpdate> clothUpdates;
     Span<const RenderMaterialAssignment> materialAssignments;
     Span<const RenderMeshId> meshRemoves;
     Span<const RenderMaterialId> materialRemoves;

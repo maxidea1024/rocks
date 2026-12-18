@@ -3,6 +3,7 @@
 #include "MicrophoneLoopback.h"
 #include "SplashSelfTest.h"
 #include "EngineHost.h"
+#include "SandboxGameHud.h"
 #include "GraphicsSelfTest.h"
 
 #include <Core/Guid.h>
@@ -40,6 +41,12 @@
 //                                  같은 종료 요청 표시를 남긴다
 //                                  --inject-key-at-frame N은 시험용으로 N번째 프레임에 입력 큐에
 //                                  W 키 눌림을, 다음 프레임에 놓음을 넣는다(두 번까지)
+//                                  --inject-pad-after-hud-ready N:<단추>는 시험용으로 HUD 표시줄
+//                                  준비 프레임 R 뒤 R+N번째 프레임에 패드 0 단추 누름을, 다음
+//                                  프레임에 놓음을 넣는다(여덟 번까지, N은 앞보다 2 이상 크다,
+//                                  --capture-after-hud-ready 필요 — UiToolkit 51.10절 UG6a)
+//                                  --hud-only는 시험용으로 월드를 그리지 않고 HUD만 검정
+//                                  바탕에 그린다(--hud 필요 — UiToolkit 51.10절 UG6b)
 //                                  --hud-ui-only-until-frame N은 시험용으로 HUD 첫 플레이어를
 //                                  UiOnly로 두고 N번째 프레임에 GameOnly로 돌린다(--hud 필요)
 //                                  --ignore-input은 시험용으로 창·게임패드 입력을 pawn에 넘기지
@@ -88,6 +95,17 @@
 //                                  --frames가 있어야 하고 --capture-frame과 같이 줄 수 없다.
 //                                  --frames는 상한이고 그 전에 끝나거나 실패한 머티리얼이
 //                                  있으면 종료 1)
+//                                  --capture-after-hud-ready K는 HUD 동작 표시줄이 준비된 프레임
+//                                  R의 K 프레임 뒤(R + K)에 찍고 R + K + 1에서 끝낸다
+//                                  (Docs/Design/UiToolkit/51-Ut5Completion/51.07-Ug3Design.ko.md
+//                                  UG3c4c — --hud·--capture·--frames가 있어야 하고 다른 캡처
+//                                  프레임 인자와 같이 줄 수 없다. --frames는 상한이고 그 전에
+//                                  준비되지 않으면 종료 1). --hud는 사용자가 주지 않았으면
+//                                  --set=Game.InputIcons.iconSets=에 견본 아이콘 자료 둘을 넣는다
+//   Sandbox --hud-self-test
+//                                  게임 HUD 화면 시험만 돈다(UiToolkit 51.5·51.6절, 51.7절 UG3c4c
+//                                  동작 표시줄 — --self-test에도 들어 있다, 종료 코드 0 = 통과, 1 =
+//                                  실패, 2 = TestContent 쿠킹 없음)
 //   Sandbox --shader-reload-self-test
 //                                  장치마다 감시 재컴파일만 돈다(ShaderSystem 16.3절 SSD78 — 시험
 //                                  루트 원문을 고쳐 쓰고 교체·픽셀·실패 유지·저장 → 교체 시간,
@@ -121,25 +139,29 @@ using rocks::Span;
 using rocks::StringView;
 
 int Usage() noexcept {
-    fprintf(stderr, "usage: Sandbox [--self-test] [--gpu-validation] | --engine-shader-self-test | "
-                    "--cooked-shader-self-test | --texture-self-test | --shader-reload-self-test | "
-                    "--renderer-self-test | --splash-self-test | --showcase-self-test | "
-                    "[--self-test-device=<d3d12|d3d12-warp|d3d11|d3d11-warp|opengl-es|"
-                    "opengl-es-on-gl-core|vulkan|vulkan-software|metal>] | "
-                    "--audio-tone [--seconds N] | --microphone [--seconds N] | "
-                    "--engine [--window] [--frames N] "
-                    "[--graphics=auto|d3d12|d3d11|vulkan|opengl] [--graphics-validation] "
-                    "[--no-render] [--no-splash] [--ignore-input] [--fixed-frame-delta] [--hud] "
-                    "[--hud-ui-only-until-frame N] [--inject-key-at-frame N]... "
-                    "[--preview-mesh <asset-id>] "
-                    "[--preview-placement x y z pitch yaw roll scale] "
-                    "[--capture <png> [--capture-frame N | --capture-after-supply K]] "
-                    "[--export-sparks-dictionary <path>] "
-                    "[--camera-path rotate|fast|cut|cut-reference] "
-                    "[--showcase materials [--showcase-tour | --showcase-focus <name>]] "
-                    "[--sky hdri|atmosphere] [--editor-source=<project>] "
-                    "[--config <file>] [--culture=<tag>] "
-                    "[--set=<target>=<value>]... [--trace=<channels>]... [--trace-file <path>]\n");
+    fprintf(stderr,
+            "usage: Sandbox [--self-test] [--gpu-validation] | --engine-shader-self-test | "
+            "--cooked-shader-self-test | --texture-self-test | --shader-reload-self-test | "
+            "--renderer-self-test | --splash-self-test | --showcase-self-test | --hud-self-test | "
+            "[--self-test-device=<d3d12|d3d12-warp|d3d11|d3d11-warp|opengl-es|"
+            "opengl-es-on-gl-core|vulkan|vulkan-software|metal>] | "
+            "--audio-tone [--seconds N] | --microphone [--seconds N] | "
+            "--engine [--window] [--frames N] "
+            "[--graphics=auto|d3d12|d3d11|vulkan|opengl] [--graphics-validation] "
+            "[--no-render] [--no-splash] [--ignore-input] [--fixed-frame-delta] [--hud] "
+            "[--hud-only] "
+            "[--hud-ui-only-until-frame N] [--inject-key-at-frame N]... "
+            "[--inject-pad-after-hud-ready N:<South|East|DPadDown|Start|...>]... "
+            "[--preview-mesh <asset-id>] "
+            "[--preview-placement x y z pitch yaw roll scale] "
+            "[--capture <png> [--capture-frame N | --capture-after-supply K | "
+            "--capture-after-hud-ready K]] "
+            "[--export-sparks-dictionary <path>] "
+            "[--camera-path rotate|fast|cut|cut-reference] "
+            "[--showcase materials [--showcase-tour | --showcase-focus <name>]] "
+            "[--sky hdri|atmosphere] [--editor-source=<project>] "
+            "[--config <file>] [--culture=<tag>] "
+            "[--set=<target>=<value>]... [--trace=<channels>]... [--trace-file <path>]\n");
     return 2;
 }
 
@@ -149,6 +171,14 @@ constexpr StringView CookedRootSetting = "--set=asset.cooked_root=";
 constexpr StringView EditorSourcePrefix = "--editor-source=";
 // --inject-key-at-frame을 받는 횟수다(EngineHostOptions::injectKeyAtFrames).
 constexpr rocks::usize InjectKeyFrameCount = 2;
+
+// 패드 주입 단추 이름이다(input::GamepadButton 열거자 순서).
+constexpr StringView PadInjectionButtonNames[] = {
+    "South", "East",      "West",       "North",  "LeftShoulder", "RightShoulder", "Back",
+    "Start", "LeftThumb", "RightThumb", "DPadUp", "DPadDown",     "DPadLeft",      "DPadRight"};
+static_assert(sizeof(PadInjectionButtonNames) / sizeof(PadInjectionButtonNames[0]) ==
+                  static_cast<rocks::usize>(rocks::input::GamepadButton::Count),
+              "pad injection button names must match input::GamepadButton");
 
 bool Is(StringView argument, const char* text) noexcept {
     return argument == StringView(text);
@@ -172,6 +202,29 @@ bool ParseFrames(StringView text, rocks::uint64& frames) noexcept {
 
     frames = value;
     return value != 0;
+}
+
+// `N:<단추>`를 읽는다(N은 ParseFrames 규칙, 단추는 PadInjectionButtonNames 중 하나).
+bool ParsePadInjection(StringView text, sandbox::EnginePadInjection& out) noexcept {
+    const rocks::usize colon = text.Find(":", rocks::StringComparison::CaseSensitive);
+    if (colon == StringView::NotFound) {
+        return false;
+    }
+
+    if (!ParseFrames(text.SliceBytes(0, colon), out.frame)) {
+        return false;
+    }
+
+    const StringView name = text.SliceBytes(colon + 1, text.ByteCount() - colon - 1);
+    for (rocks::usize index = 0;
+         index < sizeof(PadInjectionButtonNames) / sizeof(PadInjectionButtonNames[0]); ++index) {
+        if (name == PadInjectionButtonNames[index]) {
+            out.button = static_cast<rocks::input::GamepadButton>(index);
+            return true;
+        }
+    }
+
+    return false;
 }
 
 // 자체 검사(Launch 도구 로그가 설치된 상태)다. 도구 로그를 시작하지 못했어도 검사는 돈다(Warning
@@ -235,6 +288,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     bool secondsGiven = false;
     bool splashSelfTest = false;
     bool showcaseSelfTest = false;
+    bool hudSelfTest = false;
     bool previewGiven = false;
     bool skyGiven = false;
     rocks::uint64 toneSeconds = sandbox::DefaultAudioToneSeconds;
@@ -270,6 +324,8 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             rendererPasses = true;
         } else if (Is(argument, "--showcase-self-test")) {
             showcaseSelfTest = true;
+        } else if (Is(argument, "--hud-self-test")) {
+            hudSelfTest = true;
         } else if (Is(argument, "--gpu-validation")) {
             gpuValidation = true;
         } else if (Is(argument, "--window")) {
@@ -378,6 +434,9 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         } else if (Is(argument, "--capture-after-supply") && hasValue &&
                    ParseFrames(arguments[index + 1], options.captureAfterSupply)) {
             ++index;
+        } else if (Is(argument, "--capture-after-hud-ready") && hasValue &&
+                   ParseFrames(arguments[index + 1], options.captureAfterHudReady)) {
+            ++index;
         } else if (Is(argument, "--config") && hasValue) {
             options.configPath = arguments[++index].Data();
         } else if (Is(argument, "--trace-file") && hasValue) {
@@ -389,6 +448,17 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
                    injectKeyCount < InjectKeyFrameCount &&
                    ParseFrames(arguments[index + 1], options.injectKeyAtFrames[injectKeyCount])) {
             ++injectKeyCount;
+            ++index;
+        } else if (Is(argument, "--hud-only")) {
+            options.hudOnly = true;
+        } else if (Is(argument, "--inject-pad-after-hud-ready") && hasValue &&
+                   options.padInjectionCount < sandbox::MaxEnginePadInjections &&
+                   ParsePadInjection(arguments[index + 1],
+                                     options.padInjections[options.padInjectionCount]) &&
+                   (options.padInjectionCount == 0 ||
+                    options.padInjections[options.padInjectionCount].frame >=
+                        options.padInjections[options.padInjectionCount - 1].frame + 2)) {
+            ++options.padInjectionCount;
             ++index;
         } else if (Is(argument, "--hud-ui-only-until-frame") && hasValue &&
                    ParseFrames(arguments[index + 1], options.hudUiOnlyUntilFrame)) {
@@ -420,7 +490,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     // 원천 모드는 엔진 실행에서만 쓴다. 엔진을 돌리지 않는 실행과 첫 프레임 전에 끝나는 사전
     // 내보내기와는 같이 줄 수 없다(39.3절 3 — 원천 옵션을 조용히 버리거나 헛되이 시작하지 않는다).
     if (options.editorSourceProject != nullptr &&
-        (!engine || splashSelfTest || showcaseSelfTest || audioTone || microphone ||
+        (!engine || splashSelfTest || showcaseSelfTest || hudSelfTest || audioTone || microphone ||
          engineShaders || cookedShaders || textures || shaderReload || rendererPasses ||
          options.exportSparksDictionaryPath != nullptr)) {
         return Usage();
@@ -443,8 +513,45 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         return Usage();
     }
 
-    if (options.hudUiOnlyUntilFrame != 0 && !options.hud) {
+    if ((options.hudUiOnlyUntilFrame != 0 || options.hudOnly) && !options.hud) {
         return Usage();
+    }
+
+    // 패드 주입은 HUD 표시줄 준비 프레임 기준이다(UiToolkit 51.10절 UG6a 3항).
+    if (options.padInjectionCount != 0 && options.captureAfterHudReady == 0) {
+        return Usage();
+    }
+
+    // HUD 표시줄 준비 캡처는 --hud 창 캡처에서만 쓰고 프레임 상한이 있어야 하며 캡처 프레임이나
+    // 공급 판정 캡처와 같이 줄 수 없다(UiToolkit 51.7절 UG3c4c).
+    if (options.captureAfterHudReady != 0 &&
+        (!options.hud || options.capturePath == nullptr || options.captureFrame != 0 ||
+         options.captureAfterSupply != 0 || !framesGiven)) {
+        return Usage();
+    }
+
+    // --hud는 견본 아이콘 자료를 설정으로 넣는다(UG3c4c — Sandbox는 프로젝트 설정 층이 없어
+    // TestContent Config/Game.json5를 읽지 않는다). 사용자가 주었으면 그 값을 쓴다.
+    if (options.hud) {
+        bool iconsGiven = false;
+        for (rocks::usize index = 0; index < settingCount; ++index) {
+            iconsGiven |= settingArguments[index].StartsWith(
+                sandbox::SandboxGameHudIconSetsTarget, rocks::StringComparison::CaseSensitive);
+        }
+
+        if (!iconsGiven) {
+            if (settingCount == MaxSettingArguments) {
+                fprintf(stderr, "error: --hud could not add the input icon set setting\n");
+                return 1;
+            }
+
+            settingArguments[settingCount++] = sandbox::SandboxGameHudIconSetsSetting;
+            fprintf(stderr,
+                    "note: --hud uses the sample input icon sets (%.*s; pass "
+                    "--set=Game.InputIcons.iconSets=<paths> to choose others)\n",
+                    static_cast<int>(sandbox::SandboxGameHudIconSetsSetting.ByteCount()),
+                    sandbox::SandboxGameHudIconSetsSetting.Data());
+        }
     }
 
     // 사전 내보내기는 창 없는 엔진 실행에서만 쓴다(첫 프레임 전에 끝낸다).
@@ -523,6 +630,10 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
 
     if (showcaseSelfTest) {
         return static_cast<int>(sandbox::RunMaterialShowcaseSelfTest());
+    }
+
+    if (hudSelfTest) {
+        return static_cast<int>(sandbox::RunGameHudSelfTest());
     }
 
     if (microphone) {

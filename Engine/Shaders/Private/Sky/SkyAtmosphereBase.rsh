@@ -47,6 +47,21 @@ bool SkyAtmospherePresent() {
     return atmospherePlanetKm.y > 0.0;
 }
 
+// atmosphereFlags.x 표지 bit다(RendererShaderParameters.h SkyAtmosphereFlag*와 같은 값).
+static const uint SkyAtmosphereFlagAerialPerspectiveOnSurfaces = 1u;
+static const uint SkyAtmosphereFlagSeparatedAerialPerspective = 2u;
+
+// 표면(반투명·구름)에 카메라 AP를 적용하는가다(44.5f절 — UE GetAerialPerspectiveLuminanceTransmittance
+// :54: 반사 capture가 아닌 view에서 대기를 주 pass에 그리지 않으면 (0, 1)).
+bool SkyAerialPerspectiveOnSurfaces() {
+    return SkyAtmospherePresent() && (atmosphereFlags.x & SkyAtmosphereFlagAerialPerspectiveOnSurfaces) != 0u;
+}
+
+// AP CS가 Mie·Rayleigh 분리 볼륨을 만들었는가다(44.5f절 VC6a2).
+bool SkyAerialPerspectiveSeparated() {
+    return (atmosphereFlags.x & SkyAtmosphereFlagSeparatedAerialPerspective) != 0u;
+}
+
 float SkyBottomRadiusKm() {
     return atmospherePlanetKm.x;
 }
@@ -173,11 +188,16 @@ float4 SkySampleLut3D(Texture3D<float4> lut, uint3 size, float3 uvw) {
 
 // 카메라 AP 볼륨 조회다(UE GetAerialPerspectiveLuminanceTransmittance — 노출 전 배율은 부르는 쪽이 곱한다).
 // translatedPosition은 translated world(cm), ndc는 그 픽셀의 (x, y)다. 반환은 (휘도, 회색 transmittance)다.
-float4 SkyAerialPerspective(Texture3D<float4> volume, float3 translatedPosition, float2 ndc) {
+// startDepthKm은 깊이 slice를 재는 시작 거리(UE AerialPerspectiveVolumeStartDepth), nearFadeInvKm은
+// 근거리 fade(1/km)다(44.5f절 VC6a — 구름은 view 시작 거리·1 cm fade, Mie·Rayleigh 분리는 각자 시작·
+// fade). CPU 참조는 Renderer/SkyAtmosphere.h SampleSkyAerialPerspective다.
+// sliceOffset은 분리 볼륨(Mie slice 0–15, Rayleigh 16–31 — 44.5f절 VC6a2)의 시작 slice다.
+float4 SkyAerialPerspectiveSlices(Texture3D<float4> volume, float3 translatedPosition, float2 ndc,
+                                  float startDepthKm, float nearFadeInvKm, uint sliceOffset) {
     const float3 relativeKm = (translatedPosition - atmosphereSkyCameraTranslated.xyz) * 0.00001;
     const float depthResolution = float(SkyAerialPerspectiveLutSize.z);
     const float sliceLengthKm = SkyAerialPerspectiveDepthKm / depthResolution;
-    const float tDepth = max(0.0, length(relativeKm) - atmosphereSampleCounts.w);
+    const float tDepth = max(0.0, length(relativeKm) - startDepthKm);
     const float linearW = tDepth / sliceLengthKm / depthResolution;
     const float nonLinearW = sqrt(linearW);
     const float nonLinearSlice = nonLinearW * depthResolution;
@@ -186,10 +206,20 @@ float4 SkyAerialPerspective(Texture3D<float4> volume, float3 translatedPosition,
         weight = saturate(nonLinearSlice * nonLinearSlice * 2.0);
     }
 
-    weight *= saturate(tDepth * SkyAerialPerspectiveNearFadeInvKm);
-    const float4 ap = SkySampleLut3D(volume, SkyAerialPerspectiveLutSize,
-                                     float3(ndc.x * 0.5 + 0.5, -ndc.y * 0.5 + 0.5, nonLinearW));
+    weight *= saturate(tDepth * nearFadeInvKm);
+    const float4 ap = LoadTrilinear3DSlices(volume, SkyAerialPerspectiveLutSize,
+                                            float3(ndc.x * 0.5 + 0.5, -ndc.y * 0.5 + 0.5, nonLinearW), sliceOffset);
     return float4(ap.rgb * weight, 1.0 - weight * (1.0 - ap.a));
+}
+
+float4 SkyAerialPerspectiveWithStart(Texture3D<float4> volume, float3 translatedPosition, float2 ndc,
+                                     float startDepthKm, float nearFadeInvKm) {
+    return SkyAerialPerspectiveSlices(volume, translatedPosition, ndc, startDepthKm, nearFadeInvKm, 0u);
+}
+
+float4 SkyAerialPerspective(Texture3D<float4> volume, float3 translatedPosition, float2 ndc) {
+    return SkyAerialPerspectiveWithStart(volume, translatedPosition, ndc, atmosphereSampleCounts.w,
+                                         SkyAerialPerspectiveNearFadeInvKm);
 }
 
 #endif

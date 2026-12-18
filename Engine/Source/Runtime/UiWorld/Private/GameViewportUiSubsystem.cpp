@@ -46,13 +46,16 @@ struct GameViewportUiSubsystem::State {
     };
 
     explicit State(Allocator& allocator) noexcept
-        : allocator(allocator), entries(allocator), players(allocator) {
+        : allocator(allocator), entries(allocator), players(allocator), playerAdded(allocator),
+          playerRemoved(allocator) {
     }
 
     Allocator& allocator;
     Array<Entry> entries;
     // 알려진 플레이어다(PlayerScreenUi가 알린 순서 — Attach가 이 순서로 layer를 만든다).
     Array<ObjectHandle> players;
+    MulticastDelegate<void(ObjectHandle)> playerAdded;
+    MulticastDelegate<void(ObjectHandle)> playerRemoved;
 };
 
 GameViewportUiSubsystem::GameViewportUiSubsystem() noexcept = default;
@@ -131,7 +134,7 @@ void GameViewportUiSubsystem::Detach() noexcept {
             Log::Warning(LogGameViewportSubsystem,
                          "Could not remove a player layer while detaching the game viewport: "
                          "{Error}",
-                         removed.Error());
+                         ErrorCodeName(removed.Error()));
         }
     }
 
@@ -341,7 +344,32 @@ Result<void> GameViewportUiSubsystem::AddPlayer(ObjectHandle player) noexcept {
     }
 
     (void)state_->players.TryPushBack(player);
+    state_->playerAdded.Broadcast(player);
     return Result<void>::Success();
+}
+
+Span<const ObjectHandle> GameViewportUiSubsystem::Players() const noexcept {
+    return state_ ? state_->players.View() : Span<const ObjectHandle>{};
+}
+
+MulticastDelegate<void(ObjectHandle)>& GameViewportUiSubsystem::OnPlayerAdded() noexcept {
+    if (!state_) {
+        Log::Fatal(
+            LogGameViewportSubsystem,
+            "GameViewportUiSubsystem::OnPlayerAdded was called outside Initialize-Deinitialize");
+    }
+
+    return state_->playerAdded;
+}
+
+MulticastDelegate<void(ObjectHandle)>& GameViewportUiSubsystem::OnPlayerRemoved() noexcept {
+    if (!state_) {
+        Log::Fatal(
+            LogGameViewportSubsystem,
+            "GameViewportUiSubsystem::OnPlayerRemoved was called outside Initialize-Deinitialize");
+    }
+
+    return state_->playerRemoved;
 }
 
 void GameViewportUiSubsystem::RemovePlayer(ObjectHandle player) noexcept {
@@ -354,18 +382,23 @@ void GameViewportUiSubsystem::RemovePlayer(ObjectHandle player) noexcept {
             continue;
         }
 
-        GameViewportDetachingScope detaching(detaching_);
-        RemoveWidgetsWhere(
-            [player](const State::Entry& entry) noexcept { return entry.player == player; });
-        if (viewport_ != nullptr) {
-            if (auto removed = viewport_->RemovePlayerLayer(player); !removed) {
-                Log::Warning(LogGameViewportSubsystem,
-                             "Could not remove the layer of a removed player: {Error}",
-                             removed.Error());
+        {
+            GameViewportDetachingScope detaching(detaching_);
+            RemoveWidgetsWhere(
+                [player](const State::Entry& entry) noexcept { return entry.player == player; });
+            if (viewport_ != nullptr) {
+                if (auto removed = viewport_->RemovePlayerLayer(player); !removed) {
+                    Log::Warning(LogGameViewportSubsystem,
+                                 "Could not remove the layer of a removed player: {Error}",
+                                 ErrorCodeName(removed.Error()));
+                }
             }
+
+            (void)state_->players.TryRemoveAt(index);
         }
 
-        (void)state_->players.TryRemoveAt(index);
+        // 떼는 범위를 닫은 뒤 알린다(처리기가 viewport Widget을 다룰 수 있다 — aeff2f473 리뷰 L3).
+        state_->playerRemoved.Broadcast(player);
         return;
     }
 }
@@ -407,7 +440,7 @@ void GameViewportUiSubsystem::RemoveWidgetsWhere(Predicate&& predicate) noexcept
             Log::Warning(LogGameViewportSubsystem,
                          "Could not remove a game viewport widget cleanly ({Error}); it is dropped "
                          "from the table",
-                         removed ? ErrorCode::None : removed.Error());
+                         ErrorCodeName(removed ? ErrorCode::None : removed.Error()));
             OnViewportWidgetRemoved(widget);
             ForgetOwnerOf(widget);
         }
@@ -422,7 +455,7 @@ void GameViewportUiSubsystem::ForgetOwnerOf(ObjectHandle widget) noexcept {
     if (!borrowed) {
         Log::Warning(LogGameViewportSubsystem,
                      "Could not clear the viewport owner of a dropped widget ({Error})",
-                     borrowed.Error());
+                     ErrorCodeName(borrowed.Error()));
         return;
     }
 

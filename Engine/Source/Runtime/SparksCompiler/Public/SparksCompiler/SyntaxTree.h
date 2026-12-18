@@ -112,6 +112,7 @@ enum class SyntaxKind : uint8 {
     Index,               // [객체, 식]
     Identifier,          // token = 이름. [List(타입 인자) 또는 NoNode]
     This,                // token
+    Base,                // token(`base.F(...)`의 받는 쪽만 — ScriptRuntime 41장 33.8.3)
     IntegerLiteral,      // token
     FloatLiteral,        // token
     BoolLiteral,         // token(`true`·`false`)

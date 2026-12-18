@@ -79,7 +79,8 @@ struct SkyLightCaptureInputs {
     GraphTexture distantSkyLightLut{};
     // 대기 ray march가 곱하는 대기 광원 0·1의 구름 그림자(44.5d절 VC4b5b — 맵 공간 주인 view의 맵
     // 둘, 없는 광원은 검정 1×1, 표본 값은 capture 위치 기준 CloudShadowSamplingConstants를 올린
-    // buffer view)다. capture CS를 돌릴 때(지정 cube 아님) 셋 모두 있어야 한다.
+    // buffer view)와 광원 0 다중 산란에 곱하는 구름 sky AO 맵(44.5e절 VC5b — 주인 view의 맵, 없으면
+    // 검정 1×1)이다. capture CS를 돌릴 때(지정 cube 아님) 넷 모두 있어야 한다.
     SkyAtmosphereCloudShadow cloudShadow{};
     // cube 크기(ResolveSkyLightCubemapResolution 결과)와 capture 노출(30.2절 — real-time 2⁻⁴)이다.
     uint32 size = 0;

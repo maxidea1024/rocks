@@ -89,6 +89,7 @@ void AppendTree(StringBuilderBase& out, const Parsed& parsed, uint32 node) noexc
     case SyntaxKind::BoolLiteral:
     case SyntaxKind::NullLiteral:
     case SyntaxKind::This:
+    case SyntaxKind::Base:
     case SyntaxKind::VerbatimString:
         out.Append(TokenText(parsed, value.token));
         return;
@@ -196,6 +197,7 @@ int FixedChildCount(SyntaxKind kind) noexcept {
     case SyntaxKind::Break:
     case SyntaxKind::Continue:
     case SyntaxKind::This:
+    case SyntaxKind::Base:
     case SyntaxKind::IntegerLiteral:
     case SyntaxKind::FloatLiteral:
     case SyntaxKind::BoolLiteral:
@@ -276,7 +278,7 @@ static_assert(static_cast<uint32>(SyntaxKind::MapEntry) < 64, "SyntaxKind bits m
 
 constexpr uint64 ExpressionKinds =
     Bit(K::Binary) | Bit(K::Unary) | Bit(K::CastTest) | Bit(K::Member) | Bit(K::Call) |
-    Bit(K::Index) | Bit(K::Identifier) | Bit(K::This) | Bit(K::IntegerLiteral) |
+    Bit(K::Index) | Bit(K::Identifier) | Bit(K::This) | Bit(K::Base) | Bit(K::IntegerLiteral) |
     Bit(K::FloatLiteral) | Bit(K::BoolLiteral) | Bit(K::NullLiteral) | Bit(K::VerbatimString) |
     Bit(K::String) | Bit(K::Parenthesized) | Bit(K::CollectionLiteral) | Bit(K::Try) |
     Bit(K::Await);
@@ -1823,17 +1825,19 @@ TEST(SparksParser_AllocationFailureEverywhere) {
 namespace {
 
 constexpr StringView RandomPieces[] = {
-    "import",   "as",   "class",    "struct",     "enum",      "event",  "fn",        "async",
-    "const",    "var",  "let",      "if",         "else",      "for",    "in",        "while",
-    "switch",   "case", "default",  "break",      "continue",  "return", "on",        "emit",
-    "await",    "try",  "override", "this",       "true",      "false",  "null",      "interface",
-    "open",     "{",    "}",        "(",          ")",         "[",      "]",         ";",
-    ",",        ".",    "?.",       "?",          ":",         "=",      "==",        "!=",
-    "<",        "<=",   ">",        ">=",         "+",         "-",      "*",         "/",
-    "%",        "+=",   "-=",       "*=",         "/=",        "!",      "&&",        "||",
-    "??",       "..<",  "@",        "as?",        "_",         "a",      "Door",      "x",
-    "1",        "0x1F", "1.5",      "\"s\"",      "\"v${x}\"", "@\"v\"", "\n/// d\n", "#",
-    "\"open\n", "/*",   "/// d\n",  "move_speed", "0..1",
+    "import",     "as",     "class",     "struct", "enum",      "event",    "fn",
+    "async",      "const",  "var",       "let",    "if",        "else",     "for",
+    "in",         "while",  "switch",    "case",   "default",   "break",    "continue",
+    "return",     "on",     "emit",      "await",  "try",       "override", "this",
+    "base",       "true",   "false",     "null",   "interface", "open",     "{",
+    "}",          "(",      ")",         "[",      "]",         ";",        ",",
+    ".",          "?.",     "?",         ":",      "=",         "==",       "!=",
+    "<",          "<=",     ">",         ">=",     "+",         "-",        "*",
+    "/",          "%",      "+=",        "-=",     "*=",        "/=",       "!",
+    "&&",         "||",     "??",        "..<",    "@",         "as?",      "_",
+    "a",          "Door",   "x",         "1",      "0x1F",      "1.5",      "\"s\"",
+    "\"v${x}\"",  "@\"v\"", "\n/// d\n", "#",      "\"open\n",  "/*",       "/// d\n",
+    "move_speed", "0..1",
 };
 
 // 조각 사이에 넣는 것이다(붙여 쓰기·줄 바꿈으로 같은 줄 규칙과 `@edit` 꼴도 만든다).

@@ -315,6 +315,8 @@ struct RendererSceneOutput {
     GraphTexture skyDistantLightLut{};
     GraphTexture skyViewLut{};
     GraphTexture skyAerialPerspectiveVolume{};
+    // Mie·Rayleigh 분리 AP 볼륨(44.5f절 VC6a2 — 분리하는 장면만, 아니면 1 × 1 × 2 자리)이다.
+    GraphTexture skyAerialPerspectiveSeparated{};
     // 볼륨 구름 추적 결과(44.5b절 VC2 — 시험·진단이 export해 읽는다, 구름을 그린 view만): (휘도 ×
     // 노출 전 배율, 회색 투과율) RGBA16Float와 (앞 깊이 km, 추적 깊이 km) RG16Float, 크기는 view의
     // 1/2 올림이다.
@@ -572,7 +574,8 @@ public:
     // 마지막 AddScenePasses가 view 하나·대기 광원 번호 하나에 export한 구름 그림자 맵(44.5d절 VC4 —
     // UE VolumetricCloudShadowExtractedRenderTarget, 시험 readback: RGBA16Float (앞 깊이 km, 평균
     // 소멸, 최대 광학 깊이))이다: 추적 결과와 그 크기, 최종 맵(1/2 추적 복제·공간 필터 뒤)과 그
-    // 크기, 맵 공간이다. 다음 AddScenePasses까지 유효하다. 없으면 null이다.
+    // 크기, 맵 공간이다. 다음 AddScenePasses까지 유효하다. 없으면 null이다. light가
+    // VolumetricCloudSkyAoSlot이면 구름 sky AO 맵(44.5e절 VC5b — 추적·필터 뒤 같은 크기)이다.
     struct VolumetricCloudShadowHandles {
         RenderHandle traced;
         IntVec2 tracedSize;
@@ -797,7 +800,8 @@ private:
         float preExposure = 1.0f;
     };
 
-    // view·광원 번호 하나의 export한 구름 그림자 맵이다(44.5d절 VC4 — 다음 프레임에 retire).
+    // view·맵 칸 하나(대기 광원 0·1, VolumetricCloudSkyAoSlot은 sky AO)의 export한 구름 맵이다
+    // (44.5d절 VC4·44.5e절 VC5b — 다음 프레임에 retire).
     struct VolumetricCloudShadowEntry {
         ViewId view;
         uint32 light = 0;
@@ -848,9 +852,9 @@ private:
               skyAtmosphereConstants(allocator), forwardSsrConstants(allocator),
               volumetricCloudConstants(allocator), volumetricCloudShadowConstants(allocator),
               latestVolumetricCloudShadow(allocator), cloudShadowSamplingConstants(allocator),
-              latestHzb(allocator), previousHzb(allocator), latestExposure(allocator),
-              previousExposure(allocator), temporalExposure(allocator), latestTemporal(allocator),
-              previousTemporal(allocator), latestGtaoHistory(allocator),
+              cloudSkyAoSamplingConstants(allocator), latestHzb(allocator), previousHzb(allocator),
+              latestExposure(allocator), previousExposure(allocator), temporalExposure(allocator),
+              latestTemporal(allocator), previousTemporal(allocator), latestGtaoHistory(allocator),
               previousGtaoHistory(allocator), latestSsrHistory(allocator),
               previousSsrHistory(allocator), latestSubsurfaceHistory(allocator),
               previousSubsurfaceHistory(allocator), latestVolumetricFog(allocator),
@@ -884,12 +888,14 @@ private:
         Array<UniquePtr<ConstantBlock>> forwardSsrConstants;
         // view 순번마다 VolumetricCloud 상수 블록이다(44.5b절 VC2 — 구름을 그리는 view만 채운다).
         Array<UniquePtr<ConstantBlock>> volumetricCloudConstants;
-        // 구름 그림자 맵 추적 상수(44.5d절 VC4 — view × 대기 광원 번호마다)와 마지막 export한
-        // 맵이다.
+        // 구름 맵 추적 상수(44.5d절 VC4·44.5e절 VC5b — view × 맵 칸(VolumetricCloudMapSlots)마다)와
+        // 마지막 export한 맵이다.
         Array<UniquePtr<ConstantBlock>> volumetricCloudShadowConstants;
         Array<VolumetricCloudShadowEntry> latestVolumetricCloudShadow;
         // view 순번마다 CloudShadowSampling 상수 블록이다(44.5d절 VC4b — 모든 view가 채운다).
         Array<UniquePtr<ConstantBlock>> cloudShadowSamplingConstants;
+        // view 순번마다 CloudSkyAoSampling 상수 블록이다(44.5e절 VC5b — 모든 view가 채운다).
+        Array<UniquePtr<ConstantBlock>> cloudSkyAoSamplingConstants;
         // 마지막 AddScenePasses가 export한 HZB(view마다)와 그 호출 전에 담겨 있던 직전 HZB다.
         Array<HzbEntry> latestHzb;
         Array<HzbEntry> previousHzb;
@@ -1127,6 +1133,9 @@ private:
         GraphTexture maps[VolumetricCloudShadowMaxLights];
         const VolumetricCloudShadowMap* spaces = nullptr;
         GraphTexture* black = nullptr;
+        // 주인 view의 구름 sky AO 맵과 그 공간(44.5e절 VC5b — 없으면 null)이다.
+        GraphTexture skyAo;
+        const VolumetricCloudShadowMap* skyAoSpace = nullptr;
     };
     Result<void> PrepareSkyLight(graphics::Device& device, RenderHandleTable& handles,
                                  RenderGraph& graph, PipelineCache& cache, RenderSceneId scene,
@@ -1393,8 +1402,11 @@ private:
         RenderMaterialId cloudMaterial, const VolumetricCloudTraceInputs& inputs) noexcept;
     // view 하나의 구름 그림자 맵을 대기 광원마다 만든다(44.5d절 VC4 — 추적 PS → 1/2 추적이면
     // 복제 CS → 공간 필터 CS 반복, 최종·추적 결과를 export). 맵을 원하지 않는 광원은 null이다.
+    // skyAoSpace가 있고 view가 원하면 구름 sky AO 맵도 만든다(44.5e절 VC5b — 같은 추적 PS → 설정이
+    // 켜면 sky AO 필터 CS 한 번, 칸 VolumetricCloudSkyAoSlot으로 export).
     struct VolumetricCloudShadowOutputs {
         GraphTexture maps[VolumetricCloudShadowMaxLights];
+        GraphTexture skyAo;
     };
     Result<VolumetricCloudShadowOutputs> AddVolumetricCloudShadowPasses(
         graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
@@ -1402,11 +1414,14 @@ private:
         const MeshPassParameters& sceneParameters, const SharedConstantBindings& bindings,
         SceneBuffers& buffers, Array<RenderHandle>& retired, const RenderViewResult& view,
         usize viewIndex, const VolumetricCloudShadowMap (&spaces)[VolumetricCloudShadowMaxLights],
-        const bool (&present)[VolumetricCloudShadowMaxLights]) noexcept;
+        const bool (&present)[VolumetricCloudShadowMaxLights],
+        const VolumetricCloudShadowMap* skyAoSpace) noexcept;
     Result<ConstantBlock*> VolumetricCloudShadowConstantBlock(SceneBuffers& scene,
                                                               usize index) noexcept;
     Result<ConstantBlock*> CloudShadowSamplingConstantBlock(SceneBuffers& scene,
                                                             usize index) noexcept;
+    Result<ConstantBlock*> CloudSkyAoSamplingConstantBlock(SceneBuffers& scene,
+                                                           usize index) noexcept;
     // view의 볼륨 머티리얼 묶음을 atlas 둘에 그린다(40.5i절 VF5 — bindings는 View·Scene·Fog).
     // 그린 묶음이 없으면 null atlas다.
     Result<VolumetricFogVoxelTargets> AddVolumetricFogVoxelizePasses(

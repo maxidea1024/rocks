@@ -154,7 +154,7 @@ Result<ModalWindowId> UiWindowSet::AddModalWindow(ModalWindowRequest&& request,
         return Result<ModalWindowId>::Failure(made.Error());
     }
 
-    auto added = AddWindow(Move(made.Value()), content, request.title, true);
+    auto added = AddWindow(Move(made.Value()), content, request.title, true, MainMenuFactory{});
     if (!added) {
         return Result<ModalWindowId>::Failure(added.Error());
     }

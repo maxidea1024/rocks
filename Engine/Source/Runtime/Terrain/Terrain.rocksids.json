@@ -10,6 +10,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainCollisionComponent::sectionBase",
+      "id": "0d3c8c4d045e4d53a912be2e0b7a85ef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainComponent::cachedLocalBox",
       "id": "38edb5465b4846209b731b39a9a30833",
       "aliases": [],
@@ -234,6 +241,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainProxy::bodyCollision",
+      "id": "358136b1afce4008aeacf4ad01e14497",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainProxy::castContactShadow",
       "id": "c3fc2cfceec244f79f5a6cb0ebd3220c",
       "aliases": [],
@@ -283,6 +297,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainProxy::collisionMipLevel",
+      "id": "3f8993f64bf04cb1b08af915c706b9ed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainProxy::componentSizeQuads",
       "id": "c0286f84bf894e98acf9377caa234e86",
       "aliases": [],
@@ -299,6 +320,20 @@
       "kind": "field",
       "name": "rocks::TerrainProxy::customDepthStencilWriteMask",
       "id": "352039a05d854915a7225ce7c6a4d269",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::defaultPhysicalMaterial",
+      "id": "b216a513f7b04e949d6e52a1c043db46",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::generateOverlapEvents",
+      "id": "297b95c3c94249a3b30ac7eb2bedb307",
       "aliases": [],
       "retired": false
     },
@@ -404,6 +439,13 @@
       "kind": "field",
       "name": "rocks::TerrainProxy::sectionBase",
       "id": "c41ecb0f8dfa4c58a3530f2cdb66ab39",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::simpleCollisionMipLevel",
+      "id": "b235bdecec13468b9c4e06a26a88a32a",
       "aliases": [],
       "retired": false
     },
@@ -600,6 +642,13 @@
       "kind": "type",
       "name": "rocks::Terrain",
       "id": "efe5b6cab9ef45d981ab67246c2cdfb4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainCollisionComponent",
+      "id": "cc079f40fc0f4153805dfa6114241ea2",
       "aliases": [],
       "retired": false
     },

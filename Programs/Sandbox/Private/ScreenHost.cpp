@@ -582,7 +582,7 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
     }
 
     auto view = MakeScreenView(camera, width_, height_);
-    const Span<const SceneObject> scene = SandboxScene();
+    const Span<const SceneObject> scene = hudOnly_ ? Span<const SceneObject>() : SandboxScene();
     FrameArena& arena = lane_.Arena(ticket.Value());
     auto items = arena.TryNewArray<ScreenItem>(scene.Size());
     if (!view || !items) {
@@ -634,7 +634,9 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
     }
 
     packet.items = items.Value();
-    packet.clear = {SceneClearColor[0], SceneClearColor[1], SceneClearColor[2], 1.0f};
+    packet.clear = hudOnly_ ? graphics::ClearColor{0.0f, 0.0f, 0.0f, 1.0f}
+                            : graphics::ClearColor{SceneClearColor[0], SceneClearColor[1],
+                                                   SceneClearColor[2], 1.0f};
     packet.tonemap = tonemap_;
     packet.capture = capture_;
     packet.captureSlot = captureSlot_;
@@ -648,6 +650,10 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
     // 게임 월드 렌더 장면(RS0b4d): 캐시를 올리고 packet을 만든다. 제출 결과를 Commit한다(실패면
     // 다음 프레임에 다시 싣는다).
     bool scenesBuilt = false;
+    if (hudOnly_ && sceneCaches_ != nullptr) {
+        sceneCaches_->Update();
+    }
+
     if (scenes_ != nullptr && sceneCaches_ != nullptr) {
         sceneCaches_->Update();
         scenes_->Update();

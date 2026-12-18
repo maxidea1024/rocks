@@ -12,7 +12,7 @@ class PanelRegistry;
 // 폴더(Saved/RocksStrata)의 fileName(PPM)에 쓴다. 실패는 Error 로그와 거짓이다.
 using PanelSelfCheckCapture = Delegate<bool(StringView fileName)>;
 // 패널 검사가 에셋 편집 창을 보는 함수다(36장 36.3절 20): id의 창이 열렸는지 답하거나, 그 창을
-// 닫고 셸 프레임을 그린다(닫으면 참). 셸 에셋 창(ShellAssetWindows)이 없으면 거짓이다.
+// 닫고 셸 프레임을 그린다(닫으면 참). 셸 에셋 편집기 host(ShellAssetEditors)가 없으면 거짓이다.
 using PanelSelfCheckAssetEditor = Delegate<bool(AssetId asset)>;
 
 // 셸 self-test가 확장 패널 검사(PanelSelfCheck)에 넘기는 문맥이다(Docs/Design/RocksStrata

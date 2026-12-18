@@ -439,6 +439,25 @@ constinit CVar<int32> VolumetricCloudDistantSkyLightSamplingVar =
               "r.VolumetricCloud.EnableDistantSkyLightSampling).")
         .Range(0, 1);
 
+constinit CVar<int32> VolumetricCloudAerialPerspectiveSamplingVar =
+    cvar::Var("render.volumetric_cloud.enable_aerial_perspective_sampling", 1)
+        .Help("Apply the aerial perspective over clouds (UE "
+              "r.VolumetricCloud.EnableAerialPerspectiveSampling).")
+        .Range(0, 1);
+
+constinit CVar<int32> VolumetricCloudApplyFogLateVar =
+    cvar::Var("render.volumetric_cloud.apply_fog_late", 1)
+        .Help("Apply the height fog, local fog volumes and volumetric fog over clouds when "
+              "composing them instead of while tracing (volumetric render target mode 0 only — UE "
+              "r.VolumetricCloud.ApplyFogLate).")
+        .Range(0, 1);
+
+constinit CVar<int32> VolumetricCloudApplyFogOnAllPixelVar =
+    cvar::Var("render.volumetric_cloud.apply_fog_on_all_pixel", 0)
+        .Help("Apply the fog and aerial perspective on every traced pixel, also where no cloud "
+              "was hit (UE r.VolumetricCloud.ApplyFogOnAllPixel).")
+        .Range(0, 1);
+
 constinit CVar<int32> VolumetricCloudAtmosphericLightsSamplingVar =
     cvar::Var("render.volumetric_cloud.enable_atmospheric_lights_sampling", 1)
         .Help("Light clouds with the atmosphere sun lights (UE "
@@ -828,6 +847,9 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::VolumetricCloudStepSizeOnZeroConservativeDensityVar,
         renderer_settings_detail::VolumetricCloudShadowViewRaySampleMaxCountVar,
         renderer_settings_detail::VolumetricCloudDistantSkyLightSamplingVar,
+        renderer_settings_detail::VolumetricCloudAerialPerspectiveSamplingVar,
+        renderer_settings_detail::VolumetricCloudApplyFogLateVar,
+        renderer_settings_detail::VolumetricCloudApplyFogOnAllPixelVar,
         renderer_settings_detail::VolumetricCloudAtmosphericLightsSamplingVar,
         renderer_settings_detail::VolumetricCloudSampleAtmosphericLightShadowmapVar,
         renderer_settings_detail::SkyAtmosphereSampleLightShadowmapVar,
@@ -935,6 +957,9 @@ VolumetricCloudSettings VolumetricCloudSettingsFromCVars() noexcept {
     settings.shadowViewRaySampleMaxCount = VolumetricCloudShadowViewRaySampleMaxCountVar.Get();
     settings.distantSkyLightSampling = VolumetricCloudDistantSkyLightSamplingVar.Get() != 0;
     settings.atmosphericLightsSampling = VolumetricCloudAtmosphericLightsSamplingVar.Get() != 0;
+    settings.aerialPerspectiveSampling = VolumetricCloudAerialPerspectiveSamplingVar.Get() != 0;
+    settings.applyFogLate = VolumetricCloudApplyFogLateVar.Get() != 0;
+    settings.applyFogOnAllPixel = VolumetricCloudApplyFogOnAllPixelVar.Get() != 0;
     settings.renderTargetMode = static_cast<uint32>(VolumetricRenderTargetModeVar.Get());
     settings.minDistanceKmToEnableReprojection =
         VolumetricRenderTargetMinDistanceKmToEnableReprojectionVar.Get();

@@ -256,4 +256,74 @@ TEST(UiWidget_AssetRejectsBindingFromPlainField) {
     }
 }
 
+namespace {
+
+// 할당 수를 세는 allocator다(구독 없는 통지 비용 — 51.8절 UG4b 2항).
+class NotifyCountingAllocator final : public Allocator {
+public:
+    explicit NotifyCountingAllocator(Allocator& inner) noexcept : inner_(inner) {
+    }
+
+    Result<void*> Allocate(usize bytes, usize alignment, uint32 tag = 0) noexcept override {
+        ++allocations;
+        return inner_.Allocate(bytes, alignment, tag);
+    }
+
+    Result<void> Deallocate(void* address) noexcept override {
+        return inner_.Deallocate(address);
+    }
+
+    uint64 allocations = 0;
+
+private:
+    Allocator& inner_;
+};
+
+// setter를 부르는 횟수다.
+constexpr uint32 NotifyCostCalls = 64;
+
+} // namespace
+
+// 구독 없는 Notify 필드 setter는 할당하지 않고, 다른 Widget의 같은 필드 구독자도 부르지 않는다
+// (UV7 — 51.2절 UG4 행).
+TEST(UiWidget_UnsubscribedNotifySettersDoNotAllocate) {
+    SystemAllocator system;
+    NotifyCountingAllocator counting(system);
+    TypeRegistry types(system);
+    ModuleRegistration modules(types, system);
+    REQUIRE(RegisterWidgetTypes(modules));
+    ObjectRegistry objects(counting, types, ContextId{0x4E4F5449, 40});
+    const auto access = objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    auto root = objects.NewObject<WidgetTree>(access, GeneratedType<WidgetTree>::Id());
+    REQUIRE(root);
+    auto tree = objects.ResolveForWrite<WidgetTree>(access, root.Value().Handle());
+    REQUIRE(tree);
+    auto quiet = tree.Value().Get().Value()->ConstructWidget(
+        objects, GeneratedType<ProgressBarWidget>::Id(), "Quiet");
+    auto watched = tree.Value().Get().Value()->ConstructWidget(
+        objects, GeneratedType<ProgressBarWidget>::Id(), "Watched");
+    REQUIRE(quiet && watched);
+    PropertyPathBuffer path;
+    REQUIRE(ParsePropertyPath(objects, access, watched.Value().Handle(), "value", path));
+    uint32 calls = 0;
+    auto subscribed = objects.TrySubscribe(
+        access, watched.Value().Handle(), NotifyTarget{path.steps[0].fieldId},
+        FieldChangeDelegate::CreateLambda([&calls](ObjectHandle, Guid) noexcept { ++calls; }));
+    REQUIRE(subscribed);
+    auto bar = objects.ResolveForWrite<ProgressBarWidget>(access, quiet.Value().Handle());
+    REQUIRE(bar);
+    // 첫 호출이 만들 수 있는 지연 상태를 빼고 센다.
+    REQUIRE(bar.Value().Get().Value()->SetValue(0.5f));
+    counting.allocations = 0;
+    for (uint32 index = 0; index < NotifyCostCalls; ++index) {
+        const float value = static_cast<float>(index % 10) / 10.0f;
+        REQUIRE(bar.Value().Get().Value()->SetValue(value));
+        REQUIRE(bar.Value().Get().Value()->SetFillColor(LinearColor(value, 0, 0, 1)));
+    }
+
+    CHECK(counting.allocations == 0);
+    CHECK(calls == 0);
+}
+
 } // namespace rocks::ui
