@@ -25,8 +25,8 @@ const StateTreeTemplate::IdEntry* FindStateTreeIdEntry(Span<const StateTreeTempl
 } // namespace
 
 StateTreeTemplate::StateTreeTemplate(Allocator& allocator) noexcept
-    : allocator_(allocator), states_(allocator), transitions_(allocator), frames_(allocator),
-      nodes_(allocator), instanceTemplates_(allocator), stateIds_(allocator), nodeIds_(allocator),
+    : states_(allocator), transitions_(allocator), frames_(allocator), nodes_(allocator),
+      instanceTemplates_(allocator), stateIds_(allocator), nodeIds_(allocator),
       transitionIds_(allocator), text_(allocator), assetName_(allocator) {
 }
 

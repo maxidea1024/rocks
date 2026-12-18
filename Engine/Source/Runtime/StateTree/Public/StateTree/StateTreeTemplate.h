@@ -119,7 +119,6 @@ public:
 private:
     friend class StateTreeCompiler;
 
-    Allocator& allocator_;
     Array<StateTreeCompactState> states_;
     Array<StateTreeCompactTransition> transitions_;
     Array<StateTreeCompactFrame> frames_;
