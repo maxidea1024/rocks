@@ -1014,7 +1014,16 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::ShadowCsmCachingVar,
         renderer_settings_detail::SkyLightTimeSliceVar,
         renderer_settings_detail::SkyLightTimeSliceFacesVar,
-        renderer_settings_detail::SkyLightCloudResolutionDividerVar);
+        renderer_settings_detail::SkyLightCloudResolutionDividerVar,
+        renderer_settings_detail::SkyLightShadowFromOpaqueVar,
+        renderer_settings_detail::VolumetricCloudHighQualityAerialPerspectiveVar,
+        renderer_settings_detail::VolumetricCloudDisableComputeVar,
+        renderer_settings_detail::VolumetricCloudEmptySpaceSkippingVar,
+        renderer_settings_detail::VolumetricCloudEmptySpaceSkippingVolumeDepthVar,
+        renderer_settings_detail::VolumetricCloudEmptySpaceSkippingStartTracingSliceBiasVar,
+        renderer_settings_detail::VolumetricCloudEmptySpaceSkippingSampleCornersVar,
+        renderer_settings_detail::VolumetricCloudEnableLocalLightsSamplingVar,
+        renderer_settings_detail::VolumetricCloudLocalLightsShadowSampleCountVar);
 }
 
 ShadowCacheSettings ShadowCacheSettingsFromCVars() noexcept {

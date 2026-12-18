@@ -1426,4 +1426,35 @@ TEST(VolumetricCloud_TraceUsesCompute) {
     CHECK(!render::VolumetricCloudTraceUsesMinMaxDepth(0, false, true, false));
 }
 
+// VC6d3·VC6h1·VC8a·VC7a·VC7b CVar가 등록되어 설정 값이 들어간다(등록이 빠지면 기본값에 머문다).
+TEST(Renderer_VolumetricCloudLaterCVarsAreRegistered) {
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    const char* const assignments[][2] = {
+        {"render.sky_light.real_time_capture.shadow_from_opaque", "1"},
+        {"render.volumetric_cloud.high_quality_aerial_perspective", "1"},
+        {"render.volumetric_cloud.disable_compute", "1"},
+        {"render.volumetric_cloud.empty_space_skipping", "1"},
+        {"render.volumetric_cloud.empty_space_skipping.volume_depth", "20"},
+        {"render.volumetric_cloud.empty_space_skipping.start_tracing_slice_bias", "2"},
+        {"render.volumetric_cloud.empty_space_skipping.sample_corners", "0"},
+        {"render.volumetric_cloud.enable_local_lights_sampling", "1"},
+        {"render.volumetric_cloud.local_lights.shadow_sample_count", "24"}};
+    for (const auto& assignment : assignments) {
+        REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                      assignment[1]));
+    }
+
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    const render::VolumetricCloudSettings cloud = render::VolumetricCloudSettingsFromCVars();
+    CHECK(cloud.skyCaptureShadowFromOpaque && cloud.highQualityAerialPerspective &&
+          cloud.disableCompute);
+    CHECK(cloud.emptySpaceSkipping && cloud.emptySpaceSkippingVolumeDepthKm == 20.0f &&
+          cloud.emptySpaceSkippingStartTracingSliceBias == 2.0f &&
+          !cloud.emptySpaceSkippingSampleCorners);
+    CHECK(cloud.localLightsSampling && cloud.localLightsShadowSampleCount == 24.0f);
+}
+
 } // namespace rocks::test
