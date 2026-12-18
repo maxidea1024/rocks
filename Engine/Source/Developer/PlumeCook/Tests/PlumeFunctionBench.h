@@ -415,8 +415,12 @@ enum class FunctionProbeKind : uint8 {
     CosineRadians,
     SineRadians,
     ArcCosineRadians,
-    // Numeric::Cosine(Angle, Period = 1).
+    // Numeric::Cosine·Sine(Angle, Period = 1).
     CosinePeriodOne,
+    SinePeriodOne,
+    // Numeric::Cosine·Sine(Angle, Period)(입력 둘).
+    CosinePeriod,
+    SinePeriod,
     // Numeric::Pow(A, B).
     Pow,
     // Angle Unit Converter(Angle, Angle Input·Angle Output static) → ConvertedAngle.
@@ -520,6 +524,20 @@ struct FunctionProbes {
 
     float CosinePeriodOne(float angle) noexcept {
         return Find(FunctionProbeKind::CosinePeriodOne, &angle, 1)[0];
+    }
+
+    float SinePeriodOne(float angle) noexcept {
+        return Find(FunctionProbeKind::SinePeriodOne, &angle, 1)[0];
+    }
+
+    float CosinePeriod(float angle, float period) noexcept {
+        const float inputs[] = {angle, period};
+        return Find(FunctionProbeKind::CosinePeriod, inputs, 2)[0];
+    }
+
+    float SinePeriod(float angle, float period) noexcept {
+        const float inputs[] = {angle, period};
+        return Find(FunctionProbeKind::SinePeriod, inputs, 2)[0];
     }
 
     float Pow(float base, float exponent) noexcept {
@@ -691,11 +709,18 @@ private:
             break;
         }
         case FunctionProbeKind::CosinePeriodOne:
+        case FunctionProbeKind::SinePeriodOne:
+        case FunctionProbeKind::CosinePeriod:
+        case FunctionProbeKind::SinePeriod: {
             // Angle·Period는 float 고정 핀이라 pinTypes에 두지 않는다(6.11.3절).
-            node = function.Op("Numeric::Cosine", {});
+            const bool cosine = probe.kind == FunctionProbeKind::CosinePeriodOne ||
+                                probe.kind == FunctionProbeKind::CosinePeriod;
+            node = function.Op(cosine ? StringView("Numeric::Cosine") : StringView("Numeric::Sine"),
+                               {});
             function.SetFloat(node, "Angle", probe.inputs[0]);
-            function.SetFloat(node, "Period", 1.0f);
+            function.SetFloat(node, "Period", probe.inputCount > 1 ? probe.inputs[1] : 1.0f);
             break;
+        }
         case FunctionProbeKind::Pow:
             node = function.Op("Numeric::Pow", {{"A", "float"}, {"B", "float"}});
             function.SetFloat(node, "A", probe.inputs[0]);

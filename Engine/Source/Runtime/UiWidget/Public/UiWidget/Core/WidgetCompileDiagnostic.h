@@ -25,6 +25,8 @@ enum class WidgetCompileDiagnosticCode : uint16 {
     BindingInvalid = 1012,
     ViewModelDefinitionInvalid = 1013,
     ViewModelSourceMissing = 1014,
+    ViewModelNotifyMissing = 1015,
+    ViewModelBindingModeInvalid = 1016,
 };
 
 // 코드 이름이다(테이블의 이름 — 모르는 값은 "Unknown").

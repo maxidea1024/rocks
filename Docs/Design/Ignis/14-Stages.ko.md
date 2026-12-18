@@ -10,13 +10,13 @@ Ignis의 레벨 굽기 설정(4.2절 `lightBakeSettings`)은 UE와 같이 WorldS
 
 - **범위(WorldSettings 스펙이 정함).** UE `AWorldSettings`(`EN/Classes/GameFramework/WorldSettings.h`)에 해당하는 레벨별 설정 Actor. 스펙은 [WorldSettings](../WorldSettings/README.ko.md)(개정 1)다. Level마다 하나, 주 Level(UE persistent Level 대응 — WorldSettings 2.4절)의 것이 World 전체에 적용된다(UE `ULevel::GetWorldSettings`·`UWorld::GetWorldSettings` — `EN/Classes/Engine/Level.h:1159`, `World.h:2938`). 레벨 패키지에 저장되고, Strata "World Settings" 패널(UE 배치)에서 고친다. 이름 규칙과 리플렉션 ID 등록은 엔진 규칙대로다.
 - **이미 기다리는 소비자**(다른 문서가 "World 설정이 생기면"으로 남겨 둔 것): 기본 Director(EngineRuntime 19장), KillZ·월드 경계(34장), World 중력 override(26·34장), 시간 배율 범위(5장), 기본 리버브·기본 사운드 믹스(오디오 3.15·3.43절). (개정 3 정정: 개정 1–2가 넣은 28장 ERD57 "World 설정"은 World 모듈 `PostProcessSettings` struct를 뜻하고, 37장 시네마틱 카메라 프리셋은 이미 프로젝트 설정이라 WorldSettings 소비자가 아니다 — WorldSettings 1.3절.) WorldSettings 스펙은 이 목록 전부의 필드 자리를 정하고, 필드별 구현 단계는 각 소비자 문서가 가진다.
-- **Ignis가 더하는 것**: `lightBakeSettings` 묶음(4.2절 표 — 형 `LightBakeWorldSettings`, EditorOnly)·`forceNoPrecomputedLighting`·`forceVolumeLightmapsOnly`(WorldSettings 3.2절)와 Strata 패널의 "Lightmass" 범주에 해당하는 "Light Bake" 범주.
+- **Ignis가 더하는 것**: `lightBakeSettings` 묶음(4.2절 테이블 — 형 `LightBakeWorldSettings`, EditorOnly)·`forceNoPrecomputedLighting`·`forceVolumeLightmapsOnly`(WorldSettings 3.2절)와 Strata 패널의 "Lightmass" 범주에 해당하는 "Light Bake" 범주.
 - **순서**: WorldSettings 스펙(별도 문서 `Docs/Design/WorldSettings/`) 작성·리뷰 → WT1·WT2(Actor·편입·저장 — WorldSettings 6.3절) → IG3(`BakeScene` 추출이 설정을 읽음, 위 필드를 더함). 패널(WT4)은 IG3의 선행이 아니다. IG1·IG2는 WT와 겹쳐 진행할 수 있다. 단계 코드 WT는 Strata 40장 WS1(편집 World subsystem)과 겹치지 않게 개정 3에서 WS를 바꾼 것이다.
 
 ### 14.2 선행 IG-RT: Graphics 가속 구조 API
 
-- 8.3.1절 표의 최소 API(BLAS·TLAS 빌드, scratch 크기 질의, compute 셰이더 TLAS 바인딩, DXC `RayQuery` 셰이더 형식)를 Graphics에 넣는다. D3D12·Vulkan만이다.
-- 렌더러의 `RayScene`(계획 14.4절)이 나중에 이 API 위에 선다. 그래서 API 설계는 RenderBase 문서 개정으로 먼저 싣고(14.3절 표), 렌더 세션에 알린 뒤 구현한다. Ignis가 구현한다(렌더 세션 작업을 쓰지 않음).
+- 8.3.1절 테이블의 최소 API(BLAS·TLAS 빌드, scratch 크기 질의, compute 셰이더 TLAS 바인딩, DXC `RayQuery` 셰이더 형식)를 Graphics에 넣는다. D3D12·Vulkan만이다.
+- 렌더러의 `RayScene`(계획 14.4절)이 나중에 이 API 위에 선다. 그래서 API 설계는 RenderBase 문서 개정으로 먼저 싣고(14.3절 테이블), 렌더 세션에 알린 뒤 구현한다. Ignis가 구현한다(렌더 세션 작업을 쓰지 않음).
 - 시험: Graphics 시험에 삼각형 하나 TLAS + compute ray query hit 단언(D3D12, Vulkan, lavapipe).
 - IG9(GPU 백엔드)의 선행이다. CPU 단계는 IG-RT를 기다리지 않는다.
 
@@ -25,10 +25,10 @@ Ignis의 레벨 굽기 설정(4.2절 `lightBakeSettings`)은 UE와 같이 WorldS
 | 문서 | 개정 | 요청 ID | 단계 |
 | --- | --- | --- | --- |
 | 전체 구현 계획 14.10절 | bake 스펙 링크(이 문서), LT01–LT06 대응(13.1절) | — | IG0 |
-| Renderer 30장 RS7 표 | RS7e "bake 스펙 — 없음" → 이 문서, 막힘 해제(IG1 데이터 타입이 생기면 합성 데이터로 시작 가능) | RQ-IG1 | IG0 |
+| Renderer 30장 RS7 테이블 | RS7e "bake 스펙 — 없음" → 이 문서, 막힘 해제(IG1 데이터 타입이 생기면 합성 데이터로 시작 가능) | RQ-IG1 | IG0 |
 | Renderer 12.1·14.3절 | 정책 차원 {없음, HQ, HQ + 그림자, LQ(+ 모바일 그림자), 볼륨}(11.4절), `ambientOcclusionStaticFraction`(11.6절), 미구움 규칙(11.3절), Static 광원·sky light 렌더 규칙(11.6절) | RQ-IG2 | RS7e |
 | Renderer GPU Scene(15장 근처) | primitive 데이터 라이트맵 번호 둘, 라이트맵 자료 버퍼(11.5절) | RQ-IG3 | RS7e |
-| Renderer 42장 view mode 표 | 라이트맵 밀도, UV 겹침, texel 유효성, Stationary Light Overlap, 볼륨 라이트맵 시각화(12.6절) | RQ-IG4 | IG7·RS7e |
+| Renderer 42장 view mode 테이블 | 라이트맵 밀도, UV 겹침, texel 유효성, Stationary Light Overlap, 볼륨 라이트맵 시각화(12.6절) | RQ-IG4 | IG7·RS7e |
 | RenderBase(Graphics 장) | 가속 구조 API(14.2절) | RQ-IG5 | IG-RT |
 | 엔진 셰이더 A14 | "bake 스펙 없음" → 이 문서, 함수 서명은 9장 형식, 정책 다섯 | — | RS7e |
 | 레벨 패키지 | `LevelAsset.lightingData`(Hard 참조), `_LightingData` 패키지 규칙, Level 인스턴스 결과 저장 위치(9.6절) | — | IG1 |
@@ -41,7 +41,7 @@ Ignis의 레벨 굽기 설정(4.2절 `lightBakeSettings`)은 UE와 같이 WorldS
 | 에셋 시스템 10.2절(쿠킹 폐포) | 쿠킹 처리기 hook `FilterCookDependencies` — 대상 색인 태그로 프로파일별 의존 제외(14.6.9절) | — | IG1c |
 | 렌더 설정(CVar) | 라이트맵 밀도 기준 `idealLightmapDensity` 0.2·`maxLightmapDensity` 0.8(5.5절) | RQ-IG4에 포함 | IG7 |
 
-- 렌더 세션에는 RQ-IG1을 바로 알린다(막힘 해제는 급한 공지에 해당). 나머지 RQ는 RS7e를 시작할 때 이 표로 넘긴다.
+- 렌더 세션에는 RQ-IG1을 바로 알린다(막힘 해제는 급한 공지에 해당). 나머지 RQ는 RS7e를 시작할 때 이 테이블로 넘긴다.
 
 ### 14.4 외부 라이브러리
 
@@ -104,7 +104,7 @@ IG1은 런타임 자료(`StaticLighting`), 인코딩(`IgnisCore`), 그 자료가
 #### 14.6.2 굽기 키(IG1a·IG1b)
 
 - `LightBakeKey`(ROCKS_STRUCT, `uint64 high`·`low`, 순서 비교): 9.6절 굽기 키다. `MakeLightBakeKey(const Guid& entity, StringView componentPath)`(`StaticLighting`) = 엔진 콘텐츠 해시(BLAKE3)의 앞 16 byte. 입력 byte는 domain 문자열 `"Rocks.LightBakeKey.1"`(UTF-8), entity Guid 16 byte(high·low 각각 little-endian), 경로 byte 수(u32 LE), 경로 UTF-8 순서다.
-- `componentPath`는 레벨 패키지 Component 자료 표(07장 `LevelComponentData::subPath` — '.'로 이은 이름, 빈 값이면 Actor 자신)와 같은 규칙이다.
+- `componentPath`는 레벨 패키지 Component 자료 테이블(07장 `LevelComponentData::subPath` — '.'로 이은 이름, 빈 값이면 Actor 자신)과 같은 규칙이다.
 - **컴포넌트에서 키 만들기**는 런타임 proxy 찾기(11.2절)와 추출(IG3)이 같은 함수를 써야 하므로 IG1b의 `StaticLightingWorld`에 둔다: `MakeLightBakeKey(World&, Allocator& scratch, ObjectHandle component)`는 `World::MakeEntityRef`로 (World 안 Entity Guid, subPath)를 얻어 위 함수를 부른다. Level 인스턴스의 Entity Guid는 이미 인스턴스마다 다르다(9.6절). 오류는 `MakeEntityRef`의 오류다.
 
 #### 14.6.3 자료 타입(IG1a)
@@ -129,10 +129,10 @@ UE `FMeshMapBuildData`·`FLightMap2D`·`FShadowMap2D`·`FLightComponentMapBuildD
 
 - `ROCKS_CLASS() class LevelLightingData final : public Asset`(9.6절). 필드:
   - `formatVersion`(uint32 — `LevelLightingDataFormatVersion` = 1).
-  - EditorOnly 머리: `bakeSceneRevision`(ContentHash), `checksum`(ContentHash — 3.5절), `seed`(uint64), `backendVersion`(String), `levelFingerprint`(uint64 — 12.5절). 백엔드 종류·품질 등급·설정 snapshot 칸은 그 형(`LightBakeWorldSettings`와 그 enum — World 모듈)을 만드는 IG3가 더하고 형식 판을 올린다.
+  - EditorOnly 헤더: `bakeSceneRevision`(ContentHash), `checksum`(ContentHash — 3.5절), `seed`(uint64), `backendVersion`(String), `levelFingerprint`(uint64 — 12.5절). 백엔드 종류·품질 등급·설정 snapshot 칸은 그 형(`LightBakeWorldSettings`와 그 enum — World 모듈)을 만드는 IG3가 더하고 형식 판을 올린다.
   - `atlases`(StructRefArray&lt;LightmapAtlas&gt; — 원소가 강한 참조를 가져 `Array`에 둘 수 없다(RMC2304). 원소 추가는 `ObjectRegistry::AddElement`, 참조 쓰기는 `SetElementReference`), `instances`((key, lod) 오름차순, 중복 없음), `lights`(key 오름차순, 중복 없음), `volumes`(Array&lt;VolumeLightmapEntry&gt; — `levelInstance` 오름차순, 중복 없음).
 - **atlas 텍스처는 별도 `Texture2D` 패키지다**(결정 IGD24). Rocks 에셋 규칙은 "Asset의 Outer는 Package, 패키지당 대표 에셋 하나"라(에셋 시스템 6.1절) UE처럼 `_BuiltData` 패키지 안에 텍스처를 둘 수 없다. Font 페이지(Font 4장 FD18)와 같이 `<레벨>_LightingData_<종류><n>`(종류 `HqCoefficients`·`LqCoefficients`·`SkyOcclusion`·`StaticShadow`, n = atlas 번호) 패키지를 만들고 그 ImportRecord 소유자를 `LevelLightingData`로 둔다(에셋 시스템 6.2절 ImportOwner). `LevelLightingData`가 Hard로 참조한다. 텍스처 파이프라인(압축·LOD 그룹·스트리밍·쿠킹)을 그대로 탄다.
-- **텍스처 설정 규칙**(에디터 데이터 빌드만): `ConfigureLightmapTexture(Texture2D&, LightmapTextureKind, bool compress)`가 10.4절 표의 뜻을 텍스처 설정으로 둔다: sRGB 끔, LOD 그룹 `Lightmap`(그림자는 `Shadowmap`), mip 생성은 원본 mip 유지(UE `TMGS_LeaveExistingMips`), 압축 설정은 HQ 계수·하늘 가림 `Default`, LQ 계수 `Default` + alpha 없음, 그림자 압축 없음(`compress` 거짓이면 모두 압축 없음). 플랫폼별 형식(데스크톱 BC3·BC1, 모바일 ASTC·ETC2)은 텍스처 파이프라인이 고른다. 게시(IG7)와 시험이 같은 함수를 쓴다.
+- **텍스처 설정 규칙**(에디터 데이터 빌드만): `ConfigureLightmapTexture(Texture2D&, LightmapTextureKind, bool compress)`가 10.4절 테이블의 뜻을 텍스처 설정으로 둔다: sRGB 끔, LOD 그룹 `Lightmap`(그림자는 `Shadowmap`), mip 생성은 원본 mip 유지(UE `TMGS_LeaveExistingMips`), 압축 설정은 HQ 계수·하늘 가림 `Default`, LQ 계수 `Default` + alpha 없음, 그림자 압축 없음(`compress` 거짓이면 모두 압축 없음). 플랫폼별 형식(데스크톱 BC3·BC1, 모바일 ASTC·ETC2)은 텍스처 파이프라인이 고른다. 게시(IG7)와 시험이 같은 함수를 쓴다.
 - **찾기**: `FindInstance(LightBakeKey, uint32 lod)`·`FindLight(LightBakeKey)`·`FindVolume(const Guid& levelInstance)`는 정렬 배열의 이분 탐색이다(없으면 null).
 - **검사**: `Validate()`는 형식 판, 정렬·중복, atlas 번호 범위, `shadowMapChannel` −1–3, `shadowChannelMask` 하위 4 bit(atlas −1이면 0), 볼륨 층 형식·byte 수(차원 × texel byte), `brickSize` 0일 때 빈 벽돌 층, 깊이 맵 byte 수(sizeX × sizeY × 2, 한 축만 0이면 위반)를 본다. byte 수 곱셈은 모두 넘침을 검사한다(감겨서 맞아 보이면 위반 — 리뷰 반영). 벽돌이 있으면(`brickSize` > 0) UE가 늘 만드는 층 — indirection·ambient·SH 여섯·directional 가림 — 이 모두 차야 하고 하늘 bent normal만 비어도 된다(UE `ImportVolumetricLightmap.cpp:1127–1137`). 벽돌 atlas 차원은 축마다 (brickSize + 1)의 양의 배수이고 256 벽돌 이하다(UE `MaxBricksInLayoutOneDim` — :1014). atlas 텍스처 참조의 null 여부는 보지 않는다(쿠킹이 프로파일별로 뺀다 — 14.6.9절). 어기면 `CorruptData`다(13.8절). 에셋 단위 자동 검증 hook은 없으므로(구조체 `Validate` hook만 있고 그 오류는 `InvalidArgument`) 등록부(IG1b)가 올리기 전에, 쿠킹 처리기(IG1c)가 쓰기 전에 부른다. 등록부는 어긴 자료를 올리지 않고 그 Level은 미구움 규칙으로 그린다.
 
@@ -156,7 +156,7 @@ World 객체는 자기 ObjectRegistry에 있고 에셋 객체는 다른 Registry
 
 - `LevelAdoptOptions::lightingData`(AssetId — 비면 없음). Level 레코드에 둔다.
 - `World::GetLevelLightingData(ObjectHandle level) → Result<AssetId>`: 오류는 같은 무리 조회(`GetLevelAsset`)와 같다(사라진 Level StaleHandle).
-- **레벨 listener**: `World::AddLevelListener(LevelListener, void* owner)`·`RemoveLevelListener`(`LevelChange`는 `WorldTypes.h`, `LevelListener`는 `World.h` — `WorldSettingsListener` 옆). CreateLevel·persistent Level·EndPlay·Shutdown 정리는 알리지 않는다(내비게이션 hook과 같다 — 전체 정리는 등록부 Deinitialize가 놓는다). `Removing`은 `Adopted`를 받은 Level만 받는다(CreateLevel로 만든 Level의 파괴·편집 World의 설정 Actor 실패 되돌리기는 알리지 않는다 — Level 레코드 `announced`). 알림은 `HookScope` 안이다. `LevelListener = void (*)(void* owner, World&, ObjectHandle level, LevelChange change) noexcept`, `LevelChange` = `Adopted`·`Removing`. `Adopted`는 편입이 확정된 뒤·Actor 시작 앞(내비게이션 `OnLevelAdopting`과 같은 자리 — 컴포넌트 등록 전), `Removing`은 Level 파괴 요청의 첫 번째 때·Actor 파괴를 넣기 전(`OnLevelRemoving`과 같은 자리)이다. 규칙은 `AddWorldSettingsListener`와 같다: null listener InvalidArgument, 같은 (listener, owner) 쌍 AlreadyExists, 없는 쌍 제거 NotFound, 알림 중 추가·제거 Busy, 알림 안에서 World 구조를 바꾸지 않는다(`AdoptLevel`·`Shutdown`은 `HookScope`로, `DestroyLevel`은 알림 중 표시로 Busy — 편입 알림 뒤 편입이 그 Level의 Actor를 계속 다룬다).
+- **레벨 listener**: `World::AddLevelListener(LevelListener, void* owner)`·`RemoveLevelListener`(`LevelChange`는 `WorldTypes.h`, `LevelListener`는 `World.h` — `WorldSettingsListener` 옆). CreateLevel·persistent Level·EndPlay·Shutdown 정리는 알리지 않는다(내비게이션 hook과 같다 — 전체 정리는 등록부 Deinitialize가 놓는다). `Removing`은 `Adopted`를 받은 Level만 받는다(CreateLevel로 만든 Level의 파괴·편집 World의 설정 Actor 실패 되돌리기는 알리지 않는다 — Level 레코드 `announced`). 알림은 `HookScope` 안이다. `LevelListener = void (*)(void* owner, World&, ObjectHandle level, LevelChange change) noexcept`, `LevelChange` = `Adopted`·`Removing`. `Adopted`는 편입이 확정된 뒤·Actor 시작 앞(내비게이션 `OnLevelAdopting`과 같은 자리 — 컴포넌트 등록 전), `Removing`은 Level 파괴 요청의 첫 번째 때·Actor 파괴를 넣기 전(`OnLevelRemoving`과 같은 자리)이다. 주 Level은 두 알림 안에서 `MainLevel()`이다(주 편입은 `Adopted` 앞에서 주 Level을 정하고, 파괴는 `Removing` 뒤에 지운다 — 등록부 `isBase`가 알림 안에서도 맞다. WorldSettings `FinishSpawning`·유효 바뀜 알림 순서는 그대로). 규칙은 `AddWorldSettingsListener`와 같다: null listener InvalidArgument, 같은 (listener, owner) 쌍 AlreadyExists, 없는 쌍 제거 NotFound, 알림 중 추가·제거 Busy, 알림 안에서 World 구조를 바꾸지 않는다(`AdoptLevel`·`Shutdown`은 `HookScope`로, `DestroyLevel`은 알림 중 표시로 Busy — 편입 알림 뒤 편입이 그 Level의 Actor를 계속 다룬다).
 - 다시 게시(IG7)로 자료가 바뀌는 길(`World::SetLevelLightingData`와 `LevelChange::LightingDataChanged`)은 IG7이 더한다.
 
 #### 14.6.7 `LevelAsset.lightingData`와 편입·저장 경로(IG1b)
@@ -166,7 +166,7 @@ World 객체는 자기 ObjectRegistry에 있고 에셋 객체는 다른 Registry
 - **편집 열기**(`LevelEditing`): 열린 `LevelAsset`의 `lightingData` id를 `options.lightingData`에 둔다(로드는 등록부가 한다 — 14.6.8절).
 - **Tryout 편입**: 레벨 사본에는 LevelAsset이 없으므로 편집 World의 `GetLevelLightingData`를 복사한다.
 - **저장**: 편집 저장(`WriteLevelSaveFields`)은 `lightingData`를 쓰지 않아 이전 값이 그대로 나간다(값을 바꾸는 것은 굽기 게시 — IG7). 사본 저장(`LevelCopyFields` — 자동 저장 사본)도 같은 쓰기 함수라 `lightingData`를 바꾸지 않으므로 되돌릴 것이 없다(구현 때 정정 — 처음엔 쓰기·되돌리기에 넣는다고 적었다). 레벨 복제(`DuplicateLevel`)는 원본에 값이 있으면 `LevelDuplicateFields`가 빈 값과 맞바꿔 사본 칸을 비운다(다른 레벨의 자료를 공유하지 않는다 — Entity Guid도 다시 매겨져 맞지 않는다).
-- 레벨 패키지 문서 개정: 6.6절 편입 계약에 `lightingData`, 2장 필드 표에 `lightingData`, `_LightingData` 패키지·텍스처 패키지 이름 규칙, Level 인스턴스 결과 자리(9.6절), 저장·복제 규칙.
+- 레벨 패키지 문서 개정: 6.6절 편입 계약에 `lightingData`, 2장 필드 테이블에 `lightingData`, `_LightingData` 패키지·텍스처 패키지 이름 규칙, Level 인스턴스 결과 자리(9.6절), 저장·복제 규칙.
 
 #### 14.6.8 등록부 `LevelLightingRegistry`(IG1b)
 
@@ -174,7 +174,7 @@ World 객체는 자기 ObjectRegistry에 있고 에셋 객체는 다른 Registry
 - **올리기**: Initialize에서 레벨 listener를 걸고 이미 편입된 Level을 훑는다(파괴 대기 Level은 `Removing`이 이미 지났으므로 건너뛴다 — `World::IsLevelPendingDestroy`). `Adopted`(또는 훑기)에서 그 Level이 Level 인스턴스가 아니고 `GetLevelLightingData`가 비지 않았으면:
   1. 상주면(게임 편입은 로더가 미리 읽었다) `AcquireResidentLease`로 바로 얻는다. `NotReady`면 `LevelLightingData` 형으로 요청하고 준비 callback(Game lane — 다음 Pump)에서 받는다. callback은 `ComponentAssetLoader`처럼 공유 통지 창(`SharedPtr` inbox — Deinitialize·소멸이 owner를 비운다)을 거치고, 요청 serial로 내린 뒤·다시 편입한 뒤의 늦은 callback을 버린다. 내린 뒤 받은 `Cancelled`에는 Warning이 없다.
   2. 대표 에셋이 `LevelLightingData`가 아니거나(상주 경로는 `AcquireResidentLease`가 형을 보지 않으므로 등록부가 `Resolve<LevelLightingData>`로 판정 — TypeMismatch) 로드가 실패하면 Warning("Lighting data {Asset} of level {Level} could not be loaded: {Error}; the level is drawn unbuilt" — 로더와 같은 문구, `{Level}`은 레벨 패키지 AssetId) 뒤 올리지 않는다. `Validate`가 실패하면 같은 문구에 `CorruptData`다.
-  3. 표(instances·lights·volumes)를 등록부 소유 사본으로 깊게 복사하고(인스턴스는 `NormalizeLightmapScaleAdd` 적용), atlas마다 네 텍스처의 AssetId(`OutermostPackageId` — null 참조는 빈 id)를 읽어 둔다. 사본은 자료마다 주소가 고정된 저장소에 두고 올린 뒤 바꾸지 않는다. lease를 쥔다(텍스처 패키지는 Hard라 함께 상주).
+  3. 테이블(instances·lights·volumes)을 등록부 소유 사본으로 깊게 복사하고(인스턴스는 `NormalizeLightmapScaleAdd` 적용), atlas마다 네 텍스처의 AssetId(`OutermostPackageId` — null 참조는 빈 id)를 읽어 둔다. 사본은 자료마다 주소가 고정된 저장소에 두고 올린 뒤 바꾸지 않는다. lease를 쥔다(텍스처 패키지는 Hard라 함께 상주).
   4. bulk(깊이 맵·볼륨 층)는 사본에 `BulkDataRef`만 있다. 읽는 쪽은 찾기 결과의 lease로 읽는다: 패키지 안 bulk(에디터 패키지·sidecar 없는 쿠킹)는 `AssetManager::With(lease, …)` 안에서 `Package::BulkBytes`로, sidecar bulk는 `AssetManager::OpenStreamedBulk`로 연다(`OpenStreamedBulk`는 패키지 안 bulk에 Unsupported다). 어느 쪽인지는 쿠킹 설정이 정한다(IG1c).
 - **내리기**: `Removing`이면 그 Level의 사본·lease·대기 요청을 놓는다(놓기 전에 `Unregistering` 알림). Deinitialize에서 listener를 풀고 알림 없이 모두 놓는다(World 끝 — 레벨 listener 규칙과 같다).
 - **Level 인스턴스 자리**: Rocks persistent Level은 World가 만드는 패키지 없는 Level이라 자료를 가질 수 없다. 맵은 주 Level(`LevelAdoptOptions::main` — WorldSettings 2.4절)이다. Level 인스턴스로 편입한 Level의 결과는 **주 Level** 자료에 있다(9.6절 — UE `ULevelInstanceSubsystem::GetOwningLevel`). 키가 Entity Guid에서 만들어지므로 라이트맵·광원 항목은 따로 옮길 것이 없다. 볼륨은 `VolumeLightmapEntry::levelInstance`로 인스턴스마다 나뉘고, 등록부는 인스턴스 Level의 볼륨을 올린 자료들에서 그 Level의 인스턴스 Guid로 찾는다(올린 순서로 첫 것). UE는 인스턴스 Level 벽돌을 소유 Level 볼륨 하나에 합쳐 두고 소유자가 아닌 Level은 볼륨을 장면에 넣지 않는다(`EN/Private/Level.cpp:3486–3490, 3739–3743`). Rocks는 인스턴스를 내리면 그 벽돌도 빠지도록 나눠 둔다(결정 IGD27).
@@ -182,23 +182,25 @@ World 객체는 자기 ObjectRegistry에 있고 에셋 객체는 다른 Registry
   - `FindInstance(LightBakeKey, uint32 lod)` → `LightmapInstanceFound`(자료를 가진 Level, 항목, atlas 텍스처 id 넷 — `atlas`가 `NoLightmapAtlas`면 null, lease). LOD를 공유하는 메시의 LOD 0 대체는 부르는 쪽 몫(11.2절).
   - `FindLight(LightBakeKey)` → `LightBakeLightFound`(Level, 항목, lease).
   - `FindVolume(ObjectHandle level)` → `VolumeLightmapFound`(대상 Level, 자료를 가진 Level, 항목, lease, `isBase` — 대상이 주 Level이면 참, RS7e 합치기의 기준 볼륨·UE `AddToSceneData`의 persistent 인자): 단독 Level은 자기 자료의 빈 Guid 항목, 인스턴스 Level은 위 규칙. `ForEachVolume(visitor)`는 World에 있는 Level마다 찾은 볼륨을 넘긴다(RS7e 합치기 — 9.5.2절).
-  - 표 검색은 `StaticLighting`의 공용 함수(`FindLightmapInstance`·`FindBakedLight`·`FindVolumeLightmap` — 정렬 Span 이분 탐색)로 하고 `LevelLightingData`의 같은 이름 멤버도 그 함수를 부른다.
+  - 테이블 검색은 `StaticLighting`의 공용 함수(`FindLightmapInstance`·`FindBakedLight`·`FindVolumeLightmap` — 정렬 Span 이분 탐색)로 하고 `LevelLightingData`의 같은 이름 멤버도 그 함수를 부른다.
 - **중복 키**: 올릴 때 이미 올린 자료와 인스턴스 (키, LOD)나 광원 키가 겹치면 Warning("Light bake key {Key} of {Level} is already provided by {Other}; the first registration wins")을 Level마다 한 번 남기고 먼저 올린 것이 이긴다. 정상 자료에서는 Entity Guid가 World 안에서 유일해 겹치지 않는다(오래된 자료가 남은 경우다). 먼저 올린 쪽이 빠지면 뒤에 올린 항목이 드러나지만 따로 알리지 않는다(오래된 자료에서만 생긴다 — 빠지는 쪽의 `Unregistering`이 그 Level proxy를 다시 만든다).
 - **바뀜 알림**: `AddChangeListener(fn, owner)`·`RemoveChangeListener`(규칙은 레벨 listener와 같다 — null InvalidArgument, 같은 쌍 AlreadyExists, 없는 쌍 NotFound, 알림 중 추가·제거 Busy). `LevelLightingChangeListener = void (*)(void* owner, World&, ObjectHandle level, LevelLightingChange change) noexcept`. 알림은 **대상 Level**(찾기 결과가 달라지는 World Level)마다다. 인스턴스 Level의 라이트맵·광원 항목도 주 자료에 있고 키로는 어느 Level 몫인지 알 수 없으므로, 자료를 올리고 내릴 때는 지금 편입된 인스턴스 Level 전부에 알린다.
   - `Registered`: 그 Level의 조명이 찾아지게 됐다 — 자기 자료를 올림(편입 때 바로든 늦게든 — 렌더러 listener가 등록부보다 먼저 `Adopted`를 받아도 놓치지 않도록 늘 보낸다)과 그때 편입된 인스턴스 Level 전부, 자료가 하나라도 올라 있을 때 편입된 인스턴스 Level.
   - `Unregistering`: 그 Level의 조명이 곧 사라진다(사본은 아직 유효) — 자기 Level `Removing`과 그때 편입된 인스턴스 Level 전부, 인스턴스 Level `Removing`.
-  - 렌더러는 `Registered`에서 그 Level proxy를 다시 만들고 볼륨을 합치며, `Unregistering`에서 볼륨을 빼고 쥔 결과를 놓는다(11.2절 — 구독은 RS7e). 알림 안에서는 찾기만 한다.
+  - 자료를 내린 뒤에도 다른 자료가 올라 있으면 인스턴스 Level 전부에 `Registered`를 다시 보낸다(그 인스턴스 볼륨을 남은 자료가 줄 수 있다 — 렌더러는 `Unregistering`에서 뺀 볼륨을 다시 찾는다). 단독 Level의 겹친 키는 따로 알리지 않는다(아래 중복 키).
+  - 렌더러는 `Registered`에서 그 Level proxy를 다시 만들고 볼륨을 합치며, `Unregistering`에서 볼륨을 빼고 쥔 결과를 놓는다(11.2절 — 구독은 RS7e). 알림 안에서는 찾기만 한다(listener 더하기·지우기와 `BindManager`는 Busy, World 구조를 바꾸지 않는다).
+  - 찾기 순서는 올린 순서다. 올린 자료는 배열 끝으로 옮기며 뒤 자료를 한 칸씩 당겨 할당이 없다(할당 실패로 순서가 바뀌지 않는다).
 - **유효성 hook**(11.3.1절, 에디터 데이터 빌드만): `LightingValidityProvider` interface를 프로세스에 하나 둔다(`SetLightingValidityProvider` — 이전 값을 돌려준다, Ignis가 에디터 시작 때 건다, IG3). 지문은 현재 컴포넌트 상태로 계산하므로 hook은 컴포넌트를 받는다.
-  - `IsInstanceValid(World&, ObjectHandle component, const LightmapInstanceEntry&)`, `IsLightValid(World&, ObjectHandle lightComponent, const LightBakeKey&, const LightBakeLightEntry&)`(관련 광원처럼 키만 알 때 `lightComponent`는 null — Ignis가 키 → 광원 컴포넌트 표를 둔다, IG3), `IsVolumeValid(World&, ObjectHandle level, const VolumeLightmapEntry&)`.
-  - `FindValidInstance(ObjectHandle component, uint32 lod)`는 컴포넌트 굽기 키로 찾고, hook이 있으면 그 항목과 `relevantStaticLights` 각각을 묻는다(11.3절 첫 행 — 광원 표에 없는 관련 광원은 유효하지 않다). 하나라도 거짓이면 빈 결과다. `FindValidLight(ObjectHandle lightComponent)`는 그 광원을, `FindValidVolume(ObjectHandle level)`은 볼륨과 `includedStaticLights` 각각을 묻는다. hook이 없으면(쿠킹한 게임 포함) 찾기와 같다.
+  - `IsInstanceValid(World&, ObjectHandle component, const LightmapInstanceEntry&)`, `IsLightValid(World&, ObjectHandle lightComponent, const LightBakeKey&, const LightBakeLightEntry&)`(관련 광원처럼 키만 알 때 `lightComponent`는 null — Ignis가 키 → 광원 컴포넌트 테이블을 둔다, IG3), `IsVolumeValid(World&, ObjectHandle level, const VolumeLightmapEntry&)`.
+  - `FindValidInstance(ObjectHandle component, uint32 lod)`는 컴포넌트 굽기 키로 찾고, hook이 있으면 그 항목과 `relevantStaticLights` 각각을 묻는다(11.3절 첫 행 — 광원 테이블에 없는 관련 광원은 유효하지 않다). 하나라도 거짓이면 빈 결과다. `FindValidLight(ObjectHandle lightComponent)`는 그 광원을, `FindValidVolume(ObjectHandle level)`은 볼륨과 `includedStaticLights` 각각을 묻는다. hook이 없으면(쿠킹한 게임 포함) 찾기와 같다.
 - **컴포넌트 굽기 키**: `MakeLightBakeKey(World&, Allocator& scratch, ObjectHandle component)`(14.6.2절)를 이 모듈의 자유 함수로 둔다.
 - **World 추가**: `World::IsLevelPendingDestroy(ObjectHandle level) → Result<bool>`(사라진 Level StaleHandle — 훑기가 쓴다).
-- **시험**: 편입(상주·비상주)·해제·인스턴스 Level 볼륨(`isBase` 포함)·중복 키 Warning·늦은 도착·늦은 묶기·다른 manager로 다시 묶기·손상·형 불일치(상주·요청 경로)·알림 순서와 Busy(편입 알림 안 `AddChangeListener`)·hook(인스턴스·관련 광원·볼륨)·Deinitialize 뒤 늦은 callback·내린 뒤 `Cancelled`에 Warning 없음·인스턴스 Level이 남은 채 주 Level 내리기·인스턴스 Level을 먼저 편입하고 주 자료가 늦게 도착·볼륨 없는 인스턴스 Level도 알림을 받음·다른 Level을 올린 뒤에도 앞 결과가 유효함·패키지 안 bulk를 결과 lease로 읽기·컴포넌트 굽기 키가 `MakeEntityRef` 값과 같음.
+- **시험**: 편입(상주·비상주)·해제·인스턴스 Level 볼륨(`isBase` 포함)·중복 키 Warning·늦은 도착·늦은 묶기·다른 manager로 다시 묶기·손상·형 불일치(상주·요청 경로)·알림 순서와 Busy(편입 알림 안 `AddChangeListener`)·hook(인스턴스·관련 광원·볼륨)·Deinitialize 뒤 늦은 callback·내린 뒤 `Cancelled`에 Warning 없음·인스턴스 Level이 남은 채 주 Level 내리기·인스턴스 Level을 먼저 편입하고 주 자료가 늦게 도착·볼륨 없는 인스턴스 Level도 알림을 받음·다른 Level을 올린 뒤에도 앞 결과가 유효함·패키지 안 bulk를 결과 lease로 읽기·컴포넌트 굽기 키가 `MakeEntityRef` 값과 같음·알림 안 `isBase`(상주 경로 편입·내리기)와 `BindManager` Busy·자료 둘 중 하나를 내린 뒤 인스턴스 재알림·Initialize 훑기(파괴 대기 건너뛰기)·기다리던 Level 내리기·사본 칸마다 같음(`SameValue`).
 
 #### 14.6.9 쿠킹(IG1c)
 
 - **TargetProfile**: `highQualityLightmaps`(기본 참 — UE `AllowHighQualityLightmaps`), `lowQualityLightmaps`(기본 참 — UE `r.SupportLowQualityLightmaps` 기본 1)를 더한다. 엔진 프로파일 중 모바일(Android·IOS·IOSSimulator)은 `highQualityLightmaps` 거짓이다(UE `AllowHighQualityLightmaps` — 모바일 플랫폼·ES3.1은 HQ 없음, `EN/Private/UnrealEngine.cpp:19111–19117`). 둘 다 거짓이면 UE와 같이 둘 다 뺀다(거부하지 않는다).
 - **빼는 것**(UE `EN/Private/LightMap.cpp:3072–3101`): HQ를 쓰지 않으면 HQ 계수·하늘 가림(·IG11의 AO mask) 텍스처를, LQ를 쓰지 않으면 LQ 계수 텍스처를 뺀다.
 - **폐포 걸러내기**: 텍스처가 별도 패키지라 쿠킹 대상 폐포(에셋 시스템 10.2절 — 색인 의존으로 정한다)에서도 빼야 한다. 지금 쿠커에는 프로파일별로 의존을 빼는 길이 없으므로 에셋 시스템 10.2절을 먼저 개정해 정식으로 넣는다: 쿠킹 처리기 hook `FilterCookDependencies(entry, profile, dependencies)`가 대상 자신의 색인 태그로 프로파일별 제외를 정하고, 폐포 계산(3단계)이 그 결과를 따른다. `LevelLightingData`는 저장 hook이 색인 태그 `LightBake.HqTexture`·`LightBake.LqTexture`(값 = 텍스처 AssetId 표준 문자열, 텍스처마다 하나)를 낸다. 다른 참조자가 같은 텍스처를 Hard로 걸면 그 간선은 그대로 따른다.
-- **처리기**: Developer 모듈 `StaticLightingCook`(MaterialCook·PlumeCook와 같은 자리)의 `LevelLightingData` 처리기가 쿠킹 패키지에서 뺀 텍스처 참조를 null로 쓴다. EditorOnly 칸은 writer가 뺀다. 프로파일 값은 쿠킹 머리의 프로파일 설정 해시가 이미 cookKey에 넣는다(처리기 설정 키를 따로 두지 않는다). 텍스처 패키지는 일반 텍스처 처리기가 쿠킹한다.
+- **처리기**: Developer 모듈 `StaticLightingCook`(MaterialCook·PlumeCook와 같은 자리)의 `LevelLightingData` 처리기가 쿠킹 패키지에서 뺀 텍스처 참조를 null로 쓴다. EditorOnly 칸은 writer가 뺀다. 프로파일 값은 쿠킹 헤더의 프로파일 설정 해시가 이미 cookKey에 넣는다(처리기 설정 키를 따로 두지 않는다). 텍스처 패키지는 일반 텍스처 처리기가 쿠킹한다.
 - **시험**: 합성 자료를 HQ·LQ 둘 다 켠 프로파일과 모바일 프로파일로 쿠킹해 매니페스트에 든 텍스처 패키지·남은 참조·볼륨 byte·깊이 맵을 확인하고, 쿠킹 패키지를 적재해 등록부가 같은 항목을 찾는다.

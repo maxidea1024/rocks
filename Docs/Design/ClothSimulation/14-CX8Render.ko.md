@@ -115,12 +115,12 @@ Result<usize> BuildRenderClothUpdate(FrameArena& arena, const ClothSimulationUpd
 **teleport.** 결과 출처(자기 또는 묶인 leader)의 마지막 되돌림 결과가 앞 결과와 이어지지 않으면 그 결과를 싣는 packet에 `teleport`를 켠다(5.2절 — 이전 = 현재). 출처가 바뀐 경우도 같다. UE는 천 이전 버퍼를 teleport에 따라 바꾸지 않는다(6.3절 — Rocks가 더 엄격).
 
 - `ClothSimulationUpdate`에 셋을 더한다: `revision`(uint64 — 출처 되돌림 수), `teleported`(bool), `source`(`ObjectHandle` — 결과 출처). `GetUpdateClothSimulationData`가 결과 출처(13.5.4절 2 갈래 leader, 3 갈래 자기)의 값을 채운다. 4·5 갈래는 0·false·null이다.
-- 이어지지 않는 결과(리뷰 반영): 천 인스턴스가 표지를 세운다. 세우는 곳은 넷이다.
+- 이어지지 않는 결과(리뷰 반영): 천 인스턴스가 마커를 세운다. 세우는 곳은 넷이다.
   - 만들기·HardReset(`Create`): 인스턴스를 다시 만들어도 렌더 인스턴스는 남으므로.
   - 진행 frame의 teleport·reset: `PrepareStep`이 frame 모드를 정한 뒤. `resetPending_`으로 올린 reset도 든다.
   - interactor 천 reset·teleport 명령: `SyncInteractor`. 설정 갱신 HardReset은 `Create`를 거친다.
-- 진행 없이 되돌리는 경우(진행 멈춤·CVar 꺼짐 — 결과 공간만 맞춤)는 표지를 세우지 않는다. 그래서 대기 teleport가 쌓여 있어도 매 프레임 teleport가 되지 않는다.
-- SkeletalMeshComponent는 `WritebackClothingSimulationData`마다 `clothResultRevision_`를 1 올리고, `clothResultTeleported_`에 그 표지를 읽어 지운 값을 둔다(`TakeResultsDiscontinuous`).
+- 진행 없이 되돌리는 경우(진행 멈춤·CVar 꺼짐 — 결과 공간만 맞춤)는 마커를 세우지 않는다. 그래서 대기 teleport가 쌓여 있어도 매 프레임 teleport가 되지 않는다.
+- SkeletalMeshComponent는 `WritebackClothingSimulationData`마다 `clothResultRevision_`를 1 올리고, `clothResultTeleported_`에 그 마커를 읽어 지운 값을 둔다(`TakeResultsDiscontinuous`).
 - 프리미티브 전송 상태는 다섯이다: `clothSourceSeen`·`clothRevisionSeen`(마지막으로 본 출처·revision), `clothTeleportPending`(받아들여질 때까지 남는 teleport), `clothTeleportInFlight`, `clothInvalidReported`.
   - 새 revision 또는 새 출처를 보면 pending을 켠다. 조건은 `teleported`이거나, 앞 출처와 새 출처가 둘 다 있고 서로 다를 때다(leader 묶기·풀기·교체). 빈 결과를 거쳐 바뀌는 경우는 렌더러가 천을 껐다 새로 받으므로 이전 = 현재가 저절로 된다.
   - `teleport` = pending이다. teleport를 실은 packet이 받아들여지면 pending을 끈다. 거부되면 다음 packet에 다시 싣는다. 그 사이 새 되돌림이 와도 남는다(리뷰 반영).
@@ -153,4 +153,4 @@ Result<usize> BuildRenderClothUpdate(FrameArena& arena, const ClothSimulationUpd
   - 같은 값 갱신은 `ShapeFrame`을 올리지 않는다.
   - 값·섞기 무게·구성이 바뀌면 올린다.
   - teleport로 값이 바뀌면 올린다(이전 = 새 값이어도).
-- 렌더 장면 subsystem의 실제 천 메시 전송은 CX8b3 Sandbox 장면 W에서 본다. 단위 시험 rig에는 천 쿠킹 메시가 없다.
+- 렌더 장면 subsystem의 실제 천 메시 전송(쿠킹 천 메시 자산 → 컴포넌트 → 렌더러)은 TestContent에 쿠킹 skeletal 메시 자산이 없어 최종 화면 단계로 미룬다(RS12d3의 컴포넌트 경로 run과 같은 사유 — 개정 83). CX8b3 Sandbox 장면 W는 렌더러 API(`clothSections`·`clothUpdates`)로 GPU 결과를 CPU 참조와 대조한다(렌더러 38.5e절 세부 RS12e3). 컴포넌트 → 갱신 변환은 위 단위 시험이 덮는다.

@@ -149,11 +149,9 @@ Result<void> World::DestroyLevel(ObjectHandle level) noexcept {
     record->pendingDestroy = true;
     const bool announced = record->announced;
     // 주 Level이면 요청 때 주 표시를 지운다(Docs/Design/WorldSettings 2.4절 — 유효 WorldSettings가
-    // persistent Level의 것으로 돌아간다. 알림은 아래 파괴 요청을 마친 뒤).
+    // persistent Level의 것으로 돌아간다. 알림은 아래 파괴 요청을 마친 뒤). 지우기는 레벨 listener
+    // Removing 뒤다 — 알림 안에서도 MainLevel()이 그 Level이다(Docs/Design/Ignis 14.6.8절).
     const bool wasMain = level == mainLevel_;
-    if (wasMain) {
-        mainLevel_ = {};
-    }
     // Level 객체가 World API 밖에서 파괴됐으면(우회 파괴 복구) 빌릴 수 없어 pendingDestroy_를 켜지
     // 않는다 — 그 Level은 곧 회수되고 World 쪽 판단은 레코드의 pendingDestroy로 한다.
     auto marked = With<Level>(level, [](Level& value) noexcept { value.pendingDestroy_ = true; });
@@ -168,6 +166,10 @@ Result<void> World::DestroyLevel(ObjectHandle level) noexcept {
     // Adopted를 알린 Level만 알린다(CreateLevel로 만든 Level은 알리지 않는다).
     if (announced) {
         NotifyLevelListeners(level, LevelChange::Removing);
+    }
+
+    if (wasMain) {
+        mainLevel_ = {};
     }
 
     // 레벨 스크립트를 먼저 큐에 넣는다 — 정리 round가 큐 순서라 그 Disable·Destroy가 다른 Actor보다
@@ -261,6 +263,15 @@ Result<AssetId> World::GetLevelLightingData(ObjectHandle level) const noexcept {
     }
 
     return Result<AssetId>::Success(record->lightingData);
+}
+
+Result<bool> World::IsLevelPendingDestroy(ObjectHandle level) const noexcept {
+    const LevelRecord* record = FindLevelRecord(level);
+    if (record == nullptr) {
+        return Result<bool>::Failure(ErrorCode::StaleHandle);
+    }
+
+    return Result<bool>::Success(record->pendingDestroy);
 }
 
 Result<void> World::AddLevelListener(LevelListener listener, void* owner) noexcept {

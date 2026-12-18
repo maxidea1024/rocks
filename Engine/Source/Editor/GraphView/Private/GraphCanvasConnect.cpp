@@ -934,8 +934,10 @@ GraphWireLook GraphCanvas::ConnectStartLook(const GraphPinRef& pin) const noexce
     const GraphNodePinContent& row = pin.direction == nodegraph::PinDirection::Input
                                          ? content.inputs[slot.index]
                                          : content.outputs[slot.index];
-    return ComputeWireLook(visuals.WireColor(nodesDomain_, row.kind, row.type), row.kind, false,
-                           false);
+    // 끌기 중에는 시작 핀으로 판정한다(시작 핀이 입력이어도 — UE DetermineWiringStyle 미리보기).
+    return ComputeWireLook(
+        visuals.WireColor(nodesDomain_, row.kind, row.type, nodegraph::UnresolvedPinType), row.kind,
+        false, false);
 }
 
 void GraphCanvas::PlaceConnectPreview() noexcept {

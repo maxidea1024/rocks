@@ -43,18 +43,6 @@ ViewModelCompileResult ViewModelCompileFail(WidgetCompileDiagnostic* diagnostic,
     return ViewModelCompileResult::Failure(error);
 }
 
-// 결합 검사 오류를 진단 코드로 바꾼다(UG5 테이블 — 없는 필드·형식·그 밖).
-WidgetCompileDiagnosticCode ViewModelBindingDiagnostic(ErrorCode error) noexcept {
-    switch (error) {
-    case ErrorCode::NotFound:
-        return WidgetCompileDiagnosticCode::BindingFieldMissing;
-    case ErrorCode::TypeMismatch:
-        return WidgetCompileDiagnosticCode::BindingTypeMismatch;
-    default:
-        return WidgetCompileDiagnosticCode::BindingInvalid;
-    }
-}
-
 // 노드 번호의 노드 칸 번호다(없으면 칸을 더한다).
 Result<usize> ViewModelNodeSlot(Array<usize>& slots, usize node) noexcept {
     for (usize index = 0; index < slots.Size(); ++index) {
@@ -387,13 +375,13 @@ ViewModelCompileResult ViewModelAssetData::Compile(const WidgetExtensionCompileC
             return ViewModelCompileResult::Failure(targetLease.Error());
         }
 
-        auto accessor =
-            ValidateWidgetPropertyBinding(sourceLease.Value(), targetLease.Value(),
-                                          binding.sourceField, binding.targetField, binding.mode);
+        WidgetCompileDiagnosticCode reason = WidgetCompileDiagnosticCode::None;
+        auto accessor = ValidateWidgetPropertyBinding(sourceLease.Value(), targetLease.Value(),
+                                                      binding.sourceField, binding.targetField,
+                                                      binding.mode, reason);
         if (!accessor) {
-            return ViewModelCompileFail(context.diagnostic,
-                                        ViewModelBindingDiagnostic(accessor.Error()),
-                                        accessor.Error(), binding.widget, binding.targetField);
+            return ViewModelCompileFail(context.diagnostic, reason, accessor.Error(),
+                                        binding.widget, binding.targetField);
         }
 
         compiled.forward = accessor.Value();
