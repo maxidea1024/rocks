@@ -1399,6 +1399,12 @@ void TypeChecker::CollectBodyEffects(uint32 bodyIndex) noexcept {
                     site(EffectBits::Load, node, NoSymbol);
                 }
 
+                // 게임 시계 배율을 바꾼다(ScriptRuntime 22장 26.6절 w6-D3).
+                if (target.owner != NoSymbol && target.owner == binder_.timeType_ &&
+                    target.name == "SetDilation") {
+                    site(EffectBits::EngineCall, node, NoSymbol);
+                }
+
                 // 값 타입 경로를 바꾸는 변경 메서드는 그 경로의 쓰기다.
                 if (IsMutatingMember(symbol) && tree.Node(callee).kind == SyntaxKind::Member) {
                     const uint32 bits = WriteEffect(module, tree.Child(callee, 0));
@@ -1954,8 +1960,10 @@ void TypeChecker::CheckBodyContext(uint32 bodyIndex) noexcept {
                         EffectBits::Load | EffectBits::EngineCall | EffectBits::ConstEngineCall |
                         EffectBits::OneShotCall | EffectBits::Rpc;
         } else if (context == "worker") {
+            // 엔진 호출은 수신자 없는 것(`Time.SetDilation`)도 World 상태를 바꾼다 — worker
+            // 스레드에서 부를 수 없다(SL 3.13절, ScriptRuntime 22장 26.6절 w6-D3).
             forbidden = EffectBits::ObjectRef | EffectBits::Acquire | EffectBits::Load | Await |
-                        EffectBits::Emit | EffectBits::Rpc;
+                        EffectBits::Emit | EffectBits::EngineCall | EffectBits::Rpc;
         } else if (context == "deterministic") {
             // RPC는 네트워크 송신이라 재생하면 다시 나간다.
             forbidden =
