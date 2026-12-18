@@ -1,8 +1,8 @@
 #pragma once
 
-#include <Gameplay/Ai/CrowdFollowingAgent.h>
 #include <Gameplay/Ai/CrowdSimulationState.h>
 #include <Gameplay/Ai/PathFollowingComponent.h>
+#include <World/Navigation/INavCrowdAgent.h>
 #include <World/Navigation/NavCrowdAgentId.h>
 #include <World/Navigation/NavCrowdAgentParams.h>
 #include <World/Navigation/NavCrowdAvoidanceQuality.h>
@@ -16,7 +16,11 @@ class NavCrowd;
 // Docs/Design/EngineRuntime 42.5절). World navigation의 crowd(NavigationSystem::Crowd())에 agent로
 // 들어, 경로 통로를 15 다각형 조각으로 crowd에 넘기고 crowd가 준 속도를 이동 컴포넌트에 넣는다.
 // 끝 판정(도착·넘어감·막힘)은 이 컴포넌트가 한다. 실효 상태가 Enabled가 아니면 부모
-// PathFollowingComponent 그대로 움직인다.
+// PathFollowingComponent 그대로 움직인다. crowd agent는 이 컴포넌트가 반사 interface
+// INavCrowdAgent를 구현해 맡는다(UE ICrowdAgentInterface) — crowd는 등록부터 해제까지 이
+// 컴포넌트의 주소를 쥔다. 등록은 Initialize·SetCrowdSimulationState만 한다(바깥에서
+// NavCrowd::RegisterAgent에 직접 넘기지 않는다). 파생이 재정의할 수 있는 hook은
+// ApplyCrowdPosition뿐이다.
 //
 // 등록: Initialize()(소유 코드가 부른다 — Pawn이 소유하면 Pawn 쪽 코드, AI 컨트롤러는 빙의 때)가
 // simulationState가 Disabled가 아니면 crowd에 등록한다. Cleanup()·컴포넌트 해제가 등록을 푼다.
@@ -39,7 +43,8 @@ class NavCrowd;
 // 스레드: World의 게임 스레드 전용이다. crowd hook(Crowd로 시작하는 함수와 Apply·On…)은 엔진
 // 단계 CrowdUpdate에서 crowd가 부른다.
 ROCKS_CLASS()
-class ROCKS_GAMEPLAY_API CrowdFollowingComponent : public PathFollowingComponent {
+class ROCKS_GAMEPLAY_API CrowdFollowingComponent : public PathFollowingComponent,
+                                                   public INavCrowdAgent {
     ROCKS_GENERATED_BODY()
 
 public:
@@ -229,39 +234,43 @@ public:
         return updateDirectMoveVelocity_;
     }
 
-    // --- crowd agent hook(42.5.4절 — CrowdFollowingAgent가 넘긴다, UE ICrowdAgentInterface) ---
+    // --- crowd agent hook(42.5.4절 — INavCrowdAgent 구현, UE ICrowdAgentInterface) ---
 
     // 이동의 발 위치다(이동 연결이 없으면 0).
-    Vec3d CrowdLocation() const noexcept;
+    Vec3d CrowdLocation() const noexcept final;
     // 이동 속도 × (Moving이면 1, 아니면 0.25)다.
-    Vec3d CrowdVelocity() const noexcept;
+    Vec3d CrowdVelocity() const noexcept final;
     // 이동이 움직이는 SceneComponent의 경계 원기둥이다(없으면 그대로 — UE와 같다).
-    void CrowdCollision(float& radius, float& halfHeight) const noexcept;
+    void CrowdCollision(float& radius, float& halfHeight) const noexcept final;
     // 이동 최대 속력이다(이동 연결이 없으면 0).
-    float CrowdMaxSpeed() const noexcept;
+    float CrowdMaxSpeed() const noexcept final;
+    // 회피 그룹 bit다(AvoidanceGroup·GroupsToAvoid·GroupsToIgnore와 같다).
+    uint32 CrowdAvoidanceGroup() const noexcept final;
+    uint32 CrowdGroupsToAvoid() const noexcept final;
+    uint32 CrowdGroupsToIgnore() const noexcept final;
     // 필드 값으로 만든 crowd 매개변수다(UE UCrowdManager::GetAgentParams의 컴포넌트 칸).
-    NavCrowdAgentParams CrowdParams() const noexcept;
+    NavCrowdAgentParams CrowdParams() const noexcept final;
     // 마지막 조각이고 직접 속도가 아니며 부분 경로가 아니고 목표 Actor가 있으면 그 위치를 goal에
     // 쓰고 참이다(UE ShouldTrackMovingGoal).
-    bool CrowdTrackMovingGoal(Vec3d& goal) const noexcept;
+    bool CrowdTrackMovingGoal(Vec3d& goal) const noexcept final;
     // crowd가 계산한 속도를 이동에 넣는다(UE ApplyCrowdAgentVelocity).
     void ApplyCrowdVelocity(const Vec3d& velocity, const Vec3d& nextCorner, bool traversingLink,
-                            bool nearEndOfPath) noexcept;
+                            bool nearEndOfPath) noexcept final;
     // 충돌 해소가 옮긴 위치다(기본 아무것도 — UE ApplyCrowdAgentPosition, 파생이 재정의한다).
-    virtual void ApplyCrowdPosition(const Vec3d& position) noexcept;
+    void ApplyCrowdPosition(const Vec3d& position) noexcept override;
     // 통로 첫 다각형이 바뀌었다(UE OnNavNodeChanged).
     void OnCrowdPolyChanged(NavPolyRef newPoly, NavPolyRef previousPoly,
-                            int32 corridorCount) noexcept;
+                            int32 corridorCount) noexcept final;
     // smart link를 지나기 시작했다 — StartUsingCustomLink 뒤 지금 link가 그것이면 참(사용자 이동).
-    bool OnCrowdCustomLinkStarted(ObjectHandle link, const Vec3d& end) noexcept;
+    bool OnCrowdCustomLinkStarted(ObjectHandle link, const Vec3d& end) noexcept final;
     // 움직이는 목표를 따라 crowd 목표가 옮았다(UE UpdateDestinationForMovingGoal).
-    void OnCrowdMovingGoalUpdated(const Vec3d& goal) noexcept;
+    void OnCrowdMovingGoalUpdated(const Vec3d& goal) noexcept final;
     // crowd가 다시 만들어져 이동 요청이 없다 — 이동 중이면 지금 조각을 다시 건다.
-    void OnCrowdReset() noexcept;
+    void OnCrowdReset() noexcept final;
     // crowd가 받지 못했다 — 실효 Disabled(다음 crowd 다시 만들기의 OnCrowdReset까지). 진행 중
     // 이동은 다음 경로 추종 Tick에 Aborted·InvalidPath로 끝난다(Warning — crowd Tick 안에서 게임
     // hook을 부르지 않는다).
-    void OnCrowdRejected() noexcept;
+    void OnCrowdRejected() noexcept final;
 
     // --- 경로 추종 재정의(42.5.5절 — 실효 Enabled가 아니면 부모 그대로) ---
 
@@ -322,8 +331,6 @@ private:
     // 연결한 이동이 떨어지는 중인지다(연결이 없으면 거짓).
     bool IsMovementFalling() const noexcept;
 
-    // crowd에 넘기는 접점이다(주소를 crowd가 쥔다).
-    ROCKS_NATIVE() CrowdFollowingAgent crowdAgent_;
     ROCKS_NATIVE() NavCrowdAgentId crowdAgentId_ = InvalidNavCrowdAgentId;
     // crowd가 받지 못했다(OnCrowdRejected ~ OnCrowdReset).
     ROCKS_NATIVE() bool crowdRejected_ = false;

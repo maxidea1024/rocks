@@ -2,6 +2,7 @@
 
 #include <Base/NumericLimits.h>
 #include <Core/Math/Vector3.h>
+#include <Meta/Annotations.h>
 #include <Object/ObjectHandle.h>
 #include <World/Navigation/NavCrowdAgentParams.h>
 #include <World/Navigation/NavPolyRef.h>
@@ -15,6 +16,10 @@ inline constexpr uint32 NavCrowdAllGroups = static_cast<uint32>(NumericLimits<in
 // 받는 알림). crowd가 매 Tick 위치·속도·최대 속력을 읽고, 계산한 속도를 ApplyCrowdVelocity로
 // 돌려준다. 위치는 UE 좌표(cm)다.
 //
+// 반사 interface다(ROCKS_INTERFACE(NativeOnly) — UE ICrowdAgentInterface도 UInterface). 반사
+// 클래스는 데이터 기반 뒤에 함께 상속해 구현한다(CrowdFollowingComponent). 소멸자는 protected라
+// 이 타입 포인터로 지우지 않는다.
+//
 // 수명: NavCrowd::RegisterAgent에 넘긴 객체는 UnregisterAgent까지 살아야 한다(UE와 같은 계약 —
 // 어기면 해제된 메모리를 읽는다). 알림은 crowd Tick 안(게임 스레드)에서 오고, 안에서 NavCrowd 이동
 // 요청을 불러도 된다(7.2절 ND45). 조회 함수(Crowd로 시작하는 const 함수) 안에서는 NavCrowd를
@@ -22,7 +27,7 @@ inline constexpr uint32 NavCrowdAllGroups = static_cast<uint32>(NumericLimits<in
 // Rebuild는 Busy다.
 //
 // 사용 예:
-//   class Walker : public NavCrowdAgent {
+//   class Walker : public INavCrowdAgent {
 //   public:
 //       Vec3d CrowdLocation() const noexcept override { return location; }
 //       Vec3d CrowdVelocity() const noexcept override { return velocity; }
@@ -41,10 +46,11 @@ inline constexpr uint32 NavCrowdAllGroups = static_cast<uint32>(NumericLimits<in
 //       Vec3d location;
 //       Vec3d velocity;
 //   };
-class NavCrowdAgent {
-public:
-    virtual ~NavCrowdAgent() = default;
+ROCKS_INTERFACE(NativeOnly)
+class ROCKS_WORLD_API INavCrowdAgent {
+    ROCKS_GENERATED_BODY()
 
+public:
     // 지금 위치다(발 위치 — navmesh 높이 근처).
     virtual Vec3d CrowdLocation() const noexcept = 0;
     // 지금 속도(cm/s)다.
@@ -132,6 +138,9 @@ public:
     // 빠져 있다.
     virtual void OnCrowdRejected() noexcept {
     }
+
+protected:
+    ~INavCrowdAgent() = default;
 };
 
 } // namespace rocks

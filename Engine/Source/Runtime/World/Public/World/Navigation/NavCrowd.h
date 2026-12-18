@@ -8,7 +8,7 @@
 
 namespace rocks {
 
-class NavCrowdAgent;
+class INavCrowdAgent;
 struct NavQueryFilter;
 
 // 군중 회피·경로 따라가기 계산 접점이다(Docs/Design/Navigation 7.3절 — UE UCrowdManager). World
@@ -35,7 +35,7 @@ public:
     // agent를 등록한다(crowd가 아직 없어도 받고 만들 때 넣는다 — ND40). 자리가 없으면 등록은 남고
     // agent는 OnCrowdRejected를 받는다. 실패는 InvalidNavCrowdAgentId다(할당 실패, 이미 등록한 객체
     // — Warning).
-    virtual NavCrowdAgentId RegisterAgent(NavCrowdAgent& agent) noexcept = 0;
+    virtual NavCrowdAgentId RegisterAgent(INavCrowdAgent& agent) noexcept = 0;
     // 등록을 지운다(알리지 않는다). 모르는 id는 거짓이다.
     virtual bool UnregisterAgent(NavCrowdAgentId id) noexcept = 0;
     // agent 매개변수·충돌·group을 다시 읽는다(UE UpdateAgentParams).

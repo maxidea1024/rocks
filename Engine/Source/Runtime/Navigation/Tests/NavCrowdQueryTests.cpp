@@ -1,6 +1,6 @@
 // crowd 접점 시험이다(Docs/Design/Navigation 7.6절 NV7b1): Detour navmesh 판(detourMeshSerial —
 // 빌드·자리 키우기·실패한 자리 키우기), 따라가기 조회(다각형 중심·off-mesh 연결 끝점·다각형 위 가장
-// 가까운 점과 오류), World 접점 기본값(NavCrowdAgent·follower 상수·회피 설정 상수). Recast 상태
+// 가까운 점과 오류), World 접점 기본값(INavCrowdAgent·follower 상수·회피 설정 상수). Recast 상태
 // 헤더를 보므로 BD29 예외 파일이다.
 #include "NavCrowdTestSupport.h"
 #include "NavTestGeometry.h"
@@ -11,7 +11,7 @@
 #include <Navigation/NavMeshBuilder.h>
 #include <Navigation/NavMeshGenerationSettings.h>
 #include <Navigation/NavOffMeshLink.h>
-#include <World/Navigation/NavCrowdAgent.h>
+#include <World/Navigation/INavCrowdAgent.h>
 #include <World/Navigation/NavCrowdAvoidanceConfig.h>
 #include <Platform/PlatformMath.h>
 #include <World/Navigation/NavCrowdFollowerDefaults.h>
@@ -138,7 +138,7 @@ bool Near(const Vec3d& a, const Vec3d& b, double tolerance) noexcept {
 }
 
 // 순수 가상만 채운 agent다(나머지는 기본 구현).
-class PlainAgent final : public NavCrowdAgent {
+class PlainAgent final : public INavCrowdAgent {
 public:
     Vec3d CrowdLocation() const noexcept override {
         return Vec3d::Zero();

@@ -6,7 +6,7 @@
 #include <Navigation/NavCrowdSettings.h>
 #include <Navigation/NavMesh.h>
 #include <World/Navigation/NavCrowd.h>
-#include <World/Navigation/NavCrowdAgent.h>
+#include <World/Navigation/INavCrowdAgent.h>
 #include <World/WorldTypes.h>
 
 #include "NavDetourFilter.h"
@@ -65,7 +65,7 @@ public:
         return creationCount_;
     }
 
-    NavCrowdAgentId RegisterAgent(NavCrowdAgent& agent) noexcept override;
+    NavCrowdAgentId RegisterAgent(INavCrowdAgent& agent) noexcept override;
     bool UnregisterAgent(NavCrowdAgentId id) noexcept override;
     bool UpdateAgentParams(NavCrowdAgentId id) noexcept override;
     bool UpdateAgentState(NavCrowdAgentId id) noexcept override;
@@ -125,7 +125,7 @@ private:
     struct Record {
         NavCrowdAgentId id = InvalidNavCrowdAgentId;
         // 해제하면 바로 null이다(Tick 안이면 기록은 Tick 끝에 지운다).
-        NavCrowdAgent* agent = nullptr;
+        INavCrowdAgent* agent = nullptr;
         // Detour 번호다(crowd 밖이면 -1).
         int32 index = -1;
         // 넣을 때의 시뮬레이션 여부다(UE bIsSimulated).
@@ -168,7 +168,7 @@ private:
     Record* Find(NavCrowdAgentId id) noexcept;
     const Record* Find(NavCrowdAgentId id) const noexcept;
     // 해제하지 않은 기록(미룬 등록 포함)에 agent가 있으면 참이다.
-    bool IsRegistered(const NavCrowdAgent& agent) const noexcept;
+    bool IsRegistered(const INavCrowdAgent& agent) const noexcept;
     // 기록이 crowd 안이고 접점이 살아 있으면 그 기록이다(crowd는 UsableCrowd로 따로 본다).
     Record* FindInCrowd(NavCrowdAgentId id) noexcept;
     const Record* FindInCrowd(NavCrowdAgentId id) const noexcept;
