@@ -8979,7 +8979,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             return result;
         };
         GraphTexture lightShaftOcclusion;
-        if (drawMaterials && view.fog) {
+        if (drawMaterials && view.fogPass) {
             auto occlusion = Result<GraphTexture>::Failure(ErrorCode::NotReady);
             if (view.lightShaftOcclusion.visible && !captureView) {
                 LightShaftInputs shaft;
@@ -9002,8 +9002,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             lightShaftOcclusion = occlusion.Value();
         }
 
-        // height fog(28.2절 RS5a — 불투명 조명 뒤, 두 경로)다.
-        if (drawMaterials && view.fog) {
+        // height fog(28.2절 RS5a — 불투명 조명 뒤, 두 경로)다. 반사 capture view는 안개의 반사
+        // capture 표시를 본다(44.5f절 개정 451 — view.fogPass).
+        if (drawMaterials && view.fogPass) {
             HeightFogInputs fogInputs;
             fogInputs.sceneColor = output.sceneColor;
             fogInputs.depth = depthAttachment;

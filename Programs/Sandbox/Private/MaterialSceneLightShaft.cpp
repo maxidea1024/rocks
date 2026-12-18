@@ -37,6 +37,13 @@ constexpr double SceneLsVisibleBloom = 0.01;
 // TAA run 대조 허용 오차(상대 — jitter·Gaussian 필터 차이)와 허용 불일치 비율이다(40.5h절 LS1c).
 constexpr double SceneLsTemporalRelativeTolerance = 0.05;
 constexpr double SceneLsTemporalMismatchRatio = 0.02;
+// 지역 안개 run(44.5f절 VC6c1 리뷰 반영): 볼륨 중심(카메라와 상자 사이)·반지름·발광, LFV가 보인다고
+// 볼 파랑 하한과 LFV가 보이고 가림이 분명한 최소 픽셀 수다.
+const rocks::Vec3d SceneLsLocalFogCenter(1300.0, 0.0, 450.0);
+constexpr double SceneLsLocalFogRadius = 600.0;
+const rocks::Vec3 SceneLsLocalFogEmissive(0.02f, 0.04f, 0.08f);
+constexpr double SceneLsLocalFogVisible = 0.01;
+constexpr rocks::uint32 SceneLsLocalFogMinPixels = 200;
 
 double SceneLsHalfAt(const rocks::Array<rocks::uint8>& bytes, rocks::usize index) noexcept {
     rocks::uint16 half = 0;
@@ -161,13 +168,26 @@ rocks::render::RenderLightDesc LightShaftSceneSun(LightShaftSceneMode mode) noex
         mode == LightShaftSceneMode::TemporalCut;
     light.lightShaftOcclusion = both || mode == LightShaftSceneMode::Occlusion ||
                                 mode == LightShaftSceneMode::TemporalOcclusion ||
-                                mode == LightShaftSceneMode::TemporalOff;
+                                mode == LightShaftSceneMode::TemporalOff ||
+                                mode == LightShaftSceneMode::LocalFogOcclusion;
     light.lightShaftBloom = both || mode == LightShaftSceneMode::Bloom;
     if (mode == LightShaftSceneMode::Behind) {
         light.lightShaftOverrideToLight = SceneLsBehindToLight.TryNormalize().Value();
     }
 
     return light;
+}
+
+bool LightShaftSceneLocalFog(LightShaftSceneMode mode) noexcept {
+    return mode == LightShaftSceneMode::LocalFogOcclusion || mode == LightShaftSceneMode::LocalFog;
+}
+
+rocks::render::RenderLocalFogVolumeDesc LightShaftSceneLocalFogVolume() noexcept {
+    rocks::render::RenderLocalFogVolumeDesc volume;
+    volume.location = SceneLsLocalFogCenter;
+    volume.radius = SceneLsLocalFogRadius;
+    volume.fogEmissive = SceneLsLocalFogEmissive;
+    return volume;
 }
 
 rocks::render::RenderHeightFogDesc LightShaftSceneFog() noexcept {
@@ -338,6 +358,47 @@ void CheckLightShaftScene(const LightShaftSceneReadback (&runs)[LightShaftSceneR
         "    scene LS: sky pixels %u, darkest occlusion %.4f, occlusion mismatches %u, brightest "
         "bloom %.4f, bloom mismatches %u\n",
         skyPixels, darkest, occlusionMismatches, brightest, bloomMismatches);
+    // (6) 지역 안개 run(개정 451): 비주입 LFV는 광선 축 가림 뒤에 얹어 가림 켬·끔이 byte 같다.
+    const LightShaftSceneReadback& localOccluded = runs[10];
+    const LightShaftSceneReadback& localFog = runs[11];
+    check(localOccluded.occlusion.visible && localOccluded.blooms.IsEmpty() &&
+              !localFog.occlusion.visible && localFog.blooms.IsEmpty(),
+          "scene LS local fog runs pick the occluding light only when occlusion is on");
+    const bool localSame = SceneLsSameBytes(localOccluded.color, localFog.color);
+    check(localSame, "scene LS light shaft occlusion leaves the local fog volume composed after it "
+                     "unchanged");
+    // LFV가 보이고 CPU 가림이 분명한 픽셀(옛 순서면 LFV 내산란이 가림만큼 어두워진다)이다.
+    rocks::render::LightShaftImage localOcclusion(allocator);
+    rocks::render::LightShaftImage localFinished(allocator);
+    const bool localReady =
+        rocks::render::LightShaftDownsampleOcclusion(localOccluded.occlusion, depths.View(), size,
+                                                     localOcclusion)
+            .IsOk() &&
+        SceneLsBlur(localOccluded.occlusion, localOccluded.blurPasses,
+                    localOccluded.firstPassDistance, localOcclusion, allocator) &&
+        rocks::render::LightShaftFinishOcclusion(localOccluded.occlusion, localOcclusion,
+                                                 localFinished)
+            .IsOk();
+    rocks::uint32 fogPixels = 0;
+    rocks::uint32 maskedFogPixels = 0;
+    for (rocks::int32 y = 0; localReady && y < size.y; ++y) {
+        for (rocks::int32 x = 0; x < size.x; ++x) {
+            if (!(SceneLsPixel(localFog, x, y).z > SceneLsLocalFogVisible)) {
+                continue;
+            }
+
+            ++fogPixels;
+            const double factor =
+                SceneLsSample(localOccluded.occlusion, localFinished, x, y, size).x;
+            maskedFogPixels += factor < SceneLsVisibleOcclusion ? 1u : 0u;
+        }
+    }
+
+    check(localReady && maskedFogPixels >= SceneLsLocalFogMinPixels,
+          "scene LS local fog volume covers pixels the light shaft occlusion darkens");
+    printf("    scene LS local fog: occlusion on and off same bytes %s, fog pixels %u, under "
+           "occlusion %u\n",
+           localSame ? "yes" : "no", fogPixels, maskedFogPixels);
 }
 
 } // namespace sandbox

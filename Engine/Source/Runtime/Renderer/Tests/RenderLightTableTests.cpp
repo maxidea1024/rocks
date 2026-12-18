@@ -748,4 +748,33 @@ TEST(RenderLightTable_RendererSpecifiedSkyCubemap) {
     CHECK(!renderer.SkyLight().present);
 }
 
+// 시험 13(44.5f절 VC6c1·개정 451): 실시간 sky light capture의 안개는 안개의 실시간 capture 표시만
+// 본다. 끔이면 안개가 없고, 주 pass 숨김은 보지 않는다(capture 안개 상수의 숨김 마커 0).
+TEST(RenderLightTable_RealTimeSkyCaptureFog) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    Renderer renderer(allocator, {&scheduler, render::DefaultFrameSlots});
+    const auto apply = [&](bool visible, bool mainPass) {
+        RendererFramePacket packet;
+        packet.scene = Scene;
+        packet.changes.skyLightChanged = true;
+        packet.changes.skyLight.present = true;
+        packet.changes.skyLight.realTimeCapture = true;
+        packet.changes.fogChanged = true;
+        packet.changes.fog.present = true;
+        packet.changes.fog.visibleInRealTimeSkyCaptures = visible;
+        packet.changes.fog.renderInMainPass = mainPass;
+        return renderer.ApplyFrame(packet, renderer.FrameNumber() + 1).IsOk();
+    };
+
+    REQUIRE(apply(false, true));
+    CHECK(renderer.SkyLight().present && renderer.SkyLight().desc.realTimeCapture);
+    CHECK(!renderer.SkyLight().fog);
+    REQUIRE(apply(true, false));
+    CHECK(renderer.SkyLight().fog);
+    CHECK(renderer.SkyLight().fogConstants.fogDistances.w == 0.0f);
+    REQUIRE(apply(true, true));
+    CHECK(renderer.SkyLight().fog);
+}
+
 } // namespace render_light_table_tests_file
