@@ -6870,6 +6870,8 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     // render.volumetric_cloud.apply_fog_late.cloud_on_translucent를 켠다.
     const bool cloudOnTranslucentFog = mode == VolumetricCloudSceneMode::CloudOnTranslucentFogLate;
     desc.volumetricCloud.applyFogLateCloudOnTranslucent = cloudOnTranslucentFog;
+    // 구름 holdout run(44.5f절 VC6i)은 holdout run만 렌더러 primitive alpha holdout 지원을 켠다.
+    desc.supportPrimitiveAlphaHoldout = VolumetricCloudSceneHoldout(mode);
     // 안개 run(44.5f절 VC6b)은 CVar render.volumetric_cloud.apply_fog_late·apply_fog_on_all_pixel을
     // run마다 고른다.
     desc.volumetricCloud.applyFogLate = mode != VolumetricCloudSceneMode::CloudFogInTrace;
@@ -7018,6 +7020,8 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     view.post.antiAliasing = render::AntiAliasingMethod::None;
     view.post.ambientOcclusionIntensity = 0.0f;
     view.post.screenSpaceReflectionIntensity = 0.0f;
+    // 구름 holdout run(44.5f절 VC6i)은 출력 알파 전파를 run마다 고른다.
+    view.post.propagateAlpha = VolumetricCloudScenePropagate(mode);
     // 직교 run(44.5f절 VC6e — MSAA 판 VC6g 포함)이다.
     const bool orthographic = VolumetricCloudSceneOrtho(mode);
     if (orthographic) {
@@ -7098,6 +7102,8 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         // 표본마다 대기 투과율 run(44.5f절 VC6f)이다.
         packet.changes.volumetricCloud.usePerSampleAtmosphericLightTransmittance =
             mode == VolumetricCloudSceneMode::CloudPerSample;
+        // 구름 holdout run(44.5f절 VC6i)이다.
+        packet.changes.volumetricCloud.holdout = VolumetricCloudSceneHoldout(mode);
     }
 
     if (atmosphere) {
@@ -16543,6 +16549,22 @@ RunVolumetricCloudOnTranslucentScenes(const VolumetricCloudSceneTarget& target) 
     CheckVolumetricCloudOnTranslucentScene(runs, &Check);
 }
 
+// 장면 CL 구름 holdout run 셋(44.5f절 VC6i)이다. cloudRuns는 구름 없음·구름 run이 든 기본 묶음이다.
+ROCKS_NOINLINE void RunVolumetricCloudHoldoutScenes(
+    const VolumetricCloudSceneTarget& target,
+    const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount]) noexcept {
+    VolumetricCloudSceneReadback runs[] = {VolumetricCloudSceneReadback(target.allocator),
+                                           VolumetricCloudSceneReadback(target.allocator),
+                                           VolumetricCloudSceneReadback(target.allocator)};
+    const VolumetricCloudSceneMode modes[] = {VolumetricCloudSceneMode::CloudPropagate,
+                                              VolumetricCloudSceneMode::CloudPropagateHoldout,
+                                              VolumetricCloudSceneMode::CloudHoldoutNoPropagate};
+    static_assert(sizeof(modes) / sizeof(modes[0]) == VolumetricCloudHoldoutSceneRunCount);
+    RunVolumetricCloudSceneModes(target, modes, runs);
+
+    CheckVolumetricCloudHoldoutScene(runs, cloudRuns, &Check);
+}
+
 // 장면 CL 늦은 안개의 반투명 위 구름 run(44.5f절 VC6h3)이다. late는 안개 늦게 run이다.
 ROCKS_NOINLINE void
 RunVolumetricCloudOnTranslucentFogScene(const VolumetricCloudSceneTarget& target,
@@ -16890,6 +16912,7 @@ ROCKS_NOINLINE void RunVolumetricCloudScenes(graphics::Device& device, Allocator
     RunVolumetricCloudAtmosphereLightScenes(target, cloudRuns[1]);
     RunVolumetricCloudMsaaScenes(target, cloudRuns[1]);
     RunVolumetricCloudOnTranslucentScenes(target);
+    RunVolumetricCloudHoldoutScenes(target, cloudRuns);
 }
 
 // 장면 LF(지역 안개 볼륨 — 40.5e절 LFV1·40.5f절 LFV2·44.5f절 VC6c1): 볼륨 하나·겹침·우선순위·빈

@@ -25,6 +25,12 @@ bool SkyAtmosphereHoldoutActive() {
     return SkyAtmosphereHoldoutFlag() && ViewPrimitiveAlphaHoldout();
 }
 
+// 볼륨 구름 holdout ∧ view holdout 켬이다(UE IsVolumetricCloudHoldout ∧ bPrimitiveAlphaHoldoutEnabled —
+// 44.5f절 VC6i).
+bool VolumetricCloudHoldoutActive() {
+    return (viewFlags & VIEW_FLAG_VOLUMETRIC_CLOUD_HOLDOUT) != 0u && ViewPrimitiveAlphaHoldout();
+}
+
 // height fog holdout ∧ view holdout 켬이다(UE IsExponentialFogHoldout ∧ bPrimitiveAlphaHoldoutEnabled).
 bool HeightFogHoldoutActive() {
     return (viewFlags & VIEW_FLAG_HEIGHT_FOG_HOLDOUT) != 0u && ViewPrimitiveAlphaHoldout();

@@ -10,6 +10,7 @@
 #include <Renderer/TranslucencyComposeGpu.h>
 #include <Renderer/TranslucencyComposition.h>
 #include <Renderer/TranslucentHoldoutGpu.h>
+#include <Renderer/VolumetricCloudGpu.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
@@ -209,6 +210,39 @@ TEST(AlphaHoldout_EnvironmentAlphaBlend) {
           holdout.sourceAlpha == BlendFactor::One &&
           holdout.destinationAlpha == BlendFactor::InverseSourceAlpha &&
           holdout.writeMask == graphics::ColorWriteMask::All);
+}
+
+// 볼륨 구름 합성 blend(44.5f절 VC6i): 색은 늘 One·SrcAlpha, 전파면 RGBA·알파 Zero·SrcAlpha, 아니면
+// (holdout bit만 있어도) RGB만·알파 Zero·One이다.
+TEST(AlphaHoldout_VolumetricCloudComposeBlend) {
+    using graphics::BlendFactor;
+    const graphics::ColorWriteMask rgbMask = graphics::ColorWriteMask::Red |
+                                             graphics::ColorWriteMask::Green |
+                                             graphics::ColorWriteMask::Blue;
+    const uint32 holdoutFlags =
+        render::ViewFlagVolumetricCloudHoldout | render::ViewFlagPrimitiveAlphaHoldout;
+    const uint32 rgbFlags[] = {0u, holdoutFlags};
+    for (const uint32 flags : rgbFlags) {
+        const graphics::ColorTargetBlend rgb = render::VolumetricCloudComposeBlendFor(flags);
+        CHECK(rgb.enable && rgb.sourceColor == BlendFactor::One &&
+              rgb.destinationColor == BlendFactor::SourceAlpha &&
+              rgb.sourceAlpha == BlendFactor::Zero && rgb.destinationAlpha == BlendFactor::One &&
+              rgb.writeMask == rgbMask);
+    }
+
+    const uint32 propagateFlags[] = {render::ViewFlagPropagateAlpha,
+                                     render::ViewFlagPropagateAlpha | holdoutFlags};
+    for (const uint32 flags : propagateFlags) {
+        const graphics::ColorTargetBlend rgba = render::VolumetricCloudComposeBlendFor(flags);
+        CHECK(rgba.enable && rgba.sourceColor == BlendFactor::One &&
+              rgba.destinationColor == BlendFactor::SourceAlpha &&
+              rgba.sourceAlpha == BlendFactor::Zero &&
+              rgba.destinationAlpha == BlendFactor::SourceAlpha &&
+              rgba.writeMask == graphics::ColorWriteMask::All);
+    }
+
+    const render::VolumetricCloudPassInputs inputs;
+    CHECK(inputs.viewFlags == 0u);
 }
 
 // Renderer가 전파 표지와 환경 holdout 표지를 싣는다(46.6절 HO3): 장면 안개·대기가 holdout이면

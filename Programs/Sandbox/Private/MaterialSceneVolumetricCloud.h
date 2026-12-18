@@ -202,7 +202,13 @@ enum class VolumetricCloudSceneMode : rocks::uint8 {
     // 장면 CL 늦은 안개의 반투명 위 구름(44.5f절 VC6h3): 안개 늦게 run(CloudFogLate — Mode 0, height
     // fog)에 CVar render.volumetric_cloud.apply_fog_late.cloud_on_translucent를 켠 run이다(재구성 안개
     // 판).
-    CloudOnTranslucentFogLate
+    CloudOnTranslucentFogLate,
+    // 장면 CL 구름 holdout(44.5f절 VC6i): 구름 run(Cloud — 위를 봄, 대기 없음)에 출력 알파 전파를 켠
+    // run, 그것에 렌더러 primitive alpha holdout 지원과 구름 holdout을 켠 run, 전파 없이 지원·구름
+    // holdout만 켠 run이다.
+    CloudPropagate,
+    CloudPropagateHoldout,
+    CloudHoldoutNoPropagate
 };
 
 // 장면 CL MSAA run의 요청 표본 수다(44.5f절 VC6g).
@@ -226,6 +232,21 @@ inline constexpr rocks::uint32 VolumetricCloudSkyAoSceneRunCount = 6;
 inline constexpr rocks::uint32 VolumetricCloudAerialSceneRunCount = 6;
 // 장면 CL 고품질 공중 원근 run 수다(44.5f절 VC6h1).
 inline constexpr rocks::uint32 VolumetricCloudHighQualitySceneRunCount = 2;
+// 장면 CL 구름 holdout run 수다(44.5f절 VC6i).
+inline constexpr rocks::uint32 VolumetricCloudHoldoutSceneRunCount = 3;
+
+// 구름 holdout run의 view가 출력 알파를 전파하는가, 렌더러가 primitive alpha holdout을 지원하고
+// 구름이 holdout인가다(44.5f절 VC6i).
+constexpr bool VolumetricCloudScenePropagate(VolumetricCloudSceneMode mode) noexcept {
+    return mode == VolumetricCloudSceneMode::CloudPropagate ||
+           mode == VolumetricCloudSceneMode::CloudPropagateHoldout;
+}
+
+constexpr bool VolumetricCloudSceneHoldout(VolumetricCloudSceneMode mode) noexcept {
+    return mode == VolumetricCloudSceneMode::CloudPropagateHoldout ||
+           mode == VolumetricCloudSceneMode::CloudHoldoutNoPropagate;
+}
+
 // 장면 CL 반투명 위 구름 run 수와 soft run의 soft blending 거리(km)다(44.5f절 VC6h2).
 inline constexpr rocks::uint32 VolumetricCloudOnTranslucentSceneRunCount = 2;
 inline constexpr float VolumetricCloudOnTranslucentSoftKm = 100000.0f;
@@ -723,6 +744,16 @@ void CheckVolumetricCloudHighQualityScene(
 // 추적 텍셀 bilinear·Gather 최소, run마다 soft). 구름이 분명히 덮은 픽셀이 충분하다.
 void CheckVolumetricCloudOnTranslucentScene(
     const VolumetricCloudSceneReadback (&runs)[VolumetricCloudOnTranslucentSceneRunCount],
+    VolumetricCloudSceneCheck check) noexcept;
+
+// 장면 CL 구름 holdout run 셋(44.5f절 VC6i — CloudPropagate·CloudPropagateHoldout·
+// CloudHoldoutNoPropagate)을 구름 없음·구름 run(cloudRuns 0·1)과 대조한다. 상자 픽셀은 구름 없음
+// run의 색이 있는 픽셀이다. 전파 run은 RGB가 구름 run과 같고 상자 알파가 0, 하늘의 알파 < 0.98
+// 픽셀은 구름이 있다. holdout run은 알파가 전파 run과 같고 하늘 RGB가 0, 상자 RGB가 구름 run과
+// 같다. 전파 끔 holdout run은 구름 run과 장면 색이 byte 같다.
+void CheckVolumetricCloudHoldoutScene(
+    const VolumetricCloudSceneReadback (&runs)[VolumetricCloudHoldoutSceneRunCount],
+    const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount],
     VolumetricCloudSceneCheck check) noexcept;
 
 // 장면 CL 늦은 안개의 반투명 위 구름 run(44.5f절 VC6h3 — CloudOnTranslucentFogLate)을 안개 늦게

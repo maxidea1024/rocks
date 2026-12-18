@@ -97,4 +97,28 @@ constexpr EnvironmentAlphaBlend SkyAtmosphereAlphaBlendFor(uint32 viewFlags) noe
                                                             : EnvironmentAlphaBlend::Propagate;
 }
 
+// 볼륨 구름 VRT 합성 blend다(44.5f절 VC6i — UE VolumetricRenderTarget.cpp:1052–1063). 셰이더 출력은
+// (휘도, 투과 T)이고 색은 늘 dst = rgb + dst × T(One·SrcAlpha)다. 전파 view(ViewFlagPropagateAlpha)면
+// 알파도 a × T(Zero·SrcAlpha — 구름이 배경을 가린다)로 쓰고, 아니면 RGB만 쓴다. holdout 덮개를
+// 알파에 더하는 두 번째 합성(UE Mode 3 전용)은 VC8이다.
+//
+// 예: VolumetricCloudComposeBlendFor(ViewFlagPropagateAlpha).writeMask == ColorWriteMask::All.
+constexpr graphics::ColorTargetBlend VolumetricCloudComposeBlendFor(uint32 viewFlags) noexcept {
+    graphics::ColorTargetBlend blend;
+    blend.enable = true;
+    blend.sourceColor = graphics::BlendFactor::One;
+    blend.destinationColor = graphics::BlendFactor::SourceAlpha;
+    blend.sourceAlpha = graphics::BlendFactor::Zero;
+    if ((viewFlags & ViewFlagPropagateAlpha) != 0u) {
+        blend.destinationAlpha = graphics::BlendFactor::SourceAlpha;
+        blend.writeMask = graphics::ColorWriteMask::All;
+        return blend;
+    }
+
+    blend.destinationAlpha = graphics::BlendFactor::One;
+    blend.writeMask = graphics::ColorWriteMask::Red | graphics::ColorWriteMask::Green |
+                      graphics::ColorWriteMask::Blue;
+    return blend;
+}
+
 } // namespace rocks::render

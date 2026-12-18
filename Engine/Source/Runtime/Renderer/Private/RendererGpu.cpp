@@ -9312,6 +9312,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 cloudInputs.halfSize = cloudTarget.reconstructSize;
                 cloudInputs.traceSize = cloudTarget.traceSize;
                 cloudInputs.bindings = cloudBindings.Value();
+                cloudInputs.viewFlags = view.constants.viewFlags;
                 // 추적이 읽는 깊이다: 1/2 깊이, 직접 배치는 장면 깊이(UE 불투명 교차 2 — 전체
                 // 해상도).
                 GraphTexture traceDepth = depth.Value();

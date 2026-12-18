@@ -136,6 +136,9 @@ struct VolumetricCloudPassInputs {
     IntVec2 traceSize;
     // View·VolumetricCloud 상수가 묶인 공유 상수 묶음이다(값으로 잡는다).
     const SharedConstantBindings* bindings = nullptr;
+    // view 표지(View 상수 viewFlags — 44.5f절 VC6i)다. 합성 blend가 전파 bit를 본다
+    // (VolumetricCloudComposeBlendFor).
+    uint32 viewFlags = 0;
 };
 
 // 머티리얼 추적 pass 입력이다: 추적 크기, 1/2 깊이, 먼 하늘빛 LUT(대기가 없으면 1×1 검정), sky

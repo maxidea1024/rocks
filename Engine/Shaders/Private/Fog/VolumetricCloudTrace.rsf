@@ -63,6 +63,7 @@ static float3 VolumetricCloudPassWorldPosition;
 #include "/Engine/Private/Fog/HeightFog.rsh"
 #define VOLUMETRIC_FOG_INTEGRATED volumetricFogIntegrated
 #include "/Engine/Private/Fog/VolumetricFogCommon.rsh"
+#include "/Engine/Private/Common/AlphaHoldout.rsh"
 
 #if defined(MATERIAL_VOLUMETRIC_ADVANCED) && MATERIAL_VOLUMETRIC_ADVANCED
 #define VOLUMETRIC_CLOUD_ADVANCED 1
@@ -537,6 +538,12 @@ void VolumetricCloudTracePixel(float4 svPosition : SV_Position, out float4 outCo
         const float meanTransmittance = dot(transmittance, float3(1.0, 1.0, 1.0) / 3.0);
         const float grayTransmittance = meanTransmittance < cloudTracing.w ? 0.0 : meanTransmittance;
         const float tAp = weights == 0.0 ? tMax : weightedT / max(0.0000000001, weights);
+        // 구름 alpha holdout(44.5f절 VC6i — UE :1473–1483): 구름 holdout ∧ view holdout 켬이면 휘도가 0이고
+        // 투과율은 그대로다(합성이 배경을 T로 가린다). 덮개 출력은 Mode 3 전용이라 VC8이다.
+        if (VolumetricCloudHoldoutActive()) {
+            luminance = float3(0.0, 0.0, 0.0);
+        }
+
         // 공중 원근(44.5f절 VC6a — UE :1516–1541): tAP 한 점의 AP(근거리 fade 1 cm)를 휘도 위에 덮는다. 대기가 없으면
         // 빈 볼륨은 값을 쓰지 않은 자원이라 읽지 않고, 대기를 주 pass에 그리지 않는 view(반사 capture 아님)는 AP가
         // (0, 1)이다(UE SkyAtmosphereCommon.ush:54). clip은 UE(:1501 PrimaryView.TranslatedWorldToClip)·AP 볼륨 CS

@@ -7,6 +7,7 @@
 #include <RenderBase/EngineShaderTypes.h>
 #include <RenderBase/FullscreenPass.h>
 #include <RenderBase/PipelineStatePresets.h>
+#include <Renderer/AlphaHoldout.h>
 #include <Renderer/RendererGpu.h>
 #include <Renderer/RendererLog.h>
 #include <RendererShaders/RendererShaderParameters.h>
@@ -951,17 +952,9 @@ Result<void> AddVolumetricCloudComposePass(RenderGraph& graph, PipelineCache& ca
     pipeline.state.sampleCount = inputs.sampleCount;
     // 지역 안개 볼륨 buffer view 이름(44.5f절 VC6b — 셰이더 자원 지도와 같은 자리)이다.
     pipeline.state.bindings = VolumetricCloudComposeBindingNames();
-    // 장면 색 = 장면 색 × 투과율 + 휘도(UE TStaticBlendState<CW_RGB, BO_Add, BF_One,
-    // BF_SourceAlpha>)다.
-    graphics::ColorTargetBlend blend;
-    blend.enable = true;
-    blend.sourceColor = graphics::BlendFactor::One;
-    blend.destinationColor = graphics::BlendFactor::SourceAlpha;
-    blend.sourceAlpha = graphics::BlendFactor::Zero;
-    blend.destinationAlpha = graphics::BlendFactor::One;
-    blend.writeMask = graphics::ColorWriteMask::Red | graphics::ColorWriteMask::Green |
-                      graphics::ColorWriteMask::Blue;
-    SetBlend(pipeline.state, blend);
+    // 장면 색 = 장면 색 × 투과율 + 휘도다. 전파 view는 알파도 a × 투과율이다(44.5f절 VC6i — UE
+    // CW_RGBA·알파 BF_Zero·BF_SourceAlpha, 아니면 CW_RGB).
+    SetBlend(pipeline.state, VolumetricCloudComposeBlendFor(inputs.viewFlags));
     auto handle = cache.FindOrCreate(pipeline);
     if (!handle) {
         Log::Error(LogRenderer,
