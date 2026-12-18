@@ -194,7 +194,7 @@
   - **구현 기록(개정 331).** 머티리얼 원문의 목록 값은 쉼표 목록 텍스트(`"usage.vertexInputs": "StaticMesh,SkinnedMesh"`)다. JSON 배열은 값 텍스트가 아니라 거부되고, 괄호는 이름에 들어가 등록되지 않은 정점 입력이 된다. 결과: 네 형식 모두 투명 기둥 픽셀 967, 두 경로 색 어긋남 0.
   - **RS12 끝.** 남은 후속: 조각 view(skin 레코드 넘침 — RS12d 측정 뒤), skin cache(compute), 컴포넌트 경로 시연(최종 화면).
 
-#### 38.5e RS12e 천 정점 입력 SkinnedMeshCloth(개정 445 — 천 CX8b, 개정 446 — RS12e2 구현 기록)
+#### 38.5e RS12e 천 정점 입력 SkinnedMeshCloth(개정 445 — 천 CX8b, 개정 448 — RS12e2 구현 기록)
 
 [천 시뮬레이션](../ClothSimulation/05-Render.ko.md) 5.2절 요청 CXR1의 구현 설계다. 렌더 세션이 동의해(2026-12-18) 물리 세션이 구현한다. 식은 천 14.2절 CPU 참조 `ApplyClothToRenderVertices`(UE 정점 팩토리 천 갈래)이고, GPU 결과는 그 함수와 대조한다.
 
@@ -276,7 +276,7 @@
 - `HasSceneChanges`의 `clothUpdates`는 `Renderer.cpp`라 RS12e2로 옮겼다(렌더 VC6b push 전 편집 금지 파일).
 - 시험: `RenderMeshTable_ClothSectionsAreValidated`, `RenderScene_ClothUpdates`, `ClothRecords_SectionBlocksAndJobs`(Renderer), `WorldIntegration_SkinnedClothRenderSections`.
 
-**구현 기록 RS12e2(천 CX8b2, 2026-12-18, 개정 446).**
+**구현 기록 RS12e2(천 CX8b2, 2026-12-18, 개정 448 — 렌더 VC6b 리뷰 반영 447·VC6c 세부 446과 같은 때라 다음 번호).**
 
 - 셰이더: `Skinning/ClothDeform.rsf`(`ClothDeformCompute`)가 CPU 참조 `ClothRenderDeformVertex`를 옮겼다. 매핑은 uint 16개(위치·법선·tangent 무게중심 12, 번호 uint16 넷을 uint 둘에, weight 1, 채움 1)로 읽는다. 천 영향이 아닌 영향은 건너뛴다(UE·CPU처럼 — 그 매핑 값이 유한하지 않아도 섞이지 않는다). w_t = 0 정점은 값을 곱하지 않고 0을 고른다. 정점 입력은 `SkinnedMeshClothVertexInput.rsh`(`STATIC_MESH_SKINNED`·`STATIC_MESH_CLOTH`)이고 `StaticMeshVertexFetch.rsh`가 `STATIC_MESH_CLOTH`일 때 `SV_VertexID`를 더하고 위치·이전 위치·기저를 섞는다(MORPH와 함께면 `#error`). 천 결과는 `SkinnedMeshSkinning.rsh`의 `ClothPositionOf`·`ClothBasisOf`가 읽는다. 머리 w가 음수면 quad 0을 읽고 0을 고른다(곱하지 않음 — 버린 작업의 초기화 안 된 값이 NaN이어도 섞이지 않는다).
 - 셰이더 타입·이름: `ClothDeformComputeType`(이름 `ClothMappings`·`ClothSimData`·`ClothVerticesOut`, 그룹 64), `ClothDeformConstants`(`Name = "ClothDeform"`, RootConstants), `SceneResources::clothVertices`, 정점 입력 `SkinnedMeshClothVertexInputName`(MaterialSchema 같은 이름)이다. 엔진 타입 134, 정점 입력 넷이다.
