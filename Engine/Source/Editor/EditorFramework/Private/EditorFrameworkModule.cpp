@@ -1518,6 +1518,14 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
         return ExitCode(ShellExit::DeviceFailed);
     }
 
+    // 장치 생성과 lane 시작 작업(셰이더 컴파일)이 시작 화면 Shaders 단계다(16.14절).
+    const auto enterStage = [&args](ShellStartupStage stage) noexcept {
+        if (args.splash != nullptr && args.enterStartupStage != nullptr) {
+            args.enterStartupStage(args.splash, stage);
+        }
+    };
+
+    enterStage(ShellStartupStage::Shaders);
     auto created = create(allocator, {.preferSoftware = headless}, nullptr);
     if (!created) {
         Log::Error(LogEditorFramework,
@@ -1559,7 +1567,9 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
     // Thread lane의 Start는 OnLaneStart를 기다리지 않는다. lane 작업은 차례대로 돌므로 마커 하나를
     // 기다리면 시작 작업이 끝나 있다 — 처리기(UI·장면 렌더러)가 열리지 않았으면 지금 끝낸다(37.10절
     // 1 — 장면 없이 UI만으로 열지 않는다, 원인은 처리기가 Error로 남겼다).
-    if (auto flushed = renderer.Flush(); !flushed || !lane.IsReady()) {
+    const Result<void> flushed = renderer.Flush();
+    enterStage(ShellStartupStage::FirstFrame);
+    if (!flushed || !lane.IsReady()) {
         const ErrorCode error = !flushed ? flushed.Error() : lane.Failure();
         Log::Error(LogEditorFramework, "The render lane did not start ({Error})",
                    ErrorCodeName(error));

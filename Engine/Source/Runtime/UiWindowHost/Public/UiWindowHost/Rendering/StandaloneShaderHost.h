@@ -61,6 +61,16 @@ public:
     // NotFound, 읽기·해석 오류, 할당 실패.
     Result<void> AttachCookedLibraries(Allocator& allocator, StringView cookedRoot) noexcept;
 
+    // 엔진 셰이더 준비 진행을 받는 곳을 건다(빈 값이면 뗀다 — render::EngineShaderHost::
+    // SetPreparationProgress와 같다, 시작 화면 Shaders 단계 — Docs/Design/SplashScreen 7.2a절).
+    // 받는 곳은 공급자의 아무 스레드에서 불린다. 떼기가 돌아온 뒤에는 불리지 않는다. 시작 전에도
+    // 부를 수 있다(공급자가 없으면 불리지 않는다).
+    //
+    // 사용 예:
+    //   host.SetPreparationProgress({&OnAdded, &OnFinished, &counter});
+    //   ...                                      // 장치·렌더 lane 시작(셰이더 컴파일)
+    //   host.SetPreparationProgress({});
+    void SetPreparationProgress(const render::ShaderPreparationProgress& progress) noexcept;
     // 장치의 엔진 셰이더 집합(UI 셰이더 포함)을 resources로 연다. 렌더 lane 처리기가
     // OnLaneStart에서 부른다(장치 소유 스레드). 실패: 호스트가 Freeze 전이거나 집합을 열지 못하면
     // NotReady(원인은 resources.Problem()).
