@@ -148,6 +148,11 @@ Result<SharedPtr<const StateTreeTemplate>> StateTreeCompiler::Compile(ObjectHand
         return Built::Failure(checked.Error());
     }
 
+    auto finished = FinishRuntimeData();
+    if (!finished) {
+        return Built::Failure(finished.Error());
+    }
+
     FinishNodeNames();
     template_ = nullptr;
     return Built::Success(SharedPtr<const StateTreeTemplate>(Move(owned_)));

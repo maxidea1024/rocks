@@ -5,7 +5,7 @@ namespace rocks {
 
 namespace {
 
-// id 순 표에서 id를 찾는다(없으면 null).
+// id 순 테이블에서 id를 찾는다(없으면 null).
 const StateTreeTemplate::IdEntry* FindStateTreeIdEntry(Span<const StateTreeTemplate::IdEntry> table,
                                                        const Guid& id) noexcept {
     usize low = 0;
@@ -27,7 +27,7 @@ const StateTreeTemplate::IdEntry* FindStateTreeIdEntry(Span<const StateTreeTempl
 StateTreeTemplate::StateTreeTemplate(Allocator& allocator) noexcept
     : states_(allocator), transitions_(allocator), frames_(allocator), nodes_(allocator),
       instanceTemplates_(allocator), stateIds_(allocator), nodeIds_(allocator),
-      transitionIds_(allocator), text_(allocator), assetName_(allocator) {
+      transitionIds_(allocator), stateNames_(allocator), text_(allocator), assetName_(allocator) {
 }
 
 StateTreeTemplate::~StateTreeTemplate() noexcept = default;
@@ -38,6 +38,15 @@ const StateTreeRuntimeNode& StateTreeTemplate::Node(usize index) const noexcept 
     }
 
     return *nodes_[index];
+}
+
+StringView StateTreeTemplate::StateName(StateTreeStateHandle state) const noexcept {
+    if (state.index >= stateNames_.Size()) {
+        platform::Fatal("StateTreeTemplate state name index out of range");
+    }
+
+    const TextRange& range = stateNames_[state.index];
+    return StringView(text_.Data() + range.begin, range.size);
 }
 
 StateTreeStateHandle StateTreeTemplate::FindState(const Guid& id) const noexcept {
