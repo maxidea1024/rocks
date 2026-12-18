@@ -237,7 +237,8 @@ public abstract class TestsModule : ModuleRules
         // (Docs/Design/RocksStrata section 36.4).
         ["LevelEditor"] = ["WorldTestFixtures", "Gameplay", "Navigation"],
         // The metadata gather tests read the editor metadata fixture types (Docs/Design/Localization section 7.3 "LZ5a2d1 implementation rules").
-        ["LocalizationTools"] = ["ReflectionTestFixtures"],
+        // The text-fix-ids tests compute the expected new ids with DeriveDuplicatedTextId ("LZ5c3e2a implementation rules").
+        ["LocalizationTools"] = ["ReflectionTestFixtures", "AssetRuntime"],
         // The body gather tests encode World levels and prefab bodies with the WorldTestFixtures text actors
         // (Docs/Design/Localization section 7.3 "LZ5c3d2b implementation rules"). The editor package source tests reuse the AssetDatabase
         // test scene (AssetTestFixtures test assets, Curves values) to save level and prefab packages ("LZ5c3d2d", d2d3a). The session
@@ -416,7 +417,8 @@ public abstract class TestsModule : ModuleRules
         // test reads the recorded GPU scopes through TraceAnalysis (Docs/Design/UiToolkit section 50.2 UB2).
         ["UiRender"] = ["MaterialRuntime", "TraceAnalysis"],
         // The widget event binding tests bind widget events to a reflected function of the reflection fixture (Docs/Design/UiToolkit section 21.5a).
-        ["UiWidget"] = ["ReflectionTestFixtures"],
+        // The view model long source path tests bind through the UiWidget fixture view models (Docs/Design/UiToolkit section 53.5.3 item 6).
+        ["UiWidget"] = ["ReflectionTestFixtures", "UiWidgetTestFixtures"],
         // The asset brush resolver tests load cooked texture and material packages through the AssetRuntime loader test rig (Docs/Design/
         // UiToolkit section 41.16, AB3). The input icon tests build InputIconSettings from a Config test fixture context (Docs/Design/UiToolkit
         // section 51.7 UG3a).
@@ -573,7 +575,8 @@ public abstract class TestsModule : ModuleRules
         // curve assets fixture (CurveAssetsTestFixtures: an asset holding the curve sources, Docs/Design/CurveAssets section 3.1) and the AI fixture
         // (AiTestFixtures: behavior tree test nodes, Docs/Design/AiRuntime section 3.9) and the Plume fixture (PlumeTestFixtures: script graph
         // assembly and run helpers, Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.13-BasicModules.ko.md PU4f1c) and the StateTree fixture
-        // (StateTreeTestFixtures: state tree test nodes, Docs/Design/StateTree section 3.10).
+        // (StateTreeTestFixtures: state tree test nodes, Docs/Design/StateTree section 3.10) and the UiWidget fixture (UiWidgetTestFixtures: view
+        // model classes with notifying object references, Docs/Design/UiToolkit section 53.5.3 item 6).
         string[] fixtures = Layer switch
         {
             TestLayer.Core => [],
@@ -582,7 +585,7 @@ public abstract class TestsModule : ModuleRules
             // packages for the asset editing tests (section 19.10).
             TestLayer.Editor => ["ReflectionTestFixtures", "ConfigTestFixtures", "CurvesTestFixtures", "WorldTestFixtures", "AssetTestFixtures"],
             _ => ["ReflectionTestFixtures", "ConfigTestFixtures", "CurvesTestFixtures", "WorldTestFixtures", "AssetTestFixtures", "ShaderParameterTestFixtures",
-                "InputActionsTestFixtures", "CurveAssetsTestFixtures", "AiTestFixtures", "PlumeTestFixtures", "StateTreeTestFixtures"]
+                "InputActionsTestFixtures", "CurveAssetsTestFixtures", "AiTestFixtures", "PlumeTestFixtures", "StateTreeTestFixtures", "UiWidgetTestFixtures"]
         };
         return new()
         {

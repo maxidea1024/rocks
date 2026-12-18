@@ -12,7 +12,7 @@
 // 콘솔 설정 이름
 // (`render.shadow.size`) 또는 `<Branch>.<Section>.<필드 경로>`이고 값은 리플렉션 명령행 표기다(설정
 // 대입과 같다 — 3.2절). 등록: RegisterDeviceProfileSettings(Config/DeviceProfiles.h). 품질 묶음
-// 정의는 여기에 두지 않는다(코드 `CVarGroup` — Docs/Design/CVarSystem.ko.md 11절).
+// 정의는 여기에 두지 않는다(코드 `CVarGroup` — Docs/Design/CVarSystem/README.ko.md 11절).
 //
 // 예(DeviceProfiles.json5):
 //   { "DeviceProfiles": {

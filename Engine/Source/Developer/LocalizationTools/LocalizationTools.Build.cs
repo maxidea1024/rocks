@@ -24,5 +24,7 @@ public sealed class LocalizationTools : EngineModuleRules
     // Projects: FindEngineDirectory, the default repository folder of the text-* commands. ReflectionText: the reflection value walk
     // and the path key text hook that GatherAssetTexts uses (section 7.3 "LZ5c3c implementation rules"). ObjectSerialization: the
     // unsaveable object test (IsUnsaveableObject) that keeps GatherAssetTexts to the objects a cooked package writes.
-    protected override string[] PrivateDependencies => ["Projects", "ReflectionText", "ObjectSerialization"];
+    // AssetRuntime: text-fix-ids derives the new asset text ids with DeriveDuplicatedTextId, the same derivation as an editor
+    // duplicate (Docs/Design/Localization section 7.3 "LZ5c3e2a implementation rules").
+    protected override string[] PrivateDependencies => ["Projects", "ReflectionText", "ObjectSerialization", "AssetRuntime"];
 }

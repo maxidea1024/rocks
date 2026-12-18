@@ -17,8 +17,9 @@
 //   session.Detach(instance.Value());
 //
 // 재진입: 실행 중(handler·hook의 native 호출 안)에 host가 부를 수 있는 진입은 Emit·RequestEnabled·
-// RequestDestroy뿐이다(항목·요청만 넣고 전달·적용은 바깥 진입이 한다). 그 밖의 진입은 실행 중이면
-// InvalidArgument다(LC6b 리뷰 B4 — 활성 전환·파괴의 지연 적용은 LC6d).
+// RequestDestroy(항목·요청만 넣고 전달·적용은 바깥 진입이 한다), spawn 범위의 진입(BeginSpawn),
+// 동기 호출 CallSync(중첩 진입)다. 그 밖의 진입은 실행 중이면 InvalidArgument다(LC6b 리뷰 B4 —
+// 활성 전환·파괴의 지연 적용은 LC6d).
 
 namespace rocks::sparks {
 
@@ -37,6 +38,23 @@ struct VmSessionBudgets {
     uint32 connectionsPerInstance = 4096;             // 구독 연결(구독 instance마다)
     uint32 connectionsPerSession = 1048576;
     uint32 executionsPerInstance = 256; // 정지 실행(동시 실행·대기)
+};
+
+// 동기 호출(CallSync)이 담는 반환 slot 수 상한이다(verifier의 값 하나 slot 상한과 같다 —
+// BytecodeFile.cpp가 static_assert로 묶는다).
+inline constexpr uint32 VmSyncMaxReturnSlots = 18;
+
+// 동기 호출(VmSession::CallSync — ScriptRuntime 43장 33.9절 e10c-D1)의 결과다. call은 실행 결과이고
+// (격리면 call.skipped), call.outcome이 Returned일 때만 slots가 0이 아닐 수 있다. bank가 Buf면
+// buffers 앞 slots개가 참조 하나씩을 쥔다 — 호출자가 VmSession::ReleaseSyncResult로 놓는다. 그
+// 밖에는 values 앞 slots개가 Scalar·Ref 원시 값이다. 복사는 참조를 더하지 않는다: 사본 가운데
+// 하나만 ReleaseSyncResult한다(나머지 사본의 buffers는 그 뒤 쓰지 않는다).
+struct VmSyncResult {
+    VmCallResult call;
+    uint32 bank = 0;  // 반환 bank(BytecodeBank)
+    uint32 slots = 0; // 반환 slot 수(값 없음 0)
+    uint64 values[VmSyncMaxReturnSlots] = {};
+    VmBuffer* buffers[VmSyncMaxReturnSlots] = {};
 };
 
 // instance 쓰기 bit 단어 하나의 bit 수다(SparksReload K5 — slot별 "spawn 뒤 쓰기 있음").
@@ -492,6 +510,30 @@ public:
     Result<VmCallResult> Call(uint32 instance, const VmLinkedModule& module, uint32 function,
                               Span<const uint64> scalars, Span<const uint64> refs,
                               Span<VmBuffer* const> buffers) noexcept;
+
+    // instance를 this로 module의 동기 function을 부르고 반환 값을 결과에 담는다(ScriptRuntime 43장
+    // 33.9절 — C++ 가상 함수의 Sparks 재정의 호출). 실행 중이 아니면 Call과 같은 새 진입이다(발행은
+    // 반환 전에 전달된다). 실행 중(host 호출 안)이면 중첩 진입이다: 부른 조각과 명령 예산·호출
+    // 깊이를 나누고, 발행은 부른 조각 뒤에 전달되며, fault는 그 중첩 실행만 끝낸다(바깥 frame은
+    // 이어서 돈다). 중첩 fault가 격리를 정하면 격리는 맨 바깥 실행이 끝난 뒤 적용된다(그때까지 같은
+    // instance의 CallSync는 skipped). 붙은 instance면 받는다(spawn 범위·파괴 대기·동시 실행 상한과
+    // 무관). 격리된 instance는 call.skipped다.
+    // 사용 예(host 함수 안):
+    //   auto synced = session.CallSync(instance, linked, function, scalars, {}, {});
+    //   if (synced && synced.Value().call.outcome == VmOutcome::Returned) {
+    //       use(synced.Value().values[0]);
+    //   }
+    //   session.ReleaseSyncResult(synced.Value()); // Buf 반환이면 참조를 놓는다
+    // 실패(VM을 돌리지 않는다): session이 닫혔거나 instance가 붙지 않았거나 function이 범위
+    // 밖이거나 인자 모양(this 포함 bank별 slot 수)이 함수 테이블과 다르거나 async 함수(await 지점이
+    // 있다)이거나 반환 slot이 VmSyncMaxReturnSlots를 넘으면 InvalidArgument, 할당 실패는
+    // OutOfMemory.
+    Result<VmSyncResult> CallSync(uint32 instance, const VmLinkedModule& module, uint32 function,
+                                  Span<const uint64> scalars, Span<const uint64> refs,
+                                  Span<VmBuffer* const> buffers) noexcept;
+
+    // CallSync 결과의 Buf 반환 참조를 놓고 slots를 0으로 둔다(Buf가 아니면 slots만 지운다).
+    void ReleaseSyncResult(VmSyncResult& result) noexcept;
 
     // instance 없이(this 없음) module의 최상위 function을 부른다(SparksRuntime 2.8절 — `@test`
     // 실행기). 진입 규칙(발행 전달·반환 값 보관·fault 위치 기록)은 Call과 같고, 정지하면 그 실행은
@@ -1363,6 +1405,8 @@ private:
         uint64 spawnScope = 0;     // 붙인 spawn 범위 번호(범위 밖에서 붙였으면 0 — 29.18절 b-D3)
         uint64 faultFrames[IsolationFaults] = {};
         uint32 faultCount = 0;
+        // 실행 중 fault가 정한 격리다(맨 바깥 실행이 끝나면 적용 — 33.9절 e10c-D6).
+        bool isolatePending = false;
         Array<uint64> scalars;
         Array<uint64> refs;
         Array<VmBuffer*> buffers;
@@ -1504,8 +1548,12 @@ private:
     Array<FaultRecord> faults_;
     Array<VmIgnoredSite> ignored_;
     uint64 activeFrame_ = 0; // 일시 정지가 아닌 프레임 수(격리 창의 기준)
-    // fault를 위치별로 기록하고, counts면 instance의 격리 창에 센다(세 번째면 격리).
+    // fault를 위치별로 기록하고, counts면 instance의 격리 창에 센다(세 번째면 격리 — 실행 중이면
+    // 격리를 표시만 하고 맨 바깥 실행이 끝난 뒤 SettlePendingIsolations가 한다, e10c-D6).
     void NoteFault(uint32 instance, const VmCallResult& result, bool counts) noexcept;
+    // 실행 중 정한 격리를 적용한다(맨 바깥 실행이 끝나면 VmExecution이 부른다).
+    void SettlePendingIsolations() noexcept;
+    uint32 pendingIsolations_ = 0; // isolatePending이 켜진 instance 수
     void RecordFault(const VmFault& fault, uint32 instance) noexcept;
     // 무시한 요청 위치를 기록한다(같은 위치는 수만 — 처음이면 host OnIgnored, ls3-D1). instance는
     // 지금 실행 조각의 것이다.

@@ -7,7 +7,7 @@
 
 // 시작 뒤 남은 대기 이름 보고(ReportUnresolved — `did you mean`), 진단 꺼내기(TakeDiagnostics),
 // 콘솔 설정 설명(DescribeConsoleSetting — Explain·dump의 `[boot]`·`pending restart` 자료)이다
-// (Docs/Design/CVarSystem.ko.md 9·12절 — CVR4).
+// (Docs/Design/CVarSystem/README.ko.md 9·12절 — CVR4).
 namespace rocks::config {
 
 namespace {

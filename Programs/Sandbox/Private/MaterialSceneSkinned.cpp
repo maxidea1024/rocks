@@ -557,13 +557,11 @@ void CheckSkinnedVelocity(const char* label, const SkinnedSceneReadback& run,
     SkinnedSceneGeometry geometry(allocator);
     rocks::Array<rocks::Vec3d> current(allocator);
     rocks::Array<rocks::Vec3d> previous(allocator);
-    rocks::Array<rocks::uint8> column(allocator);
-    const rocks::usize pixels = static_cast<rocks::usize>(run.size.x) * run.size.y;
     SkinnedSceneMorphData morphs(allocator);
     const bool built = BuildSkinnedSceneGeometry(influences, frontSign, geometry) &&
                        BuildSkinnedSceneMorphs(geometry, morphs) &&
                        current.TryResize(geometry.vertices.Size()) &&
-                       previous.TryResize(geometry.vertices.Size()) && column.TryResize(pixels);
+                       previous.TryResize(geometry.vertices.Size());
     check(built, "scene W velocity reference allocates");
     if (!built) {
         return;
@@ -586,6 +584,23 @@ void CheckSkinnedVelocity(const char* label, const SkinnedSceneReadback& run,
                   : geometry.vertices[index];
         SkinSkinnedSceneVertex(now, pose, current[index], normal, tangent);
         SkinSkinnedSceneVertex(then, before, previous[index], normal, tangent);
+    }
+
+    CheckColumnVelocity(label, run, geometry.indices.View(), current.View(), previous.View(),
+                        columnOrigin, moving, allocator, check);
+}
+
+void CheckColumnVelocity(const char* label, const SkinnedSceneReadback& run,
+                         rocks::Span<const rocks::uint16> indices,
+                         rocks::Span<const rocks::Vec3d> current,
+                         rocks::Span<const rocks::Vec3d> previous, const rocks::Vec3d& columnOrigin,
+                         bool moving, rocks::Allocator& allocator,
+                         SkinnedSceneCheck check) noexcept {
+    rocks::Array<rocks::uint8> column(allocator);
+    const rocks::usize pixels = static_cast<rocks::usize>(run.size.x) * run.size.y;
+    if (!column.TryResize(pixels)) {
+        check(false, "scene W velocity reference allocates");
+        return;
     }
 
     const char* const names[2] = {"Forward+", "Deferred"};
@@ -628,14 +643,14 @@ void CheckSkinnedVelocity(const char* label, const SkinnedSceneReadback& run,
                 double bestT = 1.0e300;
                 double bestU = 0.0;
                 double bestV = 0.0;
-                rocks::usize bestTriangle = geometry.indices.Size();
-                for (rocks::usize index = 0; index + 2 < geometry.indices.Size(); index += 3) {
+                rocks::usize bestTriangle = indices.Size();
+                for (rocks::usize index = 0; index + 2 < indices.Size(); index += 3) {
                     double hitT = 0.0;
                     double hitU = 0.0;
                     double hitV = 0.0;
-                    if (IntersectTriangle(localOrigin, direction, current[geometry.indices[index]],
-                                          current[geometry.indices[index + 1]],
-                                          current[geometry.indices[index + 2]], hitT, hitU, hitV) &&
+                    if (IntersectTriangle(localOrigin, direction, current[indices[index]],
+                                          current[indices[index + 1]], current[indices[index + 2]],
+                                          hitT, hitU, hitV) &&
                         hitT < bestT) {
                         bestT = hitT;
                         bestU = hitU;
@@ -644,17 +659,16 @@ void CheckSkinnedVelocity(const char* label, const SkinnedSceneReadback& run,
                     }
                 }
 
-                column[pixel] = bestTriangle < geometry.indices.Size() ? 1u : 0u;
+                column[pixel] = bestTriangle < indices.Size() ? 1u : 0u;
                 expected[pixel] = rocks::Vec2d(marker, 0.0);
                 if (column[pixel] == 0 || !moving) {
                     continue;
                 }
 
                 const double w0 = 1.0 - bestU - bestV;
-                const rocks::Vec3d beforeLocal =
-                    previous[geometry.indices[bestTriangle]] * w0 +
-                    previous[geometry.indices[bestTriangle + 1]] * bestU +
-                    previous[geometry.indices[bestTriangle + 2]] * bestV;
+                const rocks::Vec3d beforeLocal = previous[indices[bestTriangle]] * w0 +
+                                                 previous[indices[bestTriangle + 1]] * bestU +
+                                                 previous[indices[bestTriangle + 2]] * bestV;
                 const rocks::Vec3d hit = origin + direction * bestT;
                 const rocks::Vec2d delta =
                     ViewportUv(view.translatedWorldToClip, beforeLocal - toLocal) -
@@ -713,8 +727,8 @@ void CheckSkinnedVelocity(const char* label, const SkinnedSceneReadback& run,
         check(columnPixels >= SkinnedSceneMinVelocityPixels,
               "scene W velocity run covers the skinned column");
         check(mismatches <= static_cast<rocks::uint32>(columnPixels * SkinnedSceneMismatchFraction),
-              moving ? "scene W skinned velocity matches the CPU previous-pose projection"
-                     : "scene W skinned velocity is not written when the pose does not move");
+              moving ? "scene W column velocity matches the CPU previous-position projection"
+                     : "scene W column velocity is not written when the column does not move");
     }
 }
 

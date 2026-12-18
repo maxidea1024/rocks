@@ -7,7 +7,7 @@
 #include <Platform/Clock.h>
 #include <Platform/Thread.h>
 
-// CVar 읽기·쓰기 경로와 쓰기 큐다(Docs/Design/CVarSystem.ko.md 6.2·6.3·7.1·10.1절 — CVR2): 아무
+// CVar 읽기·쓰기 경로와 쓰기 큐다(Docs/Design/CVarSystem/README.ko.md 6.2·6.3·7.1·10.1절 — CVR2): 아무
 // 스레드의 쓰기를 받는 큐(통로), Sync가 꺼내 적용 전에 다시 검사하기, snapshot 얻기·묶기, 핸들의
 // Set·Clear, 범위 임시 변경.
 namespace rocks::config {

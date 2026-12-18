@@ -3,6 +3,7 @@
 #include "../Core/WidgetPropertyAccess.h"
 #include <Core/Containers/Array.h>
 #include <Core/Text/String.h>
+#include <UiWidget/ViewModel/ViewModelBinding.h>
 #include <UiWidget/ViewModel/ViewModelBindingMode.h>
 #include <UiWidget/ViewModel/ViewModelExecution.h>
 #include <UiWidget/ViewModel/ViewModelCreation.h>
@@ -36,6 +37,9 @@ struct CompiledViewModelBinding {
     Guid id;
     ViewModelSourceKind kind = ViewModelSourceKind::Definition;
     usize source = 0;
+    // 소스에서 끝 객체까지의 객체 참조 단계다(앞 sourcePathLength칸 — 53.5.3절 6항).
+    Guid sourcePath[MaxViewModelSourcePath] = {};
+    usize sourcePathLength = 0;
     Guid sourceField;
     usize target = 0;
     Guid targetField;

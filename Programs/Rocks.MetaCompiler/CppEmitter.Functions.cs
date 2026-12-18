@@ -4,8 +4,8 @@ namespace Rocks.MetaCompiler;
 
 // 리플렉션 함수(ROCKS_FUNCTION — Docs/Design/FunctionReflection.ko.md FD7·FD10)의 생성 코드다. 함수마다 호출 frame struct(매개변수 → 결과 →
 // 실패 코드), invoke thunk(GeneratedType<T>의 static 멤버 — friend라 접근 수준과 무관하다), 실행 schema(FunctionSchema·ParameterSchema)와
-// 연산표(RuntimeFunctionOps·RuntimeParameterOps)를 낸다. EditorOnly 함수는 #if ROCKS_WITH_EDITOR로 감싸고, 배열은 끝 표지를 두어 모든 항목이
-// 빠진 조합에서도 크기가 0이 아니다(span 크기는 표지를 뺀다).
+// 연산 테이블(RuntimeFunctionOps·RuntimeParameterOps)을 낸다. EditorOnly 함수는 #if ROCKS_WITH_EDITOR로 감싸고, 배열은 끝 마커를 두어 모든 항목이
+// 빠진 조합에서도 크기가 0이 아니다(span 크기는 마커를 뺀다).
 internal static partial class CppEmitter
 {
     private const string EditorCondition = "ROCKS_WITH_EDITOR";
@@ -129,9 +129,9 @@ internal static partial class CppEmitter
                 }
                 else if (type.IsInterface)
                 {
-                    // interface 함수는 대상을 Object로 열고 실제 타입의 구현 표에서 interface 포인터를 찾아 가상 호출한다(Docs/Design/
+                    // interface 함수는 대상을 Object로 열고 실제 타입의 구현 테이블에서 interface 포인터를 찾아 가상 호출한다(Docs/Design/
                     // InterfaceReflection.ko.md IR-D7 — C++ 구현·리플렉션 override 모두 닿는다). 미구현·스크립트 구현(IF3 전)은 TypeMismatch다.
-                    // 쓰기 함수는 읽기 Borrow로 구현 여부를 먼저 본다(미구현 객체의 쓰기 Borrow가 변경 표지를 올리지 않게).
+                    // 쓰기 함수는 읽기 Borrow로 구현 여부를 먼저 본다(미구현 객체의 쓰기 Borrow가 변경 마커를 올리지 않게).
                     if (!function.IsConst)
                     {
                         Body("{");
@@ -254,18 +254,33 @@ internal static partial class CppEmitter
                 ? SlotSchema(slot, frame, "result").Replace(View(slot.Name), "{}", StringComparison.Ordinal)
                 : "{}";
             string toolName = function.Spec.ToolName.Length == 0 ? "{}" : View(function.Spec.ToolName);
-            FunctionGuarded(function, Body, () => Body(
-                $"FunctionSchema{{{GuidValue(function.Id)}, {View(function.Name)}, {toolName}, {function.Flags}u, {parameters}, {result}, " +
-                $"static_cast<uint32>(sizeof(detail::generated_frames::{frame})), static_cast<uint32>(alignof(detail::generated_frames::{frame}))}},"));
+            string head = $"FunctionSchema{{{GuidValue(function.Id)}, {View(function.Name)}, {toolName}, {function.Flags}u, {parameters}, {result}, " +
+                $"static_cast<uint32>(sizeof(detail::generated_frames::{frame})), static_cast<uint32>(alignof(detail::generated_frames::{frame}))";
+            FunctionGuarded(function, Body, () =>
+            {
+                if (!function.Spec.Cheat)
+                {
+                    Body(head + "},");
+                    return;
+                }
+
+                // 치트 도움말은 출시 빌드 실행 파일에 남기지 않는다(Docs/Design/CVarSystem/24-CheatSetDesign.ko.md 24.6절).
+                Body(head + ",");
+                Body("#if ROCKS_BUILD_RELEASE");
+                Body("{}},");
+                Body("#else");
+                Body($"{View(function.Spec.Help)}}},");
+                Body("#endif");
+            });
         }
 
-        // 끝 표지(모든 함수가 EditorOnly인 게임 조합에서도 배열 크기가 0이 아니다 — span이 뺀다).
+        // 끝 마커(모든 함수가 EditorOnly인 게임 조합에서도 배열 크기가 0이 아니다 — span이 뺀다).
         Body("FunctionSchema{},");
         Body("};");
         return "Span<const FunctionSchema>(functions, sizeof(functions) / sizeof(functions[0]) - 1)";
     }
 
-    // Ops() 안의 함수 연산표다.
+    // Ops() 안의 함수 연산 테이블이다.
     private static void EmitFunctionOps(ClassModel type, string self, Action<string> Body)
     {
         if (type.Functions.Count == 0)
