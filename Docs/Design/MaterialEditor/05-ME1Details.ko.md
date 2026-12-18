@@ -37,7 +37,8 @@ ME1(4.1절)을 하위 단계 넷으로 나눈다. 단계마다 리뷰어 하나�
 | ME1b | 공개 에셋 편집기 host(5.7절): `RegisterAssetEditor`, 창 틀(메뉴 막대·툴바·내용·상태 표시줄), 창마다 서랍, Window 메뉴 탭 목록, 배치 저장, 일반 에셋 창을 기본 공장으로 옮김. 하위 단계 ME1b1–ME1b3(5.7절 끝). 스펙 먼저: Strata 20장 20.10절 10, 33장 STD150·33.10절 4·6(일반 창이 host로 옮겨감, 메뉴·툴바 생김), 25장(AssetEditor 메뉴 이름), 26장(Find in Asset Browser 명령). UI 툴킷 요청(5.9절) | 일반 에셋 창이 새 host로 열리고 메뉴·툴바·상태 표시줄이 보임(캡처 직접 확인), 셸 시험 통과 |
 | ME1c1 | `EditorMaterial` 모듈 뼈대(5.8절 ME1c 세부): `MutableRegistry()`, 셸 표 Material 줄 빼기·TerrainLayerInfo 줄, 종류·편집기·저장 전 hook 등록, 탭 셋·기본 배치, Graph·Details·Viewport 글, self-test 대상 옮김 | 머티리얼을 두 번 누르거나 Edit로 열면 머티리얼 창이 열림, 그래프 편집·undo 하나·Save |
 | ME1c2a | 명령 셋 `Strata.MaterialEditor`(Home·연결선 Curve·Line), 창 명령 목록, host `elementCommands`, 툴바 묶음 `MaterialTools`·`Graph`, 아이콘 SVG(5.8절 ME1c2 세부) | EditorTests `MaterialEditor_*`(5.10절 ME1c2a)·`AssetEditorHost_*` elementCommands, 캡처 툴바 직접 확인 |
-| ME1c2b | 노드 제목색(UE `GetNodeTitleColor` 규칙)·핀·연결선 색(`GraphVisualRegistry`), 캔버스 클립보드 | 시험·캡처 직접 확인 |
+| ME1c2b1 | 머티리얼 그래프 색(5.8절 ME1c2b 세부 1–5): 노드 제목색(UE `GetNodeTitleColor` 규칙)·핀 색(UE 기본 모양 — 흰색·마스크 색·Substrate)·연결선 색(고정 흰색·Substrate), GraphView 핀 열쇠 색·연결선 타입 색 | EditorTests `GraphVisualRegistry_*`·`MaterialEditor_Visuals*`, 캡처 직접 확인 |
+| ME1c2b2 | 캔버스 클립보드(5.8절 ME1c2b 세부 6–7): 창 조각 문맥, 결과 노드 붙여넣기 거부 | EditorTests `MaterialEditor_Clipboard*`·MaterialSchema 시험, self-test 복사·붙여넣기 |
 | ME1c2c | 결과 노드 없음 Warning·Home 원점, Viewport Info, 열기 실패 시험, Details 분류 순서 | EditorTests `MaterialEditor_*` 나머지 |
 | ME1d | 새 머티리얼(MED13), `/Engine` 시험 머티리얼·텍스처 원본과 임포트, Strata self-test 캡처와 `/Game` 저장 왕복 | 4.1절 ME1 완료 기준 전부 |
 
@@ -285,8 +286,8 @@ ME1b3b — Window 메뉴 탭 목록·배치.
 
 1. **나눔.**
    - ME1c2a: 명령 셋과 Home·연결선 명령, 창 명령 목록, host `elementCommands`, 툴바 묶음, 아이콘.
-   - ME1c2b: 노드 제목색(UE `UMaterialGraphNode::GetNodeTitleColor` 규칙을 Rocks 노드 종류로 옮긴 표)·핀·연결선 색(`GraphVisualRegistry`), 캔버스 클립보드.
-   - ME1c2c: 결과 노드 없음 Warning과 Home 원점 시험(결과 노드 없는 시험 그래프가 같이 필요하다), Viewport Info, 열기 실패 시험, Details 분류 순서.
+   - ME1c2b: 노드 제목색(UE `UMaterialGraphNode::GetNodeTitleColor` 규칙을 Rocks 노드 종류로 옮긴 표)·핀·연결선 색(`GraphVisualRegistry`), 캔버스 클립보드. ME1c2b1(색)·ME1c2b2(클립보드)로 나눈다(개정 14 — 아래 ME1c2b 세부).
+   - ME1c2c: 결과 노드 없음 Warning과 Home 원점 시험(결과 노드 없는 시험 그래프가 같이 필요하다), 결과 노드 지우기 막기(UE `UMaterialGraphNode_Root::CanUserDeleteNode` 거짓 — NodeGraph 지우기 허용 hook이 필요하다, 개정 14), Viewport Info, 열기 실패 시험, Details 분류 순서.
 2. **명령 셋.** 이름은 `Strata.MaterialEditor`이고 id 영역은 "STRAMTED"다. 부모는 GraphEditor 셋이며(단축키 겹침 검사 범위), 범주는 "Material Editor"다.
    - Home(`MaterialEditorHomeCommand` — UE `CameraHome` "Home"·"Goes home on the canvas.", 단축키 없음).
    - Curve(`MaterialEditorCurveWiresCommand` — "Curve"·"Draws wires as curves.")와 Line(`MaterialEditorLineWiresCommand` — "Line"·"Draws wires as straight lines with rounded corners."). 둘 다 단축키가 없다.
@@ -320,6 +321,43 @@ ME1b3b — Window 메뉴 탭 목록·배치.
    - 검사: Home(결과 노드 하나 선택·보기 가운데 차이 1단위 미만·배율 같음), Line·Curve(모양·체크), 툴바 Auto Arrange(캔버스 GraphEditor 목록으로 실행 — 노드마다 자리를 비교해 배치가 바뀜, undo 하나로 같은 배치).
    - 창 공장 재료에 `args.bindings`가 없으면 InvalidArgument다(창 명령 목록을 만들지 못한다).
 
+**ME1c2b 세부(개정 14).** 코드 사실(2026-12-18):
+- 머티리얼 창 캔버스는 `SetVisuals`를 부르지 않는다. 그래서 공통 기본색(제목 파랑 0.4·0.62·1.0, 핀 갈색 0.75·0.6·0.4, 연결선 출력 핀 색)으로 그린다.
+- `GraphVisualRegistry`는 노드 종류별 제목색과 핀 타입별 색만 안다. 핀 색 조회는 (kind, type)뿐이라 노드 종류·핀 열쇠별 색을 줄 수 없고, Fixed 연결선은 한 색뿐이다.
+- 머티리얼 핀 정의에는 UE 마스크 정보가 없다. 단일 채널 마스크 출력은 열쇠 `R`·`G`·`B`·`A`이고 타입이 Float1이다(Constant2·3·4Vector, VectorParameter, TextureSample 등).
+- `MaterialGraphSchema`는 `CanPasteNode`를 재정의하지 않는다. 그래서 결과 노드도 붙여넣기로 늘어난다. UE는 결과 노드를 복제하지 못한다(`UMaterialGraphNode_Root::CanDuplicateNode` 거짓).
+- UE 클래스 → Rocks 노드 종류 표는 `MaterialUnrealClassEntries()`(MaterialSchema)다.
+- UE 5.8 기본 머티리얼 편집기는 예전 HLSL 생성기다(`IsUsingNewHLSLGenerator` 거짓). 핀은 값 타입을 모르므로 흰색(`ActivePinColor`)이다. 새 생성기의 타입별 핀 색(`GetColorForConnectionType`)은 실험 기능이라 따르지 않는다.
+
+1. **노드 제목색.** UE `UMaterialGraphNode::GetNodeTitleColor`(MaterialGraphNode.cpp 234–337행)의 판정 순서를 UE 클래스 이름 표로 옮긴다. 먼저 맞는 규칙이 이긴다(IsA — 파생 클래스도 포함). 색은 UE `GraphEditorSettings` 기본값이다.
+   - Bool(`BooleanPinTypeColor` 0.3·0·0): StaticBool과 그 파생, `StaticBoolParameter`는 그 클래스만(Switch 매개변수는 제외 — UE 주석).
+   - Float(`FloatPinTypeColor` 0.357667·1·0.06): Constant, ScalarParameter와 그 파생.
+   - Vector(`VectorPinTypeColor` 1·0.591255·0.016512): Constant2Vector·Constant3Vector·Constant4Vector, VectorParameter와 그 파생.
+   - Object(`ObjectPinTypeColor` 0·0.4·0.91): TextureBase·SparseVolumeTextureBase·FontSample과 그 파생.
+   - Event(`EventNodeTitleColor` 1·0·0): FunctionInput, TextureCoordinate. UE 5.8은 `bShaderInputData`를 켜는 식이 없다.
+   - FunctionCall(`FunctionCallNodeTitleColor` 0.190525·0.583898·1): MaterialFunctionCall, MaterialAttributeLayers.
+   - Result(`ResultNodeTitleColor` 1·0.65·0.4): FunctionOutput, MaterialLayerOutput, CustomOutput과 그 파생, 결과 노드 `Material.Output`(UE `UMaterialGraphNode_Root`).
+   - Parameter(0·128·128 바이트색 = 0·0.502·0.502): `HasAParameterName`이 참인 클래스(위 규칙에 걸리지 않은 것), DynamicParameter.
+   - Substrate(181·29·230 바이트색): SubstrateBSDF·SubstrateUtilityBase와 그 파생.
+   - 그 밖은 도메인 기본 `PureFunctionCallNodeTitleColor`(0.4·0.85·0.35)다.
+   - 표는 EditorMaterial의 정적 표(UE 클래스 이름 → 규칙)다. 등록 때 `FindMaterialNodeForUnrealClass`로 Rocks 노드 종류를 찾고, 그 종류가 머티리얼 등록부에 있을 때만 색을 단다. 플러그인 노드는 플러그인이 등록했을 때만 있다(MaterialUnrealClassEntry 계약).
+   - 표의 UE 클래스가 클래스 표에 없거나 노드가 비었으면(Excluded·Abstract) 시험이 실패한다. 실행 중에는 Error 로그를 남기고 그 줄을 건너뛴다(표 오류를 숨기지 않는다).
+2. **핀 색.** UE 기본 모양을 따른다(`UMaterialGraphSchema::GetPinTypeColor` 675–706행).
+   - 데이터 핀은 흰색(`ActivePinColor`)이다. 도메인 `defaultPinColor`·`wildcardPinColor`도 흰색이다.
+   - 마스크 출력: 출력 핀 열쇠가 `R`·`G`·`B`·`A`이고 타입이 Float1이면 빨강(1·0·0)·초록(0·1·0)·파랑(0·0·1)·회색(`AlphaPinColor` 0.5·0.5·0.5)이다(UE `PC_Mask`). UE에서 `bShowMaskColorsOnPin`을 끄는 여섯 클래스(RuntimeVirtualTextureSample·BreakMaterialAttributes·ChannelMaskParameter·FontSignedDistance·MaterialCache·SparseVolumeTextureSample)의 노드 종류는 제외한다.
+   - Surface(Substrate) 핀은 `FSubstrateWidget::GetConnectionColor`(0.16·0.015·0.24 ×4 = 0.64·0.06·0.96)다.
+   - 마스크 색은 노드 종류마다 등록한다: 머티리얼 등록부의 노드 종류마다 정적 출력 핀 서술을 보고 위 조건의 핀에 `SetPinColor`한다.
+3. **연결선.** 방식은 Fixed, 색은 흰색(`ActivePinColor` — `FMaterialGraphConnectionDrawingPolicy::DetermineWiringStyle` 128행)이다. 출력 핀 타입이 Surface면 Substrate 색이다(130–133행). hover 약화 비율은 0.4다(41행).
+4. **GraphView 확장(NodeGraph 개정 37 — 11.4.2절).**
+   - `GraphVisualRegistry::SetPinColor(domain, nodeType, pinKey, color)`: 노드 종류·핀 열쇠별 색이다(다시 주면 바꾼다). 오류: 도메인 미등록 NotFound, 빈 nodeType·pinKey InvalidArgument, 할당 실패.
+   - `PinColor(domain, nodeType, pinKey, kind, type)`: (종류, 열쇠) 색 → 기존 (kind, type) 규칙이다. 흐름 핀도 (종류, 열쇠) 색이 있으면 그 색이다. 노드 내용 builder는 이 조회를 쓴다(기존 3인자 조회는 그대로 둔다 — 자리 노드·미리보기 선).
+   - `GraphDomainVisuals::wireTypeColors`(`Span<const GraphPinTypeColor>` — `{PinTypeId type; LinearColor color}`): Fixed 방식에서 출력 핀 타입이 표에 있으면 그 색이다. 등록 때 복사한다. 같은 타입이 두 번이면 InvalidArgument다.
+5. **등록과 수명.** 시각 등록표는 catalog와 같은 때(첫 공장 호출) 만들고 모듈 수명으로 쥔다(`SharedPtr<const GraphVisualRegistry>` — 5.8절 노드 등록부). 도메인은 `Material`과 `MaterialFunction` 둘이다(같은 표). 창은 캔버스에 `SetVisuals`한다. 만들기 실패는 Build Error와 공장 오류다(창을 열지 않는다).
+   - 남는 차이: 중복 매개변수 색(UE `HasDuplicateParameters` — 0·255·255)은 매개변수 이름 검사가 생길 때다(MED 매개변수 단계). Named reroute 선언 색(노드 값 `NodeColor`)은 노드 값 색 hook이 생길 때다. 미리보기 노드 색(`PreviewNodeTitleColor`)은 미리보기(MS5) 때다. 결과 노드 비활성 입력과 비활성 연결선(`InactivePinColor` — shading model 활성 입력)은 결과 노드 입력 활성 판정이 생길 때다. UE 선택 입력 핀(`PC_Optional` — `InactivePinColor`)은 Rocks에 대응 정보가 없다(Rocks `Required` 깃발은 "연결 없으면 오류"로 뜻이 다르다).
+6. **클립보드(ME1c2b2).** 창이 조각 JSON 문맥(`nodegraph::GraphTextContext` — allocator, 에셋 Registry의 Name pool, `Packages().Registry()`, `Packages().Access()`)을 만들어 쥐고 `SetClipboard({.text, .sourceAsset = 머티리얼 에셋 id})`한다(OS 클립보드). release는 `SetClipboard({})` 뒤 문맥을 부순다. 문맥을 만들지 못하면 Build 오류다.
+   - EditorMaterial Build.cs 의존에 NodeGraphTools를 더한다.
+7. **결과 노드 붙여넣기 거부(MaterialSchema).** `MaterialGraphSchema::CanPasteNode`가 `Material.Output`이면 Deny다(UE `CanDuplicateNode` 거짓). 머티리얼 세션에 알린다(5.9절). 결과 노드를 포함해 복사해도 나머지 노드는 붙는다(캔버스의 Deny 규칙).
+
 **새 머티리얼(ME1d — MED13).**
 - 일반 만들기(ME1a): EditorBackend `EditorAssetSession::CreateAsset(StringView path, TypeId type, const AssetCreateInitializer& init, AssetOperationReport& report) → Result<void>`. `CreateLevel`의 단계를 일반화한다: 이름 규칙 검사(같은 이름이면 복제 이름 규칙) → 패키지 쓰기 시작 → 대표 객체 생성 → `init`이 내용을 채움 → 바로 저장 → 닫기. 실패하면 만들기를 되돌린다(파일·색인에 남지 않는다). `CreateLevel`은 이 함수 위에 다시 쓴다(동작 같음).
 - `init` 형식(EditorBackend 공개 헤더 `EditorBackend/AssetEditing/AssetCreateInitializer.h`): `struct AssetCreateInitArgs{AssetId asset; ObjectHandle object; EditorPackageSet& packages; AssetDiagnostic* failure;}`, `using AssetCreateInitializer = Delegate<Result<void>(const AssetCreateInitArgs&)>`. `object`는 새 대표 객체이고, `init`은 패키지 쓰기 구간 안·저장 전에 한 번 불린다(대표 객체에 직접 쓴다 — 편집 문서가 아니라 기록이 없다. bulk·저장 필드는 `StageBulk`·`WriteSaveFields`). 비어 있으면(unbound) 대표 객체는 타입 기본값 그대로다.
@@ -339,6 +377,7 @@ ME1b3b — Window 메뉴 탭 목록·배치.
   - 주석에 스레드 규칙을 적는다: 구독 붙이기·떼기(`AddListener`·`RemoveListener` — `GraphEditing::Watch`)는 등록부를 바꾸므로 소유 스레드에서 다른 스레드가 읽지 않을 때만 부른다. 노드 종류 등록·해제는 하지 않는다(엔진 노드 묶음은 `Initialize`만 등록한다).
   - 편집기용 `MaterialCookCatalog`는 따로 둔다(원천 구독자 `EditorSourceMaterialBundles`·쿠킹 처리기의 catalog와 같이 쓰지 않는다 — 둘 다 준비 스레드에서 읽는다). Name pool은 에셋 Registry 것을 같이 쓴다(스레드 안전).
   - 시험: `MutableRegistry()`와 `Registry()`가 같은 객체이고, listener를 붙였다 뗀 뒤에도 `Catalog()` 번역 결과가 같다.
+- **MaterialSchema(머티리얼 세션에 알림 — ME1c2b2):** `MaterialGraphSchema::CanPasteNode`가 결과 노드(`Material.Output`)를 거부한다(5.8절 ME1c2b 세부 7). 시험은 MaterialSchema 시험에 더한다.
 - **Strata 문서(스펙 먼저 — ME1b):** 20장 20.10절 10("에셋 편집기 창은 서랍 줄이 있다(MaterialEditor 5.7절). 띄운 패널 창은 지금처럼 없다"), 33장 STD150·33.10절 4·6(일반 창이 host로 옮겨감, 메뉴·툴바·상태 표시줄 생김), 25장(AssetEditor 메뉴 이름과 하위 메뉴 등록), 26장(`AssetEditorFindInAssetBrowserCommand` Ctrl+B).
 
 ### 5.10 시험
@@ -403,6 +442,16 @@ ME1b3b — Window 메뉴 탭 목록·배치.
 - EditorTests `MaterialEditor_WindowCommandsOutliveTheWindow`(GraphView 캔버스 시험 대역): 모델이 있으면 켜짐, Home이 그 종류 노드 하나를 고르고 가운데에 둠(배율 같음), Line·Curve 모양과 체크. 모델을 떼면(release) 모두 꺼지고 실행되지 않음. 캔버스가 부서진 뒤 꺼짐·체크 없음·실행 안 됨. 셋 주인이 놓아도 목록이 셋을 쥐고, 목록을 놓으면 셋도 놓임. 빈 결과 노드 이름·셋 없음은 InvalidArgument.
 - EditorTests `MaterialEditor_RegisterRollsBackOnKindClash`: 종류 등록이 AlreadyExists면 셋 등록·Wires 하위 메뉴·편집기가 빠지고 셋 부모가 끊김, 그 종류가 빠지면 같은 셋으로 다시 올라감.
 - Strata self-test(세부 9 편집기 self-check): Home, Line·Curve 모양과 체크, 툴바 Auto Arrange와 undo 하나. `MaterialWindow.ppm`에 툴바 묶음과 아이콘(직접 확인).
+
+**ME1c2b1.**
+- EditorTests `GraphVisualRegistry_PinKeyAndWireTypeColors`(GraphView): (종류, 열쇠) 색이 타입 색보다 앞섬, 다른 종류·열쇠는 타입 규칙, 미등록 도메인 NotFound, 빈 종류·열쇠 InvalidArgument, 다시 주면 바뀜, Fixed 연결선의 타입 색과 그 밖 고정 색, 같은 타입 두 번 InvalidArgument, OutputPin 방식은 타입 색 표를 보지 않음.
+- EditorTests `MaterialEditor_VisualsFollowUnrealRules`: 표의 UE 클래스가 모두 클래스 표에 있고 노드가 비지 않음. 대표 종류의 제목색(결과 노드 Result, Constant Float, ScalarParameter Float — Parameter보다 앞, Constant3Vector Vector, TextureSample Object, TextureSampleParameter2D Object, TextureCoordinate Event, MaterialFunctionCall FunctionCall, StaticBool Bool, StaticSwitchParameter Parameter, Add 기본). 핀 색(일반 입력 흰색, Constant3Vector 출력 R·G·B 마스크 색, TextureSample A 회색, ChannelMaskParameter R 흰색, Surface Substrate 색). 연결선(Float 출력 흰색, Surface 출력 Substrate 색), hover 0.4, 두 도메인.
+- 캡처 `MaterialWindow.ppm`: 결과 노드 제목 주황, 상수 노드 제목 초록·노랑, 핀·연결선 흰색(직접 확인).
+
+**ME1c2b2.**
+- MaterialSchema 시험: `CanPasteNode`가 결과 노드 Deny, 다른 노드 Allow.
+- EditorTests `MaterialEditor_ClipboardCopiesNodesButNotResult`: 노드 하나 Copy·Paste로 하나 늘고 undo 하나, 결과 노드를 함께 고른 Copy·Paste는 결과 노드 없이 붙음, release 뒤 클립보드 꺼짐.
+- Strata self-test(세부 9 self-check에 더함): 노드 하나 고르고 Ctrl+C·Ctrl+V → 노드 하나 늘고 Ctrl+Z 하나로 되돌아감(메모리 클립보드 대역 — OS 클립보드를 건드리지 않는다).
 
 **self-test 대상 옮김(ME1c).** ME1c 뒤에는 `M_DefaultSurface`를 열면 머티리얼 창이 열린다.
 - `CheckAssetWindows`(`AssetProperties.ppm`): 일반 창(기본 공장) 검사 대상을 `/Engine/Terrain/HoleLayer`(편집기 없는 형식)로 바꾼다. 그 형식에 편집기가 생기면 그 단계가 대상을 다시 고른다.
