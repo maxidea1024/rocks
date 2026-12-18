@@ -71,7 +71,8 @@ struct BudgetRunDesc {
     const graphics::DeviceInfo& device;
     VectorImageAtlas& icons;
     FontText& font;
-    // "Game"·"Editor"·"VirtualList"다.
+    // "Game"·"Editor"·"VirtualList"와 그 Widget 판
+    // "GameWidget"·"EditorWidget"·"VirtualListWidget"다 (Docs/Design/UiToolkit 51.10절 UG6c).
     StringView scene;
     uint32 frames = BudgetDefaultFrames;
     // --lane=inline이면 참이다(결과는 참고 — 판정하지 않는다).

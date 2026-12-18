@@ -42,6 +42,18 @@ public:
              "script library failed");
     }
 
+    // id를 해석할 때마다 first·second를 번갈아 돌려준다(첫 해석이 first). 모으기 번역과 마지막
+    // 번역이 다른 그래프를 받는 해석기 계약 위반 시험이다 — 번역마다 id를 한 번 해석하는 그래프를
+    // 한 번 컴파일할 때만 뜻이 있다(ScriptDoc::optimize를 끈다).
+    void AddAlternating(AssetId id, ScriptDoc& first, ScriptDoc& second) noexcept {
+        Add(id, first);
+        Need(static_cast<bool>(nodegraph::CanonicalizeGraphDocument(
+                 second.document, nullptr, second.env.names, second.env.allocator)),
+             "alternate document was not canonicalized");
+        alternateId_ = id;
+        alternate_ = &second.document;
+    }
+
     Result<PlumeResolvedScript> ResolveScript(AssetId script,
                                               Guid version) const noexcept override {
         (void)version;
@@ -51,6 +63,14 @@ public:
 
         if (nullDocument) {
             return Result<PlumeResolvedScript>::Success(PlumeResolvedScript{});
+        }
+
+        if (alternate_ != nullptr && script == alternateId_) {
+            ++alternateResolves_;
+            if (alternateResolves_ % 2 == 0) {
+                return Result<PlumeResolvedScript>::Success(
+                    PlumeResolvedScript{alternate_, Span<const PlumeCompileVariable>()});
+            }
         }
 
         for (usize index = 0; index < ids_.Size(); ++index) {
@@ -71,6 +91,10 @@ private:
     Array<AssetId> ids_;
     Array<const nodegraph::GraphDocument*> documents_;
     Array<Span<const PlumeCompileVariable>> variables_;
+    AssetId alternateId_;
+    const nodegraph::GraphDocument* alternate_ = nullptr;
+    // 번갈아 돌려주는 id의 해석 수다(해석은 const라 바뀌는 셈만 mutable).
+    mutable usize alternateResolves_ = 0;
 };
 
 // 호출 노드다(입력·출력 핀 목록은 대상 interface 사본).

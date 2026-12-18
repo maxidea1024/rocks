@@ -716,6 +716,7 @@ TEST(WorldIntegration_RenderSceneHeightFog) {
     CHECK(Near(added.fog.heightFalloff[0], 0.2 / HeightFogComponent::DensityArtistScale, 1.0e-9));
     CHECK(Near(added.fog.height[0], 0.0));
     CHECK(!added.fog.volumetricFog);
+    CHECK(added.fog.renderInMainPass && added.fog.visibleInRealTimeSkyCaptures);
     rig.connection->Commit(true);
     REQUIRE(rig.Frame(frame));
     CHECK(!frame.packets[0].changes.fogChanged);
@@ -746,6 +747,9 @@ TEST(WorldIntegration_RenderSceneHeightFog) {
         settings.volumetricFogDistance = 4000.0f;
         settings.volumetricFogNearFadeInDistance = 200.0f;
         settings.overrideLightColorsWithFogInscatteringColors = true;
+        // 주 pass·실시간 capture 표시(Renderer 44.5f절 VC6c1)다.
+        settings.renderInMainPass = false;
+        settings.visibleInRealTimeSkyCaptures = false;
         return value.SetSettings(settings).IsOk();
     }));
     REQUIRE(rig.Frame(frame));
@@ -764,6 +768,7 @@ TEST(WorldIntegration_RenderSceneHeightFog) {
     CHECK(Near(volumetric.volumetricFogStartDistance, 500.0));
     CHECK(Near(volumetric.volumetricFogNearFadeInDistanceInv, 1.0 / 200.0, 1.0e-6));
     CHECK(volumetric.overrideLightColorsWithFogInscatteringColors);
+    CHECK(!volumetric.renderInMainPass && !volumetric.visibleInRealTimeSkyCaptures);
     rig.connection->Commit(true);
 
     REQUIRE(rig.world->DestroyComponent(fog));

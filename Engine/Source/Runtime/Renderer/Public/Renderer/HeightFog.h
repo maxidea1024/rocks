@@ -23,6 +23,8 @@ namespace rocks::render {
 
 // 깊이가 원평면(하늘 — reversed-Z 0)인 픽셀의 안개 거리(cm)다(UE UE_OLD_WORLD_MAX — 28.2절).
 inline constexpr double HeightFogSkyDistance = 2097152.0;
+// 상수 fogDistances.w의 주 pass 숨김 값이다(44.5f절 VC6c1 — 0이면 그린다).
+inline constexpr float HeightFogHiddenInView = 1.0f;
 // 관측 높이를 층 높이 위로 이만큼까지만 둔다(UE MaxObserverHeightDifference 65536 — 정밀도 보호).
 inline constexpr double HeightFogMaxObserverHeightDifference = 65536.0;
 // 원점 접기 지수의 범위다(UE IEEE float 지수 −126+1 .. 127−1).
@@ -82,9 +84,22 @@ ROCKS_RENDERER_API HeightFogConstants ComputeHeightFogConstants(
     const RenderHeightFogDesc& fog, double cameraZ, const RenderLightDesc* sun,
     const HeightFogAtmosphereInputs& atmosphere) noexcept;
 
+// view가 안개를 그리는가다(44.5f절 VC6c1 — UE IsExponentialFogRenderedInMain ∨
+// RenderingReflectionCaptureMask): 주 pass에 그리거나 반사 capture view(sky light capture face
+// 포함)다.
+ROCKS_RENDERER_API bool HeightFogRenderedInView(const RenderHeightFogDesc& fog,
+                                                bool reflectionCapture) noexcept;
+
+// view 안개 상수에 주 pass 숨김 표지(fogDistances.w)를 넣는다. 숨김이면 셰이더·EvaluateHeightFog의
+// 해석 안개와 셰이더 볼륨 안개 조회가 (0, 1)이다.
+ROCKS_RENDERER_API void ApplyHeightFogVisibility(HeightFogConstants& constants,
+                                                 const RenderHeightFogDesc& fog,
+                                                 bool reflectionCapture) noexcept;
+
 // 카메라 → 수신점 벡터(cm, world 축 — translated 위치와 같다)의 안개를 평가한다. 상수는
 // ComputeHeightFogConstants 결과다(카메라 Z는 상수 fogDistances.z). distantSkyLight는 먼 하늘빛
-// LUT 값(ComputeSkyDistantLight — 대기가 없으면 0)이다.
+// LUT 값(ComputeSkyDistantLight — 대기가 없으면 0)이다. 상수의 주 pass 숨김 표지가 켜졌으면 (0,
+// 1)이다.
 ROCKS_RENDERER_API HeightFogSample EvaluateHeightFog(const HeightFogConstants& constants,
                                                      const Vec3d& cameraToReceiver,
                                                      const Vec3d& distantSkyLight) noexcept;

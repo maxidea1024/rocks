@@ -3,6 +3,7 @@
 #include "BudgetScene.h"
 
 #include <Core/Containers/Array.h>
+#include <Core/Math/Vector2.h>
 
 namespace rocks::ui {
 
@@ -24,6 +25,28 @@ inline constexpr double GameBudgetLaneUiTarget = 1.0;
 inline constexpr double GameBudgetGpuTarget = 0.75;
 // 초당 모델 갱신 수다(엔진 구현 계획 21.5절).
 inline constexpr uint64 GameBudgetUpdatesPerSecond = 100;
+inline constexpr uint32 GameBudgetCellCount = GameBudgetColumns * GameBudgetRows;
+// 아이콘 크기(논리 화소)와 아이콘이다(UiDemo가 등록한 엔진 UI 이미지).
+inline constexpr Vec2 GameBudgetIconSize{16, 16};
+inline constexpr StringView GameBudgetIconPath = "Common/Image";
+// 진행률은 갱신 번호를 이 수로 나눈 나머지 비율이다(0–100%).
+inline constexpr uint64 GameBudgetProgressSteps = 101;
+inline constexpr float GameBudgetPercent = 100.0f;
+
+// 프레임 frame이 끝날 때까지의 누적 모델 갱신 수다(초당 100, 60 Hz — 나머지는 다음 프레임으로
+// 간다). Element 판과 Widget 판이 같은 순서로 칸을 바꾼다(51.10절 UG6c 3항).
+constexpr uint64 GameBudgetUpdatesThrough(uint64 frame) noexcept {
+    return (frame + 1) * GameBudgetUpdatesPerSecond / BudgetFramesPerSecond;
+}
+
+// 갱신 update의 칸 번호와 진행률(0–1)이다.
+constexpr uint32 GameBudgetCellOf(uint64 update) noexcept {
+    return static_cast<uint32>(update % GameBudgetCellCount);
+}
+
+constexpr float GameBudgetProgressOf(uint64 update) noexcept {
+    return static_cast<float>(update % GameBudgetProgressSteps) / GameBudgetPercent;
+}
 
 // Game 장면이다(Docs/Design/UiToolkit 50.2절 — 21.5절 고정 장면). UniformGrid 10 × 10 칸마다
 // 이름·값 TextLabel, ProgressBar, 아이콘 Image를 담은 아이콘 단추 Button(칸 왼쪽, 제 크기)을 두어

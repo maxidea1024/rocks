@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 44. 볼륨 구름 설계(2026-12-16, 개정 414·VC1 세부 415·416·기록 417·VC2 세부 418·리뷰 반영 419·VC6 나눔·VC6a·b 세부 437·리뷰 반영 438·UE 요소 빼지 않음 439·VC6b 추적 안 LFV는 CS(VC8)로 443·VC6b 구현·시험 run 444·VC6c 세부 446·VC6b 리뷰 반영 447)
+## 44. 볼륨 구름 설계(2026-12-16, 개정 414·VC1 세부 415·416·기록 417·VC2 세부 418·리뷰 반영 419·VC6 나눔·VC6a·b 세부 437·리뷰 반영 438·UE 요소 빼지 않음 439·VC6b 추적 안 LFV는 CS(VC8)로 443·VC6b 구현·시험 run 444·VC6c 세부 446·VC6b 리뷰 반영 447·VC6c1 구현 449)
 
 UE 볼륨 구름(UVolumetricCloudComponent·VolumetricCloudRendering)을 들인다. 40.2절이 "구름(VC)은 설계 장을 따로 둔다"고 정했고, 머티리얼 볼륨 domain(VF5 — 40.5i절)과 `VolumetricAdvancedOutput` 노드가 이미 있어 선행이 갖춰졌다. 이 장은 범위·결정·단계를 정한다. 단계마다 세부(식·시험)는 구현 전에 덧붙인다(40장과 같다).
 
@@ -356,6 +356,7 @@ VC4를 둘로 나눈다. **VC4a**는 그림자 맵을 만든다(데이터·CVar�
   - Fog 상수 표지: `HeightFogConstants`에 표지 칸(주 pass에 그림 — 남는 칸이 없으면 float4 하나)을 둔다. 셰이더의 view 안개 조회(해석 안개 `EvaluateHeightFogExcluding`을 부르는 view 경로 — 안개 pass·반투명·구름 추적·구름 합성)와 볼륨 안개 조회(`CombineVolumetricFog`)는 표지가 꺼졌고 view가 반사 capture가 아니면(`reflectionCaptureParameters.x` 0) (0, 0, 0, 1)이다(UE와 같다 — 안개 pass는 그대로 돌고 결과가 없다). 지역 안개 볼륨은 이 표지를 보지 않는다(UE와 같다). sky light capture CS(실시간 capture 경로)의 안개는 이 표지를 보지 않고 `visibleInRealTimeSkyCaptures`가 끔이면 안개 없음이다(UE :135 — `skyLight_.fog`).
   - CPU 참조: `HeightFogRenderedInView(desc, reflectionCapture)`(표지 판정)를 두고 안개 CPU 참조를 쓰는 시험이 그 판정을 거친다.
   - 시험: 단위 — 상수 표지, 읽기 옮김, 판정. 장면 F 안개 run(형식 넷): `renderInMainPass` 끔이면 주 view 장면 색이 안개 없는 run과 byte 같다(안개 pass·반투명 둘 다 — 지역 안개 볼륨이 없는 장면). capture view 쪽은 VC6c2 장면 CL capture run이 본다.
+  - 구현 기록(개정 449 — 448은 물리 CX8b2): 숨김 표지는 Fog 상수 `fogDistances.w`(1 숨김 — 남던 칸)이고 Renderer가 view 안개 상수에 `ApplyHeightFogVisibility(상수, 안개, reflectionCapture)`로 넣는다(capture CS 상수는 늘 0). 셰이더는 `EvaluateHeightFogExcluding`의 반환과 `CombineVolumetricFog`(UE처럼 받은 안개까지 버리고 (0, 1) — 반환 하나로 고쳐 씀)가 보고, CPU `EvaluateHeightFog`도 (0, 1)이다. 실시간 capture는 `skyLight_.fog`가 `visibleInRealTimeSkyCaptures`를 본다. 장면 시험은 장면 F 대신 장면 LF에 run 둘을 더했다: height fog 숨김·볼륨 안개(주입 끔) 숨김 — 둘 다 상수 표지가 켜지고 두 경로 장면 색이 기본 run(지역 안개 볼륨만)과 byte 같다(주입 끔이라 볼륨이 해석 경로에 그대로 남는다). 첫 시험에서 두 run 모두 지역 안개 볼륨이 사라졌다: fog pass가 주입 여부와 상관없이 LFV를 볼륨 안개 결합 전에 얹어, 숨김 `CombineVolumetricFog`가 그것까지 버렸다. UE는 주입이 꺼져 있으면 LFV를 독립 pass로 맨 위에 그린다. 그래서 fog pass 합성 순서를 UE대로 고쳤다(40.5e절 개정 449 — 주입 끔이면 볼륨 안개·광선 축 가림 뒤 맨 위, 장면 LF (10)의 CPU 참조도 같은 순서).
 - **VC6c2 capture view 구름.**
   - 조건: 반사 capture face view(`reflectionCapture` — 비실시간 sky light capture face view도 참)는 장면 구름 present·설정 켬·조명 view·머티리얼 있음이면 구름을 그린다. 구름 `renderInMainPass`는 보지 않는다(UE :2905 — capture view는 그 검사를 건너뛴다). MSAA·직교 view 제외는 주 view와 같다(VC6e·VC6g).
   - 배치(`VolumetricCloudDirectTargetOf` — VRT 없음): 추적 크기 = view 크기, 추적 픽셀 → 장면 픽셀 배율 1·치우침 0.5, 깊이는 장면 깊이 버퍼를 같은 좌표로(배율 1·오프셋 0 — 1/2 깊이를 만들지 않는다), jitter 끔(첫 표본 0.5 × step), 재구성·history·늦은 안개 없음(안개·공중 원근은 추적 안 — `ApplyVolumetricCloudFog`의 늦게 = 거짓).

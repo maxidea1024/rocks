@@ -1,5 +1,6 @@
 ## 10. 개정 이력
 
+- 개정 171(2026-12-18): 3.17.1절 AU3b 결과 — Sparks 세션의 ScriptRuntime EI5f(`ScriptAudio`, 4d1662c00)로 끝남, `StartLoop` null 원인 범위와 `Ignored` 핸들(빈 handle) 정정, `LoopHandle.Pause`는 재생별 일시정지 뒤.
 - 개정 170(2026-12-14): 3.35.8절 `AudioComponent::autoDestroy`(UE `bAutoDestroy` — 재생 끝 콜백으로 파괴)와 `AudioWorldSubsystem::SpawnSoundAttached`(UE `UGameplayStatics::SpawnSoundAttached`), 3.35.4절 콜백 문장. AI 런타임 AI4c2(BT PlaySound)가 쓴다.
 - 개정 169(2026-12-09): 3.57.47절 f10f 리뷰 반영 — 07장 WaveTable 블록 값 노드 행에 Bank Evaluate 캐시 결함 둘(bank 바뀜·음수 Index)·Input NaN, sampler 행에 끝 판정이 출력을 지우지 않는 결함. 초과 계수 시험은 entry 0.25·0.75로 floor 값을 가르고 재생당 경고 한 번을 로그 sink로 센다.
 - 개정 168(2026-12-09): 3.57.47절 f10f 엔진 통합 — 엔진 시험 `AudioGraphWaveTableEngineTests`(스냅숏 Player·Get + Oscillator, ReplaceGraph bank·칸 수 다른 교체, graphWaveTableUnblended), 노드 대응표 WaveTable 행 완료, 07장 WaveTable 행 일곱. AU10f10(WaveTable) 끝.
