@@ -62,6 +62,8 @@
 | 59 | 2026-12-18 | PU4f2d1b 시험 빈틈 보강(24.45절 끝 테이블): T1–T8·T11–T14 시험 15개(`PlumeScriptEntryOrderTests`·`PlumeScriptEntryFilterTests`), 도움 함수 `PlumeScriptEntryTestEnv.h`, `ScriptLibrary::AddAlternating`. 제품 결함 없음 |
 | 60 | 2026-12-18 | PU4f2d3 구현(24.47절): Initialize Particle 1.0 원본·패키지(UE 그래프 노드 그대로, 포트 호출 둘), `dataPort` 맵 읽기 `UnsupportedFeature`, 생성 단계 입자 속성의 Binding·연결 Custom 값을 쓴 속성으로(시험이 찾은 틈 — 합성 layout에서 빠짐), 컴파일러 버전 11, golden 시험 열여덟, 엔진 원본 호출 노드 97 |
 | 61 | 2026-12-18 | PU4f2d3 구현 리뷰 반영(24.47절): UV 뒤집기 UE `If` 노드를 `Plume.If`로(다시 가져옴), 묶음 static → `Randomness Mode` 간선 단언, 인스턴스 이름 음성 단언, 연결 Custom 합성 시험, PUO18(보간 생성 판정), PUO15 덧붙임, 노드 수 설명 정정 |
+| 62 | 2026-12-18 | PU4f2e·PU4f2f Shape Location 설계(6.12.18절): 단계를 함수 아홉과 모듈 전체로 다시 나눔(PUD109), 함수 아홉의 입력·식·작성 꼴 확인 항목·시험, PU4f2f 예고(Lathe Profile은 PU8 전 막음). 고친 문서의 용어를 바꿈(표→테이블, 표지→마커, 원천→소스) |
+| 63 | 2026-12-18 | PU4f2e 설계 리뷰 반영(24.48절): RandomPointInBox 겉면 vec4 성분(x = 판 고르기, yzw = 판 안 점), 부피 Normal·Tangent 성질, 같은 이름 Input 노드 차례(노드 배열 첫 노드 — Seed 7), PU4f2f 앞 결정 둘, 작성 꼴 항목·시험 빈틈 |
 | 28 | 2026-12-16 | PU4f1b 2차 반영 재리뷰(24.30절 셋째 테이블): 의존 설명 키의 이름 조각에서 `\`·`#`·`]` 이스케이프(이름 `A#2`와 둘째 `A`가 같은 키), 확정 실패 주석을 스펙 표기에 맞춤, 닿지 않는 오류 길 두 곳은 주입 시험 없음으로 적음(6.12.13·6.12.14절) |
 | 27 | 2026-12-16 | PU4f1b 리뷰 반영 리뷰(24.30절 둘째 테이블): binding은 생성의 첫 읽기 기본값·외부 상수로만 풂(UE `UniqueVarToChunk`), 근원 기본값 속성은 Binding 모드처럼 핀을 보지 않음, 순회 깊이 한도 대신 노드 수 초과는 `GraphCycle`, 확정 실패는 새 버전을 지우고 남는 상태를 적음, 의존 이름 겹침·빈 이름 허용(`#n` 키), 역할 칸은 이름만 |
 
@@ -114,3 +116,4 @@
 - [24.45 PU4f2d1b 구현](24-Revisions/24.45-Pu4f2d1bImplementation.ko.md)
 - [24.46 PU4f2d2 구현](24-Revisions/24.46-Pu4f2d2Implementation.ko.md)
 - [24.47 PU4f2d3 구현](24-Revisions/24.47-Pu4f2d3Implementation.ko.md)
+- [24.48 PU4f2e·PU4f2f 설계 리뷰](24-Revisions/24.48-Pu4f2eDesignReview.ko.md)
