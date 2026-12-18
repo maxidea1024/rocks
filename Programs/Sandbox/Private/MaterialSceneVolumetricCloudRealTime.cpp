@@ -7,10 +7,11 @@
 #include <stdio.h>
 #include <string.h>
 
-// 장면 CL 실시간 capture 대기(Docs/Design/Renderer 44.5f절 VC6d2) 대조다. 실시간 sky light capture의
-// 구름 face는 capture 위치 360 방식 AP 볼륨(위도·경도 셀)을 방향으로 읽는다. 렌더러가 시험 readback으로
-// export한 360 볼륨을 CPU 360 볼륨과 견주고, export face(수평 +X)의 구름 추적 텍셀에서 AP 몫을 공중
-// 원근 끔 run의 (L, T)·앞 깊이로 예측한다(장면 CL 공중 원근 대조와 같은 식 — 표본만 360 방식).
+// 장면 CL 실시간 capture 대기·불투명 그림자(Docs/Design/Renderer 44.5f절 VC6d2·VC6d3) 대조다. 실시간
+// sky light capture의 구름 face는 capture 위치 360 방식 AP 볼륨(위도·경도 셀)을 방향으로 읽는다.
+// 렌더러가 시험 readback으로 export한 360 볼륨을 CPU 360 볼륨과 견주고, export face(수평 +X)의 구름
+// 추적 텍셀에서 AP 몫을 공중 원근 끔 run의 (L, T)·앞 깊이로 예측한다(장면 CL 공중 원근 대조와 같은
+// 식 — 표본만 360 방식). 불투명 그림자 run은 capture cube 위 face를 켬·끔으로 견준다.
 namespace sandbox {
 
 namespace {
@@ -35,6 +36,12 @@ constexpr double RealTimeApEffectRatio = 0.05;
 constexpr rocks::uint32 RealTimeApMinimumCompared = 40;
 constexpr double RealTimeApKmToCm = 100000.0;
 constexpr double RealTimeApNearDeviceDepth = 1.0;
+// 불투명 그림자 대조(VC6d3): 그림자로 본 텍셀의 어두워진 비율, 그 최소 수, 켬이 끔보다 밝아도 되는
+// 허용(half 반올림 — 상대·절대)이다.
+constexpr double RealTimeOpaqueDarkening = 0.05;
+constexpr rocks::uint32 RealTimeOpaqueMinShadowed = 20;
+constexpr double RealTimeOpaqueBrighterRelative = 2.0e-3;
+constexpr double RealTimeOpaqueBrighterAbsolute = 1.0e-6;
 
 double RealTimeApHalf(const rocks::Array<rocks::uint8>& bytes, rocks::usize index) noexcept {
     rocks::uint16 half = 0;
@@ -118,7 +125,56 @@ bool RealTimeApVolumeOff(const VolumetricCloudSceneReadback& run, const rocks::A
     return true;
 }
 
+// capture cube(RGBA16Float, face 우선 여섯 면)의 face 텍셀 휘도 합(rgb)이다.
+double RealTimeCubeLuminance(const VolumetricCloudSceneReadback& run, rocks::uint32 face,
+                             rocks::usize x, rocks::usize y) noexcept {
+    const rocks::usize size = run.captureSize;
+    const rocks::usize texel = (face * size + y) * size + x;
+    return RealTimeApHalf(run.captureFaces, texel * 4) +
+           RealTimeApHalf(run.captureFaces, texel * 4 + 1) +
+           RealTimeApHalf(run.captureFaces, texel * 4 + 2);
+}
+
 } // namespace
+
+void CheckVolumetricCloudRealTimeOpaqueScene(const VolumetricCloudSceneReadback& on,
+                                             const VolumetricCloudSceneReadback& off,
+                                             VolumetricCloudSceneCheck check) noexcept {
+    const rocks::usize size = on.captureSize;
+    const bool read = on.present && off.present && size != 0 && off.captureSize == size &&
+                      on.captureFaces.Size() == VolumetricCloudCaptureFaceCount * size * size * 8 &&
+                      off.captureFaces.Size() == on.captureFaces.Size();
+    check(read, "scene CS real-time capture opaque shadow runs read back their capture cubes");
+    if (!read) {
+        return;
+    }
+
+    rocks::uint32 shadowed = 0;
+    rocks::uint32 brighter = 0;
+    double darkest = 1.0;
+    for (rocks::usize y = 0; y < size; ++y) {
+        for (rocks::usize x = 0; x < size; ++x) {
+            const double lit = RealTimeCubeLuminance(off, VolumetricCloudCaptureUpFace, x, y);
+            const double value = RealTimeCubeLuminance(on, VolumetricCloudCaptureUpFace, x, y);
+            if (value > lit * (1.0 + RealTimeOpaqueBrighterRelative) +
+                            RealTimeOpaqueBrighterAbsolute) {
+                ++brighter;
+            }
+
+            if (lit > 0.0 && value < lit * (1.0 - RealTimeOpaqueDarkening)) {
+                ++shadowed;
+                darkest = rocks::math::Min(darkest, value / lit);
+            }
+        }
+    }
+
+    printf("    scene CS real-time capture opaque shadow: up face %u texels shadowed (darkest "
+           "ratio %.4f), %u brighter than without the shadow\n",
+           shadowed, darkest, brighter);
+    check(shadowed >= RealTimeOpaqueMinShadowed && brighter == 0,
+          "scene CS real-time capture clouds read the main view opaque shadow when "
+          "render.sky_light.real_time_capture.shadow_from_opaque is 1");
+}
 
 void CheckVolumetricCloudRealTimeAerialScene(const VolumetricCloudSceneReadback& on,
                                              const VolumetricCloudSceneReadback& off,

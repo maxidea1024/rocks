@@ -108,6 +108,11 @@ struct SkyLightFrame {
     VolumetricCloudSettings cloudSettings{};
     HeightFogConstants cloudFogConstants = NoHeightFogConstants();
     SkyCloudCaptureFace cloudFaces[ReflectionCaptureFaceCount];
+    // capture 구름의 불투명 그림자(44.5f절 VC6d3 — UE ShadowFromOpaque)다: 읽는가와 주 view(capture가
+    // 아닌 첫 view)의 대기 광원 0 cascade(구름 불투명 그림자와 같은 단)를 capture 위치 기준으로 묶은
+    // 그림자 view 데이터다(face 구름 상수 cloudOpaqueShadow.x = 0이 이 데이터를 가리킨다).
+    bool cloudOpaqueShadow = false;
+    shader::ShaderFloat4 cloudOpaqueShadowData[ShadowViewFloat4Count] = {};
 };
 
 // 두 sky light 값이 같은 capture를 내는가다(30.2절 — 실시간이 아닌 sky는 desc가 바뀔 때만 다시

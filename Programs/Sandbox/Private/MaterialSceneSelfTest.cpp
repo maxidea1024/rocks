@@ -6516,6 +6516,10 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     // 않아 CPU 층 참조·프레임 사이 대조가 그대로 맞는다).
     const bool realTimeCapture = VolumetricCloudSceneRealTimeCapture(mode);
     desc.volumetricCloud.distantSkyLightSampling = !realTimeCapture;
+    // 실시간 capture 불투명 그림자 run(44.5f절 VC6d3)은 CVar
+    // render.sky_light.real_time_capture.shadow_from_opaque를 켠다.
+    desc.volumetricCloud.skyCaptureShadowFromOpaque =
+        mode == VolumetricCloudSceneMode::CloudOpaqueShadowRealTime;
     // 볼륨 안개는 CPU 열 참조가 그대로 맞게 jitter·history·장면 깊이 컬링 없이 그린다.
     desc.volumetricFog.temporalReprojection = false;
     desc.volumetricFog.conservativeDepth = false;
@@ -16300,8 +16304,8 @@ ROCKS_NOINLINE void RunVolumetricCloudCaptureScenes(
     CheckVolumetricCloudCaptureScene(captureRuns, cloudRuns[1], cloudRuns[0], &Check);
 }
 
-// 장면 CL 실시간 capture 대기(44.5f절 VC6d2): 공중 원근 켬·끔이다(readback 배열은 이 함수 frame에만
-// 있다).
+// 장면 CL 실시간 capture 대기(44.5f절 VC6d2 — 공중 원근 켬·끔)와 장면 CS 실시간 capture 불투명
+// 그림자(VC6d3 — CVar 켬·끔)다(readback 배열은 이 함수 frame에만 있다).
 ROCKS_NOINLINE void
 RunVolumetricCloudRealTimeAerialScenes(const VolumetricCloudSceneTarget& target) noexcept {
     Allocator& allocator = target.allocator;
@@ -16313,6 +16317,16 @@ RunVolumetricCloudRealTimeAerialScenes(const VolumetricCloudSceneTarget& target)
     RunVolumetricCloudSceneModes(target, aerialModes, aerialRuns);
 
     CheckVolumetricCloudRealTimeAerialScene(aerialRuns[0], aerialRuns[1], allocator, &Check);
+
+    // 장면 CS 실시간 capture 불투명 그림자(44.5f절 VC6d3): CVar 켬·끔이다.
+    VolumetricCloudSceneReadback opaqueRuns[] = {VolumetricCloudSceneReadback(allocator),
+                                                 VolumetricCloudSceneReadback(allocator)};
+    const VolumetricCloudSceneMode opaqueModes[] = {
+        VolumetricCloudSceneMode::CloudOpaqueShadowRealTime,
+        VolumetricCloudSceneMode::CloudOpaqueShadowRealTimeOff};
+    RunVolumetricCloudSceneModes(target, opaqueModes, opaqueRuns);
+
+    CheckVolumetricCloudRealTimeOpaqueScene(opaqueRuns[0], opaqueRuns[1], &Check);
 }
 
 ROCKS_NOINLINE void

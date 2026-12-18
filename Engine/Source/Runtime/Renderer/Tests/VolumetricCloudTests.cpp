@@ -354,6 +354,8 @@ TEST(Renderer_VolumetricCloudSettingsFromCVars) {
         // 실시간 sky light capture 구름 해상도 나눔(44.5f절 VC6d1 — UE 기본 2)이다.
         CHECK(cloud.skyCaptureResolutionDivider ==
               render::VolumetricCloudSkyCaptureDefaultResolutionDivider);
+        // 실시간 sky light capture 불투명 그림자(44.5f절 VC6d3 — UE 기본 0)다.
+        CHECK(!cloud.skyCaptureShadowFromOpaque);
     }
 
     test::config::ConfigFixture settings(test::config::DevelopmentRules());
@@ -411,12 +413,16 @@ TEST(Renderer_VolumetricCloudSettingsFromCVars) {
     REQUIRE(noAerialContext.AddAssignment(
         config::ConfigLayer::Session, "test",
         "render.sky_light.real_time_capture.volumetric_cloud_resolution_divider", "4"));
+    REQUIRE(noAerialContext.AddAssignment(
+        config::ConfigLayer::Session, "test",
+        "render.sky_light.real_time_capture.shadow_from_opaque", "1"));
     REQUIRE(noAerialContext.Sync());
     REQUIRE(noAerialContext.CompleteStartup());
     const render::VolumetricCloudSettings overridden = render::VolumetricCloudSettingsFromCVars();
     CHECK(!overridden.aerialPerspectiveSampling && !overridden.applyFogLate &&
           overridden.applyFogOnAllPixel);
     CHECK(overridden.skyCaptureResolutionDivider == 4);
+    CHECK(overridden.skyCaptureShadowFromOpaque);
 }
 
 // 반투명·물 정점 구름 그림자 CVar(44.5d절 VC4b3b)는 부팅 변수다: 시작 전 값을 읽고, 시작 뒤 콘솔

@@ -705,7 +705,9 @@ rocks::uint32 VolumetricCloudSceneSunIndex(VolumetricCloudSceneMode mode) noexce
 
 bool VolumetricCloudSceneOpaqueCaster(VolumetricCloudSceneMode mode) noexcept {
     return mode == VolumetricCloudSceneMode::CloudOpaqueShadow ||
-           mode == VolumetricCloudSceneMode::CloudOpaqueShadowDisabled;
+           mode == VolumetricCloudSceneMode::CloudOpaqueShadowDisabled ||
+           mode == VolumetricCloudSceneMode::CloudOpaqueShadowRealTime ||
+           mode == VolumetricCloudSceneMode::CloudOpaqueShadowRealTimeOff;
 }
 
 rocks::Rotator<double> VolumetricCloudSceneRotation(VolumetricCloudSceneMode mode) noexcept {
@@ -859,7 +861,9 @@ bool VolumetricCloudSceneRealTimeCapture(VolumetricCloudSceneMode mode) noexcept
            mode == VolumetricCloudSceneMode::NoCloudSkyRealTime ||
            mode == VolumetricCloudSceneMode::CloudSkyRealTimeLowerHemisphere ||
            mode == VolumetricCloudSceneMode::CloudSkyRealTimeSliced ||
-           VolumetricCloudSceneRealTimeAtmosphere(mode);
+           VolumetricCloudSceneRealTimeAtmosphere(mode) ||
+           mode == VolumetricCloudSceneMode::CloudOpaqueShadowRealTime ||
+           mode == VolumetricCloudSceneMode::CloudOpaqueShadowRealTimeOff;
 }
 
 bool VolumetricCloudSceneRealTimeAtmosphere(VolumetricCloudSceneMode mode) noexcept {

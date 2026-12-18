@@ -666,6 +666,16 @@ constinit CVar<int32> SkyLightCloudResolutionDividerVar =
               "clouds at (UE r.SkyLight.RealTimeReflectionCapture.VolumetricCloudResolutionDivider).")
         .Range(1, static_cast<int32>(VolumetricCloudSkyCaptureMaxResolutionDivider));
 
+// 실시간 sky light capture 불투명 그림자(Renderer 44.5f절 VC6d3 — UE
+// r.SkyLight.RealTimeReflectionCapture.ShadowFromOpaque 기본 0,
+// ReflectionEnvironmentRealTimeCapture.cpp:50–53)다.
+constinit CVar<int32> SkyLightShadowFromOpaqueVar =
+    cvar::Var("render.sky_light.real_time_capture.shadow_from_opaque", 0)
+        .Help("Let volumetric clouds in the real-time sky light capture read the opaque shadow of "
+              "the first atmospheric light from the main view (UE "
+              "r.SkyLight.RealTimeReflectionCapture.ShadowFromOpaque).")
+        .Range(0, 1);
+
 constinit CVar<int32> SkyLightTimeSliceFacesVar =
     cvar::Var("render.sky_light.real_time_capture.faces_per_frame",
               static_cast<int32>(SkyLightTimeSliceDefaultFacesPerFrame))
@@ -1015,6 +1025,7 @@ VolumetricCloudSettings VolumetricCloudSettingsFromCVars() noexcept {
     settings.skyAoFiltering = VolumetricCloudSkyAoFilteringVar.Get() != 0;
     settings.skyCaptureResolutionDivider =
         static_cast<uint32>(SkyLightCloudResolutionDividerVar.Get());
+    settings.skyCaptureShadowFromOpaque = SkyLightShadowFromOpaqueVar.Get() != 0;
     return settings;
 }
 

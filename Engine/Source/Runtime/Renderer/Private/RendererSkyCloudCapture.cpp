@@ -197,8 +197,8 @@ Result<void> RendererGpu::AddSkyCloudCapturePasses(graphics::Device& device,
 
         // face들이 함께 읽는 자원이다: 먼 깊이, 먼 하늘빛 LUT(대기가 없으면 검정), 직전 sky 조도(없으면
         // 0), 파란 잡음, AP 볼륨(대기가 있으면 capture 위치 360 방식 — 44.5f절 VC6d2, 없으면 빈 볼륨),
-        // 빈 분리 AP·볼륨 안개 볼륨(capture는 읽지 않는다 — 44장 VC6d 세부), 불투명 그림자 자리(광원
-        // 데이터 한 행 — 구름 상수가 끄면 읽지 않는다).
+        // 빈 분리 AP·볼륨 안개 볼륨(capture는 읽지 않는다 — 44장 VC6d 세부), 불투명 그림자 광원
+        // 데이터(VC6d3 — 끄면 읽지 않는 빈 한 행)다.
         auto farDepth = CreateSkyCloudFarDepth(graph, size);
         if (!farDepth) {
             return Result<void>::Failure(farDepth.Error());
@@ -271,9 +271,13 @@ Result<void> RendererGpu::AddSkyCloudCapturePasses(graphics::Device& device,
             }
         }
 
+        // 불투명 그림자(44.5f절 VC6d3)를 읽으면 capture 위치 기준 cascade 데이터, 아니면 빈 한 행이다.
         const shader::ShaderFloat4 noLightData[1] = {};
-        auto lightData = UploadFloat4Buffer(graph, Span<const shader::ShaderFloat4>(noLightData),
-                                            "SkyCloudCaptureLightData");
+        const Span<const shader::ShaderFloat4> lightRows =
+            frame.cloudOpaqueShadow
+                ? Span<const shader::ShaderFloat4>(frame.cloudOpaqueShadowData)
+                : Span<const shader::ShaderFloat4>(noLightData);
+        auto lightData = UploadFloat4Buffer(graph, lightRows, "SkyCloudCaptureLightData");
         if (!lightData) {
             return Result<void>::Failure(lightData.Error());
         }

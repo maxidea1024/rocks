@@ -164,6 +164,11 @@ enum class VolumetricCloudSceneMode : rocks::uint8 {
     // render.volumetric_cloud.enable_aerial_perspective_sampling)이다.
     CloudSkyRealTimeAtmosphere,
     CloudSkyRealTimeAtmosphereAerialOff,
+    // 장면 CS 실시간 capture 불투명 그림자(44.5f절 VC6d3): 불투명 그림자 run(CloudOpaqueShadow — 기운
+    // 해의 CSM, 층 위 그림자 상자)에 원점 실시간 capture sky light를 둔다. CVar
+    // render.sky_light.real_time_capture.shadow_from_opaque 켬과 끔이다.
+    CloudOpaqueShadowRealTime,
+    CloudOpaqueShadowRealTimeOff,
     // 장면 CS 반투명 안개(44.5f절 VC6c1 리뷰 반영 — 개정 451): 정점 반투명 run(CloudTranslucent)에
     // 장면 CL height fog를 둔 run과 그 안개의 renderInMainPass를 끈 run이다. 숨김 run은 안개 없는
     // run과 byte 같다(반투명 forward 안개 적분을 건너뛴다).
@@ -619,6 +624,13 @@ bool VolumetricCloudSceneRealTimeAtmosphere(VolumetricCloudSceneMode mode) noexc
 // 값, 구름 그림자 없는 해)과 맞는다(지평선 아래 voxel 경계 몇 texel 제외), (2) export face 구름
 // 추적 텍셀의 켬 값이 끔 run의 (L, T)와 앞 깊이 tAP에서 readback 360 볼륨을 방향으로 표본한 AP로
 // 예측한 값(AP.rgb × 노출 × (1 − T) + AP.a × L)과 맞고, 먼 텍셀에서 AP가 휘도를 분명히 바꾼다.
+// 장면 CS 실시간 capture 불투명 그림자 run 둘(CVar 켬 on·끔 off — 44.5f절 VC6d3)을 대조한다:
+// capture cube 위 face에서 켬 run이 끔 run보다 분명히 어두운 텍셀(그림자 상자 그림자)이 있고 밝은
+// 텍셀은 없다(불투명 그림자는 광원 0 산란만 줄인다).
+void CheckVolumetricCloudRealTimeOpaqueScene(const VolumetricCloudSceneReadback& on,
+                                             const VolumetricCloudSceneReadback& off,
+                                             VolumetricCloudSceneCheck check) noexcept;
+
 void CheckVolumetricCloudRealTimeAerialScene(const VolumetricCloudSceneReadback& on,
                                              const VolumetricCloudSceneReadback& off,
                                              rocks::Allocator& allocator,

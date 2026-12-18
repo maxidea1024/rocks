@@ -362,11 +362,20 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
                                    volumetricCloud_.sampleAtmosphericLightShadowmap &&
                                    cloudLight != nullptr && cloudLight == &lights.Desc(chosen) &&
                                    cloudLight->castShadowsOnClouds;
+    // 실시간 sky light capture 구름의 불투명 그림자(44.5f절 VC6d3 — UE :494–545): CVar를 켜면
+    // 주 view(capture가 아닌 첫 view)의 대기 광원 0 whole-scene 그림자(위 구름 불투명 그림자와 같은
+    // 단)를 읽는다. UE는 이때 광원의 castShadowsOnClouds·sample_atmospheric_light_shadowmap을 보지
+    // 않는다(CloudRC.bSkipAtmosphericLightShadowmap = !ShadowFromOpaque).
+    const bool captureOpaqueShadow =
+        hasDirectional && skyLight_.cloud && volumetricCloud_.skyCaptureShadowFromOpaque &&
+        cloudLight != nullptr && cloudLight == &lights.Desc(chosen);
+    const ShadowViewSetup* captureShadowSetup = nullptr;
     for (usize viewIndex = 0; viewIndex < viewCount_; ++viewIndex) {
         RenderViewResult& result = views_[viewIndex];
         ViewLightGrid& grid = result.lightGrid;
         bool cloudShadowFound = false;
         usize cloudShadowAt = 0;
+        const ShadowViewSetup* captureFound = nullptr;
         const auto fill = [&](usize slot, uint32 row) noexcept -> Result<void> {
             const RenderLightDesc& desc = lights.Desc(row);
             const usize base = grid.forwardLightData.Size();
@@ -390,6 +399,7 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
                     count = 0;
                     ++overLimit;
                     cloudShadowFound = cloudShadowFound && row != chosen;
+                    captureFound = row == chosen ? nullptr : captureFound;
                     break;
                 }
 
@@ -409,6 +419,11 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
                     setup.placed) {
                     cloudShadowFound = true;
                     cloudShadowAt = at;
+                }
+
+                if (captureOpaqueShadow && row == chosen &&
+                    setup.kind == ShadowViewKind::Cascade && setup.placed) {
+                    captureFound = &setup;
                 }
 
                 ++count;
@@ -433,6 +448,11 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
             }
         }
 
+        if (captureShadowSetup == nullptr && captureFound != nullptr && !result.skyLightCapture &&
+            !result.reflectionCapture) {
+            captureShadowSetup = captureFound;
+        }
+
         result.volumetricCloudConstants.cloudOpaqueShadow =
             shader::ShaderFloat4{0.0f, 0.0f, 0.0f, 0.0f};
         if (result.volumetricCloud && cloudShadowFound) {
@@ -441,6 +461,23 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
                 static_cast<float>(cloudShadowAt), static_cast<float>(fade.scale),
                 static_cast<float>(fade.offset), 1.0f};
         }
+    }
+
+    // capture 구름 불투명 그림자 데이터(44.5f절 VC6d3): 고른 cascade를 capture 위치 기준으로 다시
+    // 묶어(face view의 translated world가 capture 위치다) face 구름 상수가 그 첫 칸을 가리킨다.
+    skyLight_.cloudOpaqueShadow = false;
+    if (captureShadowSetup != nullptr) {
+        PackShadowViewData(*captureShadowSetup, *cloudLight, shadowSettings_,
+                           skyLight_.desc.capturePosition, shadows_.atlas.size,
+                           skyLight_.cloudOpaqueShadowData);
+        const ShadowDistanceFade fade = ComputeShadowDistanceFade(*cloudLight, shadowSettings_);
+        for (SkyCloudCaptureFace& face : skyLight_.cloudFaces) {
+            face.cloudConstants.cloudOpaqueShadow =
+                shader::ShaderFloat4{0.0f, static_cast<float>(fade.scale),
+                                     static_cast<float>(fade.offset), 1.0f};
+        }
+
+        skyLight_.cloudOpaqueShadow = true;
     }
 
     if (overLimit != lastShadowOverLimit_ && overLimit > 0) {

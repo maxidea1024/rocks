@@ -162,6 +162,9 @@ struct VolumetricCloudSettings {
     // 실시간 sky light capture 구름 face의 해상도 나눔(44.5f절 VC6d1 — face 크기 = max(1, cube 크기 ÷
     // 나눔), [1, 8]로 자른다)이다.
     uint32 skyCaptureResolutionDivider = VolumetricCloudSkyCaptureDefaultResolutionDivider;
+    // 실시간 sky light capture 구름이 주 view의 대기 광원 0 불투명 그림자를 읽는가(44.5f절 VC6d3 —
+    // CVar render.sky_light.real_time_capture.shadow_from_opaque, UE 기본 0)다.
+    bool skyCaptureShadowFromOpaque = false;
 };
 
 // 층 기하와 추적 거리다(UE FVolumetricCloudCommonShaderParameters 몫 — VolumetricCloudRendering.cpp
