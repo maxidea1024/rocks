@@ -2,6 +2,7 @@
 #include "GraphCanvasTestBench.h"
 #include "GraphViewTestIconProbe.h"
 
+#include <Core/Math/MathUtility.h>
 #include <GraphView/GraphNodeElement.h>
 #include <GraphView/GraphNodeStyle.h>
 #include <TestSupport/Test.h>
@@ -392,7 +393,8 @@ TEST(GraphView_NodePaintColumns) {
 }
 
 // 제목 칸(MEG3): 위 가장자리 도메인 제목색 띠(노드 모양 조각이라 위 모서리 곡선을 따른다)와 아래
-// 구분선이다. LowestDetail에서도 칸·띠·구분선을 그리고 제목 글자만 숨긴다.
+// 구분선이다. LowestDetail에서도 칸·띠·구분선을 그리고 제목 글자만 숨긴다. 띠·구분선은 화면에서
+// 최소 1 장치 픽셀이다(축소 화면에서 픽셀 중심을 못 덮어 사라지지 않게).
 TEST(GraphView_NodePaintTitleStripe) {
     CanvasBench bench;
     REQUIRE(bench.Make());
@@ -402,9 +404,13 @@ TEST(GraphView_NodePaintTitleStripe) {
     const GraphNodeElement* add = canvas.FindNodeElement(SampleAdd);
     REQUIRE(add != nullptr);
     const Box2<float> title = add->Layout().title;
-    const Box2<float> stripe(title.min, {title.max.x, title.min.y + style.titleStripeHeight});
-    const Box2<float> divider({title.min.x, title.max.y - style.titleDividerWidth}, title.max);
     ui::PaintList list(bench.env.allocator);
+
+    // 지금 화면 배율에서 1 장치 픽셀의 노드 로컬 길이다.
+    const auto onePixel = [&]() noexcept {
+        const ui::AffineTransform2D& render = add->GetGeometry().render;
+        return 1.0f / math::Sqrt(render.m01 * render.m01 + render.m11 * render.m11);
+    };
 
     // 제목 글자 레이블이다(노드 로컬 왼쪽 위가 titleText 자리인 자식).
     const auto titleLabel = [&]() noexcept -> const ui::Element* {
@@ -428,15 +434,20 @@ TEST(GraphView_NodePaintTitleStripe) {
 
         return nullptr;
     };
-    const auto paintsTitle = [&]() noexcept {
+    const auto paintsTitle = [&](float stripeHeight, float dividerWidth) noexcept {
+        const Box2<float> stripe(title.min, {title.max.x, title.min.y + stripeHeight});
+        const Box2<float> divider({title.min.x, title.max.y - dividerWidth}, title.max);
         return Paint(*add, list) &&
                HasRegion(*add, list, title, style.titleBackgroundColor, radius) &&
                HasRegion(*add, list, stripe, add->Content().titleColor, radius) &&
                HasRegion(*add, list, divider, style.titleDividerColor, radius);
     };
 
+    // 1:1에서는 스타일 두께 그대로다.
     CHECK(add->Detail() != editor::GraphDetail::Lowest);
-    CHECK(paintsTitle());
+    REQUIRE(style.titleStripeHeight >= onePixel());
+    REQUIRE(style.titleDividerWidth >= onePixel());
+    CHECK(paintsTitle(style.titleStripeHeight, style.titleDividerWidth));
     const ui::Element* label = titleLabel();
     REQUIRE(label != nullptr);
     CHECK(label->GetVisibility() != ui::Visibility::Hidden);
@@ -447,7 +458,11 @@ TEST(GraphView_NodePaintTitleStripe) {
     canvas.SetView(lowest);
     REQUIRE(bench.Paint());
     REQUIRE(add->Detail() == editor::GraphDetail::Lowest);
-    CHECK(paintsTitle());
+    // 배율 0.1에서 스타일 두께(2·1)는 1 장치 픽셀보다 얇다 — 1 장치 픽셀로 늘어난다.
+    const float pixel = onePixel();
+    REQUIRE(style.titleStripeHeight < pixel);
+    REQUIRE(style.titleDividerWidth < pixel);
+    CHECK(paintsTitle(pixel, pixel));
     CHECK(label->GetVisibility() == ui::Visibility::Hidden);
 }
 

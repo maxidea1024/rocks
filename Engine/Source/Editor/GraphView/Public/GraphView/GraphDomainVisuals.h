@@ -47,9 +47,15 @@ struct GraphDomainVisuals {
     GraphWireColorMode wireColorMode = GraphWireColorMode::OutputPin;
     // Fixed 방식의 연결선 색이다.
     LinearColor wireColor = GraphFlowPinColor;
-    // Fixed 방식에서 출력 핀 타입별로 wireColor 대신 쓰는 색이다(개정 37 — UE 머티리얼 Substrate
-    // 연결선). 같은 타입이 두 번이면 등록이 InvalidArgument다. OutputPin 방식은 보지 않는다.
+    // Fixed 방식에서 핀 타입별로 wireColor 대신 쓰는 색이다(개정 37·38 — UE 머티리얼 Substrate
+    // 연결선). 출력 핀 타입을 먼저 보고 없으면 입력 핀 타입을 본다. 같은 타입이 두 번이거나
+    // UnresolvedPinType(끌기 미리보기의 "입력 없음" 표시 값 — 개정 39)이 있으면 등록이
+    // InvalidArgument다. OutputPin 방식은 보지 않는다.
     Span<const GraphPinTypeColor> wireTypeColors;
+    // 연결되지 않은 데이터 핀의 타입 색이다(개정 38 — UE Substrate 핀은 연결되지 않았을 때만
+    // Substrate 색). 핀별 색·노드별 타입 색이 앞선다. 같은 타입이 두 번이거나 UnresolvedPinType이
+    // 있으면 등록이 InvalidArgument다.
+    Span<const GraphPinTypeColor> unconnectedPinTypeColors;
     // hover 강조 밖 연결선을 (0, 0, 0, 0.5) 쪽으로 섞는 비율이다(0..1).
     float hoverDeemphasisDarkFraction = GraphDefaultHoverDeemphasisDarkFraction;
 };

@@ -1280,10 +1280,14 @@ void GraphCanvas::UpdateWireLooks() noexcept {
         const GraphNodeContent& target = to.node->Content();
         const GraphNodePinContent& output = source.outputs[from.index];
         const GraphNodePinContent& input = target.inputs[to.index];
-        // 자리 노드·핀 목록 실패 노드의 핀은 타입을 모른다 — 도메인 기본 핀 색이다.
-        const LinearColor base = source.issue != GraphNodeIssue::None
-                                     ? visuals.DefaultPinColor(nodesDomain_)
-                                     : visuals.WireColor(nodesDomain_, output.kind, output.type);
+        // 자리 노드·핀 목록 실패 노드의 핀은 타입을 모른다 — 출력 쪽이면 도메인 기본 핀 색이고,
+        // 입력 쪽이면 입력 타입을 모르는 것으로 넘긴다.
+        const nodegraph::PinTypeId inputType =
+            target.issue != GraphNodeIssue::None ? nodegraph::UnresolvedPinType : input.type;
+        const LinearColor base =
+            source.issue != GraphNodeIssue::None
+                ? visuals.DefaultPinColor(nodesDomain_)
+                : visuals.WireColor(nodesDomain_, output.kind, output.type, inputType);
         // 비활성 노드에 닿은 선은 흐리지만 그 노드의 통과 핀에 닿은 선은 그대로다(UE
         // BlueprintConnectionDrawingPolicy).
         const bool disabledEnd =

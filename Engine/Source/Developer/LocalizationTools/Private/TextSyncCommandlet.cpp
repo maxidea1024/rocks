@@ -2,7 +2,6 @@
 
 #include "TextToolCommand.h"
 
-#include <Core/Algorithms.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 #include <Localization/TextMemory.h>
@@ -26,54 +25,11 @@ constexpr StringView SyncCommandUsageText =
     "[--date=YYYY-MM-DD] [--check]\n";
 constexpr StringView SyncCommandDateOption = "--date=";
 constexpr StringView SyncCommandCheckOption = "--check";
-// 메타데이터·에셋 범위 요약 줄에서 언어 뒤에 붙는 표지다.
+// 메타데이터·에셋 범위 요약 줄에서 언어 뒤에 붙는 마커다.
 constexpr StringView SyncCommandMetadataTag = " Meta";
 constexpr StringView SyncCommandAssetsTag = " Assets";
 
-// 에셋 마운트 하나다(7.3절 "LZ5c3d1 구현 규칙"): 마운트, 논리 경로 접두, 문구를 쓸 루트가 프로젝트
-// 루트인지(아니면 엔진 루트).
-struct SyncAssetMountRow {
-    TextSyncAssetMount mount;
-    StringView prefix;
-    bool project;
-};
-
-constexpr SyncAssetMountRow SyncAssetMounts[] = {
-    {TextSyncAssetMount::Engine, "/Engine/", false},
-    {TextSyncAssetMount::Game, "/Game/", true},
-};
-
-constexpr char SyncAssetPathSeparator = '/';
-
-// 마운트 접두 뒤 경로(rest)가 비지 않고 빈 구성 요소(`//`·끝 `/`)가 없는지 본다.
-bool IsAssetPathRest(StringView rest) noexcept {
-    if (rest.IsEmpty() || rest.Data()[rest.ByteCount() - 1] == SyncAssetPathSeparator) {
-        return false;
-    }
-
-    for (usize index = 0; index < rest.ByteCount(); ++index) {
-        const bool separator = rest.Data()[index] == SyncAssetPathSeparator;
-        if (separator && (index == 0 || rest.Data()[index - 1] == SyncAssetPathSeparator)) {
-            return false;
-        }
-    }
-
-    return true;
-}
-
-// 접두 뒤 경로(rest — IsAssetPathRest를 통과한 것)의 domain 이름이다: 첫 구성 요소이고, 구성 요소가
-// 하나뿐이면(마운트 바로 아래 에셋) TextSyncAssetsRootDomain이다.
-StringView AssetDomainName(StringView rest) noexcept {
-    for (usize index = 0; index < rest.ByteCount(); ++index) {
-        if (rest.Data()[index] == SyncAssetPathSeparator) {
-            return rest.SliceBytes(0, index);
-        }
-    }
-
-    return TextSyncAssetsRootDomain;
-}
-
-// 요약 줄의 범위 표지다(코드 문구는 없음).
+// 요약 줄의 범위 마커다(코드 문구는 없음).
 StringView SyncCommandScopeTag(TextSyncScope scope) noexcept {
     if (scope == TextSyncScope::Metadata) {
         return SyncCommandMetadataTag;
@@ -224,146 +180,22 @@ private:
                          StringView(ErrorCodeName(problem.error)));
     }
 
-    // 마운트마다 공급에게 에셋을 묻고 모아 그 루트 assetDomains에 넣는다(7.3절 "LZ5c3d1 구현
-    // 규칙"). 모으지 못한 에셋이 있으면 모두 알린 뒤 TextSyncCommandFailed다. 공급 계약 위반은
-    // Result 실패 InvalidArgument다.
+    // 에셋 문구를 모아 루트의 assetDomains에 넣는다(TextToolCommand::GatherAssets — 7.3절
+    // "LZ5c3d1 구현 규칙"). 모으지 못한 에셋이 있으면 모두 알린 뒤 TextSyncCommandFailed다. 공급
+    // 계약 위반은 Result 실패 InvalidArgument다.
     Result<int32> GatherAssets() noexcept {
-        usize failures = 0;
-        for (const SyncAssetMountRow& row : SyncAssetMounts) {
-            const usize rootIndex = row.project ? tool_.ProjectRoot() : TextToolCommand::EngineRoot;
-            if (rootIndex == IndexNone) {
-                continue;
-            }
-
-            String content(tool_.TextMemory());
-            if (auto folder = tool_.ContentFolder(row.project, content); !folder) {
-                return tool_.Failed(folder.Error());
-            }
-
-            Array<TextSyncAssetEntry> entries(tool_.TextMemory());
-            if (auto listed = assets_->ListAssets(row.mount, content.View(), entries); !listed) {
-                return tool_.Failed(listed.Error());
-            }
-
-            algo::Sort(entries.View(), [](const TextSyncAssetEntry& left,
-                                          const TextSyncAssetEntry& right) noexcept {
-                return StringView::CompareBytes(left.path.View(), right.path.View()) < 0;
-            });
-
-            if (auto valid = CheckAssetEntries(entries.View(), row.prefix); !valid) {
-                return Result<int32>::Failure(valid.Error());
-            }
-
-            for (const TextSyncAssetEntry& entry : entries) {
-                auto gathered = GatherAsset(entry, row.prefix, tool_.Roots()[rootIndex], failures);
-                if (!gathered || gathered.Value() != TextSyncCommandSuccess) {
-                    return gathered;
-                }
-            }
+        TextAssetCounts counts;
+        auto gathered = tool_.GatherAssets(*assets_, nullptr, counts);
+        assetCount_ = counts.assets;
+        assetTexts_ = counts.texts;
+        if (!gathered || gathered.Value() != TextSyncCommandSuccess) {
+            return gathered;
         }
 
-        if (failures != 0) {
+        if (counts.failures != 0) {
             return tool_.Finish(CommandletStream::Error,
                                 "text-sync: {} assets could not be gathered; no file was changed\n",
-                                failures);
-        }
-
-        return Result<int32>::Success(TextSyncCommandSuccess);
-    }
-
-    // 정렬한 entries가 공급 계약(마운트 접두·빈 구성 요소 없음·경로 하나에 항목 하나)을 지키는지
-    // 본다. 어기면 InvalidArgument다.
-    static Result<void> CheckAssetEntries(Span<const TextSyncAssetEntry> entries,
-                                          StringView prefix) noexcept {
-        for (usize index = 0; index < entries.Size(); ++index) {
-            const StringView path = entries[index].path.View();
-            if (!path.StartsWith(prefix, StringComparison::CaseSensitive) ||
-                !IsAssetPathRest(
-                    path.SliceBytes(prefix.ByteCount(), path.ByteCount() - prefix.ByteCount()))) {
-                return Result<void>::Failure(ErrorCode::InvalidArgument);
-            }
-
-            if (index > 0 && path == entries[index - 1].path.View()) {
-                return Result<void>::Failure(ErrorCode::InvalidArgument);
-            }
-        }
-
-        return Result<void>::Success();
-    }
-
-    // 에셋 하나를 모아 root의 domain에 붙인다. 공급의 실패는 진단 뒤 failures를 늘리고 계속한다
-    // (OutOfMemory는 명령 실패).
-    Result<int32> GatherAsset(const TextSyncAssetEntry& entry, StringView prefix,
-                              TextSyncRoot& root, usize& failures) noexcept {
-        ++assetCount_;
-        auto asset = TryFormat(tool_.TextMemory(), "{} {}", entry.path.View(), entry.id);
-        if (!asset) {
-            return tool_.Failed(asset.Error());
-        }
-
-        AssetTextGatherResult gathered;
-        String reason(tool_.TextMemory());
-        if (auto got = assets_->GatherAsset(entry, asset.Value().View(), gathered, reason); !got) {
-            if (got.Error() == ErrorCode::OutOfMemory) {
-                return tool_.Failed(got.Error());
-            }
-
-            ++failures;
-            auto message = TryFormat(
-                tool_.TextMemory(), "the texts of asset {} could not be gathered ({}){}{}",
-                entry.path.View(), StringView(ErrorCodeName(got.Error())),
-                reason.View().IsEmpty() ? StringView() : StringView(": "), reason.View());
-            if (!message) {
-                return tool_.Failed(message.Error());
-            }
-
-            if (auto printed =
-                    tool_.PrintDiagnostic(true, entry.file.View(), 0, 0, message.Value().View());
-                !printed) {
-                return Result<int32>::Failure(printed.Error());
-            }
-
-            return Result<int32>::Success(TextSyncCommandSuccess);
-        }
-
-        // 공급은 받은 asset 글자와 entry.file을 그대로 쓴다(어기면 계약 위반 — 다른 에셋의 문구로
-        // 조용히 합쳐지지 않게).
-        for (const TextSyncText& text : gathered.texts) {
-            if (text.asset.View() != asset.Value().View() ||
-                text.file.View() != entry.file.View()) {
-                return Result<int32>::Failure(ErrorCode::InvalidArgument);
-            }
-        }
-
-        const StringView path = entry.path.View();
-        const StringView name = AssetDomainName(
-            path.SliceBytes(prefix.ByteCount(), path.ByteCount() - prefix.ByteCount()));
-        TextSyncDomain* domain = nullptr;
-        for (TextSyncDomain& existing : root.assetDomains) {
-            if (existing.name.View() == name) {
-                domain = &existing;
-                break;
-            }
-        }
-
-        if (domain == nullptr) {
-            TextSyncDomain added;
-            if (auto named = added.name.TryAssign(name); !named) {
-                return tool_.Failed(named.Error());
-            }
-
-            if (auto pushed = root.assetDomains.TryPushBack(Move(added)); !pushed) {
-                return tool_.Failed(pushed.Error());
-            }
-
-            domain = &root.assetDomains[root.assetDomains.Size() - 1];
-        }
-
-        assetTexts_ += gathered.texts.Size();
-        for (TextSyncText& text : gathered.texts) {
-            if (auto pushed = domain->texts.TryPushBack(Move(text)); !pushed) {
-                return tool_.Failed(pushed.Error());
-            }
+                                counts.failures);
         }
 
         return Result<int32>::Success(TextSyncCommandSuccess);

@@ -362,7 +362,8 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
             row.direction = pin.direction;
             row.kind = pin.kind;
             row.type = pin.type;
-            row.color = input.visuals.PinColor(domain, node.type, pin.key, pin.kind, pin.type);
+            row.color =
+                input.visuals.PinColor(domain, node.type, pin.key, pin.kind, pin.type, connected);
             row.connected = connected;
             row.passThrough = InPassThrough(registered->descriptor.passThrough, pin.key, inputSide);
             if (!pin.displayName.IsEmpty()) {
