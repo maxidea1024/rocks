@@ -36,7 +36,8 @@ using script_runtime::FailWith;
 
 constexpr StringView PackageSchemaText =
     R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
-{ "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true }
+{ "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true },
+{ "name": "LevelScript", "id": @{LevelScript}, "kind": "object", "base": "Actor", "scriptExtensible": true }
 ] })";
 
 // Seeded는 attribute가 없어 Transient다(저장·복사되지 않고 초기값으로 돌아온다).

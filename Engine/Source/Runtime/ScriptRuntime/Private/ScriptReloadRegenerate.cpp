@@ -720,26 +720,35 @@ void ScriptRuntime::FinishRegeneration(detail::ScriptRegeneration& work,
     }
 
     // 생성 끝(Awake·Enable — Start는 다음 시작 단계). 실패하면 처리기가 새 객체를 정리했다.
+    // 처리기가 나중이라 한 객체(예: LevelScript)는 둘째 번에 끝낸다(42장 ls3-D4 — 각 번 안은
+    // 묶음 순서). 판정은 끝내기 전에 모두 해 둔다(앞 객체의 hook이 판정을 바꾸지 않게).
     for (detail::ScriptRegenerationItem& item : work.items) {
-        if (item.fresh.IsNull()) {
-            continue;
-        }
+        item.finishLast = !item.fresh.IsNull() && regenerationHandler_->FinishesLast(item.fresh);
+    }
 
-        // 끝내기 전에 짝 수를 센다(실패한 Finish가 새 객체와 그 부분을 정리하고 lose가 지운다).
-        uint32 parts = 0;
-        for (const detail::ScriptRegenerationPart& part : item.parts) {
-            parts += part.fresh.IsNull() ? 0 : 1;
-        }
+    constexpr bool FinishPasses[] = {false, true};
+    for (const bool lastPass : FinishPasses) {
+        for (detail::ScriptRegenerationItem& item : work.items) {
+            if (item.fresh.IsNull() || item.finishLast != lastPass) {
+                continue;
+            }
 
-        if (auto finished = regenerationHandler_->Finish(item.fresh); !finished) {
-            countFields(item, false);
-            lose(item, "finishing the new object", finished.Error(), false);
-            continue;
-        }
+            // 끝내기 전에 짝 수를 센다(실패한 Finish가 새 객체와 그 부분을 정리하고 lose가 지운다).
+            uint32 parts = 0;
+            for (const detail::ScriptRegenerationPart& part : item.parts) {
+                parts += part.fresh.IsNull() ? 0 : 1;
+            }
 
-        countFields(item, true);
-        ++made;
-        carried += parts;
+            if (auto finished = regenerationHandler_->Finish(item.fresh); !finished) {
+                countFields(item, false);
+                lose(item, "finishing the new object", finished.Error(), false);
+                continue;
+            }
+
+            countFields(item, true);
+            ++made;
+            carried += parts;
+        }
     }
 
     RecordRegenerationOutcome(work);
