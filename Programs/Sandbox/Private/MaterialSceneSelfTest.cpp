@@ -9,6 +9,7 @@
 #include "MaterialSceneShadingModels.h"
 #include "MaterialSceneSimpleElements.h"
 #include "MaterialSceneSkinned.h"
+#include "MaterialSceneSkinnedCloth.h"
 #include "MaterialSceneSubsurfaceBurley.h"
 #include "MaterialSceneSubsurfaceSeparable.h"
 #include "MaterialSceneSupply.h"
@@ -1178,7 +1179,7 @@ Vec3d FaceTangent(const Vec3d& normal) noexcept {
     return (axis - normal * Dot(axis, normal)).NormalizedOr(Vec3d(1.0, 0.0, 0.0));
 }
 
-// 머티리얼 pass용 메시다(21.5절 location 표): 위치·UV는 내장 정점 버퍼(stride 36, offset 0·12),
+// 머티리얼 pass용 메시다(21.5절 location 테이블): 위치·UV는 내장 정점 버퍼(stride 36, offset 0·12),
 // tangent·법선은 따로 만든 Byte4Snorm 버퍼(면 법선, tangent는 FaceTangent — w = 1), 색은 없다(공용
 // 기본 stream 흰색).
 struct MaterialMesh {
@@ -1262,7 +1263,7 @@ render::RenderMeshDesc MeshDescOf(const MaterialMesh& mesh, bool plane) noexcept
     return desc;
 }
 
-// 쿠킹 텍스처를 장치에 올려 handle 표에 잇는다(lane 없이 — RenderBase 6.5절 업로드 입력 경로).
+// 쿠킹 텍스처를 장치에 올려 handle 테이블에 잇는다(lane 없이 — RenderBase 6.5절 업로드 입력 경로).
 struct UploadedTexture {
     ObjectHandle object;
     render::RenderHandle handle;
@@ -1494,7 +1495,7 @@ render::RenderSubsurfaceProfileId ProfileIdAt(usize position) noexcept {
     return render::RenderSubsurfaceProfileId{SlotHandle{static_cast<uint32>(position), 1}};
 }
 
-// 머티리얼 object(시험 머티리얼 index)의 profile 표를 월드 경로와 같은 규칙으로 풀어
+// 머티리얼 object(시험 머티리얼 index)의 profile 테이블을 월드 경로와 같은 규칙으로 풀어
 // content.profiles(에셋마다 하나)와 그 머티리얼의 profile id에 넣는다(Renderer 32.6.12절). 실패는
 // 원인을 찍고 거짓이다(풀기 실패, override — 시험 머티리얼은 Material이라 없다, 칸 수 상한, 할당).
 // 에셋 Registry 접근 범위 안에서 부른다.
@@ -1585,7 +1586,7 @@ struct LitCascade {
     double texel = 0.0;
 };
 
-// 읽지 못한 culling 표지다.
+// 읽지 못한 culling 마커다.
 constexpr uint32 NoCullingFlag = 0xFFFF'FFFFu;
 
 // 넷째 프레임에 장면 E에 넣는 height fog다(28.2절 RS5a — 두 층·시작 거리·방향성·최대 불투명도를
@@ -1887,7 +1888,7 @@ struct SceneRun {
     LitShadow shadows[SceneELightCount];
     // view마다(0 Forward+, 1 Deferred — 각자 CSM) 단이다.
     LitCascade cascades[2][render::MaxShadowCascades];
-    // 셋째 프레임 장면 D view 0의 occlusion 여부와 벽 뒤 인스턴스 표지(27.8절 — 없으면 NoFlag)다.
+    // 셋째 프레임 장면 D view 0의 occlusion 여부와 벽 뒤 인스턴스 마커(27.8절 — 없으면 NoFlag)다.
     bool sceneDOcclusion = false;
     uint32 hiddenMaskedFlag = NoCullingFlag;
     uint32 hiddenWpoFlag = NoCullingFlag;
@@ -2465,7 +2466,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     render::RenderHandle exportedLitDepth;
     render::RenderHandle exportedDeferredLitDepth;
     render::RenderHandle exportedGBufferA;
-    // 셋째 프레임 장면 D view 0의 culling 표지(27.8절)와 벽 뒤 인스턴스 후보 번호다.
+    // 셋째 프레임 장면 D view 0의 culling 마커(27.8절)와 벽 뒤 인스턴스 후보 번호다.
     render::RenderHandle exportedFlags;
     uint32 hiddenCandidates[2] = {NoCullingFlag, NoCullingFlag};
     uint32 flagCount = 0;
@@ -2679,7 +2680,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     ambientOcclusionDecalAdd.desc.decalToWorld = AmbientOcclusionDecalBox();
     ambientOcclusionDecalAdd.desc.material = MaterialIdOf(TestMaterial::DecalOcclusion);
     ambientOcclusionDecalAdd.desc.fadeScreenSize = 0.0;
-    // decal 기준 프레임은 AO 시험이 뺀 광원 다섯을 다시 넣고(30.5절 개정 148 — 표 규칙상
+    // decal 기준 프레임은 AO 시험이 뺀 광원 다섯을 다시 넣고(30.5절 개정 148 — 테이블 규칙상
     // generation을 올린다), base color·법선 decal 위 시험 광원 둘을 더한다(개정 149 — decal 신호가
     // 경로 허용의 두 배를 넘는다).
     render::RenderLightAdd decalLightAdds[SceneELightCount + DecalTestLightCount];
@@ -2895,7 +2896,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
             Check(ok, "scene D applies, uploads and adds the scene passes with a scene color");
             if (ok) {
                 out.view = renderer.Views()[0].view;
-                // 장면 D view 0의 가시 행(후보 순 — 셋째 프레임 표지 대조, 뒤 장면 적용 전에
+                // 장면 D view 0의 가시 행(후보 순 — 셋째 프레임 마커 대조, 뒤 장면 적용 전에
                 // 복사한다).
                 sceneDRows.Clear();
                 (void)sceneDRows.TryAppend(renderer.Views()[0].visibleRows.View());
@@ -3366,7 +3367,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     RetireHandle(device, handles, exportedDepth, removals);
     RetireHandle(device, handles, exportedColor, removals);
     RetireHandle(device, handles, exportedSwapped, removals);
-    // 벽 뒤 인스턴스 표지(27.8절)다.
+    // 벽 뒤 인스턴스 마커(27.8절)다.
     if (auto flagBuffer = handles.Buffer(exportedFlags); flagBuffer && flagCount > 0) {
         Array<uint32> flags(allocator);
         if (flags.TryResize(flagCount) &&
@@ -3551,7 +3552,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     const render::RendererGpu::SkyLightHandles skyHandles = gpu.LatestSkyLight(idE);
     out.skyLightCubeSize = skyHandles.size;
     // 렌더러의 선택 함수를 거치지 않고 UE 규칙(SystemTextures.cpp:539–543)으로 따로 정한다 — 선택이
-    // 틀리면 CPU 참조 표의 양자화가 달라 장면 E 대조가 어긋난다.
+    // 틀리면 CPU 참조 테이블의 양자화가 달라 장면 E 대조가 어긋난다.
     out.preintegratedGfFormat =
         graphics::HasPixelFormatCaps(device.GetPixelFormatCaps(graphics::PixelFormat::RG16Unorm),
                                      graphics::PixelFormatCaps::Sampled |
@@ -4183,7 +4184,7 @@ const SceneInstance SceneSupplyDBufferOpaque[] = {
      Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, -90.0, 0.0), Vec3d(70.0, -250.0, -65.0))}};
 constexpr uint32 SceneSupplyDBufferOpaqueCount =
     sizeof(SceneSupplyDBufferOpaque) / sizeof(SceneSupplyDBufferOpaque[0]);
-// 면마다의 probe 표지다(벽은 probe가 아니다).
+// 면마다의 probe 마커다(벽은 probe가 아니다).
 constexpr uint8 SceneSupplyDBufferMarks[SceneSupplyDBufferOpaqueCount] = {
     SceneSupplyNoPlane, SceneSupplyDBufferColorProbe, SceneSupplyDBufferNormalProbe,
     SceneSupplyDBufferSurfaceProbe, SceneSupplyDBufferAlphaProbe};
@@ -4244,7 +4245,7 @@ constexpr uint32 SceneSupplyDBufferCount = 3;
 constexpr uint32 SceneSupplyExportCount = SceneSupplyDBufferAExport + SceneSupplyDBufferCount;
 constexpr render::RenderSceneId SceneSupplySceneId{8, 8, 0};
 
-// 윤곽(래스터 덮임이 픽셀 중심 판정과 갈릴 수 있는 픽셀)이다. 8-이웃과 원래 표지가 다른 표지 있는
+// 윤곽(래스터 덮임이 픽셀 중심 판정과 갈릴 수 있는 픽셀)이다. 8-이웃과 원래 마커가 다른 마커 있는
 // 픽셀을 SceneSupplySilhouette로 바꾼다.
 void MarkSceneSupplySilhouettes(const IntVec2& bufferSize, Array<uint8>& marks) noexcept {
     Array<uint8> original(marks.GetAllocator());
@@ -4281,8 +4282,8 @@ void MarkSceneSupplySilhouettes(const IntVec2& bufferSize, Array<uint8>& marks) 
     }
 }
 
-// 장면 S plane 표지와 plane 픽셀의 view 깊이(cm), 정점 probe 픽셀의 정점 가중이다. 픽셀 중심
-// 광선으로 view 사각형 안만 정하고(밖은 NoPlane), 8-이웃과 표지가 다른 plane 픽셀은
+// 장면 S plane 마커와 plane 픽셀의 view 깊이(cm), 정점 probe 픽셀의 정점 가중이다. 픽셀 중심
+// 광선으로 view 사각형 안만 정하고(밖은 NoPlane), 8-이웃과 마커가 다른 plane 픽셀은
 // 윤곽(Silhouette)이다.
 void ReferenceSceneSupplyPlanes(const render::RenderView& view, Array<uint8>& marks,
                                 Array<float>& pixelDepth, Array<float>& vertexWeights) noexcept {
@@ -4342,8 +4343,8 @@ void ReferenceSceneSupplyPlanes(const render::RenderView& view, Array<uint8>& ma
     MarkSceneSupplySilhouettes(view.bufferSize, marks);
 }
 
-// 장면 S DBuffer view 픽셀의 probe 표지다(28.7.2절 RS5f2b — 픽셀 중심 광선이 맞은 가장 가까운
-// DBuffer 면의 표지, view 사각형 밖과 벽은 SceneSupplyNoPlane, 이웃과 다른 probe 픽셀은 윤곽).
+// 장면 S DBuffer view 픽셀의 probe 마커다(28.7.2절 RS5f2b — 픽셀 중심 광선이 맞은 가장 가까운
+// DBuffer 면의 마커, view 사각형 밖과 벽은 SceneSupplyNoPlane, 이웃과 다른 probe 픽셀은 윤곽).
 void ReferenceSceneSupplyDBufferProbes(const render::RenderView& view,
                                        Array<uint8>& marks) noexcept {
     const double frontSign = FrontSign();
@@ -4740,7 +4741,7 @@ void RunSceneSupplyFrames(graphics::Device& device, Allocator& allocator,
                     }
 
                     // Forward+ DBuffer view의 DBuffer다(decal이 보이므로 view 크기 셋이어야 한다 —
-                    // 28.7.2절 RS5f2b). probe 표지도 여기서 낸다.
+                    // 28.7.2절 RS5f2b). probe 마커도 여기서 낸다.
                     if (index >= SceneSupplyDBufferForwardView) {
                         if (view.dbufferProbes.TryResize(pixels)) {
                             ReferenceSceneSupplyDBufferProbes(rendered, view.dbufferProbes);
@@ -4954,8 +4955,14 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
     SkinnedScenePose(SkinnedScenePreviousFraction, previousPose);
     // 정점 stream: 위치, 기저(tangent·법선 Byte4Snorm — 한 버퍼), UV, 영향 번호·가중치(영향 8개면
     // 두 벌이 한 버퍼 — stride 8)다. CPU skinning run은 위치·기저를 CPU로 skin하고 영향이 없다.
+    // 천 run(38.5e절 세부 RS12e3)이다: GPU는 천 섹션 메시·천 갱신, CPU는 천 참조 정적 메시다.
+    const bool gpuCloth = mode == SkinnedSceneMode::GpuCloth ||
+                          mode == SkinnedSceneMode::GpuClothMultiple ||
+                          mode == SkinnedSceneMode::GpuClothChange;
+    const bool cpuCloth =
+        mode == SkinnedSceneMode::CpuCloth || mode == SkinnedSceneMode::CpuClothMultiple;
     const bool skinned = mode != SkinnedSceneMode::CpuPosed && mode != SkinnedSceneMode::CpuMorph &&
-                         mode != SkinnedSceneMode::CpuTranslucent;
+                         mode != SkinnedSceneMode::CpuTranslucent && !cpuCloth;
     // 투명 run(38.5d절 RS12d3)은 기둥 section 머티리얼이 M_Translucent다.
     const bool translucentRun =
         mode == SkinnedSceneMode::GpuTranslucent || mode == SkinnedSceneMode::CpuTranslucent;
@@ -4968,6 +4975,42 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
         Check(false, "scene W builds its morph targets");
         return;
     }
+
+    const SkinnedSceneClothKind clothKind =
+        mode == SkinnedSceneMode::GpuClothMultiple || mode == SkinnedSceneMode::CpuClothMultiple
+            ? SkinnedSceneClothKind::Multiple
+            : SkinnedSceneClothKind::Single;
+    SkinnedSceneCloth cloth(allocator);
+    Array<ClothRenderVertex> clothReference(allocator);
+    if ((gpuCloth || cpuCloth) &&
+        (!BuildSkinnedSceneCloth(geometry, clothKind, cloth) ||
+         (cpuCloth && !DeformSkinnedSceneCloth(geometry, cloth, false, clothReference)))) {
+        Check(false, "scene W builds its cloth data");
+        return;
+    }
+
+    // GPU 천 run은 아래 뚜껑 삼각형(위 뚜껑 앞 — index 끝에서 둘째 뚜껑)을 앞으로 옮겨 섹션 0(천
+    // 아님)으로 두고 나머지를 천 섹션 1로 둔다.
+    if (gpuCloth) {
+        const usize bottomCap = geometry.indices.Size() - SkinnedSceneCapIndexCount * 2;
+        uint16 cap[SkinnedSceneCapIndexCount];
+        memcpy(cap, geometry.indices.Data() + bottomCap, sizeof(cap));
+        // 기하 순서가 바뀌어 다른 삼각형을 옮기지 않게 옮길 index가 모두 바닥(z 0)인지 본다.
+        bool bottom = true;
+        for (const uint16 index : cap) {
+            bottom = bottom && geometry.vertices[index].position.z == 0.0;
+        }
+
+        if (!bottom) {
+            Check(false, "scene W cloth bottom cap is the second last cap");
+            return;
+        }
+
+        memmove(geometry.indices.Data() + SkinnedSceneCapIndexCount, geometry.indices.Data(),
+                bottomCap * sizeof(uint16));
+        memcpy(geometry.indices.Data(), cap, sizeof(cap));
+    }
+
     const usize vertexCount = geometry.vertices.Size();
     const uint32 influenceStride = influences > 4 ? 8u : 4u;
     Array<float> positions(allocator);
@@ -4993,6 +5036,12 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
         Vec3d tangent = vertex.tangent;
         if (!skinned) {
             SkinSkinnedSceneVertex(vertex, pose, position, normal, tangent);
+        }
+
+        if (cpuCloth) {
+            position = clothReference[index].position;
+            normal = clothReference[index].tangentZ;
+            tangent = clothReference[index].tangentX;
         }
 
         positions[index * 3] = static_cast<float>(position.x);
@@ -5035,10 +5084,16 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
         device, handles, render::MeshBufferReadUsage,
         gpuMorph ? bytesOf(morphs.entries)
                  : Span<const uint8>(reinterpret_cast<const uint8*>(&morphPlaceholder), 4));
+    // 천 매핑 버퍼(GPU 천 run만 — 64 byte 배치, 없으면 4 byte 자리)다.
+    auto clothMappingsBuffer = MakeBuffer(
+        device, handles, render::MeshBufferReadUsage,
+        gpuCloth ? bytesOf(cloth.mappingBytes)
+                 : Span<const uint8>(reinterpret_cast<const uint8*>(&morphPlaceholder), 4));
     const auto retireBuffers = [&]() noexcept {
         const Result<render::RenderHandle>* buffers[] = {
-            &positionBuffer, &basisBuffer, &uvBuffer,           &indicesBuffer,
-            &weightsBuffer,  &indexBuffer, &morphOffsetsBuffer, &morphEntriesBuffer};
+            &positionBuffer,     &basisBuffer,        &uvBuffer,
+            &indicesBuffer,      &weightsBuffer,      &indexBuffer,
+            &morphOffsetsBuffer, &morphEntriesBuffer, &clothMappingsBuffer};
         for (const Result<render::RenderHandle>* buffer : buffers) {
             if (*buffer) {
                 RetireHandle(device, handles, buffer->Value(), removals);
@@ -5046,7 +5101,7 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
         }
     };
     if (!positionBuffer || !basisBuffer || !uvBuffer || !indicesBuffer || !weightsBuffer ||
-        !indexBuffer || !morphOffsetsBuffer || !morphEntriesBuffer) {
+        !indexBuffer || !morphOffsetsBuffer || !morphEntriesBuffer || !clothMappingsBuffer) {
         Check(false, "scene W uploads its column buffers");
         retireBuffers();
         return;
@@ -5079,11 +5134,21 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
         }
     }
 
-    const render::RenderMeshSection section{0, static_cast<uint32>(geometry.indices.Size())};
+    const uint32 indexCount = static_cast<uint32>(geometry.indices.Size());
+    const render::RenderMeshSection section{0, indexCount};
+    // GPU 천 run은 섹션 둘이다(아래 뚜껑, 옆면·위 뚜껑 — 천 섹션).
+    const render::RenderMeshSection clothMeshSections[] = {
+        {0, SkinnedSceneCapIndexCount},
+        {SkinnedSceneCapIndexCount, indexCount - SkinnedSceneCapIndexCount}};
+    const uint32 sectionCount =
+        gpuCloth ? static_cast<uint32>(sizeof(clothMeshSections) / sizeof(clothMeshSections[0]))
+                 : 1u;
     render::RenderMeshDesc columnDesc;
     columnDesc.streams = Span<const render::RenderVertexStreamDesc>(streams, streamCount);
     columnDesc.indices.buffer = render::RenderBufferRef{indexBuffer.Value().slot};
-    columnDesc.sections = Span<const render::RenderMeshSection>(&section, 1);
+    columnDesc.sections =
+        gpuCloth ? Span<const render::RenderMeshSection>(clothMeshSections, sectionCount)
+                 : Span<const render::RenderMeshSection>(&section, 1);
     columnDesc.bounds.center = Vec3d(0.0, 0.0, SkinnedSceneHeight * 0.5);
     columnDesc.bounds.extent = Vec3d(SkinnedSceneHeight, SkinnedSceneHeight, SkinnedSceneHeight);
     columnDesc.bounds.sphereRadius = SkinnedSceneHeight * 2.0;
@@ -5095,6 +5160,20 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
         columnDesc.morphTargetCount = SkinnedSceneMorphCount;
         columnDesc.morphOffsets.buffer = render::RenderBufferRef{morphOffsetsBuffer.Value().slot};
         columnDesc.morphEntries.buffer = render::RenderBufferRef{morphEntriesBuffer.Value().slot};
+    }
+
+    // 천 섹션은 메시 정점 전부를 구간으로 한다(아래 뚜껑 정점은 skin만 매핑).
+    render::RenderMeshClothSection clothSection;
+    if (gpuCloth) {
+        clothSection.section = 1;
+        clothSection.dataIndex = 0;
+        clothSection.firstVertex = 0;
+        clothSection.vertexCount = static_cast<uint32>(vertexCount);
+        clothSection.influenceCount = cloth.influenceCount;
+        clothSection.requiredSimVertices = cloth.requiredSimVertices;
+        clothSection.mappingsBuffer = render::RenderBufferRef{clothMappingsBuffer.Value().slot};
+        clothSection.mappingsOffset = 0;
+        columnDesc.clothSections = Span<const render::RenderMeshClothSection>(&clothSection, 1);
     }
 
     render::GraphResourcePool pool(allocator, device);
@@ -5162,8 +5241,9 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
 
     const render::RenderMaterialId columnMaterial =
         translucentRun ? MaterialIdOf(TestMaterial::Translucent) : noMaterial;
+    const render::RenderMaterialId columnMaterials[] = {columnMaterial, columnMaterial};
     instanceAdds[0].desc.sectionMaterials =
-        Span<const render::RenderMaterialId>(&columnMaterial, 1);
+        Span<const render::RenderMaterialId>(columnMaterials, sectionCount);
 
     render::RenderLightAdd light;
     light.id = render::RenderLightId{SlotHandle{0, 1}};
@@ -5196,6 +5276,17 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
     const bool velocityRun =
         mode == SkinnedSceneMode::GpuPoseChange || mode == SkinnedSceneMode::GpuPoseTeleport ||
         mode == SkinnedSceneMode::GpuPoseHeld || mode == SkinnedSceneMode::GpuMorphChange;
+    // 천 갱신(38.5e절 세부 RS12e3)이다: 결정 값과 velocity run의 이전 값(world scale 1).
+    const render::RenderClothData clothData[] = {
+        {0, cloth.current.positions.View(), cloth.current.normals.View(),
+         SkinnedSceneClothColumns(cloth.current.clothToLocal)},
+        {0, cloth.previous.positions.View(), cloth.previous.normals.View(),
+         SkinnedSceneClothColumns(cloth.previous.clothToLocal)}};
+    const render::RenderClothUpdate clothUpdates[] = {
+        {instanceAdds[0].id, Span<const render::RenderClothData>(&clothData[0], 1),
+         cloth.blendWeight, Vec3(1.0f, 1.0f, 1.0f), false},
+        {instanceAdds[0].id, Span<const render::RenderClothData>(&clothData[1], 1),
+         cloth.blendWeight, Vec3(1.0f, 1.0f, 1.0f), false}};
     render::ViewDesc views[SkinnedSceneViewCount];
     render::ViewDesc& forward = views[SkinnedSceneForwardView];
     forward.id = render::ViewId{SlotHandle{SkinnedSceneForwardView, 1}};
@@ -5220,7 +5311,7 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
             packet.changes.adds = Span<const render::RenderInstanceAdd>(instanceAdds, 2);
             packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
             if (mode == SkinnedSceneMode::GpuPosed || mode == SkinnedSceneMode::GpuMorph ||
-                mode == SkinnedSceneMode::GpuTranslucent) {
+                mode == SkinnedSceneMode::GpuTranslucent || gpuCloth) {
                 packet.changes.skinPoses = Span<const render::RenderSkinPose>(poses, 1);
             } else if (velocityRun) {
                 packet.changes.skinPoses = Span<const render::RenderSkinPose>(previousPoses, 1);
@@ -5238,6 +5329,19 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
 
         if (frame == SkinnedSceneExportFrame && mode == SkinnedSceneMode::GpuPoseTeleport) {
             packet.changes.skinPoses = Span<const render::RenderSkinPose>(poses, 1);
+        }
+
+        // 천: 영향 하나는 프레임마다 같은 값(같은 값 갱신은 움직임 아님), 영향 다섯은 첫 프레임만,
+        // velocity run은 이전 값 두 프레임 뒤 내보내는 프레임에 결정 값이다.
+        if (mode == SkinnedSceneMode::GpuCloth ||
+            (mode == SkinnedSceneMode::GpuClothMultiple && frame == FirstFrame)) {
+            packet.changes.clothUpdates =
+                Span<const render::RenderClothUpdate>(&clothUpdates[0], 1);
+        }
+
+        if (mode == SkinnedSceneMode::GpuClothChange) {
+            packet.changes.clothUpdates = Span<const render::RenderClothUpdate>(
+                &clothUpdates[frame == SkinnedSceneExportFrame ? 0 : 1], 1);
         }
 
         render::RenderGraphDesc graphDesc;
@@ -5331,6 +5435,44 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
     }
 
     close();
+}
+
+// 장면 W 천 run(38.5e절 세부 RS12e3 — 영향 4개)이다. GPU 천 run 셋을 같은 값의 CPU 참조 정적 메시
+// run과 대조하고, 같은 pose GPU skinned run(posed — 천 없음)과 다른 픽셀(천이 움직인 자리) 하한을
+// 본다. 영향 하나 run(같은 값 갱신)은 velocity가 없어야 하고 velocity run은 CPU 참조 이전·현재
+// 위치의 투영 차와 같아야 한다. readback 다섯이 호출자 frame에 쌓이지 않게 따로 둔다(장면 V·구름
+// 묶음과 같은 이유).
+ROCKS_NOINLINE void RunSkinnedClothScenes(
+    graphics::Device& device, Allocator& allocator, render::RenderHandleTable& handles,
+    render::ShaderSet& engineShaders, render::ShaderSet& projectShaders,
+    const render::SharedConstantSlotTable& slots, LoadedContent& content, const MaterialMesh& plane,
+    const SkinnedSceneReadback& posed, Array<render::RenderHandle>& removals) noexcept {
+    SkinnedSceneReadback clothRun(allocator);
+    SkinnedSceneReadback cpuClothRun(allocator);
+    SkinnedSceneReadback multipleRun(allocator);
+    SkinnedSceneReadback cpuMultipleRun(allocator);
+    SkinnedSceneReadback changeRun(allocator);
+    const struct {
+        SkinnedSceneMode mode;
+        SkinnedSceneReadback* readback;
+    } clothRuns[] = {{SkinnedSceneMode::GpuCloth, &clothRun},
+                     {SkinnedSceneMode::CpuCloth, &cpuClothRun},
+                     {SkinnedSceneMode::GpuClothMultiple, &multipleRun},
+                     {SkinnedSceneMode::CpuClothMultiple, &cpuMultipleRun},
+                     {SkinnedSceneMode::GpuClothChange, &changeRun}};
+    for (const auto& run : clothRuns) {
+        RunSkinnedScene(device, allocator, handles, engineShaders, projectShaders, slots, content,
+                        plane, SkinnedSceneClothInfluences, run.mode, removals, *run.readback);
+    }
+
+    CheckSkinnedScene("cloth single", clothRun, cpuClothRun, posed, &Check);
+    CheckSkinnedScene("cloth multiple", multipleRun, cpuMultipleRun, posed, &Check);
+    CheckSkinnedScene("cloth change", changeRun, cpuClothRun, posed, &Check);
+    const Vec3d columnOrigin(SkinnedSceneColumnX, 0.0, SkinnedSceneFloorZ);
+    CheckSkinnedClothVelocity("cloth single", clothRun, SkinnedSceneClothKind::Single, FrontSign(),
+                              columnOrigin, false, allocator, &Check);
+    CheckSkinnedClothVelocity("cloth change", changeRun, SkinnedSceneClothKind::Single, FrontSign(),
+                              columnOrigin, true, allocator, &Check);
 }
 
 // 장면 X(단순 요소 일반 경로 — 39.5a절 RS13a)다: 상자 하나(엔진 기본 머티리얼)와 World·Foreground
@@ -8906,7 +9048,8 @@ void RunNoiseScene(graphics::Device& device, Allocator& allocator,
         return;
     }
 
-    // 내장 팩 noise 텍스처가 장치에서 RenderBase 표와 byte 단위로 같은가(11.5절 — 값 대조의 전제).
+    // 내장 팩 noise 텍스처가 장치에서 RenderBase 테이블과 byte 단위로 같은가(11.5절 — 값 대조의
+    // 전제).
     {
         const render::BuiltinTexture sources[] = {render::BuiltinTexture::PerlinGradient2D,
                                                   render::BuiltinTexture::PerlinGradient3D};
@@ -9702,7 +9845,7 @@ bool ReadExported(graphics::Device& device, render::RenderHandleTable& handles,
     return ok;
 }
 
-// 산란 타일 분류 버퍼 수(표지·목록·개수·간접 인자 — 32.8.3절 RS9b3a)다.
+// 산란 타일 분류 버퍼 수(마커·목록·개수·간접 인자 — 32.8.3절 RS9b3a)다.
 constexpr uint32 SubsurfaceTileBufferCount = 4;
 // 산란 setup·분리형 export(깊이·Setup·SubpassOne·SubpassTwo — 32.8.4절 RS9b3b) 수다.
 constexpr uint32 SubsurfaceSeparableTextureCount = 4;
@@ -10200,7 +10343,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     }
 
     const render::RenderSceneId sceneId{5, 5, 0};
-    // sky capture(30.2절 — 간접광 대조의 SH·cube)와 EnvBRDF 표 형식(장면 E와 같은 UE 규칙)을
+    // sky capture(30.2절 — 간접광 대조의 SH·cube)와 EnvBRDF 테이블 형식(장면 E와 같은 UE 규칙)을
     // 읽는다.
     bool skyCaptureRead = false;
     const auto readSkyCapture = [&]() noexcept {
@@ -10372,7 +10515,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
         graphDesc.frame = frame;
         Array<render::RenderHandle> frameRetired(allocator);
         render::RenderHandle exported[ShadingModelExportCount] = {};
-        // 산란 타일 분류 버퍼 export(표지·목록·개수·간접 인자)와 그 readback 자리다(장면 I 직접광·
+        // 산란 타일 분류 버퍼 export(마커·목록·개수·간접 인자)와 그 readback 자리다(장면 I 직접광·
         // 간접광 프레임 — 아니면 SubsurfaceTileFrameCount).
         render::RenderHandle tileExports[SubsurfaceTileBufferCount] = {};
         render::RenderHandle separableExports[SubsurfaceSeparableTextureCount] = {};
@@ -11047,7 +11190,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                                      out.voxel[VoxelSceneForwardPath].screen) &&
                         ReadExported(device, handles, voxelExports[3], voxelPixels * 4,
                                      out.voxel[VoxelSceneDeferredPath].screen);
-            // brick atlas·페이지 표·창 원점은 view마다 렌더러 상태다(렌더러 소유 handle).
+            // brick atlas·페이지 테이블·창 원점은 view마다 렌더러 상태다(렌더러 소유 handle).
             for (uint32 path = 0; read && path < 2; ++path) {
                 const render::RendererGpu::VoxelConeTracingInfo info = gpu.LatestVoxelConeTracing(
                     sceneId, views[path == VoxelSceneForwardPath ? ShadingModelForwardView
@@ -11324,9 +11467,9 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
         readSkyCapture();
     }
 
-    // 장면 I: 렌더러 profile 표 상태(A·B 행, 행 수)와 atlas readback이다(32.6.12절 — 기대값은 행
-    // 번호를 가정하지 않고 이 표 상태로 만든다). profile 변경은 첫 프레임에만 실으므로 마지막
-    // 프레임 뒤의 표는 그 프레임 atlas가 반영한 표와 같다.
+    // 장면 I: 렌더러 profile 테이블 상태(A·B 행, 행 수)와 atlas readback이다(32.6.12절 — 기대값은
+    // 행 번호를 가정하지 않고 이 테이블 상태로 만든다). profile 변경은 첫 프레임에만 실으므로
+    // 마지막 프레임 뒤의 테이블은 그 프레임 atlas가 반영한 테이블과 같다.
     if (out.kind == ShadingModelSceneKind::SubsurfaceProfile) {
         const render::RenderSubsurfaceProfileTable& table = renderer.SubsurfaceProfiles();
         const TestMaterial profileMaterials[SubsurfaceProfileSceneProfiles] = {
@@ -11424,7 +11567,7 @@ void ReferenceOverlapWinners(const render::RenderView& view, Array<uint32>& out)
         }
     }
 
-    // 경계(이웃 8 픽셀이 다른 쌍) 픽셀을 뺀다 — 둘째 목록에 표지를 모은 뒤 지운다.
+    // 경계(이웃 8 픽셀이 다른 쌍) 픽셀을 뺀다 — 둘째 목록에 마커를 모은 뒤 지운다.
     for (int32 y = 0; y < height; ++y) {
         for (int32 x = 0; x < width; ++x) {
             const usize pixel = static_cast<usize>(y) * width + x;
@@ -11731,7 +11874,7 @@ constexpr double PenumbraMinCosine = 0.25;
 // 덮임 확인이 곧 "그림자를 빼먹으면 불일치"다(리뷰).
 constexpr uint32 MinShadowedPixels = 100;
 constexpr double ShadowCoverageToleranceMultiple = 2.0;
-// 가림 표지 비트: 광원 i는 1 << i, pancaking cube가 directional을 가림은 이 비트다.
+// 가림 마커 비트: 광원 i는 1 << i, pancaking cube가 directional을 가림은 이 비트다.
 constexpr uint32 PancakeShadowBit = 1u << SceneELightCount;
 
 // 카메라 기준(translated) 점에서 광원 쪽 ray를 가리는 장면 E 인스턴스다(없으면 NoHit). inverses는
@@ -11777,7 +11920,7 @@ uint32 ShadowOccluder(const Vec3d& translated, const Vec3d& normal,
     return occluder;
 }
 
-// 장면 E 경로 수(0 Forward+ view 0, 1 Deferred view 1 — 각자 CSM·반그림자 표지)다.
+// 장면 E 경로 수(0 Forward+ view 0, 1 Deferred view 1 — 각자 CSM·반그림자 마커)다.
 constexpr uint32 LitPathCount = 2;
 
 // 반그림자 반경(cm)이다: directional은 그 경로 view의 픽셀 view 깊이 단 world texel(FadePlane 뒤
@@ -11833,7 +11976,7 @@ void CheckLitScene(const char* label, const SceneRun& run, Allocator& allocator)
     // 표면(DecodeGBuffer(EncodeGBuffer))의 조명이다.
     Array<Vec3d> normals(allocator);
     Array<Vec3d> expectedDeferred(allocator);
-    // 그림자(RS3d 26.8절): 반그림자 표지(경로 비트 — 그 경로는 대조 안 함)와 가림 표지 비트다.
+    // 그림자(RS3d 26.8절): 반그림자 마커(경로 비트 — 그 경로는 대조 안 함)와 가림 마커 비트다.
     Array<uint32> penumbra(allocator);
     Array<uint32> shadowBits(allocator);
     // 광원마다 픽셀 중심 가림·기여 비트와 반그림자 반경(픽셀 — 화면 경계 넓히기)이다.
@@ -13543,7 +13686,7 @@ Vec3d SkyAoMultiBounce(const Vec3d& color, double ao) noexcept {
     return Vec3d(channel(color.x), channel(color.y), channel(color.z));
 }
 
-// PreintegratedGF(RG16Unorm·RG8Unorm 표 byte — 셰이더와 같은 Load bilinear clamp)의 F0 배율 a와
+// PreintegratedGF(RG16Unorm·RG8Unorm 테이블 byte — 셰이더와 같은 Load bilinear clamp)의 F0 배율 a와
 // F90 배율 b다.
 void SkyEnvBrdfScaleBias(Span<const uint8> table, graphics::PixelFormat format, double roughness,
                          double noV, double& a, double& b) noexcept {
@@ -15664,7 +15807,7 @@ void CheckScene(const char* label, const SceneRun& run, Allocator& allocator) no
     Check(parities[0] > 0 && parities[1] > 0,
           "the engine default material wall shows both grid colors");
     // 벽 뒤 인스턴스(27.8절): prepass 실행의 셋째 프레임은 occlusion을 하고 마스크 plane은
-    // 가리며(표지 0 — 머티리얼 depth 간접 경로) WPO cube는 늘 보임(1)이다. prepass 없는 실행은 모두
+    // 가리며(마커 0 — 머티리얼 depth 간접 경로) WPO cube는 늘 보임(1)이다. prepass 없는 실행은 모두
     // 1차 보임이다.
     if (run.sceneDOcclusion) {
         Check(run.hiddenMaskedFlag == 0u && run.hiddenWpoFlag == 1u,
@@ -15754,7 +15897,7 @@ constexpr bool ContentHasMaterial(SceneContent kind, uint32 index) noexcept {
 // 시험 도구라 Fatal이다.
 inline constexpr LogCategory LogSandboxMaterialScene{"Sandbox.MaterialScene"};
 
-// 장면 CL·CS run이 함께 쓰는 장치·표·쿠킹 내용이다.
+// 장면 CL·CS run이 함께 쓰는 장치·테이블·쿠킹 내용이다.
 struct VolumetricCloudSceneTarget {
     graphics::Device& device;
     Allocator& allocator;
@@ -15893,7 +16036,7 @@ RunVolumetricCloudSurfaceScenes(const VolumetricCloudSceneTarget& target) noexce
 ROCKS_NOINLINE void
 RunVolumetricCloudVertexScenes(const VolumetricCloudSceneTarget& target) noexcept {
     Allocator& allocator = target.allocator;
-    // 장면 CS 정점(44.5d절 VC4b3b): 반투명·물 판마다 표지 켬·끔·켬 강도 0.
+    // 장면 CS 정점(44.5d절 VC4b3b): 반투명·물 판마다 마커 켬·끔·켬 강도 0.
     VolumetricCloudSceneReadback vertexRuns[] = {
         VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
         VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
@@ -16273,7 +16416,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
     }
 
     // 시험 콘텐츠 프로필의 shaderFormats는 Replace라 출시 backend를 복사해 둔다(Renderer 31.10절
-    // RS8c2) — 엔진 쿠킹의 Windows 프로필 표와 같아야 한다.
+    // RS8c2) — 엔진 쿠킹의 Windows 프로필 테이블과 같아야 한다.
     if (CookedSelfTestShaders& engineCook = CookedSelfTestShaders::Get(); engineCook.IsReady()) {
         Check(cooked.SameShippingBackends(engineCook),
               "the test content cook ships the engine profile backends and formats");
@@ -16779,6 +16922,11 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                          skinnedInfluences[variant], FrontSign(),
                                          Vec3d(SkinnedSceneColumnX, 0.0, SkinnedSceneFloorZ), true,
                                          true, allocator, &Check);
+                    // 천 run(38.5e절 세부 RS12e3 — 영향 4개).
+                    RunSkinnedClothScenes(device, allocator, handles, *resources.Shaders(),
+                                          *resources.ProjectShaders(),
+                                          cooked.Host().SharedConstantSlots(), content, plane,
+                                          gpuRun, removals);
                 }
             }
 
