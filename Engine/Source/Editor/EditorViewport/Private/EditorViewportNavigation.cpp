@@ -166,6 +166,22 @@ void EditorViewportNavigation::SetViewportType(EditorViewportType type) noexcept
     Changed();
 }
 
+Result<void> EditorViewportNavigation::SetFieldOfView(double degrees) noexcept {
+    if (!math::IsFinite(degrees)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    fovVelocity_ = 0.0;
+    recoilFov_ = -1.0;
+    const double clamped = math::Clamp(degrees, FlightMinFov, FlightMaxFov);
+    if (camera_.fovDegrees != clamped) {
+        camera_.fovDegrees = clamped;
+        Changed();
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> EditorViewportNavigation::SetCameraSpeed(float speed) noexcept {
     if (!math::IsFinite(speed)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);

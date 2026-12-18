@@ -66,6 +66,9 @@ public:
     Result<void> SetCamera(const EditorViewportCamera& camera) noexcept;
     // 보기 종류를 바꾼다(같으면 아무 일도 없다). 다음 view는 cut이다.
     void SetViewportType(EditorViewportType type) noexcept;
+    // 원근 화각(도)만 바꾼다(툴바 Field of View — 37.12절 6). [5, 170]으로 자르고 화각
+    // 비행·되돌림을 멈춘다. cut이 아니다. 유한하지 않으면 InvalidArgument(바꾸지 않는다).
+    Result<void> SetFieldOfView(double degrees) noexcept;
 
     float CameraSpeed() const noexcept {
         return cameraSpeed_;

@@ -49,6 +49,7 @@ class ROCKS_EDITORVIEWPORT_API EditorViewportView final : public ui::Element {
 
 public:
     using RealtimeChangedHandler = Delegate<void(bool)>;
+    using ViewChangedHandler = Delegate<void()>;
 
     // Realtime 초깃값은 UE 기본이다(원근 켬·직교 끔 — STD197).
     EditorViewportView(Allocator& allocator, ShellSceneRendering* scenes,
@@ -67,9 +68,36 @@ public:
         return realtime_;
     }
 
-    // Realtime을 바꾼다(같으면 아무 일도 없다). 바뀌면 처리기를 부르고 다시 그린다.
+    // Realtime을 바꾼다(같으면 아무 일도 없다). 바뀌면 Realtime 처리기와 바뀜 처리기를 부르고 다시
+    // 그린다.
     void SetRealtime(bool realtime) noexcept;
     void SetOnRealtimeChanged(RealtimeChangedHandler&& handler) noexcept;
+
+    EditorViewportType ViewportType() const noexcept {
+        return navigation_.Camera().type;
+    }
+
+    // 보기 종류를 바꾼다(37.12절 4 — 같으면 아무 일도 없다). 다음 view는 cut이고 Realtime은
+    // 그대로다(UE SetViewportType도 bIsRealtime을 바꾸지 않는다). 바뀌면 바뀜 처리기를 부른다.
+    void SetViewportType(EditorViewportType type) noexcept;
+
+    // 지금 보기 종류의 보기 모드다(원근·직교가 따로 기억한다 — UE PerspViewModeIndex·
+    // OrthoViewModeIndex, 기본 둘 다 Lit).
+    render::RenderViewMode ViewMode() const noexcept;
+    // 지금 보기 종류의 보기 모드를 바꾼다(같으면 아무 일도 없다). 값이 렌더러 보기 모드 밖이면
+    // InvalidArgument(바꾸지 않는다). 바뀌면 다시 그리고 바뀜 처리기를 부른다.
+    Result<void> SetViewMode(render::RenderViewMode mode) noexcept;
+
+    // bounds(중심·반 크기, cm)에 카메라를 맞춘다(37.12절 4 — UE F, 직교 확대도 맞춘다). 다음
+    // view는 cut이다. 유한하지 않은 값이면 InvalidArgument다(카메라 그대로).
+    Result<void> FrameBox(const Vec3d& center, const Vec3d& extent) noexcept;
+
+    // 원근 화각(도)을 바꾸고 다시 그린다(툴바 Field of View — EditorViewportNavigation::
+    // SetFieldOfView 규칙).
+    Result<void> SetFieldOfView(double degrees) noexcept;
+
+    // 보기 종류·보기 모드·Realtime이 바뀌면 부른다(툴바 콤보 글이 따라간다 — 37.12절 6).
+    void SetOnViewChanged(ViewChangedHandler&& handler) noexcept;
 
     // 마지막 배치의 물리 픽셀 크기다(STD198).
     IntVec2 PixelSize() const noexcept {
@@ -123,6 +151,10 @@ private:
     ShellSceneRendering* scenes_ = nullptr;
     EditorViewportNavigation navigation_{};
     RealtimeChangedHandler onRealtimeChanged_{};
+    ViewChangedHandler onViewChanged_{};
+    // 원근·직교 보기 모드다.
+    render::RenderViewMode perspectiveViewMode_ = render::RenderViewMode::Lit;
+    render::RenderViewMode orthoViewMode_ = render::RenderViewMode::Lit;
     SharedPtr<ui::UiTimer> timer_{};
     ui::UiTextureId target_{};
     IntVec2 targetSize_{};

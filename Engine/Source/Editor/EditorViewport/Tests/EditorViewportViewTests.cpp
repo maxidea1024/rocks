@@ -1,6 +1,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <EditorViewport/EditorViewportView.h>
+#include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
 #include <UiCore/ManualClock.h>
 #include <UiFramework/Application/Application.h>
@@ -274,6 +275,75 @@ TEST(EditorViewport_ViewReleaseKeepsKeys) {
     CHECK(view.HasFrameTimer());
     CHECK(bench.Key(input::Key::Up, false));
     CHECK(!view.Navigation().IsKeyDown(input::Key::Up));
+}
+
+TEST(EditorViewport_ViewTypeAndMode) {
+    ViewportBench bench(EditorViewportType::Perspective);
+    REQUIRE(bench.ok);
+    EditorViewportView& view = *bench.view;
+    int32 changes = 0;
+    view.SetOnViewChanged(
+        EditorViewportView::ViewChangedHandler::CreateLambda([&]() noexcept { ++changes; }));
+
+    // 보기 모드는 원근·직교가 따로 기억한다(기본 둘 다 Lit).
+    CHECK(view.ViewMode() == render::RenderViewMode::Lit);
+    REQUIRE(view.SetViewMode(render::RenderViewMode::Wireframe));
+    CHECK(changes == 1);
+    REQUIRE(view.SetViewMode(render::RenderViewMode::Wireframe));
+    CHECK(changes == 1);
+    CHECK(!view.SetViewMode(static_cast<render::RenderViewMode>(render::LastRenderViewMode + 1)));
+    CHECK(view.ViewMode() == render::RenderViewMode::Wireframe);
+
+    // 보기 종류를 바꾸면 cut이고 Realtime은 그대로다.
+    (void)view.Navigation().TakeCut();
+    view.SetViewportType(EditorViewportType::Top);
+    CHECK(changes == 2);
+    CHECK(view.ViewportType() == EditorViewportType::Top);
+    CHECK(view.Navigation().TakeCut());
+    CHECK(view.IsRealtime());
+    CHECK(view.ViewMode() == render::RenderViewMode::Lit);
+    REQUIRE(view.SetViewMode(render::RenderViewMode::Unlit));
+    CHECK(changes == 3);
+    view.SetViewportType(EditorViewportType::Top);
+    CHECK(changes == 3);
+    view.SetViewportType(EditorViewportType::Perspective);
+    CHECK(view.ViewMode() == render::RenderViewMode::Wireframe);
+    CHECK(changes == 4);
+
+    // Realtime도 알린다.
+    view.SetRealtime(false);
+    CHECK(changes == 5);
+}
+
+TEST(EditorViewport_ViewFrameAndFov) {
+    ViewportBench bench(EditorViewportType::Perspective);
+    REQUIRE(bench.ok);
+    EditorViewportView& view = *bench.view;
+    (void)view.Navigation().TakeCut();
+
+    // 320 × 240에서 |extent| = 50 → 반경 50 × 4/3, 화각 90°라 거리 = 반경이다.
+    const Vec3d center(100.0, 200.0, 300.0);
+    REQUIRE(view.FrameBox(center, Vec3d(30.0, 40.0, 0.0)));
+    const editor::EditorViewportCamera& camera = view.Navigation().Camera();
+    CHECK(NearVec(camera.perspective.lookAt, center));
+    CHECK(
+        NearVec(camera.perspective.location, center - ViewDefaultForward * (50.0 * 320.0 / 240.0)));
+    CHECK(view.Navigation().TakeCut());
+
+    // 유한하지 않으면 거부하고 카메라는 그대로다.
+    const Vec3d location = camera.perspective.location;
+    CHECK(!view.FrameBox(Vec3d(platform::PlatformMath::QuietNaN<double>(), 0.0, 0.0),
+                         Vec3d(1.0, 1.0, 1.0)));
+    CHECK(NearVec(view.Navigation().Camera().perspective.location, location));
+
+    // 화각만 바꾸고 cut이 아니다. 범위로 자른다.
+    REQUIRE(view.SetFieldOfView(60.0));
+    CHECK(Near(view.Navigation().Camera().fovDegrees, 60.0));
+    CHECK(!view.Navigation().TakeCut());
+    REQUIRE(view.SetFieldOfView(500.0));
+    CHECK(Near(view.Navigation().Camera().fovDegrees, 170.0));
+    CHECK(!view.SetFieldOfView(platform::PlatformMath::QuietNaN<double>()));
+    CHECK(Near(view.Navigation().Camera().fovDegrees, 170.0));
 }
 
 } // namespace editor_viewport_view_tests_file

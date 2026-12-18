@@ -26,6 +26,8 @@ struct EditorViewportViewInput {
     // 출력 렌더 타깃 handle이다(채울 때마다 서비스에서 다시 읽는다 — STD200).
     render::RenderHandle target{};
     uint32 frameIndex = 0;
+    // 보기 모드다(37.12절 4 — 렌더러 설정 뒤에 실어 설정이 덮지 않는다).
+    render::RenderViewMode viewMode = render::RenderViewMode::Lit;
     bool cut = false;
     // 편집 view인가다(Tryout 게임 view는 거짓 — 37.4절 2).
     bool editorView = true;

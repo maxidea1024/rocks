@@ -31,6 +31,7 @@ bool FillEditorViewportView(const EditorViewportCamera& camera,
 
     view.id = input.id;
     view.editorView = input.editorView;
+    view.viewMode = input.viewMode;
     view.cameraRotation = camera.ViewRotation();
     if (camera.IsPerspective()) {
         view.projection = render::ViewProjection::Perspective;

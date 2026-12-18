@@ -59,17 +59,20 @@ TEST(EditorViewport_FillPerspective) {
     CHECK(view.outputTarget.slot == (SlotHandle{3, 2}));
     CHECK(view.frameIndex == 7u);
     CHECK(view.cut);
+    CHECK(view.viewMode == render::RenderViewMode::Lit);
 
-    // 화각을 바꾸면 라디안으로 옮긴다. 게임 view로도 채울 수 있다.
+    // 화각을 바꾸면 라디안으로 옮긴다. 게임 view로도 채울 수 있다. 보기 모드를 싣는다.
     EditorViewportCamera narrow;
     narrow.fovDegrees = 60.0;
     EditorViewportViewInput input = SampleInput();
     input.editorView = false;
     input.cut = false;
+    input.viewMode = render::RenderViewMode::DetailLighting;
     REQUIRE(FillEditorViewportView(narrow, input, view));
     CHECK(Near(view.horizontalFov, 1.0471975511965976));
     CHECK(!view.editorView);
     CHECK(!view.cut);
+    CHECK(view.viewMode == render::RenderViewMode::DetailLighting);
 }
 
 TEST(EditorViewport_FillOrtho) {

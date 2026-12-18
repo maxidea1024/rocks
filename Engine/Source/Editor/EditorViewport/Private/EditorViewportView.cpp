@@ -65,10 +65,72 @@ void EditorViewportView::SetRealtime(bool realtime) noexcept {
     onRealtimeChanged_.ExecuteIfBound(realtime);
     InvalidatePaint();
     UpdateTimer();
+    onViewChanged_.ExecuteIfBound();
 }
 
 void EditorViewportView::SetOnRealtimeChanged(RealtimeChangedHandler&& handler) noexcept {
     onRealtimeChanged_ = Move(handler);
+}
+
+void EditorViewportView::SetViewportType(EditorViewportType type) noexcept {
+    if (navigation_.Camera().type == type) {
+        return;
+    }
+
+    navigation_.SetViewportType(type);
+    InvalidatePaint();
+    UpdateTimer();
+    onViewChanged_.ExecuteIfBound();
+}
+
+render::RenderViewMode EditorViewportView::ViewMode() const noexcept {
+    return navigation_.Camera().IsPerspective() ? perspectiveViewMode_ : orthoViewMode_;
+}
+
+Result<void> EditorViewportView::SetViewMode(render::RenderViewMode mode) noexcept {
+    if (static_cast<uint8>(mode) > render::LastRenderViewMode) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    render::RenderViewMode& current =
+        navigation_.Camera().IsPerspective() ? perspectiveViewMode_ : orthoViewMode_;
+    if (current == mode) {
+        return Result<void>::Success();
+    }
+
+    current = mode;
+    InvalidatePaint();
+    onViewChanged_.ExecuteIfBound();
+    return Result<void>::Success();
+}
+
+Result<void> EditorViewportView::FrameBox(const Vec3d& center, const Vec3d& extent) noexcept {
+    auto framed = FrameEditorViewportBox(navigation_.Camera(), center, extent, pixelSize_, false);
+    if (!framed) {
+        return Result<void>::Failure(framed.Error());
+    }
+
+    if (auto set = navigation_.SetCamera(framed.Value()); !set) {
+        return set;
+    }
+
+    InvalidatePaint();
+    UpdateTimer();
+    return Result<void>::Success();
+}
+
+Result<void> EditorViewportView::SetFieldOfView(double degrees) noexcept {
+    const uint64 revision = navigation_.Revision();
+    if (auto set = navigation_.SetFieldOfView(degrees); !set) {
+        return set;
+    }
+
+    AfterInput(revision);
+    return Result<void>::Success();
+}
+
+void EditorViewportView::SetOnViewChanged(ViewChangedHandler&& handler) noexcept {
+    onViewChanged_ = Move(handler);
 }
 
 bool EditorViewportView::FillView(render::ViewDesc& view, render::ViewId id,
@@ -89,6 +151,7 @@ bool EditorViewportView::FillView(render::ViewDesc& view, render::ViewId id,
                                         .size = pixelSize_,
                                         .target = handle,
                                         .frameIndex = frameIndex_,
+                                        .viewMode = ViewMode(),
                                         .cut = navigation_.TakeCut(),
                                         .editorView = editorView};
     if (!FillEditorViewportView(navigation_.Camera(), input, view)) {

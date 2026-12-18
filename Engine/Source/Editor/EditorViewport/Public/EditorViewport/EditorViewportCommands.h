@@ -1,0 +1,161 @@
+#pragma once
+
+#include <Base/Guid.h>
+#include <Core/Result.h>
+#include <EditorViewport/EditorViewportCamera.h>
+#include <EditorViewport/EditorViewportCommandIds.h>
+#include <Localization/Loc.h>
+#include <RenderData/ViewDesc.h>
+#include <UiCore/KeyChord.h>
+
+namespace rocks::ui {
+
+class CommandSet;
+
+} // namespace rocks::ui
+
+// 편집 viewport 명령 셋 "EditorViewport"의 정의다(Docs/Design/RocksStrata 37.12절 3 — UE
+// EditorViewportCommands.cpp 44–50·66–75·125행과 ToggleRealTime·FocusViewportToSelection). 글·툴팁·
+// 기본 단축키는 UE와 같다(Wireframe은 brush가 없어 "Wireframe View Mode"다). 모듈이 셋을 정의해
+// 등록하고, 시험이 같은 정의를 쓴다.
+namespace rocks::editor {
+
+// 단축키 표 범주다(UE "Common Viewport Commands").
+inline constexpr TextLiteral EditorViewportCommandsCategoryText =
+    Loc("EditorViewport.Commands.Category", "Common Viewport Commands");
+
+// 보기 종류 명령 한 줄이다.
+struct EditorViewportTypeCommand {
+    Guid id;
+    TextLiteral label;
+    TextLiteral description;
+    ui::KeyChord chord;
+    EditorViewportType type;
+};
+
+// 보기 종류 명령 전부다(UE 정의 순서 — 메뉴 순서는 툴바가 정한다).
+inline constexpr EditorViewportTypeCommand EditorViewportTypeCommands[] = {
+    {EditorViewportPerspectiveCommand,
+     Loc("EditorViewport.Commands.Perspective", "Perspective"),
+     Loc("EditorViewport.Commands.PerspectiveToolTip", "Switches the viewport to perspective view"),
+     {.key = input::Key::G, .alt = true},
+     EditorViewportType::Perspective},
+    {EditorViewportFrontCommand,
+     Loc("EditorViewport.Commands.Front", "Front"),
+     Loc("EditorViewport.Commands.FrontToolTip", "Switches the viewport to front view"),
+     {.key = input::Key::H, .alt = true},
+     EditorViewportType::Front},
+    {EditorViewportBackCommand,
+     Loc("EditorViewport.Commands.Back", "Back"),
+     Loc("EditorViewport.Commands.BackToolTip", "Switches the viewport to back view"),
+     {.key = input::Key::H, .shift = true, .alt = true},
+     EditorViewportType::Back},
+    {EditorViewportTopCommand,
+     Loc("EditorViewport.Commands.Top", "Top"),
+     Loc("EditorViewport.Commands.TopToolTip", "Switches the viewport to top view"),
+     {.key = input::Key::J, .alt = true},
+     EditorViewportType::Top},
+    {EditorViewportBottomCommand,
+     Loc("EditorViewport.Commands.Bottom", "Bottom"),
+     Loc("EditorViewport.Commands.BottomToolTip", "Switches the viewport to bottom view"),
+     {.key = input::Key::J, .shift = true, .alt = true},
+     EditorViewportType::Bottom},
+    {EditorViewportLeftCommand,
+     Loc("EditorViewport.Commands.Left", "Left"),
+     Loc("EditorViewport.Commands.LeftToolTip", "Switches the viewport to left view"),
+     {.key = input::Key::K, .alt = true},
+     EditorViewportType::Left},
+    {EditorViewportRightCommand,
+     Loc("EditorViewport.Commands.Right", "Right"),
+     Loc("EditorViewport.Commands.RightToolTip", "Switches the viewport to right view"),
+     {.key = input::Key::K, .shift = true, .alt = true},
+     EditorViewportType::Right},
+};
+
+// 보기 모드 명령 한 줄이다. name은 툴바 콤보 글이다(UE 보기 모드 표시 이름).
+struct EditorViewportViewModeCommand {
+    Guid id;
+    TextLiteral label;
+    TextLiteral description;
+    ui::KeyChord chord;
+    render::RenderViewMode mode;
+    TextLiteral name;
+};
+
+// 보기 모드 명령 전부다(UE View Modes 메뉴 순서 — 렌더러 RenderViewMode 여섯).
+inline constexpr EditorViewportViewModeCommand EditorViewportViewModeCommands[] = {
+    {EditorViewportLitModeCommand,
+     Loc("EditorViewport.Commands.LitMode", "Lit View Mode"),
+     Loc("EditorViewport.Commands.LitModeToolTip", "Renders the scene with normal lighting"),
+     {.key = input::Key::Digit4, .alt = true},
+     render::RenderViewMode::Lit,
+     Loc("EditorViewport.ViewMode.Lit", "Lit")},
+    {EditorViewportUnlitModeCommand,
+     Loc("EditorViewport.Commands.UnlitMode", "Unlit View Mode"),
+     Loc("EditorViewport.Commands.UnlitModeToolTip", "Renders the scene with no lights"),
+     {.key = input::Key::Digit3, .alt = true},
+     render::RenderViewMode::Unlit,
+     Loc("EditorViewport.ViewMode.Unlit", "Unlit")},
+    {EditorViewportWireframeModeCommand,
+     Loc("EditorViewport.Commands.WireframeMode", "Wireframe View Mode"),
+     Loc("EditorViewport.Commands.WireframeModeToolTip", "Renders the scene in wireframe"),
+     {.key = input::Key::Digit2, .alt = true},
+     render::RenderViewMode::Wireframe,
+     Loc("EditorViewport.ViewMode.Wireframe", "Wireframe")},
+    {EditorViewportDetailLightingModeCommand,
+     Loc("EditorViewport.Commands.DetailLightingMode", "Detail Lighting View Mode"),
+     Loc("EditorViewport.Commands.DetailLightingModeToolTip",
+         "Renders the scene with detailed lighting only"),
+     {.key = input::Key::Digit5, .alt = true},
+     render::RenderViewMode::DetailLighting,
+     Loc("EditorViewport.ViewMode.DetailLighting", "Detail Lighting")},
+    {EditorViewportLightingOnlyModeCommand,
+     Loc("EditorViewport.Commands.LightingOnlyMode", "Lighting Only View Mode"),
+     Loc("EditorViewport.Commands.LightingOnlyModeToolTip",
+         "Renders the scene with lights only, no textures"),
+     {.key = input::Key::Digit6, .alt = true},
+     render::RenderViewMode::LightingOnly,
+     Loc("EditorViewport.ViewMode.LightingOnly", "Lighting Only")},
+    {EditorViewportReflectionsModeCommand,
+     Loc("EditorViewport.Commands.ReflectionsMode", "Reflections View Mode"),
+     Loc("EditorViewport.Commands.ReflectionsModeToolTip",
+         "Renders the scene with reflections only"),
+     {},
+     render::RenderViewMode::Reflections,
+     Loc("EditorViewport.ViewMode.Reflections", "Reflections")},
+};
+
+// Realtime 토글 글·툴팁이다(UE ToggleRealTime — Ctrl+R).
+inline constexpr TextLiteral EditorViewportRealtimeLabelText =
+    Loc("EditorViewport.Commands.ToggleRealTime", "Realtime");
+inline constexpr TextLiteral EditorViewportRealtimeDescriptionText =
+    Loc("EditorViewport.Commands.ToggleRealTimeToolTip",
+        "Toggles real time rendering in this viewport");
+inline constexpr ui::KeyChord EditorViewportRealtimeChord{.key = input::Key::R, .control = true};
+// Frame Selected 글·툴팁이다(UE FocusViewportToSelection — F).
+inline constexpr TextLiteral EditorViewportFrameSelectedLabelText =
+    Loc("EditorViewport.Commands.FocusViewportToSelection", "Frame Selected");
+inline constexpr TextLiteral EditorViewportFrameSelectedDescriptionText =
+    Loc("EditorViewport.Commands.FocusViewportToSelectionToolTip",
+        "Centers the viewport on the selected actors");
+inline constexpr ui::KeyChord EditorViewportFrameSelectedChord{.key = input::Key::F};
+
+// 명령 수다(보기 종류 일곱 + 보기 모드 여섯 + Realtime + Frame Selected).
+inline constexpr uint32 EditorViewportCommandCount = 15;
+
+// set에 명령 열다섯을 정의한다(이미 정의된 id는 그대로 — 모듈을 다시 시작해도 같은 정의). 오류는
+// ui::CommandSet::Add의 것이다.
+//
+// 사용 예:
+//   ui::CommandSet set(allocator);
+//   if (auto defined = DefineEditorViewportCommands(set); !defined) { return defined; }
+ROCKS_EDITORVIEWPORT_API Result<void> DefineEditorViewportCommands(ui::CommandSet& set) noexcept;
+
+// 보기 종류의 명령 줄이다(툴바 Camera 콤보 글 — UE GetCameraSubmenuLabelFromViewportType).
+ROCKS_EDITORVIEWPORT_API const EditorViewportTypeCommand&
+EditorViewportTypeCommandOf(EditorViewportType type) noexcept;
+// 보기 모드의 명령 줄이다(툴바 View Modes 콤보 글).
+ROCKS_EDITORVIEWPORT_API const EditorViewportViewModeCommand&
+EditorViewportViewModeCommandOf(render::RenderViewMode mode) noexcept;
+
+} // namespace rocks::editor
