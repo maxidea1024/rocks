@@ -102,6 +102,10 @@ struct StaticMeshImportSpec {
     // 재임포트에서도 설정(LOD 빌드·축소·화면 크기, 에셋 설정·참조 둘)을 명세 값으로 바꾼다(교환
     // 경로처럼 원본 쪽이 설정의 정본일 때). 거짓이면 재임포트가 옛 설정을 보존한다(UE와 같다).
     bool replaceSettingsOnReimport = false;
+    // 끝에 라이트맵 설정 제약(EnforceStaticMeshLightmapRestrictionsFromSource — Docs/Design/Ignis
+    // 14.7.3절)을 에셋 값에 적용하고 바뀐 필드마다 LightmapSettingAdjusted 경고를 남긴다. 교환
+    // 경로는 UE가 이미 적용한 값을 그대로 받으므로 끈다.
+    bool enforceLightmapRestrictions = true;
 };
 
 // spec으로 output(context.Output이 준 StaticMesh)을 채운다(5.5.3절). 먼저 모두 검증하고(LOD 수

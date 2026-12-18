@@ -38,6 +38,12 @@
 | IGD28 | 라이트맵 굽기 시험의 기본 장면은 Cornell box 레벨이다(13.3.1절 — 사용자 결정 2026-12-18 "라이트맵 빌드 테스트는 코넬 박스 형태로 구성한다음해"). 시험은 광원·이동성·칸막이 같은 변형만 더한다 | 시험마다 따로 만든 장면: 결과를 서로 대조하기 어렵고 다중 반사·색 번짐이 드러나지 않는 장면이 섞인다. 식 정답 장면(white furnace·평면)은 정답 계산을 위해 따로 둔다 |
 | IGD29 | 라이트맵 UV 검사기는 굽기가 실제로 읽는 채널(제약을 적용한 `lightMapCoordinateIndex`)을 검사한다(14.7.4절) | UE 일괄 보고 `CheckLightMapUVs`처럼 좌표 번호 0 이하·채널 둘 이상이면 1을 검사: 굽기 보고에 굽기가 쓰지 않는 채널의 결과가 들어간다(UE Lightmass도 `LightMapCoordinateIndex`를 쓴다) |
 | IGD30 | UE `FLayoutUV` 결과와의 chart 수·면적 비 대조는 IG-U(13.9절)에서 한다. IG2는 해석 가능한 입력(평면·상자·원통·격자)으로 배치 규칙을 확인한다(14.7.5절) | IG2에서 대조: UE가 만든 라이트맵 UV를 담은 교환 묶음이 아직 없어 대조 기준이 없다 |
+| IGD31 | 굽기 설정 형(`LightBakeWorldSettings`·enum·범위 검사)은 새 런타임 모듈 `StaticLightingTypes`(Core·CoreTypeBindings만)에 두고 World와 `StaticLighting`이 함께 쓴다(14.8.1절) | `StaticLighting`에 두고 World가 의존: Texture·AssetRuntime·GraphicsTypes가 World에 공개로 들어와 "World는 텍스처 모듈을 모른다"·14.6.1절 원칙이 깨진다. World에 두기: `LevelLightingData` 헤더 snapshot을 `StaticLighting`이 담을 수 없다 |
+| IGD32 | 형식 판이 다른 `LevelLightingData`·`BakeScene`은 `CorruptData`다 | `UnsupportedVersion`: `ErrorCode`에 없다(에셋 진단 코드에만 있다). 기존 `Validate`도 `CorruptData`다 |
+| IGD33 | 추출은 조작 집합(편입 Level 전부 — 광원·하늘·볼륨·가림)과 굽기 집합(`buildLevels` — 할당)을 나눈다. UE `ShouldOperateOnLevel`·`ShouldBuildLightingForLevel`과 같다 | 굽기 집합만 담기: 굽지 않는 Level의 벽·광원이 사라져 결과가 편입 상태와 달라진다 |
+| IGD34 | LOD 공유 UV 대조(IGN009)는 IG3d가 함수와 손으로 만든 LOD 시험까지 만들고, 추출 경로 시험은 축소 LOD 빌드가 생기는 단계가 더한다(RQ-IG8) | IGN009를 미룸: 축소 LOD가 생길 때 대조 규칙이 없다. 원본 LOD로 시험: 원본이 있는 LOD는 공유가 아니라서 만들 수 없다 |
+| IGD35 | 하늘 광원이 둘 이상이면 굽기 키가 가장 작은 것을 쓰고 나머지마다 IGN029 | UE GPU Lightmass(나중 등록한 것): Rocks 등록 순서는 결정적이지 않다. CPU Lightmass(모두): 런타임 렌더러는 하늘 하나만 써서 굽기와 런타임이 어긋난다 |
+| IGD36 | `BakeScene` Settings chunk에는 결과를 바꾸는 값만 넣는다. backend·진행 막대·workload·예산은 worker 인자로 넘긴다 | 설정 전부: 진행 막대를 바꿔도 revision이 바뀌어 재개가 깨진다(4.5절 "실행 환경은 넣지 않는다") |
 
 ### 15.2 UE와 다른 점
 
@@ -68,14 +74,22 @@
 | Level 인스턴스 볼륨 라이트맵 | 소유 Level 볼륨에 합침, 인스턴스 Level은 볼륨을 장면에 넣지 않음 | 인스턴스마다 따로 두고 편입·해제 때 합치고 뺀다 | IGD27 |
 | 라이트맵 UV 배치 래스터 정수 | int32(2048 초과에서 넘침) | int64(설정 상한 2048이라 결과 같음) | 14.7.1절 |
 | 라이트맵 UV 배치 정렬 | `Algo::IntroSort`(불안정) | 같은 IntroSort를 그대로 옮김 | 결정적이고 UE와 bit 같음(14.7.1절) |
+| 라이트맵 UV 채널이 가득 찬 dst | 채널 밖 번호에 씀(범위 검사 실패) | 마지막 채널에 씀 | 빌드가 멈추지 않음(14.7.2절) |
+| 라이트맵 설정 제약 경고 | 없음(조용히 고침) | 바뀐 필드마다 `LightmapSettingAdjusted`(detail = 필드) | 조용한 변경 금지(14.7.3절) |
 | 라이트맵 UV `minLightmapResolution` 범위 | 메타값 1–2048, 3 미만이면 uint32로 감김 | 3–2048, 밖이면 `InvalidSetting` | 14.7.2절 |
 | 라이트맵 설정 제약 시점 | 빌드·`PostLoad`에서 에셋 값을 고침 | 임포트만 에셋에 쓰고, 쿠킹·추출·렌더 proxy는 제약한 값을 씀 | 14.7.3절 |
 | 빌드 LOD UV 채널 0개 | `NumUVs > 0` check 실패 | 1로 셈 | 14.7.3절 |
 | baked LOD가 있는 메시의 LOD 공유 | (baked LOD 없음 — 축소 LOD는 base UV 상속) | 따로 굽기(LOD 0 UV는 Rocks가, baked LOD UV는 UE가 만듦) | 14.7.4절 |
 | 라이트맵 UV 검사 채널 | 좌표 번호 0 이하·채널 둘 이상이면 1 | 굽기가 읽는 채널 | IGD29 |
+| 라이트맵 atlas 크기 범위 밖 | `Clamp(RoundUpToPowerOfTwo(x), 512, 4096)`로 조용히 고침(`WorldSettings.cpp:890`) | IGN026로 거부 | 조용한 대체 금지 |
+| boost 음수 | `FLightmassPrimitiveSettings`에 하한 없음 | setter가 거부(≥ 0) | 음의 빛 |
+| 볼륨 라이트맵 밀도 범위 | `AllowedMipLevelRange` 범위 제한 없음 | 0 ≤ min ≤ max ≤ 3(벽돌 단계 넷 — 9.5절) | 14.8.2절 |
+| 하늘 cubemap 없음 | GPU Lightmass는 log 뒤 하늘을 뺌 | IGN030 Error | 조용한 대체 금지 |
+| 하늘 광원 여럿 | GPU: 나중 등록, CPU: 모두 | 키가 가장 작은 것 + IGN029 | IGD35 |
 
 ### 15.3 개정 기록
 
+- 개정 20(2026-12-19): IG3 세부(14.8절) — IG3a 설정 형(새 모듈 `StaticLightingTypes`)·필드, IG3b 볼륨·portal, IG3c `BakeScene` 형식(필드 순서·표기·정렬·읽기 검사), IG3d 추출(조작·굽기 집합, ForceSurface, 그림자 AND, IES, 대상 Level 테이블, Task 병렬), IG3e 가림 전용 ISM·Terrain. 지문·hook·광원 테이블은 IG4b로. 진단 IGN026–IGN031(4.6절), IGD31–IGD36, RQ-IG7·RQ-IG8, 4.2절 광원 설정 자리 `LightComponent`. 설계 리뷰 반영(15.4절 리뷰 7).
 - 개정 16(2026-12-18): IG2 세부(14.7절) — 세 커밋(IG2a `LightmapUvLayout`·2D 할당기, IG2b 빌드 연결·채널 규칙·`LightmapUvPackFailed`·설정 제약·`LightmapSettingAdjusted`·임포트 기본값·쿠킹 키, IG2c 검사기·해상도·LOD 규칙), UE 옮김 값(임계값·배율 탐색·병렬 문턱), 시험(14.7.5절). IGD29(검사 채널)·IGD30(UE 대조는 IG-U). 리뷰 반영: 배치 실패는 경고(UE와 같이 빌드 계속), 첫 성공 탐색은 빈 래스터로 끝남(`ScaleUnderflow` 없음), 검사기 식(외적 곱 ≥ 0.001), 쿠킹 제약은 render 경로, 임포트 해상도는 UE Interchange와 같이 쓰지 않음(4), `WorkerScheduler`, wedge 단위 입력, 스킨 보존 유지, baked LOD·complex 충돌 빌드는 생성 안 함, 설정 검증, 병렬 중단 규칙, 5장 정정(배율 하나·좌표 번호는 임포트가 맞춤·검사 시점).
 - 개정 15(2026-12-18): IG1c2b 시험 장면을 정함(14.6.9절) — Cornell box 모양 레벨, 조명 자료·텍스처는 alwaysCook 밖(`Follow`·`Skip` 판정만으로 대상), 쿠킹 참조는 AssetManager 적재로 확인. 시험 파일 `StaticLightingCook/Tests/LightingCookFlowTests.cpp`.
 - 개정 14(2026-12-18): 라이트맵 굽기 시험의 기본 장면을 Cornell box 레벨로 정함(13.3.1절, IGD28 — 사용자 결정). 형태·재질 값·변형·쓰는 곳, 장면 함수는 IG3·TestContent 레벨은 IG7(14.5절).
@@ -95,6 +109,35 @@
 
 ### 15.4 리뷰
 
+리뷰 7(2026-12-19, IG3 설계 — 14.8절, 서브에이전트 하나, 읽기 전용):
+
+| 지적 | 반영 |
+| --- | --- |
+| World → `StaticLighting` 공개 의존이 레이어 원칙을 깸 | 새 모듈 `StaticLightingTypes`(IGD31) |
+| `UnsupportedVersion`은 `ErrorCode`에 없음 | 판 불일치는 `CorruptData`(IGD32) |
+| LOD 공유 인스턴스가 8.1.1절과 모순, IGN009가 지금 나올 수 없음 | 공유면 LOD 0만, 대조 함수와 손 LOD 시험, 추출 경로 시험은 RQ-IG8(IGD34) |
+| ISM·Terrain을 가림에서도 빼 4.1절과 모순 | IG3e로 가림 전용 추출, Polyte는 RQ-IG7 |
+| 해상도 0 진단이 5.4절과 다름, 제약 뒤 값 모호, `LightmapSettingAdjusted` 빠짐 | IGN002 detail 1, 제약 뒤 메시 값 명시, IGN031 |
+| atlas 크기 범위·UE 근거 틀림 | 512–4096, 15.2절 |
+| 그림자 플래그가 static 값만 봄 | `castShadow && castStaticShadow`(광원·하늘도) |
+| `ForceSurface` 무시, `ForceVolumetric`가 IGN004보다 뒤 | UE `HasStaticLighting`대로, 판정 순서 |
+| 인스턴스·광원의 Level 몫 기록 없음 | `BakeExtractResult` 대상 Level 테이블 |
+| 정렬·중복 키가 LOD를 빼먹음, 진단 동률, Guid 무작위로 만들 수 없는 시험 | (key, subIndex, lod), (코드, object, detail), `guidSeed` |
+| 실행 환경 값이 revision에 들어감 | Settings chunk 축소(IGD36) |
+| IES가 7장과 모순, IGN011을 worker가 낼 수 없음 | `iesProfile` 추출, IGN011은 추출이 냄 |
+| 조합 키에 슬롯 이름 | `AssetId`만 |
+| 광원 설정이 하늘에도 생김 | `LightComponent`로 |
+| UE 인용 오류(GetLightmapType 위치, boost ClampMin, MaxBounces, 하늘 둘, mip 범위) | 정정 |
+| 모듈 의존 빠짐(WorldIntegration·TextureTools·Serialization 등), 메시 bulk 읽기 경로 | 3.2절·14.8.4절 의존 테이블, `Package::BulkBytes` |
+| 볼록체 형상 없음, 형상 실패 진단 없음 | 상자·구·캡슐, IGN028 detail 2 |
+| cubemap null·축소 aliasing | IGN030, 2 × 2 상자 평균 축소 |
+| API(Level 포인터, allocator 인자, 진단 enum 자리, Auto backend, 실패 때 out) | `ObjectHandle`, 모듈 기본 allocator, `IgnisCore`, Validate 거부, out 비움 |
+| 부분 굽기에서 다른 Level을 아예 뺌 | 조작·굽기 집합(IGD33) |
+| 파일 필드 순서·행렬·bool 표기, 남는 byte, zstd 수준 | 표기 규칙, `BakeTransform` 축 벡터, 수준 3 단일 스레드 |
+| 게임 스레드 O(n²) 계산 | snapshot 뒤 Task 병렬 |
+| stale 참조(14.6.8·14.6.9·15장·WorldSettings 5장·4.5절 chunk·4.6절) | 모두 정정, IGN026–IGN031을 이번 개정에 4.6절로 |
+| 시험 빈틈(IGN023·광원 종류·ForceSurface·여러 진단·형상 실패·castShadow), Cornell box 해상도·벽 두께·머티리얼 참조 | 14.8.7절 보강, override 128·64, 벽 10 cm, `AssetId` |
+
 리뷰 6(2026-12-18, IG1c 설계 — 14.6.9절·에셋 시스템 10.2절 "IG1c1 개정", 서브에이전트 하나, 읽기 전용):
 
 | 지적 | 반영 |
@@ -104,7 +147,7 @@
 | `lightingData`가 Soft라 기본 설정에서 조명 자료가 쿠킹되지 않음(14.6.7절 문장 틀림) | hook을 세 갈래 판정(`Default`·`Skip`·`Follow`)으로, 레벨 처리기가 `LightBake.LevelData` 태그 간선을 `Follow` |
 | 에디터 소스 준비 폐포(`EditorPrepareTable`)가 판정 없이 Hard를 따라가 붙을 기록이 어긋남 | 공용 판정 helper를 소스 폐포도 씀 |
 | UE 근거가 런타임 판정(`AllowHighQualityLightmaps`)뿐 | 쿠킹 기준 `SupportsFeature`·Android Vulkan SM5·IOS Metal SM5/SM6, ES3.1급 형식이라 거짓임을 적음 |
-| `r.SupportLowQualityLightmaps`는 쿠킹 기준이 아님 | `lowQualityLightmaps`는 Rocks 확장, UE 굽기 쪽 대응은 IG3 후속, VT·서버 쿠킹 기록 |
+| `r.SupportLowQualityLightmaps`는 쿠킹 기준이 아님 | `lowQualityLightmaps`는 Rocks 확장, UE 굽기 쪽 대응은 IG7(14.8.1절), VT·서버 쿠킹 기록 |
 | 낡은 태그를 `CorruptPackage`로, 반대 방향은 조용히 통과 | 남기는 텍스처 `Skip`은 `MissingDependency`(NotFound), 태그 없음은 경고 `StaleIndexTags` |
 | 빠진 의존이 색인에 없을 때 단계마다 결과가 다름 | 실행기 `MissingDependency`가 맞다고 기록(에디터 자료 손상) |
 | 시험·계약 빈칸(디렉터리 뿌리·계약 위반·타입 0·소스 붙기·hook 스레드·그림자 역할) | 시험 목록, hook 계약(Registry 안 건드림·소스 스레드), 대표 타입 0은 판정 없음, `LightBake.ShadowTexture` |
@@ -130,7 +173,7 @@
 | `OpenStreamedBulk`는 패키지 안 bulk에 Unsupported | 패키지 안은 `With` + `Package::BulkBytes`, sidecar는 `OpenStreamedBulk` |
 | Deinitialize 뒤 늦은 callback이 소멸한 등록부를 건드림 | 공유 통지 창(inbox), 내린 뒤 `Cancelled`는 Warning 없음 |
 | 인스턴스 Level 볼륨이 UE와 다른데 기록 없음, 합치기 기준 볼륨 표시 없음 | IGD27·15.2절, `VolumeLightmapFound::isBase` |
-| 유효성 hook이 컴포넌트를 받지 않아 지문을 못 냄 | hook과 `FindValid*`가 컴포넌트를 받음, 키만 아는 관련 광원은 Ignis 테이블(IG3) |
+| 유효성 hook이 컴포넌트를 받지 않아 지문을 못 냄 | hook과 `FindValid*`가 컴포넌트를 받음, 키만 아는 관련 광원은 Ignis 테이블(IG4b — 14.8절) |
 | 상주 경로 형 판정 없음, 훑기가 파괴 대기 Level을 올림, 11.3.1절 hook 위치, 중복 키 드러남 알림 | 등록부 형 판정, `World::IsLevelPendingDestroy`, 정정, "알리지 않음" 명시 |
 | 시험 목록 빠짐 9건 | 시험 목록에 더함 |
 

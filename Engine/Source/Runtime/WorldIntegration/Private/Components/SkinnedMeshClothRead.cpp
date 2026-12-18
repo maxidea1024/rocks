@@ -141,16 +141,10 @@ Result<void> ReadSkinnedMeshCloth(const SkeletalMesh& mesh, ObjectRegistry* regi
     for (usize index = 0; index < mesh.clothing.Size(); ++index) {
         const ClothingData& source = mesh.clothing[index];
         SkinnedMeshCloth cloth(allocator);
-        auto data = UniquePtr<ClothingData>::TryMake(allocator, allocator);
-        if (!data) {
-            return Result<void>::Failure(data.Error());
-        }
-
-        if (auto copied = CopyClothingData(source, *data.Value()); !copied) {
+        if (auto copied = CopyClothingSimulationData(source, cloth.data); !copied) {
             return copied;
         }
 
-        cloth.data = Move(data.Value());
         const ObjectHandle physicsAsset = source.physicsAsset.Handle();
         if (!physicsAsset.IsNull()) {
             cloth.hasCollision = true;

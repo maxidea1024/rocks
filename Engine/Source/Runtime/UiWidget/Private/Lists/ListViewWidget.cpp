@@ -132,6 +132,16 @@ void ListViewWidget::SetIsItemSelectable(Delegate<bool(ObjectHandle)>&& selectab
     isItemSelectable_ = Move(selectable);
 }
 
+Span<const uint64> ListViewWidget::ItemChildKeys(ObjectRegistry&, uint64) noexcept {
+    return {};
+}
+
+void ListViewWidget::BeginItemChildren() noexcept {
+}
+
+void ListViewWidget::EndItemChildren(ObjectRegistry&, bool) noexcept {
+}
+
 bool ListViewWidget::HasForeignSource() const noexcept {
     // UseObjectItems나 바탕의 SetSource로 준 원본이다(엔트리 원본이 아닌 것).
     const TableRowSource* source = Source();

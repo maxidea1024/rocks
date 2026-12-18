@@ -1,6 +1,7 @@
 #include <UiWorld/GameViewportUi.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <UiScreens/ScreenInputRouter.h>
 #include <UiWorld/GameViewportUiSubsystem.h>
@@ -12,7 +13,7 @@ namespace {
 constexpr LogCategory LogGameViewportUi{"UiWorld"};
 // 어느 플레이어에게도 가지 않은 패드 상태·창 사건을 UI에 알릴 때의 사용자 번호다(플레이어 번호는
 // 0부터 빈 번호를 쓰므로 닿지 않는다 — focus가 없어 키 취소가 아무에게도 가지 않는다).
-constexpr uint32 GameViewportUnroutedUser = ~uint32{0};
+constexpr uint32 GameViewportUnroutedUser = NumericLimits<uint32>::Max();
 
 // 창 대상의 clear 색이다(장면 위 Load라 쓰이지 않는다 — 계약상 값만 둔다).
 constexpr LinearColor GameViewportUnusedClear{0.0f, 0.0f, 0.0f, 1.0f};

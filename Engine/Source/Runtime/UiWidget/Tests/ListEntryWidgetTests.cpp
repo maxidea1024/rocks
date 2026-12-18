@@ -8,6 +8,7 @@
 #include <UiWidget/Layout/SpacerWidget.generated.h>
 #include <UiWidget/Lists/ListViewWidget.generated.h>
 #include <UiWidget/Lists/TileViewWidget.generated.h>
+#include <UiWidget/Lists/TreeViewWidget.generated.h>
 #include <UiWidgetTestFixtures/ListEntryFixtureWidget.generated.h>
 #include <UiWidgetTestFixtures/UiWidgetTestFixtures.module.generated.h>
 
@@ -501,6 +502,134 @@ TEST(UiWidget_ListEntrySourceConflicts) {
     bench.app.SetRoot({});
     REQUIRE(entries.SetEntryWidgetClass({}));
     CHECK(entries.EntryWidgetClass().Id() == TypeId{});
+}
+
+// 트리 엔트리(53.7.1절 12항 — UE UTreeView): 자식 delegate가 보이는 항목의 자식을 주고, 펼친
+// 항목의 자식 엔트리가 자식 항목을 받는다. 펼침·접힘은 엔트리에 펼침 통지만 낸다(항목 통지는 다시
+// 내지 않는다). 자식만 쥔 쪽이 없어도 트리 캐시가 쥐어 거두지 않는다. 자식 묻기 실패는 Warning
+// 한 번과 자식 없음이다.
+TEST(UiWidget_TreeEntryWidgetsChildrenAndExpansion) {
+    constexpr uint32 TreeRoots = 3;
+    constexpr uint32 TreeChildren = 2;
+    constexpr int64 EntryExpandedMark = 5;
+    constexpr int64 EntryCollapsedMark = 6;
+    EntryListBench bench;
+    REQUIRE(bench.Build(4207));
+    test::WarningCapture warnings;
+    REQUIRE(warnings.started);
+    const auto access = bench.objects->OwnerAccess();
+    ObjectAccessScope scope(access);
+    const ObjectHandle treeId = bench.MakeList<TreeViewWidget>(FixtureEntryClass());
+    REQUIRE(!treeId.IsNull());
+    REQUIRE(bench.AddItems(treeId, TreeRoots));
+    // 첫 뿌리의 자식이다 — 아무도 고정하지 않는다(트리 캐시만 쥔다).
+    Array<ObjectHandle> children(bench.allocator);
+    for (uint32 i = 0; i < TreeChildren; ++i) {
+        auto child =
+            bench.objects->NewObject<SpacerWidget>(access, GeneratedType<SpacerWidget>::Id());
+        REQUIRE(child);
+        REQUIRE(children.TryPushBack(child.Value().Handle()));
+    }
+
+    const ObjectHandle parent = bench.items[0];
+    const ObjectHandle failing = bench.items[1];
+    int32 queries = 0;
+    const auto treeOf = [&]() noexcept -> TreeViewWidget* {
+        auto borrowed = bench.objects->ResolveForWrite<TreeViewWidget>(access, treeId);
+        return borrowed ? borrowed.Value().Get().Value() : nullptr;
+    };
+
+    REQUIRE(treeOf() != nullptr);
+    treeOf()->SetOnGetItemChildren(TreeViewWidget::GetItemChildren::CreateLambda(
+        [&](ObjectRegistry&, ObjectHandle item, Array<ObjectHandle>& out) noexcept {
+            ++queries;
+            if (item == failing) {
+                return Result<void>::Failure(ErrorCode::NotFound);
+            }
+
+            if (item == parent) {
+                for (const ObjectHandle child : children) {
+                    if (auto pushed = out.TryPushBack(child); !pushed) {
+                        return pushed;
+                    }
+                }
+            }
+
+            return Result<void>::Success();
+        }));
+    REQUIRE(bench.Attach(treeId));
+    Array<ObjectHandle> shown(bench.allocator);
+    REQUIRE(treeOf()->DisplayedEntryWidgets(shown));
+    CHECK(shown.Size() == TreeRoots && queries >= static_cast<int32>(TreeRoots));
+    CHECK(warnings.UiWarnings() == 1);
+    CHECK(!treeOf()->IsItemExpanded(parent));
+
+    // 펼치면 자식 엔트리가 자식 항목을 받는다. 뿌리 엔트리는 펼침 통지만 받는다.
+    REQUIRE(treeOf()->SetItemExpansion(parent, true));
+    REQUIRE(bench.Update());
+    shown.Clear();
+    REQUIRE(treeOf()->DisplayedEntryWidgets(shown));
+    CHECK(shown.Size() == TreeRoots + TreeChildren && treeOf()->IsItemExpanded(parent));
+    const ObjectHandle parentEntry = treeOf()->EntryWidgetFromItem(parent);
+    REQUIRE(!parentEntry.IsNull());
+    CHECK(bench.Entry(parentEntry)->expanded && bench.Entry(parentEntry)->itemSets == 1);
+    CHECK(bench.Entry(parentEntry)->trace % EntryDigit == EntryExpandedMark);
+    for (const ObjectHandle child : children) {
+        const ObjectHandle entry = treeOf()->EntryWidgetFromItem(child);
+        REQUIRE(!entry.IsNull());
+        CHECK(bench.Entry(entry)->item == child && treeOf()->ItemFromEntryWidget(entry) == child);
+    }
+
+    // 자식은 트리 캐시만 쥐지만 보이는 동안 거두지 않는다.
+    REQUIRE(bench.objects->Collect(access));
+    for (const ObjectHandle child : children) {
+        CHECK(bench.objects->Resolve<Object>(access, child));
+    }
+
+    // 접으면 자식 행이 빠지고 뿌리 엔트리는 접힘 통지만 받는다.
+    REQUIRE(treeOf()->SetItemExpansion(parent, false));
+    REQUIRE(bench.Update());
+    shown.Clear();
+    REQUIRE(treeOf()->DisplayedEntryWidgets(shown));
+    CHECK(shown.Size() == TreeRoots && !treeOf()->IsItemExpanded(parent));
+    CHECK(!bench.Entry(parentEntry)->expanded && bench.Entry(parentEntry)->itemSets == 1);
+    CHECK(bench.Entry(parentEntry)->trace % EntryDigit == EntryCollapsedMark);
+    CHECK(treeOf()->SetItemExpansion({}, true).Error() == ErrorCode::InvalidArgument);
+    // 실패한 묻기의 Warning은 트리마다 한 번이다.
+    CHECK(warnings.UiWarnings() == 1);
+
+    // 객체 트리의 모두 펼치기·모두 접기.
+    REQUIRE(treeOf()->ExpandAll());
+    REQUIRE(bench.Update());
+    shown.Clear();
+    REQUIRE(treeOf()->DisplayedEntryWidgets(shown));
+    CHECK(shown.Size() == TreeRoots + TreeChildren);
+    treeOf()->CollapseAll();
+    REQUIRE(bench.Update());
+    shown.Clear();
+    REQUIRE(treeOf()->DisplayedEntryWidgets(shown));
+    CHECK(shown.Size() == TreeRoots);
+
+    // delegate를 바꾸면 다시 묻는다: 이제 마지막 뿌리만 첫 자식을 가진다.
+    const ObjectHandle lastRoot = bench.items[TreeRoots - 1];
+    int32 swapped = 0;
+    treeOf()->SetOnGetItemChildren(TreeViewWidget::GetItemChildren::CreateLambda(
+        [&](ObjectRegistry&, ObjectHandle item, Array<ObjectHandle>& out) noexcept {
+            ++swapped;
+            return item == lastRoot ? out.TryPushBack(children[0]) : Result<void>::Success();
+        }));
+    REQUIRE(bench.Update());
+    CHECK(swapped >= static_cast<int32>(TreeRoots));
+    REQUIRE(treeOf()->SetItemExpansion(lastRoot, true));
+    REQUIRE(bench.Update());
+    shown.Clear();
+    REQUIRE(treeOf()->DisplayedEntryWidgets(shown));
+    CHECK(shown.Size() == TreeRoots + 1);
+    CHECK(!treeOf()->EntryWidgetFromItem(children[0]).IsNull() &&
+          treeOf()->EntryWidgetFromItem(children[1]).IsNull());
+    CHECK(warnings.UiWarnings() == 1);
+    treeOf()->ReleaseElements();
+    bench.app.SetRoot({});
 }
 
 } // namespace rocks::ui

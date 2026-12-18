@@ -1,4 +1,5 @@
 #include "AssetLoaderInternal.h"
+#include <Core/Algorithms.h>
 #include <Core/Graph/StrongComponents.h>
 
 // 로더 초기화·단위 표·ResolveManifest(Hard 폐포·SCC — Core 공용 Tarjan)·요청이다(11.6절 1·2).
@@ -206,6 +207,7 @@ void AssetLoader::Impl::FreeUnitSlot(uint32 index) noexcept {
     unit.dependencies.Clear();
     unit.dependents.Clear();
     unit.requests.Clear();
+    unit.redirects.Clear();
     unit.unadmittedDependencies = 0;
     unit.waitingDependencies = 0;
     unit.interest = 0;
@@ -247,8 +249,45 @@ uint32 AssetLoader::Impl::HardTarget(uint32 entry, uint32 position) const noexce
         return LoaderNoIndex;
     }
 
-    // 매니페스트가 Hard 대상의 존재를 보장한다(AS 10.1절 6).
-    return FindEntry(dependency.asset);
+    // 매니페스트가 Hard 대상의 존재를 보장한다(AS 10.1절 6). 판은 원본과 같은 타입의 쿠킹 항목이다
+    // (LZ5d2b).
+    return FindEntry(RedirectDependency(dependency.asset));
+}
+
+AssetId AssetLoader::Impl::RedirectDependency(AssetId asset) const noexcept {
+    return redirects != nullptr ? redirects->Resolve(asset) : asset;
+}
+
+Result<void> AssetLoader::Impl::PinRedirects(LoaderUnit& unit) noexcept {
+    if (redirects == nullptr || redirects->Entries().IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    for (uint32 member : unit.members) {
+        for (const CookedManifestDependency& dependency : Entry(member).dependencies) {
+            const AssetId variant = redirects->Resolve(dependency.asset);
+            if (variant == dependency.asset) {
+                continue;
+            }
+
+            const usize at =
+                algo::LowerBound(unit.redirects.View(), dependency.asset,
+                                 [](const LocalizedAssetRedirect& pair, AssetId source) noexcept {
+                                     return GuidLess(pair.source.value, source.value);
+                                 });
+            if (at < unit.redirects.Size() && unit.redirects[at].source == dependency.asset) {
+                continue;
+            }
+
+            if (auto inserted =
+                    unit.redirects.TryInsert(LocalizedAssetRedirect{dependency.asset, variant}, at);
+                !inserted) {
+                return inserted;
+            }
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 bool AssetLoader::Impl::IsNew(uint32 entry) const noexcept {
@@ -280,7 +319,7 @@ Result<void> AssetLoader::Impl::FindComponents(uint32 rootEntry) noexcept {
                 Entry(entry).dependencies[position].kind == PackageDependencyKind::Hard) {
                 // Hard 대상이 빈 칸이다. AddEntries의 불변식(Hard 대상은 표에 있다)이 지켜지면
                 // 닿지 않는 방어다(AS 22.4절 1).
-                resolveMissing = Entry(entry).dependencies[position].asset;
+                resolveMissing = RedirectDependency(Entry(entry).dependencies[position].asset);
                 resolveReferrer = Entry(entry).asset;
                 return Result<void>::Failure(ErrorCode::NotFound);
             }
@@ -368,6 +407,9 @@ Result<uint32> AssetLoader::Impl::Resolve(uint32 rootEntry) noexcept {
         }
 
         unit.members.Sort();
+        if (auto pinned = PinRedirects(unit); !pinned) {
+            return fail(pinned.Error());
+        }
     }
 
     // 새 단위의 구성 항목에 임시로 단위 번호를 적어 간선을 찾는다(실패하면 되돌린다).

@@ -325,6 +325,17 @@ public:
     // 생존(공개된) 패키지 handle이다. 없으면 NotFound다.
     virtual Result<ObjectHandle> FindPackage(AssetId asset) noexcept = 0;
 
+    // import가 가리키는 에셋을 실제로 찾을 에셋으로 바꾼다(Localization 6.5절 LZ5d3b — 로더가
+    // 언어별 판을 고른다). InstantiatePackages가 같은 묶음 비교·FindPackage·받은 Package의 id
+    // 검사·미해결 기록 전에 부른다. 기본은 그대로다(에디터 패키지 집합은 바꾸지 않는다).
+    //
+    // 예: 원본 /Game/Ui/Logo를 import하는 패키지가 ko 판 /Game/Localized/ko/Ui/Logo를 잇는다.
+    // 인자: asset(import 대상). 오류 없음. 바꾼 에셋은 import한 하위 객체 이름을 원본과 같이
+    // 가져야 한다(아니면 MissingDependency).
+    virtual AssetId RedirectImport(AssetId asset) noexcept {
+        return asset;
+    }
+
 protected:
     ~PackageImportResolver() = default;
 };
@@ -338,7 +349,8 @@ protected:
 //
 // 인자: packages(Prepare 완료, 아직 InstantiatePackages에 넘긴 적 없음, 서로 다른 AssetId, Defer
 // 상태에 bulk entry가 있으면 SetBulkStore를 마침),
-// resolver(null이면 묶음 밖 import는 MissingDependency), outPackages(크기 = packages, i번째
+// resolver(null이면 묶음 밖 import는 MissingDependency — 있으면 import 대상을 RedirectImport로 바꾼
+// id로 찾고 진단한다), outPackages(크기 = packages, i번째
 // Package handle — 공개 전 객체).
 //
 // 오류: 인자 위반 InvalidArgument(이미 넘긴 상태를 다시 넘긴 경우, 패키지 정책(packageNativeType =

@@ -1,0 +1,196 @@
+#include <Base/NumericLimits.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Mesh/StaticMesh/StaticMesh.h>
+#include <MeshTools/LightmapUvCheck.h>
+#include <MeshTools/StaticMeshBuilder.h>
+#include <MeshTools/StaticMeshLightmapRules.h>
+#include <TestSupport/Test.h>
+
+// 라이트맵 UV 검사기와 해상도·LOD 규칙 시험이다(Docs/Design/Ignis 14.7.4·14.7.5절 IG2c, UE
+// CheckLODLightMapUVs·GetLightMapResolution·StaticMeshLight.cpp:373–375·CanLODsShareStaticLighting).
+using namespace rocks;
+namespace lightmap_uv_check_tests_file {
+
+// UV 삼각형 하나다(빌드 결과 채널 0에 정점 셋으로 넣는다).
+struct UvTriangle {
+    Vec2 a;
+    Vec2 b;
+    Vec2 c;
+};
+
+// 삼각형마다 정점 셋을 따로 둔 빌드 결과를 만든다(UV 채널 channels개 — 모든 채널이 같은 값).
+bool MakeLod(StaticMeshBuildResult& lod, Span<const UvTriangle> triangles,
+             uint32 channels = 1) noexcept {
+    lod.texCoordChannels = channels;
+    for (const UvTriangle& triangle : triangles) {
+        const Vec2 uvs[3] = {triangle.a, triangle.b, triangle.c};
+        for (const Vec2& uv : uvs) {
+            if (!lod.indices.TryPushBack(static_cast<uint32>(lod.positions.Size())) ||
+                !lod.positions.TryPushBack(Vec3(uv.x, uv.y, 0.0f))) {
+                return false;
+            }
+        }
+    }
+
+    for (uint32 channel = 0; channel < channels; ++channel) {
+        for (const UvTriangle& triangle : triangles) {
+            if (!lod.texCoords.TryPushBack(triangle.a) || !lod.texCoords.TryPushBack(triangle.b) ||
+                !lod.texCoords.TryPushBack(triangle.c)) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+// 시험 준비나 검사가 실패했을 때의 상태다(어느 상태와도 겹치지 않아 모든 시험이 실패한다).
+constexpr auto CheckFailed = static_cast<LightmapUvCheckStatus>(NumericLimits<uint8>::Max());
+
+LightmapUvCheck Check(Span<const UvTriangle> triangles, uint32 channel = 0,
+                      uint32 channels = 1) noexcept {
+    SystemAllocator allocator;
+    StaticMeshBuildResult lod(allocator);
+    LightmapUvCheck failed;
+    failed.status = CheckFailed;
+    if (!MakeLod(lod, triangles, channels)) {
+        return failed;
+    }
+
+    auto checked = CheckLightmapUvs(lod, channel);
+    return checked ? checked.Value() : failed;
+}
+
+// 단위 정사각형을 대각선으로 나눈 두 삼각형이다(맞닿은 이웃 — 겹침이 아니다).
+constexpr UvTriangle SquareLower{Vec2(0, 0), Vec2(1, 0), Vec2(1, 1)};
+constexpr UvTriangle SquareUpper{Vec2(0, 0), Vec2(1, 1), Vec2(0, 1)};
+
+// 정상: 맞닿은 이웃은 겹침이 아니고 [0, 1] 안이다.
+TEST(LightmapUvCheck_Ok) {
+    const UvTriangle square[] = {SquareLower, SquareUpper};
+    const LightmapUvCheck checked = Check(square);
+    CHECK(checked.status == LightmapUvCheckStatus::Ok);
+    CHECK(checked.overlapCount == 0 && checked.outOfBoundsCount == 0);
+    CHECK(checked.triangleCount == 2);
+}
+
+// 겹친 두 삼각형은 겹침 수 2(쌍마다 2 — UE와 같다). 셋이 겹치면 첫 삼각형이 표시된 뒤에도 남은
+// 삼각형과 견주므로 4다(UE CheckLODLightMapUVs는 바깥 삼각형만 표시 여부로 건너뛴다).
+TEST(LightmapUvCheck_Overlap) {
+    const UvTriangle twice[] = {SquareLower, SquareLower};
+    LightmapUvCheck checked = Check(twice);
+    CHECK(checked.status == LightmapUvCheckStatus::Bad);
+    CHECK(checked.overlapCount == 2 && checked.outOfBoundsCount == 0);
+
+    const UvTriangle thrice[] = {SquareLower, SquareLower, SquareLower};
+    checked = Check(thrice);
+    CHECK(checked.status == LightmapUvCheckStatus::Bad && checked.overlapCount == 4);
+
+    // 한쪽 무게중심만 다른 쪽 안이어도 겹침이다(큰 삼각형 안의 작은 삼각형).
+    const UvTriangle nested[] = {SquareLower,
+                                 {Vec2(0.6f, 0.2f), Vec2(0.7f, 0.2f), Vec2(0.7f, 0.3f)}};
+    checked = Check(nested);
+    CHECK(checked.status == LightmapUvCheckStatus::Bad && checked.overlapCount == 2);
+}
+
+// 범위 밖: 성분 하나라도 [−0.001, 1.001] 밖인 삼각형 수다. 경계 안쪽 값은 범위 안이다.
+TEST(LightmapUvCheck_OutOfBounds) {
+    const UvTriangle outside[] = {{Vec2(0, 0), Vec2(1.0015f, 0), Vec2(0, 0.5f)},
+                                  {Vec2(-0.0015f, 0.6f), Vec2(0.1f, 0.6f), Vec2(0, 0.9f)}};
+    LightmapUvCheck checked = Check(outside);
+    CHECK(checked.status == LightmapUvCheckStatus::Bad);
+    CHECK(checked.outOfBoundsCount == 2 && checked.overlapCount == 0);
+
+    const UvTriangle margin[] = {{Vec2(-0.0005f, 0), Vec2(1.0005f, 0), Vec2(0, 1.0005f)}};
+    checked = Check(margin);
+    CHECK(checked.status == LightmapUvCheckStatus::Ok && checked.outOfBoundsCount == 0);
+}
+
+// 채널 없음은 Missing, 삼각형 0은 NoTriangles(삼각형 0을 먼저 본다 — UE 순서).
+TEST(LightmapUvCheck_MissingAndNoTriangles) {
+    const UvTriangle square[] = {SquareLower, SquareUpper};
+    LightmapUvCheck checked = Check(square, 1);
+    CHECK(checked.status == LightmapUvCheckStatus::Missing);
+    CHECK(checked.overlapCount == 0 && checked.outOfBoundsCount == 0 && checked.triangleCount == 2);
+
+    // 채널이 둘이면 채널 1을 검사한다.
+    checked = Check(square, 1, 2);
+    CHECK(checked.status == LightmapUvCheckStatus::Ok);
+
+    checked = Check({}, 3);
+    CHECK(checked.status == LightmapUvCheckStatus::NoTriangles && checked.triangleCount == 0);
+}
+
+// ε 경계: 큰 삼각형 (0, 0)·(1, 0)·(0, 1) 안의 점 P는 세 변의 외적 곱이 px·py·1 − px − py라, 작은
+// 삼각형의 무게중심 x가 0.0015면(곱 ≥ 0.001) 겹침이고 0.0005면(곱 < 0.001) 겹침이 아니다.
+TEST(LightmapUvCheck_EpsilonBoundary) {
+    const UvTriangle big{Vec2(0, 0), Vec2(1, 0), Vec2(0, 1)};
+    constexpr float Half = 0.0001f;
+    const auto sliver = [](float x) noexcept {
+        return UvTriangle{Vec2(x - Half, 0.5f), Vec2(x + Half, 0.5f), Vec2(x, 0.5f + Half)};
+    };
+
+    const UvTriangle inside[] = {big, sliver(0.0015f)};
+    LightmapUvCheck checked = Check(inside);
+    CHECK(checked.status == LightmapUvCheckStatus::Bad && checked.overlapCount == 2);
+
+    const UvTriangle outside[] = {big, sliver(0.0005f)};
+    checked = Check(outside);
+    CHECK(checked.status == LightmapUvCheckStatus::Ok && checked.overlapCount == 0);
+}
+
+// 컴포넌트 해상도: override가 켜지면 그 값(0도 그대로 — 범위 판정은 호출자), 아니면 메시 값.
+// LOD 해상도: LOD 0은 그대로, 그 밖은 2^lod로 정수 나눗셈하고 32 바닥.
+TEST(StaticMeshLightmapRules_Resolution) {
+    CHECK(StaticMeshLightmapResolution(64, false, 128) == 64);
+    CHECK(StaticMeshLightmapResolution(64, true, 128) == 128);
+    CHECK(StaticMeshLightmapResolution(64, true, 0) == 0);
+
+    CHECK(StaticMeshLodLightmapResolution(64, 0) == 64);
+    CHECK(StaticMeshLodLightmapResolution(4, 0) == 4);
+    CHECK(StaticMeshLodLightmapResolution(1024, 1) == 512);
+    CHECK(StaticMeshLodLightmapResolution(256, 2) == 64);
+    CHECK(StaticMeshLodLightmapResolution(66, 1) == 33);
+    CHECK(StaticMeshLodLightmapResolution(65, 1) == StaticMeshLodLightmapResolutionFloor);
+    CHECK(StaticMeshLodLightmapResolution(100, 3) == StaticMeshLodLightmapResolutionFloor);
+    CHECK(StaticMeshLodLightmapResolution(4, 1) == StaticMeshLodLightmapResolutionFloor);
+    CHECK(StaticMeshLodLightmapResolution(4096, StaticMeshMaxLods - 1) == 32);
+}
+
+// LOD 공유: LOD 하나·LOD 1 이상이 모두 원본·baked 없음(축소 LOD)이면 공유, 원본 있는 LOD나 baked
+// LOD가 하나라도 있으면 따로 굽는다.
+TEST(StaticMeshLightmapRules_LodsShareStaticLighting) {
+    SystemAllocator allocator;
+    StaticMesh mesh(allocator);
+    CHECK(StaticMeshLodsShareStaticLighting(mesh));
+    const auto add = [&mesh, &allocator](bool source, bool baked) noexcept {
+        StaticMeshSourceLod lod(allocator);
+        lod.hasSource = source;
+        lod.hasBakedSource = baked;
+        return mesh.sourceLods.TryPushBack(Move(lod)).IsOk();
+    };
+
+    REQUIRE(add(true, false));
+    CHECK(StaticMeshLodsShareStaticLighting(mesh));
+    REQUIRE(add(false, false));
+    mesh.sourceLods[1].reduction.percentTriangles = 0.5f;
+    CHECK(StaticMeshLodsShareStaticLighting(mesh));
+
+    // 축소 설정이 켜져 있어도 원본이 있으면 따로 굽는다.
+    mesh.sourceLods[1].hasSource = true;
+    CHECK(!StaticMeshLodsShareStaticLighting(mesh));
+    // baked 원본이 있으면 따로 굽는다. 원본 없는 LOD는 늘 생성 LOD라 쿠킹이 baked를 쓴다
+    // (IsStaticMeshLodGenerated — 축소 설정과 상관없다).
+    mesh.sourceLods[1].hasSource = false;
+    mesh.sourceLods[1].hasBakedSource = true;
+    CHECK(!StaticMeshLodsShareStaticLighting(mesh));
+    mesh.sourceLods[1].reduction.percentTriangles = 1.0f;
+    CHECK(!StaticMeshLodsShareStaticLighting(mesh));
+
+    // 마지막 LOD 하나만 원본이 있어도 따로 굽는다.
+    mesh.sourceLods[1].hasBakedSource = false;
+    REQUIRE(add(true, false));
+    CHECK(!StaticMeshLodsShareStaticLighting(mesh));
+}
+
+} // namespace lightmap_uv_check_tests_file

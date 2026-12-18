@@ -26,18 +26,19 @@ UE도 에디터가 장면을 내보내고(`ED/Lightmass/Lightmass.cpp` `FLightma
 
 | 모듈 | 위치 | 하는 일 | 의존 |
 | --- | --- | --- | --- |
-| `StaticLighting` | `Engine/Source/Runtime/StaticLighting` | 런타임 데이터 타입, `LevelLightingData` 에셋, 쿠킹 형식, CPU 디코딩 | Core, ObjectRuntime, AssetRuntime, Texture, CoreTypeBindings, ContentHashing(World 없음 — 14.6.1절) |
+| `StaticLighting` | `Engine/Source/Runtime/StaticLighting` | 런타임 데이터 타입, `LevelLightingData` 에셋, 쿠킹 형식, CPU 디코딩 | Core, ObjectRuntime, AssetRuntime, Texture, CoreTypeBindings, StaticLightingTypes, ContentHashing(World 없음 — 14.6.1절) |
+| `StaticLightingTypes` | `Engine/Source/Runtime/StaticLightingTypes` | 굽기 설정 형 `LightBakeWorldSettings`·enum·범위 검사(14.8.1절 — World와 `StaticLighting`이 함께 쓴다, IGD31) | Core, CoreTypeBindings |
 | `StaticLightingWorld` | `Engine/Source/Runtime/StaticLightingWorld` | 등록부(World subsystem — 11.2절), 컴포넌트 굽기 키, 유효성 hook | StaticLighting, World, EngineAssets, ModuleLoader |
 | `StaticLightingCook` | `Engine/Source/Developer/StaticLightingCook` | `LevelLightingData` 쿠킹 처리기(프로파일별 HQ·LQ 빼기 — 14.6.9절) | StaticLighting, AssetCooker |
-| `IgnisCore` | `Engine/Source/Developer/IgnisCore` | `BakeScene` 형식·읽기·쓰기, 작업 단위·manifest, 추정식 공통 정의(RNG·표본열·항 정의), 후처리, 인코딩, 결과 파일 형식, 백엔드 interface | Core, Task, Progress, StaticLighting |
-| `Ignis` | `Engine/Source/Developer/Ignis` | 검사·추출·라이트맵 배치·머티리얼 굽기·worker 실행·게시·stale 판정, commandlet `bake-lighting` 등록 | IgnisCore, World, Mesh, Material, MaterialCompiler, MeshTools, AssetDatabase, Renderer(하늘 capture의 CPU 참조 함수 — 4.3절) |
+| `IgnisCore` | `Engine/Source/Developer/IgnisCore` | `BakeScene` 형식·읽기·쓰기, 작업 단위·manifest, 추정식 공통 정의(RNG·표본열·항 정의), 후처리, 인코딩, 결과 파일 형식, 백엔드 interface | Core, Serialization, Compression, ContentHashing, Task, Progress, StaticLighting |
+| `Ignis` | `Engine/Source/Developer/Ignis` | 검사·추출·라이트맵 배치·머티리얼 굽기·worker 실행·게시·stale 판정, commandlet `bake-lighting` 등록 | IgnisCore, StaticLightingTypes, World, WorldIntegration, TextureTools, Mesh, Material, MaterialCompiler, MeshTools, AssetDatabase, Renderer(하늘 capture의 CPU 참조 함수 — 4.3절) |
 | `IgnisCpu` | `Engine/Source/Developer/IgnisCpu` | CPU 백엔드(Embree BVH, Task 병렬) | IgnisCore, Embree(ThirdParty) |
 | `IgnisGpu` | `Engine/Source/Developer/IgnisGpu` | GPU 백엔드(가속 구조·compute ray query) | IgnisCore, Graphics, ShaderCore |
 | `IgnisWorker` | `Programs/IgnisWorker` | 자식 프로세스 진입점. `BakeScene`을 읽고 백엔드를 돌려 결과 파일을 쓴다 | IgnisCore, IgnisCpu, IgnisGpu, OIDN(ThirdParty) |
 | `LightmapUvLayout` | `MeshTools` 안 | 라이트맵 UV 생성(메시 빌드 단계) | MeshTools 기존 의존 |
 | Strata 패널 | Strata 에디터 모듈 | Build Lighting 명령·진행·시각화(12장) | Ignis |
 
-- 런타임에 남는 것은 `StaticLighting`·`StaticLightingWorld`뿐이다(엔진 층에는 핵심만 — 굽기 도구는 Developer). 게임 실행 파일은 Ignis를 링크하지 않는다.
+- 런타임에 남는 것은 `StaticLightingTypes`·`StaticLighting`·`StaticLightingWorld`뿐이다(엔진 층에는 핵심만 — 굽기 도구는 Developer). 게임 실행 파일은 Ignis를 링크하지 않는다.
 - `IgnisCore`는 World·Material을 모른다. worker는 직렬화된 값만 읽는다. 계획 14.10절 "bake worker는 scene 객체 주소가 아니라 immutable 값과 resource lease만 보유한다"를 모듈 경계로 지킨다.
 - 셰이더 원본은 `Engine/Shaders/Private/Ignis/`(GPU 백엔드 전용)와 `Engine/Shaders/Private/StaticLighting/`(런타임 표본 — 엔진 셰이더 A14)으로 나눈다.
 

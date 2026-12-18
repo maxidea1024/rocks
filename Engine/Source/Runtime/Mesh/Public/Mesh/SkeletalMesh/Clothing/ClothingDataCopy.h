@@ -3,13 +3,16 @@
 #include <Base/Compiler.h>
 #include <Core/Result.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothingData.h>
+#include <Mesh/SkeletalMesh/Clothing/ClothingSimulationData.h>
 
 // 천 데이터 깊은 복사다(Docs/Design/ClothSimulation 13.3.14절). 메시 객체는 Registry 소유 스레드
-// 전용이라, 컴포넌트 로드 사본이 천 데이터를 자기 할당기로 복사해 둔다.
+// 전용이라, 컴포넌트 로드 사본이 천 실행 칸을 자기 할당기로 복사해
+// 둔다(CopyClothingSimulationData). 편집기·가져오기가 메시 원소를 만들 때는 CopyClothingData를
+// 쓴다.
 //
 // 사용 예:
-//   ClothingData copy(allocator);
-//   if (auto copied = CopyClothingData(mesh.clothing[i], copy); !copied) {
+//   ClothingSimulationData copy(allocator);
+//   if (auto copied = CopyClothingSimulationData(mesh.clothing[i], copy); !copied) {
 //       return copied;
 //   }
 namespace rocks {
@@ -23,5 +26,12 @@ namespace rocks {
 //
 // 오류: 할당 실패(OutOfMemory). 실패하면 to는 일부만 찬 상태다.
 ROCKS_MESH_API Result<void> CopyClothingData(const ClothingData& from, ClothingData& to) noexcept;
+
+// from의 실행 칸을 실행 사본 to에 복사한다(CXD52). 칸 규칙은 CopyClothingData와 같다(EditorOnly
+// 칠한 map은 복사하지 않고 physicsAsset은 사본에 칸이 없다). to의 배열 칸은 먼저 비운다.
+//
+// 오류: 할당 실패(OutOfMemory). 실패하면 to는 일부만 찬 상태다.
+ROCKS_MESH_API Result<void> CopyClothingSimulationData(const ClothingData& from,
+                                                       ClothingSimulationData& to) noexcept;
 
 } // namespace rocks
