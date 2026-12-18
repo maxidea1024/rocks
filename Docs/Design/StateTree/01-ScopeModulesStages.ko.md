@@ -166,6 +166,7 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 
 - 단계마다 설계 세부 → 구현 → 리뷰어 1명 → 커밋·push다. 세부는 그 단계 장에 쓴다(SR0 = 2장).
 - SR1은 UE 실행기 몫이 커서 SR1a(에셋·컴파일·instance data 배치 — 3장)·SR1b(실행기 핵심)·SR1c(시작 인자·나눠 부르는 Tick·요청 API)로 나눈다(SRD16).
+- SR2는 SR2a(스키마·문맥·외부 data — 6장)·SR2b(property binding — 7장)·SR2c(매개변수·property ref — 8장)로 나눈다(SRD41).
 
 ### 1.7 결정
 
@@ -184,6 +185,7 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 
 ### 1.8 개정 이력
 
+- 개정 16(2026-12-19): SR2a 설계(6장) — SR2를 SR2a·SR2b·SR2c로 나눔(SRD41), 스키마 하위 객체와 컴파일 제한(SRD42), data view(SRD43), 문맥 안 view 칸 64(SRD44), 수집 때마다 필수 문맥 data 검사와 외부 수집 결과 기억(SRD45), 부모 문맥 생성자(SRD46), linker(노드 단위 실패)·수집기, id 겹침은 종류 사이. 설계 리뷰 반영.
 - 개정 15(2026-12-18): SR1c 구현 리뷰 반영(5장) — 대기열 소비 중 넣은 요청은 다음 판정(SRD40), 시작 인자 헤더 셋(클래스당 파일), fixture `ProbeCondition::requestFresh`·`TestCallLog::Truncate`, 리뷰 반영 시험.
 - 개정 14(2026-12-18): SR1c 구현 정정(5장) — 시작 상태 찾기는 깊이별 배열 훑기(대기열 없음), 대기열 원소는 공개 헤더, frame `listed` 마커, 문맥 `InstanceData()`, Sustained로 남는 상태의 ExitState 끝내기는 같은 Tick의 다음 판정 반복에서 완료, fixture 칸(`finishSecondType`·`freshContext`·`publishSelf`·`finishOther`·`restartSplit`·기록 `target`).
 - 개정 13(2026-12-18): SR1c 설계(5장)와 설계 리뷰 반영 — 시작 대상은 실행 상태 되돌림(4a) 뒤에 찾음, 압축 부모로 frame 뿌리, 바로 처리 마커는 판정 함수 전체, Start 중 요청은 frame 없음 Warning(`frameListed`), handle로 활성 id 찾기, 대기열 원소·내부 판정 결과 이름, 태그 시작 상태(너비 우선·frame 뿌리)와 태그 사전 문맥 인자(SRD36), 나눠 부르는 Tick, RequestTransition 바로 처리·대기열 32(SRD38)·소비, condition 안 바로 처리 요청 거부(SRD37), FinishTask(계약 위반 Error — SRD39), 지금 상태 마커, `RandomSeed`는 SR3(SRD35).
