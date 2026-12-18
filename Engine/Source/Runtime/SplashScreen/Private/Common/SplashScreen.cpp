@@ -127,11 +127,32 @@ struct SplashScreen::Shared {
         source = {};
     }
 
+    // 스플래시 스레드 루프 상태다(Run의 지역 값). 창을 끄는 동안에는 presenter의 이동 tick이 같은
+    // 상태로 한 바퀴를 돈다(9.2절).
+    struct Loop {
+        Loop(Shared& owner, SplashPresenter& target, uint64 now) noexcept
+            : shared(owner), presenter(target), model(now), nextPoll(now) {
+        }
+
+        Shared& shared;
+        SplashPresenter& presenter;
+        SplashModel model;
+        bool suspended = false;
+        uint64 nextPoll = 0;
+    };
+
+    // 루프 한 바퀴다: 바뀐 글자·숨김 요청·소스 당기기·모델·그리기. 다음 깨울 때까지의
+    // 시간(나노초)을 돌려준다.
+    static uint64 Step(Loop& loop, bool applySuspend) noexcept;
+
+    // 이동 tick이다(SplashMoveStep). 닫기·숨기기 요청이 있으면 돌지 않고 true(이동을 끝낸다).
+    static bool MoveStep(void* context) noexcept;
+
     // 스플래시 스레드 본문이다(아래 정의).
     static void Run(void* context) noexcept;
 };
 
-// 스플래시 스레드 본문이다(설계 9.2절): 창 생성 → (원천 당기기·모델·다시 그리기·대기) 반복 → 창
+// 스플래시 스레드 본문이다(설계 9.2절): 창 생성 → (소스 당기기·모델·다시 그리기·대기) 반복 → 창
 // 정리.
 void SplashScreen::Shared::Run(void* context) noexcept {
     auto& shared = *static_cast<Shared*>(context);
@@ -157,46 +178,64 @@ void SplashScreen::Shared::Run(void* context) noexcept {
 
     shared.shownAt.Store<platform::MemoryOrder::Relaxed>(shared.Now());
     shared.state.Store<platform::MemoryOrder::Release>(static_cast<uint32>(SplashState::Shown));
-    uint64 now = shared.Now();
-    SplashModel model(now);
+    Loop loop(shared, presenter, shared.Now());
     for (usize index = 0; index < SplashTextSlotCount; ++index) {
-        model.SetVisible(static_cast<SplashTextSlot>(index), shared.visible[index]);
+        loop.model.SetVisible(static_cast<SplashTextSlot>(index), shared.visible[index]);
     }
 
-    model.SetBarVisible(shared.barVisible);
-    bool suspended = false;
-    uint64 nextPoll = now;
+    loop.model.SetBarVisible(shared.barVisible);
+    presenter.SetMoveStep({&MoveStep, &loop});
     while (shared.closeRequested.Load<platform::MemoryOrder::Acquire>() == 0) {
-        now = shared.Now();
-        shared.TakePending(model);
-        const bool wantSuspended =
-            shared.suspendRequested.Load<platform::MemoryOrder::Acquire>() != 0;
-        if (wantSuspended != suspended) {
-            suspended = wantSuspended;
-            presenter.SetSuspended(suspended);
-        }
-
-        if (now >= nextPoll) {
-            if (shared.source.poll != nullptr) {
-                SplashStatus status;
-                if (shared.source.poll(shared.source.context, status)) {
-                    model.ApplyStatus(status);
-                }
-            }
-
-            nextPoll = now + SplashPollIntervalNanoseconds;
-        }
-
-        model.Advance(now);
-        if (model.ConsumeDirty()) {
-            presenter.Present(model);
-        }
-
-        const uint64 wake = model.NextWake(now, nextPoll);
-        presenter.Wait(wake > now ? wake - now : 0);
+        presenter.Wait(Step(loop, true));
     }
 
+    presenter.SetMoveStep({});
     presenter.Destroy();
+}
+
+uint64 SplashScreen::Shared::Step(Loop& loop, bool applySuspend) noexcept {
+    Shared& shared = loop.shared;
+    const uint64 now = shared.Now();
+    shared.TakePending(loop.model);
+    // 이동 루프 안의 step은 숨기기를 창에 반영하지 않는다 — 요청은 다음 tick의 MoveStep이 보고
+    // 이동을 끝내며, 숨기기는 바깥 루프가 한다(9.2절).
+    const bool wantSuspended = shared.suspendRequested.Load<platform::MemoryOrder::Acquire>() != 0;
+    if (applySuspend && wantSuspended != loop.suspended) {
+        loop.suspended = wantSuspended;
+        loop.presenter.SetSuspended(loop.suspended);
+    }
+
+    if (now >= loop.nextPoll) {
+        if (shared.source.poll != nullptr) {
+            SplashStatus status;
+            if (shared.source.poll(shared.source.context, status)) {
+                loop.model.ApplyStatus(status);
+            }
+        }
+
+        loop.nextPoll = now + SplashPollIntervalNanoseconds;
+    }
+
+    loop.model.Advance(now);
+    if (loop.model.ConsumeDirty()) {
+        loop.presenter.Present(loop.model);
+    }
+
+    const uint64 wake = loop.model.NextWake(now, loop.nextPoll);
+    return wake > now ? wake - now : 0;
+}
+
+bool SplashScreen::Shared::MoveStep(void* context) noexcept {
+    Loop& loop = *static_cast<Loop*>(context);
+    // 닫기(Hide)와 숨기기(Suspend)는 이동을 끝낸 뒤 바깥 루프가 처리한다 — 끄는 동안 Hide의 join이
+    // 사용자 손에 묶이지 않는다.
+    if (loop.shared.closeRequested.Load<platform::MemoryOrder::Acquire>() != 0 ||
+        loop.shared.suspendRequested.Load<platform::MemoryOrder::Acquire>() != 0) {
+        return true;
+    }
+
+    (void)Step(loop, false);
+    return false;
 }
 
 namespace {
@@ -237,7 +276,7 @@ Result<SplashScreen> SplashScreen::Show(Allocator& allocator, const SplashShowDe
 
 Result<SplashScreen> SplashScreen::ShowWith(Allocator& allocator, const SplashShowDesc& desc,
                                             const SplashPresenterFactory& factory) noexcept {
-    // 실패 경로에서도 원천의 소유를 넘겨받았으므로 release를 부른다.
+    // 실패 경로에서도 소스의 소유를 넘겨받았으므로 release를 부른다.
     SplashStatusSource source = desc.source;
     auto fail = [&source](ErrorCode code) noexcept {
         if (source.release != nullptr) {
@@ -334,7 +373,7 @@ Result<SplashScreen> SplashScreen::ShowWith(Allocator& allocator, const SplashSh
                                       : desc.minimumDisplaySeconds;
     shared.minimumNanoseconds = static_cast<uint64>(minimumSeconds * NanosecondsPerSecond);
 
-    // 원천의 소유를 Shared로 옮긴다(이후 release는 Hide가 부른다).
+    // 소스의 소유를 Shared로 옮긴다(이후 release는 Hide가 부른다).
     shared.source = source;
     source = {};
     platform::ThreadOptions options;

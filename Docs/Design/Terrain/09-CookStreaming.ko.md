@@ -28,7 +28,7 @@
 UE는 런타임에 가장자리를 고친다. Rocks는 **쿠킹이 가장자리를 맞춰 내보내고 런타임 보정을 두지 않는다**:
 
 - component 렌더 데이터의 높이는 공유 가장자리 정점을 양쪽이 같은 값으로 갖는다(2.3절 — 겹침 정점 일치 검사).
-- 법선은 6개 삼각형 평균(5.1절)이고, 가장자리 정점의 이웃 삼각형은 옆 component 높이를 쓴다. 쿠커는 component마다 **8방향 이웃의 가장자리 한 줄**을 함께 읽어 법선을 계산한다. CR22 전 TN12 한계(LevelPackage LP-D24 — 개정 39): 쿠커는 같은 레벨 표의 행만 `Find`로 보므로, 다른 레벨 패키지에 있는 이웃(같은 LOD 그룹의 다른 지형 포함)은 "없음"으로 계산한다 — 그 가장자리는 자기 쪽 삼각형만 쓴다. 이웃이 없다는 사실도 방향마다 증분 키에 넣는다(이웃이 생기면 다시 쿠킹되게). CR22 뒤 TN12b가 다른 패키지 이웃을 읽는다. UE snapshot이 자기 쪽 삼각형만으로 법선을 만들고 런타임에 이웃과 섞는 것(`LandscapeEdgeFixup.h:140–196`)을 쿠커가 미리 하는 셈이다.
+- 법선은 6개 삼각형 평균(5.1절)이고, 가장자리 정점의 이웃 삼각형은 옆 component 높이를 쓴다. 쿠커는 component마다 **8방향 이웃의 가장자리 한 줄**을 함께 읽어 법선을 계산한다. CR22 전 TN12 한계(LevelPackage LP-D24 — 개정 39): 쿠커는 같은 레벨 테이블의 행만 `Find`로 보므로, 다른 레벨 패키지에 있는 이웃(같은 LOD 그룹의 다른 지형 포함)은 "없음"으로 계산한다 — 그 가장자리는 자기 쪽 삼각형만 쓴다. 이웃이 없다는 사실도 방향마다 증분 키에 넣는다(이웃이 생기면 다시 쿠킹되게). CR22 뒤 TN12b가 다른 패키지 이웃을 읽는다. UE snapshot이 자기 쪽 삼각형만으로 법선을 만들고 런타임에 이웃과 섞는 것(`LandscapeEdgeFixup.h:140–196`)을 쿠커가 미리 하는 셈이다.
 - **LOD 그룹(TND16).** `lodGroupKey`가 같은 다른 지형도 이웃이다. 같은 그룹의 지형은 component 크기·XY scale·회전이 같고 component 격자가 맞물릴 때만 이웃으로 친다(Rocks 규칙 — 어긋나면 에디터가 그룹 설정 때 Warning). 쿠커는 그룹 이웃의 가장자리 줄도 읽는다.
 - mip은 "가장자리 texel은 가장자리 표본만으로 평균" 규칙(5.1절 6)이라 같은 원본이면 양쪽 mip 가장자리가 같다. 저장 압축이 무손실이므로(TND17 — 9.4절) 풀어도 같다. 그래서 UE `landscape.PatchStreamingMipEdges`의 몫도 필요 없다.
 - 그러므로 로드 순서와 상관없이 가장자리 높이·법선이 같다. 남는 차이는 **로드되지 않은 이웃 쪽 정점 LOD**뿐이고, 이것은 3장 LOD 규칙(이웃 LOD 없으면 자기 LOD — UE와 같다)으로 처리한다.
@@ -44,7 +44,7 @@ UE는 런타임에 가장자리를 고친다. Rocks는 **쿠킹이 가장자리�
 | heightmap | 2.4절 배치(높이 16 bit·법선 XY), mip 전체 | UE heightmap 텍스처 |
 | weightmap | component 할당(`weightmapLayerAllocations`) 순서의 BGRA8, mip 전체 | UE weightmap 텍스처 |
 | 렌더 기술 | LOD 설정·LOD 그룹 키·bounds·mip별 최대 높이 차(`mipToMipMaxDeltas`)·머티리얼 조합 키 | 3장 |
-| 충돌 | `TerrainCollisionComponent` 데이터(높이·칸 표지·물리 머티리얼 표) | 4장 |
+| 충돌 | `TerrainCollisionComponent` 데이터(높이·칸 마커·물리 머티리얼 테이블) | 4장 |
 | grass map | 6.6절(머티리얼에 grass 출력이 있을 때 — TN11이 더한다) | UE grass data |
 
 - 산출은 레벨 패키지 쿠킹 bulk(sidecar — TNR13)에 둔다. 쿠킹 텍스처는 텍스처 에셋이 아니라 component의 **삽입 텍스처**다.

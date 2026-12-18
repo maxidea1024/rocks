@@ -25,7 +25,7 @@ namespace rocks::plume_compiler_detail {
 
 namespace {
 
-// 대상 선택(CPU VM)이 고르는 경우 번호다(경우 이름 표의 첫 칸).
+// 대상 선택(CPU VM)이 고르는 경우 번호다(경우 이름 테이블의 첫 칸).
 constexpr uint32 NodeCpuTargetCase = 0;
 
 // If·Select bool의 경우 수(참·거짓)다. StaticSwitch caseCount 기본값도 같다(UE 기본 bool).
@@ -36,6 +36,12 @@ constexpr StringView NodeVectorComponents[] = {"X", "Y", "Z", "W"};
 constexpr StringView NodeColorComponents[] = {"R", "G", "B", "A"};
 constexpr StringView NodeIdComponents[] = {"Index", "AcquireTag"};
 constexpr StringView NodeScalarComponent = "Value";
+
+// 데이터 포트 타입인가(포트 읽기·포트 함수는 PU7·PU8이다 — 06.12.17 PU4f2d3 Mesh 분기 자리).
+bool NodeIsDataPort(PlumeTypeId type) noexcept {
+    const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(type);
+    return layout != nullptr && layout->typeClass == PlumeTypeClass::DataPort;
+}
 
 bool NodeFindIn(Span<const StringView> names, StringView name, usize count, uint32& out) noexcept {
     for (usize index = 0; index < count && index < names.Size(); ++index) {
@@ -222,8 +228,8 @@ bool PlumeScriptTranslator::LowerInput(uint32 node) noexcept {
     }
 
     // 피호출 틀의 노출된 매개변수 입력은 호출 핀 값이다(UE GetFunctionParameter — 6.12.7절). 이름이
-    // 아는 변수(엔진 상수·흔한 입자 속성 표 — 매개변수 이름처럼 byte 비교)면 호출 핀을 보지 않는다
-    // (UE GetKnownConstant). 그 뒤 읽기는 Rocks Input 규칙(6.12.4절)이다 — UE와 다른 경우는
+    // 아는 변수(엔진 상수·흔한 입자 속성 테이블 — 매개변수 이름처럼 byte 비교)면 호출 핀을 보지
+    // 않는다 (UE GetKnownConstant). 그 뒤 읽기는 Rocks Input 규칙(6.12.4절)이다 — UE와 다른 경우는
     // 06.12.11절 PUD103.
     const uint32 caller = CallerOf(node);
     const bool known = FindPlumeEngineConstant(nameText.Value()) != nullptr ||
@@ -434,9 +440,9 @@ uint32 PlumeScriptTranslator::MapGetOutputValue(uint32 node, Name key, PlumePinT
     NameLease aliasedLease;
     const StringView aliasedText = name.IsNone() ? StringView() : NameText(name, aliasedLease);
     PlumeDefaultMode mode = MapGetMode(variable, type, name, aliasedText);
-    // 노드 틀 표의 모드다(숨은 기본값 핀·FailIfPreviouslyNotSet 진단은 MapGet 그래프의 표 — UE
-    // 7351). 입구가 푸는 FailIfPreviouslyNotSet은 진단하지 않는다(UE bIgnoreDefaultSetFirst — 다른
-    // 틀 표가 푸는 이름과 호출 입구 평가).
+    // 노드 틀 테이블의 모드다(숨은 기본값 핀·FailIfPreviouslyNotSet 진단은 MapGet 그래프의 테이블 —
+    // UE 7351). 입구가 푸는 FailIfPreviouslyNotSet은 진단하지 않는다(UE bIgnoreDefaultSetFirst —
+    // 다른 틀 테이블이 푸는 이름과 호출 입구 평가).
     const bool entryDefaults = defaultsFrame != nodes_[node].frame;
     const PlumeCompileVariable* ownVariable =
         entryDefaults ? FindVariable(nodes_[node].frame, key, type.type) : variable;
@@ -477,10 +483,15 @@ uint32 PlumeScriptTranslator::MapGetOutputValue(uint32 node, Name key, PlumePinT
     // 직접 넣는다(PUD108 — 06.12.17 PU4f2d1b).
     const bool attribute = !name.IsNone() && ReadsAttribute(aliasedText);
     uint32 value = FrontNone;
-    // 숨은 기본값 핀 읽기의 기록은 숨은 기록이다(FrontMapEntry::hidden — 노드 틀 표의 원래
+    // 숨은 기본값 핀 읽기의 기록은 숨은 기록이다(FrontMapEntry::hidden — 노드 틀 테이블의 원래
     // 모드).
     recordHidden_ = DefaultPinHidden(key, ownVariable);
     if (mapFailed || name.IsNone() || use == FrontDefaultUse::Failed) {
+        value = ErrorValue();
+    } else if (NodeIsDataPort(type.type)) {
+        // 데이터 포트 맵 읽기는 PU8 전에는 막는다(subject 별칭 전 변수 이름 — 입구 평가와 읽는
+        // 자리가 같은 메시지라 하나로 합쳐진다).
+        ReportName(PlumeCompileMessageCode::UnsupportedFeature, id, key, key);
         value = ErrorValue();
     } else if (!ModeSupported(node, defaultsFrame, mode, ownMode, key, name, aliasedText, type,
                               rapidPath, head, id)) {
@@ -491,7 +502,11 @@ uint32 PlumeScriptTranslator::MapGetOutputValue(uint32 node, Name key, PlumePinT
         // 확인했다. 갱신 단계 속성은 미룬 속성 읽기(ReadParameter)가 연결 값을 쓴다.
         value =
             RecordDefault(name, Retype(defaultValue, PlumePinTypeRef{type.type, false}, id, key));
-        if (attribute && !values_[value].IsError() && !NoteRead(name)) {
+        // 속성이면 여기는 생성 단계다: 입자 속성의 연결 값은 단계 끝 생성 값이라 쓴 속성이기도
+        // 하다(합성 layout에 든다 — UE 입구가 맵에 쓴다). 인스턴스 이름은 layout이 쓴 이름에서
+        // 오고 그 밖은 uniform이다(PU4e1 규칙 6 — 그대로).
+        if (attribute && !values_[value].IsError() &&
+            (!NoteRead(name) || (!instance_ && !NoteCommitted(name, type.type)))) {
             value = ErrorValue();
         }
     } else if (bound) {

@@ -7,6 +7,7 @@
 #include <Object/ClassRef.h>
 #include <Object/ConstructionContext.h>
 #include <Object/ObjectSlotHold.h>
+#include <Object/RefusedRequestCapture.h>
 #include <ObjectSerialization/ObjectGraph.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
@@ -1145,6 +1146,43 @@ TEST(LevelScript_DeferredWindowProtected) {
     CHECK(world.GetLevelScript(level) == script);
     CHECK(logs.Warnings(DiagLevelScriptDestroyRejected) == 1);
     CHECK(logs.Warnings(DiagRequestDestroyFailed) == 0);
+    REQUIRE(world.Shutdown());
+}
+
+// 위치를 아는 호출자(Sparks host)가 연 거부 알림 창(ScriptRuntime 42장 34.3절 ls3-D2): 창이 있으면
+// World는 자기 Warning 대신 창에 적고 InvalidArgument를 돌려준다. instance당 한 번 알림 기록은
+// 건드리지 않아, 창을 닫은 뒤의 C++ 호출은 지금처럼 Warning 하나다.
+TEST(LevelScript_RefusalCaptureReplacesWarning) {
+    CodeLogCapture logs;
+    REQUIRE(logs.started);
+    LogInstallScope installed(logs.logs);
+    ScriptFixture fixture(WorldKind::Game);
+    REQUIRE(fixture.ready);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(world.BeginPlay());
+    auto map = fixture.Build(1, ObjectTypeIdOf<PlainLevelScript>());
+    REQUIRE(map);
+    const ObjectHandle level = map.Value().Handle();
+    REQUIRE(world.AdoptLevel(Move(map.Value())));
+    const ObjectHandle script = world.GetLevelScript(level);
+    REQUIRE(!script.IsNull());
+    {
+        RefusedRequestCapture capture;
+        CHECK(world.DestroyActor(script).Error() == ErrorCode::InvalidArgument);
+        REQUIRE(world.With<Actor>(script, [](Actor& value) noexcept { value.RequestDestroy(); }));
+        CHECK(capture.Refused());
+        CHECK(capture.Target() == script);
+        CHECK(capture.Code() == StringView(DiagLevelScriptDestroyRejected));
+        CHECK(capture.Count() == 2);
+    }
+
+    REQUIRE(world.Tick(FrameSeconds));
+    CHECK(world.GetLevelScript(level) == script);
+    CHECK(logs.Warnings(DiagLevelScriptDestroyRejected) == 0);
+    CHECK(logs.Warnings(DiagRequestDestroyFailed) == 0);
+    CHECK(world.DestroyActor(script).Error() == ErrorCode::InvalidArgument);
+    CHECK(logs.Warnings(DiagLevelScriptDestroyRejected) == 1);
     REQUIRE(world.Shutdown());
 }
 

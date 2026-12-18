@@ -1,5 +1,5 @@
 // edit layer Clear 시험이다(Docs/Design/Terrain 10장 TN2d2b1 — 에디터 데이터 빌드): 거부와 이유 글,
-// 대상 표지마다 지운 항목, 주인·region component, 항목 바꿔 넣기 기록과 되돌리기·다시 적용, sink
+// 대상 마커마다 지운 항목, 주인·region component, 항목 바꿔 넣기 기록과 되돌리기·다시 적용, sink
 // 실패, 예산 Warning, 병합 예약 종류, 처리한 병합 weight, 변화 없는 길의 Busy.
 #include <Base/Compiler.h>
 
@@ -51,7 +51,7 @@ TEST(Terrain_EditLayerOpsClearQueries) {
     CHECK(scene.logs.ToolErrors() == 0);
 }
 
-// Clear 거부는 Warning 하나(UE 이유 글)와 InvalidArgument, 빈·모르는 대상 표지는 Error다. 아무것도
+// Clear 거부는 Warning 하나(UE 이유 글)와 InvalidArgument, 빈·모르는 대상 마커는 Error다. 아무것도
 // 바꾸지 않고 기록·예약도 없다.
 TEST(Terrain_EditLayerOpsClearRefusals) {
     OpsScene scene(OpsLayerCount, true);
@@ -103,9 +103,9 @@ TEST(Terrain_EditLayerOpsClearRefusals) {
     CHECK(!scene.HasMerge());
 }
 
-// 대상 표지마다 지운 항목: 칠 layer 하나는 그 평면만(alpha 평면 포함, 구멍 layer도), Weightmap은
+// 대상 마커마다 지운 항목: 칠 layer 하나는 그 평면만(alpha 평면 포함, 구멍 layer도), Weightmap은
 // 구멍 아닌 평면, Heightmap은 높이만 32768, Visibility는 구멍 평면만. 높이·height alpha·남은 평면은
-// byte 그대로고, 주인·region component 모두 바뀌며 다른 layer와 빼기 표지는 그대로다. 이미
+// byte 그대로고, 주인·region component 모두 바뀌며 다른 layer와 빼기 마커는 그대로다. 이미
 // 지워졌으면 변화·기록·예약이 없다.
 TEST(Terrain_EditLayerOpsClearTargets) {
     OpsScene scene(OpsLayerCount, true, true);
@@ -227,7 +227,7 @@ TEST(Terrain_EditLayerOpsClearTargets) {
         CHECK(OpsSameEntry(scene.Entry(components[index], OpsBase), baseBefore[index]));
     }
 
-    // layer 객체의 빼기 표지는 그대로다(UE WeightmapLayerAllocationBlend도 남는다).
+    // layer 객체의 빼기 마커는 그대로다(UE WeightmapLayerAllocationBlend도 남는다).
     scene.ReadLayer(OpsUpper, [](TerrainEditLayer& layer) noexcept {
         REQUIRE(layer.subtractiveLayers.Size() == 1);
         CHECK(layer.subtractiveLayers[0].asset == OpsRock);
@@ -359,7 +359,8 @@ TEST(Terrain_EditLayerOpsClearWeightsMerge) {
     TerrainDiscardChangeSink discard;
     REQUIRE(ClearTerrainEditLayer(world, scene.owner, upper,
                                   TerrainEditLayerClearTargets::Weightmap, discard));
-    REQUIRE(TerrainWorldMerge::Process(world, OpsTerrainGuid(), paintLayers, world.Access()));
+    REQUIRE(TerrainWorldMerge::Process(world, OpsTerrainGuid(), paintLayers, TerrainTestCollision(),
+                                       world.Access()));
     CHECK(!scene.HasMerge());
     CHECK(OpsMergedWeight(world, OpsGrass) == OpsGrassWeight);
     CHECK(OpsMergedWeight(world, OpsRock) == 0);
@@ -367,7 +368,8 @@ TEST(Terrain_EditLayerOpsClearWeightsMerge) {
 
     REQUIRE(ClearTerrainEditLayer(world, scene.owner, upper,
                                   TerrainEditLayerClearTargets::Visibility, discard));
-    REQUIRE(TerrainWorldMerge::Process(world, OpsTerrainGuid(), paintLayers, world.Access()));
+    REQUIRE(TerrainWorldMerge::Process(world, OpsTerrainGuid(), paintLayers, TerrainTestCollision(),
+                                       world.Access()));
     CHECK(OpsMergedWeight(world, OpsGrass) == OpsGrassWeight);
     CHECK(OpsMergedWeight(world, EngineTerrainHoleLayerId) == 0);
     CHECK(scene.logs.ToolErrors() == 0);

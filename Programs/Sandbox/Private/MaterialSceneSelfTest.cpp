@@ -5873,8 +5873,7 @@ void RunLocalFogVolumeScene(graphics::Device& device, Allocator& allocator,
     // 볼륨 안개 run(40.5f절 LFV2)은 한 프레임이라 시간 재투영을 끈다(froxel 중심 표본 — CPU 열과
     // 같다).
     const bool volumetric = LocalFogVolumeSceneVolumetric(mode);
-    desc.localFogVolume.renderIntoVolumetricFog =
-        mode != LocalFogVolumeSceneMode::NotIntoVolumetricFog;
+    desc.localFogVolume.renderIntoVolumetricFog = !LocalFogVolumeSceneNotInto(mode);
     if (mode == LocalFogVolumeSceneMode::ZeroDensity) {
         desc.localFogVolume.maxDensityIntoVolumetricFog = 0.0f;
     }
@@ -5937,9 +5936,12 @@ void RunLocalFogVolumeScene(graphics::Device& device, Allocator& allocator,
     packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
     packet.changes.localFogVolumeAdds =
         Span<const render::RenderLocalFogVolumeAdd>(volumes, LocalFogVolumeSceneVolumeCount);
-    if (mode == LocalFogVolumeSceneMode::HeightFog || volumetric) {
+    if (mode == LocalFogVolumeSceneMode::HeightFog ||
+        mode == LocalFogVolumeSceneMode::HeightFogHidden || volumetric) {
         packet.changes.fogChanged = true;
         packet.changes.fog = LocalFogVolumeSceneFog(volumetric);
+        // 안개 숨김 run(44.5f절 VC6c1)은 주 pass에 그리지 않는다.
+        packet.changes.fog.renderInMainPass = !LocalFogVolumeSceneFogHidden(mode);
     }
 
     render::RenderGraphDesc graphDesc;
@@ -16861,6 +16863,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     LocalFogVolumeSceneReadback(allocator), LocalFogVolumeSceneReadback(allocator),
                     LocalFogVolumeSceneReadback(allocator), LocalFogVolumeSceneReadback(allocator),
                     LocalFogVolumeSceneReadback(allocator), LocalFogVolumeSceneReadback(allocator),
+                    LocalFogVolumeSceneReadback(allocator), LocalFogVolumeSceneReadback(allocator),
                     LocalFogVolumeSceneReadback(allocator), LocalFogVolumeSceneReadback(allocator)};
                 const LocalFogVolumeSceneMode fogVolumeModes[] = {
                     LocalFogVolumeSceneMode::Base,
@@ -16870,7 +16873,9 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     LocalFogVolumeSceneMode::VolumetricFog,
                     LocalFogVolumeSceneMode::IntoVolumetricFog,
                     LocalFogVolumeSceneMode::ZeroDensity,
-                    LocalFogVolumeSceneMode::NotIntoVolumetricFog};
+                    LocalFogVolumeSceneMode::NotIntoVolumetricFog,
+                    LocalFogVolumeSceneMode::HeightFogHidden,
+                    LocalFogVolumeSceneMode::VolumetricFogHidden};
                 static_assert(sizeof(fogVolumeModes) / sizeof(fogVolumeModes[0]) ==
                               LocalFogVolumeSceneRunCount);
                 for (uint32 index = 0; index < LocalFogVolumeSceneRunCount; ++index) {

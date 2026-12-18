@@ -641,6 +641,8 @@ struct LevelEvents {
         events->addBusy = !added && added.Error() == ErrorCode::Busy;
         auto removed = world.RemoveLevelListener(&Record, owner);
         events->removeBusy = !removed && removed.Error() == ErrorCode::Busy;
+        auto destroyed = world.DestroyLevel(level);
+        events->destroyBusy = !destroyed && destroyed.Error() == ErrorCode::Busy;
     }
 
     uint32 adopted = 0;
@@ -651,6 +653,7 @@ struct LevelEvents {
     AssetId lighting;
     bool addBusy = false;
     bool removeBusy = false;
+    bool destroyBusy = false;
 };
 
 constexpr uint64 LightingDataIdHigh = 0x1167D47A00000001ull;
@@ -659,8 +662,9 @@ constexpr AssetId LevelLightingId{Guid{LightingDataIdHigh, 1}};
 } // namespace
 
 // Docs/Design/Ignis 14.6.6절: 레벨 listener는 편입 확정 뒤·Actor 시작 앞(Adopted)과 첫 파괴 요청
-// (Removing)에서 한 번씩 불리고, CreateLevel·Shutdown 정리는 알리지 않는다. 편입 옵션의 조명 자료
-// id는 Level 레코드에 남아 GetLevelLightingData로 돌아온다.
+// (Removing)에서 한 번씩 불리고, CreateLevel·Shutdown 정리는 알리지 않는다(CreateLevel로 만든
+// Level의 파괴도 — Removing은 Adopted를 받은 Level만). listener 안의 DestroyLevel은 Busy다. 편입
+// 옵션의 조명 자료 id는 Level 레코드에 남아 GetLevelLightingData로 돌아온다.
 TEST(LevelAdoption_LevelListenerAndLightingData) {
     AdoptionFixture fixture;
     REQUIRE(fixture.registered);
@@ -692,6 +696,8 @@ TEST(LevelAdoption_LevelListenerAndLightingData) {
     CHECK(events.lighting == LevelLightingId);
     CHECK(events.addBusy);
     CHECK(events.removeBusy);
+    CHECK(events.destroyBusy);
+    CHECK(world.HasActor(graph.actorA));
     auto lighting = world.GetLevelLightingData(graph.level);
     CHECK(lighting && lighting.Value() == LevelLightingId);
 
@@ -708,7 +714,14 @@ TEST(LevelAdoption_LevelListenerAndLightingData) {
     CHECK(events.removing == 1);
     CHECK(events.level == graph.level);
     CHECK(events.watchedState == ActorState::Initialized);
+    CHECK(events.destroyBusy);
     REQUIRE(world.DestroyLevel(graph.level));
+    CHECK(events.removing == 1);
+
+    // CreateLevel로 만든 Level은 Adopted를 받지 않았으므로 파괴도 알리지 않는다.
+    auto plain = world.CreateLevel("Plain");
+    REQUIRE(plain);
+    REQUIRE(world.DestroyLevel(plain.Value()));
     CHECK(events.removing == 1);
     REQUIRE(world.Settle());
     CHECK(world.GetLevelLightingData(graph.level).Error() == ErrorCode::StaleHandle);
