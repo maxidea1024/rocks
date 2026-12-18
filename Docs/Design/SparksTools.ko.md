@@ -2,6 +2,7 @@
 
 이 문서는 Sparks 언어 코어의 LC8(도구)을 정한다: CLI `sparks`(`check`·`dump`·`build`·`ids`·`fmt`·`test`), 공식 formatter, `@test` 실행기, 언어 서버 `sparks-lsp`(진단·의미 강조 → 자동완성·hover·정의 이동·빠른 수정·서식). 언어 의미·진단 형식은 SparksLanguage(SL) §8.1·§13이 정본이고, 이 문서는 그것을 어떤 모듈·프로그램·형식으로 실현하는지 정한다. 선행은 표준 입출력 API(SparksEngineIntegration SE-B7)뿐이며 LC8a가 함께 만든다.
 
+- 개정 32(2026-12-18): 11.6절 — `base.|` 완성: `override fn F` 본문 안에서만 기반 사슬의 같은 이름 F 하나(추상 엔진 함수는 빼고), 그 밖 자리는 후보 없음(ScriptRuntime 41장 33.8.3 — S0327과 같은 범위).
 - 개정 31(2026-12-16): 7.6절 — result 객체에 그 명령의 종료 코드 `exit`(0·1)를 싣는다(본문에서 끝난 실패도 진단 0인 result를 쓰므로 — ScriptRuntime 36장 32.120절).
 - 개정 30(2026-12-16): 7.6절 — S1005의 `retireId` action은 은퇴할 수 있을 때만 싣는다(같은 패키지 모듈에 진단이 있으면 싣지 않는다 — ScriptRuntime 36장 32.117절).
 - 개정 29(2026-12-16): 7.6절 — 은퇴 항목의 패키지 모듈에 진단이 있으면 거부한다(`@formerly`가 판정되지 않는다). 쓰기가 일부 패키지에서만 실패하면 쓰지 못한 패키지의 S1005만 다시 연다(ScriptRuntime 36장 32.116절).
@@ -359,7 +360,7 @@ Rocks.Build compile action(ScriptRuntime 33장 32.83절)이 쓰는 모드다. �
 - `textDocument/completion`(trigger 글자 `.`·`@`) → `CompletionList { isIncomplete, items }`. 열린 문서만(아니면 빈 목록). 커서가 주석·문자열 안이면 빈 목록이다. 단 검증 리터럴 `Tag`·`Action`·`CVar`의 이름 문자열 안은 리터럴 사전 후보다(ScriptRuntime 24장 28.8절 h3-D1·D2 — `textEdit`로 문자열 내용을 바꾼다).
 - **구멍 snapshot:** 문서 내용의 커서 자리에 구멍 식별자(`SparksCompletionHole`)를 넣은 내용으로 작업 공간을 한 번 컴파일한다 — 깨진 원문(`x.|`)에서도 받는 쪽 식이 완결되어 타입이 정해진다. 입력 중인 접두(커서 앞 식별자 글자)는 그대로 두고 그 뒤에 넣는다(`x.Vo|` → `x.VoSparksCompletionHole`). 결과의 노드는 구멍 토큰으로 찾는다.
 - **자리(앞 토큰으로 정한다):**
-  - 멤버 `식.|`: 구멍을 가진 `Member` 노드의 객체 — 값이면 `ExpressionType`(선택 타입은 그 안의 타입)의 멤버(class·struct·엔진·언어 타입과 기반 체인 — `owner`가 체인의 타입인 field·method·event·언어 멤버·엔진 멤버), 타입 이름이면 정적 멤버(enum case·static 함수·상수), import 별칭이면 그 모듈의 최상위 선언.
+  - 멤버 `식.|`: 구멍을 가진 `Member` 노드의 객체 — 값이면 `ExpressionType`(선택 타입은 그 안의 타입)의 멤버(class·struct·엔진·언어 타입과 기반 체인 — `owner`가 체인의 타입인 field·method·event·언어 멤버·엔진 멤버), 타입 이름이면 정적 멤버(enum case·static 함수·상수), import 별칭이면 그 모듈의 최상위 선언. 객체가 `base`이면(ScriptRuntime 41장 33.8.3) 구멍을 담은 가장 안쪽 함수가 class의 `override fn F`일 때만 기반 사슬의 같은 이름 멤버 F 하나다. 기반 구현이 없는 추상 엔진 함수는 내지 않는다. 다른 함수·handler·`base?.`·다른 자리는 후보가 없다(컴파일러는 S0327).
   - `on |`(SL 3.12절 — 구간 하나는 hook이라 자기 이벤트는 후보가 아니다): hook(컴파일러 hook 목록 — `Tick(dt: float)` 같은 매개변수 모양을 detail로), 경로 첫 구간이 될 필드, Actor 파생이면 `this`, `World`. 수명 class가 아니면 빈 목록. `on F.|`: F가 `Changed` 있는 필드면 `Changed`, F의 타입이 객체면 그 이벤트(Sparks·엔진·확장)와 `Changed` 있는 필드(`F.G.Changed`), 원소가 객체인 `Array<T>`면 T의 이벤트, 그 밖은 그 타입의 언어 이벤트. `on F.G.|`: G가 `Changed` 있는 필드면 `Changed`만. 구간 넷 이상은 빈 목록. `on this.|`: Actor 파생 class의 엔진 이벤트와 확장 이벤트(Sparks `event`·필드는 아니다). `on World.|`: World 이벤트와 World 확장 이벤트.
   - `emit |`: 이 class가 선언한 이벤트(기반의 이벤트는 S0811), Actor 파생이면 `this`, 발행 대상이 될 이름(타입이 `?` 없는 Actor 파생·World인 지역·매개변수·필드). `emit this.|`·`emit t.|`: 그 대상의 확장 이벤트.
   - `@|`: 컴파일러 attribute 목록.
