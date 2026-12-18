@@ -323,7 +323,7 @@ Result<void> LayoutLightmapUvs(const LightmapUvLayoutInput&, LightmapUvLayoutRes
   - `scheduler`가 null이면 차례로 한다. 결과는 같다.
 - **결정성**
   - 부동소수점 계산은 빌더와 같이 `RunWithDeterministicFloatingPoint` 안에서 한다. FP 제어는 스레드마다 걸리므로, worker의 작업도 각자 그 안에서 돈다(`TextureBlockParallel.h`와 같다).
-  - 정렬은 같은 키에서 원래 번호로 순서를 정한다(UE `FMeshChart::Id` — UE는 불안정 정렬이라 같은 키 순서가 정해지지 않는다).
+  - 정렬은 UE `Algo::IntroSort`(`Sort`)를 그대로 옮긴 것으로 한다(UE `IntroSort.h` — 작은 범위 선택 정렬·heap 대체·깊이 한도까지 같다). 불안정 정렬이지만 같은 입력에 같은 순서를 내므로 결정적이고 결과 bit가 UE와 같다. UV 확정(commit)도 UE와 같이 1/R의 역수를 곱한다(`/=`의 float 식).
   - 초월 함수는 Core 결정적 수학을 쓴다(`Sqrt`만 쓴다).
 
 **실패**
@@ -460,15 +460,16 @@ Result<void> LayoutLightmapUvs(const LightmapUvLayoutInput&, LightmapUvLayoutRes
 **IG2a(`LightmapUvLayout`)**
 - 입력:
   - 평면 사각형 하나(chart 1)
-  - 면마다 UV 섬이 따로인 상자(chart 수, 잇기 뒤 수)
-  - 원본 UV가 겹치는 상자(대칭 UV)
+  - 면마다 UV 섬이 따로인 상자(chart 6)
+  - 원본 UV가 모두 같은 떨어진 면 넷(chart 4로 나뉘어 놓임)
+  - 맞닿은 두 사각형: UV가 같은 타일이면 잇기로 chart 1, 짝 UV가 멀면 chart 2(UE 경계 판정을 그대로 옮긴 결과)
   - 퇴화·0 면적 삼각형이 섞인 입력
   - 뒤집힌(거울) UV
   - 원통(seam 하나)
 - 모두 확인하는 것:
   - 결과 UV가 [0, 1] 안이다.
   - 같은 입력을 두 번 돌리면 bit가 같다.
-  - 서로 다른 chart의 UV 삼각형 내부가 겹치지 않는다. 할당기 래스터와 독립된 판정(삼각형 쌍 분리축 검사, double)으로 본다. 면적이 0보다 큰 chart만 보고, 래스터가 빈 chart는 따로 센다.
+  - 서로 다른 chart의 UV 삼각형 내부가 겹치지 않는다. 할당기 래스터와 독립된 판정(삼각형 쌍 분리축 검사, double)으로 본다. UV 면적이 0인 퇴화 삼각형은 판정에서 뺀다.
 - 병렬: `parallelChartThreshold`를 낮춘 입력으로 `scheduler`를 준 결과와 null의 결과가 bit 같다. 기본 문턱을 넘는 큰 격자 시험은 하지 않는다(무거움 — 문턱 비교만 따로 본다).
 - 실패: chart 수 > R²(`TooManyCharts`), 모든 UV 면적 0(`InvalidArea`).
 
