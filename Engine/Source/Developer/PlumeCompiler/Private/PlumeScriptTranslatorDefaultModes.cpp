@@ -148,9 +148,10 @@ bool PlumeScriptTranslator::ModeSupported(uint32 node, uint32 frame, PlumeDefaul
     // 포함). 속성 이름 변수(PUD108 — 06.12.17 PU4f2d1b): 생성 단계는 Binding·연결 Custom을
     // 받는다(수식 속성·엔진 배정 id는 원본·엔진 값 길이 먼저라 막는다). uniform으로 읽는 인스턴스
     // 이름의 Binding은 값에 닿지 않아 막는다(연결 Custom은 분류가 DefaultPinLinkIgnored로 알린다).
-    // 갱신 단계 Custom은 연결 그래프를 컴파일하지 않고 미룬 속성 순회(PU4f1b)만 쓰고, 갱신 단계
-    // Binding은 막는다(UE HandleReadUnknownMissingDefault의 Custom 길). FailIfPreviouslyNotSet
-    // 속성은 막는다.
+    // 입자 갱신 단계 속성은 LowerMapGet이 모드 없이 읽는다(06.12.20절 PUD116 — static 읽기만 여기
+    // 온다).
+    // 시스템·이미터 갱신 단계 Custom은 연결 그래프를 컴파일하지 않고, Binding은 막는다.
+    // FailIfPreviouslyNotSet 속성은 막는다.
     const bool attribute = ReadsAttribute(aliased);
     const bool custom = mode == PlumeDefaultMode::Custom;
     const bool binding = mode == PlumeDefaultMode::Binding;

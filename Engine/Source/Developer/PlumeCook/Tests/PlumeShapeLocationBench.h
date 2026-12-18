@@ -28,11 +28,12 @@ inline constexpr float SlRadiusSlack = 1.0001f;
 
 // 공통 변환 시험 엔진 값이다(06.12.19절 "PU4f2f4 공통 변환"): Apply Owner Scale binding, Rotation
 // Quaternion binding, 입자 문맥 Spawn Group 기본값의 끝(Emitter.SpawnGroup), 갱신 단계 Shape Origin
-// 기본값.
+// 기본값의 소유자 위치(Engine.Emitter.SimulationPosition은 번역 상수 — 월드 공간이면
+// Engine.Owner.Position, 로컬 공간이면 0).
 inline constexpr VmVec3 SlOwnerScale{{1.5f, 0.75f, 2.0f}};
 inline constexpr VmQuat SlOwnerRotation{{0.2f, -0.3f, 0.4f, 0.8f}};
 inline constexpr int32 SlSpawnGroup = 3;
-inline constexpr VmVec3 SlSimulationPosition{{-5.0f, 9.0f, 30.0f}};
+inline constexpr VmVec3 SlOwnerPosition{{-5.0f, 9.0f, 30.0f}};
 // Custom Transform Matrix binding(Engine.Owner.SystemLocalToWorld)은 회전 시험 Rotation Matrix
 // 값이다(4행이 0이 아니라 TransformPosition의 이동이 드러난다). Rotation Matrix binding
 // (Engine.Owner.SystemLocalToWorldNoScale)은 회전 시험 값 그대로 RotLocalToWorld다.
@@ -75,8 +76,8 @@ inline uint32 SlValues(PlumeUniformSourceKind kind, StringView name, uint32 comp
                 RotFormulaMatrix(SlCustomMatrixSample).m[component]);
         }
 
-        if (name == "Engine.Emitter.SimulationPosition" && component < VmVector3) {
-            return plume_compiler_test::FloatBits(SlSimulationPosition.v[component]);
+        if (name == "Engine.Owner.Position" && component < VmVector3) {
+            return plume_compiler_test::FloatBits(SlOwnerPosition.v[component]);
         }
     }
 

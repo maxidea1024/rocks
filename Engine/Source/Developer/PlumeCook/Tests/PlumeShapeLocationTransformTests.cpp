@@ -487,15 +487,25 @@ TEST(PlumeCook_ShapeLocationTransformRandomStatics) {
     CHECK(SlRunsSame(emitter, deterministic));
 }
 
-// Shape Origin: 생성 단계 덮음, 갱신 단계 기본값 Engine.Emitter.SimulationPosition(Apply·Output —
-// Output은 생성 단계 값이 남는다)과 덮음.
+// Shape Origin: 생성 단계 덮음, 갱신 단계 기본값 Engine.Emitter.SimulationPosition(번역 상수 —
+// 월드 공간 소유자 위치·로컬 공간 0, Apply·Output — Output은 생성 단계 값이 남는다)과 덮음.
 TEST(PlumeCook_ShapeLocationTransformShapeOrigin) {
     SlTransformCase spawn;
     spawn.overrideShapeOrigin = true;
     spawn.shapeOrigin = VmVec3{{-20.0f, 4.0f, 11.0f}};
     SlTransformCheck(SlPickSphere(), spawn);
-    // 갱신 단계의 기본값(Shape Origin 기본값 그래프의 StackContext.Position — 속성 이름
-    // FailIfPreviouslyNotSet)은 PU4f3a가 연다(06.12.20절 PUD116 규칙 7).
+    // 갱신 단계 기본값 그래프는 StackContext.Position(Binding)도 읽는다: 갱신 단계 속성 읽기는
+    // 모드를 보지 않고 데이터셋 입력이다(06.12.20절 PUD116 규칙 1). 고른 값은 Update 경우다.
+    for (const bool localSpace : {false, true}) {
+        for (const int32 apply : {SlApply, SlOutput}) {
+            SlTransformCase defaults;
+            defaults.update = true;
+            defaults.localSpace = localSpace;
+            defaults.apply = apply;
+            SlTransformCheck(SlPickSphere(), defaults);
+        }
+    }
+
     SlTransformCase update = spawn;
     update.update = true;
     SlTransformCheck(SlPickSphere(), update);
