@@ -7,7 +7,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
-#include <Mesh/SkeletalMesh/Clothing/ClothingData.h>
+#include <Mesh/SkeletalMesh/Clothing/ClothingSimulationView.h>
 
 #include <Cloth/ClothCollisionData.h>
 #include <Cloth/ClothResultInput.h>
@@ -31,7 +31,8 @@
 //   ClothSimResult result(allocator);
 //   auto written = solver.GetResult(cloth.Value(), resultInput, result);  // 출력 공간
 //
-// 수명: 더한 ClothingData는 solver보다 오래 살아야 한다(sim 메시·map을 가리킨다).
+// 수명: 더한 천 원본(ClothingData·ClothingSimulationData)은 그 천이 solver에 있는 동안 살아 있어야
+// 하고 바뀌면 안 된다(view가 설정·sim 메시·map을 가리킨다).
 // 스레드: 한 solver는 한 스레드에서 쓴다.
 namespace rocks {
 
@@ -50,7 +51,8 @@ public:
 
     // 천 하나의 모든 천 LOD를 만든다(9.2.4절): sim 삼각형 목록, frame skin pose의 시작 상태,
     // 질량·고정 입자, 법선. 활성 LOD는 없음(ClothNoLod)으로 시작한다. 천 번호(더한 순서)를
-    // 돌려준다. data는 쿠킹·로드 검증을 지난 값이어야 한다.
+    // 돌려준다. data는 쿠킹·로드 검증을 지난 값이어야 한다. 에셋 ClothingData와 로드 사본
+    // ClothingSimulationData를 그대로 넘기면 view로 변환되고, solver는 그 view를 천마다 든다.
     //
     // 첫 천이면 frame의 solver 원점·배율이 solver 공간이 된다(9.8.2절).
     //
@@ -65,7 +67,7 @@ public:
     // boneTransforms 안의 기준 본이 IsValid가 아니거나, 천이 있는 solver와 원점·배율이 다르면
     // InvalidArgument, collision 연결이 범위 밖·같은 구·다른 body면 InvalidArgument, 할당 실패
     // OutOfMemory(실패하면 solver는 더하기 전 그대로다).
-    Result<uint32> AddCloth(const ClothingData& data, const ClothSolverFrame& frame,
+    Result<uint32> AddCloth(const ClothingSimulationView& data, const ClothSolverFrame& frame,
                             const ClothCollisionData* collision = nullptr) noexcept;
 
     // 다음 Step에서 진행할 천 LOD다. ClothNoLod면 그 천을 진행하지 않는다. 바뀐 LOD는 다음 Step이

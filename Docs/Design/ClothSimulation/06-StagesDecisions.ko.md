@@ -85,6 +85,7 @@
 | CXD34 | 진행(`Step`) 오류: `OutOfMemory`면 Warning 뒤 되돌림, 다른 오류면 Error 뒤 앞 결과 유지 | `OutOfMemory`는 진행한 결과(CXD26·CXD29)이거나 아무것도 안 바꾼 경우라 되돌려도 맞다. 다른 오류는 입력이 잘못된 프레임이라 결과를 쓰지 않는다(13.3.7절) |
 | CXD50 | 천 렌더 갱신은 매 packet 싣고 렌더러가 값으로 바뀜을 가린다(14.3절) | UE도 dynamic data마다 천 값을 복사한다. 결과 revision만으로 거르면 leader 바뀜·섞기 무게·끄기를 따로 세야 한다. 렌더러는 이미 값을 비교한다(RS12e1) |
 | CXD51 | 렌더 world scale은 지금 컴포넌트 scale(14.3절) | UE `FSkeletalMeshObject::WorldScale`은 메시 객체 만들 때 값이라 render state를 다시 만들기 전까지 옛 scale이다. Rocks는 매 packet 지금 값을 보낸다 |
+| CXD52 | 컴포넌트 로드 사본의 천은 `ClothingSimulationData`(실행 칸만, `ObjectRef` 없음)로 담고 solver는 `ClothingSimulationView`를 받는다(13.3.14절·9.2절) | 사본은 NATIVE 멤버가 값으로 닿아 강한 참조 타입을 담을 수 없다(RMC2205 — 값이 null이어도 타입 단위 검사). 에셋 `ClothingData`의 칸을 옮기면 형식·경로가 바뀌고, solver 입력을 사본 형식 하나로 바꾸면 시험의 에셋 값 호출을 모두 바꿔야 한다. view는 둘 다 받는다 |
 
 ### 6.3 UE와 다른 점
 
@@ -166,6 +167,8 @@
 - 개정 32(2026-12-16): CX4a 구현 리뷰 반영 — 기준 본 float 회전은 넓힌 뒤 double 정규화(UE double pose 정밀도 — 9.8.3절, 10.2.4절 4 정정), √는 `math::Sqrt`(10.2.4절·10.3.2절), 시험 보강(성분 나눗셈 dt = float(1/7), smoothing 켠 관성 비율, 정지한 float 본의 표류 없음, 보관 속도 세 공간). reset·teleport 갈래 공간(개정 31)은 월드와 기준 본이 double 반올림만 달라 시험으로 거의 관찰할 수 없다 — 코드만 UE 순서다.
 - 개정 33(2026-12-16): CX4b 구현 리뷰 반영 — 결과 API의 지금 pose 본도 double 정규화(9.8.3절), 선속도 음수 `Sign` 시험, 성분 여럿인 각속도 golden(t × (1/√n)과 t / √n, float·double 제곱 비교를 가르는 입력은 찾지 못함 — 코드만 UE 차례). CX4c 구현 — 외력 자리는 입자별 기본 가속도(중력 + float3(원심력) × invM)로 적분과 압력 경로가 같이 쓴다. 기본 모델 FullScale이라 회전하는 기준 공간 시험은 원심력이 걸린다(그룹 회전만 보는 시험은 None).
 - 개정 63(2026-12-16): CX7b1을 CX7b1a(기반)·CX7b1b(컴포넌트)로 나눔, 로드 사본의 천 몫(13.3.14절 — Mesh `CopyClothingData`, `SkinnedMeshShared::cloth`·LOD `clothDataIndices`, 충돌은 로드 때 꺼냄), CXD35. CVar 이름을 소문자·밑줄로 고침(CVar 이름 문법 — 소문자 점 경로).
+- 개정 89(2026-12-18): 로드 사본 천을 `ClothingSimulationData`로(13.3.14절 — CXD52), solver 입력 `ClothingSimulationView`(9.2절). shadow 메타가 드러낸 RMC2205(`SkinnedMeshComponent::loaded_` → `ClothingData::physicsAsset`) 수정.
+- 개정 88(2026-12-18): CX7c2b3 세부(13.4.9절 ISM 갈래) — 엔진 런타임 CM6a3 인스턴스 body. 뿌리 부분 갈래에 인스턴스 부분(장면 `BodyIndex`로 번호, `GetInstanceBodyHandle` 대조, 메시 로드 사본 천 몫, 장면 자세 + 인스턴스 월드 scale), UE proxy 갈래와의 B₀ 차이·scale 한계, 시험.
 - 개정 87(2026-12-18): CX9d 세부를 [메시 편집기](../MeshEditor/README.ko.md) 3장으로 — 천 편집 함수 층(섹션에서 천 만들기·묶기·풀기·마스크·칠하기 연산), Details 섹션 Clothing 콤보, Clothing 탭, 칠하기 모드. 시뮬레이션 메시 정점 색 `colors`(UE `VertexColors`)를 MX7에서 더하기로 함, 실행 중 천 갱신은 메시 편집기 MXC12가 정함.
 - 개정 86(2026-12-18): CX9a·CX9b 리뷰 반영(15.3절 — 편집 전 공통값 기준, 취소 무시, 반복 수 연동, 15.2절 Lo/Hi·`high` 기본값 1), CX9c·CX9d를 물리 세션이 맡음(CXR4·CXR5).
 - 개정 85(2026-12-18): CX6a·CX6b1·CX6b3 구현 리뷰 반영(버그·UE 불일치 없음) — `FMath::Abs`는 fabs(부호 bit만 지움 — 12장 머리 정정, 코드 `math::Abs`), 외력 가속도는 동적 입자만(UE force rule), 자기 충돌 구 지름길은 D² = 0(underflow 포함 — 12.3.3절, NaN 퍼뜨림 차이 12.3.7절), 엉킴 풀기 가장자리 질의의 UE와 같은 한계(12.5.13절). 시험 보강: substep 사이 법선·frame → state 전달·바깥 map(12.2.8절), k NaN·D² underflow·접힌 두 층·항목 300개 쌍 수·delta 0·LOD 둘(12.3.9절), LOD offset·maxDelta 입력 검사·음수 m·tether 자리·부분 늘리기 실패(12.5.15절).

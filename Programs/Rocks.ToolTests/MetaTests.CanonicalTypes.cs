@@ -19,6 +19,20 @@ internal static partial class MetaTests
         "template <int I, class T> struct Slot { T value{}; };\nstruct Multi : Slot<1, int>, Slot<2, rocks::ObjectRef<rocks::Object>> {};\n" +
         "struct Later;\nstruct Back { Later* later = nullptr; int x = 0; };\n";
 
+    // 명시적 특수화를 기본 인자로 쓰는 템플릿(Table — HashMap의 Hash<K>와 같은 모양)이다. Hasher<OwnerKey>만 Object 파생 포인터를 담는다.
+    // 리뷰 사례: 포인터 인자 안의 명시적 특수화(PtrKey), 익명 이름공간 인자(AnonKey), 명시적 특수화 인자 안의 명시적 특수화(Wrap<Key>),
+    // 클래스 템플릿 특수화 안의 멤버 템플릿(Outer<int>::In<Key>), 이름공간 밖 명시적 인스턴스화 선언(Table<Key, short> — 노드가 전역에
+    // 있어 그 레코드는 원래 부를 수 없으므로 포인터 대상으로만 쓴다 — 철자를 템플릿 이름 없이 다시 쓰지 않는지 본다).
+    private static string ExplicitSpecializationSource(string members) =>
+        CanonicalPreamble + "struct Owned : Object {};\nstruct Key {};\nstruct OwnerKey {};\nstruct PtrKey {};\nnamespace { struct AnonKey {}; }\n" +
+        "template <class T> struct Hasher {};\ntemplate <> struct Hasher<Key> {};\ntemplate <> struct Hasher<OwnerKey> { Owned* owner = nullptr; };\n" +
+        "template <> struct Hasher<PtrKey> {};\ntemplate <> struct Hasher<AnonKey> {};\n" +
+        "template <class T> struct Wrap { T value; };\ntemplate <> struct Wrap<Key> {};\ntemplate <> struct Hasher<Wrap<Key>> {};\n" +
+        "template <class T> struct Outer { template <class U> struct In { U value; }; };\n" +
+        "template <class K, class V, class H = Hasher<K>> struct Table { K key; V value; H hasher; };\n}\n" +
+        "extern template struct probe::Table<probe::Key, short>;\nnamespace probe {\n" +
+        $"ROCKS_CLASS()\nstruct Value : public Object {{\nROCKS_PROPERTY() int32 count = 0;\n{members}\n}};\n}}\n";
+
     private static string ClosureSource(string member) =>
         CanonicalPreamble + ClosureTypes + $"ROCKS_CLASS()\nstruct Value : public Object {{\nROCKS_PROPERTY() int32 count = 0;\nROCKS_NATIVE() {member}\n}};\n}}\n";
 
@@ -143,6 +157,24 @@ internal static partial class MetaTests
                 "Storage10<Seq<int, 0, 1>, int, int> storage;", "D11 derived;", "PrivBase derived;", "WithUnnamedRef unnamed;", "NestedHide nested;",
                 "DOnly<Wrap<int>> partial;"
             }.Select(ReviewSource), "RMC2205", "ROCKS_NATIVE member holds a strong object reference");
+        // 기본 인자가 명시적 특수화인 템플릿(HashMap<K, V, Hash<K>>와 같은 모양): Clang 22는 명시적 특수화를 쓴 인자 그대로
+        // (`probe::Hasher<Key>`) 내므로, 정규 인자 철자로 다시 써서 묻는다. 겹친 특수화 안의 것도 바꾸고, 명시적 특수화의 필드도 판정한다.
+        // 암시적 인스턴스화는 다시 쓰지 않는다: 생성 철자에 Clang이 생략한 기본 인자가 펼쳐지지 않는다.
+        suite.Add("Meta.CanonicalClosureNamesExplicitSpecializationArguments", async () =>
+        {
+            using Probe probe = new(options, actualEnvironment, generator, compiler);
+            await probe.GenerateAsync(ExplicitSpecializationSource("ROCKS_NATIVE() Table<Key, int> table;\nROCKS_NATIVE() Table<Table<Key, int>, int> nested;\n" +
+                "ROCKS_NATIVE() Table<Hasher<PtrKey>*, int> pointer;\nROCKS_NATIVE() Table<AnonKey, int> anonymous;\n" +
+                "ROCKS_NATIVE() Table<Wrap<Key>, int> wrapped;\nROCKS_NATIVE() Table<Outer<int>::In<Key>, int> member;\n" +
+                "ROCKS_NATIVE() Table<Table<Key, short>*, int> instantiated;"));
+            string generated = probe.GeneratedText();
+            Verify.That(!generated.Contains("Table<probe::Key, int, ", StringComparison.Ordinal) &&
+                !generated.Contains("Table<::probe::Key, int, ", StringComparison.Ordinal), "implicit instantiations keep Clang's spelling (no default arguments)");
+        });
+        AddRejectGroup(context, "Meta.CanonicalClosureJudgesExplicitSpecializationFields",
+            [ExplicitSpecializationSource("ROCKS_NATIVE() Table<OwnerKey, int> table;"),
+                ExplicitSpecializationSource("ROCKS_NATIVE() Table<Table<OwnerKey, int>, int> nested;")],
+            "RMC2205", "raw pointer to Object-derived probe::Owned");
         // 문자 리터럴 인자(`'>'`)를 가진 특수화의 포인터도 포인터로 판정한다(W22).
         AddRejectGroup(context, "Meta.CanonicalClosureJudgesCharLiteralPointer", [ReviewSource("CharPtr pointer;")], "RMC2205",
             "raw pointer to Object-derived probe::ByChar<'>'>");

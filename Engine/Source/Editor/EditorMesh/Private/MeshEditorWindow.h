@@ -1,0 +1,94 @@
+#pragma once
+
+#include <EditorFramework/Shell/AssetDetailsExtension.h>
+#include <EditorFramework/Shell/AssetEditorExtension.h>
+
+#include <Base/Types.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Result.h>
+
+namespace rocks::ui {
+class DockManager;
+class Element;
+} // namespace rocks::ui
+
+namespace rocks::editor {
+
+class ShellExtensions;
+
+// 메시 편집기 창의 종류다(Docs/Design/MeshEditor 6.7절 — 탭 id·글·기본 배치가 갈린다).
+enum class MeshEditorKind : uint8 {
+    Static,
+    Skeletal,
+};
+
+// 메시 편집기 창 하나를 지을 재료다. editor는 host의 공장 인자, extensions는 세부
+// 공장(Inspector)이다. 포인터 재료는 창 내용의 release까지 산다.
+struct MeshEditorWindowArgs {
+    MeshEditorKind kind = MeshEditorKind::Static;
+    const AssetEditorArgs* editor = nullptr;
+    ShellExtensions* extensions = nullptr;
+};
+
+// 메시 편집기 창 내용이다(Docs/Design/MeshEditor 6.7절 MX1 — UE FStaticMeshEditor·
+// FSkeletalMeshEditor의 탭 셋 가운데 이 단계 몫). 독 영역 하나에 Viewport(자리 글)와 세부 탭(정적
+// Details·스킨 Asset Details — Inspector 세부 공장, 메시 객체)을 등록하고 UE 기본 배치로 연다(정적:
+// 오른쪽 기둥 0.25 / 0.95, 스킨: 오른쪽 0.2, Viewport 탭 줄 숨김). Release는 세부 내용을 놓는다(그
+// 뒤 문서·명령·객체를 쓰지 않는다 — AssetEditorContent 계약). 소유 스레드 전용이다.
+//
+// 수명: 독 영역·탭 내용은 창이 쥔다(탭 생성기가 내용 SharedPtr과 세부 내용의 lease를 쥔다 — 창이
+// 부서질 때까지 Inspector 코드를 보존한다). 이 객체는 host가 쥔 release가 쥐고 release 뒤 부서진다.
+//
+// 사용 예(등록의 창 공장):
+//   auto window = SharedPtr<MeshEditorWindow>::TryMake(allocator, allocator);
+//   if (window && window.Value()->Build({.kind = MeshEditorKind::Static, .editor = &args,
+//                                        .extensions = extensions})) { /* Docks()를 내용으로 */ }
+class MeshEditorWindow final {
+public:
+    explicit MeshEditorWindow(Allocator& allocator) noexcept;
+    ~MeshEditorWindow() noexcept;
+
+    MeshEditorWindow(const MeshEditorWindow&) = delete;
+    MeshEditorWindow& operator=(const MeshEditorWindow&) = delete;
+
+    // 탭 셋을 짓는다. 오류: 재료(editor·extensions·문서·편집 명령·대표 객체·셰이퍼)가 모자람
+    // InvalidArgument, 세부 공장·글·독 영역의 오류(지은 세부 내용은 놓는다).
+    Result<void> Build(const MeshEditorWindowArgs& args) noexcept;
+
+    // 세부 내용을 놓는다(한 번 — 두 번째는 아무것도 하지 않는다).
+    void Release() noexcept;
+
+    MeshEditorKind Kind() const noexcept {
+        return kind_;
+    }
+
+    const SharedPtr<ui::DockManager>& Docks() const noexcept {
+        return docks_;
+    }
+
+    // 세부 탭 내용이다(Inspector 세부 — 시험·self-test).
+    const SharedPtr<ui::Element>& Details() const noexcept {
+        return details_.element;
+    }
+
+    // Viewport 탭 내용이다(자리 글 Frame — 시험·self-test).
+    const SharedPtr<ui::Element>& Viewport() const noexcept {
+        return viewport_;
+    }
+
+    // 셸 self-test 내용 검사다(6.8절): 탭 둘이 열려 있고, Viewport 탭 줄이 숨겨져 있고, 탭 내용이
+    // 세부 요소·자리 글인지 본다. 실패는 항목마다 Error 로그와 거짓이다.
+    bool SelfCheck() const noexcept;
+
+private:
+    Result<void> BuildDocks(const MeshEditorWindowArgs& args) noexcept;
+
+    Allocator& allocator_;
+    MeshEditorKind kind_ = MeshEditorKind::Static;
+    AssetDetailsContent details_{};
+    SharedPtr<ui::Element> viewport_;
+    SharedPtr<ui::DockManager> docks_;
+    bool released_ = false;
+};
+
+} // namespace rocks::editor

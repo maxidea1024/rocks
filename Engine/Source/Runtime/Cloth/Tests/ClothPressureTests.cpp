@@ -504,7 +504,7 @@ TEST(ClothPressure_SharedGolden) {
     data.config.dampingCoefficient = 0.0f;
     data.config.localDampingCoefficient = 0.0f;
     ClothSolverCloth cloth(allocator);
-    cloth.data = &data;
+    cloth.data = data;
     // 직접 만든 천의 실행 중 설정은 데이터 설정이다(13.6.1절).
     cloth.config = data.config;
     cloth.gravity = Vec3(0.25f, -0.5f, -980.0f);

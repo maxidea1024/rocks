@@ -28,8 +28,10 @@ constexpr AssetId EngineScriptUnknownId{Guid{0x504c434f4f4b554eull, 1}};
 // Length Safe·Saturate Float 넷·Calculate Random Range Float·원뿔·Transform Stack Rotation 각 1 +
 // Initialize Particle 23 — 스크립트 호출 21, 포트 호출 GetNumMeshes 2 + Random Point In Box 4 —
 // 무작위 셋·Isolate Longest Vector Component 하나 + Shape Location 58 — 스크립트 호출 56, 포트 호출
-// SampleCurve 2, NormalizedExecutionIndex 1.0은 펼쳐 호출이 아니다 — 06.12.19절).
-constexpr usize EngineScriptCallNodes = 159;
+// SampleCurve 2, NormalizedExecutionIndex 1.0은 펼쳐 호출이 아니다 — 06.12.19절 + Apply Rotation
+// Vector 3 — Direction And Length Safe·Multiply Quaternion·Axis Angle To Quaternion 각 1,
+// 06.12.20절 PU4f3b).
+constexpr usize EngineScriptCallNodes = 162;
 // 데이터 포트 함수 호출(스크립트 없이 함수 이름·포트 타입 — 06.12.17절 PU4f2d3·06.12.19절)의
 // 함수·포트 타입 쌍과 쌍마다의 호출 수다(Initialize Particle 메시 수, Shape Location Lathe 곡선).
 struct EngineScriptPort {
@@ -167,8 +169,8 @@ TEST(PlumeCook_EngineScriptSources) {
     // Transform Vector 넷, Axis Angle 여덟, 벡터 넷 × 사원수 모드 셋의 Multiply Vector With
     // Quaternion 열둘, Yaw / Pitch / Roll 일곱, Quaternion 여섯 — PU4f2b2), Random Point In Box의
     // 넷(무작위 셋·Isolate 하나 — PU4f2e), Initialize Particle의
-    // 스물셋(포트 호출 둘 — PU4f2d3), Shape Location의 쉰여덟(포트 호출 둘 — PU4f2f1)이다. 부르는
-    // 스크립트가 들어오면 이 수가 는다.
+    // 스물셋(포트 호출 둘 — PU4f2d3), Shape Location의 쉰여덟(포트 호출 둘 — PU4f2f1), Apply
+    // Rotation Vector의 셋(PU4f3b)이다. 부르는 스크립트가 들어오면 이 수가 는다.
     CHECK(calls == EngineScriptCallNodes);
     for (const usize count : portCalls) {
         CHECK(count == EngineScriptCallsPerPort);
