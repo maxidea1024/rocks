@@ -3,6 +3,7 @@
 #include "../Core/WidgetPropertyAccess.h"
 #include <Core/Containers/Array.h>
 #include <Core/Text/String.h>
+#include <UiWidget/ViewModel/ViewModelBinding.h>
 #include <UiWidget/ViewModel/ViewModelBindingMode.h>
 #include <UiWidget/ViewModel/ViewModelExecution.h>
 #include <UiWidget/ViewModel/ViewModelCreation.h>
@@ -36,6 +37,9 @@ struct CompiledViewModelBinding {
     Guid id;
     ViewModelSourceKind kind = ViewModelSourceKind::Definition;
     usize source = 0;
+    // 소스에서 끝 객체까지의 객체 참조 단계다(앞 sourcePathLength칸 — 53.5.3절 6항).
+    Guid sourcePath[MaxViewModelSourcePath] = {};
+    usize sourcePathLength = 0;
     Guid sourceField;
     usize target = 0;
     Guid targetField;
@@ -46,17 +50,49 @@ struct CompiledViewModelBinding {
     WidgetPropertyAccess forward{};
     bool hasReverse = false;
     WidgetPropertyAccess reverse{};
+    // 변환 번호다(ViewModelViewData::conversions — 변환이 없으면 IndexNone, 53.5.3절 7항). 변환이
+    // 있으면 소스 칸(kind·source·경로·sourceField)은 쓰지 않는다.
+    usize conversion = IndexNone;
+};
+
+// Compile한 변환 인자 하나다(53.5.3절 7항). constant가 참이면 constantValue(매개변수 형식으로
+// 읽은 상수)이고, 아니면 kind·source·경로·field로 읽는다(결합 소스와 같은 뜻).
+struct CompiledViewModelConversionArgument {
+    explicit CompiledViewModelConversionArgument(Allocator& allocator) noexcept
+        : constantValue(allocator) {
+    }
+
+    bool constant = false;
+    FieldValue constantValue;
+    ViewModelSourceKind kind = ViewModelSourceKind::Definition;
+    usize source = 0;
+    Guid path[MaxViewModelSourcePath] = {};
+    usize pathLength = 0;
+    Guid field;
+};
+
+// Compile한 변환 하나다(53.5.3절 7항). owner는 함수를 찾을 클래스, member는 UserWidget을 대상으로
+// 부르는 멤버 함수인지다.
+struct CompiledViewModelConversion {
+    explicit CompiledViewModelConversion(Allocator& allocator) noexcept : arguments(allocator) {
+    }
+
+    TypeId owner;
+    Guid function;
+    bool member = false;
+    Array<CompiledViewModelConversionArgument> arguments;
 };
 
 // ViewModel 확장 자료를 Compile한 값이다(UE UMVVMViewClass). 인스턴스(WidgetViewModels)와 템플릿이
 // 함께 가진다. nodes는 노드 칸 번호 → 템플릿 노드 번호다(결합이 쓰는 위젯만).
 struct ViewModelViewData {
     explicit ViewModelViewData(Allocator& allocator) noexcept
-        : definitions(allocator), bindings(allocator), nodes(allocator) {
+        : definitions(allocator), bindings(allocator), conversions(allocator), nodes(allocator) {
     }
 
     Array<CompiledViewModelDefinition> definitions;
     Array<CompiledViewModelBinding> bindings;
+    Array<CompiledViewModelConversion> conversions;
     Array<usize> nodes;
 };
 

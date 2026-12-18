@@ -5,19 +5,21 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <Meta/TypeSchema.h>
+#include <StateTree/Execution/StateTreeExecutionState.h>
 #include <StateTree/StateTreeInstanceValue.h>
 #include <StateTree/StateTreeTemplate.h>
 #include <StateTree/StateTreeTypes.h>
 
 namespace rocks {
 
-// StateTree 실행 상태다(UE FStateTreeInstanceData — Docs/Design/StateTree 3.8절). 컴포넌트가
-// 가진다. SR1a는 만들기·소멸과 전역 자리만 둔다 — 활성 자리·활성 상태·frame·완료 상태는 SR1b가
-// 더한다. 자리 값은 StateTreeDataHandle로 접근한다.
+// StateTree 실행 상태다(UE FStateTreeInstanceData — Docs/Design/StateTree 3.8·4.3절). 컴포넌트가
+// 가지고 StateTreeExecutionContext가 빌려 실행한다. template, 실행 상태(frame 하나), 전역 자리,
+// 활성 자리, condition 평가 범위 버퍼를 가진다. 자리 값은 StateTreeDataHandle로 읽는다.
 //
 // 사용 예:
 //   StateTreeInstanceData data(allocator);
 //   if (auto made = data.Initialize(templ); !made) { return made; }
+//   StateTreeExecutionContext(data).Start();
 //   auto* value = static_cast<MyInstance*>(data.GetMutable(node.InstanceDataHandle()));
 //
 // 스레드: 가진 쪽 스레드 전용이다.
@@ -28,34 +30,64 @@ public:
     StateTreeInstanceData(const StateTreeInstanceData&) = delete;
     StateTreeInstanceData& operator=(const StateTreeInstanceData&) = delete;
 
-    // templ의 전역 자리를 기본값 복사로 만든다(앞 상태는 먼저 Reset한다). 오류: 빈 templ
-    // InvalidArgument, 복사·할당 오류(실패하면 만든 것을 소멸하고 빈 상태로 남는다).
+    // templ을 쥐고 실행 상태를 초기값으로 둔다(앞 상태는 먼저 Reset한다). 자리는 Start가
+    // 만든다(SRD25). 오류: 빈 templ InvalidArgument.
     Result<void> Initialize(SharedPtr<const StateTreeTemplate> templ) noexcept;
 
-    // 모든 자리를 소멸하고 template을 놓는다.
+    // 모든 자리를 소멸하고 template을 놓는다. 실행 중(노드 콜백 안)에 부르면 안 된다.
     void Reset() noexcept;
 
     const StateTreeTemplate* Template() const noexcept {
         return template_.Get();
     }
 
-    // 전역 자리 수다.
+    // 실행 상태다(StateTreeExecutionContext가 바꾼다).
+    const StateTreeExecutionState& ExecutionState() const noexcept {
+        return state_;
+    }
+
+    // 전역 자리 수다(frame이 없으면 0).
     usize GlobalSlotCount() const noexcept {
         return globals_.Size();
     }
 
-    // handle 자리의 값이다(SR1a는 GlobalInstanceData만 — 다른 종류·범위 밖·무효는 nullptr).
+    // 활성 자리 수다(활성 상태들의 매개변수 + task 자리).
+    usize ActiveSlotCount() const noexcept {
+        return slots_.Size();
+    }
+
+    // handle 자리의 값이다(GlobalInstanceData·ActiveInstanceData·StateParameterData — 활성
+    // 자리는 handle 상태가 활성일 때만. 다른 종류·범위 밖·무효·instance 없는 자리는 nullptr).
     void* GetMutable(StateTreeDataHandle handle) noexcept;
 
     // handle 자리 값의 형식이다(없으면 빈 TypeId).
     TypeId TypeOf(StateTreeDataHandle handle) const noexcept;
 
 private:
+    friend class StateTreeExecutionCore;
+
     const StateTreeInstanceValue* Slot(StateTreeDataHandle handle) const noexcept;
+
+    // frame을 만든다(전역 자리 기본값 복사·평가 범위 버퍼 — 4.5절 4). 실패하면 만든 것을 소멸하고
+    // frame이 없는 채로 남는다.
+    Result<void> CreateFrame() noexcept;
+
+    // 활성·전역 자리와 평가 범위 버퍼를 소멸하고 frame을 없앤다(실행 상태의 다른 칸은 둔다).
+    void DestroyFrame() noexcept;
+
+    // frame을 없애고 실행 상태를 초기값으로 되돌린다(template은 둔다).
+    void ResetExecution() noexcept;
 
     Allocator& allocator_;
     SharedPtr<const StateTreeTemplate> template_;
+    StateTreeExecutionState state_;
     Array<StateTreeInstanceValue> globals_;
+    // 활성 자리다(번호 = 활성 자리 번호 — 활성 경로 자리는 0부터 연속, 3.8절).
+    Array<StateTreeInstanceValue> slots_;
+    // condition 평가 범위 instance 버퍼다(template 최대 요구 — SRD27, 요구가 0이면 nullptr).
+    void* evaluationScope_ = nullptr;
+    // 평가 범위 버퍼를 목록 하나가 쓰는 중이다(겹쳐 쓰면 Fatal — 4.3절).
+    bool evaluationScopeInUse_ = false;
 };
 
 } // namespace rocks

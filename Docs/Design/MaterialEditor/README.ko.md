@@ -1,12 +1,12 @@
 # 머티리얼 에디터(MaterialEditor) 설계
 
-기준일: 2026-12-18, 개정 15. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
+기준일: 2026-12-18, 개정 17. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
 
 기준은 UE 5.8 Material Editor(`ED/MaterialEditor`)다. 목표는 UE와 같은 수준으로 실제 머티리얼을 만들 수 있는 편집기다. 축소하지 않는다(사용자 결정 2026-12-13). 화면 모양은 UE 구성을 따르되, 노드 그래프 그림은 NodeGraphProcessor처럼 깔끔하게 정돈한다(사용자 지시 2026-12-13, 3장).
 
 UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약어는 [NodeGraph](../NodeGraph/README.ko.md)와 같다(`ED/` = `Engine/Source/Editor/`).
 
-상태: **ME0·ME1a·ME1b 완료, ME1c1 완료(개정 11 — 5.8절), ME1c2a 완료(개정 13 — 5.10절), ME1c2b1 완료(개정 14·15 — 5.8절)**. 결정은 모두 권장안이다. 다음은 ME1c2b1b다(개정 15 — 5.8절 ME1c2b1b 세부: UE 출력 마스크·Substrate 핀 연결 상태·연결선 양 끝, 그다음 ME1c2b2 클립보드).
+상태: **ME0·ME1a·ME1b 완료, ME1c1 완료(개정 11 — 5.8절), ME1c2a 완료(개정 13 — 5.10절), ME1c2b1 완료(개정 14·15 — 5.8절), ME1c2b1b 완료(개정 15·16 — 5.8절), ME1c2b2 완료(개정 17 — 5.8절 세부 6·7: 창 조각 문맥, 결과 노드는 복제 금지 능력으로 빠짐)**. 결정은 모두 권장안이다. 다음은 ME1c2c다.
 
 ## 장
 
@@ -56,3 +56,5 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | 13 | 2026-12-18 | ME1c2a 구현 결정(5.8절 ME1c2 세부 9): 편집기 self-check hook `AssetEditorDesc::selfCheck`·`ShellExtensions::RunAssetEditorSelfCheck`(셸 self-test가 GraphView를 모름 — 창 안 동작은 모듈이 검사), 창 공장 `bindings` 필수, 5.10절 ME1c2a 시험 위치(EditorTests 등록·host, self-test 창 동작). |
 | 14 | 2026-12-18 | ME1c2b 세부(5.8절): ME1c2b1(색)·ME1c2b2(클립보드)로 나눔. 노드 제목색은 UE `GetNodeTitleColor` 판정 순서를 UE 클래스 이름 테이블로 옮겨 `MaterialUnrealClassEntries`로 Rocks 종류에 닮. 핀은 UE 기본 모양(예전 HLSL 생성기 — 흰색, 마스크 출력 R·G·B·A 색, Substrate 색), 연결선 Fixed 흰색·Surface Substrate 색, hover 0.4. GraphView `SetPinColor`(종류·열쇠)·`wireTypeColors`(NodeGraph 개정 37). 창 조각 문맥 클립보드, `MaterialGraphSchema::CanPasteNode` 결과 노드 거부(머티리얼 세션 알림). 결과 노드 지우기 막기는 ME1c2c. 남는 차이(중복 매개변수·Named reroute·미리보기·비활성 입력 색)는 뒤 단계 |
 | 15 | 2026-12-18 | ME1c2b1 리뷰 반영(5.8절): 마스크 출력이 열쇠 R·G·B·A라는 코드 사실 정정(PixelDepth·SceneDepth·WorldPosition Z·DoubleVectorParameter X·Y·Z·W 등은 다름), 색 테이블 수명(catalog는 Initialize에서만 등록 — 스냅샷), 마스크 색 제외에 파생 클래스. ME1c2b1b 세부: UE 출력 마스크 테이블(생성), Substrate 핀 색(연결 안 됨만 보라·연산 입력 accent·BSDF 출력·함수 핀·결과 노드 흰색), 연결선 입력 쪽 판정. GraphView 연결 상태별 핀 색·노드별 핀 타입 색·4인자 `WireColor`(NodeGraph 개정 38). 5.10절 ME1c2b1b 시험 |
+| 16 | 2026-12-18 | 색 테이블 키를 Rocks 노드 종류 이름으로(5.8절 ME1c2b 세부 1, ME1c2b1b 세부 2·3 — 사용자 지적, Rocks 용어 규칙): UE 클래스 이름은 대응표(`MaterialNodeCatalog.json`)에만, 생성 결과는 대응표로 Rocks 종류로 옮김, 테이블 이름이 대응표에 없거나 겹치면 시험 실패·실행 중 Error 로그. ME1c2b1b 리뷰 반영(5.8절): 마스크 줄 동적 핀 표시(정적 줄은 동적 핀 노드도 정적 출력 확인), (종류, 열쇠) 중복, 연산 입력 Surface 입력 확인, BSDF·함수 테이블 시험, LayerOutput 제외 이유, 자리 노드 연결선 차이, ME1c2b 옛 규칙 대체 표시, `UnresolvedPinType` 색 등록 거부(NodeGraph 개정 39). 화면 확인: 축소 화면에서 제목 위 띠·구분선 최소 1 장치 픽셀(3장 MEG3) |
+| 17 | 2026-12-18 | ME1c2b2 세부(5.8절 세부 6·7, 5.9절, 5.10절): 결과 노드는 정의의 능력 플래그(`CanDuplicate`·`CanDelete` 없음 — UE `CanDuplicateNode`·`CanUserDeleteNode` 거짓)가 Copy·붙여넣기에서 빼므로 `MaterialGraphSchema::CanPasteNode`를 더하지 않음(옛 결정 대체, 머티리얼 세션 알림 없음, 개정 14 코드 사실 정정). 창 클립보드 재료(에셋 세션 없으면 InvalidArgument, 출처는 그래프 세션 에셋 id), release가 문맥을 먼저 뗌. 시험은 `MaterialEditor_ResultNodeIsNotDuplicable`과 self-check 복사·붙여넣기(노드 하나, 결과 노드 포함 전체) |

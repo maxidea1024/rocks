@@ -365,7 +365,7 @@ TEST(ClothPressure_MapValues) {
 
 // 힘 golden(9.7.3절): 평면 삼각형 법선은 Cross(x_c − x_a, x_b − x_a) = −z(감김 반대), 압력 부호가
 // 방향을 바꾼다. 비스듬한 삼각형은 numpy float32 golden이다. 퇴화(|N|² < 1e-4)는 힘 0이고 고정
-// 입자만의 삼각형도 요소지만 고정 꼭짓점 가속도는 중력 그대로다.
+// 입자만의 삼각형도 요소지만 고정 꼭짓점 가속도 칸은 0이다(외력은 동적 입자만 — 개정 85).
 TEST(ClothPressure_ForceGolden) {
     SystemAllocator allocator;
     const Span<const float> noMap;
@@ -465,7 +465,8 @@ TEST(ClothPressure_ForceGolden) {
     REQUIRE(PressureTestUpdate(direct, ClothWeightedValue{250.0f, 250.0f}, gravity));
     CHECK(PressureTestSameVec(direct.lod.velocityField.forces[0], Vec3(0.0f, 0.0f, -125.0f)));
     for (usize i = 0; i < 3; ++i) {
-        CHECK(PressureTestSameVec(direct.lod.velocityField.accelerations[i], gravity));
+        CHECK(
+            PressureTestSameVec(direct.lod.velocityField.accelerations[i], Vec3(0.0f, 0.0f, 0.0f)));
     }
 
     CHECK(PressureTestSameVec(direct.lod.velocityField.accelerations[3],
@@ -473,8 +474,9 @@ TEST(ClothPressure_ForceGolden) {
 }
 
 // 공유 꼭짓점(9.7.4절): 꼭짓점 2는 요소 0·1·2, 3은 1·2, 1은 0·1에 속한다. 가속도 = g + 요소 번호 순
-// invM × F(numpy float32 golden — 거꾸로 더한 값과 갈린다), 고정 꼭짓점 0은 g다. 적분은
-// v += a × dt, x += v × dt다(감쇠 0). LOD offset 2, 압력 (23, −5.3)과 map으로 Cp가 요소마다 다르다.
+// invM × F(numpy float32 golden — 거꾸로 더한 값과 갈린다), 고정 꼭짓점 0의 칸은 0이다(외력은 동적
+// 입자만 — 개정 85). 적분은 v += a × dt, x += v × dt다(감쇠 0). LOD offset 2, 압력 (23, −5.3)과
+// map으로 Cp가 요소마다 다르다.
 TEST(ClothPressure_SharedGolden) {
     SystemAllocator allocator;
     const Vec3 positions[] = {Vec3(0.0f, 0.0f, 0.0f), Vec3(10.0f, 0.0f, 0.0f),
@@ -518,7 +520,7 @@ TEST(ClothPressure_SharedGolden) {
     CHECK(PressureTestSameVec(forces[2], PressureTestBits(0xc0426d3bu, 0x00000000u, 0x40881943u)));
 
     const Array<Vec3>& accelerations = direct.lod.velocityField.accelerations;
-    CHECK(PressureTestSameVec(accelerations[0], cloth.gravity));
+    CHECK(PressureTestSameVec(accelerations[0], Vec3(0.0f, 0.0f, 0.0f)));
     CHECK(PressureTestSameVec(accelerations[1],
                               PressureTestBits(0x3f9c485eu, 0x3ef12178u, 0xc4760ef2u)));
     CHECK(PressureTestSameVec(accelerations[2],

@@ -79,6 +79,9 @@ Result<void> InspectorTextOptions::Initialize() noexcept {
         Construct({.content = icon_,
                    .makeMenu = MenuFactory::CreateRaw(this, &InspectorTextOptions::MakeMenu)});
     if (built) {
+        // 아이콘을 가운데에 둔다(기본 Fill이면 행 높이로 늘어나 세로로 길쭉해진다 — 값 칸 작은
+        // 단추 MakeValueIconButton과 같은 정렬).
+        SetContentAlignment(ui::StackAlignment::Center, ui::StackAlignment::Center);
         built = SetThemeStyle(ui::SimpleButtonStyleName, ui::SimpleButtonStyle);
     }
 

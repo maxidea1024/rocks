@@ -1,0 +1,42 @@
+#pragma once
+
+#include <Meta/Annotations.h>
+#include <StateTree/StateTreeCondition.h>
+#include <StateTreeTestFixtures/ProbeAllocatingInstanceData.h>
+#include <StateTreeTestFixtures/TestCallLog.h>
+#include <StateTreeTestFixtures/TestTaskInstanceData.h>
+
+namespace rocks::state_tree_fixture {
+
+// 실행 시험 condition이다(Docs/Design/StateTree 4.14절). TestCondition마다 그때 instance value를
+// 기록하고 값을 바꾼다(평가 범위 instance가 평가마다 기본값인지 본다). result를 돌려준다.
+ROCKS_CLASS()
+class ProbeCondition final : public StateTreeCondition {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit ProbeCondition(Allocator& allocator) noexcept
+        : StateTreeCondition(allocator), allocating(allocator) {
+    }
+
+    Result<UniquePtr<StateTreeRuntimeNode>>
+    CreateRuntimeNode(StateTreeBuildContext& context) const noexcept override;
+
+    StateTreeInstanceDefaults InstanceDefaults() const noexcept override;
+
+    ROCKS_PROPERTY(Edit, Category = "Test") bool result = true;
+    // 상태 변화 event를 받는다(UE bHasShouldCallStateChangeEvents).
+    ROCKS_PROPERTY(Edit, Category = "Test") bool stateChangeEvents = false;
+    ROCKS_PROPERTY(Edit, Category = "Test") bool shouldStateChangeOnReselect = true;
+    ROCKS_PROPERTY(Edit, Category = "Test") TestTaskInstanceData instance;
+    // 참이면 instance 형식이 allocating이다(복사가 allocator를 거쳐 평가 범위 instance 만들기
+    // 실패를 낸다).
+    ROCKS_PROPERTY(Edit, Category = "Test") bool allocatingInstance = false;
+    ROCKS_PROPERTY(Edit, Category = "Test") ProbeAllocatingInstanceData allocating;
+    ROCKS_NATIVE() TestCallLog* log = nullptr;
+    ROCKS_NATIVE() int32* liveCounter = nullptr;
+    // 있으면 result 대신 이 칸을 평가 때 읽는다(시험이 실행 중 값을 바꾼다).
+    ROCKS_NATIVE() const bool* resultSource = nullptr;
+};
+
+} // namespace rocks::state_tree_fixture

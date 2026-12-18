@@ -30,7 +30,7 @@ namespace rocks {
 // 스레드: 만든 뒤 바뀌지 않으므로 여러 스레드가 함께 읽는다.
 class ROCKS_STATETREE_API StateTreeTemplate {
 public:
-    // id → 번호 표 원소다(id 순).
+    // id → 번호 테이블 원소다(id 순).
     struct IdEntry {
         Guid id;
         uint16 index = 0;
@@ -97,6 +97,32 @@ public:
         return globalInstanceDataNum_;
     }
 
+    // 상태 이름이다(에셋 name, 비면 객체 이름 — 로그용). state가 상태 번호가 아니면 Fatal이다.
+    StringView StateName(StateTreeStateHandle state) const noexcept;
+
+    // 전역 task 실행 마커다(UE bHasGlobalTickTasks·bHasGlobalTransitionTasks·
+    // bCachedRequestGlobalTick — 4.13절).
+    bool HasGlobalTickTasks() const noexcept {
+        return hasGlobalTickTasks_;
+    }
+
+    bool HasGlobalTransitionTasks() const noexcept {
+        return hasGlobalTransitionTasks_;
+    }
+
+    bool CachedRequestGlobalTick() const noexcept {
+        return cachedRequestGlobalTick_;
+    }
+
+    // 모든 condition 목록의 평가 범위 요구 최대(byte 크기·정렬 — Start가 버퍼를 이만큼 만든다).
+    uint32 MaxEvaluationScopeSize() const noexcept {
+        return maxEvaluationScopeSize_;
+    }
+
+    uint32 MaxEvaluationScopeAlignment() const noexcept {
+        return maxEvaluationScopeAlignment_;
+    }
+
     // id로 찾는다(없으면 무효). 컴파일이 id가 비지 않고 겹치지 않음을 보장한다.
     StateTreeStateHandle FindState(const Guid& id) const noexcept;
     StateTreeIndex16 FindNode(const Guid& id) const noexcept;
@@ -119,6 +145,12 @@ public:
 private:
     friend class StateTreeCompiler;
 
+    // text_ 안 글자 범위다.
+    struct TextRange {
+        uint32 begin = 0;
+        uint32 size = 0;
+    };
+
     Array<StateTreeCompactState> states_;
     Array<StateTreeCompactTransition> transitions_;
     Array<StateTreeCompactFrame> frames_;
@@ -127,11 +159,15 @@ private:
     Array<IdEntry> stateIds_;
     Array<IdEntry> nodeIds_;
     Array<IdEntry> transitionIds_;
+    // 상태 이름 범위다(states_와 같은 번호).
+    Array<TextRange> stateNames_;
     // 노드 이름 글자다(노드 NodeName이 가리킨다).
     String text_;
     String assetName_;
     ObjectHandle asset_;
     uint32 completionGlobalTasksMask_ = 0;
+    uint32 maxEvaluationScopeSize_ = 0;
+    uint32 maxEvaluationScopeAlignment_ = 1;
     uint16 evaluatorsBegin_ = 0;
     uint16 evaluatorsNum_ = 0;
     uint16 globalTasksBegin_ = 0;
@@ -139,6 +175,9 @@ private:
     uint16 globalInstanceDataNum_ = 0;
     StateTreeTaskCompletionType completionGlobalTasksControl_ = StateTreeTaskCompletionType::Any;
     bool needsTagDictionary_ = false;
+    bool hasGlobalTickTasks_ = false;
+    bool hasGlobalTransitionTasks_ = false;
+    bool cachedRequestGlobalTick_ = false;
 };
 
 } // namespace rocks

@@ -33,7 +33,7 @@ enum class ConfigLayer : uint8 {
     DeviceProfile,
     // <UserData>/<Project>/Config/<Branch>.json — 사용자 설정 가능(UserConfig) 필드만
     User,
-    // 라이브 운영 핫픽스(태그 = 핫픽스 묶음 — Docs/Design/CVarSystem.ko.md 6.1절, UE
+    // 라이브 운영 핫픽스(태그 = 핫픽스 묶음 — Docs/Design/CVarSystem/README.ko.md 6.1절, UE
     // ECVF_SetByHotfix)
     Hotfix,
     // 명령줄 `--set=`·시험 픽스처
@@ -89,7 +89,7 @@ inline constexpr StringView ConsoleSettingsSection = "Settings";
 //   IsConsoleSettingName("render.graph.immediate");  // true
 //   IsConsoleSettingName("Render.Graph");            // false(대문자)
 //
-// constexpr이라 CVar 빌더가 컴파일 때 같은 함수로 이름을 검사한다(Docs/Design/CVarSystem.ko.md
+// constexpr이라 CVar 빌더가 컴파일 때 같은 함수로 이름을 검사한다(Docs/Design/CVarSystem/README.ko.md
 // 4.3절).
 constexpr bool IsConsoleSettingName(StringView name) noexcept {
     usize segments = 0;

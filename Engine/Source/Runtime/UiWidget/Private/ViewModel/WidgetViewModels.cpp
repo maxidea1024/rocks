@@ -1,5 +1,7 @@
+#include "ViewModelConversionRunner.h"
 #include "ViewModelDeferredBindings.h"
 #include "ViewModelInstanceSetup.h"
+#include "ViewModelSourcePathWatch.h"
 #include "ViewModelSourcePreparation.h"
 #include <UiWidget/ViewModel/WidgetViewModels.h>
 #include <UiWidget/ViewModel/WidgetViewModels.generated.h>
@@ -36,26 +38,6 @@ MakeViewModelGuard(Allocator& allocator, Guid binding,
     }
 
     return made;
-}
-
-// 구독 delegate다. 즉시 결합은 통지 값을 바로 쓰고, 지연 결합은 키를 대기 목록에 넣는다(값은 실행
-// 때 다시 읽는다 — 53.5.2절 8항).
-WidgetFieldBindings::Setter ViewModelNotifySetter(const SharedPtr<ViewModelBindingGuard>& guard,
-                                                  const SharedPtr<ViewModelDeferredBindings>& state,
-                                                  ViewModelExecution execution,
-                                                  usize key) noexcept {
-    if (execution == ViewModelExecution::Delayed) {
-        return WidgetFieldBindings::Setter::CreateLambda(
-            [state, key](ObjectRegistry&, ObjectHandle, const FieldValue&) noexcept {
-                state->Queue(key);
-                return Result<void>::Success();
-            });
-    }
-
-    return WidgetFieldBindings::Setter::CreateLambda(
-        [guard](ObjectRegistry& objects, ObjectHandle target, const FieldValue& value) noexcept {
-            return guard->Run(objects, target, value);
-        });
 }
 
 } // namespace
@@ -131,7 +113,8 @@ Result<ObjectHandle> ViewModelInstanceSetup::Create(ConstructionContext& stage, 
 WidgetViewModels::WidgetViewModels(Allocator& allocator) noexcept
     : UserWidgetExtension(allocator), sources_(allocator), resolvers_(allocator), nodes_(allocator),
       manual_(allocator), resolved_(allocator), warned_(allocator), contextParents_(allocator),
-      contextIndices_(allocator), contextChildren_(allocator) {
+      contextIndices_(allocator), contextChildren_(allocator), paths_(allocator),
+      argumentPaths_(allocator), definitionPaths_(allocator) {
 }
 
 Result<void> WidgetViewModels::SetViewModel(ObjectRegistry& objects, StringView name,
@@ -215,7 +198,16 @@ Result<ObjectHandle> WidgetViewModels::ViewModel(StringView name) const noexcept
 }
 
 usize WidgetViewModels::ActiveBindingCount() const noexcept {
-    return connections_ ? connections_->BindingCount() : 0;
+    usize count = connections_ ? connections_->BindingCount() : 0;
+    for (const auto& watch : paths_) {
+        count += watch ? watch->SubscriptionCount() : 0;
+    }
+
+    for (const auto& watch : argumentPaths_) {
+        count += watch ? watch->SubscriptionCount() : 0;
+    }
+
+    return count;
 }
 
 usize WidgetViewModels::ContextChildCount() const noexcept {
@@ -369,7 +361,24 @@ void WidgetViewModels::RunDeferredKey(ObjectRegistry& objects, usize key) noexce
 
     // 빈 소스는 Construct 때 한 번 알렸다(53.5.2절 5항) — 지금은 조용히 건너뛴다.
     const auto& compiled = view_->bindings[binding];
-    const ObjectHandle source = BindingSource(binding);
+    if (compiled.conversion != IndexNone) {
+        // 변환은 인자를 실행기가 지금 값으로 읽는다(값 인자는 쓰지 않는다 — 53.5.3절 7항).
+        const ObjectHandle converted = nodes_[compiled.target];
+        if (toSource || converted.IsNull()) {
+            return;
+        }
+
+        if (auto applied = guard->Run(objects, converted, FieldValue(nodes_.GetAllocator()));
+            !applied) {
+            Log::Warning(LogWidgetViewModels,
+                         "The view model binding {Binding} could not be executed ({Error})",
+                         compiled.id, ErrorCodeName(applied.Error()));
+        }
+
+        return;
+    }
+
+    const ObjectHandle source = BindingEnd(objects, binding);
     const ObjectHandle target = nodes_[compiled.target];
     if (source.IsNull() || target.IsNull()) {
         return;
@@ -423,6 +432,7 @@ void WidgetViewModels::OnConstruct(ObjectRegistry& objects, UserWidget& owner) n
     }
 
     constructed_ = true;
+    WatchDefinitionPaths(objects);
     if (auto connected = ConnectBindings(objects, IndexNone); !connected) {
         Log::Warning(LogWidgetViewModels,
                      "The view model bindings could not subscribe ({Error}); they run only once",
@@ -440,6 +450,9 @@ void WidgetViewModels::OnConstruct(ObjectRegistry& objects, UserWidget& owner) n
 
 void WidgetViewModels::OnDestruct(ObjectRegistry& objects, UserWidget&) noexcept {
     connections_.Reset();
+    paths_.Clear();
+    argumentPaths_.Clear();
+    definitionPaths_.Clear();
     // 대기 중인 지연 결합을 버리고 사슬을 끊는다(UE RemoveDelayedBindings).
     if (deferred_) {
         deferred_->Reset();
@@ -502,8 +515,7 @@ Result<void> WidgetViewModels::SetSource(ObjectRegistry& objects, usize index, O
 
     manual_[index] = manual;
     for (usize binding = 0; binding < view_->bindings.Size(); ++binding) {
-        const auto& compiled = view_->bindings[binding];
-        if (compiled.kind == ViewModelSourceKind::Definition && compiled.source == index) {
+        if (BindingUsesDefinition(binding, index)) {
             warned_[binding] = false;
         }
     }
@@ -735,13 +747,12 @@ void WidgetViewModels::LeaveContextParents(ObjectRegistry& objects) noexcept {
     }
 }
 
-ObjectHandle WidgetViewModels::BindingSource(usize binding) const noexcept {
-    const auto& compiled = view_->bindings[binding];
-    switch (compiled.kind) {
+ObjectHandle WidgetViewModels::SourceHandle(ViewModelSourceKind kind, usize source) const noexcept {
+    switch (kind) {
     case ViewModelSourceKind::Definition:
-        return sources_.View()[compiled.source];
+        return sources_.View()[source];
     case ViewModelSourceKind::Widget:
-        return nodes_[compiled.source];
+        return nodes_[source];
     case ViewModelSourceKind::Self:
         return owner_;
     }
@@ -749,11 +760,114 @@ ObjectHandle WidgetViewModels::BindingSource(usize binding) const noexcept {
     return {};
 }
 
+bool WidgetViewModels::BindingUsesDefinition(usize binding, usize index) const noexcept {
+    const auto& compiled = view_->bindings[binding];
+    if (compiled.conversion == IndexNone) {
+        return compiled.kind == ViewModelSourceKind::Definition && compiled.source == index;
+    }
+
+    for (const auto& argument : view_->conversions[compiled.conversion].arguments) {
+        if (!argument.constant && argument.kind == ViewModelSourceKind::Definition &&
+            argument.source == index) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+ObjectHandle WidgetViewModels::BindingSource(usize binding) const noexcept {
+    const auto& compiled = view_->bindings[binding];
+    return SourceHandle(compiled.kind, compiled.source);
+}
+
+ObjectHandle WidgetViewModels::BindingEnd(ObjectRegistry& objects, usize binding) const noexcept {
+    const ObjectHandle root = BindingSource(binding);
+    const auto& compiled = view_->bindings[binding];
+    if (compiled.sourcePathLength == 0 || root.IsNull()) {
+        return root;
+    }
+
+    if (binding < paths_.Size() && paths_[binding]) {
+        return paths_[binding]->Leaf();
+    }
+
+    return ViewModelSourcePathWatch::Walk(
+        objects, root, Span<const Guid>(compiled.sourcePath, compiled.sourcePathLength));
+}
+
+void WidgetViewModels::WatchDefinitionPaths(ObjectRegistry& objects) noexcept {
+    definitionPaths_.Clear();
+    if (auto sized = definitionPaths_.TryResize(view_->definitions.Size()); !sized) {
+        Log::Warning(LogWidgetViewModels,
+                     "The view model paths could not be watched ({Error}); path changes are not "
+                     "followed",
+                     ErrorCodeName(sized.Error()));
+        return;
+    }
+
+    auto& allocator = nodes_.GetAllocator();
+    for (usize index = 0; index < view_->definitions.Size(); ++index) {
+        const auto& definition = view_->definitions[index];
+        if (definition.creation != ViewModelCreation::PropertyPath || definition.path.IsEmpty()) {
+            continue;
+        }
+
+        auto watch = SharedPtr<ViewModelSourcePathWatch>::TryMake(allocator, objects);
+        Result<void> started =
+            watch ? Result<void>::Success() : Result<void>::Failure(watch.Error());
+        if (started) {
+            ViewModelSourcePathWatch::Setup setup;
+            setup.binding = definition.id;
+            setup.root = owner_;
+            setup.path = definition.path.View();
+            setup.definition = index;
+            setup.owner = Handle();
+            setup.optional = definition.optional;
+            started = ViewModelSourcePathWatch::Start(watch.Value(), setup);
+        }
+
+        if (!started) {
+            Log::Warning(LogWidgetViewModels,
+                         "The view model '{Name}' path could not be watched ({Error}); its path "
+                         "changes are not followed",
+                         definition.name.View(), ErrorCodeName(started.Error()));
+            continue;
+        }
+
+        definitionPaths_[index] = Move(watch.Value());
+    }
+}
+
+void WidgetViewModels::OnDefinitionPathChanged(ObjectRegistry& objects, usize index) noexcept {
+    // 수동으로 설정한 정의는 그대로 둔다(53.5.1절 10항).
+    if (!constructed_ || !view_ || index >= view_->definitions.Size() || manual_[index]) {
+        return;
+    }
+
+    const ObjectHandle source = ViewModelSourcePreparation::Prepare(objects, *this, index);
+    if (source == sources_.View()[index]) {
+        return;
+    }
+
+    if (auto set = SetSource(objects, index, source, false); !set) {
+        Log::Warning(LogWidgetViewModels,
+                     "The view model '{Name}' could not follow its path ({Error})",
+                     view_->definitions[index].name.View(), ErrorCodeName(set.Error()));
+    }
+}
+
 Result<void> WidgetViewModels::ConnectBindings(ObjectRegistry& objects, usize index) noexcept {
     // 구독 묶음은 하나라 소스 하나가 바뀌어도 다시 짓는다. 값은 바뀐 소스의 결합만 실행한다(모두면
     // 정의 순서로 전부 — UE InitializeSourceBindings).
     connections_.Reset();
+    paths_.Clear();
+    argumentPaths_.Clear();
     auto& allocator = nodes_.GetAllocator();
+    if (auto sized = paths_.TryResize(view_->bindings.Size()); !sized) {
+        return sized;
+    }
+
     auto made = SharedPtr<WidgetModelConnections>::TryMake(allocator, allocator, objects);
     if (!made) {
         return Result<void>::Failure(made.Error());
@@ -791,17 +905,24 @@ Result<void> WidgetViewModels::ConnectBindings(ObjectRegistry& objects, usize in
             continue;
         }
 
+        if (compiled.conversion != IndexNone) {
+            if (auto connected = ConnectConversion(objects, binding, index, connections);
+                !connected) {
+                return connected;
+            }
+
+            continue;
+        }
+
         // OneWayToSource는 첫 실행이 없다 — UE는 → 대상 결합만 첫 실행한다(53.5.2절 7항).
         const bool toSource = compiled.mode == ViewModelBindingMode::OneWayToSource;
-        const bool touched =
-            index == IndexNone ||
-            (compiled.kind == ViewModelSourceKind::Definition && compiled.source == index);
+        const bool touched = index == IndexNone || BindingUsesDefinition(binding, index);
         const bool run = touched && !toSource;
         const ObjectHandle source = BindingSource(binding);
         const ObjectHandle target = nodes_[compiled.target];
+        const bool optional = compiled.kind == ViewModelSourceKind::Definition &&
+                              view_->definitions[compiled.source].optional;
         if (source.IsNull()) {
-            const bool optional = compiled.kind == ViewModelSourceKind::Definition &&
-                                  view_->definitions[compiled.source].optional;
             if (touched && !optional && !warned_[binding]) {
                 warned_[binding] = true;
                 Log::Warning(LogWidgetViewModels,
@@ -813,11 +934,22 @@ Result<void> WidgetViewModels::ConnectBindings(ObjectRegistry& objects, usize in
             continue;
         }
 
-        if (run) {
+        // 긴 경로는 끝 객체를 읽는다(53.5.3절 6항). 끝이 비었으면 실행하지 않고 한 번 알린다.
+        const Span<const Guid> path(compiled.sourcePath, compiled.sourcePathLength);
+        const ObjectHandle end =
+            path.IsEmpty() ? source : ViewModelSourcePathWatch::Walk(objects, source, path);
+        if (run && end.IsNull()) {
+            if (!optional && !warned_[binding]) {
+                warned_[binding] = true;
+                Log::Warning(LogWidgetViewModels,
+                             "The view model binding {Binding} was not executed because its "
+                             "source path ends at an empty reference",
+                             compiled.id);
+            }
+        } else if (run) {
             FieldValue value(allocator);
             const PathStep step{compiled.sourceField};
-            auto read =
-                PathRead(objects, access, PathTarget(source), PropertyPath{{&step, 1}}, value);
+            auto read = PathRead(objects, access, PathTarget(end), PropertyPath{{&step, 1}}, value);
             Result<void> applied = read ? compiled.forward.live().Execute(objects, target, value)
                                         : Result<void>::Failure(read.Error());
             if (!applied) {
@@ -862,10 +994,38 @@ Result<void> WidgetViewModels::ConnectBindings(ObjectRegistry& objects, usize in
             continue;
         }
 
-        auto forward = ViewModelNotifySetter(state.forward[binding], deferred_, compiled.execution,
-                                             binding * 2);
-        auto reverse = ViewModelNotifySetter(state.reverse[binding], deferred_, compiled.execution,
-                                             binding * 2 + 1);
+        // 긴 경로는 감시자가 단계·끝·역방향 구독을 쥔다(53.5.3절 6항).
+        if (!path.IsEmpty()) {
+            auto watch = SharedPtr<ViewModelSourcePathWatch>::TryMake(allocator, objects);
+            if (!watch) {
+                return Result<void>::Failure(watch.Error());
+            }
+
+            ViewModelSourcePathWatch::Setup setup;
+            setup.binding = compiled.id;
+            setup.root = source;
+            setup.path = path;
+            setup.sourceField = compiled.sourceField;
+            setup.target = target;
+            setup.targetField = compiled.targetField;
+            setup.execution = compiled.execution;
+            setup.key = binding * 2;
+            setup.optional = optional;
+            setup.forward = state.forward[binding];
+            setup.reverse = state.reverse[binding];
+            setup.deferred = deferred_;
+            if (auto started = ViewModelSourcePathWatch::Start(watch.Value(), setup); !started) {
+                return started;
+            }
+
+            paths_[binding] = Move(watch.Value());
+            continue;
+        }
+
+        auto forward = ViewModelDeferredBindings::NotifySetter(state.forward[binding], deferred_,
+                                                               compiled.execution, binding * 2);
+        auto reverse = ViewModelDeferredBindings::NotifySetter(state.reverse[binding], deferred_,
+                                                               compiled.execution, binding * 2 + 1);
         Result<void> added = Result<void>::Success();
         if (compiled.mode == ViewModelBindingMode::TwoWay) {
             added = connections.AddTwoWay(source, compiled.sourceField, target,
@@ -890,6 +1050,136 @@ Result<void> WidgetViewModels::ConnectBindings(ObjectRegistry& objects, usize in
     // 새로 생긴 Tick 결합이면 붙어 있는 동안 배치 전 처리를 건다.
     if (state.hasTick) {
         state.Schedule();
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> WidgetViewModels::ConnectConversion(ObjectRegistry& objects, usize binding,
+                                                 usize index,
+                                                 WidgetModelConnections& connections) noexcept {
+    const auto& compiled = view_->bindings[binding];
+    const auto& conversion = view_->conversions[compiled.conversion];
+    auto& allocator = nodes_.GetAllocator();
+    ViewModelDeferredBindings& state = *deferred_;
+    const ObjectHandle target = nodes_[compiled.target];
+    // 인자마다 소스 handle을 정하고, 지금 끝이 빈 인자가 있는지 본다(선택 정의 인자만 비었으면
+    // 알리지 않는다).
+    Array<ObjectHandle> roots(allocator);
+    if (auto sized = roots.TryResize(conversion.arguments.Size()); !sized) {
+        return sized;
+    }
+
+    bool empty = false;
+    bool emptyOptional = true;
+    for (usize argument = 0; argument < conversion.arguments.Size(); ++argument) {
+        const auto& item = conversion.arguments[argument];
+        if (item.constant) {
+            continue;
+        }
+
+        roots[argument] = SourceHandle(item.kind, item.source);
+        const ObjectHandle end =
+            roots[argument].IsNull()
+                ? ObjectHandle{}
+                : ViewModelSourcePathWatch::Walk(objects, roots[argument],
+                                                 Span<const Guid>(item.path, item.pathLength));
+        if (end.IsNull()) {
+            empty = true;
+            emptyOptional = emptyOptional && item.kind == ViewModelSourceKind::Definition &&
+                            view_->definitions[item.source].optional;
+        }
+    }
+
+    auto runner = ViewModelConversionRunner::Create(allocator, objects, view_, compiled.conversion,
+                                                    roots.View(), owner_, compiled.forward.live());
+    if (!runner) {
+        return Result<void>::Failure(runner.Error());
+    }
+
+    if (index == IndexNone || BindingUsesDefinition(binding, index)) {
+        if (empty) {
+            if (!emptyOptional && !warned_[binding]) {
+                warned_[binding] = true;
+                Log::Warning(LogWidgetViewModels,
+                             "The view model binding {Binding} was not executed because a "
+                             "conversion argument source is empty",
+                             compiled.id);
+            }
+        } else if (auto ran = runner.Value()->Execute(objects, target); !ran) {
+            Log::Warning(LogWidgetViewModels,
+                         "The view model binding {Binding} could not be executed ({Error})",
+                         compiled.id, ErrorCodeName(ran.Error()));
+        }
+    }
+
+    if (compiled.mode == ViewModelBindingMode::OneTime) {
+        return Result<void>::Success();
+    }
+
+    // 인자 통지는 값 대신 실행기를 부른다(재귀 막기 포함 — 지연은 대기열 키 하나).
+    auto guard = MakeViewModelGuard(
+        allocator, compiled.id,
+        WidgetFieldBindings::Setter::CreateLambda(
+            [run = runner.Value()](ObjectRegistry& registry, ObjectHandle written,
+                                   const FieldValue&) noexcept {
+                auto ran = run->Execute(registry, written);
+                return ran ? Result<void>::Success() : Result<void>::Failure(ran.Error());
+            }));
+    if (!guard) {
+        return Result<void>::Failure(guard.Error());
+    }
+
+    state.forward[binding] = Move(guard.Value());
+    if (compiled.execution == ViewModelExecution::Tick) {
+        state.hasTick = true;
+        return Result<void>::Success();
+    }
+
+    for (usize argument = 0; argument < conversion.arguments.Size(); ++argument) {
+        const auto& item = conversion.arguments[argument];
+        const ObjectHandle root = roots[argument];
+        if (item.constant || root.IsNull()) {
+            continue;
+        }
+
+        if (item.pathLength == 0) {
+            auto added = connections.Add(
+                root, item.field, target,
+                ViewModelDeferredBindings::NotifySetter(state.forward[binding], deferred_,
+                                                        compiled.execution, binding * 2));
+            if (!added) {
+                return added;
+            }
+
+            continue;
+        }
+
+        auto watch = SharedPtr<ViewModelSourcePathWatch>::TryMake(allocator, objects);
+        if (!watch) {
+            return Result<void>::Failure(watch.Error());
+        }
+
+        ViewModelSourcePathWatch::Setup setup;
+        setup.binding = compiled.id;
+        setup.root = root;
+        setup.path = Span<const Guid>(item.path, item.pathLength);
+        setup.sourceField = item.field;
+        setup.target = target;
+        setup.targetField = compiled.targetField;
+        setup.execution = compiled.execution;
+        setup.key = binding * 2;
+        setup.optional = item.kind == ViewModelSourceKind::Definition &&
+                         view_->definitions[item.source].optional;
+        setup.forward = state.forward[binding];
+        setup.deferred = deferred_;
+        if (auto started = ViewModelSourcePathWatch::Start(watch.Value(), setup); !started) {
+            return started;
+        }
+
+        if (auto kept = argumentPaths_.TryPushBack(Move(watch.Value())); !kept) {
+            return kept;
+        }
     }
 
     return Result<void>::Success();

@@ -269,7 +269,7 @@ Result<void> ClothBuildSprings(const ClothSolverState& state, const ClothSolverL
 
 bool UsesWeightMap(const ClothStiffness& stiffness) noexcept {
     return stiffness.tableSize > 1 &&
-           ClothAbs(stiffness.low - stiffness.high) > ClothWeightMapRangeThreshold;
+           math::Abs(stiffness.low - stiffness.high) > ClothWeightMapRangeThreshold;
 }
 
 Result<void> CollectEdgePairs(const ClothSolverState& state, const ClothSolverLod& lod,
@@ -479,9 +479,9 @@ Result<void> CollectAreaConstraints(const ClothSolverState& state, const ClothSo
         const float bary2 = ClothFindBary(state, i2, i3, i1);
         const float bary3 = ClothFindBary(state, i3, i1, i2);
         float bary = bary1;
-        const float bary1Distance = ClothAbs(bary1 - 0.5f);
-        const float bary2Distance = ClothAbs(bary2 - 0.5f);
-        const float bary3Distance = ClothAbs(bary3 - 0.5f);
+        const float bary1Distance = math::Abs(bary1 - 0.5f);
+        const float bary2Distance = math::Abs(bary2 - 0.5f);
+        const float bary3Distance = math::Abs(bary3 - 0.5f);
         if (bary3Distance < bary2Distance && bary3Distance < bary1Distance) {
             constraint[0] = i3;
             constraint[1] = i1;

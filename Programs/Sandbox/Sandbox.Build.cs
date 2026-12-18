@@ -30,6 +30,8 @@ using Rocks.Build.Rules;
 // screen stack the later UG stages add to the same viewport (section 51.2).
 // RendererShaders registers the renderer mesh pass shader types and the StaticMesh vertex input type (Docs/Design/Renderer section 21.2); the
 // Sandbox shader provider and its cooked engine library see the engine mesh pass types.
+// Cloth: the renderer self-test scene W cloth runs compare the GPU cloth path with the CPU reference ApplyClothToRenderVertices
+// (Docs/Design/Renderer section 38.5e, RS12e3).
 // --editor-source=<project> opens the project asset session and the editor asset source host before the engine, so that EngineAssets reads
 // packages that the source cooks on demand instead of a cook on disk (Docs/Design/RocksStrata/39-EditorAssetSourceHost.ko.md section 39.3 item 3).
 // The source loads the cook modules, which read EditorOnly data, so only the SandboxSource module (the same sources, built by the Program target
@@ -87,7 +89,7 @@ public sealed class SandboxProgram : ModuleRules
                 $"SANDBOX_TRACE_ANALYSIS={(traceAnalysis ? 1 : 0)}",
                 $"SANDBOX_SPARKS_DICTIONARY_EXPORT={(sparksDictionaryExport ? 1 : 0)}",
                 $"SANDBOX_EDITOR_SOURCE={(editorSource ? 1 : 0)}"],
-            PublicDependencies = ["Launch", "Localization", "TextCatalog", "Engine", "EngineAssets", "Texture", "WorldIntegration", "Collision", "Physics", "Navigation", "Gameplay", "HostConfig", "PlatformWindow", "SplashScreen", "RenderBase", "RenderGraph", "ShaderCore", "UiCore", "UiFramework", "UiRender", "UiWidget", "UiScreens", "UiWorld", "RendererShaders", "Renderer", "D3D12Graphics",
+            PublicDependencies = ["Launch", "Localization", "TextCatalog", "Engine", "EngineAssets", "Texture", "WorldIntegration", "Collision", "Physics", "Cloth", "Navigation", "Gameplay", "HostConfig", "PlatformWindow", "SplashScreen", "RenderBase", "RenderGraph", "ShaderCore", "UiCore", "UiFramework", "UiRender", "UiWidget", "UiScreens", "UiWorld", "RendererShaders", "Renderer", "D3D12Graphics",
                 "D3D11Graphics", "VulkanGraphics", "MetalGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "EngineAudio", "RasterCodec",
                 .. (openGl ? ["OpenGLGraphics"] : Array.Empty<string>()),
                 .. (shaderProvider ? ["DevelopmentShaderProvider"] : Array.Empty<string>()),

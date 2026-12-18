@@ -15,7 +15,7 @@
 - 9장 머리 규칙(ISPC 갈래 제외, 수학 함수)과 10장 머리의 UE 수학 도우미 정의를 그대로 쓴다. 속도장 힘은 UE 기본 빌드에서 map이 없으면 ISPC 갈래(`bChaos_VelocityField_ISPC_Enabled`)지만 C++ 갈래를 옮긴다(9.7.3절과 같다).
 - UE 수학 도우미 더하기:
   - `FMath::Max(a, b)` = (b < a) ? a : b, `FMath::Min(a, b)` = (a < b) ? a : b다(`GenericPlatformMath.h:944–971`). float·double을 섞으면 double로 넓혀 같은 식이다(`MIX_FLOATS_2_ARGS`).
-  - `FMath::Abs(a)` = (a < 0) ? −a : a다(−0은 −0 그대로).
+  - `FMath::Abs(a)`는 float·double 특수화로 `fabsf`·`fabs`다(`GenericPlatformMath.h:1346–1356`). 부호 bit만 지운다 — −0은 +0, NaN도 부호가 지워진다. Rocks는 `math::Abs`(같은 bit 연산)다(개정 85).
   - `TVector<T>::Normalize(Tolerance = UE_SMALL_NUMBER)`: 제곱합 = (x² + y²) + z²가 Tolerance보다 크면(strict) 성분마다 × `InvSqrt`(제곱합)하고 참, 아니면 그대로 거짓이다(`Core/Public/Math/Vector.h:1765–1775`). `UE_SMALL_NUMBER`는 float 1e-8f라 double에서는 (double)1e-8f다. double `InvSqrt`는 SSE2 sqrt 뒤 1을 나눈다(`UnrealPlatformMathSSE.h:35–44`).
 
 절 목차:

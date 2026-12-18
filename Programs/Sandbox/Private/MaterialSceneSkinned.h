@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
@@ -18,6 +19,9 @@ inline constexpr rocks::uint32 SkinnedSceneBones = 3;
 inline constexpr rocks::uint32 SkinnedSceneSegments = 6;
 inline constexpr double SkinnedSceneHeight = 120.0;
 inline constexpr double SkinnedSceneHalfWidth = 20.0;
+// 기둥 뚜껑 하나의 index 수다(삼각형 둘). index 순서는 옆면 → 아래 뚜껑 → 위 뚜껑이다(GPU 천 run은
+// 끝에서 둘째 뚜껑인 아래 뚜껑을 섹션 0으로 앞에 둔다).
+inline constexpr rocks::uint32 SkinnedSceneCapIndexCount = 6;
 
 // run 종류다: GPU skinning(pose), CPU skinning 정적 메시(같은 pose), GPU skinning(pose 없음 —
 // bind). velocity run 셋(38.5b절 RS12b)은 첫 프레임에 이전 pose(SkinnedScenePreviousFraction)를
@@ -40,7 +44,15 @@ enum class SkinnedSceneMode : rocks::uint8 {
     // 투명 run(38.5d절 RS12d3): 기둥 section 머티리얼이 M_Translucent인 GPU skinning(결정 pose)과
     // CPU skin 정적 메시다.
     GpuTranslucent,
-    CpuTranslucent
+    CpuTranslucent,
+    // 천 run(38.5e절 세부 RS12e3 — MaterialSceneSkinnedCloth.h): GPU 천(영향 하나·다섯 — 천 섹션
+    // 메시와 천 갱신, 결정 pose)과 같은 값의 CPU 참조 정적 메시, 이전 천 값 → 결정 천 값 velocity
+    // run(영향 하나)이다.
+    GpuCloth,
+    CpuCloth,
+    GpuClothMultiple,
+    CpuClothMultiple,
+    GpuClothChange
 };
 
 // morph 수와 결정·이전 가중치다(38.5c절 RS12c — morph A 가운데 고리 부풂, B 윗면 y 이동).
@@ -140,14 +152,14 @@ struct SkinnedSceneReadback {
 using SkinnedSceneCheck = void (*)(bool, const char*) noexcept;
 
 // GPU posed와 CPU posed run이 허용 안이고(이산 판정 경계 비율 상한), 기둥 픽셀과 bind run과 다른
-// 픽셀(본이 움직인 자리)이 충분한가를 본다. label은 영향 수 표지다.
+// 픽셀(본이 움직인 자리)이 충분한가를 본다. label은 영향 수 마커다.
 void CheckSkinnedScene(const char* label, const SkinnedSceneReadback& gpu,
                        const SkinnedSceneReadback& cpu, const SkinnedSceneReadback& bind,
                        SkinnedSceneCheck check) noexcept;
 
 // velocity run을 CPU 참조와 대조한다(38.5b절 RS12b). 픽셀 중심 광선을 결정 pose로 CPU skin한
 // 기둥 삼각형에 쏘아 맞은 삼각형·world 무게중심으로 이전 pose skin 정점을 보간한 점의 UV − 맞은
-// 점의 UV가 참조다(moving이 거짓이면 표지). 기둥이 아닌 픽셀은 표지다. 경계(이웃 8 픽셀의 기둥
+// 점의 UV가 참조다(moving이 거짓이면 마커). 기둥이 아닌 픽셀은 마커다. 경계(이웃 8 픽셀의 기둥
 // 여부가 다름)는 뺀다. columnOrigin은 기둥 인스턴스 위치(world)다. 오류: 기하 할당 실패면 check
 // 실패.
 // 투명 run 쌍을 대조한다(38.5d절 RS12d3): 두 경로 장면 색이 허용 안(경계 비율 상한)이고, 같은
@@ -161,5 +173,16 @@ void CheckSkinnedVelocity(const char* label, const SkinnedSceneReadback& run,
                           rocks::uint32 influences, double frontSign,
                           const rocks::Vec3d& columnOrigin, bool moving, bool morph,
                           rocks::Allocator& allocator, SkinnedSceneCheck check) noexcept;
+
+// 기둥 velocity를 정점 위치로 대조한다(CheckSkinnedVelocity·천 run 공용 — 38.5b절 광선 방식).
+// indices는 기둥 삼각형(local 정점 번호 셋씩), current·previous는 정점마다 현재·이전 local
+// 위치(cm)다. 픽셀 중심 광선이 맞은 current 삼각형의 무게중심으로 previous를 보간한 점의 투영 차가
+// 참조다(moving이 거짓이면 마커). run은 읽힌 readback이어야 한다. 오류: 할당 실패면 check 실패.
+void CheckColumnVelocity(const char* label, const SkinnedSceneReadback& run,
+                         rocks::Span<const rocks::uint16> indices,
+                         rocks::Span<const rocks::Vec3d> current,
+                         rocks::Span<const rocks::Vec3d> previous, const rocks::Vec3d& columnOrigin,
+                         bool moving, rocks::Allocator& allocator,
+                         SkinnedSceneCheck check) noexcept;
 
 } // namespace sandbox

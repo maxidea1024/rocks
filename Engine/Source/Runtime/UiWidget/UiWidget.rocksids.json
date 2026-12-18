@@ -2634,6 +2634,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::ViewModelAssetData::conversions_",
+      "id": "beaa9615f28b417dbe8872b90a7bb980",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::ViewModelAssetData::definitions_",
       "id": "f6ba1bc49c3549af983c17f95db5090d",
       "aliases": [],
@@ -2690,6 +2697,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::ViewModelBinding::sourcePath",
+      "id": "126097a727994aa2bbb8457e08676d6b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::ViewModelBinding::targetField",
       "id": "2f3f69b8736c4d64acc7a4dc003d83af",
       "aliases": [],
@@ -2706,6 +2720,76 @@
       "kind": "field",
       "name": "rocks::ui::ViewModelCollection::models_",
       "id": "16bf340dea1f48b9a6d6105e1dd29931",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ViewModelConversion::arguments",
+      "id": "70d2f5c8e183416db53acd09f252b7f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ViewModelConversion::binding",
+      "id": "bfa650a6704c45508f38c682933e8ea0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ViewModelConversion::function",
+      "id": "633364b6e294419598912b143e3c4ece",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ViewModelConversion::owner",
+      "id": "fc5209ecf70b4e46a94a9ce613a07e3d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ViewModelConversionArgument::constant",
+      "id": "efaab94c5dfb457ca66e3e0913aca711",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ViewModelConversionArgument::constantText",
+      "id": "e8d97e6bac834f0ea151a57f21ceaf7e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ViewModelConversionArgument::source",
+      "id": "9ebea10e10454769ba5865c62e4cd5a2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ViewModelConversionArgument::sourceField",
+      "id": "488928980b604ef89c64124f9c9a6f26",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ViewModelConversionArgument::sourceKind",
+      "id": "ab3faea9e83743ce942de4546c390568",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ViewModelConversionArgument::sourcePath",
+      "id": "be4cb49b97ae4b83ba685f5d9e9edf97",
       "aliases": [],
       "retired": false
     },
@@ -3404,6 +3488,34 @@
       "retired": false
     },
     {
+      "kind": "function",
+      "name": "rocks::ui::ViewModelConversions::BoolToVisibility",
+      "id": "a4227a4dea8d4609aa607b669bacb084",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui::ViewModelConversions::FloatToText",
+      "id": "9ca0d29f015f473bb6e2b33daa4e8990",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui::ViewModelConversions::IntToText",
+      "id": "315193c35f934d43b0a3c3735070a2d6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui::ViewModelConversions::Not",
+      "id": "5187bd85ff894c33b49b0530e3044042",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::ui::AlignedWidgetSlot",
       "id": "97656e72a07e48dbabd7091bda24cc32",
@@ -4056,6 +4168,34 @@
       "kind": "type",
       "name": "rocks::ui::ViewModelCollection",
       "id": "8f1979aa1c0341d9bd33dd7c8d771448",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::ViewModelConversion",
+      "id": "d6c68bb622434db097dd8ddceeb0b834",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::ViewModelConversionArgument",
+      "id": "1364da9e6f3f457e8c0a58b3a0194031",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::ViewModelConversionLibrary",
+      "id": "806a03d20f9a47388e2370db60cb2676",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::ViewModelConversions",
+      "id": "870b8e41b5eb44528c846ab7cd1148a3",
       "aliases": [],
       "retired": false
     },

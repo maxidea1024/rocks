@@ -13,6 +13,8 @@
 #include <Localization/TextMemory.h>
 #include <Localization/TextPatternOutline.h>
 #include <LocalizationTools/TextSync.h>
+#include <LocalizationTools/TextSyncAssetSource.h>
+#include <LocalizationTools/TextSyncCommandlet.h>
 #include <Platform/Fatal.h>
 #include <TextCatalog/CatalogFiles.h>
 #include <TextCatalog/CatalogInspection.h>
@@ -129,12 +131,29 @@ bool TextCheckEndsWithSpace(StringView source) noexcept {
     return any && IsSourceSpace(last);
 }
 
+// 엔진 에셋이 프로젝트에만 있는 코드 문구 키를 쓸 때 메시지에 붙는 말이다(7.3절 "LZ5c3e1 구현
+// 규칙").
+constexpr StringView TextCheckEngineSuffix = " in the engine";
+
+bool TextCheckKeyLess(StringView left, StringView right) noexcept {
+    return StringView::CompareBytes(left, right) < 0;
+}
+
+// byte 순으로 정렬한 keys에 key가 있는지다.
+bool TextCheckHasKey(Span<const StringView> keys, StringView key) noexcept {
+    const usize at = algo::LowerBound(keys, key, TextCheckKeyLess);
+    return at < keys.Size() && keys[at] == key;
+}
+
 // 명령 한 번의 실행이다.
 class TextCheckCommandRun {
 public:
-    explicit TextCheckCommandRun(CommandletOutput& output) noexcept
+    // assets는 에셋 행을 볼 호스트 공급이다(없으면 nullptr — 에셋 행 없음, 7.3절 "LZ5c3e1 구현
+    // 규칙").
+    TextCheckCommandRun(CommandletOutput& output, TextSyncAssetSource* assets) noexcept
         : tool_(TextCheckName, TextCheckUsageText, output), cultures_(tool_.TextMemory()),
-          uses_(tool_.TextMemory()), literals_(tool_.TextMemory()), markup_(tool_.TextMemory()) {
+          assets_(assets), codeUses_(tool_.TextMemory()), uses_(tool_.TextMemory()),
+          literals_(tool_.TextMemory()), markup_(tool_.TextMemory()) {
     }
 
     Result<int32> Run(Span<const StringView> args) noexcept {
@@ -149,11 +168,23 @@ public:
 
         errors_ += tool_.ScanErrors();
         if (tool_.ScanErrors() == 0) {
-            if (auto compared = CompareWithCode(); !compared) {
+            // 에셋은 비교 직전에 모은다(비교를 건너뛰면 열지 않는다 — 느리다).
+            TextSyncAssets assetScope = TextSyncAssets::Keep;
+            if (assets_ != nullptr) {
+                auto gathered = GatherAssets(assetScope);
+                if (!gathered || gathered.Value() != TextCheckCommandSuccess) {
+                    return gathered;
+                }
+            }
+
+            if (auto compared = CompareWithCode(assetScope); !compared) {
                 return tool_.Failed(compared.Error());
             }
 
             compared_ = true;
+            if (auto checked = CheckCodeTextKeys(); !checked) {
+                return tool_.Failed(checked.Error());
+            }
         } else if (auto printed = tool_.Print(CommandletStream::Error,
                                               "text-check: the translation files were not "
                                               "compared with the code because of the code text "
@@ -393,12 +424,103 @@ private:
         return Result<int32>::Success(TextCheckCommandSuccess);
     }
 
-    // 번역 파일이 코드와 맞는지 본다(7.7절 text-check (2) — 동기화 계획과 비교만 한다).
-    Result<void> CompareWithCode() noexcept {
+    // 에셋 문구를 모은다(7.3절 "LZ5c3e1 구현 규칙"). 모두 모았으면 scope는 Sync, 하나라도
+    // 모으지 못했으면 그 진단을 오류로 세고 에셋 범위를 비우고 Keep이다(빠진 에셋의 문구를 지울
+    // 것으로 보는 가짜 오류를 내지 않게). 에셋 줄은 표준 출력이다.
+    Result<int32> GatherAssets(TextSyncAssets& scope) noexcept {
+        TextAssetCounts counts;
+        auto gathered = tool_.GatherAssets(*assets_, &codeUses_, counts);
+        if (!gathered || gathered.Value() != TextCheckCommandSuccess) {
+            return gathered;
+        }
+
+        errors_ += counts.failures;
+        if (auto printed = tool_.Print(CommandletStream::Output,
+                                       "text-check: {} assets, {} asset texts, {} code text uses\n",
+                                       counts.assets, counts.texts, codeUses_.Size());
+            !printed) {
+            return Result<int32>::Failure(printed.Error());
+        }
+
+        if (counts.failures == 0) {
+            scope = TextSyncAssets::Sync;
+            return Result<int32>::Success(TextCheckCommandSuccess);
+        }
+
+        for (TextSyncRoot& root : tool_.Roots()) {
+            root.assetDomains.Clear();
+        }
+
+        scope = TextSyncAssets::Keep;
+        if (auto printed = tool_.Print(CommandletStream::Error,
+                                       "text-check: {} assets could not be gathered; the asset "
+                                       "translation files were not compared\n",
+                                       counts.failures);
+            !printed) {
+            return Result<int32>::Failure(printed.Error());
+        }
+
+        return Result<int32>::Success(TextCheckCommandSuccess);
+    }
+
+    // 에셋의 CodeLiteral 키마다 정의하는 코드 문구가 있는지 본다(7.3절 "LZ5c3e1 구현 규칙", 4.9절):
+    // `/Engine` 에셋은 엔진 쪽 루트(프로젝트 루트 앞)의 코드 문구, `/Game` 에셋은 모든 루트의 코드
+    // 문구다.
+    Result<void> CheckCodeTextKeys() noexcept {
+        if (codeUses_.IsEmpty()) {
+            return Result<void>::Success();
+        }
+
+        const usize engineRoots =
+            tool_.ProjectRoot() == IndexNone ? tool_.Roots().Size() : tool_.ProjectRoot();
+        Array<StringView> engineKeys(tool_.TextMemory());
+        Array<StringView> allKeys(tool_.TextMemory());
+        for (usize index = 0; index < tool_.Roots().Size(); ++index) {
+            for (const TextSyncDomain& domain : tool_.Roots()[index].domains) {
+                for (const TextSyncText& text : domain.texts) {
+                    if (index < engineRoots) {
+                        if (auto pushed = engineKeys.TryPushBack(text.key.View()); !pushed) {
+                            return pushed;
+                        }
+                    }
+
+                    if (auto pushed = allKeys.TryPushBack(text.key.View()); !pushed) {
+                        return pushed;
+                    }
+                }
+            }
+        }
+
+        algo::Sort(engineKeys.View(), TextCheckKeyLess);
+        algo::Sort(allKeys.View(), TextCheckKeyLess);
+        for (const TextAssetCodeUse& use : codeUses_) {
+            const StringView key = use.key.View();
+            if (TextCheckHasKey(use.engine ? engineKeys.View() : allKeys.View(), key)) {
+                continue;
+            }
+
+            const bool projectOnly = use.engine && TextCheckHasKey(allKeys.View(), key);
+            if (auto reported =
+                    Report(true, use.file.View(), 0, 0,
+                           "asset {} uses the code text key '{}' at {}, but no Loc call{} "
+                           "defines it",
+                           use.asset.View(), key, use.field.View(),
+                           projectOnly ? TextCheckEngineSuffix : StringView());
+                !reported) {
+                return reported;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 번역 파일이 코드와 맞는지 본다(7.7절 text-check (2) — 동기화 계획과 비교만 한다). assets는
+    // 에셋 범위다(Sync면 모은 에셋 문구와도 비교한다 — 7.3절 "LZ5c3e1 구현 규칙").
+    Result<void> CompareWithCode(TextSyncAssets assets) noexcept {
         TextSyncResult result;
         if (auto synced = SyncTextFiles(
                 tool_.Files(), Span<const TextSyncRoot>(tool_.Roots().Data(), tool_.Roots().Size()),
-                TextCheckSyncDate, result, TextSyncMode::Check);
+                TextCheckSyncDate, result, TextSyncMode::Check, TextSyncMetadata::Keep, assets);
             !synced) {
             return synced;
         }
@@ -1144,7 +1266,7 @@ private:
             return Result<void>::Success();
         }
 
-        // 개수 줄 머리의 언어 뒤 범위 이름이다(` Meta`·` Assets`, 코드 문구는 없다).
+        // 개수 줄 헤더의 언어 뒤 범위 이름이다(` Meta`·` Assets`, 코드 문구는 없다).
         StringBuilder<TextCheckLabelBytes> labelText(tool_.TextMemory());
         labelText.Append(TextCheckFolderSeparator(scope, " "))
             .Append(TextCatalogScopeFolder(scope));
@@ -1189,6 +1311,9 @@ private:
 
     TextToolCommand tool_;
     Array<CultureTag> cultures_;
+    TextSyncAssetSource* assets_ = nullptr;
+    // 모은 에셋의 코드 문구 자리다(에셋 행이 있을 때).
+    Array<TextAssetCodeUse> codeUses_;
     bool culturesGiven_ = false;
     bool invariants_ = false;
     bool strict_ = false;
@@ -1204,13 +1329,18 @@ private:
 
 } // namespace
 
-Result<int32> RunTextCheckCommand(void*, Span<const StringView> args,
+Result<int32> RunTextCheckCommand(void* context, Span<const StringView> args,
                                   CommandletOutput& output) noexcept {
     if (output.write == nullptr) {
         return Result<int32>::Failure(ErrorCode::InvalidArgument);
     }
 
-    TextCheckCommandRun run(output);
+    TextSyncAssetSource* assets = nullptr;
+    if (context != nullptr) {
+        assets = static_cast<TextSyncCommandContext*>(context)->assets;
+    }
+
+    TextCheckCommandRun run(output, assets);
     return run.Run(args);
 }
 

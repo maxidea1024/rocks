@@ -2,10 +2,10 @@
 
 #include <Config/CVarBuilder.h>
 
-// 프리셋 묶음이다(Docs/Design/CVarSystem.ko.md 11절 — CVR5, UE scalability group 대응). 묶음은
-// 코드에서 `cvar::Group` 빌더 한 문장으로 정의하는 int32 등급 변수이고, 등급마다 항목(변수, 값)
-// 목록을 가진다. Sync가 묶음의 유효 등급을 Quality 층(Config 3.1 6층)에 펼친다: 그 묶음 태그의 앞
-// 펼침을 빼고 새 등급 항목을 쓴다(출처 `quality.shadow@2`). 어떤 묶음의 항목인 변수만 Quality 층
+// 프리셋 묶음이다(Docs/Design/CVarSystem/README.ko.md 11절 — CVR5, UE scalability group 대응).
+// 묶음은 코드에서 `cvar::Group` 빌더 한 문장으로 정의하는 int32 등급 변수이고, 등급마다 항목(변수,
+// 값) 목록을 가진다. Sync가 묶음의 유효 등급을 Quality 층(Config 3.1 6층)에 펼친다: 그 묶음 태그의
+// 앞 펼침을 빼고 새 등급 항목을 쓴다(출처 `quality.shadow@2`). 어떤 묶음의 항목인 변수만 Quality 층
 // 값을 받는다(구성원 자동 — VD14). `Quality.json5`(Config 6.1)은 코드가 정의한 항목의 값만 바꾼다.
 //
 // 사용 예:
@@ -65,7 +65,7 @@ public:
                       "Preset entry value type must match the CVar type");
     }
 
-    // 부팅 변수는 실행 중 등급으로 바뀌지 않는다(4.3절 표).
+    // 부팅 변수는 실행 중 등급으로 바뀌지 않는다(4.3절 테이블).
     template <class T, class Value>
     constexpr PresetEntry(const BootCVar<T>&, Value) noexcept {
         static_assert(
@@ -91,7 +91,7 @@ private:
     detail::ScalarValue value_{};
 };
 
-// 등급 하나의 항목 표다.
+// 등급 하나의 항목 테이블이다.
 struct PresetLevel {
     int32 level = 0;
     uint32 count = 0;
@@ -100,8 +100,8 @@ struct PresetLevel {
 
 namespace detail {
 
-// 묶음의 상수 정의다(공통 머리 VarDefinition — kind가 Group — 위에 등급 표). 묶음 변수는 int32이고
-// 허용 값은 정의된 등급뿐이다.
+// 묶음의 상수 정의다(공통 헤더 VarDefinition — kind가 Group — 위에 등급 테이블). 묶음 변수는
+// int32이고 허용 값은 정의된 등급뿐이다.
 struct GroupDefinition : TypedDefinition<int32> {
     uint32 levelCount = 0;
     PresetLevel levels[MaxGroupLevels]{};
@@ -160,7 +160,7 @@ public:
         return static_cast<int32>(definition_.defaultValue.integer);
     }
 
-    // 정의된 등급 수와 i번째 등급 표다(정의 순서).
+    // 정의된 등급 수와 i번째 등급 테이블이다(정의 순서).
     constexpr usize LevelCount() const noexcept {
         return definition_.levelCount;
     }

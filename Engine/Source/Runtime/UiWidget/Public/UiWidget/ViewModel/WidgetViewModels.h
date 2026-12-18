@@ -7,11 +7,13 @@
 #include <Object/ObjectRefs.h>
 #include <UiWidget/Extensions/UserWidgetExtension.h>
 #include <UiWidget/ViewModel/ViewModelResolver.h>
+#include <UiWidget/ViewModel/ViewModelSourceKind.h>
 
 namespace rocks::ui {
 
 struct ViewModelViewData;
 struct ViewModelDeferredBindings;
+class ViewModelSourcePathWatch;
 class UiHostServices;
 class WidgetModelConnections;
 
@@ -79,6 +81,7 @@ private:
     friend struct ViewModelInstanceSetup;
     friend struct ViewModelSourcePreparation;
     friend struct ViewModelDeferredBindings;
+    friend class ViewModelSourcePathWatch;
 
     // 배치 전 처리다(세대 generation이 지금 것이 아니면 아무 일도 없다). 트리에서 떼어졌으면 사슬을
     // 끝낸다. Tick 결합(이 배치에 처음이면)과 대기 목록을 돌고, 남은 일은 다음 프레임에 건다.
@@ -100,8 +103,22 @@ private:
                            bool manual) noexcept;
     // 소스가 index인 결합을 실행하고(모두면 IndexNone) 구독을 다시 건다.
     Result<void> ConnectBindings(ObjectRegistry& objects, usize index) noexcept;
+    // 변환 결합 하나를 실행하고(정의 index를 쓰면 — 모두면 IndexNone) 인자 구독을 건다(53.5.3절
+    // 7항).
+    Result<void> ConnectConversion(ObjectRegistry& objects, usize binding, usize index,
+                                   WidgetModelConnections& connections) noexcept;
+    // 소스 종류·칸 번호의 소스 handle이다(비었으면 빈 handle).
+    ObjectHandle SourceHandle(ViewModelSourceKind kind, usize source) const noexcept;
+    // 결합 하나가 정의 index를 소스로 쓰는지다(변환이면 인자 중 하나라도).
+    bool BindingUsesDefinition(usize binding, usize index) const noexcept;
     // 결합 하나의 소스 handle이다(비었으면 빈 handle).
     ObjectHandle BindingSource(usize binding) const noexcept;
+    // 결합 하나의 소스 경로 끝 객체다(경로가 없으면 소스 — 53.5.3절 6항).
+    ObjectHandle BindingEnd(ObjectRegistry& objects, usize binding) const noexcept;
+    // PropertyPath 정의의 경로 감시를 새로 건다(수동 설정한 정의 포함 — 바뀔 때 수동 여부를 본다).
+    void WatchDefinitionPaths(ObjectRegistry& objects) noexcept;
+    // 정의 index의 경로 단계가 바뀌었다(소스를 다시 정하고 그 결합을 다시 잇는다).
+    void OnDefinitionPathChanged(ObjectRegistry& objects, usize index) noexcept;
     // 정의 index의 해석기가 만든 model을 Release한다.
     void ReleaseResolved(ObjectRegistry& objects, usize index, ObjectHandle model) noexcept;
     // 전역 모음 구독을 건다·푼다.
@@ -134,6 +151,13 @@ private:
     // 이 인스턴스를 문맥으로 쓰는 자손 WidgetViewModels handle이다(약한 값).
     ROCKS_NATIVE() Array<ObjectHandle> contextChildren_;
     ROCKS_NATIVE() SharedPtr<WidgetModelConnections> connections_;
+    // 결합마다 긴 소스 경로 감시자다(경로가 없거나 OneTime·Tick이면 null — ConnectBindings가 새로
+    // 만든다).
+    ROCKS_NATIVE() Array<SharedPtr<ViewModelSourcePathWatch>> paths_;
+    // 변환 인자의 긴 소스 경로 감시자다(결합 순서·인자 순서 — ConnectBindings가 새로 만든다).
+    ROCKS_NATIVE() Array<SharedPtr<ViewModelSourcePathWatch>> argumentPaths_;
+    // 정의마다 PropertyPath 경로 감시자다(그 밖은 null — Construct가 만든다).
+    ROCKS_NATIVE() Array<SharedPtr<ViewModelSourcePathWatch>> definitionPaths_;
     // 지연·매 프레임 실행 상태다(첫 ConnectBindings가 만든다).
     ROCKS_NATIVE() SharedPtr<ViewModelDeferredBindings> deferred_;
     // 구독 중인 전역 모음(약한 handle)과 구독 handle이다.

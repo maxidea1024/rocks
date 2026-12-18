@@ -4,6 +4,7 @@
 #include <Core/Encoding/ByteWriter.h>
 #include <Core/Math/MathUtility.h>
 #include <Platform/Memory.h>
+#include <SparksVm/VmSession.h>
 
 // `.sparkc` 쓰기·읽기와 verifier다(Docs/Design/SparksBytecode.ko.md 5절, LC4c).
 
@@ -83,6 +84,8 @@ constexpr uint8 MaxProfile = 1;
 constexpr uint32 MaxDisplayKind = static_cast<uint32>(DisplayKind::Mat4);
 // 컨테이너 표지의 slot 수 상한(값 하나의 slot 상한 18)이다.
 constexpr uint32 MaxMarkerSlots = 18;
+// 동기 호출 결과가 반환 값을 담는 칸 수는 반환 slot 상한과 같다(VmSession::CallSync).
+static_assert(VmSyncMaxReturnSlots == MaxMarkerSlots);
 
 bool Fits(usize count, usize elementBytes, usize remaining) noexcept {
     return elementBytes == 0 || count <= remaining / elementBytes;
