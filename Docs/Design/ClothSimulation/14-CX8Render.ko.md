@@ -11,10 +11,10 @@
 | 단계 | 하는 곳 | 내용 | 선행 |
 | --- | --- | --- | --- |
 | CX8a | 천 | CPU 참조 `ApplyClothToRenderVertices`(Cloth 공개 — 14.2절). UE 정점 셰이더 식을 double로 옮긴다. 렌더 구현(CX8b)은 이 함수와 GPU 결과를 대조한다(5.3절) | CX7 |
-| CX8b | 렌더 | 정점 입력 `SkinnedMeshCloth`·매핑 stream 업로드·장면 API(5.2절 — 요청 CXR1) | CX8a, 렌더 RS12d |
-| CX8c | 천 | 컴포넌트가 CX8b 장면 API로 천 결과를 넘긴다(`GetUpdateClothSimulationData` 값 — 13.5.4절, 이전 위치·reset 프레임 규칙 — 5.2절). 세부는 CX8b의 API가 정해진 뒤 이 장에 더한다 | CX8b |
+| CX8b | 천(렌더 코드 — 렌더 세션 동의) | 정점 입력 `SkinnedMeshCloth`·매핑 stream·장면 API(5.2절 — 요청 CXR1). 설계는 [렌더러 38.5e절](../Renderer/38-RS12Design.ko.md) RS12e(CX8b1 자료 경로·CX8b2 셰이더·렌더러·CX8b3 Sandbox 장면 W) | CX8a, 렌더 RS12d |
+| CX8c | 천 | 컴포넌트가 CX8b 장면 API로 천 결과를 넘긴다(`GetUpdateClothSimulationData` 값 — 13.5.4절, 이전 위치·reset 프레임 규칙 — 5.2절). 세부는 14.3절 | CX8b1(장면 API) |
 
-- CXR1은 렌더 문서에 아직 행이 없다. 렌더 세션은 급한 요청만 받으므로(세션 합의) CX8a가 끝나도 바로 보내지 않는다. 렌더가 skinned 다음 정점 입력을 다룰 때 이 장과 5장을 넘긴다.
+- CX8b는 물리 세션이 렌더 코드를 직접 고친다(2026-12-18 — RS12d가 끝나 막힌 것이 CX8b뿐이었고, 렌더 세션이 동의). 렌더 세션의 제약: 새 공유 상수 slot 없이 SceneResources buffer SRV, 현재·이전 위치(R18), GLES 정점 단계 텍스처 단위 수, 캐시 없는 쿠킹·형식 넷, 렌더러 개정 445 이후.
 
 ### 14.2 CX8a CPU 참조
 
@@ -87,3 +87,70 @@ ROCKS_CLOTH_API Result<void> ApplyClothToRenderVertices(const ClothRenderDeformI
 - worldScale 음수 성분은 절댓값으로 쓴다(mirrored).
 - 제자리(out = skinned).
 - 오류: 영향 수 3(길이는 맞음), 길이 불일치 셋, 범위 밖 번호(쓰는 영향만 — 0xFFFF 영향의 번호는 보지 않음), 실패 뒤 out 그대로(앞 정점이 맞아도).
+
+### 14.3 CX8c 장면 결과 공급
+
+렌더 장면(`RenderSceneSubsystem`)이 천 메시 인스턴스마다 `SceneChangeList::clothUpdates`(렌더러 38.5e절 결정 4)를 싣는다.
+
+**언제.** 매 packet 싣는다(CXD50). 대상은 Live skinned 프리미티브다. 추가가 갔거나 이번 packet에 실리는 것, 메시 desc에 `clothSections`가 있는 것, 컴포넌트가 SkeletalMeshComponent인 것이어야 한다. UE도 dynamic data마다 `GetUpdateClothSimulationData_AnyThread`를 부른다(`SkeletalRenderGPUSkin.cpp:3095–3105`). 값이 같은 갱신은 렌더러가 움직이지 않음으로 본다(RS12e1 — 이전 = 현재). CX8c는 렌더러도 고친다: 값이 바뀐 갱신만 `ShapeFrame`을 올린다(아래).
+
+**값** (`BuildRenderClothUpdate` — `WorldIntegration/Rendering/RenderClothUpdateBuild.h`, 순수 함수).
+
+```cpp
+// cloth(13.5.4절 값)를 렌더 천 갱신으로 옮긴다. id·teleport는 부르는 쪽이 채운다.
+Result<usize> BuildRenderClothUpdate(FrameArena& arena, const ClothSimulationUpdate& cloth,
+                                     Span<const render::RenderMeshClothSection> sections,
+                                     uint32 lod, render::RenderClothUpdate& out) noexcept;
+```
+
+- 자료: `cloth.results[i]`(dataIndex = i)마다 넣는다. 조건은 셋이다: 위치가 비지 않음, `lod`가 프리미티브 메시 LOD와 같음, 메시 천 섹션에 그 dataIndex가 있음. 하나라도 아니면 그 섹션은 skin으로 그린다(5.2절 — UE보다 엄격). 섹션에 있는 dataIndex만 넣으므로 렌더러의 "없는 dataIndex" 거부에 걸리지 않는다.
+- 렌더러가 거부할 결과는 빼고 그 수를 돌려준다: 법선 길이 다름, 섹션 `requiredSimVertices`보다 짧음, 유한하지 않은 위치·법선·행렬. 그 섹션은 skin으로 그린다. subsystem이 프리미티브마다 한 번 Warning을 낸다(리뷰 반영 — 렌더러 거부면 매 packet Error가 쌓이고 마지막 천이 굳는다).
+- positions·normals는 arena 사본이다(packet 수명).
+- `clothToLocal` = `componentRelativeTransform.ToMatrix()`(UE `ToMatrixWithScale` — `SkeletalRenderGPUSkin.cpp:1172`)의 열 셋이다(`RenderSkinBone` — 행 벡터 4×3, float).
+- `blendWeight` = `cloth.blendWeight`이다.
+- `worldScale` = `cloth.componentToWorld.scale`(지금 값 — CXD51)이다. 렌더러가 절댓값을 쓴다.
+- 넣을 자료가 없으면 빈 `data`다(렌더러가 천을 끈다 — 섹션은 skin).
+- 오류: 할당 실패. out은 성공 때만 채운다. 성공 값은 뺀 결과 수다.
+
+**teleport.** 결과 출처(자기 또는 묶인 leader)의 마지막 되돌림 결과가 앞 결과와 이어지지 않으면 그 결과를 싣는 packet에 `teleport`를 켠다(5.2절 — 이전 = 현재). 출처가 바뀐 경우도 같다. UE는 천 이전 버퍼를 teleport에 따라 바꾸지 않는다(6.3절 — Rocks가 더 엄격).
+
+- `ClothSimulationUpdate`에 셋을 더한다: `revision`(uint64 — 출처 되돌림 수), `teleported`(bool), `source`(`ObjectHandle` — 결과 출처). `GetUpdateClothSimulationData`가 결과 출처(13.5.4절 2 갈래 leader, 3 갈래 자기)의 값을 채운다. 4·5 갈래는 0·false·null이다.
+- 이어지지 않는 결과(리뷰 반영): 천 인스턴스가 표지를 세운다. 세우는 곳은 넷이다.
+  - 만들기·HardReset(`Create`): 인스턴스를 다시 만들어도 렌더 인스턴스는 남으므로.
+  - 진행 frame의 teleport·reset: `PrepareStep`이 frame 모드를 정한 뒤. `resetPending_`으로 올린 reset도 든다.
+  - interactor 천 reset·teleport 명령: `SyncInteractor`. 설정 갱신 HardReset은 `Create`를 거친다.
+- 진행 없이 되돌리는 경우(진행 멈춤·CVar 꺼짐 — 결과 공간만 맞춤)는 표지를 세우지 않는다. 그래서 대기 teleport가 쌓여 있어도 매 프레임 teleport가 되지 않는다.
+- SkeletalMeshComponent는 `WritebackClothingSimulationData`마다 `clothResultRevision_`를 1 올리고, `clothResultTeleported_`에 그 표지를 읽어 지운 값을 둔다(`TakeResultsDiscontinuous`).
+- 프리미티브 전송 상태는 다섯이다: `clothSourceSeen`·`clothRevisionSeen`(마지막으로 본 출처·revision), `clothTeleportPending`(받아들여질 때까지 남는 teleport), `clothTeleportInFlight`, `clothInvalidReported`.
+  - 새 revision 또는 새 출처를 보면 pending을 켠다. 조건은 `teleported`이거나, 앞 출처와 새 출처가 둘 다 있고 서로 다를 때다(leader 묶기·풀기·교체). 빈 결과를 거쳐 바뀌는 경우는 렌더러가 천을 껐다 새로 받으므로 이전 = 현재가 저절로 된다.
+  - `teleport` = pending이다. teleport를 실은 packet이 받아들여지면 pending을 끈다. 거부되면 다음 packet에 다시 싣는다. 그 사이 새 되돌림이 와도 남는다(리뷰 반영).
+  - 인스턴스를 다시 만들면(LOD 바뀜) 모두 지운다.
+
+**렌더러 조정** (렌더러 38.5e절 결정 4 개정).
+
+- `RenderScene::ApplyClothUpdate`는 바뀜 여부를 돌려준다. 다음 중 하나면 바뀜이다: 자료 구성(수·dataIndex·정점 수), 직전 현재와 다른 값(위치·법선·행렬), 섞기 무게, world scale.
+- 바뀐 갱신만 `MarkShapeDirty`(`ShapeFrame`)다.
+- `HasSceneChanges`도 같은 뜻이어야 한다. 매 packet 실리므로 목록이 있다는 것만으로는 참이 아니다. RS12e2에서 `RenderScene::ClothChangeFrame()`(값이 바뀐 천 갱신의 마지막 프레임)으로 했다(렌더러 38.5e절 구현 기록 RS12e2).
+
+**시험.**
+
+- `WorldIntegration/Tests/RenderClothUpdateBuildTests.cpp`의 `BuildRenderClothUpdate`:
+  - LOD 다름·섹션에 없는 dataIndex·빈 위치는 뺀다.
+  - 행렬 열은 이동·회전·scale로 본다.
+  - worldScale(음수 성분 그대로), blendWeight를 본다.
+  - 자료가 없으면 빈 data다.
+  - 사본은 원본과 다른 메모리다.
+- `SkeletalMeshClothSimulationTests`의 렌더 값:
+  - 진행마다 revision이 오른다.
+  - `ForceClothNextUpdateTeleport` 뒤 진행은 teleported다. 그다음 진행은 아니다.
+  - 묶인 follower는 leader의 revision·teleported·출처를 받는다.
+  - 결과가 없으면 0·false다.
+  - `RecreateClothingActors` 되돌림은 teleported다.
+  - 진행 멈춤 중 되돌림은 대기 teleport가 있어도 teleported가 아니다.
+- `SkeletalMeshClothInteractor_ClothCommandsAndRecreate`: 천 teleport·reset 명령 뒤 되돌림은 teleported다. 그다음 진행은 아니다.
+- `BuildRenderClothUpdate`: 정점 부족·법선 길이 다름·비유한 위치는 빼고 수를 센다.
+- `RenderScene_ClothUpdates`(렌더러):
+  - 같은 값 갱신은 `ShapeFrame`을 올리지 않는다.
+  - 값·섞기 무게·구성이 바뀌면 올린다.
+  - teleport로 값이 바뀌면 올린다(이전 = 새 값이어도).
+- 렌더 장면 subsystem의 실제 천 메시 전송은 CX8b3 Sandbox 장면 W에서 본다. 단위 시험 rig에는 천 쿠킹 메시가 없다.

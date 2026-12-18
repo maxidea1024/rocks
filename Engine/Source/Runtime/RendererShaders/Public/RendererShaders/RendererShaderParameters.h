@@ -168,6 +168,10 @@ struct alignas(16) SceneResources {
     // morph 변화량 합(R32Uint — 정점마다 위치 xyz·0·법선 xyz·0의 float 비트, Renderer 38.5c절
     // RS12c)이다. morph 그리기가 없으면 1원소 0이다. SkinnedMeshMorph 정점 입력만 읽는다.
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> morphDeltas;
+    // 천 결과(R32Uint — 천 섹션 정점마다 현재 (P′.xyz, w_t)·(X_c.xyz, 0)·(Z_c.xyz, 0), 이전 구간은
+    // 정점마다 (P′_prev.xyz, w_t_prev)의 float 비트, Renderer 38.5e절 RS12e)다. 천 그리기가 없으면
+    // 1원소 0이다. SkinnedMeshCloth 정점 입력만 읽는다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> clothVertices;
 };
 
 // Forward+ 광원 공유 자원 구조체다(Renderer 24.5절 RS1d — 상수 없음). 메시 pass 파라미터가 멤버
@@ -347,6 +351,9 @@ struct alignas(16) VolumetricCloudConstants {
     // 1e-5), Mie 시작 km, Mie 1 ÷ max(fade km, 1e-5))다. SkyAtmosphere 분리 표지가 켜졌을 때만
     // 쓴다(시작은 셰이더가 view AP 시작 거리와 max).
     shader::ShaderFloat4 cloudAerialPerspectiveDistances;
+    // 구름 안개(44.5f절 VC6b — UE EnableHeightFog·FogStruct.ApplyVolumetricFog·FApplyFog): (추적 안
+    // height fog 0·1·2 — 2는 모든 추적 픽셀, 추적 안 볼륨 안개 1·0, 합성 늦은 안개 1·0, 0)이다.
+    shader::ShaderFloat4 cloudFog;
 };
 
 // 볼륨 구름 그림자 맵 상수 slot `VolumetricCloudShadow`다(Renderer 44.5d절 VC4 — view·광원마다
@@ -601,6 +608,23 @@ struct alignas(16) MorphGatherConstants {
     // 정점 수, morph 수, 가중치 첫 원소(MorphWeights), 변화량 첫 uint 원소(MorphDeltasOut)다.
     shader::ShaderUint4 counts;
     // 메시 morphOffsets·morphEntries 버퍼 안 시작 원소(byte offset / 원소 크기)와 예약 0 둘이다.
+    shader::ShaderUint4 sources;
+};
+
+// 천 변형 CS의 dispatch별 상수다(32 byte, Renderer 38.5e절 RS12e — 셰이더는 ClothDeform.<멤버>로
+// 읽는다).
+//
+// 사용 예:
+//   render::ClothDeformConstants constants;
+//   constants.counts = {job.vertexCount, job.influenceCount, job.simFirst, job.outputFirst};
+//   constants.sources = {mappingFirst, job.simVertexCount, job.outputQuads, 0};
+ROCKS_SHADER_PARAMETERS(Name = "ClothDeform", RootConstants)
+struct alignas(16) ClothDeformConstants {
+    // 정점 수, 정점당 매핑(영향) 수, 시뮬레이션 자료 작업 머리 원소(ClothSimData), 출력 첫 uint
+    // 원소(ClothVerticesOut)다.
+    shader::ShaderUint4 counts;
+    // 메시 버퍼 안 매핑 첫 uint 원소(byte offset / 4), 시뮬레이션 정점 수, 정점당 출력 quad 수(3
+    // 현재·1 이전), 예약 0이다.
     shader::ShaderUint4 sources;
 };
 
@@ -1013,12 +1037,20 @@ struct alignas(16) VolumetricCloudDepthDownsampleParameters {
 };
 
 // 볼륨 구름 합성 PS의 자원이다(Renderer 44.5b절 VC2): 장면 깊이(전체 해상도, 정수 Load), 추적
-// 결과(휘도·투과율 — 짝 샘플러 bilinear clamp)와 깊이(앞 깊이 km x, 추적 깊이 km y — 정수 Load)다.
+// 결과(휘도·투과율 — 짝 샘플러 bilinear clamp)와 깊이(앞 깊이 km x, 추적 깊이 km y — 정수 Load,
+// 늦은 안개의 bilinear 갈래는 짝 샘플러)다. 늦은 안개(44.5f절 VC6b — 공유 slot Fog와 짝)는 height
+// fog pass와 같은 먼 하늘빛 LUT·볼륨 안개 적분 볼륨·지역 안개 볼륨 셋을 읽는다(늦은 안개 표지가
+// 꺼지면 읽지 않는다).
 ROCKS_SHADER_PARAMETERS(Name = "VolumetricCloudCompose")
 struct alignas(16) VolumetricCloudComposeParameters {
     GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
     GraphTextureParameter<shader::ShaderTexture2D<>> cloudColor;
     GraphTextureParameter<shader::ShaderTexture2D<>> cloudDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> skyDistantLightLut;
+    GraphTextureParameter<shader::ShaderTexture3D<>> volumetricFogIntegrated;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> localFogVolumeData;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> localFogVolumeTiles;
+    GraphTextureParameter<shader::ShaderTexture2D<>> localFogVolumeSkyIrradiance;
 };
 
 // 볼륨 구름 재구성 PS의 자원이다(Renderer 44.5c절 VC3): 추적 결과 둘(1/4 — 짝 샘플러 bilinear

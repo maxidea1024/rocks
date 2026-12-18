@@ -40,7 +40,16 @@ struct EffectBits {
     static constexpr uint32 Rpc = 1u << 16;      // RPC 호출(3.15절)
     // 자리 표지: 권한 구역 안이다(그 자리의 `@net` 쓰기는 전하지 않는다 — 효과가 아니다).
     static constexpr uint32 InAuthority = 1u << 17;
-    static constexpr uint32 Markers = ForeignReceiver | InAuthority;
+    // schema `const` 엔진 함수(pure·oneShot 아님) 호출 — const 재정의 문맥만 허용한다(ScriptRuntime
+    // 41장 33.8.6).
+    static constexpr uint32 ConstEngineCall = 1u << 18;
+    // 호출 자리 표지: `base.F(...)`다(기반 구현만 — 재정의 dispatch 본문의 효과는 오지 않는다,
+    // ScriptRuntime 41장 33.8.3).
+    static constexpr uint32 NonVirtual = 1u << 19;
+    static constexpr uint32 Markers = ForeignReceiver | InAuthority | NonVirtual;
+    // const 엔진 함수 재정의 문맥이 막는 효과다(33.8.6).
+    static constexpr uint32 ConstOverrideForbidden =
+        Write | EditWrite | ObjectWrite | EngineCall | Spawn | Acquire | Load | Emit | Rpc;
 };
 
 // 진단 문장의 효과 설명(비트 순서 — 표 순서로 처음 걸린 효과를 알린다)이다.
@@ -61,6 +70,7 @@ constexpr EffectText EffectTexts[] = {
     {EffectBits::ObjectWrite, "change other objects"},
     {EffectBits::Write, "change fields"},
     {EffectBits::EngineCall, "call engine functions that change state"},
+    {EffectBits::ConstEngineCall, "call engine functions that are not pure"},
     {EffectBits::OneShotCall, "play one-shot effects"},
     {EffectBits::Rpc, "call RPCs"},
     {EffectBits::Io, "use input, output or the wall clock"},
@@ -1358,26 +1368,31 @@ void TypeChecker::CollectBodyEffects(uint32 bodyIndex) noexcept {
                 object = tree.Child(object, 0);
             }
 
-            const bool foreign = object != NoNode && tree.Node(object).kind != SyntaxKind::This;
+            const bool based = object != NoNode && tree.Node(object).kind == SyntaxKind::Base;
+            const bool foreign =
+                object != NoNode && tree.Node(object).kind != SyntaxKind::This && !based;
+            const uint32 receiverBits =
+                (foreign ? EffectBits::ForeignReceiver : 0) | (based ? EffectBits::NonVirtual : 0);
             const uint32 prefix = object == NoNode ? NoSymbol : c.NodeSymbol(module, object);
             if (prefix != NoSymbol && c.symbols_[prefix].kind == SymbolKind::RpcPrefix) {
                 site(EffectBits::Rpc, node,
                      NoSymbol); // RPC는 보내기만 한다(그 함수의 효과는 오지 않는다)
             } else if (target.kind == SymbolKind::Function || target.kind == SymbolKind::Method ||
                        target.kind == SymbolKind::InterfaceMethod) {
-                site(foreign ? EffectBits::ForeignReceiver : 0, node, symbol);
+                site(receiverBits, node, symbol);
             } else if (target.kind == SymbolKind::EngineFunction) {
                 const SchemaFunction& schema =
                     c.schemas_[target.index].schema.Functions()[target.item];
-                uint32 bits = foreign ? EffectBits::ForeignReceiver : 0;
+                uint32 bits = receiverBits;
                 bits |= (schema.effects & SchemaEffects::Spawn) != 0 ? EffectBits::Spawn : 0;
                 bits |= (schema.effects & SchemaEffects::Acquire) != 0 ? EffectBits::Acquire : 0;
                 bits |= (schema.effects & (SchemaEffects::Io | SchemaEffects::WallClock)) != 0
                             ? EffectBits::Io
                             : 0;
-                bits |= schema.oneShot ? EffectBits::OneShotCall
-                        : schema.pure  ? 0
-                                       : EffectBits::EngineCall;
+                bits |= schema.oneShot   ? EffectBits::OneShotCall
+                        : schema.pure    ? 0
+                        : schema.isConst ? EffectBits::ConstEngineCall
+                                         : EffectBits::EngineCall;
                 site(bits, node, symbol); // 엔진 overridable 함수는 재정의의 효과도 온다
             } else if (target.kind == SymbolKind::LanguageFunction) {
                 if (target.name == "Load" || target.name == "LoadAll") {
@@ -1571,7 +1586,7 @@ void TypeChecker::AddInheritedImplementations() noexcept {
 }
 
 template <typename Visit>
-void TypeChecker::ForEachCallTarget(uint32 callee, Visit&& visit) const noexcept {
+void TypeChecker::ForEachCallTarget(uint32 callee, bool dispatch, Visit&& visit) const noexcept {
     if (callee == NoSymbol) {
         return;
     }
@@ -1581,6 +1596,10 @@ void TypeChecker::ForEachCallTarget(uint32 callee, Visit&& visit) const noexcept
         visit(own);
     }
 
+    if (!dispatch) {
+        return; // `base.F(...)`는 기반 구현 본문만이다
+    }
+
     for (uint32 index = dispatchFirst_[callee]; index < dispatchFirst_[callee + 1]; ++index) {
         visit(dispatchBodies_[index]);
     }
@@ -1588,7 +1607,7 @@ void TypeChecker::ForEachCallTarget(uint32 callee, Visit&& visit) const noexcept
 
 uint32 TypeChecker::SiteEffects(const EffectSite& site) const noexcept {
     uint32 bits = site.bits & ~EffectBits::Markers;
-    ForEachCallTarget(site.callee,
+    ForEachCallTarget(site.callee, (site.bits & EffectBits::NonVirtual) == 0,
                       [&](uint32 body) noexcept { bits |= effectBodies_[body].total; });
     // 다른 객체의 함수가 바꾸는 필드는 이 본문에서 보면 객체 쓰기다.
     if ((site.bits & EffectBits::ForeignReceiver) != 0 && (bits & EffectBits::Write) != 0) {
@@ -1697,12 +1716,13 @@ void TypeChecker::AnalyzeEffects() noexcept {
     // 역호출(부른 본문 → 부른 쪽 본문) 표다.
     Array<uint64> reversePairs(allocator_);
     for (const EffectSite& site : effectSites_) {
-        ForEachCallTarget(site.callee, [&](uint32 target) noexcept {
-            if (auto pushed = reversePairs.TryPushBack((uint64(target) << 32) | site.body);
-                !pushed) {
-                binder_.error_ = pushed.Error();
-            }
-        });
+        ForEachCallTarget(
+            site.callee, (site.bits & EffectBits::NonVirtual) == 0, [&](uint32 target) noexcept {
+                if (auto pushed = reversePairs.TryPushBack((uint64(target) << 32) | site.body);
+                    !pushed) {
+                    binder_.error_ = pushed.Error();
+                }
+            });
     }
 
     if (binder_.error_ != ErrorCode::None) {
@@ -1737,7 +1757,11 @@ void TypeChecker::AnalyzeEffects() noexcept {
     }
 
     for (uint32 body = 0; body < bodyCount; ++body) {
-        effectBodies_[body].total = effectBodies_[body].direct;
+        EffectBody& entry = effectBodies_[body];
+        entry.hidden = entry.symbol != NoSymbol && OverridesConstEngineFunction(entry.symbol)
+                           ? EffectBits::ConstOverrideForbidden
+                           : 0;
+        entry.total = entry.direct & ~entry.hidden;
         queued[body] = 1;
         if (auto pushed = work.TryPushBack(body); !pushed) {
             binder_.error_ = pushed.Error();
@@ -1754,6 +1778,7 @@ void TypeChecker::AnalyzeEffects() noexcept {
             total |= SiteEffects(effectSites_[index]);
         }
 
+        total &= ~entry.hidden;
         if (total == entry.total) {
             continue;
         }
@@ -1841,11 +1866,22 @@ bool TypeChecker::StatementWaits(uint32 module, uint32 node) noexcept {
                 call = tree.Child(call, 0);
             }
 
-            const uint32 callee = call != NoNode && tree.Node(call).kind == SyntaxKind::Call
-                                      ? c.NodeSymbol(module, tree.Child(call, 0))
-                                      : NoSymbol;
+            const uint32 calleeNode = call != NoNode && tree.Node(call).kind == SyntaxKind::Call
+                                          ? tree.Child(call, 0)
+                                          : NoNode;
+            const uint32 callee =
+                calleeNode == NoNode ? NoSymbol : c.NodeSymbol(module, calleeNode);
+            uint32 receiver =
+                calleeNode != NoNode && tree.Node(calleeNode).kind == SyntaxKind::Member
+                    ? tree.Child(calleeNode, 0)
+                    : NoNode;
+            while (receiver != NoNode && tree.Node(receiver).kind == SyntaxKind::Parenthesized) {
+                receiver = tree.Child(receiver, 0);
+            }
+
+            const bool based = receiver != NoNode && tree.Node(receiver).kind == SyntaxKind::Base;
             bool waits = false;
-            ForEachCallTarget(callee, [&](uint32 body) noexcept {
+            ForEachCallTarget(callee, !based, [&](uint32 body) noexcept {
                 waits = waits || (effectBodies_[body].total & EffectBits::AnyAwait) != 0;
             });
             if (waits) {
@@ -1875,6 +1911,7 @@ void TypeChecker::CheckBodyContext(uint32 bodyIndex) noexcept {
     const SyntaxNode& entry = tree.Node(body.node);
     const bool handler = entry.kind == SyntaxKind::Handler;
     uint32 forbidden = 0;
+    uint32 constForbidden = 0; // const 재정의 문맥만 막는 효과(attribute 문맥과 문장을 나눈다)
     StringBuilder<CompilationMessageInlineBytes> where(allocator_);
     constexpr uint32 Await = EffectBits::AnyAwait;
     if (handler) {
@@ -1897,7 +1934,8 @@ void TypeChecker::CheckBodyContext(uint32 bodyIndex) noexcept {
                 forbidden = Await | EffectBits::Spawn | EffectBits::Acquire | EffectBits::Load;
             } else if (name == "Destroy") {
                 forbidden = Await | EffectBits::Spawn | EffectBits::Acquire | EffectBits::Emit |
-                            EffectBits::ObjectWrite | EffectBits::EngineCall;
+                            EffectBits::ObjectWrite | EffectBits::EngineCall |
+                            EffectBits::ConstEngineCall;
             } else if (name == "Validate") {
                 forbidden = Await | EffectBits::Spawn | EffectBits::Io | EffectBits::EditWrite |
                             EffectBits::Rpc;
@@ -1913,8 +1951,8 @@ void TypeChecker::CheckBodyContext(uint32 bodyIndex) noexcept {
         if (context == "pure") {
             forbidden = EffectBits::Write | EffectBits::ObjectWrite | EffectBits::EditWrite |
                         EffectBits::Emit | Await | EffectBits::Spawn | EffectBits::Acquire |
-                        EffectBits::Load | EffectBits::EngineCall | EffectBits::OneShotCall |
-                        EffectBits::Rpc;
+                        EffectBits::Load | EffectBits::EngineCall | EffectBits::ConstEngineCall |
+                        EffectBits::OneShotCall | EffectBits::Rpc;
         } else if (context == "worker") {
             forbidden = EffectBits::ObjectRef | EffectBits::Acquire | EffectBits::Load | Await |
                         EffectBits::Emit | EffectBits::Rpc;
@@ -1937,8 +1975,8 @@ void TypeChecker::CheckBodyContext(uint32 bodyIndex) noexcept {
 
         if (topLevel) {
             forbidden |= Await | EffectBits::Emit | EffectBits::Spawn | EffectBits::Acquire |
-                         EffectBits::Load | EffectBits::EngineCall | EffectBits::OneShotCall |
-                         EffectBits::ObjectWrite;
+                         EffectBits::Load | EffectBits::EngineCall | EffectBits::ConstEngineCall |
+                         EffectBits::OneShotCall | EffectBits::ObjectWrite;
         }
 
         if (!context.IsEmpty()) {
@@ -1946,6 +1984,11 @@ void TypeChecker::CheckBodyContext(uint32 bodyIndex) noexcept {
         } else if (topLevel) {
             where.Append("A top-level function");
         }
+
+        // const 엔진 함수의 재정의(직접이든 Sparks 재정의를 거쳐서든 — 33.8.6): host가 수신자를
+        // 읽기로 빌려 부르므로 상태를 바꾸는 효과를 막는다. const 엔진 함수 호출은 허용한다.
+        constForbidden = body.hidden & ~forbidden;
+        forbidden |= constForbidden;
     }
 
     CheckContext context;
@@ -1968,6 +2011,7 @@ void TypeChecker::CheckBodyContext(uint32 bodyIndex) noexcept {
         return true;
     };
     if (forbidden != 0 && binder_.Succeeded(where)) {
+        constexpr StringView ConstWhere = "An override of a const engine function";
         for (uint32 index = body.firstSite; index < body.firstSite + body.siteCount; ++index) {
             const EffectSite& site = effectSites_[index];
             const uint32 bits = SiteEffects(site) & forbidden;
@@ -1975,27 +2019,36 @@ void TypeChecker::CheckBodyContext(uint32 bodyIndex) noexcept {
                 continue;
             }
 
+            // attribute·최상위 문맥이 막는 효과가 있으면 그 문맥으로, 없으면 const 재정의로 알린다.
+            const uint32 contextBits = bits & ~constForbidden;
+            const uint32 shown = contextBits != 0 ? contextBits : bits;
+            const StringView place = contextBits != 0 ? where.View() : ConstWhere;
             StringView verb;
             for (const EffectText& text : EffectTexts) {
-                if (verb.IsEmpty() && (bits & text.bit) != 0) {
+                if (verb.IsEmpty() && (shown & text.bit) != 0) {
                     verb = text.verb;
                 }
             }
 
+            const StringView fix =
+                contextBits != 0
+                    ? StringView("Move this code to a hook or function that allows it, such as "
+                                 "'on Start()' or an event handler.")
+                    : StringView("Keep the override read-only; make the change in a hook or an "
+                                 "event handler instead.");
             StringBuilder<CompilationMessageInlineBytes> message(allocator_);
-            if (site.callee != NoSymbol && (site.bits & bits) == 0) {
-                message.AppendFormat("{} cannot {}, and '{}' does.", where.View(), verb,
+            if (site.callee != NoSymbol && (site.bits & shown) == 0) {
+                message.AppendFormat("{} cannot {}, and '{}' does.", place, verb,
                                      c.symbols_[site.callee].name);
             } else {
-                message.AppendFormat("{} cannot {}.", where.View(), verb);
+                message.AppendFormat("{} cannot {}.", place, verb);
             }
 
             if (binder_.Succeeded(message)) {
                 Report(context, DiagnosticCode::ContextEffect, site.node, message.View(),
                        "Each hook and execution context limits what its code may do (the "
                        "execution context table).",
-                       "Move this code to a hook or function that allows it, such as 'on Start()' "
-                       "or an event handler.");
+                       fix);
             }
         }
     }

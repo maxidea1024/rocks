@@ -157,7 +157,9 @@ struct TestBulkSource final : PackageBulkSource {
         return ref;
     }
 
-    Entry entries[8];
+    // 등록할 수 있는 bulk 수다(조명 자료 왕복이 열 개를 쓴다).
+    static constexpr usize Capacity = 16;
+    Entry entries[Capacity];
     usize count = 0;
 };
 

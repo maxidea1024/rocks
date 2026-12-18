@@ -25,6 +25,7 @@
 namespace rocks {
 
 class Terrain;
+class TerrainCollisionComponent;
 class TerrainComponent;
 class TerrainProxy;
 class TerrainRegion;
@@ -192,6 +193,7 @@ public:
 
 private:
     friend class TerrainProxy;
+    friend class TerrainCollisionComponent;
     friend class TerrainComponent;
 
     // proxy를 등록한다(TerrainProxy::OnFrameworkComponentsRegistered — proxy를 빌린 채). GUID
@@ -204,6 +206,11 @@ private:
     // 있지 않으면 아무것도 하지 않는다.
     void RegisterComponent(TerrainComponent& component) noexcept;
     void UnregisterComponent(TerrainComponent& component) noexcept;
+
+    // 충돌 component를 충돌 칸 표에 넣고 뺀다(TerrainCollisionComponent의 OnRegister 끝·
+    // OnUnregister 처음 — 4.6절 1). proxy가 등록돼 있지 않으면 아무것도 하지 않는다.
+    void RegisterCollisionComponent(TerrainCollisionComponent& component) noexcept;
+    void UnregisterCollisionComponent(TerrainCollisionComponent& component) noexcept;
 
     // 주인의 LOD 그룹 키와(에디터 데이터 빌드) 칠 layer 사용 표가 바뀌었을 수 있다(TerrainProxy의
     // 편집·undo 뒤). proxy가 그 색인의 주인일 때만 고친다.
@@ -227,6 +234,11 @@ private:
     void AddComponent(TerrainInfo& info, ObjectHandle proxy, ObjectHandle component,
                       IntVec2 sectionBase) noexcept;
     void RemoveComponent(TerrainInfo& info, ObjectHandle component) noexcept;
+    // 충돌 칸 표의 넣기·빼기다(같은 칸 두 번·배수 아닌 sectionBase는 Error 로그와 함께 넣지
+    // 않는다).
+    void AddCollisionComponent(TerrainInfo& info, ObjectHandle proxy, ObjectHandle component,
+                               IntVec2 sectionBase) noexcept;
+    void RemoveCollisionComponent(TerrainInfo& info, ObjectHandle component) noexcept;
 #if ROCKS_WITH_EDITOR_DATA
     // 주인과 region 하나를 맞춘다(에디터 World만 — 2.7절). 둘 중 등록 hook 안에서 빌린 쪽은
     // 참조로, 나머지는 handle로 빌린다. 값이 바뀌면 region을 info의 재저장 목록에 넣는다.

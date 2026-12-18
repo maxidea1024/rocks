@@ -607,6 +607,108 @@
           "id": "5a7e0000000000000000000000000321"
         }
       ]
+    },
+    {
+      "name": "Gauge",
+      "id": "5a7e0000000000000000000000000040",
+      "kind": "object",
+      "base": "Component",
+      "scriptExtensible": true,
+      "interfaces": [
+        "Interactable"
+      ],
+      "functions": [
+        {
+          "name": "Reading",
+          "id": "5a7e0000000000000000000000000401",
+          "overridable": true,
+          "abstract": true,
+          "returns": "float32"
+        },
+        {
+          "name": "Tare",
+          "id": "5a7e0000000000000000000000000402",
+          "overridable": true,
+          "parameters": [
+            {
+              "name": "offset",
+              "type": "float32"
+            }
+          ]
+        },
+        {
+          "name": "Label",
+          "id": "5a7e0000000000000000000000000403",
+          "overridable": true,
+          "const": true,
+          "returns": "string"
+        },
+        {
+          "name": "Interact",
+          "id": "5a7e0000000000000000000000000311",
+          "overridable": true,
+          "interface": "Interactable",
+          "parameters": [
+            {
+              "name": "by",
+              "type": "Actor"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Dial",
+      "id": "5a7e0000000000000000000000000041",
+      "kind": "object",
+      "base": "Gauge",
+      "scriptExtensible": true,
+      "interfaces": [
+        "Pressable"
+      ],
+      "functions": [
+        {
+          "name": "Zero",
+          "id": "5a7e0000000000000000000000000411",
+          "overridable": true,
+          "abstract": true
+        },
+        {
+          "name": "Press",
+          "id": "5a7e0000000000000000000000000321",
+          "overridable": true,
+          "interface": "Pressable"
+        }
+      ]
+    },
+    {
+      "name": "Tarable",
+      "id": "5a7e0000000000000000000000000034",
+      "kind": "interface",
+      "functions": [
+        {
+          "name": "Tare",
+          "id": "5a7e0000000000000000000000000341",
+          "parameters": [
+            {
+              "name": "offset",
+              "type": "float32"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Squeezable",
+      "id": "5a7e0000000000000000000000000035",
+      "kind": "interface",
+      "base": "Interactable",
+      "functions": [
+        {
+          "name": "Squeeze",
+          "id": "5a7e0000000000000000000000000351"
+        }
+      ]
     }
   ]
 }

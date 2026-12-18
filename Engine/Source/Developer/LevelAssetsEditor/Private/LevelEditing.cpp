@@ -931,6 +931,8 @@ Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, W
     BulkDataRef body{};
     WorldBodyCodec codec = WorldBodyCodec::None;
     uint64 rawBytes = 0;
+    // 레벨 조명 자료 id다(Docs/Design/Ignis 14.6.7절 — 로드는 조명 등록부가 한다).
+    AssetId lightingData{};
     Array<WorldBodyType> types(allocator);
     Array<WorldBodySubobject> subobjects(allocator);
     Array<LevelComponentData> componentRows(allocator);
@@ -952,6 +954,7 @@ Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, W
         body = pointer.Value()->body;
         codec = pointer.Value()->bodyCodec;
         rawBytes = pointer.Value()->bodyRawBytes;
+        lightingData = pointer.Value()->lightingData.asset;
         if (!types.TryAppend(pointer.Value()->bodyTypes.View()) ||
             !subobjects.TryAppend(pointer.Value()->bodySubobjects.View())) {
             return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, ErrorCode::OutOfMemory,
@@ -1023,6 +1026,7 @@ Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, W
     // hook이 원형 공급으로 패키지를 열 수 있다(Docs/Design/Prefab 14.7절 PF5e2).
     LevelAdoptOptions adopt;
     adopt.levelAsset = asset;
+    adopt.lightingData = lightingData;
     adopt.main = main;
     LevelOpenComponentRead componentRead{allocator, world, asset, componentPending.View(),
                                          stage.Value()->SkippedNodes()};

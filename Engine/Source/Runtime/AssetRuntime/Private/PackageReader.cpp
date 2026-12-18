@@ -1225,6 +1225,8 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "IgnoredSourceChunks";
     case AssetDiagnosticCode::InvalidWidgetAsset:
         return "InvalidWidgetAsset";
+    case AssetDiagnosticCode::LevelScriptCollider:
+        return "LevelScriptCollider";
     case AssetDiagnosticCode::EncoderUnavailable:
         return "EncoderUnavailable";
     case AssetDiagnosticCode::PlatformFormatFallback:

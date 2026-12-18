@@ -740,6 +740,19 @@ public:
         emitContext_ = context;
     }
 
+    // 가상 호출(CALLV — Sparks `open fn`·`override fn`·Sparks interface 메서드)의 대상을 고를
+    // 곳이다(ScriptRuntime 41장 33.8.14 — ScriptRuntime의 클래스 기록 사슬). member는 묶음 이름의
+    // 메서드 이름, name은 묶음 이름 전체(`<경로>:Owner.Method` — 원인 로그)다. 결과는
+    // ResolveVirtual과 같다. null이면 VirtualFunction 묶기를 거부한다(Unsupported — 조용한 fault
+    // 없음).
+    using VirtualSink = sparks::VmFaultKind (*)(void* context, sparks::VmHostCall& call,
+                                                uint64 receiver, StringView name, StringView member,
+                                                sparks::VmVirtualTarget& target) noexcept;
+    void SetVirtualSink(VirtualSink sink, void* context) noexcept {
+        virtualSink_ = sink;
+        virtualContext_ = context;
+    }
+
     // VM 조각 끝 통지(OnFragmentEnded — 18절 e1b)를 받을 곳이다(ScriptRuntime의 Changed 칸 판정).
     // null이면 아무것도 하지 않는다.
     using FragmentEndSink = void (*)(void* context, bool suppressed) noexcept;
@@ -772,6 +785,9 @@ public:
     sparks::VmFaultKind SetField(sparks::VmHostCall& call, uint64 object) noexcept override;
     sparks::VmFaultKind CallNative(sparks::VmHostCall& call) noexcept override;
     sparks::VmFaultKind MakeLiteral(sparks::VmHostCall& call) noexcept override;
+    // VirtualFunction 묶음의 대상을 SetVirtualSink의 sink로 고른다(33.8.14).
+    sparks::VmFaultKind ResolveVirtual(sparks::VmHostCall& call, uint64 receiver,
+                                       sparks::VmVirtualTarget& target) noexcept override;
     bool IsA(uint64 handle, uint64 type) noexcept override;
     sparks::VmFaultKind InitializeStruct(sparks::VmHostCall& call) noexcept override;
     bool AppendEnumName(uint64 type, uint64 value, StringBuilderBase& out) noexcept override;
@@ -1426,6 +1442,8 @@ private:
     void* emitContext_ = nullptr;
     FragmentEndSink fragmentSink_ = nullptr;
     void* fragmentContext_ = nullptr;
+    VirtualSink virtualSink_ = nullptr;
+    void* virtualContext_ = nullptr;
     // VM struct 값 쓰기의 중첩 수다(자기 참조 struct — 상자 원소마다 새 쓰기 — 의 C 스택 방어,
     // XF-D31: 엔진 값의 깊이는 Core 붙이기가 정확히 막는다).
     usize writeNesting_ = 0;

@@ -98,6 +98,7 @@ struct CheckContext {
     bool returnKnown = false;    // 반환 규칙을 검사하는지(시그니처를 해석했다)
     bool resultFunction = false; // 반환 타입이 Result<T>
     uint32 resultValue = NoType; // Result<T>의 T(Result<void>면 void 타입)
+    uint32 function = NoSymbol;  // 본문을 검사하는 함수 심볼(handler·초기값·상수식이면 NoSymbol)
 };
 
 class FlowAnalyzer;
@@ -147,6 +148,14 @@ private:
     // 식 안의 타입 인자가 함수가 아닌 것에 붙었으면 S0320을 내고 true다(3.10절 "호출").
     bool RejectTypeArguments(const CheckContext& context, uint32 typeArguments,
                              StringView name) noexcept;
+
+    // `base.F(...)`의 F(member 노드)를 감싼 재정의 메서드가 대신한 기반 구현으로
+    // 묶는다(ScriptRuntime 41장 33.8.3). 재정의 메서드 밖, 다른 이름, 추상 엔진 함수면 S0327이다.
+    ExpressionValue BaseMember(const CheckContext& context, uint32 baseNode,
+                               uint32 member) noexcept;
+    // S0327: `base`를 `override fn F` 안의 `base.F(...)` 모양 밖에서 썼다(name은 `.` 뒤 이름,
+    // 모르면 빈 글자).
+    void ReportBaseCall(const CheckContext& context, uint32 baseNode, StringView name) noexcept;
 
     // S0425: 타입 이름으로 인스턴스 멤버(valueType NoType), 값으로 enum case·static 함수를 썼다.
     // 재귀 경로(CheckMember)의 frame을 작게 두려고 문장 만들기를 따로 둔다.
@@ -227,6 +236,10 @@ private:
         uint32 owner = NoSymbol;  // class·struct 심볼(최상위 함수는 NoSymbol)
         uint32 direct = 0;
         uint32 total = 0;
+        // total에서 빼는 효과다: const 엔진 함수 재정의 본문의 금지 효과는 자기 자리에서 S0602로
+        // 알리므로 부르는 쪽에 다시 전하지 않는다(ScriptRuntime 41장 33.8.13). 0이 아니면 그
+        // 문맥이다.
+        uint32 hidden = 0;
         uint32 firstSite = 0; // effectSites_ 구간
         uint32 siteCount = 0;
     };
@@ -313,9 +326,10 @@ private:
     // 이 본문(class 메서드)이 대신하는 기반·interface 함수를 dispatchPairs_에 더한다.
     void AddDispatch(uint32 body) noexcept;
     void AddInheritedImplementations() noexcept;
-    // 호출 대상 심볼이 부를 수 있는 본문(자기 본문, 재정의, interface 구현)마다 visit(본문)이다.
+    // 호출 대상 심볼이 부를 수 있는 본문(자기 본문, dispatch면 재정의·interface 구현)마다
+    // visit(본문)이다.
     template <typename Visit>
-    void ForEachCallTarget(uint32 callee, Visit&& visit) const noexcept;
+    void ForEachCallTarget(uint32 callee, bool dispatch, Visit&& visit) const noexcept;
     uint32 SiteEffects(const EffectSite& site) const noexcept;
     // 문맥 attribute(자기 것, 없으면 재정의한 기반 함수 사슬의 것)다.
     StringView ContextAttribute(uint32 body) const noexcept;
@@ -341,6 +355,8 @@ private:
     // 재정의 사슬이 닿는 엔진 함수 심볼이다(닿지 않으면 NoSymbol — 형식 21 재정의 항목·const 재정의
     // 문맥, ScriptRuntime 41장 33.8).
     uint32 OverriddenEngineFunction(uint32 function) const noexcept;
+    // 재정의 사슬이 schema `const` 엔진 함수에 닿는지다(const 재정의 문맥 — 33.8.6).
+    bool OverridesConstEngineFunction(uint32 function) const noexcept;
     // `@rpc` 함수의 대상 접두 이름(`Server` 등)이다. 재정의는 기반의 것을 잇는다. RPC가 아니면
     // 빈 글자, 대상을 모르면 "?".
     StringView RpcTarget(uint32 function) const noexcept;

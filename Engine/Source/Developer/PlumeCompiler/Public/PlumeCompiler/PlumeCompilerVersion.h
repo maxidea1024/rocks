@@ -22,6 +22,10 @@ namespace rocks {
 // (06.12.7절 — 24.43절).
 // 8: 연결된 Custom 기본값 핀을 읽는 자리에서 컴파일하고 Begin Defaults를 받는다(06.12.17절
 // PU4f2d1a — 연결 없는 Custom은 Value).
-inline constexpr uint32 PlumeCompilerVersion = 8;
+// 9: 호출 입구가 맵 히스토리 차례로 기본값을 먼저 정하고(첫 접촉 핀·seed 난수 호출 번호·즉시
+// 상수 차례), 생성 단계 속성이 Binding·연결 Custom을 받는다(06.12.17절 PU4f2d1b·PUD108).
+// 10: 히스토리 걷기가 비활성 노드의 입력을 먼저 걷고, 맵 핀이 비어 있는 코드 노드의 입력은 걷지
+// 않는다(06.12.17절 PU4f2d1b 구현 리뷰 반영 — 24.45절).
+inline constexpr uint32 PlumeCompilerVersion = 10;
 
 } // namespace rocks

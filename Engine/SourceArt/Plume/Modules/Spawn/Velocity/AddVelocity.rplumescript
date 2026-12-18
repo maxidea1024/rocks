@@ -13,6 +13,7 @@
       "version.major": 1,
       "version.minor": 2,
       "libraryVisibility": "Library",
+      "suggested": true,
       "category": "Velocity",
       "keywords": "Point Cone Linear",
       "description": "Adds a velocity to particles: a linear velocity, a velocity away from a point with an optional distance falloff, or a random velocity in a cone, optionally rotated.",

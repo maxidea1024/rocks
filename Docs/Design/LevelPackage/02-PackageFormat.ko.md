@@ -26,6 +26,7 @@
 | `entityLevels` | `Array<LevelEntityLevel>` | 다른 Level을 가리키는 `SoftEntityId` 값의 대상 레벨 표(4.4절) — 안의 `SoftObjectRef`가 Soft 의존 |
 | `objectCount` | `uint32` | 본문 노드 수(로드 전 예산·태그·진단 — NodeTable과 다르면 `CorruptPackage`) |
 | `actorCount` | `uint32` | Level `actors`의 Actor 수(태그·진단 — 본문과 다르면 `CorruptPackage`) |
+| `lightingData` | `SoftObjectRef<LevelLightingData>` | 레벨 조명 자료(Ignis 14.6.7절 IGD25 — UE `ULevel::MapBuildData`). Soft 의존이라 쿠킹 폐포에는 들어가지만 자료가 없거나 손상돼도 레벨 적재는 실패하지 않는다. 굽기 게시(Ignis IG7)만 바꾼다 |
 
 ```cpp
 ROCKS_STRUCT()
@@ -50,6 +51,7 @@ struct LevelEntityLevel {
 ```
 
 - 모든 필드는 `ReadOnly`다(경로로 바꾸지 않는다 — 저장 단계만 쓴다, 3.2절).
+- **조명 자료 패키지**(개정 20, Ignis 14.6.4절): 조명 자료는 `<레벨>_LightingData` 패키지(대표 에셋 `LevelLightingData`)이고 atlas 텍스처는 `<레벨>_LightingData_<종류><n>` `Texture2D` 패키지다(종류 `HqCoefficients`·`LqCoefficients`·`SkyOcclusion`·`StaticShadow`, n = atlas 번호 — ImportRecord 소유자는 `LevelLightingData`). Level 인스턴스로 편입한 Level의 결과는 그 레벨의 자료가 아니라 **주 Level** 자료에 있다(Ignis 9.6·14.6.8절 — 볼륨은 `VolumeLightmapEntry::levelInstance`로 나뉜다).
 - 공용 struct로 묶을지(프리팹과 같은 struct 하나 — 리플렉션 struct 안 `ObjectRefArray`가 되는지)는 LP2에서 확인한다. 묶지 못하면 같은 이름·의미의 필드를 두 대표 에셋에 둔다.
 
 ## 2.3 본문(graph v2)

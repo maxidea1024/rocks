@@ -1,0 +1,55 @@
+// 'base' (ScriptRuntime 41장 33.8.3): 'override fn F' 안의 호출 'base.F(...)'만 된다. 홀로 쓴 base, 다른
+// 이름, '?.', 괄호, 호출하지 않은 멤버, 필드, override가 아닌 메서드, handler, 최상위 함수, struct 함수와
+// abstract 엔진 함수 대상은 S0327이다.
+open class Root : ScriptableComponent {
+    var Total = 0;
+
+    open fn Step(count: int): int {
+        return count + 1;
+    }
+
+    open fn Other() {
+    }
+}
+
+class Leaf : Root {
+    override fn Step(count: int): int {
+        let lone = base;
+        base.Other();
+        _ = base?.Step(count);
+        _ = (base).Step(count);
+        let unbound = base.Step;
+        _ = base.Total;
+        return base.Step(count);
+    }
+
+    fn Plain(): int {
+        return base.Step(1);
+    }
+
+    on Start() {
+        base.Other();
+    }
+}
+
+fn Free(): int {
+    return base.Step(1);
+}
+
+struct Data {
+    fn A() {
+        base.A();
+    }
+}
+
+class Meter : Gauge {
+    override fn Reading(): float32 {
+        return base.Reading();
+    }
+}
+
+class Typed : Root {
+    override fn Step(count: int): int {
+        return base.Step<int>(count);
+    }
+}

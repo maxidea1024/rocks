@@ -402,6 +402,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::core_type_bindings::Mat4Binding::m",
+      "id": "2e6dd9056ba74b878bbe07733e7e5c92",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::core_type_bindings::Mat4dBinding::m",
+      "id": "b168a9f482564d95b162d6e0a2fd18cd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::core_type_bindings::QuatBinding::w",
       "id": "529899dcb9c04d4cbb57cdeea6ac44b2",
       "aliases": [],
@@ -803,6 +817,20 @@
       "kind": "type",
       "name": "rocks::core_type_bindings::LinearColorBinding",
       "id": "eab0dec00b224f68be6014777013bb25",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::core_type_bindings::Mat4Binding",
+      "id": "35aaca0e590645009f927b9bd872a01e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::core_type_bindings::Mat4dBinding",
+      "id": "bb1441b62ab546648c1b24c4fbe15f6c",
       "aliases": [],
       "retired": false
     },

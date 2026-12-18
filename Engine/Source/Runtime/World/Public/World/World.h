@@ -12,6 +12,7 @@
 #include <Core/Time/GameClock.h>
 #include <Core/Traits.h>
 #include <Object/ModuleRegistration.h>
+#include <Object/ClassRef.h>
 #include <Object/NativeClass.h>
 #include <Object/ObjectOrigin.h>
 #include <Object/ObjectRegistry.h>
@@ -460,6 +461,11 @@ inline constexpr bool IsSpanV<Span<R>> = true;
 // WorldSettings 2.7절). previous·current는 바뀌기 전·뒤의 handle이다(null일 수 있다).
 using WorldSettingsListener = void (*)(void* owner, World& world, ObjectHandle previous,
                                        ObjectHandle current) noexcept;
+
+// Level이 World에 들어오거나 나간다는 알림이다(World::AddLevelListener — Docs/Design/Ignis
+// 14.6.6절).
+using LevelListener = void (*)(void* owner, World& world, ObjectHandle level,
+                               LevelChange change) noexcept;
 
 // Actor의 실행 환경이다. 자기 ObjectRegistry(독립 실행 문맥), Level(Actor 소유 묶음), Actor 수명
 // 기록, TickScheduler, 게임 시계, WorldSubsystem을 소유한다. GameDirector 없이도 동작한다.
@@ -1461,6 +1467,23 @@ public:
     Result<void> AddWorldSettingsListener(WorldSettingsListener listener, void* owner) noexcept;
     Result<void> RemoveWorldSettingsListener(WorldSettingsListener listener, void* owner) noexcept;
 
+    // Level이 편입될 때(LevelChange::Adopted — 확정 뒤·Actor 시작 앞)와 파괴 요청될 때
+    // (Removing — 첫 요청에서 한 번, Actor 파괴를 큐에 넣기 전) 더한 순서로 부를 listener를
+    // 더한다·지운다(Docs/Design/Ignis 14.6.6절). CreateLevel·persistent Level·EndPlay·Shutdown
+    // 정리는 알리지 않는다. listener는 hook이다 — 그 안에서 Level을 편입·파괴하지 않는다. owner는
+    // 그동안 살아 있어야 한다.
+    // 오류: listener가 null InvalidArgument, 같은 (listener, owner)가 있으면 AlreadyExists,
+    // 지울 것이 없으면 NotFound, 알리는 중(listener 안)이면 Busy, 할당 실패 OutOfMemory.
+    //
+    // 사용 예:
+    //   static void OnLevel(void* owner, World& world, ObjectHandle level,
+    //                       LevelChange change) noexcept {
+    //       static_cast<Registry*>(owner)->OnLevel(world, level, change);
+    //   }
+    //   (void)world.AddLevelListener(&OnLevel, &registry);
+    Result<void> AddLevelListener(LevelListener listener, void* owner) noexcept;
+    Result<void> RemoveLevelListener(LevelListener listener, void* owner) noexcept;
+
     // 맡아 둔 유효 WorldSettings 값(중력·KillZ·시간 범위 — Docs/Design/WorldSettings 3.4.2절)이다.
     // 유효 WorldSettings가 바뀔 때(listener보다 먼저)·물리 장면 접점을 바꿀 때·Tick 시작·
     // RefreshWorldSettingsValues·전체 정리(EndPlay·Shutdown) 끝에서 다시 읽는다. 유효 것이 없으면
@@ -1492,6 +1515,51 @@ public:
     // 정리되면 Level을 회수한다(Tick 밖에서 비어 있으면 즉시). 영구 Level은 InvalidArgument, 이미
     // 요청됐으면 성공, 모르는 handle은 StaleHandle이다.
     Result<void> DestroyLevel(ObjectHandle level) noexcept;
+
+    // --- 레벨 스크립트(Docs/Design/LevelScript 11장) ---
+
+    // level의 레벨 스크립트 Actor다(LevelScript 4.1절). 장부에 없는 Level·파괴 대기 Level, 없거나
+    // 파괴 대기인 LevelScript면 null이다.
+    //
+    // 사용 예:
+    //   ObjectHandle script = world.GetLevelScript(level);
+    ObjectHandle GetLevelScript(ObjectHandle level) const noexcept;
+
+    // 편집 World에서 level의 레벨 스크립트를 scriptClass로 새로 만든다(UE
+    // ULevel::RegenerateLevelScriptActor — LevelScript 11.3절). 새 것을 Level actors 끝에 만들어
+    // 등록까지 진행한 뒤 Level의 levelScript가 가리키게 하고, 있던 것은 파괴 대기로 둔다(다음
+    // 정리 단계가 회수한다). 같은 클래스를 다시 줘도 새로 만든다(값이 클래스 기본값으로 돌아간다).
+    // scriptClass가 비면 있던 것을 지우기만 하고 null을 돌려준다. 기록(undo)은 남기지 않는다.
+    //
+    // 사용 예:
+    //   auto script = world.SetLevelScript(level, ClassRef<LevelScript>::Of<ArenaLevelScript>());
+    //   auto removed = world.SetLevelScript(level, ClassRef<LevelScript>());   // 지우기
+    //
+    // 오류: Created World InvalidArgument, 종료 중 ShuttingDown, 게임·Tryout World Unsupported,
+    // hook·스크립트 진입 안 Busy, 모르는 Level StaleHandle, 파괴 대기 Level Destroyed, 등록되지
+    // 않았거나 LevelScript 파생이 아니거나 추상·생성 불가 클래스 InvalidArgument(Error 로그 —
+    // 아무것도 바뀌지 않는다), 클래스가 PrimitiveComponent를 선언 subobject로 가짐 InvalidArgument
+    // (LevelScriptCollider), 생성 실패는 그 오류, 깨우는 hook이 새 것의 파괴를 요청함 Destroyed
+    // (모두 있던 것은 그대로다).
+    Result<ObjectHandle> SetLevelScript(ObjectHandle level,
+                                        const ClassRef<LevelScript>& scriptClass) noexcept;
+
+    // AdoptLevel(options.deferLevelScript)이 미뤄 둔 level의 레벨 스크립트를 깨우고 켠다
+    // (FinishSpawning — LevelScript 11.5절). 배치 펼치기(SpawnLevelPlacements)·펼친 노드 참조
+    // 되살리기(ApplyLevelExpandedReferences) 뒤에 부른다 — 그래서 레벨 스크립트의
+    // OnAwake·OnEnable이 같은 Level의 펼친 Actor와 되살린 참조를 본다(LD8). 레벨 스크립트가 없거나
+    // 이미 진행했으면 성공이다. 실패하면 레벨 스크립트는 Spawn 실패처럼 정리되고 Level은 레벨
+    // 스크립트 없이 남는다.
+    //
+    // 사용 예:
+    //   options.deferLevelScript = true;
+    //   auto adopted = world.AdoptLevel(Move(root), Move(options));
+    //   (void)world.SpawnLevelPlacements(adopted.Value().level);
+    //   auto finished = world.FinishLevelScript(adopted.Value().level);
+    //
+    // 오류: Created World InvalidArgument, 종료 중 ShuttingDown, hook 안 Busy, 모르는 Level
+    // StaleHandle, 파괴 대기 Level Destroyed, FinishSpawning의 오류.
+    Result<void> FinishLevelScript(ObjectHandle level) noexcept;
 
     // 로드한 Level 그래프를 장부에 넣고 수명 단계로 진행한다(Docs/Design/EngineRuntime 29절 — 레벨
     // 편입). loaded는 호출자가 이 World registry(Objects()·Access())에 LoadObjectGraph로 읽은 Level
@@ -1811,6 +1879,15 @@ public:
     // level을 편입할 때 받은 레벨 패키지 AssetId다(CreateLevel·패키지 없는 편입은 빈 값 —
     // LevelPackage 6.6절). 이 World의 Level이 아니면 StaleHandle이다.
     Result<AssetId> GetLevelAsset(ObjectHandle level) const noexcept;
+
+    // level을 편입할 때 받은 레벨 조명 자료 AssetId다(LevelAdoptOptions::lightingData —
+    // CreateLevel·자료 없는 편입은 빈 값, Docs/Design/Ignis 14.6.6절). 이 World의 Level이 아니면
+    // StaleHandle이다.
+    //
+    // 사용 예:
+    //   auto data = world.GetLevelLightingData(level);
+    //   if (data && !data.Value().IsNull()) { /* 자료 요청 */ }
+    Result<AssetId> GetLevelLightingData(ObjectHandle level) const noexcept;
 
     // level을 레벨 인스턴스로 편입했으면 그 Guid다(LevelAdoptOptions::levelInstanceGuid — 단독
     // 편입·CreateLevel은 빈 Guid, WorldEditing 2.3절). 그 Level의 Actor는 World 안 Entity ID가
@@ -2274,6 +2351,8 @@ private:
         uint16 externalHooks = 0;
         // 통로 Tick 계열을 멈췄다(StopExternalTicks — 저장하지 않는다).
         bool externalTicksStopped = false;
+        // 레벨 스크립트 파괴 거부를 이미 알렸다(instance마다 Warning 한 번 — LevelScript 11.4절).
+        bool destroyRejectReported = false;
         TickHandle ticks[detail::TickHookCount];
     };
 
@@ -2325,6 +2404,8 @@ private:
         // 편입한 레벨 패키지의 AssetId다(CreateLevel·패키지 없는 편입은 빈 값 —
         // LevelPackage 6.6절).
         AssetId levelAsset;
+        // 편입 때 받은 레벨 조명 자료 AssetId다(Docs/Design/Ignis 14.6.6절 — 없으면 빈 값).
+        AssetId lightingData;
         // Level이 World에 있는 동안 살려 둘 것이다(편입 옵션 — 레코드를 지운 뒤 소멸, 6.8절).
         UniquePtr<LevelKeepAlive> keepAlive;
         // sync가 묶인 타입의 spawn hook이 통째로 실패해(오류·잘못된 실패 수) 보관을 장담할 수 없는
@@ -2333,6 +2414,9 @@ private:
         // 이 Level의 WorldSettings다(Docs/Design/WorldSettings 2.3절 — 없으면 null). 레코드를 지울
         // 때·재생성 옮기기가 고친다.
         ObjectHandle worldSettings;
+        // 이 Level의 레벨 스크립트다(Level::levelScript_와 같은 handle — LevelScript 11.2절, 없으면
+        // null). 편입·SetLevelScript·간선 끊기·재생성 채우기만 고친다.
+        ObjectHandle levelScript;
     };
 
     // hook 실행 깊이를 세는 범위다. 깊이가 0이 아니면 Initialize·BeginPlay·Tick·Shutdown은 Busy다.
@@ -2899,6 +2983,33 @@ private:
     // level(장부에 있는 Level)에 설정 클래스의 WorldSettings를 spawn해 기록한다. front면 actors
     // 0번에 끼운다(편집 World).
     Result<ObjectHandle> SpawnLevelWorldSettings(ObjectHandle level, bool front) noexcept;
+    // --- 레벨 스크립트 내부(WorldLevelScripts.cpp — LevelScript 11장) ---
+    // actor가 장부 Level에 기록된 레벨 스크립트이고 생성을 마쳤으며 Level이 파괴 대기가 아니면
+    // 참이다(파괴 거부 대상).
+    bool IsProtectedLevelScript(ObjectHandle actor) const noexcept;
+    // 보호된 레벨 스크립트의 파괴 요청을 거부한다(instance마다 Warning 한 번 — InvalidArgument).
+    Result<void> RejectLevelScriptDestroy(ObjectHandle actor) noexcept;
+    // actor가 그 Level의 레벨 스크립트면 Level의 levelScript 간선과 레코드를 비운다(4.4절 — 파괴
+    // 대기에 넣을 때, 강한 간선이 회수를 막지 않게).
+    void CutLevelScriptEdge(ObjectHandle actor) noexcept;
+    // type이 등록된 LevelScript 파생 클래스인지다(추상 여부는 보지 않는다).
+    bool IsLevelScriptClass(TypeId type) noexcept;
+    // actor(LevelScript)의 Component에 PrimitiveComponent가 있으면 Error(LevelScriptCollider) 뒤
+    // InvalidArgument다(LD18).
+    Result<void> CheckLevelScriptComponents(ObjectHandle actor) noexcept;
+    // actor가 LevelScript이고 type이 PrimitiveComponent 파생이면 Error(LevelScriptCollider) 뒤
+    // InvalidArgument다(AddComponent — 11.4절, 만들기 전).
+    Result<void> CheckLevelScriptComponentType(ObjectHandle actor, TypeId type) noexcept;
+    // 레벨 편입 묶음의 레벨 스크립트를 검증하고 그 handle(없으면 null)을 돌려준다(11.5절 —
+    // 바꾸지 않는다). 둘 이상·Level 필드 null인데 하나면 DuplicateLevelScript, 필드가 묶음의 것과
+    // 다르면 LevelScriptNotInLevel, 충돌체면 LevelScriptCollider — 모두 Error 뒤 InvalidArgument.
+    Result<ObjectHandle> CheckAdoptedLevelScript(const detail::ActorBatch& batch) noexcept;
+    // Actor 묶음 편입(AdoptActors·RestoreActor)에 레벨 스크립트가 있으면 Error
+    // (LevelScriptSpawnRejected) 뒤 InvalidArgument다(11.4절 — 레벨 편입·SetLevelScript만 만든다).
+    Result<void> RejectLevelScriptBatch(const detail::ActorBatch& batch) noexcept;
+    // level 레코드의 levelScript를 actor로 잇는다(Level::levelScript_ 대입 — 옛 간선은 대입이
+    // 끊는다).
+    Result<void> LinkLevelScript(ObjectHandle level, ObjectHandle actor) noexcept;
     // WorldSettings 값을 다시 읽는다(3.4.2절). sceneAttached면 중력이 같아도 장면에 넘긴다(접점을
     // 막 꽂았다 — 장면이 다른 World에서 왔을 수 있다).
     void RefreshSettingsValues(bool sceneAttached) noexcept;
@@ -2912,6 +3023,8 @@ private:
     // 유효 WorldSettings가 마지막으로 알린 것과 다르면 listener를 hook 범위 안에서 부른다(정리
     // 중이면 기록만, 알리는 중이면 바깥 알림이 끝난 뒤 다시 본다).
     void NotifyWorldSettingsIfChanged() noexcept;
+    // 레벨 listener를 hook 범위 안에서 더한 순서로 부른다(Docs/Design/Ignis 14.6.6절).
+    void NotifyLevelListeners(ObjectHandle level, LevelChange change) noexcept;
     // World API 밖에서 파괴된 Actor를 World 파괴로 돌린다(Tick·GC 앞 복구). Level의 WorldSettings면
     // Error를 남기고 정리한 뒤 알린다.
     void DestroyBypassedActor(ObjectHandle actor) noexcept;
@@ -2977,6 +3090,9 @@ private:
         // 옛 Actor가 그 Level의 WorldSettings였다(Docs/Design/WorldSettings 2.5절 — 새 Actor는
         // 0번에 서고 Level 레코드의 WorldSettings가 된다).
         bool worldSettings = false;
+        // 옛 Actor가 그 Level의 레벨 스크립트였다(LevelScript 11.7절 — LevelScript 파생만 채우고 새
+        // Actor가 Level의 levelScript가 된다).
+        bool levelScript = false;
         // 자리를 채운 새 Actor다(채우지 않았거나 되돌렸으면 null — 32.78절 c6a4-D2).
         ObjectHandle fresh;
     };
@@ -3065,6 +3181,12 @@ private:
     };
     Array<WorldSettingsListenerEntry> worldSettingsListeners_;
     bool notifyingWorldSettings_ = false;
+    struct LevelListenerEntry {
+        LevelListener listener = nullptr;
+        void* owner = nullptr;
+    };
+    Array<LevelListenerEntry> levelListeners_;
+    bool notifyingLevels_ = false;
     // 맡아 둔 유효 WorldSettings 값(3.4.2절)과 비정상 값 Warning 기억(필드마다 마지막 값의
     // bit — 같은 값이 이어지는 동안 한 번)이다.
     WorldSettingsValues settingsValues_;
@@ -3074,9 +3196,10 @@ private:
     };
     static constexpr usize SettingsNoteFields = 6;
     SettingsNote settingsNotes_[SettingsNoteFields];
-    // 전체 정리(EndPlay·Shutdown·초기화 실패)와 World API 밖 파괴 복구가 WorldSettings 파괴를
-    // 허용하는 동안 참이다(2.5절 파괴 경로 표).
-    bool worldSettingsTeardown_ = false;
+    // 전체 정리(EndPlay·Shutdown·초기화 실패)·World API 밖 파괴 복구·재생성 끝내기가 Level의
+    // WorldSettings·레벨 스크립트 파괴를 허용하는 동안 참이다(WorldSettings 2.5절 파괴 경로 표,
+    // LevelScript 11.4절).
+    bool levelActorTeardown_ = false;
     GcBudget gcBudget_;
     WorkerScheduler* gcScheduler_ = nullptr;
     // 설정 문맥과 그 안의 이 World 범위다(WorldDesc::settings — 없으면 Global).

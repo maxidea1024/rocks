@@ -19,10 +19,10 @@ class NativeEditDataWriter;
 
 // 지형 component 하나다(Docs/Design/Terrain 2.3절 표·2.2절 TN2b 세부 — UE ULandscapeComponent,
 // L/Classes/LandscapeComponent.h). TerrainProxy(주인 Terrain 또는 TerrainRegion)의 root 아래
-// (sectionBase − proxy sectionBase) quad 자리에 놓인다. 렌더 표현은 TN4, 충돌은 TN3이 더한다.
+// (sectionBase − proxy sectionBase) quad 자리에 놓인다. 렌더 표현은 TN4가 더한다.
 //
 // 생성 기본은 UE 생성자와 같다: Mobility Static, occluder, cull distance volume 무시, 반투명 정렬
-// −1, overlap 사건 없음(충돌 profile은 TN3).
+// −1, overlap 사건 없음, 충돌 profile NoCollision(충돌은 짝 TerrainCollisionComponent — 4.6절).
 //
 // 등록(OnRegister) 규칙: 주인이 TerrainProxy가 아니거나 크기 셋이 TerrainSizing 검사를 못 넘거나
 // 주인과 다르면 InvalidArgument(Error 로그)로 거부한다. 부모가 없으면 주인 root에 붙이고, 다른
@@ -46,8 +46,16 @@ class ROCKS_TERRAIN_API TerrainComponent : public PrimitiveComponent {
     ROCKS_GENERATED_BODY()
 
 public:
+    // 클래스 기본 충돌 profile이다(UE ULandscapeComponent 생성자 NoCollision — 충돌은 짝
+    // TerrainCollisionComponent가 맡는다).
+    static constexpr const char* TerrainComponentCollisionProfileName = "NoCollision";
+
     explicit TerrainComponent(Allocator& allocator) noexcept;
     ~TerrainComponent() noexcept override;
+
+    StringView DefaultCollisionProfileName() const noexcept override {
+        return StringView(TerrainComponentCollisionProfileName);
+    }
 
     // 지형 전체 quad 좌표에서 이 component의 시작점이다(UE SectionBaseX·SectionBaseY).
     ROCKS_PROPERTY()

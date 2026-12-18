@@ -27,7 +27,7 @@ fn Valid(i: int, a: Actor, p: Pawn, d: Derived, b: Base, actors: Array<Actor>) {
     let maybe: int? = i;
     let fromConst: int? = 3;
     let nothing: Actor? = null;
-    let base: Actor = p;
+    let wide: Actor = p;
     let baseMaybe: Actor? = p;
     let usable: Usable = d;
     let sparksBase: Base = d;
@@ -36,7 +36,7 @@ fn Valid(i: int, a: Actor, p: Pawn, d: Derived, b: Base, actors: Array<Actor>) {
     target = null;
     target = p;
     let copy: Array<Actor> = actors;
-    _ = x; _ = y; _ = maybe; _ = fromConst; _ = nothing; _ = base; _ = baseMaybe; _ = usable;
+    _ = x; _ = y; _ = maybe; _ = fromConst; _ = nothing; _ = wide; _ = baseMaybe; _ = usable;
     _ = sparksBase; _ = component; _ = copy;
 }
 

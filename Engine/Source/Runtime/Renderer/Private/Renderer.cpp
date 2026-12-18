@@ -19,7 +19,9 @@ namespace {
 
 // packet이 장면을 바꾸는가다(PathTracing 장면 무효화 — 35.2절 RS11b, UE
 // InvalidatePathTracedOutput을 부르는 변경들). 로드 대기 수만 있는 packet은 바꾸지 않는다.
-// skinned pose도 장면을 바꾼다(38.5b절 RS12b — UE는 skinned 컴포넌트 bounds·morph 갱신).
+// skinned pose도 장면을 바꾼다(38.5b절 RS12b — UE는 skinned 컴포넌트 bounds·morph 갱신). 천 갱신은
+// 목록 유무로 보지 않는다(매 packet 온다 — 값이 바뀐 갱신만, RenderScene::ClothChangeFrame, 38.5e절
+// RS12e).
 bool HasSceneChanges(const SceneChangeList& changes) noexcept {
     return !changes.subsurfaceProfileAdds.IsEmpty() ||
            !changes.subsurfaceProfileUpdates.IsEmpty() || !changes.materialAdds.IsEmpty() ||
@@ -222,7 +224,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         return functions;
     }
 
-    if (HasSceneChanges(packet.changes)) {
+    if (HasSceneChanges(packet.changes) || scene.ClothChangeFrame() == frame) {
         ++pathTracingInvalidation_;
     }
 
@@ -1066,6 +1068,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     // flag 끔).
     const bool fogDrawn = fog.present && result.view.lighting;
     result.fog = fogDrawn;
+    result.heightFog = fogDrawn;
     result.fogConstants = NoHeightFogConstants();
     if (fogDrawn) {
         result.fogConstants = ComputeHeightFogConstants(fog, result.view.cameraLocation.z,

@@ -1,0 +1,25 @@
+# Engine override rules (ScriptRuntime 41 33.8.4-33.8.5a): a class based directly on an engine type overrides every
+# abstract engine function of the chain (S0328 per function, at the class; a field or a function without 'override'
+# does not count; classes based on a script class are not checked again). An engine interface the engine chain
+# already implements in C++, itself or as an ancestor, is S0329 at its base path. An interface whose ancestor only is
+# implemented in C++ is fine. A C++ function does not implement an interface method (S0324 at the class); an
+# overridable one is fixed with 'override fn'. A shared ancestor of two listed interfaces is checked once
+# (BothFaces: one S0324 for Interact), relisting an interface of a script base is unchanged (Relister), and a
+# class under a script base that got S0329 is not reported again (UnderClaimed).
+stage names
+error S0328 8:7
+error S0328 11:7
+error S0328 11:7
+error S0328 14:7
+error S0313 15:9
+error S0328 18:7
+error S0313 19:8
+error S0328 22:12
+error S0329 35:22
+error S0329 39:21
+error S0329 44:21
+error S0324 58:7
+error S0324 71:7
+error S0324 74:7
+error S0324 83:7
+error S0329 96:29

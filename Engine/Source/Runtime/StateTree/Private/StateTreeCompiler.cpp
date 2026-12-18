@@ -1,0 +1,587 @@
+#include "StateTreeCompilerInternal.h"
+#include "StateTreeLog.h"
+
+#include <Core/Guid.h>
+#include <Core/Text/NamePool.h>
+#include <Core/Text/StringBuilder.h>
+#include <StateTree/StateTree.generated.h>
+#include <StateTree/StateTreeCompiler.h>
+#include <StateTree/StateTreeState.generated.h>
+
+// StateTree 컴파일의 순서·상태 번호·id 표다(UE FStateTreeCompiler::CompileInternalImpl·CreateStates
+// — Docs/Design/StateTree 3.7절 1·8). 노드·task·condition은 StateTreeCompilerNodes.cpp, 전환은
+// StateTreeCompilerTransitions.cpp가 만든다.
+namespace rocks {
+
+namespace {
+
+constexpr StringView StateTreeUnnamedAssetLabel = "(unnamed state tree)";
+constexpr StringView StateTreeUnnamedStateLabel = "(unnamed state)";
+constexpr StringView StateTreeUnnamedTransitionLabel = "(unnamed transition)";
+constexpr StringView StateTreeUnknownNameLabel = "(unknown name)";
+
+StringView StateTreeTransitionTypeName(StateTreeTransitionType type) noexcept {
+    switch (type) {
+    case StateTreeTransitionType::None:
+        return "None";
+    case StateTreeTransitionType::Succeeded:
+        return "Succeeded";
+    case StateTreeTransitionType::Failed:
+        return "Failed";
+    case StateTreeTransitionType::GotoState:
+        return "GotoState";
+    case StateTreeTransitionType::Parent:
+        return "Parent";
+    case StateTreeTransitionType::NextState:
+        return "NextState";
+    case StateTreeTransitionType::NextSelectableState:
+        return "NextSelectableState";
+    case StateTreeTransitionType::NextParent:
+        return "NextParent";
+    case StateTreeTransitionType::NextSelectableParent:
+        return "NextSelectableParent";
+    }
+
+    return "Unknown";
+}
+
+// SR4 전까지 받지 않는 상태 종류의 이름이다(받는 종류는 빈 글자).
+StringView StateTreeUnsupportedStateType(StateTreeStateType type) noexcept {
+    switch (type) {
+    case StateTreeStateType::State:
+    case StateTreeStateType::Group:
+        return StringView();
+    case StateTreeStateType::Linked:
+        return "state type Linked";
+    case StateTreeStateType::LinkedAsset:
+        return "state type LinkedAsset";
+    case StateTreeStateType::Subtree:
+        return "state type Subtree";
+    }
+
+    return "an unknown state type";
+}
+
+// SR4 전까지 받지 않는 선택 방식의 이름이다(받는 방식은 빈 글자).
+StringView StateTreeUnsupportedSelection(StateTreeStateSelectionBehavior behavior) noexcept {
+    switch (behavior) {
+    case StateTreeStateSelectionBehavior::None:
+    case StateTreeStateSelectionBehavior::TryEnterState:
+    case StateTreeStateSelectionBehavior::TrySelectChildrenInOrder:
+    case StateTreeStateSelectionBehavior::TryFollowTransitions:
+        return StringView();
+    case StateTreeStateSelectionBehavior::TrySelectChildrenAtRandom:
+        return "selection behavior TrySelectChildrenAtRandom";
+    case StateTreeStateSelectionBehavior::TrySelectChildrenWithHighestUtility:
+        return "selection behavior TrySelectChildrenWithHighestUtility";
+    case StateTreeStateSelectionBehavior::TrySelectChildrenAtRandomWeightedByUtility:
+        return "selection behavior TrySelectChildrenAtRandomWeightedByUtility";
+    }
+
+    return "an unknown selection behavior";
+}
+
+// id 순(같은 id는 번호 순)으로 줄 세운다 — 겹친 id 진단이 번호 순으로 결정된다.
+void SortStateTreeIds(Array<StateTreeTemplate::IdEntry>& table) noexcept {
+    table.Sort([](const StateTreeTemplate::IdEntry& left,
+                  const StateTreeTemplate::IdEntry& right) noexcept {
+        return left.id == right.id ? left.index < right.index : GuidLess(left.id, right.id);
+    });
+}
+
+} // namespace
+
+StateTreeCompiler::StateTreeCompiler(ObjectRegistry& assets, const ObjectAccessContext& access,
+                                     Allocator& allocator) noexcept
+    : assets_(assets), access_(access), allocator_(allocator), context_(assets, access, allocator),
+      stateBuilds_(allocator), stateIndices_(allocator), usedObjects_(allocator),
+      nodeTexts_(allocator), transitionHandles_(allocator) {
+}
+
+Result<SharedPtr<const StateTreeTemplate>> StateTreeCompiler::Compile(ObjectHandle tree) noexcept {
+    using Built = Result<SharedPtr<const StateTreeTemplate>>;
+    if (tree.IsNull()) {
+        Log::Error(LogStateTree, "State Tree ({Asset}) can't be compiled: the asset is null",
+                   "None");
+        return Built::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // template을 먼저 만든다 — 실패하면 만든 실행 노드·기본값이 함께 소멸한다(3.7절 9).
+    auto made = SharedPtr<StateTreeTemplate>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Built::Failure(made.Error());
+    }
+
+    owned_ = Move(made.Value());
+    template_ = owned_.Get();
+    template_->asset_ = tree;
+    template_->assetName_ = ObjectLabel(tree, StateTreeUnnamedAssetLabel);
+    context_.treeName_ = AssetName();
+
+    auto opened = Open<StateTree>(tree);
+    if (!opened) {
+        return Built::Failure(opened.Error());
+    }
+
+    tree_ = Move(opened.Value());
+    template_->completionGlobalTasksControl_ = tree_.object->globalTasksCompletion;
+
+    // 순서는 UE CompileInternalImpl 그대로다(SRD19).
+    using Stage = Result<void> (StateTreeCompiler::*)() noexcept;
+    constexpr Stage Stages[] = {
+        &StateTreeCompiler::CreateStates,
+        &StateTreeCompiler::CreateEvaluators,
+        &StateTreeCompiler::CreateGlobalTasks,
+        &StateTreeCompiler::CreateStateTasksAndParameters,
+        &StateTreeCompiler::CreateStateTransitions,
+    };
+    for (const Stage stage : Stages) {
+        auto created = (this->*stage)();
+        if (!created) {
+            return Built::Failure(created.Error());
+        }
+    }
+
+    CheckIds();
+    auto checked = EndStage();
+    if (!checked) {
+        return Built::Failure(checked.Error());
+    }
+
+    FinishNodeNames();
+    template_ = nullptr;
+    return Built::Success(SharedPtr<const StateTreeTemplate>(Move(owned_)));
+}
+
+Result<void> StateTreeCompiler::CreateStates() noexcept {
+    const Span<const ObjectHandle> roots = tree_.object->subTrees.View();
+    for (const ObjectHandle handle : roots) {
+        if (handle.IsNull()) {
+            Log::Warning(LogStateTree, "State Tree ({Asset}) has a missing root state",
+                         AssetName());
+            continue;
+        }
+
+        auto opened = Open<StateTreeState>(handle);
+        if (!opened) {
+            return Result<void>::Failure(opened.Error());
+        }
+
+        // Subtree 종류는 둘째 차례가 본다(UE CreateStates 첫 loop).
+        if (opened.Value().object->type == StateTreeStateType::Subtree) {
+            continue;
+        }
+
+        auto created = CreateState(handle, Move(opened.Value()), NoEditorParent,
+                                   StateTreeStateHandle::Invalid(), 0);
+        if (!created) {
+            return created;
+        }
+    }
+
+    // 첫 차례 Error면 둘째 차례로 가지 않는다(3.7절 1).
+    auto first = EndStage();
+    if (!first) {
+        return first;
+    }
+
+    auto subtrees = CreateSubtrees();
+    if (!subtrees) {
+        return subtrees;
+    }
+
+    auto second = EndStage();
+    if (!second) {
+        return second;
+    }
+
+    if (template_->frames_.IsEmpty()) {
+        Log::Error(LogStateTree, "State Tree ({Asset}) has no root state", AssetName());
+        Fail(ErrorCode::InvalidArgument);
+        return EndStage();
+    }
+
+    return BuildStateIds();
+}
+
+Result<void> StateTreeCompiler::CreateState(ObjectHandle handle, Opened<StateTreeState> source,
+                                            uint16 editorParent, StateTreeStateHandle parent,
+                                            uint32 depth) noexcept {
+    const StateTreeState& state = *source.object;
+    const usize index = template_->states_.Size();
+    // 번호가 특별 handle 값(0xFFFC–0xFFFF)에 닿지 않게 한다(SRD21). 이어 갈 번호가 없으므로 바로
+    // 멈춘다.
+    if (index >= StateTreeMaxStates) {
+        Log::Error(LogStateTree, "State Tree ({Asset}) has more than {Limit} states", AssetName(),
+                   StateTreeMaxStates);
+        Fail(ErrorCode::CapacityExceeded);
+        return EndStage();
+    }
+
+    const uint16 number = static_cast<uint16>(index);
+    auto inserted = stateIndices_.Insert(handle, number);
+    if (!inserted) {
+        return Result<void>::Failure(inserted.Error());
+    }
+
+    if (inserted.Value() == InsertOutcome::AlreadyPresent) {
+        Log::Error(LogStateTree, "State Tree ({Asset}) state ({State}) is reached twice",
+                   AssetName(), StateLabel(handle, state).View());
+        Fail(ErrorCode::InvalidArgument);
+        return Result<void>::Success();
+    }
+
+    // 깊은 상태의 자식은 보지 않는다(C++ 재귀 깊이도 이 값으로 묶인다).
+    if (depth >= StateTreeMaxActiveStates) {
+        Log::Error(LogStateTree,
+                   "State Tree ({Asset}) state ({State}) exceeds the maximum depth of execution "
+                   "({Limit})",
+                   AssetName(), StateLabel(handle, state).View(), StateTreeMaxActiveStates);
+        Fail(ErrorCode::CapacityExceeded);
+        return Result<void>::Success();
+    }
+
+    CheckStateSupported(handle, state);
+
+    // 부모 없는 상태가 frame을 연다.
+    uint16 frame = 0;
+    if (parent.IsValid()) {
+        frame = stateBuilds_[parent.index].frame;
+    } else {
+        frame = static_cast<uint16>(template_->frames_.Size());
+        StateTreeCompactFrame compactFrame;
+        compactFrame.rootState = StateTreeStateHandle{number};
+        auto pushedFrame = template_->frames_.TryPushBack(compactFrame);
+        if (!pushedFrame) {
+            return pushedFrame;
+        }
+    }
+
+    StateTreeCompactState compact;
+    compact.name = state.name;
+    compact.tag = state.tag;
+    compact.parent = parent;
+    compact.depth = static_cast<uint8>(depth);
+    compact.type = state.type;
+    compact.selectionBehavior = state.selectionBehavior;
+    compact.completionTasksControl = state.tasksCompletion;
+    compact.enabled = state.enabled;
+    compact.checkPrerequisitesWhenActivatingChildDirectly =
+        state.checkPrerequisitesWhenActivatingChildDirectly;
+    auto pushedState = template_->states_.TryPushBack(Move(compact));
+    if (!pushedState) {
+        return pushedState;
+    }
+
+    StateBuild build;
+    build.handle = handle;
+    build.source = Move(source);
+    build.editorParent = editorParent;
+    build.frame = frame;
+    auto pushedBuild = stateBuilds_.TryPushBack(Move(build));
+    if (!pushedBuild) {
+        return pushedBuild;
+    }
+
+    template_->states_[index].childrenBegin = static_cast<uint16>(index + 1);
+    for (const ObjectHandle childHandle : state.children.View()) {
+        if (childHandle.IsNull()) {
+            Log::Warning(LogStateTree,
+                         "State Tree ({Asset}) state ({State}) has a missing child state",
+                         AssetName(), StateLabel(handle, state).View());
+            continue;
+        }
+
+        auto child = Open<StateTreeState>(childHandle);
+        if (!child) {
+            return Result<void>::Failure(child.Error());
+        }
+
+        // Subtree 자식은 부모의 범위에 들지 않는다 — 둘째 차례가 본다.
+        if (child.Value().object->type == StateTreeStateType::Subtree) {
+            continue;
+        }
+
+        auto created = CreateState(childHandle, Move(child.Value()), number,
+                                   StateTreeStateHandle{number}, depth + 1);
+        if (!created) {
+            return created;
+        }
+    }
+
+    template_->states_[index].childrenEnd = static_cast<uint16>(template_->states_.Size());
+    return Result<void>::Success();
+}
+
+void StateTreeCompiler::CheckStateSupported(ObjectHandle handle,
+                                            const StateTreeState& state) noexcept {
+    const StringView type = StateTreeUnsupportedStateType(state.type);
+    if (!type.IsEmpty()) {
+        ReportUnsupported(StateWhere(handle, state).View(), type);
+    }
+
+    const StringView selection = StateTreeUnsupportedSelection(state.selectionBehavior);
+    if (!selection.IsEmpty()) {
+        ReportUnsupported(StateWhere(handle, state).View(), selection);
+    }
+}
+
+// 둘째 차례다(UE CreateStates 829–846): 위계 전체를 stack 깊이 우선으로 돌며 Subtree 상태를 찾는다.
+// SR4가 여기서 frame 뿌리로 번호를 준다 — 지금은 Unsupported다. 방문 집합이 Subtree를 거친
+// 순환에서도 순회를 끝낸다.
+Result<void> StateTreeCompiler::CreateSubtrees() noexcept {
+    HashSet<ObjectHandle> visited(allocator_);
+    Array<ObjectHandle> stack(allocator_);
+    for (const ObjectHandle root : tree_.object->subTrees.View()) {
+        auto pushedRoot = VisitSubtreeCandidate(root, visited, stack);
+        if (!pushedRoot) {
+            return pushedRoot;
+        }
+
+        while (!stack.IsEmpty()) {
+            const ObjectHandle handle = stack[stack.Size() - 1];
+            static_cast<void>(stack.TryPopBack());
+            auto opened = Open<StateTreeState>(handle);
+            if (!opened) {
+                return Result<void>::Failure(opened.Error());
+            }
+
+            const StateTreeState& state = *opened.Value().object;
+            if (state.type == StateTreeStateType::Subtree) {
+                CheckStateSupported(handle, state);
+            }
+
+            for (const ObjectHandle child : state.children.View()) {
+                auto pushedChild = VisitSubtreeCandidate(child, visited, stack);
+                if (!pushedChild) {
+                    return pushedChild;
+                }
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 처음 만난 상태만 stack에 넣는다(빈 참조는 첫 차례가 알렸다).
+Result<void> StateTreeCompiler::VisitSubtreeCandidate(ObjectHandle handle,
+                                                      HashSet<ObjectHandle>& visited,
+                                                      Array<ObjectHandle>& stack) noexcept {
+    if (handle.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    auto added = visited.Add(handle);
+    if (!added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    if (added.Value() == InsertOutcome::AlreadyPresent) {
+        auto opened = Open<StateTreeState>(handle);
+        if (!opened) {
+            return Result<void>::Failure(opened.Error());
+        }
+
+        Log::Error(LogStateTree, "State Tree ({Asset}) state ({State}) is reached twice",
+                   AssetName(), StateLabel(handle, *opened.Value().object).View());
+        Fail(ErrorCode::InvalidArgument);
+        return Result<void>::Success();
+    }
+
+    return stack.TryPushBack(handle);
+}
+
+// 상태 id 표다. 전환 대상 풀기(GotoState)가 쓰므로 상태 단계 끝에 만든다. 빈 값·중복 진단은
+// 8단계다.
+Result<void> StateTreeCompiler::BuildStateIds() noexcept {
+    Array<StateTreeTemplate::IdEntry>& table = template_->stateIds_;
+    auto reserved = table.TryReserve(stateBuilds_.Size());
+    if (!reserved) {
+        return reserved;
+    }
+
+    for (usize index = 0; index < stateBuilds_.Size(); ++index) {
+        auto pushed = table.TryPushBack(StateTreeTemplate::IdEntry{
+            stateBuilds_[index].source.object->id, static_cast<uint16>(index)});
+        if (!pushed) {
+            return pushed;
+        }
+    }
+
+    SortStateTreeIds(table);
+    return Result<void>::Success();
+}
+
+void StateTreeCompiler::CheckIds() noexcept {
+    SortStateTreeIds(template_->nodeIds_);
+    SortStateTreeIds(template_->transitionIds_);
+    const auto check = [this](Span<const StateTreeTemplate::IdEntry> table, StringView kind,
+                              auto&& label) noexcept {
+        for (usize at = 0; at < table.Size(); ++at) {
+            const StateTreeTemplate::IdEntry& entry = table[at];
+            if (entry.id == Guid{}) {
+                const String name = label(entry.index);
+                Log::Error(LogStateTree, "State Tree ({Asset}) {Kind} ({Name}) has an empty id",
+                           AssetName(), kind, name.View());
+                Fail(ErrorCode::InvalidArgument);
+            } else if (at > 0 && table[at - 1].id == entry.id) {
+                const String name = label(entry.index);
+                Log::Error(LogStateTree,
+                           "State Tree ({Asset}) {Kind} ({Name}) id {Id} is used twice",
+                           AssetName(), kind, name.View(), entry.id);
+                Fail(ErrorCode::InvalidArgument);
+            }
+        }
+    };
+
+    check(template_->stateIds_.View(), "state",
+          [this](uint16 index) noexcept { return StateLabel(index); });
+    check(template_->nodeIds_.View(), "node", [this](uint16 index) noexcept {
+        String name(allocator_);
+        static_cast<void>(name.TryAppend(NodeNameView(index)));
+        return name;
+    });
+    check(template_->transitionIds_.View(), "transition", [this](uint16 index) noexcept {
+        return ObjectLabel(transitionHandles_[index], StateTreeUnnamedTransitionLabel);
+    });
+}
+
+// text_가 더 자라지 않는 지금 노드 이름 view를 확정한다.
+void StateTreeCompiler::FinishNodeNames() noexcept {
+    for (usize index = 0; index < template_->nodes_.Size(); ++index) {
+        template_->nodes_[index]->nodeName_ = NodeNameView(static_cast<uint16>(index));
+    }
+}
+
+void StateTreeCompiler::LogBorrowFailure(ErrorCode code) const noexcept {
+    Log::Error(LogStateTree, "State Tree ({Asset}) object can't be borrowed ({Code})", AssetName(),
+               ErrorCodeName(code));
+}
+
+void StateTreeCompiler::ReportUnsupported(StringView where, StringView value) noexcept {
+    Log::Error(LogStateTree,
+               "State Tree ({Asset}) {Where} uses {Value}, which is not supported yet", AssetName(),
+               where, value);
+    Fail(ErrorCode::Unsupported);
+}
+
+void StateTreeCompiler::AppendNameText(Name name, String& out) const noexcept {
+    NamePool* names = assets_.Names();
+    if (names != nullptr) {
+        auto lease = names->Acquire(name);
+        if (lease) {
+            static_cast<void>(out.TryAppend(lease.Value().View()));
+            return;
+        }
+    }
+
+    static_cast<void>(out.TryAppend(StateTreeUnknownNameLabel));
+}
+
+Result<void> StateTreeCompiler::AppendNodeName(Name name, String& out) const noexcept {
+    NamePool* names = assets_.Names();
+    if (names == nullptr) {
+        Log::Error(LogStateTree, "State Tree ({Asset}) node name can't be read: no name pool",
+                   AssetName());
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto lease = names->Acquire(name);
+    if (!lease) {
+        Log::Error(LogStateTree, "State Tree ({Asset}) node name can't be read ({Code})",
+                   AssetName(), ErrorCodeName(lease.Error()));
+        return Result<void>::Failure(lease.Error());
+    }
+
+    auto appended = out.TryAppend(lease.Value().View());
+    if (!appended) {
+        return Result<void>::Failure(appended.Error());
+    }
+
+    return Result<void>::Success();
+}
+
+String StateTreeCompiler::ObjectLabel(ObjectHandle handle, StringView unnamed) const noexcept {
+    String label(allocator_);
+    auto named = assets_.GetName(access_, handle, label);
+    if (!named || label.ByteCount() == 0) {
+        static_cast<void>(label.TryAssign(unnamed));
+    }
+
+    return label;
+}
+
+String StateTreeCompiler::StateLabel(ObjectHandle handle,
+                                     const StateTreeState& state) const noexcept {
+    if (state.name.IsNone()) {
+        return ObjectLabel(handle, StateTreeUnnamedStateLabel);
+    }
+
+    String label(allocator_);
+    AppendNameText(state.name, label);
+    return label;
+}
+
+String StateTreeCompiler::StateLabel(uint16 stateIndex) const noexcept {
+    const StateBuild& build = stateBuilds_[stateIndex];
+    return StateLabel(build.handle, *build.source.object);
+}
+
+// 오류 자리 글자 `state (이름)`이다.
+String StateTreeCompiler::StateWhere(ObjectHandle handle,
+                                     const StateTreeState& state) const noexcept {
+    String where(allocator_);
+    static_cast<void>(where.TryAppend("state ("));
+    static_cast<void>(where.TryAppend(StateLabel(handle, state).View()));
+    static_cast<void>(where.TryAppend(")"));
+    return where;
+}
+
+// 진단 자리 글자다: `global tasks`·`state (이름)`·`state (이름) transition (객체 이름)`.
+String StateTreeCompiler::WhereText(const DiagnosticPlace& where) const noexcept {
+    if (where.state == NoEditorParent) {
+        String text(allocator_);
+        static_cast<void>(text.TryAppend("global tasks"));
+        return text;
+    }
+
+    const StateBuild& build = stateBuilds_[where.state];
+    String text = StateWhere(build.handle, *build.source.object);
+    if (!where.transition.IsNull()) {
+        static_cast<void>(text.TryAppend(" transition ("));
+        static_cast<void>(
+            text.TryAppend(ObjectLabel(where.transition, StateTreeUnnamedTransitionLabel).View()));
+        static_cast<void>(text.TryAppend(")"));
+    }
+
+    return text;
+}
+
+// 전환 대상 글자다: GotoState는 대상 상태 이름(못 찾으면 id), 나머지는 종류 이름.
+String StateTreeCompiler::TargetLabel(const StateTreeStateLink& link) const noexcept {
+    if (link.linkType == StateTreeTransitionType::GotoState) {
+        const StateTreeStateHandle target = template_->FindState(link.id);
+        if (target.IsValid() && link.id != Guid{}) {
+            return StateLabel(target.index);
+        }
+
+        auto text = TryFormat(allocator_, "{}", link.id);
+        if (text) {
+            return Move(text.Value());
+        }
+    }
+
+    String label(allocator_);
+    static_cast<void>(label.TryAppend(StateTreeTransitionTypeName(link.linkType)));
+    return label;
+}
+
+Result<SharedPtr<const StateTreeTemplate>> BuildStateTreeTemplate(ObjectRegistry& assets,
+                                                                  const ObjectAccessContext& access,
+                                                                  ObjectHandle tree,
+                                                                  Allocator& allocator) noexcept {
+    StateTreeCompiler compiler(assets, access, allocator);
+    return compiler.Compile(tree);
+}
+
+} // namespace rocks

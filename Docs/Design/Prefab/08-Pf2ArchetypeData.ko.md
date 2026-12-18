@@ -132,7 +132,7 @@ ContentHash ComputePrefabContentRevision(Span<const uint8> body, Span<const Pref
   - 다른 Registry 판정은 handle의 registry 칸(`ObjectRegistry::HandleDomain`)으로 한다(이 Registry로는 남의 slot을 볼 수 없다).
   - 노드 정보는 인코딩한 본문 NodeTable(`ReadGraphNodeTable` — Fixed 노드 순서 = 집합 순서)에서 종류·SubobjectGuid를 읽어 만든다.
   - 한도 값: `MaxPrefabTotalFields` 2^20, `MaxPrefabTotalElements` 2^22, `MaxPrefabValueBytes` 16 MiB(`Prefab/PrefabLimits.h`).
-  - LevelScript 파생 거부는 LevelScript 클래스가 생기는 단계(LS)에서 더한다(지금 그 클래스가 없다).
+  - LevelScript 파생 노드도 같은 길로 거부한다(`PrefabUnsaveableNode`·`Unsupported` — LevelScript LS2, 11.8절. 시험은 `PrefabAsset_RejectsUnsaveableNodes`).
   - `objectCount`와 NodeTable 대조는 해석(PF2d 2단계)이 한다.
   - 진단 이름 표는 `PackageReader.cpp` `AssetDiagnosticName` 하나다(AssetEditCommandlet도 이것을 쓴다).
   - 시험은 `PrefabAsset_NodeInfoRejectsZeroAndDuplicateGuids`를 따로 둔다. 이벤트 바인딩 대상 거부 시험은 이벤트 필드가 있는 World fixture와 함께 PF2c4에서 한다.

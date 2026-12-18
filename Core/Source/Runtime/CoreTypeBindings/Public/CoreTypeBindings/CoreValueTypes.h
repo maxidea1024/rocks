@@ -2,6 +2,7 @@
 
 #include <Core/Math/Color.h>
 #include <Core/Math/IntVector.h>
+#include <Core/Math/Matrix4.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Math/Shapes.h>
 #include <Core/Math/Transform.h>
@@ -19,7 +20,7 @@
 // 있으면 생성 헤더가 컴파일되지 않는다. 스키마 이름은 미러 이름이다. 저장은 다른 struct와 같은
 // 태그형 중첩 Record다(4.4절).
 //
-// 미러 19종 중 Transform(멤버 단위 TRS)을 뺀 18종은 Atomic(통째 단위 — TypeFlags::Atomic,
+// 미러 21종 중 Transform(멤버 단위 TRS)을 뺀 20종은 Atomic(통째 단위 — TypeFlags::Atomic,
 // Docs/Design/ReflectionExtensions.ko.md 3.1·3.2절)이다: 차이 저장은 성분 하나라도 기준과
 // 다르면 모든 성분을 쓰고, override 집합·되돌리기의 단위가 그 값 필드 경로다(차이 쓰기 구현은
 // A5). UE가 수학 타입을 native Serializer나 Immutable 이진 직렬화로 통째 쓰는 결과를 따른다.
@@ -155,6 +156,22 @@ ROCKS_STRUCT(Binds = "rocks::Box<double>", Atomic, Version = 1)
 struct BoxdBinding {
     ROCKS_PROPERTY(Edit, Category = "Box") Vec3d min;
     ROCKS_PROPERTY(Edit, Category = "Box") Vec3d max;
+};
+
+// 4×4 float 행렬(rocks::Mat4 — UE FMatrix44f)이다. 원소는 행 우선 m[row * 4 + column]이고 기본은
+// 단위 행렬이다(Core/Math/Matrix4.h). 굽기 결과의 광원 공간 행렬 등 저장 값에 쓴다.
+ROCKS_STRUCT(Binds = "rocks::Mat4", Atomic, Version = 1)
+struct Mat4Binding {
+    ROCKS_PROPERTY(Edit, Category = "Matrix")
+    float m[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+};
+
+// 4×4 double 행렬(rocks::Mat4d — UE FMatrix44d·FMatrix)이다. 배치·기본은 Mat4Binding과 같다.
+// 정적 그림자 깊이 맵의 World → 광원 행렬(Docs/Design/Ignis 14.6.3절)이 쓴다.
+ROCKS_STRUCT(Binds = "rocks::Mat4d", Atomic, Version = 1)
+struct Mat4dBinding {
+    ROCKS_PROPERTY(Edit, Category = "Matrix")
+    double m[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 };
 
 // 회전·이동·축별 scale이 모두 double인 TRS(rocks::Transform — UE FTransform)다. 멤버 순서는 UE

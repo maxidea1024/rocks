@@ -6,6 +6,16 @@
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 #include "/Engine/Generated/RendererShaders/VolumetricCloudConstants.rsh"
 #include "/Engine/Generated/RendererShaders/VolumetricCloudComposeParameters.rsh"
+// 늦은 안개(44.5f절 VC6b — UE ApplyFogToCloudSampleFromVPosAndDepth, VolumetricRenderTarget.usf:31–82): height fog pass와
+// 같은 셋이다(height fog·볼륨 안개 삼선형·지역 안개 볼륨).
+#include "/Engine/Private/Fog/HeightFog.rsh"
+#define VOLUMETRIC_FOG_INTEGRATED volumetricFogIntegrated
+#include "/Engine/Private/Fog/VolumetricFogCommon.rsh"
+#define SKY_LIGHTING_IRRADIANCE localFogVolumeSkyIrradiance
+#include "/Engine/Private/Lighting/SkyLightingSh.rsh"
+#define LOCAL_FOG_VOLUME_DATA localFogVolumeData
+#define LOCAL_FOG_VOLUME_TILES localFogVolumeTiles
+#include "/Engine/Private/Fog/LocalFogVolumeCommon.rsh"
 
 static const float VolumetricCloudComposeCentimetersToKilometers = 0.00001;
 static const float VolumetricCloudComposeKilometersToCentimeters = 100000.0;
@@ -13,6 +23,54 @@ static const float VolumetricCloudComposeMinDeviceZ = 0.000000000001;
 // 거리 가중 배율과 bilinear로 가는 상대 차(UE WeightMultiplier 1000, ThresholdToBilinear 0.1)다.
 static const float VolumetricCloudComposeWeightMultiplier = 1000.0;
 static const float VolumetricCloudComposeBilinearThreshold = 0.1;
+
+// 합성 원본(1/2) → 전체 해상도 배율(UE 1 / FullResolutionToVolumetricBufferResolutionScale)과 방향을 되돌리는
+// device 깊이(UE GetScreenWorldDir 0.5)다.
+static const float VolumetricCloudComposeFullResolutionScale = 2.0;
+static const float VolumetricCloudComposeDirectionDeviceZ = 0.5;
+
+// 덮개가 있는 표본에 안개를 덮는다(VolumetricCloudComposeFog가 표지·덮개를 본 뒤 부른다).
+float4 VolumetricCloudComposeFogOver(float2 fullResolutionPixel, float depthKm, float4 rgbt, float coverage) {
+    const float2 viewUv = (fullResolutionPixel - viewRectMin) * invRenderSize;
+    const float2 ndc = float2(viewUv.x * 2.0 - 1.0, 1.0 - viewUv.y * 2.0);
+    const float4 directionPoint = mul(float4(ndc, VolumetricCloudComposeDirectionDeviceZ, 1.0), clipToTranslatedWorld);
+    const float3 direction = normalize(directionPoint.xyz / directionPoint.w);
+    const float fogDistance = depthKm * VolumetricCloudComposeKilometersToCentimeters;
+    const float3 position = direction * fogDistance;
+    const float3 viewForward =
+        float3(translatedWorldToView[0].z, translatedWorldToView[1].z, translatedWorldToView[2].z);
+    const float excludeDistance = VolumetricFogExcludeDistance(position, viewForward);
+    float4 fog = EvaluateHeightFogExcluding(position, excludeDistance);
+    const float4 localFog = LocalFogVolumeContribution(uint2(max(fullResolutionPixel - viewRectMin, float2(0.0, 0.0))),
+                                                       direction, fogDistance, excludeDistance);
+    const bool localFogIntoVolumetricFog = localFogVolumeData[4u].x > 0.5;
+    if (localFogIntoVolumetricFog) {
+        fog = float4(localFog.rgb + fog.rgb * localFog.a, localFog.a * fog.a);
+    }
+
+    const float4 clip = mul(float4(position, 1.0), translatedWorldToClip);
+    const float2 volumeUv = float2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5);
+    fog = CombineVolumetricFog(fog, volumeUv / invRenderSize, clip.w, fogDistance);
+    if (!localFogIntoVolumetricFog) {
+        fog = float4(localFog.rgb + fog.rgb * localFog.a, localFog.a * fog.a);
+    }
+
+    return float4(rgbt.rgb * fog.a + coverage * fog.rgb * preExposure, rgbt.a);
+}
+
+// 합성 표본 하나(rgb 노출 곱함, a 투과율)에 그 전체 해상도 픽셀 방향·앞 깊이(km)의 안개를 덮는다(늦은 안개 표지가
+// 꺼졌거나 덮개 0이면 그대로). 순서는 UE와 같다: height fog → (볼륨 안개 주입이면) 지역 안개 볼륨 → 볼륨 안개 →
+// (아니면) 지역 안개 볼륨.
+// 반환은 하나다(FXC — 이른 반환 뒤 [loop] 든 LFV 적분이 오면 X4000으로 본다).
+float4 VolumetricCloudComposeFog(float2 fullResolutionPixel, float depthKm, float4 rgbt) {
+    const float coverage = saturate(1.0 - rgbt.a);
+    float4 result = rgbt;
+    if (cloudFog.z > 0.0 && coverage > 0.0) {
+        result = VolumetricCloudComposeFogOver(fullResolutionPixel, depthKm, rgbt, coverage);
+    }
+
+    return result;
+}
 
 int2 VolumetricCloudComposeClamp(int2 coord) {
     return clamp(coord, int2(0, 0), int2(cloudReconstructSize.xy) - int2(1, 1));
@@ -50,10 +108,17 @@ float4 VolumetricCloudComposePixel(float4 svPosition : SV_Position) : SV_Target0
         weights /= dot(weights, float4(1.0, 1.0, 1.0, 1.0));
         result = weights.x * cloudColor.Load(int3(coord0, 0)) + weights.y * cloudColor.Load(int3(coord1, 0)) +
                  weights.z * cloudColor.Load(int3(coord2, 0)) + weights.w * cloudColor.Load(int3(coord3, 0));
+        // 늦은 안개는 같은 가중의 앞 깊이로 이 픽셀에서 덮는다(UE :1182–1197 ScreenUVNoOffset).
+        const float frontKm = weights.x * cloudDepth.Load(int3(coord0, 0)).x + weights.y * cloudDepth.Load(int3(coord1, 0)).x +
+                              weights.z * cloudDepth.Load(int3(coord2, 0)).x + weights.w * cloudDepth.Load(int3(coord3, 0)).x;
+        result = VolumetricCloudComposeFog(svPosition.xy, frontKm, result);
     } else {
-        // 경계가 없으면 bilinear다.
+        // 경계가 없으면 bilinear다. 늦은 안개는 표본 UV의 전체 해상도 픽셀과 bilinear 앞 깊이로 덮는다(UE
+        // ApplyFogToCloudFromUVs :772–780).
         const float2 uv = (float2(coord0) + 0.25 + (float2(offsetX, offsetY) * 0.5 + 0.5) * 0.5) * cloudReconstructSize.zw;
         result = cloudColor.SampleLevel(cloudColorSampler, uv, 0.0);
+        const float2 samplePixel = uv * cloudReconstructSize.xy * VolumetricCloudComposeFullResolutionScale + viewRectMin;
+        result = VolumetricCloudComposeFog(samplePixel, cloudDepth.SampleLevel(cloudDepthSampler, uv, 0.0).x, result);
     }
 
     return result;

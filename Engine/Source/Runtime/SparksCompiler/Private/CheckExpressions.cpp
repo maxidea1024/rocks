@@ -372,6 +372,7 @@ ExpressionValue TypeChecker::Check(const CheckContext& context, uint32 node,
     case SyntaxKind::BoolLiteral:
     case SyntaxKind::NullLiteral:
     case SyntaxKind::This:
+    case SyntaxKind::Base:
         return CheckLeaf(context, node);
     case SyntaxKind::String:
     case SyntaxKind::VerbatimString:
@@ -432,13 +433,38 @@ ExpressionValue TypeChecker::CheckPostfix(const CheckContext& context, uint32 no
         leaf = tree.Child(leaf, 0);
     }
 
-    memberReceiver_ =
-        !spine.IsEmpty() && tree.Node(leaf).kind == SyntaxKind::Identifier &&
-        tree.Node(spine[spine.Size() - 1]).kind == SyntaxKind::Member &&
-        (tree.Node(spine[spine.Size() - 1]).flags & SyntaxFlags::NullConditional) == 0;
-    ExpressionValue value = Check(context, leaf, NoType);
-    memberReceiver_ = false;
-    for (usize index = spine.Size(); index > 0 && binder_.error_ == ErrorCode::None; --index) {
+    // `base.F(...)`(ScriptRuntime 41장 33.8.3): 받는 쪽이 `base`이면 바로 바깥의 `.` 멤버(`?.`가
+    // 아니다)가 호출의 callee여야 한다. 그 멤버를 기반 구현으로 묶고 사슬은 그 바깥부터 판정한다.
+    usize from = spine.Size();
+    ExpressionValue value;
+    if (tree.Node(leaf).kind == SyntaxKind::Base) {
+        const uint32 member = spine.IsEmpty() ? NoNode : spine[spine.Size() - 1];
+        const bool isMember = member != NoNode && tree.Node(member).kind == SyntaxKind::Member;
+        const bool callee = isMember && spine.Size() >= 2 &&
+                            tree.Node(spine[spine.Size() - 2]).kind == SyntaxKind::Call &&
+                            tree.Child(spine[spine.Size() - 2], 0) == member;
+        const bool called = callee && (tree.Node(member).flags & SyntaxFlags::NullConditional) == 0;
+        if (!called) {
+            // 멤버 이름은 호출하는 모양(`base?.F(...)`)에만 fix에 쓴다. 필드나 부르지 않는 멤버에
+            // "Call 'X' directly"는 맞지 않는다. 인자 식은 검사하지 않는다(연쇄 방지 —
+            // 41장 33.8.11).
+            ReportBaseCall(context, leaf,
+                           callee ? TokenText(context.module, member) : StringView());
+            return ExpressionValue{};
+        }
+
+        value = BaseMember(context, leaf, member);
+        from = spine.Size() - 1;
+    } else {
+        memberReceiver_ =
+            !spine.IsEmpty() && tree.Node(leaf).kind == SyntaxKind::Identifier &&
+            tree.Node(spine[spine.Size() - 1]).kind == SyntaxKind::Member &&
+            (tree.Node(spine[spine.Size() - 1]).flags & SyntaxFlags::NullConditional) == 0;
+        value = Check(context, leaf, NoType);
+        memberReceiver_ = false;
+    }
+
+    for (usize index = from; index > 0 && binder_.error_ == ErrorCode::None; --index) {
         const uint32 current = spine[index - 1];
         switch (tree.Node(current).kind) {
         case SyntaxKind::Member:
@@ -514,6 +540,11 @@ ExpressionValue TypeChecker::CheckLeaf(const CheckContext& context, uint32 node)
         return result;
     case SyntaxKind::NullLiteral:
         result.kind = K::Null;
+        return result;
+    case SyntaxKind::Base:
+        // 값 자리의 `base`(단독·괄호·`base.F(...)`가 아닌 사슬)다. `base.F(...)`는 CheckPostfix가
+        // 본다.
+        ReportBaseCall(context, node, StringView());
         return result;
     case SyntaxKind::This:
         if (context.thisType == NoType) {

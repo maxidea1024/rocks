@@ -172,6 +172,10 @@
       "source": "Body Subobjects",
       "context": "rocks::LevelAsset::bodySubobjects DisplayName"
     },
+    "f31d34b2-752a-e88b-d6dd-70acb3c90d12": {
+      "source": "Lighting Data",
+      "context": "rocks::LevelAsset::lightingData DisplayName"
+    },
     "f7f9fd4f-489c-fa26-3326-48f28d9d8a3d": {
       "source": "Game Instance Class",
       "context": "rocks::MapsSettings::gameInstanceClass DisplayName"

@@ -23,6 +23,9 @@
 #include "PlumeFrontDefaultSite.h"
 #include "PlumeFrontDefaultUse.h"
 #include "PlumeFrontEmitterFlag.h"
+#include "PlumeFrontEntryTable.h"
+#include "PlumeFrontWalkStep.h"
+#include "PlumeFrontWalkTouch.h"
 #include "PlumeFrontSeedCounter.h"
 #include "PlumeOpDomainForms.h"
 #include "PlumeOpLowering.h"
@@ -104,6 +107,15 @@ public:
     // 앞선 번역의 모은 표를 받는다(Translate 전). 할당 실패면 false다.
     bool SetGathered(const FrontGatheredTable& gathered) noexcept;
 
+    // 모으기 번역이 걸은 맵 히스토리 표다(06.12.17 PU4f2d1b). 마지막 모으기 번역의 표를 마지막
+    // 번역에 넘긴다.
+    const FrontEntryTable& History() const noexcept {
+        return history_;
+    }
+
+    // 모으기 번역의 히스토리 표를 받는다(Translate 전 — 호출 입구 평가). 할당 실패면 false다.
+    bool SetHistory(const FrontEntryTable& history) noexcept;
+
     // 모으기 번역에서 코드 노드가 타입을 모른 맵 이름(별칭을 푼 이름)이다. 그중 하나가 모은 표나
     // 쓴 속성에 생기면 모으기를 다시 한다(6.12.9절 PU4d4c1).
     Span<const Name> CodeUnknownNames() const noexcept {
@@ -135,12 +147,76 @@ private:
     void ReportName(PlumeCompileMessageCode code, Guid node, Name pin, Name subject) noexcept;
     void ReportType(PlumeCompileMessageCode code, Guid node, Name pin, PlumeTypeId type) noexcept;
 
+    // 맵 히스토리 걷기(PlumeScriptTranslatorHistory.cpp — 06.12.17 PU4f2d1b).
+    // 스택이 floor 크기로 돌아올 때까지 메인 반복을 돈다(Translate·걷기의 그 자리 낮추기).
+    void RunStack(usize floor) noexcept;
+    // 아직 낮추지 않은 노드면 그 자리에서 낮춘다(걷기가 연 틀·고른 경우를 본다). 할당 실패면
+    // false다.
+    bool EnsureLowered(uint32 node) noexcept;
+    bool Walked(uint32 node) const noexcept;
+    bool MarkWalked(uint32 node) noexcept;
+    // frame을 연 노드 Guid 차례(바깥 틀부터 — 호출 노드·EmitterRef 노드)다. 할당 실패면 false다.
+    bool FramePath(uint32 frame, Array<Guid>& out) noexcept;
+    // 단계 그래프를 UE 히스토리 순회 차례로 걸어 history_를 채운다(모으기 번역 끝). 할당 실패면
+    // false다.
+    bool WalkHistory() noexcept;
+    // 걷기 항목 step의 다음 방문 노드를 next에 둔다(FrontNone이면 그 노드가 끝났다). 할당 실패면
+    // false다.
+    bool WalkStep(FrontWalkStep& step, uint32& next) noexcept;
+    // 걷는 입력 핀이다(스위치는 선택자와 고른 경우, 그 밖은 입력 핀 차례).
+    bool WalkPins(uint32 node, Array<Name>& out) noexcept;
+    // 입력 핀 근원을 차례로 방문한다(다 보았으면 finished).
+    bool WalkInputs(FrontWalkStep& step, uint32& next, bool& finished) noexcept;
+    bool WalkMapGet(FrontWalkStep& step, uint32& next) noexcept;
+    // MapGet 출력 하나의 읽기 등록이다(새 이름이면 기본값 핀 근원을 먼저 next에 둔다).
+    bool WalkMapGetOutput(FrontWalkStep& step, Name key, PlumePinTypeRef type, Name defaultPin,
+                          uint32& next) noexcept;
+    // 새 변수의 첫 접촉 핀(틀 경로·노드·출력·연결·숨김·저장 값)을 채운다.
+    bool HistoryPin(uint32 node, Name key, PlumePinTypeRef type, Name defaultPin,
+                    FrontEntryVariable& variable) noexcept;
+    // 별칭 전 이름을 UE ConditionalUpdateAliasedVariable대로 고친다.
+    void UpdateHistoryOriginal(FrontEntryVariable& variable, Name original) const noexcept;
+    bool WalkMapSet(uint32 node) noexcept;
+    // 쓰기 하나를 등록한다(새 이름이면 첫 접촉 핀 없이).
+    bool HistoryWrite(Name name, Name original, PlumePinTypeRef type) noexcept;
+    // 호출·EmitterRef의 피호출 출력 노드다(맵 입력이 연결된 호출은 그동안 구간을 연다).
+    bool WalkCallee(FrontWalkStep& step, bool call, uint32& next) noexcept;
+    // 코드 노드·Assignment가 낮출 때 남긴 이름을 등록한다.
+    bool WalkTouches(uint32 node, bool code) noexcept;
+    // 모으기 번역에서 코드 노드가 푼 알려진 이름을 남긴다.
+    void NoteCodeTouch(uint32 node, const FrontCodeMapName& name) noexcept;
+    // 모으기 번역에서 Assignment 읽기 이름(write 거짓)·대상 쓰기(write 참)를 남긴다. 할당 실패면
+    // false다.
+    bool NoteAssignmentTouch(uint32 node, Name name, Name original, PlumePinTypeRef type,
+                             bool write) noexcept;
+
+    // 호출 입구 평가(PlumeScriptTranslatorEntry.cpp — 06.12.17 PU4f2d1b). 마지막 번역만 한다.
+    // 기본값 그래프를 기다리면 false다(pendingNode_ — 호출 낮추기가 다시 들어와 이어서 한다).
+    bool EvaluateEntry(uint32 node, uint32 child) noexcept;
+    // 히스토리 변수가 이 입구에서 평가할 변수인가(규칙 5 거르기와 차례가 결과를 바꾸지 않는 이름).
+    bool EntryNeedsValue(const FrontEntryVariable& variable, uint32 child, uint32 head) noexcept;
+    // 지금 자리(entryCursor) 변수 하나를 평가한다. 기본값 그래프를 기다리면 false다.
+    bool EntryVariable(uint32 node, uint32 child, uint32 entryMap,
+                       const FrontEntryRange& range) noexcept;
+    // 첫 접촉 핀이 피호출 틀 MapGet(mapGet의 pin 출력)인 변수를 읽는 자리 규칙 그대로 읽는다.
+    // 기본값 그래프가 아직 낮춰지지 않았으면 false다(호출 낮추기가 다시 들어온다).
+    bool EntryMapGetValue(uint32 node, uint32 mapGet, const nodegraph::PinDescriptor& pin,
+                          const FrontEntryVariable& variable, uint32 entryMap) noexcept;
+    // 첫 접촉 핀이 피호출 틀 MapGet이 아닌 변수(더 깊은 틀 핀의 저장 값, 핀 없음)를 읽는다.
+    void EntryReadWithoutNode(uint32 node, uint32 child, const FrontEntryVariable& variable,
+                              uint32 head) noexcept;
+
     // 순회(PlumeScriptTranslator.cpp).
     bool LowerNode(uint32 node) noexcept;
     bool Require(uint32 node, Name pin) noexcept;
     bool RequireInputs(uint32 node) noexcept;
     bool PeekStatic(uint32 node, Name pin, int32& out) noexcept;
-    FrontSource ResolveSource(uint32 node, Name pin) noexcept;
+    // node의 pin에 연결된 근원이다. throughDisabled면 비활성 노드를 통과 쌍으로 건너고(값 낮추기),
+    // 아니면 비활성 노드에서 멈춰 그 노드를 돌려준다(맵 히스토리 걷기 — UE는 비활성 노드도 입력을
+    // 먼저 방문한다).
+    FrontSource ResolveSource(uint32 node, Name pin, bool throughDisabled = true) noexcept;
+    // 노드가 비활성인가.
+    bool NodeDisabled(uint32 node) const noexcept;
     uint32 InputValue(uint32 node, Name pin, PlumePinTypeRef type) noexcept;
     uint32 SourceValue(const FrontSource& source, PlumePinTypeRef type) noexcept;
     // 입력 핀의 저장 값을 찾는다(있으면 true). 값을 읽지 못하면 InvalidPinValue를 남기고 valid가
@@ -220,6 +296,9 @@ private:
     // variable(노드 틀 표 항목)의 원래 모드가 Binding·FailIfPreviouslyNotSet이다. 빈 binding 등으로
     // Value처럼 읽어도 숨는다(MapGetMode의 실효 모드가 아니다). variable이 없으면 표 항목이 없다.
     bool DefaultPinHidden(Name key, const PlumeCompileVariable* variable) const noexcept;
+    // binding 이름 읽기 타입이다(UE GetOldPositionTypeVariables — vec3가 옛 위치 이름에 묶이면
+    // position).
+    PlumeTypeId BindingReadType(Name binding, PlumeTypeId type) const noexcept;
 
     // 매개변수 맵(PlumeScriptTranslatorMap.cpp).
     uint32 ReadParameter(Name name, PlumeTypeId type, uint32 head, uint32 defaultValue, Guid node,
@@ -309,6 +388,9 @@ private:
     // text가 Particles.<Initial|Previous>.<꼬리>면 수식어를 돌려주고 source에 원본 이름
     // (Particles.<꼬리>)을 둔다. 원본 이름을 만들지 못하면 메시지를 남기고 source는 None이다.
     FrontModifier ModifierOf(StringView text, Name& source, Guid node, Name pin) noexcept;
+    // 엔진이 값을 정하는 속성 이름인가(수식 속성 Particles.Initial.·Previous., Particles.ID·
+    // UniqueID — 기본값 모드·입구 평가가 다루지 않는다, PUD108).
+    bool EngineManagedAttribute(StringView text) const noexcept;
     // 읽은 속성 목록(attributesRead)에 name을 더한다(이미 있으면 그대로). 할당 실패면 false.
     bool NoteRead(Name name) noexcept;
     // 이 단계가 커밋하는 속성 목록(written_ — layout 모으기·attributesWritten)에 더한다.
@@ -456,6 +538,15 @@ private:
     bool LowerReroute(uint32 node) noexcept;
     bool LowerInput(uint32 node) noexcept;
     bool LowerMapGet(uint32 node) noexcept;
+    // MapGet 출력 key 하나의 값이다(LowerMapGet·호출 입구 평가 — 06.12.17 PU4f2d1b). map은 읽는
+    // 맵 값(입구 평가는 입구 맵), use는 그 출력의 기본값 핀 쓰임이다. entry면 입구 평가다
+    // (FailIfPreviouslyNotSet을 진단 없이 Value로 읽는다 — UE bIgnoreDefaultSetFirst). 메모리가
+    // 모자라면 FrontNone이다(outOfMemory_).
+    uint32 MapGetOutputValue(uint32 node, Name key, PlumePinTypeRef type, Name defaultPin,
+                             FrontDefaultUse use, uint32 map, bool entry) noexcept;
+    // node의 기본값 자리를 올린다(이미 올렸으면 그대로 — 호출 틀은 입구 맵, 아니면 head). 메모리가
+    // 모자라면 false다.
+    bool PushDefaultSite(uint32 node, uint32 head) noexcept;
     // MapGet 출력마다 기본값 핀 쓰임을 정해 defaultUses에 둔다(06.12.17 PU4f2d1a — 맵 오류여도
     // 정한다). 메모리가 모자라면 거짓이다(outOfMemory_).
     bool PrepareDefaults(uint32 node, uint32 map) noexcept;
@@ -790,6 +881,9 @@ private:
     // 메인 반복이 지금 낮추는 노드(전역 번호)다. 반복 밖이면 FrontNone이다(메시지 틀 찾기 —
     // 06.12.11 PU4e5).
     uint32 lowering_ = FrontNone;
+    // 호출 입구가 피호출 틀 MapGet을 읽는 동안 메시지 틀이다(그 노드 id가 호출자 틀에도 있을 수
+    // 있어 낮추는 노드 틀부터 찾으면 자리가 틀린다). 아니면 FrontNone이다.
+    uint32 messageFrame_ = FrontNone;
     bool outOfMemory_ = false;
     // 인라인 노드 상태 상한을 넘었다(ScriptTooLarge는 한 번 — 6.12.7절).
     bool tooLarge_ = false;
@@ -822,6 +916,11 @@ private:
     Name inputMapPin_;
     Name outputMapPin_;
     Name kindTypes_[PlumeNodeKindCount];
+    // 맵 히스토리 표(모으기 번역이 걷고 마지막 번역이 받는다), 걷기가 방문한 노드(전역 노드 번호
+    // 자리 — 0이 아니면 방문), 걷기가 노드에서 등록할 이름(06.12.17 PU4f2d1b)이다.
+    FrontEntryTable history_;
+    Array<uint8> walked_;
+    Array<FrontWalkTouch> walkTouches_;
 };
 
 } // namespace rocks::plume_compiler_detail

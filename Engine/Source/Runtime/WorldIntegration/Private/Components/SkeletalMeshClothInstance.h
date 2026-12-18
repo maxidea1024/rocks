@@ -209,6 +209,14 @@ public:
         return first;
     }
 
+    // 다음 되돌림 결과가 앞 결과와 이어지지 않는지 읽고 지운다(천 14.3절 — 렌더 이전 = 현재).
+    // 만들기·HardReset, teleport·reset 진행 frame, interactor 천 reset·teleport가 세운다.
+    bool TakeResultsDiscontinuous() noexcept {
+        const bool value = resultsDiscontinuous_;
+        resultsDiscontinuous_ = false;
+        return value;
+    }
+
     // solver를 새로 만들어 같은 천을 지금 문맥으로 다시 더한다(UE HardResetSimulation → Chaos
     // RefreshClothConfig — 13.3.5절). L은 문맥 컴포넌트 위치, s는 문맥 geometryScale로 다시
     // 계산한다. 오류는 Create와 같다(실패하면 인스턴스를 버려야 한다).
@@ -287,6 +295,8 @@ private:
     Quatd solverRotation_ = Quatd::Identity();
     // 다음 진행 frame을 reset으로 올린다(CXD33).
     bool resetPending_ = false;
+    // 다음 되돌림 결과가 앞 결과와 이어지지 않는다(TakeResultsDiscontinuous).
+    bool resultsDiscontinuous_ = false;
     // 준비한 frame과 진행 결과다(13.3.12절). stepPrepared_는 이번 대기에 Step이 있는지다.
     ClothSolverFrame frame_;
     ErrorCode stepError_ = ErrorCode::None;

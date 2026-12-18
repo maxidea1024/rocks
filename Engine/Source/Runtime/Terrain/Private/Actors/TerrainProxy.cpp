@@ -1,6 +1,8 @@
 // 지형 Actor 공통 바탕(Docs/Design/Terrain 2.2절 TN2b 세부 — UE ALandscapeProxy): root 기본,
-// component 고르기와 렌더 값 넣기, 편집·undo 뒤 다시 넣기.
+// component 고르기와 렌더·충돌 값 넣기, 편집·undo 뒤 다시 넣기.
 #include <Terrain/Actors/TerrainProxy.generated.h>
+#include <Collision/BodyCollisionDefaults.generated.h>
+#include <Terrain/Components/TerrainCollisionComponent.generated.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
@@ -10,12 +12,61 @@
 #include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
+#include <Core/Move.h>
 #include <World/World.h>
 
 namespace rocks {
 
+namespace {
+
+// proxy의 소유 component 가운데 파괴 대기가 아닌 T를 소유 순서로 out에 담는다(TerrainComponents·
+// TerrainCollisionComponents의 몸통).
+template <typename T>
+Result<void> CollectTerrainProxyParts(const TerrainProxy& proxy,
+                                      Array<ObjectHandle>& out) noexcept {
+    out.Clear();
+    if (!proxy.HasWorld()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    World& world = proxy.GetWorld();
+    for (const ObjectHandle component : proxy.Components()) {
+        if (component.IsNull()) {
+            continue;
+        }
+
+        // 형이 다르면 고르지 않는다(World::FindComponent와 같은 판정). 파괴 대기(등록 실패로 정리
+        // 중인 것 포함)도 고르지 않는다 — UE LandscapeComponents에는 지운 component가 남지 않는다.
+        auto live = world.With<T>(component, [](T& value) noexcept {
+            return value.GetState() != ComponentState::PendingDestroy;
+        });
+        if (!live) {
+            if (live.Error() == ErrorCode::TypeMismatch) {
+                continue;
+            }
+
+            out.Clear();
+            return Result<void>::Failure(live.Error());
+        }
+
+        if (!live.Value()) {
+            continue;
+        }
+
+        if (auto added = out.TryPushBack(component); !added) {
+            out.Clear();
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace
+
 TerrainProxy::TerrainProxy(Allocator& allocator) noexcept
-    : Actor(allocator), targetLayers(allocator) {
+    : Actor(allocator), targetLayers(allocator), defaultPhysicalMaterial(allocator),
+      bodyCollision(allocator) {
 }
 
 TerrainProxy::~TerrainProxy() noexcept = default;
@@ -49,42 +100,11 @@ TerrainSharedRenderSettings TerrainProxy::SharedRenderSettings() const noexcept 
 }
 
 Result<void> TerrainProxy::TerrainComponents(Array<ObjectHandle>& out) const noexcept {
-    out.Clear();
-    if (!HasWorld()) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
+    return CollectTerrainProxyParts<TerrainComponent>(*this, out);
+}
 
-    World& world = GetWorld();
-    for (const ObjectHandle component : Components()) {
-        if (component.IsNull()) {
-            continue;
-        }
-
-        // 형이 다르면 고르지 않는다(World::FindComponent와 같은 판정). 파괴 대기(등록 실패로 정리
-        // 중인 것 포함)도 고르지 않는다 — UE LandscapeComponents에는 지운 component가 남지 않는다.
-        auto live = world.With<TerrainComponent>(component, [](TerrainComponent& value) noexcept {
-            return value.GetState() != ComponentState::PendingDestroy;
-        });
-        if (!live) {
-            if (live.Error() == ErrorCode::TypeMismatch) {
-                continue;
-            }
-
-            out.Clear();
-            return Result<void>::Failure(live.Error());
-        }
-
-        if (!live.Value()) {
-            continue;
-        }
-
-        if (auto added = out.TryPushBack(component); !added) {
-            out.Clear();
-            return added;
-        }
-    }
-
-    return Result<void>::Success();
+Result<void> TerrainProxy::TerrainCollisionComponents(Array<ObjectHandle>& out) const noexcept {
+    return CollectTerrainProxyParts<TerrainCollisionComponent>(*this, out);
 }
 
 Result<void> TerrainProxy::PushSharedRenderSettings() noexcept {
@@ -99,6 +119,42 @@ Result<void> TerrainProxy::PushSharedRenderSettings() noexcept {
     for (const ObjectHandle component : components) {
         auto applied = world.With<TerrainComponent>(
             component, [&](TerrainComponent& value) noexcept { return settings.ApplyTo(value); });
+        if (!applied && first) {
+            first = Result<void>::Failure(applied.Error());
+        }
+    }
+
+    return first;
+}
+
+Result<TerrainSharedCollisionSettings> TerrainProxy::SharedCollisionSettings() const noexcept {
+    TerrainSharedCollisionSettings settings(TerrainAllocator());
+    if (auto copied = CopyBodyCollisionDefaults(bodyCollision, settings.bodyCollision); !copied) {
+        return Result<TerrainSharedCollisionSettings>::Failure(copied.Error());
+    }
+
+    settings.generateOverlapEvents = generateOverlapEvents;
+    return Result<TerrainSharedCollisionSettings>::Success(Move(settings));
+}
+
+Result<void> TerrainProxy::PushSharedCollisionSettings() noexcept {
+    Array<ObjectHandle> components(TerrainAllocator());
+    if (auto collected = TerrainCollisionComponents(components); !collected) {
+        return collected;
+    }
+
+    auto settings = SharedCollisionSettings();
+    if (!settings) {
+        return Result<void>::Failure(settings.Error());
+    }
+
+    World& world = GetWorld();
+    Result<void> first = Result<void>::Success();
+    for (const ObjectHandle component : components) {
+        auto applied = world.With<TerrainCollisionComponent>(
+            component, [&](TerrainCollisionComponent& value) noexcept {
+                return value.ApplySharedCollisionSettings(settings.Value());
+            });
         if (!applied && first) {
             first = Result<void>::Failure(applied.Error());
         }
@@ -148,6 +204,13 @@ void TerrainProxy::AfterEdit(const EditChange& change) noexcept {
                    "edit: {Error}",
                    ErrorCodeName(pushed.Error()));
     }
+
+    if (auto pushed = PushSharedCollisionSettings(); !pushed) {
+        Log::Error(terrain::LogTerrain,
+                   "Terrain collision settings could not be applied to the collision components "
+                   "after an edit: {Error}",
+                   ErrorCodeName(pushed.Error()));
+    }
 }
 
 void TerrainProxy::AfterUndo(const UndoEvent& event) noexcept {
@@ -164,6 +227,13 @@ void TerrainProxy::AfterUndo(const UndoEvent& event) noexcept {
         Log::Error(terrain::LogTerrain,
                    "Terrain render settings could not be applied to the components after undo or "
                    "redo: {Error}",
+                   ErrorCodeName(pushed.Error()));
+    }
+
+    if (auto pushed = PushSharedCollisionSettings(); !pushed) {
+        Log::Error(terrain::LogTerrain,
+                   "Terrain collision settings could not be applied to the collision components "
+                   "after undo or redo: {Error}",
                    ErrorCodeName(pushed.Error()));
     }
 }
