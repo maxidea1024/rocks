@@ -3,13 +3,16 @@
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
 
+#include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
+#include <Core/Text/Name.h>
 
 namespace rocks::nodegraph {
 class NodeTypeRegistry;
+struct GraphTextContext;
 } // namespace rocks::nodegraph
 
 namespace rocks::ui {
@@ -48,6 +51,10 @@ struct MaterialEditorWindowArgs {
 // Viewport·Graph 탭 줄 숨김)로 연다. Release는 캔버스 모델·세부 내용을 놓는다(그 뒤
 // 문서·명령·객체를 쓰지 않는다 — AssetEditorContent 계약). 소유 스레드 전용이다.
 //
+// 클립보드(5.8절 ME1c2b 세부 6): 창이 조각 JSON 문맥(에셋 Registry의 Name pool·Registry·접근
+// 문맥)을 쥐고 캔버스에 OS 클립보드로 단다(출처는 그래프 세션의 에셋 id). 결과 노드는 정의에
+// 복제 능력이 없어 Copy가 빼고 붙여넣기가 거부한다(세부 7 — UE CanDuplicateNode 거짓).
+//
 // 수명: 독 영역·탭 내용은 창이 쥔다(탭 생성기가 내용 SharedPtr과 세부 내용의 lease를 쥔다 — 창이
 // 부서질 때까지 Inspector 코드를 보존한다). 이 객체는 host가 쥔 release가 쥐고 release 뒤 부서진다.
 // 창 명령 목록은 host 메뉴 문맥이 창이 닫힐 때까지 쥐므로 이 객체를 잡지 않는다(캔버스를 약하게
@@ -63,10 +70,12 @@ public:
     // 탭 셋을 짓는다. 오류: 그래프 기반(graphs·graphCommands)이나 명령 셋(generic·graphEditor)이
     // 없음 NotReady, 재료가 모자람 InvalidArgument, 세부 공장·그래프 세션·모델·캔버스·독 영역의
     // 오류(지은 내용·모델은 놓는다 — 그래프 세션은 남는다: 세션은 창보다 오래 살고 패키지 닫기나
-    // 모듈 Shutdown이 닫는다, 5.1절).
+    // 모듈 Shutdown이 닫는다, 5.1절). 에셋 세션(editor->details.assets)이 없으면 InvalidArgument,
+    // 그 Registry에 Name pool이 없으면 NotReady다(클립보드 문맥 — ME1c2b 세부 6).
     Result<void> Build(const MaterialEditorWindowArgs& args) noexcept;
 
-    // 캔버스 모델과 세부 내용을 놓는다(한 번 — 두 번째는 아무것도 하지 않는다).
+    // 캔버스 클립보드 문맥을 떼고 캔버스 모델과 세부 내용을 놓는다(한 번 — 두 번째는 아무것도
+    // 하지 않는다). 캔버스는 탭 생성기가 쥐어 이 창보다 오래 살 수 있으므로 문맥을 먼저 뗀다.
     void Release() noexcept;
 
     const SharedPtr<ui::DockManager>& Docks() const noexcept {
@@ -92,14 +101,21 @@ public:
 
     // 셸 self-test 내용 검사다(5.8절 ME1c2 세부 9): Home이 결과 노드 하나를 골라 가운데에 두고
     // 배율을 지키는지, Line·Curve 명령이 연결선 모양과 체크를 바꾸는지, 툴바 Auto Arrange(캔버스
-    // GraphEditor 목록)가 배치를 바꾸고 undo 하나로 되돌아가는지 본다. 실패는 Error 로그와
-    // 거짓이다.
+    // GraphEditor 목록)가 배치를 바꾸고 undo 하나로 되돌아가는지, 클립보드(ME1c2b2 — 메모리
+    // 대역으로 바꿔 OS 클립보드를 건드리지 않는다)가 노드 하나를 복사·붙여넣고 결과 노드는 빼는지
+    // 본다. 실패는 Error 로그와 거짓이다.
     bool SelfCheck() noexcept;
 
 private:
     Result<void> BuildGraph(const MaterialEditorWindowArgs& args) noexcept;
     Result<void> BuildDocks(const MaterialEditorWindowArgs& args) noexcept;
     Result<void> BuildCommands(const MaterialEditorWindowArgs& args) noexcept;
+    // 클립보드 self-check다(ME1c2b2 — 5.10절). 실패는 Error 로그와 거짓이다.
+    bool SelfCheckClipboard() noexcept;
+    // 지금 문서의 노드 수와 결과 노드 수다(모델이 없거나 읽지 못하면 false).
+    bool CountNodes(usize& nodes, usize& results) const noexcept;
+    // 결과 노드가 아닌 첫 노드다(문서 순서 — 없으면 0 Guid).
+    Guid FirstOrdinaryNode() const noexcept;
     bool HasModel() const noexcept;
     // 지금 그래프 배치의 노드 자리를 문서 순서대로 담는다(Auto Arrange 전후 비교 — 모델이 없거나
     // 읽지 못하면 false).
@@ -114,6 +130,12 @@ private:
     // 창 명령 목록이다(캔버스를 약하게 잡는다 — 이 창보다 오래 산다,
     // MakeMaterialEditorCommandList).
     SharedPtr<ui::CommandList> commands_;
+    // 캔버스 클립보드의 조각 JSON 문맥이다(ME1c2b 세부 6 — Release가 캔버스에서 뗀 뒤 놓는다).
+    SharedPtr<nodegraph::GraphTextContext> clipboardText_;
+    // 클립보드 출처 에셋 id다(그래프 세션의 에셋 — self-check가 본다).
+    Guid clipboardAsset_{};
+    // 결과 노드 종류 이름이다(BuildCommands가 찾는다).
+    Name outputType_{};
     bool released_ = false;
 };
 

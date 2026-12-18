@@ -1,6 +1,7 @@
 #include "ExchangeMeshTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <UnrealExchange/ExchangeClothSettings.h>
 #include <UnrealExchange/ExchangeSkeletalMesh.h>
 #include <UnrealExchange/ExchangeSkeletalMeshSettings.h>
 #include <UnrealExchange/ExchangeSkeleton.h>
@@ -10,7 +11,7 @@
 // 교환 스켈레톤·스킨 메시 → 임포트 명세 변환 시험이다(Docs/Design/UnrealExchange 6.4절 10번 —
 // UX7b1): golden 스켈레톤 둘·스킨 메시 셋의 변환(본·리타깃·커브·슬롯·LOD 설정의 이름 바꾼 행과
 // enum 대응·morph 속성 적재), 경로 편집한 사본으로 가상 본·소켓·가중치 프로필·BonesToRemove·
-// LODMaterialMap·Unsupported·형식 거부.
+// LODMaterialMap·Unsupported·형식 거부, 합성 천 덤프(20.2절 — 설정·LOD·정규화·바인딩·경고·거부).
 using namespace rocks;
 using namespace rocks::exchange_test;
 namespace exchange_skeletal_tests_file {
@@ -207,6 +208,84 @@ bool MeshRejects(MeshEnv& env, Allocator& allocator, const Golden& golden, const
 
     return ok;
 }
+
+// 합성 천 덤프의 바꿀 수 있는 조각이다(UE UClothingAssetCommon 덤프 모양 — 11.5절).
+struct ClothDump {
+    StringView name = "Cape";
+    // UE FGuid 칸은 int32라 상위 비트가 켜진 칸은 음수로 덤프된다.
+    StringView guidD = "-1";
+    StringView lodMap = "[0, 0]";
+    StringView boneIndices = "[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]";
+    StringView sharedIterations = "3";
+};
+
+constexpr StringView ClothPhysicsPath = "/Game/RxGolden/PA_Cape.PA_Cape";
+
+// 천 하나의 덤프 JSON을 out 뒤에 쓴다. 정점 셋(삼각형 하나), 정점마다 UE 가져오기처럼 12칸을 모두
+// 채운 영향(첫 칸만 가중치 1), 칠한 map 둘(MaxDistance·Rocks에 없는 대상 150), 설정 셋(Chaos 둘과
+// 다른 solver 하나)이다.
+bool WriteClothDump(const ClothDump& dump, StringBuilder<>& out) noexcept {
+    const StringView bone = R"({"NumInfluences": 12, "BoneIndices": )";
+    const StringView weights = R"(, "BoneWeights": [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]})";
+    bool ok =
+        out.TryAppend(R"({"subobject": "SK_Column.)") && out.TryAppend(dump.name) &&
+        out.TryAppend(R"(", "class": "/Script/ClothingSystemRuntimeCommon.)"
+                      R"(ClothingAssetCommon", "properties": {"PhysicsAsset": {"objectPath": ")") &&
+        out.TryAppend(ClothPhysicsPath) &&
+        out.TryAppend(R"("}, "ClothConfigs": [{"key": "ChaosClothConfig", "value": )"
+                      R"({"subobject": "SK_Column.Cape.ChaosClothConfig", "class": )"
+                      R"("/Script/ChaosCloth.ChaosClothConfig", "properties": {"MassMode": )"
+                      R"("UniformMass", "UniformMass": 0.25, "EdgeStiffnessWeighted": )"
+                      R"({"Low": 0.5, "High": 0.75}, "bUseCCD": true, "Gravity": {"X": 0, )"
+                      R"("Y": 0, "Z": -500}, "bUseContinuousCollisionDetection": true, )"
+                      R"("Unknown": 1}}}, {"key": "ChaosClothSharedSimConfig", "value": )"
+                      R"({"subobject": "SK_Column.Cape.Shared", "class": )"
+                      R"("/Script/ChaosCloth.ChaosClothSharedSimConfig", "properties": )"
+                      R"({"IterationCount": )") &&
+        out.TryAppend(dump.sharedIterations) &&
+        out.TryAppend(R"(, "MaxIterationCount": 8, "SubdivisionCount": 2, )"
+                      R"("bUseLocalSpaceSimulation": true, "bUseXPBDConstraints": false}}}, )"
+                      R"({"key": "ClothConfigNv", "value": {"subobject": "SK_Column.Cape.Nv", )"
+                      R"("class": "/Script/ClothingSystemRuntimeNv.ClothConfigNv", )"
+                      R"("properties": {}}}], "LodData": [{"PhysicalMeshData": {"Vertices": )"
+                      R"([{"X": 0, "Y": 0, "Z": 0}, {"X": 10, "Y": 0, "Z": 0}, {"X": 0, )"
+                      R"("Y": 10, "Z": 0}], "Normals": [{"X": 0, "Y": 0, "Z": 1}, {"X": 0, )"
+                      R"("Y": 0, "Z": 1}, {"X": 0, "Y": 0, "Z": 1}], "VertexColors": [], )"
+                      R"("Indices": [0, 1, 2], "WeightMaps": [{"key": 1, "value": )"
+                      R"({"Values": [], "Name": "None", "CurrentTarget": 1, "bEnabled": )"
+                      R"(true}}], "InverseMasses": [], "BoneData": [)");
+    for (usize vertex = 0; ok && vertex < 3; ++vertex) {
+        ok = (vertex == 0 || out.TryAppend(", ")) && out.TryAppend(bone) &&
+             out.TryAppend(dump.boneIndices) && out.TryAppend(weights);
+    }
+
+    return ok &&
+           out.TryAppend(R"(], "SelfCollisionVertexSet": [], "MaxBoneWeights": 4, )"
+                         R"("NumFixedVerts": 1, "SelfCollisionIndices": []}, )"
+                         R"("bUseMultipleInfluences": true, "SkinningKernelRadius": 50, )"
+                         R"("bSmoothTransition": true, "PointWeightMaps": [{"Values": [0, 1, 1], )"
+                         R"("Name": "Max", "CurrentTarget": 1, "bEnabled": true}, {"Values": )"
+                         R"([1, 1, 1], "Name": "Custom", "CurrentTarget": 150, "bEnabled": )"
+                         R"(true}]}], "LodMap": )") &&
+           out.TryAppend(dump.lodMap) &&
+           out.TryAppend(
+               R"(, "UsedBoneNames": ["Root"], "UsedBoneIndices": [0], )"
+               R"("ReferenceBoneIndex": 0, "AssetGuid": {"A": 1, "B": 2, "C": 3, "D": )") &&
+           out.TryAppend(dump.guidD) && out.TryAppend("}}}");
+}
+
+// 천 덤프 배열 JSON이다.
+bool WriteClothArray(Span<const ClothDump> dumps, StringBuilder<>& out) noexcept {
+    bool ok = static_cast<bool>(out.TryAppend("["));
+    for (usize index = 0; ok && index < dumps.Size(); ++index) {
+        ok = (index == 0 || out.TryAppend(", ")) && WriteClothDump(dumps[index], out);
+    }
+
+    return ok && out.TryAppend("]");
+}
+
+constexpr StringView ClothBinding =
+    R"([{"section": 0, "assetGuid": {"A": 1, "B": 2, "C": 3, "D": -1}, "assetLod": 0}])";
 
 } // namespace
 
@@ -599,7 +678,192 @@ TEST(UnrealExchange_SkeletalSettingRows) {
               "AssetUserData" &&
           mesh[static_cast<usize>(ExchangeSkeletalMeshSettingRow::SkinWeightProfiles)].ueKey ==
               "SkinWeightProfiles" &&
-          mesh[static_cast<usize>(ExchangeSkeletalMeshSettingRow::Skeleton)].ueKey == "Skeleton");
+          mesh[static_cast<usize>(ExchangeSkeletalMeshSettingRow::Skeleton)].ueKey == "Skeleton" &&
+          mesh[static_cast<usize>(ExchangeSkeletalMeshSettingRow::MeshClothingAssets)].ueKey ==
+              "MeshClothingAssets");
+}
+
+// 천(20.2절): 합성 천 덤프(golden SK_Column에 넣음)의 이름·physics asset·Chaos 설정 둘(값 struct·
+// enum·Vec3)·LOD(시뮬레이션 메시·영향 정규화·칠한 map — 쿠킹이 만드는 WeightMaps는 버림)·lodMap
+// 자르기·쓰는 본·바인딩, 경고(Rocks에 없는 칸·모르는 칸·다른 solver 설정·모르는 map 대상·lodMap
+// 자르기·physics asset 없음), 형식 거부.
+TEST(UnrealExchange_SkeletalMeshCloth) {
+    SystemAllocator allocator;
+    {
+        MeshEnv env(allocator);
+        REQUIRE(env.registered);
+        Golden golden(allocator);
+        REQUIRE(OpenGolden(allocator, golden));
+        OrderedMap<String, AssetId> references(allocator);
+        const AssetId physicsId{Guid{0x81, 0x82}};
+        String physicsPath(allocator);
+        REQUIRE(physicsPath.TryAssign(ClothPhysicsPath));
+        REQUIRE(references.Insert(Move(physicsPath), physicsId));
+        StringBuilder<> cloths(allocator);
+        const ClothDump cape;
+        REQUIRE(WriteClothArray(Span<const ClothDump>(&cape, 1), cloths));
+        const JsonEdit edits[] = {{"settings.MeshClothingAssets", cloths.View()},
+                                  {"data.lods.0.clothBindings", ClothBinding}};
+        MeshAttempt attempt(allocator);
+        RunMesh(env, allocator, golden, golden.column, edits, attempt, &references);
+        REQUIRE(attempt.error == ErrorCode::None);
+        const SkeletalMeshImportSpec& spec = attempt.mesh.Spec();
+        REQUIRE(spec.clothing.Size() == 1 && spec.clothing[0].data != nullptr);
+        const ClothingData& cloth = *spec.clothing[0].data;
+        auto capeName = env.names.TryIntern("Cape");
+        auto rootName = env.names.TryIntern("Root");
+        REQUIRE(capeName && rootName);
+        CHECK(cloth.name == capeName.Value() && spec.clothing[0].physicsAsset == physicsId &&
+              cloth.physicsAsset.Handle().IsNull());
+        CHECK(cloth.config.massMode == ClothMassMode::UniformMass &&
+              Near(cloth.config.uniformMass, 0.25) &&
+              Near(cloth.config.edgeStiffnessWeighted.low, 0.5) &&
+              Near(cloth.config.edgeStiffnessWeighted.high, 0.75) && cloth.config.useCcd &&
+              Near(cloth.config.gravity.z, -500.0) && Near(cloth.config.density, 0.35));
+        CHECK(cloth.sharedConfig.iterationCount == 3 && cloth.sharedConfig.maxIterationCount == 8 &&
+              cloth.sharedConfig.subdivisionCount == 2);
+        REQUIRE(cloth.lods.Size() == 1);
+        const ClothingLod& lod = cloth.lods[0];
+        CHECK(lod.simMesh.positions.Size() == 3 && Near(lod.simMesh.positions[1].x, 10.0) &&
+              lod.simMesh.normals.Size() == 3 && lod.simMesh.indices.Size() == 3 &&
+              lod.simMesh.indices[2] == 2 && lod.simMesh.maxBoneWeights == 4 &&
+              lod.simMesh.weightMaps.IsEmpty());
+        REQUIRE(lod.simMesh.boneData.Size() == 3);
+        CHECK(lod.simMesh.boneData[0].influenceCount == 1 &&
+              lod.simMesh.boneData[0].boneIndices[0] == 0 &&
+              lod.simMesh.boneData[0].boneIndices[1] == ClothUnusedBoneSlot &&
+              lod.simMesh.boneData[0].boneWeights[0] == 1.0f);
+        CHECK(lod.useMultipleInfluences && Near(lod.skinningKernelRadius, 50.0) &&
+              lod.smoothTransition);
+        REQUIRE(lod.weightMaps.Size() == 1);
+        CHECK(lod.weightMaps[0].target == ClothWeightTarget::MaxDistance &&
+              lod.weightMaps[0].enabled && lod.weightMaps[0].values.Size() == 3 &&
+              lod.weightMaps[0].values[0] == 0.0f);
+        CHECK(cloth.lodMap.Size() == 1 && cloth.lodMap[0] == 0 && cloth.usedBoneNames.Size() == 1 &&
+              cloth.usedBoneNames[0] == rootName.Value() && cloth.usedBoneIndices.Size() == 1 &&
+              cloth.referenceBoneIndex == 0);
+        REQUIRE(spec.lods[0].clothBindings.Size() == 1);
+        CHECK(spec.lods[0].clothBindings[0].section == 0 &&
+              spec.lods[0].clothBindings[0].dataIndex == 0 &&
+              spec.lods[0].clothBindings[0].clothLod == 0);
+        const uint64 clothRow = MeshRow("MeshClothingAssets");
+        CHECK(clothRow == static_cast<uint64>(ExchangeSkeletalMeshSettingRow::MeshClothingAssets));
+        CHECK(CountWarnings(attempt.mesh, AssetDiagnosticCode::UnsupportedSetting, clothRow,
+                            "bUseContinuousCollisionDetection") == 1 &&
+              CountWarnings(attempt.mesh, AssetDiagnosticCode::UnsupportedSetting, clothRow,
+                            "Unknown") == 1 &&
+              CountWarnings(attempt.mesh, AssetDiagnosticCode::UnsupportedSetting, clothRow,
+                            "ClothConfigNv") == 1 &&
+              CountWarnings(attempt.mesh, AssetDiagnosticCode::UnsupportedSetting, clothRow,
+                            "PointWeightMaps") == 1 &&
+              CountWarnings(attempt.mesh, AssetDiagnosticCode::ClothLodMapTrimmed, 0, "LodMap") ==
+                  1);
+        // 메시 PhysicsAsset(범위 밖) 경고 하나를 더해 여섯이다.
+        CHECK(attempt.mesh.Warnings().Size() == 6);
+        PrintWarnings(attempt.mesh);
+
+        // references에 없는 physics asset은 비우고 알린다. lodMap [0]은 자르지 않는다.
+        StringBuilder<> plain(allocator);
+        ClothDump fitted;
+        fitted.lodMap = "[0]";
+        REQUIRE(WriteClothArray(Span<const ClothDump>(&fitted, 1), plain));
+        const JsonEdit plainEdits[] = {{"settings.MeshClothingAssets", plain.View()}};
+        MeshAttempt missing(allocator);
+        RunMesh(env, allocator, golden, golden.column, plainEdits, missing);
+        REQUIRE(missing.error == ErrorCode::None);
+        CHECK(missing.mesh.Spec().clothing[0].physicsAsset.IsNull() &&
+              missing.mesh.Spec().lods[0].clothBindings.IsEmpty() &&
+              CountWarnings(missing.mesh, AssetDiagnosticCode::ClothPhysicsAssetMissing, 0,
+                            "PhysicsAsset") == 1 &&
+              CountWarnings(missing.mesh, AssetDiagnosticCode::ClothLodMapTrimmed, 0) == 0);
+
+        // 자른 칸이 -1(쓰지 않음)뿐이면 경고하지 않는다.
+        StringBuilder<> unusedTail(allocator);
+        ClothDump tail;
+        tail.lodMap = "[0, -1]";
+        REQUIRE(WriteClothArray(Span<const ClothDump>(&tail, 1), unusedTail));
+        const JsonEdit tailEdits[] = {{"settings.MeshClothingAssets", unusedTail.View()}};
+        MeshAttempt tailed(allocator);
+        RunMesh(env, allocator, golden, golden.column, tailEdits, tailed);
+        REQUIRE(tailed.error == ErrorCode::None);
+        CHECK(tailed.mesh.Spec().clothing[0].data->lodMap.Size() == 1 &&
+              CountWarnings(tailed.mesh, AssetDiagnosticCode::ClothLodMapTrimmed, 0) == 0);
+
+        // 형식 거부(CorruptBundle): 천 본문은 detail = 천 번호, 바인딩은 detail = LOD.
+        const auto rejects = [&](Span<const ClothDump> dumps, StringView bindings,
+                                 uint64 detail) noexcept {
+            StringBuilder<> text(allocator);
+            if (!WriteClothArray(dumps, text)) {
+                return false;
+            }
+
+            const JsonEdit both[] = {{"settings.MeshClothingAssets", text.View()},
+                                     {"data.lods.0.clothBindings", bindings}};
+            const usize editCount = bindings.IsEmpty() ? 1 : 2;
+            MeshAttempt rejected(allocator);
+            RunMesh(env, allocator, golden, golden.column, Span<const JsonEdit>(both, editCount),
+                    rejected);
+            return rejected.error == ErrorCode::CorruptData &&
+                   rejected.failure.code == AssetDiagnosticCode::CorruptBundle &&
+                   rejected.failure.detail == detail;
+        };
+
+        ClothDump shortBones;
+        shortBones.boneIndices = "[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]";
+        CHECK(rejects(Span<const ClothDump>(&shortBones, 1), {}, 0));
+        ClothDump wideGuid;
+        wideGuid.guidD = "2147483648";
+        CHECK(rejects(Span<const ClothDump>(&wideGuid, 1), {}, 0));
+        ClothDump wideBone;
+        wideBone.boneIndices = "[65536, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]";
+        CHECK(rejects(Span<const ClothDump>(&wideBone, 1), {}, 0));
+        const ClothDump twice[] = {fitted, fitted};
+        CHECK(rejects(twice, {}, 1));
+        ClothDump other = fitted;
+        other.name = "Skirt";
+        const ClothDump sameGuid[] = {fitted, other};
+        CHECK(rejects(sameGuid, {}, 1));
+        CHECK(rejects(Span<const ClothDump>(&fitted, 1),
+                      R"([{"section": 0, "assetGuid": {"A": 9, "B": 2, "C": 3, "D": 4},)"
+                      R"( "assetLod": 0}])",
+                      0));
+        CHECK(rejects(Span<const ClothDump>(&fitted, 1),
+                      R"([{"section": 0, "assetGuid": {"A": 1, "B": 2, "C": 3, "D": -1},)"
+                      R"( "assetLod": 1}])",
+                      0));
+        CHECK(rejects(Span<const ClothDump>(&fitted, 1), R"({"section": 0})", 0));
+        CHECK(MeshRejects(env, allocator, golden, golden.column,
+                          JsonEdit{"settings.MeshClothingAssets", "{}"},
+                          AssetDiagnosticCode::CorruptBundle, clothRow));
+
+        // 설정 값 종류 위반은 번역·ImportJson 거부(InvalidSource)다.
+        StringBuilder<> badShared(allocator);
+        ClothDump wrongType = fitted;
+        wrongType.sharedIterations = R"("many")";
+        REQUIRE(WriteClothArray(Span<const ClothDump>(&wrongType, 1), badShared));
+        const JsonEdit badEdits[] = {{"settings.MeshClothingAssets", badShared.View()}};
+        MeshAttempt invalid(allocator);
+        RunMesh(env, allocator, golden, golden.column, badEdits, invalid);
+        CHECK(invalid.error == ErrorCode::CorruptData &&
+              invalid.failure.code == AssetDiagnosticCode::InvalidSource);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 천 설정 테이블: 행 수·UE 키 중복 없음.
+TEST(UnrealExchange_ClothSettingRows) {
+    const Span<const ExchangeSettingRow> config = ExchangeClothConfigRows();
+    const Span<const ExchangeSettingRow> shared = ExchangeClothSharedConfigRows();
+    CHECK(config.Size() == ExchangeClothConfigRowCount &&
+          shared.Size() == ExchangeClothSharedConfigRowCount);
+    for (const Span<const ExchangeSettingRow> rows : {config, shared}) {
+        for (usize index = 0; index < rows.Size(); ++index) {
+            for (usize other = 0; other < index; ++other) {
+                CHECK(rows[index].ueKey != rows[other].ueKey);
+            }
+        }
+    }
 }
 
 } // namespace exchange_skeletal_tests_file

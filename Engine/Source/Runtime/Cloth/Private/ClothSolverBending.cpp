@@ -185,8 +185,8 @@ void InitBendingElements(const ClothSolverState& state, ClothBendingElements& el
                                          ClothBendingCorner(state.x, elements.particles, e, 1),
                                          ClothBendingCorner(state.x, elements.particles, e, 2),
                                          ClothBendingCorner(state.x, elements.particles, e, 3));
-        const bool buckled = ClothBendingPi - ClothAbs(angle) <
-                             ratio * (ClothBendingPi - ClothAbs(elements.restAngles[e]));
+        const bool buckled = ClothBendingPi - math::Abs(angle) <
+                             ratio * (ClothBendingPi - math::Abs(elements.restAngles[e]));
         elements.buckled[e] = buckled ? 1 : 0;
     }
 }

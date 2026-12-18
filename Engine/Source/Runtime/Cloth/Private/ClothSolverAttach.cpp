@@ -136,7 +136,7 @@ void PrepareTetherScale(ClothWeightTable& scale, const ClothWeightedValue& value
 
 bool UsesWeightTable(const ClothWeightTable& table) noexcept {
     return table.tableSize > 1 &&
-           ClothAbs(table.low - table.high) > ClothAttachWeightMapRangeThreshold;
+           math::Abs(table.low - table.high) > ClothAttachWeightMapRangeThreshold;
 }
 
 void ApplyTethers(ClothSolverState& state, const ClothSolverLod& lod) noexcept {

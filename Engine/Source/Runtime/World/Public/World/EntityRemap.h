@@ -81,6 +81,14 @@ struct EntityRemapPlacementHook {
     Result<void> (*apply)(Allocator& scratch, const EntityRemapAssets* assets,
                           InstancedStruct<>& element, Guid fresh,
                           Span<const EntityRemap> table) noexcept = nullptr;
+    // 원소 안 wire payload의 에셋 문구 id 가운데 chosen(GuidLess 엄격 오름차순·null 없음, 하나
+    // 이상)에 든 것만 owner에서 파생한 값으로 제자리에서 바꾼다(Docs/Design/Localization 7.3절
+    // "LZ5c3e2b1 구현 규칙" — text-fix-ids 제자리 재발급, 인스턴스 Guid·Entity ID·Soft 값은
+    // 그대로). 바꾼 Text 값 수를 돌려준다. null이면 그 원소 타입은 에셋 문구를 담지
+    // 않는다(건너뛴다). 손상 payload는 CorruptData다(그때까지 바꾼 값은 남는다 — 버릴 사본에서
+    // 부른다).
+    Result<usize> (*reissueTexts)(Allocator& scratch, InstancedStruct<>& element, AssetId owner,
+                                  Span<const Guid> chosen) noexcept = nullptr;
 };
 
 // 새 값을 고르는 callback이다(Core에 FunctionRef가 없어 함수 포인터 + user — 6.10절 꼴과 같은 뜻).
@@ -140,6 +148,25 @@ ROCKS_WORLD_API Result<void> RemapEntities(ObjectRegistry& registry, TypeRegistr
                                            Span<const ObjectHandle> nodes,
                                            const EntityRemapCallbacks& callbacks,
                                            Array<EntityRemap>& issued) noexcept;
+
+// 편입하지 않은 level(Editor 구성의 저장 노드 — 레벨 본문 사본)의 배치 원소마다 원소 타입 hook의
+// reissueTexts로 원소 payload의 고른 에셋 문구 id를 owner에서 파생한 값으로 바꾼다(Docs/Design/
+// Localization 7.3절 "LZ5c3e2b1 구현 규칙" — 본문 인코딩의 WorldBodyRewrite::textIds와 같은 값).
+// 인스턴스 Guid·Entity ID는 바꾸지 않는다. hook은 placement(user, 타입)로 찾는다. 빈 원소는
+// 건너뛰고, hook에 reissueTexts가 없는 타입은 문구를 담지 않는 타입이라 건너뛴다. 바꾼 Text 값
+// 수를 돌려준다.
+//
+// 사용 예(레벨 재발급 hook — 임시 Registry에 올린 본문):
+//   auto texts = RewriteLevelPlacementTextIds(registry, access, level, &FindHook, &table, self,
+//                                             chosen);
+//
+// 오류: level이 Level이 아님 TypeMismatch, 편입한 Level·chosen이 비었거나 목록 꼴이 아님·owner
+// null·placement null InvalidArgument, hook 없는 배치 원소 타입 NotFound(Error 로그), hook 오류
+// (손상 payload CorruptData 등 — 그때까지 바꾼 값은 남는다), 객체 접근 오류.
+ROCKS_WORLD_API Result<usize> RewriteLevelPlacementTextIds(
+    ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle level,
+    const EntityRemapPlacementHook* (*placement)(void* user, TypeId type) noexcept, void* user,
+    AssetId owner, Span<const Guid> chosen) noexcept;
 
 // RemapEntities의 staged 판이다(Docs/Design/Prefab 15.17절 — 프리팹 펼치기가 Commit 전에 층마다
 // 다시 매긴다). nodes는 transaction의 공개 전 객체(그래프 Stage·생성)이고, Actor는 트랜잭션

@@ -74,9 +74,18 @@ public:
     // 복제 쓰기의 에셋 문구 재발급이다(Docs/Design/Localization 6.4절 "LZ5c2 구현 규칙"): 사본의
     // 번역이 원본과 엮이지 않게 사본 id에서 파생한 새 id를 준다(DeriveDuplicatedTextId — 같은 옛
     // id는 같은 새 id라 같은 에셋 안 복사본의 공유가 남고, 복제 hook이 바꾼 본문 Text와도 같은
-    // 값이다, LevelPackage 4.2절 LZ5c2a2). 복제가 아닌 쓰기는 그대로다.
+    // 값이다, LevelPackage 4.2절 LZ5c2a2). 복제가 아닌 쓰기는 제자리 재발급 목록(Localization
+    // 7.3절 LZ5c3e2b1)의 id만 자기 id에서 파생한 값으로 바꾸고, 목록이 없으면 그대로다.
     Result<Guid> SubstituteTextId(Guid id) noexcept override {
-        return Result<Guid>::Success(reissueTextIds_ ? DeriveDuplicatedTextId(self_, id) : id);
+        if (reissueAllTextIds_) {
+            return Result<Guid>::Success(DeriveDuplicatedTextId(self_, id));
+        }
+
+        if (chosenTextIds_.IsEmpty()) {
+            return Result<Guid>::Success(id);
+        }
+
+        return Result<Guid>::Success(DeriveChosenTextId(self_, chosenTextIds_, id));
     }
 
     Result<void> CollectSoftReference(const SoftReferenceInfo& info) noexcept override {
@@ -200,9 +209,11 @@ public:
         remap_ = remap;
     }
 
-    // 에셋 문구 id를 새로 받는 쓰기인지다(복제·ID 수정 — duplicateId가 있는 쓰기).
-    void SetReissueTextIds(bool reissue) noexcept {
-        reissueTextIds_ = reissue;
+    // 에셋 문구 id를 새로 받는 쓰기인지다. all은 모든 id(복제·ID 수정 — duplicateId가 있는 쓰기),
+    // chosen은 제자리 재발급 목록이다(복제가 아닌 쓰기 — 비면 바꾸지 않는다, 쓰는 동안 산다).
+    void SetReissueTextIds(bool all, Span<const Guid> chosen) noexcept {
+        reissueAllTextIds_ = all;
+        chosenTextIds_ = chosen;
     }
 
     // Soft 참조 검사가 거부한 진단 코드와 대상이다(거부가 없으면 None).
@@ -254,7 +265,9 @@ private:
     Array<BulkDraft> bulk_;
     // 옛 bulkId → 새 bulkId다(참조 수에 비례하게 — 같은 옛 id를 찾느라 bulk_를 훑지 않는다).
     HashMap<uint32, uint32> bulkIds_;
-    bool reissueTextIds_ = false;
+    bool reissueAllTextIds_ = false;
+    // 제자리 재발급 목록이다(PackageWriteOptions::reissueTextIds — 쓰는 동안 산다).
+    Span<const Guid> chosenTextIds_{};
     BulkDataRef substituted_{};
     bool unpackaged_ = false;
     int64 notCookableEventBinding_ = 0;
@@ -1208,6 +1221,13 @@ Result<void> ValidateOptions(Allocator& scratch, const PackageWriteOptions& opti
         return InvalidOption<void>();
     }
 
+    // 제자리 재발급 목록은 복제가 아닌 에디터 쓰기에만 목록 꼴로 준다(Localization 7.3절
+    // LZ5c3e2b1 — 복제는 모든 id를 바꾼다).
+    if (!options.reissueTextIds.IsEmpty() &&
+        (!options.duplicateId.IsNull() || !editor || !IsChosenTextIdList(options.reissueTextIds))) {
+        return InvalidOption<void>();
+    }
+
     for (usize index = 0; index < options.referenceRemap.Size(); ++index) {
         const PackageAssetRemap& entry = options.referenceRemap[index];
         if (entry.from.IsNull() || entry.to.IsNull() || entry.from == entry.to) {
@@ -1585,7 +1605,7 @@ Result<PackageWriteResult> WritePackage(Allocator& allocator, ObjectRegistry& re
     hooks.SetSoftCheck(options.softReferenceCheck);
     hooks.SetBulkReplacement(options.bulkReplacement);
     hooks.SetReferenceRemap(options.referenceRemap);
-    hooks.SetReissueTextIds(!options.duplicateId.IsNull());
+    hooks.SetReissueTextIds(!options.duplicateId.IsNull(), options.reissueTextIds);
     ObjectGraphSaveOptions save;
     save.unsaveable = UnsaveablePolicy::Exclude;
     save.unsaveableTypeFlags = unsaveableMask;

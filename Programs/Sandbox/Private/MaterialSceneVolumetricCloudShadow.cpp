@@ -58,6 +58,8 @@ constexpr rocks::uint32 SceneCsSurfaceMinShadowed = 100;
 constexpr rocks::uint32 SceneCsSurfaceMinAnalytic = 50;
 // 층 바닥 높이(cm — 장면 CL 층 바닥 1 km)다.
 constexpr double SceneCsSurfaceLayerBottomCm = 100000.0;
+// 반투명 안개 run(44.5f절 VC6c1 리뷰 반영): 안개 run이 달라야 하는 판 격자 픽셀 몫이다.
+constexpr double SceneCsFogMinChangedShare = 0.5;
 // 정점 run(44.5d절 VC4b3b): 판 테두리에서 뺄 여유(cm — 래스터 경계 픽셀), 정점 보간이 픽셀 T와
 // 분명히 다르다고 볼 차이와 그런 픽셀 최소 수, 최소 대조·그림자 픽셀 수, 물이 어두워졌다고 볼
 // 비율과 최소 픽셀 수, 무게중심 좌표 안쪽 허용이다.
@@ -594,7 +596,7 @@ bool VolumetricCloudShadowSceneFilteredMatches(
         return false;
     }
 
-    // 2×2 축소 원천 순서(UE (0,0)·(1,0)·(1,1)·(0,1))다.
+    // 2×2 축소 소스 순서(UE (0,0)·(1,0)·(1,1)·(0,1))다.
     const rocks::IntVec2 corners[] = {rocks::IntVec2(0, 0), rocks::IntVec2(1, 0),
                                       rocks::IntVec2(1, 1), rocks::IntVec2(0, 1)};
     bool matches = true;
@@ -898,7 +900,7 @@ void CheckVolumetricCloudVertexScene(
         return;
     }
 
-    // (1) 표지를 끄면(다른 pass 표지는 켬) 대표 광원 표면 강도 0인 run과 같다.
+    // (1) 마커를 끄면(다른 pass 마커는 켬) 대표 광원 표면 강도 0인 run과 같다.
     const bool translucentSame = SceneCsSameBytes(translucentOff->color, translucentNone->color);
     const bool waterSame = SceneCsSameBytes(waterOff->color, waterNone->color);
     check(translucentSame, "scene CS translucent plate without the translucent cloud shadow flag "
@@ -1062,6 +1064,72 @@ void CheckVolumetricCloudVertexScene(
            compared, mismatches, shadowed, lowest, interpolated, widestGap,
            translucentSame ? "yes" : "no", waterPixels, darker, brighter, waterLowest,
            waterSame ? "yes" : "no");
+}
+
+void CheckVolumetricCloudTranslucentFogScene(
+    const VolumetricCloudSceneReadback (&runs)[VolumetricCloudTranslucentFogSceneRunCount],
+    VolumetricCloudSceneCheck check) noexcept {
+    const VolumetricCloudSceneReadback* clear = nullptr;
+    const VolumetricCloudSceneReadback* fog = nullptr;
+    const VolumetricCloudSceneReadback* hidden = nullptr;
+    for (const VolumetricCloudSceneReadback& run : runs) {
+        clear = run.mode == VolumetricCloudSceneMode::CloudTranslucent ? &run : clear;
+        fog = run.mode == VolumetricCloudSceneMode::CloudTranslucentFog ? &run : fog;
+        hidden = run.mode == VolumetricCloudSceneMode::CloudTranslucentFogHidden ? &run : hidden;
+    }
+
+    const bool present = clear != nullptr && fog != nullptr && hidden != nullptr &&
+                         clear->present && fog->present && hidden->present;
+    check(present, "scene CS translucent fog runs read back");
+    if (!present) {
+        return;
+    }
+
+    // (1) 주 pass에서 숨긴 안개는 반투명 forward 안개 적분과 안개 pass를 모두 건너뛴다.
+    const bool hiddenSame = SceneCsSameBytes(clear->color, hidden->color);
+    check(hiddenSame, "scene CS translucent plate with the height fog hidden from the main pass "
+                      "matches the run without fog");
+    // (2) 안개 run의 판 픽셀은 안개 없는 run과 분명히 다르다(시험이 안개를 실제로 본다).
+    const rocks::Vec3d camera = clear->view.cameraLocation;
+    const double plateTop = VolumetricCloudSceneFloorCenter.z + VolumetricCloudScenePlateHalf.z;
+    rocks::uint32 compared = 0;
+    rocks::uint32 changed = 0;
+    double widest = 0.0;
+    for (rocks::int32 y = SceneCsSurfaceGridStart; y < clear->size.y; y += SceneCsSurfaceGridStep) {
+        for (rocks::int32 x = SceneCsSurfaceGridStart; x < clear->size.x;
+             x += SceneCsSurfaceGridStep) {
+            const rocks::Vec3d direction = VolumetricCloudScenePixelRay(*clear, x + 0.5, y + 0.5);
+            if (!(direction.z < 0.0)) {
+                continue;
+            }
+
+            const rocks::Vec3d hit = camera + direction * ((plateTop - camera.z) / direction.z);
+            const rocks::Vec3d local = hit - VolumetricCloudSceneFloorCenter;
+            if (rocks::math::Abs(local.x) >
+                    VolumetricCloudScenePlateHalf.x - SceneCsVertexEdgeMarginCm ||
+                rocks::math::Abs(local.y) >
+                    VolumetricCloudScenePlateHalf.y - SceneCsVertexEdgeMarginCm) {
+                continue;
+            }
+
+            const double without = SceneCsGreen(*clear, x, y);
+            if (!(without > SceneCsSurfaceMinDirect)) {
+                continue;
+            }
+
+            const double gap = rocks::math::Abs(SceneCsGreen(*fog, x, y) - without);
+            ++compared;
+            widest = rocks::math::Max(widest, gap);
+            changed += gap > SceneCsSurfaceAbsolute + SceneCsSurfaceRelative * without ? 1u : 0u;
+        }
+    }
+
+    check(compared >= SceneCsVertexMinCompared &&
+              static_cast<double>(changed) >= SceneCsFogMinChangedShare * compared,
+          "scene CS translucent plate changes under the height fog");
+    printf("    scene CS translucent fog: compared %u pixels, changed %u (widest gap %.4f), "
+           "hidden same bytes %s\n",
+           compared, changed, widest, hiddenSame ? "yes" : "no");
 }
 
 } // namespace sandbox

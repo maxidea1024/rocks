@@ -1460,6 +1460,17 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
         scene.latestReflectionCaptureFaces = RenderHandle{};
     }
 
+    if (!scene.latestSkyLightCaptureFaces.IsNull()) {
+        if (auto pushed = retired.TryPushBack(scene.latestSkyLightCaptureFaces); !pushed) {
+            Log::Error(LogRenderer,
+                       "Sky light capture face handle {Index} could not be handed back for "
+                       "retire: {Error}",
+                       scene.latestSkyLightCaptureFaces.slot.index, ErrorCodeName(pushed.Error()));
+        }
+
+        scene.latestSkyLightCaptureFaces = RenderHandle{};
+    }
+
     const RenderHandle skyHandles[] = {scene.skyCube, scene.skyIrradiance, scene.skyCaptureCube,
                                        scene.skyWorkCube};
     for (const RenderHandle handle : skyHandles) {
@@ -1799,7 +1810,12 @@ Result<void> RendererGpu::AddReflectionCaptureFace(RenderGraph& graph, PipelineC
     }
 
     // face 장면 색 cube(mip 0은 필터 전 face 값 — 축소는 mip 1부터 쓴다)를 시험 readback으로
-    // export한다(44.5f절 VC6c2). 같은 프레임 앞 job의 export는 retired로 넘긴다.
+    // export한다(44.5f절 VC6c2 — 시험 호스트가 exportCaptureFaces를 켤 때만, 개정 453). 같은
+    // 프레임 앞 job의 export는 retired로 넘긴다.
+    if (!desc_.exportCaptureFaces) {
+        return Result<void>::Success();
+    }
+
     if (auto reserved = retired.TryReserve(retired.Size() + 1); !reserved) {
         return reserved;
     }
@@ -1859,6 +1875,25 @@ Result<void> RendererGpu::AddSkyLightCaptureFace(
 
     if (view.captureFace + 1 < ReflectionCaptureFaceCount) {
         return Result<void>::Success();
+    }
+
+    // 시험 호스트(exportCaptureFaces)는 필터 전 face cube를 export한다(개정 453 — mip 0은 face
+    // 값 그대로, 축소는 mip 1부터 쓴다).
+    if (desc_.exportCaptureFaces) {
+        if (auto reserved = retired.TryReserve(retired.Size() + 1); !reserved) {
+            return reserved;
+        }
+
+        auto exportedFaces = graph.ExportTexture(sky.sceneCapture);
+        if (!exportedFaces) {
+            return Result<void>::Failure(exportedFaces.Error());
+        }
+
+        if (!buffers.latestSkyLightCaptureFaces.IsNull()) {
+            (void)retired.TryPushBack(buffers.latestSkyLightCaptureFaces);
+        }
+
+        buffers.latestSkyLightCaptureFaces = exportedFaces.Value();
     }
 
     // 마지막 face다: 30.2절 축소·필터·SH 뒤 export하고 뒤에 기록하는 view가 새 cube를 읽는다.
@@ -2069,6 +2104,7 @@ RendererGpu::SkyLightHandles RendererGpu::LatestSkyLight(RenderSceneId scene) co
         out.cube = buffers->skyCube;
         out.irradiance = buffers->skyIrradiance;
         out.size = buffers->skyCubeSize;
+        out.captureFaces = buffers->latestSkyLightCaptureFaces;
     }
 
     return out;
@@ -4405,6 +4441,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     buffers.latestVolumetricCloudShadow.Clear();
     // 직전 반사 capture face 장면 색 export(44.5f절 VC6c2 — 시험 readback)를 놓는다(위에서 자리를
     // 확보했다).
+    if (!buffers.latestSkyLightCaptureFaces.IsNull()) {
+        (void)retired.TryPushBack(buffers.latestSkyLightCaptureFaces);
+        buffers.latestSkyLightCaptureFaces = RenderHandle{};
+    }
+
     if (!buffers.latestReflectionCaptureFaces.IsNull()) {
         (void)retired.TryPushBack(buffers.latestReflectionCaptureFaces);
         buffers.latestReflectionCaptureFaces = RenderHandle{};
@@ -6360,13 +6401,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         view.volumetricCloudSettings, view.view.cameraLocation);
                 }
 
+                // capture view는 ViewState가 없어 1/2 추적 오프셋이 늘 0이다(UE :1794–1800
+                // Status 0 — 44.5f절 VC6c2 리뷰 반영, 개정 453).
                 for (uint32 light = 0; light < VolumetricCloudShadowMaxLights; ++light) {
                     cloudCapturePresent[light] = view.volumetricCloudShadowWanted[light];
                     if (cloudCapturePresent[light]) {
                         cloudCaptureSpaces[light] = VolumetricCloudShadowMapOf(
                             view.volumetricCloudLayer, view.volumetricCloudShadowLights[light],
                             view.volumetricCloudSettings, view.view.cameraLocation,
-                            view.constants.frameIndexMod8);
+                            VolumetricCloudCaptureShadowFrameIndex);
                     }
                 }
 
@@ -8979,7 +9022,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             return result;
         };
         GraphTexture lightShaftOcclusion;
-        if (drawMaterials && view.fog) {
+        if (drawMaterials && view.fogPass) {
             auto occlusion = Result<GraphTexture>::Failure(ErrorCode::NotReady);
             if (view.lightShaftOcclusion.visible && !captureView) {
                 LightShaftInputs shaft;
@@ -9002,8 +9045,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             lightShaftOcclusion = occlusion.Value();
         }
 
-        // height fog(28.2절 RS5a — 불투명 조명 뒤, 두 경로)다.
-        if (drawMaterials && view.fog) {
+        // height fog(28.2절 RS5a — 불투명 조명 뒤, 두 경로)다. 반사 capture view는 안개의 반사
+        // capture 표시를 본다(44.5f절 개정 451 — view.fogPass).
+        if (drawMaterials && view.fogPass) {
             HeightFogInputs fogInputs;
             fogInputs.sceneColor = output.sceneColor;
             fogInputs.depth = depthAttachment;

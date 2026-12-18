@@ -103,6 +103,17 @@ struct CookContext {
     Array<CookDiagnostic>* warnings = nullptr;
 };
 
+// 처리기가 대상의 의존 간선 하나를 어떻게 쓰는지다(Docs/Design/AssetSystem 10.2절 "IG1c1 개정").
+enum class CookDependencyRule : uint8 {
+    // 지금 규칙이다 — Hard는 따라가고 Soft는 cookSoftReferences일 때만.
+    Default,
+    // 따라가지 않는다(Hard·Soft) — 쿠킹 패키지에 그 참조를 남기지 않는다는 처리기 약속이다.
+    Skip,
+    // Soft를 cookSoftReferences와 무관하게 따라간다(진단 규칙은 Soft 그대로). Hard는 Default와
+    // 같다.
+    Follow,
+};
+
 // 처리기다. Cook의 기본은 에디터 객체 그래프를 그대로 쿠킹 패키지로 쓴다(UE가 패키지를 대상
 // 플랫폼용으로 저장하는 것과 같다 — EditorOnly 필드는 writer가 뺀다).
 class ROCKS_ASSETCOOKER_API CookProcessor {
@@ -133,6 +144,24 @@ public:
         return Result<bool>::Success(false);
     }
 
+    // 이 프로파일에서 entry(대상 — 이 처리기의 타입)가 dependency 간선(Hard·Soft만 묻는다)을
+    // 어떻게 쓰는지 답한다(Docs/Design/AssetSystem 10.2절 "IG1c1 개정" — 예: 모바일 프로파일의 HQ
+    // 라이트맵 텍스처는 Skip, 레벨의 Soft 조명 자료는 Follow). 대상 계산과 에디터 원천의 준비
+    // 폐포가 이 답으로 간선을 따라간다(CookDependencyFollowed). 색인 정보(entry의 태그·의존)와
+    // 프로파일만 본다(패키지를 열지 않는다). 같은 입력이면 같은 답이어야 하고, 할당하지 않으며
+    // Registry와 인스턴스의 가변 상태를 건드리지 않는다 — 에디터 원천 Thread 방식에서는 준비
+    // 스레드(대상 계산)와 원천 소유 스레드(Begin의 준비 폐포)가 동시에 부른다. 계약: Skip이라고
+    // 답한 의존을 쿠킹 패키지에 남기지 않는다(남기면 매니페스트 검증이 실패해 쿠킹이 게시되지
+    // 않는다). 기본은 Default다.
+    virtual CookDependencyRule
+    ClassifyCookDependency(const AssetIndexEntry& entry, const TargetProfile& profile,
+                           const PackageDependencyEntry& dependency) const noexcept {
+        (void)entry;
+        (void)profile;
+        (void)dependency;
+        return CookDependencyRule::Default;
+    }
+
     // 쿠킹 패키지를 context.sink에 쓴다. 기본: WritePackage(kind Cooked, profileId·profileSettings·
     // cookerVersion, 프로파일 bulkCodec·bulkAlignment(0이면 PackageDefaultCookedBulkAlignment),
     // bulkSource, softReferenceCheck, sidecar·optionalSidecar — 출력이 null이면 Optional → Sidecar
@@ -161,7 +190,9 @@ public:
     }
 };
 
-// 대표 에셋 타입 → 처리기 표다. 처리기는 빌림이다(표보다 오래 산다). 한 스레드에서 쓴다.
+// 대표 에셋 타입 → 처리기 표다. 처리기는 빌림이다(표보다 오래 산다). 등록은 한 스레드에서 하고,
+// 등록을 마친 뒤의 Find는 여러 스레드가 동시에 불러도 된다(에디터 원천 Thread 방식 — 준비
+// 스레드와 원천 소유 스레드).
 class ROCKS_ASSETCOOKER_API CookProcessorTable {
 public:
     // fallback은 base 사슬에 등록 처리기가 없을 때 쓰는 처리기다(보통 기본 처리기).

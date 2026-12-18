@@ -986,7 +986,7 @@ Result<void> PreparePrefabCopy(const AssetTypeHookContext& context, PrefabCopyBu
 
         // 사본 칸 override payload의 에셋 문구(D10 — LevelPackage 4.2절 LZ5c2a2). 바꾼 수를 더해
         // variant·빈 prefab도 칸과 revision을 바꾼다.
-        auto texts = RewritePrefabOverrideTextIds(allocator, copy.overrides, context.asset);
+        auto texts = RewritePrefabOverrideTextIds(allocator, copy.overrides, context.asset, {});
         if (!texts) {
             return DuplicateFailed(original, "rewriting the override texts", texts.Error());
         }
@@ -994,7 +994,7 @@ Result<void> PreparePrefabCopy(const AssetTypeHookContext& context, PrefabCopyBu
         rewritten += texts.Value();
         for (PrefabPlacement& placement : copy.nested) {
             auto inner =
-                RewritePrefabOverrideTextIds(allocator, placement.overrides, context.asset);
+                RewritePrefabOverrideTextIds(allocator, placement.overrides, context.asset, {});
             if (!inner) {
                 return DuplicateFailed(original, "rewriting the nested override texts",
                                        inner.Error());

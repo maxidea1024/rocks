@@ -19,6 +19,9 @@
 //   if (targets.HasErrors()) { /* 진단 보고 — 게시하지 않음 */ }
 namespace rocks {
 
+class CookProcessor;
+class CookProcessorTable;
+
 // 쿠킹 진단이다. 같은 코드가 경고·오류로 쓰이므로(NeverCookReferenced·MissingDependency·
 // InvalidPath) 수준을 따로 둔다.
 struct CookDiagnostic {
@@ -110,6 +113,15 @@ struct CookTargetRequest {
     Span<const StringView> paths{};
     // 부분 쿠킹의 기존 매니페스트다(없으면 null).
     const CookedManifest* existing = nullptr;
+    // 처리기의 의존 판정이다(Docs/Design/AssetSystem 10.2절 "IG1c1 개정"). 둘 다 주거나 둘 다
+    // null이다(하나만 주면 InvalidArgument). 주면 대상마다 판정 처리기
+    // (FindCookDependencyClassifier)를 찾아 Hard·Soft 의존을 CookDependencyFollowed로 따라간다 —
+    // Skip은 진단·excluded 없이 빠지고, Follow인 Soft는 cookSoftReferences 없이도 따라간다(bundle
+    // 구성원은 판정하지 않는다). 디렉터리·PrimaryAsset 규칙으로 닿은 뿌리는 ImportOwner 소유자의
+    // 그 에셋 간선이 Skip이면 넣지 않는다. null이면 판정하지 않는다(모두 Default) — 대상 규칙만
+    // 보는 시험이 쓰고, 쿠킹 흐름(CookProject)과 에디터 원천 준비는 늘 준다.
+    const CookProcessorTable* processors = nullptr;
+    const TargetProfile* profile = nullptr;
 };
 
 struct CookTargetSet {
@@ -146,12 +158,35 @@ struct CookTargetSet {
 // 품은 에디터 콘텐츠는 진단 없이 뺀다. 부분 쿠킹 인자의 제외 대상은 자신은 넣지 않고 역방향
 // Build만 넓힌다.
 // 오류: 요청 인자(engineContent 포함) null·모르는 mode·EditorSource의 빈 paths·디렉터리 인자·
-// existing InvalidArgument,
-// 색인·TypeRegistry 조회 오류(ListByType의 ShuttingDown 등), 할당 실패. 설정 경로는
+// existing·processors와 profile 중 하나만 줌 InvalidArgument,
+// 색인·TypeRegistry 조회 오류(ListByType·처리기 Find의 ShuttingDown 등), 할당 실패. 설정 경로는
 // ReadCookSettings가 검증했다고 본다(형식이 틀린 항목은 InvalidArgument).
 ROCKS_ASSETCOOKER_API Result<void> ComputeCookTargets(Allocator& allocator,
                                                       const CookTargetRequest& request,
                                                       CookTargetSet& out) noexcept;
+
+// entry의 의존 판정 처리기다(Docs/Design/AssetSystem 10.2절 "IG1c1 개정" — 대상 계산과 에디터
+// 원천의 준비 폐포가 같이 쓴다). processors가 null이거나 대표 타입이 0이면 null이다. 이 프로세스에
+// 없는 타입(NotFound)·클래스가 아닌 타입(TypeMismatch)도 null이다(키 단계가 그 에셋을 진단한다).
+// 예:
+//   auto classifier = FindCookDependencyClassifier(&processors, entry);
+//   if (!classifier) { return Result<void>::Failure(classifier.Error()); }
+// 오류: processors->Find의 그 밖의 오류(종료 뒤 ShuttingDown 등).
+ROCKS_ASSETCOOKER_API Result<const CookProcessor*>
+FindCookDependencyClassifier(const CookProcessorTable* processors,
+                             const AssetIndexEntry& entry) noexcept;
+
+// entry의 dependency 간선을 따라가는지다. Hard는 판정이 Skip이 아니면, Soft는 판정이 Follow이거나
+// followSoft(cookSoftReferences — 원천은 거짓)이고 Skip이 아니면 참이다. 그 밖의 간선(EditorOnly·
+// Build·ImportOwner)은 묻지 않고 거짓이다. classifier나 profile이 null이면 판정은 Default다. 예:
+//   if (CookDependencyFollowed(classifier, &profile, entry, dependency, followSoft)) {
+//       Follow(dependency.asset);
+//   }
+ROCKS_ASSETCOOKER_API bool CookDependencyFollowed(const CookProcessor* classifier,
+                                                  const TargetProfile* profile,
+                                                  const AssetIndexEntry& entry,
+                                                  const PackageDependencyEntry& dependency,
+                                                  bool followSoft) noexcept;
 
 // type이 EditorOnly 클래스인지다(대상 계산의 EditorOnly 판정 — 에디터 원천 준비자 Begin도 쓴다,
 // Docs/Design/AssetSystem 22.4절 5 "AS5d 세부"). 타입 0·이 프로세스에 없는 타입(로드되지 않은

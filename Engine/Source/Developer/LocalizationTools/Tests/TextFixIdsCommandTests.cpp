@@ -8,6 +8,7 @@
 #include <LocalizationTools/MetadataTextGather.h>
 #include <LocalizationTools/TextFixIdsCommandlet.h>
 #include <LocalizationTools/TextSyncAssetSource.h>
+#include <LocalizationTools/TextSyncAssetWriter.h>
 #include <LocalizationTools/TextSyncCommandlet.h>
 #include <Object/AssetId.h>
 #include <Object/TypeRegistry.h>
@@ -85,35 +86,86 @@ int32 RunFix(TextSyncCommandContext* context, Span<const StringView> args, Captu
     return ran ? ran.Value() : FixNotRun;
 }
 
-// 루트·프로젝트와 extra 인자로 돌린다.
+// 가짜 writer가 받은 저장 한 번이다.
+struct FixWrite {
+    String path{TextAllocator()};
+    Guid id;
+    String file{TextAllocator()};
+    Array<Guid> ids{TextAllocator()};
+};
+
+// 받은 entry·id 목록을 적고, failPath 에셋(failAll이면 모든 에셋)이면 failure와 failReason으로
+// 실패하는 writer다.
+class FakeAssetWriter final : public TextSyncAssetWriter {
+public:
+    Result<void> ReissueTextIds(const TextSyncAssetEntry& entry, Span<const Guid> oldIds,
+                                String& reason) noexcept override {
+        FixWrite write;
+        CHECK(write.path.TryAssign(entry.path.View()));
+        write.id = entry.id;
+        CHECK(write.file.TryAssign(entry.file.View()));
+        for (const Guid& old : oldIds) {
+            CHECK(write.ids.TryPushBack(old));
+        }
+
+        CHECK(writes.TryPushBack(Move(write)));
+        if (failAll || entry.path.View() == failPath) {
+            CHECK(reason.TryAssign(failReason));
+            return Result<void>::Failure(failure);
+        }
+
+        return Result<void>::Success();
+    }
+
+    Array<FixWrite> writes{TextAllocator()};
+    // 모든 에셋을 실패시킨다(failPath는 보지 않는다).
+    bool failAll = false;
+    StringView failPath;
+    ErrorCode failure = ErrorCode::None;
+    StringView failReason;
+};
+
+// 루트·프로젝트와 extra 인자로 돌린다(writer는 context의 writer — null 가능).
 int32 RunFixWith(TypeRegistry& types, TextSyncAssetSource& source, const FixArgs& args,
-                 Span<const StringView> extra, CapturedOutput& captured) {
-    StringView all[4] = {args.root.View(), args.project.View()};
-    CHECK(extra.Size() <= 2);
+                 Span<const StringView> extra, CapturedOutput& captured,
+                 TextSyncAssetWriter* writer = nullptr) {
+    constexpr usize MaxArgs = 5;
+    StringView all[MaxArgs] = {args.root.View(), args.project.View()};
+    CHECK(extra.Size() <= MaxArgs - 2);
     usize count = 2;
     for (const StringView arg : extra) {
-        if (count < 4) {
+        if (count < MaxArgs) {
             all[count] = arg;
             ++count;
         }
     }
 
-    TextSyncCommandContext context{&types, &source};
+    TextSyncCommandContext context{&types, &source, writer};
     return RunFix(&context, Span<const StringView>(all, count), captured);
 }
 
-// 바뀜 줄 하나다(새 id는 DeriveDuplicatedTextId(asset, id)).
-String ChangeLine(StringView file, StringView id, StringView path, StringView asset,
-                  StringView reason) {
+// 새 id다(DeriveDuplicatedTextId(asset, id)).
+Guid FreshId(StringView id, StringView asset) {
     auto assetId = TryParseGuid(asset);
     auto old = TryParseGuid(id);
     CHECK(assetId && old);
-    const Guid fresh =
-        assetId && old ? DeriveDuplicatedTextId(AssetId{assetId.Value()}, old.Value()) : Guid{};
-    auto line = TryFormat(TextAllocator(), "{}: would change text id {} of {} to {} ({})\n", file,
-                          id, path, fresh, reason);
+    return assetId && old ? DeriveDuplicatedTextId(AssetId{assetId.Value()}, old.Value()) : Guid{};
+}
+
+// 바뀜 줄 하나다(verb는 미리보기 "would change"·저장 "changed").
+String ChangeLine(StringView file, StringView id, StringView path, StringView asset,
+                  StringView reason, StringView verb = "would change") {
+    auto line = TryFormat(TextAllocator(), "{}: {} text id {} of {} to {} ({})\n", file, verb, id,
+                          path, FreshId(id, asset), reason);
     CHECK(line);
     return line ? Move(line.Value()) : String(TextAllocator());
+}
+
+// id 표준형의 Guid다.
+Guid FixGuid(StringView id) {
+    auto parsed = TryParseGuid(id);
+    CHECK(parsed);
+    return parsed ? parsed.Value() : Guid{};
 }
 
 // 줄들을 잇는다.
@@ -381,14 +433,15 @@ TEST(TextFixIdsCommand_KeepErrorsAreUsage) {
                                          StringComparison::CaseSensitive));
     CHECK(source.lists == listed);
 
-    // 빈 값과 `--apply`(LZ5c3e2b 전에는 모르는 인자)도 인자를 읽을 때 걸린다.
+    // 빈 값과 writer 없는 `--apply`도 인자를 읽을 때 걸린다(에셋을 열거하지 않는다).
     struct BadArgument {
         StringView arg;
         StringView reason;
     };
     constexpr BadArgument bad[] = {
         {"--keep=", "text-fix-ids: an option has an empty value\n"},
-        {"--apply", "text-fix-ids: unknown argument\n"},
+        {"--apply", "text-fix-ids: this host cannot save assets\n"},
+        {"--force", "text-fix-ids: unknown argument\n"},
     };
     for (const BadArgument& given : bad) {
         const StringView one[] = {given.arg};
@@ -431,6 +484,36 @@ TEST(TextFixIdsCommand_MetadataOverlapChangesEveryAsset) {
     CHECK(captured.out.View() == expected.View());
     if (captured.out.View() != expected.View()) {
         Show(captured);
+    }
+
+    // --apply면 두 에셋을 모두 저장한다(바뀜 줄은 "changed"에 같은 꼬리, 에셋 차례).
+    FakeAssetWriter writer;
+    const StringView apply[] = {"--apply"};
+    CapturedOutput applied;
+    CHECK(RunFixWith(registry.types, source, args, Span<const StringView>(apply), applied,
+                     &writer) == TextFixIdsCommandSuccess);
+    const String savedMenu = ChangeLine(ShownMenuFile, metadataId.View(), "/Engine/UI/Menu", MenuId,
+                                        "also a metadata text id", "changed");
+    const String savedShop = ChangeLine(ShownShopFile, metadataId.View(), "/Game/Shop", ShopId,
+                                        "also a metadata text id", "changed");
+    const StringView savedLines[] = {savedMenu.View(), savedShop.View(),
+                                     "text-fix-ids: 1 text ids, 2 changes saved in 2 assets; run "
+                                     "text-sync to update the source files\n"};
+    const String savedExpected = Lines(Span<const StringView>(savedLines));
+    CHECK(applied.out.View() == savedExpected.View());
+    if (applied.out.View() != savedExpected.View()) {
+        Show(applied);
+    }
+
+    const Guid oldId = FixGuid(metadataId.View());
+    CHECK(writer.writes.Size() == 2);
+    if (writer.writes.Size() == 2) {
+        CHECK(writer.writes[0].path.View() == "/Engine/UI/Menu");
+        CHECK(writer.writes[0].id == FixGuid(MenuId));
+        CHECK(writer.writes[0].ids.Size() == 1 && writer.writes[0].ids[0] == oldId);
+        CHECK(writer.writes[1].path.View() == "/Game/Shop");
+        CHECK(writer.writes[1].id == FixGuid(ShopId));
+        CHECK(writer.writes[1].ids.Size() == 1 && writer.writes[1].ids[0] == oldId);
     }
 }
 
@@ -534,8 +617,8 @@ TEST(TextFixIdsCommand_SameAssetIdMakesNoPlan) {
     CHECK(captured.out.View().IsEmpty());
     constexpr StringView expected =
         "Content/Shop.rasset: error: /Game/Shop has the same AssetId "
-        "0b000000-0000-0000-0000-000000000022 as /Engine/UI/MenuCopy; give one of them a new "
-        "AssetId first\n"
+        "0b000000-0000-0000-0000-000000000022 as /Engine/UI/MenuCopy; run asset-fix-duplicate-id "
+        "on one of them first (it also gives its asset texts new ids)\n"
         "text-fix-ids: 1 errors in the asset texts; no plan was made\n";
     CHECK(captured.err.View() == expected);
     if (captured.err.View() != expected) {
@@ -648,6 +731,257 @@ TEST(TextFixIdsCommand_ContextNeedsTypesAndAssets) {
     CHECK(!ran);
     CHECK(!ran && ran.Error() == ErrorCode::InvalidArgument);
     CHECK(source.lists == 0);
+}
+
+// --apply 시험의 에셋이다: TextA는 MenuCopy·Shop, TextB는 Menu·MenuCopy가 쓴다.
+constexpr FakeText ApplyMenuTexts[] = {{TextB, "Shop", "caption"}};
+constexpr FakeText ApplyCopyTexts[] = {{TextB, "Shop", "caption"}, {TextA, "Welcome", "title"}};
+
+struct ApplyAssets {
+    const FakeAsset assets[3] = {
+        {TextSyncAssetMount::Engine, "/Engine/UI/Menu", MenuId, MenuFile,
+         Span<const FakeText>(ApplyMenuTexts)},
+        {TextSyncAssetMount::Engine, "/Engine/UI/MenuCopy", CopyId, CopyFile,
+         Span<const FakeText>(ApplyCopyTexts)},
+        {TextSyncAssetMount::Game, "/Game/Shop", ShopId, ShopFile,
+         Span<const FakeText>(SharedShopTexts)},
+    };
+};
+
+// --apply는 에셋마다 writer를 한 번 부른다(에셋 차례, entry는 공급의 경로·id·파일, id 목록은
+// GuidLess 순). 저장한 바뀜 줄은 "changed"이고 끝줄은 저장 수다. `--keep`으로 한 에셋에 두 id가
+// 모이면 한 번에 둘을 넘긴다.
+TEST(TextFixIdsCommand_ApplySavesEachAsset) {
+    FakeAssetRegistry registry;
+    CommandScratch scratch;
+    MakeFixRepository(scratch);
+    const ApplyAssets fixture;
+    FakeAssetSource source(scratch, Span<const FakeAsset>(fixture.assets));
+    const FixArgs args(scratch);
+
+    // writer가 있어도 --apply가 없으면 미리보기다(writer를 부르지 않는다).
+    FakeAssetWriter idle;
+    CapturedOutput preview;
+    CHECK(RunFixWith(registry.types, source, args, Span<const StringView>(), preview, &idle) ==
+          TextFixIdsCommandSuccess);
+    const String previewCopy = ChangeLine(ShownCopyFile, TextB, "/Engine/UI/MenuCopy", CopyId,
+                                          "shared with /Engine/UI/Menu");
+    const String previewShop =
+        ChangeLine(ShownShopFile, TextA, "/Game/Shop", ShopId, "shared with /Engine/UI/MenuCopy");
+    const StringView previewLines[] = {previewShop.View(), previewCopy.View(),
+                                       "text-fix-ids: 2 text ids, 2 changes (preview; nothing was "
+                                       "saved)\n"};
+    const String previewExpected = Lines(Span<const StringView>(previewLines));
+    CHECK(preview.out.View() == previewExpected.View());
+    if (preview.out.View() != previewExpected.View()) {
+        Show(preview);
+    }
+
+    CHECK(idle.writes.IsEmpty());
+
+    FakeAssetWriter writer;
+    const StringView apply[] = {"--apply"};
+    CapturedOutput captured;
+    CHECK(RunFixWith(registry.types, source, args, Span<const StringView>(apply), captured,
+                     &writer) == TextFixIdsCommandSuccess);
+    const String copy = ChangeLine(ShownCopyFile, TextB, "/Engine/UI/MenuCopy", CopyId,
+                                   "shared with /Engine/UI/Menu", "changed");
+    const String shop = ChangeLine(ShownShopFile, TextA, "/Game/Shop", ShopId,
+                                   "shared with /Engine/UI/MenuCopy", "changed");
+    const StringView lines[] = {copy.View(), shop.View(),
+                                "text-fix-ids: 2 text ids, 2 changes saved in 2 assets; run "
+                                "text-sync to update the source files\n"};
+    const String expected = Lines(Span<const StringView>(lines));
+    CHECK(captured.out.View() == expected.View());
+    CHECK(captured.err.View().IsEmpty());
+    if (captured.out.View() != expected.View()) {
+        Show(captured);
+    }
+
+    CHECK(writer.writes.Size() == 2);
+    if (writer.writes.Size() == 2) {
+        const String copyFile = scratch.Path(CopyFile);
+        CHECK(writer.writes[0].path.View() == "/Engine/UI/MenuCopy");
+        CHECK(writer.writes[0].id == FixGuid(CopyId));
+        CHECK(writer.writes[0].file.View() == copyFile.View());
+        CHECK(writer.writes[0].ids.Size() == 1);
+        CHECK(!writer.writes[0].ids.IsEmpty() && writer.writes[0].ids[0] == FixGuid(TextB));
+        const String shopFile = scratch.Path(ShopFile);
+        CHECK(writer.writes[1].path.View() == "/Game/Shop");
+        CHECK(writer.writes[1].id == FixGuid(ShopId));
+        CHECK(writer.writes[1].file.View() == shopFile.View());
+        CHECK(writer.writes[1].ids.Size() == 1);
+        CHECK(!writer.writes[1].ids.IsEmpty() && writer.writes[1].ids[0] == FixGuid(TextA));
+    }
+
+    // /Game/Shop을 남기면 MenuCopy 한 에셋에 TextA·TextB가 모인다(한 번, GuidLess 순).
+    FakeAssetWriter together;
+    const StringView keep[] = {"--apply", "--keep=/Game/Shop"};
+    CapturedOutput kept;
+    CHECK(RunFixWith(registry.types, source, args, Span<const StringView>(keep), kept, &together) ==
+          TextFixIdsCommandSuccess);
+    const String first = ChangeLine(ShownCopyFile, TextA, "/Engine/UI/MenuCopy", CopyId,
+                                    "shared with /Game/Shop", "changed");
+    const String second = ChangeLine(ShownCopyFile, TextB, "/Engine/UI/MenuCopy", CopyId,
+                                     "shared with /Engine/UI/Menu", "changed");
+    const StringView keptLines[] = {first.View(), second.View(),
+                                    "text-fix-ids: 2 text ids, 2 changes saved in 1 assets; run "
+                                    "text-sync to update the source files\n"};
+    const String keptExpected = Lines(Span<const StringView>(keptLines));
+    CHECK(kept.out.View() == keptExpected.View());
+    if (kept.out.View() != keptExpected.View()) {
+        Show(kept);
+    }
+
+    CHECK(together.writes.Size() == 1);
+    if (together.writes.Size() == 1) {
+        const Array<Guid>& ids = together.writes[0].ids;
+        CHECK(ids.Size() == 2);
+        CHECK(ids.Size() == 2 && GuidLess(ids[0], ids[1]));
+        CHECK(ids.Size() == 2 && ids[0] == FixGuid(TextA) && ids[1] == FixGuid(TextB));
+    }
+}
+
+// 바뀜이 없으면 writer를 부르지 않고 저장 끝줄이다. `--apply` 두 번은 사용법 오류다.
+TEST(TextFixIdsCommand_ApplyWithoutChanges) {
+    FakeAssetRegistry registry;
+    CommandScratch scratch;
+    MakeFixRepository(scratch);
+    const FakeAsset assets[] = {
+        {TextSyncAssetMount::Engine, "/Engine/UI/Menu", MenuId, MenuFile,
+         Span<const FakeText>(MenuTexts)},
+    };
+    FakeAssetSource source(scratch, Span<const FakeAsset>(assets));
+    const FixArgs args(scratch);
+    FakeAssetWriter writer;
+    const StringView apply[] = {"--apply"};
+    CapturedOutput captured;
+    CHECK(RunFixWith(registry.types, source, args, Span<const StringView>(apply), captured,
+                     &writer) == TextFixIdsCommandSuccess);
+    CHECK(captured.out.View() == "text-fix-ids: 0 text ids, 0 changes saved in 0 assets; run "
+                                 "text-sync to update the source files\n");
+    CHECK(writer.writes.IsEmpty());
+
+    const StringView twice[] = {"--apply", "--apply"};
+    CapturedOutput repeated;
+    const usize listed = source.lists;
+    CHECK(RunFixWith(registry.types, source, args, Span<const StringView>(twice), repeated,
+                     &writer) == TextFixIdsCommandUsage);
+    CHECK(repeated.err.View().StartsWith("text-fix-ids: the same --apply is given twice\n",
+                                         StringComparison::CaseSensitive));
+    CHECK(source.lists == listed);
+}
+
+// 못 쓴 에셋은 진단하고 남은 에셋을 계속 쓴다(실패 끝줄, 종료 1 — 이유가 비면 `: ` 꼬리가 없다).
+// OutOfMemory는 명령 실패이고 남은 에셋을 쓰지 않는다(앞서 저장한 에셋의 줄은 남는다).
+TEST(TextFixIdsCommand_ApplyContinuesAfterAFailure) {
+    FakeAssetRegistry registry;
+    CommandScratch scratch;
+    MakeFixRepository(scratch);
+    const ApplyAssets fixture;
+    FakeAssetSource source(scratch, Span<const FakeAsset>(fixture.assets));
+    const FixArgs args(scratch);
+    const StringView apply[] = {"--apply"};
+
+    FakeAssetWriter writer;
+    writer.failPath = "/Engine/UI/MenuCopy";
+    writer.failure = ErrorCode::Busy;
+    writer.failReason = "the package has unsaved edits";
+    CapturedOutput captured;
+    CHECK(RunFixWith(registry.types, source, args, Span<const StringView>(apply), captured,
+                     &writer) == TextFixIdsCommandFailed);
+    const String shop = ChangeLine(ShownShopFile, TextA, "/Game/Shop", ShopId,
+                                   "shared with /Engine/UI/MenuCopy", "changed");
+    CHECK(captured.out.View() == shop.View());
+    constexpr StringView expected =
+        "Engine/Content/UI/MenuCopy.rasset: error: the text ids of asset /Engine/UI/MenuCopy could "
+        "not be saved (Busy): the package has unsaved edits\n"
+        "text-fix-ids: 1 assets could not be saved; 1 assets were saved\n";
+    CHECK(captured.err.View() == expected);
+    if (captured.err.View() != expected) {
+        Show(captured);
+    }
+
+    // 실패 뒤 둘째 에셋도 entry를 그대로 받는다.
+    CHECK(writer.writes.Size() == 2);
+    if (writer.writes.Size() == 2) {
+        const String shopFile = scratch.Path(ShopFile);
+        CHECK(writer.writes[1].path.View() == "/Game/Shop");
+        CHECK(writer.writes[1].id == FixGuid(ShopId));
+        CHECK(writer.writes[1].file.View() == shopFile.View());
+        CHECK(writer.writes[1].ids.Size() == 1 && writer.writes[1].ids[0] == FixGuid(TextA));
+    }
+
+    // 모두 실패하고 이유가 비면 진단에 `: ` 꼬리가 없다.
+    FakeAssetWriter refusing;
+    refusing.failAll = true;
+    refusing.failure = ErrorCode::IoError;
+    CapturedOutput refused;
+    CHECK(RunFixWith(registry.types, source, args, Span<const StringView>(apply), refused,
+                     &refusing) == TextFixIdsCommandFailed);
+    CHECK(refused.out.View().IsEmpty());
+    constexpr StringView refusedExpected =
+        "Engine/Content/UI/MenuCopy.rasset: error: the text ids of asset /Engine/UI/MenuCopy could "
+        "not be saved (IoError)\n"
+        "Content/Shop.rasset: error: the text ids of asset /Game/Shop could not be saved "
+        "(IoError)\n"
+        "text-fix-ids: 2 assets could not be saved; 0 assets were saved\n";
+    CHECK(refused.err.View() == refusedExpected);
+    if (refused.err.View() != refusedExpected) {
+        Show(refused);
+    }
+
+    CHECK(refusing.writes.Size() == 2);
+
+    // 둘째 에셋의 OutOfMemory는 명령 실패다(첫 에셋의 저장 줄은 남는다).
+    FakeAssetWriter starved;
+    starved.failPath = "/Game/Shop";
+    starved.failure = ErrorCode::OutOfMemory;
+    CapturedOutput failed;
+    CHECK(RunFixWith(registry.types, source, args, Span<const StringView>(apply), failed,
+                     &starved) == TextFixIdsCommandFailed);
+    const String copy = ChangeLine(ShownCopyFile, TextB, "/Engine/UI/MenuCopy", CopyId,
+                                   "shared with /Engine/UI/Menu", "changed");
+    CHECK(failed.out.View() == copy.View());
+    CHECK(failed.err.View() == "text-fix-ids: failed (OutOfMemory)\n");
+    if (failed.out.View() != copy.View()) {
+        Show(failed);
+    }
+
+    CHECK(starved.writes.Size() == 2);
+}
+
+// 계획 오류(표준형이 아닌 id·`--keep` 오류)가 있으면 writer를 부르지 않는다.
+TEST(TextFixIdsCommand_ApplyNeedsACleanPlan) {
+    FakeAssetRegistry registry;
+    CommandScratch scratch;
+    MakeFixRepository(scratch);
+    constexpr FakeText bad[] = {{"Not.An.Id", "Welcome", "title"}};
+    const FakeAsset broken[] = {
+        {TextSyncAssetMount::Engine, "/Engine/UI/Menu", MenuId, MenuFile,
+         Span<const FakeText>(bad)},
+        {TextSyncAssetMount::Game, "/Game/Shop", ShopId, ShopFile, Span<const FakeText>(bad)},
+    };
+    FakeAssetSource brokenSource(scratch, Span<const FakeAsset>(broken));
+    const FixArgs args(scratch);
+    const StringView apply[] = {"--apply"};
+    FakeAssetWriter writer;
+    CapturedOutput captured;
+    CHECK(RunFixWith(registry.types, brokenSource, args, Span<const StringView>(apply), captured,
+                     &writer) == TextFixIdsCommandFailed);
+    CHECK(captured.err.View().EndsWith(
+        "text-fix-ids: 2 errors in the asset texts; no plan was made\n",
+        StringComparison::CaseSensitive));
+    CHECK(writer.writes.IsEmpty());
+
+    const ApplyAssets fixture;
+    FakeAssetSource source(scratch, Span<const FakeAsset>(fixture.assets));
+    const StringView keep[] = {"--apply", "--keep=/Engine/Gone"};
+    CapturedOutput kept;
+    CHECK(RunFixWith(registry.types, source, args, Span<const StringView>(keep), kept, &writer) ==
+          TextFixIdsCommandUsage);
+    CHECK(kept.out.View().IsEmpty());
+    CHECK(writer.writes.IsEmpty());
 }
 
 } // namespace text_fix_ids_command_tests_file

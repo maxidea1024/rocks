@@ -4,18 +4,19 @@
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
-#include <Core/Memory/UniquePtr.h>
-#include <Core/Result.h>
-#include <Core/TypeKey.h>
-#include <Object/ObjectHandle.h>
-#include <Terrain/TerrainAllocator.h>
-#include <Terrain/World/TerrainInfo.h>
-#if ROCKS_WITH_EDITOR_DATA
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Transform.h>
 #include <Core/Math/Vector3.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
+#include <Core/Result.h>
+#include <Core/TypeKey.h>
 #include <Object/AssetId.h>
+#include <Object/ObjectHandle.h>
+#include <Terrain/Query/TerrainHeightfieldSource.h>
+#include <Terrain/TerrainAllocator.h>
+#include <Terrain/World/TerrainInfo.h>
+#if ROCKS_WITH_EDITOR_DATA
 #include <Terrain/World/TerrainMergeBatch.h>
 #include <Terrain/World/TerrainMergeKind.h>
 #include <Terrain/World/TerrainWorldRayHit.h>
@@ -79,6 +80,32 @@ public:
     //   (void)subsystem->PruneGone(guid);
     //   const TerrainInfo* info = subsystem->FindInfo(guid);
     bool PruneGone(const Guid& terrainGuid) noexcept;
+
+    // 충돌 데이터 질의다(4.6절 6 — UE ALandscapeProxy::GetHeightAtLocation·
+    // GetPhysicalMaterialAtLocation, 모든 빌드). TerrainProxy의 같은 이름 함수가 자기 terrainGuid로
+    // 부른다. world 점을 지형 frame(TerrainToWorld와 같은 값)으로 역변환해 칸 키(floor(x / CSQ),
+    // floor(y / CSQ))의 충돌 component를 찾는다. 지형·frame·component·데이터·고른 형상이 없으면
+    // 비움이다(오류 아님). frame이 0 scale이라 역변환이 안 되면 Warning과 비움이다.
+    //
+    // 사용 예:
+    //   if (auto z = subsystem->CollisionHeightAtLocation(guid, location,
+    //                                                    TerrainHeightfieldSource::Complex)) {
+    //       foot.z = *z;   // world Z(cm)
+    //   }
+    //
+    // 높이: component 로컬 (x, y)를 형상 격자 좌표(÷ 표본 간격 CSQ / 형상 칸 수)로 바꿔 격자 안으로
+    // clamp하고, 칸 삼각형 보간한 로컬 높이(cm)를 지형 frame으로 world 점 (x, y, h)로 돌린 Z다.
+    // 대각선·식은 TerrainHeightQuery::SampleHeightAt과 같고 구멍 칸도 값을 준다. mip 0 복잡 형상은
+    // 에디터 HeightAtLocation과 같은 값이다(UE는 mip > 0이면 격자가 어긋난다 — 4.6절 6).
+    Optional<double> CollisionHeightAtLocation(const Guid& terrainGuid, const Vec3d& worldLocation,
+                                               TerrainHeightfieldSource source) noexcept;
+
+    // 물리 재질: 같은 칸(clamp)의 칸 재질 번호가 가리키는 재질 테이블 항목의 물리 재질 에셋 id다.
+    // 빈 id는 엔진 기본 재질이다(UE GEngine->DefaultPhysMaterial). 구멍 칸·테이블 밖 번호는
+    // 비움이다.
+    Optional<AssetId> CollisionPhysicalMaterialAtLocation(const Guid& terrainGuid,
+                                                          const Vec3d& worldLocation,
+                                                          TerrainHeightfieldSource source) noexcept;
 
 #if ROCKS_WITH_EDITOR_DATA
     // 병합 예약 테이블이다(2.7절 TN2c2a·5.4절 — 예약하는 쪽과 처리는 에디터 TN2d). 예약은 종류를
@@ -240,6 +267,19 @@ private:
     void AddCollisionComponent(TerrainInfo& info, ObjectHandle proxy, ObjectHandle component,
                                IntVec2 sectionBase) noexcept;
     void RemoveCollisionComponent(TerrainInfo& info, ObjectHandle component) noexcept;
+    // 지형 정점 공간 → world 변환이다(TerrainToWorld와 충돌 질의가 쓴다 — 사라진 proxy는 정리하고
+    // 한 번 더 찾는다, 빌리기·root 읽기 실패는 Warning과 비움).
+    Optional<Transform> FrameOf(TerrainInfo& info) noexcept;
+    // 충돌 질의의 공통 앞부분이다: frame·지형 로컬 점·칸 키의 충돌 component를 찾는다(없으면 거짓).
+    struct CollisionQueryTarget {
+        Transform frame;
+        Vec3d local;
+        IntVec2 key{};
+        ObjectHandle component{};
+        int32 componentSizeQuads = 0;
+    };
+    bool FindCollisionQueryTarget(const Guid& terrainGuid, const Vec3d& worldLocation,
+                                  CollisionQueryTarget& out) noexcept;
 #if ROCKS_WITH_EDITOR_DATA
     // 주인과 region 하나를 맞춘다(에디터 World만 — 2.7절). 둘 중 등록 hook 안에서 빌린 쪽은
     // 참조로, 나머지는 handle로 빌린다. 값이 바뀌면 region을 info의 재저장 목록에 넣는다.
@@ -257,7 +297,6 @@ private:
     // 묶음을 한 번 만들어 본다. World API 밖 파괴로 사라진 component를 만나면 거짓(부르는 쪽이
     // 정리하고 다시 부른다).
     bool BuildHeightQuery(TerrainInfo& info) noexcept;
-    Optional<Transform> FrameOf(TerrainInfo& info) noexcept;
     // 묶음의 component 사본을 다시 복사한다(알림이 묶음이 있을 때 부른다). 묶음에 없었거나 읽을 수
     // 없게 됐으면 묶음을 버린다.
     Result<void> RefreshQueryCopy(TerrainInfo& info, const TerrainComponent& component,

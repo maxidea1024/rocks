@@ -76,10 +76,10 @@ TN2는 열 묶음으로 나눠 묶음마다 커밋·리뷰한다. TN2b2b1은 끝
 | TN3a | `Terrain` | `TerrainCollisionComponent`·`TerrainCollisionData`·형식·hook 짝, 등록·충돌 칸 테이블, proxy 충돌 공유 속성(`defaultPhysicalMaterial`·`collisionMipLevel`·`simpleCollisionMipLevel`·`bodyCollision`·`generateOverlapEvents`)과 넣기, body 형상·풀어 둔 재질 테이블, 물리 반영(4.6절 1–3), 끝(개정 80) | 형상 원소·질의 마커(같은 mip·다른 mip), 칸 재질·구멍 255가 형상에 들어감, override가 칸 재질을 바꾸지 않음, 거울 scale, ray·sweep·overlap이 구멍을 지남, `ReplaceHeightfield` 반영과 원소 구성 변경 재생성, hook 왕복·손상·새 판, 등록 거부, 공유 속성 넣기 |
 | TN3b | `TerrainTools` | `TerrainCollisionSource`, `TerrainCollisionBuild`(4.6절 4 — mip clamp·크기·mip 높이·우세 layer·칸 재질과 재질 테이블), 끝(개정 82) | UE 식 직접 계산과 비교(mip 0–최대, subsection 1·2, 공유 경계), 우세 layer 문턱·구멍 170·같은 weight·후보 없음, 단순 mip, 칸 재질 순서(UE `AddUnique`)·기본 재질 사슬·재질 읽기 실패 Warning |
 | TN3c1 | `Terrain`·`TerrainTools`·`TerrainEditor` | `TerrainMergeKind::Collision`(4), 만들기 짝, 병합 처리의 충돌 단계(미룸 따름 — 4.6절 5 TN3c1 세부, 개정 83), `TerrainEditorCollisionSource`와 처리기 연결, 끝(개정 84) | 칠·높이 편집 뒤 형상 값, 미룬 component는 놓은 뒤 갱신, undo·redo 뒤 다시 만듦, Collision 예약만, 같은 데이터는 넣지 않음, 짝 없음 Warning, 소스 실패·배치 어긋남은 예약 되돌림, 에디터 소스(layer 값·물리 재질 값·실패) |
-| TN3c2 | `Terrain`·`TerrainEditor` | proxy mip·기본 물리 재질 편집 예약(`TerrainProxy::AfterEdit`·`AfterUndo`), 물리 재질 에셋 변경 예약(`ReservePhysicalMaterialsChanged`)(4.6절 5) | mip·기본 재질 편집·undo, 진행 중 미리보기는 예약 안 함, layer 재질만 바뀜, 물리 재질 값 바뀜 |
-| TN3c3 | `TerrainEditor` | 열기 검사(짝 없음 Warning, 데이터 없음·크기 다름 예약)(4.6절 5) | 열기 검사 예약, 저장·다시 열기 뒤 형상 같음, Tryout 복제 World의 충돌 |
-| TN3d | `Terrain` | `TerrainProxy::GetHeightAtLocation`·`GetPhysicalMaterialAtLocation`(4.6절 6) | mip 0 복잡 = `HeightAtLocation`, mip > 0·단순, 구멍 칸 재질 없음, 범위 밖 |
-| TN3e | `Terrain` 시험 | World 시험: 캐릭터가 지형 위를 걷고 구멍으로 떨어진다(Gameplay CharacterMovement — 시험 의존만) | 1.1절 5 |
+| TN3c2 | `Terrain`·`TerrainEditor` | proxy mip·기본 물리 재질 편집 예약(`TerrainProxy::AfterEdit`·`AfterUndo`), 물리 재질 에셋 변경 예약(`ReservePhysicalMaterialsChanged`)(4.6절 5), 끝(개정 85) | mip·기본 재질 편집·undo, 진행 중 미리보기는 예약 안 함, layer 재질만 바뀜, 물리 재질 값 바뀜 |
+| TN3c3 | `Terrain`·`TerrainEditor` | 열기 검사(짝 만들기·짝만 남은 것 없애기, 데이터 없음·크기 다름·재질 값 다름 예약)(4.6절 5 TN3c3 세부, 개정 86) | 열기 검사 예약, 저장·다시 열기 뒤 형상 같음, Tryout 복제 World의 충돌 |
+| TN3d | `Terrain` | `TerrainProxy::GetHeightAtLocation`·`GetPhysicalMaterialAtLocation`(4.6절 6), 끝(개정 88) | mip 0 복잡 = `HeightAtLocation`, mip > 0·단순, 구멍 칸 재질 없음, 범위 밖 |
+| TN3e | `Terrain` 시험 | World 시험: 캐릭터가 지형 위를 걷고 구멍으로 떨어진다(Gameplay CharacterMovement — 시험 의존만), 끝(개정 88 — `Terrain_CharacterWalksAndFallsThroughHole`) | 1.1절 5 |
 
 ### 10.2 선행(다른 문서의 단계)
 

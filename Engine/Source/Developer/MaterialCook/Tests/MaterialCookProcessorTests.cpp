@@ -3505,12 +3505,23 @@ TEST(MaterialCook_EngineDefaultMaterialComplete) {
         // MS3e: 기본 머티리얼의 job은 사용 대상이 비어도 등록부 머티리얼 정점 입력 전부로 센다.
         REQUIRE(jobs.Size() == 1);
         CHECK(jobs[0].vertexInputs == render::RendererVertexInputTypes().Size());
-        // 기본 머티리얼은 머티리얼 정점 입력 전부(StaticMesh·SkinnedMesh — 38.5a절 RS12a)다.
+        // 기본 머티리얼은 렌더러 머티리얼 정점 입력 전부(StaticMesh·SkinnedMesh — 38.5a절 RS12a,
+        // SkinnedMeshMorph — 38.5c절 RS12c, SkinnedMeshCloth — 38.5e절 RS12e)다. 입력이 늘어도
+        // 시험이 깨지지 않게 위치 대신 포함 여부로 본다.
         REQUIRE(sink.inputs.Size() == render::RendererVertexInputTypes().Size());
-        // 묶음 입력은 id 순이다.
-        const bool staticFirst = sink.inputs[0] == render::StaticMeshVertexInputName.hash;
-        CHECK(sink.inputs[staticFirst ? 0 : 1] == render::StaticMeshVertexInputName.hash);
-        CHECK(sink.inputs[staticFirst ? 1 : 0] == render::SkinnedMeshVertexInputName.hash);
+        for (const shader::ShaderVertexInputType& input : render::RendererVertexInputTypes()) {
+            usize matches = 0;
+            for (const shader::VertexInputTypeId id : sink.inputs) {
+                matches += id == input.id ? 1u : 0u;
+            }
+
+            CHECK(matches == 1);
+        }
+
+        // 묶음 입력은 id 순이다(등록부 Freeze 정렬).
+        for (usize index = 1; index < sink.inputs.Size(); ++index) {
+            CHECK(sink.inputs[index - 1] < sink.inputs[index]);
+        }
     }
 
     // UI 머티리얼 pass 두 타입(UiMaterialVertex·Pixel)도 머티리얼 셰이더 타입이라 완결 검사가

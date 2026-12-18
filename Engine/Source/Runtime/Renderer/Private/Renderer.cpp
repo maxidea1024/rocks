@@ -690,8 +690,9 @@ void Renderer::BuildSkyLightFrame(RenderScene& scene) noexcept {
     }
 
     const RenderHeightFogDesc& fog = scene.Lights().HeightFog();
-    // 실시간 capture는 안개의 실시간 capture 표시를 본다(44.5f절 VC6c1 — UE FogRendering.cpp:135).
-    if (fog.present && (!skyLight_.desc.realTimeCapture || fog.visibleInRealTimeSkyCaptures)) {
+    // 실시간 capture는 안개의 실시간 capture 표시를 본다(44.5f절 VC6c1 — UE FogRendering.cpp:135,
+    // 비실시간 capture는 위에서 돌아갔다).
+    if (fog.present && fog.visibleInRealTimeSkyCaptures) {
         skyLight_.fog = true;
         skyLight_.fogConstants =
             ComputeHeightFogConstants(fog, sky.capturePosition.z, HeightFogSunOf(scene.Lights()),
@@ -1101,6 +1102,11 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     }
 
     result.fog = result.fog || !result.localFogVolumes.instances.IsEmpty();
+    // 반사 capture view는 장면 height fog가 반사 capture에 보이지 않으면 fog pass를 돌지
+    // 않는다(44.5f절 개정 451 — UE FogRendering.cpp:520–531, 그 pass가 합성하는 지역 안개 볼륨도
+    // 빠진다).
+    result.fogPass =
+        result.fog && !(reflectionCapture && fogDrawn && !fog.visibleInReflectionCaptures);
     // 볼륨 주입(40.5f절 LFV2 — UE ShouldRenderLocalFogVolumeInVolumetricFog)이다.
     result.localFogVolumes.intoVolumetricFog = localFogVolume_.renderIntoVolumetricFog &&
                                                result.volumetricFog.enabled &&
