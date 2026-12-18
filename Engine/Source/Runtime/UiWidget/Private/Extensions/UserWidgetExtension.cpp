@@ -15,6 +15,9 @@ void UserWidgetExtension::OnPreConstruct(ObjectRegistry&, UserWidget&) noexcept 
 void UserWidgetExtension::OnConstruct(ObjectRegistry&, UserWidget&) noexcept {
 }
 
+void UserWidgetExtension::OnHostAttached(ObjectRegistry&, UserWidget&) noexcept {
+}
+
 void UserWidgetExtension::OnDestruct(ObjectRegistry&, UserWidget&) noexcept {
 }
 

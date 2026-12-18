@@ -14,7 +14,7 @@
 | LS3 | Sparks `class X : LevelScript` 끝단 시험, `RequestDestroy` 거부의 위치별 보고, R3 재생성 묶음의 LevelScript 순서(11.9절) | Sparks |
 | LS4 | 편집기: Outliner "레벨 스크립트" 항목, 열기·참조 추가·이벤트 추가·제거 명령, undo, `DefaultLevelScriptClass`, LSP 명령(4.8절, 11.10절) | Strata·Sparks |
 
-상태(개정 4, 2026-12-18): LS1a·LS1b 구현 끝(`World/Private/WorldLevelScripts.cpp` 외, 시험 11.11절), LS2 구현 끝(`World/Private/LevelSaveChecks.cpp` `CheckLevelScriptRules` 외, 시험 11.8절). 엔진 런타임 몫은 끝났다. LS3·LS4는 Sparks·Strata 몫이다.
+상태(개정 5, 2026-12-18): LS1a·LS1b 구현 끝(`World/Private/WorldLevelScripts.cpp` 외, 시험 11.11절), LS2 구현 끝(`World/Private/LevelSaveChecks.cpp` `CheckLevelScriptRules` 외, 시험 11.8절), LS3 구현 끝(11.9절 — ScriptRuntime 42장 34절 LS3a·LS3b·LS3c). LS4(Strata·Sparks 편집기 몫)만 남았다.
 
 ### 11.1 타입(LS1a)
 
@@ -113,6 +113,8 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
 - `RequestDestroy`의 거부(World `InvalidArgument`)를 위치별 1회 보고(fault 아님 — 4.4절).
 - R3 재생성 묶음이 LevelScript를 그 Level의 묶음에서 마지막에 깨운다(LD8).
 - 설계: ScriptRuntime 42장 34절(개정 401 — 무시한 요청의 위치별 기록 `VmHostCall::Ignore`·`RefusedRequestCapture`, 재생성 끝내기 두 번 돌기, 끝단 시험 `ScriptLevelHooks/Tests`).
+- 상태: 끝. LS3a 위치별 보고(VM `VmSession::IgnoredSites`·ObjectRuntime `RefusedRequestCapture`·`ScriptHost` Warning — 위치마다 한 줄, 그 뒤는 세기만), LS3b 재생성 끝내기 두 번(`ScriptRegenerationHandler::FinishesLast` — World 판정은 `IsLevelScript`), LS3c 끝단 시험(`ScriptLevelHooks/Tests/ScriptLevelScriptTests.cpp` — 저장·쿠킹·로드, 내림 순서, cookKey, 위치별 보고, 재생성 순서).
+- 남은 빈틈(LS3 밖): Sparks `Log.*`가 엔진 로그로 가지 않는다(ScriptRuntime 12-EI3b2). 그래서 끝단 시험은 내림 순서를 로그가 아니라 WorldService(`Trail`) 값으로 본다.
 
 ### 11.10 편집기(LS4 — Strata)
 

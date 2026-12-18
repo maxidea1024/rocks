@@ -11,6 +11,8 @@
 namespace rocks::ui {
 
 struct ViewModelViewData;
+struct ViewModelDeferredBindings;
+class UiHostServices;
 class WidgetModelConnections;
 
 // UserWidget 인스턴스의 ViewModel 소스와 결합 실행이다(Docs/Design/UiToolkit/53-Ut6Completion/
@@ -28,6 +30,11 @@ class WidgetModelConnections;
 // 따라 바뀜: Construct된 동안 전역 모음이 바뀌면 GlobalCollection 소스를, 조상 소스가 바뀌면
 // Context 소스를 다시 정한다(수동으로 설정한 정의는 빼고). 이 인스턴스의 소스가 바뀌면 이것을
 // 문맥으로 쓰는 자손에게 알린다.
+//
+// 실행 시점(53.5.2절 8항 — UE UMVVMBindingSubsystem): Immediate 결합은 통지 안에서, Delayed 결합은
+// 통지된 (결합, 방향)을 모아 배치 전에 한 번, Tick 결합은 매 프레임 배치 전에 실행한다. 지연·매
+// 프레임 실행은 UserWidget Element가 붙은 호스트 묶음의 배치 전 대기열에서 돌고, 트리에 붙지
+// 않은 동안은 기다린다(붙으면 돈다 — 그 전에 값이 필요하면 FlushDelayed).
 ROCKS_CLASS()
 class ROCKS_UIWIDGET_API WidgetViewModels final : public UserWidgetExtension {
     ROCKS_GENERATED_BODY()
@@ -54,13 +61,38 @@ public:
     usize ActiveBindingCount() const noexcept;
     // 이 인스턴스의 소스를 문맥으로 쓰는 자손 수다(시험·진단).
     usize ContextChildCount() const noexcept;
+    // 기다리는 지연 결합을 지금 실행한다(53.5.2절 8항 — 트리에 붙지 않은 위젯의 값을 읽어야 하는
+    // 코드). 한 번 부를 때 (결합, 방향)마다 한 번이고, 그 사이 다시 든 것은 남는다. Tick 결합은
+    // 돌리지 않는다. 실행한 수다.
+    //
+    // 사용 예:
+    //   models->FlushDelayed(objects);   // 화면 밖 위젯 값을 읽기 전에
+    usize FlushDelayed(ObjectRegistry& objects) noexcept;
+    // 실행을 기다리는 지연 결합 (결합, 방향) 수다(시험·진단).
+    usize PendingDelayedCount() const noexcept;
 
     void OnConstruct(ObjectRegistry& objects, UserWidget& owner) noexcept override;
+    void OnHostAttached(ObjectRegistry& objects, UserWidget& owner) noexcept override;
     void OnDestruct(ObjectRegistry& objects, UserWidget& owner) noexcept override;
 
 private:
     friend struct ViewModelInstanceSetup;
     friend struct ViewModelSourcePreparation;
+    friend struct ViewModelDeferredBindings;
+
+    // 배치 전 처리다(세대 generation이 지금 것이 아니면 아무 일도 없다). 트리에서 떼어졌으면 사슬을
+    // 끝낸다. Tick 결합(이 배치에 처음이면)과 대기 목록을 돌고, 남은 일은 다음 프레임에 건다.
+    void RunDeferred(ObjectRegistry& objects, uint64 generation) noexcept;
+    // 프레임 시작 항목이다 — 이 프레임의 배치 전 처리를 건다.
+    void ContinueDeferred(uint64 generation) noexcept;
+    // 대기 목록에서 이미 실행한 키를 뺀 나머지를 실행한다(도는 중 든 키 포함). 실행한 수다.
+    usize RunPending(ObjectRegistry& objects) noexcept;
+    // Tick 결합을 정의 순서로 실행한다(TwoWay는 정방향 다음 역방향).
+    void RunTick(ObjectRegistry& objects) noexcept;
+    // 키 하나(결합 번호 * 2 + 방향)를 지금 값으로 실행한다.
+    void RunDeferredKey(ObjectRegistry& objects, usize key) noexcept;
+    // owner Element가 붙은 호스트 묶음이다(트리 밖이면 null).
+    static SharedPtr<UiHostServices> AttachedHost(const UserWidget& owner) noexcept;
 
     // 정의 index의 소스를 바꾸고(구독·실행 포함) 수동 마커를 정한다. 해석기가 만든 옛 소스는 먼저
     // Release하고, 문맥 자손에게 알린다.
@@ -102,6 +134,8 @@ private:
     // 이 인스턴스를 문맥으로 쓰는 자손 WidgetViewModels handle이다(약한 값).
     ROCKS_NATIVE() Array<ObjectHandle> contextChildren_;
     ROCKS_NATIVE() SharedPtr<WidgetModelConnections> connections_;
+    // 지연·매 프레임 실행 상태다(첫 ConnectBindings가 만든다).
+    ROCKS_NATIVE() SharedPtr<ViewModelDeferredBindings> deferred_;
     // 구독 중인 전역 모음(약한 handle)과 구독 handle이다.
     ROCKS_NATIVE() ObjectHandle collection_ {};
     ROCKS_NATIVE() DelegateHandle collectionSubscription_ {};

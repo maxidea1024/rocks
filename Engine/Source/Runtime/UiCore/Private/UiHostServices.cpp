@@ -9,15 +9,16 @@ namespace rocks::ui {
 namespace {
 
 constexpr LogCategory LogUiStyleMetrics{"UiCore.StyleMetrics"};
+constexpr LogCategory LogUiLayoutActions{"UiCore.LayoutActions"};
 
-// 다음 문구 적용 표지다(프로세스 전역 — 0은 문맥을 건 적 없는 호스트라 1부터 준다).
+// 다음 문구 적용 마커다(프로세스 전역 — 0은 문맥을 건 적 없는 호스트라 1부터 준다).
 uint64 nextUiTextEpoch = 1;
 
 uint64 TakeUiTextEpoch() noexcept {
     return platform::AtomicFetchAdd<platform::MemoryOrder::Relaxed>(&nextUiTextEpoch, 1);
 }
 
-// 표 밖 키를 알린다(계약 위반 — Metric 주석).
+// 테이블 밖 키를 알린다(계약 위반 — Metric 주석).
 void ReportUnknownMetricKey(StringView name, usize index, usize count) noexcept {
     ROCKS_ASSERT(index < count);
     Log::Error(LogUiStyleMetrics,
@@ -28,7 +29,8 @@ void ReportUnknownMetricKey(StringView name, usize index, usize count) noexcept 
 } // namespace
 
 UiHostServices::UiHostServices(Allocator& allocator) noexcept
-    : appStyle_(allocator), teardown_(allocator), frameActions_(allocator) {
+    : appStyle_(allocator), teardown_(allocator), frameActions_(allocator),
+      layoutActions_(allocator) {
 }
 
 Result<void> UiHostServices::DeferTeardown(Delegate<void()>&& teardown) noexcept {
@@ -108,6 +110,58 @@ usize UiHostServices::DiscardFrameActions() noexcept {
 
 uint64 UiHostServices::FrameActionEpoch() const noexcept {
     return frameActionEpoch_;
+}
+
+Result<void> UiHostServices::DeferUntilLayout(Delegate<void()>&& action) noexcept {
+    if (!action.IsBound()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return layoutActions_.TryPushBack(Move(action));
+}
+
+usize UiHostServices::RunLayoutActions() noexcept {
+    if (runningLayoutActions_) {
+        return 0;
+    }
+
+    runningLayoutActions_ = true;
+    ++layoutPass_;
+    usize ran = 0;
+    // 바퀴마다 지금 목록을 떼어 돈다. 도는 중 넣은 항목은 다음 바퀴(같은 배치)다 — UE 지연 결합이
+    // 같은 프레임에 이어 도는 규칙(53.5.2절 8항).
+    for (usize round = 0; round < MaxLayoutRounds && !layoutActions_.IsEmpty(); ++round) {
+        Array<Delegate<void()>> batch = Move(layoutActions_);
+        for (auto& item : batch) {
+            item.ExecuteIfBound();
+        }
+
+        ran += batch.Size();
+    }
+
+    if (!layoutActions_.IsEmpty()) {
+        Log::Warning(LogUiLayoutActions,
+                     "{Count} layout actions were still queued after {Rounds} rounds; they run "
+                     "before the next layout",
+                     layoutActions_.Size(), MaxLayoutRounds);
+    }
+
+    runningLayoutActions_ = false;
+    return ran;
+}
+
+usize UiHostServices::PendingLayoutActionCount() const noexcept {
+    return layoutActions_.Size();
+}
+
+usize UiHostServices::DiscardLayoutActions() noexcept {
+    const usize count = layoutActions_.Size();
+    layoutActions_.Clear();
+    return count;
+}
+
+uint64 UiHostServices::LayoutPass() const noexcept {
+    return layoutPass_;
 }
 
 void UiHostServices::SetOwner(const void* kind, void* owner) noexcept {

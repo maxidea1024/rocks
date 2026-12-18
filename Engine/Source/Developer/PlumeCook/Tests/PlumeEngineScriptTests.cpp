@@ -26,8 +26,9 @@ constexpr AssetId EngineScriptUnknownId{Guid{0x504c434f4f4b554eull, 1}};
 // Range 2 + Distance Based Falloff 1 + Calculate Random Point In Cone Sphere Intersection 10 + Add
 // Velocity 11 — Transform Vector·Calculate Random Unit Vector·Distance Based Falloff·Direction And
 // Length Safe·Saturate Float 넷·Calculate Random Range Float·원뿔·Transform Stack Rotation 각 1 +
-// Initialize Particle 23 — 스크립트 호출 21, 포트 호출 GetNumMeshes 2).
-constexpr usize EngineScriptCallNodes = 97;
+// Initialize Particle 23 — 스크립트 호출 21, 포트 호출 GetNumMeshes 2 + Random Point In Box 4 —
+// 무작위 셋·Isolate Longest Vector Component 하나).
+constexpr usize EngineScriptCallNodes = 101;
 // 그중 데이터 포트 함수 호출(스크립트 없이 함수 이름·포트 타입 — 06.12.17절 PU4f2d3)이다.
 constexpr usize EngineScriptPortCallNodes = 2;
 constexpr StringView EngineScriptPortFunction = "GetNumMeshes";
@@ -147,7 +148,8 @@ TEST(PlumeCook_EngineScriptSources) {
     // 각 하나와 Gravity Force의 Transform Vector 호출 하나(PU4f2b1), Make Quaternion From 3 Basis
     // Vectors의 Matrix To Quaternion 호출 하나와 Transform Stack Rotation의 서른일곱 개(모드별
     // Transform Vector 넷, Axis Angle 여덟, 벡터 넷 × 사원수 모드 셋의 Multiply Vector With
-    // Quaternion 열둘, Yaw / Pitch / Roll 일곱, Quaternion 여섯 — PU4f2b2), Initialize Particle의
+    // Quaternion 열둘, Yaw / Pitch / Roll 일곱, Quaternion 여섯 — PU4f2b2), Random Point In Box의
+    // 넷(무작위 셋·Isolate 하나 — PU4f2e), Initialize Particle의
     // 스물셋(포트 호출 둘 — PU4f2d3)이다. 부르는 스크립트가 들어오면 이 수가 는다.
     CHECK(calls == EngineScriptCallNodes);
     CHECK(portCalls == EngineScriptPortCallNodes);
