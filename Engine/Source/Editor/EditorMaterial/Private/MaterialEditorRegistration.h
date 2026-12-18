@@ -3,6 +3,7 @@
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
+#include <EditorFramework/Shell/AssetCreateArgs.h>
 #include <EditorFramework/Shell/AssetKindToken.h>
 #include <EditorFramework/Shell/ShellExtensionToken.h>
 
@@ -12,15 +13,18 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <EditorBackend/AssetEditing/AssetPreSaveHook.h>
+#include <Object/AssetId.h>
 #include <UiFramework/Application/Commands.h>
 
 namespace rocks {
 class MaterialCookCatalog;
+class NamePool;
 } // namespace rocks
 
 namespace rocks::editor {
 
 class AssetKindRegistry;
+class EditorNotifications;
 class GraphVisualRegistry;
 class MaterialEditorWindow;
 class ShellExtensions;
@@ -36,11 +40,12 @@ struct MaterialEditorCatalogDeleter {
 // 머티리얼 편집기 모듈의 셸 등록이다(Docs/Design/MaterialEditor 5.8절 ME1c1·ME1c2): 명령 셋
 // Strata.MaterialEditor(Home·연결선 Curve·Line — 부모 GraphEditor 셋), 편집기 툴바 묶음
 // MaterialTools·Graph와 연결선 하위 메뉴, Material 종류(셸 테이블에서 옮겨 온 표시 이름·아이콘·색·
-// 분류 — open 비움), 에셋 편집기 MaterialEditor(독 영역 Viewport·Details·Graph —
-// MaterialEditorWindow), 저장 전 hook(참조 맞춤 SyncMaterialReferences)을 올리고 놓는다. 그래프
-// 결합의 노드 종류 등록부는 편집기 전용 MaterialCookCatalog다(첫 창을 열 때 에셋 Registry의 Name
-// pool로 만든다 — 쿠킹·소스 구독자 catalog와 따로, 5.9절). catalog 소멸은 pool에 손대지 않는다(이름
-// lease를 쥐지 않는다 — 셸이 끝난 뒤 Shutdown에서 부서져도 된다). 소유 스레드 전용이다.
+// 분류 — open 비움, create는 새 머티리얼 — 5.8절 ME1d), 에셋 편집기 MaterialEditor(독 영역
+// Viewport·Details·Graph — MaterialEditorWindow), 저장 전 hook(참조 맞춤 SyncMaterialReferences)을
+// 올리고 놓는다. 그래프 결합의 노드 종류 등록부는 편집기 전용 MaterialCookCatalog다(첫 창을 열 때
+// 에셋 Registry의 Name pool로 만든다 — 쿠킹·소스 구독자 catalog와 따로, 5.9절). catalog 소멸은
+// pool에 손대지 않는다(이름 lease를 쥐지 않는다 — 셸이 끝난 뒤 Shutdown에서 부서져도 된다). 소유
+// 스레드 전용이다.
 //
 // 사용 예(모듈 Startup·Shutdown):
 //   (void)registration.Register({.extensions = shell->Extensions(), .kinds = shell->AssetKinds(),
@@ -55,6 +60,8 @@ public:
         AssetKindRegistry& kinds;
         EditorCommands& commands;
         MenuRegistry& menus;
+        // 새 머티리얼 만들기 실패 알림이다(null이면 로그만 — 시험).
+        EditorNotifications* notifications = nullptr;
     };
 
     explicit MaterialEditorRegistration(Allocator& allocator) noexcept;
@@ -87,6 +94,13 @@ public:
 
 private:
     Result<AssetEditorContent> Make(const AssetEditorArgs& args) noexcept;
+    // Material 종류의 만드는 함수다(5.8절 ME1d 세부 2 — MED13): 셸 에셋 세션의 CreateAsset에
+    // 결과 노드 하나짜리 그래프 init(FillNewMaterial)을 준다. 편집기는 열지 않는다(UE). 실패는
+    // Error 로그와 셸 알림이다. 오류: 셸 에셋 세션이 걸리지 않음 NotReady, 편집기 catalog·
+    // CreateAsset의 오류.
+    Result<AssetId> Create(const AssetCreateArgs& args) noexcept;
+    // 만들기 실패 알림을 띄운다(알림 서비스가 없으면 아무것도 하지 않는다 — 로그는 부르는 쪽).
+    void NotifyCreateFailed(ErrorCode error) noexcept;
     // self-test 내용 검사다(content가 이 등록이 만든 창 내용이면 그 창 검사 — 아니면 Error와 거짓).
     bool SelfCheck(ui::Element& content) noexcept;
     // 명령 셋을 정의하고 셸에 올린다(ME1c2 세부 2 — 부모 GraphEditor 셋).
@@ -95,14 +109,15 @@ private:
     void ReleaseCommands() noexcept;
     // 편집기 툴바 묶음 둘과 연결선 하위 메뉴를 더한다(ME1c2 세부 7).
     Result<void> RegisterToolBar(const Shell& shell, const ModuleLease& lease) noexcept;
-    // 첫 창에서 편집기 catalog를 만든다(에셋 Registry의 Name pool — 그래프 세션 Open이 같은 pool을
-    // 요구한다).
-    Result<void> EnsureCatalog(const AssetEditorArgs& args) noexcept;
+    // 첫 창이나 첫 만들기에서 편집기 catalog를 만든다(names는 에셋 Registry의 Name pool — 그래프
+    // 세션 Open이 같은 pool을 요구한다). 오류: names null NotReady, catalog·색 테이블의 오류.
+    Result<void> EnsureCatalog(NamePool* names) noexcept;
 
     Allocator& allocator_;
     // Register가 받은 셸 재료다(Release까지).
     ShellExtensions* extensions_ = nullptr;
     EditorCommands* commands_ = nullptr;
+    EditorNotifications* notifications_ = nullptr;
     // 명령 셋 정의다(첫 Register가 만든다 — 다시 시작하면 같은 정의를 올린다, ME1c2 세부 2). 열린
     // 창 명령 목록이 공유 소유로 쥔다(목록은 셋을 참조로 쥐고, host 메뉴 문맥이 창이 닫힐 때까지
     // 목록을 쥔다 — 이 등록이 먼저 부서져도 셋은 남는다).

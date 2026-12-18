@@ -178,6 +178,10 @@ public:
     ui::UiWindow* FindWindow(AssetId id) const noexcept;
     ui::Element* FindContent(AssetId id) const noexcept;
     AssetDocument* FindDocument(AssetId id) const noexcept;
+    // 셸 에셋 편집 기반이다(self-test — 그래프 명령·패키지 닫기, MaterialEditor 5.8절 ME1d 세부 6).
+    ShellAssetEditing& Editing() noexcept {
+        return editing_;
+    }
     // id 창에 마지막으로 건 제목이다(없으면 빈 값 — self-test).
     StringView FindTitle(AssetId id) const noexcept;
     // id 창의 편집기 이름·메뉴 막대 메뉴 이름이다(없으면 빈 값 — 시험·self-test).

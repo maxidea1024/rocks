@@ -1,0 +1,43 @@
+// Material editor test material (Docs/Design/MaterialEditor 5.8 ME1d detail 5): Unlit, emissive =
+// the 8x8 checker test texture times a warm tint. Editor-only content under /Engine/Editor (never
+// cooked); the Strata self-test opens it read-only and captures MaterialEditor.ppm.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-0ed1-0000-000000000001",
+    "graphs": [
+      {
+        "id": "00000000-0000-0ed1-0000-000000000001",
+        "role": "Main",
+        "nodes": [
+          {"id": "00000000-0000-0ed1-0001-000000000001", "type": "Material.Output", "typeVersion": 1, "layout": {"x": 0.0, "y": 0.0}},
+          {"id": "00000000-0000-0ed1-0001-000000000002", "type": "Material.SurfaceUnlit", "typeVersion": 1, "layout": {"x": -300.0, "y": 0.0}},
+          {"id": "00000000-0000-0ed1-0001-000000000003", "type": "Material.TextureCoordinate", "typeVersion": 1, "layout": {"x": -1000.0, "y": 0.0}},
+          {
+            "id": "00000000-0000-0ed1-0001-000000000004", "type": "Material.TextureSample", "typeVersion": 1, "layout": {"x": -800.0, "y": 0.0},
+            "properties": {"type": "TextureSampleProperties", "value": {"texture": {"assetId": "6308d2f4-bab6-4968-8058-caa486201093", "expectedClass": "Texture2D"}}}
+          },
+          {
+            "id": "00000000-0000-0ed1-0001-000000000005", "type": "Material.Constant3", "typeVersion": 1, "layout": {"x": -800.0, "y": 260.0},
+            "properties": {"type": "Constant3Properties", "value": {"constant": {"r": 1.0, "g": 0.85, "b": 0.6, "a": 1.0}}}
+          },
+          {"id": "00000000-0000-0ed1-0001-000000000006", "type": "Material.Multiply", "typeVersion": 1, "layout": {"x": -520.0, "y": 0.0}}
+        ],
+        "edges": [
+          {"from": ["00000000-0000-0ed1-0001-000000000002", "Result"], "to": ["00000000-0000-0ed1-0001-000000000001", "Surface"]},
+          {"from": ["00000000-0000-0ed1-0001-000000000003", "Result"], "to": ["00000000-0000-0ed1-0001-000000000004", "Coordinates"]},
+          {"from": ["00000000-0000-0ed1-0001-000000000004", "RGB"], "to": ["00000000-0000-0ed1-0001-000000000006", "A"]},
+          {"from": ["00000000-0000-0ed1-0001-000000000005", "Result"], "to": ["00000000-0000-0ed1-0001-000000000006", "B"]},
+          {"from": ["00000000-0000-0ed1-0001-000000000006", "Result"], "to": ["00000000-0000-0ed1-0001-000000000002", "EmissiveColor"]}
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

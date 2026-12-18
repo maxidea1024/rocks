@@ -1322,6 +1322,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 편집기 모듈이 Shutdown에서 자기 그래프 세션을 닫을 기반이다(MaterialEditor 5.8절 ME1c 세부 8
     // — 확장 Detach가 비운다, 셸 그래프 편집 기반이 부서지기 전).
     extensions.AttachGraphEditing(assetEditing.Graphs());
+    // 편집기 모듈의 종류 만드는 함수가 새 에셋을 만들 세션이다(MaterialEditor 5.8절 ME1d 세부 1 —
+    // 확장 Detach가 비운다).
+    extensions.AttachAssetSession(&assets.Session());
     // 설정 화면 Restart Now가 부르는 재시작이다(31장 세부 14 c3 — 저장 물음 뒤 같은 인자로).
     ShellProjectSwitch* switcher = &projectSwitch;
     extensions.AttachRestart(ShellExtensions::RestartAction::CreateLambda(

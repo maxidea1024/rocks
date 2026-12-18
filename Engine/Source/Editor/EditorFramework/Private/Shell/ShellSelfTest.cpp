@@ -8,6 +8,7 @@
 #include "ProjectsWindow.h"
 #include "../Projects/RecentProjects.h"
 #include "ShellAssetSource.h"
+#include "ShellAssetEditing.h"
 #include "ShellAssetEditors.h"
 #include "ShellCommandSets.h"
 #include "ShellDrawers.h"
@@ -48,6 +49,7 @@
 #include <EditorBackend/AssetEditing/AssetDocument.h>
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <AssetRuntime/AssetDiagnostic.h>
+#include <EditorBackend/GraphEditing/GraphCommands.h>
 #include <EditorBackend/GraphEditing/GraphEditSession.h>
 #include <EditorBackend/GraphEditing/GraphEditing.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
@@ -57,6 +59,7 @@
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeLease.h>
 #include <Object/TypeRegistry.h>
+#include <NodeGraph/GraphCommand.h>
 #include <NodeGraph/GraphDocument.h>
 #include <World/World.h>
 #include <World/WorldSettings.generated.h>
@@ -202,6 +205,16 @@ constexpr StringView AssetWindowSelfTestName = "HoleLayer";
 constexpr StringView MaterialWindowSelfTestPath = "/Engine/Materials/M_DefaultSurface";
 constexpr StringView MaterialWindowEditorName = "MaterialEditor";
 constexpr StringView MaterialWindowFileName = "MaterialWindow.ppm";
+// 머티리얼 편집기 시험 머티리얼이다(MaterialEditor 5.8절 ME1d 세부 5·6 — `/Engine/Editor` 편집기
+// 전용 콘텐츠, 결과 노드·SurfaceUnlit·TextureCoordinate·TextureSample·Constant3·Multiply).
+constexpr StringView EngineTestMaterialPath = "/Engine/Editor/Tests/M_MaterialEditorTest";
+constexpr usize EngineTestMaterialNodeCount = 6;
+constexpr StringView EngineTestMaterialFileName = "MaterialEditor.ppm";
+// 새 머티리얼 저장 왕복 검사다(ME1d 세부 6 — self-test 프로젝트만): 만들 경로와 결과 노드를 옮길
+// 자리(그래프 좌표).
+constexpr StringView NewMaterialSelfTestPath = "/Game/Materials/M_NewMaterial";
+constexpr float NewMaterialMovedX = 256.0f;
+constexpr float NewMaterialMovedY = -128.0f;
 // 편집 검사용 머티리얼 사본을 둘 폴더다(MaterialEditor 5.7절 ME1b4 세부 5 — self-test 프로젝트만).
 constexpr StringView MaterialWindowCopyDirectory = "/Game/Materials";
 // 머티리얼 창 그래프 편집 검사가 초점을 주려고 누르는 빈 캔버스 자리다(창 내용 칸 비율 — 오른쪽
@@ -2251,6 +2264,211 @@ AssetId CheckMaterialWindow(Allocator& allocator, ui::UiWindowSet& windows, Shel
                              entry.type, expect);
 }
 
+// 머티리얼 창 그래프의 단 하나뿐인 노드와 그 자리다(새 머티리얼 저장 왕복 — ME1d 세부 6).
+struct MaterialWindowNode {
+    ObjectHandle object{};
+    DocumentId document{};
+    Guid graph{};
+    Guid node{};
+    Vec2 position{};
+};
+
+// 머티리얼 창 그래프가 그래프 하나·노드 하나면 그 노드다(아니거나 세션이 없거나 읽지 못하면
+// 비었다).
+Optional<MaterialWindowNode> FindMaterialWindowSingleNode(GraphEditing* graphs, ShellAssets& assets,
+                                                          ShellAssetEditors& assetEditors,
+                                                          AssetId asset) noexcept {
+    AssetDocument* document = assetEditors.FindDocument(asset);
+    if (graphs == nullptr || document == nullptr) {
+        return {};
+    }
+
+    EditorPackageSet& set = assets.Session().Packages();
+    auto object = set.Registry().FindChild(set.Access(), document->Package(), "");
+    GraphEditSession* session = object ? graphs->Find(asset, object.Value()) : nullptr;
+    if (session == nullptr) {
+        return {};
+    }
+
+    auto read = session->Read();
+    if (!read) {
+        return {};
+    }
+
+    const nodegraph::GraphDocument& graph = read.Value().Document();
+    const nodegraph::GraphDocumentLayout& layout = read.Value().Layout();
+    if (graph.graphs.Size() != 1 || graph.graphs[0].nodes.Size() != 1 ||
+        layout.graphs.Size() != 1 || layout.graphs[0].nodes.Size() != 1) {
+        return {};
+    }
+
+    return MaterialWindowNode{.object = object.Value(),
+                              .document = document->Id(),
+                              .graph = graph.graphs[0].id,
+                              .node = graph.graphs[0].nodes[0].id,
+                              .position = layout.graphs[0].nodes[0].position};
+}
+
+// 머티리얼 창 노드 하나를 셸 그래프 명령(SetLayout)으로 position에 옮긴다(기록 한 단계). 성공이면
+// 참이다.
+bool MoveMaterialWindowNode(Allocator& allocator, ShellAssetEditors& assetEditors,
+                            const MaterialWindowNode& node, Vec2 position) noexcept {
+    GraphCommands* commands = assetEditors.Editing().GraphCommandsOf();
+    if (commands == nullptr) {
+        return false;
+    }
+
+    nodegraph::NodeLayout layout(allocator);
+    layout.node = node.node;
+    layout.position = position;
+    nodegraph::GraphCommandList list(allocator);
+    if (!list.SetLayout(node.graph, node.node, layout)) {
+        return false;
+    }
+
+    CommandHeader header;
+    header.document = node.document;
+    const CommandResult done = commands->Execute(header, node.object, list, "Move Node");
+    return done.status == CommandStatus::Success;
+}
+
+// 머티리얼 편집기 시험 머티리얼 검사다(MaterialEditor 5.8절 ME1d 세부 6): `/Engine/Editor` 시험
+// 머티리얼(텍스처 샘플 포함)을 종류 등록부로 열면 읽기 전용 머티리얼 창이고 노드 6개다. 그린 창을
+// MaterialEditor.ppm에 쓰고 닫는다(패키지는 열린 채).
+void CheckEngineTestMaterial(Allocator& allocator, ui::UiWindowSet& windows, ShellAssets& assets,
+                             AssetKindRegistry& kinds, ShellAssetEditors* assetEditors,
+                             GraphEditing* graphs, const auto& expect) noexcept {
+    if (assetEditors == nullptr) {
+        return;
+    }
+
+    auto path = ParseLogicalPath(allocator, EngineTestMaterialPath);
+    auto found = path ? assets.Session().Service().Index().FindByPath(path.Value())
+                      : Result<const AssetIndexEntry*>::Failure(path.Error());
+    if (!found) {
+        expect(false, "the material editor test material is in the /Engine index");
+        return;
+    }
+
+    const AssetIndexEntry& entry = *found.Value();
+    const bool opened = kinds.Open(entry.type, entry.id).IsOk();
+    ui::UiWindow* window = assetEditors->FindWindow(entry.id);
+    ui::Element* content = assetEditors->FindContent(entry.id);
+    expect(opened && window != nullptr && content != nullptr &&
+               assetEditors->FindEditorName(entry.id) == MaterialWindowEditorName &&
+               assetEditors->IsReadOnly(entry.id) &&
+               assetEditors->FindReadOnlyBadge(entry.id) != nullptr,
+           "the material editor test material opens read-only in the material editor");
+    if (!opened || window == nullptr || content == nullptr || !DrawShellFrames(windows)) {
+        (void)assetEditors->Close(entry.id);
+        (void)DrawShellFrames(windows);
+        return;
+    }
+
+    const Optional<usize> nodes = MaterialWindowNodeCount(graphs, assets, *assetEditors, entry.id);
+    expect(nodes.HasValue() && nodes.Value() == EngineTestMaterialNodeCount,
+           "the material editor test material shows its six nodes");
+    ShellImage image(allocator);
+    if (DrawShellFrames(windows) && Capture(windows, *window, image)) {
+        auto bounds = content->GetGeometry().WindowBounds();
+        const PixelRect rect =
+            bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
+        expect(HasMarksOnOwnBackground(image.View(), rect),
+               "the material editor test material window content is drawn");
+        expect(WriteCapture(allocator, image, EngineTestMaterialFileName),
+               "the material editor test material capture is written");
+    } else {
+        expect(false, "the material editor test material window is captured");
+    }
+
+    expect(assetEditors->Close(entry.id).IsOk() && DrawShellFrames(windows) &&
+               assetEditors->FindWindow(entry.id) == nullptr,
+           "the material editor test material window closes");
+}
+
+// 새 머티리얼 저장 왕복 검사다(MaterialEditor 5.8절 ME1d 세부 6 — MED13, self-test 프로젝트만):
+// Material 종류의 만드는 함수가 `/Game` 머티리얼을 만들고(색인에 있고 저장·닫힌 채, 편집기는 열리지
+// 않는다 — UE), 열면 편집할 수 있는 창에 결과 노드 하나가 (0, 0)에 있다. 셸 그래프 명령으로 결과
+// 노드를 옮기면 dirty이고 창 Save 명령이 저장한다. 창과 패키지를 닫고 다시 열면(디스크에서) 같은
+// 노드가 옮긴 자리에 있다. 끝에 창을 닫는다.
+void CheckNewMaterial(Allocator& allocator, ui::UiWindowSet& windows, ShellAssets& assets,
+                      AssetKindRegistry& kinds, ShellAssetEditors* assetEditors,
+                      GraphEditing* graphs, const auto& expect) noexcept {
+    if (assetEditors == nullptr) {
+        return;
+    }
+
+    // Material 타입은 엔진 기본 머티리얼의 색인 항목에서 얻는다(셸은 머티리얼 모듈을 모른다).
+    auto enginePath = ParseLogicalPath(allocator, MaterialWindowSelfTestPath);
+    auto engine = enginePath ? assets.Session().Service().Index().FindByPath(enginePath.Value())
+                             : Result<const AssetIndexEntry*>::Failure(enginePath.Error());
+    if (!engine) {
+        expect(false, "the engine material gives the Material type for the new material check");
+        return;
+    }
+
+    const TypeId type = engine.Value()->type;
+    expect(kinds.CanCreate(type), "the Material kind can create new materials");
+    auto made = kinds.Create({.path = NewMaterialSelfTestPath, .type = type});
+    const bool created = made && !made.Value().IsNull();
+    expect(created, "the Material kind creates a new /Game material");
+    if (!created) {
+        return;
+    }
+
+    const AssetId id = made.Value();
+    auto indexed = assets.Session().Service().Index().FindById(id);
+    expect(indexed && indexed.Value()->type == type &&
+               assets.Session().Packages().Find(id) == nullptr &&
+               assetEditors->FindWindow(id) == nullptr,
+           "the new material is indexed, saved and closed without opening an editor");
+    const bool opened = kinds.Open(type, id).IsOk() && DrawShellFrames(windows);
+    expect(opened && assetEditors->FindWindow(id) != nullptr && !assetEditors->IsReadOnly(id),
+           "the new material opens editable in the material editor");
+    if (!opened) {
+        (void)assetEditors->Close(id);
+        (void)DrawShellFrames(windows);
+        return;
+    }
+
+    const Optional<MaterialWindowNode> result =
+        FindMaterialWindowSingleNode(graphs, assets, *assetEditors, id);
+    expect(result.HasValue() && result.Value().position.x == 0.0f &&
+               result.Value().position.y == 0.0f,
+           "the new material has one result node at the origin");
+    const Vec2 target{NewMaterialMovedX, NewMaterialMovedY};
+    const bool moved = result.HasValue() &&
+                       MoveMaterialWindowNode(allocator, *assetEditors, result.Value(), target);
+    const EditorPackageInfo* package = assets.Session().Packages().Find(id);
+    expect(moved && package != nullptr && package->dirty,
+           "moving the result node dirties the new material");
+    const ui::CommandList* save = AssetWindowSaveCommands(*assetEditors, id);
+    const bool saved = moved && save != nullptr && save->IsEnabled(AssetEditorSaveCommand) &&
+                       save->Execute(AssetEditorSaveCommand);
+    package = assets.Session().Packages().Find(id);
+    expect(saved && package != nullptr && !package->dirty, "Save writes the new material");
+
+    AssetDiagnostic failure;
+    const bool closed =
+        assetEditors->Close(id).IsOk() && DrawShellFrames(windows) &&
+        assetEditors->FindWindow(id) == nullptr &&
+        assetEditors->Editing().Editing().ClosePackage(id, false, &failure).IsOk() &&
+        assets.Session().Packages().Find(id) == nullptr;
+    expect(closed, "the new material window and package close");
+    const bool reopened = closed && kinds.Open(type, id).IsOk() && DrawShellFrames(windows);
+    const Optional<MaterialWindowNode> loaded =
+        reopened ? FindMaterialWindowSingleNode(graphs, assets, *assetEditors, id)
+                 : Optional<MaterialWindowNode>{};
+    expect(loaded.HasValue() && result.HasValue() && loaded.Value().node == result.Value().node &&
+               loaded.Value().position.x == NewMaterialMovedX &&
+               loaded.Value().position.y == NewMaterialMovedY,
+           "the reopened new material keeps the moved result node");
+    if (assetEditors->FindWindow(id) != nullptr) {
+        expect(assetEditors->Close(id).IsOk() && DrawShellFrames(windows),
+               "the reopened new material window closes");
+    }
+}
+
 // Open Level 대화상자 검사다(33.13절 4 ST8d5b): 명령이 켜져 있고, 열면 활성 모달 창에 선택기가
 // 그려지며(OpenLevel.ppm), Escape(검색 칸 초점에서 올라온 키)가 Cancel로 닫는다 — 레벨은 열리지
 // 않는다.
@@ -3482,6 +3700,12 @@ int32 RunShellSelfTest(
         {.progress = progress, .extensions = extensions, .mainDrawers = *content.drawers}, expect);
     const AssetId materialCopy = CheckMaterialWindow(
         allocator, windows, assets, kinds, assetEditors, extensions, scratchProject, expect);
+    CheckEngineTestMaterial(allocator, windows, assets, kinds, assetEditors, extensions.Graphs(),
+                            expect);
+    if (scratchProject) {
+        CheckNewMaterial(allocator, windows, assets, kinds, assetEditors, extensions.Graphs(),
+                         expect);
+    }
     CheckOpenLevelDialog(allocator, windows, primary, levels, expect);
     CheckNewLevelDialog(allocator, windows, primary, levels, expect);
     CheckImportContentDialog(allocator, windows, primary, toolBar, expect);

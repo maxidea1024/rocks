@@ -35,7 +35,8 @@ public:
         return registration_.Register({.extensions = shell->Extensions(),
                                        .kinds = shell->AssetKinds(),
                                        .commands = shell->Commands(),
-                                       .menus = shell->Menus()},
+                                       .menus = shell->Menus(),
+                                       .notifications = &shell->Notifications()},
                                       context.Lease());
     }
 
