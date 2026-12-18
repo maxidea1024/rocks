@@ -260,6 +260,25 @@ struct ScriptHostFunctionDesc {
     ScriptLanguageCall call = nullptr;
 };
 
+// Sparks `override fn` 하나가 재정의한 엔진 함수의 변환 계획이다(Docs/Design/ScriptRuntime/
+// 44-EI10d.ko.md 33.10절 d-D3 — ScriptHost::PlanOverride가 채운다). function·functionOps는 owner
+// lease가 붙잡은 schema·연산표(생성 대리가 만드는 호출 frame의 배치)다. structTypes·structLayouts는
+// 매개변수 순의 엔진 struct 값 형식 lease·host 배치 번호이고(엔진 struct가 아닌 칸은 빈 lease·0),
+// resultStruct·resultLayout은 결과(Result·Optional 안 값 포함)가 엔진 struct일 때의 것이다.
+struct ScriptOverridePlan {
+    explicit ScriptOverridePlan(Allocator& allocator) noexcept
+        : structTypes(allocator), structLayouts(allocator) {
+    }
+
+    TypeLease owner;
+    const FunctionSchema* function = nullptr;
+    const RuntimeFunctionOps* functionOps = nullptr;
+    Array<TypeLease> structTypes;
+    Array<usize> structLayouts;
+    TypeLease resultStruct;
+    usize resultLayout = 0;
+};
+
 // host 언어 이벤트 함수다(20장 24.8절 c3-D3). bind는 링크 때 Event 참조
 // 이름(`InputAction.Started`)과 서술자로 값 번호를 정하거나 거부한다. connect는 그 이벤트 연결
 // 하나(publisher를 subscriber instance가 듣는다 — 둘 다 VM 값)가 생겼을 때, disconnect는 없어졌을
@@ -706,6 +725,25 @@ public:
                        const void* frame, sparks::VmExecution& execution, Array<uint64>& scalars,
                        Array<uint64>& refs, Array<sparks::VmBuffer*>& buffers) noexcept;
 
+    // Sparks 함수 body가 엔진 함수 function(owner가 선언 — IR-D14 재정의면 구현 클래스, 함수 ID는
+    // interface 함수 ID)을 재정의할 수 있는지 대조하고 plan을 채운다(44장 33.10절 d-D3 — 클래스
+    // 등록의 링크 대조). engineBase는 재정의한 Sparks class의 엔진 기반이다. 대조: function이
+    // engineBase 사슬에 있고 owner가 engineBase의 조상(자기 포함)이며, ScriptOverridable 인스턴스
+    // 함수이고, descriptor(컴파일한 엔진 서술자 — 형식 22)가 지금 엔진
+    // 서술자와 글자로 같고, body의 bank별 매개변수(this Ref 포함)·반환 모양이 변환 모양과 같다.
+    // 실패(why에 원인 글자): 대조가 어긋나면 InvalidArgument, 변환이 없는 형식(컨테이너·태그 값·
+    // 객체 참조를 담은 struct 매개변수·결과·배열 결과)이면 Unsupported(why가 `parameter 'p'`·
+    // `result`·`signature`로 시작한다), 할당 실패는 OutOfMemory다.
+    //
+    // 사용 예:
+    //   ScriptOverridePlan plan(allocator);
+    //   if (auto planned = host.PlanOverride(engineBase, owner, functionId, body,
+    //                                        bytecode.String(native.descriptor), plan, why);
+    //       !planned) { /* 등록 거부 */ }
+    Result<void> PlanOverride(TypeId engineBase, TypeId owner, const Guid& function,
+                              const sparks::BytecodeFunction& body, StringView descriptor,
+                              ScriptOverridePlan& plan, StringBuilderBase& why) noexcept;
+
     // Sparks 이벤트 `EMIT`의 인자 창(call — OnScriptEventEmitted의 창)을 발행 frame에 쓴다(13장
     // 17.6–17.7절 d2d — 함수 인자와 같은 변환: ReadArgument, 수학 값은 ValuesFromSlots). frame은
     // parameters 배치로 construct된 칸이고 ops는 그 값 연산이다. event는 원인 로그의 이름이다.
@@ -954,6 +992,9 @@ private:
         // 결과 null 금지 마커(서술자 결과가 `x` — ScriptNonNull)다(19.7절 f2c-D3·D4).
         TypeId typeArgument{};
         bool nonNull = false;
+        // NativeBaseFunction: 기반 구현 호출(`base.F(...)` — 44장 33.10절 d-D5)이라 Invoke 대신
+        // InvokeBase로 부른다.
+        bool baseCall = false;
         // Field: 값이 수학 미러면 그 테이블 항목이다(12절 EI2f4 — 잎 경로로 읽고 쓴다).
         const script_math::MathMirror* mirror = nullptr;
         // Field: 값이 엔진 struct면 그 host 배치 번호다(12절 EI2f5c — 아니면 Max). Optional 필드는
@@ -1236,6 +1277,15 @@ private:
     // struct· 컨테이너는 아직 없음). 받지 않는 형식이면 why에 원인 글자를 두고 거짓이다.
     bool AppendParameterLetter(const ParameterSchema& parameter, bool first,
                                StringBuilderBase& expected, const char*& why) noexcept;
+    // 엔진 함수 schema의 Sparks 서술자(SparksVm 6.1절 — 인스턴스 함수는 수신자 `x` 먼저)를
+    // expected에 쓰고 결과 글자가 시작하는 byte 위치를 돌려준다. firstParameter는 서술자에 넣지
+    // 않는 앞 매개변수 수다(generic 함수의 타입 인자 — 19.7절 f2c-D3). 엔진 호출 묶기(Bind)와
+    // 재정의 링크 대조(PlanOverride — 44장 33.10.2 d-D3 (c))가 같은 글자를 쓴다. 받지 않는 형식이면
+    // refusal에 원인 글자를 두고 그 오류(Unsupported)이고, 글자 쓰기 실패는 refusal이 null인 그
+    // 오류다.
+    Result<usize> EngineDescriptor(const FunctionSchema& schema, const RuntimeFunctionOps& ops,
+                                   usize firstParameter, StringBuilderBase& expected,
+                                   const char*& refusal) noexcept;
     // value의 모든 멤버를 쓰기 전에 검증한다: 참조는 살아 있으면 멤버 기대 클래스인지, 그 밖은 엔진
     // 형식으로 바꿀 수 있는지(아니면 원인 로그 뒤 TypeMismatch — 12절 EI2f5f).
     Result<void> CheckStructReferences(usize layout, const sparks::VmBuffer& value) noexcept;
