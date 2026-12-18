@@ -1,4 +1,4 @@
-#include "PlumeFunctionBench.h"
+#include "PlumeShapeLocationExpected.h"
 
 #include <Base/InitializerList.h>
 #include <Localization/Text.h>
@@ -28,8 +28,6 @@ namespace rocks::plume_cook_test {
 namespace {
 
 namespace pct = plume_compiler_test;
-
-constexpr StringView SlCallName = "ShapeLocation";
 
 constexpr usize SlStaticCount = 33;
 constexpr usize SlVariableCount = 32;
@@ -132,46 +130,9 @@ bool SlNumberedName(StringView name, StringView base) noexcept {
     return true;
 }
 
-// Shape Location 호출 노드다(static 핀 서른셋 — 경우의 값만 저장하고 나머지는 UE
-// StaticSwitchDefaultValue).
+// Shape Location 호출 노드다(경우의 값만 저장하고 나머지는 UE StaticSwitchDefaultValue).
 Guid SlCall(BenchFunctionEmitter& function, const SlCase& test) noexcept {
-    const Guid call = function.Call(
-        SlCallName, PlumeEngineScriptShapeLocationId,
-        {{"Source", "parameterMap"},
-         {"Cone Angle Type", PlumeAngleInputTypeName, true},
-         {"Rotation Angle Type", PlumeAngleInputTypeName, true},
-         {"Offset Mode", PlumeOffsetModeTypeName, true},
-         {"Rotation Mode", PlumeRotationModeTypeName, true},
-         {"Flatten Endcaps", "bool", true},
-         {"Cone Mode", PlumeConeModeTypeName, true},
-         {"Transform Order", PlumeTransformOrderTypeName, true},
-         {"Hemisphere Angle Type", PlumeAngleInputTypeName, true},
-         {"Torus Mode", PlumeShapeTorusModeTypeName, true},
-         {"Ring / Disc Distribution Mode", PlumeSphereDistributionModeTypeName, true},
-         {"Box / Plane Mode", PlumeBoxPlaneModeTypeName, true},
-         {"Transform Method", PlumeTransformTypeTypeName, true},
-         {"Ring / Disc Mode", PlumeRingDiscModeTypeName, true},
-         {"Apply To Particle Position", PlumeAttributeSamplingApplyOutputTypeName, true},
-         {"Hemicircle X", "bool", true},
-         {"Hemicircle Y", "bool", true},
-         {"Hemicircle Internal Cap", "bool", true},
-         {"Cylinder Distribution", PlumeCylinderModeTypeName, true},
-         {"Additional Quaternion Rotation", "bool", true},
-         {"MaskSpawnGroup", "bool", true},
-         {"Evaluation Type", PlumeRandomnessEvaluationTypeName, true},
-         {"Fixed Random Seed", "bool", true},
-         {"Override Seed", "bool", true},
-         {"Randomness Mode", PlumeRandomnessModeTypeName, true},
-         {"Use Endcaps In Surface Only Mode", "bool", true},
-         {"Enable Torus Knot Radius", "bool", true},
-         {"Torus Distribution Mode", PlumeTorusDistributionModeTypeName, true},
-         {"Surface Only", "bool", true},
-         {"Shape Primitive", PlumeLocationShapesTypeName, true},
-         {"Enable Lathe Profile", "bool", true},
-         {"Sphere Distribution", PlumeSphereDistributionModeTypeName, true},
-         {"UseOwnerScale", "bool", true},
-         {"Scale Mode", PlumeScaleModeTypeName, true}},
-        {{"Dest", "parameterMap"}});
+    const Guid call = SlModuleCall(function);
     function.SetInt(call, "Shape Primitive", test.shape);
     for (const SlStaticSetting& setting : test.statics) {
         if (!setting.name.IsEmpty()) {

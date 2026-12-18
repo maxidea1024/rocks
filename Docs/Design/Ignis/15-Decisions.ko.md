@@ -35,6 +35,7 @@
 | IGD25 | `LevelAsset.lightingData`는 Soft 참조이고 게임 레벨 로더가 레벨과 함께 읽는다(14.6.7절). World에는 AssetId만 넘기고 등록부가 lease를 얻어 테이블을 복사한다(14.6.6·14.6.8절) | Hard 참조: 자료 실패가 레벨 적재 실패가 되어 미구움 규칙(13.8절)과 맞지 않는다. World에 에셋 객체 handle: Registry가 달라 수명이 맞지 않는다(에셋 시스템 6.1절) |
 | IGD26 | LQ 라이트맵 디코딩의 LogL은 인코딩(Lightmass `GetLUVW`)과 같은 휘도 계수 0.3·0.59·0.11로 구한다(14.6.5절). CPU 디코딩과 RS7e 셰이더가 이 계수를 직접 쓴다 | UE 5.8 셰이더의 `Luminance()`: 기본이 작업 색 공간 계수(0.2126·0.7152·0.0722)라 Lightmass가 0.3·0.59·0.11로 인코딩한 값과 어긋나 색 있는 빛의 LQ 밝기가 달라진다. 인코딩과 디코딩은 같은 계수여야 왕복이 맞는다 |
 | IGD27 | Level 인스턴스의 볼륨 라이트맵은 주 Level 자료 안에 인스턴스마다 따로 두고(`VolumeLightmapEntry::levelInstance`) 등록부가 인스턴스 Guid로 찾는다(14.6.8절). UE는 소유 Level 볼륨 하나에 합치고 소유자가 아닌 Level은 볼륨을 장면에 넣지 않는다(`EN/Private/Level.cpp:3486–3490, 3739–3743`) | 인스턴스를 내리면 그 벽돌도 빠져야 한다(UE는 내린 인스턴스 자리의 벽돌이 남는다) |
+| IGD28 | 라이트맵 굽기 시험의 기본 장면은 Cornell box 레벨이다(13.3.1절 — 사용자 결정 2026-12-18 "라이트맵 빌드 테스트는 코넬 박스 형태로 구성한다음해"). 시험은 광원·이동성·칸막이 같은 변형만 더한다 | 시험마다 따로 만든 장면: 결과를 서로 대조하기 어렵고 다중 반사·색 번짐이 드러나지 않는 장면이 섞인다. 식 정답 장면(white furnace·평면)은 정답 계산을 위해 따로 둔다 |
 
 ### 15.2 UE와 다른 점
 
@@ -66,7 +67,9 @@
 
 ### 15.3 개정 기록
 
-- 개정 12(2026-12-18): 14.6.9절 IG1c 세부 — IG1c1(에셋 시스템 10.2절 개정 32: 처리기의 의존 판정 `ClassifyCookDependency`(Default·Skip·Follow)·대상 계산의 처리기 표·프로파일·ImportOwner 소유자 뿌리 판정·에디터 원천 준비 폐포, TargetProfile 라이트맵 칸 둘)·IG1c2(`StaticLightingCook` 태그 hook·처리기, 레벨 처리기의 조명 자료 `Follow`, 진단 `StaleIndexTags`, 레벨 로더 성공·기다리는 중 취소 시험). 깊이 맵·볼륨 bulk는 쿠킹 패키지 안. 설계 리뷰 반영(15.4절 리뷰 6).
+- 개정 14(2026-12-18): 라이트맵 굽기 시험의 기본 장면을 Cornell box 레벨로 정함(13.3.1절, IGD28 — 사용자 결정). 형태·재질 값·변형·쓰는 곳, 장면 함수는 IG3·TestContent 레벨은 IG7(14.5절).
+- 개정 13(2026-12-18): IG1c2를 IG1c2a(`StaticLightingCook` 모듈·태그 hook·처리기·진단 `StaleIndexTags`·레벨 처리기 `Follow`·등록 목록·쿠커 버전 3·단위 시험)와 IG1c2b(`CookProject` 두 프로파일 흐름·공유 HQ 텍스처·적재·레벨 로더 성공과 취소 시험)로 나눔(14.6.9절). 에셋 타입 모듈 목록에 `StaticLighting`.
+- 개정 12(2026-12-18): 14.6.9절 IG1c 세부 — IG1c1(에셋 시스템 10.2절 개정 32: 처리기의 의존 판정 `ClassifyCookDependency`(Default·Skip·Follow)·대상 계산의 처리기 표·프로파일·ImportOwner 소유자 뿌리 판정·에디터 소스 준비 폐포, TargetProfile 라이트맵 칸 둘)·IG1c2(`StaticLightingCook` 태그 hook·처리기, 레벨 처리기의 조명 자료 `Follow`, 진단 `StaleIndexTags`, 레벨 로더 성공·기다리는 중 취소 시험). 깊이 맵·볼륨 bulk는 쿠킹 패키지 안. 설계 리뷰 반영(15.4절 리뷰 6).
 - 개정 11(2026-12-18): IG1b2 리뷰 반영(15.4절 리뷰 5) — 주 Level은 레벨 listener 알림 안에서도 `MainLevel()`(14.6.6절 — 주 편입은 `Adopted` 앞, 파괴는 `Removing` 뒤), 자료를 내린 뒤 남은 자료가 있으면 인스턴스 Level 재알림(14.6.8절에 적음), 알림 안 `BindManager` Busy, 올린 자료 옮기기에 할당 없음, 시험 다섯(손상·훑기·기다리던 Level 내리기·재알림·칸마다 사본).
 - 개정 10(2026-12-18): IG1b2 구현 — `StaticLightingWorld` 모듈(`LevelLightingRegistry`·찾기 결과 넷·`LightingValidityProvider`·`MakeLightBakeKey`, 관측 값 `LevelLightingRegistryStats`), 테이블 검색 공용 함수 `StaticLighting/LevelLightingSearch.h`, `World::IsLevelPendingDestroy`(레벨 패키지 06장 개정 12). 실림: EngineTests·Commandlet·RocksStrata(`DynamicModules`·`StrataRuntimeModules`). 시험 `StaticLightingWorld_` 10개.
 - 개정 9(2026-12-18): IG1b1 리뷰 반영(15.4절 리뷰 3) — 14.6.6절 `Removing`은 `Adopted`를 받은 Level만, 알림 안 `DestroyLevel` Busy. 로더 시험에 준비 callback 실패(TypeMismatch)·동기 준비 경로, 편집 저장 값을 새 집합으로 다시 읽기.
@@ -85,15 +88,15 @@
 
 | 지적 | 반영 |
 | --- | --- |
-| 계약을 어긴 결과를 "로드 NotFound"로 적음 — 실제로는 매니페스트 검증이 게시를 막고 원천은 색인 낡음 실패 | 두 문서의 결과 문장 정정 |
+| 계약을 어긴 결과를 "로드 NotFound"로 적음 — 실제로는 매니페스트 검증이 게시를 막고 소스는 색인 낡음 실패 | 두 문서의 결과 문장 정정 |
 | 디렉터리 alwaysCook(`/Game/Maps/`)·부분 쿠킹 디렉터리 인자가 텍스처를 직접 뿌리로 넣어 제외를 우회 | 디렉터리·PrimaryAsset 뿌리는 ImportOwner 소유자 처리기의 판정으로 뺌, 에셋 경로 뿌리는 남김 |
 | `lightingData`가 Soft라 기본 설정에서 조명 자료가 쿠킹되지 않음(14.6.7절 문장 틀림) | hook을 세 갈래 판정(`Default`·`Skip`·`Follow`)으로, 레벨 처리기가 `LightBake.LevelData` 태그 간선을 `Follow` |
-| 에디터 원천 준비 폐포(`EditorPrepareTable`)가 판정 없이 Hard를 따라가 붙을 기록이 어긋남 | 공용 판정 helper를 원천 폐포도 씀 |
+| 에디터 소스 준비 폐포(`EditorPrepareTable`)가 판정 없이 Hard를 따라가 붙을 기록이 어긋남 | 공용 판정 helper를 소스 폐포도 씀 |
 | UE 근거가 런타임 판정(`AllowHighQualityLightmaps`)뿐 | 쿠킹 기준 `SupportsFeature`·Android Vulkan SM5·IOS Metal SM5/SM6, ES3.1급 형식이라 거짓임을 적음 |
 | `r.SupportLowQualityLightmaps`는 쿠킹 기준이 아님 | `lowQualityLightmaps`는 Rocks 확장, UE 굽기 쪽 대응은 IG3 후속, VT·서버 쿠킹 기록 |
 | 낡은 태그를 `CorruptPackage`로, 반대 방향은 조용히 통과 | 남기는 텍스처 `Skip`은 `MissingDependency`(NotFound), 태그 없음은 경고 `StaleIndexTags` |
 | 빠진 의존이 색인에 없을 때 단계마다 결과가 다름 | 실행기 `MissingDependency`가 맞다고 기록(에디터 자료 손상) |
-| 시험·계약 빈칸(디렉터리 뿌리·계약 위반·타입 0·원천 붙기·hook 스레드·그림자 역할) | 시험 목록, hook 계약(Registry 안 건드림·원천 스레드), 대표 타입 0은 판정 없음, `LightBake.ShadowTexture` |
+| 시험·계약 빈칸(디렉터리 뿌리·계약 위반·타입 0·소스 붙기·hook 스레드·그림자 역할) | 시험 목록, hook 계약(Registry 안 건드림·소스 스레드), 대표 타입 0은 판정 없음, `LightBake.ShadowTexture` |
 
 리뷰 5(2026-12-18, IG1b2 구현, 서브에이전트 하나, 읽기 전용):
 
