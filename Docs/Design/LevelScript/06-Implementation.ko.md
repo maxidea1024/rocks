@@ -112,6 +112,7 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
 - `class Stage1 : LevelScript` 끝단: 저장·쿠킹·로드·수명 순서 시험(8절 수명 행), S0413·S0801·S0802는 이미 있다.
 - `RequestDestroy`의 거부(World `InvalidArgument`)를 위치별 1회 보고(fault 아님 — 4.4절).
 - R3 재생성 묶음이 LevelScript를 그 Level의 묶음에서 마지막에 깨운다(LD8).
+- 설계: ScriptRuntime 42장 34절(개정 401 — 무시한 요청의 위치별 기록 `VmHostCall::Ignore`·World `RefusedRequestCapture`, 재생성 끝내기 두 번 돌기, 끝단 시험 `ScriptLevelHooks/Tests`).
 
 ### 11.10 편집기(LS4 — Strata)
 
