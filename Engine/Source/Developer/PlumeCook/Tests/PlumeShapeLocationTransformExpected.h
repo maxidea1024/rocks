@@ -224,7 +224,7 @@ inline SlExpected SlTransformedOf(int32 shape, const SlRaw& raw, const SlTransfo
     SlExpected out;
     if (test.method == SlMethodCustomMatrix) {
         // ShapeVector는 그대로, Shape Origin은 더하지 않는다(MapSet_37·_29).
-        const RotMatrix matrix = RotFormulaMatrix(SlCustomMatrix);
+        const RotMatrix matrix = RotFormulaMatrix(SlCustomMatrixSample);
         normal = VmNormalize(SlFromRot(RotTransform(matrix, SlToRot(normal))));
         tangent = VmNormalize(SlFromRot(RotTransform(matrix, SlToRot(tangent))));
         out.position = SlTransformPosition(matrix, vector);

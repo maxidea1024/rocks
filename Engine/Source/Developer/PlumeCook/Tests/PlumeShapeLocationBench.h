@@ -36,7 +36,7 @@ inline constexpr VmVec3 SlSimulationPosition{{-5.0f, 9.0f, 30.0f}};
 // Custom Transform Matrix binding(Engine.Owner.SystemLocalToWorld)은 회전 시험 Rotation Matrix
 // 값이다(4행이 0이 아니라 TransformPosition의 이동이 드러난다). Rotation Matrix binding
 // (Engine.Owner.SystemLocalToWorldNoScale)은 회전 시험 값 그대로 RotLocalToWorld다.
-inline constexpr usize SlCustomMatrix = RotRotationMatrix;
+inline constexpr usize SlCustomMatrixSample = RotRotationMatrix;
 inline constexpr usize SlRotationMatrix = RotLocalToWorld;
 
 // 엔진 값이다: Uniform Count binding(Engine.ExecutionCount), Override 거짓 seed G, Every Frame
@@ -71,7 +71,8 @@ inline uint32 SlValues(PlumeUniformSourceKind kind, StringView name, uint32 comp
         }
 
         if (name == "Engine.Owner.SystemLocalToWorld" && component < RotMatrixComponents) {
-            return plume_compiler_test::FloatBits(RotFormulaMatrix(SlCustomMatrix).m[component]);
+            return plume_compiler_test::FloatBits(
+                RotFormulaMatrix(SlCustomMatrixSample).m[component]);
         }
 
         if (name == "Engine.Emitter.SimulationPosition" && component < VmVector3) {

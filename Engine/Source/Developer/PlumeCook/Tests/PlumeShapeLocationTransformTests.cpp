@@ -494,13 +494,8 @@ TEST(PlumeCook_ShapeLocationTransformShapeOrigin) {
     spawn.overrideShapeOrigin = true;
     spawn.shapeOrigin = VmVec3{{-20.0f, 4.0f, 11.0f}};
     SlTransformCheck(SlPickSphere(), spawn);
-    for (const int32 apply : {SlApply, SlOutput}) {
-        SlTransformCase update;
-        update.update = true;
-        update.apply = apply;
-        SlTransformCheck(SlPickSphere(), update);
-    }
-
+    // 갱신 단계의 기본값(Shape Origin 기본값 그래프의 StackContext.Position — 속성 이름
+    // FailIfPreviouslyNotSet)은 PU4f3a가 연다(06.12.20절 PUD116 규칙 7).
     SlTransformCase update = spawn;
     update.update = true;
     SlTransformCheck(SlPickSphere(), update);
