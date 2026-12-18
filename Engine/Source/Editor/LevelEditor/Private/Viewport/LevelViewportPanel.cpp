@@ -278,6 +278,10 @@ void LevelViewportPanel::OnSceneViewDrawn() noexcept {
     viewport_->NotifySceneFrame();
 }
 
+void LevelViewportPanel::OnSceneChanged() noexcept {
+    viewport_->RequestRedraw();
+}
+
 Result<void> LevelViewportPanel::BuildCommands() noexcept {
     const ui::CommandSet* set =
         args_.commands != nullptr ? args_.commands->FindSet(EditorViewportCommandSetName) : nullptr;

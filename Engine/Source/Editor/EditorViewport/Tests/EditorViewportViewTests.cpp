@@ -346,4 +346,55 @@ TEST(EditorViewport_ViewFrameAndFov) {
     CHECK(Near(view.Navigation().Camera().fovDegrees, 170.0));
 }
 
+// 요소의 조작이 다시 그리기 바뀜을 센다(37.13절 4 — Realtime이 꺼진 viewport가 바뀔 때만 view를
+// 낸다): Realtime·보기 종류·보기 모드·Frame·RequestRedraw는 바뀜 하나, 같은 값·거부된 값은 세지
+// 않는다, 화각·카메라는 조작 revision이다. Realtime이면 늘 다시 그린다.
+TEST(EditorViewport_ViewRedrawMarks) {
+    ViewportBench bench(EditorViewportType::Top);
+    REQUIRE(bench.ok);
+    EditorViewportView& view = *bench.view;
+    CHECK(!view.IsRealtime());
+    // 처음 그리기 몫이 있다(그린 적이 없다).
+    CHECK(view.NeedsRedraw());
+
+    uint64 changes = view.RedrawChanges();
+    view.RequestRedraw();
+    CHECK(view.RedrawChanges() == changes + 1);
+
+    changes = view.RedrawChanges();
+    REQUIRE(view.SetViewMode(render::RenderViewMode::Wireframe));
+    CHECK(view.RedrawChanges() == changes + 1);
+    REQUIRE(view.SetViewMode(render::RenderViewMode::Wireframe));
+    CHECK(!view.SetViewMode(static_cast<render::RenderViewMode>(render::LastRenderViewMode + 1)));
+    CHECK(view.RedrawChanges() == changes + 1);
+
+    changes = view.RedrawChanges();
+    view.SetViewportType(EditorViewportType::Front);
+    CHECK(view.RedrawChanges() == changes + 1);
+    view.SetViewportType(EditorViewportType::Front);
+    CHECK(view.RedrawChanges() == changes + 1);
+
+    changes = view.RedrawChanges();
+    REQUIRE(view.FrameBox(Vec3d(0.0, 0.0, 0.0), Vec3d(30.0, 40.0, 50.0)));
+    CHECK(view.RedrawChanges() == changes + 1);
+    CHECK(!view.FrameBox(Vec3d(platform::PlatformMath::QuietNaN<double>(), 0.0, 0.0),
+                         Vec3d(1.0, 1.0, 1.0)));
+    CHECK(view.RedrawChanges() == changes + 1);
+
+    // 화각은 원근 카메라 값이라 조작 revision이 바뀐다.
+    view.SetViewportType(EditorViewportType::Perspective);
+    const uint64 revision = view.Navigation().Revision();
+    REQUIRE(view.SetFieldOfView(60.0));
+    CHECK(view.Navigation().Revision() != revision);
+
+    // Realtime이 바뀌면 센다. 켜져 있는 동안은 늘 다시 그린다.
+    view.SetRealtime(false);
+    changes = view.RedrawChanges();
+    view.SetRealtime(true);
+    CHECK(view.RedrawChanges() == changes + 1);
+    CHECK(view.NeedsRedraw());
+    view.SetRealtime(true);
+    CHECK(view.RedrawChanges() == changes + 1);
+}
+
 } // namespace editor_viewport_view_tests_file

@@ -8,7 +8,9 @@
 
 // 셸 장면 view 등록부 시험이다(Docs/Design/RocksStrata 37장 37.12절 2·10): 등록 순 채우기, view id
 // generation(다시 쓴 슬롯), World별 분리, 칸을 넘는 공급자 Error 한 번, 거짓 공급자 건너뜀,
-// 그려짐 알림은 채운 공급자만·알림 중 토큰 놓기, 프레임 버리기, 토큰 놓기·옮기기, 같은 쌍 거절.
+// 그려짐 알림은 채운 공급자만·알림 중 토큰 놓기, 프레임 버리기, 토큰 놓기·옮기기, 같은 쌍 거절,
+// 장면 바뀜 알림은 그 장면 id를 적은 공급자만·이번 프레임에 그린 공급자는 건너뜀·장면 subsystem
+// 없는 World는 적지 않음(37.13절 4).
 
 using namespace rocks;
 
@@ -49,8 +51,13 @@ public:
         }
     }
 
+    void OnSceneChanged() noexcept override {
+        ++changed;
+    }
+
     uint32 fillCalls = 0;
     uint32 drawn = 0;
+    uint32 changed = 0;
     render::ViewId lastId{};
     SceneViewRegistration* releaseOnDrawn = nullptr;
 
@@ -250,6 +257,112 @@ TEST(EditorFramework_SceneViewRegistryReleaseDuringNotify) {
     CHECK(registry.FillViews(*worlds.a, Span<render::ViewDesc>(views, ViewSlots)) == 1);
     registry.NotifyDrawn();
     CHECK(first.drawn == 2);
+}
+
+// 장면 바뀜 알림은 NoteScene으로 그 장면 id를 적은 공급자에만 간다. 적기 전·모르는 장면·놓은
+// 등록은 알림이 없다. 다시 적으면 새 id를 따른다.
+TEST(EditorFramework_SceneViewRegistrySceneChanged) {
+    WorldPair worlds;
+    REQUIRE(worlds.ok);
+    SystemAllocator allocator;
+    SceneViewRegistry registry(allocator);
+    CountingProvider first(1.0);
+    CountingProvider second(2.0);
+    CountingProvider other(3.0);
+    auto tokenFirst = registry.Add(*worlds.a, first);
+    auto tokenSecond = registry.Add(*worlds.a, second);
+    auto tokenOther = registry.Add(*worlds.b, other);
+    REQUIRE(tokenFirst && tokenSecond && tokenOther);
+
+    constexpr render::RenderSceneId SceneA{.session = 1, .worldEpoch = 1, .index = 1};
+    constexpr render::RenderSceneId SceneB{.session = 1, .worldEpoch = 1, .index = 2};
+    constexpr render::RenderSceneId SceneUnknown{.session = 1, .worldEpoch = 1, .index = 9};
+
+    // 적기 전에는 어느 장면도 공급자를 모른다.
+    registry.NotifySceneChanged(SceneA);
+    CHECK(first.changed == 0);
+    CHECK(second.changed == 0);
+
+    registry.NoteScene(*worlds.a, SceneA);
+    registry.NoteScene(*worlds.b, SceneB);
+    registry.NotifySceneChanged(SceneA);
+    CHECK(first.changed == 1);
+    CHECK(second.changed == 1);
+    CHECK(other.changed == 0);
+    registry.NotifySceneChanged(SceneB);
+    CHECK(other.changed == 1);
+    registry.NotifySceneChanged(SceneUnknown);
+    CHECK(first.changed == 1);
+    CHECK(other.changed == 1);
+
+    // 놓은 등록은 알림이 없다.
+    tokenSecond.Value().Reset();
+    registry.NotifySceneChanged(SceneA);
+    CHECK(first.changed == 2);
+    CHECK(second.changed == 1);
+
+    // World가 새 장면 id를 받으면(레벨 다시 열기) 옛 id는 닿지 않는다.
+    registry.NoteScene(*worlds.a, SceneUnknown);
+    registry.NotifySceneChanged(SceneA);
+    CHECK(first.changed == 2);
+    registry.NotifySceneChanged(SceneUnknown);
+    CHECK(first.changed == 3);
+}
+
+// 이번 프레임에 view를 채운 공급자는 그 장면 바뀜 알림을 건너뛴다(렌더러가 바뀜을 적용한 뒤 그
+// view를 그렸다). 채우지 않은 공급자는 알림을 받고, 그려짐 알림 뒤에는 다시 받는다.
+TEST(EditorFramework_SceneViewRegistrySceneChangedSkipsDrawn) {
+    WorldPair worlds;
+    REQUIRE(worlds.ok);
+    SystemAllocator allocator;
+    SceneViewRegistry registry(allocator);
+    CountingProvider drawing(1.0);
+    CountingProvider idle(2.0, false);
+    auto tokenDrawing = registry.Add(*worlds.a, drawing);
+    auto tokenIdle = registry.Add(*worlds.a, idle);
+    REQUIRE(tokenDrawing && tokenIdle);
+
+    constexpr render::RenderSceneId Scene{.session = 1, .worldEpoch = 1, .index = 1};
+    registry.NoteScene(*worlds.a, Scene);
+    render::ViewDesc views[ViewSlots];
+    CHECK(registry.FillViews(*worlds.a, Span<render::ViewDesc>(views, ViewSlots)) == 1);
+    registry.NotifySceneChanged(Scene);
+    CHECK(drawing.changed == 0);
+    CHECK(idle.changed == 1);
+    registry.NotifyDrawn();
+    CHECK(drawing.drawn == 1);
+
+    // 다음 프레임의 바뀜은 둘 다 받는다(아직 채우지 않았다).
+    registry.NotifySceneChanged(Scene);
+    CHECK(drawing.changed == 1);
+    CHECK(idle.changed == 2);
+
+    // 버린 프레임은 목록을 비우므로 채운 공급자도 받는다.
+    CHECK(registry.FillViews(*worlds.a, Span<render::ViewDesc>(views, ViewSlots)) == 1);
+    registry.DiscardFrame();
+    registry.NotifySceneChanged(Scene);
+    CHECK(drawing.changed == 2);
+}
+
+// view 함수(ViewSource)는 렌더 장면 subsystem이 없는 World의 장면 id를 적지 않는다(바뀜 알림이
+// 닿지 않는다 — 빈 id·관리용 장면도 마찬가지). 채우기는 그대로 한다.
+TEST(EditorFramework_SceneViewRegistryViewSourceWithoutScene) {
+    WorldPair worlds;
+    REQUIRE(worlds.ok);
+    SystemAllocator allocator;
+    SceneViewRegistry registry(allocator);
+    CountingProvider provider(1.0);
+    auto token = registry.Add(*worlds.a, provider);
+    REQUIRE(token);
+
+    render::ViewDesc views[ViewSlots];
+    CHECK(SceneViewRegistry::ViewSource(&registry, *worlds.a,
+                                        Span<render::ViewDesc>(views, ViewSlots)) == 1);
+    registry.NotifyDrawn();
+    registry.NotifySceneChanged(render::RenderSceneId{});
+    registry.NotifySceneChanged(render::RenderSceneId{.session = 1, .worldEpoch = 1, .index = 1});
+    CHECK(provider.changed == 0);
+    CHECK(provider.drawn == 1);
 }
 
 } // namespace scene_view_registry_tests_file

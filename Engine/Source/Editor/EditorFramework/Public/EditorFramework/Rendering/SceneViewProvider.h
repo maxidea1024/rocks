@@ -16,6 +16,7 @@ namespace rocks::editor {
 //       return viewport_->FillView(view, id, true);
 //   }
 //   void OnSceneViewDrawn() noexcept override { viewport_->NotifySceneFrame(); }
+//   void OnSceneChanged() noexcept override { viewport_->RequestRedraw(); }
 class SceneViewProvider {
 public:
     // 이번 장면 프레임의 view를 채운다. id는 등록 슬롯이다(다시 쓴 슬롯은 generation이 다르다 —
@@ -25,6 +26,11 @@ public:
 
     // 이 공급자의 view를 실은 장면 프레임이 받아들여진 뒤 부른다(STD197 — 요소가 다시 그린다).
     virtual void OnSceneViewDrawn() noexcept = 0;
+
+    // 이 공급자 World의 장면이 바뀐 프레임이 받아들여진 뒤 부른다(37.13절 4 바뀜 마커 — 메시·
+    // 머티리얼 Ready, 변환·광원 변경 등). Realtime이 꺼진 viewport가 다시 그리기를 요청한다. 안에서
+    // 등록 토큰을 놓지 않는다.
+    virtual void OnSceneChanged() noexcept = 0;
 
 protected:
     ~SceneViewProvider() = default;

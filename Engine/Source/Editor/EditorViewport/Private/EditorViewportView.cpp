@@ -63,7 +63,7 @@ void EditorViewportView::SetRealtime(bool realtime) noexcept {
 
     realtime_ = realtime;
     onRealtimeChanged_.ExecuteIfBound(realtime);
-    InvalidatePaint();
+    MarkChanged();
     UpdateTimer();
     onViewChanged_.ExecuteIfBound();
 }
@@ -78,7 +78,7 @@ void EditorViewportView::SetViewportType(EditorViewportType type) noexcept {
     }
 
     navigation_.SetViewportType(type);
-    InvalidatePaint();
+    MarkChanged();
     UpdateTimer();
     onViewChanged_.ExecuteIfBound();
 }
@@ -99,7 +99,7 @@ Result<void> EditorViewportView::SetViewMode(render::RenderViewMode mode) noexce
     }
 
     current = mode;
-    InvalidatePaint();
+    MarkChanged();
     onViewChanged_.ExecuteIfBound();
     return Result<void>::Success();
 }
@@ -114,7 +114,7 @@ Result<void> EditorViewportView::FrameBox(const Vec3d& center, const Vec3d& exte
         return set;
     }
 
-    InvalidatePaint();
+    MarkChanged();
     UpdateTimer();
     return Result<void>::Success();
 }
@@ -136,7 +136,7 @@ void EditorViewportView::SetOnViewChanged(ViewChangedHandler&& handler) noexcept
 bool EditorViewportView::FillView(render::ViewDesc& view, render::ViewId id,
                                   bool editorView) noexcept {
     if (scenes_ == nullptr || target_.IsNull() || pixelSize_.x <= 0 || pixelSize_.y <= 0 ||
-        !(targetSize_ == pixelSize_)) {
+        !(targetSize_ == pixelSize_) || !NeedsRedraw()) {
         return false;
     }
 
@@ -159,11 +159,22 @@ bool EditorViewportView::FillView(render::ViewDesc& view, render::ViewId id,
     }
 
     ++frameIndex_;
+    redraw_.Filled(navigation_.Revision());
     return true;
 }
 
 void EditorViewportView::NotifySceneFrame() noexcept {
+    // 받아들여진 프레임이 그린 바뀜까지를 그렸다고 적는다(거부된 프레임은 적지 않는다).
+    redraw_.Drawn();
     InvalidatePaint();
+}
+
+void EditorViewportView::RequestRedraw() noexcept {
+    MarkChanged();
+}
+
+bool EditorViewportView::NeedsRedraw() const noexcept {
+    return redraw_.Needs(realtime_, navigation_.Revision());
 }
 
 Vec2 EditorViewportView::ComputeDesiredSize(float) const noexcept {
@@ -345,7 +356,7 @@ void EditorViewportView::EnsureTarget() noexcept {
         target_ = created.Value();
         targetSize_ = pixelSize_;
         reportedFailure_ = ErrorCode::None;
-        InvalidatePaint();
+        MarkChanged();
         return;
     }
 
@@ -360,6 +371,11 @@ void EditorViewportView::EnsureTarget() noexcept {
 
     targetSize_ = pixelSize_;
     reportedFailure_ = ErrorCode::None;
+    MarkChanged();
+}
+
+void EditorViewportView::MarkChanged() noexcept {
+    redraw_.MarkChanged();
     InvalidatePaint();
 }
 

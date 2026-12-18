@@ -50,8 +50,17 @@ public:
     // 다시 남기지 않는다). 채운 공급자를 이번 프레임 목록에 더한다.
     uint32 FillViews(World& world, Span<render::ViewDesc> out) noexcept;
 
-    // 렌더 장면 연결의 view 함수 꼴(RenderSceneViewSource)이다. user는 이 등록부다.
+    // 렌더 장면 연결의 view 함수 꼴(RenderSceneViewSource)이다. user는 이 등록부다. World에 렌더
+    // 장면 subsystem이 있고 장면 id가 비지 않았으면 그 id를 먼저 적고(NoteScene) 채운다.
     static uint32 ViewSource(void* user, World& world, Span<render::ViewDesc> out) noexcept;
+
+    // world 공급자의 장면 id를 적는다(37.13절 4 — 바뀜 마커가 장면 id로 공급자를 찾는다).
+    void NoteScene(const World& world, render::RenderSceneId scene) noexcept;
+
+    // scene을 적은 공급자에 OnSceneChanged를 부른다(받아들여진 프레임의 바뀐 packet — 37.13절 4).
+    // 이번 프레임에 view를 채운 공급자는 건너뛴다(렌더러가 바뀜을 적용한 뒤 그 view를 그렸다 —
+    // NotifyDrawn보다 먼저 부른다). 모르는 장면은 아무 일도 없다.
+    void NotifySceneChanged(render::RenderSceneId scene) noexcept;
 
     // 이번 프레임 목록의 공급자에 OnSceneViewDrawn을 부르고 목록을 비운다(프레임이 받아들여짐).
     void NotifyDrawn() noexcept;
@@ -73,11 +82,16 @@ private:
     struct Entry {
         const World* world = nullptr;
         SceneViewProvider* provider = nullptr;
+        // World의 장면 id다(NoteScene — 적기 전에는 빈 값).
+        render::RenderSceneId scene{};
+        bool sceneNoted = false;
         // 칸 수를 넘었다고 이미 Error를 남겼다.
         bool overflowReported = false;
     };
 
     void Remove(SlotHandle slot) noexcept;
+    // slot이 이번 프레임 목록(drawn_)에 있는가다.
+    bool IsDrawnThisFrame(SlotHandle slot) const noexcept;
 
     SlotArray<Entry> entries_;
     // 등록 순서다(슬롯은 다시 쓰므로 순서는 따로 둔다).

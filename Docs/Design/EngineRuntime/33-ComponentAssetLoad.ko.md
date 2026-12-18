@@ -31,7 +31,7 @@ UE 경로 약어: `E/` = `Engine/Source/Runtime/Engine/`(UE 5.8).
 | 함수 | 계약 |
 |---|---|
 | `static WorldSubsystemType Type()` | 이름 "ComponentAssetLoader", 모든 World 종류(Game·Tryout·Editor·Preview)에서 만든다 |
-| `Initialize(World&)` | 엔진 Subsystem `EngineAssetsSubsystem`이 있으면 그 AssetManager를 묶는다. 없어도 성공(묶이지 않음) |
+| `Initialize(World&)` | 엔진 Subsystem `EngineAssetsSubsystem`이 있으면 그 AssetManager를 묶는다. 없으면 World 바깥 조회 창의 계약 키 `SubsystemKeyOf<AssetManager>()`(값은 `AssetManager*` — 에디터 셸 바깥 subsystem 표가 viewport AssetManager를 넣는다, RocksStrata 37.13절 3)를 찾아 묶는다. 둘 다 없어도 성공(묶이지 않음) |
 | `BindManager(AssetManager&)` | EngineAssets 없는 호스트(도구·시험)가 묶는다. 이미 다른 manager에 묶였으면 `AlreadyExists`(같은 manager는 성공). 항목은 묶인 manager가 있어야 생기므로 묶기 전 항목은 없다 |
 | `Request(component, slot, asset, expectedType, ready)` | 같은 (component, slot)이 있으면 먼저 놓는다(교체). null component·asset·ready는 `InvalidArgument`, 묶인 manager가 없으면 `Unsupported`, World 종료 뒤 `ShuttingDown`, AssetManager `RequestAsset`·`OnReady`의 오류(항목을 만들지 않는다), 할당 실패 |
 | `Release(component, slot)` | 항목(티켓·lease)을 놓는다. 없으면 무동작. 통지는 다시 오지 않는다 |
@@ -115,7 +115,7 @@ ready 함수(컴포넌트 타입의 static 함수)가 두 범위를 차례로 �
 2. 교체: A 대기 중 B로 바꾸면 A 통지를 버리고(staleNotices) B만 들어간다. A 준비 뒤 B로 바꾸면 사본을 지우고 B 통지에서 다시 채운다. null로 바꾸면 사본 없음·대기 없음.
 3. 해제: 컴포넌트 파괴(준비된 것과 대기 중인 것) 뒤 Settle하면 상주 단위 0. 파괴 뒤 온 통지는 무동작.
 4. 실패: 매니페스트에 없는 id는 요청 오류(Warning, 대기 없음). 로드 실패(IO 오류)는 Failed 통지(Warning, 준비로 침, 사본 없음).
-5. loader 없는 World·묶이지 않은 loader: 요청 없음, 대기 없음, Actor 바로 시작. `BindManager`의 `AlreadyExists`.
+5. loader 없는 World·묶이지 않은 loader: 요청 없음, 대기 없음, Actor 바로 시작. `BindManager`의 `AlreadyExists`. EngineAssets 없는 World의 바깥 계약 키 `AssetManager` 묶기(`MeshLoad_OuterManagerBinds`).
 6. 공유 값(ERD81 — `MeshShare_` 접두): loader 규칙(같은 에셋 두 slot 값 하나·다른 타입 못 찾음·`AlreadyExists`·실패 통지 `InvalidArgument`·자기 slot을 놓은 뒤 `NotFound`·한 slot을 놓으면 남고 모두 놓으면 0·ReleaseAll도 놓음), 같은 메시 컴포넌트들의 원천 포인터 공유와 물리 공유 형상 하나(PhysicsModule 7.1.30절 PH6e2 시험).
 6. 객체 공유 값(ERD82 — PhysicsModule 9.9.3절 PH9e4c 시험 `SkeletalPhysicsLoad_` 접두): 다른 메시·override가 같은 physics asset 사본, 값을 가진 쪽이 모두 사라지면 0.
 6. World 종료: 준비된 항목(lease)과 대기 항목이 있는 채 World를 지우고 Pump하면 늦은 callback이 무동작(inbox 닫힘)이고 상주 단위 0.

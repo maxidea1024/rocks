@@ -7,7 +7,11 @@
 #include <Core/Move.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RendererFramePacket.h>
+#include <RenderData/SceneChangeList.h>
 #include <UiRender/LaneUiRenderer.h>
+#include <WorldIntegration/Rendering/RenderSceneCaches.h>
+#include <WorldIntegration/Rendering/RenderSceneConnection.h>
+#include <WorldIntegration/Textures/TextureRenderCache.h>
 
 namespace rocks::editor {
 
@@ -20,15 +24,40 @@ constexpr SlotHandle ShellTestViewSlot{0, 1};
 // 시험 안개 밀도다(렌더 41.6c절 시험 장면 — Sandbox SceneLaneFog와 같다).
 constexpr float ShellTestFogDensity = 2.0e-3f;
 
+// 프레임에 실을 일이 있는가다: 장면 제거, view가 있는 packet, 바뀜이 있는 packet(37.13절 4).
+bool CarriesSceneWork(Span<const render::RendererFramePacket> packets,
+                      Span<const render::RenderSceneId> removed) noexcept {
+    if (!removed.IsEmpty()) {
+        return true;
+    }
+
+    for (const render::RendererFramePacket& packet : packets) {
+        if (!packet.views.IsEmpty() || render::HasSceneChanges(packet.changes)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 } // namespace
 
 ShellSceneRendering::ShellSceneRendering(Allocator& allocator, render::RenderLane& lane,
+                                         const graphics::Device& device,
                                          render::SceneLaneRenderer& laneRenderer,
                                          ui::LaneUiRenderer& ui) noexcept
-    : scenes_(lane, laneRenderer), ui_(ui), targets_(allocator), views_(allocator) {
+    : lane_(lane), device_(device), scenes_(lane, laneRenderer), ui_(ui), notices_(allocator),
+      targets_(allocator), views_(allocator) {
 }
 
 ShellSceneRendering::~ShellSceneRendering() noexcept {
+    if (connection_ != nullptr) {
+        // 재료가 연결을 부수기 전에 떼야 한다(STD201 — 여기서는 포인터만 놓는다).
+        Log::Error(LogEditorFramework,
+                   "The shell scene rendering closed while a render scene connection was attached");
+        AttachConnection(nullptr, nullptr, nullptr);
+    }
+
     if (targets_.IsEmpty()) {
         return;
     }
@@ -97,6 +126,17 @@ void ShellSceneRendering::ReleaseRenderTarget(ui::UiTextureId target) noexcept {
     }
 }
 
+IntVec2 ShellSceneRendering::RenderTargetSize(ui::UiTextureId target) const noexcept {
+    if (!IsOwnTarget(target)) {
+        return IntVec2();
+    }
+
+    auto described = ui_.DescribeTexture(target);
+    return described ? IntVec2(static_cast<int32>(described.Value().width),
+                               static_cast<int32>(described.Value().height))
+                     : IntVec2();
+}
+
 render::RenderHandle
 ShellSceneRendering::RenderTargetHandle(ui::UiTextureId target) const noexcept {
     return IsOwnTarget(target) ? ui_.HandleOf(target) : render::RenderHandle{};
@@ -121,18 +161,66 @@ Result<void> ShellSceneRendering::CaptureRenderTarget(ui::UiTextureId target,
 }
 
 void ShellSceneRendering::Frame() noexcept {
-    // 보낼 것이 없으면 프레임 slot을 잡지 않는다(STD202).
-    if (!testFramePending_ && !testRemovePending_) {
+    TakeNotices();
+    UpdateConnection();
+    SendFrame();
+}
+
+void ShellSceneRendering::FlushConnection() noexcept {
+    if (connection_ == nullptr) {
         return;
     }
 
-    const Result<void> submitted = SubmitPending();
+    TakeNotices();
+    UpdateConnection();
+    SendFrame();
+}
+
+void ShellSceneRendering::SendFrame() noexcept {
+    // 보낼 것이 없으면 프레임 slot을 잡지 않는다(STD202).
+    const bool connectionWork = HasConnectionWork();
+    if (!connectionWork) {
+        // 연결 일이 없어진 동안의 오류는 끝난 것으로 본다(다시 나면 새로 남긴다).
+        reportedConnectionError_ = ErrorCode::None;
+    }
+
+    if (!connectionWork && !testFramePending_ && !testRemovePending_) {
+        return;
+    }
+
+    const Result<void> submitted = SubmitPending(connectionWork);
     testFramePending_ = false;
     testRemovePending_ = false;
-    if (!submitted) {
+    if (submitted) {
+        reportedFrameError_ = ErrorCode::None;
+        return;
+    }
+
+    if (submitted.Error() != reportedFrameError_) {
+        reportedFrameError_ = submitted.Error();
         Log::Error(LogEditorFramework, "The shell scene frame could not be submitted ({Error})",
                    ErrorCodeName(submitted.Error()));
     }
+}
+
+void ShellSceneRendering::AttachConnection(RenderSceneConnection* connection,
+                                           RenderSceneCaches* caches,
+                                           TextureRenderCache* textures) noexcept {
+    const bool all = connection != nullptr && caches != nullptr && textures != nullptr;
+    const bool none = connection == nullptr && caches == nullptr && textures == nullptr;
+    if (!all && !none) {
+        Log::Error(LogEditorFramework,
+                   "The render scene connection was attached without its caches; it is detached");
+    }
+
+    connection_ = all ? connection : nullptr;
+    caches_ = all ? caches : nullptr;
+    textures_ = all ? textures : nullptr;
+    committedWorlds_ = 0;
+    reportedConnectionError_ = ErrorCode::None;
+    reportedFrameError_ = ErrorCode::None;
+    // 떼면 이번 프레임 목록도 비운다(채운 공급자에 알리지 않는다).
+    views_.DiscardFrame();
 }
 
 Result<void> ShellSceneRendering::SubmitTestFrame(const ShellSceneTestFrame& frame) noexcept {
@@ -165,7 +253,48 @@ bool ShellSceneRendering::IsOwnTarget(ui::UiTextureId target) const noexcept {
     return false;
 }
 
-Result<void> ShellSceneRendering::SubmitPending() noexcept {
+void ShellSceneRendering::TakeNotices() noexcept {
+    // 통지는 큐 하나라 연결이 없어도·건너뛰는 프레임에도 모두 거둔다(UI 프레임마다
+    // FrameCompleted가 쌓인다 — 37.13절 4).
+    notices_.Clear();
+    auto taken = lane_.Notices().TakeAll(notices_);
+    if (taken) {
+        reportedNoticeError_ = ErrorCode::None;
+        return;
+    }
+
+    // 실패하면 큐는 그대로다(다음 프레임에 다시 거둔다 — 이번 프레임에는 나누지 않는다).
+    notices_.Clear();
+    if (taken.Error() != reportedNoticeError_) {
+        reportedNoticeError_ = taken.Error();
+        Log::Error(LogEditorFramework, "The render lane notices could not be taken ({Error})",
+                   ErrorCodeName(taken.Error()));
+    }
+}
+
+void ShellSceneRendering::UpdateConnection() noexcept {
+    if (connection_ == nullptr) {
+        return;
+    }
+
+    (void)textures_->HandleNotices(notices_.View());
+    (void)caches_->HandleNotices(notices_.View());
+    (void)textures_->Update();
+    caches_->Update();
+    connection_->Update();
+}
+
+bool ShellSceneRendering::HasConnectionWork() const noexcept {
+    // 준비 전에는 BuildFrame이 빈 프레임이다(기본 머티리얼·셰이더 묶음 대기 — slot을 잡지 않는다).
+    if (connection_ == nullptr || !connection_->IsReady()) {
+        return false;
+    }
+
+    return connection_->WorldCount() != 0 || connection_->PendingReleases() != 0 ||
+           committedWorlds_ != 0;
+}
+
+Result<void> ShellSceneRendering::SubmitPending(bool connectionWork) noexcept {
     auto begun = scenes_.BeginFrame();
     if (!begun) {
         return Result<void>::Failure(begun.Error());
@@ -173,71 +302,169 @@ Result<void> ShellSceneRendering::SubmitPending() noexcept {
 
     render::LaneSceneRenderer::Frame frame = Move(begun.Value());
     FrameArena& arena = frame.Arena();
+    bool built = false;
     auto fail = [&](ErrorCode error) noexcept {
         scenes_.Abandon(Move(frame));
+        if (built) {
+            connection_->Commit(false);
+        }
+
+        views_.DiscardFrame();
         return Result<void>::Failure(error);
     };
 
-    Span<const render::RendererFramePacket> packets;
-    if (testFramePending_) {
-        // 리사이즈하면 handle이 바뀌므로 보낼 때 다시 읽는다(STD200).
-        const render::RenderHandle handle = ui_.HandleOf(testFrame_.target);
-        auto described = ui_.DescribeTexture(testFrame_.target);
-        if (handle.IsNull() || !described) {
-            return fail(described ? ErrorCode::StaleHandle : described.Error());
+    RenderSceneFrame connectionFrame;
+    if (connectionWork) {
+        if (auto made = connection_->BuildFrame(arena, &SceneViewRegistry::ViewSource, &views_,
+                                                connectionFrame);
+            !made) {
+            // 변경은 다음 프레임에 다시 싣는다. 대기한 시험 일은 연결 packet 없이 보낸다(조용히
+            // 잃지 않게).
+            connection_->Commit(false);
+            views_.DiscardFrame();
+            connectionFrame = RenderSceneFrame{};
+            ReportConnectionError(made.Error());
+            if (!testFramePending_ && !testRemovePending_) {
+                scenes_.Abandon(Move(frame));
+                return Result<void>::Success();
+            }
+        } else {
+            built = true;
+            reportedConnectionError_ = ErrorCode::None;
         }
-
-        auto made = arena.TryNewArray<render::RendererFramePacket>(1);
-        auto views = arena.TryNewArray<render::ViewDesc>(1);
-        if (!made || !views) {
-            return fail(!made ? made.Error() : views.Error());
-        }
-
-        const IntVec2 size(static_cast<int32>(described.Value().width),
-                           static_cast<int32>(described.Value().height));
-        render::ViewDesc& view = views.Value()[0];
-        FillEditorViewSettings(view);
-        view.id = render::ViewId{ShellTestViewSlot};
-        view.renderSize = size;
-        view.bufferSize = size;
-        view.frameIndex = static_cast<uint32>(framesSubmitted_);
-        // 렌더 41.6c절 시험 view 값이다(AA·AO 없음 — 프레임마다 같은 하늘 색).
-        view.post.antiAliasing = render::AntiAliasingMethod::None;
-        view.post.ambientOcclusionIntensity = 0.0f;
-        view.outputTarget = render::RenderTextureRef{handle.slot};
-        view.outputTargetSize = size;
-        render::RendererFramePacket& packet = made.Value()[0];
-        packet.scene = ShellTestSceneId;
-        packet.views = Span<const render::ViewDesc>(views.Value().Data(), 1);
-        packet.changes.fogChanged = true;
-        packet.changes.fog.present = true;
-        packet.changes.fog.density[0] = ShellTestFogDensity;
-        packet.changes.fog.inscatteringColor = testFrame_.fogColor;
-        packets = Span<const render::RendererFramePacket>(made.Value().Data(), 1);
     }
 
-    Span<const render::RenderSceneId> removed;
+    auto appended = AppendTestPacket(arena, connectionFrame.packets);
+    if (!appended) {
+        return fail(appended.Error());
+    }
+
+    const Span<const render::RendererFramePacket> packets = appended.Value();
+    Span<const render::RenderSceneId> removed = connectionFrame.removedScenes;
     if (testRemovePending_) {
-        auto ids = arena.TryNewArray<render::RenderSceneId>(1);
+        auto ids = arena.TryNewArray<render::RenderSceneId>(removed.Size() + 1);
         if (!ids) {
             return fail(ids.Error());
         }
 
-        ids.Value()[0] = ShellTestSceneId;
-        removed = Span<const render::RenderSceneId>(ids.Value().Data(), 1);
+        for (usize index = 0; index < removed.Size(); ++index) {
+            ids.Value()[index] = removed[index];
+        }
+
+        ids.Value()[removed.Size()] = ShellTestSceneId;
+        removed = Span<const render::RenderSceneId>(ids.Value().Data(), removed.Size() + 1);
+    }
+
+    // 실을 것이 없으면(그릴 view도 바뀜도 제거도 없다 — Realtime이 꺼진 viewport만 있는 World)
+    // 보내지 않는다(STD202). 빈 프레임은 받아들여진 것과 같다 — Commit(true)라야 텍스처 Release
+    // 대기가 lane 표지를 받는다(실은 바뀜이 없어 잃는 변경도 없다).
+    if (!CarriesSceneWork(packets, removed)) {
+        scenes_.Abandon(Move(frame));
+        if (built) {
+            connection_->Commit(true);
+            committedWorlds_ = connection_->WorldCount();
+        }
+
+        views_.DiscardFrame();
+        return Result<void>::Success();
     }
 
     // 실패하면 Submit이 slot을 버린다.
     if (auto sent = scenes_.Submit(Move(frame), packets, removed, EditorSceneFrameSettings());
         !sent) {
+        if (built) {
+            connection_->Commit(false);
+        }
+
+        views_.DiscardFrame();
         return sent;
     }
 
     ++framesSubmitted_;
-    // 렌더러는 제거 뒤 packet을 적용하므로 같은 프레임에 둘이 실리면 장면은 다시 산다.
-    testSceneLive_ = !packets.IsEmpty() || (testSceneLive_ && removed.IsEmpty());
+    if (built) {
+        connection_->Commit(true);
+        committedWorlds_ = connection_->WorldCount();
+    }
 
+    // 렌더러는 제거 뒤 packet을 적용하므로 같은 프레임에 둘이 실리면 장면은 다시 산다.
+    const bool testSent = testFramePending_;
+    testSceneLive_ = testSent || (testSceneLive_ && !testRemovePending_);
+    NotifyAccepted(connectionFrame.packets);
     return Result<void>::Success();
+}
+
+Result<Span<const render::RendererFramePacket>>
+ShellSceneRendering::AppendTestPacket(FrameArena& arena,
+                                      Span<const render::RendererFramePacket> packets) noexcept {
+    using Packets = Span<const render::RendererFramePacket>;
+    if (!testFramePending_) {
+        return Result<Packets>::Success(packets);
+    }
+
+    // 리사이즈하면 handle이 바뀌므로 보낼 때 다시 읽는다(STD200).
+    const render::RenderHandle handle = ui_.HandleOf(testFrame_.target);
+    auto described = ui_.DescribeTexture(testFrame_.target);
+    if (handle.IsNull() || !described) {
+        return Result<Packets>::Failure(described ? ErrorCode::StaleHandle : described.Error());
+    }
+
+    auto made = arena.TryNewArray<render::RendererFramePacket>(packets.Size() + 1);
+    auto views = arena.TryNewArray<render::ViewDesc>(1);
+    if (!made || !views) {
+        return Result<Packets>::Failure(!made ? made.Error() : views.Error());
+    }
+
+    for (usize index = 0; index < packets.Size(); ++index) {
+        made.Value()[index] = packets[index];
+    }
+
+    const IntVec2 size(static_cast<int32>(described.Value().width),
+                       static_cast<int32>(described.Value().height));
+    render::ViewDesc& view = views.Value()[0];
+    FillEditorViewSettings(view);
+    view.id = render::ViewId{ShellTestViewSlot};
+    view.renderSize = size;
+    view.bufferSize = size;
+    view.frameIndex = static_cast<uint32>(framesSubmitted_);
+    // 렌더 41.6c절 시험 view 값이다(AA·AO 없음 — 프레임마다 같은 하늘 색).
+    view.post.antiAliasing = render::AntiAliasingMethod::None;
+    view.post.ambientOcclusionIntensity = 0.0f;
+    view.outputTarget = render::RenderTextureRef{handle.slot};
+    view.outputTargetSize = size;
+    render::RendererFramePacket& packet = made.Value()[packets.Size()];
+    packet = render::RendererFramePacket{};
+    packet.scene = ShellTestSceneId;
+    packet.views = Span<const render::ViewDesc>(views.Value().Data(), 1);
+    packet.changes.fogChanged = true;
+    packet.changes.fog.present = true;
+    packet.changes.fog.density[0] = ShellTestFogDensity;
+    packet.changes.fog.inscatteringColor = testFrame_.fogColor;
+    return Result<Packets>::Success(Packets(made.Value().Data(), packets.Size() + 1));
+}
+
+void ShellSceneRendering::NotifyAccepted(Span<const render::RendererFramePacket> packets) noexcept {
+    // 바뀜을 먼저 알린다 — 등록부가 이번 프레임에 그 장면을 그린 공급자는 건너뛴다(렌더러는
+    // 바뀜을 적용한 뒤 view를 그린다 — 37.13절 4). 그려짐은 채운 때의 값을 옮기므로 순서와
+    // 상관없이 맞다.
+    for (const render::RendererFramePacket& packet : packets) {
+        if (render::HasSceneChanges(packet.changes)) {
+            views_.NotifySceneChanged(packet.scene);
+        }
+    }
+
+    views_.NotifyDrawn();
+}
+
+void ShellSceneRendering::ReportConnectionError(ErrorCode error) noexcept {
+    if (error == reportedConnectionError_) {
+        return;
+    }
+
+    reportedConnectionError_ = error;
+    Log::Error(LogEditorFramework,
+               "The editor scene packets could not be built ({Error}); the changes are sent "
+               "again next frame",
+               ErrorCodeName(error));
 }
 
 } // namespace rocks::editor

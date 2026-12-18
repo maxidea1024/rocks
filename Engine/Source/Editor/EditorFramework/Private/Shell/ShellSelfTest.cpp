@@ -108,6 +108,7 @@
 #include <ToolElements/Logs/OutputLog.h>
 #include <UiCore/ThemeColors.h>
 #include <UiWindowHost/Capture/PpmImage.h>
+#include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 namespace rocks::editor {
 
@@ -2960,11 +2961,10 @@ void CheckImportContentDialog(Allocator& allocator, ui::UiWindowSet& windows, ui
 }
 
 // 편집 World subsystem 검사다(40장 40.5절 6 — WS1): 셸 편집 World가 catalog의 Navigation·
-// Physics(World 연결점이 섰다)와 ComponentAssetLoader(판정 없음 — 편집 World 컴포넌트도 에셋을
-// 읽는다)를 만들고 게임 전용 LevelLoader·Prefab은 생략하며, 설정 문맥이 셸 settings, 객체
-// Registry 이름 pool이 셸 에셋 pool이다. RenderScene·AiSystem·BodyMaterialResolver는 그
-// 모듈(WorldIntegration·Ai)이 호스트 폐포 밖이라 아직 보지 않는다(40.2절 10 — RenderScene은
-// ST9b가 WorldIntegration을 적재할 때).
+// Physics(World 연결점이 섰다)·ComponentAssetLoader(판정 없음 — 편집 World 컴포넌트도 에셋을
+// 읽는다)·RenderScene(셸이 WorldIntegration을 싣는다 — 37.13절 7)을 만들고 게임 전용
+// LevelLoader·Prefab은 생략하며, 설정 문맥이 셸 settings, 객체 Registry 이름 pool이 셸 에셋
+// pool이다. AiSystem은 그 모듈(Ai)이 호스트 폐포 밖이라 보지 않는다(40.2절 10).
 void CheckEditorWorldSubsystems(World& world, const config::ConfigContext* settings,
                                 const NamePool& names, const auto& expect) noexcept {
     expect(world.Kind() == WorldKind::Editor && world.GetNavigationSystem() != nullptr &&
@@ -2972,6 +2972,8 @@ void CheckEditorWorldSubsystems(World& world, const config::ConfigContext* setti
            "the editor World has the Navigation and Physics subsystems");
     expect(world.GetSubsystem<ComponentAssetLoader>() != nullptr,
            "the editor World has the component asset loader");
+    expect(world.GetSubsystem<RenderSceneSubsystem>() != nullptr,
+           "the editor World has the render scene subsystem");
     const auto skipped = [&world](StringView name) noexcept {
         for (const SkippedSubsystem& item : world.SkippedSubsystems()) {
             if (StringView(item.name) == name && item.reason == SubsystemSkipReason::NotWanted) {
@@ -2997,9 +2999,11 @@ void CheckEditorWorldSubsystems(World& world, const config::ConfigContext* setti
 
 // New Level 만들기 검사다(38장 38.4절 — SL2, self-test 프로젝트에서만 — 레벨을 만든다): 열린 레벨
 // 없이 대화상자를 열고 이름 상자(처음 초점, 비운 NewLevel)에서 Enter를 누르면 OK로 닫히고 그 경로에
-// 레벨을 만들어 연다. 연 편집 World의 subsystem·설정을 본다(CheckEditorWorldSubsystems). 확인 뒤
+// 레벨을 만들어 연다. 연 편집 World의 subsystem·설정을 보고(CheckEditorWorldSubsystems) 레벨
+// viewport 장면을 본다(RunViewportSceneSelfTest — 37.13절 8, 끝에 레벨을 닫는다). 남아 있으면
 // 닫는다(끝 검사는 열린 레벨이 없음을 본다).
 void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ShellLevels& levels,
+                         PanelRegistry& panels, ShellSceneRendering& scenes,
                          const config::ConfigContext* settings, const NamePool& names,
                          const auto& expect) noexcept {
     const bool opened =
@@ -3021,6 +3025,8 @@ void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ShellLe
     expect(windows.ActiveModalWindow() == nullptr, "the New Level dialog is closed after OK");
     if (World* world = levels.Session().GetWorld(); world != nullptr) {
         CheckEditorWorldSubsystems(*world, settings, names, expect);
+        expect(RunViewportSceneSelfTest(allocator, windows, panels, levels.Session(), scenes),
+               "the level viewport scene checks pass");
     } else {
         expect(false, "the new self-test level has an editor World");
     }
@@ -3743,7 +3749,8 @@ int32 RunShellSelfTest(
         expect(
             RunTryoutSelfTest(allocator, windows, primary, assets, levels, tryout, settings, pick),
             "the Tryout checks pass");
-        CheckNewLevelCreate(allocator, windows, levels, settings, assets.Names(), expect);
+        CheckNewLevelCreate(allocator, windows, levels, panels, scenes, settings, assets.Names(),
+                            expect);
     } else {
         Log::Info(LogEditorFramework,
                   "The Open Project window checks are skipped on a user project");

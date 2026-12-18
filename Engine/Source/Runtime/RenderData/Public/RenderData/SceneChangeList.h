@@ -169,4 +169,30 @@ struct SceneChangeList {
     RenderMaterialId engineDefaultMaterial;
 };
 
+// 변경 목록에 렌더러가 장면을 바꿀 항목이 있는가다(Docs/Design/RocksStrata 37.13절 4 — Realtime이
+// 꺼진 에디터 viewport의 다시 그리기 판정). 목록·바뀜 표시·기본 머티리얼을 본다. pendingLoads는
+// packet마다 싣는 지금 값이라 보지 않는다. SceneChangeList에 칸을 더하면 여기에도 더한다.
+//
+// 사용 예(받아들여진 packet마다):
+//   if (HasSceneChanges(packet.changes)) { views.NotifySceneChanged(packet.scene); }
+inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
+    const bool lists =
+        !changes.subsurfaceProfileAdds.IsEmpty() || !changes.subsurfaceProfileUpdates.IsEmpty() ||
+        !changes.materialAdds.IsEmpty() || !changes.materialUpdates.IsEmpty() ||
+        !changes.meshAdds.IsEmpty() || !changes.removes.IsEmpty() || !changes.adds.IsEmpty() ||
+        !changes.transforms.IsEmpty() || !changes.flagUpdates.IsEmpty() ||
+        !changes.skinPoses.IsEmpty() || !changes.clothUpdates.IsEmpty() ||
+        !changes.materialAssignments.IsEmpty() || !changes.meshRemoves.IsEmpty() ||
+        !changes.materialRemoves.IsEmpty() || !changes.subsurfaceProfileRemoves.IsEmpty() ||
+        !changes.lightRemoves.IsEmpty() || !changes.lightAdds.IsEmpty() ||
+        !changes.lightUpdates.IsEmpty() || !changes.lightTransforms.IsEmpty() ||
+        !changes.reflectionCaptureRemoves.IsEmpty() || !changes.reflectionCaptureAdds.IsEmpty() ||
+        !changes.reflectionCaptureUpdates.IsEmpty() || !changes.decalRemoves.IsEmpty() ||
+        !changes.decalAdds.IsEmpty() || !changes.decalUpdates.IsEmpty() ||
+        !changes.localFogVolumeRemoves.IsEmpty() || !changes.localFogVolumeAdds.IsEmpty() ||
+        !changes.localFogVolumeUpdates.IsEmpty();
+    return lists || changes.skyLightChanged || changes.fogChanged || changes.skyAtmosphereChanged ||
+           changes.volumetricCloudChanged || !changes.engineDefaultMaterial.IsNull();
+}
+
 } // namespace rocks::render

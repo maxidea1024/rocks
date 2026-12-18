@@ -3,6 +3,8 @@
 #include <EditorFramework/EditorFrameworkLog.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <World/World.h>
+#include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 // 셸 장면 view 등록부다(Docs/Design/RocksStrata 37장 37.12절 2).
 namespace rocks::editor {
@@ -88,7 +90,46 @@ uint32 SceneViewRegistry::FillViews(World& world, Span<render::ViewDesc> out) no
 
 uint32 SceneViewRegistry::ViewSource(void* user, World& world,
                                      Span<render::ViewDesc> out) noexcept {
-    return static_cast<SceneViewRegistry*>(user)->FillViews(world, out);
+    auto* registry = static_cast<SceneViewRegistry*>(user);
+    // 연결이 부르는 World는 렌더 장면 subsystem을 가진다(없거나 장면 id가 아직 비었으면 바뀜
+    // 마커가 닿지 않을 뿐이다 — 빈 id는 관리용 장면이라 적지 않는다).
+    if (const auto* scene = world.GetSubsystem<RenderSceneSubsystem>();
+        scene != nullptr && scene->SceneId() != render::RenderSceneId{}) {
+        registry->NoteScene(world, scene->SceneId());
+    }
+
+    return registry->FillViews(world, out);
+}
+
+void SceneViewRegistry::NoteScene(const World& world, render::RenderSceneId scene) noexcept {
+    for (const SlotHandle slot : order_) {
+        Entry& entry = entries_[slot];
+        if (entry.world == &world) {
+            entry.scene = scene;
+            entry.sceneNoted = true;
+        }
+    }
+}
+
+void SceneViewRegistry::NotifySceneChanged(render::RenderSceneId scene) noexcept {
+    for (const SlotHandle slot : order_) {
+        const Entry& entry = entries_[slot];
+        if (!entry.sceneNoted || entry.scene != scene || IsDrawnThisFrame(slot)) {
+            continue;
+        }
+
+        entry.provider->OnSceneChanged();
+    }
+}
+
+bool SceneViewRegistry::IsDrawnThisFrame(SlotHandle slot) const noexcept {
+    for (const SlotHandle drawn : drawn_) {
+        if (drawn == slot) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 void SceneViewRegistry::NotifyDrawn() noexcept {

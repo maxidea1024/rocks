@@ -1,12 +1,22 @@
 #include "ShellSelfTestScenes.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
+#include <EditorFramework/Shell/ShellPanelIds.h>
 
+#include <AssetRuntime/AssetManager.h>
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/StringView.h>
+#include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <EngineAssets/ComponentAssetLoader.h>
+#include <Platform/Clock.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
+#include <World/Environment/HeightFog.h>
+#include <World/Subsystem.h>
+#include <World/World.h>
+#include <WorldIntegration/Rendering/RenderSceneConnection.h>
 
 namespace rocks::editor {
 
@@ -26,6 +36,16 @@ constexpr double SceneCheckStrong = 0.6;
 constexpr double SceneCheckWeak = 0.05;
 // 보낼 장면 프레임 수다(색 셋·리사이즈 하나·제거 하나).
 constexpr uint64 SceneCheckFrames = SceneCheckColors + 2;
+// viewport 장면 연결이 준비되기를 기다리는 상한이다(기본 머티리얼 쿠킹·셰이더 묶음 게시 — 판정은
+// 상태로 하고 이 시간은 끝나지 않을 때의 실패 판정만이다).
+constexpr double ViewportSceneReadySeconds = 300.0;
+// viewport 장면 검사 안개 값이다(진하게 — 화면 가운데가 안개 색이 되게).
+constexpr float ViewportSceneFogDensity = 1.0f;
+constexpr float ViewportSceneFogFalloff = 0.001f;
+// 안개를 바꾼 뒤 viewport가 그 색을 그리기까지의 Step 상한이다. Realtime이면 바로 다음 Step이고,
+// Realtime이 꺼진 viewport(원격 세션 기본 — 37.12절 5)는 바뀜 프레임이 받아들여진 다음 Step에
+// 바뀜 마커로 다시 그린다(37.13절 4 — 시간이 아니라 프레임 순서로 정해진다).
+constexpr uint32 ViewportSceneRedrawSteps = 2;
 
 Vec3d SceneCheckColor(uint32 channel) noexcept {
     return Vec3d(channel == 0 ? SceneCheckStrong : SceneCheckWeak,
@@ -51,6 +71,75 @@ bool CenterDominates(const Array<uint8>& rgba, uint32 width, uint32 height,
     }
 
     return true;
+}
+
+// 연결이 준비될 때까지 Step한다(상한을 넘으면 거짓).
+bool StepUntilSceneReady(ui::UiWindowSet& windows,
+                         const RenderSceneConnection& connection) noexcept {
+    const uint64 frequency = platform::MonotonicTickFrequency();
+    const uint64 start = platform::MonotonicTicks();
+    while (!connection.IsReady()) {
+        const double elapsed = static_cast<double>(platform::MonotonicTicks() - start) /
+                               static_cast<double>(frequency);
+        if (elapsed > ViewportSceneReadySeconds || !windows.Step()) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 안개 Actor의 root 설정을 바꾼다(채널 우세 색).
+bool SetViewportSceneFog(World& world, ObjectHandle fog, uint32 channel) noexcept {
+    auto root = world.With<HeightFog>(
+        fog, [](HeightFog& actor) noexcept { return actor.HeightFogComponentHandle(); });
+    if (!root) {
+        return false;
+    }
+
+    const Vec3d color = SceneCheckColor(channel);
+    HeightFogSettings settings;
+    settings.fogDensity = ViewportSceneFogDensity;
+    settings.fogHeightFalloff = ViewportSceneFogFalloff;
+    settings.fogInscatteringLuminance =
+        LinearColor(static_cast<float>(color.x), static_cast<float>(color.y),
+                    static_cast<float>(color.z), 1.0f);
+    auto set = world.With<HeightFogComponent>(root.Value(),
+                                              [&settings](HeightFogComponent& component) noexcept {
+                                                  return component.SetSettings(settings).IsOk();
+                                              });
+    return set && set.Value();
+}
+
+// 서비스 타깃 가운데 가운데 픽셀이 channel 우세인 것이 있는지 본다(viewport 타깃 — 미리보기 등
+// 다른 타깃은 레벨 안개를 그리지 않는다).
+bool SceneTargetShows(ShellSceneRendering& scenes, Array<uint8>& rgba, uint32 channel) noexcept {
+    for (const ui::UiTextureId target : scenes.RenderTargets()) {
+        const IntVec2 size = scenes.RenderTargetSize(target);
+        if (size.x > 0 && size.y > 0 && scenes.CaptureRenderTarget(target, rgba).IsOk() &&
+            CenterDominates(rgba, static_cast<uint32>(size.x), static_cast<uint32>(size.y),
+                            channel)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 상한 Step 안에 viewport가 channel 우세 색을 그리는지 본다(Step마다 캡처).
+bool StepUntilViewportShows(ui::UiWindowSet& windows, ShellSceneRendering& scenes,
+                            Array<uint8>& rgba, uint32 channel) noexcept {
+    for (uint32 step = 0; step < ViewportSceneRedrawSteps; ++step) {
+        if (!windows.Step()) {
+            return false;
+        }
+
+        if (SceneTargetShows(scenes, rgba, channel)) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 } // namespace
@@ -104,6 +193,62 @@ bool RunSceneRenderingSelfTest(Allocator& allocator, ui::UiWindowSet& windows,
            "every test frame and the removal are submitted once");
     scenes.ReleaseRenderTarget(target.Value());
     expect(scenes.LiveRenderTargets() == targetsBefore, "the scene render target is released");
+    return passed;
+}
+
+bool RunViewportSceneSelfTest(Allocator& allocator, ui::UiWindowSet& windows, PanelRegistry& panels,
+                              EditorLevelSession& levels, ShellSceneRendering& scenes) noexcept {
+    bool passed = true;
+    const auto expect = [&passed](bool condition, StringView what) noexcept {
+        if (!condition) {
+            Log::Error(LogEditorFramework, "Shell viewport scene check failed: {Check}", what);
+            passed = false;
+        }
+    };
+
+    RenderSceneConnection* connection = scenes.SceneConnection();
+    World* world = levels.GetWorld();
+    expect(connection != nullptr, "the shell has the render scene connection");
+    expect(world != nullptr, "the self-test level has an editor World");
+    if (connection == nullptr || world == nullptr) {
+        return false;
+    }
+
+    expect(connection->WorldCount() == 1, "the editor World is attached to the scene connection");
+    const auto* loader = world->GetSubsystem<ComponentAssetLoader>();
+    const auto* outerManager =
+        static_cast<AssetManager*>(world->FindOuterSubsystem(SubsystemKeyOf<AssetManager>()));
+    expect(loader != nullptr && outerManager != nullptr && loader->Manager() == outerManager,
+           "the editor World component loader uses the viewport asset manager");
+    expect(scenes.Views().ViewCount(*world) == 1, "the level viewport puts one view on the World");
+    expect(StepUntilSceneReady(windows, *connection),
+           "the scene connection becomes ready (default material and shaders)");
+
+    // 진한 안개를 놓으면 viewport 타깃이 그 색이다(Realtime은 다음 Step, 꺼져 있으면 바뀜 마커로
+    // 그 다음 Step).
+    Array<uint8> rgba(allocator);
+    auto fog = world->SpawnActor<HeightFog>();
+    expect(fog && SetViewportSceneFog(*world, fog.Value(), 0), "a dense height fog is placed");
+    expect(StepUntilViewportShows(windows, scenes, rgba, 0),
+           "the level viewport shows the height fog color");
+    expect(fog && SetViewportSceneFog(*world, fog.Value(), 1) &&
+               StepUntilViewportShows(windows, scenes, rgba, 1),
+           "the level viewport shows the changed fog color");
+
+    // 패널을 닫고 다시 열면 타깃·view가 하나로 돌아온다(37.5절 — 남은 UI 텍스처 0).
+    const usize targets = scenes.LiveRenderTargets();
+    const bool closed = panels.Close(ShellViewportPanelId).IsOk() && windows.Step().IsOk();
+    expect(closed && scenes.Views().ViewCount(*world) == 0,
+           "closing the level viewport releases its view");
+    const bool reopened = panels.Open(ShellViewportPanelId).IsOk() && windows.Step().IsOk();
+    expect(reopened && scenes.LiveRenderTargets() == targets &&
+               scenes.Views().ViewCount(*world) == 1,
+           "reopening the level viewport makes one target and one view again");
+
+    // 레벨을 닫으면 편집 World가 연결에서 빠지고 view가 없다.
+    expect(levels.Close(true).IsOk() && windows.Step().IsOk(), "the self-test level closes");
+    expect(connection->WorldCount() == 0 && scenes.Views().Size() == 0,
+           "closing the level detaches its World and views");
     return passed;
 }
 

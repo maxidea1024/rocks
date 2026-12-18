@@ -2,6 +2,7 @@
 
 #include "Projects/RecentProjects.h"
 #include "Rendering/EditorLaneProcessor.h"
+#include "Rendering/ShellSceneConnection.h"
 #include "Shell/ProjectRebuildWindow.h"
 #include "Shell/ProjectsWindow.h"
 #include "Shell/ShellAssetEditing.h"
@@ -380,6 +381,10 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // (40.10절 5, ScriptRuntime 38-EI6f3b.ko.md 32.128절 b-D1 — 레벨 세션보다 오래 산다). 레벨
     // 재료가 부서지기 전에 종료 중으로 둔다(마지막 레벨 끝 hook에서 다시 세우지 않는다).
     ShellOuterSubsystems outerSubsystems(allocator);
+    // 셸 viewport 장면 재료다(37장 37.13절 1): 바깥 표 바로 뒤·레벨 재료 앞에 만들어 편집 World보다
+    // 나중에, 표보다 먼저 부순다(연결 World가 먼저 빠진다). 시작은 원천 Start 바로 뒤다.
+    ShellSceneConnection sceneConnection(allocator, *args.modules, assets.Types(), assets.Names(),
+                                         scenes, outerSubsystems);
     ShellSparksEditScripts sparksEditScripts(allocator, outerSubsystems, notifications);
     ShellLevels levels(allocator, assets, shaper.Value(),
                        args.modules->Services().Find<WorldSubsystemCatalog>(), args.settings,
@@ -798,6 +803,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         ShellProgress* progress;
         const ShellTryout* tryout;
         const ShellAssetSource* assetSource;
+        const ShellSceneConnection* sceneConnection;
         const SourceCodeAccess* sourceCode;
     };
     BackgroundTargets backgroundTargets{.settings = &settingsSync,
@@ -806,6 +812,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                         .progress = &progress,
                                         .tryout = &tryout,
                                         .assetSource = &assetSource,
+                                        .sceneConnection = &sceneConnection,
                                         .sourceCode = &sourceCode};
     BackgroundTargets* background = &backgroundTargets;
     ui::UiWindowSet windows(allocator, renderer, {}, icons,
@@ -854,10 +861,12 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         background->assets->Tick();
         background->levels->Tick();
         const bool progressPending = background->progress->Pull();
-        // 원천에 준비 기록이 남았으면 유휴 대기를 줄인다(39.3절 4 — 프레임 갱신이 거둔다). Visual
-        // Studio 대기 열기도 프레임이 와야 다시 해 본다(ScriptRuntime 36장 32.125절 d2-D4).
+        // 원천에 준비 기록이 남았으면 유휴 대기를 줄인다(39.3절 4 — 프레임 갱신이 거둔다). viewport
+        // 에셋 로드·업로드·연결 준비도 프레임이 거둔다(Rocks Strata 37.13절 4). Visual Studio 대기
+        // 열기도 프레임이 와야 다시 해 본다(ScriptRuntime 36장 32.125절 d2-D4).
         return progressPending || background->tryout->NeedsFrames() ||
                background->assetSource->HasPendingWork() ||
+               background->sceneConnection->HasPendingWork() ||
                background->sourceCode->HasPendingOpen();
     }));
     // 진행 창은 창 집합을 바꿔도 되는 프레임 갱신에서 열고 닫는다(28.5절 5 — 백그라운드 갱신은
@@ -870,6 +879,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 산다).
     struct FrameTargets {
         ShellAssetSource* assetSource;
+        ShellSceneConnection* sceneConnection;
         ShellTryout* tryout;
         ShellProgress* progress;
         ProjectRebuildWindow* rebuild;
@@ -889,6 +899,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         uint64 shellFrame = 0;
     };
     FrameTargets frameTargets{.assetSource = &assetSource,
+                              .sceneConnection = &sceneConnection,
                               .tryout = &tryout,
                               .progress = &progress,
                               .rebuild = rebuildWindow.Get(),
@@ -912,6 +923,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         Log::SetFrame(++frame->shellFrame);
         // 원천 준비를 Tryout 프레임 앞에서 거둔다(39.3절 4 — Tryout Engine이 같은 프레임에 받는다).
         frame->assetSource->Tick();
+        // viewport 에셋을 거둔다(37.13절 4 — 편집 World 컴포넌트의 로드 통지가 World 서비스·Tryout
+        // 앞에서 돈다).
+        frame->sceneConnection->PumpAssets();
         // 원천 감시와 지연 뒤 다시 쓰기다(34장 STD173 — 단조 초). 저장 compile은 Tryout보다 먼저
         // 돈다(끝난 compile의 반영·Play 대기 판정을 같은 프레임에 한다 — ScriptRuntime 35장
         // 32.98절 c-D2). 다시 빌드 창보다도 먼저다(창이 취소한 compile의 끝을 같은 프레임에 본다 —
@@ -1220,6 +1234,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 에디터 에셋 원천을 시작한다(39.3절 4 ES4a — 알림 서비스가 붙은 뒤, 루프 전. Tryout Play는
     // 루프 안에서만 일어나 원천이 먼저 선다). 실패해도 셸은 계속 뜬다(STD215 — 알림과 Error 로그).
     assetSource.Start(args.settings, args.graphicsBackend);
+    // viewport 장면 재료는 원천 바로 뒤, 레벨이 열리기 전에 선다(37.13절 1 — 시작·복구 레벨은
+    // 루프 안에서 열린다).
+    sceneConnection.Start(assetSource, levels.Session());
     shellTags.NotifyIfFailed(notifications);
     assets.WorldSettingsClass().NotifyIfFailed(notifications);
 
@@ -1551,7 +1568,7 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
 
     // 셸 장면 렌더 서비스다(37장 STD201): 패널·레벨·Tryout(RunWindows 안)보다 먼저 만들어 나중에,
     // lane Shutdown 전에 부순다.
-    ShellSceneRendering scenes(allocator, lane, processor.Scenes(), renderer);
+    ShellSceneRendering scenes(allocator, lane, *created.Value(), processor.Scenes(), renderer);
     // ICU 데이터(fonts)는 글꼴 backend(font 안)보다 오래 살아야 하므로 먼저 만든다. 구성은 도구
     // 글꼴 묶음, backend 생성(ClientOnly)은 여기다(16.4절).
     if (!fonts_) {

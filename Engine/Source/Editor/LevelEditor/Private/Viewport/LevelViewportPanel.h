@@ -151,6 +151,7 @@ private:
     void OnLevelChanged(EditorLevelSession& session) noexcept override;
     bool FillSceneView(render::ViewDesc& view, render::ViewId id) noexcept override;
     void OnSceneViewDrawn() noexcept override;
+    void OnSceneChanged() noexcept override;
 
     Result<void> BuildCommands() noexcept;
     // 툴바를 짓는다(창에 붙은 뒤 Arrange가 한 번 부른다 — Application이 있어야 한다).

@@ -44,9 +44,10 @@ public:
 
     // 원천을 시작한다. 프로젝트(Game 마운트)가 없거나 settings가 null이면 Info("The editor asset
     // source is off: {Reason}") 뒤 끝이다(STD216). 장치 backend는 셸 창 장치의 것이고 그 엔진
-    // 셰이더 형식으로 쿠킹한다. 셰이더 타입 등록부는 장면 렌더러(ST9b4) 전까지 없다(머티리얼 묶음
-    // 구독자 없음 — STD214). 실패하면 호스트가 단계와 오류를 Error로 남기고 이 객체가 알림(오류
-    // 이름은 부가 글)을 띄운다(STD215 — 셸은 계속 뜨고 Tryout은 에셋 없이 돈다).
+    // 셰이더 형식으로 쿠킹한다. 셰이더 타입 등록부는 서비스의 엔진 셰이더 호스트 것이다(셸 실행
+    // 전에 Freeze됨 — 머티리얼 묶음 구독자가 붙는다, STD214·37.13절 2). 실패하면 호스트가 단계와
+    // 오류를 Error로 남기고 이 객체가 알림(오류 이름은 부가 글)을 띄운다(STD215 — 셸은 계속 뜨고
+    // Tryout은 에셋 없이 돈다).
     void Start(config::ConfigContext* settings, graphics::Backend backend) noexcept;
 
     // 원천 준비를 거둔다(실행 중이 아니면 무동작 — 셸 프레임 갱신, Tryout 프레임 앞).

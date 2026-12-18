@@ -6,6 +6,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <EditorViewport/EditorViewportCamera.h>
 #include <EditorViewport/EditorViewportNavigation.h>
+#include <EditorViewport/EditorViewportRedraw.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/ViewDesc.h>
 #include <UiCore/Element.h>
@@ -31,8 +32,10 @@ class ShellSceneRendering;
 // view: 셸 view 공급자(ST9b3)가 프레임마다 FillView로 ViewDesc를 받는다(handle은 매번 서비스에서
 // 다시 읽는다 — STD200). 장면 프레임이 이 view를 그린 뒤 NotifySceneFrame이 다시 그리기를 건다.
 //
-// Realtime: 켜져 있으면 프레임 타이머를 쥐어 매 프레임 다시 그린다(STD197). 꺼져 있으면 카메라·
-// 크기가 바뀔 때만 그린다. 저장은 레벨 viewport가 한다(STD203 — ST9b3).
+// Realtime: 켜져 있으면 프레임 타이머를 쥐어 매 프레임 다시 그린다(STD197). 꺼져 있으면 마지막으로
+// 그린 뒤 바뀜(카메라·크기·보기 종류·보기 모드·Frame·RequestRedraw)이 있을 때만 FillView가 채운다
+// (37.13절 4 — UE bNeedsRedraw, 그 밖에는 지난 이미지를 그대로 그린다). 저장은 레벨 viewport가
+// 한다(STD203 — ST9b3).
 //
 // 수명: scenes는 요소보다 오래 산다(셸 서비스). null이면(셸 밖·시험) 배경만 그리고 view를 내지
 // 않는다. 요소가 부서질 때 렌더 타깃을 놓는다 — view 토큰은 그 전에 놓아야 한다(STD200).
@@ -110,10 +113,21 @@ public:
     }
 
     // view를 채운다(렌더러 설정 → 카메라·크기·출력 — 37.11절 6). 서비스·타깃이 없거나 크기가
-    // 0이거나 handle이 비었으면 거짓이다. 성공하면 frameIndex를 늘리고 cut을 소비한다.
+    // 0이거나 handle이 비었거나 다시 그릴 일이 없으면(NeedsRedraw 거짓) 거짓이다. 성공하면
+    // frameIndex를 늘리고 cut을 소비한다.
     bool FillView(render::ViewDesc& view, render::ViewId id, bool editorView) noexcept;
-    // 장면 프레임이 이 view를 그렸다 — 다시 그리기를 건다(그린 창이 있어야 present가 있다).
+    // 장면 프레임이 이 view를 그렸다 — 채운 때까지의 바뀜을 그린 것으로 적고 다시 그리기를
+    // 건다(그린 창이 있어야 present가 있다).
     void NotifySceneFrame() noexcept;
+    // 장면이 바뀌었다 — Realtime이 꺼져 있어도 다음 장면 프레임에 다시 그린다(37.13절 4 바뀜 마커).
+    void RequestRedraw() noexcept;
+    // 다음 장면 프레임에 view를 낼 일이 있는가다(Realtime이거나 그린 뒤 바뀜이 있다).
+    bool NeedsRedraw() const noexcept;
+    // 다시 그리기 바뀜 수다(시험·진단 — 크기·보기 종류·보기 모드·Frame·Realtime·RequestRedraw가
+    // 하나씩 센다, 카메라는 조작 revision이 따로 센다).
+    uint64 RedrawChanges() const noexcept {
+        return redraw_.Changes();
+    }
 
     // 장면 프레임마다 늘어나는 view 번호다(시험·진단).
     uint32 FrameIndex() const noexcept {
@@ -147,6 +161,8 @@ private:
     void OnFrame(double delta) noexcept;
     // 조작이 카메라를 바꿨으면 다시 그린다.
     void AfterInput(uint64 revision) noexcept;
+    // 그릴 바뀜을 세고 다시 그리기를 건다.
+    void MarkChanged() noexcept;
 
     ShellSceneRendering* scenes_ = nullptr;
     EditorViewportNavigation navigation_{};
@@ -164,6 +180,8 @@ private:
     // 끌기를 시작한 사용자다(프레임 Tick의 수정키).
     uint32 user_ = 0;
     uint32 frameIndex_ = 0;
+    // 다시 그리기 판정이다(37.13절 4).
+    EditorViewportRedraw redraw_{};
     // 마지막으로 남긴 타깃 실패다(같은 오류가 이어지면 다시 남기지 않는다).
     ErrorCode reportedFailure_ = ErrorCode::None;
     // 마지막으로 남긴 프레임 타이머 실패다(같은 오류가 이어지면 다시 남기지 않는다).

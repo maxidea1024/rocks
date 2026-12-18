@@ -988,6 +988,7 @@ struct LoadRig {
         desc.context = {0x4d4c4f4144ull, 1};
         desc.timeStep = {FrameSeconds, 0.25, 8};
         desc.kind = WorldKind::Game;
+        desc.outerSubsystems = outer;
         if (withLoader) {
             desc.subsystems = Span<const WorldSubsystemType>(subsystemTypes, withPhysics ? 3 : 1);
         }
@@ -1284,6 +1285,8 @@ struct LoadRig {
     UniquePtr<AssetManager> manager;
     // [0] loader, [1] 물리 장면, [2] 재질 해석 접점(StartWorld의 withPhysics).
     WorldSubsystemType subsystemTypes[3];
+    // StartWorld가 World 바깥 조회 창으로 넘긴다(빈 값이면 바깥 없음 — 37.13절 3 시험).
+    OuterSubsystemLookup outer{};
     UniquePtr<World> world;
     bool ready = false;
 };
@@ -1438,6 +1441,49 @@ TEST(MeshLoad_NoLoaderOrUnboundLoader) {
     CHECK(rig.View(mesh).pending);
     REQUIRE(rig.Settle());
     CHECK(rig.View(mesh).loaded && rig.View(mesh).slots == SlotsB);
+}
+
+// 33.7절 5: EngineAssets 없는 World는 바깥 계약 키 AssetManager에 묶이고(RocksStrata 37.13절 3)
+// 묶인 loader가 요청한다. 그 키에 값이 없는 창이면 묶이지 않는다.
+TEST(MeshLoad_OuterManagerBinds) {
+    LoadRig rig;
+    REQUIRE(rig.StartAssets());
+    rig.outer.context = rig.manager.Get();
+    rig.outer.find = [](const void* context, SubsystemKey key) noexcept -> void* {
+        if (key != SubsystemKeyOf<AssetManager>()) {
+            return nullptr;
+        }
+
+        return const_cast<void*>(context);
+    };
+    REQUIRE(rig.StartWorld(true, false));
+    CHECK(rig.Loader()->Manager() == rig.manager.Get());
+    ObjectHandle actor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn(MeshA, actor, mesh));
+    CHECK(rig.View(mesh).pending);
+    REQUIRE(rig.Settle());
+    CHECK(rig.View(mesh).loaded && rig.View(mesh).slots == SlotsA);
+
+    // 창이 AssetManager 키를 묻고도 값을 주지 않으면 묶이지 않는다(다른 키 값은 그 형으로 읽히므로
+    // 어느 키에도 값을 주지 않는다). 창 문맥은 World보다 오래 산다.
+    struct OuterProbe {
+        bool askedManager = false;
+    };
+    OuterProbe probe;
+    LoadRig other;
+    REQUIRE(other.StartAssets());
+    other.outer.context = &probe;
+    other.outer.find = [](const void* context, SubsystemKey key) noexcept -> void* {
+        if (key == SubsystemKeyOf<AssetManager>()) {
+            const_cast<OuterProbe*>(static_cast<const OuterProbe*>(context))->askedManager = true;
+        }
+
+        return nullptr;
+    };
+    REQUIRE(other.StartWorld(true, false));
+    CHECK(probe.askedManager);
+    CHECK(other.Loader()->Manager() == nullptr);
 }
 
 // 33.7절 9: 하위 객체 경로 참조는 요청하지 않는다(Warning, 대기 없음, Actor 바로 시작 — 33.6절).
