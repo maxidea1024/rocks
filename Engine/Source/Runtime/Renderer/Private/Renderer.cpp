@@ -21,6 +21,7 @@ namespace rocks::render {
 // primitive alpha holdout bit(HLSL Shared/AlphaHoldoutDefinitions.h — 46.5절 HO2)와 같은 값이다.
 static_assert(ViewFlagPrimitiveAlphaHoldout == VIEW_FLAG_PRIMITIVE_ALPHA_HOLDOUT);
 static_assert(MeshDrawFlagAlphaHoldout == MESH_DRAW_FLAG_ALPHA_HOLDOUT);
+static_assert(MeshDrawFlagTranslucentHoldoutPass == MESH_DRAW_FLAG_TRANSLUCENT_HOLDOUT_PASS);
 static_assert(ViewFlagPropagateAlpha == VIEW_FLAG_PROPAGATE_ALPHA);
 static_assert(ViewFlagSkyAtmosphereHoldout == VIEW_FLAG_SKY_ATMOSPHERE_HOLDOUT);
 static_assert(ViewFlagVolumetricCloudHoldout == VIEW_FLAG_VOLUMETRIC_CLOUD_HOLDOUT);

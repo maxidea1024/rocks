@@ -559,6 +559,10 @@ inline constexpr uint32 MeshDrawFlagCastContactShadow = 1u << 1;
 // MESH_DRAW_FLAG_ALPHA_HOLDOUT). View에 ViewFlagPrimitiveAlphaHoldout이 있으면 base pass가 장면 색
 // (0, 0, 0, 1)과 Unlit GBuffer를 쓴다.
 inline constexpr uint32 MeshDrawFlagAlphaHoldout = 1u << 2;
+// 그리기 flag bit: 이 반투명 그리기가 holdout 누적 pass다(Renderer 46.7절 HO4 — UE
+// TPT_TranslucencyHoldout, HLSL MESH_DRAW_FLAG_TRANSLUCENT_HOLDOUT_PASS). 셰이더가 배경 가시도·경로
+// 투과를 낸다.
+inline constexpr uint32 MeshDrawFlagTranslucentHoldoutPass = 1u << 3;
 // View 상수 viewFlags bit: 이 view가 primitive alpha holdout을 한다(Renderer 46.5절 HO2 — UE
 // View.bPrimitiveAlphaHoldoutEnabled, HLSL VIEW_FLAG_PRIMITIVE_ALPHA_HOLDOUT). bit 1·2는
 // SubsurfaceView*다.
@@ -1461,6 +1465,21 @@ struct alignas(16) TranslucencyComposeMsaaParameters {
     GraphTextureParameter<shader::ShaderTexture2DMS<>> sceneColorInput;
     GraphTextureParameter<shader::ShaderTexture2DMS<>> translucentColor;
     GraphTextureParameter<shader::ShaderTexture2DMS<>> translucentTransmittance;
+};
+
+// 반투명 holdout 초기화·합성 PS 파라미터 구조체다(Renderer 46.7절 HO4 — 엔진 타입
+// TranslucentHoldoutInitPixel·TranslucentHoldoutComposePixel이 같이 쓴다). 입력(초기화는 장면 색,
+// 합성은 누적 텍스처 — RGBA16Float)을 픽셀 Load로 읽는다.
+ROCKS_SHADER_PARAMETERS(Name = "TranslucentHoldoutInput")
+struct alignas(16) TranslucentHoldoutInputParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> holdoutInput;
+};
+
+// 반투명 holdout 초기화·합성 PS의 표본별 판 파라미터 구조체다(Renderer 46.7절 HO4 — 엔진 타입
+// *MsaaPixel). HLSL 이름은 1표본 판과 같고 같은 표본 번호로 Load한다.
+ROCKS_SHADER_PARAMETERS(Name = "TranslucentHoldoutInputMsaa")
+struct alignas(16) TranslucentHoldoutInputMsaaParameters {
+    GraphTextureParameter<shader::ShaderTexture2DMS<>> holdoutInput;
 };
 
 // 화면 AO setup CS의 dispatch별 상수다(64 byte, Renderer 30.4절 RS7c1 — 셰이더는

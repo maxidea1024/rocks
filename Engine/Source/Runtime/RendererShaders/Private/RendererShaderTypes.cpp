@@ -53,6 +53,7 @@ constexpr char DistortionApplyCompositeSource[] =
     "/Engine/Private/Distortion/DistortionApplyComposite.rsf";
 constexpr char SceneColorCopySource[] = "/Engine/Private/Translucency/SceneColorCopy.rsf";
 constexpr char TranslucencyComposeSource[] = "/Engine/Private/Translucency/TranslucencyCompose.rsf";
+constexpr char TranslucentHoldoutSource[] = "/Engine/Private/Translucency/TranslucentHoldout.rsf";
 constexpr char DeferredDecalVertexSource[] = "/Engine/Private/Decal/DeferredDecalVertex.rsf";
 constexpr char DeferredDecalGBufferSource[] = "/Engine/Private/Decal/DeferredDecalGBuffer.rsf";
 constexpr char LightFunctionAtlasRenderSource[] =
@@ -1541,6 +1542,33 @@ constexpr shader::ShaderTypeDesc TranslucencyComposeMsaaPixelDesc =
     MakeMsaaPassPixel(TranslucencyComposeMsaaPixelType, TranslucencyComposeSource,
                       "TranslucencyComposeMsaaPixel", TranslucencyComposeMsaaLayouts);
 
+// 반투명 holdout 초기화·합성 PS(46.7절 HO4 — 정점 입력 축 없음, 두 렌더 경로)와 표본별
+// 판(Forward+만)이다.
+constexpr shader::ShaderParameterLayout TranslucentHoldoutLayouts[] = {
+    shader::ShaderParameterLayoutOf<TranslucentHoldoutInputParameters>()};
+constexpr shader::ShaderParameterLayout TranslucentHoldoutMsaaLayouts[] = {
+    shader::ShaderParameterLayoutOf<TranslucentHoldoutInputMsaaParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeTranslucentHoldoutPixel(shader::ShaderTypeName name,
+                                                             StringView entry) noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        name, TranslucentHoldoutSource, entry, shader::ShaderStagePixel,
+        shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = TranslucentHoldoutLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc TranslucentHoldoutInitPixelDesc =
+    MakeTranslucentHoldoutPixel(TranslucentHoldoutInitPixelType, "TranslucentHoldoutInitPixel");
+constexpr shader::ShaderTypeDesc TranslucentHoldoutInitMsaaPixelDesc =
+    MakeMsaaPassPixel(TranslucentHoldoutInitMsaaPixelType, TranslucentHoldoutSource,
+                      "TranslucentHoldoutInitMsaaPixel", TranslucentHoldoutMsaaLayouts);
+constexpr shader::ShaderTypeDesc TranslucentHoldoutComposePixelDesc = MakeTranslucentHoldoutPixel(
+    TranslucentHoldoutComposePixelType, "TranslucentHoldoutComposePixel");
+constexpr shader::ShaderTypeDesc TranslucentHoldoutComposeMsaaPixelDesc =
+    MakeMsaaPassPixel(TranslucentHoldoutComposeMsaaPixelType, TranslucentHoldoutSource,
+                      "TranslucentHoldoutComposeMsaaPixel", TranslucentHoldoutMsaaLayouts);
+
 // 후처리 사슬(29장 RS6a — 퍼뮤테이션 없음, 모든 형식)이다.
 constexpr shader::ShaderParameterLayout PostHistogramLayouts[] = {
     shader::ShaderParameterLayoutOf<PostHistogramConstants>()};
@@ -1709,6 +1737,10 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &VolumetricCloudComposeMsaaPixelDesc,
                                                    &TranslucencyComposePixelDesc,
                                                    &TranslucencyComposeMsaaPixelDesc,
+                                                   &TranslucentHoldoutInitPixelDesc,
+                                                   &TranslucentHoldoutInitMsaaPixelDesc,
+                                                   &TranslucentHoldoutComposePixelDesc,
+                                                   &TranslucentHoldoutComposeMsaaPixelDesc,
                                                    &SkyCaptureComputeDesc,
                                                    &SkyCubeDownsampleComputeDesc,
                                                    &SkyCubeFilterComputeDesc,

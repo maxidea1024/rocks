@@ -151,6 +151,8 @@ Result<uint32> AppendTranslucentBatches(const RenderScene& scene, const GpuScene
         batch.skinRow = scene.Kind(entry.sceneRow) == RenderInstanceKind::SkinnedMesh
                             ? entry.sceneRow
                             : NoSkinRow;
+        // 반투명 holdout(46.7절 HO4)은 인스턴스마다 묶음이라 플래그를 그대로 싣는다.
+        batch.alphaHoldout = (scene.Flags(entry.sceneRow) & RenderInstanceAlphaHoldout) != 0;
         if (auto pushed = batches.TryPushBack(batch); !pushed) {
             return Result<uint32>::Failure(pushed.Error());
         }

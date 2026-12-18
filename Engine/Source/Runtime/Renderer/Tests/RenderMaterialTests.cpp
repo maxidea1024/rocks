@@ -1025,4 +1025,33 @@ TEST(RenderMaterial_BasePassBatchesSplitByAlphaHoldout) {
     }
 }
 
+// 반투명 묶음(46.7절 HO4)은 인스턴스마다 하나라 holdout 플래그를 그대로 싣는다.
+TEST(RenderMaterial_TranslucentBatchesCarryAlphaHoldout) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions translucentOptions;
+    translucentOptions.blendMode = BlendMode::Translucent;
+    renderer_test::TestMaterial translucent(bench.allocator, translucentOptions);
+    REQUIRE(bench.AddMaterial(Material(0), translucent));
+    const RenderMaterialId one[] = {Material(0)};
+    RenderInstanceAdd adds[] = {
+        {Instance(0), InstanceWith(one, Mat4d::Translation(Vec3d(100.0, 0.0, 0.0)))},
+        {Instance(1), InstanceWith(one, Mat4d::Translation(Vec3d(500.0, 0.0, 0.0)))}};
+    adds[0].desc.flags |= render::RenderInstanceAlphaHoldout;
+    REQUIRE(bench.Add(adds));
+
+    Array<uint32> rows(bench.allocator);
+    REQUIRE(rows.TryPushBack(0u) && rows.TryPushBack(1u));
+    Array<uint32> indices(bench.allocator);
+    Array<render::InstanceBatch> batches(bench.allocator);
+    auto appended = render::AppendTranslucentBatches(bench.scene, bench.gpu, rows.View(),
+                                                     render::MeshPass::Translucent, Vec3d(), 1024,
+                                                     bench.allocator, indices, batches);
+    REQUIRE(appended && appended.Value() == 0u);
+    // 뒤 → 앞: 행 1(멂, 보통) 다음 행 0(가까움, holdout)이다.
+    REQUIRE(batches.Size() == 2);
+    CHECK(indices[0] == bench.gpu.GpuRowOf(1) && !batches[0].alphaHoldout);
+    CHECK(indices[1] == bench.gpu.GpuRowOf(0) && batches[1].alphaHoldout);
+}
+
 } // namespace render_material_tests_file

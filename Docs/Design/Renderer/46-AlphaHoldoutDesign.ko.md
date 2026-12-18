@@ -211,3 +211,70 @@ UE 근거: BasePassPixelShader.usf:1004–1009(판정 `bIsHoldout` = primitive �
   - 단위: `AlphaHoldout_EnvironmentViewFlags`(32 조합·bit 겹침), `AlphaHoldout_EnvironmentAlphaBlend`(선택 테이블·blend 값 셋), `AlphaHoldout_RendererSetsEnvironmentFlags`(안개·대기 holdout desc × view 셋 — 전파 끔·허용 끔). RenderSceneTests 안개 변환에 `holdout`을 더했다.
   - Sandbox(MaterialSceneEnvironmentHoldout.cpp·장면 id {28, 1, 0}): E0–E5·A0–A3 열 판을 Forward+·Deferred view로 그려 46.6절 대조를 모두 한다. 큐브·하늘 픽셀 하한은 256이다.
 - 빌드·시험은 묶음 끝에 한 번 한다(미빌드).
+
+### 46.7 HO4 세부(개정 466)
+
+**UE 동작.**
+- **반투명 holdout 판정.** 픽셀 셰이더의 `bIsHoldout`은 AlphaHoldout 블렌드면 늘 참이고, 아니면 primitive holdout 플래그 ∧ view holdout 켬이다(S/BasePassPixelShader.usf:1005–1009).
+- **보통 반투명 pass의 holdout 출력.** `bIsHoldout`이면 출력이 (0, 0, 0, Opacity)다(ThinTranslucent는 surface coverage, :2596–2632). 블렌드 모드의 블렌드는 그대로라 색은 배경 × (1 − Opacity)가 되고(Modulate는 검정, Additive는 그대로), alpha는 블렌드대로 바뀐다. dual-source의 둘째 출력(투과 곱)은 그대로다.
+- **AlphaHoldout 블렌드.** 보통 pass 블렌드는 색 Zero·InvSrcAlpha, alpha One·InvSrcAlpha다(R/TranslucentRendering.cpp:2482–2486). 색은 배경 × (1 − Opacity), alpha는 Opacity + a × (1 − Opacity)다. 출력이 위 holdout 출력이라 지원·전파와 무관하게 같은 결과다.
+- **holdout 누적 pass(`TPT_TranslucencyHoldout`).** view holdout 켬이면 반투명을 모두 그린 뒤 한 번 더 그린다(R/TranslucentRendering.cpp:2242–2246, BasePassRendering.cpp:2025–2042).
+  - 대상: 분리 반투명 텍스처(RGBA16F, clear 검정). 그리기 전에 반투명 앞 장면 색 복사본의 alpha를 rgb에 넣고 a를 1로 둔다(`CopyBackgroundVisibilityPS` FromSceneColor — :1971–1977, ComposeSeparateTranslucency.usf:129–132).
+  - 그리기: 깊이 시험(NearOrEqual, 쓰기 없음)과 블렌드 색 One·SrcAlpha, alpha Zero·SrcAlpha다(모든 반투명 블렌드 모드 — :2358–2367·:2450–2489, Additive만 보통 블렌드).
+  - 출력(:2634–2702): 픽셀마다 배경 가시도 더하기 `bvAdd`, 경로 투과 곱 `ptMul`, 안개 덮개 `cov`를 정한다.
+    - ThinTranslucent: (holdout ? coverage : 0, 1 − coverage, coverage).
+    - AlphaHoldout: (Opacity, 1 − Opacity, Opacity).
+    - Translucent: (holdout ? Opacity : 0, 1 − Opacity, Opacity).
+    - Additive: (0, 1, 0). Modulate: (holdout ? Opacity : 0, 1 − Opacity, Opacity)이고 안개 투과는 제곱이다.
+    - AlphaComposite: 기본값 (0, 1, 0)이다(목록에 없다).
+    - 안개 holdout(환경 플래그)이면 `fogAdd` = cov × (1 − 안개 투과)이고 아니면 0이다. 출력 rgb = fogAdd + bvAdd × 안개 투과, a = ptMul이다.
+  - 누적 결과: rgb = 뒤 → 앞으로 bv = 출력 + bv × ptMul(배경 가시도), a = 남은 경로 투과다.
+- **합성(BeforeDOF, 기본).** 누적 pass 바로 뒤에 장면 색 alpha = saturate(누적 r)로 덮는다(:2026–2031, `ComposeToSceneColorAlpha` — 색 Zero·One, alpha One·Zero). `r.Translucency.Holdout.Location` 1(AfterDOF)은 DOF 뒤 coverage 판(`ComposeHoldoutWithCoveragePS` — 누적 a < 1인 픽셀만)이다.
+- 굴절 IOR 머티리얼의 Opacity 1(:2575–2591)은 굴절 소비자라 HO5다. OIT·Substrate·물은 Rocks에 없거나 HO5다.
+
+**Rocks.**
+- **반투명 묶음 holdout.** `AppendTranslucentBatches`가 인스턴스 `RenderInstanceAlphaHoldout`을 `InstanceBatch::alphaHoldout`에 싣는다(반투명은 인스턴스마다 묶음 하나라 묶음 키가 없다). 그리기 flag `MeshDrawFlagAlphaHoldout`이 반투명에도 붙는다.
+- **holdout pass 마커.** 그리기 flag bit 3 `MeshDrawFlagTranslucentHoldoutPass`(Shared/AlphaHoldoutDefinitions.h `MESH_DRAW_FLAG_TRANSLUCENT_HOLDOUT_PASS` 8)다. `TranslucentBlendPass::Holdout`으로 기록한 그리기에 붙는다(UE `TranslucentBasePass.TranslucencyPass` — 퍼뮤테이션이 아니라 값).
+- **블렌드.** `TranslucentBlendFor`에 둘을 더한다:
+  - 블렌드 모드 AlphaHoldout: 색 Zero·InvSrcAlpha, alpha One·InvSrcAlpha.
+  - pass `Holdout`: 모든 블렌드 모드·ThinTranslucent가 색 One·SrcAlpha, alpha Zero·SrcAlpha다. UE와 다른 점: Additive도 이 블렌드다(UE는 보통 Additive 블렌드라 누적 a가 0이 된다). 출력이 (0, 1)이라 r은 같고 a(경로 투과)만 바르게 남는다. a는 AfterDOF 합성만 읽는다.
+- **TranslucentPass.rsf.**
+  - `TranslucentHoldout()` = AlphaHoldout 블렌드 ∨ `MeshPassPrimitiveAlphaHoldout()`.
+  - holdout pass(그리기 flag)면 위 UE 식으로 (fogAdd + bvAdd × 안개 투과, ptMul)을 낸다. 안개 holdout은 `ViewFlagHeightFogHoldout` bit(UE `IsExponentialFogHoldout`)다. 안개 투과는 `TranslucentFog`의 a다(Modulate는 제곱). dual-source 판의 둘째 출력은 1이다(블렌드가 읽지 않는다).
+  - 보통 pass에서 `TranslucentHoldout()`이면 첫째 출력이 (0, 0, 0, coverage)다(coverage는 Opacity, ThinTranslucent는 surface coverage). dual-source 둘째 출력은 그대로다.
+- **누적 pass(RendererGpu).** view `viewFlags`에 `ViewFlagPrimitiveAlphaHoldout`이 있고 반투명 batch가 있으면:
+  - 대상 `TranslucencyHoldout`(장면 크기·view 표본 수·RGBA16Float)을 만든다.
+  - 초기화 pass(`AddTranslucentHoldoutInitPass` — 엔진 셰이더 TranslucentHoldoutInitPixel·MSAA 판)를 첫 반투명 pass 앞에 넣는다. 장면 색의 a(MSAA면 표본 평균)를 rgb에, 1을 a에 쓴다. view 사각형만 쓰고 밖은 clear 검정이다.
+  - 누적 pass `Renderer.TranslucentHoldout`이 view 반투명 batch 전부(분리 묶음 전 순서 — 뒤 → 앞)를 깊이 시험(읽기 전용 깊이)과 `TranslucentBlendPass::Holdout`으로 그린다. AfterMotionBlur 묶음도 깊이 시험을 한다(UE holdout pass도 깊이 시험).
+  - 합성 pass(`AddTranslucentHoldoutComposePass` — TranslucentHoldoutComposePixel·MSAA 판)가 AfterMotionBlur 그리기 뒤, 굴절 앞에서 장면 색 alpha만 saturate(누적 r)로 쓴다(쓰기 mask A — UE의 색 Zero·One과 같다). MSAA면 누적 표본 평균이다.
+  - 셰이더 파일은 Translucency/TranslucentHoldout.rsf, 파라미터 구조체는 `TranslucentHoldoutInputParameters`(Texture2D)·`TranslucentHoldoutInputMsaaParameters`(Texture2DMS) 둘을 두 PS가 같이 쓴다. 모듈은 Renderer/TranslucentHoldoutGpu.h다(장면 색 복사와 같은 꼴).
+  - AfterDOF 합성(`r.Translucency.Holdout.Location` 1)은 DOF가 생기는 단계(PP 카탈로그 PC1)에서 CVar와 함께 들인다. 그 전에는 BeforeDOF 하나다.
+- **머티리얼 진단.** MPQ-AlphaHoldout을 지운다: `MaterialPrerequisite::AlphaHoldout`을 빼고 LightBake를 12로 당긴다(수 13). `CollectUsedPrerequisites`는 AlphaHoldout 블렌드를 보고하지 않는다. MaterialEnums.h TODO를 지우고, UnrealExchange는 `BLEND_AlphaHoldout`을 `AlphaHoldout`으로 옮긴다(MaterialSystem 19.4.1절·UnrealExchange 8장 문구도 고친다).
+- **범위 밖.** 굴절 IOR Opacity 1·분리 반투명 합성 alpha·물(HO5), AfterDOF 합성(PC1), OIT(Rocks에 없다).
+- **시험.**
+  - 단위:
+    - `TranslucentBlendFor`의 AlphaHoldout 블렌드와 Holdout pass 블렌드(블렌드 모드 다섯·Thin 둘).
+    - `AppendTranslucentBatches`가 holdout 인스턴스를 `alphaHoldout`으로 싣는다.
+    - 진단: AlphaHoldout 블렌드 머티리얼·인스턴스 override가 선행을 보고하지 않는다. 선행 ID 테이블이 13이다. UnrealExchange `BLEND_AlphaHoldout` → `AlphaHoldout`.
+  - Sandbox 장면 TH(형식 넷, Forward+·Deferred view, 전파 켬): Unlit 상수 큐브(뒤)와 그 앞 반투명 큐브(위로 치우쳐 큐브와 하늘에 걸친다)다. 새 시험 머티리얼 M_AlphaHoldout(Unlit, AlphaHoldout, emissive (0.9, 0.2, 0.1), opacity 0.35 — M_Translucent와 같은 값)을 쓴다.
+    - R0: 반투명 없음. T0: M_Translucent. T1: T0 + 인스턴스 holdout(지원 켬). T2: M_AlphaHoldout(holdout 플래그 없음, 지원 켬). T3: T2에서 지원 끔. T4: T1에서 지원 끔.
+    - 픽셀 분류: R0 a(0 큐브·1 하늘) × T0 RGB가 R0과 다른가(반투명 덮음)로 넷이다. 3×3 이웃이 같은 분류가 아닌 픽셀은 뺀다. 넷 모두 256 픽셀 이상이다.
+    - T0: 하늘 덮음 a = 1 − 0.35, 큐브 덮음 a = 0이다(공허한 통과 방지 — 반투명이 a를 바꾼다).
+    - T1: 하늘 덮음 RGB 0·a 1, 큐브 덮음 RGB = R0 × 0.65·a 0.35, 덮지 않은 픽셀은 R0과 허용 안이다.
+    - T2·T3: T1과 허용 안이다(AlphaHoldout 블렌드는 지원과 무관).
+    - T4: T0과 byte 같다(holdout 인스턴스는 지원이 필요).
+
+**HO4 구현 기록(개정 466).**
+- 셰이더:
+  - Shared/AlphaHoldoutDefinitions.h: `MESH_DRAW_FLAG_TRANSLUCENT_HOLDOUT_PASS` 8(C++ `MeshDrawFlagTranslucentHoldoutPass`와 Renderer.cpp static_assert).
+  - TranslucentPass.rsf: `TranslucentHoldout()`(AlphaHoldout 블렌드는 늘 참, 아니면 `MeshPassPrimitiveAlphaHoldout()`)과 `TranslucentHoldoutAccumulation`. holdout 반투명은 (0, 0, 0, coverage)를 내고, 누적 pass 그리기는 (안개 가산 + 배경 가시도 가산 × 안개 투과, 경로 투과)를 낸다.
+  - 새 Translucency/TranslucentHoldout.rsf: 초기화(a → rgb, 1 → a)·합성(saturate(r) → a) pixel과 MSAA 표본별 판.
+- C++:
+  - `TranslucentBlendPass::Holdout`과 AlphaHoldout 블렌드 상태(TranslucencyComposition).
+  - 새 TranslucentHoldoutGpu.h/.cpp: 셰이더 열기·초기화 pass·합성 pass(쓰기 마스크 alpha).
+  - InstanceBatches가 반투명 batch에 `alphaHoldout`을 싣는다. RendererGpu가 primitive holdout view에서 첫 반투명 앞에 초기화, 왜곡 앞에 누적 pass(모든 반투명 batch)와 합성을 더한다.
+  - 머티리얼: MPQ-AlphaHoldout 선행 조건을 지웠다. 번역기 `CheckAlphaHoldoutRules`가 Surface 도메인 AlphaHoldout의 Unlit·BeforeDOF 규칙을 진단한다. UnrealExchange가 `BLEND_AlphaHoldout`을 옮긴다.
+- 시험:
+  - 단위: `AlphaHoldout_TranslucentBlends`(블렌드 상태 테이블), `RenderMaterial_TranslucentBatchesCarryAlphaHoldout`, `MaterialSurface_AlphaHoldoutRules`, MaterialAssetTests 그리기 가능 확인, UnrealExchange 매핑.
+  - Sandbox(MaterialSceneTranslucentHoldout.cpp·장면 id {29, 1, 0}·새 머티리얼 M_AlphaHoldout): R0·T0–T4 여섯 판을 Forward+·Deferred view로 그려 46.7절 대조를 모두 한다.
+- 빌드·시험은 묶음 끝에 한 번 한다(미빌드, TestContent 재쿠킹 필요).

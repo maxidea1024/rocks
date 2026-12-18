@@ -61,6 +61,43 @@ ROCKS_PIXEL_OUTPUT_DUAL_SOURCE(TranslucentPixelOutput, float4, float4)
 ROCKS_PIXEL_OUTPUT_1(TranslucentPixelOutput, float4)
 #endif
 
+// 반투명 holdout(46.7절 HO4 — UE BasePassPixelShader.usf:1005–1009)이다: AlphaHoldout 블렌드는 늘,
+// 그 밖은 인스턴스 holdout ∧ view holdout 켬이다.
+bool TranslucentHoldout() {
+#if MATERIAL_BLEND_ALPHA_HOLDOUT
+    return true;
+#else
+    return MeshPassPrimitiveAlphaHoldout();
+#endif
+}
+
+// 반투명 holdout 누적 pass의 출력이다(46.7절 HO4 — UE :2634–2702): rgb = 안개 덮개 + 배경 가시도
+// 더하기 × 안개 투과, a = 경로 투과 곱. coverage는 Opacity(ThinTranslucent는 surface coverage),
+// fogTransmittance는 반투명 안개의 투과다.
+float4 TranslucentHoldoutAccumulation(bool holdout, float coverage, float fogTransmittance) {
+    float visibilityAdd = holdout ? coverage : 0.0;
+    float throughput = 1.0 - coverage;
+    float fogCoverage = coverage;
+    float fogThroughput = fogTransmittance;
+#if THIN_TRANSLUCENT_MATERIAL
+    // surface coverage 그대로다(UE MATERIAL_SHADINGMODEL_THIN_TRANSLUCENT).
+#elif MATERIAL_BLEND_ALPHA_HOLDOUT
+    // alpha holdout은 늘 배경 가시도에 더한다.
+    visibilityAdd = coverage;
+#elif MATERIAL_BLEND_ADDITIVE || MATERIAL_BLEND_ALPHA_COMPOSITE
+    // Additive는 alpha를 바꾸지 않고, AlphaComposite는 UE 목록에 없어 기본값(그대로)이다.
+    visibilityAdd = 0.0;
+    throughput = 1.0;
+    fogCoverage = 0.0;
+#elif MATERIAL_BLEND_MODULATE
+    // 그리기 pass와 같게 안개 투과를 제곱한다.
+    fogThroughput = fogTransmittance * fogTransmittance;
+#endif
+    const float fogAdd = HeightFogHoldoutActive() ? fogCoverage * (1.0 - fogThroughput) : 0.0;
+    const float visibility = fogAdd + visibilityAdd * fogThroughput;
+    return float4(visibility, visibility, visibility, throughput);
+}
+
 VertexInputVaryings TranslucentVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
     VertexInputVaryings varyings = MeshPassMaterialVertex(input, instanceId);
     varyings.tangentToWorld0.w =
@@ -146,6 +183,8 @@ TranslucentPixelOutput TranslucentPixel(VertexInputVaryings varyings, bool isFro
                                                                       inputs.translatedWorldPosition)
                                     : float3(0.0, 0.0, 0.0);
     TranslucentPixelOutput output;
+    // holdout 덮개다(46.7절 HO4 — ThinTranslucent는 아래에서 surface coverage로 바꾼다).
+    float holdoutCoverage = opacity;
 #if THIN_TRANSLUCENT_MATERIAL
     const LightingSplit direct = ForwardDirectLightingSplitWithCloudShadow(inputs, surface, cloudShadow);
     const LightingSplit sky = ForwardSkyLightSplit(inputs, surface, 1.0, float4(0.0, 0.0, 0.0, 0.0));
@@ -159,6 +198,7 @@ TranslucentPixelOutput TranslucentPixel(VertexInputVaryings varyings, bool isFro
     // 안개를 coverage만큼 더하고 표면 휘도를 안개 투과로 줄인다(UE :2262–2264).
     const float3 add = thin.coverage * fog.rgb + fog.a * thin.luminance * preExposure;
     const float3 mul = lerp(float3(1.0, 1.0, 1.0), fog.a * thin.transmittance, thin.coverage);
+    holdoutCoverage = thin.coverage;
 #if DUAL_SOURCE_COLOR_BLENDING_ENABLED
     output.target0 = float4(add, 0.0);
     output.target1 = float4(mul, 1.0);
@@ -184,5 +224,18 @@ TranslucentPixelOutput TranslucentPixel(VertexInputVaryings varyings, bool isFro
     output.target0 = float4(color * fog.a + fog.rgb, opacity);
 #endif
 #endif
+    // holdout(46.7절 HO4)이다. 누적 pass는 배경 가시도·경로 투과를 내고(dual-source 둘째 출력은
+    // 블렌드가 읽지 않는다), 보통 pass의 holdout은 첫째 출력이 (0, 0, 0, 덮개)다(블렌드는 그대로 —
+    // dual-source 둘째 출력도 그대로).
+    const bool holdout = TranslucentHoldout();
+    if ((MeshDraw.drawFlags & MESH_DRAW_FLAG_TRANSLUCENT_HOLDOUT_PASS) != 0u) {
+        output.target0 = TranslucentHoldoutAccumulation(holdout, holdoutCoverage, fog.a);
+#if THIN_TRANSLUCENT_MATERIAL && DUAL_SOURCE_COLOR_BLENDING_ENABLED
+        output.target1 = float4(1.0, 1.0, 1.0, 1.0);
+#endif
+    } else if (holdout) {
+        output.target0 = float4(0.0, 0.0, 0.0, holdoutCoverage);
+    }
+
     return output;
 }

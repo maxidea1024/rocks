@@ -409,6 +409,44 @@ TEST(MaterialSurface_SingleLayerWaterRules) {
     }
 }
 
+// AlphaHoldout 규칙(Renderer 46.7절 HO4 — UE MaterialShared.cpp:6378–6396): Unlit·BeforeDOF는
+// 통과하고, DefaultLit이나 AfterDOF·AfterMotionBlur pass는 출력 노드 위치의 오류 하나다.
+TEST(MaterialSurface_AlphaHoldoutRules) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const auto translate = [&](ShadingModelPreset preset, TranslucencyPass pass,
+                               MaterialTranslation& out) noexcept {
+        GraphFixture fixture(env);
+        const Guid node = AddPreset(fixture, preset);
+        fixture.Connect(node, "Result", OutputNodeId, "Surface");
+        MaterialTraitsDesc traits = Traits(BlendMode::AlphaHoldout);
+        traits.translucency.pass = pass;
+        return Translate(fixture, traits, out).IsOk();
+    };
+
+    {
+        MaterialTranslation out(env.allocator);
+        REQUIRE(translate(ShadingModelPreset::Unlit, TranslucencyPass::BeforeDepthOfField, out));
+        CHECK(out.succeeded && CountErrors(out) == 0);
+    }
+
+    struct BrokenCase {
+        ShadingModelPreset preset;
+        TranslucencyPass pass;
+    };
+    const BrokenCase broken[] = {
+        {ShadingModelPreset::DefaultLit, TranslucencyPass::BeforeDepthOfField},
+        {ShadingModelPreset::Unlit, TranslucencyPass::AfterDepthOfField},
+        {ShadingModelPreset::Unlit, TranslucencyPass::AfterMotionBlur},
+    };
+    for (const BrokenCase& testCase : broken) {
+        MaterialTranslation out(env.allocator);
+        REQUIRE(translate(testCase.preset, testCase.pass, out));
+        CHECK(!out.succeeded);
+        CHECK(HasOnlyErrorAt(out, MaterialDiagnosticCode::ShadingModelRule, OutputNodeId));
+    }
+}
+
 // 연결된 Normal은 tangent 공간이면 world로 바꿔 정규화한 대표 노멀이고, Surface normal 칸도 같은
 // 값이다.
 TEST(MaterialSurface_RepresentativeNormal) {

@@ -17,3 +17,6 @@
 // MeshDraw.drawFlags bit(C++ MeshDrawFlagAlphaHoldout): 이 base pass 묶음의 인스턴스가 holdout이다
 // (UE PRIMITIVE_SCENE_DATA_FLAG_HOLDOUT).
 #define MESH_DRAW_FLAG_ALPHA_HOLDOUT 4
+// MeshDraw.drawFlags bit(C++ MeshDrawFlagTranslucentHoldoutPass — 46.7절 HO4): 이 그리기가 반투명
+// holdout 누적 pass다(UE TranslucentBasePass.TranslucencyPass == TPT_TranslucencyHoldout).
+#define MESH_DRAW_FLAG_TRANSLUCENT_HOLDOUT_PASS 8

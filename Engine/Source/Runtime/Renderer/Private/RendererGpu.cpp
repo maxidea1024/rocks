@@ -68,6 +68,7 @@ TraceScopeName TranslucentModulatePassName("Renderer.TranslucentModulate");
 TraceScopeName TranslucentAfterDofPassName("Renderer.TranslucentAfterDOF");
 TraceScopeName TranslucentAfterDofModulatePassName("Renderer.TranslucentAfterDOFModulate");
 TraceScopeName TranslucentAfterMotionBlurPassName("Renderer.TranslucentAfterMotionBlur");
+TraceScopeName TranslucentHoldoutPassName("Renderer.TranslucentHoldout");
 // 분리 반투명 버퍼 clear 값이다(28.4.1·28.4.2절 — 색 α는 배경 가시도, 투과는 흰색).
 constexpr graphics::ClearColor SeparatedTranslucencyColorClear{0.0f, 0.0f, 0.0f, 1.0f};
 constexpr graphics::ClearColor SeparatedTranslucencyTransmittanceClear{1.0f, 1.0f, 1.0f, 1.0f};
@@ -193,8 +194,10 @@ struct DrawBatch {
     uint32 stencilReference = 0;
     // base pass 묶음의 인스턴스가 contact shadow를 드리운다(34.2절 RS10e1 — 그리기 flag).
     bool castContactShadow = false;
-    // base pass 묶음의 인스턴스가 holdout이다(46.5절 HO2 — 그리기 flag).
+    // base pass·반투명 묶음의 인스턴스가 holdout이다(46.5절 HO2·46.7절 HO4 — 그리기 flag).
     bool alphaHoldout = false;
+    // 반투명 holdout 누적 pass의 그리기다(46.7절 HO4 — 그리기 flag).
+    bool translucentHoldoutPass = false;
     // skinned 그리기의 skin 레코드 헤더 원소 번호다(38.5a절 RS12a — 정적은 0).
     uint32 skinRecord = 0;
     // 머티리얼 없는 그리기의 상수 자리·자원 지도다(38.5a절 RS12a — skinned 위치 전용 셰이더는
@@ -370,7 +373,8 @@ void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexc
             ((draw.stencilReference & RendererStencilReceiveDecal) != 0 ? MeshDrawFlagReceivesDecals
                                                                         : 0u) |
             (draw.castContactShadow ? MeshDrawFlagCastContactShadow : 0u) |
-            (draw.alphaHoldout ? MeshDrawFlagAlphaHoldout : 0u);
+            (draw.alphaHoldout ? MeshDrawFlagAlphaHoldout : 0u) |
+            (draw.translucentHoldoutPass ? MeshDrawFlagTranslucentHoldoutPass : 0u);
         const MeshDrawConstants constants{draw.instanceOffset, draw.texCoordCount, drawFlags,
                                           draw.skinRecord};
         (void)commands.SetDrawConstants(
@@ -929,6 +933,13 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
+    // 반투명 holdout 초기화·합성(46.7절 HO4)이다.
+    TranslucentHoldoutShaders translucentHoldout;
+    if (auto opened = OpenTranslucentHoldout(*allocator_, shaders, slots, translucentHoldout);
+        !opened) {
+        return opened;
+    }
+
     // MSAA resolve(31.9절 RS8b2): 요청이 2 이상이면 연다. 열리지 않으면(옛 쿠킹 — 원인은
     // OpenMsaaResolve가 Error로 남긴다) 표본 수 판정이 1과 Warning이다.
     MsaaResolveShaders msaaResolve;
@@ -985,6 +996,7 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     shadowCacheCopy_ = Move(shadowCacheCopy);
     shadowCacheCopyVertex_ = shadowCacheCopyVertex;
     translucencyCompose_ = Move(translucencyCompose);
+    translucentHoldout_ = Move(translucentHoldout);
     deferredLighting_ = Move(deferred);
     defaultLitLighting_ = Move(defaultLit);
     reflectionEnvironment_ = Move(reflection);
@@ -2049,6 +2061,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     shadowCacheCopy_ = FullscreenPixelShader{};
     shadowCacheCopyVertex_ = NoShaderSetEntry;
     translucencyCompose_ = TranslucencyComposeShaders{};
+    translucentHoldout_ = TranslucentHoldoutShaders{};
     if (shaders_ != nullptr) {
         shaders_->ReleaseLease();
     }
@@ -2594,6 +2607,9 @@ void RendererGpu::DecideMsaaSampleCount(const graphics::Device& device) noexcept
                           : sceneColorCopy_.pixel.For(selected) == nullptr ? "scene color copy MSAA"
                           : translucencyCompose_.pixel.For(selected) == nullptr
                               ? "translucency composition sample rate"
+                          : translucentHoldout_.init.For(selected) == nullptr ||
+                                  translucentHoldout_.compose.For(selected) == nullptr
+                              ? "translucent holdout sample rate"
                           : cloudComposeMissing ? "volumetric cloud compose sample rate"
                                                 : nullptr;
     if (missing != nullptr) {
@@ -5530,7 +5546,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                         ? RendererStencilReceiveDecal
                                         : 0u;
             draw.castContactShadow = pass == MeshPass::BasePass && batch.castContactShadow;
-            draw.alphaHoldout = pass == MeshPass::BasePass && batch.alphaHoldout;
+            draw.alphaHoldout =
+                (pass == MeshPass::BasePass || pass == MeshPass::Translucent) && batch.alphaHoldout;
+            draw.translucentHoldoutPass =
+                pass == MeshPass::Translucent && translucentBlend == TranslucentBlendPass::Holdout;
             draw.skinRecord = SkinRecordOf(batch.skinRow, mesh, batch.section);
             ++drawCount;
         }
@@ -10073,6 +10092,26 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             return Result<void>::Success();
         };
+        // 반투명 holdout 누적(46.7절 HO4 — UE TPT_TranslucencyHoldout, BeforeDOF 합성)이다. primitive
+        // alpha holdout view는 첫 반투명 pass 앞에서 장면 색 a(배경 가시도)를 누적 대상에 옮긴다.
+        GraphTexture translucentHoldout{};
+        if (translucentDraws && (view.constants.viewFlags & ViewFlagPrimitiveAlphaHoldout) != 0) {
+            auto created = graph.CreateTexture(separatedDesc, "TranslucencyHoldout");
+            if (!created) {
+                return Result<void>::Failure(created.Error());
+            }
+
+            translucentHoldout = created.Value();
+            const TranslucentHoldoutPassInputs init{output.sceneColor, translucentHoldout,
+                                                    viewSamples, view.view.viewRectMin,
+                                                    view.view.renderSize};
+            if (auto added = AddTranslucentHoldoutInitPass(graph, cache, *shaders_,
+                                                           translucentHoldout_, init);
+                !added) {
+                return added;
+            }
+        }
+
         if (!standardBatches.IsEmpty()) {
             GraphColorTarget translucentColor;
             if (separatedTranslucency) {
@@ -10174,6 +10213,29 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             output.translucencyAfterMotionBlurColor = afterMotionBlurColor;
+        }
+
+        // 반투명 holdout 누적 pass와 합성(46.7절 HO4)이다: view 반투명 batch 전부(뒤 → 앞, 분리 묶음
+        // 전 순서)를 깊이 시험과 누적 블렌드로 그리고, 장면 색 alpha만 saturate(누적 r)로 덮는다.
+        if (!translucentHoldout.IsNull()) {
+            GraphColorTarget holdoutTarget;
+            holdoutTarget.texture = translucentHoldout;
+            holdoutTarget.load = GraphLoadAction::Load;
+            if (auto added = addTranslucentPass(
+                    TranslucentHoldoutPassName, view.translucentBatches.View(), holdoutTarget,
+                    "translucent holdout pass", TranslucentBlendPass::Holdout);
+                !added) {
+                return added;
+            }
+
+            const TranslucentHoldoutPassInputs compose{translucentHoldout, output.sceneColor,
+                                                       viewSamples, view.view.viewRectMin,
+                                                       view.view.renderSize};
+            if (auto added = AddTranslucentHoldoutComposePass(graph, cache, *shaders_,
+                                                             translucentHoldout_, compose);
+                !added) {
+                return added;
+            }
         }
 
         // 굴절(28.4절 RS5c — 투명 뒤, 두 경로): 누적 pass가 offset을 모으고 적용 pass가

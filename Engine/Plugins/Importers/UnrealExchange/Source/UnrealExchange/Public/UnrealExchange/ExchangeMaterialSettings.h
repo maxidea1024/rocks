@@ -94,7 +94,7 @@ struct ExchangeMaterialFailure {
 // 옮기지 않는다 — 쿠킹 유도가 모은다).
 //
 // 경고: 설정 번역의 UnsupportedSetting(detail = 행 번호 — 필드 + TODO의 기본값 아닌 값, Rocks에
-// 없는 enum 값(MD_RuntimeVirtualTexture·BLEND_AlphaHoldout), 표에 없는 키), BlendMode가
+// 없는 enum 값(MD_RuntimeVirtualTexture), 표에 없는 키), BlendMode가
 // BLEND_TranslucentColoredTransmittance이고 input.substrate가 참이면 UnsupportedSetting(detail =
 // BlendMode 행 — 값은 Translucent로 옮긴다).
 //

@@ -6,6 +6,8 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Renderer/AlphaHoldout.h>
 #include <Renderer/Renderer.h>
+#include <Renderer/TranslucencyComposition.h>
+#include <Renderer/TranslucentHoldoutGpu.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
@@ -82,6 +84,52 @@ TEST(AlphaHoldout_RendererSetsViewFlag) {
 
 // 환경 holdout 표지(46.6절 HO3 — UE EnvironmentComponentsFlags)는 view 허용 ∧ capture 아님일 때만
 // 환경마다 bit 하나다. bit는 HLSL 정의와 같고 앞 bit와 겹치지 않는다.
+// 반투명 holdout 블렌드(46.7절 HO4 — UE GetTranslucentBlendState): AlphaHoldout 블렌드 모드의 보통
+// pass 블렌드, 누적 pass(모든 블렌드 모드·ThinTranslucent 같은 블렌드), 합성 pass(alpha만 씀).
+TEST(AlphaHoldout_TranslucentBlends) {
+    using graphics::BlendFactor;
+    static_assert(render::MeshDrawFlagTranslucentHoldoutPass ==
+                  MESH_DRAW_FLAG_TRANSLUCENT_HOLDOUT_PASS);
+    static_assert((render::MeshDrawFlagTranslucentHoldoutPass &
+                   (render::MeshDrawFlagReceivesDecals | render::MeshDrawFlagCastContactShadow |
+                    render::MeshDrawFlagAlphaHoldout)) == 0);
+    const render::TranslucentBlendPass passes[] = {render::TranslucentBlendPass::Standard,
+                                                   render::TranslucentBlendPass::Separated,
+                                                   render::TranslucentBlendPass::Modulate};
+    for (const render::TranslucentBlendPass pass : passes) {
+        const graphics::ColorTargetBlend blend = render::TranslucentBlendFor(
+            BlendMode::AlphaHoldout, render::ThinTranslucentBlend::None, pass);
+        CHECK(blend.enable);
+        CHECK(blend.sourceColor == BlendFactor::Zero);
+        CHECK(blend.destinationColor == BlendFactor::InverseSourceAlpha);
+        CHECK(blend.sourceAlpha == BlendFactor::One);
+        CHECK(blend.destinationAlpha == BlendFactor::InverseSourceAlpha);
+        CHECK(blend.writeMask == graphics::ColorWriteMask::All);
+    }
+
+    const BlendMode modes[] = {BlendMode::Translucent, BlendMode::Additive, BlendMode::Modulate,
+                               BlendMode::AlphaComposite, BlendMode::AlphaHoldout};
+    const render::ThinTranslucentBlend thins[] = {render::ThinTranslucentBlend::None,
+                                                  render::ThinTranslucentBlend::DualSource,
+                                                  render::ThinTranslucentBlend::GreyTransmittance};
+    for (const BlendMode mode : modes) {
+        for (const render::ThinTranslucentBlend thin : thins) {
+            const graphics::ColorTargetBlend blend =
+                render::TranslucentBlendFor(mode, thin, render::TranslucentBlendPass::Holdout);
+            CHECK(blend.enable);
+            CHECK(blend.sourceColor == BlendFactor::One);
+            CHECK(blend.destinationColor == BlendFactor::SourceAlpha);
+            CHECK(blend.sourceAlpha == BlendFactor::Zero);
+            CHECK(blend.destinationAlpha == BlendFactor::SourceAlpha);
+            CHECK(blend.writeMask == graphics::ColorWriteMask::All);
+        }
+    }
+
+    const graphics::ColorTargetBlend compose = render::TranslucentHoldoutComposeBlend();
+    CHECK(!compose.enable);
+    CHECK(compose.writeMask == graphics::ColorWriteMask::Alpha);
+}
+
 TEST(AlphaHoldout_EnvironmentViewFlags) {
     for (uint32 mask = 0; mask < 32; ++mask) {
         const bool sky = (mask & 1u) != 0;

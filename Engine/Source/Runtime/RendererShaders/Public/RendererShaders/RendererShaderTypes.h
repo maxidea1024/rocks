@@ -302,6 +302,15 @@ inline constexpr char PostComposeTargetName[] = "ComposeTarget";
 // 기능 sampleRateShading(표본별), Forward+만, 파라미터 TranslucencyComposeMsaa다.
 ROCKS_SHADER_TYPE_NAME(TranslucencyComposePixelType, "TranslucencyComposePixel");
 ROCKS_SHADER_TYPE_NAME(TranslucencyComposeMsaaPixelType, "TranslucencyComposeMsaaPixel");
+// 반투명 holdout 초기화·합성 PS(46.7절 HO4, 원문 /Engine/Private/Translucency/TranslucentHoldout.rsf —
+// 엔진 타입, 두 렌더 경로)다. VS는 FullscreenTriangleVertex, 파라미터는 TranslucentHoldoutInput이다.
+// 표본별 판 *MsaaPixel은 퍼뮤테이션 MSAA_SAMPLE_COUNT {4, 2}, 요구 기능 sampleRateShading, Forward+만,
+// 파라미터 TranslucentHoldoutInputMsaa다.
+ROCKS_SHADER_TYPE_NAME(TranslucentHoldoutInitPixelType, "TranslucentHoldoutInitPixel");
+ROCKS_SHADER_TYPE_NAME(TranslucentHoldoutInitMsaaPixelType, "TranslucentHoldoutInitMsaaPixel");
+ROCKS_SHADER_TYPE_NAME(TranslucentHoldoutComposePixelType, "TranslucentHoldoutComposePixel");
+ROCKS_SHADER_TYPE_NAME(TranslucentHoldoutComposeMsaaPixelType,
+                       "TranslucentHoldoutComposeMsaaPixel");
 // TAA MainUpsampling CS(29.9절 RS6d1 — PostTemporalAAConstants, 읽기 SceneColor·SceneDepth·
 // SceneVelocity·History·Exposure, 쓰기 slot 0 TemporalTarget RGBA16Float)와 group 한 변(UE
 // GTemporalAATileSize 8)이다.

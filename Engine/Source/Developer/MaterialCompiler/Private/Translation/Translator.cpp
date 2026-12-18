@@ -2256,6 +2256,12 @@ Result<void> Translator::Run() noexcept {
         }
     }
 
+    if (surfaceDomain && input_.traits.blendMode == BlendMode::AlphaHoldout) {
+        if (auto checked = CheckAlphaHoldoutRules(); !checked) {
+            return checked;
+        }
+    }
+
     if (auto budget = CheckInterpolantBudget(); !budget) {
         return budget;
     }
@@ -2286,6 +2292,33 @@ Result<void> Translator::CheckSingleLayerWaterRules() noexcept {
     if (shadingModels_ != (1u << static_cast<uint32>(ShadingModel::SingleLayerWater))) {
         if (auto reported = fail("SingleLayerWater materials cannot be combined with other shading "
                                  "models");
+            !reported) {
+            return reported;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> Translator::CheckAlphaHoldoutRules() noexcept {
+    // UE MaterialShared.cpp:6378–6396의 오류 둘이다(Renderer 46.7절 HO4 — 후처리 영역은 Rocks에서
+    // 블렌드 모드를 쓰지 않아 Surface만 본다). 출력 노드 위치에 낸다.
+    const MaterialTraitsDesc& traits = input_.traits;
+    const auto fail = [this](const char* message) noexcept {
+        return Report(nodegraph::GraphDiagnosticSeverity::Error,
+                      MaterialDiagnosticCode::ShadingModelRule, outputNode_->id, Name(), message);
+    };
+    if (shadingModels_ != (1u << static_cast<uint32>(ShadingModel::Unlit))) {
+        if (auto reported = fail("Alpha Holdout blend mode must use unlit shading model");
+            !reported) {
+            return reported;
+        }
+    }
+
+    // 장면 색 alpha를 BeforeDOF에서 써야 뒤의 반투명이 그 alpha를 받는다(UE 주석).
+    if (traits.translucency.pass != TranslucencyPass::BeforeDepthOfField) {
+        if (auto reported = fail("Alpha Holdout blend mode must use the Before DOF translucency "
+                                 "pass");
             !reported) {
             return reported;
         }

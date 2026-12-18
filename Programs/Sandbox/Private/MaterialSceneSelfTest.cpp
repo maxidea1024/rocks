@@ -21,6 +21,7 @@
 #include "SceneLaneSelfTest.h"
 #include "MaterialSceneVolumetricFog.h"
 #include "MaterialSceneEnvironmentHoldout.h"
+#include "MaterialSceneTranslucentHoldout.h"
 #include "MaterialSceneLocalFogVolume.h"
 #include "MaterialSceneLightShaft.h"
 #include "MaterialSceneVolumeMaterial.h"
@@ -244,6 +245,9 @@ enum class TestMaterial : uint8 {
     // 반투명 위 구름 판(44.5f절 VC6h2 — Unlit Translucent, 발광 (0.2, 0.3, 0.4), opacity 0.5,
     // applyCloudFogging, 장면 CL 반투명 위 구름 run만 쓴다).
     TranslucentCloudFogging,
+    // 반투명 holdout 블렌드(46.7절 HO4 — Unlit AlphaHoldout, 발광 (0.9, 0.2, 0.1), opacity 0.35,
+    // 장면 TH만 쓴다).
+    AlphaHoldout,
     Count
 };
 
@@ -331,7 +335,8 @@ constexpr const char* MaterialPaths[] = {"/Game/Materials/M_UnlitConstant",
                                          "/Game/Materials/M_VolumeHalfSpace",
                                          "/Game/Materials/M_VolumeConstantRayMarch",
                                          "/Game/Materials/M_VolumeGroundContribution",
-                                         "/Game/Materials/M_TranslucentCloudFogging"};
+                                         "/Game/Materials/M_TranslucentCloudFogging",
+                                         "/Game/Materials/M_AlphaHoldout"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
@@ -355,7 +360,7 @@ constexpr float ConstantEmissive[][3] = {
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.25f, 0.25f, 0.25f}, {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.002f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.002f, 0.0f, 0.0f},
-    {0.002f, 0.0f, 0.0f},  {0.2f, 0.3f, 0.4f}};
+    {0.002f, 0.0f, 0.0f},  {0.2f, 0.3f, 0.4f},   {0.9f, 0.2f, 0.1f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1436,9 +1441,10 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator) {
-        static_assert(TestMaterialCount == 74, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 75, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -6323,6 +6329,165 @@ void RunEnvironmentHoldoutScene(graphics::Device& device, Allocator& allocator,
         out.present = ReadExported(device, handles, exported[0], bytes, out.colors[0]) &&
                       ReadExported(device, handles, exported[1], bytes, out.colors[1]);
         Check(out.present, "scene EH outputs read back");
+    }
+
+    for (const render::RenderHandle handle : exported) {
+        RetireHandle(device, handles, handle, removals);
+    }
+
+    for (const render::RenderHandle handle : frameRetired) {
+        RetireHandle(device, handles, handle, removals);
+    }
+
+    close();
+}
+
+// 장면 TH(반투명 holdout — 46.7절 HO4)다: Unlit 상수 큐브와 그 앞 반투명 큐브(판마다 머티리얼·
+// holdout 플래그·렌더러 지원이 다르다)를 전파 켠 Forward+·Deferred view로 그리고 두 장면 색을
+// 읽는다(MaterialSceneTranslucentHoldout.h).
+constexpr render::RenderSceneId TranslucentHoldoutSceneId{29, 1, 0};
+constexpr double TranslucentHoldoutSceneBoxHalf = 60.0;
+const Vec3d TranslucentHoldoutSceneBoxCenter(600.0, 0.0, 0.0);
+constexpr double TranslucentHoldoutScenePlateHalf = 40.0;
+const Vec3d TranslucentHoldoutScenePlateCenter(400.0, 0.0, 40.0);
+
+void RunTranslucentHoldoutScene(graphics::Device& device, Allocator& allocator,
+                                render::RenderHandleTable& handles,
+                                render::ShaderSet& engineShaders, render::ShaderSet& projectShaders,
+                                const render::SharedConstantSlotTable& slots,
+                                LoadedContent& content, const MaterialMesh& cube,
+                                TranslucentHoldoutSceneMode mode,
+                                Array<render::RenderHandle>& removals,
+                                TranslucentHoldoutSceneReadback& out) noexcept {
+    out.size = IntVec2(SceneSize, SceneSize);
+    out.mode = mode;
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.supportPrimitiveAlphaHoldout = TranslucentHoldoutSceneSupport(mode);
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene TH renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    const render::RenderMaterialId boxMaterial = MaterialIdOf(TestMaterial::UnlitConstant);
+    const render::RenderMaterialId plateMaterial =
+        MaterialIdOf(TranslucentHoldoutSceneAlphaHoldoutBlend(mode) ? TestMaterial::AlphaHoldout
+                                                                    : TestMaterial::Translucent);
+    const double boxScale = TranslucentHoldoutSceneBoxHalf / SimpleSceneCubeHalf;
+    const double plateScale = TranslucentHoldoutScenePlateHalf / SimpleSceneCubeHalf;
+    render::RenderInstanceAdd instances[2];
+    instances[0].id = render::RenderInstanceId{SlotHandle{0, 1}};
+    instances[0].desc.mesh = meshAdds[0].id;
+    instances[0].desc.localToWorld = Mat4d::Scale(Vec3d(boxScale, boxScale, boxScale)) *
+                                     Mat4d::Translation(TranslucentHoldoutSceneBoxCenter);
+    instances[0].desc.actorWorldPosition = TranslucentHoldoutSceneBoxCenter;
+    instances[0].desc.flags = render::RenderInstanceVisible;
+    instances[0].desc.sectionMaterials = Span<const render::RenderMaterialId>(&boxMaterial, 1);
+    instances[1].id = render::RenderInstanceId{SlotHandle{1, 1}};
+    instances[1].desc.mesh = meshAdds[0].id;
+    instances[1].desc.localToWorld = Mat4d::Scale(Vec3d(plateScale, plateScale, plateScale)) *
+                                     Mat4d::Translation(TranslucentHoldoutScenePlateCenter);
+    instances[1].desc.actorWorldPosition = TranslucentHoldoutScenePlateCenter;
+    instances[1].desc.flags =
+        render::RenderInstanceVisible |
+        (TranslucentHoldoutSceneInstanceHoldout(mode) ? render::RenderInstanceAlphaHoldout : 0u);
+    instances[1].desc.sectionMaterials = Span<const render::RenderMaterialId>(&plateMaterial, 1);
+    const uint32 instanceCount = TranslucentHoldoutSceneHasTranslucent(mode) ? 2u : 1u;
+    render::ViewDesc views[TranslucentHoldoutSceneViewCount];
+    views[0].id = render::ViewId{SlotHandle{0, 1}};
+    views[0].cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    views[0].renderSize = out.size;
+    views[0].bufferSize = out.size;
+    views[0].post.antiAliasing = render::AntiAliasingMethod::None;
+    views[0].post.ambientOcclusionIntensity = 0.0f;
+    views[0].post.screenSpaceReflectionIntensity = 0.0f;
+    views[0].post.propagateAlpha = true;
+    views[1] = views[0];
+    views[1].id = render::ViewId{SlotHandle{1, 1}};
+    views[1].renderPath = render::RenderPath::Deferred;
+    render::RendererFramePacket packet;
+    packet.scene = TranslucentHoldoutSceneId;
+    packet.views = Span<const render::ViewDesc>(views, TranslucentHoldoutSceneViewCount);
+    packet.changes.materialAdds =
+        Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+    packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+    packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+    packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+    packet.changes.adds = Span<const render::RenderInstanceAdd>(instances, instanceCount);
+    render::RenderGraphDesc graphDesc;
+    graphDesc.device = &device;
+    graphDesc.handles = &handles;
+    graphDesc.pool = &pool;
+    graphDesc.arena = &arena;
+    graphDesc.frame = FirstFrame;
+    Array<render::RenderHandle> frameRetired(allocator);
+    render::RenderHandle exported[TranslucentHoldoutSceneViewCount] = {};
+    bool ok = true;
+    {
+        render::RenderGraph graph(graphDesc);
+        Array<render::RendererSceneOutput> outputs(allocator);
+        ok = renderer.ApplyFrame(packet, FirstFrame).IsOk() &&
+             gpu.UploadScene(device, handles, TranslucentHoldoutSceneId).IsOk() &&
+             gpu.AddScenePasses(device, handles, graph, cache, TranslucentHoldoutSceneId, outputs,
+                                frameRetired)
+                 .IsOk() &&
+             outputs.Size() == TranslucentHoldoutSceneViewCount;
+        Check(ok, "scene TH applies, uploads and adds the scene passes of two views");
+        for (uint32 index = 0; ok && index < TranslucentHoldoutSceneViewCount; ++index) {
+            const render::GraphTexture texture = outputs[index].sceneColor;
+            auto handle = texture.IsNull()
+                              ? Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument)
+                              : graph.ExportTexture(texture);
+            ok = handle.IsOk();
+            exported[index] = handle ? handle.Value() : render::RenderHandle{};
+        }
+
+        Check(ok, "scene TH outputs export");
+        auto executed = ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+        Check(executed.IsOk(), "the scene TH graph executes");
+        if (!executed && ok) {
+            printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                   graph.LastError().Data());
+        }
+
+        ok = executed.IsOk();
+    }
+
+    Check(device.WaitIdle().IsOk(), "the device finishes the scene TH frame");
+    if (ok) {
+        const usize bytes = static_cast<usize>(out.size.x) * out.size.y * 8;
+        out.present = ReadExported(device, handles, exported[0], bytes, out.colors[0]) &&
+                      ReadExported(device, handles, exported[1], bytes, out.colors[1]);
+        Check(out.present, "scene TH outputs read back");
     }
 
     for (const render::RenderHandle handle : exported) {
@@ -17025,6 +17190,30 @@ ROCKS_NOINLINE void RunEnvironmentHoldoutScenes(const char* name, graphics::Devi
     CheckEnvironmentHoldoutScene(name, runs, &Check);
 }
 
+// 장면 TH(46.7절 HO4 — 반투명 holdout)를 판 열로 그려 대조한다. readback 배열은 이 함수 frame에만
+// 있다(RunContentChecks frame이 크다 — ROCKS_NOINLINE).
+ROCKS_NOINLINE void RunTranslucentHoldoutScenes(const char* name, graphics::Device& device,
+                                                Allocator& allocator,
+                                                render::RenderHandleTable& handles,
+                                                render::ShaderSet& engineShaders,
+                                                render::ShaderSet& projectShaders,
+                                                const render::SharedConstantSlotTable& slots,
+                                                LoadedContent& content, const MaterialMesh& cube,
+                                                Array<render::RenderHandle>& removals) noexcept {
+    TranslucentHoldoutSceneReadback runs[] = {
+        TranslucentHoldoutSceneReadback(allocator), TranslucentHoldoutSceneReadback(allocator),
+        TranslucentHoldoutSceneReadback(allocator), TranslucentHoldoutSceneReadback(allocator),
+        TranslucentHoldoutSceneReadback(allocator), TranslucentHoldoutSceneReadback(allocator)};
+    static_assert(sizeof(runs) / sizeof(runs[0]) == TranslucentHoldoutSceneRunCount);
+    for (uint32 index = 0; index < TranslucentHoldoutSceneRunCount; ++index) {
+        RunTranslucentHoldoutScene(device, allocator, handles, engineShaders, projectShaders, slots,
+                                   content, cube, static_cast<TranslucentHoldoutSceneMode>(index),
+                                   removals, runs[index]);
+    }
+
+    CheckTranslucentHoldoutScene(name, runs, &Check);
+}
+
 // 장면 T(contact shadow — 34.2절 RS10e2)를 그려 대조한다: 광원 끈 판·contact 끈 판(길이 0)과 화면
 // 길이·WS 길이 판이다(그림자 프레임 대조 — 판마다 세기가 다르다). readback 넷이 크므로
 // RunContentChecks의 스택 프레임에 얹지 않게 따로 둔다(그 프레임이 이미 크다 — 드라이버·validation
@@ -17899,6 +18088,11 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                       cooked.Host().SharedConstantSlots(), content, cube, removals);
                 // 장면 EH(46.6절 HO3 — 하늘 대기·height fog holdout)다.
                 RunEnvironmentHoldoutScenes(name, device, allocator, handles, *resources.Shaders(),
+                                            *resources.ProjectShaders(),
+                                            cooked.Host().SharedConstantSlots(), content, cube,
+                                            removals);
+                // 장면 TH(46.7절 HO4 — 반투명 holdout)다.
+                RunTranslucentHoldoutScenes(name, device, allocator, handles, *resources.Shaders(),
                                             *resources.ProjectShaders(),
                                             cooked.Host().SharedConstantSlots(), content, cube,
                                             removals);

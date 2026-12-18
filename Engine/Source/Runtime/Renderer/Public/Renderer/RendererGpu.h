@@ -44,6 +44,7 @@
 #include <Renderer/SkyLightTimeSlice.h>
 #include <Renderer/SubsurfaceProfileAtlasCache.h>
 #include <Renderer/TranslucencyComposeGpu.h>
+#include <Renderer/TranslucentHoldoutGpu.h>
 #include <Renderer/VoxelConeTracingGpu.h>
 #include <Renderer/DrawItemKey.h>
 #include <Renderer/InstanceBatches.h>
@@ -1877,6 +1878,8 @@ private:
     SceneColorCopyShaders sceneColorCopy_;
     // 분리 반투명 합성(28.4.2절 RS5c3)이다.
     TranslucencyComposeShaders translucencyCompose_;
+    // 반투명 holdout 초기화·합성(46.7절 HO4)이다.
+    TranslucentHoldoutShaders translucentHoldout_;
     // scene을 읽는 decal 머티리얼을 알렸는가(28.7절 RS5f — decal은 scene 공급 밖, Warning 한 번)다.
     bool decalSceneReadsReported_ = false;
     // OpenGL backend에서 투명 pass가 깊이 attachment와 같은 텍스처를 표본함을 알렸는가(28.7절 RS5f
