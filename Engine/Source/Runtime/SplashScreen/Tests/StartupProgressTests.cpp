@@ -7,6 +7,7 @@
 #include <Platform/Memory.h>
 #include <Progress/ProgressHub.h>
 #include <Progress/ProgressScope.h>
+#include <SplashScreen/StartupModuleLoads.h>
 #include <SplashScreen/StartupProgress.h>
 #include <TestSupport/OsThread.h>
 #include <TestSupport/Test.h>
@@ -16,7 +17,7 @@ using namespace rocks::splash;
 namespace startup_progress_tests_file {
 
 // 시작 진행 시험(Docs/Design/SplashScreen 14절 시험 5). 실제 ProgressHub(가짜 시계)에 시작 진행을
-// 열고 단계·중첩 구간·다른 스레드의 단계 계수로 보고한 뒤 상태 원천 poll 결과를 단언한다. 다른
+// 열고 단계·중첩 구간·다른 스레드의 단계 계수로 보고한 뒤 상태 소스 poll 결과를 단언한다. 다른
 // 스레드 일은 RunOnOsThread(만들고 끝까지 기다림)로 순서가 정해진다.
 struct FakeClock {
     uint64 now = 0;
@@ -66,7 +67,7 @@ struct Fixture {
     }
 };
 
-// 원천을 당긴 결과다. 원천은 바뀐 것이 없으면 false만 돌려주고 out을 채우지 않으므로(스플래시
+// 소스를 당긴 결과다. 소스는 바뀐 것이 없으면 false만 돌려주고 out을 채우지 않으므로(스플래시
 // 모델처럼) 마지막 상태를 쌓아 둔다.
 struct Polled {
     bool changed = false;
@@ -161,7 +162,7 @@ TEST(StartupProgress_SplashSourceFollowsSteps) {
     REQUIRE(test::RunOnOsThread(AddTwoOnThread, &counter.Value()));
     CHECK(Near(poller.Next().status.fraction, (50.0 + 5.0 * 0.5) / SandboxTotal));
 
-    // 시작 작업의 하위 작업은 비율에 섞이지 않는다(원천은 자기 진행만 본다).
+    // 시작 작업의 하위 작업은 비율에 섞이지 않는다(소스는 자기 진행만 본다).
     {
         Text childTitle = Text::FromValue("Child");
         ProgressTaskDesc child;
@@ -182,6 +183,77 @@ TEST(StartupProgress_SplashSourceFollowsSteps) {
     CHECK(Near(done.status.fraction, 1.0));
     CHECK(!poller.Next().changed);
     source.release(source.context);
+}
+
+// 시험 8b(7.2a절): 이름으로 싣는 모듈마다 단계 안 구간 문구 "Loading module X"가 보이고 모듈 수만큼
+// 비율이 오른다. 넘친 칸은 문구만 바꾸고, 긴 이름은 code point 경계에서 자른다.
+TEST(StartupProgress_ModuleLoadsReportEachModule) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    auto startup = fixture.Begin();
+    REQUIRE(startup);
+    StartupProgress& progress = startup.Value();
+    auto made = progress.MakeSplashSource(fixture.allocator, TextContextSnapshot::Source());
+    REQUIRE(made);
+    const SplashStatusSource source = made.Value();
+    Poller poller{source, {}};
+    progress.Enter(StartupStep::HostServices);
+    progress.Enter(StartupStep::Engine);
+    {
+        StartupModuleLoads loads(2);
+        loads.Loading("EditorShell");
+        const Polled first = poller.Next();
+        CHECK(first.Message() == StringView("Loading module EditorShell"));
+        CHECK(Near(first.status.fraction, 10.0 / SandboxTotal));
+        loads.Loading("Inspector");
+        const Polled second = poller.Next();
+        CHECK(second.Message() == StringView("Loading module Inspector"));
+        CHECK(Near(second.status.fraction, (10.0 + 40.0 * 0.5) / SandboxTotal));
+
+        // 넘친 칸: 앞 칸을 끝내고 문구만 바꾼다.
+        loads.Loading("Extra");
+        const Polled extra = poller.Next();
+        CHECK(extra.Message() == StringView("Loading module Extra"));
+        CHECK(Near(extra.status.fraction, 50.0 / SandboxTotal));
+
+        // "가"(3 byte)를 200개 — 이름 한도(176 B)보다 길다.
+        char longName[600];
+        for (usize index = 0; index < 200; ++index) {
+            longName[index * 3] = '\xEA';
+            longName[index * 3 + 1] = '\xB0';
+            longName[index * 3 + 2] = '\x80';
+        }
+
+        loads.Loading(StringView(longName, sizeof(longName)));
+        const Polled cut = poller.Next();
+        const StringView prefix("Loading module ");
+        CHECK(cut.Message().StartsWith(prefix));
+        const usize nameBytes = cut.Message().ByteCount() - prefix.ByteCount();
+        CHECK(nameBytes % 3 == 0);
+        CHECK(nameBytes <= MaxStartupModuleNameBytes);
+        CHECK(nameBytes + 3 > MaxStartupModuleNameBytes);
+    }
+
+    // 구간이 닫히면 단계 문구로 돌아간다.
+    CHECK(poller.Next().Message() == StringView("Starting the engine"));
+    progress.Finish();
+    source.release(source.context);
+}
+
+// 시험 8b: 바인딩이 없으면(시작 진행이 없거나 끝났으면) 아무 작업도 보고하지 않는다.
+TEST(StartupProgress_ModuleLoadsWithoutBindingReportNothing) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    {
+        StartupModuleLoads loads(1);
+        loads.Loading("World");
+        loads.Loading("Extra");
+    }
+
+    ProgressSnapshot snapshot(fixture.allocator);
+    uint64 cursor = 0;
+    REQUIRE(ProgressHub::Get().Snapshot(snapshot, cursor));
+    CHECK(snapshot.tasks.Size() == 0);
 }
 
 // 시험 5: 잘림은 UTF-8 경계에서 한다(한 줄 MaxSplashLineBytes).
@@ -215,7 +287,7 @@ TEST(StartupProgress_LongMessagesAreCutAtCodePoints) {
 }
 
 // 단계 시간(가짜 시계), 잘못된 설명, 선언하지 않은 단계·두 번 들어가기는 무시, Finish 없이 소멸하면
-// 원천은 끝남을 보고한다.
+// 소스는 끝남을 보고한다.
 TEST(StartupProgress_StepTimesAndMisuse) {
     Fixture fixture;
     REQUIRE(fixture.ready);
@@ -259,7 +331,7 @@ TEST(StartupProgress_StepTimesAndMisuse) {
     source.release(source.context);
 }
 
-// 시험 5: 번역 문맥을 주면 문구를 그 언어로 풀고(원천이 사본을 쥔다), hub가 닫히면 끝남이다.
+// 시험 5: 번역 문맥을 주면 문구를 그 언어로 풀고(소스가 사본을 쥔다), hub가 닫히면 끝남이다.
 // 기본 문구·단계 문구(Loc — Docs/Design/Localization 9.2d절 LZ2d1)도 그 언어다.
 TEST(StartupProgress_SourceUsesCatalogAndEndsWithTheHub) {
     Fixture fixture;
@@ -281,7 +353,7 @@ TEST(StartupProgress_SourceUsesCatalogAndEndsWithTheHub) {
     REQUIRE(startup);
     auto made = startup.Value().MakeSplashSource(fixture.allocator, context.Value());
     REQUIRE(made);
-    // 원천은 문맥 사본을 쥔다(넘긴 쪽이 먼저 놓아도 된다).
+    // 소스는 문맥 사본을 쥔다(넘긴 쪽이 먼저 놓아도 된다).
     context.Value() = TextContextSnapshot();
     // 무효 문맥은 거부한다(조용히 원문이 되지 않는다).
     CHECK(startup.Value().MakeSplashSource(fixture.allocator, TextContextSnapshot()).Error() ==

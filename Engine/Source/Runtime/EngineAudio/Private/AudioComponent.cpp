@@ -107,7 +107,7 @@ Result<void> AudioComponent::Play(uint32 startFrame) noexcept {
         }
     }
 
-    // emitter를 잡지 못했으면(scene이 끝남·표 가득) 2D가 아니라 위치 재생으로 낸다.
+    // emitter를 잡지 못했으면(scene이 끝남·테이블 가득) 2D가 아니라 위치 재생으로 낸다.
     auto played = emitter_.IsValid()
                       ? audio->PlayAttached(emitter_, sound_, Move(options))
                       : audio->PlayAt(sound_, WorldLocation(), WorldQuaternion(), Move(options));
@@ -228,12 +228,9 @@ bool AudioComponent::IsPlaying() const noexcept {
 }
 
 Result<void> AudioComponent::SetPaused(bool paused) noexcept {
-    if (paused_ == paused) {
-        return Result<void>::Success();
-    }
-
     paused_ = paused;
-    // UE도 재생 중일 때만 오디오 쪽에 보낸다(AudioComponent.cpp:1168).
+    // UE도 재생 중일 때만 오디오 쪽에 보낸다(AudioComponent.cpp:1168). 같은 값이어도 보내서 할당
+    // 실패 뒤 다시 부르면 맞춰진다. 중복 명령은 엔진 쪽 요청 값 비교가 막는다(3.58.1절).
     if (AudioWorldSubsystem* audio = Subsystem(); audio != nullptr && playback_.IsValid()) {
         return audio->SetPlaybackPaused(playback_, paused);
     }

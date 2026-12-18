@@ -13,12 +13,15 @@ namespace rocks {
 // - allocationComponents: weightmap 배치 필드(weightmapLayerAllocations)를 쓴 component 수.
 // - deferredComponents: 필드 쓰기를 미뤄(TerrainWorldMergeOptions::deferFieldWrites) 예약을
 //   되돌린 component 수(경계 값이 바뀌었거나 칠 layer 집합이 배치와 달라졌다).
+// - collisionComponents: 충돌 데이터를 다시 만들어 짝에 넣은 component 수(같은 데이터는 넣지
+//   않아 세지 않는다 — 4.6절 5).
 struct TerrainMergeOutcome {
     uint32 heightComponents = 0;
     uint32 normalComponents = 0;
     uint32 weightComponents = 0;
     uint32 allocationComponents = 0;
     uint32 deferredComponents = 0;
+    uint32 collisionComponents = 0;
 };
 
 } // namespace rocks

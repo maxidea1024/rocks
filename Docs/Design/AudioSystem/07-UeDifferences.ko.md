@@ -56,7 +56,7 @@
 | 3·5·7채널 출력 | 실험 행렬로 그 채널 수 그대로 | 아래 레이아웃(Stereo·Quad·5.1)으로 맞추고 남는 장치 칸 0(3.50.3절). LFE 없는 5.0·7.0 장치는 Quad(FC는 2D 맵이 앞 두 칸에 0.707로 섞는다) | 지원 배치 다섯으로 시험 범위 한정 |
 | 다채널 임포트 순서 | 채널 수로만 정함(마스크 무시), 7.1은 출력 칸 순서(BL BR SL SR)와 상쇄해 맞음 | 마스크·표준 순서로 위치를 정해 내부 순서로 바꿈, 배치 밖 위치 마스크는 표준 순서 + 경고, AIFF 다채널 거부(3.50.5절) | 위치 기반 장치 대응과 맞춤, 표준 7.1 파일의 side·back 뒤바뀜 방지 |
 | 4채널 ambiX·FuMa | 앰비소닉으로 다룸 | Quad로 봄(앰비소닉은 AU10 soundfield) | 범위 |
-| 장치 채널 상한 | 장치 칸 수 그대로(위치 배열) | 앞 16칸만 위치를 보고 나머지 0(3.50.3절) | 고정 표·무할당 콜백 |
+| 장치 채널 상한 | 장치 칸 수 그대로(위치 배열) | 앞 16칸만 위치를 보고 나머지 0(3.50.3절) | 고정 테이블·무할당 콜백 |
 | 다채널 스트림 슬롯 | 소스마다 디코드 버퍼를 따로 잡아 다채널 동시 재생 수는 voice 상한만 따름 | 2채널 풀과 8채널 넓은 풀(`audio.stream.widestreams`, 기본 16)을 미리 잡아 넓은 풀 크기가 다채널 동시 재생의 상한(3.50.7절 — AU9a1의 ADPCM·통째 디코드 임시 대체는 해제) | AudioRT·디코드 무할당, 링 메모리 |
 | HPF 계수 | `FastTan` 근사 | `PlatformMath::Tan` | 정확한 기준값 대조 |
 | 다채널 분리 임포트 | `_L`·`_R` 파일 묶음 임포트 | 받지 않음 | 수요 생기면 |
@@ -90,19 +90,20 @@
 | 스테레오 spread의 영거리 방위각 | L 90°·R 270°(`AudioMixerSource.cpp:2187–2188` — 좌우가 바뀜) | L 270°·R 90°(3.42.6절) | 좌우를 맞춘다. 비공간화 반경이 0이면 이 거리에서 출력이 다르다 |
 | Cone 원점에서의 방향 | 0 벡터 정규화 → `acos(0)` = 90° | 원뿔 안(θ = 0)으로 본다(3.42.2절) | 정의되지 않은 방향 — 원뿔 소리가 원점에서 끊기지 않게 |
 | 공기 흡수 거리 구간 | Min > Max도 받음(로그 사상이 깨짐 — `Dsp.h:337–345`) | `InvalidArgument`(3.42.1절) | 잘못된 설정을 에셋 검사에서 막는다 |
-| 빈 retrigger 그룹 | 비어도 영구히 남음 | 간격이 지나면 지움(3.41.2절) | 동작은 같고 표가 쌓이지 않음 |
+| 빈 retrigger 그룹 | 비어도 영구히 남음 | 간격이 지나면 지움(3.41.2절) | 동작은 같고 테이블이 쌓이지 않음 |
 | cull로 가상이 된 loop의 그룹 멤버십 | 원래 ActiveSound가 steal fade를 마칠 때까지 그룹에 남음(가상 사본은 그룹 밖 — `SoundConcurrency.cpp:1066–1104`) | 바로 그룹에서 빠짐, voice는 분리 목록에서 fade(3.41.2절) | 분리 voice는 재생 기록이 아니라 그룹 링크를 쥐지 않는다. fade 동안 cull 수가 하나 적다 |
 | 가상 강제 검사 범위 | 리스너 이동이 크면 장치의 모든 가상 loop(`AudioDevice.cpp:3479–3488`) | 크게 움직인 리스너의 scene 재생만(3.41.3절) | World마다 리스너가 따로라 다른 World 재생을 볼 이유가 없다 |
 | 빼앗겨 가상이 된 loop의 fade 중 voice | 원래 ActiveSound가 fade 중에도 공간 갱신 | 떼어 낼 때의 파라미터에 고정, scene 해제 때 짧게 끊음(3.41.3절) | 분리 voice는 기록이 없다. fade는 길어야 `voiceStealReleaseTime` |
-| 살아 있는 재생 수 | 제한 없음(ActiveSound 배열) | `MaxPlaybacks` 1024(voice 없는·가상 포함), 그룹 8개·활성 그룹 1024 | 고정 용량 표(3.35.4절) |
+| 살아 있는 재생 수 | 제한 없음(ActiveSound 배열) | `MaxPlaybacks` 1024(voice 없는·가상 포함), 그룹 8개·활성 그룹 1024 | 고정 용량 테이블(3.35.4절) |
 | 정지 fade 중 voice의 경쟁 | stopping이면 `v × P − 101`로 정렬에 남음 | 정지·steal fade 중인 재생은 경쟁하지 않고 voice를 끝까지 쥠, 상한 수에 세지 않음(3.41.1절) | 별도 stopping 풀(UE `NumStoppingSources`)과 같은 자리를 믹서 여유 voice가 받음 |
 | 장면 일시정지의 범위 | 장치 전체 + `IsGameOnly`(`AudioDevice.cpp:4113–4157`) | scene마다, 엔진 scene은 멈추지 않음(3.44.1절) | World마다 pause가 따로다 |
 | pause 중 UI 소리의 재생 시간 | 게임이 멈추면 UI 소리의 `PlaybackTime`도 멈춤(`AudioDevice.cpp:4311–4329`), fader 동결은 컴포넌트 `bIsUISound`만 봄 | 실효 UI 값(옵션 OR 분류) 하나로 voice·시계를 함께 판정, UI는 모두 흐름(3.44.2절) | 한 판정이 두 갈래로 갈리지 않게 |
 | pause 중 정지·steal fade | steal fader·FadeOut은 멈춤(delta 0), Stop은 pause를 풀고 512 frame 꼬리(`AudioMixerSource.cpp:1182–1189`) | fade는 mix 시계로 진행해 무음으로 끝남, 꼬리 없음(3.44.3·3.44.5절) | pause 중 소리가 새지 않고 자원이 제때 풀린다 |
 | pause·해제 | fade 없이 source를 건너뜀(`AudioMixerSourceManager.cpp:2059–2071`) | `PauseFadeFrames` 64 frame fade(3.44.5절) | 클릭 방지 |
+| 컴포넌트 재생 상태·알림 | `GetPlayState`가 `Paused`를 돌려주고 `SetPaused`·Play·Stop이 `OnAudioPlayStateChanged`를 알림(`AudioComponent.cpp:417–428·1184·1254–1265`) | 상태 값·알림 없이 `IsPlaying`·`IsPaused` 조회(3.58.1절) | 조회로 같은 정보를 얻는다. 알림은 컴포넌트 이벤트를 들일 때 함께 정한다 |
 | 재생별 pause 중 시계 | `ActiveSound::bIsPaused`여도 `PlaybackTime`은 device delta, fader는 game delta로 진행(`AudioDevice.cpp:4227–4231·4311–4329`), Stop은 pause를 풀고 512 frame 꼬리 | scene pause와 같이 record 시계 동결, Stop은 꼬리 없음(3.58.2절) | 풀린 뒤 fade·ramp가 멈춘 곳에서 이어지고, pause 중 소리가 새지 않는다 |
 | 엔진이 두는 submix | Main·BaseDefault·Reverb·EQ 필수 submix 에셋(`ERequiredSubmixes`) | Master 하나(AU7h부터 `ReverbReturn`), Master 값·BaseDefault는 `SetMasterBus`·`SetBaseDefaultBus`(3.45.2절) | EQ는 레거시, 나머지는 같은 역할 |
-| source당 send 수 | 제한 없음(`TArray`) | `MaxVoiceSends` 8(기본 send 포함), 넘으면 뒤쪽을 버리고 Warning·계수(3.45.7절) | AudioRT 고정 표 |
+| source당 send 수 | 제한 없음(`TArray`) | `MaxVoiceSends` 8(기본 send 포함), 넘으면 뒤쪽을 버리고 Warning·계수(3.45.7절) | AudioRT 고정 테이블 |
 | submix 수 | 제한 없음 | 믹서 칸 `maxBuses`(기본 64), 모자라면 send를 버리고 기본 버스는 Master로 — Warning·계수(3.45.8절) | 미리 잡은 버퍼 |
 | submix 인스턴스 수명 | 에셋이 로드된 동안 장치에 등록 | 재생 라우팅이 참조하는 동안(AU7g부터 꼬리까지), 실행 배수는 키로 따로 유지(3.45.8절) | 고정 칸을 쓰는 만큼만 차지 |
 | background mute | 마스터 볼륨(비활성 창 배수 포함)이 거의 0이면 처리 뒤 버퍼를 바로 0으로 채움(`AudioMixerDevice.cpp:1571–1587`) | 같은 조건, output gain을 한 블록 ramp로 0(3.45.8절) | 클릭 방지 |
@@ -114,7 +115,7 @@
 | 버스가 null인 send | 건너뜀(`AudioMixerSource.cpp` `SendInfo.SoundSubmix != nullptr`) | 에셋 검사에서 `MakePlayable` InvalidArgument(3.45.7절) | 잘못된 에셋을 검사에서 막는다 |
 | background mute 조건의 장치 mute | `PrimaryVolume`만 봄(장치 mute는 따로) | 마스터 gain에 장치 mute도 들어가 함께 본다(3.45.8절) | 마스터 gain 한 값으로 판정 |
 | 스트리밍 읽기 우선순위 올리기 | `UpdatePriority`가 진행 중 요청에도 효과(ASC 845–856) | `SetPriority`는 아직 제출하지 않은 요청에만 효과(AssetSystem 20.6 7 — 진행 상한 8) (3.46.4절) | 에셋 범위 읽기 제출 큐 구조 |
-| 스트리밍 첫 음의 IO | 기본 zeroth chunk = 머리뿐(`AudioDerivedData.cpp` 831–832), 첫 오디오 청크 인라인은 플랫폼 옵션 `bInlineFirstAudioChunk`(기본 꺼짐) — 첫 음이 청크 1 IO(또는 Retain·Prime)를 기다림 | 청크 0 = 시작 수위(4096 frame)를 덮는 첫 오디오 청크, 늘 상주(3.46.10절) | 첫 음에 IO가 없다(clip마다 수 KB 상주) |
+| 스트리밍 첫 음의 IO | 기본 zeroth chunk = 헤더만(`AudioDerivedData.cpp` 831–832), 첫 오디오 청크 인라인은 플랫폼 옵션 `bInlineFirstAudioChunk`(기본 꺼짐) — 첫 음이 청크 1 IO(또는 Retain·Prime)를 기다림 | 청크 0 = 시작 수위(4096 frame)를 덮는 첫 오디오 청크, 늘 상주(3.46.10절) | 첫 음에 IO가 없다(clip마다 수 KB 상주) |
 | 재생 준비 | `PrimeSoundForPlayback`(청크 1만 청하고 완료 callback — `AudioMixerBlueprintLibrary.cpp` 600–625)·`PrimeSound`, 고정·기한·시작 위치 없음 | 준비 티켓: 시작 위치·pre-roll 범위 청크를 pin, `Query` 상태 여섯(기한 `MissedDeadline` 포함), `PlayOptions::notReady`(3.46.11절) | 박자 맞춘 음악 전환·예약 시작(AU10)의 전제 |
 | 스트림 굶음 정책 | 없음(렌더 스레드가 디코드를 기다림) | clip 설정 `starvationPolicy` Resume(이어 재생)·Skip(굶은 만큼 원본 위치를 건너뜀), 시작 정책 `SkipToNow`(3.46.11절) | transport가 mix clock을 따라가야 하는 음악 |
 | submix EQ 밴드 | 배열 길이 제한 없음, 끈 밴드도 그 값으로 거름(`ProcessAudioFrame`이 `bEnabled`를 안 봄), 밴드 수가 줄어도 지운 밴드를 옛 값으로 계속 거름(`SetEnabled(false)`만 하고 처리는 전체 밴드), 채널 쌍만 처리(mono·홀수 채널 미처리) | 밴드 8개 상한, 켠 밴드만, 모든 채널(3.47.4절) | 고정 크기 POD 파라미터, UE 결함 고침 |
@@ -147,8 +148,8 @@
 | 장치 교체 스레드 | 오디오 렌더 스레드·플랫폼 스레드 | 게임 스레드는 gate만 닫고 장치 작업 스레드가 Stop·Close·Open(3.50.8절) | 게임 프레임 막힘 방지 |
 | 오디오 품질 | 시작 때 `AudioQualityLevel` → `QualityLevels[i].MaxChannels`(기본 32), 실행 중 배율 둘(CVar × API)과 `au.SetAudioChannelCount`(시작 때 MaxSources를 늘릴 수도 — 시험용) | 부팅 값은 기기 프로필, 실행 중 `audio.voices.scale`(배율 하나)·`audio.voices.count`(늘리지 않음)와 품질 묶음 `quality.audio`(Rocks 새 묶음)(3.50.9절) | Rocks 설정 층·품질 묶음 체계에 맞춤 |
 | 공간화 plugin을 못 쓰는 재생 | 조용히 일반 패닝 | 일반 패닝 + 원인 Warning(사운드마다 한 번)·`spatializerFallbacks` 계수(3.55.2절) | 조용한 대체 금지 |
-| 점 원천 FOA 인코드 방향 | radian을 도로 다시 바꾸고 방위·극각이 뒤바뀌며 emitter 회전을 청자 회전처럼 섞음(SOB 384–430, SFR 622–645) | 청자 기준 방향으로 인코드해 decode 왕복이 방위를 보존(3.55.3절) | UE 식은 방향 의미가 맞지 않음 |
-| 앰비소닉 버스 장의 기준 | world 고정, 부모로 decode할 때 그 블록 마지막 원천의 청자 회전을 검 | 청자 기준 장(원천을 넣을 때 청자 × 원천 회전), 부모로는 회전 없이 decode(3.55.3절) | 청자 여럿인 scene에서 뜻이 있게 |
+| 점 소스 FOA 인코드 방향 | radian을 도로 다시 바꾸고 방위·극각이 뒤바뀌며 emitter 회전을 청자 회전처럼 섞음(SOB 384–430, SFR 622–645) | 청자 기준 방향으로 인코드해 decode 왕복이 방위를 보존(3.55.3절) | UE 식은 방향 의미가 맞지 않음 |
+| 앰비소닉 버스 장의 기준 | world 고정, 부모로 decode할 때 그 블록 마지막 소스의 청자 회전을 검 | 청자 기준 장(소스를 넣을 때 청자 × 소스 회전), 부모로는 회전 없이 decode(3.55.3절) | 청자 여럿인 scene에서 뜻이 있게 |
 | 앰비소닉 차수·효과 | 버스 1–5차, soundfield effect 체인 | 1차만, 앰비소닉 버스 효과 체인 없음(InvalidArgument — 3.55.3절, 2–5차는 후속) | UE 기본 decode·회전이 1차 전제 |
 | 앰비소닉 계수 규약 | ACN·N3D 크기·Y·X 부호 반전(AmbiX SN3D 원본을 변환 없이 받음) | 같음(3.55.3절) | UE 출력과 같게 |
 | SoundGraph 블록 | block rate 100 Hz 기본(48 kHz 480 frame, 품질·플랫폼 override) | 256 frame 고정, 믹서 블록과 독립(3.57.5절) | 같은 seed·mix rate면 믹서 블록과 상관없이 같은 출력 |
@@ -165,26 +166,26 @@
 | SoundGraph 변수 | Init 노드와 `Variable` 사슬 핀으로 순서를 잇는다 | 같은 이름이 한 변수(노드마다 이름·처음 값 속성, 다르면 진단), 순서는 컴파일러(3.57.28절) | 문서 단순화(의미 같음) |
 | SoundGraph 배열 노드 | 길이 상한 없음·trigger마다 할당, Random Get·Shuffle은 trigger 종류별로 모아 처리(블록 안 순서 바뀜), Shuffle은 치우친 교환, seed −1은 시계 | 원소 256 상한·무할당(Concatenate 자름), frame 순서 처리, Fisher–Yates, seed −1은 인스턴스 seed와 노드 stream(3.57.29절) | 실시간 제약·UE 결함 |
 | SoundGraph 상수 | 리터럴 노드(실행 없는 출력 참조) | 런타임 노드 없이 받는 핀 기본값(3.57.29절) | 같은 의미 |
-| SoundGraph Random Get·Shuffle 공유 상태 | 전역 관리자(잠금·할당), Shuffle은 소리마다 하나(노드끼리 섞임)·해제·크기 변경 없음, SameData는 hash마다 무한히 | 장치·에셋 범위 표(AudioRT 하나 — 잠금 없음), Shuffle은 노드마다·크기 변경 때 다시, SameData는 노드마다 16칸 LRU(3.57.32절 — Patch 사본 사이에서도 노드마다, 3.57.46절 f9b1), Patch 사본은 SameNode·SameNodeInComposition·Shuffle 키로 묶는다(3.57.46절 f9b1) | 실시간 제약·UE 결함 |
+| SoundGraph Random Get·Shuffle 공유 상태 | 전역 관리자(잠금·할당), Shuffle은 소리마다 하나(노드끼리 섞임)·해제·크기 변경 없음, SameData는 hash마다 무한히 | 장치·에셋 범위 테이블(AudioRT 하나 — 잠금 없음), Shuffle은 노드마다·크기 변경 때 다시, SameData는 노드마다 16칸 LRU(3.57.32절 — Patch 사본 사이에서도 노드마다, 3.57.46절 f9b1), Patch 사본은 SameNode·SameNodeInComposition·Shuffle 키로 묶는다(3.57.46절 f9b1) | 실시간 제약·UE 결함 |
 | SoundGraph Clip Player cue·Clip Info | 파일 loop 구간도 cue로 넣음(불안정 정렬), Get Wave Info는 Duration·Name·Path | loop 구간은 cue 아님(clip `hasFileLoop`), cue는 frame·id 안정 정렬, Clip Info는 Duration·Sample Rate·Channel Count·Frame Count(이름 문자열 없음 — 3.57.33절) | 자료 구조 차이 |
-| SoundGraph 오실레이터·LFO | 음수 위상 감기 오류, 생성 때 위상 도 단위, FM 단극 Nyquist 누락, Bhaskara·Triangle 극성 반전, Square 생성기별 펄스 폭 극성, Sync가 glide 지움, 사인 표 최근접, Type 핀은 빌드 때만, LFO 블록 rate 100 Hz | 모두 고침, Type은 문서 변형, LFO 블록 rate는 mix rate ÷ 256(3.57.36절) | UE 결함·구조 차이 |
+| SoundGraph 오실레이터·LFO | 음수 위상 감기 오류, 생성 때 위상 도 단위, FM 단극 Nyquist 누락, Bhaskara·Triangle 극성 반전, Square 생성기별 펄스 폭 극성, Sync가 glide 지움, 사인 테이블 최근접, Type 핀은 빌드 때만, LFO 블록 rate 100 Hz | 모두 고침, Type은 문서 변형, LFO 블록 rate는 mix rate ÷ 256(3.57.36절) | UE 결함·구조 차이 |
 | SoundGraph 잡음·Envelope Follower | Noise seed −1은 CPU 시계, LF Noise Cubic 한 구간 늦음·Step Limit 기준 값·Normalized 넘침, Perlin Float는 음수 X·Seed가 0으로·시각 int32, Envelope Follower Reset이 Peak로 | seed −1은 인스턴스 seed, 모두 고침, Noise·Perlin 변형은 문서 종류(3.57.37절) | UE 결함·재현성 |
 | SoundGraph Super Oscillator·Additive Synth | entropy seed 없음, detune 뒤 Nyquist 없음, 빈 Pan Amounts는 1.0·1.0(+3 dB), 위상 칸 공유, 부분음 상한 없음 | 인스턴스 seed, 자름, 빈 pan = 0, 부분음마다 위상, 상한 256(3.57.38절) | UE 결함·실시간 제약 |
 | SoundGraph 필터 | SVF·Ladder는 FastTan 근사, Dynamic Filter는 기본 주파수에서 G를 계산하지 않아 통과·High Shelf G/√A0(혹), Band Splitter는 보정 꺼도 band 0 allpass·보정 AllPass biquad Q 불일치(띠 합 −3 dB)·Six·Eight Pole 같은 단 Q(띠 합 +2.6 dB), Dynamic Filter·Band Splitter 사이드체인·띠 수는 연결 여부·등록 변형, Dynamic Filter 출력 핀 Audio | 정확한 tan, 고침·Cytomic G·√A0, 고침·LP + HP 병렬 보정·LR 단 Q, 문서 변형, Out(핀 키 유일)(3.57.39절) | UE 결함·구조 차이 |
 | SoundGraph 지연·변조 | Stereo Delay 최대 넘는 지연의 묵은 ease, Flanger 블록 계단 지연·5 s 지연선·Reset에 남는 LFO 위상, Bitcrusher·WaveShaper 입출력 핀 이름, Grain Delay trigger frame 두 번·반음 두 번·블록당 무작위·묵은 위상·핀과 DSP 범위 차이·지연 0 탭이 가장 오래된 칸 | 자르고 바로, 블록 안 선형·40 ms·처음부터, Out, 모두 고침(3.57.40절) | UE 결함·구조 차이 |
 | SoundGraph dynamics | Compressor Analog Mode 핀 무시·dry 지연 자름(1 frame 어긋남)·Bypass 지연 없는 복사·Bypass Gain Envelope 0·출력 핀 Audio, Reset이 엔벌로프·lookahead를 남김, Limiter Input Gain 100 dB까지 | 넘김·처리기 frame 그대로·dry 지연 거침·1·Out, 지움(노드 자원 Reset), Rocks 처리기 범위 ±96 dB(3.57.41절) | UE 결함·처리기 범위 |
-| SoundGraph 리버브·음높이 | Diffuser Depth 생성 때만, Delay Pitch Shift 지연 1 frame 미만 탭이 가장 오래된 칸·Reset에 남는 위상, Subharmonizer 자르지 않은 핀으로 필터·모드 경로 LP 두 번·HP 안 정함·Reset에 남는 극성, Plate Reverb 초기화 없는 bypass 표지·Reset에 남는 앞 wet | 블록마다, 지금 입력·처음부터, 자른 S·LP·HP 같은 나눗수·처음부터, init이 처음부터(3.57.42절) | UE 결함·노드 모델 |
+| SoundGraph 리버브·음높이 | Diffuser Depth 생성 때만, Delay Pitch Shift 지연 1 frame 미만 탭이 가장 오래된 칸·Reset에 남는 위상, Subharmonizer 자르지 않은 핀으로 필터·모드 경로 LP 두 번·HP 안 정함·Reset에 남는 극성, Plate Reverb 초기화 없는 bypass 마커·Reset에 남는 앞 wet | 블록마다, 지금 입력·처음부터, 자른 S·LP·HP 같은 나눗수·처음부터, init이 처음부터(3.57.42절) | UE 결함·노드 모델 |
 | SoundGraph 공간·음악 | ITD 지연 ease 안 씀·엇갈린 변경 판정·굳는 왼쪽 이득, Mid-Side Side 페이드 건너뜀·클래스 이름 뒤바뀜, MIDI To Frequency Int 결과 정수 Hz, Linear To Log Frequency 범위 핀 변경 놓침, Note Quantizer 꼭대기 후보 늘 12 | τ 0.1 s ease·늘 선형 페이드, 따로 페이드·Rocks id는 표시 이름대로, float, 블록마다, 범위(3.57.43절) | UE 결함 |
 | SoundGraph Patch | 참조 Patch를 재생 때 하위 그래프 operator로 빌드(Patch 에셋을 런타임에 올림) | 쿠킹 컴파일 때 펼침(프로그램에 Patch 없음, Patch는 Build 의존 — 3.57.46절) | 쿠킹 때 컴파일(3.57.4절) |
-| SoundGraph Random Get SameNode(Patch 안) | 그 Patch를 쓰는 모든 소리가 한 상태(전역 관리자) | 같은 그래프 에셋·장치 안(묶음 키는 UE와 같은 (노드, Patch 에셋 사슬) — 3.57.46절 f9b) | 공유 표가 팩토리·장치 범위(3.57.32절) |
-| SoundGraph 형식 잇기(편집) | 결합 표(`TryGetInterfaceBoundEdges`)는 노드 출력 형식 → 노드 입력 형식에만, 그래프 입력·출력 쪽은 같은 interface끼리 이름으로만 잇는다(DocumentBuilder) | 입력 형식 노드·문서 출력 노드에도 결합 표를 써서 형식이 달라도 잇는다(예: Stereo Patch → Mono 출력은 왼쪽만 — 3.57.46절 f9b2) | 확장(같은 규칙 하나) |
+| SoundGraph Random Get SameNode(Patch 안) | 그 Patch를 쓰는 모든 소리가 한 상태(전역 관리자) | 같은 그래프 에셋·장치 안(묶음 키는 UE와 같은 (노드, Patch 에셋 사슬) — 3.57.46절 f9b) | 공유 테이블이 팩토리·장치 범위(3.57.32절) |
+| SoundGraph 형식 잇기(편집) | 결합 테이블(`TryGetInterfaceBoundEdges`)은 노드 출력 형식 → 노드 입력 형식에만, 그래프 입력·출력 쪽은 같은 interface끼리 이름으로만 잇는다(DocumentBuilder) | 입력 형식 노드·문서 출력 노드에도 결합 테이블을 써서 형식이 달라도 잇는다(예: Stereo Patch → Mono 출력은 왼쪽만 — 3.57.46절 f9b2) | 확장(같은 규칙 하나) |
 | SoundGraph 재생 중 고치기 | live update(노드 상태를 이음) | `ReplaceGraph` 새 인스턴스 + 교차 페이드, 제자리 고치기는 AU10h(3.57.10절) | 단순·꼬리 보존 |
 | 절차 PCM 큐 | `QueueAudio` 무한 큐, 언더플로 delegate | `SoundPcmQueue` 고정 용량(CapacityExceeded), 굶음 이벤트(3.57.11절) | 무할당 |
-| WaveTable sampler | one-shot이 표 끝을 넘어 블록 끝까지 표 앞부분을 냄·끝 판정이 출력을 지우지 않아 다음 블록도 통째로 냄·끝 판정이 phase·phaseMod 더한 색인(반만·여러 번 끝남), sync 블록 끝 색인이 틀려 다음 블록 위상이 튐, 음수 색인 `%`, Cubic 접선이 비트 깊이마다 다르고 P1 접선이 한 칸 짧음, MaxValue 보간·freqMod 인자 | 끝 frame부터 무음·한 번만 끝남, sync 뒤 연속, floor 나머지 감기, Catmull-Rom 한 식(정규화 값), MaxValue·freqMod 없음(노드가 쓰지 않음 — 3.57.47절 f10a) | UE 결함 수정 |
-| WaveTable bank 에셋 | 원본을 16비트 PCM(1/32767)으로 줄여 담음, entry 상한 없음, 없는 Shared 곡선은 경사, Pcm16 곡선 finalValue 미설정(≈ 1.2e−38)·Float 곡선 finalValue가 표 끝 값과 다름, FadeOut이 표 끝을 한 표본 넘음, 빈 표·표본 수 0 허용(Player freq inf), 파일 표본률 비율 float 곱 | 원본 float(16비트 1/32768 — 디코더 규칙), entry 256, 없는 Shared InvalidArgument, finalValue는 같은 식, FadeOut 끝 맞춤, 표본 수 0·상한 초과 InvalidArgument·로더 CorruptData, 정수 계산(3.57.47절 f10b) | 조용한 대체 금지·UE 결함 수정 |
-| WaveTable File 원본 | 에디터 화면이 경로·Channel Index 변경 때 고른 채널만 SoundFactory로 다시 읽음(앞 지연 그대로) | `wave_table_bank` 임포터(역할 `entry:<n>`, 임포트 기록·재임포트), 모든 채널 planar 보관·표 만들기가 Channel Index로 고름(편집 즉시 반영), 손실 원본 priming 자름, 채널·frame 0 원본은 실패, 경로는 임포트 기록(에셋에 OS 경로 없음 — f10c) | 원본 관리를 임포트 기록으로 통일·결정적 에셋 byte |
-| WaveTable 그래프 타입 | 모든 타입에 변수, WaveTable 리터럴 길이 상한 없음 | WaveTable 변수 없음(bank·bank 배열 변수는 둠), 리터럴·그래프 입력은 Float 256 표본, bank는 에셋 표 칸(재생 스냅숏 — ReplaceGraph는 교체 원본 스냅숏, 칸 수가 다르면 교체 실패·옛 그래프 유지 — f10d·f10f) | 무할당 블록·결정적 재생 |
-| WaveTable 블록 값 노드 | Bank Evaluate 빈 bank 0 나눗셈·bank가 바뀌어도 캐시 값·음수 Index를 절댓값으로 캐시해 비교가 늘 어긋남(매 블록 재계산), 색인 입력의 비유한 값 정의되지 않은 int 변환, Input NaN은 Clamp 최댓값, Get은 섞은 표를 블록마다 Float 복사·버퍼 크기 제한 없음(할당) | 빈 bank 0, 캐시 키에 bank 주소·자른 Input·Index(정확히 같음), 비유한 색인 0·Input NaN 0, Get은 복사 없는 view(섞을 때만 노드 자원 버퍼 — 넘치면 floor entry·`graphWaveTableUnblended` 계수·재생당 경고, f10e1) | 무할당·UE 결함 수정 |
+| WaveTable sampler | one-shot이 테이블 끝을 넘어 블록 끝까지 테이블 앞부분을 냄·끝 판정이 출력을 지우지 않아 다음 블록도 통째로 냄·끝 판정이 phase·phaseMod 더한 색인(반만·여러 번 끝남), sync 블록 끝 색인이 틀려 다음 블록 위상이 튐, 음수 색인 `%`, Cubic 접선이 비트 깊이마다 다르고 P1 접선이 한 칸 짧음, MaxValue 보간·freqMod 인자 | 끝 frame부터 무음·한 번만 끝남, sync 뒤 연속, floor 나머지 감기, Catmull-Rom 한 식(정규화 값), MaxValue·freqMod 없음(노드가 쓰지 않음 — 3.57.47절 f10a) | UE 결함 수정 |
+| WaveTable bank 에셋 | 원본을 16비트 PCM(1/32767)으로 줄여 담음, entry 상한 없음, 없는 Shared 곡선은 경사, Pcm16 곡선 finalValue 미설정(≈ 1.2e−38)·Float 곡선 finalValue가 테이블 끝 값과 다름, FadeOut이 테이블 끝을 한 표본 넘음, 빈 테이블·표본 수 0 허용(Player freq inf), 파일 표본률 비율 float 곱 | 원본 float(16비트 1/32768 — 디코더 규칙), entry 256, 없는 Shared InvalidArgument, finalValue는 같은 식, FadeOut 끝 맞춤, 표본 수 0·상한 초과 InvalidArgument·로더 CorruptData, 정수 계산(3.57.47절 f10b) | 조용한 대체 금지·UE 결함 수정 |
+| WaveTable File 원본 | 에디터 화면이 경로·Channel Index 변경 때 고른 채널만 SoundFactory로 다시 읽음(앞 지연 그대로) | `wave_table_bank` 임포터(역할 `entry:<n>`, 임포트 기록·재임포트), 모든 채널 planar 보관·테이블 만들기가 Channel Index로 고름(편집 즉시 반영), 손실 원본 priming 자름, 채널·frame 0 원본은 실패, 경로는 임포트 기록(에셋에 OS 경로 없음 — f10c) | 원본 관리를 임포트 기록으로 통일·결정적 에셋 byte |
+| WaveTable 그래프 타입 | 모든 타입에 변수, WaveTable 리터럴 길이 상한 없음 | WaveTable 변수 없음(bank·bank 배열 변수는 둠), 리터럴·그래프 입력은 Float 256 표본, bank는 에셋 테이블 칸(재생 스냅숏 — ReplaceGraph는 교체 원본 스냅숏, 칸 수가 다르면 교체 실패·옛 그래프 유지 — f10d·f10f) | 무할당 블록·결정적 재생 |
+| WaveTable 블록 값 노드 | Bank Evaluate 빈 bank 0 나눗셈·bank가 바뀌어도 캐시 값·음수 Index를 절댓값으로 캐시해 비교가 늘 어긋남(매 블록 재계산), 색인 입력의 비유한 값 정의되지 않은 int 변환, Input NaN은 Clamp 최댓값, Get은 섞은 테이블을 블록마다 Float 복사·버퍼 크기 제한 없음(할당) | 빈 bank 0, 캐시 키에 bank 주소·자른 Input·Index(정확히 같음), 비유한 색인 0·Input NaN 0, Get은 복사 없는 view(섞을 때만 노드 자원 버퍼 — 넘치면 floor entry·`graphWaveTableUnblended` 계수·재생당 경고, f10e1) | 무할당·UE 결함 수정 |
 | WaveTable Envelope | 끝 판정 `>`(정수배 Duration이면 한 블록 늦음), OnFinished frame 거울상, 멈춘 둘째 블록부터 정지 값, 같은 블록 Play 뒤 Pause는 정지 값, elapsed float | `≥`, 넘친 지점 frame, 멈춘 동안 앞 값, 시작 값, double(f10e2) | UE 결함 수정 |
 | WaveTable Oscillator·Player | Play가 위상·one-shot 상태를 지우지 않아 끝난 one-shot 재생 불가, Stop frame 0이면 블록을 지우지 않음, 같은 블록 Stop 뒤 Play인데 Stop frame부터 지움·끝을 놓쳐 재생 상태로 남음, 멈추는 블록 끝 frame은 늘 Stop frame, `Abs(INT_MIN)`, Freq·Pitch NaN은 Clamp 최댓값(+20000 Hz·+72), 빈 entry one-shot이 끝나지 않음 | Play가 Reset, frame 0도 지움, 재생·정상 끝, 끝 frame이 앞이면 그 frame, int64 절댓값, Freq NaN 블록 무음·위상 유지·Pitch NaN 0, 빈 entry one-shot은 frame 0 끝(멈추는 블록이어도 0 — bank 자체가 없거나 비면 Stop frame, f10e3) | UE 결함 수정 |
 | IR 임포트 고르기 | SoundWave에서 IR 팩토리(사운드 에셋을 거침) | 오디오 원본 파일에서 `impulse_response` 임포터, 기본 확장자 없음(`--importer=` — 3.56.10절) | 확장자마다 기본 임포터 하나(결정적) |

@@ -230,7 +230,7 @@ ObjectHandle EditorMergeLayerTerrain(World& world, ObjectHandle layer) noexcept 
     return outerKind.Value() == EditorMergeObject::Terrain ? outer.Value() : ObjectHandle{};
 }
 
-// info의 칠 layer 사용 표에 packages 중 하나가 있는지다(packages가 비면 layer info를 하나라도
+// info의 칠 layer 사용 테이블에 packages 중 하나가 있는지다(packages가 비면 layer info를 하나라도
 // 쓰는지 — "모름"). 이름만 있는 자리(null)는 보지 않는다.
 bool EditorMergeUsesLayerInfo(const TerrainInfo& info, Span<const AssetId> packages) noexcept {
     for (usize index = 0; index < info.LayerCount(); ++index) {
@@ -256,8 +256,9 @@ bool EditorMergeUsesLayerInfo(const TerrainInfo& info, Span<const AssetId> packa
 } // namespace
 
 TerrainEditorMerge::TerrainEditorMerge(World& world, editor::TransactionHistory& history,
-                                       TerrainPaintLayerSource& paintLayers) noexcept
-    : world_(world), history_(history), paintLayers_(paintLayers) {
+                                       TerrainPaintLayerSource& paintLayers,
+                                       TerrainCollisionSource& collision) noexcept
+    : world_(world), history_(history), paintLayers_(paintLayers), collision_(collision) {
 }
 
 TerrainEditorMerge::~TerrainEditorMerge() {
@@ -366,8 +367,8 @@ Result<usize> TerrainEditorMerge::ProcessPending() noexcept {
         }
     }
 
-    // 목록을 만든 뒤에 끈다(못 만들면 표지가 남아 다음 통지가 다시 한다). 보통 처리는 미룬 필드
-    // 쓰기도 마저 하므로 미룸 표지도 끈다.
+    // 목록을 만든 뒤에 끈다(못 만들면 마커가 남아 다음 통지가 다시 한다). 보통 처리는 미룬 필드
+    // 쓰기도 마저 하므로 미룸 마커도 끈다.
     newRequests_ = false;
     if (!options.deferFieldWrites) {
         deferredPending_ = false;
@@ -377,8 +378,8 @@ Result<usize> TerrainEditorMerge::ProcessPending() noexcept {
     usize processed = 0;
     ErrorCode first = ErrorCode::None;
     for (const Guid& guid : pending) {
-        auto merged =
-            TerrainWorldMerge::Process(world_, guid, paintLayers_, world_.Access(), options);
+        auto merged = TerrainWorldMerge::Process(world_, guid, paintLayers_, collision_,
+                                                 world_.Access(), options);
         if (merged) {
             ++processed;
             if (merged.Value().deferredComponents > 0) {
@@ -897,7 +898,7 @@ void TerrainEditorMerge::CheckOpenedTerrains() noexcept {
     // MarkPackages는 revision을 올리지 않는다 — 구간을 닫을 때 한 번 통지한다.
     history_.NoteUnrecorded();
     if (auto merged = ProcessPending(); !merged) {
-        // 직접 예약은 새 예약 표지를 켜지 않으므로 켜서 다음 Tick이 한 번 다시 하게 한다.
+        // 직접 예약은 새 예약 마커를 켜지 않으므로 켜서 다음 Tick이 한 번 다시 하게 한다.
         newRequests_ = true;
         Log::Warning(LogTerrainEditor,
                      "Terrain merge after the level open check failed; the requests stay for the "
@@ -961,7 +962,7 @@ bool TerrainEditorMerge::CheckOpenedTerrain(TerrainWorldSubsystem& subsystem,
         }
     }
 
-    // 맞춤은 편집 원천을 직접 고쳐 Registry 편집이 아니다 — 패키지를 따로 둔다.
+    // 맞춤은 편집 소스를 직접 고쳐 Registry 편집이 아니다 — 패키지를 따로 둔다.
     history_.MarkPackages(components.View());
     if (auto requested = subsystem.RequestFullMerge(terrainGuid, EditorMergeAllKinds); !requested) {
         Log::Warning(LogTerrainEditor,
@@ -990,7 +991,7 @@ void TerrainEditorMerge::MarkModifiedProxies() noexcept {
             continue;
         }
 
-        // 열린 Transaction 안의 MarkPackages는 그 Transaction에 기록 밖 변경 표지를 켠다.
+        // 열린 Transaction 안의 MarkPackages는 그 Transaction에 기록 밖 변경 마커를 켠다.
         if (history_.IsOpen()) {
             Log::Debug(LogTerrainEditor,
                        "Terrain proxies adjusted at registration are marked modified after the "

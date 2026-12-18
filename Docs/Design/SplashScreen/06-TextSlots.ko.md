@@ -38,7 +38,7 @@
 |---|---|---|---|
 | `Title` | 켬 | 켬 | UE는 사용자 정의 이미지면 게임 이름을 끈다 — Rocks는 설정 하나(`showTitle`)로 둔다 |
 | `Version` | 켬 | 끔 | UE와 같다 |
-| `Progress` | 켬 | 끔 | UE와 같다(최종 사용자에게 내부 단계 이름은 의미가 적다). 설정 `showProgressText`로 켠다 |
+| `Progress` | 켬 | 개발 빌드 켬·Release 끔 | Release(UE Shipping)는 UE와 같다(최종 사용자에게 내부 단계 이름은 의미가 적다). 개발 빌드(Debug·Development)는 무엇을 하고 있는지 보이는 것이 기본이다(사용자 요구, 개정 10 — SPD18). 설정 `show_progress_text`로 바꾼다 |
 | `Copyright` | 켬(값이 있을 때) | 켬(값이 있을 때) | UE와 같다 |
 | 막대 | 켬 | **켬** | UE 개선(요구 2). 설정 `showProgressBar`로 끈다 |
 

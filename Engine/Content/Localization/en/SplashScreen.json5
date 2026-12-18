@@ -7,6 +7,10 @@
     "SplashScreen.Loading": {
       "source": "Loading…"
     },
+    "SplashScreen.LoadingModule": {
+      "source": "Loading module {Module}",
+      "note": "Startup progress line while the host loads one module by name. Module is the module name."
+    },
     "SplashScreen.StartupTaskTitle": {
       "source": "Starting {App}",
       "note": "Title of the startup progress task. App is the application name."

@@ -25,6 +25,7 @@
 #include <Terrain/Actors/Terrain.generated.h>
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Actors/TerrainTargetLayerSettings.h>
+#include <Terrain/Components/TerrainCollisionComponent.generated.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
 #include <Terrain/Edit/TerrainComponentEditData.h>
 #include <Terrain/Edit/TerrainEditLayerData.h>
@@ -149,7 +150,7 @@ public:
     Guid terrainGuid;
     Guid layerGuid;
     Name layerName;
-    // component 편집 원천이다(행 우선 — cy 바깥, cx 안). Prepare가 component로 옮긴다.
+    // component 편집 소스다(행 우선 — cy 바깥, cx 안). Prepare가 component로 옮긴다.
     Array<TerrainComponentEditData>* editData = nullptr;
     StringView step;
 
@@ -231,6 +232,22 @@ private:
                 if (!set) {
                     return set;
                 }
+
+                // 같은 칸의 충돌 짝이다(4.6절 5 — 데이터는 첫 병합이 채운다).
+                auto collision = world.AddComponent<TerrainCollisionComponent>(actor);
+                if (!collision) {
+                    return Result<void>::Failure(collision.Error());
+                }
+
+                auto placed = world.With<TerrainCollisionComponent>(
+                    collision.Value(), [&](TerrainCollisionComponent& component) noexcept {
+                        component.sectionBase = base;
+                        return component.SetRelativeLocation(
+                            TerrainComponent::ExpectedRelativeLocation(base, IntVec2{0, 0}));
+                    });
+                if (!placed) {
+                    return placed;
+                }
             }
         }
 
@@ -279,22 +296,24 @@ Result<ObjectHandle> TerrainCreateFailed(StringView what, ErrorCode error) noexc
     return Result<ObjectHandle>::Failure(error);
 }
 
-// 지형 색인이 주인과 모든 component를 받았는지 본다(등록 hook은 실패를 Terrain Error로만 남기고
-// FinishSpawning은 성공한다 — 8.5절 TN2d3 "실패"). 아니면 sink 구조 함수로 Actor를 없애고(기록
-// sink는 기록 파괴 — 5.7절 TN2d4d) 원인 Error와 InvalidArgument다.
+// 지형 색인이 주인과 모든 component·충돌 짝을 받았는지 본다(등록 hook은 실패를 Terrain Error로만
+// 남기고 FinishSpawning은 성공한다 — 8.5절 TN2d3 "실패"). 아니면 sink 구조 함수로 Actor를
+// 없애고(기록 sink는 기록 파괴 — 5.7절 TN2d4d) 원인 Error와 InvalidArgument다.
 Result<void> TerrainCreateCheckRegistered(World& world, const TerrainWorldSubsystem& subsystem,
                                           const Guid& terrainGuid, ObjectHandle terrain,
                                           usize componentCount, TerrainChangeSink& sink) noexcept {
     const TerrainInfo* info = subsystem.FindInfo(terrainGuid);
     const usize registered = info != nullptr ? info->ComponentCount() : 0;
-    if (info != nullptr && info->Owner() == terrain && registered == componentCount) {
+    const usize collisions = info != nullptr ? info->CollisionComponentCount() : 0;
+    if (info != nullptr && info->Owner() == terrain && registered == componentCount &&
+        collisions == componentCount) {
         return Result<void>::Success();
     }
 
     Log::Error(LogTerrainTools,
                "Terrain creation could not register the terrain: the terrain index has {Count} of "
-               "{Expected} components{Owner}",
-               registered, componentCount,
+               "{Expected} components and {Collisions} collision components{Owner}",
+               registered, componentCount, collisions,
                info != nullptr && info->Owner() == terrain ? StringView()
                                                            : StringView(" and not the owner"));
     if (auto destroyed = sink.DestroyActor(world, terrain); !destroyed) {
@@ -344,7 +363,7 @@ Result<ObjectHandle> CreateTerrain(World& world, const TerrainCreateParams& para
         return TerrainCreateFailed("name the default edit layer", layerName.Error());
     }
 
-    // 편집 원천을 모두 먼저 만든다(할당 실패면 아무것도 만들지 않는다).
+    // 편집 소스를 모두 먼저 만든다(할당 실패면 아무것도 만들지 않는다).
     const TerrainSizing& sizing = params.sizing;
     Array<TerrainComponentEditData> editData(TerrainAllocator());
     const usize componentCount =
