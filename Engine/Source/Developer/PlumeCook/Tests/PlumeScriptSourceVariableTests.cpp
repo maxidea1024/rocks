@@ -106,6 +106,23 @@ TEST(PlumeCook_ScriptSourceVariables) {
         CHECK(value.variables[1].defaultMode == PlumeDefaultMode::FailIfPreviouslyNotSet);
     }));
 
+    // 빈 binding의 Binding(칸 없음·빈 글)은 받고 binding은 None이다(06.12.20 PUD117 — UE
+    // DefaultBinding이 무효인 Solve의 Particles.Mass).
+    const String emptyBinding = VariableSource(
+        env.system, graph.View(),
+        "[{\"name\": \"Particles.Mass\", \"type\": \"float\", \"defaultMode\": \"Binding\"}, "
+        "{\"name\": \"Module.A\", \"type\": \"float\", \"defaultMode\": \"Binding\", "
+        "\"defaultBinding\": \"\"}]");
+    VariableRun empty(env, emptyBinding.View(), SourceAssetId(1), asset);
+    REQUIRE(empty.result);
+    CHECK(env.With<PlumeScriptVersion>(version, [&](PlumeScriptVersion& value) noexcept {
+        REQUIRE(value.variables.Size() == 2);
+        for (const PlumeScriptVariable& variable : value.variables) {
+            CHECK(variable.defaultMode == PlumeDefaultMode::Binding);
+            CHECK(variable.defaultBinding.IsNone());
+        }
+    }));
+
     const String without = VariableSource(env.system, graph.View(), StringView());
     VariableRun cleared(env, without.View(), SourceAssetId(1), asset);
     REQUIRE(cleared.result);
@@ -114,7 +131,7 @@ TEST(PlumeCook_ScriptSourceVariables) {
 }
 
 // 음성: 배열 아님, 원소가 객체 아님·모르는 키, 이름 빔, 모르는 타입, 모드·binding이 문자열 아님,
-// 모르는 모드, Binding인데 binding 빔, (name, type) 겹침. version.properties의 variables 칸은
+// 모르는 모드, (name, type) 겹침. version.properties의 variables 칸은
 // 예약이다.
 TEST(PlumeCook_ScriptSourceVariablesReject) {
     SourceEnv env;
@@ -161,13 +178,6 @@ TEST(PlumeCook_ScriptSourceVariablesReject) {
     CHECK(logs.CountWith(LogLevel::Error, VariableInvalidTemplate,
                          VariableReason(a, "0", "defaultMode is not a default mode name").View()) ==
           1);
-
-    CHECK(rejects("[{\"name\": \"Module.A\", \"type\": \"float\", \"defaultMode\": \"Binding\"}]"));
-    CHECK(rejects("[{\"name\": \"Module.A\", \"type\": \"float\", \"defaultMode\": \"Binding\", "
-                  "\"defaultBinding\": \"\"}]"));
-    CHECK(logs.CountWith(
-              LogLevel::Error, VariableInvalidTemplate,
-              VariableReason(a, "0", "a Binding variable needs a defaultBinding").View()) == 2);
 
     CHECK(rejects("[{\"name\": \"Module.A\", \"type\": \"float\"}, {\"name\": \"Module.A\", "
                   "\"type\": \"float\", \"defaultMode\": \"Custom\"}]"));

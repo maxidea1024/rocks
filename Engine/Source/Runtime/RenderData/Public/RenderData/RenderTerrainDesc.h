@@ -24,6 +24,8 @@ namespace rocks::render {
 
 // 강제 LOD가 없다는 값이다(UE ForcedLOD −1).
 inline constexpr int32 NoTerrainForcedLod = -1;
+// 격자 좌표·시작 칸 절댓값 상한이다(레코드가 float로 정확히 싣는 정수 범위 2^24).
+inline constexpr int32 TerrainMaxGridCoord = 1 << 24;
 
 // heightmap·weightmap 삽입 텍스처의 기술이다(45.2.1절 — 텍스처 에셋이 아니다). 형식은 BGRA8 선형
 // (sRGB 끔)·Clamp로 고정이다(Terrain 2.2절 7·9, 9.4절 TND17). 픽셀은 mip 0부터 꽉 찬 행으로 이은
@@ -40,8 +42,14 @@ struct TerrainRenderDesc {
     // --- 배치 ---
     // 같은 키의 component가 한 LOD 격자(이웃 LOD 읽기)를 쓴다(Terrain TND16 — UE LandscapeKey)다.
     uint64 lodGroupKey = 0;
-    // LOD 그룹 격자 좌표(sectionBase / componentSizeQuads)다.
+    // LOD 그룹 격자 좌표다(UE RenderCoord — LOD 그룹 키 0이면 sectionBase / componentSizeQuads,
+    // 그룹이면 그룹 첫 component 중심을 원점으로 component X·Y 축에 투영해 반올림한 값 —
+    // LandscapeRender.cpp: 731–769). 같은 그룹의 같은 칸에는 하나만 그린다. |x|·|y| ≤
+    // TerrainMaxGridCoord다.
     IntVec2 gridCoord{};
+    // component 시작 칸(자기 지형 안 칸 좌표 — UE SectionBase)이다. layer UV 이동(UE
+    // SubsectionSizeVertsLayerUVPan.zw)이 쓴다. |x|·|y| ≤ TerrainMaxGridCoord다.
+    IntVec2 sectionBase{};
     // component 칸 수·subsection 칸 수·subsection 수(한 변 — 1 또는 2)다.
     uint32 componentSizeQuads = 0;
     uint32 subsectionSizeQuads = 0;
@@ -76,18 +84,22 @@ struct TerrainRenderDesc {
     RenderMaterialId holeMaterial;
 
     // --- LOD 설정(Terrain 3.1절 1의 결과 — UE FLandscapeRenderSystem LOD 값) ---
-    float lod0ScreenSizeSquared = 0.0f;
-    float lod1ScreenSizeSquared = 0.0f;
-    float lodOnePlusDistributionScalarSquared = 1.0f;
+    // 기본값은 UE 지형 기본값(LOD0ScreenSize 0.5, LOD0DistributionSetting 1.25,
+    // LODDistributionSetting 3, LODBlendRange 0.1)에서 나온 값이다(LandscapeRender.cpp:1547–1559).
+    // LOD0² > LOD1² ≥ 0이고 분포² > 1이다(UE 나눔수 ≥ 1.01).
+    float lod0ScreenSizeSquared = 0.25f;
+    float lod1ScreenSizeSquared = 0.16f;
+    float lodOnePlusDistributionScalarSquared = 9.0f;
     float lastLodScreenSizeSquared = 0.0f;
     // 마지막 LOD 번호(ceil(log2(subsection 정점 수)) − 1 이하)다.
     int32 lastLodIndex = 0;
-    // component 강제 LOD(NoTerrainForcedLod = 없음)다.
+    // component 강제 LOD(NoTerrainForcedLod = 없음 — 있으면 lastLodIndex와 같다, UE가 강제 LOD를
+    // 마지막 LOD로 둔다)다.
     int32 forcedLod = NoTerrainForcedLod;
     // heightmap mip bias(스트리밍으로 빠진 앞 mip 수 — 정점 셰이더가 heightmap mip에서 뺀다)다.
     int32 lodBias = 0;
-    // LOD 이음매 섞기 범위(UE InvLODBlendRange의 역수 — 0보다 크다)다.
-    float lodBlendRange = 1.0f;
+    // LOD 이음매 섞기 범위(UE InvLODBlendRange의 역수 — 0보다 크다, 레코드는 0.01 이상으로 쓴다)다.
+    float lodBlendRange = 0.1f;
 
     // --- 마커 ---
     bool castShadow = true;

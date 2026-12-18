@@ -68,7 +68,7 @@ struct SlTransformCase {
     bool overrideShapeOrigin = false;
     VmVec3 shapeOrigin;
     // 참이면 모듈을 입자 갱신 사슬에서 부른다(Shape Origin 기본값
-    // Engine.Emitter.SimulationPosition).
+    // Engine.Emitter.SimulationPosition — 로컬 공간이면 0, 월드 공간이면 소유자 위치).
     bool update = false;
     // 무작위 static(같은 이름으로 모든 seed 난수 호출에 전파)과 이미터 결정성 마커다.
     bool fixedSeed = false;
@@ -247,7 +247,13 @@ inline SlExpected SlTransformedOf(int32 shape, const SlRaw& raw, const SlTransfo
             SlRotateOf(test, vector, normal, tangent, probes);
         }
 
-        VmVec3 origin = test.update ? SlSimulationPosition : test.origin;
+        // 갱신 단계 기본값은 Engine.Emitter.SimulationPosition(번역 상수 — 로컬 공간이면 0, 월드
+        // 공간이면 Engine.Owner.Position)이다.
+        VmVec3 origin = test.origin;
+        if (test.update) {
+            origin = test.localSpace ? VmVec3{} : SlOwnerPosition;
+        }
+
         if (test.overrideShapeOrigin) {
             origin = test.shapeOrigin;
         }

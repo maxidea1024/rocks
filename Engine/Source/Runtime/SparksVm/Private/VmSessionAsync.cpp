@@ -762,6 +762,40 @@ void VmSession::CancelExecutions(uint32 instance, bool frames) noexcept {
     }
 }
 
+uint32 VmSession::CancelWaitingCalls(uint32 instance) noexcept {
+    // CancelExecutions(frames 참)와 같은 대상이되, 지금 도는 조각이 아직 기다리지 않은 하위 실행은
+    // 남긴다(46장 so-D9): 그 하위 대기는 부모 묶음도 기다리는 정지 실행도 없어 취소가 전파되지
+    // 않으므로(FailWait), 조각이 이어서 묶거나 기다리면 아무도 깨우지 않는 정지가 된다. 실행 중이
+    // 아니면 그런 대기는 없다(SettleWaits가 조각 끝에 돌려받는다).
+    const uint32 before = SuspendedCount();
+    const uint64 handle = instance < instances_.Size() ? instances_[instance].handle : 0;
+    for (uint32 at = 0; at < suspended_.Size(); ++at) {
+        const Suspended& entry = suspended_[at];
+        if (!entry.live) {
+            continue;
+        }
+
+        bool owned = entry.instance == instance;
+        for (usize frame = 0; !owned && frame < entry.frames.Size(); ++frame) {
+            const usize base = entry.frames[frame].base[static_cast<uint32>(BytecodeBank::Ref)];
+            owned = handle != 0 && base < entry.refs.Size() && entry.refs[base] == handle &&
+                    VmFrameHasThis(entry.frames[frame]);
+        }
+
+        uint32 child = NoBytecodeIndex;
+        if (owned && entry.childWait != 0 && DecodeWait(entry.childWait, child) &&
+            waits_[WaitRoot(child)].suspension == NoBytecodeIndex) {
+            continue;
+        }
+
+        if (owned) {
+            CancelSuspended(at);
+        }
+    }
+
+    return before - SuspendedCount();
+}
+
 void VmSession::CancelSuspended(uint32 suspended, bool propagate) noexcept {
     const uint64 childWait = suspended_[suspended].childWait;
     uint32 index = NoBytecodeIndex;

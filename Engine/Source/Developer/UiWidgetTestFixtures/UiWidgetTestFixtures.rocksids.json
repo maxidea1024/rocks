@@ -171,6 +171,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::ui_widget_fixture::ListEntryFixtureWidget",
+      "id": "4d04789f069249c7986f339937dec388",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::ui_widget_fixture::ViewModelFixtureMath",
       "id": "2d4ecbed423e4eb08b90cffe21dc92be",
       "aliases": [],

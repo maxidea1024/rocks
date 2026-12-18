@@ -904,21 +904,92 @@ TEST(PlumeCompiler_DefaultModeFailIfPreviouslyNotSetStatic) {
     CHECK(compiled.messages.IsEmpty());
 }
 
-TEST(PlumeCompiler_DefaultModeBlocked) {
-    // 속성 이름 변수(Particles.Age)의 Binding은 UnsupportedFeature다(subject = 변수 이름). Custom은
-    // PU4f2d1a 시험이다(PlumeScriptDefaultPinTests).
+TEST(PlumeCompiler_DefaultModeStaticAttribute) {
+    // static 속성 이름 읽기는 static 값이다(UE bIsStaticConstant가 갱신 단계 기본값 무시보다 먼저
+    // — 06.12.20 PUD116, Solve 노출 선택자 Particles.RotationalVelocityEnabled). 데이터셋 속성·
+    // 미룬 원소·생성 첫 접촉이 되지 않는다.
     ScriptEnv env;
-    ScriptDoc callee(env);
-    ModeReadModule(callee, "Particles.Age", "float", "Particles.Mass");
-    const PlumeCompileVariable attribute[] = {ModeVariable(
-        env, "Particles.Age", PlumeTypes::Float, PlumeDefaultMode::Binding, "Engine.DeltaTime")};
-    ScriptLibrary scripts;
-    scripts.Add(CallScriptId(ModeModuleScript), callee, attribute);
-    ScriptDoc doc(env);
-    doc.scripts = &scripts;
-    const Guid output = ModeStage(doc, PlumeScriptRole::ParticleUpdate, {ModeModuleScript});
-    CHECK(OnlyMessage(ModeCompile(doc, output), PlumeCompileMessageCode::UnsupportedFeature,
-                      "Particles.Age"));
+    for (const PlumeScriptRole role :
+         {PlumeScriptRole::ParticleUpdate, PlumeScriptRole::ParticleSpawn}) {
+        ScriptDoc doc(env);
+        doc.deferMissingAttributes = role == PlumeScriptRole::ParticleUpdate;
+        const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
+        const Guid output = doc.Output(role);
+        ModeStaticBody(doc, map, "Output", "Particles.Mode", output);
+        const PlumeStaticValue statics[] = {{env.Intern("Particles.Mode"), ModeStaticCase}};
+        const PlumeCompiledScript compiled = ModeCompile(doc, output, role, statics);
+        REQUIRE(compiled.succeeded);
+        CHECK(compiled.messages.IsEmpty());
+        CHECK(compiled.attributesMissing.IsEmpty());
+        for (const Name read : compiled.attributesRead) {
+            CHECK(read != env.Intern("Particles.Mode"));
+        }
+
+        CHECK(ModeRun(compiled, "Particles.Age") ==
+              ModeCaseBase + static_cast<float>(ModeStaticCase));
+    }
+}
+
+TEST(PlumeCompiler_DefaultModeUpdateAttribute) {
+    // 입자 갱신 단계 속성 이름 변수(Particles.Age)는 모드를 보지 않고 데이터셋 입력이다(06.12.20절
+    // PUD116 규칙 1 — Binding·연결 없는 Custom). FailIfPreviouslyNotSet은 앞선 쓰기(생성 사슬
+    // 쓰기 이름·이 단계 사슬 쓰기)가 있어야 하고, 없으면 UnsupportedFeature다(규칙 7 — subject =
+    // 변수 이름, 합성 밖은 목록이 비어 있다).
+    ScriptEnv env;
+    const auto compile = [&](PlumeDefaultMode mode, bool writeFirst,
+                             Span<const Name> spawnWritten) noexcept {
+        ScriptDoc callee(env);
+        if (writeFirst) {
+            const ModuleShell shell = MakeModuleShell(callee);
+            const Guid setAge = callee.MapSet({{"Particles.Age", "float"}});
+            callee.SetValue(setAge, "Particles.Age", FloatBytes({ModeModuleAge}));
+            const Guid get = callee.MapGet({{"Particles.Age", "float"}});
+            const Guid setMass = callee.MapSet({{"Particles.Mass", "float"}});
+            callee.Connect(shell.map, "Output", setAge, "Source");
+            callee.Connect(setAge, "Dest", get, "Source");
+            callee.Connect(setAge, "Dest", setMass, "Source");
+            callee.Connect(get, "Particles.Age", setMass, "Particles.Mass");
+            callee.Connect(setMass, "Dest", shell.output, "Source");
+        } else {
+            ModeReadModule(callee, "Particles.Age", "float", "Particles.Mass");
+        }
+
+        const PlumeCompileVariable attribute[] = {
+            ModeVariable(env, "Particles.Age", PlumeTypes::Float, mode,
+                         mode == PlumeDefaultMode::Binding ? "Engine.DeltaTime" : "")};
+        ScriptLibrary scripts;
+        scripts.Add(CallScriptId(ModeModuleScript), callee, attribute);
+        ScriptDoc doc(env);
+        doc.scripts = &scripts;
+        doc.spawnWrittenAttributes = spawnWritten;
+        const Guid output = ModeStage(doc, PlumeScriptRole::ParticleUpdate, {ModeModuleScript});
+        return ModeCompile(doc, output);
+    };
+
+    for (const PlumeDefaultMode mode : {PlumeDefaultMode::Binding, PlumeDefaultMode::Custom}) {
+        const PlumeCompiledScript compiled = compile(mode, false, {});
+        REQUIRE(compiled.succeeded);
+        CHECK(compiled.messages.IsEmpty());
+        CHECK(ModeUniform(compiled, "Engine.DeltaTime") == nullptr);
+        CHECK(ModeRun(compiled, "Particles.Mass", ModeFrontAge) == ModeFrontAge);
+    }
+
+    CHECK(OnlyMessage(compile(PlumeDefaultMode::FailIfPreviouslyNotSet, false, {}),
+                      PlumeCompileMessageCode::UnsupportedFeature, "Particles.Age"));
+    const Name other[] = {env.Intern("Particles.Lifetime")};
+    CHECK(OnlyMessage(compile(PlumeDefaultMode::FailIfPreviouslyNotSet, false, other),
+                      PlumeCompileMessageCode::UnsupportedFeature, "Particles.Age"));
+    const Name spawned[] = {env.Intern("Particles.Age")};
+    const PlumeCompiledScript afterSpawn =
+        compile(PlumeDefaultMode::FailIfPreviouslyNotSet, false, spawned);
+    REQUIRE(afterSpawn.succeeded);
+    CHECK(afterSpawn.messages.IsEmpty());
+    CHECK(ModeRun(afterSpawn, "Particles.Mass", ModeFrontAge) == ModeFrontAge);
+    const PlumeCompiledScript afterWrite =
+        compile(PlumeDefaultMode::FailIfPreviouslyNotSet, true, {});
+    REQUIRE(afterWrite.succeeded);
+    CHECK(afterWrite.messages.IsEmpty());
+    CHECK(ModeRun(afterWrite, "Particles.Mass", ModeFrontAge) == ModeModuleAge);
 }
 
 TEST(PlumeCompiler_CompilerVersionFollowsDefaultModes) {

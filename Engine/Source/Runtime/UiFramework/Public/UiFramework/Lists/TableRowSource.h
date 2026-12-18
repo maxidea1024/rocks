@@ -52,7 +52,20 @@ public:
     virtual Result<void> UpdateRow(Element& row, TableItem previous, TableItem item) noexcept;
     // 모델은 이 알림에서 행의 선택 표시를 갱신한다. 재사용한 행도 새 항목의 상태를 전달받는다.
     virtual void SetRowSelected(Element& row, TableItem item, bool selected) noexcept;
+    // 행이 목록에서 떨어진다(아직 자식인 채로 부른다 — 목록은 행을 반납 보관해 다른 항목에 다시
+    // 쓸 수 있다).
     virtual void ReleaseRow(Element& row, TableItem item) noexcept;
+    // 목록이 반납 보관한 행을 영영 버린다(보관 수 줄임·보관 실패·ReleaseAllRows — 이미 떼어 낸
+    // 행이다). 행에 붙인 자원(엔트리 Widget 등)을 여기서 놓는다. 목록 소멸에서는 부르지 않는다
+    // (사용자 코드를 부르지 않는다 — 21.4절). 기본은 아무것도 하지 않는다.
+    virtual void DiscardRow(Element& row) noexcept;
+    // 항목을 고를 수 있는지다(UE OnIsItemSelectableOrNavigable — 행이 없는 화면 밖 항목에도
+    // 묻는다). 거짓이면 navigation이 건너뛰고 범위·전체 선택·SelectIndex가 고르지 않는다. 기본은
+    // 참이다.
+    virtual bool IsItemSelectable(TableItem item) const noexcept;
+    // 붙은 행이 고를 수 있는 항목인지다(UE IUserListEntry::IsListItemSelectable — 클릭이 묻고, 행이
+    // 붙을 때 이미 선택돼 있으면 목록이 해제한다). 기본은 참이다.
+    virtual bool IsRowSelectable(Element& row, TableItem item) noexcept;
 };
 
 } // namespace rocks::ui
