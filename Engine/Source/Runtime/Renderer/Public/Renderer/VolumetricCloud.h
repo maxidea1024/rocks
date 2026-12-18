@@ -430,6 +430,18 @@ constexpr bool VolumetricCloudTraceUsesMinMaxDepth(uint32 mode, bool direct, boo
     return mode == 0 && !direct && compute && minMaxShader;
 }
 
+// 볼륨 구름 추적 CS가 추적 안 안개에 지역 안개 볼륨을 덮는가다(44.5g절 VC8d — UE
+// FCloudLocalFogVolume, VolumetricCloudRendering.cpp:2631): view에 지역 안개 볼륨이 있음 ∧ 늦은
+// 안개 아님(applyFogLate ∧ Mode 0이 아님 — ApplyVolumetricCloudFog와 같은 식) ∧ 실시간 sky
+// capture face 아님이다. 고품질 공중 원근과 무관하다(UE와 같다 — 그 안개 pass는 지역 안개가
+// 없다). PS 갈래는 참이어도 읽지 않는다. 예: VolumetricCloudTraceAppliesLocalFogVolumes(true,
+// true, 1, false)는 참이고 Mode 0이면 거짓이다.
+constexpr bool VolumetricCloudTraceAppliesLocalFogVolumes(bool hasVolumes, bool applyFogLate,
+                                                          uint32 mode,
+                                                          bool realTimeCapture) noexcept {
+    return hasVolumes && !(applyFogLate && mode == 0) && !realTimeCapture;
+}
+
 // 직접 배치 view의 1표본 장면 색에 Storage 용도를 더하는가다(44.5g절 VC8b — UE SceneColor UAV):
 // 추적이 장면 색에 바로 섞음(직접 배치 ∧ 고품질 공중 원근 아님) ∧ 1표본 ∧ CVar가 CS를 끄지 않음 ∧
 // RGBA16Float storage 읽기·쓰기. 머티리얼에 CS가 없으면 그 용도는 쓰이지 않는다(PS 갈래).
@@ -441,10 +453,12 @@ constexpr bool VolumetricCloudSceneColorStorage(bool directBlend, uint32 sampleC
 }
 
 // 추적 출력 칸(44.5g절 VC8b — cloudTraceOutput)을 싣는다. blendSceneColor는 추적이 장면 색에 바로
-// 섞는가(직접 배치 ∧ 고품질 공중 원근 아님)다. 예: ApplyVolumetricCloudTraceOutput(constants,
-// true)면 (1, 0, 0, 0)이다.
+// 섞는가(직접 배치 ∧ 고품질 공중 원근 아님)다. localFogVolumes는 추적 CS가 지역 안개 볼륨을
+// 덮는가(VC8d — VolumetricCloudTraceAppliesLocalFogVolumes)다. 예:
+// ApplyVolumetricCloudTraceOutput(constants, true, false)면 (1, 0, 0, 0)이다.
 ROCKS_RENDERER_API void ApplyVolumetricCloudTraceOutput(VolumetricCloudConstants& constants,
-                                                        bool blendSceneColor) noexcept;
+                                                        bool blendSceneColor,
+                                                        bool localFogVolumes) noexcept;
 
 // 고품질 공중 원근 view의 구름 상수를 고친다(44.5f절 VC6h1 — UE bSkipAerialPerspective·
 // bSkipHeightFog): 추적 AP 칸(cloudAerialPerspective.x)과 추적 안 안개 칸(cloudFog.x·.y)을 0으로,

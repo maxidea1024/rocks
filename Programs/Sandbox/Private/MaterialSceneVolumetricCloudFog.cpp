@@ -186,13 +186,14 @@ struct SceneFogResult {
 };
 
 // 안개 run 결과(colorOn)와 안개 없는 run 결과(colorOff·depthOff — 같은 크기)를 격자로 견준다.
-// 투과율·앞 깊이는 같아야 한다(depthOn).
+// 투과율·앞 깊이는 같아야 한다(depthOn). localFog면 기대값에 지역 안개 볼륨도 덮고(추적 CS —
+// 44.5g절 VC8d) 지역 안개가 투과율을 분명히 낮춘 텍셀을 센다.
 SceneFogResult SceneFogCompare(const char* label, const VolumetricCloudSceneReadback& run,
                                const rocks::Array<rocks::uint8>& colorOn,
                                const rocks::Array<rocks::uint8>& depthOn,
                                const rocks::Array<rocks::uint8>& colorOff,
                                const rocks::Array<rocks::uint8>& depthOff,
-                               const rocks::IntVec2& size) noexcept {
+                               const rocks::IntVec2& size, bool localFog = false) noexcept {
     SceneFogResult result;
     const rocks::usize texels =
         static_cast<rocks::usize>(size.x) * static_cast<rocks::usize>(size.y);
@@ -219,10 +220,20 @@ SceneFogResult SceneFogCompare(const char* label, const VolumetricCloudSceneRead
                               SceneFogHalf(depthOn, texel * 2) == depthKm;
             const double pixelX = (x + 0.5) * SceneFogHalfScale;
             const double pixelY = (y + 0.5) * SceneFogHalfScale;
-            // 추적 안 적용은 지역 안개 볼륨을 읽지 않는다(VC8 CS 몫).
-            const rocks::render::HeightFogSample fog =
-                SceneFogSample(run, constants, VolumetricCloudScenePixelRay(run, pixelX, pixelY),
-                               depthKm * SceneFogKmToCm, pixelX, pixelY, false, false);
+            // 추적 안 지역 안개 볼륨은 추적 CS만 읽는다(44.5g절 VC8d — localFog).
+            const rocks::Vec3d direction = VolumetricCloudScenePixelRay(run, pixelX, pixelY);
+            const double distance = depthKm * SceneFogKmToCm;
+            const rocks::render::HeightFogSample fog = SceneFogSample(
+                run, constants, direction, distance, pixelX, pixelY, localFog, false);
+            if (localFog) {
+                const rocks::render::LocalFogVolumeSample local =
+                    rocks::render::EvaluateLocalFogVolumes(
+                        run.localFogVolumes.instances.View(), direction, distance,
+                        run.localFogVolumes.globalStartDistance, run.localFogVolumeLighting, 0.0);
+                result.localCovered +=
+                    local.transmittance < SceneFogLocalCoverTransmittance ? 1u : 0u;
+            }
+
             const double fogColor[3] = {fog.color.x, fog.color.y, fog.color.z};
             const double coverage = 1.0 - offT;
             bool texelMatches = same;
@@ -683,7 +694,8 @@ void CheckVolumetricCloudFogScene(
     check(SceneFogComposePasses(SceneFogComposeCompare("late", late, background)),
           "scene CL late fog composes the CPU height fog over the reconstructed clouds");
 
-    // (5) 추적 안 볼륨 안개와, 추적이 읽지 않는 지역 안개 볼륨이다.
+    // (5) 추적 안 볼륨 안개와 지역 안개 볼륨이다(44.5g절 VC8d — CS 추적만 지역 안개를 덮고, PS
+    // 갈래는 UE처럼 읽지 않는다).
     check(volumetricTrace.volumetricFog.enabled && localTrace.volumetricFog.enabled &&
               !localTrace.localFogVolumes.instances.IsEmpty(),
           "scene CL volumetric fog runs draw volumetric fog and their local fog volume");
@@ -695,9 +707,22 @@ void CheckVolumetricCloudFogScene(
     const bool localTraceSame =
         SceneFogSameBytes(localTrace.cloudColor, volumetricTrace.cloudColor) &&
         SceneFogSameBytes(localTrace.cloudDepth, volumetricTrace.cloudDepth);
-    printf("    scene CL fog local volume trace: same bytes as without the volume %s\n",
-           localTraceSame ? "yes" : "no");
-    check(localTraceSame, "scene CL cloud tracing does not read local fog volumes");
+    printf("    scene CL fog local volume trace (compute %s): same bytes as without the volume "
+           "%s\n",
+           localTrace.traceComputeExpected ? "yes" : "no", localTraceSame ? "yes" : "no");
+    if (localTrace.traceComputeExpected) {
+        const SceneFogResult localTraced =
+            SceneFogCompare("local volume trace", localTrace, localTrace.cloudColor,
+                            localTrace.cloudDepth, tilted.cloudColor, tilted.cloudDepth,
+                            localTrace.traceSize, true);
+        printf("    scene CL fog local volume trace: %u texels covered by the local volume\n",
+               localTraced.localCovered);
+        check(SceneFogPasses(localTraced) && localTraced.localCovered > 0 && !localTraceSame,
+              "scene CL compute cloud tracing covers the CPU local fog volumes at tAP");
+    } else {
+        check(localTraceSame,
+              "scene CL pixel shader cloud tracing does not read local fog volumes");
+    }
 
     // (6) 늦은 볼륨 안개·지역 안개 볼륨(주입·비주입)이다.
     struct LateRun {

@@ -199,6 +199,11 @@ struct VolumetricCloudTraceInputs {
     // 추적 CS로 그리고(halfDepth는 장면 깊이 — 읽지 않는다) 결과에 closest(secondary)가 있다.
     // 렌더러는 RendererGpu::VolumetricCloudTraceMinMax가 참일 때만 넣는다(아니면 InvalidArgument).
     GraphTexture sceneDepthMinMax;
+    // view의 지역 안개 볼륨 값·tile 목록(44.5g절 VC8d — 늦은 안개·높이 안개 pass와 같은 버퍼)이다.
+    // 필수다(비면 InvalidArgument). 추적 CS가 상수 표지 cloudTraceOutput.y가 켜졌을 때만 읽는다
+    // (sky capture face는 읽지 않는 1원소 버퍼).
+    GraphBufferView localFogVolumeData;
+    GraphBufferView localFogVolumeTiles;
 };
 
 // 재구성 pass 입력이다(44.5c절 VC3): 이번 추적 결과 둘, 직전 재구성 결과 둘(history가 없으면 null —

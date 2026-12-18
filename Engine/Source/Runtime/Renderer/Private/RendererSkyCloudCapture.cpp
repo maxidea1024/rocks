@@ -293,6 +293,20 @@ Result<void> RendererGpu::AddSkyCloudCapturePasses(graphics::Device& device,
             return Result<void>::Failure(lightData.Error());
         }
 
+        // 추적 안 지역 안개 볼륨(44.5g절 VC8d)은 실시간 capture face에서 늘 꺼진다(UE — capture
+        // view는 지역 안개 볼륨을 거르지 않는다). face 상수의 표지가 0이라 읽지 않는 1원소 버퍼다.
+        const shader::ShaderFloat4 noLocalFogData[1] = {};
+        const uint32 noLocalFogTiles[1] = {};
+        auto localFogData =
+            UploadFloat4Buffer(graph, Span<const shader::ShaderFloat4>(noLocalFogData),
+                               "SkyCloudCaptureLocalFogVolumeData");
+        auto localFogTiles = UploadUintBuffer(graph, Span<const uint32>(noLocalFogTiles),
+                                              "SkyCloudCaptureLocalFogVolumeTiles");
+        if (!localFogData || !localFogTiles) {
+            return Result<void>::Failure(!localFogData ? localFogData.Error()
+                                                       : localFogTiles.Error());
+        }
+
         for (uint32 face = firstFace; face < firstFace + faceCount; ++face) {
             const SkyCloudCaptureFace& faceValues = frame.cloudFaces[face];
             if (!EnsureSkyCloudBlock(*allocator_, buffers.skyCloudView[face],
@@ -342,6 +356,8 @@ Result<void> RendererGpu::AddSkyCloudCapturePasses(graphics::Device& device,
             trace.aerialPerspectiveSeparated = emptyVolume.Value();
             trace.volumetricFogIntegrated = emptyVolume.Value();
             trace.transmittanceLut = transmittanceLut;
+            trace.localFogVolumeData = localFogData.Value();
+            trace.localFogVolumeTiles = localFogTiles.Value();
             // CS 추적(44.5g절 VC8a)은 주인 view의 설정을 따른다(주인이 없으면 CVar 기본값).
             trace.disableCompute =
                 owner != nullptr && owner->volumetricCloudSettings.disableCompute;

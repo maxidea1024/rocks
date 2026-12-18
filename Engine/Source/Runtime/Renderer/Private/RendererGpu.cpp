@@ -9591,9 +9591,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     return Result<void>::Failure(cloudBlock.Error());
                 }
 
-                // 추적이 장면 색에 바로 섞는가(44.5g절 VC8b — CS 섞기 표지)다.
-                ApplyVolumetricCloudTraceOutput(cloudConstants,
-                                                cloudDirect && !cloudHighQuality);
+                // 추적이 장면 색에 바로 섞는가(44.5g절 VC8b — CS 섞기 표지)와 추적 CS가 지역 안개
+                // 볼륨을 덮는가(VC8d — 주 렌더링 view는 실시간 capture가 아니다)다.
+                ApplyVolumetricCloudTraceOutput(
+                    cloudConstants, cloudDirect && !cloudHighQuality,
+                    VolumetricCloudTraceAppliesLocalFogVolumes(
+                        !view.localFogVolumes.instances.IsEmpty(),
+                        view.volumetricCloudSettings.applyFogLate, cloudTarget.mode, false));
                 if (auto set = cloudBlock.Value()->SetStruct(cloudConstants); !set) {
                     return set;
                 }
@@ -9709,6 +9713,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                                              ? skyAerialPerspective
                                                              : skyAerialPerspectiveSeparated;
                 traceInputs.volumetricFogIntegrated = volumetricFogIntegrated;
+                // 추적 안 지역 안개 볼륨(44.5g절 VC8d)은 늦은 안개와 같은 view 버퍼다.
+                traceInputs.localFogVolumeData = localFogVolumeData;
+                traceInputs.localFogVolumeTiles = localFogVolumeTiles;
                 // 표본마다 대기 투과율(44.5f절 VC6f)의 장면 투과율 LUT, 대기가 없으면 검정이다.
                 traceInputs.transmittanceLut = output.skyTransmittanceLut;
                 if (traceInputs.transmittanceLut.IsNull()) {

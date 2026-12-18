@@ -1249,10 +1249,23 @@ TEST(VolumetricCloud_TraceUsesCompute) {
     // 추적 출력 칸(44.5g절 VC8b)은 바로 섞을 때만 1이다(기본 0 — 추적 텍스처 갈래).
     render::VolumetricCloudConstants constants{};
     CHECK(constants.cloudTraceOutput.x == 0.0f);
-    render::ApplyVolumetricCloudTraceOutput(constants, true);
+    render::ApplyVolumetricCloudTraceOutput(constants, true, false);
     CHECK(constants.cloudTraceOutput.x == 1.0f && constants.cloudTraceOutput.y == 0.0f);
-    render::ApplyVolumetricCloudTraceOutput(constants, false);
-    CHECK(constants.cloudTraceOutput.x == 0.0f);
+    render::ApplyVolumetricCloudTraceOutput(constants, false, true);
+    CHECK(constants.cloudTraceOutput.x == 0.0f && constants.cloudTraceOutput.y == 1.0f);
+    CHECK(constants.cloudTraceOutput.z == 0.0f && constants.cloudTraceOutput.w == 0.0f);
+
+    // 추적 안 지역 안개 볼륨(44.5g절 VC8d): 볼륨 있음 ∧ 늦은 안개 아님 ∧ capture 아님이다.
+    CHECK(render::VolumetricCloudTraceAppliesLocalFogVolumes(true, false, 0, false));
+    CHECK(render::VolumetricCloudTraceAppliesLocalFogVolumes(true, false, 1, false));
+    CHECK(!render::VolumetricCloudTraceAppliesLocalFogVolumes(true, true, 0, false));
+    const uint32 lateIgnoredModes[] = {1, 2, 3};
+    for (const uint32 mode : lateIgnoredModes) {
+        CHECK(render::VolumetricCloudTraceAppliesLocalFogVolumes(true, true, mode, false));
+    }
+
+    CHECK(!render::VolumetricCloudTraceAppliesLocalFogVolumes(false, false, 1, false));
+    CHECK(!render::VolumetricCloudTraceAppliesLocalFogVolumes(true, false, 1, true));
 
     // min/max 깊이 갈래(44.5g절 VC8c): Mode 0 ∧ 직접 배치 아님 ∧ CS ∧ min/max 항목이다.
     CHECK(render::VolumetricCloudTraceUsesMinMaxDepth(0, false, true, true));

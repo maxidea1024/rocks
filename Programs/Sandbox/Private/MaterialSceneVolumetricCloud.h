@@ -453,6 +453,9 @@ struct VolumetricCloudSceneReadback {
     // RG16Float로 다시 묶은 것이라 다른 대조가 그대로 읽는다.
     bool minMax = false;
     bool minMaxExpected = false;
+    // 주 view 추적을 CS로 기대하는가다(44.5g절 VC8a·VC8d — OpenGL 아닌 backend ∧ CS를 끄지 않음;
+    // 추적 텍스처 갈래만 뜻이 있다). CS면 추적 안 안개가 지역 안개 볼륨을 덮는다.
+    bool traceComputeExpected = false;
     rocks::Array<rocks::uint8> reconstructSecondary;
     rocks::Array<rocks::uint8> reconstructDepthMinMax;
     // 반투명 위 구름이 묶은 안개 든 재구성 색(44.5f절 VC6h3 — CloudOnTranslucentFogLate run만,

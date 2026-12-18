@@ -243,6 +243,10 @@ inline constexpr char VolumetricCloudTraceMinMaxDepthOutputName[] =
     "VolumetricCloudTraceMinMaxDepthOutput";
 inline constexpr char VolumetricCloudTraceSecondaryOutputName[] =
     "VolumetricCloudTraceSecondaryOutput";
+// 추적 CS 둘이 읽는 지역 안개 볼륨 버퍼(44.5g절 VC8d — MeshPassParameters 멤버, 버퍼 view slot
+// 4·5)의 이름이다.
+inline constexpr char VolumetricCloudTraceLocalFogVolumeDataName[] = "cloudLocalFogVolumeData";
+inline constexpr char VolumetricCloudTraceLocalFogVolumeTilesName[] = "cloudLocalFogVolumeTiles";
 ROCKS_SHADER_TYPE_NAME(VolumetricCloudDepthDownsamplePixelType,
                        "VolumetricCloudDepthDownsamplePixel");
 // 1/4 장면 깊이 min/max 엔진 PS 둘(44.5g절 VC8c — UE MinAndMaxDepth·

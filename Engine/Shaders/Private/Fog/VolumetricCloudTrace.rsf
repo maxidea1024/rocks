@@ -63,10 +63,14 @@ static float3 VolumetricCloudPassWorldPosition;
 #include "/Engine/Private/Fog/VolumetricCloudShadowSample.rsh"
 #include "/Engine/Private/Sky/SkyAtmosphereBase.rsh"
 // 구름 안개(44.5f절 VC6b): height fog(공유 slot Fog — 먼 하늘빛 LUT skyDistantLightLut는 mesh pass 파라미터)와 볼륨
-// 안개(적분 볼륨 volumetricFogIntegrated — UE처럼 삼선형)다. 지역 안개 볼륨은 추적 PS에 없다(UE CS 전용 — VC8).
+// 안개(적분 볼륨 volumetricFogIntegrated — UE처럼 삼선형)다. 지역 안개 볼륨은 추적 CS만 읽는다(44.5g절 VC8d —
+// UE FCloudLocalFogVolume은 CS 전용 퍼뮤테이션, sky 항은 위 SKY_LIGHTING_IRRADIANCE).
 #include "/Engine/Private/Fog/HeightFog.rsh"
 #define VOLUMETRIC_FOG_INTEGRATED volumetricFogIntegrated
 #include "/Engine/Private/Fog/VolumetricFogCommon.rsh"
+#define LOCAL_FOG_VOLUME_DATA cloudLocalFogVolumeData
+#define LOCAL_FOG_VOLUME_TILES cloudLocalFogVolumeTiles
+#include "/Engine/Private/Fog/LocalFogVolumeCommon.rsh"
 #include "/Engine/Private/Common/AlphaHoldout.rsh"
 
 #if defined(MATERIAL_VOLUMETRIC_ADVANCED) && MATERIAL_VOLUMETRIC_ADVANCED
@@ -281,8 +285,9 @@ float VolumetricCloudDepthBufferKm(float2 ndc, float deviceZ, float3 origin) {
 
 // tAP 한 점의 공중 원근과 추적 안 안개를 휘도 위에 덮는다(44.5f절 VC6a·VC6b — UE :1516–1614, closest는
 // 44.5g절 VC8c — UE :1619–1695). apply는 UE bApplyFogOnCloud(모든 추적 픽셀 표지 2이거나 tAP 가중 합 > 0)다.
+// localFogPixel은 지역 안개 볼륨 tile을 찾는 view 픽셀이다(44.5g절 VC8d — CS만 읽는다).
 float3 VolumetricCloudTraceAerialAndFog(float3 origin, float3 direction, float tAp, float meanTransmittance,
-                                        bool apply, float3 luminance) {
+                                        bool apply, uint2 localFogPixel, float3 luminance) {
     // 공중 원근: tAP 한 점의 AP(근거리 fade 1 cm)를 휘도 위에 덮는다. 대기가 없으면 빈 볼륨은 값을 쓰지 않은
     // 자원이라 읽지 않고, 대기를 주 pass에 그리지 않는 view(반사 capture 아님)는 AP가 (0, 1)이다(UE
     // SkyAtmosphereCommon.ush:54). clip은 UE(:1501 PrimaryView.TranslatedWorldToClip)·AP 볼륨 CS
@@ -311,22 +316,44 @@ float3 VolumetricCloudTraceAerialAndFog(float3 origin, float3 direction, float t
         luminance = ap.rgb * (1.0 - meanTransmittance) + ap.a * luminance;
     }
 
-    // 추적 안 안개(늦게 적용이면 두 표지가 0): tAP 점에서 height fog(볼륨 안개 구간을 뺀다 — UE CalculateHeightFog
-    // ExcludeDistance) 위에 볼륨 안개(그 점의 clip — UE ComputeVolumeUVFromNDC)를 얹고 AP처럼 덮는다.
+    // 추적 안 안개(늦게 적용이면 표지가 모두 0): tAP 점에서 height fog(볼륨 안개 구간을 뺀다 — UE CalculateHeightFog
+    // ExcludeDistance) 위에 볼륨 안개(그 점의 clip — UE ComputeVolumeUVFromNDC)를 얹고 AP처럼 덮는다. CS는 지역
+    // 안개 볼륨도 UE 순서(:1572–1593)로 얹는다: 볼륨 안개 주입(머리 4.x)이면 볼륨 안개 앞, 아니면 뒤다.
     if (apply) {
         const float3 fogPosition = direction * tAp;
         const float3 viewForward =
             float3(translatedWorldToView[0].z, translatedWorldToView[1].z, translatedWorldToView[2].z);
+        const float excludeDistance = VolumetricFogExcludeDistance(fogPosition, viewForward);
         float4 fog = float4(0.0, 0.0, 0.0, 1.0);
         if (cloudFog.x > 0.0) {
-            fog = EvaluateHeightFogExcluding(fogPosition, VolumetricFogExcludeDistance(fogPosition, viewForward));
+            fog = EvaluateHeightFogExcluding(fogPosition, excludeDistance);
         }
+
+#if defined(ROCKS_COMPUTE_SHADER)
+        // 표지가 꺼지면 버퍼를 읽지 않는다(capture face는 1원소 버퍼다).
+        const bool localFog = cloudTraceOutput.y > 0.0;
+        bool localFogIntoVolumetricFog = false;
+        float4 localFogValue = float4(0.0, 0.0, 0.0, 1.0);
+        if (localFog) {
+            localFogIntoVolumetricFog = cloudLocalFogVolumeData[4u].x > 0.5;
+            localFogValue = LocalFogVolumeContribution(localFogPixel, direction, length(fogPosition), excludeDistance);
+            if (localFogIntoVolumetricFog) {
+                fog = float4(localFogValue.rgb + fog.rgb * localFogValue.a, localFogValue.a * fog.a);
+            }
+        }
+#endif
 
         if (cloudFog.y > 0.0) {
             const float4 fogClip = mul(float4(origin + fogPosition, 1.0), translatedWorldToClip);
             const float2 fogUv = float2(fogClip.x / fogClip.w * 0.5 + 0.5, 0.5 - fogClip.y / fogClip.w * 0.5);
             fog = CombineVolumetricFog(fog, fogUv / invRenderSize, fogClip.w, length(fogPosition));
         }
+
+#if defined(ROCKS_COMPUTE_SHADER)
+        if (localFog && !localFogIntoVolumetricFog) {
+            fog = float4(localFogValue.rgb + fog.rgb * localFogValue.a, localFogValue.a * fog.a);
+        }
+#endif
 
         luminance = fog.rgb * (1.0 - meanTransmittance) + fog.a * luminance;
     }
@@ -649,7 +676,11 @@ void VolumetricCloudTraceEvaluate(float4 svPosition, bool minMax, out float4 out
 
         // AP·안개 적용 조건(UE bApplyFogOnCloud :1510 — 모든 추적 픽셀 표지 2이거나 tAP 가중 합 > 0)이다.
         const bool applyFogOnCloud = cloudFog.x >= 2.0 || weights > 0.0;
-        luminance = VolumetricCloudTraceAerialAndFog(origin, direction, tAp, meanTransmittance, applyFogOnCloud, luminance);
+        // 지역 안개 볼륨 tile 픽셀(44.5g절 VC8d — UE SvPosition.xy × TracingCoordToFullResPixelCoordScaleBias.xy)이다.
+        // 추적 좌표가 view 기준이라 UE의 − ViewRectMin은 없다.
+        const uint2 localFogPixel = uint2(svPosition.xy * cloudTraceMap.xy);
+        luminance = VolumetricCloudTraceAerialAndFog(origin, direction, tAp, meanTransmittance, applyFogOnCloud,
+                                                     localFogPixel, luminance);
         if (minMax) {
             // closest 결과(44.5g절 VC8c — UE :1495–1512·:1619–1695·:1723–1724): closest tAP·평균 투과율로 같은 AP·안개를
             // 덮는다.
@@ -657,7 +688,7 @@ void VolumetricCloudTraceEvaluate(float4 svPosition, bool minMax, out float4 out
             const float closestMean = dot(closestTransmittance, float3(1.0, 1.0, 1.0) / 3.0);
             const bool applyFogOnClosest = cloudFog.x >= 2.0 || closestWeights > 0.0;
             closestLuminance = VolumetricCloudTraceAerialAndFog(origin, direction, closestTAp, closestMean,
-                                                                applyFogOnClosest, closestLuminance);
+                                                                applyFogOnClosest, localFogPixel, closestLuminance);
             outClosest = float4(closestLuminance * preExposure, closestMean < cloudTracing.w ? 0.0 : closestMean);
         }
 

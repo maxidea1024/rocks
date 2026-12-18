@@ -371,9 +371,10 @@ struct alignas(16) VolumetricCloudConstants {
     // 대기를 주 pass에 그림 1·0, 0, 0)이다. 켜면 추적 AP·추적 안 안개 칸이 0이고 AP pass가 y를
     // 읽는다.
     shader::ShaderFloat4 cloudHighQuality;
-    // 추적 출력(44.5g절 VC8b — UE bBlendCloudColor): (직접 배치 섞기 1·0, 0, 0, 0)이다. 1이면 추적
-    // CS가 쓰기 대상(장면 색)을 읽어 rgb = 현재 × 투과율 + 구름을 쓰고 알파는 그대로 둔다. PS는
-    // 고정 섞기라 읽지 않는다.
+    // 추적 출력(44.5g절 VC8b — UE bBlendCloudColor): (직접 배치 섞기 1·0, 추적 안 지역 안개 볼륨
+    // 1·0, 0, 0)이다. x가 1이면 추적 CS가 쓰기 대상(장면 색)을 읽어 rgb = 현재 × 투과율 + 구름을
+    // 쓰고 알파는 그대로 둔다. y가 1이면 추적 CS가 추적 안 안개에 지역 안개 볼륨을 덮는다(VC8d —
+    // UE FCloudLocalFogVolume). PS는 둘 다 읽지 않는다(고정 섞기, UE도 지역 안개는 CS 전용).
     shader::ShaderFloat4 cloudTraceOutput;
 };
 
@@ -793,6 +794,11 @@ struct alignas(16) MeshPassParameters {
     // 1/4 장면 깊이 min/max(Renderer 44.5g절 VC8c — RG16Float (min, max) device Z, 정수 Load)다.
     // min/max 추적 CS(VolumetricCloudTraceMinMaxCompute)만 묶는다.
     GraphTextureParameter<shader::ShaderTexture2D<>> cloudSceneDepthMinMax;
+    // 추적 안 지역 안개 볼륨(Renderer 44.5g절 VC8d — UE FCloudLocalFogVolume): view의 지역 안개
+    // 볼륨 값(머리 float4 다섯 + 볼륨마다 일곱)과 tile 목록이다. 추적 CS 둘만 묶는다(이름 표가
+    // skin·morph slot 4·5를 이 둘로 바꾼다 — 추적 CS는 정점 입력이 없다).
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> cloudLocalFogVolumeData;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> cloudLocalFogVolumeTiles;
 };
 
 // Forward+ screen-space 반사 상수 slot `ForwardScreenSpaceReflections`다(Renderer 34.2절 RS10d — UE

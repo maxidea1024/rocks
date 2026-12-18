@@ -70,9 +70,19 @@ struct VolumetricCloudTraceRecord {
     uint32 groupsY = 0;
 };
 
-// 추적 CS의 파이프라인 이름 표다: 메시 pass 버퍼 view와 쓰기 slot 0·1(44.5g절 VC8a).
-graphics::PipelineBindingNames VolumetricCloudTraceComputeBindingNames() noexcept {
+// 추적 CS 둘의 버퍼 view 이름이다: 메시 pass 이름에서 skin·morph slot 4·5를 지역 안개 볼륨 값·tile
+// 목록으로 바꾼다(44.5g절 VC8d — 이름 slot은 여덟뿐이고 추적 CS는 정점 입력이 없어 skin·morph·천을
+// 읽지 않는다).
+graphics::PipelineBindingNames VolumetricCloudTraceComputeBufferNames() noexcept {
     graphics::PipelineBindingNames names = MeshPassBindingNames();
+    names.bufferViews[SkinDataSlot] = VolumetricCloudTraceLocalFogVolumeDataName;
+    names.bufferViews[MorphDeltasSlot] = VolumetricCloudTraceLocalFogVolumeTilesName;
+    return names;
+}
+
+// 추적 CS의 파이프라인 이름 표다: 버퍼 view(VC8d)와 쓰기 slot 0·1(44.5g절 VC8a).
+graphics::PipelineBindingNames VolumetricCloudTraceComputeBindingNames() noexcept {
+    graphics::PipelineBindingNames names = VolumetricCloudTraceComputeBufferNames();
     names.writableTextures[0] = VolumetricCloudTraceColorOutputName;
     names.writableTextures[1] = VolumetricCloudTraceDepthOutputName;
     return names;
@@ -80,7 +90,7 @@ graphics::PipelineBindingNames VolumetricCloudTraceComputeBindingNames() noexcep
 
 // min/max 추적 CS의 파이프라인 이름 표다: 쓰기 slot 0 색·1 깊이 넷·2 closest 색(44.5g절 VC8c).
 graphics::PipelineBindingNames VolumetricCloudTraceMinMaxComputeBindingNames() noexcept {
-    graphics::PipelineBindingNames names = MeshPassBindingNames();
+    graphics::PipelineBindingNames names = VolumetricCloudTraceComputeBufferNames();
     names.writableTextures[0] = VolumetricCloudTraceColorOutputName;
     names.writableTextures[1] = VolumetricCloudTraceMinMaxDepthOutputName;
     names.writableTextures[2] = VolumetricCloudTraceSecondaryOutputName;
@@ -257,7 +267,8 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
 
     if (inputs.lightData.IsNull() || inputs.shadowAtlas.IsNull() ||
         inputs.aerialPerspective.IsNull() || inputs.aerialPerspectiveSeparated.IsNull() ||
-        inputs.volumetricFogIntegrated.IsNull() || inputs.transmittanceLut.IsNull()) {
+        inputs.volumetricFogIntegrated.IsNull() || inputs.transmittanceLut.IsNull() ||
+        inputs.localFogVolumeData.IsNull() || inputs.localFogVolumeTiles.IsNull()) {
         return ResultType::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -438,6 +449,15 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     if (minMax) {
         parameters->cloudSceneDepthMinMax.texture = inputs.sceneDepthMinMax;
         accesses.Texture(inputs.sceneDepthMinMax, srv);
+    }
+
+    // 추적 안 지역 안개 볼륨(44.5g절 VC8d)은 추적 CS만 읽는다(상수 표지 cloudTraceOutput.y가 꺼지면
+    // 읽지 않는다).
+    if (compute) {
+        parameters->cloudLocalFogVolumeData.view = inputs.localFogVolumeData;
+        parameters->cloudLocalFogVolumeTiles.view = inputs.localFogVolumeTiles;
+        accesses.BufferView(inputs.localFogVolumeData, srv)
+            .BufferView(inputs.localFogVolumeTiles, srv);
     }
 
     if (!sceneParameters.systemTextures.perlinNoiseGradient.texture.IsNull()) {

@@ -7345,6 +7345,8 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         out.minMax = history.minMax;
         out.minMaxExpected =
             reconstructed && device.Info().backend != graphics::Backend::OpenGL;
+        out.traceComputeExpected = device.Info().backend != graphics::Backend::OpenGL &&
+                                   !out.cloudSettings.disableCompute;
         const usize depthBytes = out.minMax ? 8 : 4;
         if (cloudExported) {
             out.present =
