@@ -15,6 +15,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/FileRead.h>
 #include <Core/Move.h>
+#include <Core/Optional.h>
 #include <Core/Text/String.h>
 #include <EditorBackend/AssetEditing/AssetEditing.h>
 #include <EditorBackend/Commands/EditCommands.h>
@@ -30,8 +31,11 @@
 #include <PhysicsAssets/PhysicalMaterial.generated.h>
 #include <PhysicsAssets/PhysicsAssetsTypes.h>
 #include <Platform/File.h>
-#include <Terrain/Actors/TerrainProxy.h>
+#include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Actors/TerrainRegion.h>
+#include <Terrain/Components/TerrainCollisionComponent.generated.h>
+#include <Terrain/Components/TerrainCollisionData.h>
+#include <Terrain/Components/TerrainCollisionDataFormat.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
 #include <Terrain/Edit/TerrainComponentEditData.h>
 #include <Terrain/Edit/TerrainEditDataFormat.h>
@@ -406,6 +410,18 @@ FieldValue ServiceBlendValue(Allocator& allocator, TerrainLayerBlendMethod metho
     field.type = GeneratedType<TerrainLayerBlendMethod>::Id();
     field.signedInteger = static_cast<int64>(method);
     return field;
+}
+
+// 주 지형 전체를 처리기로 병합한다(시험 지형은 만들기 예약을 비워 병합된 적이 없다).
+bool ServiceMergeAll(ServiceTerrainScene& setup) noexcept {
+    TerrainEditorMerge* merge = setup.service.Find(setup.GetWorld());
+    auto scope = setup.History().BeginUnrecorded();
+    return merge != nullptr && scope &&
+           setup.Subsystem()
+               .RequestFullMerge(OpsTerrainGuid(),
+                                 TerrainMergeKind::Heightmap | TerrainMergeKind::Weightmap)
+               .IsOk() &&
+           merge->ProcessPending().IsOk() && !setup.HasMerge();
 }
 
 } // namespace
@@ -808,14 +824,20 @@ TEST(TerrainEditor_WorldServiceLayerInfoEdit) {
 // 저장 전 처리(5.7절 TN2d5 — UE ALandscapeProxy::PreSave): 앞 처리가 실패해 남은 예약(새 예약
 // 마커 없이 직접 예약)이 레벨 저장 직전 기록 없는 구간에서 처리된다. 저장 성공·레벨 깨끗·문서
 // revision 오름(쓰기 묶음마다와 구간 닫기 통지 — 문서 규칙)·undo와 redo 수 그대로·World 기록부
-// Warning 0. 서비스가 없을 때의 저장은 처리하지 않는다(병합 높이가 낡은 채).
+// Warning 0. 서비스가 없을 때의 저장은 처리하지 않는다(병합 높이가 낡은 채). 먼저 서비스로 한 번
+// 병합해 충돌 짝을 채우고 놓는다(데이터 없는 짝이면 등록의 열기 검사가 예약을 모두 처리한다 —
+// 4.6절 5 TN3c3).
 TEST(TerrainEditor_SaveProcessesLeftoverRequests) {
     AssetEnv env;
     REQUIRE(env.Ready());
     ServiceTerrainScene setup(env);
     REQUIRE(setup.Start(env, false));
+    REQUIRE(setup.Register());
     REQUIRE(setup.OpenLevel());
     REQUIRE(setup.SpawnTerrain(false));
+    REQUIRE(ServiceMergeAll(setup));
+    setup.token.Reset();
+    REQUIRE(!setup.HasMerge());
     World& world = setup.GetWorld();
     TerrainWorldSubsystem& subsystem = setup.Subsystem();
     const Optional<float> before = subsystem.SampleHeight(OpsTerrainGuid(), ServiceSampleVertex);
@@ -1032,18 +1054,10 @@ constexpr IntVec2 ServiceSharedVertex{OpsQuads, 0};
 constexpr usize ServiceRegionSharedIndex = 0;
 // region component의 칸 키다.
 constexpr IntVec2 ServiceRegionKey{1, 0};
-
-// 주 지형 전체를 처리기로 병합한다(시험 지형은 만들기 예약을 비워 병합된 적이 없다).
-bool ServiceMergeAll(ServiceTerrainScene& setup) noexcept {
-    TerrainEditorMerge* merge = setup.service.Find(setup.GetWorld());
-    auto scope = setup.History().BeginUnrecorded();
-    return merge != nullptr && scope &&
-           setup.Subsystem()
-               .RequestFullMerge(OpsTerrainGuid(),
-                                 TerrainMergeKind::Heightmap | TerrainMergeKind::Weightmap)
-               .IsOk() &&
-           merge->ProcessPending().IsOk() && !setup.HasMerge();
-}
+// 주인 component의 칸 키다.
+constexpr IntVec2 ServiceOwnerKey{0, 0};
+// 충돌 다시 열기 시험이 hook 없이 넣는 주인 collisionMipLevel이다.
+constexpr int32 ServiceChangedMip = 1;
 
 // 저장 → 닫기 → 다시 열기다(서비스가 등록되어 있으면 started가 열기 검사를 한다).
 bool ServiceReopen(ServiceTerrainScene& setup) noexcept {
@@ -1075,6 +1089,48 @@ bool ServiceEditBytes(ServiceTerrainScene& setup, Array<uint8>& out) noexcept {
     }
 
     return true;
+}
+
+// 주 지형 충돌 짝들의 데이터 byte(TerrainCollisionDataFormat)를 칸 키 행 우선 순서로 out 끝에
+// 잇는다(짝이나 데이터가 없으면 거짓).
+bool ServiceCollisionBytes(ServiceTerrainScene& setup, Array<uint8>& out) noexcept {
+    const TerrainInfo* info = setup.Subsystem().FindInfo(OpsTerrainGuid());
+    Array<ObjectHandle> components(TerrainAllocator());
+    if (info == nullptr || !info->ComponentsInRowMajorOrder(components)) {
+        return false;
+    }
+
+    for (const ObjectHandle component : components) {
+        const Optional<IntVec2> key = info->ComponentKey(component);
+        const ObjectHandle pair =
+            key.HasValue() ? info->FindCollisionComponent(*key) : ObjectHandle{};
+        auto written = setup.GetWorld().With<TerrainCollisionComponent>(
+            pair, [&](TerrainCollisionComponent& value) noexcept -> Result<void> {
+                const TerrainCollisionData* data = value.CollisionData();
+                if (data == nullptr) {
+                    return Result<void>::Failure(ErrorCode::NotFound);
+                }
+
+                return TerrainCollisionDataFormat::TryWrite(*data, out);
+            });
+        if (!written) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 주 지형 칸 key 짝의 복잡 형상 칸 수다(읽지 못하면 −1).
+int32 ServiceCollisionQuads(ServiceTerrainScene& setup, IntVec2 key) noexcept {
+    const TerrainInfo* info = setup.Subsystem().FindInfo(OpsTerrainGuid());
+    const ObjectHandle pair = info == nullptr ? ObjectHandle{} : info->FindCollisionComponent(key);
+    auto quads = setup.GetWorld().With<TerrainCollisionComponent>(
+        pair, [](TerrainCollisionComponent& value) noexcept {
+            const TerrainCollisionData* data = value.CollisionData();
+            return data == nullptr ? -1 : data->collisionSizeQuads;
+        });
+    return quads ? quads.Value() : -1;
 }
 
 bool ServiceSameBytes(const Array<uint8>& left, const Array<uint8>& right) noexcept {
@@ -1203,6 +1259,76 @@ TEST(TerrainEditor_LevelReopenKeepsEditData) {
     CHECK(setup.EditorErrors() == 0);
 }
 
+// 저장·다시 열기의 충돌(4.6절 5 TN3c3): 병합한 지형과 region을 저장하고 다시 열면 칸마다 충돌
+// 데이터 byte가 같고 병합 예약·dirty가 없다. 주인 collisionMipLevel을 hook 없이 바꿔 저장하면 다시
+// 열 때 열기 검사가 새 크기로 만들고 레벨이 dirty이며, 다시 저장해 열면 그대로 깨끗하다.
+TEST(TerrainEditor_LevelReopenKeepsCollision) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ServiceTerrainScene setup(env);
+    REQUIRE(setup.Start(env, true));
+    REQUIRE(setup.MakeLayerInfo(ServiceGrassPath, OpsGrass, TerrainLayerBlendMethod::None));
+    REQUIRE(setup.MakeLayerInfo(ServiceRockPath, OpsRock, TerrainLayerBlendMethod::None));
+    REQUIRE(setup.MakePhysicalMaterial(ServiceIcePath, ServiceIceId, ServiceIceFriction));
+    REQUIRE(setup.Register());
+    REQUIRE(setup.OpenLevel());
+    REQUIRE(setup.SpawnTerrain(true));
+    ObjectHandle region;
+    ObjectHandle regionComponent;
+    REQUIRE(setup.SpawnRegion(region, regionComponent, true));
+    // source 있는 재질(에셋 값 사본)도 다시 열 때 그대로여야 한다. 기본 물리 재질은 region이
+    // 물려받는 공유 속성이라 둘 다 같게 둔다(다르면 다시 열 때 등록이 region을 맞춰 레벨이
+    // dirty가 된다).
+    {
+        auto scope = setup.History().BeginUnrecorded();
+        REQUIRE(scope);
+        const ObjectHandle proxies[] = {setup.spawned.owner, region};
+        for (const ObjectHandle proxyHandle : proxies) {
+            REQUIRE(
+                setup.GetWorld().With<TerrainProxy>(proxyHandle, [](TerrainProxy& proxy) noexcept {
+                    proxy.defaultPhysicalMaterial.asset = ServiceIceId;
+                }));
+        }
+    }
+
+    REQUIRE(ServiceMergeAll(setup));
+    Array<uint8> before(env.allocator);
+    REQUIRE(ServiceCollisionBytes(setup, before));
+
+    REQUIRE(ServiceReopen(setup));
+    Array<uint8> after(env.allocator);
+    REQUIRE(ServiceCollisionBytes(setup, after));
+    CHECK(!before.IsEmpty() && ServiceSameBytes(before, after));
+    CHECK(!setup.HasMerge() && !setup.LevelDirty());
+
+    // hook 없이 바꾼 mip(색인 밖에서 바꾼 값처럼)을 저장한다. 다시 연 World의 handle은 색인에서
+    // 찾는다.
+    const int32 savedQuads = ServiceCollisionQuads(setup, ServiceOwnerKey);
+    REQUIRE(savedQuads > 0);
+    {
+        const TerrainInfo* info = setup.Subsystem().FindInfo(OpsTerrainGuid());
+        REQUIRE(info != nullptr);
+        const ObjectHandle owner = info->Owner();
+        auto scope = setup.History().BeginUnrecorded();
+        REQUIRE(scope);
+        REQUIRE(setup.GetWorld().With<TerrainProxy>(owner, [](TerrainProxy& proxy) noexcept {
+            proxy.collisionMipLevel = ServiceChangedMip;
+        }));
+        setup.History().MarkPackages(Span<const ObjectHandle>(&owner, 1));
+    }
+
+    REQUIRE(ServiceReopen(setup));
+    const int32 rebuiltQuads = ServiceCollisionQuads(setup, ServiceOwnerKey);
+    CHECK(rebuiltQuads > 0 && rebuiltQuads < savedQuads);
+    CHECK(!setup.HasMerge() && setup.LevelDirty());
+
+    REQUIRE(ServiceReopen(setup));
+    CHECK(ServiceCollisionQuads(setup, ServiceOwnerKey) == rebuiltQuads);
+    CHECK(!setup.HasMerge() && !setup.LevelDirty());
+    CHECK(setup.EditorWarnings() == 0);
+    CHECK(setup.EditorErrors() == 0);
+}
+
 // 열기 겹침 맞춤(2.3절 TN2e): 편집 API를 거치지 않고 region 경계 정점의 Base·병합 높이를 어긋나게
 // 저장하면 다시 열 때 맞춤 Error가 평면마다 하나(둘)이고, 값이 주인 쪽(sectionBase가 작은 쪽)으로
 // 맞고, 그 지형을 다시 병합해(예약 없음) 지운 bounds가 되살아나며, 레벨이 dirty다. 다시 저장해
@@ -1275,6 +1401,9 @@ TEST(TerrainEditor_LevelOpenSkipsTerrainWithoutData) {
     const Optional<float> expected =
         setup.Subsystem().SampleHeight(OpsTerrainGuid(), ServiceSharedVertex);
     REQUIRE(expected);
+    const TerrainInfo* otherInfo = setup.Subsystem().FindInfo(ServiceOtherTerrainGuid);
+    REQUIRE(otherInfo != nullptr);
+    const usize otherPairs = otherInfo->CollisionComponentCount();
     REQUIRE(ServiceMisalign(world, regionComponent));
     REQUIRE(setup.level.SaveSettled());
     REQUIRE(setup.level.levels->Close());
@@ -1287,6 +1416,11 @@ TEST(TerrainEditor_LevelOpenSkipsTerrainWithoutData) {
     CHECK(setup.logs.ToolErrors() - toolErrors == 3u);
     CHECK(setup.EditorWarnings() == 1);
     CHECK(setup.EditorErrors() == 0);
+    // 건너뛴 지형은 충돌 짝도 그대로다(만들기·없애기·예약 없음 — 4.6절 5).
+    otherInfo = setup.Subsystem().FindInfo(ServiceOtherTerrainGuid);
+    REQUIRE(otherInfo != nullptr);
+    CHECK(otherInfo->CollisionComponentCount() == otherPairs);
+    CHECK(!setup.Subsystem().HasMergeRequests(ServiceOtherTerrainGuid));
     const Optional<float> sampled =
         setup.Subsystem().SampleHeight(OpsTerrainGuid(), ServiceSharedVertex);
     REQUIRE(sampled);
