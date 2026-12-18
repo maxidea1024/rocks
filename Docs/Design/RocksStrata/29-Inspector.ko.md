@@ -322,7 +322,7 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
      - `InspectorCustomRow` 필드:
        - `tag`: 범주 안에서 유일한 행 이름이다(UE RowTag — 펼침·persistId).
        - `name`: 표시·검색·접근성 이름(Text)이다.
-       - `filterText`: 검색 글자다(UE FilterString).
+       - `filterText`: 검색 글자(Text — `name`처럼 Loc로 수집된다)다(UE FilterString도 FText다).
        - `advanced`(기본 거짓), `valueWidth`(Optional — 격자 35.16절).
        - 칸 공장 `makeName`·`makeValue`·`makeWholeRow`(`Delegate<Result<SharedPtr<ui::Element>>(Allocator&)>`). `makeWholeRow`가 있으면 이름·값 대신이다. 없으면 `makeValue`가 필수다. `makeName`이 비면 기본 이름 칸(`name`)이다.
        - 상태 `visible`·`enabled`(`Delegate<bool()>` — 비면 참).
