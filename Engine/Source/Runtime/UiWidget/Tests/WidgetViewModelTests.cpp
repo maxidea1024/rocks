@@ -367,7 +367,8 @@ TEST(UiWidget_ViewModelDerivedAssetMergesExtensions) {
     const ObjectHandle twice = makeChild();
     const ObjectHandle twiceData = ViewModelData(bench, twice);
     REQUIRE(!twice.IsNull() && !twiceData.IsNull());
-    for (const uint64 low : {45ull, 46ull}) {
+    const uint64 twiceIds[] = {45, 46};
+    for (const uint64 low : twiceIds) {
         REQUIRE(ViewModelBind(bench, twiceData,
                               {.id = ViewModelTestId(low),
                                .source = ViewModelTestId(41),

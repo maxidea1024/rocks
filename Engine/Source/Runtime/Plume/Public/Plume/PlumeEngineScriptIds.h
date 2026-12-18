@@ -269,11 +269,84 @@ inline constexpr AssetId PlumeEngineScriptRemapRangeId{
 inline constexpr Guid PlumeEngineScriptRemapRangeVersionId{0x63776fef141d4fddull,
                                                            0x885b7e4b3a644873ull};
 
+// Drag Velocity: 이송 속도 기준 끌림을 적용한 속도(질량 무시 선택).
+inline constexpr AssetId PlumeEngineScriptDragVelocityId{
+    Guid{0xc6d8a704e23b452full, 0x94b764939c1777baull}};
+inline constexpr Guid PlumeEngineScriptDragVelocityVersionId{0xa9dbbf2538274111ull,
+                                                             0xa25a24d194302cc5ull};
+
+// Centimeter Meter Conversion: cm→m(× 0.01)와 m→cm(× 100).
+inline constexpr AssetId PlumeEngineScriptCentimeterMeterConversionId{
+    Guid{0xa2d7f905f7984837ull, 0x878cad65c3f8efc2ull}};
+inline constexpr Guid PlumeEngineScriptCentimeterMeterConversionVersionId{0xf5bb64e924854e99ull,
+                                                                          0xa4530574b88a090cull};
+
+// Apply Rotation Vector: 회전 속도 벡터 × dt를 사원수로 바꿔 기존 방향에 곱한다.
+inline constexpr AssetId PlumeEngineScriptApplyRotationVectorId{
+    Guid{0x73393663f2c44b3dull, 0xab8418131e01219cull}};
+inline constexpr Guid PlumeEngineScriptApplyRotationVectorVersionId{0xc350254759434560ull,
+                                                                    0x83e6897de9d0736cull};
+
+// Drag: 선형·회전 끌림을 Transient.PhysicsDrag·PhysicsRotationalDrag에 더한다(Solve가 적용).
+inline constexpr AssetId PlumeEngineScriptDragId{
+    Guid{0xf91273d333304a53ull, 0xb5581fe324e647b5ull}};
+inline constexpr Guid PlumeEngineScriptDragVersionId{0x19e1146590ff41d0ull, 0xa153914253cad2b2ull};
+
+// Particle State: 나이·정규화 나이 갱신과 수명 끝 죽임·반복.
+inline constexpr AssetId PlumeEngineScriptParticleStateId{
+    Guid{0x0ea155e348c04a97ull, 0xad65f7f9a6688911ull}};
+inline constexpr Guid PlumeEngineScriptParticleStateVersionId{0xd1310a0134f549edull,
+                                                              0xbf96f074d6cb9970ull};
+
+// Solve Forces and Velocity: Transient 힘·끌림을 속도·위치에 적분하고, 켜지면 회전 해석기를 돈다.
+inline constexpr AssetId PlumeEngineScriptSolveForcesAndVelocityId{
+    Guid{0xa11fd3f39eb14cb8ull, 0x90b671edcc3430e1ull}};
+inline constexpr Guid PlumeEngineScriptSolveForcesAndVelocityVersionId{0x501d0d4b744941c4ull,
+                                                                       0xa12c74b732a4b32bull};
+
+// Scale Color: 초기 색에 배율을 곱하고 배율을 Transient.ParticleColorScaleFactor에 누적한다.
+inline constexpr AssetId PlumeEngineScriptScaleColorId{
+    Guid{0x40ccb24d5002498eull, 0x83034bb2050d8476ull}};
+inline constexpr Guid PlumeEngineScriptScaleColorVersionId{0x5b3de01fedc54964ull,
+                                                           0x823e903ae404ecc5ull};
+
+// Scale Sprite Size: 초기 sprite 크기에 배율을 곱하고 배율을 Transient.SpriteSizeScaleFactor에
+// 누적한다.
+inline constexpr AssetId PlumeEngineScriptScaleSpriteSizeId{
+    Guid{0x64a3f05593ef4965ull, 0x8159e00fcf1ba959ull}};
+inline constexpr Guid PlumeEngineScriptScaleSpriteSizeVersionId{0x544260db6bd344f3ull,
+                                                                0x9e5354283abd1ef9ull};
+
+// Sprite Rotation Rate: sprite 회전(도)에 초당 회전 × 시간 간격을 더한다.
+inline constexpr AssetId PlumeEngineScriptSpriteRotationRateId{
+    Guid{0xcb4121ea3db34319ull, 0xbc0c784a8bb5b17eull}};
+inline constexpr Guid PlumeEngineScriptSpriteRotationRateVersionId{0x3a7ca769c2f74284ull,
+                                                                   0x99cd413d4857e613ull};
+
+// Set Bool By Timer: timer 속성을 Delta Time만큼 줄이고, 끝났을 때 Trigger면 다시 채운다.
+inline constexpr AssetId PlumeEngineScriptSetBoolByTimerId{
+    Guid{0xef5b5df0e406437full, 0xacfb21b0737ba2e2ull}};
+inline constexpr Guid PlumeEngineScriptSetBoolByTimerVersionId{0x9b81d915a5d4433aull,
+                                                               0x89f7c96e8c04c9d3ull};
+
+// SubUV Animation: flipbook 프레임 색인(Particles.SubImageIndex)을 모드(Linear·Curve·Random·
+// Infinite Loop·Direct Index)로 정한다.
+inline constexpr AssetId PlumeEngineScriptSubUVAnimationId{
+    Guid{0x1489544ff7bd4536ull, 0xbf5dacf208a8116dull}};
+inline constexpr Guid PlumeEngineScriptSubUVAnimationVersionId{0xf9961d6410534c3full,
+                                                               0xa1ce319b5cf2528aull};
+
 // 모든 엔진 스크립트다(경로 순).
 inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptDirectionAndLengthSafeId, PlumeEngineScriptDirectionAndLengthSafeVersionId,
      "/Engine/Plume/Functions/DirectionAndLengthSafe",
      "SourceArt/Plume/Functions/DirectionAndLengthSafe.rplumescript"},
+    {PlumeEngineScriptDragVelocityId, PlumeEngineScriptDragVelocityVersionId,
+     "/Engine/Plume/Functions/Drag/DragVelocity",
+     "SourceArt/Plume/Functions/Drag/DragVelocity.rplumescript"},
+    {PlumeEngineScriptSetBoolByTimerId, PlumeEngineScriptSetBoolByTimerVersionId,
+     "/Engine/Plume/Functions/Helpers/SetBoolByTimer",
+     "SourceArt/Plume/Functions/Helpers/SetBoolByTimer.rplumescript"},
     {PlumeEngineScriptIsolateLongestVectorComponentId,
      PlumeEngineScriptIsolateLongestVectorComponentVersionId,
      "/Engine/Plume/Functions/IsolateLongestVectorComponent",
@@ -303,6 +376,10 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
      PlumeEngineScriptCalculateRandomPointInConeSphereIntersectionVersionId,
      "/Engine/Plume/Functions/Math/CalculateRandomPointInConeSphereIntersection",
      "SourceArt/Plume/Functions/Math/CalculateRandomPointInConeSphereIntersection.rplumescript"},
+    {PlumeEngineScriptCentimeterMeterConversionId,
+     PlumeEngineScriptCentimeterMeterConversionVersionId,
+     "/Engine/Plume/Functions/Math/CentimeterMeterConversion",
+     "SourceArt/Plume/Functions/Math/CentimeterMeterConversion.rplumescript"},
     {PlumeEngineScriptSaturateFloatId, PlumeEngineScriptSaturateFloatVersionId,
      "/Engine/Plume/Functions/Math/SaturateFloat",
      "SourceArt/Plume/Functions/Math/SaturateFloat.rplumescript"},
@@ -389,6 +466,12 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptRemapRangeId, PlumeEngineScriptRemapRangeVersionId,
      "/Engine/Plume/Functions/V2/RemapRange",
      "SourceArt/Plume/Functions/V2/RemapRange.rplumescript"},
+    {PlumeEngineScriptApplyRotationVectorId, PlumeEngineScriptApplyRotationVectorVersionId,
+     "/Engine/Plume/Modules/Solvers/ApplyRotationVector",
+     "SourceArt/Plume/Modules/Solvers/ApplyRotationVector.rplumescript"},
+    {PlumeEngineScriptSolveForcesAndVelocityId, PlumeEngineScriptSolveForcesAndVelocityVersionId,
+     "/Engine/Plume/Modules/Solvers/SolveForcesAndVelocity",
+     "SourceArt/Plume/Modules/Solvers/SolveForcesAndVelocity.rplumescript"},
     {PlumeEngineScriptInitializeParticleId, PlumeEngineScriptInitializeParticleVersionId,
      "/Engine/Plume/Modules/Spawn/Initialization/V2/InitializeParticle",
      "SourceArt/Plume/Modules/Spawn/Initialization/V2/InitializeParticle.rplumescript"},
@@ -398,9 +481,27 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptAddVelocityId, PlumeEngineScriptAddVelocityVersionId,
      "/Engine/Plume/Modules/Spawn/Velocity/AddVelocity",
      "SourceArt/Plume/Modules/Spawn/Velocity/AddVelocity.rplumescript"},
+    {PlumeEngineScriptScaleColorId, PlumeEngineScriptScaleColorVersionId,
+     "/Engine/Plume/Modules/Update/Color/ScaleColor",
+     "SourceArt/Plume/Modules/Update/Color/ScaleColor.rplumescript"},
+    {PlumeEngineScriptDragId, PlumeEngineScriptDragVersionId,
+     "/Engine/Plume/Modules/Update/Forces/Drag",
+     "SourceArt/Plume/Modules/Update/Forces/Drag.rplumescript"},
     {PlumeEngineScriptGravityForceId, PlumeEngineScriptGravityForceVersionId,
      "/Engine/Plume/Modules/Update/Forces/GravityForce",
      "SourceArt/Plume/Modules/Update/Forces/GravityForce.rplumescript"},
+    {PlumeEngineScriptParticleStateId, PlumeEngineScriptParticleStateVersionId,
+     "/Engine/Plume/Modules/Update/Lifetime/ParticleState",
+     "SourceArt/Plume/Modules/Update/Lifetime/ParticleState.rplumescript"},
+    {PlumeEngineScriptSpriteRotationRateId, PlumeEngineScriptSpriteRotationRateVersionId,
+     "/Engine/Plume/Modules/Update/Orientation/SpriteRotationRate",
+     "SourceArt/Plume/Modules/Update/Orientation/SpriteRotationRate.rplumescript"},
+    {PlumeEngineScriptScaleSpriteSizeId, PlumeEngineScriptScaleSpriteSizeVersionId,
+     "/Engine/Plume/Modules/Update/Size/ScaleSpriteSize",
+     "SourceArt/Plume/Modules/Update/Size/ScaleSpriteSize.rplumescript"},
+    {PlumeEngineScriptSubUVAnimationId, PlumeEngineScriptSubUVAnimationVersionId,
+     "/Engine/Plume/Modules/Update/SubUV/V2/SubUVAnimation",
+     "SourceArt/Plume/Modules/Update/SubUV/V2/SubUVAnimation.rplumescript"},
 };
 
 } // namespace rocks

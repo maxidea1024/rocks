@@ -70,10 +70,6 @@ const char* MeshBuildSettingFieldName(MeshBuildSettingField field) noexcept {
 bool IsPreservedMeshBuildSetting(MeshBuildSettingField field) noexcept {
     switch (field) {
     case MeshBuildSettingField::BuildReversedIndexBuffer:
-    case MeshBuildSettingField::GenerateLightmapUVs:
-    case MeshBuildSettingField::MinLightmapResolution:
-    case MeshBuildSettingField::SrcLightmapIndex:
-    case MeshBuildSettingField::DstLightmapIndex:
     case MeshBuildSettingField::GenerateDistanceFieldAsIfTwoSided:
     case MeshBuildSettingField::DistanceFieldResolutionScale:
     case MeshBuildSettingField::MaxLumenMeshCards:
@@ -86,6 +82,10 @@ bool IsPreservedMeshBuildSetting(MeshBuildSettingField field) noexcept {
     case MeshBuildSettingField::RemoveDegenerates:
     case MeshBuildSettingField::UseHighPrecisionTangentBasis:
     case MeshBuildSettingField::UseFullPrecisionUVs:
+    case MeshBuildSettingField::GenerateLightmapUVs:
+    case MeshBuildSettingField::MinLightmapResolution:
+    case MeshBuildSettingField::SrcLightmapIndex:
+    case MeshBuildSettingField::DstLightmapIndex:
     case MeshBuildSettingField::BuildScale:
     case MeshBuildSettingField::UseHighPrecisionSkinWeights:
     case MeshBuildSettingField::ThresholdPosition:
@@ -100,7 +100,16 @@ bool IsPreservedMeshBuildSetting(MeshBuildSettingField field) noexcept {
 }
 
 bool IsPreservedSkinnedMeshBuildSetting(MeshBuildSettingField field) noexcept {
-    return field == MeshBuildSettingField::BuildScale || IsPreservedMeshBuildSetting(field);
+    switch (field) {
+    case MeshBuildSettingField::BuildScale:
+    case MeshBuildSettingField::GenerateLightmapUVs:
+    case MeshBuildSettingField::MinLightmapResolution:
+    case MeshBuildSettingField::SrcLightmapIndex:
+    case MeshBuildSettingField::DstLightmapIndex:
+        return true;
+    default:
+        return IsPreservedMeshBuildSetting(field);
+    }
 }
 
 bool IsMeshBuildSettingChanged(const MeshBuildSettings& settings,

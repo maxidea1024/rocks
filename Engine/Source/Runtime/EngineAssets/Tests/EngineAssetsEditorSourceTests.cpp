@@ -4,6 +4,7 @@
 #include <AssetRuntime/AssetPrepareService.h>
 #include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Localization/TextContext.h>
 #include <ModuleLoader/HostServices.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <TestSupport/NFailAllocator.h>
@@ -162,6 +163,8 @@ TEST(EngineAssets_EditorSourceStarts) {
         CHECK(assets->RuntimeProfile() == "Windows");
         const EngineAssetsStats stats = assets->Stats();
         CHECK(stats.editorSource);
+        // 원천 모드는 에셋 언어를 걸지 않는다(Localization 6.5절 LZ5d4 — LZ5d5).
+        CHECK(stats.assetCultureChanges == 0 && stats.assetCultureFailures == 0);
         CHECK(!stats.contentSigned && stats.contentVersion == 0);
         CHECK(service.creates == 1 && service.destroys == 0);
         CHECK(assets->Manager().Loader().EntryCount() == 0);
@@ -204,12 +207,16 @@ TEST(EngineAssets_EditorSourceStarts) {
 
 // asset.editor_source=false면 서비스가 있어도 매니페스트 모드다(Info 로그 하나, 준비자를 만들지
 // 않음, 매니페스트 시작 로그). 서비스가 없으면 CVar가 참이어도 매니페스트 모드이고 원천 Info 로그가
-// 없다.
+// 없다. 매니페스트 모드의 에셋 언어는 서비스가 있어도(Sandbox `--editor-source`에 원천 끔) 텍스트
+// 공급자를 따른다(Localization 6.5절 LZ5d5 — 판정은 서비스가 아니라 EngineConfig::editor, 원문
+// 공급자의 en도 처음 건 언어로 센다).
 TEST(EngineAssets_EditorSourceDisabledOrAbsent) {
     ManualEngineAssetsLogs logs;
     LogInstallScope installed(logs.logs);
     SystemAllocator allocator;
     const EngineSubsystemType subsystems[] = {EngineAssetsSubsystemType()};
+    SourceTextContextProvider text;
+    const TextContextProviderScope installedText(&text);
     for (const bool withService : {true, false}) {
         DiskScene disk(withService ? "editor-source-off" : "editor-source-none");
         REQUIRE(disk.Write());
@@ -239,6 +246,10 @@ TEST(EngineAssets_EditorSourceDisabledOrAbsent) {
         CHECK(CapturedLogs.Count(LogLevel::Info, StartedLog) == 1);
         CHECK(CapturedLogs.Count(LogLevel::Info, SourceStartedLog) == 0);
         CHECK(CapturedLogs.Count(LogLevel::Info, RootIgnoredLog) == 0);
+        CHECK(assets->Stats().assetCultureChanges == 1);
+        REQUIRE(engine.RunFrame());
+        CHECK(assets->Stats().assetCultureChanges == 1);
+        CHECK(assets->Stats().assetCultureFailures == 0);
         CHECK(engine.Shutdown());
         CHECK(service.destroys == 0);
     }

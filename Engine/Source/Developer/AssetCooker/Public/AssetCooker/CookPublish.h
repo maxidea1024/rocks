@@ -124,9 +124,10 @@ public:
     // 있으면 부분 쿠킹이다 — merge의 항목 중 이번 항목도 removed도 아닌 것을
     // 더하고, CheckCookedManifestMerge가 다르면 오류 진단 IncompatibleCook을 남기고 게시하지
     // 않는다. merge가 없으면 전체 쿠킹이다 — 게시 뒤 새 매니페스트가 가리키지 않는 `Packages/`·
-    // `Shaders/` 파일을 지운다(못 지우면 경고). 매니페스트 검증 위반은 그 진단 코드로 오류 진단을
-    // 남기고 게시하지 않는다. 오류: Begin 전·두 번째 호출 InvalidArgument, 동기화·쓰기·교체·열거 IO
-    // 오류, 할당 실패.
+    // `Shaders/` 파일을 지운다(못 지우면 경고). 언어별 에셋 판 짝 테이블은 병합까지 끝낸 항목으로
+    // 다시 짓는다(FillCookedLocalizedVariants — Localization 6.5절 LZ5d2b). 매니페스트 검증 위반은
+    // 그 진단 코드로 오류 진단을 남기고 게시하지 않는다. 오류: Begin 전·두 번째 호출
+    // InvalidArgument, 동기화·쓰기·교체·열거 IO 오류, 할당 실패.
     Result<void> Finish(const CookedManifest* merge, Span<const AssetId> removed) noexcept;
 
     // manifest가 가리키지 않는 `Packages/`·`Shaders/` 파일을 지운다(못 지우면 경고 진단). Finish의

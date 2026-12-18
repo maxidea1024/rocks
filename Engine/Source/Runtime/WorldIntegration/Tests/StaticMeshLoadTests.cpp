@@ -1355,7 +1355,7 @@ TEST(MeshLoad_ReplaceDiscardsStaleNotice) {
 }
 
 #if ROCKS_WITH_EDITOR_DATA
-// 33.7절 10(ERD162): 리플렉션 편집(setter AssignStaticMesh)으로 staticMesh를 바꾸면 사본을 지우고
+// 33.7절 10(ERD168): 리플렉션 편집(setter AssignStaticMesh)으로 staticMesh를 바꾸면 사본을 지우고
 // 새 메시를 요청한다. 같은 값 편집은 요청하지 않고, undo로 돌아가면 옛 메시를 다시 요청한다.
 TEST(MeshLoad_EditRequestsNewMesh) {
     LoadRig rig;

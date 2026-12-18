@@ -76,6 +76,18 @@
 | 73 | 2026-12-18 | PU4f2f3 구현·리뷰 반영(24.55절): 6.12.19절 "PU4f2f3 Ring/Disc·Torus" 절(f3a·f3b), Ring/Disc golden(Circle·Hexagon × Random·Direct, Uniform은 NEI 1.0 펼침 길 — 모드 무관·max 보호 없음·인덱스는 행, 생성 단계 호출 중 Hexagon 구역 호출만 `Evaluation Type` 전파 — Every Frame이면 s2 = TickCount), Torus golden(Torus·Knot × Random·Direct, Knot은 √ 없는 반지름, Knot 관 반지름), 시험 틀 `Engine.System.TickCount`를 0이 아닌 값으로 |
 | 74 | 2026-12-18 | PU4f2f4 구현·리뷰 반영(24.56절): 6.12.19절 "PU4f2f4 공통 변환" 절(사슬 판독, f4a·f4b), 모양 기대값을 모양 값(`SlRaw`)과 공통 변환으로 나눔, 공통 변환 golden(Scale — Sphere·Torus는 역 크기 정규화·나머지는 크기 곱, Offset 공간 셋, Rotation 여섯·Additional, 차례 둘, Custom Matrix — Origin·Scale·Offset·Rotation 무시, Apply·Output, `MaskSpawnGroup`, 무작위 static 셋 전파 — Fixed·Deterministic, `Shape Origin` 생성·갱신), 시험 틀 갱신 단계(`SlCheckWith`), 갱신 단계 seed 난수는 PU4f3 사슬 golden으로 미룸 |
 | 75 | 2026-12-18 | PU4f3 설계·설계 리뷰 반영(24.57절): 6.12.20절(입자 갱신 힘·적분 모듈 — Drag 1.1·Solve Forces and Velocity 1.0·Particle State 1.2·함수 셋 판독, 세부 a–e), PUD116(갱신 단계 속성 이름 변수의 기본값 모드 — 미룬 속성 즉시·미룸 묶음, 핀마다 모드, 즉시 묶음 대상은 생성 커밋 값, 핀 없는 첫 접촉은 타입 기본값, 근원 특례 없앰 — PUO17 닫음), PUD117(변환기 static 핀·Select 선택자 대체·빈 binding·OutputTag), PUD118(`Plume.OutputTag` 컴파일 태그), PUO19(태그 쿠킹·실행 조회), 6.12.13·6.12.16절 옛 규칙 표시 |
+| 76 | 2026-12-18 | PU4f3a 구현·리뷰 반영(24.58절): PUD116(갱신 단계 속성 이름 읽기는 모드 무시 — static 읽기는 static 길, 미룬 원소 `immediate`·`hasPin`, 핀마다 그래프 모드, 생성 커밋 binding 풀기, 핀 없는 원소는 `GetHlslDefaultForType` 값, 입구 깊은 첫 접촉 표지, `attributesChainWritten` → `spawnWrittenAttributes` — FailIfPreviouslyNotSet 판정은 UE보다 좁음·PU17), PUD117(변환기 static 핀·Select 선택자·빈 binding·OutputTag, `ue2plume_tests.py`, 가져오기가 빈 binding 받음), PUD118(`Plume.OutputTag` 컴파일 태그·`OutputTagNotConstant` 노드 심각도), 컴파일러 버전 13 |
+| 77 | 2026-12-18 | PU4f3b 함수 셋·리뷰 반영(24.59절): 변환기로 `DragVelocity`(Unexposed)·`CentimeterMeterConversion`·`ApplyRotationVector` 생성, 생성 도구 `visibility` 칸, id 행 셋(경로 순)·엔진 패키지, 함수 golden·static 조합·visibility 시험, 일반 수치 출력 Largest·DLS 1.0 호출 문구 |
+| 78 | 2026-12-19 | PU4f3c Drag·Particle State·리뷰 반영(24.60절): 변환기로 `Drag` 1.1·`ParticleState` 1.2 생성, PUD119(Op 일반 수치 핀의 enum — 스키마 `NumericInput`, Scalar enum = int, 변환기는 enum 리터럴 핀만 `pinTypes`·연결 핀은 일반 수치 그대로, `ENiagaraExecutionState`), 생성 도구가 UE `changeNote`·제공·모듈 의존을 옮김, bench 프레임마다 `prepare`·열 쓰기 확인, 모듈 golden·static 기본값·경계 경우·자산 메타 시험 |
+| 79 | 2026-12-19 | PU4f3d Solve Forces and Velocity·리뷰 반영(24.61절): 변환기로 `SolveForcesAndVelocity` 1.0 생성, 변환기 핀 선택 static switch(UE `IsSetByPin`)·`None` 변수 버림, PUD120(여러 프레임 probe — `BenchFramesWithProbes`, 패스 상한 max(프레임 수 + 2, 단일 실행 상한)), `BenchChain::WriteStatic`, Solve golden(선형·제한·Presolve·내장 쓰기·override·회전·끌림 오프셋·미룬 속성 기본값)·자산 시험, 엔진 원본 호출 노드 166 |
+| 80 | 2026-12-19 | PU4f3e 사슬 golden 설계·설계 리뷰 반영(24.62절): 값 흐름 다섯(Transient 누적·생성 속성 전달·생성 모듈 사이·위치 누적·갱신 seed), bench(`BenchChainValues` — owner 변환·서로 다른 seed, `spawned` 오버로드, UniqueID 짝짓기, 기대 함수 공용 헤더), seed 경로(갱신 결정 s3 = G, Every Frame → PU5 미룸, n 차례), 경우(사슬 A 비결정·B 결정·갱신 Shape Location·IP 없는 갱신 사슬) |
+| 81 | 2026-12-19 | PU4f3e 사슬 golden 구현·리뷰 반영(24.63절): 기대 함수 공용 헤더(`PlumeUpdateExpected.h`·`PlumeSpawnExpected.h`), 사슬 시험 넷, bench `spawned` 판(probe 테이블·`BenchProbeSetup`)·`BenchWriteRows`, seed 셋 인자(`SlSeedBase`·`IpRandom` 묶음 seed), 리뷰 낮음 여섯(새 probe면 재확인 건너뜀, 수명 범위는 비교, 중복 id, 질량 1 비교, 스펙 문구) |
+| 82 | 2026-12-19 | PU4f4 설계(6.12.21절): 세부 a·b(PUD121), 판독(Scale Color 1.1 정수 모드 넷, Scale Sprite Size 1.1 기본 Uniform Curve, Sprite Rotation Rate `Madd`, SubUV V2 1.2 예고), 읽기 도구 FText `DevNotes`(UE 260) 정정과 변환기 시험, 미룬 포트 기본값 자리 셋, enum `PlumeScaleSpriteSize`, PUO15 덧붙임, PUO20(입력 표시 메타데이터), 21장 빠진 행 PUD119·PUD120, 06.12.20 사용 mask 128 = 시뮬레이션 단계 정정, 설계 리뷰 반영(24.64절 — PUO20·PUO10 경계, reader 조건 `PKG_FilterEditorOnly`, 시험 보강, Initial 기본값 (50, 50) 경우) |
+| 83 | 2026-12-19 | PU4f4b SubUV Animation 설계(6.12.22절): 판독(static·입력·맵 사슬 차례·모드별 식·Set Bool By Timer), enum 다섯(`PlumeSubUvLookupModeV2`·`PlumeAutomaticManual`·`PlumeMeshOrSprite`·`PlumeFpsPlayrate`·`PlumeWrapClamp`), 미룬 포트 기본값 자리 둘, 라이브러리 둘, 시험 목록, PUD122 |
+| 84 | 2026-12-19 | PU4f4a 구현 리뷰 반영(24.65절): 생성 없는 `SpriteSize` 초기 크기는 PUD116 규칙 5 차이(Rocks (50, 50), UE (0, 0) — PU17이 맞추면 시험 기대 값 바뀜, 06.12.20·06.12.21절 문구), bench 주석, 공용 `VmMadd`, 자산 단언 보강 |
+| 85 | 2026-12-19 | PU4f4b 설계 리뷰 반영(24.66절): Random 난수 호출은 모듈 난수 static 넷을 전파받음(갱신 Spawn Only = 입자마다 프레임 사이 같은 값), Random Every Frame은 생성이 `Particles.SubImageIndex`를 써야 컴파일(규칙 7 — 음성 시험 추가), 시험 TickCount를 프레임마다 바꿈(prepare), 행 수·정사각 아닌 크기·W 범위·`Retype` 등 문구 정정 |
+| 86 | 2026-12-19 | PU4f4b 구현 리뷰 반영(24.67절): 공용 `RandomExpectedInteger`와 겹친 지역 정의 제거(빌드 깨짐), `SlFloor`·`SlCeil` 제거, W 범위 주석·시험 의도 주석 |
+| 87 | 2026-12-19 | PU4f3–PU4f4b 묶음 첫 시험 실행 정정(24.68절): 모듈 기본값은 static 핀을 두고 값을 비움, `#Out` 키, 생성 없는 Scale Sprite Size는 음성 시험(`AttributeNotWritten`·`CannotFindBinding`), Solve manual은 static 맵 쓰기, Suggested 목록, 엔진 패키지 다섯 폴더 |
 | 28 | 2026-12-16 | PU4f1b 2차 반영 재리뷰(24.30절 셋째 테이블): 의존 설명 키의 이름 조각에서 `\`·`#`·`]` 이스케이프(이름 `A#2`와 둘째 `A`가 같은 키), 확정 실패 주석을 스펙 표기에 맞춤, 닿지 않는 오류 길 두 곳은 주입 시험 없음으로 적음(6.12.13·6.12.14절) |
 | 27 | 2026-12-16 | PU4f1b 리뷰 반영 리뷰(24.30절 둘째 테이블): binding은 생성의 첫 읽기 기본값·외부 상수로만 풂(UE `UniqueVarToChunk`), 근원 기본값 속성은 Binding 모드처럼 핀을 보지 않음, 순회 깊이 한도 대신 노드 수 초과는 `GraphCycle`, 확정 실패는 새 버전을 지우고 남는 상태를 적음, 의존 이름 겹침·빈 이름 허용(`#n` 키), 역할 칸은 이름만 |
 
@@ -138,3 +150,14 @@
 - [24.55 PU4f2f3 구현 리뷰](24-Revisions/24.55-Pu4f2f3Review.ko.md)
 - [24.56 PU4f2f4 구현 리뷰](24-Revisions/24.56-Pu4f2f4Review.ko.md)
 - [24.57 PU4f3 설계 리뷰](24-Revisions/24.57-Pu4f3DesignReview.ko.md)
+- [24.58 PU4f3a 구현과 구현 리뷰](24-Revisions/24.58-Pu4f3aImplementation.ko.md)
+- [24.59 PU4f3b 함수 셋과 구현 리뷰](24-Revisions/24.59-Pu4f3bFunctionSet.ko.md)
+- [24.60 PU4f3c Drag·Particle State와 구현 리뷰](24-Revisions/24.60-Pu4f3cDragParticleState.ko.md)
+- [24.61 PU4f3d Solve Forces and Velocity와 리뷰](24-Revisions/24.61-Pu4f3dSolveForcesAndVelocity.ko.md)
+- [24.62 PU4f3e 사슬 golden 설계 리뷰](24-Revisions/24.62-Pu4f3eChainDesignReview.ko.md)
+- [24.63 PU4f3e 사슬 golden 구현과 리뷰](24-Revisions/24.63-Pu4f3eChainImplementation.ko.md)
+- [24.64 PU4f4 외형 모듈 설계 리뷰](24-Revisions/24.64-Pu4f4DesignReview.ko.md)
+- [24.65 PU4f4a 외형 모듈 구현 리뷰](24-Revisions/24.65-Pu4f4aImplementationReview.ko.md)
+- [24.66 PU4f4b SubUV Animation 설계 리뷰](24-Revisions/24.66-Pu4f4bDesignReview.ko.md)
+- [24.67 PU4f4b SubUV Animation 구현 리뷰](24-Revisions/24.67-Pu4f4bImplementationReview.ko.md)
+- [24.68 PU4f3–PU4f4b 묶음 첫 시험 실행 정정](24-Revisions/24.68-Pu4fBatchTestRun.ko.md)

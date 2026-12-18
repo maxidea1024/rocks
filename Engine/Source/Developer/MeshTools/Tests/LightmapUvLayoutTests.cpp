@@ -1,6 +1,7 @@
 #include "MeshToolsTestSupport.h"
 
 #include "../Private/LightmapUvLayout.h"
+#include "LightmapUvTestSupport.h"
 
 #include <Platform/FloatingPointEnvironment.h>
 #include <Task/WorkerScheduler.h>
@@ -22,12 +23,6 @@ constexpr uint32 Resolution = 64;
 
 // 병렬 시도가 켜지는 해상도다(배치 해상도 R ≥ 1000).
 constexpr uint32 ParallelResolution = 1024;
-
-// 분리축 판정에서 맞닿음을 겹침으로 보지 않는 여유다(UV 단위).
-constexpr double TouchTolerance = 1e-9;
-
-// UV 면적이 이보다 작은 삼각형은 겹침 판정에서 뺀다(퇴화).
-constexpr double DegenerateUvArea = 1e-12;
 
 // wedge 단위 메시다. groups는 삼각형마다 따로 놓여야 하는 묶음 번호다(다른 묶음끼리만 겹침을 본다).
 struct LayoutMesh {
@@ -144,84 +139,43 @@ bool InUnitSquare(const LightmapUvLayoutResult& result) noexcept {
 
 bool SameBits(const LightmapUvLayoutResult& a, const LightmapUvLayoutResult& b) noexcept {
     return a.chartCount == b.chartCount && a.texCoords.Size() == b.texCoords.Size() &&
+           a.triangleOrder.Size() == b.triangleOrder.Size() &&
            platform::MemoryEquals(a.texCoords.Data(), b.texCoords.Data(),
                                   a.texCoords.Size() * sizeof(Vec2)) &&
+           platform::MemoryEquals(a.triangleOrder.Data(), b.triangleOrder.Data(),
+                                  a.triangleOrder.Size() * sizeof(uint32)) &&
            platform::MemoryEquals(&a.efficiency, &b.efficiency, sizeof(float));
 }
 
-struct Point2 {
-    double x = 0.0;
-    double y = 0.0;
-};
-
-void Corners(const LightmapUvLayoutResult& result, uint32 triangle, Point2 (&out)[3]) noexcept {
-    for (uint32 k = 0; k < 3; ++k) {
-        out[k] = Point2{result.texCoords[3 * triangle + k].x, result.texCoords[3 * triangle + k].y};
-    }
-}
-
-double TwiceArea(const Point2 (&p)[3]) noexcept {
-    return (p[1].x - p[0].x) * (p[2].y - p[0].y) - (p[1].y - p[0].y) * (p[2].x - p[0].x);
-}
-
-// a의 변마다의 법선 축에서 두 삼각형의 투영이 떨어져 있으면(맞닿음 포함) true다.
-bool SeparatedByEdgesOf(const Point2 (&a)[3], const Point2 (&b)[3]) noexcept {
-    for (uint32 edge = 0; edge < 3; ++edge) {
-        const Point2& start = a[edge];
-        const Point2& end = a[(edge + 1) % 3];
-        const double axisX = -(end.y - start.y);
-        const double axisY = end.x - start.x;
-        double minA = 0.0;
-        double maxA = 0.0;
-        double minB = 0.0;
-        double maxB = 0.0;
-        for (uint32 k = 0; k < 3; ++k) {
-            const double projectedA = a[k].x * axisX + a[k].y * axisY;
-            const double projectedB = b[k].x * axisX + b[k].y * axisY;
-            minA = k == 0 ? projectedA : math::Min(minA, projectedA);
-            maxA = k == 0 ? projectedA : math::Max(maxA, projectedA);
-            minB = k == 0 ? projectedB : math::Min(minB, projectedB);
-            maxB = k == 0 ? projectedB : math::Max(maxB, projectedB);
-        }
-
-        const double length = math::Sqrt(axisX * axisX + axisY * axisY);
-        if (maxA <= minB + TouchTolerance * length || maxB <= minA + TouchTolerance * length) {
-            return true;
-        }
+// 결과를 쓰는 삼각형 순서가 모든 삼각형을 한 번씩 담는지다(UE CommitPackedUVs 순서 — chart 범위가
+// 정렬된 삼각형을 나눈다).
+bool OrderIsPermutation(const LightmapUvLayoutResult& result, usize triangles) noexcept {
+    if (result.triangleOrder.Size() != triangles) {
+        return false;
     }
 
-    return false;
+    Array<uint8> seen(result.triangleOrder.GetAllocator());
+    if (!seen.TryResize(triangles)) {
+        return false;
+    }
+
+    for (const uint32 triangle : result.triangleOrder) {
+        if (triangle >= triangles || seen[triangle] != 0) {
+            return false;
+        }
+
+        seen[triangle] = 1;
+    }
+
+    return true;
 }
 
-// 다른 묶음 삼각형 쌍의 내부가 겹치는 수다(퇴화 삼각형은 뺀다).
+// 다른 묶음 삼각형 쌍의 내부가 겹치는 수다(공용 판정 — 퇴화 삼각형은 뺀다).
 uint32 CountGroupOverlaps(const LayoutMesh& mesh, const LightmapUvLayoutResult& result) noexcept {
-    const uint32 triangles = static_cast<uint32>(mesh.groups.Size());
-    uint32 overlaps = 0;
-    for (uint32 a = 0; a < triangles; ++a) {
-        Point2 first[3];
-        Corners(result, a, first);
-        if (math::Abs(TwiceArea(first)) < DegenerateUvArea) {
-            continue;
-        }
-
-        for (uint32 b = a + 1; b < triangles; ++b) {
-            if (mesh.groups[a] == mesh.groups[b]) {
-                continue;
-            }
-
-            Point2 second[3];
-            Corners(result, b, second);
-            if (math::Abs(TwiceArea(second)) < DegenerateUvArea) {
-                continue;
-            }
-
-            if (!SeparatedByEdgesOf(first, second) && !SeparatedByEdgesOf(second, first)) {
-                ++overlaps;
-            }
-        }
-    }
-
-    return overlaps;
+    const auto uv = [&result](uint32 triangle, uint32 k) noexcept {
+        return result.texCoords[3 * static_cast<usize>(triangle) + k];
+    };
+    return lightmap_uv_test::CountGroupOverlaps(uv, mesh.groups.View());
 }
 
 // 모든 메시가 지켜야 하는 것: 성공, [0, 1] 안, 두 번 돌려 bit 같음, 다른 묶음끼리 겹침 없음.
@@ -233,6 +187,7 @@ void CheckLayout(const LayoutMesh& mesh, uint32 expectedCharts) noexcept {
     REQUIRE(Layout(mesh, Resolution, second));
     CHECK(first.chartCount == expectedCharts);
     CHECK(first.texCoords.Size() == mesh.positions.Size());
+    CHECK(OrderIsPermutation(first, mesh.groups.Size()));
     CHECK(first.efficiency > 0.0f);
     CHECK(first.efficiency <= 1.0f);
     CHECK(InUnitSquare(first));
@@ -390,6 +345,25 @@ TEST(LightmapUvLayout_MirroredPairNotJoined) {
     REQUIRE(AddPlaneQuad(single, 0, 0, 100, 100, Vec2(0, 0), 0, true));
     REQUIRE(BuildOverlaps(single));
     CheckLayout(single, 1);
+}
+
+// UV가 접힌 사각형: 대각선을 나누는 두 삼각형의 UV 감기 방향이 반대라 chart가 둘로 갈린다. 코너를
+// 나누는 두 삼각형이 다른 chart에 들어가는 경우라, 빌더가 코너에 쓰는 값은 결과의 삼각형 순서
+// (UE CommitPackedUVs — chart 순서)를 따라야 한다(Docs/Design/Ignis 14.7.2절).
+TEST(LightmapUvLayout_FoldedQuadSplits) {
+    SystemAllocator allocator;
+    LayoutMesh mesh(allocator);
+    const Vec3 points[4] = {Vec3(0, 0, 0), Vec3(100, 0, 0), Vec3(100, 100, 0), Vec3(0, 100, 0)};
+    // 둘째 삼각형 (0, 2, 3)의 UV (0, 0)·(1, 1)·(1, 0)은 첫째 (0, 0)·(1, 0)·(1, 1)과 감기가 반대다.
+    const Vec2 uvs[4] = {Vec2(0, 0), Vec2(1, 0), Vec2(1, 1), Vec2(1, 0)};
+    const Vec3 first[3] = {points[0], points[1], points[2]};
+    const Vec2 firstUv[3] = {uvs[0], uvs[1], uvs[2]};
+    const Vec3 second[3] = {points[0], points[2], points[3]};
+    const Vec2 secondUv[3] = {uvs[0], uvs[2], uvs[3]};
+    REQUIRE(AddTriangle(mesh, first, firstUv, Vec3(0, 0, 1), 0));
+    REQUIRE(AddTriangle(mesh, second, secondUv, Vec3(0, 0, 1), 1));
+    REQUIRE(BuildOverlaps(mesh));
+    CheckLayout(mesh, 2);
 }
 
 // 원통 옆면(seam 하나): UV가 이어진 이웃은 묶여 chart 하나다.

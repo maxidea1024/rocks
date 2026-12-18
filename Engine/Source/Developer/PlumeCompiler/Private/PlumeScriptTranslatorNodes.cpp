@@ -144,6 +144,8 @@ bool PlumeScriptTranslator::LowerNode(uint32 node) noexcept {
         return LowerAssignment(node);
     case PlumeNodeKind::EmitterRef:
         return LowerEmitterRef(node);
+    case PlumeNodeKind::OutputTag:
+        return LowerOutputTag(node);
     default:
         break;
     }
@@ -494,12 +496,51 @@ uint32 PlumeScriptTranslator::MapGetOutputValue(uint32 node, Name key, PlumePinT
     // 생성 단계 속성의 Binding·연결 값은 속성 읽기 길(ReadAttribute)을 지나지 않으므로 읽은 속성에
     // 직접 넣는다(PUD108 — 06.12.17 PU4f2d1b).
     const bool attribute = !name.IsNone() && ReadsAttribute(aliasedText);
+    // 입자 갱신 단계 속성 읽기는 모드를 보지 않는다(데이터셋 입력·미룬 속성 — 06.12.20절 PUD116
+    // 규칙 1). 노드 틀 테이블의 원래 모드(variable 없으면 Value)가 미룸 묶음을 정한다. static
+    // 읽기는 속성 이름이어도 static 길이 먼저다(UE bIsStaticConstant 7558–7562가 기본값 무시
+    // 7675보다 앞). 생성 코드 노드 맵 읽기(codeRead_)는 첫 접촉을 남기지 않는다(경계 — 06.12.20절
+    // 미룸).
+    const bool updateAttribute = attribute && !type.isStatic && !spawn_ && !instance_;
+    const PlumeDefaultMode graphMode =
+        ownVariable != nullptr ? ownVariable->mode : PlumeDefaultMode::Value;
+    if (spawn_ && !instance_ && attribute && !type.isStatic && !mapFailed && !codeRead_ &&
+        !NoteSpawnTouch(name, head,
+                        defaultLinked || graphMode == PlumeDefaultMode::Binding ||
+                            graphMode == PlumeDefaultMode::FailIfPreviouslyNotSet)) {
+        return FrontNone;
+    }
+
     uint32 value = FrontNone;
     // 숨은 기본값 핀 읽기의 기록은 숨은 기록이다(FrontMapEntry::hidden — 노드 틀 테이블의 원래
     // 모드).
     recordHidden_ = DefaultPinHidden(key, ownVariable);
     if (mapFailed || name.IsNone() || use == FrontDefaultUse::Failed) {
         value = ErrorValue();
+    } else if (updateAttribute) {
+        // FailIfPreviouslyNotSet은 앞선 쓰기(이 단계 사슬 쓰기·입자 생성 사슬 쓰기 — 합성이 넘긴
+        // 이름)가 있어야 한다(규칙 7 — 진단은 PU17). 입구가 푸는 읽기는 진단하지 않는다(UE
+        // bIgnoreDefaultSetFirst).
+        uint32 written = FrontNone;
+        bool set = entry || graphMode != PlumeDefaultMode::FailIfPreviouslyNotSet ||
+                   LatestWrite(head, name, written);
+        for (const Name spawned : request_.spawnWrittenAttributes) {
+            set = set || spawned == name;
+        }
+
+        if (!set) {
+            NameLease keyLease;
+            Report(PlumeCompileMessageCode::UnsupportedFeature, id, key, NameText(key, keyLease));
+            value = ErrorValue();
+        } else {
+            readDefaultNode_ = defaultPin.IsNone() ? FrontNone : node;
+            readDefaultOutput_ = key;
+            readDefaultPin_ = defaultPin;
+            value = ReadParameter(name, type.type, head, defaultValue, id, key);
+            readDefaultNode_ = FrontNone;
+            readDefaultOutput_ = Name();
+            readDefaultPin_ = Name();
+        }
     } else if (!ModeSupported(node, defaultsFrame, mode, ownMode, key, name, aliasedText, type,
                               rapidPath, head, id)) {
         value = ErrorValue();
@@ -536,12 +577,7 @@ uint32 PlumeScriptTranslator::MapGetOutputValue(uint32 node, Name key, PlumePinT
                     : ReadRapidParameter(node, name, type.type, head,
                                          storedValid ? stored : Span<const uint8>(), id, key);
     } else {
-        // 갱신만 읽는 속성의 생성 기본값은 이 출력의 기본값 핀부터 찾는다(6.12.13절 PU4f1b).
-        readDefaultNode_ = defaultPin.IsNone() ? FrontNone : node;
-        readDefaultPin_ = defaultPin;
         value = ReadParameter(name, type.type, head, defaultValue, id, key);
-        readDefaultNode_ = FrontNone;
-        readDefaultPin_ = Name();
     }
 
     recordHidden_ = false;

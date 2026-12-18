@@ -1,11 +1,13 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Math/Color.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Shapes.h>
 #include <Core/Math/Vector3.h>
 #include <Meta/Annotations.h>
 #include <Object/SoftObjectRef.h>
+#include <World/Lights/LightBakeLightSettings.h>
 #include <World/Lights/LightProfileBrightness.h>
 #include <World/Lights/LightingChannels.h>
 #include <World/SceneComponent.h>
@@ -186,6 +188,21 @@ public:
 
     // 오류: 음수·비유한, Mobility(UE는 편집 범위만 둔다 — Rocks setter는 거부한다).
     Result<void> SetIesBrightnessScale(float scale) noexcept;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 굽기 설정이다(EditorOnly — UE LightmassSettings, Docs/Design/Ignis 4.2·14.8.1절). 굽기
+    // 추출만 읽는다. 하늘 광원(LightComponentBase 파생)에는 없다.
+    const LightBakeLightSettings& LightBakeSettings() const noexcept {
+        return lightBakeSettings_;
+    }
+
+    // 굽기 설정을 바꾼다. 예:
+    //   LightBakeLightSettings settings = light.LightBakeSettings();
+    //   settings.indirectLightingSaturation = 0.5f;
+    //   (void)light.SetLightBakeSettings(settings);
+    // 오류: indirectLightingSaturation이 음수·비유한이면 InvalidArgument(값을 바꾸지 않는다).
+    Result<void> SetLightBakeSettings(const LightBakeLightSettings& settings) noexcept;
+#endif
 
     // 광원 함수 기본값이다(UE 생성자 — LightComponent.cpp:484–487).
     static constexpr double DefaultLightFunctionScale = 1024.0;
@@ -382,6 +399,11 @@ protected:
                    SliderMin = 0, SliderMax = 1,
                    Help = "Brightness factor used where the light function is faded out.")
     float disabledBrightness_ = DefaultDisabledBrightness;
+#if ROCKS_WITH_EDITOR_DATA
+    ROCKS_PROPERTY(EditorOnly, ReadOnly, Name = "lightBakeSettings", Edit, Advanced,
+                   Category = "Light", Help = "Settings of the light bake.")
+    LightBakeLightSettings lightBakeSettings_;
+#endif
     ROCKS_PROPERTY(ReadOnly, Name = "enableLightShaftBloom", Edit, Category = "Light Shafts",
                    DisplayName = "Light Shaft Bloom",
                    Help = "Blur the scene color around the light radially and add it back.")

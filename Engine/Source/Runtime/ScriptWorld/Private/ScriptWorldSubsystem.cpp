@@ -1,5 +1,6 @@
 // Sparks World 서비스(Docs/Design/ScriptRuntime/11-EI3-Plan.ko.md 14절 EI3b1c)와 WorldService
 // 호스트(15-EI3f.ko.md 19.3·19.5절).
+#include "ScriptWorldHooks.h"
 #include "ScriptWorldLog.h"
 
 #include <Base/InitializerList.h>
@@ -37,6 +38,10 @@ ScriptRuntime* RuntimeOf(void* user) noexcept {
     ScriptSession* session = static_cast<ScriptWorldSubsystem*>(user)->Session();
     return session != nullptr ? session->Runtime() : nullptr;
 }
+
+} // namespace
+
+namespace detail {
 
 const char* ServiceHookName(ExternalLifecycleHook hook) noexcept {
     switch (hook) {
@@ -76,10 +81,11 @@ ExternalLifecycleCall ServiceCall(const World& world, ExternalLifecycleHook hook
     return call;
 }
 
-} // namespace
+} // namespace detail
 
 ScriptWorldSubsystem::ScriptWorldSubsystem(Allocator& allocator) noexcept
-    : allocator_(allocator), services_(allocator), physicsQueue_(allocator),
+    : allocator_(allocator), services_(allocator), scriptObjects_(allocator),
+      scriptObjectIndex_(allocator), deferredDestroys_(allocator), physicsQueue_(allocator),
       physicsBatch_(allocator), physicsTargets_(allocator) {
 }
 
@@ -235,6 +241,18 @@ Result<void> ScriptWorldSubsystem::Initialize(World& world) noexcept {
         }
     }
 
+    // 스크립트 객체 host(46장 33.12절 so-D3): 자리까지 잡은 뒤 꽂는다(편집 World는 없다).
+    if (auto hosted = world.SetScriptObjectHost(this); !hosted) {
+        Log::Error(LogScriptWorld,
+                   "World {World} already has another script object host ({Error}); the session "
+                   "stays bound until EndWorld",
+                   world.Name(), ErrorCodeName(hosted.Error()));
+        ClearStages(world);
+        Unwind(world);
+        return hosted;
+    }
+
+    session->SetEntryEndWork(&ApplyDeferredDestroys, this);
     return Result<void>::Success();
 }
 
@@ -270,6 +288,7 @@ void ScriptWorldSubsystem::ReleaseContext() noexcept {
 
 void ScriptWorldSubsystem::Unwind(World& world) noexcept {
     EndServices(world);
+    EndScriptObjects(world);
     ReleaseContext();
     if (ScriptRuntime* runtime = session_ != nullptr ? session_->Runtime() : nullptr;
         runtime != nullptr) {
@@ -377,10 +396,10 @@ Result<void> ScriptWorldSubsystem::CreateServices(World& world) noexcept {
             return pushed;
         }
 
-        ExternalLifecycleCall awake = ServiceCall(world, ExternalLifecycleHook::Awake);
+        ExternalLifecycleCall awake = detail::ServiceCall(world, ExternalLifecycleHook::Awake);
         awake.fresh = true;
         awake.spawning = true;
-        ExternalLifecycleCall enable = ServiceCall(world, ExternalLifecycleHook::Enable);
+        ExternalLifecycleCall enable = detail::ServiceCall(world, ExternalLifecycleHook::Enable);
         enable.spawning = true;
         for (const ExternalLifecycleCall& call : {awake, enable}) {
             // 생성 hook의 fault·오류는 그 생성의 실패다(SL 5.1절 SD43 — instance는 이미 떼어졌다).
@@ -389,7 +408,7 @@ Result<void> ScriptWorldSubsystem::CreateServices(World& world) noexcept {
                 Log::Error(LogScriptWorld,
                            "World {World} could not create Sparks world service {Service}: its "
                            "{Hook} hook {Outcome}",
-                           world.Name(), entry.name, ServiceHookName(call.hook),
+                           world.Name(), entry.name, detail::ServiceHookName(call.hook),
                            ran ? "faulted" : ErrorCodeName(ran.Error()));
                 return Result<void>::Failure(ran ? ErrorCode::DependencyFailed : ran.Error());
             }
@@ -499,7 +518,7 @@ ScriptWorldSubsystem::RunServiceHook(World& world, const ServiceState& state,
         Log::Warning(LogScriptWorld,
                      "World {World} Sparks world service {Service} could not run its {Hook} hook "
                      "({Error})",
-                     world.Name(), state.name, ServiceHookName(call.hook),
+                     world.Name(), state.name, detail::ServiceHookName(call.hook),
                      ErrorCodeName(ran.Error()));
     }
 
@@ -518,7 +537,8 @@ void ScriptWorldSubsystem::StartServices(World& world) noexcept {
         }
 
         // 기반 오류는 끝난 것으로 본다(World 통로와 같다 — 보류 없음). Pending은 관찰자가 푼다.
-        auto ran = RunServiceHook(world, state, ServiceCall(world, ExternalLifecycleHook::Start));
+        auto ran =
+            RunServiceHook(world, state, detail::ServiceCall(world, ExternalLifecycleHook::Start));
         if (!ran || ran.Value() != ExternalLifecycleOutcome::Pending) {
             state.started = true;
         }
@@ -527,7 +547,7 @@ void ScriptWorldSubsystem::StartServices(World& world) noexcept {
 
 void ScriptWorldSubsystem::TickServices(World& world, ExternalLifecycleHook hook,
                                         const TickContext& context) noexcept {
-    ExternalLifecycleCall call = ServiceCall(world, hook);
+    ExternalLifecycleCall call = detail::ServiceCall(world, hook);
     call.deltaSeconds = context.deltaSeconds;
     call.phase = static_cast<uint8>(context.phase);
     call.frameIndex = context.frameIndex;
@@ -550,13 +570,13 @@ void ScriptWorldSubsystem::EndServices(World& world) noexcept {
         ServiceState& state = services_[at - 1];
         if (state.enabled) {
             state.enabled = false;
-            static_cast<void>(
-                RunServiceHook(world, state, ServiceCall(world, ExternalLifecycleHook::Disable)));
+            static_cast<void>(RunServiceHook(
+                world, state, detail::ServiceCall(world, ExternalLifecycleHook::Disable)));
         }
     }
 
     // subsystem은 EndPlay 이유를 받지 않는다(f2b-D7).
-    ExternalLifecycleCall destroy = ServiceCall(world, ExternalLifecycleHook::Destroy);
+    ExternalLifecycleCall destroy = detail::ServiceCall(world, ExternalLifecycleHook::Destroy);
     destroy.endReason = world.Kind() == WorldKind::Tryout ? ExternalEndReason::TryoutEnded
                                                           : ExternalEndReason::Quit;
     for (usize at = services_.Size(); at > 0; --at) {
@@ -624,6 +644,29 @@ void ScriptWorldSubsystem::OnRevision(void* user, ObjectHandle handle,
                                       const ExternalTickDefaults& previous) noexcept {
     auto* self = static_cast<ScriptWorldSubsystem*>(user);
     ServiceState* state = self->FindService(handle);
+    if (state == nullptr && self->FindScriptObject(handle) != nullptr) {
+        // 스크립트 객체는 함수표를 캐시하지 않는다(so-D8): 이 host가 부르지 않는 hook만 알린다.
+        World& world = *self->world_;
+        auto borrowed = world.Objects().Resolve<Object>(world.Access(), handle);
+        auto pointer =
+            borrowed ? borrowed.Value().Get() : Result<Object*>::Failure(borrowed.Error());
+        if (pointer) {
+            const TypeLease type = pointer.Value()->GetType();
+            const RuntimeExternalInstanceOps& ops = type.Ops().externalInstance;
+            if ((ops.lifecycleHooks & detail::UnrunScriptObjectHooks) != 0 ||
+                ops.tickDefaults.set != 0) {
+                const TypeSchema& schema = type.Schema();
+                Log::Error(LogScriptWorld,
+                           "World {World} script object {Class}: its new class revision declares "
+                           "Start or tick hooks or @tick arguments, which a script object host "
+                           "does not run; they are ignored",
+                           world.Name(), StringView(schema.name.Data(), schema.name.Size()));
+            }
+        }
+
+        return;
+    }
+
     if (state == nullptr) {
         ScriptSession::OnRevision(self->world_, handle, previous);
         return;
@@ -691,6 +734,7 @@ void ScriptWorldSubsystem::OnWorldBeginPlay(World& world) noexcept {
 
 void ScriptWorldSubsystem::OnWorldEndPlay(World& world) noexcept {
     EndServices(world);
+    EndScriptObjects(world);
 }
 
 void ScriptWorldSubsystem::Deinitialize(World& world) noexcept {

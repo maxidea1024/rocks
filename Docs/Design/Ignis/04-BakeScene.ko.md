@@ -20,7 +20,7 @@
 | `LightBakeImportanceVolume` | 있으면 | 볼륨 라이트맵 범위, 장면 경계 | UE `ALightmassImportanceVolume`(brush volume). 형상은 ComponentCatalog CD1의 `VolumeShape`(상자·구·캡슐·볼록체)로, PostProcess 볼륨과 같은 구조(형상 컴포넌트 + 역할 컴포넌트)다 |
 | `VolumeLightmapDensityVolume` | 있으면 | 그 안의 볼륨 라이트맵 세분 단계 상한·하한 | UE `AVolumetricLightmapDensityVolume`. 형상은 위와 같다 |
 | `LightBakePortal` | 있으면 | 하늘 표본(7.4.2절) | |
-| Terrain·인스턴스 메시·Polyte 메시 | IG10 전까지는 가림·반사만(Polyte는 대체 메시), Info | | 1.3절 |
+| Terrain·인스턴스 메시·Polyte 메시 | IG10 전까지는 가림·반사만(Polyte는 대체 메시), Info. Terrain은 조합 머티리얼 instance가 생기기 전(IG3e2 전)에는 가림에도 없고 Info만(14.8.4절) | | 1.3절 |
 
 **LOD**는 UE와 같다(결정 IGD22).
 
@@ -43,7 +43,7 @@
 
 **primitive `lightmapType`**(`PrimitiveComponent` 필드, UE `UPrimitiveComponent::LightmapType`·`ELightmapType` — `EN/Classes/Engine/EngineTypes.h:210–222`): `Default`(Static은 라이트맵, Movable은 볼륨 라이트맵)·`ForceSurface`·`ForceVolumetric`. `ForceVolumetric`은 굽기에서는 라이트맵 UV로 간접광 반사에 참여하고(UE 주석과 같다) 런타임에는 볼륨 라이트맵 정책을 받는다(11.3·11.4절).
 
-**광원 `lightBakeSettings`**(`LightComponentBase`, UE `FLightmassLightSettings`·`FLightmassDirectionalLightSettings` — `:2350–2397`):
+**광원 `lightBakeSettings`**(`LightComponent` — 하늘 광원은 갖지 않는다(14.8.1절), UE `FLightmassLightSettings`·`FLightmassDirectionalLightSettings` — `:2350–2397`):
 
 | 필드 | 기본 | 뜻 |
 | --- | --- | --- |
@@ -59,7 +59,7 @@
 | `backend` | `Auto` | 3.3절 |
 | `quality` | `Medium` | 7.7절 |
 | `giSamples`·`stationaryLightShadowSamples`·`volumeLightmapQualityMultiplier` | 0(= 등급 값) | 등급 덮어쓰기 |
-| `maxBounces` | 32 | 경로 최대 반사 수(GPU Lightmass `MaxBounces`), 1–32 |
+| `maxBounces` | 32 | 경로 최대 반사 수(GPU Lightmass는 셰이더 상수 32 — `LightmapPathTracing.usf:124`), 1–32 |
 | `environmentColor`·`environmentIntensity` | 검정·1 | 하늘이 없을 때 탈출 광선 색 |
 | `volumeLightmapDetailCellSize` | 200 cm | 9.5절 |
 | `volumeLightmapMaximumBrickMemoryMiB` | 30 | 넘으면 기하에서 먼 벽돌부터 거둠(10.5절) |
@@ -77,13 +77,13 @@
 
 `BakeScene`의 하늘은 RGBA32F cube 하나(한 변 = sky light `cubemapResolution`)와 Static·Stationary 구분이다.
 
-- **SpecifiedCubemap**: 텍스처 원본을 CPU로 풀어 그대로 쓴다.
+- **SpecifiedCubemap**: 텍스처 빌드 값(쿠킹과 같은 빌드에서 손실 부호화만 뺀 값)을 UE scratch cube 규칙으로 다시 표본한다(14.8.4절 — 하반구 섞기 포함).
 - **CapturedScene**: 런타임 capture(렌더러 RS7a)가 sky light 위치에서 보는 것 전부를 Ignis가 CPU로 계산한다. CPU-only 굽기는 GPU 래스터에 기대면 안 되기 때문이다(계획 14.10절). UE도 capture에 대기·안개·구름·`SkyDistanceThreshold` 밖의 모든 기하를 넣는다.
   1. **대기·안개**: 렌더러의 CPU 참조 함수(`Renderer/SkyAtmosphere.h` — LUT·투과율·`EvaluateSkyAtmospherePixel`, `Renderer/HeightFog.h`)로 cube texel마다 계산한다.
   2. **볼륨 구름**: 구름 머티리얼(볼륨 도메인)을 `BakeMaterialEvaluator`로 3D 점에서 평가하고(6.4절), 렌더러 CPU 참조식(`Renderer/VolumetricCloud.h` — 층 범위·표본 수·위상 함수·octave)으로 ray march한다. 런타임 capture와 같은 식이다.
   3. **먼 기하**: Mobility와 관계없이 보이는 primitive 가운데 sky light에서 `skyDistanceThreshold`보다 먼 것을 "하늘 전용 기하"로 `BakeScene`에 넣는다. worker가 하늘 capture 커널(8.3.2절 `IgnisSkyCapture`, CPU도 같은 식)로 cube 방향마다 광선을 쏘아 닿은 표면의 나가는 휘도를 7.4절 경로 추적으로 계산한다(emissive + 직접광 + 간접광, diffuse). 하늘 전용 기하는 라이트맵을 받지 않고 장면 경로 추적의 가림에도 들지 않는다(capture에만 쓴다).
   4. 런타임 capture와 다른 점은 먼 표면의 specular를 넣지 않는 것 하나다(굽기는 diffuse만 계산 — 6.2절). 이 차이는 15.2절 UE 차이 표에 적는다.
-- 하늘 cube에서 중요도 표본용 CDF(면마다 휘도 × 입체각)를 만든다. 두 백엔드가 같은 표를 쓴다.
+- 하늘 cube에서 중요도 표본용 CDF(면마다 휘도 × 입체각)를 만든다. 하반구를 섞은 cube로 만든다. 두 백엔드가 같은 표를 쓴다.
 
 ### 4.4 기하
 
@@ -94,9 +94,9 @@
 ### 4.5 파일 형식
 
 ```
-BakeScene 파일 = 머리 + chunk 목록
-머리: 매직 "RIGB", 형식 판, revision(BLAKE3 256 bit), chunk 표(종류·offset·크기·해시)
-chunk: Settings | Meshes | Instances | Allocations | MaterialSurfaces | Lights | Sky | Volumes | Portals | StationaryChannels
+BakeScene 파일 = 헤더 + chunk 목록
+헤더: 매직 "RIGB", 형식 판, revision(BLAKE3 256 bit), chunk 테이블(종류·offset·크기·해시)
+chunk: Settings | Meshes | Instances | Allocations | MaterialCombos | MaterialSurfaces | Lights | Sky | Volumes | Portals | StationaryChannels
 ```
 
 - chunk는 zstd로 압축한다(Core 압축 모듈). 각 chunk 해시와 revision을 읽을 때 대조해 다르면 `CorruptData`다.
@@ -116,7 +116,7 @@ chunk: Settings | Meshes | Instances | Allocations | MaterialSurfaces | Lights |
 | `IGN005` 머티리얼 미지원 연산 | Error | 6.5절 |
 | `IGN006` 중요도 볼륨 없음 | Warning | 볼륨 라이트맵 범위를 Static 기하 경계로 대신함 |
 | `IGN007` Stationary 채널 넘침 | Warning | 9.3절 |
-| `IGN008` 하늘 capture 자원 없음 | Error | CapturedScene인데 구름 머티리얼·대기 설정을 읽지 못함(원인 포함) |
+| `IGN008` 하늘 capture 자원 없음 | Error | CapturedScene인데 구름 머티리얼·대기 설정을 읽지 못함(원인 포함). 사유 1 = CapturedScene 미구현(IG6 전 — 14.8.4절) |
 | `IGN009` LOD 사이 라이트맵 UV 불일치 | Warning | LOD가 라이트맵을 공유하는데(4.1절) UV가 맞지 않음 |
 | `IGN010` 아직 굽지 않는 대상 | Info | Terrain·인스턴스 메시·Polyte(IG10 전) |
 | `IGN011` 광원 함수 무시 | Warning | 7.4.1절 |
@@ -134,3 +134,10 @@ chunk: Settings | Meshes | Instances | Allocations | MaterialSurfaces | Lights |
 | `IGN023` 텍스처 원본 없음 | Warning | 6.4절. 쿠킹 데이터(손실 압축)를 풀어 평가함(텍스처 경로) |
 | `IGN024` 볼륨 벽돌 거둠 | Warning | 10.5절. 메모리 상한으로 거둔 벽돌 수 |
 | `IGN025` 재개 불가 | Info | 12.3절. manifest와 다른 항목 이름과 함께 처음부터 굽는다 |
+| `IGN026` 굽기 설정 범위 밖 | Error | `LightBakeWorldSettings` 필드 값이 범위 밖(14.8.1절). detail = 필드 번호 |
+| `IGN027` 미리 계산한 조명 끔 | Info | WorldSettings `forceNoPrecomputedLighting` — 굽지 않음 |
+| `IGN028` 볼륨 형상 없음 | Warning | 볼륨 역할 컴포넌트의 부모가 Shape가 아니거나 형상을 얻지 못함(14.8.2절). 그 볼륨은 쓰지 않음 |
+| `IGN029` 하늘 광원 여럿 | Warning | 굽기 키가 가장 작은 하늘 하나만 씀(IGD35). 쓰지 않은 쪽마다 |
+| `IGN030` 참조 텍스처 없음 | Error | 하늘 cubemap·IES 텍스처가 비었거나, 형이 다르거나, 읽거나 빌드할 수 없음(14.8.4절) |
+| `IGN031` 라이트맵 설정 제약 적용 | Warning | 추출이 메시 라이트맵 좌표 번호·해상도를 제약으로 바꿈(14.7.3절 (3)항 `LightmapSettingAdjusted`). 메시 에셋마다 |
+| `IGN032` 메시 원본 없음 | Error | 컴포넌트가 쓰는 메시 패키지를 에디터 집합에서 열 수 없거나 원본 LOD 빌드가 실패함(14.8.4절 "원본 열기"). 메시 에셋마다 |

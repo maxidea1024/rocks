@@ -475,10 +475,13 @@ TEST(ShellAssetKinds_TableRowsAreDistinctAndNamed) {
             Span<const char>(rows[at].toolName.Data(), rows[at].toolName.ByteCount())));
         CHECK(!Text(rows[at].displayName).IsEmpty());
         CHECK(!rows[at].icon.IsNull());
-        // LevelAsset은 ShellLevels 몫, Material은 EditorMaterial 몫이다(겹치면 그 등록이
-        // AlreadyExists — MaterialEditor 5.8절).
+        // LevelAsset은 ShellLevels 몫, Material은 EditorMaterial 몫, StaticMesh·SkeletalMesh는
+        // EditorMesh 몫이다(겹치면 그 등록이 AlreadyExists — MaterialEditor 5.8절·MeshEditor
+        // 6.4절).
         CHECK(rows[at].toolName != "LevelAsset");
         CHECK(rows[at].toolName != "Material");
+        CHECK(rows[at].toolName != "StaticMesh");
+        CHECK(rows[at].toolName != "SkeletalMesh");
         for (usize other = at + 1; other < rows.Size(); ++other) {
             CHECK(rows[at].toolName != rows[other].toolName);
         }

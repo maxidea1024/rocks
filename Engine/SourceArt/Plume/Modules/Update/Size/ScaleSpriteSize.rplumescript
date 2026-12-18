@@ -1,0 +1,1353 @@
+// ScaleSpriteSize: particle update module, converted from the UE graph (Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.21-UpdateAppearanceModules.ko.md PU4f4a).
+// Asset id 64a3f055-93ef-4965-8159-e00fcf1ba959.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Module"
+  },
+  "version": {
+    "id": "544260db-6bd3-44f3-9e53-54283abd1ef9",
+    "properties": {
+      "version.major": 1,
+      "version.minor": 1,
+      "libraryVisibility": "Library",
+      "category": "Size",
+      "description": "Takes the initial particle scale as set in the spawn script, and scales it by a scale factor.",
+      "moduleUsageMask": 160,
+      "numericOutputTypeSelection": "Largest",
+      "changeNote": "\r\nAdded quick-use dropdowns for scaling by curve and uniform vs non-uniform scaling.\r\n\r\nDefaults to a uniform curve which is common. To get back to the old default behavior, set the dropdown to Non-Uniform.",
+      "moduleDependencies[0]": "{}",
+      "moduleDependencies[0].id": "UpdateAge",
+      "moduleDependencies[0].type": "PreDependency",
+      "moduleDependencies[0].scriptConstraint": "SameScript"
+    },
+    "variables": [
+      {
+        "name": "Module.Uniform Curve Sprite Scale",
+        "type": "dataPort",
+        "defaultMode": "Custom"
+      },
+      {
+        "name": "Module.Uniform Curve Index",
+        "type": "float",
+        "defaultMode": "Binding",
+        "defaultBinding": "Particles.NormalizedAge"
+      },
+      {
+        "name": "Module.Non-Uniform Curve Sprite Scale",
+        "type": "dataPort",
+        "defaultMode": "Custom"
+      },
+      {
+        "name": "Module.Non-Uniform Curve Index",
+        "type": "float",
+        "defaultMode": "Binding",
+        "defaultBinding": "Particles.NormalizedAge"
+      },
+      {
+        "name": "Module.Initial Sprite Size",
+        "type": "vec2",
+        "defaultMode": "Binding",
+        "defaultBinding": "Particles.Initial.SpriteSize"
+      }
+    ]
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "9f248fea-daf0-5a4f-8600-ba555452f622",
+    "graphs": [
+      {
+        "id": "9f248fea-daf0-5a4f-8600-ba555452f622",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "b10cff6f-3763-5d52-a789-898189fa5284",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [],
+                "role": "Module",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 864.0,
+              "y": -368.0
+            }
+          },
+          {
+            "id": "5b23d7fd-53aa-5d41-99bb-00125124241c",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "InputMap",
+                "type": "parameterMap",
+                "defaultValue": "",
+                "callSortPriority": 1,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -2704.0,
+              "y": -224.0
+            }
+          },
+          {
+            "id": "b363265d-9fa6-5b54-8c48-cbe476390f09",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Local.Module.Initial Sprite Size",
+                    "type": "vec2",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Scale Factor",
+                    "type": "vec2",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Transient.SpriteSizeScaleFactor",
+                    "type": "vec2",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Local.Module.Initial Sprite Size Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAA="
+                }
+              },
+              "Module.Scale Factor Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPwAAgD8="
+                }
+              },
+              "Transient.SpriteSizeScaleFactor Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPwAAgD8="
+                }
+              }
+            },
+            "layout": {
+              "x": -1296.0,
+              "y": -112.0
+            }
+          },
+          {
+            "id": "50391199-bbc3-503f-bdc4-2feb91fdeeff",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Particles.SpriteSize",
+                    "type": "vec2",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Transient.SpriteSizeScaleFactor",
+                    "type": "vec2",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": -480.0,
+              "y": -192.0
+            }
+          },
+          {
+            "id": "b29c25f8-6fc0-523c-bd0b-c6a077593abc",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul"
+              }
+            },
+            "layout": {
+              "x": -880.0,
+              "y": 16.0
+            }
+          },
+          {
+            "id": "9c1d0092-5379-5642-919f-f2a0f31a8468",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul"
+              }
+            },
+            "layout": {
+              "x": -736.0,
+              "y": -144.0
+            }
+          },
+          {
+            "id": "fbe629cf-9f1e-514c-b17b-11250a7e12bd",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Enum",
+                "enumType": "PlumeScaleSpriteSize",
+                "caseCount": 4,
+                "inputParameter": "Scale Sprite Size Mode",
+                "exposeAsPin": false,
+                "switchConstant": "",
+                "outputs": [
+                  {
+                    "name": "NiagaraParameterMap",
+                    "type": "parameterMap",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 304.0,
+              "y": -384.0
+            }
+          },
+          {
+            "id": "633c7550-e2a6-537e-a08f-4a367a1760d8",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Module.Initial Sprite Size",
+                    "type": "vec2",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Module.Initial Sprite Size Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAA="
+                }
+              }
+            },
+            "layout": {
+              "x": -2240.0,
+              "y": -112.0
+            }
+          },
+          {
+            "id": "e089a830-b440-5255-a236-22f657415064",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Local.Module.Initial Sprite Size",
+                    "type": "vec2",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": -1840.0,
+              "y": -208.0
+            }
+          },
+          {
+            "id": "34b91502-d7af-5c94-8711-c250abf87a9e",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Local.Module.Initial Sprite Size",
+                    "type": "vec2",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Transient.SpriteSizeScaleFactor",
+                    "type": "vec2",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Uniform Curve Sprite Scale",
+                    "type": "dataPort",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Uniform Curve Index",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Uniform Curve Scale",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Local.Module.Initial Sprite Size Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAA="
+                }
+              },
+              "Transient.SpriteSizeScaleFactor Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPwAAgD8="
+                }
+              },
+              "Module.Uniform Curve Index Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Module.Uniform Curve Scale Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPw=="
+                }
+              }
+            },
+            "layout": {
+              "x": -1392.0,
+              "y": -560.0
+            }
+          },
+          {
+            "id": "d795bdaa-9774-5d0d-aae7-d115cbb11789",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Particles.SpriteSize",
+                    "type": "vec2",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Transient.SpriteSizeScaleFactor",
+                    "type": "vec2",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": -112.0,
+              "y": -656.0
+            }
+          },
+          {
+            "id": "50befdd7-1fe2-5e83-a477-9fb1f20629ec",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul"
+              }
+            },
+            "layout": {
+              "x": -544.0,
+              "y": -464.0
+            }
+          },
+          {
+            "id": "17774dd3-91ab-543f-9508-0ec64cbc9f77",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul"
+              }
+            },
+            "layout": {
+              "x": -336.0,
+              "y": -592.0
+            }
+          },
+          {
+            "id": "3c7845a0-9161-5890-8c1b-4932ef489343",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "SampleCurve",
+                "script": "00000000-0000-0000-0000-000000000000",
+                "scriptVersion": "00000000-0000-0000-0000-000000000000",
+                "function": "SampleCurve",
+                "portType": "Curve",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Curve",
+                    "type": "dataPort",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "X",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Value",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": -928.0,
+              "y": -416.0
+            }
+          },
+          {
+            "id": "b4d96c34-bc1a-56be-af7a-3835711fd292",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": true,
+                "name": "UniformCurve",
+                "type": "dataPort",
+                "defaultValue": "",
+                "callSortPriority": 2,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": false
+              }
+            },
+            "layout": {
+              "x": -1616.0,
+              "y": -448.0
+            }
+          },
+          {
+            "id": "77e8fc0e-3445-58b3-b611-65be0fcb3839",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul"
+              }
+            },
+            "layout": {
+              "x": -704.0,
+              "y": -336.0
+            }
+          },
+          {
+            "id": "4ef3e6d6-a042-51d5-b95e-c8d90da59df6",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Local.Module.Initial Sprite Size",
+                    "type": "vec2",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Uniform Scale Factor",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Transient.SpriteSizeScaleFactor",
+                    "type": "vec2",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Local.Module.Initial Sprite Size Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAA="
+                }
+              },
+              "Module.Uniform Scale Factor Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPw=="
+                }
+              },
+              "Transient.SpriteSizeScaleFactor Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPwAAgD8="
+                }
+              }
+            },
+            "layout": {
+              "x": -1264.0,
+              "y": -896.0
+            }
+          },
+          {
+            "id": "d456fe80-3e8c-5645-b1e1-eb9f7ff10e4d",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Particles.SpriteSize",
+                    "type": "vec2",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Transient.SpriteSizeScaleFactor",
+                    "type": "vec2",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": -144.0,
+              "y": -976.0
+            }
+          },
+          {
+            "id": "3e965ae6-080e-53ef-b616-c9daecda5694",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul"
+              }
+            },
+            "layout": {
+              "x": -848.0,
+              "y": -768.0
+            }
+          },
+          {
+            "id": "faaab5e1-f08e-599d-a32d-ba48acc7144a",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul"
+              }
+            },
+            "layout": {
+              "x": -704.0,
+              "y": -928.0
+            }
+          },
+          {
+            "id": "36b2ccdd-d66d-5212-9f32-1f5ef5123e62",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Local.Module.Initial Sprite Size",
+                    "type": "vec2",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Transient.SpriteSizeScaleFactor",
+                    "type": "vec2",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Non-Uniform Curve Scale",
+                    "type": "vec2",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Non-Uniform Curve Sprite Scale",
+                    "type": "dataPort",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Non-Uniform Curve Index",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Local.Module.Initial Sprite Size Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAA="
+                }
+              },
+              "Transient.SpriteSizeScaleFactor Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPwAAgD8="
+                }
+              },
+              "Module.Non-Uniform Curve Scale Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPwAAgD8="
+                }
+              },
+              "Module.Non-Uniform Curve Index Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": -1360.0,
+              "y": 352.0
+            }
+          },
+          {
+            "id": "9f7669c2-1b1f-5401-a7e8-104713f28d7e",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Particles.SpriteSize",
+                    "type": "vec2",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Transient.SpriteSizeScaleFactor",
+                    "type": "vec2",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": -80.0,
+              "y": 256.0
+            }
+          },
+          {
+            "id": "f0b70bf4-98f3-5a6b-85aa-1f7d6a7cac19",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul"
+              }
+            },
+            "layout": {
+              "x": -512.0,
+              "y": 448.0
+            }
+          },
+          {
+            "id": "0903343c-5d26-5926-b1bb-0b126c7de52f",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul"
+              }
+            },
+            "layout": {
+              "x": -304.0,
+              "y": 320.0
+            }
+          },
+          {
+            "id": "90161744-f3df-5804-8f6c-223490e870d0",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "SampleVector2DCurve",
+                "script": "00000000-0000-0000-0000-000000000000",
+                "scriptVersion": "00000000-0000-0000-0000-000000000000",
+                "function": "SampleVector2DCurve",
+                "portType": "Vector2DCurve",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Vector2DCurve",
+                    "type": "dataPort",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "X",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Value",
+                    "type": "vec2",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": -928.0,
+              "y": 496.0
+            }
+          },
+          {
+            "id": "263f20e5-de59-53a9-baad-a19caf38a056",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul"
+              }
+            },
+            "layout": {
+              "x": -704.0,
+              "y": 560.0
+            }
+          },
+          {
+            "id": "ad508cb4-d38e-519f-92af-2594a86026e0",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": true,
+                "name": "NonUniformCurve",
+                "type": "dataPort",
+                "defaultValue": "",
+                "callSortPriority": 3,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": false
+              }
+            },
+            "layout": {
+              "x": -1616.0,
+              "y": 480.0
+            }
+          },
+          {
+            "id": "a226e25a-348b-55cb-b7c6-60c7a875b8a0",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Scale Sprite Size Mode",
+                "type": "PlumeScaleSpriteSize",
+                "defaultValue": "AQAAAA==",
+                "callSortPriority": -10,
+                "isStatic": true,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -400.0,
+              "y": 0.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "fbe629cf-9f1e-514c-b17b-11250a7e12bd",
+              "NiagaraParameterMap"
+            ],
+            "to": [
+              "b10cff6f-3763-5d52-a789-898189fa5284",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "e089a830-b440-5255-a236-22f657415064",
+              "Dest"
+            ],
+            "to": [
+              "b363265d-9fa6-5b54-8c48-cbe476390f09",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "e089a830-b440-5255-a236-22f657415064",
+              "Dest"
+            ],
+            "to": [
+              "50391199-bbc3-503f-bdc4-2feb91fdeeff",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "9c1d0092-5379-5642-919f-f2a0f31a8468",
+              "Result"
+            ],
+            "to": [
+              "50391199-bbc3-503f-bdc4-2feb91fdeeff",
+              "Particles.SpriteSize"
+            ]
+          },
+          {
+            "from": [
+              "b29c25f8-6fc0-523c-bd0b-c6a077593abc",
+              "Result"
+            ],
+            "to": [
+              "50391199-bbc3-503f-bdc4-2feb91fdeeff",
+              "Transient.SpriteSizeScaleFactor"
+            ]
+          },
+          {
+            "from": [
+              "b363265d-9fa6-5b54-8c48-cbe476390f09",
+              "Module.Scale Factor"
+            ],
+            "to": [
+              "b29c25f8-6fc0-523c-bd0b-c6a077593abc",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "b363265d-9fa6-5b54-8c48-cbe476390f09",
+              "Transient.SpriteSizeScaleFactor"
+            ],
+            "to": [
+              "b29c25f8-6fc0-523c-bd0b-c6a077593abc",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "b363265d-9fa6-5b54-8c48-cbe476390f09",
+              "Local.Module.Initial Sprite Size"
+            ],
+            "to": [
+              "9c1d0092-5379-5642-919f-f2a0f31a8468",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "b29c25f8-6fc0-523c-bd0b-c6a077593abc",
+              "Result"
+            ],
+            "to": [
+              "9c1d0092-5379-5642-919f-f2a0f31a8468",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "d456fe80-3e8c-5645-b1e1-eb9f7ff10e4d",
+              "Dest"
+            ],
+            "to": [
+              "fbe629cf-9f1e-514c-b17b-11250a7e12bd",
+              "NiagaraParameterMap if Uniform"
+            ]
+          },
+          {
+            "from": [
+              "d795bdaa-9774-5d0d-aae7-d115cbb11789",
+              "Dest"
+            ],
+            "to": [
+              "fbe629cf-9f1e-514c-b17b-11250a7e12bd",
+              "NiagaraParameterMap if UniformCurve"
+            ]
+          },
+          {
+            "from": [
+              "50391199-bbc3-503f-bdc4-2feb91fdeeff",
+              "Dest"
+            ],
+            "to": [
+              "fbe629cf-9f1e-514c-b17b-11250a7e12bd",
+              "NiagaraParameterMap if NonUniform"
+            ]
+          },
+          {
+            "from": [
+              "9f7669c2-1b1f-5401-a7e8-104713f28d7e",
+              "Dest"
+            ],
+            "to": [
+              "fbe629cf-9f1e-514c-b17b-11250a7e12bd",
+              "NiagaraParameterMap if NonUniformCurve"
+            ]
+          },
+          {
+            "from": [
+              "5b23d7fd-53aa-5d41-99bb-00125124241c",
+              "Output"
+            ],
+            "to": [
+              "633c7550-e2a6-537e-a08f-4a367a1760d8",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "5b23d7fd-53aa-5d41-99bb-00125124241c",
+              "Output"
+            ],
+            "to": [
+              "e089a830-b440-5255-a236-22f657415064",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "633c7550-e2a6-537e-a08f-4a367a1760d8",
+              "Module.Initial Sprite Size"
+            ],
+            "to": [
+              "e089a830-b440-5255-a236-22f657415064",
+              "Local.Module.Initial Sprite Size"
+            ]
+          },
+          {
+            "from": [
+              "b4d96c34-bc1a-56be-af7a-3835711fd292",
+              "Output"
+            ],
+            "to": [
+              "34b91502-d7af-5c94-8711-c250abf87a9e",
+              "Module.Uniform Curve Sprite Scale Default"
+            ]
+          },
+          {
+            "from": [
+              "e089a830-b440-5255-a236-22f657415064",
+              "Dest"
+            ],
+            "to": [
+              "34b91502-d7af-5c94-8711-c250abf87a9e",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "e089a830-b440-5255-a236-22f657415064",
+              "Dest"
+            ],
+            "to": [
+              "d795bdaa-9774-5d0d-aae7-d115cbb11789",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "17774dd3-91ab-543f-9508-0ec64cbc9f77",
+              "Result"
+            ],
+            "to": [
+              "d795bdaa-9774-5d0d-aae7-d115cbb11789",
+              "Particles.SpriteSize"
+            ]
+          },
+          {
+            "from": [
+              "50befdd7-1fe2-5e83-a477-9fb1f20629ec",
+              "Result"
+            ],
+            "to": [
+              "d795bdaa-9774-5d0d-aae7-d115cbb11789",
+              "Transient.SpriteSizeScaleFactor"
+            ]
+          },
+          {
+            "from": [
+              "34b91502-d7af-5c94-8711-c250abf87a9e",
+              "Transient.SpriteSizeScaleFactor"
+            ],
+            "to": [
+              "50befdd7-1fe2-5e83-a477-9fb1f20629ec",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "77e8fc0e-3445-58b3-b611-65be0fcb3839",
+              "Result"
+            ],
+            "to": [
+              "50befdd7-1fe2-5e83-a477-9fb1f20629ec",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "34b91502-d7af-5c94-8711-c250abf87a9e",
+              "Local.Module.Initial Sprite Size"
+            ],
+            "to": [
+              "17774dd3-91ab-543f-9508-0ec64cbc9f77",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "50befdd7-1fe2-5e83-a477-9fb1f20629ec",
+              "Result"
+            ],
+            "to": [
+              "17774dd3-91ab-543f-9508-0ec64cbc9f77",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "34b91502-d7af-5c94-8711-c250abf87a9e",
+              "Module.Uniform Curve Sprite Scale"
+            ],
+            "to": [
+              "3c7845a0-9161-5890-8c1b-4932ef489343",
+              "Curve"
+            ]
+          },
+          {
+            "from": [
+              "34b91502-d7af-5c94-8711-c250abf87a9e",
+              "Module.Uniform Curve Index"
+            ],
+            "to": [
+              "3c7845a0-9161-5890-8c1b-4932ef489343",
+              "X"
+            ]
+          },
+          {
+            "from": [
+              "3c7845a0-9161-5890-8c1b-4932ef489343",
+              "Value"
+            ],
+            "to": [
+              "77e8fc0e-3445-58b3-b611-65be0fcb3839",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "34b91502-d7af-5c94-8711-c250abf87a9e",
+              "Module.Uniform Curve Scale"
+            ],
+            "to": [
+              "77e8fc0e-3445-58b3-b611-65be0fcb3839",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "e089a830-b440-5255-a236-22f657415064",
+              "Dest"
+            ],
+            "to": [
+              "4ef3e6d6-a042-51d5-b95e-c8d90da59df6",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "e089a830-b440-5255-a236-22f657415064",
+              "Dest"
+            ],
+            "to": [
+              "d456fe80-3e8c-5645-b1e1-eb9f7ff10e4d",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "faaab5e1-f08e-599d-a32d-ba48acc7144a",
+              "Result"
+            ],
+            "to": [
+              "d456fe80-3e8c-5645-b1e1-eb9f7ff10e4d",
+              "Particles.SpriteSize"
+            ]
+          },
+          {
+            "from": [
+              "3e965ae6-080e-53ef-b616-c9daecda5694",
+              "Result"
+            ],
+            "to": [
+              "d456fe80-3e8c-5645-b1e1-eb9f7ff10e4d",
+              "Transient.SpriteSizeScaleFactor"
+            ]
+          },
+          {
+            "from": [
+              "4ef3e6d6-a042-51d5-b95e-c8d90da59df6",
+              "Module.Uniform Scale Factor"
+            ],
+            "to": [
+              "3e965ae6-080e-53ef-b616-c9daecda5694",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "4ef3e6d6-a042-51d5-b95e-c8d90da59df6",
+              "Transient.SpriteSizeScaleFactor"
+            ],
+            "to": [
+              "3e965ae6-080e-53ef-b616-c9daecda5694",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "4ef3e6d6-a042-51d5-b95e-c8d90da59df6",
+              "Local.Module.Initial Sprite Size"
+            ],
+            "to": [
+              "faaab5e1-f08e-599d-a32d-ba48acc7144a",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "3e965ae6-080e-53ef-b616-c9daecda5694",
+              "Result"
+            ],
+            "to": [
+              "faaab5e1-f08e-599d-a32d-ba48acc7144a",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "ad508cb4-d38e-519f-92af-2594a86026e0",
+              "Output"
+            ],
+            "to": [
+              "36b2ccdd-d66d-5212-9f32-1f5ef5123e62",
+              "Module.Non-Uniform Curve Sprite Scale Default"
+            ]
+          },
+          {
+            "from": [
+              "e089a830-b440-5255-a236-22f657415064",
+              "Dest"
+            ],
+            "to": [
+              "36b2ccdd-d66d-5212-9f32-1f5ef5123e62",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "e089a830-b440-5255-a236-22f657415064",
+              "Dest"
+            ],
+            "to": [
+              "9f7669c2-1b1f-5401-a7e8-104713f28d7e",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "0903343c-5d26-5926-b1bb-0b126c7de52f",
+              "Result"
+            ],
+            "to": [
+              "9f7669c2-1b1f-5401-a7e8-104713f28d7e",
+              "Particles.SpriteSize"
+            ]
+          },
+          {
+            "from": [
+              "f0b70bf4-98f3-5a6b-85aa-1f7d6a7cac19",
+              "Result"
+            ],
+            "to": [
+              "9f7669c2-1b1f-5401-a7e8-104713f28d7e",
+              "Transient.SpriteSizeScaleFactor"
+            ]
+          },
+          {
+            "from": [
+              "36b2ccdd-d66d-5212-9f32-1f5ef5123e62",
+              "Transient.SpriteSizeScaleFactor"
+            ],
+            "to": [
+              "f0b70bf4-98f3-5a6b-85aa-1f7d6a7cac19",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "263f20e5-de59-53a9-baad-a19caf38a056",
+              "Result"
+            ],
+            "to": [
+              "f0b70bf4-98f3-5a6b-85aa-1f7d6a7cac19",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "36b2ccdd-d66d-5212-9f32-1f5ef5123e62",
+              "Local.Module.Initial Sprite Size"
+            ],
+            "to": [
+              "0903343c-5d26-5926-b1bb-0b126c7de52f",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "f0b70bf4-98f3-5a6b-85aa-1f7d6a7cac19",
+              "Result"
+            ],
+            "to": [
+              "0903343c-5d26-5926-b1bb-0b126c7de52f",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "36b2ccdd-d66d-5212-9f32-1f5ef5123e62",
+              "Module.Non-Uniform Curve Sprite Scale"
+            ],
+            "to": [
+              "90161744-f3df-5804-8f6c-223490e870d0",
+              "Vector2DCurve"
+            ]
+          },
+          {
+            "from": [
+              "36b2ccdd-d66d-5212-9f32-1f5ef5123e62",
+              "Module.Non-Uniform Curve Index"
+            ],
+            "to": [
+              "90161744-f3df-5804-8f6c-223490e870d0",
+              "X"
+            ]
+          },
+          {
+            "from": [
+              "90161744-f3df-5804-8f6c-223490e870d0",
+              "Value"
+            ],
+            "to": [
+              "263f20e5-de59-53a9-baad-a19caf38a056",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "36b2ccdd-d66d-5212-9f32-1f5ef5123e62",
+              "Module.Non-Uniform Curve Scale"
+            ],
+            "to": [
+              "263f20e5-de59-53a9-baad-a19caf38a056",
+              "B"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

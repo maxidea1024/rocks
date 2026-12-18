@@ -7,6 +7,8 @@
 #include <AssetRuntime/AssetPrepareService.h>
 #include <EngineAssets/EngineAssetManager.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
+#include <Localization/CultureTag.h>
+#include <Localization/TextContext.h>
 #include <ModuleLoader/HostServices.h>
 #include <Platform/Atomics.h>
 #include <Platform/File.h>
@@ -95,7 +97,8 @@ Result<void> ReadManifestFile(platform::FileSystem& files, StringView path, uint
 } // namespace engine_assets_detail
 
 EngineAssetsSubsystem::EngineAssetsSubsystem(Allocator& allocator) noexcept
-    : allocator_(&allocator), cookedRoot_(allocator), profile_(allocator) {
+    : allocator_(&allocator), cookedRoot_(allocator), profile_(allocator), assetCulture_(allocator),
+      failedCulture_(allocator) {
 }
 
 EngineAssetsSubsystem::~EngineAssetsSubsystem() {
@@ -232,6 +235,8 @@ Result<void> EngineAssetsSubsystem::Initialize(Engine& engine) noexcept {
                   cookedRoot_.View(), profile_.View(), manifest_->entries.Size());
     }
 
+    // 시작 로드(첫 프레임 전 LoadBlocking·레벨)도 텍스트 언어의 판을 쓴다.
+    SyncAssetCulture();
     return Result<void>::Success();
 }
 
@@ -386,6 +391,7 @@ Result<void> EngineAssetsSubsystem::InitializeCookedManifest(AssetDiagnostic& di
 
 // 프레임·종료 단계는 Initialize가 성공한 뒤에만 불린다(엔진 규칙) — manager_가 있다.
 void EngineAssetsSubsystem::OnFrameBegin(Engine&) noexcept {
+    SyncAssetCulture();
     auto pumped = manager_->Pump(engine_assets_detail::ReadPumpBudget());
     if (!pumped) {
         // 프레임 안 Pump가 실패하는 경우(Shutdown 뒤 ShuttingDown 등)는 되돌아오지 않는다 — 처음
@@ -418,6 +424,59 @@ void EngineAssetsSubsystem::OnFrameEnd(Engine& engine) noexcept {
     }
 
     StepGarbageCollection();
+}
+
+void EngineAssetsSubsystem::SyncAssetCulture() noexcept {
+    // 에디터 Engine은 판으로 바꾸지 않는다(UE Linker.cpp "The editor must not redirect packages for
+    // localization" — 미리보기 언어는 문구만, 판은 Standalone 실행의 언어 인자가 고른다). 원천
+    // 모드는 판 짝 테이블이 없다(LZ5d5 — Sandbox 원천 모드의 짝은 후속).
+    if (engine_->IsEditor() || preparer_ != nullptr) {
+        return;
+    }
+
+    // 공급자는 설치한 범위가 닫힐 때까지만 유효하다 — 쥐지 않고 부를 때마다 묻는다.
+    const TextContextProvider* provider = DefaultTextContextProvider();
+    if (provider == nullptr) {
+        return;
+    }
+
+    const TextContextSnapshot context = provider->Acquire();
+    if (context.Revision() == textRevision_) {
+        return;
+    }
+
+    // 같은 언어의 catalog 재게시도 revision이 바뀐다 — 언어가 같으면 표를 다시 짓지 않는다.
+    textRevision_ = context.Revision();
+    const StringView culture = context.Culture();
+    if (culture == assetCulture_.View() || culture == failedCulture_.View()) {
+        return;
+    }
+
+    // 이름을 먼저 복사해 두고(실패하면 표를 바꾸지 않는다) 표를 바꾼 뒤에 옮긴다.
+    String next(*allocator_);
+    Result<void> set = next.TryAppend(culture);
+    if (set) {
+        auto tag = CultureTag::Parse(culture);
+        set = tag ? manager_->SetAssetCulture(tag.Value()) : Result<void>::Failure(tag.Error());
+    }
+
+    if (!set) {
+        // 앞 언어의 판을 그대로 쓴다. 같은 언어는 다른 언어가 올 때까지 다시 하지 않는다(이름
+        // 복사가 실패하면 다음 revision에 다시 해 본다).
+        ++stats_.assetCultureFailures;
+        failedCulture_.Clear();
+        (void)failedCulture_.TryAppend(culture);
+        Log::Warning(LogEngineAssets,
+                     "Localized asset versions for culture '{Culture}' could not be selected: "
+                     "{Error}; keeping '{Previous}'",
+                     culture, ErrorCodeName(set.Error()), assetCulture_.View());
+        return;
+    }
+
+    assetCulture_ = Move(next);
+    failedCulture_.Clear();
+    ++stats_.assetCultureChanges;
+    Log::Info(LogEngineAssets, "Localized asset versions follow culture '{Culture}'", culture);
 }
 
 void EngineAssetsSubsystem::StepGarbageCollection() noexcept {

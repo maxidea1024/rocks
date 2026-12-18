@@ -9,11 +9,14 @@
 #include <Base/InitializerList.h>
 #include <Core/FileRead.h>
 #include <Core/Text/String.h>
+#include <Localization/Text.h>
 #include <Platform/File.h>
 #include <Plume/PlumeCompiledFormat.h>
 #include <Plume/PlumeEngineScriptIds.h>
 #include <Plume/PlumeEngineTypes.h>
 #include <Plume/PlumeModule.h>
+#include <PlumeCompiler/PlumeCompileMessage.h>
+#include <PlumeCompiler/PlumeCompileTag.h>
 #include <PlumeCompiler/PlumeCompileVariables.h>
 #include <PlumeCompiler/PlumeCompiledSystemWriter.h>
 #include <PlumeCompiler/PlumeLiveConstantValues.h>
@@ -145,6 +148,12 @@ inline bool BenchListEngineFiles(StringView relative, StringView extension, Allo
     return true;
 }
 
+// 텍스트 원문이 source인가(가져온 버전의 category·description·changeNote 등).
+inline bool BenchTextIs(const Text& text, StringView source) noexcept {
+    TextPersistentView view;
+    return text.TryGetPersistentForm(view) && view.source == source;
+}
+
 // 고정 id 표에서 id의 줄이다(표에 없으면 준비 실패 — 시험 결함).
 inline const PlumeEngineScriptEntry& BenchEntry(AssetId id) noexcept {
     for (const PlumeEngineScriptEntry& entry : PlumeEngineScripts) {
@@ -252,6 +261,19 @@ public:
         return *value.Value();
     }
 
+    // 엔진 스크립트 id의 노출 버전이다(테이블 차례로 가져오므로 테이블 줄 번호로 찾는다).
+    const PlumeScriptVersion& VersionOf(AssetId id) const noexcept {
+        for (usize index = 0; index < sizeof(PlumeEngineScripts) / sizeof(PlumeEngineScripts[0]);
+             ++index) {
+            if (PlumeEngineScripts[index].id == id) {
+                return Version(index);
+            }
+        }
+
+        plume_compiler_test::Need(false, "bench version id is not in the engine script table");
+        return Version(0);
+    }
+
     // index번째 가져온 스크립트의 노출 버전 그래프다.
     const nodegraph::GraphDocument& Graph(usize index) const noexcept {
         return Version(index).graph;
@@ -319,6 +341,14 @@ struct BenchChain {
         Then(set);
     }
 
+    // static 맵 쓰기다: name(static 타입 type)에 저장 값 bytes를 쓴다(뒤 모듈의 static 읽기가
+    // 받는다 — 6.12.7절 static 값 전파, 예: Particles.RotationalVelocityEnabled).
+    void WriteStatic(StringView name, StringView type, const Array<uint8>& bytes) noexcept {
+        const Guid set = doc.MapSet({{name, type, true}});
+        doc.SetValue(set, name, bytes);
+        Then(set);
+    }
+
     // value 노드의 pin 출력을 target(타입 type)에 쓴다.
     void Store(Guid value, StringView pin, StringView target, StringView type) noexcept {
         const Guid set = doc.MapSet({{target, type}});
@@ -353,6 +383,11 @@ inline uint32 BenchValues(PlumeUniformSourceKind kind, StringView name, uint32 c
     return 0;
 }
 
+// message의 callPath 첫 원소다(비면 0).
+inline Guid BenchCallHead(const PlumeCompileMessage& message) noexcept {
+    return message.callPath.IsEmpty() ? Guid{} : message.callPath[0];
+}
+
 // 시스템을 합성하고 결과 형식을 쓴 뒤(values가 있으면 즉시 상수 값을 입힘) 다시 읽는다. 메시지는
 // 컴파일 다음 값 입히기 차례의 code다.
 struct BenchCompile {
@@ -366,7 +401,8 @@ struct BenchCompile {
     BenchCompile(ModuleBench& bench, const PlumeSystemCompileRequest& request,
                  Span<const PlumeCompileConstant> values = {}) noexcept
         : bytes(bench.env.allocator), messages(bench.env.allocator), subjects(bench.env.allocator),
-          nodes(bench.env.allocator) {
+          nodes(bench.env.allocator), callHeads(bench.env.allocator),
+          particleUpdateTags(bench.env.allocator) {
         // 컴파일·형식 쓰기·값 입히기·읽기는 시험 대상이다 — 실패는 CHECK로 그 시험의 실패가 되고
         // succeeded가 거짓으로 끝난다(시험은 REQUIRE(succeeded)로 멈춘다).
         auto compiled = CompilePlumeSystem(request);
@@ -383,7 +419,8 @@ struct BenchCompile {
             plume_compiler_test::Need(subject.TryAssign(message.subject.View()).IsOk() &&
                                           messages.TryPushBack(message.code).IsOk() &&
                                           subjects.TryPushBack(Move(subject)).IsOk() &&
-                                          nodes.TryPushBack(message.node).IsOk(),
+                                          nodes.TryPushBack(message.node).IsOk() &&
+                                          callHeads.TryPushBack(BenchCallHead(message)).IsOk(),
                                       "bench messages failed");
         }
 
@@ -412,7 +449,8 @@ struct BenchCompile {
             plume_compiler_test::Need(subject.TryAssign(message.subject.View()).IsOk() &&
                                           messages.TryPushBack(message.code).IsOk() &&
                                           subjects.TryPushBack(Move(subject)).IsOk() &&
-                                          nodes.TryPushBack(message.node).IsOk(),
+                                          nodes.TryPushBack(message.node).IsOk() &&
+                                          callHeads.TryPushBack(BenchCallHead(message)).IsOk(),
                                       "bench messages failed");
         }
 
@@ -420,6 +458,10 @@ struct BenchCompile {
         CHECK(read);
         CHECK(!read || data.emitters.Size() > 0);
         succeeded = read && data.emitters.Size() > 0;
+        // 컴파일 태그는 결과 형식에 아직 담기지 않는다(PUO19) — 합성 결과에서 보관한다.
+        if (succeeded && !compiled.Value().emitters.IsEmpty()) {
+            particleUpdateTags = Move(compiled.Value().emitters[0].particleUpdate.compileTags);
+        }
     }
 
     // system의 해석기를 bench로 둔 요청이다.
@@ -458,6 +500,11 @@ struct BenchCompile {
     // messages와 같은 차례의 메시지 노드다(그 노드가 있는 그래프의 id — 호출 안 노드는 피호출
     // 그래프 노드).
     Array<Guid> nodes;
+    // messages와 같은 차례의 callPath 첫 원소다(단계 틀의 모듈 호출 노드 — 어느 모듈에서 났는지,
+    // callPath가 비면 0).
+    Array<Guid> callHeads;
+    // 첫 이미터 입자 갱신 단계의 컴파일 태그다(06.12.20 PUD118 — 합성이 성공했을 때).
+    Array<PlumeCompileTag> particleUpdateTags;
     PlumeCompiledSystemData data;
 };
 
@@ -568,5 +615,124 @@ struct BenchSystemRun {
     plume_compiler_test::DataRun spawn;
     plume_compiler_test::DataRun update;
 };
+
+// 시스템 갱신 실행 instance의 인스턴스 속성 열(행 하나)을 value로 둔다: 첫 이미터 입자 갱신
+// uniform uniformName의 근원 열이다(예: "Emitter.ExecutionState"). 그 uniform이 없거나 근원이 int
+// 인스턴스 속성이 아니면 거짓이다.
+inline bool BenchSetInstanceInt(const PlumeCompiledSystemData& data,
+                                plume_compiler_test::VmRun& instance, StringView uniformName,
+                                int32 value) noexcept {
+    for (const PlumeCompiledUniformData& uniform :
+         BenchFirstEmitter(data).particleUpdate.uniforms) {
+        if (uniform.name.View() != uniformName) {
+            continue;
+        }
+
+        if (uniform.source.kind != PlumeUniformSourceKind::InstanceAttribute) {
+            return false;
+        }
+
+        const PlumeDataSetVariable variable = data.instanceLayout.Variable(uniform.source.index);
+        if (variable.int32Count == 0) {
+            return false;
+        }
+
+        instance.data.intOut[variable.int32Start][plume_compiler_test::DataRunInstanceRow] =
+            static_cast<uint32>(value);
+        return true;
+    }
+
+    return false;
+}
+
+// 실행 run의 프로그램이 출력 data set 0의 kind 열 count개를 모두 쓰는가. 프로그램의 그 kind 출력
+// 수가 count와 다르면 거짓이다(WritesOutput은 범위를 보지 않으므로 먼저 맞춘다).
+inline bool BenchWritesColumns(const plume_compiler_test::VmRun& run, PlumeVmComponentKind kind,
+                               uint32 count) noexcept {
+    if (run.program.DataSetCount() == 0 ||
+        run.program.DataSet(0).outputs[static_cast<uint32>(kind)] != count) {
+        return false;
+    }
+
+    for (uint32 component = 0; component < count; ++component) {
+        if (!run.program.WritesOutput(0, kind, component)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 입자 갱신 실행 run이 입자 layout 열을 모두 쓰는가(여러 프레임 bench의 가정 — VM은 쓰는 열만
+// 남은 행 쪽으로 당기므로, 쓰지 않는 열이 있으면 지운 행 뒤 그 열이 어긋난다).
+inline bool BenchWritesEveryColumn(const plume_compiler_test::VmRun& run,
+                                   const PlumeDataSetLayout& layout) noexcept {
+    return BenchWritesColumns(run, PlumeVmComponentKind::Float, layout.FloatComponentCount()) &&
+           BenchWritesColumns(run, PlumeVmComponentKind::Int32, layout.Int32ComponentCount()) &&
+           BenchWritesColumns(run, PlumeVmComponentKind::Half, layout.HalfComponentCount());
+}
+
+// 여러 프레임 실행의 한 프레임이다(BenchFrames가 부른다): prepare(frame, 시스템 갱신 실행)로
+// 인스턴스 값을 고치고, previous의 앞 rows행을 새 입자 갱신 실행으로 옮겨 돌리고 visit(frame,
+// 실행, 살아 남은 행 수)을 부른 뒤 다음 프레임으로 간다.
+template <typename Values, typename Prepare, typename Visit>
+void BenchFrame(const PlumeCompiledSystemData& data, const Values& values,
+                plume_compiler_test::VmRun& instance, plume_compiler_test::VmRun& previous,
+                usize rows, usize frame, usize frames, const Prepare& prepare,
+                const Visit& visit) noexcept {
+    if (frame == frames || rows == 0) {
+        return;
+    }
+
+    const PlumeCompiledEmitterData& emitter = BenchFirstEmitter(data);
+    prepare(frame, instance);
+    plume_compiler_test::DataRun run(emitter.particleUpdate, emitter.particleLayout, rows);
+    plume_compiler_test::Need(BenchWritesEveryColumn(run, emitter.particleLayout),
+                              "bench frame update leaves a particle column unwritten");
+    plume_compiler_test::VmRunCarry(previous, run, emitter.particleLayout, rows);
+    plume_compiler_test::DataRunFill(run, data, &instance, values);
+    const int32 alive = run.Execute().outputCount[0];
+    plume_compiler_test::Need(alive >= 0 && static_cast<usize>(alive) <= rows,
+                              "bench frame kept more rows than it ran");
+    visit(frame, run, static_cast<usize>(alive));
+    BenchFrame(data, values, instance, run, static_cast<usize>(alive), frame + 1, frames, prepare,
+               visit);
+}
+
+// 여러 프레임 실행이다(06.12.20-UpdateForceModules.ko.md "여러 프레임 bench"): 시스템 생성·갱신을
+// 한 번 돌리고 입자 생성(BenchRows행)을 한 번, 입자 갱신을 frames번 돈다. prepare(frame, 시스템
+// 갱신 실행)는 입자 갱신 프레임마다 그 프레임을 돌기 전에 불려 인스턴스 값을 고친다(프레임 사이에
+// 실행 상태가 바뀌는 경우 — 입자 생성은 고치지 않은 값을 읽는다). VM은 죽은 행(DataInstance.Alive
+// 거짓)을 지우고 남은 행을 차례대로 앞으로 모은다 — 다음 프레임은 남은 행만 옮긴다. 그래서 입자
+// 갱신이 입자 열을 모두 써야 한다(아니면 Need로 멈춘다). visit(frame, 실행, 살아 남은 행 수)은
+// 프레임마다(0부터) 불리고, 남은 행이 없으면 거기서 멈춘다. values는 DataRunFill 값 함수다.
+//
+// 사용 예:
+//   BenchFrames(compiled.data, BenchValues, 8, [](usize, VmRun&) {}, [&](usize frame, VmRun& run,
+//   usize alive) { ... });
+//
+// spawned(입자 생성 실행, 생성된 행 수)를 받는 판은 첫 프레임 전에 그것을 부른다(사슬 시험이
+// 비결정 생성 값을 읽는다 — 06.12.20절 "PU4f3e 사슬 golden" bench).
+template <typename Values, typename Prepare, typename Spawned, typename Visit>
+void BenchFrames(const PlumeCompiledSystemData& data, const Values& values, usize frames,
+                 const Prepare& prepare, const Spawned& spawned, const Visit& visit) noexcept {
+    BenchSystemRun system(data, values);
+    const PlumeCompiledEmitterData& emitter = BenchFirstEmitter(data);
+    plume_compiler_test::DataRun spawn(emitter.particleSpawn, emitter.particleLayout, BenchRows);
+    plume_compiler_test::DataRunFill(spawn, data, &system.update, values);
+    const int32 born = spawn.Execute().outputCount[0];
+    plume_compiler_test::Need(born >= 0 && static_cast<usize>(born) <= BenchRows,
+                              "bench spawn kept more rows than it ran");
+    spawned(spawn, static_cast<usize>(born));
+    BenchFrame(data, values, system.update, spawn, static_cast<usize>(born), 0, frames, prepare,
+               visit);
+}
+
+template <typename Values, typename Prepare, typename Visit>
+void BenchFrames(const PlumeCompiledSystemData& data, const Values& values, usize frames,
+                 const Prepare& prepare, const Visit& visit) noexcept {
+    BenchFrames(
+        data, values, frames, prepare, [](plume_compiler_test::VmRun&, usize) noexcept {}, visit);
+}
 
 } // namespace rocks::plume_cook_test

@@ -178,6 +178,7 @@ struct EditRun {
         change.path = item.path;
         change.pathIndex = itemIndex;
         change.kind = kind == EditChangeKind::General ? item.kind : kind;
+        change.elementIndex = item.elementIndex;
         change.origin = origin;
         change.objectIndex = objectIndex;
         change.batchSize = static_cast<uint32>(objects.Size());

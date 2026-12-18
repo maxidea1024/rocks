@@ -39,4 +39,21 @@ void TableRowSource::SetRowSelected(Element&, TableItem, bool) noexcept {
 void TableRowSource::ReleaseRow(Element&, TableItem) noexcept {
 }
 
+void TableRowSource::DiscardRow(Element&) noexcept {
+}
+
+bool TableRowSource::IsItemSelectable(TableItem) const noexcept {
+    return true;
+}
+
+bool TableRowSource::IsRowSelectable(Element&, TableItem) noexcept {
+    return true;
+}
+
+void TableRowSource::BeginHierarchy() noexcept {
+}
+
+void TableRowSource::EndHierarchy(bool) noexcept {
+}
+
 } // namespace rocks::ui

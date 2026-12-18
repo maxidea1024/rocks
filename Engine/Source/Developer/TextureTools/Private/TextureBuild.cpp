@@ -40,6 +40,7 @@ using texture_build_detail::build_adjust::ComputeBokehAlpha;
 using texture_build_detail::build_adjust::SourceAlphaRange;
 using texture_build_detail::build_encode::Clamp01NansTo0;
 using texture_build_detail::build_encode::Encode;
+using texture_build_detail::build_encode::EncodeLinear;
 using texture_build_detail::build_encode::Replicate;
 using texture_build_detail::build_mips::GenerateMipChain;
 using texture_build_detail::build_mips::Half;
@@ -760,15 +761,16 @@ Result<void> ResolveTextureBuildSettings(const Texture& texture, TextureDimensio
     return Result<void>::Success();
 }
 
-// 빌드 본문이다(결정적 부동소수 환경 안에서 불린다 — BuildTexture). formatSettings는 형식 선택·
-// 경고의 설정이다(보통 settings, 위도·경도면 원래 설정 — 28.10절). converted가 있으면 원본 mip 0은
-// sourcePixels 대신 이미 푼 면(settings 크기·slice)이다.
+// 빌드 본문이다(결정적 부동소수 환경 안에서 불린다 — BuildTexture·BuildTextureLinear).
+// formatSettings는 형식 선택·경고의 설정이다(보통 settings, 위도·경도면 원래 설정 — 28.10절).
+// converted가 있으면 원본 mip 0은 sourcePixels 대신 이미 푼 면(settings 크기·slice)이다. linear면
+// 쿠킹 편향을 하지 않고 mip 전부를 RGBA32F 선형으로 낸다(12.13.1절).
 static Result<void> BuildTextureBody(Allocator& allocator, const TextureBuildSettings& settings,
                                      Span<const uint8> sourcePixels, TextureBuildResult& out,
                                      const TextureBuildExecution& execution,
                                      const TextureCompositeSource* composite,
-                                     const TextureBuildSettings& formatSettings,
-                                     Level* converted) noexcept {
+                                     const TextureBuildSettings& formatSettings, Level* converted,
+                                     bool linear) noexcept {
     out.mips.Clear();
     out.warnings.Clear();
     out.failure = TextureBuildFailure{};
@@ -1102,7 +1104,9 @@ static Result<void> BuildTextureBody(Allocator& allocator, const TextureBuildSet
         copies > chain) {
         return Fail(out, AssetDiagnosticCode::None, ErrorCode::InvalidArgument, 0);
     }
-    if (auto reserved = out.mips.TryReserve(chain - dropped); !reserved) {
+    // 선형 출력은 쿠킹 편향 없이 mip 전부다(UE 에디터 자원 — 편향은 쿠킹 저장 때만).
+    const uint32 firstOutput = linear ? 0u : dropped;
+    if (auto reserved = out.mips.TryReserve(chain - firstOutput); !reserved) {
         return Fail(out, AssetDiagnosticCode::None, reserved.Error(), 0);
     }
 
@@ -1218,23 +1222,26 @@ static Result<void> BuildTextureBody(Allocator& allocator, const TextureBuildSet
     EncodeOptions options = EncodeOptionsFor(settings, choice);
     options.execution = execution;
 
-    for (uint32 mip = dropped; mip < chain; ++mip) {
+    for (uint32 mip = firstOutput; mip < chain; ++mip) {
         const Level& current = mips[mip];
         TextureBuiltMip built(allocator);
         built.sizeX = current.width;
         built.sizeY = current.height;
         built.sizeZ = volume ? current.depth : 1;
-        if (auto encoded = Encode(allocator, current, choice, options, built.bytes); !encoded) {
+        auto encoded = linear ? EncodeLinear(current, choice, options, built.bytes)
+                              : Encode(allocator, current, choice, options, built.bytes);
+        if (!encoded) {
             return Fail(out, AssetDiagnosticCode::None, encoded.Error(), 0);
         }
 
         (void)out.mips.TryPushBack(rocks::Move(built));
     }
 
-    out.pixelFormat = choice.pixelFormat;
-    out.srgb = choice.srgb;
+    // 선형 출력은 RGBA32F·선형·항등 swizzle이다(형식 표본 규칙은 EncodeLinear가 적용했다).
+    out.pixelFormat = linear ? graphics::PixelFormat::RGBA32Float : choice.pixelFormat;
+    out.srgb = linear ? false : choice.srgb;
     for (usize index = 0; index < 4; ++index) {
-        out.swizzle[index] = choice.swizzle[index];
+        out.swizzle[index] = linear ? static_cast<TextureSwizzle>(index) : choice.swizzle[index];
     }
 
     out.alphaTransparent = alphaTransparent;
@@ -1255,6 +1262,7 @@ struct Job {
     const TextureBuildExecution* execution;
     const TextureCompositeSource* composite;
     Result<void> result;
+    bool linear;
 };
 
 // 위도·경도 원본 빌드다(Renderer 28.10절 RS5h1 — UE GenerateBaseCubeMipFromLongitudeLatitude2D가
@@ -1313,15 +1321,16 @@ Result<void> BuildLongLat(const Job& job) noexcept {
     }
 
     return BuildTextureBody(*job.allocator, cube, {}, out, *job.execution, job.composite, settings,
-                            &faces);
+                            &faces, job.linear);
 }
 
 void Run(void* opaque) noexcept {
     Job& job = *static_cast<Job*>(opaque);
-    job.result = job.settings->longLatCubemap
-                     ? BuildLongLat(job)
-                     : BuildTextureBody(*job.allocator, *job.settings, job.pixels, *job.out,
-                                        *job.execution, job.composite, *job.settings, nullptr);
+    job.result =
+        job.settings->longLatCubemap
+            ? BuildLongLat(job)
+            : BuildTextureBody(*job.allocator, *job.settings, job.pixels, *job.out, *job.execution,
+                               job.composite, *job.settings, nullptr, job.linear);
 }
 
 } // namespace build_environment
@@ -1334,8 +1343,20 @@ Result<void> BuildTexture(Allocator& allocator, const TextureBuildSettings& sett
                           Span<const uint8> sourcePixels, TextureBuildResult& out,
                           const TextureBuildExecution& execution,
                           const TextureCompositeSource* composite) noexcept {
-    build_environment::Job job{&allocator, &settings, sourcePixels,           &out,
-                               &execution, composite, Result<void>::Success()};
+    build_environment::Job job{
+        &allocator, &settings, sourcePixels, &out, &execution, composite, Result<void>::Success(),
+        false};
+    platform::RunWithDeterministicFloatingPoint(&build_environment::Run, &job);
+    return rocks::Move(job.result);
+}
+
+Result<void> BuildTextureLinear(Allocator& allocator, const TextureBuildSettings& settings,
+                                Span<const uint8> sourcePixels, TextureBuildResult& out,
+                                const TextureBuildExecution& execution,
+                                const TextureCompositeSource* composite) noexcept {
+    build_environment::Job job{
+        &allocator, &settings, sourcePixels, &out, &execution, composite, Result<void>::Success(),
+        true};
     platform::RunWithDeterministicFloatingPoint(&build_environment::Run, &job);
     return rocks::Move(job.result);
 }

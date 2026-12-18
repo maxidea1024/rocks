@@ -93,6 +93,8 @@ struct RenderView {
     // 렌더러가 Lit으로 바꿔 만들므로 거짓이다).
     bool wireframe = false;
     LinearColor wireframeBackground{0.0f, 0.0f, 0.0f, 1.0f};
+    // 지형 강제 LOD다(ViewDesc::forcedLod 그대로 — 45.2.9절 TNR1b3, −1 = 없음).
+    int32 forcedLod = -1;
     // Subsurface 투과 기준 거리(m — ViewDesc 값을 [0.05, 1]로 자른 것, 32.3절 RS9a1)다.
     float subsurfaceTransmittanceDistance = DefaultSubsurfaceTransmittanceDistance;
     // SubsurfaceProfile 화면 공간 산란을 켠 view인가(Deferred ∧ ViewDesc::subsurfaceEnable ∧ 배율 >

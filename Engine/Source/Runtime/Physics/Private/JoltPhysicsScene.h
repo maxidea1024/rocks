@@ -95,6 +95,10 @@ public:
 
     PhysicsSceneStats Stats() const noexcept override;
     Result<PhysicsBodyHandle> CreateBody(const BodyCreateDesc& desc) noexcept override;
+    Result<void> CreateBodies(Span<const BodyCreateDesc> descs,
+                              Span<PhysicsBodyHandle> out) noexcept override;
+    Result<void> SetBodyIndex(PhysicsBodyHandle body, int32 index) noexcept override;
+    Result<int32> BodyIndex(PhysicsBodyHandle body) const noexcept override;
     void DestroyBody(PhysicsBodyHandle body) noexcept override;
     void SetBodyTransform(PhysicsBodyHandle body, const Transform& worldTransform,
                           TeleportMode mode) noexcept override;
@@ -689,7 +693,7 @@ private:
                                 OverlapMode mode, const QueryExclusion& exclusion) const noexcept;
 
     // All overlap이 모은 queryHits_를 (칸, 부분)마다 합쳐 all 끝에 덧붙이고 비운다. perBody가
-    // 거짓이면 articulated body를 (컴포넌트, item)마다 하나로 합친다(QueryParams::overlapPerBody).
+    // 거짓이면 번호 body를 (컴포넌트, item)마다 하나로 합친다(QueryParams::overlapPerBody).
     // 반환 값은 막는 겹침이 있는지다. 오류: all 할당 실패.
     Result<bool> FlushOverlaps(Array<OverlapResult>& all, bool perBody) const noexcept;
 
@@ -720,16 +724,97 @@ private:
     // 운동 종류에 맞는 자유도를 body에 넣고 CustomPlane 구속을 붙이거나 뗀다(7.1.16절 — Dynamic만).
     void ApplyDegreesOfFreedom(BodySlot& slot) noexcept;
     // 동적 body가 시뮬레이션 역할의 삼각형 메시 원소를 가지면 Warning을 남긴다(7.1.29절 — 메시는
-    // 정적·Kinematic용, Jolt 메시끼리 충돌 없음).
-    void WarnSimulatedTriangleMesh(const BodySlot& slot) const noexcept;
+    // 정적·Kinematic용, Jolt 메시끼리 충돌 없음). 남겼으면 참이다(CreateBodies 묶음당 한 번).
+    bool WarnSimulatedTriangleMesh(const BodySlot& slot) const noexcept;
     // 동적 body가 시뮬레이션하는 원기둥 원소를 가지면 Warning 하나를 남긴다(CylinderShape 4.5절 —
-    // body를 만들 때와 Dynamic으로 바꿀 때만, 크기·weld·형상 교체는 다시 알리지 않는다).
-    void WarnSimulatedCylinder(const BodySlot& slot) const noexcept;
+    // body를 만들 때와 Dynamic으로 바꿀 때만, 크기·weld·형상 교체는 다시 알리지 않는다). 남겼으면
+    // 참이다.
+    bool WarnSimulatedCylinder(const BodySlot& slot) const noexcept;
 
     // Dynamic body에 운동 규칙 원소가 있으면(ComplexAsSimple 메시) Warning을 남긴다 — 단순 형상이
     // 삼각형 메시 대신 시뮬레이션하거나, 단순 형상이 없으면 시뮬레이션 충돌이 없다(UE PIE 경고
-    // SimComplexAsSimple — 7.1.29절 PH6d1b).
-    void WarnComplexAsSimpleDynamic(const BodySlot& slot) const noexcept;
+    // SimComplexAsSimple — 7.1.29절 PH6d1b). 남겼으면 참이다.
+    bool WarnComplexAsSimpleDynamic(const BodySlot& slot) const noexcept;
+
+    // CreateBodies 묶음 안에서 이미 남긴 desc별 Warning이다(같은 원인은 묶음당 한 번 — 13.2.2절).
+    struct CreateWarnings {
+        bool material = false;
+        bool triangleMaterial = false;
+        bool responseSet = false;
+        // 이 묶음에서 마지막으로 처음 빌드한 deformable 소스다(같은 소스 desc만 조용히 — 원인이
+        // 소스다).
+        const TriangleMeshData* deformableSource = nullptr;
+        bool cylinder = false;
+        bool triangleMesh = false;
+        // ComplexAsSimple 두 문구(단순 형상이 대신 시뮬레이션·시뮬레이션 충돌 없음)는 원인이 달라
+        // 따로다.
+        bool complexAsSimpleShapes = false;
+        bool complexAsSimpleNoCollision = false;
+    };
+
+    // CreateBodies 넣기 단계의 임시 목록이다(장면이 쥐고 용량을 재사용 — 단건 CreateBody가 호출마다
+    // 할당하지 않게). awakeOrder는 깨울 body의 desc 차례 사본이다(AddBodiesPrepare가 awake를
+    // 섞는다).
+    struct CreateScratch {
+        explicit CreateScratch(Allocator& allocator) noexcept
+            : indices(allocator), ids(allocator), layers(allocator), awake(allocator),
+              awakeOrder(allocator), asleep(allocator) {
+        }
+
+        void Clear() noexcept {
+            indices.Clear();
+            ids.Clear();
+            layers.Clear();
+            awake.Clear();
+            awakeOrder.Clear();
+            asleep.Clear();
+        }
+
+        Array<uint32> indices;
+        Array<JPH::BodyID> ids;
+        Array<JPH::ObjectLayer> layers;
+        Array<JPH::BodyID> awake;
+        Array<JPH::BodyID> awakeOrder;
+        Array<JPH::BodyID> asleep;
+    };
+
+    // CreateBodies 준비 단계의 body 하나다(칸을 받기 전 — 13.2.2절 1). 소멸하면 남은 형상 참조와
+    // 공유 형상 키를 놓는다(칸으로 옮긴 뒤에는 비어 무동작). 응답 묶음은 CreateBodies가 놓는다.
+    struct PreparedBody {
+        PreparedBody(Allocator& allocator, SharedShapeCache& cache) noexcept
+            : geometry(allocator), elementShapes(allocator), parts(allocator), cache(&cache) {
+        }
+
+        ~PreparedBody();
+        PreparedBody(PreparedBody&&) noexcept = default;
+        PreparedBody& operator=(PreparedBody&&) = delete;
+        PreparedBody(const PreparedBody&) = delete;
+        PreparedBody& operator=(const PreparedBody&) = delete;
+
+        Array<BodyShapeElement> geometry;
+        Array<ElementShape> elementShapes;
+        Array<BodyPart> parts;
+        BodyShape shape;
+        BodyMass bodyMass;
+        BodyMassValues mass;
+        DofLock dof;
+        uint32 responseSet = 0;
+        bool hasResponseSet = false;
+        SharedShapeCache* cache = nullptr;
+    };
+
+    // desc 하나를 CreateBody 규칙으로 검사하고 형상·부분·질량·응답 묶음을 마련한다(칸·Jolt body는
+    // 건드리지 않는다). 오류: CreateBody와 같다.
+    Result<void> PrepareBody(const BodyCreateDesc& desc, PreparedBody& prepared,
+                             CreateWarnings& warnings) noexcept;
+    // 마련한 값으로 칸 index의 Jolt body 설정을 만든다(user data는 칸 번호·세대).
+    JPH::BodyCreationSettings MakeBodyCreationSettings(const BodyCreateDesc& desc,
+                                                       const PreparedBody& prepared,
+                                                       uint32 index) const noexcept;
+    // 장면에 넣은 Jolt body created로 칸 index를 채운다(형상·부분은 prepared에서 옮긴다).
+    void FillCreatedSlot(uint32 index, const BodyCreateDesc& desc, PreparedBody& prepared,
+                         JPH::BodyID created, JPH::ObjectLayer layer,
+                         CreateWarnings& warnings) noexcept;
 
     // 운동 규칙 원소(BodyElementMotionRule)가 있으면 지금 운동으로 형상을 다시 만든다(7.1.29절
     // PH6d1b). 실패하면 이전 형상을 두고 Warning BodyShapeRebuildFailed다.
@@ -932,6 +1017,9 @@ private:
     uint64 floatingPointCorrections_ = 0;
     Array<BodySlot> slots_;
     Array<uint32> freeSlots_;
+    // CreateBodies 준비 목록(호출 끝에 비운다)과 넣기 임시 목록이다(13.2.2절 — 용량 재사용).
+    Array<PreparedBody> createPrepared_;
+    CreateScratch createScratch_;
     // constraint 칸과 빈 칸 목록이다(8.2절).
     Array<ConstraintSlot> constraints_;
     Array<uint32> freeConstraints_;

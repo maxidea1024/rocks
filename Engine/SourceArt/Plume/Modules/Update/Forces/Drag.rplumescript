@@ -1,0 +1,663 @@
+// Drag: particle update module, converted from the UE graph (Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.20-UpdateForceModules.ko.md PU4f3c).
+// Asset id f91273d3-3330-4a53-b558-1fe324e647b5.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Module"
+  },
+  "version": {
+    "id": "19e11465-90ff-41d0-a153-914253cad2b2",
+    "properties": {
+      "version.major": 1,
+      "version.minor": 1,
+      "libraryVisibility": "Library",
+      "category": "Forces",
+      "keywords": "Forces drag slow dampen reduce",
+      "description": "Applies Drag directly to particle velocity and/or rotational velocity, irrespective of Mass.\r\n\r\nAccumulates into Transient.PhysicsDrag and Transient.PhysicsRotationalDrag which are applied in Solve Forces and Velocity and Solve Rotational Forces And Velocity, respectively.",
+      "moduleUsageMask": 160,
+      "numericOutputTypeSelection": "Largest",
+      "changeNote": "Rotational Drag is now enabled by default\r\n\r\nRotational Drag amount is scaled to match the parameterization of Linear Drag",
+      "providedDependencies": "Drag",
+      "moduleDependencies[0]": "{}",
+      "moduleDependencies[0].id": "SolveForcesAndVelocity",
+      "moduleDependencies[0].type": "PostDependency",
+      "moduleDependencies[0].scriptConstraint": "SameScript",
+      "moduleDependencies[0].description": "When used in particle update, add a \"Solve Forces and Velocity\" module to the bottom of the stack. \r\n\r\nWhen used within particle spawn, add an \"Apply Initial Forces\" module to the end of the stack. "
+    }
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "ddfefb93-26fa-5893-b3a0-da755b78962c",
+    "graphs": [
+      {
+        "id": "ddfefb93-26fa-5893-b3a0-da755b78962c",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "25a3ea88-d181-5308-8318-bf9d2fd92183",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [],
+                "role": "Module",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 3152.0,
+              "y": -112.0
+            }
+          },
+          {
+            "id": "a7c4ad2a-cb1a-52d4-9d78-2823d4039d80",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "InputMap",
+                "type": "parameterMap",
+                "defaultValue": "",
+                "callSortPriority": 1,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -1536.0,
+              "y": -144.0
+            }
+          },
+          {
+            "id": "40bcba13-f2fd-5910-be83-66513e979fbc",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Module.Drag",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Transient.PhysicsDrag",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Module.Drag Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPw=="
+                }
+              },
+              "Transient.PhysicsDrag Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": -1120.0,
+              "y": -64.0
+            }
+          },
+          {
+            "id": "62f35736-88d3-590f-9dd9-07f4580b4c8e",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Transient.PhysicsDrag",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": -256.0,
+              "y": -128.0
+            }
+          },
+          {
+            "id": "b53945d6-b263-5dab-a845-099f80682770",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Add"
+              }
+            },
+            "layout": {
+              "x": -800.0,
+              "y": -64.0
+            }
+          },
+          {
+            "id": "8f4e1b20-4765-554d-a5b4-869c4e93c094",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Bool",
+                "enumType": "",
+                "caseCount": 2,
+                "inputParameter": "Use Linear Drag",
+                "exposeAsPin": false,
+                "switchConstant": "",
+                "outputs": [
+                  {
+                    "name": "NiagaraFloat",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": -608.0,
+              "y": 16.0
+            }
+          },
+          {
+            "id": "6647c613-daaf-5099-9d4a-e1b1e34a4ba2",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Bool",
+                "enumType": "",
+                "caseCount": 2,
+                "inputParameter": "Use Rotational Drag",
+                "exposeAsPin": false,
+                "switchConstant": "",
+                "outputs": [
+                  {
+                    "name": "NiagaraFloat",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 992.0,
+              "y": 32.0
+            }
+          },
+          {
+            "id": "ceb385bb-c1ab-5ee6-8b1b-0c51a9b2c8c7",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Module.Rotational Drag",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Transient.PhysicsRotationalDrag",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Module.Rotational Drag Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPw=="
+                }
+              },
+              "Transient.PhysicsRotationalDrag Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 192.0,
+              "y": -64.0
+            }
+          },
+          {
+            "id": "b484d524-e45d-5606-9417-d1ca1f4536b3",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Transient.PhysicsRotationalDrag",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": 1472.0,
+              "y": -112.0
+            }
+          },
+          {
+            "id": "2193632a-8f1d-5110-8cf2-0c1053edbd93",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Add"
+              }
+            },
+            "layout": {
+              "x": 800.0,
+              "y": -48.0
+            }
+          },
+          {
+            "id": "2115f741-a4d3-5239-a708-8c1c9c771bed",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul",
+                "pinTypes": [
+                  {
+                    "name": "B",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "B": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AADIQg=="
+                }
+              }
+            },
+            "layout": {
+              "x": 560.0,
+              "y": -144.0
+            }
+          },
+          {
+            "id": "51327418-1410-5bc9-959c-3714d717a84f",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul",
+                "pinTypes": [
+                  {
+                    "name": "B",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "B": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "CtcjPA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 1296.0,
+              "y": 48.0
+            }
+          },
+          {
+            "id": "ccf24f1f-3c35-58d7-aa82-58e029872976",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Transient.DragIgnoreMass",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": 2464.0,
+              "y": -112.0
+            }
+          },
+          {
+            "id": "64e64397-9479-5ddb-b9e2-99ab7fab8a46",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Module.Ignore Mass",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Module.Ignore Mass Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "/////w=="
+                }
+              }
+            },
+            "layout": {
+              "x": 2144.0,
+              "y": 16.0
+            }
+          },
+          {
+            "id": "d50616c3-3087-5d37-ab37-01decdabb14e",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Use Linear Drag",
+                "type": "bool",
+                "defaultValue": "/////w==",
+                "callSortPriority": 0,
+                "isStatic": true,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -400.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "c1622758-3489-56eb-99c6-5ac6b7ff2d92",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Use Rotational Drag",
+                "type": "bool",
+                "defaultValue": "/////w==",
+                "callSortPriority": 0,
+                "isStatic": true,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -400.0,
+              "y": 120.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "ccf24f1f-3c35-58d7-aa82-58e029872976",
+              "Dest"
+            ],
+            "to": [
+              "25a3ea88-d181-5308-8318-bf9d2fd92183",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "a7c4ad2a-cb1a-52d4-9d78-2823d4039d80",
+              "Output"
+            ],
+            "to": [
+              "40bcba13-f2fd-5910-be83-66513e979fbc",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "a7c4ad2a-cb1a-52d4-9d78-2823d4039d80",
+              "Output"
+            ],
+            "to": [
+              "62f35736-88d3-590f-9dd9-07f4580b4c8e",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "8f4e1b20-4765-554d-a5b4-869c4e93c094",
+              "NiagaraFloat"
+            ],
+            "to": [
+              "62f35736-88d3-590f-9dd9-07f4580b4c8e",
+              "Transient.PhysicsDrag"
+            ]
+          },
+          {
+            "from": [
+              "40bcba13-f2fd-5910-be83-66513e979fbc",
+              "Module.Drag"
+            ],
+            "to": [
+              "b53945d6-b263-5dab-a845-099f80682770",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "40bcba13-f2fd-5910-be83-66513e979fbc",
+              "Transient.PhysicsDrag"
+            ],
+            "to": [
+              "b53945d6-b263-5dab-a845-099f80682770",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "b53945d6-b263-5dab-a845-099f80682770",
+              "Result"
+            ],
+            "to": [
+              "8f4e1b20-4765-554d-a5b4-869c4e93c094",
+              "NiagaraFloat if true"
+            ]
+          },
+          {
+            "from": [
+              "40bcba13-f2fd-5910-be83-66513e979fbc",
+              "Transient.PhysicsDrag"
+            ],
+            "to": [
+              "8f4e1b20-4765-554d-a5b4-869c4e93c094",
+              "NiagaraFloat if false"
+            ]
+          },
+          {
+            "from": [
+              "2193632a-8f1d-5110-8cf2-0c1053edbd93",
+              "Result"
+            ],
+            "to": [
+              "6647c613-daaf-5099-9d4a-e1b1e34a4ba2",
+              "NiagaraFloat if true"
+            ]
+          },
+          {
+            "from": [
+              "ceb385bb-c1ab-5ee6-8b1b-0c51a9b2c8c7",
+              "Transient.PhysicsRotationalDrag"
+            ],
+            "to": [
+              "6647c613-daaf-5099-9d4a-e1b1e34a4ba2",
+              "NiagaraFloat if false"
+            ]
+          },
+          {
+            "from": [
+              "62f35736-88d3-590f-9dd9-07f4580b4c8e",
+              "Dest"
+            ],
+            "to": [
+              "ceb385bb-c1ab-5ee6-8b1b-0c51a9b2c8c7",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "62f35736-88d3-590f-9dd9-07f4580b4c8e",
+              "Dest"
+            ],
+            "to": [
+              "b484d524-e45d-5606-9417-d1ca1f4536b3",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "51327418-1410-5bc9-959c-3714d717a84f",
+              "Result"
+            ],
+            "to": [
+              "b484d524-e45d-5606-9417-d1ca1f4536b3",
+              "Transient.PhysicsRotationalDrag"
+            ]
+          },
+          {
+            "from": [
+              "2115f741-a4d3-5239-a708-8c1c9c771bed",
+              "Result"
+            ],
+            "to": [
+              "2193632a-8f1d-5110-8cf2-0c1053edbd93",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "ceb385bb-c1ab-5ee6-8b1b-0c51a9b2c8c7",
+              "Transient.PhysicsRotationalDrag"
+            ],
+            "to": [
+              "2193632a-8f1d-5110-8cf2-0c1053edbd93",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "ceb385bb-c1ab-5ee6-8b1b-0c51a9b2c8c7",
+              "Module.Rotational Drag"
+            ],
+            "to": [
+              "2115f741-a4d3-5239-a708-8c1c9c771bed",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "6647c613-daaf-5099-9d4a-e1b1e34a4ba2",
+              "NiagaraFloat"
+            ],
+            "to": [
+              "51327418-1410-5bc9-959c-3714d717a84f",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "b484d524-e45d-5606-9417-d1ca1f4536b3",
+              "Dest"
+            ],
+            "to": [
+              "ccf24f1f-3c35-58d7-aa82-58e029872976",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "64e64397-9479-5ddb-b9e2-99ab7fab8a46",
+              "Module.Ignore Mass"
+            ],
+            "to": [
+              "ccf24f1f-3c35-58d7-aa82-58e029872976",
+              "Transient.DragIgnoreMass"
+            ]
+          },
+          {
+            "from": [
+              "b484d524-e45d-5606-9417-d1ca1f4536b3",
+              "Dest"
+            ],
+            "to": [
+              "64e64397-9479-5ddb-b9e2-99ab7fab8a46",
+              "Source"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

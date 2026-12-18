@@ -12,7 +12,7 @@ namespace {
 
 // usedBoneIndices가 모두 frame.boneMatrices 안을 가리키는지 본다(9.2.8절 — 길이 ≤ 최대 번호는
 // InvalidArgument).
-Result<void> ValidateClothBoneMatrices(const ClothingData& data,
+Result<void> ValidateClothBoneMatrices(const ClothingSimulationView& data,
                                        const ClothSolverFrame& frame) noexcept {
     for (const int32 bone : data.usedBoneIndices) {
         if (bone < 0 || static_cast<usize>(bone) >= frame.boneMatrices.Size()) {
@@ -128,7 +128,8 @@ ClothSolver::~ClothSolver() noexcept = default;
 
 namespace cloth_solver {
 
-Result<void> ValidateClothAdd(const ClothingData& data, const ClothSolverFrame& frame) noexcept {
+Result<void> ValidateClothAdd(const ClothingSimulationView& data,
+                              const ClothSolverFrame& frame) noexcept {
     if (data.lods.Size() == 0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -147,7 +148,7 @@ Result<void> ValidateClothAdd(const ClothingData& data, const ClothSolverFrame& 
 }
 
 Result<uint32> AddClothToState(ClothSolverState& state, Allocator& allocator,
-                               const ClothingData& data, const ClothSolverFrame& frame,
+                               const ClothingSimulationView& data, const ClothSolverFrame& frame,
                                const ClothCollisionData* collision,
                                const ClothSolverCloth* previous) noexcept {
     if (state.cloths.Size() >= NumericLimits<uint32>::Max()) {
@@ -156,10 +157,10 @@ Result<uint32> AddClothToState(ClothSolverState& state, Allocator& allocator,
 
     // 천 LOD마다 구간 길이와 sim 삼각형 목록을 먼저 만든다(실패하면 solver는 그대로다).
     ClothSolverCloth cloth(allocator);
-    cloth.data = &data;
+    cloth.data = data;
     // 13.6.1절·13.6.3절: 실행 중 설정은 데이터 설정에서 시작하고, 다시 더하면 앞 천 값을 잇는다
     // (backstop 켜기는 참으로 돌아간다 — UE backstop 생성자).
-    cloth.config = previous != nullptr ? previous->config : data.config;
+    cloth.config = previous != nullptr ? previous->config : *data.config;
     if (previous != nullptr) {
         cloth.fluidDensity = previous->fluidDensity;
         cloth.windVelocity = previous->windVelocity;
@@ -167,7 +168,7 @@ Result<uint32> AddClothToState(ClothSolverState& state, Allocator& allocator,
 
     // 만들기 자리 값은 자기 충돌 두께만 실행 중 설정이다(UE SelfCollisionThickness — Animatable
     // 아님). 구속의 있음은 데이터 설정이다.
-    ClothConfig buildConfig = data.config;
+    ClothConfig buildConfig = *data.config;
     buildConfig.selfCollisionThickness = cloth.config.selfCollisionThickness;
     // 11.2.3절: 충돌 형상 목록(배율은 이 frame의 컴포넌트 scale·solver 배율)이다.
     if (collision != nullptr) {
@@ -290,7 +291,7 @@ Result<uint32> AddClothToState(ClothSolverState& state, Allocator& allocator,
                 Span<Vec3>(state.animNormals.Data() + lod.offset, lod.count));
         ResetStartPose(state, lod);
         ComputeLodNormals(state, lod);
-        SetLodMass(state, lod, data.config, mesh);
+        SetLodMass(state, lod, *data.config, mesh);
     }
 
     // 구속은 모든 입자가 시작 pose·질량을 가진 뒤 LOD 순서로 만든다(9.4.3절). 실패하면 입자 배열을
@@ -330,7 +331,7 @@ Result<uint32> AddClothToState(ClothSolverState& state, Allocator& allocator,
     if (firstCloth) {
         state.componentRotation = frame.componentToWorld.rotation;
         // 13.6.2절: 반복 설정은 첫 천의 공유 설정이다(다시 더하기는 호출자가 앞 값을 넣는다).
-        state.sharedConfig = data.sharedConfig;
+        state.sharedConfig = *data.sharedConfig;
     }
 
     return Result<uint32>::Success(clothIndex);
@@ -338,7 +339,8 @@ Result<uint32> AddClothToState(ClothSolverState& state, Allocator& allocator,
 
 } // namespace cloth_solver
 
-Result<uint32> ClothSolver::AddCloth(const ClothingData& data, const ClothSolverFrame& frame,
+Result<uint32> ClothSolver::AddCloth(const ClothingSimulationView& data,
+                                     const ClothSolverFrame& frame,
                                      const ClothCollisionData* collision) noexcept {
     if (auto valid = cloth_solver::ValidateClothAdd(data, frame); !valid) {
         return Result<uint32>::Failure(valid.Error());
@@ -418,7 +420,7 @@ Result<void> ClothSolver::Step(const ClothSolverFrame& frame) noexcept {
 
     // 활성 천만 skin하므로 활성 천의 본만 본다(9.2.8절). 기준 공간은 모든 천에서 잡는다(9.8.3절).
     for (const ClothSolverCloth& cloth : state.cloths) {
-        if (!cloth_solver::ValidReferenceBone(*cloth.data, frame)) {
+        if (!cloth_solver::ValidReferenceBone(cloth.data, frame)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
@@ -426,7 +428,7 @@ Result<void> ClothSolver::Step(const ClothSolverFrame& frame) noexcept {
             continue;
         }
 
-        if (auto bones = ValidateClothBoneMatrices(*cloth.data, frame); !bones) {
+        if (auto bones = ValidateClothBoneMatrices(cloth.data, frame); !bones) {
             return bones;
         }
 
@@ -520,7 +522,7 @@ Result<void> ClothSolver::Step(const ClothSolverFrame& frame) noexcept {
                                                componentToSolver);
         const usize lodIndex = static_cast<usize>(cloth.activeLod);
         const ClothSolverLod& lod = cloth.lods[lodIndex];
-        cloth_solver::SkinLod(*cloth.data, cloth.data->lods[lodIndex].simMesh, frame,
+        cloth_solver::SkinLod(cloth.data, cloth.data.lods[lodIndex].simMesh, frame,
                               componentToSolver,
                               Span<Vec3>(state.animPositions.Data() + lod.offset, lod.count),
                               Span<Vec3>(state.animNormals.Data() + lod.offset, lod.count));

@@ -427,8 +427,15 @@ Result<PlumeCompiledScript> CompilePlumeScript(const PlumeScriptCompileRequest& 
         }
     }
 
+    if (!result.attributesChainWritten.TryAppend(translator.ChainWritten())) {
+        return Out::Failure(ErrorCode::OutOfMemory);
+    }
+
     CompilerSortNames(translator, result.attributesRead);
     CompilerSortNames(translator, result.attributesWritten);
+    CompilerSortNames(translator, result.attributesChainWritten);
+    result.compileTags = Move(translator.CompileTags());
+    result.compileTagsEditorOnly = Move(translator.CompileTagsEditorOnly());
     result.attributesMissing = Move(translator.Missing());
     CompilerSortMissing(translator, result.attributesMissing);
     return Out::Success(Move(result));

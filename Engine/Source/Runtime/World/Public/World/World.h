@@ -49,6 +49,8 @@ class WorldCreationPermit;
 class PhysicsScene;
 class NavigationSystem;
 class BodyMaterialResolver;
+class ScriptObjectHost;
+struct ScriptObjectPrepare;
 class RenderLightScene;
 class RenderVisualizerScene;
 class RenderTerrainScene;
@@ -609,6 +611,39 @@ public:
     // TearingDown에서만 받고 다른 상태는 InvalidArgument, 다른 접점이 꽂혀 있으면 AlreadyExists다.
     // 접점은 뗄 때까지 살아 있어야 한다.
     Result<void> SetNavigationSystem(NavigationSystem* system) noexcept;
+
+    // --- 스크립트 객체(Docs/Design/ScriptRuntime/46-ScriptObjects.ko.md 33.12절 so-D2) ---
+
+    // 스크립트 객체 host다(스크립트 session을 묶은 Game·Tryout World의 ScriptWorld가 꽂는다 —
+    // 없으면 nullptr, 스크립트 없는 World·레벨 편집 World).
+    ScriptObjectHost* ScriptObjects() const noexcept {
+        return scriptObjectHost_;
+    }
+
+    // 스크립트 객체 host를 꽂거나(host) 뗀다(nullptr). 다른 host가 꽂혀 있으면 AlreadyExists다.
+    // host는 뗄 때까지 살아 있어야 한다.
+    Result<void> SetScriptObjectHost(ScriptObjectHost* host) noexcept;
+
+    // type(Sparks 클래스)의 객체를 outer 아래 만들고 수명 hook(`$init` → prepare → Awake →
+    // Enable)을 부른다(ScriptObjectHost::CreateScriptObject). host가 없으면 Unsupported다(스크립트
+    // session이 없거나 레벨 편집 World — 호출자가 맥락과 함께 로그를 남긴다).
+    //
+    // 사용 예(Ai 스크립트 노드 — outer는 소유 component):
+    //   auto made = world.CreateScriptObject(nodeType, component, ScriptObjectPrepare{});
+    //   if (!made) { /* Error 로그 뒤 노드 실패 */ }
+    //   nodes.Add(made.Value().Handle());   // 강한 참조를 넣은 뒤 루트를 놓는다
+    Result<RootRef<Object>> CreateScriptObject(TypeId type, ObjectHandle outer,
+                                               const ScriptObjectPrepare& prepare) noexcept;
+
+    // CreateScriptObject로 만든 객체를 끝낸다(Disable → Destroy hook 뒤 파괴 — 스크립트 호출 안이면
+    // 그 호출 끝까지 미룬다). host가 없으면(스크립트 session이 끝났다 — instance는 이미 떨어졌다)
+    // Registry 파괴 요청만 한다(이미 파괴된 객체는 할 일 없음, 그 밖의 실패는 Warning).
+    void DestroyScriptObject(ObjectHandle object) noexcept;
+
+    // object를 this로 기다리는 스크립트 비동기를
+    // 취소한다(ScriptObjectHost::CancelPendingScriptCalls — UE AbortLatentActions). host가 없으면
+    // 할 일이 없다.
+    void CancelPendingScriptCalls(ObjectHandle object) noexcept;
 
     // 중력 Z(cm/s²)다(UE UWorld::GetGravityZ — Docs/Design/WorldSettings 3.4.3절): 유효
     // WorldSettings overrideWorldGravity면 globalGravityZ, 아니면 프로젝트 기본(물리 장면의
@@ -3297,6 +3332,8 @@ private:
     PhysicsScene* physicsScene_ = nullptr;
     // 내비게이션 접점이다(빌림 — NavigationWorldSubsystem이 소유).
     NavigationSystem* navigationSystem_ = nullptr;
+    // 스크립트 객체 host다(빌림 — ScriptWorld의 ScriptWorldSubsystem이 소유).
+    ScriptObjectHost* scriptObjectHost_ = nullptr;
     // body 물리 재질 해석 접점이다(빌림 — BodyMaterialResolverSubsystem이 소유).
     BodyMaterialResolver* bodyMaterialResolver_ = nullptr;
     // 광원 렌더 장면 접점이다(빌림 — RenderSceneSubsystem이 소유).

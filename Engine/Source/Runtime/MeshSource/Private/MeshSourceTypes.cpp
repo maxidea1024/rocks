@@ -264,6 +264,10 @@ const char* MeshIssueName(MeshIssue issue) noexcept {
         return "UnsupportedSetting";
     case MeshIssue::InvalidBuildScale:
         return "InvalidBuildScale";
+    case MeshIssue::LightmapUvPackFailed:
+        return "LightmapUvPackFailed";
+    case MeshIssue::InvalidLightmapSetting:
+        return "InvalidLightmapSetting";
     case MeshIssue::InfluencesTrimmed:
         return "InfluencesTrimmed";
     case MeshIssue::MissingInfluences:
@@ -342,6 +346,20 @@ const char* MeshIssueName(MeshIssue issue) noexcept {
         return "RenderClothMapping";
     case MeshIssue::ClothSourceBinding:
         return "ClothSourceBinding";
+    case MeshIssue::ClothEditSection:
+        return "ClothEditSection";
+    case MeshIssue::ClothEditDegenerate:
+        return "ClothEditDegenerate";
+    case MeshIssue::ClothEditVertexCount:
+        return "ClothEditVertexCount";
+    case MeshIssue::ClothEditBind:
+        return "ClothEditBind";
+    case MeshIssue::ClothEditTarget:
+        return "ClothEditTarget";
+    case MeshIssue::ClothEditName:
+        return "ClothEditName";
+    case MeshIssue::ClothLodVertexBudget:
+        return "ClothLodVertexBudget";
     }
 
     return "Unknown";

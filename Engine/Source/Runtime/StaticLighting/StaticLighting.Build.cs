@@ -16,8 +16,10 @@ public sealed class StaticLighting : EngineModuleRules
     // Core: containers, results, math and Float3Packed. ObjectRuntime: reflection, object references and the struct reference array of
     // the atlases. AssetRuntime: the Asset base and BulkDataRef. Texture: the Texture2D the atlases reference and its settings enums.
     // GraphicsTypes: the PixelFormat numbers of the volumetric lightmap layers. CoreTypeBindings: reflection of the Vec4, IntVec3,
-    // Box<double>, Mat4d, Guid and ContentHash fields.
-    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "AssetRuntime", "Texture", "GraphicsTypes", "CoreTypeBindings"];
+    // Box<double>, Mat4d, Guid and ContentHash fields. StaticLightingTypes: the bake settings snapshot of the header (bakedBackend,
+    // bakedQuality, bakedSettings — section 14.8.1).
+    protected override string[] PublicDependencies =>
+        ["Core", "ObjectRuntime", "AssetRuntime", "Texture", "GraphicsTypes", "CoreTypeBindings", "StaticLightingTypes"];
 
     // ContentHashing: the engine content hash (BLAKE3) of the light bake key.
     protected override string[] PrivateDependencies => ["ContentHashing"];

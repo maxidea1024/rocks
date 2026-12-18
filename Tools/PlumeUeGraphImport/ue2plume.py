@@ -22,6 +22,11 @@ propagated static switch parameters become edges from those Input nodes to the c
 auto-bind Parameter Input becomes a SystemConstant read only when its name is in the Rocks engine
 constant table; other usages keep the UE value. An empty UE default on an unlinked literal pin is the
 zero of the pin type on every node kind.
+
+Rules (06.12.20 PUD117): UE static pin categories (StaticType·StaticEnum) make MapGet outputs and OutputTag
+inputs static; an Op is either all static (Rocks static folding) or a ConvertError. A Select whose stored
+selector type is unreadable takes the Selector pin type (both present must match). A Binding variable without a
+binding name keeps only defaultMode. NiagaraNodeOutputTag becomes Plume.OutputTag. Tests: ue2plume_tests.py.
 """
 import base64
 import json
@@ -60,12 +65,19 @@ UE_ENUMS = {
     "ENiagara_AttributeSamplingApplyOutput": "PlumeAttributeSamplingApplyOutput",
     "ENiagaraHSVToRGBInputSelector": "PlumeHsvToRgbInput",
     "ENiagaraCompileUsageStaticSwitch": "PlumeCompileUsage", "ENiagaraScriptContextStaticSwitch": "PlumeScriptContext",
+    "ENiagaraExecutionState": "PlumeExecutionState", "ENiagara_ScaleSpriteSize": "PlumeScaleSpriteSize",
+    "ENiagara_SubUVLookupModeV2": "PlumeSubUvLookupModeV2",
+    "ENiagara_AutomaticManual": "PlumeAutomaticManual",
+    "ENiagaraMeshOrSprite": "PlumeMeshOrSprite",
+    "ENiagara_FPSPlayrate": "PlumeFpsPlayrate",
+    "ENiagara_WrapClamp": "PlumeWrapClamp",
 }
-# 패키지가 없는 UE C++ enum의 항목 이름(차례 = 값): NiagaraTypes.h 632, NiagaraCommon.h 1173·1189.
+# 패키지가 없는 UE C++ enum의 항목 이름(차례 = 값): NiagaraTypes.h 582·632, NiagaraCommon.h 1173·1189.
 NATIVE_ENUMS = {
     "ENiagaraCoordinateSpace": ["Simulation", "World", "Local"],
     "ENiagaraCompileUsageStaticSwitch": ["Spawn", "Update", "Event", "SimulationStage", "Default"],
     "ENiagaraScriptContextStaticSwitch": ["System", "Emitter", "Particle"],
+    "ENiagaraExecutionState": ["Active", "Inactive", "InactiveClear", "Complete", "Disabled"],
 }
 DATA_INTERFACE_PREFIX = "NiagaraDataInterface"
 # Plume.Call·Plume.Convert 출력이 입력과 같은 이름이면 핀 키에 붙는 접미다(PlumeCallSharedOutputPinSuffix — PUD100·PUD115).
@@ -91,9 +103,20 @@ INTERFACE_ONLY_PINS = {
 # PU8이 RichCurve 읽기·포트 기본값을 더하고 다시 만든다. 그 밖의 하위 객체는 ConvertError다.
 DEFERRED_DATA_INTERFACE_DEFAULTS = {
     ("Modules/Spawn/Location/V2/ShapeLocation", "LatheCurve"),
+    # 외형 모듈 커브 모드(06.12.21 PU4f4a).
+    ("Modules/Update/Color/ScaleColor", "ColorCurve"),
+    ("Modules/Update/Size/ScaleSpriteSize", "UniformCurve"),
+    ("Modules/Update/Size/ScaleSpriteSize", "NonUniformCurve"),
+    # SubUV Animation 커브 모드·재생 배율 커브(06.12.22 PU4f4b).
+    ("Modules/Update/SubUV/V2/SubUVAnimation", "DefaultCurve"),
+    ("Modules/Update/SubUV/V2/SubUVAnimation", "DefaultScaleCurve"),
 }
 ROCKS_ENUM_SOURCES = ("Runtime/Plume/Private/PlumeLibraryEnums.cpp", "Runtime/Plume/Private/PlumeEngineConstants.cpp")
 FLOAT_WIDTH = {"float": 1, "vec2": 2, "vec3": 3, "vec4": 4, "color": 4, "quat": 4, "position": 3, "matrix": 16}
+# static 타입 핀 category다(UEdGraphSchema_Niagara PinCategoryStaticType·PinCategoryStaticEnum — 06.12.20 PUD117).
+STATIC_PIN_CATEGORIES = ("StaticType", "StaticEnum")
+# UE FNiagaraCompileEventSeverity 항목 이름 = Rocks PlumeCompileSeverity 이름(Log·Display·Warning·Error).
+COMPILE_SEVERITIES = ("Log", "Display", "Warning", "Error")
 INPUT_USAGE = {"Parameter": "Parameter", "SystemConstant": "SystemConstant",
                "TranslatorConstant": "TranslatorConstant", "Attribute": "Attribute"}
 
@@ -179,6 +202,15 @@ def parse_default(text, type_name, enum_value=None):
 
 def pin_record(name, type_name, is_static=False):
     return {"name": name, "type": type_name, "isStatic": is_static}
+
+
+def is_static_pin(pin):
+    """UE static pin category (StaticType·StaticEnum) → Rocks static type (06.12.20 PUD117 — PinToTypeDefinition)."""
+    return pin["type"]["category"] in STATIC_PIN_CATEGORIES
+
+
+def map_pin(pin):
+    return (pin["type"].get("object") or "").endswith("NiagaraParameterMap")
 
 
 class Callees:
@@ -416,6 +448,11 @@ def convert(spec):
         if added_names and not op_pins[op_name][2]:
             raise ConvertError(f"{name}: {op_name} takes no added inputs")
         added_inputs[name] = []
+        # UE bAllStatic은 Rocks static 접기가 대신한다. 일부만 static인 Op는 막는다(06.12.20 PUD117).
+        statics_seen = {is_static_pin(pin) for pin in export.get("pins") or []
+                        if pin and pin["type"]["category"] != "Misc" and pin["name"] != "Add"}
+        if len(statics_seen) > 1:
+            raise ConvertError(f"{name}: {op_name} mixes static and non-static pins")
         for direction, rocks_pins in (("in", op_pins[op_name][0]), ("out", op_pins[op_name][1])):
             rocks_names = [pin[0] for pin in rocks_pins]
             ue_pins = [pin for pin in export.get("pins") or []
@@ -676,6 +713,13 @@ def convert(spec):
             for pin in real_pins(export, "in"):
                 if pin_type(pin) == "parameterMap":
                     alias[(name, "in", pin["name"])] = "Source"
+        if export["class"] == "NiagaraNodeOutputTag":
+            # 맵 핀은 Source·Dest다(Rocks OutputTag 고정 핀 — 06.12.20 PUD117).
+            for direction, key in (("in", "Source"), ("out", "Dest")):
+                maps = [pin for pin in real_pins(export, direction) if map_pin(pin)]
+                if len(maps) != 1:
+                    raise ConvertError(f"{name}: output tag has {len(maps)} {direction} map pins")
+                alias[(name, direction, maps[0]["name"])] = key
         if export["class"] != "NiagaraNodeFunctionCall":
             continue
         props = export["props"]
@@ -799,6 +843,8 @@ def convert(spec):
             wire_inputs(name, export)
         elif cls == "NiagaraNodeOp":
             defaults, pin_types = literal_defaults(export)
+            # 연결된 일반 수치 입력은 UE처럼 일반 수치로 둔다(enum 근원이어도 — 컴파일이 연결 타입으로 푼다,
+            # UE ResolveNumericPins, 06.12.20 PUD119). enum 리터럴 핀은 literal_defaults가 pinTypes로 적는다.
             # pinTypes는 연산 테이블 핀만 받는다. 더한 입력의 타입은 addedInputs 목록 타입이다(06.12.19).
             added_names = {item["name"] for item in added_inputs.get(name, [])}
             pin_types = [item for item in pin_types if item["name"] not in added_names]
@@ -838,7 +884,17 @@ def convert(spec):
             add(name, "Plume.If", "PlumePinListProperties", {"outputs": var_outputs(props)}, export, defaults or None)
             wire_inputs(name, export)
         elif cls == "NiagaraNodeSelect":
-            selector = rocks_type(props["SelectorPinType"]["ClassStructOrEnum"]["ref"])
+            # SelectorPinType을 읽지 못한 노드(네이티브 직렬화 — reader error 칸)는 Selector 핀 타입이다.
+            # 둘 다 있으면 같아야 한다(06.12.20 PUD117).
+            selector_pins = [pin for pin in real_pins(export, "in") if pin["name"] == "Selector"]
+            pin_selector = pin_type(selector_pins[0]) if selector_pins else ""
+            stored = props.get("SelectorPinType") or {}
+            stored_ref = ((stored.get("ClassStructOrEnum") or {}).get("ref") or "") if "error" not in stored else ""
+            selector = rocks_type(stored_ref) if stored_ref else pin_selector
+            if not selector:
+                raise ConvertError(f"{name}: select without a selector type")
+            if pin_selector and selector != pin_selector:
+                raise ConvertError(f"{name}: selector type {selector} but Selector pin {pin_selector}")
             defaults, _ = literal_defaults(export, typed=False)
             add(name, "Plume.Select", "PlumeSelectNodeProperties", {
                 "selectorType": selector, "caseCount": int(props.get("NumOptionsPerVariable", 2)),
@@ -851,14 +907,17 @@ def convert(spec):
             defaults, _ = literal_defaults(export, typed=False)
             # 컴파일러가 정하는 switch(SwitchConstant — Script.Usage 등)는 UE에 매개변수 이름이 없다.
             # SwitchConstant가 있으면 그것이 우선이고 이름은 버린다(UE IsSetByCompiler — PUD113).
+            # 핀으로 정하는 switch(bExposeAsPin — UE IsSetByPin)는 Selector 핀의 static 값이 고르므로 이름이
+            # 없어도 된다(Solve Forces and Velocity의 끌림 오프셋 — 06.12.20 PU4f3d).
             switch_constant = data.get("SwitchConstant", "") or ""
+            expose_as_pin = bool(data.get("bExposeAsPin", False))
             input_parameter = "" if switch_constant else props.get("InputParameterName", "")
-            if not input_parameter and not switch_constant:
-                raise ConvertError(f"{name}: static switch without a parameter name or a switch constant")
+            if not input_parameter and not switch_constant and not expose_as_pin:
+                raise ConvertError(f"{name}: static switch without a parameter name, a switch constant or a pin")
             add(name, "Plume.StaticSwitch", "PlumeStaticSwitchNodeProperties", {
                 "switchType": {"Bool": "Bool", "Integer": "Integer", "Enum": "Enum"}[switch_type],
                 "enumType": enum_type, "caseCount": int(props.get("NumOptionsPerVariable", 2)),
-                "inputParameter": input_parameter, "exposeAsPin": bool(data.get("bExposeAsPin", False)),
+                "inputParameter": input_parameter, "exposeAsPin": expose_as_pin,
                 "switchConstant": switch_constant, "outputs": var_outputs(props)},
                 export, defaults or None)
             wire_inputs(name, export)
@@ -872,7 +931,7 @@ def convert(spec):
             used = set()
             for out in real_pins(export, "out"):
                 type_name = pin_type(out)
-                outputs.append(pin_record(out["name"], type_name))
+                outputs.append(pin_record(out["name"], type_name, is_static_pin(out)))
                 default_pin = by_persistent.get(pairs.get(out["persistent"], ""))
                 if default_pin is None or default_pin["id"] in used:
                     raise ConvertError(f"{name}: output {out['name']!r} has no default pin of its own")
@@ -905,6 +964,26 @@ def convert(spec):
             add(name, "Plume.MapSet", "PlumePinListProperties", {
                 "inputs": [pin_record(pin["name"], pin_type(pin)) for pin in values], "outputs": []}, export,
                 defaults or None)
+            wire_inputs(name, export)
+        elif cls == "NiagaraNodeOutputTag":
+            # 컴파일 태그 노드(06.12.20 PUD117·PUD118): 맵 밖 입력 핀을 차례대로 inputs로 옮긴다(AddPin 제외).
+            values = [pin for pin in real_pins(export, "in") if not map_pin(pin)]
+            defaults = {}
+            for pin in values:
+                if linked(pin):
+                    continue
+                type_name = pin_type(pin)
+                raw = pin_default(pin, type_name)
+                defaults[pin["name"]] = raw if raw is not None else zero_bytes(type_name)
+            severity = props.get("FailureSeverity", "FNiagaraCompileEventSeverity::Display").split("::")[-1]
+            if severity not in COMPILE_SEVERITIES:
+                raise ConvertError(f"{name}: unknown failure severity {severity!r}")
+            add(name, "Plume.OutputTag", "PlumeOutputTagNodeProperties", {
+                "editorOnly": bool(props.get("bEditorOnly", False)),
+                "emitMessageOnFailure": bool(props.get("bEmitMessageOnFailure", True)),
+                "failureSeverity": severity,
+                "inputs": [pin_record(pin["name"], pin_type(pin), is_static_pin(pin)) for pin in values]},
+                export, defaults or None)
             wire_inputs(name, export)
         elif cls == "NiagaraNodeFunctionCall" and plans[name].get("port"):
             # 데이터 포트 함수 호출(PU8 전에는 컴파일러가 UnsupportedFeature — 06.12.17 Mesh 분기 전례).
@@ -1000,16 +1079,17 @@ def convert(spec):
             continue
         props = export.get("props", {})
         mode = props.get("DefaultMode", "ENiagaraDefaultMode::Value").split("::")[-1]
-        if props.get("bIsStaticSwitch") or mode == "Value":
-            continue
         variable = props["Variable"]
+        # 이름이 None(UE 빈 FName)인 낡은 변수는 어떤 읽기도 닿지 않으므로 버린다(06.12.20 PU4f3d — Solve).
+        if props.get("bIsStaticSwitch") or mode == "Value" or variable["name"] == "None":
+            continue
         item = {"name": variable["name"], "type": rocks_type(variable["type"]["ClassStructOrEnum"]["ref"]),
                 "defaultMode": mode}
         if mode == "Binding":
+            # 빈 binding은 Binding 모드만 적는다(컴파일러가 Value로 읽는다 — UE DefaultBinding.IsValid, PUD117).
             binding = (props.get("DefaultBinding") or {}).get("Name", "")
-            if not binding:
-                raise ConvertError(f"variable {variable['name']!r} is Binding without a binding name")
-            item["defaultBinding"] = binding
+            if binding:
+                item["defaultBinding"] = binding
         variables.append(item)
 
     graph_id = str(uuid.uuid5(NAMESPACE, prefix + "graph"))

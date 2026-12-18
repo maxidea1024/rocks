@@ -103,9 +103,6 @@
     "AssetKind.PrefabAsset": {
       "source": "Prefab"
     },
-    "AssetKind.SkeletalMesh": {
-      "source": "Skeletal Mesh"
-    },
     "AssetKind.Skeleton": {
       "source": "Skeleton"
     },
@@ -117,9 +114,6 @@
     },
     "AssetKind.SoundGraphPatch": {
       "source": "Sound Graph Patch"
-    },
-    "AssetKind.StaticMesh": {
-      "source": "Static Mesh"
     },
     "AssetKind.SubsurfaceProfile": {
       "source": "Subsurface Profile"

@@ -133,4 +133,8 @@ Allocator* ObjectValueAllocator(const Object& object) noexcept {
 
 } // namespace detail
 
+ScriptOverrideCheck QueryScriptOverride(const Object& object, const Guid& functionId) noexcept {
+    return detail::ScriptOverrides(object, functionId);
+}
+
 } // namespace rocks

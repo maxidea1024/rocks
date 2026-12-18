@@ -25,13 +25,13 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       localFogVolume_(desc.localFogVolume), lightShaft_(desc.lightShaft),
       volumetricCloud_(desc.volumetricCloud), views_(allocator), history_(allocator),
       shadowSettings_(desc.shadows), occlusion_(desc.occlusion),
-      shadowAtlasMaxSize_(desc.shadows.atlasMaxSize), shadows_(allocator), capturePlan_(allocator),
-      reflectionCaptures_(allocator), rectLightAtlasSources_(allocator), rectLightAtlas_(allocator),
-      rectLightAtlasSlotOfRow_(allocator), lightProfileAtlas_(allocator),
-      lightProfileSliceOfRow_(allocator), lightFunctionSlots_(allocator),
-      lightFunctionSlotOfRow_(allocator), lightFunctionCandidates_(allocator),
-      lightFunctionReported_(allocator), maxReflectionCaptures_(desc.maxReflectionCaptures),
-      reflectionCaptureResolution_(0),
+      shadowAtlasMaxSize_(desc.shadows.atlasMaxSize), shadows_(allocator), terrain_(allocator),
+      capturePlan_(allocator), reflectionCaptures_(allocator), rectLightAtlasSources_(allocator),
+      rectLightAtlas_(allocator), rectLightAtlasSlotOfRow_(allocator),
+      lightProfileAtlas_(allocator), lightProfileSliceOfRow_(allocator),
+      lightFunctionSlots_(allocator), lightFunctionSlotOfRow_(allocator),
+      lightFunctionCandidates_(allocator), lightFunctionReported_(allocator),
+      maxReflectionCaptures_(desc.maxReflectionCaptures), reflectionCaptureResolution_(0),
       reflectionCapturesPerFrame_(desc.reflectionCapturesPerFrame) {
     materials_.SetSubsurfaceProfiles(&subsurfaceProfiles_);
     // capture cube 크기(30.3절 — sky light와 같은 규칙: 2의 거듭제곱으로 올림, [16, 1024])다.
@@ -210,6 +210,8 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         shadows_.views.Clear();
         shadows_.batches.Clear();
         shadows_.ranges.Clear();
+        shadows_.terrainDraws.Clear();
+        terrain_.Clear();
         return built;
     }
 
@@ -221,7 +223,22 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         shadows_.views.Clear();
         shadows_.batches.Clear();
         shadows_.ranges.Clear();
+        shadows_.terrainDraws.Clear();
+        terrain_.Clear();
         return shadows;
+    }
+
+    // 지형 프레임 자료(45.2.9절 TNR1b3 — view LOD 블록과 레코드)다.
+    if (auto terrain = BuildTerrain(scene); !terrain) {
+        viewCount_ = 0;
+        instanceIndices_.Clear();
+        instanceCandidates_.Clear();
+        shadows_.views.Clear();
+        shadows_.batches.Clear();
+        shadows_.ranges.Clear();
+        shadows_.terrainDraws.Clear();
+        terrain_.Clear();
+        return terrain;
     }
 
     return Result<void>::Success();
@@ -1307,6 +1324,11 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
             ComputeVisibleRows(scene, result.view, *scheduler_, *allocator_, result.visibleRows);
         !visible) {
         return visible;
+    }
+
+    // 지형(45.2.9절 TNR1b3 — Wireframe view도 Wireframe 항목을 만든다)이다.
+    if (auto terrain = AddViewTerrain(scene, result); !terrain) {
+        return terrain;
     }
 
     // depth prepass 묶음과 velocity 묶음(움직인 행만, historyReset view는 없음 — 22.9절)이다.

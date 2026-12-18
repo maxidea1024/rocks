@@ -56,10 +56,9 @@ inline float ShapeLerp(float a, float b, float c) noexcept {
     return right + left;
 }
 
-// mad: a × b + c(반올림 두 번).
+// mad: a × b + c(반올림 두 번 — VmMadd).
 inline float ShapeMadd(float a, float b, float c) noexcept {
-    const float product = a * b;
-    return product + c;
+    return VmMadd(a, b, c);
 }
 
 inline VmVec3 ShapeMul(const VmVec3& a, const VmVec3& b) noexcept {

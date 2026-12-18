@@ -877,6 +877,9 @@ TEST(AssetCookCommand_ConfigRejects) {
     CHECK(settings(
         "{\"primaryAssets\": [{\"type\": \"TestAsset\", \"directories\": [\"/Game/\", \"bad\"]}]}",
         "invalid primaryAssets[0].directories[1]"));
+    CHECK(settings("{\"cultures\": [\"ko\", \"ko_kr\"]}", "invalid cultures[1] (NotNormalized)"));
+    CHECK(
+        settings("{\"cultures\": [\"ko\", \"ja\", \"ko\"]}", "invalid cultures[2] (listed twice)"));
 
     // 크기 상한(CapacityExceeded)과 읽기 오류(디렉터리 — 원인 오류 이름이 코드 자리).
     String large(env.allocator);

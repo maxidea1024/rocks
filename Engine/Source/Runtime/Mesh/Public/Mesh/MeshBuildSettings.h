@@ -143,11 +143,12 @@ inline constexpr uint32 SkinnedMeshBuildSettingFieldCount = 23;
 ROCKS_MESH_API const char* MeshBuildSettingFieldName(MeshBuildSettingField field) noexcept;
 
 // 정적 메시 빌드에서 4.1절 "보존" 필드인지다(빌드가 소비하지 않고 기본값이 아니면
-// UnsupportedSetting). 스킨 필드와 모르는 값은 false다.
+// UnsupportedSetting). 라이트맵 UV 설정 넷은 빌드가 소비한다(Docs/Design/Ignis 14.7.2절). 스킨
+// 필드와 모르는 값은 false다.
 ROCKS_MESH_API bool IsPreservedMeshBuildSetting(MeshBuildSettingField field) noexcept;
 
-// 스킨 메시 빌드에서 보존 필드인지다: 정적 메시의 보존 필드에 buildScale을 더한다(6.5절 3). 스킨
-// 필드와 모르는 값은 false다.
+// 스킨 메시 빌드에서 보존 필드인지다: 정적 메시의 보존 필드에 buildScale과 라이트맵 UV 설정 넷을
+// 더한다(6.5절 3 — 스킨 빌드는 라이트맵 UV를 만들지 않는다). 스킨 필드와 모르는 값은 false다.
 ROCKS_MESH_API bool IsPreservedSkinnedMeshBuildSetting(MeshBuildSettingField field) noexcept;
 
 // settings의 field가 기본값(MeshBuildSettings{}의 값)과 다른지다. 실수 필드는 비트 단위로 비교한다

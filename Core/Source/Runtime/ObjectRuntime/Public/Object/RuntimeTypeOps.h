@@ -948,7 +948,9 @@ ROCKS_OBJECTRUNTIME_API const void* ErasedOptionalStructNativeType() noexcept;
 // 엔진 수명 dispatch가 C++ 가상 함수와 함께 부른다). 비트 합(1 << 값)이 선언한 hook이다.
 // Construct는 게임 hook을 돌리지 않는 엔진 계층(World 편집 모드)이 값을 decode하지 않은 새 객체에
 // 등록 뒤 한 번 부르는 생성 초기화다(UE 생성자·construction script 대응 — ScriptRuntime 35장
-// 32.110절 f3c-D2). 게임 hook을 돌리는 계층은 부르지 않는다(Awake fresh가 생성 초기화를 겸한다).
+// 32.110절 f3c-D2). 게임 hook을 돌리는 계층은 Actor·Component·WorldService에 부르지 않는다(Awake
+// fresh가 생성 초기화를 겸한다). 예외는 스크립트 객체 host다(46장 33.12절 so-D4): prepare가 쓴
+// 값을 `$init`이 덮지 않게 prepare 앞에서 fresh로 부르고 Awake는 fresh 없이 부른다.
 enum class ExternalLifecycleHook : uint8 {
     Awake,
     Enable,

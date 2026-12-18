@@ -274,11 +274,20 @@ private:
     Result<void> AttachRow(uint32 index, bool prepend) noexcept;
     // 항목 index의 행을 자식 자리 position에 붙인다(first_는 바꾸지 않는다).
     Result<void> AttachRowAt(uint32 index, usize position) noexcept;
-    // RefreshItems 뒤 첫 맞추기다: [start, end) 항목에 같은 키의 붙은 행을 순서대로 다시 쓰고
-    // 나머지는 반납·새로 붙인다.
+    // RefreshItems 뒤 첫 맞추기다: [start, end) 항목에 같은 키의 붙은 행을 다시 쓰고(순서가
+    // 바뀌었으면 자식 자리를 옮긴다) 나머지는 반납·새로 붙인다.
     Result<void> KeepRows(uint32 start, uint32 end) noexcept;
+    // 붙은 행 from을 자식 자리 to로 옮긴다(행 기록·KeepRows 번호도 같이 — 떼지 않는다).
+    void MoveRow(usize from, usize to) noexcept;
     // 반납 행을 붙은 행 수만큼만 남긴다.
     void TrimSpareRows() noexcept;
+    // 반납 행 앞 count개를 원본에 알리고 버린다(TableRowSource::DiscardRow).
+    void DiscardSpareRows(usize count) noexcept;
+    // key 항목을 고를 수 있는지다(원본 IsItemSelectable — 목록에 없는 키는 참).
+    bool IsKeySelectable(uint64 key) noexcept;
+    // index부터 step 간격으로 고를 수 있는 첫 항목이다(index 포함, 범위를 벗어나면 빈 값 —
+    // UE OnIsItemSelectableOrNavigable이 거짓인 항목은 navigation이 건너뛴다).
+    Optional<uint32> FindSelectableFrom(int64 index, int64 step) const noexcept;
     // [from, end)에서 key 항목을 찾는다(붙은 행 순서라 보통 바로 찾는다).
     Optional<uint32> FindKeyFrom(uint64 key, uint32 from, uint32 end) const noexcept;
     // 번호로 쥔 상태를 키와 함께 둔다(RefreshItems 뒤 ReanchorIndices가 키로 번호를 다시 찾는다).
@@ -329,6 +338,8 @@ private:
     // 붙은 행과 같은 종류의 반납 행을 찾는다(없으면 spare_.Size()).
     usize FindSpare(uint32 kind) const noexcept;
     void RecycleRow(usize row) noexcept;
+    // 떼어 낸 행을 반납 보관에 넣는다(보관에 실패하면 원본에 버림을 알린다).
+    void ReturnRow(SharedPtr<Element> row, uint32 kind) noexcept;
     SharedPtr<TableRowSource> retainedSource_;
     Array<TableItem> items_;
     // 붙은 행마다의 종류(items_와 같은 순서)와 반납 행·그 종류다.
@@ -380,10 +391,14 @@ private:
     bool refreshItems_ = false;
     ListViewStats stats_;
     bool arranging_ = false;
+    // ReleaseAllRows 중이다(행 해제 처리기가 다시 부르면 막는다).
+    bool releasingAll_ = false;
     bool refreshDeferred_ = false;
     bool refreshItemsDeferred_ = false;
     // KeepRows가 남긴 행의 새 항목 번호다(붙은 행 순서 — 칸은 다시 쓴다).
     Array<uint32> keptIndices_;
+    // KeepRows가 보일 범위의 항목 키 → 번호를 담는다(칸은 다시 쓴다).
+    HashMap<uint64, uint32> keepIndexOfKey_;
     bool pointerScrolling_ = true;
     bool selectOnNavigation_ = true;
     bool selectOnSpace_ = false;

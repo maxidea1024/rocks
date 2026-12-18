@@ -665,6 +665,8 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
         packet.subsurfaceSamplingChannel = render::SubsurfaceSamplingChannelSetting();
         // 장치 기본 이방성(render.max_anisotropy — Renderer 33.2절)도 같이 싣는다.
         packet.maxAnisotropy = render::MaxAnisotropySetting();
+        // 지형 렌더 설정(terrain.* — Renderer 45.2.9절)도 같이 싣는다.
+        packet.terrain = render::TerrainRenderSettingsFromCVars();
         RenderSceneFrame frame;
         if (auto built = scenes_->BuildFrame(arena, &SceneViewOf, this, frame); built) {
             packet.scenes = frame.packets;
@@ -758,7 +760,7 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
         rect.min = IntVec2(0, 0);
         rect.size = output;
     } else {
-        // 받아들인 값이면 표지를 지운다 — 같은 범위 밖 값으로 돌아오면 다시 알린다.
+        // 받아들인 값이면 마커를 지운다 — 같은 범위 밖 값으로 돌아오면 다시 알린다.
         host.screenPercentageWarned_ = 0.0f;
     }
 

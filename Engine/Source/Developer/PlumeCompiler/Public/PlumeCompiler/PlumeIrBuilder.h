@@ -136,6 +136,10 @@ public:
     // 값의 형이다. 무효 값·값이 없는 명령이면 Float(앞단은 조립기가 준 값만 넘긴다).
     PlumeIrType TypeOf(PlumeIrValue value) const noexcept;
 
+    // 값이 Constant 명령이면 그 bit를 bits에 두고 참이다(컴파일 태그의 상수 판정 — 06.12.20절
+    // PUD118). 그 밖(무효 값 포함)은 거짓이다.
+    bool ConstantBits(PlumeIrValue value, uint32& bits) const noexcept;
+
     // 쌓은 IR을 돌려주고 조립기를 비운다. 오류: 기억한 처음 오류(InvalidArgument·CapacityExceeded·
     // OutOfMemory — Error 로그에 그때까지 쌓은 명령 수·사유), 통계 scope 짝이 맞지 않거나 깊이가
     // PlumeVmMaxStatDepth를 넘으면 InvalidArgument.

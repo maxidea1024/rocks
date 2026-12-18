@@ -25,7 +25,7 @@
 //
 // 수명:
 // 문서·등록표·attributes·discardedAttributes·staticValues·variables·scripts·emitterName·emitters·rapidIterationValues·
-// missingDefaults는
+// missingDefaults·spawnWrittenAttributes는
 // CompilePlumeScript 호출 동안 살아 있고 바뀌지 않는다.
 namespace rocks {
 
@@ -57,10 +57,15 @@ struct PlumeScriptCompileRequest {
     // 읽을 때 AttributeNotWritten 대신 결과 attributesMissing에 남기고 그 읽기는 기본값이다
     // (6.12.13절 PU4f1b — 시스템 합성의 모으기 컴파일). 다른 단계는 쓰지 않는다.
     bool deferMissingAttributes = false;
-    // 입자 생성 단계 커밋이 쓰지 않은 속성에 쓰는 기본값이다(떨어진 값 기록 다음, 읽기 규칙 5
-    // 앞 — byte가 빈 원소는 건너뛴다). 타입이 속성과 다르면 TypeMismatch, 크기가 다르면
-    // InvalidPinValue다. 다른 단계는 쓰지 않는다.
+    // 입자 생성 단계 커밋이 쓰지 않은 속성에 쓰는 기본값이다(떨어진 값 기록 다음 — 06.12.20절
+    // PUD116 규칙 5·6). 타입이 속성과 다르면 TypeMismatch, 크기가 다르면 InvalidPinValue다. 다른
+    // 단계는 쓰지 않는다.
     Span<const PlumeMissingAttribute> missingDefaults;
+    // 입자 생성 단계가 맵 사슬 쓰기로 쓴 속성 이름이다(생성 결과 attributesChainWritten — 합성이
+    // 채운다). 입자 갱신 단계의 FailIfPreviouslyNotSet 속성 읽기는 이 이름이거나 앞선 사슬
+    // 쓰기가 있어야 컴파일한다(06.12.20절 PUD116 규칙 7 — 아니면 UnsupportedFeature). 다른 단계는
+    // 쓰지 않는다.
+    Span<const Name> spawnWrittenAttributes;
     Span<const PlumeStaticValue> staticValues;
     // 주 문서(단계 그래프)의 스크립트 변수 기본값 모드다(06.12.16 PU4f2c1 — 비면 모든 변수가
     // Value). 호출 틀의 변수는 scripts가 준다.

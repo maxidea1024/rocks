@@ -1088,6 +1088,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::MeshRenderSection::disabled",
+      "id": "dbd57c9e3d3743649ea517b19801c838",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MeshRenderSection::enableCollision",
       "id": "3c3a15e18f0f436188060f9ec3b54c82",
       "aliases": [],
@@ -1174,6 +1181,13 @@
       "kind": "field",
       "name": "rocks::MeshSectionInfo::castShadow",
       "id": "a7febf2d09de4da2a6b2a2f1d01afc0a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshSectionInfo::disabled",
+      "id": "068fc2b7289441bdbade21f8c14b0ea9",
       "aliases": [],
       "retired": false
     },

@@ -14,6 +14,7 @@
 #include <Mesh/MeshBuildSettings.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
+#include <Mesh/StaticMesh/StaticMeshLightmapRestrictions.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ObjectRegistry.h>
 #include <Physics/PhysicsSettings.generated.h>
@@ -22,27 +23,23 @@
 
 #include "CookPhysicsSettings.h"
 #include "MeshCookCommon.h"
+#include "StaticMeshLodInputs.h"
 
 // 정적 메시 쿠킹 처리기다(Docs/Design/MeshAnimationAssets 5.5.2절 — MA2b2).
 namespace rocks {
 namespace {
 
 using mesh_cook::CookFail;
+using mesh_cook::InputData;
+using mesh_cook::LodInput;
 using mesh_cook::PendingBulkId;
+using mesh_cook::SelectLodInputs;
 using reflection_text::AssignmentTarget;
 
 // 정적 메시 쿠킹 설정 로그 범주다(문구는 영어).
 constexpr LogCategory LogStaticMeshCook{"StaticMeshCook"};
 // 머리의 고정부(버전·LOD 수·bounds·경고 수)다(나머지는 MeshCookCommon.h 단계가 본다).
 constexpr usize HeaderFixedBytes = 4 + 4 + mesh_cook::HeaderBoundsBytes + 4;
-// 쿠킹 LOD 하나의 입력이다(원본 LOD 번호, baked를 쓰는지, 유효 빌드 설정).
-struct LodInput {
-    uint32 sourceLod = 0;
-    bool baked = false;
-    MeshBuildSettings build;
-    float screenSize = 0.0f;
-};
-
 // convex 하나의 물리 쿠킹 입력이다(PhysicsModule 7.1.30절 PH6e3b — 점·index bulk와 원소
 // transform).
 struct ConvexInput {
@@ -50,61 +47,6 @@ struct ConvexInput {
     BulkDataRef indices;
     Transform transform;
 };
-
-const MeshSourceData& InputData(const StaticMesh& mesh, const LodInput& input) noexcept {
-    const StaticMeshSourceLod& lod = mesh.sourceLods[input.sourceLod];
-    return input.baked ? lod.bakedSource : lod.source;
-}
-
-// 쿠킹 LOD 입력을 고른다(5.5.2절 5 — 생성 LOD이고 baked 원본이 있으면 그것, 원본 없는 LOD는 뺀다).
-// selection이 있으면 입력 선택 경고를 쿠킹 LOD 번호로 더한다(뺀 LOD는 다음 쿠킹 LOD, 마지막 LOD를
-// 뺐으면 마지막 쿠킹 LOD). 입력이 비면 호출자가 InvalidSource로 다룬다. 오류: 할당 실패.
-Result<void> SelectLodInputs(const StaticMesh& mesh, Name profileName, Array<LodInput>& inputs,
-                             Array<MeshCookWarning>* selection) noexcept {
-    for (uint32 index = 0; index < mesh.sourceLods.Size(); ++index) {
-        const StaticMeshSourceLod& lod = mesh.sourceLods[index];
-        LodInput input;
-        input.sourceLod = index;
-        input.build = lod.build;
-        input.screenSize = lod.screenSize.Resolve(profileName);
-        const bool generated = IsStaticMeshLodGenerated(lod);
-        if (generated && lod.hasBakedSource) {
-            // 교환 경로의 baked는 크기·법선·tangent가 이미 들어 있다(5.5.2절 5).
-            input.baked = true;
-            input.build.buildScale = Vec3d(1.0, 1.0, 1.0);
-            input.build.recomputeNormals = false;
-            input.build.recomputeTangents = false;
-        } else if (!lod.hasSource || generated) {
-            // 뺀 LOD·축소 없이 빌드한 LOD의 경고다(쿠킹 LOD 번호 — 뺀 LOD는 다음 쿠킹 LOD).
-            if (selection != nullptr) {
-                const MeshCookWarning warning{AssetDiagnosticCode::UnsupportedSetting,
-                                              static_cast<uint32>(inputs.Size())};
-                if (auto pushed = selection->TryPushBack(warning); !pushed) {
-                    return pushed;
-                }
-            }
-
-            if (!lod.hasSource) {
-                continue;
-            }
-        }
-
-        if (auto pushed = inputs.TryPushBack(input); !pushed) {
-            return pushed;
-        }
-    }
-
-    // 마지막 LOD를 뺀 경고는 마지막 쿠킹 LOD에 둔다.
-    if (selection != nullptr && !inputs.IsEmpty()) {
-        for (MeshCookWarning& warning : *selection) {
-            if (warning.lod >= inputs.Size()) {
-                warning.lod = static_cast<uint32>(inputs.Size() - 1);
-            }
-        }
-    }
-
-    return Result<void>::Success();
-}
 
 // 유효 빌드 설정을 키에 쓴다(리플렉션 값 — 지역 키와 complex 충돌 메시 키가 같이 쓴다).
 Result<void> WriteBuildSettingsKey(const CookContext& context, NuggetKeyWriter& writer,
@@ -238,6 +180,9 @@ Result<void> ResolveComplexMesh(CookContext& context, NamePool& names, Name prof
     const uint32 collision = StaticMeshCollisionLod(
         mesh_cook::MapLod(inputs.View(), mesh.lodForCollision), inputs.Size());
     out.input = inputs[collision];
+    // 충돌용 빌드에는 라이트맵 UV가 필요 없다(그 경고가 이 메시 쿠킹에 섞이지 않게 —
+    // Docs/Design/Ignis 14.7.2절).
+    out.input.build.generateLightmapUVs = false;
     NuggetKeyWriter writer;
     writer.WriteGuid(target.value);
     writer.WriteBool(out.input.baked);
@@ -280,6 +225,7 @@ Result<ContentHash> LocalKey(const CookContext& context, NamePool& names, const 
     writer.WriteU32(StaticMeshBuildVersion);
     writer.WriteU32(MeshMikkTSpacePatchVersion);
     writer.WriteU32(MeshBuildThresholdVersion);
+    writer.WriteU32(MeshLightmapUvLayoutVersion);
     writer.WriteU32(static_cast<uint32>(color));
     writer.WriteBool(device);
     writer.WriteList(slots.Size());
@@ -634,6 +580,8 @@ struct SavedFields {
     int32 minLod = 0;
     int32 numStreamedLods = 0;
     int32 lodForCollision = 0;
+    int32 lightMapResolution = 0;
+    int32 lightMapCoordinateIndex = 0;
 };
 
 // 에디터 객체의 renderData·플랫폼 값을 되돌린다(할당하지 않는다). 에디터 패키지의 renderData는 늘
@@ -657,6 +605,8 @@ Result<void> Restore(ObjectRegistry& registry, const ObjectAccessContext& access
     mesh.minLod.defaultValue = saved.minLod;
     mesh.numStreamedLods.defaultValue = saved.numStreamedLods;
     mesh.lodForCollision = saved.lodForCollision;
+    mesh.lightMapResolution = saved.lightMapResolution;
+    mesh.lightMapCoordinateIndex = saved.lightMapCoordinateIndex;
     return Result<void>::Success();
 }
 
@@ -911,6 +861,8 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
         saved.minLod = mesh.minLod.defaultValue;
         saved.numStreamedLods = mesh.numStreamedLods.defaultValue;
         saved.lodForCollision = mesh.lodForCollision;
+        saved.lightMapResolution = mesh.lightMapResolution;
+        saved.lightMapCoordinateIndex = mesh.lightMapCoordinateIndex;
         autoScreen = mesh.autoComputeLodScreenSize;
         minLod = mesh.minLod.Resolve(profileName);
         numStreamed = mesh.numStreamedLods.Resolve(profileName);
@@ -1037,6 +989,12 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
             build.slotNames = slots.View();
             build.sectionInfo = buildSections[index].View();
             build.scratch = &allocator;
+            // 라이트맵 UV 배치를 worker와 나눈다(결과 byte와 무관 — 키에 넣지 않는다).
+            if (context.scheduler != nullptr && context.scratch != nullptr) {
+                build.scheduler = context.scheduler;
+                build.scratch = context.scratch;
+            }
+
             StaticMeshBuildResult built(allocator);
             MeshDiagnostic failure;
             ++builds_;
@@ -1285,6 +1243,35 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
         }
 
         StaticMesh& mesh = *value.Value();
+        // 라이트맵 설정 제약(render 경로 — 쿠킹 LOD, Docs/Design/Ignis 14.7.3절). 쿠킹 패키지
+        // 값에만 쓰고 에디터 값은 Restore가 되돌린다. 장치 없는 프로파일(서버)은 UV stream을
+        // 버려 채널 수를 셀 수 없고 라이트맵을 그리지도 않으므로 값을 그대로 둔다.
+        if (device) {
+            StaticMeshLodUvInfo uvInfo[StaticMeshMaxLods] = {};
+            for (usize index = 0; index < cooked.lods.Size(); ++index) {
+                uvInfo[index].vertexCount = cooked.lods[index].lod.vertexCount;
+                uvInfo[index].texCoordChannels =
+                    StaticMeshRenderLodTexCoordCount(cooked.lods[index].lod);
+            }
+
+            const StaticMeshLightmapSettings lightmap = EnforceStaticMeshLightmapRestrictions(
+                mesh, Span<const StaticMeshLodUvInfo>(uvInfo, cooked.lods.Size()));
+            if (lightmap.lightMapResolution != mesh.lightMapResolution) {
+                filled = mesh_cook::CookWarn(
+                    context, AssetDiagnosticCode::LightmapSettingAdjusted,
+                    static_cast<uint32>(StaticMeshLightmapField::LightMapResolution));
+            }
+
+            if (filled && lightmap.lightMapCoordinateIndex != mesh.lightMapCoordinateIndex) {
+                filled = mesh_cook::CookWarn(
+                    context, AssetDiagnosticCode::LightmapSettingAdjusted,
+                    static_cast<uint32>(StaticMeshLightmapField::LightMapCoordinateIndex));
+            }
+
+            mesh.lightMapResolution = lightmap.lightMapResolution;
+            mesh.lightMapCoordinateIndex = lightmap.lightMapCoordinateIndex;
+        }
+
         mesh.minLod.defaultValue = mesh_cook::MapLod(inputs.View(), minLod);
         mesh.numStreamedLods.defaultValue = numStreamed;
         mesh.lodForCollision = mesh_cook::MapLod(inputs.View(), lodForCollision);
@@ -1292,7 +1279,10 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
         data.lods.Clear();
         data.box = cooked.box;
         data.sphereRadius = cooked.sphereRadius;
-        filled = data.lods.TryReserve(cooked.lods.Size());
+        if (filled) {
+            filled = data.lods.TryReserve(cooked.lods.Size());
+        }
+
         for (usize index = 0; filled && index < cooked.lods.Size(); ++index) {
             CookedLod& source = cooked.lods[index];
             StaticMeshRenderLod lod = Move(source.lod);

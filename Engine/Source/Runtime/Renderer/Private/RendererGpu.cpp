@@ -193,8 +193,9 @@ struct DrawBatch {
     uint32 stencilReference = 0;
     // base pass 묶음의 인스턴스가 contact shadow를 드리운다(34.2절 RS10e1 — 그리기 flag).
     bool castContactShadow = false;
-    // skinned 그리기의 skin 레코드 헤더 원소 번호다(38.5a절 RS12a — 정적은 0).
-    uint32 skinRecord = 0;
+    // 정점 입력 레코드 위치다(MeshDrawConstants::vertexInputRecord — skinned는 skin 레코드 헤더
+    // 원소 번호(38.5a절 RS12a), 지형은 지형 레코드 첫 원소(45.2.8), 정적은 0).
+    uint32 vertexInputRecord = 0;
     // 머티리얼 없는 그리기의 상수 자리·자원 지도다(38.5a절 RS12a — skinned 위치 전용 셰이더는
     // skin 자료 때문에 정적 셰이더와 자리가 다르다). 없으면 pass 값이다.
     const SharedConstantSlotMap* slotMap = nullptr;
@@ -369,7 +370,7 @@ void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexc
                                                                         : 0u) |
             (draw.castContactShadow ? MeshDrawFlagCastContactShadow : 0u);
         const MeshDrawConstants constants{draw.instanceOffset, draw.texCoordCount, drawFlags,
-                                          draw.skinRecord};
+                                          draw.vertexInputRecord};
         (void)commands.SetDrawConstants(
             Span<const uint8>(reinterpret_cast<const uint8*>(&constants), sizeof(constants)));
         graphics::VertexBufferBinding streams[graphics::MaxVertexStreams];
@@ -4975,7 +4976,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 skinnedDraw.sectionCount = 1;
                 skinnedDraw.instanceOffset = batch.offset;
                 skinnedDraw.instanceCount = batch.count;
-                skinnedDraw.skinRecord = SkinRecordOf(batch.skinRow, mesh, batch.section);
+                skinnedDraw.vertexInputRecord = SkinRecordOf(batch.skinRow, mesh, batch.section);
                 skinnedDraw.slotMap = &skinnedShaders.slotMap;
                 skinnedDraw.resourceMap = skinnedShaders.resourceMap.Get();
                 ++drawCount;
@@ -5449,7 +5450,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                         ? RendererStencilReceiveDecal
                                         : 0u;
             draw.castContactShadow = pass == MeshPass::BasePass && batch.castContactShadow;
-            draw.skinRecord = SkinRecordOf(batch.skinRow, mesh, batch.section);
+            draw.vertexInputRecord = SkinRecordOf(batch.skinRow, mesh, batch.section);
             ++drawCount;
         }
 

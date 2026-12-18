@@ -263,6 +263,21 @@ public:
         return world_;
     }
 
+    // runtime의 가장 바깥 수명 진입이 끝날 때(World 진입 계수를 내리고 World 지연 변경을 적용한
+    // 뒤) 부를 일이다(Docs/Design/ScriptRuntime/46-ScriptObjects.ko.md 33.12절 so-D5 —
+    // ScriptWorldSubsystem이 스크립트 호출 안에서 미룬 스크립트 객체 파괴를 적용한다). work는 VM이
+    // 돌지 않는 자리에서 불리며 수명 통로를 부를 수 있다(그 진입은 새 바깥 진입이고 끝에서 다시 이
+    // 일을 부른다 — work가 재진입을 막는다). null이면 뗀다.
+    //
+    // 사용 예:
+    //   session.SetEntryEndWork(&ApplyDeferred, this);
+    //   session.SetEntryEndWork(nullptr, nullptr);
+    using EntryEndWork = void (*)(void* context) noexcept;
+    void SetEntryEndWork(EntryEndWork work, void* context) noexcept {
+        entryEndWork_ = work;
+        entryEndContext_ = context;
+    }
+
     // 설정(CVar)을 읽는 World다(21-EI5d 25절 d-D3): 묶인 World, 묶는 중이면(링크가 CVar 리터럴을
     // 확인할 때) 그 World, 아니면 nullptr이다. 내장 CVar 지원이 이 World의 Settings·CVarScope를
     // 쓴다.
@@ -383,10 +398,11 @@ public:
                            const ExternalTickDefaults& previous) noexcept;
 
 private:
-    // 바깥 수명 진입 경계(World 진입 계수 — EI3b2 D2)와 PendingDestroy 조회(D4)다(user는 묶인
-    // World).
+    // 바깥 수명 진입 경계다(World 진입 계수 — EI3b2 D2, 끝에서 SetEntryEndWork의 일 — so-D5).
+    // user는 이 session이다.
     static void OnEntryBegin(void* user) noexcept;
     static void OnEntryEnd(void* user) noexcept;
+    // PendingDestroy 조회(D4)와 수명 묶음 조회다(user는 묶인 World).
     static bool QueryPendingDestroy(void* user, ObjectHandle object) noexcept;
     static ObjectHandle QueryOwningActor(void* user, ObjectHandle object) noexcept;
     // runtime에 묶음 group을 링크하고 클래스를 등록한다(모듈마다 `@cvar` 등록이 먼저다).
@@ -432,6 +448,11 @@ private:
     UniquePtr<detail::ScriptWorldRegeneration> regeneration_;
     UniquePtr<ScriptRuntime> runtime_;
     World* world_ = nullptr;
+    // 진입 경계 콜백이 알리는 World다(SetWorldCallbacks가 둔다 — 풀면 nullptr).
+    World* entryWorld_ = nullptr;
+    // 바깥 진입 끝의 일이다(SetEntryEndWork — so-D5).
+    EntryEndWork entryEndWork_ = nullptr;
+    void* entryEndContext_ = nullptr;
     // BindWorld가 묶는 동안의 World다(끝나면 nullptr — SettingsWorld).
     World* binding_ = nullptr;
     // BindRegistry로 묶인 Registry와 그 링크 문맥이다(32.129절 b2-D1 — 묶는 동안부터 풀 때까지).

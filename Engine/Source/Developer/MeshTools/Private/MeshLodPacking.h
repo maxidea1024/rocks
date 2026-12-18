@@ -226,6 +226,7 @@ Result<void> PackIndicesAndSections(const StaticMeshBuildResult& built,
         section.visibleInRayTracing = info.visibleInRayTracing;
         section.affectDistanceFieldLighting = info.affectDistanceFieldLighting;
         section.forceOpaque = info.forceOpaque;
+        section.disabled = info.disabled;
         (void)lod.sections.TryPushBack(section);
     }
 

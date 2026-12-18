@@ -102,9 +102,8 @@ Result<void> SkeletalMeshClothInstance::Create() noexcept {
         }
 
         const SkinnedMeshCloth& cloth = mesh.cloth[index];
-        ROCKS_ASSERT(cloth.data);
         auto added =
-            solver_->AddCloth(*cloth.data, frame, cloth.hasCollision ? &cloth.collision : nullptr);
+            solver_->AddCloth(cloth.data, frame, cloth.hasCollision ? &cloth.collision : nullptr);
         if (!added) {
             return Result<void>::Failure(added.Error());
         }
@@ -123,7 +122,7 @@ Result<void> SkeletalMeshClothInstance::Create() noexcept {
         }
 
         for (uint32 cloth = 0; cloth < ClothCount(); ++cloth) {
-            cloths[cloth].name_ = mesh.cloth[dataIndices_[cloth]].data->name;
+            cloths[cloth].name_ = mesh.cloth[dataIndices_[cloth]].data.name;
             cloths[cloth].cloth_ = cloth;
         }
 
@@ -222,7 +221,7 @@ Result<void> SkeletalMeshClothInstance::SyncInteractor() noexcept {
     CopyStats();
     ErrorCode failed = ErrorCode::None;
     for (uint32 cloth = 0; cloth < ClothCount(); ++cloth) {
-        const ClothConfig& config = mesh_->cloth[dataIndices_[cloth]].data->config;
+        const ClothConfig& config = mesh_->cloth[dataIndices_[cloth]].data.config;
         // 실패해도 남은 천의 표지를 비운다(UE Commands.Reset). 첫 오류를 돌려준다.
         if (auto applied = interactor.cloths_[cloth].Apply(*solver_, config);
             !applied && failed == ErrorCode::None) {
@@ -243,7 +242,7 @@ void SkeletalMeshClothInstance::DiscardInteractorCommands() noexcept {
 }
 
 int32 SkeletalMeshClothInstance::ClothLodFor(uint32 cloth, int32 lod) const noexcept {
-    const ClothingData& data = *mesh_->cloth[dataIndices_[cloth]].data;
+    const ClothingSimulationData& data = mesh_->cloth[dataIndices_[cloth]].data;
     if (lod < 0 || static_cast<usize>(lod) >= data.lodMap.Size()) {
         return ClothNoLod;
     }
@@ -261,7 +260,7 @@ bool SkeletalMeshClothInstance::ShouldSimulateLod(int32 lod) const noexcept {
     for (uint32 cloth = 0; cloth < ClothCount(); ++cloth) {
         const int32 clothLod = ClothLodFor(cloth, lod);
         if (clothLod != ClothNoLod && !mesh_->cloth[dataIndices_[cloth]]
-                                           .data->lods[static_cast<usize>(clothLod)]
+                                           .data.lods[static_cast<usize>(clothLod)]
                                            .simMesh.positions.IsEmpty()) {
             return true;
         }
@@ -495,8 +494,8 @@ Result<void> SkeletalMeshClothInstance::HardReset() noexcept {
 bool SkeletalMeshClothInstance::ReferenceBoneInRange(
     uint32 dataIndex, Span<const Transform3f> componentSpace,
     Span<const int32> leaderBoneMap) const noexcept {
-    ROCKS_ASSERT(dataIndex < mesh_->cloth.Size() && mesh_->cloth[dataIndex].data);
-    int32 bone = mesh_->cloth[dataIndex].data->referenceBoneIndex;
+    ROCKS_ASSERT(dataIndex < mesh_->cloth.Size());
+    int32 bone = mesh_->cloth[dataIndex].data.referenceBoneIndex;
     if (!leaderBoneMap.IsEmpty()) {
         if (bone < 0 || static_cast<usize>(bone) >= leaderBoneMap.Size()) {
             return false;

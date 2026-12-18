@@ -1,11 +1,13 @@
 #include "../../../Runtime/MeshSource/Tests/MeshSourceTestSupport.h"
 
+#include <Mesh/StaticMesh/StaticMeshLightmapRestrictions.h>
 #include <AssetRuntime/MemoryBulkSource.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NamePool.h>
 #include <Material/Material.generated.h>
 #include <Material/MaterialBase.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
+#include <MeshTools/Import/InterchangeMesh.h>
 #include <MeshTools/StaticMeshImport.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
@@ -75,7 +77,14 @@ public:
         return bulk.Add(Move(raw));
     }
 
-    Result<void> Warn(AssetDiagnosticCode, uint64) noexcept override {
+    // 앞 경고 몇 개를 남긴다(시험이 코드·detail을 본다).
+    Result<void> Warn(AssetDiagnosticCode code, uint64 detail) noexcept override {
+        if (warningCount < MaxRecordedWarnings) {
+            warningCodes[warningCount] = code;
+            warningDetails[warningCount] = detail;
+        }
+
+        ++warningCount;
         return Result<void>::Success();
     }
 
@@ -138,6 +147,10 @@ public:
     uint32 failCount = 0;
     AssetDiagnosticCode failCode = AssetDiagnosticCode::None;
     uint64 failDetail = 0;
+    static constexpr uint32 MaxRecordedWarnings = 4;
+    uint32 warningCount = 0;
+    AssetDiagnosticCode warningCodes[MaxRecordedWarnings] = {};
+    uint64 warningDetails[MaxRecordedWarnings] = {};
     AssetId ids[4];
     ObjectHandle handles[4];
     usize count = 0;
@@ -240,6 +253,13 @@ StaticMeshImportSpec Basic(const StaticMeshImportLod& lod) noexcept {
     StaticMeshImportSpec spec;
     spec.lods = Span<const StaticMeshImportLod>(&lod, 1);
     return spec;
+}
+
+// Interchange 임포트 시험의 reader다: UV 없는 사각형(첫 빈 라이트맵 채널 1).
+Result<void> ReadQuadWithoutUv(Span<const AssetImportSource>,
+                               mesh_import::InterchangeMesh& mesh) noexcept {
+    return mesh_source_test::BuildQuad(mesh.source) ? Result<void>::Success()
+                                                    : Result<void>::Failure(ErrorCode::OutOfMemory);
 }
 
 } // namespace
@@ -382,6 +402,75 @@ TEST(StaticMeshImport_NewImportReplaces) {
           mesh->renderData.sphereRadius == 0.0 && mesh->lodGroup.IsNone());
     // 명세 기본 충돌 값이 null이면 기본값이다.
     CHECK(mesh->defaultCollision.profileName.IsEmpty());
+}
+
+// 라이트맵 설정 제약(원본 경로 — Docs/Design/Ignis 14.7.3절): UV 속성 없는 원본은 1채널, 생성 켬
+// (dst 1)이라 채널 2 → 좌표 번호 5는 1, 해상도 0은 4로 고치고 바뀐 필드마다 경고(detail = 필드).
+// 명세가 제약을 끄면(교환 경로) 값을 그대로 둔다.
+TEST(StaticMeshImport_LightmapRestrictions) {
+    ImportScene scene;
+    REQUIRE(scene.ready);
+    MeshSource quad(scene.allocator);
+    REQUIRE(mesh_source_test::BuildQuad(quad));
+    StaticMeshImportLod lod;
+    lod.source = &quad;
+    StaticMeshImportSpec spec = Basic(lod);
+    spec.lightMapResolution = 0;
+    spec.lightMapCoordinateIndex = 5;
+    {
+        FakeContext context(*scene.registry, scene.mesh, scene.allocator);
+        REQUIRE(ImportStaticMesh(context, scene.mesh, spec));
+        const StaticMesh* mesh = scene.Mesh();
+        REQUIRE(mesh != nullptr);
+        CHECK(mesh->lightMapResolution == StaticMeshMinLightMapResolution);
+        CHECK(mesh->lightMapCoordinateIndex == 1);
+        REQUIRE(context.warningCount == 2);
+        CHECK(context.warningCodes[0] == AssetDiagnosticCode::LightmapSettingAdjusted);
+        CHECK(context.warningDetails[0] ==
+              static_cast<uint64>(StaticMeshLightmapField::LightMapResolution));
+        CHECK(context.warningCodes[1] == AssetDiagnosticCode::LightmapSettingAdjusted);
+        CHECK(context.warningDetails[1] ==
+              static_cast<uint64>(StaticMeshLightmapField::LightMapCoordinateIndex));
+    }
+
+    spec.enforceLightmapRestrictions = false;
+    FakeContext untouched(*scene.registry, scene.mesh, scene.allocator);
+    REQUIRE(ImportStaticMesh(untouched, scene.mesh, spec));
+    CHECK(scene.Mesh()->lightMapResolution == 0 && scene.Mesh()->lightMapCoordinateIndex == 5);
+    CHECK(untouched.warningCount == 0);
+}
+
+// Interchange 임포트(Docs/Design/Ignis 14.7.3절, UE InterchangeStaticMeshFactory.cpp:1022–1033):
+// 새 임포트는 라이트맵 결과 채널(dstLightmapIndex)과 좌표 번호를 첫 빈 채널(UV 없는 사각형 → 1)로
+// 두고 해상도는 기본값이다. 재임포트는 사용자가 바꾼 옛 값을 유지한다(제약 안이라 경고도 없다).
+TEST(StaticMeshImport_InterchangeLightmapDefaults) {
+    ImportScene scene;
+    REQUIRE(scene.ready);
+    {
+        FakeContext context(*scene.registry, scene.mesh, scene.allocator);
+        REQUIRE(mesh_import::ImportInterchange(context, TypeIdOf<StaticMesh>(), ReadQuadWithoutUv));
+        CHECK(context.warningCount == 0);
+    }
+
+    StaticMesh* mesh = scene.Mesh();
+    REQUIRE(mesh != nullptr);
+    REQUIRE(mesh->sourceLods.Size() == 1);
+    CHECK(mesh->sourceLods[0].build.dstLightmapIndex == 1 && mesh->lightMapCoordinateIndex == 1);
+    CHECK(mesh->lightMapResolution == StaticMeshDefaultLightMapResolution);
+
+    mesh->sourceLods[0].build.dstLightmapIndex = 2;
+    mesh->lightMapCoordinateIndex = 2;
+    mesh->lightMapResolution = 128;
+    {
+        FakeContext context(*scene.registry, scene.mesh, scene.allocator, true);
+        REQUIRE(mesh_import::ImportInterchange(context, TypeIdOf<StaticMesh>(), ReadQuadWithoutUv));
+        CHECK(context.warningCount == 0);
+    }
+
+    mesh = scene.Mesh();
+    REQUIRE(mesh != nullptr);
+    CHECK(mesh->sourceLods[0].build.dstLightmapIndex == 2 && mesh->lightMapCoordinateIndex == 2 &&
+          mesh->lightMapResolution == 128);
 }
 
 // 재임포트: importedSlotName이 같은 옛 슬롯의 이름·머티리얼, 편집기 소켓, 설정을 보존한다.

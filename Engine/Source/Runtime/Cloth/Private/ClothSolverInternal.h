@@ -7,7 +7,7 @@
 #include <Core/Result.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothSimulationSpace.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothWeightTarget.h>
-#include <Mesh/SkeletalMesh/Clothing/ClothingData.h>
+#include <Mesh/SkeletalMesh/Clothing/ClothingSimulationView.h>
 
 #include <Cloth/ClothCollisionData.h>
 #include <Cloth/ClothSolverFrame.h>
@@ -47,9 +47,9 @@ Result<void> BuildSimTriangles(const ClothSimMesh& mesh, Array<uint32>& out) noe
 // 9.2.3절: LOD 정점마다 skin 위치·법선(solver 공간)을 positions·normals에 쓴다. 두 span 길이는
 // 정점 수다. frame.boneMatrices 길이는 호출자가 이미 보았다. componentToSolver는
 // ComponentToSolver 값이다.
-void SkinLod(const ClothingData& data, const ClothSimMesh& mesh, const ClothSolverFrame& frame,
-             const Transform3f& componentToSolver, Span<Vec3> positions,
-             Span<Vec3> normals) noexcept;
+void SkinLod(const ClothingSimulationView& data, const ClothSimMesh& mesh,
+             const ClothSolverFrame& frame, const Transform3f& componentToSolver,
+             Span<Vec3> positions, Span<Vec3> normals) noexcept;
 
 // 9.8.1절: 컴포넌트 → solver 변환이다(UE ComponentToLocalSpace — double로 이동 −L, 이동·scale
 // × (1 / s) 뒤 float로 좁힘).
@@ -61,7 +61,7 @@ bool ValidComponentToWorld(const ClothSolverFrame& frame) noexcept;
 
 // 9.8.2절: 천의 기준 본이 frame.boneTransforms 안이면 그 본이 IsValid인가다(밖이면 참 — 기준 공간은
 // componentToWorld다).
-bool ValidReferenceBone(const ClothingData& data, const ClothSolverFrame& frame) noexcept;
+bool ValidReferenceBone(const ClothingSimulationView& data, const ClothSolverFrame& frame) noexcept;
 
 // 9.8.2절: frame의 solver 원점이 유한하고 배율이 유한하며 (double)1e-8f보다 큰가다.
 bool ValidSolverSpace(const ClothSolverFrame& frame) noexcept;
@@ -270,14 +270,15 @@ Result<void> BuildStiffnessIndices(const ClothSolverLod& lod, const Array<float>
                                    ClothStiffness& stiffness, Array<uint8>& outIndices) noexcept;
 
 // AddCloth 검사다(LOD 없음·본 행렬 길이·컴포넌트·solver 공간·기준 본 — InvalidArgument).
-Result<void> ValidateClothAdd(const ClothingData& data, const ClothSolverFrame& frame) noexcept;
+Result<void> ValidateClothAdd(const ClothingSimulationView& data,
+                              const ClothSolverFrame& frame) noexcept;
 
 // AddCloth 몸통이다(검사 뒤 — 13.6.3절). previous가 있으면(RebuildCloths) 그 천의 실행 중 설정을
 // 잇고 backstop 켜기는 참이다. 첫 천이면 반복 설정을 그 천의 공유 설정으로 정한다. 실패하면
 // state는 그대로다. 천이 이미 있으면 frame의 solverOrigin·solverScale은 state 값과 같아야 한다
 // (호출자 보장 — AddCloth는 검사하고 RebuildCloths는 지금 값을 넣는다).
 Result<uint32> AddClothToState(ClothSolverState& state, Allocator& allocator,
-                               const ClothingData& data, const ClothSolverFrame& frame,
+                               const ClothingSimulationView& data, const ClothSolverFrame& frame,
                                const ClothCollisionData* collision,
                                const ClothSolverCloth* previous) noexcept;
 

@@ -50,6 +50,8 @@ constexpr uint32 LspIfThenChild = 1;
 // Class 노드의 이름·기반 목록 자리다.
 constexpr uint32 LspClassNameChild = 2;
 constexpr uint32 LspClassBasesChild = 3;
+// Function 노드의 이름 자리다(SyntaxTree.h — [Doc, Attrs, Name, ...]).
+constexpr uint32 LspFunctionNameChild = 2;
 // Import 노드의 별칭 자리다.
 constexpr uint32 LspImportAliasChild = 1;
 
@@ -129,7 +131,9 @@ private:
     void AddWord(LspCompletionSource source, StringView label, StringView text, uint8 kind,
                  uint8 rank) noexcept;
     uint8 KindOf(uint32 symbol) const noexcept;
+    uint32 Innermost(SyntaxKind first, SyntaxKind second) const noexcept;
     uint32 EnclosingType() const noexcept;
+    uint32 EnclosingFunction() const noexcept;
     uint32 TypeSymbolOf(uint32 type) const noexcept;
     bool IsEngineBase(uint32 symbol, LspPlace place) const noexcept;
     bool IsObjectSymbol(uint32 symbol) const noexcept;
@@ -147,6 +151,7 @@ private:
     void AddLocals() noexcept;
     void AddScope(LspPlace place) noexcept;
     void AddMember(uint32 node) noexcept;
+    void AddBaseMember() noexcept;
     void AddPathType(uint32 path, LspPlace place) noexcept;
     void AddHandlerPath(Span<const uint32> names) noexcept;
     void AddEmitTargets(Span<const uint32> names) noexcept;
@@ -324,13 +329,12 @@ uint8 LspCompletionCollector::KindOf(uint32 symbol) const noexcept {
     return LspItemVariable;
 }
 
-uint32 LspCompletionCollector::EnclosingType() const noexcept {
-    // 구멍을 담은 가장 안쪽 class·struct 선언의 심볼이다.
+// 구멍을 담은 가장 안쪽 노드(종류 first 또는 second)다(없으면 NoNode).
+uint32 LspCompletionCollector::Innermost(SyntaxKind first, SyntaxKind second) const noexcept {
     uint32 found = NoNode;
     for (uint32 node = 0; node < tree_->NodeCount(); ++node) {
         const SyntaxNode& entry = tree_->Node(node);
-        if ((entry.kind != SyntaxKind::Class && entry.kind != SyntaxKind::Struct) ||
-            !Contains(node)) {
+        if ((entry.kind != first && entry.kind != second) || !Contains(node)) {
             continue;
         }
 
@@ -340,9 +344,23 @@ uint32 LspCompletionCollector::EnclosingType() const noexcept {
         }
     }
 
+    return found;
+}
+
+uint32 LspCompletionCollector::EnclosingType() const noexcept {
+    // 구멍을 담은 가장 안쪽 class·struct 선언의 심볼이다.
+    const uint32 found = Innermost(SyntaxKind::Class, SyntaxKind::Struct);
     return found == NoNode
                ? NoSymbol
                : compilation_.NodeSymbol(module_, tree_->Child(found, LspClassNameChild));
+}
+
+uint32 LspCompletionCollector::EnclosingFunction() const noexcept {
+    // 구멍을 담은 가장 안쪽 함수 선언의 심볼이다.
+    const uint32 found = Innermost(SyntaxKind::Function, SyntaxKind::Function);
+    return found == NoNode
+               ? NoSymbol
+               : compilation_.NodeSymbol(module_, tree_->Child(found, LspFunctionNameChild));
 }
 
 // 기반 목록 자리에 쓸 수 있는 엔진 타입인지다(SL 3.9절): 첫 자리는 `scriptExtensible`인 object·
@@ -696,6 +714,15 @@ void LspCompletionCollector::AddMember(uint32 node) noexcept {
         return;
     }
 
+    if (tree_->Node(object).kind == SyntaxKind::Base) {
+        // `base?.F()`는 컴파일러가 거부한다(S0327) — 후보가 없다.
+        if ((tree_->Node(node).flags & SyntaxFlags::NullConditional) == 0) {
+            AddBaseMember();
+        }
+
+        return;
+    }
+
     const uint32 symbol = compilation_.NodeSymbol(module_, object);
     if (symbol != NoSymbol) {
         const Symbol& entry = SymbolAt(symbol);
@@ -725,6 +752,36 @@ void LspCompletionCollector::AddMember(uint32 node) noexcept {
     if (type != NoType) {
         AddChainMembers(TypeSymbolOf(type), type, LspMembers::All);
     }
+}
+
+// `base.|`(ScriptRuntime 41장 33.8.3 — 컴파일러 BaseMember와 같은 범위): 구멍을 담은 가장 안쪽
+// 함수가 class의 `override fn F`이면 기반 사슬의 같은 이름 멤버 F 하나다. 기반 구현이 없는 추상
+// 엔진 함수(schema를 읽을 수 없는 항목도)는 내지 않는다. 그 밖 자리는 후보가 없다(S0327).
+void LspCompletionCollector::AddBaseMember() noexcept {
+    const uint32 method = EnclosingFunction();
+    if (method == NoSymbol) {
+        return;
+    }
+
+    const Symbol& entry = SymbolAt(method);
+    const bool overriding = entry.kind == SymbolKind::Method &&
+                            (entry.flags & SymbolFlags::Override) != 0 && entry.owner != NoSymbol &&
+                            SymbolAt(entry.owner).kind == SymbolKind::Class;
+    const uint32 base = overriding ? SymbolAt(entry.owner).base : NoSymbol;
+    const uint32 target = base == NoSymbol ? NoSymbol : FindInChain(base, entry.name);
+    if (target == NoSymbol) {
+        return;
+    }
+
+    const Symbol& found = SymbolAt(target);
+    if (found.kind == SymbolKind::EngineFunction &&
+        (!compilation_.SchemaIsValid(found.index) ||
+         found.item >= compilation_.Schema(found.index).Functions().Size() ||
+         compilation_.Schema(found.index).Functions()[found.item].isAbstract)) {
+        return;
+    }
+
+    AddSymbol(target, LspRankMember);
 }
 
 // 타입 경로(`Kit.|`·`|`)다: 첫 이름이면 보이는 타입, 별칭 뒤면 그 모듈의 타입.

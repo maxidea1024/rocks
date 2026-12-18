@@ -31,6 +31,55 @@ struct Fixture {
     bool ready = false;
 };
 
+// 시험 동안 엔진 묶음을 쥔다(호스트가 Engine보다 먼저 쥐는 것과 같다). REQUIRE로 빠져도 소멸이
+// 놓는다. 등록소에 올린 source보다 먼저 선언해 source가 내려간 뒤 묶음을 놓게 한다.
+struct EngineGroupHold {
+    explicit EngineGroupHold(ModuleLoader& loader) noexcept : modules(loader) {
+        held = modules.StartEngineGroup().IsOk();
+    }
+
+    ~EngineGroupHold() {
+        Release();
+    }
+
+    void Release() noexcept {
+        if (held) {
+            modules.ShutdownEngineGroup();
+            held = false;
+        }
+    }
+
+    ModuleLoader& modules;
+    bool held = false;
+};
+
+// 등록소에 올린 source를 소멸 전에 내린다(REQUIRE로 빠져도 등록소에 파괴된 source가 남지 않는다).
+// source보다 뒤에 선언한다.
+struct RegistrationGuard {
+    RegistrationGuard(PendingWorkRegistry& owner, PendingWorkSource& entry) noexcept
+        : registry(owner), source(entry) {
+        registered = static_cast<bool>(registry.Register(source));
+    }
+
+    ~RegistrationGuard() {
+        (void)Unregister();
+    }
+
+    // 등록을 내린다. 이미 내렸으면 할 일이 없다.
+    bool Unregister() noexcept {
+        if (!registered) {
+            return true;
+        }
+
+        registered = false;
+        return static_cast<bool>(registry.Unregister(source));
+    }
+
+    PendingWorkRegistry& registry;
+    PendingWorkSource& source;
+    bool registered = false;
+};
+
 // 다른 스레드에서 일 구간을 열고 gate를 기다린 뒤 끝낸다.
 struct Worker {
     CountedPendingWork* work = nullptr;
@@ -212,13 +261,15 @@ TEST(PendingWork_EngineGroupOffersOneRegistry) {
 TEST(PendingWork_HostHeldEngineGroupKeepsRegistry) {
     SystemAllocator allocator;
     ModuleLoader& modules = test::ProcessModules();
-    REQUIRE(modules.StartEngineGroup().IsOk());
+    EngineGroupHold hold(modules);
+    REQUIRE(hold.held);
     PendingWorkRegistry* registry = modules.Services().Find<PendingWorkRegistry>();
     REQUIRE(registry != nullptr);
     Fixture fixture(allocator);
     REQUIRE(fixture.ready);
     CountedPendingWork& work = fixture.work;
-    REQUIRE(registry->Register(work));
+    RegistrationGuard registered(*registry, work);
+    REQUIRE(registered.registered);
     {
         EngineConfig config;
         config.modules = &modules;
@@ -232,10 +283,14 @@ TEST(PendingWork_HostHeldEngineGroupKeepsRegistry) {
     CHECK(!work.Token().IsCancellationRequested());
     CountedPendingWork later;
     REQUIRE(later.Initialize(allocator, TexturesName, Text::FromValue("Textures")));
-    REQUIRE(registry->Register(later));
-    REQUIRE(registry->Unregister(later));
-    REQUIRE(registry->Unregister(work));
-    modules.ShutdownEngineGroup();
+    {
+        RegistrationGuard laterRegistered(*registry, later);
+        REQUIRE(laterRegistered.registered);
+        REQUIRE(laterRegistered.Unregister());
+    }
+
+    REQUIRE(registered.Unregister());
+    hold.Release();
     CHECK(modules.Services().Find<PendingWorkRegistry>() == nullptr);
 }
 

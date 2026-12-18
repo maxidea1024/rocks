@@ -43,7 +43,7 @@ UE 경로 약어: `E/` = `Engine/Source/Runtime/Engine/`(UE 5.8).
 
 ### 33.3 순서
 
-1. **요청**: 컴포넌트가 등록(`OnRegister`)에서, 그리고 등록된 동안 참조가 바뀔 때 `Request`한다. 리플렉션 쓰기(인스펙터 편집·레벨 에디터 배치·prefab override·경로 쓰기)와 undo·Interactive 취소 되쓰기도 같다: 참조 필드는 `ROCKS_SETTER`(ChangeNotification CN-D13)와 `Apply`를 갖고, `Apply` 메서드가 setter와 같은 교체(옛 요청 놓기·사본 지우기·Render 다시 만들기 표시·등록된 동안 새 요청)를 한다 — 쓰기는 생성 setter(같은 값이면 무동작)가, 되쓰기는 필드 `Apply` thunk가 부른다(ERD162 — UE `UActorComponent::PostEditChangeProperty`의 재등록, `PostEditUndo`도 같다). StaticMeshComponent의 `staticMesh`(setter `AssignStaticMesh`, Apply `RestartMeshLoad`)가 처음이다. 실행 중 API `SetStaticMesh`는 그대로 Mobility를 본다(30.4절). 항목에는 일련번호(serial)를 붙이고 AssetManager `RequestAsset`(id = requested.asset, expectedType) → `OnReady(TaskLane::Game, …)`를 건다.
+1. **요청**: 컴포넌트가 등록(`OnRegister`)에서, 그리고 등록된 동안 참조가 바뀔 때 `Request`한다. 리플렉션 쓰기(인스펙터 편집·레벨 에디터 배치·prefab override·경로 쓰기)와 undo·Interactive 취소 되쓰기도 같다: 참조 필드는 `ROCKS_SETTER`(ChangeNotification CN-D13)와 `Apply`를 갖고, `Apply` 메서드가 setter와 같은 교체(옛 요청 놓기·사본 지우기·Render 다시 만들기 표시·등록된 동안 새 요청)를 한다 — 쓰기는 생성 setter(같은 값이면 무동작)가, 되쓰기는 필드 `Apply` thunk가 부른다(ERD168 — UE `UActorComponent::PostEditChangeProperty`의 재등록, `PostEditUndo`도 같다). StaticMeshComponent의 `staticMesh`(setter `AssignStaticMesh`, Apply `RestartMeshLoad`)가 처음이다. 실행 중 API `SetStaticMesh`는 그대로 Mobility를 본다(30.4절). 항목에는 일련번호(serial)를 붙이고 AssetManager `RequestAsset`(id = requested.asset, expectedType) → `OnReady(TaskLane::Game, …)`를 건다.
 2. **준비 통지**: AssetManager가 다음 `Pump`(엔진에서는 `EngineAssetsSubsystem::OnFrameBegin` — World Tick 전)에서 callback을 한 번 부른다. loader는 항목이 아직 있고 serial이 같을 때만 처리한다. 성공이면 항목이 lease를 쥐고(Held) 실패면 항목이 Failed가 된다(lease 없음). 그 뒤 ready를 부른다. 통지 동안 lease는 loader의 지역 값이고, ready가 끝난 뒤 항목이 그대로면 항목으로 돌아간다(ready 안의 `Request`·`Release`가 표를 바꿔도 안전하다 — 같은 slot을 놓았으면 lease는 그 자리에서 놓인다).
 3. **교체**: 같은 (component, slot)의 새 `Request`·`Release`는 옛 항목의 티켓·lease를 놓는다. 옛 티켓의 늦은 callback(Cancelled 또는 늦게 끝난 성공)은 serial이 달라 버린다(`staleNotices`). 컴포넌트 쪽도 사본을 넣을 때 요청 참조와 지금 참조를 대조한다(ERD64 — 이중 방어).
 4. **해제**: 컴포넌트 `OnUnregister`(파괴 포함)가 자기가 쓰는 slot을 `Release`한다(slot을 모두 놓으려면 `ReleaseAll`). World는 등록 표지를 내린 뒤 `OnUnregister`를 부르므로 놓기는 World 연결(`HasWorld`)로 판단한다. 사본은 컴포넌트가 지운다(참조가 그대로면 다음 등록에서 다시 요청한다).
@@ -108,7 +108,7 @@ ready 함수(컴포넌트 타입의 static 함수)가 두 범위를 차례로 �
 | ERD79 | 넣은 뒤 갱신 | bounds 무효화·Render 다시 만들기 표시·물리 상태 즉시 다시 만들기 | UE `SetStaticMesh`(33.1절) |
 | ERD80 | bulk | 패키지 bulk는 ready에서 복사, 스트리밍 bulk는 lease로 비동기 | 게임 lane IO 대기 금지(렌더 요구 4) |
 | ERD82 | 의존 객체 사본 | 대표 에셋이 hard 참조하는 객체의 파생 값을 loader 객체 공유 값으로 나눔(키 = 객체 handle + 값 타입, loader는 약한 참조 — 수명은 값을 가진 쪽) | UE physics asset 객체 하나를 여러 메시가 씀, 의존 객체는 loader 항목이 없어 holder 수명을 못 씀 |
-| ERD162 | 리플렉션으로 바뀐 참조 | 참조 필드에 `ROCKS_SETTER` + `Apply`(교체 메서드) — 그 필드만 다시 요청한다 | UE는 편집마다 컴포넌트를 재등록한다(`PostEditChangeProperty`). Rocks `staticMesh`는 setter 없는 `ReadOnly`라 리플렉션 쓰기가 거부됐고(CN-D14) 인스펙터·배치가 메시를 바꿀 수 없었다(2026-12-18 Strata 기본 도형 배치에서 발견). setter·Apply는 쓰기와 undo 되쓰기를 한 곳에서 맞춘다(Actor `hidden` 등과 같은 꼴). 버린 대안: 타입 hook `AfterEdit`·`AfterUndo` — ReadOnly 거부가 그대로 남는다. 모든 필드 편집에 재등록 — 렌더·물리 상태를 필드마다 다시 만든다 |
+| ERD168 | 리플렉션으로 바뀐 참조 | 참조 필드에 `ROCKS_SETTER` + `Apply`(교체 메서드) — 그 필드만 다시 요청한다 | UE는 편집마다 컴포넌트를 재등록한다(`PostEditChangeProperty`). Rocks `staticMesh`는 setter 없는 `ReadOnly`라 리플렉션 쓰기가 거부됐고(CN-D14) 인스펙터·배치가 메시를 바꿀 수 없었다(2026-12-18 Strata 기본 도형 배치에서 발견). setter·Apply는 쓰기와 undo 되쓰기를 한 곳에서 맞춘다(Actor `hidden` 등과 같은 꼴). 버린 대안: 타입 hook `AfterEdit`·`AfterUndo` — ReadOnly 거부가 그대로 남는다. 모든 필드 편집에 재등록 — 렌더·물리 상태를 필드마다 다시 만든다 |
 | ERD81 | 인스턴스 사이 사본 | 같은 대표 에셋 객체의 통지들이 loader 공유 값 하나를 나눔(키 = 객체 handle + 값 타입, 수명 = 그 객체를 쥔 항목이 있는 동안), 실패는 공유 안 함 | UE 컴포넌트들의 BodySetup은 메시 하나(`GetBodySetup`), 물리 장면 공유 형상이 원천 주소로 맞음 |
 
 시험 `WorldIntegration/Tests/StaticMeshLoadTests.cpp`(`MeshLoad_` 접두 — 쿠킹 StaticMesh 패키지와 손으로 돌리는 로더 IO·worker 위 AssetManager, 텍스처 렌더 캐시 시험과 같은 rig, 순서는 모두 시험이 정한다):
@@ -123,4 +123,4 @@ ready 함수(컴포넌트 타입의 static 함수)가 두 범위를 차례로 �
 7. ready 안 재진입: 통지 함수가 같은 컴포넌트의 다른 slot을 `Request`해도(시험 컴포넌트) lease가 항목으로 돌아간다.
 8. 시스템 다시 만들기: 사본을 넣고 지울 때 Render 다시 만들기 표시가 선다(Render 상태를 원하는 시험 컴포넌트의 Create 횟수). 물리 상태 즉시 다시 만들기는 메시 충돌 body가 생기는 PH6c2 시험이 확인한다.
 9. 하위 객체 경로 참조: 요청하지 않는다(Warning, 대기 없음, Actor 바로 시작 — 33.6절). 실패 경로(4)와 함께 메시 로드 로그 범주의 Warning 수를 센다.
-10. 리플렉션으로 바뀐 참조(ERD162 — `MeshLoad_EditRequestsNewMesh`): 등록된 컴포넌트의 `staticMesh`를 `EditField`로 A → B로 바꾸면(ReadOnly지만 setter라 받는다) A 사본이 지워지고 Pump 뒤 B 사본이 들어온다. 같은 값 편집은 쓰지 않아 요청하지 않는다(대기 없음). undo(`ApplyUndo`)로 A로 돌아가면 Apply가 다시 A를 요청해 사본이 A다.
+10. 리플렉션으로 바뀐 참조(ERD168 — `MeshLoad_EditRequestsNewMesh`): 등록된 컴포넌트의 `staticMesh`를 `EditField`로 A → B로 바꾸면(ReadOnly지만 setter라 받는다) A 사본이 지워지고 Pump 뒤 B 사본이 들어온다. 같은 값 편집은 쓰지 않아 요청하지 않는다(대기 없음). undo(`ApplyUndo`)로 A로 돌아가면 Apply가 다시 A를 요청해 사본이 A다.

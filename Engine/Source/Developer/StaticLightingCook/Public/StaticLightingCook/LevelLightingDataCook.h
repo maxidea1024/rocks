@@ -47,6 +47,12 @@ public:
                            const PackageDependencyEntry& dependency) const noexcept override;
 
     Result<void> Cook(CookContext& context) const noexcept override;
+
+    // 레벨 조명 자료는 언어별 에셋 판을 가질 수 없다(Docs/Design/Localization 6.5절 LZ5d2c — 레벨이
+    // 태그로 붙잡고 내용이 레벨 배치에 묶인다).
+    bool AcceptsLocalizedVariants() const noexcept override {
+        return false;
+    }
 };
 
 // 쿠킹 처리기 등록이다(state = LevelLightingDataCookProcessor*, 명령 동안 산다). 오류: null state

@@ -293,6 +293,8 @@ Result<void> SystemCompileGatherMissing(const PlumeCompiledScript& compiled,
             PlumeMissingAttribute copy(detail::PlumeCompilerAllocator());
             copy.name = entry.name;
             copy.type = entry.type;
+            copy.immediate = entry.immediate;
+            copy.hasPin = entry.hasPin;
             if (!copy.bindings.TryAppend(entry.bindings.View()) ||
                 !copy.defaultValue.TryAppend(entry.defaultValue.View()) ||
                 !missing.TryPushBack(Move(copy))) {
@@ -676,18 +678,29 @@ Result<bool> SystemCompileTrim(NamePool& names, const PlumeSystemCompileEmitter&
 // 되풀이한 뒤 이름 순으로 정렬한다(PU4e2 순서 2·3 — 메시지는 버린다). 한 번만 모으면 갱신이 읽는
 // 생성 쓰기 속성(예: Previous.Age의 원본 Age)이 없어 그 읽기가 오류 값이 되고, 그 값에 매인 다른
 // 쓰기가 빠진다(UE는 모든 스크립트의 맵 이력 쓰기를 모은다). attributes는 늘기만 하므로 끝난다.
-// missing이 있으면 입자 모으기다(갱신만 읽는 속성도 모은다 — 6.12.13절 PU4f1b).
+// missing이 있으면 입자 모으기다(갱신만 읽는 속성도 모은다 — 6.12.13절 PU4f1b). makeRequest의
+// 셋째 인자는 같은 바퀴 생성 컴파일의 사슬 쓰기 속성이다(갱신 요청 spawnWrittenAttributes —
+// 06.12.20절 PUD116 규칙 7).
 template <typename MakeRequest>
 Result<void> SystemCompileGather(NamePool& names, MakeRequest makeRequest,
                                  Array<PlumeScriptAttribute>& attributes,
                                  Array<PlumeMissingAttribute>* missing,
                                  PlumeCompiledSystem& result) noexcept {
+    Array<Name> chained(detail::PlumeCompilerAllocator());
     while (true) {
         const usize before = attributes.Size();
         for (const bool spawn : {true, false}) {
-            auto gathered = CompilePlumeScript(makeRequest(spawn, attributes.View()));
+            auto gathered =
+                CompilePlumeScript(makeRequest(spawn, attributes.View(), chained.View()));
             if (!gathered) {
                 return Result<void>::Failure(gathered.Error());
+            }
+
+            if (spawn) {
+                chained.Clear();
+                if (!chained.TryAppend(gathered.Value().attributesChainWritten.View())) {
+                    return Result<void>::Failure(ErrorCode::OutOfMemory);
+                }
             }
 
             if (auto added = SystemCompileGatherWritten(names, gathered.Value(), attributes,
@@ -764,9 +777,8 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
     };
     if (auto gathered = SystemCompileGather(
             names,
-            [&](bool spawn, Span<const PlumeScriptAttribute> attributes) noexcept {
-                return systemRequest(spawn, attributes, false);
-            },
+            [&](bool spawn, Span<const PlumeScriptAttribute> attributes,
+                Span<const Name>) noexcept { return systemRequest(spawn, attributes, false); },
             instance, nullptr, result);
         !gathered) {
         return Out::Failure(gathered.Error());
@@ -799,15 +811,20 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
 
         // 갱신만 읽는 속성의 기본값이다(모으기가 채우고 입자 생성 커밋이 쓴다 — 6.12.13절 PU4f1b).
         Array<PlumeMissingAttribute> missing(allocator);
+        // 갱신 요청은 생성 컴파일의 사슬 쓰기 속성을 받는다(06.12.20절 PUD116 규칙 7).
         const auto particleRequest = [&](bool spawn, Span<const PlumeScriptAttribute> attributes,
                                          Span<const PlumeScriptAttribute> discarded,
-                                         bool optimize) noexcept {
+                                         Span<const Name> spawnWritten, bool optimize) noexcept {
             PlumeScriptCompileRequest stage = SystemCompileParticleRequest(
                 request, emitter,
                 spawn ? emitter.particleSpawnOutput : emitter.particleUpdateOutput,
                 spawn ? PlumeScriptRole::ParticleSpawn : PlumeScriptRole::ParticleUpdate,
                 attributes, discarded, optimize);
             stage.missingDefaults = missing.View();
+            if (!spawn) {
+                stage.spawnWrittenAttributes = spawnWritten;
+            }
+
             return stage;
         };
         // UE는 Particles.UniqueID를 늘 넣고, 영속 ID면 Particles.ID를 넣는다(모으기 앞 — ID 읽기가
@@ -829,9 +846,10 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
 
         if (auto gathered = SystemCompileGather(
                 names,
-                [&](bool spawn, Span<const PlumeScriptAttribute> attributes) noexcept {
+                [&](bool spawn, Span<const PlumeScriptAttribute> attributes,
+                    Span<const Name> spawnWritten) noexcept {
                     PlumeScriptCompileRequest stage = particleRequest(
-                        spawn, attributes, Span<const PlumeScriptAttribute>(), false);
+                        spawn, attributes, Span<const PlumeScriptAttribute>(), spawnWritten, false);
                     stage.deferMissingAttributes = true;
                     return stage;
                 },
@@ -844,8 +862,10 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
         const auto compileParticles =
             [&](Span<const PlumeScriptAttribute> discarded) noexcept -> Result<void> {
             for (const bool spawn : {true, false}) {
-                auto compiled = CompilePlumeScript(
-                    particleRequest(spawn, particles.View(), discarded, request.optimize));
+                // 생성이 먼저라 갱신은 생성 결과의 사슬 쓰기 속성을 받는다.
+                auto compiled = CompilePlumeScript(particleRequest(
+                    spawn, particles.View(), discarded,
+                    slot.particleSpawn.attributesChainWritten.View(), request.optimize));
                 if (!compiled) {
                     return Result<void>::Failure(compiled.Error());
                 }

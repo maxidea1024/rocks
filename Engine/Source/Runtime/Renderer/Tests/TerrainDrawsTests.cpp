@@ -1,0 +1,760 @@
+#include "../../../../Shaders/Shared/TerrainRecordLayout.h"
+#include "RendererTestMaterials.h"
+
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Math/Matrix4.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Platform/Fatal.h>
+#include <RenderData/RenderTerrainDesc.h>
+#include <RenderData/SceneChangeList.h>
+#include <RenderData/ViewDesc.h>
+#include <RenderData/RenderLightDesc.h>
+#include <RenderData/RendererFramePacket.h>
+#include <Renderer/GpuScene.h>
+#include <Renderer/Renderer.h>
+#include <Renderer/RenderMeshTable.h>
+#include <Renderer/RenderScene.h>
+#include <Renderer/RenderTerrainTable.h>
+#include <Renderer/RenderView.h>
+#include <Renderer/SceneVisibility.h>
+#include <Renderer/TerrainDraws.h>
+#include <Renderer/TerrainFrame.h>
+#include <Renderer/TerrainLod.h>
+#include <Task/WorkerScheduler.h>
+#include <TestSupport/Test.h>
+#include <string.h>
+
+// TNR1b3a 시험이다(Docs/Design/Renderer 45.2.9절): 머티리얼 고르기(own·null·대기·기본 없음·구멍·
+// Volume·투명 거부·로그 한 번), heightmap 크기 검사·행 값 revision, LOD 블록(행 범위·나눔 같은
+// 결과·그리는 LOD 자르기), 가시성(frustum·거리·mainPass 끔·GPU 행 없음), view 그리기 항목(pass
+// 판정·cull·Wireframe), 그림자 caster(castShadow·겹침·서명), 프레임 자료 배치(LOD 영역·남는 칸 −1·
+// 레코드 시작·GPU 행 bit·typed 상한), view 강제 LOD 검사.
+using namespace rocks;
+
+namespace terrain_draws_tests_file {
+
+using render::GpuScene;
+using render::GpuSceneDesc;
+using render::MeshPass;
+using render::RenderMaterialId;
+using render::RenderTerrainAdd;
+using render::RenderTerrainId;
+using render::RenderTerrainTable;
+using render::RenderTerrainUpdate;
+using render::SceneChangeList;
+using render::TerrainDrawItem;
+using render::TerrainMaterialOutcome;
+using render::TerrainMaterialPick;
+using render::TerrainRenderDesc;
+
+namespace {
+
+constexpr render::RenderSceneId Scene{12, 1, 0};
+constexpr uint32 FrameSlots = 2;
+constexpr uint32 SubsectionQuads = 63;
+constexpr uint32 Subsections = 2;
+constexpr int32 MaxLod = 5;
+
+// 시험 머티리얼 id다(DrawMaterialId는 ReadyMaterials의 불투명 Unlit 단면이다).
+constexpr RenderMaterialId TwoSidedMaterialId{SlotHandle{1, 1}};
+constexpr RenderMaterialId MaskedMaterialId{SlotHandle{2, 1}};
+constexpr RenderMaterialId TranslucentMaterialId{SlotHandle{3, 1}};
+constexpr RenderMaterialId VolumeMaterialId{SlotHandle{4, 1}};
+constexpr RenderMaterialId TextureMaterialId{SlotHandle{5, 1}};
+
+constexpr const char* VolumeTemplate =
+    "Render terrain {Index}:{Generation} material {Material}:{MaterialGeneration} is a Volume "
+    "domain material; terrain volume voxelization is not drawn yet";
+constexpr const char* TranslucentTemplate =
+    "Render terrain {Index}:{Generation} material {Material}:{MaterialGeneration} is translucent "
+    "or single layer water; terrain draws only opaque and masked materials for now";
+constexpr const char* MissingDefaultTemplate =
+    "Render terrain {Index}:{Generation} needs the engine default material ({Reason}, material "
+    "{Material}:{MaterialGeneration}) but it is not in the material table or cannot be drawn";
+constexpr const char* WaitTemplate =
+    "Render terrain {Index}:{Generation} waits: {Reason} (material "
+    "{Material}:{MaterialGeneration})";
+
+// 로그 수준·템플릿을 세는 sink다(Manual 모드에서 Pump로 받는다).
+class DrawTemplateCapture final : public RuntimeLogSink {
+public:
+    static constexpr uint32 MaxRecords = 32;
+    static constexpr usize TextBytes = 192;
+
+    Result<void> Write(const LogEvent& event) noexcept override {
+        if (count < MaxRecords) {
+            levels[count] = event.level;
+            const usize bytes = event.messageTemplate.ByteCount() < TextBytes - 1
+                                    ? event.messageTemplate.ByteCount()
+                                    : TextBytes - 1;
+            memcpy(templates[count], event.messageTemplate.Data(), bytes);
+            templates[count][bytes] = 0;
+            ++count;
+        }
+
+        return Result<void>::Success();
+    }
+
+    uint32 Count(LogLevel level, const char* text) const noexcept {
+        uint32 matches = 0;
+        for (uint32 index = 0; index < count; ++index) {
+            matches += levels[index] == level && strcmp(templates[index], text) == 0 ? 1u : 0u;
+        }
+
+        return matches;
+    }
+
+    LogLevel levels[MaxRecords]{};
+    char templates[MaxRecords][TextBytes]{};
+    uint32 count = 0;
+};
+
+struct DrawCapturedLogs {
+    DrawCapturedLogs() noexcept : logs(allocator, MakeConfig()) {
+        {
+            LogSystem reset(allocator, LogSystemConfig::ForTool());
+            (void)reset.Start();
+            LogInstallScope drained(reset);
+        }
+
+        if (!logs.Start() || !logs.AddSink(capture)) {
+            platform::Fatal("Manual log system did not start");
+        }
+    }
+
+    static LogSystemConfig MakeConfig() noexcept {
+        LogSystemConfig config;
+        config.mode = LogMode::Manual;
+        config.globalMinimum = LogLevel::Debug;
+        return config;
+    }
+
+    uint32 Count(LogLevel level, const char* text) noexcept {
+        (void)logs.Pump();
+        return capture.Count(level, text);
+    }
+
+    SystemAllocator allocator;
+    DrawTemplateCapture capture;
+    LogSystem logs;
+};
+
+RenderTerrainId Terrain(uint32 index, uint32 generation = 1) noexcept {
+    return RenderTerrainId{SlotHandle{index, generation}};
+}
+
+const RenderMaterialId DrawMaterials[1] = {renderer_test::DrawMaterialId};
+const uint8 AllLodsFirst[MaxLod + 1] = {0, 0, 0, 0, 0, 0};
+
+// x(cm)에 놓인 component 값이다(격자 칸 x/200 — 같은 칸 거부에 걸리지 않는다).
+TerrainRenderDesc TerrainAt(double x, double y = 0.0) noexcept {
+    TerrainRenderDesc desc;
+    desc.componentSizeQuads = SubsectionQuads * Subsections;
+    desc.subsectionSizeQuads = SubsectionQuads;
+    desc.numSubsections = Subsections;
+    desc.localToWorld = Mat4d::Translation(Vec3d(x, y, 0.0));
+    desc.actorWorldPosition = Vec3d(x, y, 0.0);
+    desc.localBounds.center = Vec3d(63.0, 63.0, 0.0);
+    desc.localBounds.extent = Vec3d(63.0, 63.0, 10.0);
+    desc.localBounds.sphereRadius = 90.0;
+    desc.bounds.origin = Vec3d(x + 63.0, y + 63.0, 0.0);
+    desc.bounds.boxExtent = Vec3d(63.0, 63.0, 10.0);
+    desc.bounds.sphereRadius = 90.0;
+    desc.heightmap = render::RenderTextureRef{SlotHandle{3, 1}};
+    desc.heightmapSize = IntVec2(256, 128);
+    desc.gridCoord = IntVec2(static_cast<int32>(x / 200.0), static_cast<int32>(y / 200.0));
+    desc.materials = DrawMaterials;
+    desc.lodToMaterial = AllLodsFirst;
+    desc.lastLodIndex = MaxLod;
+    return desc;
+}
+
+// 지형 테이블·머티리얼 테이블·GPU Scene 묶음이다(머티리얼은 Draw 불투명, 양면, 마스크, 투명,
+// Volume, 텍스처 하나 쓰는 불투명).
+struct DrawBench {
+    explicit DrawBench(uint32 capacity = 16) noexcept
+        : twoSided(allocator, TwoSidedOptions()), masked(allocator, MaskedOptions()),
+          translucent(allocator, TranslucentOptions()), volume(allocator, VolumeOptions()),
+          textured(allocator, TexturedOptions()), meshes(allocator), materials(allocator),
+          scene(allocator, Scene), table(allocator),
+          gpu(allocator, GpuSceneDesc{capacity, FrameSlots}), scheduler(allocator) {
+        ready = materials.ready && twoSided.ready && masked.ready && translucent.ready &&
+                volume.ready && textured.ready &&
+                materials.table.Add(TwoSidedMaterialId, twoSided.Desc()).IsOk() &&
+                materials.table.Add(MaskedMaterialId, masked.Desc()).IsOk() &&
+                materials.table.Add(TranslucentMaterialId, translucent.Desc()).IsOk() &&
+                materials.table.Add(VolumeMaterialId, volume.Desc()).IsOk() &&
+                materials.table.Add(TextureMaterialId, textured.Desc()).IsOk();
+    }
+
+    ~DrawBench() {
+        table.Clear(materials);
+    }
+
+    static renderer_test::TestMaterialOptions TwoSidedOptions() noexcept {
+        renderer_test::TestMaterialOptions options;
+        options.twoSided = true;
+        return options;
+    }
+
+    static renderer_test::TestMaterialOptions MaskedOptions() noexcept {
+        renderer_test::TestMaterialOptions options;
+        options.blendMode = BlendMode::Masked;
+        options.usesOpacityMask = true;
+        return options;
+    }
+
+    static renderer_test::TestMaterialOptions TranslucentOptions() noexcept {
+        renderer_test::TestMaterialOptions options;
+        options.blendMode = BlendMode::Translucent;
+        return options;
+    }
+
+    static renderer_test::TestMaterialOptions VolumeOptions() noexcept {
+        renderer_test::TestMaterialOptions options;
+        options.domain = MaterialDomain::Volume;
+        return options;
+    }
+
+    static renderer_test::TestMaterialOptions TexturedOptions() noexcept {
+        renderer_test::TestMaterialOptions options;
+        options.usesTexture = true;
+        return options;
+    }
+
+    bool Apply(const SceneChangeList& changes) noexcept {
+        ++frame;
+        if (!table.Reserve(changes)) {
+            return false;
+        }
+
+        table.Apply(changes, materials, gpu);
+        if (!gpu.Update(scene, meshes, frame)) {
+            return false;
+        }
+
+        gpu.MarkUploaded();
+        return true;
+    }
+
+    bool Add(Span<const RenderTerrainAdd> adds) noexcept {
+        SceneChangeList changes;
+        changes.terrainAdds = adds;
+        return Apply(changes);
+    }
+
+    TerrainMaterialPick Pick(uint32 row, uint32 lod = 0) const noexcept {
+        return table.ChooseMaterial(row, lod, materials.table);
+    }
+
+    SystemAllocator allocator;
+    renderer_test::TestMaterial twoSided;
+    renderer_test::TestMaterial masked;
+    renderer_test::TestMaterial translucent;
+    renderer_test::TestMaterial volume;
+    renderer_test::TestMaterial textured;
+    render::RenderMeshTable meshes;
+    renderer_test::ReadyMaterials materials;
+    render::RenderScene scene;
+    RenderTerrainTable table;
+    GpuScene gpu;
+    WorkerScheduler scheduler;
+    uint64 frame = 0;
+    bool ready = false;
+};
+
+// 원점에서 +X를 보는 원근 view다(90°, 64×64).
+render::RenderView FrontView() noexcept {
+    render::ViewDesc desc;
+    desc.id = render::ViewId{SlotHandle{0, 1}};
+    desc.horizontalFov = math::HalfPi<double>;
+    desc.nearPlane = 10.0;
+    desc.renderSize = IntVec2(64, 64);
+    desc.bufferSize = IntVec2(64, 64);
+    auto made = render::MakeRenderView(desc);
+    return made ? made.Value() : render::RenderView{};
+}
+
+// 원점·기본 축의 cascade 그림자 view(반폭 halfWidth, 깊이 ±1000)다.
+render::ShadowViewSetup Cascade(double halfWidth) noexcept {
+    render::ShadowViewSetup setup;
+    setup.kind = render::ShadowViewKind::Cascade;
+    setup.halfWidth = halfWidth;
+    setup.depthRange = 1000.0;
+    return setup;
+}
+
+bool SameItem(const TerrainDrawItem& item, uint32 row, MeshPass pass, RenderMaterialId material,
+              graphics::CullMode cull) noexcept {
+    return item.row == row && item.pass == pass && item.material == material && item.cull == cull;
+}
+
+} // namespace
+
+// 머티리얼 고르기: own은 그대로, null은 엔진 기본(없으면 Skip — Error 한 번), 구멍 머티리얼이
+// LOD 머티리얼보다 앞, Volume·투명은 Skip(머티리얼마다 Error 한 번 — 행이 둘이어도), 텍스처
+// Pending은 Wait(Info 한 번 — 선택이 바뀔 때만).
+TEST(Renderer_TerrainMaterialChoice) {
+    DrawCapturedLogs logs;
+    LogInstallScope installed(logs.logs);
+    DrawBench bench;
+    REQUIRE(bench.ready);
+    const RenderMaterialId nullMaterials[2] = {RenderMaterialId{}, renderer_test::DrawMaterialId};
+    const uint8 lods[MaxLod + 1] = {1, 0, 0, 0, 0, 0};
+    const RenderMaterialId volumeMaterials[1] = {VolumeMaterialId};
+    const RenderMaterialId translucentMaterials[1] = {TranslucentMaterialId};
+    const RenderMaterialId texturedMaterials[1] = {TextureMaterialId};
+    TerrainRenderDesc own = TerrainAt(0.0);
+    TerrainRenderDesc mixed = TerrainAt(200.0);
+    mixed.materials = nullMaterials;
+    mixed.lodToMaterial = lods;
+    TerrainRenderDesc hole = TerrainAt(400.0);
+    hole.holeMaterial = MaskedMaterialId;
+    TerrainRenderDesc volumeA = TerrainAt(600.0);
+    volumeA.materials = volumeMaterials;
+    TerrainRenderDesc volumeB = TerrainAt(800.0);
+    volumeB.materials = volumeMaterials;
+    TerrainRenderDesc translucent = TerrainAt(1000.0);
+    translucent.materials = translucentMaterials;
+    TerrainRenderDesc textured = TerrainAt(1200.0);
+    textured.materials = texturedMaterials;
+    const RenderTerrainAdd adds[] = {{Terrain(0), own},     {Terrain(1), mixed},
+                                     {Terrain(2), hole},    {Terrain(3), volumeA},
+                                     {Terrain(4), volumeB}, {Terrain(5), translucent},
+                                     {Terrain(6), textured}};
+    REQUIRE(bench.Add(adds));
+    REQUIRE(bench.table.LiveCount() == 7);
+
+    TerrainMaterialPick pick = bench.Pick(0);
+    CHECK(pick.outcome == TerrainMaterialOutcome::Draw &&
+          pick.id == renderer_test::DrawMaterialId && pick.material != nullptr);
+    // LOD 1은 목록 0(null)이다: 엔진 기본이 없으면 Skip이고 Error는 바뀔 때 한 번이다.
+    CHECK(bench.Pick(1, 1).outcome == TerrainMaterialOutcome::Skip);
+    CHECK(bench.Pick(1, 1).outcome == TerrainMaterialOutcome::Skip);
+    CHECK(logs.Count(LogLevel::Error, MissingDefaultTemplate) == 1);
+    // LOD 0은 목록 1(Draw)이다.
+    CHECK(bench.Pick(1, 0).id == renderer_test::DrawMaterialId);
+    REQUIRE(bench.materials.table.SetEngineDefault(TwoSidedMaterialId));
+    pick = bench.Pick(1, 1);
+    CHECK(pick.outcome == TerrainMaterialOutcome::Draw && pick.id == TwoSidedMaterialId);
+    // 구멍 머티리얼이 LOD 머티리얼보다 앞이다.
+    CHECK(bench.Pick(2, 3).id == MaskedMaterialId);
+    // Volume은 머티리얼마다 Error 한 번이다(행 둘, 여러 번 골라도).
+    CHECK(bench.Pick(3).outcome == TerrainMaterialOutcome::Skip);
+    CHECK(bench.Pick(4).outcome == TerrainMaterialOutcome::Skip);
+    CHECK(bench.Pick(3).outcome == TerrainMaterialOutcome::Skip);
+    CHECK(logs.Count(LogLevel::Error, VolumeTemplate) == 1);
+    CHECK(bench.Pick(5).outcome == TerrainMaterialOutcome::Skip);
+    CHECK(bench.Pick(5).outcome == TerrainMaterialOutcome::Skip);
+    CHECK(logs.Count(LogLevel::Error, TranslucentTemplate) == 1);
+    // 텍스처 Pending → Wait(Info 한 번), Ready → Draw.
+    bench.materials.context.texture = render::RenderResourceState::Pending;
+    bench.materials.table.SetContext(&bench.materials.context.context);
+    CHECK(bench.Pick(6).outcome == TerrainMaterialOutcome::Wait);
+    CHECK(bench.Pick(6).outcome == TerrainMaterialOutcome::Wait);
+    CHECK(logs.Count(LogLevel::Info, WaitTemplate) == 1);
+    // 목록이 같은 값 교체(heightmap 갱신)는 기억을 남긴다 — 로그가 다시 나오지 않는다.
+    TerrainRenderDesc resent = textured;
+    resent.heightmapRevision = 5;
+    const RenderTerrainUpdate sameList[] = {{Terrain(6), resent}};
+    SceneChangeList sameChanges;
+    sameChanges.terrainUpdates = sameList;
+    REQUIRE(bench.Apply(sameChanges));
+    CHECK(bench.Pick(6).outcome == TerrainMaterialOutcome::Wait);
+    CHECK(logs.Count(LogLevel::Info, WaitTemplate) == 1);
+    // 목록이 바뀌면 처음부터 고른다.
+    TerrainRenderDesc holed = resent;
+    holed.holeMaterial = MaskedMaterialId;
+    const RenderTerrainUpdate newList[] = {{Terrain(6), holed}};
+    SceneChangeList newChanges;
+    newChanges.terrainUpdates = newList;
+    REQUIRE(bench.Apply(newChanges));
+    CHECK(bench.Pick(6, 1).outcome == TerrainMaterialOutcome::Draw);
+    REQUIRE(bench.Apply(sameChanges));
+    CHECK(bench.Pick(6).outcome == TerrainMaterialOutcome::Wait);
+    CHECK(logs.Count(LogLevel::Info, WaitTemplate) == 2);
+    bench.materials.context.texture = render::RenderResourceState::Ready;
+    bench.materials.table.SetContext(&bench.materials.context.context);
+    CHECK(bench.Pick(6).outcome == TerrainMaterialOutcome::Draw);
+}
+
+// heightmap 크기 0은 거부, 행 값 revision은 추가·값 교체마다 테이블 전체 counter에서 새 값이고
+// 제거·재추가에도 앞 값으로 돌아가지 않는다.
+TEST(Renderer_TerrainTableRevisionAndHeightmapSize) {
+    DrawBench bench;
+    REQUIRE(bench.ready);
+    TerrainRenderDesc zero = TerrainAt(0.0);
+    zero.heightmapSize = IntVec2(0, 128);
+    CHECK(RenderTerrainTable::ValidateDesc(zero) != nullptr);
+    zero.heightmapSize = IntVec2(256, -1);
+    CHECK(RenderTerrainTable::ValidateDesc(zero) != nullptr);
+
+    const RenderTerrainAdd adds[] = {{Terrain(0), TerrainAt(0.0)}, {Terrain(1), TerrainAt(200.0)}};
+    REQUIRE(bench.Add(adds));
+    const uint64 first = bench.table.Revision(0);
+    const uint64 second = bench.table.Revision(1);
+    CHECK(first != 0 && second != 0 && first != second);
+    const RenderTerrainUpdate updates[] = {{Terrain(0), TerrainAt(0.0)}};
+    SceneChangeList update;
+    update.terrainUpdates = updates;
+    REQUIRE(bench.Apply(update));
+    const uint64 updated = bench.table.Revision(0);
+    CHECK(updated > second);
+    const RenderTerrainId removes[] = {Terrain(0)};
+    const RenderTerrainAdd readd[] = {{Terrain(0, 2), TerrainAt(0.0)}};
+    SceneChangeList again;
+    again.terrainRemoves = removes;
+    again.terrainAdds = readd;
+    REQUIRE(bench.Apply(again));
+    CHECK(bench.table.Revision(0) > updated);
+}
+
+// LOD 블록: 행 범위는 그 행 칸만 쓰고, 나눔(ParallelFor)과 직렬이 같은 블록을 만들고, 그리는 LOD는
+// floor(min(칸, lastLodIndex)) — 음수는 0이다.
+TEST(Renderer_TerrainLodRowsAndDrawLod) {
+    DrawBench bench;
+    REQUIRE(bench.ready);
+    const RenderTerrainAdd adds[] = {{Terrain(0), TerrainAt(0.0)},
+                                     {Terrain(1), TerrainAt(2000.0)},
+                                     {Terrain(2), TerrainAt(8000.0)}};
+    REQUIRE(bench.Add(adds));
+    const render::RenderView view = FrontView();
+    const uint32 cells = bench.table.LodCellCount();
+    REQUIRE(cells >= 3);
+    Array<float> serial(bench.allocator);
+    Array<float> parallel(bench.allocator);
+    Array<float> partial(bench.allocator);
+    REQUIRE(serial.TryResize(cells) && parallel.TryResize(cells) && partial.TryResize(cells));
+    render::TerrainLodOverrides overrides;
+    render::FillTerrainLodBlock(bench.table, view.cameraLocation, view.viewToClipNoJitter,
+                                overrides, serial.View());
+    REQUIRE(render::FillTerrainLodBlockParallel(bench.table, view.cameraLocation,
+                                                view.viewToClipNoJitter, overrides, bench.scheduler,
+                                                bench.allocator, parallel.View()));
+    for (float& cell : partial) {
+        cell = 99.0f;
+    }
+
+    render::FillTerrainLodRows(bench.table, view.cameraLocation, view.viewToClipNoJitter, overrides,
+                               1, 2, partial.View());
+    for (uint32 cell = 0; cell < cells; ++cell) {
+        CHECK(serial[cell] == parallel[cell]);
+    }
+
+    // 행 1 칸만 바뀌었다.
+    for (uint32 row = 0; row < 3; ++row) {
+        const uint32 cell = bench.table.LodCell(row);
+        CHECK(row == 1 ? partial[cell] == serial[cell] : partial[cell] == 99.0f);
+    }
+
+    // 가까운 행이 먼 행보다 LOD가 낮다.
+    CHECK(serial[bench.table.LodCell(0)] < serial[bench.table.LodCell(2)]);
+    const TerrainRenderDesc& desc = bench.table.Desc(0);
+    CHECK(render::TerrainDrawLod(desc, 2.7f) == 2 && render::TerrainDrawLod(desc, 7.5f) == 5 &&
+          render::TerrainDrawLod(desc, -1.0f) == 0 && render::TerrainDrawLod(desc, 5.0f) == 5);
+}
+
+// 가시성: 앞의 행만 보인다 — 뒤, visibleInMainPass 끔, 최대 그리기 거리 밖, GPU 행 없음(GPU Scene
+// 용량 부족)은 빠진다. 결과는 행 오름차순이다.
+TEST(Renderer_TerrainVisibility) {
+    DrawBench bench(4);
+    REQUIRE(bench.ready);
+    TerrainRenderDesc hidden = TerrainAt(400.0);
+    hidden.visibleInMainPass = false;
+    TerrainRenderDesc far = TerrainAt(3000.0);
+    far.maxDrawDistance = 500.0;
+    const RenderTerrainAdd adds[] = {{Terrain(0), TerrainAt(600.0)},
+                                     {Terrain(1), TerrainAt(-2000.0)},
+                                     {Terrain(2), hidden},
+                                     {Terrain(3), far},
+                                     {Terrain(4), TerrainAt(800.0)}};
+    REQUIRE(bench.Add(adds));
+    REQUIRE(bench.table.GpuRow(4) == render::NoTerrainGpuRow);
+    Array<uint32> visible(bench.allocator);
+    REQUIRE(render::ComputeVisibleTerrain(bench.table, FrontView(), bench.scheduler,
+                                          bench.allocator, visible));
+    REQUIRE(visible.Size() == 1);
+    CHECK(visible[0] == 0);
+}
+
+// view 그리기: 불투명은 위치 전용 depth + base(cull Back), 양면은 cull None, 마스크는 머티리얼
+// depth, 음수 행렬식은 Front, Wait는 빼고 센다. Wireframe view는 Wireframe 항목만(WPO 없는
+// 머티리얼은 머티리얼 없음·cull None)이다.
+TEST(Renderer_TerrainViewDraws) {
+    DrawBench bench;
+    REQUIRE(bench.ready);
+    const RenderMaterialId twoSided[1] = {TwoSidedMaterialId};
+    const RenderMaterialId masked[1] = {MaskedMaterialId};
+    const RenderMaterialId textured[1] = {TextureMaterialId};
+    TerrainRenderDesc sided = TerrainAt(200.0);
+    sided.materials = twoSided;
+    TerrainRenderDesc mask = TerrainAt(400.0);
+    mask.materials = masked;
+    TerrainRenderDesc mirrored = TerrainAt(600.0);
+    mirrored.localToWorld.At(0, 0) = -1.0;
+    TerrainRenderDesc waiting = TerrainAt(800.0);
+    waiting.materials = textured;
+    const RenderTerrainAdd adds[] = {{Terrain(0), TerrainAt(0.0)},
+                                     {Terrain(1), sided},
+                                     {Terrain(2), mask},
+                                     {Terrain(3), mirrored},
+                                     {Terrain(4), waiting}};
+    REQUIRE(bench.Add(adds));
+    bench.materials.context.texture = render::RenderResourceState::Pending;
+    bench.materials.table.SetContext(&bench.materials.context.context);
+    Array<float> block(bench.allocator);
+    REQUIRE(block.TryResize(bench.table.LodCellCount()));
+    for (float& cell : block) {
+        cell = 1.5f;
+    }
+
+    const uint32 rows[] = {0, 1, 2, 3, 4};
+    Array<TerrainDrawItem> items(bench.allocator);
+    auto appended = render::AppendTerrainViewDraws(bench.table, bench.materials.table, rows,
+                                                   block.View(), false, items);
+    REQUIRE(appended);
+    CHECK(appended.Value() == 1);
+    REQUIRE(items.Size() == 8);
+    const RenderMaterialId draw = renderer_test::DrawMaterialId;
+    CHECK(SameItem(items[0], 0, MeshPass::PositionDepth, {}, graphics::CullMode::Back) &&
+          items[0].lod == 1);
+    CHECK(SameItem(items[1], 0, MeshPass::BasePass, draw, graphics::CullMode::Back));
+    CHECK(SameItem(items[2], 1, MeshPass::PositionDepth, {}, graphics::CullMode::None));
+    CHECK(SameItem(items[3], 1, MeshPass::BasePass, TwoSidedMaterialId, graphics::CullMode::None));
+    CHECK(
+        SameItem(items[4], 2, MeshPass::MaterialDepth, MaskedMaterialId, graphics::CullMode::Back));
+    CHECK(SameItem(items[5], 2, MeshPass::BasePass, MaskedMaterialId, graphics::CullMode::Back));
+    CHECK(SameItem(items[6], 3, MeshPass::PositionDepth, {}, graphics::CullMode::Front));
+    CHECK(SameItem(items[7], 3, MeshPass::BasePass, draw, graphics::CullMode::Front));
+
+    Array<TerrainDrawItem> wire(bench.allocator);
+    auto wired = render::AppendTerrainViewDraws(bench.table, bench.materials.table, rows,
+                                                block.View(), true, wire);
+    REQUIRE(wired);
+    REQUIRE(wire.Size() == 4);
+    for (const TerrainDrawItem& item : wire) {
+        CHECK(item.pass == MeshPass::Wireframe && item.material.IsNull() &&
+              item.cull == graphics::CullMode::None);
+    }
+}
+
+// 그림자 caster: castShadow 끔·겹치지 않음은 빠지고 숨은 행(mainPass 끔)은 들어간다. 마스크는
+// ShadowMaterial, 나머지는 ShadowDepth다. split이면 서명(행 bit | 행, revision·heightmap revision·
+// LOD)을 붙이고 아니면 붙이지 않는다. LOD·heightmap revision·값이 바뀌면 서명이 바뀐다.
+TEST(Renderer_TerrainShadowCasters) {
+    DrawBench bench;
+    REQUIRE(bench.ready);
+    const RenderMaterialId masked[1] = {MaskedMaterialId};
+    TerrainRenderDesc noShadow = TerrainAt(200.0);
+    noShadow.castShadow = false;
+    TerrainRenderDesc hidden = TerrainAt(400.0);
+    hidden.visibleInMainPass = false;
+    hidden.materials = masked;
+    hidden.heightmapRevision = 7;
+    const RenderTerrainAdd adds[] = {{Terrain(0), TerrainAt(0.0)},
+                                     {Terrain(1), noShadow},
+                                     {Terrain(2), hidden},
+                                     {Terrain(3), TerrainAt(5000.0)}};
+    REQUIRE(bench.Add(adds));
+    Array<float> block(bench.allocator);
+    REQUIRE(block.TryResize(bench.table.LodCellCount()));
+    for (float& cell : block) {
+        cell = 2.25f;
+    }
+
+    Array<TerrainDrawItem> items(bench.allocator);
+    Array<render::ShadowStaticCaster> casters(bench.allocator);
+    REQUIRE(render::AppendTerrainShadowDraws(bench.table, bench.materials.table, Cascade(1000.0),
+                                             block.View(), true, items, casters));
+    REQUIRE(items.Size() == 2 && casters.Size() == 2);
+    CHECK(SameItem(items[0], 0, MeshPass::ShadowDepth, {}, graphics::CullMode::Back) &&
+          items[0].lod == 2);
+    CHECK(SameItem(items[1], 2, MeshPass::ShadowMaterial, MaskedMaterialId,
+                   graphics::CullMode::Back));
+    CHECK(casters[0].row == (render::TerrainShadowCasterRowBit | 0u) &&
+          casters[1].row == (render::TerrainShadowCasterRowBit | 2u));
+    CHECK(casters[1].shapeFrame == render::TerrainShadowShapeFrame(bench.table.Revision(2), 7, 2));
+    CHECK(render::TerrainShadowShapeFrame(1, 7, 2) != render::TerrainShadowShapeFrame(1, 7, 3) &&
+          render::TerrainShadowShapeFrame(1, 7, 2) != render::TerrainShadowShapeFrame(1, 8, 2) &&
+          render::TerrainShadowShapeFrame(1, 7, 2) != render::TerrainShadowShapeFrame(2, 7, 2));
+
+    // 나누지 않는 view는 서명이 없다.
+    items.Clear();
+    casters.Clear();
+    REQUIRE(render::AppendTerrainShadowDraws(bench.table, bench.materials.table, Cascade(1000.0),
+                                             block.View(), false, items, casters));
+    CHECK(items.Size() == 2 && casters.IsEmpty());
+
+    // 값 교체는 revision을 올려 서명을 바꾼다.
+    const uint64 before = render::TerrainShadowShapeFrame(bench.table.Revision(0), 0, 2);
+    const RenderTerrainUpdate updates[] = {{Terrain(0), TerrainAt(0.0)}};
+    SceneChangeList update;
+    update.terrainUpdates = updates;
+    REQUIRE(bench.Apply(update));
+    items.Clear();
+    REQUIRE(render::AppendTerrainShadowDraws(bench.table, bench.materials.table, Cascade(1000.0),
+                                             block.View(), true, items, casters));
+    REQUIRE(casters.Size() == 2);
+    CHECK(casters[0].shapeFrame != before);
+}
+
+// 프레임 자료: LOD 영역(view 블록을 잇고 float 넷씩, 남는 칸 −1) 뒤에 레코드(행 오름차순 —
+// 그리지 않는 행은 NoTerrainRecord)가 오고 레코드 GPU 행 칸은 bit 그대로다. 상한을 넘으면 비우고
+// overLimit이다. 지형이 없으면 비었다.
+TEST(Renderer_TerrainFrameLayout) {
+    DrawBench bench(2);
+    REQUIRE(bench.ready);
+    const RenderTerrainAdd adds[] = {{Terrain(0), TerrainAt(0.0)},
+                                     {Terrain(2), TerrainAt(400.0)},
+                                     {Terrain(3), TerrainAt(800.0)}};
+    REQUIRE(bench.Add(adds));
+    // GPU 행이 둘뿐이라 행 3은 기다린다(레코드 없음).
+    REQUIRE(bench.table.GpuRow(3) == render::NoTerrainGpuRow);
+    const uint32 cells = bench.table.LodCellCount();
+    Array<float> first(bench.allocator);
+    Array<float> second(bench.allocator);
+    REQUIRE(first.TryResize(cells) && second.TryResize(cells));
+    for (uint32 cell = 0; cell < cells; ++cell) {
+        first[cell] = static_cast<float>(cell);
+        second[cell] = 10.0f + static_cast<float>(cell);
+    }
+
+    const Span<const float> blocks[] = {first.View(), second.View()};
+    render::TerrainFrame frame(bench.allocator);
+    REQUIRE(render::BuildTerrainFrame(bench.table, blocks, 1u << 20, frame));
+    CHECK(!frame.overLimit && frame.lodCellCount == cells);
+    const uint32 lodElements = (2 * cells + 3) / 4;
+    CHECK(frame.lodElementCount == lodElements);
+    REQUIRE(frame.data.Size() == lodElements + 2 * render::TerrainRecordFloat4Count);
+    for (uint32 index = 0; index < lodElements * 4; ++index) {
+        const float value = frame.data[index / 4][index % 4];
+        const float expected = index < cells       ? static_cast<float>(index)
+                               : index < 2 * cells ? 10.0f + static_cast<float>(index - cells)
+                                                   : render::TerrainMissingLod;
+        CHECK(value == expected);
+    }
+
+    REQUIRE(frame.recordOfRow.Size() == 4);
+    CHECK(frame.recordOfRow[0] == lodElements && frame.recordOfRow[1] == render::NoTerrainRecord &&
+          frame.recordOfRow[2] == lodElements + render::TerrainRecordFloat4Count &&
+          frame.recordOfRow[3] == render::NoTerrainRecord);
+    const shader::ShaderFloat4& instance =
+        frame.data[frame.recordOfRow[2] + render::TerrainRecordInstanceFloat4];
+    const uint32 gpuRow = bench.table.GpuRow(2);
+    CHECK(instance.x == static_cast<float>(gpuRow & 0xFFFFu) &&
+          instance.y == static_cast<float>(gpuRow >> 16) && instance.z == 0.0f);
+    const shader::ShaderFloat4& size =
+        frame.data[frame.recordOfRow[0] + render::TerrainRecordHeightmapSizeFloat4];
+    CHECK(size.x == 256.0f && size.y == 128.0f);
+
+    // 상한을 넘으면 비우고 레코드도 없다.
+    REQUIRE(render::BuildTerrainFrame(bench.table, blocks, lodElements, frame));
+    CHECK(frame.overLimit && frame.data.IsEmpty() &&
+          frame.recordOfRow[0] == render::NoTerrainRecord);
+
+    // view가 없으면 LOD 영역이 없고 레코드만 있다.
+    REQUIRE(render::BuildTerrainFrame(bench.table, {}, 1u << 20, frame));
+    CHECK(frame.lodElementCount == 0 && frame.recordOfRow[0] == 0 &&
+          frame.data.Size() == 2 * render::TerrainRecordFloat4Count);
+}
+
+// view 강제 LOD: −1(기본)과 0 이상은 받고 −1 미만은 거부하며 RenderView로 옮긴다.
+TEST(Renderer_ViewForcedLod) {
+    render::ViewDesc desc;
+    desc.id = render::ViewId{SlotHandle{0, 1}};
+    desc.renderSize = IntVec2(64, 64);
+    desc.bufferSize = IntVec2(64, 64);
+    CHECK(desc.forcedLod == -1 && render::ValidateViewDesc(desc) == nullptr);
+    desc.forcedLod = 3;
+    auto made = render::MakeRenderView(desc);
+    REQUIRE(made);
+    CHECK(made.Value().forcedLod == 3);
+    desc.forcedLod = -2;
+    CHECK(render::ValidateViewDesc(desc) != nullptr && !render::MakeRenderView(desc));
+}
+
+// Renderer 통합: ApplyFrame이 view마다 지형 가시성·LOD 블록·그리기 항목을, 그림자 view마다 지형
+// caster를(LOD 블록은 cascade의 view), 프레임 자료(LOD 영역 + 레코드)를 만든다.
+// terrain.allow_shadows 끔은 caster를 없애고 terrain.forced_lod는 그리는 LOD를 정한다.
+TEST(Renderer_TerrainFrameIntegration) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    render::Renderer renderer(allocator, {&scheduler, FrameSlots});
+    renderer_test::TestMaterialContext context;
+    renderer.SetMaterialContext(&context.context);
+    renderer_test::TestMaterial material(allocator, {});
+    REQUIRE(material.ready);
+    const render::RenderMaterialAdd materialAdds[] = {
+        {renderer_test::DrawMaterialId, material.Desc()}};
+    const RenderTerrainAdd adds[] = {{Terrain(0), TerrainAt(600.0)},
+                                     {Terrain(1), TerrainAt(-3000.0)}};
+    render::RenderLightDesc sun;
+    sun.kind = render::RenderLightKind::Directional;
+    sun.direction = Vec3d(0.0, 0.0, -1.0);
+    sun.tangent = Vec3d(1.0, 0.0, 0.0);
+    sun.color = Vec3d(1.0, 1.0, 1.0);
+    sun.castShadows = true;
+    const render::RenderLightAdd lights[] = {{render::RenderLightId{SlotHandle{0, 1}}, sun}};
+    render::ViewDesc view;
+    view.id = render::ViewId{SlotHandle{0, 1}};
+    view.horizontalFov = math::HalfPi<double>;
+    view.nearPlane = 10.0;
+    view.renderSize = IntVec2(64, 64);
+    view.bufferSize = IntVec2(64, 64);
+    const render::ViewDesc views[] = {view};
+    render::RendererFramePacket packet;
+    packet.scene = Scene;
+    packet.views = views;
+    packet.changes.materialAdds = materialAdds;
+    packet.changes.terrainAdds = adds;
+    packet.changes.lightAdds = lights;
+    REQUIRE(renderer.ApplyFrame(packet, renderer.FrameNumber() + 1));
+    REQUIRE(renderer.Views().Size() == 1);
+    const render::RenderViewResult& result = renderer.Views()[0];
+    REQUIRE(result.visibleTerrain.Size() == 1);
+    CHECK(result.visibleTerrain[0] == 0 && result.terrainWaiting == 0);
+    REQUIRE(result.terrainDraws.Size() == 2);
+    CHECK(SameItem(result.terrainDraws[0], 0, MeshPass::PositionDepth, {},
+                   graphics::CullMode::Back) &&
+          SameItem(result.terrainDraws[1], 0, MeshPass::BasePass, renderer_test::DrawMaterialId,
+                   graphics::CullMode::Back));
+    const render::TerrainFrame& frame = renderer.Terrain();
+    CHECK(!frame.overLimit && frame.lodCellCount == result.terrainLods.Size());
+    REQUIRE(frame.recordOfRow.Size() == 2);
+    CHECK(frame.recordOfRow[0] == frame.lodElementCount &&
+          frame.recordOfRow[1] == frame.lodElementCount + render::TerrainRecordFloat4Count &&
+          frame.data.Size() == frame.lodElementCount + 2 * render::TerrainRecordFloat4Count);
+
+    // cascade caster는 그 view의 LOD 블록을 쓴다.
+    const render::ShadowFrame& shadows = renderer.Shadows();
+    uint32 casters = 0;
+    for (usize index = 0; index < shadows.ranges.Size(); ++index) {
+        const render::ShadowViewBatches& range = shadows.ranges[index];
+        casters += range.terrainCount;
+        CHECK(range.terrainLodView == 0);
+        CHECK(range.terrainOffset + range.terrainCount <= shadows.terrainDraws.Size());
+    }
+
+    CHECK(casters > 0 && casters == shadows.terrainDraws.Size());
+    for (const TerrainDrawItem& item : shadows.terrainDraws) {
+        CHECK(item.pass == MeshPass::ShadowDepth);
+    }
+
+    // 그림자 끔·강제 LOD 3이다.
+    render::TerrainRenderSettings settings;
+    settings.allowShadows = false;
+    settings.forcedLod = 3;
+    renderer.SetTerrainSettings(settings);
+    render::RendererFramePacket next;
+    next.scene = Scene;
+    next.views = views;
+    REQUIRE(renderer.ApplyFrame(next, renderer.FrameNumber() + 1));
+    CHECK(renderer.Shadows().terrainDraws.IsEmpty());
+    REQUIRE(renderer.Views()[0].terrainDraws.Size() == 2);
+    CHECK(renderer.Views()[0].terrainDraws[0].lod == 3 &&
+          renderer.Views()[0].terrainDraws[1].lod == 3);
+}
+
+} // namespace terrain_draws_tests_file

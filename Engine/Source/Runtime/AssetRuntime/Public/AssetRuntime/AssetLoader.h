@@ -4,6 +4,7 @@
 #include <Core/CancelToken.h>
 #include <AssetRuntime/CookedManifest.h>
 #include <AssetRuntime/CookedPackageIo.h>
+#include <AssetRuntime/LocalizedAssetRedirects.h>
 #include <AssetRuntime/PackageLoad.h>
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
@@ -412,6 +413,16 @@ public:
 
     // asset 칸의 바꾸기 상태다(위 표 읽기와 같은 전제 — 어기면 platform::Fatal).
     AssetEntryReplaceState EntryReplaceState(AssetId asset) const noexcept;
+
+    // 언어별 에셋 판 해석 표를 건다(Localization 6.5절 LZ5d3b — AssetManager::Initialize 전용
+    // 내부 계약). 요청 해석이 Hard 의존 대상을 이 표로 바꾸고, 만든 단위가 구성 항목 의존 중 바뀐
+    // 것을 (원본, 판) 쌍으로 쥐어 공개 때 import도 같은 판으로 잇는다. Request의 뿌리 id는 바꾸지
+    // 않는다(부르는 쪽이 이미 바꿨다). table은 빌린다(이 로더보다 오래 산다 — 내용은 소유 스레드가
+    // 요청 사이에 바꾼다). null이면 바꾸지 않는다(기본).
+    //
+    // 예: `loader.SetLocalizedRedirects(&redirects);`
+    // 오류 없음. 초기화 전·다른 스레드에서 부르면 platform::Fatal이다(위 표 읽기와 같은 전제).
+    void SetLocalizedRedirects(const LocalizedAssetRedirects* table) noexcept;
 
     // 항목 표 바꾸기 첫 단계다(AS 22.4절 1 — AssetManager::AddEntries 전용). add 항목을 덧붙이거나
     // 같은 id 칸을 덮고(같은 항목이면 무동작), remove id 칸을 빈 칸으로 만드는 묶음을 검증하고,

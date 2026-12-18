@@ -333,7 +333,10 @@ CommandResult EditCommands::EditContainer(const CommandHeader& header,
                          .container = container,
                          .element = element,
                          .fill = fillValue};
-    const EditItem items[] = {{.path = container, .kind = ChangeKind(op)}};
+    // 원소 번호는 hook이 원소 묶음을 맞출 때 쓴다(CN-D16 개정 27 — 끝에 더하기는 번호 없음).
+    const uint32 elementIndex = TakesElement(op) && !IsKeyed(shape) ? last.index : NoEditElement;
+    const EditItem items[] = {
+        {.path = container, .kind = ChangeKind(op), .elementIndex = elementIndex}};
     const EditRequest request{
         .objects = targets, .items = items, .origin = ToEditOrigin(header.origin)};
     auto edited = EditObjects(registry, access, request, WriteContainer, &write,
