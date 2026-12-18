@@ -4,8 +4,11 @@
 #include "BudgetCountingAllocator.h"
 #include "BudgetReport.h"
 #include "EditorBudgetScene.h"
+#include "EditorWidgetBudgetScene.h"
 #include "GameBudgetScene.h"
+#include "GameWidgetBudgetScene.h"
 #include "VirtualListBudgetScene.h"
+#include "VirtualListWidgetBudgetScene.h"
 
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
@@ -67,12 +70,18 @@ constexpr BudgetSceneEntry BudgetScenes[] = {
     {"Game", "Saved/UiDemo/Budget/Game.rtrace", "Game.json"},
     {"Editor", "Saved/UiDemo/Budget/Editor.rtrace", "Editor.json"},
     {"VirtualList", "Saved/UiDemo/Budget/VirtualList.rtrace", "VirtualList.json"},
+    {"GameWidget", "Saved/UiDemo/Budget/GameWidget.rtrace", "GameWidget.json"},
+    {"EditorWidget", "Saved/UiDemo/Budget/EditorWidget.rtrace", "EditorWidget.json"},
+    {"VirtualListWidget", "Saved/UiDemo/Budget/VirtualListWidget.rtrace", "VirtualListWidget.json"},
 };
 
 enum class BudgetSceneId : uint8 {
     Game,
     Editor,
-    VirtualList
+    VirtualList,
+    GameWidget,
+    EditorWidget,
+    VirtualListWidget
 };
 
 const BudgetSceneEntry* FindBudgetScene(StringView name, BudgetSceneId& id) noexcept {
@@ -103,6 +112,21 @@ Result<UniquePtr<BudgetScene>> MakeBudgetScene(Allocator& allocator, BudgetScene
     }
     case BudgetSceneId::VirtualList: {
         auto made = UniquePtr<VirtualListBudgetScene>::TryMake(allocator);
+        return made ? Result<UniquePtr<BudgetScene>>::Success(Move(made.Value()))
+                    : Result<UniquePtr<BudgetScene>>::Failure(made.Error());
+    }
+    case BudgetSceneId::GameWidget: {
+        auto made = UniquePtr<GameWidgetBudgetScene>::TryMake(allocator, allocator);
+        return made ? Result<UniquePtr<BudgetScene>>::Success(Move(made.Value()))
+                    : Result<UniquePtr<BudgetScene>>::Failure(made.Error());
+    }
+    case BudgetSceneId::EditorWidget: {
+        auto made = UniquePtr<EditorWidgetBudgetScene>::TryMake(allocator, allocator);
+        return made ? Result<UniquePtr<BudgetScene>>::Success(Move(made.Value()))
+                    : Result<UniquePtr<BudgetScene>>::Failure(made.Error());
+    }
+    case BudgetSceneId::VirtualListWidget: {
+        auto made = UniquePtr<VirtualListWidgetBudgetScene>::TryMake(allocator);
         return made ? Result<UniquePtr<BudgetScene>>::Success(Move(made.Value()))
                     : Result<UniquePtr<BudgetScene>>::Failure(made.Error());
     }
@@ -755,8 +779,10 @@ Result<UniquePtr<platform::Window>> CreateBudgetWindow(Allocator& allocator) noe
     return window;
 }
 
-// 장면의 모든 경우를 잰다. trace 세션은 경우 앞뒤로 열려 있다.
+// 장면의 모든 경우를 잰다. trace 세션은 경우 앞뒤로 열려 있다. counted는 장면이 짓는 데 쓰는
+// allocator다(장면보다 오래 산다 — 장면은 이 함수가 끝난 뒤 그 메모리를 돌려준다).
 Result<void> MeasureBudgetScene(const BudgetRunDesc& desc, BudgetScene& scene,
+                                BudgetCountingAllocator& counted,
                                 Array<BudgetCaseResult>& results) noexcept {
     auto window = CreateBudgetWindow(desc.allocator);
     if (!window) {
@@ -783,7 +809,6 @@ Result<void> MeasureBudgetScene(const BudgetRunDesc& desc, BudgetScene& scene,
         return reserved;
     }
 
-    BudgetCountingAllocator counted(desc.allocator);
     UiWindowSet windows(desc.allocator, desc.renderer, {}, desc.icons, {});
     windows.SetFontText(&desc.font);
     windows.SetFrameSamples(&samples);
@@ -838,7 +863,7 @@ int RunUiBudget(const BudgetRunDesc& desc) noexcept {
     if (!entry || desc.frames == 0) {
         Log::Error(LogUiDemo,
                    "Unknown budget scene '{Scene}' or zero frames (scenes: Game, "
-                   "Editor, VirtualList)",
+                   "Editor, VirtualList, GameWidget, EditorWidget, VirtualListWidget)",
                    desc.scene);
         return BudgetArgumentExitCode;
     }
@@ -847,6 +872,8 @@ int RunUiBudget(const BudgetRunDesc& desc) noexcept {
         return BudgetFailedExitCode;
     }
 
+    // 장면이 짓는 메모리를 세는 allocator다. 장면보다 먼저 만들어 장면이 다 놓은 뒤 부서진다.
+    BudgetCountingAllocator counted(desc.allocator);
     auto scene = MakeBudgetScene(desc.allocator, id);
     if (!scene) {
         Log::Error(LogUiDemo, "The budget scene could not be made ({Error})",
@@ -887,7 +914,8 @@ int RunUiBudget(const BudgetRunDesc& desc) noexcept {
     }
 
     Array<BudgetCaseResult> results(desc.allocator);
-    const bool measured = static_cast<bool>(MeasureBudgetScene(desc, *scene.Value(), results));
+    const bool measured =
+        static_cast<bool>(MeasureBudgetScene(desc, *scene.Value(), counted, results));
     trace.Stop();
     // 결과의 GPU pass 이름이 이 모델을 가리킨다 — 결과를 쓸 때까지 산다.
     TraceModel model(desc.allocator);

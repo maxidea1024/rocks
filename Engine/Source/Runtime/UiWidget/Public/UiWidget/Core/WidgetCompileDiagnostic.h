@@ -7,7 +7,7 @@
 namespace rocks::ui {
 
 // WidgetAsset::Compile 실패 원인 코드다(진단 등록부 RUI1000–RUI1999 — Docs/Design/UiToolkit/
-// 51-Ut5Completion/51.09-Ug5Design.ko.md 표). 값이 그 RUI 번호다. 한 번 발급하면 뜻을 바꾸지
+// 51-Ut5Completion/51.09-Ug5Design.ko.md 테이블). 값이 그 RUI 번호다. 한 번 발급하면 뜻을 바꾸지
 // 않는다. None은 코드가 없는 실패(할당·내부 구조 오류)다.
 enum class WidgetCompileDiagnosticCode : uint16 {
     None = 0,
@@ -23,14 +23,18 @@ enum class WidgetCompileDiagnosticCode : uint16 {
     ParentChainInvalid = 1010,
     ControllerMismatch = 1011,
     BindingInvalid = 1012,
+    ViewModelDefinitionInvalid = 1013,
+    ViewModelSourceMissing = 1014,
+    ViewModelNotifyMissing = 1015,
+    ViewModelBindingModeInvalid = 1016,
 };
 
-// 코드 이름이다(표의 이름 — 모르는 값은 "Unknown").
+// 코드 이름이다(테이블의 이름 — 모르는 값은 "Unknown").
 ROCKS_UIWIDGET_API StringView
 WidgetCompileDiagnosticName(WidgetCompileDiagnosticCode code) noexcept;
 
-// Compile이 실패한 지점이다(선택 출력 — 실패 때만 쓴다). widget·field·slot은 코드 표의 대상 칸이고
-// 없으면 비어 있다.
+// Compile이 실패한 지점이다(선택 출력 — 실패 때만 쓴다). widget·field·slot은 코드 테이블의 대상
+// 칸이고 없으면 비어 있다.
 struct WidgetCompileDiagnostic {
     explicit WidgetCompileDiagnostic(Allocator& allocator) noexcept : slot(allocator) {
     }

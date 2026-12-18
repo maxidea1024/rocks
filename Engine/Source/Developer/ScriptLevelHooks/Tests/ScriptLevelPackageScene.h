@@ -36,7 +36,12 @@ using script_runtime::FailWith;
 
 constexpr StringView PackageSchemaText =
     R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
-{ "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true }
+{ "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true, "functions": [
+  { "name": "RequestDestroy", "id": @{Actor:RequestDestroy}, "deferred": true } ] },
+{ "name": "LevelScript", "id": @{LevelScript}, "kind": "object", "base": "Actor", "scriptExtensible": true },
+{ "name": "WorldService", "id": @{WorldService}, "kind": "object", "scriptExtensible": true },
+{ "name": "World", "id": @{ScriptWorldContext}, "kind": "object", "functions": [
+  { "name": "Service", "id": @{ScriptWorldContext:Service}, "typeParameters": [ { "name": "T", "constraint": "WorldService" } ], "returns": "T", "pure": true } ] }
 ] })";
 
 // Seeded는 attribute가 없어 Transient다(저장·복사되지 않고 초기값으로 돌아온다).
@@ -132,14 +137,14 @@ struct PackageTypes {
 };
 
 // Main(main)·Other(other) 두 모듈을 컴파일해 목록 폴더(`rocks-level-package-<tag>-<pid>`)에 쓴
-// 프로그램이다.
+// 프로그램이다. package는 Main의 패키지 manifest 글자다(`services` 등).
 struct PackageProgram {
     PackageProgram(PackageTypes& types, const char* tag, StringView main, StringView mainManifest,
-                   StringView other) noexcept
+                   StringView other, StringView package = Compiled::DefaultPackage) noexcept
         : mainCompiled(types.env.allocator), otherCompiled(types.env.allocator),
           folder("level-package", tag) {
         const sparks::BytecodeModule* mainModule =
-            mainCompiled.Build(types.schema.View(), main, "Main.spark", mainManifest);
+            mainCompiled.Build(types.schema.View(), main, "Main.spark", mainManifest, package);
         if (mainModule == nullptr) {
             written = FailWith("compile", mainCompiled.FirstDiagnostic());
             return;

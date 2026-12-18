@@ -1,4 +1,5 @@
 #include "../../../Runtime/Prefab/Tests/PrefabExpandTestScene.h"
+#include <AssetTextSource/PrefabArchetypeTexts.h>
 #include <AssetTextSource/PrefabOverrideTextGather.h>
 #include <Core/Text/StringBuilder.h>
 #include <Localization/Text.h>
@@ -9,7 +10,8 @@
 // prefab override 집합 문구 모으기 시험이다(Docs/Design/Localization 7.3절 "LZ5c3d2c 구현 규칙"):
 // 집합을 기준 원형에 펼쳐 모으고 기준·nested 원형과 (id, 원문)이 같은 문구를 빼는지, 노드 글자
 // (`<site>|<경로>|<NodeGuid>`), 앞 거르기(빈 집합은 펼치지 않음), 부분 그래프 둘 이상인 원형, 입력
-// 오류를 본다.
+// 오류를 본다. 원형별 빼기 키(LZ5c3d2d2 — PrefabArchetypeTexts)를 줘도 결과가 같은지와 키 계약
+// 위반도 본다.
 using namespace rocks;
 using world_fixture::DuplicateTextActor;
 
@@ -39,6 +41,13 @@ constexpr uint64 NestedTextContext = 76;
 constexpr uint64 AddedTextContext = 77;
 constexpr uint64 CodeTextContext = 78;
 constexpr uint64 CorruptTextContext = 79;
+constexpr uint64 KeysTextContext = 80;
+constexpr uint64 KeysErrorContext = 81;
+constexpr uint64 KeysCookedContext = 82;
+// 기준 원형(문구 Actor 둘)의 빼기 키 수다(TitleId·OtherId·두 Actor가 같은 classTitle).
+constexpr usize BaseKeyTexts = 3;
+// 안쪽 원형(문구 Actor 하나)의 빼기 키 수다(InnerTitleId·classTitle).
+constexpr usize InnerKeyTexts = 2;
 // 코드 문구 시험의 키다(원형 것 — 빠진다, 집합 것 — 남는다).
 constexpr StringView KeptCodeKey = "Test.OverrideText.Kept";
 constexpr StringView NewCodeKey = "Test.OverrideText.New";
@@ -333,6 +342,21 @@ TEST(PrefabOverrideTextGather_CodeTexts) {
     REQUIRE(out.codeTexts.Size() == 1);
     CHECK(out.codeTexts[0].key.View() == NewCodeKey);
     CHECK(out.codeTexts[0].field.View() == OverrideField({}, otherNode, "title").View());
+
+    // 미리 센 키를 줘도 같다(코드 문구 키 테이블로 뺀다).
+    PrefabArchetypeTexts codeKeys;
+    REQUIRE(GatherPrefabArchetypeTexts(scene.types, scene.names, codeBase, codeKeys));
+    CHECK(codeKeys.CodeTextCount() == 1);
+    CHECK(codeKeys.CoversCode(KeptCodeKey));
+    CHECK(!codeKeys.CoversCode(NewCodeKey));
+    const PrefabArchetypeTexts* keys[] = {&codeKeys};
+    PrefabOverrideTextInput input = InputOf(scene, codeBase, builder.set);
+    input.archetypeTexts = keys;
+    AssetTextGatherResult given;
+    REQUIRE(GatherPrefabOverrideTexts(input, given));
+    CHECK(given.texts.IsEmpty());
+    REQUIRE(given.codeTexts.Size() == 1);
+    CHECK(given.codeTexts[0].key.View() == NewCodeKey);
 }
 
 // 잘린 값 payload는 앞 거르기 걷기가 CorruptData로 멈춘다(펼치지 않는다).
@@ -461,6 +485,156 @@ TEST(PrefabOverrideTextGather_InvalidInput) {
     REQUIRE(cookedBase.Get() != nullptr);
     REQUIRE(cookedBase->Configuration() == ClassDefaultsConfiguration::Cooked);
     CHECK(refused(InputOf(cooked, cookedBase, builder.set)));
+}
+
+// 미리 센 빼기 키(Docs/Design/Localization 7.3절 "LZ5c3d2d 구현 규칙" d2d2): 원형마다 (id, 원문)
+// 쌍·코드 키를 세고(Covers), 같은 집합에 키를 주든 안 주든 결과가 같다. 칸 수 다름·null 원소·
+// 다른 원형의 키(차례 바꿈)는 InvalidArgument이고 out을 건드리지 않는다.
+TEST(PrefabOverrideTextGather_ArchetypeTexts) {
+    TextBaseScene base(KeysTextContext);
+    REQUIRE(base.Build());
+    ExpandScene& scene = base.scene;
+    const ObjectHandle innerRoots[] = {AuthorText(scene, InnerTitleId, "Inner")};
+    auto inner = PlainOf(scene, innerRoots, InnerAsset);
+    REQUIRE(inner.Get() != nullptr);
+
+    PrefabArchetypeTexts baseKeys;
+    PrefabArchetypeTexts innerKeys;
+    REQUIRE(GatherPrefabArchetypeTexts(scene.types, scene.names, base.base, baseKeys));
+    REQUIRE(GatherPrefabArchetypeTexts(scene.types, scene.names, inner, innerKeys));
+    CHECK(baseKeys.Archetype() == base.base.Get());
+    CHECK(innerKeys.Archetype() == inner.Get());
+    CHECK(baseKeys.TextCount() == BaseKeyTexts);
+    CHECK(innerKeys.TextCount() == InnerKeyTexts);
+    CHECK(baseKeys.CodeTextCount() == 0);
+    TextSyncText probe;
+    REQUIRE(probe.key.TryAppend(KeyOf(TitleId).View()));
+    REQUIRE(probe.source.TryAppend(TitleSource));
+    auto covered = baseKeys.Covers(probe);
+    CHECK(covered && covered.Value());
+    probe.source.Clear();
+    REQUIRE(probe.source.TryAppend(ChangedSource));
+    covered = baseKeys.Covers(probe);
+    CHECK(covered && !covered.Value());
+
+    // 이동하면 센 원형·테이블이 옮겨 간다.
+    PrefabArchetypeTexts moved = Move(innerKeys);
+    CHECK(moved.Archetype() == inner.Get());
+    CHECK(moved.TextCount() == InnerKeyTexts);
+
+    SetBuilder builder(scene.allocator);
+    SetTitle(scene, builder, builder.Archetype(base.firstNode), NewId, NewSource);
+    REQUIRE(builder.AddNested(AddedNestedOuter, InnerAsset) != 0);
+    builder.Sort();
+    const SharedPtr<const PrefabArchetype> nested[] = {inner};
+    PrefabOverrideTextInput input = InputOf(scene, base.base, builder.set);
+    input.nested = nested;
+    AssetTextGatherResult own;
+    REQUIRE(GatherPrefabOverrideTexts(input, own));
+
+    const PrefabArchetypeTexts* keys[] = {&baseKeys, &moved};
+    input.archetypeTexts = keys;
+    AssetTextGatherResult given;
+    REQUIRE(GatherPrefabOverrideTexts(input, given));
+    REQUIRE(own.texts.Size() == 1);
+    REQUIRE(given.texts.Size() == own.texts.Size());
+    CHECK(given.texts[0].key.View() == own.texts[0].key.View());
+    CHECK(given.texts[0].source.View() == own.texts[0].source.View());
+    CHECK(given.texts[0].field.View() == own.texts[0].field.View());
+    CHECK(Gathered(FindText(given, NewId), NewSource,
+                   OverrideField({}, base.firstNode, "title").View()));
+    CHECK(given.codeTexts.Size() == own.codeTexts.Size());
+
+    const auto refused = [&](Span<const PrefabArchetypeTexts* const> row) noexcept {
+        PrefabOverrideTextInput bad = input;
+        bad.archetypeTexts = row;
+        AssetTextGatherResult out;
+        PrefillKept(out);
+        auto result = GatherPrefabOverrideTexts(bad, out);
+        return !result && result.Error() == ErrorCode::InvalidArgument && out.texts.Size() == 1;
+    };
+
+    const PrefabArchetypeTexts* fewer[] = {&baseKeys};
+    const PrefabArchetypeTexts* withNull[] = {&baseKeys, nullptr};
+    const PrefabArchetypeTexts* swapped[] = {&moved, &baseKeys};
+    CHECK(refused(fewer));
+    CHECK(refused(withNull));
+    CHECK(refused(swapped));
+
+    // 같은 nested 원형이 두 칸이면 같은 키를 거듭 줘도 되고 결과는 스스로 셀 때와 같다(칸 수가
+    // 모자라면 InvalidArgument).
+    SetBuilder twice(scene.allocator);
+    SetTitle(scene, twice, twice.Archetype(base.firstNode), NewId, NewSource);
+    REQUIRE(twice.AddNested(AddedNestedOuter, InnerAsset) != 0);
+    REQUIRE(twice.AddNested(AddedNestedInner, InnerAsset) != 0);
+    twice.Sort();
+    const SharedPtr<const PrefabArchetype> nestedTwice[] = {inner, inner};
+    PrefabOverrideTextInput twiceInput = InputOf(scene, base.base, twice.set);
+    twiceInput.nested = nestedTwice;
+    AssetTextGatherResult twiceOwn;
+    REQUIRE(GatherPrefabOverrideTexts(twiceInput, twiceOwn));
+    const PrefabArchetypeTexts* repeated[] = {&baseKeys, &moved, &moved};
+    twiceInput.archetypeTexts = repeated;
+    AssetTextGatherResult twiceGiven;
+    REQUIRE(GatherPrefabOverrideTexts(twiceInput, twiceGiven));
+    REQUIRE(twiceOwn.texts.Size() == 1);
+    REQUIRE(twiceGiven.texts.Size() == 1);
+    CHECK(twiceGiven.texts[0].field.View() == twiceOwn.texts[0].field.View());
+    CHECK(FindText(twiceGiven, InnerTitleId) == nullptr);
+
+    const PrefabArchetypeTexts* shortRow[] = {&baseKeys, &moved};
+    twiceInput.archetypeTexts = shortRow;
+    AssetTextGatherResult shortOut;
+    auto shortResult = GatherPrefabOverrideTexts(twiceInput, shortOut);
+    CHECK(!shortResult && shortResult.Error() == ErrorCode::InvalidArgument);
+}
+
+// GatherPrefabArchetypeTexts 입력 위반은 InvalidArgument이고 out은 빈 키다: null 원형, 층 원형,
+// Cooked 원형.
+TEST(PrefabOverrideTextGather_ArchetypeTextsInvalid) {
+    TextBaseScene base(KeysErrorContext);
+    REQUIRE(base.Build());
+    ExpandScene& scene = base.scene;
+    // 먼저 채운 키가 실패 뒤 빈 키가 되는지도 본다.
+    const auto refused = [&](const SharedPtr<const PrefabArchetype>& archetype) noexcept {
+        PrefabArchetypeTexts out;
+        if (!GatherPrefabArchetypeTexts(scene.types, scene.names, base.base, out) ||
+            out.Archetype() == nullptr) {
+            return false;
+        }
+
+        auto result = GatherPrefabArchetypeTexts(scene.types, scene.names, archetype, out);
+        return !result && result.Error() == ErrorCode::InvalidArgument &&
+               out.Archetype() == nullptr && out.TextCount() == 0;
+    };
+
+    CHECK(refused({}));
+
+    const ObjectHandle innerRoots[] = {AuthorText(scene, InnerTitleId, "Inner")};
+    auto inner = PlainOf(scene, innerRoots, InnerAsset);
+    REQUIRE(inner.Get() != nullptr);
+    SetBuilder layers(scene.allocator);
+    REQUIRE(layers.AddNested(AddedNestedOuter, InnerAsset) != 0);
+    const SharedPtr<const PrefabArchetype> layerArchetypes[] = {inner};
+    AssetDiagnostic failure;
+    auto layered = MakePrefabLayeredArchetype(scene.allocator, scene.types, &scene.names, base.base,
+                                              layers.set, layerArchetypes, nullptr, &failure);
+    REQUIRE(layered);
+    CHECK(refused(layered.Value()));
+
+    ExpandScene cooked(KeysCookedContext);
+    REQUIRE(cooked.Ready(ClassDefaultsConfiguration::Cooked));
+    const ObjectHandle roots[] = {AuthorText(cooked, TitleId, TitleSource)};
+    auto cookedBase = PlainOf(cooked, roots, TextBase);
+    REQUIRE(cookedBase.Get() != nullptr);
+    PrefabArchetypeTexts out;
+    REQUIRE(cookedBase->Configuration() == ClassDefaultsConfiguration::Cooked);
+    REQUIRE(GatherPrefabArchetypeTexts(scene.types, scene.names, base.base, out));
+    REQUIRE(out.Archetype() != nullptr);
+    auto result = GatherPrefabArchetypeTexts(cooked.types, cooked.names, cookedBase, out);
+    CHECK(!result && result.Error() == ErrorCode::InvalidArgument);
+    CHECK(out.Archetype() == nullptr);
+    CHECK(out.TextCount() == 0);
 }
 
 } // namespace prefab_override_text_gather_tests_file

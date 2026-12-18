@@ -16,7 +16,7 @@ namespace rocks {
 // 쓰는 속성도 생성 기본값을 쓴다(06.12.13절 PU4f1b 리뷰 반영).
 // 5: 스크립트 변수 기본값 모드(Binding·FailIfPreviouslyNotSet)를 맵 읽기가 따른다(06.12.16절
 // PU4f2c1).
-// 6: binding 이름 컴파일 상수·입구 기본값 표·보이는 읽기의 숨은 기록 명시(06.12.16절 PU4f2c1
+// 6: binding 이름 컴파일 상수·입구 기본값 테이블·보이는 읽기의 숨은 기록 명시(06.12.16절 PU4f2c1
 // 구현 리뷰 반영 — 24.40절).
 // 7: 연결·저장 값 없는 호출 static 핀의 StaticSwitch 선택자가 피호출 static Input 기본값이다
 // (06.12.7절 — 24.43절).
@@ -26,6 +26,8 @@ namespace rocks {
 // 상수 차례), 생성 단계 속성이 Binding·연결 Custom을 받는다(06.12.17절 PU4f2d1b·PUD108).
 // 10: 히스토리 걷기가 비활성 노드의 입력을 먼저 걷고, 맵 핀이 비어 있는 코드 노드의 입력은 걷지
 // 않는다(06.12.17절 PU4f2d1b 구현 리뷰 반영 — 24.45절).
-inline constexpr uint32 PlumeCompilerVersion = 10;
+// 11: 데이터 포트 맵 읽기가 UnsupportedFeature(별칭 전 변수 이름)다(06.12.17절 PU4f2d3 — PU8 전).
+// 생성 단계 속성의 Binding·연결 Custom 값이 쓴 속성이다(합성 layout에 든다 — PUD108).
+inline constexpr uint32 PlumeCompilerVersion = 11;
 
 } // namespace rocks

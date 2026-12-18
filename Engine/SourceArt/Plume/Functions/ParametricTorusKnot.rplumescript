@@ -1,0 +1,620 @@
+// ParametricTorusKnot: Shape Location library function, converted from the UE graph (Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.18-ShapeLocation.ko.md PU4f2e).
+// Asset id d2a95d8f-6da6-4ad8-b777-ac399c6e9e5d.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Function"
+  },
+  "version": {
+    "id": "f250bed4-ff43-45d8-9c83-862cf2a87bb3",
+    "properties": {
+      "version.major": 1,
+      "libraryVisibility": "Library",
+      "category": "Shapes",
+      "moduleUsageMask": 249,
+      "numericOutputTypeSelection": "Largest"
+    }
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "23f4bf58-3a34-5655-a763-19fef9b5667a",
+    "graphs": [
+      {
+        "id": "23f4bf58-3a34-5655-a763-19fef9b5667a",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "3a685f8f-6f93-546e-a43b-32f30a484449",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "TorusKnotVector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Tangent",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Bitangent",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Normal",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ],
+                "role": "Function",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 752.0,
+              "y": -208.0
+            }
+          },
+          {
+            "id": "a655f090-3967-5872-8fdf-843368974f8b",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Cosine"
+              }
+            },
+            "inputDefaults": {
+              "Period": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPw=="
+                }
+              }
+            },
+            "layout": {
+              "x": -560.0,
+              "y": 432.0
+            }
+          },
+          {
+            "id": "a96f25e5-835b-58f4-ac02-931d9cae0e01",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Sine"
+              }
+            },
+            "inputDefaults": {
+              "Period": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPw=="
+                }
+              }
+            },
+            "layout": {
+              "x": -560.0,
+              "y": 544.0
+            }
+          },
+          {
+            "id": "8117d220-89eb-512c-8bf1-0471eab133b9",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Cosine"
+              }
+            },
+            "inputDefaults": {
+              "Period": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPw=="
+                }
+              }
+            },
+            "layout": {
+              "x": -560.0,
+              "y": 128.0
+            }
+          },
+          {
+            "id": "045e3be1-c9b2-594e-8b0a-07416412575d",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Sine"
+              }
+            },
+            "inputDefaults": {
+              "Period": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPw=="
+                }
+              }
+            },
+            "layout": {
+              "x": -560.0,
+              "y": 272.0
+            }
+          },
+          {
+            "id": "3767ab31-b296-59b1-9ccf-ca0ec865d189",
+            "type": "Plume.CustomCode",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCustomCodeNodeProperties",
+              "value": {
+                "code": "// Parametric Torus Knot\n\nfloat c_add_a_mul_cosv = float(c + a * cosv);\n\nTorus.x = c_add_a_mul_cosv * cosu;\nTorus.y = c_add_a_mul_cosv * sinu;\nTorus.z = a * sinv;\n\n//First Derivative\n\n//int psq = int(p*p); \n//int qsq = int(q*q);\nfloat psq = float(p*p); \nfloat qsq = float(q*q);\n\nfloat a_mul_cosv_add_c = float(a * cosv + c);\nfloat a_mul_p_mul_sinv = float(a * p * sinv);\n\nTorusTangent.x = float(-q * a_mul_cosv_add_c * sinu - a_mul_p_mul_sinv * cosu);\nTorusTangent.y = float(q * a_mul_cosv_add_c * cosu - a_mul_p_mul_sinv * sinu);\nTorusTangent.z = float(a * p * cosv);\n\nTorusTangent = normalize(TorusTangent);\n\n// Second Derivative\n// This tells us the curvature and points in the direction of highest curvature, so \n// we negate it to generate a \"surface normal\" which represents the normal of the\n// underlying torus gometry underneath the knot\n\nfloat a_mul_p_mul_q_mul_sinv = float(a * p * q * sinv);\nfloat a_mul_qsq = float(a * qsq);\nfloat a_mul_psq = float(a * psq);\n\nTorusNormal.x = -float( 2 * a_mul_p_mul_q_mul_sinv * sinu + ((-a_mul_qsq - a_mul_psq) * cosv -c * qsq ) * cosu  );\nTorusNormal.y = -float( -((a_mul_qsq + a_mul_psq) * cosv + c * qsq ) * sinu - 2 * a_mul_p_mul_q_mul_sinv * cosu );\nTorusNormal.z = -float( -a_mul_psq * sinv );\n\nTorusNormal = normalize(TorusNormal);\n\n// Bitangent vs. Binormal depends on how we view the surface, as a curve or a mesh.\n// At this point it's actually a Binormal, but we will express this with an optional radial projection\n// which would make a surface, at which time its a bitangent. We will roll with it :)\n\nTorusBitangent = cross(TorusNormal, TorusTangent);",
+                "gpuOnly": false,
+                "expression": false,
+                "inputs": [
+                  {
+                    "name": "a",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "c",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "cosu",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "sinu",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "cosv",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "sinv",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "q",
+                    "type": "int",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "p",
+                    "type": "int",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "t",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Torus",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "TorusTangent",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "TorusBitangent",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "TorusNormal",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": -16.0,
+              "y": -208.0
+            }
+          },
+          {
+            "id": "0c29b643-2252-5dfe-9ecf-bb43c5614d05",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul"
+              }
+            },
+            "layout": {
+              "x": -784.0,
+              "y": 176.0
+            }
+          },
+          {
+            "id": "c2568a99-3a07-5354-bc6f-fc12a1a32c95",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul"
+              }
+            },
+            "layout": {
+              "x": -784.0,
+              "y": 464.0
+            }
+          },
+          {
+            "id": "be9eb6a9-ef0d-5860-b2e4-d0642747ae84",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Handle Radius",
+                "type": "float",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 2,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -496.0,
+              "y": -256.0
+            }
+          },
+          {
+            "id": "e6ae1706-755e-5818-ab1a-aa9f4e9979c8",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Large Radius",
+                "type": "float",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 3,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -496.0,
+              "y": -144.0
+            }
+          },
+          {
+            "id": "7560b9a1-9826-5324-87e7-178a45b48e12",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Helix Loops (q)",
+                "type": "int",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 4,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -1184.0,
+              "y": 120.0
+            }
+          },
+          {
+            "id": "e0da2c7d-6660-5e4f-a8db-503574a72bf5",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Ring Loops (p)",
+                "type": "int",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 5,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -1184.0,
+              "y": 220.0
+            }
+          },
+          {
+            "id": "a7f26fee-3178-5a99-bb93-e8d1ca474227",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Position (t)",
+                "type": "float",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 6,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -1184.0,
+              "y": 320.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "3767ab31-b296-59b1-9ccf-ca0ec865d189",
+              "Torus"
+            ],
+            "to": [
+              "3a685f8f-6f93-546e-a43b-32f30a484449",
+              "TorusKnotVector"
+            ]
+          },
+          {
+            "from": [
+              "3767ab31-b296-59b1-9ccf-ca0ec865d189",
+              "TorusTangent"
+            ],
+            "to": [
+              "3a685f8f-6f93-546e-a43b-32f30a484449",
+              "Tangent"
+            ]
+          },
+          {
+            "from": [
+              "3767ab31-b296-59b1-9ccf-ca0ec865d189",
+              "TorusBitangent"
+            ],
+            "to": [
+              "3a685f8f-6f93-546e-a43b-32f30a484449",
+              "Bitangent"
+            ]
+          },
+          {
+            "from": [
+              "3767ab31-b296-59b1-9ccf-ca0ec865d189",
+              "TorusNormal"
+            ],
+            "to": [
+              "3a685f8f-6f93-546e-a43b-32f30a484449",
+              "Normal"
+            ]
+          },
+          {
+            "from": [
+              "c2568a99-3a07-5354-bc6f-fc12a1a32c95",
+              "Result"
+            ],
+            "to": [
+              "a655f090-3967-5872-8fdf-843368974f8b",
+              "Angle"
+            ]
+          },
+          {
+            "from": [
+              "c2568a99-3a07-5354-bc6f-fc12a1a32c95",
+              "Result"
+            ],
+            "to": [
+              "a96f25e5-835b-58f4-ac02-931d9cae0e01",
+              "Angle"
+            ]
+          },
+          {
+            "from": [
+              "0c29b643-2252-5dfe-9ecf-bb43c5614d05",
+              "Result"
+            ],
+            "to": [
+              "8117d220-89eb-512c-8bf1-0471eab133b9",
+              "Angle"
+            ]
+          },
+          {
+            "from": [
+              "0c29b643-2252-5dfe-9ecf-bb43c5614d05",
+              "Result"
+            ],
+            "to": [
+              "045e3be1-c9b2-594e-8b0a-07416412575d",
+              "Angle"
+            ]
+          },
+          {
+            "from": [
+              "be9eb6a9-ef0d-5860-b2e4-d0642747ae84",
+              "Output"
+            ],
+            "to": [
+              "3767ab31-b296-59b1-9ccf-ca0ec865d189",
+              "a"
+            ]
+          },
+          {
+            "from": [
+              "e6ae1706-755e-5818-ab1a-aa9f4e9979c8",
+              "Output"
+            ],
+            "to": [
+              "3767ab31-b296-59b1-9ccf-ca0ec865d189",
+              "c"
+            ]
+          },
+          {
+            "from": [
+              "8117d220-89eb-512c-8bf1-0471eab133b9",
+              "Result"
+            ],
+            "to": [
+              "3767ab31-b296-59b1-9ccf-ca0ec865d189",
+              "cosu"
+            ]
+          },
+          {
+            "from": [
+              "045e3be1-c9b2-594e-8b0a-07416412575d",
+              "Result"
+            ],
+            "to": [
+              "3767ab31-b296-59b1-9ccf-ca0ec865d189",
+              "sinu"
+            ]
+          },
+          {
+            "from": [
+              "a655f090-3967-5872-8fdf-843368974f8b",
+              "Result"
+            ],
+            "to": [
+              "3767ab31-b296-59b1-9ccf-ca0ec865d189",
+              "cosv"
+            ]
+          },
+          {
+            "from": [
+              "a96f25e5-835b-58f4-ac02-931d9cae0e01",
+              "Result"
+            ],
+            "to": [
+              "3767ab31-b296-59b1-9ccf-ca0ec865d189",
+              "sinv"
+            ]
+          },
+          {
+            "from": [
+              "7560b9a1-9826-5324-87e7-178a45b48e12",
+              "Output"
+            ],
+            "to": [
+              "3767ab31-b296-59b1-9ccf-ca0ec865d189",
+              "q"
+            ]
+          },
+          {
+            "from": [
+              "e0da2c7d-6660-5e4f-a8db-503574a72bf5",
+              "Output"
+            ],
+            "to": [
+              "3767ab31-b296-59b1-9ccf-ca0ec865d189",
+              "p"
+            ]
+          },
+          {
+            "from": [
+              "a7f26fee-3178-5a99-bb93-e8d1ca474227",
+              "Output"
+            ],
+            "to": [
+              "3767ab31-b296-59b1-9ccf-ca0ec865d189",
+              "t"
+            ]
+          },
+          {
+            "from": [
+              "7560b9a1-9826-5324-87e7-178a45b48e12",
+              "Output"
+            ],
+            "to": [
+              "0c29b643-2252-5dfe-9ecf-bb43c5614d05",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "a7f26fee-3178-5a99-bb93-e8d1ca474227",
+              "Output"
+            ],
+            "to": [
+              "0c29b643-2252-5dfe-9ecf-bb43c5614d05",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "e0da2c7d-6660-5e4f-a8db-503574a72bf5",
+              "Output"
+            ],
+            "to": [
+              "c2568a99-3a07-5354-bc6f-fc12a1a32c95",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "a7f26fee-3178-5a99-bb93-e8d1ca474227",
+              "Output"
+            ],
+            "to": [
+              "c2568a99-3a07-5354-bc6f-fc12a1a32c95",
+              "B"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

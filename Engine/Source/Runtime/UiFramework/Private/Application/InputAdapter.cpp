@@ -64,6 +64,10 @@ Result<bool> InputAdapter::RouteWithin(const input::InputEvent& event,
     }
 
     if (event.type == input::InputEventType::FocusLost) {
+        // 다른 창(다른 앱 포함)이 초점을 가져갔다 — 열린 메뉴·콤보·툴팁을 닫는다. 메뉴는 이 창 안
+        // 팝업 층이라 메뉴로 초점이 가서 잃는 일은 없다(UE FMenuStack::OnWindowActivated — 메뉴가
+        // 아닌 창이 활성화되면 DismissAll, 앱 전환은 FSlateApplication::OnApplicationActivated).
+        application_.DismissPopups();
         application_.ResetGamepads();
 
         hasPosition_ = false;
@@ -72,7 +76,7 @@ Result<bool> InputAdapter::RouteWithin(const input::InputEvent& event,
     }
 
     if (event.type == input::InputEventType::TextInputMethod) {
-        // IME 기록 표지다(Docs/Design/UiToolkit 19.2절). 이 자리에서 창의 기록을 문맥에 적용해 앞뒤
+        // IME 기록 마커다(Docs/Design/UiToolkit 19.2절). 이 자리에서 창의 기록을 문맥에 적용해 앞뒤
         // 키·문자 이벤트와 순서를 지킨다(확정 "한" 뒤의 Left는 확정 뒤에 움직인다).
         return Result<bool>::Success(application_.ProcessTextInput(event.textInputRecord));
     }
@@ -152,7 +156,7 @@ Result<void> InputAdapter::RouteBatch(Span<const input::InputEvent> events, Span
     }
 
     if (droppedCount != droppedCount_) {
-        // 배치를 버려도 IME 기록은 처리한다 — 가장 큰 표지 하나가 앞 기록을 모두 처리한다(19.2절).
+        // 배치를 버려도 IME 기록은 처리한다 — 가장 큰 마커 하나가 앞 기록을 모두 처리한다(19.2절).
         for (usize i = events.Size(); i > 0; --i) {
             if (events[i - 1].type == input::InputEventType::TextInputMethod) {
                 (void)application_.ProcessTextInput(events[i - 1].textInputRecord);

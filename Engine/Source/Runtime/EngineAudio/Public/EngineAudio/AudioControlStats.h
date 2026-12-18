@@ -59,8 +59,10 @@ struct AudioControlStats {
     // 지금 실효 voice 상한이다(audio.voices.count·scale을 반영한 값 — 3.50.9절).
     uint32 effectiveVoiceLimit = 0;
     uint64 wideStreamSlotRejects = 0;
-    // 지금 일시정지된 재생 수다(3.44.2절 — 현재값).
+    // 지금 일시정지된 재생 수(scene·재생별 어느 쪽이든 — 3.44.2절)와 그 가운데 재생별 일시정지가
+    // 걸린 수다(3.58.2절 — 현재값).
     uint32 pausedPlaybacks = 0;
+    uint32 manualPausedPlaybacks = 0;
     // 박자 시계(3.52.5절): 시계 수·대기 박자 명령 수·확정 전 박자 재생 수(현재값), 미룬 수·
     // 다음 묶음으로 넘긴 메트로놈 이벤트 묶음 수·묶음 용량이 차서 잃은 박자 이벤트 수(누계).
     uint32 beatClocks = 0;

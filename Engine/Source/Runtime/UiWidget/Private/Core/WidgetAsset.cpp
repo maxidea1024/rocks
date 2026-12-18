@@ -1,4 +1,3 @@
-#include "WidgetPropertyAccess.h"
 #include <UiWidget/Core/WidgetAsset.h>
 #include <UiWidget/Animation/WidgetAnimation.generated.h>
 #include <UiWidget/Binding/WidgetEventCatalog.h>
@@ -9,6 +8,7 @@
 #include <ObjectSerialization/ObjectGraph.h>
 #include <UiWidget/Core/NamedSlotWidget.generated.h>
 #include <UiWidget/Core/WidgetAsset.generated.h>
+#include <UiWidget/Extensions/WidgetAssetExtension.generated.h>
 
 #include <UiWidget/Core/Widget.generated.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
@@ -18,7 +18,7 @@ namespace rocks::ui {
 
 WidgetAsset::WidgetAsset(Allocator& allocator) noexcept
     : animations_(allocator), controller_(ClassRef<UserWidget>::Of<UserWidget>()),
-      bindings_(allocator), propertyBindings_(allocator), eventBindings_(allocator) {
+      bindings_(allocator), eventBindings_(allocator), extensions_(allocator) {
 }
 
 Result<void> WidgetAsset::Initialize(ObjectRegistry& objects) noexcept {
@@ -70,25 +70,6 @@ Result<void> WidgetAsset::AddBinding(WidgetBinding binding) noexcept {
     return bindings_.TryPushBack(binding);
 }
 
-void WidgetAsset::SetViewModelType(TypeId model) noexcept {
-    viewModelType_ = model;
-}
-
-Result<void> WidgetAsset::AddPropertyBinding(WidgetPropertyBinding binding) noexcept {
-    if (binding.widget == Guid{} || binding.sourceField == Guid{} ||
-        binding.targetField == Guid{}) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    for (const auto& previous : propertyBindings_) {
-        if (previous.widget == binding.widget && previous.targetField == binding.targetField) {
-            return Result<void>::Failure(ErrorCode::AlreadyExists);
-        }
-    }
-
-    return propertyBindings_.TryPushBack(binding);
-}
-
 Result<void> WidgetAsset::AddEventBinding(WidgetEventBinding binding) noexcept {
     if (binding.widget == Guid{} || binding.eventId == Guid{} || binding.methodId == Guid{} ||
         binding.signature == Guid{}) {
@@ -130,7 +111,7 @@ constexpr ContextId WidgetMergeContext{0x5747543452474d31ull, 1};
 // 사슬 에셋 하나에서 읽어 둔 값이다(두 Registry를 오가므로 빌림 없이 값으로 옮긴다).
 struct ChainAsset {
     explicit ChainAsset(Allocator& allocator) noexcept
-        : animations(allocator), bindings(allocator), events(allocator), properties(allocator),
+        : animations(allocator), bindings(allocator), events(allocator), extensions(allocator),
           slots(allocator), slotNames(allocator) {
     }
 
@@ -141,11 +122,11 @@ struct ChainAsset {
     ObjectHandle tree;
     bool hasRoot = false;
     ClassRef<UserWidget> controller;
-    TypeId viewModelType{};
     Array<ObjectHandle> animations;
     Array<WidgetBinding> bindings;
     Array<WidgetEventBinding> events;
-    Array<WidgetPropertyBinding> properties;
+    // 확장 자료다(에셋 Registry의 handle — 53.5.1절 1항).
+    Array<ObjectHandle> extensions;
     // 이름 있는 slot 내용(저장 순서)과 그 이름이다.
     Array<ObjectHandle> slots;
     Array<String> slotNames;
@@ -183,7 +164,7 @@ Result<void> RestoreGraph(ObjectGraphStage& stage, ConstructionContext& transact
 
 struct WidgetCompileSource {
     explicit WidgetCompileSource(Allocator& allocator) noexcept
-        : animations(allocator), bindings(allocator), events(allocator), properties(allocator) {
+        : animations(allocator), bindings(allocator), events(allocator), extensions(allocator) {
     }
 
     struct Clip {
@@ -201,11 +182,11 @@ struct WidgetCompileSource {
     ObjectHandle tree;
     ObjectHandle treeOwner;
     ClassRef<UserWidget> controller;
-    TypeId viewModelType{};
     Array<Clip> animations;
     Array<Field> bindings;
     Array<WidgetEventBinding> events;
-    Array<WidgetPropertyBinding> properties;
+    // 사슬 위(부모)에서 아래 순서의 확장 자료 handle이다(source Registry — 53.5.1절 1항).
+    Array<ObjectHandle> extensions;
 };
 
 StringView WidgetCompileDiagnosticName(WidgetCompileDiagnosticCode code) noexcept {
@@ -236,6 +217,14 @@ StringView WidgetCompileDiagnosticName(WidgetCompileDiagnosticCode code) noexcep
         return "ControllerMismatch";
     case WidgetCompileDiagnosticCode::BindingInvalid:
         return "BindingInvalid";
+    case WidgetCompileDiagnosticCode::ViewModelDefinitionInvalid:
+        return "ViewModelDefinitionInvalid";
+    case WidgetCompileDiagnosticCode::ViewModelSourceMissing:
+        return "ViewModelSourceMissing";
+    case WidgetCompileDiagnosticCode::ViewModelNotifyMissing:
+        return "ViewModelNotifyMissing";
+    case WidgetCompileDiagnosticCode::ViewModelBindingModeInvalid:
+        return "ViewModelBindingModeInvalid";
     }
 
     return "Unknown";
@@ -253,7 +242,6 @@ Result<WidgetTemplate> WidgetAsset::Compile(ObjectRegistry& source, Allocator& a
     parts.tree = tree_.Handle();
     parts.treeOwner = Handle();
     parts.controller = controller_;
-    parts.viewModelType = viewModelType_;
     for (const ObjectHandle clip : animations_.View()) {
         if (auto added = parts.animations.TryPushBack({clip, Handle()}); !added) {
             return Result<WidgetTemplate>::Failure(added.Error());
@@ -272,10 +260,8 @@ Result<WidgetTemplate> WidgetAsset::Compile(ObjectRegistry& source, Allocator& a
         }
     }
 
-    for (const auto& binding : propertyBindings_) {
-        if (auto added = parts.properties.TryPushBack(binding); !added) {
-            return Result<WidgetTemplate>::Failure(added.Error());
-        }
+    if (auto added = parts.extensions.TryAppend(extensions_.View()); !added) {
+        return Result<WidgetTemplate>::Failure(added.Error());
     }
 
     return CompileFrom(source, parts, allocator, events, diagnostic);
@@ -316,18 +302,17 @@ WidgetAsset::CompileDerived(ObjectRegistry& source, Allocator& allocator,
         entry.asset = next;
         entry.tree = asset.tree_.Handle();
         entry.controller = asset.controller_;
-        entry.viewModelType = asset.viewModelType_;
         auto copied = entry.animations.TryAppend(asset.animations_.View());
+        if (copied) {
+            copied = entry.extensions.TryAppend(asset.extensions_.View());
+        }
+
         for (usize index = 0; copied && index < asset.bindings_.Size(); ++index) {
             copied = entry.bindings.TryPushBack(asset.bindings_[index]);
         }
 
         for (usize index = 0; copied && index < asset.eventBindings_.Size(); ++index) {
             copied = entry.events.TryPushBack(asset.eventBindings_[index]);
-        }
-
-        for (usize index = 0; copied && index < asset.propertyBindings_.Size(); ++index) {
-            copied = entry.properties.TryPushBack(asset.propertyBindings_[index]);
         }
 
         if (!copied) {
@@ -701,20 +686,12 @@ WidgetAsset::CompileDerived(ObjectRegistry& source, Allocator& allocator,
         }
     }
 
-    // 결합·애니메이션은 사슬 위에서 아래 순서로 합친다. view model 형식은 자기 것, 없으면 가장
-    // 가까운 위 에셋의 것이다.
+    // 결합·애니메이션·확장 자료는 사슬 위에서 아래 순서로 합친다.
     WidgetCompileSource parts(allocator);
     parts.treeObjects = &merged;
     parts.tree = mergedTree;
     parts.treeOwner = holder.Handle();
     parts.controller = controller_;
-    for (const ChainAsset& entry : chain) {
-        if (entry.viewModelType != TypeId{}) {
-            parts.viewModelType = entry.viewModelType;
-            break;
-        }
-    }
-
     for (usize level = chain.Size(); level > 0; --level) {
         const ChainAsset& entry = chain[level - 1];
         Result<void> added = Result<void>::Success();
@@ -730,8 +707,8 @@ WidgetAsset::CompileDerived(ObjectRegistry& source, Allocator& allocator,
             added = parts.events.TryPushBack(entry.events[index]);
         }
 
-        for (usize index = 0; added && index < entry.properties.Size(); ++index) {
-            added = parts.properties.TryPushBack(entry.properties[index]);
+        if (added) {
+            added = parts.extensions.TryAppend(entry.extensions.View());
         }
 
         if (!added) {
@@ -950,7 +927,7 @@ Result<WidgetTemplate> WidgetAsset::CompileFrom(ObjectRegistry& source,
         }
     }
 
-    // 노드·클립 형식이 type의 파생인지다(형식 표로 본다 — Registry 범위가 필요 없다).
+    // 노드·클립 형식이 type의 파생인지다(형식 테이블로 본다 — Registry 범위가 필요 없다).
     const auto isA = [&](TypeId actual, TypeId wanted) noexcept {
         auto lease = source.Types().Acquire(actual);
         return lease && lease.Value().IsA(wanted);
@@ -1078,46 +1055,61 @@ Result<WidgetTemplate> WidgetAsset::CompileFrom(ObjectRegistry& source,
         }
     }
 
-    result.viewModelType_ = parts.viewModelType;
-    if (!parts.properties.IsEmpty()) {
-        auto model = source.Types().Acquire(parts.viewModelType == TypeId{} ? parts.controller.Id()
-                                                                            : parts.viewModelType);
-        if (!model) {
-            return Result<WidgetTemplate>::Failure(model.Error());
+    // 확장 자료는 클래스마다 사슬 위에서 아래 순서로 모아 그 클래스의 첫 자료에 한 번 Compile한다
+    // (53.5.1절 1항 — UE 확장도 클래스마다 하나다).
+    const auto sourceAccess = source.OwnerAccess();
+    Array<TypeId> extensionTypes(allocator);
+    for (const ObjectHandle extension : parts.extensions) {
+        auto type = source.AcquireType(sourceAccess, extension);
+        if (!type) {
+            return Result<WidgetTemplate>::Failure(type.Error());
         }
 
-        for (const auto& binding : parts.properties) {
-            const auto* node = targets.Find(binding.widget);
-            if (!node) {
-                return CompileFail(diagnostic, WidgetCompileDiagnosticCode::BindingTargetMissing,
-                                   ErrorCode::NotFound, binding.widget, binding.targetField);
+        if (auto kept = extensionTypes.TryPushBack(type.Value().Schema().id); !kept) {
+            return Result<WidgetTemplate>::Failure(kept.Error());
+        }
+    }
+
+    const WidgetExtensionCompileContext context{source,  allocator,        parts.controller.Id(),
+                                                targets, nodeTypes.View(), diagnostic};
+    Array<ObjectHandle> group(allocator);
+    for (usize first = 0; first < parts.extensions.Size(); ++first) {
+        bool seen = false;
+        for (usize prior = 0; prior < first; ++prior) {
+            seen = seen || extensionTypes[prior] == extensionTypes[first];
+        }
+
+        if (seen) {
+            continue;
+        }
+
+        group.Clear();
+        for (usize index = first; index < parts.extensions.Size(); ++index) {
+            if (extensionTypes[index] != extensionTypes[first]) {
+                continue;
             }
 
-            for (const auto& existing : result.properties_) {
-                if (existing.nodeIndex == *node &&
-                    existing.binding.targetField == binding.targetField) {
-                    return CompileFail(diagnostic, WidgetCompileDiagnosticCode::BindingInvalid,
-                                       ErrorCode::AlreadyExists, binding.widget,
-                                       binding.targetField);
-                }
+            if (auto kept = group.TryPushBack(parts.extensions[index]); !kept) {
+                return Result<WidgetTemplate>::Failure(kept.Error());
             }
+        }
 
-            auto destination = source.Types().Acquire(nodeTypes[*node]);
-            if (!destination) {
-                return Result<WidgetTemplate>::Failure(destination.Error());
-            }
+        auto data = source.Resolve<WidgetAssetExtension>(sourceAccess, group[0]);
+        if (!data) {
+            return Result<WidgetTemplate>::Failure(data.Error());
+        }
 
-            auto valid = ValidateWidgetPropertyBinding(model.Value(), destination.Value(), binding);
-            if (!valid) {
-                return CompileFail(diagnostic, WidgetCompileDiagnosticCode::BindingInvalid,
-                                   valid.Error(), binding.widget, binding.targetField);
-            }
+        auto compiled = data.Value().Get().Value()->Compile(context, group.View());
+        if (!compiled) {
+            return Result<WidgetTemplate>::Failure(compiled.Error());
+        }
 
-            auto stored =
-                result.properties_.TryPushBack({binding, destination.Value().Schema().id, *node});
-            if (!stored) {
-                return Result<WidgetTemplate>::Failure(stored.Error());
-            }
+        if (!compiled.Value()) {
+            continue;
+        }
+
+        if (auto kept = result.extensions_.TryPushBack(Move(compiled.Value())); !kept) {
+            return Result<WidgetTemplate>::Failure(kept.Error());
         }
     }
 

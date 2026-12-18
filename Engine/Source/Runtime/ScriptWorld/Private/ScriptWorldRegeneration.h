@@ -29,6 +29,7 @@ public:
                          Span<const ScriptRegenerationPair> pairs,
                          ScriptRegenerationRestoreReport& report) noexcept override;
     Result<void> Finish(ObjectHandle fresh) noexcept override;
+    bool FinishesLast(ObjectHandle fresh) noexcept override;
     void Discard(ObjectHandle fresh) noexcept override;
     void Reset() noexcept override;
     Result<void> ListRuntimeParts(ObjectHandle root, Array<ObjectHandle>& parts) noexcept override;

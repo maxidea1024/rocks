@@ -258,7 +258,7 @@ TEST(LevelAdoption_RoundTripMatchesSpawnedLevel) {
 
         return c.SetRelativeLocation(Vec3d(0.0, 50.0, 0.0));
     }));
-    // Actor 표지 셋(WorldSettings 3.4.1절)은 편입 뒤 장부 사본과 맞는다.
+    // Actor 마커 셋(WorldSettings 3.4.1절)은 편입 뒤 장부 사본과 맞는다.
     REQUIRE(world.With<Actor>(holder.Value(), [](Actor& actor) noexcept {
         if (auto hidden = actor.SetActorHiddenInGame(true); !hidden) {
             return hidden;
@@ -618,6 +618,130 @@ TEST(LevelAdoption_WhilePlaying) {
     auto component = world.GetComponentState(graph.s2);
     CHECK(component && component.Value() == ComponentState::Playing);
     REQUIRE(world.Shutdown());
+}
+
+namespace {
+
+// 레벨 listener 기록이다(알림 때 Actor 상태·조명 자료 id·listener 안 추가·제거 결과도 적는다).
+struct LevelEvents {
+    static void Record(void* owner, World& world, ObjectHandle level, LevelChange change) noexcept {
+        auto* events = static_cast<LevelEvents*>(owner);
+        if (change == LevelChange::Adopted) {
+            ++events->adopted;
+        } else {
+            ++events->removing;
+        }
+
+        events->level = level;
+        auto state = world.GetActorState(events->watched);
+        events->watchedState = state ? state.Value() : ActorState::PendingDestroy;
+        auto lighting = world.GetLevelLightingData(level);
+        events->lighting = lighting ? lighting.Value() : AssetId{};
+        auto pending = world.IsLevelPendingDestroy(level);
+        events->pendingDestroy = pending && pending.Value();
+        auto added = world.AddLevelListener(&Record, nullptr);
+        events->addBusy = !added && added.Error() == ErrorCode::Busy;
+        auto removed = world.RemoveLevelListener(&Record, owner);
+        events->removeBusy = !removed && removed.Error() == ErrorCode::Busy;
+        auto destroyed = world.DestroyLevel(level);
+        events->destroyBusy = !destroyed && destroyed.Error() == ErrorCode::Busy;
+    }
+
+    uint32 adopted = 0;
+    uint32 removing = 0;
+    ObjectHandle level;
+    ObjectHandle watched;
+    ActorState watchedState = ActorState::PendingDestroy;
+    AssetId lighting;
+    bool pendingDestroy = false;
+    bool addBusy = false;
+    bool removeBusy = false;
+    bool destroyBusy = false;
+};
+
+constexpr uint64 LightingDataIdHigh = 0x1167D47A00000001ull;
+constexpr AssetId LevelLightingId{Guid{LightingDataIdHigh, 1}};
+
+} // namespace
+
+// Docs/Design/Ignis 14.6.6절: 레벨 listener는 편입 확정 뒤·Actor 시작 앞(Adopted)과 첫 파괴 요청
+// (Removing)에서 한 번씩 불리고, CreateLevel·Shutdown 정리는 알리지 않는다(CreateLevel로 만든
+// Level의 파괴도 — Removing은 Adopted를 받은 Level만). listener 안의 DestroyLevel은 Busy다. 편입
+// 옵션의 조명 자료 id는 Level 레코드에 남아 GetLevelLightingData로 돌아온다. Removing 때부터
+// IsLevelPendingDestroy가 참이다(14.6.8절 — 훑는 쪽이 건너뛴다).
+TEST(LevelAdoption_LevelListenerAndLightingData) {
+    AdoptionFixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    LevelEvents events;
+    CHECK(world.AddLevelListener(nullptr, &events).Error() == ErrorCode::InvalidArgument);
+    REQUIRE(world.AddLevelListener(&LevelEvents::Record, &events));
+    CHECK(world.AddLevelListener(&LevelEvents::Record, &events).Error() ==
+          ErrorCode::AlreadyExists);
+
+    // 원본 Level은 CreateLevel이라 알림이 없고 조명 자료가 비었다.
+    LoadedGraph graph;
+    REQUIRE(BuildLoadedGraph(fixture, graph));
+    CHECK(events.adopted == 0);
+    LoadedGraph other;
+    REQUIRE(BuildLoadedGraph(fixture, other));
+    REQUIRE(world.BeginPlay());
+
+    LevelAdoptOptions options = InstanceOptions(fixture.Instance());
+    options.lightingData = LevelLightingId;
+    events.watched = graph.actorA;
+    REQUIRE(world.AdoptLevel(Move(graph.root), Move(options)));
+    CHECK(events.adopted == 1);
+    CHECK(events.removing == 0);
+    CHECK(events.level == graph.level);
+    // Actor 시작 앞이다(편입은 확정 — 조명 자료 id가 이미 보인다).
+    CHECK(events.watchedState == ActorState::Constructed);
+    CHECK(events.lighting == LevelLightingId);
+    CHECK(!events.pendingDestroy);
+    CHECK(events.addBusy);
+    CHECK(events.removeBusy);
+    CHECK(events.destroyBusy);
+    CHECK(world.HasActor(graph.actorA));
+    auto lighting = world.GetLevelLightingData(graph.level);
+    CHECK(lighting && lighting.Value() == LevelLightingId);
+    auto alive = world.IsLevelPendingDestroy(graph.level);
+    CHECK(alive && !alive.Value());
+
+    events.watched = other.actorA;
+    REQUIRE(world.AdoptLevel(Move(other.root), InstanceOptions(fixture.Instance())));
+    CHECK(events.adopted == 2);
+    CHECK(events.lighting.IsNull());
+    auto none = world.GetLevelLightingData(other.level);
+    CHECK(none && none.Value().IsNull());
+
+    // 첫 파괴 요청에서 한 번, Actor 파괴를 넣기 전이다.
+    events.watched = graph.actorA;
+    REQUIRE(world.DestroyLevel(graph.level));
+    CHECK(events.removing == 1);
+    CHECK(events.level == graph.level);
+    CHECK(events.watchedState == ActorState::Initialized);
+    CHECK(events.pendingDestroy);
+    CHECK(events.destroyBusy);
+    auto pending = world.IsLevelPendingDestroy(graph.level);
+    CHECK(pending && pending.Value());
+    REQUIRE(world.DestroyLevel(graph.level));
+    CHECK(events.removing == 1);
+
+    // CreateLevel로 만든 Level은 Adopted를 받지 않았으므로 파괴도 알리지 않는다.
+    auto plain = world.CreateLevel("Plain");
+    REQUIRE(plain);
+    REQUIRE(world.DestroyLevel(plain.Value()));
+    CHECK(events.removing == 1);
+    REQUIRE(world.Settle());
+    CHECK(world.GetLevelLightingData(graph.level).Error() == ErrorCode::StaleHandle);
+    CHECK(world.IsLevelPendingDestroy(graph.level).Error() == ErrorCode::StaleHandle);
+
+    // Shutdown 정리는 알리지 않는다.
+    REQUIRE(world.Shutdown());
+    CHECK(events.removing == 1);
+    REQUIRE(world.RemoveLevelListener(&LevelEvents::Record, &events));
+    CHECK(world.RemoveLevelListener(&LevelEvents::Record, &events).Error() == ErrorCode::NotFound);
 }
 
 // 영속 Entity ID(Docs/Design/WorldEditing.ko.md 2.2·2.3절): Spawn 발급·이어받기, 살아 있는 값과

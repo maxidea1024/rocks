@@ -28,6 +28,7 @@
 #include <EditorBackend/GraphEditing/GraphCommands.h>
 #include <EditorBackend/GraphEditing/GraphEditing.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <Input/InputEvent.h>
 #include <Localization/Loc.h>
 #include <NodeGraph/GraphClone.h>
 #include <Platform/File.h>
@@ -141,6 +142,9 @@ constexpr uint32 HostLayoutVersion = 1;
 // 창 툴바 공통 블록 수다(Save·Browse).
 constexpr usize AssetEditorToolBarBlocks = 2;
 constexpr Guid HostProbeCommand{0x484F535450524F42ULL, 1};
+// 내용 안 요소 목록의 시험 명령이다(elementCommands — 단축키 F8).
+constexpr Guid HostElementCommand{0x484F5354454C454DULL, 1};
+constexpr ui::KeyChord HostElementChord{.key = input::Key::F8};
 
 template <typename T>
 ErrorCode HostErrorOf(const Result<T>& result) noexcept {
@@ -313,16 +317,20 @@ public:
 // 편집기 공장 기록이다: 부른 수·놓은 수, 받은 재료, 실패 주입, 그래프 bracket 열기.
 struct HostEditorLog {
     explicit HostEditorLog(Allocator& owner) noexcept
-        : allocator(owner), set(owner), mainMenu(owner), toolBar(owner) {
+        : allocator(owner), set(owner), elementSet(owner), mainMenu(owner), toolBar(owner) {
     }
 
     bool Initialize() noexcept {
-        return static_cast<bool>(
-            set.Add(HostProbeCommand, Invariant("Probe"), {}, {.primary = {}, .secondary = {}}));
+        return static_cast<bool>(set.Add(HostProbeCommand, Invariant("Probe"), {},
+                                         {.primary = {}, .secondary = {}})) &&
+               static_cast<bool>(elementSet.Add(HostElementCommand, Invariant("Element"), {},
+                                                {.primary = HostElementChord, .secondary = {}}));
     }
 
     Allocator& allocator;
     ui::CommandSet set;
+    // 내용 안 요소 명령 셋이다(withElementCommands).
+    ui::CommandSet elementSet;
     int calls = 0;
     int releases = 0;
     int probes = 0;
@@ -341,6 +349,10 @@ struct HostEditorLog {
     // 참이면 내용이 독 영역이다(탭 A·B 열림, 목록에 없는 탭 하나 — Window 탭 목록·배치 시험).
     bool withDocks = false;
     WeakPtr<ui::DockManager> docks;
+    // 참이면 내용 안 요소 목록(elementCommands)을 준다(MaterialEditor 5.8절 ME1c2 세부 4).
+    bool withElementCommands = false;
+    WeakPtr<ui::CommandList> elementCommands;
+    int elementRuns = 0;
 };
 
 // 시험 독 영역 탭 하나를 만드는 생성기다(머리·내용 Frame).
@@ -453,10 +465,30 @@ AssetEditorFactory MakeHostEditorFactory(HostEditorLog& log) noexcept {
                 args.graphCommands->BeginInteraction(header, args.details.object).IsSuccess();
         }
 
+        SharedPtr<ui::CommandList> elementCommands;
+        if (self->withElementCommands) {
+            auto made = SharedPtr<ui::CommandList>::TryMake(self->allocator, self->allocator,
+                                                            self->elementSet, *args.bindings);
+            if (!made) {
+                return Result<AssetEditorContent>::Failure(made.Error());
+            }
+
+            if (auto added = made.Value()->Map(HostElementCommand,
+                                               {.execute = Delegate<void()>::CreateLambda(
+                                                    [self]() noexcept { ++self->elementRuns; })});
+                !added) {
+                return Result<AssetEditorContent>::Failure(added.Error());
+            }
+
+            elementCommands = made.Value();
+            self->elementCommands = WeakPtr<ui::CommandList>(elementCommands);
+        }
+
         self->commands = WeakPtr<ui::CommandList>(commands.Value());
         return Result<AssetEditorContent>::Success(
             {.element = Move(element),
              .commands = commands.Value(),
+             .elementCommands = Move(elementCommands),
              .docks = docks,
              .release = Delegate<void()>::CreateLambda([self]() noexcept { ++self->releases; })});
     });
@@ -1337,6 +1369,41 @@ TEST(AssetEditorHost_ToolBarCommonActions) {
     CHECK(rebuilt.BlockAt(AssetEditorToolBarBlocks)->kind == ui::ToolBarBlockKind::Separator);
     CHECK(rebuilt.BlockAt(AssetEditorToolBarBlocks + 1)->command == HostProbeCommand);
     owner.Value().Reset();
+}
+
+// 내용 안 요소 목록(MaterialEditor 5.8절 ME1c2 세부 4): 메뉴 막대·툴바 채우기 문맥에는 달려 명령
+// 항목이 찾고, 창 Application에는 달지 않는다(같은 목록을 더하면 성공한다 — 이미 있으면
+// AlreadyExists). 그래서 그 단축키는 창 키 처리로 실행되지 않는다.
+TEST(AssetEditorHost_ElementCommands) {
+    HostBench bench;
+    REQUIRE(bench.Start());
+    bench.editorLog.withElementCommands = true;
+    ShellAssetEditors& host = *bench.host;
+    REQUIRE(host.Open(FixedId(GraphHostId)));
+    auto element = bench.editorLog.elementCommands.Lock();
+    REQUIRE(element);
+
+    editor::ShellMenuBar* bar = host.FindMenuBar(FixedId(GraphHostId));
+    editor::ShellMenuToolBar* toolBar = host.FindToolBar(FixedId(GraphHostId));
+    REQUIRE(bar != nullptr && toolBar != nullptr);
+    CHECK(bar->FillContext().FindCommands(HostElementCommand) == element.Get());
+    CHECK(toolBar->FillContext().FindCommands(HostElementCommand) == element.Get());
+    // 창 목록(공장 commands)은 그대로 찾는다.
+    CHECK(toolBar->FillContext().FindCommands(HostProbeCommand) != nullptr);
+
+    // 창에 그 단축키(F8)를 보내도 실행되지 않는다. 같은 목록을 창에 달면 같은 키가 실행하므로(대조)
+    // 키 경로가 아니라 목록을 달지 않은 것이 막는다.
+    ui::UiWindow* window = host.FindWindow(FixedId(GraphHostId));
+    REQUIRE(window != nullptr);
+    ui::Application& app = window->App();
+    REQUIRE(app.RouteKey(0, input::InputEvent::KeyDown(HostElementChord.key)));
+    CHECK(bench.editorLog.elementRuns == 0);
+    REQUIRE(app.AddWindowCommands(element));
+    REQUIRE(app.RouteKey(0, input::InputEvent::KeyDown(HostElementChord.key)));
+    CHECK(bench.editorLog.elementRuns == 1);
+    app.RemoveWindowCommands(*element);
+    REQUIRE(app.RouteKey(0, input::InputEvent::KeyDown(HostElementChord.key)));
+    CHECK(bench.editorLog.elementRuns == 1);
 }
 
 // 창마다 서랍(ME1b3a 세부 2·3·4): 창 서랍 줄에 확장 서랍(Content Drawer)과 Output Log가 상태 글

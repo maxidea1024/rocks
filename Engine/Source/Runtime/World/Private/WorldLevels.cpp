@@ -126,6 +126,12 @@ Result<void> World::DestroyLevel(ObjectHandle level) noexcept {
         return Result<void>::Failure(ErrorCode::WrongContext);
     }
 
+    // 레벨 listener 안에서는 World 구조를 바꾸지 않는다(Docs/Design/Ignis 14.6.6절 — 편입 알림
+    // 뒤 편입이 이어서 그 Level의 Actor를 다룬다).
+    if (notifyingLevels_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
     LevelRecord* record = FindLevelRecord(level);
     if (record == nullptr) {
         return Result<void>::Failure(ErrorCode::StaleHandle);
@@ -141,12 +147,11 @@ Result<void> World::DestroyLevel(ObjectHandle level) noexcept {
 
     ObjectAccessScope scope(Access());
     record->pendingDestroy = true;
+    const bool announced = record->announced;
     // 주 Level이면 요청 때 주 표시를 지운다(Docs/Design/WorldSettings 2.4절 — 유효 WorldSettings가
-    // persistent Level의 것으로 돌아간다. 알림은 아래 파괴 요청을 마친 뒤).
+    // persistent Level의 것으로 돌아간다. 알림은 아래 파괴 요청을 마친 뒤). 지우기는 레벨 listener
+    // Removing 뒤다 — 알림 안에서도 MainLevel()이 그 Level이다(Docs/Design/Ignis 14.6.8절).
     const bool wasMain = level == mainLevel_;
-    if (wasMain) {
-        mainLevel_ = {};
-    }
     // Level 객체가 World API 밖에서 파괴됐으면(우회 파괴 복구) 빌릴 수 없어 pendingDestroy_를 켜지
     // 않는다 — 그 Level은 곧 회수되고 World 쪽 판단은 레코드의 pendingDestroy로 한다.
     auto marked = With<Level>(level, [](Level& value) noexcept { value.pendingDestroy_ = true; });
@@ -155,6 +160,16 @@ Result<void> World::DestroyLevel(ObjectHandle level) noexcept {
     // Actor 파괴를 큐에 넣기 전).
     if (navigationSystem_ != nullptr) {
         navigationSystem_->OnLevelRemoving(level);
+    }
+
+    // 레벨 listener도 같은 자리다(Docs/Design/Ignis 14.6.6절 — 조명 등록부가 자료를 놓는다).
+    // Adopted를 알린 Level만 알린다(CreateLevel로 만든 Level은 알리지 않는다).
+    if (announced) {
+        NotifyLevelListeners(level, LevelChange::Removing);
+    }
+
+    if (wasMain) {
+        mainLevel_ = {};
     }
 
     // 레벨 스크립트를 먼저 큐에 넣는다 — 정리 round가 큐 순서라 그 Disable·Destroy가 다른 Actor보다
@@ -239,6 +254,81 @@ Result<AssetId> World::GetLevelAsset(ObjectHandle level) const noexcept {
     }
 
     return Result<AssetId>::Success(record->levelAsset);
+}
+
+Result<AssetId> World::GetLevelLightingData(ObjectHandle level) const noexcept {
+    const LevelRecord* record = FindLevelRecord(level);
+    if (record == nullptr) {
+        return Result<AssetId>::Failure(ErrorCode::StaleHandle);
+    }
+
+    return Result<AssetId>::Success(record->lightingData);
+}
+
+Result<bool> World::IsLevelPendingDestroy(ObjectHandle level) const noexcept {
+    const LevelRecord* record = FindLevelRecord(level);
+    if (record == nullptr) {
+        return Result<bool>::Failure(ErrorCode::StaleHandle);
+    }
+
+    return Result<bool>::Success(record->pendingDestroy);
+}
+
+Result<void> World::AddLevelListener(LevelListener listener, void* owner) noexcept {
+    if (listener == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (notifyingLevels_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    for (const LevelListenerEntry& entry : levelListeners_) {
+        if (entry.listener == listener && entry.owner == owner) {
+            return Result<void>::Failure(ErrorCode::AlreadyExists);
+        }
+    }
+
+    LevelListenerEntry entry;
+    entry.listener = listener;
+    entry.owner = owner;
+    return levelListeners_.TryPushBack(entry) ? Result<void>::Success()
+                                              : Result<void>::Failure(ErrorCode::OutOfMemory);
+}
+
+Result<void> World::RemoveLevelListener(LevelListener listener, void* owner) noexcept {
+    if (notifyingLevels_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    for (usize index = 0; index < levelListeners_.Size(); ++index) {
+        const LevelListenerEntry& entry = levelListeners_[index];
+        if (entry.listener == listener && entry.owner == owner) {
+            (void)levelListeners_.TryRemoveAt(index);
+            return Result<void>::Success();
+        }
+    }
+
+    return Result<void>::Failure(ErrorCode::NotFound);
+}
+
+void World::NotifyLevelListeners(ObjectHandle level, LevelChange change) noexcept {
+    // listener 안에서 다시 알릴 일(Level 편입·파괴)은 hook 규칙이 막는다. 목록은 알리는 동안
+    // 바뀌지 않는다(추가·제거 Busy).
+    if (levelListeners_.IsEmpty()) {
+        return;
+    }
+
+    const bool outer = notifyingLevels_;
+    notifyingLevels_ = true;
+    {
+        HookScope hooks(*this);
+        for (const LevelListenerEntry& entry : levelListeners_) {
+            entry.listener(entry.owner, *this, level, change);
+        }
+    }
+
+    notifyingLevels_ = outer;
 }
 
 void World::FinishLevelDestroys() noexcept {

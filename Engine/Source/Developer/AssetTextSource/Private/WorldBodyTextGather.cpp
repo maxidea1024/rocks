@@ -45,7 +45,42 @@ bool ValidInput(const WorldBodyTextInput& input) noexcept {
         return input.prefabNodes.IsEmpty();
     }
 
-    return input.binder == nullptr;
+    return input.binder == nullptr && input.levelPlacements == nullptr;
+}
+
+// 레벨 노드 0(Level)의 배치 기록을 out에 차례대로 깊은 복사한다(out을 먼저 비운다 — out의
+// allocator로).
+Result<void> CopyPlacements(ObjectRegistry& registry, const ObjectAccessContext& access,
+                            ObjectHandle levelNode, Array<InstancedStruct<>>& out) noexcept {
+    // 노드 0이 Level인지는 NodeText가 확인했다(여기 실패는 Registry 오류 그대로다).
+    auto level = registry.Resolve<Level>(access, levelNode);
+    if (!level) {
+        return Result<void>::Failure(level.Error());
+    }
+
+    auto pointer = level.Value().Get();
+    if (!pointer) {
+        return Result<void>::Failure(pointer.Error());
+    }
+
+    out.Clear();
+    const Span<const InstancedStruct<>> placements = pointer.Value()->Placements();
+    if (auto reserved = out.TryReserve(placements.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const InstancedStruct<>& element : placements) {
+        auto copy = element.TryClone(out.GetAllocator());
+        if (!copy) {
+            return Result<void>::Failure(copy.Error());
+        }
+
+        if (auto pushed = out.TryPushBack(Move(copy.Value())); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 // 노드 하나의 노드 글자를 짓는다(레벨 노드 0 — Level, 레벨의 그 밖 — Actor entity Guid, Prefab —
@@ -161,7 +196,18 @@ Result<void> DecodeAndGather(const WorldBodyTextInput& input, ObjectRegistry& re
         return committed;
     }
 
-    return GatherRoots(input, registry, access, roots, stage.Value()->Nodes(), out);
+    const Span<const ObjectHandle> nodes = stage.Value()->Nodes();
+    if (auto gathered = GatherRoots(input, registry, access, roots, nodes, out); !gathered) {
+        return gathered;
+    }
+
+    // GatherRoots가 노드 0이 Level인지 이미 확인했다(노드 0은 언제나 root다 — outer는 앞 노드만
+    // 가리키고 노드 0개 본문은 ReadGraphNodeTable이 CorruptData로 거부한다).
+    if (input.levelPlacements == nullptr) {
+        return Result<void>::Success();
+    }
+
+    return CopyPlacements(registry, access, nodes[LevelNodeIndex], *input.levelPlacements);
 }
 
 } // namespace

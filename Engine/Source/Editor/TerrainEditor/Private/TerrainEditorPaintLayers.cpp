@@ -2,9 +2,10 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "TerrainEditorAssetOpen.h"
+
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Error.h>
-#include <EditorBackend/WorldEditing/EditorWorldServices.h>
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectRegistry.h>
 #include <Terrain/Layers/TerrainLayerInfo.generated.h>
@@ -14,28 +15,16 @@ namespace rocks {
 
 Result<void> TerrainEditorPaintLayers::Find(const AssetId& layerInfo,
                                             TerrainPaintLayerBlend& out) noexcept {
-    auto package = services_.OpenAsset(layerInfo);
-    if (!package) {
-        return Result<void>::Failure(package.Error());
+    auto opened = TerrainEditorOpenAsset(services_, layerInfo);
+    if (!opened) {
+        return Result<void>::Failure(opened.Error());
     }
 
-    // OpenAsset이 성공하면 집합이 있다(같은 조건) — 방어 검사다.
-    EditorPackageSet* set = services_.AssetPackages();
-    if (set == nullptr) {
-        return Result<void>::Failure(ErrorCode::NotReady);
-    }
-
-    // OpenAsset은 패키지 객체를 준다 — 대표 에셋은 이름이 빈 자식이다.
-    const ObjectAccessContext access = set->Access();
-    auto representative = set->Registry().FindChild(access, package.Value(), StringView());
-    if (!representative) {
-        return Result<void>::Failure(representative.Error());
-    }
-
-    auto info = set->Registry().Resolve<TerrainLayerInfo>(access, representative.Value());
+    EditorPackageSet& set = *opened.Value().set;
+    auto info =
+        set.Registry().Resolve<TerrainLayerInfo>(set.Access(), opened.Value().representative);
     if (!info) {
-        return Result<void>::Failure(
-            info.Error() == ErrorCode::TypeMismatch ? ErrorCode::InvalidArgument : info.Error());
+        return Result<void>::Failure(TerrainEditorAssetClassError(info.Error()));
     }
 
     auto pointer = info.Value().Get();

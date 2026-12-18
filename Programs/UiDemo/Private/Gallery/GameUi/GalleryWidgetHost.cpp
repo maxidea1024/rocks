@@ -77,6 +77,10 @@ Result<void> GalleryWidgetHost::Initialize(FontText& text, NamePool* names) noex
     return Result<void>::Success();
 }
 
+ModuleRegistration& GalleryWidgetHost::Modules() noexcept {
+    return modules_;
+}
+
 ObjectRegistry& GalleryWidgetHost::Objects() noexcept {
     return *objects_;
 }

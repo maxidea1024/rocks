@@ -40,7 +40,8 @@ public sealed class UiDemoProgram : ModuleRules
             PrivateDependencies = ["EngineAssets", "Engine", "Material", "AssetRuntime", "RendererShaders", "AssetDatabase", "UiScreens", "UiWorld", "TextLayoutBackend", "HostConfig", "Config", "UiRemoteImage", "RasterCodec",
                 // --budget opens a trace session and reads its file back (Docs/Design/UiToolkit section 50.2), like Sandbox and Commandlet;
                 // UiBudgetAnalysis turns the render lane CPU scopes and the GPU scopes into per-frame budget samples.
-                "TraceCapture", "TraceAnalysis", "UiBudgetAnalysis"]
+                // UiBudgetModels: the view models the Widget version scenes bind to (51-Ut5Completion/51.10-Ug6Design.ko.md UG6c).
+                "TraceCapture", "TraceAnalysis", "UiBudgetAnalysis", "UiBudgetModels"]
         };
     }
 }

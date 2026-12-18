@@ -1131,7 +1131,7 @@ ColorComparison CompareColors(const char* label, const render::RenderView& view,
 // GPU 자원
 // ---------------------------------------------------------------------------------------------
 
-// 장치 자원을 잇지 못한 예약 handle을 표에서 뺀다(실패 경로 — 장치 자원이 없어 바로 뺀다).
+// 장치 자원을 잇지 못한 예약 handle을 테이블에서 뺀다(실패 경로 — 장치 자원이 없어 바로 뺀다).
 void AbandonHandle(render::RenderHandleTable& handles, render::RenderHandle handle) noexcept {
     if (handles.BeginRetire(handle)) {
         (void)handles.Remove(handle);
@@ -6015,8 +6015,7 @@ void RunLocalFogVolumeScene(graphics::Device& device, Allocator& allocator,
     // 볼륨 안개 run(40.5f절 LFV2)은 한 프레임이라 시간 재투영을 끈다(froxel 중심 표본 — CPU 열과
     // 같다).
     const bool volumetric = LocalFogVolumeSceneVolumetric(mode);
-    desc.localFogVolume.renderIntoVolumetricFog =
-        mode != LocalFogVolumeSceneMode::NotIntoVolumetricFog;
+    desc.localFogVolume.renderIntoVolumetricFog = !LocalFogVolumeSceneNotInto(mode);
     if (mode == LocalFogVolumeSceneMode::ZeroDensity) {
         desc.localFogVolume.maxDensityIntoVolumetricFog = 0.0f;
     }
@@ -6079,9 +6078,12 @@ void RunLocalFogVolumeScene(graphics::Device& device, Allocator& allocator,
     packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
     packet.changes.localFogVolumeAdds =
         Span<const render::RenderLocalFogVolumeAdd>(volumes, LocalFogVolumeSceneVolumeCount);
-    if (mode == LocalFogVolumeSceneMode::HeightFog || volumetric) {
+    if (mode == LocalFogVolumeSceneMode::HeightFog ||
+        mode == LocalFogVolumeSceneMode::HeightFogHidden || volumetric) {
         packet.changes.fogChanged = true;
         packet.changes.fog = LocalFogVolumeSceneFog(volumetric);
+        // 안개 숨김 run(44.5f절 VC6c1)은 주 pass에 그리지 않는다.
+        packet.changes.fog.renderInMainPass = !LocalFogVolumeSceneFogHidden(mode);
     }
 
     render::RenderGraphDesc graphDesc;
@@ -6515,6 +6517,8 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     desc.volumetricCloud.cloudShadowOnForwardLitTranslucent =
         VolumetricCloudSceneTranslucentFlag(mode);
     desc.volumetricCloud.cloudShadowOnSingleLayerWater = VolumetricCloudSceneWaterFlag(mode);
+    // capture run(44.5f절 VC6c2)의 반사 capture cube 크기다.
+    desc.reflectionCaptureResolution = VolumetricCloudCaptureResolution;
     desc.scheduler = &scheduler;
     desc.frameSlots = render::DefaultFrameSlots;
     desc.gpuSceneCapacity = 64;
@@ -6632,6 +6636,21 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
             Span<const render::RenderLocalFogVolumeAdd>(&localFog, 1);
     }
 
+    // capture run(44.5f절 VC6c2)은 원점에 반사 capture를 둔다(첫 프레임에 찍는다). 비실시간 sky
+    // light capture run은 sky light를 구름과 함께 첫 프레임에 넣는다(그때 장면을 찍는다).
+    render::RenderReflectionCaptureAdd captureAdd;
+    captureAdd.id = render::RenderReflectionCaptureId{SlotHandle{0, 1}};
+    captureAdd.desc.influenceRadius = VolumetricCloudCaptureInfluenceRadius;
+    if (VolumetricCloudSceneCapture(mode)) {
+        packet.changes.reflectionCaptureAdds =
+            Span<const render::RenderReflectionCaptureAdd>(&captureAdd, 1);
+    }
+
+    if (VolumetricCloudSceneCapturedSky(mode)) {
+        packet.changes.skyLightChanged = true;
+        packet.changes.skyLight = VolumetricCloudSceneSkyLight(mode);
+    }
+
     if (withCloud) {
         packet.changes.volumetricCloudChanged = true;
         packet.changes.volumetricCloud = VolumetricCloudSceneCloud();
@@ -6651,7 +6670,8 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         packet.changes.volumetricCloud.material = MaterialIdOf(cloudMaterial);
         // 대기 run은 구름을 그리지 않고 맵만 만든다(Renderer.cpp volumetricCloudShadowWanted는 주
         // pass 그리기와 따로 본다).
-        packet.changes.volumetricCloud.renderInMainPass = !sky;
+        packet.changes.volumetricCloud.renderInMainPass =
+            !sky && mode != VolumetricCloudSceneMode::CloudCaptureHidden;
     }
 
     if (atmosphere) {
@@ -6739,7 +6759,8 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         if (ok) {
             cloudExported = !outputs[0].volumetricCloudColor.IsNull() &&
                             !outputs[0].volumetricCloudDepth.IsNull();
-            Check(cloudExported == (withCloud && !sky),
+            Check(cloudExported ==
+                      (withCloud && !sky && mode != VolumetricCloudSceneMode::CloudCaptureHidden),
                   "scene CL traces the volumetric cloud exactly when the main pass draws one");
         }
 
@@ -6902,6 +6923,60 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
                              out.skyAoMap);
             Check(skyAoRead, "scene CS cloud sky AO maps read back");
             out.skyAoPresent = skyAoRead;
+        }
+
+        // capture run(44.5f절 VC6c2): 반사 capture는 렌더러가 시험 readback으로 export한 face 장면
+        // 색 cube(필터 전 mip 0)와 face view, 첫 face view의 capture 구름 그림자 맵 공간을 읽는다.
+        if (VolumetricCloudSceneCapture(mode)) {
+            const render::RendererGpu::ReflectionCaptureHandles captures =
+                gpu.LatestReflectionCaptures(VolumetricCloudSceneId);
+            auto faces = handles.Texture(captures.faces);
+            const usize bytes =
+                usize{render::CubeFaceCount} * captures.size * captures.size * 4 * sizeof(uint16);
+            const bool read =
+                faces && captures.size == VolumetricCloudCaptureResolution &&
+                out.captureFaces.TryResize(bytes) &&
+                device.ReadTexture(faces.Value(), 0, 0, out.captureFaces.View()).IsOk();
+            Check(read, "scene CL capture run reads back its reflection capture faces");
+            out.captureSize = read ? captures.size : 0u;
+            Check(out.captureViews.TryResize(VolumetricCloudCaptureFaceCount).IsOk(),
+                  "scene CL capture run allocates its capture face views");
+            uint32 faceViews = 0;
+            for (const render::RenderViewResult& captureView : renderer.Views()) {
+                if (!captureView.reflectionCapture || captureView.skyLightCapture ||
+                    captureView.captureFace >= out.captureViews.Size()) {
+                    continue;
+                }
+
+                out.captureViews[captureView.captureFace] = captureView.view;
+                ++faceViews;
+                if (captureView.captureFace == 0) {
+                    out.captureFrameIndexMod8 = captureView.constants.frameIndexMod8;
+                    out.captureCloudSettings = captureView.volumetricCloudSettings;
+                    const render::RendererGpu::VolumetricCloudShadowHandles captureShadow =
+                        gpu.LatestVolumetricCloudShadow(VolumetricCloudSceneId, captureView.view.id,
+                                                        0);
+                    out.captureShadowPresent = !captureShadow.map.IsNull();
+                    out.captureShadowSpace = captureShadow.space;
+                }
+            }
+
+            Check(faceViews == VolumetricCloudCaptureFaceCount,
+                  "scene CL capture run renders the six capture face views");
+        }
+
+        // 비실시간 sky light capture run은 sky light cube mip 0을 읽는다.
+        if (VolumetricCloudSceneCapturedSky(mode)) {
+            const render::RendererGpu::SkyLightHandles skyHandles =
+                gpu.LatestSkyLight(VolumetricCloudSceneId);
+            auto skyCube = handles.Texture(skyHandles.cube);
+            const usize bytes = usize{render::CubeFaceCount} * skyHandles.size * skyHandles.size *
+                                4 * sizeof(uint16);
+            const bool read =
+                skyCube && skyHandles.size != 0 && out.captureFaces.TryResize(bytes) &&
+                device.ReadTexture(skyCube.Value(), 0, 0, out.captureFaces.View()).IsOk();
+            Check(read, "scene CL sky light capture run reads back its sky light cube");
+            out.captureSize = read ? skyHandles.size : 0u;
         }
     }
 
@@ -16088,6 +16163,30 @@ RunVolumetricCloudSkyAoScenes(const VolumetricCloudSceneTarget& target) noexcept
     CheckVolumetricCloudSkyAoScene(skyAoRuns, allocator, &Check);
 }
 
+ROCKS_NOINLINE void RunVolumetricCloudCaptureScenes(
+    const VolumetricCloudSceneTarget& target,
+    const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount]) noexcept {
+    Allocator& allocator = target.allocator;
+    // 장면 CL capture(44.5f절 VC6c2): capture·구름 주 pass 끔·안개 주 pass 끔·맵 공간, 비실시간
+    // sky light capture 구름 있음·없음이다.
+    VolumetricCloudSceneReadback captureRuns[] = {
+        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
+        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
+        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator)};
+    const VolumetricCloudSceneMode captureModes[] = {
+        VolumetricCloudSceneMode::CloudCapture,
+        VolumetricCloudSceneMode::CloudCaptureHidden,
+        VolumetricCloudSceneMode::CloudCaptureFogHidden,
+        VolumetricCloudSceneMode::CloudCaptureShadowSpace,
+        VolumetricCloudSceneMode::CloudSkyLightCapture,
+        VolumetricCloudSceneMode::NoCloudSkyLightCapture};
+    static_assert(sizeof(captureModes) / sizeof(captureModes[0]) ==
+                  VolumetricCloudCaptureSceneRunCount);
+    RunVolumetricCloudSceneModes(target, captureModes, captureRuns);
+
+    CheckVolumetricCloudCaptureScene(captureRuns, cloudRuns[1], cloudRuns[0], &Check);
+}
+
 // 장면 CL(볼륨 구름 — 44.5b절 VC2·44.5c절 VC3)과 장면 CS(구름 그림자 — 44.5d절 VC4)를 그려
 // 대조한다: 구름 run 넷, 맵 run 아홉, 표면 run 여섯, 정점 run 여섯, 대기 run 셋이다.
 // readback(view·대기 값을 담아 크다) 배열은 이 함수 frame에만 있다(부르는 쪽 frame에 남지 않게
@@ -16118,6 +16217,7 @@ ROCKS_NOINLINE void RunVolumetricCloudScenes(graphics::Device& device, Allocator
     RunVolumetricCloudVertexScenes(target);
     RunVolumetricCloudSkyScenes(target);
     RunVolumetricCloudSkyAoScenes(target);
+    RunVolumetricCloudCaptureScenes(target, cloudRuns);
 }
 
 UniquePtr<ShadingModelSceneReadback> NewSceneReadback(Allocator& allocator) noexcept {
@@ -17009,6 +17109,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     LocalFogVolumeSceneReadback(allocator), LocalFogVolumeSceneReadback(allocator),
                     LocalFogVolumeSceneReadback(allocator), LocalFogVolumeSceneReadback(allocator),
                     LocalFogVolumeSceneReadback(allocator), LocalFogVolumeSceneReadback(allocator),
+                    LocalFogVolumeSceneReadback(allocator), LocalFogVolumeSceneReadback(allocator),
                     LocalFogVolumeSceneReadback(allocator), LocalFogVolumeSceneReadback(allocator)};
                 const LocalFogVolumeSceneMode fogVolumeModes[] = {
                     LocalFogVolumeSceneMode::Base,
@@ -17018,7 +17119,9 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     LocalFogVolumeSceneMode::VolumetricFog,
                     LocalFogVolumeSceneMode::IntoVolumetricFog,
                     LocalFogVolumeSceneMode::ZeroDensity,
-                    LocalFogVolumeSceneMode::NotIntoVolumetricFog};
+                    LocalFogVolumeSceneMode::NotIntoVolumetricFog,
+                    LocalFogVolumeSceneMode::HeightFogHidden,
+                    LocalFogVolumeSceneMode::VolumetricFogHidden};
                 static_assert(sizeof(fogVolumeModes) / sizeof(fogVolumeModes[0]) ==
                               LocalFogVolumeSceneRunCount);
                 for (uint32 index = 0; index < LocalFogVolumeSceneRunCount; ++index) {

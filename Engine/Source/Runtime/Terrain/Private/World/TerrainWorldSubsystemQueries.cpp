@@ -60,7 +60,7 @@ bool TerrainWorldQueryHoleWeights(const TerrainMergedData& merged, usize vertice
     return true;
 }
 
-// 칸의 구멍 표지를 채운다: 칸 왼쪽 위 정점의 구멍 weight가 문턱보다 크면 1(4.2절).
+// 칸의 구멍 마커를 채운다: 칸 왼쪽 위 정점의 구멍 weight가 문턱보다 크면 1(4.2절).
 void TerrainWorldQueryFillHoles(Span<const uint8> holeWeights, int32 componentSizeQuads,
                                 uint8* holes) noexcept {
     const int32 side = componentSizeQuads + 1;
@@ -76,7 +76,7 @@ void TerrainWorldQueryFillHoles(Span<const uint8> holeWeights, int32 componentSi
     }
 }
 
-// component 편집 원천의 병합 높이·구멍을 묶음 자리에 복사한다. 원천이 없거나 길이가 틀리면 거짓이고
+// component 편집 소스의 병합 높이·구멍을 묶음 자리에 복사한다. 소스가 없거나 길이가 틀리면 거짓이고
 // 자리는 그대로다.
 bool TerrainWorldQueryCopyComponent(const TerrainComponent& component, int32 componentSizeQuads,
                                     uint16* heights, uint8* holes) noexcept {
@@ -124,14 +124,14 @@ const TerrainHeightQuery* TerrainWorldSubsystem::EnsureHeightQuery(TerrainInfo& 
         return &*info.heightQuery_;
     }
 
-    // 만들기 실패는 칸 표·편집 원천이 바뀔 때까지 다시 시도하지 않는다(질의마다 Error가 쌓이지
+    // 만들기 실패는 칸 테이블·편집 소스가 바뀔 때까지 다시 시도하지 않는다(질의마다 Error가 쌓이지
     // 않게 — DiscardHeightQuery가 기억을 지운다).
     if (info.queryFailed_) {
         return nullptr;
     }
 
     // World API 밖 파괴로 사라진 component를 만나면 정리하고 한 번 더 만든다(정리가 그 component를
-    // 칸 표에서 빼므로 두 번째는 만나지 않는다).
+    // 칸 테이블에서 빼므로 두 번째는 만나지 않는다).
     if (!BuildHeightQuery(info)) {
         (void)PurgeGone(info);
         if (!BuildHeightQuery(info)) {
@@ -535,7 +535,8 @@ Optional<float> TerrainWorldSubsystem::GetLayerWeightAt(const Guid& terrainGuid,
 Result<void> TerrainWorldSubsystem::NotifyMergedDataChanged(const Guid& terrainGuid,
                                                             ObjectHandle component,
                                                             TerrainMergeKind kind) noexcept {
-    if (!IsValidTerrainMergeKind(kind)) {
+    // 충돌은 알림 대상이 아니다(질의 묶음은 merged를 읽는다 — 4.6절 5).
+    if (!IsValidTerrainMergeKind(kind) || HasTerrainMergeKind(kind, TerrainMergeKind::Collision)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

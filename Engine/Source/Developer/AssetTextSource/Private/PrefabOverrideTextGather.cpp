@@ -2,6 +2,7 @@
 
 #include "AssetTextSourceAllocator.h"
 #include "AssetTextSourceGather.h"
+#include "PrefabArchetypeTextsAccess.h"
 #include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
@@ -46,6 +47,28 @@ bool ValidSite(StringView site) noexcept {
     return true;
 }
 
+// 미리 센 빼기 키의 계약이다(비면 함수가 센다 — 주면 칸마다 같은 원형을 센 키).
+bool ValidArchetypeTexts(const PrefabOverrideTextInput& input) noexcept {
+    const Span<const PrefabArchetypeTexts* const> keys = input.archetypeTexts;
+    if (keys.IsEmpty()) {
+        return true;
+    }
+
+    if (keys.Size() != 1 + input.nested.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < keys.Size(); ++index) {
+        const PrefabArchetype* expected =
+            index == 0 ? input.archetype.Get() : input.nested[index - 1].Get();
+        if (keys[index] == nullptr || keys[index]->Archetype() != expected) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 // 입력 계약이다(층 원형 기준은 펼치기가 받지 않는다 — 집합 내용과 무관하게 앞에서 거부한다).
 bool ValidOverrideInput(const PrefabOverrideTextInput& input) noexcept {
     if (input.types == nullptr || input.names == nullptr || input.archetype.Get() == nullptr ||
@@ -54,8 +77,7 @@ bool ValidOverrideInput(const PrefabOverrideTextInput& input) noexcept {
         return false;
     }
 
-    if (input.archetype->Configuration() != ClassDefaultsConfiguration::Editor ||
-        !input.archetype->LayeredNested().IsEmpty()) {
+    if (!detail::PlainEditorPrefabArchetype(*input.archetype)) {
         return false;
     }
 
@@ -65,7 +87,7 @@ bool ValidOverrideInput(const PrefabOverrideTextInput& input) noexcept {
         }
     }
 
-    return true;
+    return ValidArchetypeTexts(input);
 }
 
 // 앞 거르기 걷기의 콜백이다(수만 센다 — ScanPrefabOverrideTexts가 visited로 돌려준다).
@@ -201,58 +223,31 @@ Result<void> GatherArchetype(const PrefabOverrideTextInput& input, const PrefabA
     return closed;
 }
 
-// 문구 (id, 원문) 쌍의 열쇠 글자다(`<id 길이>:<id><원문>` — 경계가 모호하지 않다).
-Result<String> TextPairKey(const TextSyncText& text) noexcept {
-    return TryFormat(detail::AssetTextSourceAllocator(), "{}:{}{}", text.key.ByteCount(),
-                     text.key.View(), text.source.View());
-}
+// 빼기 키 모으기의 asset·file 자리 값이다(GatherAssetTexts가 빈 값을 받지 않는다 — 키는
+// id·원문만 쓰고 이 값은 버린다).
+constexpr StringView ArchetypeKeyAsset = "<prefab archetype>";
+constexpr StringView ArchetypeKeyFile = "<prefab archetype>";
 
-// 빼기 기준(기준·nested 원형 결과)의 열쇠 표다.
-struct ArchetypeTextKeys {
-    ArchetypeTextKeys() noexcept
-        : pairs(detail::AssetTextSourceAllocator()), codeKeys(detail::AssetTextSourceAllocator()) {
-    }
-
-    Result<void> Add(const AssetTextGatherResult& gathered) noexcept {
-        for (const TextSyncText& text : gathered.texts) {
-            auto key = TextPairKey(text);
-            if (!key) {
-                return Result<void>::Failure(key.Error());
-            }
-
-            if (auto added = pairs.Add(Move(key.Value())); !added) {
-                return Result<void>::Failure(added.Error());
-            }
-        }
-
-        for (const AssetCodeTextUse& use : gathered.codeTexts) {
-            String copy(detail::AssetTextSourceAllocator());
-            if (auto copied = copy.TryAppend(use.key.View()); !copied) {
-                return copied;
-            }
-
-            if (auto added = codeKeys.Add(Move(copy)); !added) {
-                return Result<void>::Failure(added.Error());
-            }
-        }
-
-        return Result<void>::Success();
-    }
-
-    HashSet<String> pairs;
-    HashSet<String> codeKeys;
-};
-
-// 펼친 원형 결과에서 기준에 있는 것을 빼고 out 뒤에 붙인다.
-Result<void> AppendChanged(const ArchetypeTextKeys& keys, AssetTextGatherResult& expanded,
-                           AssetTextGatherResult& out) noexcept {
+// 펼친 원형 결과에서 어느 빼기 키에든 있는 것을 빼고 out 뒤에 붙인다(문구마다 키 글자를 한 번
+// 짓는다).
+Result<void> AppendChanged(Span<const PrefabArchetypeTexts* const> keys,
+                           AssetTextGatherResult& expanded, AssetTextGatherResult& out) noexcept {
     for (TextSyncText& text : expanded.texts) {
-        auto key = TextPairKey(text);
-        if (!key) {
-            return Result<void>::Failure(key.Error());
+        auto pairKey = detail::PrefabTextPairKey(text);
+        if (!pairKey) {
+            return Result<void>::Failure(pairKey.Error());
         }
 
-        if (keys.pairs.Contains(key.Value())) {
+        bool covered = false;
+        for (const PrefabArchetypeTexts* archetypeKeys : keys) {
+            if (detail::PrefabArchetypeTextsAccess::ContainsPair(*archetypeKeys,
+                                                                 pairKey.Value().View())) {
+                covered = true;
+                break;
+            }
+        }
+
+        if (covered) {
             continue;
         }
 
@@ -262,7 +257,15 @@ Result<void> AppendChanged(const ArchetypeTextKeys& keys, AssetTextGatherResult&
     }
 
     for (AssetCodeTextUse& use : expanded.codeTexts) {
-        if (keys.codeKeys.Contains(use.key)) {
+        bool covered = false;
+        for (const PrefabArchetypeTexts* archetypeKeys : keys) {
+            if (archetypeKeys->CoversCode(use.key.View())) {
+                covered = true;
+                break;
+            }
+        }
+
+        if (covered) {
             continue;
         }
 
@@ -285,7 +288,57 @@ bool SeenBefore(Span<const SharedPtr<const PrefabArchetype>> nested, usize index
     return false;
 }
 
-// 앞 거르기 → 펼치기 → 기준·nested·펼친 원형 모으기 → 빼기다(입력은 검사했다).
+// 기준 원형과 nested 원형(같은 원형은 한 번)의 빼기 키를 스스로 센다(archetypeTexts가 빌 때).
+// counted가 키를 갖고 keys는 그 주소다(counted를 미리 잡아 주소가 바뀌지 않는다).
+Result<void> CountOwnKeys(const PrefabOverrideTextInput& input,
+                          Array<PrefabArchetypeTexts>& counted,
+                          Array<const PrefabArchetypeTexts*>& keys) noexcept {
+    if (auto reserved = counted.TryReserve(1 + input.nested.Size()); !reserved) {
+        return reserved;
+    }
+
+    PrefabArchetypeTexts base;
+    if (auto made = GatherPrefabArchetypeTexts(*input.types, *input.names, input.archetype, base);
+        !made) {
+        return made;
+    }
+
+    if (auto pushed = counted.TryPushBack(Move(base)); !pushed) {
+        return pushed;
+    }
+
+    for (usize index = 0; index < input.nested.Size(); ++index) {
+        if (SeenBefore(input.nested, index)) {
+            continue;
+        }
+
+        PrefabArchetypeTexts nested;
+        if (auto made =
+                GatherPrefabArchetypeTexts(*input.types, *input.names, input.nested[index], nested);
+            !made) {
+            return made;
+        }
+
+        if (auto pushed = counted.TryPushBack(Move(nested)); !pushed) {
+            return pushed;
+        }
+    }
+
+    if (auto reserved = keys.TryReserve(counted.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const PrefabArchetypeTexts& archetypeKeys : counted) {
+        if (auto pushed = keys.TryPushBack(&archetypeKeys); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 앞 거르기 → 펼치기 → 기준·nested 빼기 키(주어진 것 또는 스스로 셈)·펼친 원형 모으기 → 빼기다
+// (입력은 검사했다).
 Result<void> GatherOverrideTexts(const PrefabOverrideTextInput& input,
                                  AssetTextGatherResult& out) noexcept {
     Allocator& allocator = detail::AssetTextSourceAllocator();
@@ -314,32 +367,15 @@ Result<void> GatherOverrideTexts(const PrefabOverrideTextInput& input,
                      input.site, input.asset, issues);
     }
 
-    ArchetypeTextKeys keys;
-    {
-        AssetTextGatherResult baseTexts;
-        if (auto gathered = GatherArchetype(input, *input.archetype, false, baseTexts); !gathered) {
-            return gathered;
+    Array<PrefabArchetypeTexts> counted(allocator);
+    Array<const PrefabArchetypeTexts*> ownKeys(allocator);
+    Span<const PrefabArchetypeTexts* const> keys = input.archetypeTexts;
+    if (keys.IsEmpty()) {
+        if (auto made = CountOwnKeys(input, counted, ownKeys); !made) {
+            return made;
         }
 
-        if (auto added = keys.Add(baseTexts); !added) {
-            return added;
-        }
-    }
-
-    for (usize index = 0; index < input.nested.Size(); ++index) {
-        if (SeenBefore(input.nested, index)) {
-            continue;
-        }
-
-        AssetTextGatherResult nestedTexts;
-        if (auto gathered = GatherArchetype(input, *input.nested[index], false, nestedTexts);
-            !gathered) {
-            return gathered;
-        }
-
-        if (auto added = keys.Add(nestedTexts); !added) {
-            return added;
-        }
+        keys = ownKeys.View();
     }
 
     AssetTextGatherResult expandedTexts;
@@ -351,6 +387,21 @@ Result<void> GatherOverrideTexts(const PrefabOverrideTextInput& input,
 }
 
 } // namespace
+
+namespace detail {
+
+Result<void> GatherPrefabArchetypeKeyTexts(TypeRegistry& types, NamePool& names,
+                                           const PrefabArchetype& archetype,
+                                           AssetTextGatherResult& out) noexcept {
+    PrefabOverrideTextInput keyInput;
+    keyInput.types = &types;
+    keyInput.names = &names;
+    keyInput.asset = ArchetypeKeyAsset;
+    keyInput.file = ArchetypeKeyFile;
+    return GatherArchetype(keyInput, archetype, false, out);
+}
+
+} // namespace detail
 
 Result<void> GatherPrefabOverrideTexts(const PrefabOverrideTextInput& input,
                                        AssetTextGatherResult& out) noexcept {

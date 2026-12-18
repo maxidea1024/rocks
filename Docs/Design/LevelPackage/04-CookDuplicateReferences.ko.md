@@ -71,6 +71,7 @@
     - LevelAssets `WorldBody_TextCopyRewrite`(WorldBody 인코딩 — LevelBodyEncodeTests): `textCopy`가 있으면 본문 Text id가 파생 값, 클래스 기본값과 같은 Text는 차이 쓰기에서 생략(그대로), null이면 그대로이고 호출자 hook이 받는다.
     - LevelAssetsEditor `LevelEditing_DuplicateReissuesTextIds`: 사본 본문 Actor Text가 파생 값(같은 옛 id 두 Actor → 같은 새 id), Invariant 그대로, 같은 사본 id로 두 번이면 같은 byte, 원본 메모리 본문 그대로. PrefabEditor `PrefabPlacement_DuplicateReissuesOverrideTextIds`: 레벨 배치 override payload Text가 파생 값, 원본 배치 그대로.
     - PrefabEditor `PrefabAsset_DuplicateReissuesBodyTextIds`(본문 노드 Text가 파생 값, 사본 contentRevision이 사본과 맞아 다시 복제됨), `…VariantOverrideTextIds`(variant override payload Text — 바꿀 것 없음 길을 타지 않음, 사본 revision == 사본 구성으로 다시 센 값), `…NestedOverrideTextIds`(중첩 배치 override Text), `PrefabAsset_GroupDuplicateReissuesTextIds`(묶음 복제 기록 hook의 resolvedRevision == 실제 사본 해석 키 ≠ 원본 키).
+- **레벨 조명 자료**(개정 20, Ignis 14.6.7절 IG1b): 복제는 사본의 `lightingData`를 비운다 — 다른 레벨의 자료를 공유하지 않고, Entity Guid가 다시 매겨져 굽기 키도 맞지 않는다. 원본에 값이 있으면 `LevelDuplicateFields`가 빈 값과 맞바꿔 쓰고 되돌린다(원본 메모리·파일은 그대로).
 - **시험**(LP7): 복제본과 원본을 한 World에 함께 편입해도 `AlreadyExists`가 없다(프리팹 배치가 있는 레벨 포함), 새 id가 다르면 Guid가 다르다, 같은 id로 두 번 복제하면 byte가 같다, 상호 참조 쌍과 펼친 노드 참조가 복제본 안에서 풀린다, 다른 Level을 가리키는 값은 그대로다, 원본 패키지·메모리 그래프는 바뀌지 않는다, 자기 id Soft 값이 새 id가 된다, 대상 없는 같은 Level 값 경고.
 
 ## 4.3 World 객체를 가리키는 `SoftObjectRef` 금지

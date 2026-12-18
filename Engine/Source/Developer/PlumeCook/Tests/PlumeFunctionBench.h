@@ -18,8 +18,8 @@
 // 라이브러리 함수 golden 시험 틀이다(Docs/Design/Plume/06-ScriptGraphAndCompile/
 // 06.12.16-AddVelocity.ko.md PU4f2c2 시험): 함수 호출을 입자 생성 사슬에 넣는 이미터
 // (BenchFunctionEmitter), VM 규칙(7.12절) 기준 연산, seed 난수 기준 구현(6.12.5절 rand3·rand4),
-// 같은 시스템의 probe가 낸 bit를 쓰는 기대값 표(FunctionProbes — PUD104: sin·cos·acos·pow, 그리고
-// 제 시험이 bit로 고정한 부품 라이브러리 함수 호출).
+// 같은 시스템의 probe가 낸 bit를 쓰는 기대값 테이블(FunctionProbes — PUD104: sin·cos·acos·pow,
+// 그리고 제 시험이 bit로 고정한 부품 라이브러리 함수 호출).
 //
 // 사용 예:
 //   ModuleBench scripts;
@@ -325,11 +325,16 @@ struct BenchFunctionEmitter {
         return node;
     }
 
-    // 사슬을 출력에 잇고 이미터 원소(로컬 공간·결정성 표지)를 만든다.
+    // 사슬을 출력에 잇고 이미터 원소(로컬 공간·결정성 마커)를 만든다.
     ModuleBench& Finish(bool localSpace, bool determinism) noexcept {
         spawn.End(emitter.particleSpawn);
         update.End(emitter.particleUpdate);
-        emitter.Pass(emitter.emitterSpawn);
+        if (emitterSpawnName.IsEmpty()) {
+            emitter.Pass(emitter.emitterSpawn);
+        } else {
+            emitter.WriteFloat(emitter.emitterSpawn, emitterSpawnName, emitterSpawnValue);
+        }
+
         emitter.Pass(emitter.emitterUpdate);
         entries[0] = emitter.Entry(0, plume_compiler_test::SystemEmitterA);
         entries[0].localSpace = localSpace;
@@ -345,6 +350,10 @@ struct BenchFunctionEmitter {
     plume_compiler_test::SystemEmitterDoc emitter;
     BenchChain spawn;
     BenchChain update;
+    // 이미터 생성 단계가 쓰는 float 이미터 속성이다(이름이 비면 쓰기 없음). 입자 단계가 그 속성을
+    // 읽는 시험이 Finish 전에 정한다(예: Initialize Particle의 Emitter.DistanceTraveled binding).
+    StringView emitterSpawnName;
+    float emitterSpawnValue = 0.0f;
     PlumeSystemCompileEmitter entries[1];
 };
 
@@ -397,7 +406,7 @@ inline bool BenchFloatsAre(BenchExecution& run, StringView name, const float* ex
     return true;
 }
 
-// ---- probe 표(PUD104) ----
+// ---- probe 테이블(PUD104) ----
 
 // probe 종류다: 연산은 그 연산 노드 하나(같은 op·같은 입력 — 번역기 낮추기 그대로), 함수는 그
 // 함수 호출 하나다.
@@ -406,8 +415,12 @@ enum class FunctionProbeKind : uint8 {
     CosineRadians,
     SineRadians,
     ArcCosineRadians,
-    // Numeric::Cosine(Angle, Period = 1).
+    // Numeric::Cosine·Sine(Angle, Period = 1).
     CosinePeriodOne,
+    SinePeriodOne,
+    // Numeric::Cosine·Sine(Angle, Period)(입력 둘).
+    CosinePeriod,
+    SinePeriod,
     // Numeric::Pow(A, B).
     Pow,
     // Angle Unit Converter(Angle, Angle Input·Angle Output static) → ConvertedAngle.
@@ -428,8 +441,8 @@ inline constexpr usize FunctionProbePasses = 8;
 // 번호 붙은 이름 하나의 byte 상한이다(끝 0 포함).
 inline constexpr usize BenchNumberedNameBytes = 32;
 
-// 번호 붙은 이름 표다: index번 이름은 prefix + index(10진)다(시험 속성·호출 노드 이름 — 호출마다
-// 다른 이름이 필요하다). 표가 살아 있는 동안 이름이 유효하다.
+// 번호 붙은 이름 테이블이다: index번 이름은 prefix + index(10진)다(시험 속성·호출 노드 이름 —
+// 호출마다 다른 이름이 필요하다). 테이블이 살아 있는 동안 이름이 유효하다.
 //
 // 사용 예:
 //   const BenchNumberedNames<4> names("Particles.Out");
@@ -469,7 +482,7 @@ struct FunctionProbe {
     bool found = false;
 };
 
-// 기대값 계산이 쓰는 probe 표다. Begin 뒤 기대값을 계산하면 모르는 probe를 적고 0을 돌려준다.
+// 기대값 계산이 쓰는 probe 테이블이다. Begin 뒤 기대값을 계산하면 모르는 probe를 적고 0을 돌려준다.
 // Add가 적은 probe를 모두 시스템에 넣고, Read가 실행 값을 담는다. 기대값 계산이 모르는 probe를
 // 하나도 찾지 않으면(Complete) 그 패스의 기대값은 실행 값과 비교할 수 있다.
 struct FunctionProbes {
@@ -481,7 +494,7 @@ struct FunctionProbes {
     }
 
     // 이 패스의 기대값 계산이 찾지 않은 probe를 지운다(앞 패스가 모르는 probe 값 0으로 계산한
-    // 입력의 probe — 남기면 표를 차지한다). 차례는 그대로다.
+    // 입력의 probe — 남기면 테이블을 차지한다). 차례는 그대로다.
     void Prune() noexcept {
         usize kept = 0;
         for (usize index = 0; index < count; ++index) {
@@ -511,6 +524,20 @@ struct FunctionProbes {
 
     float CosinePeriodOne(float angle) noexcept {
         return Find(FunctionProbeKind::CosinePeriodOne, &angle, 1)[0];
+    }
+
+    float SinePeriodOne(float angle) noexcept {
+        return Find(FunctionProbeKind::SinePeriodOne, &angle, 1)[0];
+    }
+
+    float CosinePeriod(float angle, float period) noexcept {
+        const float inputs[] = {angle, period};
+        return Find(FunctionProbeKind::CosinePeriod, inputs, 2)[0];
+    }
+
+    float SinePeriod(float angle, float period) noexcept {
+        const float inputs[] = {angle, period};
+        return Find(FunctionProbeKind::SinePeriod, inputs, 2)[0];
     }
 
     float Pow(float base, float exponent) noexcept {
@@ -682,11 +709,18 @@ private:
             break;
         }
         case FunctionProbeKind::CosinePeriodOne:
+        case FunctionProbeKind::SinePeriodOne:
+        case FunctionProbeKind::CosinePeriod:
+        case FunctionProbeKind::SinePeriod: {
             // Angle·Period는 float 고정 핀이라 pinTypes에 두지 않는다(6.11.3절).
-            node = function.Op("Numeric::Cosine", {});
+            const bool cosine = probe.kind == FunctionProbeKind::CosinePeriodOne ||
+                                probe.kind == FunctionProbeKind::CosinePeriod;
+            node = function.Op(cosine ? StringView("Numeric::Cosine") : StringView("Numeric::Sine"),
+                               {});
             function.SetFloat(node, "Angle", probe.inputs[0]);
-            function.SetFloat(node, "Period", 1.0f);
+            function.SetFloat(node, "Period", probe.inputCount > 1 ? probe.inputs[1] : 1.0f);
             break;
+        }
         case FunctionProbeKind::Pow:
             node = function.Op("Numeric::Pow", {{"A", "float"}, {"B", "float"}});
             function.SetFloat(node, "A", probe.inputs[0]);
@@ -741,11 +775,11 @@ private:
 using BenchValueFunction = uint32 (*)(PlumeUniformSourceKind kind, StringView name,
                                       uint32 component) noexcept;
 
-// 함수 시험 시스템의 이미터 표지와 엔진 값이다.
+// 함수 시험 시스템의 이미터 마커와 엔진 값이다.
 struct BenchProbeSetup {
-    // 이미터 결정성 표지다.
+    // 이미터 결정성 마커다.
     bool determinism = false;
-    // 이미터 로컬 공간 표지다.
+    // 이미터 로컬 공간 마커다.
     bool localSpace = false;
     BenchValueFunction values = BenchValues;
 };
@@ -789,7 +823,7 @@ void BenchWithProbes(const BenchProbeSetup& setup, Build&& build, Expect&& expec
     CHECK(false);
 }
 
-// determinism은 이미터 결정성 표지다(월드 공간, 엔진 값 BenchValues).
+// determinism은 이미터 결정성 마커다(월드 공간, 엔진 값 BenchValues).
 template <typename Build, typename Expect, typename Check>
 void BenchWithProbes(bool determinism, Build&& build, Expect&& expect, Check&& check) noexcept {
     BenchProbeSetup setup;

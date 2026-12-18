@@ -120,6 +120,26 @@ TEST(Float3Packed_SpecialValues) {
     CHECK(PackX(1.0f / 4194304.0f) == 0u);
 }
 
+// 2^-46 미만은 비정규 shift가 32 이상이라 UE 코드로는 정의되지 않은 동작이다. Rocks는 0이다
+// (x86 shift & 31 결과 — 2^-47 → 32, 2^-46 → 64 — 가 아니다).
+TEST(Float3Packed_TinyValuesAreZero) {
+    const float tiny[] = {Bits(0x29000000u),
+                          Bits(0x28800000u),
+                          Bits(0x28000000u),
+                          Bits(0x00800000u),
+                          Bits(0x00000001u),
+                          Bits(0x007fffffu),
+                          0.0f};
+    for (const float value : tiny) {
+        CHECK(PackX(value) == 0u);
+        CHECK(PackZ(value) == 0u);
+    }
+
+    // shift 23(2^-37)까지는 그대로 반올림해 0이고, 가장 작은 float11 비정규(2^-20)는 1이다.
+    CHECK(PackX(Bits(0x2d000000u)) == 0u);
+    CHECK(PackX(1.0f / 1048576.0f) == 1u);
+}
+
 } // namespace math_float3_packed_tests_file
 
 } // namespace rocks::test
