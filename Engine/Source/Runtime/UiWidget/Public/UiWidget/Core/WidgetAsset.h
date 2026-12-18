@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetRuntime/Package.h>
+#include <UiWidget/Animation/WidgetAnimationEventBinding.h>
 #include <UiWidget/Binding/WidgetBinding.h>
 #include <UiWidget/Core/WidgetCompileDiagnostic.h>
 #include <UiWidget/Core/WidgetTemplate.h>
@@ -41,6 +42,13 @@ public:
     Result<void> AddBinding(WidgetBinding binding) noexcept;
     // 한 이벤트에 연결한 여러 메서드는 등록 순서대로 호출한다.
     Result<void> AddEventBinding(WidgetEventBinding binding) noexcept;
+    // 애니메이션 사건 결합을 더한다(Docs/Design/UiToolkit/53-Ut6Completion/53.06-Uh2Design.ko.md
+    // 53.6.3절 3항 — UE UWidgetAnimationDelegateBinding). 인스턴스를 만들 때 UserWidget 사건
+    // 결합으로 등록된다. 같은 사건의 결합은 더한 순서로 불리고, 파생 에셋은 부모 결합 뒤에 자기
+    // 결합을 더한다. 애니메이션·함수가 있는지는 Compile이 본다(RUI1019). 오류: 빈 애니메이션 ID·빈
+    // 함수 id·범위 밖 사건 InvalidArgument.
+    Result<void> AddAnimationEventBinding(WidgetAnimationEventBinding binding) noexcept;
+    Span<const WidgetAnimationEventBinding> AnimationEventBindings() const noexcept;
     // 확장 자료를 에셋의 하위 객체로 만든다(Docs/Design/UiToolkit/53-Ut6Completion/
     // 53.05-Uh1Design.ko.md 53.5.1절 1항 — UE UWidgetBlueprint::AddExtension). 클래스마다 하나다.
     // 오류: type이 WidgetAssetExtension 파생이 아님 TypeMismatch, 같은 클래스 확장이 이미 있음
@@ -80,6 +88,8 @@ private:
     ROCKS_PROPERTY(Name = "controller") ClassRef<UserWidget> controller_;
     ROCKS_PROPERTY(Name = "bindings") Array<WidgetBinding> bindings_;
     ROCKS_PROPERTY(Name = "eventBindings") Array<WidgetEventBinding> eventBindings_;
+    ROCKS_PROPERTY(Name = "animationEventBindings")
+    Array<WidgetAnimationEventBinding> animationEventBindings_;
     ROCKS_PROPERTY(ReadOnly, Name = "extensions") ObjectRefArray<WidgetAssetExtension> extensions_;
 };
 

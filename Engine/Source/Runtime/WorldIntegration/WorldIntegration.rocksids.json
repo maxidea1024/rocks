@@ -143,6 +143,83 @@
     },
     {
       "kind": "field",
+      "name": "rocks::InstancedStaticMeshComponent::disableCollision_",
+      "id": "308e748ade94423093a2aa6105c912ef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::InstancedStaticMeshComponent::instanceEndCullDistance_",
+      "id": "7c531b1921ad4e5280fdcf51d525827d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::InstancedStaticMeshComponent::instanceLodDistanceScale_",
+      "id": "cad2e0676d7b44948e4e153a84c434f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::InstancedStaticMeshComponent::instanceMinDrawDistance_",
+      "id": "e4f27ad60f9d426f8376344189f40e38",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::InstancedStaticMeshComponent::instanceStartCullDistance_",
+      "id": "c7624598337a4d0aa1af0aad020e216e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::InstancedStaticMeshComponent::instancingRandomSeed_",
+      "id": "5d4aca58c0f648d8ab3c620671b1818b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::InstancedStaticMeshComponent::numCustomDataFloats_",
+      "id": "5337da26a107421eb86e5ee8555f2bb4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::InstancedStaticMeshComponent::perInstanceSmCustomData_",
+      "id": "daf9bbd8897e4c7cadcade8743559ac9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::InstancedStaticMeshComponent::perInstanceSmData_",
+      "id": "d7386535197c4ef18fdae465da4f34a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::InstancedStaticMeshComponent::useGpuLodSelection_",
+      "id": "148a308151e8430b84d49f72e49e35bd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::InstancedStaticMeshInstanceData::transform",
+      "id": "fe1b3e38c3e14beab7c7f175fc852288",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::LodSyncComponent::componentsToSync_",
       "id": "617c39918faa4e699e8996d62d5cc828",
       "aliases": [],
@@ -1258,6 +1335,20 @@
       "kind": "type",
       "name": "rocks::DrawFrustumComponent",
       "id": "949867f14994430d9cf59b5afff30aab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::InstancedStaticMeshComponent",
+      "id": "dc393c8952634b0daf16565c72c9e6f2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::InstancedStaticMeshInstanceData",
+      "id": "61e13e94d60f4120a56a52dd58833b22",
       "aliases": [],
       "retired": false
     },

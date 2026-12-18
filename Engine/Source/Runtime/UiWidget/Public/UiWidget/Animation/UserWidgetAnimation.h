@@ -57,6 +57,11 @@ struct WidgetAnimationPlayback {
 // 시작이 NotFound, slot 트랙인데 slot이 없으면 NotFound, 여백·색 종류가 다르면 TypeMismatch다.
 // 보이기 채널은 평가 값을 반올림해 SetVisibility로 넣는다. 재생 위젯 자신을 숨기면 그 재생은 다시
 // 보일 때까지 진행하지 않는다(UE와 같다).
+// 이벤트 키는 진행이 지난 구간의 키마다 재생 위젯의 함수를 한 번 부른다(Docs/Design/UiToolkit/
+// 53-Ut6Completion/53.06-Uh2Design.ko.md 53.6.3절 — 앞으로 (이전, 지금], 뒤로 [지금, 이전), 첫
+// 평가와 seek 뒤 첫 평가는 시작 시각 포함). 순서는 평가 → Started → 키 → Finished다. 함수가 없거나
+// 규칙(멤버, 매개변수·반환 값 없음)을 어기면 재생 시작이 NotFound·InvalidArgument다. Seek·Stop·
+// Pause는 키를 내지 않는다.
 class ROCKS_UIWIDGET_API UserWidgetAnimation final {
 public:
     explicit UserWidgetAnimation(Allocator& allocator) noexcept;
@@ -127,6 +132,18 @@ private:
         double original[material::MaterialParameterComponents]{};
         float next[material::MaterialParameterComponents]{};
     };
+    // 한 진행이 지난 키 구간이다(Docs/Design/UiToolkit/53-Ut6Completion/53.06-Uh2Design.ko.md
+    // 53.6.3절 2항 — 초 단위 [low, high]와 양 끝 포함 여부, 지난 방향).
+    struct EventWindow {
+        double low = 0;
+        double high = 0;
+        bool lowInclusive = true;
+        bool highInclusive = true;
+        bool forward = true;
+    };
+
+    // 한 진행이 기록하는 구간의 최대 수다(처음 구간과 마지막 구간).
+    static constexpr usize MaxEventWindows = 2;
     // 값 칸 넷인 속성(여백·색)의 칸 수다.
     static constexpr uint32 PropertyComponents = 4;
     // (값 객체, 속성)마다 하나인 속성 기록이다(53.6.2절 2항 — 같은 속성의 칸 넷은 쓰기 한 번).
@@ -156,6 +173,15 @@ private:
     void Cancel() noexcept;
     // 사건 결합을 부른다(재생 목록의 결합 중 이 애니메이션·사건·tag에 맞는 것).
     void Notify(WidgetAnimationEvent event) noexcept;
+    // from에서 to로 지난 구간을 기록한다(forward는 지난 방향, 양 끝 포함 여부). 방향 플래그가 꺼진
+    // 방향은 기록하지 않는다(기록했는지를 돌려준다).
+    bool RecordEventWindow(double from, double to, bool forward, bool includeFrom,
+                           bool includeTo) noexcept;
+    // 기록한 구간의 키 함수를 시간 순(뒤로는 역순)으로 부른다(평가·Started 뒤, Finished 앞 —
+    // 53.6.3절 5항). 시작 전 재생은 내지 않고, 재생이 끝나면 남은 키는 버린다. 호출 실패는
+    // Warning이다. 키 함수가 재생 제어(Seek·Reverse·Pause·Resume)를 바꿨으면 false다(끝나는
+    // 프레임이면 부르는 쪽이 Finished를 내지 않고 다음 프레임에 새 상태로 이어 간다).
+    bool FireEvents() noexcept;
     // 머티리얼 채널을 기록에 잇는다((대상, 파라미터)마다 기록 하나 — 기록 번호를 돌려준다).
     Result<usize> BindMaterial(ObjectRegistry& objects, usize targetIndex,
                                const WidgetAnimationTrack& track) noexcept;
@@ -187,6 +213,12 @@ private:
     Array<Channel> channels_;
     Array<MaterialTarget> materials_;
     Array<PropertyTarget> properties_;
+    // 재생 시작 때 복사한 이벤트 키다(시간 오름차순).
+    Array<WidgetAnimationEventKey> events_;
+    EventWindow windows_[MaxEventWindows]{};
+    usize windowCount_ = 0;
+    // 키 함수를 부를 재생 위젯이다.
+    ObjectHandle owner_{};
     ObjectRegistry* objects_ = nullptr;
     WeakPtr<Application*> app_;
     WeakPtr<Element> root_;
@@ -211,6 +243,13 @@ private:
     bool applying_ = false;
     bool applied_ = false;
     bool stopRequested_ = false;
+    bool eventsForward_ = true;
+    bool eventsBackward_ = true;
+    // 다음 구간이 시작 시각을 포함하는지다(첫 평가와 seek 뒤 첫 평가 — 53.6.3절 2항).
+    bool includeNextStart_ = true;
+    // 재생 제어(Seek·Reverse·Pause·Resume)가 바뀔 때마다 는다(키 함수가 끝나는 프레임을 바꿨는지
+    // 본다).
+    uint32 control_ = 0;
 };
 
 } // namespace rocks::ui

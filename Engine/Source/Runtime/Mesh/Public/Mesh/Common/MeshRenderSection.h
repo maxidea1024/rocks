@@ -7,9 +7,9 @@
 // StaticMeshResources.h). 정적·스킨 메시의 쿠킹 LOD가 함께 쓴다.
 namespace rocks {
 
-// 같은 머티리얼 슬롯으로 그리는 삼각형 구간이다. 섹션 정보 여섯 값을 담는다(UE ResolveSectionInfo가
-// 섹션에 옮기는 값 — materialIndex·castShadow는 렌더러가, 나머지 넷은 물리·레이 트레이싱·GI 단계가
-// 쓴다).
+// 같은 머티리얼 슬롯으로 그리는 삼각형 구간이다. 섹션 정보 일곱 값을 담는다(UE ResolveSectionInfo가
+// 섹션에 옮기는 값 — materialIndex·castShadow는 렌더러가, 넷은 물리·레이 트레이싱·GI 단계가,
+// disabled는 렌더러가 쓴다 — 렌더러가 건너뛰기는 MeshEditor 요청 MXR6).
 //
 // 스레드: 값 타입이다(동기화 없음).
 ROCKS_STRUCT()
@@ -28,6 +28,8 @@ struct MeshRenderSection {
     ROCKS_PROPERTY() bool visibleInRayTracing = true;
     ROCKS_PROPERTY() bool affectDistanceFieldLighting = true;
     ROCKS_PROPERTY() bool forceOpaque = false;
+    // 그리지 않는 섹션이다(UE FSkelMeshRenderSection::bDisabled — 천 "Remove From Mesh").
+    ROCKS_PROPERTY() bool disabled = false;
 };
 
 } // namespace rocks

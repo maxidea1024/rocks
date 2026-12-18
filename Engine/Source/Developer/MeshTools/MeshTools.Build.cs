@@ -26,5 +26,6 @@ public sealed class MeshTools : EngineModuleRules
     protected override string[] PublicDependencies => ["MeshSource", "Mesh", "Animation", "AnimationTools", "AssetRuntime", "AssetCooker", "AssetNugget", "Physics", "PhysicsAssets"];
 
     // Cloth: the UE math formulas shared with the cloth solver (Cloth/ClothMath.h — Docs/Design/ClothSimulation section 9).
-    protected override string[] PrivateDependencies => ["DeterministicMath", "MikkTSpace", "MaterialSchema", "Config", "Cloth"];
+    // ContentHashing: lightmap UV layout raster cache keys; Task: parallel lightmap UV scale candidates.
+    protected override string[] PrivateDependencies => ["DeterministicMath", "MikkTSpace", "MaterialSchema", "Config", "Cloth", "ContentHashing", "Task"];
 }

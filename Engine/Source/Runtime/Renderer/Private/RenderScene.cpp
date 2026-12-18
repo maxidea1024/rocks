@@ -106,7 +106,8 @@ RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
       rows_(allocator), kind_(allocator), skins_(allocator), cloths_(allocator),
       clothScratchEntries_(allocator), clothScratchValues_(allocator), dirtyRows_(allocator),
       removedRows_(allocator), movedThisFrame_(allocator), movedLastFrame_(allocator),
-      lights_(allocator), captures_(allocator), decals_(allocator), localFogVolumes_(allocator) {
+      lights_(allocator), captures_(allocator), decals_(allocator), localFogVolumes_(allocator),
+      terrains_(allocator) {
 }
 
 Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
@@ -123,6 +124,10 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     }
 
     if (auto reserved = localFogVolumes_.Reserve(changes); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = terrains_.Reserve(changes); !reserved) {
         return reserved;
     }
 
@@ -647,6 +652,9 @@ void RenderScene::Clear(RenderMeshTable& meshes, RenderMaterialTable& materials)
         }
     }
 
+    // 지형 component도 머티리얼 사용자를 잡았다(45.2.3절 TNR1 — 같은 장면 제거의 머티리얼 제거가
+    // Busy가 되지 않게 놓는다).
+    terrains_.Clear(materials);
     dirtyRows_.Clear();
     movedThisFrame_.Clear();
     movedLastFrame_.Clear();

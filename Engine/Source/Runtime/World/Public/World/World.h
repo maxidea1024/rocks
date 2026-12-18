@@ -53,6 +53,7 @@ class ScriptObjectHost;
 struct ScriptObjectPrepare;
 class RenderLightScene;
 class RenderVisualizerScene;
+class RenderTerrainScene;
 class World;
 
 // World 수명과 같이하는 Subsystem의 기반이다(SubsystemCollection 참고).
@@ -721,6 +722,16 @@ public:
 
     // 접점을 꽂거나(scene) 뗀다(nullptr). 규칙은 SetRenderLightScene과 같다.
     Result<void> SetRenderVisualizerScene(RenderVisualizerScene* scene) noexcept;
+
+    // 지형 렌더 장면 접점이다(Docs/Design/Renderer 45.2.1절 TNR1). WorldIntegration의
+    // RenderSceneSubsystem이 꽂고, 없으면 nullptr이다(렌더 장면 없는 World — 지형은 Render 상태만
+    // 갖고 보내지 않는다).
+    RenderTerrainScene* GetRenderTerrainScene() const noexcept {
+        return renderTerrainScene_;
+    }
+
+    // 접점을 꽂거나(scene) 뗀다(nullptr). 규칙은 SetRenderLightScene과 같다.
+    Result<void> SetRenderTerrainScene(RenderTerrainScene* scene) noexcept;
 
     WorldState State() const noexcept {
         return state_;
@@ -3307,6 +3318,7 @@ private:
     // 광원 렌더 장면 접점이다(빌림 — RenderSceneSubsystem이 소유).
     RenderLightScene* renderLightScene_ = nullptr;
     RenderVisualizerScene* renderVisualizerScene_ = nullptr;
+    RenderTerrainScene* renderTerrainScene_ = nullptr;
     // Physics 단계의 고정 스텝 루프 안이다(InFixedSteps).
     bool inFixedSteps_ = false;
     // 이번 Tick의 Physics 고정 스텝 루프가 끝났다(FramePhysicsPending).

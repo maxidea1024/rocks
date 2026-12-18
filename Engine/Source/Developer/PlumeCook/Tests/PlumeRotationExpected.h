@@ -464,6 +464,9 @@ struct RotStackCase {
     float angle = 75.0f;
     RotQuat quaternion{{0.2f, -0.3f, 0.4f, 0.8f}};
     RotVec additionalYawPitchRoll{{10.0f, 20.0f, -35.0f}};
+    // Matrix 모드의 Rotation Matrix 값이다(RotFormulaMatrix 번호 — Shape Location은 binding
+    // Engine.Owner.SystemLocalToWorldNoScale이라 RotLocalToWorld).
+    usize matrix = RotRotationMatrix;
 };
 
 inline constexpr usize RotStackVectors = 4;
@@ -520,7 +523,7 @@ inline void RotStackExpected(const RotStackCase& test, RotTrig& trig,
             out[index] = RotToSimulation(vector, test.space, test.localSpace);
             break;
         case RotModeMatrix:
-            out[index] = RotTransform(RotFormulaMatrix(RotRotationMatrix), vector);
+            out[index] = RotTransform(RotFormulaMatrix(test.matrix), vector);
             break;
         case RotModeNone:
             out[index] = vector;

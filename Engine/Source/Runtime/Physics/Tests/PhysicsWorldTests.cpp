@@ -105,6 +105,19 @@ struct NullScene final : PhysicsScene {
         return Result<PhysicsBodyHandle>::Failure(ErrorCode::Unsupported);
     }
 
+    Result<void> CreateBodies(Span<const BodyCreateDesc>,
+                              Span<PhysicsBodyHandle>) noexcept override {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    Result<void> SetBodyIndex(PhysicsBodyHandle, int32) noexcept override {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    Result<int32> BodyIndex(PhysicsBodyHandle) const noexcept override {
+        return Result<int32>::Failure(ErrorCode::StaleHandle);
+    }
+
     void DestroyBody(PhysicsBodyHandle) noexcept override {
     }
 

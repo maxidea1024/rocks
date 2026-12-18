@@ -213,6 +213,30 @@ void WarnCookedTrianglesWithoutSlots(Span<const BodyShapeElement> geometry,
 }
 
 // 원소 가운데 처음 deformable 원소의 삼각형 원천이다(없으면 null — 9.9.1절 PH9e2b1).
+// Dynamic body의 ComplexAsSimple 쓰임이다(운동 규칙 원소 — 7.1.29절 PH6d1b): 없음, 단순 형상이
+// 대신 시뮬레이션, 단순 형상이 없어 시뮬레이션 충돌 없음.
+enum class ComplexAsSimpleUse : uint8 {
+    None,
+    SimpleShapes,
+    NoSimulatedCollision,
+};
+
+ComplexAsSimpleUse ComplexAsSimpleUseOf(Span<const BodyShapeElement> elements) noexcept {
+    usize ruled = 0;
+    usize dynamicOnly = 0;
+    for (const BodyShapeElement& element : elements) {
+        ruled += element.motionRule != BodyElementMotionRule::None ? 1 : 0;
+        dynamicOnly += element.motionRule == BodyElementMotionRule::DynamicOnly ? 1 : 0;
+    }
+
+    if (ruled == 0) {
+        return ComplexAsSimpleUse::None;
+    }
+
+    return dynamicOnly == 0 ? ComplexAsSimpleUse::NoSimulatedCollision
+                            : ComplexAsSimpleUse::SimpleShapes;
+}
+
 SharedPtr<TriangleMeshData> FirstDeformableSource(Span<const BodyShapeElement> elements) noexcept {
     for (const BodyShapeElement& element : elements) {
         if (element.deformable && element.triangles) {
@@ -234,14 +258,15 @@ JoltPhysicsScene::JoltPhysicsScene(Allocator& allocator, JoltRuntimeLease&& runt
       contacts_(*this, allocator), ignoreKeys_(allocator), ignoreCounts_(allocator),
       apiIgnoreKeys_(allocator), endPhysics_(allocator), deferredKinematics_(allocator),
       takenKinematics_(allocator), slots_(allocator), freeSlots_(allocator),
-      constraints_(allocator), freeConstraints_(allocator), sharedShapes_(allocator),
-      pendingResults_(allocator), kinematicTargets_(allocator), kinematicMoving_(allocator),
-      wakeEventBodies_(allocator), wakeEvents_(allocator), transitionData_(allocator),
-      transitionAwake_(allocator), pendingImpulses_(allocator), frameForces_(allocator),
-      slept_(allocator), moved_(allocator), contactHits_(allocator), takenContactHits_(allocator),
-      contactPairs_(allocator), nextContactPairs_(allocator), contactTouches_(allocator),
-      contactChanges_(allocator), takenContactChanges_(allocator), contactBegins_(allocator),
-      brokenNotices_(allocator), takenBrokenNotices_(allocator),
+      createPrepared_(allocator), createScratch_(allocator), constraints_(allocator),
+      freeConstraints_(allocator), sharedShapes_(allocator), pendingResults_(allocator),
+      kinematicTargets_(allocator), kinematicMoving_(allocator), wakeEventBodies_(allocator),
+      wakeEvents_(allocator), transitionData_(allocator), transitionAwake_(allocator),
+      pendingImpulses_(allocator), frameForces_(allocator), slept_(allocator), moved_(allocator),
+      contactHits_(allocator), takenContactHits_(allocator), contactPairs_(allocator),
+      nextContactPairs_(allocator), contactTouches_(allocator), contactChanges_(allocator),
+      takenContactChanges_(allocator), contactBegins_(allocator), brokenNotices_(allocator),
+      takenBrokenNotices_(allocator),
       minDeltaVelocityForHitEvents_(static_cast<double>(settings.minDeltaVelocityForHitEvents)),
       maxAngularVelocityDegrees_(static_cast<double>(settings.maxAngularVelocity)),
       maxAngularVelocityRadians_(
@@ -327,39 +352,45 @@ JoltPhysicsScene::FindSlot(PhysicsBodyHandle body) const noexcept {
     return slot.live && slot.generation == body.generation ? &slot : nullptr;
 }
 
-Result<PhysicsBodyHandle> JoltPhysicsScene::CreateBody(const BodyCreateDesc& desc) noexcept {
-    AssertNotStepping();
+JoltPhysicsScene::PreparedBody::~PreparedBody() {
+    // 형상 참조를 먼저 놓아야 쓰지 않는 공유 항목이 지워진다(7.1.30절).
+    bodyMass.shape = nullptr;
+    shape.inner = nullptr;
+    ReleaseElementShapes(cache, elementShapes);
+}
+
+Result<void> JoltPhysicsScene::PrepareBody(const BodyCreateDesc& desc, PreparedBody& prepared,
+                                           CreateWarnings& warnings) noexcept {
     if (!desc.worldTransform.IsValid() || desc.bodyIndex < NoBodyIndex) {
-        return Result<PhysicsBodyHandle>::Failure(ErrorCode::InvalidArgument);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     const BodyMassValues mass = MassValuesOf(desc.settings);
     if (!AreMassValuesValid(mass)) {
-        return Result<PhysicsBodyHandle>::Failure(ErrorCode::InvalidArgument);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     // 재질 값은 Jolt 마찰·반발·밀도·질량에 바로 들어간다(7.1.31절 — 계약 위반은 크게 알린다).
     if (!IsValidBodyMaterial(desc.material)) {
-        Log::Warning(LogPhysics,
-                     "Physics body was not created: its physical material values are out of range "
-                     "({Code})",
-                     DiagInvalidBodyMaterial);
-        return Result<PhysicsBodyHandle>::Failure(ErrorCode::InvalidArgument);
+        if (!warnings.material) {
+            warnings.material = true;
+            Log::Warning(LogPhysics,
+                         "Physics body was not created: its physical material values are out of "
+                         "range ({Code})",
+                         DiagInvalidBodyMaterial);
+        }
+
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     // 형상과 칸에 둘 원소 값·부분 표·잎 형상을 먼저 만든다(Jolt body를 만든 뒤 할당이 실패하지
     // 않게). 부분은 루트 자신 하나다(7.1.22절).
-    Array<BodyShapeElement> geometry(slots_.GetAllocator());
-    Array<ElementShape> elementShapes(slots_.GetAllocator());
-    // 실패하면 새로 나눈 형상 항목을 놓는다(형상을 쥔 지역 값보다 나중에 소멸 — 7.1.30절).
-    const ElementShapeReleaser releaser(sharedShapes_, elementShapes);
-    Array<BodyPart> parts(slots_.GetAllocator());
-    if (auto reserved = geometry.TryReserve(desc.geometry.Size()); !reserved) {
-        return Result<PhysicsBodyHandle>::Failure(reserved.Error());
+    if (auto reserved = prepared.geometry.TryReserve(desc.geometry.Size()); !reserved) {
+        return reserved;
     }
 
     for (const BodyShapeElement& element : desc.geometry) {
-        (void)geometry.TryPushBack(element);
+        (void)prepared.geometry.TryPushBack(element);
     }
 
     BodyPart root;
@@ -376,73 +407,69 @@ Result<PhysicsBodyHandle> JoltPhysicsScene::CreateBody(const BodyCreateDesc& des
     root.material = desc.material;
     auto triangleMaterials = MakeTriangleMaterials(desc.triangleMaterials);
     if (!triangleMaterials) {
-        if (triangleMaterials.Error() == ErrorCode::InvalidArgument) {
+        if (triangleMaterials.Error() == ErrorCode::InvalidArgument && !warnings.triangleMaterial) {
+            warnings.triangleMaterial = true;
             Log::Warning(LogPhysics,
                          "Physics body was not created: its triangle physical material values are "
                          "out of range ({Code})",
                          DiagInvalidBodyMaterial);
         }
 
-        return Result<PhysicsBodyHandle>::Failure(triangleMaterials.Error());
+        return Result<void>::Failure(triangleMaterials.Error());
     }
 
     root.triangleMaterials = Move(triangleMaterials.Value());
     WarnCookedTrianglesWithoutSlots(desc.geometry, root.triangleMaterials);
-    if (auto pushed = parts.TryPushBack(root); !pushed) {
-        return Result<PhysicsBodyHandle>::Failure(pushed.Error());
+    if (auto pushed = prepared.parts.TryPushBack(root); !pushed) {
+        return pushed;
     }
 
-    // 처음 만들기다(deformable 원소는 이때만 Warning — 9.9.1절 PH9e2b1).
+    // 처음 만들기다(deformable 원소는 이때만 Warning — 9.9.1절 PH9e2b1). 묶음 안에서 바로 앞
+    // deformable desc와 같은 소스면 같은 Warning이므로 조용히 만든다(13.2.2절 — 다른 소스·
+    // deformable 아닌 desc는 그대로 알린다).
+    const SharedPtr<TriangleMeshData> deformable = FirstDeformableSource(desc.geometry);
     BodyShapeOptions initial = shapeOptions_;
-    initial.initialBuild = true;
-    auto shape = MakeBodyShape(desc.geometry, parts.View(), desc.worldTransform.scale, initial,
-                               desc.motion, &elementShapes, &sharedShapes_);
+    initial.initialBuild = !deformable || deformable.Get() != warnings.deformableSource;
+    auto shape = MakeBodyShape(desc.geometry, prepared.parts.View(), desc.worldTransform.scale,
+                               initial, desc.motion, &prepared.elementShapes, &sharedShapes_);
+    if (deformable) {
+        warnings.deformableSource = deformable.Get();
+    }
+
     if (!shape) {
-        return Result<PhysicsBodyHandle>::Failure(shape.Error());
+        return Result<void>::Failure(shape.Error());
     }
 
-    // 칸을 먼저 마련한다(Jolt body를 만든 뒤 할당이 실패하지 않게).
-    uint32 index = 0;
-    if (!freeSlots_.IsEmpty()) {
-        auto popped = freeSlots_.TryPopBack();
-        index = popped.Value();
-    } else {
-        // 빈 칸 목록도 칸 수만큼 미리 잡아 DestroyBody의 반납이 실패하지 않게 한다.
-        if (auto reserved = freeSlots_.TryReserve(slots_.Size() + 1); !reserved) {
-            return Result<PhysicsBodyHandle>::Failure(reserved.Error());
-        }
-
-        if (auto reserved = activations_.Reserve((slots_.Size() + 1) * DeactivationSlotsPerBody);
-            !reserved) {
-            return Result<PhysicsBodyHandle>::Failure(reserved.Error());
-        }
-
-        if (auto pushed = slots_.TryPushBack(BodySlot(slots_.GetAllocator())); !pushed) {
-            return Result<PhysicsBodyHandle>::Failure(pushed.Error());
-        }
-
-        index = static_cast<uint32>(slots_.Size() - 1);
-    }
-
+    prepared.shape = shape.Value();
+    prepared.bodyMass = ComputeBodyMass(prepared.shape.inner, prepared.elementShapes.View(),
+                                        prepared.parts.View(), desc.worldTransform.scale);
+    prepared.mass = mass;
+    prepared.dof = ResolveDofLock(desc.settings, defaultDegreesOfFreedom_);
     auto responseSet = responseSets_.Acquire(desc.collision.responses);
     if (!responseSet) {
-        (void)freeSlots_.TryPushBack(index);
-        if (responseSet.Error() == ErrorCode::CapacityExceeded) {
+        if (responseSet.Error() == ErrorCode::CapacityExceeded && !warnings.responseSet) {
+            warnings.responseSet = true;
             Log::Warning(LogPhysics,
                          "Physics scene ran out of collision response sets; the body was not "
                          "created ({Code})",
                          DiagResponseSetCapacity);
         }
 
-        return Result<PhysicsBodyHandle>::Failure(responseSet.Error());
+        return Result<void>::Failure(responseSet.Error());
     }
 
-    const BodyMass bodyMass = ComputeBodyMass(shape.Value().inner, elementShapes.View(),
-                                              parts.View(), desc.worldTransform.scale);
+    prepared.responseSet = responseSet.Value();
+    prepared.hasResponseSet = true;
+    return Result<void>::Success();
+}
+
+JPH::BodyCreationSettings JoltPhysicsScene::MakeBodyCreationSettings(const BodyCreateDesc& desc,
+                                                                     const PreparedBody& prepared,
+                                                                     uint32 index) const noexcept {
     JPH::BodyCreationSettings settings(
-        bodyMass.shape, ToJoltPosition(desc.worldTransform.translation),
+        prepared.bodyMass.shape, ToJoltPosition(desc.worldTransform.translation),
         ToJoltRotation(desc.worldTransform.rotation), ToJoltMotion(desc.motion),
-        ObjectLayerFor(desc.collision, desc.motion, responseSet.Value()));
+        ObjectLayerFor(desc.collision, desc.motion, prepared.responseSet));
     // body 값(PH2b 몫 — 7.1.3절). Jolt 기본 감쇠 0.05에 맡기지 않는다. settings가 없으면
     // BodySettings 기본값(중력 켬, 선형 감쇠 DefaultLinearDamping, 각감쇠 0)이다.
     settings.mGravityFactor =
@@ -458,7 +485,7 @@ Result<PhysicsBodyHandle> JoltPhysicsScene::CreateBody(const BodyCreateDesc& des
 
     // 질량·관성은 UE 규칙으로 계산해 넣는다(7.1.15절 — Jolt 형상 기본 계산 대신).
     settings.mOverrideMassProperties = JPH::EOverrideMassProperties::MassAndInertiaProvided;
-    settings.mMassPropertiesOverride = bodyMass.properties;
+    settings.mMassPropertiesOverride = prepared.bodyMass.properties;
     // 루트 재질 값이다(접촉 결합은 listener가 부분 재질로 다시 계산한다 — 7.1.31절 PH7a1).
     settings.mFriction = static_cast<float>(desc.material.friction);
     settings.mRestitution = static_cast<float>(desc.material.restitution);
@@ -481,62 +508,57 @@ Result<PhysicsBodyHandle> JoltPhysicsScene::CreateBody(const BodyCreateDesc& des
     }
 
     // 자유도 잠금(7.1.16절 — Dynamic만, 모두 잠긴 조합은 잠그지 않는다).
-    const DofLock dof = ResolveDofLock(desc.settings, defaultDegreesOfFreedom_);
     if (desc.motion == BodyMotion::Dynamic) {
-        settings.mAllowedDOFs = dof.allowed;
+        settings.mAllowedDOFs = prepared.dof.allowed;
     }
 
     // gyroscopic 힘은 회전 축을 잠그면 끈다(Jolt ApplyGyroscopicForceInternal이 각속도를 축
     // 마스크로 거르지 않아 잠긴 축으로 샌다 — 7.1.16절 한계).
-    if (dof.LocksRotation()) {
+    if (prepared.dof.LocksRotation()) {
         settings.mApplyGyroscopicForce = false;
     }
 
     settings.mUserData = PackUserData(index, slots_[index].generation);
     // 원소 충돌 켬이 섞이면 manifold reduction을 끈다(원소별 probe — 7.1.21절).
-    settings.mUseManifoldReduction = !shape.Value().mixedCollision;
+    settings.mUseManifoldReduction = !prepared.shape.mixedCollision;
+    return settings;
+}
 
-    JPH::BodyInterface& bodies = system_.GetBodyInterface();
-    // 생성의 활성은 깨움 이벤트가 아니다(UE 생성 상태 — 7.1.19절).
-    activations_.SetRecordTransitions(false);
-    const JPH::BodyID created =
-        bodies.CreateAndAddBody(settings, desc.motion == BodyMotion::Dynamic && desc.startAwake
-                                              ? JPH::EActivation::Activate
-                                              : JPH::EActivation::DontActivate);
-    activations_.SetRecordTransitions(true);
-    if (created.IsInvalid()) {
-        responseSets_.Release(responseSet.Value());
-        (void)freeSlots_.TryPushBack(index);
-        return Result<PhysicsBodyHandle>::Failure(ErrorCode::CapacityExceeded);
-    }
-
+void JoltPhysicsScene::FillCreatedSlot(uint32 index, const BodyCreateDesc& desc,
+                                       PreparedBody& prepared, JPH::BodyID created,
+                                       JPH::ObjectLayer layer, CreateWarnings& warnings) noexcept {
     BodySlot& slot = slots_[index];
     slot.body = created;
     slot.component = desc.component;
     slot.actor = desc.actor;
     slot.motion = desc.motion;
     slot.live = true;
-    slot.responseSet = responseSet.Value();
-    slot.geometry = Move(geometry);
+    slot.responseSet = prepared.responseSet;
+    prepared.hasResponseSet = false;
+    slot.geometry = Move(prepared.geometry);
     slot.deformableOrigin = FirstDeformableSource(slot.geometry.View());
-    slot.elementShapes = Move(elementShapes);
-    slot.parts = Move(parts);
+    slot.elementShapes = Move(prepared.elementShapes);
+    slot.parts = Move(prepared.parts);
     slot.parts[0].responseSet = slot.responseSet;
     if (slot.motion == BodyMotion::Dynamic) {
-        WarnSimulatedCylinder(slot);
-        WarnSimulatedTriangleMesh(slot);
-        WarnComplexAsSimpleDynamic(slot);
+        warnings.cylinder = warnings.cylinder || WarnSimulatedCylinder(slot);
+        warnings.triangleMesh = warnings.triangleMesh || WarnSimulatedTriangleMesh(slot);
+        bool& complexWarned =
+            ComplexAsSimpleUseOf(slot.geometry.View()) == ComplexAsSimpleUse::NoSimulatedCollision
+                ? warnings.complexAsSimpleNoCollision
+                : warnings.complexAsSimpleShapes;
+        complexWarned = complexWarned || WarnComplexAsSimpleDynamic(slot);
     }
 
-    slot.parts[0].layer = settings.mObjectLayer;
-    slot.inner = shape.Value().inner;
-    slot.massShift = bodyMass.shift;
+    slot.parts[0].layer = layer;
+    slot.inner = prepared.shape.inner;
+    slot.massShift = prepared.bodyMass.shift;
     slot.scale = desc.worldTransform.scale;
     slot.updateMassOnShapeChange =
         desc.settings == nullptr || desc.settings->updateMassWhenScaleChanges;
-    slot.mass = mass;
-    slot.massProperties = settings.mMassPropertiesOverride;
-    slot.dof = dof;
+    slot.mass = prepared.mass;
+    slot.massProperties = prepared.bodyMass.properties;
+    slot.dof = prepared.dof;
     slot.dofConstraint = nullptr;
     if (desc.motion == BodyMotion::Dynamic) {
         ApplyDegreesOfFreedom(slot);
@@ -553,7 +575,193 @@ Result<PhysicsBodyHandle> JoltPhysicsScene::CreateBody(const BodyCreateDesc& des
     // 표지를 지우면 같은 칸 번호가 목록에 두 번 들어간다.
     slot.hasTarget = false;
     slot.movedLastStep = false;
-    return Result<PhysicsBodyHandle>::Success(PhysicsBodyHandle{index, slot.generation});
+}
+
+Result<PhysicsBodyHandle> JoltPhysicsScene::CreateBody(const BodyCreateDesc& desc) noexcept {
+    PhysicsBodyHandle handle;
+    if (auto created =
+            CreateBodies(Span<const BodyCreateDesc>(&desc, 1), Span<PhysicsBodyHandle>(&handle, 1));
+        !created) {
+        return Result<PhysicsBodyHandle>::Failure(created.Error());
+    }
+
+    return Result<PhysicsBodyHandle>::Success(handle);
+}
+
+Result<void> JoltPhysicsScene::CreateBodies(Span<const BodyCreateDesc> descs,
+                                            Span<PhysicsBodyHandle> out) noexcept {
+    AssertNotStepping();
+    if (out.Size() != descs.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const usize count = descs.Size();
+    if (count == 0) {
+        return Result<void>::Success();
+    }
+
+    // 1. 준비: desc마다 검사·형상·질량·응답 묶음(칸은 그대로). 모든 desc를 먼저 보므로 값 오류가
+    //    용량 오류보다 먼저다(13.2.2절). 끝나면(실패 포함) 마련한 것을 받은 차례의 거꾸로 놓는다 —
+    //    응답 묶음 빈 칸(LIFO)·공유 형상 순서가 호출 전과 같게. 칸으로 옮긴 것은 마커가 꺼져 있어
+    //    무동작이다(형상은 PreparedBody 소멸).
+    Allocator& allocator = slots_.GetAllocator();
+    Array<PreparedBody>& prepared = createPrepared_;
+    struct PreparedReleaser {
+        ResponseSetTable& sets;
+        Array<PreparedBody>& bodies;
+
+        ~PreparedReleaser() {
+            for (usize index = bodies.Size(); index > 0; --index) {
+                PreparedBody& body = bodies[index - 1];
+                if (body.hasResponseSet) {
+                    sets.Release(body.responseSet);
+                    body.hasResponseSet = false;
+                }
+            }
+
+            while (!bodies.IsEmpty()) {
+                (void)bodies.TryPopBack();
+            }
+        }
+    };
+
+    const PreparedReleaser releaser{responseSets_, prepared};
+    if (auto reserved = prepared.TryReserve(count); !reserved) {
+        return reserved;
+    }
+
+    CreateWarnings warnings;
+    for (usize index = 0; index < count; ++index) {
+        // 용량을 앞에서 잡았다.
+        (void)prepared.TryEmplaceBack(allocator, sharedShapes_);
+        if (auto ready = PrepareBody(descs[index], prepared[index], warnings); !ready) {
+            return ready;
+        }
+    }
+
+    // 장면 body 용량(Jolt body 상한)과 칸·빈 칸 목록·활성 기록·임시 목록 용량을 모두 먼저 잡는다
+    // (넣기 단계가 실패하지 않게).
+    if (static_cast<uint64>(system_.GetNumBodies()) + count > system_.GetMaxBodies()) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    const usize oldSlots = slots_.Size();
+    const usize reused = freeSlots_.Size() < count ? freeSlots_.Size() : count;
+    const usize slotCount = oldSlots + (count - reused);
+    CreateScratch& scratch = createScratch_;
+    scratch.Clear();
+    if (!scratch.indices.TryReserve(count) || !scratch.ids.TryReserve(count) ||
+        !scratch.layers.TryReserve(count) || !scratch.awake.TryReserve(count) ||
+        !scratch.awakeOrder.TryReserve(count) || !scratch.asleep.TryReserve(count) ||
+        !freeSlots_.TryReserve(slotCount) || !slots_.TryReserve(slotCount)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    if (auto reserved = activations_.Reserve(slotCount * DeactivationSlotsPerBody); !reserved) {
+        return reserved;
+    }
+
+    // 2. 넣기: 칸을 CreateBody 차례대로 받고(빈 칸은 목록 끝부터) Jolt body를 만든다(아직 넣지
+    //    않음). Jolt가 거부하면(앞에서 본 용량이라 오지 않아야 한다 — 시험할 길이 없다) 만든 body와
+    //    칸을 받은 차례의 거꾸로 되돌린다(Jolt 빈 ID 목록·장면 빈 칸 목록 순서가 호출 전과 같게).
+    JPH::BodyInterface& bodies = system_.GetBodyInterface();
+    for (usize index = 0; index < count; ++index) {
+        uint32 slotIndex = 0;
+        if (!freeSlots_.IsEmpty()) {
+            slotIndex = freeSlots_.TryPopBack().Value();
+        } else {
+            (void)slots_.TryPushBack(BodySlot(allocator));
+            slotIndex = static_cast<uint32>(slots_.Size() - 1);
+        }
+
+        (void)scratch.indices.TryPushBack(slotIndex);
+        const JPH::BodyCreationSettings settings =
+            MakeBodyCreationSettings(descs[index], prepared[index], slotIndex);
+        JPH::Body* body = bodies.CreateBody(settings);
+        if (body == nullptr) {
+            for (usize made = scratch.ids.Size(); made > 0; --made) {
+                bodies.DestroyBody(scratch.ids[made - 1]);
+            }
+
+            for (usize taken = scratch.indices.Size(); taken > 0; --taken) {
+                if (scratch.indices[taken - 1] >= oldSlots) {
+                    (void)slots_.TryPopBack();
+                } else {
+                    (void)freeSlots_.TryPushBack(scratch.indices[taken - 1]);
+                }
+            }
+
+            return Result<void>::Failure(ErrorCode::CapacityExceeded);
+        }
+
+        const JPH::BodyID id = body->GetID();
+        (void)scratch.ids.TryPushBack(id);
+        (void)scratch.layers.TryPushBack(settings.mObjectLayer);
+        const BodyCreateDesc& desc = descs[index];
+        if (desc.motion == BodyMotion::Dynamic && desc.startAwake) {
+            (void)scratch.awake.TryPushBack(id);
+            (void)scratch.awakeOrder.TryPushBack(id);
+        } else {
+            (void)scratch.asleep.TryPushBack(id);
+        }
+    }
+
+    // broadphase에 묶어 넣는다. AddBodiesPrepare가 배열 순서를 바꾸므로 깨움 방식별 목록을 넘기고,
+    // 깨우기는 넣은 뒤 desc 차례 사본으로 따로 한다(Finalize의 깨우기는 섞인 차례라 활성 목록
+    // 순서가 차례 CreateBody와 달라진다). 생성의 활성은 깨움 이벤트가 아니다(UE 생성 상태 —
+    // 7.1.19절).
+    activations_.SetRecordTransitions(false);
+    if (!scratch.awake.IsEmpty()) {
+        const int awakeCount = static_cast<int>(scratch.awake.Size());
+        const JPH::BodyInterface::AddState state =
+            bodies.AddBodiesPrepare(scratch.awake.Data(), awakeCount);
+        bodies.AddBodiesFinalize(scratch.awake.Data(), awakeCount, state,
+                                 JPH::EActivation::DontActivate);
+        bodies.ActivateBodies(scratch.awakeOrder.Data(), awakeCount);
+    }
+
+    if (!scratch.asleep.IsEmpty()) {
+        const int asleepCount = static_cast<int>(scratch.asleep.Size());
+        const JPH::BodyInterface::AddState state =
+            bodies.AddBodiesPrepare(scratch.asleep.Data(), asleepCount);
+        bodies.AddBodiesFinalize(scratch.asleep.Data(), asleepCount, state,
+                                 JPH::EActivation::DontActivate);
+    }
+
+    activations_.SetRecordTransitions(true);
+    for (usize index = 0; index < count; ++index) {
+        const uint32 slotIndex = scratch.indices[index];
+        FillCreatedSlot(slotIndex, descs[index], prepared[index], scratch.ids[index],
+                        scratch.layers[index], warnings);
+        out[index] = PhysicsBodyHandle{slotIndex, slots_[slotIndex].generation};
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> JoltPhysicsScene::SetBodyIndex(PhysicsBodyHandle body, int32 index) noexcept {
+    AssertNotStepping();
+    if (FindSlot(body) == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    // 루트 부분만 바꾼다(weld 부분은 늘 NoBodyIndex — 9.4절).
+    BodyPart& root = slots_[body.index].parts[0];
+    if (root.bodyIndex == NoBodyIndex || index < 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    root.bodyIndex = index;
+    return Result<void>::Success();
+}
+
+Result<int32> JoltPhysicsScene::BodyIndex(PhysicsBodyHandle body) const noexcept {
+    const BodySlot* slot = FindSlot(body);
+    if (slot == nullptr) {
+        return Result<int32>::Failure(ErrorCode::StaleHandle);
+    }
+
+    return Result<int32>::Success(slot->parts[0].bodyIndex);
 }
 
 void JoltPhysicsScene::DestroyBody(PhysicsBodyHandle body) noexcept {
@@ -747,9 +955,9 @@ void JoltPhysicsScene::SetBodyMotion(PhysicsBodyHandle body, BodyMotion motion,
     ApplyMotionRoles(slot);
     // 전환의 깨움은 이벤트가 아니고 쌓인 이벤트를 지운다(UE SetInstanceSimulatePhysics →
     // WakeInstance — 7.1.19절).
-    WarnSimulatedCylinder(slot);
-    WarnSimulatedTriangleMesh(slot);
-    WarnComplexAsSimpleDynamic(slot);
+    (void)WarnSimulatedCylinder(slot);
+    (void)WarnSimulatedTriangleMesh(slot);
+    (void)WarnComplexAsSimpleDynamic(slot);
     WithoutWakeEvents(slot, wake, [&]() noexcept {
         bodies.SetMotionType(slot.body, JPH::EMotionType::Dynamic,
                              wake ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
@@ -757,32 +965,27 @@ void JoltPhysicsScene::SetBodyMotion(PhysicsBodyHandle body, BodyMotion motion,
     ApplyDegreesOfFreedom(slot);
 }
 
-void JoltPhysicsScene::WarnComplexAsSimpleDynamic(const BodySlot& slot) const noexcept {
-    usize ruled = 0;
-    usize dynamicOnly = 0;
-    for (const BodyShapeElement& element : slot.geometry) {
-        ruled += element.motionRule != BodyElementMotionRule::None ? 1 : 0;
-        dynamicOnly += element.motionRule == BodyElementMotionRule::DynamicOnly ? 1 : 0;
-    }
-
-    if (ruled == 0) {
-        return;
+bool JoltPhysicsScene::WarnComplexAsSimpleDynamic(const BodySlot& slot) const noexcept {
+    const ComplexAsSimpleUse use = ComplexAsSimpleUseOf(slot.geometry.View());
+    if (use == ComplexAsSimpleUse::None) {
+        return false;
     }
 
     const auto index = static_cast<uint64>(&slot - slots_.Data());
-    if (dynamicOnly == 0) {
+    if (use == ComplexAsSimpleUse::NoSimulatedCollision) {
         Log::Warning(LogPhysics,
                      "Physics body #{Slot} simulates with ComplexAsSimple collision but has no "
                      "simple shapes; its triangle mesh does not simulate, so the body has no "
                      "simulated collision",
                      index);
-        return;
+        return true;
     }
 
     Log::Warning(LogPhysics,
                  "Physics body #{Slot} simulates with ComplexAsSimple collision; its simple shapes "
                  "simulate instead of the triangle mesh",
                  index);
+    return true;
 }
 
 void JoltPhysicsScene::ApplyMotionRoles(BodySlot& slot) noexcept {
@@ -812,7 +1015,7 @@ void JoltPhysicsScene::ApplyMotionRoles(BodySlot& slot) noexcept {
     }
 }
 
-void JoltPhysicsScene::WarnSimulatedCylinder(const BodySlot& slot) const noexcept {
+bool JoltPhysicsScene::WarnSimulatedCylinder(const BodySlot& slot) const noexcept {
     // 원기둥은 Jolt에서 가장 불안정한 형상이다(CylinderShape 4.3절 — 캡슐·convex를 권한다).
     // 시뮬레이션에 드는 원기둥만 본다(부분 충돌 켬과 원소 값의 교집합에 Physics — 질의·trigger
     // 원기둥은 아님).
@@ -827,13 +1030,15 @@ void JoltPhysicsScene::WarnSimulatedCylinder(const BodySlot& slot) const noexcep
                              "Physics body #{Slot} simulates a cylinder element; cylinders are the "
                              "least stable simulated shape, prefer a capsule or convex hull",
                              static_cast<uint64>(&slot - slots_.Data()));
-                return;
+                return true;
             }
         }
     }
+
+    return false;
 }
 
-void JoltPhysicsScene::WarnSimulatedTriangleMesh(const BodySlot& slot) const noexcept {
+bool JoltPhysicsScene::WarnSimulatedTriangleMesh(const BodySlot& slot) const noexcept {
     for (const ElementShape& element : slot.elementShapes) {
         if (element.kind == BodyGeometryKind::TriangleMesh && element.simpleQuery) {
             Log::Warning(LogPhysics,
@@ -841,9 +1046,11 @@ void JoltPhysicsScene::WarnSimulatedTriangleMesh(const BodySlot& slot) const noe
                          "are meant for static or kinematic bodies and do not collide with other "
                          "triangle meshes",
                          static_cast<uint64>(&slot - slots_.Data()));
-            return;
+            return true;
         }
     }
+
+    return false;
 }
 
 void JoltPhysicsScene::ApplyDegreesOfFreedom(BodySlot& slot) noexcept {
@@ -1245,8 +1452,8 @@ Result<void> JoltPhysicsScene::ApplyShape(BodySlot& slot, Array<BodyShapeElement
     // 운동 전환의 교체는 전환이 알린다(재질·정점 교체는 형상 역할이 그대로라 알리지 않는다).
     if (slot.motion == BodyMotion::Dynamic && change != ShapeChange::Motion &&
         change != ShapeChange::Material && change != ShapeChange::Deform) {
-        WarnSimulatedTriangleMesh(slot);
-        WarnComplexAsSimpleDynamic(slot);
+        (void)WarnSimulatedTriangleMesh(slot);
+        (void)WarnComplexAsSimpleDynamic(slot);
     }
 
     // 부분이 바뀌면 부분 층·body 층(compound)·알림 표지를 다시 만든다(7.1.24절).
@@ -2394,7 +2601,8 @@ Result<Span<const MovedBody>> JoltPhysicsScene::TakeMovedBodies() noexcept {
         // 같으므로 써도 바뀌지 않는다).
         BodySlot& slot = slots_[handle.index];
         slot.pendingResult = false;
-        // articulated body는 컴포넌트에 쓰지 않는다(컴포넌트가 end physics에서 읽는다 — 9.4절).
+        // 번호 body는 컴포넌트에 쓰지 않는다(뼈 body는 컴포넌트가 end physics에서 읽는다 — 9.4절,
+        // 인스턴스 body는 시뮬레이션하지 않는다 — 13.2절).
         if (slot.parts[0].bodyIndex != NoBodyIndex) {
             continue;
         }
