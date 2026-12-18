@@ -62,6 +62,16 @@ public:
     // path가 같은 구간 자리다. 없으면 -1이다.
     int32 FindRange(Span<const Guid> path) const noexcept;
 
+    // 걷기가 끝까지 갔는가다(WalkHistory가 성공하면 MarkComplete). 끝난 표에서 맵 입력이 연결된
+    // 호출의 구간이 없으면 모으기와 마지막 번역이 어긋난 것이다(InternalError).
+    bool Complete() const noexcept {
+        return complete_;
+    }
+
+    void MarkComplete() noexcept {
+        complete_ = true;
+    }
+
     // other 전체로 바꾼다. 메모리가 모자라면 false다.
     bool CopyFrom(const FrontEntryTable& other) noexcept;
 
@@ -77,6 +87,7 @@ private:
     uint32 lastPathOffset_ = 0;
     uint32 lastPathCount_ = 0;
     bool hasLastPath_ = false;
+    bool complete_ = false;
 };
 
 } // namespace rocks::plume_compiler_detail
