@@ -573,6 +573,10 @@ TEST(Renderer_VolumetricCloudSettingsFromCVars) {
     CHECK(cloud.applyFogLate && !cloud.applyFogOnAllPixel);
     // 고품질 공중 원근(44.5f절 VC6h1 — UE 기본 0).
     CHECK(!cloud.highQualityAerialPerspective);
+    // 빈 공간 건너뛰기(44.5h절 VC7a — UE 기본 끔·40 km·bias 0·모서리 켬).
+    CHECK(!cloud.emptySpaceSkipping && cloud.emptySpaceSkippingVolumeDepthKm == 40.0f &&
+          cloud.emptySpaceSkippingStartTracingSliceBias == 0.0f &&
+          cloud.emptySpaceSkippingSampleCorners);
     // 반투명 위 구름 soft blending(44.5f절 VC6h2 — UE 기본 0.5 km).
     CHECK(cloud.softBlendingDistanceOnTranslucentKm == 0.5f);
     // 늦은 안개의 반투명 위 구름(44.5f절 VC6h3 — UE 기본 0).
@@ -819,6 +823,11 @@ TEST(Renderer_VolumetricCloudConstants) {
         cloud, render::RenderSkyAtmosphereDesc{}, settings, orthographicView);
     CHECK(orthographic.cloudProjection.x == 1.0f && orthographic.cloudProjection.y == 5000.0f);
     CHECK(orthographic.cloudProjection.z == 0.0f && orthographic.cloudProjection.w == 0.0f);
+    // 빈 공간 건너뛰기 칸(44.5h절 VC7a — 기본 slice 625 m, bias 0, 모서리 켬)이다.
+    CHECK(CloudNear(constants.cloudEmptySpaceSkipping.x, 62500.0, 1.0e-2) &&
+          constants.cloudEmptySpaceSkipping.y == 0.0f &&
+          constants.cloudEmptySpaceSkipping.z == 1.0f &&
+          constants.cloudEmptySpaceSkipping.w == 0.0f);
     CHECK(CloudNear(constants.cloudLayerCenterKm.z, -6361.0, 1.0e-3) &&
           CloudNear(constants.cloudLayerCenterKm.w, 6360.0, 1.0e-3));
     CHECK(CloudNear(constants.cloudLayerRadiiKm.x, 6365.0, 1.0e-3) &&
@@ -1357,6 +1366,19 @@ TEST(VolumetricCloud_TraceUsesCompute) {
     render::ApplyVolumetricCloudTraceOutput(constants, false, false, true);
     CHECK(constants.cloudTraceOutput.x == 0.0f && constants.cloudTraceOutput.y == 0.0f &&
           constants.cloudTraceOutput.z == 1.0f && constants.cloudTraceOutput.w == 0.0f);
+
+    // 빈 공간 건너뛰기(44.5h절 VC7a): 요청 ∧ CS ∧ 머티리얼 CS 있음이다. slice 깊이는 max(1, 부피
+    // 깊이) km ÷ 64다.
+    CHECK(render::VolumetricCloudUsesEmptySpaceSkipping(true, true, true));
+    CHECK(!render::VolumetricCloudUsesEmptySpaceSkipping(false, true, true));
+    CHECK(!render::VolumetricCloudUsesEmptySpaceSkipping(true, false, true));
+    CHECK(!render::VolumetricCloudUsesEmptySpaceSkipping(true, true, false));
+    render::VolumetricCloudSettings skipping;
+    CHECK(render::VolumetricCloudEmptySpaceSkippingSliceDepthCm(skipping) == 62500.0);
+    skipping.emptySpaceSkippingVolumeDepthKm = 0.5f;
+    CHECK(render::VolumetricCloudEmptySpaceSkippingSliceDepthCm(skipping) == 100000.0 / 64.0);
+    CHECK(render::VolumetricCloudEmptySpaceSkippingSliceCount == 64u &&
+          render::VolumetricCloudEmptySpaceSkippingResolution == 32u);
 
     // 추적 안 지역 안개 볼륨(44.5g절 VC8d): 볼륨 있음 ∧ 늦은 안개 아님 ∧ capture 아님이다.
     CHECK(render::VolumetricCloudTraceAppliesLocalFogVolumes(true, false, 0, false));

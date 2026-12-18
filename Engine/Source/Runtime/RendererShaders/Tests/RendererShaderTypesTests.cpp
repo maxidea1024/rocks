@@ -101,7 +101,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // VC8a)가 더해졌다. min/max 깊이 추적 CS(머티리얼)·깊이 min/max PS 둘·min/max 재구성 PS
     // 둘·min/max 합성 PS와 표본별 판(44.5g절 VC8c)이 더해졌다. 한 표본 합성 PS와 표본별 판·Mode 2
     // 재구성 PS와 안개 판(44.5g절 VC8e1)이 더해졌다.
-    REQUIRE(types.Size() == 158);
+    REQUIRE(types.Size() == 159);
     // StaticMesh·SkinnedMesh(38.5a절 RS12a)·SkinnedMeshMorph(38.5c절
     // RS12c)·SkinnedMeshCloth(38.5e절 RS12e)다.
     REQUIRE(inputs.Size() == 4);
@@ -142,6 +142,17 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
           cloudMinMax->flags == cloudCompute->flags &&
           cloudMinMax->materialShouldCompile == cloudCompute->materialShouldCompile &&
           cloudMinMax->parameterLayouts.Size() == cloudCompute->parameterLayouts.Size());
+    // 빈 공간 건너뛰기 CS(44.5h절 VC7a)도 같다.
+    const shader::ShaderTypeDesc* cloudSkipping =
+        FindType("VolumetricCloudEmptySpaceSkippingCompute");
+    REQUIRE(cloudSkipping != nullptr);
+    CHECK(cloudSkipping->stage == shader::ShaderStageCompute &&
+          cloudSkipping->sourcePath == cloudCompute->sourcePath &&
+          cloudSkipping->entryPoint == StringView("VolumetricCloudEmptySpaceSkippingCompute") &&
+          cloudSkipping->requiredFeatures == cloudCompute->requiredFeatures &&
+          cloudSkipping->flags == cloudCompute->flags &&
+          cloudSkipping->materialShouldCompile == cloudCompute->materialShouldCompile &&
+          cloudSkipping->parameterLayouts.Size() == cloudCompute->parameterLayouts.Size());
     // min/max 엔진 PS는 같은 원문의 다른 진입점이고, 합성 표본별 판은 MSAA 퍼뮤테이션이다.
     const char* const cloudMinMaxPixels[] = {
         "VolumetricCloudDepthMinMaxPixel",         "VolumetricCloudDepthMinMaxReducePixel",

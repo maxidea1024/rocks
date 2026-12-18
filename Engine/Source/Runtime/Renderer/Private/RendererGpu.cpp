@@ -9717,6 +9717,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 traceInputs.halfDepth = traceDepth;
                 traceInputs.sceneDepthMinMax = cloudSceneDepthMinMax;
                 traceInputs.accumulateHoldout = cloudAccumulateHoldout;
+                // 빈 공간 건너뛰기(44.5h절 VC7a — UE는 반사 렌더링이 아닌 view만)다.
+                traceInputs.emptySpaceSkipping =
+                    view.volumetricCloudSettings.emptySpaceSkipping && !view.reflectionCapture;
                 // 고품질 공중 원근의 직접 배치 view는 추적 크기(= view 크기) 대상에 추적하고 마지막
                 // 구름 위 pass가 장면 색에 섞는다(UE bDisableCloudBlending).
                 if (cloudDirect && !cloudHighQuality) {

@@ -380,6 +380,10 @@ struct alignas(16) VolumetricCloudConstants {
     // 덮는다(VC8d — UE FCloudLocalFogVolume). z가 1이면 추적 CS가 덮개를 쓰기 slot 2에 쓴다(VC8e2 —
     // UE bAccumulateAlphaHoldOut, Mode 3). PS는 셋 다 읽지 않는다(고정 섞기, UE도 CS 전용).
     shader::ShaderFloat4 cloudTraceOutput;
+    // 빈 공간 건너뛰기(44.5h절 VC7a — UE EmptySpaceSkippingSliceDepth·StartTracingSliceBias·
+    // SampleCorners): (slice 깊이 cm, 시작 slice bias, 모서리 표본 1·0, 0)이다. 추적 주 행진의 머티리얼
+    // 구 반지름(0.5 × slice × 1.73)은 켬과 무관하게 x를 쓰고, 빈 공간 건너뛰기 CS가 셋을 읽는다.
+    shader::ShaderFloat4 cloudEmptySpaceSkipping;
 };
 
 // 볼륨 구름 그림자 맵 상수 slot `VolumetricCloudShadow`다(Renderer 44.5d절 VC4 — view·광원마다
@@ -798,6 +802,9 @@ struct alignas(16) MeshPassParameters {
     // 1/4 장면 깊이 min/max(Renderer 44.5g절 VC8c — RG16Float (min, max) device Z, 정수 Load)다.
     // min/max 추적 CS(VolumetricCloudTraceMinMaxCompute)만 묶는다.
     GraphTextureParameter<shader::ShaderTexture2D<>> cloudSceneDepthMinMax;
+    // 빈 공간 건너뛰기 앞 깊이(Renderer 44.5h절 VC7a — R16Float 32 × 32 km, 정수 Load)다. 추적 CS 둘이
+    // 머티리얼에 빈 공간 건너뛰기 출력이 있을 때 읽는다(끄면 1 × 1 검정 — 0이라 건너뛰지 않는다).
+    GraphTextureParameter<shader::ShaderTexture2D<float>> cloudStartTracingDistance;
     // 추적 안 지역 안개 볼륨(Renderer 44.5g절 VC8d — UE FCloudLocalFogVolume): view의 지역 안개
     // 볼륨 값(머리 float4 다섯 + 볼륨마다 일곱)과 tile 목록이다. 추적 CS 둘만 묶는다(이름 표가
     // skin·morph slot 4·5를 이 둘로 바꾼다 — 추적 CS는 정점 입력이 없다).

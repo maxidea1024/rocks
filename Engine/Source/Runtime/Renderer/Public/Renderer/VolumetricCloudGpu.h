@@ -39,6 +39,9 @@ inline constexpr graphics::PixelFormat VolumetricCloudHalfDepthFormat =
 // holdout 덮개 형식이다(44.5g절 VC8e2 — UE PF_R16F, 추적 CS 쓰기 slot 2).
 inline constexpr graphics::PixelFormat VolumetricCloudHoldoutFormat =
     graphics::PixelFormat::R16Float;
+// 빈 공간 건너뛰기 앞 깊이 형식이다(44.5h절 VC7a — UE PF_R16F, km).
+inline constexpr graphics::PixelFormat VolumetricCloudEmptySpaceSkippingFormat =
+    graphics::PixelFormat::R16Float;
 // min/max 갈래(44.5g절 VC8c)의 추적·재구성 깊이 형식((앞, 장면, closest, furthest) km — UE
 // FDepthData 넷)과 1/2·1/4 min/max 장면 깊이 형식((min, max) device Z — UE G16R16F)이다.
 inline constexpr graphics::PixelFormat VolumetricCloudTraceMinMaxDepthFormat =
@@ -213,6 +216,11 @@ struct VolumetricCloudTraceInputs {
     // Mode 3 holdout 덮개를 누적하는가다(44.5g절 VC8e2 — VolumetricCloudAccumulatesHoldout, 직접 배치는
     // 거짓). 참이고 CS 갈래면 결과 holdout(추적 크기 VolumetricCloudHoldoutFormat)을 채운다.
     bool accumulateHoldout = false;
+    // 빈 공간 건너뛰기를 요청하는가다(44.5h절 VC7a — 렌더러가 VolumetricCloudSettings::
+    // emptySpaceSkipping ∧ 반사·하늘빛 capture view 아님으로 준다). CS 갈래이고 머티리얼에 빈 공간
+    // 건너뛰기 CS가 있으면 추적 앞에 그 pass를 넣고 추적 CS가 앞 깊이를 읽는다
+    // (VolumetricCloudUsesEmptySpaceSkipping). 아니면 추적 CS는 1 × 1 검정을 읽는다.
+    bool emptySpaceSkipping = false;
     // 1/4 min/max 장면 깊이(44.5g절 VC8c — AddVolumetricCloudDepthMinMaxPasses)다. 있으면 min/max
     // 추적 CS로 그리고(halfDepth는 장면 깊이 — 읽지 않는다) 결과에 closest(secondary)가 있다.
     // 렌더러는 RendererGpu::VolumetricCloudTraceMinMax가 참일 때만 넣는다(아니면 InvalidArgument).

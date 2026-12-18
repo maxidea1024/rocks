@@ -453,6 +453,15 @@ void ApplyVolumetricCloudHighQualityAerialPerspective(VolumetricCloudConstants& 
     constants.cloudHighQuality = CloudFloat4(1.0, skyInMainPass ? 1.0 : 0.0, 0.0, 0.0);
 }
 
+double
+VolumetricCloudEmptySpaceSkippingSliceDepthCm(const VolumetricCloudSettings& settings) noexcept {
+    const double volumeKm =
+        math::Max(static_cast<double>(VolumetricCloudMinEmptySpaceSkippingVolumeDepthKm),
+                  static_cast<double>(settings.emptySpaceSkippingVolumeDepthKm));
+    return volumeKm * VolumetricCloudKilometersToCentimeters /
+           static_cast<double>(VolumetricCloudEmptySpaceSkippingSliceCount);
+}
+
 void ApplyVolumetricCloudTraceOutput(VolumetricCloudConstants& constants, bool blendSceneColor,
                                      bool localFogVolumes, bool accumulateHoldout) noexcept {
     constants.cloudTraceOutput =
@@ -539,6 +548,12 @@ VolumetricCloudConstants ComputeVolumetricCloudConstants(
     constants.cloudControl = {static_cast<uint32>(cloud.tracingMaxDistanceMode),
                               settings.sampleMinCount, settings.sampleClampCount,
                               math::Max(settings.stepSizeOnZeroConservativeDensity, 1u)};
+    // 빈 공간 건너뛰기(44.5h절 VC7a)의 slice 깊이·시작 bias·모서리 표본이다. 켬과 무관하게 싣는다(추적
+    // 주 행진의 머티리얼 구 반지름 — UE도 늘 싣는다).
+    constants.cloudEmptySpaceSkipping =
+        CloudFloat4(VolumetricCloudEmptySpaceSkippingSliceDepthCm(settings),
+                    static_cast<double>(settings.emptySpaceSkippingStartTracingSliceBias),
+                    settings.emptySpaceSkippingSampleCorners ? 1.0 : 0.0, 0.0);
     constants.cloudGroundAlbedo = CloudFloat4(cloud.groundAlbedo, 0.0);
     constants.cloudLight0Direction =
         CloudFloat4(view.lights[0].toLight, view.lights[0].enabled ? 1.0 : 0.0);

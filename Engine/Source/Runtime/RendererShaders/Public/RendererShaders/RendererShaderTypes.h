@@ -245,6 +245,14 @@ inline constexpr char VolumetricCloudTraceSecondaryOutputName[] =
     "VolumetricCloudTraceSecondaryOutput";
 // 일반 추적 CS의 쓰기 slot 2(44.5g절 VC8e2 — UE OutCloudAlphaHoldout, R16Float holdout 덮개)다.
 inline constexpr char VolumetricCloudTraceHoldoutOutputName[] = "VolumetricCloudTraceHoldoutOutput";
+// 빈 공간 건너뛰기 CS(44.5h절 VC7a — UE FRenderVolumetricCloudEmptySpaceSkippingCS): 추적 CS와 같은
+// 원문·거르기·요구 기능·파라미터이고 진입점만 다르다. 쓰기 slot 0이 앞 깊이
+// (VolumetricCloudEmptySpaceSkippingOutputName — R16Float km)이고 묶음은 1 × 1 × 64(Renderer
+// VolumetricCloudEmptySpaceSkippingSliceCount) 스레드다.
+ROCKS_SHADER_TYPE_NAME(VolumetricCloudEmptySpaceSkippingComputeType,
+                       "VolumetricCloudEmptySpaceSkippingCompute");
+inline constexpr char VolumetricCloudEmptySpaceSkippingOutputName[] =
+    "VolumetricCloudEmptySpaceSkippingOutput";
 // 추적 CS 둘이 읽는 지역 안개 볼륨 버퍼(44.5g절 VC8d — MeshPassParameters 멤버, 버퍼 view slot
 // 4·5)의 이름이다.
 inline constexpr char VolumetricCloudTraceLocalFogVolumeDataName[] = "cloudLocalFogVolumeData";

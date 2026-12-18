@@ -226,7 +226,12 @@ enum class VolumetricCloudSceneMode : rocks::uint8 {
     CloudTemporalFull,
     // 장면 CL Mode 3 holdout 덮개(44.5g절 VC8e2): Mode 3 run(CloudFullTrace)에 출력 알파 전파,
     // 렌더러 primitive alpha holdout 지원과 구름 holdout을 켠 run이다(CS 추적이면 덮개 누적).
-    CloudFullTraceHoldout
+    CloudFullTraceHoldout,
+    // 장면 CL 빈 공간 건너뛰기(44.5h절 VC7a): 구름 run(Cloud)에 CVar
+    // render.volumetric_cloud.empty_space_skipping을 켜고 구름을 빈 공간 출력 노드 머티리얼(모든
+    // slice에 매질 — M_VolumeEmptySpaceFull, 매질 없음 — M_VolumeEmptySpaceNone)로 바꾼 run이다.
+    CloudEmptySpaceFull,
+    CloudEmptySpaceNone
 };
 
 // 장면 CL MSAA run의 요청 표본 수다(44.5f절 VC6g).
@@ -265,6 +270,14 @@ inline constexpr rocks::uint32 VolumetricCloudComputeSceneRunCount = 1;
 // run 프레임 수(4 × 4 순환 한 번 + 1 — 마지막 프레임 번호가 다시 1이다)다.
 inline constexpr rocks::uint32 VolumetricCloudRenderTargetSceneRunCount = 3;
 inline constexpr rocks::uint32 VolumetricCloudSceneFullTemporalFrames = 17;
+
+// 장면 CL 빈 공간 건너뛰기 run 수와, CVar를 켜는 run인가다(44.5h절 VC7a).
+inline constexpr rocks::uint32 VolumetricCloudEmptySpaceSceneRunCount = 2;
+
+constexpr bool VolumetricCloudSceneEmptySpace(VolumetricCloudSceneMode mode) noexcept {
+    return mode == VolumetricCloudSceneMode::CloudEmptySpaceFull ||
+           mode == VolumetricCloudSceneMode::CloudEmptySpaceNone;
+}
 
 // 장면 CL 구름 holdout run 수다(44.5f절 VC6i).
 inline constexpr rocks::uint32 VolumetricCloudHoldoutSceneRunCount = 3;
@@ -820,6 +833,16 @@ void CheckVolumetricCloudWaterScene(
 // 두 단계로 컴파일 — 텍셀마다 상대 1%·절대 1e-3 × 노출, 어긋남 1% 이하).
 void CheckVolumetricCloudComputeScene(
     const VolumetricCloudSceneReadback& pixelRun,
+    const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount],
+    VolumetricCloudSceneCheck check) noexcept;
+
+// 장면 CL 빈 공간 건너뛰기 run 둘(44.5h절 VC7a — CloudEmptySpaceFull·None)을 기본 묶음(cloudRuns
+// 0 구름 없음·1 구름)과 대조한다. 두 run의 CVar 표지가 켜져 있다. Full은 추적 텍스처가 구름 run과
+// 같다(모든 slice에 매질 — 앞 깊이 0). None은 CS 추적이면 추적 텍셀마다 휘도 0·투과율 1이고 장면
+// 색이 구름 없음 run과 같다(앞 깊이 40 km가 층 구간보다 멀다), PS 추적(OpenGL)이면 구름 run과
+// 같다. 허용은 VC8a 대조와 같다(텍셀마다 상대 1%·절대 1e-3 × 노출, 어긋남 1% 이하).
+void CheckVolumetricCloudEmptySpaceScene(
+    const VolumetricCloudSceneReadback (&runs)[VolumetricCloudEmptySpaceSceneRunCount],
     const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount],
     VolumetricCloudSceneCheck check) noexcept;
 

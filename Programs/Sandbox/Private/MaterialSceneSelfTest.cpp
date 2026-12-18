@@ -248,6 +248,10 @@ enum class TestMaterial : uint8 {
     // 반투명 holdout 블렌드(46.7절 HO4 — Unlit AlphaHoldout, 발광 (0.9, 0.2, 0.1), opacity 0.35,
     // 장면 TH만 쓴다).
     AlphaHoldout,
+    // Volume 빈 공간 건너뛰기(44.5h절 VC7a — M_VolumeConstantRayMarch + 출력 노드 ContainsMatter
+    // 1·0, 장면 CL 빈 공간 run만 쓴다).
+    VolumeEmptySpaceFull,
+    VolumeEmptySpaceNone,
     Count
 };
 
@@ -336,7 +340,9 @@ constexpr const char* MaterialPaths[] = {"/Game/Materials/M_UnlitConstant",
                                          "/Game/Materials/M_VolumeConstantRayMarch",
                                          "/Game/Materials/M_VolumeGroundContribution",
                                          "/Game/Materials/M_TranslucentCloudFogging",
-                                         "/Game/Materials/M_AlphaHoldout"};
+                                         "/Game/Materials/M_AlphaHoldout",
+                                         "/Game/Materials/M_VolumeEmptySpaceFull",
+                                         "/Game/Materials/M_VolumeEmptySpaceNone"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
@@ -360,7 +366,8 @@ constexpr float ConstantEmissive[][3] = {
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.25f, 0.25f, 0.25f}, {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.002f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.002f, 0.0f, 0.0f},
-    {0.002f, 0.0f, 0.0f},  {0.2f, 0.3f, 0.4f},   {0.9f, 0.2f, 0.1f}};
+    {0.002f, 0.0f, 0.0f},  {0.2f, 0.3f, 0.4f},   {0.9f, 0.2f, 0.1f}, {0.002f, 0.0f, 0.0f},
+    {0.002f, 0.0f, 0.0f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1442,9 +1449,11 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator) {
-        static_assert(TestMaterialCount == 75, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 77, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -6891,6 +6900,8 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     // 고품질 공중 원근 run(44.5f절 VC6h1)은 CVar
     // render.volumetric_cloud.high_quality_aerial_perspective를 켠다.
     desc.volumetricCloud.highQualityAerialPerspective = VolumetricCloudSceneHighQuality(mode);
+    // 빈 공간 run(44.5h절 VC7a)은 CVar render.volumetric_cloud.empty_space_skipping을 켠다.
+    desc.volumetricCloud.emptySpaceSkipping = VolumetricCloudSceneEmptySpace(mode);
     // PS 강제 run(44.5g절 VC8a)은 CVar render.volumetric_cloud.disable_compute를 켠다.
     desc.volumetricCloud.disableCompute = mode == VolumetricCloudSceneMode::CloudPixelShader ||
                                           mode == VolumetricCloudSceneMode::CloudOrthoPixelShader;
@@ -7121,7 +7132,12 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         // 장면 CL·맵 없는 CS run은 ray march 머티리얼, 맵을 만들거나 읽는 CS run은 노드 없는
         // 머티리얼(경계 run은 반공간)이다(44.5d절 VC4b).
         TestMaterial cloudMaterial = TestMaterial::VolumeConstant;
-        if (mode == VolumetricCloudSceneMode::CloudGround) {
+        if (mode == VolumetricCloudSceneMode::CloudEmptySpaceFull) {
+            // 빈 공간 run(44.5h절 VC7a)은 출력 노드 머티리얼이다(매질은 ray march 머티리얼과 같다).
+            cloudMaterial = TestMaterial::VolumeEmptySpaceFull;
+        } else if (mode == VolumetricCloudSceneMode::CloudEmptySpaceNone) {
+            cloudMaterial = TestMaterial::VolumeEmptySpaceNone;
+        } else if (mode == VolumetricCloudSceneMode::CloudGround) {
             // 지면 run(44.5f절 VC6f)은 지면 기여 머티리얼이다.
             cloudMaterial = TestMaterial::VolumeGroundContribution;
         } else if (VolumetricCloudSceneRayMarchShadow(mode)) {
@@ -16637,6 +16653,21 @@ ROCKS_NOINLINE void RunVolumetricCloudComputeScene(
     CheckVolumetricCloudComputeScene(runs[0], cloudRuns, &Check);
 }
 
+// 장면 CL 빈 공간 건너뛰기 run 둘(44.5h절 VC7a)이다. cloudRuns는 구름 없음·구름 run이 든 기본
+// 묶음이다.
+ROCKS_NOINLINE void RunVolumetricCloudEmptySpaceScenes(
+    const VolumetricCloudSceneTarget& target,
+    const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount]) noexcept {
+    VolumetricCloudSceneReadback runs[] = {VolumetricCloudSceneReadback(target.allocator),
+                                           VolumetricCloudSceneReadback(target.allocator)};
+    const VolumetricCloudSceneMode modes[] = {VolumetricCloudSceneMode::CloudEmptySpaceFull,
+                                              VolumetricCloudSceneMode::CloudEmptySpaceNone};
+    static_assert(sizeof(modes) / sizeof(modes[0]) == VolumetricCloudEmptySpaceSceneRunCount);
+    RunVolumetricCloudSceneModes(target, modes, runs);
+
+    CheckVolumetricCloudEmptySpaceScene(runs, cloudRuns, &Check);
+}
+
 // 장면 CL 볼륨 렌더 타깃 Mode 3·2 run 둘(44.5g절 VC8e1)과 Mode 3 holdout run(VC8e2)이다.
 // cloudRuns는 구름 없음·구름 run이 든 기본 묶음이다.
 ROCKS_NOINLINE void RunVolumetricCloudRenderTargetScenes(
@@ -17026,6 +17057,7 @@ ROCKS_NOINLINE void RunVolumetricCloudScenes(graphics::Device& device, Allocator
     RunVolumetricCloudWaterScenes(target, cloudRuns);
     RunVolumetricCloudComputeScene(target, cloudRuns);
     RunVolumetricCloudRenderTargetScenes(target, cloudRuns);
+    RunVolumetricCloudEmptySpaceScenes(target, cloudRuns);
 }
 
 // 장면 LF(지역 안개 볼륨 — 40.5e절 LFV1·40.5f절 LFV2·44.5f절 VC6c1): 볼륨 하나·겹침·우선순위·빈

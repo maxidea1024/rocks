@@ -482,6 +482,34 @@ constinit CVar<int32> VolumetricCloudDisableComputeVar =
               "is available (UE r.VolumetricCloud.DisableCompute).")
         .Range(0, 1);
 
+constinit CVar<int32> VolumetricCloudEmptySpaceSkippingVar =
+    cvar::Var("render.volumetric_cloud.empty_space_skipping", 0)
+        .Help("Before tracing volumetric clouds with the compute shader, evaluate the material's "
+              "empty space skipping output on a 32 x 32 view grid of depth slices and start each "
+              "ray at the first slice that may contain matter (not for reflection captures — UE "
+              "r.VolumetricCloud.EmptySpaceSkipping).")
+        .Range(0, 1);
+
+constinit CVar<float> VolumetricCloudEmptySpaceSkippingVolumeDepthVar =
+    cvar::Var("render.volumetric_cloud.empty_space_skipping.volume_depth",
+              VolumetricCloudDefaultEmptySpaceSkippingVolumeDepthKm)
+        .Help("Depth in kilometers covered by the empty space skipping slices; values below 1 "
+              "are used as 1 (UE r.VolumetricCloud.EmptySpaceSkipping.VolumeDepth).")
+        .Range(0.0f, 65504.0f);
+
+constinit CVar<float> VolumetricCloudEmptySpaceSkippingStartTracingSliceBiasVar =
+    cvar::Var("render.volumetric_cloud.empty_space_skipping.start_tracing_slice_bias", 0.0f)
+        .Help("Slices added to the first empty space skipping slice that may contain matter "
+              "before it becomes the tracing start depth (UE "
+              "r.VolumetricCloud.EmptySpaceSkipping.StartTracingSliceBias).")
+        .Range(-64.0f, 64.0f);
+
+constinit CVar<int32> VolumetricCloudEmptySpaceSkippingSampleCornersVar =
+    cvar::Var("render.volumetric_cloud.empty_space_skipping.sample_corners", 1)
+        .Help("Also evaluate the eight corners of each empty space skipping slice cell, not only "
+              "its center (UE r.VolumetricCloud.EmptySpaceSkipping.SampleCorners).")
+        .Range(0, 1);
+
 constinit CVar<int32> VolumetricCloudApplyFogLateVar =
     cvar::Var("render.volumetric_cloud.apply_fog_late", 1)
         .Help("Apply the height fog, local fog volumes and volumetric fog over clouds when "
@@ -1059,6 +1087,13 @@ VolumetricCloudSettings VolumetricCloudSettingsFromCVars() noexcept {
     settings.highQualityAerialPerspective =
         VolumetricCloudHighQualityAerialPerspectiveVar.Get() != 0;
     settings.disableCompute = VolumetricCloudDisableComputeVar.Get() != 0;
+    settings.emptySpaceSkipping = VolumetricCloudEmptySpaceSkippingVar.Get() != 0;
+    settings.emptySpaceSkippingVolumeDepthKm =
+        VolumetricCloudEmptySpaceSkippingVolumeDepthVar.Get();
+    settings.emptySpaceSkippingStartTracingSliceBias =
+        VolumetricCloudEmptySpaceSkippingStartTracingSliceBiasVar.Get();
+    settings.emptySpaceSkippingSampleCorners =
+        VolumetricCloudEmptySpaceSkippingSampleCornersVar.Get() != 0;
     settings.applyFogLate = VolumetricCloudApplyFogLateVar.Get() != 0;
     settings.applyFogOnAllPixel = VolumetricCloudApplyFogOnAllPixelVar.Get() != 0;
     settings.softBlendingDistanceOnTranslucentKm =

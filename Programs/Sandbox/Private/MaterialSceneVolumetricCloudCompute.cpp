@@ -101,6 +101,87 @@ void CheckVolumetricCloudComputeScene(
           "scene CL compute tracing composes like the pixel shader tracing");
 }
 
+void CheckVolumetricCloudEmptySpaceScene(
+    const VolumetricCloudSceneReadback (&runs)[VolumetricCloudEmptySpaceSceneRunCount],
+    const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount],
+    VolumetricCloudSceneCheck check) noexcept {
+    const VolumetricCloudSceneReadback& empty = cloudRuns[0];
+    const VolumetricCloudSceneReadback& cloud = cloudRuns[1];
+    const VolumetricCloudSceneReadback& full = runs[0];
+    const VolumetricCloudSceneReadback& none = runs[1];
+    const rocks::usize pixels = static_cast<rocks::usize>(cloud.size.x) * cloud.size.y;
+    const rocks::usize traceTexels =
+        static_cast<rocks::usize>(cloud.traceSize.x) * cloud.traceSize.y;
+    bool read = pixels != 0 && traceTexels != 0 && cloud.view.preExposure > 0.0f &&
+                cloud.present && empty.present && empty.size == cloud.size &&
+                empty.color.Size() == pixels * 8 && cloud.color.Size() == pixels * 8 &&
+                cloud.cloudColor.Size() == traceTexels * 8;
+    for (const VolumetricCloudSceneReadback& run : runs) {
+        read = read && run.present && run.size == cloud.size && run.traceSize == cloud.traceSize &&
+               run.color.Size() == pixels * 8 && run.cloudColor.Size() == traceTexels * 8;
+    }
+
+    check(read, "scene CL empty space runs read back their scene colors and cloud traces");
+    if (!read) {
+        return;
+    }
+
+    check(full.cloudSettings.emptySpaceSkipping && none.cloudSettings.emptySpaceSkipping &&
+              !cloud.cloudSettings.emptySpaceSkipping,
+          "scene CL empty space runs enable empty space skipping and the cloud run does not");
+    const double exposure = static_cast<double>(cloud.view.preExposure);
+    const double maxTrace = static_cast<double>(traceTexels) * ComputeMaxMismatchRatio;
+    const double maxScene = static_cast<double>(pixels) * ComputeMaxMismatchRatio;
+    // Full: 모든 slice에 매질이 있어 앞 깊이가 0이다(아무것도 건너뛰지 않는다).
+    const rocks::uint32 fullMismatches = ComputeMismatches(
+        full.cloudColor, cloud.cloudColor, traceTexels, exposure, "empty space full trace");
+    printf("    scene CL empty space full: %u of %u trace texels differ from the cloud run\n",
+           fullMismatches, static_cast<rocks::uint32>(traceTexels));
+    check(fullMismatches <= maxTrace,
+          "scene CL empty space skipping with matter in every slice traces like the cloud run");
+    if (!none.traceComputeExpected) {
+        // PS 추적(OpenGL)은 앞 깊이를 읽지 않는다(UE CS 전용).
+        const rocks::uint32 mismatches = ComputeMismatches(
+            none.cloudColor, cloud.cloudColor, traceTexels, exposure, "empty space none trace");
+        printf("    scene CL empty space none (pixel shader): %u of %u trace texels differ from "
+               "the cloud run\n",
+               mismatches, static_cast<rocks::uint32>(traceTexels));
+        check(mismatches <= maxTrace,
+              "scene CL pixel shader tracing ignores empty space skipping");
+        return;
+    }
+
+    // None(CS): 앞 깊이가 부피 깊이(40 km)라 층 구간(1–2 km 높이를 위로 본다)을 다 건너뛴다.
+    rocks::uint32 traced = 0;
+    for (rocks::usize texel = 0; texel < traceTexels; ++texel) {
+        const double luminance = rocks::math::Max(
+            rocks::math::Max(ComputeHalf(none.cloudColor, texel * 4),
+                             ComputeHalf(none.cloudColor, texel * 4 + 1)),
+            ComputeHalf(none.cloudColor, texel * 4 + 2));
+        const double transmittance = ComputeHalf(none.cloudColor, texel * 4 + 3);
+        if (luminance > ComputeAbsolute * exposure ||
+            rocks::math::Abs(transmittance - 1.0) > ComputeAbsolute) {
+            if (traced == 0) {
+                printf("    scene CL empty space none texel %u: luminance %.5f transmittance "
+                       "%.5f\n",
+                       static_cast<rocks::uint32>(texel), luminance, transmittance);
+            }
+
+            ++traced;
+        }
+    }
+
+    const rocks::uint32 sceneMismatches =
+        ComputeMismatches(none.color, empty.color, pixels, exposure, "empty space none scene", 3);
+    printf("    scene CL empty space none (compute): %u of %u trace texels hold cloud, %u of %u "
+           "scene pixels differ from the run without clouds\n",
+           traced, static_cast<rocks::uint32>(traceTexels), sceneMismatches,
+           static_cast<rocks::uint32>(pixels));
+    check(traced == 0, "scene CL empty space skipping without matter skips the whole layer");
+    check(sceneMismatches <= maxScene,
+          "scene CL empty space skipping without matter composes like the run without clouds");
+}
+
 void CheckVolumetricCloudOrthoComputeScene(const VolumetricCloudSceneReadback& pixelRun,
                                            const VolumetricCloudSceneReadback& ortho,
                                            VolumetricCloudSceneCheck check) noexcept {

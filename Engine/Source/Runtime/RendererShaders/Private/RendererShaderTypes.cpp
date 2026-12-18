@@ -1211,6 +1211,9 @@ constexpr shader::ShaderTypeDesc VolumetricCloudTraceComputeDesc =
 // min/max 깊이 추적 CS(44.5g절 VC8c — UE FCloudMinAndMaxDepth)다.
 constexpr shader::ShaderTypeDesc VolumetricCloudTraceMinMaxComputeDesc =
     MakeVolumetricCloudTraceCompute(VolumetricCloudTraceMinMaxComputeType);
+// 빈 공간 건너뛰기 CS(44.5h절 VC7a — UE FRenderVolumetricCloudEmptySpaceSkippingCS)다.
+constexpr shader::ShaderTypeDesc VolumetricCloudEmptySpaceSkippingComputeDesc =
+    MakeVolumetricCloudTraceCompute(VolumetricCloudEmptySpaceSkippingComputeType);
 
 // 볼륨 구름 그림자 맵 추적(44.5d절 VC4)이다: 추적 PS와 같은 거르기(Volume 영역)의 머티리얼 PS,
 // 파라미터는 메시 pass 넷·VolumetricCloudShadow(층 기하 포함)다.
@@ -1797,6 +1800,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &VolumetricCloudTracePixelDesc,
                                                    &VolumetricCloudTraceComputeDesc,
                                                    &VolumetricCloudTraceMinMaxComputeDesc,
+                                                   &VolumetricCloudEmptySpaceSkippingComputeDesc,
                                                    &VolumetricCloudDepthDownsamplePixelDesc,
                                                    &VolumetricCloudDepthMinMaxPixelDesc,
                                                    &VolumetricCloudDepthMinMaxReducePixelDesc,

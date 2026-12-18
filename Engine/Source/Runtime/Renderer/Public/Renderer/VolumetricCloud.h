@@ -109,6 +109,13 @@ inline constexpr uint32 VolumetricCloudSkyAoMaxTraceSampleCount = 65536;
 // 머티리얼 발광 상한(UE MaterialMaxEmissiveValue — 10 bit float 최대)이다.
 inline constexpr uint32 VolumetricCloudSkyCaptureDefaultResolutionDivider = 2;
 inline constexpr uint32 VolumetricCloudSkyCaptureMaxResolutionDivider = 8;
+// 빈 공간 건너뛰기(44.5h절 VC7a — UE r.VolumetricCloud.EmptySpaceSkipping.*)의 부피 깊이 기본값과
+// 아래 끝(km — UE FMath::Max(1, CVar)), slice 수(UE ThreadGroupSizeZ 64 — CS 묶음 z), 앞 깊이 텍스처
+// 한 변(UE 32)이다.
+inline constexpr float VolumetricCloudDefaultEmptySpaceSkippingVolumeDepthKm = 40.0f;
+inline constexpr float VolumetricCloudMinEmptySpaceSkippingVolumeDepthKm = 1.0f;
+inline constexpr uint32 VolumetricCloudEmptySpaceSkippingSliceCount = 64;
+inline constexpr uint32 VolumetricCloudEmptySpaceSkippingResolution = 32;
 inline constexpr double VolumetricCloudSkyCaptureMaxEmissive = 64512.0;
 
 // 설정(render.volumetric_cloud.*)이다.
@@ -144,6 +151,15 @@ struct VolumetricCloudSettings {
     // CS 추적을 끄는가다(44.5g절 VC8a — UE r.VolumetricCloud.DisableCompute, 기본 0). 끄면 모든
     // 추적이 PS다.
     bool disableCompute = false;
+    // 빈 공간 건너뛰기(44.5h절 VC7a — UE r.VolumetricCloud.EmptySpaceSkipping, 기본 끔)다. 켜면 추적
+    // CS 앞에서 머티리얼 출력 노드(VolumetricCloudEmptySpaceSkippingOutput)로 view 32 × 32 칸마다 매질이
+    // 시작하는 깊이를 구하고 추적이 그 앞을 건너뛴다(반사·하늘빛 capture view는 하지 않는다). 부피
+    // 깊이(km — 쓸 때 1 이상, UE .VolumeDepth 40), 시작 slice bias(UE .StartTracingSliceBias 0), 모서리
+    // 표본(UE .SampleCorners 1 — 켜면 slice마다 중심과 모서리 여덟)이다.
+    bool emptySpaceSkipping = false;
+    float emptySpaceSkippingVolumeDepthKm = VolumetricCloudDefaultEmptySpaceSkippingVolumeDepthKm;
+    float emptySpaceSkippingStartTracingSliceBias = 0.0f;
+    bool emptySpaceSkippingSampleCorners = true;
     // 구름 안개(44.5f절 VC6b): 늦게 적용(합성 PS — UE r.VolumetricCloud.ApplyFogLate, 기본 켬, VRT
     // Mode 0일 때만)과 모든 추적 픽셀에 적용(UE r.VolumetricCloud.ApplyFogOnAllPixel, 기본 끔)이다.
     bool applyFogLate = true;
@@ -486,6 +502,20 @@ constexpr bool VolumetricCloudSceneColorStorage(bool directBlend, uint32 sampleC
                                                 bool disableCompute,
                                                 bool colorStorage) noexcept {
     return directBlend && sampleCount == 1 && !disableCompute && colorStorage;
+}
+
+// 빈 공간 건너뛰기 slice 깊이(cm — 44.5h절 VC7a, UE GetEmptySpaceSkippingSliceDepth)다: max(1, 부피
+// 깊이) km ÷ slice 수(VolumetricCloudEmptySpaceSkippingSliceCount). 예: 기본 40 km면 62500 cm다.
+ROCKS_RENDERER_API double
+VolumetricCloudEmptySpaceSkippingSliceDepthCm(const VolumetricCloudSettings& settings) noexcept;
+
+// 빈 공간 건너뛰기를 하는가다(44.5h절 VC7a — UE ShouldUseComputeCloudEmptySpaceSkipping ∧ 반사 아님):
+// 요청(설정 켬 ∧ 반사·하늘빛 capture view 아님 — VolumetricCloudTraceInputs::emptySpaceSkipping) ∧
+// 추적 CS 갈래(VolumetricCloudTraceUsesCompute) ∧ 머티리얼에 빈 공간 건너뛰기 CS 있음. 예:
+// VolumetricCloudUsesEmptySpaceSkipping(true, true, true)는 참이고 PS 갈래면 거짓이다.
+constexpr bool VolumetricCloudUsesEmptySpaceSkipping(bool requested, bool compute,
+                                                     bool shader) noexcept {
+    return requested && compute && shader;
 }
 
 // 추적 출력 칸(44.5g절 VC8b — cloudTraceOutput)을 싣는다. blendSceneColor는 추적이 장면 색에 바로

@@ -1391,6 +1391,9 @@ private:
         // min/max 깊이 추적 CS(44.5g절 VC8c — 같은 형식 조건)다.
         MaterialPassShaders volumetricCloudMinMaxCompute;
         bool hasVolumetricCloudMinMaxCompute = false;
+        // 빈 공간 건너뛰기 CS(44.5h절 VC7a — 같은 형식 조건)다.
+        MaterialPassShaders volumetricCloudEmptySpaceSkipping;
+        bool hasVolumetricCloudEmptySpaceSkipping = false;
         // 볼륨 구름 그림자 맵 추적 PS(44.5d절 VC4 — Volume 영역만)다.
         MaterialPassShaders volumetricCloudShadow;
         bool hasVolumetricCloudShadow = false;
@@ -1524,6 +1527,14 @@ private:
         PipelineCache& cache, Array<ImportedTexture>& importedTextures,
         const MeshPassParameters& sceneParameters, const SharedConstantBindings& bindings,
         RenderMaterialId cloudMaterial, const VolumetricCloudTraceInputs& inputs) noexcept;
+    // 빈 공간 건너뛰기 pass를 넣고 앞 깊이(32 × 32 VolumetricCloudEmptySpaceSkippingFormat)를 돌려준다
+    // (44.5h절 VC7a — 추적 pass가 CS 갈래에서 부른다). 기록하지 못하면 null(Error 한 번 — 추적은 검정을
+    // 읽어 건너뛰지 않는다)이다.
+    Result<GraphTexture> AddVolumetricCloudEmptySpaceSkippingPass(
+        graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
+        PipelineCache& cache, Array<ImportedTexture>& importedTextures,
+        const MeshPassParameters& sceneParameters, const SharedConstantBindings& bindings,
+        RenderMaterialId cloudMaterial, MaterialGpu& material) noexcept;
     // view 하나의 구름 그림자 맵을 대기 광원마다 만든다(44.5d절 VC4 — 추적 PS → 1/2 추적이면
     // 복제 CS → 공간 필터 CS 반복, 최종·추적 결과를 export). 맵을 원하지 않는 광원은 null이다.
     // skyAoSpace가 있고 view가 원하면 구름 sky AO 맵도 만든다(44.5e절 VC5b — 같은 추적 PS → 설정이
