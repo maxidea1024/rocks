@@ -811,6 +811,10 @@ struct alignas(16) MeshPassParameters {
     // skin·morph slot 4·5를 이 둘로 바꾼다 — 추적 CS는 정점 입력이 없다).
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> cloudLocalFogVolumeData;
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> cloudLocalFogVolumeTiles;
+    // 이종 볼륨 광원 번호 목록(Renderer 47.5b절 HV2 — view 광원 데이터 번호, 볼륨마다 offset·수는
+    // HeterogeneousVolume 상수)이다. 단일 산란 CS만 묶는다(이름 테이블이 skin slot 4를 이것으로
+    // 바꾼다).
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> heterogeneousVolumeLights;
 };
 
 // Forward+ screen-space 반사 상수 slot `ForwardScreenSpaceReflections`다(Renderer 34.2절 RS10d — UE
@@ -1137,6 +1141,13 @@ struct alignas(16) VolumetricCloudComposeParameters {
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> localFogVolumeData;
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> localFogVolumeTiles;
     GraphTextureParameter<shader::ShaderTexture2D<>> localFogVolumeSkyIrradiance;
+};
+
+// 이종 볼륨 합성 PS의 파라미터 구조체다(Renderer 47.5b절 HV2 — 엔진 타입
+// HeterogeneousVolumeComposePixel): 휘도 타깃(rgb 휘도 × 노출 전 배율, a 투과율 — 정수 Load)이다.
+ROCKS_SHADER_PARAMETERS(Name = "HeterogeneousVolumeCompose")
+struct alignas(16) HeterogeneousVolumeComposeParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> heterogeneousVolumeRadiance;
 };
 
 // 볼륨 구름 합성 PS의 표본별 판 파라미터 구조체다(Renderer 44.5f절 VC6g — 엔진 타입
@@ -2029,6 +2040,33 @@ struct alignas(16) DecalConstants {
     shader::ShaderFloat4 decalParams;
     // decal 색이다(UE DecalColorParam).
     shader::ShaderFloat4 decalColor;
+};
+
+// 이종 볼륨 단일 산란 dispatch마다의 상수다(Renderer 47.5b절 HV2 — UE
+// FRenderSingleScatteringWithLiveShadingCS 파라미터의 볼륨·광선 몫, PerDraw 상수 블록: dispatch마다
+// SetConstantData). Renderer/HeterogeneousVolume.h ComputeHeterogeneousVolumeConstants가 채운다.
+// 셰이더(/Engine/Private/HeterogeneousVolumes/HeterogeneousVolumeSingleScattering.rsf)는 멤버 이름
+// 그대로 읽는다. 행렬은 행 벡터(p·M)다.
+ROCKS_SHADER_PARAMETERS(Name = "HeterogeneousVolume")
+struct alignas(16) HeterogeneousVolumeConstants {
+    // instance(voxel 격자) → translated world(UE LocalToWorld = InstanceToLocal × LocalToWorld,
+    // 카메라 기준)와 그 역행렬이다.
+    shader::ShaderFloat4x4 hvLocalToTranslated;
+    shader::ShaderFloat4x4 hvTranslatedToLocal;
+    // instance → 상대 world(hvPositionHigh 기준 — 머티리얼 primitive 값, decal과 같은 규칙)와
+    // (instance 원점 world 상위 xyz, 0)이다.
+    shader::ShaderFloat4x4 hvLocalToRelative;
+    shader::ShaderFloat4 hvPositionHigh;
+    // (local bounds 중심 xyz, 최대 추적 거리 cm)와 (local bounds 반 크기 xyz, 최대 step 수 —
+    // float)다.
+    shader::ShaderFloat4 hvBoundsOrigin;
+    shader::ShaderFloat4 hvBoundsExtent;
+    // (voxel 해상도 xyz — float, 0)이다.
+    shader::ShaderFloat4 hvResolution;
+    // (step 크기 — 0 이하면 voxel에서, step 계수, 그림자 step 크기, 그림자 step 계수)다.
+    shader::ShaderFloat4 hvSteps;
+    // (광원 번호 목록 offset, 광원 수, 0, 0)이다.
+    shader::ShaderUint4 hvLights;
 };
 
 } // namespace rocks::render

@@ -1,0 +1,227 @@
+#include "MaterialSceneHeterogeneousVolume.h"
+
+#include <Core/Math/Float16.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Math/Vector4.h>
+#include <Renderer/HeterogeneousVolume.h>
+#include <stdio.h>
+#include <string.h>
+
+// 장면 HV(이종 볼륨 — Docs/Design/Renderer 47.5b절 HV2) 값·CPU 참조다.
+namespace sandbox {
+
+namespace {
+
+// 해(광원 쪽 위)와 밝기다.
+const rocks::Vec3d SceneHvToLight(0.0, 0.0, 1.0);
+constexpr double SceneHvLightLevel = 3.0;
+// 원본 M_VolumeConstant의 상수(albedo·소멸 1/local unit·발광)다.
+const rocks::Vec3 SceneHvAlbedo(0.8f, 0.6f, 0.4f);
+constexpr float SceneHvExtinction = 0.002f;
+const rocks::Vec3 SceneHvEmissive(0.002f, 0.0f, 0.0f);
+// reversed-Z 근평면 장치 깊이다.
+constexpr double SceneHvNearDeviceDepth = 1.0;
+// 가운데 표본 픽셀과 볼륨에서 먼 픽셀의 가운데 거리(px — 볼륨 투영 반 폭 약 20 + 여유)다.
+constexpr rocks::int32 SceneHvCenterPixel = 128;
+constexpr rocks::int32 SceneHvFarDistance = 48;
+// 대조 허용 오차(47.5b절 상대 1e−2 — RGBA16Float 반올림 몫 절대 1e−4)와 같음 허용 오차다.
+constexpr double SceneHvRelativeTolerance = 1.0e-2;
+constexpr double SceneHvAbsoluteTolerance = 1.0e-4;
+constexpr double SceneHvSameTolerance = 1.0e-4;
+
+double SceneHvHalfAt(const rocks::Array<rocks::uint8>& bytes, rocks::usize index) noexcept {
+    rocks::uint16 half = 0;
+    memcpy(&half, bytes.Data() + index * 2, sizeof(half));
+    return rocks::Float16{half}.ToFloat();
+}
+
+rocks::Vec3d SceneHvPixel(const HeterogeneousVolumeSceneReadback& run, rocks::int32 x,
+                          rocks::int32 y) noexcept {
+    const rocks::usize pixel = static_cast<rocks::usize>(y) * run.size.x + x;
+    return rocks::Vec3d(SceneHvHalfAt(run.color, pixel * 4),
+                        SceneHvHalfAt(run.color, pixel * 4 + 1),
+                        SceneHvHalfAt(run.color, pixel * 4 + 2));
+}
+
+// 픽셀 중심의 카메라 광선 방향이다(AA 없음 — jitter 0).
+rocks::Vec3d SceneHvRay(const rocks::render::RenderView& view, rocks::int32 x,
+                        rocks::int32 y) noexcept {
+    const double ndcX = (x + 0.5) / view.renderSize.x * 2.0 - 1.0;
+    const double ndcY = 1.0 - (y + 0.5) / view.renderSize.y * 2.0;
+    const rocks::Vec4d nearPoint = view.clipToTranslatedWorld.TransformVector4(
+        rocks::Vec4d(ndcX, ndcY, SceneHvNearDeviceDepth, 1.0));
+    return rocks::Vec3d(nearPoint.x / nearPoint.w, nearPoint.y / nearPoint.w,
+                        nearPoint.z / nearPoint.w)
+        .TryNormalize()
+        .Value();
+}
+
+// 셰이더와 같은 단계 적분이다(local 공간 — 배율이 고르니 방향은 world와 같다).
+rocks::Vec3d SceneHvExpected(const HeterogeneousVolumeSceneReadback& run, rocks::int32 x,
+                             rocks::int32 y) noexcept {
+    const rocks::Vec3d ray = SceneHvRay(run.view, x, y);
+    const rocks::Vec3d origin =
+        (run.view.cameraLocation - HeterogeneousVolumeSceneCenter) /
+        HeterogeneousVolumeSceneWorldPerLocal;
+    const rocks::Vec3 localOrigin(static_cast<float>(origin.x), static_cast<float>(origin.y),
+                                  static_cast<float>(origin.z));
+    const rocks::Vec3 direction(static_cast<float>(ray.x), static_cast<float>(ray.y),
+                                static_cast<float>(ray.z));
+    const float half = static_cast<float>(HeterogeneousVolumeSceneResolution) * 0.5f;
+    const rocks::Vec3 extent(half, half, half);
+    const rocks::IntVec3 resolution(HeterogeneousVolumeSceneResolution,
+                                    HeterogeneousVolumeSceneResolution,
+                                    HeterogeneousVolumeSceneResolution);
+    const rocks::render::HeterogeneousVolumeSettings settings;
+    const rocks::render::RenderHeterogeneousVolumeDesc desc;
+    const rocks::Vec3 center(0.0f, 0.0f, 0.0f);
+    const rocks::render::HeterogeneousVolumeHit hit =
+        rocks::render::IntersectHeterogeneousVolumeBox(localOrigin, direction, center, extent);
+    if (!hit.hit) {
+        return rocks::Vec3d();
+    }
+
+    const float stepSize = rocks::render::HeterogeneousVolumeStepSize(
+        direction, settings.stepSize, desc.stepFactor, extent, resolution);
+    const rocks::render::HeterogeneousVolumeSteps steps =
+        rocks::render::HeterogeneousVolumeStepCount(hit.tMin, hit.tMax, stepSize, extent,
+                                                    settings.maxStepCount);
+    rocks::render::HeterogeneousVolumeReferenceMedium medium;
+    medium.extinction = rocks::Vec3(SceneHvExtinction, SceneHvExtinction, SceneHvExtinction);
+    medium.albedo = SceneHvAlbedo;
+    medium.emission = SceneHvEmissive;
+    const float level = static_cast<float>(SceneHvLightLevel);
+    medium.lightLuminance = rocks::Vec3(level, level, level);
+    medium.toLight = rocks::Vec3(0.0f, 0.0f, 1.0f);
+    medium.shadowTransmittance = true;
+    rocks::render::HeterogeneousVolumeReferenceShadow shadow;
+    shadow.stepSize = settings.shadowStepSize;
+    shadow.stepFactor = desc.shadowStepFactor;
+    shadow.resolution = resolution;
+    shadow.maxStepCount = settings.maxStepCount;
+    shadow.distance = static_cast<float>(rocks::render::HeterogeneousVolumeDirectionalShadowLength /
+                                         HeterogeneousVolumeSceneWorldPerLocal);
+    const rocks::render::HeterogeneousVolumeReferenceResult result =
+        rocks::render::EvaluateHeterogeneousVolumeBox(localOrigin, direction, center, extent,
+                                                      medium, steps, 0.0f, shadow);
+    const double preExposure = run.view.preExposure;
+    return rocks::Vec3d(result.radiance.x, result.radiance.y, result.radiance.z) * preExposure;
+}
+
+bool SceneHvNear(const rocks::Vec3d& actual, const rocks::Vec3d& expected, double relative,
+                 double absolute) noexcept {
+    const double a[3] = {actual.x, actual.y, actual.z};
+    const double e[3] = {expected.x, expected.y, expected.z};
+    for (rocks::uint32 channel = 0; channel < 3; ++channel) {
+        if (rocks::math::Abs(a[channel] - e[channel]) >
+            absolute + relative * rocks::math::Abs(e[channel])) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 두 run의 모든 픽셀이 같은가다.
+bool SceneHvSame(const HeterogeneousVolumeSceneReadback& run,
+                 const HeterogeneousVolumeSceneReadback& reference) noexcept {
+    for (rocks::int32 y = 0; y < run.size.y; ++y) {
+        for (rocks::int32 x = 0; x < run.size.x; ++x) {
+            if (!SceneHvNear(SceneHvPixel(run, x, y), SceneHvPixel(reference, x, y), 0.0,
+                             SceneHvSameTolerance)) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+} // namespace
+
+rocks::render::RenderLightDesc HeterogeneousVolumeSceneSun() noexcept {
+    rocks::render::RenderLightDesc light;
+    light.kind = rocks::render::RenderLightKind::Directional;
+    light.direction = SceneHvToLight;
+    light.tangent = rocks::Vec3d(1.0, 0.0, 0.0);
+    light.color = rocks::Vec3d(SceneHvLightLevel, SceneHvLightLevel, SceneHvLightLevel);
+    light.castShadows = false;
+    light.castVolumetricShadow = true;
+    return light;
+}
+
+rocks::render::RenderHeterogeneousVolumeDesc
+HeterogeneousVolumeSceneVolume(rocks::render::RenderMaterialId material, bool visible) noexcept {
+    rocks::render::RenderHeterogeneousVolumeDesc desc;
+    const float half = static_cast<float>(HeterogeneousVolumeSceneResolution) * 0.5f;
+    desc.localToWorld =
+        rocks::Mat4d::Scale(rocks::Vec3d(HeterogeneousVolumeSceneWorldPerLocal,
+                                         HeterogeneousVolumeSceneWorldPerLocal,
+                                         HeterogeneousVolumeSceneWorldPerLocal)) *
+        rocks::Mat4d::Translation(HeterogeneousVolumeSceneCenter);
+    desc.localBoundsOrigin = rocks::Vec3(0.0f, 0.0f, 0.0f);
+    desc.localBoundsExtent = rocks::Vec3(half, half, half);
+    desc.voxelResolution =
+        rocks::IntVec3(HeterogeneousVolumeSceneResolution, HeterogeneousVolumeSceneResolution,
+                       HeterogeneousVolumeSceneResolution);
+    desc.pivotAtCentroid = true;
+    desc.minimumVoxelSize = static_cast<float>(HeterogeneousVolumeSceneWorldPerLocal);
+    desc.material = material;
+    desc.visible = visible;
+    return desc;
+}
+
+void CheckHeterogeneousVolumeScene(
+    const HeterogeneousVolumeSceneReadback (&runs)[HeterogeneousVolumeSceneRunCount],
+    HeterogeneousVolumeSceneCheck check) noexcept {
+    bool present = true;
+    for (const HeterogeneousVolumeSceneReadback& run : runs) {
+        present = present && run.present;
+    }
+
+    check(present, "scene HV runs read back");
+    if (!present) {
+        return;
+    }
+
+    const HeterogeneousVolumeSceneReadback& none = runs[0];
+    const HeterogeneousVolumeSceneReadback& volume = runs[1];
+    // (1) 가운데 픽셀이 CPU 참조와 같고 볼륨 없는 run보다 밝다(발광 빨강).
+    const rocks::Vec3d actual = SceneHvPixel(volume, SceneHvCenterPixel, SceneHvCenterPixel);
+    const rocks::Vec3d expected = SceneHvExpected(volume, SceneHvCenterPixel, SceneHvCenterPixel);
+    const rocks::Vec3d without = SceneHvPixel(none, SceneHvCenterPixel, SceneHvCenterPixel);
+    const bool matches =
+        SceneHvNear(actual, expected, SceneHvRelativeTolerance, SceneHvAbsoluteTolerance);
+    if (!matches) {
+        printf("    scene HV center: (%.6f, %.6f, %.6f) expected (%.6f, %.6f, %.6f)\n", actual.x,
+               actual.y, actual.z, expected.x, expected.y, expected.z);
+    }
+
+    check(matches && actual.x > without.x + SceneHvAbsoluteTolerance,
+          "scene HV single scattering matches the CPU reference at the volume center");
+    // (2) 볼륨에서 먼 픽셀이다.
+    rocks::uint32 farPixels = 0;
+    bool farSame = true;
+    for (rocks::int32 y = 0; y < volume.size.y; ++y) {
+        for (rocks::int32 x = 0; x < volume.size.x; ++x) {
+            if (rocks::math::Abs(x - SceneHvCenterPixel) < SceneHvFarDistance &&
+                rocks::math::Abs(y - SceneHvCenterPixel) < SceneHvFarDistance) {
+                continue;
+            }
+
+            ++farPixels;
+            farSame = farSame && SceneHvNear(SceneHvPixel(volume, x, y), SceneHvPixel(none, x, y),
+                                             0.0, SceneHvSameTolerance);
+        }
+    }
+
+    check(farPixels > 0 && farSame, "scene HV leaves pixels away from the volume unchanged");
+    // (3) 그리지 않는 run들이다.
+    check(SceneHvSame(runs[2], none), "scene HV show flag off draws no volume");
+    check(SceneHvSame(runs[3], none), "scene HV Forward+ view draws no volume");
+    check(SceneHvSame(runs[4], none), "scene HV hidden volume draws nothing");
+    printf("    scene HV: center (%.5f, %.5f, %.5f) CPU (%.5f, %.5f, %.5f), far pixels %u\n",
+           actual.x, actual.y, actual.z, expected.x, expected.y, expected.z, farPixels);
+}
+
+} // namespace sandbox

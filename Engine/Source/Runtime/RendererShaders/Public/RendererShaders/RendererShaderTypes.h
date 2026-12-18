@@ -262,6 +262,19 @@ inline constexpr uint32 VolumetricCloudTraceLocalLightsPermutation = 1;
 // 4·5)의 이름이다.
 inline constexpr char VolumetricCloudTraceLocalFogVolumeDataName[] = "cloudLocalFogVolumeData";
 inline constexpr char VolumetricCloudTraceLocalFogVolumeTilesName[] = "cloudLocalFogVolumeTiles";
+// 이종 볼륨 단일 산란 CS(47.5b절 HV2 — UE RenderSingleScatteringWithLiveShadingCS): Volume 영역
+// 머티리얼 타입(정점 입력 축 없음, ShaderTypeDomainSpecific — 구름 추적 CS와 같은 거르기·요구
+// 기능)이다. 파라미터는 메시 pass 넷·HeterogeneousVolume(PerDraw)이고 쓰기 slot 0이 휘도 타깃
+// (HeterogeneousVolumeRadianceOutputName — RGBA16Float 읽고 쓰기), 버퍼 view slot 4가 광원 번호
+// 목록(HeterogeneousVolumeLightsName)이다. 묶음은 HeterogeneousVolumeGroupSize² 스레드다.
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeSingleScatteringComputeType,
+                       "HeterogeneousVolumeSingleScatteringCompute");
+inline constexpr char HeterogeneousVolumeRadianceOutputName[] = "HeterogeneousVolumeRadianceOutput";
+inline constexpr char HeterogeneousVolumeLightsName[] = "heterogeneousVolumeLights";
+inline constexpr uint32 HeterogeneousVolumeGroupSize = 8;
+// 이종 볼륨 합성 엔진 PS(47.5b절 HV2 — UE HeterogeneousVolumesComposite.usf, FullscreenTriangleVertex와
+// 짝): 휘도 타깃을 (휘도, 투과율)로 내고 블렌드가 장면 색에 합성한다.
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeComposePixelType, "HeterogeneousVolumeComposePixel");
 ROCKS_SHADER_TYPE_NAME(VolumetricCloudDepthDownsamplePixelType,
                        "VolumetricCloudDepthDownsamplePixel");
 // 1/4 장면 깊이 min/max 엔진 PS 둘(44.5g절 VC8c — UE MinAndMaxDepth·
@@ -709,6 +722,11 @@ VolumetricFogVoxelizePassNeeded(const material::MaterialShaderTraitsFixed& trait
 // bUsedWithVolumetricCloud로 더 거른다 — Rocks 사용 대상에 pass 사용 대상이 없다).
 ROCKS_RENDERERSHADERS_API bool
 VolumetricCloudTracePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+
+// 이종 볼륨 단일 산란 CS를 컴파일하는가다(47.5b절 HV2 — Volume 영역. 주의: UE는 사용 플래그
+// bUsedWithHeterogeneousVolumes로 더 거른다 — Rocks 머티리얼에는 사용 체계가 아직 없다, 47.2절).
+ROCKS_RENDERERSHADERS_API bool
+HeterogeneousVolumePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 
 // 그림자 depth를 머티리얼 셰이더로 그려야 하는가(Renderer 26.5절 — UE ShadowDepthRendering.cpp:
 // 2190–2193: 위치를 바꾸는 머티리얼(MaterialModifiesMeshPosition — WPO·PDO,

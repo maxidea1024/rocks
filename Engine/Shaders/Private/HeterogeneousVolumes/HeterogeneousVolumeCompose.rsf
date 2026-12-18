@@ -1,0 +1,12 @@
+// 이종 볼륨 합성 PS다(엔진 셰이더 타입 HeterogeneousVolumeComposePixel — Docs/Design/Renderer 47.5b절 HV2, UE
+// HeterogeneousVolumesComposite.usf HeterogeneousVolumesCompositeCS). FullscreenTriangleVertex와 짝이고 장면 색에
+// 색 One·SrcAlpha, alpha Zero·SrcAlpha로 섞는다: 장면 rgb = 휘도 + 장면 rgb × T, 장면 a = 장면 a × T(UE RWColor.rgb =
+// Radiance.rgb + Color.rgb × Transmittance, RWColor.a = Color.a × Transmittance). 휘도는 단일 산란 CS가 노출 전 배율을
+// 곱해 둔 값이다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/HeterogeneousVolumeComposeParameters.rsh"
+
+float4 HeterogeneousVolumeComposePixel(float4 svPosition : SV_Position) : SV_Target0 {
+    return heterogeneousVolumeRadiance.Load(int3(int2(svPosition.xy), 0));
+}

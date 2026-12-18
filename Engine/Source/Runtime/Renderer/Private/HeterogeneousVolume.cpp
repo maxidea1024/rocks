@@ -1,7 +1,13 @@
 #include <Renderer/HeterogeneousVolume.h>
 #include <Base/NumericLimits.h>
+#include <Core/Math/IntersectionContainment.h>
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
+#include <RenderData/RenderHeterogeneousVolumeDesc.h>
+#include <RenderData/RenderLightDesc.h>
+#include <Renderer/RenderHeterogeneousVolumeTable.h>
+#include <Renderer/RenderLightTable.h>
+#include <Renderer/RenderView.h>
 
 // 이종 볼륨 CPU 몫이다(Docs/Design/Renderer 47.5a절 HV1). 식은 공개 헤더 주석을 따른다.
 namespace rocks::render {
@@ -24,6 +30,42 @@ int32 ResolutionComponent(const IntVec3& value, int axis) noexcept {
 Vec3 ExpNegative(const Vec3& opticalDepth) noexcept {
     return Vec3(PlatformMath::Exp(-opticalDepth.x), PlatformMath::Exp(-opticalDepth.y),
                 PlatformMath::Exp(-opticalDepth.z));
+}
+
+bool BelowEpsilon(const Vec3& transmittance) noexcept {
+    return transmittance.x < HeterogeneousVolumeTransmittanceEpsilon &&
+           transmittance.y < HeterogeneousVolumeTransmittanceEpsilon &&
+           transmittance.z < HeterogeneousVolumeTransmittanceEpsilon;
+}
+
+bool LightKindEnabled(const HeterogeneousVolumeSettings& settings, RenderLightKind kind) noexcept {
+    switch (kind) {
+    case RenderLightKind::Directional:
+        return settings.lightTypeDirectional;
+    case RenderLightKind::Point:
+        return settings.lightTypePoint;
+    case RenderLightKind::Spot:
+        return settings.lightTypeSpot;
+    case RenderLightKind::Rect:
+        return settings.lightTypeRect;
+    }
+
+    return false;
+}
+
+Result<void> AddLightIfAffects(const RenderLightTable& table, uint32 row, uint32 index,
+                               const HeterogeneousVolumeSettings& settings,
+                               const RenderHeterogeneousVolumeDesc& volume,
+                               const HeterogeneousVolumeBounds& worldBounds,
+                               Array<uint32>& out) noexcept {
+    const RenderLightDesc& light = table.Desc(row);
+    if (!LightKindEnabled(settings, light.kind) ||
+        (light.lightingChannels & volume.lightingChannels) == 0 ||
+        !HeterogeneousVolumeLightAffectsBounds(light, worldBounds)) {
+        return {};
+    }
+
+    return out.TryPushBack(index);
 }
 
 } // namespace
@@ -150,7 +192,7 @@ HeterogeneousVolumeHit IntersectHeterogeneousVolumeBox(const Vec3& origin, const
 HeterogeneousVolumeReferenceResult EvaluateHeterogeneousVolumeBox(
     const Vec3& origin, const Vec3& direction, const Vec3& boundsOrigin, const Vec3& boundsExtent,
     const HeterogeneousVolumeReferenceMedium& medium, const HeterogeneousVolumeSteps& steps,
-    float jitter) noexcept {
+    float jitter, const HeterogeneousVolumeReferenceShadow& shadow) noexcept {
     HeterogeneousVolumeReferenceResult result;
     const HeterogeneousVolumeHit hit =
         IntersectHeterogeneousVolumeBox(origin, direction, boundsOrigin, boundsExtent);
@@ -178,11 +220,9 @@ HeterogeneousVolumeReferenceResult EvaluateHeterogeneousVolumeBox(
                     medium.extinction.z > 0.0f)) {
             Vec3 incoming = medium.lightLuminance;
             if (medium.shadowTransmittance) {
-                const Vec3 position = origin + direction * t;
-                const HeterogeneousVolumeHit exit = IntersectHeterogeneousVolumeBox(
-                    position, medium.toLight, boundsOrigin, boundsExtent);
-                const float distance = exit.hit ? exit.tMax : 0.0f;
-                incoming = incoming * ExpNegative(medium.extinction * distance);
+                incoming = incoming * HeterogeneousVolumeReferenceShadowTransmittance(
+                                          origin + direction * t, medium.toLight, boundsOrigin,
+                                          boundsExtent, medium.extinction, shadow);
             }
 
             radiance += incoming * scattering * HeterogeneousVolumeIsotropicPhase *
@@ -190,9 +230,7 @@ HeterogeneousVolumeReferenceResult EvaluateHeterogeneousVolumeBox(
         }
 
         transmittance = transmittance * ExpNegative(medium.extinction * stepSize);
-        if (transmittance.x < HeterogeneousVolumeTransmittanceEpsilon &&
-            transmittance.y < HeterogeneousVolumeTransmittanceEpsilon &&
-            transmittance.z < HeterogeneousVolumeTransmittanceEpsilon) {
+        if (BelowEpsilon(transmittance)) {
             transmittance = Vec3(0.0f, 0.0f, 0.0f);
             ++step;
             break;
@@ -203,6 +241,187 @@ HeterogeneousVolumeReferenceResult EvaluateHeterogeneousVolumeBox(
     result.transmittance = transmittance;
     result.steps = step;
     return result;
+}
+
+Vec3 HeterogeneousVolumeReferenceShadowTransmittance(
+    const Vec3& position, const Vec3& toLight, const Vec3& boundsOrigin, const Vec3& boundsExtent,
+    const Vec3& extinction, const HeterogeneousVolumeReferenceShadow& shadow) noexcept {
+    Vec3 transmittance(1.0f, 1.0f, 1.0f);
+    const HeterogeneousVolumeHit hit =
+        IntersectHeterogeneousVolumeBox(position, toLight, boundsOrigin, boundsExtent);
+    const float tMax = math::Min(hit.tMax, shadow.distance);
+    if (!hit.hit || !(tMax - hit.tMin > 0.0f)) {
+        return transmittance;
+    }
+
+    const float stepSize = HeterogeneousVolumeStepSize(
+        toLight, shadow.stepSize, shadow.stepFactor, boundsExtent, shadow.resolution);
+    const HeterogeneousVolumeSteps steps =
+        HeterogeneousVolumeStepCount(hit.tMin, tMax, stepSize, boundsExtent, shadow.maxStepCount);
+    // 상수 매질이라 표본 위치(t = tMin + step × (0.5 + i))와 무관하게 step마다 같은 값을 곱한다
+    // (box 밖 표본도 머티리얼이 같은 소멸을 준다 — 셰이더와 같다).
+    const Vec3 perStep = ExpNegative(extinction * steps.stepSize);
+    for (uint32 step = 0; step < steps.count; ++step) {
+        transmittance = transmittance * perStep;
+        if (BelowEpsilon(transmittance)) {
+            return Vec3(0.0f, 0.0f, 0.0f);
+        }
+    }
+
+    return transmittance;
+}
+
+bool HeterogeneousVolumesWanted(const HeterogeneousVolumeSettings& settings,
+                                const RenderView& view, bool reflectionCapture) noexcept {
+    return settings.enabled && view.heterogeneousVolumes &&
+           view.renderPath == RenderPath::Deferred && !reflectionCapture;
+}
+
+bool HeterogeneousVolumeLightAffectsBounds(const RenderLightDesc& light,
+                                           const HeterogeneousVolumeBounds& worldBounds) noexcept {
+    if (light.kind == RenderLightKind::Directional) {
+        return true;
+    }
+
+    const double sphereRadius = worldBounds.extent.Length();
+    const Vec3d fromLight = worldBounds.origin - light.position;
+    const double reach = light.attenuationRadius + sphereRadius;
+    if (fromLight.LengthSquared() > reach * reach) {
+        return false;
+    }
+
+    if (light.kind != RenderLightKind::Spot) {
+        return true;
+    }
+
+    // 원뿔 축은 비추는 방향(desc.direction의 반대 — UE GetDirection)이다. 꼭짓점을 구 반경 ÷
+    // sin(바깥 각)만큼 뒤로 민 원뿔이 구 중심을 품는지 보고, 꼭짓점 뒤 영역이면 구가 꼭짓점을
+    // 품는지 본다(UE SpotLightSceneProxy.cpp:57–78).
+    const Vec3d axis = -light.direction;
+    const double cosOuter = math::Clamp(static_cast<double>(light.cosOuterCone), -1.0, 1.0);
+    const double sinOuter = math::Sqrt(math::Max(0.0, 1.0 - cosOuter * cosOuter));
+    if (!(sinOuter > 0.0)) {
+        return false;
+    }
+
+    const Vec3d apex = light.position - axis * (sphereRadius / sinOuter);
+    Vec3d d = worldBounds.origin - apex;
+    double dsqr = d.LengthSquared();
+    double e = Dot(axis, d);
+    if (!(e > 0.0 && e * e >= dsqr * cosOuter * cosOuter)) {
+        return false;
+    }
+
+    d = worldBounds.origin - light.position;
+    dsqr = d.LengthSquared();
+    e = -Dot(axis, d);
+    if (e > 0.0 && e * e >= dsqr * sinOuter * sinOuter) {
+        return dsqr <= sphereRadius * sphereRadius;
+    }
+
+    return true;
+}
+
+Result<void> GatherHeterogeneousVolumeLights(const RenderLightTable& table,
+                                             const ViewLights& lights, uint32 localCount,
+                                             const HeterogeneousVolumeSettings& settings,
+                                             const RenderHeterogeneousVolumeDesc& volume,
+                                             const HeterogeneousVolumeBounds& worldBounds,
+                                             Array<uint32>& out) noexcept {
+    const uint32 directionalCount = static_cast<uint32>(lights.directional.Size());
+    for (uint32 index = 0; index < directionalCount; ++index) {
+        if (auto added = AddLightIfAffects(table, lights.directional[index], index, settings,
+                                           volume, worldBounds, out);
+            !added) {
+            return added;
+        }
+    }
+
+    const uint32 kept = math::Min(localCount, static_cast<uint32>(lights.local.Size()));
+    for (uint32 index = 0; index < kept; ++index) {
+        if (auto added = AddLightIfAffects(table, lights.local[index], directionalCount + index,
+                                           settings, volume, worldBounds, out);
+            !added) {
+            return added;
+        }
+    }
+
+    return {};
+}
+
+Result<void> BuildHeterogeneousVolumeView(const RenderHeterogeneousVolumeTable& table,
+                                          const RenderLightTable& lightTable,
+                                          const ViewLights& lights, uint32 localCount,
+                                          const HeterogeneousVolumeSettings& settings,
+                                          const RenderView& view, bool wanted,
+                                          HeterogeneousVolumeView& out) noexcept {
+    out.volumes.Clear();
+    out.lightIndices.Clear();
+    if (!wanted) {
+        return {};
+    }
+
+    for (uint32 row = 0; row < table.RowCount(); ++row) {
+        if (!table.IsRowAlive(row)) {
+            continue;
+        }
+
+        const RenderHeterogeneousVolumeDesc& desc = table.Desc(row);
+        if (!desc.visible || desc.material.IsNull()) {
+            continue;
+        }
+
+        const HeterogeneousVolumeBounds local{
+            Vec3d(desc.localBoundsOrigin.x, desc.localBoundsOrigin.y, desc.localBoundsOrigin.z),
+            Vec3d(desc.localBoundsExtent.x, desc.localBoundsExtent.y, desc.localBoundsExtent.z)};
+        const HeterogeneousVolumeBounds world =
+            HeterogeneousVolumeWorldBounds(local, desc.instanceToLocal, desc.localToWorld);
+        const Box<double> box(world.origin - world.extent - view.cameraLocation,
+                              world.origin + world.extent - view.cameraLocation);
+        const Containment containment = ClassifyContainment(view.frustum, box);
+        if (containment != Containment::Inside && containment != Containment::Intersecting) {
+            continue;
+        }
+
+        HeterogeneousVolumeViewItem item;
+        item.row = row;
+        item.material = desc.material;
+        item.desc = desc;
+        item.worldBounds = world;
+        if (auto added = out.volumes.TryPushBack(item); !added) {
+            return added;
+        }
+    }
+
+    // 거리 제곱 오름차순, 같으면 행 순서다(삽입 정렬 — 볼륨 수는 작다).
+    for (usize index = 1; index < out.volumes.Size(); ++index) {
+        const HeterogeneousVolumeViewItem item = out.volumes[index];
+        const double distance = (item.worldBounds.origin - view.cameraLocation).LengthSquared();
+        usize position = index;
+        while (position > 0 &&
+               (out.volumes[position - 1].worldBounds.origin - view.cameraLocation)
+                       .LengthSquared() > distance) {
+            out.volumes[position] = out.volumes[position - 1];
+            --position;
+        }
+
+        out.volumes[position] = item;
+    }
+
+    for (HeterogeneousVolumeViewItem& item : out.volumes) {
+        item.lightOffset = static_cast<uint32>(out.lightIndices.Size());
+        if (auto gathered =
+                GatherHeterogeneousVolumeLights(lightTable, lights, localCount, settings,
+                                                item.desc, item.worldBounds,
+                                                out.lightIndices);
+            !gathered) {
+            return gathered;
+        }
+
+        item.lightCount = static_cast<uint32>(out.lightIndices.Size()) - item.lightOffset;
+    }
+
+    return {};
 }
 
 } // namespace rocks::render

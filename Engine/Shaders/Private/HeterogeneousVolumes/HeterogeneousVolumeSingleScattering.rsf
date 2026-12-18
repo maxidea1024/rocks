@@ -1,0 +1,359 @@
+// 이종 볼륨 단일 산란 CS다(머티리얼 셰이더 타입 HeterogeneousVolumeSingleScatteringCompute — Docs/Design/Renderer 47.5b절 HV2,
+// UE HeterogeneousVolumesLiveShadingPipeline.usf RenderSingleScatteringWithLiveShading·HeterogeneousVolumesRayMarchingUtils.ush
+// RayMarchSingleScattering·ComputeInscattering·ComputeTransmittance — .LightingCache 0 경로). 볼륨 하나(Volume 영역 머티리얼)를
+// 픽셀마다 ray march해 휘도 타깃(rgb 휘도 × 노출 전 배율 누적, a 회색 투과율)을 갱신한다. 볼륨은 가까운 것부터 dispatch한다(앞
+// 볼륨의 투과율이 뒤 볼륨의 시작 투과율이다). 픽셀마다:
+//   1. 시작 투과율 T₀ = 타깃 a, 장면 깊이(device Z ≥ 1e-12)를 최대 추적 거리로 자른 점까지 카메라 광선(픽셀 + TAA jitter)이다.
+//   2. 광선을 instance 공간으로 옮겨 local bounds와 [0, local 길이]의 교차를 구한다(없으면 쓰지 않는다).
+//   3. step = voxel(반 크기 ÷ 해상도)의 축별 t 최소 × step 계수(≥ 0.01 — 고정 step 크기가 있으면 그것), 대각선 ÷ step이 최대
+//      수를 넘으면 대각선 ÷ 최대 수, 수 = max(ceil(구간 ÷ step), 1)이다. jitter는 0이다(HV5).
+//   4. 표본 i(t = tMin + step·i, 마지막 step은 tMax까지로 줄임)마다 머티리얼(소멸 = SubsurfaceColor, 발광, albedo = BaseColor —
+//      Unlit이면 소멸·albedo 0)을 평가해 휘도 += 발광 × step × T, 산란이 있으면 광원 목록마다 입사 E × albedo × 소멸 × 1/(4π) ×
+//      T × step을 더하고 T ×= exp(−소멸 × step)이다. 모든 성분 T < 1e−7이면 T = 0으로 멈춘다.
+//   5. 입사 E = 광원 색 × 볼륨 산란 배율 × 감쇠(local: 반경 마스크·spot·rect 면 뒤 × capsule(DistBiasSqr 0)·rect 조도) ×
+//      표면 그림자(동적 그림자 광원) × 자기 그림자(볼륨 그림자 광원 — 광원 쪽 box 행진, 표본 t = tMin + step·(0.5 + i), 마지막
+//      step을 줄이지 않는다)다.
+// CPU 참조는 Renderer/HeterogeneousVolume.h EvaluateHeterogeneousVolumeBox다.
+
+#define RENDER_PATH_DEFERRED 0
+#define RENDER_PATH_FORWARD_PLUS 1
+
+#define MATERIAL_SUPPLY_VIEW 1
+#define MATERIAL_SUPPLY_VERTEX 1
+#define MATERIAL_SUPPLY_PRIMITIVE 1
+
+// 루프 안에서 머티리얼을 여러 번 평가하므로 하드웨어 미분 샘플을 mip 0으로 읽고 미분은 0이다(UE USE_ANALYTIC_DERIVATIVES 0 —
+// 볼륨 구름 추적과 같다).
+#define MATERIAL_FORCE_TEXTURE_MIP 1
+#define ddx(value) ((value) * 0.0)
+#define ddy(value) ((value) * 0.0)
+#define ddx_fine(value) ((value) * 0.0)
+#define ddy_fine(value) ((value) * 0.0)
+#define ddx_coarse(value) ((value) * 0.0)
+#define ddy_coarse(value) ((value) * 0.0)
+#define fwidth(value) ((value) * 0.0)
+
+#include "/Engine/Private/Material/MaterialContext.rsh"
+#include "/Engine/Private/BasePass/MaterialPassSupply.rsh"
+
+// 광원 데이터·그림자(UE DeferredLightUniforms·ForwardDirLightShadow·VolumeShadowingShaderParameters 몫)다. 볼륨 산란 배율과
+// 볼륨 그림자 표지를 읽는다.
+#define DIRECT_LIGHTING_LIGHT_DATA forwardLight_lightData
+#define DIRECT_LIGHTING_LIGHT_GRID forwardLight_lightGrid
+#define DIRECT_LIGHTING_SHADOW_ATLAS forwardLight_shadowAtlas
+#define DIRECT_LIGHTING_SHADOW_SAMPLER forwardLight_shadowAtlasSampler
+#define SUBSURFACE_PROFILE_ATLAS forwardLight_subsurfaceProfileAtlas
+#define DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS forwardLight_lightProfileAtlas
+#define DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS_SAMPLER forwardLight_lightProfileAtlasSampler
+#define DIRECT_LIGHTING_RECT_ATLAS forwardLight_rectLightAtlas
+#define DIRECT_LIGHTING_RECT_ATLAS_SAMPLER forwardLight_rectLightAtlasSampler
+#define DIRECT_LIGHTING_VOLUMETRIC 1
+#include "/Engine/Private/Lighting/DirectLighting.rsh"
+#include "/Engine/Generated/RendererShaders/HeterogeneousVolumeConstants.rsh"
+#include "/Engine/Private/Common/DeviceDepth.rsh"
+#include "/Engine/Private/Color/ColorSpaces.rsh"
+#include "/Engine/Private/Material/MaterialCommon.rsh"
+
+// CS 묶음 한 변이다(UE THREADGROUP_SIZE_2D 8 — C++ HeterogeneousVolumeGroupSize와 같다).
+#define HETEROGENEOUS_VOLUME_GROUP_SIZE 8
+
+// UE 상수다(RayMarchingTypes.ush·RayMarchingUtils.ush).
+static const float HeterogeneousVolumeMinStepSize = 0.01;
+static const float HeterogeneousVolumeTransmittanceEpsilon = 1.0e-7;
+static const float HeterogeneousVolumeIsotropicPhase = 1.0 / (4.0 * 3.14159265358979);
+// directional 광원 쪽 그림자 광선 길이다(UE ComputeInscattering ToLight = L × 10000).
+static const float HeterogeneousVolumeDirectionalShadowLength = 10000.0;
+// 그림자 광선 표본 위치(UE ComputeTransmittance의 ShadowBias 0.5 — jitter 자리)다.
+static const float HeterogeneousVolumeShadowJitter = 0.5;
+// device Z 하한이다(UE max(0.000000000001, DeviceZ)).
+static const float HeterogeneousVolumeMinDeviceZ = 0.000000000001;
+
+ROCKS_IMAGE_FORMAT(rgba16f) RWTexture2D<float4> HeterogeneousVolumeRadianceOutput;
+
+static MaterialInputs HeterogeneousVolumeInputs;
+
+// pass 상수로 만든 인스턴스다(47.2절 — UE가 pass의 LocalToWorld·WorldToLocal로 primitive 값을 덮어쓴다, decal과 같다).
+GpuSceneInstance HeterogeneousVolumePassInstance() {
+    GpuSceneInstance instance = (GpuSceneInstance)0;
+    instance.positionHigh = hvPositionHigh.xyz;
+    instance.localToRelative0 =
+        float4(hvLocalToRelative[0][0], hvLocalToRelative[1][0], hvLocalToRelative[2][0], hvLocalToRelative[3][0]);
+    instance.localToRelative1 =
+        float4(hvLocalToRelative[0][1], hvLocalToRelative[1][1], hvLocalToRelative[2][1], hvLocalToRelative[3][1]);
+    instance.localToRelative2 =
+        float4(hvLocalToRelative[0][2], hvLocalToRelative[1][2], hvLocalToRelative[2][2], hvLocalToRelative[3][2]);
+    instance.previousPositionHigh = instance.positionHigh;
+    instance.previousLocalToRelative0 = instance.localToRelative0;
+    instance.previousLocalToRelative1 = instance.localToRelative1;
+    instance.previousLocalToRelative2 = instance.localToRelative2;
+    instance.localBoundsCenter = hvBoundsOrigin.xyz;
+    instance.localBoundsExtent = hvBoundsExtent.xyz;
+    instance.localSphereRadius = length(hvBoundsExtent.xyz);
+    instance.actorOffset = hvLocalToRelative[3].xyz;
+    return instance;
+}
+
+// 광선 하나의 머티리얼 입력을 시작한다(픽셀마다 한 번 — 위치 칸은 표본마다 HeterogeneousVolumeSample이 채운다).
+void HeterogeneousVolumeBeginInputs(float4 svPosition, float3 translatedEnd) {
+    MaterialPassInstance = HeterogeneousVolumePassInstance();
+    [unroll] for (uint channel = 0; channel < MATERIAL_MAX_TEXCOORDS; ++channel) {
+        MaterialPassTexCoords[channel] = float2(0.0, 0.0);
+    }
+
+    HeterogeneousVolumeInputs = (MaterialInputs)0;
+    MATERIAL_PASS_FILL_VIEW_FIELDS(HeterogeneousVolumeInputs);
+    MATERIAL_PASS_FILL_PRIMITIVE_FIELDS(HeterogeneousVolumeInputs);
+    HeterogeneousVolumeInputs.svPosition = svPosition;
+    HeterogeneousVolumeInputs.screenPosition = mul(float4(translatedEnd, 1.0), translatedWorldToClip);
+    HeterogeneousVolumeInputs.twoSidedSign = 1.0;
+    HeterogeneousVolumeInputs.vertexColor = float4(1.0, 1.0, 1.0, 1.0);
+    HeterogeneousVolumeInputs.vertexNormal = float3(0.0, 0.0, 1.0);
+    HeterogeneousVolumeInputs.vertexTangent = float3(1.0, 0.0, 0.0);
+    HeterogeneousVolumeInputs.tangentToWorld = float3x3(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0);
+    HeterogeneousVolumeInputs.unMirrored = 1.0;
+    HeterogeneousVolumeInputs.pixelNormal = float3(0.0, 0.0, 1.0);
+}
+
+// 매질 표본 하나다(UE SampleExtinction·SampleEmission·SampleAlbedo — LiveShadingUtils.ush:36–75, 자르지 않는다).
+struct HeterogeneousVolumeMedium {
+    float3 extinction;
+    float3 emission;
+    float3 albedo;
+};
+
+// local 위치(instance 공간)의 매질이다(UE CreateVolumeSampleContext — world 위치 = 표본 위치, local 위치 = 표본 local 위치).
+HeterogeneousVolumeMedium HeterogeneousVolumeSample(float3 localPosition) {
+    const float3 translated = mul(float4(localPosition, 1.0), hvLocalToTranslated).xyz;
+    HeterogeneousVolumeInputs.translatedWorldPosition = translated;
+    HeterogeneousVolumeInputs.translatedWorldPositionNoShaderOffsets = translated;
+    HeterogeneousVolumeInputs.worldPosition = MaterialPassDoubleFromParts(cameraPositionHigh, cameraPositionLow + translated);
+    HeterogeneousVolumeInputs.worldPositionNoShaderOffsets = HeterogeneousVolumeInputs.worldPosition;
+    HeterogeneousVolumeInputs.localPosition = localPosition;
+    HeterogeneousVolumeInputs.localPositionNoShaderOffsets = localPosition;
+    HeterogeneousVolumeInputs.primitivePosition = localPosition;
+    HeterogeneousVolumeInputs.primitivePositionNoShaderOffsets = localPosition;
+    const float3 toCamera = normalize(-translated);
+    HeterogeneousVolumeInputs.cameraVector = toCamera;
+    HeterogeneousVolumeInputs.reflectionVector = -toCamera;
+    const SurfaceAttributes surface = EvaluateMaterialSurface(HeterogeneousVolumeInputs);
+    HeterogeneousVolumeMedium medium;
+    const bool unlit = surface.shadingModel == ShadingModelUnlit;
+    medium.extinction = unlit ? float3(0.0, 0.0, 0.0) : surface.subsurfaceColor;
+    medium.emission = surface.emissive;
+    medium.albedo = unlit ? float3(0.0, 0.0, 0.0) : surface.baseColor;
+    return medium;
+}
+
+// step 크기(local 단위)다(UE CalcStepSize·CalcShadowStepSize — RayMarchingTypes.ush:146–157): 고정 크기가 있으면 그것,
+// 아니면 voxel(반 크기 ÷ 해상도)의 축별 |voxel ÷ 방향| 최소 × 계수이고 0.01 이상이다.
+float HeterogeneousVolumeStepSize(float3 localDirection, float fixedSize, float factor) {
+    float size = fixedSize;
+    if (size <= 0.0) {
+        const float3 voxel = hvBoundsExtent.xyz / hvResolution.xyz;
+        const float3 t = abs(voxel / localDirection);
+        size = min(t.x, min(t.y, t.z)) * factor;
+    }
+
+    return max(size, HeterogeneousVolumeMinStepSize);
+}
+
+// step 크기 재계산과 수다(UE RecalculateStepSize·CalcStepCount — :173–190).
+uint HeterogeneousVolumeStepCount(float tMin, float tMax, inout float stepSize) {
+    const float diagonal = length(hvBoundsExtent.xyz * 2.0);
+    const uint maxSteps = uint(hvBoundsExtent.w);
+    if (max(uint(diagonal / stepSize), 1u) > maxSteps) {
+        stepSize = diagonal / float(maxSteps);
+    }
+
+    return max(uint(ceil(abs(tMax - tMin) / stepSize)), 1u);
+}
+
+// 광선과 local box의 교차다(UE IntersectAABB — 구간 [tMin, tMax]로 자른다). 빗나가면 y ≤ x다.
+float2 HeterogeneousVolumeIntersect(float3 origin, float3 direction, float tMin, float tMax) {
+    const float3 boxMin = hvBoundsOrigin.xyz - hvBoundsExtent.xyz;
+    const float3 boxMax = hvBoundsOrigin.xyz + hvBoundsExtent.xyz;
+    const float3 invDirection = 1.0 / direction;
+    const float3 t0 = (boxMin - origin) * invDirection;
+    const float3 t1 = (boxMax - origin) * invDirection;
+    const float3 near = min(t0, t1);
+    const float3 far = max(t0, t1);
+    return float2(max(tMin, max(near.x, max(near.y, near.z))), min(tMax, min(far.x, min(far.y, far.z))));
+}
+
+// 표본(translated world)에서 광원 쪽 local box 투과율이다(UE ComputeTransmittance(WorldRayOrigin, ToLight, MaxStepCount)·
+// RayMarchTransmittance — 마지막 step을 줄이지 않는다, 시작 bias 0 — 조명 캐시 해상도 0).
+float3 HeterogeneousVolumeShadowTransmittance(float3 translated, float3 toLight) {
+    const float3 localOrigin = mul(float4(translated, 1.0), hvTranslatedToLocal).xyz;
+    const float3 localEnd = mul(float4(translated + toLight, 1.0), hvTranslatedToLocal).xyz;
+    float3 localDirection = localEnd - localOrigin;
+    const float localLength = length(localDirection);
+    localDirection /= localLength;
+    const float2 hit = HeterogeneousVolumeIntersect(localOrigin, localDirection, 0.0, localLength);
+    float3 transmittance = float3(1.0, 1.0, 1.0);
+    if (hit.y - hit.x > 0.0) {
+        float stepSize = HeterogeneousVolumeStepSize(localDirection, hvSteps.z, hvSteps.w);
+        const uint count = HeterogeneousVolumeStepCount(hit.x, hit.y, stepSize);
+        [loop] for (uint step = 0u; step < count; ++step) {
+            const float t = hit.x + stepSize * (HeterogeneousVolumeShadowJitter + float(step));
+            const HeterogeneousVolumeMedium medium = HeterogeneousVolumeSample(localOrigin + localDirection * t);
+            transmittance *= exp(-medium.extinction * stepSize);
+            if (all(transmittance < HeterogeneousVolumeTransmittanceEpsilon)) {
+                transmittance = float3(0.0, 0.0, 0.0);
+                break;
+            }
+        }
+    }
+
+    return transmittance;
+}
+
+// capsule 광원 감쇠다(UE IntegrateLight(FCapsuleLight, bInverseSquared) — HV는 DistBiasSqr 0, RayMarchingUtils.ush:290).
+float HeterogeneousVolumeCapsuleFalloff(float3 toLight, ForwardLight light, bool inverseSquared) {
+    if (!inverseSquared) {
+        return 1.0;
+    }
+
+    const float length = light.sourceLength;
+    if (length > 0.0) {
+        // UE LineIrradiance(CapsuleLight.ush:60–72 — DistBiasSqr 0)다.
+        const float3 line0 = toLight - 0.5 * length * light.tangent;
+        const float3 line1 = toLight + 0.5 * length * light.tangent;
+        const float invLength01 = rsqrt(dot(line0, line0)) * rsqrt(dot(line1, line1));
+        const float cosSubtended = dot(line0, line1) * invLength01;
+        return invLength01 / (cosSubtended * 0.5 + 0.5);
+    }
+
+    return rcp(dot(toLight, toLight));
+}
+
+// 광원 하나의 입사 E다(UE ComputeInscattering — RayMarchingUtils.ush:273–325). translated는 표본 위치다.
+float3 HeterogeneousVolumeInscattering(ForwardLight light, float3 translated) {
+    float3 L = light.direction;
+    float3 toLight = L * HeterogeneousVolumeDirectionalShadowLength;
+    float attenuation = 1.0;
+    if (light.kind != ForwardLightKindDirectional) {
+        // UE GetLocalLightAttenuation(반경 마스크·spot·rect 면 뒤)다.
+        toLight = light.position - translated;
+        const float distSqr = dot(toLight, toLight);
+        L = toLight * rsqrt(max(distSqr, 1.0e-8));
+        const bool inverseSquared = light.falloffExponent == 0.0;
+        attenuation = inverseSquared ? Pow2(saturate(1.0 - Pow2(distSqr * Pow2(light.invRadius))))
+                                     : pow(1.0 - saturate(distSqr * Pow2(light.invRadius)), light.falloffExponent);
+        if (light.kind == ForwardLightKindSpot) {
+            attenuation *= Pow2(saturate((dot(L, light.direction) - light.cosOuterCone) * light.invCosConeDifference));
+        }
+
+        if (light.kind == ForwardLightKindRect) {
+            if (dot(light.direction, L) < 0.0) {
+                attenuation = 0.0;
+            }
+
+            // UE IntegrateLight(FRect)다: 보이는 사각형의 Lambert 조도(barn door가 다 가리면 0).
+            float lighting = 0.0;
+            const RectLightRect rect = MakeRectLightRect(toLight, light.direction, light.tangent, light.sourceRadius,
+                                                         light.sourceLength, light.rectBarnCosAngle, light.rectBarnLength,
+                                                         light.rectAtlasUv, light.rectAtlasMaxMip);
+            if (RectLightVisible(rect)) {
+                float NoL = 0.0;
+                RectIrradianceLambert(L, rect, lighting, NoL);
+            }
+
+            attenuation *= lighting;
+        } else {
+            attenuation *= HeterogeneousVolumeCapsuleFalloff(toLight, light, inverseSquared);
+        }
+    }
+
+    float3 inscattering = light.color * (light.volumetricScatteringIntensity * attenuation);
+    if (!any(inscattering > 0.0)) {
+        return float3(0.0, 0.0, 0.0);
+    }
+
+    // 표면 그림자(UE ComputeHardSurfaceShadowFactor — 동적 그림자 광원만, 볼륨 안개와 같은 호출)다.
+    if (light.castsShadows) {
+        const float viewDepth = mul(float4(translated, 1.0), translatedWorldToView).z;
+        const ForwardProfileTransmission noTransmission = (ForwardProfileTransmission)0;
+        inscattering *= ForwardLightShadow(light, translated, L, viewDepth, 1.0, ShadowNoSubsurfaceDensity,
+                                           noTransmission, false).x;
+    }
+
+    // 자기 그림자(UE bApplyShadowTransmittance = CastsVolumetricShadow)다.
+    if (light.castsVolumetricShadow && any(inscattering > 0.0)) {
+        inscattering *= HeterogeneousVolumeShadowTransmittance(translated, toLight);
+    }
+
+    return inscattering;
+}
+
+[numthreads(HETEROGENEOUS_VOLUME_GROUP_SIZE, HETEROGENEOUS_VOLUME_GROUP_SIZE, 1)]
+void HeterogeneousVolumeSingleScatteringCompute(uint3 dispatchThread : SV_DispatchThreadID) {
+    if (any(dispatchThread.xy >= uint2(renderSize))) {
+        return;
+    }
+
+    const uint2 pixel = dispatchThread.xy + uint2(viewRectMin);
+    const float4 previous = HeterogeneousVolumeRadianceOutput[pixel];
+
+    // 장면 깊이를 최대 추적 거리로 자른다(UE :672–677).
+    float deviceZ = max(sceneDepth.Load(int3(int2(pixel), 0)), HeterogeneousVolumeMinDeviceZ);
+    const float depth = min(ConvertFromDeviceZ(deviceZ), hvBoundsOrigin.w);
+    deviceZ = ConvertToDeviceZ(depth);
+
+    // 카메라 광선(translated world — 카메라가 원점)이다. 픽셀 중심 + TAA jitter(UE View.TemporalAAJitter)다.
+    const float2 screen = float2(dispatchThread.xy) + 0.5 + temporalAaParams.zw;
+    const float2 viewUv = screen * invRenderSize;
+    const float2 ndc = float2(viewUv.x * 2.0 - 1.0, 1.0 - viewUv.y * 2.0);
+    const float4 endHomogeneous = mul(float4(ndc, deviceZ, 1.0), clipToTranslatedWorld);
+    const float3 translatedEnd = endHomogeneous.xyz / endHomogeneous.w;
+    const float worldLength = length(translatedEnd);
+    const float3 worldDirection = translatedEnd / worldLength;
+
+    const float3 localOrigin = mul(float4(0.0, 0.0, 0.0, 1.0), hvTranslatedToLocal).xyz;
+    const float3 localEnd = mul(float4(translatedEnd, 1.0), hvTranslatedToLocal).xyz;
+    float3 localDirection = localEnd - localOrigin;
+    const float localLength = length(localDirection);
+    localDirection /= localLength;
+    const float localToWorldScale = worldLength / localLength;
+
+    const float2 hit = HeterogeneousVolumeIntersect(localOrigin, localDirection, 0.0, localLength);
+    if (!(hit.y - hit.x > 0.0)) {
+        return;
+    }
+
+    HeterogeneousVolumeBeginInputs(float4(float2(pixel) + 0.5, deviceZ, 1.0), translatedEnd);
+    float stepSize = HeterogeneousVolumeStepSize(localDirection, hvSteps.x, hvSteps.y);
+    const uint count = HeterogeneousVolumeStepCount(hit.x, hit.y, stepSize);
+    const uint lightOffset = hvLights.x;
+    const uint lightCount = hvLights.y;
+
+    float3 radiance = float3(0.0, 0.0, 0.0);
+    float3 transmittance = previous.aaa;
+    [loop] for (uint step = 0u; step < count; ++step) {
+        const float t = hit.x + stepSize * float(step);
+        // 마지막 step은 tMax까지로 줄인다(UE :421–426 — jitter 0).
+        const float size = step == count - 1u ? hit.y - t : stepSize;
+        const HeterogeneousVolumeMedium medium = HeterogeneousVolumeSample(localOrigin + localDirection * t);
+        radiance += medium.emission * size * transmittance;
+        if (any(medium.extinction > 0.0) && any(medium.albedo > 0.0)) {
+            const float3 translated = worldDirection * (t * localToWorldScale);
+            float3 incoming = float3(0.0, 0.0, 0.0);
+            [loop] for (uint item = 0u; item < lightCount; ++item) {
+                const ForwardLight light = LoadForwardLight(heterogeneousVolumeLights[lightOffset + item]);
+                incoming += HeterogeneousVolumeInscattering(light, translated);
+            }
+
+            // 광원 쪽 행진이 공급 값을 덮어쓰므로 이 표본 값은 앞에서 읽은 medium을 쓴다.
+            radiance += incoming * medium.albedo * medium.extinction * HeterogeneousVolumeIsotropicPhase * transmittance *
+                        size;
+        }
+
+        transmittance *= exp(-medium.extinction * size);
+        if (all(transmittance < HeterogeneousVolumeTransmittanceEpsilon)) {
+            transmittance = float3(0.0, 0.0, 0.0);
+            break;
+        }
+    }
+
+    HeterogeneousVolumeRadianceOutput[pixel] =
+        float4(previous.rgb + radiance * preExposure, Luminance(transmittance));
+}

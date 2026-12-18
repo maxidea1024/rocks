@@ -1324,8 +1324,11 @@ private:
               decalDBuffer(allocator), decalEmissive(allocator), decalAmbientOcclusion(allocator),
               lightFunction(allocator), volumetricFogVoxelize(allocator),
               volumetricCloud(allocator), volumetricCloudCompute(allocator),
-              volumetricCloudMinMaxCompute(allocator), volumetricCloudShadow(allocator),
-              textures(allocator) {
+              volumetricCloudMinMaxCompute(allocator),
+              volumetricCloudComputeLocalLights(allocator),
+              volumetricCloudMinMaxComputeLocalLights(allocator),
+              volumetricCloudEmptySpaceSkipping(allocator), volumetricCloudShadow(allocator),
+              heterogeneousVolume(allocator), textures(allocator) {
         }
 
         RenderMaterialId id;
@@ -1400,6 +1403,12 @@ private:
         // 볼륨 구름 그림자 맵 추적 PS(44.5d절 VC4 — Volume 영역만)다.
         MaterialPassShaders volumetricCloudShadow;
         bool hasVolumetricCloudShadow = false;
+        // 이종 볼륨 단일 산란 CS(47.5b절 HV2 — Volume 영역, 형식이 compute·typed UAV load를
+        // 컴파일했을 때만)와 HeterogeneousVolume 상수 지도, 없다고 알렸는가(revision마다 한 번)다.
+        MaterialPassShaders heterogeneousVolume;
+        ShaderBindingMap heterogeneousVolumeConstants;
+        bool hasHeterogeneousVolume = false;
+        bool heterogeneousVolumeFailureReported = false;
         // 텍스처 slot k의 렌더 handle이다(Material::referencedTextures → RenderTextureRef).
         Array<RenderHandle> textures;
         // 그리기 기록 실패(텍스처 import 등)를 알렸는가(revision마다 한 번).
@@ -1518,6 +1527,30 @@ private:
     // 영어 이유다.
     const char* PrepareVolumetricCloudPass(const RenderMaterial& material, uint32 textureCount,
                                            MaterialGpu& entry) noexcept;
+    // Volume 머티리얼의 이종 볼륨 CS와 상수 지도를 연다(47.5b절 HV2 —
+    // RendererHeterogeneousVolume.cpp). 형식에 CS가 없으면 열지 않고 성공이다. 실패면 영어 이유다.
+    const char* PrepareHeterogeneousVolumePass(const RenderMaterial& material,
+                                               uint32 textureCount, MaterialGpu& entry) noexcept;
+    // 이종 볼륨 pass 입력이다(장면 깊이(1표본), view 광원 데이터, 그림자 atlas).
+    struct HeterogeneousVolumeInputs {
+        GraphTexture sceneDepth;
+        GraphBufferView lightData;
+        GraphTexture shadowAtlas;
+    };
+    // view의 이종 볼륨을 휘도 타깃(view 크기 RGBA16Float, (0, 0, 0, 1)에서 시작)에 가까운 것부터
+    // 그리고 그 타깃을 돌려준다(47.5b절 — bindings는 View·Scene·SkyLight). 볼륨이 없거나 장치가
+    // 타깃을 읽고 쓰지 못하면(Warning 한 번) null이다. 머티리얼에 CS가 없으면 그 볼륨을 건너뛴다
+    // (머티리얼마다 Warning 한 번).
+    Result<GraphTexture> AddHeterogeneousVolumePasses(
+        graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
+        PipelineCache& cache, Array<ImportedTexture>& importedTextures,
+        const RenderViewResult& view, const MeshPassParameters& sceneParameters,
+        const SharedConstantBindings& bindings, const HeterogeneousVolumeInputs& inputs) noexcept;
+    // 휘도 타깃을 장면 색에 섞는다(색 One·SrcAlpha, 알파 Zero·SrcAlpha — 47.5b절 합성).
+    Result<void> AddHeterogeneousVolumeComposePass(RenderGraph& graph, PipelineCache& cache,
+                                                   GraphTexture sceneColor, GraphTexture radiance,
+                                                   const RenderView& view,
+                                                   const SharedConstantBindings& bindings) noexcept;
     // view의 구름 추적이 min/max 깊이 갈래인가다(44.5g절 VC8c — 깊이 축소 전에 정한다). 추적 pass와
     // 같은 머티리얼 준비·CS 판정(VolumetricCloudTraceUsesCompute)에 Mode·직접 배치·min/max CS
     // 항목을 더한다(VolumetricCloudTraceUsesMinMaxDepth). 머티리얼을 준비하지 못하면 거짓이다.
@@ -1887,6 +1920,12 @@ private:
     bool volumetricCloudHoldoutReported_ = false;
     // local 광원 표본을 PS 추적 갈래가 하지 못함을 알렸는가(44.5h절 VC7b — 한 번)다.
     bool volumetricCloudLocalLightsReported_ = false;
+    // 이종 볼륨 합성 PS와 짝 VS 항목(47.5b절 HV2 — 옛 쿠킹이면 열리지 않는다), 합성 PS가 없음·장치가
+    // 휘도 타깃을 읽고 쓰지 못함을 알렸는가(각 한 번)다.
+    FullscreenPixelShader heterogeneousVolumeCompose_;
+    uint32 heterogeneousVolumeVertexEntry_ = NoShaderSetEntry;
+    bool heterogeneousVolumeComposeMissingReported_ = false;
+    bool heterogeneousVolumeUnsupportedReported_ = false;
     // view 출력 대상(41.6a절 RS14a): (렌더러 프레임 번호, 그래프) 쌍마다 이번에 들인 대상과 그
     // import다. 그래프는 같은 handle의 import를 합치지 않으므로(두 import의 끝 상태 전이가 겹친다)
     // 대상마다 한 번만 들이고 재사용하며, 처음 들인 view가 지운다. 쌍이 바뀌면 비운다.

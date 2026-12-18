@@ -10,14 +10,18 @@
 #include <Platform/PlatformMath.h>
 #include <RenderData/RenderHeterogeneousVolumeDesc.h>
 #include <RenderData/SceneChangeList.h>
+#include <RenderData/RenderLightDesc.h>
 #include <RenderData/ViewDesc.h>
 #include <Renderer/HeterogeneousVolume.h>
 #include <Renderer/RenderHeterogeneousVolumeTable.h>
+#include <Renderer/RenderLightTable.h>
+#include <Renderer/RenderView.h>
 #include <Renderer/RendererSettings.h>
 #include <TestSupport/Test.h>
 
 // HV1 시험이다(Docs/Design/Renderer 47.5a절): bounds·최소 voxel, step 크기·수, box 교차, CPU 참조
-// 적분(발광·산란 = 등비 합 해석 해, 그림자·불투명 멈춤), 장면 표, 설정 CVar.
+// 적분(발광·산란 = 등비 합 해석 해, 그림자·불투명 멈춤), 장면 표, 설정 CVar. HV2(47.5b절): 자기
+// 그림자 행진, 켜는 조건, 광원 bounds 판정·모음, view 목록 정렬.
 namespace rocks::test {
 
 namespace heterogeneous_volume_tests_file {
@@ -97,6 +101,44 @@ void Apply(RenderHeterogeneousVolumeTable& table, const SceneChangeList& changes
 double GeometricSum(double sigma, double step, uint32 count) noexcept {
     const double ratio = PlatformMath::Exp(-sigma * step);
     return step * (1.0 - PlatformMath::Exp(-sigma * step * count)) / (1.0 - ratio);
+}
+
+// 시험 view(원점, +X를 본다, 90°)다.
+render::ViewDesc PerspectiveDesc() noexcept {
+    render::ViewDesc desc;
+    desc.id = render::ViewId{SlotHandle{0, 1}};
+    desc.horizontalFov = math::HalfPi<double>;
+    desc.nearPlane = 10.0;
+    desc.renderSize = IntVec2(1280, 720);
+    desc.bufferSize = IntVec2(1280, 720);
+    return desc;
+}
+
+render::RenderView MakeView() noexcept {
+    return render::MakeRenderView(PerspectiveDesc()).Value();
+}
+
+render::RenderLightId LightId(uint32 index) noexcept {
+    return render::RenderLightId{SlotHandle{index, 1}};
+}
+
+render::RenderLightDesc PointAt(const Vec3d& position, double radius) noexcept {
+    render::RenderLightDesc desc;
+    desc.kind = render::RenderLightKind::Point;
+    desc.position = position;
+    desc.color = Vec3d(1.0, 1.0, 1.0);
+    desc.attenuationRadius = radius;
+    return desc;
+}
+
+render::RenderLightDesc SpotAt(const Vec3d& position, const Vec3d& facing, double radius,
+                               double outerDegrees) noexcept {
+    render::RenderLightDesc desc = PointAt(position, radius);
+    desc.kind = render::RenderLightKind::Spot;
+    desc.direction = -facing;
+    desc.cosOuterCone = static_cast<float>(math::Cos(math::DegreesToRadians(outerDegrees)));
+    desc.invCosConeDifference = 10.0f;
+    return desc;
 }
 
 } // namespace heterogeneous_volume_tests_file
@@ -203,12 +245,15 @@ TEST(Renderer_HeterogeneousVolumeReference) {
     const Vec3 rayDirection(1.0f, 0.0f, 0.0f);
     const HeterogeneousVolumeSteps steps{1.0f, 100};
     constexpr double sigma = 0.01;
+    // 그림자 step = 반 voxel 0.5 × 계수 2 = 1이라 광원 쪽 구간 50이 50 step으로 나뉜다.
+    render::HeterogeneousVolumeReferenceShadow shadow;
+    shadow.resolution = IntVec3(100, 100, 100);
 
     HeterogeneousVolumeReferenceMedium emissive;
     emissive.extinction = Vec3(0.01f, 0.01f, 0.01f);
     emissive.emission = Vec3(1.0f, 2.0f, 0.0f);
     const HeterogeneousVolumeReferenceResult glow = render::EvaluateHeterogeneousVolumeBox(
-        rayOrigin, rayDirection, boundsOrigin, extent, emissive, steps, 0.0f);
+        rayOrigin, rayDirection, boundsOrigin, extent, emissive, steps, 0.0f, shadow);
     const double sum = GeometricSum(sigma, 1.0, 100);
     CHECK(glow.steps == 100);
     CHECK(Near(glow.radiance.x, sum, ReferenceTolerance) &&
@@ -224,14 +269,14 @@ TEST(Renderer_HeterogeneousVolumeReference) {
     lit.toLight = Vec3(0.0f, 0.0f, 1.0f);
     lit.shadowTransmittance = false;
     const HeterogeneousVolumeReferenceResult unshadowed = render::EvaluateHeterogeneousVolumeBox(
-        rayOrigin, rayDirection, boundsOrigin, extent, lit, steps, 0.0f);
+        rayOrigin, rayDirection, boundsOrigin, extent, lit, steps, 0.0f, shadow);
     const double scattering = 10.0 * 0.8 * sigma / (4.0 * math::Pi<double>) * sum;
     CHECK(Near(unshadowed.radiance.x, scattering, ReferenceTolerance));
 
-    // 광선이 box 중심(z = 0)을 지나 광원 쪽 출구까지 50이다: 표본마다 exp(−σ × 50)을 곱한다.
+    // 광선이 box 중심(z = 0)을 지나 광원 쪽 출구까지 50이다: 표본마다 exp(−σ × 1 × 50)을 곱한다.
     lit.shadowTransmittance = true;
     const HeterogeneousVolumeReferenceResult shadowed = render::EvaluateHeterogeneousVolumeBox(
-        rayOrigin, rayDirection, boundsOrigin, extent, lit, steps, 0.0f);
+        rayOrigin, rayDirection, boundsOrigin, extent, lit, steps, 0.0f, shadow);
     CHECK(Near(shadowed.radiance.x, scattering * PlatformMath::Exp(-sigma * 50.0),
                ReferenceTolerance));
 
@@ -239,17 +284,191 @@ TEST(Renderer_HeterogeneousVolumeReference) {
     opaque.extinction = Vec3(100.0f, 100.0f, 100.0f);
     opaque.emission = Vec3(1.0f, 1.0f, 1.0f);
     const HeterogeneousVolumeReferenceResult blocked = render::EvaluateHeterogeneousVolumeBox(
-        rayOrigin, rayDirection, boundsOrigin, extent, opaque, steps, 0.0f);
+        rayOrigin, rayDirection, boundsOrigin, extent, opaque, steps, 0.0f, shadow);
     CHECK(blocked.steps == 1 && blocked.transmittance.x == 0.0f && blocked.radiance.x == 1.0f);
 
     const HeterogeneousVolumeReferenceResult missed = render::EvaluateHeterogeneousVolumeBox(
-        Vec3(-100.0f, 80.0f, 0.0f), rayDirection, boundsOrigin, extent, emissive, steps, 0.0f);
+        Vec3(-100.0f, 80.0f, 0.0f), rayDirection, boundsOrigin, extent, emissive, steps, 0.0f,
+        shadow);
     CHECK(missed.steps == 0 && missed.radiance.x == 0.0f && missed.transmittance.x == 1.0f);
 
     // jitter는 표본 위치만 민다(마지막 step이 남은 길이로 줄어 전체 구간은 같다).
     const HeterogeneousVolumeReferenceResult jittered = render::EvaluateHeterogeneousVolumeBox(
-        rayOrigin, rayDirection, boundsOrigin, extent, emissive, steps, 0.5f);
+        rayOrigin, rayDirection, boundsOrigin, extent, emissive, steps, 0.5f, shadow);
     CHECK(Near(jittered.radiance.x, glow.radiance.x, 0.01));
+}
+
+// 자기 그림자 행진은 [0, 거리]와 box 교차를 step(그림자 step 계수)으로 나누고 마지막 step을 줄이지
+// 않는다(UE RayMarchTransmittance): 구간 50을 step 1.5로 나누면 34 step = exp(−σ × 51)이다(해석식
+// exp(−σ × 50)이 아니다). 광원까지 거리가 짧으면 그 거리에서 끊는다. box 밖 표본도 센다.
+TEST(Renderer_HeterogeneousVolumeReferenceShadow) {
+    const Vec3 boundsOrigin(0.0f, 0.0f, 0.0f);
+    const Vec3 extent(50.0f, 50.0f, 50.0f);
+    const Vec3 sigma(0.01f, 0.01f, 0.01f);
+    render::HeterogeneousVolumeReferenceShadow shadow;
+    shadow.resolution = IntVec3(100, 100, 100);
+    shadow.stepFactor = 2.0f;
+    const Vec3 even = render::HeterogeneousVolumeReferenceShadowTransmittance(
+        Vec3(0.0f, 0.0f, 0.0f), Vec3(0.0f, 0.0f, 1.0f), boundsOrigin, extent, sigma, shadow);
+    CHECK(Near(even.x, PlatformMath::Exp(-0.01 * 50.0), ReferenceTolerance));
+
+    shadow.stepFactor = 3.0f;
+    const Vec3 uneven = render::HeterogeneousVolumeReferenceShadowTransmittance(
+        Vec3(0.0f, 0.0f, 0.0f), Vec3(0.0f, 0.0f, 1.0f), boundsOrigin, extent, sigma, shadow);
+    CHECK(Near(uneven.x, PlatformMath::Exp(-0.01 * 51.0), ReferenceTolerance));
+
+    shadow.distance = 20.0f;
+    const Vec3 near = render::HeterogeneousVolumeReferenceShadowTransmittance(
+        Vec3(0.0f, 0.0f, 0.0f), Vec3(0.0f, 0.0f, 1.0f), boundsOrigin, extent, sigma, shadow);
+    CHECK(Near(near.x, PlatformMath::Exp(-0.01 * 21.0), ReferenceTolerance));
+
+    // box 밖 광원 쪽이면 1, 불투명이면 0이다.
+    const Vec3 outside = render::HeterogeneousVolumeReferenceShadowTransmittance(
+        Vec3(0.0f, 0.0f, 80.0f), Vec3(0.0f, 0.0f, 1.0f), boundsOrigin, extent, sigma, shadow);
+    CHECK(outside.x == 1.0f && outside.y == 1.0f && outside.z == 1.0f);
+    const Vec3 opaque = render::HeterogeneousVolumeReferenceShadowTransmittance(
+        Vec3(0.0f, 0.0f, 0.0f), Vec3(0.0f, 0.0f, 1.0f), boundsOrigin, extent,
+        Vec3(100.0f, 100.0f, 100.0f), shadow);
+    CHECK(opaque.x == 0.0f && opaque.y == 0.0f && opaque.z == 0.0f);
+}
+
+// 켜는 조건은 설정·show flag·Deferred·반사 capture 아님이다(UE ShouldRenderHeterogeneousVolumesForView).
+TEST(Renderer_HeterogeneousVolumesWanted) {
+    render::HeterogeneousVolumeSettings settings;
+    render::RenderView view = MakeView();
+    CHECK(!render::HeterogeneousVolumesWanted(settings, view, false));
+    view.renderPath = render::RenderPath::Deferred;
+    CHECK(render::HeterogeneousVolumesWanted(settings, view, false));
+    CHECK(!render::HeterogeneousVolumesWanted(settings, view, true));
+    view.heterogeneousVolumes = false;
+    CHECK(!render::HeterogeneousVolumesWanted(settings, view, false));
+    view.heterogeneousVolumes = true;
+    settings.enabled = false;
+    CHECK(!render::HeterogeneousVolumesWanted(settings, view, false));
+
+    render::ViewDesc desc = PerspectiveDesc();
+    desc.heterogeneousVolumes = false;
+    CHECK(!render::MakeRenderView(desc).Value().heterogeneousVolumes);
+}
+
+// local 광원은 감쇠 구와 bounds 구가 겹쳐야 하고, spot은 원뿔이 bounds 구에 닿아야 한다
+// (UE AffectsBounds). directional은 늘 닿는다.
+TEST(Renderer_HeterogeneousVolumeLightAffectsBounds) {
+    const HeterogeneousVolumeBounds bounds{Vec3d(1000.0, 0.0, 0.0), Vec3d(10.0, 10.0, 10.0)};
+    render::RenderLightDesc directional;
+    directional.kind = render::RenderLightKind::Directional;
+    CHECK(render::HeterogeneousVolumeLightAffectsBounds(directional, bounds));
+    // 구 반경 √300 ≈ 17.3이다.
+    CHECK(!render::HeterogeneousVolumeLightAffectsBounds(PointAt(Vec3d(), 980.0), bounds));
+    CHECK(render::HeterogeneousVolumeLightAffectsBounds(PointAt(Vec3d(), 985.0), bounds));
+    const Vec3d forward(1.0, 0.0, 0.0);
+    CHECK(render::HeterogeneousVolumeLightAffectsBounds(SpotAt(Vec3d(), forward, 2000.0, 30.0),
+                                                        bounds));
+    CHECK(!render::HeterogeneousVolumeLightAffectsBounds(SpotAt(Vec3d(), -forward, 2000.0, 30.0),
+                                                         bounds));
+    CHECK(!render::HeterogeneousVolumeLightAffectsBounds(
+        SpotAt(Vec3d(), Vec3d(0.0, 1.0, 0.0), 2000.0, 10.0), bounds));
+    // 꼭짓점이 bounds 구 안이면 원뿔 방향과 무관하게 닿는다.
+    CHECK(render::HeterogeneousVolumeLightAffectsBounds(
+        SpotAt(Vec3d(1005.0, 0.0, 0.0), forward, 2000.0, 10.0), bounds));
+}
+
+// 광원 모음은 directional 순서 뒤 local 순서의 광원 데이터 번호이고, 종류 설정·채널·bounds로
+// 거르며 local은 광원 데이터에 실린 수까지다. view 목록은 보이고 머티리얼이 있고 frustum 안인
+// 볼륨을 거리 제곱 오름차순(같으면 행 순서)으로 놓는다.
+TEST(Renderer_HeterogeneousVolumeViewGathersAndSorts) {
+    SystemAllocator allocator;
+    const render::RenderView view = MakeView();
+    render::RenderLightTable lights(allocator);
+    render::RenderLightDesc directional;
+    directional.kind = render::RenderLightKind::Directional;
+    directional.direction = Vec3d(0.0, 0.0, 1.0);
+    render::RenderLightDesc rect = PointAt(Vec3d(1000.0, 0.0, 200.0), 500.0);
+    rect.kind = render::RenderLightKind::Rect;
+    rect.lightingChannels = 2;
+    const render::RenderLightAdd lightAdds[] = {
+        {LightId(0), directional},
+        {LightId(1), PointAt(Vec3d(1000.0, 0.0, 200.0), 500.0)},
+        {LightId(2), PointAt(Vec3d(5000.0, 0.0, 0.0), 500.0)},
+        {LightId(3), rect}};
+    SceneChangeList lightChanges;
+    lightChanges.lightAdds = lightAdds;
+    REQUIRE(lights.Reserve(lightChanges));
+    lights.Apply(lightChanges);
+    render::ViewLights visible(allocator);
+    REQUIRE(lights.GatherViewLights(view, visible));
+    REQUIRE(visible.directional.Size() == 1);
+    // 광원 1의 광원 데이터 번호(directional 수 + local 순서)다.
+    uint32 nearIndex = 0;
+    for (uint32 index = 0; index < visible.local.Size(); ++index) {
+        nearIndex = visible.local[index] == 1 ? 1 + index : nearIndex;
+    }
+
+    REQUIRE(nearIndex != 0);
+    RenderHeterogeneousVolumeDesc volume = At(Vec3d(1000.0, 0.0, 0.0));
+    volume.localBoundsExtent = Vec3(10.0f, 10.0f, 10.0f);
+    const HeterogeneousVolumeBounds bounds{Vec3d(1000.0, 0.0, 0.0), Vec3d(10.0, 10.0, 10.0)};
+    render::HeterogeneousVolumeSettings settings;
+    Array<uint32> gathered(allocator);
+    REQUIRE(render::GatherHeterogeneousVolumeLights(lights, visible, 64, settings, volume, bounds,
+                                                    gathered));
+    CHECK(gathered.Size() == 2 && gathered[0] == 0 && gathered[1] == nearIndex);
+    // 실린 local 수가 0이면 local은 없다.
+    gathered.Clear();
+    REQUIRE(render::GatherHeterogeneousVolumeLights(lights, visible, 0, settings, volume, bounds,
+                                                    gathered));
+    CHECK(gathered.Size() == 1 && gathered[0] == 0);
+    // 종류 설정을 끄면 그 종류가 빠지고, 볼륨 채널 2면 rect만 채널이 겹친다.
+    gathered.Clear();
+    settings.lightTypeDirectional = false;
+    REQUIRE(render::GatherHeterogeneousVolumeLights(lights, visible, 64, settings, volume, bounds,
+                                                    gathered));
+    CHECK(gathered.Size() == 1 && gathered[0] == nearIndex);
+    gathered.Clear();
+    settings.lightTypeDirectional = true;
+    volume.lightingChannels = 2;
+    REQUIRE(render::GatherHeterogeneousVolumeLights(lights, visible, 64, settings, volume, bounds,
+                                                    gathered));
+    CHECK(gathered.Size() == 1 && visible.local[gathered[0] - 1] == 3);
+
+    // 행 0: 먼 볼륨, 1: 가까운 볼륨, 2: 카메라 뒤, 3: 숨김, 4: 머티리얼 없음, 5·6: 같은 거리.
+    const render::RenderMaterialId material{SlotHandle{1, 1}};
+    RenderHeterogeneousVolumeDesc descs[7] = {
+        At(Vec3d(3000.0, 0.0, 0.0)),    At(Vec3d(1000.0, 0.0, 0.0)), At(Vec3d(-2000.0, 0.0, 0.0)),
+        At(Vec3d(1500.0, 0.0, 0.0)),    At(Vec3d(1500.0, 0.0, 0.0)), At(Vec3d(2000.0, 0.0, 100.0)),
+        At(Vec3d(2000.0, 0.0, -100.0))};
+    for (RenderHeterogeneousVolumeDesc& desc : descs) {
+        desc.localBoundsExtent = Vec3(10.0f, 10.0f, 10.0f);
+        desc.material = material;
+    }
+
+    descs[3].visible = false;
+    descs[4].material = render::RenderMaterialId{};
+    RenderHeterogeneousVolumeAdd volumeAdds[7];
+    for (uint32 index = 0; index < 7; ++index) {
+        volumeAdds[index] = {Volume(index), descs[index]};
+    }
+
+    RenderHeterogeneousVolumeTable table(allocator);
+    SceneChangeList volumeChanges;
+    volumeChanges.heterogeneousVolumeAdds = volumeAdds;
+    Apply(table, volumeChanges);
+    render::HeterogeneousVolumeView built(allocator);
+    REQUIRE(render::BuildHeterogeneousVolumeView(table, lights, visible, 64, settings, view, true,
+                                                 built));
+    REQUIRE(built.volumes.Size() == 4);
+    CHECK(built.volumes[0].row == 1 && built.volumes[1].row == 5 && built.volumes[2].row == 6 &&
+          built.volumes[3].row == 0);
+    CHECK(built.volumes[0].material.slot == material.slot);
+    // directional은 모두를, 광원 1은 가까운 볼륨(행 1)만 비춘다.
+    CHECK(built.volumes[0].lightOffset == 0 && built.volumes[0].lightCount == 2 &&
+          built.lightIndices[1] == nearIndex);
+    CHECK(built.volumes[1].lightOffset == 2 && built.volumes[1].lightCount == 1 &&
+          built.volumes[3].lightOffset == 4 && built.lightIndices.Size() == 5);
+
+    REQUIRE(render::BuildHeterogeneousVolumeView(table, lights, visible, 64, settings, view, false,
+                                                 built));
+    CHECK(built.volumes.IsEmpty() && built.lightIndices.IsEmpty());
 }
 
 // 추가·값 교체·제거와 계약 위반(이미 산 index, 해상도 0, 계수 0, NaN 행렬, 반 크기 0, 죽은 id)은

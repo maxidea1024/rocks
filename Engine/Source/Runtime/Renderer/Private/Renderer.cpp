@@ -65,7 +65,8 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       gpuSceneCapacity_(desc.gpuSceneCapacity), maxInstanceIndices_(desc.maxInstanceIndices),
       maxSimpleElementVertices_(desc.maxSimpleElementVertices), lightGrid_(desc.lightGrid),
       maxLightGridEntries_(desc.maxLightGridEntries), volumetricFog_(desc.volumetricFog),
-      localFogVolume_(desc.localFogVolume), lightShaft_(desc.lightShaft),
+      localFogVolume_(desc.localFogVolume), heterogeneousVolume_(desc.heterogeneousVolume),
+      lightShaft_(desc.lightShaft),
       volumetricCloud_(desc.volumetricCloud), views_(allocator), history_(allocator),
       shadowSettings_(desc.shadows), occlusion_(desc.occlusion),
       supportPrimitiveAlphaHoldout_(desc.supportPrimitiveAlphaHoldout),
@@ -1282,6 +1283,26 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
             ? skyDesc.color * (static_cast<double>(skyLight_.colorScale) *
                                static_cast<double>(skyDesc.volumetricScatteringIntensity))
             : Vec3d();
+
+    // 이종 볼륨(47.5b절 HV2 — UE ShouldRenderHeterogeneousVolumesForView·GatherLights)이다. 광원
+    // 번호는 light grid 광원 데이터 순서(directional, 실린 local)다.
+    if (auto built = BuildHeterogeneousVolumeView(
+            scene.HeterogeneousVolumes(), scene.Lights(), result.lights,
+            result.lightGrid.localCount, heterogeneousVolume_, result.view,
+            HeterogeneousVolumesWanted(heterogeneousVolume_, result.view, reflectionCapture),
+            result.heterogeneousVolumes);
+        !built) {
+        return built;
+    }
+
+    // Forward+ view는 그리지 않는다(UE는 Deferred만 — 47.5b절, 조용히 빠지지 않게 한 번 알린다).
+    if (result.view.renderPath == RenderPath::ForwardPlus && heterogeneousVolume_.enabled &&
+        result.view.heterogeneousVolumes && !reflectionCapture &&
+        scene.HeterogeneousVolumes().LiveCount() > 0 && !heterogeneousVolumeForwardReported_) {
+        heterogeneousVolumeForwardReported_ = true;
+        Log::Warning(LogRenderer, "Renderer heterogeneous volumes are drawn only in Deferred "
+                                  "views; the Forward+ view draws none (reported once)");
+    }
 
     // 광선 축(40.5g절 LS1b — UE ShouldRenderLightShafts·ShouldRenderLightShaftsForLight)이다.
     result.lightShaftOcclusion = LightShaftParameters{};

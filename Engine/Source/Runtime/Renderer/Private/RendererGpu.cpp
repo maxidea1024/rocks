@@ -916,6 +916,27 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
+    // 이종 볼륨 합성(47.5b절 HV2): 없으면(옛 쿠킹) 그리려는 view에서 Error 한 번이다.
+    FullscreenPixelShader heterogeneousVolumeCompose;
+    uint32 heterogeneousVolumeVertex = NoShaderSetEntry;
+    auto composeVertex =
+        shaders.FindEntry(FullscreenTriangleVertexType.hash, shader::NoVertexInputType);
+    auto composePixel =
+        shaders.FindEntry(HeterogeneousVolumeComposePixelType.hash, shader::NoVertexInputType);
+    if (composeVertex && composePixel) {
+        if (auto opened = OpenFullscreenPixelShader(
+                *allocator_, shaders, slots, composeVertex.Value(), composePixel.Value(),
+                shader::ShaderParameterLayoutOf<HeterogeneousVolumeComposeParameters>(), {},
+                "heterogeneous volume compose", heterogeneousVolumeCompose);
+            !opened) {
+            return opened;
+        }
+
+        heterogeneousVolumeVertex = composeVertex.Value();
+    } else if (!composePixel && composePixel.Error() != ErrorCode::NotFound) {
+        return Result<void>::Failure(composePixel.Error());
+    }
+
     // sky atmosphere(28.5절 RS5d2): 두 경로 모두 쓰는 엔진 타입이다.
     SkyAtmosphereShaders sky;
     if (auto opened = OpenSkyAtmosphere(*allocator_, shaders, slots, sky); !opened) {
@@ -1011,6 +1032,10 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     volumetricFogMissingReported_ = false;
     volumetricCloud_ = Move(volumetricCloud);
     volumetricCloudMissingReported_ = false;
+    heterogeneousVolumeCompose_ = Move(heterogeneousVolumeCompose);
+    heterogeneousVolumeVertexEntry_ = heterogeneousVolumeVertex;
+    heterogeneousVolumeComposeMissingReported_ = false;
+    heterogeneousVolumeUnsupportedReported_ = false;
     skyAtmosphere_ = Move(sky);
     skyLight_ = Move(skyLight);
     distortion_ = Move(distortion);
@@ -2076,6 +2101,8 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     volumetricFog_ = VolumetricFogShaders{};
     lightShafts_ = LightShaftShaders{};
     volumetricCloud_ = VolumetricCloudShaders{};
+    heterogeneousVolumeCompose_ = FullscreenPixelShader{};
+    heterogeneousVolumeVertexEntry_ = NoShaderSetEntry;
     skyAtmosphere_ = SkyAtmosphereShaders{};
     // PreintegratedGF 형식은 장치 능력으로 골랐으므로 다른 장치로 다시 열면 새로 만든다.
     preintegratedGf_.Clear();
@@ -3470,6 +3497,11 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
 
         // 구름 추적 PS도 연다(44.5b절 VC2).
         if (const char* reason = PrepareVolumetricCloudPass(*found, textureCount, *entry)) {
+            return fail(reason);
+        }
+
+        // 이종 볼륨 CS도 연다(47.5b절 HV2).
+        if (const char* reason = PrepareHeterogeneousVolumePass(*found, textureCount, *entry)) {
             return fail(reason);
         }
     }
@@ -9474,6 +9506,24 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             return result;
         };
+        // 이종 볼륨(47.5b절 HV2 — UE DeferredShadingRenderer.cpp:3667, 조명 뒤·광선 축·안개·구름
+        // 앞)이다. 휘도 타깃은 구름 합성 뒤에 섞는다.
+        GraphTexture heterogeneousVolumeRadiance;
+        if (drawMaterials && !view.heterogeneousVolumes.volumes.IsEmpty()) {
+            HeterogeneousVolumeInputs volumeInputs;
+            volumeInputs.sceneDepth = depth.Value();
+            volumeInputs.lightData = lightGridOutput.lightDataView;
+            volumeInputs.shadowAtlas = sampledAtlas;
+            auto drawn = AddHeterogeneousVolumePasses(device, handles, graph, cache,
+                                                      importedTextures, view, *parameters,
+                                                      bindings, volumeInputs);
+            if (!drawn) {
+                return Result<void>::Failure(drawn.Error());
+            }
+
+            heterogeneousVolumeRadiance = drawn.Value();
+        }
+
         GraphTexture lightShaftOcclusion;
         if (drawMaterials && view.fogPass) {
             auto occlusion = Result<GraphTexture>::Failure(ErrorCode::NotReady);
@@ -10003,6 +10053,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     output.volumetricCloudColor = cloudTraced.color;
                     output.volumetricCloudDepth = cloudTraced.depth;
                 }
+            }
+        }
+
+        // 이종 볼륨 합성(47.5b절 HV2 — UE DeferredShadingRenderer.cpp:3956, 안개·구름 합성 뒤·반투명
+        // 앞)이다.
+        if (!heterogeneousVolumeRadiance.IsNull()) {
+            if (auto composed =
+                    AddHeterogeneousVolumeComposePass(graph, cache, output.sceneColor,
+                                                      heterogeneousVolumeRadiance, view.view,
+                                                      bindings);
+                !composed) {
+                return composed;
             }
         }
 

@@ -244,6 +244,7 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.subsurfaceScattering = desc.renderPath == RenderPath::Deferred && desc.subsurfaceEnable &&
                                 view.subsurfaceScale > 0.0f;
     // UE GetSubsurfaceModeForView: show flag가 꺼지면 Bypass, 아니면 r.SSS.HalfRes(32.8.3절).
+    view.heterogeneousVolumes = desc.heterogeneousVolumes;
     view.subsurfaceMode = !desc.subsurfaceScatteringPass ? SubsurfaceMode::Bypass
                           : desc.subsurfaceHalfRes       ? SubsurfaceMode::HalfRes
                                                          : SubsurfaceMode::FullRes;

@@ -65,6 +65,10 @@ constexpr char VolumetricFogVoxelizePixelSource[] =
     "/Engine/Private/Fog/VolumetricFogVoxelizePixel.rsf";
 constexpr char VolumetricCloudTraceSource[] = "/Engine/Private/Fog/VolumetricCloudTrace.rsf";
 constexpr char VolumetricCloudComposeSource[] = "/Engine/Private/Fog/VolumetricCloudCompose.rsf";
+constexpr char HeterogeneousVolumeSingleScatteringSource[] =
+    "/Engine/Private/HeterogeneousVolumes/HeterogeneousVolumeSingleScattering.rsf";
+constexpr char HeterogeneousVolumeComposeSource[] =
+    "/Engine/Private/HeterogeneousVolumes/HeterogeneousVolumeCompose.rsf";
 constexpr char VolumetricCloudDepthDownsampleSource[] =
     "/Engine/Private/Fog/VolumetricCloudDepthDownsample.rsf";
 constexpr char VolumetricCloudReconstructSource[] =
@@ -1225,6 +1229,60 @@ constexpr shader::ShaderTypeDesc VolumetricCloudTraceMinMaxComputeDesc =
 constexpr shader::ShaderTypeDesc VolumetricCloudEmptySpaceSkippingComputeDesc =
     MakeVolumetricCloudTraceCompute(VolumetricCloudEmptySpaceSkippingComputeType, false);
 
+// 이종 볼륨 단일 산란 CS(47.5b절 HV2)다: 파라미터는 메시 pass 넷(장면 깊이는 sceneDepth, 광원은
+// forwardLight, 광원 번호 목록은 heterogeneousVolumeLights)·HeterogeneousVolume(PerDraw)이다.
+constexpr shader::ShaderParameterLayout HeterogeneousVolumeSingleScatteringLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SceneConstants>(),
+    shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
+    shader::ShaderParameterLayoutOf<HeterogeneousVolumeConstants>()};
+
+bool HeterogeneousVolumeShouldCompile(Span<const uint8> traitsBytes, shader::VertexInputTypeId,
+                                      uint32, const shader::ShaderFormatFacts& format) noexcept {
+    material::MaterialShaderTraitsFixed traits;
+    if (!ReadTraits(traitsBytes, traits) || !HeterogeneousVolumePassNeeded(traits)) {
+        return false;
+    }
+
+    return static_cast<uint8>(material::MaterialCapabilityTierOf(format)) >=
+           static_cast<uint8>(traits.minimumTier);
+}
+
+// compute·typed UAV load 형식만 컴파일한다(UE DoesPlatformSupportHeterogeneousVolumes — SM5,
+// 휘도 타깃 읽고 쓰기 — GLES 형식은 없다).
+constexpr shader::ShaderTypeDesc MakeHeterogeneousVolumeSingleScatteringCompute() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        HeterogeneousVolumeSingleScatteringComputeType, HeterogeneousVolumeSingleScatteringSource,
+        "HeterogeneousVolumeSingleScatteringCompute", shader::ShaderStageCompute,
+        shader::ShaderTypeOwner::Engine);
+    desc.requiredFeatures = shader::ShaderFeatureCompute | shader::ShaderFeatureTypedUavLoad;
+    desc.flags = shader::ShaderTypeMaterialShader | shader::ShaderTypeDomainSpecific;
+    desc.materialShouldCompile = &HeterogeneousVolumeShouldCompile;
+    desc.parameterLayouts = HeterogeneousVolumeSingleScatteringLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc HeterogeneousVolumeSingleScatteringComputeDesc =
+    MakeHeterogeneousVolumeSingleScatteringCompute();
+
+// 이종 볼륨 합성 엔진 PS(47.5b절 HV2)다.
+constexpr shader::ShaderParameterLayout HeterogeneousVolumeComposeLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<HeterogeneousVolumeComposeParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeHeterogeneousVolumeComposePixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        HeterogeneousVolumeComposePixelType, HeterogeneousVolumeComposeSource,
+        "HeterogeneousVolumeComposePixel", shader::ShaderStagePixel,
+        shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = HeterogeneousVolumeComposeLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc HeterogeneousVolumeComposePixelDesc =
+    MakeHeterogeneousVolumeComposePixel();
+
 // 볼륨 구름 그림자 맵 추적(44.5d절 VC4)이다: 추적 PS와 같은 거르기(Volume 영역)의 머티리얼 PS,
 // 파라미터는 메시 pass 넷·VolumetricCloudShadow(층 기하 포함)다.
 constexpr shader::ShaderParameterLayout VolumetricCloudShadowLayouts[] = {
@@ -1811,6 +1869,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &VolumetricCloudTraceComputeDesc,
                                                    &VolumetricCloudTraceMinMaxComputeDesc,
                                                    &VolumetricCloudEmptySpaceSkippingComputeDesc,
+                                                   &HeterogeneousVolumeSingleScatteringComputeDesc,
+                                                   &HeterogeneousVolumeComposePixelDesc,
                                                    &VolumetricCloudDepthDownsamplePixelDesc,
                                                    &VolumetricCloudDepthMinMaxPixelDesc,
                                                    &VolumetricCloudDepthMinMaxReducePixelDesc,
@@ -1948,6 +2008,10 @@ bool VolumetricFogVoxelizePassNeeded(const material::MaterialShaderTraitsFixed& 
 }
 
 bool VolumetricCloudTracePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return traits.domain == MaterialDomain::Volume;
+}
+
+bool HeterogeneousVolumePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
     return traits.domain == MaterialDomain::Volume;
 }
 

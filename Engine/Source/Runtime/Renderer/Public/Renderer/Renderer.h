@@ -255,7 +255,8 @@ struct ShadowFrame {
 // view 하나의 프레임 결과다(packet view 순서).
 struct RenderViewResult {
     explicit RenderViewResult(Allocator& allocator) noexcept
-        : localFogVolumes(allocator), lightShaftBlooms(allocator), visibleRows(allocator),
+        : localFogVolumes(allocator), heterogeneousVolumes(allocator),
+          lightShaftBlooms(allocator), visibleRows(allocator),
           batches(allocator), velocityBatches(allocator), materialDepthBatches(allocator),
           baseBatches(allocator), translucentBatches(allocator), distortionBatches(allocator),
           waterBatches(allocator), wireframeBatches(allocator),
@@ -289,6 +290,9 @@ struct RenderViewResult {
     LocalFogVolumeView localFogVolumes;
     LocalFogVolumeLighting localFogVolumeLighting;
     Vec3d localFogVolumeSkyColor;
+    // 이종 볼륨(47.5b절 HV2 — 가까운 것부터, 볼륨마다 광원 데이터 번호 목록)이다. 켜는 조건이
+    // 거짓이면 비었다.
+    HeterogeneousVolumeView heterogeneousVolumes;
     // 광선 축(40.5g절 LS1b — 설정 켬·조명 view): 가림 광원(장면 행 순서 마지막의 가림 켬
     // directional — 없거나 카메라 뒤면 visible 거짓, UE처럼 마지막이 남는다), bloom 켬
     // directional마다 셰이더 값(카메라 앞만, 행 순서), 흐림 pass 수·첫 pass 거리다.
@@ -578,6 +582,11 @@ public:
         return volumetricFog_;
     }
 
+    // 이종 볼륨 설정이다(RendererDesc::heterogeneousVolume — RendererGpu가 pass 상수에 쓴다).
+    const HeterogeneousVolumeSettings& GetHeterogeneousVolumeSettings() const noexcept {
+        return heterogeneousVolume_;
+    }
+
     Span<const RenderViewResult> Views() const noexcept {
         return Span<const RenderViewResult>(views_.Data(), viewCount_);
     }
@@ -722,6 +731,9 @@ private:
     uint32 maxLightGridEntries_;
     VolumetricFogSettings volumetricFog_;
     LocalFogVolumeSettings localFogVolume_;
+    HeterogeneousVolumeSettings heterogeneousVolume_;
+    // Forward+ view에 이종 볼륨이 있어 그리지 않음을 알렸는가(Warning 한 번 — 47.5b절)다.
+    bool heterogeneousVolumeForwardReported_ = false;
     LightShaftSettings lightShaft_;
     VolumetricCloudSettings volumetricCloud_;
     // 지원하지 않는 볼륨 렌더 타깃 방식(2·3)을 0으로 그림을 알렸는가(Warning 한 번 — 44.5c절)다.
