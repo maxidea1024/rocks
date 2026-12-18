@@ -49,7 +49,7 @@ Strata가 기대는 다른 영역의 작업이다. 각 항목은 소유 문서�
 | SP-AP1 | 선언형 명령줄, 실행 종류 | [앱 정보·명령줄](../AppInfoCommandLine/README.ko.md) AP·CL | 미구현(`ProcessCommandLine`과 `ApplicationKind`만 있다). 착수 시점은 사용자 결정으로 적혀 있다 | 없음(있으면 ST7의 인자 처리가 그것을 쓴다) |
 | SP-AP2 | 설정 사용자 층 저장 | [설정 시스템](../ConfigSystem.ko.md) CF3 | 완료 | — |
 | SP-AP3 | 진행 보고의 화면 소비자 | [진행 보고](../ProgressReporting/13-Stages.ko.md) PG5·PG6 | Strata 쪽 끝 — ST5f(28장 — 상태 표시줄 진행·진행 창·UI 펌프), ST8c5(23.9절 — 임포트·재임포트 진행 창·취소). PG5의 명령 쪽 쿠킹·임포트는 에셋 세션 몫 | ST5·ST8 |
-| SP-AP4 | 에디터 문자열의 지역화 규칙(원문 영어, 표·키 위치) | [문자열과 텍스트](../../Implementation/StringAndText.ko.md), Localization | 미확인 | ST3(셸 문자열부터 규칙을 따른다) |
+| SP-AP4 | 에디터 문자열의 지역화 규칙(원문 영어, 테이블·키 위치) | [문자열과 텍스트](../../Implementation/StringAndText.ko.md), Localization | 미확인 | ST3(셸 문자열부터 규칙을 따른다) |
 
 ### 8.4 렌더(렌더 세션)
 
@@ -72,7 +72,7 @@ Strata가 기대는 다른 영역의 작업이다. 각 항목은 소유 문서�
 | SP-WD2 | World 필드의 편집 경로. 예: `SceneComponent` 변환 필드가 `ReadOnly`이고 엔진 런타임 헤더에 `ROCKS_SETTER`가 없다 | [컴포넌트 도입](../ComponentCatalog/README.ko.md), 엔진 런타임 — **이 문서 세션 담당**, 설계 [World 편집 기반](../WorldEditing.ko.md) WE3 | 풀림(2026-12-09 확인): WE3a `relativeTransform` setter·WE3b 공통 필드 setter·`Apply`·통지([World 편집 기반](../WorldEditing.ko.md) 개정 8). 파생 컴포넌트 필드는 카탈로그 순서대로 | ST6(실제 컴포넌트), ST9 |
 | SP-WD3 | 편집 World 복제와 session 격리(입력 scope·clock) | 전체 계획 22.6절, [35장](35-Tryout.ko.md) 35.4절 — **이 문서 세션 담당**(레벨 패키지 6장 World 몫과 같이) | 설계(35장 STD175·STD176): 메모리 본문 왕복 → Strip → Tryout World `AdoptLevel`, 세션 = Engine 하나 | ST10b1·ST10b2 |
 | SP-GM1 | 게임 시작 설명: 프로젝트 설정의 Director·GameInstance 타입·기본 맵과 게임 모듈의 Subsystem 목록에서 `GameInstanceConfig`를 만드는 공용 함수(게임 실행 파일과 Tryout이 같이 씀 — UE `UGameMapsSettings`) | 엔진 런타임(런타임 세션), [35장](35-Tryout.ko.md) STD178 | 없음(지금은 Sandbox가 손으로 만든다) | ST10b2 |
-| SP-AS5 | `AssetManager`의 에디터 패키지 원천(프로젝트·`/Engine` 에디터 패키지를 읽어 EditorOnly를 빼고 에셋 객체 Registry에 둠) | [에셋 시스템](../AssetSystem/README.ko.md)(에셋 세션), [35장](35-Tryout.ko.md) STD177 | 완료(런타임 세션 AS5a–AS5f, 셸 원천은 39장 ES4 `ShellAssetSource`) | ST10b2 에셋, ST9b 메시 표시 |
+| SP-AS5 | `AssetManager`의 에디터 패키지 소스(프로젝트·`/Engine` 에디터 패키지를 읽어 EditorOnly를 빼고 에셋 객체 Registry에 둠) | [에셋 시스템](../AssetSystem/README.ko.md)(에셋 세션), [35장](35-Tryout.ko.md) STD177 | 완료(런타임 세션 AS5a–AS5f, 셸 소스는 39장 ES4 `ShellAssetSource`) | ST10b2 에셋, ST9b 메시 표시 |
 | SP-IN1 | 세션별 입력 소비 scope(`InputConsumerScope` — 전체 계획 22.6절) | 입력(입력 세션) | 없음 | ST10 입력(ST9b 뒤) |
 | SP-NG1 | 노드 그래프의 Transaction 연결과 그래프 화면 | [노드 그래프](../NodeGraph/14-Stages.ko.md) NG4–NG7 | NG4 설계(8.7절, ST4f와 같은 단계), NG0–NG3 완료 | ST12 |
 | SP-SK1 | 스크립트 재적재, 언어 서버 연결, 레벨 스크립트 명령 | [Sparks 재적재](../SparksReload.ko.md), [언어 서버](../SparksLanguage/13-LanguageServer.ko.md), [레벨 스크립트](../LevelScript/README.ko.md) | 미확인 | ST12 |

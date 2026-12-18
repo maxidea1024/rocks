@@ -1,6 +1,6 @@
 ## 37. 레벨 viewport(ST9b 상세 설계)
 
-상태: 개정 6(2026-12-18 — ST9b1 세부 37.10절: 처리기 재료·서비스 API·시험 입구·view 설정 함수·셸 링크·self-test). 개정 5(2026-12-16 — 37.2절 편집 World 사실에 40장 WS1 표시). 개정 4(2026-12-15 — 원천 호스트는 39장 ES로). 개정 3(2026-12-15 — SP-AS5 설계 확정에 맞춤). 개정 2(2026-12-14 — 설계 리뷰 반영). 개정 1(2026-12-14 — 첫 설계). 렌더 RS14(Renderer 41장 — `ViewDesc::outputTarget`, World당 view 목록, `SceneLaneRenderer`·`LaneSceneRenderer`)가 끝나 시작한다.
+상태: 개정 7(2026-12-18 — ST9b1 리뷰 반영(lane 시작 확인·한계 둘), ST9b2 세부 37.11절: 카메라·조작·view 채우기·요소, Realtime 저장과 World·카메라 소스 추상은 ST9b3으로). 개정 6(2026-12-18 — ST9b1 세부 37.10절: 처리기 재료·서비스 API·시험 입구·view 설정 함수·셸 링크·self-test). 개정 5(2026-12-16 — 37.2절 편집 World 사실에 40장 WS1 표시). 개정 4(2026-12-15 — 소스 호스트는 39장 ES로). 개정 3(2026-12-15 — SP-AS5 설계 확정에 맞춤). 개정 2(2026-12-14 — 설계 리뷰 반영). 개정 1(2026-12-14 — 첫 설계). 렌더 RS14(Renderer 41장 — `ViewDesc::outputTarget`, World당 view 목록, `SceneLaneRenderer`·`LaneSceneRenderer`)가 끝나 시작한다.
 
 이 장은 셸 가운데의 레벨 viewport 자리("The level viewport will appear here.", 20장 STD157)를 실제 장면 화면으로 바꾼다. 범위는 다음과 같다.
 
@@ -32,7 +32,7 @@ picking·gizmo·격자·선택 외곽선·끌어서 배치는 ST9c(SP-RN2)다.
    - 에셋이 적재되면 viewport를 무효화해 다시 그린다(Realtime이 꺼져 있어도).
 5. **카메라 속도.**
    - `FEditorViewportCameraSpeedSettings`(UE/Editor/UnrealEd/Public/Settings/EditorViewportSettings.h — `CurrentSpeed` 기본 1, 절대 범위·UI 범위)가 비행 속도 규칙이다. 비행 중 휠은 속도를 ±10% 바꾼다(EditorViewportClient.cpp:3773–3778 `OnChangeCameraSpeed`).
-   - 옛 1–8 단계 표(`{0.033, 0.1, 0.33, 1, 3, 8, 16, 32}` — EditorViewportClient.cpp:440)와 `CameraSpeedScalar`(:455–462)는 아직 쓰인다. 원근 휠 앞뒤 이동은 `GetCameraSpeed(MouseScrollCameraSpeed) × 32`다(:4444–4466). 기본 `MouseScrollCameraSpeed = 5`(BaseEditorPerProjectUserSettings.ini:355)이라 휠 한 칸이 96 cm다.
+   - 옛 1–8 단계 테이블(`{0.033, 0.1, 0.33, 1, 3, 8, 16, 32}` — EditorViewportClient.cpp:440)와 `CameraSpeedScalar`(:455–462)는 아직 쓰인다. 원근 휠 앞뒤 이동은 `GetCameraSpeed(MouseScrollCameraSpeed) × 32`다(:4444–4466). 기본 `MouseScrollCameraSpeed = 5`(BaseEditorPerProjectUserSettings.ini:355)이라 휠 한 칸이 96 cm다.
 6. **조작**(`FEditorViewportClient` — EditorViewportClient.cpp).
    - 비행(`IsFlightCameraInputModeActive` :5772–5796): 아무 단추나 누른 동안 켜진다. 왼쪽은 `bLockFlightCamera`가 아닐 때, 가운데는 Alt가 없을 때다. Ctrl·Alt가 눌리면 꺼지고, Shift도 실험용 내비게이션 설정이 아니면 끈다.
    - 비행 키: W·A·S·D = 앞뒤·좌우, Q·E = 세계 아래·위, R·F = 로컬 위·아래, Z·C = 화각(:7570–7581). 비행 중 F는 Frame Selected와 겹친다(비행 키가 먼저다).
@@ -49,28 +49,28 @@ picking·gizmo·격자·선택 외곽선·끌어서 배치는 ST9c(SP-RN2)다.
 - `RenderSceneSubsystem::AttachConnection`은 늦게 붙여도 이미 있는 프리미티브를 다시 넣지 않는다. `WorldDesc::outerSubsystems`에 `RenderSceneEngineSubsystem`이 있으면 Initialize가 자동으로 붙인다(Engine 밖 World도 이 길을 쓸 수 있다).
 - 렌더 장면 연결(`RenderSceneConnection`)은 `Start`에서 `/Engine` 기본 머티리얼을 요청하고 Ready 전에는 packet을 만들지 않는다. 자원 캐시(`RenderSceneCaches`)는 `AssetManager&`와 호스트 `TextureRenderCache`를 받는다.
 - 에디터에는 에디터 패키지를 읽는 `AssetManager`가 없다(SP-AS5 — 런타임 세션, PF8a 시험 → PF8b → PF8c → SP-GM1 뒤, 2026-12-14 회신). 그래서 **SP-AS5 전에는 편집 World의 어떤 장면도 렌더러에 가지 않는다**(하늘도 없음).
-- 렌더러 view에는 편집 보기 모드(Unlit·Wireframe·Lighting Only 등)가 없다. `renderMode`(Raster·PathTracing)와 `renderPath`(Forward+·Deferred), `editorView` 표지만 있다. PathTracing view는 그리지 않고 Error만 낸다.
+- 렌더러 view에는 편집 보기 모드(Unlit·Wireframe·Lighting Only 등)가 없다. `renderMode`(Raster·PathTracing)와 `renderPath`(Forward+·Deferred), `editorView` 마커만 있다. PathTracing view는 그리지 않고 Error만 낸다.
 - RS14c 시험은 Inline lane, lane이 직접 만든 텍스처, UI 프레임 없음이었다. 셸의 Thread lane + UI 렌더 타깃 + 같은 프레임 UI 읽기는 ST9b1이 처음 시험한다.
-- Renderer·RendererShaders·WorldIntegration은 RocksStrata 호스트 폐포 밖이라 onRequest 행으로 `Load(EditorFramework)` 때 시작한다(16장 표). Freeze 전이라 셰이더 타입 등록은 된다.
+- Renderer·RendererShaders·WorldIntegration은 RocksStrata 호스트 폐포 밖이라 onRequest 행으로 `Load(EditorFramework)` 때 시작한다(16장 테이블). Freeze 전이라 셰이더 타입 등록은 된다.
 
 ### 37.3 결정
 
 | ID | 결정 | 대안 | 상태 |
 |---|---|---|---|
 | STD189 | **모듈은 둘이다.** 새 `EditorViewport`(`Engine/Source/Editor/EditorViewport` — 재사용 viewport 요소·편집 카메라·조작·view 채우기)와 기존 `LevelEditor`(레벨 viewport 패널·툴바 메뉴·편집 World 연결). UE `SEditorViewport`(UnrealEd)·`SLevelViewport`(LevelEditor) 나눔이다. 머티리얼·메시 편집기 미리보기가 `EditorViewport`를 다시 쓴다 | LevelEditor 하나에 모두 — 미리보기가 레벨 편집기에 의존한다 | 확정(권장안) |
-| STD190 | **에디터 렌더 lane 처리기는 EditorFramework의 `EditorLaneProcessor`다.** 엔진 렌더 자원 하나(`EngineRenderResources`)를 UI 렌더러(`UiLaneRenderer`)와 장면 lane 렌더러(`SceneLaneRenderer`)가 함께 쓴다. `StandaloneUiLaneProcessor`를 바꾼다. 렌더 41.6c절 처리기 순서이고, UI와 장면이 한 lane·한 handle 표에 있어야 view 출력 대상(UI 렌더 타깃)을 함께 쓴다 | UI lane과 장면 lane을 따로 — handle 표가 갈려 출력 대상을 넘길 수 없다 | 확정(권장안) |
-| STD191 | **장면 렌더는 셸 공개 서비스 `ShellSceneRendering`(`PanelContext::scenes`)이 소유한다.** 게임 lane `LaneSceneRenderer`, `RenderSceneConnection`, `RenderSceneCaches`, view 공급자 표, viewport 렌더 타깃(만들기·리사이즈·handle 조회 — UI 렌더러의 `HandleOf`를 감싼다)을 갖는다. 연결은 프로세스에 하나이고 World 여럿(편집 World·Tryout World·미리보기 World)이 붙는다 | viewport마다 연결 — 캐시가 겹치고 Tryout이 다시 만든다 | 확정(권장안) |
+| STD190 | **에디터 렌더 lane 처리기는 EditorFramework의 `EditorLaneProcessor`다.** 엔진 렌더 자원 하나(`EngineRenderResources`)를 UI 렌더러(`UiLaneRenderer`)와 장면 lane 렌더러(`SceneLaneRenderer`)가 함께 쓴다. `StandaloneUiLaneProcessor`를 바꾼다. 렌더 41.6c절 처리기 순서이고, UI와 장면이 한 lane·한 handle 테이블에 있어야 view 출력 대상(UI 렌더 타깃)을 함께 쓴다 | UI lane과 장면 lane을 따로 — handle 테이블이 갈려 출력 대상을 넘길 수 없다 | 확정(권장안) |
+| STD191 | **장면 렌더는 셸 공개 서비스 `ShellSceneRendering`(`PanelContext::scenes`)이 소유한다.** 게임 lane `LaneSceneRenderer`, `RenderSceneConnection`, `RenderSceneCaches`, view 공급자 테이블, viewport 렌더 타깃(만들기·리사이즈·handle 조회 — UI 렌더러의 `HandleOf`를 감싼다)을 갖는다. 연결은 프로세스에 하나이고 World 여럿(편집 World·Tryout World·미리보기 World)이 붙는다 | viewport마다 연결 — 캐시가 겹치고 Tryout이 다시 만든다 | 확정(권장안) |
 | STD199 | **장면 프레임은 배치 뒤·그리기 앞에 보낸다.** `UiWindowSet`에 새 hook `SetPreDrawUpdate`(창마다 Update 뒤, DrawFrame 앞)를 둔다. `Step`과 `RenderNow` 둘 다 부른다(live resize 중에도 장면이 새 크기로 나온다). 그 안에서 `ShellSceneRendering::Frame()`이 돈다. 배치가 정한 크기로 렌더 타깃을 리사이즈하고 같은 프레임에 그 크기로 그리므로 UI는 늘 이번 프레임 장면을 그린다(렌더 41.3절 VT3 지연 0). UI 툴킷 33장(WindowHost)에 hook을 먼저 적는다 | FrameUpdate에서 보냄 — 장면이 지난 배치 크기로 그려지고, 리사이즈한 프레임엔 그리지 않은 새 handle이 보인다 | 확정(권장안) |
 | STD192 | **view는 viewport가 등록하고 토큰으로 뗀다.** `ShellSceneRendering::AddView(world, provider)`가 RAII 토큰(`SceneViewRegistration`)을 준다. 토큰이 사라지면 공급자가 빠진다. 셸 view 공급 함수(`RenderSceneViewSource`)는 그 World에 걸린 공급자 순서대로 `ViewDesc`를 채운다(World당 `RenderSceneMaxViewsPerWorld` 8 — 넘는 공급자는 Error 한 번 뒤 빠진다). `ViewId`는 공급자 슬롯이고, 다시 쓰는 슬롯은 generation을 올려 새 viewport가 옛 history를 물려받지 않게 한다 | 등록만 있고 제거 없음 — 닫힌 패널의 공급자가 Retire된 handle을 낸다 | 확정(권장안) |
 | STD200 | **handle과 World 수명.** 공급자는 view를 채울 때마다 출력 handle을 서비스에서 다시 읽는다(리사이즈는 렌더 타깃 id를 두고 handle을 바꾼다). 패널을 닫으면 view 토큰을 먼저 놓고 그다음 렌더 타깃을 놓는다(`ReleaseTexture`). World가 사라질 때(레벨 Close·Tryout Stop) 그 World 공급자는 World 파괴 전에 빠진다(다음 BuildFrame에 사라진 World가 없다) | 등록 때 handle을 기억 — 리사이즈 뒤 옛 handle을 그린다 | 확정(권장안) |
 | STD201 | **종료 순서.** `ShellSceneRendering`은 ShellLevels·ShellTryout·패널보다 먼저 만들고 나중에 부순다. 순서: 패널(view 토큰·렌더 타깃 놓음) → World 파괴(Deinitialize → 연결 `RemoveWorld`) → 연결 파괴 → `RenderSceneCaches::Shutdown`(텍스처 캐시 Shutdown·AssetManager 전) → `lane.Shutdown` → `OnLaneStop`(장면 → UI → 자원 Retire). BuildFrame과 Commit 사이에 자원을 놓으면 Fatal이다(렌더 계약) — 서비스는 Frame() 밖에서만 놓는다 | 순서 미정 — 종료 때 Retire된 자원을 연결이 쥔다 | 확정(권장안) |
-| STD193 | **SP-AS5 전에는 연결을 만들지 않는다.** 서비스는 원천이 없음을 알고 viewport는 가운데에 "Scene rendering needs the editor asset source"를 그린다. 셸 시작 때 Warning 한 줄("The level viewport cannot draw the scene: no editor asset source")이다. 쿠킹 `/Engine`으로 대신 열지 않는다(조용한 대체 금지 — 편집 중 바뀐 에셋을 못 본다) | 쿠킹 `/Engine`으로 임시 연결 | 확정(권장안) |
-| STD194 | **편집 World는 만들 때 연결에 붙는다.** 셸이 `EditorLevelSessionConfig`로 World subsystem 목록(`RenderSceneSubsystem`)과 `outerSubsystems`(셸이 가진 `RenderSceneEngineSubsystem` 대응 — 서비스 연결)를 준다. EditorBackend는 WorldIntegration에 의존하지 않는다(셸이 넣는다). 그러면 World Initialize가 연결을 붙이고 `OpenLevel`이 만드는 Render 상태가 바로 장면에 들어간다. 연결이 나중에 생기면(ST9b4 — 원천이 생김) 열린 레벨의 Render 상태를 다시 등록한다(컴포넌트 Render 상태 재생성 — UE `FGlobalComponentReregisterContext`) | 레벨이 열린 뒤 `AttachConnection` — 이미 있는 프리미티브가 들어가지 않아 장면이 빈다 | 확정(권장안) |
-| STD202 | **장면 프레임 건너뛰기.** 연결이 없거나 붙은 World가 0이면 `BeginFrame`을 부르지 않는다(GPU 완료를 기다리지 않는다). packet도 0이고 제거 장면도 0이면 `Abandon`과 `Commit(false)`다. view가 0이어도 packet이 있으면 보낸다(변경 적용·Release 표지는 `Commit(true)`에서만 움직인다) | 늘 BeginFrame — 그릴 것 없이 GPU를 기다린다 | 확정(권장안) |
-| STD195 | **카메라와 조작은 UE 규칙이다**(37.1절 5·6). 비행 속도는 `CurrentSpeed`(기본 1, 비행 중 휠 ±10%)다. 원근 휠 앞뒤는 옛 표 `MouseScrollCameraSpeed`(기본 5 — 한 칸 96 cm)다. 끌기 중에는 포인터를 잡고(capture) 둘러보기 중에는 커서를 숨긴다. orbit 중심은 Frame Selected가 정한 LookAt이다(없으면 카메라 앞 일정 거리) | 자체 속도 규칙 | 확정(권장안) |
+| STD193 | **SP-AS5 전에는 연결을 만들지 않는다.** 서비스는 소스가 없음을 알고 viewport는 가운데에 "Scene rendering needs the editor asset source"를 그린다. 셸 시작 때 Warning 한 줄("The level viewport cannot draw the scene: no editor asset source")이다. 쿠킹 `/Engine`으로 대신 열지 않는다(조용한 대체 금지 — 편집 중 바뀐 에셋을 못 본다) | 쿠킹 `/Engine`으로 임시 연결 | 확정(권장안) |
+| STD194 | **편집 World는 만들 때 연결에 붙는다.** 셸이 `EditorLevelSessionConfig`로 World subsystem 목록(`RenderSceneSubsystem`)과 `outerSubsystems`(셸이 가진 `RenderSceneEngineSubsystem` 대응 — 서비스 연결)를 준다. EditorBackend는 WorldIntegration에 의존하지 않는다(셸이 넣는다). 그러면 World Initialize가 연결을 붙이고 `OpenLevel`이 만드는 Render 상태가 바로 장면에 들어간다. 연결이 나중에 생기면(ST9b4 — 소스가 생김) 열린 레벨의 Render 상태를 다시 등록한다(컴포넌트 Render 상태 재생성 — UE `FGlobalComponentReregisterContext`) | 레벨이 열린 뒤 `AttachConnection` — 이미 있는 프리미티브가 들어가지 않아 장면이 빈다 | 확정(권장안) |
+| STD202 | **장면 프레임 건너뛰기.** 연결이 없거나 붙은 World가 0이면 `BeginFrame`을 부르지 않는다(GPU 완료를 기다리지 않는다). packet도 0이고 제거 장면도 0이면 `Abandon`과 `Commit(false)`다. view가 0이어도 packet이 있으면 보낸다(변경 적용·Release 마커는 `Commit(true)`에서만 움직인다) | 늘 BeginFrame — 그릴 것 없이 GPU를 기다린다 | 확정(권장안) |
+| STD195 | **카메라와 조작은 UE 규칙이다**(37.1절 5·6). 비행 속도는 `CurrentSpeed`(기본 1, 비행 중 휠 ±10%)다. 원근 휠 앞뒤는 옛 테이블 `MouseScrollCameraSpeed`(기본 5 — 한 칸 96 cm)다. 끌기 중에는 포인터를 잡고(capture) 둘러보기 중에는 커서를 숨긴다. orbit 중심은 Frame Selected가 정한 LookAt이다(없으면 카메라 앞 일정 거리) | 자체 속도 규칙 | 확정(권장안) |
 | STD196 | **툴바는 UE 묶음 이름·순서다**(`LevelEditor.ViewportToolbar` — Left·Right·ViewportSizing). 첫 판 항목: Camera(Perspective·Top·Bottom·Left·Right·Front·Back과 Alt+G/H/J/K, Field of View, Camera Speed), View Modes(Lit만), Show(빈 하위 메뉴 — 격자·통계는 ST9c), Performance and Scalability(Realtime, Ctrl+R), Settings(Mouse Scroll Camera Speed). Transform·Snapping은 ST9c, ViewportSizing은 배치 분할 때, Dynamic Channels는 대응 기능이 생길 때다. Path Tracing은 렌더러가 PathTracing view를 그리게 될 때 UE처럼 그 지원이 있을 때만 보인다 | Path Tracing을 지금 넣음 — 렌더러가 그리지 않아 옛 이미지가 남는다 | 확정(권장안) |
-| STD197 | **Realtime은 UE 기본이다.** 원근은 켜짐(원격 세션이면 꺼짐), 직교는 꺼짐이다. 장면 프레임을 낸 viewport 요소는 그때마다 `InvalidatePaint`를 부른다(그린 창이 있어야 present가 있다). Realtime이면 `NeedsFrames`도 낸다. Realtime이 꺼지면 카메라·문서·크기 변화와 연결 변경(메시·머티리얼 Ready, 장면 제거 — 서비스가 World마다 바뀜 표지를 준다)에 다시 그린다. Tryout 동안 편집 viewport의 Realtime은 꺼진다(UE PIE override). 창이 앞에 없으면 셸 throttle 규칙을 따른다 | `NeedsFrames`만 — 대기만 줄고 새 이미지가 보이지 않는다 | 확정(권장안) |
-| STD203 | **Realtime 저장.** 편집기 설정(31장 — Branch="Editor", Section="LevelViewport")의 키 `<ViewportKey>.Realtime`(UE `<ConfigKey>.bIsRealtime` 대응 — 레벨 viewport 첫 판은 `LevelViewport0`)이다. 프로젝트가 없어 쓰기가 Unsupported면 메모리에만 두고 Info 한 줄이다. self-test는 쓰지 않으므로 저장 시험은 EditorTests다 | 고정 struct 필드 — viewport 수가 정해진다 | 확정(권장안) |
+| STD197 | **Realtime은 UE 기본이다.** 원근은 켜짐(원격 세션이면 꺼짐), 직교는 꺼짐이다. 장면 프레임을 낸 viewport 요소는 그때마다 `InvalidatePaint`를 부른다(그린 창이 있어야 present가 있다). Realtime이면 `NeedsFrames`도 낸다. Realtime이 꺼지면 카메라·문서·크기 변화와 연결 변경(메시·머티리얼 Ready, 장면 제거 — 서비스가 World마다 바뀜 마커를 준다)에 다시 그린다. Tryout 동안 편집 viewport의 Realtime은 꺼진다(UE PIE override). 창이 앞에 없으면 셸 throttle 규칙을 따른다 | `NeedsFrames`만 — 대기만 줄고 새 이미지가 보이지 않는다 | 확정(권장안) |
+| STD203 | **Realtime 저장.** 편집기 설정(31장 — Branch="Editor", Section="LevelViewport")의 키 `<ViewportKey>.Realtime`(UE `<ConfigKey>.bIsRealtime` 대응 — 레벨 viewport 첫 판은 `LevelViewport0`)이다. 프로젝트가 없어 쓰기가 Unsupported면 메모리에만 두고 Info 한 줄이다. self-test는 쓰지 않으므로 저장 시험은 EditorTests다. 저장은 레벨 viewport의 몫이라 LevelEditor가 한다(ST9b3 — UE도 `SLevelViewport`가 저장한다). `EditorViewport` 요소는 Realtime 값과 바뀜 통지만 갖는다(개정 7) | 고정 struct 필드 — viewport 수가 정해진다 | 확정(권장안) |
 | STD198 | **렌더 타깃 크기는 viewport 물리 픽셀 크기다.** 배치 크기 × DPI 배율을 반올림(0.5 올림)한다. 배치나 모니터 DPI가 바뀐 프레임에 `ResizeRenderTarget`과 view `renderSize`·`bufferSize`·`outputTargetSize`를 같은 프레임(STD199)에 바꾼다. 이미지는 1:1로 그린다(확대 필터 없음). 크기 0(접힌 패널)이면 view를 내지 않는다 | 논리 픽셀 크기 — 고DPI에서 흐리다 | 확정(권장안) |
 
 ### 37.4 구조
@@ -81,7 +81,7 @@ picking·gizmo·격자·선택 외곽선·끌어서 배치는 ST9c(SP-RN2)다.
      - `OnLaneStart`: 엔진 셰이더 집합 열기 → `UiLaneRenderer::Open` → `SceneLaneRenderer::Open(context, *resources.Shaders(), resources.ProjectShaders(), host.SharedConstantSlots(), hooks)`. `RendererGpuDesc::builtinResources = &resources.Builtins()`.
      - `OnLaneStop`: 장면 → UI → 자원 Retire(STD201).
    - `ShellSceneRendering`(공개 서비스):
-     - `LaneSceneRenderer`, 연결·캐시(SP-AS5 뒤), view 공급자 표(STD192), viewport 렌더 타깃(STD191 — 만들기·리사이즈·handle 조회).
+     - `LaneSceneRenderer`, 연결·캐시(SP-AS5 뒤), view 공급자 테이블(STD192), viewport 렌더 타깃(STD191 — 만들기·리사이즈·handle 조회).
      - `Frame()`은 `UiWindowSet` pre-draw hook에서 돈다(STD199): 건너뛰기 판정(STD202) → `BeginFrame` → `connection.Update()`·`BuildFrame` → `Submit` → `Commit`(실패면 `Abandon`).
      - lane 통지(`lane.Notices().TakeAll` — 큐 하나)를 장면 캐시와 텍스처 캐시에 나눠 준다(ST9b4).
      - 시험 입구: 연결 없이 손으로 만든 packet을 한 장면 id로 보내는 `SubmitTestFrame`(self-test 전용 — ST9b1).
@@ -92,7 +92,7 @@ picking·gizmo·격자·선택 외곽선·끌어서 배치는 ST9c(SP-RN2)다.
    - `EditorViewportCamera`(값): 위치·회전·화각·직교 폭·보기 종류(원근·여섯 직교)·orbit LookAt.
    - `EditorViewportNavigation`: 입력 이벤트 → 카메라 변화(순수 함수 + 상태 — 시험이 이벤트 열로 돌린다).
    - `EditorViewportViewDesc`: 카메라·크기·대상 → `ViewDesc`. view마다 늘리는 `frameIndex`, 보기 종류 전환·Frame Selected 순간 이동의 `cut`, `editorView`(호출자가 정한다 — Tryout 게임 view는 거짓)를 채운다.
-   - World 원천과 카메라 원천은 추상이다(`EditorViewportWorldSource`·`EditorViewportCameraSource`): 레벨 viewport는 편집 레벨 세션·편집 카메라, Tryout(ST10e)은 Tryout World·게임 카메라를 준다.
+   - World 소스와 카메라 소스는 추상이다(`EditorViewportWorldSource`·`EditorViewportCameraSource`): 레벨 viewport는 편집 레벨 세션·편집 카메라, Tryout(ST10e)은 Tryout World·게임 카메라를 준다. 서비스 view 등록(`AddView` — STD192)과 함께 ST9b3이 둔다(개정 7 — 쓰는 곳 없이 먼저 두지 않는다).
 3. **LevelEditor.**
    - `LevelViewportPanel`(패널 ID `LevelViewport` — 셸 자리 패널을 뺀다): 툴바 + `EditorViewportView`. 편집 레벨 세션 관찰자로 World가 바뀌면 view 토큰을 다시 건다(STD200).
    - 툴바 메뉴 등록(`LevelEditor.ViewportToolbar`)과 명령(보기 종류·Realtime·Frame Selected).
@@ -109,8 +109,9 @@ picking·gizmo·격자·선택 외곽선·끌어서 배치는 ST9c(SP-RN2)다.
   - Frame Selected 틀(순수 함수 — bounds를 주면 카메라·LookAt. 실제 메시 bounds는 SP-AS5 뒤).
   - view 채우기: 크기·대상·투영·`frameIndex` 증가·`cut`.
   - 크기 규칙: DPI 1.5에서 물리 픽셀 반올림, 크기 0이면 view 없음.
-  - Realtime 저장 왕복(STD203)과 프로젝트 없을 때 메모리 + Info.
+  - Realtime 값·바뀜 통지(저장 왕복은 ST9b3 — STD203).
 - **EditorTests(ST9b3 — 서비스):**
+  - Realtime 저장 왕복(STD203)과 프로젝트 없을 때 메모리 + Info.
   - view 토큰: 9개째 공급자 Error 한 번, 토큰을 놓으면 빠짐, 슬롯 재사용 generation.
   - 패널을 닫고 다시 연 뒤 남은 UI 텍스처 0.
   - 레벨 Close·Open 뒤 view 다시 걸기.
@@ -123,9 +124,9 @@ picking·gizmo·격자·선택 외곽선·끌어서 배치는 ST9c(SP-RN2)다.
 | 단계 | 내용 | 막힘 |
 |---|---|---|
 | ST9b1 | UI 툴킷 33장에 pre-draw hook을 먼저 적는다. `UiWindowSet` pre-draw hook(`Step`·`RenderNow`), `EditorLaneProcessor`, `ShellSceneRendering` 뼈대(연결 없음·렌더 타깃·시험 입구), `FillEditorViewSettings`, 셸 링크에 Renderer, `StandaloneShaderHost.h` 주석 | 없음 |
-| ST9b2 | `EditorViewport` 모듈: 요소·렌더 타깃 리사이즈·카메라·조작·view 채우기·원천 추상·Realtime 저장 | 없음 |
-| ST9b3 | `LevelViewportPanel`·툴바·편집 World subsystem(STD194)·셸 view 공급·view 토큰. 배치 위치를 viewport 카메라 앞 일정 거리로(36.6절 3·STD186 — picking 없이) | 없음(장면은 SP-AS5 전 안내 글) |
-| ST9b4 | SP-AS5 원천으로 연결·캐시를 만들고(원천을 만들어 서비스로 올리고 셸 프레임마다 `Tick`하는 일은 39장 ES4 `ShellAssetSource`가 먼저 한다. ST9b4는 호스트 `Start`를 장면 렌더러 셰이더 타입 등록부 Freeze 뒤로 옮겨 머티리얼 구독자를 붙인다 — 39장 STD214. 원천은 셸 viewport·Tryout의 모든 `AssetManager` 뒤 파괴)(연결이 생기면 열린 레벨 Render 상태 재등록 — STD194) 편집 World를 그린다. 호스트 `TextureRenderCache`와 lane 통지 나눔 | SP-AS5, 렌더용 파생 데이터(37.8절) |
+| ST9b2 | `EditorViewport` 모듈: 요소·렌더 타깃 리사이즈·카메라·조작·view 채우기·Frame Selected 틀·Realtime 값(37.11절) | 없음 |
+| ST9b3 | `LevelViewportPanel`·툴바·편집 World subsystem(STD194)·셸 view 공급·view 토큰·World·카메라 소스 추상·Realtime 저장(STD203). 배치 위치를 viewport 카메라 앞 일정 거리로(36.6절 3·STD186 — picking 없이) | 없음(장면은 SP-AS5 전 안내 글) |
+| ST9b4 | SP-AS5 소스로 연결·캐시를 만들고(소스를 만들어 서비스로 올리고 셸 프레임마다 `Tick`하는 일은 39장 ES4 `ShellAssetSource`가 먼저 한다. ST9b4는 호스트 `Start`를 장면 렌더러 셰이더 타입 등록부 Freeze 뒤로 옮겨 머티리얼 구독자를 붙인다 — 39장 STD214. 소스는 셸 viewport·Tryout의 모든 `AssetManager` 뒤 파괴)(연결이 생기면 열린 레벨 Render 상태 재등록 — STD194) 편집 World를 그린다. 호스트 `TextureRenderCache`와 lane 통지 나눔 | SP-AS5, 렌더용 파생 데이터(37.8절) |
 
 ST9b와 함께 정리할 다른 장 항목: 36장 STD187 (3) viewport로 끌어 놓기(ST9c), 29장 STD116 구성 요소 트리(ST9b와 함께), 20장 모드 콤보, 07장 viewport 합성 서술(이제 UI 렌더 타깃 — 렌더 41장 VT4).
 
@@ -137,13 +138,16 @@ ST9b와 함께 정리할 다른 장 항목: 36장 STD187 (3) viewport로 끌어 
 4. Realtime 설정은 ini 대신 편집기 설정(Settings)에 남는다(31장 규칙).
 5. 첫 판에서 뺀 것: Camera 메뉴의 Frame and Clip·near·far 평면, Settings의 Mouse Sensitivity·반전·제스처·Advanced Settings, viewport 카메라 위치의 레벨별 저장(UE는 viewport·레벨마다 저장한다). 배치 분할(ST9c 이후)과 함께 다시 본다.
 6. 단순 요소 크기 배율은 첫 view 기준이다(렌더 41.6b절). viewport 여럿은 ST9c 때 다시 본다.
+7. Frame Selected는 바로 옮긴다(`cut`). UE는 `TransitionToLocation`으로 짧게 움직인다 — 카메라 이동 애니메이션은 뒤에 넣는다(37.11절 3).
+8. 직교 view 깊이 범위는 카메라 앞뒤 ±1048576 cm다. UE는 ±2097152 cm(near −`UE_OLD_WORLD_MAX`)다. Rocks 렌더러는 음수 near를 받지 않아 카메라를 뒤로 물려 같은 꼴을 만든다(37.11절 4).
+9. 숫자 키패드 카메라 조작(UE `bUseNumpadCameraControl`)과 trackpad 제스처, 실험 내비게이션(Shift 비행), 비행 회전 키는 아직 없다.
 
 ### 37.8 선행 요청
 
 | ID | 내용 | 맡는 쪽 | 쓰는 단계 |
 |---|---|---|---|
-| SP-AS5 | 에디터 에셋 원천 `EditorAssetSource`(35장 STD177 — AssetSystem 22장 개정 4: 셸은 원천 하나를 공유하고 `AssetManager`는 Engine마다 따로다. 셸 viewport의 `AssetManager`는 `CreateEngineAssetManager`로 만든다). 원천은 프로세스 안 cook-on-the-fly라 텍스처 mip·메시 버퍼가 온다 | 런타임 세션(AS5a–AS5f) | ST9b4 |
-| SP-AS6 | 개발 머티리얼 셰이더 공급(SP-AS5 원천이 주지 않음 — 그 전에는 렌더러가 머티리얼마다 엔진 기본 머티리얼로 그린다, Renderer RS0b) | 머티리얼 세션 | ST9b4 머티리얼 |
+| SP-AS5 | 에디터 에셋 소스 `EditorAssetSource`(35장 STD177 — AssetSystem 22장 개정 4: 셸은 소스 하나를 공유하고 `AssetManager`는 Engine마다 따로다. 셸 viewport의 `AssetManager`는 `CreateEngineAssetManager`로 만든다). 소스는 프로세스 안 cook-on-the-fly라 텍스처 mip·메시 버퍼가 온다 | 런타임 세션(AS5a–AS5f) | ST9b4 |
+| SP-AS6 | 개발 머티리얼 셰이더 공급(SP-AS5 소스가 주지 않음 — 그 전에는 렌더러가 머티리얼마다 엔진 기본 머티리얼로 그린다, Renderer RS0b) | 머티리얼 세션 | ST9b4 머티리얼 |
 | SP-RN6 | 편집 보기 모드(Unlit·Wireframe·Detail Lighting·Lighting Only·Reflections — UE `EViewModeIndex`)를 `ViewDesc`에 | 렌더 세션 | ST9b3 뒤 View Modes |
 | SP-RN7 | Tryout Engine의 `RenderSceneEngineSubsystem`에 셸 공유 연결을 붙이는 hook(기본 맵 열기 전 — `Engine::Initialize` 안 `OnEngineReady` 전) | 런타임 세션 | ST10e |
 
@@ -151,27 +155,30 @@ ST9b와 함께 정리할 다른 장 항목: 36장 STD187 (3) viewport로 끌어 
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
-| 6 | 2026-12-18 | ST9b1 세부(37.10절): `EditorLaneProcessor` 재료(호스트 서비스의 공유 slot 표·자기 scheduler)와 자원 판 장면 렌더러 Open, `ShellSceneRendering` 렌더 타깃·`Frame`·시험 입구(`SubmitTestFrame`·`RemoveTestScene`, 시험 세션 id), `FillEditorViewSettings`·`EditorSceneFrameSettings`, Renderer 공개 의존, self-test 우세 채널 단언 |
+| 7 | 2026-12-18 | ST9b1 리뷰 반영(37.10절 1 — lane 시작을 마커로 확인, 한계 둘: 엔진 셰이더 감시 교체·프레임 slot), ST9b2 세부(37.11절 — 모듈·카메라 값·UE 조작 식·view 채우기·Frame Selected 틀·요소·시험). Realtime 저장(STD203)과 World·카메라 소스 추상은 ST9b3으로. 37.7절 7–9(Frame Selected 바로 옮김·직교 깊이 범위·빠진 조작). 용어 원천→소스·표→테이블·표지→마커 |
+| 6 | 2026-12-18 | ST9b1 세부(37.10절): `EditorLaneProcessor` 재료(호스트 서비스의 공유 slot 테이블·자기 scheduler)와 자원 판 장면 렌더러 Open, `ShellSceneRendering` 렌더 타깃·`Frame`·시험 입구(`SubmitTestFrame`·`RemoveTestScene`, 시험 세션 id), `FillEditorViewSettings`·`EditorSceneFrameSettings`, Renderer 공개 의존, self-test 우세 채널 단언 |
 | 5 | 2026-12-16 | 37.2절 "편집 World는 World Subsystem 없이" 사실을 설계 때 사실로 표시(40장 WS1이 catalog subsystem·셸 설정 문맥으로 바꿈). STD194의 subsystem 목록은 catalog 경로, `outerSubsystems`는 ST9b3이 더한다 |
-| 4 | 2026-12-15 | 원천 호스트(만들기·서비스·`Tick`·파괴 순서)는 39장 ES4가 먼저 한다. ST9b4는 호스트 `Start`를 셰이더 타입 등록부 Freeze 뒤로 옮기는 일이 남음 |
-| 3 | 2026-12-15 | SP-AS5 설계 확정(AssetSystem 22장 개정 4)에 맞춤: 37.8절 SP-AS5 — 원천 하나 공유·`AssetManager`는 Engine마다(`CreateEngineAssetManager`), SP-AS6 행(머티리얼 셰이더), ST9b4에 원천 Tick·파괴 순서 |
+| 4 | 2026-12-15 | 소스 호스트(만들기·서비스·`Tick`·파괴 순서)는 39장 ES4가 먼저 한다. ST9b4는 호스트 `Start`를 셰이더 타입 등록부 Freeze 뒤로 옮기는 일이 남음 |
+| 3 | 2026-12-15 | SP-AS5 설계 확정(AssetSystem 22장 개정 4)에 맞춤: 37.8절 SP-AS5 — 소스 하나 공유·`AssetManager`는 Engine마다(`CreateEngineAssetManager`), SP-AS6 행(머티리얼 셰이더), ST9b4에 소스 Tick·파괴 순서 |
 | 2 | 2026-12-14 | 설계 리뷰 반영. 장면 프레임은 배치 뒤·그리기 앞 hook(STD199 — `Step`·`RenderNow`). Realtime은 `InvalidatePaint`와 연결 변경 다시 그리기, Tryout 중 꺼짐(STD197), Realtime 자리는 Performance and Scalability·Ctrl+R, 저장 키·EditorTests(STD203). 편집 World는 `outerSubsystems`로 만들 때 연결(STD194). view 토큰·handle 다시 읽기·World 수명(STD192·STD200), 종료 순서(STD201), 건너뛰기(STD202). Path Tracing 항목 뺌. 렌더 타깃은 서비스가 소유. view 채우기에 `frameIndex`·`cut`·`editorView` 호출자 결정, 공용 `FillEditorViewSettings`. 처리기 재료·셰이더 등록 시점 바로잡음. UE 조작·속도 사실 바로잡음(아무 단추 비행, R·F·Z·C, 휠 96 cm, 직교 marquee, Frame Selected). 시험 절(37.5) 새로 둠, ST9b1 시험은 Thread lane·캡처·프레임마다 색. 선행 SP-RN7, SP-AS5 파생 데이터 확인 |
 | 1 | 2026-12-14 | 첫 설계: UE 확인 사실(렌더 타깃·모듈·툴바·Realtime·속도·조작), STD189–STD198, 구조, 단계 ST9b1–ST9b4, UE와 다른 점, 선행 SP-AS5·SP-RN6 |
 
 ### 37.10 ST9b1 세부(개정 6)
 
 1. **처리기 `EditorLaneProcessor`**(EditorFramework 비공개 `Rendering/EditorLaneProcessor.h`).
-   - 생성자는 allocator와 공유 상수 slot 표(`render::SharedConstantSlotTable`)를 받는다. 셸은 표를 호스트 서비스의 `render::EngineShaderHost`(`StandaloneShaderHost`가 붙인 호스트)에서 찾는다. 없으면 Error와 `ShellExit::LaneFailed`다.
+   - 생성자는 allocator와 공유 상수 slot 테이블(`render::SharedConstantSlotTable`)을 받는다. 셸은 테이블을 호스트 서비스의 `render::EngineShaderHost`(`StandaloneShaderHost`가 붙인 호스트)에서 찾는다. 없으면 Error와 `ShellExit::LaneFailed`다.
    - 자기 `WorkerScheduler`(가시성 ParallelFor — 장면 렌더러보다 오래 산다)를 갖는다. 장면 렌더러 desc는 `RendererDesc{&scheduler, DefaultFrameSlots}`와 `RendererGpuDesc::builtinResources = &resources.Builtins()`다(Sandbox `ScreenRenderer`와 같다).
-   - `OnLaneStart`: `StandaloneShaderHost::OpenShaders` → `UiLaneRenderer::Open(device, resources, RGBA8UnormSrgb)` → `SceneLaneRenderer::Open(context, resources, slots)`(자원 판 — 감시 재컴파일 교체는 UI 프레임 맨 앞 `ApplyShaderUpdates`가 적용하고 장면 렌더러는 Project 집합 epoch를 따른다). 하나라도 실패하면 원인 Error와 lane 시작 실패다(셸 종료 `LaneFailed` — 장면 없이 UI만으로 열지 않는다).
+   - `OnLaneStart`: `StandaloneShaderHost::OpenShaders` → `UiLaneRenderer::Open(device, resources, RGBA8UnormSrgb)` → `SceneLaneRenderer::Open(context, resources, slots)`(자원 판 — 감시 재컴파일 교체는 UI 프레임 맨 앞 `ApplyShaderUpdates`가 적용하고 장면 렌더러는 Project 집합 epoch를 따른다). 하나라도 실패하면 원인 Error와 lane 시작 실패다(셸 종료 `LaneFailed` — 장면 없이 UI만으로 열지 않는다). Thread lane `Start`는 `OnLaneStart`를 기다리지 않으므로 셸은 UI 렌더러를 만든 뒤 마커 하나(`LaneUiRenderer::Flush`)를 기다리고 `RenderLane::IsReady`를 본다(lane 작업은 차례대로 돌아 마커 앞에 시작 작업이 끝난다 — 개정 7).
+   - 한계(개정 7): 장면 렌더러는 Project 집합 epoch만 따른다. 엔진 셰이더 집합의 감시 재컴파일 교체는 따르지 않는다(lease가 옛 집합을 쥐어 안전하지만 엔진 셰이더를 고친 뒤 장면은 옛 셰이더로 그린다). 렌더 세션에 알린다(묶음 끝).
+   - 한계(개정 7): 셸 프레임 하나가 lane 프레임 slot 둘(장면·UI)을 쓴다. `DefaultFrameSlots` 2면 CPU와 GPU가 겹치지 못한다. ST9b3에서 실제 장면으로 재서 slot 수를 늘리거나 장면·UI를 한 lane 프레임에 합칠지 정한다.
    - `OnLaneStop`: 장면 Close → UI Close → 자원 Retire(STD201). lane 펌프는 `StandaloneUiLaneProcessor::Pump()` 그대로다.
 2. **서비스 `ShellSceneRendering`**(공개 `EditorFramework/Rendering/ShellSceneRendering.h`, 셸 수명).
    - `RunShell`이 lane·처리기·UI 렌더러 뒤에 만들고 `RunWindows`가 끝난 뒤(패널·레벨·Tryout이 먼저 부서진 뒤), lane Shutdown 전에 부순다. 패널은 `PanelContext::scenes`로 받는다(셸 밖 시험 패널은 null).
    - 렌더 타깃: `CreateRenderTarget(width, height)`는 UI 렌더 타깃(`Rgba8Srgb`, 샘플 Image)의 `ui::UiTextureId`를 준다. UI는 그 id를 이미지로 그린다. `ResizeRenderTarget(id, width, height)`, `ReleaseRenderTarget(id)`, `RenderTargetHandle(id)`(UI 렌더러 `HandleOf` — 리사이즈하면 바뀐다), `LiveRenderTargets()`다. 서비스가 만든 id만 받는다(다른 id는 InvalidArgument, 크기 0도 InvalidArgument). 소멸 때 남은 타깃은 수를 Warning 한 줄로 남기고 놓는다.
    - `Frame()`: 33.22절 그리기 앞 hook에서 돈다. ST9b1에는 연결이 없어 시험 프레임만 보낸다. 보낼 것이 없으면 `BeginFrame`을 부르지 않는다(STD202).
-   - 시험 입구 `SubmitTestFrame(const ShellSceneTestFrame&)`: 칸은 대상 id와 안개 색(`Vec3d` inscattering)이다. 다음 `Frame()`이 시험 장면 packet 하나·view 하나를 보낸다. 시험 장면 id의 세션은 `ShellSceneTestSession`(uint64 최댓값 — 연결이 주는 세션과 겹치지 않는다)이다. view는 대상 크기 전체이고 AA 없음·AO 0이다(렌더 41.6c절 시험 view 값). 안개는 매번 바뀜 표지를 단다. 대기는 하나다(두 번째는 Busy). `RemoveTestScene()`은 다음 `Frame()`이 그 장면을 제거 목록으로 보낸다. 대상 handle이 비었으면 그 프레임을 `Abandon`하고 Error다.
+   - 시험 입구 `SubmitTestFrame(const ShellSceneTestFrame&)`: 칸은 대상 id와 안개 색(`Vec3d` inscattering)이다. 다음 `Frame()`이 시험 장면 packet 하나·view 하나를 보낸다. 시험 장면 id의 세션은 `ShellSceneTestSession`(uint64 최댓값 — 연결이 주는 세션과 겹치지 않는다)이다. view는 대상 크기 전체이고 AA 없음·AO 0이다(렌더 41.6c절 시험 view 값). 안개는 매번 바뀜 마커를 단다. 대기는 하나다(두 번째는 Busy). `RemoveTestScene()`은 다음 `Frame()`이 그 장면을 제거 목록으로 보낸다. 대상 handle이 비었으면 그 프레임을 `Abandon`하고 Error다.
    - `FramesSubmitted()`는 보낸 장면 프레임 수다(self-test 단언용).
-   - `CaptureRenderTarget(id, rgba)`: UI 렌더러 캡처(`RequestCapture`·`WaitCapture`·`TakeCapture`)로 타깃을 읽는다(그 앞에 보낸 장면·UI 프레임 뒤 — lane 표지를 기다린다). viewport 화면 찍기와 self-test가 쓴다.
+   - `CaptureRenderTarget(id, rgba)`: UI 렌더러 캡처(`RequestCapture`·`WaitCapture`·`TakeCapture`)로 타깃을 읽는다(그 앞에 보낸 장면·UI 프레임 뒤 — lane 마커를 기다린다). viewport 화면 찍기와 self-test가 쓴다.
 3. **view 설정 공용 함수**(공개 `EditorFramework/Rendering/EditorViewSettings.h`).
    - `FillEditorViewSettings(render::ViewDesc&)`: Renderer 설정을 view에 싣는다 — `renderPath`, TAA 방식, subsurface 열둘(투과 거리·enable·scale·half res·subpixel 문턱·표본 집합·필터·force separable·Burley 다섯), 분리 반투명 둘. Sandbox `ScreenHost::SceneViewOf`와 같은 설정 함수를 쓴다. 화면 비율(view 사각형)은 view 채우기(ST9b2)가 한다.
    - `EditorSceneFrameSettings()`: `SceneFrameSettings`의 subsurface 표본 채널과 이방성(`render.max_anisotropy`)이다.
@@ -180,3 +187,81 @@ ST9b와 함께 정리할 다른 장 항목: 36장 STD187 (3) viewport로 끌어 
    - 64×64 타깃을 만든다. 안개 색 셋(빨강·초록·파랑 우세)을 프레임마다 `SubmitTestFrame` → `Step` → 대상 캡처(`RequestCapture`·`WaitCapture`·`TakeCapture`)로 돈다. 가운데 픽셀의 가장 큰 채널이 이번 색 채널이고 나머지 둘보다 크다(톤 매핑·노출은 값을 바꾸지만 우세 채널은 지킨다).
    - 96×48로 리사이즈한 프레임의 캡처는 새 byte 수(96×48×4)이고 이번 색이다.
    - 시험 장면을 빼는 `Step` 뒤 타깃을 놓으면 `LiveRenderTargets()`가 0이다. 보낸 장면 프레임 수는 다섯이다(색 셋·리사이즈·제거).
+
+### 37.11 ST9b2 세부(개정 7)
+
+UE 5.8 확인 위치(경로 약어 UE/ — 37.1절): `UE/Editor/UnrealEd/Private/EditorViewportClient.cpp`(아래 "EVC"), `UE/Editor/UnrealEd/Private/CameraController.cpp`, `UE/Editor/UnrealEd/Public/Settings/EditorViewportSettings.h`, `UE/Editor/UnrealEd/Classes/Editor/UnrealEdTypes.h`, `Engine/Config/BaseEditorPerProjectUserSettings.ini`.
+
+1. **모듈 `EditorViewport`**(`Engine/Source/Editor/EditorViewport` — STD189).
+   - 공개 의존: Core(수학), Input(키·마우스 단추), RenderData(`ViewDesc`), UiCore·UiFramework(요소). 비공개 의존: EditorFramework(`ShellSceneRendering`·`FillEditorViewSettings`), ModuleLoader(모듈 입구).
+   - 모듈 객체는 기본 구현이다(등록할 셸 확장이 없다 — 레벨 viewport 패널은 ST9b3 LevelEditor가 등록한다). 로그 카테고리 `EditorViewport`.
+   - EditorTests 대상 모듈 목록에 더한다. RocksStrata에는 LevelEditor 의존으로 들어온다(ST9b3).
+2. **카메라 값 `EditorViewportCamera`**(공개 `EditorViewport/EditorViewportCamera.h`).
+   - 보기 종류 `EditorViewportType`: Perspective, Top, Bottom, Left, Right, Front, Back(UE `ELevelViewportType`의 원근과 여섯 직교 — Freelook 직교는 없다).
+   - 원근 변환과 직교 변환을 따로 갖는다(UE `ViewTransformPerspective`·`ViewTransformOrthographic`). 변환은 위치·회전(UE pitch·yaw·roll 도)·LookAt(orbit 중심)이다.
+   - 기본값(UE): 원근 위치 (0, 1024, 512)·회전 (−15, −90, 0)·LookAt 원점(`FViewportCameraTransform` 기본), 화각 90°(수평 — UE `ViewFOV`), 직교 위치 원점, 직교 확대 10000(`DEFAULT_ORTHOZOOM`).
+   - 직교 확대 범위는 [250, 1e25]다(UE `MinimumOrthographicZoom` 250, `MAX_ORTHOZOOM`).
+   - 직교 회전은 보기 종류로 정해진다(EVC `CalcSceneView`의 `ViewRotationMatrix`를 Rotator로 옮김 — 오른쪽·위·앞 축이 UE와 같다):
+
+     | 종류 | UE | 회전(pitch, yaw, roll) | 앞 | 화면 오른쪽 | 화면 위 |
+     |---|---|---|---|---|---|
+     | Top | `LVT_OrthoXY` | (−90, 180, 0) | −Z | −Y | −X |
+     | Bottom | `LVT_OrthoNegativeXY` | (90, 0, 0) | +Z | +Y | −X |
+     | Left | `LVT_OrthoXZ` | (0, −90, 0) | −Y | +X | +Z |
+     | Right | `LVT_OrthoNegativeXZ` | (0, 90, 0) | +Y | −X | +Z |
+     | Front | `LVT_OrthoNegativeYZ` | (0, 180, 0) | −X | −Y | +Z |
+     | Back | `LVT_OrthoYZ` | (0, 0, 0) | +X | +Y | +Z |
+
+   - 직교 한 픽셀의 월드 길이는 확대 ÷ 7500 cm다(EVC `GetOrthoUnitsPerPixel` = 확대 ÷ (폭 × 15) × `ComputeOrthoZoomFactor`(폭 ÷ 500, `r.Editor.AlignedOrthoZoom` 기본 켬)). 보이는 폭은 그 값 × 픽셀 폭이다.
+3. **조작 `EditorViewportNavigation`**(공개 `EditorViewport/EditorViewportNavigation.h` — UI와 무관한 상태 기계, 시험이 이벤트 열로 돌린다).
+   - 입력: 단추 누름·놓음(왼쪽·오른쪽·가운데 + 수정키 Ctrl·Shift·Alt), 포인터 이동(물리 픽셀 — 창 좌표처럼 아래가 +), 휠(칸 수 — 위로 굴리면 +), 키 누름·놓음, 모두 놓기(초점·capture를 잃음), `Tick(초)`.
+   - 아래 dx는 오른쪽 +, dy는 **위 +**(UE 마우스 Y)로 옮긴 값이다. S는 마우스 감도 0.2°/픽셀(UE `MouseSensitivty`), v는 카메라 속도(`CurrentSpeed` — 기본 1, [0.00001, 10000] — EditorViewportSettings.h).
+   - **원근 끌기**(Alt 없음 — EVC `ConvertMovementToDragRot`):
+     - 왼쪽만: 수평 앞뒤 이동 `(cos yaw, sin yaw, 0) × dy × v`, yaw += dx × S.
+     - 오른쪽만: yaw += dx × S, pitch += dy × S.
+     - 가운데: 카메라 기준 평행 이동 `회전 · (0, dx, dy) × v`(`bWorldSpaceVerticalPan` 끔).
+     - 왼쪽+오른쪽: 세계 평행 이동 `(−dx sin yaw, dx cos yaw, dy) × v`.
+     - pitch는 ±89.999°로 자른다(UE `LockPitch`). LookAt은 같은 거리로 카메라 앞에 둔다(EVC `MoveViewportPerspectiveCamera` — 앞뒤 휠은 예외).
+   - **orbit**(Alt + 원근, 비행 아님 — EVC `InputAxisForOrbit`·`ToggleOrbitCamera`):
+     - 시작할 때 LookAt을 카메라 앞 직선에 다시 놓는다(거리 = (LookAt − 위치)·앞, 10 cm 아래면 10 cm — 앞뒤 휠이 LookAt을 지나쳐도 중심이 뒤에 생기지 않게. UE는 orbit 행렬로 회전을 다시 셈한다).
+     - Alt + 왼쪽: yaw += dx × S, pitch −= dy × S(위로 끌면 카메라가 위로 돌아 내려다본다), 위치 = LookAt − 거리 × 앞.
+     - Alt + 가운데: LookAt과 카메라를 `(오른쪽 × dx + 위 × dy) × v`만큼 옮긴다(카메라 축).
+     - Alt + 오른쪽(또는 Alt + 왼쪽+가운데): 앞으로 `(dx − dy) × v`만큼 당긴다. LookAt을 지나지 않는다(거리까지).
+   - **직교 끌기**(EVC `TranslateDelta`·`bPanMovesCanvas` 기본 켬): 오른쪽 = 화면을 잡아 끈다(위치 += (−오른쪽 × dx + 위 × (−dy)) × 직교 한 픽셀 — 내용이 포인터를 따라간다). 왼쪽+오른쪽 = 확대 비 `1 + |dy × 한 픽셀| ÷ 200`, 위로 끌면 확대(값이 작아짐). 왼쪽만은 marquee 선택이라 ST9c다(지금은 아무 일도 없다). 직교에는 orbit이 없다.
+   - **휠**(EVC `InputKey` 3763–3788):
+     - 원근·비행 아님: 앞으로 `앞 × 칸 × 3 × 32`(옛 테이블 `MouseScrollCameraSpeed` 5 → 3, `OnDollyPerspectiveCamera` — LookAt은 그대로). 기본 한 칸 96 cm.
+     - 원근·비행 중: 속도를 칸마다 ±10%(`OnChangeCameraSpeed` — 범위로 자른다).
+     - 직교: 확대 비 1.125(1 + 25 ÷ 200), 위로 굴리면 확대 ÷ 비. 포인터 아래 점을 고정한다(`bCenterZoomAroundCursor` 기본 켬).
+   - **비행**(EVC `IsFlightCameraInputModeActive`·`UpdateCameraMovement`, `FEditorCameraController`):
+     - 켜짐: 원근이고 단추가 하나라도 눌렸고(왼쪽은 잠금 없음, 가운데는 Alt 없음) Ctrl·Alt·Shift가 없을 때.
+     - 키(UE 기본 묶음): W·S 앞뒤, D·A 오른쪽·왼쪽, E·Q 세계 위·아래, R·F 로컬 위·아래(누른 수의 합), Z·C 화각 넓힘·좁힘 — 비행 켜짐일 때만. 화살표 위·아래·오른쪽·왼쪽은 앞뒤·좌우, PageUp·PageDown은 세계 위·아래 — 수정키 없으면 비행이 아니어도 원근에서 늘 쓴다.
+     - 물리: 가속 = (회전·(앞, 오른쪽, 로컬 위 충격) + 세계 위 충격) × 20000 × v. 속도 += 가속 × dt, 속도 −= 속도 × min(10 × dt, 0.75), 위치 += 속도 × dt. dt는 1초로 자른다. 충격이 없고 속도가 0.01 cm/s 아래면 멈춘다(`FinalVelocity` 영점).
+     - 화각: 가속 1200°/s², 감쇠 10, 범위 5°–170°. 화각 충격이 없고 비행 입력이 아니면 원래 화각으로 돌아간다(차이 × dt × 10씩, 0.1° 아래면 붙는다 — `FOVRecoil`).
+   - 카메라를 바꾼 입력은 판(revision)을 올린다. 보기 종류 전환·`SetCamera`·Frame Selected는 다음 view에 `cut`을 단다(`TakeCut`).
+   - `NeedsTick()`은 키가 눌렸거나 속도·화각이 아직 움직이는 동안 참이다(요소가 프레임 타이머를 쥔다).
+4. **view 채우기 `FillEditorViewportView`**(공개 `EditorViewport/EditorViewportViewFill.h` — 순수 함수).
+   - 입력: 카메라, view id, 물리 크기, 출력 handle, `frameIndex`, `cut`, `editorView`. 크기가 0이거나 handle이 비었으면 거짓(view 없음 — STD198).
+   - 채움: 위치·회전, 투영, 수평 화각(라디안), `renderSize`·`bufferSize`·`outputTargetSize` = 크기, `outputTarget` = handle slot. 직교는 `orthoWidth` = 확대 ÷ 7500 × 폭이고, 렌더러가 음수 near를 받지 않으므로 카메라를 앞의 반대로 1048576 cm 물리고 near 0·far 2097152 cm로 둔다(카메라 앞뒤가 다 보인다 — UE 직교 near가 음수인 것과 같은 꼴).
+   - 렌더러 설정(`FillEditorViewSettings`)과 시간 칸은 부르는 쪽이 채운다(시험은 설정 없이 돈다 — 편집 World 시계는 37.7절 2).
+   - 물리 크기 `EditorViewportPixelSize(배치 크기, 배율)`: 축마다 크기 × 배율을 반올림(0.5 올림)한다. 배율은 요소 배치 변환의 축 길이다(창 DPI·배치 배율이 들어 있다). 음수·유한하지 않으면 0이다.
+5. **Frame Selected 틀 `FrameEditorViewportBox`**(같은 헤더 — EVC `FocusViewportOnBox`, 바로 옮김).
+   - 반경 = max(bounds 반 크기 길이, 10 cm — `MinimumFocusRadius`).
+   - 원근: 폭 ÷ 높이가 1보다 크면 반경 × 그 비. 거리 = 반경 ÷ tan(화각 ÷ 2). LookAt = 중심, 위치 = 중심 − 앞 × 거리. 회전은 그대로다.
+   - 직교: 위치 = 중심. 확대를 지키라는 표시(UE Ctrl)가 없으면 확대 = 반경 ÷ (짧은 축 ÷ 2) × (짧은 축 × 15) = 반경 × 30을 범위로 자른다.
+   - 다음 view는 `cut`이다. 셀렉션 bounds는 ST9c·SP-AS5 뒤에 이어진다(지금은 시험과 셸 명령의 순수 함수).
+6. **요소 `EditorViewportView`**(공개 `EditorViewport/EditorViewportView.h` — UE `SEditorViewport` + 클라이언트의 입력 몫).
+   - 생성: allocator와 `ShellSceneRendering*`(셸 밖·시험은 null — 그리면 배경만). 보기 종류 초깃값과 Realtime 초깃값(원근 켬·직교 끔 — STD197; 원격 세션 판정은 ST9b3 패널이 넘긴다).
+   - 배치(`Arrange`): 물리 크기를 셈해 처음이면 렌더 타깃을 만들고 바뀌었으면 리사이즈한다(같은 프레임의 그리기 앞 hook이 새 크기로 그린다 — STD199). 0이면 타깃을 그대로 두고 view를 내지 않는다. 만들기·리사이즈 실패는 Error 한 번(같은 오류가 이어지면 다시 남기지 않는다).
+   - 그리기: 배경을 검정(렌더 view `outputClear` 기본과 같다 — 타깃이 아직 그려지지 않은 프레임)으로 칠하고 렌더 타깃을 요소 사각형에 1:1로 그린다(STD198).
+   - view: `FillView(ViewDesc&, ViewId, editorView)` — 렌더러 설정 → `FillEditorViewportView`(handle은 매번 서비스에서 다시 읽는다 — STD200). 성공하면 `frameIndex`를 늘리고 `cut`을 비운다. `NotifySceneFrame()`은 장면 프레임이 이 view를 그린 뒤 `InvalidatePaint`다(STD197).
+   - 입력: 누르면 초점을 받고 capture를 잡는다. 원근 끌기는 커서를 숨기고 잠근다(`lockCursor` — 이동량을 받는다, UE도 커서를 숨긴다). 직교 끌기는 잠그지 않고 직전 자리와의 차이를 쓴다(UE 소프트웨어 커서처럼 포인터가 내용을 잡고 움직인다). 마지막 단추를 놓으면 capture를 푼다. capture·초점을 잃으면 조작을 모두 놓는다. 수정키는 `Application`의 키 상태로 읽는다.
+   - 키: 조작이 쓴 키만 처리했다고 답한다(나머지는 셸 명령으로 간다 — 비행 중 F는 비행이 먼저, UE와 같다).
+   - 시간: 조작 `NeedsTick()`이거나 Realtime이면 프레임 타이머를 쥔다(UI 시계 간격 — 20.3절). 타이머마다 `Tick`하고 카메라가 바뀌었거나 Realtime이면 `InvalidatePaint`다. 아니면 타이머를 놓는다(유휴 셸이 깨지 않는다).
+   - 소멸: 렌더 타깃을 놓는다(STD200 — view 토큰은 ST9b3 패널이 먼저 놓는다).
+7. **EditorTests**(`Engine/Source/Editor/EditorViewport/Tests`):
+   - 카메라: 기본값, 직교 회전 여섯의 앞·오른쪽·위 축(위 테이블), 직교 한 픽셀.
+   - 조작: 원근 끌기 넷(값까지), pitch 자르기, orbit 셋(LookAt 다시 놓기·거리 유지·당기기가 LookAt을 넘지 않음), 직교 잡아 끌기·확대, 휠(96 cm·LookAt 그대로, 비행 중 ±10%, 직교 포인터 고정), 비행 켜짐 조건(Ctrl·Alt·Shift면 꺼짐, 직교면 꺼짐), 비행 키 W·A·S·D·Q·E·R·F·Z·C와 화살표·PageUp·PageDown(수정키 있으면 무시), 비행 물리(한 Tick 값·dt 자르기·멈춤·화각 범위·되돌아감), 모두 놓기, `cut`·판.
+   - view 채우기: 원근·직교 값(직교 물림·폭), 크기 0·빈 handle이면 거짓, `cut`·`frameIndex` 그대로 실음.
+   - 물리 크기: 배율 1.5에서 반올림, 0·음수·NaN.
+   - Frame Selected: 원근 거리(가로가 긴 비 포함)·최소 반경, 직교 위치·확대·확대 지킴.
+   - 요소: 서비스 없이 배치·그리기·입력 이벤트 열(오른쪽 끌기 → 카메라 회전, capture 풀림, 초점 잃음 → 키 놓음), Realtime 바뀜 통지, 타이머를 쥐고 놓는 조건.
