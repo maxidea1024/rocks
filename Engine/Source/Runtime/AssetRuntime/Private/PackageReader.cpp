@@ -1233,6 +1233,10 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "ClothPhysicsAssetMissing";
     case AssetDiagnosticCode::StaleIndexTags:
         return "StaleIndexTags";
+    case AssetDiagnosticCode::LightmapUvPackFailed:
+        return "LightmapUvPackFailed";
+    case AssetDiagnosticCode::LightmapSettingAdjusted:
+        return "LightmapSettingAdjusted";
     case AssetDiagnosticCode::EncoderUnavailable:
         return "EncoderUnavailable";
     case AssetDiagnosticCode::PlatformFormatFallback:
@@ -1443,6 +1447,8 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::ClothLodMapTrimmed:
     case AssetDiagnosticCode::ClothPhysicsAssetMissing:
     case AssetDiagnosticCode::StaleIndexTags:
+    case AssetDiagnosticCode::LightmapUvPackFailed:
+    case AssetDiagnosticCode::LightmapSettingAdjusted:
         return true;
     default:
         return false;

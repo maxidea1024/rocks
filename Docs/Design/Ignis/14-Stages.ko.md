@@ -342,7 +342,7 @@ Result<void> LayoutLightmapUvs(const LightmapUvLayoutInput&, LightmapUvLayoutRes
 - baked 원본(UE 교환 경로 — `hasBakedSource`)으로 빌드하는 LOD는 만들지 않는다. UE가 만든 채널을 그대로 쓴다. 쿠킹이 baked LOD의 법선·tangent 재계산을 끄는 것(`StaticMeshCook.cpp:71–76`)과 같은 이유다.
 - complex 충돌 메시 빌드(대상 메시의 빌드 설정으로 빌드한다)는 `generateLightmapUVs = false`로 빌드한다. 충돌용 메시에 라이트맵 UV는 필요 없고, 그 경고가 다른 메시의 쿠킹에 섞이면 안 된다.
 
-**설정 검증** — 빌드 앞에서 한다. 범위 밖이면 `InvalidSetting`(빌드 실패, detail = 필드)이다.
+**설정 검증** — 빌드 앞에서 한다. 범위 밖이면 `InvalidSetting`(빌드 실패, `MeshIssue::InvalidLightmapSetting`, index = `MeshBuildSettingField` 필드)이다.
 - `minLightmapResolution`은 3–2048이다.
   - 3 미만이면 여백을 뺀 R이 0 이하다(UE는 uint32로 넘어가며 감긴다).
   - 2048 초과는 래스터 고정 소수의 상한을 넘는다.
@@ -355,15 +355,18 @@ Result<void> LayoutLightmapUvs(const LightmapUvLayoutInput&, LightmapUvLayoutRes
   - `dstLightmapIndex`를 `MeshMaxTexCoords − 1`로 자른 값 + 1까지 채널을 늘린다. 새 채널 값은 0이다.
   - 결과는 원래 채널 수 번호(= 첫 빈 채널)에 쓴다. 그 사이 채널은 0으로 남는다.
   - UE가 `SetNumChannels(Dst + 1)` 뒤 `Dst = NumIndices`로 하는 것과 같다.
+  - 원래 채널이 이미 `MeshMaxTexCoords`개면 빈 채널이 없다. 마지막 채널(`MeshMaxTexCoords − 1`)에 쓴다. UE는 이때 채널 밖 번호에 써서 범위 검사에 걸린다(15.2절).
 - 원본에 UV 속성이 없으면(`bases.hasUv` 거짓, 채널 0개) 원본 채널로 쓸 UV가 없다.
   - 0 UV로 chart를 찾는다. UE와 같이 면적 합이 0이라 `InvalidArea`로 실패한다.
-  - 그래도 채널은 늘린다. 그래서 UV 속성을 만들고 `result.texCoordChannels`를 늘어난 수로 갱신한다(UE도 `SetNumChannels`가 먼저다).
+  - 그래도 채널은 늘린다. `result.texCoordChannels`를 늘어난 수로 갱신한다(UE도 `SetNumChannels`가 먼저다).
+- 결과 채널 값은 작업 메시 속성을 늘리지 않고 코너마다의 배열로 따로 둔다(`StaticMeshLightmapUvs`). 렌더 정점 단계는 채널마다 결과 채널이면 그 배열, 원본 채널이면 속성 값, 원본 채널 수 밖이면 0을 읽는다.
+  - 배치 결과는 wedge마다다. 코너 하나를 여러 삼각형이 쓰면 UE `CommitPackedUVs`가 쓰는 순서(chart 순서, chart 안은 정렬된 삼각형 순서 — `LayoutUV.cpp:1499–1514`)로 덮어 마지막 값이 남는다(UE `SetOutputTexcoord`가 vertex instance에 바로 쓰는 것과 같다). 그래서 `LightmapUvLayoutResult`가 그 삼각형 순서(`triangleOrder`)를 함께 돌려준다. 삼각형 번호 순서와 값이 갈리는 것은 chart가 다른 두 삼각형이 코너를 나눌 때다(UV가 접힌 사각형 — 감기 방향으로 chart가 갈린다).
 - 바뀐 설정 값(자른 src·dst)은 빌드 결과에만 쓰고 원본 설정은 바꾸지 않는다. UE도 지역 사본 `BuildSettings`를 고친다(`StaticMeshBuilder.cpp:933–935`).
 - 빌드는 `lightMapCoordinateIndex`를 바꾸지 않는다(UE 빌드도 바꾸지 않는다). 좌표 번호를 dst로 맞추는 것은 임포트뿐이다(14.7.3절).
 
 **배치 실패**
 - 경고 `LightmapUvPackFailed`를 내고 빌드를 계속한다. UE가 `CreateLightMapUVLayout`의 반환값을 버리고 빌드를 계속하는 것(`MeshDescriptionHelper.cpp:123`)과 같다.
-  - 진단: 새 `AssetDiagnosticCode`(마지막 열거자 뒤에 더하고 `AssetDiagnosticIsWarning`에 넣는다), `MeshIssue::LightmapUvPackFailed`, index = 실패 사유 번호, detail = chart 수.
+  - 진단: 새 `AssetDiagnosticCode`(마지막 열거자 뒤에 더하고 `AssetDiagnosticIsWarning`에 넣는다), `MeshIssue::LightmapUvPackFailed`, index = 실패 사유 번호(0 chart 수 초과, 1 면적 0), count = chart 수.
 - 결과 채널은 쓰지 않는다. 새로 늘린 채널이면 0, 원래 있던 채널이면 원본 값 그대로다(UE와 같다).
 - 굽기에서는 검사기가 이 채널을 겹침·범위 밖으로 잡아 IGN003으로 보고한다. 기본값이 생성 켬이므로, 오류로 두면 UV 없는 메시(합성·절차 생성 메시)의 쿠킹이 모두 실패한다.
 
@@ -376,7 +379,7 @@ Result<void> LayoutLightmapUvs(const LightmapUvLayoutInput&, LightmapUvLayoutRes
 
 **빌드 입력과 계약**
 - `StaticMeshBuildInput`에 `WorkerScheduler* scheduler = nullptr`를 더한다. 공개 계약의 "스레드를 쓰지 않는다"를 "scheduler를 주면 라이트맵 배치가 그것을 쓴다(결과는 같다)"로 고친다.
-- 쿠킹 처리기는 쿠킹 context의 worker scheduler가 있으면 넘긴다.
+- 쿠킹 처리기는 쿠킹 context의 worker scheduler와 scratch(동시 할당 안전)가 함께 있으면 넘긴다. 결과 byte와 무관하므로 키에 넣지 않는다.
 
 **바뀌는 기존 시험과 콘텐츠**
 - 기본값이 생성 켬이라 모든 기본 빌드의 결과가 바뀐다. seam에서 정점이 갈라지고 채널이 늘어난다.
@@ -386,31 +389,35 @@ Result<void> LayoutLightmapUvs(const LightmapUvLayoutInput&, LightmapUvLayoutRes
 
 #### 14.7.3 라이트맵 설정 제약과 임포트 기본값(IG2b)
 
-`EnforceStaticMeshLightmapRestrictions(const StaticMesh&, Span<const uint32> builtLodChannels) → {lightMapResolution, lightMapCoordinateIndex, changed}`는 UE `UStaticMesh::EnforceLightmapRestrictions`와 같다(`StaticMesh.cpp:9731–9815`).
+UE `UStaticMesh::EnforceLightmapRestrictions`(`StaticMesh.cpp:9731–9815`)를 두 함수로 옮긴다(Mesh 모듈 `StaticMeshLightmapRestrictions.h`). 둘 다 메시를 바꾸지 않고 `{lightMapResolution, lightMapCoordinateIndex, changed}`를 돌려준다.
+- `EnforceStaticMeshLightmapRestrictions(const StaticMesh&, Span<const StaticMeshLodUvInfo> builtLods)` — render 경로. `StaticMeshLodUvInfo`는 빌드한 LOD의 {정점 수, UV 채널 수}다. 쿠킹 LOD는 `StaticMeshRenderLodTexCoordCount`로 센다.
+- `EnforceStaticMeshLightmapRestrictionsFromSource(const StaticMesh&, NamePool&)` — 원본 경로(`ROCKS_WITH_EDITOR_DATA`만). pool은 속성 레코드 이름을 비교한다.
+- 두 경로를 span이 비었는지로 가르지 않는다. "빌드한 LOD 없음"(NumUVs = 1)과 원본 경로를 함께 나타낼 수 없기 때문이다.
 
 - **해상도** = max(값, 4)다.
 - **채널 수 상한** NumUVs는 4(UE Lightmass `MAX_TEXCOORDS`)에서 시작해 LOD마다 줄인다. 경로는 둘이다.
-  - **render 경로**(`builtLodChannels`가 비지 않음): UE 빌드(`StaticMeshBuild.cpp:515`)·`PostLoad`(`StaticMesh.cpp:8273`)·FBX 임포트가 쓰는 기본 인자 `bUseRenderData = true`와 같다.
+  - **render 경로**: UE 빌드(`StaticMeshBuild.cpp:515`)·`PostLoad`(`StaticMesh.cpp:8273`)·FBX 임포트가 쓰는 기본 인자 `bUseRenderData = true`와 같다.
     - 빌드한 LOD마다 정점이 있는 LOD의 채널 수로 NumUVs = min(NumUVs, 채널 수)다(정점 0인 LOD는 건너뛴다).
     - 채널 수 0은 1로 센다. UE 정점 버퍼는 첫 정점을 넣을 때 UV 1채널로 잡는다(`StaticMeshVertexBuffer.cpp:180`).
-    - 빌드한 LOD가 없으면 NumUVs = 1이다.
-  - **원본 경로**(`builtLodChannels`가 빔): UE `false`(`StaticMeshEditorTools.cpp:305`)와 같다.
+    - 빌드한 LOD가 없으면(렌더 데이터 없음) NumUVs = 1이다. 모든 LOD가 정점 0이면 4 그대로다(UE와 같다).
+  - **원본 경로**: UE `false`(`StaticMeshEditorTools.cpp:305`)와 같다.
     - LOD i가 생성 LOD(`IsStaticMeshLodGenerated`)면 원본 LOD = `reduction.baseLod`, 아니면 i다.
     - 생성 LOD이면서 원본 LOD가 자기가 아니면 건너뛴다(base LOD가 따로 센다).
-    - 원본 LOD 번호가 LOD 수 밖이거나 그 LOD에 원본(`hasSource`)이 없으면 NumUVs = 1로 끝낸다(UE `GetMeshDescription` null).
+    - 남는 경우(생성 LOD가 아니거나 원본 LOD가 자기)에 그 LOD에 원본(`hasSource`)이 없으면 NumUVs = 1로 끝낸다(UE `GetMeshDescription` null). 원본 LOD 번호는 늘 자기라 범위 밖이 생기지 않는다(base가 범위 밖인 생성 LOD는 건너뛴다).
     - 코너가 없는 원본은 건너뛴다.
-    - 아니면 채널 수 = 원본 UV 채널 수다(`generateLightmapUVs`면 max(그것, `dstLightmapIndex` + 1)). NumUVs = min(NumUVs, 채널 수)다.
+    - 아니면 채널 수 = 원본 코너 TexCoord 속성의 채널 수다. 속성이 없으면 1이다(UE 정적 메시 속성은 UV 1채널로 등록된다 — 임포트 기본값과 같다). `generateLightmapUVs`면 max(그것, `dstLightmapIndex` + 1)이다. NumUVs = min(NumUVs, 채널 수)다.
     - LOD가 없으면 NumUVs = 1이다(UE `StaticMesh.cpp:9768–9806`).
     - 원본 채널 수는 `MeshSourceData` 메타데이터에서 읽는다. bulk를 읽지 않는다.
 - **좌표 번호** = clamp(값, 0, NumUVs − 1)다.
 
 **적용하는 곳**
-- (1) 임포트(`StaticMeshImport` 끝 — 원본 경로, 에셋에 쓴다).
-- (2) 정적 메시 쿠킹 처리기(render 경로 — 빌드한 LOD의 `texCoordChannels`).
+- (1) 임포트(`ImportStaticMesh` 끝 — 원본 경로, 에셋에 쓴다). 재임포트도 적용한다(원본 채널이 바뀌었을 수 있다). 명세 `enforceLightmapRestrictions`(기본 참)를 교환 경로는 끈다.
+- (2) 정적 메시 쿠킹 처리기(render 경로 — 쿠킹한 렌더 LOD의 `StaticMeshRenderLodTexCoordCount`). 빌드 결과가 아니라 쿠킹 LOD로 세는 것은 nugget 캐시 적중에는 빌드 결과가 없기 때문이다.
+  - 장치 없는 프로파일(서버 — `StaticMeshProfileHasDevice` 거짓)은 제약을 건너뛴다. UV stream을 버려 채널 수를 셀 수 없고(세면 늘 1이 되어 좌표 번호가 0으로 잘리고 경고가 난다), 라이트맵을 그리지도 않는다.
   - 쿠킹 패키지 값에만 쓰고 에디터 값은 되돌린다. 기존 `SavedFields`·`Restore` 방식(`StaticMeshCook.cpp:633–660`)에 두 필드를 더한다.
 - (3) `BakeScene` 추출(IG3 — render 경로).
 - 값이 바뀌면 경고 `LightmapSettingAdjusted`를 남긴다.
-  - 새 코드이고, detail = 바뀐 필드·옛 값·새 값이다.
+  - 새 코드이고, 바뀐 필드마다 하나다. detail(쿠킹 진단 setting·임포트 경고 detail) = `StaticMeshLightmapField`(0 해상도, 1 좌표 번호)다. 두 진단 모두 detail 칸이 하나라 옛 값·새 값은 담지 않는다.
   - 에셋 진단에는 정보 단계가 없으므로 `AssetDiagnosticIsWarning`에 넣는다.
   - 조용한 변경은 금지다(5.2절).
 
@@ -427,7 +434,7 @@ Result<void> LayoutLightmapUvs(const LightmapUvLayoutInput&, LightmapUvLayoutRes
   - UE Interchange 팩토리도 `LightMapResolution`을 쓰지 않는다. 사용자 LOD 그룹을 지정했을 때만 `SetLODGroup`이 그룹 기본값을 준다(`InterchangeStaticMeshFactory.cpp:883–887`).
   - 64는 옛 FBX 경로(`FbxStaticMeshImport.cpp:1866`)의 값이다.
   - Rocks에 LOD 그룹 테이블이 생기면 그때 그룹 값을 쓴다.
-- 교환 경로(UnrealExchange)는 UE 값을 그대로 받는다(바꾸지 않는다).
+- 교환 경로(UnrealExchange)는 UE 값을 그대로 받는다(기본값을 쓰지 않고 제약도 적용하지 않는다 — `enforceLightmapRestrictions = false`). 쿠킹은 render 경로로 다시 적용한다.
 
 #### 14.7.4 검사기와 해상도·LOD 규칙(IG2c)
 
@@ -487,7 +494,8 @@ Result<void> LayoutLightmapUvs(const LightmapUvLayoutInput&, LightmapUvLayoutRes
   - 좌표 번호 자름: render 경로(정점 0 LOD 건너뜀·LOD 없음)와 원본 경로(생성 LOD 건너뜀·원본 없는 LOD·`baseLod` 범위 밖).
   - `LightmapSettingAdjusted`.
 - 임포트: 새 임포트의 dst·좌표 번호, 해상도 4. 재임포트는 옛 값을 유지한다.
-- 쿠킹: 쿠킹 패키지 값에 제약이 들고 에디터 값은 그대로다. 키에 버전 상수가 들어간다.
+- 쿠킹: 쿠킹 패키지 값에 제약이 들고 에디터 값은 그대로다. 장치 없는 프로파일은 값이 그대로이고 경고가 없다. 키: 생성 설정(`dstLightmapIndex` 등)은 키를 바꾸고 해상도·좌표 번호는 바꾸지 않는다. 배치 판 상수 `MeshLightmapUvLayoutVersion`은 키에 쓰는 코드로 확인한다(상수라 시험에서 바꿀 수 없다).
+- 배치 순서: UV가 접힌 사각형(chart 둘)에서 결과의 삼각형 순서가 모든 삼각형을 한 번씩 담는다(코너 덮어쓰기 순서 — 14.7.2절).
 
 **IG2c**
 - 검사기:

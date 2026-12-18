@@ -2,6 +2,7 @@
 
 #include <AssetRuntime/MemoryBulkSource.h>
 #include <Core/Text/NamePool.h>
+#include <Mesh/StaticMesh/StaticMeshLightmapRestrictions.h>
 #include <Material/Material.generated.h>
 #include <Material/MaterialBase.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
@@ -453,6 +454,35 @@ Result<void> ImportStaticMesh(AssetImportContext& context, ObjectHandle output,
         return context.Fail(AssetDiagnosticCode::None, step.Error());
     }
 
+    // 라이트맵 설정 제약(원본 경로 — Docs/Design/Ignis 14.7.3절). 에셋 값에 쓰고 바뀐 필드마다
+    // 경고를 남긴다(재임포트도 같다 — 원본 채널이 바뀌었을 수 있다).
+    StaticMeshLightmapSettings lightmap;
+    lightmap.lightMapResolution = mesh.lightMapResolution;
+    lightmap.lightMapCoordinateIndex = mesh.lightMapCoordinateIndex;
+    if (spec.enforceLightmapRestrictions) {
+        lightmap = EnforceStaticMeshLightmapRestrictionsFromSource(mesh, *names);
+    }
+
+    if (lightmap.lightMapResolution != mesh.lightMapResolution) {
+        if (auto warned =
+                context.Warn(AssetDiagnosticCode::LightmapSettingAdjusted,
+                             static_cast<uint64>(StaticMeshLightmapField::LightMapResolution));
+            !warned) {
+            return warned;
+        }
+    }
+
+    if (lightmap.lightMapCoordinateIndex != mesh.lightMapCoordinateIndex) {
+        if (auto warned =
+                context.Warn(AssetDiagnosticCode::LightmapSettingAdjusted,
+                             static_cast<uint64>(StaticMeshLightmapField::LightMapCoordinateIndex));
+            !warned) {
+            return warned;
+        }
+    }
+
+    mesh.lightMapResolution = lightmap.lightMapResolution;
+    mesh.lightMapCoordinateIndex = lightmap.lightMapCoordinateIndex;
     StaticMeshRenderData empty(allocator);
     mesh.renderData = Move(empty);
     return Result<void>::Success();

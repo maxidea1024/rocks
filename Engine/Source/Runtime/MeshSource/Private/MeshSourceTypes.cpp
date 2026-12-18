@@ -264,6 +264,10 @@ const char* MeshIssueName(MeshIssue issue) noexcept {
         return "UnsupportedSetting";
     case MeshIssue::InvalidBuildScale:
         return "InvalidBuildScale";
+    case MeshIssue::LightmapUvPackFailed:
+        return "LightmapUvPackFailed";
+    case MeshIssue::InvalidLightmapSetting:
+        return "InvalidLightmapSetting";
     case MeshIssue::InfluencesTrimmed:
         return "InfluencesTrimmed";
     case MeshIssue::MissingInfluences:

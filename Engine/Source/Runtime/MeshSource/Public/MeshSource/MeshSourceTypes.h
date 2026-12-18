@@ -143,6 +143,11 @@ enum class MeshIssue : uint8 {
     NegativeBuildScale,   // buildScale 음수 성분이 홀수 개(count = 그 수)
     UnsupportedSetting,   // 보존 설정(MeshBuildSettingField)이 기본값이 아님
     InvalidBuildScale,    // buildScale 축이 0·비유한이거나 역수가 비유한
+    // 라이트맵 UV 생성(Docs/Design/Ignis 14.7.2절). LightmapUvPackFailed는 같은 이름의 경고(index =
+    // 실패 사유 — 0 chart 수 초과·1 면적 0, count = chart 수), InvalidLightmapSetting은
+    // InvalidSetting(index = MeshBuildSettingField 필드)이다.
+    LightmapUvPackFailed,   // 배치 실패 — 결과 채널을 쓰지 않음
+    InvalidLightmapSetting, // minLightmapResolution이 3–2048 밖이거나 채널 번호가 음수
     // 스킨 빌드(MeshTools BuildSkinnedMeshLod — 6.5절). 경고 셋은 같은 이름의 코드(NonFiniteMorph는
     // NonFiniteAttribute), InvalidSettingValue는 InvalidSetting, 나머지는 InvalidSkeletonData다.
     InfluencesTrimmed,    // 쿠킹 상한으로 영향을 버린 정점이 있음(count = 정점 수)

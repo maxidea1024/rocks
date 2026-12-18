@@ -18,6 +18,7 @@
 #include <HostConfig/HostSettings.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
+#include <Mesh/StaticMesh/StaticMeshLightmapRestrictions.h>
 #include <MeshTools/StaticMeshCook.h>
 #include <Physics/PhysicsSettings.generated.h>
 #include <Physics/PhysicsShapeCook.h>
@@ -436,7 +437,10 @@ TEST(StaticMeshCook_CookedPackage) {
     Loaded loaded;
     const StaticMesh* mesh = CookAndLoad(scene, processor, out, loaded);
     REQUIRE(mesh != nullptr);
-    CHECK(processor.Builds() == 1 && out.warnings.IsEmpty());
+    // UV 없는 사각형이라 라이트맵 UV 배치가 실패한 경고 하나뿐이다(빌드는 계속 — Docs/Design/Ignis
+    // 14.7.2절).
+    CHECK(processor.Builds() == 1 && out.warnings.Size() == 1 &&
+          CountWarnings(out, AssetDiagnosticCode::LightmapUvPackFailed) == 1);
     CHECK(mesh->sourceLods.IsEmpty());
     REQUIRE(mesh->renderData.lods.Size() == 1);
     const StaticMeshRenderLod& lod = mesh->renderData.lods[0];
@@ -447,6 +451,65 @@ TEST(StaticMeshCook_CookedPackage) {
     CHECK(mesh->renderData.box.max.x == 100.0 && mesh->renderData.box.max.z == 0.0);
     CHECK(StaticMeshExtendedBounds(*mesh).box.max.z == 10.0);
     CHECK(scene.EditorUntouched());
+}
+
+// 라이트맵 설정 제약(Docs/Design/Ignis 14.7.3절): 쿠킹 패키지 값은 render 경로 제약을 거친다.
+// UV 없는 사각형은 생성 채널 하나만 더해 채널 2개이므로 좌표 번호 3은 1, 해상도 0은 4가 되고
+// 바뀐 필드마다 LightmapSettingAdjusted 경고(setting = 필드)가 난다. 에디터 객체는 그대로다.
+TEST(StaticMeshCook_LightmapRestrictions) {
+    CookScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Make(1));
+    REQUIRE(scene.Edit([](StaticMesh& value) noexcept {
+        value.lightMapResolution = 0;
+        value.lightMapCoordinateIndex = 3;
+        return true;
+    }));
+    StaticMeshCookProcessor processor;
+    CookOut out(scene.allocator);
+    Loaded loaded;
+    const StaticMesh* mesh = CookAndLoad(scene, processor, out, loaded);
+    REQUIRE(mesh != nullptr);
+    REQUIRE(mesh->renderData.lods.Size() == 1);
+    CHECK(StaticMeshRenderLodTexCoordCount(mesh->renderData.lods[0]) == 2);
+    CHECK(mesh->lightMapResolution == StaticMeshMinLightMapResolution &&
+          mesh->lightMapCoordinateIndex == 1);
+    CHECK(CountWarnings(out, AssetDiagnosticCode::LightmapSettingAdjusted) == 2);
+    usize fields = 0;
+    for (const CookDiagnostic& warning : out.warnings) {
+        if (warning.code != AssetDiagnosticCode::LightmapSettingAdjusted) {
+            continue;
+        }
+
+        const uint32 expected =
+            static_cast<uint32>(fields == 0 ? StaticMeshLightmapField::LightMapResolution
+                                            : StaticMeshLightmapField::LightMapCoordinateIndex);
+        CHECK(warning.setting == expected);
+        ++fields;
+    }
+
+    CHECK(scene.EditorUntouched());
+    CHECK(scene.Edit([](StaticMesh& value) noexcept {
+        return value.lightMapResolution == 0 && value.lightMapCoordinateIndex == 3;
+    }));
+
+    // 생성을 끄면 채널은 원본 그대로(UV 없음 → 렌더 채널 0개, 세는 값은 1)이고 좌표 번호 0은
+    // 그대로, 경고도 없다.
+    CookScene plain;
+    REQUIRE(plain.ready);
+    REQUIRE(plain.Make(2));
+    REQUIRE(plain.Edit([](StaticMesh& value) noexcept {
+        value.sourceLods[0].build.generateLightmapUVs = false;
+        value.lightMapCoordinateIndex = 0;
+        return true;
+    }));
+    CookOut plainOut(plain.allocator);
+    Loaded plainLoaded;
+    const StaticMesh* plainMesh = CookAndLoad(plain, processor, plainOut, plainLoaded);
+    REQUIRE(plainMesh != nullptr);
+    REQUIRE(plainMesh->renderData.lods.Size() == 1);
+    CHECK(plainMesh->renderData.lods[0].texCoords.IsEmpty());
+    CHECK(plainMesh->lightMapCoordinateIndex == 0 && plainOut.warnings.IsEmpty());
 }
 
 // 대상 프로파일 값: minLod·numStreamedLods는 프로파일 값, 화면 크기(자동 끔)도 프로파일 값.
@@ -482,6 +545,13 @@ TEST(StaticMeshCook_ServerProfile) {
     CookScene scene("");
     REQUIRE(scene.ready);
     REQUIRE(scene.Make(3));
+    // 라이트맵 설정은 장치 없는 프로파일에서 제약을 거치지 않는다(UV stream을 버려 채널 수를 셀 수
+    // 없다 — Docs/Design/Ignis 14.7.3절).
+    REQUIRE(scene.Edit([](StaticMesh& value) noexcept {
+        value.lightMapResolution = 0;
+        value.lightMapCoordinateIndex = 1;
+        return true;
+    }));
     StaticMeshCookProcessor processor;
     CookOut out(scene.allocator);
     Loaded loaded;
@@ -492,6 +562,8 @@ TEST(StaticMeshCook_ServerProfile) {
     CHECK(lod.data.IsEmpty() && lod.positions.byteSize == 0 && lod.indices.byteSize == 0 &&
           lod.texCoords.IsEmpty() && lod.vertexCount == 4 && lod.sections.Size() == 1);
     CHECK(mesh->renderData.box.max.y == 100.0);
+    CHECK(mesh->lightMapResolution == 0 && mesh->lightMapCoordinateIndex == 1);
+    CHECK(CountWarnings(out, AssetDiagnosticCode::LightmapSettingAdjusted) == 0);
 }
 
 // GL 프로파일은 색을 UByte4Unorm으로 쓴다(색 있는 메시 — 흰색 아님).
@@ -577,6 +649,10 @@ TEST(StaticMeshCook_LodInputs) {
     const StaticMesh* bakedMesh = CookAndLoad(baked, processor, bakedOut, bakedLoaded);
     REQUIRE(bakedMesh != nullptr);
     CHECK(bakedMesh->renderData.box.max.x == 100.0 && bakedOut.warnings.IsEmpty());
+    // baked LOD는 라이트맵 UV를 만들지 않는다(UV 없는 사각형 → 채널 0, 배치 실패 경고 없음 —
+    // Docs/Design/Ignis 14.7.2절).
+    CHECK(bakedMesh->renderData.lods.Size() == 1 &&
+          bakedMesh->renderData.lods[0].texCoords.IsEmpty());
 }
 
 // 실패: 쓸 LOD 없음 InvalidSource, 원본 LOD 9개 InvalidSetting. 에디터 객체는 그대로다.
@@ -811,9 +887,21 @@ TEST(StaticMeshCook_NuggetKeysAndWarnings) {
         return true;
     });
     CHECK(settingKey != sectionKey);
+    // 라이트맵 UV 생성 설정은 빌드 입력이라 키를 바꾸고, 해상도·좌표 번호는 쿠킹 LOD로 매번 제약을
+    // 계산하므로 바꾸지 않는다(Docs/Design/Ignis 14.7.3절).
+    const ContentHash lightmapKey = keyAfter([](StaticMesh& value) noexcept {
+        value.sourceLods[0].build.dstLightmapIndex = 2;
+        return true;
+    });
+    CHECK(lightmapKey != settingKey);
+    CHECK(keyAfter([](StaticMesh& value) noexcept {
+              value.lightMapResolution = 256;
+              value.lightMapCoordinateIndex = 0;
+              return true;
+          }) == lightmapKey);
     scene.profile.graphicsBackends.Clear();
     const ContentHash serverKey = keyAfter([](StaticMesh&) noexcept { return true; });
-    CHECK(serverKey != settingKey);
+    CHECK(serverKey != lightmapKey);
     const uint64 builds = processor.Builds();
     CookOut serverHit(scene.allocator);
     REQUIRE(scene.Cook(processor, serverHit, nuggets.cache.Get()));
@@ -1328,6 +1416,10 @@ TEST(StaticMeshCook_ComplexCollisionMesh) {
     CookOut complex(scene.allocator);
     REQUIRE(scene.Cook(processor, complex, nullptr, false, &dependencies));
     CHECK(dependencies.opens == 1);
+    // complex 충돌 빌드는 라이트맵 UV를 만들지 않는다: UV 없는 대상 메시의 배치 실패 경고가 이
+    // 메시 쿠킹에 섞이지 않는다(Docs/Design/Ignis 14.7.2절).
+    CHECK(CountWarnings(complex, AssetDiagnosticCode::LightmapUvPackFailed) ==
+          CountWarnings(own, AssetDiagnosticCode::LightmapUvPackFailed));
     const Array<uint8> complexTriangles = CookedTriangleBytes(scene, complex.sink.Bytes());
     const Array<uint8> expected0 = ScaledTriangleBytes(scene, own.sink.Bytes(), ComplexLod0Scale);
     REQUIRE(!complexTriangles.IsEmpty() && !expected0.IsEmpty());
