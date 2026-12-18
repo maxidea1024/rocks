@@ -21,6 +21,8 @@ namespace {
 
 // 자리 글자에서 객체 경로와 속성 경로 사이 글자다(`Body.Socket:label`).
 constexpr StringView FieldObjectSeparator = ":";
+// 자리 글자에서 본문 노드 글자 뒤 글자다(`<node>/Body.Socket:label` — LZ5c3d2b).
+constexpr StringView FieldNodeSeparator = "/";
 
 // 값 순회의 열린 묶음 하나다.
 enum class GatherFrameKind : uint8 {
@@ -346,6 +348,16 @@ private:
             return formatted;
         }
 
+        if (!input_.node.IsEmpty()) {
+            if (auto appended = out.TryAppend(input_.node); !appended) {
+                return appended;
+            }
+
+            if (auto appended = out.TryAppend(FieldNodeSeparator); !appended) {
+                return appended;
+            }
+        }
+
         if (!objectPath_.IsEmpty()) {
             if (auto appended = out.TryAppend(objectPath_.View()); !appended) {
                 return appended;
@@ -501,7 +513,7 @@ Result<void> GatherAssetTexts(const AssetTextGatherInput& input,
     out.texts.Clear();
     out.codeTexts.Clear();
     if (input.registry == nullptr || input.access == nullptr || input.asset.IsEmpty() ||
-        input.file.IsEmpty()) {
+        input.file.IsEmpty() || input.node.Contains(FieldNodeSeparator)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

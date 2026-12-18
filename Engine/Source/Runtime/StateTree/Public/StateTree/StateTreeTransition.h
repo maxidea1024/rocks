@@ -1,0 +1,53 @@
+#pragma once
+
+#include <Base/Guid.h>
+#include <Core/Memory/Allocator.h>
+#include <Meta/Annotations.h>
+#include <Object/Object.h>
+#include <Object/ObjectRefArray.h>
+#include <StateTree/StateTreeCondition.h>
+#include <StateTree/StateTreeStateLink.h>
+#include <StateTree/StateTreeTypes.h>
+
+namespace rocks {
+
+// StateTree 전환이다(UE FStateTreeTransition — Docs/Design/StateTree 3.5절). condition 목록
+// (ObjectRefArray)을 가진 struct는 배열 원소가 될 수 없어 에셋 하위 객체로 둔다.
+//
+// 사용 예:
+//   StateTreeTransition* transition = ...;  // 쓰기 Borrow 안
+//   transition->trigger = StateTreeTransitionTrigger::OnStateSucceeded;
+//   transition->state.linkType = StateTreeTransitionType::NextState;
+ROCKS_CLASS()
+class ROCKS_STATETREE_API StateTreeTransition final : public Object {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit StateTreeTransition(Allocator& allocator) noexcept : conditions(allocator) {
+    }
+
+    // 전환 id다(UE ID — 이름 표·기록 전환). 에셋 안에서 비지 않고 겹치지 않아야 한다.
+    ROCKS_PROPERTY(Edit, Category = "Transition") Guid id;
+    // trigger다(UE Trigger).
+    ROCKS_PROPERTY(Edit, Category = "Transition")
+    StateTreeTransitionTrigger trigger = StateTreeTransitionTrigger::OnStateCompleted;
+    // 대상이다(UE State).
+    ROCKS_PROPERTY(Edit, Category = "Transition") StateTreeStateLink state;
+    // 우선순위다(UE Priority — 완료 계열 trigger는 컴파일이 None으로 바꾼다).
+    ROCKS_PROPERTY(Edit, Category = "Transition")
+    StateTreeTransitionPriority priority = StateTreeTransitionPriority::Normal;
+    // 지연이다(UE bDelayTransition·DelayDuration·DelayRandomVariance — 초).
+    ROCKS_PROPERTY(Edit, Category = "Transition") bool delayTransition = false;
+    ROCKS_PROPERTY(Edit, Category = "Transition") float delayDuration = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Transition") float delayRandomVariance = 0.0f;
+    // 전환 condition이다(UE Conditions — 목록 순 식).
+    ROCKS_PROPERTY(Edit, Category = "Transition") ObjectRefArray<StateTreeCondition> conditions;
+    // 이미 활성인 대상 상태의 변화 규칙이다(UE ReactivateTargetState).
+    ROCKS_PROPERTY(Edit, Category = "Transition")
+    StateTreeTransitionChangeTypeRules reactivateTargetState =
+        StateTreeTransitionChangeTypeRules::Default;
+    // 켜기다(UE bTransitionEnabled).
+    ROCKS_PROPERTY(Edit, Category = "Transition") bool transitionEnabled = true;
+};
+
+} // namespace rocks

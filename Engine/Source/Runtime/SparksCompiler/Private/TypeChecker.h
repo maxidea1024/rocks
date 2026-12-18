@@ -236,6 +236,10 @@ private:
         uint32 owner = NoSymbol;  // class·struct 심볼(최상위 함수는 NoSymbol)
         uint32 direct = 0;
         uint32 total = 0;
+        // total에서 빼는 효과다: const 엔진 함수 재정의 본문의 금지 효과는 자기 자리에서 S0602로
+        // 알리므로 부르는 쪽에 다시 전하지 않는다(ScriptRuntime 41장 33.8.13). 0이 아니면 그
+        // 문맥이다.
+        uint32 hidden = 0;
         uint32 firstSite = 0; // effectSites_ 구간
         uint32 siteCount = 0;
     };
@@ -351,6 +355,8 @@ private:
     // 재정의 사슬이 닿는 엔진 함수 심볼이다(닿지 않으면 NoSymbol — 형식 21 재정의 항목·const 재정의
     // 문맥, ScriptRuntime 41장 33.8).
     uint32 OverriddenEngineFunction(uint32 function) const noexcept;
+    // 재정의 사슬이 schema `const` 엔진 함수에 닿는지다(const 재정의 문맥 — 33.8.6).
+    bool OverridesConstEngineFunction(uint32 function) const noexcept;
     // `@rpc` 함수의 대상 접두 이름(`Server` 등)이다. 재정의는 기반의 것을 잇는다. RPC가 아니면
     // 빈 글자, 대상을 모르면 "?".
     StringView RpcTarget(uint32 function) const noexcept;
