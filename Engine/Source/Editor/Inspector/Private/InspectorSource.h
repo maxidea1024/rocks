@@ -620,4 +620,23 @@ private:
     ErrorCode warnedDefaults_ = ErrorCode::None;
 };
 
+// 사용자 정의 delegate 호출 구간이다(깊이를 센다 — 원본 const 함수에서도 쓴다, 공장·Defaults가 함께
+// 쓴다).
+class InspectorSource::CustomCall {
+public:
+    explicit CustomCall(const InspectorSource& source) noexcept : source_(source) {
+        ++source_.customCallDepth_;
+    }
+
+    ~CustomCall() noexcept {
+        --source_.customCallDepth_;
+    }
+
+    CustomCall(const CustomCall&) = delete;
+    CustomCall& operator=(const CustomCall&) = delete;
+
+private:
+    const InspectorSource& source_;
+};
+
 } // namespace rocks::editor

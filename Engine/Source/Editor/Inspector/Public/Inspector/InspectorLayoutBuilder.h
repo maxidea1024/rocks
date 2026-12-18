@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
@@ -302,10 +303,10 @@ public:
         uint32 parent = NoCustomParent;
         bool group = false;
         bool initiallyCollapsed = false;
-        InspectorCustomRow row;
+        InspectorCustomRow row{};
     };
 
-    static constexpr uint32 NoCustomParent = 0xFFFFFFFFu;
+    static constexpr uint32 NoCustomParent = NumericLimits<uint32>::Max();
 
     // 기록을 out 끝으로 옮기고 비운다(원본이 짓기 전에 — 오류: 할당 실패, 그때 기록은 그대로다).
     Result<void> TakeCustoms(Array<Custom>& out) noexcept;
