@@ -10,7 +10,7 @@
 #include <ShaderCore/ShaderResourceTypes.h>
 
 // 렌더러 공유 상수 slot과 공유 자원 구조체의 RS0 멤버다(Docs/Design/Renderer 15.2절·21.8절,
-// RenderBase 9.5·9.6절). 빌드가 RendererShaderParameters.shaderparams.h(생성 표)와
+// RenderBase 9.5·9.6절). 빌드가 RendererShaderParameters.shaderparams.h(생성 테이블)와
 // /Engine/Generated/ RendererShaders/<이름>.rsh(생성 HLSL)를 만든다. 셰이더는 `View`·`Scene` 멤버를
 // 전역 이름으로(생성 cbuffer는 멤버를 펼친다), 루트 상수는 MeshDraw.<멤버>, 포함 자원은
 // sceneResources_<멤버>로 읽는다(포함 멤버 이름 sceneResources — RenderBase 9.6절 표준 이름).
@@ -24,8 +24,8 @@
 //   view.cameraPositionHigh = {high.x, high.y, high.z};
 namespace rocks::render {
 
-// view 상수 slot `View`다(RenderBase 9.5절 표, 수명 PerFrame, view마다). 값은 UE View 균일 버퍼와
-// 같은 뜻이다(Renderer 21.6.1·21.8절, UE SceneView.cpp:2740–2830). 단계마다 달라질
+// view 상수 slot `View`다(RenderBase 9.5절 테이블, 수명 PerFrame, view마다). 값은 UE View 균일
+// 버퍼와 같은 뜻이다(Renderer 21.6.1·21.8절, UE SceneView.cpp:2740–2830). 단계마다 달라질
 // 값(노출·temporal· resolution fraction 등)도 칸으로 두어 렌더러 단계가 바뀌어도 머티리얼 셰이더가
 // 다시 컴파일되지 않게 한다(21.6.1절 원칙).
 ROCKS_SHADER_PARAMETERS(Name = "View")
@@ -115,7 +115,7 @@ struct alignas(16) ViewConstants {
     // RS8c1, masked coverage). 대상 attachment 표본 수와 같아야 한다(14장 계약 — 다른 표본 수의
     // 대상에 그리는 pass는 1로 채운 View를 쓴다).
     uint32 msaaSampleCount = 1;
-    // subsurface view 표지 bit(Shared/SubsurfaceProfileLayout.h SubsurfaceView* —
+    // subsurface view 마커 bit(Shared/SubsurfaceProfileLayout.h SubsurfaceView* —
     // Renderer 32.6.13절 RS9b2a)다: Deferred view는 SubsurfaceViewDualSpecular(profile 이중 반사
     // lobe — UE FORWARD_SHADING 0)다.
     uint32 subsurfaceViewFlags = 0;
@@ -125,6 +125,10 @@ struct alignas(16) ViewConstants {
     // 편집 보기 모드(RenderViewMode 값 — Renderer 42.5a절 RN6a)다. 스칼라 묶음 끝의 빈 칸이라 벡터
     // 수가 늘지 않는다(GLES uniform 상한).
     uint32 viewMode = 0;
+    // 지형 LOD 블록 시작이다(Renderer 45.2.3·45.2.8 TNR1b2 — SceneResources::terrainLods 안 이
+    // view 블록의 첫 원소, 지형이 없으면 0). viewMode 뒤 같은 벡터의 빈 칸이다. 그림자 깊이 pass도
+    // 그림자를 낳은 주 view의 View 상수를 묶어 이 값을 읽는다(45.2.5).
+    uint32 terrainLodBase = 0;
     // 간접광 배율(선형 RGB, w 0 — Renderer 35.2절 RS11a, UE IndirectLightingColorScale·
     // PrecomputedIndirectLightingColorScale·PrecomputedIndirectSpecularColorScale)이다: 후처리
     // 간접광 색 × 세기, 정적 간접 diffuse 몫(Radia GI면 0), 반사 capture 몫(Radia 반사면 0).
@@ -146,7 +150,7 @@ struct alignas(16) ViewConstants {
     shader::ShaderUint4 reflectionCaptureParameters;
 };
 
-// 장면 상수 slot `Scene`이다(RenderBase 9.5절 표, 수명 PerFrame, ViewSet마다).
+// 장면 상수 slot `Scene`이다(RenderBase 9.5절 테이블, 수명 PerFrame, ViewSet마다).
 ROCKS_SHADER_PARAMETERS(Name = "Scene")
 struct alignas(16) SceneConstants {
     // GPU Scene 인스턴스 수다(21.7절 항목 수).
@@ -162,7 +166,7 @@ struct alignas(16) SceneResources {
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> instanceData;
     // 그리기 항목마다의 인스턴스 번호 목록이다(RenderBase 10.5절).
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> instanceIndices;
-    // skinned 인스턴스 skin 레코드(머리 + 현재·이전 본 — Renderer 38.5a절 RS12a, RenderBase 결정
+    // skinned 인스턴스 skin 레코드(헤더 + 현재·이전 본 — Renderer 38.5a절 RS12a, RenderBase 결정
     // R18)다. skinned 그리기가 없으면 1원소 0이다. SkinnedMesh 정점 입력만 읽는다.
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> skinData;
     // morph 변화량 합(R32Uint — 정점마다 위치 xyz·0·법선 xyz·0의 float 비트, Renderer 38.5c절
@@ -172,6 +176,13 @@ struct alignas(16) SceneResources {
     // 정점마다 (P′_prev.xyz, w_t_prev)의 float 비트, Renderer 38.5e절 RS12e)다. 천 그리기가 없으면
     // 1원소 0이다. SkinnedMeshCloth 정점 입력만 읽는다.
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> clothVertices;
+    // 지형 레코드(component마다 float4 TerrainRecordFloat4Count개 — Renderer 45.2.7, 정수값은
+    // 정수값 float)다. Terrain 정점 입력만 읽고 그리기는 MeshDrawConstants::vertexInputRecord로 첫
+    // 원소를 받는다(채우기는 TNR1b3).
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> terrainData;
+    // view마다 지형 LOD 블록(칸마다 연속 LOD, 빈 칸 −1 — Renderer 45.2.3)이다. Terrain 정점 입력만
+    // 읽는다(블록 시작은 ViewConstants::terrainLodBase, 채우기는 TNR1b3).
+    GraphBufferSrvParameter<shader::ShaderBuffer<float>> terrainLods;
 };
 
 // Forward+ 광원 공유 자원 구조체다(Renderer 24.5절 RS1d — 상수 없음). 메시 pass 파라미터가 멤버
@@ -179,9 +190,9 @@ struct alignas(16) SceneResources {
 // pass만 읽는다(view마다 다르다).
 ROCKS_SHADER_PARAMETERS()
 struct alignas(16) ForwardLightResources {
-    // GPU 광원 데이터(directional 다음 local, 광원당 float4 6개 — 24.4절 표)다.
+    // GPU 광원 데이터(directional 다음 local, 광원당 float4 6개 — 24.4절 테이블)다.
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> lightData;
-    // light grid(셀 머리 2·셀 수 + local index 목록 — 24.4절)다.
+    // light grid(셀 헤더 2·셀 수 + local index 목록 — 24.4절)다.
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> lightGrid;
     // 장면 그림자 atlas(보통 Z 선형 깊이 — Gather로 읽는다, 26.7절)다. 그림자가 없으면 1×1 clear-1
     // atlas다. 그림자 view 데이터는 lightData 뒤에 붙는다(광원 그림자 칸이 그 위치를 가리킨다).
@@ -207,7 +218,7 @@ struct alignas(16) ForwardLightResources {
     // 아직 없으면 기본 profile 한 행 atlas다(범위 밖 Load를 막는다).
     GraphTextureParameter<shader::ShaderTexture2D<>> subsurfaceProfileAtlas;
     // 광원 profile atlas(Renderer 32.14.6절 RS9e3 — RGBA16Float 2D 배열, bilinear clamp): slice 0
-    // 왼쪽 위 64 × 128이 rect light GGX LTC 표(위 절반 역행렬 UE GGXLTCMat, 아래 절반 진폭 UE
+    // 왼쪽 위 64 × 128이 rect light GGX LTC 테이블(위 절반 역행렬 UE GGXLTCMat, 아래 절반 진폭 UE
     // GGXLTCAmp — 32.14절 RS9e2b), slice 1부터 IES profile(.r — UE IESAtlas)이다. 한 배열이라
     // D3D11· GLES 텍스처 16개 한도 안이다(7.4절).
     GraphTextureParameter<shader::ShaderTexture2DArray<>> lightProfileAtlas;
@@ -234,7 +245,7 @@ struct alignas(16) RectLightAtlasConstants {
 };
 
 // rect light atlas 채우기·필터 PS의 자원이다(Renderer 32.14.5절 RS9e2c — 엔진 타입
-// RectLightAtlasFillPixel·RectLightAtlasFilterPixel). 채우기는 원 texture(bilinear clamp — UE 원천
+// RectLightAtlasFillPixel·RectLightAtlasFilterPixel). 채우기는 원 texture(bilinear clamp — UE 소스
 // sampler)를, 필터는 앞 mip 읽기 view(정수 Load)를 읽는다.
 ROCKS_SHADER_PARAMETERS(Name = "RectLightAtlasResources")
 struct alignas(16) RectLightAtlasParameters {
@@ -246,14 +257,14 @@ struct alignas(16) RectLightAtlasParameters {
 // LightProfileAtlas.<멤버>). Renderer LightProfileAtlasGpu가 채운다.
 ROCKS_SHADER_PARAMETERS(Name = "LightProfileAtlas", RootConstants)
 struct alignas(16) LightProfileAtlasConstants {
-    // x = 모드(0 LTC 표 Load, 1 IES 표본), yz = LTC 표의 마지막 texel(x·y — LTC 모드), w = atlas 한
-    // 변(px)이다.
+    // x = 모드(0 LTC 테이블 Load, 1 IES 표본), yz = LTC 테이블의 마지막 texel(x·y — LTC 모드), w =
+    // atlas 한 변(px)이다.
     shader::ShaderFloat4 controls;
 };
 
 // 광원 profile atlas 채우기 PS의 자원이다(Renderer 32.14.6절 RS9e3 — 엔진 타입
-// LightProfileAtlasFillPixel). LTC 모드는 올린 LTC 표를 Load로, IES 모드는 원 profile을 bilinear
-// clamp로 읽는다.
+// LightProfileAtlasFillPixel). LTC 모드는 올린 LTC 테이블을 Load로, IES 모드는 원 profile을
+// bilinear clamp로 읽는다.
 ROCKS_SHADER_PARAMETERS(Name = "LightProfileAtlasResources")
 struct alignas(16) LightProfileAtlasParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> sourceTexture;
@@ -343,12 +354,12 @@ struct alignas(16) VolumetricCloudConstants {
     // 그림자 frame이 채운다(끄면 0).
     shader::ShaderFloat4 cloudOpaqueShadow;
     // 공중 원근(44.5f절 VC6a — UE EnableAerialPerspectiveSampling): (켬 1·0, 0, 0, 0)이다. 켜도
-    // 대기가 없거나 표면 AP 표지가 꺼졌으면(SkyAerialPerspectiveOnSurfaces 거짓) 셰이더가 AP를 읽지
+    // 대기가 없거나 표면 AP 마커가 꺼졌으면(SkyAerialPerspectiveOnSurfaces 거짓) 셰이더가 AP를 읽지
     // 않는다.
     shader::ShaderFloat4 cloudAerialPerspective;
     // Mie·Rayleigh 분리 공중 원근(44.5f절 VC6a2 — UE
     // AerialPerspective*OnlyStart·FadeDistanceKmInv): (Rayleigh 시작 km, Rayleigh 1 ÷ max(fade km,
-    // 1e-5), Mie 시작 km, Mie 1 ÷ max(fade km, 1e-5))다. SkyAtmosphere 분리 표지가 켜졌을 때만
+    // 1e-5), Mie 시작 km, Mie 1 ÷ max(fade km, 1e-5))다. SkyAtmosphere 분리 마커가 켜졌을 때만
     // 쓴다(시작은 셰이더가 view AP 시작 거리와 max).
     shader::ShaderFloat4 cloudAerialPerspectiveDistances;
     // 구름 안개(44.5f절 VC6b — UE EnableHeightFog·FogStruct.ApplyVolumetricFog·FApplyFog): (추적 안
@@ -381,7 +392,7 @@ struct alignas(16) VolumetricCloudShadowConstants {
 // 0·1마다 translated world → 광원 clip(행 벡터 p·M)과 (far km, 표면 강도, 대기 강도, 있음 1·0)이다.
 // 맵이 없는 광원은 단위 행렬·(1, 0, 0, 0)이다. 표면 광원 칸(44.5d절 VC4b3)은 (대기 광원 0·1의 view
 // directional 광원 데이터 번호 — 맵이 있고 표면 강도 > 0일 때만, 아니면 −1, 정점 경로 대표 맵
-// 번호(0·1, 없으면 −1), 정점 경로 표지 — bit 0 반투명·bit 1 물)이다.
+// 번호(0·1, 없으면 −1), 정점 경로 마커 — bit 0 반투명·bit 1 물)이다.
 // Renderer/VolumetricCloudShadow.h ComputeCloudShadowSamplingConstants가 채우고
 // /Engine/Private/Fog/VolumetricCloudShadowSample.rsh가 읽는다.
 ROCKS_SHADER_PARAMETERS(Name = "CloudShadowSampling")
@@ -437,7 +448,7 @@ struct alignas(16) HeightFogConstants {
     // 대기 광원 1 쪽 단위 벡터(xyz)다(광원 0은 inscatteringLightDirection).
     shader::ShaderFloat4 atmosphereLightDirection1;
     // 볼륨 안개(Renderer 40.5b절 VF2 — UE FVolumetricFogGlobalData·FogStruct)다. 적용
-    // 표지(controls.x)가 0이면 나머지는 읽지 않는다. 격자 크기(xyz)와 grid pixel 크기(w)다.
+    // 마커(controls.x)가 0이면 나머지는 읽지 않는다. 격자 크기(xyz)와 grid pixel 크기(w)다.
     shader::ShaderUint4 volumetricFogGridSize;
     // Z 분포 (B, O, S)와 원평면(w — cm, UE VolumetricFogMaxDistance)이다.
     shader::ShaderFloat4 volumetricFogGridZParams;
@@ -455,7 +466,7 @@ struct alignas(16) HeightFogConstants {
     // clip → translated world다. 이전 프레임 clip은 View 상수의 이전 jitter 없는 행렬에 카메라
     // 이동을 더해 셰이더가 만든다(GLES uniform 벡터 상한 128 때문에 행렬을 더 두지 않는다).
     shader::ShaderFloat4x4 volumetricFogClipToTranslatedWorld;
-    // (jitter frame, history miss supersample 수, 표지 — VolumetricFogFlag*, 0)이다.
+    // (jitter frame, history miss supersample 수, 마커 — VolumetricFogFlag*, 0)이다.
     shader::ShaderUint4 volumetricFogTemporal;
     // (history 가중치, 노출 비 — 지금 / history, 깊이 제약 offset slice — 음수면 끔, 깊이 제약
     // 문턱 slice)이다.
@@ -464,14 +475,14 @@ struct alignas(16) HeightFogConstants {
     shader::ShaderFloat4 volumetricFogHistoryUv;
 };
 
-// 볼륨 안개 시간 표지(volumetricFogTemporal.z — 40.5c절 VF3)다: jitter, 시간 재투영 켬(history가
+// 볼륨 안개 시간 마커(volumetricFogTemporal.z — 40.5c절 VF3)다: jitter, 시간 재투영 켬(history가
 // 없으면 가중치 0 — 그 셀은 supersample, UE와 같다), 보수 깊이, 이전 보수 깊이 있음.
 inline constexpr uint32 VolumetricFogFlagJitter = 1u << 0;
 inline constexpr uint32 VolumetricFogFlagTemporal = 1u << 1;
 inline constexpr uint32 VolumetricFogFlagConservativeDepth = 1u << 2;
 inline constexpr uint32 VolumetricFogFlagPrevConservativeDepth = 1u << 3;
 
-// sky atmosphere 상수 atmosphereFlags.x의 표지 bit다(HLSL은 Sky/SkyAtmosphereBase.rsh에 같은 값):
+// sky atmosphere 상수 atmosphereFlags.x의 마커 bit다(HLSL은 Sky/SkyAtmosphereBase.rsh에 같은 값):
 // 표면(반투명·구름)에 카메라 AP를 적용하는가(Renderer 44.5f절 — UE IsSkyAtmosphereRenderedInMain ∨
 // 반사 capture view, SkyAtmosphereCommon.ush:54)와 AP CS가 Mie·Rayleigh 분리 볼륨을 쓰는가(44.5f절
 // VC6a2 — 구름 렌더 값의 공중 원근 Mie·Rayleigh 시작 거리 > 0)다.
@@ -519,7 +530,7 @@ struct alignas(16) SkyAtmosphereConstants {
     shader::ShaderFloat4 atmosphereLight1Direction;
     shader::ShaderFloat4 atmosphereLight1Illuminance;
     shader::ShaderFloat4 atmosphereLight1DiskLuminance;
-    // 표지 bit(x — SkyAtmosphereFlag*)와 0 셋이다.
+    // 마커 bit(x — SkyAtmosphereFlag*)와 0 셋이다.
     shader::ShaderUint4 atmosphereFlags;
 };
 
@@ -543,8 +554,9 @@ struct alignas(16) MeshDrawConstants {
     uint32 texCoordCount = 0;
     // MeshDrawFlag* bit다(base pass 밖은 0).
     uint32 drawFlags = 0;
-    // skinned 그리기의 skin 레코드 머리 원소 번호다(38.5a절 RS12a — 정적 메시는 0, 읽지 않는다).
-    uint32 skinRecord = 0;
+    // 정점 입력 레코드 위치다(Renderer 45.2.8 TNR1b2 — skinned는 skin 레코드 헤더 원소 번호(38.5a절
+    // RS12a), 지형은 지형 레코드 첫 원소(45.2.7), 정적 메시는 0이고 읽지 않는다).
+    uint32 vertexInputRecord = 0;
 };
 
 // HZB 생성 CS의 dispatch별 상수다(32 byte, Renderer 22.9.1절 개정 30 — 생성 HLSL
@@ -581,7 +593,7 @@ struct alignas(16) LightGridConstants {
     shader::ShaderFloat4 projectionY;
     // 타일 ndc 크기 x(2·pixel/폭)·y(−2·pixel/높이), 마지막 단 깊이(cm), 예약 0이다.
     shader::ShaderFloat4 tile;
-    // local 광원 수, 목록 용량, 셀 수, 반사 capture 수(30.3절 RS7b3 — 0보다 크면 머리가 두 벌: 가상
+    // local 광원 수, 목록 용량, 셀 수, 반사 capture 수(30.3절 RS7b3 — 0보다 크면 헤더가 두 벌: 가상
     // 셀 c ≥ 셀 수는 셀 c − 셀 수의 capture 목록, culling 항목은 local 뒤)다.
     shader::ShaderUint4 counts;
 };
@@ -621,7 +633,7 @@ struct alignas(16) MorphGatherConstants {
 //   constants.sources = {mappingFirst, job.simVertexCount, job.outputQuads, 0};
 ROCKS_SHADER_PARAMETERS(Name = "ClothDeform", RootConstants)
 struct alignas(16) ClothDeformConstants {
-    // 정점 수, 정점당 매핑(영향) 수, 시뮬레이션 자료 작업 머리 원소(ClothSimData), 출력 첫 uint
+    // 정점 수, 정점당 매핑(영향) 수, 시뮬레이션 자료 작업 헤더 원소(ClothSimData), 출력 첫 uint
     // 원소(ClothVerticesOut)다.
     shader::ShaderUint4 counts;
     // 메시 버퍼 안 매핑 첫 uint 원소(byte offset / 4), 시뮬레이션 정점 수, 정점당 출력 quad 수(3
@@ -653,7 +665,7 @@ struct alignas(16) InstanceCullConstants {
 // 셰이더는 InstanceList.<멤버>로 읽는다).
 ROCKS_SHADER_PARAMETERS(Name = "InstanceList", RootConstants)
 struct alignas(16) InstanceListConstants {
-    // view 항목 범위 시작(InstanceIndices 안 절대 위치), 항목 수, 표지 마스크(1 P1·2 P2·3 F), 묶음
+    // view 항목 범위 시작(InstanceIndices 안 절대 위치), 항목 수, 마커 마스크(1 P1·2 P2·3 F), 묶음
     // 비트(InstanceCandidateDepthGroup·FinalGroup)다.
     shader::ShaderUint4 counts;
     // 그리기 수와 예약 0 셋이다.
@@ -876,7 +888,7 @@ struct alignas(16) SubsurfaceSeparableConstants {
     shader::ShaderFloat4 inputBilinear;
     // 분리형: (방향 UV x·y, SSSScaleX, SSSScaleZ)다.
     shader::ShaderFloat4 kernelStep;
-    // (목록 시작 원소 — 종류 × 타일 수, 표지 SubsurfaceSeparableFlag*, 커널 열 시작, 커널 표본
+    // (목록 시작 원소 — 종류 × 타일 수, 마커 SubsurfaceSeparableFlag*, 커널 열 시작, 커널 표본
     // 수)다.
     shader::ShaderUint4 controls;
 };
@@ -918,7 +930,7 @@ struct alignas(16) SubsurfaceBurleyConstants {
     shader::ShaderFloat4 inputBilinear;
     // (SSSScaleX, 산란 viewport 폭, jitter 산란 UV x·y — UE BufferUVJitter)다.
     shader::ShaderFloat4 burley;
-    // (목록 시작 원소 — 종류 × 타일 수, 표지 SubsurfaceBurleyFlag*, 표본 수 고정값(0이면 history),
+    // (목록 시작 원소 — 종류 × 타일 수, 마커 SubsurfaceBurleyFlag*, 표본 수 고정값(0이면 history),
     // mip을 쓰는 최소 AFIS 타일 수)다.
     shader::ShaderUint4 controls;
     // 현재 jitter 없는 clip → 이전 clip(UE View.ClipToPrevClip, 행 벡터 p·M — historyReset이면
@@ -972,7 +984,7 @@ struct alignas(16) HeightFogParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> skyDistantLightLut;
     // 볼륨 안개 적분 볼륨(RGBA16Float 3D — Renderer 40.5b절 VF2, 꺼지면 1×1×1)이다. Load로 읽는다.
     GraphTextureParameter<shader::ShaderTexture3D<>> volumetricFogIntegrated;
-    // 지역 안개 볼륨(Renderer 40.5e절 LFV1): 머리 float4 넷 + 볼륨마다 일곱(RGBA32Float buffer —
+    // 지역 안개 볼륨(Renderer 40.5e절 LFV1): 헤더 float4 넷 + 볼륨마다 일곱(RGBA32Float buffer —
     // PackLocalFogVolumeData), tile 목록(R32Uint buffer — tile마다 수와 번호), sky 조도 SH(forward
     // 광원과 같은 텍스처 — sky light가 없으면 0)다.
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> localFogVolumeData;
@@ -1040,7 +1052,7 @@ struct alignas(16) VolumetricCloudDepthDownsampleParameters {
 // 볼륨 구름 합성 PS의 자원이다(Renderer 44.5b절 VC2): 장면 깊이(전체 해상도, 정수 Load), 추적
 // 결과(휘도·투과율 — 짝 샘플러 bilinear clamp)와 깊이(앞 깊이 km x, 추적 깊이 km y — 정수 Load,
 // 늦은 안개의 bilinear 갈래는 짝 샘플러)다. 늦은 안개(44.5f절 VC6b — 공유 slot Fog와 짝)는 height
-// fog pass와 같은 먼 하늘빛 LUT·볼륨 안개 적분 볼륨·지역 안개 볼륨 셋을 읽는다(늦은 안개 표지가
+// fog pass와 같은 먼 하늘빛 LUT·볼륨 안개 적분 볼륨·지역 안개 볼륨 셋을 읽는다(늦은 안개 마커가
 // 꺼지면 읽지 않는다).
 ROCKS_SHADER_PARAMETERS(Name = "VolumetricCloudCompose")
 struct alignas(16) VolumetricCloudComposeParameters {
@@ -1172,7 +1184,7 @@ struct alignas(16) SkyAtmosphereLutParameters {
 };
 
 // sky light capture·축소·필터·SH CS의 dispatch별 상수다(Renderer 30.2절 RS7a1 — 셰이더는
-// SkyLightPass.<멤버>, 한 타입에 root 상수 표는 하나라 네 CS가 같은 표를 쓴다).
+// SkyLightPass.<멤버>, 한 타입에 root 상수 테이블은 하나라 네 CS가 같은 테이블을 쓴다).
 ROCKS_SHADER_PARAMETERS(Name = "SkyLightPass", RootConstants)
 struct alignas(16) SkyLightPassConstants {
     // capture: (cube 크기, capture 노출, 안개 있음 1·0, 대기 있음 1·0)다.
@@ -1419,7 +1431,7 @@ struct alignas(16) GtaoTemporalConstants {
     shader::ShaderFloat4 prevScaleBias;
     // (1 ÷ 장면 extent x·y, 이력 텍스처 폭·높이)다.
     shader::ShaderFloat4 extents;
-    // (표지 bit — 1 velocity 없음, blend weight float bit, 0, 0)이다.
+    // (마커 bit — 1 velocity 없음, blend weight float bit, 0, 0)이다.
     shader::ShaderUint4 control;
 };
 
@@ -1448,7 +1460,7 @@ struct alignas(16) ScreenSpaceReflectionParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferC;
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferD;
-    // furthest HZB(mip 전체)·velocity(없으면 1×1 표지)·추적 색(이전 TAA history 또는 현재 장면
+    // furthest HZB(mip 전체)·velocity(없으면 1×1 마커)·추적 색(이전 TAA history 또는 현재 장면
     // 색)이다.
     GraphTextureParameter<shader::ShaderTexture2D<float>> hzb;
     GraphTextureParameter<shader::ShaderTexture2D<>> sceneVelocity;
@@ -1520,8 +1532,9 @@ struct alignas(16) VoxelInjectConstants {
     shader::ShaderFloat4 pageMin;
 };
 
-// 직접광 주입 CS의 자원이다(36.4b절 VC4b): opacity·albedo·법선·emissive atlas(읽기), 페이지 표,
-// 단계 표, 광원 표(RGBA32Float typed — 광원마다 float4 넷), radiance atlas(RGBA16Float 쓰기)다.
+// 직접광 주입 CS의 자원이다(36.4b절 VC4b): opacity·albedo·법선·emissive atlas(읽기), 페이지 테이블,
+// 단계 테이블, 광원 테이블(RGBA32Float typed — 광원마다 float4 넷), radiance atlas(RGBA16Float
+// 쓰기)다.
 ROCKS_SHADER_PARAMETERS(Name = "VoxelInjectResources")
 struct alignas(16) VoxelInjectParameters {
     GraphTextureParameter<shader::ShaderTexture3D<>> voxelBrickAtlasRead;
@@ -1535,7 +1548,7 @@ struct alignas(16) VoxelInjectParameters {
     GraphTextureParameter<shader::ShaderTexture3D<>> voxelRadianceRead;
     GraphTextureParameter<shader::ShaderTexture3D<>> voxelDirectRadianceRead;
     // voxel 전용 태양 그림자 맵(Renderer 36.6e절 BW5e — 장면 그림자 atlas, Load)이다. 태양 맵이
-    // 없으면(광원 표 뒤 머리의 단계 마스크 0) 장면 그림자 atlas나 1×1 대체를 묶고 읽지 않는다.
+    // 없으면(광원 테이블 뒤 헤더의 단계 마스크 0) 장면 그림자 atlas나 1×1 대체를 묶고 읽지 않는다.
     GraphTextureParameter<shader::ShaderTexture2D<float>> voxelSunDepth;
     GraphTextureUavParameter<
         shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
@@ -1561,9 +1574,9 @@ struct alignas(16) VoxelAmbientOcclusionConstants {
 };
 
 // VoxelConeTracing voxel AO CS의 자원이다(36.4a절 VC3b): 장면 깊이·GBuffer A(Forward+는 흰 1×1),
-// 입력 화면 AO(SSAO·GTAO 결과 또는 흰 1×1), brick atlas(RGBA8 3D — Load만)·페이지 표(R32Uint 3D),
-// 단계 표(RGBA32Float typed — 단계마다 (창 최소 translated world, voxel 크기), (창 원점 mod P,
-// 페이지 크기)), 출력 화면 AO(RGBA8 R)다.
+// 입력 화면 AO(SSAO·GTAO 결과 또는 흰 1×1), brick atlas(RGBA8 3D — Load만)·페이지 테이블(R32Uint
+// 3D), 단계 테이블(RGBA32Float typed — 단계마다 (창 최소 translated world, voxel 크기), (창 원점
+// mod P, 페이지 크기)), 출력 화면 AO(RGBA8 R)다.
 ROCKS_SHADER_PARAMETERS(Name = "VoxelAmbientOcclusionResources")
 struct alignas(16) VoxelAmbientOcclusionParameters {
     GraphTextureParameter<shader::ShaderTexture2D<float>> voxelSceneDepth;
@@ -1612,8 +1625,9 @@ struct alignas(16) VoxelReduceConstants {
     shader::ShaderInt4 childOffset;
 };
 
-// 6방향 축소 CS의 자원이다(36.6d절 BW5d): opacity atlas·페이지 표·단계 표·radiance atlas(읽기),
-// 아래 단계 방향 텍스처(읽기 — 단계 1은 자리), 이 단계 방향 텍스처(RGBA16Float 쓰기)다.
+// 6방향 축소 CS의 자원이다(36.6d절 BW5d): opacity atlas·페이지 테이블·단계 테이블·radiance
+// atlas(읽기), 아래 단계 방향 텍스처(읽기 — 단계 1은 자리), 이 단계 방향 텍스처(RGBA16Float
+// 쓰기)다.
 ROCKS_SHADER_PARAMETERS(Name = "VoxelReduceResources")
 struct alignas(16) VoxelReduceParameters {
     GraphTextureParameter<shader::ShaderTexture3D<>> voxelBrickAtlasRead;
@@ -1636,14 +1650,14 @@ struct alignas(16) ScreenSpaceReflectionTemporalConstants {
     shader::ShaderFloat4 historyUv;
     // (화면 위치 자르기 한계 x·y(UE ScreenPosAbsMax), history 노출 보정, 1/preExposure)다.
     shader::ShaderFloat4 parameters;
-    // (jitter x·y 픽셀, 프레임 번호 mod 8, 표지 bit)다.
+    // (jitter x·y 픽셀, 프레임 번호 mod 8, 마커 bit)다.
     shader::ShaderFloat4 control;
     // view 사각형(min x·y, 크기 x·y)이다.
     shader::ShaderInt4 rect;
 };
 
 // SSR 시간 필터 PS의 자원이다(34.2절 RS10c). 모두 Load로 읽는다. velocity·history·노출이 없으면
-// 표지 bit가 막고 그 자리는 reflections를 묶는다.
+// 마커 bit가 막고 그 자리는 reflections를 묶는다.
 ROCKS_SHADER_PARAMETERS(Name = "ScreenSpaceReflectionTemporalResources")
 struct alignas(16) ScreenSpaceReflectionTemporalParameters {
     GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
@@ -1791,7 +1805,7 @@ struct alignas(16) PostTemporalAAConstants {
     shader::ShaderInt4 extents;
     // jitter x·y(render 픽셀), 프레임 번호 mod 8(양자화), 1 ÷ preExposure다.
     shader::ShaderFloat4 jitterExposure;
-    // history 텍스처 폭·높이, preExposure 보정(이번 ÷ history), 표지 bit(1 cut, 2 노출 있음, 4
+    // history 텍스처 폭·높이, preExposure 보정(이번 ÷ history), 마커 bit(1 cut, 2 노출 있음, 4
     // velocity 없음)다.
     shader::ShaderFloat4 history;
 };

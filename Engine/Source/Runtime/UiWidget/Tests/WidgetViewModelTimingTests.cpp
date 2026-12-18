@@ -381,7 +381,8 @@ TEST(UiWidget_ViewModelDelayedChainsWithinOneLayout) {
     CHECK(ViewModelTimingPending(bench, second) == 0);
     window.Detach(*first.element);
     window.Detach(*second.element);
-    for (ViewModelTimingScreen* screen : {&second, &first}) {
+    ViewModelTimingScreen* const detached[] = {&second, &first};
+    for (ViewModelTimingScreen* screen : detached) {
         auto owner =
             bench.objects.ResolveForWrite<UserWidget>(bench.access, screen->owner.Handle());
         REQUIRE(owner);

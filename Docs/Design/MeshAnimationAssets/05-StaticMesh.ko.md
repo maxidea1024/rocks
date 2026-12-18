@@ -19,7 +19,7 @@ StaticMesh : StreamableRenderAsset
     sockets            : Array<MeshSocket>
     simpleCollision, complexity, lodForCollision int32, doubleSidedGeometry bool
     defaultCollision   : BodyCollisionDefaults                    // 기본 충돌 값(PhysicsModule 7.1.28절 — PH6c4)
-    lightMapResolution int32(4), lightMapCoordinateIndex int32(0)   // 보존(라이트맵 단계)
+    lightMapResolution int32(4), lightMapCoordinateIndex int32(0)   // 제약은 Ignis 14.7.3절(임포트·쿠킹·굽기 추출)
     positiveBoundsExtension, negativeBoundsExtension : Vec3d       // 확장 bounds는 소비자가 계산(5.5.1절 9)
     minLod PerPlatformInt32(0), numStreamedLods PerPlatformInt32(−1) // 쿠킹은 대상 프로파일 값(5.5.2절 9)
   쿠킹 데이터:
@@ -38,7 +38,7 @@ LOD마다 원본 사본에 다음 순서로 적용한다. UE `FStaticMeshBuilder
 3. 삼각형 법선·tangent 계산. 삼각형을 지우지 않는다(UE `ComputeTriangleTangentsAndNormals`도 지우지 않는다 — StaticMeshOperations.cpp:137-235).
 4. 겹치는 코너 찾기(UE와 같은 위치 임계값).
 5. 코너 법선·tangent 계산. 플래그는 겹친 코너 법선 섞기 + (가중 법선) + (법선 재계산) + (MikkTSpace) + (퇴화 무시) + (tangent 재계산)이다. 재계산 플래그가 꺼져 있어도 0 벡터인 코너는 계산한다.
-6. (보존 설정) lightmap UV 생성 — 후속.
+6. lightmap UV 생성(`generateLightmapUVs` — [Ignis](../Ignis/README.ko.md) 14.7.2절, UE FLayoutUV 판 10). 코너 법선·겹치는 코너 뒤, 렌더 정점 앞(buildScale 전 위치). 설정 범위 밖은 `InvalidSetting`, 배치 실패는 `LightmapUvPackFailed` 경고로 빌드를 계속한다.
 7. (보존 설정) 축소 — 후속.
 8. `buildScale` 적용: 위치에 곱하고, tangent는 크기를 곱한 뒤 정규화, 법선은 역전치로 변환한 뒤 정규화한다(UE `ScaleStaticMeshVertex`와 같은 식 — StaticMeshBuilder.cpp:1596, 1693). 성분이 음수여도 winding을 뒤집지 않는다(UE와 같다). 음수 성분이 홀수 개면 `NegativeBuildScale` 경고(계획 13.1절 winding 진단).
 9. 정점 버퍼 구성: 삼각형 순서로 코너를 렌더 정점으로 옮긴다. `removeDegenerates`면 두 꼭짓점 위치가 `MeshPointsSameThreshold`(UE `THRESH_POINTS_ARE_SAME`) 안에서 같은 삼각형을 뺀다(UE 판정과 같다 — StaticMeshBuilder.cpp:1644-1674. 면적 0 판정이 아니다). 렌더 정점 용접은 위치·법선·tangent·UV·색을 UE와 같은 임계값으로 비교한다(:1724). 임계값 상수 값은 UE 원본으로 확정했다(5.4절 4).

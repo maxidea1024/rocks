@@ -86,6 +86,14 @@ Result<void> InterchangeMesh::Triangle(uint32 a, uint32 b, uint32 c, uint32 grou
     return tri ? Result<void>::Success() : Result<void>::Failure(tri.Error());
 }
 
+int32 InterchangeLightmapChannel(const MeshSource& source) noexcept {
+    const uint32 uvAttribute =
+        source.FindAttribute(MeshElement::Corner, MeshAttributeName::TexCoord);
+    const uint32 channels =
+        uvAttribute == MeshNoAttribute ? 1 : source.AttributeInfo(uvAttribute).channels;
+    return channels >= MeshMaxTexCoords ? 1 : static_cast<int32>(channels);
+}
+
 Result<void> ImportInterchange(AssetImportContext& context, TypeId type, MeshReader read) noexcept {
     InterchangeMesh mesh(context.Registry().ObjectAllocator());
     mesh.skinned = type == TypeIdOf<SkeletalMesh>();
@@ -118,9 +126,14 @@ Result<void> ImportInterchange(AssetImportContext& context, TypeId type, MeshRea
         mesh.source.FindAttribute(MeshElement::Corner, MeshAttributeName::Tangent) ==
             MeshNoAttribute;
 
+    // 라이트맵 UV 결과 채널은 첫 빈 채널이고 LOD 0이라 좌표 번호도 같다. 해상도는 쓰지 않는다
+    // (생성자 값 — UE Interchange와 같다). 재임포트는 옛 설정을 보존한다(ImportStaticMesh).
+    lod.build.dstLightmapIndex = InterchangeLightmapChannel(mesh.source);
+
     StaticMeshImportSpec spec;
     spec.lods = {&lod, 1};
     spec.slots = mesh.slots.View();
+    spec.lightMapCoordinateIndex = lod.build.dstLightmapIndex;
 
     auto output = context.Output({}, type);
     if (!output) {

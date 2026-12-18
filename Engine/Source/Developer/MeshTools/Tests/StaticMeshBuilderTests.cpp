@@ -56,8 +56,14 @@ TEST(StaticMeshBuild_QuadBasics) {
         CHECK(built.binormalSigns[vertex] == -1.0f);
     }
 
-    CHECK(built.texCoordChannels == 1 && built.texCoords.Size() == 4);
+    // 원본 채널 하나에 라이트맵 UV 채널(dst 1 — Docs/Design/Ignis 14.7.2절)이 붙는다.
+    CHECK(built.texCoordChannels == 2 && built.texCoords.Size() == 8);
     CHECK(built.texCoords[2].x == 1.0f && built.texCoords[2].y == 1.0f);
+    for (uint32 vertex = 4; vertex < 8; ++vertex) {
+        CHECK(built.texCoords[vertex].x >= 0.0f && built.texCoords[vertex].x <= 1.0f);
+        CHECK(built.texCoords[vertex].y >= 0.0f && built.texCoords[vertex].y <= 1.0f);
+    }
+
     CHECK(built.colors.IsEmpty());
     REQUIRE(built.sections.Size() == 1);
     CHECK(built.sections[0].firstIndex == 0 && built.sections[0].triangleCount == 2);
@@ -97,7 +103,10 @@ TEST(StaticMeshBuild_TangentsWithoutUvs) {
     StaticMeshBuildResult built(allocator);
     REQUIRE(BuildStaticMeshLod(InputFor(mesh), built));
     REQUIRE(built.VertexCount() == 4);
-    CHECK(built.texCoordChannels == 0 && built.texCoords.IsEmpty());
+    // 라이트맵 UV 채널은 늘지만 원본 UV가 없어 배치가 실패하고 모두 0이다(Docs/Design/Ignis
+    // 14.7.2절).
+    CHECK(built.texCoordChannels == 2 && built.texCoords.Size() == 8);
+    CHECK(CountWarnings(built, AssetDiagnosticCode::LightmapUvPackFailed) == 1);
     for (uint32 vertex = 0; vertex < 4; ++vertex) {
         CHECK(NearVector(built.normals[vertex], Vec3(0.0f, 0.0f, -1.0f), DirectionTolerance));
         CHECK(NearVector(built.tangents[vertex], Vec3(1.0f, 0.0f, 0.0f), DirectionTolerance));

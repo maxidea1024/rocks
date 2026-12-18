@@ -39,6 +39,9 @@ constexpr AudioFunction AudioFunctions[] = {
     {"World.Audio.StartLoop", "StartLoop", "x,x>?<x>", "(sound: SoundAsset): LoopHandle?"},
     {"LoopHandle.IsPlaying", "IsPlaying", "x>b", "(): bool"},
     {"LoopHandle.Stop", "Stop", "x>void", "()"},
+    {"LoopHandle.Pause", "Pause", "x>void", "()"},
+    {"LoopHandle.Resume", "Resume", "x>void", "()"},
+    {"LoopHandle.IsPaused", "IsPaused", "x>b", "(): bool"},
 };
 
 // 창 자리다: Ref 0 수신자, 1 사운드. PlayAt의 Scalar 0–2가 위치다.
@@ -101,6 +104,9 @@ Result<void> ScriptAudioBridge::Install(void* context, ScriptSession& session,
         {system, ScriptAudioStartLoopFunctionId, Function::StartLoop},
         {loop, ScriptAudioIsPlayingFunctionId, Function::IsPlaying},
         {loop, ScriptAudioStopFunctionId, Function::Stop},
+        {loop, ScriptAudioPauseFunctionId, Function::Pause},
+        {loop, ScriptAudioResumeFunctionId, Function::Resume},
+        {loop, ScriptAudioIsPausedFunctionId, Function::IsPaused},
     };
     for (const auto& definition : definitions) {
         ScriptHostFunctionDesc desc;
@@ -179,8 +185,20 @@ sparks::VmFaultKind ScriptAudioBridge::Call(void* context, uint64 function,
     }
 
     const Function kind = static_cast<Function>(function);
-    return kind == Function::IsPlaying || kind == Function::Stop ? bridge.CallLoop(kind, call)
-                                                                 : bridge.CallPlay(kind, call);
+    switch (kind) {
+    case Function::Play2D:
+    case Function::PlayAt:
+    case Function::StartLoop:
+        return bridge.CallPlay(kind, call);
+    case Function::IsPlaying:
+    case Function::Stop:
+    case Function::Pause:
+    case Function::Resume:
+    case Function::IsPaused:
+        return bridge.CallLoop(kind, call);
+    }
+
+    return sparks::VmFaultKind::ContractViolation;
 }
 
 sparks::VmFaultKind ScriptAudioBridge::CallPlay(Function function,
@@ -263,7 +281,7 @@ sparks::VmFaultKind ScriptAudioBridge::CallPlay(Function function,
 
 sparks::VmFaultKind ScriptAudioBridge::CallLoop(Function function,
                                                 sparks::VmHostCall& call) noexcept {
-    const bool query = function == Function::IsPlaying;
+    const bool query = function == Function::IsPlaying || function == Function::IsPaused;
     if (call.Refs().Size() < 1 || (query && call.Scalars().Size() < 1)) {
         return sparks::VmFaultKind::ContractViolation; // 묶을 때 맞췄다 — 계약 위반
     }
@@ -277,10 +295,10 @@ sparks::VmFaultKind ScriptAudioBridge::CallLoop(Function function,
         return sparks::VmFaultKind::ContractViolation;
     }
 
-    // 놓은 값·World가 없는 값은 재생하지 않는다(질의는 거짓, Stop은 할 일 없음).
+    // 놓은 값·World가 없는 값은 재생하지 않는다(질의는 거짓, 그 밖은 할 일 없음).
     const LoopHold* hold = FindLoop(ScriptHostValueIndexOf(receiver));
     AudioWorldSubsystem* audio = hold != nullptr ? WorldAudio() : nullptr;
-    if (query) {
+    if (function == Function::IsPlaying) {
         const PlaybackStatus status =
             audio != nullptr ? audio->Status(hold->playback) : PlaybackStatus::Finished;
         call.Scalars()[0] =
@@ -288,11 +306,31 @@ sparks::VmFaultKind ScriptAudioBridge::CallLoop(Function function,
         return sparks::VmFaultKind::None;
     }
 
-    if (audio != nullptr) {
+    if (function == Function::IsPaused) {
+        call.Scalars()[0] = audio != nullptr && audio->IsPlaybackPaused(hold->playback) ? 1 : 0;
+        return sparks::VmFaultKind::None;
+    }
+
+    // 엔진 오디오 subsystem이 없으면 재생이 빈 handle이다 — 할 일 없음이다(30.5절 f3-D1).
+    if (audio == nullptr || !hold->playback.IsValid()) {
+        return sparks::VmFaultKind::None;
+    }
+
+    if (function == Function::Stop) {
         if (auto stopped = audio->Stop(hold->playback); !stopped) {
             Log::Warning(LogScriptAudio, "Sparks audio loop could not be stopped ({Error})",
                          ErrorCodeName(stopped.Error()));
         }
+
+        return sparks::VmFaultKind::None;
+    }
+
+    // Pause·Resume(30.5절 f3-D1 — 재생별 일시정지).
+    const bool paused = function == Function::Pause;
+    if (auto set = audio->SetPlaybackPaused(hold->playback, paused); !set) {
+        Log::Warning(LogScriptAudio, "Sparks audio loop could not be {Action} ({Error})",
+                     paused ? StringView("paused") : StringView("resumed"),
+                     ErrorCodeName(set.Error()));
     }
 
     return sparks::VmFaultKind::None;
@@ -428,8 +466,8 @@ void ScriptAudioBridge::ReleaseLoop(void* context, uint64 index) noexcept {
     // World가 이미 끝났으면 그 재생도 함께 끝났다. 끝난·낡은 handle의 Stop은 아무 일도 하지 않는다
     // (f-D5).
     AudioWorldSubsystem* audio = bridge.WorldAudio();
-    if (audio == nullptr) {
-        return;
+    if (audio == nullptr || !playback.IsValid()) {
+        return; // 엔진 오디오 subsystem 없음의 빈 handle이다(할 일 없음)
     }
 
     if (auto stopped = audio->Stop(playback); !stopped) {

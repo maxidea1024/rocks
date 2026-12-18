@@ -31,12 +31,12 @@
 #include <string.h>
 
 // RS0a1 완료 기준 시험이다(Docs/Design/Renderer 21.11절): 렌더러 셰이더 타입·정점 입력 타입 등록과
-// 엔진 열거, 머티리얼 pass 타입의 traits 거르기 표(21.4절), 네 머티리얼 pass 타입과 세 엔진 타입의
-// 형식별 컴파일(실제 ShaderCompileWorker). 컴파일 시험의 머티리얼 원문은 생성 원문
-// 계약(MaterialSystem 7.3·7.7절)대로 만든 시험 원문이고, 문맥 값 표의 VIEW·VERTEX·PRIMITIVE 값을
-// 전부 부른다(표에 값이 늘면 인자 표에 없어 시험이 실패한다 — 공급 함수 99개가 모두 컴파일되는지
-// 본다). GLES는 정점 출력의 `invariant gl_Position`을, Vulkan은 SPIR-V Position의 Invariant 장식을
-// 확인한다(21.3절 위치 불변).
+// 엔진 열거, 머티리얼 pass 타입의 traits 거르기 테이블(21.4절), 네 머티리얼 pass 타입과 세 엔진
+// 타입의 형식별 컴파일(실제 ShaderCompileWorker). 컴파일 시험의 머티리얼 원문은 생성 원문
+// 계약(MaterialSystem 7.3·7.7절)대로 만든 시험 원문이고, 문맥 값 테이블의 VIEW·VERTEX·PRIMITIVE
+// 값을 전부 부른다(테이블에 값이 늘면 인자 테이블에 없어 시험이 실패한다 — 공급 함수 99개가 모두
+// 컴파일되는지 본다). GLES는 정점 출력의 `invariant gl_Position`을, Vulkan은 SPIR-V Position의
+// Invariant 장식을 확인한다(21.3절 위치 불변).
 using namespace rocks;
 
 namespace renderer_shader_types_tests_file {
@@ -97,10 +97,10 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // RS12e)가 더해졌다.
     REQUIRE(types.Size() == 134);
     // StaticMesh·SkinnedMesh(38.5a절 RS12a)·SkinnedMeshMorph(38.5c절
-    // RS12c)·SkinnedMeshCloth(38.5e절 RS12e)다.
-    REQUIRE(inputs.Size() == 4);
+    // RS12c)·SkinnedMeshCloth(38.5e절 RS12e)·Terrain(45.2.8절 TNR1b2)이다.
+    REQUIRE(inputs.Size() == 5);
 
-    // 정점 입력 id는 머티리얼 사용 대상 이름의 해시다(21.5절 — 변환 표가 없다).
+    // 정점 입력 id는 머티리얼 사용 대상 이름의 해시다(21.5절 — 변환 테이블이 없다).
     CHECK(inputs[0].id == shader::ShaderTypeNameHash(material::StaticMeshVertexInputName));
     CHECK(inputs[0].id == render::StaticMeshVertexInputName.hash);
     CHECK(inputs[1].id == shader::ShaderTypeNameHash(material::SkinnedMeshVertexInputName));
@@ -109,8 +109,12 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     CHECK(inputs[2].id == render::SkinnedMeshMorphVertexInputName.hash);
     CHECK(inputs[3].id == shader::ShaderTypeNameHash(material::SkinnedMeshClothVertexInputName));
     CHECK(inputs[3].id == render::SkinnedMeshClothVertexInputName.hash);
+    CHECK(inputs[4].id == shader::ShaderTypeNameHash(material::TerrainVertexInputName));
+    CHECK(inputs[4].id == render::TerrainVertexInputName.hash);
+    CHECK(inputs[4].sourcePath == StringView("/Engine/Private/VertexInput/TerrainVertexInput.rsh"));
     CHECK(inputs[0].usedWithMaterials && inputs[1].usedWithMaterials &&
-          inputs[2].usedWithMaterials && inputs[3].usedWithMaterials);
+          inputs[2].usedWithMaterials && inputs[3].usedWithMaterials &&
+          inputs[4].usedWithMaterials);
     // morph gather CS는 퍼뮤테이션 없는 엔진 compute 타입이다.
     const shader::ShaderTypeDesc* morphGather = FindType("MorphGatherCompute");
     REQUIRE(morphGather != nullptr);
@@ -319,7 +323,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         CHECK(type->parameterLayouts.Size() == 6);
     }
 
-    // 등록부가 받는다(이름·해시·표지·레이아웃 검증).
+    // 등록부가 받는다(이름·해시·마커·레이아웃 검증).
     shader::ShaderTypeRegistry registry(manager_test::TestAllocator());
     REQUIRE(registry.Register(types));
     REQUIRE(registry.RegisterVertexInputTypes(inputs));
@@ -384,10 +388,13 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // VoxelConeTracing voxel화 CS 둘(36.5절 VC2b)과 voxel AO CS(36.4a절 VC3b — 모든 경로)다.
         // 6방향 축소 CS(36.6d절 BW5d)를 더한다.
         constexpr usize VoxelizeTypeCount = 7;
-        // 엔진 메시 타입 셋 + 그림자 엔진 메시 타입 둘 + Wireframe 엔진 타입 둘(42.5c절 RN6c) ×
-        // 메시 정점 입력 넷(StaticMesh·SkinnedMesh — 38.5a절 RS12a, SkinnedMeshMorph — 38.5c절
-        // RS12c, SkinnedMeshCloth — 38.5e절 RS12e).
-        constexpr usize EngineMeshTypeCount = 7;
+        // 위치 전용 depth 하나 + 그림자 엔진 메시 타입 둘 + Wireframe 엔진 타입 둘(42.5c절 RN6c) ×
+        // 그리는 정점 입력 다섯(StaticMesh·SkinnedMesh — 38.5a절 RS12a, SkinnedMeshMorph — 38.5c절
+        // RS12c, SkinnedMeshCloth — 38.5e절 RS12e, Terrain — 45.2.8절 TNR1b2)과 velocity 엔진 타입
+        // 둘 × 메시 정점 입력 넷(지형은 velocity pass에 없다 — 45.2.6절)이다.
+        constexpr usize DrawnEngineMeshTypeCount = 5;
+        constexpr usize DrawnVertexInputCount = 5;
+        constexpr usize VelocityTypeCount = 2;
         constexpr usize MeshVertexInputCount = 4;
         // morph gather CS(38.5c절 RS12c)와 천 변형 CS(38.5e절 RS12e — 모두 모든 경로)다.
         constexpr usize MorphGatherTypeCount = 2;
@@ -408,7 +415,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // CS(44.5e절 VC5b)다.
         constexpr usize VolumetricCloudTypeCount = 6;
         REQUIRE(combinations.Size() ==
-                EngineMeshTypeCount * MeshVertexInputCount + MorphGatherTypeCount +
+                DrawnEngineMeshTypeCount * DrawnVertexInputCount +
+                    VelocityTypeCount * MeshVertexInputCount + MorphGatherTypeCount +
                     VolumetricFogTypeCount + SimpleElementTypeCount + ShadowCacheCopyTypeCount +
                     expected.hzbPermutations + LightGridTypeCount + InstanceCullTypeCount +
                     HeightFogTypeCount + DistortionApplyTypeCount + SkyAtmosphereTypeCount +
@@ -460,7 +468,12 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
                 CHECK(combination.vertexInputType == render::StaticMeshVertexInputName.hash ||
                       combination.vertexInputType == render::SkinnedMeshVertexInputName.hash ||
                       combination.vertexInputType == render::SkinnedMeshMorphVertexInputName.hash ||
-                      combination.vertexInputType == render::SkinnedMeshClothVertexInputName.hash);
+                      combination.vertexInputType == render::SkinnedMeshClothVertexInputName.hash ||
+                      combination.vertexInputType == render::TerrainVertexInputName.hash);
+                const bool velocity = combination.type == FindType("VelocityPositionOnlyVertex") ||
+                                      combination.type == FindType("VelocityPositionOnlyPixel");
+                CHECK(!(velocity &&
+                        combination.vertexInputType == render::TerrainVertexInputName.hash));
             }
         }
 
@@ -482,7 +495,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     }
 
     // 엔진 메시 타입은 메시 정점 입력(StaticMesh·SkinnedMesh — 38.5a절 RS12a, SkinnedMeshMorph —
-    // 38.5c절 RS12c, SkinnedMeshCloth — 38.5e절 RS12e)만 컴파일하고 다른 정점 입력 타입은 빠진다.
+    // 38.5c절 RS12c, SkinnedMeshCloth — 38.5e절 RS12e)을 컴파일하고 다른 정점 입력 타입은 빠진다.
+    // Terrain(45.2.8절 TNR1b2)은 위치 전용 depth·그림자·Wireframe만 받고 velocity는 받지 않는다.
     const shader::ShaderFormatFacts d3d12 = FormatFacts("D3D12_SM6");
     for (const StringView name : engineTypes) {
         const shader::ShaderTypeDesc* type = FindType(name);
@@ -491,6 +505,17 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         CHECK(type->shouldCompile(render::SkinnedMeshMorphVertexInputName.hash, 0, d3d12));
         CHECK(type->shouldCompile(render::SkinnedMeshClothVertexInputName.hash, 0, d3d12));
         CHECK(!type->shouldCompile(shader::ShaderTypeNameHash("ParticleSprite"), 0, d3d12));
+        const bool velocity = name != StringView("DepthPositionOnlyVertex");
+        CHECK(type->shouldCompile(render::TerrainVertexInputName.hash, 0, d3d12) == !velocity);
+    }
+
+    const StringView terrainEngineTypes[] = {"ShadowDepthPositionOnlyVertex",
+                                             "ShadowDepthLinearPixel", "WireframeVertex",
+                                             "WireframePixel"};
+    for (const StringView name : terrainEngineTypes) {
+        const shader::ShaderTypeDesc* type = FindType(name);
+        REQUIRE(type != nullptr);
+        CHECK(type->shouldCompile(render::TerrainVertexInputName.hash, 0, d3d12));
     }
 }
 
@@ -606,7 +631,7 @@ TEST(RendererShaders_TranslucentAndWaterReadCloudShadowSampling) {
     }
 }
 
-// 거르기 표다(21.4절): traits 조합 × 형식 등급마다 네 타입의 컴파일 여부가 스펙 식과 같다.
+// 거르기 테이블이다(21.4절): traits 조합 × 형식 등급마다 네 타입의 컴파일 여부가 스펙 식과 같다.
 TEST(RendererShaders_MaterialFilterTable) {
     const shader::ShaderTypeDesc* depthVertex = FindType("DepthPassVertex");
     const shader::ShaderTypeDesc* depthPixel = FindType("DepthPassPixel");
@@ -667,6 +692,8 @@ TEST(RendererShaders_MaterialFilterTable) {
     const uint64 skinnedMesh = render::SkinnedMeshVertexInputName.hash;
     const uint64 morphMesh = render::SkinnedMeshMorphVertexInputName.hash;
     const uint64 clothMesh = render::SkinnedMeshClothVertexInputName.hash;
+    // Terrain(45.2.8절 TNR1b2)도 머티리얼 pass에서 StaticMesh와 같다(사용 대상이 거른다).
+    const uint64 terrain = render::TerrainVertexInputName.hash;
     usize checked = 0;
     for (const shader::ShaderFormatFacts& facts : formats) {
         const MaterialCapabilityTier formatTier = material::MaterialCapabilityTierOf(facts);
@@ -790,6 +817,10 @@ TEST(RendererShaders_MaterialFilterTable) {
                                                                        facts) ==
                                   forwardVertex->materialShouldCompile(bytes.View(), staticMesh, 0,
                                                                        facts));
+                            CHECK(forwardVertex->materialShouldCompile(bytes.View(), terrain, 0,
+                                                                       facts) ==
+                                  forwardVertex->materialShouldCompile(bytes.View(), staticMesh, 0,
+                                                                       facts));
                             ++checked;
                         }
                     }
@@ -799,7 +830,7 @@ TEST(RendererShaders_MaterialFilterTable) {
     }
 
     CHECK(checked == 5u * 3u * 4u * 10u * 3u * 32u);
-    // 형식 조건의 두 갈래가 모두 표에 있다: GLES는 MRT 4(D 모델 GBuffer 없음), 나머지는 MRT 8.
+    // 형식 조건의 두 갈래가 모두 테이블에 있다: GLES는 MRT 4(D 모델 GBuffer 없음), 나머지는 MRT 8.
     CHECK(formats[4].limits.renderTargets < render::GBufferPassTargetsWithCustomData &&
           formats[0].limits.renderTargets >= render::GBufferPassTargetsWithCustomData);
 
@@ -915,7 +946,7 @@ constexpr MaterialVariant Variants[] = {
     {"MaskedCoveragePdo", true, false, false, true, 1, 0, true},
     {"OpaqueForwardSsr", false, false, false, false, 1, 0, false, true}};
 
-// 함수형 값의 시험 인자다(표의 모든 인자 있는 함수 — 없으면 시험 실패).
+// 함수형 값의 시험 인자다(테이블의 모든 인자 있는 함수 — 없으면 시험 실패).
 struct ArgumentRule {
     const char* name;
     const char* arguments;
@@ -1245,7 +1276,11 @@ TEST(RendererShaders_CompilesMeshPassTypes) {
         REQUIRE(snapshots.TryPushBack(Move(snapshot.Value())));
     }
 
+    // 첫째 정점 입력(StaticMesh)과 Terrain(45.2.8절 TNR1b2 — 정점 입력 축 타입 중 그 입력을 받는
+    // 타입)으로 컴파일한다.
     const StringView vertexInputSource = render::RendererVertexInputTypes()[0].sourcePath;
+    const shader::ShaderVertexInputType& terrainInput = render::RendererVertexInputTypes()[4];
+    REQUIRE(terrainInput.id == render::TerrainVertexInputName.hash);
     Array<shader::ShaderCompileJob> jobs(allocator);
     Array<JobInfo> infos(allocator);
     Array<usize> formatBegins(allocator);
@@ -1320,6 +1355,15 @@ TEST(RendererShaders_CompilesMeshPassTypes) {
 
                 REQUIRE(jobs.TryPushBack(job));
                 REQUIRE(infos.TryPushBack(JobInfo{materialType ? sourceNames[index] : "", type}));
+                const bool vertexInputAxis = (type->flags & shader::ShaderTypeVertexInputAxis) != 0;
+                const bool terrainEngineType = !materialType && type->shouldCompile != nullptr &&
+                                               type->shouldCompile(terrainInput.id, 0, facts);
+                if (vertexInputAxis && (materialType || terrainEngineType)) {
+                    job.vertexInputSource = terrainInput.sourcePath;
+                    REQUIRE(jobs.TryPushBack(job));
+                    REQUIRE(infos.TryPushBack(
+                        JobInfo{materialType ? sourceNames[index] : "Terrain", type}));
+                }
             }
         }
     }

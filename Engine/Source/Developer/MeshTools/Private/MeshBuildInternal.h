@@ -315,13 +315,23 @@ struct VertexBuffers {
 // 0 벡터). 렌더 정점 구성과 morph 법선 변화량(6.5절 13)이 같은 식을 쓴다.
 Vec3 RenderNormal(const Vec3& normal, const Vec3& scale) noexcept;
 
+// 원본에 없는 UV 채널 값이다(Docs/Design/Ignis 14.7.2절 — 라이트맵 UV 생성). result의
+// texCoordChannels까지 채널 c의 코너 값은 c == channel이면 corners, 아니면 사본 TexCoord 속성의
+// 채널(원본 채널 수 밖은 0)이다. channel이 MeshNoIndex면 덮어쓰지 않는다.
+struct GeneratedTexCoords {
+    uint32 channel = MeshNoIndex;
+    // 코너마다의 값이다(코너 번호 = 배열 번호).
+    Span<const Vec2> corners{};
+};
+
 // 5.2절 8·9단계: 삼각형 순서로 코너를 렌더 정점으로 옮긴다(UE BuildVertexBuffer·
-// BuildSkeletalMeshChunks). 오류: 할당 실패.
+// BuildSkeletalMeshChunks). UV 채널 수는 result.texCoordChannels다(원본 채널 수보다 크면 남는
+// 채널은 0 또는 generated 값). 오류: 할당 실패.
 Result<void> BuildRenderVertices(const MeshSource& work, const CornerBasis& basis,
                                  const WorkAttributes& attributes,
                                  const OverlappingWedges& overlaps, const Vec3& scale,
-                                 const WeldOptions& weld, StaticMeshBuildResult& result,
-                                 VertexBuffers& buffers) noexcept;
+                                 const WeldOptions& weld, const GeneratedTexCoords& generated,
+                                 StaticMeshBuildResult& result, VertexBuffers& buffers) noexcept;
 
 // 5.2절 10단계: 묶음 순서 섹션과 index, 슬롯 대응·MaterialSlotFallback 경고. 오류: 할당 실패.
 Result<void> BuildSections(const MeshSource& source, Span<const StringView> slotNames,

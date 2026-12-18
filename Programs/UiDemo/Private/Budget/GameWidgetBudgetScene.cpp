@@ -1,6 +1,7 @@
 #include "GameWidgetBudgetScene.h"
 
 #include <Core/Text/StringBuilder.h>
+#include <Localization/Loc.h>
 #include <Object/PropertyPath.h>
 #include <UiBudgetModels/BudgetCellModel.generated.h>
 #include <UiCore/Brush.h>
@@ -325,7 +326,7 @@ Result<SharedPtr<Element>> GameWidgetBudgetScene::Build(BudgetSceneContext& cont
 
         Result<void> set = cell.Value().Get().Value()->SetTitle(Text::FromValue(title.View()));
         if (set) {
-            set = cell.Value().Get().Value()->SetValue(Text::FromValue("0"));
+            set = cell.Value().Get().Value()->SetValue(Invariant("0"));
         }
 
         if (!set) {

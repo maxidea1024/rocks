@@ -770,6 +770,8 @@ struct ExchangeStaticMeshBuilder : exchange_detail::ExchangeMeshContext {
         spec.convexes = mesh.convexes_.View();
         spec.defaultCollision = &mesh.defaultCollision_;
         spec.replaceSettingsOnReimport = true;
+        // UE가 이미 적용한 라이트맵 설정을 그대로 받는다(Docs/Design/Ignis 14.7.3절).
+        spec.enforceLightmapRestrictions = false;
     }
 };
 
