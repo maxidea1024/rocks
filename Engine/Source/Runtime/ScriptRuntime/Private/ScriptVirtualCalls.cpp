@@ -143,6 +143,30 @@ sparks::VmFaultKind ResolveScriptVirtual(void* context, sparks::VmHostCall& call
                                      member, target);
 }
 
+ScriptClassRecord* FindScriptMethod(ScriptClassRecord& start, StringView member,
+                                    uint32& function) noexcept {
+    // 메서드 표(EnsureMethods)를 만들지 않고 모듈 함수 표를 훑는다: reload 확정 뒤 relink(할당
+    // 없음 — 44장 d-D10)도 부른다. 같은 `<Class>.<Method>` 이름 규칙이라 결과는 표 조회와 같다.
+    for (ScriptClassRecord* record = &start; record != nullptr; record = record->base) {
+        const sparks::BytecodeModule& module = record->module->Module();
+        const StringView className = record->name.View();
+        const usize prefix = className.ByteCount() + 1;
+        for (uint32 index = 0; index < module.functions.Size(); ++index) {
+            const StringView name = module.String(module.functions[index].name);
+            if (name.ByteCount() == prefix + member.ByteCount() &&
+                name.StartsWith(className, StringComparison::CaseSensitive) &&
+                name.Data()[className.ByteCount()] == '.' &&
+                name.SliceBytes(prefix, member.ByteCount()) == member) {
+                function = index;
+                return record;
+            }
+        }
+    }
+
+    function = sparks::NoBytecodeIndex;
+    return nullptr;
+}
+
 } // namespace detail
 
 } // namespace rocks

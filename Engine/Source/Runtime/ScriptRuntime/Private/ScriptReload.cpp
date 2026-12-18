@@ -321,8 +321,8 @@ Result<void> RegistrationSignature(const sparks::BytecodeModule& module,
             return body;
         }
 
-        // 엔진 재정의·interface 구현 항목(44장 d-D10): 집합·owner·서술자가 바뀌면 R2다(표와 변환
-        // 계획은 새 기록이 만든다 — R1은 body 번호만 다시 잇는다).
+        // 엔진 재정의·interface 구현 항목(44장 d-D10, 45장 e-D7): 집합·owner·서술자·구현 이름이
+        // 바뀌면 R2다(표와 변환 계획은 새 기록이 만든다 — R1은 body 번호만 다시 잇는다).
         for (uint32 at = entry.firstNative; at < entry.firstNative + entry.nativeCount; ++at) {
             const sparks::BytecodeClassNative& native = module.classNatives[at];
             const uint8 kind = static_cast<uint8>(native.kind);
@@ -347,6 +347,32 @@ Result<void> RegistrationSignature(const sparks::BytecodeModule& module,
             }
 
             if (auto added = ReloadAppendBytes(out, descriptor.Data(), length); !added) {
+                return added;
+            }
+
+            const StringView member = native.member < module.stringOffsets.Size()
+                                          ? module.String(native.member)
+                                          : StringView();
+            const uint32 memberLength = static_cast<uint32>(member.ByteCount());
+            if (auto counted = ReloadAppendBytes(out, &memberLength, sizeof(memberLength));
+                !counted) {
+                return counted;
+            }
+
+            if (auto added = ReloadAppendBytes(out, member.Data(), memberLength); !added) {
+                return added;
+            }
+        }
+
+        // 클래스 interface 목록(45장 e-D7 — 타입 구현 표에 들어간다).
+        const uint32 interfaces = entry.interfaceCount;
+        if (auto counted = ReloadAppendBytes(out, &interfaces, sizeof(interfaces)); !counted) {
+            return counted;
+        }
+
+        for (uint32 at = entry.firstInterface; at < entry.firstInterface + entry.interfaceCount;
+             ++at) {
+            if (auto added = ReloadAppendId(out, module.classInterfaces[at]); !added) {
                 return added;
             }
         }

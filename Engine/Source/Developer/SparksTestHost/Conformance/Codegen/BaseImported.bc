@@ -37,12 +37,18 @@ t1 = "x,i64>i64"
 t2 = "Base:Fixture.Step"
 t3 = "Door"
 t4 = "Base:Fixture"
-t5 = "sparks 0.4.0"
-t6 = "Main"
+t5 = "x>void"
+t6 = "Press"
+t7 = "x,x>void"
+t8 = "Interact"
+t9 = "sparks 0.4.0"
+t10 = "Main"
 ref0 = import Base:Fixture.Step args "x,i64>i64"
 class0 = Door : Base:Fixture s0 r0 b0
-  native interface owner 5a7e0000000000000000000000000032 function 5a7e0000000000000000000000000321 -> (inherited)
-  native interface owner 5a7e0000000000000000000000000031 function 5a7e0000000000000000000000000311 -> (inherited)
+  native interface owner 5a7e0000000000000000000000000032 function 5a7e0000000000000000000000000321 -> (inherited) "x>void" member Press
+  native interface owner 5a7e0000000000000000000000000031 function 5a7e0000000000000000000000000311 -> (inherited) "x,x>void" member Interact
+  interface 5a7e0000000000000000000000000032
+  interface 5a7e0000000000000000000000000031
 
 function Door.Step  scalar=3/4 ref=1/2 buf=0/0 params=1/1/0 returns sx1
   body 0ae5d43cf8a9d15e9752b06939b6c2961c8e77d441c25892fc0b0dbca99e8fc4

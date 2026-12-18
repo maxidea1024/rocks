@@ -68,10 +68,24 @@ struct SlSphereCase {
 struct SlExpected {
     VmVec3 vector;
     VmVec3 position;
+    // Particles.Position이다(Apply면 ShapePosition, Output이거나 MaskSpawnGroup이 다른 그룹이면 앞
+    // 값 — f4).
+    VmVec3 particle;
     VmVec3 normal;
     VmVec3 tangent;
     VmVec3 bitangent;
     // Output.ShapeLocation.IsEndcapTop·IsEndcapBottom이다(Cylinder 겉면 뚜껑 — 다른 모양은 거짓).
+    bool endcapTop = false;
+    bool endcapBottom = false;
+};
+
+// 모양 값이다: 모양 값을 Shape*로 옮기는 MapSet(Sphere _17·Cylinder _32·Box/Plane _53·Torus _47·
+// Ring/Disc _45·Cone _15)이 쓴 벡터·법선·접선과 Cylinder 뚜껑 출력. 공통 변환과 모양별 마지막
+// MapSet이 이 값에서 시작한다.
+struct SlRaw {
+    VmVec3 vector;
+    VmVec3 normal;
+    VmVec3 tangent;
     bool endcapTop = false;
     bool endcapBottom = false;
 };
@@ -187,18 +201,23 @@ inline SlExpected SlCommonOf(const VmVec3& vector, const VmVec3& normal, const V
     }
 
     out.position = VmAdd(origin, out.vector);
+    out.particle = out.position;
     out.normal = normal;
     out.tangent = tangent;
     out.bitangent = VmCross(normal, tangent);
     return out;
 }
 
+inline SlRaw SlSphereRawOf(const SlSphereCase& test, usize row, FunctionProbes& probes) noexcept {
+    SlRaw raw;
+    raw.vector = SlSphereVectorOf(test, row, probes);
+    SlSphereFrame(raw.vector, raw.normal, raw.tangent);
+    return raw;
+}
+
 inline SlExpected SlSphereOf(const SlSphereCase& test, usize row, FunctionProbes& probes) noexcept {
-    const VmVec3 vector = SlSphereVectorOf(test, row, probes);
-    VmVec3 normal;
-    VmVec3 tangent;
-    SlSphereFrame(vector, normal, tangent);
-    return SlCommonOf(vector, normal, tangent, test.origin);
+    const SlRaw raw = SlSphereRawOf(test, row, probes);
+    return SlCommonOf(raw.vector, raw.normal, raw.tangent, test.origin);
 }
 
 // 모듈 안 seed 난수의 입자 seed 셋이다(Fixed 거짓·Spawn Only — 06.12.15절 r(X)): s1 = 행(첫 생성
@@ -211,6 +230,20 @@ inline RandomSeeds SlParticleSeeds(bool overrideSeed, int32 seed, usize row,
     seeds.s2 = RandomCallId(plume_compiler_test::SystemEmitterA, PlumeScriptRole::ParticleSpawn,
                             static_cast<uint32>(counter - 1));
     seeds.s3 = overrideSeed ? seed : SlEmitterSeed;
+    seeds.counter = counter;
+    return seeds;
+}
+
+// Fixed Random Seed까지 보는 seed 셋이다: 참이면 s1 = Override ? Seed : G, s2 = s3 = 0(호출
+// 번호만 다르다 — 행이 모두 같다), 거짓이면 SlParticleSeeds.
+inline RandomSeeds SlSeeds(bool fixedSeed, bool overrideSeed, int32 seed, usize row,
+                           int32 counter) noexcept {
+    if (!fixedSeed) {
+        return SlParticleSeeds(overrideSeed, seed, row, counter);
+    }
+
+    RandomSeeds seeds;
+    seeds.s1 = overrideSeed ? seed : SlEmitterSeed;
     seeds.counter = counter;
     return seeds;
 }
@@ -305,17 +338,23 @@ inline SlExpected SlBoxPlaneCommonOf(const VmVec3& vector, const VmVec3& normal,
     return out;
 }
 
-inline SlExpected SlBoxOf(const SlBoxCase& test, usize row) noexcept {
+inline SlRaw SlBoxRawOf(const SlBoxCase& test, usize row) noexcept {
+    SlRaw raw;
     if (test.mode == SlPlaneMode) {
-        VmVec3 vector;
-        VmVec3 normal;
-        VmVec3 tangent;
-        SlPlaneOf(test, row, vector, normal, tangent);
-        return SlBoxPlaneCommonOf(vector, normal, tangent, test.origin);
+        SlPlaneOf(test, row, raw.vector, raw.normal, raw.tangent);
+        return raw;
     }
 
     const BoxExpected box = BoxExpectedOf(SlBoxFunctionCase(test), 0, row);
-    return SlBoxPlaneCommonOf(box.output, box.normal, box.tangent, test.origin);
+    raw.vector = box.output;
+    raw.normal = box.normal;
+    raw.tangent = box.tangent;
+    return raw;
+}
+
+inline SlExpected SlBoxOf(const SlBoxCase& test, usize row) noexcept {
+    const SlRaw raw = SlBoxRawOf(test, row);
+    return SlBoxPlaneCommonOf(raw.vector, raw.normal, raw.tangent, test.origin);
 }
 
 // ---- Cylinder ----
@@ -510,23 +549,30 @@ inline void SlCylinderDirectOf(const SlCylinderCase& test, FunctionProbes& probe
 }
 
 // MapSet_14(높이 중심점 빼기)·_25((R, R, H) × 벡터)와 공통 사슬이다.
-inline SlExpected SlCylinderOf(const SlCylinderCase& test, usize row,
-                               FunctionProbes& probes) noexcept {
-    SlExpected out;
+inline SlRaw SlCylinderRawOf(const SlCylinderCase& test, usize row,
+                             FunctionProbes& probes) noexcept {
+    SlExpected flags;
     VmVec3 unit;
-    VmVec3 normal;
-    VmVec3 tangent;
+    SlRaw raw;
     if (test.distribution == SlCylinderDirect) {
-        SlCylinderDirectOf(test, probes, unit, normal, tangent);
+        SlCylinderDirectOf(test, probes, unit, raw.normal, raw.tangent);
     } else {
-        SlCylinderRandomOf(test, row, probes, unit, normal, tangent, out);
+        SlCylinderRandomOf(test, row, probes, unit, raw.normal, raw.tangent, flags);
     }
 
     const VmVec3 shifted = SlSub(unit, VmVec3{{0.0f, 0.0f, test.heightMidpoint}});
-    const VmVec3 vector = SlMul(VmVec3{{test.radius, test.radius, test.height}}, shifted);
-    SlExpected common = SlCommonOf(vector, normal, tangent, test.origin);
-    common.endcapTop = out.endcapTop;
-    common.endcapBottom = out.endcapBottom;
+    raw.vector = SlMul(VmVec3{{test.radius, test.radius, test.height}}, shifted);
+    raw.endcapTop = flags.endcapTop;
+    raw.endcapBottom = flags.endcapBottom;
+    return raw;
+}
+
+inline SlExpected SlCylinderOf(const SlCylinderCase& test, usize row,
+                               FunctionProbes& probes) noexcept {
+    const SlRaw raw = SlCylinderRawOf(test, row, probes);
+    SlExpected common = SlCommonOf(raw.vector, raw.normal, raw.tangent, test.origin);
+    common.endcapTop = raw.endcapTop;
+    common.endcapBottom = raw.endcapBottom;
     return common;
 }
 
@@ -634,17 +680,20 @@ inline void SlSphericalWedgeOf(const SlConeCase& test, usize row, FunctionProbes
     tangent = VmCross(VmCross(normal, ShapeAxisX), normal);
 }
 
-inline SlExpected SlConeOf(const SlConeCase& test, usize row, FunctionProbes& probes) noexcept {
-    VmVec3 vector;
-    VmVec3 normal;
-    VmVec3 tangent;
+inline SlRaw SlConeRawOf(const SlConeCase& test, usize row, FunctionProbes& probes) noexcept {
+    SlRaw raw;
     if (test.mode == SlSphericalWedge) {
-        SlSphericalWedgeOf(test, row, probes, vector, normal, tangent);
+        SlSphericalWedgeOf(test, row, probes, raw.vector, raw.normal, raw.tangent);
     } else {
-        SlSphericalConeOf(test, row, probes, vector, normal, tangent);
+        SlSphericalConeOf(test, row, probes, raw.vector, raw.normal, raw.tangent);
     }
 
-    return SlCommonOf(vector, normal, tangent, test.origin);
+    return raw;
+}
+
+inline SlExpected SlConeOf(const SlConeCase& test, usize row, FunctionProbes& probes) noexcept {
+    const SlRaw raw = SlConeRawOf(test, row, probes);
+    return SlCommonOf(raw.vector, raw.normal, raw.tangent, test.origin);
 }
 
 // ---- Ring / Disc ----
@@ -803,12 +852,17 @@ inline void SlRingVectorOf(const SlRingCase& test, usize row, FunctionProbes& pr
 }
 
 // 마지막 MapSet_39는 종법선 = cross(T, N)이다(다른 모양과 반대 차례).
+inline SlRaw SlRingRawOf(const SlRingCase& test, usize row, FunctionProbes& probes) noexcept {
+    SlRaw raw;
+    SlRingVectorOf(test, row, probes, raw.vector, raw.tangent);
+    raw.normal = ShapeAxisZ;
+    return raw;
+}
+
 inline SlExpected SlRingOf(const SlRingCase& test, usize row, FunctionProbes& probes) noexcept {
-    VmVec3 vector;
-    VmVec3 tangent;
-    SlRingVectorOf(test, row, probes, vector, tangent);
-    SlExpected out = SlCommonOf(vector, ShapeAxisZ, tangent, test.origin);
-    out.bitangent = VmCross(tangent, ShapeAxisZ);
+    const SlRaw raw = SlRingRawOf(test, row, probes);
+    SlExpected out = SlCommonOf(raw.vector, raw.normal, raw.tangent, test.origin);
+    out.bitangent = VmCross(raw.tangent, raw.normal);
     return out;
 }
 
@@ -845,6 +899,8 @@ struct SlTorusCase {
     float tubeRadius = 10.0f;
     // 모듈 static Evaluation Type(Torus 호출엔 전파되지 않는다 — 시험이 단언한다).
     int32 evaluationType = 0;
+    // 모듈 static Fixed Random Seed(Torus 난수 셋에 같은 이름으로 전파 — f4).
+    bool fixedSeed = false;
     VmVec3 origin = SlDefaultOrigin;
 };
 
@@ -853,19 +909,19 @@ struct SlTorusCase {
 // Parametric Torus(√r × Handle, Large, u, v), Knot은 Parametric Torus Knot(r × Handle, Large, q, p,
 // u)이고 Knot Radius면 관 둘레로 민다(MapSet_21). MapSet_47이 접선 칸에 Torus 종법선을 넣고 마지막
 // MapSet_46은 종법선 = cross(N, 그 접선)이다.
-inline SlExpected SlTorusOf(const SlTorusCase& test, usize row, FunctionProbes& probes) noexcept {
+inline SlRaw SlTorusRawOf(const SlTorusCase& test, usize row, FunctionProbes& probes) noexcept {
     float radius = 1.0f;
     float u = test.uPosition;
     float v = test.vPosition;
     if (test.distribution == SlTorusRandom) {
         radius = RandomExpectedFloat(
-            SlParticleSeeds(test.overrideSeed, test.randomSeed, row, SlTorusRadiusCounter),
+            SlSeeds(test.fixedSeed, test.overrideSeed, test.randomSeed, row, SlTorusRadiusCounter),
             VmClamp(test.surfaceDistribution, 0.0f, SlClampMax), 1.0f);
         u = RandomExpectedFloat(
-            SlParticleSeeds(test.overrideSeed, test.randomSeed, row, SlTorusUCounter),
+            SlSeeds(test.fixedSeed, test.overrideSeed, test.randomSeed, row, SlTorusUCounter),
             VmClamp(test.uDistribution, 0.0f, 1.0f), 1.0f);
         v = RandomExpectedFloat(
-            SlParticleSeeds(test.overrideSeed, test.randomSeed, row, SlTorusVCounter),
+            SlSeeds(test.fixedSeed, test.overrideSeed, test.randomSeed, row, SlTorusVCounter),
             VmClamp(test.vDistribution, 0.0f, 1.0f), 1.0f);
     }
 
@@ -887,7 +943,17 @@ inline SlExpected SlTorusOf(const SlTorusCase& test, usize row, FunctionProbes& 
         }
     }
 
-    return SlCommonOf(torus.vector, torus.normal, torus.bitangent, test.origin);
+    // MapSet_47은 접선 칸에 Torus 종법선을 넣는다.
+    SlRaw raw;
+    raw.vector = torus.vector;
+    raw.normal = torus.normal;
+    raw.tangent = torus.bitangent;
+    return raw;
+}
+
+inline SlExpected SlTorusOf(const SlTorusCase& test, usize row, FunctionProbes& probes) noexcept {
+    const SlRaw raw = SlTorusRawOf(test, row, probes);
+    return SlCommonOf(raw.vector, raw.normal, raw.tangent, test.origin);
 }
 
 // Shape Location 호출 노드다(static 핀 서른셋 — 값을 저장하지 않은 핀은 UE

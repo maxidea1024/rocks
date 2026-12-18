@@ -112,6 +112,26 @@ Result<void> RecordingDevice::UpdateTexture(TextureHandle texture, uint32 mipLev
     return Result<void>::Success();
 }
 
+Result<void> RecordingDevice::UpdateTextureRegion(TextureHandle texture, uint32 mipLevel,
+                                                  const graphics::TextureRegion2D& region,
+                                                  uint64 sourceRowPitch,
+                                                  Span<const uint8> pixels) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return owner;
+    }
+
+    if (!textures_.IsValid(texture.slot)) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    pendingUpload_ = true;
+    lastRegion_ = region;
+    lastRegionPitch_ = sourceRowPitch;
+    Record(Op::UpdateTextureRegion, (static_cast<uint64>(mipLevel) << 32) | pixels.Size());
+    return Result<void>::Success();
+}
+
 Result<GpuFencePoint> RecordingDevice::SubmitUploads() noexcept {
     if (!pendingUpload_) {
         return Result<GpuFencePoint>::Success(GpuFencePoint{});

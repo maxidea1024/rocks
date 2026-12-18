@@ -153,12 +153,12 @@
   - dispatch 원천은 하나다: 형식 21 `Interface` 항목이다. 등록이 그 항목으로 TypeSchema `slots`를 만들므로 둘이 어긋나지 않는다.
   - Sparks 클래스 TypeSchema의 `interfaces`는 기반 표 뒤에 자기 `ScriptImplemented` 항목을 더한 펼친 표다.
     - 항목은 `{interfaceType, thisOffset = 0, slots, flags = ScriptImplemented}`다.
-    - `slots[i]`는 interface 함수 i를 구현한 Sparks 함수의 FunctionId(manifest 함수 ID)다(IR-D4 개정 8 — slot이 다른 ID를 갖는 유일한 경우). 조상 interface 항목도 같은 규칙으로 따로 싣는다(C++ 표와 같은 펼침).
+    - `slots[i]`는 C++ 항목과 같이 interface 함수 i 자신의 ID다(45장 e-D2 정정 — 원문은 "구현한 Sparks 함수의 FunctionId"였으나 구현 메서드의 manifest ID는 bytecode에 없고 발급 대기면 0이며, 호출은 host 표가 interface 함수 ID로 잇는다). 조상 interface 항목도 같은 규칙으로 따로 싣는다(C++ 표와 같은 펼침).
     - 등록은 `ScriptImplemented` 항목을 `externalInstance.invoke`가 있는 클래스에서만 받는다(아니면 InvalidArgument). slot 수가 interface 함수 수와 같아야 한다.
   - IF1c interface thunk는 항목을 찾은 뒤 분기한다.
     - C++ 항목은 지금처럼 `ObjectCast`와 가상 호출이다. IR-D14 재정의는 그 가상 호출이 대리에 닿는다.
     - `ScriptImplemented` 항목은 `detail::InvokeScript(object, interface FunctionId, frame)`다.
-  - host는 interface FunctionId를 `Interface` 항목 표로 Sparks 함수에 잇는다. 재정의 표와 따로다. IR-D14 재정의도 키가 interface 함수 ID라 같은 class에서 두 표에 같은 ID가 있을 수 없다(S0329).
+  - host는 interface FunctionId를 `Interface` 항목 표로 Sparks 함수에 잇는다. 재정의 표와 같은 표에 kind로 둔다(45장 e-D4 정정 — 원문은 "따로"). IR-D14 재정의도 키가 interface 함수 ID라 같은 class에서 두 표에 같은 ID가 있을 수 없다(S0329).
   - 결과 규칙은 순수 가상과 같다(33.4절 — interface 함수는 본문이 없다).
   - C++의 `ObjectCast<I>`는 null을 돌려준다(IR-D7 그대로). `Implements`·Sparks `is`·`as?`는 표로 참이다.
 - **e10-D13 reload.**

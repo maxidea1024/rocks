@@ -36,9 +36,11 @@ bool HasSceneChanges(const SceneChangeList& changes) noexcept {
            !changes.reflectionCaptureUpdates.IsEmpty() || !changes.decalRemoves.IsEmpty() ||
            !changes.decalAdds.IsEmpty() || !changes.decalUpdates.IsEmpty() ||
            !changes.localFogVolumeRemoves.IsEmpty() || !changes.localFogVolumeAdds.IsEmpty() ||
-           !changes.localFogVolumeUpdates.IsEmpty() || !changes.skinPoses.IsEmpty() ||
-           changes.skyLightChanged || changes.fogChanged || changes.skyAtmosphereChanged ||
-           changes.volumetricCloudChanged || !changes.engineDefaultMaterial.IsNull();
+           !changes.localFogVolumeUpdates.IsEmpty() || !changes.terrainRemoves.IsEmpty() ||
+           !changes.terrainAdds.IsEmpty() || !changes.terrainUpdates.IsEmpty() ||
+           !changes.skinPoses.IsEmpty() || changes.skyLightChanged || changes.fogChanged ||
+           changes.skyAtmosphereChanged || changes.volumetricCloudChanged ||
+           !changes.engineDefaultMaterial.IsNull();
 }
 
 } // namespace
@@ -184,6 +186,9 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     scene.Decals().Apply(packet.changes);
     // 지역 안개 볼륨(40.5e절 LFV1 — 제거 → 추가 → 값 교체)이다.
     scene.LocalFogVolumes().Apply(packet.changes);
+    // 지형 component(45.2.3절 TNR1 — 제거 → 추가 → 값 교체, 머티리얼 제거 앞)다. GPU Scene 바깥
+    // 행은 아래 gpuScene.Update가 올린다.
+    scene.Terrains().Apply(packet.changes, materials_, gpuScene);
     RemoveMeshes(packet.changes);
     RemoveMaterials(packet.changes);
     RemoveSubsurfaceProfiles(packet.changes);

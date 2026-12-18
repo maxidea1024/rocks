@@ -201,6 +201,60 @@ Result<void> D3D12Device::UpdateTexture(TextureHandle handle, uint32 mipLevel,
     return RecordTextureUpload(*record, mipLevel, 1, pixels, true);
 }
 
+// 사각형 footprint를 직접 만든다(mip 전체로 GetCopyableFootprints를 쓰지 않는다): 크기는 사각형을
+// 블록 끝까지 올린 값, 행 간격은 행 byte를 D3D12_TEXTURE_DATA_PITCH_ALIGNMENT로 올린 값, 시작은
+// 배치 정렬이다. ring에 그 간격으로 옮기고 대상 (x, y)로 CopyTextureRegion한다.
+Result<void> D3D12Device::UpdateTextureRegion(TextureHandle handle, uint32 mipLevel,
+                                              const TextureRegion2D& region, uint64 sourceRowPitch,
+                                              Span<const uint8> pixels) noexcept {
+    platform::LockGuard lock(gate_);
+    TextureRecord* record = textures_.Find(handle.slot);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+    if (record->view || record->renderTarget || record->depthTarget) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+    TextureDesc desc;
+    desc.dimension = record->dimension;
+    desc.width = record->width;
+    desc.height = record->height;
+    desc.depth = record->depth;
+    desc.arraySize = record->slices;
+    desc.format = record->format;
+    desc.mipLevels = record->mipLevels;
+    desc.sampleCount = record->sampleCount;
+    auto layout = CheckTextureRegion(desc, mipLevel, region, sourceRowPitch, pixels.Size());
+    if (!layout) {
+        return Result<void>::Failure(layout.Error());
+    }
+    const TextureRegionLayout& shape = layout.Value();
+    const uint64 rowPitch = (shape.rowBytes + D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1) /
+                            D3D12_TEXTURE_DATA_PITCH_ALIGNMENT * D3D12_TEXTURE_DATA_PITCH_ALIGNMENT;
+    auto space = StageUpload(rowPitch * shape.blockRows, TexturePlacementAlignment);
+    if (!space) {
+        return Result<void>::Failure(space.Error());
+    }
+    auto opened = OpenUploadList();
+    if (!opened) {
+        return opened;
+    }
+    CopyTextureRegionRows(shape, pixels.Data(), sourceRowPitch, space.Value().data, rowPitch);
+    const PixelFormatInfo& info = GetPixelFormatInfo(record->format);
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint = {};
+    footprint.Offset = space.Value().offset;
+    footprint.Footprint.Format = record->resource->GetDesc().Format;
+    footprint.Footprint.Width = shape.blockColumns * info.blockWidth;
+    footprint.Footprint.Height = shape.blockRows * info.blockHeight;
+    footprint.Footprint.Depth = 1;
+    footprint.Footprint.RowPitch = static_cast<UINT>(rowPitch);
+    const uint32 subresource =
+        d3d12::SubresourceIndex(mipLevel, 0, 0, record->mipLevels, record->slices);
+    CopyTextureFrom(*record, mipLevel, 0, subresource, space.Value().resource, footprint, true,
+                    region.x, region.y);
+    return Result<void>::Success();
+}
+
 Result<GpuFencePoint> D3D12Device::SubmitUploads() noexcept {
     auto owner = ownership_.Check();
     if (!owner) {
@@ -442,8 +496,8 @@ Result<void> D3D12Device::RecordBufferUpload(ID3D12Resource* target, uint64 offs
 // 그것을 추적 상태로 삼는다. 상태는 mip × slice 단위로 추적하고 그 plane들이 함께 따른다.
 void D3D12Device::CopyTextureFrom(TextureRecord& record, uint32 mipLevel, uint32 slice,
                                   uint32 subresource, ID3D12Resource* source,
-                                  const D3D12_PLACED_SUBRESOURCE_FOOTPRINT& footprint,
-                                  bool restore) noexcept {
+                                  const D3D12_PLACED_SUBRESOURCE_FOOTPRINT& footprint, bool restore,
+                                  uint32 destinationX, uint32 destinationY) noexcept {
     const D3D12_RESOURCE_STATES resting =
         restore ? record.committed.At(mipLevel, slice) : ShaderReadStates;
     if (restore && resting != D3D12_RESOURCE_STATE_COPY_DEST) {
@@ -459,7 +513,7 @@ void D3D12Device::CopyTextureFrom(TextureRecord& record, uint32 mipLevel, uint32
     from.pResource = source;
     from.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
     from.PlacedFootprint = footprint;
-    uploadList_->CopyTextureRegion(&destination, 0, 0, 0, &from, nullptr);
+    uploadList_->CopyTextureRegion(&destination, destinationX, destinationY, 0, &from, nullptr);
     if (resting != D3D12_RESOURCE_STATE_COPY_DEST) {
         const D3D12_RESOURCE_BARRIER back = TransitionSubresource(
             record.resource.Get(), subresource, D3D12_RESOURCE_STATE_COPY_DEST, resting);
