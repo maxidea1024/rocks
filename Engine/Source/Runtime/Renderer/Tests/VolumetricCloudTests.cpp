@@ -1207,4 +1207,27 @@ TEST(Renderer_VolumetricCloudFogsCloudOnTranslucent) {
     CHECK(!render::VolumetricCloudFogsCloudOnTranslucent(settings, constants));
 }
 
+// 추적 CS 선택(44.5g절 VC8a — UE ShouldUseComputeForCloudTracing): 모든 조건이 맞을 때만 CS이고
+// 하나라도 빠지면 PS다. CVar 기본값은 CS를 막지 않는다.
+TEST(VolumetricCloud_TraceUsesCompute) {
+    CHECK(!render::VolumetricCloudSettings{}.disableCompute);
+    const render::VolumetricCloudComputeSupport all{false, true, true, true, false};
+    CHECK(render::VolumetricCloudTraceUsesCompute(all));
+    render::VolumetricCloudComputeSupport support = all;
+    support.disableCompute = true;
+    CHECK(!render::VolumetricCloudTraceUsesCompute(support));
+    support = all;
+    support.colorStorage = false;
+    CHECK(!render::VolumetricCloudTraceUsesCompute(support));
+    support = all;
+    support.depthStorage = false;
+    CHECK(!render::VolumetricCloudTraceUsesCompute(support));
+    support = all;
+    support.computeShader = false;
+    CHECK(!render::VolumetricCloudTraceUsesCompute(support));
+    support = all;
+    support.direct = true;
+    CHECK(!render::VolumetricCloudTraceUsesCompute(support));
+}
+
 } // namespace rocks::test

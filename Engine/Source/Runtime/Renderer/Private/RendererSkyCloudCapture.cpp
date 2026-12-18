@@ -342,6 +342,9 @@ Result<void> RendererGpu::AddSkyCloudCapturePasses(graphics::Device& device,
             trace.aerialPerspectiveSeparated = emptyVolume.Value();
             trace.volumetricFogIntegrated = emptyVolume.Value();
             trace.transmittanceLut = transmittanceLut;
+            // CS 추적(44.5g절 VC8a)은 주인 view의 설정을 따른다(주인이 없으면 CVar 기본값).
+            trace.disableCompute =
+                owner != nullptr && owner->volumetricCloudSettings.disableCompute;
             auto traced = AddVolumetricCloudTracePass(device, handles, graph, cache,
                                                       *source.importedTextures,
                                                       *source.sceneParameters, bindings,

@@ -212,7 +212,10 @@ enum class VolumetricCloudSceneMode : rocks::uint8 {
     // 장면 CL 물 위 구름(44.5f절 VC6j): 구름 run과 구름 없음 run의 가림 상자를 물 상자(M_Water —
     // 굴절 없음)로 바꾼 run이다.
     CloudWater,
-    NoCloudWater
+    NoCloudWater,
+    // 장면 CL 추적 CS(44.5g절 VC8a): 구름 run에 CVar render.volumetric_cloud.disable_compute를 켠
+    // run이다(PS 추적 — 구름 run은 형식이 지원하면 CS다).
+    CloudPixelShader
 };
 
 // 장면 CL MSAA run의 요청 표본 수다(44.5f절 VC6g).
@@ -243,6 +246,9 @@ constexpr bool VolumetricCloudSceneWater(VolumetricCloudSceneMode mode) noexcept
     return mode == VolumetricCloudSceneMode::CloudWater ||
            mode == VolumetricCloudSceneMode::NoCloudWater;
 }
+
+// 장면 CL 추적 CS run 수다(44.5g절 VC8a — PS 강제 run 하나).
+inline constexpr rocks::uint32 VolumetricCloudComputeSceneRunCount = 1;
 
 // 장면 CL 구름 holdout run 수다(44.5f절 VC6i).
 inline constexpr rocks::uint32 VolumetricCloudHoldoutSceneRunCount = 3;
@@ -774,6 +780,14 @@ void CheckVolumetricCloudHoldoutScene(
 // 위 추적 텍셀에 구름이 있다(1/2 깊이가 물을 뺀다).
 void CheckVolumetricCloudWaterScene(
     const VolumetricCloudSceneReadback (&runs)[VolumetricCloudWaterSceneRunCount],
+    const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount],
+    VolumetricCloudSceneCheck check) noexcept;
+
+// 장면 CL PS 강제 run(44.5g절 VC8a — CloudPixelShader)을 구름 run(cloudRuns 1 — 형식이 지원하면
+// CS)과 대조한다. 두 run의 설정 표지가 맞고, 추적 텍스처(휘도·투과율)와 장면 색이 같다(같은 본문을
+// 두 단계로 컴파일 — 텍셀마다 상대 1%·절대 1e-3 × 노출, 어긋남 1% 이하).
+void CheckVolumetricCloudComputeScene(
+    const VolumetricCloudSceneReadback& pixelRun,
     const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount],
     VolumetricCloudSceneCheck check) noexcept;
 

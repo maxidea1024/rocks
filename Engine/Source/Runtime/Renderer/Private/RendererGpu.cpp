@@ -3173,6 +3173,71 @@ Result<void> RendererGpu::OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEn
     return Result<void>::Success();
 }
 
+Result<void> RendererGpu::OpenMaterialComputePass(ShaderSet& set, uint32 entry,
+                                                  const graphics::PipelineBindingNames& names,
+                                                  uint32 textureCount,
+                                                  MaterialPassShaders& out) noexcept {
+    const shader::ShaderBindingLayout* stages[] = {set.BindingLayout(entry)};
+    if (stages[0] == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const char* reason = nullptr;
+    auto slotMap = SharedConstantSlotMap::Build(*slots_, stages, &reason);
+    if (!slotMap) {
+        Log::Error(LogRenderer, "Renderer material compute shared constant map failed: {Reason}",
+                   reason != nullptr ? reason : "no reason");
+        return Result<void>::Failure(slotMap.Error());
+    }
+
+    // 장면 자원은 메시 pass와 같은 MeshPassParameters다(23.5절). 쓰기 텍스처는 멤버가 아니라
+    // 지도 밖이고 names의 자리다.
+    auto resourceMap =
+        ShaderResourceMap::Build(*allocator_, shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+                                 stages, names, &reason, &IsMaterialResource);
+    if (!resourceMap) {
+        Log::Error(LogRenderer, "Renderer material compute resource map failed: {Reason}",
+                   reason != nullptr ? reason : "no reason");
+        return Result<void>::Failure(resourceMap.Error());
+    }
+
+    auto map = UniquePtr<ShaderResourceMap>::TryMake(*allocator_, Move(resourceMap.Value()));
+    if (!map ||
+        !out.textureSlots.TryResize(static_cast<usize>(textureCount) * MaterialStageCount)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    // 자리 0이 compute 단계이고 자리 1은 없음이다(MaterialBindStage).
+    const shader::ShaderBindingLayout& layout = *stages[0];
+    out.constantSlots[0] =
+        SlotOrNone(graphics::FindConstantBufferSlot(layout, material::MaterialConstantsName));
+    out.sharedWrapSlots[0] =
+        SlotOrNone(graphics::FindSamplerSlot(layout, material::SharedWrapSamplerName));
+    out.sharedClampSlots[0] =
+        SlotOrNone(graphics::FindSamplerSlot(layout, material::SharedClampSamplerName));
+    out.constantSlots[1] = NoMaterialBindingSlot;
+    out.sharedWrapSlots[1] = NoMaterialBindingSlot;
+    out.sharedClampSlots[1] = NoMaterialBindingSlot;
+    for (uint32 slot = 0; slot < textureCount; ++slot) {
+        char name[material::MaterialTextureNameBytes];
+        out.textureSlots[slot * MaterialStageCount] = SlotOrNone(
+            graphics::FindTextureSlot(layout, material::MaterialTextureName(slot, name)));
+        out.textureSlots[slot * MaterialStageCount + 1] = NoMaterialBindingSlot;
+    }
+
+    out.compute = true;
+    out.computeSet = &set;
+    out.computeEntry = entry;
+    out.vertexSet = nullptr;
+    out.pixelSet = nullptr;
+    out.attributeMask = 0;
+    out.pixelRenderTargetMask = 0;
+    out.slotMap = slotMap.Value();
+    out.resourceMap = Move(map.Value());
+    out.ready = true;
+    return Result<void>::Success();
+}
+
 void RendererGpu::ReleaseMaterial(graphics::Device& device, MaterialGpu& material) noexcept {
     if (!material.constants.IsNull()) {
         device.Retire(material.constants);
@@ -9566,6 +9631,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
                 VolumetricCloudTraceInputs traceInputs;
                 traceInputs.traceSize = cloudTarget.traceSize;
+                traceInputs.disableCompute = view.volumetricCloudSettings.disableCompute;
                 traceInputs.halfDepth = traceDepth;
                 // 고품질 공중 원근의 직접 배치 view는 추적 크기(= view 크기) 대상에 추적하고 마지막
                 // 구름 위 pass가 장면 색에 섞는다(UE bDisableCloudBlending).

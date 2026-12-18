@@ -11,6 +11,7 @@
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererLog.h>
+#include <Renderer/VolumetricCloud.h>
 #include <Renderer/VolumetricCloudGpu.h>
 #include <Renderer/VolumetricCloudShadow.h>
 #include <RendererShaders/RendererShaderParameters.h>
@@ -27,6 +28,7 @@ namespace rocks::render {
 namespace {
 
 TraceScopeName VolumetricCloudTracePassName("Renderer.VolumetricCloudTrace");
+TraceScopeName VolumetricCloudTraceClearPassName("Renderer.VolumetricCloudTraceClear");
 TraceScopeName VolumetricCloudShadowTracePassName("Renderer.VolumetricCloudShadowTrace");
 // 추적 출력 수다.
 constexpr uint32 VolumetricCloudTraceTargetCount = 2;
@@ -56,13 +58,37 @@ struct VolumetricCloudTraceRecord {
     graphics::Viewport viewport;
     graphics::ScissorRect scissor;
     uint32* failures = nullptr;
+    // CS 갈래(44.5g절 VC8a)면 참이고 쓰기 view 둘(slot 0·1)과 묶음 수를 쓴다.
+    bool compute = false;
+    GraphTextureView colorOutput;
+    GraphTextureView depthOutput;
+    uint32 groupsX = 0;
+    uint32 groupsY = 0;
 };
+
+// 추적 CS의 파이프라인 이름 표다: 메시 pass 버퍼 view와 쓰기 slot 0·1(44.5g절 VC8a).
+graphics::PipelineBindingNames VolumetricCloudTraceComputeBindingNames() noexcept {
+    graphics::PipelineBindingNames names = MeshPassBindingNames();
+    names.writableTextures[0] = VolumetricCloudTraceColorOutputName;
+    names.writableTextures[1] = VolumetricCloudTraceDepthOutputName;
+    return names;
+}
+
+// 형식이 storage 읽기·쓰기(UE typed UAV load)를 모두 갖는가다.
+bool StorageReadWrite(graphics::Device& device, graphics::PixelFormat format) noexcept {
+    return graphics::HasPixelFormatCaps(device.GetPixelFormatCaps(format),
+                                        graphics::PixelFormatCaps::StorageRead |
+                                            graphics::PixelFormatCaps::StorageWrite);
+}
 
 void ExecuteVolumetricCloudTrace(GraphPassContext& pass,
                                  const VolumetricCloudTraceRecord& record) noexcept {
     graphics::CommandContext& commands = pass.Commands();
-    commands.SetViewport(record.viewport);
-    commands.SetScissor(record.scissor);
+    if (!record.compute) {
+        commands.SetViewport(record.viewport);
+        commands.SetScissor(record.scissor);
+    }
+
     commands.SetPipeline(record.pipeline);
     const MaterialDraw& material = *record.material;
     // 실패한 묶기를 남긴다(원인을 모르면 고칠 수 없다).
@@ -87,6 +113,13 @@ void ExecuteVolumetricCloudTrace(GraphPassContext& pass,
                        failed);
         }
 
+        return;
+    }
+
+    if (record.compute) {
+        commands.SetWritableTexture(0, pass.View(record.colorOutput));
+        commands.SetWritableTexture(1, pass.View(record.depthOutput));
+        commands.Dispatch(record.groupsX, record.groupsY);
         return;
     }
 
@@ -128,6 +161,19 @@ const char* RendererGpu::PrepareVolumetricCloudPass(const RenderMaterial& materi
     if (!OpenMaterialPass(*shaders_, vertex.Value(), *project_, shadow.Value(), textureCount,
                           entry.volumetricCloudShadow)) {
         return "volumetric cloud shadow map binding maps could not be built";
+    }
+
+    // 추적 CS(44.5g절 VC8a)는 형식이 compute·typed UAV load를 컴파일했을 때만 있다(GLES는 없다 —
+    // 그때는 PS 갈래이고 고른 갈래는 추적 pass가 알린다).
+    if (auto compute = project_->FindMaterialEntry(
+            material.bundleId, VolumetricCloudTraceComputeType.hash, shader::NoVertexInputType)) {
+        if (!OpenMaterialComputePass(*project_, compute.Value(),
+                                     VolumetricCloudTraceComputeBindingNames(), textureCount,
+                                     entry.volumetricCloudCompute)) {
+            return "volumetric cloud compute tracing binding maps could not be built";
+        }
+
+        entry.hasVolumetricCloudCompute = true;
     }
 
     entry.hasVolumetricCloud = true;
@@ -173,30 +219,67 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
         return ResultType::Success(targets);
     }
 
-    const MaterialPassShaders& shaders = material->volumetricCloud;
-    GraphicsPipelineRequest request;
-    request.set = shaders.vertexSet;
-    request.vertexEntry = shaders.vertexEntry;
-    request.pixelSet = shaders.pixelSet;
-    request.pixelEntry = shaders.pixelEntry;
     // 직접 배치는 장면 색에 섞는 갈래다(같은 셰이더 — 44.5f절 VC6c2).
     const bool direct = !inputs.directSceneColor.IsNull();
-    request.state.colorTargetCount = VolumetricCloudTraceTargetCount;
-    request.state.colorFormats[0] = direct ? RendererSceneColorFormat : VolumetricCloudColorFormat;
-    request.state.colorFormats[1] = VolumetricCloudDepthFormat;
-    if (direct) {
-        request.state.blend[0] = VolumetricCloudDirectBlend();
-        // MSAA 장면 색이면 픽셀 빈도로 모든 표본에 쓴다(UE도 SceneColor.Target에 바로 그린다 —
-        // VolumetricCloudRendering.cpp:2905–2937).
-        request.state.sampleCount = inputs.sampleCount;
+    // CS 갈래(44.5g절 VC8a — UE ShouldUseComputeForCloudTracing)다.
+    VolumetricCloudComputeSupport support;
+    support.disableCompute = inputs.disableCompute;
+    support.colorStorage = StorageReadWrite(device, VolumetricCloudColorFormat);
+    support.depthStorage = StorageReadWrite(device, VolumetricCloudDepthFormat);
+    support.computeShader = material->hasVolumetricCloudCompute;
+    support.direct = direct;
+    const bool compute = VolumetricCloudTraceUsesCompute(support);
+    const uint8 path = static_cast<uint8>(compute ? 2u : 1u);
+    if (!direct && volumetricCloudTracePath_ != path) {
+        volumetricCloudTracePath_ = path;
+        Log::Info(LogRenderer,
+                  "Renderer volumetric cloud tracing uses the {Path} (disable_compute {Disable}, "
+                  "RGBA16Float storage {Color}, RG16Float storage {Depth}, compute shader "
+                  "{Shader})",
+                  compute ? "compute shader" : "pixel shader",
+                  static_cast<uint32>(support.disableCompute),
+                  static_cast<uint32>(support.colorStorage),
+                  static_cast<uint32>(support.depthStorage),
+                  static_cast<uint32>(support.computeShader));
     }
 
-    request.state.depthStencil.depthTest = false;
-    request.state.depthStencil.depthWrite = false;
-    request.state.raster.cullMode = graphics::CullMode::None;
-    request.state.drawConstantBytes = sizeof(MeshDrawConstants);
-    request.state.bindings = MeshPassBindingNames();
-    auto pipeline = cache.FindOrCreate(request);
+    const MaterialPassShaders& shaders =
+        compute ? material->volumetricCloudCompute : material->volumetricCloud;
+    const graphics::ResourceAccess srv =
+        compute ? graphics::ResourceAccess::SrvCompute : graphics::ResourceAccess::SrvGraphics;
+    auto pipeline = [&]() noexcept {
+        if (compute) {
+            ComputePipelineRequest request;
+            request.set = shaders.computeSet;
+            request.computeEntry = shaders.computeEntry;
+            request.state.drawConstantBytes = sizeof(MeshDrawConstants);
+            request.state.bindings = VolumetricCloudTraceComputeBindingNames();
+            return cache.FindOrCreate(request);
+        }
+
+        GraphicsPipelineRequest request;
+        request.set = shaders.vertexSet;
+        request.vertexEntry = shaders.vertexEntry;
+        request.pixelSet = shaders.pixelSet;
+        request.pixelEntry = shaders.pixelEntry;
+        request.state.colorTargetCount = VolumetricCloudTraceTargetCount;
+        request.state.colorFormats[0] =
+            direct ? RendererSceneColorFormat : VolumetricCloudColorFormat;
+        request.state.colorFormats[1] = VolumetricCloudDepthFormat;
+        if (direct) {
+            request.state.blend[0] = VolumetricCloudDirectBlend();
+            // MSAA 장면 색이면 픽셀 빈도로 모든 표본에 쓴다(UE도 SceneColor.Target에 바로
+            // 그린다 — VolumetricCloudRendering.cpp:2905–2937).
+            request.state.sampleCount = inputs.sampleCount;
+        }
+
+        request.state.depthStencil.depthTest = false;
+        request.state.depthStencil.depthWrite = false;
+        request.state.raster.cullMode = graphics::CullMode::None;
+        request.state.drawConstantBytes = sizeof(MeshDrawConstants);
+        request.state.bindings = MeshPassBindingNames();
+        return cache.FindOrCreate(request);
+    }();
     auto drawMaterial = graph.Arena().TryNew<MaterialDraw>();
     auto textureBindings = graph.Arena().TryNewArray<MaterialTextureBinding>(
         material->textures.Size() * MaterialStageCount + 1);
@@ -217,12 +300,13 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
             break;
         }
 
-        accesses.Texture(texture.Value(), graphics::ResourceAccess::SrvGraphics);
+        accesses.Texture(texture.Value(), srv);
         for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
             const uint32 bindSlot = shaders.textureSlots[index * MaterialStageCount + stage];
             if (bindSlot != NoMaterialBindingSlot) {
                 textureBindings.Value()[textureCount++] =
-                    MaterialTextureBinding{MaterialStages[stage], bindSlot, texture.Value()};
+                    MaterialTextureBinding{
+                    MaterialBindStage(shaders.compute, stage), bindSlot, texture.Value()};
             }
         }
     }
@@ -247,44 +331,44 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     parameters->forwardLight.skyIrradiance.texture = inputs.skyIrradiance;
     // 파란 잡음(44.5c절 VC3 — 주 view jitter)은 이 pass만 묶는다.
     parameters->systemTextures.blueNoise.texture = inputs.blueNoise;
-    accesses.Texture(inputs.halfDepth, graphics::ResourceAccess::SrvGraphics)
-        .Texture(inputs.distantSkyLightLut, graphics::ResourceAccess::SrvGraphics)
-        .Texture(inputs.skyIrradiance, graphics::ResourceAccess::SrvGraphics)
-        .Texture(inputs.blueNoise, graphics::ResourceAccess::SrvGraphics);
+    accesses.Texture(inputs.halfDepth, srv)
+        .Texture(inputs.distantSkyLightLut, srv)
+        .Texture(inputs.skyIrradiance, srv)
+        .Texture(inputs.blueNoise, srv);
     // 구름 그림자 맵(44.5d절 VC4b — 그림자 맵 경로, 짝 샘플러 bilinear·clamp)도 이 pass만 묶는다.
     // 두 광원이 같은 검정을 쓰면 접근은 한 번 선언한다.
     parameters->cloudShadowMaps.map0.texture = inputs.cloudShadowMaps[0];
     parameters->cloudShadowMaps.map0.sampler = SamplerOverride::Of(VolumetricCloudSampler());
     parameters->cloudShadowMaps.map1.texture = inputs.cloudShadowMaps[1];
     parameters->cloudShadowMaps.map1.sampler = SamplerOverride::Of(VolumetricCloudSampler());
-    accesses.Texture(inputs.cloudShadowMaps[0], graphics::ResourceAccess::SrvGraphics);
+    accesses.Texture(inputs.cloudShadowMaps[0], srv);
     if (inputs.cloudShadowMaps[1] != inputs.cloudShadowMaps[0]) {
-        accesses.Texture(inputs.cloudShadowMaps[1], graphics::ResourceAccess::SrvGraphics);
+        accesses.Texture(inputs.cloudShadowMaps[1], srv);
     }
 
     // 대기 광원 0 불투명 그림자(44.5d절 VC4b2)는 광원 데이터의 cascade 칸과 그림자 atlas를 읽는다.
     parameters->forwardLight.lightData.view = inputs.lightData;
     parameters->forwardLight.shadowAtlas.texture = inputs.shadowAtlas;
-    accesses.BufferView(inputs.lightData, graphics::ResourceAccess::SrvGraphics)
-        .Texture(inputs.shadowAtlas, graphics::ResourceAccess::SrvGraphics);
+    accesses.BufferView(inputs.lightData, srv)
+        .Texture(inputs.shadowAtlas, srv);
     // 공중 원근(44.5f절 VC6a)은 view의 카메라 AP 볼륨을 읽는다.
     parameters->aerialPerspectiveVolume.texture = inputs.aerialPerspective;
     parameters->aerialPerspectiveSeparated.texture = inputs.aerialPerspectiveSeparated;
-    accesses.Texture(inputs.aerialPerspective, graphics::ResourceAccess::SrvGraphics)
-        .Texture(inputs.aerialPerspectiveSeparated, graphics::ResourceAccess::SrvGraphics);
+    accesses.Texture(inputs.aerialPerspective, srv)
+        .Texture(inputs.aerialPerspectiveSeparated, srv);
     // 추적 안 볼륨 안개(44.5f절 VC6b)다.
     parameters->volumetricFogIntegrated.texture = inputs.volumetricFogIntegrated;
-    accesses.Texture(inputs.volumetricFogIntegrated, graphics::ResourceAccess::SrvGraphics);
+    accesses.Texture(inputs.volumetricFogIntegrated, srv);
     // 표본마다 대기 투과율(44.5f절 VC6f)의 투과율 LUT다.
     parameters->skyTransmittanceLut.texture = inputs.transmittanceLut;
-    accesses.Texture(inputs.transmittanceLut, graphics::ResourceAccess::SrvGraphics);
+    accesses.Texture(inputs.transmittanceLut, srv);
 
     if (!sceneParameters.systemTextures.perlinNoiseGradient.texture.IsNull()) {
         accesses
             .Texture(sceneParameters.systemTextures.perlinNoiseGradient.texture,
-                     graphics::ResourceAccess::SrvGraphics)
+                     srv)
             .Texture(sceneParameters.systemTextures.perlinNoise3D.texture,
-                     graphics::ResourceAccess::SrvGraphics);
+                     srv);
     }
 
     // 머티리얼 공급이 GPU Scene 읽기를 include한다 — 메시 pass처럼 장면 buffer를 선언한다.
@@ -295,14 +379,16 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
                                             sceneParameters.sceneResources.clothVertices.view};
     for (const GraphBufferView buffer : sceneBuffers) {
         if (!buffer.IsNull()) {
-            accesses.BufferView(buffer, graphics::ResourceAccess::SrvGraphics);
+            accesses.BufferView(buffer, srv);
         }
     }
 
     graphics::TextureDesc desc;
     desc.width = static_cast<uint32>(inputs.traceSize.x);
     desc.height = static_cast<uint32>(inputs.traceSize.y);
-    desc.usage = graphics::TextureUsage::RenderTarget;
+    // CS 갈래는 쓰기 view로 쓰고 앞 pass가 지운다(44.5g절 VC8a 5항).
+    desc.usage = compute ? graphics::TextureUsage::RenderTarget | graphics::TextureUsage::Storage
+                         : graphics::TextureUsage::RenderTarget;
     GraphTexture color = inputs.directSceneColor;
     if (!direct) {
         desc.format = VolumetricCloudColorFormat;
@@ -330,15 +416,42 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     const graphics::ClearColor clears[VolumetricCloudTraceTargetCount] = {
         graphics::ClearColor{0.0f, 0.0f, 0.0f, 1.0f},
         graphics::ClearColor{noDepthKm, noDepthKm, 0.0f, 0.0f}};
+    // CS 갈래는 지우기 pass(그리기 없음)가 대상을 받는다 — 묶기가 실패해 dispatch하지 않아도
+    // 합성이 장면을 그대로 둔다(그래프 기록이 병렬이라 실패 표지를 넘기지 못한다).
+    GraphPassAccesses clearAccesses(graph);
+    GraphPassAccesses& targetAccesses = compute ? clearAccesses : accesses;
     for (uint32 index = 0; index < VolumetricCloudTraceTargetCount; ++index) {
         GraphColorTarget target;
         target.texture = outputs[index];
         target.load = direct && index == 0 ? GraphLoadAction::Load : GraphLoadAction::Clear;
         target.clear = clears[index];
-        accesses.ColorTarget(target);
+        targetAccesses.ColorTarget(target);
+    }
+
+    GraphTextureView outputViews[VolumetricCloudTraceTargetCount];
+    if (compute) {
+        if (auto added = graph.AddPass(VolumetricCloudTraceClearPassName, GraphPassKind::Raster,
+                                       GraphPassFlags::None, clearAccesses,
+                                       [](GraphPassContext&) noexcept {});
+            !added) {
+            return ResultType::Failure(added.Error());
+        }
+
+        for (uint32 index = 0; index < VolumetricCloudTraceTargetCount; ++index) {
+            graphics::TextureViewDesc writeDesc;
+            writeDesc.access = graphics::ViewAccess::ReadWrite;
+            auto view = graph.CreateTextureView(outputs[index], writeDesc);
+            if (!view) {
+                return ResultType::Failure(view.Error());
+            }
+
+            outputViews[index] = view.Value();
+            accesses.TextureView(view.Value(), graphics::ResourceAccess::UavCompute);
+        }
     }
 
     MaterialDraw& bound = *drawMaterial.Value();
+    bound.compute = shaders.compute;
     bound.slotMap = shaders.slotMap;
     bound.resourceMap = shaders.resourceMap.Get();
     bound.constants = material->constants;
@@ -360,7 +473,15 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     record.scissor = graphics::ScissorRect{0, 0, static_cast<uint32>(inputs.traceSize.x),
                                            static_cast<uint32>(inputs.traceSize.y)};
     record.failures = failures.Value();
-    if (auto added = graph.AddPass(VolumetricCloudTracePassName, GraphPassKind::Raster,
+    record.compute = compute;
+    record.colorOutput = outputViews[0];
+    record.depthOutput = outputViews[1];
+    record.groupsX = (static_cast<uint32>(inputs.traceSize.x) + VolumetricCloudTraceGroupSize - 1) /
+                     VolumetricCloudTraceGroupSize;
+    record.groupsY = (static_cast<uint32>(inputs.traceSize.y) + VolumetricCloudTraceGroupSize - 1) /
+                     VolumetricCloudTraceGroupSize;
+    const GraphPassKind kind = compute ? GraphPassKind::Compute : GraphPassKind::Raster;
+    if (auto added = graph.AddPass(VolumetricCloudTracePassName, kind,
                                    GraphPassFlags::None, accesses,
                                    [record](GraphPassContext& pass) noexcept {
                                        ExecuteVolumetricCloudTrace(pass, record);

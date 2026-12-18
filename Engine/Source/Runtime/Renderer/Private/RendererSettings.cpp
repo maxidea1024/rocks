@@ -476,6 +476,12 @@ constinit CVar<int32> VolumetricCloudHighQualityAerialPerspectiveVar =
               "r.VolumetricCloud.HighQualityAerialPerspective).")
         .Range(0, 1);
 
+constinit CVar<int32> VolumetricCloudDisableComputeVar =
+    cvar::Var("render.volumetric_cloud.disable_compute", 0)
+        .Help("Trace volumetric clouds with the pixel shader even where the compute shader path "
+              "is available (UE r.VolumetricCloud.DisableCompute).")
+        .Range(0, 1);
+
 constinit CVar<int32> VolumetricCloudApplyFogLateVar =
     cvar::Var("render.volumetric_cloud.apply_fog_late", 1)
         .Help("Apply the height fog, local fog volumes and volumetric fog over clouds when "
@@ -1034,6 +1040,7 @@ VolumetricCloudSettings VolumetricCloudSettingsFromCVars() noexcept {
     settings.aerialPerspectiveSampling = VolumetricCloudAerialPerspectiveSamplingVar.Get() != 0;
     settings.highQualityAerialPerspective =
         VolumetricCloudHighQualityAerialPerspectiveVar.Get() != 0;
+    settings.disableCompute = VolumetricCloudDisableComputeVar.Get() != 0;
     settings.applyFogLate = VolumetricCloudApplyFogLateVar.Get() != 0;
     settings.applyFogOnAllPixel = VolumetricCloudApplyFogOnAllPixelVar.Get() != 0;
     settings.softBlendingDistanceOnTranslucentKm =

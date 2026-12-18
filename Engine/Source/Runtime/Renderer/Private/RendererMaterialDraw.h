@@ -37,6 +37,12 @@ inline constexpr uint32 MaterialStageCount = 2;
 inline constexpr graphics::ShaderStage MaterialStages[MaterialStageCount] = {
     graphics::ShaderStage::Vertex, graphics::ShaderStage::Pixel};
 
+// 머티리얼 자원 자리 stage의 묶기 단계다. 그래픽스 pass는 (정점, 픽셀)이고 compute pass는 자리 0이
+// compute다(자리 1은 늘 없음 — Docs/Design/Renderer 44.5g절 VC8a).
+constexpr graphics::ShaderStage MaterialBindStage(bool compute, uint32 stage) noexcept {
+    return compute ? graphics::ShaderStage::Compute : MaterialStages[stage];
+}
+
 // 한 그래프 안 머티리얼 텍스처 import도 handle마다 한 번이다.
 struct ImportedTexture {
     RenderHandle handle;
@@ -60,6 +66,8 @@ struct MaterialTextureBinding {
 // 머티리얼 그리기의 묶기 값이다(그래프 arena — 23.5절). 지도는 머티리얼 GPU 자원의 것이다(그래프
 // 실행까지 그대로다: 머티리얼 자원은 다음 AddScenePasses에서만 바뀐다).
 struct MaterialDraw {
+    // compute pass면 참이다(묶기 단계는 MaterialBindStage).
+    bool compute = false;
     SharedConstantSlotMap slotMap;
     const ShaderResourceMap* resourceMap = nullptr;
     graphics::ConstantBufferHandle constants;

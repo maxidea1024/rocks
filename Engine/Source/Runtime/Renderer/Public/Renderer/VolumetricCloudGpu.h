@@ -172,6 +172,9 @@ struct VolumetricCloudTraceInputs {
     // 직접 배치 장면 색의 표본 수(44.5f절 VC6g — MSAA 직교 view, 픽셀 빈도로 모든 표본에 쓴다)다.
     // 직접 배치가 아니면 1이어야 한다(아니면 InvalidArgument).
     uint32 sampleCount = 1;
+    // CS 추적을 끄는가다(44.5g절 VC8a — VolumetricCloudSettings::disableCompute). 끄지 않아도 CS는
+    // VolumetricCloudTraceUsesCompute가 참일 때만이다.
+    bool disableCompute = false;
 };
 
 // 재구성 pass 입력이다(44.5c절 VC3): 이번 추적 결과 둘, 직전 재구성 결과 둘(history가 없으면 null —

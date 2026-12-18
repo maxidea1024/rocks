@@ -135,6 +135,9 @@ struct VolumetricCloudSettings {
     // 켜면 추적은 AP·추적 안 안개를 빼고, 추적 해상도 AP ray march pass와 구름 위 안개 pass가 구름
     // 버퍼를 덮는다(VolumetricCloudUsesHighQualityAerialPerspective가 view마다 정한다).
     bool highQualityAerialPerspective = false;
+    // CS 추적을 끄는가다(44.5g절 VC8a — UE r.VolumetricCloud.DisableCompute, 기본 0). 끄면 모든
+    // 추적이 PS다.
+    bool disableCompute = false;
     // 구름 안개(44.5f절 VC6b): 늦게 적용(합성 PS — UE r.VolumetricCloud.ApplyFogLate, 기본 켬, VRT
     // Mode 0일 때만)과 모든 추적 픽셀에 적용(UE r.VolumetricCloud.ApplyFogOnAllPixel, 기본 끔)이다.
     bool applyFogLate = true;
@@ -383,6 +386,29 @@ ROCKS_RENDERER_API bool
 VolumetricCloudUsesHighQualityAerialPerspective(const VolumetricCloudSettings& settings,
                                                 bool atmospherePresent,
                                                 bool reflectionCapture) noexcept;
+
+// 추적 CS 선택 입력이다(44.5g절 VC8a — UE ShouldUseComputeForCloudTracing).
+struct VolumetricCloudComputeSupport {
+    // VolumetricCloudSettings::disableCompute다.
+    bool disableCompute = false;
+    // 장치 형식 능력에서 RGBA16Float(휘도·투과율)·RG16Float(깊이)가 StorageRead·StorageWrite를
+    // 모두 갖는가다(UE PF_FloatRGBA·PF_G16R16F typed UAV load).
+    bool colorStorage = false;
+    bool depthStorage = false;
+    // 머티리얼에 추적 CS 항목이 있는가다(형식이 compute·typed UAV load를 컴파일했다).
+    bool computeShader = false;
+    // 직접 배치(장면 색에 섞기 — MSAA 직교 view 포함)인가다. VC8b까지 PS다(MSAA는 UE도 PS).
+    bool direct = false;
+};
+
+// 볼륨 구름 추적을 CS로 하는가다(44.5g절 VC8a): CVar가 끄지 않음 ∧ 두 형식 storage 읽기·쓰기 ∧ CS
+// 항목 있음 ∧ 직접 배치 아님. 아니면 PS다(UE 정식 갈래). 예: 기본 장치에서
+// VolumetricCloudTraceUsesCompute({false, true, true, true, false})는 참이다.
+constexpr bool
+VolumetricCloudTraceUsesCompute(const VolumetricCloudComputeSupport& support) noexcept {
+    return !support.disableCompute && support.colorStorage && support.depthStorage &&
+           support.computeShader && !support.direct;
+}
 
 // 고품질 공중 원근 view의 구름 상수를 고친다(44.5f절 VC6h1 — UE bSkipAerialPerspective·
 // bSkipHeightFog): 추적 AP 칸(cloudAerialPerspective.x)과 추적 안 안개 칸(cloudFog.x·.y)을 0으로,

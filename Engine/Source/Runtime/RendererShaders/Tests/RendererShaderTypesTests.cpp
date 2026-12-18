@@ -97,8 +97,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // RS12e)가 더해졌다. 볼륨 구름 합성 표본별 판(44.5f절 VC6g)이 더해졌다. 구름 위 고품질 공중
     // 원근·안개 PS(44.5f절 VC6h1)가 더해졌다. 볼륨 구름 재구성 PS 안개 판(44.5f절 VC6h3)이
     // 더해졌다. 반투명 holdout 초기화·합성 PS와 MSAA 판(46.7절 HO4)이 더해졌다. 분리 반투명 합성
-    // alpha 통과 PS와 MSAA 판(46.8절 HO5)이 더해졌다.
-    REQUIRE(types.Size() == 144);
+    // alpha 통과 PS와 MSAA 판(46.8절 HO5)이 더해졌다. 볼륨 구름 추적 CS(머티리얼 — 44.5g절
+    // VC8a)가 더해졌다.
+    REQUIRE(types.Size() == 145);
     // StaticMesh·SkinnedMesh(38.5a절 RS12a)·SkinnedMeshMorph(38.5c절
     // RS12c)·SkinnedMeshCloth(38.5e절 RS12e)다.
     REQUIRE(inputs.Size() == 4);

@@ -226,6 +226,14 @@ ROCKS_SHADER_TYPE_NAME(VolumetricFogVoxelizePixelType, "VolumetricFogVoxelizePix
 // 엔진 1/2 깊이 PS(R32Float — checkerboard min/max)와 엔진 합성 PS(장면 색에 One·SrcAlpha)다. VS는
 // FullscreenTriangleVertex다.
 ROCKS_SHADER_TYPE_NAME(VolumetricCloudTracePixelType, "VolumetricCloudTracePixel");
+// 볼륨 구름 추적 CS(44.5g절 VC8a — UE MainCS): PS와 같은 원문·거르기·파라미터의 머티리얼 타입이고
+// compute·typed UAV load 형식만 컴파일한다. 출력은 쓰기 slot 0·1
+// (VolumetricCloudTraceColorOutputName·VolumetricCloudTraceDepthOutputName — PS의 RT0·RT1과 같은
+// 값), 묶음은 VolumetricCloudTraceGroupSize² 스레드다.
+ROCKS_SHADER_TYPE_NAME(VolumetricCloudTraceComputeType, "VolumetricCloudTraceCompute");
+inline constexpr char VolumetricCloudTraceColorOutputName[] = "VolumetricCloudTraceColorOutput";
+inline constexpr char VolumetricCloudTraceDepthOutputName[] = "VolumetricCloudTraceDepthOutput";
+inline constexpr uint32 VolumetricCloudTraceGroupSize = 8;
 ROCKS_SHADER_TYPE_NAME(VolumetricCloudDepthDownsamplePixelType,
                        "VolumetricCloudDepthDownsamplePixel");
 ROCKS_SHADER_TYPE_NAME(VolumetricCloudComposePixelType, "VolumetricCloudComposePixel");

@@ -43,18 +43,19 @@ bool BindMaterial(GraphPassContext& pass, const MaterialDraw& material) noexcept
     const graphics::SamplerDesc wrap = MaterialSharedSamplerDesc(WrapAddress);
     const graphics::SamplerDesc clamp = MaterialSharedSamplerDesc(ClampAddress);
     for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
+        const graphics::ShaderStage bindStage = MaterialBindStage(material.compute, stage);
         if (material.constantSlots[stage] != NoMaterialBindingSlot) {
-            commands.SetConstantBuffer(MaterialStages[stage], material.constantSlots[stage],
+            commands.SetConstantBuffer(bindStage, material.constantSlots[stage],
                                        material.constants);
         }
 
         if (material.sharedWrapSlots[stage] != NoMaterialBindingSlot &&
-            !commands.SetSampler(MaterialStages[stage], material.sharedWrapSlots[stage], &wrap)) {
+            !commands.SetSampler(bindStage, material.sharedWrapSlots[stage], &wrap)) {
             return false;
         }
 
         if (material.sharedClampSlots[stage] != NoMaterialBindingSlot &&
-            !commands.SetSampler(MaterialStages[stage], material.sharedClampSlots[stage], &clamp)) {
+            !commands.SetSampler(bindStage, material.sharedClampSlots[stage], &clamp)) {
             return false;
         }
     }

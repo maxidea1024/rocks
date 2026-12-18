@@ -1192,6 +1192,22 @@ constexpr shader::ShaderTypeDesc MakeVolumetricCloudTracePixel() noexcept {
 
 constexpr shader::ShaderTypeDesc VolumetricCloudTracePixelDesc = MakeVolumetricCloudTracePixel();
 
+// 볼륨 구름 추적 CS(44.5g절 VC8a)다: PS와 같은 원문·거르기·파라미터, compute 단계, UE typed UAV
+// load 조건(ShouldUseComputeForCloudTracing — GLES 형식은 컴파일하지 않는다).
+constexpr shader::ShaderTypeDesc MakeVolumetricCloudTraceCompute() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        VolumetricCloudTraceComputeType, VolumetricCloudTraceSource, "VolumetricCloudTraceCompute",
+        shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
+    desc.requiredFeatures = shader::ShaderFeatureCompute | shader::ShaderFeatureTypedUavLoad;
+    desc.flags = shader::ShaderTypeMaterialShader | shader::ShaderTypeDomainSpecific;
+    desc.materialShouldCompile = &VolumetricCloudTraceShouldCompile;
+    desc.parameterLayouts = VolumetricCloudTraceLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc VolumetricCloudTraceComputeDesc =
+    MakeVolumetricCloudTraceCompute();
+
 // 볼륨 구름 그림자 맵 추적(44.5d절 VC4)이다: 추적 PS와 같은 거르기(Volume 영역)의 머티리얼 PS,
 // 파라미터는 메시 pass 넷·VolumetricCloudShadow(층 기하 포함)다.
 constexpr shader::ShaderParameterLayout VolumetricCloudShadowLayouts[] = {
@@ -1724,6 +1740,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &VolumetricFogVoxelizeVertexDesc,
                                                    &VolumetricFogVoxelizePixelDesc,
                                                    &VolumetricCloudTracePixelDesc,
+                                                   &VolumetricCloudTraceComputeDesc,
                                                    &VolumetricCloudDepthDownsamplePixelDesc,
                                                    &VolumetricCloudComposePixelDesc,
                                                    &VolumetricCloudReconstructPixelDesc,

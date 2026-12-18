@@ -1282,6 +1282,11 @@ private:
         uint32 vertexEntry = 0;
         ShaderSet* pixelSet = nullptr;
         uint32 pixelEntry = 0;
+        // compute pass(44.5g절 VC8a — OpenMaterialComputePass)면 참이고 정점·픽셀 칸 대신
+        // computeSet·computeEntry를 쓴다. 자원 자리 0이 compute 단계, 자리 1은 늘 없음이다.
+        bool compute = false;
+        ShaderSet* computeSet = nullptr;
+        uint32 computeEntry = 0;
         // VS가 읽는 정점 location 비트다(binding layout attributeMask).
         uint32 attributeMask = 0;
         // PS가 쓰는 색 타깃 비트다(binding layout renderTargetMask — GBuffer PS bit 4가 GBuffer D,
@@ -1308,7 +1313,8 @@ private:
               water(allocator), waterGBuffer(allocator), decalGBuffer(allocator),
               decalDBuffer(allocator), decalEmissive(allocator), decalAmbientOcclusion(allocator),
               lightFunction(allocator), volumetricFogVoxelize(allocator),
-              volumetricCloud(allocator), volumetricCloudShadow(allocator), textures(allocator) {
+              volumetricCloud(allocator), volumetricCloudCompute(allocator),
+              volumetricCloudShadow(allocator), textures(allocator) {
         }
 
         RenderMaterialId id;
@@ -1368,6 +1374,9 @@ private:
         MaterialPassShaders volumetricCloud;
         bool hasVolumetricCloud = false;
         bool volumetricCloudFailureReported = false;
+        // 볼륨 구름 추적 CS(44.5g절 VC8a — 형식이 compute·typed UAV load를 컴파일했을 때만)다.
+        MaterialPassShaders volumetricCloudCompute;
+        bool hasVolumetricCloudCompute = false;
         // 볼륨 구름 그림자 맵 추적 PS(44.5d절 VC4 — Volume 영역만)다.
         MaterialPassShaders volumetricCloudShadow;
         bool hasVolumetricCloudShadow = false;
@@ -1465,6 +1474,12 @@ private:
     Result<void> OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEntry, ShaderSet& pixelSet,
                                   uint32 pixelEntry, uint32 textureCount,
                                   MaterialPassShaders& out) noexcept;
+    // 머티리얼 compute pass를 연다(44.5g절 VC8a — UE SetupComputeBindings): layout 하나로 공유
+    // 상수 지도·자원 지도·머티리얼 자리를 만든다. names는 파이프라인 이름 표다(쓰기 텍스처는
+    // 구조체 멤버가 아니라 이 표로 자리를 정한다).
+    Result<void> OpenMaterialComputePass(ShaderSet& set, uint32 entry,
+                                         const graphics::PipelineBindingNames& names,
+                                         uint32 textureCount, MaterialPassShaders& out) noexcept;
     // 머티리얼의 GPU 자원이다(없거나 revision이 바뀌었으면 만든다). 만들지 못하면 null이다.
     MaterialGpu* PrepareMaterial(graphics::Device& device, RenderMaterialId id) noexcept;
     // DeferredDecal 머티리얼의 decal PS를 연다(30.5절 RS7d2 — RendererDecals.cpp). 실패면 영어
@@ -1832,6 +1847,9 @@ private:
     bool volumetricCloudMissingReported_ = false;
     // 실시간 sky light capture가 구름을 추적할 문맥이 없음을 알렸는가(44.5f절 VC6d1 — 한 번)다.
     bool skyCloudCaptureReported_ = false;
+    // 마지막으로 알린 볼륨 구름 추적 갈래다(44.5g절 VC8a — 0 없음, 1 PS, 2 CS). 바뀔 때마다 Info
+    // 한 번이다.
+    uint8 volumetricCloudTracePath_ = 0;
     // view 출력 대상(41.6a절 RS14a): (렌더러 프레임 번호, 그래프) 쌍마다 이번에 들인 대상과 그
     // import다. 그래프는 같은 handle의 import를 합치지 않으므로(두 import의 끝 상태 전이가 겹친다)
     // 대상마다 한 번만 들이고 재사용하며, 처음 들인 view가 지운다. 쌍이 바뀌면 비운다.

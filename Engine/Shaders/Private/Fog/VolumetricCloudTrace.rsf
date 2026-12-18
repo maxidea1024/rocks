@@ -1,5 +1,6 @@
-// 볼륨 구름 추적 PS다(머티리얼 셰이더 타입 VolumetricCloudTracePixel — Docs/Design/Renderer 44.5b절 VC2, UE VolumetricCloud.usf
-// MainCommon·MainPS). FullscreenTriangleVertex와 짝이고 추적 텍스처(Mode 0은 view의 1/4, Mode 1은 1/2 — 44.5c절)에 쓴다: RT0 RGBA16Float (휘도 × 노출 전
+// 볼륨 구름 추적이다(머티리얼 셰이더 타입 PS VolumetricCloudTracePixel — Docs/Design/Renderer 44.5b절 VC2, CS
+// VolumetricCloudTraceCompute — 44.5g절 VC8a, UE VolumetricCloud.usf MainCommon·MainPS·MainCS). 두 진입점이 본문
+// VolumetricCloudTraceEvaluate를 공유한다. FullscreenTriangleVertex와 짝이고 추적 텍스처(Mode 0은 view의 1/4, Mode 1은 1/2 — 44.5c절)에 쓴다: RT0 RGBA16Float (휘도 × 노출 전
 // 배율, 회색 투과율), RT1 RG16Float (앞 깊이 km, 추적에 쓴 깊이 버퍼 거리 km). 1/2 깊이는 sceneDepth(메시 pass 파라미터)로
 // 받는다. 픽셀마다:
 //   1. 추적 픽셀 t의 장면 픽셀 위치 t·S + B(cloudTraceMap)로 광선을 만들고 1/2 깊이(t·Z + 오프셋)로 깊이 버퍼 거리를 구한다.
@@ -268,7 +269,8 @@ float3 VolumetricCloudAtmosphereTransmittance(float3 planetPositionKm, float3 to
     return encoded * encoded;
 }
 
-void VolumetricCloudTracePixel(float4 svPosition : SV_Position, out float4 outColor : SV_Target0, out float2 outDepth : SV_Target1) {
+// 추적 픽셀 하나의 본문이다(UE MainCommon). svPosition.xy는 추적 픽셀 중심, zw는 PS 보간 값(CS는 (0, 1))이다.
+void VolumetricCloudTraceEvaluate(float4 svPosition, out float4 outColor, out float2 outDepth) {
     outColor = float4(0.0, 0.0, 0.0, 1.0);
     outDepth = float2(VolumetricCloudMaxHalfFloat, VolumetricCloudMaxHalfFloat);
 
@@ -600,3 +602,32 @@ void VolumetricCloudTracePixel(float4 svPosition : SV_Position, out float4 outCo
                           depthKm);
     }
 }
+
+// PS 진입점이다(UE MainPS — MSAA·capture·직접 배치·typed UAV load 없는 형식, 44.5g절 VC8a 경로 선택).
+void VolumetricCloudTracePixel(float4 svPosition : SV_Position, out float4 outColor : SV_Target0, out float2 outDepth : SV_Target1) {
+    VolumetricCloudTraceEvaluate(svPosition, outColor, outDepth);
+}
+
+#if defined(ROCKS_COMPUTE_SHADER)
+// CS 출력이다(쓰기 slot 0·1 — 파이프라인 이름 표 writableTextures, PS의 RT0·RT1과 같은 값).
+ROCKS_IMAGE_FORMAT(rgba16f) RWTexture2D<float4> VolumetricCloudTraceColorOutput;
+ROCKS_IMAGE_FORMAT(rg16f) RWTexture2D<float2> VolumetricCloudTraceDepthOutput;
+
+// CS 묶음 한 변이다(UE FRenderVolumetricCloudRenderViewCS ThreadGroupSizeX·Y 8 — C++
+// VolumetricCloudTraceGroupSize와 같다).
+#define VOLUMETRIC_CLOUD_TRACE_GROUP_SIZE 8
+
+// CS 진입점이다(UE MainCS). 추적 크기 밖 스레드는 쓰지 않는다.
+[numthreads(VOLUMETRIC_CLOUD_TRACE_GROUP_SIZE, VOLUMETRIC_CLOUD_TRACE_GROUP_SIZE, 1)]
+void VolumetricCloudTraceCompute(uint3 dispatchThread : SV_DispatchThreadID) {
+    if (any(dispatchThread.xy >= uint2(cloudTraceSize.xy))) {
+        return;
+    }
+
+    float4 color;
+    float2 depth;
+    VolumetricCloudTraceEvaluate(float4(float2(dispatchThread.xy) + 0.5, 0.0, 1.0), color, depth);
+    VolumetricCloudTraceColorOutput[dispatchThread.xy] = color;
+    VolumetricCloudTraceDepthOutput[dispatchThread.xy] = depth;
+}
+#endif

@@ -37,6 +37,14 @@
 #define MATERIAL_TEXTURE_BIAS_SAMPLE(t, s, uv, bias, BiasLevel) t.SampleBias(s, uv, bias)
 #endif
 
+// Decal 샘플이다. 전처리로 고른다: compute 단계(볼륨 구름 추적 CS — Renderer 44.5g절 VC8a)는
+// 암묵 미분 샘플을 컴파일하지 못해 런타임 분기 안에도 t.Sample을 둘 수 없다.
+#if MATERIAL_DECAL_SAMPLE_LEVEL_ZERO || MATERIAL_FORCE_TEXTURE_MIP
+#define MATERIAL_TEXTURE_DECAL_SAMPLE(t, s, uv) t.SampleLevel(s, uv, 0.0)
+#else
+#define MATERIAL_TEXTURE_DECAL_SAMPLE(t, s, uv) t.Sample(s, uv)
+#endif
+
 #define MATERIAL_TEXTURE_SAMPLES(Texture, Name, Uv, Gradient, BiasLevel)                            \
     float4 MaterialSample##Name(Texture t, SamplerState s, Uv uv) {                                \
         return MATERIAL_TEXTURE_IMPLICIT_SAMPLE(t, s, uv);                                         \
@@ -56,11 +64,7 @@
                                                                                                    \
     /* DeferredDecal 픽셀 샘플(UE *Sample_Decal). */                                               \
     float4 MaterialSample##Name##_Decal(Texture t, SamplerState s, Uv uv) {                        \
-        if (MATERIAL_DECAL_SAMPLE_LEVEL_ZERO || MATERIAL_FORCE_TEXTURE_MIP) {                      \
-            return t.SampleLevel(s, uv, 0.0);                                                      \
-        }                                                                                          \
-                                                                                                   \
-        return t.Sample(s, uv);                                                                    \
+        return MATERIAL_TEXTURE_DECAL_SAMPLE(t, s, uv);                                            \
     }
 
 MATERIAL_TEXTURE_SAMPLES(Texture2D, 2D, float2, float2, bias)
@@ -72,6 +76,7 @@ MATERIAL_TEXTURE_SAMPLES(Texture3D, 3D, float3, float3, 0.0)
 #undef MATERIAL_TEXTURE_SAMPLES
 #undef MATERIAL_TEXTURE_IMPLICIT_SAMPLE
 #undef MATERIAL_TEXTURE_BIAS_SAMPLE
+#undef MATERIAL_TEXTURE_DECAL_SAMPLE
 
 // gather 함수 묶음이다(UE Texture2DGatherRed 등 — 2D·Cube·2DArray·CubeArray).
 #define MATERIAL_TEXTURE_GATHERS(Texture, Name, Uv)                                                 \
