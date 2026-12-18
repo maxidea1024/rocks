@@ -79,23 +79,24 @@ UE 적응 세분을 따른다: 가장 거친 격자에서 시작해 Static 기�
 
 굽기는 World에 편입된 Level 전부를 한 장면으로 계산하고, 볼륨 라이트맵은 UE와 같이 레벨별로 나눠 저장한다(`ED/Lightmass/ImportVolumetricLightmap.cpp:1300–1370`).
 
-- 가장 고운 단계의 벽돌은 그 벽돌의 세분을 일으킨 기하가 속한 Level에 간다(UE `IntersectingLevelGuid`). 거친 단계 벽돌과 색인 전체는 persistent Level(`World::PersistentLevel`)에 간다.
+- 가장 고운 단계의 벽돌은 그 벽돌의 세분을 일으킨 기하가 속한 Level에 간다(UE `IntersectingLevelGuid`). 거친 단계 벽돌과 색인 전체는 주 Level(맵 — `LevelAdoptOptions::main`, WorldSettings 2.4절)에 간다. UE persistent Level에 해당하는 것이 Rocks에서는 주 Level이다(Rocks `World::PersistentLevel`은 World가 만드는 패키지 없는 Level이라 결과를 가질 수 없다 — 14.6.8절).
 - Level마다 벽돌 atlas는 따로이고 한 축 최대 256 벽돌 규칙도 Level마다 적용한다.
-- 런타임은 persistent Level 데이터를 기준으로 두고, 다른 Level이 편입될 때 그 벽돌을 전역 벽돌 atlas에 더하고 색인을 고친다. 빠질 때 되돌린다(UE `FPrecomputedVolumetricLightmapData::AddToSceneData`·`RemoveFromSceneData`, `R/RendererScene.cpp:3071–3093`). 이 합치기는 런타임 필수 기능이고 렌더 RS7e 범위다(11장).
-- persistent Level만 굽고 다른 Level을 나중에 편입하면 그 Level 벽돌이 없으니 색인은 persistent 값 그대로다(stale 표시는 12.5절).
+- 런타임은 주 Level 데이터를 기준으로 두고, 다른 Level이 편입될 때 그 벽돌을 전역 벽돌 atlas에 더하고 색인을 고친다. 빠질 때 되돌린다(UE `FPrecomputedVolumetricLightmapData::AddToSceneData`·`RemoveFromSceneData`, `R/RendererScene.cpp:3071–3093`). 이 합치기는 런타임 필수 기능이고 렌더 RS7e 범위다(11장).
+- 주 Level만 굽고 다른 Level을 나중에 편입하면 그 Level 벽돌이 없으니 색인은 주 Level 값 그대로다(stale 표시는 12.5절).
 
 ### 9.6 `LevelLightingData` 에셋
 
 UE `UMapBuildDataRegistry`(`EN/Classes/Engine/MapBuildDataRegistry.h:293–449`, `_BuiltData` 패키지 — `EN/Private/Level.cpp:3960–3967`)에 해당한다.
 
-- **패키지**: 레벨 패키지 `/Game/Maps/Foo`면 `/Game/Maps/Foo_LightingData`. 레벨 에셋(`LevelAsset`)에 `lightingData` 필드(Hard 참조)를 더한다(레벨 패키지 문서 개정 — 14.3절).
-- **저장할 Level**: 단독 편입한 Level의 결과는 그 Level의 `LevelLightingData`에 둔다. Level 인스턴스(`levelInstanceGuid`가 있는 편입)로 들어온 Level의 결과는 그 인스턴스를 가진 Level(1차는 persistent Level)의 `LevelLightingData`에 둔다. 같은 레벨 본문이 인스턴스마다 다른 조명을 받기 때문이다(UE `ULevelInstanceSubsystem::GetOwningLevel` — `EN/Private/StaticLightingBuildContext.cpp:270–293`).
+- **패키지**: 레벨 패키지 `/Game/Maps/Foo`면 `/Game/Maps/Foo_LightingData`. 레벨 에셋(`LevelAsset`)에 `lightingData` 필드(Soft 참조 — 자료가 없거나 손상돼도 레벨 적재는 실패하지 않는다, IGD25)를 더한다(레벨 패키지 문서 개정 — 14.3·14.6.7절).
+- **저장할 Level**: 단독 편입한 Level의 결과는 그 Level의 `LevelLightingData`에 둔다. Level 인스턴스(`levelInstanceGuid`가 있는 편입)로 들어온 Level의 결과는 그 인스턴스를 가진 Level(1차는 주 Level)의 `LevelLightingData`에 둔다(볼륨은 인스턴스마다 따로 — 14.6.3절 `VolumeLightmapEntry`). 같은 레벨 본문이 인스턴스마다 다른 조명을 받기 때문이다(UE `ULevelInstanceSubsystem::GetOwningLevel` — `EN/Private/StaticLightingBuildContext.cpp:270–293`).
 - **내용**:
   - 머리: 형식 판, `BakeScene` revision, 입력 지문(12.5절), 설정 snapshot, 백엔드·판·seed, checksum, 품질 등급.
-  - 라이트맵 atlas: `Texture2D` 하위 객체들(HQ·LQ 계수, StaticShadow, SkyOcclusion). 텍스처 파이프라인으로 쿠킹된다(압축 10.4절).
+  - 라이트맵 atlas: 별도 `Texture2D` 패키지들(HQ·LQ 계수, StaticShadow, SkyOcclusion — `<레벨>_LightingData_<종류><n>`, ImportOwner = 이 에셋, Hard 참조 — IGD24, 14.6.4절). 텍스처 파이프라인으로 쿠킹된다(압축 10.4절).
   - 인스턴스 표: (굽기 키, LOD) → (atlas 번호, 라이트맵 좌표 scale·bias, 그림자 좌표 scale·bias, `ScaleVectors[4]`·`AddVectors[4]`(9.1절), 채널 유효 bit, `invUniformPenumbraSize[4]`, 무관 광원 목록, 관련 Static 광원 키 목록(영향 범위가 이 primitive 경계와 겹친 Static 광원 — 11.3절 무효 판정용), 입력 지문(11.3.1절)). LOD를 공유하는 메시는 LOD 0 항목 하나다. UE `FMeshMapBuildData`(`:55–85`)와 `FPrecomputedLightingUniformParameters`(`EN/Public/LightmapUniformShaderParameters.h:16–25`)의 값이다.
   - 광원 표: 굽기 키 → (shadow mask 채널 또는 없음, 정적 조명 포함 여부, 입력 지문).
-  - 볼륨 라이트맵: 9.5절 층들의 원본 byte(bulk)와 포함된 Static 광원 키 목록(11.3절). 런타임이 GPU 3D 텍스처를 만든다(UE도 텍스처 에셋이 아니다).
+  - 볼륨 라이트맵: 이 Level과 이 Level이 가진 Level 인스턴스마다 9.5절 층들의 원본 byte(bulk)와 포함된 Static 광원 키 목록(11.3절). 런타임이 GPU 3D 텍스처를 만든다(UE도 텍스처 에셋이 아니다).
+  - 광원 정적 그림자 깊이 맵(UE `FStaticShadowDepthMapData` — 이동 객체의 정적 그림자, 14.6.3절. 채우기는 IG6).
 - **굽기 키**: 컴포넌트의 (World 안 Entity Guid, 컴포넌트 경로) 해시 128 bit. Level 인스턴스의 Entity Guid는 World가 `DeriveGuid(LevelInstanceEntityDomain, levelInstanceGuid, …)`로 이미 인스턴스마다 다르게 만든다(`World/World.h`). UE `MapBuildDataId = Combine(OriginalId, ActorInstanceGuid)`(`EN/Private/Components/StaticMeshComponent.cpp:3612–3631`)와 같은 역할이다. 복제로 Entity Guid가 다시 매겨지면 키가 달라지고 그 인스턴스는 stale이다.
 
 ### 9.7 쿠킹·스트리밍

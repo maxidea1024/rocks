@@ -135,10 +135,12 @@ Characters/PlayerCharacter.spark:42:5: error S0731: Cannot assign to a function 
 | S0321 | `context-name-unavailable` | 그 위치에서 쓸 수 없는 문맥 이름(§3.9 — struct·최상위 fn·필드 초기값의 `World`, `WorldService`의 `Input`, 서버 RPC 밖의 `Caller`), 또는 엔진 schema가 그 타입을 선언하지 않은 문맥 이름 | 문맥 이름이 있는 class 함수로 옮긴다(schema가 없으면 그 타입을 선언한 엔진 schema로 빌드한다) |
 | S0322 | `invalid-base` | 첫 기반이 상속할 수 있는 엔진 타입(`scriptExtensible`)이나 `open class`가 아니거나, 나머지 기반이 interface가 아니거나 거듭된다 | 기반 타입을 고친다 |
 | S0323 | `inheritance-cycle` | Sparks 클래스 상속이 순환한다(순환 하나에 하나) | 순환을 끊는다 |
-| S0324 | `interface-not-implemented` | class가 기반 interface의 메서드를 같은 이름·시그니처로 구현하지 않았다 | 그 시그니처의 `fn`을 더한다 |
+| S0324 | `interface-not-implemented` | class가 기반 interface의 메서드를 같은 이름·시그니처로 구현하지 않았다. 이름·시그니처가 맞는 구현이 엔진(C++) 함수인 경우도 같다 | 그 시그니처의 `fn`을 더한다. 엔진 함수면 overridable일 때 `override fn`, 아니면 interface를 base 목록에서 뺀다 |
 | S0325 | `invalid-service` | manifest `services` 항목이 같은 패키지 모듈의 `WorldService` 파생 최상위 class가 아니다 | 모듈 경로와 class 이름을 고친다 |
 | S0326 | `unknown-member` | `.`·`?.` 뒤 멤버나 이름 지정 인자의 필드를 찾지 못했다(LC2c, §3.10) | 비슷한 멤버 이름 |
 | S0327 | `base-call` | `base`를 `override fn F` 안의 `base.F(...)` 호출 밖에서 썼다, 또는 대신한 엔진 함수가 `abstract`다(§3.9) | `F`를 바로 부르거나 호출을 `override fn F`로 옮긴다, abstract면 `base` 호출을 지운다 |
+| S0328 | `abstract-not-implemented` | 엔진 타입을 바로 기반으로 둔 class가 엔진 사슬의 `abstract` 함수를 재정의하지 않았다(§3.9) | `override fn F(...)`를 더한다 |
+| S0329 | `interface-already-implemented` | base 목록의 엔진 interface를 엔진 기반 사슬이 C++로 이미 구현한다(§3.9) | base 목록에서 뺀다, 바꿀 함수는 `override fn`으로 재정의한다 |
 
 - **null·타입(S04xx, LC2c)·숫자·상수식(S05xx, LC2c):** 규칙과 위치는 §3.10이다. 위치는 그 식(또는 피연산자·인자·멤버 이름)의 시작이며, S0409는 함수 본문의 닫는 `}`다. S0109(`integer-literal-too-large`)는 어휘 대역 번호이지만 타입을 아는 이 단계가 낸다. S0413은 LevelScript(§8.1 위)이며 LC3에서 검사한다.
 

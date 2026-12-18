@@ -1,6 +1,7 @@
 // 지형 공유 속성 표·복사·덮어쓰기 표지 토글·region transform 맞춤(Docs/Design/Terrain 2.2절
 // TN2b2a·TN2b2b1).
 #include <Terrain/Actors/Terrain.generated.h>
+#include <Collision/BodyCollisionDefaults.generated.h>
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Actors/TerrainRegion.generated.h>
 #include <Terrain/Actors/TerrainSharedProperties.h>
@@ -60,7 +61,12 @@ namespace {
     X(holdout, Overridable)                                                                        \
     X(maxDrawDistance, Overridable)                                                                \
     X(negativeZBoundsExtension, Overridable)                                                       \
-    X(positiveZBoundsExtension, Overridable)
+    X(positiveZBoundsExtension, Overridable)                                                       \
+    X(defaultPhysicalMaterial, Overridable)                                                        \
+    X(collisionMipLevel, Overridable)                                                              \
+    X(simpleCollisionMipLevel, Overridable)                                                        \
+    X(bodyCollision, Overridable)                                                                  \
+    X(generateOverlapEvents, Overridable)
 
 // 에디터 데이터 빌드에만 있는 공유 속성이다(UE WITH_EDITORONLY_DATA).
 #define ROCKS_TERRAIN_SHARED_PROPERTIES_EDITOR(X) X(maxPaintedLayersPerComponent, Overridable)
