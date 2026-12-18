@@ -1076,6 +1076,7 @@ void NameBinder::CheckMembers(uint32 module) noexcept {
 
         if (entry.kind == SyntaxKind::Class) {
             CheckInterfaces(owner);
+            CheckAbstracts(owner);
         }
     }
 }
@@ -1334,6 +1335,37 @@ void NameBinder::CheckInterfaces(uint32 classSymbol) noexcept {
         }
 
         if (SameSignature(c.symbols_[implementation].signature, required.signature)) {
+            const Symbol& found = c.symbols_[implementation];
+            if (found.kind != SymbolKind::EngineFunction) {
+                return;
+            }
+
+            // C++ 함수는 interface 메서드를 구현하지 않는다(41장 33.8.5a): Sparks interface는
+            // CALLV가 Sparks 함수를 찾지 못하고, 엔진 interface는 33.8.2 표에 실을 Sparks 본문이
+            // 없다.
+            const bool overridable =
+                c.schemas_[found.index].schema.Functions()[found.item].overridable;
+            const StringView owner =
+                found.owner == NoSymbol ? StringView() : c.symbols_[found.owner].name;
+            StringBuilder<CompilationMessageInlineBytes> fix(allocator_);
+            message.AppendFormat("'{}.{}' is a C++ function and cannot implement '{}.{}'.", owner,
+                                 found.name, c.symbols_[interfaceSymbol].name, required.name);
+            if (overridable) {
+                fix.AppendFormat("Add 'override fn {}(...)'.", found.name);
+            } else {
+                fix.AppendFormat("Remove '{}' from the base list.",
+                                 c.symbols_[interfaceSymbol].name);
+            }
+
+            if (Succeeded(message) && Succeeded(fix)) {
+                Report(DiagnosticCode::InterfaceNotImplemented,
+                       c.modules_[classEntry.module].source,
+                       NodeSpan(classEntry.module, classEntry.nameNode), message.View(),
+                       "A class implements an interface method with a function written in this "
+                       "class or a script base class.",
+                       fix.View());
+            }
+
             return;
         }
 
@@ -1349,6 +1381,42 @@ void NameBinder::CheckInterfaces(uint32 classSymbol) noexcept {
                    "A class implements every method of its interfaces with a function of the "
                    "same name and signature.",
                    "Use the signature of the interface method.");
+        }
+    };
+
+    // S0329는 base 목록에서 그 interface를 쓴 경로에 낸다.
+    const uint32 engineBase = EngineBaseOf(classSymbol);
+    auto reportImplemented = [&](uint32 interfaceSymbol, uint32 implementer) noexcept {
+        const SyntaxTree& tree = c.trees_[classEntry.module];
+        const uint32 list = tree.Child(classEntry.node, 3);
+        uint32 at = classEntry.nameNode;
+        if (list != NoNode && tree.Node(list).kind == SyntaxKind::List) {
+            for (const uint32 path : tree.Children(list)) {
+                const uint32 type = c.NodeType(classEntry.module, path);
+                if (type != NoType && c.types_[type].symbol == interfaceSymbol) {
+                    at = path;
+                    break;
+                }
+            }
+        }
+
+        StringBuilder<CompilationMessageInlineBytes> message(allocator_);
+        StringBuilder<CompilationMessageInlineBytes> fix(allocator_);
+        message.AppendFormat("'{}' already implements '{}' in C++", c.symbols_[engineBase].name,
+                             c.symbols_[interfaceSymbol].name);
+        if (implementer != engineBase) {
+            message.AppendFormat(" (through '{}')", c.symbols_[implementer].name);
+        }
+
+        message.Append(".");
+        fix.AppendFormat("Remove '{}' from the base list.", c.symbols_[interfaceSymbol].name);
+        if (Succeeded(message) && Succeeded(fix)) {
+            Report(DiagnosticCode::InterfaceAlreadyImplemented,
+                   c.modules_[classEntry.module].source, NodeSpan(classEntry.module, at),
+                   message.View(),
+                   "An engine interface has one implementation per object; replace a function of "
+                   "the C++ implementation with 'override fn' where it is overridable.",
+                   fix.View());
         }
     };
 
@@ -1396,8 +1464,23 @@ void NameBinder::CheckInterfaces(uint32 classSymbol) noexcept {
             continue;
         }
 
-        // 엔진 interface와 그 `base` 체인의 함수들.
+        // base 목록의 엔진 interface를 엔진 기반 사슬이 이미 C++로 구현하면 S0329다(41장
+        // 33.8.5). 그 interface는 구현 검사를 하지 않는다.
+        const uint32 implementer =
+            engineBase == NoSymbol ? NoSymbol : EngineImplementer(engineBase, interfaceSymbol);
+        if (implementer != NoSymbol) {
+            reportImplemented(interfaceSymbol, implementer);
+            continue;
+        }
+
+        // 엔진 interface와 그 `base` 체인의 함수들. 엔진 사슬이 C++로 구현한 조상에 닿으면 멈춘다
+        // (그 함수는 C++ 구현이 맡는다 — 33.8.5).
         for (uint32 step = 0; interfaceSymbol != NoSymbol && step < c.symbols_.Size(); ++step) {
+            if (engineBase != NoSymbol &&
+                EngineImplementer(engineBase, interfaceSymbol) != NoSymbol) {
+                break;
+            }
+
             if (!firstVisit(interfaceSymbol)) {
                 break;
             }
@@ -1416,6 +1499,117 @@ void NameBinder::CheckInterfaces(uint32 classSymbol) noexcept {
 
             interfaceSymbol = entry.base;
         }
+    }
+}
+
+uint32 NameBinder::EngineBaseOf(uint32 classSymbol) const noexcept {
+    const Compilation& c = compilation_;
+    uint32 at = c.symbols_[classSymbol].base;
+    for (uint32 step = 0; at != NoSymbol && step < c.symbols_.Size(); ++step) {
+        if (c.symbols_[at].kind == SymbolKind::EngineType) {
+            return at;
+        }
+
+        if (c.symbols_[at].kind != SymbolKind::Class) {
+            return NoSymbol;
+        }
+
+        at = c.symbols_[at].base;
+    }
+
+    return NoSymbol;
+}
+
+uint32 NameBinder::EngineImplementer(uint32 engineType, uint32 interfaceSymbol) const noexcept {
+    const Compilation& c = compilation_;
+    const uint32 limit = static_cast<uint32>(c.symbols_.Size());
+    uint32 type = engineType;
+    for (uint32 step = 0; type != NoSymbol && step < limit; ++step) {
+        const Symbol& entry = c.symbols_[type];
+        // 엔진 object·asset 심볼의 base 목록은 [0] = 기반, [1..] = 구현 interface다(BindSetup).
+        for (uint32 index = 1; index < entry.baseCount; ++index) {
+            uint32 face = c.symbolBases_[entry.firstBase + index];
+            for (uint32 up = 0; face != NoSymbol && up < limit; ++up) {
+                if (face == interfaceSymbol) {
+                    return type;
+                }
+
+                face = c.symbols_[face].base;
+            }
+        }
+
+        type = entry.base;
+    }
+
+    return NoSymbol;
+}
+
+void NameBinder::CheckAbstracts(uint32 classSymbol) noexcept {
+    Compilation& c = compilation_;
+    const Symbol classEntry = c.symbols_[classSymbol];
+    if ((classEntry.flags & SymbolFlags::Incomplete) != 0 || classEntry.base == NoSymbol ||
+        c.symbols_[classEntry.base].kind != SymbolKind::EngineType) {
+        return; // Sparks 기반 class는 그 기반이 검사를 받았다
+    }
+
+    const uint32 limit = static_cast<uint32>(c.symbols_.Size());
+    Array<StringView> seen(allocator_); // 본 abstract 이름(사슬이 같은 이름을 다시 실어도 한 번)
+    uint32 type = classEntry.base;
+    for (uint32 step = 0; type != NoSymbol && step < limit && error_ == ErrorCode::None; ++step) {
+        const Symbol& typeEntry = c.symbols_[type];
+        const BindingSchema& schema = c.schemas_[typeEntry.index].schema;
+        const SchemaType& schemaType = schema.Types()[typeEntry.item];
+        for (uint32 function = schemaType.firstFunction;
+             function < schemaType.firstFunction + schemaType.functionCount; ++function) {
+            if (!schema.Functions()[function].isAbstract) {
+                continue;
+            }
+
+            const StringView name = schema.Text(schema.Functions()[function].name);
+            bool repeated = false;
+            for (const StringView earlier : seen) {
+                repeated = repeated || earlier == name;
+            }
+
+            if (repeated) {
+                continue;
+            }
+
+            if (auto pushed = seen.TryPushBack(name); !pushed) {
+                error_ = pushed.Error();
+                return;
+            }
+
+            // 구현은 이 class의 `override fn`이다. 바로 기반이 엔진 타입이므로 그 대상은 엔진
+            // 사슬의 가장 가까운 같은 이름 함수다 — C++ 중간 타입은 abstract를 구체로 바꾸지
+            // 못한다(RMC2716). 같은 이름 필드나 override 아닌 멤버는 빠짐이다(그 멤버의 다른 진단과
+            // 함께 난다, 33.8.4).
+            const uint32 member = FindName(SpaceKey(NameSpaceKind::Members, classSymbol), name);
+            const bool implemented = member != NoSymbol &&
+                                     c.symbols_[member].kind == SymbolKind::Method &&
+                                     (c.symbols_[member].flags & SymbolFlags::Override) != 0;
+            if (implemented) {
+                continue;
+            }
+
+            StringBuilder<CompilationMessageInlineBytes> message(allocator_);
+            StringBuilder<CompilationMessageInlineBytes> why(allocator_);
+            StringBuilder<CompilationMessageInlineBytes> fix(allocator_);
+            message.AppendFormat("Class '{}' does not implement the abstract engine function "
+                                 "'{}.{}'.",
+                                 classEntry.name, typeEntry.name, name);
+            why.AppendFormat("An abstract engine function has no C++ body; every class based on "
+                             "'{}' overrides it.",
+                             typeEntry.name);
+            fix.AppendFormat("Add 'override fn {}(...)'.", name);
+            if (Succeeded(message) && Succeeded(why) && Succeeded(fix)) {
+                Report(DiagnosticCode::AbstractNotImplemented, c.modules_[classEntry.module].source,
+                       NodeSpan(classEntry.module, classEntry.nameNode), message.View(), why.View(),
+                       fix.View());
+            }
+        }
+
+        type = typeEntry.base;
     }
 }
 

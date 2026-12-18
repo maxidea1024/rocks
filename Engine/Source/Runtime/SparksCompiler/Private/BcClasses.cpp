@@ -720,12 +720,12 @@ bool BytecodeEncoder::AppendClassNatives(uint32 symbol, uint32 node,
     stored.firstNative = static_cast<uint32>(out_.classNatives.Size());
     auto push = [&](BytecodeClassNativeKind kind, const BytecodeStableId& owner,
                     const BytecodeStableId& function, uint32 body) noexcept {
-        // 같은 클래스 안에서 function은 하나다(verifier). IR-D14 interface를 다시 쓴 class(S0329)는
-        // 재정의 항목만 남긴다.
+        // 같은 클래스 안에서 function은 하나다(verifier). IR-D14 interface를 다시 쓰는 class는
+        // S0329가, C++이 구현한 조상 interface는 아래 collect가 막으므로 겹침은 계약 위반이다.
         for (usize at = stored.firstNative; at < out_.classNatives.Size(); ++at) {
             if (out_.classNatives[at].function.high == function.high &&
                 out_.classNatives[at].function.low == function.low) {
-                return true;
+                return Fail(ErrorCode::InvalidArgument);
             }
         }
 
@@ -775,10 +775,12 @@ bool BytecodeEncoder::AppendClassNatives(uint32 symbol, uint32 node,
         }
     }
 
-    // Interface: 이 class와 Sparks 기반 class들이 base 목록에 쓴 엔진 interface(조상 포함)의
-    // 함수마다 — (a) 구현이 이 class의 메서드면 그 본문, (b) 이 class가 처음 쓴 interface이고
-    // 구현을 Sparks 기반에서 물려받았으면 NoIndex(host가 기반 사슬에서 잇는다), (c) 그 밖은 기반
-    // class의 항목이 이미 있다. 구현이 엔진 함수면 싣지 않는다(S0324 — 41장 33.8.5a).
+    // Interface: 이 class와 Sparks 기반 class들이 base 목록에 쓴 엔진 interface(조상 포함 — 엔진
+    // 사슬이 C++로 구현한 조상에서 멈춘다, 41장 33.8.5)의 함수마다 — (a) 구현이 이 class의 메서드면
+    // 그 본문, (b) 이 class가 처음 쓴 interface이고 구현을 Sparks 기반에서 물려받았으면
+    // NoIndex(host가 기반 사슬에서 잇는다), (c) 그 밖은 기반 class의 항목이 이미 있다. 구현이
+    // 없거나 엔진 함수인 class는 S0324가 막으므로 계약 위반이다(33.8.5a).
+    const uint32 engineBase = checker_.binder_.EngineBaseOf(symbol);
     Array<uint32> own(checker_.allocator_);       // 이 class가 쓴 interface(조상 포함)
     Array<uint32> inherited(checker_.allocator_); // Sparks 기반 class가 쓴 interface(조상 포함)
     auto contains = [](const Array<uint32>& list, uint32 value) noexcept {
@@ -801,6 +803,11 @@ bool BytecodeEncoder::AppendClassNatives(uint32 symbol, uint32 node,
                     c_.schemas_[entry.index].schema.Types()[entry.item].kind !=
                         SchemaTypeKind::Interface) {
                     break;
+                }
+
+                if (engineBase != NoSymbol &&
+                    checker_.binder_.EngineImplementer(engineBase, interfaceSymbol) != NoSymbol) {
+                    break; // C++ 구현이 맡는다(조상도 같다)
                 }
 
                 if (!contains(out, interfaceSymbol)) {
@@ -848,7 +855,7 @@ bool BytecodeEncoder::AppendClassNatives(uint32 symbol, uint32 node,
                     checker_.binder_.FindMemberInChain(symbol, schema.Text(required.name));
                 if (implementation == NoSymbol ||
                     c_.symbols_[implementation].kind != SymbolKind::Method) {
-                    continue;
+                    return Fail(ErrorCode::InvalidArgument); // S0324가 막는다(계약 위반)
                 }
 
                 const bool declared = c_.symbols_[implementation].owner == symbol;

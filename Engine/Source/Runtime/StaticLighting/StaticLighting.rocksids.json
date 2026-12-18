@@ -1,0 +1,439 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::LevelLightingData::atlases",
+      "id": "4d774abd44814294aac0932920829cc2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelLightingData::backendVersion",
+      "id": "0d6c4145b9224115a3080475381c3c1a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelLightingData::bakeSceneRevision",
+      "id": "8c768a11e42f4be7a99a048bf2c09191",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelLightingData::checksum",
+      "id": "6c04036ae22f4fbd925ffb67428f0031",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelLightingData::formatVersion",
+      "id": "7df21ae030d44fda80cf23f5a6971339",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelLightingData::instances",
+      "id": "17b9a8977c43457da5e3c54627c5689b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelLightingData::levelFingerprint",
+      "id": "6756cd7bbda34a71ae70387edd2e0fd3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelLightingData::lights",
+      "id": "4889a3292f3b45939baf63e6eb220176",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelLightingData::seed",
+      "id": "b6f99391b22b4050abcff12e7360c1a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelLightingData::volumes",
+      "id": "6851646b356347a88e75c8b33ba3db65",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightBakeKey::high",
+      "id": "68b6da17d1da4a6e900834f3b8d5d208",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightBakeKey::low",
+      "id": "ec4488f276504f91b33fca162a43b5d3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightBakeLightEntry::depthMap",
+      "id": "d0a5811ab6aa4faa8816cc8dc1e71241",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightBakeLightEntry::hasStaticLighting",
+      "id": "876bab4e033c452ab1deea047043b1e1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightBakeLightEntry::inputFingerprint",
+      "id": "cde3570a736f4684a0fb79bdda12554f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightBakeLightEntry::key",
+      "id": "feb80b56cabc4c9a8a40f6b089009fbf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightBakeLightEntry::shadowMapChannel",
+      "id": "72dab207a11f4c0496ce2282ff74e8a2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightmapAtlas::hqCoefficients",
+      "id": "7c9ef901fd26427283012b242fca8100",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightmapAtlas::lqCoefficients",
+      "id": "dd12e7c7a6524db5a9c552cf0ecbea98",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightmapAtlas::skyOcclusion",
+      "id": "9d085f614ce44c1bb5d88abb04ea04e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightmapAtlas::staticShadow",
+      "id": "c04a5329527b4df49d50535464aab0ba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightmapInstanceEntry::addVectors",
+      "id": "f40e9037ea5a4c70a2159913cf9f23fd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightmapInstanceEntry::atlas",
+      "id": "ceeacaed1d164a9dab02978051854491",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightmapInstanceEntry::inputFingerprint",
+      "id": "6a6b1b1f2a2448a3b8cb2f7cd53e51c0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightmapInstanceEntry::invUniformPenumbraSize",
+      "id": "89128490ec79469581b65ba292791c77",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightmapInstanceEntry::irrelevantLights",
+      "id": "4d6a574bffd34ef282128f01a2e1fdf6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightmapInstanceEntry::key",
+      "id": "a8a6806f9e084a5f9599723376a59868",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightmapInstanceEntry::lightmapCoordinateScaleBias",
+      "id": "0507deba45574066842f728782c5cd49",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightmapInstanceEntry::lod",
+      "id": "c5063e4439d844008320cd0338afd292",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightmapInstanceEntry::relevantStaticLights",
+      "id": "ce37c8ddfdb24e399fe06cd3fc716c05",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightmapInstanceEntry::scaleVectors",
+      "id": "141e0bd01ac24a398ff55270db749b6a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightmapInstanceEntry::shadowChannelMask",
+      "id": "cd4806be641b4857a626355bbddf03f3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightmapInstanceEntry::shadowmapCoordinateScaleBias",
+      "id": "700902d2b35c4309b4b494cb7a3dff9e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticShadowDepthMap::depthSamples",
+      "id": "76ea79c3b12648e885a955e2cabcf39c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticShadowDepthMap::sizeX",
+      "id": "f6286e7887ed46fcbcc8372ececfbaca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticShadowDepthMap::sizeY",
+      "id": "7ea69c4ac9324e1f9ac2df84604e8d7f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticShadowDepthMap::worldToLight",
+      "id": "0fb4dd82254a49eaa59854f180778774",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumeLightmapData::ambientVector",
+      "id": "129226b651d1404c830c98c2286e444f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumeLightmapData::bounds",
+      "id": "4388d13879f24fba95c237de82116470",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumeLightmapData::brickDataDimensions",
+      "id": "008e218747cf480ea3d39da5ce2463fe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumeLightmapData::brickSize",
+      "id": "e64c5a18d1e84a6aa5bc626fe56e6696",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumeLightmapData::directionalLightShadowing",
+      "id": "a1969a2640d444f39f0cd2e778514700",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumeLightmapData::includedStaticLights",
+      "id": "59bcf5774a3f433a962cd83190b14f1d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumeLightmapData::indirection",
+      "id": "88ee1842ff4c44a4959004e6815a9144",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumeLightmapData::indirectionDimensions",
+      "id": "1f2f0c31d6c14e3e9f10fe8014b6a553",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumeLightmapData::indirectionOriginalValues",
+      "id": "e2b612abc8694c29a8a5066b88fc1736",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumeLightmapData::shCoefficients",
+      "id": "a27ccb29357f48b8a0249aa9aa3c313b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumeLightmapData::skyBentNormal",
+      "id": "7ca7a5fb2168435fa06200c2d9baaf43",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumeLightmapData::subLevelBrickPositions",
+      "id": "20113ed43514436382dab743dda708e5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumeLightmapEntry::data",
+      "id": "d047a0fb8b5d47d5831824332ec48b02",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumeLightmapEntry::levelInstance",
+      "id": "b890c3d0972f4a7c805e1bbb8ef6c1b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumeLightmapLayer::data",
+      "id": "2e420cb985414548aa192d433e3d9c7f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VolumeLightmapLayer::pixelFormat",
+      "id": "c8387153f2f54284addd03e674287ed4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LevelLightingData",
+      "id": "9d716eef27a14a9f8f8a30fa50931b20",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LightBakeKey",
+      "id": "977f74fda31e49fe95a90b86f5ae3505",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LightBakeLightEntry",
+      "id": "59c55bf515c041c586df322aca767692",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LightmapAtlas",
+      "id": "b81cd9059b6f4b9bbca742b326fc722b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LightmapInstanceEntry",
+      "id": "b7317923661a4594a583b1f63c4a5e8e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StaticShadowDepthMap",
+      "id": "16c744b301a64aeab39039677558ac92",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::VolumeLightmapData",
+      "id": "5e91d44df16a469e98591fbfe748f4f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::VolumeLightmapEntry",
+      "id": "f4334400c4a34d5f96b65d5c1d4e1aa9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::VolumeLightmapLayer",
+      "id": "27f16f4ae40d4b64b8669bc00c72cb59",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

@@ -160,6 +160,11 @@ constexpr PlumeEnumValue AttributeSamplingApplyOutputValues[] = {
     {"Output", 1},
 };
 
+constexpr PlumeEnumValue HsvToRgbInputValues[] = {
+    {"Hsv", 0},
+    {"HueSaturationValueAlpha", 1},
+};
+
 const PlumeEngineEnumEntry LibraryEnums[] = {
     {PlumeCoordinateSpaceTypeName, Span<const PlumeEnumValue>(CoordinateSpaceValues)},
     {PlumeRandomnessModeTypeName, Span<const PlumeEnumValue>(RandomnessModeValues)},
@@ -194,6 +199,7 @@ const PlumeEngineEnumEntry LibraryEnums[] = {
     {PlumeTorusDistributionModeTypeName, Span<const PlumeEnumValue>(RandomDirectValues)},
     {PlumeAttributeSamplingApplyOutputTypeName,
      Span<const PlumeEnumValue>(AttributeSamplingApplyOutputValues)},
+    {PlumeHsvToRgbInputTypeName, Span<const PlumeEnumValue>(HsvToRgbInputValues)},
 };
 
 } // namespace
