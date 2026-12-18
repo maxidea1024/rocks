@@ -5,6 +5,7 @@
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetDatabase/AssetService.h>
 #include <AssetTextSource/EditorPackageTextSource.h>
+#include <AssetTextSource/EditorPackageTextSourceSession.h>
 #include <AssetTextSource/PrefabOverrideTextGather.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/StringBuilder.h>
@@ -16,6 +17,7 @@
 #include <Localization/TextMemory.h>
 #include <ObjectSerialization/ObjectRecord.h>
 #include <Prefab/PrefabAsset.generated.h>
+#include <Platform/File.h>
 #include <Prefab/PrefabPlacement.generated.h>
 #include <PrefabEditor/PrefabAssetHooks.h>
 #include <PrefabEditor/PrefabEditing.h>
@@ -28,7 +30,8 @@
 // d2d3a): 쓰기 집합(prefab·레벨 hook)으로 prefab·레벨 패키지를 메모리 프로젝트에 저장하고, hooks
 // 없는 AssetService로 연 공급이 열거·모으기를 하는지 — 레벨 본문 문구, 배치 override가 바꾼 문구
 // (원형과 같은 문구는 빠짐), prefab 본문·variant·중첩 문구, 모은 뒤 열린 패키지가 그대로인지,
-// 마운트·Content 폴더 계약, 빈 참조·없는 prefab·읽지 못한 패키지·같은 id 패키지 오류를 본다.
+// 마운트·Content 폴더 계약, 빈 참조·없는 prefab·읽지 못한 패키지·같은 id 패키지 오류를 본다. d2d3b:
+// 저장한 파일을 디스크 프로젝트로 복사해 세션(EditorPackageTextSourceSession)으로 모은다.
 namespace editor_package_text_source_tests_file {
 
 using namespace rocks;
@@ -96,6 +99,10 @@ constexpr ContextId DuplicateReadContext{0x4550545354ull, 3};
 constexpr ContextId WorldContext{0x45505453574cull, 1};
 // 읽지 못하는 패키지 파일의 byte다.
 constexpr uint8 BrokenBytes[] = {0x52, 0x4f, 0x43, 0x4b, 0x00, 0x01};
+// 세션 디스크 프로젝트의 기술자 파일 이름과 내용이다.
+constexpr StringView DescriptorFile = "Scene.rocksproject";
+constexpr StringView DescriptorText = "{}\n";
+constexpr usize DescriptorPathBytes = 1024;
 
 Text Localized(const Guid& id, StringView source) noexcept {
     auto made = Text::Localized(id, TextRevision, source);
@@ -118,6 +125,23 @@ const TextSyncText* FindText(const AssetTextGatherResult& result, const Guid& id
     }
 
     return nullptr;
+}
+
+// 디스크 임시 프로젝트 폴더에 기술자 파일을 쓴다.
+bool WriteDescriptor(const asset_database_test::TempProject& project) noexcept {
+    char path[DescriptorPathBytes] = {};
+    FixedStringBuilder builder{Span<char>(path)};
+    if (!builder.TryAppendFormat("{}/{}", project.Root(), DescriptorFile)) {
+        return false;
+    }
+
+    platform::File file;
+    return static_cast<bool>(file.Open(platform::PhysicalFileSystem(), builder.View().Data(),
+                                       builder.View().ByteCount(),
+                                       platform::FileOpenMode::CreateAlways)) &&
+           static_cast<bool>(
+               file.WriteAll(DescriptorText.Data(), DescriptorText.ByteCount()).status) &&
+           static_cast<bool>(file.Close());
 }
 
 Result<uint32> NoRecordNumber(ObjectHandle, bool, void*) noexcept {
@@ -708,6 +732,48 @@ TEST(EditorPackageTextSource_DuplicateIdFailsList) {
     auto listed = read.List();
     CHECK(!listed && listed.Error() == ErrorCode::CorruptData);
     CHECK(read.entries.IsEmpty());
+}
+
+// 세션의 디스크 모으기다(7.3절 d2d3b): 저장한 문구 prefab 파일을 기술자 있는 디스크 임시 프로젝트의
+// Content에 복사하면, 세션(물리 파일 시스템·세션 이름 pool·hooks 없는 서비스)의 열거가 그 하나를
+// 주고 모으기가 본문 문구를 낸다.
+TEST(EditorPackageTextSource_SessionDiskGather) {
+    AssetEnv env;
+    WriteScene scene(env);
+    REQUIRE(scene.ready);
+    REQUIRE(scene.SaveTextPrefab());
+    Array<uint8> bytes(env.allocator);
+    REQUIRE(bytes.TryAppend(scene.project.files.Bytes(TextPrefabFile)));
+    REQUIRE(!bytes.IsEmpty());
+
+    asset_database_test::TempProject disk("text-source-session-gather");
+    REQUIRE(disk.made);
+    REQUIRE(WriteDescriptor(disk));
+    REQUIRE(
+        asset_database_test::WriteContentFile(env.allocator, disk, TextPrefabFile, bytes.View()));
+
+    auto session = EditorPackageTextSourceSession::Create(env.types, disk.Root());
+    REQUIRE(session);
+    EditorPackageTextSource& source = session.Value()->Source();
+    const StringView content = session.Value()->Layout().ContentDirectory(AssetMount::Game);
+    Array<TextSyncAssetEntry> entries(TextAllocator());
+    REQUIRE(source.ListAssets(TextSyncAssetMount::Game, content, entries));
+    REQUIRE(entries.Size() == 1);
+    CHECK(entries[0].id == FixedId(TextPrefabId).value);
+    CHECK(entries[0].path.View() == TextPrefabPath);
+    CHECK(entries[0].file.View().StartsWith(content));
+
+    AssetTextGatherResult gathered;
+    String reason(TextAllocator());
+    REQUIRE(source.GatherAsset(entries[0], TextPrefabAssetText, gathered, reason));
+    CHECK(reason.IsEmpty());
+    const TextSyncText* title = FindText(gathered, PrefabTitleId);
+    REQUIRE(title != nullptr);
+    CHECK(title->source.View() == PrefabSource);
+    CHECK(title->field.View() == NodeField(scene.prefabNode).View());
+    CHECK(title->file.View() == entries[0].file.View());
+    CHECK(FindField(gathered, NodeField(scene.prefabNode, ClassTitleField).View()) != nullptr);
+    CHECK(gathered.texts.Size() == 2);
 }
 
 } // namespace editor_package_text_source_tests_file

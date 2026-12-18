@@ -17,6 +17,8 @@ struct WidgetPropertyAccess {
 // 일치(TypeMismatch), 소스 읽기·대상 setter(Unsupported), OneTime이 아니면 소스 필드가
 // Notify(InvalidArgument), TwoWay면 대상 필드도 Notify(InvalidArgument)이고 소스를 쓸 수 있음(위젯
 // 소스는 setter, 그 밖은 ReadOnly가 아닌 쓰기 — 아니면 Unsupported). 성공하면 대상 접근자다.
+// OneWayToSource는 대상 필드 읽기(Unsupported)·Notify(InvalidArgument)와 소스 쓰기(Unsupported)만
+// 보고 빈 접근자를 돌려준다(53.5.2절 7항 — 대상 setter를 쓰지 않는다).
 Result<WidgetPropertyAccess> ValidateWidgetPropertyBinding(const TypeLease& source,
                                                            const TypeLease& target,
                                                            Guid sourceField, Guid targetField,
