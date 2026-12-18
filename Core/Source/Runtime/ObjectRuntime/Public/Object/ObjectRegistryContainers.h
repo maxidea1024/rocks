@@ -4,7 +4,7 @@
 
 // ObjectRegistry 컨테이너·참조 변경 템플릿의 클래스 밖 정의다. 선언과 사용 규칙(목적·오류·수명·
 // 사용 예)은 Object/ObjectRegistry.h의 클래스에 있고, 이 헤더는 그 끝에서 include된다. 정의는
-// SetReference, ObjectRefArray 변경(AddReference…ClearReferences), ObjectRefMap 변경
+// SetReference, ObjectRefArray 변경(AddReference…AssignReferences), ObjectRefMap 변경
 // (SetMapReference…ClearMapReferences), StructRefArray 변경(AddElement…SetElementReference),
 // ConstructionContext가 거치는 staged 지점과 경로 접근의 원소 참조 쓰기(private),
 // WeakObjectRef<T>::TryPin 순서다. 게시된 객체의 변경은 성공하면 받은 멤버(참조·컨테이너 —
@@ -81,6 +81,15 @@ template <class T>
 Result<void> ObjectRegistry::ClearReferences(const ObjectAccessContext& access, ObjectHandle owner,
                                              ObjectRefArray<T>& array) noexcept {
     return NotifyAfter(access, owner, &array, ClearArrayEdges(access, owner, array.storage_));
+}
+
+template <class T>
+Result<void> ObjectRegistry::AssignReferences(const ObjectAccessContext& access, ObjectHandle owner,
+                                              ObjectRefArray<T>& array,
+                                              Span<const ObjectHandle> targets) noexcept {
+    return NotifyAfter(
+        access, owner, &array,
+        AssignLiveArrayEdges(access, owner, array.storage_, targets, NativeTypeKey<T>()));
 }
 
 // ObjectRefMap 편집 객체(detail::ObjectRefMapEditor)는 이 함수의 지역이라 Registry 호출이 돌아온

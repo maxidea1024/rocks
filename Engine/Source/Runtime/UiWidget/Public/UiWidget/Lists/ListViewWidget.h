@@ -3,6 +3,7 @@
 #include <UiWidget/Core/UserWidget.h>
 #include <UiWidget/Lists/ListViewBaseWidget.h>
 #include <UiWidget/Lists/WidgetListRowHeightMode.h>
+#include <Core/Containers/HashMap.h>
 #include <Object/ClassRef.h>
 #include <Object/ObjectRefArray.h>
 #include <Object/ObjectRefs.h>
@@ -25,13 +26,36 @@ public:
     // create는 빈 행을 만들고 bind는 현재 객체에 맞춰 내용을 모두 덮어쓴다.
     Result<void> UseObjectItems(ObjectRegistry& objects, CreateEntry&& create,
                                 BindEntry&& bind) noexcept;
+    // 항목 하나를 끝에 더하거나(AddItem) index에 넣거나(InsertItem) 뺀다(RemoveItem — UE
+    // UListView::AddItem·RemoveItem). 남는 항목의 엔트리는 그대로다(RefreshItems). 빈 handle은
+    // InvalidArgument, 이미 있는 항목은 AlreadyExists, 없는 항목 빼기는 NotFound다.
     Result<void> AddItem(ObjectRegistry& objects, ObjectHandle item) noexcept;
     Result<void> InsertItem(ObjectRegistry& objects, usize index, ObjectHandle item) noexcept;
     Result<void> RemoveItem(ObjectRegistry& objects, ObjectHandle item) noexcept;
+    // 항목을 모두 빼고 선택을 지운다(UE ClearListItems — 행을 모두 반납한다).
     Result<void> ClearItems(ObjectRegistry& objects) noexcept;
+    // 항목 배열을 통째로 바꾼다(UE UListView::SetListItems). 남는 항목의 엔트리는 그대로 두고
+    // (순서가 바뀌면 행 자리만 옮긴다 — RefreshItems) 빠진 항목의 엔트리만 반납한다. 빠진
+    // 항목의 선택은 다음 배치에서 지우고 선택 변경을 한 번 알린다. 빈 handle·중복은
+    // InvalidArgument이고 항목은 그대로다(UE는 null을 조용히 버린다 — 53.7.2절 1항). 대상 검증
+    // 실패(StaleHandle·TypeMismatch — ObjectRegistry::AssignReferences)도 그대로다. 트리는 뿌리
+    // 항목을 바꾼다.
+    //
+    // 사용 예:
+    //   const ObjectHandle next[] = {sword, shield};
+    //   inventory.SetListItems(objects, next);
+    Result<void> SetListItems(ObjectRegistry& objects, Span<const ObjectHandle> items) noexcept;
     Span<const ObjectHandle> Items() const noexcept;
+    // item의 번호다(항목 → 번호 색인 — 상수 시간, 없거나 빈 handle이면 빈 값).
     Optional<uint32> FindItem(ObjectHandle item) const noexcept;
+    // item 하나만 고른다(UE SetSelectedItem — 선택 방식과 무관하게 바꾼다, 트리는 보이는 자식
+    // 항목도 된다). 빈 handle은 InvalidArgument, 떼어 낸 목록은 NotReady(뿌리에 없으면
+    // NotFound), 보이는 모델에 없는 항목은 NotFound다.
     Result<void> SetSelectedItem(ObjectHandle item) noexcept;
+    // item을 고르거나 푼다(UE SetItemSelection — 트리는 보이는 자식 항목도 된다, 53.7.2절 5항).
+    // 빈 handle은 InvalidArgument, 보이는 모델에 없는 항목 고르기는 NotFound다.
+    using ListViewBaseWidget::SetItemSelection;
+    Result<void> SetItemSelection(ObjectHandle item, bool selected) noexcept;
     // 고른 항목 객체다(UE UListView::GetSelectedItem — 여럿이면 첫째, 없으면 빈 handle).
     ObjectHandle SelectedItem() const noexcept;
     Result<void> ScrollObjectIntoView(ObjectHandle item) noexcept;
@@ -96,6 +120,9 @@ private:
     // 엔트리 클래스나 template을 쓰는지다.
     bool UsesEntryWidgets() const noexcept;
     bool HasForeignSource() const noexcept;
+    // 항목 → 번호 색인을 맞춘다(무효면 항목 배열에서 다시 만든다 — 53.7.2절 6항). 할당이
+    // 실패하면 Warning과 거짓이다(찾기는 훑기로 한다).
+    bool EnsureItemIndex() const noexcept;
     // 트리 보기가 parent 항목의 자식 키를 준다(기본은 자식 없음 — TreeViewWidget이 재정의한다,
     // 53.7.1절 12항). 돌려준 구간은 다음 호출까지만 쓴다.
     virtual Span<const uint64> ItemChildKeys(ObjectRegistry& objects, uint64 parent) noexcept;
@@ -118,6 +145,9 @@ private:
     ROCKS_NATIVE() SharedPtr<const WidgetTemplate> entryTemplate_;
     ROCKS_NATIVE() SharedPtr<WidgetEntryRowSource> entrySource_;
     ROCKS_NATIVE() Delegate<bool(ObjectHandle)> isItemSelectable_;
+    // 항목 → 번호 색인이다(항목 배열을 바꾸는 쪽이 무효로 하고 찾기가 다시 만든다).
+    ROCKS_NATIVE() mutable HashMap<ObjectHandle, uint32> itemIndex_;
+    ROCKS_NATIVE() mutable bool itemIndexValid_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "rowHeight", Edit, Category = "List Entries",
                    DisplayName = "Entry Height", Min = 0, ExclusiveMin)
     float rowHeight_ = 24;

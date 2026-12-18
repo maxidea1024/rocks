@@ -13,7 +13,8 @@
       "version.minor": 1,
       "libraryVisibility": "Library",
       "moduleUsageMask": 249,
-      "numericOutputTypeSelection": "Largest"
+      "numericOutputTypeSelection": "Largest",
+      "changeNote": "Updated to the more modern functions which expose static switches for the randomness work. Also expose normal/tangent"
     }
   },
   "graph": {

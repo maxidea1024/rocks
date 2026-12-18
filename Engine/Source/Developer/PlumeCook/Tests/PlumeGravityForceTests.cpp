@@ -1,4 +1,4 @@
-#include "PlumeModuleBench.h"
+#include "PlumeUpdateExpected.h"
 
 #include <Base/InitializerList.h>
 #include <TestSupport/Test.h>
@@ -13,10 +13,8 @@ namespace rocks::plume_cook_test {
 
 namespace {
 
-constexpr usize GravityComponents = 3;
-constexpr float GravityDefault[GravityComponents] = {0.0f, 0.0f, -980.0f};
-constexpr float GravityLive[GravityComponents] = {1.0f, -2.0f, 4.0f};
-constexpr float GravityPrior[GravityComponents] = {10.0f, 20.0f, 30.0f};
+constexpr VmVec3 GravityLive{{1.0f, -2.0f, 4.0f}};
+constexpr VmVec3 GravityPrior{{10.0f, 20.0f, 30.0f}};
 // 질량 = (ExecIndex + GravityMassBase) × GravityMassStep이다.
 constexpr float GravityMassBase = 1.0f;
 constexpr float GravityMassStep = 0.5f;
@@ -69,13 +67,12 @@ float GravityMass(const GravityCase& test, usize row) noexcept {
 
 // run의 name(vec3) 행 row가 prior + gravity × mass와 bit까지 같은가.
 bool GravityForceIs(plume_compiler_test::VmRun& run, StringView name, usize row,
-                    const float* gravity, const float* prior, float mass) noexcept {
-    for (usize component = 0; component < GravityComponents; ++component) {
-        const float product = gravity[component] * mass;
-        const float expected = (prior != nullptr ? prior[component] : 0.0f) + product;
+                    const VmVec3& gravity, const VmVec3& prior, float mass) noexcept {
+    const VmVec3 expected = GravityForceOf(prior, gravity, mass);
+    for (usize component = 0; component < VmVector3; ++component) {
         if (plume_compiler_test::FloatBits(
                 run.OutFloat(name, static_cast<uint32>(component), row)) !=
-            plume_compiler_test::FloatBits(expected)) {
+            plume_compiler_test::FloatBits(expected.v[component])) {
             return false;
         }
     }
@@ -103,7 +100,7 @@ void GravityCheck(const GravityCase& test) noexcept {
     spawn.End(emitter.particleSpawn);
     BenchChain update(emitter.doc, emitter.map);
     const Array<uint8> prior =
-        plume_compiler_test::FloatBytes({GravityPrior[0], GravityPrior[1], GravityPrior[2]});
+        plume_compiler_test::FloatBytes({GravityPrior.v[0], GravityPrior.v[1], GravityPrior.v[2]});
     if (test.priorForce) {
         update.Write("Transient.PhysicsForce", "vec3", prior);
     }
@@ -116,7 +113,7 @@ void GravityCheck(const GravityCase& test) noexcept {
     const PlumeSystemCompileEmitter emitters[] = {
         emitter.Entry(0, plume_compiler_test::SystemEmitterA)};
     const Array<uint8> live =
-        plume_compiler_test::FloatBytes({GravityLive[0], GravityLive[1], GravityLive[2]});
+        plume_compiler_test::FloatBytes({GravityLive.v[0], GravityLive.v[1], GravityLive.v[2]});
     const PlumeCompileConstant values[] = {{GravityLiveName, PlumeTypes::Vec3, live.View()}};
     BenchCompile compiled(bench, system, emitters,
                           test.live ? Span<const PlumeCompileConstant>(values)
@@ -124,16 +121,16 @@ void GravityCheck(const GravityCase& test) noexcept {
     REQUIRE(compiled.succeeded);
     CHECK(compiled.messages.IsEmpty());
     BenchExecution run(compiled.data);
-    const float* gravity = test.live ? GravityLive : GravityDefault;
+    const VmVec3& gravity = test.live ? GravityLive : GravityDefault;
     for (usize row = 0; row < BenchRows; ++row) {
         const float mass = GravityMass(test, row);
         CHECK(plume_compiler_test::FloatBits(run.particleUpdate.OutFloat(
                   "Particles.Mass", 0, row)) == plume_compiler_test::FloatBits(mass));
         CHECK(GravityForceIs(run.particleUpdate, "Particles.Probe", row, gravity,
-                             test.priorForce ? GravityPrior : nullptr, mass));
+                             test.priorForce ? GravityPrior : VmVec3{}, mass));
         if (test.inSpawn) {
             CHECK(GravityForceIs(run.particleUpdate, "Particles.SpawnProbe", row, GravityDefault,
-                                 nullptr, mass));
+                                 VmVec3{}, mass));
         }
     }
 }

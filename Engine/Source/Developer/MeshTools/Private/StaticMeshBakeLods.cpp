@@ -1,0 +1,121 @@
+#include <AssetRuntime/Package.h>
+#include <AssetRuntime/PackageWriter.h>
+#include <Core/Math/Float16.h>
+#include <Core/Text/NamePool.h>
+#include <Mesh/StaticMesh/StaticMesh.h>
+#include <MeshSource/MeshSource.h>
+#include <MeshTools/StaticMeshBakeLods.h>
+
+#include "MeshCookCommon.h"
+#include "StaticMeshLodInputs.h"
+
+// 정적 메시 굽기 LOD 빌드(Docs/Design/Ignis 14.8.4절).
+namespace rocks {
+
+namespace {
+
+namespace static_mesh_bake_lods {
+
+// float → half → float 반올림이다(쿠킹 UV half 저장과 같은 값).
+float ThroughHalf(float value) noexcept {
+    return Float16::FromFloat(value).ToFloat();
+}
+
+void RoundTexCoordsToHalf(StaticMeshBuildResult& built) noexcept {
+    for (Vec2& uv : built.texCoords) {
+        uv.x = ThroughHalf(uv.x);
+        uv.y = ThroughHalf(uv.y);
+    }
+}
+
+// 원본 읽기만 다른 두 겹지정의 몸이다. bulk는 MeshSource::Load가 받는 원본(Package 또는
+// PackageBulkSource)이다.
+template <class Bulk>
+Result<void> Build(const StaticMesh& mesh, Bulk& bulk, NamePool& names,
+                   Array<StaticMeshBuildResult>& out, MeshDiagnostic* failure,
+                   uint32* failedLod) noexcept {
+    Allocator& allocator = out.GetAllocator();
+    Array<mesh_cook::LodInput> inputs(allocator);
+    if (auto selected = mesh_cook::SelectLodInputs(mesh, Name(), inputs, nullptr); !selected) {
+        return selected;
+    }
+
+    if (inputs.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Array<NameLease> slotLeases(allocator);
+    Array<StringView> slots(allocator);
+    if (auto acquired = mesh_cook::AcquireSlotNames(names, mesh.materialSlots, slotLeases, slots);
+        !acquired) {
+        return acquired;
+    }
+
+    Array<StaticMeshBuildResult> results(allocator);
+    if (auto reserved = results.TryReserve(inputs.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (usize index = 0; index < inputs.Size(); ++index) {
+        const mesh_cook::LodInput& input = inputs[index];
+        const MeshSourceData& data = mesh_cook::InputData(mesh, input);
+        const auto fail = [&](Result<void> result) noexcept {
+            if (failedLod != nullptr) {
+                *failedLod = static_cast<uint32>(index);
+            }
+
+            return result;
+        };
+
+        MeshSource source(allocator);
+        if (auto loaded = source.Load(data, bulk, names, failure); !loaded) {
+            return fail(Move(loaded));
+        }
+
+        Array<MeshBuildSectionInfo> build(allocator);
+        Array<MeshSectionInfo> pack(allocator);
+        if (auto chosen = mesh_cook::ChooseSections(mesh.sectionInfo.View(), input.sourceLod,
+                                                    data.polygonGroupCount, build, pack);
+            !chosen) {
+            return fail(Move(chosen));
+        }
+
+        StaticMeshBuildInput buildInput;
+        buildInput.source = &source;
+        buildInput.settings = input.build;
+        buildInput.slotNames = slots.View();
+        buildInput.sectionInfo = build.View();
+        buildInput.scratch = &allocator;
+        StaticMeshBuildResult built(allocator);
+        if (auto done = BuildStaticMeshLod(buildInput, built, failure); !done) {
+            return fail(Move(done));
+        }
+
+        if (!input.build.useFullPrecisionUVs) {
+            RoundTexCoordsToHalf(built);
+        }
+
+        (void)results.TryPushBack(Move(built));
+    }
+
+    out = Move(results);
+    return Result<void>::Success();
+}
+
+} // namespace static_mesh_bake_lods
+
+} // namespace
+
+Result<void> BuildStaticMeshBakeLods(const StaticMesh& mesh, const Package& package,
+                                     NamePool& names, Array<StaticMeshBuildResult>& out,
+                                     MeshDiagnostic* failure, uint32* failedLod) noexcept {
+    return static_mesh_bake_lods::Build(mesh, package, names, out, failure, failedLod);
+}
+
+Result<void> BuildStaticMeshBakeLods(const StaticMesh& mesh, PackageBulkSource& bulk,
+                                     NamePool& names, Array<StaticMeshBuildResult>& out,
+                                     MeshDiagnostic* failure, uint32* failedLod) noexcept {
+    return static_mesh_bake_lods::Build(mesh, bulk, names, out, failure, failedLod);
+}
+
+} // namespace rocks
