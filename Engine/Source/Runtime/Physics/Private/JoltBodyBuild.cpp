@@ -83,7 +83,7 @@ bool IsFiniteShapeVector(const Vec3d& value) noexcept {
 }
 
 // 원소 하나의 잎 형상(user data·밀도 전)과 원소 공간 안의 잎 원점 이동(cm — 테이퍼드 캡슐의 한 구
-// 대체)이다. hull·삼각형 메시는 shape가 body 몫 감싸기(표지를 받는다)이고 inner가 그 안쪽
+// 대체)이다. hull·삼각형 메시는 shape가 body 몫 감싸기(마커를 받는다)이고 inner가 그 안쪽
 // 형상(밀도는 만들 때 정했다 — 공유할 수 있다, 7.1.30절)이며, shared면 key가 캐시 키다.
 struct LeafShape {
     JPH::Ref<JPH::Shape> shape;
@@ -227,7 +227,7 @@ Result<LeafShape> RejectConvex(const char* reason, usize points, ErrorCode error
 
 // 원소의 쿠킹 형상을 쓸지 정한다. 쿠킹 원소는 center 0·rotation 단위(w = ±1 — 같은 회전)여야
 // 한다(메시 공간 — 아니면 InvalidArgument). 형식이 장면 값과 다르면 다른 첫 필드를 Warning으로
-// 남기고(쿠킹 형상마다 장면에서 한 번 — cache가 null이면 매번), 개발 구성에 원천이 있으면 Build,
+// 남기고(쿠킹 형상마다 장면에서 한 번 — cache가 null이면 매번), 개발 구성에 소스가 있으면 Build,
 // 아니면 Unsupported다(PC05). kind는 로그 이름이다.
 CookedDecision DecideCooked(const BodyShapeElement& element, bool hasSource,
                             const BodyShapeOptions& options, SharedShapeCache* cache,
@@ -269,7 +269,7 @@ CookedDecision DecideCooked(const BodyShapeElement& element, bool hasSource,
 
 namespace {
 
-// 쿠킹 형상 원소의 공유 키다(7.1.30절 PH6e3a — 원천은 CookedShape 주소, convex radius는 byte에
+// 쿠킹 형상 원소의 공유 키다(7.1.30절 PH6e3a — 소스는 CookedShape 주소, convex radius는 byte에
 // 고정이라 0, scale은 감싸기).
 SharedShapeKey CookedSharedShapeKey(const BodyShapeElement& element, float density) noexcept {
     SharedShapeKey key = MakeSharedShapeKey(element);
@@ -331,7 +331,7 @@ Result<LeafShape> MakeConvex(const BodyShapeElement& element, const Vec3d& scale
         return Result<LeafShape>::Failure(input.Error());
     }
 
-    // 키: 원천·원소 변환·convex radius·밀도(7.1.30절 — radius는 scale에 따른다).
+    // 키: 소스·원소 변환·convex radius·밀도(7.1.30절 — radius는 scale에 따른다).
     SharedShapeKey key = MakeSharedShapeKey(element);
     key.convexRadius = platform::BitCast<uint32>(input.Value().convexRadius);
     key.density = platform::BitCast<uint32>(density);
@@ -396,8 +396,8 @@ Result<LeafShape> MakeTriangleMesh(const BodyShapeElement& element, const Vec3d&
             });
     }
 
-    // 원천 삼각형에 슬롯 번호가 있는데 쿠킹 메시에 없으면(슬롯 32개 초과로 슬롯 없이 구운 것 —
-    // 7.1.32절 PH7b2b) 복원 대신 원천으로 만든다(복원하면 슬롯 재질이 사라진다). 형식
+    // 소스 삼각형에 슬롯 번호가 있는데 쿠킹 메시에 없으면(슬롯 32개 초과로 슬롯 없이 구운 것 —
+    // 7.1.32절 PH7b2b) 복원 대신 소스로 만든다(복원하면 슬롯 재질이 사라진다). 형식
     // 판정·Warning은 그대로 한다. Release는 실행 중 만들지 않으므로 쿠킹 형상이다.
     const bool sourceSlots = RuntimeShapeBuilding && element.triangles &&
                              !element.triangles->materialSlots.IsEmpty() && element.cooked &&
@@ -432,7 +432,7 @@ Result<LeafShape> MakeTriangleMesh(const BodyShapeElement& element, const Vec3d&
                                   vertexCount, ErrorCode::Unsupported);
     }
 
-    // 키: 원천·원소 변환(7.1.30절 — scale은 감싸기라 키에 없다). 원천은 넘긴 뒤 바꾸지 않으므로
+    // 키: 소스·원소 변환(7.1.30절 — scale은 감싸기라 키에 없다). 소스는 넘긴 뒤 바꾸지 않으므로
     // 찾으면 검사·만들기를 건너뛴다.
     const SharedShapeKey key = MakeSharedShapeKey(element);
     return WrapSharedInner(
@@ -465,97 +465,63 @@ Result<LeafShape> RejectHeightfield(const char* reason, uint32 samples, ErrorCod
 constexpr uint32 HeightfieldBlockSize = 2;
 constexpr uint32 HeightfieldMinLibrarySamples = 3;
 constexpr uint32 HeightfieldBitsPerSample = 16;
-constexpr uint32 HeightfieldMaterialCount = 256;
 constexpr int32 HeightfieldMaxSample = 65535;
 
-// heightfield다(PhysicsModule 12.3절 PH13 — UE Chaos FHeightField). Rocks 표본 (x, y)를 Jolt 표본
-// (y, x)에 옮기고(전치 — 축 A), 높이는 (h − 32768) × sampleScale.z, 양자화 범위는 uint16 전체로
-// 고정한다(데이터와 무관한 양자화). 칸 재질은 256칸 슬롯 재질 표의 번호이고 255는 구멍이다(Rocks
-// 수정 mHoleMaterialIndex). center는 Jolt offset으로 굽는다(scale이 함께 곱한다). body scale은
-// ScaledShape로 씌우고 캐시에 넣지 않는다. 오류(Warning): 데이터 없음·표본 수 범위 밖·배열 길이·
-// sampleScale·단위가 아닌 회전·Jolt 실패(InvalidArgument), Release 실행 중 만들기(Unsupported).
-Result<LeafShape> MakeHeightfield(const BodyShapeElement& element, const Vec3d& scale) noexcept {
+// heightfield다(PhysicsModule 12.3절 PH13 — UE Chaos FHeightField, 만들기는 CreateHeightfield).
+// center는 Jolt offset으로 굽는다(scale이 함께 곱한다). body scale은 ScaledShape로 씌우고 캐시에
+// 넣지 않는다(지형 형상은 body마다 하나다). 쿠킹 형상이 있으면 형식이 맞을 때 복원한다(12.5절
+// PH13d — 칸 재질 테이블은 복원이 단다). 오류(Warning): 쿠킹 형상 형식 불일치(Unsupported)·변환
+// 있음(InvalidArgument)·복원 실패(CorruptData), 데이터 없음·표본 수 범위 밖·배열 길이·sampleScale·
+// 단위가 아닌 회전·Jolt 실패(InvalidArgument), Release 실행 중 만들기(Unsupported).
+Result<LeafShape> MakeHeightfield(const BodyShapeElement& element, const Vec3d& scale,
+                                  const BodyShapeOptions& options,
+                                  SharedShapeCache* cache) noexcept {
     const uint32 count = element.heightfield ? element.heightfield->sampleCount : 0;
+    const Vec3d net(SignedScaleAxis(scale.x), SignedScaleAxis(scale.y), SignedScaleAxis(scale.z));
+    if (element.cooked) {
+        const CookedDecision decision = DecideCooked(
+            element, static_cast<bool>(element.heightfield), options, cache, "heightfield");
+        if (decision.use == CookedUse::Reject) {
+            return RejectHeightfield("cooked shape cannot be used", count, decision.error);
+        }
+
+        if (decision.use == CookedUse::Restore) {
+            return WrapSharedInner(
+                element, SharedShapeKey{}, net, nullptr,
+                [&]() noexcept -> Result<JPH::RefConst<JPH::Shape>> {
+                    auto restored =
+                        RestoreCookedShape(*element.cooked, JPH::EShapeSubType::HeightField);
+                    if (!restored) {
+                        auto rejected = RejectHeightfield(
+                            "cooked shape bytes could not be restored", count, restored.Error());
+                        return Result<JPH::RefConst<JPH::Shape>>::Failure(rejected.Error());
+                    }
+
+                    return Result<JPH::RefConst<JPH::Shape>>::Success(
+                        JPH::RefConst<JPH::Shape>(restored.Value()));
+                });
+        }
+    }
+
     if (const char* reason = HeightfieldRejection(element)) {
         return RejectHeightfield(reason, count, ErrorCode::InvalidArgument);
     }
 
-    const HeightfieldData* data = element.heightfield.Get();
-    const Vec3d& sampleScale = data->sampleScale;
     if constexpr (!RuntimeShapeBuilding) {
         return RejectHeightfield("runtime heightfield building is disabled in Release builds",
                                  count, ErrorCode::Unsupported);
     }
 
-    const Vec3d net(SignedScaleAxis(scale.x), SignedScaleAxis(scale.y), SignedScaleAxis(scale.z));
     return WrapSharedInner(
         element, SharedShapeKey{}, net, nullptr,
         [&]() noexcept -> Result<JPH::RefConst<JPH::Shape>> {
-            const uint32 joltCount = math::Max(count, HeightfieldMinLibrarySamples);
-            const double unit = sampleScale.z;
-            JPH::HeightFieldShapeSettings settings;
-            settings.mSampleCount = joltCount;
-            settings.mBlockSize = HeightfieldBlockSize;
-            settings.mBitsPerSample = HeightfieldBitsPerSample;
-            // Jolt 격자 x = Rocks Y(간격 sampleScale.y), y = Rocks X(간격 sampleScale.x), 높이 =
-            // Jolt Y(어댑터 J7).
-            settings.mScale =
-                JPH::Vec3(ToJoltLength(sampleScale.y), 1.0f, ToJoltLength(sampleScale.x));
-            settings.mOffset = ToJoltDisplacement(element.center);
-            settings.mMinHeightValue =
-                ToJoltLength(-static_cast<double>(HeightfieldZeroHeight) * unit);
-            settings.mMaxHeightValue = ToJoltLength(
-                static_cast<double>(HeightfieldMaxSample - HeightfieldZeroHeight) * unit);
-            // 구멍 칸이 있을 때만 구멍 번호를 단다(없으면 Jolt가 칸 재질을 읽지 않는 빠른 길).
-            bool holes = false;
-            for (const uint8 material : data->cellMaterials) {
-                holes = holes || material == HeightfieldHoleMaterial;
-            }
-
-            if (holes) {
-                settings.mHoleMaterialIndex = HeightfieldHoleMaterial;
-            }
-
-            settings.mHeightSamples.resize(static_cast<usize>(joltCount) * joltCount,
-                                           JPH::HeightFieldShapeConstants::cNoCollisionValue);
-            for (uint32 y = 0; y < count; ++y) {
-                for (uint32 x = 0; x < count; ++x) {
-                    const double height =
-                        (static_cast<double>(data->heights[static_cast<usize>(y) * count + x]) -
-                         HeightfieldZeroHeight) *
-                        unit;
-                    settings.mHeightSamples[static_cast<usize>(x) * joltCount + y] =
-                        ToJoltLength(height);
-                }
-            }
-
-            const uint32 joltCells = joltCount - 1;
-            settings.mMaterialIndices.resize(static_cast<usize>(joltCells) * joltCells, 0);
-            if (!data->cellMaterials.IsEmpty()) {
-                for (uint32 y = 0; y + 1 < count; ++y) {
-                    for (uint32 x = 0; x + 1 < count; ++x) {
-                        settings.mMaterialIndices[static_cast<usize>(x) * joltCells + y] =
-                            data->cellMaterials[static_cast<usize>(y) * (count - 1) + x];
-                    }
-                }
-            }
-
-            // 모든 heightfield가 256칸 슬롯 재질 표를 쥔다(12.3절 — Jolt는 모든 번호가 표보다
-            // 작아야 하고, 표가 하나면 칸 번호를 버린다).
-            settings.mMaterials.reserve(HeightfieldMaterialCount);
-            for (uint32 slot = 0; slot < HeightfieldMaterialCount; ++slot) {
-                settings.mMaterials.push_back(new SlotPhysicsMaterial(static_cast<uint16>(slot)));
-            }
-
-            JPH::ShapeSettings::ShapeResult created = settings.Create();
-            if (created.HasError()) {
-                auto rejected = RejectHeightfield(created.GetError().c_str(), count,
-                                                  ErrorCode::InvalidArgument);
-                return Result<JPH::RefConst<JPH::Shape>>::Failure(rejected.Error());
+            auto created = CreateHeightfield(*element.heightfield, element.center);
+            if (!created) {
+                return Result<JPH::RefConst<JPH::Shape>>::Failure(created.Error());
             }
 
             return Result<JPH::RefConst<JPH::Shape>>::Success(
-                JPH::RefConst<JPH::Shape>(created.Get()));
+                JPH::RefConst<JPH::Shape>(created.Value()));
         });
 }
 
@@ -564,18 +530,20 @@ Result<LeafShape> MakeHeightfield(const BodyShapeElement& element, const Vec3d& 
 Result<LeafShape> MakeLeafShape(const BodyShapeElement& element, const Vec3d& scale,
                                 const Vec3d& magnitude, const BodyShapeOptions& options,
                                 float density, SharedShapeCache* cache) noexcept {
-    // 쿠킹 형상은 hull·삼각형 메시 원소만 받는다(BodyShapeElement 계약 — 조용히 무시하지 않는다).
+    // 쿠킹 형상은 hull·삼각형 메시·heightfield 원소만 받는다(BodyShapeElement 계약 — 조용히
+    // 무시하지 않는다).
     if (element.cooked && element.kind != BodyGeometryKind::Convex &&
-        element.kind != BodyGeometryKind::TriangleMesh) {
+        element.kind != BodyGeometryKind::TriangleMesh &&
+        element.kind != BodyGeometryKind::Heightfield) {
         Log::Warning(
             LogPhysics,
-            "Collision element of kind {Kind} has a cooked shape; only convex and triangle "
-            "mesh elements take cooked shapes",
+            "Collision element of kind {Kind} has a cooked shape; only convex, triangle mesh "
+            "and heightfield elements take cooked shapes",
             static_cast<uint32>(element.kind));
         return Result<LeafShape>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // deformable 표지는 삼각형 메시만 받는다(BodyShapeElement 계약 — 9.9.1절 PH9e2b1).
+    // deformable 마커는 삼각형 메시만 받는다(BodyShapeElement 계약 — 9.9.1절 PH9e2b1).
     if (element.deformable && element.kind != BodyGeometryKind::TriangleMesh) {
         Log::Warning(LogPhysics,
                      "Collision element of kind {Kind} is marked deformable; only triangle mesh "
@@ -654,7 +622,7 @@ Result<LeafShape> MakeLeafShape(const BodyShapeElement& element, const Vec3d& sc
         return MakeTriangleMesh(element, scale, options, cache);
 
     case BodyGeometryKind::Heightfield:
-        return MakeHeightfield(element, scale);
+        return MakeHeightfield(element, scale, options, cache);
 
     case BodyGeometryKind::None:
         break;
@@ -675,7 +643,7 @@ bool IsFiniteElement(const BodyShapeElement& element) noexcept {
            math::IsFinite(element.rotation.w);
 }
 
-// 부분 표가 원소를 빈틈없이 순서대로 덮고 relative가 유효한지다.
+// 부분 테이블이 원소를 빈틈없이 순서대로 덮고 relative가 유효한지다.
 bool ArePartsValid(Span<const BodyShapeElement> geometry, Span<const ShapePart> parts) noexcept {
     if (parts.IsEmpty() || parts.Size() > BodyWeldMaxParts) {
         return false;
@@ -701,32 +669,40 @@ void WarnHeightfieldRejected(const char* reason, uint32 samples) noexcept {
                  reason, samples);
 }
 
+const char* HeightfieldDataRejection(const HeightfieldData& data) noexcept {
+    const uint32 count = data.sampleCount;
+    if (count < HeightfieldMinSampleCount || count > HeightfieldMaxSampleCount) {
+        return "the sample count is out of range";
+    }
+
+    if (data.heights.Size() != static_cast<usize>(count) * count) {
+        return "the height count is not the sample count squared";
+    }
+
+    const usize cells = static_cast<usize>(count - 1) * (count - 1);
+    if (!data.cellMaterials.IsEmpty() && data.cellMaterials.Size() != cells) {
+        return "the cell material count is neither zero nor the cell count";
+    }
+
+    const Vec3d& sampleScale = data.sampleScale;
+    const bool positive = math::IsFinite(sampleScale.x) && math::IsFinite(sampleScale.y) &&
+                          math::IsFinite(sampleScale.z) && sampleScale.x > 0.0 &&
+                          sampleScale.y > 0.0 && sampleScale.z > 0.0;
+    if (!positive) {
+        return "the sample scale is not finite and positive";
+    }
+
+    return nullptr;
+}
+
 const char* HeightfieldRejection(const BodyShapeElement& element) noexcept {
     const HeightfieldData* data = element.heightfield.Get();
     if (data == nullptr) {
         return "the element has no heightfield data";
     }
 
-    const uint32 count = data->sampleCount;
-    if (count < HeightfieldMinSampleCount || count > HeightfieldMaxSampleCount) {
-        return "the sample count is out of range";
-    }
-
-    if (data->heights.Size() != static_cast<usize>(count) * count) {
-        return "the height count is not the sample count squared";
-    }
-
-    const usize cells = static_cast<usize>(count - 1) * (count - 1);
-    if (!data->cellMaterials.IsEmpty() && data->cellMaterials.Size() != cells) {
-        return "the cell material count is neither zero nor the cell count";
-    }
-
-    const Vec3d& sampleScale = data->sampleScale;
-    const bool positive = math::IsFinite(sampleScale.x) && math::IsFinite(sampleScale.y) &&
-                          math::IsFinite(sampleScale.z) && sampleScale.x > 0.0 &&
-                          sampleScale.y > 0.0 && sampleScale.z > 0.0;
-    if (!positive) {
-        return "the sample scale is not finite and positive";
+    if (const char* reason = HeightfieldDataRejection(*data)) {
+        return reason;
     }
 
     // 회전은 단위여야 한다(Jolt heightfield 높이 축은 고정이고, 비균일 scale 아래 회전은 형상
@@ -741,6 +717,80 @@ const char* HeightfieldRejection(const BodyShapeElement& element) noexcept {
     }
 
     return nullptr;
+}
+
+void FillHeightfieldMaterials(JPH::PhysicsMaterialList& out) noexcept {
+    out.clear();
+    out.reserve(HeightfieldMaterialCount);
+    for (uint32 slot = 0; slot < HeightfieldMaterialCount; ++slot) {
+        out.push_back(new SlotPhysicsMaterial(static_cast<uint16>(slot)));
+    }
+}
+
+// Rocks 표본 (x, y)를 Jolt 표본 (y, x)에 옮기고(전치 — 축 A), 높이는 (h − 32768) × sampleScale.z,
+// 양자화 범위는 uint16 전체로 고정한다(데이터와 무관한 양자화). 칸 재질은 256칸 슬롯 재질 테이블의
+// 번호이고 255는 구멍이다(Rocks 수정 mHoleMaterialIndex).
+Result<JPH::Ref<JPH::Shape>> CreateHeightfield(const HeightfieldData& data,
+                                               const Vec3d& center) noexcept {
+    using CreateResult = Result<JPH::Ref<JPH::Shape>>;
+    const uint32 count = data.sampleCount;
+    const Vec3d& sampleScale = data.sampleScale;
+    const uint32 joltCount = math::Max(count, HeightfieldMinLibrarySamples);
+    const double unit = sampleScale.z;
+    JPH::HeightFieldShapeSettings settings;
+    settings.mSampleCount = joltCount;
+    settings.mBlockSize = HeightfieldBlockSize;
+    settings.mBitsPerSample = HeightfieldBitsPerSample;
+    // Jolt 격자 x = Rocks Y(간격 sampleScale.y), y = Rocks X(간격 sampleScale.x), 높이 = Jolt
+    // Y(어댑터 J7).
+    settings.mScale = JPH::Vec3(ToJoltLength(sampleScale.y), 1.0f, ToJoltLength(sampleScale.x));
+    settings.mOffset = ToJoltDisplacement(center);
+    settings.mMinHeightValue = ToJoltLength(-static_cast<double>(HeightfieldZeroHeight) * unit);
+    settings.mMaxHeightValue =
+        ToJoltLength(static_cast<double>(HeightfieldMaxSample - HeightfieldZeroHeight) * unit);
+    // 구멍 칸이 있을 때만 구멍 번호를 단다(없으면 Jolt가 칸 재질을 읽지 않는 빠른 길).
+    bool holes = false;
+    for (const uint8 material : data.cellMaterials) {
+        holes = holes || material == HeightfieldHoleMaterial;
+    }
+
+    if (holes) {
+        settings.mHoleMaterialIndex = HeightfieldHoleMaterial;
+    }
+
+    settings.mHeightSamples.resize(static_cast<usize>(joltCount) * joltCount,
+                                   JPH::HeightFieldShapeConstants::cNoCollisionValue);
+    for (uint32 y = 0; y < count; ++y) {
+        for (uint32 x = 0; x < count; ++x) {
+            const double height =
+                (static_cast<double>(data.heights[static_cast<usize>(y) * count + x]) -
+                 HeightfieldZeroHeight) *
+                unit;
+            settings.mHeightSamples[static_cast<usize>(x) * joltCount + y] = ToJoltLength(height);
+        }
+    }
+
+    const uint32 joltCells = joltCount - 1;
+    settings.mMaterialIndices.resize(static_cast<usize>(joltCells) * joltCells, 0);
+    if (!data.cellMaterials.IsEmpty()) {
+        for (uint32 y = 0; y + 1 < count; ++y) {
+            for (uint32 x = 0; x + 1 < count; ++x) {
+                settings.mMaterialIndices[static_cast<usize>(x) * joltCells + y] =
+                    data.cellMaterials[static_cast<usize>(y) * (count - 1) + x];
+            }
+        }
+    }
+
+    // 모든 heightfield가 256칸 슬롯 재질 테이블을 쥔다(12.3절 — Jolt는 모든 번호가 테이블보다 작아야 하고,
+    // 테이블이 하나면 칸 번호를 버린다).
+    FillHeightfieldMaterials(settings.mMaterials);
+    JPH::ShapeSettings::ShapeResult created = settings.Create();
+    if (created.HasError()) {
+        WarnHeightfieldRejected(created.GetError().c_str(), count);
+        return CreateResult::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return CreateResult::Success(created.Get());
 }
 
 ElementRoles EffectiveElementRoles(const BodyShapeElement& element, BodyMotion motion) noexcept {
@@ -893,7 +943,7 @@ Result<JPH::RefConst<JPH::Shape>> MakeJoltShape(Span<const BodyShapeElement> geo
                 }
             }
 
-            // 표지는 body 몫 잎(단순 형상)이나 감싸기(hull·메시 — 안쪽은 공유라 표지가 없다)에
+            // 마커는 body 몫 잎(단순 형상)이나 감싸기(hull·메시 — 안쪽은 공유라 마커가 없다)에
             // 둔다.
             shape.SetUserData(PackElementUserData(tag));
             // 루트 공간 중심: relative로 옮긴 중심 × 루트 scale(UE
@@ -1055,7 +1105,7 @@ DofLock ResolveDofLock(const BodySettings* settings, SettingsDof projectDefault)
         }
 
         break;
-    // 축 평면: 법선 이동과 평면 안 두 축 회전을 잠근다(표지와 상관없이 — UE :893-898).
+    // 축 평면: 법선 이동과 평면 안 두 축 회전을 잠근다(마커와 상관없이 — UE :893-898).
     case DofMode::YZPlane:
         LockAxisPlane(0, true, true, allow);
         break;

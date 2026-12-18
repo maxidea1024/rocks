@@ -229,12 +229,6 @@ Result<void> AppendTriangleMesh(const BodyShapeElement& element,
 Result<void> AppendHeightfield(const BodyShapeElement& element, Array<Vec3d>& vertices,
                                Array<uint32>& indices) noexcept {
     const uint32 count = element.heightfield ? element.heightfield->sampleCount : 0;
-    // 쿠킹 heightfield는 아직 없다(PH13d) — body 만들기처럼 거부한다(조용히 원천을 쓰지 않는다).
-    if (element.cooked) {
-        physics::WarnHeightfieldRejected("cooked heightfield shapes are not supported", count);
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
     if (const char* reason = physics::HeightfieldRejection(element)) {
         physics::WarnHeightfieldRejected(reason, count);
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -284,15 +278,52 @@ Result<void> AppendHeightfield(const BodyShapeElement& element, Array<Vec3d>& ve
     return Result<void>::Success();
 }
 
+// 쿠킹 heightfield의 삼각형을 더한다(PhysicsModule 12.5절 PH13d): 형식이 맞으면 복원한 형상의
+// 삼각형(구멍 칸·라이브러리가 늘린 표본은 빠진다 — Rocks 수정), 다르면 개발 구성에 소스가 있으면
+// 소스 표본으로 꺼내고 아니면 거부다(body 만들기와 같은 판정).
+Result<void> AppendCookedHeightfield(const BodyShapeElement& element,
+                                     const PhysicsSettings& settings, Array<Vec3d>& vertices,
+                                     Array<uint32>& indices) noexcept {
+    const uint32 count = element.heightfield ? element.heightfield->sampleCount : 0;
+    auto runtime = physics::JoltRuntimeLease::Acquire();
+    if (!runtime) {
+        return Result<void>::Failure(runtime.Error());
+    }
+
+    physics::BodyShapeOptions options;
+    options.collisionMarginFraction = static_cast<double>(settings.collisionMarginFraction);
+    options.collisionMarginMax = static_cast<double>(settings.collisionMarginMax);
+    const physics::CookedDecision decision = physics::DecideCooked(
+        element, static_cast<bool>(element.heightfield), options, nullptr, "heightfield");
+    if (decision.use == physics::CookedUse::Reject) {
+        return Result<void>::Failure(decision.error);
+    }
+
+    if (decision.use == physics::CookedUse::Build) {
+        return AppendHeightfield(element, vertices, indices);
+    }
+
+    auto restored = physics::RestoreCookedShape(*element.cooked, JPH::EShapeSubType::HeightField);
+    if (!restored) {
+        physics::WarnHeightfieldRejected("cooked shape bytes could not be restored", count);
+        return Result<void>::Failure(restored.Error());
+    }
+
+    return AppendShapeTriangles(*restored.Value(), vertices, indices);
+}
+
 } // namespace
 
 Result<void> ExtractBodyElementSurface(const BodyShapeElement& element,
                                        const PhysicsSettings& settings, Array<Vec3d>& vertices,
                                        Array<uint32>& indices) noexcept {
     if (element.kind == BodyGeometryKind::Heightfield) {
-        // 원천 표본에서 바로 꺼낸다(물리 라이브러리 형상을 만들지 않는다 — Release에서도 된다).
+        // 소스 표본에서 바로 꺼낸다(물리 라이브러리 형상을 만들지 않는다 — Release에서도 된다).
+        // 쿠킹 형상은 복원해 삼각형을 받는다(12.5절 PH13d).
         SurfaceRollback rollback(vertices, indices);
-        Result<void> appended = AppendHeightfield(element, vertices, indices);
+        Result<void> appended = element.cooked
+                                    ? AppendCookedHeightfield(element, settings, vertices, indices)
+                                    : AppendHeightfield(element, vertices, indices);
         if (appended) {
             rollback.Keep();
         }

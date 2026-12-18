@@ -184,6 +184,9 @@ Result<void> CookConvexShape(Span<const Vec3d> points, const PhysicsSettings& se
         return Result<void>::Failure(created.Error());
     }
 
+    // hull은 슬롯 테이블을 싣지 않는다(메시를 구웠던 out을 다시 써도 복원이 CorruptData가 되지
+    // 않게 비운다 — heightfield 쿠킹과 같은 계약).
+    out.materialSlots.Clear();
     out.format =
         CurrentCookedShapeFormat(settings.collisionMarginFraction, settings.collisionMarginMax);
     return SaveCookedShape(*created.Value(), out);
@@ -239,6 +242,31 @@ Result<void> CookTriangleMeshShape(Span<const Vec3d> vertices, Span<const uint32
             static_cast<const physics::SlotPhysicsMaterial*>(material.GetPtr())->Slot());
     }
 
+    out.format =
+        CurrentCookedShapeFormat(settings.collisionMarginFraction, settings.collisionMarginMax);
+    return SaveCookedShape(*created.Value(), out);
+}
+
+Result<void> CookHeightfieldShape(const HeightfieldData& data, const PhysicsSettings& settings,
+                                  CookedShape& out) noexcept {
+    auto runtime = physics::JoltRuntimeLease::Acquire();
+    if (!runtime) {
+        return Result<void>::Failure(runtime.Error());
+    }
+
+    if (const char* reason = physics::HeightfieldDataRejection(data)) {
+        physics::WarnHeightfieldRejected(reason, data.sampleCount);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 쿠킹 형상은 원소 공간 원점이다(쿠킹 원소는 center 0 — 12.5절 PH13d).
+    auto created = physics::CreateHeightfield(data, Vec3d::Zero());
+    if (!created) {
+        return Result<void>::Failure(created.Error());
+    }
+
+    // 칸 번호가 곧 슬롯이라 슬롯 테이블을 싣지 않는다(복원이 256칸 테이블을 단다).
+    out.materialSlots.Clear();
     out.format =
         CurrentCookedShapeFormat(settings.collisionMarginFraction, settings.collisionMarginMax);
     return SaveCookedShape(*created.Value(), out);
@@ -364,7 +392,7 @@ Result<JPH::Ref<JPH::Shape>> CreateTriangleMesh(Span<const Vec3d> vertexValues,
 
     // 쓰는 슬롯을 처음 나온 순서로 압축 번호에 놓는다(7.1.32절 PH7b2 — Jolt 메시 재질 한도).
     // 조회표는 가장 큰 슬롯 번호까지다(deformable 원소는 자세마다 다시 만들므로 슬롯 번호 전체
-    // 크기 표를 매번 잡지 않는다 — 9.9.1절 PH9e2b1).
+    // 크기 테이블을 매번 잡지 않는다 — 9.9.1절 PH9e2b1).
     constexpr uint32 Unassigned = NumericLimits<uint32>::Max();
     JPH::Array<uint32> compactOf;
     JPH::Array<uint16> distinct;
@@ -488,7 +516,7 @@ Result<JPH::Ref<JPH::Shape>> RestoreCookedShape(const CookedShape& cooked,
         return RestoreResult::Failure(ErrorCode::CorruptData);
     }
 
-    // 첫 byte가 형상 종류다(Shape::SaveBinaryState). 모르는 종류 번호로 Jolt factory 표를 넘어
+    // 첫 byte가 형상 종류다(Shape::SaveBinaryState). 모르는 종류 번호로 Jolt factory 테이블을 넘어
     // 읽지 않게 복원 전에 확인한다.
     static_assert(sizeof(JPH::EShapeSubType) == 1, "cooked shapes start with a one-byte subtype");
     if (cooked.bytes.IsEmpty() ||
@@ -520,6 +548,15 @@ Result<JPH::Ref<JPH::Shape>> RestoreCookedShape(const CookedShape& cooked,
 
         restored.Get()->RestoreMaterialState(materials,
                                              static_cast<JPH::uint>(MaxMeshShapeMaterials));
+    }
+
+    // heightfield 칸 번호(8 bit)가 가리킬 256칸 슬롯 재질 테이블을 단다(12.5절 PH13d — 직렬화는
+    // 재질 목록을 싣지 않는다).
+    if (expected == JPH::EShapeSubType::HeightField) {
+        JPH::PhysicsMaterialList materials;
+        FillHeightfieldMaterials(materials);
+        restored.Get()->RestoreMaterialState(materials.data(),
+                                             static_cast<JPH::uint>(materials.size()));
     }
 
     return RestoreResult::Success(restored.Get());
