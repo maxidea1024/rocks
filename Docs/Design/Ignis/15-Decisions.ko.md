@@ -22,7 +22,7 @@
 | IGD12 | 라이트맵 텍스처는 LOD 그룹 규칙대로 스트리밍한다(9.7절) | UE 기본(`GAllowStreamingLightmaps` 거짓 — 상주): 큰 레벨의 메모리 예산을 넘는다. 계획 14.10절 "lightmap mip을 streaming budget에 포함" |
 | IGD13 | 라이트맵 UV가 없는 Static 메시는 굽기에서 가림·반사에 참여하고 라이트맵은 받지 않는다. 런타임은 볼륨 라이트맵(4.1·11.3절) | GPU Lightmass처럼 장면에서 뺌: 가림이 사라져 빛이 샌다 |
 | IGD14 | WorldSettings를 선행 단계 WT로 정식 구현하고 그 위에 레벨 굽기 설정을 둔다(14.1절) | LevelAsset 필드·프로젝트 설정에 임시로 둠: 없는 기반을 우회하는 임시안이다(사용자 결정 2026-12-16 — "임시로 하지 말고 정식 구현이 먼저") |
-| IGD15 | seam 값을 따로 맞추지 않는다(10.2절, UE와 같다) | 후처리에서 seam 양쪽을 최소 제곱으로 맞춤(개정 1): UE에 없는 추가이고 seam 표 캐시·풀이 비용이 들며 UE 결과와 멀어진다. 개정 1의 근거(GPU Lightmass seed가 가상 위치라 다름)는 리뷰에서 틀린 것으로 확인됐다 — GPU Lightmass seed도 라이트맵 안 위치다 |
+| IGD15 | seam 값을 따로 맞추지 않는다(10.2절, UE와 같다) | 후처리에서 seam 양쪽을 최소 제곱으로 맞춤(개정 1): UE에 없는 추가이고 seam 테이블 캐시·풀이 비용이 들며 UE 결과와 멀어진다. 개정 1의 근거(GPU Lightmass seed가 가상 위치라 다름)는 리뷰에서 틀린 것으로 확인됐다 — GPU Lightmass seed도 라이트맵 안 위치다 |
 | IGD16 | 볼륨 조명은 볼륨 라이트맵만(UE 5.8 기본). indirect lighting cache는 두지 않는다 | UE 옛 방식까지: UE도 기본이 아니고, 같은 역할의 형식이 둘이 된다 |
 | IGD17 | OIDN의 TBB 의존을 받아들이고 `IgnisWorker`에만 링크한다(14.4절) | 자체 denoiser: UE가 쓰는 OIDN `RTLightmap`과 같은 품질을 내기 어렵다(어려우면 외부 lib 규칙) |
 | IGD18 | Stationary 정적 그림자는 두 백엔드 모두 SDF(UE CPU Lightmass 기본)다. 면적 그림자는 선택(7.5절) | GPU Lightmass식(SDF 없음, 가림 값): UE 런타임 형식(9.3절)의 뜻과 맞지 않고 그림자 경계 upsample 품질이 떨어진다 |
@@ -32,7 +32,7 @@
 | IGD23 | 조명 시나리오는 여러 벌 가운데 한 벌을 고르는 것만 한다(UE Lighting Scenario와 같다). 라이트맵·볼륨 라이트맵 여러 벌을 시간대에 따라 섞는 혼합은 하지 않는다(사용자 결정 2026-12-16 — "라이트맵 블렌딩은 고려하지마. 현실적으로 무리가 따르는듯") | 낮·밤 혼합: 벌 수만큼 메모리·스트리밍 예산, 두 벌 표본 셰이더, Stationary 그림자 마스크·반사 capture 밝기까지 섞어야 해 비용이 크다. 계획 14.10절 LT04의 "혼합" 사례는 이 결정으로 뺀다 |
 | IGD22 | LOD는 UE와 같이 LOD 원본이 있으면 LOD마다 굽고, 자동 생성 LOD만 있으면 LOD 0을 공유한다(4.1절) | 늘 LOD 0만 굽고 공유(개정 1): 가져온 LOD는 UV·형상이 달라 조명이 틀린다 |
 | IGD24 | 라이트맵 atlas 텍스처는 `LevelLightingData` 옆 별도 `Texture2D` 패키지이고 ImportRecord 소유자가 `LevelLightingData`다(14.6.4절, Font FD18과 같다) | UE처럼 `_BuiltData` 패키지 안 하위 텍스처: Rocks 에셋 규칙(Asset의 Outer는 Package, 패키지당 대표 에셋 하나 — 에셋 시스템 6.1절)과 맞지 않고, 쿠킹 처리기·스트리밍·컴포넌트 로더가 대표 에셋 단위다 |
-| IGD25 | `LevelAsset.lightingData`는 Soft 참조이고 게임 레벨 로더가 레벨과 함께 읽는다(14.6.7절). World에는 AssetId만 넘기고 등록부가 lease를 얻어 표를 복사한다(14.6.6·14.6.8절) | Hard 참조: 자료 실패가 레벨 적재 실패가 되어 미구움 규칙(13.8절)과 맞지 않는다. World에 에셋 객체 handle: Registry가 달라 수명이 맞지 않는다(에셋 시스템 6.1절) |
+| IGD25 | `LevelAsset.lightingData`는 Soft 참조이고 게임 레벨 로더가 레벨과 함께 읽는다(14.6.7절). World에는 AssetId만 넘기고 등록부가 lease를 얻어 테이블을 복사한다(14.6.6·14.6.8절) | Hard 참조: 자료 실패가 레벨 적재 실패가 되어 미구움 규칙(13.8절)과 맞지 않는다. World에 에셋 객체 handle: Registry가 달라 수명이 맞지 않는다(에셋 시스템 6.1절) |
 | IGD26 | LQ 라이트맵 디코딩의 LogL은 인코딩(Lightmass `GetLUVW`)과 같은 휘도 계수 0.3·0.59·0.11로 구한다(14.6.5절). CPU 디코딩과 RS7e 셰이더가 이 계수를 직접 쓴다 | UE 5.8 셰이더의 `Luminance()`: 기본이 작업 색 공간 계수(0.2126·0.7152·0.0722)라 Lightmass가 0.3·0.59·0.11로 인코딩한 값과 어긋나 색 있는 빛의 LQ 밝기가 달라진다. 인코딩과 디코딩은 같은 계수여야 왕복이 맞는다 |
 | IGD27 | Level 인스턴스의 볼륨 라이트맵은 주 Level 자료 안에 인스턴스마다 따로 두고(`VolumeLightmapEntry::levelInstance`) 등록부가 인스턴스 Guid로 찾는다(14.6.8절). UE는 소유 Level 볼륨 하나에 합치고 소유자가 아닌 Level은 볼륨을 장면에 넣지 않는다(`EN/Private/Level.cpp:3486–3490, 3739–3743`) | 인스턴스를 내리면 그 벽돌도 빠져야 한다(UE는 내린 인스턴스 자리의 벽돌이 남는다) |
 
@@ -66,8 +66,10 @@
 
 ### 15.3 개정 기록
 
+- 개정 11(2026-12-18): IG1b2 리뷰 반영(15.4절 리뷰 5) — 주 Level은 레벨 listener 알림 안에서도 `MainLevel()`(14.6.6절 — 주 편입은 `Adopted` 앞, 파괴는 `Removing` 뒤), 자료를 내린 뒤 남은 자료가 있으면 인스턴스 Level 재알림(14.6.8절에 적음), 알림 안 `BindManager` Busy, 올린 자료 옮기기에 할당 없음, 시험 다섯(손상·훑기·기다리던 Level 내리기·재알림·칸마다 사본).
+- 개정 10(2026-12-18): IG1b2 구현 — `StaticLightingWorld` 모듈(`LevelLightingRegistry`·찾기 결과 넷·`LightingValidityProvider`·`MakeLightBakeKey`, 관측 값 `LevelLightingRegistryStats`), 테이블 검색 공용 함수 `StaticLighting/LevelLightingSearch.h`, `World::IsLevelPendingDestroy`(레벨 패키지 06장 개정 12). 실림: EngineTests·Commandlet·RocksStrata(`DynamicModules`·`StrataRuntimeModules`). 시험 `StaticLightingWorld_` 10개.
 - 개정 9(2026-12-18): IG1b1 리뷰 반영(15.4절 리뷰 3) — 14.6.6절 `Removing`은 `Adopted`를 받은 Level만, 알림 안 `DestroyLevel` Busy. 로더 시험에 준비 callback 실패(TypeMismatch)·동기 준비 경로, 편집 저장 값을 새 집합으로 다시 읽기.
-- 개정 8(2026-12-18): 14.6.8절 IG1b2 세부(선 리뷰 15.4절 리뷰 4 반영) — 늦은 묶기 기다림 목록, 손상·형 불일치 Warning(상주 경로는 등록부가 형 판정), 공유 통지 창, 찾기 결과 구조체(`const AssetLease*` 포함)와 유효 기간(그 자료의 `Unregistering`까지 — 자료마다 고정 주소), bulk 읽기 두 길(패키지 안 `BulkBytes`·sidecar `OpenStreamedBulk`), 인스턴스 Level 볼륨을 인스턴스 Guid로 찾기(`FindVolume`, `isBase` — IGD27), 바뀜 알림을 대상 Level마다 `Registered`·`Unregistering`으로 하고 자료를 올리고 내릴 때 편입된 인스턴스 Level 전부에 알림(처음 적은 "늦게 온 경우만·내릴 때 없음"은 렌더러가 Adopted 순서·볼륨 빼기를 놓치므로 정정), 유효성 hook이 컴포넌트를 받음, 훑기는 파괴 대기 Level을 건너뜀(`World::IsLevelPendingDestroy`), 표 검색 공용 함수, 관련 광원이 광원 표에 없으면 무효, 모듈을 싣는 대상. 11.3.1절 hook 위치를 `StaticLightingWorld`로 정정.
+- 개정 8(2026-12-18): 14.6.8절 IG1b2 세부(선 리뷰 15.4절 리뷰 4 반영) — 늦은 묶기 기다림 목록, 손상·형 불일치 Warning(상주 경로는 등록부가 형 판정), 공유 통지 창, 찾기 결과 구조체(`const AssetLease*` 포함)와 유효 기간(그 자료의 `Unregistering`까지 — 자료마다 고정 주소), bulk 읽기 두 길(패키지 안 `BulkBytes`·sidecar `OpenStreamedBulk`), 인스턴스 Level 볼륨을 인스턴스 Guid로 찾기(`FindVolume`, `isBase` — IGD27), 바뀜 알림을 대상 Level마다 `Registered`·`Unregistering`으로 하고 자료를 올리고 내릴 때 편입된 인스턴스 Level 전부에 알림(처음 적은 "늦게 온 경우만·내릴 때 없음"은 렌더러가 Adopted 순서·볼륨 빼기를 놓치므로 정정), 유효성 hook이 컴포넌트를 받음, 훑기는 파괴 대기 Level을 건너뜀(`World::IsLevelPendingDestroy`), 테이블 검색 공용 함수, 관련 광원이 광원 테이블에 없으면 무효, 모듈을 싣는 대상. 11.3.1절 hook 위치를 `StaticLightingWorld`로 정정.
 - 개정 7(2026-12-18): IG1a 리뷰 반영(15.4절 리뷰 2) — 14.6.4절 `Validate` 넘침 검사·벽돌 층 규칙·atlas 없는 그림자 mask, 15.2절 `Float3Packed` 아주 작은 값과 큰 값 byte 변환.
 - 개정 6(2026-12-18): IG1b를 IG1b1(World·LevelAssets·LevelAssetsEditor 경로)·IG1b2(`StaticLightingWorld`)로 나눔. 14.6.6절 레벨 listener가 알리지 않는 경우(CreateLevel·persistent·EndPlay·Shutdown)와 선언 위치, 14.6.7절 로더가 조명 자료를 요청하는 때(`LevelAsset` 상주 뒤)·동기 경로, 사본 저장 정정(`LevelCopyFields`는 `lightingData`를 쓰지 않는다)과 복제 칸 맞바꿈. 레벨 패키지 문서 개정 20·06장 개정 11(병합 때 LevelScript LS2가 10을 먼저 씀).
 - 개정 5(2026-12-18): IG1a 구현 반영(14.6절) — `StaticLighting` 의존에 GraphicsTypes, `Mat4`·`Mat4d` 리플렉션 미러(CoreTypeBindings), `shadowMapChannel` int32, 볼륨 층 `pixelFormat` uint8 번호와 층별 받는 형식, `atlases`는 StructRefArray, `Validate`는 등록부·쿠킹 처리기가 부름(에셋 단위 자동 hook 없음), `DecodeStaticShadow` 인자(표본 거리), SH 정규화 배율 함수, LQ 디코딩 휘도 계수(IGD26), Strata 런타임 모듈에 `StaticLighting`.
@@ -78,6 +80,18 @@
 
 ### 15.4 리뷰
 
+리뷰 5(2026-12-18, IG1b2 구현, 서브에이전트 하나, 읽기 전용):
+
+| 지적 | 반영 |
+| --- | --- |
+| 상주 경로 편입 알림 안에서 주 Level 볼륨 `isBase`가 거짓(World가 알림 뒤에 주 Level을 정하고 파괴 때 알림 앞에서 지움) | World가 주 편입은 `Adopted` 앞, 파괴는 `Removing` 뒤에 주 Level을 바꿈(14.6.6절), 알림 안 `isBase` 시험 |
+| 자료를 내린 뒤 인스턴스 Level 재알림이 스펙에 없고 시험도 없음 | 14.6.8절에 적음, 자료 둘 중 하나를 내리는 시험 |
+| 올린 자료를 끝으로 옮길 때 할당 실패면 순서가 바뀌어 늦게 올린 자료가 이김 | 뒤 자료를 한 칸씩 당겨 할당 없음 |
+| 손상 자료·Initialize 훑기·기다리던 Level 내리기 시험 없음 | 시험 셋 더함 |
+| 사본 주석이 "칸마다 본다"지만 시험은 일부 칸만, World 종료 뒤 확인이 늘 참 | `SameValue` 칸마다 비교 시험, 종료 뒤 남은 lease 0 확인 |
+| 알림 안 `BindManager`가 자료 순서를 바꿈 | 알림 중 Busy, 알림 안에서는 찾기만(문서) |
+| 주석 줄바꿈 깨짐 | 고침 |
+
 리뷰 4(2026-12-18, 14.6.8절 IG1b2 설계, 서브에이전트 하나, 읽기 전용):
 
 | 지적 | 반영 |
@@ -87,7 +101,7 @@
 | `OpenStreamedBulk`는 패키지 안 bulk에 Unsupported | 패키지 안은 `With` + `Package::BulkBytes`, sidecar는 `OpenStreamedBulk` |
 | Deinitialize 뒤 늦은 callback이 소멸한 등록부를 건드림 | 공유 통지 창(inbox), 내린 뒤 `Cancelled`는 Warning 없음 |
 | 인스턴스 Level 볼륨이 UE와 다른데 기록 없음, 합치기 기준 볼륨 표시 없음 | IGD27·15.2절, `VolumeLightmapFound::isBase` |
-| 유효성 hook이 컴포넌트를 받지 않아 지문을 못 냄 | hook과 `FindValid*`가 컴포넌트를 받음, 키만 아는 관련 광원은 Ignis 표(IG3) |
+| 유효성 hook이 컴포넌트를 받지 않아 지문을 못 냄 | hook과 `FindValid*`가 컴포넌트를 받음, 키만 아는 관련 광원은 Ignis 테이블(IG3) |
 | 상주 경로 형 판정 없음, 훑기가 파괴 대기 Level을 올림, 11.3.1절 hook 위치, 중복 키 드러남 알림 | 등록부 형 판정, `World::IsLevelPendingDestroy`, 정정, "알리지 않음" 명시 |
 | 시험 목록 빠짐 9건 | 시험 목록에 더함 |
 

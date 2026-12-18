@@ -72,7 +72,7 @@ public sealed class CommandletHost : ModuleRules
         PublicDependencies = ["Core", "Launch", "TraceAnalysis", "Crypto", "Compression", "HostConfig", "AssetRuntime", "AssetCommandlets", "Animation",
             "Texture", "UnrealExchange", "UsdImporter", "GltfImporter", "NodeGraphTools", "ShaderCompiler", "TextureTools", "MeshTools", "AnimationTools", "Collision",
             "Engine", "Gameplay", "Physics", "Navigation", "EngineAssets", "PlatformWindow", "RenderBase", "RenderGraph", "ShaderCore", "D3D12Graphics", "D3D11Graphics", "MetalGraphics",
-            "VulkanGraphics", "OpenGLGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "EngineAudio", "AudioAssets", "AudioTools", "SoundGraph", "SoundGraphTools", "CurveAssets", "CurveAssetTools", "CurveAtlas", "CurveAtlasTools", "LevelAssets", "LevelAssetsEditor", "ScriptLevelHooks", "Prefab", "PrefabEditor", "Terrain", "StaticLighting", "ProductAssetHooks", "ProductAssetImporters", "ProductCookProcessors", "WorldIntegration", "Material", "MaterialCook",
+            "VulkanGraphics", "OpenGLGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "EngineAudio", "AudioAssets", "AudioTools", "SoundGraph", "SoundGraphTools", "CurveAssets", "CurveAssetTools", "CurveAtlas", "CurveAtlasTools", "LevelAssets", "LevelAssetsEditor", "ScriptLevelHooks", "Prefab", "PrefabEditor", "Terrain", "StaticLighting", "StaticLightingWorld", "ProductAssetHooks", "ProductAssetImporters", "ProductCookProcessors", "WorldIntegration", "Material", "MaterialCook",
             "SplashScreen", "UiCore", "UiFramework", "UiRender", "RendererShaders", "Renderer", "TextCatalog", "LocalizationTools", "UiWidget", "UiScreens", "UiWorld", "UiSampleContent", "UiAssetTools"]
     };
 }

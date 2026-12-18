@@ -92,6 +92,7 @@ public:
 - **작업 수준 계수**(`ForTask`)는 작업의 계수 모양을 만든다. 작업마다 하나다. 이미 있으면 `AlreadyExists`. 작업이 끝났으면 `ScopeClosed`.
 - **구간 계수**(`scope.MakeCounter`)는 만들 때의 현재 구간(`stepSerial`)을 채운다. 작업마다 동시에 하나이고, 이미 살아 있는 구간 계수가 있으면 `AlreadyExists`. 바인딩이 없거나 Secondary면 아무 일도 하지 않는 계수를 돌려준다.
   - 그 구간이 끝난 뒤(`EnterStep`·범위 소멸)의 `Add`는 무시된다. 스냅샷은 `stepSerial`이 다르면 계수를 쓰지 않는다.
+  - 스냅샷은 구간 계수의 완료 수·총량을 `stepDone`·`stepTotal`로 보인다(개정 9). 계수가 지금 가장 안쪽 발행 구간(`stepSerial`이 같음)의 것이고 아직 놓지 않았을 때만 값이 있다. 작업 수준 계수가 있거나(모양 Count — 5.4절) 아니면 둘 다 0이다(`stepDone`은 `stepTotal`로 자른다). 구간 비율의 판정에 "놓지 않음"을 더한 것이다(비율은 계수를 놓아도 그 단계 몫을 유지한다). 완료 수를 먼저(Acquire), 총량을 나중에 읽고 `Add`·`AddTotal`은 Release로 더한다. 그래서 한 스레드가 `AddTotal` 뒤 `Add`하면 읽는 쪽이 새 완료 수와 옛 총량을 섞어 남은 수를 작게 보지 않는다. 남은 개수를 문구에 보이는 받는 쪽(시작 화면 7.2절 3 — UE `FShaderCompilingManager`의 "Compiling Shaders (N)")이 쓴다. 프로세스 경계(10장 JSONL)로는 보내지 않는다(부모 쪽 하위 작업은 0).
 - `Add`·`AddTotal`은 원자 더하기이고 UI 스레드 펌프 조건(6.3절) 말고는 다른 일을 하지 않는다.
 
 ### 6.5 병렬 작업

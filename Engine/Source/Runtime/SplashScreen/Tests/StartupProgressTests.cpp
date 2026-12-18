@@ -185,6 +185,41 @@ TEST(StartupProgress_SplashSourceFollowsSteps) {
     source.release(source.context);
 }
 
+// 시험 8c(개정 11): 단계 계수가 남아 있으면 문구 뒤에 남은 수가 붙고(큰 수는 자리 구분), 다 더하면
+// 빠진다. 다음 단계에는 수가 없다.
+TEST(StartupProgress_StepCounterShowsRemainingJobs) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    auto startup = fixture.Begin();
+    REQUIRE(startup);
+    StartupProgress& progress = startup.Value();
+    auto made = progress.MakeSplashSource(fixture.allocator, TextContextSnapshot::Source());
+    REQUIRE(made);
+    const SplashStatusSource source = made.Value();
+    Poller poller{source, {}};
+    progress.Enter(StartupStep::HostServices);
+    progress.Enter(StartupStep::Engine);
+    CHECK(poller.Next().Message() == StringView("Starting the engine"));
+    auto counter = progress.MakeStepCounter(1500);
+    REQUIRE(counter);
+    counter.Value().Add(266);
+    CHECK(poller.Next().Message() == StringView("Starting the engine (1,234)"));
+    counter.Value().Add(1233);
+    CHECK(poller.Next().Message() == StringView("Starting the engine (1)"));
+    counter.Value().Add();
+    CHECK(poller.Next().Message() == StringView("Starting the engine"));
+    counter.Value().AddTotal(3);
+    CHECK(poller.Next().Message() == StringView("Starting the engine (3)"));
+    // 계수를 놓으면 같은 단계에서도 수가 빠진다.
+    counter = Result<ProgressCounter>::Success(ProgressCounter());
+    CHECK(poller.Next().Message() == StringView("Starting the engine"));
+    progress.Enter(StartupStep::FirstFrame);
+    CHECK(poller.Next().Message() == StringView("Showing the first frame"));
+    progress.Finish();
+    CHECK(poller.Next().status.finished);
+    source.release(source.context);
+}
+
 // 시험 8b(7.2a절): 이름으로 싣는 모듈마다 단계 안 구간 문구 "Loading module X"가 보이고 모듈 수만큼
 // 비율이 오른다. 넘친 칸은 문구만 바꾸고, 긴 이름은 code point 경계에서 자른다.
 TEST(StartupProgress_ModuleLoadsReportEachModule) {

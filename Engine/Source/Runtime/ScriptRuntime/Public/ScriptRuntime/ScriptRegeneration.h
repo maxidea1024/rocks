@@ -53,6 +53,7 @@ struct ScriptRegenerationOutcome {
 // 안에서 순서대로 부른다:
 //   Capture(옛 객체들) → [VM 값 보관] → End(옛 객체들) → [VM 적용·확정] →
 //   객체마다 Spawn → [VM 값 복원] → 객체마다 Restore → [참조 교체] → 객체마다 Finish → Reset
+// (Finish는 FinishesLast가 거짓인 객체 먼저, 참인 객체를 나중에 — 각 무리 안은 묶음 순서)
 // 실패 정리는 Discard(새 객체)다. 모두 Registry 소유 스레드에서, VM 실행 밖에서 불린다(End·
 // Finish는 스크립트 hook을 돌린다). 처리기는 떼기 전까지(ScriptRuntime::SetRegenerationHandler)
 // runtime보다 오래 살아야 한다.
@@ -87,6 +88,14 @@ public:
     // 정리한다(호출자는 Discard하지 않는다 — 예: World FinishSpawning은 실패한 Actor를 Spawn
     // 실패처럼 정리한다).
     virtual Result<void> Finish(ObjectHandle fresh) noexcept = 0;
+
+    // 새 객체 fresh를 묶음의 다른 객체가 모두 Finish한 뒤에 끝낼지다(42장 ls3-D4 — 예: World의
+    // LevelScript는 같은 Level의 Actor가 깨어난 뒤에 깨어난다, LevelScript LD8). Restore·참조 교체
+    // 뒤, Finish 전에 부른다(읽기). 기본은 거짓(묶음 순서 그대로)이다.
+    virtual bool FinishesLast(ObjectHandle fresh) noexcept {
+        static_cast<void>(fresh);
+        return false;
+    }
 
     // 끝내지 못한 새 객체를 버린다(실패 정리 — 실패는 처리기가 원인을 로그로 남긴다).
     virtual void Discard(ObjectHandle fresh) noexcept = 0;

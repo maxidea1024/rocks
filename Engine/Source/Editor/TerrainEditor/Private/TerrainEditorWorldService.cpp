@@ -145,6 +145,7 @@ void TerrainEditorWorldService::PackagesChanged(void* context, World& world,
     auto& self = *static_cast<TerrainEditorWorldService*>(context);
     if (TerrainEditorMerge* merge = self.Find(world)) {
         merge->ReservePaintLayersChanged(packages);
+        merge->ReservePhysicalMaterialsChanged(packages);
     }
 }
 

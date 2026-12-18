@@ -25,7 +25,7 @@ inline constexpr uint32 LevelLightingDataFormatVersion = 1;
 // IGD25). atlas 텍스처는 별도 Texture2D 패키지이고 이 에셋이 Hard로 참조한다(결정 IGD24). 레벨
 // 인스턴스의 결과도 주 Level의 자료에 든다.
 //
-// 표 규칙(Validate가 확인한다):
+// 테이블 규칙(Validate가 확인한다):
 // - instances: (key, lod) 오름차순, 중복 없음, key는 0이 아니다. atlas는 NoLightmapAtlas 또는
 //   atlases 번호, shadowChannelMask는 bit 0–3만.
 // - lights: key 오름차순, 중복 없음, key는 0이 아니다. shadowMapChannel −1–3, 깊이 맵은 비었거나
@@ -33,7 +33,7 @@ inline constexpr uint32 LevelLightingDataFormatVersion = 1;
 // - volumes: levelInstance 오름차순(GuidLess), 중복 없음. 층 형식과 byte 수가 차원에 맞고(빈 층
 //   허용), brickSize가 0이면 벽돌 층이 모두 빈다.
 //
-// 에디터 데이터 빌드만 가진 머리(bakeSceneRevision·checksum·seed·backendVersion·
+// 에디터 데이터 빌드만 가진 헤더(bakeSceneRevision·checksum·seed·backendVersion·
 // levelFingerprint)는 굽기 재현과 최신성 판단(3.5·12.5절)에 쓰고 쿠킹 패키지에는 없다. 백엔드
 // 종류·품질 등급·설정 snapshot 칸은 IG3가 더하고 형식 판을 올린다.
 //
@@ -88,13 +88,13 @@ public:
     ROCKS_PROPERTY(ReadOnly, DisplayOnly, Category = "Lighting Data")
     Array<VolumeLightmapEntry> volumes;
 
-    // 표 규칙(머리 주석)과 형식 판을 확인한다. 객체를 바꾸지 않는다. 오류: 형식 판이 다르거나 규칙
-    // 위반이면 CorruptData다(읽은 자료의 손상 — 13.8절). 등록부(StaticLightingWorld)는 올리기 전에,
-    // 쿠킹 처리기는 쓰기 전에 부른다.
+    // 테이블 규칙(헤더 주석)과 형식 판을 확인한다. 객체를 바꾸지 않는다. 오류: 형식 판이 다르거나
+    // 규칙 위반이면 CorruptData다(읽은 자료의 손상 — 13.8절). 등록부(StaticLightingWorld)는 올리기
+    // 전에, 쿠킹 처리기는 쓰기 전에 부른다.
     Result<void> Validate() const noexcept;
 
-    // (key, lod) 인스턴스 결과다(이분 탐색). 없으면 null이다. 표가 정렬되어 있어야 맞다(Validate
-    // 뒤).
+    // (key, lod) 인스턴스 결과다(이분 탐색 — LevelLightingSearch.h의 같은 검색). 없으면 null이다.
+    // 테이블이 정렬되어 있어야 맞다(Validate 뒤).
     const LightmapInstanceEntry* FindInstance(const LightBakeKey& key, uint32 lod) const noexcept;
 
     // key 광원 결과다(이분 탐색). 없으면 null이다.

@@ -181,6 +181,9 @@ private:
                                                             UserWidget&) noexcept) noexcept;
     // Destruct 순서다(UE NativeDestruct): 애니메이션 정지 → 사용자 OnDestruct → 확장 OnDestruct.
     void RunDestruct(ObjectRegistry& objects) noexcept;
+    // Element가 호스트 묶음 있는 트리에 붙은 뒤 첫 배치 전에 확장 OnHostAttached를
+    // 부른다(Construct된 동안만 — 53.5.2절 8항). UserWidgetRoot가 UserWidgetTeardown을 거쳐 부른다.
+    void NotifyHostAttached(ObjectRegistry& objects) noexcept;
     ROCKS_PROPERTY(Transient, ReadOnly, Name = "extensions")
     ObjectRefArray<UserWidgetExtension> extensions_;
     // 확장이 지금 PreConstruct·Construct된 상태다(UE bAreExtensionsPreConstructed·Constructed —
