@@ -140,7 +140,10 @@ LZ5도 하위 단계로 나눈다(2026-12-16). 메타데이터(LZ5a)는 현지�
 | LZ5c3d2a | override payload 안 Text 읽기(7.3절 "LZ5c3d2a 구현 규칙"): ObjectSerialization `ScanWireTexts`, Prefab `ScanPrefabOverrideTexts`(자리 `kind`·`index`, opaque 수) |
 | LZ5c3d2b | 본문 모으기(7.3절 "LZ5c3d2b 구현 규칙"): 새 Developer 모듈 `AssetTextSource`, `GatherWorldBodyTexts`(레벨·Prefab 본문을 임시 Registry에 풀어 노드마다 모으기), `GatherAssetTexts`의 `node` 접두 |
 | LZ5c3d2c | override 모으기(7.3절 "LZ5c3d2c 구현 규칙"): Prefab `PrefabGraphStage` 공개 이동(이동 커밋), `GatherPrefabOverrideTexts`(집합을 원형에 펼쳐(`ExpandPrefabOverrideSet`) 모으고 기준·nested 원형과 id·원문이 같은 문구 빼기, `ScanPrefabOverrideTexts` 앞 거르기, 노드 글자 `<site>\|<경로>\|<NodeGuid>`) |
-| LZ5c3d2d | 공급 클래스(같은 모듈 — 필요한 것은 생성자로): 열거·열기·종류별 모으기·닫기 |
+| LZ5c3d2d | 공급 클래스(같은 모듈 — 필요한 것은 생성자로): 열거·열기·종류별 모으기·닫기 — 7.3절 "LZ5c3d2d 구현 규칙" |
+| LZ5c3d2d1 | `GatherWorldBodyTexts`의 레벨 배치 꺼내기(`levelPlacements` — 복제) |
+| LZ5c3d2d2 | 원형별 빼기 열쇠 `PrefabArchetypeTexts`·`GatherPrefabArchetypeTexts`, `PrefabOverrideTextInput::archetypeTexts` |
+| LZ5c3d2d3 | `EditorPackageTextSource`(AssetService·EditorPackageSet·편집기 원형 공급)·`EditorPackageTextSourceSession` |
 | LZ5c3d2e | Strata 등록(Strata 세션): `RunStrataTextSync`의 `context.assets`·Build.cs 의존 |
 | LZ5c3e | `text-check` 에셋 행(에셋 간 같은 id·CodeLiteral 키 없음)·`text-fix-ids` |
 | LZ5d | 언어별 에셋 판(6.5절): `Content/Localized/<언어>/` 경로 해석기(언어 사슬 순, 언어를 바꾸면 해석 cache만 다시), 형식 불일치 쿠킹 오류, `text-check --assets`, 지정 언어 판만 쿠킹(에셋 세션과 맞춤) |
