@@ -155,7 +155,14 @@ LZ5도 하위 단계로 나눈다(2026-12-16). 메타데이터(LZ5a)는 현지�
 | LZ5c3e2b1c | writer `reissuedTexts`·목록과 함께 `bulkReplacement`, `EditorPackageSet::ReissueTextIds`(저장 판정·쓰기 길, 열린 패키지 Busy, 바뀐 것 없음 NotFound, 교체 직전에 연 패키지 닫기, `/Engine` 받음)와 `AssetService::ReissueTextIds`(경로·expected — WrongContext) |
 | LZ5c3e2b2 | `text-fix-ids --apply`: `TextSyncAssetWriter` interface, context `writer`, 에셋별 쓰기·출력·끝줄(가짜 writer 시험) |
 | LZ5c3e2b3 | Strata 명령 모드가 세션 서비스로 writer를 구현하고 DB 잠금을 쥔다(Strata 몫) |
-| LZ5d | 언어별 에셋 판(6.5절): `Content/Localized/<언어>/` 경로 해석기(언어 사슬 순, 언어를 바꾸면 해석 cache만 다시), 형식 불일치 쿠킹 오류, `text-check --assets`, 지정 언어 판만 쿠킹(에셋 세션과 맞춤) |
+| LZ5d | 언어별 에셋 판(6.5절): `Content/Localized/<언어>/` 경로 해석기(언어 사슬 순, 언어를 바꾸면 해석 cache만 다시), 형식 불일치 쿠킹 오류, `text-check --assets`, 지정 언어 판만 쿠킹(에셋 세션과 맞춤) — 나눔은 6.5절 "LZ5d 나눔" |
+| LZ5d1 | 판 경로 규칙 AssetDatabase `LocalizedAssetPath.h`(가르기·원본 경로·언어 폴더 검사)와 `text-check --assets`(판 경로 오류·언어별 빠진 판 목록 — 6.5절 "LZ5d1 구현 규칙") |
+| LZ5d2 | 쿠킹 매니페스트 짝 테이블·지정 언어 판만 쿠킹·대표 타입 불일치와 판 경로 오류는 쿠킹 오류(에셋·쿠킹 세션과 맞춤) |
+| LZ5d2a | 매니페스트 형식 9: 짝 테이블 모델·byte 배치·검증 칸 여섯·시험(6.5절 "LZ5d2a 구현 규칙", 렌더 세션 알림·재쿠킹 공지) |
+| LZ5d2b | 쿠커: 판을 원본과 짝지어 테이블 채우기, `Localization.cultures`의 판만 쿠킹, 타입 불일치·판 경로 오류는 쿠킹 오류 |
+| LZ5d3 | AssetRuntime 해석기와 `AssetManager` 요청·의존 로드의 AssetId 바꾸기, 언어를 바꾸면 표만 다시(엔진 런타임 세션과 맞춤) |
+| LZ5d4 | TextService 언어 → AssetManager 해석기 연결 |
+| LZ5d5 | 에디터 원천 매니페스트의 짝 테이블과 미리보기 언어(LZ5e와 함께) |
 | LZ5e | 에디터 미리보기 언어 메뉴(8.4절): 게임 미리보기 언어 고르기 UI, Tryout 창 subtree 연결(ST10e) |
 
 ### 11.2 순서와 선행

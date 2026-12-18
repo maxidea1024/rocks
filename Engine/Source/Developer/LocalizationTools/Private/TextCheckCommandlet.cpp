@@ -31,8 +31,9 @@ namespace {
 constexpr StringView TextCheckName = "text-check";
 constexpr StringView TextCheckUsageText =
     "usage: text-check [--root=<repository folder>] [--project=<project folder>] "
-    "[--cultures=<tag>,<tag>...] [--strict] [--invariants]\n";
+    "[--cultures=<tag>,<tag>...] [--strict] [--invariants] [--assets]\n";
 constexpr StringView TextCheckCulturesOption = "--cultures=";
+constexpr StringView TextCheckAssetsOption = "--assets";
 constexpr StringView TextCheckInvariantsOption = "--invariants";
 constexpr StringView TextCheckStrictOption = "--strict";
 constexpr char TextCheckCultureSeparator = ',';
@@ -203,6 +204,13 @@ public:
             }
         }
 
+        if (localizedAssets_) {
+            auto reported = tool_.ReportLocalizedAssets(*assets_, cultures_.View(), errors_);
+            if (!reported || reported.Value() != TextCheckCommandSuccess) {
+                return reported;
+            }
+        }
+
         for (const CultureTag& culture : cultures_) {
             auto checked = CheckCulture(culture);
             if (!checked) {
@@ -356,6 +364,19 @@ private:
                 }
 
                 strict_ = true;
+                continue;
+            }
+
+            if (arg == TextCheckAssetsOption) {
+                if (localizedAssets_) {
+                    return tool_.Usage("--assets is given twice");
+                }
+
+                if (assets_ == nullptr) {
+                    return tool_.Usage("--assets needs a host that lists assets");
+                }
+
+                localizedAssets_ = true;
                 continue;
             }
 
@@ -1317,6 +1338,8 @@ private:
     bool culturesGiven_ = false;
     bool invariants_ = false;
     bool strict_ = false;
+    // 언어별 에셋 판을 보는지다(--assets — 6.5절 "LZ5d1 구현 규칙").
+    bool localizedAssets_ = false;
     // 번역 파일을 코드와 비교했는지다(lexer 오류면 건너뛴다).
     bool compared_ = false;
     Array<TextCheckUse> uses_;
