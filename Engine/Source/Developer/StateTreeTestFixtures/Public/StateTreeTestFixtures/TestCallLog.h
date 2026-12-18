@@ -35,6 +35,8 @@ struct TestCallRecord {
     StateTreeRunStatus status = StateTreeRunStatus::Unset;
     // 콜백 때의 instance 값이다.
     int32 value = 0;
+    // 들어가기·나가기 전환의 targetState다(그 밖 콜백은 무효).
+    StateTreeStateHandle target;
 
     bool Is(StringView name, TestCall kind) const noexcept {
         return call == kind && StringView(node) == name;
@@ -49,7 +51,8 @@ public:
     static constexpr int32 NotFound = -1;
 
     void Add(StringView node, TestCall call, StateTreeStateChangeType changeType,
-             StateTreeStateHandle state, StateTreeRunStatus status, int32 value) noexcept {
+             StateTreeStateHandle state, StateTreeRunStatus status, int32 value,
+             StateTreeStateHandle target = StateTreeStateHandle{}) noexcept {
         if (count_ == MaxRecords) {
             overflowed_ = true;
             return;
@@ -69,6 +72,7 @@ public:
         record.state = state;
         record.status = status;
         record.value = value;
+        record.target = target;
         ++count_;
     }
 
@@ -139,6 +143,15 @@ public:
     void Clear() noexcept {
         count_ = 0;
         overflowed_ = false;
+    }
+
+    // 앞 size개만 남긴다(예: 시험 끝 Stop의 기록을 버림). size가 지금 수보다 크면 Fatal이다.
+    void Truncate(uint32 size) noexcept {
+        if (size > count_) {
+            platform::Fatal("TestCallLog truncate size is larger than the record count");
+        }
+
+        count_ = size;
     }
 
 private:

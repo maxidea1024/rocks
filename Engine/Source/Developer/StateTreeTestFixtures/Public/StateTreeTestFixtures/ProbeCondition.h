@@ -37,6 +37,14 @@ public:
     ROCKS_NATIVE() int32* liveCounter = nullptr;
     // 있으면 result 대신 이 칸을 평가 때 읽는다(시험이 실행 중 값을 바꾼다).
     ROCKS_NATIVE() const bool* resultSource = nullptr;
+    // 참이면 TestCondition에서 RequestTransition(requestTarget)을 부른다(condition 안 바로 처리
+    // 거부 시험 — SRD37).
+    ROCKS_PROPERTY(Edit, Category = "Test") bool requestInTest = false;
+    // 참이면 그 요청을 ctx.InstanceData()로 새로 만든 문맥으로 부른다(마커가 없어 대기열로 간다 —
+    // 소비 중 넣은 요청 시험, SRD40).
+    ROCKS_PROPERTY(Edit, Category = "Test") bool requestFresh = false;
+    // 요청 대상 칸이다(시험이 빌드 뒤 handle을 넣는다 — 비면 무효 handle).
+    ROCKS_NATIVE() const StateTreeStateHandle* requestTarget = nullptr;
 };
 
 } // namespace rocks::state_tree_fixture

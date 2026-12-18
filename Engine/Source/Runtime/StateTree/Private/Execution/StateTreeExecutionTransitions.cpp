@@ -7,7 +7,7 @@
 #include <StateTree/Runtime/StateTreeRuntimeTask.h>
 
 // 전환 판정과 요청이다(UE TriggerTransitions·RequestTransitionInternal — Docs/Design/StateTree
-// 4.11절). 외부 요청·지연·event·delegate는 SR1c·SR3이다.
+// 4.11절). 문맥 요청과 대기열은 StateTreeExecutionRequests.cpp(5장), 지연·event·delegate는 SR3이다.
 namespace rocks {
 
 namespace {
@@ -22,10 +22,17 @@ constexpr uint32 StateTreeGlobalHandlerIndex = NumericLimits<uint32>::Max();
 } // namespace
 
 bool StateTreeExecutionCore::TriggerTransitions() noexcept {
-    request_ = StateTreeTransitionRequest{};
+    // 5.4절 2: 판정 함수 전체 동안 문맥 요청을 바로 처리한다(UE FAllowDirectTransitionsScope 5748).
+    const AllowDirectTransitionsScope direct{allowDirectTransitions_, allowDirectTransitions_};
+    allowDirectTransitions_ = true;
+
+    request_ = StateTreeRequestedTransition{};
     if (!state_.hasFrame) {
         return false;
     }
+
+    // 4.11절 1 뒤: 판정 밖에서 넣은 요청(5.4절 4).
+    ConsumePendingRequests();
 
     StateTreeExecutionFrame& frame = state_.frame;
 
@@ -91,7 +98,10 @@ bool StateTreeExecutionCore::TriggerTransitions() noexcept {
                 handler.activeIndex == StateTreeGlobalHandlerIndex ? 1 : handler.activeIndex + 1;
             Log::Trace(LogStateTree, "{Indent}TriggerTransitions: '{Node}'", Indent(depth),
                        task.NodeName());
-            CallNode(task, [&]() noexcept { task.TriggerTransitions(context_); });
+            const StateTreeStateHandle owner = handler.activeIndex == StateTreeGlobalHandlerIndex
+                                                   ? StateTreeStateHandle::Invalid()
+                                                   : frame.activeStates[handler.activeIndex].state;
+            CallNode(owner, task, [&]() noexcept { task.TriggerTransitions(context_); });
         } else if (handler.activeIndex < frame.activeStates.Num()) {
             TriggerStateTransitions(handler.activeIndex);
         }
@@ -105,7 +115,7 @@ bool StateTreeExecutionCore::TriggerTransitions() noexcept {
 
     // 4.11절 7: 무효(None) 대상 요청은 낮은 전환을 가리기만 한다.
     if (request_.valid && !request_.transition.targetState.IsValid()) {
-        request_ = StateTreeTransitionRequest{};
+        request_ = StateTreeRequestedTransition{};
     }
 
     return request_.valid;
@@ -133,7 +143,7 @@ void StateTreeExecutionCore::TriggerStateTransitions(uint32 activeIndex) noexcep
 
         // 요청이 성공해도 다음 전환으로 간다 — 같은 상태 뒤쪽의 더 높은 우선순위가 바꾼다.
         if (transition.trigger == StateTreeTransitionTrigger::OnTick &&
-            TestConditions(transition.conditionsBegin, transition.conditionsNum)) {
+            TestConditions(source.state, transition.conditionsBegin, transition.conditionsNum)) {
             RequestTransition(source.id, transition.state, transition.priority, transition.fallback,
                               transition.changeTypeTargetStateRule);
         }
@@ -192,7 +202,9 @@ void StateTreeExecutionCore::TriggerCompletionTransitions() noexcept {
             const bool accepted =
                 !stopped ? StateTreeTriggerHasAny(transition.trigger, trigger)
                          : transition.trigger == StateTreeTransitionTrigger::OnStateCompleted;
-            if (accepted && TestConditions(transition.conditionsBegin, transition.conditionsNum) &&
+            if (accepted &&
+                TestConditions(source.state, transition.conditionsBegin,
+                               transition.conditionsNum) &&
                 RequestTransition(source.id, transition.state, StateTreeTransitionPriority::Normal,
                                   transition.fallback, transition.changeTypeTargetStateRule)) {
                 break;
@@ -235,7 +247,7 @@ bool StateTreeExecutionCore::RequestTransition(uint32 sourceStateId, StateTreeSt
     transition.priority = priority;
 
     if (target.IsCompletionState()) {
-        request_ = StateTreeTransitionRequest{};
+        request_ = StateTreeRequestedTransition{};
         request_.valid = true;
         request_.transition = transition;
         Log::Debug(LogStateTree, "Transition on state '{State}' -> state '{Target}'",
@@ -247,7 +259,7 @@ bool StateTreeExecutionCore::RequestTransition(uint32 sourceStateId, StateTreeSt
 
     if (!target.IsValid()) {
         // None 대상은 아무것도 하지 않지만 낮은 전환을 가린다.
-        request_ = StateTreeTransitionRequest{};
+        request_ = StateTreeRequestedTransition{};
         request_.valid = true;
         request_.transition = transition;
         return true;
@@ -282,7 +294,7 @@ bool StateTreeExecutionCore::RequestTransition(uint32 sourceStateId, StateTreeSt
                "Transition request. Source: '{State}'. Target: '{Target}'. Selected: '{Selected}'",
                StateNameOf(sourceHandle), StateNameOf(target),
                StateNameOf(selection.states.Last().state));
-    request_ = StateTreeTransitionRequest{};
+    request_ = StateTreeRequestedTransition{};
     request_.valid = true;
     request_.transition = transition;
     request_.selection = selection;

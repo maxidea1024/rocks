@@ -1,6 +1,6 @@
 # Rocks StateTree 상세 설계
 
-기준일: 2026-12-18, 개정 13(SR1c 시작 인자·나눠 부르는 Tick·요청 API 설계 — 5장 SRD35–SRD39. 개정 12 SR1b 리뷰 반영 — 4장 SRD34, 평가 범위 버퍼 겹침·빈 활성·처리기 넘침 Fatal, fixture·시험 목록 정정. 개정 11 SR1b 구현 정정 — 4장 SRD32·SRD33. 개정 10 SR1b 실행기 핵심 설계 — 4장. 개정 9 SR1a 구현 결정 — 3.12절. 개정 8 SR1a 에셋·노드·컴파일·instance data 배치 설계 — 3장. 개정 7 SR0a2 컨테이너 설계 — 2.13절. 개정 6 SR0a1 리뷰 반영. 개정 5 2장 재확인 반영. 개정 4 2장 리뷰 반영. 개정 3 1장 리뷰 반영. 개정 2 SR0 매개변수 묶음 설계 — 2장. 개정 1 CR46 착수 — 범위·모듈·단계·결정, 1장).
+기준일: 2026-12-18, 개정 15(SR1c 구현 리뷰 반영 — 5장 SRD40. 개정 14 SR1c 구현 정정 — 5장. 개정 13 SR1c 시작 인자·나눠 부르는 Tick·요청 API 설계 — 5장 SRD35–SRD39. 개정 12 SR1b 리뷰 반영 — 4장 SRD34, 평가 범위 버퍼 겹침·빈 활성·처리기 넘침 Fatal, fixture·시험 목록 정정. 개정 11 SR1b 구현 정정 — 4장 SRD32·SRD33. 개정 10 SR1b 실행기 핵심 설계 — 4장. 개정 9 SR1a 구현 결정 — 3.12절. 개정 8 SR1a 에셋·노드·컴파일·instance data 배치 설계 — 3장. 개정 7 SR0a2 컨테이너 설계 — 2.13절. 개정 6 SR0a1 리뷰 반영. 개정 5 2장 재확인 반영. 개정 4 2장 리뷰 반영. 개정 3 1장 리뷰 반영. 개정 2 SR0 매개변수 묶음 설계 — 2장. 개정 1 CR46 착수 — 범위·모듈·단계·결정, 1장).
 
 이 문서 묶음은 [컴포넌트 도입](../ComponentCatalog/09-Plugins.ko.md) 9절 선행 CR46(StateTree 런타임)의 상세 설계다. CR46은 묶음 CM26(StateTree·Smart Object 컴포넌트)의 선행이고, [전체 구현 계획](../EngineImplementationPlan.ko.md) 24.1절 테이블 "StateTree / EQS / Smart Objects — P2 · M6–M7"에 해당한다. 구조와 기본값은 UE 5.8 `StateTree` 플러그인(`StateTreeModule`)과 `GameplayStateTree` 플러그인(`GameplayStateTreeModule`)을 따른다.
 
