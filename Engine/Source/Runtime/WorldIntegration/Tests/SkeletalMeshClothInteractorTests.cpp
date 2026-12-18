@@ -83,7 +83,7 @@ struct InteractorClothEdit {
     bool sharedIterations = false;
 };
 
-void InteractorEditCloth(ClothingData& data, const void* context) noexcept {
+void InteractorEditCloth(ClothingSimulationData& data, const void* context) noexcept {
     const InteractorClothEdit& edit = *static_cast<const InteractorClothEdit*>(context);
     data.name = edit.name;
     if (edit.removeTether) {
@@ -250,7 +250,7 @@ struct InteractorInstance {
     }
 
     const ClothConfig& DataConfig() const noexcept {
-        return mesh->cloth[0].data->config;
+        return mesh->cloth[0].data.config;
     }
 
     ClothSimulationInteractor& Simulation() noexcept {
@@ -265,7 +265,7 @@ struct InteractorInstance {
     }
 
     Name DataName() const noexcept {
-        return mesh->cloth[0].data->name;
+        return mesh->cloth[0].data.name;
     }
 
     Fixture fixture;
@@ -484,7 +484,7 @@ TEST(SkeletalMeshClothInteractor_SimulationCommands) {
     CHECK(rig.Settings().gravityScale == 0.25f);
     CHECK(rig.Settings().dampingCoefficient == data.dampingCoefficient);
     iterations = rig.instance->Solver().Iterations();
-    CHECK(iterations.iterationCount == rig.mesh->cloth[0].data->sharedConfig.iterationCount);
+    CHECK(iterations.iterationCount == rig.mesh->cloth[0].data.sharedConfig.iterationCount);
     CHECK(iterations.subdivisionCount == InteractorCommandNextSubsteps);
 
     REQUIRE(cloth.SetDamping(0.4f, 0.0f));

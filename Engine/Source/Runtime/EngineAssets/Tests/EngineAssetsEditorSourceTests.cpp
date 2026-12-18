@@ -162,6 +162,8 @@ TEST(EngineAssets_EditorSourceStarts) {
         CHECK(assets->RuntimeProfile() == "Windows");
         const EngineAssetsStats stats = assets->Stats();
         CHECK(stats.editorSource);
+        // 원천 모드는 에셋 언어를 걸지 않는다(Localization 6.5절 LZ5d4 — LZ5d5).
+        CHECK(stats.assetCultureChanges == 0 && stats.assetCultureFailures == 0);
         CHECK(!stats.contentSigned && stats.contentVersion == 0);
         CHECK(service.creates == 1 && service.destroys == 0);
         CHECK(assets->Manager().Loader().EntryCount() == 0);

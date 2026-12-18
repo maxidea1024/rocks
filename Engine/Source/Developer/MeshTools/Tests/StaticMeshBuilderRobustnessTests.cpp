@@ -123,7 +123,8 @@ TEST(StaticMeshBuild_PreservedSettingsWarn) {
         }
     }
 
-    CHECK(count == 9);
+    // 보존 필드 다섯(라이트맵 설정 넷은 빌드가 소비한다 — Docs/Design/Ignis 14.7.2절).
+    CHECK(count == 5);
 }
 
 // 설정 필드 표: 이름마다 같은 이름의 리플렉션 필드가 하나 있고(필드 수도 같다), 기본값은 UE
@@ -146,7 +147,7 @@ TEST(StaticMeshBuild_SettingFieldTable) {
         preserved += IsPreservedMeshBuildSetting(value) ? 1 : 0;
     }
 
-    CHECK(preserved == 9);
+    CHECK(preserved == 5);
     const auto outside = static_cast<MeshBuildSettingField>(SkinnedMeshBuildSettingFieldCount);
     CHECK(StringView(MeshBuildSettingFieldName(outside)) == StringView("Unknown"));
     CHECK(!IsPreservedMeshBuildSetting(outside));

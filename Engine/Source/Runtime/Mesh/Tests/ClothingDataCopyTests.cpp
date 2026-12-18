@@ -1,18 +1,22 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NamePool.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothingDataCopy.h>
+#include <Mesh/SkeletalMesh/Clothing/ClothingSimulationView.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
 // 천 데이터 복사 시험이다(Docs/Design/ClothSimulation 13.3.13절): 실행 칸이 모두 같고, 원본을
-// 바꿔도 사본이 그대로이며, physicsAsset은 빈다.
+// 바꿔도 사본이 그대로이며, physicsAsset은 빈다. 실행 사본(CopyClothingSimulationData)도 같은 칸이
+// 같고 n번째 할당 실패가 OutOfMemory다(개정 89 — CXD52).
 using namespace rocks;
 
 namespace clothing_data_copy_tests_file {
 
 namespace {
 
-// 칸마다 다른 값을 넣은 천 데이터다(LOD 둘).
-bool CopyTestCloth(ClothingData& data, Allocator& allocator, NamePool& names) noexcept {
+// 칸마다 다른 값을 넣은 천 데이터다(LOD 둘). ClothingData·ClothingSimulationData 둘 다 채운다.
+template <class Cloth>
+bool CopyTestCloth(Cloth& data, Allocator& allocator, NamePool& names) noexcept {
     data.name = names.TryIntern("Cape").Value();
     data.config.dampingCoefficient = 0.25f;
     data.config.useCcd = true;
@@ -110,7 +114,8 @@ bool CopyTestSameBytes(Span<const T> a, Span<const T> b) noexcept {
     return true;
 }
 
-bool CopyTestSame(const ClothingData& a, const ClothingData& b) noexcept {
+template <class Copy>
+bool CopyTestSame(const ClothingData& a, const Copy& b) noexcept {
     if (a.name != b.name || a.referenceBoneIndex != b.referenceBoneIndex ||
         a.config.dampingCoefficient != b.config.dampingCoefficient ||
         a.config.useCcd != b.config.useCcd || a.lods.Size() != b.lods.Size() ||
@@ -190,6 +195,84 @@ TEST(ClothingDataCopy_CopiesRuntimeFields) {
     CHECK(copy.lods[1].simMesh.weightMaps[0].values[1] == 3.0f);
     CHECK(copy.lodMap[0] == 0);
     CHECK(!CopyTestSame(source, copy));
+}
+
+TEST(ClothingDataCopy_SimulationCopyMatches) {
+    SystemAllocator allocator;
+    ClothingData source(allocator);
+    NamePool names(allocator);
+    REQUIRE(names.Initialize());
+    REQUIRE(CopyTestCloth(source, allocator, names));
+    ClothingSimulationData copy(allocator);
+    // 이미 찬 사본도 먼저 비운다.
+    REQUIRE(CopyTestCloth(copy, allocator, names));
+    REQUIRE(CopyClothingSimulationData(source, copy));
+    CHECK(CopyTestSame(source, copy));
+    CHECK(copy.lods.Size() == 2);
+
+    // 원본을 바꿔도 사본은 그대로다(깊은 복사).
+    source.lods[0].simMesh.positions[0] = Vec3(9.0f, 9.0f, 9.0f);
+    source.lods[1].transitionUpSkinData[0].weight = 8.0f;
+    source.usedBoneIndices[1] = 7;
+    CHECK(copy.lods[0].simMesh.positions[0] == Vec3(0.0f, 0.0f, 0.0f));
+    CHECK(copy.lods[1].transitionUpSkinData[0].weight == 1.5f);
+    CHECK(copy.usedBoneIndices[1] == 5);
+    CHECK(!CopyTestSame(source, copy));
+}
+
+TEST(ClothingDataCopy_SimulationViewPointsAtSource) {
+    SystemAllocator allocator;
+    ClothingData asset(allocator);
+    NamePool names(allocator);
+    REQUIRE(names.Initialize());
+    REQUIRE(CopyTestCloth(asset, allocator, names));
+    ClothingSimulationData copy(allocator);
+    REQUIRE(CopyClothingSimulationData(asset, copy));
+
+    // 두 형식 모두 암묵 변환되고 원본 칸을 가리킨다(복사하지 않는다).
+    const ClothingSimulationView fromAsset = asset;
+    CHECK(fromAsset.config == &asset.config && fromAsset.sharedConfig == &asset.sharedConfig);
+    CHECK(fromAsset.lods.Data() == asset.lods.Data() && fromAsset.lods.Size() == 2);
+    CHECK(fromAsset.lodMap.Data() == asset.lodMap.Data() && fromAsset.lodMap.Size() == 3);
+    CHECK(fromAsset.usedBoneIndices.Data() == asset.usedBoneIndices.Data());
+    CHECK(fromAsset.referenceBoneIndex == 3);
+    const ClothingSimulationView fromCopy = copy;
+    CHECK(fromCopy.config == &copy.config && fromCopy.sharedConfig == &copy.sharedConfig);
+    CHECK(fromCopy.lods.Data() == copy.lods.Data() && fromCopy.lods.Size() == 2);
+    CHECK(fromCopy.lodMap.Data() == copy.lodMap.Data());
+    CHECK(fromCopy.usedBoneIndices.Data() == copy.usedBoneIndices.Data());
+    CHECK(fromCopy.referenceBoneIndex == 3);
+    const ClothingSimulationView empty;
+    CHECK(empty.config == nullptr && empty.sharedConfig == nullptr && empty.lods.IsEmpty());
+}
+
+TEST(ClothingDataCopy_SimulationCopyAllocationFailures) {
+    SystemAllocator allocator;
+    ClothingData source(allocator);
+    NamePool names(allocator);
+    REQUIRE(names.Initialize());
+    REQUIRE(CopyTestCloth(source, allocator, names));
+    test::NFailAllocator failing(allocator);
+    uint64 attempts = 0;
+    {
+        ClothingSimulationData copy(failing);
+        REQUIRE(CopyClothingSimulationData(source, copy));
+        attempts = failing.Attempts();
+    }
+
+    REQUIRE(attempts > 0);
+    for (uint64 attempt = 1; attempt <= attempts; ++attempt) {
+        ClothingSimulationData copy(failing);
+        failing.FailOnAttempt(attempt);
+        auto copied = CopyClothingSimulationData(source, copy);
+        CHECK(!copied && copied.Error() == ErrorCode::OutOfMemory);
+        failing.DisableFailure();
+    }
+
+    // 실패가 없으면 다시 같은 사본이다.
+    ClothingSimulationData copy(failing);
+    REQUIRE(CopyClothingSimulationData(source, copy));
+    CHECK(CopyTestSame(source, copy));
 }
 
 } // namespace clothing_data_copy_tests_file

@@ -37,7 +37,7 @@ bool WrapClothLod(ClothSolverState& state, const ClothSolverCloth& cloth, int32 
         return false;
     }
 
-    const ClothingLod& data = cloth.data->lods[static_cast<usize>(current)];
+    const ClothingLod& data = cloth.data.lods[static_cast<usize>(current)];
     const Array<ClothRenderMapping>& skin =
         previous < current ? data.transitionUpSkinData : data.transitionDownSkinData;
     const ClothSolverLod& from = cloth.lods[static_cast<usize>(previous)];

@@ -61,6 +61,11 @@ ROCKS_MESHTOOLS_API Mat4d InterchangeBasis(bool zUp, double centimeters) noexcep
 // 바인드 변환의 아핀 마지막 열을 보존한다. 투영·특이 행렬은 실패한다.
 ROCKS_MESHTOOLS_API Result<Mat4d> TryInverseBindTransform(const Mat4d& matrix) noexcept;
 
+// 새 임포트의 라이트맵 UV 결과 채널(dstLightmapIndex, LOD 0이면 lightMapCoordinateIndex도)이다:
+// 첫 빈 채널 = 원본 코너 TexCoord 채널 수(속성이 없으면 1로 본다), 그것이 MeshMaxTexCoords
+// 이상이면 1(Docs/Design/Ignis 14.7.3절, UE InterchangeStaticMeshFactory.cpp:1022–1033).
+ROCKS_MESHTOOLS_API int32 InterchangeLightmapChannel(const MeshSource& source) noexcept;
+
 using MeshReader = Result<void> (*)(Span<const AssetImportSource>, InterchangeMesh&) noexcept;
 
 // 소유 스레드에서 원본을 읽은 뒤 주 출력에 LOD 0을 저장한다. 실패 처리는 에셋 서비스가 맡는다.

@@ -179,7 +179,7 @@ struct LoaderRequest {
 struct LoaderUnit {
     explicit LoaderUnit(Allocator& allocator) noexcept
         : members(allocator), jobs(allocator), dependencies(allocator), dependents(allocator),
-          requests(allocator), publishedDeps(allocator) {
+          requests(allocator), publishedDeps(allocator), redirects(allocator) {
     }
 
     bool used = false;
@@ -196,6 +196,10 @@ struct LoaderUnit {
     // 이 단위가 Hard로 기대는 공개된(PostLoad까지 마친) 패키지 항목이다(11.7절 2 — 공개 보유).
     // 해석 때 만난 것과 의존 단위가 끝나며 넘어온 것이고, 용량은 해석 때 미리 잡는다.
     Array<uint32> publishedDeps;
+    // 구성 항목 의존(종류 무관) 중 해석 때 언어별 판으로 바뀐 (원본, 판) 쌍이다(원본 GuidLess 순 —
+    // Localization 6.5절 LZ5d3b). 공개 때 import를 이 쌍으로 바꾼다(요청 뒤 언어가 바뀌어도 해석한
+    // 의존과 같은 판을 잇는다).
+    Array<LocalizedAssetRedirect> redirects;
     // publishedDeps의 보유를 publishedHolds에 걸었는지다(놓을 때 한 번만 놓는다).
     bool publishedHeld = false;
     uint32 unadmittedDependencies = 0;
@@ -318,6 +322,8 @@ struct AssetLoader::Impl {
     // 불리는 중인지다(11.6절 18 — 상태를 바꾸는 공개 함수는 WrongContext). LoaderCallbackScope로만
     // 바꾼다. (시계는 const 조회 안에서도 불리므로 mutable이다.)
     mutable bool inCallback = false;
+    // 언어별 에셋 판 해석 표다(빌림 — SetLocalizedRedirects, null이면 바꾸지 않는다).
+    const LocalizedAssetRedirects* redirects = nullptr;
 
     // 항목 표다(AS 22.4절 1): 칸 → 항목(Initialize 때는 빌린 매니페스트의 항목, 덧붙이거나 바꾼
     // 항목은 entryOwned가 소유 — 주소가 고정이다. 빈 칸은 null)과 id → 칸 색인(빈 칸의 id도
@@ -466,6 +472,10 @@ struct AssetLoader::Impl {
     // 항목 entry의 i번째 의존이 이번 해석에서 따라갈 Hard 대상이면 그 항목 번호, 아니면
     // LoaderNoIndex다.
     uint32 HardTarget(uint32 entry, uint32 position) const noexcept;
+    // 해석 표로 바꾼 의존 대상이다(표가 없으면 그대로).
+    AssetId RedirectDependency(AssetId asset) const noexcept;
+    // 단위 구성 항목의 의존 중 바뀌는 것을 단위 쌍 목록에 넣는다(정렬·중복 없음).
+    Result<void> PinRedirects(LoaderUnit& unit) noexcept;
 
     bool IsNew(uint32 entry) const noexcept;
 
