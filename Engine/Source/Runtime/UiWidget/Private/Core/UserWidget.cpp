@@ -411,7 +411,8 @@ void UserWidget::NotifyHostAttached(ObjectRegistry& objects) noexcept {
 }
 
 void UserWidget::RunDestruct(ObjectRegistry& objects) noexcept {
-    StopAllAnimations();
+    // 해체는 재생을 콜백 없이 끝낸다(UE TearDown — 53.6.1절 3항).
+    CancelAllAnimations();
     OnDestruct();
     // 확장이 다른 확장을 떼도 같은 확장에 OnDestruct를 두 번 부르지 않는다(UE NativeDestruct).
     extensionsConstructed_ = false;

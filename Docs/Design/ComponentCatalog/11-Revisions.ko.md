@@ -4,6 +4,7 @@
 
 ## 11. 개정 기록
 
+- 개정 16(2026-12-18): CM6 착수 — ISM은 컴포넌트 세션 담당(사용자 결정). 상세 설계 [엔진 런타임 43장](../EngineRuntime/43-InstancedStaticMesh.ko.md)(CM6a1 데이터·API·bounds·알림·인스턴스 질의, CM6a2 안정 id·이전 변환, CM6a3 인스턴스 body — PhysicsModule 개정, CM6a4 렌더 — Renderer 개정). 스플라인 메시는 CM6b.
 - 개정 15(2026-12-15): CR35 지형 쪽 착수 — 상세 설계 [지형](../Terrain/README.ko.md)(단계 TN0–TN15). 지형 컴포넌트 Rocks 이름을 `Landscape*`에서 `Terrain*`으로(사용자 결정 — UE Landscape 대응은 Terrain): `TerrainComponent`·`TerrainCollisionComponent`·`TerrainSplinesComponent`·`TerrainMeshProxyComponent`(8.3절 폐기 표·8.4절 표·8.5절 CR35·8.6절·CD18). 식생 쪽은 그대로 문서 없음.
 - 개정 14(2026-12-12): CR31 착수 — 상세 설계 [AI 런타임](../AiRuntime/README.ko.md)(모듈 `Ai`·`GameplayTasks`, 단계 AI1 blackboard·AI2 behavior tree·AI3 gameplay task·AI4 표준 노드·AI5 perception·AI6 smart link·회피·AI7 스크립트 노드·AI8 EQS·AI9 debugger).
 - 개정 13(2026-12-12): CR39 착수 — 상세 설계 [엔진 런타임 39장](../EngineRuntime/39-AiController.ko.md)(CR39a 이동 쪽 접점·b AiController 핵심·c PathFollowingComponent·d MoveTo와 경로 관찰). `PathFollowingComponent`와 `BrainComponent` 기반은 CR39가 들이고 CM16은 확인만 한다(ERD122 — NavLinkComponent 선례).

@@ -46,9 +46,9 @@ constexpr TypeId FakeAbstractType{0x5350524f58590000ull, 2};
 constexpr TypeId FakeDerivedType{0x5350524f58590000ull, 3};
 constexpr TypeId RejectedType{0x5350524f58590000ull, 4};
 
-// fixture X의 기반 호출 항목 수다: 본문 있는 재정의 가능 함수 7과 IR-D14 override Probe의 둘째
+// fixture X의 기반 호출 항목 수다: 본문 있는 재정의 가능 함수 15와 IR-D14 override Probe의 둘째
 // 항목(클래스 함수 자신의 ID).
-constexpr usize BaseOverridableCount = 9;
+constexpr usize BaseOverridableCount = 17;
 
 // 가짜 host가 첫 매개변수 칸에서 읽는 값의 종류다.
 enum class ArgumentKind : uint8 {

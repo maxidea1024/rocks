@@ -1,4 +1,6 @@
 #include <UiWidget/Core/WidgetAsset.h>
+#include "../Animation/WidgetAnimationProperties.h"
+#include <Core/Text/NamePool.h>
 #include <UiWidget/Animation/WidgetAnimation.generated.h>
 #include <UiWidget/Binding/WidgetEventCatalog.h>
 
@@ -87,6 +89,43 @@ Result<void> WidgetAsset::AddEventBinding(WidgetEventBinding binding) noexcept {
 }
 
 namespace {
+
+// 속성 트랙(여백·색)의 속성이 값 객체 형식 owner(slot 트랙이면 대상의 slot 형식 — 없으면 빈 ID)의
+// 테이블에 있고 종류가 맞는지 본다(53.6.2절 4항 — RUI1018). 오류: 없음 NotFound, 종류 다름
+// TypeMismatch, 이름을 읽지 못함은 그 오류.
+Result<void> CheckAnimationProperty(ObjectRegistry& source, const WidgetAnimationTrack& track,
+                                    TypeId owner) noexcept {
+    if (owner == TypeId{}) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    NamePool* names = source.Names();
+    if (names == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto name = names->Acquire(track.parameter);
+    if (!name) {
+        return Result<void>::Failure(name.Error());
+    }
+
+    auto type = source.Types().Acquire(owner);
+    if (!type) {
+        return Result<void>::Failure(type.Error());
+    }
+
+    auto found = FindWidgetAnimationProperty(type.Value(), track.slot, name.Value().View());
+    if (!found) {
+        return Result<void>::Failure(found.Error());
+    }
+
+    const bool margin = found.Value().kind == WidgetAnimationPropertyKind::Margin;
+    if (margin != IsMarginChannel(static_cast<WidgetAnimationChannel>(track.channel))) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    return Result<void>::Success();
+}
 
 // 실패 원인을 diagnostic에 쓰고 error로 실패한다.
 Result<WidgetTemplate> CompileFail(WidgetCompileDiagnostic* diagnostic,
@@ -227,6 +266,8 @@ StringView WidgetCompileDiagnosticName(WidgetCompileDiagnosticCode code) noexcep
         return "ViewModelBindingModeInvalid";
     case WidgetCompileDiagnosticCode::ViewModelConversionInvalid:
         return "ViewModelConversionInvalid";
+    case WidgetCompileDiagnosticCode::AnimationPropertyInvalid:
+        return "AnimationPropertyInvalid";
     }
 
     return "Unknown";
@@ -755,6 +796,8 @@ Result<WidgetTemplate> WidgetAsset::CompileFrom(ObjectRegistry& source,
     Array<ObjectHandle> nodes(allocator);
     // 트리 노드 형식이다(결합 검사 — 트리 Registry 범위 밖에서 쓴다).
     Array<TypeId> nodeTypes(allocator);
+    // 트리 노드 위젯의 slot 형식이다(slot이 없거나 위젯이 아니면 빈 ID — 속성 트랙 검사 RUI1018).
+    Array<TypeId> slotTypes(allocator);
     {
         ObjectAccessScope scope(treeAccess);
         const auto tree = parts.tree;
@@ -797,6 +840,10 @@ Result<WidgetTemplate> WidgetAsset::CompileFrom(ObjectRegistry& source,
             }
         }
 
+        if (auto sized = slotTypes.TryResize(nodes.Size()); !sized) {
+            return Result<WidgetTemplate>::Failure(sized.Error());
+        }
+
         for (usize i = 1; i < nodes.Size(); ++i) {
             auto parent = objects.GetOuter(treeAccess, nodes[i]);
             if (!parent) {
@@ -831,6 +878,18 @@ Result<WidgetTemplate> WidgetAsset::CompileFrom(ObjectRegistry& source,
             if (!inserted) {
                 return Result<WidgetTemplate>::Failure(inserted.Error());
             }
+
+            const ObjectHandle slot = widget.Value().Get().Value()->Slot();
+            if (slot.IsNull()) {
+                continue;
+            }
+
+            auto slotType = objects.AcquireType(treeAccess, slot);
+            if (!slotType) {
+                return Result<WidgetTemplate>::Failure(slotType.Error());
+            }
+
+            slotTypes[i] = slotType.Value().Schema().id;
         }
 
         // Explicit navigation 대상은 이 트리의 Widget이어야 한다(51.9절 RUI1009).
@@ -905,6 +964,26 @@ Result<WidgetTemplate> WidgetAsset::CompileFrom(ObjectRegistry& source,
                     return CompileFail(diagnostic,
                                        WidgetCompileDiagnosticCode::AnimationTargetMissing,
                                        ErrorCode::NotFound, track.target);
+                }
+
+                if (!IsPropertyChannel(static_cast<WidgetAnimationChannel>(track.channel))) {
+                    continue;
+                }
+
+                // 값 객체 형식이다: 빈 대상은 UserWidget 자신(slot이 없다), 그 밖은 트리 노드나 그
+                // slot이다.
+                TypeId owner{};
+                if (track.target == Guid{}) {
+                    owner = track.slot ? TypeId{} : controller.Value().Schema().id;
+                } else {
+                    const usize node = *targets.Find(track.target);
+                    owner = track.slot ? slotTypes[node] : nodeTypes[node];
+                }
+
+                if (auto checked = CheckAnimationProperty(source, track, owner); !checked) {
+                    return CompileFail(diagnostic,
+                                       WidgetCompileDiagnosticCode::AnimationPropertyInvalid,
+                                       checked.Error(), clip->StableId());
                 }
             }
 

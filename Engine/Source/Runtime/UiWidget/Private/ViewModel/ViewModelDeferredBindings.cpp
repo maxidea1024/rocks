@@ -11,6 +11,32 @@ namespace {
 
 constexpr LogCategory LogViewModelDeferred{"UiWidget.ViewModel"};
 
+// 대기열 항목이 WidgetViewModels를 쓰기로 빌리지 못했다(53.5.4절 7항). 지금 세대면 대기 표시를
+// 내려 다음 Queue·Schedule이 다시 걸게 하고, 대상이 사라진 것(StaleHandle·Destroyed)이 아니면
+// Warning이다. frame이면 프레임 시작 항목, 아니면 배치 전 항목이다.
+void ViewModelDeferredResolveFailed(const WeakPtr<ViewModelDeferredBindings>& weak, uint64 stamp,
+                                    ErrorCode error, bool frame) noexcept {
+    SharedPtr<ViewModelDeferredBindings> state = weak.Lock();
+    if (!state || state->generation != stamp) {
+        return;
+    }
+
+    if (frame) {
+        state->frameQueued = false;
+    } else {
+        state->layoutQueued = false;
+    }
+
+    if (error == ErrorCode::StaleHandle || error == ErrorCode::Destroyed) {
+        return;
+    }
+
+    Log::Warning(LogViewModelDeferred,
+                 "Deferred view model bindings of object slot {Slot} could not run: {Error}; "
+                 "they run on the next change",
+                 state->self.slot, ErrorCodeName(error));
+}
+
 } // namespace
 
 Result<void> ViewModelBindingGuard::Run(ObjectRegistry& objects, ObjectHandle written,
@@ -63,12 +89,15 @@ void ViewModelDeferredBindings::Schedule() noexcept {
     }
 
     auto queued = live->DeferUntilLayout(Delegate<void()>::CreateLambda(
-        [registry = objects, owner = self, stamp = generation]() noexcept {
+        [registry = objects, owner = self, stamp = generation, state = weakSelf]() noexcept {
             auto models =
                 registry->ResolveForWrite<WidgetViewModels>(registry->OwnerAccess(), owner);
             if (models) {
                 models.Value().Get().Value()->RunDeferred(*registry, stamp);
+                return;
             }
+
+            ViewModelDeferredResolveFailed(state, stamp, models.Error(), false);
         }));
     if (!queued) {
         Log::Warning(LogViewModelDeferred,
@@ -93,12 +122,15 @@ void ViewModelDeferredBindings::ScheduleNextFrame() noexcept {
 
     // 프레임 시작 대기열은 도는 중 넣은 항목을 다음 프레임에 돌린다 — 거기서 배치 전 처리를 건다.
     auto queued = live->DeferFrameAction(Delegate<void()>::CreateLambda(
-        [registry = objects, owner = self, stamp = generation]() noexcept {
+        [registry = objects, owner = self, stamp = generation, state = weakSelf]() noexcept {
             auto models =
                 registry->ResolveForWrite<WidgetViewModels>(registry->OwnerAccess(), owner);
             if (models) {
                 models.Value().Get().Value()->ContinueDeferred(stamp);
+                return;
             }
+
+            ViewModelDeferredResolveFailed(state, stamp, models.Error(), true);
         }));
     if (!queued) {
         Log::Warning(LogViewModelDeferred,
@@ -131,6 +163,30 @@ void ViewModelDeferredBindings::Reset() noexcept {
     forward.Clear();
     reverse.Clear();
     hasTick = false;
+    for (bool& warned : emptyWarned) {
+        warned = false;
+    }
+}
+
+bool ViewModelDeferredBindings::FirstEmpty(usize binding) noexcept {
+    if (binding >= emptyWarned.Size()) {
+        if (auto grown = emptyWarned.TryResize(binding + 1); !grown) {
+            return false;
+        }
+    }
+
+    if (emptyWarned[binding]) {
+        return false;
+    }
+
+    emptyWarned[binding] = true;
+    return true;
+}
+
+void ViewModelDeferredBindings::ClearEmpty(usize binding) noexcept {
+    if (binding < emptyWarned.Size()) {
+        emptyWarned[binding] = false;
+    }
 }
 
 WidgetFieldBindings::Setter

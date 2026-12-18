@@ -1,0 +1,183 @@
+# 엔진 런타임 — 43. 인스턴스 정적 메시(CM6a)
+
+[목차](README.ko.md)
+
+## 43. 인스턴스 정적 메시(CM6a)
+
+설계일 2026-12-18. [컴포넌트 카탈로그](../ComponentCatalog/03-RequiredComponents.ko.md) CM6 중 `InstancedStaticMeshComponent`다(UE `UInstancedStaticMeshComponent` — HISM은 별도 클래스 없이 흡수, 카탈로그 CD2). 사용자 결정(2026-12-18, 물리 세션 전달): "ISM은 컴포넌트 세션이 맡아". CM6의 스플라인 메시(`SplineMeshComponent`)는 CM6b로 따로 둔다. UE 경로 약어: `E/` = `Engine/Source/Runtime/Engine/`(UE 5.8.4), `ISM.cpp` = `E/Private/InstancedStaticMesh.cpp`, `Bodies.cpp` = `E/Private/InstancedMeshComponentBodies.cpp`.
+
+기준은 [30장](30-MeshComponents.ko.md)과 같다: UE 5.8 속성·기본값을 리플렉션 영속 필드로 넣고, 순수 계산(인스턴스 목록·custom data·bounds·인스턴스 겹침)은 끝까지 구현하고, 렌더·물리 연결은 그 시스템의 개정과 함께 붙인다(43.8절 단계). 설계 리뷰 반영(같은 날): 질의 오류 보고·Core 근사 역변환, 필드 직접 변경, 단계별 통지, 통지 버퍼 선확보, 해지 즉시 건너뜀, teleport, 구 허용 오차, UE와 다른 점 결정 테이블, `item` 계약. CM6a1 구현 반영(같은 날): 필드 직접 변경의 경로(생성 setter `Apply`·등록 맞추기), 파생 상태 선확보 hook `ReserveInstanceStates`, 중첩 알림, 물리 세션 정정(PhysicsModule 개정 121 13.6절 — Bodies.cpp 경로·줄 번호, body 형상, `OnInstancesRebuilt` 순서).
+
+### 43.1 모듈·클래스·파일
+
+- `InstancedStaticMeshComponent` : `StaticMeshComponent`(WorldIntegration — 30.1절). `Public/WorldIntegration/Components/InstancedStaticMeshComponent.h`, 인스턴스 struct는 `InstancedStaticMeshInstanceData.h`, 알림 형식은 `InstanceIndexUpdate.h`·`InstanceIndexUpdateType.h`·`InstanceIndexListener.h`(클래스당 파일).
+- 생성자 기본값(UE 생성자 `ISM.cpp:2354–2373`):
+  - Mobility Movable(UE `Mobility = Movable`).
+  - `multiBodyOverlap` 참(UE `bMultiBodyOverlap = true` — 겹침 결과가 인스턴스마다다, 43.6절).
+  - 물리 시뮬레이션은 끈다(UE `BodyInstance.bSimulatePhysics = false` — Rocks 기본도 거짓, 값만 확인).
+  - mesh paint 끔은 Rocks에 mesh paint 필드가 없어 해당 없음(30.5절).
+- 기본 충돌 profile은 StaticMeshComponent와 같다("BlockAllDynamic").
+- Core 선행(CM6a1에 포함): `Transform3::InverseDiscardShear()` — UE `FTransform::Inverse`(세 축 scale이 모두 거의 0이면 항등, 아니면 `InverseFast` — 거의 0인 축의 역수 0, 비균일 scale과 회전의 shear를 버림 — Core Transform.h 51–54행 주석의 UE 동작). 실패 없는 근사 역이며, 정확 역(`TryInverse`)과 이름으로 나눈다. Core Transform 시험에 UE 값 대조를 더한다.
+
+### 43.2 인스턴스 데이터(영속)
+
+`InstancedStaticMeshInstanceData`(ROCKS_STRUCT — UE `FInstancedStaticMeshInstanceData`): `Transform transform` 하나(컴포넌트 local 공간, scale 포함). UE는 `FMatrix`로 둔다. Rocks는 `Transform`으로 둔다(리플렉션 기존 형식, shear 없음 — UE도 `FTransform(Matrix)`로 꺼내 shear를 버린다, ERD150).
+
+| 필드 | 기본 | 뜻·범위 |
+|---|---|---|
+| `perInstanceSmData` | 빈 배열 | 인스턴스 목록(`Array<InstancedStaticMeshInstanceData>`, UE `PerInstanceSMData` — EditAnywhere). 인스턴스 번호 = 배열 번호 |
+| `numCustomDataFloats` | 0 | 인스턴스마다의 custom float 수(UE `NumCustomDataFloats` — EditAnywhere). 음수 거부 |
+| `perInstanceSmCustomData` | 빈 배열 | custom data(`Array<float>`, 길이 = 인스턴스 수 × `numCustomDataFloats`, 인스턴스 순서대로 이어 붙임 — UE `PerInstanceSMCustomData`, `EditFixedSize`: 편집기에서 길이를 바꾸지 못한다) |
+| `instancingRandomSeed` | 0 | PerInstanceRandom seed(UE `InstancingRandomSeed`). 값은 저장·prefab에서 그대로 오간다(0도 값이다). 0의 해석(UE는 편집기가 채운다)은 렌더 단계 CM6a4가 정한다 |
+| `instanceLodDistanceScale` | 1 | LOD 거리 배율(UE `InstanceLODDistanceScale`). 비유한 거부(UE ClampMin 없음 — 24.1절 규칙) |
+| `instanceMinDrawDistance`·`instanceStartCullDistance`·`instanceEndCullDistance` | 0·0·0 (cm) | 인스턴스 그리기 시작·fade 시작·끝 거리(UE int32, 0 = 끄기). 검증 없음(UE ClampMin 없음) |
+| `useGpuLodSelection` | 참 | UE `bUseGpuLodSelection` |
+| `disableCollision` | 거짓 | 참이면 물리 상태를 만들지 않는다(UE `bDisableCollision` — `ShouldCreatePhysicsState`) |
+
+불변식: `perInstanceSmCustomData.Size() == perInstanceSmData.Size() × numCustomDataFloats`. API 밖에서 필드가 바뀌는 길에서 다시 맞춘다(UE `PostEditChangeChainProperty` 대응, ERD154·ERD156):
+- 경로·편집·prefab override·리플렉션 쓰기: 세 필드(`perInstanceSmData`·`numCustomDataFloats`·`perInstanceSmCustomData`)는 `ReadOnly` + 생성 setter(`ROCKS_SETTER` — [변경 통지](../ChangeNotification.ko.md) CN-D13·CN-D14)이고, 생성 setter의 `Apply`가 맞춘다. 인스턴스 배열 길이가 바뀐 것은 정상 편집이라 Warning 없이 custom data를 맞춘다. `numCustomDataFloats`에 음수가 들어오면 Warning `InstancedStaticMeshCustomDataSize` 뒤 0으로 둔다(`Apply`는 실패를 돌려줄 수 없다 — 편집기는 `Min = 0`으로 막는다).
+- 저장 데이터 읽기(staged 쓰기 — setter를 거치지 않는다): 등록(`OnRegister` — 편입·Spawn 모두 지난다) 때 불변식이 어긋났을 때만 맞춘다(어긋나지 않으면 `Reset`을 보내지 않는다).
+맞추기 규칙:
+- `numCustomDataFloats`만 바뀌었으면 `SetNumCustomDataFloats`와 같이 0으로 다시 만든다.
+- custom data 길이가 어긋나면 Warning `InstancedStaticMeshCustomDataSize`(컴포넌트·기대·실제 길이) 뒤 짧으면 0으로 채우고 길면 뒤를 자른다.
+- 그 뒤 내부 hook을 전체 재구성으로 부르고(43.5절 `OnInstancesRebuilt` — 구독자 `Reset`보다 먼저), 구독자에 `Reset` 하나를 보낸다(UE는 직렬화·undo에서 delegate를 부르지 않는다 — Rocks는 구독자가 어긋나지 않게 알린다).
+- 맞추기에 필요한 할당이 실패하면 Error 뒤 인스턴스·custom data를 비우고 `Reset`을 보낸다(불변식이 깨진 채 두지 않는다).
+
+native 런타임 상태(저장하지 않음):
+- `supportRemoveAtSwap`(UE 비 UPROPERTY `bSupportRemoveAtSwap`, 기본 거짓) — setter `SetSupportRemoveAtSwap`. UE의 CVar `r.ISM.ForceRemoveAtSwap`은 들이지 않는다(43.7절).
+- 통지 버퍼(43.5절)와 구독 목록.
+- 이전 프레임 인스턴스 변환(UE Transient `PerInstancePrevTransform`)은 CM6a2.
+
+### 43.3 인스턴스 API(UE 대응)
+
+모든 번호는 0부터, 범위 밖·잘못된 인자는 `InvalidArgument`이고 무변경이다(UE는 거짓·무시 — ERD151). 할당 실패는 `OutOfMemory`이고 무변경이다: 모든 변경 API는 배열 용량과 통지 버퍼(43.5절)를 먼저 확보한 뒤 데이터를 바꾼다(`AddInstance`도 인스턴스·custom data 두 배열을 먼저 확보한다).
+
+공간 인자 `worldSpace`(UE `bWorldSpace`): 참이면 인자를 월드 변환으로 받아 `world.RelativeToDiscardShear(componentToWorld)`(UE `GetRelativeTransform`)로 바꿔 저장한다. 꺼낼 때 월드는 `Transform3d::MultiplyDiscardShear(local, componentToWorld)`(UE `FTransform(Matrix) * GetComponentTransform()` — SceneComponent 자식 합성과 같은 성분별 곱)다.
+
+| Rocks | UE | 동작 |
+|---|---|---|
+| `Result<int32> AddInstance(transform, worldSpace = false)` | `AddInstance` (`ISM.cpp:3627`) | 끝에 더한다. custom data는 0으로 `numCustomDataFloats`개 붙인다. 번호를 돌려준다 |
+| `Result<void> AddInstances(Span<const Transform>, worldSpace, Array<int32>* indices = nullptr)` | `AddInstances` (`:3697`) | 순서대로 더한다. 용량·통지 버퍼를 먼저 다 확보한다. 통지는 인스턴스마다다(43.5절) |
+| `Result<void> ReserveInstances(n)` | `PreAllocateInstancesMemory` | 인스턴스·custom data·통지 버퍼 용량 |
+| `Result<void> RemoveInstance(index)` | `RemoveInstance` → `RemoveInstanceInternal` (`:4006`) | `supportRemoveAtSwap`이면 끝 인스턴스를 그 자리로 옮기고(RemoveAtSwap), 아니면 뒤를 당긴다(RemoveAt). custom data도 같은 방식으로 `numCustomDataFloats`개 묶음을 옮긴다(TArray `RemoveAtSwap(i·N, N)` — 끝의 N개를 순서대로) |
+| `Result<void> RemoveInstances(Span<const int32>)` | `RemoveInstances` (`:4172`) | 내림차순으로 정렬한 사본을 하나씩 지운다. 비면 `InvalidArgument`(UE false). 중복이 있거나 범위 밖이 하나라도 있으면 `InvalidArgument`로 아무것도 지우지 않는다(UE는 정렬된 첫·끝만 보고 중복을 그대로 지워 다른 인스턴스를 더 지운다 — ERD157) |
+| `Result<void> ClearInstances()` | `ClearInstances` (`:4800`) | 인스턴스·custom data를 비운다. 빈 상태에서도 `Cleared(−1)`을 보낸다(UE 그대로) |
+| `int32 GetInstanceCount()`·`bool IsValidInstance(i)` | 같음 | |
+| `Result<Transform> GetInstanceTransform(i, worldSpace = false)` | `GetInstanceTransform` (`:4209`) | |
+| `Result<void> UpdateInstanceTransform(i, transform, worldSpace = false, teleport = TeleportMode::None)` | `UpdateInstanceTransform` (`:4317`) | 바꾼다. UE의 `bMarkRenderStateDirty` 인자는 두지 않는다(렌더 갱신은 늘 내부 hook으로 — 43.5절) |
+| `Result<void> BatchUpdateInstancesTransforms(start, Span<const Transform>, worldSpace, teleport)` | `BatchUpdateInstancesTransforms` (`:4469`) | `[start, start + n)`이 모두 범위 안이어야 한다(UE도 범위 밖이면 false) |
+| `Result<void> BatchUpdateInstancesTransform(start, count, transform, worldSpace, teleport)` | 같음 | 같은 변환을 count개에 |
+| `Result<void> SetNumCustomDataFloats(n)` | `SetNumCustomDataFloats` (`:3987`) | n < 0은 `InvalidArgument`(UE는 0으로 자름 — ERD158). 같은 값이면 데이터 유지(UE `:3989` 조건). 바뀌면 custom data를 인스턴스 수 × n개의 0으로 다시 만든다(UE 그대로 — 옛 값은 버린다) |
+| `Result<void> SetCustomDataValue(i, dataIndex, value)` | `SetCustomDataValue` (`:3902`) | 비유한 값은 `InvalidArgument`(ERD159 — 렌더·저장에 NaN을 넣지 않는다) |
+| `Result<void> SetCustomData(i, Span<const float>)` | `SetCustomData` (`:3922`) | 비면 `InvalidArgument`. 앞 min(n, numCustomDataFloats)개만 쓴다(UE 그대로). 비유한 값 거부 |
+| `Result<void> SetCustomDataRange(firstInstance, lastInstance, Span<const float>)` | `SetCustomData(start, end, floats)` (`:3947`) | 양 끝 포함 범위. 길이 = (last − first + 1) × numCustomDataFloats가 아니면 `InvalidArgument`(UE ensure) |
+| `Result<float> CustomDataValue(i, dataIndex)`·`Result<Span<const float>> CustomData(i)` | (UE는 배열 직접) | 읽기 |
+| `void SetCullDistances(start, end)` | `SetCullDistances` (`:4869`) | 검증 없음(UE int32) |
+| `Result<void> SetLodDistanceScale(scale)` | `SetLODDistanceScale` (`:5562`) | 비유한 거부 |
+| `Result<void> GetInstancesOverlappingSphere(center, radius, Array<int32>& out, sphereInWorldSpace = true)` | `:4683` | 43.6절 |
+| `Result<void> GetInstancesOverlappingBox(box, Array<int32>& out, boxInWorldSpace = true)` | `:4709` | 43.6절 |
+
+값 검증: 변환은 유한해야 한다(`Transform` 성분에 비유한 값 → `InvalidArgument`). Mobility는 보지 않는다(UE 인스턴스 API에 `AreDynamicDataChangesAllowed`가 없다 — 30.3절 `SetStaticMesh`만 본다).
+
+### 43.4 bounds
+
+UE `CalcBounds`(`ISM.cpp:3057`)·`CalcBoundsImpl`(`:3133`)과 같다:
+- 로드 정보(30.3절)가 있고 인스턴스가 하나 이상이면: 메시 확장 bounds의 상자를 인스턴스마다 `instanceLocal.ToMatrix() × boundTransform.ToMatrix()`(행렬 곱 — 회전 인스턴스와 비균일 부모의 shear가 남는다, UE `PerInstanceSMData[i].Transform * BoundTransformMatrix`)로 `TransformBoxSphereBounds(…, BoundsSphereRule::BoxExtent)`(UE `FBox::TransformBy` 뒤 Builder가 상자에서 구를 만든다)로 옮기고 `UnionBoxSphereBounds`로 합친다. 그 뒤 extent와 반지름에 `boundsScale`을 곱한다(합친 중심 기준 — UE 순서).
+- 아니면 boundTransform 위치의 점(extent·반지름 0)이다.
+- StaticMeshComponent의 `TryLocalBounds` 경로(지역 bounds 하나를 옮김)는 쓰지 않고 `CalcBounds(Transform)`을 재정의한다. 인스턴스 변경은 bounds 캐시를 무효화한다(UE `InvalidateCachedBounds`). UE의 캐시 종류별 해시(`GetOrCalcBounds`)는 들이지 않는다 — 컴포넌트 bounds 캐시(24.3.6절)가 같은 일을 한다.
+
+### 43.5 인스턴스 번호 알림(물리·천·렌더·내비 공용)
+
+UE `FInstancedStaticMeshDelegates::OnInstanceIndexUpdated`(전역 static delegate — `ISM.cpp:3685`, `:3783`, `:4115–4140`, `:4835`, `:5555`)에 대응한다. Rocks는 전역 대신 컴포넌트별 native 구독이다(전역 상태 금지, ERD152).
+
+종류 `InstanceIndexUpdateType`:
+- UE 종류: `Added`(index), `Removed`(index), `Relocated`(index ← oldIndex — RemoveAtSwap의 끝 인스턴스, RemoveAt의 당겨진 인스턴스마다 오름차순), `Cleared`(index = 지우기 전 수 − 1), `Destroyed`(43.5절 끝).
+- Rocks 추가:
+  - `TransformChanged`(index — 인스턴스 변환이 바뀜, teleport 칸이 그 호출의 방식).
+  - `AllTransformsChanged`(index −1 — 컴포넌트 월드 변환이 바뀌어 모든 인스턴스 월드 변환이 바뀜). `OnTransformUpdated` 재정의에서 보낸다(부모 전파 포함 — `IsTransformUpdateFromParent`). teleport는 `PrimitiveComponent::CurrentMoveTeleport()`(이동 중이면 그 방식, 밖이면 None — UE `OnUpdateTransform(…, Teleport)`).
+  - `Reset`(index = 새 수 − 1 — API 밖 필드 변경, 43.2절).
+- UE는 변환 변경을 delegate가 아니라 `PrimitiveInstanceDataManager`(렌더)와 `UpdateInstanceBodyTransform`(물리 — 컴포넌트 안)으로 따로 보낸다. Rocks는 물리 세션 요구(인스턴스 "옮기기 알림" — 천 환경 수집)로 같은 통로에 둔다.
+
+항목 `InstanceIndexUpdate { InstanceIndexUpdateType type; int32 index; int32 oldIndex; TeleportMode teleport; }`(oldIndex는 Relocated만, 나머지 −1. teleport는 `TransformChanged`·`AllTransformsChanged`만, 나머지 None). CM6a2가 안정 id 칸 `instanceId`를 더한다(종류는 그대로 — 통지 형식을 두 번 바꾸지 않도록 지금 정해 둔다).
+
+구독:
+- `Result<InstanceIndexListenerHandle> AddInstanceIndexListener(InstanceIndexListener& listener)`·`RemoveInstanceIndexListener(handle)`. `InstanceIndexListener`는 `virtual void OnInstanceIndicesUpdated(const InstancedStaticMeshComponent&, Span<const InstanceIndexUpdate>) noexcept = 0` 하나다. 할당 실패는 `OutOfMemory`.
+- 통지 중 해지는 즉시 건너뛴다(같은 통지의 남은 차례에서 부르지 않는다 — 콜백·소멸자 안 해지 뒤 해제가 안전하다. UE multicast와 같다). 통지 중 추가는 다음 통지부터 받는다. 목록 정리는 통지가 끝난 뒤 한다.
+- 파괴(`Destroyed` 통지 뒤)에 목록을 비운다.
+
+통지 시점(UE와 같은 단계별 — ERD160):
+- 한 변경 단계가 끝난 직후 그 단계의 항목만 보낸다: `AddInstance` 하나 = `Added` 하나. `AddInstances`는 인스턴스마다 `Added` 하나씩(UE `:3781–3785`). `RemoveInstance`는 `Removed` + `Relocated`들 한 묶음. `RemoveInstances`는 지우는 인스턴스마다 한 묶음(UE `RemoveInstanceInternal` 호출마다). batch 변환은 인스턴스마다 `TransformChanged` 항목을 모아 한 묶음.
+- 콜백 안에서 컴포넌트를 읽으면 그 단계까지 적용한 상태다(UE 구독자와 같다).
+- 통지 안에서 같은 컴포넌트의 인스턴스를 바꾸면 Fatal `InstancedStaticMeshComponent instances changed during an index update notification`(재진입으로 번호가 어긋나는 것을 막는다 — UE는 막지 않는다, ERD153).
+- 통지 버퍼는 컴포넌트가 가진 native 배열이다. 가장 큰 묶음(RemoveAt — 1 + 남은 인스턴스 수)을 담을 용량을 변경 API가 데이터를 바꾸기 전에 확보한다(실패하면 `OutOfMemory`·무변경). `OnTransformUpdated`의 `AllTransformsChanged`는 항목 하나라 컴포넌트에 고정 칸으로 둔다(실패 없음).
+
+내부 hook(구독자보다 먼저 같은 단계 안에서 부른다 — UE도 body 갱신 뒤 delegate):
+- `OnInstancesChanged(Span<const InstanceIndexUpdate>)`(protected virtual): 물리(CM6a3)·렌더(CM6a4) 상태가 번호·변환 변경을 받는다.
+- `OnInstanceCustomDataChanged(firstInstance, count)`·`OnInstanceCustomDataLayoutChanged()`(protected virtual — UE `CustomDataChanged`·`NumCustomDataChanged`): 렌더 상태(CM6a4)만 쓴다. custom data 변경은 공개 통지에 넣지 않는다(물리·천·내비는 쓰지 않는다).
+- `OnInstancesRebuilt()`(protected virtual): API 밖 필드 변경 뒤 전체 재구성(43.2절). 같은 맞추기의 구독자 `Reset` 통지보다 먼저 부른다.
+- `Result<void> ReserveInstanceStates(int32 newCount)`(protected virtual, 기본 성공 — PhysicsModule 개정 121 13.6절 요청 1): 인스턴스 수를 늘리는 API(`AddInstance`·`AddInstances`·`ReserveInstances`)가 배열·통지 버퍼를 확보한 뒤, 데이터를 바꾸기 전에 늘어난 수로 부른다. 파생 상태(물리 body 칸 등)가 여기서 용량을 잡아 `OnInstancesChanged` 안에서 실패하지 않게 한다. 실패하면 그 오류를 돌려주고 아무것도 바꾸지 않는다.
+- 중첩: 알림 안에서 컴포넌트를 옮기면(인스턴스 변경이 아니다) `AllTransformsChanged`가 중첩 알림으로 간다. 구독 목록 정리는 가장 바깥 알림이 끝난 뒤다. `AllTransformsChanged`는 인스턴스가 없으면 보내지 않는다.
+
+`Destroyed`(UE `BeginDestroy` — `:5553–5557`, index = 마지막 번호, 0개면 −1, 인스턴스는 지우지 않음): Rocks는 Component 파괴 hook(`OnDestroy`)에서 보낸다. 그때 물리·렌더 상태는 이미 등록 해제로 없어졌다(구독자는 컴포넌트의 인스턴스 데이터를 읽을 수 있지만 body·렌더 상태는 없다).
+
+### 43.6 겹침 — 인스턴스 질의와 물리 결과의 번호
+
+인스턴스 질의(UE `:4683`, `:4709`): 로드 정보가 없으면 `out`을 비우고 성공이다(UE 빈 결과 — 메시가 없으면 겹칠 것이 없다). 반지름 < 0, 뒤집힌 상자(min > max), 비유한 값은 `InvalidArgument`. 결과는 오름차순 번호를 `out`에 넣는다(할당 실패 `OutOfMemory`).
+- `GetInstancesOverlappingSphere`: `sphereInWorldSpace`면 구를 `componentToWorld.InverseDiscardShear()`(43.1절 — UE `GetComponentTransform().Inverse()`)로 옮긴다: 중심은 점 변환, 반지름은 UE `FSphere::TransformBy(FTransform)`(× `GetMaximumAxisScale` — Sphere.h 314–321). 메시 확장 bounds의 구를 인스턴스 행렬로 옮긴 구(UE `FSphere::TransformBy(FMatrix)` — 중심 행렬 변환, 반지름 × 행렬 축 길이 최댓값, Sphere.h 296–310)와 UE `FSphere::Intersects` 식(중심 거리² ≤ (max(0, r1 + r2 + 1e-4))² — `UE_KINDA_SMALL_NUMBER`, Sphere.h 186–189)으로 판정한다. Core `Overlap(Sphere, Sphere)`는 이 허용 오차가 없어 쓰지 않는다.
+- `GetInstancesOverlappingBox`: 상자를 같은 역변환의 `ToMatrix()`로 옮긴 상자(UE `FBox::TransformBy(FTransform)` = `ToMatrixWithScale` 판 — 모서리 변환의 감싸는 상자)와, 메시 확장 bounds 상자를 인스턴스 행렬로 옮긴 상자가 교차(경계 포함 — UE `FBox::Intersect`)하는 번호.
+
+물리 겹침 결과(물리 세션 요구 4): 인스턴스 body는 인스턴스 번호를 body 번호로 갖는다. `multiBodyOverlap`이 참이므로 `OverlapResult::item`이 인스턴스 번호다(UE `FOverlapResult::ItemIndex` = `InstanceBodyIndex` — `CollisionConversions.cpp:728`). UE는 trace hit의 `Item`도 인스턴스 번호다. 지금 `OverlapResult`·`HitResult`의 `item`은 "articulated body일 때만"으로 정의되어 있어 PhysicsModule 4.5·9.4절 개정이 계약을 넓힌다(43.8절 CM6a3 선행).
+
+### 43.7 들이지 않은 UE 속성(사유)
+
+| UE | 사유 |
+|---|---|
+| `AdditionalRandomSeeds` | foliage(CR35) 분할 seed — CM18 때 |
+| `InstanceReorderTable`·HISM cluster tree(`FClusterNode`)·`bUseConservativeBounds` | CD2 — 인스턴스 culling은 렌더러(RS4) 몫 |
+| `bInheritPerInstanceData` | Blueprint 상속 편집 — Rocks prefab override가 대신한다 |
+| `FPrimitiveInstanceId` API(`AddInstanceById`·`RemoveInstancesById`·`UpdateInstanceTransformById`·`SetCustomDataValueById`·`SetCustomDataById`·`IsValidId`) | 안정 id — CM6a2 |
+| `PerInstancePrevTransform`·`SetPreviousTransformById`·`GetInstancePrevTransform`·`SetHasPerInstancePrevTransforms`·prev 인자 batch | 렌더 속도 — CM6a2 |
+| `BatchUpdateInstancesData`(`FInstancedStaticMeshInstanceData*` 직접) | 날 포인터 묶음 — batch 변환 API로 대신한다 |
+| 선택(`SelectedInstances`·`IsInstanceTouchingSelection*`)·`ComponentIsTouchingSelection*` | 편집기 — Strata 인스턴스 편집 때 |
+| 텍스처 스트리밍 scale(`GetTextureStreamingTransformScale`)·`GetMaterialStreamingData` | 텍스처 스트리밍 단계 |
+| 내비게이션 갱신(`PartialNavigationUpdate`·`IsNavigationRelevant`의 인스턴스 수) | 내비게이션 체계 — 43.5절 알림을 구독해 붙인다 |
+| `r.ISM.ForceRemoveAtSwap` CVar | 디버그 강제 — 필요해지면 CVar 체계로 |
+| HLOD(`ComputeHLODHash`·`IsHLODRelevant`)·라이트맵(`GetStaticLightingInfo`) | CR36·Ignis 단계 |
+
+### 43.8 단계
+
+| 단계 | 내용 | 선행 |
+|---|---|---|
+| CM6a1 | 43.1–43.7절: Core `InverseDiscardShear`, 클래스·인스턴스 데이터·API·bounds·알림·인스턴스 겹침 질의·필드 직접 변경 맞추기·리플렉션·저장. 렌더·물리 상태는 만들지 않는다(`WantsSystemState(Render·Physics)` 거짓 — StaticMeshComponent의 한 body·한 프리미티브로 잘못 그리거나 막지 않게, ERD155). 이 단계의 ISM은 보이지도 막지도 않는다 — push 때 Strata·Sandbox 쪽에 알린다 | 없음 |
+| CM6a2 | 안정 인스턴스 id(UE `FPrimitiveInstanceId` — 번호 ↔ id 표, RemoveAtSwap·RemoveAt 뒤에도 id 유지, 통지 `instanceId` 칸), 이전 변환(velocity) | CM6a1 |
+| CM6a3 | 물리 상태: 인스턴스마다 body(메시 body 형상 전체 — 단순 + complex, UE BodySetup·`FInstancedMeshComponentBodies`). body 값은 UE `Bodies.cpp` 그대로: 시뮬레이션 끔·auto weld 끔(`:101–108`), scale이 거의 0인 인스턴스는 body 없이 빈 자리(`:95–98`), BodySetup이 없으면 모든 자리가 빈 자리이고 상태는 그래도 만든다(`:63–67` — body 번호 = 빈 자리를 포함한 인스턴스 번호). 세부 규칙은 [PhysicsModule](../PhysicsModule/README.ko.md) 13장 PH14(개정 121 — 13.3절). 더하기·지우기(빈 자리 포함 옮기기)·옮기기(teleport)·컴포넌트 이동(`AllTransformsChanged`)·`disableCollision`·`ShouldCreatePhysicsState`(UE `:4733`). 물리 세션이 PhysicsModule 개정(인스턴스 body API, 4.5·9.4절 `item` 계약을 인스턴스 번호로 — overlap·hit 둘 다)을 정하고, 컴포넌트 쪽 연결(43.5절 내부 hook)을 이 세션이 붙인다 | PhysicsModule 개정 |
+| CM6a4 | 렌더: GPU Scene의 인스턴스 여럿(Renderer 21.6절 "단일 인스턴스 가정" — primitive 값과 인스턴스 표를 나눔), custom data·PerInstanceRandom(`instancingRandomSeed` 0의 해석)·cull 거리·LOD 배율, 변경 기록(UE `PrimitiveInstanceDataManager` — 43.5절 내부 hook을 렌더 상태가 받음). 렌더 세션과 Renderer 개정으로 맞춘다 | Renderer 개정(RS4 끝) |
+
+### 43.9 결정·시험
+
+| ID | 항목 | 결정 | 근거 |
+|---|---|---|---|
+| ERD150 | 인스턴스 변환 저장 | `Transform`(shear 없음) | UE도 `FTransform(Matrix)`로 꺼내 shear를 버린다. 리플렉션 기존 형식 |
+| ERD151 | 번호·인자 오류 | `InvalidArgument`, 무변경. 할당 실패는 `OutOfMemory`, 무변경(용량·통지 버퍼 선확보) | UE는 false·무시(RemoveInstance는 범위 밖도 true) — 조용한 실패 금지 |
+| ERD152 | 알림 | 컴포넌트별 native 구독, UE 종류 + `TransformChanged`·`AllTransformsChanged`(teleport 칸)·`Reset` | 전역 delegate 대신. 물리 세션 요구(옮기기 알림) |
+| ERD153 | 통지 중 인스턴스 변경 | Fatal | 번호 어긋남(재진입) 방지 |
+| ERD154 | custom data 길이 어긋남 | 맞추기 때 Warning 뒤 0 채움·자름 | 렌더·질의가 늘 불변식을 믿게 |
+| ERD155 | 렌더·물리 상태 | CM6a3·CM6a4 전에는 만들지 않음 | StaticMeshComponent 상속 경로가 컴포넌트 위치에 메시 하나로 그리거나 body 하나를 만드는 잘못을 막음 |
+| ERD156 | API 밖 필드 변경 | CU5·편입 hook에서 맞추고 전체 재구성 + `Reset` | 인스펙터·prefab·리플렉션 setter가 API를 거치지 않는다(UE PostEditChange 대응) |
+| ERD157 | `RemoveInstances` 중복 | `InvalidArgument` | UE는 중복을 그대로 지워 다른 인스턴스를 더 지운다 |
+| ERD158 | `SetNumCustomDataFloats` 음수 | `InvalidArgument` | UE는 0으로 자른다 — 24.2.3절 거부 규칙 |
+| ERD159 | custom data 비유한 값 | `InvalidArgument` | 렌더·저장에 NaN을 넣지 않는다(UE는 검사 없음) |
+| ERD160 | 통지 단위 | UE처럼 변경 단계마다(여럿 더하기는 인스턴스마다, 여럿 지우기는 지우기마다) | 구독자가 콜백에서 읽는 상태와 항목 번호가 맞는다 |
+| ERD161 | 질의 역변환 | Core `InverseDiscardShear`(UE `Inverse`) | `TryInverse`는 비균일 scale + 회전에서 실패한다 — UE 결과와 같게, 실패 없음 |
+
+시험 `WorldIntegration/Tests/InstancedStaticMeshComponentTests.cpp`(`InstancedStaticMesh_` 접두)와 Core Transform 시험:
+1. Core `InverseDiscardShear`: 균일·비균일 scale + 회전, 거의 0인 축(역수 0), 세 축 모두 거의 0(항등) — UE 값 대조.
+2. 기본값(43.1–43.2절 표, Movable·multiBodyOverlap·profile), 리플렉션 형태(base·필드 수)와 저장 왕복(인스턴스·custom data·거리·seed 0), 길이 어긋난 저장 데이터(짧음 → 0 채움, 김 → 자름) Warning·`Reset`.
+3. 필드 직접 변경(리플렉션 setter·prefab override 적용): `numCustomDataFloats` 변경 → 0으로 다시 만듦, 인스턴스 배열 길이 변경 → custom data 맞춤·bounds 무효화·`Reset` 통지.
+4. 더하기(local·world — 회전·비균일 scale 부모에서 `GetInstanceTransform(world)`가 넣은 값), 여럿 더하기(world 포함) 번호, `ReserveInstances`, 꺼내기·바꾸기·batch(범위 밖 무변경), 비유한 변환 거부, 할당 실패 주입(무변경·통지 없음).
+5. 지우기: RemoveAt(당김)·RemoveAtSwap(끝 옮김) 각각의 인스턴스·custom data 순서(`numCustomDataFloats` 0 포함), 여럿 지우기(정렬 안 된 입력·중복 거부·범위 밖 무변경), Clear(빈 상태 `Cleared(−1)` 포함).
+6. custom data: 같은 값 개수 → 유지, 개수 바꾸기 → 0으로 다시 만듦, 값 쓰기·묶음 쓰기(짧은·긴 입력)·범위 쓰기(길이 불일치 거부)·읽기 범위 밖·비유한 거부.
+7. bounds: 로드 정보 없음·인스턴스 없음 = 점, 인스턴스 셋(회전·scale)과 회전 인스턴스 + 비균일 부모(행렬 곱 shear 유지)의 손계산 대조(상자 합·구 규칙), `boundsScale`, 컴포넌트 이동, 인스턴스 변경 뒤 캐시 무효화.
+8. 알림: 종류·순서(Added, 여럿 더하기의 인스턴스마다 통지, RemoveAt의 Removed + Relocated 여럿, RemoveAtSwap의 Removed + Relocated 하나, 끝 인스턴스 지우기는 Relocated 없음, 여럿 지우기의 지우기마다 묶음과 콜백 안 중간 상태, Cleared 번호, TransformChanged·batch의 teleport, 부모 이동 전파 → AllTransformsChanged와 teleport, 파괴의 Destroyed), 통지 중 해지된 구독자가 다시 불리지 않음·통지 중 추가는 다음부터, 통지 중 인스턴스 변경 Fatal(죽음 시험).
+9. 겹침 질의: 구·상자 world/local, 회전 + 비균일 scale 컴포넌트의 world 질의, 구 경계 접함과 1e-5 밖(허용 오차 안 — 겹침)·1e-3 밖(겹치지 않음), 상자 경계 접함, 로드 정보 없음 = 빈 결과, 음수 반지름·뒤집힌 상자·비유한 거부.
+10. 렌더·물리 상태를 만들지 않음(CM6a1 — 등록된 World에서 render 프리미티브·body 없음).

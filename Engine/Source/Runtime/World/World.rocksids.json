@@ -5099,6 +5099,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::INavCrowdAgent",
+      "id": "b5a40d14a9904a2ab935c426129d57ff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::INavEdgeProvider",
       "id": "f6e2550c5903480aaf799c1f4b2c0d5a",
       "aliases": [],

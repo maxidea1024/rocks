@@ -349,6 +349,17 @@ public:
     Result<void> UpdateBuffer(RenderHandle buffer, uint64 offset, RenderBlob&& data) noexcept;
     Result<void> UpdateTexture(RenderHandle texture, uint32 mipLevel, RenderBlob&& pixels) noexcept;
 
+    // 2D 텍스처 mip 하나의 사각형만 바꾸는 갱신 작업이다(6.2절 개정 85 — 지형 편집 붓). pixels는
+    // 사각형 왼쪽 위 블록 행부터 sourceRowPitch 간격의 블록 행이다(꽉 찬 행이면 행 byte).
+    // lane이 Device::UpdateTextureRegion을 부른다 — 규칙 위반(InvalidArgument)은 UpdateTexture처럼
+    // 그 갱신만 버린다. Ready가 아닌 handle·FIFO 순서·실패는 UpdateTexture와 같다.
+    // 사용 예:
+    //   lane.UpdateTextureRegion(heightmap, 0, graphics::TextureRegion2D{0, 0, 32, 32}, 32 * 4,
+    //                            Move(blob));
+    Result<void> UpdateTextureRegion(RenderHandle texture, uint32 mipLevel,
+                                     const graphics::TextureRegion2D& region, uint64 sourceRowPitch,
+                                     RenderBlob&& pixels) noexcept;
+
     // 렌더 타깃 텍스처의 비동기 readback을 요청하고 번호를 돌려준다(GX8). lane이 지금까지의 그리기
     // 뒤에 복사를 제출하고, 그 fence가 끝나면 결과를 보관하고 ReadbackReady 통지(frame = 번호)를
     // 보낸다. 게임 lane은 TakeReadback으로 결과를 가져간다. 실패: 모르는 handle StaleHandle, 게시
