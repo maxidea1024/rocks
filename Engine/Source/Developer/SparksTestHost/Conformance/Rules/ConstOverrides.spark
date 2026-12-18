@@ -1,0 +1,46 @@
+// const 엔진 함수 재정의 문맥의 허용(ScriptRuntime 41장 33.8.6): Gauge.Label은 schema const다. 재정의는 const
+// 엔진 함수 호출·base·일회성 효과·로그·읽기를 쓸 수 있다. const 엔진 함수 호출은 '@pure'·최상위 fn·
+// 'on Destroy()'에서 막힌다. 이 파일의 재정의는 모두 깨끗하다(Gauge.Label 호출은 모든 재정의의 효과를 더한다).
+class Helper : ScriptableComponent {
+    var Total = 0;
+
+    fn Calm(): int {
+        return Total;
+    }
+}
+
+open class Clean : Gauge {
+    @edit var Peer: Helper;
+    @edit var Other: Gauge;
+    @edit var Cue: SoundAsset;
+
+    override fn Reading(): float32 {
+        return 2.0;
+    }
+
+    override fn Label(): string {
+        _ = Peer.Calm();
+        World.Audio.PlayAt(Cue, Owner.Location);
+        Log.Info("label");
+        _ = Other.Label();
+        return base.Label();
+    }
+
+    @pure fn Pure(): string {
+        return Other.Label();
+    }
+
+    on Destroy() {
+        _ = Label();
+    }
+}
+
+class Middle : Clean {
+    override fn Label(): string {
+        return base.Label();
+    }
+}
+
+fn Caption(gauge: Gauge): string {
+    return gauge.Label();
+}

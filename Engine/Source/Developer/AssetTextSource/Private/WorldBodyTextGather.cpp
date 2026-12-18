@@ -1,11 +1,11 @@
 #include <AssetTextSource/WorldBodyTextGather.h>
 
 #include "AssetTextSourceAllocator.h"
+#include "AssetTextSourceGather.h"
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Guid.h>
 #include <Core/Memory/UniquePtr.h>
-#include <Core/Text/StringBuilder.h>
 #include <LevelAssets/LevelBody.h>
 #include <LevelAssetsEditor/LevelScriptHooks.h>
 #include <Localization/TextMemory.h>
@@ -25,9 +25,6 @@ namespace rocks {
 namespace {
 
 constexpr LogCategory LogWorldBodyText{"AssetTextSource"};
-
-// 본문을 푸는 임시 Registry의 문맥이다.
-constexpr ContextId WorldBodyTextRegistryContext{0x4153544257425458ull, 1};
 
 // 레벨 본문 노드 0(Level)의 노드 글자다.
 constexpr StringView LevelNodeText = "Level";
@@ -51,17 +48,6 @@ bool ValidInput(const WorldBodyTextInput& input) noexcept {
     return input.binder == nullptr;
 }
 
-// Guid 표준형(36자)을 out에 쓴다.
-Result<void> GuidText(const Guid& id, String& out) noexcept {
-    auto text = TryFormat(TextAllocator(), "{}", id);
-    if (!text) {
-        return Result<void>::Failure(text.Error());
-    }
-
-    out = Move(text.Value());
-    return Result<void>::Success();
-}
-
 // 노드 하나의 노드 글자를 짓는다(레벨 노드 0 — Level, 레벨의 그 밖 — Actor entity Guid, Prefab —
 // NodeGuid).
 Result<void> NodeText(const WorldBodyTextInput& input, ObjectRegistry& registry,
@@ -69,7 +55,7 @@ Result<void> NodeText(const WorldBodyTextInput& input, ObjectRegistry& registry,
                       String& out) noexcept {
     out.Clear();
     if (input.kind == WorldBodyTextKind::Prefab) {
-        return GuidText(input.prefabNodes[index], out);
+        return detail::AppendGuidText(input.prefabNodes[index], out);
     }
 
     if (index == LevelNodeIndex) {
@@ -106,7 +92,7 @@ Result<void> NodeText(const WorldBodyTextInput& input, ObjectRegistry& registry,
         return Result<void>::Failure(pointer.Error());
     }
 
-    return GuidText(pointer.Value()->GetEntityGuid(), out);
+    return detail::AppendGuidText(pointer.Value()->GetEntityGuid(), out);
 }
 
 // root(Outer 없는 노드)마다 모아 out 뒤에 붙인다.
@@ -120,35 +106,11 @@ Result<void> GatherRoots(const WorldBodyTextInput& input, ObjectRegistry& regist
             return named;
         }
 
-        AssetTextGatherInput gather;
-        gather.registry = &registry;
-        gather.access = &access;
-        gather.package = nodes[index];
-        gather.asset = input.asset;
-        gather.file = input.file;
-        gather.node = node.View();
-        gather.resolver = input.resolver;
-        if (auto done = GatherAssetTexts(gather, gathered); !done) {
+        if (auto done =
+                detail::GatherNodeTexts(registry, access, nodes[index], node.View(), input.asset,
+                                        input.file, input.resolver, gathered, out);
+            !done) {
             return done;
-        }
-
-        if (auto reserved = out.texts.TryEnsureCapacity(out.texts.Size() + gathered.texts.Size());
-            !reserved) {
-            return reserved;
-        }
-
-        if (auto reserved =
-                out.codeTexts.TryEnsureCapacity(out.codeTexts.Size() + gathered.codeTexts.Size());
-            !reserved) {
-            return reserved;
-        }
-
-        for (TextSyncText& text : gathered.texts) {
-            (void)out.texts.TryPushBack(Move(text));
-        }
-
-        for (AssetCodeTextUse& use : gathered.codeTexts) {
-            (void)out.codeTexts.TryPushBack(Move(use));
         }
     }
 
@@ -161,9 +123,7 @@ Result<UniquePtr<WorldBodyStage>> BeginBody(const WorldBodyTextInput& input,
                                             ObjectRegistry& registry,
                                             const ObjectAccessContext& access) noexcept {
     Allocator& allocator = detail::AssetTextSourceAllocator();
-    WorldBodyLoadOptions load;
-    load.configuration = ClassDefaultsConfiguration::Editor;
-    load.keepUnresolvedEventBindings = true;
+    WorldBodyLoadOptions load = detail::MakeAssetTextLoadOptions();
     if (input.kind == WorldBodyTextKind::Level) {
         return BeginLevelBody(allocator, registry, *input.types, access, input.bytes, input.tables,
                               load);
@@ -245,7 +205,7 @@ Result<void> GatherWorldBodyTexts(const WorldBodyTextInput& input,
 
     RegistryOptions options;
     options.names = input.names;
-    ObjectRegistry temporary(allocator, *input.types, WorldBodyTextRegistryContext, options);
+    ObjectRegistry temporary(allocator, *input.types, detail::AssetTextRegistryContext, options);
     const ObjectAccessContext access = temporary.OwnerAccess();
     // 부르는 쪽이 다른 Registry의 접근 scope 안이어도 임시 Registry는 그 문맥으로 연다.
     ObjectAccessScope scope(access);
