@@ -1,3 +1,4 @@
+#include "PrefabBodyRecode.h"
 #include "PrefabOverrideEntityRemap.h"
 #include "PrefabPlacementEntities.h"
 
@@ -93,52 +94,6 @@ Result<void> PrefabTags(const AssetTypeHookContext& context, AssetTagSink& sink)
 
     return Result<void>::Success();
 }
-
-// 복제가 다시 인코딩할 때 Component 노드의 NodeGuid를 원본 nodeInfo에서 찾는다(해석한 노드 handle →
-// 노드 번호 — 본문 노드 순서). Lookup은 원본 값(옛 revision 대조), LookupCopy는 사본 값(D1)이다.
-struct DuplicateGuids {
-    explicit DuplicateGuids(Allocator& allocator) noexcept : index(allocator) {
-    }
-
-    HashMap<ObjectHandle, uint32> index;
-    Span<const PrefabNodeInfo> info;
-    AssetId copy{};
-
-    // nodes(Stage 노드 순서)의 색인을 만든다. 오류: 할당 실패.
-    Result<void> Build(Span<const ObjectHandle> nodes) noexcept {
-        if (!index.Reserve(nodes.Size())) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
-        }
-
-        for (usize node = 0; node < nodes.Size(); ++node) {
-            if (auto inserted = index.Insert(nodes[node], static_cast<uint32>(node)); !inserted) {
-                return Result<void>::Failure(inserted.Error());
-            }
-        }
-
-        return Result<void>::Success();
-    }
-
-    static Result<Guid> Lookup(ObjectHandle node, void* user) noexcept {
-        const auto* self = static_cast<const DuplicateGuids*>(user);
-        const uint32* found = self->index.Find(node);
-        if (found == nullptr || *found >= self->info.Size()) {
-            return Result<Guid>::Failure(ErrorCode::NotFound);
-        }
-
-        return Result<Guid>::Success(self->info[*found].node);
-    }
-
-    static Result<Guid> LookupCopy(ObjectHandle node, void* user) noexcept {
-        auto old = Lookup(node, user);
-        if (!old) {
-            return old;
-        }
-
-        return Result<Guid>::Success(
-            PrefabDuplicatedNodeGuid(static_cast<const DuplicateGuids*>(user)->copy, old.Value()));
-    }
-};
 
 // 값을 맞바꾼다(Array·ContentHash — 이동만 쓴다).
 template <typename T>
@@ -733,35 +688,6 @@ Result<bool> MatchPrefabCopyNodes(Allocator& allocator, Span<const PrefabNodeInf
     return Result<bool>::Success(true);
 }
 
-// 다시 인코딩한 본문 타입 표·subobject 표가 원본과 같은지다(16.34.2절 D6 — 노드 이름만 바뀌었다).
-bool SamePrefabCopyTables(const WorldBodyDescription& description, Span<const WorldBodyType> types,
-                          Span<const WorldBodySubobject> subobjects) noexcept {
-    if (description.types.Size() != types.Size() ||
-        description.subobjects.Size() != subobjects.Size()) {
-        return false;
-    }
-
-    for (usize index = 0; index < types.Size(); ++index) {
-        const WorldBodyType& made = description.types[index];
-        const WorldBodyType& kept = types[index];
-        if (made.type != kept.type || made.schemaVersion != kept.schemaVersion ||
-            made.classDefaults != kept.classDefaults) {
-            return false;
-        }
-    }
-
-    for (usize index = 0; index < subobjects.Size(); ++index) {
-        const WorldBodySubobject& made = description.subobjects[index];
-        const WorldBodySubobject& kept = subobjects[index];
-        if (made.owner != kept.owner || made.subobject != kept.subobject ||
-            made.defaults != kept.defaults) {
-            return false;
-        }
-    }
-
-    return true;
-}
-
 // 본문 대상 노드 별칭의 to와 crossReferences referrer를 새 노드로 바꾸고 행을 다시
 // 정렬한다(16.34.2절 D5). 오류: 별칭 대상이 본문 노드가 아님·referrer가 범위 밖 CorruptData(원본 칸
 // 손상), 할당 실패.
@@ -1290,7 +1216,7 @@ Result<void> PreparePrefabCopy(const AssetTypeHookContext& context, PrefabCopyBu
             } else {
                 ConstructionContext transaction(temporary, access);
                 Array<ObjectHandle> roots(allocator);
-                DuplicateGuids guids(allocator);
+                prefab_editor_detail::PrefabBodyNodeGuids guids(allocator);
                 guids.info = info.View();
                 guids.copy = context.asset;
                 if (auto committed = CommitWorldBody(*stage.Value(), transaction, rootNodes.View(),
@@ -1307,8 +1233,10 @@ Result<void> PreparePrefabCopy(const AssetTypeHookContext& context, PrefabCopyBu
                         (void)roots.TryPushBack(root.Handle());
                     }
 
-                    const PrefabNodeGuids lookup{&DuplicateGuids::Lookup, &guids};
-                    const PrefabNodeGuids copyLookup{&DuplicateGuids::LookupCopy, &guids};
+                    const PrefabNodeGuids lookup{&prefab_editor_detail::PrefabBodyNodeGuids::Lookup,
+                                                 &guids};
+                    const PrefabNodeGuids copyLookup{
+                        &prefab_editor_detail::PrefabBodyNodeGuids::LookupCopy, &guids};
                     // 본문 SoftEntityId가 가리키는 중첩 Entity는 임시 Registry에 없다 — 저장 때
                     // 검사했으므로 다시 인코딩은 그 검사를 건너뛴다(행 자리는 본문에 이미 null).
                     PrefabNestedTargets trusted(allocator);
@@ -1356,8 +1284,8 @@ Result<void> PreparePrefabCopy(const AssetTypeHookContext& context, PrefabCopyBu
                             if (!matched) {
                                 error = matched.Error();
                             } else if (!matched.Value() ||
-                                       !SamePrefabCopyTables(encoded.description, types.View(),
-                                                             subobjects.View())) {
+                                       !prefab_editor_detail::SamePrefabBodyTables(
+                                           encoded.description, types.View(), subobjects.View())) {
                                 mismatch = true;
                             }
                         }
@@ -1535,6 +1463,7 @@ Result<AssetTypeHookRegistration> RegisterPrefabAssetHooks(AssetTypeHookTable& t
     hooks.tags = &PrefabTags;
     hooks.duplicate = &DuplicatePrefab;
     hooks.duplicateRecord = &MakePrefabDuplicateRecord;
+    hooks.reissueTexts = &prefab_editor_detail::ReissuePrefabTexts;
     hooks.valueGraphRepresentative = true;
     return table.Register(GeneratedType<PrefabAsset>::Id(), hooks);
 }

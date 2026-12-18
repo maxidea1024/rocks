@@ -46,6 +46,23 @@ bool IsFault(const sparks::VmCallResult& result) noexcept {
     return result.outcome == sparks::VmOutcome::Faulted;
 }
 
+// 이 스레드의 동기 스크립트 진입 깊이다(44장 d-D9 — session을 가로질러 센다).
+thread_local constinit uint32 syncNesting = 0;
+
+// 동기 진입 깊이를 범위 동안 올린다.
+struct SyncNestingScope {
+    SyncNestingScope() noexcept {
+        ++syncNesting;
+    }
+
+    ~SyncNestingScope() noexcept {
+        --syncNesting;
+    }
+
+    SyncNestingScope(const SyncNestingScope&) = delete;
+    SyncNestingScope& operator=(const SyncNestingScope&) = delete;
+};
+
 } // namespace
 
 // 바깥 진입 하나의 범위다: 끝에서 필드 통지와 관찰자 대기열을 비운다(VM 실행 밖).
@@ -913,6 +930,161 @@ void ScriptRuntime::SettleStarts() noexcept {
 
         ++at;
     }
+}
+
+ExternalInvokeOutcome ScriptRuntime::InvokeOverride(detail::ScriptClassRecord& record,
+                                                    ObjectHandle handle, const Guid& function,
+                                                    void* frame) noexcept {
+    const auto refused = [](ErrorCode reason) noexcept {
+        return ExternalInvokeOutcome{false, reason};
+    };
+    // 기록 표의 그 함수 항목이다(대리의 overrides와 같은 표 — 6행).
+    const detail::ScriptOverrideEntry* entry = nullptr;
+    for (const detail::ScriptOverrideEntry& candidate : record.overrides) {
+        if (candidate.function == function) {
+            entry = &candidate;
+            break;
+        }
+    }
+
+    const StringView method = entry != nullptr ? StringView(entry->plan->function->name.Data(),
+                                                            entry->plan->function->name.Size())
+                                               : StringView("?");
+    // 2행: 스레드 동기 진입 깊이 상한(기록·함수마다 Error 한 번).
+    if (syncNesting >= ScriptMaxSyncNesting) {
+        bool reported = false;
+        for (const Guid& seen : record.reportedNesting) {
+            reported = reported || seen == function;
+        }
+
+        if (!reported && record.reportedNesting.TryPushBack(function)) {
+            Log::Error(LogScriptLifecycle,
+                       "Sparks override {Class}.{Function} was called {Depth} levels deep in "
+                       "synchronous script calls on this thread; the C++ implementation ran "
+                       "instead",
+                       record.name.View(), method, syncNesting);
+        }
+
+        return refused(ErrorCode::CapacityExceeded);
+    }
+
+    // 3행: 편집 모드의 멈춘 VM(e10-D15 — 편집 장면 객체는 C++ 구현이다).
+    if (editMode_ && !session_.Running()) {
+        return refused(ErrorCode::WrongContext);
+    }
+
+    // 4행: 재생성 종료 중인 클래스.
+    for (const detail::ScriptClassRecord* frozen : ending_) {
+        if (frozen == &record) {
+            return refused(ErrorCode::Busy);
+        }
+    }
+
+    // 5행: instance가 붙지 않았다(Attach 전·실패·Detach 뒤).
+    auto encoded = host_.ToVm(handle);
+    if (!encoded) {
+        return refused(encoded.Error());
+    }
+
+    const uint32 instance = session_.Find(encoded.Value());
+    if (instance == sparks::NoBytecodeIndex || instances_.Find(encoded.Value()) == nullptr) {
+        return refused(ErrorCode::NotReady);
+    }
+
+    // 6행: 표에 없다. 재정의를 지운 R2 뒤 객체 revision 교체가 미뤄진 동안(pendingReplacements_)
+    // 대리의 overrides는 옛 기록의 표를 보고 이 기록(새 revision)에는 항목이 없다 — C++ 구현이다
+    // (Warning 한 번 — 기록·함수마다).
+    if (entry == nullptr) {
+        bool reported = false;
+        for (const Guid& seen : record.reportedMissing) {
+            reported = reported || seen == function;
+        }
+
+        if (!reported && record.reportedMissing.TryPushBack(function)) {
+            Log::Warning(LogScriptLifecycle,
+                         "Sparks class {Class} no longer overrides an engine function its object "
+                         "still asked for (its revision change is pending); the C++ "
+                         "implementation ran instead",
+                         record.name.View());
+        }
+
+        return refused(ErrorCode::WrongContext);
+    }
+
+    // 7행: 인자 변환. 배열은 이 깊이의 scratch다(중첩 호출은 다른 깊이 — 바깥 배열을 덮지 않는다).
+    const uint32 depth = syncNesting;
+    while (overrideScratch_.Size() <= depth) {
+        auto made = UniquePtr<OverrideScratch>::TryMake(*allocator_, *allocator_);
+        if (!made || !overrideScratch_.TryPushBack(Move(made.Value()))) {
+            Log::Error(LogScriptLifecycle,
+                       "Sparks override {Class}.{Function} could not take its arguments ({Error})",
+                       record.name.View(), method, ErrorCodeName(ErrorCode::OutOfMemory));
+            return refused(ErrorCode::OutOfMemory);
+        }
+    }
+
+    OverrideScratch& scratch = *overrideScratch_[depth];
+    sparks::VmExecution& execution = session_.Execution();
+    Array<uint64>& scalars = scratch.scalars;
+    Array<uint64>& refs = scratch.refs;
+    Array<sparks::VmBuffer*>& buffers = scratch.buffers;
+    scalars.Clear();
+    refs.Clear();
+    buffers.Clear();
+    const auto releaseArguments = [&]() noexcept {
+        for (sparks::VmBuffer* buffer : buffers) {
+            execution.Release(buffer);
+        }
+
+        buffers.Clear();
+    };
+    if (auto taken =
+            host_.OverrideArgumentsToVm(*entry->plan, frame, execution, scalars, refs, buffers);
+        !taken) {
+        releaseArguments();
+        Log::Error(LogScriptLifecycle,
+                   "Sparks override {Class}.{Function} could not take its arguments ({Error})",
+                   record.name.View(), method, ErrorCodeName(taken.Error()));
+        return refused(taken.Error());
+    }
+
+    // 진입 경계(d-D8): 새 진입이면 World 경계를 열고 끝에서 필드 통지·관찰자를 비운다.
+    ScriptLifecycleEntry boundary(*this);
+    auto synced = [&]() noexcept {
+        SyncNestingScope nesting;
+        return session_.CallSync(instance, *entry->module, entry->body, scalars.View(), refs.View(),
+                                 buffers.View());
+    }();
+
+    releaseArguments();
+    // 8행: 호출 거부(링크 대조가 막았어야 하는 모양 등).
+    if (!synced) {
+        Log::Error(LogScriptLifecycle,
+                   "Sparks override {Class}.{Function} could not be called ({Error})",
+                   record.name.View(), method, ErrorCodeName(synced.Error()));
+        return refused(synced.Error());
+    }
+
+    sparks::VmSyncResult& returned = synced.Value();
+    // 9·10행: 격리(로그는 격리 때)·fault(로그는 session fault 로그). 동기 함수는 정지하지 않으므로
+    // Returned가 아닌 끝은 모두 실패다.
+    if (returned.call.skipped || returned.call.outcome != sparks::VmOutcome::Returned) {
+        session_.ReleaseSyncResult(returned);
+        return refused(ErrorCode::DependencyFailed);
+    }
+
+    // 11행: 결과 쓰기.
+    auto written = host_.WriteOverrideResult(*entry->plan, returned, frame);
+    session_.ReleaseSyncResult(returned);
+    if (!written) {
+        Log::Error(LogScriptLifecycle,
+                   "Sparks override {Class}.{Function} returned a value the engine cannot hold "
+                   "({Error})",
+                   record.name.View(), method, ErrorCodeName(written.Error()));
+        return refused(written.Error());
+    }
+
+    return ExternalInvokeOutcome{true, ErrorCode::None};
 }
 
 } // namespace rocks

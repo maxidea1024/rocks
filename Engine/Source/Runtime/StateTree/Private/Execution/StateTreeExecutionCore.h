@@ -1,7 +1,7 @@
 #pragma once
 
 #include "StateTreeSelectionResult.h"
-#include "StateTreeTransitionRequest.h"
+#include "StateTreeRequestedTransition.h"
 
 #include <Core/Containers/Span.h>
 #include <Core/Text/StringBuilder.h>
@@ -33,9 +33,17 @@ public:
     // context의 data가 template을 가진 뒤에만 만든다.
     explicit StateTreeExecutionCore(StateTreeExecutionContext& context) noexcept;
 
-    StateTreeRunStatus Start() noexcept;
+    StateTreeRunStatus Start(const StateTreeStartParameters& parameters) noexcept;
     StateTreeRunStatus Stop(StateTreeRunStatus completion) noexcept;
     StateTreeRunStatus Tick(float deltaTime) noexcept;
+    StateTreeRunStatus TickUpdateTasks(float deltaTime) noexcept;
+    StateTreeRunStatus TickTriggerTransitions() noexcept;
+
+    // 문맥 RequestTransition이다(5.4절 — 바로 처리 마커면 판정에, 아니면 대기열에).
+    void RequestTransitionFromContext(const StateTreeTransitionRequest& request) noexcept;
+
+    // 문맥 FinishTask다(5.5절).
+    void FinishTask(const StateTreeRuntimeTask& task, StateTreeFinishTaskType type) noexcept;
 
     // node instance 자리와 그 형식이다(instance 없음은 nullptr·빈 TypeId). node가 지금 콜백 중인
     // 노드가 아니면 Fatal이다.
@@ -76,13 +84,25 @@ private:
         StateCompleted
     };
 
-    // CallNode가 콜백 뒤 지금 노드 마커를 되돌리는 범위다.
+    // CallNode가 콜백 뒤 지금 노드·지금 상태 마커를 되돌리는 범위다.
     struct CurrentNodeRestore {
         StateTreeExecutionContext& context;
-        const StateTreeRuntimeNode* previous;
+        const StateTreeRuntimeNode* previousNode;
+        StateTreeStateHandle previousState;
 
         ~CurrentNodeRestore() noexcept {
-            context.currentNode_ = previous;
+            context.currentNode_ = previousNode;
+            context.currentState_ = previousState;
+        }
+    };
+
+    // 판정 함수 동안 바로 처리 마커를 둔다(UE FAllowDirectTransitionsScope — 5.4절 2).
+    struct AllowDirectTransitionsScope {
+        bool& flag;
+        bool previous;
+
+        ~AllowDirectTransitionsScope() noexcept {
+            flag = previous;
         }
     };
 
@@ -101,13 +121,30 @@ private:
     };
 
     // ---- StateTreeExecutionCore.cpp
-    // 노드 콜백을 부른다(지금 노드 마커를 두고 되돌린다 — UE FNodeInstanceDataScope).
+    // 노드 콜백을 부른다(지금 노드·지금 상태 마커를 두고 되돌린다 — UE FNodeInstanceDataScope·
+    // FCurrentlyProcessedStateScope, 5.6절). 전역 노드는 state가 무효다.
     template <class Call>
-    auto CallNode(const StateTreeRuntimeNode& node, Call&& call) noexcept {
-        CurrentNodeRestore restore{context_, context_.currentNode_};
+    auto CallNode(StateTreeStateHandle state, const StateTreeRuntimeNode& node,
+                  Call&& call) noexcept {
+        CurrentNodeRestore restore{context_, context_.currentNode_, context_.currentState_};
         context_.currentNode_ = &node;
+        context_.currentState_ = state;
         return call();
     }
+
+    // 4.7절 1·4: Tick·나눠 부르는 Tick이 함께 쓰는 앞뒤다. prelude가 Running이 아니면 그 결과를
+    // 바로 돌려준다.
+    StateTreeRunStatus TickPrelude() noexcept;
+    StateTreeRunStatus TickPostlude() noexcept;
+    // 4.7절 2·3.
+    void TickUpdateTasksInternal(float deltaTime) noexcept;
+    void TickTriggerTransitionsInternal() noexcept;
+
+    // 5.2절: 시작 대상과 frame 뿌리를 정한다. 실패면 로그 뒤 거짓이다.
+    bool FindStartState(const StateTreeStartParameters& parameters, StateTreeStateHandle& target,
+                        StateTreeStateHandle& root) noexcept;
+    bool StartStateTagMatches(const StateTreeStartStateOverride& startState,
+                              const StateTreeCompactState& state) const noexcept;
 
     void TickEvaluators(float deltaTime) noexcept;
     uint32 NextStateId() noexcept;
@@ -151,11 +188,17 @@ private:
 
     // ---- StateTreeExecutionTickTasks.cpp (4.10절 3)
     StateTreeRunStatus TickTasks(float deltaTime) noexcept;
-    bool TickTaskRange(uint32 begin, uint32 count, StateTreeTasksCompletionStatus& status,
-                       bool shouldTick, float deltaTime, uint32 depth) noexcept;
+    // owner는 task가 속한 상태다(전역 task는 무효 — 지금 상태 마커).
+    bool TickTaskRange(StateTreeStateHandle owner, uint32 begin, uint32 count,
+                       StateTreeTasksCompletionStatus& status, bool shouldTick, float deltaTime,
+                       uint32 depth) noexcept;
 
     // ---- StateTreeExecutionTransitions.cpp (4.11절)
     bool TriggerTransitions() noexcept;
+    // 5.4절 4: 대기열 요청을 넣은 순서대로 판정에 넣고 대기열을 비운다.
+    void ConsumePendingRequests() noexcept;
+    // 5.4절 3: 판정 밖 요청을 대기열에 넣는다.
+    void QueueRequest(const StateTreeTransitionRequest& request) noexcept;
     void TriggerStateTransitions(uint32 activeIndex) noexcept;
     void TriggerCompletionTransitions() noexcept;
     bool RequestTransition(uint32 sourceStateId, StateTreeStateHandle target,
@@ -164,7 +207,8 @@ private:
                            StateTreeTransitionChangeTypeRules rule) noexcept;
 
     // ---- StateTreeExecutionConditions.cpp (4.12절)
-    bool TestConditions(uint32 begin, uint32 count) noexcept;
+    // owner는 목록을 가진 상태다(지금 상태 마커 — 5.6절).
+    bool TestConditions(StateTreeStateHandle owner, uint32 begin, uint32 count) noexcept;
     bool MakeScopeInstances(uint32 begin, uint32 count, uint32& made) noexcept;
     void DestroyScopeInstances(uint32 begin, uint32 made) noexcept;
     // 평가 범위 instance 만들기가 실패하면(Error·requestedStop 뒤) 아무 condition도 부르지 않고
@@ -178,7 +222,9 @@ private:
     const StateTreeTemplate& templ_;
     StateTreeExecutionState& state_;
     // 이 호출의 전환 요청이다(Tick 전환 반복 — 4.7절 3).
-    StateTreeTransitionRequest request_;
+    StateTreeRequestedTransition request_;
+    // 판정 함수 안이다(바로 처리 마커 — 5.4절 2).
+    bool allowDirectTransitions_ = false;
     // 지금 펼치는 TryFollowTransitions 상태들이다(바깥부터 — SRD33).
     StateTreeStateHandle followChain_[StateTreeMaxFollowDepth];
     uint32 followDepth_ = 0;

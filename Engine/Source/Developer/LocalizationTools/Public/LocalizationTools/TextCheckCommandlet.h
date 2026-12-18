@@ -13,13 +13,19 @@
 // 등록하고, 시험은 프로세스 안에서 부른다.
 //
 // 사용법: text-check [--root=<저장소 폴더>] [--project=<프로젝트 폴더>]
-//                    [--cultures=<태그>,<태그>…] [--strict] [--invariants]
+//                    [--cultures=<태그>,<태그>…] [--strict] [--invariants] [--assets]
 //   --root·--project  text-sync와 같다.
 //   --cultures        검사할 언어(정규화한 태그, en 아님). 없으면 모든 루트의 언어 폴더다.
 //   --strict          출시 문(7.9절): 번역 없는 문구·낡은 번역·확정 전 항목·needs-review인 확정
 //                     항목·승인하지 않은 언어 경고가 오류다(코드 문구 경고와 Waivers 경고는
 //                     경고로 남는다).
 //   --invariants      `Invariant` 쓰인 자리 목록을 표준 출력에 낸다.
+//   --assets          언어별 에셋 판(6.5절 "LZ5d1 구현 규칙")을 본다: 판 경로 오류(언어 폴더 밖·
+//                     판의 판·정규화하지 않은 언어 폴더·언어 아님·원문 언어·pseudo·모르는 언어·
+//                     원본 없음)는 오류이고, 표준 출력에 `text-check: <N> localized assets for <N>
+//                     assets`와 언어마다 `text-check: <언어> localized assets: <있음>/<원본 수>`·
+//                     빠진 원본마다 `  missing <원본 경로>`를 낸다(빠진 판은 --strict에서도 오류가
+//                     아니다). 에셋을 열거하는 호스트(context의 assets)가 있어야 한다.
 //
 // 출력: 진단은 표준 오류에 `<경로>:<행>:<열>: error|warning: <메시지>`(행이 없으면 `<경로>:
 // error|warning: <메시지>`), 에셋 줄(에셋 행이 돌 때 — 언어 줄 앞)·언어마다 개수 줄과
@@ -33,7 +39,8 @@ namespace rocks {
 
 // 종료 코드다. Failed는 오류가 하나라도 있음·IO·할당 실패(`text-check: failed (<오류 이름>)[ at
 // <경로>]`)다. Usage는 모르는 인자·같은 인자 두 번·빈 값·틀리거나 겹치거나 원문 언어인 언어 태그,
-// `Engine` 폴더가 없는 저장소 폴더·없는 프로젝트 폴더·엔진 폴더를 찾지 못함이다.
+// `Engine` 폴더가 없는 저장소 폴더·없는 프로젝트 폴더·엔진 폴더를 찾지 못함, 에셋을 열거하는
+// 호스트 없이 `--assets`(`text-check: --assets needs a host that lists assets`)다.
 inline constexpr int32 TextCheckCommandSuccess = 0;
 inline constexpr int32 TextCheckCommandFailed = 1;
 inline constexpr int32 TextCheckCommandUsage = 2;
@@ -48,7 +55,8 @@ inline constexpr int32 TextCheckCommandUsage = 2;
 // code text uses`가 붙는다. types는 쓰지 않는다. 파일은 물리 파일 시스템에서 읽는다(쓰지 않는다).
 // 공급의 열거 실패는 종료 Failed(`text-check: failed (<오류 이름>)`)다. Result 실패는 출력
 // 실패(그 오류), output.write가 없음(InvalidArgument), 공급 계약 위반(InvalidArgument — text-sync와
-// 같다)이다.
+// 같다. `--assets`면 더해 공급의 path가 논리 경로 규칙을 어기거나 비교 키(대소문자 무시)가 같은
+// 경로 둘)이다.
 //
 // 사용 예(에셋 행이 있는 호스트 — Strata 명령 모드):
 //   TextSyncCommandContext context{&types, &session.Value()->Source()};

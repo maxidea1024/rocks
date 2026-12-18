@@ -1297,6 +1297,40 @@ Result<void> AssetService::FixDuplicateId(const AssetDatabaseLock& lock, StringV
     return Result<void>::Success();
 }
 
+Result<void> AssetService::ReissueTextIds(const AssetDatabaseLock& lock, StringView path,
+                                          AssetId expected, Span<const Guid> chosen,
+                                          Array<EditorWarning>* warnings,
+                                          AssetDiagnostic* failure) noexcept {
+    if (!initialized_ || !lock.IsHeldFor(*layout_)) {
+        return FailAsset<void>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
+    }
+
+    auto parsed = ParseLogicalPath(*allocator_, path);
+    if (!parsed) {
+        const AssetDiagnosticCode code = parsed.Error() == ErrorCode::InvalidArgument
+                                             ? AssetDiagnosticCode::InvalidPath
+                                             : AssetDiagnosticCode::None;
+        return FailAsset<void>(failure, code, parsed.Error());
+    }
+
+    auto entry = index_.FindByPath(parsed.Value());
+    if (!entry) {
+        const AssetDiagnosticCode code = entry.Error() == ErrorCode::AlreadyExists
+                                             ? AssetDiagnosticCode::DuplicatePath
+                                             : AssetDiagnosticCode::None;
+        return FailAsset<void>(failure, code, entry.Error());
+    }
+
+    // 모으기와 쓰기 사이에 그 경로의 에셋이 바뀌었다(다른 에셋에 문구 id를 쓰지 않는다).
+    const AssetId found = entry.Value()->id;
+    if (!(found == expected)) {
+        return FailAsset<void>(failure, AssetDiagnosticCode::None, ErrorCode::WrongContext, found,
+                               0, 0, expected);
+    }
+
+    return set_.ReissueTextIds(found, chosen, lock, warnings, failure);
+}
+
 Result<void> AssetService::Duplicate(const AssetDatabaseLock& lock,
                                      const AssetDuplicateRequest& request,
                                      AssetDuplicateResult& result, Array<EditorWarning>* warnings,
