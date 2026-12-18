@@ -23,5 +23,7 @@ public sealed class World : EngineModuleRules
     // (Docs/Design/LevelPackage/06-World.ko.md section 6.4); the bytes are discarded.
     // ModuleLoader: the module object offers the World subsystem catalog as a host service (Docs/Design/EngineRuntime chapter 40
     // ERD135).
-    protected override string[] PrivateDependencies => ["ContentHashing", "ObjectSerialization", "ModuleLoader"];
+    // ReflectionText: cheat command arguments are read with the reflection text scalar and assignment readers
+    // (Docs/Design/CVarSystem/24-CheatSetDesign.ko.md section 24.4).
+    protected override string[] PrivateDependencies => ["ContentHashing", "ObjectSerialization", "ModuleLoader", "ReflectionText"];
 }

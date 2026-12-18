@@ -66,6 +66,7 @@
 
 ### 15.3 개정 기록
 
+- 개정 12(2026-12-18): 14.6.9절 IG1c 세부 — IG1c1(에셋 시스템 10.2절 개정 32: 처리기의 의존 판정 `ClassifyCookDependency`(Default·Skip·Follow)·대상 계산의 처리기 표·프로파일·ImportOwner 소유자 뿌리 판정·에디터 원천 준비 폐포, TargetProfile 라이트맵 칸 둘)·IG1c2(`StaticLightingCook` 태그 hook·처리기, 레벨 처리기의 조명 자료 `Follow`, 진단 `StaleIndexTags`, 레벨 로더 성공·기다리는 중 취소 시험). 깊이 맵·볼륨 bulk는 쿠킹 패키지 안. 설계 리뷰 반영(15.4절 리뷰 6).
 - 개정 11(2026-12-18): IG1b2 리뷰 반영(15.4절 리뷰 5) — 주 Level은 레벨 listener 알림 안에서도 `MainLevel()`(14.6.6절 — 주 편입은 `Adopted` 앞, 파괴는 `Removing` 뒤), 자료를 내린 뒤 남은 자료가 있으면 인스턴스 Level 재알림(14.6.8절에 적음), 알림 안 `BindManager` Busy, 올린 자료 옮기기에 할당 없음, 시험 다섯(손상·훑기·기다리던 Level 내리기·재알림·칸마다 사본).
 - 개정 10(2026-12-18): IG1b2 구현 — `StaticLightingWorld` 모듈(`LevelLightingRegistry`·찾기 결과 넷·`LightingValidityProvider`·`MakeLightBakeKey`, 관측 값 `LevelLightingRegistryStats`), 테이블 검색 공용 함수 `StaticLighting/LevelLightingSearch.h`, `World::IsLevelPendingDestroy`(레벨 패키지 06장 개정 12). 실림: EngineTests·Commandlet·RocksStrata(`DynamicModules`·`StrataRuntimeModules`). 시험 `StaticLightingWorld_` 10개.
 - 개정 9(2026-12-18): IG1b1 리뷰 반영(15.4절 리뷰 3) — 14.6.6절 `Removing`은 `Adopted`를 받은 Level만, 알림 안 `DestroyLevel` Busy. 로더 시험에 준비 callback 실패(TypeMismatch)·동기 준비 경로, 편집 저장 값을 새 집합으로 다시 읽기.
@@ -79,6 +80,20 @@
 - 개정 1(2026-12-16): 초안. IG0 범위 전부(1–15장). 사용자 결정 반영: 이름 Ignis·서술형 이름 유지(1.4절), WorldSettings 정식 구현 선행(IGD14), 없는 기반을 임시안으로 메우지 않음(하늘 capture 전부 계산 — 4.3절, 볼륨 라이트맵 레벨 나누기 — 9.5.2절).
 
 ### 15.4 리뷰
+
+리뷰 6(2026-12-18, IG1c 설계 — 14.6.9절·에셋 시스템 10.2절 "IG1c1 개정", 서브에이전트 하나, 읽기 전용):
+
+| 지적 | 반영 |
+| --- | --- |
+| 계약을 어긴 결과를 "로드 NotFound"로 적음 — 실제로는 매니페스트 검증이 게시를 막고 원천은 색인 낡음 실패 | 두 문서의 결과 문장 정정 |
+| 디렉터리 alwaysCook(`/Game/Maps/`)·부분 쿠킹 디렉터리 인자가 텍스처를 직접 뿌리로 넣어 제외를 우회 | 디렉터리·PrimaryAsset 뿌리는 ImportOwner 소유자 처리기의 판정으로 뺌, 에셋 경로 뿌리는 남김 |
+| `lightingData`가 Soft라 기본 설정에서 조명 자료가 쿠킹되지 않음(14.6.7절 문장 틀림) | hook을 세 갈래 판정(`Default`·`Skip`·`Follow`)으로, 레벨 처리기가 `LightBake.LevelData` 태그 간선을 `Follow` |
+| 에디터 원천 준비 폐포(`EditorPrepareTable`)가 판정 없이 Hard를 따라가 붙을 기록이 어긋남 | 공용 판정 helper를 원천 폐포도 씀 |
+| UE 근거가 런타임 판정(`AllowHighQualityLightmaps`)뿐 | 쿠킹 기준 `SupportsFeature`·Android Vulkan SM5·IOS Metal SM5/SM6, ES3.1급 형식이라 거짓임을 적음 |
+| `r.SupportLowQualityLightmaps`는 쿠킹 기준이 아님 | `lowQualityLightmaps`는 Rocks 확장, UE 굽기 쪽 대응은 IG3 후속, VT·서버 쿠킹 기록 |
+| 낡은 태그를 `CorruptPackage`로, 반대 방향은 조용히 통과 | 남기는 텍스처 `Skip`은 `MissingDependency`(NotFound), 태그 없음은 경고 `StaleIndexTags` |
+| 빠진 의존이 색인에 없을 때 단계마다 결과가 다름 | 실행기 `MissingDependency`가 맞다고 기록(에디터 자료 손상) |
+| 시험·계약 빈칸(디렉터리 뿌리·계약 위반·타입 0·원천 붙기·hook 스레드·그림자 역할) | 시험 목록, hook 계약(Registry 안 건드림·원천 스레드), 대표 타입 0은 판정 없음, `LightBake.ShadowTexture` |
 
 리뷰 5(2026-12-18, IG1b2 구현, 서브에이전트 하나, 읽기 전용):
 

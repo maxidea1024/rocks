@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 44. 볼륨 구름 설계(2026-12-16, 개정 414·VC1 세부 415·416·기록 417·VC2 세부 418·리뷰 반영 419·VC6 나눔·VC6a·b 세부 437·리뷰 반영 438·UE 요소 빼지 않음 439·VC6b 추적 안 LFV는 CS(VC8)로 443·VC6b 구현·시험 run 444·VC6c 세부 446·VC6b 리뷰 반영 447·VC6c1 구현 449·VC6c2 구현 450)
+## 44. 볼륨 구름 설계(2026-12-16, 개정 414·VC1 세부 415·416·기록 417·VC2 세부 418·리뷰 반영 419·VC6 나눔·VC6a·b 세부 437·리뷰 반영 438·UE 요소 빼지 않음 439·VC6b 추적 안 LFV는 CS(VC8)로 443·VC6b 구현·시험 run 444·VC6c 세부 446·VC6b 리뷰 반영 447·VC6c1 구현 449·VC6c2 구현 450·VC6c1 리뷰 반영 451·VC6c2 리뷰 반영 453)
 
 UE 볼륨 구름(UVolumetricCloudComponent·VolumetricCloudRendering)을 들인다. 40.2절이 "구름(VC)은 설계 장을 따로 둔다"고 정했고, 머티리얼 볼륨 domain(VF5 — 40.5i절)과 `VolumetricAdvancedOutput` 노드가 이미 있어 선행이 갖춰졌다. 이 장은 범위·결정·단계를 정한다. 단계마다 세부(식·시험)는 구현 전에 덧붙인다(40장과 같다).
 
@@ -352,11 +352,29 @@ VC4를 둘로 나눈다. **VC4a**는 그림자 맵을 만든다(데이터·CVar�
 근거(UE 5.8): S/HeightFogCommon.ush:427–432(`CalculateHeightFog`)·:537–543(`CombineVolumetricFog` — 반사 capture가 아닌 view에서 안개를 주 pass에 그리지 않으면 (0, 1)), R/SceneRendering.cpp:1760–1772(`EnvironmentComponentsFlags` — 안개 `bRenderInMainPass`), R/FogRendering.cpp:135(실시간 sky capture는 `bVisibleInRealTimeSkyCaptures` 끔이면 안개 없음), R/VolumetricCloudRendering.cpp:2754–2830(capture view는 VRT 없음)·:2903–2950(장면 색에 바로 추적·dummy 깊이, 반사 capture가 아니고 구름을 주 pass에 그리지 않으면 건너뜀)·:2352–2362(반사 표본 수 — 시야 `max(2, min(96 × ReflectionViewSampleCountScale, ReflectionRaySampleMaxCount 80))`, 그림자 `max(2, min(10 × ShadowReflectionViewSampleCountScale, Shadow.ReflectionRaySampleMaxCount 24))`)·:2342–2350(VRT가 아니면 불투명 교차 2 — 전체 해상도 깊이), S/VolumetricCloud.usf:797–805(반사면 첫 표본 0.5 × step — 잡음 없음).
 
 - **VC6c1 안개 표시 마커.**
-  - 렌더 값: `RenderHeightFogDesc`에 `renderInMainPass`(true)·`visibleInRealTimeSkyCaptures`(true)를 더한다. 게임 lane 읽기(`RenderLightReader`)는 `HeightFogSettings`의 같은 이름 속성(이미 있다)을 옮긴다. `holdout`은 HO 단계다.
+  - 렌더 값: `RenderHeightFogDesc`에 `renderInMainPass`(true)·`visibleInRealTimeSkyCaptures`(true)를 더한다(`visibleInReflectionCaptures`는 개정 451). 게임 lane 읽기(`RenderLightReader`)는 `HeightFogSettings`의 같은 이름 속성(이미 있다)을 옮긴다. `holdout`은 HO 단계다.
   - Fog 상수 마커: `HeightFogConstants`에 마커 칸(주 pass에 그림 — 남는 칸이 없으면 float4 하나)을 둔다. 셰이더의 view 안개 조회(해석 안개 `EvaluateHeightFogExcluding`을 부르는 view 경로 — 안개 pass·반투명·구름 추적·구름 합성)와 볼륨 안개 조회(`CombineVolumetricFog`)는 마커가 꺼졌고 view가 반사 capture가 아니면(`reflectionCaptureParameters.x` 0) (0, 0, 0, 1)이다(UE와 같다 — 안개 pass는 그대로 돌고 결과가 없다). 지역 안개 볼륨은 이 마커를 보지 않는다(UE와 같다). sky light capture CS(실시간 capture 경로)의 안개는 이 마커를 보지 않고 `visibleInRealTimeSkyCaptures`가 끔이면 안개 없음이다(UE :135 — `skyLight_.fog`).
   - CPU 참조: `HeightFogRenderedInView(desc, reflectionCapture)`(마커 판정)를 두고 안개 CPU 참조를 쓰는 시험이 그 판정을 거친다.
   - 시험: 단위 — 상수 마커, 읽기 옮김, 판정. 장면 F 안개 run(형식 넷): `renderInMainPass` 끔이면 주 view 장면 색이 안개 없는 run과 byte 같다(안개 pass·반투명 둘 다 — 지역 안개 볼륨이 없는 장면). capture view 쪽은 VC6c2 장면 CL capture run이 본다.
   - 구현 기록(개정 449 — 448은 물리 CX8b2): 숨김 마커는 Fog 상수 `fogDistances.w`(1 숨김 — 남던 칸)이고 Renderer가 view 안개 상수에 `ApplyHeightFogVisibility(상수, 안개, reflectionCapture)`로 넣는다(capture CS 상수는 늘 0). 셰이더는 `EvaluateHeightFogExcluding`의 반환과 `CombineVolumetricFog`(UE처럼 받은 안개까지 버리고 (0, 1) — 반환 하나로 고쳐 씀)가 보고, CPU `EvaluateHeightFog`도 (0, 1)이다. 실시간 capture는 `skyLight_.fog`가 `visibleInRealTimeSkyCaptures`를 본다. 장면 시험은 장면 F 대신 장면 LF에 run 둘을 더했다: height fog 숨김·볼륨 안개(주입 끔) 숨김 — 둘 다 상수 마커가 켜지고 두 경로 장면 색이 기본 run(지역 안개 볼륨만)과 byte 같다(주입 끔이라 볼륨이 해석 경로에 그대로 남는다). 첫 시험에서 두 run 모두 지역 안개 볼륨이 사라졌다: fog pass가 주입 여부와 상관없이 LFV를 볼륨 안개 결합 전에 얹어, 숨김 `CombineVolumetricFog`가 그것까지 버렸다. UE는 주입이 꺼져 있으면 LFV를 독립 pass로 맨 위에 그린다. 그래서 fog pass 합성 순서를 UE대로 고쳤다(40.5e절 개정 449 — 주입 끔이면 볼륨 안개·광선 축 가림 뒤 맨 위, 장면 LF (10)의 CPU 참조도 같은 순서).
+- **VC6c1 리뷰 반영(개정 451).**
+  - 반사 capture 표시: `RenderHeightFogDesc`에 `visibleInReflectionCaptures`(true)를 더하고 게임 lane 읽기가 `HeightFogSettings`의 같은 속성을 옮긴다. 반사 capture view(비실시간 sky light capture face view 포함)는 장면 height fog가 있고 이 값이 끔이면 fog pass를 돌지 않는다(UE R/FogRendering.cpp:520–531 `ShouldRenderFogForView`·:647·:704 — 그 pass가 합성하는 지역 안개 볼륨도 함께 빠지고, height fog가 없으면 LFV만의 fog pass는 그대로다). 안개 상수는 그대로다(반투명·구름 추적·볼륨 안개는 UE처럼 안개를 쓴다). Renderer가 view 결과에 `fogPass`(fog pass를 도는가 — `fog` ∧ 반사 capture 표시)를 두고 GPU는 fog pass와 그 입력인 광선 축 가림을 이것으로 정한다.
+  - 실시간 capture: `skyLight_.fog` 조건의 `!realTimeCapture ||` 항을 뺀다(비실시간 capture는 앞에서 돌아가 이 줄에 오지 않는다 — 죽은 항).
+  - 셰이더: `EvaluateHeightFogExcluding`은 숨김이면 적분을 계산하지 않는다(몸통을 `EvaluateHeightFogVisible`로 떼고 `[branch]` 아래서 부른다 — 반환 하나).
+  - 시험 정정: 개정 449 기록의 장면 시험은 반투명을 덮지 않았다(장면 LF에는 물체가 없다). 아래 run으로 채운다.
+    - 단위: 실시간 sky light capture는 안개 `visibleInRealTimeSkyCaptures` 끔이면 `SkyLight().fog` 거짓, `renderInMainPass` 끔이면 capture 안개가 있고 숨김 마커 0이다. 반사 capture face view는 `visibleInReflectionCaptures` 끔이면 `fog` 참·`fogPass` 거짓, 켬이면 둘 다 참이다. 게임 lane 읽기 시험은 마커 셋을 하나씩 끈다.
+    - 장면 CS 반투명 안개 run 셋(형식 넷 — 반투명 판 run에 장면 CL 안개): 안개 없음·안개·안개 주 pass 숨김. 숨김 run은 안개 없는 run과 byte 같고(fog pass·반투명 pass), 안개 run은 반투명 판 픽셀이 분명히 다르다.
+    - 장면 LF 주입 숨김 run: 볼륨 안개 주입 + height fog 주 pass 숨김이면 두 경로 장면 색이 설정 끔 run과 byte 같다(UE — 주입한 LFV도 `CombineVolumetricFog`가 버린다).
+    - 장면 LS 지역 안개 run 둘(광선 축 가림 켬·끔, height fog 없음, 비주입 LFV 하나가 상자 앞): 두 run의 장면 색이 byte 같다(비주입 LFV는 광선 축 가림 뒤에 얹는다 — 40.5e절 개정 449). LFV가 보이고 가림 마스크가 1보다 작은 픽셀(가림 run과 끔 run이 다른 하늘 픽셀)이 분명히 있다.
+    - 구름 추적·합성 숨김 경로는 VC6c2 장면 CL capture 안개 숨김 run의 주 view가 본다(안개 없는 run과 byte 같다).
+  - Sandbox: 장면 LF·LS run 배열은 `RunContentChecks` 밖 함수로 옮긴다(그 frame이 크다 — 44.5f절 VC6c2 구현 기록의 stack 넘침).
+- **VC6c2 리뷰 반영(개정 453).**
+  - capture 그림자 맵(UE ViewState 없는 갈래): capture view는 1/2 추적 오프셋이 늘 (0, 0)이다(`VolumetricCloudCaptureShadowFrameIndex` 0 — UE R/VolumetricCloudRendering.cpp:1794–1800 Status 0). 시간 처리가 없으니 1/2 추적 결과를 전체 해상도로 복제하지 않고 그대로 맵으로 쓴다(공간 필터는 그 크기로 — UE :2181–2199). 주 view는 그대로(복제 갈래)다.
+  - face export: 반사 capture face 장면 색 cube export(시험 readback)는 `RendererGpuDesc::exportCaptureFaces`(기본 끔 — 시험 호스트만 켠다)일 때만 한다. 끄면 scratch cube가 transient aliasing에 남는다. 비실시간 sky light capture도 같은 플래그로 필터 전 face cube(mip 0 — 축소는 mip 1부터)를 export한다(`SkyLightHandles::captureFaces`).
+  - 시험(장면 CL capture 고침, 형식 넷):
+    - (4) 맵 공간 run: CPU 맵 공간은 capture 카메라·frame 0으로 구한다. 1/2 추적이면 렌더러 맵 공간 오프셋이 (0, 0)이고 최종 맵 크기가 추적 크기 이하다(복제 없음). 둘째 face 뒤 view는 자기 맵 entry가 없다(job마다 맵 하나 — face 1–5가 주 view 맵이나 자기 맵을 따로 만들면 잡는다).
+    - (5) 비실시간 sky light capture: GGX 필터 뒤 평균 비교 대신 필터 전 위 face를 (1)처럼 CPU 층 참조(jitter 0.5·반사 표본 수)와 격자 대조하고, 구름 없는 run의 위 face 평균은 0(1e-6 이하 — 대기 없음)이다.
+  - 남은 것: capture face가 capture 맵을 표본하는지(표면 구름 그림자·sky AO)의 장면 시험은 장면 CL에 조명 받는 표면이 없어 VC6d(실시간 sky light capture 장면)에서 표면을 두고 함께 본다.
 - **VC6c2 capture view 구름.**
   - 조건: 반사 capture face view(`reflectionCapture` — 비실시간 sky light capture face view도 참)는 장면 구름 present·설정 켬·조명 view·머티리얼 있음이면 구름을 그린다. 구름 `renderInMainPass`는 보지 않는다(UE :2905 — capture view는 그 검사를 건너뛴다). MSAA·직교 view 제외는 주 view와 같다(VC6e·VC6g).
   - 배치(`VolumetricCloudDirectTargetOf` — VRT 없음): 추적 크기 = view 크기, 추적 픽셀 → 장면 픽셀 배율 1·치우침 0.5, 깊이는 장면 깊이 버퍼를 같은 좌표로(배율 1·오프셋 0 — 1/2 깊이를 만들지 않는다), jitter 끔(첫 표본 0.5 × step), 재구성·history·늦은 안개 없음(안개·공중 원근은 추적 안 — `ApplyVolumetricCloudFog`의 늦게 = 거짓).

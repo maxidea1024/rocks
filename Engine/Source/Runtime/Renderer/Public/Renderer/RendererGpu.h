@@ -409,6 +409,10 @@ struct RendererGpuDesc {
     // 실시간 sky light capture 시간 분할이다(43.5e절 BW4 — 호스트가
     // SkyLightTimeSliceSettingsFromCVars로 채운다).
     SkyLightTimeSliceSettings skyLightTimeSlice{};
+    // 반사 capture·비실시간 sky light capture의 필터 전 face 장면 색 cube를 시험 readback으로
+    // export하는가다(44.5f절 VC6c2 리뷰 반영 — 개정 453). 시험 호스트만 켠다: 켜면 capture마다
+    // scratch cube가 다음 AddScenePasses까지 산다(transient aliasing에서 빠진다).
+    bool exportCaptureFaces = false;
     // 내장 자원 팩이다(RenderBase 11.4·11.5절 — 렌더러보다 오래 산다). 머티리얼 noise LUT 시스템
     // 텍스처(PerlinGradient2D·PerlinGradient3D)를 메시 pass에 묶는다(21.13절). 없거나 준비 전이면
     // InstallMaterialContext가 실패한다(머티리얼을 그리지 않는다 — 조용한 대체 없음).
@@ -540,6 +544,10 @@ public:
         RenderHandle cube;
         RenderHandle irradiance;
         uint32 size = 0;
+        // 마지막 AddScenePasses가 찍은 비실시간 sky light capture의 face 장면 색 cube(필터 전 mip
+        // 0, 크기 size — RendererGpuDesc::exportCaptureFaces일 때만, 44.5f절 VC6c2 리뷰 반영)다.
+        // 그 프레임에 찍지 않았으면 null이다.
+        RenderHandle captureFaces;
     };
     SkyLightHandles LatestSkyLight(RenderSceneId scene) const noexcept;
 
@@ -956,6 +964,9 @@ private:
         // 시험 readback, history 아님 — 다음 AddScenePasses가 놓는다).
         RenderHandle latestReflectionCaptureFaces;
         uint32 latestReflectionCaptureFacesSlot = 0;
+        // 마지막으로 찍은 비실시간 sky light capture의 face 장면 색 cube export다(개정 453 — 시험
+        // readback, 다음 AddScenePasses가 놓는다).
+        RenderHandle latestSkyLightCaptureFaces;
         RenderSkyLightDesc skyCaptured;
         // subsurface profile atlas(32.6.10절 RS9b1b2b — export handle, 그 높이, 올린 값의 cache
         // revision)다. 값은 렌더러 전역이고 장면마다 텍스처 하나다(한 그래프에 장면 여럿 — 장면마다

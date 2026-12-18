@@ -1,4 +1,5 @@
 #include <AssetCooker/CookTargets.h>
+#include <AssetCooker/CookProcessor.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/Algorithms.h>
 #include <Core/Containers/HashSet.h>
@@ -131,8 +132,8 @@ bool AnyMatches(Span<const PathMatcher> matchers, StringView key) noexcept {
 
 using AssetIdSet = HashSet<AssetId, SeededHash<AssetId>>;
 
-// 계산 상태다. 진단·대상·제외 목록에 넣는 할당 실패는 error_에 두고 계속한다(호출마다
-// 분기하지 않는다) — Run이 끝에서 확인한다.
+// 계산 상태다. 진단·대상·제외 목록에 넣는 할당 실패와 TypeRegistry 조회 오류(처리기 찾기·
+// EditorOnly 판정)는 error_에 두고 계속한다(호출마다 분기하지 않는다) — Run이 끝에서 확인한다.
 class TargetWalk {
 public:
     TargetWalk(Allocator& allocator, const CookTargetRequest& request, CookTargetSet& out) noexcept
@@ -230,7 +231,8 @@ public:
     }
 
 private:
-    // 여기 오는 실패는 모두 할당 실패다(어느 것을 두어도 같다).
+    // 여기 오는 실패는 할당 실패와 TypeRegistry 조회 오류(처리기 찾기·EditorOnly 판정)다(처음
+    // 것이 아니라 마지막 것을 둔다 — 어느 것이든 함수가 실패한다).
     void Keep(const Result<void>& step) noexcept {
         if (!step) {
             error_ = step.Error();
@@ -441,6 +443,12 @@ private:
                 if (!fromSettings) {
                     ExpandReverse(*entry);
                 }
+            } else if (matcher.kind == CookPathKind::Directory && OwnerSkips(*entry)) {
+                // 디렉터리가 품은, 소유자가 이 프로파일에서 쓰지 않는 에셋이다(진단 없음 — 10.2절
+                // "IG1c1 개정"). 부분 쿠킹 인자면 제외 대상처럼 역방향 Build만 넓힌다.
+                if (!fromSettings) {
+                    ExpandReverse(*entry);
+                }
             } else {
                 // 부분 쿠킹의 인자 뿌리는 역방향 Build를 넓힌다(alwaysCook은 아니다).
                 if (fromSettings) {
@@ -522,13 +530,54 @@ private:
         return Result<void>::Success();
     }
 
-    // PrimaryAsset 규칙으로만 닿은 뿌리다(NeverCook이면 진단 없이 뺀다).
+    // PrimaryAsset 규칙으로만 닿은 뿌리다(NeverCook이면 진단 없이 뺀다 — 소유자가 Skip한 에셋도
+    // 진단 없이 뺀다).
     void AddRoot(const AssetIndexEntry& entry) noexcept {
         if (entry.duplicateId) {
             Diagnose(AssetDiagnosticCode::DuplicateAssetId, false, entry.id);
-        } else if (!IsNever(entry)) {
+        } else if (!IsNever(entry) && !OwnerSkips(entry)) {
             Enqueue(entry);
         }
+    }
+
+    // 디렉터리·PrimaryAsset 규칙으로 닿은 뿌리 entry를 ImportOwner 소유자가 이 프로파일에서 쓰지
+    // 않는지다(10.2절 "IG1c1 개정" — 자료 옆 디렉터리에 놓인 모바일의 HQ 라이트맵 텍스처). 소유자의
+    // 처리기에 소유자의 entry 간선(Hard·Soft)을 판정하게 하고 Skip이면 참이다. 판정하지 않으면
+    // (처리기 표 없음·소유자 없음·같은 id 둘·간선 없음) 거짓이다.
+    bool OwnerSkips(const AssetIndexEntry& entry) noexcept {
+        if (request_.processors == nullptr) {
+            return false;
+        }
+
+        for (const PackageDependencyEntry& ownerDependency : entry.dependencies) {
+            if (ownerDependency.kind != PackageDependencyKind::ImportOwner) {
+                continue;
+            }
+
+            // FindById의 오류는 NotFound·AlreadyExists뿐이다(둘 다 판정하지 않는다).
+            auto owner = request_.index->FindById(ownerDependency.asset);
+            if (!owner) {
+                continue;
+            }
+
+            const AssetIndexEntry& ownerEntry = *owner.Value();
+            const CookProcessor* classifier = Classifier(ownerEntry);
+            if (classifier == nullptr) {
+                continue;
+            }
+
+            for (const PackageDependencyEntry& edge : ownerEntry.dependencies) {
+                const bool cookEdge = edge.kind == PackageDependencyKind::Hard ||
+                                      edge.kind == PackageDependencyKind::Soft;
+                if (cookEdge && edge.asset == entry.id &&
+                    classifier->ClassifyCookDependency(ownerEntry, *request_.profile, edge) ==
+                        CookDependencyRule::Skip) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     // 고유 항목(같은 id 없음)만 들어온다 — 대상 처리가 항목을 다시 찾지 않는다.
@@ -581,14 +630,28 @@ private:
         }
     }
 
+    // entry의 의존 판정 처리기다(10.2절 "IG1c1 개정"). 조회 오류는 함수 오류로 남기고 판정하지
+    // 않는다(null — 함수가 어차피 실패한다).
+    const CookProcessor* Classifier(const AssetIndexEntry& entry) noexcept {
+        auto found = FindCookDependencyClassifier(request_.processors, entry);
+        if (!found) {
+            Keep(Result<void>::Failure(found.Error()));
+            return nullptr;
+        }
+
+        return found.Value();
+    }
+
     void Process(const AssetIndexEntry& entry) noexcept {
         const AssetId id = entry.id;
-        // 원천은 Soft를 따라가지 않는다(로더가 Soft 대상을 로드하지 않는다 — 22.4절 3).
+        // 원천은 Soft를 따라가지 않는다(로더가 Soft 대상을 로드하지 않는다 — 22.4절 3). 처리기가
+        // Follow로 답한 Soft는 원천에서도 따라간다.
         const bool soft = !source_ && request_.settings->cookSoftReferences;
+        const CookProcessor* classifier = Classifier(entry);
         for (const PackageDependencyEntry& dependency : entry.dependencies) {
-            const bool hard = dependency.kind == PackageDependencyKind::Hard;
-            if (hard || (soft && dependency.kind == PackageDependencyKind::Soft)) {
-                Follow(id, dependency.asset, hard);
+            // Skip한 간선은 진단·excluded 없이 빠진다(다른 대상이 걸면 그 간선으로 대상이 된다).
+            if (CookDependencyFollowed(classifier, request_.profile, entry, dependency, soft)) {
+                Follow(id, dependency.asset, dependency.kind == PackageDependencyKind::Hard);
             }
         }
 
@@ -932,8 +995,46 @@ Result<void> ComputeCookTargets(Allocator& allocator, const CookTargetRequest& r
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 의존 판정은 처리기 표와 프로파일을 함께 준다(10.2절 "IG1c1 개정").
+    if ((request.processors == nullptr) != (request.profile == nullptr)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     TargetWalk walk(allocator, request, out);
     return walk.Run();
+}
+
+Result<const CookProcessor*> FindCookDependencyClassifier(const CookProcessorTable* processors,
+                                                          const AssetIndexEntry& entry) noexcept {
+    if (processors == nullptr || entry.type == TypeId{}) {
+        return Result<const CookProcessor*>::Success(nullptr);
+    }
+
+    auto found = processors->Find(entry.type);
+    if (found || found.Error() == ErrorCode::NotFound || found.Error() == ErrorCode::TypeMismatch) {
+        return Result<const CookProcessor*>::Success(found ? found.Value() : nullptr);
+    }
+
+    return Result<const CookProcessor*>::Failure(found.Error());
+}
+
+bool CookDependencyFollowed(const CookProcessor* classifier, const TargetProfile* profile,
+                            const AssetIndexEntry& entry, const PackageDependencyEntry& dependency,
+                            bool followSoft) noexcept {
+    const bool hard = dependency.kind == PackageDependencyKind::Hard;
+    if (!hard && dependency.kind != PackageDependencyKind::Soft) {
+        return false;
+    }
+
+    const CookDependencyRule rule =
+        classifier != nullptr && profile != nullptr
+            ? classifier->ClassifyCookDependency(entry, *profile, dependency)
+            : CookDependencyRule::Default;
+    if (rule == CookDependencyRule::Skip) {
+        return false;
+    }
+
+    return hard || followSoft || rule == CookDependencyRule::Follow;
 }
 
 } // namespace rocks

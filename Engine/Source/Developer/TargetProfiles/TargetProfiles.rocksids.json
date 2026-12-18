@@ -115,8 +115,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TargetProfile::highQualityLightmaps",
+      "id": "d1875c02925b471b90ea63bed1073826",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TargetProfile::id",
       "id": "e237ff820330488c87b7c6205bcf6dd2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetProfile::lowQualityLightmaps",
+      "id": "43324f3d7d884debae5e8c9dcae39613",
       "aliases": [],
       "retired": false
     },

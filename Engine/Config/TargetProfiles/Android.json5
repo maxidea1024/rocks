@@ -1,4 +1,5 @@
 {
+  "highQualityLightmaps": false,
   "graphicsBackends": ["OpenGL"],
   "shaderFormats": {
     "OpenGL": {"formats": ["GLES31_ANDROID"]}

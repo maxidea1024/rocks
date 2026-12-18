@@ -32,9 +32,8 @@ float HeightFogLineIntegralShared(float falloff, float rayDirectionZ, float rayO
     return rayOriginTerms * (taylorBranch ? taylor : integral);
 }
 
-// 카메라 → 수신점 벡터(cm, world 축)의 안개다. excludeDistance(cm)보다 가까운 몫은 빼고 계산한다(UE
-// GetExponentialHeightFog ExcludeDistance — 볼륨 안개가 덮는 앞부분, 시작 거리와 큰 쪽).
-float4 EvaluateHeightFogExcluding(float3 cameraToReceiver, float excludeDistanceIn) {
+// 숨기지 않은 안개의 값이다(EvaluateHeightFogExcluding이 숨김이 아닐 때만 부른다).
+float4 EvaluateHeightFogVisible(float3 cameraToReceiver, float excludeDistanceIn) {
     const float minFogOpacity = exponentialFogColorParameter.w;
     const float cameraZ = fogDistances.z;
     const float endDistance = fogDistances.x;
@@ -99,9 +98,20 @@ float4 EvaluateHeightFogExcluding(float3 cameraToReceiver, float excludeDistance
 
     // 안개 색 + 하늘 ambient(UE ComputeInscatteringColor — Fog/HeightFogInscattering.rsh)다.
     const float3 inscatteringColor = HeightFogInscatteringColor();
-    // 주 pass 숨김(44.5f절 VC6c1 — UE IsExponentialFogRenderedInMain, CPU가 반사 capture가 아닌 view에만 켠다)이면
-    // 안개가 없다.
-    return fogDistances.w > 0.0 ? float4(0.0, 0.0, 0.0, 1.0) : float4(inscatteringColor * (1.0 - factor) + directional, factor);
+    return float4(inscatteringColor * (1.0 - factor) + directional, factor);
+}
+
+// 카메라 → 수신점 벡터(cm, world 축)의 안개다. excludeDistance(cm)보다 가까운 몫은 빼고 계산한다(UE
+// GetExponentialHeightFog ExcludeDistance — 볼륨 안개가 덮는 앞부분, 시작 거리와 큰 쪽). 주 pass 숨김(44.5f절
+// VC6c1 — UE IsExponentialFogRenderedInMain, CPU가 반사 capture가 아닌 view에만 켠다)이면 적분 없이 안개가
+// 없다(개정 451 — 반환 하나).
+float4 EvaluateHeightFogExcluding(float3 cameraToReceiver, float excludeDistanceIn) {
+    float4 fog = float4(0.0, 0.0, 0.0, 1.0);
+    [branch] if (fogDistances.w <= 0.0) {
+        fog = EvaluateHeightFogVisible(cameraToReceiver, excludeDistanceIn);
+    }
+
+    return fog;
 }
 
 // 카메라 → 수신점 벡터의 안개다(뺄 거리 없음 — 시작 거리만).
