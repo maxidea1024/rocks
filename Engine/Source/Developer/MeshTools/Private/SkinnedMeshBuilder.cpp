@@ -773,8 +773,9 @@ Result<void> BuildSkinInEnvironment(const SkinnedMeshBuildInput& input, Allocato
     weld.context = &skin;
     const Vec3 unit(UnitScale, UnitScale, UnitScale);
     mesh_build::VertexBuffers buffers(scratch);
-    if (auto built = mesh_build::BuildRenderVertices(work, bases.basis, attributes, overlaps, unit,
-                                                     weld, mesh, buffers);
+    if (auto built =
+            mesh_build::BuildRenderVertices(work, bases.basis, attributes, overlaps, unit, weld,
+                                            mesh_build::GeneratedTexCoords{}, mesh, buffers);
         !built) {
         return built;
     }

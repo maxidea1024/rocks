@@ -10,10 +10,10 @@
 // BuildSkinRecords 뒤에 부르면 skin 레코드 자료(SceneResources::skinData) 끝에 천 섹션(skinned 행 ×
 // 메시 천 섹션)마다 레코드 묶음 ClothRecordElements개를 붙인다.
 //
-// 묶음: 머리 복사본 float4(x·y·z는 행 skin 레코드 머리와 같고 w는 천 머리 원소 번호 또는
-// ClothNoData)와 천 머리 float4(정수값 float — 현재 천 결과 첫 quad, 이전 첫 quad, 섹션 첫 정점,
+// 묶음: 헤더 복사본 float4(x·y·z는 행 skin 레코드 헤더와 같고 w는 천 헤더 원소 번호 또는
+// ClothNoData)와 천 헤더 float4(정수값 float — 현재 천 결과 첫 quad, 이전 첫 quad, 섹션 첫 정점,
 // 이전 stride quad 수)다. 그 섹션 dataIndex의 천 결과가 장면에 없으면 w = ClothNoData(skin만)이고
-// 천 머리는 0이다.
+// 천 헤더는 0이다.
 //
 // 천 결과(SceneResources::clothVertices — R32Uint)는 섹션 정점마다 현재 ClothVertexCurrentQuads
 // quad((P′.xyz, w_t), (X_c.xyz, 0), (Z_c.xyz, 0)), 움직였으면 그 뒤 이전 구간에 정점마다
@@ -21,7 +21,7 @@
 // 첫 quad이고 이전 stride = ClothVertexCurrentQuads다. 렌더러가 ClothDeformJob마다 CS dispatch
 // 하나로 쓴다.
 //
-// 시뮬레이션 자료(ClothSimData — RGBA32Float, CS만 읽음)는 작업마다 머리 ClothSimHeaderElements
+// 시뮬레이션 자료(ClothSimData — RGBA32Float, CS만 읽음)는 작업마다 헤더 ClothSimHeaderElements
 // 원소(clothToLocal 열 셋, (|worldScale|.xyz, blendWeight))와 시뮬레이션 정점마다
 // ClothSimVertexElements 원소((위치, 0), (법선, 0))다.
 //
@@ -38,19 +38,19 @@ namespace rocks::render {
 class RenderScene;
 class RenderMeshTable;
 
-// 천 섹션 레코드 묶음의 float4 수와 천 결과 없음 표지다.
+// 천 섹션 레코드 묶음의 float4 수와 천 결과 없음 마커다.
 inline constexpr uint32 ClothRecordElements = 2;
 inline constexpr float ClothNoData = -1.0f;
 // 천 결과 정점 하나의 quad(uint 4개) 수다(현재 위치·기저, 이전 위치).
 inline constexpr uint32 ClothVertexCurrentQuads = 3;
 inline constexpr uint32 ClothVertexPreviousQuads = 1;
 inline constexpr uint32 ClothVertexQuadUints = 4;
-// 시뮬레이션 자료의 작업 머리·시뮬레이션 정점 하나의 float4 수다.
+// 시뮬레이션 자료의 작업 헤더·시뮬레이션 정점 하나의 float4 수다.
 inline constexpr uint32 ClothSimHeaderElements = 4;
 inline constexpr uint32 ClothSimVertexElements = 2;
 
 // 천 변형 dispatch 하나다: 메시 mesh의 천 섹션 clothSection(RenderMesh::clothSections 번호) 정점
-// vertexCount개마다 매핑 influenceCount개를 ClothSimData의 simFirst(작업 머리 원소)부터 읽은
+// vertexCount개마다 매핑 influenceCount개를 ClothSimData의 simFirst(작업 헤더 원소)부터 읽은
 // 시뮬레이션 정점 simVertexCount개에 얹어 clothVertices의 outputFirst(uint 원소)부터 정점마다
 // outputQuads quad를 쓴다(ClothVertexCurrentQuads면 현재 — 위치·기저, ClothVertexPreviousQuads면
 // 이전 — 위치만).
@@ -67,7 +67,7 @@ struct ClothDeformJob {
     uint32 outputQuads = 0;
 };
 
-// 천 섹션 하나의 레코드 묶음이다(행·메시 section 번호 오름차순). record는 묶음 머리 원소
+// 천 섹션 하나의 레코드 묶음이다(행·메시 section 번호 오름차순). record는 묶음 헤더 원소
 // 번호다(렌더러가 작업을 쓰지 못하면 NoSkinRecord로 지운다 — 그 섹션은 그 프레임 그리지 않는다).
 struct ClothSectionRecord {
     uint32 row = 0;
@@ -99,10 +99,11 @@ BuildClothRecords(const RenderScene& scene, const RenderMeshTable& meshes, uint6
                   uint64 maxElements, Span<const uint32> skinRecords, Array<float>& data,
                   ClothFrameData& cloth) noexcept;
 
-// 그리기 하나(row의 메시 section)가 MeshDrawConstants::skinRecord로 받을 레코드다: 천 섹션이면 그
-// 묶음 머리, 아니면 skinRecords[row]다. BuildClothRecords가 실패한 프레임(cloth.records가 빔)은
-// 천 섹션도 skinRecords[row]를 돌려주고, 그 w는 천 머리가 아니라 morph 머리다. 그래서 호출자는 그
-// 프레임에 천 섹션 그리기를 건너뛰어야 한다(천 섹션인지는 메시 clothSections로 안다).
+// 그리기 하나(row의 메시 section)가 MeshDrawConstants::vertexInputRecord로 받을 레코드다: 천
+// 섹션이면 그 묶음 헤더, 아니면 skinRecords[row]다. BuildClothRecords가 실패한
+// 프레임(cloth.records가 빔)은 천 섹션도 skinRecords[row]를 돌려주고, 그 w는 천 헤더가 아니라 morph
+// 머리다. 그래서 호출자는 그 프레임에 천 섹션 그리기를 건너뛰어야 한다(천 섹션인지는 메시
+// clothSections로 안다).
 ROCKS_RENDERER_API uint32 ClothSectionSkinRecord(const ClothFrameData& cloth,
                                                  Span<const uint32> skinRecords, uint32 row,
                                                  uint32 section) noexcept;

@@ -213,13 +213,15 @@ Result<uint32> AssetManager::Impl::StartTicket(const AssetRequest& request,
 
     const uint32 index = taken.Value();
     ManagerTicket& ticket = tickets[index];
-    ticket.asset = request.id;
+    // 언어별 판으로 바꾼다(Localization 6.5절 LZ5d3b — 준비자 모드는 표가 비어 그대로다).
+    const AssetId asset = redirects.Resolve(request.id);
+    ticket.asset = asset;
     ticket.expectedType = request.expectedType;
     ticket.scope = request.scope == nullptr ? ManagerNoIndex : request.scope->index_;
     ticket.deferredHold = deferredHold;
     ticket.priority = request.priority;
     ticket.cancel = request.cancel;
-    if (!NeedsPrepare(request.id)) {
+    if (!NeedsPrepare(asset)) {
         if (auto requested = RequestFromLoader(index, failure); !requested) {
             FreeTicket(index);
             return Result<uint32>::Failure(requested.Error());
@@ -230,7 +232,7 @@ Result<uint32> AssetManager::Impl::StartTicket(const AssetRequest& request,
 
     // 우선순위 확인은 로더 요청과 같다(준비자에게 잘못된 값을 넘기지 않는다).
     auto begun = static_cast<uint32>(request.priority) < LoadPriorityCount
-                     ? preparer->Begin(request.id, request.priority)
+                     ? preparer->Begin(asset, request.priority)
                      : Result<AssetPrepareHandle>::Failure(ErrorCode::InvalidArgument);
     if (!begun) {
         if (failure != nullptr) {
@@ -239,7 +241,7 @@ Result<uint32> AssetManager::Impl::StartTicket(const AssetRequest& request,
                                 ? AssetDiagnosticCode::MissingDependency
                                 : AssetDiagnosticCode::None;
             failure->error = begun.Error();
-            failure->asset = request.id;
+            failure->asset = asset;
         }
 
         FreeTicket(index);

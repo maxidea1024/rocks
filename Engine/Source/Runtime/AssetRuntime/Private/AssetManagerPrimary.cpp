@@ -435,8 +435,10 @@ AssetManager::EstimatePrimaryAsset(AssetId asset, Span<const StringView> bundles
     // 대표·구성원이 로더 표에 없으면 아직 쿠킹하지 않아 크기를 모른다(원천 모드 — Estimate는 준비를
     // 시작하지 않는다, 먼저 요청한다). 매니페스트 모드는 대표가 표에 있고(ResolvePrimary) 구성원도
     // 있다(매니페스트·AddEntries 검증).
+    // 요청하는 id와 폐포의 Hard 대상은 언어별 판으로 바꾼다(LZ5d3b — PrimaryAsset 판정과 bundle은
+    // 원본 항목으로 봤다).
     for (AssetId start : starts) {
-        const uint32 index = loader.FindEntryIndex(start);
+        const uint32 index = loader.FindEntryIndex(impl.redirects.Resolve(start));
         if (index == AssetLoaderNoEntry) {
             return Result<AssetFootprint>::Failure(ErrorCode::NotReady);
         }
@@ -460,7 +462,8 @@ AssetManager::EstimatePrimaryAsset(AssetId asset, Span<const StringView> bundles
         for (const CookedManifestDependency& dependency : entry.dependencies) {
             if (dependency.kind == PackageDependencyKind::Hard) {
                 // 표에 있는 항목의 Hard 대상은 표에 있다(AS 22.4절 1 불변식).
-                const uint32 index = loader.FindEntryIndex(dependency.asset);
+                const uint32 index =
+                    loader.FindEntryIndex(impl.redirects.Resolve(dependency.asset));
                 if (index == AssetLoaderNoEntry) {
                     platform::Fatal("AssetManager entry table lost a Hard dependency target");
                 }

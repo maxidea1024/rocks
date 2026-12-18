@@ -65,11 +65,16 @@ struct LightmapUvLayoutInput {
 };
 
 struct LightmapUvLayoutResult {
-    explicit LightmapUvLayoutResult(Allocator& allocator) noexcept : texCoords(allocator) {
+    explicit LightmapUvLayoutResult(Allocator& allocator) noexcept
+        : texCoords(allocator), triangleOrder(allocator) {
     }
 
     // wedge마다의 라이트맵 UV다([0, 1] 안).
     Array<Vec2> texCoords;
+    // UE CommitPackedUVs가 결과를 쓰는 삼각형 순서다(chart 순서, chart 안은 정렬된 삼각형 순서).
+    // 코너 하나를 여러 삼각형이 쓰면 이 순서의 마지막 값이 남아야 UE와 같다
+    // (Docs/Design/Ignis 14.7.2절).
+    Array<uint32> triangleOrder;
     uint32 chartCount = 0;
     // 배치 격자에서 쓴 texel 비율이다.
     float efficiency = 0.0f;

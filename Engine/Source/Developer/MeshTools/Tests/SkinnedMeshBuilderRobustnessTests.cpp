@@ -84,8 +84,15 @@ TEST(SkinnedMeshBuild_SettingFieldTable) {
         CHECK(IsMeshBuildSettingChanged(static_cast<const MeshBuildSettings&>(changed), value) ==
               (field < MeshBuildSettingFieldCount));
         preserved += IsPreservedSkinnedMeshBuildSetting(value) ? 1 : 0;
+        // 스킨 빌드는 정적 보존 필드에 buildScale과 라이트맵 설정 넷을 더한다(라이트맵 UV를 만들지
+        // 않는다 — Docs/Design/Ignis 14.7.2절).
+        const bool lightmap = value == MeshBuildSettingField::GenerateLightmapUVs ||
+                              value == MeshBuildSettingField::MinLightmapResolution ||
+                              value == MeshBuildSettingField::SrcLightmapIndex ||
+                              value == MeshBuildSettingField::DstLightmapIndex;
         CHECK(IsPreservedSkinnedMeshBuildSetting(value) ==
-              (IsPreservedMeshBuildSetting(value) || value == MeshBuildSettingField::BuildScale));
+              (IsPreservedMeshBuildSetting(value) || value == MeshBuildSettingField::BuildScale ||
+               lightmap));
     }
 
     CHECK(preserved == 10);
@@ -282,6 +289,8 @@ TEST(SkinnedMeshBuild_RenderPartMatchesStaticBuild) {
             skinned.settings.recomputeNormals = (variant & 4) == 0;
             StaticMeshBuildInput plain = InputFor(*mesh);
             plain.settings = skinned.settings;
+            // 스킨 빌드는 라이트맵 UV를 만들지 않는다(정적 빌드만 — Docs/Design/Ignis 14.7.2절).
+            plain.settings.generateLightmapUVs = false;
             SkinnedMeshBuildResult built(fixture.allocator);
             StaticMeshBuildResult expected(fixture.allocator);
             REQUIRE(BuildSkinnedMeshLod(skinned, built));

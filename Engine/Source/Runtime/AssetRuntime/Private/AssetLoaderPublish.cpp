@@ -1,7 +1,38 @@
 #include "AssetLoaderInternal.h"
+#include <Core/Algorithms.h>
 
 // 로더 공개(트랜잭션)·PostLoad·Pump·종료다(11.6절 10·16·14).
 namespace rocks {
+
+namespace {
+
+// 공개하는 단위의 import resolver다(Localization 6.5절 LZ5d3b). 패키지 찾기는 로더에 맡기고, import
+// 대상은 단위가 해석 때 쥔 (원본, 판) 쌍으로 바꾼다 — 요청 뒤 언어가 바뀌어도 해석한 의존과 같은
+// 판을 잇는다.
+class UnitImportResolver final : public PackageImportResolver {
+public:
+    UnitImportResolver(AssetLoader& loader, Span<const LocalizedAssetRedirect> pairs) noexcept
+        : loader_(loader), pairs_(pairs) {
+    }
+
+    Result<ObjectHandle> FindPackage(AssetId asset) noexcept override {
+        return loader_.FindPackage(asset);
+    }
+
+    AssetId RedirectImport(AssetId asset) noexcept override {
+        const usize at = algo::LowerBound(
+            pairs_, asset, [](const LocalizedAssetRedirect& pair, AssetId source) noexcept {
+                return GuidLess(pair.source.value, source.value);
+            });
+        return at < pairs_.Size() && pairs_[at].source == asset ? pairs_[at].variant : asset;
+    }
+
+private:
+    AssetLoader& loader_;
+    Span<const LocalizedAssetRedirect> pairs_;
+};
+
+} // namespace
 
 uint32 AssetLoader::Impl::PickReady() const noexcept {
     uint32 best = readyUnits[0];
@@ -58,8 +89,9 @@ void AssetLoader::Impl::InstantiateUnit(uint32 unit) noexcept {
     {
         LoaderCallbackScope scope(inCallback);
         ConstructionContext transaction(*config.registry, access);
+        UnitImportResolver resolver(owner, units[unit].redirects.View());
         if (auto instantiated = InstantiatePackages(
-                transaction, Span<PackageLoadState* const>(states.Data(), states.Size()), &owner,
+                transaction, Span<PackageLoadState* const>(states.Data(), states.Size()), &resolver,
                 handles.View(), &made);
             !instantiated) {
             instantiateError = instantiated.Error();
@@ -70,6 +102,8 @@ void AssetLoader::Impl::InstantiateUnit(uint32 unit) noexcept {
         }
     }
 
+    // import를 모두 풀었다 — 단위 쌍은 더 쓰지 않는다.
+    units[unit].redirects.Clear();
     if (instantiateError != ErrorCode::None) {
         FailUnit(unit, FailedMember(units[unit], made.asset), instantiateError, made);
         return;
