@@ -206,6 +206,8 @@ TEST(PlumeCompiler_EntrySpawnAttributeBinding) {
         CHECK(compiled.messages.IsEmpty());
         CHECK((EntryUniform(compiled, EntryBoundUniform) != nullptr) == !front);
         CHECK(EntryReads(compiled, env.Intern("Particles.Foo")) == !front);
+        // binding 값도 앞 쓰기도 생성 값이라 쓴 속성이다(시스템 합성 layout에 든다).
+        CHECK(EntryWrites(compiled, env.Intern("Particles.Foo")));
         CHECK(EntryRun(compiled, "Particles.Foo") == (front ? EntryOther : EntryBound));
     }
 }
