@@ -55,15 +55,15 @@
 #include <ShaderCore/ShaderType.h>
 
 // 렌더러의 렌더 lane GPU 쪽이다(Docs/Design/Renderer 22.9.2절 RS0a2d, 23.5절 RS0b3). Renderer(CPU
-// 표)가 만든 장면·view 결과로 장면마다 GPU Scene 버퍼를 올리고(UploadScene) 그래프에 장면
+// 테이블)가 만든 장면·view 결과로 장면마다 GPU Scene 버퍼를 올리고(UploadScene) 그래프에 장면
 // pass(depth prepass·velocity·base pass·HZB)를 더한다(AddScenePasses). 렌더 lane 처리기가
 // OnLaneStart에서 Open, 프레임마다 Renderer::ApplyFrame 뒤 UploadScene과 AddScenePasses,
-// OnLaneStop에서 Close를 부른다. 렌더 lane 처리기와 독립이다(장치·handle 표·그래프·파이프라인
+// OnLaneStop에서 Close를 부른다. 렌더 lane 처리기와 독립이다(장치·handle 테이블·그래프·파이프라인
 // 캐시를 인자로 받는다).
 //
-// handle 회수: 장면 GPU Scene 버퍼 handle은 이 객체가 handle 표에 잇고(Reserve·BindBuffer), 버릴
-// 때는 회수할 handle을 돌려준다(RemoveScene·Close의 retired). 주인이 lane Retire(lane이 있을 때)
-// 또는 BeginRetire·ReleaseRetiredResource·GPU 완료 뒤 Remove(lane 없는 도구·시험)로 회수한다.
+// handle 회수: 장면 GPU Scene 버퍼 handle은 이 객체가 handle 테이블에 잇고(Reserve·BindBuffer),
+// 버릴 때는 회수할 handle을 돌려준다(RemoveScene·Close의 retired). 주인이 lane Retire(lane이 있을
+// 때) 또는 BeginRetire·ReleaseRetiredResource·GPU 완료 뒤 Remove(lane 없는 도구·시험)로 회수한다.
 //
 // 사용 예(렌더 lane 프레임 — 장면 하나):
 //   (void)renderer.ApplyFrame(packet, context.FrameNumber());
@@ -98,7 +98,7 @@ struct SystemTextureResources;
 class SharedConstantBindings;
 class ShaderSet;
 
-// 장면 깊이·스텐실 형식 후보다(7.1절 표, PixelFormat 10절 — 능력 질의로 앞부터 고른다, UE
+// 장면 깊이·스텐실 형식 후보다(7.1절 테이블, PixelFormat 10절 — 능력 질의로 앞부터 고른다, UE
 // D3D12·Vulkan 기본과 같은 순서, reversed-Z clear 0·스텐실 clear 0).
 // RendererGpu::SceneDepthFormat이 고른 값이다.
 inline constexpr graphics::PixelFormat RendererSceneDepthFormats[] = {
@@ -107,12 +107,12 @@ inline constexpr graphics::PixelFormat RendererSceneDepthFormats[] = {
 // decal을 받는 인스턴스에 쓰고 decal pass가 읽는다.
 inline constexpr uint8 RendererStencilReceiveDecal = 1u << 7;
 
-// velocity 형식이다(22.9절 표). clear 값은 (RendererVelocityNotWrittenMarker, 0)이다.
+// velocity 형식이다(22.9절 테이블). clear 값은 (RendererVelocityNotWrittenMarker, 0)이다.
 inline constexpr graphics::PixelFormat RendererSceneVelocityFormat =
     graphics::PixelFormat::RG16Float;
 // velocity 인코딩 값이다(C++ 소비자용 — 셰이더 공용 Shared/VelocityLayout.h와 같은 값임을
-// RendererGpu.cpp가 static_assert로 묶는다, 22.9절 RA8). 쓰지 않은 표본은 x = 표지(half 최댓값),
-// y = 0이고(소비자는 x ≥ 표지면 카메라 이동분만 쓴다), 쓴 표본은 (이전 − 현재) viewport UV를
+// RendererGpu.cpp가 static_assert로 묶는다, 22.9절 RA8). 쓰지 않은 표본은 x = 마커(half 최댓값),
+// y = 0이고(소비자는 x ≥ 마커면 카메라 이동분만 쓴다), 쓴 표본은 (이전 − 현재) viewport UV를
 // 성분마다 [−MaxMagnitude, MaxMagnitude]로 자른 값이며 clip w는 MinClipW 아래로 내리지 않는다.
 inline constexpr float RendererVelocityNotWrittenMarker = 65504.0f;
 inline constexpr float RendererVelocityMaxMagnitude = 2.0f;
@@ -214,7 +214,7 @@ ROCKS_RENDERER_API uint32 HzbMipCountFor(IntVec2 hzbSize) noexcept;
 
 // view 하나의 장면 pass 결과다(Renderer::Views() 순서). depth·velocity는 view의 bufferSize이고
 // 그리는 영역은 viewRectMin + renderSize다. depth는 밖이 clear 값 0이다. velocity는 움직인
-// 인스턴스의 표본만 (이전 − 현재) viewport UV이고 나머지(밖·정지·teleport)는 표지
+// 인스턴스의 표본만 (이전 − 현재) viewport UV이고 나머지(밖·정지·teleport)는 마커
 // (VelocityNotWrittenMarker, 0)다. historyReset view(처음·cut·빠진 프레임)는 velocity가 null이다
 // (소비자는 깊이와 이전 view 행렬로 카메라 이동분만 쓴다 — 22.9절 RA8). hzbFurthest·hzbClosest는
 // view 사각형 깊이의 피라미드(HzbSizeFor·HzbMipCountFor, R16Float 또는 R32Float — 22.9.1절)이고
@@ -251,7 +251,7 @@ struct RendererSceneOutput {
     // HalfRes), 없으면 Bypass다. 재합성 pass가 없는 view도 Bypass다.
     SubsurfaceMode subsurfaceRecombineMode = SubsurfaceMode::Bypass;
     // 화면 공간 산란 타일 분류 결과(32.8.3절 RS9b3a — 산란 모드가 FullRes·HalfRes인 view만,
-    // 시험·진단이 export해 읽는다)다: 타일 차원, 표지·목록·개수·간접 dispatch 인자(R32Uint)다.
+    // 시험·진단이 export해 읽는다)다: 타일 차원, 마커·목록·개수·간접 dispatch 인자(R32Uint)다.
     IntVec2 subsurfaceTileDimension{};
     GraphBuffer subsurfaceTileFlags{};
     GraphBuffer subsurfaceTileLists{};
@@ -303,7 +303,7 @@ struct RendererSceneOutput {
     GraphTexture ambientOcclusionGtaoTemporal{};
     // 장면 그림자 atlas(26.6절 RS3b — 장면의 view들이 같은 텍스처, 그림자가 없으면 비어 있다)다.
     GraphTexture shadowAtlas{};
-    // GPU 인스턴스 culling 결과(27.8절 — 시험·진단이 export해 읽는다): 후보 표지(R32Uint, 그 view
+    // GPU 인스턴스 culling 결과(27.8절 — 시험·진단이 export해 읽는다): 후보 마커(R32Uint, 그 view
     // RenderViewResult::visibleRows 순 — 비트 0 1차 보임, 비트 1 2차 보임), occlusion을 했는가, 1차
     // 깊이의 현재 HZB furthest(V3 — occlusion일 때만)다.
     GraphBuffer cullingFlags{};
@@ -416,7 +416,7 @@ struct RendererGpuDesc {
 };
 
 // 판정 문맥의 텍스처 크기 hook이다(MaterialTextureExtent — 머티리얼 상수 TextureSize 입력). handle
-// 표는 텍스처 desc를 갖지 않으므로 텍스처를 올린 쪽이 준다. 없으면 {0, 0, 0}이다(23.4절).
+// 테이블은 텍스처 desc를 갖지 않으므로 텍스처를 올린 쪽이 준다. 없으면 {0, 0, 0}이다(23.4절).
 struct RendererGpuMaterialHooks {
     void* user = nullptr;
     material::MaterialTextureExtent (*textureExtent)(void* user,
@@ -499,8 +499,8 @@ public:
     void Close(graphics::Device& device, Array<RenderHandle>& retired) noexcept;
 
     // 마지막 Renderer::ApplyFrame의 장면(scene)의 GPU Scene 버퍼를 보장하고(처음이면 만들어 handle
-    // 표에 잇는다) 이번 업로드 구간을 올린 뒤 Scene 상수를 commit한다. ApplyFrame이 성공한 뒤 그
-    // 장면마다 늘 부른다(장면 pass를 그리지 않는 프레임도 — 올리지 않은 구간은 다음
+    // 테이블에 잇는다) 이번 업로드 구간을 올린 뒤 Scene 상수를 commit한다. ApplyFrame이 성공한 뒤
+    // 그 장면마다 늘 부른다(장면 pass를 그리지 않는 프레임도 — 올리지 않은 구간은 다음
     // GpuScene::Update가 전체 재동기화로 되살린다). 오류: scene이 마지막 적용 장면이 아님
     // InvalidArgument, 장치·할당 실패는 그 오류다.
     Result<void> UploadScene(graphics::Device& device, RenderHandleTable& handles,
@@ -549,6 +549,11 @@ public:
         RenderHandle cubeArray;
         uint32 cubes = 0;
         uint32 size = 0;
+        // 마지막 AddScenePasses가 마지막으로 찍은 capture의 face 장면 색 cube(필터 전 mip 0 —
+        // ReflectionCaptureFaceCompute 결과, 44.5f절 VC6c2 시험 readback)와 그 slot이다. 그
+        // 프레임에 찍지 않았으면 null이다.
+        RenderHandle faces;
+        uint32 facesSlot = 0;
     };
     ReflectionCaptureHandles LatestReflectionCaptures(RenderSceneId scene) const noexcept;
 
@@ -641,7 +646,7 @@ public:
     RenderHandle LatestGtaoHistory(RenderSceneId scene, ViewId view) const noexcept;
 
     // 마지막 AddScenePasses의 view VoxelConeTracing 상태다(36.5절 VC2b — 시험·진단 readback).
-    // atlas(RGBA8 3D, r = opacity)·페이지 표(R32Uint 3D) export handle, clipmap, 이번 프레임에
+    // atlas(RGBA8 3D, r = opacity)·페이지 테이블(R32Uint 3D) export handle, clipmap, 이번 프레임에
     // voxel화한 페이지와 voxel화 section 수(페이지 × section)다. 요청이 없던 view는 모두 비어 있다.
     // clipmap·updates는 다음 AddScenePasses까지 유효하다.
     struct VoxelConeTracingInfo {
@@ -947,6 +952,10 @@ private:
         RenderHandle reflectionArray;
         uint32 reflectionArrayCubes = 0;
         uint32 reflectionArraySize = 0;
+        // 마지막으로 찍은 반사 capture의 face 장면 색 cube export와 그 slot이다(44.5f절 VC6c2 —
+        // 시험 readback, history 아님 — 다음 AddScenePasses가 놓는다).
+        RenderHandle latestReflectionCaptureFaces;
+        uint32 latestReflectionCaptureFacesSlot = 0;
         RenderSkyLightDesc skyCaptured;
         // subsurface profile atlas(32.6.10절 RS9b1b2b — export handle, 그 높이, 올린 값의 cache
         // revision)다. 값은 렌더러 전역이고 장면마다 텍스처 하나다(한 그래프에 장면 여럿 — 장면마다
@@ -958,7 +967,7 @@ private:
         // 같으면 import하고, 바뀌면 새로 그려 export한다(옛 handle은 retired).
         RenderHandle rectLightAtlas;
         RectLightAtlasLayout rectLightAtlasLayout;
-        // 광원 profile atlas(32.14.6절 RS9e3 — slice 0 LTC 표, 1부터 IES, export handle과 그
+        // 광원 profile atlas(32.14.6절 RS9e3 — slice 0 LTC 테이블, 1부터 IES, export handle과 그
         // 배치)다. 배치가 같으면 import하고, 바뀌면 새로 만들어 export한다(옛 handle은 retired).
         RenderHandle lightProfileAtlas;
         LightProfileAtlasLayout lightProfileAtlasLayout;
@@ -974,7 +983,7 @@ private:
         GraphTexture cube;
         GraphTexture irradiance;
         GraphTexture preintegratedGf;
-        // 광원 profile atlas(32.14.6절 RS9e3 — slice 0 rect light LTC 표, 1부터 IES)다.
+        // 광원 profile atlas(32.14.6절 RS9e3 — slice 0 rect light LTC 테이블, 1부터 IES)다.
         GraphTexture lightProfileAtlas;
         ConstantBlock* constants = nullptr;
         // 이번 프레임에 sky face view가 채우는 장면 capture cube다(30.3절 RS7b5c2 — 그동안 cube·
@@ -1016,13 +1025,15 @@ private:
                                                 PipelineCache& cache, RenderSceneId scene,
                                                 ReflectionArrayFrame& array) noexcept;
     // capture face view 하나의 장면 색을 capture cube에 옮기고 마지막 face면 축소·필터로 배열
-    // slot에 쓴다(30.3절 RS7b2).
+    // slot에 쓴다(30.3절 RS7b2). 마지막 face면 face 장면 색 cube를 시험 readback으로 export한다
+    // (44.5f절 VC6c2 — 같은 프레임 앞 job의 export는 retired로 넘긴다).
     Result<void> AddReflectionCaptureFace(RenderGraph& graph, PipelineCache& cache,
                                           const SharedConstantBindings& bindings,
                                           const RenderViewResult& view, GraphTexture sceneColor,
                                           GraphTexture sceneDepth, ReflectionArrayFrame& array,
-                                          GraphTexture& scratch) noexcept;
-    // profile 표를 atlas 값에 반영하고, 장면 텍스처가 올린 revision과 다르면 새 텍스처를 만들어
+                                          GraphTexture& scratch, SceneBuffers& buffers,
+                                          Array<RenderHandle>& retired) noexcept;
+    // profile 테이블을 atlas 값에 반영하고, 장면 텍스처가 올린 revision과 다르면 새 텍스처를 만들어
     // 올리고 export한다(옛 handle은 retired — UE도 profile이 바뀌면 텍스처 전체를 다시 만든다).
     // 32.6.10절 RS9b1b2b. 값 반영 실패는 Error 로그 뒤 옛 값을 쓴다(장면은 계속 그린다). out은
     // 이번 프레임 셰이딩이 읽는 atlas다(32.6.13절 RS9b2a — 한 번도 만들지 못했으면 기본 profile 한
@@ -1030,7 +1041,7 @@ private:
     // 장면의 rect light source texture atlas를 이번 프레임 셰이딩 자원으로 둔다(32.14.5절 RS9e2c).
     // texture 있는 rect가 없거나 OpenGL ES 장치면(UE 모바일 — 셰이더가 읽지 않는다) 1×1 검은
     // 텍스처다. 채우기 셰이더가 없으면 Error 한 번 뒤 같은 검은 텍스처다.
-    // VoxelConeTracing을 요청한 view마다 clipmap 갱신 페이지를 voxel화하고 페이지 표를
+    // VoxelConeTracing을 요청한 view마다 clipmap 갱신 페이지를 voxel화하고 페이지 테이블을
     // 올린다(36.5절 VC2b). 장치 능력·셰이더·설정이 없으면 렌더러마다 Warning·Error 한 번이고
     // 아무것도 넣지 않는다. imported는 같은 그래프의 메시 버퍼 import 목록이다(handle마다 한 번).
     Result<void> AddVoxelConeTracingPasses(graphics::Device& device,
@@ -1058,9 +1069,9 @@ private:
                                           GraphTexture& screen, GraphTexture& irradiance,
                                           GraphTexture& specular, GraphTexture& translucencyVolume,
                                           Array<RenderHandle>& retired) noexcept;
-    // view 상태의 페이지 표 모든 brick에 직접광을 주입한다(36.4b절 VC4b — 매 프레임, radiance atlas
-    // export·직전 것 retire). brick이 없으면 아무것도 하지 않는다. shadowAtlas는 이번 프레임 장면
-    // 그림자 atlas(또는 1×1 대체)다 — voxel 전용 태양 그림자(36.6e절 BW5e)가 읽는다.
+    // view 상태의 페이지 테이블 모든 brick에 직접광을 주입한다(36.4b절 VC4b — 매 프레임, radiance
+    // atlas export·직전 것 retire). brick이 없으면 아무것도 하지 않는다. shadowAtlas는 이번 프레임
+    // 장면 그림자 atlas(또는 1×1 대체)다 — voxel 전용 태양 그림자(36.6e절 BW5e)가 읽는다.
     Result<void> AddVoxelInjection(RenderGraph& graph, PipelineCache& cache,
                                    const RenderScene& scene, VoxelConeTracingViewState& state,
                                    GraphTexture shadowAtlas, Array<RenderHandle>& retired) noexcept;
@@ -1331,10 +1342,10 @@ private:
     static constexpr uint8 DecalDrawFailureNoBlendState = 1u << 1;
     static constexpr uint8 DecalDrawFailureNoIndependentBlend = 1u << 2;
 
-    // 놓을 머티리얼 GPU 자원이다(revision이 바뀌었거나 표에서 빠졌다). 같은 lane 프레임의 그래프에
-    // 그 자원을 가리키는 그리기가 기록됐을 수 있으므로(장면 여럿이 한 그래프 — 앞 장면 기록 뒤 다음
-    // 장면 packet이 머티리얼을 바꿈) Renderer 프레임 번호가 넘어간 뒤에 놓는다(그 프레임 그래프는
-    // 이미 실행됐다).
+    // 놓을 머티리얼 GPU 자원이다(revision이 바뀌었거나 테이블에서 빠졌다). 같은 lane 프레임의
+    // 그래프에 그 자원을 가리키는 그리기가 기록됐을 수 있으므로(장면 여럿이 한 그래프 — 앞 장면
+    // 기록 뒤 다음 장면 packet이 머티리얼을 바꿈) Renderer 프레임 번호가 넘어간 뒤에 놓는다(그
+    // 프레임 그래프는 이미 실행됐다).
     struct RetiringMaterial {
         UniquePtr<MaterialGpu> state;
         uint64 frame = 0;
@@ -1365,11 +1376,11 @@ private:
                                         const MorphFrameData& morph, GraphBufferView deltas,
                                         Array<ImportedBuffer>& imported,
                                         Span<uint32> skinRecords) noexcept;
-    // 이번 장면 기록의 skinned 행 skin 레코드 머리 원소 번호다(38.5a절 RS12a — NoSkinRow는 0,
+    // 이번 장면 기록의 skinned 행 skin 레코드 헤더 원소 번호다(38.5a절 RS12a — NoSkinRow는 0,
     // 레코드가 없는 행은 NoSkinRecord).
     uint32 SkinRecordOf(uint32 row) const noexcept;
     // 그리기 하나(row의 mesh section)의 skin 레코드다(38.5e절 RS12e). 천 섹션이면 그 천 묶음
-    // 머리이고, 이번 프레임 천 레코드를 만들지 못했거나 천 변형을 쓰지 못한 섹션·행 레코드가 없는
+    // 헤더이고, 이번 프레임 천 레코드를 만들지 못했거나 천 변형을 쓰지 못한 섹션·행 레코드가 없는
     // 행은 NoSkinRecord다(그리지 않음). 천 섹션이 아니면 SkinRecordOf(row)다.
     uint32 SkinRecordOf(uint32 row, const RenderMesh* mesh, uint32 section) const noexcept;
     // 천 변형 pass(38.5e절 RS12e — 작업마다 CS dispatch 하나)를 더하고 더한 pass 수를 준다. 매핑
@@ -1460,7 +1471,7 @@ private:
     static uint32 DecalPassIndex(DecalRenderStage stage) noexcept;
     // 그리지 않는 decal의 원인을 바뀔 때만 로그한다(계약 위반 Error, 그릴 수 없음·행렬 Warning,
     // 준비 중은 로그 없음 — 30.5절 RS7d2). 기억한 항목은 그 decal이 이 view에서 그려지거나
-    // 장면 표에서 사라질 때만 지운다(다른 view에 안 보인다고 지우지 않는다 — 같은 원인을 view·
+    // 장면 테이블에서 사라질 때만 지운다(다른 view에 안 보인다고 지우지 않는다 — 같은 원인을 view·
     // 프레임마다 다시 알리지 않는다).
     void ReportDecalSkips(RenderSceneId scene, const RenderDecalTable& table,
                           Span<const DecalSkip> skipped, Span<const ViewDecal> drawn) noexcept;
@@ -1513,7 +1524,7 @@ private:
                                Array<ImportedTexture>& importedTextures,
                                const DecalStageInputs& inputs) noexcept;
     void ReleaseMaterial(graphics::Device& device, MaterialGpu& material) noexcept;
-    // 지금 표에 없는 머티리얼의 GPU 자원을 놓을 목록으로 옮긴다.
+    // 지금 테이블에 없는 머티리얼의 GPU 자원을 놓을 목록으로 옮긴다.
     void RetireRemovedMaterials() noexcept;
     void RetireMaterial(UniquePtr<MaterialGpu>&& material) noexcept;
     // 이번 Renderer 프레임보다 앞 프레임에 옮긴 머티리얼 자원을 놓는다(all이면 모두 — Close).
@@ -1620,7 +1631,7 @@ private:
     uint32 lastFrameLightShaftHistories_ = 0;
     // skin 레코드가 장치 typed buffer 상한을 넘었다고 알렸는가(한 번)다.
     bool skinCapacityReported_ = false;
-    // 이번 장면 기록의 skin 레코드(장면 행 → 머리 원소 번호, 그래프 arena — 38.5a절 RS12a)다.
+    // 이번 장면 기록의 skin 레코드(장면 행 → 헤더 원소 번호, 그래프 arena — 38.5a절 RS12a)다.
     Span<const uint32> frameSkinRecords_;
     // 이번 장면 기록의 천 자료(천 섹션 레코드·작업·시뮬레이션 자료 — 38.5e절 RS12e, 프레임마다 다시
     // 채운다)와 천 레코드를 만들었는가다(못 만든 프레임은 천 섹션을 그리지 않는다).
@@ -1653,28 +1664,28 @@ private:
     // Deferred view를 만나면 Error 한 번이다.
     SingleLayerWaterCompositeShaders waterComposite_;
     bool waterCompositeOpen_ = false;
-    // rect light source texture atlas 채우기·필터(32.14.5절 RS9e2c)와 알림 표지다.
+    // rect light source texture atlas 채우기·필터(32.14.5절 RS9e2c)와 알림 마커다.
     RectLightAtlasShaders rectAtlas_;
     bool rectAtlasOpen_ = false;
     bool rectAtlasMissingReported_ = false;
     bool rectAtlasGlesReported_ = false;
-    // VoxelConeTracing voxel화 CS(36.5절 VC2b)와 알림 표지다(장치 능력 없음 Warning, 셰이더 없음·
+    // VoxelConeTracing voxel화 CS(36.5절 VC2b)와 알림 마커다(장치 능력 없음 Warning, 셰이더 없음·
     // 설정 오류·위치 stream 없는 메시 Error — 렌더러마다 한 번).
     VoxelizeShaders voxelize_;
     bool voxelizeOpen_ = false;
-    // voxel AO CS(36.4a절 VC3b)와 알림 표지·묶기 실패 수다.
+    // voxel AO CS(36.4a절 VC3b)와 알림 마커·묶기 실패 수다.
     VoxelAmbientOcclusionShaders voxelAmbientOcclusion_;
     bool voxelAmbientOcclusionOpen_ = false;
     bool voxelAmbientOcclusionMissingReported_ = false;
     bool voxelAmbientOcclusionPrepassReported_ = false;
     uint32 voxelAmbientOcclusionBindFailures_ = 0;
-    // 재질 모으기 CS(36.4b절 VC4a)와 묶기 실패 수, 재질 voxel 셰이더 없는 머티리얼 알림 표지다.
+    // 재질 모으기 CS(36.4b절 VC4a)와 묶기 실패 수, 재질 voxel 셰이더 없는 머티리얼 알림 마커다.
     VoxelGatherShaders voxelGather_;
     bool voxelGatherOpen_ = false;
     // 직접광 주입 CS(36.4b절 VC4b)와 묶기 실패 수다.
     VoxelInjectShaders voxelInject_;
     bool voxelInjectOpen_ = false;
-    // 6방향 축소 CS(36.6d절 BW5d)와 묶기 실패 수, 옛 쿠킹 알림 표지다.
+    // 6방향 축소 CS(36.6d절 BW5d)와 묶기 실패 수, 옛 쿠킹 알림 마커다.
     VoxelReduceShaders voxelReduce_;
     bool voxelReduceOpen_ = false;
     bool voxelReduceMissingReported_ = false;
@@ -1689,7 +1700,7 @@ private:
     bool voxelDeviceReported_ = false;
     bool voxelSettingsReported_ = false;
     bool voxelMeshReported_ = false;
-    // 광원 profile atlas 채우기(32.14.6절 RS9e3)와 알림 표지다.
+    // 광원 profile atlas 채우기(32.14.6절 RS9e3)와 알림 마커다.
     LightProfileAtlasShaders lightProfileAtlas_;
     bool lightProfileAtlasOpen_ = false;
     bool lightProfileAtlasMissingReported_ = false;
@@ -1790,7 +1801,7 @@ private:
     RenderTextureRef captureCubemapRejected_;
     Array<uint8> preintegratedGf_;
     graphics::PixelFormat preintegratedGfFormat_ = graphics::PixelFormat::Unknown;
-    // rect light GGX LTC 표 텍셀(32.14절 RS9e2b — 반정밀 64 × 128, 처음 준비할 때 만든다)이다.
+    // rect light GGX LTC 테이블 텍셀(32.14절 RS9e2b — 반정밀 64 × 128, 처음 준비할 때 만든다)이다.
     Array<uint8> ltcTable_;
     // subsurface profile atlas(32.6.10절 RS9b1b2b): 렌더러 전역 CPU 값, 텍스처 형식(처음 준비할 때
     // 장치 능력으로 고른다), 값 반영 실패를 알렸는가(성공하면 지운다)다.
@@ -1836,7 +1847,7 @@ private:
     Array<RetiringMaterial> retiringMaterials_;
     // Warning을 남긴 실패 sprite 텍스처다(텍스처마다 한 번 — 39.5c절 RS13c).
     Array<RenderTextureRef> simpleSpriteFailedReports_;
-    // 실패 로그를 한 번만 내는 표지다(성공하면 다시 낸다).
+    // 실패 로그를 한 번만 내는 마커다(성공하면 다시 낸다).
     bool defaultStreamFailureReported_ = false;
     bool materialAllocationReported_ = false;
     // 공용 기본 stream(21.5절)과 그 정점 수다.

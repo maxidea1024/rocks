@@ -64,7 +64,7 @@ enum class VolumetricCloudSceneMode : rocks::uint8 {
     CloudSurfaceForwardNone,
     // 장면 CS 정점(44.5d절 VC4b3b): 표면 run의 카메라·해·구름 아래 바닥 대신 판(상자 윗면 — 꼭짓점
     // 넷, 배경 검정)을 Forward+ view로 그린다. 반투명 DefaultLit 판(M_TranslucentContactOff —
-    // Additive)과 물 판(M_Water)마다 그 pass 표지 켬, 끔(다른 pass 표지 켬), 표지 켬·표면 강도
+    // Additive)과 물 판(M_Water)마다 그 pass 마커 켬, 끔(다른 pass 마커 켬), 마커 켬·표면 강도
     // 0이다.
     CloudTranslucent,
     CloudTranslucentOff,
@@ -131,7 +131,18 @@ enum class VolumetricCloudSceneMode : rocks::uint8 {
     CloudLocalFogNotInto,
     NoCloudVolumetricFog,
     NoCloudLocalFogInto,
-    NoCloudLocalFogNotInto
+    NoCloudLocalFogNotInto,
+    // 장면 CL capture(44.5f절 VC6c2): 장면 CL 구름 run(위를 보는 카메라)에 반사 capture를 원점에
+    // 둔다(위를 보는 face가 구름 층을 본다). capture, 구름 renderInMainPass 끔, height fog
+    // renderInMainPass 끔(안개 있음), 해가 구름 그림자 맵을 만들고 주 카메라를 옆으로 30 km 옮긴
+    // run(capture 맵 공간 대조), 그리고 비실시간 sky light capture(원점)가 장면을 찍는 run과 그
+    // 구름 없는 run이다.
+    CloudCapture,
+    CloudCaptureHidden,
+    CloudCaptureFogHidden,
+    CloudCaptureShadowSpace,
+    CloudSkyLightCapture,
+    NoCloudSkyLightCapture
 };
 
 // 장면 CS run 수와 1/2 추적 run 프레임 수(오프셋 넷을 한 바퀴 돈다)다.
@@ -153,6 +164,15 @@ inline constexpr rocks::uint32 VolumetricCloudFogSceneRunCount = 13;
 inline constexpr float VolumetricCloudAerialStartKm = 3.0f;
 // 분리 run의 구름 공중 원근 Mie 시작 거리(km)다.
 inline constexpr float VolumetricCloudAerialMieStartKm = 5.0f;
+// 장면 CL capture run 수(44.5f절 VC6c2), 반사 capture cube 크기·face 수와 위를 보는 face(+Z)
+// 번호다.
+inline constexpr rocks::uint32 VolumetricCloudCaptureSceneRunCount = 6;
+inline constexpr rocks::uint32 VolumetricCloudCaptureResolution = 128;
+inline constexpr rocks::uint32 VolumetricCloudCaptureFaceCount = 6;
+inline constexpr rocks::uint32 VolumetricCloudCaptureUpFace = 4;
+// 반사 capture 영향 반경(cm)과 맵 공간 run의 주 카메라(cm — capture(원점)에서 옆으로 30 km)다.
+inline constexpr double VolumetricCloudCaptureInfluenceRadius = 100000.0;
+inline const rocks::Vec3d VolumetricCloudCaptureShadowCamera(3000000.0, 0.0, 0.0);
 
 // 가림 상자 중심(cm)과 반 크기(cm)다.
 inline const rocks::Vec3d VolumetricCloudSceneBoxCenter(0.0, 0.0, 50000.0);
@@ -175,7 +195,7 @@ inline const rocks::Vec3d VolumetricCloudSceneFloorHalf(300000.0, 300000.0, 1000
 inline const rocks::Vec3d VolumetricCloudScenePlateHalf(30000.0, 30000.0, 1000.0);
 // run이 표면 run인가, Deferred view인가, 카메라 위치(cm)다.
 bool VolumetricCloudSceneSurface(VolumetricCloudSceneMode mode) noexcept;
-// run이 정점 run(표면 run의 일부 — 44.5d절 VC4b3b)인가, 물 판인가, 반투명·물 정점 표지(설정
+// run이 정점 run(표면 run의 일부 — 44.5d절 VC4b3b)인가, 물 판인가, 반투명·물 정점 마커(설정
 // cloudShadowOnForwardLitTranslucent·cloudShadowOnSingleLayerWater)를 켜는가다.
 bool VolumetricCloudSceneVertex(VolumetricCloudSceneMode mode) noexcept;
 bool VolumetricCloudSceneVertexWater(VolumetricCloudSceneMode mode) noexcept;
@@ -239,6 +259,15 @@ float VolumetricCloudSceneShadowWeight(VolumetricCloudSceneMode mode) noexcept;
 // 맵 없는 CS 두 run(강도 0·CVar 끔)은 M_VolumeConstantRayMarch, 맵을 만들거나 읽는 CS run은 노드
 // 없는 M_VolumeConstant·M_VolumeHalfSpace).
 bool VolumetricCloudSceneRayMarchShadow(VolumetricCloudSceneMode mode) noexcept;
+// 반사 capture(원점)를 두는 run인가와 비실시간 sky light capture(원점 — 첫 프레임에 구름과 함께
+// 넣어 그때 찍는다)를 두는 run인가다(44.5f절 VC6c2).
+bool VolumetricCloudSceneCapture(VolumetricCloudSceneMode mode) noexcept;
+bool VolumetricCloudSceneCapturedSky(VolumetricCloudSceneMode mode) noexcept;
+// capture face 광선의 CPU 층 참조다(44.5f절 VC6c2 — 반사 표본 수, 하늘 깊이, 광원 ray march).
+// cameraCm은 face 카메라, jitter는 첫 표본 비율(capture는 0.5)이다.
+rocks::render::VolumetricCloudLayerReferenceResult
+VolumetricCloudSceneCaptureReference(VolumetricCloudSceneMode mode, const rocks::Vec3d& cameraCm,
+                                     const rocks::Vec3d& direction, double jitter) noexcept;
 
 // run readback이다(마지막 프레임): 장면 색(RGBA16Float), 추적 결과 둘(RGBA16Float·RG16Float — 구름
 // run만), 재구성 결과 둘(시간 run만 — 1/2 크기)과 그 프레임 번호, 첫 렌더러 프레임 번호, view다.
@@ -248,8 +277,8 @@ struct VolumetricCloudSceneReadback {
           reconstructColor(allocator), reconstructDepth(allocator), shadowTraced(allocator),
           shadowMap(allocator), skyViewLut(allocator), skyAerialPerspective(allocator),
           skyCaptureClear(allocator), skyCaptureClouded(allocator), skyAoTraced(allocator),
-          skyAoMap(allocator), skyAerialPerspectiveSeparated(allocator),
-          localFogVolumes(allocator) {
+          skyAoMap(allocator), skyAerialPerspectiveSeparated(allocator), localFogVolumes(allocator),
+          captureFaces(allocator), captureViews(allocator) {
     }
 
     bool present = false;
@@ -306,6 +335,18 @@ struct VolumetricCloudSceneReadback {
     rocks::render::VolumetricFogView volumetricFog;
     rocks::render::LocalFogVolumeView localFogVolumes;
     rocks::render::LocalFogVolumeLighting localFogVolumeLighting;
+    // capture run(44.5f절 VC6c2)이다: face 여섯 장(RGBA16Float, face 우선 — 반사 capture는
+    // 렌더러가 시험 readback으로 export한 필터 전 face 장면 색, 비실시간 sky light capture는 sky
+    // light cube mip 0)과 그 크기, 반사 capture face view(face 번호 순서 — run 배열이 여러 stack
+    // frame에 함께 있으므로 heap에 둔다), 첫 face view의 capture 구름 그림자 맵(대기 광원 0)이
+    // 있는가와 그 맵 공간, 그 view의 frame mod 8과 구름 설정이다.
+    rocks::Array<rocks::uint8> captureFaces;
+    rocks::uint32 captureSize = 0;
+    rocks::Array<rocks::render::RenderView> captureViews;
+    bool captureShadowPresent = false;
+    rocks::render::VolumetricCloudShadowMap captureShadowSpace;
+    rocks::uint32 captureFrameIndexMod8 = 0;
+    rocks::render::VolumetricCloudSettings captureCloudSettings;
     // 1/2 추적 run의 프레임별 렌더러 오프셋과 그 프레임의 최종 맵이 추적 맵의 CPU 복제·2×2
     // 축소와 같았는가다.
     rocks::uint32 shadowFrameCount = 0;
@@ -327,7 +368,7 @@ struct VolumetricCloudSceneGridResult {
 
 // Mode 1 run의 격자 추적 텍셀(시작 8·간격 16)을 회전 기저 광선의 CPU 층 참조와 대조한다.
 // transmittance가 ShadowMap이면 opticalDepth·context가 맵 표본이다(44.5d절 VC4b). label은 첫 틀림
-// 출력의 머리다. 추적 결과를 읽지 못했으면 matches 거짓·대조 0이다.
+// 출력의 헤더다. 추적 결과를 읽지 못했으면 matches 거짓·대조 0이다.
 VolumetricCloudSceneGridResult CompareVolumetricCloudSceneGrid(
     const VolumetricCloudSceneReadback& run,
     rocks::render::VolumetricCloudLightTransmittance transmittance,
@@ -352,7 +393,7 @@ struct VolumetricCloudSceneOpaqueResult {
 
 // 불투명 그림자 run의 격자 추적 텍셀(시작 4·간격 8 — 두 상자에 닿는 텍셀 제외)을 대조한다.
 // shadowed면 그림자 상자를 25 m 줄인 해석 가시도 참조와 25 m 늘인 참조 사이(투과율·앞 깊이는
-// 같음)이고, 아니면 그림자 없는 참조와 같다. label은 첫 틀림 출력의 머리다. 추적 결과를 읽지
+// 같음)이고, 아니면 그림자 없는 참조와 같다. label은 첫 틀림 출력의 헤더다. 추적 결과를 읽지
 // 못했으면 matches 거짓·대조 0이다.
 VolumetricCloudSceneOpaqueResult
 CompareVolumetricCloudSceneOpaqueGrid(const VolumetricCloudSceneReadback& run, bool shadowed,
@@ -364,8 +405,8 @@ CompareVolumetricCloudSceneOpaqueGrid(const VolumetricCloudSceneReadback& run, b
 // (5) 상자 경계 띠에서 상자 픽셀은 그대로이고 하늘 픽셀은 이웃 하늘 텍셀 휘도다(깊이 가중 업샘플),
 // (6) 기운 run의 격자 텍셀이 회전 기저·FOV로 따로 만든 광선의 CPU 참조와 같다, (7) 시간 run의
 // 마지막 재구성 텍셀이 그 자리를 마지막으로 추적한 프레임의 광선·파란 잡음 jitter로 계산한 CPU
-// 참조와 같고 합성 하늘이 재구성 휘도다. 모든 추적 대조는 셰이더와 같은 파란 잡음 jitter(CPU 표)를
-// 쓴다.
+// 참조와 같고 합성 하늘이 재구성 휘도다. 모든 추적 대조는 셰이더와 같은 파란 잡음 jitter(CPU
+// 테이블)를 쓴다.
 void CheckVolumetricCloudScene(
     const VolumetricCloudSceneReadback (&runs)[VolumetricCloudSceneRunCount],
     VolumetricCloudSceneCheck check) noexcept;
@@ -406,11 +447,11 @@ void CheckVolumetricCloudSurfaceScene(
     const VolumetricCloudSceneReadback (&runs)[VolumetricCloudSurfaceSceneRunCount],
     rocks::Allocator& allocator, VolumetricCloudSceneCheck check) noexcept;
 
-// 장면 CS 정점 run을 대조한다(44.5d절 VC4b3b): (1) 표지 끔 run과 표지 켬·표면 강도 0 run은 byte
-// 같다(반투명·물 각각), (2) 반투명 표지 켬 run이 그림자 맵을 만든다, (3) 격자 픽셀(시작 4·간격
+// 장면 CS 정점 run을 대조한다(44.5d절 VC4b3b): (1) 마커 끔 run과 마커 켬·표면 강도 0 run은 byte
+// 같다(반투명·물 각각), (2) 반투명 마커 켬 run이 그림자 맵을 만든다, (3) 격자 픽셀(시작 4·간격
 // 8)마다 반투명 판 직접광(초록)의 끔 run 대비 비율이 판 윗면 삼각형 꼭짓점의 T(readback 최종 맵에
 // SampleVolumetricCloudShadow)를 무게중심 좌표로 보간한 값과 맞다, (4) 그 값이 픽셀 위치의 T와
-// 분명히 다른 픽셀이 있다(정점 보간), (5) 그림자가 분명한 픽셀이 있다, (6) 물 표지 켬 run은 그림자
+// 분명히 다른 픽셀이 있다(정점 보간), (5) 그림자가 분명한 픽셀이 있다, (6) 물 마커 켬 run은 그림자
 // 속 물 픽셀이 끔 run보다 어둡고 더 밝은 픽셀이 없다. allocator는 맵 texel 변환에 쓴다.
 void CheckVolumetricCloudVertexScene(
     const VolumetricCloudSceneReadback (&runs)[VolumetricCloudVertexSceneRunCount],
@@ -432,7 +473,7 @@ bool VolumetricCloudSceneTexels(
 // (EvaluateVolumetricCloudShadowTexel — 대기 atmosphere 아래 장면 구름 층, halfSpace면
 // M_VolumeHalfSpace 매질, 아니면 고른 매질)와 견준다. 층 반지름·반공간 경계를 ±1 m 흔든 참조가
 // 서로 다른 texel(스침)은 빼고, 스침이 2%를 넘거나 비교한 texel이 없거나 크기가 틀리면 거짓이다.
-// label은 출력 머리다. 예: VolumetricCloudSceneTracedMatches("scene CS sky AO", run.skyAoTraced,
+// label은 출력 헤더다. 예: VolumetricCloudSceneTracedMatches("scene CS sky AO", run.skyAoTraced,
 // run.skyAoTracedSize, run.skyAtmosphere, space, true).
 bool VolumetricCloudSceneTracedMatches(const char* label, const rocks::Array<rocks::uint8>& traced,
                                        const rocks::IntVec2& tracedSize,
@@ -491,5 +532,19 @@ void CheckVolumetricCloudAerialScene(
 void CheckVolumetricCloudSkyAoScene(
     const VolumetricCloudSceneReadback (&runs)[VolumetricCloudSkyAoSceneRunCount],
     rocks::Allocator& allocator, VolumetricCloudSceneCheck check) noexcept;
+
+// 장면 CL capture run을 대조한다(44.5f절 VC6c2 — runs는 CloudCapture부터 NoCloudSkyLightCapture까지
+// 순서, cloud·noCloud는 장면 CL 구름·구름 없는 run): (1) capture run의 위 face 격자 텍셀(상자 둘레
+// 제외)이 face view 광선의 CPU 층 참조(jitter 0.5·반사 표본 수·하늘 깊이)와 장면 CL Mode 1 허용으로
+// 맞고, 주 view는 구름 run과 byte 같으며 capture 그림자 맵이 없다, (2) 구름 renderInMainPass 끔
+// run의 주 view는 구름 없는 run과, face는 (1)과 byte 같다, (3) height fog renderInMainPass 끔 run의
+// 주 view는 (1)과 byte 같고 face 텍셀은 추적 안 안개(앞 깊이 점 CPU 안개 F: F × (1 − T) + F.a ×
+// L)와 fog pass 하늘 안개(× T)를 얹은 CPU 값과 맞으며 안개가 분명히 바꾼 텍셀이 있다, (4) 맵 공간
+// run의 capture 맵 기준점이 capture 위치로 따로 구한 CPU 맵 공간과 같고 주 view 맵 기준점과 10 km
+// 넘게 다르다, (5) 비실시간 sky light capture의 위 face가 구름 없는 run보다 밝다.
+void CheckVolumetricCloudCaptureScene(
+    const VolumetricCloudSceneReadback (&runs)[VolumetricCloudCaptureSceneRunCount],
+    const VolumetricCloudSceneReadback& cloud, const VolumetricCloudSceneReadback& noCloud,
+    VolumetricCloudSceneCheck check) noexcept;
 
 } // namespace sandbox

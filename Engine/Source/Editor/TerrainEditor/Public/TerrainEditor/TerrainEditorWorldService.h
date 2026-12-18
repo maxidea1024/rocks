@@ -29,8 +29,8 @@ class TransactionHistory;
 // 지형 병합 편집 World 서비스다(Docs/Design/Terrain 5.7절 TN2d4c3 — UE ULandscapeSubsystem이
 // 편집 World마다 TickLayers를 돌리고 layer info 변경을 구독하는 자리). 편집 World가 열리면
 // 처리기(TerrainEditorMerge)를 만들어 달고(달자마자 재저장 목록을 dirty로 둔다 — TN2d5), 셸
-// 프레임마다 그 Tick을, 에셋 패키지 변경 알림마다 layer info 변경 예약을, 레벨 저장 직전마다 저장
-// 전 처리(ProcessBeforeSave — TN2d5)를 부르며, World를 놓기 전에 뗀다. 칠 layer
+// 프레임마다 그 Tick을, 에셋 패키지 변경 알림마다 layer info·물리 재질 변경 예약을, 레벨 저장
+// 직전마다 저장 전 처리(ProcessBeforeSave — TN2d5)를 부르며, World를 놓기 전에 뗀다. 칠 layer
 // 소스(TerrainEditorPaintLayers)와 충돌 값 소스(TerrainEditorCollisionSource — 4.6절 5 TN3c1)는
 // 등록할 같은 서비스 목록으로 만든다.
 //

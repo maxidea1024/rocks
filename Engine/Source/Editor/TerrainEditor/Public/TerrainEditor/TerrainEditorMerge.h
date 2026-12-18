@@ -62,8 +62,8 @@ class TransactionHistory;
 //   편집 구간(TransactionHistory::BeginUnrecorded) 안에서 처리한다. 구간이 열리지 않으면 Warning과
 //   함께 예약을 둔다.
 // - 프레임(Tick — 셸 서비스 tick): 아래 Tick 설명.
-// - layer info 변경(ReservePaintLayersChanged — 셸 서비스 packagesChanged): 예약만 하고 다음
-//   Tick이 처리한다.
+// - layer info·물리 재질 변경(ReservePaintLayersChanged·ReservePhysicalMaterialsChanged — 셸
+//   서비스 packagesChanged): 예약만 하고 다음 Tick이 처리한다.
 // - 저장 전(ProcessBeforeSave — 셸 서비스 saving, TN2d5): 남은 예약을 모두 처리한다.
 // - 닫기 직전·통지 뒤·프레임 처리가 실패하면 Warning, 저장 전 처리가 실패하면 Error를 남긴다
 //   (예약은 남아 다음 처리 지점이 다시 한다).
@@ -185,7 +185,21 @@ public:
     //   merge.ReservePaintLayersChanged(packages);
     void ReservePaintLayersChanged(Span<const AssetId> packages) noexcept;
 
-    // 관찰자나 layer info 변경 예약(ReservePaintLayersChanged)이 마지막 처리 뒤 새로 예약했는지다
+    // 물리 재질 에셋이 바뀌었다(4.6절 5 TN3c2 세부): 칸의 충돌 짝 데이터가 packages 중 하나를
+    // 쓰거나 요청한 지형마다 Collision 전체를 예약하고 새 예약 마커를 켠다(다음 Tick이 처리한다).
+    // "쓴다"는 재질 테이블(TerrainCollisionData::materials의 source, 빈 id 제외), "요청했다"는 칸
+    // proxy의 defaultPhysicalMaterial과 데이터 칠 layer info(충돌 소스 FindLayer)의 물리
+    // 재질이다(읽지 못해 엔진 기본으로 대체된 재질을 나중에 만들거나 고친 경우). packages가 비면
+    // "모름"이라 충돌 데이터가 있는 지형 모두다. 지형 색인이 없으면 아무것도 하지 않는다. 칸
+    // 목록 할당 실패·layer info 읽기 실패·예약 실패는 Warning이다. 처리하지 않는다(알림 안에서는
+    // 예약만).
+    //
+    // 사용 예(서비스 packagesChanged — layer info 다음):
+    //   merge.ReservePhysicalMaterialsChanged(packages);
+    void ReservePhysicalMaterialsChanged(Span<const AssetId> packages) noexcept;
+
+    // 관찰자나 에셋 변경 예약(ReservePaintLayersChanged·ReservePhysicalMaterialsChanged)이 마지막
+    // 처리 뒤 새로 예약했는지다
     // (undo·redo·Cancel·프레임 처리의 조건).
     bool HasNewRequests() const noexcept {
         return newRequests_;
@@ -233,6 +247,14 @@ private:
 
     // 예약이 남은 지형이 있는지다.
     bool AnyRequests() const noexcept;
+
+    // proxy 편집·undo 뒤 예약이 남아 있으면 새 예약 마커를 켠다(proxy hook이 직접 한 Collision
+    // 예약을 처리 지점이 보게 — 4.6절 5 TN3c2 세부).
+    void NoticeProxyRequests() noexcept;
+
+    // 값이 그대로인(changed가 아닌) Commit의 객체가 proxy면 NoticeProxyRequests를 부른다(끌기를
+    // 놓는 Commit이 마지막 갱신과 같은 값일 때 — proxy hook은 그때 충돌 값 변경을 예약한다).
+    void NoticeProxyEdit(ObjectHandle object) noexcept;
 
     // 지금 처리해도 되는지다(Interactive 편집·편집 진입 Busy면 거짓 — where는 Debug 로그용).
     bool CanProcessNow(const char* where) const noexcept;
