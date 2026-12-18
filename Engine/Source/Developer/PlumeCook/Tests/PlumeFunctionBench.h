@@ -927,7 +927,9 @@ void BenchFramesWithProbes(const BenchProbeSetup& setup, usize frames, Build&& b
             },
             [&](usize frame, plume_compiler_test::VmRun& run, usize alive) noexcept {
                 if (frame == 0) {
-                    same = probes.Read(run);
+                    // spawned가 새 probe를 찾았으면 시스템에 없는 칸이라 읽지 않는다(실패로
+                    // 적는다).
+                    same = probes.Complete() && probes.Read(run);
                 }
 
                 visit(frame, run, alive);

@@ -81,6 +81,7 @@
 | 78 | 2026-12-19 | PU4f3c Drag·Particle State·리뷰 반영(24.60절): 변환기로 `Drag` 1.1·`ParticleState` 1.2 생성, PUD119(Op 일반 수치 핀의 enum — 스키마 `NumericInput`, Scalar enum = int, 변환기는 enum 리터럴 핀만 `pinTypes`·연결 핀은 일반 수치 그대로, `ENiagaraExecutionState`), 생성 도구가 UE `changeNote`·제공·모듈 의존을 옮김, bench 프레임마다 `prepare`·열 쓰기 확인, 모듈 golden·static 기본값·경계 경우·자산 메타 시험 |
 | 79 | 2026-12-19 | PU4f3d Solve Forces and Velocity·리뷰 반영(24.61절): 변환기로 `SolveForcesAndVelocity` 1.0 생성, 변환기 핀 선택 static switch(UE `IsSetByPin`)·`None` 변수 버림, PUD120(여러 프레임 probe — `BenchFramesWithProbes`, 패스 상한 max(프레임 수 + 2, 단일 실행 상한)), `BenchChain::WriteStatic`, Solve golden(선형·제한·Presolve·내장 쓰기·override·회전·끌림 오프셋·미룬 속성 기본값)·자산 시험, 엔진 원본 호출 노드 166 |
 | 80 | 2026-12-19 | PU4f3e 사슬 golden 설계·설계 리뷰 반영(24.62절): 값 흐름 다섯(Transient 누적·생성 속성 전달·생성 모듈 사이·위치 누적·갱신 seed), bench(`BenchChainValues` — owner 변환·서로 다른 seed, `spawned` 오버로드, UniqueID 짝짓기, 기대 함수 공용 헤더), seed 경로(갱신 결정 s3 = G, Every Frame → PU5 미룸, n 차례), 경우(사슬 A 비결정·B 결정·갱신 Shape Location·IP 없는 갱신 사슬) |
+| 81 | 2026-12-19 | PU4f3e 사슬 golden 구현·리뷰 반영(24.63절): 기대 함수 공용 헤더(`PlumeUpdateExpected.h`·`PlumeSpawnExpected.h`), 사슬 시험 넷, bench `spawned` 판(probe 테이블·`BenchProbeSetup`)·`BenchWriteRows`, seed 셋 인자(`SlSeedBase`·`IpRandom` 묶음 seed), 리뷰 낮음 여섯(새 probe면 재확인 건너뜀, 수명 범위는 비교, 중복 id, 질량 1 비교, 스펙 문구) |
 | 28 | 2026-12-16 | PU4f1b 2차 반영 재리뷰(24.30절 셋째 테이블): 의존 설명 키의 이름 조각에서 `\`·`#`·`]` 이스케이프(이름 `A#2`와 둘째 `A`가 같은 키), 확정 실패 주석을 스펙 표기에 맞춤, 닿지 않는 오류 길 두 곳은 주입 시험 없음으로 적음(6.12.13·6.12.14절) |
 | 27 | 2026-12-16 | PU4f1b 리뷰 반영 리뷰(24.30절 둘째 테이블): binding은 생성의 첫 읽기 기본값·외부 상수로만 풂(UE `UniqueVarToChunk`), 근원 기본값 속성은 Binding 모드처럼 핀을 보지 않음, 순회 깊이 한도 대신 노드 수 초과는 `GraphCycle`, 확정 실패는 새 버전을 지우고 남는 상태를 적음, 의존 이름 겹침·빈 이름 허용(`#n` 키), 역할 칸은 이름만 |
 
@@ -148,3 +149,4 @@
 - [24.60 PU4f3c Drag·Particle State와 구현 리뷰](24-Revisions/24.60-Pu4f3cDragParticleState.ko.md)
 - [24.61 PU4f3d Solve Forces and Velocity와 리뷰](24-Revisions/24.61-Pu4f3dSolveForcesAndVelocity.ko.md)
 - [24.62 PU4f3e 사슬 golden 설계 리뷰](24-Revisions/24.62-Pu4f3eChainDesignReview.ko.md)
+- [24.63 PU4f3e 사슬 golden 구현과 리뷰](24-Revisions/24.63-Pu4f3eChainImplementation.ko.md)

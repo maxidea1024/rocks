@@ -405,6 +405,9 @@ bool ChainRowIs(const ChainCase& test, pct::VmRun& run, usize index,
 
     if (test.spawnModules) {
         same = same && ChainFloatAt(run, ChainMassName, index, ChainMass);
+    } else if (test.forces) {
+        // 아무 모듈도 질량을 쓰지 않으면 Gravity 핀 기본값 1이다(PUD116 — 관성도 1).
+        same = same && ChainFloatAt(run, ChainMassName, index, ChainUnwrittenMass);
     }
 
     if (test.particleState) {
@@ -447,9 +450,10 @@ bool ChainSpawnedIs(const ChainCase& test, pct::VmRun& run,
             wanted.position = ChainVectorOf(run, ChainPositionName, row);
             wanted.lifetime = run.OutFloat(ChainLifetimeName, 0, row);
             wanted.materialRandom = run.OutFloat(ChainMaterialRandomName, 0, row);
-            // 수명 전제: 프레임 0에 모두 살고(최소 > dt) 프레임 수 안에 모두 죽는다(최대 < 7 × dt).
-            pct::Need(wanted.lifetime >= ChainLifetimeMin && wanted.lifetime <= ChainLifetimeMax,
-                      "chain lifetime left its random range");
+            // 수명 전제: 무작위 범위 [0.3, 1.5] 안이다(최소 > dt — 프레임 0에 모두 산다, 최대 < 7 ×
+            // dt — 프레임 수 안에 모두 죽는다). 실행 값이라 벗어나면 비교 실패로 적는다.
+            same =
+                same && wanted.lifetime >= ChainLifetimeMin && wanted.lifetime <= ChainLifetimeMax;
         }
 
         same = same && ChainVectorAt(run, ChainPositionName, row, wanted.position) &&
@@ -503,12 +507,16 @@ void ChainCheck(const ChainCase& test) noexcept {
 
         died = died || alive < BenchRows;
         rowsMatch = rowsMatch && alive == wanted;
+        // 같은 id가 두 번 나오면 압축 결함이다(남은 행 수와 값이 맞아도 실패).
+        bool seen[BenchRows] = {};
         for (usize index = 0; index < alive; ++index) {
             const int32 id = run.OutInt(ChainUniqueIdName, 0, index);
-            if (id < 0 || static_cast<usize>(id) >= BenchRows) {
+            if (id < 0 || static_cast<usize>(id) >= BenchRows || seen[static_cast<usize>(id)]) {
                 rowsMatch = false;
                 continue;
             }
+
+            seen[static_cast<usize>(id)] = true;
 
             const ChainParticle& particle = expected.frames[frame][static_cast<usize>(id)];
             const bool same = particle.alive && ChainRowIs(test, run, index, particle);
