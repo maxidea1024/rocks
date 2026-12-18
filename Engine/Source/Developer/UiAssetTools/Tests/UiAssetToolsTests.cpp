@@ -15,6 +15,7 @@
 #include <UiWidget/Core/WidgetAsset.generated.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
 #include <UiWidget/ViewModel/ViewModelAssetData.generated.h>
+#include <UiWidget/ViewModel/ViewModelConversions.generated.h>
 #include <Object/PropertyPath.h>
 
 // UI 에셋 도구 시험이다(Docs/Design/UiToolkit/51-Ut5Completion/51.09-Ug5Design.ko.md UG5):
@@ -167,9 +168,11 @@ Guid ValidateFieldId(ObjectRegistry& objects, ObjectHandle object, StringView fi
     return path.steps[0].fieldId;
 }
 
-// 프로젝트에 W_Notify를 저장한다: Box 하나와 Manual 정의 Model(CheckBox), 통지 없는 소스
-// indeterminate → Box.checked OneWay 결합(RUI1015 — 53.5.3절 5항).
-void WriteNotifyProject(Allocator& allocator, ValidateRun& run, StringView project) noexcept {
+// 프로젝트에 W_Notify(conversion이면 W_Convert)를 저장한다: Box 하나와 Manual 정의 Model(CheckBox).
+// 결합은 통지 없는 소스 indeterminate → Box.checked OneWay(RUI1015 — 53.5.3절 5항), conversion이면
+// Not(Model.checked) 변환을 둔 TwoWay(RUI1017 — 53.5.3절 7항)다.
+void WriteNotifyProject(Allocator& allocator, ValidateRun& run, StringView project,
+                        bool conversion = false) noexcept {
     EditSession session(run.context);
     Result<int32> failure = Result<int32>::Success(1);
     CommandletOutput output = run.captured.Output();
@@ -177,7 +180,8 @@ void WriteNotifyProject(Allocator& allocator, ValidateRun& run, StringView proje
                         failure));
     EditorPackageSet& set = session.service->Packages();
     ObjectRegistry& objects = set.Registry();
-    auto path = ParseLogicalPath(allocator, "/Game/Ui/W_Notify");
+    auto path =
+        ParseLogicalPath(allocator, conversion ? "/Game/Ui/W_Convert" : "/Game/Ui/W_Notify");
     REQUIRE(path);
     auto package = set.Create(path.Value(), GeneratedType<WidgetAsset>::Id(), BadId);
     REQUIRE(package);
@@ -205,12 +209,33 @@ void WriteNotifyProject(Allocator& allocator, ValidateRun& run, StringView proje
         REQUIRE(definition.name.TryAssign("Model"));
         definition.type = GeneratedType<CheckBoxWidget>::Id();
         REQUIRE(models.Value().Get().Value()->AddDefinition(definition));
-        REQUIRE(models.Value().Get().Value()->AddBinding(
-            {.id = NotifyBinding,
-             .source = NotifyModel,
-             .sourceField = ValidateFieldId(objects, box, "indeterminate"),
-             .widget = stableId,
-             .targetField = ValidateFieldId(objects, box, "checked")}));
+        const Guid checked = ValidateFieldId(objects, box, "checked");
+        if (!conversion) {
+            REQUIRE(models.Value().Get().Value()->AddBinding(
+                {.id = NotifyBinding,
+                 .source = NotifyModel,
+                 .sourceField = ValidateFieldId(objects, box, "indeterminate"),
+                 .widget = stableId,
+                 .targetField = checked}));
+        } else {
+            REQUIRE(
+                models.Value().Get().Value()->AddBinding({.id = NotifyBinding,
+                                                          .widget = stableId,
+                                                          .targetField = checked,
+                                                          .mode = ViewModelBindingMode::TwoWay}));
+            auto function = objects.Types().FindFunctionByName(
+                GeneratedType<ViewModelConversions>::Id(), "Not");
+            REQUIRE(function);
+            ViewModelConversionArgument argument(allocator);
+            argument.source = NotifyModel;
+            argument.sourceField = checked;
+            ViewModelConversion invert(allocator);
+            invert.binding = NotifyBinding;
+            invert.owner = GeneratedType<ViewModelConversions>::Id();
+            invert.function = function.Value().Schema().id;
+            REQUIRE(invert.arguments.TryPushBack(Move(argument)));
+            REQUIRE(models.Value().Get().Value()->AddConversion(invert));
+        }
     }
 
     REQUIRE(set.Save(BadId, session.lock, EditorSaveOptions{}, &session.warnings));
@@ -232,6 +257,24 @@ TEST(UiAssetTools_ValidateReportsViewModelNotifyMissing) {
     CHECK(run.Call(all) == 1);
     CHECK(StringView(run.captured.error.View())
               .Contains("validate: RUI1015: /Game/Ui/W_Notify: ViewModelNotifyMissing: widget "));
+    CHECK(StringView(run.captured.out.View()) == "validate: 1 widget assets, 1 failed\n");
+}
+
+// validate --ui: 양방향 결합의 변환은 RUI1017 줄과 종료 코드 1이다(53.5.3절 7항).
+TEST(UiAssetTools_ValidateReportsViewModelConversionInvalid) {
+    SystemAllocator allocator;
+    ValidateRun run(allocator);
+    CommandScene scene("ui-asset-tools-validate-conversion");
+    REQUIRE(scene.ready);
+    WriteNotifyProject(allocator, run, scene.root.Root(), true);
+    char project[512] = {};
+    FixedStringBuilder projectOption{Span<char>(project)};
+    REQUIRE(projectOption.TryAppendFormat("--project={}", scene.root.Root()));
+    const StringView all[] = {"--ui", projectOption.View()};
+    CHECK(run.Call(all) == 1);
+    CHECK(StringView(run.captured.error.View())
+              .Contains("validate: RUI1017: /Game/Ui/W_Convert: ViewModelConversionInvalid: "
+                        "widget "));
     CHECK(StringView(run.captured.out.View()) == "validate: 1 widget assets, 1 failed\n");
 }
 

@@ -1,6 +1,6 @@
 ## 53. UT6 판정과 완성(UH)
 
-- 상태: 개정 11(2026-12-18) — 판정과 단계 계획, UH1 세부 설계(53.5절), UH1a1·UH1a2·UH1b1·UH1b2·UH1c1·UH1c2 구현, UH1c3 변환 함수 설계(기본 모음 단일 값·결합 대상 visibility). 세부 설계는 단계마다 시작 때 이 장에 절로 더한다.
+- 상태: 개정 12(2026-12-18) — 판정과 단계 계획, UH1 세부 설계(53.5절), UH1a1·UH1a2·UH1b1·UH1b2·UH1c1·UH1c2 구현, UH1c3 변환 함수 구현(UH1c 끝). 세부 설계는 단계마다 시작 때 이 장에 절로 더한다.
   - 개정 1: UT5 구현(51장 UG1–UG6 — UG6c 측정은 다음 전체 빌드 멈춤 때)이 끝난 뒤 9장 UT6(완성)의 범위·완료 조건을 지금 코드·시험과 맞춰 본 판정이다. 바인딩·애니메이션·엔트리 목록·월드 Widget·cache는 기반이 있고 넓힐 것이 남았다. 서식 텍스트는 27장으로 대부분 통과다. 곡선·타임라인·코드 편집 Element와 접근성 OS 다리는 없다. 단계 UH1–UH10을 둔다. 전문 Designer는 Strata ST12로 넘긴다(53.3절 결정 1).
   - 개정 2(UH1 세부 설계 — 53.5절): 지금 단일 ViewModel·한 단계 결합을 UE MVVM 구조로 옮긴다 — 에셋 확장 자료 `ViewModelAssetData`와 인스턴스 확장 `WidgetViewModels`(UE `UMVVMViewClass`·`UMVVMView`), 정의 여럿과 생성 방식 6종(수동·인스턴스 생성·전역 모음·속성 경로·해석기·문맥), 방향 넷·실행 시점 넷(지연·매 프레임은 `Application` 배치 전 대기열 — 엔진 tick이 없는 UiWidget의 UE와 다른 점), 변환 함수·긴 경로·진단 코드. 통지 없는 소스는 UE와 달리 오류로 둔다(40.7절 규칙 유지, 5.5절 문장 고침). 컬렉션 → 목록은 UH3.
   - 개정 3(UH1a1 구현 — 53.5.1절 9항): UH1a를 UH1a1(확장 틀·수동·인스턴스 생성·위젯·자기 소스·옛 구조 이전)과 UH1a2(나머지 생성 방식 넷)로 나눈다. 확장 자료는 클래스마다 사슬을 모아 한 번 Compile해 값 자료(템플릿 확장)를 만들고, 수명 hook은 UE 순서(Destruct만 사용자 먼저), 결합은 Construct에서 실행한다(`Instantiate`의 외부 소스 인자를 없앤다). `Manual`만 늘 설정 가능하고 그 밖은 `settable`(UE `bCreateSetterFunction`)을 따른다.
@@ -12,6 +12,7 @@
   - 개정 9(UH1c2 구현 — 53.5.3절 6항): 결합 경로 감시자 `ViewModelSourcePathWatch`와 정의 경로 감시를 구현했다. Manual 정의는 늘 선택이라 빈 끝에서 알리지 않는다(시험 기대를 이 규칙에 맞췄다).
   - 개정 10(UH1c3 설계 — 53.5.3절 7항): 변환 함수를 결합과 따로 변환 테이블에 둔다(인자마다 소스 경로 또는 리플렉션 텍스트 상수). 허용 함수는 `ViewModelConversionLibrary` 파생의 Static·Pure 함수와 컨트롤러의 Const·Pure 멤버이고, 거절은 RUI1017이다. 경로 인자가 둘 이상이면 Auto가 지연이다. 이번에는 → 대상 쪽 변환만 연다.
   - 개정 11(UH1c3 설계 보강 — 53.5.3절 7항): 변환 매개변수·반환은 단일 값만이다(struct·컨테이너는 결합 값 경로가 다룰 때). 기본 모음에서 BoolToColor를 빼고 FloatToText는 Text::Format 숫자 인자로 정한다. BoolToVisibility 대상이 되도록 Widget `visibility`를 결합 대상에 더한다(`Widget::SetVisibility(WidgetVisibility)`).
+  - 개정 12(UH1c3 구현 — 53.5.3절 7항 결과): 변환 테이블·실행기·기본 모음·결합 대상 `visibility`를 구현하고 시험 결과를 적는다. UH1c 끝.
 
 | 절 | 내용 |
 |---|---|
