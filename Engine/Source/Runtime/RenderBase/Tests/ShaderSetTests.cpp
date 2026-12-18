@@ -521,8 +521,13 @@ TEST(PipelineCache_HitsMissesLinkAndRetire) {
         // fill mode도 키다(Renderer 42.5c절 RN6c).
         request.state.raster.fillMode = graphics::FillMode::Wireframe;
         REQUIRE(cache.FindOrCreate(request));
-        CHECK(cache.Misses() == 4 && cache.Size() == 4);
-        CHECK(set.LeaseCount() == 4);
+        // 이름 테이블 마지막 slot(15 — Renderer 45.2.10절 TNR1b3b0)의 이름도 키다(셰이더가 읽지
+        // 않는 이름이라 만들기는 된다).
+        request.state.bindings.bufferViews[graphics::MaxPipelineNamedSlots - 1] = "UnusedLastSlot";
+        auto named = cache.FindOrCreate(request);
+        REQUIRE(named);
+        CHECK(cache.Misses() == 5 && cache.Size() == 5);
+        CHECK(set.LeaseCount() == 5);
         // VS·PS 순서가 뒤바뀐 요청은 단계 검사로 거부한다.
         GraphicsPipelineRequest swapped = request;
         swapped.vertexEntry = request.pixelEntry;
@@ -535,7 +540,7 @@ TEST(PipelineCache_HitsMissesLinkAndRetire) {
             retired += call.op == RecordingDevice::Op::RetirePipeline ? 1 : 0;
         }
 
-        CHECK(retired == 4);
+        CHECK(retired == 5);
     }
 
     {
@@ -616,14 +621,14 @@ TEST(ShaderBindingMap_RootConstantsAndBlocks) {
     uint32 bytes = 0;
     CHECK(map.Value().FindMember("tint", offset, bytes) && offset == 0 && bytes == 16);
     CHECK(map.Value().FindMember("missing", offset, bytes).Error() == ErrorCode::NotFound);
-    // 단계 블록이 표보다 크거나 어느 단계도 읽지 않으면 거부한다.
+    // 단계 블록이 테이블보다 크거나 어느 단계도 읽지 않으면 거부한다.
     pixel.rootConstantBytes = 32;
     const char* reason = nullptr;
     CHECK(!ShaderBindingMap::Build(TintLayouts[0], stages, &reason) && reason != nullptr);
     pixel.rootConstantBytes = 0;
     CHECK(!ShaderBindingMap::Build(TintLayouts[0], stages, &reason));
 
-    // 상수 버퍼 표는 멤버 이름·오프셋을 단계 layout과 대조한다.
+    // 상수 버퍼 테이블은 멤버 이름·오프셋을 단계 layout과 대조한다.
     static constexpr ShaderParameterMember viewMembers[] = {
         {"scale", ShaderParameterType::Float4, 0, 0}};
     static constexpr ShaderParameterLayout viewLayout = {"View", false, 16, viewMembers};
