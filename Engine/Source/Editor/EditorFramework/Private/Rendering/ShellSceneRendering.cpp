@@ -25,7 +25,7 @@ constexpr float ShellTestFogDensity = 2.0e-3f;
 ShellSceneRendering::ShellSceneRendering(Allocator& allocator, render::RenderLane& lane,
                                          render::SceneLaneRenderer& laneRenderer,
                                          ui::LaneUiRenderer& ui) noexcept
-    : scenes_(lane, laneRenderer), ui_(ui), targets_(allocator) {
+    : scenes_(lane, laneRenderer), ui_(ui), targets_(allocator), views_(allocator) {
 }
 
 ShellSceneRendering::~ShellSceneRendering() noexcept {

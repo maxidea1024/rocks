@@ -1,5 +1,6 @@
 #pragma once
 
+#include <EditorFramework/Rendering/SceneViewRegistry.h>
 #include <EditorFramework/Rendering/ShellSceneTestFrame.h>
 
 #include <Core/Containers/Array.h>
@@ -97,6 +98,21 @@ public:
         return framesSubmitted_;
     }
 
+    // view 등록부다(37.12절 2 — viewport 패널이 World에 공급자를 건다).
+    SceneViewRegistry& Views() noexcept {
+        return views_;
+    }
+
+    const SceneViewRegistry& Views() const noexcept {
+        return views_;
+    }
+
+    // 렌더 장면 연결이 있는가다(STD193 — 없으면 viewport가 안내 글을 그린다). 연결은 ST9b4가
+    // 만든다(그 전에는 늘 거짓).
+    bool IsSceneConnected() const noexcept {
+        return false;
+    }
+
 private:
     bool IsOwnTarget(ui::UiTextureId target) const noexcept;
     Result<void> SubmitPending() noexcept;
@@ -105,6 +121,7 @@ private:
     ui::LaneUiRenderer& ui_;
     // 이 서비스가 만든 렌더 타깃이다(만든 순서).
     Array<ui::UiTextureId> targets_;
+    SceneViewRegistry views_;
     ShellSceneTestFrame testFrame_{};
     bool testFramePending_ = false;
     bool testRemovePending_ = false;
