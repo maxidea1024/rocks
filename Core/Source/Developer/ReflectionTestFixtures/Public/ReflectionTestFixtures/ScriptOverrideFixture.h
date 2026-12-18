@@ -150,4 +150,35 @@ public:
     }
 };
 
+// interface 함수를 C++로만 구현하고 리플렉션하지 않은 클래스다(ScriptRuntime 44장 33.10.2 d-D3 —
+// IR-D14 재정의는 구현 클래스의 리플렉션 override가 있어야 하므로 등록이 거부한다).
+ROCKS_CLASS(ScriptExtensible)
+class ScriptOverrideMute : public Object, public IScriptOverrideQuiet {
+    ROCKS_GENERATED_BODY()
+
+public:
+    int32 Whisper(int32 value) noexcept override {
+        return value;
+    }
+};
+
+// Sparks 재정의 변환이 없는 결과 모양이다(ScriptRuntime 44장 33.10.2 d-D3 (d)): Array 결과를
+// 재정의한 Sparks class는 등록이 Unsupported로 거부한다(객체 참조를 담은 struct 결과는 리플렉션이
+// RMC2704로 막는다).
+ROCKS_CLASS(ScriptExtensible)
+class ScriptOverrideShapes : public Object {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit ScriptOverrideShapes(Allocator& allocator) noexcept : allocator_(&allocator) {
+    }
+
+    ROCKS_FUNCTION(ScriptOverridable) virtual Array<int32> List() noexcept {
+        return Array<int32>(*allocator_);
+    }
+
+private:
+    ROCKS_NATIVE() Allocator* allocator_;
+};
+
 } // namespace rocks::reflection_fixture

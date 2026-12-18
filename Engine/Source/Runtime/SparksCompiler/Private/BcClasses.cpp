@@ -719,7 +719,7 @@ bool BytecodeEncoder::AppendClassNatives(uint32 symbol, uint32 node,
     const SyntaxTree& tree = c_.trees_[module_];
     stored.firstNative = static_cast<uint32>(out_.classNatives.Size());
     auto push = [&](BytecodeClassNativeKind kind, const BytecodeStableId& owner,
-                    const BytecodeStableId& function, uint32 body) noexcept {
+                    const BytecodeStableId& function, uint32 body, uint32 descriptor) noexcept {
         // 같은 클래스 안에서 function은 하나다(verifier). IR-D14 interface를 다시 쓰는 class는
         // S0329가, C++이 구현한 조상 interface는 아래 collect가 막으므로 겹침은 계약 위반이다.
         for (usize at = stored.firstNative; at < out_.classNatives.Size(); ++at) {
@@ -734,6 +734,7 @@ bool BytecodeEncoder::AppendClassNatives(uint32 symbol, uint32 node,
         native.owner = owner;
         native.function = function;
         native.body = body;
+        native.descriptor = descriptor;
         if (!out_.classNatives.TryPushBack(native)) {
             return Fail(ErrorCode::OutOfMemory);
         }
@@ -770,7 +771,14 @@ bool BytecodeEncoder::AppendClassNatives(uint32 symbol, uint32 node,
             return Fail(ErrorCode::InvalidArgument);
         }
 
-        if (!push(BytecodeClassNativeKind::Override, owner, id, body)) {
+        // 컴파일한 엔진 시그니처다(형식 22 — host가 등록 때 지금 엔진 시그니처와 대조한다, 44장
+        // 33.10.2 d-D3a).
+        const uint32 descriptor = HostDescriptor(BytecodeRefKind::NativeFunction, engine);
+        if (descriptor == NoBytecodeIndex) {
+            return false;
+        }
+
+        if (!push(BytecodeClassNativeKind::Override, owner, id, body, descriptor)) {
             return false;
         }
     }
@@ -873,7 +881,7 @@ bool BytecodeEncoder::AppendClassNatives(uint32 symbol, uint32 node,
                     return Fail(ErrorCode::InvalidArgument); // 위와 같다(계약 위반)
                 }
 
-                if (!push(BytecodeClassNativeKind::Interface, owner, id, body)) {
+                if (!push(BytecodeClassNativeKind::Interface, owner, id, body, NoBytecodeIndex)) {
                     return false;
                 }
             }
