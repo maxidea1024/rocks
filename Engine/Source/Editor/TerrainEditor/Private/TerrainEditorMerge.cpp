@@ -5,12 +5,14 @@
 #include "TerrainEditorLog.h"
 
 #include <Base/Guid.h>
+#include <Collision/BodyMaterial.h>
 #include <Config/ConfigContext.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Guid.h>
+#include <Core/Optional.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
@@ -23,6 +25,8 @@
 #include <Object/TypeLease.h>
 #include <Terrain/Actors/Terrain.generated.h>
 #include <Terrain/Actors/TerrainProxy.generated.h>
+#include <Terrain/Components/TerrainCollisionComponent.generated.h>
+#include <Terrain/Components/TerrainCollisionData.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
 #include <Terrain/EditLayers/TerrainEditLayer.generated.h>
 #include <Terrain/TerrainAllocator.h>
@@ -33,12 +37,17 @@
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainEditor/TerrainEditorMerge.h>
 #include <TerrainTools/Edit/TerrainDiscardChangeSink.h>
+#include <TerrainTools/Collision/TerrainCollisionBuild.h>
+#include <TerrainTools/Collision/TerrainCollisionLayer.h>
+#include <TerrainTools/Collision/TerrainCollisionSource.h>
 #include <TerrainTools/Edit/TerrainEditData.h>
+#include <TerrainTools/RenderData/TerrainComponentTexels.h>
 #include <TerrainTools/World/TerrainPaintLayerSource.h>
 #include <TerrainTools/World/TerrainWorldEdit.h>
 #include <TerrainTools/World/TerrainWorldMerge.h>
 #include <TerrainTools/World/TerrainWorldMergeOptions.h>
 #include <World/Actor.generated.h>
+#include <World/Component.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
@@ -119,11 +128,12 @@ bool EditorMergeGone(ErrorCode error) noexcept {
     return error == ErrorCode::StaleHandle || error == ErrorCode::Destroyed;
 }
 
-// 처리기가 보는 객체 종류다.
+// 처리기가 보는 객체 종류다(Proxy는 주인이 아닌 지형 proxy — region).
 enum class EditorMergeObject : uint8 {
     Other,
     EditLayer,
     Terrain,
+    Proxy,
     Component,
     Scene
 };
@@ -141,6 +151,10 @@ Result<EditorMergeObject> EditorMergeClassify(World& world, ObjectHandle object)
 
     if (type.IsA(ObjectTypeIdOf<Terrain>())) {
         return Result<EditorMergeObject>::Success(EditorMergeObject::Terrain);
+    }
+
+    if (type.IsA(ObjectTypeIdOf<TerrainProxy>())) {
+        return Result<EditorMergeObject>::Success(EditorMergeObject::Proxy);
     }
 
     if (type.IsA(ObjectTypeIdOf<TerrainComponent>())) {
@@ -230,7 +244,7 @@ ObjectHandle EditorMergeLayerTerrain(World& world, ObjectHandle layer) noexcept 
     return outerKind.Value() == EditorMergeObject::Terrain ? outer.Value() : ObjectHandle{};
 }
 
-// info의 칠 layer 사용 표에 packages 중 하나가 있는지다(packages가 비면 layer info를 하나라도
+// info의 칠 layer 사용 테이블에 packages 중 하나가 있는지다(packages가 비면 layer info를 하나라도
 // 쓰는지 — "모름"). 이름만 있는 자리(null)는 보지 않는다.
 bool EditorMergeUsesLayerInfo(const TerrainInfo& info, Span<const AssetId> packages) noexcept {
     for (usize index = 0; index < info.LayerCount(); ++index) {
@@ -253,11 +267,135 @@ bool EditorMergeUsesLayerInfo(const TerrainInfo& info, Span<const AssetId> packa
     return false;
 }
 
+// 충돌 데이터 재질 테이블에 packages 중 하나가 있는지다(packages가 비면 데이터가 있기만 하면
+// 참 — "모름").
+bool EditorMergeCollisionUses(const TerrainCollisionData& data,
+                              Span<const AssetId> packages) noexcept {
+    if (packages.IsEmpty()) {
+        return true;
+    }
+
+    for (const BodyMaterial& material : data.materials) {
+        if (material.source.IsNull()) {
+            continue;
+        }
+
+        for (const AssetId& package : packages) {
+            if (package == material.source) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+bool EditorMergePackageListed(const AssetId& id, Span<const AssetId> packages) noexcept {
+    if (id.IsNull()) {
+        return false;
+    }
+
+    for (const AssetId& package : packages) {
+        if (package == id) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 충돌 데이터가 요청한 물리 재질(칸 proxy의 기본 물리 재질, 데이터 칠 layer info의 물리 재질)에
+// packages 중 하나가 있는지다. 읽지 못해 엔진 기본으로 대체된 재질은 재질 테이블 source가 비어
+// 있어 이것으로 잡는다(그 에셋을 만들거나 고친 경우). layer info를 읽지 못하면 Warning을 남기고
+// 그 layer는 건너뛴다.
+bool EditorMergeRequestsMaterial(World& world, ObjectHandle proxy, Span<const AssetId> layerInfos,
+                                 TerrainCollisionSource& collision,
+                                 Span<const AssetId> packages) noexcept {
+    bool requested = false;
+    (void)world.With<TerrainProxy>(proxy, [&](TerrainProxy& value) noexcept {
+        requested = EditorMergePackageListed(value.defaultPhysicalMaterial.asset, packages);
+    });
+    if (requested) {
+        return true;
+    }
+
+    for (const AssetId& layerInfo : layerInfos) {
+        TerrainCollisionLayer layer;
+        if (auto found = collision.FindLayer(layerInfo, layer); !found) {
+            Log::Warning(LogTerrainEditor,
+                         "Terrain layer info {Asset} could not be read while checking changed "
+                         "physical materials: {Error}",
+                         layerInfo, ErrorCodeName(found.Error()));
+            continue;
+        }
+
+        if (EditorMergePackageListed(layer.physicalMaterial, packages)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 지형 칸의 충돌 짝 가운데 데이터가 packages 물리 재질을 쓰거나 요청한 것이 있는지다(packages가
+// 비면 데이터가 있기만 하면 참). 칸 목록을 만들지 못하면 그 오류다.
+Result<bool> EditorMergeUsesPhysicalMaterial(World& world, const TerrainInfo& info,
+                                             TerrainCollisionSource& collision,
+                                             Span<const AssetId> packages) noexcept {
+    Array<ObjectHandle> components(TerrainAllocator());
+    if (auto listed = info.ComponentsInRowMajorOrder(components); !listed) {
+        return Result<bool>::Failure(listed.Error());
+    }
+
+    Array<AssetId> layerInfos(TerrainAllocator());
+    for (const ObjectHandle component : components) {
+        const Optional<IntVec2> key = info.ComponentKey(component);
+        const ObjectHandle pair =
+            key.HasValue() ? info.FindCollisionComponent(*key) : ObjectHandle{};
+        if (pair.IsNull()) {
+            continue;
+        }
+
+        bool hasData = false;
+        bool uses = false;
+        Result<void> copied = Result<void>::Success();
+        (void)world.With<TerrainCollisionComponent>(
+            pair, [&](TerrainCollisionComponent& value) noexcept {
+                const TerrainCollisionData* data = value.CollisionData();
+                hasData = data != nullptr;
+                uses = hasData && EditorMergeCollisionUses(*data, packages);
+                if (hasData && !uses) {
+                    layerInfos.Clear();
+                    copied = layerInfos.TryAppend(data->componentLayerInfos.View());
+                }
+            });
+        if (uses) {
+            return Result<bool>::Success(true);
+        }
+
+        if (!hasData) {
+            continue;
+        }
+
+        if (!copied) {
+            return Result<bool>::Failure(copied.Error());
+        }
+
+        if (EditorMergeRequestsMaterial(world, info.ComponentProxy(*key), layerInfos.View(),
+                                        collision, packages)) {
+            return Result<bool>::Success(true);
+        }
+    }
+
+    return Result<bool>::Success(false);
+}
+
 } // namespace
 
 TerrainEditorMerge::TerrainEditorMerge(World& world, editor::TransactionHistory& history,
-                                       TerrainPaintLayerSource& paintLayers) noexcept
-    : world_(world), history_(history), paintLayers_(paintLayers) {
+                                       TerrainPaintLayerSource& paintLayers,
+                                       TerrainCollisionSource& collision) noexcept
+    : world_(world), history_(history), paintLayers_(paintLayers), collision_(collision) {
 }
 
 TerrainEditorMerge::~TerrainEditorMerge() {
@@ -366,8 +504,8 @@ Result<usize> TerrainEditorMerge::ProcessPending() noexcept {
         }
     }
 
-    // 목록을 만든 뒤에 끈다(못 만들면 표지가 남아 다음 통지가 다시 한다). 보통 처리는 미룬 필드
-    // 쓰기도 마저 하므로 미룸 표지도 끈다.
+    // 목록을 만든 뒤에 끈다(못 만들면 마커가 남아 다음 통지가 다시 한다). 보통 처리는 미룬 필드
+    // 쓰기도 마저 하므로 미룸 마커도 끈다.
     newRequests_ = false;
     if (!options.deferFieldWrites) {
         deferredPending_ = false;
@@ -377,8 +515,8 @@ Result<usize> TerrainEditorMerge::ProcessPending() noexcept {
     usize processed = 0;
     ErrorCode first = ErrorCode::None;
     for (const Guid& guid : pending) {
-        auto merged =
-            TerrainWorldMerge::Process(world_, guid, paintLayers_, world_.Access(), options);
+        auto merged = TerrainWorldMerge::Process(world_, guid, paintLayers_, collision_,
+                                                 world_.Access(), options);
         if (merged) {
             ++processed;
             if (merged.Value().deferredComponents > 0) {
@@ -406,10 +544,15 @@ void TerrainEditorMerge::OnAfterEdit(const EditBatch& batch) noexcept {
     // 함수가 마지막 갱신과 같은 값이라 changed가 아니어도 끄는 동안 값이 바뀌었다).
     const bool releasing = skippedSerial_ != 0 && batch.serial == skippedSerial_ &&
                            !HasEditKind(batch.kind, EditChangeKind::Interactive);
+    const bool committed = !HasEditKind(batch.kind, EditChangeKind::Interactive);
     for (const EditObjectResult& result : batch.results) {
         const bool edited = releasing ? result.write != EditWriteState::NotWritten : result.changed;
         if (edited) {
             ReserveEdited(result.object, batch, false);
+        } else if (committed && result.write != EditWriteState::NotWritten) {
+            // 끌기를 놓는 Commit은 마지막 갱신과 같은 값이면 changed가 아니지만, proxy hook은 진행
+            // 중 미리보기에서 건너뛴 충돌 값 변경을 여기서 예약한다(4.6절 5 TN3c2 세부).
+            NoticeProxyEdit(result.object);
         }
     }
 
@@ -450,6 +593,14 @@ void TerrainEditorMerge::ReserveEdited(ObjectHandle object, const EditBatch& bat
         return;
     }
 
+    // proxy(주인·region)의 충돌 값 편집은 proxy hook이 관찰자보다 먼저 Collision을 예약한다
+    // (4.6절 5 TN3c2 세부 — 진행 중 미리보기 제외). 처리 지점이 그 예약을 보게 한다.
+    const bool proxy =
+        kind.Value() == EditorMergeObject::Terrain || kind.Value() == EditorMergeObject::Proxy;
+    if (proxy && (cancelled || !HasEditKind(batch.kind, EditChangeKind::Interactive))) {
+        NoticeProxyRequests();
+    }
+
     const Guid* field = nullptr;
     switch (kind.Value()) {
     case EditorMergeObject::EditLayer:
@@ -457,6 +608,8 @@ void TerrainEditorMerge::ReserveEdited(ObjectHandle object, const EditBatch& bat
     case EditorMergeObject::Terrain:
         field = &editLayersField_;
         break;
+    case EditorMergeObject::Proxy:
+        return;
     case EditorMergeObject::Scene:
         field = &relativeTransformField_;
         break;
@@ -531,6 +684,10 @@ void TerrainEditorMerge::ReserveUndone(const UndoEvent& undo) noexcept {
     }
     case EditorMergeObject::Terrain:
         ReserveTerrain(object, EditorMergeAllKinds);
+        return;
+    case EditorMergeObject::Proxy:
+        // region undo는 병합하지 않는다. 충돌 값을 되쓰면 AfterUndo가 이미 예약했다(TN3c2).
+        NoticeProxyRequests();
         return;
     case EditorMergeObject::Component:
         ReserveComponent(object);
@@ -680,6 +837,59 @@ void TerrainEditorMerge::ReservePaintLayersChanged(Span<const AssetId> packages)
         }
 
         newRequests_ = true;
+    }
+}
+
+void TerrainEditorMerge::ReservePhysicalMaterialsChanged(Span<const AssetId> packages) noexcept {
+    auto* subsystem = world_.GetSubsystem<TerrainWorldSubsystem>();
+    if (subsystem == nullptr) {
+        return;
+    }
+
+    for (usize index = 0; index < subsystem->InfoCount(); ++index) {
+        const TerrainInfo& info = subsystem->InfoAt(index);
+        auto uses = EditorMergeUsesPhysicalMaterial(world_, info, collision_, packages);
+        if (!uses) {
+            Log::Warning(LogTerrainEditor,
+                         "Terrain {Terrain} collision could not be checked for changed physical "
+                         "materials: {Error}",
+                         info.TerrainGuid(), ErrorCodeName(uses.Error()));
+            continue;
+        }
+
+        if (!uses.Value()) {
+            continue;
+        }
+
+        if (auto requested =
+                subsystem->RequestFullMerge(info.TerrainGuid(), TerrainMergeKind::Collision);
+            !requested) {
+            Log::Warning(LogTerrainEditor,
+                         "Terrain {Terrain} collision rebuild for changed physical materials could "
+                         "not be requested: {Error}",
+                         info.TerrainGuid(), ErrorCodeName(requested.Error()));
+            continue;
+        }
+
+        newRequests_ = true;
+    }
+}
+
+void TerrainEditorMerge::NoticeProxyRequests() noexcept {
+    if (AnyRequests()) {
+        newRequests_ = true;
+    }
+}
+
+void TerrainEditorMerge::NoticeProxyEdit(ObjectHandle object) noexcept {
+    auto kind = EditorMergeClassify(world_, object);
+    if (!kind) {
+        EditorMergeReadFailed(object, kind.Error());
+        return;
+    }
+
+    if (kind.Value() == EditorMergeObject::Terrain || kind.Value() == EditorMergeObject::Proxy) {
+        NoticeProxyRequests();
     }
 }
 
@@ -897,7 +1107,7 @@ void TerrainEditorMerge::CheckOpenedTerrains() noexcept {
     // MarkPackages는 revision을 올리지 않는다 — 구간을 닫을 때 한 번 통지한다.
     history_.NoteUnrecorded();
     if (auto merged = ProcessPending(); !merged) {
-        // 직접 예약은 새 예약 표지를 켜지 않으므로 켜서 다음 Tick이 한 번 다시 하게 한다.
+        // 직접 예약은 새 예약 마커를 켜지 않으므로 켜서 다음 Tick이 한 번 다시 하게 한다.
         newRequests_ = true;
         Log::Warning(LogTerrainEditor,
                      "Terrain merge after the level open check failed; the requests stay for the "
@@ -925,6 +1135,20 @@ bool TerrainEditorMerge::CheckOpenedTerrain(TerrainWorldSubsystem& subsystem,
         }
     }
 
+    // 편집 데이터를 열지 못한 지형은 병합도 할 수 없으므로 충돌 짝을 고치지 않는다(지형을 건너뛴
+    // Warning이 이미 남았다).
+    const OpenedReconcile reconciled = ReconcileOpenedTerrain(subsystem, terrainGuid, name.View());
+    if (reconciled == OpenedReconcile::Skipped) {
+        return false;
+    }
+
+    const bool collision = CheckOpenedCollision(subsystem, terrainGuid, name.View());
+    return reconciled == OpenedReconcile::Reconciled || collision;
+}
+
+TerrainEditorMerge::OpenedReconcile
+TerrainEditorMerge::ReconcileOpenedTerrain(TerrainWorldSubsystem& subsystem,
+                                           const Guid& terrainGuid, StringView name) noexcept {
     Array<ObjectHandle> components(TerrainAllocator());
     {
         TerrainDiscardChangeSink discard;
@@ -933,7 +1157,7 @@ bool TerrainEditorMerge::CheckOpenedTerrain(TerrainWorldSubsystem& subsystem,
             Log::Warning(LogTerrainEditor,
                          "Terrain {Terrain} was not checked at level open: {Error}", terrainGuid,
                          ErrorCodeName(edit.Error()));
-            return false;
+            return OpenedReconcile::Skipped;
         }
 
         // 맞추기 전에 패키지 목록 자리를 잡는다(맞춘 뒤에 못 만들면 dirty를 잃는다).
@@ -941,7 +1165,7 @@ bool TerrainEditorMerge::CheckOpenedTerrain(TerrainWorldSubsystem& subsystem,
             Log::Warning(LogTerrainEditor,
                          "Terrain {Terrain} was not checked at level open: {Error}", terrainGuid,
                          ErrorCodeName(reserved.Error()));
-            return false;
+            return OpenedReconcile::Skipped;
         }
 
         for (usize index = 0; index < edit.Value().ComponentCount(); ++index) {
@@ -949,7 +1173,7 @@ bool TerrainEditorMerge::CheckOpenedTerrain(TerrainWorldSubsystem& subsystem,
             (void)components.TryPushBack(edit.Value().ComponentAt(index));
         }
 
-        auto reconciled = edit.Value().Data().ReconcileSharedVertices(name.View());
+        auto reconciled = edit.Value().Data().ReconcileSharedVertices(name);
         if (!reconciled) {
             // 이미 맞춘 평면은 남는다 — 바뀌었을 수 있으므로 맞춘 지형처럼 다룬다.
             Log::Warning(LogTerrainEditor,
@@ -957,11 +1181,11 @@ bool TerrainEditorMerge::CheckOpenedTerrain(TerrainWorldSubsystem& subsystem,
                          "open; the reconciled part is kept: {Error}",
                          terrainGuid, ErrorCodeName(reconciled.Error()));
         } else if (reconciled.Value() == 0) {
-            return false;
+            return OpenedReconcile::Kept;
         }
     }
 
-    // 맞춤은 편집 원천을 직접 고쳐 Registry 편집이 아니다 — 패키지를 따로 둔다.
+    // 맞춤은 편집 소스를 직접 고쳐 Registry 편집이 아니다 — 패키지를 따로 둔다.
     history_.MarkPackages(components.View());
     if (auto requested = subsystem.RequestFullMerge(terrainGuid, EditorMergeAllKinds); !requested) {
         Log::Warning(LogTerrainEditor,
@@ -970,7 +1194,298 @@ bool TerrainEditorMerge::CheckOpenedTerrain(TerrainWorldSubsystem& subsystem,
                      terrainGuid, ErrorCodeName(requested.Error()));
     }
 
+    return OpenedReconcile::Reconciled;
+}
+
+bool TerrainEditorMerge::CheckOpenedCollision(TerrainWorldSubsystem& subsystem,
+                                              const Guid& terrainGuid, StringView name) noexcept {
+    const TerrainInfo* info = subsystem.FindInfo(terrainGuid);
+    if (info == nullptr) {
+        return false;
+    }
+
+    // 짝을 만들고 없애면 칸 테이블이 바뀌므로 목록을 먼저 복사한다. 패키지 목록 자리도 바꾸기 전에
+    // 잡는다(component마다 하나, 없앤 충돌 component마다 하나).
+    Array<ObjectHandle> components(TerrainAllocator());
+    Array<ObjectHandle> attached(TerrainAllocator());
+    Array<ObjectHandle> changed(TerrainAllocator());
+    auto texels =
+        TerrainComponentTexels::Create(info->SubsectionSizeQuads(), info->NumSubsections());
+    ErrorCode failure = ErrorCode::None;
+    if (auto listed = info->ComponentsInRowMajorOrder(components); !listed) {
+        failure = listed.Error();
+    } else if (auto found = OpenedCollisionComponents(*info, attached); !found) {
+        failure = found.Error();
+    } else if (auto reserved = changed.TryReserve(components.Size() + attached.Size()); !reserved) {
+        failure = reserved.Error();
+    } else if (!texels) {
+        failure = texels.Error();
+    }
+
+    if (failure != ErrorCode::None) {
+        Log::Warning(LogTerrainEditor,
+                     "Terrain {Terrain} collision was not checked at level open: {Error}",
+                     terrainGuid, ErrorCodeName(failure));
+        return false;
+    }
+
+    // 버릴 충돌 component(색인 밖·짝만 남음·다른 proxy 칸)를 없앤다(UE 다시 만들기가 proxy의
+    // 충돌 component를 모두 버리고 render component마다 새로 만드는 것과 같은 결과다). 짝을 잃은
+    // 칸은 아래에서 새 짝을 얻는다(파괴 대기 짝의 칸은 새 짝이 넘겨받는다 — 4.6절 1).
+    usize removed = 0;
+    for (const ObjectHandle pair : attached) {
+        auto owner = world_.With<Component>(
+            pair, [](Component& value) noexcept { return value.GetOwner(); });
+        if (owner && !OpenedCollisionDiscarded(*info, pair, owner.Value())) {
+            continue;
+        }
+
+        auto destroyed =
+            owner ? world_.DestroyComponent(pair) : Result<void>::Failure(owner.Error());
+        if (!destroyed) {
+            Log::Warning(LogTerrainEditor,
+                         "Terrain {Terrain} collision component (slot {Slot}) without a matching "
+                         "terrain component could not be removed at level open: {Error}",
+                         name, pair.slot, ErrorCodeName(destroyed.Error()));
+            continue;
+        }
+
+        ++removed;
+        (void)changed.TryPushBack(owner.Value());
+    }
+
+    if (removed > 0) {
+        Log::Warning(LogTerrainEditor,
+                     "Terrain {Terrain}: {Count} collision components without a matching terrain "
+                     "component are removed at level open",
+                     name, removed);
+    }
+
+    usize created = 0;
+    Optional<IntVec2> firstCreated;
+    for (const ObjectHandle component : components) {
+        const Optional<IntVec2> key = info->ComponentKey(component);
+        if (!key.HasValue()) {
+            continue;
+        }
+
+        const ObjectHandle proxy = info->ComponentProxy(*key);
+        const ObjectHandle pair = info->FindCollisionComponent(*key);
+        auto pairState = pair.IsNull()
+                             ? Result<ComponentState>::Success(ComponentState::Constructed)
+                             : world_.GetComponentState(pair);
+        bool reserve = false;
+        if (pair.IsNull() || (pairState && pairState.Value() == ComponentState::PendingDestroy)) {
+            auto added = AddOpenedCollisionPair(*info, *key, proxy, component);
+            if (!added) {
+                Log::Warning(LogTerrainEditor,
+                             "Terrain {Terrain} collision component at component ({X}, {Y}) was "
+                             "missing and could not be created at level open: {Error}",
+                             name, key->x, key->y, ErrorCodeName(added.Error()));
+                continue;
+            }
+
+            if (!firstCreated.HasValue()) {
+                firstCreated = key;
+            }
+
+            ++created;
+            reserve = true;
+        } else {
+            auto stale = OpenedCollisionStale(pair, proxy, texels.Value());
+            if (!stale) {
+                Log::Warning(LogTerrainEditor,
+                             "Terrain {Terrain} collision at component ({X}, {Y}) was not checked "
+                             "at level open: {Error}",
+                             name, key->x, key->y, ErrorCodeName(stale.Error()));
+                continue;
+            }
+
+            reserve = stale.Value();
+        }
+
+        if (!reserve) {
+            continue;
+        }
+
+        // 자리를 잡았으므로 넣기는 실패하지 않는다. 만든 짝은 예약이 실패해도 바뀐 것이다.
+        (void)changed.TryPushBack(component);
+        if (auto requested =
+                subsystem.RequestMerge(terrainGuid, component, TerrainMergeKind::Collision);
+            !requested) {
+            Log::Warning(LogTerrainEditor,
+                         "Terrain {Terrain} collision rebuild at component ({X}, {Y}) could not be "
+                         "requested at level open: {Error}",
+                         name, key->x, key->y, ErrorCodeName(requested.Error()));
+        }
+    }
+
+    if (created > 0) {
+        Log::Warning(LogTerrainEditor,
+                     "Terrain {Terrain}: {Count} collision components were missing and are created "
+                     "at level open (first at component ({X}, {Y}))",
+                     name, created, firstCreated->x, firstCreated->y);
+    }
+
+    if (changed.IsEmpty()) {
+        return false;
+    }
+
+    // 충돌 데이터·짝은 레벨 행에 저장된다 — 다음 저장에 새 값이 들어가게 패키지를 따로 둔다.
+    history_.MarkPackages(changed.View());
     return true;
+}
+
+Result<bool>
+TerrainEditorMerge::OpenedCollisionStale(ObjectHandle pair, ObjectHandle proxy,
+                                         const TerrainComponentTexels& texels) noexcept {
+    auto mips = world_.With<TerrainProxy>(proxy, [](TerrainProxy& value) noexcept {
+        return IntVec2{value.collisionMipLevel, value.simpleCollisionMipLevel};
+    });
+    if (!mips) {
+        return Result<bool>::Failure(mips.Error());
+    }
+
+    const TerrainCollisionSizes sizes =
+        TerrainCollisionBuild::Sizes(texels, mips.Value().x, mips.Value().y);
+    bool stale = false;
+    Array<BodyMaterial> materials(TerrainAllocator());
+    Result<void> copied = Result<void>::Success();
+    auto read = world_.With<TerrainCollisionComponent>(
+        pair, [&](TerrainCollisionComponent& value) noexcept {
+            const TerrainCollisionData* data = value.CollisionData();
+            stale = data == nullptr || data->collisionSizeQuads != sizes.collisionSizeQuads ||
+                    data->simpleCollisionSizeQuads != sizes.simpleCollisionSizeQuads;
+            if (!stale) {
+                copied = materials.TryAppend(data->materials.View());
+            }
+        });
+    if (!read) {
+        return Result<bool>::Failure(read.Error());
+    }
+
+    if (!copied) {
+        return Result<bool>::Failure(copied.Error());
+    }
+
+    // 재질 값은 사본이다 — 닫힌 동안 물리 재질 에셋을 고쳤으면 다시 만든다(읽기 실패도 — 다시
+    // 만들기가 엔진 기본으로 대체하고 Warning을 남긴다). 충돌 소스는 짝을 빌리지 않은 채 부른다.
+    for (usize index = 0; index < materials.Size() && !stale; ++index) {
+        const BodyMaterial& saved = materials[index];
+        if (saved.source.IsNull()) {
+            continue;
+        }
+
+        BodyMaterial current;
+        stale = !collision_.FindBodyMaterial(saved.source, current) || current != saved;
+    }
+
+    return Result<bool>::Success(stale);
+}
+
+Result<void> TerrainEditorMerge::OpenedCollisionComponents(const TerrainInfo& info,
+                                                           Array<ObjectHandle>& out) noexcept {
+    Array<ObjectHandle> children(TerrainAllocator());
+    for (usize index = 0; index <= info.RegionCount(); ++index) {
+        const ObjectHandle proxy = index == 0 ? info.Owner() : info.RegionAt(index - 1);
+        if (proxy.IsNull()) {
+            continue;
+        }
+
+        // 수를 먼저 읽고 그 크기로 다시 읽는다.
+        auto counted = world_.GetComponents(proxy, Span<ObjectHandle>());
+        if (!counted) {
+            return Result<void>::Failure(counted.Error());
+        }
+
+        if (auto resized = children.TryResize(counted.Value()); !resized) {
+            return resized;
+        }
+
+        auto read = world_.GetComponents(proxy, children.View());
+        if (!read) {
+            return Result<void>::Failure(read.Error());
+        }
+
+        for (usize child = 0; child < read.Value() && child < children.Size(); ++child) {
+            auto state = world_.With<TerrainCollisionComponent>(
+                children[child],
+                [](TerrainCollisionComponent& value) noexcept { return value.GetState(); });
+            if (!state) {
+                // 충돌 component가 아니면 건너뛴다.
+                if (state.Error() == ErrorCode::TypeMismatch) {
+                    continue;
+                }
+
+                return Result<void>::Failure(state.Error());
+            }
+
+            if (state.Value() == ComponentState::PendingDestroy) {
+                continue;
+            }
+
+            if (auto pushed = out.TryPushBack(children[child]); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+bool TerrainEditorMerge::OpenedCollisionDiscarded(const TerrainInfo& info, ObjectHandle pair,
+                                                  ObjectHandle owner) noexcept {
+    const Optional<IntVec2> key = info.CollisionComponentKey(pair);
+    if (!key.HasValue() || info.FindCollisionComponent(*key) != pair) {
+        return true;
+    }
+
+    return info.FindComponent(*key).IsNull() || info.ComponentProxy(*key) != owner;
+}
+
+Result<ObjectHandle> TerrainEditorMerge::AddOpenedCollisionPair(const TerrainInfo& info,
+                                                                IntVec2 key, ObjectHandle proxy,
+                                                                ObjectHandle component) noexcept {
+    struct Placement {
+        IntVec2 sectionBase{};
+        Vec3d location{};
+    };
+
+    auto placement = world_.With<TerrainComponent>(component, [](TerrainComponent& value) noexcept {
+        return Placement{value.sectionBase, value.RelativeLocation()};
+    });
+    if (!placement) {
+        return Result<ObjectHandle>::Failure(placement.Error());
+    }
+
+    // 등록이 sectionBase로 색인에 들므로 값을 넣은 뒤 등록한다(EngineRuntime 17.10절).
+    auto added = world_.AddComponentDeferred<TerrainCollisionComponent>(proxy);
+    if (!added) {
+        return Result<ObjectHandle>::Failure(added.Error());
+    }
+
+    auto placed = world_.With<TerrainCollisionComponent>(
+        added.Value(), [&](TerrainCollisionComponent& value) noexcept {
+            value.sectionBase = placement.Value().sectionBase;
+            return value.SetRelativeLocation(placement.Value().location);
+        });
+    if (!placed) {
+        (void)world_.DestroyComponent(added.Value());
+        return Result<ObjectHandle>::Failure(placed.Error());
+    }
+
+    if (auto finished = world_.FinishAddingComponent(added.Value()); !finished) {
+        return Result<ObjectHandle>::Failure(finished.Error());
+    }
+
+    // 색인이 짝을 받지 않으면(칸 겹침·할당 실패 — 지형 색인이 Error를 남긴다) 저장될 색인 밖
+    // component가 되므로 없앤다.
+    if (info.FindCollisionComponent(key) != added.Value()) {
+        (void)world_.DestroyComponent(added.Value());
+        return Result<ObjectHandle>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    return Result<ObjectHandle>::Success(added.Value());
 }
 
 void TerrainEditorMerge::MarkModifiedProxies() noexcept {
@@ -990,7 +1505,7 @@ void TerrainEditorMerge::MarkModifiedProxies() noexcept {
             continue;
         }
 
-        // 열린 Transaction 안의 MarkPackages는 그 Transaction에 기록 밖 변경 표지를 켠다.
+        // 열린 Transaction 안의 MarkPackages는 그 Transaction에 기록 밖 변경 마커를 켠다.
         if (history_.IsOpen()) {
             Log::Debug(LogTerrainEditor,
                        "Terrain proxies adjusted at registration are marked modified after the "

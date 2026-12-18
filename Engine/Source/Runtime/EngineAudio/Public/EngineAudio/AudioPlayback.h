@@ -223,6 +223,10 @@ struct PlayOptions {
     // 재생 층 모듈레이션 대상·routing이다(UE UAudioComponent::ModulationRouting — 3.53.4절). 없으면
     // 모든 대상이 Inherit(사운드 설정을 따른다)다.
     Optional<SoundModulationValue> modulation;
+    // 켜면 재생별 일시정지 상태로 수락한다(UE UAudioComponent::bIsPaused를 새 재생에 넘김
+    // — 3.58.1절). 소리와 시계가 멈춘 채 열리고 Started는 SetPlaybackPaused(handle, false) 뒤
+    // 실제 시작에서 온다.
+    bool startPaused = false;
     // 결과 콜백이다(게임 스레드의 OnFrameBegin — 비어도 된다). 잡은 대상의 수명은 호출자 책임이다.
     // 엔진 종료 뒤에는 부르지 않는다.
     PlaybackEventCallback onEvent;

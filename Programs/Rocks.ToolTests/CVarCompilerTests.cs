@@ -2,7 +2,7 @@ using Rocks.Tooling.Common;
 
 namespace Rocks.ToolTests;
 
-// CVar 정의의 컴파일 타임 검사를 실제 컴파일러로 확인한다(Docs/Design/CVarSystem.ko.md 4.3·19절 — CVR1, 구문 검사만 한다).
+// CVar 정의의 컴파일 타임 검사를 실제 컴파일러로 확인한다(Docs/Design/CVarSystem/README.ko.md 4.3·19절 — CVR1, 구문 검사만 한다).
 // 1·4절 예시는 컴파일되고, 잘못된 정의는 실패하며 진단에 기대한 영어 static_assert 문구나 표지 함수 이름이 나와야 한다(문법
 // 오류로 실패한 것은 통과로 치지 않는다 — 대조 컴파일이 같은 prelude로 성공해야 한다).
 internal static class CVarCompilerTests

@@ -8,7 +8,7 @@
 
 UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275b`, 로컬 클론)의 현재 기본 경로이고, 경로는 `Engine/Source/Runtime/` 기준이다. UE 이름은 대응표와 근거에만 적는다. 레거시·deprecated 경로는 보지 않았다.
 
-상태: **설계 확정**(결정 D1–D9). 구현 단계는 9절이다. 구현: CF1·CF2(2026-11-17, Core 모듈 `Config` — `Core/Source/Runtime/Config`), 엔진 연결(2026-11-18, 5.4절 — `HostConfig` 모듈·엔진 sync 지점·`--set`·`config-dump` 등록), CF3(2026-11-18, 8절 — 사용자 층 저장·관대한 읽기·재시작 대기·hot reload), CF4(2026-11-18, 6절 — 기기 프로필·품질 조합 검증 함수. 품질 묶음 정의·펼침은 CVR5). 5절 콘솔 설정의 상세 스펙은 [CVar·치트 명령 설계](CVarSystem.ko.md)로 옮겼다(개정 4). 그 단계 CVR1–CVR8의 착수 시점은 다른 세션 작업을 본 뒤 사용자가 정하고, 그 전까지는 CF2 구현이 현재 동작이다.
+상태: **설계 확정**(결정 D1–D9). 구현 단계는 9절이다. 구현: CF1·CF2(2026-11-17, Core 모듈 `Config` — `Core/Source/Runtime/Config`), 엔진 연결(2026-11-18, 5.4절 — `HostConfig` 모듈·엔진 sync 지점·`--set`·`config-dump` 등록), CF3(2026-11-18, 8절 — 사용자 층 저장·관대한 읽기·재시작 대기·hot reload), CF4(2026-11-18, 6절 — 기기 프로필·품질 조합 검증 함수. 품질 묶음 정의·펼침은 CVR5). 5절 콘솔 설정의 상세 스펙은 [CVar·치트 명령 설계](CVarSystem/README.ko.md)로 옮겼다(개정 4). 그 단계 CVR1–CVR8의 착수 시점은 다른 세션 작업을 본 뒤 사용자가 정하고, 그 전까지는 CF2 구현이 현재 동작이다.
 
 ## 1. 결정 요약
 
@@ -127,7 +127,7 @@ UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275
 
 ## 5. 콘솔 설정과 명령
 
-이 절의 상세 스펙은 [CVar·치트 명령 설계](CVarSystem.ko.md)(이하 CVar)다. 이 절에는 Config 쪽에 남는 규칙과 CVar 문서의 위치만 적는다. CF2 구현(`ConsoleSettingDefinition`·`RegisterConsoleSetting`·이름 snapshot·변수별 `Subscribe`)은 CVar 단계 CVR1–CVR7이 대체했고, 쓰는 곳(LogHost·TraceControl·HostConfig)은 CVR7에서 한꺼번에 옮겼다(개정 15). 하위 호환 경로는 두지 않았다(CVar 21절). 지금 독립 콘솔 설정은 모두 CVar(정적 이름은 핸들, 동적 이름은 `RegisterDynamic`)이고, 설정 struct 필드의 `ConsoleName`만 설정 struct 저장소에 남는다.
+이 절의 상세 스펙은 [CVar·치트 명령 설계](CVarSystem/README.ko.md)(이하 CVar)다. 이 절에는 Config 쪽에 남는 규칙과 CVar 문서의 위치만 적는다. CF2 구현(`ConsoleSettingDefinition`·`RegisterConsoleSetting`·이름 snapshot·변수별 `Subscribe`)은 CVar 단계 CVR1–CVR7이 대체했고, 쓰는 곳(LogHost·TraceControl·HostConfig)은 CVR7에서 한꺼번에 옮겼다(개정 15). 하위 호환 경로는 두지 않았다(CVar 21절). 지금 독립 콘솔 설정은 모두 CVar(정적 이름은 핸들, 동적 이름은 `RegisterDynamic`)이고, 설정 struct 필드의 `ConsoleName`만 설정 struct 저장소에 남는다.
 
 ### 5.1 콘솔 설정
 
@@ -341,7 +341,7 @@ UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275
 
 - 개정 5(2026-11-18): CF3 구현을 반영했다(개정 4 위에 다시 붙임). 사용자 층 저장(아래 층과의 차이, 독립 콘솔 설정은 Engine branch, 빈 branch의 옛 파일 삭제, 원자적 교체)과 파일 형식(`$version`), 오래된 사용자 파일의 키별 관대한 읽기(Warning 심각도), 재시작 필요 값의 대기(지금 값 유지 — CVar VD15가 그대로 쓰는 모양, 진단 이름 `RestartRequired`), hot reload(sync hook·`ReplaceLayerText`)를 5.1·8·9절에 적었다.
 
-- 개정 4(2026-11-18): [CVar·치트 명령 설계](CVarSystem.ko.md) 개정 1을 반영했다. 5절을 그 문서로 대체하고 Config 쪽 규칙만 남겼다. 반영한 내용은 다음과 같다.
+- 개정 4(2026-11-18): [CVar·치트 명령 설계](CVarSystem/README.ko.md) 개정 1을 반영했다. 5절을 그 문서로 대체하고 Config 쪽 규칙만 남겼다. 반영한 내용은 다음과 같다.
   - 3.1절: 층 넷(핫픽스·코드·범위 임시·서버)을 더하고, 품질 묶음 비고를 프로젝트보다 강한 실제 순서로 고쳤다. 범위 임시 변경은 범위 임시 층으로 옮겼다.
   - 5.1절: 플래그를 빌더 메서드·타입으로 옮겼다. 콘솔 이름 영역에 `cvar`·`cheat`·`obj`를 더했다.
   - 5.3절: 어느 스레드에서나 쓰기 큐를 쓰고, `Acquire()`·번호 조각 snapshot·`Watcher`·`OnSynced`를 쓴다.

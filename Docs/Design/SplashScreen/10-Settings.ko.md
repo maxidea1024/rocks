@@ -9,7 +9,7 @@
 - 설정은 설정 struct가 아니라 **부팅 CVar**다(개정 2). `Engine` 모듈(모든 대상에 있다)이 `RegisterSettings`에서 등록한다(`Engine/SplashSettings.h`의 `RegisterSplashSettings`). 오디오의 `audio.*`와 같은 방식이다.
   - 설정 struct(섹션 `Splash`)로 두면 struct의 리플렉션 타입을 Engine을 싣는 모든 호스트(Commandlet·시험·Sandbox)가 설정 문맥 타입 등록에 넣어야 하고(빠지면 모듈 설정 등록이 NotFound — Collision·Physics처럼), Engine 모듈의 첫 설정 struct라 여러 호스트를 함께 고쳐야 한다. CVar는 리플렉션 타입이 필요 없다.
   - ClientOnly `SplashScreen`에 두지 않는 이유는 그대로다: 서버 대상에도 이름이 있어야 같은 프로젝트 설정 파일을 서버가 읽는다.
-- 이름 영역은 기본 표의 `ui`다(Config 5.1절 — 새 영역을 등록하지 않는다). 이름 문법상 단어는 `_`로 잇는다.
+- 이름 영역은 기본 테이블의 `ui`다(Config 5.1절 — 새 영역을 등록하지 않는다). 이름 문법상 단어는 `_`로 잇는다.
 
 | 이름 | 종류 | 기본 | 뜻 |
 |---|---|---|---|
@@ -17,7 +17,7 @@
 | `ui.splash.game.image` | String | "" | 게임 이미지 경로({ProjectDir}·{EngineDir} 펼침). 비면 5.2절 찾기 |
 | `ui.splash.game.show_title` | bool | true | 게임 제목 칸 |
 | `ui.splash.game.title` | String | "" | 제목 글자. 비면 프로젝트 이름(Sandbox는 "Rocks Sandbox") |
-| `ui.splash.game.show_progress_text` | bool | false | 게임 진행 문구 칸(6.3절) |
+| `ui.splash.game.show_progress_text` | bool | 개발 빌드 true, Release false(`!IsReleaseBuild`) | 게임·엔진 프로그램 진행 문구 칸(6.3절, 개정 10) |
 | `ui.splash.game.show_progress_bar` | bool | true | 게임 진행 막대 |
 | `ui.splash.game.copyright` | String | "" | 게임 저작권 칸 글자. 비면 숨김 |
 | `ui.splash.strata.image` | String | "" | Strata 이미지 경로 |
@@ -48,4 +48,4 @@
 
 ### 10.3 부트 순서에서의 자리
 
-AppInfoCommandLine 8.3절 순서의 9단계(LogHost 설치·시작 로그) 뒤, 10단계(trace·엔진 루프) 전이다: `ProgressHub::Initialize`(SP2) → `DecideSplashVisibility` → `StartupProgress::Begin`(SP2) → `SplashScreen::Show`(Windows는 바로 돌아온다) → `Enter(HostServices)`(SP2) → `StartPhase(PostConfigInit)` 이후 계속. UE와 같이 설정·지역화를 읽은 뒤이고 엔진 모듈 시작 전이다. 이 순서는 AppInfoCommandLine 8.3절 표에 더한다(18절). Sandbox는 SP1에서 이 자리(LogHost 뒤, trace 전)에 띄운다.
+AppInfoCommandLine 8.3절 순서의 9단계(LogHost 설치·시작 로그) 뒤, 10단계(trace·엔진 루프) 전이다: `ProgressHub::Initialize`(SP2) → `DecideSplashVisibility` → `StartupProgress::Begin`(SP2) → `SplashScreen::Show`(Windows는 바로 돌아온다) → `Enter(HostServices)`(SP2) → `StartPhase(PostConfigInit)` 이후 계속. UE와 같이 설정·지역화를 읽은 뒤이고 엔진 모듈 시작 전이다. 이 순서는 AppInfoCommandLine 8.3절 테이블에 더한다(18절). Sandbox는 SP1에서 이 자리(LogHost 뒤, trace 전)에 띄운다.

@@ -12,7 +12,8 @@ using Rocks.Build.Rules;
 // reconciliation). Stage TN1f measured the merge budgets with Programs/TerrainBench and merges the weights in 256 vertex chunks,
 // one paint layer plane at a time. Stage TN2d1 adds the World side (TerrainTools/World): TerrainWorldEdit fills TerrainEditData from
 // the terrain index of a World and TerrainWorldMerge processes the merge requests (heights, normals, bounds, weights, weightmap
-// allocations, query notification). Later stages add the import formats.
+// allocations, query notification). Stage TN3b adds TerrainCollisionBuild (TerrainTools/Collision): the collision heights, dominant
+// layers, cell materials and material table of a terrain collision component. Later stages add the import formats.
 // Games carry only cooked data, so none of this is in the runtime Terrain module.
 public sealed class TerrainTools : EngineModuleRules
 {

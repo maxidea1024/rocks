@@ -60,7 +60,7 @@ bool TerrainWorldHasVertex(const TerrainInfo& info, int32 x, int32 y) noexcept {
     return false;
 }
 
-// 처리하지 못한 예약을 되돌린다(실패는 Error 로그 — 예약을 잃는다). 칸 표에서 이미 빠진
+// 처리하지 못한 예약을 되돌린다(실패는 Error 로그 — 예약을 잃는다). 칸 테이블에서 이미 빠진
 // component(World API 밖 파괴 — 정리가 Warning을 남겼다)의 예약은 처리할 곳이 없어 버린다.
 void TerrainWorldRequestAgain(TerrainWorldSubsystem& subsystem, const Guid& terrainGuid,
                               ObjectHandle component, TerrainMergeKind kind) noexcept {
@@ -517,7 +517,8 @@ void TerrainWorldMergeBounds(TerrainWorldMergeState& state) noexcept {
 
 Result<TerrainMergeOutcome>
 TerrainWorldMerge::Process(World& world, const Guid& terrainGuid,
-                           TerrainPaintLayerSource& paintLayers, const ObjectAccessContext& access,
+                           TerrainPaintLayerSource& paintLayers, TerrainCollisionSource& collision,
+                           const ObjectAccessContext& access,
                            const TerrainWorldMergeOptions& options) noexcept {
     using ProcessResult = Result<TerrainMergeOutcome>;
     TerrainWorldSubsystem* subsystem = world.GetSubsystem<TerrainWorldSubsystem>();
@@ -597,6 +598,7 @@ TerrainWorldMerge::Process(World& world, const Guid& terrainGuid,
     TerrainWorldMergeBounds(state);
     TerrainWorldMergeWeights(state, paintLayers);
     TerrainWorldMergeAllocations(state);
+    TerrainWorldMergeCollision(state, collision);
 
     for (usize index = 0; index < state.entries.Size(); ++index) {
         TerrainWorldMergeEntry& entry = state.entries[index];
@@ -641,6 +643,10 @@ TerrainWorldMerge::Process(World& world, const Guid& terrainGuid,
         if (HasTerrainMergeKind(entry.requested, TerrainMergeKind::Weightmap) &&
             (!entry.weightsMerged || entry.weightsFailed)) {
             remaining = remaining | TerrainMergeKind::Weightmap;
+        }
+
+        if (entry.collisionAgain) {
+            remaining = remaining | TerrainMergeKind::Collision;
         }
 
         if (remaining != TerrainMergeKind::None) {

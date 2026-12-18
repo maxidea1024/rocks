@@ -6,20 +6,20 @@
 
 ### 11.1 결정
 
-모두 권장안으로 확정했다(사용자 지시가 없으면 권장안 — 바꾸려면 이 표와 해당 장을 함께 고친다).
+모두 권장안으로 확정했다(사용자 지시가 없으면 권장안 — 바꾸려면 이 테이블과 해당 장을 함께 고친다).
 
 | 번호 | 결정 | 대안(버린 까닭) | 상태 |
 | --- | --- | --- | --- |
-| TND1 | **이름은 Terrain이다.** 모듈·타입·노드·CVar·문서 모두 `Terrain`, UE `Landscape`는 대응표(1.4절)와 근거에만 | Landscape 그대로(사용자가 금지) | 확정(사용자 결정) |
+| TND1 | **이름은 Terrain이다.** 모듈·타입·노드·CVar·문서 모두 `Terrain`, UE `Landscape`는 대응 테이블(1.4절)과 근거에만 | Landscape 그대로(사용자가 금지) | 확정(사용자 결정) |
 | TND2 | **모듈 넷**: `Terrain`(Runtime — 데이터·질의·런타임 동작), `TerrainTools`(Developer — 병합·편집 데이터·edit layer 조작·도구 계산·가져오기·쿠킹), `TerrainMaterial`(Developer — 머티리얼 노드), `TerrainEditor`(Editor — 모드·화면·undo 단계·병합 처리 시점·열기와 저장 전 hook). 병합은 편집·쿠킹 코드라 `TerrainTools`에 둔다(게임에는 쿠킹 결과만 있다). 렌더 처리기·셰이더는 렌더 모듈 | 런타임 하나에 모두(UE처럼 — 도구·쿠킹 코드가 게임에 들어간다), 병합만 런타임에(Engine/Source/Runtime엔 핵심만 규칙 위반) | 확정(권장안, 개정 1 보강) |
 | TND3 | **Actor 셋은 UE와 같다**: 추상 `TerrainProxy`, 주인 `Terrain`, 묶음 `TerrainRegion` | Actor 하나(큰 지형의 저장·스트리밍 단위가 없다) | 확정(권장안) |
 | TND4 | **크기 규칙은 UE와 같다**(subsection quad·수·component 수) | 자유 크기(UE 데이터 교환·LOD 수가 어긋난다) | 확정(권장안) |
 | TND5 | **region transform은 주인에서 계산한 값**(sectionBase 이동 × 주인)이고, 어긋나면 고친다 | region이 자기 transform을 가짐(어긋남이 생긴다) | 확정(권장안) |
-| TND6 | **편집 원천은 정점 배열**이고 리플렉션 밖 메모리 객체(`TerrainComponentEditData`)로 편집하며 component별 bulk(TNR13)로 저장한다. GPU 텍스처 배치는 만들어 쓴다 | UE처럼 텍스처 객체(편집 원천이 렌더 배치·공유 텍스처 규칙에 묶인다), 리플렉션 필드 배열(중첩 배열·큰 필드 상자 — 리플렉션 RMC2304·undo 비용) | 확정(권장안, 개정 1 보강) |
+| TND6 | **편집 소스는 정점 배열**이고 리플렉션 밖 메모리 객체(`TerrainComponentEditData`)로 편집하며 component별 bulk(TNR13)로 저장한다. GPU 텍스처 배치는 만들어 쓴다 | UE처럼 텍스처 객체(편집 소스가 렌더 배치·공유 텍스처 규칙에 묶인다), 리플렉션 필드 배열(중첩 배열·큰 필드 상자 — 리플렉션 RMC2304·undo 비용) | 확정(권장안, 개정 1 보강) |
 | TND7 | **`Terrain` 모듈은 렌더 모듈을 모른다**: World interface `RenderTerrainScene`에 `RenderData`의 기술 값만 낸다. 텍스처 올리기·packet은 `WorldIntegration` 구현 몫 | 지형 모듈이 렌더 proxy를 가짐(렌더러 규칙 위반 — 가상 proxy 없음), 지형 모듈이 `RenderBase`로 직접 올림(게임 쪽 장면 송신 경로가 둘이 된다) | 확정(권장안, 개정 1 보강) |
 | TND8 | **LOD는 렌더 lane에서 view·component마다 UE 식 그대로**(강제 우선순위 포함) | Game 스레드 계산(view가 늦게 정해진다) | 확정(권장안) |
 | TND9 | **병합은 CPU로 시작**하고 예산(붓 적용 한 번 4 ms·전체 200 ms)을 넘으면 GPU 경로를 더한다. 적용마다 병합한다(UE와 같다) | 처음부터 GPU(UE 5.7+) — 시험·결정성·에디터 없는 도구가 어렵다 | 확정(권장안, 측정 gate) |
-| TND10 | **undo는 사각형 차이 기록**: `TerrainEditor`의 `TerrainRectChangeStep`(기존 `StructuralStep` 구현)과 `TerrainEditData`의 변경 sink | 필드 값 상자(편집 원천이 리플렉션 밖이라 되돌릴 수 없고 큰 배열 전체 복사), 새 Transaction 단계 종류 요청(이미 `StructuralStep`이 있다) | 확정(권장안, 개정 1 보강) |
+| TND10 | **undo는 사각형 차이 기록**: `TerrainEditor`의 `TerrainRectChangeStep`(기존 `StructuralStep` 구현)과 `TerrainEditData`의 변경 sink | 필드 값 상자(편집 소스가 리플렉션 밖이라 되돌릴 수 없고 큰 배열 전체 복사), 새 Transaction 단계 종류 요청(이미 `StructuralStep`이 있다) | 확정(권장안, 개정 1 보강) |
 | TND11 | **칸 구멍은 Jolt patch**(재질 번호 255) | 표본 구멍(UE와 구멍 모양이 다르다), 구멍 칸 별도 형상(비싸다) | 확정(권장안) |
 | TND12 | **편집 중 형상을 따로 두지 않고** 병합마다 쓰는 형상을 `ReplaceHeightfield`로 바꾼다(개정 78 정정 — 붓 trace는 TND14라 형상을 기다리지 않는다, 획 중 미루기는 TN7에서 재고 필요하면) | UE처럼 에디터 전용 형상 하나만 획 중 갱신(Visibility 전용 형상 하나를 더 유지) | 확정(권장안) |
 | TND13 | **grass map은 GPU로 만든다**(UE와 같다 — TNR10) | CPU 머티리얼 평가(머티리얼 그래프 CPU 실행기가 없다) | 확정(권장안) |
@@ -32,7 +32,7 @@
 
 | UE | Rocks | 까닭 |
 | --- | --- | --- |
-| 편집 데이터가 텍스처 객체(`UTexture2D` 하위 객체), heightmap 텍스처 공유(최대 512) | 정점 배열 원천 + 쿠킹 때 텍스처 배치(TND6) | 원천과 렌더 배치를 나눈다 |
+| 편집 데이터가 텍스처 객체(`UTexture2D` 하위 객체), heightmap 텍스처 공유(최대 512) | 정점 배열 소스 + 쿠킹 때 텍스처 배치(TND6) | 소스와 렌더 배치를 나눈다 |
 | 렌더 proxy(`FLandscapeComponentSceneProxy`) | 인스턴스 종류 `Terrain`과 World interface(TND7) | Rocks 렌더러 규칙 |
 | GPU edit layer 병합만(5.7+) | CPU 먼저(TND9) — 식·layer마다 양자화는 같다 | 시험·결정성 |
 | 병합 셰이더가 16 bit 높이·weight를 unorm 두 byte에서 float로 다시 만든다(`(r·256 + g)·255` — float 오차는 h ≈ 65535에서 수 × 10⁻³) | 정수 값을 그대로 쓴다(5.3절 2·3, 높이 mip 평균도 — 2.4절 렌더 데이터 규칙 3) | 같은 입력에 늘 같은 결과. 병합은 반올림 경계에서 오차 폭 안의 값만 UE GPU와 1 다를 수 있다. 높이 mip 평균의 소수부는 0·.25·.5·.75뿐이라 Σh / n이 정확히 .5인 texel에서만 1 다를 수 있다(시험이 UE float 경로와 대조한다 — 12.1절) |
@@ -51,4 +51,4 @@
 | 편집기 설정 `LandscapeEditorControlType` | `TerrainEditorControlType`(같은 값) | 이름 규칙 |
 | 옛 비 edit layer 지형·XYOffset·Retopologize·MeshCollision | 없음 | UE 5.7 폐기 |
 
-머티리얼 사용 표지("지형" = UE `bIsUsedWithLandscape`)는 UE와 같은 뜻이므로 이 표에 없다.
+머티리얼 사용 마커("지형" = UE `bIsUsedWithLandscape`)는 UE와 같은 뜻이므로 이 테이블에 없다.

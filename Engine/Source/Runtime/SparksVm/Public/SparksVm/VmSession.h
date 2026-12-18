@@ -17,8 +17,9 @@
 //   session.Detach(instance.Value());
 //
 // 재진입: 실행 중(handler·hook의 native 호출 안)에 host가 부를 수 있는 진입은 Emit·RequestEnabled·
-// RequestDestroy뿐이다(항목·요청만 넣고 전달·적용은 바깥 진입이 한다). 그 밖의 진입은 실행 중이면
-// InvalidArgument다(LC6b 리뷰 B4 — 활성 전환·파괴의 지연 적용은 LC6d).
+// RequestDestroy(항목·요청만 넣고 전달·적용은 바깥 진입이 한다), spawn 범위의 진입(BeginSpawn),
+// 동기 호출 CallSync(중첩 진입)다. 그 밖의 진입은 실행 중이면 InvalidArgument다(LC6b 리뷰 B4 —
+// 활성 전환·파괴의 지연 적용은 LC6d).
 
 namespace rocks::sparks {
 
@@ -37,6 +38,23 @@ struct VmSessionBudgets {
     uint32 connectionsPerInstance = 4096;             // 구독 연결(구독 instance마다)
     uint32 connectionsPerSession = 1048576;
     uint32 executionsPerInstance = 256; // 정지 실행(동시 실행·대기)
+};
+
+// 동기 호출(CallSync)이 담는 반환 slot 수 상한이다(verifier의 값 하나 slot 상한과 같다 —
+// BytecodeFile.cpp가 static_assert로 묶는다).
+inline constexpr uint32 VmSyncMaxReturnSlots = 18;
+
+// 동기 호출(VmSession::CallSync — ScriptRuntime 43장 33.9절 e10c-D1)의 결과다. call은 실행 결과이고
+// (격리면 call.skipped), call.outcome이 Returned일 때만 slots가 0이 아닐 수 있다. bank가 Buf면
+// buffers 앞 slots개가 참조 하나씩을 쥔다 — 호출자가 VmSession::ReleaseSyncResult로 놓는다. 그
+// 밖에는 values 앞 slots개가 Scalar·Ref 원시 값이다. 복사는 참조를 더하지 않는다: 사본 가운데
+// 하나만 ReleaseSyncResult한다(나머지 사본의 buffers는 그 뒤 쓰지 않는다).
+struct VmSyncResult {
+    VmCallResult call;
+    uint32 bank = 0;  // 반환 bank(BytecodeBank)
+    uint32 slots = 0; // 반환 slot 수(값 없음 0)
+    uint64 values[VmSyncMaxReturnSlots] = {};
+    VmBuffer* buffers[VmSyncMaxReturnSlots] = {};
 };
 
 // instance 쓰기 bit 단어 하나의 bit 수다(SparksReload K5 — slot별 "spawn 뒤 쓰기 있음").
@@ -160,8 +178,8 @@ struct VmSavedValues {
 };
 
 // RestoreInstanceValues 결과다(필드 수). moved는 옛 값을 그대로, converted는 Sparks enum·struct
-// 배치 변환으로 손실 없이 옮겼고, lost는 원천이 있었지만 형식이 바뀌었거나 변환이 일부를 잃었다.
-// held는 보관이 담지 않은 유지 자원 필드, unmatched는 어느 새 필드의 원천도 아닌 보관 필드다.
+// 배치 변환으로 손실 없이 옮겼고, lost는 소스가 있었지만 형식이 바뀌었거나 변환이 일부를 잃었다.
+// held는 보관이 담지 않은 유지 자원 필드, unmatched는 어느 새 필드의 소스도 아닌 보관 필드다.
 struct VmRestoreReport {
     uint32 moved = 0;
     uint32 converted = 0;
@@ -238,7 +256,7 @@ public:
 private:
     friend class VmSession;
 
-    // 쌍 하나의 대응표다.
+    // 쌍 하나의 대응 테이블이다.
     struct Entry {
         explicit Entry(Allocator& allocator) noexcept
             : classMap(allocator), fieldMap(allocator), handlerMap(allocator), changed(allocator),
@@ -252,7 +270,7 @@ private:
         Array<uint32> fieldMap;   // 옛 classFields → 옮기는 새 classFields(손실·삭제는 NoIndex)
         Array<uint32> handlerMap; // 옛 handler → 새 handler(없으면 NoIndex)
         Array<uint8> changed;     // 옛 함수: 1이면 본문이 바뀌었거나 삭제됐다
-        Array<uint32> sources;    // 새 classFields → 원천 옛 classFields(새 필드는 NoIndex — 5절)
+        Array<uint32> sources;    // 새 classFields → 소스 옛 classFields(새 필드는 NoIndex — 5절)
         Array<uint8> fate;        // 옛 classFields: 삭제·옮김·손실·변환(SparksReload 5절, EI6b4c)
     };
 
@@ -286,7 +304,7 @@ struct VmTraceSink {
                          uint32 function) noexcept = nullptr;
     // 조각의 끝이다. result는 조각의 결과다(호출 오류면 null).
     void (*segmentEnd)(void* context, const VmCallResult* result) noexcept = nullptr;
-    // fault 진단 표에 기록할 때마다다(CascadeLimit 포함).
+    // fault 진단 테이블에 기록할 때마다다(CascadeLimit 포함).
     void (*fault)(void* context, uint64 instance, const VmFault& fault) noexcept = nullptr;
     // 건너뛴 실행이다(module·function은 건너뛴 함수 — 격리는 null·NoBytecodeIndex).
     void (*skipped)(void* context, uint64 instance, VmTraceSkip reason,
@@ -493,6 +511,30 @@ public:
                               Span<const uint64> scalars, Span<const uint64> refs,
                               Span<VmBuffer* const> buffers) noexcept;
 
+    // instance를 this로 module의 동기 function을 부르고 반환 값을 결과에 담는다(ScriptRuntime 43장
+    // 33.9절 — C++ 가상 함수의 Sparks 재정의 호출). 실행 중이 아니면 Call과 같은 새 진입이다(발행은
+    // 반환 전에 전달된다). 실행 중(host 호출 안)이면 중첩 진입이다: 부른 조각과 명령 예산·호출
+    // 깊이를 나누고, 발행은 부른 조각 뒤에 전달되며, fault는 그 중첩 실행만 끝낸다(바깥 frame은
+    // 이어서 돈다). 중첩 fault가 격리를 정하면 격리는 맨 바깥 실행이 끝난 뒤 적용된다(그때까지 같은
+    // instance의 CallSync는 skipped). 붙은 instance면 받는다(spawn 범위·파괴 대기·동시 실행 상한과
+    // 무관). 격리된 instance는 call.skipped다.
+    // 사용 예(host 함수 안):
+    //   auto synced = session.CallSync(instance, linked, function, scalars, {}, {});
+    //   if (synced && synced.Value().call.outcome == VmOutcome::Returned) {
+    //       use(synced.Value().values[0]);
+    //   }
+    //   session.ReleaseSyncResult(synced.Value()); // Buf 반환이면 참조를 놓는다
+    // 실패(VM을 돌리지 않는다): session이 닫혔거나 instance가 붙지 않았거나 function이 범위
+    // 밖이거나 인자 모양(this 포함 bank별 slot 수)이 함수 테이블과 다르거나 async 함수(await 지점이
+    // 있다)이거나 반환 slot이 VmSyncMaxReturnSlots를 넘으면 InvalidArgument, 할당 실패는
+    // OutOfMemory.
+    Result<VmSyncResult> CallSync(uint32 instance, const VmLinkedModule& module, uint32 function,
+                                  Span<const uint64> scalars, Span<const uint64> refs,
+                                  Span<VmBuffer* const> buffers) noexcept;
+
+    // CallSync 결과의 Buf 반환 참조를 놓고 slots를 0으로 둔다(Buf가 아니면 slots만 지운다).
+    void ReleaseSyncResult(VmSyncResult& result) noexcept;
+
     // instance 없이(this 없음) module의 최상위 function을 부른다(SparksRuntime 2.8절 — `@test`
     // 실행기). 진입 규칙(발행 전달·반환 값 보관·fault 위치 기록)은 Call과 같고, 정지하면 그 실행은
     // instance 없이 session에 남는다(동시 실행 상한·격리 계수 없음, Detach가 건드리지 않고
@@ -503,12 +545,12 @@ public:
     //       session.Advance(1.0 / 60.0, 1.0 / 60.0); // Deliveries에서 끝을 찾는다
     //   }
     // 실패: session이 닫혔거나 실행 중이거나 function이 범위 밖·메서드(이름 `Owner.Name`)이거나
-    // 인자 모양(bank별 slot 수)이 함수 표와 다르면 InvalidArgument, 할당 실패는 OutOfMemory.
+    // 인자 모양(bank별 slot 수)이 함수 테이블과 다르면 InvalidArgument, 할당 실패는 OutOfMemory.
     Result<VmCallResult> CallFunction(const VmLinkedModule& module, uint32 function,
                                       Span<const uint64> scalars, Span<const uint64> refs,
                                       Span<VmBuffer* const> buffers) noexcept;
 
-    // 필드 버퍼와 저장소를 놓고 instance를 표에서 뺀다(번호는 뒤의 CreateInstance가 다시 쓸 수
+    // 필드 버퍼와 저장소를 놓고 instance를 테이블에서 뺀다(번호는 뒤의 CreateInstance가 다시 쓸 수
     // 있다). 연결·정지 실행·조각의 쓰기 기록·확보한 Changed 자리도 지운다. 실패: 실행 중이면
     // InvalidArgument(없는 번호는 성공 — 할 일 없음).
     Result<void> Detach(uint32 instance) noexcept;
@@ -584,7 +626,7 @@ public:
                             Span<const uint64> refs, Span<VmBuffer* const> buffers) noexcept;
 
     // 구독자 하나에게만 주는 native 발행이다(ScriptRuntime 20장 24.8절 c3-D2 — 같은 발행자를 여러
-    // instance가 듣지만 각자 자기 원천에서 받는 언어 이벤트, 예: 입력 phase). PostNative와 같되
+    // instance가 듣지만 각자 자기 소스에서 받는 언어 이벤트, 예: 입력 phase). PostNative와 같되
     // 항목은 subscriber(instance handle)의 연결·이벤트 대기에만 간다. 전달 때 그 instance가
     // 떼어졌거나 번호가 다시 쓰였으면 아무에게도 주지 않는다. 오류는 PostNative와 같고,
     // subscriber가 붙은 instance가 아니면 NotFound(항목 없음 — 버림 수에 세지 않는다)다.
@@ -595,8 +637,8 @@ public:
     // 엔진 경로(host 필드 연산 prepare — Registry 경로 쓰기·편집·직렬화 적용)로 instance 필드를 곧
     // 바꿀 것을 기록한다(ScriptRuntime 18절 e2-D1). SETF 기록과 같다: 판정 구간(조각 — 실행 밖이면
     // 다음 Drain까지)에서 처음이면 지금 값을 시작 값으로 두고, 활성 instance이고 억제 문맥이 아니면
-    // Changed 자리를 확보한다. 판정은 실행 중이면 그 조각 끝, 실행 밖이면 다음 Drain 첫머리다(값이
-    // 같으면 자리 취소, 바뀌면 그 필드를 원천으로 쓰는 연결을 다시 푼다). key는 필드의 정규
+    // Changed 자리를 확보한다. 판정은 실행 중이면 그 조각 끝, 실행 밖이면 다음 Drain 시작이다(값이
+    // 같으면 자리 취소, 바뀌면 그 필드를 소스로 쓰는 연결을 다시 푼다). key는 필드의 정규
     // key({모듈 경로, `클래스.필드`} — 링크의 Field 참조 key와 같은 글자)이고 글자는 판정까지 살아
     // 있어야 한다. bank·at·slots는 instance 저장소 위치다(FieldLocation). 큐·연쇄 상한이면
     // Changed만 버리고 DroppedNativeEvents에 센다(e2-D3). 실패: 닫힌 session·붙지 않은
@@ -615,7 +657,7 @@ public:
     }
 
     // publisher의 native 발행 항목이 아직 전달 전(inbox나 큐)인지다(host가 죽은 발행자의 연결
-    // 정리를 그 뒤로 미룬다 — ScriptRuntime 13장 d1-D4, 리뷰 M1). 발행자별 수 표 조회다(O(1)).
+    // 정리를 그 뒤로 미룬다 — ScriptRuntime 13장 d1-D4, 리뷰 M1). 발행자별 수 테이블 조회다(O(1)).
     bool HasNativeItems(uint64 publisher) const noexcept {
         return nativePending_.Contains(publisher);
     }
@@ -653,7 +695,7 @@ public:
         return nativeQueued_;
     }
 
-    // 전달 전 native 항목이 있는 발행자 수다(HasNativeItems 표 — 진단·시험: 다 전달하면 0).
+    // 전달 전 native 항목이 있는 발행자 수다(HasNativeItems 테이블 — 진단·시험: 다 전달하면 0).
     usize NativePendingPublishers() const noexcept {
         return nativePending_.Count();
     }
@@ -679,7 +721,7 @@ public:
     Result<void> FixedStep() noexcept;
     // 정지해 있는 실행 수다.
     uint32 SuspendedCount() const noexcept;
-    // 대기 표의 살아 있는 항목 수다(재개·취소된 대기는 돌려받는다 — 장시간 반복에도 일정).
+    // 대기 테이블의 살아 있는 항목 수다(재개·취소된 대기는 돌려받는다 — 장시간 반복에도 일정).
     uint32 WaitCount() const noexcept;
     // ---- 지연 적용·종료(SparksRuntime 2.6절 — LC6d2) ----
 
@@ -697,12 +739,12 @@ public:
     // Detach한다.
     Result<void> EndFrame() noexcept;
     // session을 닫는다(SL 9.1절): admission 차단 → 모든 instance Detach → 큐·Changed 자리 폐기 →
-    // 연결·대기 표 해제. 뒤에는 실행 문맥 ledger가 0이다. 실행 중이면 InvalidArgument.
+    // 연결·대기 테이블 해제. 뒤에는 실행 문맥 ledger가 0이다. 실행 중이면 InvalidArgument.
     Result<void> CloseSession() noexcept;
     // World가 끝날 때 session을 연 채로 엔진 객체 상태를 버린다(ScriptRuntime 16장 20.1절 g1-D2 —
     // travel): 모든 instance를 hook 없이 떼고(정지 실행 취소·유지 자원·연결 — 통지 짝 포함) 큐·
     // inbox·쓰기 기록·연결·대기·청취 색인·요청·파괴 요청·상태 변화·조각 대기·전달 기록을 버린다.
-    // 모듈·revision·난수·프레임 수·시계·fault 진단 표는 남기고, 다시 붙일 수 있다. 실행 중이면
+    // 모듈·revision·난수·프레임 수·시계·fault 진단 테이블은 남기고, 다시 붙일 수 있다. 실행 중이면
     // InvalidArgument.
     Result<void> ReleaseWorldState() noexcept;
     // 남은(다음 단계로 넘긴) 요청 수다.
@@ -771,6 +813,12 @@ public:
         return faults_.View();
     }
 
+    // 무시한 요청의 위치별 기록이다(ScriptRuntime 42장 34.3절 ls3-D1 — fault 테이블과 같은 모양,
+    // CloseSession이 비운다).
+    Span<const VmIgnoredSite> IgnoredSites() const noexcept {
+        return ignored_.View();
+    }
+
     // ---- 예산(SparksRuntime 2.6절 — LC6d4) ----
 
     // 예산을 바꾼다(host가 session을 만들 때 — SD34 실행 중 변경 금지). 실패: 실행 중이거나 0인
@@ -781,7 +829,7 @@ public:
         return budgets_;
     }
 
-    // 연결 상한으로 거부한 연결 시도 수(원천이 바뀌어 다시 풀 때마다 다시 센다), 동시 실행 상한으로
+    // 연결 상한으로 거부한 연결 시도 수(소스가 바뀌어 다시 풀 때마다 다시 센다), 동시 실행 상한으로
     // 건너뛴 실행(전달·Call) 수다(보고 — 거부는 fault가 아니다).
     uint64 DroppedConnections() const noexcept {
         return droppedConnections_;
@@ -842,11 +890,11 @@ public:
     // ShuttingDown, 빈 목록·0·대기 handle·from = to·from 중복·to 중복·to가 from 집합
     // InvalidArgument, 바꾼 key가 같은 Map·Set의 다른 key와 같아짐 InvalidArgument, 정렬 사본 할당
     // 실패 OutOfMemory. 값 교체 뒤의 host 연결 통지·경로 다시 풀기 실패(할당 등)는 그 오류이고 바꾼
-    // 것은 남는다 — 뒤집은 표로 다시 불러 되돌린다(c2b-D5).
+    // 것은 남는다 — 뒤집은 테이블로 다시 불러 되돌린다(c2b-D5).
     Result<void> RemapObjects(Span<const VmObjectRemap> remaps, VmRemapReport& report) noexcept;
 
     // 캡처한 초기값(이 session의 CaptureInitialValues 결과 — host가 쥔다)의 Ref 값을 RemapObjects와
-    // 같은 표로 바꾸고 바꾼 수를 돌려준다(초안 쓰기 값은 쓰기의 bank가 Ref인 것만). 실패는
+    // 같은 테이블로 바꾸고 바꾼 수를 돌려준다(초안 쓰기 값은 쓰기의 bank가 Ref인 것만). 실패는
     // RemapObjects의 검사(실행 중·reload 중은 보지 않는다 — session 밖 저장소다)와 같고 아무것도
     // 바꾸지 않는다.
     Result<uint32> RemapInitialRefValues(VmInitialValues& values,
@@ -863,7 +911,7 @@ public:
     //   if (auto kept = session.SaveInstanceValues(old, saved); !kept) { ... }
     Result<void> SaveInstanceValues(uint32 instance, VmSavedValues& out) noexcept;
 
-    // saved를 붙은 instance(보통 새 revision 클래스의 새 instance)에 쓴다. 새 사슬 필드마다 원천을
+    // saved를 붙은 instance(보통 새 revision 클래스의 새 instance)에 쓴다. 새 사슬 필드마다 소스를
     // 찾는다: 같은 이름 클래스의 같은 이름 필드, 없으면 사슬 어디서든 같은 이름(기반이 바뀌어
     // 필드가 다른 클래스로 옮긴 경우), 그다음 `@formerly` 옛 이름 순이고 보관 필드 하나는 한 번만
     // 쓴다. 표기·형태·bank·slot이 같으면 옮기고, 형태만 다르면(Sparks enum·struct 배치) 변환하며,
@@ -986,7 +1034,7 @@ public:
     // instance마다 쓰기 bit와 Tick 중지 모듈. 할당 실패면 false.
     bool AppendGateState(Array<uint64>& out) const noexcept;
 
-    // 연결 표 항목 수다(G1 — Detach 뒤 0).
+    // 연결 테이블 항목 수다(G1 — Detach 뒤 0).
     uint32 ConnectionCount() const noexcept {
         return static_cast<uint32>(connections_.Size());
     }
@@ -1047,7 +1095,7 @@ private:
                         ErrorCode& error) noexcept;
     // 끝난 하위 대기 handle이다(CALLW 경계 frame이 반환·ENDEXEC로 끝남).
     uint64 NewChildDone(ErrorCode& error) noexcept;
-    // 로드 요청 대기 handle이다(AWAIT의 대기 값이 표지 없는 요청 handle일 때 — 요청이 아니면 0).
+    // 로드 요청 대기 handle이다(AWAIT의 대기 값이 마커 없는 요청 handle일 때 — 요청이 아니면 0).
     // owned면 대기가 요청을 쥐고 돌려받을 때 멈춘다(지역에 담지 않은 `try await X.Load()`), take면
     // 결과를 꺼내는 기다림이다(요청당 1회 — 두 번째는 0).
     uint64 NewLoadWait(uint64 request, bool owned, bool take, ErrorCode& error) noexcept;
@@ -1144,7 +1192,7 @@ private:
 
     // 로드 결과를 대기에 둔다(버퍼는 Retain — 이전 버퍼는 놓는다).
     void StoreLoadOutcome(Wait& wait, const VmLoadOutcome& outcome) noexcept;
-    // 모든 로드 대기의 결과 버퍼를 놓는다(대기 표를 비우기 전).
+    // 모든 로드 대기의 결과 버퍼를 놓는다(대기 테이블을 비우기 전).
     void ReleaseLoadBuffers() noexcept;
 
     // AWAIT(실행 중)이 부른다: 실행 문맥의 frame·레지스터를 옮겨 정지 실행을 만든다.
@@ -1169,9 +1217,9 @@ private:
     void EndEventWaits(uint64 publisher) noexcept;
     // 대기 done 전파(All·Race)와 Race의 나머지 취소(반복 — 깊이 제한 없음).
     void CompleteWait(uint32 wait) noexcept;
-    // handle을 번호로 푼다(표지·범위·세대가 맞지 않으면 false).
+    // handle을 번호로 푼다(마커·범위·세대가 맞지 않으면 false).
     bool DecodeWait(uint64 handle, uint32& index) const noexcept;
-    // 엔진 Event 대기의 host 해제 통지(한 번 — noticed 표지). 끝남·취소·돌려받음이 부른다.
+    // 엔진 Event 대기의 host 해제 통지(한 번 — noticed 마커). 끝남·취소·돌려받음이 부른다.
     void EndWaitNotice(Wait& wait) noexcept;
     // 대기와 그 하위 묶음을 돌려받는다 / 취소 표시한다.
     void FreeWaitTree(uint32 root) noexcept;
@@ -1194,18 +1242,18 @@ private:
                         uint64 publisher) const noexcept;
     void ReleaseSuspended(Suspended& suspended) noexcept;
 
-    // 연결 하나(SL 5.5절 — 연결 표의 항목)다.
+    // 연결 하나(SL 5.5절 — 연결 테이블의 항목)다.
     struct Connection {
         uint64 publisher = 0;
         VmEventKey key;
         uint32 subscriber = NoBytecodeIndex; // instance 번호
         const VmLinkedModule* module = nullptr;
         uint32 handler = NoBytecodeIndex; // 그 모듈 handlers 번호
-        bool fromArray = false;           // 배열 원천: 첫 인자가 발행한 원소
+        bool fromArray = false;           // 배열 소스: 첫 인자가 발행한 원소
         bool active = true;
         uint64 order = 0; // 추가 순번(전달 순서)
         // host가 묶은 엔진 Event면 연결 당시 묶음 id(해제 통지에 쓴다 — 0이면 Sparks 이벤트).
-        // host Changed 원천(감시 엔진 필드 — 18절 e1-D3)도 같다.
+        // host Changed 소스(감시 엔진 필드 — 18절 e1-D3)도 같다.
         uint64 binding = 0;
         bool changed = false; // `on X.F.Changed` 연결
         // 구독 instance의 handle이다(host 통지 — 미룬 해제 때 번호가 다시 쓰였을 수 있다, c3-D1).
@@ -1234,7 +1282,7 @@ private:
         uint32 firstBuffer = 0;
         uint32 bufferCount = 0;
         bool carried = false;
-        // 경로 원천이 바뀐 `on A.B.Changed` handler 하나에만 전달하는 항목(SL 5.3절 — 다시 연결한
+        // 경로 소스가 바뀐 `on A.B.Changed` handler 하나에만 전달하는 항목(SL 5.3절 — 다시 연결한
         // 뒤 한 번 전달). target은 instance 번호, serial은 그 instance의 생성 번호(번호 재사용
         // 구별).
         uint32 target = NoBytecodeIndex;
@@ -1252,7 +1300,7 @@ private:
     // 조각 안에서 처음 쓴 필드(Changed — SL 5.3절)다. 엔진 경로 쓰기도 같다(18절 e2-D1).
     struct Write {
         uint32 instance = NoBytecodeIndex;
-        VmEventKey key; // 필드 정규 key(원천 다시 연결 대조 — e2-D2)
+        VmEventKey key; // 필드 정규 key(소스 다시 연결 대조 — e2-D2)
         uint32 bank = 0;
         uint32 at = 0; // instance 저장소 위치
         uint32 slots = 0;
@@ -1260,7 +1308,7 @@ private:
         // 첫 쓰기에서 확보한 Changed 자리(SL 5.3절 — 활성 instance, 억제 문맥 밖).
         bool reserved = false;
         usize item = 0;
-        bool changed = false; // 조각 끝 판정: 시작 값과 다르다(원천 연결 다시 풀기)
+        bool changed = false; // 조각 끝 판정: 시작 값과 다르다(소스 연결 다시 풀기)
     };
 
     // PostNative·PostNativeTo의 공용 길이다(only는 구독자 하나 instance 번호, 없으면
@@ -1279,8 +1327,8 @@ private:
     // 연결 하나가 없어졌음을 host에 알린다(host 이벤트만 — reload 중이면 확정까지 미룬다). 발행자
     // 청취 수도 내린다.
     void NoteConnectionRemoved(const Connection& connection) noexcept;
-    // 발행자 청취 수(연결 + 이벤트 대기)를 올린다(할당 실패면 false) / 내린다 / 연결 표·대기에서
-    // 다시 센다(reload 되돌리기 — 할당 실패면 색인을 버리고 HasListeners가 늘 참).
+    // 발행자 청취 수(연결 + 이벤트 대기)를 올린다(할당 실패면 false) / 내린다 / 연결
+    // 테이블·대기에서 다시 센다(reload 되돌리기 — 할당 실패면 색인을 버리고 HasListeners가 늘 참).
     bool AddListener(uint64 publisher) noexcept;
     void DropListener(uint64 publisher) noexcept;
     void RecountListeners() noexcept;
@@ -1301,7 +1349,7 @@ private:
     // 시작 값은 기록했다), 할당 실패는 error(기록 없음).
     VmFaultKind RecordWrite(uint32 instance, const VmEventKey& key, uint32 bank, uint32 at,
                             uint32 slots, ErrorCode& error) noexcept;
-    // 조각 끝: Changed 자리 확정·취소, 원천 필드가 바뀐 연결 다시 풀기. 실패는 할당자 오류.
+    // 조각 끝: Changed 자리 확정·취소, 소스 필드가 바뀐 연결 다시 풀기. 실패는 할당자 오류.
     Result<void> EndFragment() noexcept;
     // instance의 쓰기 기록을 지운다(시작 값을 놓고 확보한 Changed 자리를 취소 — Detach).
     void DropWrites(uint32 instance) noexcept;
@@ -1357,6 +1405,8 @@ private:
         uint64 spawnScope = 0;     // 붙인 spawn 범위 번호(범위 밖에서 붙였으면 0 — 29.18절 b-D3)
         uint64 faultFrames[IsolationFaults] = {};
         uint32 faultCount = 0;
+        // 실행 중 fault가 정한 격리다(맨 바깥 실행이 끝나면 적용 — 33.9절 e10c-D6).
+        bool isolatePending = false;
         Array<uint64> scalars;
         Array<uint64> refs;
         Array<VmBuffer*> buffers;
@@ -1429,7 +1479,7 @@ private:
     uint64 fixedStep_ = 0;
     uint64 nextWaitOrder_ = 1;
     uint32 currentInstance_ = NoBytecodeIndex; // 실행 중인 조각의 instance(정지 실행의 주인)
-    uint32 pendingInstances_ = 0; // VM 표지로 파괴 대기인 붙은 instance 수(HiddenPending 빠른 길)
+    uint32 pendingInstances_ = 0; // VM 마커로 파괴 대기인 붙은 instance 수(HiddenPending 빠른 길)
     // 실행 중인 handler 조각의 발행자·handler(정지 실행에 남긴다).
     uint64 currentPublisher_ = 0;
     const VmLinkedModule* currentHandlerModule_ = nullptr;
@@ -1496,10 +1546,18 @@ private:
     bool FitsInstanceMemory(uint32 instance, uint32 at, const VmBuffer* incoming) const noexcept;
     // fault 처리(LC6d3).
     Array<FaultRecord> faults_;
+    Array<VmIgnoredSite> ignored_;
     uint64 activeFrame_ = 0; // 일시 정지가 아닌 프레임 수(격리 창의 기준)
-    // fault를 위치별로 기록하고, counts면 instance의 격리 창에 센다(세 번째면 격리).
+    // fault를 위치별로 기록하고, counts면 instance의 격리 창에 센다(세 번째면 격리 — 실행 중이면
+    // 격리를 표시만 하고 맨 바깥 실행이 끝난 뒤 SettlePendingIsolations가 한다, e10c-D6).
     void NoteFault(uint32 instance, const VmCallResult& result, bool counts) noexcept;
+    // 실행 중 정한 격리를 적용한다(맨 바깥 실행이 끝나면 VmExecution이 부른다).
+    void SettlePendingIsolations() noexcept;
+    uint32 pendingIsolations_ = 0; // isolatePending이 켜진 instance 수
     void RecordFault(const VmFault& fault, uint32 instance) noexcept;
+    // 무시한 요청 위치를 기록한다(같은 위치는 수만 — 처음이면 host OnIgnored, ls3-D1). instance는
+    // 지금 실행 조각의 것이다.
+    void RecordIgnored(const VmIgnoredSite& site) noexcept;
     // trace 관찰(g3-D1): 실행 조각의 시작·끝(VmExecution이 부른다)과 건너뜀이다.
     void TraceSegmentBegin(const VmLinkedModule& module, uint32 function) noexcept;
     void TraceSegmentEnd(const Result<VmCallResult>& result) noexcept;
@@ -1539,7 +1597,7 @@ private:
     // 항목의 start — 살리는 쪽이 정한다).
     void CountSuspended(Suspended& entry) noexcept;
     void UncountSuspended(Suspended& entry) noexcept;
-    // hot reload(LC7). 이전 revision(link)의 필드 번역표다: successor는 다음 revision.
+    // hot reload(LC7). 이전 revision(link)의 필드 번역 테이블이다: successor는 다음 revision.
     struct Retired {
         explicit Retired(Allocator& allocator) noexcept : classMap(allocator), fieldMap(allocator) {
         }
@@ -1552,14 +1610,14 @@ private:
     };
 
     Array<Retired> retired_;
-    // module 클래스(기반 사슬 포함)의 instance가 있는지다. leaving(instance 번호 bit 표 — null이면
-    // 없음)의 instance는 보지 않는다(R3 재생성 — PlanReload leaving).
+    // module 클래스(기반 사슬 포함)의 instance가 있는지다. leaving(instance 번호 bit 테이블 —
+    // null이면 없음)의 instance는 보지 않는다(R3 재생성 — PlanReload leaving).
     bool HasInstancesOf(const VmLinkedModule& module, uint32 classIndex,
                         const Array<uint64>* leaving = nullptr) const noexcept;
     // 이전 revision 필드(module·classIndex·bank·offset)를 다음 revision 위치로 한 단계 옮긴다.
     bool TranslateField(const VmLinkedModule*& module, uint32& classIndex, uint32 bank,
                         uint32 slots, uint32& offset) const noexcept;
-    // 대응표 하나(module → successor)로 한 단계 옮긴다(옮기는 필드만 — 손실·삭제는 false).
+    // 대응 테이블 하나(module → successor)로 한 단계 옮긴다(옮기는 필드만 — 손실·삭제는 false).
     bool TranslateStep(const VmLinkedModule* successor, Span<const uint32> classMap,
                        Span<const uint32> fieldMap, const VmLinkedModule*& module,
                        uint32& classIndex, uint32 bank, uint32 slots,
@@ -1568,12 +1626,12 @@ private:
     // (이전 revision 기록과 계획의 old → fresh 대응 — SparksReload 5절).
     bool FieldsReach(const VmLinkedModule& link, uint32 function,
                      const VmReloadPlan& plan) const noexcept;
-    // 쌍 하나의 대응표를 만든다(entry.old·fresh가 정해져 있다 — 판정 실패는 reason과
+    // 쌍 하나의 대응 테이블을 만든다(entry.old·fresh가 정해져 있다 — 판정 실패는 reason과
     // InvalidArgument).
     Result<void> PlanModule(VmReloadPlan::Entry& entry, StringBuilderBase& reason,
                             const Array<uint64>& leaving) noexcept;
     // link의 function이 같은 모듈 호출이나 import 호출로 flags(links[i]의 함수는 starts[i]부터)에
-    // 표지된 함수를 부르는지다(LC7c 리뷰 2).
+    // 마커가 붙은 함수를 부르는지다(LC7c 리뷰 2).
     bool CallsFlagged(const VmLinkedModule& link, uint32 function,
                       Span<const VmLinkedModule* const> links, Span<const uint32> starts,
                       Span<const uint8> flags) const noexcept;
@@ -1605,7 +1663,7 @@ private:
     bool IsStaging(const VmLinkedModule& module, uint32 classIndex) const noexcept;
     // 초기값 캡처 중인지다(host 호출·캡처 불가 언어 함수가 막힌다 — ScriptRuntime 9절).
     bool capturing_ = false;
-    // 캡처 중인 값(초안 표 — EI2f9 f9-D3)이다. 캡처 밖이면 null.
+    // 캡처 중인 값(초안 테이블 — EI2f9 f9-D3)이다. 캡처 밖이면 null.
     VmInitialValues* capture_ = nullptr;
     // 캡처 중 handle이 초안이면 그 번호, 아니면 NoBytecodeIndex다.
     uint32 DraftIndex(uint64 handle) const noexcept;
@@ -1615,10 +1673,10 @@ private:
         return currentInstance_ < instances_.Size() ? instances_[currentInstance_].handle : 0;
     }
 
-    // VM 표지로 파괴 대기인 instance의 handle을 viewer 밖에서 숨기는지다(단독 VM — 묶음은 자기).
+    // VM 마커로 파괴 대기인 instance의 handle을 viewer 밖에서 숨기는지다(단독 VM — 묶음은 자기).
     // 파괴 대기 instance가 없으면 찾지 않는다.
     bool HiddenPending(uint64 handle, uint64 viewer) const noexcept;
-    // instance가 파괴 대기인지다(VM 표지 또는 host IsPendingDestroy — VM이 고르는 진입의
+    // instance가 파괴 대기인지다(VM 마커 또는 host IsPendingDestroy — VM이 고르는 진입의
     // admission).
     bool InstancePending(uint32 instance) const noexcept;
     // 초안 draft에 SETF 쓰기를 기록한다(link는 SETF를 실행한 모듈, ref는 Field 참조 번호, values·

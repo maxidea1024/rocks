@@ -35,6 +35,8 @@ public:
     // Collapsed는 배치 공간까지 회수하고 Hidden은 배치 공간을 유지한다. 기본값은 Widget 클래스가
     // 정한다(패널은 SelfHitTestInvisible — UE 생성자 값, Docs/Design/UiToolkit 46.2절).
     Result<void> SetVisibility(Visibility visibility) noexcept;
+    // 리플렉션 값으로 정한다(ViewModel 결합 대상 `visibility` — 53.5.3절 7항). 뜻은 위와 같다.
+    Result<void> SetVisibility(WidgetVisibility visibility) noexcept;
     Visibility GetVisibility() const noexcept;
     // 매 프레임 그려야 하는 서브트리에만 지정한다. 자체 애니메이션은 별도로 갱신된다.
     void SetForceVolatile(bool enabled) noexcept;
@@ -136,7 +138,7 @@ protected:
     // 실행 중 값이 바뀌었을 때 살아 있는 Element에 하위 클래스 필드를 다시 넣는다. 실패가 있으면
     // 위젯마다 Warning 한 번이다(다시 무장은 깨끗한 Element 만들기 때 — 46.7절 4항).
     void ReapplyProperties(Element& element) noexcept;
-    virtual void OnRebuilt() noexcept;
+    virtual void OnRebuilt(ObjectRegistry& objects) noexcept;
 
 private:
     // 적용 보고를 끝낸다: 실패가 있으면 Warning 한 번이다. complete(기반 값까지 본 Element

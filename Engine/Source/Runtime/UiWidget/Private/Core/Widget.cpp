@@ -76,7 +76,7 @@ Result<SharedPtr<Element>> Widget::TakeElement(ObjectRegistry& objects) noexcept
             return Result<SharedPtr<Element>>::Failure(semantics.Error());
         }
 
-        OnRebuilt();
+        OnRebuilt(objects);
     }
 
     rebuilding_ = false;
@@ -164,7 +164,7 @@ void Widget::FinishApply(const PropertyApplyReport& report, bool complete) noexc
                  OverflowSuffix(report.OverflowCount()));
 }
 
-void Widget::OnRebuilt() noexcept {
+void Widget::OnRebuilt(ObjectRegistry&) noexcept {
 }
 
 bool Widget::IsEnabled() const noexcept {
@@ -203,6 +203,10 @@ Result<void> Widget::SetVisibility(Visibility visibility) noexcept {
 
     LogNotifyFailure(NotifyChanged<&Widget::visibility_>(), "visibility");
     return Result<void>::Success();
+}
+
+Result<void> Widget::SetVisibility(WidgetVisibility visibility) noexcept {
+    return SetVisibility(ToElement(visibility));
 }
 
 Visibility Widget::GetVisibility() const noexcept {

@@ -4,7 +4,7 @@
 #include <Core/ScopeExit.h>
 #include <Platform/Thread.h>
 
-// CVar CVR6 콘솔 도구 시험이다(Docs/Design/CVarSystem.ko.md 13·15절): 표시(enum `3
+// CVar CVR6 콘솔 도구 시험이다(Docs/Design/CVarSystem/README.ko.md 13·15절): 표시(enum `3
 // (High)`·`[boot]`· 재시작 대기·품질 묶음 펼침·출처 스택)와 Explain, enum 수 입력, 봉인 뒤 오류
 // 문구 형식(설정 struct 필드 포함), `cvar.find`·`cvar.explain`·`cvar.dump` 명령, 치트 허용
 // 상태(변수 쓰기·명령), 네트워크 역할과 복제(클라이언트 거부·적용 때 재판정·Export/Import), 덤프

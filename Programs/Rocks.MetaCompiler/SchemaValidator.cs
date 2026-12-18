@@ -36,7 +36,7 @@ internal static partial class SchemaValidator
     private static readonly string[] TargetKinds = ["Enum", "Struct", "ObjectReference", "WeakObjectReference", "SoftObjectReference", "ClassReference"];
 
     // 원본 선언의 철자 해석(ResolveValue·ResolveArray)이 만들 수 있는 단일 값 종류다: 스칼라 철자(Name 포함), 리플렉션 enum·struct,
-    // 강한·weak·소프트 참조, 클래스 참조(ClassRef). ToolTests가 이 집합과 성질 표(ValueKindTable)의 Array 원소 열이 같은지 본다(새 종류는 철자 해석과 표에 함께 더한다).
+    // 강한·weak·소프트 참조, 클래스 참조(ClassRef). ToolTests가 이 집합과 성질 테이블(ValueKindTable)의 Array 원소 열이 같은지 본다(새 종류는 철자 해석과 테이블에 함께 더한다).
     internal static IReadOnlyList<string> SourceValueKinds { get; } = [.. Scalars.Values.Distinct(StringComparer.Ordinal), .. TargetKinds];
 
     // "prefix<T>" 철자의 T를 돌려준다(아니면 null).
@@ -364,7 +364,7 @@ internal static partial class SchemaValidator
 
         // 정적 배열 필드의 원소를 푼다(리플렉션 B9g — Docs/Design/ReflectionExtensions.ko.md 8·15절). 원소는 단일 필드와 같은 해석(ObjectRef<T>도
         // 그대로 — 원소가 소유 저장소 안이라 Registry 컨테이너가 필요 없다)이고 위치 규칙은 모두 RMC2307이다: N이 1..65535 밖, 다차원(원소가
-        // 다시 C 배열), 컨테이너(배열·Map·Set·Optional) 원소, cv 원소, 지원하지 않는 원소 형식, 성질 표의 정적 배열 원소가 아닌 종류. Registry
+        // 다시 C 배열), 컨테이너(배열·Map·Set·Optional) 원소, cv 원소, 지원하지 않는 원소 형식, 성질 테이블의 정적 배열 원소가 아닌 종류. Registry
         // 컨테이너를 담은 원소 struct는 struct 형질을 계산한 뒤 CheckStaticArray가 RMC2307로 거부한다.
         void ResolveStaticArray(FieldModel field, string element, string bound)
         {
@@ -406,7 +406,7 @@ internal static partial class SchemaValidator
         }
 
         // Optional 필드의 내부를 푼다(리플렉션 B9e — Docs/Design/ReflectionExtensions.ko.md 6·15절). 내부는 단일 필드와 같은 해석이고
-        // 성질 표의 Optional 내부 종류여야 한다: 배열·중첩 Optional·참조(강한·weak·소프트·클래스)·지원하지 않는 형식·cv 내부는 RMC2306이다.
+        // 성질 테이블의 Optional 내부 종류여야 한다: 배열·중첩 Optional·참조(강한·weak·소프트·클래스)·지원하지 않는 형식·cv 내부는 RMC2306이다.
         // 참조 struct 내부는 struct 형질을 계산한 뒤 CheckOptional이 RMC2306으로 거부한다.
         void ResolveOptional(FieldModel field, string inner)
         {
@@ -439,7 +439,7 @@ internal static partial class SchemaValidator
         }
 
         // Map·Set 필드의 키·값·원소를 푼다(리플렉션 B9f2 — Docs/Design/ReflectionExtensions.ko.md 7.2·15절). 키·원소·값은 단일 필드와
-        // 같은 해석이고 위치 규칙은 모두 RMC2305다: 컨테이너(배열·Map·Set·Optional — 직접 중첩)·cv·지원하지 않는 형식, 성질 표의 Map 키·
+        // 같은 해석이고 위치 규칙은 모두 RMC2305다: 컨테이너(배열·Map·Set·Optional — 직접 중첩)·cv·지원하지 않는 형식, 성질 테이블의 Map 키·
         // Set 원소가 아닌 키·원소(실수·참조·struct), Map 값이 아닌 값, OrderedMap의 강한 참조 값(ObjectRefMap에 담는다), 기본이 아닌
         // 해시·같음 정책. 참조 struct 값은 struct 형질을 계산한 뒤 CheckMap이 RMC2305로 거부한다. objectTarget이 있으면
         // ObjectRefMap<K, T>(리플렉션 B9f4)이고 값은 objectClass(호출자가 푼 T — 빈 철자는 rocks::Object)의 강한 참조다.
@@ -838,8 +838,8 @@ internal static partial class SchemaValidator
                         "Remove Params; it names the arguments of a rocks::Event<...> field.").At(field.Site);
                 }
 
-                // 철자 해석이 정한 종류가 성질 표에서 그 자리(배열이면 원소, 그리고 클래스 필드·struct 멤버)에 허용되는지 본다. 해석이
-                // 만드는 종류는 지금 모두 표가 허용하므로 늘 통과한다 — 새 종류를 더할 때 철자 해석과 표가 갈라지지 않게 하는 확인이다.
+                // 철자 해석이 정한 종류가 성질 테이블에서 그 자리(배열이면 원소, 그리고 클래스 필드·struct 멤버)에 허용되는지 본다. 해석이
+                // 만드는 종류는 지금 모두 테이블이 허용하므로 늘 통과한다 — 새 종류를 더할 때 철자 해석과 테이블이 갈라지지 않게 하는 확인이다.
                 if (field.IsArray && !ValueKindTable.Has(field.ElementKind!, ValueKindProperty.ArrayElement))
                 {
                     throw new MetadataException($"{field.Owner}::{field.Name}: {field.ElementKind} cannot be an array element", "RMC2304",
@@ -965,6 +965,11 @@ internal static partial class SchemaValidator
                             "returns a value and is not EditorOnly", "RMC2902",
                             "Notify on a function marks a computed value; declare it as ROCKS_FUNCTION(Pure, Notify) T Name() const noexcept.").At(function.Site);
                     }
+
+                    if (function.Spec.Cheat)
+                    {
+                        ValidateCheat(model, function);
+                    }
                 }
 
                 // 함수 이름(실효 도구 이름)은 클래스와 기반 체인(import 포함 — descriptor)의 함수 사이에서 대소문자 무시로 유일하다(FD2). 필드와는
@@ -988,6 +993,76 @@ internal static partial class SchemaValidator
                         {
                             throw new MetadataException($"{own.Owner}::{own.Name}: function name '{own.EffectiveToolName}' is already a reflected function of the base {ancestor}", "RMC2703",
                                 "Override the base function in C++ without ROCKS_FUNCTION (the base declaration is reflected once), or give this function another name.").At(own.Site);
+                        }
+                    }
+                }
+
+                // 치트 함수 규칙(Docs/Design/CVarSystem/24-CheatSetDesign.ko.md 24.2절 RMC2707): CheatSet 파생 클래스의 인스턴스 멤버, 반환 void·
+                // Result<void>, 필수 Help(UTF-8 1024 byte 이하), 콘솔 이름 문법, 콘솔에서 읽는 매개변수 형식. 지정자 조합은 Specifiers가 봤다.
+                void ValidateCheat(ClassModel owner, FunctionModel function)
+                {
+                    string symbol = $"{function.Owner}::{function.Name}";
+                    MetadataException Fail(string reason, string hint) => new MetadataException($"{symbol}: {reason}", "RMC2707", hint).At(function.Site);
+                    bool derived = false;
+                    for (string ancestor = owner.Base; ancestor.Length != 0 && ancestor != "rocks::Object"; ancestor = Find(ancestor).Base)
+                    {
+                        if (ancestor == CheatRules.CheatSetSpelling)
+                        {
+                            derived = true;
+                            break;
+                        }
+                    }
+
+                    if (!derived)
+                    {
+                        throw Fail($"a Cheat function must be declared in a class derived from {CheatRules.CheatSetSpelling}",
+                            "Move the cheat into a CheatSet subclass (World/CheatSet.h); CheatSystem creates one instance of it per game World.");
+                    }
+
+                    if (function.IsStatic)
+                    {
+                        throw Fail("a Cheat function cannot be static", "Cheats run on the CheatSet instance of the World; remove static.");
+                    }
+
+                    if (function.Result is not null)
+                    {
+                        throw Fail("a Cheat function must return void or Result<void>", "Write output with CheatSet::Print and report failure through Result<void>.");
+                    }
+
+                    if (!CheatRules.IsHelpText(function.Spec.Help))
+                    {
+                        throw Fail($"a Cheat function needs Help=\"…\" of 1 to {CheatRules.MaxHelpBytes} bytes without control characters (except new line)",
+                            "Add Help=\"<what the cheat does>\"; the console shows it for `cheat.<name> ?` and cvar.find.");
+                    }
+
+                    string console = CheatRules.ConsoleName(function.EffectiveToolName);
+                    if (!CheatRules.IsConsoleName(console))
+                    {
+                        throw Fail($"the console name '{console}' is not a valid console name",
+                            "Use a tool name made of ASCII letters and digits that starts with a letter (Name = \"...\"), so the console name is cheat.<lower_snake_case>.");
+                    }
+
+                    // 콘솔 이름은 클래스와 기반 사슬(import 포함)의 치트 사이에서 유일하다. 도구 이름이 달라도 밑줄만 다르면(`GiveItem`·`Give_Item`)
+                    // 같은 콘솔 이름이 된다 — 런타임은 앞 것만 남기므로 컴파일 때 막는다.
+                    for (string holder = owner.Name; holder.Length != 0 && holder != "rocks::Object"; holder = Find(holder).Base)
+                    {
+                        foreach (FunctionModel other in Find(holder).Functions)
+                        {
+                            if (other != function && other.Spec.Cheat && CheatRules.ConsoleName(other.EffectiveToolName) == console)
+                            {
+                                throw Fail($"the console name '{console}' is also used by the cheat {holder}::{other.Name}",
+                                    "Give one of the cheats a different tool name (Name = \"...\"); console names ignore case and underscores before capitals.");
+                            }
+                        }
+                    }
+
+                    foreach (FieldModel slot in function.Parameters)
+                    {
+                        if (!CheatRules.ArgumentKinds.Contains(slot.Kind) || slot.NativeSpelling.Contains(FunctionRules.ObjectHandleSpelling, StringComparison.Ordinal))
+                        {
+                            throw Fail($"parameter '{slot.Name}' '{slot.NativeSpelling}' cannot be read from the console",
+                                "Cheat parameters are bool, integers, float, double, String/StringView, Name, Text, Guid, AssetId, reflected enums, ClassRef<T> or " +
+                                "reflected structs; containers, Optional and object references have no console form.");
                         }
                     }
                 }
@@ -1317,6 +1392,26 @@ internal static partial class SchemaValidator
             }
 
             CheckAccessors(model);
+            CheckCheatStructs(model);
+        }
+
+        // 치트의 struct 매개변수는 강한 참조·참조 배열이 없어야 한다(CVarSystem 24.2절 RMC2707 — 콘솔 인자는 AssignmentTarget::Value 대입
+        // 묶음이라 참조를 담은 struct를 받지 않는다). struct 형질은 위 struct 순회가 채운 뒤에 본다.
+        void CheckCheatStructs(ClassModel model)
+        {
+            foreach (FunctionModel function in model.Functions.Where(function => function.Spec.Cheat))
+            {
+                foreach (FieldModel slot in function.Parameters.Where(slot => slot.StructTarget && slot.Reference is not null))
+                {
+                    ClassModel structure = Find(slot.Reference!);
+                    if (structure.ContainsStrongReference || structure.ContainsReferenceArray)
+                    {
+                        throw new MetadataException($"{function.Owner}::{function.Name}: parameter '{slot.Name}' struct {structure.Name} holds object references " +
+                            "and cannot be read from the console", "RMC2707",
+                            "Cheat struct parameters are plain values; pass an AssetId or Name instead of an object reference.").At(function.Site);
+                    }
+                }
+            }
         }
 
         // 생성 setter·getter의 대상과 Apply 지정자다(Docs/Design/ChangeNotification.ko.md CN-D13 — RMC2903·RMC2904). 대상은 그 클래스가 선언한
@@ -1517,7 +1612,7 @@ internal static partial class SchemaValidator
             }
 
             // 상속 subobject 교체 형(Docs/Design/Prefab 16.40절)을 리플렉션 클래스로 확정하고, 이 모듈 클래스면 소유 클래스보다 먼저
-            // 등록한다(등록이 표의 모든 형 레코드를 의존으로 잡는다 — 교체 형은 파생 클래스의 필드가 아니라 아래 필드 방문에 걸리지 않는다).
+            // 등록한다(등록이 테이블의 모든 형 레코드를 의존으로 잡는다 — 교체 형은 파생 클래스의 필드가 아니라 아래 필드 방문에 걸리지 않는다).
             if (model.SubobjectClassResolved.Count != model.SubobjectClassSpellings.Count)
             {
                 throw new MetadataException($"{model.Name}: the front end did not resolve every SubobjectClass type spelling", "RMC2001",
@@ -1615,9 +1710,9 @@ internal static partial class SchemaValidator
 
         ResolveSubobjects(ordered, Find, DerivesFrom);
 
-        // interface 구현 표(Docs/Design/InterfaceReflection.ko.md IR-D4·IR-D10): base 클래스 표 뒤에 자기 base 목록의 interface마다 조상
+        // interface 구현 테이블(Docs/Design/InterfaceReflection.ko.md IR-D4·IR-D10): base 클래스 테이블 뒤에 자기 base 목록의 interface마다 조상
         // interface를 뿌리부터 그 interface까지 싣는다. 같은 interface가 두 번이면 C++ 하위 객체가 둘이라 static_cast가 모호하다(RMC3308).
-        // base 클래스가 먼저 배치되므로(ordered) 그 표가 이미 정해져 있다(import base는 descriptor가 준다).
+        // base 클래스가 먼저 배치되므로(ordered) 그 테이블이 이미 정해져 있다(import base는 descriptor가 준다).
         foreach (ClassModel model in ordered.Where(type => type.IsClass))
         {
             List<string> table = model.Base == "rocks::Object" ? [] : [.. Find(model.Base).Interfaces];
@@ -1757,7 +1852,7 @@ internal static partial class SchemaValidator
     }
 
     // 선언 subobject(Docs/Design/Prefab 10.2절 — RMC3002)를 푼다. ordered는 base가 먼저인 이 모듈 타입 순서다. 클래스마다 소유 구조 지정자
-    // (SubobjectList·Root·Attach — base에서 상속, 다시 지정 불가)의 필드 ID와 펼친 표(base 표 뒤에 자기 항목 — 자기 Root가 맨 앞, 나머지는
+    // (SubobjectList·Root·Attach — base에서 상속, 다시 지정 불가)의 필드 ID와 펼친 테이블(base 테이블 뒤에 자기 항목 — 자기 Root가 맨 앞, 나머지는
     // 선언 순서)를 정한다. import 클래스는 descriptor가 같은 값을 준다.
     private static void ResolveSubobjects(List<ClassModel> ordered, Func<string, ClassModel> find, Func<string, string, bool> derivesFrom)
     {
@@ -1811,7 +1906,7 @@ internal static partial class SchemaValidator
                 field => field.Kind == "WeakObjectReference", "a WeakObjectRef<T>");
         }
 
-        // 표는 모든 클래스의 지정자가 정해진 뒤에 만든다(subobject 타입의 SubobjectAttach를 본다 — 이름 순서와 무관하게).
+        // 테이블은 모든 클래스의 지정자가 정해진 뒤에 만든다(subobject 타입의 SubobjectAttach를 본다 — 이름 순서와 무관하게).
         foreach (ClassModel model in ordered.Where(type => type.IsClass))
         {
             ClassModel? baseModel = model.Base == "rocks::Object" ? null : find(model.Base);
@@ -1930,8 +2025,8 @@ internal static partial class SchemaValidator
         }
     }
 
-    // 상속 subobject 형 교체(SubobjectClass — Docs/Design/Prefab 16.40절 SC3·SC4)를 base에서 복사한 표(table — 아직 상속 항목뿐)에 적용한다.
-    // 키는 상속 항목의 도구 이름이고, 교체 형은 그 항목 실효 형(base 사슬 교체 포함)의 엄격한 파생인 구체·비EditorOnly 클래스다. 표 모양
+    // 상속 subobject 형 교체(SubobjectClass — Docs/Design/Prefab 16.40절 SC3·SC4)를 base에서 복사한 테이블(table — 아직 상속 항목뿐)에 적용한다.
+    // 키는 상속 항목의 도구 이름이고, 교체 형은 그 항목 실효 형(base 사슬 교체 포함)의 엄격한 파생인 구체·비EditorOnly 클래스다. 테이블 모양
     // (순서·id·attachParent·Root)은 그대로이고 형 칸만 바뀐다. 자기 항목 검사(부착 부모 형)는 이 뒤에 하므로 실효 형을 본다.
     private static void ApplySubobjectClasses(ClassModel model, List<SubobjectModel> table, Func<string, ClassModel> find, Func<string, string, bool> derivesFrom)
     {
@@ -1968,11 +2063,11 @@ internal static partial class SchemaValidator
         }
     }
 
-    // 선언 subobject 객체 이름의 byte 상한(Core MaxNameComponentBytes)과 클래스 하나의 펼친 표 상한(MetaSchema MaxClassSubobjects)이다.
+    // 선언 subobject 객체 이름의 byte 상한(Core MaxNameComponentBytes)과 클래스 하나의 펼친 테이블 상한(MetaSchema MaxClassSubobjects)이다.
     private const int SubobjectNameMaxBytes = 64;
     private const int MaxClassSubobjects = 256;
 
-    // 클래스 하나의 interface 구현 표(펼친 표) 상한이다(MetaSchema MaxClassInterfaces — Docs/Design/InterfaceReflection.ko.md IR-D4).
+    // 클래스 하나의 interface 구현 테이블(펼친 테이블) 상한이다(MetaSchema MaxClassInterfaces — Docs/Design/InterfaceReflection.ko.md IR-D4).
     internal const int MaxClassInterfaces = 64;
 
     // 콘솔 설정·설정 snapshot이 담을 수 있는 필드 종류다(Docs/Design/ConfigSystem.ko.md 5.1절 — bool·int32·int64·float·double·String·Name·

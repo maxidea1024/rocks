@@ -49,9 +49,9 @@ enum class TypeFlags : uint32 {
     // interface만: Sparks 클래스가 구현할 수 없다(ROCKS_INTERFACE(NativeOnly) — UE
     // NotBlueprintable, Docs/Design/InterfaceReflection.ko.md IR-D2).
     NativeOnly = 64,
-    // struct만: 매개변수 묶음 배치 표가 등록한 묶음 struct다(Docs/Design/StateTree/
+    // struct만: 매개변수 묶음 배치 테이블이 등록한 묶음 struct다(Docs/Design/StateTree/
     // 02-PropertyBag.ko.md 2.5절 SRD13). 숨김 — 타입 도구 이름이 없어야 하고(색인에 넣지 않는다)
-    // AcquireValueType·ListTypeVersions가 보지 않는다. 배치 표만 연다.
+    // AcquireValueType·ListTypeVersions가 보지 않는다. 배치 테이블만 연다.
     PropertyBag = 128
 };
 
@@ -101,11 +101,11 @@ enum class FieldFlags : uint32 {
     // TSoftObjectPtr의 지연 의미). 기본은 레벨과 함께 읽는 Hard 의미다. 소프트 참조를 담는
     // 필드만(struct 필드면 안쪽으로 전파된다). 에셋 객체의 Soft 필드는 원래 Soft라 뜻이 없다.
     LazyLoad = 1024,
-    // Sparks 노출 표지다(ROCKS_PROPERTY(ScriptReadOnly)·ScriptWritable·ScriptAssignable —
+    // Sparks 노출 마커다(ROCKS_PROPERTY(ScriptReadOnly)·ScriptWritable·ScriptAssignable —
     // Docs/Design/ScriptRuntime/10-EI2g.ko.md g-D1, UE CPF_BlueprintVisible·BlueprintReadOnly·
     // BlueprintAssignable). 셋 중 하나까지다. ScriptReadOnly는 스크립트가 읽고, ScriptWritable은
     // 읽고 쓰며, ScriptAssignable은 이벤트 필드(FieldKind::Event)의 `on` 노출이다. host가 링크 때
-    // 보고 표지가 없는 선언을 묶지 않는다. 안쪽으로 전파하지 않는다(struct 멤버는 자기 표지를
+    // 보고 마커가 없는 선언을 묶지 않는다. 안쪽으로 전파하지 않는다(struct 멤버는 자기 마커를
     // 갖는다).
     ScriptReadOnly = 2048,
     ScriptWritable = 4096,
@@ -231,19 +231,19 @@ enum class ValueKind : uint8 {
 inline constexpr uint32 MaxStaticArrayElements = NumericLimits<uint16>::Max();
 
 // ValueKind 열거자 수(마지막 열거자 + 1)다. 열거자 값은 schema·descriptor 계약이므로 새 종류는 끝에
-// 붙이고, 이 식의 마지막 열거자와 성질 표의 행을 함께 고친다. 아래 static_assert가 성질 표와,
-// MetaCompiler 대조 헤더가 C# 표의 종류 수와 이 값을 비교한다. 근거는
+// 붙이고, 이 식의 마지막 열거자와 성질 테이블의 행을 함께 고친다. 아래 static_assert가 성질
+// 테이블과, MetaCompiler 대조 헤더가 C# 테이블의 종류 수와 이 값을 비교한다. 근거는
 // Docs/Design/ReflectionExtensions.ko.md 1.3절이다.
 inline constexpr uint32 ValueKindCount = static_cast<uint32>(ValueKind::PropertyBag) + 1;
 
-// 값 종류의 성질이다(종류 성질 표 — Docs/Design/ReflectionExtensions.ko.md 1.3절).
+// 값 종류의 성질이다(종류 성질 테이블 — Docs/Design/ReflectionExtensions.ko.md 1.3절).
 // ValueKindProperties가 종류마다 이 비트의 OR를 돌려주고, 런타임의 등록 검증(TypeRegistry)·쓰기
-// 검증·경로·생성 codec이 이 표로 종류를 판정한다. MetaCompiler는 같은 내용의 C#
-// 표(ValueKindTable)로 판정하고, 대조 헤더가 두 표의 칸과 이 비트 값을 맞춘다(비트 값은 그 대조의
-// 계약이며 저장 형식은 아니다).
+// 검증·경로·생성 codec이 이 테이블로 종류를 판정한다. MetaCompiler는 같은 내용의 C#
+// 테이블(ValueKindTable)로 판정하고, 대조 헤더가 두 테이블의 칸과 이 비트 값을 맞춘다(비트 값은 그
+// 대조의 계약이며 저장 형식은 아니다).
 //
-// 위치 성질은 그 자리에 그 종류를 둘 수 있는지다. 컨테이너 모양과 struct 형질에 따른 제한은 표 밖의
-// 규칙이다:
+// 위치 성질은 그 자리에 그 종류를 둘 수 있는지다. 컨테이너 모양과 struct 형질에 따른 제한은 테이블
+// 밖의 규칙이다:
 //   - ObjectReference의 Array 원소는 ObjectRefArray, Map 값은 ObjectRefMap(Registry 컨테이너)이다.
 //   - Struct 행은 값 struct(강한 참조 없음) 기준이다. 참조 struct(ContainsStrongReference)는 Array
 //     원소가 StructRefArray이고 Map 값·Optional 내부·InstancedStruct 내용이 될 수 없다.
@@ -295,14 +295,15 @@ constexpr uint32 ValueKindBit(ValueKindProperty property) noexcept {
     return static_cast<uint32>(property);
 }
 
-// 성질 표의 한 행이다: enumerator는 ValueKind 열거자인지(성질이 없는 Opaque 포함), properties는
+// 성질 테이블의 한 행이다: enumerator는 ValueKind 열거자인지(성질이 없는 Opaque 포함), properties는
 // 성질 비트의 OR다.
 struct ValueKindEntry {
     bool enumerator = false;
     uint32 properties = 0;
 };
 
-// 종류 성질의 유일한 표다(switch 하나 — default가 없어 열거자의 case를 빠뜨리면 -Wswitch 오류다).
+// 종류 성질의 유일한 테이블이다(switch 하나 — default가 없어 열거자의 case를 빠뜨리면 -Wswitch
+// 오류다).
 constexpr ValueKindEntry ValueKindTableEntry(ValueKind kind) noexcept {
     // 단일 값의 자리 넷(클래스 필드·struct 멤버·Array 원소·정적 배열 원소)이다.
     constexpr uint32 placed = ValueKindBit(ValueKindProperty::Field) |
@@ -417,8 +418,9 @@ constexpr ValueKindEntry ValueKindTableEntry(ValueKind kind) noexcept {
 
 } // namespace detail
 
-// ValueKindCount가 열거자 수와 같다: 마지막 값(ValueKindCount - 1)은 표의 행이고 ValueKindCount는
-// 아니다. 새 열거자의 case를 더하고 ValueKindCount를 고치지 않으면 여기서 컴파일이 실패한다.
+// ValueKindCount가 열거자 수와 같다: 마지막 값(ValueKindCount - 1)은 테이블의 행이고
+// ValueKindCount는 아니다. 새 열거자의 case를 더하고 ValueKindCount를 고치지 않으면 여기서 컴파일이
+// 실패한다.
 static_assert(detail::ValueKindTableEntry(static_cast<ValueKind>(ValueKindCount - 1)).enumerator &&
                   !detail::ValueKindTableEntry(static_cast<ValueKind>(ValueKindCount)).enumerator,
               "ValueKindCount must be the last ValueKind enumerator + 1");
@@ -466,7 +468,7 @@ constexpr bool HasValueKindProperty(ValueKind kind, ValueKindProperty property) 
     return (ValueKindProperties(kind) & bit) != 0;
 }
 
-// 클래스 필드의 값 종류가 될 수 있는지다(Opaque는 표 밖 — 등록이 비typed 필드로 따로 받는다).
+// 클래스 필드의 값 종류가 될 수 있는지다(Opaque는 테이블 밖 — 등록이 비typed 필드로 따로 받는다).
 constexpr bool ValueKindCanBeField(ValueKind kind) noexcept {
     return HasValueKindProperty(kind, ValueKindProperty::Field);
 }
@@ -538,10 +540,10 @@ constexpr bool ValueKindIsWholeFieldValue(ValueKind kind) noexcept {
 
 // typed 필드 값 종류 가운데 FieldValue로 통째 읽고 쓰지 않는 aggregate(Struct·Array·Optional·
 // Map·Set·StaticArray·InstancedStruct)인지다(클래스 필드가 될 수 있고 WholeFieldValue가 아니다 —
-// 표를 한 번 읽는다). aggregate 필드는 read·write·writeStaged가 없고 멤버·원소 단위 경로 연산으로만
-// 쓴다. Opaque와 열거자 밖의 값은 aggregate가 아니다. 종류 단위 판정이라 Optional은 늘 참이다 —
-// 필드는 내부에 따라 달라지므로 필드 하나를 판정할 때는 FieldIsAggregate를 쓴다(Optional<단일 값>은
-// aggregate가 아니다).
+// 테이블을 한 번 읽는다). aggregate 필드는 read·write·writeStaged가 없고 멤버·원소 단위 경로
+// 연산으로만 쓴다. Opaque와 열거자 밖의 값은 aggregate가 아니다. 종류 단위 판정이라 Optional은 늘
+// 참이다 — 필드는 내부에 따라 달라지므로 필드 하나를 판정할 때는 FieldIsAggregate를
+// 쓴다(Optional<단일 값>은 aggregate가 아니다).
 constexpr bool ValueKindIsAggregate(ValueKind kind) noexcept {
     const uint32 properties = ValueKindProperties(kind);
     return (properties & detail::ValueKindBit(ValueKindProperty::Field)) != 0 &&
@@ -588,18 +590,19 @@ struct FieldSchema {
     // Utf8String, Name, ObjectReference, WeakObjectReference, ClassReference, Enum, Struct,
     // AssetId, SoftObjectReference, Digest256이고 element.type은 Enum·Struct·ClassReference면 필수,
     // 세 참조는 기대 타입(선택), 그 밖은 0이다. Optional 필드(value = {Optional, 0} — 리플렉션
-    // B9e)는 element가 내부 형식(성질 표의 Optional 내부 종류 — 단일 값·String·Name·값 struct)이고
-    // maxElements는 0이다. Map 필드(value = {Map, 0} — 리플렉션 B9f2)는 element가 값 형식(성질 표의
-    // Map 값 종류 — ObjectReference는 ObjectRefMap(리플렉션 B9f4), 값 struct만), Set 필드(value =
-    // {Set, 0})는 element가 원소 형식(성질 표의 Set 원소 종류)이고 둘 다 maxElements는 1 이상
-    // MaxArrayElements 이하의 원소 수 상한이다(저장에서만 건다 — 배열과 같다). StaticArray 필드
-    // (value = {StaticArray, 0} — 리플렉션 B9g)는 element가 원소 형식(성질 표의 정적 배열 원소 종류
-    // — ObjectReference면 FieldKind::ObjectReference)이고 maxElements는 정확한 원소 수 N(1 이상
-    // MaxStaticArrayElements 이하)이다. 그 밖의 필드는 Opaque·0이어야 한다.
+    // B9e)는 element가 내부 형식(성질 테이블의 Optional 내부 종류 — 단일 값·String·Name·값
+    // struct)이고 maxElements는 0이다. Map 필드(value = {Map, 0} — 리플렉션 B9f2)는 element가 값
+    // 형식(성질 테이블의 Map 값 종류 — ObjectReference는 ObjectRefMap(리플렉션 B9f4), 값 struct만),
+    // Set 필드(value = {Set, 0})는 element가 원소 형식(성질 테이블의 Set 원소 종류)이고 둘 다
+    // maxElements는 1 이상 MaxArrayElements 이하의 원소 수 상한이다(저장에서만 건다 — 배열과 같다).
+    // StaticArray 필드 (value = {StaticArray, 0} — 리플렉션 B9g)는 element가 원소 형식(성질
+    // 테이블의 정적 배열 원소 종류 — ObjectReference면 FieldKind::ObjectReference)이고
+    // maxElements는 정확한 원소 수 N(1 이상 MaxStaticArrayElements 이하)이다. 그 밖의 필드는
+    // Opaque·0이어야 한다.
     ValueType element{};
     uint32 maxElements = 0;
     // Map 필드의 키 형식이다(리플렉션 B9f2 — Docs/Design/ReflectionExtensions.ko.md 1.1·7.2절). 키
-    // 종류는 성질 표의 Map 키 종류(정수 8종·Bool·Enum·Guid·AssetId·Digest256·String·Name·
+    // 종류는 성질 테이블의 Map 키 종류(정수 8종·Bool·Enum·Guid·AssetId·Digest256·String·Name·
     // SoftObjectReference·ClassReference)이고 key.type은 Enum이면 enum ID(필수), ClassReference면
     // Base 클래스 ID(필수), SoftObjectReference면 기대 타입(0 = Object), 그 밖은 0이다. 키에는
     // Required가 없다(필드의 Required는 값마다 non-null — 대상 형식 element로 판정한다). Map이 아닌
@@ -762,10 +765,10 @@ enum class FunctionFlags : uint32 {
     // CN-D1, UE FieldNotify 함수). 매개변수가 없고 값을 돌려주는 Pure·Const 함수(Static·EditorOnly
     // 아님)만이고, 값이 바뀌었을 수 있음을 코드가 알린다.
     Notify = 1u << 5,
-    // Sparks 노출 표지다(ROCKS_FUNCTION(ScriptCallable)·ScriptGetter·ScriptSetter —
+    // Sparks 노출 마커다(ROCKS_FUNCTION(ScriptCallable)·ScriptGetter·ScriptSetter —
     // Docs/Design/ScriptRuntime/10-EI2g.ko.md g-D1, UE FUNC_BlueprintCallable). 셋 중 하나까지다.
     // ScriptCallable은 스크립트가 부르는 함수, ScriptGetter·ScriptSetter는 계산 속성의 접근자(속성
-    // 이름은 binding schema만 갖는다)다. host가 링크 때 보고 표지가 없는 함수를 묶지 않는다.
+    // 이름은 binding schema만 갖는다)다. host가 링크 때 보고 마커가 없는 함수를 묶지 않는다.
     ScriptCallable = 1u << 6,
     ScriptGetter = 1u << 7,
     ScriptSetter = 1u << 8,
@@ -776,10 +779,19 @@ enum class FunctionFlags : uint32 {
     // ScriptOverridable 순수 가상 함수다(UE BlueprintImplementableEvent — 구체 Sparks 클래스가
     // 반드시 재정의한다). ScriptOverridable과 함께만 쓴다.
     ScriptAbstract = 1u << 10,
+    // 치트 함수다(ROCKS_FUNCTION(Cheat, Help = "…") —
+    // Docs/Design/CVarSystem/24-CheatSetDesign.ko.md 24.2절, UE UCheatManager의 Exec 함수). 개발
+    // 빌드의 CheatSystem이 콘솔 명령 `cheat.<이름>`으로 등록한다. Static·EditorOnly와 함께 쓸 수
+    // 없다. 비어 있지 않은 help는 메타 컴파일러가 강제하고(RMC2707), 출시 빌드의 생성 코드는
+    // help를 비우므로 등록 검사는 help를 요구하지 않는다.
+    Cheat = 1u << 11,
+    // 서버 권한 치트다(ROCKS_FUNCTION(Cheat, Authority) — 24.4절). Cheat와 함께만 쓴다. 네트워크
+    // 단계 전에는 Client 역할에서 거부한다.
+    Authority = 1u << 12,
 };
 
 // FunctionFlags의 알려진 비트 전부다(등록 검사).
-inline constexpr uint32 KnownFunctionFlags = (1u << 11) - 1;
+inline constexpr uint32 KnownFunctionFlags = (1u << 13) - 1;
 
 // 타입 체인 하나의 변경 통지 대상(Notify 필드·함수) 수
 // 상한이다(Docs/Design/ChangeNotification.ko.md CN-D2 — 넘으면 등록 InvalidArgument). 통지 번호는
@@ -824,7 +836,9 @@ struct ParameterSchema {
 // 리플렉션 함수 하나다(UE UFunction 대응 — Docs/Design/FunctionReflection.ko.md 3절). id는
 // FunctionId(.rocksids.json의 function 항목), name은 C++ 이름, toolName은 도구 이름(Name="…" —
 // 비면 name), flags는 FunctionFlags, parameters는 선언 순서, frameSize·frameAlignment는 생성 호출
-// frame(매개변수·결과·결과 오류 코드를 담는 struct)의 크기·정렬이다. 등록이 깊게 복사한다.
+// frame(매개변수·결과·결과 오류 코드를 담는 struct)의 크기·정렬이다. help는 치트 함수(Cheat)의 콘솔
+// 도움말이다(실행 schema에 남는다 — FunctionReflection FD12, 치트가 아니면 비어 있어야 하고 출시
+// 빌드에서는 생성 코드가 비운다, UTF-8, MaxHelpBytes 이하). 등록이 깊게 복사한다.
 struct FunctionSchema {
     Guid id;
     Span<const char> name;
@@ -834,10 +848,11 @@ struct FunctionSchema {
     ParameterSchema result{};
     uint32 frameSize = 0;
     uint32 frameAlignment = 0;
+    Span<const char> help{};
 };
 
 // 선언 subobject 항목의 flag다(SubobjectSchema::flags — Docs/Design/Prefab 10.2절).
-//   Root — 소유 클래스의 SubobjectRoot 필드(Actor rootComponent)에 넣는 subobject다. 펼친 표에
+//   Root — 소유 클래스의 SubobjectRoot 필드(Actor rootComponent)에 넣는 subobject다. 펼친 테이블에
 //          많아야 하나이고 부착 부모가 없다.
 enum class SubobjectFlags : uint32 {
     None = 0,
@@ -847,15 +862,15 @@ enum class SubobjectFlags : uint32 {
 // SubobjectFlags의 알려진 비트 전부다(등록 검사).
 inline constexpr uint32 KnownSubobjectFlags = (1u << 1) - 1;
 
-// 클래스 하나(base 포함)의 선언 subobject 수 상한이다(Docs/Design/Prefab 3.8·10.2절 — 펼친 표
+// 클래스 하나(base 포함)의 선언 subobject 수 상한이다(Docs/Design/Prefab 3.8·10.2절 — 펼친 테이블
 // 크기, MetaCompiler 오류·등록 CapacityExceeded).
 inline constexpr usize MaxClassSubobjects = 256;
 
 // 선언 subobject 하나다(UE CreateDefaultSubobject 대응 — Docs/Design/Prefab 10.2절). 소유 클래스의
 // ROCKS_PROPERTY(Subobject) 필드 하나가 항목 하나다. id는 그 소유 필드의 FieldId(=
-// SubobjectGuid), type은 instancing이 만드는 타입(필드의 T), attachParent는 펼친 표 안 부착 부모
-// index(-1 = 붙이지 않음 — 앞쪽 항목만), flags는 SubobjectFlags다. 객체 이름은 소유 필드의 실효
-// 도구 이름이다.
+// SubobjectGuid), type은 instancing이 만드는 타입(필드의 T), attachParent는 펼친 테이블 안 부착
+// 부모 index(-1 = 붙이지 않음 — 앞쪽 항목만), flags는 SubobjectFlags다. 객체 이름은 소유 필드의
+// 실효 도구 이름이다.
 struct SubobjectSchema {
     Guid id;
     TypeId type;
@@ -871,8 +886,8 @@ enum class InterfaceImplFlags : uint32 {
     ScriptImplemented = 1u << 0
 };
 
-// 클래스 하나(base 포함)의 interface 구현 표 크기 상한이다(펼친 표 — MetaCompiler RMC3307·등록
-// CapacityExceeded).
+// 클래스 하나(base 포함)의 interface 구현 테이블 크기 상한이다(펼친 테이블 — MetaCompiler
+// RMC3307·등록 CapacityExceeded).
 inline constexpr usize MaxClassInterfaces = 64;
 
 // 클래스가 구현한 interface 하나다(UE FImplementedInterface 대응 — Docs/Design/
@@ -928,10 +943,10 @@ struct TypeSchema {
     // 이름)은 기반 체인의 함수 사이에서 대소문자 무시로 유일하고 ID는 0이 아니며 유일하다. 등록이
     // 깊게 복사한다.
     Span<const FunctionSchema> functions{};
-    // 선언 subobject 표다(Docs/Design/Prefab 10.2절 — 클래스만). 상속 필드처럼 **펼친 표**(base 표
-    // 뒤에 자기 항목)를 싣고, 등록은 base 표가 앞부분과 같은지 검사한다. 비어 있지 않으면
-    // subobjectListField가 있어야 하고, Root 항목이 있으면 subobjectRootField가 있어야 한다. 표
-    // 크기는 MaxClassSubobjects 이하다. 등록이 깊게 복사한다.
+    // 선언 subobject 테이블이다(Docs/Design/Prefab 10.2절 — 클래스만). 상속 필드처럼 **펼친
+    // 테이블**(base 테이블 뒤에 자기 항목)를 싣고, 등록은 base 테이블이 앞부분과 같은지 검사한다.
+    // 비어 있지 않으면 subobjectListField가 있어야 하고, Root 항목이 있으면 subobjectRootField가
+    // 있어야 한다. 테이블 크기는 MaxClassSubobjects 이하다. 등록이 깊게 복사한다.
     Span<const SubobjectSchema> subobjects{};
     // 소유 구조 클래스 지정자다(ROCKS_CLASS(SubobjectList·SubobjectRoot·SubobjectAttach) —
     // Docs/Design/Prefab 10.2절). 이 클래스 필드의 FieldId이며 0은 지정 없음이다. 실효 값(base에서
@@ -941,10 +956,10 @@ struct TypeSchema {
     Guid subobjectListField{};
     Guid subobjectRootField{};
     Guid subobjectAttachField{};
-    // interface 구현 표다(Docs/Design/InterfaceReflection.ko.md IR-D4 — 클래스만). 펼친 표: base
-    // 클래스 표를 앞부분으로 그대로 싣고, 자기 base 목록의 interface마다 조상 interface를 뿌리부터
-    // 그 interface까지 싣는다. 같은 interface는 한 번만 나온다. 크기는 MaxClassInterfaces 이하다.
-    // 등록이 깊게 복사한다(slots 포함).
+    // interface 구현 테이블이다(Docs/Design/InterfaceReflection.ko.md IR-D4 — 클래스만). 펼친
+    // 테이블: base 클래스 테이블을 앞부분으로 그대로 싣고, 자기 base 목록의 interface마다 조상
+    // interface를 뿌리부터 그 interface까지 싣는다. 같은 interface는 한 번만 나온다. 크기는
+    // MaxClassInterfaces 이하다. 등록이 깊게 복사한다(slots 포함).
     Span<const InterfaceImplSchema> interfaces{};
     // 타입 편집 메타데이터(Docs/Design/EditorMetadata 2.9절 — 표시 이름·범주·도움말·범주 목록·선택
     // 목록 플래그)다. ROCKS_WITH_EDITOR_DATA=0 빌드에서는 null이다. 등록이 깊게 복사한다.
@@ -1102,7 +1117,7 @@ constexpr bool IsEnumValueOffered(const FieldEditorMeta* field, const EnumSchema
 // 종류면 false다(minimum·maximum은 그대로다). 근거는 Docs/Design/ReflectionExtensions.ko.md
 // 2절이다. 저장 값이 int64이므로 UInt64의 최댓값은 int64 최댓값이다(MetaCompiler가 그보다 큰
 // 열거자를 RMC2401로 거부한다 — UE UEnum도 값을 int64로 두지만 넘는 값을 음수로 감싸 받는다,
-// 같은 문서 18.1절). MetaCompiler EnumRules.Range와 같은 표다.
+// 같은 문서 18.1절). MetaCompiler EnumRules.Range와 같은 테이블이다.
 //
 // 사용 예:
 //   int64 minimum = 0;

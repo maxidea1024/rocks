@@ -149,6 +149,9 @@ Result<VmCallResult> VmExecution::Call(const VmLinkedModule& linked, uint32 func
     hostLimits_ = nullptr;
     runSteps_ = nullptr;
     if (session_ != nullptr) {
+        // 실행 중 정한 격리를 맨 바깥 실행이 끝난 지금 적용한다(그 길들의 NoteFault 자리 —
+        // ScriptRuntime 33.9절 e10c-D6).
+        session_->SettlePendingIsolations();
         session_->TraceSegmentEnd(job.result);
     }
 
@@ -233,7 +236,12 @@ Result<VmCallResult> VmExecution::CallNested(const VmLinkedModule& linked, uint3
 
         ReleaseReturned();
         returned_.Clear();
-        result = Run(limits);
+        // 중첩 진입도 호출 깊이를 나눈다(바깥 frame 수가 depthBase_다): host ↔ VM 되부름이 깊이
+        // 상한을 넘으면 들어가지 않고 BudgetExceeded다(CALL과 같은 규칙). 중첩 수도 따로 막는다 —
+        // 한 겹마다 native frame이 쌓인다(ScriptRuntime 33.9절 e10c-D7).
+        const bool tooDeep =
+            nestedDepth_ > VmMaxNestedEntries || frames_.Size() + depthBase_ > limits.callDepth;
+        result = tooDeep ? MakeFault(VmFaultKind::BudgetExceeded, entry.firstWord, 0) : Run(limits);
     }
 
     // Run은 모든 끝(반환·fault·ENDEXEC·할당 실패)에서 풀었다 — 정지는 막혀 있다. 남은 것이 없게 한
@@ -345,6 +353,8 @@ Result<VmCallResult> VmExecution::Continue(const VmLimits& limits) noexcept {
     hostLimits_ = nullptr;
     runSteps_ = nullptr;
     if (session_ != nullptr) {
+        // 재개 안에서 정한 격리는 Advance가 조각 끝 정리 뒤에 적용한다(ScriptRuntime 33.9절
+        // e10c-D6).
         session_->TraceSegmentEnd(job.result);
     }
 

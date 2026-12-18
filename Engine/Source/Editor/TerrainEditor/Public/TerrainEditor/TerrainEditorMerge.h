@@ -8,6 +8,7 @@
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
+#include <Core/Text/StringView.h>
 #include <EditorBackend/Transactions/TransactionClosingListener.h>
 #include <EditorBackend/Transactions/TransactionListener.h>
 #include <Object/AssetId.h>
@@ -18,6 +19,9 @@
 
 namespace rocks {
 
+class TerrainCollisionSource;
+class TerrainComponentTexels;
+class TerrainInfo;
 class TerrainPaintLayerSource;
 class TerrainWorldSubsystem;
 class World;
@@ -61,8 +65,8 @@ class TransactionHistory;
 //   편집 구간(TransactionHistory::BeginUnrecorded) 안에서 처리한다. 구간이 열리지 않으면 Warning과
 //   함께 예약을 둔다.
 // - 프레임(Tick — 셸 서비스 tick): 아래 Tick 설명.
-// - layer info 변경(ReservePaintLayersChanged — 셸 서비스 packagesChanged): 예약만 하고 다음
-//   Tick이 처리한다.
+// - layer info·물리 재질 변경(ReservePaintLayersChanged·ReservePhysicalMaterialsChanged — 셸
+//   서비스 packagesChanged): 예약만 하고 다음 Tick이 처리한다.
 // - 저장 전(ProcessBeforeSave — 셸 서비스 saving, TN2d5): 남은 예약을 모두 처리한다.
 // - 닫기 직전·통지 뒤·프레임 처리가 실패하면 Warning, 저장 전 처리가 실패하면 Error를 남긴다
 //   (예약은 남아 다음 처리 지점이 다시 한다).
@@ -72,19 +76,21 @@ class TransactionHistory;
 // 맞춘다(CheckOpenedTerrains, TN2e).
 //
 // 사용 예(편집 World 서비스 started·tick·ended):
-//   TerrainEditorMerge merge(world, history, paintLayers);
+//   TerrainEditorMerge merge(world, history, paintLayers, collision);
 //   if (auto attached = merge.Attach(); !attached) { return; }   // 원인은 Error 로그
 //   merge.Tick();   // 프레임마다
 //   merge.Detach();
 //
-// 수명: world·history·paintLayers와 관찰자 목록(RegistryEditing)을 빌리고 그보다 먼저 Detach하거나
-// 부순다(소멸자가 뗀다). 게임 스레드 전용이다.
+// 수명: world·history·paintLayers·collision(충돌 값 소스 — 4.6절 5 TN3c1)과 관찰자
+// 목록(RegistryEditing)을 빌리고 그보다 먼저 Detach하거나 부순다(소멸자가 뗀다). 게임 스레드
+// 전용이다.
 class ROCKS_TERRAINEDITOR_API TerrainEditorMerge final : public EditObserver,
                                                          public editor::TransactionListener,
                                                          public editor::TransactionClosingListener {
 public:
     TerrainEditorMerge(World& world, editor::TransactionHistory& history,
-                       TerrainPaintLayerSource& paintLayers) noexcept;
+                       TerrainPaintLayerSource& paintLayers,
+                       TerrainCollisionSource& collision) noexcept;
     ~TerrainEditorMerge();
 
     TerrainEditorMerge(const TerrainEditorMerge&) = delete;
@@ -97,7 +103,7 @@ public:
     // 중 실패는 그 오류(앞에 단 것을 뗀다). 모두 Error 로그다.
     Result<void> Attach() noexcept;
 
-    // 단 것을 모두 뗀다. 달지 않았으면 아무것도 하지 않는다. 처리기 표지(새 예약·미룸·끄는 동안
+    // 단 것을 모두 뗀다. 달지 않았으면 아무것도 하지 않는다. 처리기 마커(새 예약·미룸·끄는 동안
     // 멈춤·건너뛴 끌기)도 지운다 — 지형 색인의 예약은 그대로라 다시 단 뒤 처리 지점이 한다.
     void Detach() noexcept;
 
@@ -108,10 +114,10 @@ public:
     // World 지형 색인에서 예약이 있는 지형을 모두 처리하고 처리한 지형 수를 돌려준다. 지형 색인이
     // 없으면 0이다. 한 지형의 실패는 나머지를 처리한 뒤 첫 오류로 돌려준다(처리가 예약을 되돌린다).
     // 처리 중 다시 부르면 Busy다(Error 로그). 처리할 지형 목록을 만들지 못하면 그 오류와 Error
-    // 로그이고 표지를 그대로 둔다. 열린 Transaction이 있으면 쓰기가 그 Transaction에 기록되고,
+    // 로그이고 마커를 그대로 둔다. 열린 Transaction이 있으면 쓰기가 그 Transaction에 기록되고,
     // 없으면 부르는 쪽이 기록 없는 편집 구간을 연다. Interactive 편집이 열려 있으면(기록부
     // OpenEditCount) 미룸 처리다(TerrainWorldMergeOptions::deferFieldWrites — 경계·mip·배치 필드는
-    // 놓을 때 쓰고, 미룬 것이 있으면 미룸 표지를 켠다).
+    // 놓을 때 쓰고, 미룬 것이 있으면 미룸 마커를 켠다).
     //
     // 사용 예(도구 조작 뒤):
     //   sink.EndOperation();
@@ -119,17 +125,17 @@ public:
     Result<usize> ProcessPending() noexcept;
 
     // 프레임 처리 지점이다(UE TickLayers — 셸 서비스 tick이 부른다, 5.7절 TN2d4c2). 시간을 보지
-    // 않고 표지로만 처리한다. 달려 있지 않거나 처리 중이면 아무것도 하지 않는다.
-    // - 끄는 중(OpenEditCount > 0): 새 예약 표지가 켜져 있고 Registry 편집 진입이 Interactive
+    // 않고 마커로만 처리한다. 달려 있지 않거나 처리 중이면 아무것도 하지 않는다.
+    // - 끄는 중(OpenEditCount > 0): 새 예약 마커가 켜져 있고 Registry 편집 진입이 Interactive
     //   허용으로 열려 있으면 미룸 처리다. 실패하면 Warning 한 번 뒤 그 끄는 상태 동안 멈춘다.
-    // - 아니면: 새 예약 표지나 미룸 표지가 켜져 있을 때만, 열린 Transaction이 없으면 기록 없는
+    // - 아니면: 새 예약 마커나 미룸 마커가 켜져 있을 때만, 열린 Transaction이 없으면 기록 없는
     //   구간에서 처리한다(있으면 닫기 직전 처리에 맡긴다). 구간이 열리지 않으면 Debug로 다음
     //   프레임에 다시 한다. 실패는 Warning이고 다시 하지 않는다(다음 조작·닫기·저장 전이 한다).
     void Tick() noexcept;
 
     // 저장 전 처리다(5.7절 TN2d5 — UE ALandscapeProxy::PreSave의 FlushLayerContentThisFrame, 셸
     // 서비스 saving이 부른다 — 자동 저장 사본도 같다). 달려 있지 않으면 아무것도 하지 않는다. 기록
-    // 없는 편집 구간을 열어 새 예약 표지와 상관없이 지형 색인의 남은 예약을 모두 처리하고(레벨로
+    // 없는 편집 구간을 열어 새 예약 마커와 상관없이 지형 색인의 남은 예약을 모두 처리하고(레벨로
     // 거르지 않는다), 같은 구간에서 재저장 목록을 dirty로 둔다(MarkModifiedProxies — 문서 revision
     // 통지가 구간 닫기 한 번으로 모인다). 구간이 열리지 않거나 처리가 실패하면 Error이고 저장은
     // 막지 않는다(남은 예약은 다음 처리 지점이 한다). 돌아올 때 구간은 닫혀 있다.
@@ -144,10 +150,15 @@ public:
     // 패키지를 기록 없이 dirty로 두고(TransactionHistory::MarkPackages — 추적기가 없으면 건너뛴다,
     // 읽기 전용 패키지도 둔다) 높이·weight 전체 병합을 예약한다(맞춤은 경계 값만 고쳐 안쪽 법선·
     // bounds·weightmap 배치가 낡는다). 맞춘 지형이 있으면 끝에 NoteUnrecorded 한 번과
-    // ProcessPending을 부른다(처리 실패는 Warning — 예약은 남고 새 예약 표지를 켜 다음 Tick이 한 번
-    // 다시 한다). 묶음을 열지 못했거나 패키지 목록 자리를 잡지 못한 지형(편집 원천이 없는
+    // ProcessPending을 부른다(처리 실패는 Warning — 예약은 남고 새 예약 마커를 켜 다음 Tick이 한 번
+    // 다시 한다). 묶음을 열지 못했거나 패키지 목록 자리를 잡지 못한 지형(편집 소스가 없는
     // component — 손상 행 등, 할당 실패)은 Warning을 남기고 건너뛴다(아무것도 바꾸기 전). 맞춤의
-    // 할당 실패는 이미 맞춘 평면이 남으므로 Warning을 남기고 맞춘 지형처럼 다룬다. 값은 기록하지
+    // 할당 실패는 이미 맞춘 평면이 남으므로 Warning을 남기고 맞춘 지형처럼 다룬다. 이어서(건너뛴
+    // 지형은 빼고) 충돌 짝을 본다(4.6절 5 TN3c3 — UE ALandscapeProxy::PostLoad): proxy에 붙은 충돌
+    // component 가운데 색인에 없거나 같은 칸에 TerrainComponent가 없거나 칸의 proxy가 다른 것은
+    // 없애고, 짝 없는 component는 짝을 만들며(지형마다 Warning 하나씩), 데이터가
+    // 없거나 크기가 칸 proxy mip과 다르거나 source 있는 재질 값이 충돌 소스의 지금 값과 다른 짝은
+    // Collision을 예약한다. 바꾼 지형은 맞춘 지형과 같이 dirty로 두고 끝에 처리한다. 값은 기록하지
     // 않는다. 달려 있지 않거나 지형 색인이 없거나 처리 중이거나 열린 Transaction이 있으면(Debug)
     // 아무것도 하지 않는다. 스스로 기록 없는 구간을 열지 않는다 — 부르는 쪽(셸
     // 서비스 started)이 열어 재저장 목록 통지와 하나로 묶는다.
@@ -172,8 +183,8 @@ public:
     void MarkModifiedProxies() noexcept;
 
     // 칠 layer info 에셋이 바뀌었다(5.7절 TN2d4c3 — UE ALandscapeProxy::
-    // OnLayerInfoObjectDataChanged): 칠 layer 사용 표(TerrainInfo::LayerAt — 구멍 자리는 엔진 구멍
-    // layer)에 packages 중 하나가 있는 지형마다 weight 병합 전체를 예약하고 새 예약 표지를
+    // OnLayerInfoObjectDataChanged): 칠 layer 사용 테이블(TerrainInfo::LayerAt — 구멍 자리는 엔진
+    // 구멍 layer)에 packages 중 하나가 있는 지형마다 weight 병합 전체를 예약하고 새 예약 마커를
     // 켠다(다음 Tick이 처리한다). packages가 비면 "모름"이라 layer info를 하나라도 쓰는 지형
     // 모두다. 지형 색인이 없으면 아무것도 하지 않는다. 예약 실패는 Warning이다. 처리하지
     // 않는다(알림 안에서는 예약만 — 서비스 계약).
@@ -182,7 +193,21 @@ public:
     //   merge.ReservePaintLayersChanged(packages);
     void ReservePaintLayersChanged(Span<const AssetId> packages) noexcept;
 
-    // 관찰자나 layer info 변경 예약(ReservePaintLayersChanged)이 마지막 처리 뒤 새로 예약했는지다
+    // 물리 재질 에셋이 바뀌었다(4.6절 5 TN3c2 세부): 칸의 충돌 짝 데이터가 packages 중 하나를
+    // 쓰거나 요청한 지형마다 Collision 전체를 예약하고 새 예약 마커를 켠다(다음 Tick이 처리한다).
+    // "쓴다"는 재질 테이블(TerrainCollisionData::materials의 source, 빈 id 제외), "요청했다"는 칸
+    // proxy의 defaultPhysicalMaterial과 데이터 칠 layer info(충돌 소스 FindLayer)의 물리
+    // 재질이다(읽지 못해 엔진 기본으로 대체된 재질을 나중에 만들거나 고친 경우). packages가 비면
+    // "모름"이라 충돌 데이터가 있는 지형 모두다. 지형 색인이 없으면 아무것도 하지 않는다. 칸
+    // 목록 할당 실패·layer info 읽기 실패·예약 실패는 Warning이다. 처리하지 않는다(알림 안에서는
+    // 예약만).
+    //
+    // 사용 예(서비스 packagesChanged — layer info 다음):
+    //   merge.ReservePhysicalMaterialsChanged(packages);
+    void ReservePhysicalMaterialsChanged(Span<const AssetId> packages) noexcept;
+
+    // 관찰자나 에셋 변경 예약(ReservePaintLayersChanged·ReservePhysicalMaterialsChanged)이 마지막
+    // 처리 뒤 새로 예약했는지다
     // (undo·redo·Cancel·프레임 처리의 조건).
     bool HasNewRequests() const noexcept {
         return newRequests_;
@@ -221,8 +246,49 @@ private:
     // 통지의 revived에서 되살린 지형 proxy·component를 예약한다(위 되살림 규칙).
     void ReserveRevived(Span<const ObjectHandle> revived) noexcept;
 
-    // 열기 검사의 지형 하나다(겹친 정점을 맞췄으면 참 — 패키지 dirty와 병합 예약까지 한다).
+    // 열기 검사의 지형 하나다(겹친 정점을 맞췄거나 충돌 짝을 바꿨으면 참 — 패키지 dirty와 병합
+    // 예약까지 한다).
     bool CheckOpenedTerrain(TerrainWorldSubsystem& subsystem, const Guid& terrainGuid) noexcept;
+
+    // 열기 검사의 겹친 정점 맞춤 결과다.
+    enum class OpenedReconcile : uint8 {
+        // 편집 데이터를 열지 못해 지형을 건너뛰었다(Warning — 충돌도 보지 않는다).
+        Skipped,
+        // 겹친 정점이 이미 같았다.
+        Kept,
+        // 맞추고 패키지 dirty와 병합 예약까지 했다.
+        Reconciled,
+    };
+
+    // 열기 검사의 겹친 정점 맞춤이다. name은 로그 이름이다.
+    OpenedReconcile ReconcileOpenedTerrain(TerrainWorldSubsystem& subsystem,
+                                           const Guid& terrainGuid, StringView name) noexcept;
+
+    // 열기 검사의 충돌 짝 검사다(짝을 만들거나 없앴거나 Collision을 예약했으면 참).
+    bool CheckOpenedCollision(TerrainWorldSubsystem& subsystem, const Guid& terrainGuid,
+                              StringView name) noexcept;
+
+    // info의 proxy(주인과 region)마다 붙은 충돌 component를 out 끝에 잇는다(파괴 대기는 뺀다).
+    // 오류: Actor·component를 읽지 못한 오류, OutOfMemory.
+    Result<void> OpenedCollisionComponents(const TerrainInfo& info,
+                                           Array<ObjectHandle>& out) noexcept;
+
+    // proxy에 붙은 충돌 component pair를 버릴지다: 충돌 칸 테이블에 없음(같은 칸 두 번째 등), 같은
+    // 칸에 TerrainComponent가 없음, 칸의 proxy가 owner와 다름.
+    static bool OpenedCollisionDiscarded(const TerrainInfo& info, ObjectHandle pair,
+                                         ObjectHandle owner) noexcept;
+
+    // 짝의 데이터가 낡았는지다: 없음, 크기가 칸 proxy mip과 다름, source 있는 재질 값이 충돌
+    // 소스의 지금 값과 다름(읽기 실패 포함). 짝·proxy를 읽지 못하면 그 오류다.
+    Result<bool> OpenedCollisionStale(ObjectHandle pair, ObjectHandle proxy,
+                                      const TerrainComponentTexels& texels) noexcept;
+
+    // component와 같은 칸 key에 충돌 짝을 미뤄 추가로 만든다(sectionBase·상대 자리를 먼저 넣고
+    // 등록한다). 등록 뒤 info의 충돌 칸 테이블 key 칸이 그 짝이 아니면(색인이 거부 — Error는
+    // 지형 색인이 남긴다) 없애고 AlreadyExists다. 그 밖의 실패도 만든 것을 없애고 그 오류다.
+    Result<ObjectHandle> AddOpenedCollisionPair(const TerrainInfo& info, IntVec2 key,
+                                                ObjectHandle proxy,
+                                                ObjectHandle component) noexcept;
 
     // 주인 지형 전체에 kinds를, component 하나에 높이·weight 병합을 예약한다.
     void ReserveTerrain(ObjectHandle terrain, TerrainMergeKind kinds) noexcept;
@@ -230,6 +296,14 @@ private:
 
     // 예약이 남은 지형이 있는지다.
     bool AnyRequests() const noexcept;
+
+    // proxy 편집·undo 뒤 예약이 남아 있으면 새 예약 마커를 켠다(proxy hook이 직접 한 Collision
+    // 예약을 처리 지점이 보게 — 4.6절 5 TN3c2 세부).
+    void NoticeProxyRequests() noexcept;
+
+    // 값이 그대로인(changed가 아닌) Commit의 객체가 proxy면 NoticeProxyRequests를 부른다(끌기를
+    // 놓는 Commit이 마지막 갱신과 같은 값일 때 — proxy hook은 그때 충돌 값 변경을 예약한다).
+    void NoticeProxyEdit(ObjectHandle object) noexcept;
 
     // 지금 처리해도 되는지다(Interactive 편집·편집 진입 Busy면 거짓 — where는 Debug 로그용).
     bool CanProcessNow(const char* where) const noexcept;
@@ -241,6 +315,7 @@ private:
     World& world_;
     editor::TransactionHistory& history_;
     TerrainPaintLayerSource& paintLayers_;
+    TerrainCollisionSource& collision_;
     EditObservers* observers_ = nullptr;
     // Attach가 찾은 필드 id다(Terrain editLayers·SceneComponent relativeTransform).
     Guid editLayersField_{};

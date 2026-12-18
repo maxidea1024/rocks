@@ -99,7 +99,9 @@ float4 EvaluateHeightFogExcluding(float3 cameraToReceiver, float excludeDistance
 
     // 안개 색 + 하늘 ambient(UE ComputeInscatteringColor — Fog/HeightFogInscattering.rsh)다.
     const float3 inscatteringColor = HeightFogInscatteringColor();
-    return float4(inscatteringColor * (1.0 - factor) + directional, factor);
+    // 주 pass 숨김(44.5f절 VC6c1 — UE IsExponentialFogRenderedInMain, CPU가 반사 capture가 아닌 view에만 켠다)이면
+    // 안개가 없다.
+    return fogDistances.w > 0.0 ? float4(0.0, 0.0, 0.0, 1.0) : float4(inscatteringColor * (1.0 - factor) + directional, factor);
 }
 
 // 카메라 → 수신점 벡터의 안개다(뺄 거리 없음 — 시작 거리만).

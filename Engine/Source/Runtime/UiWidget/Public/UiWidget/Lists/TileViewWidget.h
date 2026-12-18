@@ -18,6 +18,8 @@ protected:
     Result<SharedPtr<Element>>
     CreateView(Allocator& allocator, const SharedRef<TableRowSource>& source) noexcept override;
     void ApplyProperties(Element& element, PropertyApplyReport& report) noexcept override;
+    // 여러 열 배치라 잰 줄 높이를 받지 않는다(TileView는 Measured 배치를 InvalidArgument로 거절).
+    bool SupportsMeasuredRows() const noexcept override;
 
 private:
     ROCKS_PROPERTY(ReadOnly, Name = "tileWidth", Edit, Category = "List Entries",

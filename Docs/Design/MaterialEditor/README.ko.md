@@ -1,12 +1,12 @@
 # 머티리얼 에디터(MaterialEditor) 설계
 
-기준일: 2026-12-18, 개정 11. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
+기준일: 2026-12-18, 개정 17. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
 
 기준은 UE 5.8 Material Editor(`ED/MaterialEditor`)다. 목표는 UE와 같은 수준으로 실제 머티리얼을 만들 수 있는 편집기다. 축소하지 않는다(사용자 결정 2026-12-13). 화면 모양은 UE 구성을 따르되, 노드 그래프 그림은 NodeGraphProcessor처럼 깔끔하게 정돈한다(사용자 지시 2026-12-13, 3장).
 
 UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약어는 [NodeGraph](../NodeGraph/README.ko.md)와 같다(`ED/` = `Engine/Source/Editor/`).
 
-상태: **ME0·ME1a·ME1b 완료, ME1c1 완료(개정 11 — 5.8절)**. 결정은 모두 권장안이다. 다음은 ME1c2다.
+상태: **ME0·ME1a·ME1b 완료, ME1c1 완료(개정 11 — 5.8절), ME1c2a 완료(개정 13 — 5.10절), ME1c2b1 완료(개정 14·15 — 5.8절), ME1c2b1b 완료(개정 15·16 — 5.8절), ME1c2b2 완료(개정 17 — 5.8절 세부 6·7: 창 조각 문맥, 결과 노드는 복제 금지 능력으로 빠짐)**. 결정은 모두 권장안이다. 다음은 ME1c2c다.
 
 ## 장
 
@@ -16,7 +16,7 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | [02-EditorFrame](02-EditorFrame.ko.md) | 편집기 창·host·탭·툴바·명령·저장의 결정(MED1–MED13) |
 | [03-GraphLook](03-GraphLook.ko.md) | 그래프 화면 시각 정돈(GraphView 기본 모양 — MEG1–MEG8, ME0 범위, 대체되는 NodeGraph 결정) |
 | [04-Stages](04-Stages.ko.md) | 단계 ME0–ME9, 선행·막힘, 완료 기준, 화면 확인, 창 상태 표시줄 |
-| [05-ME1Details](05-ME1Details.ko.md) | ME1 세부: 하위 단계 ME1a–ME1d, 탭 줄 숨김, 저장 전 hook 표, 그래프 세션 닫기·셸 소유, 공개 에셋 편집기 host API(창 틀·메뉴·창마다 서랍·배치), EditorMaterial 모듈, 일반 에셋 만들기, 다른 세션 요청, 시험 |
+| [05-ME1Details](05-ME1Details.ko.md) | ME1 세부: 하위 단계 ME1a–ME1d, 탭 줄 숨김, 저장 전 hook 테이블, 그래프 세션 닫기·셸 소유, 공개 에셋 편집기 host API(창 틀·메뉴·창마다 서랍·배치), EditorMaterial 모듈, 일반 에셋 만들기, 다른 세션 요청, 시험 |
 
 ## 요약
 
@@ -46,9 +46,15 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | 3 | 2026-12-17 | ME0 완료(NodeGraph 11.4.10절, a061552ec). 5장 ME1 세부(리뷰 반영) — ME1a 기반(DockManager `SetHideTabWell`·선택 키 `hideTabWell`·탭 문맥 메뉴 "Hide Tabs", 셸 소유 `AssetPreSaveHooks`·의존 패키지는 열어 둠, `GraphEditing::CloseSessions`, 셸 `GraphCommands`·`GraphEditing` 소유, `EditorAssetSession::CreateAsset`), ME1b 공개 host(`RegisterAssetEditor`·창 틀·주 창과 같은 상태 표시줄·창마다 서랍·명령 항목 메뉴·Find in Asset Browser Ctrl+B·배치 `AssetEditor-<name>`), ME1c `EditorMaterial`(`MaterialCookCatalog` 재사용·지연 생성, 왼쪽 기둥 1:1, self-test 대상 옮김), ME1d 시험 텍스처·머티리얼 임포트·`/Game` 왕복. Inspector 숨길 필드 철회(노출 필드만 보이는 사실), Save As는 ME1에 넣지 않음 |
 | 4 | 2026-12-17 | ME1a 완료(ba2030791). 5장 ME1b를 하위 단계 ME1b1–ME1b3으로 나눔(5.7절 끝·5.10절), 공통 툴바 묶음 이름 `CommonActions`·Find in Asset Browser 명령 글(UE 이름) |
 | 5 | 2026-12-17 | ME1b1 완료(9c04d0293). ME1b2를 ME1b2a(host·메뉴 막대·명령)·ME1b2b(툴바·상태 표시줄)로 나눔, ME1b2 세부(5.7절 — 대표 객체 타입으로 편집기 고르기, 등록 목록·`AssetEditorListener`, 기본 공장, 창 공장 주입, 메뉴 등록과 Window·Tools·Help 부모, 명령 항목 글 바꾸기, 창 명령 목록은 공장이 만들어 `AssetEditorContent::commands`로 돌려줌) |
-| 6 | 2026-12-17 | ME1b2a 완료(5.7절 표). `AssetEditorDesc::name`은 `StringView`(등록부가 복사), 이름 중복은 타입이 달라도 AlreadyExists(5.7절 세부 2), release 때 공장 명령 목록을 창 Application에서 뗌 |
+| 6 | 2026-12-17 | ME1b2a 완료(5.7절 테이블). `AssetEditorDesc::name`은 `StringView`(등록부가 복사), 이름 중복은 타입이 달라도 AlreadyExists(5.7절 세부 2), release 때 공장 명령 목록을 창 Application에서 뗌 |
 | 7 | 2026-12-17 | ME1b2b 세부(5.7절 — 툴바 메뉴 `AssetEditor.DefaultToolBar` CommonActions, `ShellMenuToolBar`, `BuildShellStatusBar` 옮김, `ShellProgress` 영역 여럿, host Attach 재료). ME1b2b 완료 — Browse 뒤 구분선은 묶음 구분선이 맡음, 새 창 영역은 마지막으로 당긴 요약, `Shell.StatusBar.ToolBar`는 Attach 전 등록 |
 | 8 | 2026-12-17 | ME1b3을 ME1b3a(창마다 서랍 — 서랍 자리 목록, `ShellDrawers` 선택화, host `Services`)·ME1b3b(`displayName`, Window 탭 목록 동적 묶음, 배치 `EnableLayoutFiles`·release 직전 저장)로 나눔(5.7절 ME1b3 세부). ME1b3a 완료 — 서랍 재료 하나만이면 InvalidArgument, 주 창 자리는 늘 첫 자리, 서랍 층 공용 상수 |
 | 9 | 2026-12-17 | ME1b3b 구현 결정(5.7절 ME1b3 세부 11): 편집기 이름 한도 52바이트(배치 이름 한도 안), LayoutFile은 편집기 메뉴 기록에 늦게 만듦, `UserLayoutsDirectory` 공용, 창 entry가 표시 이름 복제, 탭 항목은 id 복사. ME1b3b 완료(ME1b 끝) — 탭 항목·묶음은 내용을 놓지 않은 창만, 등록이 빠지면 배치 파일을 놓음, 복원 호출 실패 창은 저장 안 함 |
-| 10 | 2026-12-17 | ME1c 세부(5.8절): ME1c1·ME1c2로 나눔, 코드 사실 정정(연결선 모양은 명령이 아닌 콤보, `RecenterEditor` 없음 → Home은 `SetView`, `MutableRegistry()` 추가, `HoleLayer` 종류 없음 → 셸 표 `TerrainLayerInfo` 줄). |
+| 10 | 2026-12-17 | ME1c 세부(5.8절): ME1c1·ME1c2로 나눔, 코드 사실 정정(연결선 모양은 명령이 아닌 콤보, `RecenterEditor` 없음 → Home은 `SetView`, `MutableRegistry()` 추가, `HoleLayer` 종류 없음 → 셸 테이블 `TerrainLayerInfo` 줄). |
 | 11 | 2026-12-18 | ME1c1 구현 결정(5.8절 ME1c 세부 6·8–12): `TerrainLayerInfo` 줄 색·분류, `ShellExtensions::AttachGraphEditing`·`Graphs()`로 Shutdown 세션 닫기, 클립보드는 ME1c2, self-test `CheckMaterialWindow`, Viewport 안내 글 줄바꿈·흐린 색·테마 여백, `M_DefaultSurface` 원본 노드 배치와 같은 id 재임포트, 공개 `MaterialEditorIds.h`, Details 분류 순서는 ME1c2. |
+| 12 | 2026-12-18 | ME1c2 세부(5.8절): ME1c2a·b·c로 나눔. 명령 셋 `Strata.MaterialEditor`(Home·연결선 Curve·Line 라디오 명령 — 동작 항목은 창 문맥이 없어 명령으로), 창 명령 목록, host `AssetEditorContent::elementCommands`(부모 셋 명령을 Map하지 못하는 사실 — 캔버스 GraphEditor 목록을 메뉴·툴바 문맥에만), Home은 `JumpToNode`(UE와 같이 결과 노드 선택), 툴바 묶음 이름 `MaterialTools`(UE), 아이콘 규칙. |
+| 13 | 2026-12-18 | ME1c2a 구현 결정(5.8절 ME1c2 세부 9): 편집기 self-check hook `AssetEditorDesc::selfCheck`·`ShellExtensions::RunAssetEditorSelfCheck`(셸 self-test가 GraphView를 모름 — 창 안 동작은 모듈이 검사), 창 공장 `bindings` 필수, 5.10절 ME1c2a 시험 위치(EditorTests 등록·host, self-test 창 동작). |
+| 14 | 2026-12-18 | ME1c2b 세부(5.8절): ME1c2b1(색)·ME1c2b2(클립보드)로 나눔. 노드 제목색은 UE `GetNodeTitleColor` 판정 순서를 UE 클래스 이름 테이블로 옮겨 `MaterialUnrealClassEntries`로 Rocks 종류에 닮. 핀은 UE 기본 모양(예전 HLSL 생성기 — 흰색, 마스크 출력 R·G·B·A 색, Substrate 색), 연결선 Fixed 흰색·Surface Substrate 색, hover 0.4. GraphView `SetPinColor`(종류·열쇠)·`wireTypeColors`(NodeGraph 개정 37). 창 조각 문맥 클립보드, `MaterialGraphSchema::CanPasteNode` 결과 노드 거부(머티리얼 세션 알림). 결과 노드 지우기 막기는 ME1c2c. 남는 차이(중복 매개변수·Named reroute·미리보기·비활성 입력 색)는 뒤 단계 |
+| 15 | 2026-12-18 | ME1c2b1 리뷰 반영(5.8절): 마스크 출력이 열쇠 R·G·B·A라는 코드 사실 정정(PixelDepth·SceneDepth·WorldPosition Z·DoubleVectorParameter X·Y·Z·W 등은 다름), 색 테이블 수명(catalog는 Initialize에서만 등록 — 스냅샷), 마스크 색 제외에 파생 클래스. ME1c2b1b 세부: UE 출력 마스크 테이블(생성), Substrate 핀 색(연결 안 됨만 보라·연산 입력 accent·BSDF 출력·함수 핀·결과 노드 흰색), 연결선 입력 쪽 판정. GraphView 연결 상태별 핀 색·노드별 핀 타입 색·4인자 `WireColor`(NodeGraph 개정 38). 5.10절 ME1c2b1b 시험 |
+| 16 | 2026-12-18 | 색 테이블 키를 Rocks 노드 종류 이름으로(5.8절 ME1c2b 세부 1, ME1c2b1b 세부 2·3 — 사용자 지적, Rocks 용어 규칙): UE 클래스 이름은 대응표(`MaterialNodeCatalog.json`)에만, 생성 결과는 대응표로 Rocks 종류로 옮김, 테이블 이름이 대응표에 없거나 겹치면 시험 실패·실행 중 Error 로그. ME1c2b1b 리뷰 반영(5.8절): 마스크 줄 동적 핀 표시(정적 줄은 동적 핀 노드도 정적 출력 확인), (종류, 열쇠) 중복, 연산 입력 Surface 입력 확인, BSDF·함수 테이블 시험, LayerOutput 제외 이유, 자리 노드 연결선 차이, ME1c2b 옛 규칙 대체 표시, `UnresolvedPinType` 색 등록 거부(NodeGraph 개정 39). 화면 확인: 축소 화면에서 제목 위 띠·구분선 최소 1 장치 픽셀(3장 MEG3) |
+| 17 | 2026-12-18 | ME1c2b2 세부(5.8절 세부 6·7, 5.9절, 5.10절): 결과 노드는 정의의 능력 플래그(`CanDuplicate`·`CanDelete` 없음 — UE `CanDuplicateNode`·`CanUserDeleteNode` 거짓)가 Copy·붙여넣기에서 빼므로 `MaterialGraphSchema::CanPasteNode`를 더하지 않음(옛 결정 대체, 머티리얼 세션 알림 없음, 개정 14 코드 사실 정정). 창 클립보드 재료(에셋 세션 없으면 InvalidArgument, 출처는 그래프 세션 에셋 id), release가 문맥을 먼저 뗌. 시험은 `MaterialEditor_ResultNodeIsNotDuplicable`과 self-check 복사·붙여넣기(노드 하나, 결과 노드 포함 전체) |

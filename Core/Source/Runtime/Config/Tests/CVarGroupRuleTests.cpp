@@ -2,7 +2,7 @@
 
 #include <Config/CVar.h>
 
-// CVar CVR5 리뷰 반영 시험이다(Docs/Design/CVarSystem.ko.md 10·11절): 묶음의 묶음 자기 참조·순환과
+// CVar CVR5 리뷰 반영 시험이다(Docs/Design/CVarSystem/README.ko.md 10·11절): 묶음의 묶음 자기 참조·순환과
 // 항목이 겹치는 두 묶음은 Register가 거부(GroupConflict), 코드 프리셋 값(범위 밖·정의되지 않은 묶음
 // 등급·출시 규칙의 개발 전용 변수)은 등록 순서와 무관하게 Error 한 번이고 펼치지 않는다, 묶음
 // 해결은 이력에 기대지 않는다(콘솔 값을 지우면 새 문맥과 같은 결과), 조합 검증 예산 + 묶음의 묶음이

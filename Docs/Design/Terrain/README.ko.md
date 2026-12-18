@@ -1,8 +1,8 @@
 # Rocks 지형(Terrain) 상세 설계
 
-기준일: 2026-12-18, 개정 80(TN3a 지형 충돌 component 구현 — 4.6절, 개정 이력은 13장).
+기준일: 2026-12-18, 개정 87(TN3c3 열기 검사 충돌 세부·리뷰 반영 — 4.6절 1·5, 개정 이력은 13장).
 
-이 문서 묶음은 [컴포넌트 도입](../ComponentCatalog/08-OutsideFolder.ko.md) 8.5절 선행 CR35(지형·식생) 가운데 **지형** 쪽의 상세 설계다. UE 5.8.4 Landscape(런타임 `Landscape`·에디터 `LandscapeEditor` 모듈)와 같은 기능을 런타임과 Strata 에디터 모두에 들인다. Rocks 이름은 **Terrain**이고 UE `Landscape`는 대응표(1.4절)와 근거에만 쓴다. 식생(Foliage 모드)은 이 문서 밖이다(6.7절).
+이 문서 묶음은 [컴포넌트 도입](../ComponentCatalog/08-OutsideFolder.ko.md) 8.5절 선행 CR35(지형·식생) 가운데 **지형** 쪽의 상세 설계다. UE 5.8.4 Landscape(런타임 `Landscape`·에디터 `LandscapeEditor` 모듈)와 같은 기능을 런타임과 Strata 에디터 모두에 들인다. Rocks 이름은 **Terrain**이고 UE `Landscape`는 대응 테이블(1.4절)과 근거에만 쓴다. 식생(Foliage 모드)은 이 문서 밖이다(6.7절).
 
 근거 문서:
 
@@ -14,9 +14,9 @@
 | 장 | 내용 |
 | --- | --- |
 | [1. 범위·목표·이름](01-ScopeNames.ko.md) | 완료 흐름, 들이는 것·미루는 것, UE ↔ Rocks 이름 대응, 용어, 경로 약어 |
-| [2. 데이터 모델](02-DataModel.ko.md) | Actor·component 구조, 크기 규칙, 편집 원천(정점 배열), 쿠킹 렌더 데이터, 공유 속성(UE 기본값), 칠 layer info, `TerrainInfo` |
+| [2. 데이터 모델](02-DataModel.ko.md) | Actor·component 구조, 크기 규칙, 편집 소스(정점 배열), 쿠킹 렌더 데이터, 공유 속성(UE 기본값), 칠 layer info, `TerrainInfo` |
 | [3. 렌더](03-Rendering.ko.md) | LOD 식·morph·이웃 LOD, 인스턴스 종류 `Terrain`·`TerrainVertexInput`, heightmap·weightmap 배치, 머티리얼 노드·조합 instance, 구멍, 스트리밍, CVar, 편집 표시 |
-| [4. 충돌·질의·내비](04-CollisionQueries.ko.md) | heightfield 충돌·칸 표지·구멍(Jolt patch), 물리 머티리얼, 높이 질의 API, 내비게이션 |
+| [4. 충돌·질의·내비](04-CollisionQueries.ko.md) | heightfield 충돌·칸 마커·구멍(Jolt patch), 물리 머티리얼, 높이 질의 API, 내비게이션 |
 | [5. edit layer](05-EditLayers.ko.md) | layer 종류·섞기 식, CPU 병합, 갱신 시점, `TerrainEditData` API, 칠 규칙, undo |
 | [6. spline·grass](06-SplinesGrass.ko.md) | 제어점·segment, 래스터 식, spline Actor, grass type·grass map·배치, foliage 경계 |
 | [7. 편집 모드와 화면](07-EditorMode.ko.md) | UE 모드 구조, Rocks에 없는 것, 편집 모드 틀 요구, `TerrainEditMode`, 패널·설정 기본값 |

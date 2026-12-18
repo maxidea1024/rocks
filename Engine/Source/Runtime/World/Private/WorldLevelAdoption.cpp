@@ -198,6 +198,16 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
         adoptedRecord->keepAlive = Move(options.keepAlive);
     }
 
+    // 주 Level이 된다(예약이 있었으면 풀린다 — 예약한 handle과 같은 WorldSettings라 유효 것은
+    // 그대로다). 레벨 listener가 Adopted 안에서 MainLevel()로 주 Level을 알아보도록 알림 앞에서
+    // 정한다(Docs/Design/Ignis 14.6.8절 — 볼륨 isBase). WorldSettings FinishSpawning과 유효 바뀜
+    // 알림은 아래 그래프를 고친 뒤 그대로다(Docs/Design/WorldSettings 2.5절).
+    if (options.main) {
+        mainLevel_ = level;
+        reservedLevel_ = {};
+        reservedWorldSettings_ = {};
+    }
+
     // 내비게이션에 레벨 데이터를 넘긴다(Docs/Design/Navigation 5.4절 — 편입이 확정된 뒤, Actor 시작
     // 앞. 데이터가 없어도 부른다).
     if (navigationSystem_ != nullptr) {
@@ -205,22 +215,20 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
     }
 
     // 레벨 listener도 같은 자리다(Docs/Design/Ignis 14.6.6절 — 조명 등록부가 자료를 올린다).
+    // 알린 Level만 Removing을 받는다.
+    if (LevelRecord* announced = FindLevelRecord(level); announced != nullptr) {
+        announced->announced = true;
+    }
+
     NotifyLevelListeners(level, LevelChange::Adopted);
 
     // --- 5. Actor 정리·부착 재구성(29.2절 3·5) ---
     RebuildActorBatchGraph(batch);
 
-    // 주 Level이 된다(예약이 있었으면 풀린다 — 예약한 handle과 같은 WorldSettings라 유효 것은
-    // 그대로다). 그래프를 고친 뒤 WorldSettings를 다른 Actor보다 먼저 FinishSpawning하고 알린 뒤
-    // 나머지를 깨운다 — 배치 Actor의 OnAwake가 맵의 값을 본다(Docs/Design/WorldSettings 2.5절).
+    // 그래프를 고친 뒤 WorldSettings를 다른 Actor보다 먼저 FinishSpawning하고 알린 뒤 나머지를
+    // 깨운다 — 배치 Actor의 OnAwake가 맵의 값을 본다(Docs/Design/WorldSettings 2.5절).
     uint32 settingsFailed = 0;
     const ObjectHandle settings = listedSettings.Value().first;
-    if (options.main) {
-        mainLevel_ = level;
-        reservedLevel_ = {};
-        reservedWorldSettings_ = {};
-    }
-
     if (const ActorRecord* settingsRecord = FindActorRecord(settings);
         settingsRecord != nullptr && settingsRecord->state == ActorState::Constructed) {
         if (!FinishSpawning(settings)) {

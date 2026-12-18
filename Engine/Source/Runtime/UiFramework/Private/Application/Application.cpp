@@ -11,7 +11,7 @@ namespace rocks::ui {
 namespace {
 
 constexpr LogCategory LogUiApplication{"UiFramework"};
-// 호스트 묶음에 다는 Application 소유자 표지다(주소만 쓴다 — 22.7a절).
+// 호스트 묶음에 다는 Application 소유자 마커다(주소만 쓴다 — 22.7a절).
 constexpr char ApplicationOwnerKind = 0;
 // 초점 위임(Element::FocusDelegate)을 따라가는 최대 횟수다(상자 안 상자 같은 중첩 — 순환 방어).
 constexpr uint32 MaxFocusDelegateDepth = 8;
@@ -134,6 +134,7 @@ Application::~Application() noexcept {
         // 요소가 묶음을 붙잡아 이 Application보다 오래 살 수 있다 — 소유자를 뗀다.
         host_->SetOwner(nullptr, nullptr);
         (void)host_->DiscardFrameActions();
+        (void)host_->DiscardLayoutActions();
         // 해석기를 뗀다(붙은 수를 내린다 — 이 Application이 해석기보다 먼저 사라지는 보통 순서).
         (void)SetAssetResolver(nullptr);
         // 공급자 delegate가 잡은 호스트 객체보다 Element가 오래 살 수 있다.
@@ -296,6 +297,7 @@ void Application::Shutdown() noexcept {
     if (host_) {
         // 닫는 앱에서는 프레임 동작(팝업 열기 등)을 하지 않는다(22.6절).
         (void)host_->DiscardFrameActions();
+        (void)host_->DiscardLayoutActions();
     }
 }
 
@@ -979,6 +981,12 @@ Result<void> Application::PrepareLayout(const Geometry& geometry, float layoutSc
     AdvanceToolTips();
     AdvanceAnalogRepeats();
     AdvanceDrags();
+    // 입력 처리 뒤·측정 전에 할 일이다(ViewModel 지연·매 프레임 결합 — 53.5.2절 8항). 결합이 바꾼
+    // 값이 이 배치에 든다.
+    if (host_) {
+        (void)host_->RunLayoutActions();
+    }
+
     SharedPtr<Element> root = root_;
     if (!root) {
         ReleaseInactiveTargets();
@@ -1184,7 +1192,7 @@ Result<void> Application::SetFocus(uint32 userId, const SharedPtr<Element>& requ
     // 키보드 툴팁 예약이 프레임 시각을 본다 — 암묵 시작 호스트면 프레임을 연다(20.3절).
     EnsureFrame();
     // 비활성 요소에는 직접 초점을 주지 않는다(UE SetUserFocus는 활성을 보지 않는다 — 20.5절,
-    // 47.6절 차이 표). 이미 쥔 초점은 비활성이 되어도 남는다(ReleaseInactiveTargets).
+    // 47.6절 차이 테이블). 이미 쥔 초점은 비활성이 되어도 남는다(ReleaseInactiveTargets).
     if (target && (!target->SupportsKeyboardFocus() || !IsFocusablePath(target.Get()))) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -1205,7 +1213,7 @@ Result<void> Application::SetFocus(uint32 userId, const SharedPtr<Element>& requ
     const bool outline = target && ResolveFocusOutline(*target, cause);
     // 같은 대상이면 알림 없이 원인·외곽선만 새 원인으로 바꾼다. UE SetUserFocus는 같은 위젯이면
     // 아무것도 바꾸지 않지만(SlateApplication.cpp 3026–3032행), Rocks 외곽선은 마지막 입력을
-    // 따른다(9장 UW4f1 — 47.6절 차이 표).
+    // 따른다(9장 UW4f1 — 47.6절 차이 테이블).
     if (previous.Get() == target.Get() && (target || index == focus_.Size())) {
         if (target) {
             const bool causeChanged = focus_[index].cause != cause;
@@ -1563,9 +1571,9 @@ Result<bool> Application::RouteKeyEvent(const KeyEvent& key,
 
         // 창 초점이면 창이 navigation 키를 바꾼다(UE SWindow::SupportsKeyboardFocus — 20.7절).
         // Tab은 첫 대상, Shift+Tab은 마지막 대상으로 가고(UE는 Shift+Tab에 머문다 — 47.6절 차이
-        // 표), 방향키는 출발 기하가 없어 옮기지 않는다(UE와 같다). 창 초점은 scope 없는 라우팅만
-        // 쓴다 — scope 라우팅(화면·팝업)은 처리 안 됨으로 돌려 범위의 주인이 정한다(20.8절 화면
-        // 초점 규칙, 게임 입력). 초점이 전혀 없으면 전역 명령만이다.
+        // 테이블), 방향키는 출발 기하가 없어 옮기지 않는다(UE와 같다). 창 초점은 scope 없는
+        // 라우팅만 쓴다 — scope 라우팅(화면·팝업)은 처리 안 됨으로 돌려 범위의 주인이 정한다(20.8절
+        // 화면 초점 규칙, 게임 입력). 초점이 전혀 없으면 전역 명령만이다.
         if (!down || !key.navigation || scope || !HasWindowFocus(userId)) {
             return Result<bool>::Success(false);
         }
@@ -2206,7 +2214,7 @@ Result<bool> Application::RoutePointerImpl(const PointerEvent& routed,
 
         // 빈 곳을 눌러도 초점은 두되 마우스 사용으로 바뀌었으니 외곽선은 끈다(UE는 창이 초점을
         // 가져가 외곽선이 사라진다 — SWindow.cpp 1783행. Rocks는 편집 중인 값의 확정을 피하려고
-        // 초점은 유지한다 — 47.6절 차이 표).
+        // 초점은 유지한다 — 47.6절 차이 테이블).
         // 초점 요소를 다시 정하지 않고(누름 중 떨어져 나갔거나 초점을 못 받게 됐을 수 있다) 원인을
         // Pointer로 바꾸고 외곽선만 끈다 — 외형 정리라 실패할 길이 없다.
         if (!chosen) {

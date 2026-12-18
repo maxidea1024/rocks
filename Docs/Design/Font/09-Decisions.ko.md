@@ -20,6 +20,6 @@
 | FD14 | 라이브러리 버전 | **확정(사용자 결정 2026-11-24):** 도입 시점 최신 안정판(FreeType 2.15.0·HarfBuzz 15.2.0·ICU 79.1·msdfgen 1.13.1·libpng 1.6.59), 하한은 UE 트리 최신판 | UE가 고른 판(HarfBuzz 2.4.0·ICU 64.1) | 하위호환 고려 없음 원칙, UE도 새 판을 트리에 들여 옮기는 중. 대가: UD3의 "UE와 줄바꿈·shaping 결과 일치"는 판 차이만큼 어긋날 수 있어, 시험 기준값은 UE 실행 덤프가 아니라 소스 근거 + 차이 목록으로 둔다(10.3절 FV2·FV4) |
 | FD15 | HarfBuzz 유니코드 함수 | ICU(`hb-icu`, `HAVE_ICU_BUILTIN`) — UE 12.2.0 빌드와 같다 | HarfBuzz 내장 UCD | ICU의 script 판정·문자 속성과 같은 Unicode 판을 쓴다 |
 | FD16 | LazyLoad 기본 | 처음 쓸 때 동기 읽기, `ui.font.async_lazy_load`로 비동기(편집기·Tryout 제외) | 늘 비동기 | UE 기본과 같다. 측정이 처음부터 맞다 |
-| FD17 | 설정 이름 | `ui.font.*`·`ui.text.*`, 각 마디는 `[a-z][a-z0-9_]*`(11.1절 대응표) | UE 이름 그대로(`Slate.*`·`UI.SlateSDFText.*`) | Rocks CVar·Config 이름 문법([Config](../ConfigSystem.ko.md) 132행, [CVar](../CVarSystem.ko.md) 164행), Slate는 UE 고유어 |
+| FD17 | 설정 이름 | `ui.font.*`·`ui.text.*`, 각 마디는 `[a-z][a-z0-9_]*`(11.1절 대응표) | UE 이름 그대로(`Slate.*`·`UI.SlateSDFText.*`) | Rocks CVar·Config 이름 문법([Config](../ConfigSystem.ko.md) 132행, [CVar](../CVarSystem/README.ko.md) 164행), Slate는 UE 고유어 |
 | FD18 | 미리 구운 글꼴 페이지 | 별도 Texture2D 패키지(`<Font>_Page<N>`), ImportRecord 소유자 = Font | UE처럼 Font 안 하위 Texture2D / 비 Asset 페이지 타입 신설 / AssetSystem 규칙 개정 | Rocks 규칙 "Asset의 Outer는 Package·패키지당 대표 에셋 하나"를 지키면서 텍스처 파이프라인을 그대로 쓴다. 다중 출력 임포트의 소유 관계(ImportOwner)가 이미 있다 |
 | FD19 | KerningOnly의 GPOS kerning | FreeType `TT_CONFIG_OPTION_GPOS_KERNING` 켬 | UE처럼 끔(GPOS만 있는 글꼴은 KerningOnly에서 kerning 없음) | 요즘 글꼴 대부분이 GPOS kerning만 가진다. UE와 결과가 다르므로 11.2절에 적는다 |

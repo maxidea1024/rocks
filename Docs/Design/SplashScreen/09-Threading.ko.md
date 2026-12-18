@@ -10,7 +10,7 @@
 |---|---|
 | `Show`·`Hide`·`Suspend`·`Resume`·`State`·소멸 | 호스트 본문 스레드 하나(Show를 부른 스레드) |
 | `SetText` | 아무 스레드(작은 잠금 + 갱신 알림) |
-| `SplashStatusSource::poll`·`release` | 스플래시 스레드(Windows)·메인 스레드(macOS). 원천은 다른 스레드와 함께 불려도 안전해야 한다 |
+| `SplashStatusSource::poll`·`release` | 스플래시 스레드(Windows)·메인 스레드(macOS). 소스는 다른 스레드와 함께 불려도 안전해야 한다 |
 | 대화상자 hook(9.5절) | 아무 스레드, 잠금 없음 |
 
 ### 9.2 Windows
@@ -19,8 +19,13 @@
 - 스플래시 스레드: `SetThreadDpiAwarenessContext(PER_MONITOR_AWARE_V2)` → `CoInitializeEx(APARTMENTTHREADED)` → 이미지 디코딩·배율 맞춤 → 글꼴 → `CreateWindowExW(WS_POPUP)`(게임 `WS_EX_TOOLWINDOW`, Strata `WS_EX_APPWINDOW` + 창 제목 = Title 칸) → DWM 둥근 모서리 → 생성 완료 이벤트 → 루프. 실패하면 스플래시 스레드가 `LogSplash` Warning(사유·원본 OS 오류·실패한 호출 이름)을 남기고 상태를 `Failed`로 한 뒤 끝난다. 시작은 계속된다.
 - **DPI는 스레드 단위다.** 스레드 DPI 문맥은 그 스레드가 만든 창에만 적용되므로, 프로세스의 DPI 모드와 무관하게 스플래시가 선명하고 주 창 동작을 바꾸지 않는다. 프로세스 per-monitor v2와 `Window`의 `WM_DPICHANGED` 처리는 PlatformWindow의 별도 작업이다(18절).
 - 루프는 `MsgWaitForMultipleObjectsEx(0개, 제한 시간 = 다음 갱신까지, QS_ALLINPUT, MWMO_INPUTAVAILABLE)` → 메시지 처리 → 시각이 되면 `poll`·모델 갱신·바뀐 영역 무효화다. UE의 1/60 s 고정 Sleep을 쓰지 않는다.
-- Strata 창은 끌어서 옮길 수 있다(`WM_NCHITTEST` → `HTCAPTION`, UE와 같다). 게임은 옮기지 않는다.
-- `Hide`: 생성 완료 이벤트를 기다리고(창이 생기기 전 Hide의 교착 방지 — UE와 같다), 창이 있으면 `WM_CLOSE`를 보낸 뒤 스레드를 join하고 원천의 `release`를 부른다. 창·DIB·글꼴은 스플래시 스레드가 지운다. 멱등이다.
+- **끌어서 옮기기(개정 10).** 모든 스플래시 창은 끌어서 옮길 수 있다(`WM_NCHITTEST` → `HTCAPTION`). UE는 에디터만 옮기지만(`WITH_EDITOR`), Rocks는 사용자 요구로 게임·엔진 프로그램도 옮긴다 — 최소 표시 시간과 긴 시작 동안 다른 창을 가리면 치울 수 있어야 한다(SPD17).
+  - 끄는 동안 스플래시 스레드는 OS의 모달 이동 루프(`DefWindowProc` 안) 에 머문다. 그래서 루프 한 바퀴(대기 문자·소스 당기기·모델·그리기)를 presenter가 부를 수 있는 **step 콜백**으로 떼어 두고, `WM_ENTERSIZEMOVE`에서 `SetTimer(kSplashMoveTickInterval` 16 ms — 실제 간격은 시스템 타이머 해상도 때문에 약 16–31 ms)`, `WM_TIMER`마다 step, `WM_EXITSIZEMOVE`에서 `KillTimer`한다. 끄는 중에도 문구·막대가 갱신된다.
+  - step이 닫기(Hide)나 숨기기(Suspend) 요청을 보면 `ReleaseCapture()`로 이동 루프를 끝낸다(OS가 capture를 잃으면 이동을 멈춘다). 그래서 사용자가 버튼을 누르고 있어도 `Hide`의 join은 약 두 tick(≈32 ms) 안에 풀린다 — 끄는 동안 호스트가 막히지 않는다. 이동 중의 step은 숨기기 요청을 창에 반영하지 않는다(요청을 보면 이동만 끝내고, 숨기기는 바깥 루프가 한다 — 이동 루프 안에서 창을 숨기지 않는다).
+  - 제목 영역을 누른 뒤 마우스를 움직이지 않으면 `DefWindowProc`가 끌기 판정으로 약 0.5 s 스레드를 붙잡는다(`WM_ENTERSIZEMOVE` 전이라 tick이 없다). `WM_NCLBUTTONDOWN`이 `HTCAPTION`이면 현재 커서 자리로 `WM_MOUSEMOVE`를 미리 보내(`PostMessage`) 판정을 바로 끝낸다(SDL과 같은 방법) — 누르자마자 이동 루프에 들어가 tick이 돈다.
+  - 다른 배율의 모니터로 옮기면 `WM_DPICHANGED`가 오지만 크기를 바꾸지 않는다(창을 만들 때의 배율 그대로 — 이미지·글꼴을 다시 만들지 않는다. UE도 다시 맞추지 않는다). 시작 화면은 몇 초 보이는 창이라 다시 맞추는 비용(재디코딩·DIB·글꼴)에 비해 얻는 것이 적다.
+  - 클릭하면 스플래시 창이 활성 창이 된다(OS 기본). 주 창 넘기기(9.4절)는 `ShowAndActivate`로 주 창을 앞으로 가져오므로 달라지지 않는다.
+- `Hide`: 생성 완료 이벤트를 기다리고(창이 생기기 전 Hide의 교착 방지 — UE와 같다), 창이 있으면 `WM_CLOSE`를 보낸 뒤 스레드를 join하고 소스의 `release`를 부른다. 창·DIB·글꼴은 스플래시 스레드가 지운다. 멱등이다.
 - `Suspend`·`Resume`: 창을 숨기고 다시 보인다(`SW_HIDE`·`SW_SHOWNA` 메시지). 갱신은 계속한다.
 - **시험 seam.** presenter(창·디코딩·그리기)는 인터페이스 뒤에 있고, 시험은 시험 접근 헤더(TestAccess 규칙)로 가짜 presenter를 넣는다. 가짜 presenter는 생성 gate·그리기 기록을 가져 14절 시험 8이 OS 창 없이 돈다.
 

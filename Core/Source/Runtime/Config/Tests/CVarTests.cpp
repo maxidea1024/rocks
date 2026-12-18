@@ -2,7 +2,7 @@
 
 #include <Config/CVar.h>
 
-// CVar CVR1 시험이다(Docs/Design/CVarSystem.ko.md 4·5·19절): 핸들이 상수 초기화되는지(constinit),
+// CVar CVR1 시험이다(Docs/Design/CVarSystem/README.ko.md 4·5·19절): 핸들이 상수 초기화되는지(constinit),
 // 1·4절 예시가 컴파일되는지, 등록과 번호(멱등·프로세스 공유 번호·이름 충돌·영역·지역 핸들·한꺼번에
 // 검사), 등록한 변수에 층 값이 닿는지(대기 값·범위 보정·Validate·enum 이름 — ADL 표와 리플렉션
 // enum), 성질 플래그(부팅 고정·치트·콘솔 읽기 전용·사용자 설정). 컴파일 실패 사례는 Rocks.ToolTests

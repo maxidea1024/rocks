@@ -90,7 +90,7 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
 }
 
 Renderer::~Renderer() {
-    // 장면이 먼저 메시·머티리얼 사용자 수를 내린다(표 검사와 맞춘다).
+    // 장면이 먼저 메시·머티리얼 사용자 수를 내린다(테이블 검사와 맞춘다).
     for (UniquePtr<RenderScene>& scene : scenes_) {
         scene->Clear(meshes_, materials_);
     }
@@ -115,8 +115,8 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
 
     RenderScene& scene = *scenes_[found.Value()];
     GpuScene& gpuScene = *gpuScenes_[found.Value()];
-    // 장면 행·메시 표 용량을 먼저 확보한다(할당 실패면 packet 전체가 바뀌지 않는다 — 22.3절 개정
-    // 23).
+    // 장면 행·메시 테이블 용량을 먼저 확보한다(할당 실패면 packet 전체가 바뀌지 않는다 — 22.3절
+    // 개정 23).
     if (auto reserved = scene.Reserve(packet.changes); !reserved) {
         return reserved;
     }
@@ -528,7 +528,7 @@ namespace {
 
 // sky light capture 노출의 2 지수(UE r.EyeAdaptation.CachedLightingPreExposure 4 — real-time만)와
 // capture 근평면(UE GReflectionCaptureNearPlane 5 cm)이다.
-// 반사 축 낮춤 표지의 bit 시작(GI 축은 0부터 — 35.2절 RS11a)이다.
+// 반사 축 낮춤 마커의 bit 시작(GI 축은 0부터 — 35.2절 RS11a)이다.
 constexpr uint32 IndirectLoweringReflectionShift = 8;
 constexpr int32 SkyLightCaptureExposureLog2 = 4;
 constexpr double SkyLightCaptureNearPlane = 5.0;
@@ -690,7 +690,8 @@ void Renderer::BuildSkyLightFrame(RenderScene& scene) noexcept {
     }
 
     const RenderHeightFogDesc& fog = scene.Lights().HeightFog();
-    if (fog.present) {
+    // 실시간 capture는 안개의 실시간 capture 표시를 본다(44.5f절 VC6c1 — UE FogRendering.cpp:135).
+    if (fog.present && (!skyLight_.desc.realTimeCapture || fog.visibleInRealTimeSkyCaptures)) {
         skyLight_.fog = true;
         skyLight_.fogConstants =
             ComputeHeightFogConstants(fog, sky.capturePosition.z, HeightFogSunOf(scene.Lights()),
@@ -1074,6 +1075,8 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         result.fogConstants = ComputeHeightFogConstants(fog, result.view.cameraLocation.z,
                                                         HeightFogSunOf(scene.Lights()),
                                                         HeightFogAtmosphereOf(scene.Lights()));
+        // 주 pass 숨김(44.5f절 VC6c1)은 반사 capture view가 아닐 때만이다.
+        ApplyHeightFogVisibility(result.fogConstants, fog, reflectionCapture);
     }
 
     // 볼륨 안개(40.5b절 VF2 — UE ShouldRenderVolumetricFog·SetupVolumetricFogGlobalData)다.
@@ -1163,7 +1166,8 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     {
         const RenderLightTable& cloudLights = scene.Lights();
         const RenderVolumetricCloudDesc& cloud = cloudLights.VolumetricCloud();
-        result.volumetricCloud = cloud.present && cloud.renderInMainPass &&
+        // 반사·sky capture view는 구름의 주 pass 마커를 보지 않는다(44.5f절 VC6c2 — UE :2905).
+        result.volumetricCloud = cloud.present && (cloud.renderInMainPass || reflectionCapture) &&
                                  volumetricCloud_.enabled && result.view.lighting &&
                                  !cloud.material.IsNull();
         result.volumetricCloudMaterial = cloud.material;
@@ -1181,9 +1185,12 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         }
 
         result.volumetricCloudSettings = volumetricCloud_;
+        // capture view는 직접 배치다(44.5f절 VC6c2 — 추적 크기 = view 크기).
         result.volumetricCloudTraceSize =
-            VolumetricCloudRenderTargetOf(result.view.renderSize, result.volumetricCloudMode, 0u)
-                .traceSize;
+            reflectionCapture ? VolumetricCloudDirectTargetOf(result.view.renderSize).traceSize
+                              : VolumetricCloudRenderTargetOf(result.view.renderSize,
+                                                              result.volumetricCloudMode, 0u)
+                                    .traceSize;
         result.volumetricCloudConstants = VolumetricCloudConstants{};
         // 구름 그림자 맵(44.5d절 VC4)은 주 pass 그리기와 따로 본다.
         result.volumetricCloudShadow = false;
@@ -1227,6 +1234,8 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
             VolumetricCloudViewInputs cloudView;
             cloudView.cameraLocationCm = result.view.cameraLocation;
             cloudView.traceSize = result.volumetricCloudTraceSize;
+            // 반사 표본 수(44.5f절 VC6c2 — UE :2352–2362)다.
+            cloudView.reflection = reflectionCapture;
             for (uint32 index = 0; index < RenderAtmosphereLightCount; ++index) {
                 if (const RenderLightDesc* light = cloudLights.AtmosphereLight(index)) {
                     cloudView.lights[index].enabled = true;
@@ -1244,7 +1253,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         }
     }
 
-    // sky atmosphere view 값·상수(28.5절 RS5d2 — 대기 광원은 장면 광원 표가 고른다)다.
+    // sky atmosphere view 값·상수(28.5절 RS5d2 — 대기 광원은 장면 광원 테이블이 고른다)다.
     const RenderSkyAtmosphereDesc& atmosphere = scene.Lights().SkyAtmosphere();
     result.skyAtmosphere = atmosphere.present;
     result.skyAtmosphereMainPass =
@@ -1262,7 +1271,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
             ComputeSkyAtmosphereConstants(atmosphere, result.skyAtmosphereView, atmosphereLights);
         // 반사 capture view는 대기를 주 pass에 그리지 않아도 표면 AP를 준다(UE
         // RenderingReflectionCaptureMask — SkyAtmosphereCommon.ush:54). AP CS의 Mie·Rayleigh 분리
-        // 표지(44.5f절 VC6a2)는 UE처럼 장면 구름 값으로 정한다.
+        // 마커(44.5f절 VC6a2)는 UE처럼 장면 구름 값으로 정한다.
         uint32& flags = result.skyAtmosphereConstants.atmosphereFlags.x;
         flags |= reflectionCapture ? SkyAtmosphereFlagAerialPerspectiveOnSurfaces : 0u;
         flags |= VolumetricCloudWantsSeparatedAerialPerspective(scene.Lights().VolumetricCloud(),
@@ -1279,7 +1288,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     result.constants.lightGridZParams = {static_cast<float>(gridLayout.zParams.b),
                                          static_cast<float>(gridLayout.zParams.o),
                                          static_cast<float>(gridLayout.zParams.s), 0.0f};
-    // 반사 capture 상수(30.3절 RS7b3): capture view 표지(AddReflectionCaptureViews가 1로), capture
+    // 반사 capture 상수(30.3절 RS7b3): capture view 마커(AddReflectionCaptureViews가 1로), capture
     // 수, 데이터 시작, cube 최대 mip(log₂N)이다.
     result.constants.reflectionCaptureParameters = {
         reflectionCapture ? 1u : 0u, result.lightGrid.captureCount,

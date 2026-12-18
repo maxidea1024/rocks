@@ -296,6 +296,7 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
   - fog pass PS가 해석 안개(F) 뒤, 볼륨 안개 결합 전에 F = (LFV.rgb + F.rgb·LFV.a, LFV.a·F.a)로 얹는다(UE `RenderDuringHeightFogPass` 경로).
   - 볼륨 안개가 없으면 UE 기본 경로(fog 뒤에 별도 splat pass를 블렌드)와 결과가 같다. 둘 다 (S·Fa + Frgb)·La + Lrgb로 같은 식이다.
   - 볼륨 안개가 있으면 순서가 다르다. Rocks는 LFV 위에 볼륨 안개를 결합하고, UE splat은 볼륨 안개 위에 LFV를 얹는다. LFV2가 LFV에서 볼륨 구간을 빼면 두 순서의 결과가 같아진다. LFV1에서는 볼륨 안개와 LFV가 겹치는 구간이 UE 기본 경로와 다를 수 있다(주의).
+  - **UE 순서로 정정(개정 449 — 44.5f절 VC6c1에서 찾음).** 위 주의를 없앤다. fog pass PS는 UE처럼 볼륨 주입(`bFogComposeLocalFogVolumes`)일 때만 LFV를 볼륨 안개 결합 전에 얹는다. 아니면 UE 독립 LFV pass(R/DeferredShadingRenderer.cpp:3826–3839)처럼 볼륨 안개 결합·광선 축 가림 뒤 맨 위에 얹는다(UE splat은 광선 축 가림을 쓰지 않는다). 볼륨 안개가 없으면 결과가 같다. 이 차이는 height fog 주 pass 숨김(VC6c1 — UE `CombineVolumetricFog`가 fog pass 결과를 (0, 1)로 버린다)에서 드러났다: UE에서는 볼륨 주입이 꺼져 있으면 LFV가 남는다. VC6b 구름 늦은 안개(`VolumetricCloudComposeFogOver`)는 이미 이 순서다.
   - view에 height fog가 없어도 LFV가 있으면 fog pass를 돈다(해석 안개 = (0, 1)).
   - 투명 물체에는 적용하지 않는다(UE `r.LocalFogVolume.ApplyOnTranslucent` 기본 0 — 읽기 전용 project 설정, 후속).
   - 볼륨 안개 voxel화와 볼륨 구간 제외(`ExcludeDistance`)는 LFV2다. LFV1은 볼륨 안개가 켜져 있어도 해석 평가만 한다(UE `RenderIntoVolumetricFog` 0과 같다).
@@ -371,7 +372,7 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
     - (7) 볼륨 안개 켬, 지역 안개 없음: 기준이다.
     - (8) 볼륨 안개 켬, 볼륨 주입 켬: 볼륨 A 중심 픽셀이 CPU 열 참조(지역 안개 매질 포함)와 같다(장면 Y와 같은 허용치). 볼륨 밖 tile 픽셀은 (7)과 같다(±1 — 볼륨 바깥 froxel은 매질이 같다).
     - (9) `max_density_into_volumetric_fog` 0: 볼륨 A가 볼륨 구간 안이라 해석 평가도 빠진다. 화면이 (7)과 같다(±1).
-    - (10) `render_into_volumetric_fog` 0: LFV1 경로다. 볼륨 A 중심 픽셀이 CPU(해석 LFV를 볼륨 안개 아래에 합성)와 같고 (8)과 다르다.
+    - (10) `render_into_volumetric_fog` 0: 볼륨 A 중심 픽셀이 CPU(해석 LFV를 볼륨 안개 위에 합성 — 개정 449, 그 전에는 아래)와 같고 (8)과 다르다.
 - **UE와 다른 점(주의).** 제외 거리 cos 문턱(위)만 다르다. 인스턴스 값 fp32는 LFV1과 같다.
 - **구현 기록(개정 407, push cc0028802).**
   - 셰이더: `Fog/LocalFogVolumeCommon.rsh`에 `LocalFogVolumeInVolumetricFog`·`LocalFogVolumeFroxelMedium`을 더했다. `LocalFogVolumeContribution`이 볼륨 안개 제외 거리를 인자로 받는다(머리 4.x가 0이면 쓰지 않는다). `VolumetricFog.rsf` MaterialSetup이 주입이면 매질을 더한다. 볼륨 안개 파라미터 구조체에 `localFogVolumeData`·`localFogVolumeTiles`를 더했고 MaterialSetup만 묶는다.

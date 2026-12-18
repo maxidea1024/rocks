@@ -74,7 +74,7 @@ UE MVVM 플러그인의 구조를 따른다(`Engine/Plugins/Runtime/ModelViewVie
 - **생성 방식:** 수동·인스턴스 생성·전역 모음·속성 경로·해석기·문맥(`MVVMBlueprintViewModelContext.h:19-33`).
 - **방향:** 한 번(→ 대상)·단방향(→ 대상)·양방향·단방향(→ 원천)(`Types/MVVMBindingMode.h:10-17`). 양방향 바인딩에는 변환 함수를 허용하지 않는다(UE 컴파일 오류, `MVVMViewBlueprintCompiler.cpp:797-799`).
 - **실행 시점:** 즉시·프레임 끝 지연(그리기 전)·매 프레임·자동(여러 필드에서 촉발되면 지연, 아니면 즉시)(`Types/MVVMExecutionMode.h`).
-- **저장:** 원천·대상 필드 경로(CU4)와 변환 함수 참조를 에셋에 저장하고 cook에서 해석·검증한다. 통지가 없는 원천은 경고한다(UE "will only trigger ONCE").
+- **저장:** 원천·대상 필드 경로(CU4)와 변환 함수 참조를 에셋에 저장하고 cook에서 해석·검증한다. 통지가 없는 원천은 한 번 결합(`OneTime`)이 아니면 오류다(UE는 경고 "will only trigger ONCE" — Rocks는 갱신된다고 믿은 결합이 조용히 멈추지 않게 오류로 둔다, 53.5.3절).
 - **UE와 다른 점:** 변환 함수는 Blueprint 그래프 대신 C++ 또는 Sparks의 리플렉션된 함수(CU2)다. 컨트롤러 멤버는 순수·const, 라이브러리 함수는 정적·순수여야 하며(UE `MVVMBlueprintViewConversionFunction.cpp:31-61`), 다중 인자는 인자별 원천 경로를 가진다. 프로젝트 허용 목록으로 사용 가능한 함수를 제한한다. CU2는 순수·const 표지를 제공해야 한다.
 
 ### 5.6 UI 애니메이션

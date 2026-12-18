@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AssetTextSource/PrefabArchetypeTexts.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
@@ -54,6 +55,12 @@ struct PrefabOverrideTextInput {
     StringView asset;
     StringView file;
     reflection_text::TextReferenceResolver* resolver = nullptr;
+    // 미리 센 빼기 키다(GatherPrefabArchetypeTexts — 빌림). 비면 함수가 기준·nested 원형을 스스로
+    // 센다. 주면 기준 원형 하나 다음 nested 원형마다 하나(같은 차례 — 같은 원형이 여러 칸이면 같은
+    // 키를 거듭 줘도 된다)이고, 수가 `1 + nested.Size()`가 아니거나 null 원소가 있거나 칸의
+    // Archetype()이 그 칸의 원형(archetype·nested[i])과 다르면 InvalidArgument다. 결과는 주든 안
+    // 주든 같다.
+    Span<const PrefabArchetypeTexts* const> archetypeTexts;
 };
 
 // 집합 자리 글자로 쓰는 variant 집합의 이름이다(PrefabAsset.overrides).
@@ -67,14 +74,15 @@ inline constexpr StringView PrefabVariantOverrideSite = "Variant";
 // 노드도 없으면(그 클래스 기본값 문구는 record에 Text가 없어도 생긴다) 펼치지 않고 성공(아무것도
 // 붙이지 않는다). (2) ExpandPrefabOverrideSet — 적용하지 못한 항목(편집기 펼치기의
 // ResolveIssues — 고아·검토)은 게임에 나오지 않으므로 모으지 않고 Warning 로그 한 줄을 남긴다. (3)
-// 기준 원형·nested 원형(같은 원형은 한 번)·펼친 원형을 각각 임시 Registry에 PrefabGraphStage로 올려
-// root마다 모은다(편집 기본값, 모르는 형은 건너뛰지 않는다). (4) 펼친 원형 결과에서 기준·nested
-// 결과와 (id, 원문)이 같은 문구와 같은 키의 코드 문구 쓰임을 뺀다.
+// 기준 원형·nested 원형(같은 원형은 한 번 — input.archetypeTexts를 주면 그 키를 쓰고 올리지
+// 않는다)·펼친 원형을 각각 임시 Registry에 PrefabGraphStage로 올려 root마다 모은다(편집 기본값,
+// 모르는 형은 건너뛰지 않는다). (4) 펼친 원형 결과에서 기준·nested 결과와 (id, 원문)이 같은 문구와
+// 같은 키의 코드 문구 쓰임을 뺀다.
 //
-// 오류: 입력 위반 InvalidArgument(로그 없음 — 부르는 쪽 계약 위반), 집합 payload 손상
-// CorruptData, 펼치기의 오류, 원형 올리기의 오류(표의 미등록 형 NotFound 등), 모으기의 오류, 할당
-// 실패 OutOfMemory — 입력 위반 밖의 실패는 집합 자리·에셋을 담은 Error 로그 한 줄을 남긴다.
-// 실패하면 out의 뒤쪽은 정하지 않는다(부르는 쪽은 그 에셋을 실패로 본다).
+// 오류: 입력 위반(archetypeTexts 계약 포함) InvalidArgument(로그 없음 — 부르는 쪽 계약 위반), 집합
+// payload 손상 CorruptData, 펼치기의 오류, 원형 올리기의 오류(테이블의 미등록 형 NotFound 등),
+// 모으기의 오류, 할당 실패 OutOfMemory — 입력 위반 밖의 실패는 집합 자리·에셋을 담은 Error 로그 한
+// 줄을 남긴다. 실패하면 out의 뒤쪽은 정하지 않는다(부르는 쪽은 그 에셋을 실패로 본다).
 //
 // 스레드: 부르는 스레드가 types와 임시 Registry의 소유 스레드다(다른 Registry의 접근 scope 안에서
 // 불러도 된다 — 임시 Registry scope를 스스로 연다).

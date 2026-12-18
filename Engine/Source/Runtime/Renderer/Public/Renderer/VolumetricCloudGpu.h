@@ -101,7 +101,7 @@ AddCloudSkyAoMapAccess(const GraphTexture (&maps)[VolumetricCloudShadowMaxLights
                        GraphPassAccesses& accesses) noexcept;
 
 // 합성 PS의 늦은 안개 자원이다(44.5f절 VC6b — height fog pass와 같은 것: 먼 하늘빛 LUT, 볼륨 안개
-// 적분 볼륨, 지역 안개 볼륨 머리·볼륨 값 buffer·tile 목록·sky 조도 SH). 늦은 안개가 꺼져도 모두
+// 적분 볼륨, 지역 안개 볼륨 헤더·볼륨 값 buffer·tile 목록·sky 조도 SH). 늦은 안개가 꺼져도 모두
 // 있어야 한다(빈 대체 — 셰이더가 읽지 않는다).
 struct VolumetricCloudComposeFogInputs {
     GraphTexture distantSkyLightLut;
@@ -144,9 +144,14 @@ struct VolumetricCloudTraceInputs {
     // 분리 AP 볼륨(VC6a2 — 분리하지 않으면 읽지 않는 자리)이다.
     GraphTexture aerialPerspective;
     GraphTexture aerialPerspectiveSeparated;
-    // 볼륨 안개 적분 볼륨(44.5f절 VC6b — 추적 안 적용, 끄면 빈 볼륨 — 구름 안개 표지가 꺼지면 읽지
+    // 볼륨 안개 적분 볼륨(44.5f절 VC6b — 추적 안 적용, 끄면 빈 볼륨 — 구름 안개 마커가 꺼지면 읽지
     // 않는다)이다.
     GraphTexture volumetricFogIntegrated;
+    // 직접 배치(44.5f절 VC6c2 — 반사·sky capture view)의 장면 색이다. 있으면 추적 PS가 여기에 바로
+    // 섞고(rgb = src + dst × src.a, a = dst.a × src.a — UE BF_One·BF_SourceAlpha, 알파
+    // BF_Zero·BF_SourceAlpha) 깊이 출력은 버리는 임시 대상(UE Cloud.DummyDepth)이며, 결과
+    // (VolumetricCloudTraceTargets)는 비어 있다. halfDepth는 이때 장면 깊이다.
+    GraphTexture directSceneColor;
 };
 
 // 재구성 pass 입력이다(44.5c절 VC3): 이번 추적 결과 둘, 직전 재구성 결과 둘(history가 없으면 null —
@@ -210,7 +215,7 @@ AddVolumetricCloudSkyAoFilterPass(RenderGraph& graph, PipelineCache& cache, Shad
                                   const VolumetricCloudSkyAoFilterConstants& constants) noexcept;
 
 // 합성 pass를 넣는다: 장면 색 = 장면 색 × 투과율 + 휘도(One·SrcAlpha, rgb만). 원본은 1/2 크기다.
-// 구름 상수의 늦은 안개 표지(44.5f절 VC6b)가 켜지면 합성 표본에 안개를 덮는다(fog 자원 — 모두
+// 구름 상수의 늦은 안개 마커(44.5f절 VC6b)가 켜지면 합성 표본에 안개를 덮는다(fog 자원 — 모두
 // 있어야 한다, null이면 InvalidArgument). 공유 상수 묶음에 Fog slot이 있어야 한다.
 ROCKS_RENDERER_API Result<void>
 AddVolumetricCloudComposePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,

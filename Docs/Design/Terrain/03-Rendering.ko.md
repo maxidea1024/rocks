@@ -36,7 +36,7 @@ TerrainComponent ─ TerrainRenderDesc(값) ─▶ RenderTerrainScene ───�
                                                                       편집 갱신은 RenderBlob             그리기 항목(공유 index)
 ```
 
-- **`TerrainRenderDesc`**(값, `RenderData`에 둔다 — 요청 TNR1): LOD 그룹 키(같은 키의 component가 한 LOD 격자를 쓴다 — TND16), component 격자 좌표(LOD 그룹 좌표), 크기 3값, heightmap 텍스처(byte 출처와 scale·bias), weightmap 목록, LOD별 머티리얼(조합 instance 또는 런타임 instance), 구멍 머티리얼, LOD 설정(3.1절 1의 결과 — 값 표), component LOD bias(스트리밍 첫 mip — 3.1절 4), 그림자·custom depth·표시 거리 표지, bounds, `mipToMipMaxDeltas`.
+- **`TerrainRenderDesc`**(값, `RenderData`에 둔다 — 요청 TNR1): LOD 그룹 키(같은 키의 component가 한 LOD 격자를 쓴다 — TND16), component 격자 좌표(LOD 그룹 좌표), 크기 3값, heightmap 텍스처(byte 출처와 scale·bias), weightmap 목록, LOD별 머티리얼(조합 instance 또는 런타임 instance), 구멍 머티리얼, LOD 설정(3.1절 1의 결과 — 값 테이블), component LOD bias(스트리밍 첫 mip — 3.1절 4), 그림자·custom depth·표시 거리 마커, bounds, `mipToMipMaxDeltas`.
 - **LOD 계산 자리.** 렌더 lane, view마다, component마다 3.1절 2·3 식 그대로(TND8 — 강제 우선순위 포함). 결과는 LOD 그룹마다 component 격자 크기의 float 버퍼(view 하나 = 한 덩어리)로 올리고 정점 셰이더가 읽는다. component 수가 많으면 Task로 나눈다(UE `r.LandscapeUseAsyncTasksForLODComputation`).
 - **정점 입력 타입 `TerrainVertexInput`**(RenderBase 10.2절 등록): stream 하나, `UByte4`(x, y, subX, subY — `GraphicsTypes/VertexFormat.h:55`에 이미 있다). 셰이더 `.rsh`는 3.1절 4의 `CalcLOD`·`GetSectionLod`·morph와 같은 식이다.
 - **공유 index buffer.** (subsection 정점 수, subsection 수)마다 하나, LOD별 범위. 렌더러 공용 자원 캐시에 둔다.
@@ -62,10 +62,10 @@ TerrainComponent ─ TerrainRenderDesc(값) ─▶ RenderTerrainScene ───�
 | `UMaterialExpressionLandscapeGrassOutput` | `Terrain.GrassOutput` | grass type마다 밀도 출력(6장) |
 | `UMaterialExpressionLandscapePhysicalMaterialOutput` | `Terrain.PhysicalMaterialOutput` | GPU 물리 머티리얼(후속 TN15 — 그 전에는 노드를 받되 쿠킹 Warning) |
 
-- **정적 파라미터.** 조합 instance가 칠 layer마다 (이름, weightmap 번호)를 정적 파라미터로 갖는다. Rocks 머티리얼 정적 파라미터 표(머티리얼 [9장](../MaterialSystem/09-Parameters.ko.md) 9.3절)에는 "지형 layer weight" 종류가 없다(UE 표 9.1절에만 있다 — `FStaticTerrainLayerWeightParameter`). 요청 TNR4.
+- **정적 파라미터.** 조합 instance가 칠 layer마다 (이름, weightmap 번호)를 정적 파라미터로 갖는다. Rocks 머티리얼 정적 파라미터 테이블(머티리얼 [9장](../MaterialSystem/09-Parameters.ko.md) 9.3절)에는 "지형 layer weight" 종류가 없다(UE 테이블 9.1절에만 있다 — `FStaticTerrainLayerWeightParameter`). 요청 TNR4.
 - **조합 instance 수명.** 에디터: `TerrainComponent` 병합 결과의 weightmap 배치가 바뀌면 열쇠(3.1절 6)로 찾아 없으면 만든다. 같은 Terrain 안에서 공유한다. 쿠킹: 쓰인 조합만 쿠킹한다. 조합 instance는 레벨 패키지의 하위 객체다(UE와 같다).
 - **런타임 머티리얼 instance.** `useDynamicMaterialInstance`면 component마다 조합 instance를 부모로 런타임 instance를 만들고, `TerrainProxy::SetTerrainMaterialScalarParameterValue`·`…VectorParameterValue`·`…TextureParameterValue`가 그 proxy의 모든 component instance에 값을 준다(UE와 같다). 머티리얼 시스템의 런타임 instance 기능을 쓴다.
-- **머티리얼 사용 표지 "지형".** UE `bIsUsedWithLandscape`와 같은 뜻이다(3.1절 7): `TerrainVertexInput` 셰이더는 이 표지가 선 머티리얼만 컴파일한다. 조합 instance를 만들 때 표지를 세운다. 이 표지가 없으면 TN4가 한 장도 그리지 못하므로 TNR4의 "사용 표지" 부분은 TN4 선행이다(10.3절).
+- **머티리얼 사용 마커 "지형".** UE `bIsUsedWithLandscape`와 같은 뜻이다(3.1절 7): `TerrainVertexInput` 셰이더는 이 마커가 선 머티리얼만 컴파일한다. 조합 instance를 만들 때 마커를 세운다. 이 마커가 없으면 TN4가 한 장도 그리지 못하므로 TNR4의 "사용 마커" 부분은 TN4 선행이다(10.3절).
 
 ### 3.5 구멍
 
@@ -83,7 +83,7 @@ UE는 모바일에서 weightmap을 텍스처 배열 하나로 묶는다(`MobileW
 
 ### 3.8 콘솔 변수
 
-Rocks CVar 이름은 소문자 snake_case 마디만 받는다(`Config/ConfigTypes.h` `IsConsoleSettingName`, 어기면 `CVarBuilder` 컴파일 오류 — [CVar 시스템](../CVarSystem.ko.md) 4.3절). UE 이름은 대응 열에만 둔다.
+Rocks CVar 이름은 소문자 snake_case 마디만 받는다(`Config/ConfigTypes.h` `IsConsoleSettingName`, 어기면 `CVarBuilder` 컴파일 오류 — [CVar 시스템](../CVarSystem/README.ko.md) 4.3절). UE 이름은 대응 열에만 둔다.
 
 | Rocks | UE | 기본 |
 | --- | --- | --- |

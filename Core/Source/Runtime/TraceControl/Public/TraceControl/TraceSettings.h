@@ -8,7 +8,7 @@
 
 // trace 수집 설정이다(Docs/Design/TraceSystem.ko.md 5·8절 — TR5). 채널 묶음은 설정 struct(branch
 // `Engine`, `Engine/Config/Engine.json5` 섹션 `TracePresets`)이고, 세션 값은 CVar 핸들 `trace.*`다
-// (CVarSystem.ko.md CVR7). 모듈 등록: RegisterTraceControlTypes(리플렉션 타입) →
+// (CVarSystem/README.ko.md CVR7). 모듈 등록: RegisterTraceControlTypes(리플렉션 타입) →
 // RegisterTraceSettings(설정 문맥).
 namespace rocks::trace_control {
 

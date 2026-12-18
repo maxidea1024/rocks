@@ -1448,10 +1448,12 @@ bool RunUntilLoaded(LevelLoadScene& scene, const LoadRecord& record) noexcept {
 
 } // namespace
 
-// Docs/Design/Ignis 14.6.7절: 레벨 조명 자료를 읽지 못하면(쿠킹 색인에 없음) Warning 하나 뒤
-// 자료 없이 편입한다(레벨 적재는 실패하지 않는다 — 미구움으로 그린다). Level 인스턴스 편입은
-// 조명 자료를 요청하지 않는다(Warning 없음, id 빈 값). 자료가 있는 성공 경로(lease를 keepAlive에)는
-// 쿠킹 처리기가 생기는 IG1c가 쿠킹 패키지로 시험한다.
+// Docs/Design/Ignis 14.6.7절: 레벨 조명 자료를 읽지 못하면(쿠킹 색인에 없음 — 요청 때 바로) Warning
+// 하나 뒤 자료 없이 편입한다(레벨 적재는 실패하지 않는다 — 미구움으로 그린다). Level 인스턴스
+// 편입은 조명 자료를 요청하지 않는다(Warning 없음, id 빈 값). 색인에 있지만 형이 다른 에셋(레벨
+// 자신)은 준비 callback(TypeMismatch)으로 같은 결과다. 자료가 있는 성공 경로(lease를 keepAlive에)는
+// 쿠킹 처리기가 생기는 IG1c가 쿠킹 패키지로 시험한다. 기다리는 동안의 취소는 시험 rig의 패키지
+// 로드가 한 Settle 안에서 끝나 기다림을 붙잡을 수 없어 IG1c 쿠킹 자료(bulk 읽기 gate)로 시험한다.
 TEST(LevelLoader_UnloadableLightingDataLoadsUnbuilt) {
     AssetEnv env;
     REQUIRE(RegisterTypes(env));
@@ -1480,6 +1482,51 @@ TEST(LevelLoader_UnloadableLightingDataLoadsUnbuilt) {
     CHECK(none && none.Value().IsNull());
     CHECK(logs.Count() == 1u);
     CHECK(scene.loader->UnloadLevel(Move(instanced.level)));
+
+    // 형이 다른 에셋: 요청은 걸리고 준비 callback이 TypeMismatch를 준다.
+    LoadRecord mismatched;
+    LevelLoadScene other(env);
+    CookSetup wrong{CookBulkCodec::None, true};
+    wrong.lightingData = FixedId(LevelId);
+    REQUIRE(other.Start(wrong));
+    auto third = other.Request(mismatched);
+    REQUIRE(third);
+    REQUIRE(RunUntilLoaded(other, mismatched));
+    CHECK(mismatched.error == ErrorCode::None);
+    auto dropped = other.world->GetLevelLightingData(mismatched.level.Level());
+    CHECK(dropped && dropped.Value().IsNull());
+    CHECK(logs.Count() == 2u);
+    CHECK(other.loader->Stats().failed == 0u);
+    CHECK(other.loader->UnloadLevel(Move(mismatched.level)));
+}
+
+// 동기 준비(PrepareLevelNow)도 조명 자료를 LoadBlocking으로 읽고, 없거나 형이 다르면 Warning 하나
+// 뒤 자료 없이 준비한다(Docs/Design/Ignis 14.6.7절). 편입한 Level의 조명 자료 id는 빈 값이다.
+TEST(LevelLoader_PrepareLevelNowDropsUnloadableLightingData) {
+    AssetEnv env;
+    REQUIRE(RegisterTypes(env));
+    LightingLogs logs;
+    REQUIRE(logs.started);
+    const uint64 targets[] = {MissingLightingId, LevelId};
+    uint32 expected = 0;
+    for (const uint64 target : targets) {
+        LevelLoadScene scene(env);
+        CookSetup setup{CookBulkCodec::None, true};
+        setup.lightingData = FixedId(target);
+        REQUIRE(scene.Start(setup));
+        SoftObjectRef<LevelAsset> map(env.allocator);
+        REQUIRE(map.TryAssign(FixedId(LevelId), ""));
+        auto prepared = scene.loader->PrepareLevelNow(map, {});
+        REQUIRE(prepared);
+        ++expected;
+        CHECK(logs.Count() == expected);
+        const ObjectHandle level = prepared.Value().Level();
+        auto adopted = AdoptPreparedLevel(*scene.world, Move(prepared.Value()));
+        REQUIRE(adopted);
+        auto lighting = scene.world->GetLevelLightingData(level);
+        CHECK(lighting && lighting.Value().IsNull());
+        CHECK(scene.world->DestroyLevel(level));
+    }
 }
 
 // 쿠킹 navigation 설정(NV5b2): 설정 문맥 없음 InvalidArgument, NavigationSettings 미등록 NotFound,

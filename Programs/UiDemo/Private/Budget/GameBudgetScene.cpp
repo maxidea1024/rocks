@@ -15,14 +15,6 @@ namespace rocks::ui::budget {
 
 namespace {
 
-constexpr uint32 GameBudgetCellCount = GameBudgetColumns * GameBudgetRows;
-// 아이콘 크기(논리 화소)와 아이콘이다(UiDemo가 등록한 엔진 UI 이미지).
-constexpr Vec2 GameBudgetIconSize{16, 16};
-constexpr StringView GameBudgetIconPath = "Common/Image";
-// 진행률은 갱신 번호를 이 수로 나눈 나머지 비율이다(0–100%).
-constexpr uint64 GameBudgetProgressSteps = 101;
-constexpr float GameBudgetPercent = 100.0f;
-
 Result<SharedPtr<TextLabel>> MakeGameBudgetLabel(Allocator& allocator, FontText& font,
                                                  StringView text) noexcept {
     auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
@@ -128,13 +120,13 @@ Result<SharedPtr<Element>> GameBudgetScene::MakeCell(BudgetSceneContext& context
 
 Result<void> GameBudgetScene::Update(uint64 frame) noexcept {
     // 프레임 frame이 끝날 때까지의 누적 갱신 수(초당 100, 60 Hz)다 — 나머지는 다음 프레임으로 간다.
-    const uint64 target = (frame + 1) * GameBudgetUpdatesPerSecond / BudgetFramesPerSecond;
+    const uint64 target = GameBudgetUpdatesThrough(frame);
     if (font_ == nullptr || cells_.IsEmpty()) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
     for (; updates_ < target; ++updates_) {
-        Cell& cell = cells_[static_cast<usize>(updates_ % cells_.Size())];
+        Cell& cell = cells_[GameBudgetCellOf(updates_)];
         StringBuilder<> text(allocator_);
         if (auto written = text.TryAppendFormat("{}", updates_); !written) {
             return written;
@@ -144,8 +136,7 @@ Result<void> GameBudgetScene::Update(uint64 frame) noexcept {
             return set;
         }
 
-        const float percent = static_cast<float>(updates_ % GameBudgetProgressSteps);
-        if (auto set = cell.bar->SetValue(percent / GameBudgetPercent); !set) {
+        if (auto set = cell.bar->SetValue(GameBudgetProgressOf(updates_)); !set) {
             return set;
         }
     }

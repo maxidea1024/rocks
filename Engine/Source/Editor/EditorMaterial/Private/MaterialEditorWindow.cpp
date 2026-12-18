@@ -4,26 +4,44 @@
 
 #include "MaterialEditorWindow.h"
 
+#include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorMaterial/MaterialEditorIds.h>
 
+#include "EditorMaterialLog.h"
+#include "MaterialEditorCommands.h"
+
+#include <AssetDatabase/EditorPackageSet.h>
+#include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Text/NamePool.h>
+#include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <EditorBackend/AssetEditing/AssetDocument.h>
+#include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/GraphEditing/GraphBinding.h>
 #include <EditorBackend/GraphEditing/GraphEditing.h>
 #include <GraphView/GraphCanvas.h>
+#include <GraphView/GraphEditorCommandIds.h>
 #include <GraphView/GraphSessionModel.h>
+#include <GraphView/GraphVisualRegistry.h>
 #include <Localization/Loc.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
+#include <MaterialSchema/MaterialGraphTypes.h>
+#include <NodeGraph/GraphDocument.h>
+#include <NodeGraph/NodeTypeRegistry.h>
+#include <NodeGraphTools/GraphText.h>
+#include <Object/ObjectRegistry.h>
 #include <TextLayout/TextLayoutModel.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiCore/Brush.h>
 #include <UiCore/ColorRef.h>
+#include <UiCore/Styles/FontStyle.h>
 #include <UiCore/Styles/StyleMetrics.h>
 #include <UiCore/ThemeColors.h>
-#include <UiCore/Styles/FontStyle.h>
+#include <UiFramework/Application/Commands.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -41,6 +59,8 @@ constexpr float MaterialEditorDetailsShare = 0.5f;
 // Viewport 안내 글의 줄바꿈 폭이다(0 = 따로 정하지 않고 칸이 준 폭에서 나눈다 — TextLabel
 // SetLayoutOptions).
 constexpr float MaterialEditorHintWrapWidth = 0.0f;
+// self-test Home 검사의 보기 가운데 허용 차이다(그래프 단위 — 배율 단계 반올림).
+constexpr float MaterialEditorSelfCheckTolerance = 1.0f;
 
 constexpr TextLiteral MaterialEditorViewportText = Loc("MaterialEditor.Tab.Viewport", "Viewport");
 constexpr TextLiteral MaterialEditorDetailsText = Loc("MaterialEditor.Tab.Details", "Details");
@@ -49,7 +69,7 @@ constexpr TextLiteral MaterialEditorViewportHintText =
     Loc("MaterialEditor.Viewport.Hint",
         "Preview needs the editor viewport (ST9b) and the material preview session (MS5).");
 
-// 탭 하나의 생성기다: 머리는 탭 이름 레이블, 내용은 미리 만든 요소(닫았다 다시 열어도 같은 요소 —
+// 탭 하나의 생성기다: 헤더는 탭 이름 레이블, 내용은 미리 만든 요소(닫았다 다시 열어도 같은 요소 —
 // 창 내용이 쥔다). lease는 내용 코드를 독 영역이 사는 동안 보존한다(Details — Inspector).
 Result<ui::DockTabSpawner> MakeMaterialTabSpawner(Allocator& allocator,
                                                   SharedPtr<ui::TextShaper> shaper,
@@ -69,6 +89,54 @@ Result<ui::DockTabSpawner> MakeMaterialTabSpawner(Allocator& allocator,
         });
 }
 
+// self-check 메모리 클립보드 대역이다(ME1c2b2 — OS 클립보드를 건드리지 않는다). SelfCheck가
+// 도는 동안만 그 지역 글을 가리킨다(소유 스레드 전용 — 그 밖에서는 null이라 읽기·쓰기가
+// NotReady다).
+String* MaterialEditorSelfCheckClipboard = nullptr;
+
+Result<void> MaterialEditorSelfCheckClipboardRead(String& output) noexcept {
+    if (MaterialEditorSelfCheckClipboard == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    return output.TryAppend(MaterialEditorSelfCheckClipboard->View());
+}
+
+Result<void> MaterialEditorSelfCheckClipboardWrite(StringView text) noexcept {
+    if (MaterialEditorSelfCheckClipboard == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    MaterialEditorSelfCheckClipboard->Clear();
+    return MaterialEditorSelfCheckClipboard->TryAppend(text);
+}
+
+// self-check 실패를 Error 로그로 남기고 조건을 돌려준다.
+bool MaterialEditorSelfExpect(bool condition, StringView what, bool& passed) noexcept {
+    if (!condition) {
+        Log::Error(LogEditorMaterial, "Material editor self check failed: {Check}", what);
+        passed = false;
+    }
+
+    return condition;
+}
+
+// 두 배치가 같은 순서의 같은 자리인지 본다(Auto Arrange 전후·undo 뒤 비교 — 노드마다 비교하므로
+// 자리를 서로 바꾸는 배치도 다르다고 본다).
+bool SameMaterialEditorLayout(const Array<Vec2>& left, const Array<Vec2>& right) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.Size(); ++index) {
+        if (!(left[index] == right[index])) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 } // namespace
 
 MaterialEditorWindow::MaterialEditorWindow(Allocator& allocator) noexcept : allocator_(allocator) {
@@ -79,7 +147,8 @@ MaterialEditorWindow::~MaterialEditorWindow() noexcept {
 }
 
 Result<void> MaterialEditorWindow::Build(const MaterialEditorWindowArgs& args) noexcept {
-    if (args.editor == nullptr || args.extensions == nullptr || args.registry == nullptr) {
+    if (args.editor == nullptr || !args.commandSet || args.extensions == nullptr ||
+        args.registry == nullptr || !args.visuals) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -92,8 +161,9 @@ Result<void> MaterialEditorWindow::Build(const MaterialEditorWindowArgs& args) n
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    if (editor.details.document == nullptr || editor.details.commands == nullptr ||
-        editor.details.object.IsNull() || !editor.details.shaper) {
+    if (editor.bindings == nullptr || editor.details.document == nullptr ||
+        editor.details.commands == nullptr || editor.details.object.IsNull() ||
+        !editor.details.shaper || editor.details.assets == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -107,6 +177,10 @@ Result<void> MaterialEditorWindow::Build(const MaterialEditorWindowArgs& args) n
     Result<void> built = BuildGraph(args);
     if (built) {
         built = BuildDocks(args);
+    }
+
+    if (built) {
+        built = BuildCommands(args);
     }
 
     if (!built) {
@@ -143,6 +217,8 @@ Result<void> MaterialEditorWindow::BuildGraph(const MaterialEditorWindowArgs& ar
         return Result<void>::Failure(canvas.Error());
     }
 
+    // 머티리얼 그래프 색(UE 제목색 규칙·흰 핀과 연결선 — ME1c2b 세부 1–3)은 모델보다 먼저 단다.
+    canvas.Value()->SetVisuals(args.visuals);
     if (auto modeled = canvas.Value()->SetModel(model.Value()); !modeled) {
         return modeled;
     }
@@ -154,6 +230,25 @@ Result<void> MaterialEditorWindow::BuildGraph(const MaterialEditorWindowArgs& ar
         return bound;
     }
 
+    // 클립보드 조각 문맥이다(ME1c2b 세부 6 — 에셋 Registry의 Name pool·Registry·접근 문맥, OS
+    // 클립보드). 그래프 세션 Open이 같은 Name pool을 요구하므로 catalog와 같은 pool이다.
+    EditorPackageSet& packages = editor.details.assets->Packages();
+    NamePool* names = packages.Registry().Names();
+    if (names == nullptr) {
+        (void)canvas.Value()->SetModel({});
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto text = SharedPtr<nodegraph::GraphTextContext>::TryMake(
+        allocator_, allocator_, *names, packages.Registry(), packages.Access());
+    if (!text) {
+        (void)canvas.Value()->SetModel({});
+        return Result<void>::Failure(text.Error());
+    }
+
+    clipboardAsset_ = session.Value()->GetAssetId().value;
+    canvas.Value()->SetClipboard({.text = text.Value().Get(), .sourceAsset = clipboardAsset_});
+    clipboardText_ = Move(text.Value());
     model_ = Move(model.Value());
     canvas_ = Move(canvas.Value());
     return Result<void>::Success();
@@ -249,17 +344,261 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
     return Result<void>::Success();
 }
 
+Result<void> MaterialEditorWindow::BuildCommands(const MaterialEditorWindowArgs& args) noexcept {
+    // 결과 노드 종류 이름이다(catalog Initialize가 등록하며 intern했다 — 없으면 등록부 이상이므로
+    // 열지 않는다, 조용한 대체 금지).
+    auto output = args.registry->Names().TryFind(material::MaterialOutputNodeTypeName);
+    if (!output) {
+        Log::Error(LogEditorMaterial,
+                   "The material node registry has no {Type} node type; the material editor "
+                   "does not open",
+                   material::MaterialOutputNodeTypeName);
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto commands =
+        MakeMaterialEditorCommandList(allocator_, args.commandSet, *args.editor->bindings,
+                                      WeakPtr<GraphCanvas>(canvas_), output.Value());
+    if (!commands) {
+        return Result<void>::Failure(commands.Error());
+    }
+
+    commands_ = Move(commands.Value());
+    outputType_ = output.Value();
+    return Result<void>::Success();
+}
+
+SharedPtr<ui::CommandList> MaterialEditorWindow::ElementCommands() const noexcept {
+    return canvas_ ? canvas_->GraphEditorCommandList() : SharedPtr<ui::CommandList>();
+}
+
+bool MaterialEditorWindow::HasModel() const noexcept {
+    return canvas_ && canvas_->Model();
+}
+
+bool MaterialEditorWindow::LayoutPositions(Array<Vec2>& positions) const noexcept {
+    positions.Clear();
+    if (!HasModel()) {
+        return false;
+    }
+
+    auto read = canvas_->Model()->Read();
+    if (!read) {
+        return false;
+    }
+
+    for (const nodegraph::GraphLayout& graph : read.Value().Layout().graphs) {
+        for (const nodegraph::NodeLayout& node : graph.nodes) {
+            if (!positions.TryPushBack(node.position)) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+bool MaterialEditorWindow::CountNodes(usize& nodes, usize& results) const noexcept {
+    nodes = 0;
+    results = 0;
+    if (!HasModel()) {
+        return false;
+    }
+
+    auto read = canvas_->Model()->Read();
+    if (!read) {
+        return false;
+    }
+
+    // 캔버스 Copy·SelectAll과 같은 범위(보이는 graph 하나)만 센다.
+    const Guid shown = canvas_->Graph();
+    for (const nodegraph::Graph& graph : read.Value().Document().graphs) {
+        if (!(graph.id == shown)) {
+            continue;
+        }
+
+        for (const nodegraph::GraphNode& node : graph.nodes) {
+            ++nodes;
+            if (node.type == outputType_) {
+                ++results;
+            }
+        }
+
+        return true;
+    }
+
+    return false;
+}
+
+Guid MaterialEditorWindow::FirstOrdinaryNode() const noexcept {
+    if (!HasModel()) {
+        return Guid{};
+    }
+
+    auto read = canvas_->Model()->Read();
+    if (!read) {
+        return Guid{};
+    }
+
+    const Guid shown = canvas_->Graph();
+    for (const nodegraph::Graph& graph : read.Value().Document().graphs) {
+        if (!(graph.id == shown)) {
+            continue;
+        }
+
+        for (const nodegraph::GraphNode& node : graph.nodes) {
+            if (node.type != outputType_) {
+                return node.id;
+            }
+        }
+    }
+
+    return Guid{};
+}
+
+bool MaterialEditorWindow::SelfCheckClipboard() noexcept {
+    bool passed = true;
+    const GraphCanvasClipboard original = canvas_->Clipboard();
+    const ui::CommandList* generic = canvas_->Commands();
+    if (!MaterialEditorSelfExpect(
+            generic != nullptr && clipboardText_ && original.text == clipboardText_.Get() &&
+                original.sourceAsset == clipboardAsset_ && !(clipboardAsset_ == Guid{}),
+            "the material graph canvas has the window clipboard context", passed)) {
+        return false;
+    }
+
+    // 메모리 대역으로 바꾼다(문맥·출처는 그대로 — 끝나면 원래 클립보드로 되돌린다).
+    String buffer(allocator_);
+    MaterialEditorSelfCheckClipboard = &buffer;
+    GraphCanvasClipboard memory = original;
+    memory.platform.readClipboardText = &MaterialEditorSelfCheckClipboardRead;
+    memory.platform.writeClipboardText = &MaterialEditorSelfCheckClipboardWrite;
+    canvas_->SetClipboard(memory);
+    // Ctrl+C·Ctrl+V와 같은 캔버스 명령이다.
+    const auto copyPaste = [generic]() noexcept {
+        return generic->IsEnabled(GenericCopyCommand) && generic->Execute(GenericCopyCommand) &&
+               generic->IsEnabled(GenericPasteCommand) && generic->Execute(GenericPasteCommand);
+    };
+
+    usize nodes = 0;
+    usize results = 0;
+    const bool counted = CountNodes(nodes, results);
+    const usize before = nodes;
+    const Guid single = FirstOrdinaryNode();
+    // 전제가 어긋나면 이어 가지 않는다(undo가 이 검사와 무관한 앞 편집을 되돌리지 않게).
+    if (MaterialEditorSelfExpect(counted && before > 1 && results == 1 && !(single == Guid{}),
+                                 "the material graph has a result node and other nodes", passed)) {
+        // 결과 노드가 아닌 노드 하나: 하나 늘고 붙인 노드 하나만 골라지며 undo 하나로 되돌아간다.
+        const Guid selected[] = {single};
+        canvas_->SetSelection(selected);
+        const bool pastedOne = copyPaste() && CountNodes(nodes, results) && nodes == before + 1;
+        MaterialEditorSelfExpect(pastedOne && results == 1 && canvas_->Selection().Count() == 1 &&
+                                     !canvas_->IsSelected(single),
+                                 "Copy and Paste add one selected copy of a material node", passed);
+        if (pastedOne) {
+            MaterialEditorSelfExpect(canvas_->UndoEdit() && CountNodes(nodes, results) &&
+                                         nodes == before && results == 1,
+                                     "one undo removes the pasted material node", passed);
+        }
+
+        // 결과 노드를 포함한 전부: 결과 노드만 빠져 (전체 - 1)만큼 늘고 undo 하나로 되돌아간다.
+        canvas_->SelectAll();
+        const bool pastedAll = copyPaste() && CountNodes(nodes, results) && nodes > before;
+        MaterialEditorSelfExpect(pastedAll && nodes == before * 2 - 1 && results == 1,
+                                 "Copy and Paste of the whole material graph leave the result "
+                                 "node out",
+                                 passed);
+        if (pastedAll) {
+            MaterialEditorSelfExpect(canvas_->UndoEdit() && CountNodes(nodes, results) &&
+                                         nodes == before && results == 1,
+                                     "one undo removes the pasted material graph", passed);
+        }
+    }
+
+    canvas_->ClearSelection();
+    canvas_->SetClipboard(original);
+    MaterialEditorSelfCheckClipboard = nullptr;
+    return passed;
+}
+
+bool MaterialEditorWindow::SelfCheck() noexcept {
+    bool passed = true;
+    const auto expect = [&passed](bool condition, StringView what) noexcept {
+        return MaterialEditorSelfExpect(condition, what, passed);
+    };
+    if (!expect(HasModel() && commands_ && ElementCommands(),
+                "the material editor window has its graph and command lists")) {
+        return false;
+    }
+
+    // Home(세부 5): 결과 노드 하나가 골라지고 그 가운데가 보기 가운데이며 배율은 그대로다.
+    const ui::CommandList& commands = *commands_;
+    const int32 zoomBefore = canvas_->View().zoomLevel;
+    const bool home = commands.IsEnabled(MaterialEditorHomeCommand) &&
+                      commands.Execute(MaterialEditorHomeCommand);
+    const OrderedSet<Guid>& selection = canvas_->Selection();
+    Optional<Box2<float>> bounds;
+    if (selection.Count() == 1) {
+        bounds = canvas_->NodeBounds(*selection.begin());
+    }
+
+    const Vec2 size = canvas_->GetGeometry().size;
+    const Vec2 center = canvas_->View().Center(size);
+    expect(home && bounds.HasValue() && canvas_->View().zoomLevel == zoomBefore &&
+               (center - bounds->Center()).Length() < MaterialEditorSelfCheckTolerance,
+           "Home selects the result node and centres it at the same zoom");
+
+    // 연결선 모양(세부 3): Line·Curve 명령이 모양과 체크 표시를 바꾼다.
+    const bool line = commands.Execute(MaterialEditorLineWiresCommand);
+    expect(line && canvas_->WireShape() == GraphWireShape::Line &&
+               commands.IsChecked(MaterialEditorLineWiresCommand) &&
+               !commands.IsChecked(MaterialEditorCurveWiresCommand),
+           "the Line command draws line wires and checks Line");
+    const bool curve = commands.Execute(MaterialEditorCurveWiresCommand);
+    expect(curve && canvas_->WireShape() == GraphWireShape::Curve &&
+               commands.IsChecked(MaterialEditorCurveWiresCommand) &&
+               !commands.IsChecked(MaterialEditorLineWiresCommand),
+           "the Curve command draws curve wires and checks Curve");
+
+    // 툴바 Auto Arrange(세부 4): 캔버스 GraphEditor 목록으로 실행되어 배치가 바뀌고 undo 하나로
+    // 되돌아간다(선택 없이 그래프 전체 — Home이 고른 선택을 먼저 비운다).
+    canvas_->ClearSelection();
+    const SharedPtr<ui::CommandList> element = ElementCommands();
+    Array<Vec2> before(allocator_);
+    Array<Vec2> after(allocator_);
+    Array<Vec2> restored(allocator_);
+    const bool read = LayoutPositions(before);
+    const bool arranged =
+        element->IsEnabled(GraphAutoArrangeCommand) && element->Execute(GraphAutoArrangeCommand);
+    expect(read && arranged && LayoutPositions(after) && !SameMaterialEditorLayout(before, after),
+           "the toolbar Auto Arrange rearranges the material graph");
+    const bool undone = canvas_->UndoEdit();
+    expect(read && undone && LayoutPositions(restored) &&
+               SameMaterialEditorLayout(before, restored),
+           "one undo restores the material graph arrangement");
+
+    // 클립보드(ME1c2b2): 노드 하나 복사·붙여넣기, 결과 노드는 빠진다.
+    if (!SelfCheckClipboard()) {
+        passed = false;
+    }
+
+    return passed;
+}
+
 void MaterialEditorWindow::Release() noexcept {
     if (released_) {
         return;
     }
 
     released_ = true;
-    // 캔버스가 세션 모델에서 손을 뗀 뒤 모델을 놓는다(갤러리 쪽과 같은 순서).
+    // 캔버스가 클립보드 문맥과 세션 모델에서 손을 뗀 뒤 문맥·모델을 놓는다(캔버스는 탭 생성기가
+    // 쥐어 더 오래 살 수 있다 — 갤러리 쪽과 같은 순서).
     if (canvas_) {
+        canvas_->SetClipboard({});
         (void)canvas_->SetModel({});
     }
 
+    clipboardText_.Reset();
     model_.Reset();
     if (details_.release.IsBound()) {
         Delegate<void()> release = Move(details_.release);

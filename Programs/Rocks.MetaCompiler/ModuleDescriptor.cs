@@ -17,18 +17,18 @@ internal static class ModuleDescriptor
     // 이름 겹침 검사(RMC2703)와 Sparks binding이 쓴다.
     // 6: 함수 flag ScriptCallable과 함수 scriptName(노출 함수의 최종 Sparks 이름 — Docs/Design/SparksBinding.ko.md B15).
     // 7: 이벤트 필드(fieldKind "Event" — 키 EventFieldKeys, 인자 params — Docs/Design/EventReflection.ko.md ED18). 파생 모듈이 상속 이벤트를
-    // schema·연산표에 다시 싣는다.
+    // schema·연산 테이블에 다시 싣는다.
     // 8: 이벤트 필드 flag ScriptAssignable과 이벤트 필드 scriptName(노출 이벤트의 최종 Sparks 이름 — Docs/Design/SparksBinding.ko.md B25).
     // 9: 필드 flag Notify와 함수 flag Notify(변경 통지 대상 — Docs/Design/ChangeNotification.ko.md CN-D1). 파생 모듈이 상속 필드를 schema에 다시
     // 실을 때 flag를 잃지 않고, 통지 번호(등록 때 정한다)가 기반 체인의 Notify 함수를 센다.
-    // 10: 클래스 항목 subobjects(선언 subobject 소유 구조 지정자의 필드 ID와 펼친 표 — Docs/Design/Prefab 10.2절). 다른 모듈의 파생 클래스가
-    // base 표를 이어받고 Root 유일성·AttachParent·이름 충돌을 모듈 경계 너머까지 본다.
+    // 10: 클래스 항목 subobjects(선언 subobject 소유 구조 지정자의 필드 ID와 펼친 테이블 — Docs/Design/Prefab 10.2절). 다른 모듈의 파생 클래스가
+    // base 테이블을 이어받고 Root 유일성·AttachParent·이름 충돌을 모듈 경계 너머까지 본다.
     // 11: 함수 flag ScriptGetter·ScriptSetter(계산 속성 접근자 — scriptName은 속성 이름, Docs/Design/SparksBinding.ko.md B36). 파생 모듈이 기반
     // 사슬의 속성 이름 겹침을 본다.
     // 12: interface 타입 항목(kind "interface" — 키 InterfaceKeys, flags EditorOnly·NativeOnly, base는 base interface 또는 "" —
     // Docs/Design/InterfaceReflection.ko.md IR-D9). 파생 모듈이 import interface를 base interface로 쓰고 데이터 base·참조 대상 금지(RMC3305)를 본다.
-    // 13: 클래스 항목 interfaces(interface 구현 표의 interface 정규 이름 — 펼친 표, offset은 싣지 않는다, Docs/Design/InterfaceReflection.ko.md
-    // IR-D9). 다른 모듈의 파생 클래스가 base 표를 이어받고 같은 interface 두 번(RMC3308)을 모듈 경계 너머까지 본다.
+    // 13: 클래스 항목 interfaces(interface 구현 테이블의 interface 정규 이름 — 펼친 테이블, offset은 싣지 않는다, Docs/Design/InterfaceReflection.ko.md
+    // IR-D9). 다른 모듈의 파생 클래스가 base 테이블을 이어받고 같은 interface 두 번(RMC3308)을 모듈 경계 너머까지 본다.
     // 14: interface 항목 functions(interface 자기 리플렉션 함수 — 클래스 functions와 같은 형식, Docs/Design/InterfaceReflection.ko.md IF1c).
     // 파생 모듈이 import interface의 slot 배열과 구현 override 규칙(RMC3311·RMC3312)을 다시 본다.
     // 15: interface 항목 flag ScriptType(실효 Sparks 노출 — 상속 포함, Docs/Design/InterfaceReflection.ko.md 10절). 파생 모듈이 import interface를
@@ -36,14 +36,16 @@ internal static class ModuleDescriptor
     // 16: 필드 editor(편집 메타데이터 지정자 — 노출·편집 위치·도움말·플래그·숫자 범위·단위·배열 제목·표시 순서, Docs/Design/EditorMetadata 1.5절
     // EM-D11). 파생 모듈이 상속 필드의 편집 블록을 같은 값으로 내고(등록이 깊게 대조한다) DisplayAfter·범주 검사가 기반 필드를 본다.
     // 17: 필드 editor에 객체·클래스 필터(allowedTypes·excludedTypes·mustImplement)와 후보 함수(options) — EditorMetadata 2.5·2.6절.
-    // 18: 필드 editor에 편집 조건 원문(enableIf·showIf) — EditorMetadata 3.6절. 파생 모듈이 상속 필드의 후위 표를 다시 컴파일한다.
+    // 18: 필드 editor에 편집 조건 원문(enableIf·showIf) — EditorMetadata 3.6절. 파생 모듈이 상속 필드의 후위 테이블을 다시 컴파일한다.
     // 19: 클래스 항목 editor(타입 편집 메타 — 병합한 범주 목록·선택 목록 플래그·표시 문자열, EditorMetadata 2.9절). 파생 모듈이 부모 목록과
     // 병합한다.
     // 20: 필드 editor에 enum 거름(allowedValues·excludedValues — 열거자 도구 이름, EditorMetadata 2.11절)과 클래스 editor에 병합한 필드 숨김·
     // 여러 줄 목록(hiddenFields·multiLineFields — 필드 ID, 2.12절). 파생 모듈이 상속 필드 블록과 부모 목록을 같은 값으로 잇는다.
     // 21: 함수 flags ScriptOverridable·ScriptAbstract와 함수 항목 interfaceFunction·interface(IR-D14 재정의의 interface 함수 ID·interface 정규 이름,
     // 아니면 "" — Docs/Design/ScriptRuntime/40-EI10-Plan.ko.md 33.6절 a-D2). 파생 모듈이 상속 재정의 가능 함수의 대리 override와 dispatch 키를 낸다.
-    internal const int DescriptorSchema = 21;
+    // 22: 함수 flags Cheat·Authority와 함수 항목 help(치트 함수의 콘솔 도움말, 아니면 "" — Docs/Design/CVarSystem/24-CheatSetDesign.ko.md 24.2절).
+    // 파생 모듈의 상속 함수가 flag를 잃지 않고, reader가 치트 조합을 다시 본다.
+    internal const int DescriptorSchema = 22;
 
     private static readonly string[] FieldEditorKeys =
         ["exposure", "scope", "help", "flags", "min", "max", "sliderMin", "sliderMax", "step", "sliderExponent", "units", "elementTitle", "displayAfter",
@@ -210,7 +212,7 @@ internal static class ModuleDescriptor
 
         json.WriteString("mustImplement", editor.MustImplement);
         json.WriteString("options", editor.Options);
-        // 편집 조건은 원문을 싣는다(파생 모듈이 상속 필드의 표를 같은 규칙으로 다시 컴파일한다 — EditorMetadata 3.6절).
+        // 편집 조건은 원문을 싣는다(파생 모듈이 상속 필드의 테이블을 같은 규칙으로 다시 컴파일한다 — EditorMetadata 3.6절).
         json.WriteString("enableIf", editor.EnableIf);
         json.WriteString("showIf", editor.ShowIf);
         // enum 거름은 열거자 도구 이름을 싣는다(파생 모듈이 import enum 열거자로 값을 다시 푼다 — EditorMetadata 2.11절).
@@ -365,7 +367,7 @@ internal static class ModuleDescriptor
         json.WriteEndObject();
     }
 
-    // WriteSubobjects가 쓴 값을 import 클래스 모델에 읽는다. 표의 모양(부착 부모 index가 앞쪽, Root 하나)이 어긋나면 손상이다.
+    // WriteSubobjects가 쓴 값을 import 클래스 모델에 읽는다. 테이블의 모양(부착 부모 index가 앞쪽, Root 하나)이 어긋나면 손상이다.
     private static void ReadSubobjects(JsonElement element, ClassModel model, Func<string, MetadataException> invalid)
     {
         if (element.ValueKind != JsonValueKind.Object)
@@ -423,7 +425,7 @@ internal static class ModuleDescriptor
             "flags", "hiddenFields", "multiLineFields"];
 
     // 클래스 항목 subobjects의 키다(Docs/Design/Prefab 10.2절). list·root·attach는 실효 소유 구조 지정자의 필드 ID(없으면 null), entries는
-    // 펼친 표다.
+    // 펼친 테이블이다.
     private static readonly string[] SubobjectsKeys = ["list", "root", "attach", "entries"];
 
     private static readonly string[] SubobjectEntryKeys = ["id", "field", "toolName", "type", "typeId", "attachParent", "root", "owner"];
@@ -457,8 +459,8 @@ internal static class ModuleDescriptor
     private static readonly string[] EventParameterKeys = ["name", "value", "element", "key", "flags", "maxElements"];
 
     // 클래스의 자기 리플렉션 함수 항목이다(상속 함수는 기반 클래스 항목에 있다). flags는 Static → Const → Pure → EditorOnly → ReturnsResult →
-    // ScriptCallable 순서다.
-    private static readonly string[] FunctionKeys = ["name", "id", "toolName", "flags", "parameters", "result", "scriptName", "interfaceFunction", "interface"];
+    // ScriptCallable → Notify → ScriptGetter → ScriptSetter → ScriptOverridable → ScriptAbstract → Cheat → Authority 순서다.
+    private static readonly string[] FunctionKeys = ["name", "id", "toolName", "flags", "parameters", "result", "scriptName", "interfaceFunction", "interface", "help"];
 
     // 함수 매개변수 칸(name과 필드와 같은 형식 칸 넷)과 반환 칸(형식 칸 넷)이다.
     private static readonly string[] ParameterKeys = ["name", "value", "element", "key", "maxElements"];
@@ -828,7 +830,8 @@ internal static class ModuleDescriptor
             foreach ((bool set, string flag) in new[] { (function.IsStatic, "Static"), (function.IsConst, "Const"), (function.Spec.Pure, "Pure"),
                 (function.Spec.EditorOnly, "EditorOnly"), (function.ReturnsResult, "ReturnsResult"), (function.Spec.ScriptCallable, "ScriptCallable"),
                 (function.Spec.Notify, "Notify"), (function.Spec.ScriptGetter.Length != 0, "ScriptGetter"), (function.Spec.ScriptSetter.Length != 0, "ScriptSetter"),
-                (function.Spec.ScriptOverridable, "ScriptOverridable"), (function.ScriptAbstract, "ScriptAbstract") })
+                (function.Spec.ScriptOverridable, "ScriptOverridable"), (function.ScriptAbstract, "ScriptAbstract"), (function.Spec.Cheat, "Cheat"),
+                (function.Spec.Authority, "Authority") })
             {
                 if (set)
                 {
@@ -864,6 +867,7 @@ internal static class ModuleDescriptor
             json.WriteString("scriptName", SparksBinding.ScriptFunctionName(function));
             json.WriteString("interfaceFunction", function.InterfaceFunction);
             json.WriteString("interface", function.InterfaceType);
+            json.WriteString("help", function.Spec.Help);
             json.WriteEndObject();
         }
 
@@ -1205,7 +1209,7 @@ internal static class ModuleDescriptor
                     throw Invalid("Notify on a struct member or an EditorOnly field");
                 }
 
-                // Required는 성질 표가 허용하는 대상 종류(강한·소프트 참조 필드와 그 원소의 배열)에만 쓴다(원본 선언의 RMC2202와
+                // Required는 성질 테이블이 허용하는 대상 종류(강한·소프트 참조 필드와 그 원소의 배열)에만 쓴다(원본 선언의 RMC2202와
                 // 같은 규칙).
                 if (!ValueKindTable.Has(targetKind, ValueKindProperty.AcceptsRequired) && fieldFlags.Contains("Required", StringComparer.Ordinal))
                 {
@@ -1317,7 +1321,7 @@ internal static class ModuleDescriptor
             throw Invalid("field value");
         }
 
-        // 값 종류는 성질 표(ValueKindTable — Docs/Design/ReflectionExtensions.ko.md 1.3·1.8절)가 그 자리(클래스 필드·struct
+        // 값 종류는 성질 테이블(ValueKindTable — Docs/Design/ReflectionExtensions.ko.md 1.3·1.8절)이 그 자리(클래스 필드·struct
         // 멤버)에 허용하는 종류만 받는다(그 밖은 생성 코드가 컴파일되어도 런타임 등록에서 실패한다).
         string kind = Name(value.GetProperty("kind"), Identifier, "field value kind");
         if (!ValueKindTable.Has(kind, place))
@@ -1326,7 +1330,7 @@ internal static class ModuleDescriptor
         }
 
         // 배열 필드는 value에 대상이 없고(value.type 0) element가 원소 형식이다. Optional 필드(리플렉션 B9e)도 value에 대상이
-        // 없고 element가 내부 형식(성질 표의 Optional 내부 종류)이며 maxElements가 0이다. 그 밖의 필드는 element가 null이고
+        // 없고 element가 내부 형식(성질 테이블의 Optional 내부 종류)이며 maxElements가 0이다. 그 밖의 필드는 element가 null이고
         // maxElements가 0이다(Docs/Design/ReflectionFoundations.ko.md 5.6절 descriptor).
         bool array = kind == ArrayRules.Array;
         bool optional = kind == OptionalRules.Optional;
@@ -1366,7 +1370,7 @@ internal static class ModuleDescriptor
         }
         else if (fixedArray)
         {
-            // 정적 배열(리플렉션 B9g)은 element가 원소 형식(성질 표의 정적 배열 원소 종류)이고 maxElements가 정확한 원소 수 N이다.
+            // 정적 배열(리플렉션 B9g)은 element가 원소 형식(성질 테이블의 정적 배열 원소 종류)이고 maxElements가 정확한 원소 수 N이다.
             if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty("kind", out JsonElement fixedKindValue))
             {
                 throw Invalid("element of a static array field");
@@ -1409,7 +1413,7 @@ internal static class ModuleDescriptor
         }
         else if (map || set)
         {
-            // Map 값은 성질 표의 Map 값 종류(강한 참조 값은 ObjectRefMap — 리플렉션 B9f4), Set 원소는 Set 원소 종류다(리플렉션 B9f2).
+            // Map 값은 성질 테이블의 Map 값 종류(강한 참조 값은 ObjectRefMap — 리플렉션 B9f4), Set 원소는 Set 원소 종류다(리플렉션 B9f2).
             string what = map ? "map value" : "set element";
             if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty("kind", out JsonElement mapElementKind))
             {
@@ -1435,7 +1439,7 @@ internal static class ModuleDescriptor
             throw Invalid("element or maxElements on a field that is not an array, static array, Optional, map or set");
         }
 
-        // Map 키는 성질 표의 Map 키 종류이고 대상 종류(Enum·ClassReference·SoftObjectReference)면 type을 싣는다. Map이 아닌 필드의
+        // Map 키는 성질 테이블의 Map 키 종류이고 대상 종류(Enum·ClassReference·SoftObjectReference)면 type을 싣는다. Map이 아닌 필드의
         // key는 null이다.
         string? keyKind = null;
         string? keyReferenceId = null;
@@ -1503,7 +1507,7 @@ internal static class ModuleDescriptor
 
             string[] flags = function.GetProperty("flags").EnumerateArray().Select(flag => flag.GetString() ?? "").ToArray();
             if (flags.Any(flag => flag is not ("Static" or "Const" or "Pure" or "EditorOnly" or "ReturnsResult" or "ScriptCallable" or "Notify" or "ScriptGetter" or
-                    "ScriptSetter" or "ScriptOverridable" or "ScriptAbstract")) ||
+                    "ScriptSetter" or "ScriptOverridable" or "ScriptAbstract" or "Cheat" or "Authority")) ||
                 flags.Distinct(StringComparer.Ordinal).Count() != flags.Length || (flags.Contains("Static") && flags.Contains("Const")))
             {
                 throw Invalid($"unknown, duplicate or conflicting function flag in {owner}::{name}");
@@ -1543,6 +1547,18 @@ internal static class ModuleDescriptor
                 (setter && (flags.Contains("Pure") || flags.Contains("Const") || flags.Contains("Static"))))
             {
                 throw Invalid($"Sparks exposure of {owner}::{name}");
+            }
+
+            // 치트 함수(원본 RMC2707·RMC2708 — CVarSystem 24.2절)는 static·EditorOnly·Pure·Notify·Sparks 노출이 아니고 help(CheatRules.IsHelpText)가
+            // 있다. Authority와 help는 치트 함수에만 있다.
+            JsonElement helpValue = function.GetProperty("help");
+            string help = helpValue.ValueKind == JsonValueKind.String ? helpValue.GetString() ?? "" : throw Invalid("help of " + owner + "::" + name);
+            bool cheat = flags.Contains("Cheat");
+            if ((flags.Contains("Authority") && !cheat) || (!cheat && help.Length != 0) ||
+                (cheat && (!CheatRules.IsHelpText(help) || flags.Contains("Static") || flags.Contains("EditorOnly") ||
+                    flags.Contains("Pure") || notify || exposed)))
+            {
+                throw Invalid($"cheat flags or help of {owner}::{name}");
             }
 
             SourceSite site = new(descriptorPath, 1);
@@ -1585,7 +1601,10 @@ internal static class ModuleDescriptor
                     ScriptName = callable || overridable ? scriptName : "",
                     Notify = notify,
                     ScriptGetter = getter ? scriptName : "",
-                    ScriptSetter = setter ? scriptName : ""
+                    ScriptSetter = setter ? scriptName : "",
+                    Cheat = cheat,
+                    Authority = flags.Contains("Authority"),
+                    Help = help
                 },
                 IsStatic = flags.Contains("Static"),
                 IsConst = flags.Contains("Const"),

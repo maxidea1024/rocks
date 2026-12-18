@@ -1,7 +1,8 @@
-// 레벨 조명 자료 에셋의 표 검사와 찾기(Docs/Design/Ignis 14.6.4절).
+// 레벨 조명 자료 에셋의 테이블 검사와 찾기(Docs/Design/Ignis 14.6.4절).
 #include <Base/NumericLimits.h>
 #include <GraphicsTypes/PixelFormat.h>
 #include <StaticLighting/LevelLightingData.h>
+#include <StaticLighting/LevelLightingSearch.h>
 
 namespace rocks {
 
@@ -217,6 +218,19 @@ Result<void> LevelLightingData::Validate() const noexcept {
 
 const LightmapInstanceEntry* LevelLightingData::FindInstance(const LightBakeKey& key,
                                                              uint32 lod) const noexcept {
+    return FindLightmapInstance(instances.View(), key, lod);
+}
+
+const LightBakeLightEntry* LevelLightingData::FindLight(const LightBakeKey& key) const noexcept {
+    return FindBakedLight(lights.View(), key);
+}
+
+const VolumeLightmapEntry* LevelLightingData::FindVolume(const Guid& levelInstance) const noexcept {
+    return FindVolumeLightmap(volumes.View(), levelInstance);
+}
+
+const LightmapInstanceEntry* FindLightmapInstance(Span<const LightmapInstanceEntry> instances,
+                                                  const LightBakeKey& key, uint32 lod) noexcept {
     usize low = 0;
     usize high = instances.Size();
     while (low < high) {
@@ -236,7 +250,8 @@ const LightmapInstanceEntry* LevelLightingData::FindInstance(const LightBakeKey&
     return nullptr;
 }
 
-const LightBakeLightEntry* LevelLightingData::FindLight(const LightBakeKey& key) const noexcept {
+const LightBakeLightEntry* FindBakedLight(Span<const LightBakeLightEntry> lights,
+                                          const LightBakeKey& key) noexcept {
     usize low = 0;
     usize high = lights.Size();
     while (low < high) {
@@ -255,7 +270,8 @@ const LightBakeLightEntry* LevelLightingData::FindLight(const LightBakeKey& key)
     return nullptr;
 }
 
-const VolumeLightmapEntry* LevelLightingData::FindVolume(const Guid& levelInstance) const noexcept {
+const VolumeLightmapEntry* FindVolumeLightmap(Span<const VolumeLightmapEntry> volumes,
+                                              const Guid& levelInstance) noexcept {
     usize low = 0;
     usize high = volumes.Size();
     while (low < high) {

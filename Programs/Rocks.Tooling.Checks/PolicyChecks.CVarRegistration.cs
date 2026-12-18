@@ -49,7 +49,7 @@ public static partial class PolicyChecks
     }
 
     /// <summary>
-    /// CVar 핸들 등록 누락과 정의 위치를 검사한다(rule id cvar-registration, Docs/Design/CVarSystem.ko.md 5절 VD1).
+    /// CVar 핸들 등록 누락과 정의 위치를 검사한다(rule id cvar-registration, Docs/Design/CVarSystem/README.ko.md 5절 VD1).
     /// <list type="bullet">
     /// <item>시험이 아닌 엔진 소스(Core·Engine·Programs)의 namespace 범위·클래스 범위 핸들 정의(<c>CVar&lt;T&gt;</c>·
     /// <c>BootCVar&lt;T&gt;</c>·<c>CVarGroup</c>·<c>ConsoleCommand</c> <c>이름 = ...</c>) 이름이 같은 모듈(가장 가까운

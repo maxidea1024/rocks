@@ -22,6 +22,7 @@
 
 namespace rocks {
 
+class TerrainCollisionSource;
 class TerrainInfo;
 class TerrainPaintLayerSource;
 class TerrainWorldEdit;
@@ -30,7 +31,7 @@ class World;
 
 // World 병합 처리 한 번에서 component 하나의 진행이다(Docs/Design/Terrain 2.7절 TN2d1 세부).
 // heightsFailed·weightsFailed는 병합 뒤 단계(법선·bounds·배치·알림)가 실패해 그 종류의 예약을
-// 되돌려야 한다는 표지다. allocationsWritten은 배치 필드를 바꿨다는 표지다(weight를 섞지 않은 같은
+// 되돌려야 한다는 마커다. allocationsWritten은 배치 필드를 바꿨다는 마커다(weight를 섞지 않은 같은
 // 묶음 component도 바뀔 수 있다 — Weightmap 알림).
 struct TerrainWorldMergeEntry {
     TerrainMergeKind requested = TerrainMergeKind::None;
@@ -45,6 +46,8 @@ struct TerrainWorldMergeEntry {
     bool heightsDeferred = false;
     // 미룸 처리에서 칠 layer 집합이 배치와 달라 weight를 넣지 않았다(Weightmap 예약을 되돌린다).
     bool weightsDeferred = false;
+    // 충돌을 다시 만들어야 하는데 만들지 못했다(실패·미룸 — Collision 예약을 되돌린다).
+    bool collisionAgain = false;
 };
 
 // World 병합 처리 한 번의 상태다(TerrainWorldMerge::Process가 만들고 단계 함수가 고친다).
@@ -91,13 +94,15 @@ Result<void> TerrainWorldMergeFieldItems(World& world, Span<const StringView> na
 void TerrainWorldMergeLogFailure(const TerrainWorldMergeState& state, usize index, StringView stage,
                                  ErrorCode error) noexcept;
 
-// 단계 함수다(차례로 부른다). 실패는 entry 표지·Fail·Error 로그로 남기고 돌려주지 않는다.
+// 단계 함수다(차례로 부른다). 실패는 entry 마커·Fail·Error 로그로 남기고 돌려주지 않는다.
 void TerrainWorldMergeHeights(TerrainWorldMergeState& state) noexcept;
 void TerrainWorldMergeNormals(TerrainWorldMergeState& state) noexcept;
 void TerrainWorldMergeBounds(TerrainWorldMergeState& state) noexcept;
 void TerrainWorldMergeWeights(TerrainWorldMergeState& state,
                               TerrainPaintLayerSource& paintLayers) noexcept;
 void TerrainWorldMergeAllocations(TerrainWorldMergeState& state) noexcept;
+void TerrainWorldMergeCollision(TerrainWorldMergeState& state,
+                                TerrainCollisionSource& collision) noexcept;
 
 } // namespace rocks
 

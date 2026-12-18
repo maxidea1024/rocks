@@ -36,15 +36,24 @@ constexpr TextLiteral StartupTitlePattern =
         {.note = "Title of the startup progress task. App is the application name."});
 constexpr StringView StartupTitleArgument = "App";
 
-// 첫 구간 문구가 나오기 전의 기본 문구다(7.2절). 원천을 만들 때 그 문맥으로 한 번 푼다.
+// 첫 구간 문구가 나오기 전의 기본 문구다(7.2절). 소스를 만들 때 그 문맥으로 한 번 푼다.
 constexpr TextLiteral StartupDefaultMessage = Loc("SplashScreen.Loading", "Loading\xE2\x80\xA6");
+
+// 단계 계수가 있을 때 문구 뒤에 붙이는 남은 수다(7.2절 3 — UE "Compiling Shaders ({0})").
+constexpr TextLiteral StartupRemainingMessage =
+    Loc("SplashScreen.RemainingCount", "{Message} ({Remaining})",
+        {.note = "Startup progress line with the number of jobs left in the current step, like "
+                 "'Loading shaders (123)'. Message is the step or section line; Remaining is the "
+                 "number of unfinished jobs."});
+constexpr StringView StartupMessageArgument = "Message";
+constexpr StringView StartupRemainingArgument = "Remaining";
 
 uint64 StartupDefaultClock(void* context) noexcept {
     (void)context;
     return platform::MonotonicNanoseconds();
 }
 
-// 스플래시 상태 원천의 문맥이다(7.1절). 시작 작업 id·자기 스냅샷·cursor·문맥 사본만 갖는다.
+// 스플래시 상태 소스의 문맥이다(7.1절). 시작 작업 id·자기 스냅샷·cursor·문맥 사본만 갖는다.
 struct StartupSourceContext {
     explicit StartupSourceContext(Allocator& memory) noexcept
         : allocator(memory), snapshot(memory), resolved(memory), defaultMessage(memory) {
@@ -111,7 +120,33 @@ bool StartupPoll(void* context, SplashStatus& out) noexcept {
         // 시작 작업 자기 진행만 본다(하위 작업은 단계 밖의 항이라 섞지 않는다 — 7.2절). 뒤로 가지
         // 않게 지난 값과 큰 쪽을 쓴다.
         fraction = view->selfFraction > fraction ? view->selfFraction : fraction;
-        if (const Text* picked = StartupPickMessage(*view)) {
+        const Text* picked = StartupPickMessage(*view);
+        // 단계 계수가 남아 있으면 남은 수를 붙인다(7.2절 3). 문구를 만들지 못하면 수 없이 보인다.
+        const uint64 remaining =
+            view->stepDone < view->stepTotal ? view->stepTotal - view->stepDone : 0;
+        bool counted = false;
+        if (remaining != 0) {
+            Text line;
+            if (picked != nullptr) {
+                const TextArgument arguments[] = {{StartupMessageArgument, *picked},
+                                                  {StartupRemainingArgument, remaining}};
+                line = StartupRemainingMessage.Format(Span<const TextArgument>(arguments));
+            } else {
+                const TextArgument arguments[] = {{StartupMessageArgument, StartupDefaultMessage},
+                                                  {StartupRemainingArgument, remaining}};
+                line = StartupRemainingMessage.Format(Span<const TextArgument>(arguments));
+            }
+
+            if (line.IsValid()) {
+                if (auto resolved = ResolveText(line, source.context)) {
+                    source.resolved = Move(resolved.Value().value);
+                    message = source.resolved.View();
+                    counted = true;
+                }
+            }
+        }
+
+        if (!counted && picked != nullptr) {
             if (auto resolved = ResolveText(*picked, source.context)) {
                 source.resolved = Move(resolved.Value().value);
                 message = source.resolved.View();
