@@ -40,6 +40,20 @@ public:
     Result<void> SetViewModel(ObjectRegistry& objects, StringView name,
                               ObjectHandle model) noexcept;
     Result<ObjectHandle> ViewModel(ObjectRegistry& objects, StringView name) const noexcept;
+    // 생성 방식 GlobalCollection이 찾을 전역 모음(ViewModelCollection handle)이다(53.5.1절 10항).
+    // 약한 handle이다(모음이 사라지면 찾기가 실패하고 소스는 null). 값이 없으면 outer 사슬의
+    // 가장 가까운 조상 UserWidget 값을 쓴다(NearestViewModelCollection — 소유 플레이어와 같은
+    // 규칙). 게임 viewport에 붙는 화면은 UiWorld GameViewModelCollection이 값을 준다. 다음
+    // Construct부터 쓴다.
+    //
+    // 사용 예:
+    //   screen.SetViewModelCollection(collection.Handle());
+    void SetViewModelCollection(ObjectHandle collection) noexcept;
+    ObjectHandle ViewModelCollectionHandle() const noexcept;
+    // widget(UserWidget이면 그 값)에서 outer 사슬을 올라가 처음 만나는 값 있는 UserWidget의 전역
+    // 모음이다. 없으면 빈 handle이다.
+    static ObjectHandle NearestViewModelCollection(ObjectRegistry& objects,
+                                                   ObjectHandle widget) noexcept;
     // 에셋에서 복제한 애니메이션은 화면 안에서 이름 또는 안정 ID로 조회한다.
     Result<ObjectHandle> FindAnimation(ObjectRegistry& objects, Guid id) const noexcept;
     Result<ObjectHandle> FindAnimation(ObjectRegistry& objects, StringView name) const noexcept;
@@ -186,6 +200,8 @@ private:
     ROCKS_NATIVE() ViewportWidgetOwner* viewportOwner_ = nullptr;
     // LocalPlayer handle이다(약한 참조 — GC가 따라가지 않는다).
     ROCKS_NATIVE() ObjectHandle owningPlayer_ {};
+    // ViewModelCollection handle이다(약한 참조 — SetViewModelCollection).
+    ROCKS_NATIVE() ObjectHandle viewModelCollection_ {};
     ROCKS_NATIVE() CanvasSlot viewportSlot_ {.anchorMax = {1, 1}, .offset = {}, .alignment = {} };
     ROCKS_PROPERTY(ReadOnly, Name = "widgetTree") ObjectRef<WidgetTree> tree_;
     // 미룬 해체 번호의 "없음" 마커다.
