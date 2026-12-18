@@ -87,7 +87,7 @@ inline SubUvFrames SubUvFramesOf(const SubUvCall& call) noexcept {
     return out;
 }
 
-// W(t): (0, 1] 접기다(t < 0이면 1 − 접은 |t|, 양의 정수는 1, 0은 0).
+// W(t): [0, 1] 접기다(t < 0이면 1 − 접은 |t|, 양의 정수는 1, 0과 음의 정수는 0).
 inline float SubUvWrap01(float t) noexcept {
     if (t < 0.0f) {
         const float magnitude = -t;

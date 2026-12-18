@@ -448,6 +448,8 @@ TEST(PlumeCook_SubUvRandom) {
             test.call.mode = SubUvRandom;
             test.call.blend = blend;
             test.call.randomInterval = 0.3f;
+            // 시작만 켠다(끝 override 13은 쓰여도 UseEndFrame이 거짓이라 값에 닿지 않는다 —
+            // E = Z.X × Z.Y − 1).
             test.call.useStartFrame = true;
             test.call.startOverride = 2;
             test.call.endOverride = 13;
@@ -456,7 +458,8 @@ TEST(PlumeCook_SubUvRandom) {
     }
 
     // Spawn Only(전파 — 입자마다 프레임 사이 같은 값), Override Seed + Random Seed, Fixed Random
-    // Seed(모든 행 같은 값).
+    // Seed(모든 행 같은 값 — 기본 간격 0.1 < Delta 0.25라 Every Frame이어도 늘 새 값이다. 유지
+    // 갈래는 위 0.3 간격 경우가 본다).
     SuCase spawnOnly;
     spawnOnly.call.mode = SubUvRandom;
     spawnOnly.call.evaluationType = SubUvSpawnOnly;

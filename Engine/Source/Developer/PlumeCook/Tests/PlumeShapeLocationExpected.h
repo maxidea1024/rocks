@@ -420,14 +420,6 @@ struct SlCylinderCase {
     VmVec3 origin = SlDefaultOrigin;
 };
 
-inline float SlFloor(float value) noexcept {
-    return VmFloor(value);
-}
-
-inline float SlCeil(float value) noexcept {
-    return VmCeil(value);
-}
-
 // 성분마다 a − b다(상수 벡터 빼기 — VM은 0을 빼도 연산한다).
 inline VmVec3 SlSub(const VmVec3& a, const VmVec3& b) noexcept {
     VmVec3 out;
@@ -508,7 +500,7 @@ inline void SlCylinderRandomOf(const SlCylinderCase& test, usize row, FunctionPr
         const ShapePolarExpected polar = ShapePolarOf(random01.v[1], polarRadius, 1.0f, probes);
         float z = random01.v[2];
         if (test.useEndcaps && isEndcap) {
-            z = isEndcapTop ? SlFloor(random01.v[2]) : SlCeil(random01.v[2]);
+            z = isEndcapTop ? VmFloor(random01.v[2]) : VmCeil(random01.v[2]);
         }
 
         n = VmVec3{{polar.x, polar.y, z}};
@@ -781,7 +773,7 @@ inline RandomSeeds SlEvaluatedSeeds(bool overrideSeed, int32 seed, usize row, in
 
 // frac: a − floor(a)(VM Frac).
 inline float SlFrac(float value) noexcept {
-    return value - SlFloor(value);
+    return value - VmFloor(value);
 }
 
 // sign: 양수 1, 음수 −1, 그 밖 0(VM Sign).
@@ -837,7 +829,7 @@ inline VmVec3 SlHexagonOf(const SlRingCase& test, usize row, float radius, float
     }
 
     float rotated[SlVector2Lanes];
-    ShapeRotate2DOf(point, VmDiv(SlFloor(sector), SlHexagonSectors), probes, rotated);
+    ShapeRotate2DOf(point, VmDiv(VmFloor(sector), SlHexagonSectors), probes, rotated);
     return VmVec3{{test.ringRadius * rotated[0], test.ringRadius * rotated[1], 0.0f}};
 }
 
