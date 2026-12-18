@@ -1,0 +1,44 @@
+#pragma once
+
+#include <AssetRuntime/Package.h>
+#include <Meta/Annotations.h>
+#include <Object/ObjectRefArray.h>
+#include <StateTree/StateTreeEvaluator.h>
+#include <StateTree/StateTreeState.h>
+#include <StateTree/StateTreeTask.h>
+#include <StateTree/StateTreeTypes.h>
+
+namespace rocks {
+
+// StateTree 에셋이다(UE UStateTree의 편집 데이터 몫 UStateTreeEditorData — Docs/Design/StateTree
+// 3.4절). 편집 데이터만 저장하고 실행 사본(StateTreeTemplate)은 로드 쪽이 BuildStateTreeTemplate로
+// 만든다(SRD2). 상태·전환·노드는 이 에셋의 하위 객체다.
+//
+// 사용 예(코드로 만들기):
+//   auto tree = registry.NewObject<StateTree>(access, TypeIdOf<StateTree>(), package, "");
+//   auto root = registry.NewObject<StateTreeState>(access, TypeIdOf<StateTreeState>(),
+//                                                  tree.Value().Handle(), "Root");
+//   // 쓰기 Borrow 안에서 registry.AddReference(access, tree, data.subTrees, root).
+//
+// 스레드: 에셋 객체 Registry의 소유 스레드 전용이다.
+ROCKS_CLASS()
+class ROCKS_STATETREE_API StateTree final : public Asset {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit StateTree(Allocator& allocator) noexcept
+        : subTrees(allocator), evaluators(allocator), globalTasks(allocator) {
+    }
+
+    // 맨 위 상태들이다(UE SubTrees). Subtree 종류가 아닌 것이 뿌리 frame이 된다.
+    ROCKS_PROPERTY(Edit, Category = "StateTree") ObjectRefArray<StateTreeState> subTrees;
+    // 전역 evaluator다(UE Evaluators).
+    ROCKS_PROPERTY(Edit, Category = "StateTree") ObjectRefArray<StateTreeEvaluator> evaluators;
+    // 전역 task다(UE GlobalTasks).
+    ROCKS_PROPERTY(Edit, Category = "StateTree") ObjectRefArray<StateTreeTask> globalTasks;
+    // 전역 task 완료 방식이다(UE GlobalTasksCompletion).
+    ROCKS_PROPERTY(Edit, Category = "StateTree")
+    StateTreeTaskCompletionType globalTasksCompletion = StateTreeTaskCompletionType::Any;
+};
+
+} // namespace rocks

@@ -1,0 +1,58 @@
+#include <Platform/Fatal.h>
+#include <StateTree/StateTreeTemplate.h>
+
+namespace rocks {
+
+namespace {
+
+// id 순 표에서 id를 찾는다(없으면 null).
+const StateTreeTemplate::IdEntry* FindStateTreeIdEntry(Span<const StateTreeTemplate::IdEntry> table,
+                                                       const Guid& id) noexcept {
+    usize low = 0;
+    usize high = table.Size();
+    while (low < high) {
+        const usize middle = low + (high - low) / 2;
+        if (GuidLess(table[middle].id, id)) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+
+    return low < table.Size() && table[low].id == id ? &table[low] : nullptr;
+}
+
+} // namespace
+
+StateTreeTemplate::StateTreeTemplate(Allocator& allocator) noexcept
+    : allocator_(allocator), states_(allocator), transitions_(allocator), frames_(allocator),
+      nodes_(allocator), instanceTemplates_(allocator), stateIds_(allocator), nodeIds_(allocator),
+      transitionIds_(allocator), text_(allocator), assetName_(allocator) {
+}
+
+StateTreeTemplate::~StateTreeTemplate() noexcept = default;
+
+const StateTreeRuntimeNode& StateTreeTemplate::Node(usize index) const noexcept {
+    if (index >= nodes_.Size()) {
+        platform::Fatal("StateTreeTemplate node index out of range");
+    }
+
+    return *nodes_[index];
+}
+
+StateTreeStateHandle StateTreeTemplate::FindState(const Guid& id) const noexcept {
+    const IdEntry* entry = FindStateTreeIdEntry(stateIds_.View(), id);
+    return entry != nullptr ? StateTreeStateHandle{entry->index} : StateTreeStateHandle::Invalid();
+}
+
+StateTreeIndex16 StateTreeTemplate::FindNode(const Guid& id) const noexcept {
+    const IdEntry* entry = FindStateTreeIdEntry(nodeIds_.View(), id);
+    return entry != nullptr ? StateTreeIndex16{entry->index} : StateTreeIndex16{};
+}
+
+StateTreeIndex16 StateTreeTemplate::FindTransition(const Guid& id) const noexcept {
+    const IdEntry* entry = FindStateTreeIdEntry(transitionIds_.View(), id);
+    return entry != nullptr ? StateTreeIndex16{entry->index} : StateTreeIndex16{};
+}
+
+} // namespace rocks

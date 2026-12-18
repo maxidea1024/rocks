@@ -1,0 +1,418 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::StateTree::evaluators",
+      "id": "b01c532d50fe4a9a8f25282e0033ab45",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTree::globalTasks",
+      "id": "b404fc16e38240b4b08c916c18788f49",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTree::globalTasksCompletion",
+      "id": "9e1bf889ac58431bb07837358a05706f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTree::subTrees",
+      "id": "b187e67393bf4533a4beadda4204e1c1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeCompactParameters::parameters",
+      "id": "5375a00392eb4c738962314d1eb6c64e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeCondition::evaluationMode",
+      "id": "3065dbf52b18475c928c7970a4701a0e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeCondition::expressionIndent",
+      "id": "76cf836c46e9436cb2e46ff8b1435268",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeCondition::expressionOperand",
+      "id": "5b5f90e43ce24c1f82e29507a1bca276",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeNode::id",
+      "id": "7c132f40f38146489cba5378ca0823e0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeNode::name",
+      "id": "73a594bf86564a9eb62b9a4835dd6a01",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeState::checkPrerequisitesWhenActivatingChildDirectly",
+      "id": "74926177d0624dbeaa0e69ca08ddf62c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeState::children",
+      "id": "3fdc6918f6fd40b5a7eb47e436e218a2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeState::enabled",
+      "id": "d32738e09afd40edabcef9a6a83a651e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeState::enterConditions",
+      "id": "1ca52e0673994e678a3a68c8c16da301",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeState::id",
+      "id": "81788b1d00894afd85e6b92fa404db75",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeState::name",
+      "id": "c73946b9118846718b542d06f1ae5e1b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeState::selectionBehavior",
+      "id": "b578790706964a748aa41c6d51f8bfd5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeState::tag",
+      "id": "07cf4d0d2295447baeaf82626c1e2679",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeState::tasks",
+      "id": "39a4f9f45bba41ed81399f7a69cf8130",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeState::tasksCompletion",
+      "id": "6c3afcfce8f442c596937ea54759442a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeState::transitions",
+      "id": "b0f9153b3f1f4f438d5d0af133f1fb9b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeState::type",
+      "id": "b8ef43b748694bb0a51c147b13c23684",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeStateLink::id",
+      "id": "7b02a5edfe7045919eca47b3adb08656",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeStateLink::linkType",
+      "id": "e64dc9dfdcc440ee8c67de43dc52d195",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeTask::consideredForCompletion",
+      "id": "a3fa85a387094229afebddbe8369c45a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeTask::taskEnabled",
+      "id": "ad4fc7532cb34133a671dc943d163a4f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeTask::transitionHandlingPriority",
+      "id": "77ef12e7de114f719ee032080ab2e5b1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeTransition::conditions",
+      "id": "8d11287f5929468481c54b31c337addf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeTransition::delayDuration",
+      "id": "25cd4caa5c594290bf8dec1499a6b260",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeTransition::delayRandomVariance",
+      "id": "5b186e9aa82c436993cd18f2a0be9051",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeTransition::delayTransition",
+      "id": "7386c8bb03714ef0bd7568d1dfdbb4e5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeTransition::id",
+      "id": "a5b105230ff54676a663669d81257437",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeTransition::priority",
+      "id": "d1410b9d8cff4e978f111dbb9e2deaff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeTransition::reactivateTargetState",
+      "id": "955a83c7f76d40eea9bc94c18f0e3c9d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeTransition::state",
+      "id": "6c923537269b4700b6c20a79661ee305",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeTransition::transitionEnabled",
+      "id": "c9021c98cf9546119ad452768893328f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StateTreeTransition::trigger",
+      "id": "637794f80c5f4945bf18befdaeae5d73",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTree",
+      "id": "b24719a313d04699956d74155df94cf5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeCompactParameters",
+      "id": "622a5ce984c54e858e09d9c901c10acc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeCondition",
+      "id": "67ac6afbbb8a440390ccd3ddd8bdbd1f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeConditionEvaluationMode",
+      "id": "714af9c8f2c144ccab67d1bf923f7f16",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeEvaluator",
+      "id": "959554eed5b145ab96a113d986feda06",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeExpressionOperand",
+      "id": "88e75d9595e94b098da144f299306d32",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeFinishTaskType",
+      "id": "b81d9d577a084f638264329977a80dcf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeNode",
+      "id": "93698001bda04ca4bc79cb42beef1a15",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeRunStatus",
+      "id": "e9e80a6a65104af9ad3659aeb4a7a731",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeSelectionFallback",
+      "id": "bf0283fd4b3c4babaee67ec43d976f3b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeState",
+      "id": "dc4ad38c924a4caba55a8c5deba0a980",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeStateChangeType",
+      "id": "45484739a5ff4e68825af99003f684c6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeStateLink",
+      "id": "07703c8e2d3845fbb87f280bc6653098",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeStateSelectionBehavior",
+      "id": "e91a3f24e892418f9f848f8e1d20e00f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeStateType",
+      "id": "6c3a19c4b8374aa0bc41685d427d0ba8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeTask",
+      "id": "7a5d9dd8339841a3abe9ed5d9016ef5e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeTaskCompletionType",
+      "id": "4c86acc4b3154b569e7c7412c428addd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeTransition",
+      "id": "563b9e09e1cf404ea1d2662d4e022b03",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeTransitionChangeTypeRules",
+      "id": "73316a28b9564527a8e5c11f3ac6951d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeTransitionPriority",
+      "id": "1c7b65423a8640e5a8dd97b7b3601ffd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeTransitionTrigger",
+      "id": "81dd22bfe8444dfc9ff1cb74ba7724c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StateTreeTransitionType",
+      "id": "0088423d305c411ba670fb619c59ebed",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

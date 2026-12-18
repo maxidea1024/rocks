@@ -1,0 +1,264 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Meta/Annotations.h>
+
+namespace rocks {
+
+// StateTree 공용 enum·handle이다(Docs/Design/StateTree 3.3절). enum 값과 순서는 UE 그대로이고 UE
+// deprecated 값은 들이지 않는다.
+
+// 활성 경로에 동시에 설 수 있는 상태 수다(UE FStateTreeActiveStates::MaxStates). 깊이가 이 값
+// 이상인 상태는 컴파일 Error다.
+inline constexpr uint32 StateTreeMaxActiveStates = 8;
+
+// condition 식 들여쓰기 상한이다(UE UE::StateTree::MaxExpressionIndent).
+inline constexpr uint32 StateTreeMaxExpressionIndent = 4;
+
+// 한 완료 묶음(전역 task 또는 상태 하나)의 task 수 상한이다(UE
+// FStateTreeTasksCompletionStatus::MaxNumberOfTasksPerGroup).
+inline constexpr uint32 StateTreeMaxTasksPerGroup = 32;
+
+// 상태 수 상한이다. 번호가 특별 handle 값(0xFFFC–0xFFFF)에 닿지 않는다(3.7절 1 — SRD21).
+inline constexpr uint32 StateTreeMaxStates = 0xFFFC;
+
+// 실행 결과다(UE EStateTreeRunStatus).
+ROCKS_ENUM()
+enum class StateTreeRunStatus : uint8 {
+    Running,
+    Stopped,
+    Succeeded,
+    Failed,
+    Unset
+};
+
+// 상태 종류다(UE EStateTreeStateType). Linked·LinkedAsset·Subtree는 SR4 전까지 컴파일
+// Unsupported다.
+ROCKS_ENUM()
+enum class StateTreeStateType : uint8 {
+    State,
+    Group,
+    Linked,
+    LinkedAsset,
+    Subtree
+};
+
+// 자식 선택 방식이다(UE EStateTreeStateSelectionBehavior). Random·Utility 셋은 SR4 전까지 컴파일
+// Unsupported다.
+ROCKS_ENUM()
+enum class StateTreeStateSelectionBehavior : uint8 {
+    None,
+    TryEnterState,
+    TrySelectChildrenInOrder,
+    TrySelectChildrenAtRandom,
+    TrySelectChildrenWithHighestUtility,
+    TrySelectChildrenAtRandomWeightedByUtility,
+    TryFollowTransitions
+};
+
+// task 묶음의 완료 방식이다(UE EStateTreeTaskCompletionType).
+ROCKS_ENUM()
+enum class StateTreeTaskCompletionType : uint8 {
+    All,
+    Any
+};
+
+// 전환 trigger다(UE EStateTreeTransitionTrigger — bit 값). OnStateCompleted는 Succeeded | Failed다.
+// OnEvent·OnDelegate는 SR3 전까지 컴파일 Unsupported다.
+ROCKS_ENUM(Flags)
+enum class StateTreeTransitionTrigger : uint8 {
+    None = 0,
+    OnStateSucceeded = 1,
+    OnStateFailed = 2,
+    OnStateCompleted = 3,
+    OnTick = 4,
+    OnEvent = 8,
+    OnDelegate = 16
+};
+
+// trigger 두 값이 bit 하나라도 같이 가지는지다(UE EnumHasAnyFlags).
+constexpr bool StateTreeTriggerHasAny(StateTreeTransitionTrigger trigger,
+                                      StateTreeTransitionTrigger mask) noexcept {
+    return (static_cast<uint8>(trigger) & static_cast<uint8>(mask)) != 0;
+}
+
+// 전환 대상 종류다(UE EStateTreeTransitionType).
+ROCKS_ENUM()
+enum class StateTreeTransitionType : uint8 {
+    None,
+    Succeeded,
+    Failed,
+    GotoState,
+    Parent,
+    NextState,
+    NextSelectableState,
+    NextParent,
+    NextSelectableParent
+};
+
+// 전환 우선순위다(UE EStateTreeTransitionPriority — 값 비교가 우선순위다).
+ROCKS_ENUM()
+enum class StateTreeTransitionPriority : uint8 {
+    None,
+    Low,
+    Normal,
+    Medium,
+    High,
+    Critical
+};
+
+// condition 식 연산이다(UE EStateTreeExpressionOperand). Copy는 컴파일이 첫 항에만 쓰고 편집
+// 값으로는 받지 않는다. Multiply는 consideration 전용이라 condition에서 컴파일 Error다.
+ROCKS_ENUM()
+enum class StateTreeExpressionOperand : uint8 {
+    Copy,
+    And,
+    Or,
+    Multiply
+};
+
+// condition 평가 방식이다(UE EStateTreeConditionEvaluationMode).
+ROCKS_ENUM()
+enum class StateTreeConditionEvaluationMode : uint8 {
+    Evaluated,
+    ForcedTrue,
+    ForcedFalse
+};
+
+// 전환 대상 선택이 실패했을 때 대신 고를 것이다(UE EStateTreeSelectionFallback).
+ROCKS_ENUM()
+enum class StateTreeSelectionFallback : uint8 {
+    None,
+    NextSelectableSibling
+};
+
+// 이미 활성인 대상 상태로 전환할 때의 변화 규칙이다(UE EStateTreeTransitionChangeTypeRules).
+ROCKS_ENUM()
+enum class StateTreeTransitionChangeTypeRules : uint8 {
+    ForceChanged,
+    ForceSustained,
+    Default
+};
+
+// 상태 변화 종류다(UE EStateTreeStateChangeType).
+ROCKS_ENUM()
+enum class StateTreeStateChangeType : uint8 {
+    None,
+    Changed,
+    Sustained
+};
+
+// task 끝내기 결과다(UE EStateTreeFinishTaskType).
+ROCKS_ENUM()
+enum class StateTreeFinishTaskType : uint8 {
+    Failed,
+    Succeeded
+};
+
+// 실행 노드 종류다(template 노드 배열 자리 — 3.6절).
+enum class StateTreeNodeKind : uint8 {
+    Task,
+    Condition,
+    Evaluator
+};
+
+// 상태 handle이다(UE FStateTreeStateHandle — template 상태 배열 번호와 특별 값).
+//
+// 사용 예:
+//   const StateTreeStateHandle target = transition.state;
+//   if (target.IsValid() && !target.IsCompletionState()) { ... templ.States()[target.index] ... }
+struct StateTreeStateHandle {
+    static constexpr uint16 InvalidIndex = 0xFFFF;
+    static constexpr uint16 SucceededIndex = 0xFFFE;
+    static constexpr uint16 FailedIndex = 0xFFFD;
+    static constexpr uint16 StoppedIndex = 0xFFFC;
+
+    uint16 index = InvalidIndex;
+
+    static constexpr StateTreeStateHandle Invalid() noexcept {
+        return StateTreeStateHandle{InvalidIndex};
+    }
+
+    static constexpr StateTreeStateHandle Succeeded() noexcept {
+        return StateTreeStateHandle{SucceededIndex};
+    }
+
+    static constexpr StateTreeStateHandle Failed() noexcept {
+        return StateTreeStateHandle{FailedIndex};
+    }
+
+    static constexpr StateTreeStateHandle Stopped() noexcept {
+        return StateTreeStateHandle{StoppedIndex};
+    }
+
+    static constexpr StateTreeStateHandle Root() noexcept {
+        return StateTreeStateHandle{0};
+    }
+
+    constexpr bool IsValid() const noexcept {
+        return index != InvalidIndex;
+    }
+
+    // Succeeded·Failed·Stopped다.
+    constexpr bool IsCompletionState() const noexcept {
+        return index == SucceededIndex || index == FailedIndex || index == StoppedIndex;
+    }
+
+    friend constexpr bool operator==(StateTreeStateHandle, StateTreeStateHandle) noexcept = default;
+};
+
+// 16 bit 번호다(UE FStateTreeIndex16 — 0xFFFF 무효).
+struct StateTreeIndex16 {
+    static constexpr uint16 InvalidValue = 0xFFFF;
+
+    uint16 value = InvalidValue;
+
+    constexpr bool IsValid() const noexcept {
+        return value != InvalidValue;
+    }
+
+    friend constexpr bool operator==(StateTreeIndex16, StateTreeIndex16) noexcept = default;
+};
+
+// 8 bit 번호다(UE FStateTreeIndex8 — 0xFF 무효).
+struct StateTreeIndex8 {
+    static constexpr uint8 InvalidValue = 0xFF;
+
+    uint8 value = InvalidValue;
+
+    constexpr bool IsValid() const noexcept {
+        return value != InvalidValue;
+    }
+
+    friend constexpr bool operator==(StateTreeIndex8, StateTreeIndex8) noexcept = default;
+};
+
+// 실행 데이터 자리 종류다(UE EStateTreeDataSourceType 중 SR1a가 쓰는 것 — 3.3절). 나머지 종류는
+// 그 단계가 더한다(저장하지 않는 실행 값이다).
+enum class StateTreeDataSourceType : uint8 {
+    None,
+    // evaluator·전역 task의 전역 자리다.
+    GlobalInstanceData,
+    // 활성 상태 task의 자리다.
+    ActiveInstanceData,
+    // 상태 매개변수 자리다(StateTreeCompactParameters).
+    StateParameterData,
+    // condition이 평가하는 동안만 사는 자리다.
+    EvaluationScopeInstanceData
+};
+
+// 실행 데이터 자리 handle이다(UE FStateTreeDataHandle). state는 활성 자리·매개변수 자리의 상태다.
+struct StateTreeDataHandle {
+    StateTreeDataSourceType source = StateTreeDataSourceType::None;
+    uint16 index = 0;
+    StateTreeStateHandle state;
+
+    constexpr bool IsValid() const noexcept {
+        return source != StateTreeDataSourceType::None;
+    }
+
+    friend constexpr bool operator==(const StateTreeDataHandle&,
+                                     const StateTreeDataHandle&) noexcept = default;
+};
+
+} // namespace rocks
