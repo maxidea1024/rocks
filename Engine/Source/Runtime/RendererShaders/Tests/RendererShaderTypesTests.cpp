@@ -100,8 +100,10 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // alpha 통과 PS와 MSAA 판(46.8절 HO5)이 더해졌다. 볼륨 구름 추적 CS(머티리얼 — 44.5g절
     // VC8a)가 더해졌다. min/max 깊이 추적 CS(머티리얼)·깊이 min/max PS 둘·min/max 재구성 PS
     // 둘·min/max 합성 PS와 표본별 판(44.5g절 VC8c)이 더해졌다. 한 표본 합성 PS와 표본별 판·Mode 2
-    // 재구성 PS와 안개 판(44.5g절 VC8e1)이 더해졌다.
-    REQUIRE(types.Size() == 159);
+    // 재구성 PS와 안개 판(44.5g절 VC8e1)이 더해졌다. 빈 공간 건너뛰기 CS(44.5h절 VC7a)가 더해졌다.
+    // 이종 볼륨 단일 산란 CS(머티리얼)·합성 PS(47.5b절 HV2)·조명 캐시 CS(머티리얼 — 47.5c절 HV3)가
+    // 더해졌다. 이종 볼륨 holdout 합성 PS·업샘플 CS·필터 CS(47.5d절 HV5)가 더해졌다.
+    REQUIRE(types.Size() == 166);
     // StaticMesh·SkinnedMesh(38.5a절 RS12a)·SkinnedMeshMorph(38.5c절
     // RS12c)·SkinnedMeshCloth(38.5e절 RS12e)다.
     REQUIRE(inputs.Size() == 4);

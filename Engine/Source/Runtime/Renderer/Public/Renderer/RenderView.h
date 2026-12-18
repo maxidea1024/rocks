@@ -104,6 +104,8 @@ struct RenderView {
     float subsurfaceScale = DefaultSubsurfaceScale;
     // 이종 볼륨을 그리는가(ViewDesc::heterogeneousVolumes — UE show flag, 47.5b절 HV2)다.
     bool heterogeneousVolumes = true;
+    // 오프라인 렌더인가(ViewDesc::offlineRender — UE View.bIsOfflineRender, 47.5d절 HV5)다.
+    bool offlineRender = false;
     // 산란 모드(UE GetSubsurfaceModeForView — 32.8.3절 RS9b3a)와 음수를 0으로 자른 passthrough
     // 문턱이다. 산란 켬 view만 의미가 있다.
     SubsurfaceMode subsurfaceMode = SubsurfaceMode::Bypass;

@@ -1148,10 +1148,42 @@ struct alignas(16) VolumetricCloudComposeParameters {
 };
 
 // 이종 볼륨 합성 PS의 파라미터 구조체다(Renderer 47.5b절 HV2 — 엔진 타입
-// HeterogeneousVolumeComposePixel): 휘도 타깃(rgb 휘도 × 노출 전 배율, a 투과율 — 정수 Load)이다.
+// HeterogeneousVolumeComposePixel·HeterogeneousVolumeHoldoutComposePixel): 휘도 타깃(rgb 휘도 × 노출
+// 전 배율, a 투과율 — 정수 Load)과 holdout 타깃(47.5d절 HV5 — R32Float, holdout PS만 읽는다)이다.
 ROCKS_SHADER_PARAMETERS(Name = "HeterogeneousVolumeCompose")
 struct alignas(16) HeterogeneousVolumeComposeParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> heterogeneousVolumeRadiance;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> heterogeneousVolumeHoldout;
+};
+
+// 이종 볼륨 합성 PS의 그리기별 상수다(16 byte, Renderer 47.5d절 HV5 — 셰이더는
+// HeterogeneousVolumeComposeRoot.<멤버>). factors = (휘도를 읽는 배율 — 업샘플 뒤 남은 배율,
+// holdout을 읽는 배율 — 처음 축소 배율, 0, 0)이다. view 픽셀 ÷ 배율에서 정수 Load한다.
+ROCKS_SHADER_PARAMETERS(Name = "HeterogeneousVolumeComposeRoot", RootConstants)
+struct alignas(16) HeterogeneousVolumeComposeConstants {
+    shader::ShaderInt4 factors;
+};
+
+// 이종 볼륨 업샘플·필터 CS의 파라미터 구조체다(Renderer 47.5d절 HV5 — 엔진 타입
+// HeterogeneousVolumeUpsampleCompute·HeterogeneousVolumeFilterCompute): 원본(정수 Load)과
+// 대상(RGBA16Float — 휘도 타깃과 같은 형식)이다.
+ROCKS_SHADER_PARAMETERS(Name = "HeterogeneousVolumeUpsample")
+struct alignas(16) HeterogeneousVolumeUpsampleParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> heterogeneousVolumeUpsampleSource;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        heterogeneousVolumeUpsampleTarget;
+};
+
+// 업샘플·필터 CS의 dispatch별 상수다(48 byte — 셰이더는 HeterogeneousVolumeUpsampleRoot.<멤버>).
+// rect = (업샘플 사각형 min x·y, 크기 x·y — UE UpsampledViewRectMin·UpsampledViewRect),
+// controls = (이번 배율 i, 방식 — 업샘플 1 최근접·2 bilinear, 필터 1 bilateral·2 Gaussian 3×3·3
+// Gaussian 5×5, bilateral 폭, 0), extent = (대상 폭, 높이 — UE UpsampledResolution, 원본 폭, 높이)다.
+ROCKS_SHADER_PARAMETERS(Name = "HeterogeneousVolumeUpsampleRoot", RootConstants)
+struct alignas(16) HeterogeneousVolumeUpsampleConstants {
+    shader::ShaderInt4 rect;
+    shader::ShaderInt4 controls;
+    shader::ShaderInt4 extent;
 };
 
 // 볼륨 구름 합성 PS의 표본별 판 파라미터 구조체다(Renderer 44.5f절 VC6g — 엔진 타입
@@ -2079,6 +2111,13 @@ struct alignas(16) HeterogeneousVolumeConstants {
     shader::ShaderUint4 hvCacheVoxelMax;
     // (최대 그림자 추적 거리 cm — UE MaxShadowTraceDistance, 0, 0, 0)이다.
     shader::ShaderFloat4 hvShadow;
+    // 안개(47.5d절 HV5): (안개 배수 — 방식 0은 광원 수, 방식 1은 이 dispatch 광원이 있으면 1, 방식
+    // 2는 1, 안개 방식 0–2, height fog 0/1, 볼륨 안개 0/1)다(float).
+    shader::ShaderFloat4 hvFog;
+    // (축소 배율, jitter 0/1, holdout 0/1 — 볼륨 holdout ∧ view primitive holdout, 오프라인 0/1)다.
+    shader::ShaderUint4 hvView;
+    // (velocity 쓰기 0/1, stochastic filtering 방식 0–3, 0, 0)이다.
+    shader::ShaderUint4 hvFeatures;
 };
 
 } // namespace rocks::render

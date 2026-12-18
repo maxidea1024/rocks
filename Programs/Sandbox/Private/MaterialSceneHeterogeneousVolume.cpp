@@ -26,6 +26,8 @@ constexpr rocks::int32 SceneHvCenterPixel = 128;
 constexpr rocks::int32 SceneHvFarDistance = 48;
 // 대조 허용 오차(47.5b절 상대 1e−2 — RGBA16Float 반올림 몫 절대 1e−4)와 같음 허용 오차다.
 constexpr double SceneHvRelativeTolerance = 1.0e-2;
+// 축소 2 run(47.5d절 HV5 — 업샘플·필터 뒤)의 상대 허용 오차다.
+constexpr double SceneHvDownsampledTolerance = 3.0e-2;
 constexpr double SceneHvAbsoluteTolerance = 1.0e-4;
 constexpr double SceneHvSameTolerance = 1.0e-4;
 
@@ -212,9 +214,15 @@ void CheckHeterogeneousVolumeScene(
     const struct {
         const HeterogeneousVolumeSceneReadback* run;
         const char* what;
-    } lit[] = {{&runs[1], "scene HV in-scattering cache matches the CPU reference at the center"},
-               {&runs[5], "scene HV without a lighting cache matches the CPU reference"},
-               {&runs[6], "scene HV transmittance cache matches the CPU reference"}};
+        double tolerance;
+    } lit[] = {{&runs[1], "scene HV in-scattering cache matches the CPU reference at the center",
+                SceneHvRelativeTolerance},
+               {&runs[5], "scene HV without a lighting cache matches the CPU reference",
+                SceneHvRelativeTolerance},
+               {&runs[6], "scene HV transmittance cache matches the CPU reference",
+                SceneHvRelativeTolerance},
+               {&runs[7], "scene HV downsampled by 2 matches the CPU reference after upsampling",
+                SceneHvDownsampledTolerance}};
     rocks::Vec3d actual;
     rocks::Vec3d expected;
     for (const auto& entry : lit) {
@@ -223,10 +231,11 @@ void CheckHeterogeneousVolumeScene(
         const rocks::Vec3d reference =
             SceneHvExpected(*entry.run, SceneHvCenterPixel, SceneHvCenterPixel);
         const bool matches =
-            SceneHvNear(pixel, reference, SceneHvRelativeTolerance, SceneHvAbsoluteTolerance);
+            SceneHvNear(pixel, reference, entry.tolerance, SceneHvAbsoluteTolerance);
         if (!matches) {
-            printf("    scene HV center (cache %d): (%.6f, %.6f, %.6f) expected (%.6f, %.6f, "
-                   "%.6f)\n",
+            printf("    scene HV center (mode %u, cache %d): (%.6f, %.6f, %.6f) expected (%.6f, "
+                   "%.6f, %.6f)\n",
+                   static_cast<unsigned>(entry.run->mode),
                    HeterogeneousVolumeSceneCacheMode(entry.run->mode), pixel.x, pixel.y, pixel.z,
                    reference.x, reference.y, reference.z);
         }

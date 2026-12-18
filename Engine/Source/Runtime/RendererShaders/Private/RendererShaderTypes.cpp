@@ -69,6 +69,8 @@ constexpr char HeterogeneousVolumeSingleScatteringSource[] =
     "/Engine/Private/HeterogeneousVolumes/HeterogeneousVolumeSingleScattering.rsf";
 constexpr char HeterogeneousVolumeComposeSource[] =
     "/Engine/Private/HeterogeneousVolumes/HeterogeneousVolumeCompose.rsf";
+constexpr char HeterogeneousVolumeUpsampleSource[] =
+    "/Engine/Private/HeterogeneousVolumes/HeterogeneousVolumeUpsample.rsf";
 constexpr char VolumetricCloudDepthDownsampleSource[] =
     "/Engine/Private/Fog/VolumetricCloudDepthDownsample.rsf";
 constexpr char VolumetricCloudReconstructSource[] =
@@ -1230,13 +1232,15 @@ constexpr shader::ShaderTypeDesc VolumetricCloudEmptySpaceSkippingComputeDesc =
     MakeVolumetricCloudTraceCompute(VolumetricCloudEmptySpaceSkippingComputeType, false);
 
 // 이종 볼륨 단일 산란 CS(47.5b절 HV2)다: 파라미터는 메시 pass 넷(장면 깊이는 sceneDepth, 광원은
-// forwardLight, 광원 번호 목록은 heterogeneousVolumeLights)·HeterogeneousVolume(PerDraw)이다.
+// forwardLight, 광원 번호 목록은 heterogeneousVolumeLights)·HeterogeneousVolume(PerDraw)·Fog(47.5d절
+// HV5 — 공유 slot Fog, 반투명 pass와 같은 묶음)다.
 constexpr shader::ShaderParameterLayout HeterogeneousVolumeSingleScatteringLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<SceneConstants>(),
     shader::ShaderParameterLayoutOf<MeshPassParameters>(),
     shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
-    shader::ShaderParameterLayoutOf<HeterogeneousVolumeConstants>()};
+    shader::ShaderParameterLayoutOf<HeterogeneousVolumeConstants>(),
+    shader::ShaderParameterLayoutOf<HeightFogConstants>()};
 
 bool HeterogeneousVolumeShouldCompile(Span<const uint8> traitsBytes, shader::VertexInputTypeId,
                                       uint32, const shader::ShaderFormatFacts& format) noexcept {
@@ -1286,7 +1290,8 @@ constexpr shader::ShaderTypeDesc HeterogeneousVolumeLightingCacheComputeDesc =
 // 이종 볼륨 합성 엔진 PS(47.5b절 HV2)다.
 constexpr shader::ShaderParameterLayout HeterogeneousVolumeComposeLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
-    shader::ShaderParameterLayoutOf<HeterogeneousVolumeComposeParameters>()};
+    shader::ShaderParameterLayoutOf<HeterogeneousVolumeComposeParameters>(),
+    shader::ShaderParameterLayoutOf<HeterogeneousVolumeComposeConstants>()};
 
 constexpr shader::ShaderTypeDesc MakeHeterogeneousVolumeComposePixel() noexcept {
     shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
@@ -1299,6 +1304,41 @@ constexpr shader::ShaderTypeDesc MakeHeterogeneousVolumeComposePixel() noexcept 
 
 constexpr shader::ShaderTypeDesc HeterogeneousVolumeComposePixelDesc =
     MakeHeterogeneousVolumeComposePixel();
+
+// holdout alpha 합성 PS(47.5d절 HV5)다(같은 원문·파라미터).
+constexpr shader::ShaderTypeDesc MakeHeterogeneousVolumeHoldoutComposePixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        HeterogeneousVolumeHoldoutComposePixelType, HeterogeneousVolumeComposeSource,
+        "HeterogeneousVolumeHoldoutComposePixel", shader::ShaderStagePixel,
+        shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = HeterogeneousVolumeComposeLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc HeterogeneousVolumeHoldoutComposePixelDesc =
+    MakeHeterogeneousVolumeHoldoutComposePixel();
+
+// 업샘플·필터 엔진 CS(47.5d절 HV5)다. 휘도 타깃처럼 compute만 요구한다(원본은 Load, 대상은 쓰기만).
+constexpr shader::ShaderParameterLayout HeterogeneousVolumeUpsampleLayouts[] = {
+    shader::ShaderParameterLayoutOf<HeterogeneousVolumeUpsampleParameters>(),
+    shader::ShaderParameterLayoutOf<HeterogeneousVolumeUpsampleConstants>()};
+
+constexpr shader::ShaderTypeDesc MakeHeterogeneousVolumeUpsampleType(
+    const shader::ShaderTypeName& type, const char* entry) noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(type, HeterogeneousVolumeUpsampleSource, entry,
+                                   shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
+    desc.requiredFeatures = shader::ShaderFeatureCompute;
+    desc.parameterLayouts = HeterogeneousVolumeUpsampleLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc HeterogeneousVolumeUpsampleComputeDesc =
+    MakeHeterogeneousVolumeUpsampleType(HeterogeneousVolumeUpsampleComputeType,
+                                        "HeterogeneousVolumeUpsampleCompute");
+constexpr shader::ShaderTypeDesc HeterogeneousVolumeFilterComputeDesc =
+    MakeHeterogeneousVolumeUpsampleType(HeterogeneousVolumeFilterComputeType,
+                                        "HeterogeneousVolumeFilterCompute");
 
 // 볼륨 구름 그림자 맵 추적(44.5d절 VC4)이다: 추적 PS와 같은 거르기(Volume 영역)의 머티리얼 PS,
 // 파라미터는 메시 pass 넷·VolumetricCloudShadow(층 기하 포함)다.
@@ -1889,6 +1929,9 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &HeterogeneousVolumeSingleScatteringComputeDesc,
                                                    &HeterogeneousVolumeLightingCacheComputeDesc,
                                                    &HeterogeneousVolumeComposePixelDesc,
+                                                   &HeterogeneousVolumeHoldoutComposePixelDesc,
+                                                   &HeterogeneousVolumeUpsampleComputeDesc,
+                                                   &HeterogeneousVolumeFilterComputeDesc,
                                                    &VolumetricCloudDepthDownsamplePixelDesc,
                                                    &VolumetricCloudDepthMinMaxPixelDesc,
                                                    &VolumetricCloudDepthMinMaxReducePixelDesc,

@@ -159,6 +159,10 @@ struct ViewDesc {
     // 이종 볼륨을 그리는가(UE show flag HeterogeneousVolumes — Renderer 47.5a절 HV1)다. 거짓이면
     // 그 view에 이종 볼륨이 없다(에디터 보기 메뉴·시험).
     bool heterogeneousVolumes = true;
+    // 오프라인 렌더(동영상 출력처럼 프레임을 쌓아 만드는 렌더 — UE View.bIsOfflineRender, Movie
+    // Render Queue)인가다. 켜면 이종 볼륨이 stochastic filtering·파란 잡음 화면 jitter를 쓴다(Renderer
+    // 47.5d절 HV5).
+    bool offlineRender = false;
     // 분리형 산란의 표본 집합(UE r.SSS.SampleSet)과 입력 bilinear 필터(UE r.SSS.Filter — 거짓이면
     // point)다(32.8.4절 RS9b3b). 호스트가 설정 render.subsurface.sample_set·filter를 준다.
     uint32 subsurfaceSampleSet = DefaultSubsurfaceSampleSet;

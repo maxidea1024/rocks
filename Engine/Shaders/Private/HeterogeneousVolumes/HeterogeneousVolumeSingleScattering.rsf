@@ -5,9 +5,9 @@
 // 볼륨의 투과율이 뒤 볼륨의 시작 투과율이다). 픽셀마다:
 //   1. 시작 투과율 T₀ = 타깃 a, 장면 깊이(device Z ≥ 1e-12)를 최대 추적 거리로 자른 점까지 카메라 광선(픽셀 + TAA jitter)이다.
 //   2. 광선을 instance 공간으로 옮겨 local bounds와 [0, local 길이]의 교차를 구한다(없으면 쓰지 않는다).
-//   3. step = voxel(반 크기 ÷ 해상도)의 축별 t 최소 × step 계수(≥ 0.01 — 고정 step 크기가 있으면 그것), 대각선 ÷ step이 최대
-//      수를 넘으면 대각선 ÷ 최대 수, 수 = max(ceil(구간 ÷ step), 1)이다. jitter는 0이다(HV5).
-//   4. 표본 i(t = tMin + step·i, 마지막 step은 tMax까지로 줄임)마다 머티리얼(소멸 = SubsurfaceColor, 발광, albedo = BaseColor —
+//   3. step = voxel(반 크기 ÷ 해상도)의 축별 t 최소 × step 계수(≥ 0.01 — 고정 step 크기가 있으면 그것, 계수에는 CLOD
+//      계수가 곱해져 온다), 대각선 ÷ step이 최대 수를 넘으면 대각선 ÷ 최대 수, 수 = max(ceil(구간 ÷ step), 1)이다.
+//   4. 표본 i(t = tMin + step·(j + i), j는 jitter — 마지막 step은 jitter 없는 위치에서 tMax까지)마다 머티리얼(소멸 = SubsurfaceColor, 발광, albedo = BaseColor —
 //      Unlit이면 소멸·albedo 0)을 평가해 휘도 += 발광 × step × T, 산란이 있으면 광원 목록마다 입사 E × albedo × 소멸 × 1/(4π) ×
 //      T × step을 더하고 T ×= exp(−소멸 × step)이다. 모든 성분 T < 1e−7이면 T = 0으로 멈춘다.
 //   5. 입사 E = 광원 색 × 볼륨 산란 배율 × 감쇠(local: 반경 마스크·spot·rect 면 뒤 × capsule(DistBiasSqr 0)·rect 조도) ×
@@ -19,7 +19,10 @@
 //   - 방식 1: 볼륨 그림자 광원마다 캐시 CS가 voxel 중심의 광원 쪽 투과율을 쓰고, 그 광원 하나의 단일 산란 dispatch가 자기
 //     그림자를 행진 대신 캐시(표본 + L × bias)에서 읽는다. 발광·투과율은 마지막 dispatch만 쓴다.
 //   - 자기 그림자 행진은 표본 + L × bias(UE CalcShadowBias — hvLightingCache.w, 캐시가 없으면 0)에서 시작한다.
-// CPU 참조는 Renderer/HeterogeneousVolume.h EvaluateHeterogeneousVolumeBox다.
+// HV5(47.5d절 — 상수 hvFog·hvView·hvFeatures): 안개(height fog·볼륨 안개 — 방식 0 끔·1 표본마다·2 양끝 선형),
+// holdout(휘도 대신 holdout 타깃), 축소 렌더(배율 f — 축소 타깃에 쓰고 업샘플·필터 CS가 늘린다), jitter(파란 잡음),
+// velocity(첫 산란 점), 오프라인 렌더(화면 jitter 파란 잡음 쌍·stochastic filtering)다.
+// CPU 참조는 Renderer/HeterogeneousVolume.h EvaluateHeterogeneousVolumeBox다(안개·jitter·holdout·축소 없음).
 
 #define RENDER_PATH_DEFERRED 0
 #define RENDER_PATH_FORWARD_PLUS 1
@@ -60,6 +63,13 @@
 #include "/Engine/Private/Color/ColorSpaces.rsh"
 #include "/Engine/Private/Material/MaterialCommon.rsh"
 #include "/Engine/Private/Common/TextureLoadFilter.rsh"
+#include "/Engine/Private/Fog/HeightFog.rsh"
+// 볼륨 안개 적분 볼륨(Renderer 40.5b절 VF2 — 없는 view는 빈 볼륨)이다.
+#define VOLUMETRIC_FOG_INTEGRATED volumetricFogIntegrated
+#include "/Engine/Private/Fog/VolumetricFogCommon.rsh"
+#include "/Engine/Private/Math/ScreenNoise.rsh"
+#include "/Engine/Private/Math/RandomNumbers.rsh"
+#include "/Engine/Private/BasePass/VelocityEncoding.rsh"
 
 // CS 묶음 한 변이다(UE THREADGROUP_SIZE_2D 8 — C++ HeterogeneousVolumeGroupSize와 같다).
 #define HETEROGENEOUS_VOLUME_GROUP_SIZE 8
@@ -69,6 +79,14 @@
 #define HETEROGENEOUS_VOLUME_CACHE_OFF 0u
 #define HETEROGENEOUS_VOLUME_CACHE_TRANSMITTANCE 1u
 #define HETEROGENEOUS_VOLUME_CACHE_INSCATTERING 2u
+// 안개 방식이다(C++ HeterogeneousVolumeFogInscattering과 같다).
+#define HETEROGENEOUS_VOLUME_FOG_OFF 0u
+#define HETEROGENEOUS_VOLUME_FOG_REFERENCE 1u
+#define HETEROGENEOUS_VOLUME_FOG_LINEAR 2u
+// stochastic filtering 방식이다(UE STOCHASTIC_FILTERING_* — C++ settings stochasticFiltering).
+#define HETEROGENEOUS_VOLUME_FILTERING_CONSTANT 1u
+#define HETEROGENEOUS_VOLUME_FILTERING_TRILINEAR 2u
+#define HETEROGENEOUS_VOLUME_FILTERING_TRICUBIC 3u
 
 // UE 상수다(RayMarchingTypes.ush·RayMarchingUtils.ush).
 static const float HeterogeneousVolumeMinStepSize = 0.01;
@@ -80,10 +98,15 @@ static const float HeterogeneousVolumeDirectionalShadowLength = 10000.0;
 static const float HeterogeneousVolumeShadowJitter = 0.5;
 // device Z 하한이다(UE max(0.000000000001, DeviceZ)).
 static const float HeterogeneousVolumeMinDeviceZ = 0.000000000001;
+// 안개 몫 T ÷ T₀의 분모 하한이다(T₀ = 0이면 T = 0이라 몫이 0 — UE 0 ÷ 0 대신).
+static const float HeterogeneousVolumeFogMinTransmittance = 1.0e-30;
 
 ROCKS_IMAGE_FORMAT(rgba16f) RWTexture2D<float4> HeterogeneousVolumeRadianceOutput;
 // 조명 캐시(47.5c절 HV3 — 캐시 CS만 쓴다, 방식 2는 광원마다 읽고 더한다)다.
 ROCKS_IMAGE_FORMAT(rgba16f) RWTexture3D<float4> HeterogeneousVolumeLightingCacheOutput;
+// holdout 타깃(47.5d절 — 축소 타깃 크기 R32Float, 없으면 쓰지 않는 1×1)과 장면 velocity(view 크기 RG16Float, 같은 방식)다.
+ROCKS_IMAGE_FORMAT(r32f) RWTexture2D<float> HeterogeneousVolumeHoldoutOutput;
+ROCKS_IMAGE_FORMAT(rg16f) RWTexture2D<float2> HeterogeneousVolumeVelocityOutput;
 
 static MaterialInputs HeterogeneousVolumeInputs;
 
@@ -222,6 +245,57 @@ float3 HeterogeneousVolumeShadowTransmittance(float3 translated, float3 toLight)
     return transmittance;
 }
 
+// stochastic filtering reservoir 한 걸음이다(UE WeightedReservoir — 고르면 난수를 확률로 늘리고, 아니면 나머지
+// 구간으로 늘려 다음 선택에 다시 쓴다).
+void HeterogeneousVolumeReservoir(uint axis, int choice, float probability, inout int3 index, inout float rand) {
+    if (rand < probability) {
+        index[axis] = choice;
+        rand /= probability;
+    } else {
+        rand = (rand - probability) / (1.0 - probability);
+    }
+}
+
+// 오프라인 렌더의 표본 local 위치다(UE StochasticFilteringConstant·Trilinear·Tricubic — 정수 local 위치를 고른다).
+// 방식 1은 0 쪽으로 자른 위치, 2는 축마다 floor + (난수 < 소수부), 3은 3차 B-spline 무게 넷의 reservoir(floor − 1 +
+// 번호)다. 0이면 그대로다.
+float3 HeterogeneousVolumeStochasticPosition(float3 position, uint mode, float rand) {
+    if (mode == HETEROGENEOUS_VOLUME_FILTERING_CONSTANT) {
+        return float3(int3(position));
+    }
+
+    const int3 base = int3(floor(position));
+    const float3 delta = position - float3(base);
+    int3 index = int3(0, 0, 0);
+    if (mode == HETEROGENEOUS_VOLUME_FILTERING_TRILINEAR) {
+        [unroll] for (uint axis = 0u; axis < 3u; ++axis) {
+            HeterogeneousVolumeReservoir(axis, 1, delta[axis], index, rand);
+        }
+
+        return float3(base + index);
+    }
+
+    if (mode == HETEROGENEOUS_VOLUME_FILTERING_TRICUBIC) {
+        [unroll] for (uint axis = 0u; axis < 3u; ++axis) {
+            const float t = delta[axis];
+            const float t2 = t * t;
+            const float4 weights = float4((1.0 / 6.0) * (-t * t2 + 3.0 * t2 - 3.0 * t + 1.0),
+                                          (1.0 / 6.0) * (3.0 * t * t2 - 6.0 * t2 + 4.0),
+                                          (1.0 / 6.0) * (-3.0 * t * t2 + 3.0 * t2 + 3.0 * t + 1.0),
+                                          (1.0 / 6.0) * t * t2);
+            float sum = weights.x;
+            [unroll] for (uint choice = 0u; choice < 3u; ++choice) {
+                sum += weights[choice + 1u];
+                HeterogeneousVolumeReservoir(axis, int(choice + 1u), weights[choice + 1u] / sum, index, rand);
+            }
+        }
+
+        return float3(base - 1 + index);
+    }
+
+    return position;
+}
+
 // 캐시 삼선형 표본이다(UE SampleLightingCache — UVW = saturate((local − local min) ÷ (2 × 반 크기)), mip 0, 가장자리 clamp).
 float3 HeterogeneousVolumeSampleCache(float3 localPosition) {
     const float3 boundsMin = hvBoundsOrigin.xyz - hvBoundsExtent.xyz;
@@ -313,22 +387,57 @@ float3 HeterogeneousVolumeInscattering(ForwardLight light, float3 translated, fl
     return inscattering;
 }
 
+// 안개 값이다(47.5d절 HV5 — UE CalculateHeightFog·CombineVolumetricFog, RayMarchingUtils.ush:385–405·505–521).
+// translated는 카메라 광선 위 점(카메라 → 점), screen은 view 안 픽셀 위치다. rgb는 노출 전 배율 없는 안개 색, a는
+// 투과율이다. 대기 원근은 얹지 않는다(UE 그대로).
+float4 HeterogeneousVolumeFog(float3 translated, float2 screen) {
+    const float3 viewForward =
+        float3(translatedWorldToView[0].z, translatedWorldToView[1].z, translatedWorldToView[2].z);
+    float4 fog = float4(0.0, 0.0, 0.0, 1.0);
+    if (hvFog.z != 0.0) {
+        fog = EvaluateHeightFogExcluding(translated, VolumetricFogExcludeDistance(translated, viewForward));
+    }
+
+    if (hvFog.w != 0.0) {
+        fog = CombineVolumetricFog(fog, screen, dot(translated, viewForward), length(translated));
+    }
+
+    return fog;
+}
+
 [numthreads(HETEROGENEOUS_VOLUME_GROUP_SIZE, HETEROGENEOUS_VOLUME_GROUP_SIZE, 1)]
 void HeterogeneousVolumeSingleScatteringCompute(uint3 dispatchThread : SV_DispatchThreadID) {
-    if (any(dispatchThread.xy >= uint2(renderSize))) {
+    // 축소 배율 f(47.5d절 — UE GetScaledViewRect·ViewPixelCoord·PixelCoord)다. 스레드 범위는 ceil(render 크기 ÷ f),
+    // 기준 view 픽셀 = 스레드 × f + view min, 쓰는 픽셀 = 스레드 + view min ÷ f다.
+    const uint factor = max(hvView.x, 1u);
+    const uint2 scaledSize = (uint2(renderSize) + factor - 1u) / factor;
+    if (any(dispatchThread.xy >= scaledSize)) {
         return;
     }
 
-    const uint2 pixel = dispatchThread.xy + uint2(viewRectMin);
+    const uint2 localPixel = dispatchThread.xy * factor;
+    const uint2 viewPixel = localPixel + uint2(viewRectMin);
+    const uint2 pixel = dispatchThread.xy + uint2(viewRectMin) / factor;
     const float4 previous = HeterogeneousVolumeRadianceOutput[pixel];
 
     // 장면 깊이를 최대 추적 거리로 자른다(UE :672–677).
-    float deviceZ = max(sceneDepth.Load(int3(int2(pixel), 0)), HeterogeneousVolumeMinDeviceZ);
+    float deviceZ = max(sceneDepth.Load(int3(int2(viewPixel), 0)), HeterogeneousVolumeMinDeviceZ);
     const float depth = min(ConvertFromDeviceZ(deviceZ), hvBoundsOrigin.w);
     deviceZ = ConvertToDeviceZ(depth);
 
-    // 카메라 광선(translated world — 카메라가 원점)이다. 픽셀 중심 + TAA jitter(UE View.TemporalAAJitter)다.
-    const float2 screen = float2(dispatchThread.xy) + 0.5 + temporalAaParams.zw;
+    // 표본 jitter(UE bJitter — 파란 잡음, 8 프레임 주기)와 화면 jitter다. 화면 jitter는 픽셀 중심 + TAA jitter(HV2
+    // 규약), 오프라인 렌더는 픽셀 모서리 + 파란 잡음 쌍(UE BlueNoiseVec2 — 스칼라 표본 둘, 둘째는 + (64, 64))이다.
+    const bool offline = hvView.w != 0u;
+    const float jitter =
+        hvView.y != 0u ? BlueNoiseScalar(systemTextures_blueNoise, viewPixel, frameIndexMod8) : 0.0;
+    float2 screen = float2(localPixel) + 0.5 + temporalAaParams.zw;
+    if (offline) {
+        screen = float2(localPixel) +
+                 float2(BlueNoiseScalar(systemTextures_blueNoise, viewPixel, stateFrameIndex),
+                        BlueNoiseScalar(systemTextures_blueNoise, viewPixel + uint2(64u, 64u), stateFrameIndex));
+    }
+
+    // 카메라 광선(translated world — 카메라가 원점)이다.
     const float2 viewUv = screen * invRenderSize;
     const float2 ndc = float2(viewUv.x * 2.0 - 1.0, 1.0 - viewUv.y * 2.0);
     const float4 endHomogeneous = mul(float4(ndc, deviceZ, 1.0), clipToTranslatedWorld);
@@ -348,7 +457,7 @@ void HeterogeneousVolumeSingleScatteringCompute(uint3 dispatchThread : SV_Dispat
         return;
     }
 
-    HeterogeneousVolumeBeginInputs(float4(float2(pixel) + 0.5, deviceZ, 1.0), translatedEnd);
+    HeterogeneousVolumeBeginInputs(float4(float2(viewPixel) + 0.5, deviceZ, 1.0), translatedEnd);
     float stepSize = HeterogeneousVolumeStepSize(localDirection, hvSteps.x, hvSteps.y);
     const uint count = HeterogeneousVolumeStepCount(hit.x, hit.y, stepSize);
     const uint lightOffset = hvLights.x;
@@ -356,35 +465,93 @@ void HeterogeneousVolumeSingleScatteringCompute(uint3 dispatchThread : SV_Dispat
     const uint cacheMode = hvCacheVoxelMin.w;
     const bool applyEmissionAndTransmittance = hvCacheVoxelMax.w != 0u;
     const bool transmittanceCache = cacheMode == HETEROGENEOUS_VOLUME_CACHE_TRANSMITTANCE && hvLightingCache.x > 0.0;
+    // 직접광 적용(UE bApplyDirectLighting)이다. 안개 배수 hvFog.x는 방식 0이면 광원 수, 1이면 dispatch 광원이 있으면 1,
+    // 2면 1이다(UE는 광원마다 pass를 돌고 pass마다 같은 안개 몫을 더한다).
+    const bool applyDirect = hvFog.x > 0.0;
+    const uint fogMode = uint(hvFog.y);
+    const float worldTMin = hit.x * localToWorldScale;
+    const float worldTMax = hit.y * localToWorldScale;
+    float4 fogNear = float4(0.0, 0.0, 0.0, 0.0);
+    float4 fogFar = float4(0.0, 0.0, 0.0, 0.0);
+    if (applyDirect && fogMode == HETEROGENEOUS_VOLUME_FOG_LINEAR) {
+        fogNear = HeterogeneousVolumeFog(worldDirection * worldTMin, screen);
+        fogFar = HeterogeneousVolumeFog(worldDirection * worldTMax, screen);
+    }
+
+    // 오프라인 렌더의 난수열이다(UE RandomSequenceCreate(LinearIndex, StateFrameIndex) — Rocks PCG).
+    const uint rowStride = (scaledSize.x + HETEROGENEOUS_VOLUME_GROUP_SIZE - 1u) / HETEROGENEOUS_VOLUME_GROUP_SIZE *
+                           HETEROGENEOUS_VOLUME_GROUP_SIZE;
+    RandomPcgState rng = RandomPcgSeed(HashCombine(dispatchThread.y * rowStride + dispatchThread.x, stateFrameIndex));
 
     float3 radiance = float3(0.0, 0.0, 0.0);
-    float3 transmittance = previous.aaa;
+    const float3 startTransmittance = previous.aaa;
+    float3 transmittance = startTransmittance;
+    float3 fogRadiance = float3(0.0, 0.0, 0.0);
+    float4 previousFog = float4(0.0, 0.0, 0.0, 0.0);
+    // 첫 산란 t(UE LocalScatterTMin — σ > 0인 첫 표본, 없으면 tMax)다.
+    float scatterT = hit.y;
+    bool firstScatter = true;
+    const float jitterSize = stepSize * jitter;
     [loop] for (uint step = 0u; step < count; ++step) {
-        const float t = hit.x + stepSize * float(step);
-        // 마지막 step은 tMax까지로 줄인다(UE :421–426 — jitter 0).
-        const float size = step == count - 1u ? hit.y - t : stepSize;
+        const float t = hit.x + stepSize * (jitter + float(step));
+        // 마지막 step은 jitter 없는 위치에서 tMax까지다(UE :421–426).
+        const float size = step == count - 1u ? hit.y - (t - jitterSize) : stepSize;
         const float3 localPosition = localOrigin + localDirection * t;
-        const HeterogeneousVolumeMedium medium = HeterogeneousVolumeSample(localPosition);
+        float3 samplePosition = localPosition;
+        if (offline) {
+            samplePosition =
+                HeterogeneousVolumeStochasticPosition(localPosition, hvFeatures.y, RandomPcgNextFloat(rng));
+        }
+
+        const HeterogeneousVolumeMedium medium = HeterogeneousVolumeSample(samplePosition);
         if (applyEmissionAndTransmittance) {
             radiance += medium.emission * size * transmittance;
         }
 
-        if (any(medium.extinction > 0.0) && any(medium.albedo > 0.0)) {
-            const float3 translated = worldDirection * (t * localToWorldScale);
-            float3 incoming = float3(0.0, 0.0, 0.0);
-            if (cacheMode == HETEROGENEOUS_VOLUME_CACHE_INSCATTERING) {
-                // UE DIM_USE_INSCATTERING_VOLUME(RayMarchingUtils.ush:476–483)이다.
-                incoming = HeterogeneousVolumeSampleCache(localPosition) / preExposure;
-            } else {
-                [loop] for (uint item = 0u; item < lightCount; ++item) {
-                    const ForwardLight light = LoadForwardLight(heterogeneousVolumeLights[lightOffset + item]);
-                    incoming += HeterogeneousVolumeInscattering(light, translated, hvLightingCache.w, transmittanceCache);
+        const bool scattering = any(medium.extinction > 0.0);
+        if (applyDirect && scattering) {
+            float3 sampleRadiance = float3(0.0, 0.0, 0.0);
+            if (any(medium.albedo > 0.0)) {
+                const float3 translated = worldDirection * (t * localToWorldScale);
+                float3 incoming = float3(0.0, 0.0, 0.0);
+                if (cacheMode == HETEROGENEOUS_VOLUME_CACHE_INSCATTERING) {
+                    // UE DIM_USE_INSCATTERING_VOLUME(RayMarchingUtils.ush:476–483)이다.
+                    incoming = HeterogeneousVolumeSampleCache(localPosition) / preExposure;
+                } else {
+                    [loop] for (uint item = 0u; item < lightCount; ++item) {
+                        const ForwardLight light = LoadForwardLight(heterogeneousVolumeLights[lightOffset + item]);
+                        incoming += HeterogeneousVolumeInscattering(light, translated, hvLightingCache.w, transmittanceCache);
+                    }
                 }
+
+                // 광원 쪽 행진이 공급 값을 덮어쓰므로 이 표본 값은 앞에서 읽은 medium을 쓴다.
+                sampleRadiance = incoming * medium.albedo * medium.extinction * HeterogeneousVolumeIsotropicPhase *
+                                 transmittance * size;
             }
 
-            // 광원 쪽 행진이 공급 값을 덮어쓰므로 이 표본 값은 앞에서 읽은 medium을 쓴다.
-            radiance += incoming * medium.albedo * medium.extinction * HeterogeneousVolumeIsotropicPhase * transmittance *
-                        size;
+            // 안개(UE :505–556)다: 표본 산란에 안개 투과율을 곱하고, 안개 색 증분 × (T ÷ T₀)를 모은다. T₀ = 0이면 T도
+            // 0이라 몫은 0이다(UE는 0 ÷ 0 — 나눔을 지킨다).
+            if (fogMode != HETEROGENEOUS_VOLUME_FOG_OFF) {
+                const float worldT = t * localToWorldScale;
+                float4 fog = float4(0.0, 0.0, 0.0, 1.0);
+                if (fogMode == HETEROGENEOUS_VOLUME_FOG_REFERENCE) {
+                    fog = HeterogeneousVolumeFog(worldDirection * worldT, screen);
+                } else {
+                    fog = lerp(fogNear, fogFar, saturate((worldT - worldTMin) / (worldTMax - worldTMin)));
+                }
+
+                sampleRadiance *= fog.a;
+                fogRadiance += (fog.rgb - previousFog.rgb) *
+                               saturate(transmittance / max(startTransmittance, HeterogeneousVolumeFogMinTransmittance));
+                previousFog = fog;
+            }
+
+            radiance += sampleRadiance;
+        }
+
+        if (scattering && firstScatter) {
+            scatterT = t;
+            firstScatter = false;
         }
 
         transmittance *= exp(-medium.extinction * size);
@@ -394,9 +561,37 @@ void HeterogeneousVolumeSingleScatteringCompute(uint3 dispatchThread : SV_Dispat
         }
     }
 
+    // 안개 몫은 알파 마스크로 더한다(UE :585–594 — clamp(T₀ − T끝, 0, 1)). 발광은 안개로 줄이지 않는다.
+    if (fogMode != HETEROGENEOUS_VOLUME_FOG_OFF) {
+        radiance += fogRadiance * hvFog.x * saturate(startTransmittance - transmittance);
+    }
+
+    // holdout 볼륨(UE :823–839)은 휘도를 더하지 않고 holdout 타깃에 lum(T₀) − lum(T끝)을 더한다.
+    const bool holdout = hvView.z != 0u;
     // 발광·투과율을 쓰지 않는 dispatch(방식 1의 마지막이 아닌 광원)는 rgb만 더한다(UE :828–833).
-    HeterogeneousVolumeRadianceOutput[pixel] = float4(previous.rgb + radiance * preExposure,
+    const float3 written = holdout ? float3(0.0, 0.0, 0.0) : radiance;
+    HeterogeneousVolumeRadianceOutput[pixel] = float4(previous.rgb + written * preExposure,
                                                       applyEmissionAndTransmittance ? Luminance(transmittance) : previous.a);
+    if (applyEmissionAndTransmittance) {
+        if (holdout) {
+            HeterogeneousVolumeHoldoutOutput[pixel] += previous.a - Luminance(transmittance);
+        }
+
+        // velocity(UE :842–855 — Cinematic만)다: 첫 산란 점이 구간 안이고 불투명도가 0.5를 넘어서면 그 점(정지 —
+        // 카메라 움직임만)의 velocity를 기준 view 픽셀에 쓴다.
+        if (hvFeatures.x != 0u) {
+            const float previousOpacity = 1.0 - previous.a;
+            const float opacity = Luminance(1.0 - transmittance);
+            if (scatterT < hit.y && previousOpacity < 0.5 && opacity > 0.5) {
+                const float3 translated = worldDirection * (scatterT * localToWorldScale);
+                const float3 previousTranslated = translated + ((cameraPositionHigh - prevCameraPositionHigh) +
+                                                                (cameraPositionLow - prevCameraPositionLow));
+                HeterogeneousVolumeVelocityOutput[viewPixel] =
+                    EncodeVelocity(mul(float4(translated, 1.0), translatedWorldToClipNoJitter),
+                                   mul(float4(previousTranslated, 1.0), prevTranslatedWorldToClipNoJitter));
+            }
+        }
+    }
 }
 
 // 조명 캐시 CS다(UE RenderLightingCacheWithLiveShadingCS — LiveShadingPipeline.usf:443–531). 광원 하나(hvLights.x)의 voxel 범위
@@ -421,7 +616,15 @@ void HeterogeneousVolumeLightingCacheCompute(uint3 dispatchThread : SV_DispatchT
     const float3 localPosition = uvw * hvBoundsExtent.xyz * 2.0 + boundsMin;
     const float3 translated = mul(float4(localPosition, 1.0), hvLocalToTranslated).xyz;
     HeterogeneousVolumeBeginInputs(float4(0.0, 0.0, 0.0, 1.0), translated);
-    const HeterogeneousVolumeMedium medium = HeterogeneousVolumeSample(localPosition);
+    float3 samplePosition = localPosition;
+    if (hvView.w != 0u) {
+        // 오프라인 렌더는 voxel 선형 번호(x·(해상도 y·z) + y·z + z)의 난수 하나로 표본 위치를 고른다(UE :478–485).
+        const uint linearIndex = voxel.x * (resolution.y * resolution.z) + voxel.y * resolution.z + voxel.z;
+        RandomPcgState rng = RandomPcgSeed(HashCombine(linearIndex, stateFrameIndex));
+        samplePosition = HeterogeneousVolumeStochasticPosition(localPosition, hvFeatures.y, RandomPcgNextFloat(rng));
+    }
+
+    const HeterogeneousVolumeMedium medium = HeterogeneousVolumeSample(samplePosition);
     const bool transmittanceMode = hvCacheVoxelMin.w == HETEROGENEOUS_VOLUME_CACHE_TRANSMITTANCE;
     if (all(medium.extinction < HeterogeneousVolumeTransmittanceEpsilon)) {
         HeterogeneousVolumeLightingCacheOutput[voxel] = transmittanceMode ? float4(1.0, 1.0, 1.0, 1.0) : float4(0.0, 0.0, 0.0, 1.0);

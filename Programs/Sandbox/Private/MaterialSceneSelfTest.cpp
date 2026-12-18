@@ -6887,8 +6887,16 @@ void RunHeterogeneousVolumeScene(graphics::Device& device, Allocator& allocator,
     desc.scheduler = &scheduler;
     desc.frameSlots = render::DefaultFrameSlots;
     desc.gpuSceneCapacity = 64;
-    // 조명 캐시 방식(47.5c절 HV3 — Cinematic에서 run마다)이다.
+    // 조명 캐시 방식(47.5c절 HV3 — Cinematic에서 run마다)이다. jitter·CLOD는 끈다(47.5d절 HV5 —
+    // CPU 참조와 같은 step), 축소 run은 배율 2(업샘플 bilinear·필터 Gaussian 3×3 — 기본값)다.
     desc.heterogeneousVolume.lightingCacheMode = HeterogeneousVolumeSceneCacheMode(mode);
+    desc.heterogeneousVolume.jitter = false;
+    desc.heterogeneousVolume.continuousLod = false;
+    if (mode == HeterogeneousVolumeSceneMode::Downsampled) {
+        desc.heterogeneousVolume.downsampleFactor = 2.0f;
+        desc.heterogeneousVolume.upsampleMode = 2;
+        desc.heterogeneousVolume.filterMode = 2;
+    }
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
     gpuDesc.screenSpaceReflectionQuality = 0;
@@ -18303,10 +18311,11 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 CheckVolumeMaterialScene(volumeRuns, &Check);
             }
 
-            // 장면 HV(이종 볼륨 — 47.5b·47.5c절): 없음·볼륨·show flag 끔·Forward+·숨김·캐시 끔·
-            // 투과율 캐시.
+            // 장면 HV(이종 볼륨 — 47.5b·47.5c·47.5d절): 없음·볼륨·show flag 끔·Forward+·숨김·캐시
+            // 끔·투과율 캐시·축소 2.
             if (testContent) {
                 HeterogeneousVolumeSceneReadback heterogeneousRuns[] = {
+                    HeterogeneousVolumeSceneReadback(allocator),
                     HeterogeneousVolumeSceneReadback(allocator),
                     HeterogeneousVolumeSceneReadback(allocator),
                     HeterogeneousVolumeSceneReadback(allocator),
@@ -18320,7 +18329,8 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     HeterogeneousVolumeSceneMode::ForwardPlus,
                     HeterogeneousVolumeSceneMode::Hidden,
                     HeterogeneousVolumeSceneMode::LightingCacheOff,
-                    HeterogeneousVolumeSceneMode::TransmittanceCache};
+                    HeterogeneousVolumeSceneMode::TransmittanceCache,
+                    HeterogeneousVolumeSceneMode::Downsampled};
                 static_assert(sizeof(heterogeneousModes) / sizeof(heterogeneousModes[0]) ==
                               HeterogeneousVolumeSceneRunCount);
                 for (uint32 index = 0; index < HeterogeneousVolumeSceneRunCount; ++index) {

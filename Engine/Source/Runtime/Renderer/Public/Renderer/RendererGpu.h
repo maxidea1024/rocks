@@ -452,6 +452,35 @@ struct RendererHzbHandles {
     }
 };
 
+// 이종 볼륨 업샘플·필터 CS 항목과 자원 지도다(47.5d절 HV5). 옛 쿠킹이거나 형식이 compute를 쿠킹하지
+// 않았으면 열리지 않는다(IsOpen 거짓 — 축소 view가 Error 한 번 알리고 남은 배율을 합성이 최근접으로
+// 읽는다).
+struct HeterogeneousVolumeUpsampleShaders {
+    uint32 upsampleEntry = NoShaderSetEntry;
+    uint32 filterEntry = NoShaderSetEntry;
+    UniquePtr<ShaderResourceMap> upsampleMap;
+    UniquePtr<ShaderResourceMap> filterMap;
+
+    bool IsOpen() const noexcept {
+        return upsampleMap != nullptr && filterMap != nullptr;
+    }
+};
+
+// 업샘플·필터 CS를 연다(47.5d절 HV5). 둘 중 하나가 집합에 없으면 비워 두고 NotFound다. 지도를 만들지
+// 못하면 Log Error와 그 오류다.
+ROCKS_RENDERER_API Result<void>
+OpenHeterogeneousVolumeUpsample(Allocator& allocator, ShaderSet& shaders,
+                                HeterogeneousVolumeUpsampleShaders& out) noexcept;
+
+// 이종 볼륨 pass 결과다(47.5d절 HV5): 합성이 읽는 휘도(업샘플·필터 뒤)와 그 배율(남은 배율),
+// holdout 타깃(holdout 볼륨이 없으면 null)과 그 배율(처음 축소 배율)이다.
+struct HeterogeneousVolumeOutputs {
+    GraphTexture radiance;
+    int32 radianceFactor = 1;
+    GraphTexture holdout;
+    int32 holdoutFactor = 1;
+};
+
 class ROCKS_RENDERER_API RendererGpu {
 public:
     RendererGpu(Allocator& allocator, Renderer& renderer,
@@ -1541,22 +1570,35 @@ private:
         GraphTexture sceneDepth;
         GraphBufferView lightData;
         GraphTexture shadowAtlas;
+        // 먼 하늘빛 LUT와 볼륨 안개 적분 볼륨이다(47.5d절 HV5 — 안개 평가, 없는 view는 검정 LUT·빈
+        // 볼륨).
+        GraphTexture distantSkyLightLut;
+        GraphTexture volumetricFogIntegrated;
+        // 장면 velocity다(storage 포함 — HeterogeneousVolumeVelocityStorage가 참일 때만, 아니면 null).
+        GraphTexture velocity;
     };
-    // view의 이종 볼륨을 휘도 타깃(view 크기 RGBA16Float, (0, 0, 0, 1)에서 시작)에 가까운 것부터
-    // 그리고 그 타깃을 돌려준다(47.5b절 — bindings는 View·Scene·SkyLight). 조명 캐시 방식(47.5c절
-    // HV3)이 켜져 있으면 볼륨마다 캐시 3D 텍스처를 지우고 광원마다 캐시 CS를 돌린다. 볼륨이 없거나 장치가
-    // 타깃을 읽고 쓰지 못하면(Warning 한 번) null이다. 머티리얼에 CS가 없으면 그 볼륨을 건너뛴다
-    // (머티리얼마다 Warning 한 번).
-    Result<GraphTexture> AddHeterogeneousVolumePasses(
+    // view의 이종 볼륨을 휘도 타깃((render 크기 + view min) ÷ 축소 배율, RGBA16Float, (0, 0, 0, 1)에서
+    // 시작)에 가까운 것부터 그리고 업샘플·필터한 결과를 돌려준다(47.5b절·47.5d절 HV5 — bindings는
+    // View·Scene·SkyLight·Fog). 조명 캐시 방식(47.5c절 HV3)이 켜져 있으면 볼륨마다 캐시 3D 텍스처를
+    // 지우고 광원마다 캐시 CS를 돌린다. holdout 볼륨이 있고 view가 primitive alpha holdout이면 holdout
+    // 타깃(R32Float, 0에서 시작)도 돌려준다. 볼륨이 없거나 장치가 타깃을 읽고 쓰지 못하면(Warning 한
+    // 번) 휘도가 null이다. 머티리얼에 CS가 없으면 그 볼륨을 건너뛴다(머티리얼마다 Warning 한 번).
+    Result<HeterogeneousVolumeOutputs> AddHeterogeneousVolumePasses(
         graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
         PipelineCache& cache, Array<ImportedTexture>& importedTextures,
         const RenderViewResult& view, const MeshPassParameters& sceneParameters,
         const SharedConstantBindings& bindings, const HeterogeneousVolumeInputs& inputs) noexcept;
-    // 휘도 타깃을 장면 색에 섞는다(색 One·SrcAlpha, 알파 Zero·SrcAlpha — 47.5b절 합성).
+    // 휘도를 장면 색에 섞고(색 One·SrcAlpha, 알파 Zero·SrcAlpha — 47.5b절 합성, view 픽셀 ÷ 남은
+    // 배율에서 읽는다) holdout 타깃이 있으면 alpha에 더한다(47.5d절 HV5 — mask A, One·One).
     Result<void> AddHeterogeneousVolumeComposePass(RenderGraph& graph, PipelineCache& cache,
-                                                   GraphTexture sceneColor, GraphTexture radiance,
+                                                   GraphTexture sceneColor,
+                                                   const HeterogeneousVolumeOutputs& volumes,
                                                    const RenderView& view,
                                                    const SharedConstantBindings& bindings) noexcept;
+    // 이종 볼륨이 장면 velocity를 쓰는 view인가다(47.5d절 HV5 — HeterogeneousVolumeWritesVelocity ∧
+    // 볼륨 있음 ∧ 장치가 RG16Float storage 쓰기를 함). 참이면 장면 velocity를 storage로도 만든다.
+    bool HeterogeneousVolumeVelocityStorage(graphics::Device& device,
+                                            const RenderViewResult& view) const noexcept;
     // view의 구름 추적이 min/max 깊이 갈래인가다(44.5g절 VC8c — 깊이 축소 전에 정한다). 추적 pass와
     // 같은 머티리얼 준비·CS 판정(VolumetricCloudTraceUsesCompute)에 Mode·직접 배치·min/max CS
     // 항목을 더한다(VolumetricCloudTraceUsesMinMaxDepth). 머티리얼을 준비하지 못하면 거짓이다.
@@ -1932,6 +1974,12 @@ private:
     uint32 heterogeneousVolumeVertexEntry_ = NoShaderSetEntry;
     bool heterogeneousVolumeComposeMissingReported_ = false;
     bool heterogeneousVolumeUnsupportedReported_ = false;
+    // 이종 볼륨 holdout 합성 PS·업샘플·필터 CS(47.5d절 HV5 — 옛 쿠킹이면 열리지 않는다)와 없음을
+    // 알렸는가(각 한 번)다.
+    FullscreenPixelShader heterogeneousVolumeHoldoutCompose_;
+    HeterogeneousVolumeUpsampleShaders heterogeneousVolumeUpsample_;
+    bool heterogeneousVolumeHoldoutMissingReported_ = false;
+    bool heterogeneousVolumeUpsampleMissingReported_ = false;
     // view 출력 대상(41.6a절 RS14a): (렌더러 프레임 번호, 그래프) 쌍마다 이번에 들인 대상과 그
     // import다. 그래프는 같은 handle의 import를 합치지 않으므로(두 import의 끝 상태 전이가 겹친다)
     // 대상마다 한 번만 들이고 재사용하며, 처음 들인 view가 지운다. 쌍이 바뀌면 비운다.

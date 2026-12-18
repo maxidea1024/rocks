@@ -2,11 +2,22 @@
 // HeterogeneousVolumesComposite.usf HeterogeneousVolumesCompositeCS). FullscreenTriangleVertex와 짝이고 장면 색에
 // 색 One·SrcAlpha, alpha Zero·SrcAlpha로 섞는다: 장면 rgb = 휘도 + 장면 rgb × T, 장면 a = 장면 a × T(UE RWColor.rgb =
 // Radiance.rgb + Color.rgb × Transmittance, RWColor.a = Color.a × Transmittance). 휘도는 단일 산란 CS가 노출 전 배율을
-// 곱해 둔 값이다.
+// 곱해 둔 값이다. 휘도는 view 픽셀 ÷ 남은 배율(47.5d절 HV5 — 업샘플 뒤, 그리기별 상수 factors.x)에서 읽는다(UE
+// ViewPixelCoord / DownsampleFactor).
+//
+// HeterogeneousVolumeHoldoutComposePixel(47.5d절 HV5 — UE :207–216)은 합성 뒤 alpha만 더한다(색 쓰기 mask A, One·One —
+// 결과 a = 장면 a × T + holdout). holdout은 view 픽셀 ÷ 처음 축소 배율(factors.y)에서 읽는다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 #include "/Engine/Generated/RendererShaders/HeterogeneousVolumeComposeParameters.rsh"
+#include "/Engine/Generated/RendererShaders/HeterogeneousVolumeComposeConstants.rsh"
 
 float4 HeterogeneousVolumeComposePixel(float4 svPosition : SV_Position) : SV_Target0 {
-    return heterogeneousVolumeRadiance.Load(int3(int2(svPosition.xy), 0));
+    const int factor = max(HeterogeneousVolumeComposeRoot.factors.x, 1);
+    return heterogeneousVolumeRadiance.Load(int3(int2(svPosition.xy) / factor, 0));
+}
+
+float4 HeterogeneousVolumeHoldoutComposePixel(float4 svPosition : SV_Position) : SV_Target0 {
+    const int factor = max(HeterogeneousVolumeComposeRoot.factors.y, 1);
+    return float4(0.0, 0.0, 0.0, heterogeneousVolumeHoldout.Load(int3(int2(svPosition.xy) / factor, 0)));
 }

@@ -15,10 +15,11 @@
 // 300)를 둔다. 해(위)는 그림자 맵 없이 볼륨 그림자만 켠다.
 namespace sandbox {
 
-inline constexpr rocks::uint32 HeterogeneousVolumeSceneRunCount = 7;
+inline constexpr rocks::uint32 HeterogeneousVolumeSceneRunCount = 8;
 
 // run 종류다: 볼륨 없음(기준), 볼륨(Deferred — 기본 조명 캐시 in-scattering), show flag 끔, Forward+
-// view, 숨긴 볼륨, 조명 캐시 끔(방식 0), 투과율 캐시(방식 1 — 47.5c절 HV3).
+// view, 숨긴 볼륨, 조명 캐시 끔(방식 0), 투과율 캐시(방식 1 — 47.5c절 HV3), 축소 2(업샘플 bilinear·필터
+// Gaussian 3×3 — 47.5d절 HV5). runner는 jitter·CLOD를 끈다(CPU 참조와 같은 step).
 enum class HeterogeneousVolumeSceneMode : rocks::uint8 {
     NoVolume,
     Volume,
@@ -26,7 +27,8 @@ enum class HeterogeneousVolumeSceneMode : rocks::uint8 {
     ForwardPlus,
     Hidden,
     LightingCacheOff,
-    TransmittanceCache
+    TransmittanceCache,
+    Downsampled
 };
 
 // run의 조명 캐시 방식 값이다(scalability Cinematic에서 — 47.5c절).
@@ -54,9 +56,10 @@ struct HeterogeneousVolumeSceneReadback {
 
 using HeterogeneousVolumeSceneCheck = void (*)(bool, const char*) noexcept;
 
-// 일곱 run을 CPU 참조와 대조한다(47.5b·47.5c절 장면 run): (1) 볼륨 run 셋(캐시 2·0·1)의 가운데
-// 픽셀이 같은 방식의 CPU 참조(EvaluateHeterogeneousVolumeBox — 같은 step·자기 그림자 행진·캐시)와
-// 상대 1e−2 안이고 볼륨 없는 run보다 밝다, (2) 볼륨에서 먼 픽셀은 볼륨 없는 run과 같다, (3) show flag 끔·Forward+·숨긴 볼륨 run은 볼륨
+// 여덟 run을 CPU 참조와 대조한다(47.5b·47.5c·47.5d절 장면 run): (1) 볼륨 run 셋(캐시 2·0·1)의
+// 가운데 픽셀이 같은 방식의 CPU 참조(EvaluateHeterogeneousVolumeBox — 같은 step·자기 그림자 행진·
+// 캐시)와 상대 1e−2 안이고 볼륨 없는 run보다 밝다(축소 2 run은 상대 3e−2 — 상수 매질이라 이웃이
+// 같다), (2) 볼륨에서 먼 픽셀은 볼륨 없는 run과 같다, (3) show flag 끔·Forward+·숨긴 볼륨 run은 볼륨
 // 없는 run과 같다.
 void CheckHeterogeneousVolumeScene(
     const HeterogeneousVolumeSceneReadback (&runs)[HeterogeneousVolumeSceneRunCount],

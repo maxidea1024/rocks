@@ -270,6 +270,10 @@ inline constexpr char VolumetricCloudTraceLocalFogVolumeTilesName[] = "cloudLoca
 ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeSingleScatteringComputeType,
                        "HeterogeneousVolumeSingleScatteringCompute");
 inline constexpr char HeterogeneousVolumeRadianceOutputName[] = "HeterogeneousVolumeRadianceOutput";
+// 쓰기 slot 1은 holdout 타깃(R32Float 읽고 쓰기), slot 2는 장면 velocity(RG16Float 쓰기)다(47.5d절
+// HV5 — 쓰지 않는 dispatch는 1×1을 묶는다).
+inline constexpr char HeterogeneousVolumeHoldoutOutputName[] = "HeterogeneousVolumeHoldoutOutput";
+inline constexpr char HeterogeneousVolumeVelocityOutputName[] = "HeterogeneousVolumeVelocityOutput";
 inline constexpr char HeterogeneousVolumeLightsName[] = "heterogeneousVolumeLights";
 inline constexpr uint32 HeterogeneousVolumeGroupSize = 8;
 // 이종 볼륨 조명 캐시 머티리얼 CS(47.5c절 HV3 — UE FRenderLightingCacheWithLiveShadingCS, 같은
@@ -282,6 +286,17 @@ inline constexpr char HeterogeneousVolumeLightingCacheOutputName[] =
 // 이종 볼륨 합성 엔진 PS(47.5b절 HV2 — UE HeterogeneousVolumesComposite.usf, FullscreenTriangleVertex와
 // 짝): 휘도 타깃을 (휘도, 투과율)로 내고 블렌드가 장면 색에 합성한다.
 ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeComposePixelType, "HeterogeneousVolumeComposePixel");
+// holdout alpha 합성 PS(47.5d절 HV5 — UE HeterogeneousVolumesCompositeCS의 VolumeOpacity 몫, 같은
+// 원문)다. 색 쓰기 mask A, One·One으로 alpha에 holdout을 더한다.
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeHoldoutComposePixelType,
+                       "HeterogeneousVolumeHoldoutComposePixel");
+// 업샘플·필터 엔진 CS(47.5d절 HV5 — UE HeterogeneousVolumesUpsampleCS·FilterCS)다. 파라미터는
+// HeterogeneousVolumeUpsample(쓰기 slot 0 = heterogeneousVolumeUpsampleTarget)과 root 상수
+// HeterogeneousVolumeUpsampleRoot, 묶음은 HeterogeneousVolumeGroupSize² 스레드다.
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeUpsampleComputeType,
+                       "HeterogeneousVolumeUpsampleCompute");
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeFilterComputeType, "HeterogeneousVolumeFilterCompute");
+inline constexpr char HeterogeneousVolumeUpsampleTargetName[] = "heterogeneousVolumeUpsampleTarget";
 ROCKS_SHADER_TYPE_NAME(VolumetricCloudDepthDownsamplePixelType,
                        "VolumetricCloudDepthDownsamplePixel");
 // 1/4 장면 깊이 min/max 엔진 PS 둘(44.5g절 VC8c — UE MinAndMaxDepth·

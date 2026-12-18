@@ -22,7 +22,8 @@
 // HV1 시험이다(Docs/Design/Renderer 47.5a절): bounds·최소 voxel, step 크기·수, box 교차, CPU 참조
 // 적분(발광·산란 = 등비 합 해석 해, 그림자·불투명 멈춤), 장면 표, 설정 CVar. HV2(47.5b절): 자기
 // 그림자 행진, 켜는 조건, 광원 bounds 판정·모음, view 목록 정렬. HV3(47.5c절): 캐시 방식·해상도, 광원
-// 경계 구·voxel 범위, 그림자 bias, CPU 참조 캐시.
+// 경계 구·voxel 범위, 그림자 bias, CPU 참조 캐시. HV5(47.5d절): 안개 방식, 축소 배율·크기, 업샘플
+// 계획, holdout·구 반경, CLOD, 깊이 정렬 끔, 설정 CVar.
 namespace rocks::test {
 
 namespace heterogeneous_volume_tests_file {
@@ -745,6 +746,11 @@ TEST(Renderer_HeterogeneousVolumeSettingsFromCVars) {
               volume.lightTypeRect);
         CHECK(volume.scalability == 3 && volume.lightingCacheMode == 2 &&
               volume.lightingCacheDownsampleFactor == 0.0f && volume.lightingCacheBoundsCulling);
+        CHECK(volume.heightFog && volume.volumetricFog && volume.fogInscatteringMode == 2 &&
+              volume.depthSort && volume.continuousLod && volume.continuousLodBias == 0.0f);
+        CHECK(volume.downsampleFactor == 1.0f && volume.upsampleMode == 2 &&
+              volume.filterMode == 2 && volume.filterWidth == 3 && !volume.velocity &&
+              volume.stochasticFiltering == 3);
     }
 
     test::config::ConfigFixture settings(test::config::DevelopmentRules());
@@ -762,7 +768,19 @@ TEST(Renderer_HeterogeneousVolumeSettingsFromCVars) {
         {"render.heterogeneous_volumes.scalability", "2"},
         {"render.heterogeneous_volumes.lighting_cache", "1"},
         {"render.heterogeneous_volumes.lighting_cache.downsample_factor", "4"},
-        {"render.heterogeneous_volumes.lighting_cache.bounds_culling", "0"}};
+        {"render.heterogeneous_volumes.lighting_cache.bounds_culling", "0"},
+        {"render.heterogeneous_volumes.height_fog", "0"},
+        {"render.heterogeneous_volumes.volumetric_fog", "0"},
+        {"render.heterogeneous_volumes.apply_fog_inscattering", "1"},
+        {"render.heterogeneous_volumes.depth_sort", "0"},
+        {"render.heterogeneous_volumes.clod", "0"},
+        {"render.heterogeneous_volumes.clod.bias", "1.5"},
+        {"render.heterogeneous_volumes.downsample_factor", "2"},
+        {"render.heterogeneous_volumes.upsample", "1"},
+        {"render.heterogeneous_volumes.filter", "3"},
+        {"render.heterogeneous_volumes.filter.width", "5"},
+        {"render.heterogeneous_volumes.velocity", "1"},
+        {"render.heterogeneous_volumes.stochastic_filtering", "1"}};
     for (const auto& assignment : assignments) {
         REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
                                       assignment[1]));
@@ -778,6 +796,199 @@ TEST(Renderer_HeterogeneousVolumeSettingsFromCVars) {
           !volume.jitter && !volume.lightTypeRect && volume.lightTypeSpot);
     CHECK(volume.scalability == 2 && volume.lightingCacheMode == 1 &&
           volume.lightingCacheDownsampleFactor == 4.0f && !volume.lightingCacheBoundsCulling);
+    CHECK(!volume.heightFog && !volume.volumetricFog && volume.fogInscatteringMode == 1 &&
+          !volume.depthSort && !volume.continuousLod && volume.continuousLodBias == 1.5f);
+    CHECK(volume.downsampleFactor == 2.0f && volume.upsampleMode == 1 &&
+          volume.filterMode == 3 && volume.filterWidth == 5 && volume.velocity &&
+          volume.stochasticFiltering == 1);
+}
+
+// 안개 방식은 Cinematic이면 clamp(값, 0, 2), 아니면 선형 근사다. 축소 배율은 int(clamp(값, 1, 8)),
+// 축소 크기는 올림이다. 업샘플 계획은 f mod 3 = 0이면 3, 아니면 2로 나누고 나누어떨어지지 않으면(5·7)
+// 멈춘다. velocity·오프라인 렌더는 Cinematic만이다(47.5d절 HV5).
+TEST(Renderer_HeterogeneousVolumeFogAndDownsample) {
+    using render::HeterogeneousVolumeFogInscattering;
+    render::HeterogeneousVolumeSettings settings;
+    CHECK(render::HeterogeneousVolumeFogInscatteringMode(settings) ==
+          HeterogeneousVolumeFogInscattering::LinearApproximation);
+    settings.fogInscatteringMode = 1;
+    CHECK(render::HeterogeneousVolumeFogInscatteringMode(settings) ==
+          HeterogeneousVolumeFogInscattering::Reference);
+    settings.fogInscatteringMode = 0;
+    CHECK(render::HeterogeneousVolumeFogInscatteringMode(settings) ==
+          HeterogeneousVolumeFogInscattering::Off);
+    settings.fogInscatteringMode = 7;
+    CHECK(render::HeterogeneousVolumeFogInscatteringMode(settings) ==
+          HeterogeneousVolumeFogInscattering::LinearApproximation);
+    settings.fogInscatteringMode = 0;
+    settings.scalability = 2;
+    CHECK(render::HeterogeneousVolumeFogInscatteringMode(settings) ==
+          HeterogeneousVolumeFogInscattering::LinearApproximation);
+
+    const float factors[] = {0.5f, 1.0f, 1.9f, 8.0f, 9.0f};
+    const int32 expected[] = {1, 1, 1, 8, 8};
+    for (uint32 index = 0; index < 5; ++index) {
+        settings.downsampleFactor = factors[index];
+        CHECK(render::HeterogeneousVolumeDownsampleFactor(settings) == expected[index]);
+    }
+
+    settings.downsampleFactor = PlatformMath::QuietNaN<float>();
+    CHECK(render::HeterogeneousVolumeDownsampleFactor(settings) == 1);
+    const IntVec2 scaled = render::HeterogeneousVolumeDownsampledSize(IntVec2(1281, 720), 2);
+    CHECK(scaled.x == 641 && scaled.y == 360);
+    const IntVec2 same = render::HeterogeneousVolumeDownsampledSize(IntVec2(1281, 720), 0);
+    CHECK(same.x == 1281 && same.y == 720);
+
+    const auto plan = [](int32 factor, int32 mode) noexcept {
+        return render::HeterogeneousVolumeUpsampleSteps(factor, mode);
+    };
+    const auto two = plan(2, 2);
+    CHECK(two.stepCount == 1 && two.steps[0] == 2 && two.residualFactor == 1);
+    const auto three = plan(3, 1);
+    CHECK(three.stepCount == 1 && three.steps[0] == 3 && three.residualFactor == 1);
+    const auto four = plan(4, 2);
+    CHECK(four.stepCount == 2 && four.steps[0] == 2 && four.steps[1] == 2 &&
+          four.residualFactor == 1);
+    const auto six = plan(6, 2);
+    CHECK(six.stepCount == 2 && six.steps[0] == 3 && six.steps[1] == 2 && six.residualFactor == 1);
+    const auto eight = plan(8, 2);
+    CHECK(eight.stepCount == 3 && eight.steps[2] == 2 && eight.residualFactor == 1);
+    CHECK(plan(5, 2).stepCount == 0 && plan(5, 2).residualFactor == 5);
+    CHECK(plan(7, 2).stepCount == 0 && plan(7, 2).residualFactor == 7);
+    CHECK(plan(4, 0).stepCount == 0 && plan(4, 0).residualFactor == 4);
+    CHECK(plan(1, 2).stepCount == 0 && plan(1, 2).residualFactor == 1);
+
+    settings.upsampleMode = 5;
+    settings.filterMode = -1;
+    settings.filterWidth = 40;
+    CHECK(render::HeterogeneousVolumeUpsampleMode(settings) == 2 &&
+          render::HeterogeneousVolumeFilterMode(settings) == 0 &&
+          render::HeterogeneousVolumeFilterWidth(settings) == 11);
+
+    render::HeterogeneousVolumeSettings cinematic;
+    CHECK(!render::HeterogeneousVolumeWritesVelocity(cinematic));
+    cinematic.velocity = true;
+    CHECK(render::HeterogeneousVolumeWritesVelocity(cinematic));
+    render::ViewDesc offlineDesc = PerspectiveDesc();
+    CHECK(!offlineDesc.offlineRender);
+    offlineDesc.offlineRender = true;
+    const render::RenderView offlineView = render::MakeRenderView(offlineDesc).Value();
+    CHECK(offlineView.offlineRender &&
+          render::HeterogeneousVolumeOfflineRender(cinematic, offlineView));
+    CHECK(!render::HeterogeneousVolumeOfflineRender(cinematic, MakeView()));
+    cinematic.scalability = 2;
+    CHECK(!render::HeterogeneousVolumeWritesVelocity(cinematic) &&
+          !render::HeterogeneousVolumeOfflineRender(cinematic, offlineView));
+}
+
+// holdout은 alpha 전파 ∧ 볼륨 holdout이다. 구 반경은 min(열 길이 최대 × |local 반 크기|, |world 반
+// 크기|)다(UE FBoxSphereBounds::TransformBy).
+TEST(Renderer_HeterogeneousVolumeHoldoutAndSphereRadius) {
+    RenderHeterogeneousVolumeDesc volume;
+    CHECK(!render::HeterogeneousVolumeIsHoldout(volume, true));
+    volume.holdout = true;
+    CHECK(render::HeterogeneousVolumeIsHoldout(volume, true) &&
+          !render::HeterogeneousVolumeIsHoldout(volume, false));
+
+    const HeterogeneousVolumeBounds local =
+        render::HeterogeneousVolumeLocalBounds(IntVec3(128, 64, 32), true);
+    const double localLength = PlatformMath::Sqrt(64.0 * 64.0 + 32.0 * 32.0 + 16.0 * 16.0);
+    const HeterogeneousVolumeBounds same =
+        render::HeterogeneousVolumeWorldBounds(local, Mat4d::Identity(), Mat4d::Identity());
+    CHECK(Near(same.sphereRadius, localLength, 1.0e-12));
+    // 45° 회전은 world 반 크기가 커지고 열 길이는 1이라 local 반경이 작다.
+    const HeterogeneousVolumeBounds turned = render::HeterogeneousVolumeWorldBounds(
+        local, Mat4d::Identity(),
+        Quatd::FromUnitAxisAngle(Vec3d(0.0, 0.0, 1.0), math::HalfPi<double> * 0.5).ToMatrix());
+    CHECK(Near(turned.sphereRadius, localLength, 1.0e-9) &&
+          turned.extent.Length() > localLength);
+    // 비균일 scale (2, 1, 1)은 열 길이 2 × local 반경보다 world 반 크기 길이가 작다.
+    const HeterogeneousVolumeBounds stretched = render::HeterogeneousVolumeWorldBounds(
+        local, Mat4d::Scale(Vec3d(2.0, 1.0, 1.0)), Mat4d::Identity());
+    const double stretchedLength = PlatformMath::Sqrt(128.0 * 128.0 + 32.0 * 32.0 + 16.0 * 16.0);
+    CHECK(stretchedLength < 2.0 * localLength &&
+          Near(stretched.sphereRadius, stretchedLength, 1.0e-9));
+}
+
+// CLOD는 끄면 0, frustum 밖이면 MaxLOD(floor(log2 최소 해상도)), 안이면 log2(최소 해상도 ÷ 덮는 픽셀)을
+// [0, MaxLOD]로 자르고 멀수록 커진다. 축소 배율 2는 LOD를 1 올린다. bias는 MaxLOD − LOD로 잘리고 계수는
+// 2^(LOD + bias)다. 캐시 해상도는 2^LOD를 곱한 계수로 나눈다(UE CalcLOD·CalcLODFactor).
+TEST(Renderer_HeterogeneousVolumeContinuousLod) {
+    const render::RenderView view = MakeView();
+    render::HeterogeneousVolumeSettings settings;
+    RenderHeterogeneousVolumeDesc volume;
+    const auto boundsAt = [](double x) noexcept {
+        return HeterogeneousVolumeBounds{Vec3d(x, 0.0, 0.0), Vec3d(64.0, 64.0, 64.0),
+                                         PlatformMath::Sqrt(3.0) * 64.0};
+    };
+    const auto lodAt = [&](double x, int32 factor) noexcept {
+        return render::HeterogeneousVolumeContinuousLod(settings, view, volume, boundsAt(x),
+                                                        factor);
+    };
+
+    CHECK(lodAt(100.0, 1).lod == 0.0f && lodAt(-5000.0, 1).lod == 7.0f &&
+          lodAt(100000.0, 1).lod == 7.0f);
+    // 거리 = 중심 거리 − 반경, 픽셀 폭 = tan 45° ÷ 640, 덮는 픽셀 = 128 ÷ (거리 × 픽셀 폭)이다.
+    const double distance = 10000.0 - PlatformMath::Sqrt(3.0) * 64.0;
+    const double coverage = 128.0 / (distance / 640.0);
+    const double expectedLod = PlatformMath::Log2(128.0 / coverage);
+    CHECK(Near(lodAt(10000.0, 1).lod, expectedLod, 1.0e-5));
+    CHECK(lodAt(5000.0, 1).lod < lodAt(10000.0, 1).lod &&
+          lodAt(10000.0, 1).lod < lodAt(20000.0, 1).lod);
+    CHECK(Near(lodAt(10000.0, 2).lod, expectedLod + 1.0, 1.0e-5));
+
+    settings.continuousLodBias = 10.0f;
+    const render::HeterogeneousVolumeLod biased = lodAt(10000.0, 1);
+    CHECK(Near(biased.bias, 7.0 - biased.lod, 1.0e-6));
+    settings.continuousLodBias = -2.0f;
+    CHECK(lodAt(10000.0, 1).bias == -2.0f);
+    settings.continuousLod = false;
+    CHECK(lodAt(10000.0, 1).lod == 0.0f && lodAt(10000.0, 1).bias == 0.0f);
+
+    CHECK(render::HeterogeneousVolumeLodFactor(3.0f, 1.0f) == 16.0f &&
+          render::HeterogeneousVolumeLodFactor(0.0f, 0.0f) == 1.0f);
+    const IntVec3 cache =
+        render::HeterogeneousVolumeLightingCacheResolution(volume, settings, 1.0f);
+    CHECK(cache.x == 32 && cache.y == 32 && cache.z == 32);
+    // 덮어쓰기 계수는 LOD를 곱하지 않는다.
+    settings.lightingCacheDownsampleFactor = 4.0f;
+    const IntVec3 overridden =
+        render::HeterogeneousVolumeLightingCacheResolution(volume, settings, 2.0f);
+    CHECK(overridden.x == 32 && overridden.y == 32 && overridden.z == 32);
+}
+
+// 깊이 정렬을 끄면 view 목록이 장면 테이블 행 순서다(UE .DepthSort 0).
+TEST(Renderer_HeterogeneousVolumeDepthSortOff) {
+    SystemAllocator allocator;
+    const render::RenderView view = MakeView();
+    render::RenderLightTable lights(allocator);
+    render::ViewLights visible(allocator);
+    REQUIRE(lights.GatherViewLights(view, visible));
+    const render::RenderMaterialId material{SlotHandle{1, 1}};
+    RenderHeterogeneousVolumeDesc descs[2] = {At(Vec3d(3000.0, 0.0, 0.0)),
+                                              At(Vec3d(1000.0, 0.0, 0.0))};
+    RenderHeterogeneousVolumeAdd adds[2];
+    for (uint32 index = 0; index < 2; ++index) {
+        descs[index].localBoundsExtent = Vec3(10.0f, 10.0f, 10.0f);
+        descs[index].material = material;
+        adds[index] = {Volume(index), descs[index]};
+    }
+
+    RenderHeterogeneousVolumeTable table(allocator);
+    SceneChangeList changes;
+    changes.heterogeneousVolumeAdds = adds;
+    Apply(table, changes);
+    render::HeterogeneousVolumeSettings settings;
+    render::HeterogeneousVolumeView built(allocator);
+    REQUIRE(render::BuildHeterogeneousVolumeView(table, lights, visible, 64, settings, view, true,
+                                                 built));
+    REQUIRE(built.volumes.Size() == 2);
+    CHECK(built.volumes[0].row == 1 && built.volumes[1].row == 0);
+    settings.depthSort = false;
+    REQUIRE(render::BuildHeterogeneousVolumeView(table, lights, visible, 64, settings, view, true,
+                                                 built));
+    REQUIRE(built.volumes.Size() == 2);
+    CHECK(built.volumes[0].row == 0 && built.volumes[1].row == 1);
 }
 
 } // namespace rocks::test

@@ -63,7 +63,7 @@ struct HeterogeneousVolumeSettings {
     // 최대 추적 거리(cm)다(UE MaxTraceDistance·MaxShadowTraceDistance).
     float maxTraceDistance = HeterogeneousVolumeDefaultMaxTraceDistance;
     float maxShadowTraceDistance = HeterogeneousVolumeDefaultMaxTraceDistance;
-    // blue noise jitter를 쓰는가다(UE Jitter 1 — HV5 전까지는 읽기만 하고 0으로 적분한다).
+    // blue noise jitter를 쓰는가다(UE Jitter 1 — 47.5d절 HV5).
     bool jitter = true;
     // 광원 종류마다 이종 볼륨을 비추는가다(UE LightType.*).
     bool lightTypeDirectional = true;
@@ -79,12 +79,35 @@ struct HeterogeneousVolumeSettings {
     int32 lightingCacheMode = 2;
     float lightingCacheDownsampleFactor = 0.0f;
     bool lightingCacheBoundsCulling = true;
+    // 안개를 얹는가(UE HeightFog 1·VolumetricFog 1)와 in-scattering 방식(0 끔·1 참조·2 선형 근사 —
+    // UE ApplyFogInscattering 2, Cinematic만 읽는다)이다(47.5d절 HV5).
+    bool heightFog = true;
+    bool volumetricFog = true;
+    int32 fogInscatteringMode = 2;
+    // 볼륨을 카메라 거리로 정렬하는가다(UE DepthSort 1 — 끄면 장면 표 행 순서).
+    bool depthSort = true;
+    // CLOD를 쓰는가와 bias다(UE CLOD 1·CLOD.Bias 0 — 양수면 거칠다).
+    bool continuousLod = true;
+    float continuousLodBias = 0.0f;
+    // 축소 렌더 배율(UE DownsampleFactor 1 — int로 [1, 8]), 업샘플(0 끔·1 최근접·2 bilinear — UE
+    // Upsample 2), 필터(0 끔·1 bilateral·2 Gaussian 3×3·3 Gaussian 5×5 — UE Filter 2)와 bilateral
+    // 폭(UE Filter.Width 3 — [0, 11])이다.
+    float downsampleFactor = 1.0f;
+    int32 upsampleMode = 2;
+    int32 filterMode = 2;
+    int32 filterWidth = 3;
+    // velocity를 쓰는가(UE Velocity 0 — Cinematic만)와 오프라인 렌더의 stochastic filtering(0 끔·1
+    // 상수·2 선형·3 3차 — UE StochasticFiltering 3)이다.
+    bool velocity = false;
+    int32 stochasticFiltering = 3;
 };
 
-// local bounds다(중심·반 크기).
+// local bounds다(중심·반 크기). sphereRadius는 world bounds의 구 반경이다(UE FBoxSphereBounds —
+// HeterogeneousVolumeWorldBounds가 채운다, local bounds에서는 0).
 struct HeterogeneousVolumeBounds {
     Vec3d origin;
     Vec3d extent;
+    double sphereRadius = 0.0;
 };
 
 // 해상도의 local bounds다: 반 크기 = 해상도 ÷ 2(voxel 하나 = 1 unit), 중심 = pivot이면 0, 아니면
@@ -93,7 +116,8 @@ ROCKS_RENDERER_API HeterogeneousVolumeBounds HeterogeneousVolumeLocalBounds(
     const IntVec3& resolution, bool pivotAtCentroid) noexcept;
 
 // local bounds 여덟 꼭짓점을 instanceToLocal × localToWorld(행 벡터 — p × M)로 옮긴 world AABB다
-// (UE FBoxSphereBounds::TransformBy(FrameTransform × LocalToWorld)).
+// (UE FBoxSphereBounds::TransformBy(FrameTransform × LocalToWorld)). 구 반경 = min(행렬 열 길이
+// 최대 × |local 반 크기|, |world 반 크기|)다(같은 UE 함수 — 47.5d절 HV5).
 ROCKS_RENDERER_API HeterogeneousVolumeBounds HeterogeneousVolumeWorldBounds(
     const HeterogeneousVolumeBounds& local, const Mat4d& instanceToLocal,
     const Mat4d& localToWorld) noexcept;
@@ -241,6 +265,84 @@ ROCKS_RENDERER_API bool HeterogeneousVolumeLightAffectsBounds(
 ROCKS_RENDERER_API HeterogeneousVolumeLightingCache
 HeterogeneousVolumeLightingCacheMode(const HeterogeneousVolumeSettings& settings) noexcept;
 
+// 안개 in-scattering 방식이다(47.5d절 HV5 — 셰이더 GetFogInscatteringMode와 같다).
+enum class HeterogeneousVolumeFogInscattering : uint8 {
+    Off = 0,
+    Reference = 1,
+    LinearApproximation = 2
+};
+
+// 유효 안개 방식이다: scalability가 Cinematic이면 clamp(fogInscatteringMode, 0, 2), 아니면 선형
+// 근사다.
+ROCKS_RENDERER_API HeterogeneousVolumeFogInscattering
+HeterogeneousVolumeFogInscatteringMode(const HeterogeneousVolumeSettings& settings) noexcept;
+
+// 축소 배율이다(UE GetDownsampleFactor — int(clamp(downsampleFactor, 1, 8))).
+ROCKS_RENDERER_API int32
+HeterogeneousVolumeDownsampleFactor(const HeterogeneousVolumeSettings& settings) noexcept;
+
+// 축소 크기다(UE DivideAndRoundUp — ceil(size ÷ factor), factor ≥ 1).
+ROCKS_RENDERER_API IntVec2 HeterogeneousVolumeDownsampledSize(const IntVec2& size,
+                                                             int32 factor) noexcept;
+
+// 업샘플 방식(clamp 0–2)·필터 방식(clamp 0–3)·bilateral 폭(clamp 0–11)이다.
+ROCKS_RENDERER_API int32
+HeterogeneousVolumeUpsampleMode(const HeterogeneousVolumeSettings& settings) noexcept;
+ROCKS_RENDERER_API int32
+HeterogeneousVolumeFilterMode(const HeterogeneousVolumeSettings& settings) noexcept;
+ROCKS_RENDERER_API int32
+HeterogeneousVolumeFilterWidth(const HeterogeneousVolumeSettings& settings) noexcept;
+
+// 업샘플 반복 계획이다(UE CompositeHeterogeneousVolumes :1598–1677): 단계마다 배율(3 또는 2)과
+// 합성이 읽을 남은 배율이다.
+inline constexpr uint32 HeterogeneousVolumeMaxUpsampleSteps = 3;
+
+struct HeterogeneousVolumeUpsamplePlan {
+    int32 steps[HeterogeneousVolumeMaxUpsampleSteps] = {};
+    uint32 stepCount = 0;
+    int32 residualFactor = 1;
+};
+
+// 방식이 0이 아니면 배율 f > 1 동안 i = (f mod 3 = 0 ? 3 : 2)로 나눈다. f가 i로 나누어떨어지지
+// 않으면(5·7) 멈춘다(47.5d절 결정 — UE는 텍스처 밖을 읽는다). 남은 f가 residualFactor다.
+//   // 배율 6 → 단계 3, 2, 남은 배율 1
+//   const auto plan = HeterogeneousVolumeUpsampleSteps(6, 2);
+ROCKS_RENDERER_API HeterogeneousVolumeUpsamplePlan
+HeterogeneousVolumeUpsampleSteps(int32 downsampleFactor, int32 upsampleMode) noexcept;
+
+// velocity를 쓰는가다(UE ShouldWriteVelocity ∧ Cinematic — 셰이더 permutation).
+ROCKS_RENDERER_API bool
+HeterogeneousVolumeWritesVelocity(const HeterogeneousVolumeSettings& settings) noexcept;
+
+// 오프라인 렌더 경로인가다(UE IsOfflineRender — Cinematic ∧ view offlineRender).
+ROCKS_RENDERER_API bool
+HeterogeneousVolumeOfflineRender(const HeterogeneousVolumeSettings& settings,
+                                 const RenderView& view) noexcept;
+
+// 볼륨을 holdout으로 그리는가다(UE IsHoldout — alpha 전파 ∧ 볼륨 holdout). propagateAlpha는 view
+// 상수 ViewFlagPropagateAlpha bit다.
+ROCKS_RENDERER_API bool HeterogeneousVolumeIsHoldout(const RenderHeterogeneousVolumeDesc& volume,
+                                                    bool propagateAlpha) noexcept;
+
+// CLOD 값이다(UE FLODValue — 기본 0, 0).
+struct HeterogeneousVolumeLod {
+    float lod = 0.0f;
+    float bias = 0.0f;
+};
+
+// 볼륨의 CLOD다(UE CalcLOD — HeterogeneousVolumes.cpp:800–850, 원근 식만): 꺼졌으면 {0, 0}이다.
+// MaxLOD = floor(log2(min 해상도)), world bounds가 view frustum과 겹치면 LOD = min(max(log2(min
+// 해상도 ÷ 덮는 픽셀), 0), MaxLOD)(덮는 픽셀 = 2 × max(world 반 크기) ÷ (max(|중심 − 카메라| − 구
+// 반경, near) × tan(가로 FOV/2) ÷ (render 폭 × 0.5 ÷ 축소 배율))), 아니면 MaxLOD다. bias =
+// min(볼륨 mipBias + continuousLodBias, MaxLOD − LOD)다.
+ROCKS_RENDERER_API HeterogeneousVolumeLod HeterogeneousVolumeContinuousLod(
+    const HeterogeneousVolumeSettings& settings, const RenderView& view,
+    const RenderHeterogeneousVolumeDesc& volume, const HeterogeneousVolumeBounds& worldBounds,
+    int32 downsampleFactor) noexcept;
+
+// LOD 계수 2^(lod + bias)다(UE CalcLODFactor).
+ROCKS_RENDERER_API float HeterogeneousVolumeLodFactor(float lod, float bias) noexcept;
+
 // 조명 캐시 해상도다(UE GetLightingCacheResolution — LOD 0): 계수 = (설정 덮어쓰기 > 0 ? 그것 :
 // 볼륨 lightingDownsampleFactor)를 0.125 아래로 자르고, int(voxel 해상도(축마다 [1, 1024]) ÷ 계수)를
 // x·y [1, 1024], z [1, 512]로 자른다.
@@ -249,6 +351,12 @@ HeterogeneousVolumeLightingCacheMode(const HeterogeneousVolumeSettings& settings
 ROCKS_RENDERER_API IntVec3 HeterogeneousVolumeLightingCacheResolution(
     const RenderHeterogeneousVolumeDesc& volume,
     const HeterogeneousVolumeSettings& settings) noexcept;
+
+// LOD를 넣은 캐시 해상도다(47.5d절 HV5): 볼륨 계수에 2^lod(bias 없음 — UE CalcLODFactor(LOD,
+// 0))를 곱한다. 설정 덮어쓰기는 LOD와 무관하다.
+ROCKS_RENDERER_API IntVec3 HeterogeneousVolumeLightingCacheResolution(
+    const RenderHeterogeneousVolumeDesc& volume, const HeterogeneousVolumeSettings& settings,
+    float lod) noexcept;
 
 // 광원의 경계 구다(UE GetBoundingSphere): point·rect는 (위치, 감쇠 반경), spot은 원뿔 경계 구(UE
 // ComputeBoundingSphereForCone — 축은 비추는 방향), directional은 반경 0이다.
@@ -307,6 +415,8 @@ struct HeterogeneousVolumeViewItem {
     uint32 lightCount = 0;
     // 조명 캐시 해상도(방식 0이어도 계산한다 — 47.5c절 HV3)다.
     IntVec3 cacheResolution{1, 1, 1};
+    // CLOD 값이다(47.5d절 HV5 — 캐시 해상도도 이 LOD다).
+    HeterogeneousVolumeLod lod;
 };
 
 // view의 이종 볼륨 목록과 광원 번호 목록이다.
@@ -326,9 +436,9 @@ struct HeterogeneousVolumeView {
 };
 
 // 장면 표에서 view 목록을 만든다(47.5b절): 보이고 머티리얼이 있고 world bounds가 frustum과 겹치는
-// 볼륨을 world bounds 중심과 카메라의 거리 제곱 오름차순(같으면 행 순서 — UE
-// FDepthCompareHeterogeneousVolumes)으로 놓고 볼륨마다 광원을 모은다. wanted가 거짓이면 빈
-// 목록이다. 오류: 할당 실패.
+// 볼륨을 depthSort면 world bounds 중심과 카메라의 거리 제곱 오름차순(같으면 행 순서 — UE
+// FDepthCompareHeterogeneousVolumes), 아니면 행 순서로 놓고 볼륨마다 광원·CLOD(47.5d절 HV5)를
+// 채운다. wanted가 거짓이면 빈 목록이다. 오류: 할당 실패.
 //   HeterogeneousVolumeView volumes(allocator);
 //   BuildHeterogeneousVolumeView(scene.HeterogeneousVolumes(), scene.Lights(), result.lights,
 //                                result.lightGrid.localCount, settings, view, wanted, volumes);

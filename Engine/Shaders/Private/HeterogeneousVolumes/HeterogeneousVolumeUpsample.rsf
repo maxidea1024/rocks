@@ -1,0 +1,134 @@
+// 이종 볼륨 업샘플·필터 CS다(엔진 셰이더 타입 HeterogeneousVolumeUpsampleCompute·HeterogeneousVolumeFilterCompute —
+// Docs/Design/Renderer 47.5d절 HV5, UE HeterogeneousVolumesComposite.usf HeterogeneousVolumesUpsampleCS·
+// HeterogeneousVolumesFilterCS). 축소 휘도 타깃을 이번 배율 i만큼 늘리고(업샘플) 같은 크기 새 텍스처에 거른다(필터).
+// dispatch별 상수 HeterogeneousVolumeUpsampleRoot는 C++ RendererShaders/RendererShaderParameters.h
+// HeterogeneousVolumeUpsampleConstants의 생성 원문이다:
+//   - rect = (업샘플 사각형 min x·y, 크기 x·y — UE UpsampledViewRectMin·UpsampledViewRect),
+//   - controls = (이번 배율 i, 방식, bilateral 폭, 0),
+//   - extent = (대상 폭·높이 — UE UpsampledResolution, 원본 폭·높이)다.
+// 스레드 t는 픽셀 t + rect min을 쓴다(t가 사각형 크기 밖이면 끝낸다).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/HeterogeneousVolumeUpsampleParameters.rsh"
+#include "/Engine/Generated/RendererShaders/HeterogeneousVolumeUpsampleConstants.rsh"
+
+// CS 묶음 한 변이다(UE THREADGROUP_SIZE_2D 8 — C++ HeterogeneousVolumeGroupSize와 같다).
+#define HETEROGENEOUS_VOLUME_UPSAMPLE_GROUP_SIZE 8
+// 업샘플 방식이다(UE UPSAMPLE_MODE_* — C++ settings upsampleMode).
+#define HETEROGENEOUS_VOLUME_UPSAMPLE_BILINEAR 2
+// 필터 방식이다(UE FILTER_MODE_* — C++ settings filterMode).
+#define HETEROGENEOUS_VOLUME_FILTER_BILATERAL 1
+#define HETEROGENEOUS_VOLUME_FILTER_GAUSSIAN_3X3 2
+#define HETEROGENEOUS_VOLUME_FILTER_GAUSSIAN_5X5 3
+
+// 원본을 정수 좌표로 읽는다(가장자리 clamp — UE 표본기 Clamp 주소와 같다).
+float4 HeterogeneousVolumeUpsampleLoad(int2 texel) {
+    const int2 last = HeterogeneousVolumeUpsampleRoot.extent.zw - 1;
+    return heterogeneousVolumeUpsampleSource.Load(int3(clamp(texel, int2(0, 0), last), 0));
+}
+
+[numthreads(HETEROGENEOUS_VOLUME_UPSAMPLE_GROUP_SIZE, HETEROGENEOUS_VOLUME_UPSAMPLE_GROUP_SIZE, 1)]
+void HeterogeneousVolumeUpsampleCompute(uint3 dispatchThread : SV_DispatchThreadID) {
+    const int2 rectMin = HeterogeneousVolumeUpsampleRoot.rect.xy;
+    const int2 rectSize = HeterogeneousVolumeUpsampleRoot.rect.zw;
+    if (any(int2(dispatchThread.xy) >= rectSize)) {
+        return;
+    }
+
+    const int2 pixel = int2(dispatchThread.xy) + rectMin;
+    const int factor = HeterogeneousVolumeUpsampleRoot.controls.x;
+    float4 result;
+    if (HeterogeneousVolumeUpsampleRoot.controls.y == HETEROGENEOUS_VOLUME_UPSAMPLE_BILINEAR) {
+        // UE: UV = (p + 0.5 i) ÷ 대상 크기를 (사각형 + min − 1) ÷ 대상 크기로 자른 뒤 원본 bilinear다. 원본 크기 × i =
+        // 대상 크기라 UV는 원본에서도 같은 자리다 — 장치마다 같도록 Load 넷으로 섞는다.
+        const float2 extent = float2(HeterogeneousVolumeUpsampleRoot.extent.xy);
+        float2 uv = (float2(pixel) + 0.5 * float(factor)) / extent;
+        uv = clamp(uv, float2(0.0, 0.0), float2(rectSize + rectMin - 1) / extent);
+        const float2 position = uv * float2(HeterogeneousVolumeUpsampleRoot.extent.zw) - 0.5;
+        const float2 base = floor(position);
+        const float2 weight = position - base;
+        const int2 texel = int2(base);
+        const float4 top = lerp(HeterogeneousVolumeUpsampleLoad(texel),
+                                HeterogeneousVolumeUpsampleLoad(texel + int2(1, 0)), weight.x);
+        const float4 bottom = lerp(HeterogeneousVolumeUpsampleLoad(texel + int2(0, 1)),
+                                   HeterogeneousVolumeUpsampleLoad(texel + int2(1, 1)), weight.x);
+        result = lerp(top, bottom, weight.y);
+    } else {
+        result = HeterogeneousVolumeUpsampleLoad(pixel / factor);
+    }
+
+    heterogeneousVolumeUpsampleTarget[uint2(pixel)] = result;
+}
+
+// 필터 이웃을 읽는다(UE clamp(좌표, 0, 사각형 + min − 1)).
+float4 HeterogeneousVolumeFilterLoad(int2 texel, int2 rectEnd) {
+    return heterogeneousVolumeUpsampleSource.Load(int3(clamp(texel, int2(0, 0), rectEnd - 1), 0));
+}
+
+[numthreads(HETEROGENEOUS_VOLUME_UPSAMPLE_GROUP_SIZE, HETEROGENEOUS_VOLUME_UPSAMPLE_GROUP_SIZE, 1)]
+void HeterogeneousVolumeFilterCompute(uint3 dispatchThread : SV_DispatchThreadID) {
+    const int2 rectMin = HeterogeneousVolumeUpsampleRoot.rect.xy;
+    const int2 rectSize = HeterogeneousVolumeUpsampleRoot.rect.zw;
+    if (any(int2(dispatchThread.xy) >= rectSize)) {
+        return;
+    }
+
+    const int2 pixel = int2(dispatchThread.xy) + rectMin;
+    const int2 rectEnd = rectSize + rectMin;
+    const float4 center = heterogeneousVolumeUpsampleSource.Load(int3(pixel, 0));
+    const int mode = HeterogeneousVolumeUpsampleRoot.controls.y;
+    float4 radiance = center;
+    if (mode == HETEROGENEOUS_VOLUME_FILTER_BILATERAL) {
+        // UE bilateral: 무게 = max(반경² − |o|², 0) × saturate(1 − |Δrgb|²) × (1 − Δa²), 반경² = max(2w², 1)이다. 폭 0은
+        // 1과 같다(47.5d절 결정 — UE는 무게 합 0으로 나눈다).
+        const int width = max(HeterogeneousVolumeUpsampleRoot.controls.z, 1);
+        const int halfWidth = width / 2;
+        const float radius2 = max(2.0 * float(width * width), 1.0);
+        float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+        float weightSum = 0.0;
+        [loop] for (int x = 0; x < width; ++x) {
+            [loop] for (int y = 0; y < width; ++y) {
+                const int2 offset = int2(x, y) - halfWidth;
+                const float4 value = HeterogeneousVolumeFilterLoad(pixel + offset, rectEnd);
+                const float filterWeight = max(radius2 - float(dot(offset, offset)), 0.0);
+                const float3 radianceDelta = center.rgb - value.rgb;
+                const float radianceWeight = saturate(1.0 - dot(radianceDelta, radianceDelta));
+                const float tauDelta = center.a - value.a;
+                const float tauWeight = 1.0 - tauDelta * tauDelta;
+                const float weight = filterWeight * radianceWeight * tauWeight;
+                sum += value * weight;
+                weightSum += weight;
+            }
+        }
+
+        radiance = sum / weightSum;
+    } else if (mode == HETEROGENEOUS_VOLUME_FILTER_GAUSSIAN_3X3) {
+        const float weights[9] = {1.0, 2.0, 1.0, 2.0, 4.0, 2.0, 1.0, 2.0, 1.0};
+        float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+        float weightSum = 0.0;
+        [unroll] for (int x = 0; x < 3; ++x) {
+            [unroll] for (int y = 0; y < 3; ++y) {
+                const float weight = weights[y * 3 + x];
+                sum += HeterogeneousVolumeFilterLoad(pixel + int2(x, y) - 1, rectEnd) * weight;
+                weightSum += weight;
+            }
+        }
+
+        radiance = sum / weightSum;
+    } else if (mode == HETEROGENEOUS_VOLUME_FILTER_GAUSSIAN_5X5) {
+        const float weights[25] = {1.0, 4.0,  7.0,  4.0,  1.0, 4.0, 16.0, 26.0, 16.0, 4.0, 7.0, 26.0, 41.0,
+                                   26.0, 7.0, 4.0, 16.0, 26.0, 16.0, 4.0, 1.0,  4.0,  7.0,  4.0,  1.0};
+        float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+        float weightSum = 0.0;
+        [unroll] for (int x = 0; x < 5; ++x) {
+            [unroll] for (int y = 0; y < 5; ++y) {
+                const float weight = weights[y * 5 + x];
+                sum += HeterogeneousVolumeFilterLoad(pixel + int2(x, y) - 2, rectEnd) * weight;
+                weightSum += weight;
+            }
+        }
+
+        radiance = sum / weightSum;
+    }
+
+    heterogeneousVolumeUpsampleTarget[uint2(pixel)] = radiance;
+}

@@ -626,6 +626,79 @@ constinit CVar<int32> HeterogeneousVolumesLightingCacheBoundsCullingVar =
               "sphere (UE r.HeterogeneousVolumes.LightingCache.BoundsCulling).")
         .Range(0, 1);
 
+// 이종 볼륨 화면 기능(Renderer 47.5d절 HV5 — UE r.HeterogeneousVolumes.*, 기본값 같음)이다.
+constinit CVar<int32> HeterogeneousVolumesHeightFogVar =
+    cvar::Var("render.heterogeneous_volumes.height_fog", 1)
+        .Help("Apply height fog to heterogeneous volumes (UE r.HeterogeneousVolumes.HeightFog).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesVolumetricFogVar =
+    cvar::Var("render.heterogeneous_volumes.volumetric_fog", 1)
+        .Help("Apply volumetric fog to heterogeneous volumes (UE "
+              "r.HeterogeneousVolumes.VolumetricFog).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesApplyFogInscatteringVar =
+    cvar::Var("render.heterogeneous_volumes.apply_fog_inscattering", 2)
+        .Help("Fog in-scattering on heterogeneous volumes: 0 off, 1 reference, 2 linear "
+              "approximation; honoured at Cinematic scalability only (UE "
+              "r.HeterogeneousVolumes.ApplyFogInscattering).")
+        .Range(0, 2);
+
+constinit CVar<int32> HeterogeneousVolumesDepthSortVar =
+    cvar::Var("render.heterogeneous_volumes.depth_sort", 1)
+        .Help("Draw heterogeneous volumes nearest first by bounds centre (UE "
+              "r.HeterogeneousVolumes.DepthSort).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesClodVar =
+    cvar::Var("render.heterogeneous_volumes.clod", 1)
+        .Help("Scale heterogeneous volume ray-march steps by continuous level of detail (UE "
+              "r.HeterogeneousVolumes.CLOD).")
+        .Range(0, 1);
+
+constinit CVar<float> HeterogeneousVolumesClodBiasVar =
+    cvar::Var("render.heterogeneous_volumes.clod.bias", 0.0f)
+        .Help("Bias added to the heterogeneous volume level of detail; above 0 is coarser (UE "
+              "r.HeterogeneousVolumes.CLOD.Bias).")
+        .Range(-64.0f, 64.0f);
+
+constinit CVar<float> HeterogeneousVolumesDownsampleFactorVar =
+    cvar::Var("render.heterogeneous_volumes.downsample_factor", 1.0f)
+        .Help("Render heterogeneous volumes at the view size divided by this factor, truncated "
+              "to 1-8 (UE r.HeterogeneousVolumes.DownsampleFactor).")
+        .Range(0.0f, 64.0f);
+
+constinit CVar<int32> HeterogeneousVolumesUpsampleVar =
+    cvar::Var("render.heterogeneous_volumes.upsample", 2)
+        .Help("Heterogeneous volume iterative upsampling: 0 off, 1 nearest, 2 bilinear (UE "
+              "r.HeterogeneousVolumes.Upsample).")
+        .Range(0, 2);
+
+constinit CVar<int32> HeterogeneousVolumesFilterVar =
+    cvar::Var("render.heterogeneous_volumes.filter", 2)
+        .Help("Heterogeneous volume upsampling filter: 0 off, 1 bilateral, 2 Gaussian 3x3, 3 "
+              "Gaussian 5x5 (UE r.HeterogeneousVolumes.Filter).")
+        .Range(0, 3);
+
+constinit CVar<int32> HeterogeneousVolumesFilterWidthVar =
+    cvar::Var("render.heterogeneous_volumes.filter.width", 3)
+        .Help("Bilateral filter width for heterogeneous volume upsampling, clamped to 0-11 (UE "
+              "r.HeterogeneousVolumes.Filter.Width).")
+        .Range(0, 64);
+
+constinit CVar<int32> HeterogeneousVolumesVelocityVar =
+    cvar::Var("render.heterogeneous_volumes.velocity", 0)
+        .Help("Write heterogeneous volume velocity into the scene velocity target at Cinematic "
+              "scalability (UE r.HeterogeneousVolumes.Velocity).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesStochasticFilteringVar =
+    cvar::Var("render.heterogeneous_volumes.stochastic_filtering", 3)
+        .Help("Stochastic filtering kernel for offline renders: 0 off, 1 constant, 2 linear, 3 "
+              "cubic (UE r.HeterogeneousVolumes.StochasticFiltering).")
+        .Range(0, 3);
+
 constinit CVar<int32> VolumetricCloudApplyFogLateVar =
     cvar::Var("render.volumetric_cloud.apply_fog_late", 1)
         .Help("Apply the height fog, local fog volumes and volumetric fog over clouds when "
@@ -1141,7 +1214,19 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::HeterogeneousVolumesScalabilityVar,
         renderer_settings_detail::HeterogeneousVolumesLightingCacheVar,
         renderer_settings_detail::HeterogeneousVolumesLightingCacheDownsampleFactorVar,
-        renderer_settings_detail::HeterogeneousVolumesLightingCacheBoundsCullingVar);
+        renderer_settings_detail::HeterogeneousVolumesLightingCacheBoundsCullingVar,
+        renderer_settings_detail::HeterogeneousVolumesHeightFogVar,
+        renderer_settings_detail::HeterogeneousVolumesVolumetricFogVar,
+        renderer_settings_detail::HeterogeneousVolumesApplyFogInscatteringVar,
+        renderer_settings_detail::HeterogeneousVolumesDepthSortVar,
+        renderer_settings_detail::HeterogeneousVolumesClodVar,
+        renderer_settings_detail::HeterogeneousVolumesClodBiasVar,
+        renderer_settings_detail::HeterogeneousVolumesDownsampleFactorVar,
+        renderer_settings_detail::HeterogeneousVolumesUpsampleVar,
+        renderer_settings_detail::HeterogeneousVolumesFilterVar,
+        renderer_settings_detail::HeterogeneousVolumesFilterWidthVar,
+        renderer_settings_detail::HeterogeneousVolumesVelocityVar,
+        renderer_settings_detail::HeterogeneousVolumesStochasticFilteringVar);
 }
 
 ShadowCacheSettings ShadowCacheSettingsFromCVars() noexcept {
@@ -1205,6 +1290,18 @@ HeterogeneousVolumeSettings HeterogeneousVolumeSettingsFromCVars() noexcept {
         HeterogeneousVolumesLightingCacheDownsampleFactorVar.Get();
     settings.lightingCacheBoundsCulling =
         HeterogeneousVolumesLightingCacheBoundsCullingVar.Get() != 0;
+    settings.heightFog = HeterogeneousVolumesHeightFogVar.Get() != 0;
+    settings.volumetricFog = HeterogeneousVolumesVolumetricFogVar.Get() != 0;
+    settings.fogInscatteringMode = HeterogeneousVolumesApplyFogInscatteringVar.Get();
+    settings.depthSort = HeterogeneousVolumesDepthSortVar.Get() != 0;
+    settings.continuousLod = HeterogeneousVolumesClodVar.Get() != 0;
+    settings.continuousLodBias = HeterogeneousVolumesClodBiasVar.Get();
+    settings.downsampleFactor = HeterogeneousVolumesDownsampleFactorVar.Get();
+    settings.upsampleMode = HeterogeneousVolumesUpsampleVar.Get();
+    settings.filterMode = HeterogeneousVolumesFilterVar.Get();
+    settings.filterWidth = HeterogeneousVolumesFilterWidthVar.Get();
+    settings.velocity = HeterogeneousVolumesVelocityVar.Get() != 0;
+    settings.stochasticFiltering = HeterogeneousVolumesStochasticFilteringVar.Get();
     return settings;
 }
 

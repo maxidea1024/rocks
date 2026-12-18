@@ -8,6 +8,7 @@
 #include <Renderer/RenderHeterogeneousVolumeTable.h>
 #include <Renderer/RenderLightTable.h>
 #include <Renderer/RenderView.h>
+#include <RendererShaders/RendererShaderParameters.h>
 
 // 이종 볼륨 CPU 몫이다(Docs/Design/Renderer 47.5a절 HV1). 식은 공개 헤더 주석을 따른다.
 namespace rocks::render {
@@ -120,6 +121,17 @@ HeterogeneousVolumeBounds HeterogeneousVolumeWorldBounds(const HeterogeneousVolu
     HeterogeneousVolumeBounds world;
     world.origin = (minimum + maximum) * 0.5;
     world.extent = (maximum - minimum) * 0.5;
+    // UE TransformBy: 열 길이 최대 × local 구 반경, 비균일 scale이면 box 반 크기 길이로 자른다.
+    double column = 0.0;
+    for (uint32 axis = 0; axis < 3; ++axis) {
+        const double length = instanceToWorld.m[axis] * instanceToWorld.m[axis] +
+                              instanceToWorld.m[4 + axis] * instanceToWorld.m[4 + axis] +
+                              instanceToWorld.m[8 + axis] * instanceToWorld.m[8 + axis];
+        column = math::Max(column, length);
+    }
+
+    world.sphereRadius = math::Min(PlatformMath::Sqrt(column) * local.extent.Length(),
+                                   world.extent.Length());
     return world;
 }
 
@@ -444,13 +456,136 @@ HeterogeneousVolumeLightingCacheMode(const HeterogeneousVolumeSettings& settings
         math::Clamp(settings.lightingCacheMode, 0, 2));
 }
 
+HeterogeneousVolumeFogInscattering
+HeterogeneousVolumeFogInscatteringMode(const HeterogeneousVolumeSettings& settings) noexcept {
+    if (settings.scalability != HeterogeneousVolumeScalabilityCinematic) {
+        return HeterogeneousVolumeFogInscattering::LinearApproximation;
+    }
+
+    return static_cast<HeterogeneousVolumeFogInscattering>(
+        math::Clamp(settings.fogInscatteringMode, 0, 2));
+}
+
+int32 HeterogeneousVolumeDownsampleFactor(const HeterogeneousVolumeSettings& settings) noexcept {
+    // UE는 clamp한 float를 int32로 돌려준다(0 쪽으로 자름). NaN도 1이다.
+    const float value = settings.downsampleFactor;
+    if (!(value >= 1.0f)) {
+        return 1;
+    }
+
+    return static_cast<int32>(math::Min(value, 8.0f));
+}
+
+IntVec2 HeterogeneousVolumeDownsampledSize(const IntVec2& size, int32 factor) noexcept {
+    const int32 divisor = math::Max(factor, 1);
+    return IntVec2((size.x + divisor - 1) / divisor, (size.y + divisor - 1) / divisor);
+}
+
+int32 HeterogeneousVolumeUpsampleMode(const HeterogeneousVolumeSettings& settings) noexcept {
+    return math::Clamp(settings.upsampleMode, 0, 2);
+}
+
+int32 HeterogeneousVolumeFilterMode(const HeterogeneousVolumeSettings& settings) noexcept {
+    return math::Clamp(settings.filterMode, 0, 3);
+}
+
+int32 HeterogeneousVolumeFilterWidth(const HeterogeneousVolumeSettings& settings) noexcept {
+    return math::Clamp(settings.filterWidth, 0, 11);
+}
+
+HeterogeneousVolumeUpsamplePlan HeterogeneousVolumeUpsampleSteps(int32 downsampleFactor,
+                                                                 int32 upsampleMode) noexcept {
+    HeterogeneousVolumeUpsamplePlan plan;
+    int32 factor = math::Max(downsampleFactor, 1);
+    if (upsampleMode != 0) {
+        while (factor > 1 && plan.stepCount < HeterogeneousVolumeMaxUpsampleSteps) {
+            const int32 step = factor % 3 == 0 ? 3 : 2;
+            if (factor % step != 0) {
+                break;
+            }
+
+            plan.steps[plan.stepCount++] = step;
+            factor /= step;
+        }
+    }
+
+    plan.residualFactor = factor;
+    return plan;
+}
+
+bool HeterogeneousVolumeWritesVelocity(const HeterogeneousVolumeSettings& settings) noexcept {
+    return settings.velocity && settings.scalability == HeterogeneousVolumeScalabilityCinematic;
+}
+
+bool HeterogeneousVolumeOfflineRender(const HeterogeneousVolumeSettings& settings,
+                                      const RenderView& view) noexcept {
+    return settings.scalability == HeterogeneousVolumeScalabilityCinematic && view.offlineRender;
+}
+
+bool HeterogeneousVolumeIsHoldout(const RenderHeterogeneousVolumeDesc& volume,
+                                  bool propagateAlpha) noexcept {
+    return propagateAlpha && volume.holdout;
+}
+
+HeterogeneousVolumeLod HeterogeneousVolumeContinuousLod(
+    const HeterogeneousVolumeSettings& settings, const RenderView& view,
+    const RenderHeterogeneousVolumeDesc& volume, const HeterogeneousVolumeBounds& worldBounds,
+    int32 downsampleFactor) noexcept {
+    HeterogeneousVolumeLod result;
+    if (!settings.continuousLod) {
+        return result;
+    }
+
+    const int32 minimumResolution =
+        math::Max(math::Min(volume.voxelResolution.x,
+                            math::Min(volume.voxelResolution.y, volume.voxelResolution.z)),
+                  1);
+    const float maxLod = static_cast<float>(
+        PlatformMath::Floor(PlatformMath::Log2(static_cast<double>(minimumResolution))));
+    result.lod = maxLod;
+    const Box<double> box(worldBounds.origin - worldBounds.extent - view.cameraLocation,
+                          worldBounds.origin + worldBounds.extent - view.cameraLocation);
+    const Containment containment = ClassifyContainment(view.frustum, box);
+    if (containment == Containment::Inside || containment == Containment::Intersecting) {
+        // near 평면에서 픽셀 하나의 폭(UE TanHalfFOV ÷ HalfViewWidth — 가로 FOV)이다.
+        const double halfViewWidth = static_cast<double>(view.renderSize.x) * 0.5 /
+                                     static_cast<double>(math::Max(downsampleFactor, 1));
+        const double pixelWidth = view.tanHalfFov[0] / halfViewWidth;
+        const double centerDistance = (worldBounds.origin - view.cameraLocation).Length();
+        const double distance =
+            math::Max(centerDistance - worldBounds.sphereRadius, view.nearPlane);
+        const double projectedPixelWidth = distance * pixelWidth;
+        const double maxExtent =
+            math::Max(worldBounds.extent.x, math::Max(worldBounds.extent.y, worldBounds.extent.z));
+        const double coverage = 2.0 * maxExtent / projectedPixelWidth;
+        const float viewLod = math::Max(
+            static_cast<float>(PlatformMath::Log2(static_cast<double>(minimumResolution) /
+                                                  coverage)),
+            0.0f);
+        result.lod = math::Min(viewLod, maxLod);
+    }
+
+    const float totalBias = volume.mipBias + settings.continuousLodBias;
+    result.bias = math::Min(totalBias, maxLod - result.lod);
+    return result;
+}
+
+float HeterogeneousVolumeLodFactor(float lod, float bias) noexcept {
+    return PlatformMath::Pow(2.0f, lod + bias);
+}
+
 IntVec3 HeterogeneousVolumeLightingCacheResolution(
     const RenderHeterogeneousVolumeDesc& volume,
     const HeterogeneousVolumeSettings& settings) noexcept {
-    // LOD 계수는 1이다(CLOD는 HV5).
+    return HeterogeneousVolumeLightingCacheResolution(volume, settings, 0.0f);
+}
+
+IntVec3 HeterogeneousVolumeLightingCacheResolution(const RenderHeterogeneousVolumeDesc& volume,
+                                                   const HeterogeneousVolumeSettings& settings,
+                                                   float lod) noexcept {
     float factor = settings.lightingCacheDownsampleFactor > 0.0f
                        ? settings.lightingCacheDownsampleFactor
-                       : volume.lightingDownsampleFactor;
+                       : volume.lightingDownsampleFactor * HeterogeneousVolumeLodFactor(lod, 0.0f);
     factor = math::Max(factor, HeterogeneousVolumeLightingCacheMinDownsample);
     // UE FIntVector(FVector ÷ 계수)는 0 쪽으로 자른다.
     const auto axis = [factor](int32 resolution, int32 maximum) noexcept {
@@ -636,8 +771,9 @@ Result<void> BuildHeterogeneousVolumeView(const RenderHeterogeneousVolumeTable& 
         }
     }
 
-    // 거리 제곱 오름차순, 같으면 행 순서다(삽입 정렬 — 볼륨 수는 작다).
-    for (usize index = 1; index < out.volumes.Size(); ++index) {
+    // 거리 제곱 오름차순, 같으면 행 순서다(삽입 정렬 — 볼륨 수는 작다). 깊이 정렬을 끄면 행
+    // 순서다(47.5d절 HV5).
+    for (usize index = 1; settings.depthSort && index < out.volumes.Size(); ++index) {
         const HeterogeneousVolumeViewItem item = out.volumes[index];
         const double distance = (item.worldBounds.origin - view.cameraLocation).LengthSquared();
         usize position = index;
@@ -662,7 +798,10 @@ Result<void> BuildHeterogeneousVolumeView(const RenderHeterogeneousVolumeTable& 
         }
 
         item.lightCount = static_cast<uint32>(out.lightIndices.Size()) - item.lightOffset;
-        item.cacheResolution = HeterogeneousVolumeLightingCacheResolution(item.desc, settings);
+        item.lod = HeterogeneousVolumeContinuousLod(settings, view, item.desc, item.worldBounds,
+                                                    HeterogeneousVolumeDownsampleFactor(settings));
+        item.cacheResolution =
+            HeterogeneousVolumeLightingCacheResolution(item.desc, settings, item.lod.lod);
         // 광원 행과 캐시 voxel 범위(47.5c절 HV3)다. 번호는 directional 먼저, 그다음 local이다.
         const uint32 directionalCount = static_cast<uint32>(lights.directional.Size());
         for (uint32 slot = item.lightOffset; slot < out.lightIndices.Size(); ++slot) {
