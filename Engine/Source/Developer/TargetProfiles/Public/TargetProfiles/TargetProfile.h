@@ -222,6 +222,15 @@ struct TargetProfile {
     ROCKS_PROPERTY() uint32 materialShaderJobError = 0;
     // 프로젝트 셰이더 설정이다(JSON은 칸별 병합 — 프로젝트 파일이 칸 하나만 덮는다).
     ROCKS_PROPERTY() ShaderSettings shaderSettings;
+    // HQ 라이트맵(directional 계수 두 장·하늘 가림)을 쿠킹하는지다(UE 대상 플랫폼 기능
+    // HighQualityLightmaps — Docs/Design/Ignis 14.6.9절). 엔진 프로파일 Android·IOS·IOSSimulator는
+    // 셰이더 형식이 ES3.1급이라 거짓이다(SM5급 모바일 형식을 더하는 프로젝트는 이 칸도 덮는다).
+    // 거짓이면 라이트맵 쿠킹 처리기(IG1c2부터)가 HQ 텍스처 참조를 빼고 그 텍스처는 쿠킹 대상이
+    // 아니다.
+    ROCKS_PROPERTY() bool highQualityLightmaps = true;
+    // LQ 라이트맵 계수를 쿠킹하는지다(Rocks 확장 — UE는 플랫폼 기능 LowQualityLightmaps가 늘
+    // 참이다). 둘 다 거짓이면 둘 다 뺀다(거부하지 않는다).
+    ROCKS_PROPERTY() bool lowQualityLightmaps = true;
 };
 
 // group의 그룹 값이다(표에 없으면 기본값).

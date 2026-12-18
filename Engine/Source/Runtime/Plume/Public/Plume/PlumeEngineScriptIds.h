@@ -30,6 +30,13 @@ inline constexpr AssetId PlumeEngineScriptInitializeParticleId{
 inline constexpr Guid PlumeEngineScriptInitializeParticleVersionId{0x28ffdd4df0bc4e24ull,
                                                                    0xa9f1deb378a4c58cull};
 
+// Shape Location(Modules/Spawn/Location/V2/ShapeLocation — 06.12.19절 PU4f2f): 입자 위치를
+// 모양(구·상자/판·원기둥·원뿔·고리/원판·원환)의 점으로 정하고 크기·회전·오프셋을 적용한다.
+inline constexpr AssetId PlumeEngineScriptShapeLocationId{
+    Guid{0xc5f9b6322a6642d0ull, 0xae4e87aacfd69cabull}};
+inline constexpr Guid PlumeEngineScriptShapeLocationVersionId{0x03d0284edb5640a2ull,
+                                                              0x8f41483574e6f143ull};
+
 // Add Velocity(Modules/Spawn/Velocity/AddVelocity — 06.12.16절 PU4f2c3): Particles.Velocity에
 // 선형·한 점에서·원뿔 안 속도(선택 회전)를 더한다.
 inline constexpr AssetId PlumeEngineScriptAddVelocityId{
@@ -385,6 +392,9 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptInitializeParticleId, PlumeEngineScriptInitializeParticleVersionId,
      "/Engine/Plume/Modules/Spawn/Initialization/V2/InitializeParticle",
      "SourceArt/Plume/Modules/Spawn/Initialization/V2/InitializeParticle.rplumescript"},
+    {PlumeEngineScriptShapeLocationId, PlumeEngineScriptShapeLocationVersionId,
+     "/Engine/Plume/Modules/Spawn/Location/V2/ShapeLocation",
+     "SourceArt/Plume/Modules/Spawn/Location/V2/ShapeLocation.rplumescript"},
     {PlumeEngineScriptAddVelocityId, PlumeEngineScriptAddVelocityVersionId,
      "/Engine/Plume/Modules/Spawn/Velocity/AddVelocity",
      "SourceArt/Plume/Modules/Spawn/Velocity/AddVelocity.rplumescript"},

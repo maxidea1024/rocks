@@ -20,6 +20,9 @@ struct StateTreeCompactTransition {
     StateTreeTransitionChangeTypeRules changeTypeTargetStateRule =
         StateTreeTransitionChangeTypeRules::Default;
     bool transitionEnabled = true;
+    // 전환 condition 평가 범위 instance 요구(byte 크기·정렬 — 4.13절)다.
+    uint32 conditionScopeSize = 0;
+    uint32 conditionScopeAlignment = 1;
 };
 
 } // namespace rocks

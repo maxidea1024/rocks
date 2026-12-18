@@ -31,14 +31,14 @@ Ignis의 레벨 굽기 설정(4.2절 `lightBakeSettings`)은 UE와 같이 WorldS
 | Renderer 42장 view mode 테이블 | 라이트맵 밀도, UV 겹침, texel 유효성, Stationary Light Overlap, 볼륨 라이트맵 시각화(12.6절) | RQ-IG4 | IG7·RS7e |
 | RenderBase(Graphics 장) | 가속 구조 API(14.2절) | RQ-IG5 | IG-RT |
 | 엔진 셰이더 A14 | "bake 스펙 없음" → 이 문서, 함수 서명은 9장 형식, 정책 다섯 | — | RS7e |
-| 레벨 패키지 | `LevelAsset.lightingData`(Hard 참조), `_LightingData` 패키지 규칙, Level 인스턴스 결과 저장 위치(9.6절) | — | IG1 |
+| 레벨 패키지 | `LevelAsset.lightingData`(Soft 참조 — IGD25), `_LightingData` 패키지 규칙, Level 인스턴스 결과 저장 위치(9.6절) | — | IG1 |
 | 컴포넌트 카탈로그 | `LightBakeImportanceVolume`·`VolumeLightmapDensityVolume`(VolumeShape, CD1), `LightBakePortalComponent` 구현 단계, primitive `lightBakeSettings`·`lightmapType`, 광원 `lightBakeSettings`(4.2절) | — | IG3 |
 | 메시·애니메이션 에셋 | 라이트맵 UV 설정 "보존" → "구현(IG2)", 진단 `LightmapUvPackFailed`, 빌드 뒤 라이트맵 제약 적용(5.2절), LOD별 원본 여부(4.1절 LOD 규칙) | — | IG2 |
 | 머티리얼 19장 | `MPQ-LightBake` 소비자 = Ignis, `LightBakePassSwitch`의 pass = `lightBake` 대상, 근사 연산 상수(6.5절) | — | IG4 |
 | [WorldSettings](../WorldSettings/README.ko.md)(개정 1) | 14.1절 | — | WT |
 | 진행 보고 10장(프로세스 경계) | `ParentControlListener` 확장 명령 처리기 등록(지금은 `cancel`만, 모르는 줄은 Warning 뒤 버림), `ChildProgressReader` 확장 사건 처리기 등록 — Ignis 명령 `ignis.priority`·`ignis.viewportRealtime`·`ignis.restart`, 사건 `ignis.previewTile`(3.6·12.7절) | RQ-IG6 | IG-V |
-| 에셋 시스템 쿠커(TargetProfile) | `highQualityLightmaps`·`lowQualityLightmaps`(UE `AllowHighQualityLightmaps`·`r.SupportLowQualityLightmaps` — 9.1·11.4절) | — | IG1 |
-| 에셋 시스템 10.2절(쿠킹 폐포) | 쿠킹 처리기 hook `FilterCookDependencies` — 대상 색인 태그로 프로파일별 의존 제외(14.6.9절) | — | IG1c |
+| 에셋 시스템 쿠커(TargetProfile) | `highQualityLightmaps`·`lowQualityLightmaps`(UE 대상 플랫폼 기능 `HighQualityLightmaps`·`LowQualityLightmaps` — 14.6.9절, LQ 칸은 Rocks 확장) | — | IG1c1 |
+| 에셋 시스템 10.2절(쿠킹 폐포) | 쿠킹 처리기의 의존 판정 `ClassifyCookDependency`(Skip·Follow) — 대상 색인 태그로 프로파일별 의존 제외, Soft 조명 자료 함께 쿠킹(14.6.9절, 에셋 시스템 개정 32) | — | IG1c1 |
 | 렌더 설정(CVar) | 라이트맵 밀도 기준 `idealLightmapDensity` 0.2·`maxLightmapDensity` 0.8(5.5절) | RQ-IG4에 포함 | IG7 |
 
 - 렌더 세션에는 RQ-IG1을 바로 알린다(막힘 해제는 급한 공지에 해당). 나머지 RQ는 RS7e를 시작할 때 이 테이블로 넘긴다.
@@ -88,7 +88,7 @@ IG1은 런타임 자료(`StaticLighting`), 인코딩(`IgnisCore`), 그 자료가
 | --- | --- | --- |
 | IG1a | `StaticLighting` 모듈: 굽기 키 해시, 자료 타입, `LevelLightingData` 에셋, CPU 디코딩, 라이트맵 텍스처 설정 규칙. `IgnisCore` 모듈: 인코딩(9.1·9.3·9.4절, 볼륨 texel 9.5절). Core `Float3Packed`(R11G11B10F 저장 값, UE `FFloat3Packed`) | 13.2절 인코딩 왕복, 합성 에셋(텍스처 패키지 포함) 에디터 패키지 저장·적재, 손상 거부 |
 | IG1b | World 레벨 조명 자료 통로와 레벨 listener, `LevelAsset.lightingData`와 편입·저장 경로, `StaticLightingWorld` 모듈(등록부 `LevelLightingRegistry`, 컴포넌트 굽기 키, 유효성 hook). 커밋 둘: IG1b1(World·LevelAssets·LevelAssetsEditor 경로 — 14.6.6·14.6.7절), IG1b2(`StaticLightingWorld` — 14.6.8절) | 등록부 시험(편입·해제·인스턴스·중복·늦은 도착·알림·hook), 레벨 패키지 왕복 |
-| IG1c | TargetProfile `highQualityLightmaps`·`lowQualityLightmaps`, 쿠킹 폐포의 프로파일별 의존 걸러내기(에셋 시스템 개정 먼저), `LevelLightingData` 쿠킹 처리기 | 두 프로파일 쿠킹 결과, 쿠킹 패키지 적재 |
+| IG1c | 쿠킹. 커밋 둘: IG1c1(에셋 시스템 10.2절 개정 — 처리기의 의존 판정 `ClassifyCookDependency`·대상 계산의 처리기 표·프로파일, TargetProfile `highQualityLightmaps`·`lowQualityLightmaps`), IG1c2(`StaticLightingCook` 모듈 — 태그 hook·`LevelLightingData` 쿠킹 처리기, 레벨 처리기의 조명 자료 `Follow`, 레벨 로더 성공·기다리는 중 취소 시험) — 14.6.9절 | 걸러내기 시험, 두 프로파일 쿠킹 결과, 쿠킹 패키지 적재·등록부 찾기 |
 
 #### 14.6.1 모듈 경계
 
@@ -161,7 +161,7 @@ World 객체는 자기 ObjectRegistry에 있고 에셋 객체는 다른 Registry
 
 #### 14.6.7 `LevelAsset.lightingData`와 편입·저장 경로(IG1b)
 
-- `LevelAsset`에 `ROCKS_PROPERTY(ReadOnly) SoftObjectRef<LevelLightingData> lightingData`를 더한다(결정 IGD25). Soft라서 쿠킹 폐포에는 들어가지만(`CookSoftReferences` 기본) 자료가 없거나 손상돼도 레벨 적재는 실패하지 않는다. UE도 `MapBuildData`가 없으면 레벨은 null 자료로 적재된다. Hard로 두면 에셋 시스템 6.2절 규칙대로 자료 실패가 레벨 실패(`MissingDependency`)가 되어 13.8절 "미구움으로 그린다"와 맞지 않는다.
+- `LevelAsset`에 `ROCKS_PROPERTY(ReadOnly) SoftObjectRef<LevelLightingData> lightingData`를 더한다(결정 IGD25). Soft라서 자료가 없거나 손상돼도 레벨 적재는 실패하지 않는다. 쿠킹은 레벨 처리기가 이 간선을 `Follow`로 판정해 `cookSoftReferences`와 무관하게 레벨과 함께 한다(14.6.9절 IG1c2 — 처음 문장 "`CookSoftReferences` 기본으로 폐포에 든다"는 틀렸다, 기본은 거짓이다). UE도 `MapBuildData`가 없으면 레벨은 null 자료로 적재된다. Hard로 두면 에셋 시스템 6.2절 규칙대로 자료 실패가 레벨 실패(`MissingDependency`)가 되어 13.8절 "미구움으로 그린다"와 맞지 않는다.
 - **게임 편입**(`LevelLoader`): 단독 편입이면 `LevelAsset`이 상주한 뒤(필드를 읽어야 id를 안다 — 본문 읽기를 걸 때) `lightingData`를 `LevelLightingData` 형으로 요청해 검증 뒤·편입 전에 기다리고(동기 `PrepareLevelNow`는 `LoadBlocking`), 성공하면 그 lease를 keepAlive에 넣고 `options.lightingData`에 id를 둔다. 실패하면 Warning("Lighting data {Asset} of level {Level} could not be loaded: {Error}; the level is drawn unbuilt") 뒤 id를 비운다. Level 인스턴스 편입은 요청하지 않고 비운다(그 결과는 주 Level 자료에 있다).
 - **편집 열기**(`LevelEditing`): 열린 `LevelAsset`의 `lightingData` id를 `options.lightingData`에 둔다(로드는 등록부가 한다 — 14.6.8절).
 - **Tryout 편입**: 레벨 사본에는 LevelAsset이 없으므로 편집 World의 `GetLevelLightingData`를 복사한다.
@@ -199,8 +199,40 @@ World 객체는 자기 ObjectRegistry에 있고 에셋 객체는 다른 Registry
 
 #### 14.6.9 쿠킹(IG1c)
 
-- **TargetProfile**: `highQualityLightmaps`(기본 참 — UE `AllowHighQualityLightmaps`), `lowQualityLightmaps`(기본 참 — UE `r.SupportLowQualityLightmaps` 기본 1)를 더한다. 엔진 프로파일 중 모바일(Android·IOS·IOSSimulator)은 `highQualityLightmaps` 거짓이다(UE `AllowHighQualityLightmaps` — 모바일 플랫폼·ES3.1은 HQ 없음, `EN/Private/UnrealEngine.cpp:19111–19117`). 둘 다 거짓이면 UE와 같이 둘 다 뺀다(거부하지 않는다).
-- **빼는 것**(UE `EN/Private/LightMap.cpp:3072–3101`): HQ를 쓰지 않으면 HQ 계수·하늘 가림(·IG11의 AO mask) 텍스처를, LQ를 쓰지 않으면 LQ 계수 텍스처를 뺀다.
-- **폐포 걸러내기**: 텍스처가 별도 패키지라 쿠킹 대상 폐포(에셋 시스템 10.2절 — 색인 의존으로 정한다)에서도 빼야 한다. 지금 쿠커에는 프로파일별로 의존을 빼는 길이 없으므로 에셋 시스템 10.2절을 먼저 개정해 정식으로 넣는다: 쿠킹 처리기 hook `FilterCookDependencies(entry, profile, dependencies)`가 대상 자신의 색인 태그로 프로파일별 제외를 정하고, 폐포 계산(3단계)이 그 결과를 따른다. `LevelLightingData`는 저장 hook이 색인 태그 `LightBake.HqTexture`·`LightBake.LqTexture`(값 = 텍스처 AssetId 표준 문자열, 텍스처마다 하나)를 낸다. 다른 참조자가 같은 텍스처를 Hard로 걸면 그 간선은 그대로 따른다.
-- **처리기**: Developer 모듈 `StaticLightingCook`(MaterialCook·PlumeCook와 같은 자리)의 `LevelLightingData` 처리기가 쿠킹 패키지에서 뺀 텍스처 참조를 null로 쓴다. EditorOnly 칸은 writer가 뺀다. 프로파일 값은 쿠킹 헤더의 프로파일 설정 해시가 이미 cookKey에 넣는다(처리기 설정 키를 따로 두지 않는다). 텍스처 패키지는 일반 텍스처 처리기가 쿠킹한다.
-- **시험**: 합성 자료를 HQ·LQ 둘 다 켠 프로파일과 모바일 프로파일로 쿠킹해 매니페스트에 든 텍스처 패키지·남은 참조·볼륨 byte·깊이 맵을 확인하고, 쿠킹 패키지를 적재해 등록부가 같은 항목을 찾는다.
+UE는 HQ·LQ 라이트맵 기능이 없는 대상 플랫폼으로 쿠킹할 때 직렬화가 그 텍스처 참조를 null로 써서(`EN/Private/LightMap.cpp:3072–3101`) 텍스처가 쿠킹되지 않는다. Rocks는 atlas 텍스처가 별도 패키지이고(IGD24) 쿠커가 쿠킹 전에 색인으로 대상을 정하므로(에셋 시스템 10.2절 결정 4·5), 처리기가 참조를 null로 쓰는 것만으로는 텍스처가 이미 대상이다. 또 `LevelAsset.lightingData`가 Soft라(IGD25) 기본 쿠킹 설정(`cookSoftReferences` 거짓)에서는 조명 자료가 레벨과 함께 쿠킹되지 않는다(UE `ULevel::MapBuildData`는 늘 함께다). 그래서 대상 계산에 처리기의 의존 판정을 정식으로 넣는다(IG1c1). 커밋 둘로 나눈다.
+
+**IG1c1 — 에셋 시스템 개정과 TargetProfile**
+
+- **TargetProfile**: `highQualityLightmaps`·`lowQualityLightmaps`(둘 다 기본 참)를 더한다.
+  - UE 대응: 쿠킹이 빼는 기준은 대상 플랫폼 기능 `ETargetPlatformFeatures::HighQualityLightmaps`·`LowQualityLightmaps`다(`LightMap.cpp:3072–3073·3091`). HQ는 Android가 `SupportsVulkanSM5()`(`AndroidTargetPlatformSettings.cpp:123–125`), IOS가 Metal SM5·SM6 모바일 형식일 때만 참이고(`IOSTargetPlatformSettings.cpp:143–144`), LQ는 기본(Generic) 참이다. 런타임 판정 `AllowHighQualityLightmaps`(`UnrealEngine.cpp:19111–19117`)도 ES3.1급 모바일에서 거짓이다.
+  - 엔진 프로파일 중 Android·IOS·IOSSimulator는 `highQualityLightmaps` 거짓이다 — 지금 셰이더 형식이 ES3.1급(`GLES31_ANDROID`·`METAL_IOS`·`METAL_IOS_SIM`)뿐이라서다. 프로젝트가 SM5급 모바일 형식을 더하면 이 칸도 함께 덮어야 한다(형식에서 자동으로 정하지 않는다 — 형식과 라이트맵 품질을 따로 고를 수 있게).
+  - `lowQualityLightmaps`는 Rocks 확장이다(UE는 플랫폼 기능이 늘 참이다). UE `r.SupportLowQualityLightmaps`는 쿠킹 기준이 아니라 굽기 때 LQ 생성을 건너뛰고(`LightMap.cpp:1291–1296`) 셰이더 permutation을 정하는 프로젝트 값이다 — 그 대응은 Ignis 굽기 설정 후속(IG3)이다. 둘 다 거짓이면 둘 다 뺀다(거부하지 않는다).
+  - 프로파일 출력 설정 SHA-256이 새 칸을 담으므로 값이 바뀌면 모든 cookKey가 바뀐다(처리기 설정 키를 따로 두지 않는다).
+  - UE는 VT 라이트맵을 쓰면 비VT 텍스처도 빼고, 서버 쿠킹은 `MapBuildData`를 통째 뺀다(`MapBuildData.cpp:538–547`). VT 라이트맵은 Ignis 범위 밖이고, 서버 프로파일은 생길 때 이 처리기가 자료를 빼는 칸을 정한다.
+- **처리기 판정**: `CookProcessor::ClassifyCookDependency(entry, profile, dependency)` → `Default`·`Skip`·`Follow`. 대상 자신의 처리기가 이 프로파일에서 그 간선을 쓰지 않으면(`Skip`) 대상 계산이 따라가지 않고, Soft라도 늘 함께 쿠킹해야 하면(`Follow`) 따라간다. 디렉터리·PrimaryAsset 규칙으로만 닿은 뿌리는 ImportOwner 소유자의 판정으로 빠진다(텍스처가 자료 옆 폴더에 있다). 에디터 원천 준비 폐포도 같은 판정이다. 세부는 에셋 시스템 10.2절 "IG1c1 개정"이다.
+- 처음 이름 `FilterCookDependencies(entry, profile, dependencies)`(목록을 걸러 돌려줌)는 간선마다 묻는 세 갈래 판정으로 바꿨다(설계 리뷰 — 15.4절 리뷰 6).
+
+**IG1c2 — `StaticLightingCook`과 레벨 처리기**
+
+- **모듈**: Developer `StaticLightingCook`(3.2절 — MaterialCook·PlumeCook과 같은 자리). 의존 `StaticLighting`·`AssetCooker`·`AssetRuntime`·`TargetProfiles`. 태그 hook은 `ProductAssetHooks`가, 처리기는 `ProductCookProcessors`가 등록한다(명령 실행 파일과 에디터 원천 호스트가 같은 목록).
+- **태그 hook**(저장 때 — 에셋 시스템 A2c 타입 hook Tags): 각 atlas의 텍스처 참조마다 그 패키지 AssetId 표준 문자열(`OutermostPackageId`)을 값으로 역할 태그를 낸다. `LightBake.HqTexture`는 `hqCoefficients`·`skyOcclusion`(·IG11의 AO mask), `LightBake.LqTexture`는 `lqCoefficients`, `LightBake.ShadowTexture`는 `staticShadow`다. null 참조는 태그가 없다. 같은 쌍은 sink가 합친다.
+- **빼는 것**(UE `LightMap.cpp:3072–3101`): `highQualityLightmaps` 거짓이면 HQ 역할 텍스처를, `lowQualityLightmaps` 거짓이면 LQ 역할 텍스처를 뺀다. 그림자 텍스처는 늘 남는다.
+- **처리기** `LevelLightingDataCookProcessor`:
+  - `ClassifyCookDependency`: Hard 간선의 의존이 꺼진 역할의 태그에 있고 켜진 역할(그림자 포함)의 태그에는 없으면 `Skip`, 아니면 `Default`다(같은 텍스처가 두 역할에 걸리는 자료는 정상 굽기에 없지만, 켜진 역할이 하나라도 있으면 남긴다 — Cook과 같은 규칙).
+  - `Cook`: `Validate()`를 먼저 부른다(어기면 진단 `CorruptPackage`, error `CorruptData` — 14.6.4절). 꺼진 역할의 칸을 `ObjectRegistry::SetElementReference`로 null로 바꾸고 기본 쓰기(`WriteCookedPackage`)를 한 뒤, 성공·실패 모두 에디터 값을 되돌린다(레벨·프리팹 처리기와 같은 방식 — 되돌리기가 실패하면 열린 에디터 패키지를 저장하지 않고 닫아야 한다는 Error 로그와 그 오류).
+  - 색인 태그와 자료 대조(저장 hook 없이 저장된 패키지 — IG1a·IG1b 때 저장한 자료가 그렇다):
+    - 남기는 텍스처를 판정이 `Skip`이라 하면 쓰지 않고 진단 `MissingDependency`(related = 그 텍스처, error NotFound — 에디터 원천의 "색인 낡음"과 같은 꼴)로 실패한다. 그대로 쓰면 게시가 매니페스트 검증으로 실패한다.
+    - 반대로 null로 쓰는 텍스처의 판정이 `Default`면(태그가 없어 빼지 못해 대상이 됨) 쓰기는 하고 경고 `StaleIndexTags`(새 진단 코드 — related = 그 텍스처)를 `context.warnings`에 낸다. 다시 저장하면 태그가 맞는다(조용히 넘기지 않는다).
+  - EditorOnly 칸(헤더의 굽기 재현 값)은 writer가 뺀다.
+  - 깊이 맵·볼륨 층 bulk는 쿠킹 패키지 안에 둔다(기본 배치 — UE도 볼륨 층(`PrecomputedVolumetricLightmap.cpp:90–92`)과 그림자 깊이 맵을 `MapBuildData`에 함께 직렬화한다). 등록부는 `AssetManager::With(lease, …)` 안에서 `Package::BulkBytes`로 읽는다(14.6.8절). sidecar로 옮기는 것은 스트리밍이 필요해지면 정한다.
+  - 정체성은 처리기 Guid·버전 Guid다. 출력 의미가 바뀌면 버전 Guid를 바꾼다.
+  - 텍스처 패키지는 일반 텍스처 처리기가 쿠킹한다(라이트맵 설정은 저장 때 정해졌다 — 14.6.4절 `ConfigureLightmapTexture`).
+- **레벨 처리기**(LevelAssetsEditor): 레벨 태그 hook이 `lightingData` 대상을 태그 `LightBake.LevelData`(값 = AssetId 표준 문자열, 비면 없음)로 내고, `LevelCookProcessor::ClassifyCookDependency`가 그 Soft 간선을 `Follow`로 답한다(조명 자료를 레벨과 늘 함께 쿠킹 — UE `ULevel::MapBuildData`). 레벨 쿠킹 패키지의 참조는 Soft 그대로다(자료 실패가 레벨 실패가 되지 않는다 — IGD25).
+- **진단 코드** `StaleIndexTags`(경고 — 마지막 열거자 뒤에 더한다): 색인 태그가 패키지 자료와 맞지 않아 쿠킹 판정이 보수적으로 됐다(다시 저장하면 사라진다).
+- **시험**:
+  - 태그 hook: 역할별 태그, null 칸은 태그 없음, 텍스처 둘 이상 atlas, 레벨 `LightBake.LevelData`.
+  - 두 프로파일 쿠킹(`CookProject` 흐름 — HQ·LQ 둘 다 켠 프로파일과 모바일 프로파일, alwaysCook은 디렉터리 `/Game/Maps/`): 레벨과 조명 자료가 함께 쿠킹됨(`cookSoftReferences` 거짓), 매니페스트에 든 텍스처 패키지, 쿠킹 패키지의 남은 참조와 의존, 볼륨 byte·깊이 맵 byte가 에디터 값과 같음, 쿠킹 뒤 에디터 객체의 참조가 그대로임.
+  - 다른 에셋이 같은 HQ 텍스처를 Hard로 걸면 모바일 쿠킹에도 그 텍스처가 대상이다(라이트맵 참조는 그래도 null).
+  - `Validate` 위반 자료는 `CorruptPackage`, 태그가 자료보다 많으면(남기는 텍스처를 `Skip`) `MissingDependency`, 태그가 없으면 경고 `StaleIndexTags`와 함께 쿠킹.
+  - 쿠킹 패키지를 AssetManager로 적재해 등록부가 같은 인스턴스·광원·볼륨을 찾고, 깊이 맵·볼륨 bulk를 읽는다.
+  - 레벨 로더(IG1b1에서 미룬 것 — 15.4절 리뷰 3): 쿠킹 레벨과 쿠킹 조명 자료가 모두 준비되어 `Adopted` 때 `GetLevelLightingData`가 그 자료다(성공 경로), 조명 자료를 기다리는 중 취소하면 레벨이 편입되지 않고 lease가 남지 않는다.

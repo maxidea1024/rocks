@@ -23,10 +23,15 @@ class CatalogBeta final : public WorldSubsystem {};
 
 class CatalogGamma final : public WorldSubsystem {};
 
-// 수준별 로그 수를 센다.
+// catalog 범주의 수준별 로그 수를 센다. 다른 범주(설치 때 앞선 시험이 버린 기록 수를 알리는 Log
+// 범주 Warning 등)는 세지 않는다 — 실행 순서와 무관하게 같은 수가 나와야 한다.
 class CatalogLogCapture final : public RuntimeLogSink {
 public:
     Result<void> Write(const LogEvent& event) noexcept override {
+        if (event.category != StringView(LogSubsystemCatalog.Name())) {
+            return Result<void>::Success();
+        }
+
         if (event.level == LogLevel::Warning) {
             ++warnings;
         } else if (event.level == LogLevel::Error) {

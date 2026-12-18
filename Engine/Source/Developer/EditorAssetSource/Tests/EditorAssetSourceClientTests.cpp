@@ -10,9 +10,10 @@
 
 // 에디터 원천 client 시험이다(Docs/Design/AssetSystem 22.4절 5 "AS5d2 세부" — AS5d2a): handle·기록
 // 표(새 기록·Pending 기록 붙기 — 다른 client 포함, Begin 순번이 이른 기록, 폐포의 Hard·bundle
-// 구성원), Release(남은 handle·전부 놓으면 기록 버림), handle 칸 재사용과 세대, Status, Begin 오류
-// (없음·같은 id 둘·EditorOnly, 표 그대로), 조회 셋(FindByPath·AssetType·PrimaryInfo), Initialize
-// 전· 다른 스레드, 할당 실패. 계약 위반 Fatal은 EditorAssetSourceDeathTests.cpp다.
+// 구성원·처리기 판정의 Skip·Follow), Release(남은 handle·전부 놓으면 기록 버림), handle 칸 재사용과
+// 세대, Status, Begin 오류 (없음·같은 id 둘·EditorOnly, 표 그대로), 조회
+// 셋(FindByPath·AssetType·PrimaryInfo), Initialize 전· 다른 스레드, 할당 실패. 계약 위반 Fatal은
+// EditorAssetSourceDeathTests.cpp다.
 namespace rocks::test::editor_asset_source_client_tests_file {
 
 using namespace rocks::editor_source_test;
@@ -23,6 +24,7 @@ constexpr uint64 BadId = 2911;
 constexpr uint64 PlainId = 2912;
 constexpr uint64 TwinId = 2914;
 constexpr uint64 TwinOtherId = 2915;
+constexpr uint64 LinkerId = 2916;
 
 EditorAssetSourceStats Stats(const EditorAssetSource& source) noexcept {
     EditorAssetSourceStats stats;
@@ -148,6 +150,141 @@ TEST(EditorAssetSource_ClientTables) {
           stats.lastRoot.IsNull());
     source.DestroyClient(one);
     CHECK(Stats(source).clients == 0);
+}
+
+// Hub의 Hard 의존 Leaf를 늘 Skip한다(AssetSystem 10.2절 "IG1c1 개정" — 준비 폐포 판정 시험).
+class ClientSkipLeafProcessor final : public CookProcessor {
+public:
+    NuggetProcessorId Identity() const noexcept override {
+        return DefaultCookProcessorId;
+    }
+
+    CookDependencyRule
+    ClassifyCookDependency(const AssetIndexEntry& entry, const TargetProfile& profile,
+                           const PackageDependencyEntry& dependency) const noexcept override {
+        (void)profile;
+        return entry.id == FixedId(HubId) && dependency.asset == FixedId(LeafId)
+                   ? CookDependencyRule::Skip
+                   : CookDependencyRule::Default;
+    }
+};
+
+// 준비 폐포는 대상 계산과 같은 처리기 판정을 쓴다(AssetSystem 10.2절 "IG1c1 개정"): 처리기가
+// Hub의 Leaf 간선을 Skip하면 Leaf Begin은 Hub 기록에 붙지 않고 새 기록이다. 판정하지 않은 간선의
+// Villain은 그대로 붙는다.
+TEST(EditorAssetSource_ClientClosureClassifier) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SourceScene scene(env, "source-client-classifier");
+    REQUIRE(scene.ready);
+    ClientSkipLeafProcessor skipLeaf;
+    REQUIRE(scene.project.processors.Register(IdOf<TestAsset>(), skipLeaf));
+    EditorAssetSource source;
+    REQUIRE(source.Initialize(scene.Config()));
+    auto created = source.CreateClient();
+    REQUIRE(created);
+    EditorAssetSourceClient& client = *created.Value();
+
+    auto hub = client.Begin(FixedId(HubId), LoadPriority::Normal);
+    REQUIRE(hub);
+    CHECK(Tables(source, 1, 1));
+    auto leaf = client.Begin(FixedId(LeafId), LoadPriority::Normal);
+    REQUIRE(leaf);
+    CHECK(Tables(source, 2, 2));
+    auto villain = client.Begin(FixedId(VillainId), LoadPriority::Normal);
+    REQUIRE(villain);
+    CHECK(Tables(source, 3, 2));
+    for (const AssetPrepareHandle handle : {hub.Value(), leaf.Value(), villain.Value()}) {
+        client.Release(handle);
+    }
+
+    CHECK(Tables(source, 0, 0));
+    source.DestroyClient(client);
+}
+
+// Soft → Leaf인 Linker(TestAsset)를 장면에 더하고 색인을 다시 만든다(원천 Initialize 전에).
+bool AddSoftLinker(SourceScene& scene) noexcept {
+    RootRef<Package> package;
+    ObjectRegistry& registry = *scene.env.source;
+    const ObjectHandle linker = MakeAsset<TestAsset>(registry, LinkerId, package);
+    TestAsset* value = Pointer<TestAsset>(registry, linker);
+    if (value == nullptr || !value->soft.TryAssign(FixedId(LeafId), "")) {
+        return false;
+    }
+
+    const Array<uint8> bytes =
+        Write(scene.env.allocator, registry, package.Handle(), EditorOptions());
+    return !bytes.IsEmpty() && scene.project.files.AddFile("Content/Linker.rasset", bytes.View()) &&
+           scene.Reindex();
+}
+
+// Linker의 Soft 의존 Leaf를 Follow한다(AssetSystem 10.2절 "IG1c1 개정" — 준비 폐포 판정 시험).
+class ClientFollowLeafProcessor final : public CookProcessor {
+public:
+    NuggetProcessorId Identity() const noexcept override {
+        return DefaultCookProcessorId;
+    }
+
+    CookDependencyRule
+    ClassifyCookDependency(const AssetIndexEntry& entry, const TargetProfile& profile,
+                           const PackageDependencyEntry& dependency) const noexcept override {
+        (void)profile;
+        return entry.id == FixedId(LinkerId) && dependency.asset == FixedId(LeafId)
+                   ? CookDependencyRule::Follow
+                   : CookDependencyRule::Default;
+    }
+};
+
+// Linker를 Begin한 뒤 Leaf를 Begin해 기록 수가 pendingAfterLeaf인지 본다(모두 놓고 끝낸다).
+bool LeafJoinsLinker(SourceScene& scene, usize pendingAfterLeaf) noexcept {
+    EditorAssetSource source;
+    if (!source.Initialize(scene.Config())) {
+        return false;
+    }
+
+    auto created = source.CreateClient();
+    if (!created) {
+        return false;
+    }
+
+    EditorAssetSourceClient& client = *created.Value();
+    auto linker = client.Begin(FixedId(LinkerId), LoadPriority::Normal);
+    const bool linkerAlone = linker && Tables(source, 1, 1);
+    auto leaf = client.Begin(FixedId(LeafId), LoadPriority::Normal);
+    const bool matched = linkerAlone && leaf && Tables(source, 2, pendingAfterLeaf);
+    if (linker) {
+        client.Release(linker.Value());
+    }
+
+    if (leaf) {
+        client.Release(leaf.Value());
+    }
+
+    const bool released = Tables(source, 0, 0);
+    source.DestroyClient(client);
+    return matched && released;
+}
+
+// 원천은 Soft를 따라가지 않지만 처리기가 Follow한 Soft 대상은 준비 폐포에 든다(AssetSystem 10.2절
+// "IG1c1 개정"): Leaf Begin이 Linker 기록에 붙는다. 처리기가 판정하지 않으면(기본) Leaf는 새
+// 기록이다.
+TEST(EditorAssetSource_ClientClosureFollow) {
+    // 장면마다 env를 따로 둔다(같은 Linker id 패키지를 다시 만든다).
+    {
+        AssetEnv plainEnv;
+        REQUIRE(plainEnv.Ready());
+        SourceScene scene(plainEnv, "source-client-follow-default");
+        REQUIRE(scene.ready && AddSoftLinker(scene));
+        CHECK(LeafJoinsLinker(scene, 2));
+    }
+
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SourceScene scene(env, "source-client-follow");
+    REQUIRE(scene.ready && AddSoftLinker(scene));
+    ClientFollowLeafProcessor followLeaf;
+    REQUIRE(scene.project.processors.Register(IdOf<TestAsset>(), followLeaf));
+    CHECK(LeafJoinsLinker(scene, 1));
 }
 
 // Begin 오류는 표를 바꾸지 않는다: 색인에 없음 NotFound, 같은 id 파일 둘 AlreadyExists, EditorOnly

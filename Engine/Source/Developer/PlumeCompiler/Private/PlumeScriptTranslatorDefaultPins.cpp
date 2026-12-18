@@ -113,6 +113,12 @@ FrontDefaultUse PlumeScriptTranslator::ClassifyDefault(uint32 node, Name key, Pl
         return FrontDefaultUse::Failed;
     }
 
+    // dataPort 출력은 그래프 결함 검사만 한다: 값은 막힌 포트 마커라 연결을 컴파일하지 않는다
+    // (06.12.19절 PUD112).
+    if (IsDataPort(type.type)) {
+        return FrontDefaultUse::Blocked;
+    }
+
     // 아래는 LowerMapGet 읽기 차례 그대로다: 맵 오류, 컴파일 상수(별칭 전 이름), 별칭 없음, 사슬
     // 쓰기.
     uint32 existing = FrontNone;

@@ -1,6 +1,6 @@
 ## 24. CVR8 상세 — 치트 집합·객체 콘솔
 
-14.3·14.4절의 기본형을 구현 단위로 푼다(개정 23 — 선 리뷰 반영 개정 24, CVR8a 리뷰 반영 개정 25). 함수 리플렉션([FunctionReflection](../FunctionReflection.ko.md) FR1)과 CVR6 명령 경로 위에 얹는다.
+14.3·14.4절의 기본형을 구현 단위로 푼다(개정 23 — 선 리뷰 반영 개정 24, CVR8a 리뷰 반영 개정 25, CVR8b 리뷰 반영 개정 26). 함수 리플렉션([FunctionReflection](../FunctionReflection.ko.md) FR1)과 CVR6 명령 경로 위에 얹는다.
 
 UE 대응은 `UCheatManager`·`UCheatManagerExtension`(`Engine/Classes/GameFramework/CheatManager.h`)과 콘솔 `obj list`·`get`·`set`이다. 다른 점:
 - UE는 확장을 자동으로 만들지 않고 게임 코드가 `AddCheatManagerExtension`으로 붙인다(`OnCheatManagerCreated`). Rocks는 등록된 `CheatSet` 파생 클래스를 자동으로 만든다(CV8-D7).
@@ -85,18 +85,22 @@ StringView Command() const noexcept;                          // 실행 중인 �
   - 인스턴스(CV8-D7): `CheatSet` 파생이고 `Abstract`가 아니며 **다른 구체 `CheatSet` 클래스의 기반이 아닌** 클래스(가장 파생된 구체 클래스)마다 하나를 만든다(`Objects().NewObject` — World 장부 밖 객체, `RootRef`를 쥔다).
   - 명령: 인스턴스마다 클래스 사슬(자기 → 기반)의 `Cheat` 함수를 모은다. 같은 함수(FunctionId)는 한 번만 등록하고 TypeId 순서로 처음 만난 인스턴스에 단다(추상 기반의 치트를 구체 둘이 물려받아도 겹침이 아니다 — 가상 함수면 `invoke`가 그 인스턴스의 재정의를 부른다). 콘솔 이름 `CheatConsoleName(toolName)`으로 `AddCommandHandler(definition, *this)`를 부른다. 서로 다른 함수의 콘솔 이름이 겹치면 앞 것만 두고 Warning 로그를 남긴다. 다른 등록과 겹쳐 AlreadyExists면 그 함수를 Warning으로 건너뛴다. 할당 실패는 Initialize 실패다.
   - usage는 매개변수 schema에서 `<이름: 형식>`이다(형식은 도구 이름 — `bool`·`int32`·`String`·`Name`·`Text`·enum·struct 도구 이름·`ClassRef<기반 도구 이름>`).
-  - `Deinitialize`: 더한 처리기를 모두 빼고 `RootRef`를 놓는다.
+  - `Deinitialize`: 더한 처리기를 모두 빼고 `RootRef`를 놓는다. World 생성 되돌림도 초기화한 Subsystem의 `Deinitialize`를 부른다. 소멸자의 정리는 그 밖의 경로를 위한 안전망이다(설정 문맥은 World보다 오래 산다).
 - **대상 World**(CV8-D2): 게임 World가 여럿이면 마지막에 처리기를 더한 World(나중에 만든 World)가 실행한다. 그 World가 끝나면 앞 World로 돌아간다. 플레이어 단계·네트워크 단계가 대상 규칙(초점 플레이어, 권한 World)을 다시 정한다.
 - **실행**(Sync 5단계, 게임 lane): `CommandContext::Command()`로 항목을 찾는다.
   1. `CheatsAllowed(world.CVarScope())`가 false면 핸들 명령과 같은 문구(`<이름> is a cheat and cheats are disabled (cheat.enabled is false)`)를 쓴다. Sync 5단계의 판정 snapshot은 그 Sync가 게시한 것이다.
   2. `Authority`이고 문맥의 네트워크 역할(`ConfigContext::GetNetworkRole` — 13.2절)이 `Client`면 `<이름> needs server authority`를 쓴다(CV8-D6).
-  3. 인자를 읽는다(아래). 수가 맞지 않거나 값이 틀리면 `<이름> <사유>`와 `usage: <usage>` 줄을 쓴다.
+  3. 인자를 읽는다(아래). 실패하면 사유 줄과 `usage: <이름> <usage>` 줄을 쓴다(usage가 비면 `usage: <이름>`).
+     - 수·토큰 문제: `<이름> <사유>`(`has too few arguments`·`has an unclosed quote` 등).
+     - 값 문제: `<이름> <매개변수>: <사유>`. struct 대입 진단은 `<이름> <매개변수>.<경로>: <사유>`다(매개변수 자체의 진단이면 경로 없이).
   4. `FunctionCall`로 인스턴스에 부른다(FD8 Registry 오류는 `<이름>: cheat failed (<오류>)` 줄과 Warning 로그). 함수가 돌려준 실패(`FunctionError()`)도 같은 줄이다.
+- **실행 계약**: 치트는 자기 World를 동기적으로 끝내면 안 된다(UE travel처럼 다음 프레임 요청으로 한다). 실행 중 `Deinitialize`가 오면 해제된 명령·World를 쓰게 되므로 `Release`가 Fatal로 막는다(`CheatSystem released while a cheat command is running`).
 - **인자 문법**(CV8-D3): 매개변수마다 토큰 하나다.
   - 토큰은 공백으로 나눈다. `"`로 시작하면 닫는 `"`까지다(`\"`·`\\` escape — 공백을 담은 문자열). `(`로 시작하면 짝이 맞는 `)`까지다(공백 포함, 안쪽 괄호 중첩과 따옴표 안의 `(`·`)`·`,`는 건너뛴다).
   - 마지막 매개변수가 `String`·`StringView`면 줄의 나머지를 그대로 받는다(`cvar::Command`의 나머지 규칙과 같다 — 따옴표를 풀지 않는다).
   - 단일 값은 ReflectionText 단일 값 표기(`ParseTextScalar`)로 읽어 `SetArgument`로 넣는다: enum은 이름 또는 수, `ClassRef`는 클래스 도구 이름, `Name`은 NFC 이름, `Text`는 Invariant 원문(B9l), `Guid`·`AssetId`는 ReflectionText 표기, 따옴표 토큰은 escape를 푼 뒤 읽는다.
-  - struct는 `(멤버 경로=값,…)`이다(빈 괄호 `()`는 기본값). 최상위 `,`로 나눈 대입 묶음을 `StructArgument` 칸에 적용한다(`AssignmentTarget::Value`, struct 검증 hook 켬 — CV3). 안쪽 struct는 경로(`pos.x=1`)나 중첩 괄호 값으로 쓴다. 대입 진단은 `<이름> <사유>` 줄로 쓴다.
+  - struct는 `(멤버 경로=값,…)`이다(빈 괄호 `()`는 기본값). 최상위 `,`로 나눈 대입 묶음을 `StructArgument` 칸에 적용한다(`AssignmentTarget::Value`, struct 검증 hook 켬 — CV3). 안쪽 struct는 경로(`pos.x=1`)나 중첩 괄호 값으로 쓴다. 괄호 중첩은 리플렉션 struct 깊이 상한(`MaxStructDepth` 16 — 최상위 struct가 1)까지다(넘으면 `nests structs too deeply`).
+  - struct 멤버 값이 따옴표로 시작하면 따옴표를 풀어(`\"`·`\\` escape) 그대로 넘긴다. 쉼표·괄호·공백을 담은 `String` 멤버는 따옴표로 쓴다(`(label="a, (b)")`). 따옴표 없이 `(`로 시작해 `)`로 끝나는 값은 중첩 struct로 편다.
 
 ### 24.5 객체 콘솔(CVR8c)
 
@@ -142,11 +146,15 @@ StringView Command() const noexcept;                          // 실행 중인 �
   - 재진입: 처리기 안에서 자기 빼기(같은 Sync의 다음 줄은 처리기 없음), 새 동적 명령 더하기(Sync 도중 게시·다음 입력부터 실행).
   - 사망 시험(`cvar-death`): 다른 스레드의 더하기·빼기, 다른 스레드의 `CheatsAllowed`, 처리기가 남은 문맥 파괴, 동적 명령 대상을 다른 타입으로 꺼냄.
 - **World(CVR8b)**:
-  - fixture 치트 집합: 추상 기반(치트 있음) + 구체 둘, 구체 A와 그 구체 파생 A2(A는 인스턴스 없음), 서로 다른 함수의 콘솔 이름 겹침(Warning·앞 것만), 매개변수 형식 테이블 전부, `Result<void>` 실패, `Authority`.
-  - 콘솔 줄 → Sync → 호출 값 확인, `Print` 출력.
+  - fixture 치트 집합: 추상 기반(치트 있음) + 구체 둘, 구체 A와 그 구체 파생 A2(A는 인스턴스 없음), 서로 다른 함수의 콘솔 이름 겹침(Warning·앞 것만), 매개변수 형식 테이블 전부, `Result<void>` 실패, `Authority`, `String` 멤버 struct.
+  - 콘솔 줄 → Sync → 호출 값 확인, `Print` 출력, struct `String` 멤버의 따옴표 값(쉼표·괄호·escape)과 따옴표 없는 값.
+  - 다른 등록과 이름이 겹친 치트는 Warning 로그로 건너뜀(그 이름은 다른 등록이 실행), 치트끼리 겹침 Warning 로그.
+  - 편집·미리보기 World에 `CheatSystem` 없음, Tryout World에 있음.
+  - 처리기 더하기의 할당 실패 위치마다 World 생성 실패와 남은 처리기 없음.
+  - 사망 시험(`cheat-death`): 치트가 자기 World를 끝내면 Fatal.
   - 치트 판정: Global false + World 범위 true → 거부, Global true + World 범위 false → 거부.
   - `Client` 역할의 `Authority` 거부, `Standalone`·`Server` 실행.
-  - 인자 오류 사유: 수 부족·초과, 형식, 닫히지 않은 따옴표·괄호, 따옴표 안의 `)`·`,`, 중첩 struct, struct 검증 hook 거부, 16개 매개변수.
+  - 인자 오류 사유: 수 부족·초과, 형식, 닫히지 않은 따옴표·괄호, 따옴표 안의 `)`·`,`, 중첩 struct, 중첩 깊이 상한(16단 통과·17단 거부), struct 검증 hook 거부, `ClassRef` 기반 아님, 16개 매개변수.
   - World 둘의 쌓기와 뒤 World 종료 뒤 앞 World로 돌아감, 종료 뒤 처리기 없음.
   - 설정 문맥 없는 World, 출시 규칙 문맥에서 명령·인스턴스 없음.
 - **World(CVR8c)**:

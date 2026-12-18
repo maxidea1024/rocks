@@ -87,8 +87,12 @@ public:
 };
 
 // 시험 동안 Manual LogSystem에 capture를 붙여 설치한다(앞 시험이 남긴 알림은 버리는 설치로 비운다).
+// minimum 아래 수준은 모으지 않는다(capture 기록 수 상한 — 실패를 되풀이하는 시험은 Warning).
 struct TreeLogs {
-    TreeLogs() noexcept : logs(allocator, MakeConfig()) {
+    TreeLogs() noexcept : TreeLogs(LogLevel::Debug) {
+    }
+
+    explicit TreeLogs(LogLevel minimum) noexcept : logs(allocator, MakeConfig(minimum)) {
         {
             LogSystem reset(allocator, LogSystemConfig::ForTool());
             (void)reset.Start();
@@ -100,10 +104,10 @@ struct TreeLogs {
         }
     }
 
-    static LogSystemConfig MakeConfig() noexcept {
+    static LogSystemConfig MakeConfig(LogLevel minimum) noexcept {
         LogSystemConfig config;
         config.mode = LogMode::Manual;
-        config.globalMinimum = LogLevel::Debug;
+        config.globalMinimum = minimum;
         return config;
     }
 
