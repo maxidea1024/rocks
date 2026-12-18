@@ -551,6 +551,7 @@ private:
             return;
         case Opcode::Call:
         case Opcode::CallW:
+        case Opcode::CallD:
         case Opcode::CallV:
         case Opcode::CallN:
         case Opcode::CallL:

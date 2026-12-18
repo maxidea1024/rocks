@@ -1,0 +1,32 @@
+# 'Launch' (S0435, S0602, ScriptRuntime 50 dl-D1): one call of a non-virtual void async method of 'this' in a
+# class body, sync or async, including inherited methods, 'override fn' bodies and 'on Start'/'on Tick'/'Changed'
+# handlers; another object's method, an async with a result, basic waits, 'All', sync methods, open, override and
+# 'base' targets, top-level async functions, zero or two arguments and non-calls are S0435, as are top-level
+# functions and struct methods; hooks that forbid waiting (Awake, Enable, Disable, Destroy, Validate), '@pure',
+# '@worker', '@deterministic', const engine overrides and top-level functions forbid the launch effect (S0602);
+# 'Launch' has no value (S0405).
+error S0435 49:20
+error S0435 52:16
+error S0435 53:16
+error S0435 54:16
+error S0435 55:16
+error S0435 56:16
+error S0435 57:9
+error S0435 58:16
+error S0602 62:9
+error S0602 66:9
+error S0435 77:5
+error S0602 77:5
+error S0435 84:9
+error S0435 90:16
+error S0435 91:16
+error S0602 99:9
+error S0602 103:9
+error S0602 107:9
+error S0602 111:9
+error S0602 115:9
+error S0602 119:9
+error S0435 123:9
+error S0435 124:16
+error S0405 125:17
+error S0602 147:9

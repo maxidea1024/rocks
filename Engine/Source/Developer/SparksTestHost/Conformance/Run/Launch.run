@@ -1,0 +1,83 @@
+# Detached async executions (ScriptRuntime 50 dl-D2..D5): Launch (CALLD) queues a request and the caller goes
+# on; `launch` (one round of the host's entry end) starts the requests queued before it in order, each running
+# to its first suspension (`  launch` lines); a launch made by a started fragment stays queued for the next
+# round (`left`). The object's cancel, Disable and detach drop requests that have not started and cancel
+# started ones. Buf arguments move to the started execution, Ref arguments are session refs (visited and
+# remapped). More than 256 pending requests fault (BudgetExceeded); the execution limit skips a request when
+# it starts; a reload drops the requests that would start an old revision.
+new #1 Starter -> ok (0 steps)
+hook #1 Enable -> ok (0 steps)
+Starter.Kick(#1, 1) -> void (0 steps)
+Starter.Kick(#1, 2) -> void (0 steps)
+fields #1 -> Starter(Trail: "kk", Items: [], Held: none)
+launch -> ok (2 started, 2 suspended, 0 left)
+  launch #1 Starter.Later -> suspended (0 steps)
+  launch #1 Starter.Later -> suspended (0 steps)
+fields #1 -> Starter(Trail: "kk12", Items: [], Held: none)
+advance 0.1 -> ok (0 suspended)
+  resume #1 Starter.Later -> ok (0 steps)
+  resume #1 Starter.Later -> ok (0 steps)
+  log info "later 1"
+  log info "later 2"
+Starter.KickAgain(#1) -> void (0 steps)
+launch -> ok (1 started, 1 suspended, 1 left)
+  launch #1 Starter.Again -> suspended (0 steps)
+launch -> ok (1 started, 2 suspended, 0 left)
+  launch #1 Starter.Later -> suspended (0 steps)
+advance 0.1 -> ok (0 suspended)
+  resume #1 Starter.Again -> ok (0 steps)
+  resume #1 Starter.Later -> ok (0 steps)
+  log info "again"
+  log info "later 9"
+Starter.Kick(#1, 3) -> void (0 steps)
+cancel #1 -> ok (1 cancelled, 0 launches left)
+launch -> ok (0 started, 0 suspended, 0 left)
+Starter.Kick(#1, 4) -> void (0 steps)
+launch -> ok (1 started, 1 suspended, 0 left)
+  launch #1 Starter.Later -> suspended (0 steps)
+cancel #1 -> ok (1 cancelled, 0 launches left)
+advance 0.1 -> ok (0 suspended)
+Starter.Hand(#1, 5) -> void (0 steps)
+launch -> ok (1 started, 1 suspended, 0 left)
+  launch #1 Starter.Keep -> suspended (0 steps)
+advance 0.1 -> ok (0 suspended)
+  resume #1 Starter.Keep -> ok (0 steps)
+fields #1 -> Starter(Trail: "kk12++a9+kk4", Items: [5, 6], Held: none)
+new #2 Starter -> ok (0 steps)
+Starter.Pass(#1, #2) -> void (0 steps)
+refs -> #2
+remap #2=#3 -> ok (values 1, connections 0, waits 0, items 0)
+launch -> ok (1 started, 1 suspended, 0 left)
+  launch #1 Starter.Tag -> suspended (0 steps)
+advance 0.1 -> ok (0 suspended)
+  resume #1 Starter.Tag -> ok (0 steps)
+fields #1 -> Starter(Trail: "kk12++a9+kk4", Items: [5, 6], Held: #3)
+Starter.Kick(#1, 6) -> void (0 steps)
+hook #1 Disable -> ok (0 steps)
+launch -> ok (0 started, 0 suspended, 0 left)
+hook #1 Enable -> ok (0 steps)
+Starter.Flood(#1, 257) -> fault BudgetExceeded at 49:20 (0 steps)
+cancel #1 -> ok (256 cancelled, 0 launches left)
+limits 8 1 -> ok
+Starter.Kick(#1, 7) -> void (0 steps)
+Starter.Kick(#1, 8) -> void (0 steps)
+launch -> ok (1 started, 1 suspended, 0 left)
+  launch #1 Starter.Later -> suspended (0 steps)
+  launch #1 Starter.Later -> skipped (0 steps)
+budget -> connections dropped 0, executions skipped 1
+advance 0.1 -> ok (0 suspended)
+  resume #1 Starter.Later -> ok (0 steps)
+  log info "later 7"
+Starter.Kick(#1, 10) -> void (0 steps)
+reload v2 -> ok (instances 2, moved 0, defaulted 0, lost 0, converted 0, removed 0, cancelled 0, restarted 0, previous 0)
+launch -> ok (0 started, 0 suspended, 0 left)
+Starter.Kick(#1, 11) -> void (0 steps)
+launch -> ok (1 started, 1 suspended, 0 left)
+  launch #1 Starter.Later -> suspended (0 steps)
+advance 0.1 -> ok (0 suspended)
+  resume #1 Starter.Later -> ok (0 steps)
+  log info "later v2 11"
+Starter.Kick(#1, 12) -> void (0 steps)
+detach #1 -> ok
+launch -> ok (0 started, 0 suspended, 0 left)
+detach #2 -> ok

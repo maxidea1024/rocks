@@ -54,6 +54,10 @@ inline constexpr uint32 VmMaxSpawnNesting = 16;
 // 진입은 실행하지 않고 BudgetExceeded fault다.
 inline constexpr uint32 VmMaxNestedEntries = 32;
 
+// session의 시작 전 떼어 낸 실행 요청(`Launch` — CALLD) 수 상한이다(ScriptRuntime 50장 dl-D4 — 한
+// 진입 안의 폭주는 프로그램 오류다). 넘는 CALLD는 BudgetExceeded fault다.
+inline constexpr uint32 VmMaxPendingLaunches = 256;
+
 // fault 종류다(SL 8.3절 테이블 + VM의 두 자리).
 enum class VmFaultKind : uint8 {
     None,

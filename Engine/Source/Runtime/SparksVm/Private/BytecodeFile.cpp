@@ -1081,6 +1081,7 @@ public:
             case Opcode::CallN:
             case Opcode::CallRpc:
             case Opcode::CallW:
+            case Opcode::CallD:
             case Opcode::Emit:
             case Opcode::Await:
             case Opcode::WaitEv:
@@ -1766,6 +1767,7 @@ private:
         switch (op) {
         case Opcode::Call:
         case Opcode::CallW:
+        case Opcode::CallD:
             return kind == BytecodeRefKind::Function || kind == BytecodeRefKind::ImportedFunction;
         case Opcode::CallV:
             return kind == BytecodeRefKind::VirtualFunction;
@@ -2078,6 +2080,7 @@ private:
                                                      : BytecodeLoadError::None;
         case Opcode::Call:
         case Opcode::CallW:
+        case Opcode::CallD:
         case Opcode::CallV:
         case Opcode::CallN:
         case Opcode::CallL:
@@ -2094,7 +2097,9 @@ private:
             // 수신자·대상이 있는 호출은 Ref 창 0번이 있어야 한다. 같은 모듈 함수는 그 매개변수가
             // 창에 들어가야 한다.
             // CALLW는 하위 대기 handle을 Ref 창 0번에 둔다(LC6c2 리뷰 B4).
-            if ((info.op == Opcode::Emit || info.op == Opcode::CallV || info.op == Opcode::CallW) &&
+            // CALLD는 this를 Ref 창 0번에 둔다(dl-D5).
+            if ((info.op == Opcode::Emit || info.op == Opcode::CallV || info.op == Opcode::CallW ||
+                 info.op == Opcode::CallD) &&
                 !Window(R, 1)) {
                 return BytecodeLoadError::BadRegister;
             }
@@ -2102,6 +2107,13 @@ private:
             const BytecodeRef& ref = module_.refs[bx];
             if (ref.kind == BytecodeRefKind::Function) {
                 const BytecodeFunction& callee = module_.functions[ref.detail];
+                // 떼어 낸 실행의 대상은 결과가 없고 this(Ref 0번)가 있다(dl-D5).
+                if (info.op == Opcode::CallD &&
+                    (callee.returnSlots != 0 ||
+                     callee.parameters[static_cast<uint32>(BytecodeBank::Ref)] == 0)) {
+                    return BytecodeLoadError::BadReference;
+                }
+
                 for (uint32 bank = 0; bank < BytecodeBankCount; ++bank) {
                     if (!Window(bank, callee.parameters[bank])) {
                         return BytecodeLoadError::BadRegister;

@@ -215,7 +215,8 @@ public:
     // object를 this로 기다리는 Sparks 비동기를 취소한다(46장 33.12절 so-D9 — World
     // CancelPendingScriptCalls, UE AbortLatentActions): 그 instance가 시작했거나 그 instance를
     // this로 쓰는 frame이 있는 정지 실행이다(sparks::VmSession::CancelWaitingCalls). 실행 중에도
-    // 부를 수 있고 지금 도는 조각은 취소하지 않는다. 결과는 끝난 정지 실행 수다(붙은 instance가
+    // 부를 수 있고 지금 도는 조각은 취소하지 않는다. 그 객체의 시작 전 떼어 낸 실행 요청(`Launch`
+    // — 50장 dl-D3)도 지운다. 결과는 끝난 정지 실행 수와 지운 요청 수의 합이다(붙은 instance가
     // 없으면 0). 오류: handle 변환 실패(다른 Registry·무효 handle)는 그 오류. 사용 예:
     //   auto cancelled = runtime.CancelPendingCalls(node);
     Result<uint32> CancelPendingCalls(ObjectHandle object) noexcept;

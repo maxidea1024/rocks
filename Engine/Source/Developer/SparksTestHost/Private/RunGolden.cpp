@@ -73,6 +73,7 @@ constexpr StringView RunArrow = " -> ";
 // 2.3절).
 constexpr StringView RunDeliverPrefix = "  deliver ";
 constexpr StringView RunResumePrefix = "  resume ";
+constexpr StringView RunLaunchPrefix = "  launch ";
 constexpr StringView RunHookPrefix = "  hook ";
 
 // 호출 뒤 `Log.*` 기록 줄의 머리다(`  log <수준> "<메시지>"`).
@@ -1052,9 +1053,10 @@ private:
 static void AppendDeliveries(StringBuilderBase& actual, const VmSession& session,
                              const FakeHost& host) noexcept {
     for (const VmSession::Delivery& delivery : session.Deliveries()) {
-        actual.Append(delivery.hook      ? RunHookPrefix
-                      : delivery.resumed ? RunResumePrefix
-                                         : RunDeliverPrefix);
+        actual.Append(delivery.hook       ? RunHookPrefix
+                      : delivery.launched ? RunLaunchPrefix
+                      : delivery.resumed  ? RunResumePrefix
+                                          : RunDeliverPrefix);
         host.FormatHandle(actual, delivery.subscriber);
         if (delivery.hook) {
             actual.Append(" ").Append(BytecodeHookKindName(delivery.hookKind));
@@ -1841,7 +1843,7 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
             line == "endframe" || line.StartsWith("endframe ") || line == "close" ||
             line.StartsWith("close ") || line.StartsWith("reload ") || line == "refs" ||
             line.StartsWith("refs ") || line.StartsWith("remap ") || line.StartsWith("save ") ||
-            line.StartsWith("restore ")) {
+            line.StartsWith("restore ") || line == "launch" || line.StartsWith("cancel ")) {
             usize arrowAt = line.ByteCount();
             for (usize index = 0; index + RunArrow.ByteCount() <= line.ByteCount(); ++index) {
                 if (StringView(line.Data() + index, RunArrow.ByteCount()) == RunArrow) {
@@ -2363,6 +2365,19 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
                 split(target, typePath, typeName);
                 host.SetSpawnClass(&session, codes[unit].link, classIndex, typeName);
                 actual.Append("ok");
+            } else if (verb == "launch") {
+                // `launch`: 떼어 낸 실행 요청을 한 번 시작한다(ScriptRuntime 50장 dl-D2 — host의
+                // 진입 끝 순회 한 round). 시작한 실행은 `  launch` 줄이고, 그 조각이 다시 넣은
+                // 요청은 남는다(`N left` — 다음 `launch`가 시작한다).
+                actual.Append(directive).Append(RunArrow);
+                auto started = session.StartLaunches();
+                if (!started) {
+                    return Result<void>::Failure(started.Error());
+                }
+
+                actual.AppendFormat("ok ({} started, {} suspended, {} left)", started.Value(),
+                                    session.SuspendedCount(), session.LaunchCount());
+                delivered = true;
             } else if (verb == "stats") {
                 // session의 async 상태(SparksRuntime 2.4절): 대기 표 항목·정지 실행·skip 수.
                 actual.Append(directive).Append(RunArrow);
@@ -2566,6 +2581,12 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
                         }
 
                         actual.Append("ok");
+                    } else if (verb == "cancel") {
+                        // `cancel #n`: 그 객체의 대기 중 실행과 시작 전 떼어 낸 실행 요청을 지운다
+                        // (ScriptRuntime 46장 so-D9·50장 dl-D3).
+                        const uint32 cancelled = session.CancelWaitingCalls(instance);
+                        actual.AppendFormat("ok ({} cancelled, {} launches left)", cancelled,
+                                            session.LaunchCount());
                     } else if (verb == "detach") {
                         if (auto detached = session.Detach(instance); !detached) {
                             return Result<void>::Failure(detached.Error());
