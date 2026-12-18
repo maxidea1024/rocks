@@ -185,6 +185,7 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 
 ### 1.8 개정 이력
 
+- 개정 17(2026-12-19): SR2a 구현 결정(6장) — id 종류 사이 검사 순서는 상태 → 노드 → 전환 → 문맥 data, 외부 data enum·열기 실패 문구, fixture(`TestOtherSchema`·시험 hook `TestDataCallback`·시험 형식)와 `TreeScene::Tree(id, schemaType)`. 구현 리뷰 반영 — 외부 data의 이어 갈 수 없는 연결 오류는 컴파일을 바로 끝냄, 무효 handle 판정이 콜백 검사보다 먼저, 부모 문맥 생성자는 문맥 서술이 다르면 Error, Tick Warning의 함수 이름, 완료 방식 실행 시험.
 - 개정 16(2026-12-19): SR2a 설계(6장) — SR2를 SR2a·SR2b·SR2c로 나눔(SRD41), 스키마 하위 객체와 컴파일 제한(SRD42), data view(SRD43), 문맥 안 view 칸 64(SRD44), 수집 때마다 필수 문맥 data 검사와 외부 수집 결과 기억(SRD45), 부모 문맥 생성자(SRD46), linker(노드 단위 실패)·수집기, id 겹침은 종류 사이. 설계 리뷰 반영.
 - 개정 15(2026-12-18): SR1c 구현 리뷰 반영(5장) — 대기열 소비 중 넣은 요청은 다음 판정(SRD40), 시작 인자 헤더 셋(클래스당 파일), fixture `ProbeCondition::requestFresh`·`TestCallLog::Truncate`, 리뷰 반영 시험.
 - 개정 14(2026-12-18): SR1c 구현 정정(5장) — 시작 상태 찾기는 깊이별 배열 훑기(대기열 없음), 대기열 원소는 공개 헤더, frame `listed` 마커, 문맥 `InstanceData()`, Sustained로 남는 상태의 ExitState 끝내기는 같은 Tick의 다음 판정 반복에서 완료, fixture 칸(`finishSecondType`·`freshContext`·`publishSelf`·`finishOther`·`restartSplit`·기록 `target`).

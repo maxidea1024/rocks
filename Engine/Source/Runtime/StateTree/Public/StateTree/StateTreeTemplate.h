@@ -12,6 +12,7 @@
 #include <StateTree/StateTreeCompactFrame.h>
 #include <StateTree/StateTreeCompactState.h>
 #include <StateTree/StateTreeCompactTransition.h>
+#include <StateTree/StateTreeDataDesc.h>
 #include <StateTree/StateTreeInstanceValue.h>
 #include <StateTree/StateTreeTypes.h>
 
@@ -137,6 +138,25 @@ public:
         return asset_;
     }
 
+    // 컴파일한 스키마 클래스다(Docs/Design/StateTree 6.2절 — 부모 문맥 생성자가 같은 스키마인지
+    // 본다).
+    TypeId SchemaType() const noexcept {
+        return schemaType_;
+    }
+
+    // 문맥 data 서술이다(번호 순 — 6.3절).
+    Span<const StateTreeDataDesc> ContextDataDescs() const noexcept {
+        return contextDataDescs_.View();
+    }
+
+    // 외부 data 서술이다(linker 연결 순 — 6.4절).
+    Span<const StateTreeDataDesc> ExternalDataDescs() const noexcept {
+        return externalDataDescs_.View();
+    }
+
+    // 이름으로 문맥 data 번호를 찾는다(없으면 무효).
+    StateTreeIndex16 FindContextData(StringView name) const noexcept;
+
     // 실행에 태그 사전이 필요한지다(SRD6 — SR1c 태그 시작 상태가 켠다).
     bool NeedsTagDictionary() const noexcept {
         return needsTagDictionary_;
@@ -159,12 +179,15 @@ private:
     Array<IdEntry> stateIds_;
     Array<IdEntry> nodeIds_;
     Array<IdEntry> transitionIds_;
+    Array<StateTreeDataDesc> contextDataDescs_;
+    Array<StateTreeDataDesc> externalDataDescs_;
     // 상태 이름 범위다(states_와 같은 번호).
     Array<TextRange> stateNames_;
     // 노드 이름 글자다(노드 NodeName이 가리킨다).
     String text_;
     String assetName_;
     ObjectHandle asset_;
+    TypeId schemaType_;
     uint32 completionGlobalTasksMask_ = 0;
     uint32 maxEvaluationScopeSize_ = 0;
     uint32 maxEvaluationScopeAlignment_ = 1;

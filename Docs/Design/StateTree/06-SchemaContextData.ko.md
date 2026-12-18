@@ -35,8 +35,8 @@ UE 원본:
 |---|---|---|---|
 | `bool IsNodeTypeAllowed(const TypeLease& nodeType)` | `IsStructAllowed`·`IsClassAllowed` | 거짓 | 컴파일: 노드 만들기(3.7절 7) 전에 노드 객체의 클래스로 묻는다. 거짓이면 Error `State Tree ({Asset}) node ({Node}) type {Type} is not allowed by the schema`와 `InvalidArgument`(그 노드는 만들지 않는다) |
 | `bool IsExternalItemAllowed(const TypeLease& type)` | 같음 | 거짓 | linker(6.4절) |
-| `bool IsStateTypeAllowed(StateTreeStateType type)` | 같음 | 참 | 컴파일 상태 만들기: 거짓이면 Error `State Tree ({Asset}) state ({State}): The State '{State}' has a restricted type for the schema.`와 `InvalidArgument` |
-| `bool IsStateSelectionAllowed(StateTreeStateSelectionBehavior behavior)` | 같음 | 참 | 위와 같은 자리: Error `... The State '{State}' has a restricted selection behavior for the schema.`. Linked·LinkedAsset 상태는 선택 방식이 TryEnterState로 고정이라 묻지 않는다(SR4) |
+| `bool IsStateTypeAllowed(StateTreeStateType type)` | 같음 | 참 | 컴파일 상태 만들기: 거짓이면 Error `State Tree ({Asset}) state ({State}): The State '{StateName}' has a restricted type for the schema.`와 `InvalidArgument` |
+| `bool IsStateSelectionAllowed(StateTreeStateSelectionBehavior behavior)` | 같음 | 참 | 위와 같은 자리: Error `... The State '{StateName}' has a restricted selection behavior for the schema.`. Linked·LinkedAsset 상태는 선택 방식이 TryEnterState로 고정이라 묻지 않는다(SR4) |
 | `bool AllowTasksCompletion()` | 같음(UE `WITH_EDITOR`지만 컴파일이 쓴다) | 참 | 컴파일: 거짓이면 전역 task·상태의 완료 방식을 Any로 둔다(UE `:1100`·`:1383`) |
 | `Span<const StateTreeExternalDataDesc> ContextDataDescs()` | `GetContextDataDescs` | 빈 값 | 컴파일(6.3절). 돌려준 배열은 스키마 객체가 사는 동안 유효해야 한다 |
 | `Result<void> Link(StateTreeLinker& linker)` | `Link` | 성공 | 컴파일: 모든 노드 다음(6.4절) |
@@ -67,7 +67,7 @@ struct StateTreeExternalDataDesc {
 - `type`이 빈 값이면 Error `State Tree ({Asset}) context data ({Name}) has no type`와 `InvalidArgument`(UE는 그 서술을 건너뛰되 배열에 남겨 handle이 빈 서술이 생긴다 — 고친 점).
 - 등록되지 않은 형식은 Error `State Tree ({Asset}) context data ({Name}) type {Type} is not registered`와 `NotFound`.
 - 이름이 비었거나 겹치면 Error `State Tree ({Asset}) context data has an empty name`·`State Tree ({Asset}) context data name {Name} is used twice`와 `InvalidArgument`(이름으로 설정하므로 — UE는 검사하지 않아 뒤 서술이 가려진다).
-- id는 3.7절 8의 id 규칙을 따른다: 비면 Error, 겹치면 Error다. SR2a부터 3.7절 8의 겹침 검사는 종류 안이 아니라 **종류 사이**다 — 상태·전환·노드·문맥 data id를 한 집합으로 본다(binding 소스 id가 하나를 가리켜야 한다 — SRD20). 검사 순서는 상태 → 전환 → 노드 → 문맥 data(각각 번호 순)이고, 이미 나온 id를 다시 만난 쪽의 Kind·Name으로 Error `... {Kind} ({Name}) id {Id} is used twice`를 낸다. 문맥 data의 Kind 이름은 `context data`다. 찾기 테이블은 종류별 그대로다(`FindState`·`FindNode`·`FindTransition`과 이름 찾기 `FindContextData`).
+- id는 3.7절 8의 id 규칙을 따른다: 비면 Error, 겹치면 Error다. SR2a부터 3.7절 8의 겹침 검사는 종류 안이 아니라 **종류 사이**다 — 상태·전환·노드·문맥 data id를 한 집합으로 본다(binding 소스 id가 하나를 가리켜야 한다 — SRD20). 검사 순서는 상태 → 노드 → 전환 → 문맥 data(SR1a의 종류별 검사 순서 그대로, 각각 id 순)이고, 이미 나온 id를 다시 만난 쪽의 Kind·Name으로 Error `... {Kind} ({Name}) id {Id} is used twice`를 낸다. 문맥 data의 Kind 이름은 `context data`다. 찾기 테이블은 종류별 그대로다(`FindState`·`FindNode`·`FindTransition`과 이름 찾기 `FindContextData`).
 - 수 상한은 6.5절 `StateTreeMaxDataViews`(문맥 + 외부)다. 넘으면 Error `State Tree ({Asset}) has more than {Limit} context and external data`와 `CapacityExceeded`.
 
 `StateTreeDataSourceType`에 `ContextData`·`ExternalData`를 더한다(3.3절 — 저장하지 않는 값이라 뒤에 붙인다).
@@ -91,7 +91,7 @@ template 칸:
 | `uint32 FailureCount() const` | 지금까지 실패한 연결 수(UE `GetStatus`) |
 
 - 규칙(UE `LinkExternalData` 순서):
-  1. 형식이 등록되지 않았으면 Error `State Tree ({Asset}) external data type {Type} is not registered`, `NotFound`. Enum이면 6.3절 종류 Error.
+  1. 형식이 등록되지 않았으면 Error `State Tree ({Asset}) external data type {Type} is not registered`, `NotFound`. Enum이면 Error `State Tree ({Asset}) external data type {Type} is not a class, interface or struct`, `TypeMismatch`. 그 밖의 열기 실패(종료 중 등)는 Error `... external data type {Type} can't be acquired ({Code})`와 그 오류다(문맥 data도 같은 꼴 `context data ({Name}) type {Type} can't be acquired ({Code})` — 이어 갈 수 없는 오류라 컴파일이 바로 실패한다).
   2. 스키마 `IsExternalItemAllowed`가 거짓이면 Error `State Tree ({Asset}) External data of type '{Type}' used by current node is not allowed by schema '{Schema}' (i.e. rejected by IsExternalItemAllowed)`, `InvalidArgument`.
   3. 같은 (형식, 요구) 서술이 있으면 그 번호, 없으면 끝에 더한다(UE `operator==` — 같은 형식이라도 요구가 다르면 다른 서술이다). handle은 `{ExternalData, 번호}`다. 번호는 외부 서술 안 상대값이고 문맥의 view 자리는 `문맥 data 수 + 번호`다(6.5절).
   4. 문맥 + 외부 수가 상한을 넘으면 6.3절 Error.
@@ -124,7 +124,7 @@ template 칸:
 | `StateTreeDataView ContextDataByName(StringView name) const` | 없으면 빈 view |
 | `bool AreContextDataViewsValid() const` | 필수는 설정되고 호환, 선택은 설정됐으면 호환(UE `:1327`) |
 | `void SetExternalDataCollector(StateTreeExternalDataCollector* collector)` | 수집기(UE `SetCollectExternalDataCallback`). 갱신 중이면 Error `SetExternalDataCollector can't be called while the tree is updating ({Tree})` 뒤 무시(UE `ensure`). 수집기는 문맥보다 오래 산다 |
-| `StateTreeExecutionContext(const StateTreeExecutionContext& parent, StateTreeInstanceData& data)` | 부모 문맥에서 만드는 문맥(UE 복사 생성자 `:1133-1162` — RunParallel task·콜백 안 새 문맥). 태그 사전·수집기를 넘기고, 두 template의 `SchemaType()`이 같으면 문맥 data view를 복사한다(번호가 같다). 다르면 Error `State Tree ({Tree}) can't share the context data of '{Parent}': their schemas don't match` 뒤 문맥 data는 빈 채다. 외부 data 수집 결과는 넘기지 않는다(새 문맥이 자기 template으로 수집한다 — UE와 같다) |
+| `StateTreeExecutionContext(const StateTreeExecutionContext& parent, StateTreeInstanceData& data)` | 부모 문맥에서 만드는 문맥(UE 복사 생성자 `:1133-1162` — RunParallel task·콜백 안 새 문맥). 태그 사전·수집기를 넘기고, 두 template의 `SchemaType()`이 같으면 문맥 data view를 복사한다(번호가 같다). 다르면 Error `State Tree ({Tree}) can't share the context data of '{Parent}': their schemas don't match` 뒤 문맥 data는 빈 채다. 외부 data 수집 결과는 넘기지 않는다(새 문맥이 자기 template으로 수집한다 — UE와 같다). 같은 스키마 클래스라도 문맥 서술(수·형식·이름)이 다르면 Error `State Tree ({Tree}) can't share the context data of '{Parent}': their context data descriptions don't match` 뒤 빈 채다(조용히 일부만 넘기지 않는다) |
 
 - 문맥 data 설정은 언제든 된다(UE). 수집 뒤 바꿔도 다음 검사(6.6절)가 다시 본다 — 문맥 data 검사는 수집 결과에 기억하지 않는다.
 
@@ -136,7 +136,7 @@ template 칸:
 | `template <class T> T* ExternalDataAs(const StateTreeExternalDataHandle&)` | struct 외부 data를 T로. 선택 data가 없으면 nullptr |
 | `ObjectHandle ExternalObject(const StateTreeExternalDataHandle&)` | 객체(클래스·interface 서술) 외부 data의 handle. 선택 data가 없으면 빈 handle |
 
-- 무효 handle(기본값 — 연결하지 않은 칸)은 빈 view·nullptr·빈 handle이다(UE `GetExternalDataPtr`·`GetExternalDataView`).
+- 무효 handle(기본값 — 연결하지 않은 칸)은 빈 view·nullptr·빈 handle이다(UE `GetExternalDataPtr`·`GetExternalDataView`). 이 판정은 아래 Fatal 검사보다 먼저다(콜백 밖에서도 빈 값).
 - Fatal(계약 위반): 지금 콜백 중인 노드가 없음(UE `check(CurrentlyProcessedFrame)`), 이 문맥의 외부 data 수집이 성공하지 않음(콜백 밖·수집하지 않은 문맥), handle 종류가 `ExternalData`가 아니거나 번호가 template 서술 밖, `handle.type`이 그 서술 형식과 다름, `ExternalDataAs`에서 서술 종류가 Struct가 아니거나 `handle.type`이 `TypeIdOf<T>()`가 아님, `ExternalObject`에서 서술 종류가 Struct. 종류 검사는 template 서술의 `kind`로 해서 빈 선택 data에서도 잡는다.
 - UE는 필수 data를 `GetExternalData`(참조)로, 선택 data를 `GetExternalDataPtr`로 나눠 assert한다. Rocks는 둘 다 포인터·handle을 돌려준다(필수는 수집 검사가 null이 아님을 보장한다).
 
@@ -170,20 +170,21 @@ public:
 - Start: 앞 실행 Stop(5.2절 3) → 실행 상태 되돌림(4a) → 시작 상태 찾기 → **수집**(UE `:1549` — 시작 frame 기준, 결과 Failed, 실행 상태는 시작 전) → frame 만들기(4b). 시작 상태를 못 찾으면 수집하지 않는다(UE `:1520-1529`가 먼저다).
 - 앞 실행 Stop이 수집에 실패하면 그 Stop은 Failed로 끝나 나가기 콜백이 불리지 않고, 4a가 활성 자리를 소멸한다(UE `Stop()` 실패 뒤 `InstanceData.Reset`과 같은 결과). 그 뒤 Start 수집도 같은 결과로 실패한다.
 - Stop: 처음(UE `:1689` — frame이 있을 때만. 실패면 Failed, 멈추지 않는다). 갱신 중 미룰 Stop도 먼저 수집한다(UE 순서 — 같은 문맥이면 기억한 결과).
-- Tick·TickUpdateTasks·TickTriggerTransitions: prelude 처음(UE `:1763` — frame이 있을 때만. 실패면 Failed, 실행 상태는 그대로).
+- Tick·TickUpdateTasks·TickTriggerTransitions: prelude 처음(UE `:1763` — frame이 있을 때만. 실패면 Failed, 실행 상태는 그대로). Warning의 `{Function}`은 부른 함수 이름이다.
 
 ### 6.7 시험(SR2a)
 
-새 파일 `StateTree/Tests/StateTreeDataCompileTests.cpp`·`StateTreeExecDataTests.cpp`(EngineTests). fixture에 시험 스키마 `state_tree_fixture::TestSchema`(허용하지 않을 노드 클래스·상태 종류·선택 방식, `allowTasksCompletion`, 문맥 서술 배열, `Link`에서 연결할 외부 형식·실패), 외부 data를 연결하는 task `TestExternalDataTask`(연결 형식·요구·실패 무시 칸, 실행 때 읽은 값 기록), 시험 형식(struct `TestContextValue`·파생 struct, 객체 클래스와 파생 클래스, interface와 구현 클래스)을 더한다. 기존 시험의 트리 만들기 도우미(`TreeScene::Tree`)는 모든 fixture 노드를 허용하는 시험 스키마를 붙인다.
+새 파일 `StateTree/Tests/StateTreeDataCompileTests.cpp`·`StateTreeExecDataTests.cpp`(EngineTests). fixture에 시험 스키마 `state_tree_fixture::TestSchema`(허용하지 않을 노드 클래스·외부 형식·상태 종류·선택 방식, `allowTasksCompletion`, 문맥 서술 배열, `Link`에서 연결할 외부 형식(결과 무시)·`failLink` — 모두 `ROCKS_NATIVE` 칸)와 다른 스키마 클래스 `TestOtherSchema`, 외부 data를 둘까지 연결하는 task `TestExternalDataTask`(연결 형식·요구·실패 무시 칸, 실행 때 EnterState·Tick에서 시험 hook `TestDataCallback`을 부른다 — 시험이 외부 data를 읽거나 새 문맥을 만든다), 시험 형식(struct `TestContextValue`·파생 `TestDerivedContextValue`·무관 `TestOtherValue`, 객체 클래스 `TestContextObject`·파생 `TestDerivedContextObject`, interface `ITestContextInterface`와 구현 `TestInterfaceObject`, enum `TestContextEnum`)을 더한다. 기존 시험의 트리 만들기 도우미(`TreeScene::Tree`)는 모든 fixture 노드를 허용하는 시험 스키마(객체 이름 `Schema`)를 붙이고, `Tree(id, schemaType)`가 스키마 클래스를 고른다(빈 값은 스키마 없음).
 
 | 시험 | 내용 |
 |---|---|
-| `StateTreeSchema_Compile` | 스키마 없음 Error(첫 검사), 허용하지 않는 노드 Error(그 노드는 만들지 않음·생존 수), 상태 종류·선택 방식 제한 Error(둘 다 어기면 둘 다), `AllowTasksCompletion` 거짓이면 전역·상태 완료 방식 Any(에셋이 All이어도 실행이 task 하나 완료로 끝남), template `SchemaType` |
-| `StateTreeContextData_Compile` | 번호·handle·종류·이름 찾기, 빈 형식·미등록 형식·enum 형식·빈 이름·겹친 이름·빈 id Error, 종류 사이 id 겹침(문맥 data와 노드, 상태와 노드 — 뒤에 만난 쪽 문구), 상한 |
+| `StateTreeSchema_Compile` | 스키마 없음 Error(첫 검사), 허용하지 않는 노드 Error(그 노드는 만들지 않음 — 만들면 빈 포인터를 돌려주는 노드로 "can't be created"가 없음을 본다·생존 수), 상태 종류·선택 방식 제한 Error(둘 다 어기면 둘 다), `AllowTasksCompletion` 거짓이면 전역·상태 완료 방식 Any, template `SchemaType` |
+| `StateTreeSchema_TasksCompletion`(ExecData 파일) | `AllowTasksCompletion` 거짓이면 에셋이 All이어도 task 하나의 완료로 상태가 끝나 성공 전환을 탐, 참이면 남음 |
+| `StateTreeContextData_Compile` | 번호·handle·종류·이름 찾기, 빈 형식·미등록 형식·enum 형식·빈 이름·겹친 이름·빈 id Error, 종류 사이 id 겹침(문맥 data와 노드, 상태와 노드 — 뒤에 만난 쪽 문구를 서식된 본문으로 확인), 상한 |
 | `StateTreeLinker_Link` | 같은 (형식, 요구) 하나로 합침, 요구가 다르면 둘, 연결 순서 번호, 미등록·스키마 거부 Error, 실패를 무시한 노드 Error와 그 뒤 정상 노드에는 Error 없음, 실패를 전파한 노드는 "can't be created"만, 스키마 Link 실패·스키마 안 연결 실패 Error, 상한(문맥 + 외부), 결정성 |
 | `StateTreeExecData_ContextData` | 이름 설정·없는 이름 거짓·지우기, `AreContextDataViewsValid`(필수 빠짐·파생 형식·interface 구현·다른 형식·선택 빠짐), 필수 빠짐이면 Start·Tick·Stop이 Error·Warning 뒤 Failed이고 실행 상태가 그대로, 수집 뒤 필수 data를 지우면 다음 Tick이 Failed, 끝난 tree(frame 없음)의 Tick·Stop은 검사하지 않음 |
 | `StateTreeExecData_ExternalData` | 수집기를 문맥마다 한 번 부름(Tick 여러 번·Stop 뒤 같은 문맥 Start 포함), 실패도 기억(같은 문맥 다음 Tick도 부르지 않고 Failed), 외부 서술 없으면 부르지 않음, 거짓·필수 빠짐·형식 다름이면 Failed와 외부 view 비움, 선택 빠짐은 성공하고 노드가 nullptr를 받음, 수집기 없음 Error(선택뿐이면 성공), 새 문맥은 다시 수집, 끝난 tree의 Tick·Stop은 부르지 않음, 시작 태그를 못 찾으면 부르지 않음, 노드가 struct·객체 외부 data를 읽음, 무효 handle은 nullptr, 갱신 중 수집기 설정 Error, 수집기 안 재진입 Start Error |
-| `StateTreeExecData_ParentContext` | 부모 문맥 생성자가 문맥 data·수집기·태그 사전을 넘김(같은 스키마), 스키마가 다르면 Error와 빈 문맥 data, 콜백 안 부모 문맥으로 만든 새 문맥의 Stop이 미뤄짐, 부모 없이 만든 새 문맥의 Stop은 필수 문맥 data 때문에 Failed |
+| `StateTreeExecData_ParentContext` | 부모 문맥 생성자가 문맥 data·수집기·태그 사전(Includes 시작 태그)을 넘김(같은 스키마), 스키마가 다르면 Error와 빈 문맥 data, 콜백 안 부모 문맥으로 만든 새 문맥의 Stop이 미뤄짐, 부모 없이 만든 새 문맥의 Stop은 필수 문맥 data 때문에 Failed |
 
 ### 6.8 앞 장 변경
 

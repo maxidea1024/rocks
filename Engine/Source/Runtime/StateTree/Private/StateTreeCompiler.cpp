@@ -89,13 +89,31 @@ void SortStateTreeIds(Array<StateTreeTemplate::IdEntry>& table) noexcept {
     });
 }
 
+// id 순 테이블에 id가 있는지다.
+bool ContainsStateTreeId(Span<const StateTreeTemplate::IdEntry> table, const Guid& id) noexcept {
+    usize low = 0;
+    usize high = table.Size();
+    while (low < high) {
+        const usize middle = low + (high - low) / 2;
+        if (GuidLess(table[middle].id, id)) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+
+    return low < table.Size() && table[low].id == id;
+}
+
 } // namespace
 
 StateTreeCompiler::StateTreeCompiler(ObjectRegistry& assets, const ObjectAccessContext& access,
                                      Allocator& allocator) noexcept
     : assets_(assets), access_(access), allocator_(allocator), context_(assets, access, allocator),
+      linker_(*this), contextDataTexts_(allocator), contextDataIds_(allocator),
       stateBuilds_(allocator), stateIndices_(allocator), usedObjects_(allocator),
       nodeTexts_(allocator), transitionHandles_(allocator) {
+    context_.linker_ = &linker_;
 }
 
 Result<SharedPtr<const StateTreeTemplate>> StateTreeCompiler::Compile(ObjectHandle tree) noexcept {
@@ -124,16 +142,25 @@ Result<SharedPtr<const StateTreeTemplate>> StateTreeCompiler::Compile(ObjectHand
     }
 
     tree_ = Move(opened.Value());
-    template_->completionGlobalTasksControl_ = tree_.object->globalTasksCompletion;
+    auto schema = OpenSchema();
+    if (!schema) {
+        return Built::Failure(schema.Error());
+    }
 
-    // 순서는 UE CompileInternalImpl 그대로다(SRD19).
+    template_->completionGlobalTasksControl_ =
+        CompletionControl(tree_.object->globalTasksCompletion);
+
+    // 순서는 UE CompileInternalImpl 그대로다(SRD19). 스키마 Link는 UE UStateTree::Link처럼 모든
+    // 노드 뒤다(6.4절).
     using Stage = Result<void> (StateTreeCompiler::*)() noexcept;
     constexpr Stage Stages[] = {
+        &StateTreeCompiler::CreateContextData,
         &StateTreeCompiler::CreateStates,
         &StateTreeCompiler::CreateEvaluators,
         &StateTreeCompiler::CreateGlobalTasks,
         &StateTreeCompiler::CreateStateTasksAndParameters,
         &StateTreeCompiler::CreateStateTransitions,
+        &StateTreeCompiler::LinkSchema,
     };
     for (const Stage stage : Stages) {
         auto created = (this->*stage)();
@@ -247,6 +274,7 @@ Result<void> StateTreeCompiler::CreateState(ObjectHandle handle, Opened<StateTre
     }
 
     CheckStateSupported(handle, state);
+    CheckStateAllowed(handle, state);
 
     // 부모 없는 상태가 frame을 연다.
     uint16 frame = 0;
@@ -269,7 +297,7 @@ Result<void> StateTreeCompiler::CreateState(ObjectHandle handle, Opened<StateTre
     compact.depth = static_cast<uint8>(depth);
     compact.type = state.type;
     compact.selectionBehavior = state.selectionBehavior;
-    compact.completionTasksControl = state.tasksCompletion;
+    compact.completionTasksControl = CompletionControl(state.tasksCompletion);
     compact.enabled = state.enabled;
     compact.checkPrerequisitesWhenActivatingChildDirectly =
         state.checkPrerequisitesWhenActivatingChildDirectly;
@@ -329,6 +357,37 @@ void StateTreeCompiler::CheckStateSupported(ObjectHandle handle,
     if (!selection.IsEmpty()) {
         ReportUnsupported(StateWhere(handle, state).View(), selection);
     }
+}
+
+// 스키마의 상태 종류·선택 방식 제한이다(UE :914-933 — 6.2절). 둘 다 어기면 둘 다 알린다.
+// Linked·LinkedAsset은 선택 방식이 TryEnterState로 고정이라 묻지 않는다.
+void StateTreeCompiler::CheckStateAllowed(ObjectHandle handle,
+                                          const StateTreeState& state) noexcept {
+    const StateTreeSchema& schema = *schema_.object;
+    if (!schema.IsStateTypeAllowed(state.type)) {
+        const String label = StateLabel(handle, state);
+        Log::Error(LogStateTree,
+                   "State Tree ({Asset}) state ({State}): The State '{StateName}' has a restricted "
+                   "type for the schema.",
+                   AssetName(), label.View(), label.View());
+        Fail(ErrorCode::InvalidArgument);
+    }
+
+    const bool fixedSelection =
+        state.type == StateTreeStateType::Linked || state.type == StateTreeStateType::LinkedAsset;
+    if (!fixedSelection && !schema.IsStateSelectionAllowed(state.selectionBehavior)) {
+        const String label = StateLabel(handle, state);
+        Log::Error(LogStateTree,
+                   "State Tree ({Asset}) state ({State}): The State '{StateName}' has a restricted "
+                   "selection behavior for the schema.",
+                   AssetName(), label.View(), label.View());
+        Fail(ErrorCode::InvalidArgument);
+    }
+}
+
+StateTreeTaskCompletionType
+StateTreeCompiler::CompletionControl(StateTreeTaskCompletionType asset) const noexcept {
+    return schema_.object->AllowTasksCompletion() ? asset : StateTreeTaskCompletionType::Any;
 }
 
 // 둘째 차례다(UE CreateStates 829–846): 위계 전체를 stack 깊이 우선으로 돌며 Subtree 상태를 찾는다.
@@ -417,19 +476,30 @@ Result<void> StateTreeCompiler::BuildStateIds() noexcept {
     return Result<void>::Success();
 }
 
+// id는 종류 사이에서도 겹치지 않는다(binding 소스 id — 6.3절). 종류 순서 상태 → 노드 → 전환 →
+// 문맥 data로 보고, 앞 종류에 이미 있는 id는 뒤 종류 쪽 이름으로 알린다.
 void StateTreeCompiler::CheckIds() noexcept {
     SortStateTreeIds(template_->nodeIds_);
     SortStateTreeIds(template_->transitionIds_);
-    const auto check = [this](Span<const StateTreeTemplate::IdEntry> table, StringView kind,
-                              auto&& label) noexcept {
+    SortStateTreeIds(contextDataIds_);
+    const Span<const StateTreeTemplate::IdEntry> tables[] = {
+        template_->stateIds_.View(), template_->nodeIds_.View(), template_->transitionIds_.View(),
+        contextDataIds_.View()};
+    const auto check = [this, &tables](usize kindIndex, StringView kind, auto&& label) noexcept {
+        const Span<const StateTreeTemplate::IdEntry> table = tables[kindIndex];
         for (usize at = 0; at < table.Size(); ++at) {
             const StateTreeTemplate::IdEntry& entry = table[at];
+            bool usedBefore = at > 0 && table[at - 1].id == entry.id;
+            for (usize earlier = 0; earlier < kindIndex && !usedBefore; ++earlier) {
+                usedBefore = ContainsStateTreeId(tables[earlier], entry.id);
+            }
+
             if (entry.id == Guid{}) {
                 const String name = label(entry.index);
                 Log::Error(LogStateTree, "State Tree ({Asset}) {Kind} ({Name}) has an empty id",
                            AssetName(), kind, name.View());
                 Fail(ErrorCode::InvalidArgument);
-            } else if (at > 0 && table[at - 1].id == entry.id) {
+            } else if (usedBefore) {
                 const String name = label(entry.index);
                 Log::Error(LogStateTree,
                            "State Tree ({Asset}) {Kind} ({Name}) id {Id} is used twice",
@@ -439,22 +509,30 @@ void StateTreeCompiler::CheckIds() noexcept {
         }
     };
 
-    check(template_->stateIds_.View(), "state",
-          [this](uint16 index) noexcept { return StateLabel(index); });
-    check(template_->nodeIds_.View(), "node", [this](uint16 index) noexcept {
+    check(0, "state", [this](uint16 index) noexcept { return StateLabel(index); });
+    check(1, "node", [this](uint16 index) noexcept {
         String name(allocator_);
         static_cast<void>(name.TryAppend(NodeNameView(index)));
         return name;
     });
-    check(template_->transitionIds_.View(), "transition", [this](uint16 index) noexcept {
+    check(2, "transition", [this](uint16 index) noexcept {
         return ObjectLabel(transitionHandles_[index], StateTreeUnnamedTransitionLabel);
+    });
+    check(3, "context data", [this](uint16 index) noexcept {
+        String name(allocator_);
+        static_cast<void>(name.TryAppend(ContextDataNameView(index)));
+        return name;
     });
 }
 
-// text_가 더 자라지 않는 지금 노드 이름 view를 확정한다.
+// text_가 더 자라지 않는 지금 노드·문맥 data 이름 view를 확정한다.
 void StateTreeCompiler::FinishNodeNames() noexcept {
     for (usize index = 0; index < template_->nodes_.Size(); ++index) {
         template_->nodes_[index]->nodeName_ = NodeNameView(static_cast<uint16>(index));
+    }
+
+    for (usize index = 0; index < template_->contextDataDescs_.Size(); ++index) {
+        template_->contextDataDescs_[index].name = ContextDataNameView(static_cast<uint16>(index));
     }
 }
 
