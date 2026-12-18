@@ -28,6 +28,9 @@ namespace rocks {
 // 않는다(06.12.17절 PU4f2d1b 구현 리뷰 반영 — 24.45절).
 // 11: 데이터 포트 맵 읽기가 UnsupportedFeature(별칭 전 변수 이름)다(06.12.17절 PU4f2d3 — PU8 전).
 // 생성 단계 속성의 Binding·연결 Custom 값이 쓴 속성이다(합성 layout에 든다 — PUD108).
-inline constexpr uint32 PlumeCompilerVersion = 11;
+// 12: 데이터 포트 값은 메시지 없는 막힌 포트 마커이고 포트 호출과 그 밖 소비 자리에서만
+// UnsupportedFeature다. 입구 평가는 dataPort 변수를 건너뛰고, dataPort 출력의 기본값 그래프는
+// 낮추지 않는다(06.12.19절 PUD112 — PU8 전).
+inline constexpr uint32 PlumeCompilerVersion = 12;
 
 } // namespace rocks

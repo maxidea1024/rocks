@@ -1227,6 +1227,10 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "InvalidWidgetAsset";
     case AssetDiagnosticCode::LevelScriptCollider:
         return "LevelScriptCollider";
+    case AssetDiagnosticCode::ClothLodMapTrimmed:
+        return "ClothLodMapTrimmed";
+    case AssetDiagnosticCode::ClothPhysicsAssetMissing:
+        return "ClothPhysicsAssetMissing";
     case AssetDiagnosticCode::StaleIndexTags:
         return "StaleIndexTags";
     case AssetDiagnosticCode::EncoderUnavailable:
@@ -1436,6 +1440,8 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::ClothFeatureUnsupported:
     case AssetDiagnosticCode::ClothBoneMissing:
     case AssetDiagnosticCode::ClothMappingDegenerate:
+    case AssetDiagnosticCode::ClothLodMapTrimmed:
+    case AssetDiagnosticCode::ClothPhysicsAssetMissing:
     case AssetDiagnosticCode::StaleIndexTags:
         return true;
     default:
