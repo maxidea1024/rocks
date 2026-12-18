@@ -269,6 +269,30 @@ double HubSelfFraction(const ProgressTaskRecord& record, uint64& done, uint64& t
     return 0.0;
 }
 
+// 지금 가장 안쪽 발행 구간의 살아 있는 계수 값이다(6.4절). 작업 수준 계수가 있거나(모양 Count),
+// 계수가 그 구간의 것이 아니거나, 이미 놓았으면 둘 다 0이다.
+void HubStepCount(const ProgressTaskRecord& record, uint64& stepDone, uint64& stepTotal) noexcept {
+    stepDone = 0;
+    stepTotal = 0;
+    if (record.hasTaskCounter.Load<platform::MemoryOrder::Acquire>() != 0 ||
+        record.scopePublished.Load<platform::MemoryOrder::Relaxed>() == 0 ||
+        record.scopeCounterLive.Load<platform::MemoryOrder::Acquire>() == 0) {
+        return;
+    }
+
+    const detail::ProgressSelfStep step = detail::ReadSelfProgress(record);
+    if (record.scopeCounterSerial.Load<platform::MemoryOrder::Acquire>() != step.serial) {
+        return;
+    }
+
+    // 완료 수를 먼저 Acquire로 읽는다. 쓰는 쪽 Add·AddTotal은 Release라 AddTotal 뒤 Add한 완료 수를
+    // 보면 그 총량도 보인다(새 완료 수와 옛 총량이 섞여 남은 수가 작게 보이지 않는다).
+    const uint64 done = record.scopeDone.Load<platform::MemoryOrder::Acquire>();
+    const uint64 total = record.scopeTotal.Load<platform::MemoryOrder::Relaxed>();
+    stepTotal = total;
+    stepDone = done < total ? done : total;
+}
+
 double HubClamp01(double value) noexcept {
     return value < 0.0 ? 0.0 : (value > 1.0 ? 1.0 : value);
 }
@@ -353,6 +377,7 @@ Result<void> HubFillView(ProgressTaskView& view, ProgressTaskRecord& record, uin
     view.fraction = record.visible;
     view.done = done;
     view.total = total;
+    HubStepCount(record, view.stepDone, view.stepTotal);
     view.startNanoseconds = record.startNanoseconds;
     view.lastProgressNanoseconds = record.lastProgressNanoseconds;
     view.modalDelaySeconds = record.modalDelaySeconds;
