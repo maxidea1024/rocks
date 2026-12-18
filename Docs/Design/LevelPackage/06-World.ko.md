@@ -112,6 +112,7 @@ enum class LevelDiagnosticCode : uint16 {
     MissingWorldSettings,         // WorldSettings 없음(WorldSettings 4.2절 — object는 Level)
     DuplicateWorldSettings,       // 둘째 이후 WorldSettings마다(object는 그 Actor)
     WorldSettingsNotFirst,        // 첫 WorldSettings가 actors 0번이 아님(object는 그 Actor)
+    LevelScriptCollider,          // LD18 — 레벨 스크립트의 PrimitiveComponent(object는 레벨 스크립트)
 };
 
 struct LevelDiagnostic {
@@ -131,19 +132,20 @@ Result<void> ValidateLevelForSave(ObjectRegistry&, TypeRegistry&, const ObjectAc
 
 | 규칙 | EditorSave | Cook | CookedLoad |
 |---|---|---|---|
-| LD5 LevelScript 0·1개, 이 Level 소속 | ○ | ○ | ○(`CorruptPackage` — 출시 빌드도 끄지 않는다) |
+| LD5 LevelScript 0·1개, 이 Level 소속 | ○ | ○ | ○(`CorruptData` — 출시 빌드도 끄지 않는다. 로더 진단 자리가 생기면 `CorruptPackage`) |
 | LD6 Object 참조가 소속 밖(`OtherLevel`·`OutsideWorld`) | ○ | ○ | — |
 | LD6 LevelScript의 다른 Level `SoftEntityId` | ○ | ○ | — |
+| LD18 LevelScript의 PrimitiveComponent | ○ | ○ | ○(`CorruptData`) |
 | EditorOnly 부착·root·강한 참조 | ○ | ○ | — |
 | WorldSettings 정확히 하나·`actors` 0번(WorldSettings 4.2절) | ○ | ○ | ○(`CorruptData` — 쿠커가 막았으므로 손상) |
 
 - 참조를 보는 길은 graph 인코더의 외부 참조 hook이다(LP3w): 소속 객체(Level·`actors`·그 Outer 아래 — Cook이면 EditorOnly 클래스 부분 트리를 뺀 집합)를 노드로 `SaveObjectGraphSet(externals = Admit)`을 돌려 집합 밖 참조마다 `AdmitExternalReference`(대상·참조한 노드·필드 경로·weak·유효 플래그)로 판정한다. 인코더와 같은 필드 규칙(Transient·구성별 EditorOnly 필드 제외)으로 훑으므로 Include 발견과 어긋나지 않는다. 그래서 World는 ObjectSerialization에 비공개로 의존한다(byte는 버린다). 편집기 저장의 쿠킹 구성 훑기는 EditorOnly 소속 객체가 없으면 건너뛴다(EditorOnly 규칙의 대상이 없다). 큰 레벨 비용은 graph 참조만 저장 모드(`ObjectGraphSaveOptions::referencesOnly` — 02장 2.6절 LP3f: 참조를 담을 수 없는 필드는 encode하지 않고 출력 byte를 만들지 않는다)로 줄인다(LevelBench 1M 측정 — 02장 2.6절). ObjectRuntime 공용 방문기는 두지 않는다(검증은 참조의 집합만 보면 된다).
 - **펼친 프리팹 노드**: weak가 `ExpandedPrefab` 소속 객체를 가리키면 행으로 담을 수 있는 자리(필드·배열 원소 경로 — ReadOnly 자리 포함, 되살리기는 로드 복원 쓰기)에서는 위반이 아니다 — 인코딩이 Record를 null로 쓰고 펼친 노드 참조 행을 만든다(Prefab D22·LD17 — Prefab 14.8절, 6.11절). 담을 수 없는 자리(Map·Set 항목 안, SceneComponent `attachParent` — 부착 구조는 편입이 만든다)는 `ExpandedPrefabReference`다. 행은 편집기 저장 검증이 같은 훑기에서 함께 만든다. 강한 참조는 위반(`CrossLevelReference`)이다. 행 무결성 진단(`PlacementReferenceRowInvalid`)은 두지 않는다 — 행은 저장 때마다 다시 만들고, 로드 때 풀리지 않는 행은 고아(`PrefabPlacementReferenceOrphaned`)다.
 - **EditorOnly 강한 참조 예외**: 유효 EditorOnly 필드(`#if ROCKS_WITH_EDITOR_DATA` 필드 — Cooked에서 쓰이지 않는다)가 EditorOnly 객체를 가리키는 일은 정상이라 검사에서 뺀다. 선언 subobject는 대상이 EditorOnly 클래스면 MetaCompiler가 필드와 상관없이 이미 거부한다(RMC3002 — `SchemaValidator.cs:1805`). 그래서 UE 스프라이트 Component처럼 EditorOnly 필드에 EditorOnly 선언 subobject를 두는 일은 지금 없다 — 허용하려면 subobject 표 생성·instancing·쿠킹을 편집 데이터 조건부로 바꿔야 해서 Prefab 후속 항목으로 따로 정한다.
-- **LD6과 `SoftEntityId`**: 일반 객체의 다른 Level `SoftEntityId`는 허용한다(WE-D19 — `entityLevels`). LevelScript는 LD6 (가)가 다른 Level 참조를 `SoftEntityId`로도 거부한다(LevelScript/README.ko.md 431-436행 — 레벨 사이 연락은 World 이벤트). 이 검사는 `levelScript` 필드가 생기는 LevelScript 단계에서 넣는다. WorldEditing 7장이 약속한 LD6 개정은 "WP 셀 참조만 `SoftEntityId`로 허용, 다른 Level은 그대로 거부"로 LevelScript 담당에게 넘긴다.
+- **LD6과 `SoftEntityId`**: 일반 객체의 다른 Level `SoftEntityId`는 허용한다(WE-D19 — `entityLevels`). LevelScript는 LD6 (가)가 다른 Level 참조를 `SoftEntityId`로도 거부한다(LevelScript/README.ko.md 431-436행 — 레벨 사이 연락은 World 이벤트). 이 검사는 LevelScript LS2에서 넣었다(LevelScript 11.8절 — 레벨 스크립트와 그 Component의 값이 이 Level Actor의 entity가 아니면 `CrossLevelReference`, 지운 같은 Level Actor 값도 위반 — LS2-D1). WorldEditing 7장이 약속한 LD6 개정은 "WP 셀 참조만 `SoftEntityId`로 허용, 다른 Level은 그대로 거부"로 LevelScript 담당에게 넘긴다.
 - **WorldSettings**(Docs/Design/WorldSettings 4.2절 — 정본): `actors`의 WorldSettings 형(파생 포함) Actor가 없으면 `MissingWorldSettings`(object = Level, fieldPath `actors`), 둘째 이후마다 `DuplicateWorldSettings`(object = 그 Actor, fieldPath `actors[i]`), 첫 것이 0번이 아니면 `WorldSettingsNotFirst`(같은 꼴)다. 형 판정은 Registry의 타입 lease `IsA`다. 편집기 저장·쿠킹은 `InvalidArgument`, Tryout 복제(EditorSave 지점)도 같다. 편집 열기 수리(`World::RepairLevelWorldSettings`)와 편집 World `CreateLevel`·`NewLevelAsset`이 늘 맞는 상태를 만들므로 이 위반은 수리를 거치지 않은 길의 버그를 잡는다.
-- 규칙의 정본은 각 문서다(LevelScript LD5·LD6·LD17, Prefab D22). 이 함수는 부르는 자리 하나다. 필드가 아직 없는 규칙(`levelScript`·배치 참조 행)은 그 필드가 생길 때 들어간다. LP3w는 LD6 Object 참조와 EditorOnly 규칙을 넣는다.
-- World는 AssetRuntime에 의존하지 않으므로 진단은 World enum이다. `LevelAssets`가 `AssetDiagnosticCode`의 같은 이름 값(AS 4.6절에 등록)으로 옮겨 sink에 낸다. CookedLoad 위반은 로더가 `CorruptPackage`로 바꾼다. `PrefabPlacementReferenceOrphaned`는 Prefab D22의 뜻(로드 때 대상 노드 없음 — Prefab 04 28·158행) 그대로 두고 이 함수는 쓰지 않는다.
+- 규칙의 정본은 각 문서다(LevelScript LD5·LD6·LD17, Prefab D22). 이 함수는 부르는 자리 하나다. LP3w는 LD6 Object 참조와 EditorOnly 규칙을, LevelScript LS2는 LD5·LD18·레벨 스크립트 `SoftEntityId` 규칙(`CheckLevelScriptRules` — LevelScript 11.8절)을 넣었다.
+- World는 AssetRuntime에 의존하지 않으므로 진단은 World enum이다. `LevelAssets`가 `AssetDiagnosticCode`의 같은 이름 값(AS 4.6절에 등록)으로 옮겨 sink에 낸다. CookedLoad 위반은 지금 `CorruptData`와 Error 로그다(로더 callback은 오류 코드만 준다 — 로더 진단 자리가 생기면 `CorruptPackage`로 바꾼다, 05장 LP 진행). `PrefabPlacementReferenceOrphaned`는 Prefab D22의 뜻(로드 때 대상 노드 없음 — Prefab 04 28·158행) 그대로 두고 이 함수는 쓰지 않는다.
 
 ## 6.5 부착 관계
 
@@ -171,7 +173,7 @@ Result<AssetId> World::GetLevelAsset(ObjectHandle level) const noexcept;
 Result<AssetId> World::GetLevelLightingData(ObjectHandle level) const noexcept;
 ```
 
-- **레벨 조명 자료·레벨 listener**(개정 10, Ignis 14.6.6절 IG1b): World는 `StaticLighting`을 모르고 형식 없는 id만 Level 레코드에 둔다(navigation 데이터와 같은 자리). `World::AddLevelListener`·`RemoveLevelListener`(`LevelListener` — `LevelChange::Adopted`·`Removing`)는 편입 확정 뒤·Actor 시작 앞과 첫 파괴 요청·Actor 파괴를 넣기 전(내비게이션 `OnLevelAdopting`·`OnLevelRemoving`과 같은 자리)에 hook 범위로 부른다. CreateLevel·persistent Level·EndPlay·Shutdown 정리는 알리지 않는다. 오류 규칙은 `AddWorldSettingsListener`와 같다.
+- **레벨 조명 자료·레벨 listener**(개정 11, Ignis 14.6.6절 IG1b): World는 `StaticLighting`을 모르고 형식 없는 id만 Level 레코드에 둔다(navigation 데이터와 같은 자리). `World::AddLevelListener`·`RemoveLevelListener`(`LevelListener` — `LevelChange::Adopted`·`Removing`)는 편입 확정 뒤·Actor 시작 앞과 첫 파괴 요청·Actor 파괴를 넣기 전(내비게이션 `OnLevelAdopting`·`OnLevelRemoving`과 같은 자리)에 hook 범위로 부른다. CreateLevel·persistent Level·EndPlay·Shutdown 정리는 알리지 않는다. 오류 규칙은 `AddWorldSettingsListener`와 같다.
 
 - `AdoptLevel(root, Guid)` 오버로드는 없앤다(하위호환을 두지 않는다 — 호출자를 옵션 struct로 바꾼다).
 - **레벨 AssetId**(LP-W8): Level 레코드가 기억한다(Level 필드가 아니다 — 저장되는 값이 아니고, 같은 본문이 여러 인스턴스로 편입될 때도 패키지는 하나다). 4.4절 `entityLevels` 채우기는 `GetActorLevel` → `GetLevelAsset`이다. 빈 값(CreateLevel로 만든 Level의 Actor)은 4.4절의 "대상 레벨 모름" 경고로 간다. 같은 AssetId를 인스턴스 Guid 없이 두 번 편입하면 Entity ID 중복으로 거부된다(WE-D3 — Actor가 없는 레벨은 겹칠 값이 없어 거부되지 않는다).
@@ -336,7 +338,8 @@ Result<void> RemapEntities(ObjectRegistry&, TypeRegistry&, const ObjectAccessCon
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
-| 10 | 2026-12-18 | 6.6절 `LevelAdoptOptions::lightingData`·`GetLevelLightingData`·레벨 listener(Ignis 14.6.6절 IG1b) |
+| 11 | 2026-12-18 | 6.6절 `LevelAdoptOptions::lightingData`·`GetLevelLightingData`·레벨 listener(Ignis 14.6.6절 IG1b) |
+| 10 | 2026-12-18 | 6.4절 레벨 스크립트 규칙 구현(LevelScript LS2 — 11.8절): 진단 `LevelScriptCollider`(LD18 행), LD5 CookedLoad 오류는 `CorruptData`(로더 진단 자리 전), 레벨 스크립트 `SoftEntityId` 문단을 구현 상태로 |
 | 9 | 2026-12-07 | 6.7절 경로 목록: 구조 기록 복원을 RocksStrata 17.7절(`RestoreActor`·`RestoreComponent` → `AdoptActors` 내부 경로)로. `SettleForSave`·`IsSaveSettled`를 `Settle`·`IsSettled`로 개명(같은 동작) |
 | 8 | 2026-12-04 | 검증 비용(rocks-73 LevelBench 1M: 편집기 저장 검증 = Editor 인코딩 1.27배, 쿠킹 검증 두 번): Strip이 검증 결과 `found`를 돌려주고 쿠커는 따로 검증하지 않는다, EditorOnly 소속이 없으면 편집기 저장의 쿠킹 구성 훑기를 건너뛴다 |
 | 7 | 2026-12-04 | 6.6절 편집 열기 손실: 기본을 실패에서 Warning + 읽기 전용으로(rocks-73 연결 때 제안 — 03장과 맞춤) |
