@@ -6,6 +6,7 @@
 #include <UnrealExchange/ExchangeSkeletalMeshSettings.h>
 
 #include "ExchangeMeshCommon.h"
+#include "ExchangeSkeletalMeshCloth.h"
 
 // 교환 스킨 메시 → 스킨 메시 임포트 명세 변환이다(Docs/Design/UnrealExchange 6.4절 2–6번).
 
@@ -293,6 +294,8 @@ struct ExchangeSkeletalMeshBuilder : exchange_detail::ExchangeMeshContext {
                                                        parts.removeCount);
             lod.bonesToPrioritize = Span<const StringView>(
                 mesh.boneNames_.Data() + parts.prioritizeStart, parts.prioritizeCount);
+            lod.clothBindings = Span<const SkeletalMeshClothBinding>(
+                mesh.clothBindings_.Data() + parts.bindingStart, parts.bindingCount);
         }
 
         SkeletalMeshImportSpec& spec = mesh.spec_;
@@ -301,6 +304,7 @@ struct ExchangeSkeletalMeshBuilder : exchange_detail::ExchangeMeshContext {
         spec.slots = mesh.slots_.View();
         spec.sockets = mesh.sockets_.View();
         spec.skinWeightProfiles = mesh.profiles_.View();
+        spec.clothing = mesh.clothSpecs_.View();
         spec.replaceSettingsOnReimport = true;
     }
 };
@@ -309,7 +313,8 @@ ExchangeSkeletalMesh::ExchangeSkeletalMesh(Allocator& allocator) noexcept
     : allocator_(&allocator), translated_(allocator), translatedData_(allocator),
       meshes_(allocator), lodParts_(allocator), lods_(allocator), materialMaps_(allocator),
       boneNames_(allocator), bones_(allocator), slots_(allocator), sockets_(allocator),
-      profiles_(allocator), warnings_(allocator) {
+      profiles_(allocator), cloths_(allocator), clothSpecs_(allocator), clothBindings_(allocator),
+      warnings_(allocator) {
 }
 
 const MeshSource* ExchangeSkeletalMesh::LodSource(usize lod) const noexcept {
@@ -389,6 +394,10 @@ Result<void> ExchangeSkeletalMesh::Build(const ExchangeSkeletalMeshInput& input,
     }
 
     if (auto done = builder.ReadAssetSettings(); !done) {
+        return done;
+    }
+
+    if (auto done = ExchangeSkeletalMeshClothReader::Read(builder, *this, input); !done) {
         return done;
     }
 
