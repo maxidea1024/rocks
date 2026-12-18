@@ -287,6 +287,17 @@ inline constexpr AssetId PlumeEngineScriptApplyRotationVectorId{
 inline constexpr Guid PlumeEngineScriptApplyRotationVectorVersionId{0xc350254759434560ull,
                                                                     0x83e6897de9d0736cull};
 
+// Drag: 선형·회전 끌림을 Transient.PhysicsDrag·PhysicsRotationalDrag에 더한다(Solve가 적용).
+inline constexpr AssetId PlumeEngineScriptDragId{
+    Guid{0xf91273d333304a53ull, 0xb5581fe324e647b5ull}};
+inline constexpr Guid PlumeEngineScriptDragVersionId{0x19e1146590ff41d0ull, 0xa153914253cad2b2ull};
+
+// Particle State: 나이·정규화 나이 갱신과 수명 끝 죽임·반복.
+inline constexpr AssetId PlumeEngineScriptParticleStateId{
+    Guid{0x0ea155e348c04a97ull, 0xad65f7f9a6688911ull}};
+inline constexpr Guid PlumeEngineScriptParticleStateVersionId{0xd1310a0134f549edull,
+                                                              0xbf96f074d6cb9970ull};
+
 // 모든 엔진 스크립트다(경로 순).
 inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptDirectionAndLengthSafeId, PlumeEngineScriptDirectionAndLengthSafeVersionId,
@@ -426,9 +437,15 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptAddVelocityId, PlumeEngineScriptAddVelocityVersionId,
      "/Engine/Plume/Modules/Spawn/Velocity/AddVelocity",
      "SourceArt/Plume/Modules/Spawn/Velocity/AddVelocity.rplumescript"},
+    {PlumeEngineScriptDragId, PlumeEngineScriptDragVersionId,
+     "/Engine/Plume/Modules/Update/Forces/Drag",
+     "SourceArt/Plume/Modules/Update/Forces/Drag.rplumescript"},
     {PlumeEngineScriptGravityForceId, PlumeEngineScriptGravityForceVersionId,
      "/Engine/Plume/Modules/Update/Forces/GravityForce",
      "SourceArt/Plume/Modules/Update/Forces/GravityForce.rplumescript"},
+    {PlumeEngineScriptParticleStateId, PlumeEngineScriptParticleStateVersionId,
+     "/Engine/Plume/Modules/Update/Lifetime/ParticleState",
+     "SourceArt/Plume/Modules/Update/Lifetime/ParticleState.rplumescript"},
 };
 
 } // namespace rocks

@@ -42,18 +42,6 @@ struct ColorValue {
     float v[ColorChannels] = {};
 };
 
-// VM `fmod`다(7.12절: |b| ≤ 1e−8이면 0, 아니면 a − b × trunc(a ÷ b)).
-inline float VmFmod(float a, float b) noexcept {
-    const float magnitude = b < 0.0f ? -b : b;
-    if (!(VmGuardEpsilon < magnitude)) {
-        return 0.0f;
-    }
-
-    const float quotient = platform::PlatformMath::Trunc(a / b);
-    const float product = b * quotient;
-    return a - product;
-}
-
 // VM `abs`다(부호 bit 지우기).
 inline float VmAbs(float value) noexcept {
     return platform::BitCast<float>(platform::BitCast<uint32>(value) & ColorSignClearMask);

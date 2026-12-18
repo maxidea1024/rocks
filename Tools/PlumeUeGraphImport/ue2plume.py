@@ -65,12 +65,14 @@ UE_ENUMS = {
     "ENiagara_AttributeSamplingApplyOutput": "PlumeAttributeSamplingApplyOutput",
     "ENiagaraHSVToRGBInputSelector": "PlumeHsvToRgbInput",
     "ENiagaraCompileUsageStaticSwitch": "PlumeCompileUsage", "ENiagaraScriptContextStaticSwitch": "PlumeScriptContext",
+    "ENiagaraExecutionState": "PlumeExecutionState",
 }
-# 패키지가 없는 UE C++ enum의 항목 이름(차례 = 값): NiagaraTypes.h 632, NiagaraCommon.h 1173·1189.
+# 패키지가 없는 UE C++ enum의 항목 이름(차례 = 값): NiagaraTypes.h 582·632, NiagaraCommon.h 1173·1189.
 NATIVE_ENUMS = {
     "ENiagaraCoordinateSpace": ["Simulation", "World", "Local"],
     "ENiagaraCompileUsageStaticSwitch": ["Spawn", "Update", "Event", "SimulationStage", "Default"],
     "ENiagaraScriptContextStaticSwitch": ["System", "Emitter", "Particle"],
+    "ENiagaraExecutionState": ["Active", "Inactive", "InactiveClear", "Complete", "Disabled"],
 }
 DATA_INTERFACE_PREFIX = "NiagaraDataInterface"
 # Plume.Call·Plume.Convert 출력이 입력과 같은 이름이면 핀 키에 붙는 접미다(PlumeCallSharedOutputPinSuffix — PUD100·PUD115).
@@ -829,6 +831,8 @@ def convert(spec):
             wire_inputs(name, export)
         elif cls == "NiagaraNodeOp":
             defaults, pin_types = literal_defaults(export)
+            # 연결된 일반 수치 입력은 UE처럼 일반 수치로 둔다(enum 근원이어도 — 컴파일이 연결 타입으로 푼다,
+            # UE ResolveNumericPins, 06.12.20 PUD119). enum 리터럴 핀은 literal_defaults가 pinTypes로 적는다.
             # pinTypes는 연산 테이블 핀만 받는다. 더한 입력의 타입은 addedInputs 목록 타입이다(06.12.19).
             added_names = {item["name"] for item in added_inputs.get(name, [])}
             pin_types = [item for item in pin_types if item["name"] not in added_names]

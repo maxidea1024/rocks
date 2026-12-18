@@ -6,7 +6,8 @@ Builds small UE graphs as uasset_reader export lists (no UE package needed) and 
 static pins (MapGet output through a reroute, Op all-static and partly static), the Select selector type
 (stored, unreadable stored → Selector pin, mismatch), Binding variables without a binding name, and
 NiagaraNodeOutputTag (properties, input pins in order without AddPin, map pins Source·Dest, literal
-defaults, unknown severity). Exit code 1 when a check fails.
+defaults, unknown severity), and Op generic numeric pins fed by an enum (PU4f3c — PUD119: a linked pin stays generic
+numeric even through a reroute, only the enum literal pin is typed). Exit code 1 when a check fails.
 """
 
 import base64
@@ -25,6 +26,8 @@ FLOAT = "/Script/Niagara.NiagaraFloat"
 BOOL = "/Script/Niagara.NiagaraBool"
 INT = "/Script/Niagara.NiagaraInt32"
 MAP = "/Script/Niagara.NiagaraParameterMap"
+NUMERIC = "/Script/Niagara.NiagaraNumeric"
+STATE = "/Script/Niagara.ENiagaraExecutionState"
 SOURCE = "NiagaraScriptSource_0"
 SOURCE_OUTER = "Pkg." + SOURCE
 GRAPH_OUTER = SOURCE_OUTER + ".NiagaraGraph_0"
@@ -193,7 +196,42 @@ def test_empty_binding():
          "defaultBinding": "Particles.Mass"}]
 
 
-TESTS = [test_output_tag, test_output_tag_map_pins, test_op_static, test_select_selector, test_empty_binding]
+def enum_compare_graph():
+    get = node("NiagaraNodeParameterMapGet", "Get", [
+        pin("Source", "in", MAP, links=[f"{INPUT}.InputMap"]),
+        pin("None", "in", STATE, "Enum", default="Active", persistent="StateDefault"),
+        pin("None", "in", FLOAT, default="0.0", persistent="AgeDefault"),
+        pin("Emitter.ExecutionState", "out", STATE, "Enum", persistent="State"),
+        pin("Particles.Age", "out", FLOAT, persistent="Age")],
+        {"PinOutputToPinDefaultPersistentId": [["State", "StateDefault"], ["Age", "AgeDefault"]]})
+    reroute = node("NiagaraNodeReroute", REROUTE, [
+        pin("InputPin", "in", STATE, "Enum", links=["Get.Emitter.ExecutionState"]),
+        pin("OutputPin", "out", STATE, "Enum")])
+    state = node("NiagaraNodeOp", "State", [
+        pin("A", "in", NUMERIC, links=[f"{REROUTE}.OutputPin"]),
+        pin("B", "in", STATE, "Enum", default="Active"),
+        pin("Result", "out", BOOL)], {"OpName": "Numeric::CmpNEQ"})
+    age = node("NiagaraNodeOp", "Age", [
+        pin("A", "in", NUMERIC, links=["Get.Particles.Age"]),
+        pin("B", "in", FLOAT, default="1.0"),
+        pin("Result", "out", BOOL)], {"OpName": "Numeric::CmpNEQ"})
+    return [map_input(), get, reroute, state, age]
+
+
+def test_op_enum_numeric_input():
+    # 연결된 일반 수치 핀은 근원이 enum이어도(reroute를 지나도) UE처럼 일반 수치로 두고 근원에 바로 잇는다.
+    # B 리터럴만 저장 타입(enum·float)이다(06.12.20 PUD119).
+    document = run(enum_compare_graph())
+    state_types = find(document, "State")["properties"]["value"]["pinTypes"]
+    age_types = find(document, "Age")["properties"]["value"]["pinTypes"]
+    state_edge = ((node_id("Get"), "Emitter.ExecutionState"), (node_id("State"), "A"))
+    return ([(item["name"], item["type"]) for item in state_types] == [("B", "PlumeExecutionState")]
+            and [(item["name"], item["type"]) for item in age_types] == [("B", "float")]
+            and state_edge in edges(document))
+
+
+TESTS = [test_output_tag, test_output_tag_map_pins, test_op_static, test_select_selector, test_empty_binding,
+         test_op_enum_numeric_input]
 
 
 def main():

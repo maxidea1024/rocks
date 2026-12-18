@@ -65,6 +65,18 @@ inline float VmDiv(float a, float b) noexcept {
     return VmGuardEpsilon < magnitude ? a / b : 0.0f;
 }
 
+// VM `fmod`다(7.12절: |b| ≤ 1e−8이면 0, 아니면 a − b × trunc(a ÷ b)).
+inline float VmFmod(float a, float b) noexcept {
+    const float magnitude = b < 0.0f ? -b : b;
+    if (!(VmGuardEpsilon < magnitude)) {
+        return 0.0f;
+    }
+
+    const float quotient = platform::PlatformMath::Trunc(a / b);
+    const float product = b * quotient;
+    return a - product;
+}
+
 // GuardedRsq: a > ε이면 1 ÷ √a, 아니면 0.
 inline float VmRsq(float value) noexcept {
     return VmGuardEpsilon < value ? 1.0f / platform::PlatformMath::Sqrt(value) : 0.0f;
