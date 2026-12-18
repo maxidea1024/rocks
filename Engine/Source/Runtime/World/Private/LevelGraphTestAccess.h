@@ -5,6 +5,8 @@
 #include <Core/Text/StringView.h>
 #include <World/Actor.h>
 #include <World/Level.h>
+#include <World/LevelScript.generated.h>
+#include <World/LevelScript.h>
 #include <World/SceneComponent.h>
 #include <World/World.h>
 
@@ -43,6 +45,12 @@ struct LevelGraphTestAccess {
             actor, [value](Actor& actorValue) noexcept { actorValue.entityGuid_ = value; });
     }
 
+    // 저장된 enabled 값을 hook 없이 정한다(저장 때 꺼진 Actor — 편입은 OnAwake만 부른다).
+    static Result<void> SetSavedEnabled(World& world, ObjectHandle actor, bool enabled) noexcept {
+        return world.With<Actor>(
+            actor, [enabled](Actor& actorValue) noexcept { actorValue.enabled_ = enabled; });
+    }
+
     // rootComponent를 검사 없이 정한다(components 밖도).
     static Result<void> SetRoot(World& world, ObjectHandle actor, ObjectHandle component) noexcept {
         return world.With<Actor>(actor, [&](Actor& value) noexcept {
@@ -66,6 +74,14 @@ struct LevelGraphTestAccess {
                                               Array<LevelExpandedReference>&& rows) noexcept {
         return world.With<Level>(
             level, [&](Level& value) noexcept { value.expandedReferences_ = Move(rows); });
+    }
+
+    // Level의 levelScript를 검사 없이 정한다(편입 거부 시험 — Docs/Design/LevelScript 11.5절).
+    static Result<void> SetLevelScript(World& world, ObjectHandle level,
+                                       ObjectHandle actor) noexcept {
+        return world.With<Level>(level, [&](Level& value) noexcept {
+            return world.Objects().SetReference(world.Access(), level, value.levelScript_, actor);
+        });
     }
 
     // 상대 Transform을 검사 없이 정한다.

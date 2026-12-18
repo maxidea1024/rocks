@@ -94,7 +94,7 @@ PF0(2026-11-28)에서 아래 행을 각 문서에 반영했다. 행 번호는 �
   - UE 이름 짓기 근거는 리뷰가 든 `MakeUniqueObjectName`이 아니라 `FindFirstFreeName`(ActorConstruction.cpp:1126)으로 확인해 적었다.
 - 개정 3(2026-11-17): 사용자 결정 — D1–D21 모두 추천안으로 확정(4절 머리).
 - 개정 4(2026-11-19): [UI 툴킷](../UiToolkit/README.ko.md) 7.3절 (a) 편집 위치(`EditScope`) 규칙 반영 — 3.7절 Apply to source와 3.13절 Make variant는 `"Instance"` 필드 override를 옮기지 않는다, 3.11절에 편집 위치 위반 원인과 `PrefabEditScopeViolation`을 더했다. 편집 문맥은 저장 위치로 정한다(`PrefabAsset` = 원형, `PrefabPlacement` = 배치 인스턴스).
-- 개정 5(2026-11-20): [레벨 스크립트](../LevelScript.ko.md) 확정에 맞춰 D22(레벨에 저장하는 참조가 펼친 노드를 가리킬 때 — LD17)를 더하고 3.6절에 배치 노드 참조 표, 3.11절에 `PrefabPlacementReferenceOrphaned`와 `PrefabUnsaveableNode`의 LevelScript 원인, 1.3절에 LevelScript 비범위(prefab·Level Instance 불가, Level Instance 도입 때 재검토), 7절 Level 행을 고쳤다.
+- 개정 5(2026-11-20): [레벨 스크립트](../LevelScript/README.ko.md) 확정에 맞춰 D22(레벨에 저장하는 참조가 펼친 노드를 가리킬 때 — LD17)를 더하고 3.6절에 배치 노드 참조 표, 3.11절에 `PrefabPlacementReferenceOrphaned`와 `PrefabUnsaveableNode`의 LevelScript 원인, 1.3절에 LevelScript 비범위(prefab·Level Instance 불가, Level Instance 도입 때 재검토), 7절 Level 행을 고쳤다.
 - 개정 40(2026-12-10): PF6 구현 명세(15절 — 12-Pf6NestingVariant). 3.1·3.4·3.6·3.8·3.10절과 달라진 점은 15.10절(중첩 = 배치 기록, 주소 접기, 본문 행, 합성 앵커, 추가 중첩은 원형 저장물만, 분할은 PF8).
 - 개정 42(2026-12-10): PF6a 구현 반영(15.12절 — 헤더 구조, NestedInstance 추가 노드는 값·key·Object 부모 대상이 아님, `ValidatePrefabComposition` 진단, `HashPrefabOverrideSet`·`PrefabCompositionView` 해시 API).
 - 개정 50(2026-12-10): PF6c2 상세(15.20절 — PF6c2a 펼치기 뼈대·PF6c2b 추가 중첩 층·참조 행, `PrefabArchetypeLayer` asset = 펼친 prefab·path = 진단 노드 층 경로, `OverrideApply::IssueNodes`·`AddedSubobjects`, Finish 같은 경로 행 해시 검사, 임시 Registry 문맥 `PrefabExpandContextHigh`).

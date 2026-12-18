@@ -322,4 +322,45 @@ ROCKS_PREFAB_API Result<usize> RewritePrefabOverrideSoftValues(Allocator& scratc
 ROCKS_PREFAB_API Result<usize>
 RewritePrefabOverrideTextIds(Allocator& scratch, PrefabOverrideSet& set, AssetId copy) noexcept;
 
+// override 집합에서 Text 값이 나온 자리다(ScanPrefabOverrideTexts). kind는 목록, index는 그 목록
+// 안 차례다(부르는 쪽이 set.values[index].path 등으로 자리 글자를 짓는다).
+struct PrefabOverrideTextSite {
+    enum class Kind : uint8 {
+        Value,
+        Key,
+        Added,
+    };
+
+    Kind kind = Kind::Value;
+    usize index = 0;
+};
+
+// ScanPrefabOverrideTexts가 Text 값마다 부르는 콜백이다. value는 부름 동안만 산다(문자열을 쓰려면
+// 복사한다). 실패하면 걷기를 멈추고 그 오류를 돌려준다.
+using PrefabOverrideTextVisit = Result<void> (*)(void* user, const PrefabOverrideTextSite& site,
+                                                 const TextWireValue& value) noexcept;
+
+// set의 payload byte 안 에셋 문구(Localized)·코드 문구(CodeLiteral) Text 값을 읽기만 하며
+// visit에 넘긴다(Docs/Design/Localization/07-TranslationFiles/07.03-TextSync.ko.md LZ5c3d2a —
+// text-sync 에셋 모으기가 배치·프리팹 override에 저장된 문구를 모은다).
+// RewritePrefabOverrideTextIds와 같은 곳을 같은 차례로 걷는다: values payload, keys의 값 payload(값
+// 없는 key는 건너뛴다 — key byte는 PathKey 정규형이라 Text가 없다), added record(빈 record는
+// 건너뛴다). 비어 있음·Invariant는 넘기지 않는다. 걷지 못한 자리(Bytes wire 등)는 opaque로 세기만
+// 한다(판정은 부르는 쪽이 한다). set을 바꾸지 않는다. 어느 스레드에서나 부른다.
+//
+// 사용 예:
+//   auto scan = ScanPrefabOverrideTexts(allocator, placement.overrides, &CollectText, &texts);
+//   if (!scan) { return Result<void>::Failure(scan.Error()); }
+//   if (scan.Value().opaque != 0) { /* 이 에셋은 모으기 실패 */ }
+//
+// 콜백에서 값을 읽으려면 부르는 쪽이 <Serialization/TextWire.h>를 include한다(Serialization 의존).
+//
+// 반환: 모든 payload에 걸친 visited 합과 opaque 합(WireTextScan). 오류: visit null InvalidArgument,
+// visit 실패는 그 오류, payload·record·Text 손상 CorruptData, 중첩 깊이 한도 CapacityExceeded, 할당
+// 실패 OutOfMemory.
+ROCKS_PREFAB_API Result<WireTextScan> ScanPrefabOverrideTexts(Allocator& scratch,
+                                                              const PrefabOverrideSet& set,
+                                                              PrefabOverrideTextVisit visit,
+                                                              void* user) noexcept;
+
 } // namespace rocks

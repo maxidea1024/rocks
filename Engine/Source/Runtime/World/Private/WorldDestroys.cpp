@@ -251,6 +251,11 @@ void World::DestroyActorNow(ObjectHandle actor) noexcept {
         if (levelRecord->worldSettings == actor) {
             levelRecord->worldSettings = {};
         }
+
+        // 간선은 파괴 요청 때 끊었다(LevelScript 11.4절) — 남아 있으면 레코드만 비운다.
+        if (levelRecord->levelScript == actor) {
+            levelRecord->levelScript = {};
+        }
     }
 
     const bool discard = record->discardOnDestroy;

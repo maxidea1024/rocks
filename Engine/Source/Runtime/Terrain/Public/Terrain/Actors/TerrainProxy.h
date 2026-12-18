@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Compiler.h>
+#include <Collision/BodyCollisionDefaults.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/OrderedMap.h>
 #include <Core/Guid.h>
@@ -10,7 +11,10 @@
 #include <Meta/Annotations.h>
 #include <Object/EditChange.h>
 #include <Object/ObjectRefs.h>
+#include <Object/SoftObjectRef.h>
 #include <Object/SubobjectDefaultsContext.h>
+#include <PhysicsAssets/PhysicalMaterial.h>
+#include <Terrain/Actors/TerrainSharedCollisionSettings.h>
 #include <Terrain/Actors/TerrainSharedRenderSettings.h>
 #include <Terrain/Actors/TerrainTargetLayerSettings.h>
 #include <Terrain/TerrainSizing.h>
@@ -29,8 +33,11 @@ class TerrainRegion;
 // SceneComponent 아래 TerrainComponent들이 sectionBase 차이만큼 놓인다.
 //
 // 공유 속성(2.5절)은 상속(주인 값을 region이 그대로 받는다)과 덮어쓰기 가능(region이 바꿀 수
-// 있다)으로 나뉜다. 그 표와 region 복사는 TerrainSharedProperties(TN2b2)가 갖는다. 이 단계가 들이지
-// 않은 2.5절 값(머티리얼·충돌·내비게이션·grass·쿠킹 빼기)은 쓰는 단계가 더한다.
+// 있다)으로 나뉜다. 그 표와 region 복사는 TerrainSharedProperties(TN2b2)가 갖는다. 아직 들이지 않은
+// 2.5절 값(머티리얼·내비게이션·grass·쿠킹 빼기)은 쓰는 단계가 더한다. 충돌 값은 TN3(4.6절)이다:
+// bodyCollision·generateOverlapEvents는 충돌 component에 그대로 들어가고(렌더 값과 같은 때),
+// defaultPhysicalMaterial·collisionMipLevel·simpleCollisionMipLevel은 병합이 충돌 데이터를 만들 때
+// 읽는다.
 //
 // component 목록은 따로 두지 않는다 — Actor의 소유 component 목록에서 TerrainComponent만 고른다
 // (TerrainComponents). 그림자·조명·holdout·custom depth·조명 채널·최대 그리기 거리 값은
@@ -193,6 +200,38 @@ public:
                    Help = "Extends the terrain bounds upward.")
     float positiveZBoundsExtension = 0.0f;
 
+    // 칠 layer에 물리 재질이 없을 때 칸 재질이다(UE DefaultPhysMaterial — 덮어쓰기 가능, 비면 엔진
+    // 기본 재질). 바뀌면 충돌 데이터를 다시 만든다(4.6절 5).
+    ROCKS_PROPERTY(Edit, Category = "Terrain",
+                   Help = "Default physical material, used when no per-layer physical material is "
+                          "set.")
+    SoftObjectRef<PhysicalMaterial> defaultPhysicalMaterial;
+
+    // 복잡 충돌을 만들 heightmap mip이다(UE CollisionMipLevel — 덮어쓰기 가능, 0 = 전체 해상도). 쓸
+    // 때 [0, CeilLogTwo(subsectionSizeQuads + 1) − 1]로 clamp한다(4.6절 4).
+    ROCKS_PROPERTY(Edit, Category = "Collision", Min = 0,
+                   Help = "Heightmap mip level used to generate the complex collision (0 is the "
+                          "full resolution).")
+    int32 collisionMipLevel = 0;
+
+    // 단순 충돌을 만들 heightmap mip이다(UE SimpleCollisionMipLevel — 덮어쓰기 가능). 복잡 mip보다
+    // 클 때만 단순 형상을 따로 둔다.
+    ROCKS_PROPERTY(Edit, Category = "Collision", Min = 0,
+                   Help = "Heightmap mip level used to generate the simple collision. It is used "
+                          "only when greater than the collision mip level.")
+    int32 simpleCollisionMipLevel = 0;
+
+    // 충돌 component의 profile·충돌 켬·object type·응답이다(UE BodyInstance — 덮어쓰기 가능, 빈
+    // profile은 BlockAll).
+    ROCKS_PROPERTY(Edit, Category = "Collision", DisplayName = "Collision",
+                   Help = "Collision settings of the terrain collision components.")
+    BodyCollisionDefaults bodyCollision;
+
+    // 충돌 component가 overlap 사건을 낼지다(UE bGenerateOverlapEvents — 덮어쓰기 가능).
+    ROCKS_PROPERTY(Edit, Category = "Collision",
+                   Help = "Whether the terrain collision components generate overlap events.")
+    bool generateOverlapEvents = false;
+
 #if ROCKS_WITH_EDITOR_DATA
     // component 하나에 칠할 수 있는 칠 layer 수 상한이다(UE MaxPaintedLayersPerComponent — 0은 상한
     // 없음, 덮어쓰기 가능, 에디터 전용).
@@ -221,6 +260,19 @@ public:
     // Actor의 Borrow 범위에서 부른다. 오류: TerrainComponents의 오류, 첫 넣기 실패
     // (TerrainSharedRenderSettings::ApplyTo — 나머지 component에도 넣어 본다).
     Result<void> PushSharedRenderSettings() noexcept;
+
+    // 충돌 component에 넣을 값이다(bodyCollision 깊은 사본·generateOverlapEvents — 4.6절 1). 오류:
+    // 할당 실패 OutOfMemory.
+    Result<TerrainSharedCollisionSettings> SharedCollisionSettings() const noexcept;
+
+    // 소유 component 중 파괴 대기가 아닌 TerrainCollisionComponent를 소유 순서로 out에 담는다
+    // (TerrainComponents와 같은 규칙·오류).
+    Result<void> TerrainCollisionComponents(Array<ObjectHandle>& out) const noexcept;
+
+    // 충돌 값을 모든 TerrainCollisionComponent에 넣는다(렌더 값과 같은 때). 이 Actor의 Borrow
+    // 범위에서 부른다. 오류: SharedCollisionSettings·TerrainCollisionComponents의 오류, 첫 넣기
+    // 실패(나머지 component에도 넣어 본다).
+    Result<void> PushSharedCollisionSettings() noexcept;
 
     // 선언 subobject 기본이다(root Mobility Static — UE ALandscapeProxy 생성자).
     static Result<void> InitSubobjectDefaults(SubobjectDefaultsContext& context) noexcept;
