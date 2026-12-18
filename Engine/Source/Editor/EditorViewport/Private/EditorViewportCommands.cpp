@@ -12,8 +12,11 @@ static_assert(sizeof(EditorViewportTypeCommands) / sizeof(EditorViewportTypeComm
               static_cast<size_t>(EditorViewportType::Back) + 1);
 static_assert(sizeof(EditorViewportViewModeCommands) / sizeof(EditorViewportViewModeCommands[0]) ==
               static_cast<size_t>(render::LastRenderViewMode) + 1);
+static_assert(sizeof(EditorViewportGizmoModeCommands) /
+                  sizeof(EditorViewportGizmoModeCommands[0]) ==
+              static_cast<size_t>(EditorViewportGizmoMode::Scale) + 1);
 static_assert(static_cast<size_t>(EditorViewportType::Back) + 1 + render::LastRenderViewMode + 1 +
-                  3 ==
+                  3 + static_cast<size_t>(EditorViewportGizmoMode::Scale) + 1 + 2 ==
               EditorViewportCommandCount);
 
 Result<void> AddViewportCommand(ui::CommandSet& set, Guid id, TextLiteral label,
@@ -59,8 +62,32 @@ Result<void> DefineEditorViewportCommands(ui::CommandSet& set) noexcept {
         return added;
     }
 
-    return AddViewportCommand(set, EditorViewportToggleGridCommand, EditorViewportGridLabelText,
-                              EditorViewportGridDescriptionText, ui::KeyChord{});
+    if (auto added =
+            AddViewportCommand(set, EditorViewportToggleGridCommand, EditorViewportGridLabelText,
+                               EditorViewportGridDescriptionText, ui::KeyChord{});
+        !added) {
+        return added;
+    }
+
+    for (const EditorViewportGizmoModeCommand& command : EditorViewportGizmoModeCommands) {
+        if (auto added = AddViewportCommand(set, command.id, command.label, command.description,
+                                            command.chord);
+            !added) {
+            return added;
+        }
+    }
+
+    if (auto added = AddViewportCommand(
+            set, EditorViewportCycleGizmoModeCommand, EditorViewportCycleGizmoModeLabelText,
+            EditorViewportCycleGizmoModeDescriptionText, EditorViewportCycleGizmoModeChord);
+        !added) {
+        return added;
+    }
+
+    return AddViewportCommand(set, EditorViewportCycleCoordinateSystemCommand,
+                              EditorViewportCycleCoordinateSystemLabelText,
+                              EditorViewportCycleCoordinateSystemDescriptionText,
+                              EditorViewportCycleCoordinateSystemChord);
 }
 
 const EditorViewportTypeCommand& EditorViewportTypeCommandOf(EditorViewportType type) noexcept {

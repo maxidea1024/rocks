@@ -203,7 +203,8 @@ Result<void> EditorViewportView::Arrange(const ui::Geometry& geometry) noexcept 
         return arranged;
     }
 
-    pixelSize_ = EditorViewportPixelSize(geometry.size, LayoutScaleOf(geometry));
+    dpiScale_ = LayoutScaleOf(geometry);
+    pixelSize_ = EditorViewportPixelSize(geometry.size, dpiScale_);
     EnsureTarget();
     UpdateTimer();
     return Result<void>::Success();
@@ -237,11 +238,41 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
         return reply;
     }
 
+    // 입력 hook이 받은 왼쪽 누름은 뗄 때까지 hook 몫이다(42.8절 2 STD251 — 다른 단추는 삼킨다).
+    if (interactionPress_) {
+        reply.handled = true;
+        if (event.type == ui::PointerEventType::Move) {
+            interaction_->OnLeftDrag(PointerOf(event.position, event.userId));
+        } else if (event.type == ui::PointerEventType::Up &&
+                   event.button == input::MouseButton::Left) {
+            interactionPress_ = false;
+            interaction_->OnLeftUp(PointerOf(event.position, event.userId));
+            reply.releaseCapture = true;
+        } else if (event.type == ui::PointerEventType::Cancel) {
+            LoseInteractionPress();
+        }
+
+        return reply;
+    }
+
     const uint64 revision = navigation_.Revision();
     switch (event.type) {
     case ui::PointerEventType::Down: {
         const Optional<EditorViewportButton> button = ViewportButtonOf(event.button);
         if (!button) {
+            return reply;
+        }
+
+        if (*button == EditorViewportButton::Left && !navigation_.AnyButtonDown() &&
+            interaction_ != nullptr &&
+            interaction_->OnLeftDown(PointerOf(event.position, event.userId))) {
+            interactionPress_ = true;
+            if (ui::Application* app = ui::Application::Find(*this)) {
+                (void)app->SetFocus(event.userId, *this);
+            }
+
+            reply.handled = true;
+            reply.capture = true;
             return reply;
         }
 
@@ -260,6 +291,11 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
     }
     case ui::PointerEventType::Move: {
         if (!navigation_.AnyButtonDown()) {
+            if (interaction_ != nullptr) {
+                interaction_->OnHover(
+                    Optional<EditorViewportPointer>(PointerOf(event.position, event.userId)));
+            }
+
             return reply;
         }
 
@@ -321,6 +357,8 @@ void EditorViewportView::OnPointerCaptureLost(ui::PointerSource source, uint32 u
     (void)user;
     (void)pointer;
     cursorLocked_ = false;
+    // hook이 받은 누름이 뗌 없이 capture를 잃었다(뗌은 interactionPress_를 먼저 지운다).
+    LoseInteractionPress();
     // 마지막 단추의 Up도 capture를 놓으며 여기 온다 — 단추가 남았을 때만 끌기를 끊는다(창 밖
     // 클릭·창 잃음). 그때도 키는 초점이 남아 있으면 그대로다(OnFocusLost가 놓는다).
     if (!navigation_.AnyButtonDown()) {
@@ -346,8 +384,47 @@ ui::KeyReply EditorViewportView::OnKeyEvent(const ui::KeyEvent& key) noexcept {
 
 void EditorViewportView::OnFocusLost(uint32 user) noexcept {
     (void)user;
+    LoseInteractionPress();
     navigation_.ReleaseAll();
     UpdateTimer();
+}
+
+void EditorViewportView::OnMouseLeave(uint32 user) noexcept {
+    Super::OnMouseLeave(user);
+    if (interaction_ != nullptr && !interactionPress_) {
+        interaction_->OnHover(Optional<EditorViewportPointer>());
+    }
+}
+
+void EditorViewportView::SetInteraction(EditorViewportInteraction* interaction) noexcept {
+    if (interaction == interaction_) {
+        return;
+    }
+
+    LoseInteractionPress();
+    interaction_ = interaction;
+}
+
+EditorViewportPointer EditorViewportView::PointerOf(Vec2 position, uint32 user) const noexcept {
+    EditorViewportPointer pointer;
+    pointer.dpiScale = dpiScale_;
+    pointer.modifiers = ModifiersOf(user);
+    pointer.user = user;
+    const Result<Box2<float>> bounds = GetGeometry().WindowBounds();
+    const Vec2 local = bounds ? position - bounds.Value().min : position;
+    pointer.pixel = Vec2d(static_cast<double>(local.x), static_cast<double>(local.y));
+    return pointer;
+}
+
+void EditorViewportView::LoseInteractionPress() noexcept {
+    if (!interactionPress_) {
+        return;
+    }
+
+    interactionPress_ = false;
+    if (interaction_ != nullptr) {
+        interaction_->OnLeftLost();
+    }
 }
 
 EditorViewportModifiers EditorViewportView::ModifiersOf(uint32 user) const noexcept {

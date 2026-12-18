@@ -1,0 +1,567 @@
+#include "LevelViewportGizmo.h"
+
+#include "../LevelEditorLog.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
+#include <EditorBackend/Commands/EditCommands.h>
+#include <EditorBackend/Selection/SelectionSet.h>
+#include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <EditorBackend/WorldEditing/WorldDocument.h>
+#include <EditorFramework/Rendering/SceneViewElements.h>
+#include <EditorViewport/EditorViewportView.h>
+#include <Object/PropertyPath.h>
+#include <Object/RuntimeTypeOps.h>
+#include <World/Actor.generated.h>
+#include <World/SceneComponent.generated.h>
+#include <World/World.h>
+
+namespace rocks::editor {
+
+namespace {
+
+// Transaction 제목이다(UE "Move Actors"·"Rotate Actors"·"Scale Actors" — 42.8절 5).
+constexpr StringView MoveActorsTitle = "Move Actors";
+constexpr StringView RotateActorsTitle = "Rotate Actors";
+constexpr StringView ScaleActorsTitle = "Scale Actors";
+// 크기 성분의 최소 절댓값이다(UE MinimumScale — 42.8절 4).
+constexpr double GizmoMinimumScale = 0.0001;
+// 조상을 따라 올라가는 최대 단계다(부착 고리를 끊는다 — 정상 World에는 고리가 없다).
+constexpr uint32 MaxAttachDepth = 1024;
+// 축 수다(x·y·z).
+constexpr usize AxisCount = 3;
+// quaternion 성분 수다(x·y·z·w).
+constexpr usize QuaternionCount = 4;
+
+constexpr StringView TranslationPaths[AxisCount] = {
+    "relativeTransform.translation.x",
+    "relativeTransform.translation.y",
+    "relativeTransform.translation.z",
+};
+constexpr StringView RotationPaths[QuaternionCount] = {
+    "relativeTransform.rotation.x",
+    "relativeTransform.rotation.y",
+    "relativeTransform.rotation.z",
+    "relativeTransform.rotation.w",
+};
+constexpr StringView ScalePaths[AxisCount] = {
+    "relativeTransform.scale.x",
+    "relativeTransform.scale.y",
+    "relativeTransform.scale.z",
+};
+
+StringView TitleOf(EditorViewportGizmoMode mode) noexcept {
+    switch (mode) {
+    case EditorViewportGizmoMode::Rotate:
+        return RotateActorsTitle;
+    case EditorViewportGizmoMode::Scale:
+        return ScaleActorsTitle;
+    case EditorViewportGizmoMode::Translate:
+        break;
+    }
+
+    return MoveActorsTitle;
+}
+
+double& AxisOf(Vec3d& value, usize axis) noexcept {
+    return axis == 0 ? value.x : (axis == 1 ? value.y : value.z);
+}
+
+double AxisOf(const Vec3d& value, usize axis) noexcept {
+    return axis == 0 ? value.x : (axis == 1 ? value.y : value.z);
+}
+
+// 크기 성분을 최소 절댓값으로 자른다(부호는 시작 값의 것 — 0이면 양).
+double ClampScale(double value, double start) noexcept {
+    if (math::Abs(value) >= GizmoMinimumScale) {
+        return value;
+    }
+
+    return start < 0.0 ? -GizmoMinimumScale : GizmoMinimumScale;
+}
+
+// 변화가 항등인지다(움직이지 않은 끌기는 기록 없이 취소한다).
+bool IsIdentityDelta(const EditorViewportGizmoDelta& delta) noexcept {
+    return delta.translation == Vec3d::Zero() && delta.rotation.x == 0.0 &&
+           delta.rotation.y == 0.0 && delta.rotation.z == 0.0 &&
+           delta.scale == Vec3d(1.0, 1.0, 1.0);
+}
+
+} // namespace
+
+LevelViewportGizmo::LevelViewportGizmo(Allocator& allocator, EditorLevelSession& session,
+                                       EditorViewportView& viewport) noexcept
+    : allocator_(allocator), session_(session), viewport_(viewport), targets_(allocator) {
+}
+
+LevelViewportGizmo::~LevelViewportGizmo() noexcept {
+    // 구독한 문서가 아직 세션의 문서일 때만 풀고 닫는다(레벨이 바뀌었으면 이미 부서졌다).
+    if (listened_ != nullptr && listened_ == session_.Document()) {
+        Disconnect();
+    }
+}
+
+Result<void> LevelViewportGizmo::Connect() noexcept {
+    // 앞 문서는 레벨이 바뀌며 이미 부서졌다(세션이 닫은 뒤 알린다) — 풀지 않고 잊는다. 그 문서의
+    // Transaction도 문서와 함께 사라졌다.
+    if (listened_ != nullptr && listened_ == session_.Document()) {
+        Disconnect();
+    }
+
+    listened_ = nullptr;
+    drag_.End();
+    targets_.Clear();
+    transaction_ = 0;
+    written_ = false;
+    hovered_ = EditorViewportGizmoPart::None;
+    WorldDocument* document = session_.Document();
+    if (document == nullptr) {
+        return Result<void>::Success();
+    }
+
+    if (auto added = document->Selection().AddListener(*this); !added) {
+        return added;
+    }
+
+    listened_ = document;
+    viewport_.RequestRedraw();
+    return Result<void>::Success();
+}
+
+void LevelViewportGizmo::Disconnect() noexcept {
+    FinishDrag();
+    if (listened_ != nullptr) {
+        listened_->Selection().RemoveListener(*this);
+        listened_ = nullptr;
+    }
+
+    hovered_ = EditorViewportGizmoPart::None;
+}
+
+void LevelViewportGizmo::SetMode(EditorViewportGizmoMode mode) noexcept {
+    if (drag_.IsActive() || mode == mode_) {
+        return;
+    }
+
+    mode_ = mode;
+    hovered_ = EditorViewportGizmoPart::None;
+    viewport_.RequestRedraw();
+}
+
+void LevelViewportGizmo::CycleMode() noexcept {
+    switch (mode_) {
+    case EditorViewportGizmoMode::Translate:
+        SetMode(EditorViewportGizmoMode::Rotate);
+        return;
+    case EditorViewportGizmoMode::Rotate:
+        SetMode(EditorViewportGizmoMode::Scale);
+        return;
+    case EditorViewportGizmoMode::Scale:
+        SetMode(EditorViewportGizmoMode::Translate);
+        return;
+    }
+}
+
+void LevelViewportGizmo::SetSpace(EditorViewportGizmoSpace space) noexcept {
+    if (drag_.IsActive() || space == space_) {
+        return;
+    }
+
+    space_ = space;
+    viewport_.RequestRedraw();
+}
+
+void LevelViewportGizmo::CycleSpace() noexcept {
+    SetSpace(space_ == EditorViewportGizmoSpace::World ? EditorViewportGizmoSpace::Local
+                                                       : EditorViewportGizmoSpace::World);
+}
+
+Result<void> LevelViewportGizmo::Append(SceneViewElements& out) noexcept {
+    const Optional<EditorViewportProjection> projection = Projection();
+    const Optional<EditorViewportGizmoFrame> frame = Frame();
+    if (!projection || !frame) {
+        return Result<void>::Success();
+    }
+
+    EditorViewportGizmoState state;
+    state.mode = mode_;
+    state.frame = *frame;
+    state.hovered = drag_.IsActive() ? EditorViewportGizmoPart::None : hovered_;
+    state.active = drag_.Part();
+    state.dpiScale = viewport_.DpiScale();
+    return AppendEditorViewportGizmo(*projection, state, out);
+}
+
+bool LevelViewportGizmo::OnLeftDown(const EditorViewportPointer& pointer) noexcept {
+    // Alt 누름은 카메라 궤도다(Alt 복제 끌기는 ST9c3 — 42.8절 5).
+    if (pointer.modifiers.alt || drag_.IsActive() || listened_ == nullptr) {
+        return false;
+    }
+
+    const Optional<EditorViewportProjection> projection = Projection();
+    const Optional<EditorViewportGizmoFrame> frame = Frame();
+    if (!projection || !frame) {
+        return false;
+    }
+
+    EditorViewportGizmoState state;
+    state.mode = mode_;
+    state.frame = *frame;
+    state.dpiScale = pointer.dpiScale;
+    const EditorViewportGizmoPart part =
+        HitTestEditorViewportGizmo(*projection, state, pointer.pixel);
+    if (part == EditorViewportGizmoPart::None || !CollectTargets()) {
+        return false;
+    }
+
+    CommandHeader header;
+    header.document = listened_->Id();
+    const CommandResult begun = session_.Commands().BeginTransaction(header, TitleOf(mode_));
+    if (!begun.IsSuccess()) {
+        Log::Warning(LogLevelEditor, "The gizmo could not start an edit ({Status}, {Issue})",
+                     CommandStatusName(begun.status), CommandIssueName(begun.issue));
+        targets_.Clear();
+        return false;
+    }
+
+    transaction_ = begun.transactionId;
+    if (!drag_.Begin(*projection, state, part, pointer.pixel)) {
+        // 틀이 이 view에서 잡을 수 없다(원점이 눈 뒤 등) — 기록 없이 닫는다.
+        header.transactionId = transaction_;
+        (void)session_.Commands().CancelTransaction(header);
+        transaction_ = 0;
+        targets_.Clear();
+        return false;
+    }
+
+    pivot_ = frame->origin;
+    written_ = false;
+    writeFailureNoted_ = false;
+    viewport_.RequestRedraw();
+    return true;
+}
+
+void LevelViewportGizmo::OnLeftDrag(const EditorViewportPointer& pointer) noexcept {
+    if (!drag_.IsActive()) {
+        return;
+    }
+
+    ApplyDelta(drag_.Update(pointer.pixel));
+    viewport_.RequestRedraw();
+}
+
+void LevelViewportGizmo::OnLeftUp(const EditorViewportPointer& pointer) noexcept {
+    if (!drag_.IsActive()) {
+        return;
+    }
+
+    ApplyDelta(drag_.Update(pointer.pixel));
+    FinishDrag();
+    UpdateHover(pointer);
+}
+
+void LevelViewportGizmo::OnLeftLost() noexcept {
+    // capture를 잃으면 뗌과 같다(지금 값으로 끝낸다 — 42.8절 5).
+    FinishDrag();
+    SetHovered(EditorViewportGizmoPart::None);
+}
+
+void LevelViewportGizmo::OnHover(const Optional<EditorViewportPointer>& pointer) noexcept {
+    if (drag_.IsActive()) {
+        return;
+    }
+
+    if (!pointer) {
+        SetHovered(EditorViewportGizmoPart::None);
+        return;
+    }
+
+    UpdateHover(*pointer);
+}
+
+void LevelViewportGizmo::OnSelectionChanged(const SelectionSet&, const SelectionEvent&) noexcept {
+    // pivot은 다음 그리기 때 다시 읽는다(42.8절 5). hover는 다음 움직임이 다시 정한다.
+    if (!drag_.IsActive()) {
+        hovered_ = EditorViewportGizmoPart::None;
+    }
+
+    viewport_.RequestRedraw();
+}
+
+Optional<EditorViewportProjection> LevelViewportGizmo::Projection() const noexcept {
+    return EditorViewportProjection::Make(viewport_.Navigation().Camera(), viewport_.PixelSize());
+}
+
+ObjectHandle LevelViewportGizmo::ManipulableRoot(ObjectHandle actor) const noexcept {
+    World* world = session_.GetWorld();
+    if (world == nullptr || world->IsPendingDestroy(actor)) {
+        return ObjectHandle{};
+    }
+
+    auto root =
+        world->With<Actor>(actor, [](Actor& value) noexcept { return value.RootComponent(); });
+    return root ? root.Value() : ObjectHandle{};
+}
+
+bool LevelViewportGizmo::HasSelectedAncestor(ObjectHandle actor) const noexcept {
+    World* world = session_.GetWorld();
+    if (world == nullptr || listened_ == nullptr) {
+        return false;
+    }
+
+    const SelectionSet& selection = listened_->Selection();
+    ObjectHandle component = ManipulableRoot(actor);
+    for (uint32 depth = 0; depth < MaxAttachDepth && !component.IsNull(); ++depth) {
+        auto parent = world->With<SceneComponent>(
+            component, [](SceneComponent& scene) noexcept { return scene.Parent(); });
+        if (!parent || parent.Value().IsNull()) {
+            return false;
+        }
+
+        auto owner = world->With<SceneComponent>(
+            parent.Value(), [](SceneComponent& scene) noexcept { return scene.GetOwner(); });
+        if (owner && owner.Value() != actor && selection.Contains(owner.Value())) {
+            return true;
+        }
+
+        component = parent.Value();
+    }
+
+    return false;
+}
+
+Optional<EditorViewportGizmoFrame> LevelViewportGizmo::Frame() const noexcept {
+    World* world = session_.GetWorld();
+    if (world == nullptr || listened_ == nullptr) {
+        return {};
+    }
+
+    // 마지막으로 고른 끌 수 있는 actor다(UE GetLastSelectedEditorManipulableElement).
+    const Span<const ObjectHandle> selected = listened_->Selection().Elements();
+    for (usize index = selected.Size(); index > 0; --index) {
+        const ObjectHandle actor = selected[index - 1];
+        const ObjectHandle root = ManipulableRoot(actor);
+        if (root.IsNull() || HasSelectedAncestor(actor)) {
+            continue;
+        }
+
+        const bool local =
+            space_ == EditorViewportGizmoSpace::Local || mode_ == EditorViewportGizmoMode::Scale;
+        auto frame = world->With<SceneComponent>(root, [local](SceneComponent& scene) noexcept {
+            EditorViewportGizmoFrame value;
+            value.origin = scene.WorldLocation();
+            if (local) {
+                const Quatd rotation = scene.WorldQuaternion();
+                value.axisX = rotation.GetAxisX();
+                value.axisY = rotation.GetAxisY();
+                value.axisZ = rotation.GetAxisZ();
+            }
+
+            return value;
+        });
+        if (frame) {
+            return frame.Value();
+        }
+    }
+
+    return {};
+}
+
+bool LevelViewportGizmo::CollectTargets() noexcept {
+    targets_.Clear();
+    World* world = session_.GetWorld();
+    if (world == nullptr || listened_ == nullptr) {
+        return false;
+    }
+
+    for (const ObjectHandle actor : listened_->Selection().Elements()) {
+        const ObjectHandle root = ManipulableRoot(actor);
+        if (root.IsNull() || HasSelectedAncestor(actor)) {
+            continue;
+        }
+
+        auto read = world->With<SceneComponent>(root, [root](SceneComponent& scene) noexcept {
+            Optional<LevelViewportGizmoTarget> target;
+            const Transform relative = scene.RelativeTransform();
+            auto worldInverse = scene.WorldMatrix().TryInverse();
+            auto relativeRotation = relative.rotation.TryNormalize();
+            if (!worldInverse || !relativeRotation) {
+                return target;
+            }
+
+            LevelViewportGizmoTarget value;
+            value.root = root;
+            value.startRelative = relative;
+            value.startWorldLocation = scene.WorldLocation();
+            value.startWorldRotation = scene.WorldQuaternion();
+            value.frameInverse = worldInverse.Value() * relative.ToMatrix();
+            value.frameRotation = value.startWorldRotation * relativeRotation.Value().Conjugate();
+            target = value;
+            return target;
+        });
+        if (!read || !read.Value()) {
+            // 0 크기 등으로 world 행렬을 되돌릴 수 없는 actor는 빠진다.
+            Log::Warning(LogLevelEditor,
+                         "The gizmo skips an actor whose transform cannot be inverted");
+            continue;
+        }
+
+        if (auto added = targets_.TryPushBack(*read.Value()); !added) {
+            Log::Warning(LogLevelEditor, "The gizmo could not list the selected actors ({Error})",
+                         ErrorCodeName(added.Error()));
+            targets_.Clear();
+            return false;
+        }
+    }
+
+    return !targets_.IsEmpty();
+}
+
+void LevelViewportGizmo::ApplyDelta(const EditorViewportGizmoDelta& delta) noexcept {
+    if (!IsIdentityDelta(delta)) {
+        written_ = true;
+    }
+
+    const EditorViewportGizmoMode mode = EditorViewportGizmoModeOf(drag_.Part());
+    for (const LevelViewportGizmoTarget& target : targets_) {
+        Vec3d worldLocation = target.startWorldLocation;
+        switch (mode) {
+        case EditorViewportGizmoMode::Translate:
+            worldLocation = target.startWorldLocation + delta.translation;
+            break;
+        case EditorViewportGizmoMode::Rotate: {
+            // pivot 둘레로 위치와 회전을 함께 돌린다(UE GizmoManipulationDeltaUpdate).
+            worldLocation =
+                pivot_ + delta.rotation.RotateVector(target.startWorldLocation - pivot_);
+            const Quatd worldRotation = delta.rotation * target.startWorldRotation;
+            auto relative = (target.frameRotation.Conjugate() * worldRotation).TryNormalize();
+            if (!relative) {
+                break;
+            }
+
+            const double parts[QuaternionCount] = {relative.Value().x, relative.Value().y,
+                                                   relative.Value().z, relative.Value().w};
+            for (usize index = 0; index < QuaternionCount; ++index) {
+                if (!WriteComponent(target.root, RotationPaths[index], parts[index])) {
+                    return;
+                }
+            }
+
+            break;
+        }
+        case EditorViewportGizmoMode::Scale: {
+            // 상대 크기에 곱하고, 위치도 pivot에서 actor 회전 틀로 본 차이에 같은 비를 곱한다(UE
+            // AActor::EditorApplyScale).
+            Vec3d ratio(1.0, 1.0, 1.0);
+            for (usize axis = 0; axis < AxisCount; ++axis) {
+                const double start = AxisOf(target.startRelative.scale, axis);
+                const double scaled = ClampScale(start * AxisOf(delta.scale, axis), start);
+                AxisOf(ratio, axis) = start != 0.0 ? scaled / start : 1.0;
+                if (!WriteComponent(target.root, ScalePaths[axis], scaled)) {
+                    return;
+                }
+            }
+
+            const Vec3d local =
+                target.startWorldRotation.UnrotateVector(target.startWorldLocation - pivot_);
+            worldLocation = pivot_ + target.startWorldRotation.RotateVector(Vec3d(
+                                         local.x * ratio.x, local.y * ratio.y, local.z * ratio.z));
+            break;
+        }
+        }
+
+        const Vec3d relativeLocation = target.frameInverse.TransformPoint(worldLocation);
+        for (usize axis = 0; axis < AxisCount; ++axis) {
+            if (!WriteComponent(target.root, TranslationPaths[axis],
+                                AxisOf(relativeLocation, axis))) {
+                return;
+            }
+        }
+    }
+}
+
+bool LevelViewportGizmo::WriteComponent(ObjectHandle root, StringView path, double value) noexcept {
+    World* world = session_.GetWorld();
+    if (world == nullptr || listened_ == nullptr) {
+        return false;
+    }
+
+    PropertyPathBuffer parsed;
+    if (!ParsePropertyPath(world->Objects(), world->Access(), root, path, parsed)) {
+        // SceneComponent에는 relativeTransform이 늘 있다 — 찾지 못하면 계약 위반이다.
+        Log::Error(LogLevelEditor, "The gizmo target has no '{Field}' field", path);
+        return false;
+    }
+
+    FieldValue field(allocator_);
+    field.kind = ValueKind::Float64;
+    field.float64 = value;
+    CommandHeader header;
+    header.document = listened_->Id();
+    header.transactionId = transaction_;
+    const ObjectHandle targets[] = {root};
+    const CommandResult set =
+        session_.Commands().SetProperty(header, targets, parsed.View(), field);
+    if (!set.IsSuccess()) {
+        if (!writeFailureNoted_) {
+            writeFailureNoted_ = true;
+            Log::Warning(LogLevelEditor, "The gizmo could not write '{Field}' ({Status}, {Issue})",
+                         path, CommandStatusName(set.status), CommandIssueName(set.issue));
+        }
+
+        return false;
+    }
+
+    return true;
+}
+
+void LevelViewportGizmo::FinishDrag() noexcept {
+    if (!drag_.IsActive()) {
+        return;
+    }
+
+    drag_.End();
+    targets_.Clear();
+    if (transaction_ != 0 && listened_ != nullptr) {
+        CommandHeader header;
+        header.document = listened_->Id();
+        header.transactionId = transaction_;
+        // 움직이지 않았으면 기록 없이 닫는다(STD245).
+        const CommandResult closed = written_ ? session_.Commands().EndTransaction(header)
+                                              : session_.Commands().CancelTransaction(header);
+        if (!closed.IsSuccess()) {
+            Log::Warning(LogLevelEditor, "The gizmo could not close its edit ({Status}, {Issue})",
+                         CommandStatusName(closed.status), CommandIssueName(closed.issue));
+        }
+    }
+
+    transaction_ = 0;
+    written_ = false;
+    viewport_.RequestRedraw();
+}
+
+void LevelViewportGizmo::SetHovered(EditorViewportGizmoPart part) noexcept {
+    if (part == hovered_) {
+        return;
+    }
+
+    hovered_ = part;
+    viewport_.RequestRedraw();
+}
+
+void LevelViewportGizmo::UpdateHover(const EditorViewportPointer& pointer) noexcept {
+    const Optional<EditorViewportProjection> projection = Projection();
+    const Optional<EditorViewportGizmoFrame> frame = Frame();
+    if (!projection || !frame) {
+        SetHovered(EditorViewportGizmoPart::None);
+        return;
+    }
+
+    EditorViewportGizmoState state;
+    state.mode = mode_;
+    state.frame = *frame;
+    state.dpiScale = pointer.dpiScale;
+    SetHovered(HitTestEditorViewportGizmo(*projection, state, pointer.pixel));
+}
+
+} // namespace rocks::editor

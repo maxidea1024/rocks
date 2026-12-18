@@ -38,6 +38,7 @@ namespace rocks::editor {
 
 class EditorCommands;
 class EditorLevelSession;
+class LevelViewportGizmo;
 class LevelViewportPreferences;
 class LevelViewportTracker;
 class MenuRegistry;
@@ -138,6 +139,10 @@ public:
     void FrameSelection() noexcept;
     // Frame Selected를 할 수 있는지다(열린 레벨이 있고 선택이 비지 않음).
     bool CanFrameSelection() const noexcept;
+    // 변환 gizmo다(Initialize 뒤 늘 있다 — 시험·툴바).
+    LevelViewportGizmo* Gizmo() noexcept {
+        return gizmo_.Get();
+    }
 
     // 셸 self-check다(37.12절 10 — 툴바 묶음·명령 실행·안내 글). 실패마다 Error 뒤 거짓이다.
     bool SelfCheck(const PanelSelfCheckContext& context) noexcept;
@@ -162,6 +167,10 @@ private:
     void BuildToolBar() noexcept;
     // 열린 World에 view를 다시 건다(앞 토큰을 놓는다).
     void ConnectView() noexcept;
+    // gizmo를 지금 레벨 선택에 건다(실패는 Warning).
+    void ConnectGizmo() noexcept;
+    // gizmo 모드·좌표계가 바뀌었다(툴바 Transform 묶음을 다시 짓는다 — 좌표계 아이콘).
+    void OnGizmoChanged() noexcept;
     void UpdateHint() noexcept;
     void OnViewChanged() noexcept;
     void SaveRealtime(bool realtime) noexcept;
@@ -180,6 +189,8 @@ private:
     LevelViewportToolbarContext toolbarContext_;
     SharedPtr<ui::CommandList> commands_;
     SharedPtr<EditorViewportView> viewport_;
+    // 변환 gizmo다(Docs/Design/RocksStrata 42.8절 2 — viewport 입력 hook, 요소보다 먼저 푼다).
+    UniquePtr<LevelViewportGizmo> gizmo_;
     SharedPtr<ui::Overlay> toolBarHost_;
     SharedPtr<ui::TextLabel> hint_;
     UniquePtr<ShellMenuToolBar> toolBar_;

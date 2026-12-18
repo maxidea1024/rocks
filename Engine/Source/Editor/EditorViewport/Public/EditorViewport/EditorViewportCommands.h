@@ -4,6 +4,7 @@
 #include <Core/Result.h>
 #include <EditorViewport/EditorViewportCamera.h>
 #include <EditorViewport/EditorViewportCommandIds.h>
+#include <EditorViewport/EditorViewportGizmo.h>
 #include <Localization/Loc.h>
 #include <RenderData/ViewDesc.h>
 #include <UiCore/KeyChord.h>
@@ -146,10 +147,50 @@ inline constexpr TextLiteral EditorViewportGridLabelText =
 inline constexpr TextLiteral EditorViewportGridDescriptionText =
     Loc("EditorViewport.Commands.ToggleGridToolTip", "Show Grid");
 
-// 명령 수다(보기 종류 일곱 + 보기 모드 여섯 + Realtime + Frame Selected + Grid).
-inline constexpr uint32 EditorViewportCommandCount = 16;
+// gizmo 모드 명령 줄이다(42.8절 5 — UE TranslateMode·RotateMode·ScaleMode, 툴바 Transform 묶음
+// 버튼도 이 글·툴팁을 쓴다).
+struct EditorViewportGizmoModeCommand {
+    Guid id;
+    TextLiteral label;
+    TextLiteral description;
+    ui::KeyChord chord;
+    EditorViewportGizmoMode mode;
+};
 
-// set에 명령 열여섯을 정의한다(이미 정의된 id는 그대로 — 모듈을 다시 시작해도 같은 정의). 오류는
+inline constexpr EditorViewportGizmoModeCommand EditorViewportGizmoModeCommands[] = {
+    {EditorViewportTranslateModeCommand,
+     Loc("EditorViewport.Commands.TranslateMode", "Translate Mode"),
+     Loc("EditorViewport.Commands.TranslateModeToolTip", "Select and translate objects"),
+     ui::KeyChord{.key = input::Key::W}, EditorViewportGizmoMode::Translate},
+    {EditorViewportRotateModeCommand, Loc("EditorViewport.Commands.RotateMode", "Rotate Mode"),
+     Loc("EditorViewport.Commands.RotateModeToolTip", "Select and rotate objects"),
+     ui::KeyChord{.key = input::Key::E}, EditorViewportGizmoMode::Rotate},
+    {EditorViewportScaleModeCommand, Loc("EditorViewport.Commands.ScaleMode", "Scale Mode"),
+     Loc("EditorViewport.Commands.ScaleModeToolTip", "Select and scale objects"),
+     ui::KeyChord{.key = input::Key::R}, EditorViewportGizmoMode::Scale},
+};
+
+// gizmo 모드 차례 바꿈 글·툴팁이다(UE CycleTransformGizmos — Space).
+inline constexpr TextLiteral EditorViewportCycleGizmoModeLabelText = Loc(
+    "EditorViewport.Commands.CycleTransformGizmos", "Cycle Between Translate, Rotate, and Scale");
+inline constexpr TextLiteral EditorViewportCycleGizmoModeDescriptionText =
+    Loc("EditorViewport.Commands.CycleTransformGizmosToolTip",
+        "Cycles the transform gizmos between translate, rotate, and scale");
+inline constexpr ui::KeyChord EditorViewportCycleGizmoModeChord{.key = input::Key::Space};
+// 좌표계 차례 바꿈 글·툴팁이다(UE CycleTransformGizmoCoordSystem — Ctrl+`).
+inline constexpr TextLiteral EditorViewportCycleCoordinateSystemLabelText = Loc(
+    "EditorViewport.Commands.CycleTransformGizmoCoordSystem", "Cycle Transform Coordinate System");
+inline constexpr TextLiteral EditorViewportCycleCoordinateSystemDescriptionText =
+    Loc("EditorViewport.Commands.CycleTransformGizmoCoordSystemToolTip",
+        "Cycles the transform gizmo coordinate systems between world and local (object) space");
+inline constexpr ui::KeyChord EditorViewportCycleCoordinateSystemChord{.key = input::Key::Grave,
+                                                                       .control = true};
+
+// 명령 수다(보기 종류 일곱 + 보기 모드 여섯 + Realtime + Frame Selected + Grid + gizmo 모드 셋 +
+// 모드 차례 + 좌표계 차례).
+inline constexpr uint32 EditorViewportCommandCount = 21;
+
+// set에 명령 스물하나를 정의한다(이미 정의된 id는 그대로 — 모듈을 다시 시작해도 같은 정의). 오류는
 // ui::CommandSet::Add의 것이다.
 //
 // 사용 예:

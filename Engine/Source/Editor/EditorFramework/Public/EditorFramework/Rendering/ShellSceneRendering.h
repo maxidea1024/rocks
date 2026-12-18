@@ -147,6 +147,11 @@ public:
         return lastEditorElementLines_;
     }
 
+    // 같은 프레임의 편집 단순 요소 삼각형 수다(42.8절 gizmo — self-test·진단).
+    uint64 LastEditorElementTriangles() const noexcept {
+        return lastEditorElementTriangles_;
+    }
+
     // view 등록부다(37.12절 2 — viewport 패널이 World에 공급자를 건다).
     SceneViewRegistry& Views() noexcept {
         return views_;
@@ -240,6 +245,9 @@ private:
     // 이번에 만든 프레임의 편집 단순 요소 선 수(보내면 lastEditorElementLines_로 옮긴다)다.
     uint64 pendingEditorElementLines_ = 0;
     uint64 lastEditorElementLines_ = 0;
+    // 같은 셈의 편집 단순 요소 삼각형 수다(42.8절 gizmo).
+    uint64 pendingEditorElementTriangles_ = 0;
+    uint64 lastEditorElementTriangles_ = 0;
     // 공급자 편집 요소 오류를 남겼다(성공하면 지운다).
     ErrorCode reportedViewElementsError_ = ErrorCode::None;
     ShellSceneTestFrame testFrame_{};

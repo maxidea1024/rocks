@@ -38,5 +38,12 @@ inline constexpr Guid EditorViewportToggleRealtimeCommand{EditorViewportCommandD
 inline constexpr Guid EditorViewportFrameSelectedCommand{EditorViewportCommandDomain, 15};
 // 바닥 격자 토글이다(UE Show > Grid show flag — 37.14절 5).
 inline constexpr Guid EditorViewportToggleGridCommand{EditorViewportCommandDomain, 16};
+// gizmo 모드·좌표계다(Docs/Design/RocksStrata 42.8절 5 — UE TranslateMode·RotateMode·ScaleMode·
+// CycleTransformGizmos·CycleTransformGizmoCoordSystem).
+inline constexpr Guid EditorViewportTranslateModeCommand{EditorViewportCommandDomain, 17};
+inline constexpr Guid EditorViewportRotateModeCommand{EditorViewportCommandDomain, 18};
+inline constexpr Guid EditorViewportScaleModeCommand{EditorViewportCommandDomain, 19};
+inline constexpr Guid EditorViewportCycleGizmoModeCommand{EditorViewportCommandDomain, 20};
+inline constexpr Guid EditorViewportCycleCoordinateSystemCommand{EditorViewportCommandDomain, 21};
 
 } // namespace rocks::editor

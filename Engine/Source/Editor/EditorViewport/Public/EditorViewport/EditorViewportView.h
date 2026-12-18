@@ -5,6 +5,7 @@
 #include <Core/Math/Vector2.h>
 #include <Core/Memory/SharedPtr.h>
 #include <EditorViewport/EditorViewportCamera.h>
+#include <EditorViewport/EditorViewportInteraction.h>
 #include <EditorViewport/EditorViewportNavigation.h>
 #include <EditorViewport/EditorViewportRedraw.h>
 #include <RenderData/RenderIds.h>
@@ -110,6 +111,15 @@ public:
     // 보기 종류·보기 모드·Realtime이 바뀌면 부른다(툴바 콤보 글이 따라간다 — 37.12절 6).
     void SetOnViewChanged(ViewChangedHandler&& handler) noexcept;
 
+    // 입력 hook을 건다(42.8절 2 STD251 — null이면 뗀다). hook은 요소보다 오래 살거나 부서지기 전에
+    // null로 풀어야 한다. 받은 누름이 진행 중이면 그 누름을 잃음으로 끝낸 뒤 바꾼다.
+    void SetInteraction(EditorViewportInteraction* interaction) noexcept;
+
+    // 마지막 배치의 논리 픽셀당 물리 픽셀이다(gizmo 치수).
+    float DpiScale() const noexcept {
+        return dpiScale_;
+    }
+
     // 마지막 배치의 물리 픽셀 크기다(STD198).
     IntVec2 PixelSize() const noexcept {
         return pixelSize_;
@@ -160,9 +170,14 @@ public:
 
     ui::KeyReply OnKeyEvent(const ui::KeyEvent& key) noexcept override;
     void OnFocusLost(uint32 user) noexcept override;
+    void OnMouseLeave(uint32 user) noexcept override;
 
 private:
     EditorViewportModifiers ModifiersOf(uint32 user) const noexcept;
+    // 창 좌표 position의 hook 포인터다(viewport 물리 픽셀).
+    EditorViewportPointer PointerOf(Vec2 position, uint32 user) const noexcept;
+    // hook이 받은 누름을 잃음으로 끝낸다(없으면 아무 일도 없다).
+    void LoseInteractionPress() noexcept;
     void EnsureTarget() noexcept;
     void ReportTargetFailure(ErrorCode error, bool resize) noexcept;
     void UpdateTimer() noexcept;
@@ -198,6 +213,10 @@ private:
     bool gridVisible_ = true;
     // 이번 끌기에서 커서 잠금을 요청했는가다(처음 Move에 한 번 — capture가 풀리면 지운다).
     bool cursorLocked_ = false;
+    // 입력 hook과 그것이 받은 왼쪽 누름이 진행 중인가다.
+    EditorViewportInteraction* interaction_ = nullptr;
+    bool interactionPress_ = false;
+    float dpiScale_ = 1.0f;
 };
 
 } // namespace rocks::editor

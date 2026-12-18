@@ -3,6 +3,7 @@
 #include "../LevelEditorLog.h"
 #include "../LevelEditorTryoutKeys.h"
 #include "LevelViewportFocus.h"
+#include "LevelViewportGizmo.h"
 #include "LevelViewportPreferences.h"
 #include "LevelViewportToolbar.h"
 #include "LevelViewportTracker.h"
@@ -69,10 +70,13 @@ LevelViewportPanel::~LevelViewportPanel() noexcept {
     registration_.Reset();
     toolBar_.Reset();
     if (viewport_) {
-        // 요소는 트리가 더 쥘 수 있다 — 이 패널을 가리키는 처리기를 먼저 푼다.
+        // 요소는 트리가 더 쥘 수 있다 — 이 패널을 가리키는 처리기·입력 hook을 먼저 푼다.
         viewport_->SetOnRealtimeChanged({});
         viewport_->SetOnViewChanged({});
+        viewport_->SetInteraction(nullptr);
     }
+
+    gizmo_.Reset();
 
     if (tracked_) {
         args_.tracker->Remove(*this);
@@ -106,6 +110,14 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
     }
 
     viewport_ = Move(viewport.Value());
+    auto gizmo =
+        UniquePtr<LevelViewportGizmo>::TryMake(allocator_, allocator_, session_, *viewport_);
+    if (!gizmo) {
+        return Result<void>::Failure(gizmo.Error());
+    }
+
+    gizmo_ = Move(gizmo.Value());
+    viewport_->SetInteraction(gizmo_.Get());
     toolBarHost_ = Move(host.Value());
     hint_ = Move(hint.Value());
     hint_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
@@ -172,8 +184,24 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
 
     initialized_ = true;
     ConnectView();
+    ConnectGizmo();
     UpdateHint();
     return Result<void>::Success();
+}
+
+void LevelViewportPanel::ConnectGizmo() noexcept {
+    if (auto connected = gizmo_->Connect(); !connected) {
+        // 구독 없이는 선택이 바뀌어도 gizmo가 다음 그리기까지 늦는다 — 레벨 바뀜에서 다시 한다.
+        Log::Warning(LogLevelEditor,
+                     "The level viewport gizmo could not watch the selection ({Error})",
+                     ErrorCodeName(connected.Error()));
+    }
+}
+
+void LevelViewportPanel::OnGizmoChanged() noexcept {
+    if (toolBar_) {
+        toolBar_->RequestRebuild();
+    }
 }
 
 void LevelViewportPanel::ApplyControlSettings() noexcept {
@@ -307,6 +335,7 @@ ui::PointerReply LevelViewportPanel::OnPreviewPointerDown(const ui::PointerEvent
 void LevelViewportPanel::OnLevelChanged(EditorLevelSession&) noexcept {
     // 새 World로 다시 건다(STD200 — 앞 World는 이미 닫혔다, 등록부는 World를 역참조하지 않는다).
     ConnectView();
+    ConnectGizmo();
     UpdateHint();
     if (toolBar_) {
         // Frame Selected 켜짐이 바뀐다.
@@ -329,11 +358,16 @@ void LevelViewportPanel::OnSceneChanged() noexcept {
 Result<void> LevelViewportPanel::DrawSceneViewElements(const render::ViewDesc&,
                                                        SceneViewElements& out) noexcept {
     // 바닥 격자다(37.14절 2 — 채운 view와 같은 카메라·크기로 짓는다).
-    if (!viewport_->IsGridVisible()) {
-        return Result<void>::Success();
+    if (viewport_->IsGridVisible()) {
+        if (auto grid = AppendEditorViewportGrid(viewport_->Navigation().Camera(),
+                                                 viewport_->PixelSize(), out);
+            !grid) {
+            return grid;
+        }
     }
 
-    return AppendEditorViewportGrid(viewport_->Navigation().Camera(), viewport_->PixelSize(), out);
+    // 변환 gizmo는 격자 위다(42.8절 3 — Foreground).
+    return gizmo_->Append(out);
 }
 
 Result<void> LevelViewportPanel::BuildCommands() noexcept {
@@ -409,6 +443,38 @@ Result<void> LevelViewportPanel::BuildCommands() noexcept {
              }),
              .isChecked = Delegate<bool()>::CreateLambda(
                  [self]() noexcept { return self->viewport_->IsGridVisible(); })});
+    }
+
+    // gizmo 모드·좌표계다(42.8절 5 — UE TranslateMode·RotateMode·ScaleMode·Cycle 명령).
+    for (const EditorViewportGizmoModeCommand& command : EditorViewportGizmoModeCommands) {
+        if (!mapped) {
+            break;
+        }
+
+        const EditorViewportGizmoMode mode = command.mode;
+        mapped = list.Value()->Map(
+            command.id, {.execute = Delegate<void()>::CreateLambda([self, mode]() noexcept {
+                             self->gizmo_->SetMode(mode);
+                             self->OnGizmoChanged();
+                         }),
+                         .isChecked = Delegate<bool()>::CreateLambda(
+                             [self, mode]() noexcept { return self->gizmo_->Mode() == mode; })});
+    }
+
+    if (mapped) {
+        mapped = list.Value()->Map(EditorViewportCycleGizmoModeCommand,
+                                   {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
+                                        self->gizmo_->CycleMode();
+                                        self->OnGizmoChanged();
+                                    })});
+    }
+
+    if (mapped) {
+        mapped = list.Value()->Map(EditorViewportCycleCoordinateSystemCommand,
+                                   {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
+                                        self->gizmo_->CycleSpace();
+                                        self->OnGizmoChanged();
+                                    })});
     }
 
     if (!mapped) {

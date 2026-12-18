@@ -1,6 +1,7 @@
 #include "LevelViewportToolbar.h"
 
 #include "../LevelEditorLog.h"
+#include "LevelViewportGizmo.h"
 #include "LevelViewportPanel.h"
 #include "LevelViewportToolbarContext.h"
 
@@ -32,6 +33,19 @@ constexpr ui::VectorImageKey LevelViewportPerformanceIcon =
     ui::VectorImageKey::FromPath("Viewport/Performance");
 constexpr ui::VectorImageKey LevelViewportSettingsIcon =
     ui::VectorImageKey::FromPath("Viewport/Settings");
+// Transform 묶음 아이콘이다(42.8절 5 — UE TransformMove·TransformRotate·TransformScale·globe·
+// transform-local 자리, 자체 SVG). 모드 순서는 EditorViewportGizmoMode 값 순서다.
+constexpr ui::VectorImageKey LevelViewportGizmoModeIcons[] = {
+    ui::VectorImageKey::FromPath("Viewport/TransformMove"),
+    ui::VectorImageKey::FromPath("Viewport/TransformRotate"),
+    ui::VectorImageKey::FromPath("Viewport/TransformScale"),
+};
+static_assert(sizeof(LevelViewportGizmoModeIcons) / sizeof(LevelViewportGizmoModeIcons[0]) ==
+              static_cast<size_t>(EditorViewportGizmoMode::Scale) + 1);
+constexpr ui::VectorImageKey LevelViewportWorldSpaceIcon =
+    ui::VectorImageKey::FromPath("Viewport/World");
+constexpr ui::VectorImageKey LevelViewportLocalSpaceIcon =
+    ui::VectorImageKey::FromPath("Viewport/Local");
 
 // 콤보 툴팁이다(UE UnrealEdViewportToolbar — Camera·View Modes는 글이 지금 값이다).
 constexpr TextLiteral LevelViewportCameraToolTip =
@@ -128,13 +142,17 @@ Result<void> LevelViewportToolbar::Register(MenuRegistry& registry,
                                             const MenuOwnerToken& owner) noexcept {
     Result<void> added =
         registry.RegisterMenu(owner, LevelViewportToolbarMenuName, {.kind = MenuKind::ToolBar});
+    LevelViewportToolbar* self = this;
     if (added) {
-        added = registry.AddSection(owner, LevelViewportToolbarMenuName,
-                                    {.name = LevelViewportToolbarLeftSection});
+        added = registry.AddDynamicSection(
+            owner, LevelViewportToolbarMenuName, {.name = LevelViewportToolbarLeftSection},
+            {.toolBar = ToolBarDynamicFill::CreateLambda(
+                 [self](ui::ToolBarBuilder& bar, const MenuFillContext& fill) noexcept {
+                     return self->FillLeft(bar, fill);
+                 })});
     }
 
     if (added) {
-        LevelViewportToolbar* self = this;
         added = registry.AddDynamicSection(
             owner, LevelViewportToolbarMenuName, {.name = LevelViewportToolbarRightSection},
             {.toolBar = ToolBarDynamicFill::CreateLambda(
@@ -144,6 +162,38 @@ Result<void> LevelViewportToolbar::Register(MenuRegistry& registry,
     }
 
     return added;
+}
+
+Result<void> LevelViewportToolbar::FillLeft(ui::ToolBarBuilder& bar,
+                                            const MenuFillContext& fill) noexcept {
+    const LevelViewportToolbarContext* context = fill.Find<LevelViewportToolbarContext>();
+    if (context == nullptr || context->panel == nullptr) {
+        Log::Warning(LogLevelEditor,
+                     "The level viewport tool bar section has no viewport context; it stays empty");
+        return Result<void>::Success();
+    }
+
+    // 명령 목록이 없으면 빠진다(패널이 이미 Warning을 남겼다).
+    LevelViewportPanel& panel = *context->panel;
+    const ui::CommandList* commands = panel.Commands();
+    const LevelViewportGizmo* gizmo = panel.Gizmo();
+    if (commands == nullptr || gizmo == nullptr) {
+        return Result<void>::Success();
+    }
+
+    // Transform 묶음이다(UE 새 viewport 툴바 왼쪽 — 모드 버튼은 아이콘만, 고른 것이 눌린 모양,
+    // 좌표계 버튼 아이콘은 지금 좌표계다 — 바뀌면 패널이 다시 짓기를 요청한다).
+    bar.BeginSection(LevelViewportToolbarLeftSection, false);
+    for (const EditorViewportGizmoModeCommand& command : EditorViewportGizmoModeCommands) {
+        bar.AddIconCommand(command.id, *commands, ui::MenuCheckKind::Radio,
+                           LevelViewportGizmoModeIcons[static_cast<usize>(command.mode)]);
+    }
+
+    bar.AddIconCommand(
+        EditorViewportCycleCoordinateSystemCommand, *commands, ui::MenuCheckKind::None,
+        gizmo->Space() == EditorViewportGizmoSpace::World ? LevelViewportWorldSpaceIcon
+                                                          : LevelViewportLocalSpaceIcon);
+    return Result<void>::Success();
 }
 
 Result<void> LevelViewportToolbar::FillRight(ui::ToolBarBuilder& bar,

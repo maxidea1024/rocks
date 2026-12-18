@@ -398,6 +398,7 @@ Result<void> ShellSceneRendering::SubmitPending(bool connectionWork) noexcept {
 
     ++framesSubmitted_;
     lastEditorElementLines_ = pendingEditorElementLines_;
+    lastEditorElementTriangles_ = pendingEditorElementTriangles_;
     if (built) {
         connection_->Commit(true);
         committedWorlds_ = connection_->WorldCount();
@@ -470,6 +471,7 @@ ShellSceneRendering::AppendViewElements(FrameArena& arena,
     using Packets = Span<const render::RendererFramePacket>;
     using Sets = Span<const render::RenderSimpleElementSet>;
     pendingEditorElementLines_ = 0;
+    pendingEditorElementTriangles_ = 0;
     render::RendererFramePacket* rewritten = nullptr;
     for (usize packetIndex = 0; packetIndex < packets.Size(); ++packetIndex) {
         const render::RendererFramePacket& packet = packets[packetIndex];
@@ -527,17 +529,29 @@ ShellSceneRendering::AppendViewElements(FrameArena& arena,
                                                        render::RenderDepthGroup::Foreground};
             for (const render::RenderDepthGroup group : groups) {
                 const Span<const render::RenderSimpleLine> lines = viewElements_.Lines(group);
-                if (lines.IsEmpty()) {
+                const Span<const render::RenderSimpleTriangle> triangles =
+                    viewElements_.Triangles(group);
+                if (lines.IsEmpty() && triangles.IsEmpty()) {
                     continue;
                 }
 
-                auto copied = arena.TryNewArray<render::RenderSimpleLine>(lines.Size());
-                if (!copied) {
-                    return Result<Packets>::Failure(copied.Error());
+                auto copiedLines = arena.TryNewArray<render::RenderSimpleLine>(lines.Size());
+                if (!copiedLines) {
+                    return Result<Packets>::Failure(copiedLines.Error());
                 }
 
                 for (usize index = 0; index < lines.Size(); ++index) {
-                    copied.Value()[index] = lines[index];
+                    copiedLines.Value()[index] = lines[index];
+                }
+
+                auto copiedTriangles =
+                    arena.TryNewArray<render::RenderSimpleTriangle>(triangles.Size());
+                if (!copiedTriangles) {
+                    return Result<Packets>::Failure(copiedTriangles.Error());
+                }
+
+                for (usize index = 0; index < triangles.Size(); ++index) {
+                    copiedTriangles.Value()[index] = triangles[index];
                 }
 
                 render::RenderSimpleElementSet& set = sets.Value()[count++];
@@ -546,8 +560,11 @@ ShellSceneRendering::AppendViewElements(FrameArena& arena,
                 set.group = group;
                 set.view = view.id;
                 set.lines =
-                    Span<const render::RenderSimpleLine>(copied.Value().Data(), lines.Size());
+                    Span<const render::RenderSimpleLine>(copiedLines.Value().Data(), lines.Size());
+                set.triangles = Span<const render::RenderSimpleTriangle>(
+                    copiedTriangles.Value().Data(), triangles.Size());
                 pendingEditorElementLines_ += lines.Size();
+                pendingEditorElementTriangles_ += triangles.Size();
             }
 
             target.simpleElements = Sets(sets.Value().Data(), count);
