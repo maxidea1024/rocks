@@ -31,6 +31,10 @@ namespace rocks {
 // 12: 데이터 포트 값은 메시지 없는 막힌 포트 마커이고 포트 호출과 그 밖 소비 자리에서만
 // UnsupportedFeature다. 입구 평가는 dataPort 변수를 건너뛰고, dataPort 출력의 기본값 그래프는
 // 낮추지 않는다(06.12.19절 PUD112 — PU8 전).
-inline constexpr uint32 PlumeCompilerVersion = 12;
+// 13: 입자 갱신 단계 속성 읽기가 모드를 보지 않고(FailIfPreviouslyNotSet은 앞선 사슬 쓰기 — 생성
+// 결과 attributesChainWritten), 미룬 속성이 즉시·미룸 묶음과 핀마다 그래프 모드로 정한 기본값을
+// 남기며, 입자 생성 커밋이 binding을 즉시 묶음 속성의 커밋 값으로 푼다(06.12.20절 PUD116). 단계
+// 결과에 컴파일 태그가 든다(PUD118).
+inline constexpr uint32 PlumeCompilerVersion = 13;
 
 } // namespace rocks

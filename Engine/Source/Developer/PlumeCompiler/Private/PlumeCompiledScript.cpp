@@ -9,6 +9,9 @@ PlumeCompiledScript::PlumeCompiledScript() noexcept
       attributesRead(detail::PlumeCompilerAllocator()),
       attributesWritten(detail::PlumeCompilerAllocator()),
       attributesMissing(detail::PlumeCompilerAllocator()),
+      attributesChainWritten(detail::PlumeCompilerAllocator()),
+      compileTags(detail::PlumeCompilerAllocator()),
+      compileTagsEditorOnly(detail::PlumeCompilerAllocator()),
       messages(detail::PlumeCompilerAllocator()) {
 }
 

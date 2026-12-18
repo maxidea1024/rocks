@@ -5025,6 +5025,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::ScriptNodeSpec::node",
+      "id": "b62aa0bf7bbe4046b0a2e920ae6423a6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ScriptNodeSpec::values",
+      "id": "2b1b797031d84883ae704ed06e4aff5a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::ScriptObjectProbe::calls",
       "id": "e378334c53b44826b822a10ec021532f",
       "aliases": [],
@@ -8662,6 +8676,13 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::ScriptMarker",
       "id": "d29c8d139bfe459b8c51698a2e54957f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ScriptNodeSpec",
+      "id": "8fe2a28ff0ad41bbb1005318161f8d73",
       "aliases": [],
       "retired": false
     },

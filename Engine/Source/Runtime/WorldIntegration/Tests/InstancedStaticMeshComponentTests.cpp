@@ -579,7 +579,7 @@ TEST(InstancedStaticMesh_DefaultsAndReflection) {
             ism.SetCullDistances(100, 200);
             ism.SetInstanceMinDrawDistance(50);
             ism.SetUseGpuLodSelection(false);
-            ism.SetDisableCollision(true);
+            CHECK(ism.SetDisableCollision(true));
             CHECK(ism.InstancingRandomSeed() == 7 && ism.InstanceStartCullDistance() == 100 &&
                   ism.InstanceEndCullDistance() == 200 && ism.InstanceMinDrawDistance() == 50);
             CHECK(!ism.UsesGpuLodSelection() && ism.DisablesCollision());
@@ -587,7 +587,8 @@ TEST(InstancedStaticMesh_DefaultsAndReflection) {
     REQUIRE(world.Shutdown());
 }
 
-// 43.9절 시험 10: 등록된 게임 World에서 렌더·물리 상태를 만들지 않는다(ERD155).
+// 43.9절 시험 10: 등록된 게임 World에서 렌더 상태를 만들지 않는다(ERD155). 이 World는 물리 장면이
+// 없어 물리 상태도 없다(물리 상태는 InstancedStaticMeshPhysicsTests.cpp — 43.10절).
 TEST(InstancedStaticMesh_NoRenderOrPhysicsState) {
     Fixture fixture;
     REQUIRE(fixture.registered);

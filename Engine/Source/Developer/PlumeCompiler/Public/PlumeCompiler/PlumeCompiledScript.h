@@ -4,6 +4,7 @@
 #include <Core/Text/Name.h>
 #include <Plume/PlumeDataSetLayout.h>
 #include <PlumeCompiler/PlumeCompileMessage.h>
+#include <PlumeCompiler/PlumeCompileTag.h>
 #include <PlumeCompiler/PlumeCompiledUniform.h>
 #include <PlumeCompiler/PlumeCompiledVmScript.h>
 #include <PlumeCompiler/PlumeIrOptimizeStats.h>
@@ -22,6 +23,11 @@
 // - attributesRead·attributesWritten: 읽은(맵 쓰기에서 찾지 못한)·쓴 입자 속성 이름(이름 순).
 // - attributesMissing: 요청 deferMissingAttributes 참인 갱신 단계가 읽었지만 속성에도 쓰기에도
 //   없는 입자 속성(이름 순 — 같은 이름은 처음 낮춘 읽기의 타입·기본값, 6.12.13절 PU4f1b)이다.
+// - attributesChainWritten: 입자 생성 단계가 맵 사슬 쓰기로 쓴 속성 이름(이름 순 — 입구·binding이
+//   정한 값은 빼고, 다듬기가 버린 속성도 뺀다)이다. 합성이 갱신 요청 spawnWrittenAttributes로
+//   넘긴다(06.12.20절 PUD116 규칙 7). 다른 단계는 비어 있다.
+// - compileTags·compileTagsEditorOnly: Plume.OutputTag가 남긴 컴파일 태그(editorOnly가 고른다 —
+//   06.12.20절 PUD118)다. 처음 남긴 차례이고 같은 이름·타입은 마지막 값이다.
 //
 // 사용 예:
 //   auto compiled = CompilePlumeScript(request);
@@ -49,6 +55,9 @@ struct ROCKS_PLUMECOMPILER_API PlumeCompiledScript {
     Array<Name> attributesRead;
     Array<Name> attributesWritten;
     Array<PlumeMissingAttribute> attributesMissing;
+    Array<Name> attributesChainWritten;
+    Array<PlumeCompileTag> compileTags;
+    Array<PlumeCompileTag> compileTagsEditorOnly;
     Array<PlumeCompileMessage> messages;
 };
 

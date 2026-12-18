@@ -43,10 +43,23 @@ ListView::~ListView() noexcept {
 }
 
 void ListView::ReleaseAllRows() noexcept {
-    for (usize i = items_.Size(); i > 0; --i) {
-        RecycleRow(i - 1);
+    // 행 해제 통지(원본 ReleaseRow — 사용자 코드)가 다시 부르면 바깥 반복의 번호가 어긋난다.
+    if (releasingAll_) {
+        Log::Warning(LogList, "ReleaseAllRows was called again while it was releasing rows");
+        return;
     }
 
+    releasingAll_ = true;
+    for (usize i = items_.Size(); i > 0; --i) {
+        if (i - 1 < items_.Size()) {
+            RecycleRow(i - 1);
+        }
+    }
+
+    releasingAll_ = false;
+
+    // 명시 해제는 반납 보관 행도 원본에 돌려준다(행에 붙인 엔트리 Widget을 놓게 — 53.7.1절 3항).
+    DiscardSpareRows(spare_.Size());
     InvalidateLayout();
 }
 
@@ -339,13 +352,17 @@ void ListView::SetSelectionMode(ListSelectionMode mode) noexcept {
     if (mode == ListSelectionMode::None) {
         ClearSelection();
     } else if (mode != ListSelectionMode::Multi && selected_.Size() > 1) {
-        (void)ReplaceSelection(selected_[selected_.Size() - 1], SelectionCause::Direct);
+        // 마지막 키만 남긴다(고를 수 있는지는 다시 묻지 않는다 — 이미 고른 키를 줄이는 일이다).
+        selected_[0] = selected_[selected_.Size() - 1];
+        (void)selected_.TryRemoveAt(1, selected_.Size() - 1);
+        SelectionChanged(SelectionCause::Direct);
     }
 }
 
 Result<void> ListView::ReplaceSelection(uint64 key, SelectionCause cause) noexcept {
+    // 고를 수 없는 항목은 고르지 않는다(UE Private_SetItemSelection — 53.7.1절 8항).
     if (selectionMode_ == ListSelectionMode::None ||
-        (selected_.Size() == 1 && selected_[0] == key)) {
+        (selected_.Size() == 1 && selected_[0] == key) || !IsKeySelectable(key)) {
         return Result<void>::Success();
     }
 
@@ -373,6 +390,10 @@ Result<void> ListView::ChangeItemSelection(uint64 key, bool selected,
         auto index = FindIndex(key);
         if (!index) {
             return Result<void>::Failure(index.Error());
+        }
+
+        if (!source_.IsItemSelectable(ItemAt(index.Value()))) {
+            return Result<void>::Success();
         }
 
         if (selectionMode_ != ListSelectionMode::Multi) {
@@ -440,8 +461,13 @@ Result<void> ListView::SelectRange(uint32 first, uint32 last, SelectionCause cau
         return reserved;
     }
 
+    // 고를 수 없는 항목은 범위에서 뺀다(UE SelectRangeFromCurrentTo).
     for (uint32 i = begin;; ++i) {
-        (void)range.TryPushBack(ItemAt(i).key);
+        const TableItem item = ItemAt(i);
+        if (source_.IsItemSelectable(item)) {
+            (void)range.TryPushBack(item.key);
+        }
+
         if (i == end) {
             break;
         }
@@ -628,16 +654,28 @@ void ListView::RecycleRow(usize index) noexcept {
         app->ReleaseInputForSubtree(*row);
     }
 
-    source_.ReleaseRow(*row, items_[index]);
+    const TableItem item = items_[index];
+    const uint32 kind = rowKinds_[index];
     (void)Element::RemoveChild(*row);
     (void)items_.TryRemoveAt(index);
-    const uint32 kind = rowKinds_[index];
     (void)rowKinds_.TryRemoveAt(index);
-    // 풀 할당에 실패하면 행의 소유권을 여기서 놓는다(다음에 새로 만든다).
+    // 목록 기록을 먼저 지운 뒤 알린다(통지 처리기가 목록을 바꿔도 번호가 어긋나지 않는다).
+    source_.ReleaseRow(*row, item);
+    ReturnRow(Move(row), kind);
+}
+
+void ListView::ReturnRow(SharedPtr<Element> row, uint32 kind) noexcept {
+    // 풀 할당에 실패하면 행의 소유권을 여기서 놓는다(다음에 새로 만든다 — 원본에 버림을 알린다).
+    bool kept = false;
     if (spareKinds_.TryPushBack(kind)) {
-        if (!spare_.TryPushBack(Move(row))) {
+        kept = static_cast<bool>(spare_.TryPushBack(row));
+        if (!kept) {
             (void)spareKinds_.TryPopBack();
         }
+    }
+
+    if (!kept) {
+        source_.DiscardRow(*row);
     }
 }
 
@@ -673,6 +711,11 @@ Result<void> ListView::AttachRowAt(uint32 index, usize position) noexcept {
         ++stats_.rowsCreated;
         row = Move(made.Value());
         if (!row || row->Parent()) {
+            Log::Error(LogList, "The row source made a row that is null or already has a parent");
+            if (row) {
+                source_.DiscardRow(*row);
+            }
+
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     } else {
@@ -682,9 +725,11 @@ Result<void> ListView::AttachRowAt(uint32 index, usize position) noexcept {
         (void)spareKinds_.TryRemoveAt(spare);
     }
 
+    // 아래 실패 경로는 행을 반납 보관으로 돌린다(원본의 행 기록이 낡은 Element를 가리키지 않게).
     auto bound = source_.BindRow(*row, item);
     if (!bound) {
         source_.ReleaseRow(*row, item);
+        ReturnRow(Move(row), kind);
         return bound;
     }
 
@@ -698,6 +743,7 @@ Result<void> ListView::AttachRowAt(uint32 index, usize position) noexcept {
 
     if (!stored) {
         source_.ReleaseRow(*row, item);
+        ReturnRow(Move(row), kind);
         return stored;
     }
 
@@ -706,7 +752,20 @@ Result<void> ListView::AttachRowAt(uint32 index, usize position) noexcept {
         (void)items_.TryRemoveAt(position);
         (void)rowKinds_.TryRemoveAt(position);
         source_.ReleaseRow(*row, item);
+        ReturnRow(Move(row), kind);
         return attached;
+    }
+
+    // 붙는 행이 고를 수 없는 항목인데 선택돼 있으면 선택 기록에서만 지운다(UE SObjectTableRow
+    // 755행 — ensure 뒤 Private_SetItemSelection(false, false), 선택 바뀜 신호 없음).
+    if (IsSelected(item.key) && !source_.IsRowSelectable(*row, item)) {
+        Log::Warning(LogList, "A selected item became unselectable; it is deselected silently");
+        for (usize i = 0; i < selected_.Size(); ++i) {
+            if (selected_[i] == item.key) {
+                (void)selected_.TryRemoveAt(i);
+                break;
+            }
+        }
     }
 
     source_.SetRowSelected(*row, item, IsSelected(item.key));
@@ -1218,10 +1277,33 @@ void ListView::TrimSpareRows() noexcept {
     // 반납 행은 다음 배치를 위해 남기되 보이는 행 수만큼만 둔다(종류가 섞여도 스크롤마다 새로
     // 만들지 않게 — 오래된 것부터 놓는다).
     if (spare_.Size() > items_.Size()) {
-        const usize excess = spare_.Size() - items_.Size();
-        (void)spare_.TryRemoveAt(0, excess);
-        (void)spareKinds_.TryRemoveAt(0, excess);
+        DiscardSpareRows(spare_.Size() - items_.Size());
     }
+}
+
+void ListView::DiscardSpareRows(usize count) noexcept {
+    for (usize i = 0; i < count; ++i) {
+        source_.DiscardRow(*spare_[i]);
+    }
+
+    (void)spare_.TryRemoveAt(0, count);
+    (void)spareKinds_.TryRemoveAt(0, count);
+}
+
+bool ListView::IsKeySelectable(uint64 key) noexcept {
+    auto index = FindIndex(key);
+    return !index || source_.IsItemSelectable(ItemAt(index.Value()));
+}
+
+Optional<uint32> ListView::FindSelectableFrom(int64 index, int64 step) const noexcept {
+    const int64 count = ItemCount();
+    for (int64 i = index; i >= 0 && i < count; i += step) {
+        if (source_.IsItemSelectable(ItemAt(static_cast<uint32>(i)))) {
+            return static_cast<uint32>(i);
+        }
+    }
+
+    return {};
 }
 
 Result<void> ListView::FinishArrangement() noexcept {
@@ -1565,6 +1647,13 @@ bool ListView::IsControlDown(uint32 user) const noexcept {
 
 void ListView::SelectFromPointer(uint32 index, uint64 key, uint32 user) noexcept {
     ReanchorIndices();
+    // 고를 수 없는 행의 클릭은 선택을 바꾸지 않는다(UE SObjectTableRow 328행).
+    for (usize row = 0; row < items_.Size(); ++row) {
+        if (items_[row].key == key && !source_.IsRowSelectable(*ChildAt(row), items_[row])) {
+            return;
+        }
+    }
+
     if (selectionMode_ == ListSelectionMode::Multi && IsShiftDown(user) && rangeAnchor_) {
         (void)SelectRange(*rangeAnchor_, index, SelectionCause::Pointer);
     } else {
@@ -1682,7 +1771,19 @@ Optional<bool> ListView::ApplyNavigationKey(uint32 user, input::Key pressed) noe
         index = ItemCount() - 1;
     }
 
-    const auto target = static_cast<uint32>(index);
+    // 고를 수 없는 항목은 목표에서 한 칸씩 건너뛴다 — 목표가 지금 자리 뒤면 앞으로, 앞이면
+    // 뒤로(UE Private_FindNextSelectableOrNavigableWithIndexAndDirection — 타일도 한 칸씩).
+    // 그 방향에 없으면 처리하지 않아 초점이 목록 밖으로 나간다(UE 경계 탈출).
+    const int64 current = keyboard ? static_cast<int64>(*keyboard) : index;
+    const bool forward = pressed == input::Key::End    ? false
+                         : pressed == input::Key::Home ? true
+                                                       : index >= current;
+    const Optional<uint32> selectable = FindSelectableFrom(index, forward ? 1 : -1);
+    if (!selectable) {
+        return {};
+    }
+
+    const uint32 target = *selectable;
     if (multi && selectOnNavigation_ && IsShiftDown(user)) {
         SetRangeAnchor(anchor, ItemAt(anchor).key);
         auto range = SelectRange(anchor, target, SelectionCause::Navigation);
