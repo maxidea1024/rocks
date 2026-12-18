@@ -22,7 +22,7 @@
 | PH11 | (하위 단계 PH11a·PH11b — 10장) 큰 월드: float·double 위치 build 비용·정밀도 측정(PH11a — 완료, double 채택), double 전환(PH11b — 완료) | PH2 | 10.3–10.6절 |
 | PH12 | (하위 단계 PH12a–PH12c — 11장) 캐릭터 이동(CM13) 접점: 컴포넌트 대상 질의, 묶은 이동 갱신(UE `FScopedMovementUpdate`), base 무시 이동 | PH4, CM13 | 11장 |
 | PH13 | (하위 단계 PH13a–PH13d — 12장) heightfield 형상(지형 CM18 — 지형 요청 TNR8): `HeightfieldData`·원소 종류, Jolt 칸 구멍 수정, 칸 물리 재질·표면 꺼내기, 데이터 바꾸기, 쿠킹. 지형 세션이 구현(사용자 결정 2026-12-17). PH13a·PH13b 완료(12.9절), PH13c 완료(12.10절) | PH6(삼각형 메시·쿠킹 형상), PH7b(삼각형 재질 테이블) | 12.6절 |
-| PH14 | (하위 단계 PH14a — 13장) ISM 인스턴스 body(엔진 런타임 43장 CM6a3 요구): 번호 body 계약(hit·overlap `item` = 인스턴스 번호), `SetBodyIndex`·`BodyIndex`, `CreateBodies`, overlap 합치기 비용. 컴포넌트 연결은 컴포넌트 세션 CM6a3 | PH9c(번호 body) | 13.5절 |
+| PH14 | (하위 단계 PH14a — 13장) ISM 인스턴스 body(엔진 런타임 43장 CM6a3 요구): 번호 body 계약(hit·overlap `item` = 인스턴스 번호), `SetBodyIndex`·`BodyIndex`, `CreateBodies`, overlap 합치기 비용. 컴포넌트 연결은 컴포넌트 세션 CM6a3. PH14a 완료(13.2절 — 시험 `PhysicsIndexedBodyTests.cpp`) | PH9c(번호 body) | 13.5절 |
 | (후속) | 서버 다중 physics system·region 이관(계획 16.5절 — PC07 나머지, 전용 서버 단계), 플랫폼 결정성(PC04·PC08) | | |
 
 PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1–PH3)](07a-StageDetailsPH1-PH3.ko.md), PH4(7.1.10절 이후)는 [PH4](07b-StageDetailsPH4.ko.md), PH5(7.1.15절 이후)는 [PH5](07c-StageDetailsPH5.ko.md), PH6(7.1.20절 이후)는 [PH6](07d-StageDetailsPH6.ko.md), PH7(7.1.31절)은 [PH7](07e-StageDetailsPH7.ko.md)에 있다. PH13은 [12장](12-Heightfield.ko.md)에 설계와 세부를 함께 둔다. PH8은 설계와 세부를 [8장](08-Constraints.ko.md)에 함께 둔다.
@@ -104,6 +104,7 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 122(2026-12-18): PH14a 구현과 리뷰 반영(13.2절 — `SetBodyIndex`·`BodyIndex`·`CreateBodies`, overlap 합치기 훑기 건너뜀. 묶음은 값 검사가 용량보다 먼저, 되돌리기는 받은 차례의 거꾸로, 깨우기는 desc 차례, 같은 원인 Warning은 문구별이고 deformable은 소스별, 준비·임시 목록은 장면이 재사용, 건너뜀은 번호 유일 전제).
 - 개정 121(2026-12-18): PH14 ISM 인스턴스 body 설계와 리뷰 반영(13장 — 엔진 런타임 43장 CM6a3 요구: 번호 body 계약을 인스턴스 번호로 넓힘, `SetBodyIndex`·`BodyIndex`, `CreateBodies` 두 단계·실패면 호출 전 상태, overlap 합치기 훑기 건너뜀, 컴포넌트 연결 규칙(UE 값 틀 `GetBodyInstance()`, `WantsSystemState` 재정의, 부착 weld 거부, 결과 반영 이동 건너뜀, 재구성 hook), 43장 요청(선확보 hook·정정), PMD35–PMD37, 4.5·9.4절 `item` 문구).
 - 개정 120(2026-12-18): PH13d 구현(12.11절 — `CookHeightfieldShape`·`BodyShapeElement::CookedHeightfield`, 복원이 256칸 슬롯 재질 테이블을 닮, 만들기를 `CreateHeightfield`로 떼어 body·쿠킹이 같이 씀, 쿠킹 heightfield의 body·표면 꺼내기, 쿠킹 형상은 원소 공간 원점). 지형 TNR8 — PH13 끝.
 - 개정 119(2026-12-18): PH13c 구현(12.4절 세부·12.10절 — `PhysicsScene::ReplaceHeightfield`, 형상 다시 만들기는 정점 교체와 같은 `ShapeChange::Deform` 길, 없는 부분은 `StaleHandle`, 쿠킹과 소스를 함께 가진 원소는 쿠킹을 뗌). 지형 TNR8.

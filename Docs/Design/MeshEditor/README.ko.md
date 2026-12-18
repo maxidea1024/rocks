@@ -1,12 +1,12 @@
 # 메시 편집기(MeshEditor) 설계
 
-기준일: 2026-12-18, 개정 4. 이 문서는 Rocks Strata의 메시 에셋 편집기(`EditorMesh` 모듈)를 정한다. 다루는 편집기는 정적 메시 편집기(Static Mesh Editor)와 스킨 메시 편집기(Skeletal Mesh Editor)다. 스켈레톤·애니메이션 클립 편집기는 `EditorAnimation`(Strata 9장 묶음 F)이 맡고 이 문서 범위 밖이다.
+기준일: 2026-12-18, 개정 6. 이 문서는 Rocks Strata의 메시 에셋 편집기(`EditorMesh` 모듈)를 정한다. 다루는 편집기는 정적 메시 편집기(Static Mesh Editor)와 스킨 메시 편집기(Skeletal Mesh Editor)다. 스켈레톤·애니메이션 클립 편집기는 `EditorAnimation`(Strata 9장 묶음 F)이 맡고 이 문서 범위 밖이다.
 
 기준은 UE 5.8 `ED/StaticMeshEditor`·`ED/SkeletalMeshEditor`(Persona 위)·`ED/ClothPainter`다. 목표는 UE와 같은 수준으로 메시를 살펴보고 고칠 수 있는 편집기다. 축소하지 않고 단계로 나눈다. 천 패널(천 시뮬레이션 CX9d — 요청 CXR4)이 이 문서의 첫 구현 목표다. 맡을 세션이 없어 물리 세션이 쓴다(2026-12-18 사용자).
 
 UE 근거는 UE 5.8 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약어는 [MaterialEditor](../MaterialEditor/README.ko.md)와 같다(`ED/` = `Engine/Source/Editor/`).
 
-상태: **설계(개정 4)**. 결정은 모두 권장안이다. 다음은 MX1이다(4장).
+상태: **설계(개정 6)**. 결정은 모두 권장안이다. 다음은 MX1이다(4장).
 
 ## 장
 
@@ -38,6 +38,8 @@ UE 근거는 UE 5.8 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약어
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 6 | 2026-12-18 | MX3 구현 리뷰 반영(5장): 만들기도 묶인 섹션 거부, 묶기의 천 LOD 번호 밖은 `ClothEditBind`(UE `Error_NoClothingLod`), 묶기가 본 계층 검증·쓰는 본 번호 다시 구하기, 만들기 설정 이름은 `StringView`, `DeleteCloth` 순서 문구, 되돌리기 assert |
+| 5 | 2026-12-18 | MX3 구현 맞춤(5장): allocator는 메시 Registry 객체 allocator·대상 배열 allocator(인자 없음은 그대로), 기준 본 scratch는 `cloth.lods` allocator, 예산 경고 `count`는 예산 |
 | 4 | 2026-12-18 | MX3 리뷰 반영: `ClothEditContext`(Registry StructRefArray API·Package·Name pool·경고 출력), allocator 인자 없음, `ObjectHandle physicsAsset`, 기존 공용 함수 재사용(`ResolveClothUsedBones`·`ClothReferenceBone`·`PushClothWeightMaps`·`CountClothFixedVertices`), `BindCloth`·`UnbindCloth` 규칙을 UE대로, LOD 만들기는 바인딩을 건드리지 않음·Remove From Mesh 인자, `influenceCount`, 칠한 map 기본 항목, 전환 자료 비움, `disabled`는 LOD 0 대체로 물려받지 않고 켤 때 유효 정보 사본, 쿠킹 머리 섹션 flag와 머리 판 올림, 이름 규칙(None 거부·접미), UE와 다른 점 3.2절 9–11 |
 | 3 | 2026-12-18 | MX3 세부(5장): 함수 API·`ClothEditSource`·섹션 추출(격자 해시 용접·고정밀 가중치·기준 본)·이름 규칙(UE `INVALID_OBJECTNAME_CHARACTERS`)·`ClothEdit*` 진단, 쿠킹 LOD 고르기 공용 함수, `disabled` 쿠킹 키. 고침: 생성 LOD는 쿠킹과 같은 원본(3.2절 8), 정점 색은 8비트 sRGB, 정점 예산은 UE와 같은 에디터 설정 키, Rebuild Asset Parameter Masks는 LOD 사이 옮기기라 MX7 |
 | 2 | 2026-12-18 | Strata 답 반영: MXR1·MXR5는 물리 세션이 Strata 29장·23장을 개정해 구현(스펙 diff는 Strata 확인), MXR4는 `EditorViewport`로 정해짐(37장 STD189·STD191·STD192 — MXD7·MXD12 글 고침), MXR3은 ST9b4 때 39장 개정 |
