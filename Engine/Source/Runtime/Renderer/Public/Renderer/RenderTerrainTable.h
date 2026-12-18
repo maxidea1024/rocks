@@ -1,7 +1,9 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
+#include <Core/Math/IntVector.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <RenderData/RenderTerrainDesc.h>
@@ -14,6 +16,20 @@ class RenderMaterialTable;
 
 // GPU 행이 없는 지형 component의 표시다(GpuScene NoGpuSceneRow와 같은 값).
 inline constexpr uint32 NoTerrainGpuRow = NoGpuSceneRow;
+// LOD 격자 칸이 없는(그리지 않는) 행의 표시다.
+inline constexpr uint32 NoTerrainLodCell = NumericLimits<uint32>::Max();
+// view LOD 블록 칸 수 상한이다(넘는 그룹은 그리지 않고 Error — 격자 좌표가 지나치게 흩어진
+// 값을 막는다).
+inline constexpr uint32 TerrainMaxLodCells = 1u << 24;
+
+// LOD 그룹 격자 하나다(UE FLandscapeRenderSystem — LandscapeKey마다 Min·Size). 칸 번호 = offset +
+// (y − min.y) × size.x + (x − min.x)다(45.2.7절).
+struct TerrainLodGroup {
+    uint64 key = 0;
+    IntVec2 min;
+    IntVec2 size;
+    uint32 offset = 0;
+};
 
 // 장면 지형 테이블이다(Docs/Design/Renderer 45.2.3절 TNR1 — UE FScene의 지형 component proxy 등록
 // 몫). decal 테이블(RenderDecalTable)과 같은 slot handle 규칙으로 SceneChangeList의 지형 제거 →
@@ -89,10 +105,32 @@ public:
         return contractViolations_;
     }
 
+    // LOD 그룹(키 오름차순)과 view LOD 블록 칸 수다(45.2.7절 — Apply 끝에 다시 만든다).
+    Span<const TerrainLodGroup> LodGroups() const noexcept {
+        return lodGroups_.View();
+    }
+
+    uint32 LodCellCount() const noexcept {
+        return lodCellCount_;
+    }
+
+    // 행의 LOD 격자 칸이다(그리지 않으면 NoTerrainLodCell — 죽은 행, 같은 칸의 뒤 행, 칸 상한을
+    // 넘은 그룹).
+    uint32 LodCell(uint32 row) const noexcept {
+        return row < lodCells_.Size() ? lodCells_[row] : NoTerrainLodCell;
+    }
+
+    // 행의 LOD 그룹 번호다(LodCell이 NoTerrainLodCell이면 뜻 없음).
+    uint32 LodGroupOf(uint32 row) const noexcept {
+        return row < lodGroupOf_.Size() ? lodGroupOf_[row] : 0u;
+    }
+
     // desc가 렌더러 계약에 맞는지 본다(맞으면 null, 아니면 이유 문자열 — 영어 상수): 값이 유한하고,
-    // subsection 배치가 UE 규칙(subsection 칸 수 2^n − 1 ≤ 255, subsection 수 1 또는 2, component
-    // 칸 수 = subsection 칸 수 × subsection 수)이고, heightmap이 있고, lastLodIndex가 subsection
-    // 정점 수의 LOD 범위 안이고, lodToMaterial 수가 lastLodIndex + 1이며 모두 머티리얼 목록 안을
+    // subsection 배치가 UE 규칙(subsection 칸 수 7·15·31·63·127·255, subsection 수 1 또는 2,
+    // component 칸 수 = subsection 칸 수 × subsection 수)이고, 격자 좌표·시작 칸이 ±2^24 안이고,
+    // heightmap이 있고, lastLodIndex가 subsection 정점 수의 LOD 범위 안이고, 강제 LOD는 없거나
+    // lastLodIndex와 같고(UE가 강제 LOD를 마지막 LOD로 둔다), LOD 화면 크기가 UE 불변식(LOD0² >
+    // LOD1², 분포² > 1)을 지키고, lodToMaterial 수가 lastLodIndex + 1이며 모두 머티리얼 목록 안을
     // 가리킨다. 머티리얼이 살아 있는지는 Apply가 본다.
     static const char* ValidateDesc(const TerrainRenderDesc& desc) noexcept;
 
@@ -110,6 +148,8 @@ private:
         uint32 gpuRow = NoTerrainGpuRow;
         // GPU 행 값 교체가 실패해 다음 Apply가 다시 올린다.
         bool gpuDirty = false;
+        // 같은 LOD 칸 Error를 이미 냈다(칸을 얻으면 지운다 — Error는 겹치는 동안 한 번).
+        bool sharedCellReported = false;
         bool alive = false;
     };
 
@@ -124,12 +164,21 @@ private:
     static Result<void> CopyDesc(Row& row, const TerrainRenderDesc& desc) noexcept;
     // 행의 GPU 행을 잡거나 바꾼다(모자라면 NoTerrainGpuRow로 기다린다).
     static void SyncGpuRow(Row& row, GpuScene& gpuScene) noexcept;
+    // LOD 그룹·칸을 다시 만든다. 할당 실패면 그룹을 비우고(그리지 않는다) Error, 다음 Apply가 다시
+    // 만든다.
+    void RebuildLodGroups() noexcept;
 
     Allocator* allocator_;
     Array<Row> rows_;
     uint32 liveCount_ = 0;
     uint32 waitingCount_ = 0;
     uint64 contractViolations_ = 0;
+    Array<TerrainLodGroup> lodGroups_;
+    // 행마다 칸·그룹 번호다(RebuildLodGroups가 rows_ 크기로 맞춘다).
+    Array<uint32> lodCells_;
+    Array<uint32> lodGroupOf_;
+    uint32 lodCellCount_ = 0;
+    bool lodGroupsDirty_ = false;
 };
 
 } // namespace rocks::render
