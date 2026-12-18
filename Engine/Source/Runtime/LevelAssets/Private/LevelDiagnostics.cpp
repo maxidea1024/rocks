@@ -45,6 +45,8 @@ AssetDiagnosticCode LevelDiagnosticAssetCode(LevelDiagnosticCode code) noexcept 
         return AssetDiagnosticCode::DuplicateWorldSettings;
     case LevelDiagnosticCode::WorldSettingsNotFirst:
         return AssetDiagnosticCode::WorldSettingsNotFirst;
+    case LevelDiagnosticCode::LevelScriptCollider:
+        return AssetDiagnosticCode::LevelScriptCollider;
     }
 
     return AssetDiagnosticCode::None;

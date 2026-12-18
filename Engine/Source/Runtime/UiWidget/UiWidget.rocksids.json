@@ -848,6 +848,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::ListViewWidget::rowHeightMode_",
+      "id": "91fe33101dee483b98f1362a9ff5ac0a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::ListViewWidget::rowHeight_",
       "id": "455d8046c2454219a54a20afecbde138",
       "aliases": [],
@@ -3993,6 +4000,13 @@
       "kind": "type",
       "name": "rocks::ui::WidgetHorizontalAlignment",
       "id": "1786e8db063b48f2806b650e82743c9e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetListRowHeightMode",
+      "id": "05ee8e40f00740e38cfc3f4a1de42322",
       "aliases": [],
       "retired": false
     },

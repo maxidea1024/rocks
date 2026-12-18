@@ -5,7 +5,6 @@
 
 #include "PrefabArchetypeFinish.h"
 #include "PrefabBodyNodes.h"
-#include "PrefabGraphStage.h"
 #include <Base/Guid.h>
 #include <Core/Algorithms.h>
 #include <Core/Containers/HashSet.h>
@@ -16,6 +15,7 @@
 #include <Object/ObjectRegistryOptions.h>
 #include <Platform/Atomics.h>
 #include <Prefab/PrefabAlias.h>
+#include <Prefab/PrefabGraphStage.h>
 #include <Prefab/PrefabLimits.h>
 #include <World/Actor.generated.h>
 #include <World/LevelSaveChecks.h>
@@ -163,7 +163,7 @@ public:
 
 private:
     // 편집기 원형 부분 그래프를 함께 올린다(16.38.1절 E5·E7).
-    using WorldBodyStagePtr = UniquePtr<prefab_graph_stage::PrefabGraphStage>;
+    using WorldBodyStagePtr = UniquePtr<PrefabGraphStage>;
 
     AssetId Asset() const noexcept {
         return editor_.Asset();

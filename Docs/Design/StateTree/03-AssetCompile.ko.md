@@ -26,7 +26,7 @@ UE 원본:
 - 위치 `Engine/Source/Runtime/StateTree/`, 이름공간 `rocks`, 로그 범주 `LogStateTree`, unity on.
 - 공개 의존: `ObjectRuntime`·`AssetRuntime`·`Tags`(1.2절). private 의존은 처음 쓰는 단계가 넣는다(`EngineAssets`는 에셋 로드 SR6).
 - 등록 함수 `RegisterStateTreeTypes(ModuleRegistration&)`(생성 `rocks::generated::StateTree::RegisterModuleTypes`), 식별자 명세 `StateTree.rocksids.json`.
-- 시험 fixture 모듈 `StateTreeTestFixtures`(Developer, 헤더만 — EngineTests만 의존, AI `AiTestFixtures`와 같다). 시험 노드(결과·tick·instance data를 정할 수 있는 task·condition·evaluator)를 둔다.
+- 시험 fixture 모듈 `StateTreeTestFixtures`(Developer — EngineTests만 의존, AI `AiTestFixtures`와 같다. 소스는 모듈 진입점과 노드 본문이다 — 3.12절). 시험 노드(결과·tick·instance data를 정할 수 있는 task·condition·evaluator)를 둔다.
 
 ### 3.3 enum과 handle
 
@@ -166,14 +166,14 @@ UE 원본:
 5. **전환과 enter condition**(`CreateStateTransitions`): 상태 번호 순으로 상태마다 enter condition(노드 배열에 이어 붙임) → 전환마다 [압축 전환 → 그 condition]이다.
    - enter condition 중 실행 condition의 `ShouldCallStateChangeEvents()`가 하나라도 참이면 상태 표지 `hasStateChangeConditions`(UE 1458–1470).
    - 빈 전환 참조는 Warning `State Tree ({Asset}) state ({State}) has a missing transition` 뒤 건너뛴다(UE struct 배열에는 빈 원소가 없다). 같은 전환 객체가 두 자리에 나오면 Error `State Tree ({Asset}) transition ({Transition}) is used twice`.
-   - 전환: trigger·우선순위·변화 규칙·켜기·지연을 옮긴다. 처리 순서는 UE 그대로다: 지연 옮기기 → 선택 방식 TryFollowTransitions 상태의 지연 전환 Warning `Transition to '{Target}' with delay will be ignored during state selection.`(완료 계열도 지우기 전이라 Warning이 난다) → 완료 계열 trigger(OnStateCompleted·Succeeded·Failed)는 우선순위 None·지연 지우기, 대상 None이면 Error `State completion transition to '{Target}' must have transition to valid state, 'None' not accepted.`. 3.5절 SR1 규칙 때문에 SR1에서 지연이 남는 것은 완료 계열뿐이다.
+   - 전환: trigger·우선순위·변화 규칙·켜기·지연을 옮긴다. 처리 순서는 UE 그대로다: 지연 옮기기 → 선택 방식 TryFollowTransitions 상태의 지연 전환 Warning `Transition to '{Target}' with delay will be ignored during state selection.`(완료 계열도 지우기 전이라 Warning이 난다. UE 1650–1654처럼 `delayTransition` 표지만 보므로 지연 값이 0이어도 난다) → 완료 계열 trigger(OnStateCompleted·Succeeded·Failed)는 우선순위 None·지연 지우기, 대상 None이면 Error `State completion transition to '{Target}' must have transition to valid state, 'None' not accepted.`. 3.5절 SR1 규칙 때문에 SR1에서 지연이 남는 것은 완료 계열뿐이다.
    - 대상 풀기(UE `ResolveTransitionStateAndFallback`): GotoState는 id로 찾고(없으면 Error `Failed to resolve transition to state '{Target}'.`, 대상 선택 방식 None이면 Error `The target State '{Target}' is not selectable, it's selection behavior is set to None.`, 편집 뿌리가 다르면 Warning `Target state '{Target}' is in different subtree. Verify that this is intentional.`), Parent는 편집 부모(없으면 — 맨 위 상태 — Error `Failed to resolve transition, there's no selectable parent state.`), NextState·NextSelectableState는 편집 부모의 자식 중 자기 뒤에서 켜져 있고 선택 방식이 None이 아닌 첫 형제(없거나 맨 위 상태면 Error `Failed to resolve transition, there's no selectable next state.`), NextParent·NextSelectableParent는 편집 부모의 그런 다음 형제(없으면 Error `Failed to resolve transition, there's no selectable next state for the parent state.`), Succeeded·Failed는 특별 handle, None은 무효 handle이다. 형제 찾기는 빈 자식 참조를 건너뛴다(UE `GetNextSelectableSiblingState`는 null 자식을 역참조한다). NextSelectable 둘은 fallback NextSelectableSibling, 나머지는 None.
    - 상태 표지: 켜진 전환의 trigger로 `hasTickTriggerTransitions`·`hasCompletedTriggerTransitions`·`hasSucceededTriggerTransitions`·`hasFailedTriggerTransitions`를 모은다(event·delegate 표지는 SR3).
    - 상태 하나의 enter condition·전환·전환 하나의 condition 수는 255 이하(uint8 — 넘으면 `CapacityExceeded`).
 6. **condition 식**(`CreateConditions`): 목록 첫 항은 Operand Copy·들여쓰기 0, 나머지는 자기 `expressionOperand`, 들여쓰기는 [0, `MaxExpressionIndent`(4)]로 자른다(UE `Clamp`). `DeltaIndent` = 다음 항 들여쓰기 − 자기 들여쓰기(마지막은 0까지).
    - 빈 condition 참조는 Error `State Tree ({Asset}) state ({State}) has a missing condition`과 `InvalidArgument`다. UE도 빈 condition은 `CreateNode`가 null이라 컴파일이 실패한다(`Failed to create state enter condition.`·`Failed to create condition for transition to '%s'.`). 건너뛰면 식의 들여쓰기가 다시 계산돼 뜻이 조용히 바뀐다.
    - 편집 값 Copy는 Error `State Tree ({Asset}) condition ({Node}) uses the Copy operand`다(UE는 Hidden 값이라 편집기가 막는다. 실행기는 첫 항이 아닌 Copy를 "앞 결과 대체"로 정의한다 — 데이터로 들어온 경우를 막는다).
-   - Multiply는 consideration 전용이라 condition에서 Error `State Tree ({Asset}) condition ({Node}) uses the Multiply operand`다(UE 실행기 `TestAllConditions`는 `checkf(false, "Unhandled operand")`로 멈춘다 — Shipping에서는 값이 그대로다).
+   - Multiply는 consideration 전용이라 condition의 첫 항이 아닌 자리에서 Error `State Tree ({Asset}) condition ({Node}) uses the Multiply operand`다(UE 실행기 `TestAllConditions`는 `checkf(false, "Unhandled operand")`로 멈춘다 — Shipping에서는 값이 그대로다). 첫 항은 편집 값과 상관없이 Copy라 Multiply여도 Error가 아니다(UE도 첫 항 편집 값을 보지 않는다).
    - ForcedTrue·ForcedFalse는 그대로 옮긴다(UE Info 로그는 들이지 않는다).
 7. **노드 하나 만들기**(`CreateNode`·`CreateTask`·`CreateEvaluator`): 노드 번호를 주고(16 bit — 넘으면 `CapacityExceeded`), `CreateRuntimeNode`를 부른다(실패는 Error `State Tree ({Asset}) node ({Node}) can't be created: {Error}`와 그 오류). 실행 노드 종류가 자리와 다르면 Error `... created a runtime node of another kind`와 `InvalidArgument`. instance 기본값이 있으면 template 기본값 표에 복사한다(3.8절). 노드 하나가 두 자리에 나오면 Error `State Tree ({Asset}) node ({Node}) is used twice`.
 8. **id와 이름 표**: 상태 id → handle, 노드 id → 번호, 전환 id → 번호(UE `IDToStateMappings` 등 — 기록 전환·debugger). 상태·전환·노드 id가 비었거나 에셋 안에서 겹치면 Error `State Tree ({Asset}) {Kind} ({Name}) has an empty id`·`... id {Id} is used twice`와 `InvalidArgument`다(SRD20 — 기록 전환이 다른 process에서 같은 대상을 가리켜야 하고, binding 원천 id(SR2)가 하나를 가리켜야 한다).
@@ -213,7 +213,7 @@ UE 원본:
 - **condition 자리**(`EvaluationScopeInstanceData`): UE 5.8 기본(`bEnableConditionWithEvaluationScopeInstanceData` 참)처럼 condition instance data는 평가하는 동안만 산다. 번호 = 지금까지의 평가 범위 자리 수이고 instance가 없으면 자리가 없다. 평가 범위 버퍼(식 하나의 크기·정렬 합 — enter condition 목록·전환마다)는 SR1b 실행기가 쓴다.
 
 `StateTreeInstanceData`(`StateTree/StateTreeInstanceData.h`): 컴포넌트가 가진 실행 상태다(1.3절). SR1a는 만들기·소멸과 전역 자리만 둔다.
-- `StateTreeInstanceData(Allocator&)`, `Initialize(SharedPtr<const StateTreeTemplate>) → Result<void>`(전역 자리를 기본값 복사로 만든다 — 실패하면 만든 것을 소멸하고 그 오류), `Reset()`(모든 자리 소멸·template 놓기).
+- `StateTreeInstanceData(Allocator&)`, `Initialize(SharedPtr<const StateTreeTemplate>) → Result<void>`(SR1a: 전역 자리를 기본값 복사로 만든다 — 실패하면 만든 것을 소멸하고 그 오류. SR1b부터 template만 쥐고 전역 자리는 Start가 만든다 — 4.3절·SRD25), `Reset()`(모든 자리 소멸·template 놓기).
 - 활성 자리·활성 상태·frame·완료 상태는 SR1b가 더한다.
 - 자리 값 접근은 `StateTreeDataHandle`로 한다(`GetMutable(handle) → void*`, 형식 확인 `TypeOf(handle)`).
 - 자리 저장은 기본값 표처럼 `{ TypeLease, 값 byte }`이고 InstancedStruct가 아니다(매개변수 자리 `StateTreeCompactParameters`는 묶음을 담아 InstancedStruct에 넣을 수 없다 — 2.3절).
@@ -230,14 +230,14 @@ UE 원본:
 
 | 시험 | 내용 |
 |---|---|
-| `StateTreeCompile_StateOrder` | 전위 번호·부모·자식 범위·다음 형제·깊이·frame, 꺼진 상태도 번호, 빈 자식·맨 위 Warning, 두 번 나온 상태·순환 Error(둘째 차례로 가지 않음), Subtree 자식을 거친 순환과 두 부모 아래 Subtree(Unsupported와 reached twice Error가 함께 나고 끝남), 깊이 8 Error, 뿌리 없음 |
+| `StateTreeCompile_StateOrder` | 전위 번호·부모·자식 범위·다음 형제·깊이·frame, 꺼진 상태도 번호, 빈 자식·맨 위 Warning, 두 번 나온 상태·순환 Error(둘째 차례로 가지 않음), Subtree 자식을 거친 순환과 두 부모 아래 Subtree(Unsupported와 reached twice Error가 함께 나고 끝남), 깊이 8 Error, 한 단계의 서로 다른 Error는 첫 코드를 돌려줌, 뿌리 없음 |
 | `StateTreeCompile_NodeOrder` | 노드 번호(evaluator → 전역 task → 상태 task(상태 순) → 상태마다 enter condition → 전환 condition), 데이터 handle, 노드 id 표, 두 자리 노드·두 자리 전환 Error, 빈 evaluator·전역 task·task·전환 Warning |
 | `StateTreeCompile_InstanceLayout` | 상태별 첫 자리(부모 다음)·매개변수 자리·task 자리, instance 없는 상태 task가 자리를 차지함, instance 없는 evaluator가 다음 번호를 당김, 전역 자리 수, 기본값 복사(노드 필드 값), 강한 참조 멤버(복사 op 없음) Error |
 | `StateTreeCompile_CompletionMask` | task 수·완료 제외·꺼진 task·빈 상태(자기 bit가 task bit 위), 전역 task 0개도 bit 0을 쓰고 뿌리가 bit 1에서 시작, 32 bit 넘김(다음 mask·끝 bit), frame mask 수, 전역 task 33개 Error, task 32개 모두 완료 제외(33 bit) Error |
-| `StateTreeCompile_Transitions` | 대상 종류 8개 풀기와 fallback, 맨 위 상태의 Parent·Next* Error, 빈 형제 건너뜀, 완료 trigger 우선순위 None·지연 지움·None 대상 Error, TryFollowTransitions 상태의 완료 전환 지연 Warning(지우기 전), 선택 방식 None 대상 Error, 다른 subtree Warning, 상태 표지 |
-| `StateTreeCompile_ConditionExpression` | 첫 항 Copy·들여쓰기 자르기·DeltaIndent, 빈 condition Error(enter·전환), Copy·Multiply 편집 값 Error, 평가 방식 옮김, `hasStateChangeConditions` |
+| `StateTreeCompile_Transitions` | 대상 종류 8개 풀기와 fallback, 맨 위 상태의 Parent·Next* Error, 빈 형제 건너뜀, 완료 trigger 우선순위 None·지연 지움·None 대상 Error, TryFollowTransitions 상태의 완료 전환 지연 Warning(지우기 전·지연 값 0 포함), 꺼진 상태로 GotoState 허용, 선택 방식 None 대상 Error, 다른 subtree Warning, 상태 표지 |
+| `StateTreeCompile_ConditionExpression` | 첫 항 Copy·들여쓰기 자르기·DeltaIndent, 빈 condition Error(enter·전환), Copy·Multiply 편집 값 Error(첫 항 Multiply는 무시), 평가 방식 옮김, `hasStateChangeConditions` |
 | `StateTreeCompile_Unsupported` | SR1이 받지 않는 종류(맨 위·자식 Subtree 포함)·선택 방식·trigger·완료 계열 아닌 지연의 `Unsupported` Error(값마다) |
-| `StateTreeCompile_Failures` | 노드 만들기 실패 전파·빈 포인터·다른 종류, 실패 뒤 실행 노드 누수 없음, 상태·전환·노드 id 빈 값·중복 Error |
+| `StateTreeCompile_Failures` | 노드 만들기 실패 전파·빈 포인터·다른 종류, 실패 뒤 실행 노드 누수 없음, 상태·전환·노드 id 빈 값·중복 Error, 읽지 못하는 노드 이름(다른 name pool)은 그 오류로 실패, 모든 자리의 할당 실패 전파·누수 없음 |
 | `StateTreeCompile_Limits` | 상태 수 0xFFFC 받음·넘으면 Error(특별 값 충돌 없음) — 큰 시험은 생성 도우미로 |
 | `StateTreeCompile_Deterministic` | 같은 에셋 두 번 만들기의 번호·표가 같음, 패키지 왕복 뒤에도 같음 |
 | `StateTreeInstanceData_GlobalSlots` | Initialize가 전역 자리를 기본값으로 만들고 Reset이 소멸(생존 수), 만들기 실패 뒤 소멸 |
@@ -255,3 +255,16 @@ SR4 시험 예정(지금 규칙만 정함): 둘째 차례 순서(형제 Subtree 
 | SRD19 | 번호 규칙은 UE 그대로(상태 전위와 둘째 차례·노드 순서·자리 종류별 번호)이고 condition instance는 평가 범위다(UE 5.8 기본) | 기록 전환·debugger 번호가 UE와 같은 뜻이다. 결정성(SRD2 (3)) |
 | SRD20 | 상태·전환·노드의 중복 사용, id 빈 값·중복, 빈 condition, 편집 값 Copy·condition Multiply는 컴파일 Error다. 빈 evaluator·task·전환·자식은 Warning 뒤 건너뛴다 | UE는 편집기가 막거나(Copy·중복) 컴파일이 실패하거나(빈 condition) assert한다(Multiply). Rocks는 데이터가 다른 길로도 들어온다(도구·import). 빈 칸 건너뛰기는 UE와 같은 결과이고 Warning만 더한다 |
 | SRD21 | UE 결함 둘을 고친다: 상태 번호가 특별 handle 값과 겹치지 않게 상한 0xFFFC, 완료 bit가 32를 넘는 상태는 Error | UE는 둘 다 검사가 없어 잘못된 handle·mask 0이 된다 |
+
+### 3.12 SR1a 구현 결정
+
+- **fixture 모듈 소스**: `InstanceDefaults`의 `Of(instance)`가 instance struct의 생성 헤더(`GeneratedType<T>`)를 필요로 하고, 손으로 쓴 공개 헤더는 형식별 생성 헤더를 include하지 않는다. 그래서 노드 본문(`CreateRuntimeNode`·`InstanceDefaults`)은 fixture 모듈 `.cpp`에 두고 모듈 진입점을 둔다(`WorldTestFixtures`와 같다). 시험 노드: `TestTask`·`TestTaskNoInstance`·`TestStrongTask`(강한 참조 instance `TestStrongInstanceData` — 3.8절 Error)·`TestCondition`(`hasInstance`·`stateChangeEvents`)·`TestEvaluator`·`TestEvaluatorNoInstance`. 공통 칸 `failCreate`(InvalidArgument)·`returnNull`(빈 포인터 성공)·`wrongKind`(다른 종류 실행 노드)·`liveCounter`.
+- **컴파일러 파일**: `StateTreeCompiler`(rocks 이름공간 클래스 — template·실행 노드·빌드 문맥의 friend)를 `Private/StateTreeCompilerInternal.h`에 선언하고 본문을 셋으로 나눈다 — `StateTreeCompiler.cpp`(순서·상태·id 표·이름), `StateTreeCompilerNodes.cpp`(evaluator·전역 task·상태 task·노드 하나·완료 mask), `StateTreeCompilerTransitions.cpp`(enter condition·전환·condition 식).
+- **오류 흐름**: 데이터 오류는 로그하고 첫 코드를 기억한 뒤 단계를 이어 가고, 단계 끝에서 실패한다(3.7절). 이어 갈 번호가 없는 상한(상태 0xFFFC·노드 0xFFFF·전환 0xFFFF·기본값 표 0xFFFF)과 할당·빌리기 실패는 바로 멈춘다. 상한으로 멈출 때도 반환 오류는 기억한 첫 코드다.
+- **상한 추가**: 기본값 표 번호(`StateTreeIndex16`)와 전환 번호(`FindTransition`)가 16 bit라 넘으면 Error `State Tree ({Asset}) has more than {Limit} instance defaults`·`... transitions`와 `CapacityExceeded`다(UE도 같은 16 bit 번호를 쓴다). 목록 상한(3.7절 5 — uint8 칸)은 `State Tree ({Asset}) {Where} has more than {Limit} conditions`·`... transitions`다.
+- **상태 자리 수**: 매개변수 하나 + task(≤ 32)라 255를 넘을 수 없다(SR3 필요 event 자리를 더해도). 3.7절 4의 "자리 수 > 255는 `CapacityExceeded`"는 실행 검사 대신 정적 확인(`static_assert`)으로 둔다.
+- **진단 자리 문구**: `{Where}`는 `state (이름)`·`state (이름) transition (객체 이름)`·`global tasks`다. 상태 이름은 `name`(비면 객체 이름), 전환은 객체 이름이다. UE 문구를 옮긴 전환 진단은 `State Tree ({Asset}) {Where}: <UE 문구>`다.
+- **시험 파일**: 3.10절 시험을 셋으로 나눈다 — `StateTreeCompileTests.cpp`(StateOrder·NodeOrder·InstanceLayout·CompletionMask·Limits), `StateTreeCompileTransitionTests.cpp`(Transitions·ConditionExpression·Unsupported·Failures — 할당 실패 전 자리 누수 없음 포함), `StateTreeAssetTests.cpp`(Deterministic·InstanceData_GlobalSlots·PackageRoundTrip). 공용은 `StateTreeTestSupport.h`(로그 기록·생존 블록을 세는 실패 allocator·트리 만들기)와 기대 문구 `StateTreeCompileMessages.h`다.
+- **실행 노드 기반 생성자**: `StateTreeRuntimeNode` 생성자는 private이고 종류 기반 셋(`StateTreeRuntimeTask`·`StateTreeRuntimeCondition`·`StateTreeRuntimeEvaluator`)만 friend다. 그래서 `Kind()`와 실제 형식이 늘 맞아 컴파일러가 종류를 확인한 뒤 그 기반으로 바꿀 수 있다.
+- **노드 이름**: 노드 이름은 실행 데이터(template 글자 표)라 이름 풀이(name pool 없음·lease 실패)나 할당이 실패하면 컴파일이 그 오류로 실패한다. 진단 문구의 이름은 실패하면 `(unknown name)`으로 남는다(진단은 결과를 바꾸지 않는다). 진단 자리 문구는 로그할 때만 만든다.
+- **instance data 소멸**: `Reset`·`Initialize` 실패는 자리를 역순 소멸하고 저장소까지 놓는다(`Array::Empty`).

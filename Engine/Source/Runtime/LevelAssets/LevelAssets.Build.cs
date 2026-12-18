@@ -17,8 +17,10 @@ public sealed class LevelAssets : EngineModuleRules
 
     // ObjectRuntime for the reflected classes and references, ObjectSerialization for the graph stages in the public header,
     // AssetRuntime for the Asset base and BulkDataRef, World for LevelSaveConfig and the level types the body encoding reads, WorldBody for
-    // the shared body tables, codec and decode stages.
-    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "ObjectSerialization", "AssetRuntime", "World", "WorldBody"];
+    // the shared body tables, codec and decode stages, StaticLighting for the LevelLightingData type of the lightingData field (Ignis
+    // section 14.6.7).
+    protected override string[] PublicDependencies =>
+        ["Core", "ObjectRuntime", "ObjectSerialization", "AssetRuntime", "World", "WorldBody", "StaticLighting"];
 
     // EngineAssets for the engine AssetManager the LevelLoader world subsystem binds to, Task for the worker validation and TraceCapture
     // for the load stage measurement (section 3.3).

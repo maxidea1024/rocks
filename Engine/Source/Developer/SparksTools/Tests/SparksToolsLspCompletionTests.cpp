@@ -535,6 +535,7 @@ CollisionChannel 13 5CollisionChannel | enum Rocks.CollisionChannel
 Component 7 5Component | class Rocks.Component
 Connection 7 5Connection | class Rocks.Connection
 DataAsset 7 5DataAsset | class Rocks.DataAsset
+Dial 7 5Dial | class Rocks.Dial : Rocks.Gauge
 Error 13 5Error | enum Rocks.Error
 Gauge 7 5Gauge | class Rocks.Gauge : Rocks.Component
 HandleBase 7 5HandleBase | class Rocks.HandleBase
@@ -552,6 +553,8 @@ ScriptableComponent 7 5ScriptableComponent | class Rocks.ScriptableComponent : R
 SoundAsset 7 5SoundAsset | class Rocks.SoundAsset
 SpawnParams 22 5SpawnParams | struct Rocks.SpawnParams
 SphereComponent 7 5SphereComponent | class Rocks.SphereComponent : Rocks.PrimitiveComponent
+Squeezable 8 5Squeezable | interface Rocks.Squeezable : Rocks.Interactable
+Tarable 8 5Tarable | interface Rocks.Tarable
 Widget 7 5Widget | class Rocks.Widget
 WidgetController 7 5WidgetController | class Rocks.WidgetController
 World 7 5World | class Rocks.World
@@ -778,6 +781,7 @@ Kit 9 3Kit | import Tools.Kit
 Actor 7 5Actor | class Rocks.Actor
 Character 7 5Character | class Rocks.Character : Rocks.Pawn
 DataAsset 7 5DataAsset | class Rocks.DataAsset
+Dial 7 5Dial | class Rocks.Dial : Rocks.Gauge
 Gauge 7 5Gauge | class Rocks.Gauge : Rocks.Component
 LevelScript 7 5LevelScript | class Rocks.LevelScript : Rocks.Actor
 Pawn 7 5Pawn | class Rocks.Pawn : Rocks.Actor
@@ -788,8 +792,11 @@ WorldService 7 5WorldService | class Rocks.WorldService
 Kit 9 3Kit | import Tools.Kit
 Interactable 8 5Interactable | interface Rocks.Interactable
 Pressable 8 5Pressable | interface Rocks.Pressable : Rocks.Interactable
+Squeezable 8 5Squeezable | interface Rocks.Squeezable : Rocks.Interactable
+Tarable 8 5Tarable | interface Rocks.Tarable
 == base list skips the class itself
 DataAsset 7 5DataAsset | class Rocks.DataAsset
+Dial 7 5Dial | class Rocks.Dial : Rocks.Gauge
 == import
 Lib 9 2Lib | import Lib
 Shared 9 2Shared | import Shared
@@ -803,6 +810,7 @@ Util 9 2Util | import Shared.Util
 Actor 7 5Actor | class Rocks.Actor
 Character 7 5Character | class Rocks.Character : Rocks.Pawn
 DataAsset 7 5DataAsset | class Rocks.DataAsset
+Dial 7 5Dial | class Rocks.Dial : Rocks.Gauge
 Gauge 7 5Gauge | class Rocks.Gauge : Rocks.Component
 LevelScript 7 5LevelScript | class Rocks.LevelScript : Rocks.Actor
 Pawn 7 5Pawn | class Rocks.Pawn : Rocks.Actor
@@ -812,6 +820,8 @@ WorldService 7 5WorldService | class Rocks.WorldService
 == core: base list later
 Interactable 8 5Interactable | interface Rocks.Interactable
 Pressable 8 5Pressable | interface Rocks.Pressable : Rocks.Interactable
+Squeezable 8 5Squeezable | interface Rocks.Squeezable : Rocks.Interactable
+Tarable 8 5Tarable | interface Rocks.Tarable
 == core: attribute
 authorityOnly 14 1authorityOnly | @authorityOnly
 edit 14 1edit | @edit

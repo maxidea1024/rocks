@@ -80,6 +80,62 @@ MorphDelta MorphDeltaOf(VertexInputAttributes input, bool previous) {
 }
 #endif
 
+#if STATIC_MESH_CLOTH
+// 천 결과 정점 하나의 quad 수(현재 — 위치·기저)와 quad 하나의 uint 수다(Renderer ClothRecords.h).
+static const uint ClothVertexCurrentQuads = 3u;
+static const uint ClothVertexQuadUints = 4u;
+
+float4 ClothVertexLoad4(uint quad) {
+    const uint element = quad * ClothVertexQuadUints;
+    return asfloat(uint4(sceneResources_clothVertices.Load(int(element)),
+                         sceneResources_clothVertices.Load(int(element + 1u)),
+                         sceneResources_clothVertices.Load(int(element + 2u)),
+                         sceneResources_clothVertices.Load(int(element + 3u))));
+}
+
+// 이 정점의 천 결과 첫 quad다(38.5e절 RS12e). 레코드 묶음 머리 w가 천 머리(정수값 float — 현재 첫 quad, 이전 첫
+// quad, 섹션 첫 정점, 이전 stride quad 수)를 가리킨다. w가 음수면(그 섹션 천 결과 없음 — skin만) 0번 quad를
+// 읽고(천 결과 buffer는 늘 quad 셋 이상 — 범위 밖 읽기 없음) has가 거짓이다. 호출자는 곱하지 않고 고른다(버린
+// 작업의 초기화 안 된 값이 NaN이어도 섞이지 않는다).
+uint ClothVertexQuadOf(VertexInputAttributes input, bool previous, out bool has) {
+    const float4 header = SkinDataLoad(MeshDraw.skinRecord);
+    const float4 cloth = SkinDataLoad(uint(max(header.w, 0.0)));
+    const uint local = input.vertexId - uint(cloth.z);
+    const uint quad = previous ? uint(cloth.y) + local * uint(cloth.w) : uint(cloth.x) + local * ClothVertexCurrentQuads;
+    has = header.w >= 0.0;
+    return has ? quad : 0u;
+}
+
+// 천 점 P′(local)과 섞기 무게 w_t다(previous면 이전 — 움직이지 않은 천은 이전 = 현재). w_t가 0이면 skin만이다.
+float4 ClothPositionOf(VertexInputAttributes input, bool previous) {
+    bool has = false;
+    const uint quad = ClothVertexQuadOf(input, previous, has);
+    const float4 value = ClothVertexLoad4(quad);
+    return has ? value : float4(0.0, 0.0, 0.0, 0.0);
+}
+
+// 천 기저(local — 정규화하지 않음)와 섞기 무게다.
+struct ClothBasis {
+    float3 tangentX;
+    float3 tangentZ;
+    float weight;
+};
+
+ClothBasis ClothBasisOf(VertexInputAttributes input) {
+    bool has = false;
+    const uint quad = ClothVertexQuadOf(input, false, has);
+    const float3 zero = float3(0.0, 0.0, 0.0);
+    const float weight = ClothVertexLoad4(quad).w;
+    const float3 tangentX = ClothVertexLoad4(quad + 1u).xyz;
+    const float3 tangentZ = ClothVertexLoad4(quad + 2u).xyz;
+    ClothBasis basis;
+    basis.weight = has ? weight : 0.0;
+    basis.tangentX = has ? tangentX : zero;
+    basis.tangentZ = has ? tangentZ : zero;
+    return basis;
+}
+#endif
+
 float3 SkinApplyPosition(SkinBlendColumns blend, float3 position) {
     const float4 homogeneous = float4(position, 1.0);
     return float3(dot(homogeneous, blend.column0), dot(homogeneous, blend.column1), dot(homogeneous, blend.column2));

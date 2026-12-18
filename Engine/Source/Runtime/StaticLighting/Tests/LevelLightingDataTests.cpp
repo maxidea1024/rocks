@@ -30,18 +30,19 @@ constexpr uint64 ShadowTexturePackageId = 0x1a14;
 constexpr uint32 DepthBulkId = 1;
 constexpr uint32 IndirectionBulkId = 2;
 constexpr uint32 AmbientBulkId = 3;
-constexpr uint32 ShBulkId = 4;
-constexpr uint32 ShadowingBulkId = 5;
+constexpr uint32 ShadowingBulkId = 4;
+// SH 층 여섯의 bulk id는 이 값부터 차례다(5–10).
+constexpr uint32 ShBulkFirstId = 5;
 
 // 깊이 맵 크기와 byte 수(half float 표본)다.
 constexpr uint32 DepthSizeX = 3;
 constexpr uint32 DepthSizeY = 2;
 constexpr usize DepthBytes = DepthSizeX * DepthSizeY * 2;
 
-// 볼륨 차원이다(indirection 2³ texel, 벽돌 4³ texel).
+// 볼륨 차원이다(indirection 2³ texel, 벽돌 하나 — brickSize 3에 여백 1을 더한 4³ texel).
 constexpr int32 IndirectionExtent = 2;
 constexpr int32 BrickExtent = 4;
-constexpr int32 BrickSize = 4;
+constexpr int32 BrickSize = 3;
 constexpr usize IndirectionTexels = 8;
 constexpr usize BrickTexels = 64;
 
@@ -72,7 +73,7 @@ struct LightingBulk {
     BulkDataRef depth;
     BulkDataRef indirection;
     BulkDataRef ambient;
-    BulkDataRef sh;
+    BulkDataRef sh[VolumeLightmapShLayerCount];
     BulkDataRef shadowing;
 };
 
@@ -89,7 +90,10 @@ LightingBulk FakeLightingBulk() noexcept {
     bulk.depth = FakeBulk(DepthBulkId, DepthBytes);
     bulk.indirection = FakeBulk(IndirectionBulkId, IndirectionTexels * FourByteTexel);
     bulk.ambient = FakeBulk(AmbientBulkId, BrickTexels * FourByteTexel);
-    bulk.sh = FakeBulk(ShBulkId, BrickTexels * FourByteTexel);
+    for (uint32 index = 0; index < VolumeLightmapShLayerCount; ++index) {
+        bulk.sh[index] = FakeBulk(ShBulkFirstId + index, BrickTexels * FourByteTexel);
+    }
+
     bulk.shadowing = FakeBulk(ShadowingBulkId, BrickTexels * OneByteTexel);
     return bulk;
 }
@@ -211,7 +215,10 @@ bool FillVolumes(LevelLightingData& data, Allocator& allocator, const LightingBu
     volume.brickSize = BrickSize;
     volume.brickDataDimensions = IntVec3(BrickExtent, BrickExtent, BrickExtent);
     volume.ambientVector = LayerOf(graphics::PixelFormat::RG11B10Ufloat, bulk.ambient);
-    volume.shCoefficients[0] = LayerOf(graphics::PixelFormat::BGRA8Unorm, bulk.sh);
+    for (usize index = 0; index < VolumeLightmapShLayerCount; ++index) {
+        volume.shCoefficients[index] = LayerOf(graphics::PixelFormat::BGRA8Unorm, bulk.sh[index]);
+    }
+
     volume.directionalLightShadowing = LayerOf(graphics::PixelFormat::R8Unorm, bulk.shadowing);
     if (!volume.subLevelBrickPositions.TryPushBack(IntVec3(1, 2, 3)) ||
         !volume.indirectionOriginalValues.TryPushBack(7u) ||
@@ -321,6 +328,8 @@ TEST(StaticLighting_LevelLightingDataValidateRejectsHeaderAndInstances) {
     // mask는 bit 0–3만이다.
     CheckCorrupt([](LevelLightingData& data) { data.instances[2].shadowChannelMask = 0x10; });
     CheckCorrupt([](LevelLightingData& data) { data.instances[2].shadowChannelMask = 0x80; });
+    // atlas가 없으면 그림자 채널도 없다.
+    CheckCorrupt([](LevelLightingData& data) { data.instances[1].shadowChannelMask = 0x01; });
 }
 
 TEST(StaticLighting_LevelLightingDataValidateRejectsLights) {
@@ -342,6 +351,12 @@ TEST(StaticLighting_LevelLightingDataValidateRejectsLights) {
     });
     CheckCorrupt(
         [](LevelLightingData& data) { data.lights[1].depthMap.depthSamples.rawBytes = 2; });
+    // sizeX × sizeY × 2가 uint64를 넘쳐 감기면 65536과 같아진다(넘침은 손상이다).
+    CheckCorrupt([](LevelLightingData& data) {
+        data.lights[0].depthMap.sizeX = 2147516416u;
+        data.lights[0].depthMap.sizeY = 4294901761u;
+        data.lights[0].depthMap.depthSamples.rawBytes = 65536;
+    });
 }
 
 TEST(StaticLighting_LevelLightingDataValidateRejectsVolumes) {
@@ -381,6 +396,28 @@ TEST(StaticLighting_LevelLightingDataValidateRejectsVolumes) {
     CheckCorrupt([](LevelLightingData& data) {
         data.volumes[0].data.brickDataDimensions = IntVec3(0, BrickExtent, BrickExtent);
     });
+    // 벽돌 atlas 차원은 (brickSize + 1)의 배수이고 한 축 256 벽돌 이하다(UE 배치).
+    CheckCorrupt([](LevelLightingData& data) {
+        data.volumes[0].data.brickDataDimensions = IntVec3(BrickExtent + 1, BrickExtent, 2);
+    });
+    CheckCorrupt([](LevelLightingData& data) {
+        data.volumes[0].data.brickDataDimensions = IntVec3(BrickExtent * 257, 1, BrickExtent);
+    });
+    // 곱이 넘쳐 0으로 감기는 차원(2^20 × 2^20 × 2^22 texel × 4 byte = 2^64)과 빈 byte 수.
+    CheckCorrupt([](LevelLightingData& data) {
+        VolumeLightmapData& volume = data.volumes[0].data;
+        volume.indirectionDimensions = IntVec3(1048576, 1048576, 4194304);
+        volume.indirection.data.rawBytes = 0;
+    });
+    CheckCorrupt([](LevelLightingData& data) {
+        data.volumes[0].data.indirectionDimensions = IntVec3(2147483647, 2147483647, 2147483647);
+    });
+    // 벽돌이 있으면 indirection·ambient·SH 여섯·directional 가림이 모두 찬다(하늘만 조건부).
+    CheckCorrupt([](LevelLightingData& data) { data.volumes[0].data.indirection = {}; });
+    CheckCorrupt([](LevelLightingData& data) { data.volumes[0].data.ambientVector = {}; });
+    CheckCorrupt([](LevelLightingData& data) { data.volumes[0].data.shCoefficients[5] = {}; });
+    CheckCorrupt(
+        [](LevelLightingData& data) { data.volumes[0].data.directionalLightShadowing = {}; });
     // 벽돌 없음(brickSize 0)인데 벽돌 층이 찼다.
     CheckCorrupt([](LevelLightingData& data) { data.volumes[0].data.brickSize = 0; });
     CheckCorrupt([](LevelLightingData& data) {
@@ -572,8 +609,11 @@ void CheckTables(const LevelLightingData& loaded, bool editor) noexcept {
     CHECK(volume.brickSize == BrickSize);
     CHECK(volume.brickDataDimensions == IntVec3(BrickExtent, BrickExtent, BrickExtent));
     CHECK(volume.ambientVector.Format() == graphics::PixelFormat::RG11B10Ufloat);
-    CHECK(volume.shCoefficients[0].Format() == graphics::PixelFormat::BGRA8Unorm);
-    CHECK(volume.shCoefficients[1].IsEmpty());
+    for (const VolumeLightmapLayer& layer : volume.shCoefficients) {
+        CHECK(layer.Format() == graphics::PixelFormat::BGRA8Unorm);
+    }
+
+    // 하늘 bent normal만 조건부 층이다(Stationary sky light 없음 — 빈 층).
     CHECK(volume.skyBentNormal.IsEmpty());
     CHECK(volume.directionalLightShadowing.Format() == graphics::PixelFormat::R8Unorm);
     REQUIRE(volume.subLevelBrickPositions.Size() == 1);
@@ -624,7 +664,10 @@ void CheckRoundTrip(PackageKind kind) noexcept {
     bulk.depth = bulkSource.Add(DepthBulkId, bytes.depth.View());
     bulk.indirection = bulkSource.Add(IndirectionBulkId, bytes.indirection.View());
     bulk.ambient = bulkSource.Add(AmbientBulkId, bytes.ambient.View());
-    bulk.sh = bulkSource.Add(ShBulkId, bytes.sh.View());
+    for (uint32 index = 0; index < VolumeLightmapShLayerCount; ++index) {
+        bulk.sh[index] = bulkSource.Add(ShBulkFirstId + index, bytes.sh.View());
+    }
+
     bulk.shadowing = bulkSource.Add(ShadowingBulkId, bytes.shadowing.View());
     REQUIRE(FillRoundTrip(rig, sourceTextures, bulk));
     REQUIRE(rig.data->Validate());
@@ -691,7 +734,10 @@ void CheckRoundTrip(PackageKind kind) noexcept {
     CHECK(SameBulk(target, handles[0], loaded->lights[0].depthMap.depthSamples, bytes.depth));
     CHECK(SameBulk(target, handles[0], volume.indirection.data, bytes.indirection));
     CHECK(SameBulk(target, handles[0], volume.ambientVector.data, bytes.ambient));
-    CHECK(SameBulk(target, handles[0], volume.shCoefficients[0].data, bytes.sh));
+    for (const VolumeLightmapLayer& layer : volume.shCoefficients) {
+        CHECK(SameBulk(target, handles[0], layer.data, bytes.sh));
+    }
+
     CHECK(SameBulk(target, handles[0], volume.directionalLightShadowing.data, bytes.shadowing));
 
     auto contents =

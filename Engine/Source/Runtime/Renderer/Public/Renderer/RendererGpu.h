@@ -19,6 +19,7 @@
 #include <RenderData/RenderIds.h>
 #include <RenderGraph/GraphTypes.h>
 #include <Renderer/AmbientOcclusionGpu.h>
+#include <Renderer/ClothRecords.h>
 #include <Renderer/DecalRendering.h>
 #include <Renderer/DeferredLightingGpu.h>
 #include <Renderer/ScreenSpaceReflectionsGpu.h>
@@ -90,6 +91,7 @@ class RenderHandleTable;
 struct ImportedTexture;
 struct ImportedBuffer;
 struct MorphFrameData;
+struct RenderMesh;
 class RenderScene;
 struct MeshPassParameters;
 struct SystemTextureResources;
@@ -1318,6 +1320,10 @@ private:
         // 규칙).
         UniquePtr<MaterialGpu> morph;
         bool morphFallbackReported = false;
+        // SkinnedMeshCloth 정점 입력의 메시 pass와 대체 알림이다(38.5e절 RS12e — 천 섹션 그리기,
+        // skinned와 같은 규칙 — UE MATUSAGE_Clothing 없는 머티리얼은 Warning 뒤 기본 머티리얼).
+        UniquePtr<MaterialGpu> cloth;
+        bool clothFallbackReported = false;
     };
 
     // decal 그리기 실패 원인 bit다(MaterialGpu::decalFailuresReported).
@@ -1362,6 +1368,17 @@ private:
     // 이번 장면 기록의 skinned 행 skin 레코드 머리 원소 번호다(38.5a절 RS12a — NoSkinRow는 0,
     // 레코드가 없는 행은 NoSkinRecord).
     uint32 SkinRecordOf(uint32 row) const noexcept;
+    // 그리기 하나(row의 mesh section)의 skin 레코드다(38.5e절 RS12e). 천 섹션이면 그 천 묶음
+    // 머리이고, 이번 프레임 천 레코드를 만들지 못했거나 천 변형을 쓰지 못한 섹션·행 레코드가 없는
+    // 행은 NoSkinRecord다(그리지 않음). 천 섹션이 아니면 SkinRecordOf(row)다.
+    uint32 SkinRecordOf(uint32 row, const RenderMesh* mesh, uint32 section) const noexcept;
+    // 천 변형 pass(38.5e절 RS12e — 작업마다 CS dispatch 하나)를 더하고 더한 pass 수를 준다. 매핑
+    // 버퍼가 준비되지 않은 메시·파이프라인 없음이면 그 천 섹션 레코드를 NoSkinRecord로
+    // 바꾼다(그리지 않음 — 천 없이 조용히 그리지 않는다). 오류: 그래프 실패.
+    Result<uint32> AddClothDeformPasses(RenderHandleTable& handles, RenderGraph& graph,
+                                        PipelineCache& cache, GraphBufferView simData,
+                                        GraphBufferView vertices,
+                                        Array<ImportedBuffer>& imported) noexcept;
     // 렌더러 MSAA 표본 수를 한 번 정한다(31.9절 RS8b2 — 장면 깊이 형식을 고른 뒤, msaaSamples_).
     void DecideMsaaSampleCount(const graphics::Device& device) noexcept;
     // Renderer::GetMaxAnisotropy(호스트가 준 render.max_anisotropy)를 장치 기본 이방성으로
@@ -1569,17 +1586,31 @@ private:
     PassShaders shadowMorphShaders_;
     bool morphPositionOpen_ = false;
     bool morphPositionMissingReported_ = false;
+    // 천 위치 전용 pass(38.5e절 RS12e — SkinnedMeshCloth 조합)와 없다고 알렸는가(한 번)다.
+    PassShaders depthClothShaders_;
+    PassShaders velocityClothShaders_;
+    PassShaders shadowClothShaders_;
+    bool clothPositionOpen_ = false;
+    bool clothPositionMissingReported_ = false;
     // 편집 Wireframe pass(42.5c절 RN6c — 엔진 WireframeVertex·WireframePixel, 정점 입력마다)와
     // 없다고 알렸는가(한 번)다.
     PassShaders wireframeShaders_;
     PassShaders wireframeSkinnedShaders_;
     PassShaders wireframeMorphShaders_;
+    PassShaders wireframeClothShaders_;
     bool wireframeOpen_ = false;
     bool wireframeSkinnedOpen_ = false;
     bool wireframeMorphOpen_ = false;
+    bool wireframeClothOpen_ = false;
     bool wireframeMissingReported_ = false;
     // morph gather를 못 했다고 알렸는가(파이프라인 없음·자료 상한 — 한 번)다.
     bool morphGatherFailureReported_ = false;
+    // 천 변형을 못 했다고 알렸는가(파이프라인 없음 — 한 번)와 천 자료가 장치 상한을 넘었다고
+    // 알렸는가(한 번)다(38.5e절 RS12e).
+    bool clothDeformFailureReported_ = false;
+    bool clothCapacityReported_ = false;
+    // 천 매핑 view를 만들지 못했다고 알렸는가(한 번)다.
+    bool clothMappingViewReported_ = false;
     // 단순 요소 셰이더가 없다고 알렸는가(한 번 — 39.5a절 RS13a)다.
     bool simpleElementShadersMissingReported_ = false;
     // 마지막 장면 기록의 PC9a·PC9b 합성 pass 수다(39.5b절 RS13b — 시험용).
@@ -1591,6 +1622,10 @@ private:
     bool skinCapacityReported_ = false;
     // 이번 장면 기록의 skin 레코드(장면 행 → 머리 원소 번호, 그래프 arena — 38.5a절 RS12a)다.
     Span<const uint32> frameSkinRecords_;
+    // 이번 장면 기록의 천 자료(천 섹션 레코드·작업·시뮬레이션 자료 — 38.5e절 RS12e, 프레임마다 다시
+    // 채운다)와 천 레코드를 만들었는가다(못 만든 프레임은 천 섹션을 그리지 않는다).
+    ClothFrameData frameCloth_;
+    bool frameClothReady_ = false;
     // 위치 전용 그림자 depth(26.6절)다.
     PassShaders shadowShaders_;
     // 그림자 atlas가 장치 텍스처 한도를 넘음을 알렸는가(한 번)다.

@@ -130,7 +130,7 @@ Result<usize> BuildRenderClothUpdate(FrameArena& arena, const ClothSimulationUpd
 
 - `RenderScene::ApplyClothUpdate`는 바뀜 여부를 돌려준다. 다음 중 하나면 바뀜이다: 자료 구성(수·dataIndex·정점 수), 직전 현재와 다른 값(위치·법선·행렬), 섞기 무게, world scale.
 - 바뀐 갱신만 `MarkShapeDirty`(`ShapeFrame`)다.
-- `HasSceneChanges`도 같은 뜻이어야 한다. 매 packet 실리므로 목록이 있다는 것만으로는 참이 아니다. 이 부분은 RS12e2(`Renderer.cpp` — VC6b 뒤)에서 한다.
+- `HasSceneChanges`도 같은 뜻이어야 한다. 매 packet 실리므로 목록이 있다는 것만으로는 참이 아니다. RS12e2에서 `RenderScene::ClothChangeFrame()`(값이 바뀐 천 갱신의 마지막 프레임)으로 했다(렌더러 38.5e절 구현 기록 RS12e2).
 
 **시험.**
 

@@ -1,6 +1,5 @@
 #include "PrefabArchetypeFinish.h"
 #include "PrefabBodyNodes.h"
-#include "PrefabGraphStage.h"
 #include "PrefabOverrideApply.h"
 #include "PrefabOverrideMigrate.h"
 #include "PrefabRowShape.h"
@@ -16,6 +15,7 @@
 #include <Object/PropertyPath.h>
 #include <Platform/Atomics.h>
 #include <Prefab/PrefabBody.h>
+#include <Prefab/PrefabGraphStage.h>
 #include <Prefab/PrefabLimits.h>
 #include <Prefab/PrefabResolve.h>
 #include <Prefab/PrefabSpawn.h>
@@ -129,7 +129,7 @@ struct ExpandLayer {
     Array<uint32> paths;
     // 노드 0개 층(본문 byte 없음 — 모든 노드가 EditorOnly인 쿠킹 원형 등)은 null이다. 층 원형의
     // 부분 그래프를 함께 올린다(Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 E5).
-    UniquePtr<prefab_graph_stage::PrefabGraphStage> stage;
+    UniquePtr<PrefabGraphStage> stage;
     Span<const ObjectHandle> staged;
 };
 
@@ -467,7 +467,7 @@ Result<SharedPtr<const PrefabArchetype>> PrefabExpander::Run() noexcept {
         }
 
         for (ExpandLayer& layer : layers_) {
-            layer.stage = UniquePtr<prefab_graph_stage::PrefabGraphStage>();
+            layer.stage = UniquePtr<PrefabGraphStage>();
             layer.staged = {};
         }
 
@@ -1024,8 +1024,7 @@ Result<void> PrefabExpander::StageLayers(ObjectRegistry& registry,
             continue;
         }
 
-        auto stage =
-            UniquePtr<prefab_graph_stage::PrefabGraphStage>::TryMake(allocator_, allocator_);
+        auto stage = UniquePtr<PrefabGraphStage>::TryMake(allocator_, allocator_);
         if (!stage) {
             return Fail(stage.Error());
         }

@@ -8,6 +8,7 @@
 #include <LevelAssets/LevelBody.h>
 #include <LevelAssets/LevelComponentTable.h>
 #include <LevelAssets/LevelLoader.h>
+#include <StaticLighting/LevelLightingData.generated.h>
 #include <Platform/Atomics.h>
 #include <Platform/Clock.h>
 #include <Platform/Sync.h>
@@ -102,6 +103,8 @@ public:
 // 레코드를 지운 뒤 소멸해 lease를 놓는다).
 struct LevelLeaseKeepAlive final : LevelKeepAlive {
     AssetLease lease;
+    // 레벨 조명 자료 lease다(Docs/Design/Ignis 14.6.7절 — 등록부가 상주 lease로 바로 얻는다).
+    AssetLease lightingLease;
 };
 
 void OnBodyRead(void* context, const BulkReadResult& result) noexcept {
@@ -287,6 +290,12 @@ struct LevelLoader::Request {
     // FinishAdopt· 거두기는 검증 끝 뒤).
     Array<LevelComponentData> componentRows;
     Array<UniquePtr<LevelLoaderRow>> rowReads;
+    // 레벨 조명 자료(Docs/Design/Ignis 14.6.7절)다. 단독 편입만 요청하고 편입 전에 기다린다.
+    // 실패하면 Warning 뒤 lighting을 비워 자료 없이 편입한다.
+    AssetId lighting{};
+    LoadTicket lightingTicket;
+    AssetLease lightingLease;
+    bool lightingWaiting = false;
     UniquePtr<WorldBodyStage> stage;
     WorkerTaskHandle validation;
     // inline 검증 결과다(worker 검증은 task 끝 상태가 결과다).
@@ -634,6 +643,8 @@ void LevelLoader::Cancel(uint64 serial) noexcept {
     ++stats_.cancelled;
     // 에셋 대기는 요청을 거둔다. 읽기는 취소를 요청한다(callback이 돌아와야 버퍼를 놓는다).
     request->ticket = LoadTicket();
+    request->lightingTicket = LoadTicket();
+    request->lightingWaiting = false;
     if (request->state == Request::State::Reading) {
         if (request->read.IsValid()) {
             request->read.Cancel();
@@ -661,6 +672,79 @@ void LevelLoader::OnAssetReady(uint64 serial, Result<AssetLease> lease) noexcept
     }
 
     request->state = Request::State::AssetReady;
+}
+
+void LevelLoader::OnLightingReady(uint64 serial, Result<AssetLease> lease) noexcept {
+    Request* request = Find(serial);
+    if (request == nullptr || !request->lightingWaiting) {
+        return;
+    }
+
+    request->lightingWaiting = false;
+    request->lightingTicket = LoadTicket();
+    if (lease) {
+        request->lightingLease = Move(lease.Value());
+    } else {
+        DropLighting(*request, lease.Error());
+    }
+}
+
+void LevelLoader::DropLighting(Request& request, ErrorCode error) noexcept {
+    Log::Warning(
+        LogLevelLoader,
+        "Lighting data {Asset} of level {Level} could not be loaded: {Error}; the level is "
+        "drawn unbuilt",
+        request.lighting.value, request.asset.value, ErrorCodeName(error));
+    request.lighting = {};
+    request.lightingLease = AssetLease();
+}
+
+void LevelLoader::StartLightingRequest(Request& request) noexcept {
+    AssetRequest asset;
+    asset.id = request.lighting;
+    asset.expectedType = GeneratedType<LevelLightingData>::Id();
+    asset.priority = request.options.priority;
+    if (request.synchronous) {
+        auto lease = manager_->LoadBlocking(asset, "LevelLoader.PrepareLevelNow");
+        if (lease) {
+            request.lightingLease = Move(lease.Value());
+        } else {
+            DropLighting(request, lease.Error());
+        }
+
+        return;
+    }
+
+    auto ticket = manager_->RequestAsset(asset);
+    if (!ticket) {
+        DropLighting(request, ticket.Error());
+        return;
+    }
+
+    const uint64 serial = request.serial;
+    auto ready = AssetReadyCallback::TryCreate(
+        allocator_,
+        [link = link_, serial](Result<AssetLease> lease, const AssetDiagnostic&) noexcept {
+            // loader가 사라진 뒤(World 종료)면 받은 lease를 놓기만 한다.
+            if (link->owner != nullptr) {
+                link->owner->OnLightingReady(serial, Move(lease));
+            }
+        });
+    if (!ready) {
+        DropLighting(request, ready.Error());
+        return;
+    }
+
+    request.lightingTicket = Move(ticket.Value());
+    if (auto registered =
+            manager_->OnReady(request.lightingTicket, TaskLane::Game, Move(ready.Value()));
+        !registered) {
+        request.lightingTicket = LoadTicket();
+        DropLighting(request, registered.Error());
+        return;
+    }
+
+    request.lightingWaiting = true;
 }
 
 LevelLoader::Request* LevelLoader::Find(uint64 serial) noexcept {
@@ -750,6 +834,9 @@ bool LevelLoader::Step(Request& request) noexcept {
 
             if (result.error != ErrorCode::None) {
                 Fail(request, result.error);
+            } else if (request.lightingWaiting) {
+                // 레벨 조명 자료 준비를 기다린다(Docs/Design/Ignis 14.6.7절 — 편입 전).
+                return false;
             } else {
                 FinishAdopt(request);
             }
@@ -826,6 +913,12 @@ void LevelLoader::StartRead(Request& request) noexcept {
         request.navigation = level.navigationData;
         request.navigationCodec = level.navigationCodec;
         request.navigationRawBytes = level.navigationRawBytes;
+        // Level 인스턴스 편입은 조명 자료를 요청하지 않는다(그 결과는 주 Level 자료에 있다 —
+        // Docs/Design/Ignis 14.6.7절).
+        if (request.options.levelInstanceGuid == Guid{}) {
+            request.lighting = level.lightingData.asset;
+        }
+
         if (!request.types.TryAppend(level.bodyTypes.View()) ||
             !request.subobjects.TryAppend(level.bodySubobjects.View())) {
             error = ErrorCode::OutOfMemory;
@@ -887,6 +980,11 @@ void LevelLoader::StartRead(Request& request) noexcept {
         !checked) {
         Fail(request, checked.Error());
         return;
+    }
+
+    // 레벨 조명 자료를 함께 요청한다(Docs/Design/Ignis 14.6.7절 — 편입 전에 기다린다).
+    if (!request.lighting.IsNull()) {
+        StartLightingRequest(request);
     }
 
     StartNavigationRead(request, package);
@@ -1275,11 +1373,13 @@ Result<PreparedLevel> LevelLoader::PrepareValidated(Request& request, uint32& sk
     }
 
     keepAlive.Value()->lease = Move(request.lease);
+    keepAlive.Value()->lightingLease = Move(request.lightingLease);
     LevelAdoptOptions adopt;
     adopt.levelInstanceGuid = request.options.levelInstanceGuid;
     adopt.levelAsset = request.asset;
     adopt.keepAlive = UniquePtr<LevelKeepAlive>(Move(keepAlive.Value()));
     adopt.navigationData = request.navigationBytes;
+    adopt.lightingData = request.lighting;
     adopt.main = request.options.main;
     // 준비가 실패하면 keepAlive(lease)는 adopt에 남아 여기서 놓인다.
     LevelBodyAdoptChecks checks;
@@ -1403,6 +1503,9 @@ void LevelLoader::Fail(Request& request, ErrorCode error) noexcept {
     request.stage.Reset();
     request.lease = AssetLease();
     request.ticket = LoadTicket();
+    request.lightingLease = AssetLease();
+    request.lightingTicket = LoadTicket();
+    request.lightingWaiting = false;
     ++stats_.failed;
     if (request.cancelled || (!request.callback && !request.synchronous)) {
         return;

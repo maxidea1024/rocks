@@ -157,6 +157,9 @@ inline constexpr float VolumetricCloudAerialMieStartKm = 5.0f;
 // 가림 상자 중심(cm)과 반 크기(cm)다.
 inline const rocks::Vec3d VolumetricCloudSceneBoxCenter(0.0, 0.0, 50000.0);
 inline constexpr double VolumetricCloudSceneBoxHalf = 5000.0;
+
+// 카메라(원점)에서 나간 광선이 가림 상자에 닿는가다(slab 시험).
+bool VolumetricCloudSceneRayHitsBox(const rocks::Vec3d& direction) noexcept;
 // 불투명 그림자 run의 그림자 상자 중심(cm — 층 꼭대기 위 400 m, 해 쪽으로 옮겨 그림자 기둥이 층
 // 가운데를 지난다)과 반 크기(cm — 한 변 400 m)다(44.5d절 VC4b2). 그리고 그림자를 드리운다.
 inline const rocks::Vec3d VolumetricCloudSceneCasterCenter(89200.0, -44600.0, 260000.0);

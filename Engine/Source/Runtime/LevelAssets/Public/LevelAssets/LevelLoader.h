@@ -290,6 +290,12 @@ private:
 
     // 준비 callback(AssetManager Pump — Game)이다.
     void OnAssetReady(uint64 serial, Result<AssetLease> lease) noexcept;
+    // 레벨 조명 자료 준비 callback이다(Docs/Design/Ignis 14.6.7절 — 실패는 Warning 뒤 자료 없음).
+    void OnLightingReady(uint64 serial, Result<AssetLease> lease) noexcept;
+    // 레벨 조명 자료를 요청한다(비동기는 준비 callback, 동기는 바로 읽는다).
+    void StartLightingRequest(Request& request) noexcept;
+    // 레벨 조명 자료를 쓰지 못한다는 Warning을 남기고 id를 비운다.
+    void DropLighting(Request& request, ErrorCode error) noexcept;
     Request* Find(uint64 serial) noexcept;
     // 단계 하나를 진행한다(끝나면 참 — 지워도 된다).
     bool Step(Request& request) noexcept;

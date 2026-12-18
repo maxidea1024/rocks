@@ -286,15 +286,21 @@ TEST(RenderScene_ClothUpdates) {
 
     // 같은 값은 움직이지 않고 ShapeFrame도 올리지 않는다(천 14.3절 — 매 packet 보냄). 행렬만
     // 바뀌면 움직이고 올린다. 섞기 무게만 바뀌면 움직이지 않지만 올린다.
+    // PathTracing 누적 무효화도 값이 바뀐 갱신 때만 오른다(38.5e절 RS12e — ClothChangeFrame).
+    const uint64 invalidation = renderer.PathTracingInvalidation();
     REQUIRE(applyOne(ClothInstance(0), second));
     CHECK(!scene->IsSkinMoving(0));
     CHECK(scene->ShapeFrame(0) != scene->LastFrame());
+    CHECK(scene->ClothChangeFrame() != scene->LastFrame());
+    CHECK(renderer.PathTracingInvalidation() == invalidation);
     RenderClothData moved = b.Data();
     moved.clothToLocal = ClothTranslation(5.0f);
     const RenderClothData movedData[] = {moved};
     REQUIRE(applyOne(ClothInstance(0), movedData));
     CHECK(scene->IsSkinMoving(0));
     CHECK(scene->ShapeFrame(0) == scene->LastFrame());
+    CHECK(scene->ClothChangeFrame() == scene->LastFrame());
+    CHECK(renderer.PathTracingInvalidation() == invalidation + 1);
     CHECK(scene->PreviousClothSlot(0, 0, scene->LastFrame()).clothToLocal.columns[0][3] == 0.0f);
     CHECK(scene->ClothSlot(0, 0).clothToLocal.columns[0][3] == 5.0f);
     REQUIRE(applyOne(ClothInstance(0), movedData));

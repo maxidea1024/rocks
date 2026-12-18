@@ -65,6 +65,15 @@ TEST(StaticLighting_LightBakeKeyFollowsByteLayout) {
     CHECK(MakeLightBakeKey(Guid{}, "") == ExpectedKey(Guid{}, ""));
 }
 
+// 키는 에셋에 영구 저장되므로 값 자체를 고정한다(엔진 해시 구현과 무관한 BLAKE3 구현 — Python
+// blake3 — 으로 같은 byte에서 구한 값이다). 해시 알고리즘이 바뀌면 이 시험이 먼저 알린다.
+TEST(StaticLighting_LightBakeKeyGolden) {
+    CHECK(MakeLightBakeKey(KeyTestEntity, "Mesh") ==
+          KeyOf(0x7eed12f728597ac5ull, 0x420e026f8251d6beull));
+    CHECK(MakeLightBakeKey(KeyTestEntity, "") ==
+          KeyOf(0x289539deaa7fb49full, 0xe6837fa066e7ad62ull));
+}
+
 TEST(StaticLighting_LightBakeKeyIsStableAndDistinct) {
     const LightBakeKey key = MakeLightBakeKey(KeyTestEntity, "Mesh");
     CHECK(!key.IsNull());
