@@ -13,6 +13,7 @@
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <LevelAssetsEditor/LevelEditing.h>
 #include <LevelAssetsEditor/TryoutLevelCopy.h>
+#include <Object/ConstructionContext.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
 #include <Localization/Text.h>
@@ -625,6 +626,94 @@ bool TextIs(const Text& text, TextPersistentForm form, StringView source, TextId
            view.id == id && view.sourceRevision == revision;
 }
 
+// 레벨 본문에서 읽은 DuplicateTextActor 하나의 Entity와 문구 id다(lines가 비면 line은 빈 id).
+struct DecodedTextActor {
+    Guid entity{};
+    TextId title{};
+    TextId line{};
+    TextId classTitle{};
+};
+
+bool ReadTextId(const Text& text, TextId& out) noexcept {
+    TextPersistentView view;
+    if (!text.TryGetPersistentForm(view)) {
+        return false;
+    }
+
+    out = view.id;
+    return true;
+}
+
+// level의 DuplicateTextActor를 Actors 차례로 out에 더한다(다른 Actor는 건너뛴다).
+bool CollectTextActors(ObjectRegistry& registry, ObjectHandle level,
+                       Array<DecodedTextActor>& out) noexcept {
+    const ObjectAccessContext access = registry.OwnerAccess();
+    auto resolved = registry.Resolve<Level>(access, level);
+    if (!resolved) {
+        return false;
+    }
+
+    auto levelPointer = resolved.Value().Get();
+    if (!levelPointer) {
+        return false;
+    }
+
+    for (const ObjectHandle handle : levelPointer.Value()->Actors()) {
+        auto actor = registry.Resolve<world_fixture::DuplicateTextActor>(access, handle);
+        if (!actor) {
+            if (actor.Error() == ErrorCode::TypeMismatch) {
+                continue;
+            }
+
+            return false;
+        }
+
+        auto pointer = actor.Value().Get();
+        if (!pointer) {
+            return false;
+        }
+
+        const world_fixture::DuplicateTextActor& value = *pointer.Value();
+        DecodedTextActor row;
+        row.entity = value.GetEntityGuid();
+        if (!ReadTextId(value.title, row.title) || !ReadTextId(value.classTitle, row.classTitle)) {
+            return false;
+        }
+
+        if (!value.lines.IsEmpty() && !ReadTextId(value.lines[0], row.line)) {
+            return false;
+        }
+
+        if (!out.TryPushBack(row)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 레벨 본문 bytes를 새 Registry로 해석해 DuplicateTextActor를 모은다(재발급 결과 확인).
+bool DecodeTextActors(AssetEnv& env, const LevelAsset& asset, Span<const uint8> bytes,
+                      Array<DecodedTextActor>& out) noexcept {
+    ObjectRegistry target(env.allocator, env.types, {0x4c4146ull, 9});
+    bool decoded = false;
+    {
+        WorldBodyLoadOptions options;
+        options.configuration = ClassDefaultsConfiguration::Editor;
+        auto stage = BeginLevelBody(
+            env.allocator, target, env.types, target.OwnerAccess(), bytes,
+            WorldBodyTables{asset.bodyTypes.View(), asset.bodySubobjects.View()}, options);
+        if (stage && ValidateWorldBody(*stage.Value())) {
+            ConstructionContext transaction(target, target.OwnerAccess());
+            auto level = CommitLevelBody(*stage.Value(), transaction, {});
+            decoded = level && CollectTextActors(target, level.Value().Handle(), out);
+        }
+    }
+
+    const bool closed = target.Shutdown(target.OwnerAccess()).IsOk();
+    return decoded && closed;
+}
+
 } // namespace
 
 // 레벨 복제의 본문 에셋 문구 재발급(4.2절 LZ5c2a2): 사본 본문 Actor의 에셋 문구는
@@ -773,6 +862,149 @@ TEST(LevelEditing_DuplicateReissuesTextIds) {
                           ClassOverrideTextId, TextRevision);
         }));
     REQUIRE(world->Shutdown());
+}
+
+// 레벨 제자리 문구 재발급 hook(Docs/Design/Localization 7.3절 LZ5c3e2b1): 본문에 든 고른 id가
+// 있으면 다시 인코딩한 본문 byte를 준다(원본 bulk와 다르고, 두 번 불러도 같다). 해석하면 고른 id의
+// 모든 자리(두 Actor의 title)가 같은 새 id이고, 고르지 않은 id(lines·클래스 기본 문구)와 Entity는
+// 그대로다. 고른 id가 본문에 없으면 바꾸지 않는다. 빈 목록·목록 꼴이 아닌 목록은
+// InvalidArgument다. 원본 대표 칸은 그대로다.
+TEST(LevelEditing_ReissueChosenTextIds) {
+    using world_fixture::DuplicateTextActor;
+    constexpr uint64 ReissueMainId = 5408;
+    constexpr TextId MissingTextId{0x7e57, 9};
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterWorldTypes(env.modules));
+    REQUIRE(RegisterLevelAssetsTypes(env.modules));
+    REQUIRE(generated::WorldTestFixtures::RegisterModuleTypes(env.modules));
+    TempProject root("level-reissue-text");
+    REQUIRE(root.made);
+    Project project(env.allocator, root.Root());
+    REQUIRE(project.ready && project.Rebuild());
+    AssetTypeHookTable hooks(env.allocator, env.types);
+    auto registration = RegisterLevelAssetHooks(hooks);
+    REQUIRE(registration);
+    EditorPackageSetConfig config = Config(env, project);
+    config.hooks = &hooks;
+    EditorPackageSet set(env.allocator, config);
+    REQUIRE(set.Initialize());
+    AssetDatabaseLock lock;
+    REQUIRE(lock.Acquire(project.layout, 0));
+    auto mainPath = ParseLogicalPath(env.allocator, "/Game/Maps/ReissueMain");
+    REQUIRE(mainPath);
+    REQUIRE(NewLevelAsset(env.allocator, set, env.types, mainPath.Value(), FixedId(ReissueMainId)));
+    {
+        UniquePtr<World> world = MakeEditorWorld(env, 7);
+        REQUIRE(world.Get() != nullptr);
+        auto main = OpenLevel(env.allocator, set, *world, FixedId(ReissueMainId));
+        REQUIRE(main);
+        SpawnParams inMain;
+        inMain.level = main.Value().level;
+        auto actor = world->SpawnActor<DuplicateTextActor>(inMain);
+        auto other = world->SpawnActor<DuplicateTextActor>(inMain);
+        REQUIRE(actor && other);
+        REQUIRE(
+            world->With<DuplicateTextActor>(actor.Value(), [&](DuplicateTextActor& value) noexcept {
+                value.title = MakeTestText(TitleTextId, "Title");
+                return value.lines.TryPushBack(MakeTestText(LineTextId, "Line")).IsOk();
+            }));
+        // 같은 옛 id를 둔 두 번째 자리다.
+        REQUIRE(
+            world->With<DuplicateTextActor>(other.Value(), [&](DuplicateTextActor& value) noexcept {
+                value.title = MakeTestText(TitleTextId, "Title");
+                return true;
+            }));
+        REQUIRE(SaveLevel(env.allocator, set, lock, *world, main.Value().level,
+                          FixedId(ReissueMainId)));
+        REQUIRE(world->Shutdown());
+    }
+
+    ObjectRegistry& registry = set.Registry();
+    const ObjectAccessContext access = set.Access();
+    auto package = set.Open(FixedId(ReissueMainId));
+    REQUIRE(package);
+    auto representative = registry.FindChild(access, package.Value(), StringView());
+    REQUIRE(representative);
+    const LevelAsset* asset = Pointer<LevelAsset>(registry, representative.Value());
+    REQUIRE(asset != nullptr);
+    const BulkDataRef originalBody = asset->body;
+    const EditorPackageInfo* info = set.Find(FixedId(ReissueMainId));
+    REQUIRE(info != nullptr && info->store != nullptr);
+    auto original = info->store->ReadBulk(originalBody);
+    REQUIRE(original);
+    // 뒤 읽기가 span을 무효로 할 수 있어 바로 옮긴다.
+    Array<uint8> originalBytes(env.allocator);
+    REQUIRE(originalBytes.TryAppend(original.Value()));
+    auto type = registry.AcquireType(access, representative.Value());
+    REQUIRE(type);
+    const TypeId levelType = type.Value().Id();
+
+    const Guid chosen[] = {TitleTextId};
+    CaptureDuplicate once(env.allocator, *info->store);
+    CaptureDuplicate twice(env.allocator, *info->store);
+    REQUIRE(hooks.PrepareTextReissue(registry, access, representative.Value(), levelType,
+                                     FixedId(ReissueMainId), Span<const Guid>(chosen), once));
+    REQUIRE(hooks.PrepareTextReissue(registry, access, representative.Value(), levelType,
+                                     FixedId(ReissueMainId), Span<const Guid>(chosen), twice));
+    CHECK(!once.bytes.IsEmpty());
+    bool same = once.bytes.Size() == twice.bytes.Size();
+    for (usize index = 0; same && index < once.bytes.Size(); ++index) {
+        same = once.bytes[index] == twice.bytes[index];
+    }
+
+    CHECK(same);
+    bool unchanged = once.bytes.Size() == originalBytes.Size();
+    for (usize index = 0; unchanged && index < once.bytes.Size(); ++index) {
+        unchanged = once.bytes[index] == originalBytes[index];
+    }
+
+    CHECK(!unchanged);
+    CHECK(once.fields.Get() == nullptr);
+
+    // 해석한 결과: 고른 id만 바뀌고 Entity·다른 문구는 그대로다.
+    Array<DecodedTextActor> before(env.allocator);
+    Array<DecodedTextActor> after(env.allocator);
+    REQUIRE(DecodeTextActors(env, *asset, originalBytes.View(), before));
+    REQUIRE(DecodeTextActors(env, *asset, once.bytes.View(), after));
+    REQUIRE(before.Size() == 2 && after.Size() == 2);
+    const TextId newTitle = DeriveDuplicatedTextId(FixedId(ReissueMainId), TitleTextId);
+    CHECK(newTitle != TitleTextId);
+    usize withLine = 0;
+    for (usize index = 0; index < after.Size(); ++index) {
+        CHECK(before[index].title == TitleTextId);
+        CHECK(after[index].title == newTitle);
+        CHECK(after[index].entity == before[index].entity);
+        CHECK(after[index].line == before[index].line);
+        CHECK(after[index].classTitle == world_fixture::DuplicateTextClassId);
+        if (after[index].line == LineTextId) {
+            ++withLine;
+        }
+    }
+
+    CHECK(withLine == 1);
+
+    // 본문에 없는 id만 고르면 바꾸지 않는다.
+    const Guid missing[] = {MissingTextId};
+    CaptureDuplicate none(env.allocator, *info->store);
+    REQUIRE(hooks.PrepareTextReissue(registry, access, representative.Value(), levelType,
+                                     FixedId(ReissueMainId), Span<const Guid>(missing), none));
+    CHECK(none.bytes.IsEmpty());
+
+    // 빈 목록·정렬 안 된 목록은 InvalidArgument다.
+    CaptureDuplicate rejected(env.allocator, *info->store);
+    CHECK(hooks
+              .PrepareTextReissue(registry, access, representative.Value(), levelType,
+                                  FixedId(ReissueMainId), Span<const Guid>(), rejected)
+              .Error() == ErrorCode::InvalidArgument);
+    const Guid unsorted[] = {LineTextId, TitleTextId};
+    CHECK(hooks
+              .PrepareTextReissue(registry, access, representative.Value(), levelType,
+                                  FixedId(ReissueMainId), Span<const Guid>(unsorted), rejected)
+              .Error() == ErrorCode::InvalidArgument);
+    CHECK(rejected.bytes.IsEmpty());
+    // 원본 대표 칸은 그대로다.
+    CHECK(asset->body == originalBody);
 }
 
 namespace {

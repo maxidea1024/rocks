@@ -227,6 +227,17 @@ struct PackageWriteOptions {
     //   options.duplicateId = materialCopy;
     //   options.referenceRemap = remap;
     Span<const PackageAssetRemap> referenceRemap{};
+    // 제자리 재발급할 에셋 문구 id 목록이다(Docs/Design/Localization 7.3절 "LZ5c3e2b1 구현 규칙" —
+    // text-fix-ids `--apply`). 비면 바꾸지 않는다. 주면 그 목록에 든 에셋 문구(Text Localized)
+    // id만 DeriveDuplicatedTextId(패키지 지금 id, 옛 id)로 쓰고 나머지는 그대로다(AssetId·원문·
+    // DuplicateTransient 필드도 그대로 — 복제가 아니다). 복제 쓰기는 모든 id를 사본 id로 바꾸므로
+    // 이 목록과 함께 줄 수 없다. 에디터 패키지에서만, GuidLess 엄격 오름차순·null 없음으로
+    // 준다(IsChosenTextIdList). 어기면 InvalidArgument다. 쓰는 동안 살아 있어야 한다.
+    //
+    // 사용 예:
+    //   const Guid chosen[] = {sharedId};   // GuidLess 정렬
+    //   options.reissueTextIds = chosen;
+    Span<const Guid> reissueTextIds{};
     // 에디터 패키지의 override 집합 조회다(Docs/Design/RuntimeClassMetadata.ko.md 'A5b' — 기준과
     // 같아도 집합 단위 값은 쓴다, null이면 집합 없음). 패키지는 늘 차이 형식이다: 에디터는 Editor,
     // 쿠킹은 Cooked 기준 레코드와 같은 값을 쓰지 않는다. 쿠킹 패키지는 집합을 쓰지 않는다(무시한다

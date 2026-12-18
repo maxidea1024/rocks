@@ -803,6 +803,75 @@ Result<void> RemapEntities(ObjectRegistry& registry, TypeRegistry& types,
     return RemapImpl(RemapSite(registry, access), types, nodes, callbacks, issued);
 }
 
+Result<usize> RewriteLevelPlacementTextIds(
+    ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle level,
+    const EntityRemapPlacementHook* (*placement)(void* user, TypeId type) noexcept, void* user,
+    AssetId owner, Span<const Guid> chosen) noexcept {
+    if (placement == nullptr || owner.IsNull() || chosen.IsEmpty()) {
+        return Result<usize>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 목록 꼴(AssetRuntime IsChosenTextIdList와 같은 규칙 — World는 AssetRuntime에 기대지 않는다):
+    // null id 없음, GuidLess 엄격 오름차순.
+    for (usize index = 0; index < chosen.Size(); ++index) {
+        if (chosen[index] == Guid{}) {
+            return Result<usize>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (index > 0 && !RemapGuidLess(chosen[index - 1], chosen[index])) {
+            return Result<usize>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    auto resolved = registry.ResolveForWrite<Level>(access, level);
+    if (!resolved) {
+        return Result<usize>::Failure(resolved.Error());
+    }
+
+    auto pointer = resolved.Value().Get();
+    if (!pointer) {
+        return Result<usize>::Failure(pointer.Error());
+    }
+
+    if (pointer.Value()->IsAdopted()) {
+        Log::Error(LogEntityRemap,
+                   "Placement text reissue was given a level that is adopted by a world; "
+                   "rewrite only copies that are not in a world");
+        return Result<usize>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Allocator& scratch = registry.ObjectAllocator();
+    usize rewritten = 0;
+    for (InstancedStruct<>& element : detail::EntityRemapAccess::Placements(*pointer.Value())) {
+        if (element.IsEmpty()) {
+            continue;
+        }
+
+        const TypeId type = element.Type().Id();
+        const EntityRemapPlacementHook* hook = placement(user, type);
+        if (hook == nullptr) {
+            Log::Error(LogEntityRemap,
+                       "Level placement element type {TypeHigh}:{TypeLow} has no placement "
+                       "hook; its asset texts cannot be given new ids",
+                       type.high, type.low);
+            return Result<usize>::Failure(ErrorCode::NotFound);
+        }
+
+        if (hook->reissueTexts == nullptr) {
+            continue;
+        }
+
+        auto texts = hook->reissueTexts(scratch, element, owner, chosen);
+        if (!texts) {
+            return Result<usize>::Failure(texts.Error());
+        }
+
+        rewritten += texts.Value();
+    }
+
+    return Result<usize>::Success(rewritten);
+}
+
 Result<void> RemapStagedEntities(ConstructionContext& transaction, TypeRegistry& types,
                                  Span<const ObjectHandle> nodes,
                                  const EntityRemapCallbacks& callbacks,

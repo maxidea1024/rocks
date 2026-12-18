@@ -1,10 +1,18 @@
 #include <AssetRuntime/AssetTypeHooks.h>
+#include <AssetRuntime/DuplicatedTextId.h>
 #include <Core/Algorithms.h>
+#include <Core/Diagnostics/Log.h>
 #include <Object/TypeRegistry.h>
 #include <Platform/Fatal.h>
 
 // 에셋 타입 hook 표 구현이다(Docs/Design/AssetSystem 7.1절 15 — A2c1).
 namespace rocks {
+
+namespace {
+
+constexpr LogCategory LogAssetTypeHooks{"AssetTypeHooks"};
+
+} // namespace
 
 Result<void> AssetTagSink::Add(StringView key, StringView value) noexcept {
     // 형식 검사는 WritePackageTags와 같은 규칙이다(한 쌍을 써 보아 판정한다 — 규칙을 한 곳에 둔다).
@@ -180,7 +188,7 @@ Result<AssetTypeHookRegistration> AssetTypeHookTable::Register(TypeId type,
     const bool anyHook = hooks.tags != nullptr || hooks.buildDependencies != nullptr ||
                          hooks.normalizeSettings != nullptr || hooks.rebuildSource != nullptr ||
                          hooks.duplicate != nullptr || hooks.duplicateRecord != nullptr ||
-                         hooks.valueGraphRepresentative;
+                         hooks.reissueTexts != nullptr || hooks.valueGraphRepresentative;
     const bool extension = hooks.extension != nullptr;
     // 확장 항목은 확장과 종류가 함께 있고 hook 칸이 없다(hook 조회와 섞이지 않는다).
     if (type == TypeId{} || extension != (hooks.extensionKind != Guid{}) ||
@@ -244,6 +252,8 @@ bool AssetTypeHookTable::HasHook(const AssetTypeHooks& hooks, HookKind kind) noe
         return hooks.duplicate != nullptr;
     case HookKind::DuplicateRecord:
         return hooks.duplicateRecord != nullptr;
+    case HookKind::TextReissue:
+        return hooks.reissueTexts != nullptr;
     }
 
     return false;
@@ -290,6 +300,44 @@ Result<void> AssetTypeHookTable::PrepareDuplicate(ObjectRegistry& registry,
     const AssetTypeHookContext context{registry, access,  object, entry.Value()->type,
                                        *this,    *types_, asset,  group};
     return entry.Value()->hooks.duplicate(context, sink);
+}
+
+Result<void> AssetTypeHookTable::PrepareTextReissue(ObjectRegistry& registry,
+                                                    const ObjectAccessContext& access,
+                                                    ObjectHandle object, TypeId type, AssetId asset,
+                                                    Span<const Guid> chosen,
+                                                    AssetDuplicateSink& sink) const noexcept {
+    if (chosen.IsEmpty() || !IsChosenTextIdList(chosen)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto entry = Find(type, HookKind::TextReissue, false);
+    if (!entry) {
+        return Result<void>::Failure(entry.Error());
+    }
+
+    if (entry.Value() == nullptr) {
+        // 리플렉션 그래프의 Text는 writer reissueTextIds가 바꾼다. 값 그래프 본문(bulk)은 writer가
+        // 들여다보지 못하므로 hook 없이 성공하면 고른 id가 조용히 그대로 남는다.
+        auto valueGraph = IsValueGraphRepresentative(type);
+        if (!valueGraph) {
+            return Result<void>::Failure(valueGraph.Error());
+        }
+
+        if (valueGraph.Value()) {
+            Log::Error(LogAssetTypeHooks,
+                       "Asset {Asset} has no text reissue hook; the texts in its value graph body "
+                       "cannot be given new ids",
+                       asset);
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
+        return Result<void>::Success();
+    }
+
+    const AssetTypeHookContext context{registry, access,  object, entry.Value()->type,
+                                       *this,    *types_, asset};
+    return entry.Value()->hooks.reissueTexts(context, chosen, sink);
 }
 
 Result<UniquePtr<AssetDuplicateRecord>>

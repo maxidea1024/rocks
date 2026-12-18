@@ -13,23 +13,25 @@ namespace {
 
 constexpr LogCategory LogPrefabTextIds{"Prefab"};
 
-// 걷기 콜백이다(user는 사본 AssetId).
-Guid DeriveOverrideTextId(void* user, Guid id) noexcept {
-    return DeriveDuplicatedTextId(*static_cast<const AssetId*>(user), id);
-}
-
-// 다시 쓰기 동안 바꾼 값과 걷지 못한 자리 수다.
+// 다시 쓰기 동안 바꾼 값과 걷지 못한 자리 수다(chosen이 비면 모든 id — 복제).
 struct TextIdRewrite {
     Allocator& scratch;
     AssetId copy;
+    Span<const Guid> chosen;
     usize rewritten = 0;
     usize opaque = 0;
 };
 
+// 걷기 콜백이다(user는 TextIdRewrite — 고른 id만, 목록이 비면 모두).
+Guid DeriveOverrideTextId(void* user, Guid id) noexcept {
+    const TextIdRewrite& walk = *static_cast<const TextIdRewrite*>(user);
+    return DeriveChosenTextId(walk.copy, walk.chosen, id);
+}
+
 Result<void> RewriteTextPayload(TextIdRewrite& walk, uint32 wireType,
                                 Span<uint8> payload) noexcept {
     auto rewritten =
-        RewriteWireTextIds(walk.scratch, wireType, payload, &DeriveOverrideTextId, &walk.copy);
+        RewriteWireTextIds(walk.scratch, wireType, payload, &DeriveOverrideTextId, &walk);
     if (!rewritten) {
         return Result<void>::Failure(rewritten.Error());
     }
@@ -71,12 +73,12 @@ Result<void> ScanTextPayload(TextScanWalk& walk, PrefabOverrideTextSite::Kind ki
 } // namespace
 
 Result<usize> RewritePrefabOverrideTextIds(Allocator& scratch, PrefabOverrideSet& set,
-                                           AssetId copy) noexcept {
-    if (copy.IsNull()) {
+                                           AssetId owner, Span<const Guid> chosen) noexcept {
+    if (owner.IsNull() || !IsChosenTextIdList(chosen)) {
         return Result<usize>::Failure(ErrorCode::InvalidArgument);
     }
 
-    TextIdRewrite walk{scratch, copy};
+    TextIdRewrite walk{scratch, owner, chosen};
     for (PrefabValueOverride& value : set.values) {
         if (auto done = RewriteTextPayload(walk, value.wireType, value.payload.View()); !done) {
             return Result<usize>::Failure(done.Error());
