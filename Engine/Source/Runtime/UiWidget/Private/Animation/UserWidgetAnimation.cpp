@@ -167,9 +167,14 @@ Result<void> UserWidgetAnimation::Bind(ObjectRegistry& objects, Application& app
         return Result<void>::Failure(context.Error());
     }
 
+    root_ = WeakPtr<Element>(owner.CachedElement());
+    if (auto clock = BindClock(clip.Clock()); !clock) {
+        return clock;
+    }
+
+    animation_ = clip.StableId();
     objects_ = &objects;
     app_ = Move(context.Value());
-    root_ = WeakPtr<Element>(owner.CachedElement());
     self_ = WeakPtr<UserWidgetAnimation>(self);
     options_ = Move(options);
     duration_ = clip.Duration();
@@ -180,22 +185,83 @@ Result<void> UserWidgetAnimation::Bind(ObjectRegistry& objects, Application& app
     return Result<void>::Success();
 }
 
-Result<void> UserWidgetAnimation::Schedule() noexcept {
+Result<void> UserWidgetAnimation::BindClock(WidgetAnimationClock clock) noexcept {
+    clock_ = ToUiClock(clock);
+    if (clock_ == UiClock::Real) {
+        return Result<void>::Success();
+    }
+
+    // 시계 소스는 재생 위젯이 붙은 호스트 묶음에서 찾는다(53.6.1절 4항 — 조용히 Real로 바꾸지
+    // 않는다).
     auto root = root_.Lock();
-    auto self = self_.Lock();
-    auto app = app_.Lock();
-    if (!root || !self || !app || !*app) {
+    const UiHostServices* host = root ? root->FindUiHostServices() : nullptr;
+    SharedPtr<UiClockSource> source = host ? host->ClockSource(clock_) : SharedPtr<UiClockSource>{};
+    if (!source) {
+        Log::Warning(LogWidgetAnimation,
+                     "A widget animation could not start: its clock {Clock} has no source",
+                     static_cast<uint8>(clock_));
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    auto timer = (*app)->StartFrameTimer(
-        root, Delegate<void(double)>::CreateWeak(self, &UserWidgetAnimation::OnFrame));
-    if (!timer) {
-        return Result<void>::Failure(timer.Error());
+    clockLast_ = source->Seconds();
+    clockRead_ = true;
+    clockSource_ = Move(source);
+    return Result<void>::Success();
+}
+
+Result<double> UserWidgetAnimation::ClockDelta(double realDelta) noexcept {
+    if (clock_ == UiClock::Real) {
+        return Result<double>::Success(realDelta);
     }
 
-    timer_ = Move(timer.Value());
-    return Result<void>::Success();
+    // 호스트가 소스를 바꾸면 새 소스에서 기준을 다시 잡는다. 빠지면 재생이 실패한다.
+    auto root = root_.Lock();
+    const UiHostServices* host = root ? root->FindUiHostServices() : nullptr;
+    SharedPtr<UiClockSource> source = host ? host->ClockSource(clock_) : SharedPtr<UiClockSource>{};
+    if (!source) {
+        if (!root || !host) {
+            // 트리 밖이면 진행하지 않는다(소스는 다시 붙을 때 찾는다).
+            clockRead_ = false;
+            return Result<double>::Success(0.0);
+        }
+
+        return Result<double>::Failure(ErrorCode::NotReady);
+    }
+
+    const double seconds = source->Seconds();
+    if (!clockRead_ || source.Get() != clockSource_.Get()) {
+        clockSource_ = Move(source);
+        clockLast_ = seconds;
+        clockRead_ = true;
+        return Result<double>::Success(0.0);
+    }
+
+    const double delta = seconds - clockLast_;
+    clockLast_ = seconds;
+    if (!math::IsFinite(delta) || delta < 0) {
+        if (!clockWarned_) {
+            clockWarned_ = true;
+            Log::Warning(LogWidgetAnimation,
+                         "A widget animation clock {Clock} went backwards or is not finite; "
+                         "the frame is not advanced",
+                         static_cast<uint8>(clock_));
+        }
+
+        return Result<double>::Success(0.0);
+    }
+
+    return Result<double>::Success(delta);
+}
+
+bool UserWidgetAnimation::CanAdvance(const Element& appRoot) const noexcept {
+    // UE는 지난 프레임에 tick했고 보이는 위젯만 진행한다(UMGSequenceTickManager.cpp 286행).
+    auto root = root_.Lock();
+    if (!root || !root->IsWithin(appRoot)) {
+        return false;
+    }
+
+    const Visibility visibility = root->GetVisibility();
+    return visibility != Visibility::Hidden && visibility != Visibility::Collapsed;
 }
 
 Result<void> UserWidgetAnimation::Apply(bool restore) noexcept {
@@ -502,8 +568,27 @@ Result<void> UserWidgetAnimation::Sample(bool restore) noexcept {
 void UserWidgetAnimation::Begin() noexcept {
     started_ = true;
     status_ = WidgetAnimationStatus::Playing;
+    auto keepAlive = self_.Lock();
+    (void)keepAlive;
     auto callback = Move(options_.onStarted);
     callback.ExecuteIfBound();
+    Notify(WidgetAnimationEvent::Started);
+}
+
+bool UserWidgetAnimation::Finish(bool restore) noexcept {
+    status_ = WidgetAnimationStatus::Ended;
+    const bool restored = !(restore && applied_ && options_.restoreState) || Apply(true);
+    if (auto set = set_.Lock()) {
+        set->Remove(this);
+    }
+
+    objects_ = nullptr;
+    app_.Reset();
+    clockSource_.Reset();
+    channels_.Reset();
+    targets_.Reset();
+    materials_.Reset();
+    return restored;
 }
 
 void UserWidgetAnimation::End(WidgetAnimationEnd reason) noexcept {
@@ -511,25 +596,52 @@ void UserWidgetAnimation::End(WidgetAnimationEnd reason) noexcept {
         return;
     }
 
-    status_ = WidgetAnimationStatus::Ended;
-    timer_.Reset();
-    if (applied_ && options_.restoreState && !Apply(true)) {
+    auto keepAlive = self_.Lock();
+    (void)keepAlive;
+    if (!Finish(true)) {
         reason = WidgetAnimationEnd::Failed;
+    }
+
+    auto callback = Move(options_.onEnded);
+    callback.ExecuteIfBound(reason);
+    // 실패 끝은 Finished 결합을 부르지 않는다(53.6.1절 5항 — 실패는 로그로 남긴다).
+    if (reason != WidgetAnimationEnd::Failed) {
+        Notify(WidgetAnimationEvent::Finished);
+    }
+
+    set_.Reset();
+}
+
+void UserWidgetAnimation::Cancel() noexcept {
+    if (status_ == WidgetAnimationStatus::Ended) {
+        return;
     }
 
     auto keepAlive = self_.Lock();
     (void)keepAlive;
-    if (auto set = set_.Lock()) {
-        set->Remove(this);
+    if (!Finish(true)) {
+        Log::Warning(LogWidgetAnimation,
+                     "A cancelled widget animation could not restore its starting values");
     }
 
-    objects_ = nullptr;
-    app_.Reset();
-    channels_.Reset();
-    targets_.Reset();
-    materials_.Reset();
-    auto callback = Move(options_.onEnded);
-    callback.ExecuteIfBound(reason);
+    // 해체 취소는 콜백을 부르지 않는다(UE TearDown — 53.6.1절 3항).
+    options_.onStarted = {};
+    options_.onEnded = {};
+    set_.Reset();
+}
+
+void UserWidgetAnimation::Notify(WidgetAnimationEvent event) noexcept {
+    if (auto set = set_.Lock()) {
+        set->Notify(animation_, event, options_.userTag);
+    }
+}
+
+Name UserWidgetAnimation::UserTag() const noexcept {
+    return options_.userTag;
+}
+
+void UserWidgetAnimation::SetUserTag(Name tag) noexcept {
+    options_.userTag = tag;
 }
 
 void UserWidgetAnimation::Stop() noexcept {
@@ -562,7 +674,6 @@ Result<void> UserWidgetAnimation::Pause() noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    timer_.Reset();
     status_ = WidgetAnimationStatus::Paused;
     return Result<void>::Success();
 }
@@ -577,11 +688,7 @@ Result<void> UserWidgetAnimation::Resume() noexcept {
     }
 
     if (status_ == WidgetAnimationStatus::Paused) {
-        auto ready = Schedule();
-        if (!ready) {
-            return ready;
-        }
-
+        // 평가기 등록은 일시 정지 중에도 남아 있다(다음 프레임부터 진행한다).
         status_ = started_ ? WidgetAnimationStatus::Playing : WidgetAnimationStatus::Queued;
     }
 
@@ -644,10 +751,51 @@ Result<void> UserWidgetAnimation::Seek(float seconds) noexcept {
     return Result<void>::Success();
 }
 
-void UserWidgetAnimation::OnFrame(double elapsed) noexcept {
-    if (!Advance(elapsed)) {
-        End(WidgetAnimationEnd::Failed);
+Result<UserWidgetAnimation::Step> UserWidgetAnimation::Progress(double delta) noexcept {
+    if (status_ == WidgetAnimationStatus::Queued) {
+        // 시작 전 재생은 지금 시각에서 첫 평가만 한다.
+        return Result<Step>::Success(Step::First);
     }
+
+    if (status_ != WidgetAnimationStatus::Playing || delta == 0) {
+        return Result<Step>::Success(Step::Idle);
+    }
+
+    const double travel = delta * options_.speed;
+    if (!math::IsFinite(travel)) {
+        return Result<Step>::Failure(ErrorCode::Overflow);
+    }
+
+    const double distance = reversed_ ? time_ : duration_ - time_;
+    if (travel < distance) {
+        time_ += reversed_ ? -travel : travel;
+        return Result<Step>::Success(Step::Moved);
+    }
+
+    // 지연된 한 프레임에 여러 주기가 들어와도 반복 횟수만큼 루프를 돌지 않는다.
+    const double remaining = travel - distance;
+    const double legsAfter = math::Floor(remaining / duration_);
+    if (options_.loops != 0 && legsAfter >= static_cast<double>(remainingLegs_ - 1)) {
+        if (options_.mode == WidgetAnimationMode::PingPong && (remainingLegs_ % 2 == 0)) {
+            reversed_ = !reversed_;
+        }
+
+        time_ = reversed_ ? 0 : duration_;
+        return Result<Step>::Success(Step::Finished);
+    }
+
+    if (options_.loops != 0) {
+        remainingLegs_ -= static_cast<uint64>(legsAfter) + 1;
+    }
+
+    const double inPair = math::Fmod(remaining, 2 * duration_);
+    if (options_.mode == WidgetAnimationMode::PingPong && inPair < duration_) {
+        reversed_ = !reversed_;
+    }
+
+    const double phase = math::Fmod(remaining, duration_);
+    time_ = reversed_ ? duration_ - phase : phase;
+    return Result<Step>::Success(Step::Moved);
 }
 
 Result<void> UserWidgetAnimation::Advance(double delta) noexcept {
@@ -663,8 +811,18 @@ Result<void> UserWidgetAnimation::Advance(double delta) noexcept {
         return Result<void>::Success();
     }
 
-    if (status_ == WidgetAnimationStatus::Queued) {
-        auto ready = Apply(false);
+    auto step = Progress(delta);
+    if (!step) {
+        return Result<void>::Failure(step.Error());
+    }
+
+    if (step.Value() == Step::Idle) {
+        return Result<void>::Success();
+    }
+
+    auto ready = Apply(false);
+    if (step.Value() == Step::First) {
+        // 첫 평가 실패는 부르는 쪽이 정리한다(시작하지 않았으므로 onEnded는 없다).
         if (!ready) {
             return ready;
         }
@@ -676,52 +834,12 @@ Result<void> UserWidgetAnimation::Advance(double delta) noexcept {
         return Result<void>::Success();
     }
 
-    if (delta == 0) {
-        return Result<void>::Success();
-    }
-
-    const double travel = delta * options_.speed;
-    if (!math::IsFinite(travel)) {
-        return Result<void>::Failure(ErrorCode::Overflow);
-    }
-
-    const double distance = reversed_ ? time_ : duration_ - time_;
-    bool finished = false;
-    if (travel < distance) {
-        time_ += reversed_ ? -travel : travel;
-    } else {
-        // 지연된 한 프레임에 여러 주기가 들어와도 반복 횟수만큼 루프를 돌지 않는다.
-        const double remaining = travel - distance;
-        const double legsAfter = math::Floor(remaining / duration_);
-        if (options_.loops != 0 && legsAfter >= static_cast<double>(remainingLegs_ - 1)) {
-            if (options_.mode == WidgetAnimationMode::PingPong && (remainingLegs_ % 2 == 0)) {
-                reversed_ = !reversed_;
-            }
-
-            time_ = reversed_ ? 0 : duration_;
-            finished = true;
-        } else {
-            if (options_.loops != 0) {
-                remainingLegs_ -= static_cast<uint64>(legsAfter) + 1;
-            }
-
-            const double inPair = math::Fmod(remaining, 2 * duration_);
-            if (options_.mode == WidgetAnimationMode::PingPong && inPair < duration_) {
-                reversed_ = !reversed_;
-            }
-
-            const double phase = math::Fmod(remaining, duration_);
-            time_ = reversed_ ? duration_ - phase : phase;
-        }
-    }
-
-    auto ready = Apply(false);
     if (!ready) {
         End(WidgetAnimationEnd::Failed);
         return ready;
     }
 
-    if (finished) {
+    if (step.Value() == Step::Finished) {
         End(WidgetAnimationEnd::Finished);
     }
 

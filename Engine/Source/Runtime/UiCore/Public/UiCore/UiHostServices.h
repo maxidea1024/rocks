@@ -16,6 +16,8 @@
 #include <UiCore/SystemModalService.h>
 #include <UiCore/Styles/MetricStyles.h>
 #include <UiCore/TextInputService.h>
+#include <UiCore/UiClock.h>
+#include <UiCore/UiClockSource.h>
 
 namespace rocks::ui {
 
@@ -68,6 +70,15 @@ public:
     // 연다).
     void SetSystemModalService(SharedPtr<SystemModalService> service) noexcept;
     const SharedPtr<SystemModalService>& SystemModal() const noexcept;
+    // Real이 아닌 시계의
+    // 소스다(Docs/Design/UiToolkit/53-Ut6Completion/53.06-Uh2Design.ko.md 53.6.1절 4항 — UI
+    // 애니메이션의 게임·컷씬 시계). 빈 포인터면 뗀다. Real은 프레임 시간이라 소스를 받지
+    // 않는다(InvalidArgument). 범위 밖 종류도 InvalidArgument다. 없는 소스는 빈 포인터다.
+    //
+    // 사용 예:
+    //   (void)host.SetClockSource(UiClock::Game, gameClock);
+    Result<void> SetClockSource(UiClock clock, SharedPtr<UiClockSource> source) noexcept;
+    SharedPtr<UiClockSource> ClockSource(UiClock clock) const noexcept;
 
     void SetFrameTime(const FrameTime& time) noexcept;
     const FrameTime& Time() const noexcept;
@@ -226,6 +237,7 @@ private:
     SharedPtr<WindowAttentionService> attention_;
     SharedPtr<ModalWindowService> modalWindows_;
     SharedPtr<SystemModalService> systemModal_;
+    SharedPtr<UiClockSource> clocks_[UiClockCount];
     FrameTime time_{};
     const ThemeColors* theme_ = nullptr;
     uint64 themeRevision_ = 0;

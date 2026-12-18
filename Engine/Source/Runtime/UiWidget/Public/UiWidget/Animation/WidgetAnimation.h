@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Object/ObjectRegistry.h>
+#include <UiWidget/Animation/WidgetAnimationClock.h>
 #include <UiWidget/Animation/WidgetAnimationTrack.h>
 
 namespace rocks::ui {
@@ -15,6 +16,10 @@ public:
     explicit WidgetAnimation(Allocator& allocator) noexcept;
     Result<void> SetDuration(float seconds) noexcept;
     float Duration() const noexcept;
+    // 시간을 재는 시계다(53.6.1절 4항 — 기본 Real). 범위 밖 값은 InvalidArgument다. 재생 중인
+    // 인스턴스는 시작 때 잡은 시계를 그대로 쓴다.
+    Result<void> SetClock(WidgetAnimationClock clock) noexcept;
+    WidgetAnimationClock Clock() const noexcept;
     Guid StableId() const noexcept;
     // 변환·불투명도 채널 트랙을 두거나 곡선을 바꾼다. 오류: 머티리얼 채널·범위 밖·빈 곡선
     // InvalidArgument.
@@ -39,6 +44,8 @@ private:
                             const TangentCurve& curve) noexcept;
     ROCKS_PROPERTY(ReadOnly, Name = "stableId") Guid stableId_ {};
     ROCKS_PROPERTY(ReadOnly, Name = "duration") float duration_ = 1;
+    ROCKS_PROPERTY(ReadOnly, Name = "clock")
+    WidgetAnimationClock clock_ = WidgetAnimationClock::Real;
     ROCKS_PROPERTY(ReadOnly, Name = "tracks") Array<WidgetAnimationTrack> tracks_;
 };
 

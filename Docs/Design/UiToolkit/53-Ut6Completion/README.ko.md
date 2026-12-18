@@ -1,6 +1,6 @@
 ## 53. UT6 판정과 완성(UH)
 
-- 상태: 개정 13(2026-12-18) — 판정과 단계 계획, UH1 세부 설계(53.5절), UH1a1·UH1a2·UH1b1·UH1b2·UH1c1·UH1c2 구현, UH1c3 변환 함수 구현(UH1 끝), UH2 세부 설계(53.6절). 세부 설계는 단계마다 시작 때 이 장에 절로 더한다.
+- 상태: 개정 14(2026-12-18) — 판정과 단계 계획, UH1 세부 설계(53.5절), UH1a1·UH1a2·UH1b1·UH1b2·UH1c1·UH1c2 구현, UH1c3 변환 함수 구현(UH1 끝), UH2 세부 설계(53.6절), UH2a 재생 틀 구현. 세부 설계는 단계마다 시작 때 이 장에 절로 더한다.
   - 개정 1: UT5 구현(51장 UG1–UG6 — UG6c 측정은 다음 전체 빌드 멈춤 때)이 끝난 뒤 9장 UT6(완성)의 범위·완료 조건을 지금 코드·시험과 맞춰 본 판정이다. 바인딩·애니메이션·엔트리 목록·월드 Widget·cache는 기반이 있고 넓힐 것이 남았다. 서식 텍스트는 27장으로 대부분 통과다. 곡선·타임라인·코드 편집 Element와 접근성 OS 다리는 없다. 단계 UH1–UH10을 둔다. 전문 Designer는 Strata ST12로 넘긴다(53.3절 결정 1).
   - 개정 2(UH1 세부 설계 — 53.5절): 지금 단일 ViewModel·한 단계 결합을 UE MVVM 구조로 옮긴다 — 에셋 확장 자료 `ViewModelAssetData`와 인스턴스 확장 `WidgetViewModels`(UE `UMVVMViewClass`·`UMVVMView`), 정의 여럿과 생성 방식 6종(수동·인스턴스 생성·전역 모음·속성 경로·해석기·문맥), 방향 넷·실행 시점 넷(지연·매 프레임은 `Application` 배치 전 대기열 — 엔진 tick이 없는 UiWidget의 UE와 다른 점), 변환 함수·긴 경로·진단 코드. 통지 없는 소스는 UE와 달리 오류로 둔다(40.7절 규칙 유지, 5.5절 문장 고침). 컬렉션 → 목록은 UH3.
   - 개정 3(UH1a1 구현 — 53.5.1절 9항): UH1a를 UH1a1(확장 틀·수동·인스턴스 생성·위젯·자기 소스·옛 구조 이전)과 UH1a2(나머지 생성 방식 넷)로 나눈다. 확장 자료는 클래스마다 사슬을 모아 한 번 Compile해 값 자료(템플릿 확장)를 만들고, 수명 hook은 UE 순서(Destruct만 사용자 먼저), 결합은 Construct에서 실행한다(`Instantiate`의 외부 소스 인자를 없앤다). `Manual`만 늘 설정 가능하고 그 밖은 `settable`(UE `bCreateSetterFunction`)을 따른다.
@@ -14,6 +14,7 @@
   - 개정 11(UH1c3 설계 보강 — 53.5.3절 7항): 변환 매개변수·반환은 단일 값만이다(struct·컨테이너는 결합 값 경로가 다룰 때). 기본 모음에서 BoolToColor를 빼고 FloatToText는 Text::Format 숫자 인자로 정한다. BoolToVisibility 대상이 되도록 Widget `visibility`를 결합 대상에 더한다(`Widget::SetVisibility(WidgetVisibility)`).
   - 개정 12(UH1c3 구현 — 53.5.3절 7항 결과): 변환 테이블·실행기·기본 모음·결합 대상 `visibility`를 구현하고 시험 결과를 적는다. UH1c 끝.
   - 개정 13(UH2 세부 설계 — 53.6절): UI 애니메이션을 UH2a(Application마다 일괄 평가기·시계 넷·해체 때 콜백 없는 취소·사건 결합 코드 API), UH2b(여백·색·보이기 트랙 — 속성 테이블, RUI1018), UH2c(이벤트 트랙·에셋 사건 결합, RUI1019)로 나눈다. 시계 선택은 Rocks 추가이고 기본은 UE와 같은 실제 시간이다.
+  - 개정 14(UH2a 구현 — 53.6.1절 7항 결과): 평가기·Application 부착 자료·해체 취소·시계 소스·사건 결합·통계를 구현했다. UiWorld 게임 시계는 새 GameInstance Subsystem `GameUiClock`이 viewport Subsystem에 GameInstance를 알리고, 소스가 UI 프레임마다 World 시계를 읽는다. 결합은 에셋으로 만든 클립(stable ID)만 받는다.
 
 | 절 | 내용 |
 |---|---|

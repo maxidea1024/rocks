@@ -18,6 +18,19 @@ float WidgetAnimation::Duration() const noexcept {
     return duration_;
 }
 
+Result<void> WidgetAnimation::SetClock(WidgetAnimationClock clock) noexcept {
+    if (static_cast<uint8>(clock) >= UiClockCount) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    clock_ = clock;
+    return Result<void>::Success();
+}
+
+WidgetAnimationClock WidgetAnimation::Clock() const noexcept {
+    return clock_;
+}
+
 Span<const WidgetAnimationTrack> WidgetAnimation::Tracks() const noexcept {
     return tracks_.View();
 }

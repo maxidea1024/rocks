@@ -243,6 +243,21 @@ const SharedPtr<SystemModalService>& UiHostServices::SystemModal() const noexcep
     return systemModal_;
 }
 
+Result<void> UiHostServices::SetClockSource(UiClock clock,
+                                            SharedPtr<UiClockSource> source) noexcept {
+    if (clock == UiClock::Real || static_cast<uint8>(clock) >= UiClockCount) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    clocks_[static_cast<uint8>(clock)] = Move(source);
+    return Result<void>::Success();
+}
+
+SharedPtr<UiClockSource> UiHostServices::ClockSource(UiClock clock) const noexcept {
+    return static_cast<uint8>(clock) < UiClockCount ? clocks_[static_cast<uint8>(clock)]
+                                                    : SharedPtr<UiClockSource>{};
+}
+
 void UiHostServices::SetFrameTime(const FrameTime& time) noexcept {
     time_ = time;
 }

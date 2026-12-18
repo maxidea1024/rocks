@@ -3,12 +3,14 @@
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Materials/MaterialBrush.h>
 #include <UiWidget/Animation/WidgetAnimation.h>
+#include <UiWidget/Animation/WidgetAnimationEvent.h>
 #include <UiWidget/Core/WidgetTransform.h>
 
 namespace rocks::ui {
 
 class UserWidget;
 class UserWidgetAnimationSet;
+class WidgetAnimationScheduler;
 class Widget;
 enum class WidgetAnimationMode : uint8 {
     Forward,
@@ -34,12 +36,17 @@ struct WidgetAnimationPlayback {
     uint32 loops = 1;
     float speed = 1;
     bool restoreState = false;
+    // 재생의 사용자 tag다(UE UserTag — Docs/Design/UiToolkit/53-Ut6Completion/53.06-Uh2Design.ko.md
+    // 53.6.1절 5항). 사건 결합은 tag가 None이거나 이 값과 같을 때 불린다.
+    Name userTag{};
     Delegate<void()> onStarted{};
     Delegate<void(WidgetAnimationEnd)> onEnded{};
 };
 
 // 재생 한 번의 제어 핸들이다. 호출자가 핸들을 놓아도 UserWidget이 종료까지 소유한다.
-// 재생 중인 프레임에서만 곡선을 평가하며 일시 정지 또는 종료하면 프레임 예약을 해제한다.
+// 재생은 Application마다 하나인 일괄 평가기가 프레임마다 함께 진행·평가한다(53.6.1절 1항 — UE
+// UUMGSequenceTickManager). 시간은 애니메이션의 시계(WidgetAnimation::Clock)로 흐른다. 재생
+// 위젯이 트리 밖이거나 보이지 않는 프레임은 진행하지 않는다.
 // 머티리얼 채널은 대상 위젯의 AnimatedMaterial()에 값을 넣는다(Docs/Design/UiToolkit 41.13절):
 // 위젯에 동적 머티리얼이 없으면 재생 시작이 NotReady, 파라미터가 없으면 NotFound, 종류가 다르면
 // TypeMismatch, 이름 pool이 다르면 WrongContext다. 재생 중 위젯이 brush를 바꾸면 새 brush에서
@@ -52,15 +59,30 @@ public:
     bool IsReversed() const noexcept;
     Result<void> Pause() noexcept;
     Result<void> Resume() noexcept;
+    // 멈추고 onEnded(Stopped)와 Finished 결합을 부른다(UE Stop).
     void Stop() noexcept;
     Result<void> Reverse() noexcept;
     Result<void> Seek(float seconds) noexcept;
     Result<void> SetSpeed(float speed) noexcept;
-    // 고정 시간 시뮬레이션도 같은 시간 경계·보간·종료 경로를 사용할 수 있다.
+    // 고정 시간 시뮬레이션도 같은 시간 경계·보간·종료 경로를 사용할 수 있다(시계와 무관하게
+    // deltaSeconds만큼 진행하고 바로 평가·종료한다).
     Result<void> Advance(double deltaSeconds) noexcept;
+    // 재생의 사용자 tag다(WidgetAnimationPlayback::userTag — 바꾸면 그 뒤 사건부터 쓴다).
+    Name UserTag() const noexcept;
+    void SetUserTag(Name tag) noexcept;
 
 private:
     friend class UserWidget;
+    friend class WidgetAnimationScheduler;
+    // 일괄 평가기 진행 단계의 결과다.
+    enum class Step : uint8 {
+        // 이번 프레임에 진행하지 않았다(일시 정지·트리 밖·보이지 않음·간격 0).
+        Idle,
+        // 시작 전 첫 평가다(평가 뒤 Begin).
+        First,
+        Moved,
+        Finished
+    };
     struct Target {
         ObjectHandle handle{};
         WidgetTransform original{}, next{};
@@ -96,7 +118,18 @@ private:
     Result<void> Bind(ObjectRegistry& objects, Application& app, UserWidget& owner,
                       const WidgetAnimation& clip, WidgetAnimationPlayback&& options,
                       const SharedPtr<UserWidgetAnimation>& self) noexcept;
-    Result<void> Schedule() noexcept;
+    // 시계 소스를 잡는다(Real이 아니고 소스가 없으면 NotReady와 Warning — 53.6.1절 4항).
+    Result<void> BindClock(WidgetAnimationClock clock) noexcept;
+    // 이번 프레임의 시계 간격이다(Real은 realDelta). 소스가 빠지면 NotReady다.
+    Result<double> ClockDelta(double realDelta) noexcept;
+    // 재생 위젯이 appRoot 아래에 있고 보이는지다(UE IsVisible).
+    bool CanAdvance(const Element& appRoot) const noexcept;
+    // 시간만 delta만큼 옮긴다(평가하지 않는다).
+    Result<Step> Progress(double delta) noexcept;
+    // 콜백 없이 끝낸다(해체·Application 종료 — restoreState면 되돌린다, 53.6.1절 3항).
+    void Cancel() noexcept;
+    // 사건 결합을 부른다(재생 목록의 결합 중 이 애니메이션·사건·tag에 맞는 것).
+    void Notify(WidgetAnimationEvent event) noexcept;
     // 머티리얼 채널을 기록에 잇는다((대상, 파라미터)마다 기록 하나 — 기록 번호를 돌려준다).
     Result<usize> BindMaterial(ObjectRegistry& objects, usize targetIndex,
                                const WidgetAnimationTrack& track) noexcept;
@@ -114,7 +147,8 @@ private:
     Result<void> RestoreMaterial(const MaterialTarget& record, MaterialBrush& brush) noexcept;
     void Begin() noexcept;
     void End(WidgetAnimationEnd reason) noexcept;
-    void OnFrame(double delta) noexcept;
+    // 상태를 끝내고 자원을 놓는다(콜백은 부르는 쪽이 정한다). restore면 값을 되돌린다.
+    bool Finish(bool restore) noexcept;
 
     Array<Target> targets_;
     Array<Channel> channels_;
@@ -124,8 +158,16 @@ private:
     WeakPtr<Element> root_;
     WeakPtr<UserWidgetAnimation> self_;
     WeakPtr<UserWidgetAnimationSet> set_;
-    SharedPtr<UiTimer> timer_;
+    WeakPtr<WidgetAnimationScheduler> scheduler_;
     WidgetAnimationPlayback options_;
+    // 애니메이션 stable ID다(사건 결합을 찾는다).
+    Guid animation_{};
+    UiClock clock_ = UiClock::Real;
+    SharedPtr<UiClockSource> clockSource_;
+    // 시계 소스에서 지난번 읽은 초다(clockRead_가 거짓이면 다음 읽기가 기준만 잡는다).
+    double clockLast_ = 0;
+    bool clockRead_ = false;
+    bool clockWarned_ = false;
     WidgetAnimationStatus status_ = WidgetAnimationStatus::Queued;
     double time_ = 0;
     double duration_ = 0;
