@@ -7,7 +7,7 @@ CVar를 리플렉션·객체 수명과 묶어, 따로 만들 것을 줄이고 �
 - **enum 이름**: 리플렉션 enum은 생성 메타데이터의 열거자 이름·도구 이름을 그대로 쓴다. 손으로 쓴 이름 표가 필요 없다.
 - **값 표기**: 콘솔·`--set`·JSON의 값 해석은 ReflectionText 명령행 단일 값 표기 하나를 쓴다(Config 5.1과 같다). CVar 전용 파서를 만들지 않는다.
 - **설정 struct 필드**: `ROCKS_STRUCT(Settings(...))` struct의 `ConsoleName` 필드는 같은 번호 체계에 들어가 CVar와 똑같이 콘솔·Explain·dump·프리셋 대상이 된다(저장소는 struct와 공유 — Config 7절). 묶어서 읽을 값은 설정 struct(`ConfigContext::Get<S>()`), 하나씩 자주 읽을 값은 CVar로 나눈다.
-- **명령 인자**: `cvar::Command`의 매개변수 타입이 리플렉션 struct·enum·수학 타입(`Vec3` 등 CoreTypeBindings)이면 ReflectionText 표기로 읽는다(`cheat.teleport (X=0,Y=0,Z=100)` 또는 공백으로 나눈 성분).
+- **명령 인자**: 치트 함수(14.3)의 매개변수가 리플렉션 struct·enum·수학 타입(`Vec3` 등 CoreTypeBindings)이면 ReflectionText 표기로 읽는다(`cheat.teleport (X=0,Y=0,Z=100)` — 괄호 안은 멤버 대입 묶음, 24.4절 CV8-D3). `cvar::Command`는 지금처럼 단일 값 매개변수만 받는다.
 
 ### 14.2 범위는 객체가 소유한다
 
@@ -40,7 +40,8 @@ public:
 - `CheatSet`은 Object 파생이고, 개발 빌드에서 플레이어(플레이어 단계 전에는 World)마다 등록된 치트 집합 클래스 인스턴스를 하나씩 만든다. 모듈은 자기 치트 집합 클래스를 등록만 하면 된다(UE `UCheatManagerExtension`처럼 모듈별로 나뉜다).
 - 콘솔 이름은 `cheat.` + 함수 이름의 소문자 밑줄 형태다(`God` → `cheat.god`, `GiveItem` → `cheat.give_item`). `Name = "..."` 지정자로 바꾼다.
 - 실행은 입력한 플레이어 범위의 치트 집합 인스턴스에서 한다. 인자는 리플렉션 함수 스키마로 읽는다. 치트 허용 상태(13.1)는 그 플레이어 범위의 값을 본다.
-- 출시 빌드에서는 생성 코드가 `Cheat` 함수의 등록 표를 만들지 않고 `CheatSet` 인스턴스를 만들지 않는다.
+- 출시 빌드에서는 `CheatSet` 인스턴스·치트 명령을 만들지 않고 치트 함수의 도움말을 생성 코드가 비운다. 치트 명령 표는 따로 생성하지 않고 실행 중 함수 schema의 `Cheat` flag에서 만든다(개정 23 — 24장 CV8-D1·D5).
+- 구현 단위(지정자·schema·동적 명령 처리기·`CheatSystem`·인자 문법·출시 규칙·시험)는 24장이다.
 - CU2 전에는 1절의 `cvar::Command` 빌더로 같은 일을 한다. `CommandContext`가 입력한 범위·World·출력 sink를 준다. CU2 뒤에도 빌더는 객체가 필요 없는 명령(엔진 도구 명령)에 남는다.
 
 ### 14.4 객체 콘솔(개발 빌드)
@@ -53,7 +54,7 @@ public:
 | `obj.get <객체> <필드 경로>` | 필드 값 | `get` |
 | `obj.set <객체> <필드 경로> <값>` | 필드 쓰기(Cheat, 다음 Sync에 적용, struct 검증 hook 통과 필수) | `set` |
 
-- 객체 지정은 World 안 이름 경로 또는 객체 id다. 쓰기는 리플렉션 경로 쓰기의 검증(CV3의 struct 검증 hook)을 그대로 거친다.
+- 객체 지정은 World 안 이름 경로 또는 객체 id(`#<slot>:<generation>`)다. 쓰기는 리플렉션 경로 쓰기의 검증(CV3의 struct 검증 hook)을 그대로 거친다. 명령 처리·출력 형식은 24.5절이다.
 
 ### 14.5 Sparks·도구
 

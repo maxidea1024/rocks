@@ -1,6 +1,6 @@
 # CVar·치트 명령 설계
 
-기준일: 2026-12-11, 개정 21(Sparks 읽기 API·범위 바뀜 비교, 결정 확정, CVR1–CVR7 구현, Release 구성 확인). 실행 중 이름으로 읽고 바꾸는 타입 있는 설정 변수 **CVar**와, 개발 빌드에서 게임 상태를 직접 바꾸는 **치트 명령**을 정한다.
+기준일: 2026-12-18, 개정 23(CVR8 상세 설계 — 24장, Sparks 읽기 API·범위 바뀜 비교, 결정 확정, CVR1–CVR7 구현, Release 구성 확인). 실행 중 이름으로 읽고 바꾸는 타입 있는 설정 변수 **CVar**와, 개발 빌드에서 게임 상태를 직접 바꾸는 **치트 명령**을 정한다.
 
 이 문서는 [설정 계층과 콘솔 설정](../ConfigSystem.ko.md)(이하 Config)의 5절 "콘솔 설정과 명령"을 대체하는 상세 스펙이다. 값 저장소·층·출처 스택·sync 지점·JSON 파일·`--set`·설정 struct는 Config를 그대로 쓰고, 이 문서는 그 위에 다음을 더한다.
 - 한 문장으로 정의하고 `.Get()`으로 읽는 타입 있는 핸들(`CVar<T>`·`BootCVar<T>`·`CVarGroup`·`ConsoleCommand`)
@@ -37,3 +37,4 @@ UE 근거는 UE 5.8.4(`release`, 로컬 클론)의 현재 기본 경로이고 �
 - [21. 기존 콘솔 설정에서 이전](21-Migration.ko.md)
 - [22. 다른 문서 개정](22-OtherDocRevisions.ko.md)
 - [23. 개정 이력](23-Revisions.ko.md)
+- [24. CVR8 상세 — 치트 집합·객체 콘솔](24-CheatSetDesign.ko.md)

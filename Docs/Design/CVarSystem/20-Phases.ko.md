@@ -9,7 +9,7 @@
 | CVR5 | `CVarGroup`·Quality 층 펼침·되풀이 한도 | CVR2 | 프리셋 시험. Config CF4는 이 묶음을 쓴다 |
 | CVR6 | 콘솔 도구(Explain·find·dump·reset·enum 표시)·`cvar::Command`·치트 허용 상태·네트워크 역할·Export/Import | CVR4 | 권한·dump 왕복 시험 |
 | CVR7 | 이관: `log.*`(LogHost)·`trace.*`(TraceControl)·호스트 설정을 핸들로, `RegisterConsoleSetting` 공개 경로를 `RegisterDynamic`으로. `log.*`는 로깅 문서 L18·9.2절 표와 맞춘다: 실행 중 값은 `log.level`(enum 핸들, 대소문자 무시 입력)·`log.levels`(`.Validate(CheckLogLevelsSyntax)`)·`log.rate_limits`(`.Validate(CheckLogRateLimitsSyntax)`)이고, 나머지 `log.mode`·`log.console.layout`·`log.file.*`(`layout`·`max_age_minutes`·`compress` 포함)는 `BootCVar`다. 레이아웃 둘은 `.Validate(CheckLogLayoutSyntax)`, 닫힌 값 집합인 `log.mode`·`log.file.format`은 enum 핸들이다. 검사 함수(c5fe9289 — `LogHost.h`·`LogLayout.h`)는 `constexpr StringView (StringView) noexcept`이고 문법만 본다(순수 함수라 런타임 카테고리 목록은 못 본다. 카테고리 목록은 실행 중에도 닫혀 있지 않으므로 모르는 접두사는 판정하지 않고, LogHost는 적용 실패(표 용량·해시 충돌)만 적용 때 진단한다 — 아래 CVR7 메모) | CVR6 | 기존 Config·LogHost·Trace 시험 통과 |
-| CVR8 | `CheatSet`·`ROCKS_FUNCTION(Cheat)`·객체 콘솔(14.3·14.4) | CVR6, CU2 | 치트 집합 등록·실행·출시 규칙 시험 |
+| CVR8 | `CheatSet`·`ROCKS_FUNCTION(Cheat)`·객체 콘솔(14.3·14.4) — 상세는 24장(CVR8a 지정자·동적 명령 처리기, CVR8b 치트 집합, CVR8c 객체 콘솔) | CVR6, CU2 | 치트 집합 등록·실행·출시 규칙 시험(24.7절) |
 
 - CVR1–CVR7은 Core 단독(Config 모듈)이고 World 연결만 Engine이다. CVR8은 함수 리플렉션 뒤다.
 - 검증은 단계마다 Debug·format·policy·바뀐 부분 시험이다. TSan은 macOS CI다.
