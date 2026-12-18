@@ -24,8 +24,11 @@ namespace {
 constexpr StringView MoveActorsTitle = "Move Actors";
 constexpr StringView RotateActorsTitle = "Rotate Actors";
 constexpr StringView ScaleActorsTitle = "Scale Actors";
-// 크기 성분의 최소 절댓값이다(UE MinimumScale — 42.8절 4).
+// 크기 성분의 최소 절댓값이다(42.8절 4 — UE는 MinimumScale 속성만 있고 자르지 않는다. Rocks는 0
+// 크기가 자식 틀 역행렬을 깨므로 자른다. 0을 지나 음수로 가는 거울은 UE처럼 둔다).
 constexpr double GizmoMinimumScale = 0.0001;
+// 시작 크기가 0이라고 보는 절댓값이다(UE FMath::IsNearlyZero 기본 UE_SMALL_NUMBER).
+constexpr double GizmoZeroScale = 1.0e-8;
 // 조상을 따라 올라가는 최대 단계다(부착 고리를 끊는다 — 정상 World에는 고리가 없다).
 constexpr uint32 MaxAttachDepth = 1024;
 // 축 수다(x·y·z).
@@ -71,13 +74,13 @@ double AxisOf(const Vec3d& value, usize axis) noexcept {
     return axis == 0 ? value.x : (axis == 1 ? value.y : value.z);
 }
 
-// 크기 성분을 최소 절댓값으로 자른다(부호는 시작 값의 것 — 0이면 양).
+// 크기 성분을 최소 절댓값으로 자른다(부호는 값의 것 — 정확히 0이면 시작 값의 것, 그것도 0이면 양).
 double ClampScale(double value, double start) noexcept {
     if (math::Abs(value) >= GizmoMinimumScale) {
         return value;
     }
 
-    return start < 0.0 ? -GizmoMinimumScale : GizmoMinimumScale;
+    return value < 0.0 || (value == 0.0 && start < 0.0) ? -GizmoMinimumScale : GizmoMinimumScale;
 }
 
 // 변화가 항등인지다(움직이지 않은 끌기는 기록 없이 취소한다).
@@ -409,6 +412,22 @@ bool LevelViewportGizmo::CollectTargets() noexcept {
             continue;
         }
 
+        // world 값을 상대 값으로 바꿀 수 없는 actor(부모 틀 역행렬이 없음 — 크기 0 축 등)는 시작
+        // 때 뺀다. 넣어 두면 첫 걸음에서 실패해 함께 고른 actor까지 모두 멈춘다.
+        const LevelViewportGizmoTarget& start = read.Value();
+        auto convertible =
+            world->With<SceneComponent>(root, [&start](SceneComponent& scene) noexcept {
+                return scene.TryRelativeTransformForWorld(start.startWorldLocation,
+                                                          start.startWorldRotation);
+            });
+        if (!convertible) {
+            const auto error = convertible.Error();
+            Log::Warning(LogLevelEditor,
+                         "The gizmo skips an actor it cannot convert to its parent frame ({Error})",
+                         ErrorCodeName(error));
+            continue;
+        }
+
         if (auto added = targets_.TryPushBack(read.Value()); !added) {
             Log::Warning(LogLevelEditor, "The gizmo could not list the selected actors ({Error})",
                          ErrorCodeName(added.Error()));
@@ -436,26 +455,44 @@ bool LevelViewportGizmo::ApplyDelta(const EditorViewportGizmoDelta& delta) noexc
             worldLocation = target.startWorldLocation + delta.translation;
             break;
         case EditorViewportGizmoMode::Rotate:
-            // pivot 둘레로 위치와 회전을 함께 돌린다(UE GizmoManipulationDeltaUpdate).
-            worldLocation =
-                pivot_ + delta.rotation.RotateVector(target.startWorldLocation - pivot_);
-            worldRotation = delta.rotation * target.startWorldRotation;
-            break;
-        case EditorViewportGizmoMode::Scale: {
-            // 상대 크기에 곱하고, 위치도 pivot에서 actor 회전 틀로 본 차이에 같은 비를 곱한다(UE
-            // AActor::EditorApplyScale).
-            Vec3d ratio(1.0, 1.0, 1.0);
-            for (usize axis = 0; axis < AxisCount; ++axis) {
-                const double start = AxisOf(target.startRelative.scale, axis);
-                const double scaled = ClampScale(start * AxisOf(delta.scale, axis), start);
-                AxisOf(relativeScale, axis) = scaled;
-                AxisOf(ratio, axis) = start != 0.0 ? scaled / start : 1.0;
+            // pivot 둘레로 위치와 회전을 함께 돌린다(UE GizmoManipulationDeltaUpdate). 돌지 않은
+            // 걸음은 시작 그대로다(되풀이 반올림이 위치 쓰기를 부르지 않는다).
+            if (delta.rotation != Quatd::Identity()) {
+                worldLocation =
+                    pivot_ + delta.rotation.RotateVector(target.startWorldLocation - pivot_);
+                worldRotation = delta.rotation * target.startWorldRotation;
             }
 
-            const Vec3d local =
-                target.startWorldRotation.UnrotateVector(target.startWorldLocation - pivot_);
-            worldLocation = pivot_ + target.startWorldRotation.RotateVector(Vec3d(
-                                         local.x * ratio.x, local.y * ratio.y, local.z * ratio.z));
+            break;
+        case EditorViewportGizmoMode::Scale: {
+            // 상대 크기에 곱하고(UE PercentageBased — 시작 크기 0인 축이 있으면 그 actor는 UE처럼
+            // 더하는 Offset 방식), 위치도 pivot에서 actor 회전 틀로 본 차이에 같은 비를 곱한다(UE
+            // AActor::EditorApplyScale).
+            const Vec3d& startScale = target.startRelative.scale;
+            const bool zeroed = math::Abs(startScale.x) <= GizmoZeroScale ||
+                                math::Abs(startScale.y) <= GizmoZeroScale ||
+                                math::Abs(startScale.z) <= GizmoZeroScale;
+            Vec3d ratio(1.0, 1.0, 1.0);
+            for (usize axis = 0; axis < AxisCount; ++axis) {
+                const double start = AxisOf(startScale, axis);
+                const double factor = AxisOf(delta.scale, axis);
+                // Offset: 크기를 키우는 끌기는 음수 크기에서는 더 음수로 간다(UE
+                // ScaleSignModifier).
+                const double sign = start < -GizmoZeroScale ? -1.0 : 1.0;
+                const double wanted = zeroed ? start + (factor - 1.0) * sign : start * factor;
+                const double scaled = ClampScale(wanted, start);
+                AxisOf(relativeScale, axis) = scaled;
+                AxisOf(ratio, axis) = math::Abs(start) > GizmoZeroScale ? scaled / start : 1.0;
+            }
+
+            if (ratio != Vec3d(1.0, 1.0, 1.0)) {
+                const Vec3d local =
+                    target.startWorldRotation.UnrotateVector(target.startWorldLocation - pivot_);
+                worldLocation =
+                    pivot_ + target.startWorldRotation.RotateVector(
+                                 Vec3d(local.x * ratio.x, local.y * ratio.y, local.z * ratio.z));
+            }
+
             break;
         }
         }

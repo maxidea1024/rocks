@@ -281,11 +281,17 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
             }
         }
 
+        const bool hookFirst = *button == EditorViewportButton::Left &&
+                               !navigation_.AnyButtonDown() && interaction_ != nullptr;
         const Optional<EditorViewportPointer> pointer =
-            *button == EditorViewportButton::Left && !navigation_.AnyButtonDown() &&
-                    interaction_ != nullptr
-                ? PointerOf(event.position, event.userId)
-                : Optional<EditorViewportPointer>();
+            hookFirst ? PointerOf(event.position, event.userId) : Optional<EditorViewportPointer>();
+        if (hookFirst && !pointer) {
+            // 자기 창 자리를 모르면(배치 전) hook이 판단할 수 없다 — 카메라 끌기로 돌리지 않고
+            // 삼킨다(잡을 gizmo 위였을 수 있다).
+            reply.handled = true;
+            return reply;
+        }
+
         if (pointer && interaction_->OnLeftDown(*pointer)) {
             interactionPress_ = true;
             reply.handled = true;

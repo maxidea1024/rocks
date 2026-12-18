@@ -305,7 +305,8 @@ EditorViewportGizmoDelta EditorViewportGizmoDrag::Rotate(const Vec2d& pixel) noe
 
 EditorViewportGizmoDelta EditorViewportGizmoDrag::Scale(const Vec2d& pixel) const noexcept {
     // UE FromStart·Directional·PercentageBased: 변화 = 화면 방향 끈 거리 / 나눗수, 목표 = 시작 ×
-    // (1 + 변화). 0 아래로 가는 비는 쓰는 쪽이 최소 크기로 막는다(42.8절 4).
+    // (1 + 변화). 비는 0을 지나 음수가 될 수 있다(UE처럼 거울 — 쓰는 쪽이 0 근처만 자른다, 42.8절
+    // 4).
     EditorViewportGizmoDelta delta;
     const int32 axis = detail::GizmoAxisIndexOf(part_);
     const double ratio = 1.0 + Dot(scaleDirection_, pixel - startPixel_) / DragScaleDivisor;

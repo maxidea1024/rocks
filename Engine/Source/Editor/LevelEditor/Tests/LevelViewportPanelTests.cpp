@@ -82,6 +82,9 @@ constexpr double ViewportPanelGizmoParentScale = 2.0;
 constexpr double ViewportPanelGizmoChildX = 100.0;
 // 이동 축 손잡이 가운데(gizmo 단위 — 축 시작 20 + 길이 49 + 화살표 절반 10)다.
 constexpr double ViewportPanelTranslateHandleUnits = 79.0;
+// 회전 고리 반지름(gizmo 단위)과 잡을 고리 점을 카메라 쪽에서 돌린 각(도)이다.
+constexpr double ViewportPanelRingUnits = 70.0;
+constexpr double ViewportPanelRingTurnDegrees = 30.0;
 // 크기 끌기 나눗수(픽셀 — UE AxisOffsetFromCenter 20 + AxisLength 62 × 1.5)다.
 constexpr double ViewportPanelScaleDivisor = 20.0 + 62.0 * 1.5;
 // 위치·크기 비교 허용치다(cm·비).
@@ -621,6 +624,72 @@ TEST(LevelViewportPanel_GizmoDragIsOneUndo) {
     CHECK(scaled.translation == childStart.translation);
     CHECK(scaled.rotation == childStart.rotation);
     REQUIRE(scene.levels->Commands().Undo(header).IsSuccess());
+    world->FlushDeferredEditEffects();
+
+    // 회전(부모 틀 아래, 혼자 — pivot): Z 고리를 잡고 끌면 world 회전이 Z 둘레로만 바뀌고 위치는
+    // 쓰지 않는다("Rotate Actors"). 고리 점은 카메라 쪽에서 30° 돌린 자리다(다른 고리와 만나는
+    // 축 위 점을 피한다).
+    CHECK(commands->Execute(EditorViewportRotateModeCommand));
+    const Vec3d eye = panel.Viewport().Navigation().Camera().perspective.location;
+    const Vec3d toEye = eye - childWorld;
+    const double planar = math::Sqrt(toEye.x * toEye.x + toEye.y * toEye.y);
+    REQUIRE(planar > 0.0);
+    const double ringTurn = math::DegreesToRadians(ViewportPanelRingTurnDegrees);
+    const Vec3d front(toEye.x / planar, toEye.y / planar, 0.0);
+    const Vec3d ringPoint(front.x * math::Cos(ringTurn) - front.y * math::Sin(ringTurn),
+                          front.x * math::Sin(ringTurn) + front.y * math::Cos(ringTurn), 0.0);
+    const Optional<Vec2d> ring = ViewportPanelGizmoPixel(*projection, childWorld, ringPoint,
+                                                         ViewportPanelRingUnits, pointer.dpiScale);
+    REQUIRE(ring);
+    pointer.pixel = *ring;
+    gizmo->OnHover(Optional<EditorViewportPointer>(pointer));
+    REQUIRE(gizmo->Hovered() == EditorViewportGizmoPart::RotateZ);
+    REQUIRE(gizmo->OnLeftDown(pointer));
+    pointer.pixel.x += 20.0;
+    gizmo->OnLeftDrag(pointer);
+    gizmo->OnLeftUp(pointer);
+    world->FlushDeferredEditEffects();
+    CHECK(history.NextUndoTitle() == "Rotate Actors");
+    auto turned = world->With<SceneComponent>(
+        childRoot, [](SceneComponent& scene) noexcept { return scene.WorldQuaternion(); });
+    REQUIRE(turned);
+    CHECK(math::Abs(turned.Value().x) <= ViewportPanelGizmoTolerance);
+    CHECK(math::Abs(turned.Value().y) <= ViewportPanelGizmoTolerance);
+    CHECK(math::Abs(turned.Value().z) > ViewportPanelGizmoTolerance);
+    CHECK(ViewportPanelRelative(*world, childRoot).translation == childStart.translation);
+    CHECK(ViewportPanelNear(ViewportPanelWorldLocation(*world, childRoot), childWorld));
+    REQUIRE(scene.levels->Commands().Undo(header).IsSuccess());
+    world->FlushDeferredEditEffects();
+    CHECK(ViewportPanelRelative(*world, childRoot).rotation == childStart.rotation);
+
+    // 시작 크기 0인 축이 있으면 UE처럼 더하는 Offset 방식이다: 나눗수만큼 끌면 각 성분에 1을
+    // 더한다(곱하면 0 축은 끝내 0이다).
+    auto zeroed = world->With<SceneComponent>(childRoot, [](SceneComponent& scene) noexcept {
+        Transform value = scene.RelativeTransform();
+        value.scale.x = 0.0;
+        return scene.SetRelativeTransform(value).IsOk();
+    });
+    REQUIRE(zeroed);
+    REQUIRE(zeroed.Value());
+    world->FlushDeferredEditEffects();
+    CHECK(commands->Execute(EditorViewportScaleModeCommand));
+    pointer.pixel = *originPixel + Vec2d(4.0, 3.0);
+    REQUIRE(gizmo->OnLeftDown(pointer));
+    pointer.pixel += upRight * ViewportPanelScaleDivisor;
+    gizmo->OnLeftDrag(pointer);
+    gizmo->OnLeftUp(pointer);
+    world->FlushDeferredEditEffects();
+    const Transform offset = ViewportPanelRelative(*world, childRoot);
+    CHECK(math::Abs(offset.scale.x - 1.0) <= ViewportPanelGizmoTolerance);
+    CHECK(math::Abs(offset.scale.y - (childStart.scale.y + 1.0)) <= ViewportPanelGizmoTolerance);
+    CHECK(math::Abs(offset.scale.z - (childStart.scale.z + 1.0)) <= ViewportPanelGizmoTolerance);
+    REQUIRE(scene.levels->Commands().Undo(header).IsSuccess());
+    auto restored =
+        world->With<SceneComponent>(childRoot, [&childStart](SceneComponent& scene) noexcept {
+            return scene.SetRelativeTransform(childStart).IsOk();
+        });
+    REQUIRE(restored);
+    REQUIRE(restored.Value());
     world->FlushDeferredEditEffects();
 
     // 절대 위치 자식: 상대 위치가 곧 world 위치다 — 부모 틀을 거치지 않고 X만 바뀐다.

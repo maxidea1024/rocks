@@ -340,6 +340,12 @@ TEST(EditorViewport_GizmoDragScaleRatio) {
     delta = drag.Update(handle + Vec2d(-alongX.y, alongX.x) * 50.0);
     CHECK(math::Abs(delta.scale.x - 1.0) <= GizmoValueTolerance);
     drag.End();
+    // 손잡이 머리가 아니라 축 몸통 가까이 눌러도 같은 거리면 같은 비다(원점 거리와 무관).
+    const Vec2d nearer = GizmoPixelAt(*projection, origin, Vec3d::UnitX(), 30.0);
+    REQUIRE(drag.Begin(*projection, state, EditorViewportGizmoPart::ScaleX, nearer));
+    delta = drag.Update(nearer + alongX * GizmoScaleDivisor);
+    CHECK(math::Abs(delta.scale.x - 2.0) <= GizmoValueTolerance);
+    drag.End();
 
     // 평면 XY: 두 축 화면 방향 합(정규화)으로 끌면 두 성분이 함께 바뀌고 Z는 그대로다.
     const Vec2d handleY = GizmoPixelAt(*projection, origin, Vec3d::UnitY(), 62.0);
