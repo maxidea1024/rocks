@@ -9,7 +9,7 @@ namespace rocks {
 // crowd agent 매개변수다(Docs/Design/Navigation 7.3절 — UE UCrowdManager::GetAgentParams). 기본값은
 // UE 순수 접점(ICrowdAgentInterface) 값이라 다른 agent가 피할 장애물로만 있다(충돌 질의 범위 0).
 // 경로를 따라가는 agent는 NavCrowdFollowerDefaults::Params()에서 시작한다.
-// NavCrowdAgent::CrowdParams가 돌려주고 crowd가 등록·NavCrowd::UpdateAgentParams 때 읽는다.
+// INavCrowdAgent::CrowdParams가 돌려주고 crowd가 등록·NavCrowd::UpdateAgentParams 때 읽는다.
 //
 // 사용 예:
 //   NavCrowdAgentParams params = NavCrowdFollowerDefaults::Params();

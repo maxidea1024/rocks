@@ -13,7 +13,7 @@
 | CM16a1 | `NavigationInvokerComponent`(42.3절) | NV4c invoker 표 |
 | CM16a2a | `NavRelevantComponent`·`NavModifierComponent`(42.4.1·42.4.2절), Navigation 2.7절(비Primitive 요소·`includeAgentHeight`), World `SceneComponent::transformUpdated` | NV4 dynamic 갱신 |
 | CM16a2b | `SplineNavModifierComponent`(42.4.3절), Core `CubicBezierTessellate`, World `SplineComponent` 값 바뀜 통지 | CM16a2a, CM5 `SplineComponent` |
-| CM16b | `CrowdFollowingComponent`(42.5절 — 상세는 착수 전에) | NV crowd(`NavCrowdManager`·World `NavCrowdAgent`), CR39 경로 추종 |
+| CM16b | `CrowdFollowingComponent`(42.5절 — 상세는 착수 전에) | NV crowd(`NavCrowdManager`·World `INavCrowdAgent`), CR39 경로 추종 |
 | CM16c | 디버그 그리기 `NavMeshDrawComponent`·`NavLinkDrawComponent`·`NavTestDrawComponent`·`GameplayDebugDrawComponent`·`EqsDrawComponent` | CR23(렌더 RS13) — 막힘 |
 
 이미 있는 컴포넌트는 CM16에서 확인만 한다(42.2절).
@@ -114,7 +114,7 @@ Navigation 몫은 [Navigation](../Navigation/02-Generation.ko.md) 2.7절(개정 
 
 ### 42.5 crowd 따라가기(CM16b)
 
-`Gameplay/Ai/CrowdFollowingComponent.h`(UE `UCrowdFollowingComponent` — `AIModule/Private/Navigation/CrowdFollowingComponent.cpp`, 약어 `CFC:`)는 `PathFollowingComponent`(39.4절)와 World `NavCrowdAgent`(Navigation 7장)를 잇는다. crowd가 구간 따라가기·회피를 계산해 속도를 주고, 이 컴포넌트는 경로 통로를 조각(15 poly)으로 crowd에 넘기며 끝을 판정한다. crowd 시뮬레이션이 `Disabled`면 부모 경로 추종 그대로다.
+`Gameplay/Ai/CrowdFollowingComponent.h`(UE `UCrowdFollowingComponent` — `AIModule/Private/Navigation/CrowdFollowingComponent.cpp`, 약어 `CFC:`)는 `PathFollowingComponent`(39.4절)와 World `INavCrowdAgent`(Navigation 7장)를 잇는다. crowd가 구간 따라가기·회피를 계산해 속도를 주고, 이 컴포넌트는 경로 통로를 조각(15 poly)으로 crowd에 넘기며 끝을 판정한다. crowd 시뮬레이션이 `Disabled`면 부모 경로 추종 그대로다.
 
 #### 42.5.1 나눔
 
@@ -159,7 +159,7 @@ setter(값을 넣고 `updateAgent`면 crowd 매개변수 갱신 — UE): `SetCro
 
 #### 42.5.4 crowd 등록·매개변수
 
-- `NavCrowdAgent` 구현: 위치 = 이동 발 위치, 속도 = 이동 속도 × (Moving이면 1, 아니면 0.25), 충돌 = 이동이 움직이는 SceneComponent의 `CalcBoundingCylinder`, 최대 속도 = 이동 최대 속도(이동 연결이 없으면 0 — UE), 그룹 = 위. `CrowdParams()`: 필드 → `NavCrowdAgentParams`(`simulation` = Enabled·ObstacleOnly, 갱신 표지는 Enabled일 때만 — AnticipateTurns·ObstacleAvoidance·Separation·OptimizeTopology는 조향 멈춤이면 뺀다, OptimizeVisibility·SlowdownAtGoal은 멈춤과 무관, `CFC` 헤더·`CrowdManager.cpp:758–767`).
+- `INavCrowdAgent` 구현: 위치 = 이동 발 위치, 속도 = 이동 속도 × (Moving이면 1, 아니면 0.25), 충돌 = 이동이 움직이는 SceneComponent의 `CalcBoundingCylinder`, 최대 속도 = 이동 최대 속도(이동 연결이 없으면 0 — UE), 그룹 = 위. `CrowdParams()`: 필드 → `NavCrowdAgentParams`(`simulation` = Enabled·ObstacleOnly, 갱신 표지는 Enabled일 때만 — AnticipateTurns·ObstacleAvoidance·Separation·OptimizeTopology는 조향 멈춤이면 뺀다, OptimizeVisibility·SlowdownAtGoal은 멈춤과 무관, `CFC` 헤더·`CrowdManager.cpp:758–767`).
 - `Initialize()`: 부모 → `Disabled`가 아니면 등록: World navigation의 `Crowd()`에 `RegisterAgent`. crowd가 없거나(navigation 없음·crowd 꺼짐) 거부되면(`OnCrowdRejected`·무효 id) `Disabled`이고 Game·Tryout World면 컴포넌트마다 한 번 Warning `CrowdFollowingComponent #{Slot} found no navigation crowd; crowd simulation is disabled`(UE는 Log — 차이 15). `Cleanup()`: 부모 → 등록돼 있으면 `UnregisterAgent`. 필드 `simulationState`(원하는 상태)는 그대로 두고 실행 상태(등록·id)만 내린다 — 다시 빙의(`Initialize`)하면 필드대로 다시 등록한다(UE는 `Disabled`로 바꿔 다시 빙의해도 crowd가 꺼진 채다 — 차이 22). crowd가 없거나 거부되어 꺼진 것도 실행 상태이고 필드는 그대로다(실효 상태 `EffectiveSimulationState()` — 등록 실패면 Disabled). 컴포넌트 해제(`OnUnregister`)도 등록을 푼다(UE `BeginDestroy`).
 - `SetCrowdSimulationState(state)` → `Result<void>`: 같으면 성공. Idle이 아니면 `Busy`(UE는 Warning만 — 차이 17). 필드를 바꾸고, 초기화된 뒤면 등록 필요(Disabled 아님)가 바뀔 때 등록·해제한다(등록 실패는 `Initialize`와 같다 — 실효 Disabled·Warning). 같은 등록 안 Enabled ↔ ObstacleOnly는 매개변수 갱신(`UpdateAgentParams`). 아래 "Enabled"는 모두 실효 상태다.
 - crowd hook: `ApplyCrowdVelocity(velocity, corner, traversingLink, nearEnd)`(넘어감 검사 가능 = link 아님 && 끝 근처 → Enabled·Moving·이동 연결이면, 떨어지지 않거나 `affectFallingVelocity`일 때 방향 갱신 뒤 가속 추종이면 입력 = 방향 × clamp(속력 / 최대 속도, 0, 1)(최대 속도 ≤ 0이거나 속력이 거의 0이면 입력 0 — UE는 0으로 나눈다) `RequestPathMove`, 아니면 `RequestDirectMove(velocity, false)`), `ApplyCrowdPosition`(아무것도 — 파생용 virtual), `OnCrowdPolyChanged`(42.5.5), `OnCrowdCustomLinkStarted(link, end)`(= `StartUsingCustomLink` 뒤 지금 link가 그것이면 참 — AiRuntime 10장), `CrowdTrackMovingGoal(goal)`(마지막 조각이고 직접 속도가 아니며 부분 경로가 아니고 목표 Actor가 있으면 그 목표 위치 — 39.4절 견주는 위치 규칙과 같은 `GoalObservedLocation`, Pawn이면 nav agent 위치. UE `Path->GetGoalLocation`), `OnCrowdMovingGoalUpdated(goal)`(지금 목적지 = goal), `OnCrowdReset`(이동 중이면 지금 조각을 다시 건다 — `SetMoveSegment(조각 시작)`, ND39), `OnCrowdRejected`(거부 표지 — 등록은 남고(crowd가 주소를 쥔다) 실효 Disabled, crowd가 Warning을 남긴다. 진행 중 이동은 Warning 뒤 `Aborted`·`InvalidPath`로 끝낸다 — crowd 질의 경로는 점이 둘이라 부모 경로 추종은 통로를 무시하고 직선으로 걷는다(42.20절). 다음 crowd 다시 만들기가 agent를 넣으면 `OnCrowdReset`이 표지를 내린다).
@@ -316,7 +316,8 @@ CM16a2b: Core `CubicBezierTessellate`(직선 → 끝점 하나, 곡선 → 문�
 
 ### 42.19 CM16b2 구현 반영
 
-- 파일: Gameplay `Ai/CrowdSimulationState.h`(반사 enum), `Ai/CrowdFollowingAgent.h`(World `NavCrowdAgent` 구현 — 컴포넌트 멤버, 모든 hook을 컴포넌트의 같은 이름 함수로 넘긴다. 반사 클래스가 반사 밖 기반을 함께 상속하지 않게 따로 뒀다), `Ai/CrowdFollowingComponent.h`·`Private/Ai/CrowdFollowingComponent.cpp`. World `NavCrowdAvoidanceQuality`를 반사 enum으로 했다(편집 필드). 기반에 protected `IsPathInvalid()`를 더했다(다시 찾지 못한 죽은 경로 — 다시 찾기 대기와 가른다).
+- 파일: Gameplay `Ai/CrowdSimulationState.h`(반사 enum), `Ai/CrowdFollowingComponent.h`·`Private/Ai/CrowdFollowingComponent.cpp`. World `NavCrowdAvoidanceQuality`를 반사 enum으로 했다(편집 필드). 기반에 protected `IsPathInvalid()`를 더했다(다시 찾지 못한 죽은 경로 — 다시 찾기 대기와 가른다).
+- crowd agent는 컴포넌트가 World 반사 interface `INavCrowdAgent`(`ROCKS_INTERFACE(NativeOnly)`, Navigation 7.3절)를 데이터 기반 뒤에 함께 상속해 구현한다(UE `UCrowdFollowingComponent`가 UInterface `ICrowdAgentInterface`를 구현하는 것과 같다 — 같은 모양은 `CharacterMovementComponent`의 `IRvoAvoidance`). crowd에는 `RegisterAgent(*this)`로 넘긴다(등록은 `Initialize`·`SetCrowdSimulationState`만 한다). 회피 그룹 hook 셋(`CrowdAvoidanceGroup`·`CrowdGroupsToAvoid`·`CrowdGroupsToIgnore`)은 `AvoidanceGroup()`·`GroupsToAvoid()`·`GroupsToIgnore()`를 돌려준다. 파생이 재정의할 수 있는 hook은 `ApplyCrowdPosition`뿐이고 나머지는 `final`이다(컴포넌트 불변식). 처음엔 소유 컴포넌트를 참조로 쥔 접점 `CrowdFollowingAgent`를 native 멤버로 뒀으나, native 멤버가 Object 파생 날 참조를 값으로 담는 RMC2205(clang 레코드 닫힘 — shadow 대조에서 발견)라 2026-12-18 없앴다.
 - 등록 표지는 crowd id다. 거부(`OnCrowdRejected`)는 따로 표지를 두고 등록을 남긴다 — crowd가 agent 주소를 쥐므로 풀기 전에 표지를 지우면 해제를 빠뜨린다(42.5.4절). 소멸자도 등록이 남았으면 푼다.
 - `SetCrowdSimulationState`는 `Initialize` 전이면 필드만 바꾼다(등록은 다음 `Initialize`).
 - 회피 그룹은 UE대로 이동 접점이 없으면 0이다(42.5.3절 정정 — 설계의 1·전부·0은 UE 5.8과 달랐다). `UpdateMovementComponent`는 재정의하지 않는다(접점을 쓸 때마다 찾는다).
