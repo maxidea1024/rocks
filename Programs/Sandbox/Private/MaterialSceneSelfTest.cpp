@@ -6539,6 +6539,9 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.irisNormal = content.irisNormal;
     gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
     gpuDesc.depthPrepass = true;
+    // capture run(44.5f절 VC6c2)은 필터 전 face 장면 색 cube를 시험 readback으로 받는다(개정 453
+    // — 시험 호스트만 켠다).
+    gpuDesc.exportCaptureFaces = true;
     // sky light capture run(44.5d절 VC4b5b)은 매 프레임 여섯 면을 모두 찍는다(시간 분할 끔).
     const bool skyCapture = VolumetricCloudSceneSkyCapture(mode);
     if (skyCapture) {
@@ -6959,14 +6962,16 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
 
                 out.captureViews[captureView.captureFace] = captureView.view;
                 ++faceViews;
+                const render::RendererGpu::VolumetricCloudShadowHandles captureShadow =
+                    gpu.LatestVolumetricCloudShadow(VolumetricCloudSceneId, captureView.view.id, 0);
                 if (captureView.captureFace == 0) {
-                    out.captureFrameIndexMod8 = captureView.constants.frameIndexMod8;
                     out.captureCloudSettings = captureView.volumetricCloudSettings;
-                    const render::RendererGpu::VolumetricCloudShadowHandles captureShadow =
-                        gpu.LatestVolumetricCloudShadow(VolumetricCloudSceneId, captureView.view.id,
-                                                        0);
                     out.captureShadowPresent = !captureShadow.map.IsNull();
                     out.captureShadowSpace = captureShadow.space;
+                    out.captureShadowMapSize = captureShadow.mapSize;
+                } else if (!captureShadow.map.IsNull()) {
+                    // job마다 맵 하나다(첫 face view가 만든다 — 개정 453).
+                    ++out.captureShadowOtherFaces;
                 }
             }
 
@@ -6974,18 +6979,32 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
                   "scene CL capture run renders the six capture face views");
         }
 
-        // 비실시간 sky light capture run은 sky light cube mip 0을 읽는다.
+        // 비실시간 sky light capture run은 렌더러가 시험 readback으로 export한 필터 전 face 장면
+        // 색 cube와 sky face view를 읽는다(개정 453).
         if (VolumetricCloudSceneCapturedSky(mode)) {
             const render::RendererGpu::SkyLightHandles skyHandles =
                 gpu.LatestSkyLight(VolumetricCloudSceneId);
-            auto skyCube = handles.Texture(skyHandles.cube);
+            auto skyFaces = handles.Texture(skyHandles.captureFaces);
             const usize bytes = usize{render::CubeFaceCount} * skyHandles.size * skyHandles.size *
                                 4 * sizeof(uint16);
             const bool read =
-                skyCube && skyHandles.size != 0 && out.captureFaces.TryResize(bytes) &&
-                device.ReadTexture(skyCube.Value(), 0, 0, out.captureFaces.View()).IsOk();
-            Check(read, "scene CL sky light capture run reads back its sky light cube");
+                skyFaces && skyHandles.size != 0 && out.captureFaces.TryResize(bytes) &&
+                device.ReadTexture(skyFaces.Value(), 0, 0, out.captureFaces.View()).IsOk();
+            Check(read, "scene CL sky light capture run reads back its sky light capture faces");
             out.captureSize = read ? skyHandles.size : 0u;
+            Check(out.captureViews.TryResize(VolumetricCloudCaptureFaceCount).IsOk(),
+                  "scene CL sky light capture run allocates its capture face views");
+            uint32 faceViews = 0;
+            for (const render::RenderViewResult& captureView : renderer.Views()) {
+                if (captureView.skyLightCapture &&
+                    captureView.captureFace < out.captureViews.Size()) {
+                    out.captureViews[captureView.captureFace] = captureView.view;
+                    ++faceViews;
+                }
+            }
+
+            Check(faceViews == VolumetricCloudCaptureFaceCount,
+                  "scene CL sky light capture run renders the six sky face views");
         }
     }
 

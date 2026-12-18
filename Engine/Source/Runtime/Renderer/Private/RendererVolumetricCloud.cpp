@@ -549,7 +549,9 @@ Result<RendererGpu::VolumetricCloudShadowOutputs> RendererGpu::AddVolumetricClou
         }
 
         // 그림자 맵: 1/2 추적이면 전체 해상도로 복제하고(UE history 무효 갈래), 공간 필터를
-        // 반복한다. sky AO 맵: 설정이 켜면 원뿔 필터를 한 번 돌린다(같은 크기 — 44.5e절 VC5b).
+        // 반복한다. capture view(ViewState 없음)는 UE처럼 시간 처리 없이 1/2 추적 결과가 그대로
+        // 맵이다(UE :2181–2199 — 44.5f절 VC6c2 리뷰 반영, 개정 453). sky AO 맵: 설정이 켜면 원뿔
+        // 필터를 한 번 돌린다(같은 크기 — 44.5e절 VC5b).
         GraphTexture map = traced.Value();
         IntVec2 mapSize = tracedSize;
         if (skyAo) {
@@ -567,7 +569,7 @@ Result<RendererGpu::VolumetricCloudShadowOutputs> RendererGpu::AddVolumetricClou
                 mapSize = IntVec2(static_cast<int32>(space.resolution),
                                   static_cast<int32>(space.resolution));
             }
-        } else if (space.tracingScale > 1) {
+        } else if (space.tracingScale > 1 && !view.reflectionCapture) {
             mapSize =
                 IntVec2(static_cast<int32>(space.resolution), static_cast<int32>(space.resolution));
             auto expanded = AddVolumetricCloudShadowComputePass(
