@@ -144,7 +144,6 @@ private:
     ROCKS_NATIVE() Array<bool> manual_;
     // 정의마다 소스를 해석기가 만들었는지다(Release 대상).
     ROCKS_NATIVE() Array<bool> resolved_;
-    ROCKS_NATIVE() Array<bool> warned_;
     // 정의마다 문맥 조상 WidgetViewModels handle과 그 정의 번호다(Context가 아니면 빈 값).
     ROCKS_NATIVE() Array<ObjectHandle> contextParents_;
     ROCKS_NATIVE() Array<usize> contextIndices_;
@@ -165,6 +164,8 @@ private:
     ROCKS_NATIVE() DelegateHandle collectionSubscription_ {};
     ROCKS_NATIVE() ObjectHandle owner_ {};
     ROCKS_NATIVE() bool constructed_ = false;
+    // CreateInstance 객체 이름 번호다(`<정의 이름>_<n>` — 53.5.4절 3항). 오르기만 한다.
+    ROCKS_NATIVE() uint64 createdNames_ = 0;
 };
 
 } // namespace rocks::ui

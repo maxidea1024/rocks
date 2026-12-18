@@ -151,6 +151,10 @@ Result<void> TextLabelWidget::SetTint(LinearColor tint) noexcept {
     return Result<void>::Success();
 }
 
+LinearColor TextLabelWidget::Tint() const noexcept {
+    return tint_;
+}
+
 void TextLabelWidget::ReleaseElements() noexcept {
     Widget::ReleaseElements();
     shaper_.Reset();

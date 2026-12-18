@@ -63,7 +63,8 @@ private:
     void OnHopChanged(usize hop) noexcept;
     // 역방향 통지 값을 지금 끝 객체에 쓴다.
     Result<void> WriteReverse(ObjectRegistry& objects, const FieldValue& value) noexcept;
-    // 끝 객체가 비었음을 결합마다 한 번 알린다(선택 정의면 알리지 않는다).
+    // 끝 객체가 비었음을 결합마다 한 번 알린다(선택 정의면 알리지 않는다 — 표시는 지연 상태의
+    // 결합별 표시다).
     void WarnEmpty() noexcept;
     // 정의 경로 감시인지다.
     bool WatchesDefinition() const noexcept;
@@ -81,7 +82,6 @@ private:
     FieldNotifyHandle hops_[MaxViewModelSourcePath] = {};
     FieldNotifyHandle leaf_{};
     FieldNotifyHandle reverse_{};
-    bool warned_ = false;
 };
 
 } // namespace rocks::ui

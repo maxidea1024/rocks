@@ -141,8 +141,10 @@ Result<SharedPtr<Element>> EditorWidgetBudgetScene::Build(BudgetSceneContext& co
         host.Construct(GeneratedType<HorizontalBoxWidget>::Id(), EditorWidgetColumnsName);
     auto tree = host.Construct(GeneratedType<TreeViewWidget>::Id(), EditorWidgetTreeName);
     auto label = host.Construct(GeneratedType<TextLabelWidget>::Id(), EditorWidgetStatusName);
-    if (!menuHost || !toolHost || !gridHost || !logHost || !root || !columns || !tree || !label) {
-        return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
+    if (const ErrorCode error =
+            FirstBudgetFailure(menuHost, toolHost, gridHost, logHost, root, columns, tree, label);
+        error != ErrorCode::None) {
+        return Result<SharedPtr<Element>>::Failure(error);
     }
 
     Result<void> made = host.Edit<TreeViewWidget>(tree.Value(), [&](TreeViewWidget& view) noexcept {

@@ -15,6 +15,7 @@
 #include <UiCore/WindowAttentionService.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Application/AccessibleNode.h>
+#include <UiFramework/Application/ApplicationAttachment.h>
 #include <UiFramework/Application/InputPreprocessorKey.h>
 #include <UiFramework/Application/InputPreview.h>
 #include <UiCore/FocusCause.h>
@@ -121,9 +122,9 @@ public:
 
     // 창의 텍스트 입력 서비스다(Docs/Design/UiToolkit 19.2절). 창 호스트가 한 번 부르고,
     // Application은 지금과 이후의 루트에 단다. 편집 요소가 찾아 Activate하고, 입력 adapter가 IME
-    // 표지 이벤트에서 Process를 부른다. 빈 포인터면 뗀다(IME 문자는 Text 이벤트로만 온다).
+    // 마커 이벤트에서 Process를 부른다. 빈 포인터면 뗀다(IME 문자는 Text 이벤트로만 온다).
     Result<void> SetTextInputService(SharedPtr<TextInputService> service) noexcept;
-    // IME 기록 표지(TextInputMethod)를 서비스에 넘긴다. 서비스가 없으면 false다.
+    // IME 기록 마커(TextInputMethod)를 서비스에 넘긴다. 서비스가 없으면 false다.
     bool ProcessTextInput(uint32 record) noexcept;
 
     // 창의 커서 서비스다(Docs/Design/UiToolkit 23.5절). 잠근 capture(PointerReply::lockCursor)에
@@ -145,6 +146,16 @@ public:
     // 시스템 모달 서비스를 단다(Docs/Design/RocksStrata 23장 STD59 — 빈 포인터면 뗀다). 요소가
     // FindUiHostServices()->SystemModal()로 OS 모달 대화상자를 맡긴다.
     Result<void> SetSystemModalService(SharedPtr<SystemModalService> service) noexcept;
+    // Real이 아닌 UI 시계의 소스를 단다(53.6.1절 4항 — Docs/Design/UiToolkit/53-Ut6Completion/
+    // 53.06-Uh2Design.ko.md). 빈 포인터면 뗀다. Real·범위 밖은 InvalidArgument, 묶음 할당 실패는
+    // OutOfMemory다.
+    Result<void> SetClockSource(UiClock clock, SharedPtr<UiClockSource> source) noexcept;
+    // 위 층 모듈이 Application마다 하나 두는 부착 자료다(53.6.1절 2항 — ApplicationAttachment).
+    // key는 부착 종류마다 둔 상수의 주소다. 같은 key는 AlreadyExists, null key·빈 포인터는
+    // InvalidArgument, Shutdown 뒤에는 NotReady다. 찾기는 없으면 nullptr이다.
+    Result<void> AddAttachment(const void* key,
+                               SharedPtr<ApplicationAttachment> attachment) noexcept;
+    ApplicationAttachment* FindAttachment(const void* key) const noexcept;
     // 이 창의 알림 목록이다(Docs/Design/UiToolkit 41.2절 — UE FSlateNotificationManager). 앱이 창
     // 루트 Overlay 맨 위에 둔 목록을 약하게 단다(빈 포인터면 뗀다). NotificationList::Find가 쓴다.
     void SetNotificationList(const SharedPtr<NotificationList>& list) noexcept;
@@ -225,7 +236,7 @@ public:
     // 본다). 비우면 단조 시계다. 시험·snapshot은 ManualClock을 준다. 바꾸면 열린 툴팁을 닫고 다음
     // BeginFrame을 첫 프레임(간격 0)으로 본다.
     void SetClock(ClockFunction&& clock) noexcept;
-    // 지금 UI 시각(초)이다(원천 + 교체 차이 — 20.3절). 프레임 시각과 달리 부를 때마다 시계를 읽어
+    // 지금 UI 시각(초)이다(소스 + 교체 차이 — 20.3절). 프레임 시각과 달리 부를 때마다 시계를 읽어
     // 콜백 실행 시간을 잴 수 있다(색 선택기 성능 판정 — 25.6절).
     double ReadClock() const noexcept;
     // 사용자의 키 → navigation 대응이다(Docs/Design/UiToolkit 20.7절 — UE 사용자별
@@ -265,6 +276,14 @@ public:
     //   const double wait = app.SecondsUntilNextTimer();
     //   platform::WaitForMessages(ToMilliseconds(wait));   // 입력·깨움·마감 중 먼저 온 것까지
     double SecondsUntilNextTimer() const noexcept;
+    // 호스트 서비스에 남은 프레임 동작(DeferFrameAction)이나 배치 전 동작(DeferUntilLayout)이
+    // 있는가다 — 매 프레임 결합(Tick)과 다음 배치로 넘긴 지연 결합이 다음 프레임을 기다린다. 유휴
+    // 호스트 루프는 참이면 마감 없이 쉬지 않고 약 한 프레임까지만 기다린다(Docs/Design/UiToolkit/
+    // 53-Ut6Completion/53.05-Uh1Design.ko.md 53.5.4절 9항).
+    //
+    // 사용 예(호스트 루프):
+    //   const uint32 cap = app.HasPendingHostActions() ? FrameWaitMilliseconds : IdleCap;
+    bool HasPendingHostActions() const noexcept;
 
     Result<void> SetToolTipTiming(double delay, double fade) noexcept;
     double ToolTipDelay() const noexcept;
@@ -381,7 +400,7 @@ public:
 
     // 열린 팝업(메뉴·콤보)과 툴팁을 모두 닫는다(창 테두리를 눌렀을 때 — UE DismissAllMenus).
     void DismissPopups() noexcept;
-    // 이 앱 루트 아래에 메뉴로 세는 팝업(메뉴·콤보·하위 메뉴·오류 표지)이 열려 있는지다(UE
+    // 이 앱 루트 아래에 메뉴로 세는 팝업(메뉴·콤보·하위 메뉴·오류 마커)이 열려 있는지다(UE
     // AnyMenusVisible — Docs/Design/UiToolkit 44.6절). 툴팁·끌기 장식·진단 강조는 세지 않는다.
     // 트리를 순회하므로 매 프레임이 아니라 판정 때(예: 자동 저장을 미룰지) 부른다. 창이 여럿이면
     // UiWindowSet::AnyMenusOpen이 모든 창의 앱에 묻는다.
@@ -702,7 +721,7 @@ private:
     Result<bool> DetectDrag(const PointerEvent& event, const SharedPtr<Element>& root) noexcept;
     Result<void> BeginDrag(const PointerEvent& event, SharedPtr<DragOperation>&& operation,
                            const SharedPtr<Element>& root) noexcept;
-    // 시작하지 못한 연산을 버린다(경고 로그와 OnDropped(Cancelled) — 원천이 되돌리게).
+    // 시작하지 못한 연산을 버린다(경고 로그와 OnDropped(Cancelled) — 소스가 되돌리게).
     static void DiscardDrag(SharedPtr<DragOperation>&& operation, StringView reason) noexcept;
     // 그 끌기의 라우팅 뿌리다(scope가 사라졌으면 null).
     SharedPtr<Element> DragRoot(const DragState& drag) const noexcept;
@@ -850,10 +869,18 @@ private:
     WeakPtr<Element> toolTipHost_;
     // host 서비스 묶음이다(20.2절 — 처음 필요할 때 만든다).
     SharedPtr<UiHostServices> host_;
+    struct Attachment {
+        const void* key = nullptr;
+        SharedPtr<ApplicationAttachment> value;
+    };
+    // 부착 자료다(더한 순서 — Shutdown·소멸 때 OnShutdown을 부르고 놓는다).
+    Array<Attachment> attachments_;
+    bool attachmentsClosed_ = false;
+    void CloseAttachments() noexcept;
     UiHostServices* EnsureHostServices() noexcept;
     // 지금 루트에 묶음을 단다. 할당에 실패하면 팝업은 창 경계만 지키고 IME 글자는 Text로 온다.
     void ApplyHostServices() noexcept;
-    // 시계 원천 값이다(교체 이어 붙이기 차이를 더하기 전).
+    // 시계 소스 값이다(교체 이어 붙이기 차이를 더하기 전).
     double ReadSourceClock() const noexcept;
     // 대기 계산 기준 시각이다(바깥 시각 프레임 뒤에는 그 프레임 시각).
     double WaitClock() const noexcept;

@@ -21,6 +21,7 @@ public:
     // 보이는 마지막 줄의 끝에 같은 글꼴의 말줄임표를 표시한다. 접근성에는 원문을 제공한다.
     Result<void> SetEllipsis(bool enabled) noexcept;
     Result<void> SetTint(LinearColor tint) noexcept;
+    LinearColor Tint() const noexcept;
     void ReleaseElements() noexcept override;
 
 protected:

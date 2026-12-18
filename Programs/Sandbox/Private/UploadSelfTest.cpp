@@ -1,5 +1,6 @@
 #include "UploadSelfTest.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Platform/Memory.h>
 #include <Platform/Thread.h>
@@ -140,6 +141,249 @@ void RunTextureUpdate(Bench& bench) noexcept {
               "texture update rejects a missing mip and a wrong size");
         bench.device->Retire(texture.Value());
     }
+}
+
+// 사각형 갱신 시험 텍스처(RGBA8, mip 둘)의 한 변이다.
+constexpr uint32 RegionTextureSize = 8;
+constexpr uint32 RegionTexelBytes = 4;
+// 원본 행 간격에 더하는 padding byte다(행 byte보다 큰 원본 간격).
+constexpr uint32 RegionPitchPadding = 8;
+
+// mip 하나를 읽어 사각형 안은 inside, 밖은 outside 색인지 본다.
+bool RegionIs(Device& device, TextureHandle texture, uint32 mip, const TextureRegion2D& region,
+              Color inside, Color outside, Allocator& allocator) noexcept {
+    const uint32 size = MipExtent(RegionTextureSize, mip);
+    Array<uint8> read(allocator);
+    if (!read.TryResize(static_cast<usize>(size) * size * RegionTexelBytes) ||
+        !device.ReadTexture(texture, mip, 0, read.View())) {
+        return false;
+    }
+
+    for (uint32 y = 0; y < size; ++y) {
+        for (uint32 x = 0; x < size; ++x) {
+            const bool in = x >= region.x && x < region.x + region.width && y >= region.y &&
+                            y < region.y + region.height;
+            const Color expected = in ? inside : outside;
+            const usize offset = (static_cast<usize>(y) * size + x) * RegionTexelBytes;
+            if (read[offset] != expected.r || read[offset + 1] != expected.g ||
+                read[offset + 2] != expected.b) {
+                printf("    mip %u texel (%u, %u) is (%u, %u, %u)\n", mip, x, y, read[offset],
+                       read[offset + 1], read[offset + 2]);
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+// 사각형 갱신(RenderBase 6.2절 개정 85 — 지형 TNR2): 같은 프레임의 전체 갱신 뒤 사각형 갱신 순서,
+// 행 간격이 행 byte보다 큰 원본, mip 1 사각형, 거부 묶음(거부 뒤 내용 그대로).
+void RunTextureRegion(Bench& bench) noexcept {
+    Allocator& allocator = bench.pixels.GetAllocator();
+    Device& device = *bench.device;
+    Array<uint8> initial(allocator);
+    const usize mip0 = static_cast<usize>(RegionTextureSize) * RegionTextureSize * RegionTexelBytes;
+    if (!Fill(initial, RegionTextureSize, RegionTextureSize, Red) ||
+        !initial.TryResize(mip0 + mip0 / 4)) {
+        Check(false, "region texture data");
+        return;
+    }
+
+    for (usize index = mip0; index < initial.Size(); index += RegionTexelBytes) {
+        initial[index] = Red.r;
+        initial[index + 1] = Red.g;
+        initial[index + 2] = Red.b;
+        initial[index + 3] = 255;
+    }
+
+    TextureDesc desc;
+    desc.width = RegionTextureSize;
+    desc.height = RegionTextureSize;
+    desc.format = PixelFormat::RGBA8Unorm;
+    desc.mipLevels = 2;
+    auto texture = device.CreateTexture(desc, initial.View());
+    Check(texture.IsOk(), "region texture creation");
+    if (!texture) {
+        return;
+    }
+
+    Array<uint8> blue(allocator);
+    Array<uint8> padded(allocator);
+    Array<uint8> small(allocator);
+    const TextureRegion2D wide{2, 3, 4, 2};
+    const uint64 widePitch = uint64{wide.width} * RegionTexelBytes + RegionPitchPadding;
+    const TextureRegion2D corner{1, 1, 2, 2};
+    bool ok = Fill(blue, RegionTextureSize, RegionTextureSize, Blue) &&
+              Fill(small, corner.width, corner.height, Blue) &&
+              padded.TryResize(static_cast<usize>(widePitch * wide.height)).IsOk();
+    for (usize row = 0; ok && row < wide.height; ++row) {
+        for (usize column = 0; column < wide.width; ++column) {
+            uint8* texel = padded.Data() + row * widePitch + column * RegionTexelBytes;
+            texel[0] = Green.r;
+            texel[1] = Green.g;
+            texel[2] = Green.b;
+            texel[3] = 255;
+        }
+    }
+
+    ok = ok && device.UpdateTexture(texture.Value(), 0, blue.View()).IsOk() &&
+         device.UpdateTextureRegion(texture.Value(), 0, wide, widePitch, padded.View()).IsOk() &&
+         device
+             .UpdateTextureRegion(texture.Value(), 1, corner,
+                                  uint64{corner.width} * RegionTexelBytes, small.View())
+             .IsOk();
+    Check(ok && RegionIs(device, texture.Value(), 0, wide, Green, Blue, allocator) &&
+              RegionIs(device, texture.Value(), 1, corner, Blue, Red, allocator),
+          "texture region update changes only the rectangle (after a whole-mip update)");
+
+    const uint64 tight = uint64{wide.width} * RegionTexelBytes;
+    const auto rejects = [&](uint32 mip, const TextureRegion2D& region, uint64 pitch,
+                             Span<const uint8> pixels) noexcept {
+        auto result = device.UpdateTextureRegion(texture.Value(), mip, region, pitch, pixels);
+        return !result && result.Error() == ErrorCode::InvalidArgument;
+    };
+    Check(rejects(0, TextureRegion2D{0, 0, 0, 2}, tight, padded.View()) &&
+              rejects(0, TextureRegion2D{6, 0, 4, 2}, tight, padded.View()) &&
+              rejects(2, wide, tight, padded.View()) &&
+              rejects(0, wide, tight - 1, padded.View()) &&
+              rejects(0, wide, widePitch, Span<const uint8>(padded.Data(), 8)),
+          "texture region update rejects empty, out-of-range, short-pitch and short data");
+    Check(RegionIs(device, texture.Value(), 0, wide, Green, Blue, allocator),
+          "rejected region updates leave the texture unchanged");
+
+    TextureDesc arrayDesc = desc;
+    arrayDesc.dimension = TextureDimension::Texture2DArray;
+    arrayDesc.arraySize = 2;
+    arrayDesc.mipLevels = 1;
+    Array<uint8> layers(allocator);
+    auto array = Fill(layers, RegionTextureSize, RegionTextureSize * 2, Red)
+                     ? device.CreateTexture(arrayDesc, layers.View())
+                     : Result<TextureHandle>::Failure(ErrorCode::OutOfMemory);
+    if (array) {
+        Check(device.UpdateTextureRegion(array.Value(), 0, corner,
+                                         uint64{corner.width} * RegionTexelBytes, small.View())
+                      .Error() == ErrorCode::InvalidArgument,
+              "texture region update rejects an array texture");
+        device.Retire(array.Value());
+    }
+
+    Check(device.UpdateTextureRegion(bench.target, 0, corner,
+                                     uint64{corner.width} * RegionTexelBytes, small.View())
+                  .Error() == ErrorCode::InvalidArgument,
+          "texture region update rejects a render target");
+
+    TextureDesc volumeDesc = desc;
+    volumeDesc.dimension = TextureDimension::Texture3D;
+    volumeDesc.depth = 2;
+    volumeDesc.mipLevels = 1;
+    Array<uint8> slices(allocator);
+    auto volume = Fill(slices, RegionTextureSize, RegionTextureSize * 2, Red)
+                      ? device.CreateTexture(volumeDesc, slices.View())
+                      : Result<TextureHandle>::Failure(ErrorCode::OutOfMemory);
+    if (volume) {
+        Check(device.UpdateTextureRegion(volume.Value(), 0, corner,
+                                         uint64{corner.width} * RegionTexelBytes, small.View())
+                      .Error() == ErrorCode::InvalidArgument,
+              "texture region update rejects a 3D texture");
+        device.Retire(volume.Value());
+    }
+
+    device.Retire(texture.Value());
+}
+
+// 블록 압축 사각형 갱신 시험 텍스처(BC1, 8×8, mip 넷 — 마지막 둘은 2×2·1×1 부분 블록)다.
+constexpr uint32 BlockTextureSize = 8;
+constexpr uint32 BlockTextureMips = 4;
+constexpr uint32 BlockEdge = 4;
+constexpr uint32 BlockBytes = 8;
+// 초기 블록과 갱신한 블록을 가르는 byte 값이다.
+constexpr uint8 BlockInitialByte = 0x11;
+constexpr uint8 BlockUpdatedByte = 0x5A;
+
+// mip 하나를 블록 byte로 읽어 updatedBlock(블록 행 우선 번호, 없으면 모두 초기값) 블록만
+// BlockUpdatedByte인지 본다.
+bool BlocksAre(Device& device, TextureHandle texture, const TextureDesc& desc, uint32 mip,
+               uint32 updatedBlock, Allocator& allocator) noexcept {
+    Array<uint8> read(allocator);
+    if (!read.TryResize(static_cast<usize>(TextureMipBytes(desc, mip))) ||
+        !device.ReadTexture(texture, mip, 0, read.View())) {
+        return false;
+    }
+
+    for (usize index = 0; index < read.Size(); ++index) {
+        const uint8 expected =
+            index / BlockBytes == updatedBlock ? BlockUpdatedByte : BlockInitialByte;
+        if (read[index] != expected) {
+            printf("    mip %u byte %llu is 0x%02x\n", mip, static_cast<unsigned long long>(index),
+                   read[index]);
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 블록 압축 사각형 갱신(RenderBase 6.2절 — 지형 TNR2): 블록 하나 사각형, mip 끝에 닿는 부분 블록
+// 사각형(2×2 mip), 블록 정렬 위반 거부. OpenGL ES는 압축 텍스처를 읽지 못해 갱신 성공만 본다.
+void RunTextureRegionCompressed(Bench& bench) noexcept {
+    Device& device = *bench.device;
+    const PixelFormat format = PixelFormat::BC1Unorm;
+    if (!HasPixelFormatCaps(device.GetPixelFormatCaps(format),
+                            PixelFormatCaps::Sampled | PixelFormatCaps::Mipmaps)) {
+        return;
+    }
+
+    Allocator& allocator = bench.pixels.GetAllocator();
+    TextureDesc desc;
+    desc.width = BlockTextureSize;
+    desc.height = BlockTextureSize;
+    desc.format = format;
+    desc.mipLevels = BlockTextureMips;
+    Array<uint8> initial(allocator);
+    Array<uint8> block(allocator);
+    if (!initial.TryResize(static_cast<usize>(TextureDataBytes(desc))) ||
+        !block.TryResize(BlockBytes)) {
+        Check(false, "compressed region texture data");
+        return;
+    }
+
+    platform::MemorySet(initial.Data(), BlockInitialByte, initial.Size());
+    platform::MemorySet(block.Data(), BlockUpdatedByte, block.Size());
+    auto texture = device.CreateTexture(desc, initial.View());
+    Check(texture.IsOk(), "compressed region texture creation");
+    if (!texture) {
+        return;
+    }
+
+    // mip 0의 오른쪽 위 블록(블록 번호 1)과 mip 2(2×2, 블록 하나 — 사각형이 mip 끝에 닿는다)다.
+    constexpr uint32 TopRightBlock = 1;
+    constexpr uint32 EdgeMip = 2;
+    const TextureRegion2D topRight{BlockEdge, 0, BlockEdge, BlockEdge};
+    const TextureRegion2D edge{0, 0, MipExtent(BlockTextureSize, EdgeMip),
+                               MipExtent(BlockTextureSize, EdgeMip)};
+    const bool updated =
+        device.UpdateTextureRegion(texture.Value(), 0, topRight, BlockBytes, block.View()).IsOk() &&
+        device.UpdateTextureRegion(texture.Value(), EdgeMip, edge, BlockBytes, block.View()).IsOk();
+    Check(updated, "compressed region updates (whole block, partial edge block) succeed");
+    if (updated && device.Info().backend != Backend::OpenGL) {
+        // 갱신한 블록이 없는 mip이다.
+        constexpr uint32 none = NumericLimits<uint32>::Max();
+        Check(BlocksAre(device, texture.Value(), desc, 0, TopRightBlock, allocator) &&
+                  BlocksAre(device, texture.Value(), desc, 1, none, allocator) &&
+                  BlocksAre(device, texture.Value(), desc, EdgeMip, 0, allocator),
+              "compressed region update changes only the target blocks");
+    }
+
+    const auto rejected = [&](const TextureRegion2D& region) noexcept {
+        auto result =
+            device.UpdateTextureRegion(texture.Value(), 0, region, BlockBytes, block.View());
+        return !result && result.Error() == ErrorCode::InvalidArgument;
+    };
+    Check(rejected(TextureRegion2D{1, 0, BlockEdge, BlockEdge}) &&
+              rejected(TextureRegion2D{0, 0, 2, BlockEdge}),
+          "compressed region update rejects an unaligned start and a partial inner block");
+    device.Retire(texture.Value());
 }
 
 void RunRingWrap(Bench& bench, bool ring) noexcept {
@@ -339,6 +583,8 @@ uint32 RunUploadChecks(const char* name, Device& device, sample::Renderer& rende
 
     bench.target = target.Value();
     RunTextureUpdate(bench);
+    RunTextureRegion(bench);
+    RunTextureRegionCompressed(bench);
     RunRingWrap(bench, deferredUploads);
     RunStaging(bench, deferredUploads);
     RunReadback(bench);
