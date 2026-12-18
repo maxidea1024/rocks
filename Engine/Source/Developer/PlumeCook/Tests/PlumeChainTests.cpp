@@ -316,14 +316,12 @@ void ChainForcesBuild(BenchFunctionEmitter& function) noexcept {
                                       {"Clamp Velocity", "bool", true},
                                       {"Limit Acceleration", "bool", true},
                                       {"Rotational Solver Is Enabled", "bool", true},
-                                      {"Write to Presolve Properties", "bool", true},
-                                      {"Manually Enable Rotational Solver", "bool", true}},
+                                      {"Write to Presolve Properties", "bool", true}},
                                      {{"Dest", "parameterMap"}});
     function.SetBool(solve, "Clamp Velocity", false);
     function.SetBool(solve, "Limit Acceleration", false);
     function.SetBool(solve, "Rotational Solver Is Enabled", true);
     function.SetBool(solve, "Write to Presolve Properties", true);
-    function.SetBool(solve, "Manually Enable Rotational Solver", false);
     update.Then(solve);
     update.Copy("Transient.PhysicsForce", ChainForceOut, "vec3");
     update.Copy("Transient.PhysicsDrag", ChainDragOut, "float");

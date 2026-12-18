@@ -31,8 +31,10 @@ constexpr StringView SolveClampPin = "Clamp Velocity";
 constexpr StringView SolveLimitPin = "Limit Acceleration";
 constexpr StringView SolveRotationalPin = "Rotational Solver Is Enabled";
 constexpr StringView SolvePresolvePin = "Write to Presolve Properties";
-constexpr StringView SolveManualPin = "Manually Enable Rotational Solver";
-// 모듈 입력(호출 이름 별칭)이다.
+// 모듈 입력(호출 이름 별칭)이다. Manually Enable Rotational Solver는 StaticSwitch가 아닌 static
+// Input(모듈이 static MapGet으로 읽음)이라 호출 핀이 아니라 별칭 이름의 static 맵 쓰기로 정한다
+// (6.12.7절 static 값 전파 — 쓴 값, 즉시 상수, 기본값 순).
+constexpr StringView SolveManualName = "SolveForcesAndVelocity.Manually Enable Rotational Solver";
 constexpr StringView SolveIntrinsicName = "SolveForcesAndVelocity.Write to Intrinsic Properties";
 constexpr StringView SolveSpeedLimitName = "SolveForcesAndVelocity.Speed Limit";
 constexpr StringView SolveAccelerationLimitName = "SolveForcesAndVelocity.Acceleration Limit";
@@ -106,6 +108,10 @@ void SolveBuild(BenchFunctionEmitter& function, const SolveCase& test) noexcept 
         update.WriteStatic(SolveDragOffsetEnabledName, "bool", SolveBoolBytes(true));
     }
 
+    if (test.manualRotational) {
+        update.WriteStatic(SolveManualName, "bool", SolveBoolBytes(true));
+    }
+
     if (test.writeForce) {
         update.Write(SolveForceName, "vec3", SolveVectorBytes(test.force));
     }
@@ -151,14 +157,12 @@ void SolveBuild(BenchFunctionEmitter& function, const SolveCase& test) noexcept 
                                      {SolveClampPin, "bool", true},
                                      {SolveLimitPin, "bool", true},
                                      {SolveRotationalPin, "bool", true},
-                                     {SolvePresolvePin, "bool", true},
-                                     {SolveManualPin, "bool", true}},
+                                     {SolvePresolvePin, "bool", true}},
                                     {{"Dest", "parameterMap"}});
     function.SetBool(call, SolveClampPin, test.clampVelocity);
     function.SetBool(call, SolveLimitPin, test.limitAcceleration);
     function.SetBool(call, SolveRotationalPin, true);
     function.SetBool(call, SolvePresolvePin, test.presolve);
-    function.SetBool(call, SolveManualPin, test.manualRotational);
     update.Then(call);
     update.Copy(SolveForceName, SolveForceOut, "vec3");
     update.Copy(SolveDragName, SolveDragOut, "float");
@@ -221,8 +225,29 @@ bool SolveRowIs(const SolveCase& test, pct::VmRun& run, usize row,
     return same;
 }
 
-void SolvePrintRow(pct::VmRun& run, usize frame, usize row,
+// 행 row의 name 성분이 expected와 bit로 다르면 실행 값과 기대값을 stderr에 찍는다.
+void SolvePrintField(pct::VmRun& run, StringView name, usize row, const float* expected,
+                     usize count) noexcept {
+    if (SolveFloatsAt(run, name, row, expected, count)) {
+        return;
+    }
+
+    fprintf(stderr, "solve %.*s:", static_cast<int>(name.ByteCount()), name.Data());
+    for (usize component = 0; component < count; ++component) {
+        fprintf(stderr, " %.9g (expected %.9g)",
+                run.OutFloat(name, static_cast<uint32>(component), row), expected[component]);
+    }
+
+    fprintf(stderr, "\n");
+}
+
+void SolvePrintRow(const SolveCase& test, pct::VmRun& run, usize frame, usize row,
                    const SolveParticle& particle) noexcept {
+    fprintf(stderr,
+            "solve case: attribute %d manual %d dragOffset %d intrinsic %d writeRotational %d "
+            "writeDeltaTime %d spawnRotation %d spawnMass %d\n",
+            test.rotationalAttribute, test.manualRotational, test.dragOffset, test.intrinsic,
+            test.writeRotational, test.writeDeltaTime, test.spawnRotation, test.spawnMass);
     fprintf(stderr,
             "solve frame %u row %u: position %.9g %.9g %.9g (expected %.9g %.9g %.9g), velocity "
             "%.9g %.9g %.9g (%.9g %.9g %.9g), distance %.9g (%.9g)\n",
@@ -233,6 +258,18 @@ void SolvePrintRow(pct::VmRun& run, usize frame, usize row,
             run.OutFloat(SolveVelocityName, 1, row), run.OutFloat(SolveVelocityName, 2, row),
             particle.velocity.v[0], particle.velocity.v[1], particle.velocity.v[2],
             run.OutFloat(SolveDistanceName, 0, row), particle.distance);
+    SolvePrintField(run, SolveForceOut, row, particle.forceOut.v, VmVector3);
+    SolvePrintField(run, SolveDragOut, row, &particle.dragOut, 1);
+    SolvePrintField(run, SolveRotationalForceOut, row, particle.rotationalForceOut.v, VmVector3);
+    SolvePrintField(run, SolveRotationalDragOut, row, &particle.rotationalDragOut, 1);
+    if (SolveHas(run, SolveRotationalVelocityName)) {
+        SolvePrintField(run, SolveRotationalVelocityName, row, particle.rotationalVelocity.v,
+                        VmVector3);
+        SolvePrintField(run, SolveOrientationName, row, particle.orientation.v, VmVector4);
+    }
+
+    fprintf(stderr, "solve applied %d (expected %d)\n", run.OutInt(SolveAppliedOut, 0, row),
+            particle.applied ? VmTrue : 0);
 }
 
 void SolveCheck(const SolveCase& test) noexcept {
@@ -256,7 +293,7 @@ void SolveCheck(const SolveCase& test) noexcept {
         for (usize row = 0; row < BenchRows && row < alive; ++row) {
             const bool same = SolveRowIs(test, run, row, expected[frame][row]);
             if (!same && rowsMatch) {
-                SolvePrintRow(run, frame, row, expected[frame][row]);
+                SolvePrintRow(test, run, frame, row, expected[frame][row]);
             }
 
             rowsMatch = rowsMatch && same;

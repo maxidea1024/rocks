@@ -38,8 +38,8 @@ struct DragCase {
     // static 둘(기본 참).
     bool linear = true;
     bool rotational = true;
-    // 거짓이면 호출 노드에 static 핀을 두지 않는다(모듈 기본값 참 — linear·rotational도 참이어야
-    // 한다).
+    // 거짓이면 호출 노드의 static 핀에 값을 저장하지 않는다(모듈 기본값 참 — linear·rotational도
+    // 참이어야 한다).
     bool declareStatics = true;
     // 갱신 사슬이 Drag 앞에서 Transient 값을 쓴다.
     bool prior = false;
@@ -81,8 +81,13 @@ void DragBuild(BenchFunctionEmitter& function, const DragCase& test) noexcept {
         function.SetBool(call, DragRotationalPin, test.rotational);
         update.Then(call);
     } else {
+        // 핀은 두되 저장 값이 없다(피호출 static 기본값 — 6.12.7절 PUD65. 핀이 아예 없으면
+        // StaticSwitch는 0이다).
         pct::Need(test.linear && test.rotational, "drag case without statics expects defaults");
-        update.Then(function.Call(DragCall, PlumeEngineScriptDragId, {{"Source", "parameterMap"}},
+        update.Then(function.Call(DragCall, PlumeEngineScriptDragId,
+                                  {{"Source", "parameterMap"},
+                                   {DragLinearPin, "bool", true},
+                                   {DragRotationalPin, "bool", true}},
                                   {{"Dest", "parameterMap"}}));
     }
 
@@ -158,7 +163,7 @@ TEST(PlumeCook_DragInputs) {
     off.linear = false;
     off.rotational = false;
     DragCheck(off);
-    // static 핀을 두지 않은 호출은 모듈 기본값(둘 다 참)으로 컴파일한다.
+    // static 핀에 저장 값이 없는 호출은 모듈 기본값(둘 다 참)으로 컴파일한다.
     DragCase unset = inputs;
     unset.declareStatics = false;
     DragCheck(unset);

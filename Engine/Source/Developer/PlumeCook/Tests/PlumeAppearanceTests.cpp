@@ -34,6 +34,7 @@ constexpr StringView ApColorFactorProbe = "Particles.ColorFactorProbe";
 constexpr StringView ApSizeName = "Particles.SpriteSize";
 constexpr StringView ApSizeFactorName = "Transient.SpriteSizeScaleFactor";
 constexpr StringView ApSizeFactorProbe = "Particles.SizeFactorProbe";
+constexpr StringView ApInitialSizeName = "Particles.Initial.SpriteSize";
 constexpr StringView ApRotationName = "Particles.SpriteRotation";
 
 // 호출 이름(입력 이름공간)과 그 입력 이름이다 — 호출마다 한 줄.
@@ -137,8 +138,8 @@ bool ApRowIs(pct::VmRun& run, StringView name, usize row, const float* expected,
 struct ApColorCase {
     ScaleColorCall calls[ApMaxCalls];
     usize count = 1;
-    // 거짓이면 호출 노드에 static 핀을 두지 않는다(모듈 기본값 — calls의 static도 기본값이어야
-    // 한다).
+    // 거짓이면 호출 노드의 static 핀에 값을 저장하지 않는다(모듈 기본값 — calls의 static도
+    // 기본값이어야 한다).
     bool declareStatics = true;
     // 참이면 첫 호출의 Color Value To Scale을 value로 덮는다(아니면 Particles.Initial.Color).
     bool overrideValue = false;
@@ -172,8 +173,15 @@ Guid ApColorCall(BenchFunctionEmitter& function, usize index, const ScaleColorCa
         const ScaleColorCall base;
         pct::Need(call.mode == base.mode && call.scaleRgb && call.scaleA && call.scaleRgba,
                   "scale color case without statics expects defaults");
+        // 핀은 두되 저장 값이 없다(피호출 static 기본값 — 6.12.7절 PUD65. 핀이 아예 없으면
+        // StaticSwitch는 0이다).
         return function.Call(ApColorCalls[index], PlumeEngineScriptScaleColorId,
-                             {{"Source", "parameterMap"}}, {{"Dest", "parameterMap"}});
+                             {{"Source", "parameterMap"},
+                              {ApColorModePin, "int", true},
+                              {ApColorRgbPin, "bool", true},
+                              {ApColorAlphaPin, "bool", true},
+                              {ApColorRgbaPin, "bool", true}},
+                             {{"Dest", "parameterMap"}});
     }
 
     const Guid node = function.Call(ApColorCalls[index], PlumeEngineScriptScaleColorId,
@@ -252,8 +260,8 @@ void ApColorCheck(const ApColorCase& test) noexcept {
 struct ApSizeCase {
     ScaleSpriteSizeCall calls[ApMaxCalls];
     usize count = 1;
-    // 거짓이면 입자 생성이 Particles.SpriteSize를 쓰지 않는다(초기 크기 = 지금 속성 기본값 — 규칙 5
-    // 차이).
+    // 거짓이면 입자 생성이 Particles.SpriteSize를 쓰지 않는다(초기 크기 Binding을 읽을 수 없어
+    // 컴파일 오류 — PlumeCook_ScaleSpriteSizeNeedsSpawnSize).
     bool spawnSize = true;
 };
 
@@ -286,7 +294,7 @@ void ApSizeBuild(BenchFunctionEmitter& function, const ApSizeCase& test) noexcep
 }
 
 ScaleSpriteSizeResult ApSizeExpected(const ApSizeCase& test, usize row) noexcept {
-    const VmVec2 initial = test.spawnSize ? ApSpawnSize(row) : SpriteSizeAttributeDefault;
+    const VmVec2 initial = ApSpawnSize(row);
     ScaleSpriteSizeResult result{SpriteSizeUnit, initial};
     for (usize index = 0; index < test.count; ++index) {
         result = ScaleSpriteSizeOf(test.calls[index], result.factor, initial);
@@ -381,10 +389,14 @@ void ApRotationCheck(const ApRotationCase& test) noexcept {
 
 // ---- 막힌 커브 모드 ----
 
+// 모드 핀에 저장 값을 두지 않는다는 표지다.
+constexpr int32 ApModeUnset = -1;
+
 struct ApBlockedCase {
     AssetId script;
     StringView call;
-    // 모드 static 핀(비면 핀 없음 — 모듈 기본 모드).
+    // 모드 static 핀과 저장 값이다(ApModeUnset이면 핀만 두고 저장 값이 없다 — 피호출 static
+    // 기본값, 6.12.7절 PUD65).
     StringView modePin;
     StringView modeType;
     int32 mode;
@@ -421,11 +433,12 @@ TEST(PlumeCook_ScaleColorModes) {
     linear.calls[0].mode = ScaleColorLinear;
     linear.calls[0].colorScale = VmVec4{{1.15f, 0.4f, 0.7f, 0.85f}};
     ApColorCheck(linear);
-    // static 핀 없는 호출: 변환기가 옮긴 static 기본값(모드 0·토글 셋 참)과 입력 기본값.
+    // static 핀에 저장 값이 없는 호출: 변환기가 옮긴 static 기본값(모드 0·토글 셋 참)과 입력
+    // 기본값.
     ApColorCase unset;
     unset.declareStatics = false;
     ApColorCheck(unset);
-    // static 핀 없이 입력만 덮는다.
+    // static 핀 저장 값 없이 입력만 덮는다.
     ApColorCase unsetInputs = unset;
     unsetInputs.calls[0].rgb = VmVec3{{0.7f, 1.3f, 0.45f}};
     unsetInputs.calls[0].alpha = 0.6f;
@@ -484,12 +497,32 @@ TEST(PlumeCook_ScaleSpriteSizeModes) {
     chain.calls[0] = uniform.calls[0];
     chain.calls[1] = nonUniform.calls[0];
     ApSizeCheck(chain);
-    // 생성이 SpriteSize를 쓰지 않으면 초기 크기는 지금 속성 기본값 (50, 50)이다. UE와 다른 알려진
-    // 차이다(06.12.20절 PUD116 규칙 5 — UE는 갱신 첫 등록이 MapSet 쓰기라 타입 기본값 (0, 0)).
-    // PU17이 UE에 맞추면 이 기대 값을 (0, 0)으로 바꾼다.
-    ApSizeCase unspawned = nonUniform;
+}
+
+// 생성이 SpriteSize를 쓰지 않으면 입력 "Initial Sprite Size"의
+// Binding(Particles.Initial.SpriteSize)을 읽을 수 없다. 읽기 오류(AttributeNotWritten)와
+// CannotFindBinding이 둘 다 나온다(6.12.16절 Binding 실패 — UE도 "is not yet defined" 오류).
+TEST(PlumeCook_ScaleSpriteSizeNeedsSpawnSize) {
+    ApSizeCase unspawned;
+    unspawned.calls[0].mode = SpriteSizeNonUniform;
     unspawned.spawnSize = false;
-    ApSizeCheck(unspawned);
+    ModuleBench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(bench.ImportAll());
+    BenchFunctionEmitter function(bench);
+    ApSizeBuild(function, unspawned);
+    BenchFunctionCompile compiled(function, false);
+    CHECK(!compiled.compiled.succeeded);
+    if (compiled.compiled.messages.Size() != 2) {
+        compiled.compiled.PrintMessages();
+    }
+
+    REQUIRE(compiled.compiled.messages.Size() == 2);
+    CHECK(compiled.compiled.messages[0] == PlumeCompileMessageCode::AttributeNotWritten);
+    CHECK(compiled.compiled.messages[1] == PlumeCompileMessageCode::CannotFindBinding);
+    for (usize index = 0; index < 2; ++index) {
+        CHECK(compiled.compiled.subjects[index].View() == ApInitialSizeName);
+    }
 }
 
 TEST(PlumeCook_SpriteRotationRate) {
@@ -510,12 +543,14 @@ TEST(PlumeCook_SpriteRotationRate) {
 // 커브 모드는 PU8 전 막힌다(PUO15): 메시지는 모드마다 낮춘 포트 호출 노드 하나이고(Scale Color
 // 포트 호출 하나가 두 MapSet에 이어져도 하나), subject는 포트 함수 이름, callPath 첫 원소는 갱신
 // 단계의 모듈 호출 노드다(어느 모듈이 막혔는지). Scale Sprite Size는 기본 모드가 Uniform Curve라
-// static 핀 없는 호출도 막힌다.
+// 모드 핀에 저장 값이 없는 호출도 막힌다. 생성은 색·크기를 써 둔다(갱신의 Initial 읽기 —
+// 6.12.9절).
 TEST(PlumeCook_AppearanceCurveBlocked) {
     const ApBlockedCase cases[] = {
         {PlumeEngineScriptScaleColorId, ApColorCalls[0], ApColorModePin, "int", ScaleColorCurve,
          "SampleColorCurve"},
-        {PlumeEngineScriptScaleSpriteSizeId, ApSizeCalls[0], {}, {}, 0, "SampleCurve"},
+        {PlumeEngineScriptScaleSpriteSizeId, ApSizeCalls[0], ApSizeModePin,
+         PlumeScaleSpriteSizeTypeName, ApModeUnset, "SampleCurve"},
         {PlumeEngineScriptScaleSpriteSizeId, ApSizeCalls[0], ApSizeModePin,
          PlumeScaleSpriteSizeTypeName, SpriteSizeUniformCurve, "SampleCurve"},
         {PlumeEngineScriptScaleSpriteSizeId, ApSizeCalls[0], ApSizeModePin,
@@ -526,14 +561,13 @@ TEST(PlumeCook_AppearanceCurveBlocked) {
     REQUIRE(bench.ImportAll());
     for (const ApBlockedCase& test : cases) {
         BenchFunctionEmitter function(bench);
-        Guid call;
-        if (test.modePin.IsEmpty()) {
-            call = function.Call(test.call, test.script, {{"Source", "parameterMap"}},
-                                 {{"Dest", "parameterMap"}});
-        } else {
-            call = function.Call(test.call, test.script,
-                                 {{"Source", "parameterMap"}, {test.modePin, test.modeType, true}},
-                                 {{"Dest", "parameterMap"}});
+        BenchWriteRows(function, ApColorName, "color", ApColors, VmVector4);
+        BenchWriteRows(function, ApSizeName, "vec2", ApSizes, VmVector2);
+        const Guid call =
+            function.Call(test.call, test.script,
+                          {{"Source", "parameterMap"}, {test.modePin, test.modeType, true}},
+                          {{"Dest", "parameterMap"}});
+        if (test.mode != ApModeUnset) {
             function.SetInt(call, test.modePin, test.mode);
         }
 

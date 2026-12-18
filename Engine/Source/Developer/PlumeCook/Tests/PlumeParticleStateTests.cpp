@@ -82,9 +82,12 @@ void PsBuild(BenchFunctionEmitter& function, const PsCase& test) noexcept {
         function.SetBool(call, PsKillPin, test.kill);
         update.Then(call);
     } else {
+        // 핀은 두되 저장 값이 없다(피호출 static 기본값 — 6.12.7절 PUD65. 핀이 아예 없으면
+        // StaticSwitch는 0이다).
         pct::Need(test.kill, "particle state case without the static expects kill");
         update.Then(function.Call(PsCall, PlumeEngineScriptParticleStateId,
-                                  {{"Source", "parameterMap"}}, {{"Dest", "parameterMap"}}));
+                                  {{"Source", "parameterMap"}, {PsKillPin, "bool", true}},
+                                  {{"Dest", "parameterMap"}}));
     }
 
     update.Copy("Output.ParticleState.FirstFrame", PsFirstName, "bool");
@@ -260,7 +263,7 @@ TEST(PlumeCook_ParticleStateKill) {
     PsCase dead;
     dead.priorDead = true;
     PsCheck(dead);
-    // static 핀을 두지 않은 호출은 모듈 기본값(죽임 참)이다.
+    // static 핀에 저장 값이 없는 호출은 모듈 기본값(죽임 참)이다.
     PsCase unset;
     unset.declareKill = false;
     PsCheck(unset);

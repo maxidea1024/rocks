@@ -49,6 +49,7 @@ constexpr StringView SuOverridePin = "Override Seed";
 constexpr StringView SuFixedPin = "Fixed Random Seed";
 constexpr StringView SuPlayRateScalePin = "UsePlayRateScale";
 constexpr StringView SuRendererPin = "Renderer Type";
+constexpr StringView SuRandomnessPin = "Randomness Mode";
 // Define SubUV Setup Manually의 Manual 값, Renderer Type의 Mesh 값이다.
 constexpr int32 SuManual = 1;
 constexpr int32 SuMesh = 1;
@@ -160,7 +161,9 @@ void SuInputs(BenchChain& update, const SubUvCall& call) noexcept {
     }
 }
 
-// Manual 설정 SubUV 호출 노드다(static 열셋을 저장한다).
+// Manual 설정 SubUV 호출 노드다(static 열셋을 저장하고, Randomness Mode·Renderer Type·
+// UsePlayRateScale은 핀만 둔다 — 저장 값이 없으면 피호출 static 기본값, 6.12.7절 PUD65. Random
+// 모드 Float 호출에 이어지는 모듈 static Input은 호출 핀이 없으면 낡은 호출이다).
 Guid SuModuleCall(BenchFunctionEmitter& function, const SubUvCall& call, bool alternate) noexcept {
     const Guid node = function.Call(SuCall, PlumeEngineScriptSubUVAnimationId,
                                     {{"Source", "parameterMap"},
@@ -176,7 +179,10 @@ Guid SuModuleCall(BenchFunctionEmitter& function, const SubUvCall& call, bool al
                                      {SuRandomStartPin, "bool", true},
                                      {SuEvaluationPin, PlumeRandomnessEvaluationTypeName, true},
                                      {SuOverridePin, "bool", true},
-                                     {SuFixedPin, "bool", true}},
+                                     {SuFixedPin, "bool", true},
+                                     {SuRandomnessPin, PlumeRandomnessModeTypeName, true},
+                                     {SuRendererPin, PlumeMeshOrSpriteTypeName, true},
+                                     {SuPlayRateScalePin, "bool", true}},
                                     {{"Dest", "parameterMap"}});
     function.SetInt(node, SuModePin, call.mode);
     function.SetInt(node, SuSetupPin, SuManual);
@@ -529,7 +535,7 @@ TEST(PlumeCook_SubUvOutputBinding) {
 
 // Automatic 설정(렌더러 정보 포트)과 커브(Curve 모드, 재생 배율 커브)는 PU8 전 막힌다: 메시지는
 // 낮춘 포트 호출 노드 하나, subject는 포트 함수 이름, callPath 첫 원소는 모듈 호출 노드다. 기본
-// 호출(static 핀 없음)은 Automatic·Linear·Sprite다.
+// 호출(static 핀에 저장 값 없음)은 Automatic·Linear·Sprite다.
 TEST(PlumeCook_SubUvBlocked) {
     constexpr int32 automatic = 0;
     const SuBlockedCase cases[] = {
@@ -546,18 +552,15 @@ TEST(PlumeCook_SubUvBlocked) {
         const SuBlockedCase& test = cases[index];
         BenchFunctionEmitter function(bench);
         BenchWriteRows(function, SuAgeName, "float", SuAges, 1);
-        Guid call;
-        if (index == 0) {
-            call = function.Call(SuCall, PlumeEngineScriptSubUVAnimationId,
-                                 {{"Source", "parameterMap"}}, {{"Dest", "parameterMap"}});
-        } else {
-            call = function.Call(SuCall, PlumeEngineScriptSubUVAnimationId,
-                                 {{"Source", "parameterMap"},
-                                  {SuModePin, PlumeSubUvLookupModeV2TypeName, true},
-                                  {SuSetupPin, PlumeAutomaticManualTypeName, true},
-                                  {SuRendererPin, PlumeMeshOrSpriteTypeName, true},
-                                  {SuPlayRateScalePin, "bool", true}},
-                                 {{"Dest", "parameterMap"}});
+        const Guid call = function.Call(SuCall, PlumeEngineScriptSubUVAnimationId,
+                                        {{"Source", "parameterMap"},
+                                         {SuModePin, PlumeSubUvLookupModeV2TypeName, true},
+                                         {SuSetupPin, PlumeAutomaticManualTypeName, true},
+                                         {SuRendererPin, PlumeMeshOrSpriteTypeName, true},
+                                         {SuPlayRateScalePin, "bool", true}},
+                                        {{"Dest", "parameterMap"}});
+        // 첫 경우는 저장 값 없는 핀이다(피호출 static 기본값 — Automatic·Linear·Sprite).
+        if (index != 0) {
             function.SetInt(call, SuModePin, test.mode);
             function.SetInt(call, SuSetupPin, test.setup);
             function.SetInt(call, SuRendererPin, test.renderer);
@@ -601,7 +604,8 @@ TEST(PlumeCook_SetBoolByTimer) {
         doc.Connect(function.spawn.node, function.spawn.pin, get, "Source");
         doc.Connect(get, SuTimerProbe, call, "Timer Attribute");
         function.spawn.Store(call, "Timer Active", SuTimerActiveName, "bool");
-        function.spawn.Store(call, "Timer Attribute", SuTimerAttributeName, "float");
+        // 입력과 같은 이름 출력의 키는 "<이름>#Out"이다(PUD100).
+        function.spawn.Store(call, "Timer Attribute#Out", SuTimerAttributeName, "float");
         BenchFunctionCompile compiled(function, false);
         REQUIRE(compiled.Clean());
         BenchExecution run(compiled.compiled.data);

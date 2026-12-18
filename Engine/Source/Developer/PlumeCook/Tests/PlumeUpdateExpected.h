@@ -75,7 +75,7 @@ struct PsCase {
     float lifetimes[BenchRows] = {0.5f, 1.0f, 1.5f};
     // static Kill Particles When Lifetime Has Elapsed다.
     bool kill = true;
-    // 거짓이면 호출 노드에 static 핀을 두지 않는다(모듈 기본값 참 — kill도 참이어야 한다).
+    // 거짓이면 호출 노드의 static 핀에 값을 저장하지 않는다(모듈 기본값 참 — kill도 참이어야 한다).
     bool declareKill = true;
     // 입자 생성이 Particles.Age에 쓰는 값이다(0이 아니면 첫 프레임 예외가 없다).
     float spawnAge = 0.0f;
@@ -555,10 +555,6 @@ inline constexpr int32 SpriteSizeNonUniform = 2;
 inline constexpr int32 SpriteSizeNonUniformCurve = 3;
 // 배율 핀 기본값(Transient.SpriteSizeScaleFactor)이다.
 inline constexpr VmVec2 SpriteSizeUnit{{1.0f, 1.0f}};
-// Particles.SpriteSize 속성 기본값이다(PlumeAttributeDefaults — UE NiagaraConstants.cpp 394 테이블
-// 값). 생성이 쓰지 않은 초기 크기의 지금 Rocks 값이고, UE 번역기는 이 경로에서 타입 기본값 (0, 0)을
-// 쓴다 (06.12.20절 PUD116 규칙 5 차이 — PU17).
-inline constexpr VmVec2 SpriteSizeAttributeDefault{{50.0f, 50.0f}};
 
 // Scale Sprite Size 호출 하나의 static과 입력이다(모듈 기본 모드는 Uniform Curve지만 PU8 전 막혀
 // 시험 기본값은 Uniform이다).

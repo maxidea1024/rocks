@@ -87,6 +87,7 @@
 | 84 | 2026-12-19 | PU4f4a 구현 리뷰 반영(24.65절): 생성 없는 `SpriteSize` 초기 크기는 PUD116 규칙 5 차이(Rocks (50, 50), UE (0, 0) — PU17이 맞추면 시험 기대 값 바뀜, 06.12.20·06.12.21절 문구), bench 주석, 공용 `VmMadd`, 자산 단언 보강 |
 | 85 | 2026-12-19 | PU4f4b 설계 리뷰 반영(24.66절): Random 난수 호출은 모듈 난수 static 넷을 전파받음(갱신 Spawn Only = 입자마다 프레임 사이 같은 값), Random Every Frame은 생성이 `Particles.SubImageIndex`를 써야 컴파일(규칙 7 — 음성 시험 추가), 시험 TickCount를 프레임마다 바꿈(prepare), 행 수·정사각 아닌 크기·W 범위·`Retype` 등 문구 정정 |
 | 86 | 2026-12-19 | PU4f4b 구현 리뷰 반영(24.67절): 공용 `RandomExpectedInteger`와 겹친 지역 정의 제거(빌드 깨짐), `SlFloor`·`SlCeil` 제거, W 범위 주석·시험 의도 주석 |
+| 87 | 2026-12-19 | PU4f3–PU4f4b 묶음 첫 시험 실행 정정(24.68절): 모듈 기본값은 static 핀을 두고 값을 비움, `#Out` 키, 생성 없는 Scale Sprite Size는 음성 시험(`AttributeNotWritten`·`CannotFindBinding`), Solve manual은 static 맵 쓰기, Suggested 목록, 엔진 패키지 다섯 폴더 |
 | 28 | 2026-12-16 | PU4f1b 2차 반영 재리뷰(24.30절 셋째 테이블): 의존 설명 키의 이름 조각에서 `\`·`#`·`]` 이스케이프(이름 `A#2`와 둘째 `A`가 같은 키), 확정 실패 주석을 스펙 표기에 맞춤, 닿지 않는 오류 길 두 곳은 주입 시험 없음으로 적음(6.12.13·6.12.14절) |
 | 27 | 2026-12-16 | PU4f1b 리뷰 반영 리뷰(24.30절 둘째 테이블): binding은 생성의 첫 읽기 기본값·외부 상수로만 풂(UE `UniqueVarToChunk`), 근원 기본값 속성은 Binding 모드처럼 핀을 보지 않음, 순회 깊이 한도 대신 노드 수 초과는 `GraphCycle`, 확정 실패는 새 버전을 지우고 남는 상태를 적음, 의존 이름 겹침·빈 이름 허용(`#n` 키), 역할 칸은 이름만 |
 
@@ -159,3 +160,4 @@
 - [24.65 PU4f4a 외형 모듈 구현 리뷰](24-Revisions/24.65-Pu4f4aImplementationReview.ko.md)
 - [24.66 PU4f4b SubUV Animation 설계 리뷰](24-Revisions/24.66-Pu4f4bDesignReview.ko.md)
 - [24.67 PU4f4b SubUV Animation 구현 리뷰](24-Revisions/24.67-Pu4f4bImplementationReview.ko.md)
+- [24.68 PU4f3–PU4f4b 묶음 첫 시험 실행 정정](24-Revisions/24.68-Pu4fBatchTestRun.ko.md)
