@@ -2,7 +2,7 @@
 
 #include <Config/CVarBuilder.h>
 
-// 프리셋 묶음이다(Docs/Design/CVarSystem.ko.md 11절 — CVR5, UE scalability group 대응). 묶음은
+// 프리셋 묶음이다(Docs/Design/CVarSystem/README.ko.md 11절 — CVR5, UE scalability group 대응). 묶음은
 // 코드에서 `cvar::Group` 빌더 한 문장으로 정의하는 int32 등급 변수이고, 등급마다 항목(변수, 값)
 // 목록을 가진다. Sync가 묶음의 유효 등급을 Quality 층(Config 3.1 6층)에 펼친다: 그 묶음 태그의 앞
 // 펼침을 빼고 새 등급 항목을 쓴다(출처 `quality.shadow@2`). 어떤 묶음의 항목인 변수만 Quality 층

@@ -4,7 +4,7 @@
 #include <Core/Text/StringBuilder.h>
 #include <Platform/Clock.h>
 
-// 프리셋 묶음이다(Docs/Design/CVarSystem.ko.md 10·11절 — CVR5): 등록 상태, `Quality.json5` 검사와
+// 프리셋 묶음이다(Docs/Design/CVarSystem/README.ko.md 10·11절 — CVR5): 등록 상태, `Quality.json5` 검사와
 // 값 덮어쓰기, Sync의 묶음 해결 반복(펼침 → 다시 계산 → 조합 검증), 조합 검증 입력과 결과 조회.
 namespace rocks::config {
 

@@ -4,7 +4,7 @@
 #include <Platform/Clock.h>
 #include <Platform/Thread.h>
 
-// CVar 핸들·동적 변수 등록과 번호다(Docs/Design/CVarSystem.ko.md 5절 — CVR1, 동적 변수 CVR7).
+// CVar 핸들·동적 변수 등록과 번호다(Docs/Design/CVarSystem/README.ko.md 5절 — CVR1, 동적 변수 CVR7).
 // 핸들은 독립 콘솔 설정과 같은 저장소(ConsoleSettingState)에 들어가 대기 값·층·출처·콘솔 경로를
 // 그대로 쓴다. 번호는 프로세스 전체에서 한 번 정해진다(조각 snapshot의 칸 번호 — CVR2). 프리셋
 // 묶음(CVarGroup — CVR5)은 int32 변수로 같은 길을 가고, 등급 표를 묶음 상태(GroupState)로 더

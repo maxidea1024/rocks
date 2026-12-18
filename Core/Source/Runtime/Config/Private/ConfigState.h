@@ -196,7 +196,7 @@ struct ConsoleSettingState {
     String text;
     // 독립 설정의 출처 스택(입력 순번 — 약한 것부터).
     Array<uint64> sources;
-    // CVar면 그 정의다(범위·보정·Validate 검사와 멱등 등록 판정 — Docs/Design/CVarSystem.ko.md
+    // CVar면 그 정의다(범위·보정·Validate 검사와 멱등 등록 판정 — Docs/Design/CVarSystem/README.ko.md
     // 5절). 핸들 정의는 정적 저장 기간이라 문맥보다 오래 살고, 동적 변수 정의는 문맥이
     // 소유한다(dynamicVars). 설정 struct 필드는 null이다.
     const cvar::detail::VarDefinition* definition = nullptr;

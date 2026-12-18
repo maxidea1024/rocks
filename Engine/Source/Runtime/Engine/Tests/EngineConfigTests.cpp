@@ -93,7 +93,7 @@ public:
 namespace engine_config_tests_file {
 
 // World는 엔진 설정 문맥에 자기 CVar 범위를 만들고(Initialize — Global의 자식) Shutdown이 파괴한다
-// (Docs/Design/CVarSystem.ko.md 14.2절). World 범위의 값은 그 World에서만 보이고, 플레이어 같은
+// (Docs/Design/CVarSystem/README.ko.md 14.2절). World 범위의 값은 그 World에서만 보이고, 플레이어 같은
 // 자식 범위는 World 범위의 값을 물려받는다. World가 끝나면 범위 값은 버려진다(Global 값).
 TEST(Engine_WorldOwnsCVarScope) {
     using engine_config_test::WorldViewDistance;

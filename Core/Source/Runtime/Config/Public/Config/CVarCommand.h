@@ -3,7 +3,7 @@
 #include <Core/TypeKey.h>
 #include <Config/CVarBuilder.h>
 
-// 콘솔 명령이다(Docs/Design/CVarSystem.ko.md 4.2·13·15절 — CVR6, UE FAutoConsoleCommand 대응).
+// 콘솔 명령이다(Docs/Design/CVarSystem/README.ko.md 4.2·13·15절 — CVR6, UE FAutoConsoleCommand 대응).
 // 명령은 `cvar::Command<&Function>(이름)` 빌더 한 문장으로 정의하는 상수 초기화 핸들이고, 모듈 등록
 // 함수에서 ConfigContext::Register로 올린다(CVar와 섞어도 된다 — Policy cvar-registration 대상).
 // 콘솔 입력

@@ -7,7 +7,7 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 
-// CVar 핸들의 상수 정의 부분이다(Docs/Design/CVarSystem.ko.md 4·5·10.1절 — CVR1). 핸들(`CVar<T>`·
+// CVar 핸들의 상수 정의 부분이다(Docs/Design/CVarSystem/README.ko.md 4·5·10.1절 — CVR1). 핸들(`CVar<T>`·
 // `BootCVar<T>` — Config/CVar.h)은 이 정의를 상수 초기화로 품고, ConfigContext::Register는 타입을
 // 지운 정의(detail::VarDefinition)를 받는다. 사용자는 Config/CVar.h만 include한다.
 //

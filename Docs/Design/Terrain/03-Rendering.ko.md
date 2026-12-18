@@ -83,7 +83,7 @@ UE는 모바일에서 weightmap을 텍스처 배열 하나로 묶는다(`MobileW
 
 ### 3.8 콘솔 변수
 
-Rocks CVar 이름은 소문자 snake_case 마디만 받는다(`Config/ConfigTypes.h` `IsConsoleSettingName`, 어기면 `CVarBuilder` 컴파일 오류 — [CVar 시스템](../CVarSystem.ko.md) 4.3절). UE 이름은 대응 열에만 둔다.
+Rocks CVar 이름은 소문자 snake_case 마디만 받는다(`Config/ConfigTypes.h` `IsConsoleSettingName`, 어기면 `CVarBuilder` 컴파일 오류 — [CVar 시스템](../CVarSystem/README.ko.md) 4.3절). UE 이름은 대응 열에만 둔다.
 
 | Rocks | UE | 기본 |
 | --- | --- | --- |

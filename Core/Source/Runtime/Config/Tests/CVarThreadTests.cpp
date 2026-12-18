@@ -7,7 +7,7 @@
 #include <TestSupport/HostFailure.h>
 #include <TestSupport/ProcessProbe.h>
 
-// CVar CVR2 여러 스레드 시험이다(Docs/Design/CVarSystem.ko.md 10.1·19절). 순서는 모두 명시적
+// CVar CVR2 여러 스레드 시험이다(Docs/Design/CVarSystem/README.ko.md 10.1·19절). 순서는 모두 명시적
 // gate(semaphore)로 만들고 sleep·경쟁 운에 기대지 않는다.
 // - 스트레스: 게임 스레드가 프레임마다 변수 둘을 짝(a = n, b = -n)으로 바꿔 Sync하고, 렌더 스레드가
 //   프레임 gate마다 그 프레임 snapshot에 묶어 읽는다(다음 프레임의 Sync와 겹친다). 짝 어긋남 0건.

@@ -36,7 +36,7 @@
 //
 // 스레드: 소유 스레드(만든 스레드 — 게임 lane)에서 쓴다. 다른 스레드의 호출은 WrongThread다(Get은
 // Fatal). 예외는 Acquire·ClearLayer와 CVar 핸들의 `Set`·`Clear`(쓰기 큐 —
-// Docs/Design/CVarSystem.ko.md 6.2·10.1절)다. 다른 스레드가 snapshot을 쥐기만 해도(마지막 참조를 그
+// Docs/Design/CVarSystem/README.ko.md 6.2·10.1절)다. 다른 스레드가 snapshot을 쥐기만 해도(마지막 참조를 그
 // 스레드가 놓으면 해제도 그 스레드에서 한다) allocator가 여러 스레드의 동시 호출을 받아야
 // 한다(SystemAllocator 등). 값은 Sync에서만 바뀌므로 그 사이 Get이 돌려준 참조의 내용은 바뀌지
 // 않는다. 소유 스레드는 문맥이 스스로 최신 snapshot에 묶는다(Initialize·Register·Sync — 그 스레드에
@@ -175,7 +175,7 @@ class ConfigContext;
 // 적용된다 — 사용자 층이면 SaveUserConfig가 저장한다). name은 독립 콘솔 설정이면 콘솔 이름, 설정
 // struct 필드면 `<Branch>.<Section>.<필드 도구 이름>`이다. pending·current는 표기다(필드는 compact
 // JSON — `4`·`"High"`·`[1,2]`, 콘솔 설정은 콘솔 표기). view는 다음 Sync까지 유효하다.
-// CVar 설계(Docs/Design/CVarSystem.ko.md 9절, VD15)의 `BootCVar` + `UserSetting()` 다음 실행용 값과
+// CVar 설계(Docs/Design/CVarSystem/README.ko.md 9절, VD15)의 `BootCVar` + `UserSetting()` 다음 실행용 값과
 // Explain `pending restart`가 이 목록을 쓴다(CVR4).
 struct ConfigPendingRestart {
     StringView name;
@@ -200,14 +200,14 @@ struct ConfigVariableInfo {
 using ConfigVariableVisitor = void (*)(void* context, const ConfigVariableInfo& variable) noexcept;
 
 // 다른 스레드에서 넣은 쓰기(`CVar::Set`·`Clear`·`ClearLayer`)가 한 번의 Sync 전까지 쓰기 큐에 머물
-// 수 있는 수다(넘으면 Busy — 버리지 않는다, Docs/Design/CVarSystem.ko.md 10.1절 표). 소유 스레드의
+// 수 있는 수다(넘으면 Busy — 버리지 않는다, Docs/Design/CVarSystem/README.ko.md 10.1절 표). 소유 스레드의
 // 입력은 이 한도와 무관하다.
 inline constexpr usize MaxQueuedChanges = 65536;
 
 // ReportUnresolved가 제안할 가까운 이름의 최대 편집 거리다(CVar 12절).
 inline constexpr usize MaxSuggestionDistance = 3;
 
-// Sync 한 번의 변경 목록이다(ConfigContext::OnSynced 인자 — CVarSystem.ko.md 7.3절, VD9).
+// Sync 한 번의 변경 목록이다(ConfigContext::OnSynced 인자 — CVarSystem/README.ko.md 7.3절, VD9).
 // variables는 유효값이 바뀐 CVar 핸들 번호(이름 순서), settings는 값이 바뀐 설정 struct(등록
 // 순서)다. 바뀐 것이 없는 Sync도 빈 목록으로 한 번 부른다. view는 콜백 동안만 유효하다.
 struct SyncChanges {
@@ -433,7 +433,7 @@ public:
     // InvalidArgument(진단 UnknownTarget), 다른 스레드 WrongThread, 할당 실패.
     Result<void> ClearPath(ConfigLayer layer, StringView target) noexcept;
 
-    // sync 지점이다(Docs/Design/CVarSystem.ko.md 10절 순서): 0) sync hook을 등록 순서대로 부른다
+    // sync 지점이다(Docs/Design/CVarSystem/README.ko.md 10절 순서): 0) sync hook을 등록 순서대로 부른다
     // 1) 쓰기 큐를 넣은 순서대로 적용한다(다른 스레드에서 넣은 쓰기는 여기서 다시 검사하고,
     // 거부되면 진단을 남기고 버린다) 2) 모든 섹션 값·콘솔 설정 값과 출처 스택을 다시 합친다(묶음
     // 펼침 반복은 CVR5 — 지금은 한 번) 3) 유효값이 바뀐 CVar 칸의 세대를 올린다 4) 바뀐 조각만 새로
@@ -545,7 +545,7 @@ public:
     // AlreadyExists), 출시 빌드의 Cheat 변수 Unsupported, 다른 스레드 WrongThread, 할당 실패.
     Result<cvar::Index> RegisterDynamic(const DynamicVarDefinition& definition) noexcept;
 
-    // CVar 핸들(`CVar<T>`·`BootCVar<T>` — Config/CVar.h)을 등록한다(Docs/Design/CVarSystem.ko.md
+    // CVar 핸들(`CVar<T>`·`BootCVar<T>` — Config/CVar.h)을 등록한다(Docs/Design/CVarSystem/README.ko.md
     // 5절, VD1). 모듈 등록 함수에서 그 모듈의 핸들을 모두 넘긴다(Policy `cvar-registration`이
     // 누락을 잡는다). 핸들 번호(Index)는 처음 등록될 때 프로세스 전체에서 한 번 정해진다(문맥이
     // 여럿이어도 같은 핸들은 같은 번호). 이미 들어온 층 입력(대기 값)을 바로 검사·적용한다(거부한
@@ -764,7 +764,7 @@ public:
     // 스레드 WrongThread, 할당 실패(그때는 봉인하지 않는다 — 다시 부를 수 있다).
     Result<void> CompleteStartup() noexcept;
 
-    // 마지막으로 게시한 설정 snapshot이다(Docs/Design/CVarSystem.ko.md 7.2절 — CVar 칸과 RenderRead
+    // 마지막으로 게시한 설정 snapshot이다(Docs/Design/CVarSystem/README.ko.md 7.2절 — CVar 칸과 RenderRead
     // 이름 블록, Config 5.3절). 어느 스레드에서나 부를 수 있다(게시와 함께 짧은 잠금을 잡는다 —
     // 읽기 경로가 아니다). Initialize가 빈 snapshot을 게시하므로 초기화 뒤에는 null이 아니다(초기화
     // 전이면 null). 바뀐 것이 없는 Sync는 같은 snapshot(같은 세대)을 남긴다. 렌더 lane·worker는 이

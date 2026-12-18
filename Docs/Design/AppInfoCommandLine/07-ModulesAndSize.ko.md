@@ -36,7 +36,7 @@ Engine/Source/Runtime에는 핵심만 둔다. 게임 실행 파일이 쓰는 최
 | 생성 바인더 | 명령 하나에 필드 수에 비례 | Command struct 하나에 2 KiB 안팎(필드 10개 기준, CL2에서 측정해 상한을 고친다) | Release Sandbox(`HostCommandLineOptions` 하나)와 Release MathBench 크기 비교 |
 | `CommandLineTools`(Developer) | 2,000줄 | Game 대상 Release 0(링크하지 않는다) | Game 대상 Release 링크 맵에 기호가 없음을 확인 |
 | MetaCompiler 추가 | 1,200줄(C# — Command 생성 방식, 바인더·enum 표 생성, identity 면제, 검사) | — | — |
-| 생성 스키마 문자열 | — | Game 대상 Release는 도움말·예시·값 이름 문자열 0 B | 생성 코드가 `ROCKS_BUILD_RELEASE && ROCKS_TARGET_KIND_GAME`이면 그 칸을 빈 값으로 낸다(CVar의 출시 빌드 치트 문자열 제거와 같은 방향 — [CVar](../CVarSystem.ko.md) 13.1절). Program 대상의 Release(RocksCommandlet·벤치·SDK 도구)는 도움말을 그대로 싣는다 |
+| 생성 스키마 문자열 | — | Game 대상 Release는 도움말·예시·값 이름 문자열 0 B | 생성 코드가 `ROCKS_BUILD_RELEASE && ROCKS_TARGET_KIND_GAME`이면 그 칸을 빈 값으로 낸다(CVar의 출시 빌드 치트 문자열 제거와 같은 방향 — [CVar](../CVarSystem/README.ko.md) 13.1절). Program 대상의 Release(RocksCommandlet·벤치·SDK 도구)는 도움말을 그대로 싣는다 |
 | `Rocks.Tooling.Cli`(C#) | 900줄(도움말·오류 렌더러, 수·bool·enum 사용자 파서, 이름 제안, `help <명령>`, `--version`, 파서 설정) | — | — |
 
 - **대상 종류 정의.** Rocks.Build가 Game 대상 모듈에 `ROCKS_TARGET_KIND_GAME=1`, Program 대상 모듈에 `ROCKS_TARGET_KIND_PROGRAM=1`을 넣는다. 같은 구성에서 한 모듈 object를 Game·Program 대상이 공유하면 정의가 달라 공유할 수 없다. 지금 Rocks.Build가 대상 사이 object를 공유하는지는 확인하지 못했다(20절). 공유한다면 생성 스키마 TU만 대상별로 컴파일하는 방식으로 좁힌다.

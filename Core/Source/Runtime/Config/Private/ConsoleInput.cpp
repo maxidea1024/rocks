@@ -6,7 +6,7 @@
 #include <Core/Text/StringBuilder.h>
 #include <Platform/Clock.h>
 
-// 콘솔 입력과 명령이다(Docs/Design/CVarSystem.ko.md 13·15절 — CVR6): 콘솔 입력 문법(`<이름>`·`?`·
+// 콘솔 입력과 명령이다(Docs/Design/CVarSystem/README.ko.md 13·15절 — CVR6): 콘솔 입력 문법(`<이름>`·`?`·
 // `<값>`·`reset`·명령), Explain·출처 스택 표시, 내장 `cvar.find`·`cvar.explain`·`cvar.dump`, 명령
 // 인자 읽기와 실행(Sync 5단계), 다른 스레드 입력의 이름 색인, 치트 허용 상태·네트워크 역할 권한,
 // 복제 목록 Export/Import, 콘솔 값 덤프.
