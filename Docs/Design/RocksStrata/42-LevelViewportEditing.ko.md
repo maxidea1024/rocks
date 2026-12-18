@@ -1,6 +1,6 @@
 ## 42. 레벨 viewport 편집(ST9c 상세 설계)
 
-상태: 개정 5(2026-12-19 — 42.8절 시작 크기 0 축 Offset·변환 불가 actor 시작 때 뺌·최소 크기 부호·창 자리 모르는 누름 삼킴. 개정 4: 42.8절 크기 끌기를 UE FromStart·Directional로 바로잡음, 쓰기는 SceneComponent 변환(절대 성분), 초점 순서·실패 취소·고리 깊이. 개정 3: 42.8절 겹침·여러 actor 크기·대상·Alt 보강. 개정 2: ST9c2 gizmo 상세 42.8절·STD250–STD253. 개정 1 초안: 범위·UE 확인·결정 STD240–STD249·단계 ST9c1–ST9c5·렌더 요청 SP-RN2a·SP-RN2b — 렌더 접수함). 단계마다 구현 전에 세부 절을 덧붙인다.
+상태: 개정 6(2026-12-19 — 사각형 선택 STD254·SP-RN2a 사각형 요청. 개정 5: 42.8절 시작 크기 0 축 Offset·변환 불가 actor 시작 때 뺌·최소 크기 부호·창 자리 모르는 누름 삼킴. 개정 4: 42.8절 크기 끌기를 UE FromStart·Directional로 바로잡음, 쓰기는 SceneComponent 변환(절대 성분), 초점 순서·실패 취소·고리 깊이. 개정 3: 42.8절 겹침·여러 actor 크기·대상·Alt 보강. 개정 2: ST9c2 gizmo 상세 42.8절·STD250–STD253. 개정 1 초안: 범위·UE 확인·결정 STD240–STD249·단계 ST9c1–ST9c5·렌더 요청 SP-RN2a·SP-RN2b — 렌더 접수함). 단계마다 구현 전에 세부 절을 덧붙인다.
 
 이 장은 [37장](37-LevelViewport.ko.md)(ST9b — 장면 화면·카메라·툴바)에 이어 레벨 viewport에서 **편집**을 한다. 사용자 보고(2026-12-18·19)가 범위를 정했다: "선택한 오브젝트 아웃라인도 없다", "viewport에서 클릭해도 선택이 안 된다", "기본 프리미티브 액터 만드는 메뉴도 없다"(Add 메뉴는 36장 PA2로 풀림). 범위는 다음과 같다.
 
@@ -37,7 +37,13 @@
    - 축 색: X·Y·Z는 축 표시와 같은 색(`AxisDisplayInfo::GetAxisColor`), 평면 손잡이는 그 평면 법선 축 색이다.
    - 크기: 화면 픽셀로 일정하다(요소 단위가 픽셀 × DPI 배율 × `GetSizeCoefficient` 1.5). 자리는 마지막으로 고른 actor의 pivot이다.
    - 잡기: 요소마다 화면 거리 판정(`PixelHitDistanceThreshold` — gizmo 스타일 15 px)이다. hit proxy를 쓰지 않는다.
-5. **편집 명령**(GenericCommands — Delete·Duplicate(Ctrl+D)·Copy·Cut·Paste, LevelEditor `SelectAll`(Ctrl+A)·`SelectNone`(Esc)). Copy·Paste는 actor를 T3D 글로 클립보드에 쓴다. Duplicate는 Copy·Paste와 같은 길이다(`edactDuplicateSelected`). Alt+gizmo 끌기는 복제 끌기다.
+6. **사각형(marquee) 선택**(UEd/MouseDeltaTracker.cpp 360–400행, DragTool_FrustumSelect.cpp, DragTool_BoxSelect.cpp, BaseEditorPerProjectUserSettings.ini 457–465행).
+   - 시작: 누른 채 끌기 문턱(`MOUSE_CLICK_DRAG_DELTA` — 원래 위치에서 제곱 거리 4 초과)을 넘고, 오른쪽 버튼이 안 눌렸으며, 카메라 궤도(Alt만)가 아니고 gizmo 축을 잡지 않았을 때(`CanUseDragTool`)다. 원근은 **Ctrl+Alt+왼쪽 끌기**(`FrustumSelect`) — 수정키 없는 왼쪽 끌기는 카메라 이동(37장)이다. 직교는 **왼쪽 끌기**(`BoxSelect`, 수정키 무관).
+   - 그림: 누른 자리 → 지금 커서 자리의 흰 1 px 사각형 테두리(`FCanvasBoxItem`, `FLinearColor::White`)다. hover 미리보기는 기본 꺼짐(`bEnableViewportHoverFeedback=False`).
+   - 판정(원근): 기본 `bTransparentBoxSelection=False`라 **hit proxy 지도의 사각형**(`GetElementHandlesInRect` — 끝 픽셀 포함, viewport 안으로 자름)에 그려진 actor만 고른다(가려진 것은 안 골림). `bStrictBoxSelection=False`라 일부만 걸려도 고른다.
+   - 판정(직교): 사각형을 world 상자(깊이 무한)로 바꿔 actor 형상과 겹침을 CPU로 본다(가려진 것도 골림).
+   - 적용: Shift 없으면 새 선택으로 바꾼다(빈 결과면 모두 해제). Shift면 더한다. 직교에서 Ctrl이면 뺀다. 기록 하나("Marquee Select").
+7. **편집 명령**(GenericCommands — Delete·Duplicate(Ctrl+D)·Copy·Cut·Paste, LevelEditor `SelectAll`(Ctrl+A)·`SelectNone`(Esc)). Copy·Paste는 actor를 T3D 글로 클립보드에 쓴다. Duplicate는 Copy·Paste와 같은 길이다(`edactDuplicateSelected`). Alt+gizmo 끌기는 복제 끌기다.
 
 ### 42.2 Rocks 지금 상태
 
@@ -60,6 +66,7 @@
 | STD246 | **Copy·Paste 형식은 레벨 텍스트 조각이다**(UE T3D 대응 — 레벨 패키지 직렬화의 actor 단위 글, 클립보드 글). Duplicate는 Copy·Paste와 같은 길이되 클립보드를 건드리지 않는다(UE는 클립보드를 쓴다 — 사용자 클립보드를 지우지 않는 쪽으로 다르게). Paste 자리는 UE처럼 원래 자리다 | 메모리 안 복사(다른 창·다른 레벨로 못 옮긴다), 이진 형식(클립보드 글이 아니다) | 확정(권장안) |
 | STD247 | **문맥 메뉴는 UE 레벨 viewport 메뉴 순서의 첫 판이다**: actor 위 — Edit(Cut·Copy·Paste·Duplicate·Delete·Rename)·Select(Select All·Unselect All·Invert)·Transform(Snap to Floor는 뒤)·Browse to Asset·Edit Asset. 빈 곳 — Paste·Select All, Add(36장 배치 메뉴 그대로 — 자리는 클릭 광선이 닿은 곳, picking 깊이로) | 자체 순서 | 확정(권장안) |
 | STD248 | **Asset Browser 끌어 놓기**: 메시 에셋 → StaticMeshActor, 배치 목록 항목(36장) → 그 actor 타입. 자리는 커서 광선이 장면에 닿은 곳(SP-RN2a 깊이), 안 닿으면 37.7절 10 배치 거리 규칙. 끄는 동안 미리보기 actor는 뒤(UE는 미리보기를 띄운다 — 첫 판은 놓을 때 만든다) | 화면 가운데에 놓기 | 확정(권장안) |
+| STD254 | **사각형 선택은 UE 기본 그대로 hit proxy 사각형이다**(42.1절 6, 개정 6). 시작 조건·흰 1 px 테두리(편집 단순 요소 화면 선)·Shift 더하기·직교 Ctrl 빼기·기록 "Marquee Select"는 UE 그대로다. 판정은 SP-RN2a 사각형 결과(그려진 인스턴스 id 집합 → actor)다. 직교도 같은 사각형 결과로 판정한다(42.7절 9). 결과는 클릭처럼 비동기 — 뗄 때 요청하고 결과 도착 때 적용한다 | 원근도 CPU 절두체·bounds(UE 기본이 아니고 겹친 물체를 잘못 고른다), 사각형 선택을 미룸(사용자 보고 — 기본 기능) | 확정(권장안, 개정 6) |
 | STD249 | **Snapping 툴바·격자 맞춤**은 UE 값이다: 이동 격자 1·5·10·50·100·500·1000·5000·10000 cm(기본 10, 켬), 회전 5·10·15·30·45·60·90·120°(기본 10, 켬), 크기 10·1·0.5·0.25·0.125·0.1·0.0625·0.03125(기본 0.25, 켬) — BaseEditorPerProjectUserSettings.ini 377–452행(`CurrentPosGridSize=2`·`CurrentRotGridSize=1`·`CurrentScalingGridSize=3`, 세 Enabled 모두 True). 2의 거듭제곱 격자·360 나눔 회전은 뒤. 값은 사용자 설정(Editor Preferences 저장 — 31장) | 자체 값 | 확정(권장안) |
 
 ### 42.4 렌더 요청(SP-RN2 — Renderer 문서의 새 장으로)
@@ -70,6 +77,7 @@
    - 요청: 편집 view(`ViewDesc::editorView`) 하나와 픽셀 점 하나, 요청 번호. 프레임 packet에 싣는다(그 프레임 view의 카메라로 판정 — 클릭 때 보던 화면과 같은 프레임).
    - 결과: 11×11 영역(viewport 안으로 자름)의 장면 인스턴스 id 지도와 가운데 픽셀의 장면 깊이(device z 또는 view 거리 cm — 정하는 쪽은 렌더). 결과는 다음 프레임 결과 통지로 돌아온다(요청 번호로 짝짓는다). 영역에서 고르는 규칙(42.1절 2 — 가운데 먼저, 비면 행 순서 첫 칸)은 Strata가 한다. 우선순위(gizmo)는 Strata CPU 몫이라 렌더 결과에는 없다.
    - 그리는 것: 불투명·masked 장면 인스턴스(masked 버림 포함 — UE hit proxy pass와 같다), 지형·skinned 포함. 투명은 UE처럼 그린다(편집에서 고를 수 있다). 숨긴 인스턴스는 그리지 않는다.
+   - 사각형 요청(개정 6 — STD254): 점 대신 픽셀 사각형(min·max, viewport 안으로 자름, 크기 제한 없음)을 줄 수 있다. 결과는 사각형 안에 그려진 장면 인스턴스 id 집합(중복 없음, 순서 무관)이다. 클릭과 같은 hit proxy pass를 쓰고 한 프레임에 요청 여러 개(점·사각형 섞임)를 받는다.
    - 에디터 view가 아니거나 요청이 없으면 pass가 frame graph에 없다(비용 0).
 2. **SP-RN2b 선택 외곽선.**
    - 호스트가 인스턴스 flag `RenderInstanceEditorSelected`(편집 표시 — 장면 상태, 인스턴스 갱신으로 켜고 끈다)와 `RenderInstanceEditorSubdued`(하위 선택색)를 단다.
@@ -81,7 +89,7 @@
 
 | 단계 | 내용 | 선행 |
 |---|---|---|
-| ST9c1 | 클릭 선택(STD240–STD242 — 클릭 판정·picking 요청·결과 처리·id → actor), 선택 외곽선 flag 연결(STD243) | SP-RN2a·SP-RN2b |
+| ST9c1 | 클릭 선택(STD240–STD242 — 클릭 판정·picking 요청·결과 처리·id → actor), 사각형 선택(STD254), 선택 외곽선 flag 연결(STD243) | SP-RN2a·SP-RN2b |
 | ST9c2 | gizmo(STD244·STD245·42.8절 — 이동·회전·크기, W·E·R·Space·Ctrl+\`, World·Local, 끌기 Transaction, 툴바 Transform 묶음) | — (편집 단순 요소 삼각형) |
 | ST9c3 | 편집 명령(Delete·Duplicate·Copy·Cut·Paste·Select All·Esc 해제 — STD246), 문맥 메뉴(STD247 — 빈 곳 Add 자리는 SP-RN2a 깊이, 없으면 배치 거리) | ST9c2(Alt 복제 끌기) |
 | ST9c4 | Asset Browser 끌어 놓기(STD248) | SP-RN2a 깊이 |
@@ -91,7 +99,7 @@
 
 ### 42.6 시험
 
-- EditorTests: 클릭 판정(끌기 문턱 안·밖, 카메라 끌기 뒤 뗌), 클릭 규칙 표(수정키 × 맞음·빈 곳 × 왼쪽·오른쪽·더블 — 선택 결과와 기록 수), 영역 고르기 규칙(가운데·비면 첫 칸·자름), id → actor, gizmo 축 잡기(축·평면·고리, 화면 일정 크기), 끌기 명령 undo 하나, Copy → Paste 왕복(같은 속성·새 id·원래 자리), Duplicate가 클립보드를 건드리지 않음, Snapping 값 표.
+- EditorTests: 클릭 판정(끌기 문턱 안·밖, 카메라 끌기 뒤 뗌), 클릭 규칙 표(수정키 × 맞음·빈 곳 × 왼쪽·오른쪽·더블 — 선택 결과와 기록 수), 영역 고르기 규칙(가운데·비면 첫 칸·자름), id → actor, 사각형 선택(원근 Ctrl+Alt·직교 왼쪽 시작 조건, 수정키 없는 원근 끌기는 카메라, gizmo 위 누름은 사각형 아님, 흰 테두리 선 넷, Shift 더하기·직교 Ctrl 빼기·빈 결과 해제, 기록 "Marquee Select" 하나), gizmo 축 잡기(축·평면·고리, 화면 일정 크기), 끌기 명령 undo 하나, Copy → Paste 왕복(같은 속성·새 id·원래 자리), Duplicate가 클립보드를 건드리지 않음, Snapping 값 표.
 - 셸 self-test: viewport 클릭 → picking 결과 → 선택(결과 도착 gate — 시간 대기 없음).
 - 화면: 실제 에디터에서 Cube 클릭 선택·외곽선·gizmo 끌기·Ctrl+D·Delete를 캡처로 직접 본다.
 
@@ -106,6 +114,7 @@
 6. gizmo 표면은 UE 머티리얼(`TransformGizmoMaterial_PseudoLitMasked` — 에셋이라 식을 읽을 수 없다) 대신 삼각형마다 CPU 음영이다(42.8절 3). 회전 중 각도 글·이동 중 delta 글(UE `DeltaLabel`)과 회전 delta 부채꼴은 뒤다(STD252).
 7. 모드·좌표계는 저장하지 않는다(세션 안에서만 — STD253).
 8. gizmo 크기 끌기는 성분 절댓값을 0.0001 아래로 내리지 않는다(42.8절 4). UE는 `MinimumScale` 속성(0.0001)만 있고 쓰지 않아 0 크기가 될 수 있다 — Rocks는 0 크기가 자식 틀 역행렬을 깨므로 자른다. 0을 지나 음수로 가는 거울은 UE처럼 둔다.
+9. 직교 사각형 선택도 hit proxy 사각형으로 판정한다(STD254) — UE 직교는 world 상자와 actor 형상의 CPU 겹침이라 가려진 actor도 골린다. 메시 CPU 형상 판정이 생기면 UE대로 바꾼다.
 
 ### 42.8 ST9c2 gizmo 상세(개정 2, 4)
 
@@ -183,3 +192,4 @@
 | 3 | 2026-12-19 | 42.8절 3 겹침(뒷면 버림·화가 순서), 4 여러 actor 크기는 위치도 옮김(UE EditorApplyScale)·조상 선택 actor 뺌·부모 틀·최소 크기, 5 Alt 누름은 ST9c3까지 받지 않음 |
 | 4 | 2026-12-19 | 구현 리뷰 반영: 42.8절 1·4 크기 끌기를 UE FromStart·Directional(누른 자리 기준 ÷ 113 화면 픽셀)로 바로잡음, 1 hover 굵기는 선 요소·고리 관에만(UE 그대로), 3 고리 깊이 기준점, 4 쓰기는 `SceneComponent::TryRelativeTransformForWorld`(절대 성분)·바뀐 위치만 씀·실패하면 끌기 전체 취소·시작 광선이 못 맞히면 거부, 5 초점을 hook보다 먼저, 7 시험 보강 |
 | 5 | 2026-12-19 | 구현 리뷰 2차: 42.8절 4 시작 크기 0 축은 UE Offset 방식, 변환 불가 actor는 시작 때 뺌, 항등 걸음은 위치 셈 안 함, 최소 크기 부호는 값의 것, 5 창 자리 모르는 왼쪽 누름은 삼킴, 42.7절 8(최소 크기는 Rocks 차이) |
+| 6 | 2026-12-19 | 사각형 선택(사용자 보고 — 계획에서 빠졌던 기본 조작): 42.1절 6 UE 확인, STD254, SP-RN2a 사각형 요청, ST9c1에 포함, 42.6절 시험, 42.7절 9(직교 판정 차이). 렌더에 SP-RN2a·b 최우선 요청 |
