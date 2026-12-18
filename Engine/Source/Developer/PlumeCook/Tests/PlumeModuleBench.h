@@ -365,7 +365,8 @@ struct BenchCompile {
     // 요청을 그대로 컴파일한다(해석기는 요청 scripts — 시험 시스템 문서가 SystemDoc이 아닐 때).
     BenchCompile(ModuleBench& bench, const PlumeSystemCompileRequest& request,
                  Span<const PlumeCompileConstant> values = {}) noexcept
-        : bytes(bench.env.allocator), messages(bench.env.allocator), subjects(bench.env.allocator) {
+        : bytes(bench.env.allocator), messages(bench.env.allocator), subjects(bench.env.allocator),
+          nodes(bench.env.allocator) {
         // 컴파일·형식 쓰기·값 입히기·읽기는 시험 대상이다 — 실패는 CHECK로 그 시험의 실패가 되고
         // succeeded가 거짓으로 끝난다(시험은 REQUIRE(succeeded)로 멈춘다).
         auto compiled = CompilePlumeSystem(request);
@@ -381,7 +382,8 @@ struct BenchCompile {
             String subject(bench.env.allocator);
             plume_compiler_test::Need(subject.TryAssign(message.subject.View()).IsOk() &&
                                           messages.TryPushBack(message.code).IsOk() &&
-                                          subjects.TryPushBack(Move(subject)).IsOk(),
+                                          subjects.TryPushBack(Move(subject)).IsOk() &&
+                                          nodes.TryPushBack(message.node).IsOk(),
                                       "bench messages failed");
         }
 
@@ -409,7 +411,8 @@ struct BenchCompile {
             String subject(bench.env.allocator);
             plume_compiler_test::Need(subject.TryAssign(message.subject.View()).IsOk() &&
                                           messages.TryPushBack(message.code).IsOk() &&
-                                          subjects.TryPushBack(Move(subject)).IsOk(),
+                                          subjects.TryPushBack(Move(subject)).IsOk() &&
+                                          nodes.TryPushBack(message.node).IsOk(),
                                       "bench messages failed");
         }
 
@@ -452,6 +455,9 @@ struct BenchCompile {
     Array<PlumeCompileMessageCode> messages;
     // messages와 같은 차례의 subject다.
     Array<String> subjects;
+    // messages와 같은 차례의 메시지 노드다(그 노드가 있는 그래프의 id — 호출 안 노드는 피호출
+    // 그래프 노드).
+    Array<Guid> nodes;
     PlumeCompiledSystemData data;
 };
 

@@ -182,6 +182,37 @@ Guid SlCall(BenchFunctionEmitter& function, const SlCase& test) noexcept {
     return call;
 }
 
+// Shape Location 그래프에서 호출 이름이 callName인 호출 노드 id다(없거나 읽지 못하면 빈 Guid).
+Guid SlCallNodeId(ModuleBench& bench, StringView callName) noexcept {
+    const nodegraph::GraphDocument& document = bench.Graph(SlIndex());
+    auto lease = bench.env.types.AcquireValueType(GeneratedType<PlumeCallNodeProperties>::Id(),
+                                                  TypeKind::Struct);
+    if (document.graphs.Size() != 1 || !lease) {
+        return Guid{};
+    }
+
+    const Name callKind = bench.env.Intern(PlumeNodeTypeName(PlumeNodeKind::Call));
+    const Name wanted = bench.env.Intern(callName);
+    for (const nodegraph::GraphNode& node : document.graphs[0].nodes) {
+        if (node.type != callKind) {
+            continue;
+        }
+
+        PlumeCallNodeProperties properties(bench.env.allocator);
+        if (!LoadStructRecord(bench.env.allocator, bench.env.objects,
+                              bench.env.objects.OwnerAccess(), node.properties.bytes.View(),
+                              lease.Value(), &properties)) {
+            return Guid{};
+        }
+
+        if (properties.name == wanted) {
+            return node.id;
+        }
+    }
+
+    return Guid{};
+}
+
 // 입자 생성 사슬에 Shape Location 하나를 부른 시스템 컴파일이다.
 template <typename Check>
 void SlCompile(const SlCase& test, Check&& check) noexcept {
@@ -234,8 +265,17 @@ TEST(PlumeCook_ShapeLocationShapes) {
 
 // Lathe를 켠 Cylinder는 PU8 전에 막힌다: 메시지는 낮춘 포트 호출 노드마다 SampleCurve 하나이고
 // Lathe Profile 마커 쪽 메시지는 없다(PUD112). 위치 쪽 SampleCurve001은 늘 낮추고, 미분 쪽
-// SampleCurve는 Surface Only 참 경우에만 낮춘다.
+// SampleCurve는 Surface Only 참 경우에만 낮춘다. 메시지 노드는 그 호출 노드이고 차례는 낮추는
+// 차례(MapSet_19 핀 차례 — SampleCurve001 다음 SampleCurve)다.
 TEST(PlumeCook_ShapeLocationLatheBlocked) {
+    ModuleBench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(bench.ImportAll());
+    const Guid position = SlCallNodeId(bench, "SampleCurve001");
+    const Guid derivative = SlCallNodeId(bench, "SampleCurve");
+    REQUIRE(position != Guid{});
+    REQUIRE(derivative != Guid{});
+
     struct LatheCase {
         SlCase shape;
         usize messages;
@@ -246,8 +286,15 @@ TEST(PlumeCook_ShapeLocationLatheBlocked) {
         {{SlCylinder, {{"Enable Lathe Profile", VmTrue}, {"Surface Only", VmTrue}}},
          SlLatheSurfaceMessages},
     };
+    const Guid order[SlLatheSurfaceMessages] = {position, derivative};
     for (const LatheCase& test : cases) {
-        SlCompile(test.shape, [&test](BenchFunctionCompile& compiled) {
+        SlCompile(test.shape, [&test, &order](BenchFunctionCompile& compiled) {
+            REQUIRE(compiled.compiled.nodes.Size() == compiled.compiled.messages.Size());
+            for (usize index = 0; index < test.messages && index < SlLatheSurfaceMessages;
+                 ++index) {
+                CHECK(compiled.compiled.nodes[index] == order[index]);
+            }
+
             CHECK(!compiled.compiled.succeeded);
             if (compiled.compiled.messages.Size() != test.messages) {
                 compiled.compiled.PrintMessages();

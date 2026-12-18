@@ -390,6 +390,29 @@ TEST(PlumeCompiler_ScriptConvertInvalidComponent) {
     CHECK(compiled.messages[0].node == convert);
 }
 
+TEST(PlumeCompiler_ScriptConvertUnknownTarget) {
+    // 연결의 toPin은 출력 목록 이름이다. 같은 이름 출력의 키 "V#Out"을 적으면 맞는 출력이 없어
+    // 메시지다(성분이 조용히 0이 되지 않는다 — PUD115).
+    ScriptEnv env;
+    ScriptDoc doc(env);
+    PlumeConvertNodeProperties properties(env.allocator);
+    env.Pins(properties.inputs, {{"V", "vec3"}});
+    env.Pins(properties.outputs, {{"V", "vec3"}});
+    FlowConnect(env, properties, "V", "X", "V#Out", "X");
+    const Guid convert = doc.Add(PlumeNodeKind::Convert, properties);
+    doc.SetValue(convert, "V", FloatBytes({1.0f, 2.0f, 3.0f}));
+    PlumeConvertNodeProperties take(env.allocator);
+    env.Pins(take.inputs, {{"In", "vec3"}});
+    env.Pins(take.outputs, {{"Out", "float"}});
+    FlowConnect(env, take, "In", "X", "Out", "");
+    const Guid split = doc.Add(PlumeNodeKind::Convert, take);
+    doc.Connect(convert, "V#Out", split, "In");
+    const FlowAgeGraph graph = FlowWriteAge(doc, split, "Out");
+    const PlumeCompiledScript compiled = FlowCompile(doc, graph.output);
+    REQUIRE(OnlyMessage(compiled, PlumeCompileMessageCode::InvalidComponent, "V#Out"));
+    CHECK(compiled.messages[0].node == convert);
+}
+
 TEST(PlumeCompiler_ScriptAutoConvert) {
     // AutoConvert: 입력 타입은 근원 출력 핀, 출력 타입은 소비 입력 핀이다. vec3 → color는 남는
     // 성분이 0, int → float는 I2F다.

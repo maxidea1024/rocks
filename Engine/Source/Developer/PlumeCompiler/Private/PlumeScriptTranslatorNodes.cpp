@@ -258,9 +258,9 @@ bool PlumeScriptTranslator::LowerInput(uint32 node) noexcept {
         return true;
     }
 
-    // 맨 위 dataPort Input(Lathe Profile 기본값 그래프의 LatheCurve 등)은 PU8 전 막힌 포트 마커다
-    // (06.12.19절 PUD112). 컴파일 상수·모은 이름 기록보다 먼저다. 피호출 매개변수는 호출 핀
-    // 값이라(LowerFunctionInput) 메시지는 호출 자리 하나다.
+    // 맨 위(호출 틀 밖) dataPort Input은 PU8 전 막힌 포트 마커다(06.12.19절 PUD112). 컴파일
+    // 상수·모은 이름 기록보다 먼저다. 피호출 매개변수(모듈의 숨은 노출 LatheCurve 등)는 호출 핀
+    // 값이라(LowerFunctionInput) 메시지는 피호출이 그 매개변수를 읽을 때 호출 자리 하나다.
     if (!parameter && IsDataPort(type.type)) {
         AddOutput(node, output->key, MakeBlockedPort(type.type, name.Value()));
         return true;
@@ -412,7 +412,8 @@ uint32 PlumeScriptTranslator::MapGetOutputValue(uint32 node, Name key, PlumePinT
     const bool mapFailed = values_[map].IsError();
     // 데이터 포트 맵 읽기는 PU8 전에는 메시지 없는 막힌 포트 마커다(subject 별칭 전 변수 이름 —
     // 06.12.19절 PUD112). 기본값·사슬 읽기보다 먼저다: 포트 class가 없어 값을 만들 수 없고(조용히
-    // 0을 쓰지 않는다), 소비 자리가 막는다. 기본값 연결 결함(Failed)은 이미 보고했다.
+    // 0을 쓰지 않는다), 소비 자리가 막는다. 기본값 연결 결함(Failed)은 이미 보고했다. 별칭·기본값
+    // 모드 진단은 포트 값이 생기는 PU8 몫이다(지금 마커는 소비 자리에서 늘 메시지가 난다).
     if (IsDataPort(type.type)) {
         return mapFailed || use == FrontDefaultUse::Failed ? ErrorValue()
                                                            : MakeBlockedPort(type.type, key);
@@ -1168,6 +1169,31 @@ bool PlumeScriptTranslator::LowerConvert(uint32 node) noexcept {
     if (!connections) {
         Report(PlumeCompileMessageCode::InvalidNodeProperties, graphNode.id, Name(), StringView());
         return FailOutputs(node);
+    }
+
+    // 연결마다 toPin이 출력 목록 이름 중 하나여야 한다. 맞는 출력이 없는 연결을 건너뛰면 그
+    // 성분이 조용히 0이 된다(PUD115 뒤 키 "<이름>#Out"을 적은 연결 등).
+    for (usize index = 0; index < connections.Value().Count(); ++index) {
+        auto connection = connections.Value().Element(index);
+        auto toPin = connection ? connection.Value().ReadText("toPin")
+                                : Result<StringView>::Failure(connection.Error());
+        if (!toPin) {
+            outOfMemory_ = outOfMemory_ || toPin.Error() == ErrorCode::OutOfMemory;
+            Report(PlumeCompileMessageCode::InvalidNodeProperties, graphNode.id, Name(),
+                   StringView());
+            return FailOutputs(node);
+        }
+
+        bool matched = false;
+        for (const nodegraph::PinDescriptor& output : Pins(node)) {
+            matched = matched || (output.direction == nodegraph::PinDirection::Output &&
+                                  output.displayName == toPin.Value());
+        }
+
+        if (!matched) {
+            Report(PlumeCompileMessageCode::InvalidComponent, graphNode.id, Name(), toPin.Value());
+            return FailOutputs(node);
+        }
     }
 
     for (const nodegraph::PinDescriptor& output : Pins(node)) {

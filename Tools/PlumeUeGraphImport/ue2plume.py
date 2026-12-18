@@ -567,6 +567,13 @@ def convert(spec):
         edges.append({"from": source_ref(label), "to": [node_id(key), "Input"]})
         edges.append({"from": [node_id(key), "Output"], "to": target})
 
+    def require_same_kind(label, to_type, where):
+        """Direct edges that skip connect() must not need the vec3 ↔ position Convert (PUD110)."""
+        source_name, source = ue_source_pin(label)
+        from_type = retyped.get((source_name, "out", source["name"])) or pin_type(source)
+        if {from_type, to_type} == {"vec3", "position"}:
+            raise ConvertError(f"{where}: {from_type} → {to_type} link needs a component Convert on this path")
+
     def literal_defaults(export, typed=True):
         node = export["name"]
         defaults = {}
@@ -739,6 +746,7 @@ def convert(spec):
                 pin = call_pins[value["name"]]
                 if linked(pin):
                     for link in linked(pin):
+                        require_same_kind(link["label"], pin_type(pin), f"{name}: inlined input {value['name']!r}")
                         edges.append({"from": source_ref(link["label"]), "to": [to_id, to_pin]})
                     continue
                 target = by_id[to_id]
@@ -872,6 +880,7 @@ def convert(spec):
                 target = out["name"] + " Default"
                 if linked(default_pin):
                     for link in linked(default_pin):
+                        require_same_kind(link["label"], type_name, f"{name}: default pin {target!r}")
                         edges.append({"from": source_ref(link["label"]), "to": [node_id(name), target]})
                     continue
                 raw = pin_default(default_pin, type_name)

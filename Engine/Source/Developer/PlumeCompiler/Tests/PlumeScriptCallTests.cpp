@@ -947,6 +947,15 @@ TEST(PlumeCompiler_ScriptCallBlockedPort) {
         doc.Connect(info, "Output", stage.call, "Curve");
         const PlumeCompiledScript compiled = CallCompile(doc, stage.output);
         CHECK(OnlyMessage(compiled, PlumeCompileMessageCode::UnsupportedFeature, "Info"));
+
+        // 호출 핀에 연결이 없으면 피호출 매개변수가 마커다(포트 기본값은 PU8 — PUD114). 피호출
+        // 안 MapSet이 소비 자리라 메시지가 하나다(subject 매개변수 이름).
+        ScriptDoc unlinked(env);
+        unlinked.scripts = &scripts;
+        const CallStage bare =
+            CallSimpleStage(unlinked, "Copy", CallScriptId(1), {{"Curve", "dataPort"}});
+        const PlumeCompiledScript bareCompiled = CallCompile(unlinked, bare.output);
+        CHECK(OnlyMessage(bareCompiled, PlumeCompileMessageCode::UnsupportedFeature, "Curve"));
     }
 
     {
