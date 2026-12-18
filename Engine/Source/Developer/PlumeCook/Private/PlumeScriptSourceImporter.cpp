@@ -204,8 +204,8 @@ Result<void> ScriptSourceVariableFail(AssetImportContext& context, usize index,
 
 // version.variables(스크립트 변수 메타데이터 배열 — 06.12.16 PU4f2c1)를 out에 읽는다. 원소는
 // {"name", "type", "defaultMode"(생략하면 Value), "defaultBinding"} 객체다. 이름이 빔·모르는 타입·
-// (name, type) 겹침(이름은 byte 비교)·Binding인데 binding이 빔은 InvalidSource다. 빈 binding은
-// None이다.
+// (name, type) 겹침(이름은 byte 비교)은 InvalidSource다. 빈 binding은 None이다(Binding 모드도 —
+// 06.12.20 PUD117).
 Result<void> ScriptSourceReadVariables(AssetImportContext& context, NamePool& names,
                                        const JsonValue& variables,
                                        Array<PlumeScriptVariable>& out) noexcept {
@@ -258,11 +258,9 @@ Result<void> ScriptSourceReadVariables(AssetImportContext& context, NamePool& na
             variable.defaultMode = static_cast<PlumeDefaultMode>(found->value);
         }
 
+        // 빈 binding의 Binding은 받는다(UE DefaultBinding이 무효인 변수 — 컴파일러는 Value로
+        // 읽는다, 06.12.20 PUD117).
         const StringView bindingText = binding.IsValid() ? binding.GetString() : StringView();
-        if (variable.defaultMode == PlumeDefaultMode::Binding && bindingText.IsEmpty()) {
-            return ScriptSourceVariableFail(context, index,
-                                            "a Binding variable needs a defaultBinding");
-        }
 
         // 같은 (name, type)이 앞에 있으면 겹침이다(UE 변수 표 열쇠가 유일하다). 앞 원소는 이미
         // 검사를 지났다.

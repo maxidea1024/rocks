@@ -384,6 +384,10 @@ Optional<TextLiteral> CompileMessageLiteral(PlumeCompileMessageCode code) noexce
                    "node for each Get node.",
                    {.note = "Plume compile message. Name is the variable, type, node, emitter or "
                             "operation name."});
+    case PlumeCompileMessageCode::OutputTagNotConstant:
+        return Loc("Plume.Compile.OutputTagNotConstant",
+                   "Output Compile Tag must be connected to a constant or a uniform variable to "
+                   "work! Ignoring the compile tag.");
     }
 
     return Optional<TextLiteral>();
@@ -430,6 +434,8 @@ PlumeCompileSeverity PlumeCompileMessageSeverity(PlumeCompileMessageCode code) n
     case PlumeCompileMessageCode::LiveConstantTypeMismatch:
     case PlumeCompileMessageCode::DefaultPinLinkIgnored:
         return PlumeCompileSeverity::Warning;
+    case PlumeCompileMessageCode::OutputTagNotConstant:
+        return PlumeCompileSeverity::Display;
     default:
         break;
     }

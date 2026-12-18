@@ -226,6 +226,9 @@
     "Plume.Compile.OutputNodeMissing": {
       "source": "The script has no output node for this stage"
     },
+    "Plume.Compile.OutputTagNotConstant": {
+      "source": "Output Compile Tag must be connected to a constant or a uniform variable to work! Ignoring the compile tag."
+    },
     "Plume.Compile.ParameterNotProvided": {
       "source": "Parameter {Name} is read but nothing provides its value; it will be zero",
       "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
