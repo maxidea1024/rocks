@@ -15,6 +15,7 @@
 //   const float3 translated = GpuSceneTranslatedWorldPosition(instance, localPosition);
 #pragma once
 
+#include "/Engine/Private/Math/MatrixMath.rsh"
 #include "/Engine/Shared/GpuSceneLayout.h"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 #include "/Engine/Generated/RendererShaders/MeshPassParameters.rsh"
@@ -140,6 +141,16 @@ float3 GpuScenePreviousTranslatedWorldPosition(GpuSceneInstance instance, float3
     precise const float3 translated =
         (instance.previousPositionHigh - prevCameraPositionHigh) + (relative - prevCameraPositionLow);
     return translated;
+}
+
+// actor 위치의 이전 프레임 값(상대 world)이다: actor의 local 좌표를 이전 변환으로 옮긴다(UE
+// MaterialTemplate.ush:1460–1462). 정점 입력 타입이 머티리얼 정점 문맥의 이전 actor 위치를 채울 때
+// 쓴다.
+float3 GpuScenePreviousActorRelative(GpuSceneInstance instance) {
+    const float3 actorLocal = mul(instance.actorOffset - GpuSceneRelativeOrigin(instance),
+                                  InverseMatrix3x3(GpuSceneLocalToWorldLinear(instance)));
+    return GpuSceneRelativePosition(instance.previousLocalToRelative0, instance.previousLocalToRelative1,
+                                    instance.previousLocalToRelative2, actorLocal);
 }
 
 // 카메라 상대 위치 → clip(jitter 포함)이다. SV_Position 출력은 이 값을 precise로 받는다.
