@@ -48,6 +48,9 @@ Result<WidgetPropertyAccess> ResolveWidgetProperty(const TypeLease& widget, Guid
     // 알 수 없는 속성은 쓰기를 거부해 캐시된 요소와 Object 값이 어긋나지 않게 한다.
     static const PropertyAccessor accessors[] = {
         {GeneratedType<Widget>::Id(), "enabled", MakeAccess<Widget, &Widget::SetEnabled>()},
+        {GeneratedType<Widget>::Id(), "visibility",
+         MakeAccess<Widget, static_cast<Result<void> (Widget::*)(WidgetVisibility) noexcept>(
+                                &Widget::SetVisibility)>()},
         {GeneratedType<Widget>::Id(), "forceVolatile",
          MakeAccess<Widget, &Widget::SetForceVolatile>()},
         {GeneratedType<Widget>::Id(), "renderOpacity",

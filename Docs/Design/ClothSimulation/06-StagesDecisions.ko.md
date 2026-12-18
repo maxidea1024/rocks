@@ -27,7 +27,7 @@
 | CX6b | 자기 충돌(구 CX6b1·반발 CX6b2·엉킴 풀기 CX6b3 — 12.1절) | CX5 |
 | CX7 | SkeletalMeshComponent 연결: 칸·API·tick(시작 항목 둘 — CXD14)·worker 작업·합류·되돌림·bounds·CVar·interactor·leader pose·수명, hitch 처리(delta 자르기·자동 teleport·관성 비율 — 물리 설정 `maxPhysicsDeltaTime`), pose 확정 알림과 다시 모으기 마커 | CX5 |
 | CX8 | 렌더 연결 — CX8a 천 CPU 참조(14.2절), CX8b 렌더 코드 구현(물리 세션 — 렌더러 38.5e절), CX8c 천 쪽 장면 결과 공급(14.1절) | CX7, 렌더 RS12d |
-| CX9 | 작성·가져오기: UnrealExchange 천 데이터(CXR5), Strata 섹션에서 천 만들기·weight map 칠하기(CXR4), 공유 설정 편집 때 모든 천에 퍼뜨리기(UE `PropagateSharedConfigs` — 8.9절), `ClothConfig` 편집 메타데이터(UE `ClampMin`·`UIMin`·`EditCondition` — 질량·두께·반경 `Min = 0`, `massMode`별 질량 칸 조건 — CX1a 리뷰) | CX2 |
+| CX9 | 작성·가져오기(15장 — CX9a–CX9d): UnrealExchange 천 데이터(CXR5), Strata 섹션에서 천 만들기·weight map 칠하기(CXR4), 공유 설정 편집 때 모든 천에 퍼뜨리기(UE `PropagateSharedConfigs` — 8.9절), `ClothConfig` 편집 메타데이터(UE `ClampMin`·`UIMin`·`EditCondition` — 질량·두께·반경 `Min = 0`, `massMode`별 질량 칸 조건 — CX1a 리뷰) | CX2 |
 | CX10 | 패턴 천 에셋·천 컴포넌트(UE `ChaosClothAsset` 플러그인)·Dataflow | CX8, Dataflow 체계 |
 
 ### 6.2 결정
@@ -123,8 +123,8 @@
 | CXR1 | 렌더 | 5.2절 — `SkinnedMeshCloth` 정점 입력·천 결과 장면 API·이전 위치·섞기 무게(CX8) |
 | CXR2 | 엔진 런타임 8장 | cloth 자리를 이 문서 4.2절로 잇는다(이번 개정에서 고침) |
 | CXR3 | 엔진 런타임 38장 | cloth 칸 행을 4.1절로 잇는다(이번 개정에서 고침) |
-| CXR4 | Strata | skeletal mesh 편집기에 천 만들기·칠하기 도구(CX9) |
-| CXR5 | UnrealExchange | 스킨 메시 테이블에 천 데이터(2.8절) |
+| CXR4 | Strata | skeletal mesh 편집기에 천 만들기·칠하기 도구(CX9d — 맡을 세션이 없어 물리 세션이 한다, 개정 86) |
+| CXR5 | UnrealExchange | 스킨 메시 테이블에 천 데이터(2.8절 — CX9c, 물리 세션이 한다, 개정 86) |
 | CXR6 | 컴포넌트 도입 | 바람 소스 컴포넌트(UE `WindDirectionalSourceComponent`)가 생기면 천 바람 입력 연결 |
 | CXR7 | AnimationRuntime | notify 셋(천 정지·재개·reset) |
 | CXR8 | Sparks 바인딩 | 4.4·4.6절 API 노출 |
@@ -166,6 +166,9 @@
 - 개정 32(2026-12-16): CX4a 구현 리뷰 반영 — 기준 본 float 회전은 넓힌 뒤 double 정규화(UE double pose 정밀도 — 9.8.3절, 10.2.4절 4 정정), √는 `math::Sqrt`(10.2.4절·10.3.2절), 시험 보강(성분 나눗셈 dt = float(1/7), smoothing 켠 관성 비율, 정지한 float 본의 표류 없음, 보관 속도 세 공간). reset·teleport 갈래 공간(개정 31)은 월드와 기준 본이 double 반올림만 달라 시험으로 거의 관찰할 수 없다 — 코드만 UE 순서다.
 - 개정 33(2026-12-16): CX4b 구현 리뷰 반영 — 결과 API의 지금 pose 본도 double 정규화(9.8.3절), 선속도 음수 `Sign` 시험, 성분 여럿인 각속도 golden(t × (1/√n)과 t / √n, float·double 제곱 비교를 가르는 입력은 찾지 못함 — 코드만 UE 차례). CX4c 구현 — 외력 자리는 입자별 기본 가속도(중력 + float3(원심력) × invM)로 적분과 압력 경로가 같이 쓴다. 기본 모델 FullScale이라 회전하는 기준 공간 시험은 원심력이 걸린다(그룹 회전만 보는 시험은 None).
 - 개정 63(2026-12-16): CX7b1을 CX7b1a(기반)·CX7b1b(컴포넌트)로 나눔, 로드 사본의 천 몫(13.3.14절 — Mesh `CopyClothingData`, `SkinnedMeshShared::cloth`·LOD `clothDataIndices`, 충돌은 로드 때 꺼냄), CXD35. CVar 이름을 소문자·밑줄로 고침(CVar 이름 문법 — 소문자 점 경로).
+- 개정 86(2026-12-18): CX9a·CX9b 리뷰 반영(15.3절 — 편집 전 공통값 기준, 취소 무시, 반복 수 연동, 15.2절 Lo/Hi·`high` 기본값 1), CX9c·CX9d를 물리 세션이 맡음(CXR4·CXR5).
+- 개정 85(2026-12-18): CX6a·CX6b1·CX6b3 구현 리뷰 반영(버그·UE 불일치 없음) — `FMath::Abs`는 fabs(부호 bit만 지움 — 12장 머리 정정, 코드 `math::Abs`), 외력 가속도는 동적 입자만(UE force rule), 자기 충돌 구 지름길은 D² = 0(underflow 포함 — 12.3.3절, NaN 퍼뜨림 차이 12.3.7절), 엉킴 풀기 가장자리 질의의 UE와 같은 한계(12.5.13절). 시험 보강: substep 사이 법선·frame → state 전달·바깥 map(12.2.8절), k NaN·D² underflow·접힌 두 층·항목 300개 쌍 수·delta 0·LOD 둘(12.3.9절), LOD offset·maxDelta 입력 검사·음수 m·tether 자리·부분 늘리기 실패(12.5.15절).
+- 개정 84(2026-12-18): CX9 세부(15장) — CX9a(천 설정 편집 메타데이터 — UE ClampMin·UIMin·EditCondition·InlineEditConditionToggle·범주 이름·편집 칸 여부 그대로, 물리)·CX9b(공유 설정 퍼뜨리기 — SkeletalMesh::AfterEdit, 물리)·CX9c(UnrealExchange — CXR5)·CX9d(Strata 천 패널 — CXR4)로 나눔.
 - 개정 83(2026-12-18): CX8b3 범위 — Sandbox 장면 W는 렌더러 API로 GPU 천과 CPU 참조를 대조하고(렌더러 38.5e절 세부 RS12e3, 렌더러 개정 452), 쿠킹 천 메시의 컴포넌트 경로 전송은 최종 화면 단계로 미룬다(14.3절 시험 끝 항목).
 - 개정 82(2026-12-18): CX8c 세부(14.3절) — 렌더 장면이 매 packet 천 갱신(CXD50), `BuildRenderClothUpdate`(LOD·섹션 dataIndex 거르기, `ToMatrix` 열 셋, 지금 world scale — CXD51), `ClothSimulationUpdate::revision`·`teleported`(되돌림마다), 렌더러는 값이 바뀐 천 갱신만 `ShapeFrame`(38.5e절 결정 4 개정).
 - 개정 81(2026-12-18): CX8b를 물리 세션이 구현(렌더 세션 동의) — 설계는 렌더러 38.5e절 RS12e(개정 445): compute `ClothDeformCompute`가 천 결과를 `clothVertices`에 쓰고 VS가 skin과 섞음, `RenderMeshDesc::clothSections`·`SceneChangeList::clothUpdates`, 천 섹션은 morph 없음(UE), 단계 CX8b1–CX8b3(14.1절).

@@ -14,6 +14,7 @@
 #include <Mesh/SkeletalMesh/SkeletalMeshSourceLod.h>
 #include <Mesh/SkeletalMesh/SkinWeightProfileInfo.h>
 #include <Mesh/SkeletalMesh/SkinnedAsset.h>
+#include <Object/EditChange.h>
 #include <Object/ObjectRefs.h>
 #include <Object/StructRefArray.h>
 #include <PhysicsAssets/PhysicsAsset/PhysicsAsset.h>
@@ -53,6 +54,18 @@ public:
           minLod(allocator), renderData(allocator) {
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집 전 hook이다(ChangeNotification CN-D17). 편집의 첫 항목에서 첫 천의 공유 설정을 편집 전
+    // 공통값으로 둔다(Docs/Design/ClothSimulation 15.3절 CX9b). 실패하지 않는다.
+    Result<void> BeforeEdit(const EditChange& change) noexcept;
+
+    // 편집 뒤 hook이다(CN-D17). clothing을 쓴 편집이면 공유 설정을 모든 천에 맞춘다(UE
+    // PropagateSharedConfigs): 원소 추가·삭제·이동은 편집 전 공통값을, 값 편집은 멤버마다 공통값과
+    // 다른 천의 값(경로의 천 먼저)을 쓴다. 취소·쓰지 않은 편집은 건드리지 않는다. 같은 최상위
+    // 필드라 Transaction이 함께 되돌린다.
+    void AfterEdit(const EditChange& change) noexcept;
+#endif
+
     // 스켈레톤이다(Hard — 쿠킹 폐포에 들어간다. 쿠킹 결과는 메시 본만 쓰므로 Build 의존은 없다 —
     // 6.7.2절 3).
     ROCKS_PROPERTY(DisplayOnly, Category = "Mesh") ObjectRef<Skeleton> skeleton;
@@ -61,7 +74,7 @@ public:
     // 뼈 body·constraint 에셋이다(UE PhysicsAsset — Hard, PhysicsModule 9.3절). 비면 컴포넌트가
     // 뼈 물리 상태를 만들지 않는다. 컴포넌트 override가 있으면 그것이 앞선다.
     ROCKS_PROPERTY(Edit, Category = "Physics") ObjectRef<PhysicsAsset> physicsAsset;
-    // per-poly 충돌 원천을 둘지다(UE bEnablePerPolyCollision — ContainsPhysicsTriMeshData). 참이면
+    // per-poly 충돌 소스를 둘지다(UE bEnablePerPolyCollision — ContainsPhysicsTriMeshData). 참이면
     // 로드 사본이 LOD 0 삼각형·영향을 읽고, per-poly 컴포넌트가 그것으로 물리 상태를 만든다
     // (PhysicsModule 9.9.1절).
     ROCKS_PROPERTY(Edit, Category = "Physics") bool enablePerPolyCollision = false;
@@ -76,8 +89,8 @@ public:
     // — 6.7.1절 3).
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "LOD Settings", DisplayName = "LODs", FixedSize)
     Array<SkeletalMeshSourceLod> sourceLods;
-    // 섹션 정보 표다((lod, section) 엄격 증가 — UE FSkeletalMeshLODModel::UserSectionsData, 정적
-    // 메시와 같은 대체 규칙).
+    // 섹션 정보 테이블이다((lod, section) 엄격 증가 — UE FSkeletalMeshLODModel::UserSectionsData,
+    // 정적 메시와 같은 대체 규칙).
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "LOD Settings", DisplayName = "Sections", FixedSize,
                    ElementTitle = "LOD {lod} Section {section}")
     Array<MeshSectionInfoEntry> sectionInfo;
@@ -103,6 +116,12 @@ public:
 
     // ---- 쿠킹 데이터(쿠킹 처리기가 채운다 — MA5b2) ----
     ROCKS_PROPERTY() SkeletalMeshRenderData renderData;
+
+private:
+    // 편집 전 공통값이다(편집 빌드의 BeforeEdit가 두고 AfterEdit가 읽는다 — 저장하지 않는다.
+    // native 멤버는 조건부 블록에 둘 수 없어 모든 빌드에 있다 — BuildTargets 3.4절).
+    ROCKS_NATIVE() [[maybe_unused]] ClothSharedConfig editSharedBaseline_ {};
+    ROCKS_NATIVE() [[maybe_unused]] bool hasEditSharedBaseline_ = false;
 };
 
 } // namespace rocks

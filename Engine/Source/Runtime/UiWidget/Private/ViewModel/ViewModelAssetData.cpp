@@ -3,13 +3,24 @@
 #include <UiWidget/ViewModel/ViewModelAssetData.generated.h>
 #include <UiWidget/Core/Widget.generated.h>
 #include <UiWidget/ViewModel/ViewModelResolver.generated.h>
+#include <UiWidget/ViewModel/ViewModelConversionLibrary.generated.h>
 
 #include <Core/Text/NameComponent.h>
+#include <Object/FunctionCall.h>
+#include <ReflectionText/TextCodecOptions.h>
+#include <ReflectionText/TextDiagnostics.h>
+#include <ReflectionText/TextValue.h>
 
 namespace rocks::ui {
 
 namespace {
 
+using reflection_text::ParseTextScalar;
+using reflection_text::TextCodecContext;
+using reflection_text::TextCodecOptions;
+using reflection_text::TextDiagnostics;
+using reflection_text::TextScalarType;
+using reflection_text::TextSource;
 using ViewModelCompileResult = Result<SharedPtr<const WidgetTemplateExtension>>;
 
 // Compile한 ViewModel 자료를 인스턴스마다 WidgetViewModels로 만든다(UE UMVVMViewClass가 view를
@@ -181,10 +192,354 @@ ViewModelCompileResult AppendViewModelDefinitions(const WidgetExtensionCompileCo
     return ViewModelCompileResult::Success({});
 }
 
+// 결합·변환 인자 소스의 시작 클래스와 소스 칸 번호다(53.5.1절 4항 — 정의는 정의 번호, 위젯은
+// 노드 칸 번호, 자기 소스는 컨트롤러). 소스가 없으면 RUI1014다.
+Result<void> ResolveViewModelSourceStart(const WidgetExtensionCompileContext& context,
+                                         ViewModelViewData& view, ViewModelSourceKind kind,
+                                         Guid source, TypeId& type, usize& slot,
+                                         WidgetCompileDiagnosticCode& code) noexcept {
+    code = WidgetCompileDiagnosticCode::None;
+    type = context.controller;
+    slot = 0;
+    if (kind == ViewModelSourceKind::Definition) {
+        for (usize index = 0; index < view.definitions.Size(); ++index) {
+            if (view.definitions[index].id == source) {
+                slot = index;
+                type = view.definitions[index].type;
+                return Result<void>::Success();
+            }
+        }
+
+        code = WidgetCompileDiagnosticCode::ViewModelSourceMissing;
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (kind != ViewModelSourceKind::Widget) {
+        return Result<void>::Success();
+    }
+
+    const auto* node = context.nodes.Find(source);
+    if (!node) {
+        code = WidgetCompileDiagnosticCode::ViewModelSourceMissing;
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    auto found = ViewModelNodeSlot(view.nodes, *node);
+    if (!found) {
+        return Result<void>::Failure(found.Error());
+    }
+
+    slot = found.Value();
+    type = context.nodeTypes[*node];
+    return Result<void>::Success();
+}
+
+// 객체 참조 단계를 따라 끝 클래스를 type에 정한다(53.5.3절 6항): 단계 필드가 있고(RUI1002), 객체
+// 참조이며(RUI1003), notify면 Notify다(RUI1015). 빈 칸 뒤의 값과 상한 넘침은 RUI1012다. 단계는 out
+// 앞 length칸에 쓴다(빈 칸은 뺀다).
+Result<void> FollowViewModelSourcePath(const WidgetExtensionCompileContext& context,
+                                       Span<const Guid> path, bool notify, TypeId& type,
+                                       Guid (&out)[MaxViewModelSourcePath], usize& length,
+                                       WidgetCompileDiagnosticCode& code) noexcept {
+    code = WidgetCompileDiagnosticCode::None;
+    length = 0;
+    bool ended = false;
+    for (const Guid& hop : path) {
+        if (hop == Guid{}) {
+            ended = true;
+            continue;
+        }
+
+        if (ended || length == MaxViewModelSourcePath) {
+            code = WidgetCompileDiagnosticCode::BindingInvalid;
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        auto lease = context.source.Types().Acquire(type);
+        if (!lease) {
+            return Result<void>::Failure(lease.Error());
+        }
+
+        const usize index = lease.Value().FieldIndex(hop);
+        if (index == TypeLease::NoField) {
+            code = WidgetCompileDiagnosticCode::BindingFieldMissing;
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        const ValueType& value = lease.Value().Schema().fields[index].value;
+        if (value.kind != ValueKind::ObjectReference &&
+            value.kind != ValueKind::WeakObjectReference) {
+            code = WidgetCompileDiagnosticCode::BindingTypeMismatch;
+            return Result<void>::Failure(ErrorCode::TypeMismatch);
+        }
+
+        if (notify && lease.Value().NotifyIndex(hop) == NotifyIndexNone) {
+            code = WidgetCompileDiagnosticCode::ViewModelNotifyMissing;
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        out[length++] = hop;
+        type = value.type;
+    }
+
+    return Result<void>::Success();
+}
+
+// 변환 함수의 매개변수·반환으로 받는 단일 값 칸인지다(53.5.3절 7항 — struct·컨테이너는 결합 값
+// 경로가 아직 다루지 않는다).
+bool ViewModelConversionSlot(const ParameterSchema& slot) noexcept {
+    if ((slot.flags & static_cast<uint32>(ParameterFlags::ObjectHandle)) != 0) {
+        return false;
+    }
+
+    switch (slot.value.kind) {
+    case ValueKind::Opaque:
+    case ValueKind::Struct:
+    case ValueKind::Array:
+    case ValueKind::Optional:
+    case ValueKind::Map:
+    case ValueKind::Set:
+    case ValueKind::StaticArray:
+    case ValueKind::InstancedStruct:
+    case ValueKind::PropertyBag:
+        return false;
+    default:
+        return true;
+    }
+}
+
+// 결합 변환으로 쓸 수 있는 함수인지다(53.5.3절 7항): 반환 값 하나(Result 아님)의 Pure 함수이고,
+// 정적이면 ViewModelConversionLibrary 파생이 선언했고, 멤버면 Const이며 컨트롤러가 선언 클래스의
+// 파생이다. 매개변수·반환은 단일 값이다.
+bool ViewModelConversionAllowed(const WidgetExtensionCompileContext& context,
+                                const FunctionHandle& function) noexcept {
+    const FunctionSchema& schema = function.Schema();
+    const auto has = [&schema](FunctionFlags flag) noexcept {
+        return (schema.flags & static_cast<uint32>(flag)) != 0;
+    };
+
+    if (!has(FunctionFlags::Pure) || has(FunctionFlags::ReturnsResult) ||
+        !ViewModelConversionSlot(schema.result)) {
+        return false;
+    }
+
+    for (const auto& parameter : schema.parameters) {
+        if (!ViewModelConversionSlot(parameter)) {
+            return false;
+        }
+    }
+
+    if (has(FunctionFlags::Static)) {
+        return function.Owner().IsA(GeneratedType<ViewModelConversionLibrary>::Id());
+    }
+
+    if (!has(FunctionFlags::Const) || context.controller == TypeId{}) {
+        return false;
+    }
+
+    auto controller = context.source.Types().Acquire(context.controller);
+    return controller && controller.Value().IsA(function.Owner().Id());
+}
+
+// 상수 인자 텍스트를 매개변수 형식 type으로 읽는다(ReflectionText 단일 값 표기 — 53.5.3절 7항).
+// 표기가 맞지 않으면 false다.
+Result<bool> ParseViewModelConstant(const WidgetExtensionCompileContext& context,
+                                    const ValueType& type, StringView text,
+                                    FieldValue& out) noexcept {
+    TypeLease enumLease;
+    TextScalarType scalar{type, nullptr};
+    if (type.kind == ValueKind::Enum) {
+        auto lease = context.source.Types().AcquireValueType(type.type, TypeKind::Enum);
+        if (!lease) {
+            return Result<bool>::Failure(lease.Error());
+        }
+
+        enumLease = Move(lease.Value());
+        scalar.enumSchema = &enumLease.Enum();
+    }
+
+    const TextCodecOptions options;
+    TextDiagnostics diagnostics(context.allocator);
+    TextCodecContext codec(context.source.Types(), options, diagnostics, context.allocator);
+    return ParseTextScalar(codec, scalar, text, TextSource{}, StringView{}, out);
+}
+
+// 결합 binding의 변환을 검사해 view.conversions에 더한다(53.5.3절 7항). 실패하면 code에 진단 코드를
+// 적는다. 경로 인자(상수가 아닌 인자) 수를 paths에 쓴다.
+Result<void> AppendViewModelConversion(const WidgetExtensionCompileContext& context,
+                                       ViewModelViewData& view, const ViewModelBinding& binding,
+                                       const ViewModelConversion& conversion,
+                                       const TypeLease& target, usize& paths,
+                                       WidgetCompileDiagnosticCode& code) noexcept {
+    constexpr auto Invalid = WidgetCompileDiagnosticCode::ViewModelConversionInvalid;
+    const auto fail = [&code](WidgetCompileDiagnosticCode reason, ErrorCode error) noexcept {
+        code = reason;
+        return Result<void>::Failure(error);
+    };
+
+    code = WidgetCompileDiagnosticCode::None;
+    paths = 0;
+    // → 소스 쪽 변환은 아직 없다(UE MVVMViewBlueprintCompiler.cpp 797–799행은 양방향을 거절한다).
+    if (binding.mode == ViewModelBindingMode::TwoWay ||
+        binding.mode == ViewModelBindingMode::OneWayToSource) {
+        return fail(Invalid, ErrorCode::InvalidArgument);
+    }
+
+    auto& types = context.source.Types();
+    auto function = types.FindFunction(conversion.owner, conversion.function);
+    if (!function) {
+        if (function.Error() == ErrorCode::OutOfMemory) {
+            return Result<void>::Failure(function.Error());
+        }
+
+        return fail(Invalid, ErrorCode::NotFound);
+    }
+
+    if (!ViewModelConversionAllowed(context, function.Value())) {
+        return fail(Invalid, ErrorCode::Unsupported);
+    }
+
+    const FunctionSchema& schema = function.Value().Schema();
+    if (conversion.arguments.Size() != schema.parameters.Size()) {
+        return fail(Invalid, ErrorCode::InvalidArgument);
+    }
+
+    const usize to = target.FieldIndex(binding.targetField);
+    if (to == TypeLease::NoField) {
+        return fail(WidgetCompileDiagnosticCode::BindingFieldMissing, ErrorCode::NotFound);
+    }
+
+    const ValueType& targetValue = target.Schema().fields[to].value;
+    if (targetValue.kind != schema.result.value.kind ||
+        targetValue.type != schema.result.value.type) {
+        return fail(Invalid, ErrorCode::TypeMismatch);
+    }
+
+    CompiledViewModelConversion compiled(context.allocator);
+    compiled.owner = conversion.owner;
+    compiled.function = conversion.function;
+    compiled.member = (schema.flags & static_cast<uint32>(FunctionFlags::Static)) == 0;
+    if (auto reserved = compiled.arguments.TryEnsureCapacity(schema.parameters.Size()); !reserved) {
+        return reserved;
+    }
+
+    const bool notify = binding.mode != ViewModelBindingMode::OneTime;
+    for (usize index = 0; index < schema.parameters.Size(); ++index) {
+        const auto& argument = conversion.arguments[index];
+        const ValueType& parameter = schema.parameters[index].value;
+        CompiledViewModelConversionArgument out(context.allocator);
+        if (argument.constant) {
+            auto parsed = ParseViewModelConstant(context, parameter, argument.constantText.View(),
+                                                 out.constantValue);
+            if (!parsed) {
+                return Result<void>::Failure(parsed.Error());
+            }
+
+            if (!parsed.Value()) {
+                return fail(Invalid, ErrorCode::TypeMismatch);
+            }
+
+            out.constant = true;
+        } else {
+            TypeId type;
+            if (auto started = ResolveViewModelSourceStart(context, view, argument.sourceKind,
+                                                           argument.source, type, out.source, code);
+                !started) {
+                return started;
+            }
+
+            if (auto followed =
+                    FollowViewModelSourcePath(context, argument.sourcePath.View(), notify, type,
+                                              out.path, out.pathLength, code);
+                !followed) {
+                return followed;
+            }
+
+            auto end = types.Acquire(type);
+            if (!end) {
+                return Result<void>::Failure(end.Error());
+            }
+
+            const usize from = end.Value().FieldIndex(argument.sourceField);
+            if (from == TypeLease::NoField) {
+                return fail(WidgetCompileDiagnosticCode::BindingFieldMissing, ErrorCode::NotFound);
+            }
+
+            const ValueType& value = end.Value().Schema().fields[from].value;
+            if (value.kind != parameter.kind || value.type != parameter.type) {
+                return fail(Invalid, ErrorCode::TypeMismatch);
+            }
+
+            const auto* ops = end.Value().FieldOps(from);
+            if (!ops || !ops->read) {
+                return fail(WidgetCompileDiagnosticCode::BindingInvalid, ErrorCode::Unsupported);
+            }
+
+            if (notify && end.Value().NotifyIndex(argument.sourceField) == NotifyIndexNone) {
+                return fail(WidgetCompileDiagnosticCode::ViewModelNotifyMissing,
+                            ErrorCode::InvalidArgument);
+            }
+
+            out.kind = argument.sourceKind;
+            out.field = argument.sourceField;
+            ++paths;
+        }
+
+        if (auto stored = compiled.arguments.TryPushBack(Move(out)); !stored) {
+            return stored;
+        }
+    }
+
+    return view.conversions.TryPushBack(Move(compiled));
+}
+
+// conversion의 깊은 사본을 copy에 만든다(copy는 비어 있는 값이다).
+Result<void> CopyViewModelConversion(const ViewModelConversion& conversion,
+                                     ViewModelConversion& copy) noexcept {
+    copy.binding = conversion.binding;
+    copy.owner = conversion.owner;
+    copy.function = conversion.function;
+    auto& allocator = copy.arguments.GetAllocator();
+    for (const auto& argument : conversion.arguments) {
+        ViewModelConversionArgument item(allocator);
+        item.sourceKind = argument.sourceKind;
+        item.source = argument.source;
+        item.sourceField = argument.sourceField;
+        item.constant = argument.constant;
+        Result<void> copied = item.sourcePath.TryAppend(argument.sourcePath.View());
+        if (copied) {
+            copied = item.constantText.TryAssign(argument.constantText.View());
+        }
+
+        if (copied) {
+            copied = copy.arguments.TryPushBack(Move(item));
+        }
+
+        if (!copied) {
+            return copied;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 결합 id의 변환이다(없으면 nullptr).
+const ViewModelConversion* FindViewModelConversion(Span<const ViewModelConversion> conversions,
+                                                   Guid binding) noexcept {
+    for (const auto& conversion : conversions) {
+        if (conversion.binding == binding) {
+            return &conversion;
+        }
+    }
+
+    return nullptr;
+}
+
 } // namespace
 
 ViewModelAssetData::ViewModelAssetData(Allocator& allocator) noexcept
-    : WidgetAssetExtension(allocator), definitions_(allocator), bindings_(allocator) {
+    : WidgetAssetExtension(allocator), definitions_(allocator), bindings_(allocator),
+      conversions_(allocator) {
 }
 
 Result<void> ViewModelAssetData::AddDefinition(const ViewModelDefinition& definition) noexcept {
@@ -240,8 +595,29 @@ Span<const ViewModelDefinition> ViewModelAssetData::Definitions() const noexcept
     return definitions_.View();
 }
 
+Result<void> ViewModelAssetData::AddConversion(const ViewModelConversion& conversion) noexcept {
+    if (conversion.binding == Guid{}) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (FindViewModelConversion(conversions_.View(), conversion.binding) != nullptr) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    ViewModelConversion copy(conversions_.GetAllocator());
+    if (auto copied = CopyViewModelConversion(conversion, copy); !copied) {
+        return copied;
+    }
+
+    return conversions_.TryPushBack(Move(copy));
+}
+
 Span<const ViewModelBinding> ViewModelAssetData::Bindings() const noexcept {
     return bindings_.View();
+}
+
+Span<const ViewModelConversion> ViewModelAssetData::Conversions() const noexcept {
+    return conversions_.View();
 }
 
 ViewModelCompileResult ViewModelAssetData::Compile(const WidgetExtensionCompileContext& context,
@@ -254,8 +630,9 @@ ViewModelCompileResult ViewModelAssetData::Compile(const WidgetExtensionCompileC
 
     ViewModelViewData& view = *made.Value();
     const auto access = context.source.OwnerAccess();
-    // 사슬 자료를 부모 먼저 모은다(정의는 바로 검사하고, 결합은 정의가 다 모인 뒤 푼다).
+    // 사슬 자료를 부모 먼저 모은다(정의는 바로 검사하고, 결합·변환은 정의가 다 모인 뒤 푼다).
     Array<ViewModelBinding> bindings(allocator);
+    Array<ViewModelConversion> conversions(allocator);
     for (const ObjectHandle handle : chain) {
         auto data = context.source.Resolve<ViewModelAssetData>(access, handle);
         if (!data) {
@@ -282,6 +659,39 @@ ViewModelCompileResult ViewModelAssetData::Compile(const WidgetExtensionCompileC
                 return ViewModelCompileResult::Failure(kept.Error());
             }
         }
+
+        // 결합 하나에 변환은 하나다(사슬 전체 — 53.5.3절 7항).
+        for (const auto& conversion : level.conversions_) {
+            if (FindViewModelConversion(conversions.View(), conversion.binding) != nullptr) {
+                return ViewModelCompileFail(context.diagnostic,
+                                            WidgetCompileDiagnosticCode::BindingInvalid,
+                                            ErrorCode::AlreadyExists);
+            }
+
+            ViewModelConversion copy(allocator);
+            Result<void> kept = CopyViewModelConversion(conversion, copy);
+            if (kept) {
+                kept = conversions.TryPushBack(Move(copy));
+            }
+
+            if (!kept) {
+                return ViewModelCompileResult::Failure(kept.Error());
+            }
+        }
+    }
+
+    // 변환이 가리키는 결합이 있어야 한다(RUI1012).
+    for (const auto& conversion : conversions) {
+        bool found = false;
+        for (const auto& binding : bindings) {
+            found = found || binding.id == conversion.binding;
+        }
+
+        if (!found) {
+            return ViewModelCompileFail(context.diagnostic,
+                                        WidgetCompileDiagnosticCode::BindingInvalid,
+                                        ErrorCode::NotFound);
+        }
     }
 
     for (const auto& binding : bindings) {
@@ -292,8 +702,8 @@ ViewModelCompileResult ViewModelAssetData::Compile(const WidgetExtensionCompileC
         compiled.targetField = binding.targetField;
         compiled.mode = binding.mode;
         compiled.enabled = binding.enabled;
-        // Auto는 구독하는 통지 필드 수로 푼다(53.5.2절 8항 — UE MVVMViewClass.cpp 480행). 지금
-        // 결합은 소스 필드 하나만 구독하므로 즉시다(둘 이상은 UH1c 변환 인자).
+        // Auto는 구독하는 통지 필드 수로 푼다(53.5.2절 8항 — UE MVVMViewClass.cpp 480행). 변환이
+        // 없는 결합은 소스 필드 하나만 구독하므로 즉시다(변환은 아래에서 경로 인자 수로 푼다).
         switch (binding.execution) {
         case ViewModelExecution::Immediate:
         case ViewModelExecution::Delayed:
@@ -309,85 +719,38 @@ ViewModelCompileResult ViewModelAssetData::Compile(const WidgetExtensionCompileC
                 ErrorCode::InvalidArgument, binding.widget, binding.targetField);
         }
 
+        const ViewModelConversion* conversion =
+            FindViewModelConversion(conversions.View(), binding.id);
         TypeId sourceType = context.controller;
-        if (binding.sourceKind == ViewModelSourceKind::Definition) {
-            usize found = IndexNone;
-            for (usize index = 0; index < view.definitions.Size(); ++index) {
-                if (view.definitions[index].id == binding.source) {
-                    found = index;
-                    break;
-                }
+        if (conversion != nullptr) {
+            // 변환이 소스를 대신한다 — 결합 자기 소스 필드·경로는 비어 있어야 한다(53.5.3절 7항).
+            bool pathSet = false;
+            for (const Guid& hop : binding.sourcePath) {
+                pathSet = pathSet || hop != Guid{};
             }
 
-            if (found == IndexNone) {
-                return ViewModelCompileFail(
-                    context.diagnostic, WidgetCompileDiagnosticCode::ViewModelSourceMissing,
-                    ErrorCode::NotFound, binding.widget, binding.targetField);
-            }
-
-            compiled.source = found;
-            sourceType = view.definitions[found].type;
-        } else if (binding.sourceKind == ViewModelSourceKind::Widget) {
-            const auto* node = context.nodes.Find(binding.source);
-            if (!node) {
-                return ViewModelCompileFail(
-                    context.diagnostic, WidgetCompileDiagnosticCode::ViewModelSourceMissing,
-                    ErrorCode::NotFound, binding.widget, binding.targetField);
-            }
-
-            auto slot = ViewModelNodeSlot(view.nodes, *node);
-            if (!slot) {
-                return ViewModelCompileResult::Failure(slot.Error());
-            }
-
-            compiled.source = slot.Value();
-            sourceType = context.nodeTypes[*node];
-        }
-
-        // 객체 참조 단계를 따라 끝 클래스를 정한다(53.5.3절 6항): 단계 필드가 있고(RUI1002), 객체
-        // 참조이며(RUI1003), 한 번 결합이 아니면 Notify다(RUI1015). 빈 칸 뒤의 값은 RUI1012다.
-        bool pathEnded = false;
-        for (const Guid& hop : binding.sourcePath) {
-            if (hop == Guid{}) {
-                pathEnded = true;
-                continue;
-            }
-
-            if (pathEnded) {
+            if (binding.sourceField != Guid{} || pathSet) {
                 return ViewModelCompileFail(
                     context.diagnostic, WidgetCompileDiagnosticCode::BindingInvalid,
                     ErrorCode::InvalidArgument, binding.widget, binding.targetField);
             }
-
-            auto hopLease = context.source.Types().Acquire(sourceType);
-            if (!hopLease) {
-                return ViewModelCompileResult::Failure(hopLease.Error());
+        } else {
+            WidgetCompileDiagnosticCode startReason = WidgetCompileDiagnosticCode::None;
+            Result<void> started =
+                ResolveViewModelSourceStart(context, view, binding.sourceKind, binding.source,
+                                            sourceType, compiled.source, startReason);
+            if (started) {
+                // 한 번 결합이 아니면 경로 단계도 Notify다(53.5.3절 6항).
+                started = FollowViewModelSourcePath(
+                    context, Span<const Guid>(binding.sourcePath, MaxViewModelSourcePath),
+                    binding.mode != ViewModelBindingMode::OneTime, sourceType, compiled.sourcePath,
+                    compiled.sourcePathLength, startReason);
             }
 
-            const usize hopIndex = hopLease.Value().FieldIndex(hop);
-            if (hopIndex == TypeLease::NoField) {
-                return ViewModelCompileFail(
-                    context.diagnostic, WidgetCompileDiagnosticCode::BindingFieldMissing,
-                    ErrorCode::NotFound, binding.widget, binding.targetField);
+            if (!started) {
+                return ViewModelCompileFail(context.diagnostic, startReason, started.Error(),
+                                            binding.widget, binding.targetField);
             }
-
-            const ValueType& hopValue = hopLease.Value().Schema().fields[hopIndex].value;
-            if (hopValue.kind != ValueKind::ObjectReference &&
-                hopValue.kind != ValueKind::WeakObjectReference) {
-                return ViewModelCompileFail(
-                    context.diagnostic, WidgetCompileDiagnosticCode::BindingTypeMismatch,
-                    ErrorCode::TypeMismatch, binding.widget, binding.targetField);
-            }
-
-            if (binding.mode != ViewModelBindingMode::OneTime &&
-                hopLease.Value().NotifyIndex(hop) == NotifyIndexNone) {
-                return ViewModelCompileFail(
-                    context.diagnostic, WidgetCompileDiagnosticCode::ViewModelNotifyMissing,
-                    ErrorCode::InvalidArgument, binding.widget, binding.targetField);
-            }
-
-            compiled.sourcePath[compiled.sourcePathLength++] = hop;
-            sourceType = hopValue.type;
         }
 
         const auto* target = context.nodes.Find(binding.widget);
@@ -411,14 +774,48 @@ ViewModelCompileResult ViewModelAssetData::Compile(const WidgetExtensionCompileC
             }
         }
 
-        auto sourceLease = context.source.Types().Acquire(sourceType);
-        if (!sourceLease) {
-            return ViewModelCompileResult::Failure(sourceLease.Error());
-        }
-
         auto targetLease = context.source.Types().Acquire(context.nodeTypes[*target]);
         if (!targetLease) {
             return ViewModelCompileResult::Failure(targetLease.Error());
+        }
+
+        if (conversion != nullptr) {
+            usize paths = 0;
+            WidgetCompileDiagnosticCode conversionReason = WidgetCompileDiagnosticCode::None;
+            Result<void> converted = AppendViewModelConversion(
+                context, view, binding, *conversion, targetLease.Value(), paths, conversionReason);
+            if (converted) {
+                auto forward = ResolveWidgetProperty(targetLease.Value(), binding.targetField);
+                if (forward) {
+                    compiled.forward = forward.Value();
+                } else {
+                    conversionReason = WidgetCompileDiagnosticCode::BindingInvalid;
+                    converted = Result<void>::Failure(forward.Error());
+                }
+            }
+
+            if (!converted) {
+                return ViewModelCompileFail(context.diagnostic, conversionReason, converted.Error(),
+                                            binding.widget, binding.targetField);
+            }
+
+            // 경로 인자가 둘 이상이면 한 결합이 통지 여럿을 받아 Auto는 지연이다(53.5.3절 7항).
+            if (binding.execution == ViewModelExecution::Auto && paths >= 2) {
+                compiled.execution = ViewModelExecution::Delayed;
+            }
+
+            compiled.conversion = view.conversions.Size() - 1;
+            auto stored = view.bindings.TryPushBack(compiled);
+            if (!stored) {
+                return ViewModelCompileResult::Failure(stored.Error());
+            }
+
+            continue;
+        }
+
+        auto sourceLease = context.source.Types().Acquire(sourceType);
+        if (!sourceLease) {
+            return ViewModelCompileResult::Failure(sourceLease.Error());
         }
 
         WidgetCompileDiagnosticCode reason = WidgetCompileDiagnosticCode::None;

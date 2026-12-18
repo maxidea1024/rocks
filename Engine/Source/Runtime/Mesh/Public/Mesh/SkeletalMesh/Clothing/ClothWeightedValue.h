@@ -16,8 +16,9 @@ ROCKS_STRUCT()
 struct ClothWeightedValue {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY(Edit, Category = "Weighted Value") float low = 0.0f;
-    ROCKS_PROPERTY(Edit, Category = "Weighted Value") float high = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Weighted Value", DisplayName = "Low Weight") float low = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "Weighted Value", DisplayName = "High Weight")
+    float high = 1.0f;
 };
 
 } // namespace rocks

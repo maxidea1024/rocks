@@ -15,7 +15,8 @@
 
 // 천 solver CX6b3 엉킴 풀기 시험이다(Docs/Design/ClothSimulation 12.5.15절): 켜짐, 위상, 선분
 // 교차, 교차 찾기·윤곽·색·기울기·적용 golden(numpy float32 독립 모사 — UE
-// PBDTriangleMeshCollisions.cpp 원본에서 바로 옮김), collision spring GIA 갈래, 자리, 진행, 할당.
+// PBDTriangleMeshCollisions.cpp 원본에서 바로 옮김), collision spring GIA 갈래, LOD offset, 자리,
+// 입력 검사, 진행, 할당.
 using namespace rocks;
 namespace cloth_self_intersection_tests_file {
 
@@ -27,6 +28,8 @@ constexpr float IntersectionTestThickness = 0.2f;
 constexpr float IntersectionTestFriction = 0.5f;
 // 적용 golden의 m이다.
 constexpr float IntersectionTestApplyMaxDelta = 0.3f;
+// LOD offset 시험에서 앞에 두는 다른 입자 수다.
+constexpr uint32 IntersectionTestLodOffset = 5;
 // 진행 시험의 m이다(frame 값).
 constexpr float IntersectionTestProgressMaxDelta = 0.05f;
 // 동적 입자의 MaxDistance(닿지 않게 크다)와 고정 입자의 MaxDistance(고정 문턱 아래)다.
@@ -1397,6 +1400,16 @@ const uint32 IntersectionTestBoundaryApplyBits[] = {
     0x00000000u, 0x3fc88312u, 0xbf383127u, 0xbf2147aeu, 0x3fc91687u, 0x3ef06245u, 0xbf2b851eu,
     0x3fd0d4feu, 0x3fe73b63u, 0xbf266666u, 0x3fcc0831u, 0xbf34dd31u, 0x3f3851ebu, 0x3fd3020cu,
     0x3edc6a77u, 0x3f2e147bu, 0x3fdac083u, 0x3fe8e560u, 0x3f333333u};
+// 같은 경우를 m = −0.3으로 적용한 값이다(Δ 방향이 뒤집힌다 — numpy float32 독립 모사).
+const uint32 IntersectionTestBoundaryNegativeApplyBits[] = {
+    0xbca3d70au, 0xbc9fbe77u, 0x3ca3d70au, 0x3f800000u, 0x3c9fbe77u, 0xbca3d70au, 0x400147aeu,
+    0x3bd4fc26u, 0x00000000u, 0x403f5c29u, 0xbbd4fdf4u, 0x3ca3d70au, 0x408051ecu, 0xbc9fbe77u,
+    0xbca3d70au, 0x409f5c29u, 0x3c9fbe77u, 0x00000000u, 0x00000000u, 0x3f80d4feu, 0x3ca3d70au,
+    0x3f828f5cu, 0x3f7e5601u, 0xbca3d70au, 0x3ffeb852u, 0x3f7b020au, 0x00000000u, 0x4040a3d7u,
+    0x3f827efau, 0x3ca3d70au, 0x407eb852u, 0x3f80d4feu, 0xbca3d70au, 0x40a00000u, 0x3f7e5604u,
+    0x00000000u, 0x3fc88312u, 0xbf383127u, 0xbf2147aeu, 0x3fc91687u, 0x3ef06255u, 0xbf2b851eu,
+    0x3fd0d4feu, 0x3fe73b65u, 0xbf266666u, 0x3fcc0831u, 0xbf34dd2du, 0x3f3851ebu, 0x3fd3020cu,
+    0x3edc6a87u, 0x3f2e147bu, 0x3fdac083u, 0x3fe8e560u, 0x3f333333u};
 const Vec3 IntersectionTestLoopApplyP[] = {Vec3(-0.0199999996f, -0.0195000004f, 0.0199999996f),
                                            Vec3(1.0f, -0.980499983f, -0.0199999996f),
                                            Vec3(2.01999998f, 0.00650000013f, 0.0f),
@@ -1592,9 +1605,10 @@ struct IntersectionTestDirect {
         cloth.data = &data;
     }
 
-    // 입자를 놓고(x = p = 보간 애니메이션 위치) LOD를 만든다(v = 0).
-    bool Init(Allocator& allocator, const IntersectionTestCase& input) noexcept {
-        const usize count = input.positions.Size();
+    // 입자를 놓고(x = p = 보간 애니메이션 위치) LOD를 만든다(v = 0). offset이 0이 아니면 앞에 고정
+    // 입자 offset개를 멀리 두고 LOD가 그 뒤에서 시작한다.
+    bool Init(Allocator& allocator, const IntersectionTestCase& input, uint32 offset = 0) noexcept {
+        const usize count = input.positions.Size() + offset;
         Array<Vec3>* const vectors[] = {&state.x,
                                         &state.v,
                                         &state.p,
@@ -1620,12 +1634,23 @@ struct IntersectionTestDirect {
             return false;
         }
 
-        for (usize i = 0; i < count; ++i) {
-            state.x[i] = input.positions[i];
-            state.p[i] = input.positions[i];
-            state.interpolatedAnimPositions[i] = input.positions[i];
-            state.invM[i] = input.inverseMasses[i];
-            state.m[i] = input.inverseMasses[i] != 0.0f ? 1.0f / input.inverseMasses[i] : 0.0f;
+        for (usize i = 0; i < offset; ++i) {
+            const Vec3 far(-1000.0f - static_cast<float>(i), 0.0f, 0.0f);
+            state.x[i] = far;
+            state.p[i] = far;
+            state.interpolatedAnimPositions[i] = far;
+            state.invM[i] = 0.0f;
+            state.m[i] = 0.0f;
+        }
+
+        for (usize i = 0; i < input.positions.Size(); ++i) {
+            const usize particle = offset + i;
+            state.x[particle] = input.positions[i];
+            state.p[particle] = input.positions[i];
+            state.interpolatedAnimPositions[particle] = input.positions[i];
+            state.invM[particle] = input.inverseMasses[i];
+            state.m[particle] =
+                input.inverseMasses[i] != 0.0f ? 1.0f / input.inverseMasses[i] : 0.0f;
         }
 
         auto lod = cloth.lods.TryEmplaceBack(allocator);
@@ -1633,8 +1658,8 @@ struct IntersectionTestDirect {
             return false;
         }
 
-        lod.Value()->offset = 0;
-        lod.Value()->count = static_cast<uint32>(count);
+        lod.Value()->offset = offset;
+        lod.Value()->count = static_cast<uint32>(input.positions.Size());
         if (!lod.Value()->triangles.TryAppend(input.triangles)) {
             return false;
         }
@@ -2234,6 +2259,27 @@ TEST(ClothSelfIntersection_ApplyGolden) {
             CHECK(IntersectionTestSameVec(direct.state.p[i], expected[run] + i * 3));
         }
     }
+
+    // 음수 m은 그대로 쓴다(Δ 방향이 뒤집힌다 — 12.5.1절).
+    ClothingData negativeData(allocator);
+    IntersectionTestDirect negative(allocator, negativeData);
+    REQUIRE(negative.Init(allocator, inputs[0]));
+    REQUIRE(negative.InitSprings());
+    for (usize i = 0; i < inputs[0].positions.Size(); ++i) {
+        negative.state.p[i] = pressed[0][i];
+    }
+
+    negative.state.invM[fixed[0]] = 0.0f;
+    cloth_solver::ApplySelfIntersections(negative.state, negative.Intersections(),
+                                         -IntersectionTestApplyMaxDelta);
+    bool differs = false;
+    for (usize i = 0; i < inputs[0].positions.Size(); ++i) {
+        CHECK(IntersectionTestSameVec(negative.state.p[i],
+                                      IntersectionTestBoundaryNegativeApplyBits + i * 3));
+        differs = differs || !IntersectionTestSameVec(negative.state.p[i], expected[0] + i * 3);
+    }
+
+    CHECK(differs);
 }
 
 // 12.5.8절: 경계 색·고리 색 쌍은 넓은 시험에서 빠지고(엉킴 풀기를 끈 천보다 제약이 적다), 색이 갈린
@@ -2274,21 +2320,110 @@ TEST(ClothSelfIntersection_SpringGia) {
     }
 }
 
+// 12.5.15절 LOD offset: 앞에 다른 입자가 있는 LOD(offset 5)도 offset 0과 같은 결과다. 지역 번호
+// 자료(교차·쌍·구간·색·기울기)는 그대로이고, 전역 번호 자료(윤곽 최소화 꼭짓점·spring 제약)는
+// offset만큼 옮긴 값이며, 적용 뒤 위치는 같은 bit다(전역·지역 번호 바꿈을 가른다).
+TEST(ClothSelfIntersection_LodOffset) {
+    SystemAllocator allocator;
+    constexpr uint32 offset = IntersectionTestLodOffset;
+    const IntersectionTestCase inputs[] = {IntersectionTestSimpleCase(), IntersectionTestLoopCase(),
+                                           IntersectionTestBoundaryCase(),
+                                           IntersectionTestSpringCase()};
+    for (const IntersectionTestCase& input : inputs) {
+        ClothingData baseData(allocator);
+        IntersectionTestDirect base(allocator, baseData);
+        REQUIRE(base.Init(allocator, input));
+        REQUIRE(base.InitSprings());
+        ClothingData shiftedData(allocator);
+        IntersectionTestDirect shifted(allocator, shiftedData);
+        REQUIRE(shifted.Init(allocator, input, offset));
+        REQUIRE(shifted.InitSprings());
+        const ClothSelfIntersections& a = base.Intersections();
+        const ClothSelfIntersections& b = shifted.Intersections();
+        REQUIRE(a.hitCount == b.hitCount);
+        for (uint32 h = 0; h < a.hitCount; ++h) {
+            CHECK(a.hitEdges[h] == b.hitEdges[h]);
+            CHECK(a.hitFaces[h] == b.hitFaces[h]);
+        }
+
+        REQUIRE(a.pairCount == b.pairCount);
+        for (usize k = 0; k < a.pairCount * IntersectionTestPairValence; ++k) {
+            CHECK(a.pairs[k] == b.pairs[k]);
+        }
+
+        REQUIRE(a.sectionCount == b.sectionCount);
+        for (usize k = 0; k < a.sectionCount * IntersectionTestSectionValence; ++k) {
+            CHECK(a.sections[k] == b.sections[k]);
+        }
+
+        REQUIRE(a.vertexColors.Size() == b.vertexColors.Size());
+        for (usize i = 0; i < a.vertexColors.Size(); ++i) {
+            CHECK(a.vertexContours[i] == b.vertexContours[i]);
+            CHECK(a.vertexColors[i] == b.vertexColors[i]);
+        }
+
+        REQUIRE(a.triangleColors.Size() == b.triangleColors.Size());
+        for (usize j = 0; j < a.triangleColors.Size(); ++j) {
+            CHECK(a.triangleContours[j] == b.triangleContours[j]);
+            CHECK(a.triangleColors[j] == b.triangleColors[j]);
+        }
+
+        REQUIRE(a.contourCount == b.contourCount);
+        for (usize k = 0; k < a.contourCount * IntersectionTestContourValence; ++k) {
+            CHECK(b.contourVertices[k] == a.contourVertices[k] + offset);
+        }
+
+        CHECK(
+            IntersectionTestSameSpan(Span<const Vec3>(a.contourGradients.Data(), a.contourCount),
+                                     Span<const Vec3>(b.contourGradients.Data(), b.contourCount)));
+        const ClothCollisionSprings& springsA = base.Springs();
+        const ClothCollisionSprings& springsB = shifted.Springs();
+        REQUIRE(springsA.constraintCount == springsB.constraintCount);
+        for (usize c = 0; c < springsA.constraintCount; ++c) {
+            for (usize k = 0; k < 4; ++k) {
+                CHECK(springsB.constraints[c * 4 + k] == springsA.constraints[c * 4 + k] + offset);
+            }
+
+            CHECK(springsA.flips[c] == springsB.flips[c]);
+        }
+
+        cloth_solver::ApplySelfIntersections(base.state, a, IntersectionTestApplyMaxDelta);
+        cloth_solver::ApplyCollisionSprings(base.state, base.Springs());
+        cloth_solver::ApplySelfIntersections(shifted.state, b, IntersectionTestApplyMaxDelta);
+        cloth_solver::ApplyCollisionSprings(shifted.state, shifted.Springs());
+        CHECK(IntersectionTestSameSpan(
+            base.state.p.View(),
+            Span<const Vec3>(shifted.state.p.Data() + offset, input.positions.Size())));
+    }
+}
+
 // 12.5.2절: 교차 분석은 collision spring init 안(해시 뒤·제약 찾기 앞)이고 적용은 spring init 뒤·
-// 반복 앞이다. 같은 함수를 그 차례로 손으로 부른 값과 bit가 같고, 적용을 반복 뒤로 옮기면 다르다.
+// tether 앞이다. 같은 함수를 그 차례로 손으로 부른 값과 bit가 같고, 적용을 tether 뒤나 spring 적용
+// 뒤로 옮기면 다르다(시험 천의 tether는 고정 0 → 동적 2, 기준 길이 0 — 적용이 미는 정점을 당긴다).
 TEST(ClothSelfIntersection_Placement) {
     SystemAllocator allocator;
     // 경계 경우에서 두께 0.3(h = 0.6)이고 세로 띠의 기준 위치를 멀리 두어(거르기에 안 걸림) 띠
     // 둘레 정점의 제약이 엉킴 풀기가 미는 정점과 겹친다.
     constexpr float placementThickness = 0.3f;
+    // 기울기가 2^-22뿐이라 기본 m(0.01)로는 Δ가 ~1e-9라 뒤 규칙의 반올림에 묻힌다. 큰 m으로 Δ를
+    // 키워(윤곽마다 ~0.024) 차례 차이가 bit로 남게 한다.
+    constexpr float placementMaxDelta = 1.0e5f;
     const Vec3 referenceShift(0.0f, 0.0f, 5.0f);
     const IntersectionTestCase input = IntersectionTestBoundaryCase();
     const auto prepare = [&](ClothingData& data, IntersectionTestDirect& direct) noexcept {
         data.config.selfCollisionThickness = placementThickness;
-        if (!direct.Init(allocator, input)) {
+        ClothTethers& tethers = data.config.useGeodesicDistance ? direct.mesh.geodesicTethers
+                                                                : direct.mesh.euclideanTethers;
+        ClothTether tether;
+        tether.kinematicIndex = 0;
+        tether.dynamicIndex = 2;
+        tether.referenceLength = 0.0f;
+        if (!tethers.tethers.TryPushBack(tether) || !direct.Init(allocator, input) ||
+            !cloth_solver::BuildLodAttachments(direct.cloth.lods[0], data.config, direct.mesh)) {
             return false;
         }
 
+        direct.state.triangleIntersectionMaxDelta = placementMaxDelta;
         for (usize i = IntersectionTestBoundaryBandStart; i < input.positions.Size(); ++i) {
             direct.state.interpolatedAnimPositions[i] += referenceShift;
         }
@@ -2305,23 +2440,41 @@ TEST(ClothSelfIntersection_Placement) {
     ClothingData reversedData(allocator);
     IntersectionTestDirect reversed(allocator, reversedData);
     REQUIRE(prepare(reversedData, reversed));
+    ClothingData tetherFirstData(allocator);
+    IntersectionTestDirect tetherFirst(allocator, tetherFirstData);
+    REQUIRE(prepare(tetherFirstData, tetherFirst));
 
     // 직접 만든 천의 실행 중 설정은 데이터 설정이다(13.6.1절).
     advanced.cloth.config = advanced.cloth.data->config;
     REQUIRE(cloth_solver::AdvanceOneTimeStep(advanced.state, advanced.cloth, advanced.cloth.lods[0],
                                              IntersectionTestDelta, 1));
-    REQUIRE(manual.InitSprings());
-    REQUIRE(reversed.InitSprings());
+    // tether 강성·배율 표는 진행한 천이 준비한 값을 쓴다.
+    const ClothTetherConstraints& prepared = advanced.cloth.lods[0].tethers;
+    REQUIRE(prepared.enabled);
+    IntersectionTestDirect* const manuals[] = {&manual, &reversed, &tetherFirst};
+    for (IntersectionTestDirect* direct : manuals) {
+        direct->cloth.lods[0].tethers.stiffness = prepared.stiffness;
+        direct->cloth.lods[0].tethers.scale = prepared.scale;
+        REQUIRE(direct->InitSprings());
+    }
+
     REQUIRE(manual.Intersections().contourCount > 0);
     REQUIRE(manual.Springs().constraintCount > 0);
     cloth_solver::ApplySelfIntersections(manual.state, manual.Intersections(),
                                          manual.state.triangleIntersectionMaxDelta);
+    cloth_solver::ApplyTethers(manual.state, manual.cloth.lods[0]);
     cloth_solver::ApplyCollisionSprings(manual.state, manual.Springs());
+    cloth_solver::ApplyTethers(reversed.state, reversed.cloth.lods[0]);
     cloth_solver::ApplyCollisionSprings(reversed.state, reversed.Springs());
     cloth_solver::ApplySelfIntersections(reversed.state, reversed.Intersections(),
                                          reversed.state.triangleIntersectionMaxDelta);
+    cloth_solver::ApplyTethers(tetherFirst.state, tetherFirst.cloth.lods[0]);
+    cloth_solver::ApplySelfIntersections(tetherFirst.state, tetherFirst.Intersections(),
+                                         tetherFirst.state.triangleIntersectionMaxDelta);
+    cloth_solver::ApplyCollisionSprings(tetherFirst.state, tetherFirst.Springs());
     CHECK(IntersectionTestSameSpan(advanced.state.x.View(), manual.state.p.View()));
     CHECK(!IntersectionTestSameSpan(advanced.state.x.View(), reversed.state.p.View()));
+    CHECK(!IntersectionTestSameSpan(advanced.state.x.View(), tetherFirst.state.p.View()));
 }
 
 // 12.5.15절 진행: 처음부터 서로 뚫은 두 층에서 켠 천은 몇 step 뒤 교차 수가 줄고, 끈 천은 줄지
@@ -2444,6 +2597,104 @@ TEST(ClothSelfIntersection_GrowthFailure) {
     // 다음 Step은 늘리기에 성공해 정상으로 진행한다.
     failing.DisableFailure();
     CHECK(solver.Step(frame));
+}
+
+// 12.5.12절·CXD29: 늘리기 도중(앞 배열은 커진 뒤) 실패해도 같다 — Step은 끝까지 진행한 뒤
+// OutOfMemory이고 엉킴 풀기를 끈 solver와 같은 bit다. 다음 Step은 다시 늘려 정상으로 돌고, 첫
+// 할당에서 실패한 solver의 다음 Step과 같은 bit다.
+TEST(ClothSelfIntersection_PartialGrowthFailure) {
+    SystemAllocator allocator;
+    IntersectionTestStack stack;
+    const Span<const Vec3> positions(stack.positions, IntersectionTestStack::VertexCount);
+    const Span<const uint32> indices(stack.indices, IntersectionTestStack::VertexCount);
+    const Span<const float> maxDistances(stack.maxDistances, IntersectionTestStack::VertexCount);
+    ClothingData data(allocator);
+    REQUIRE(IntersectionTestClothData(data, allocator, positions, indices, maxDistances,
+                                      IntersectionTestThickness));
+    ClothingData offData(allocator);
+    REQUIRE(IntersectionTestClothData(offData, allocator, positions, indices, maxDistances,
+                                      IntersectionTestThickness));
+    offData.config.useSelfIntersections = false;
+    Array<Vec3> off(allocator);
+    REQUIRE(IntersectionTestRun(allocator, offData, 1, off));
+    const Mat4 bones[] = {Mat4::Identity()};
+    const ClothSolverFrame frame = IntersectionTestFrame(bones);
+
+    // attempt번째 할당이 실패하는 solver로 Step 둘을 돈다. 실패가 없으면 거짓이다.
+    const auto run = [&](uint64 attempt, Array<Vec3>& second) noexcept {
+        test::NFailAllocator failing(allocator);
+        ClothSolver solver(failing);
+        failing.DisableFailure();
+        const bool added = solver.AddCloth(data, frame) && solver.SetActiveLod(0, 0);
+        CHECK(added);
+        bool failed = false;
+        if (added) {
+            failing.FailOnAttempt(attempt);
+            auto result = solver.Step(frame);
+            failing.DisableFailure();
+            failed = !result;
+            if (failed) {
+                CHECK(result.Error() == ErrorCode::OutOfMemory);
+                CHECK(IntersectionTestSameSpan(solver.Positions(0), off.View()));
+                CHECK(solver.Step(frame));
+                second.Clear();
+                CHECK(second.TryAppend(solver.Positions(0)));
+            }
+        }
+
+        return failed;
+    };
+
+    Array<Vec3> first(allocator);
+    REQUIRE(run(1, first));
+    uint32 partial = 0;
+    bool failed = true;
+    for (uint64 attempt = 2; attempt < 64 && failed; ++attempt) {
+        Array<Vec3> second(allocator);
+        failed = run(attempt, second);
+        if (failed) {
+            ++partial;
+            CHECK(IntersectionTestSameSpan(second.View(), first.View()));
+        }
+    }
+
+    CHECK(!failed);
+    CHECK(partial > 0);
+}
+
+// 12.5.1절·12.5.13절: frame triangleIntersectionMaxDelta가 NaN·±무한이면 delta 0·> 0 모든 Step이
+// InvalidArgument이고 상태가 그대로다.
+TEST(ClothSelfIntersection_InvalidMaxDelta) {
+    SystemAllocator allocator;
+    IntersectionTestLayers layers;
+    ClothingData data(allocator);
+    REQUIRE(IntersectionTestClothData(
+        data, allocator, Span<const Vec3>(layers.positions, IntersectionTestLayers::VertexCount),
+        Span<const uint32>(layers.indices, IntersectionTestLayers::IndexCount),
+        Span<const float>(layers.maxDistances, IntersectionTestLayers::VertexCount), 0.0f));
+    const Mat4 bones[] = {Mat4::Identity()};
+    const ClothSolverFrame frame = IntersectionTestFrame(bones);
+    ClothSolver solver(allocator);
+    REQUIRE(solver.AddCloth(data, frame));
+    REQUIRE(solver.SetActiveLod(0, 0));
+    REQUIRE(solver.Step(frame));
+    Array<Vec3> before(allocator);
+    REQUIRE(before.TryAppend(solver.Positions(0)));
+
+    const float values[] = {platform::PlatformMath::QuietNaN<float>(),
+                            platform::PlatformMath::Infinity<float>(),
+                            -platform::PlatformMath::Infinity<float>()};
+    const float deltas[] = {0.0f, IntersectionTestDelta};
+    for (const float delta : deltas) {
+        for (const float value : values) {
+            ClothSolverFrame bad = frame;
+            bad.deltaTime = delta;
+            bad.triangleIntersectionMaxDelta = value;
+            CHECK(solver.Step(bad).Error() == ErrorCode::InvalidArgument);
+        }
+    }
+
+    CHECK(IntersectionTestSameSpan(solver.Positions(0), before.View()));
 }
 
 } // namespace cloth_self_intersection_tests_file

@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <UiWidget/Extensions/WidgetAssetExtension.h>
 #include <UiWidget/ViewModel/ViewModelBinding.h>
+#include <UiWidget/ViewModel/ViewModelConversion.h>
 #include <UiWidget/ViewModel/ViewModelDefinition.h>
 
 namespace rocks::ui {
@@ -31,8 +32,13 @@ public:
     Result<void> AddDefinition(const ViewModelDefinition& definition) noexcept;
     // 결합을 더한다. 오류: 빈 id InvalidArgument, 이 자료 안에서 같은 id AlreadyExists.
     Result<void> AddBinding(const ViewModelBinding& binding) noexcept;
+    // 결합 하나의 → 대상 변환을 더한다(53.5.3절 7항 — 결합 id 하나에 하나). 오류: 빈 결합 id
+    // InvalidArgument, 이 자료 안에서 같은 결합의 변환 AlreadyExists, 할당 실패 OutOfMemory. 함수·
+    // 인자 형식과 결합 짝은 Compile이 본다(RUI1017·RUI1012).
+    Result<void> AddConversion(const ViewModelConversion& conversion) noexcept;
     Span<const ViewModelDefinition> Definitions() const noexcept;
     Span<const ViewModelBinding> Bindings() const noexcept;
+    Span<const ViewModelConversion> Conversions() const noexcept;
 
     Result<SharedPtr<const WidgetTemplateExtension>>
     Compile(const WidgetExtensionCompileContext& context,
@@ -41,6 +47,7 @@ public:
 private:
     ROCKS_PROPERTY(ReadOnly, Name = "definitions") Array<ViewModelDefinition> definitions_;
     ROCKS_PROPERTY(ReadOnly, Name = "bindings") Array<ViewModelBinding> bindings_;
+    ROCKS_PROPERTY(ReadOnly, Name = "conversions") Array<ViewModelConversion> conversions_;
 };
 
 } // namespace rocks::ui

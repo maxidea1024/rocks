@@ -234,6 +234,14 @@ public:
     Result<int32> GatherAssets(TextSyncAssetSource& source, Array<TextAssetCodeUse>* codeUses,
                                TextAssetCounts& counts) noexcept;
 
+    // 루트마다 귀속 파일의 모듈(MetadataModules)로 메타데이터 문구를 모아 metadataDomains에
+    // 넣는다(7.3절 "LZ5a2d2a 구현 규칙" — 모으기, "LZ5c3e2a 구현 규칙" — text-sync·text-fix-ids
+    // 공용, IncludeMetadata 뒤 Collect 다음). 모으지 못한 항목마다 귀속 파일 자리 진단을 쓴다.
+    // errors는 걷기가 센 귀속 파일 오류(MetadataErrors)와 모으지 못한 항목의 합, texts는 모은 문구
+    // 수다. 끝줄은 부른 쪽이 낸다. 반환: TextToolExitSuccess, 또는 모으기 실패(할당 등)를 Failed로
+    // 알린 TextToolExitFailed. Result 실패는 출력 실패다.
+    Result<int32> GatherMetadata(TypeRegistry& types, usize& texts, usize& errors) noexcept;
+
 private:
     // 출력 줄·경로 조립 버퍼의 처음 크기다(넘치면 allocator로 자란다).
     static constexpr usize LineBytes = 512;
