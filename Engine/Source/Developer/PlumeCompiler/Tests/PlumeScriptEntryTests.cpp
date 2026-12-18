@@ -1,10 +1,8 @@
-#include <PlumeTestFixtures/PlumeScriptCallTestEnv.h>
+#include <PlumeTestFixtures/PlumeScriptEntryTestEnv.h>
 
 #include <Base/InitializerList.h>
-#include <PlumeCompiler/PlumeCompileVariable.h>
 #include <PlumeCompiler/PlumeCompilerVersion.h>
 #include <PlumeSchema/PlumeCustomCodeNodeProperties.generated.h>
-#include <PlumeSchema/PlumeStaticSwitchNodeProperties.h>
 #include <TestSupport/Test.h>
 
 // PU4f2d1b 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.17-InitializeParticle.ko.md
@@ -16,155 +14,8 @@ namespace rocks::plume_compiler_test {
 
 namespace {
 
-constexpr usize EntryRows = 2;
-constexpr uint64 EntryModuleScript = 1;
-constexpr uint64 EntryInnerScript = 2;
 // PU4f2d1b가 올린 컴파일러 판이다(호출 입구 평가·PUD108, 구현 리뷰 반영의 걷기 — 10).
 constexpr uint32 EntryCompilerVersion = 10;
-constexpr float EntryRandomMax = 1.0f;
-constexpr int32 EntrySeeds[] = {7, 11, 13};
-constexpr StringView EntrySeedPins[] = {"Seed 1", "Seed 2", "Seed 3"};
-// SeededRand 숫자 핀 타입을 정하는 외부 상수 입력이다(연결 없는 숫자 핀은 타입을 풀지 못한다).
-constexpr StringView EntryMaxName = "User.Max";
-constexpr StringView EntrySeedNames[] = {"User.SeedA", "User.SeedB", "User.SeedC"};
-constexpr float EntryStored = 8.0f;
-constexpr float EntryInnerStored = 7.0f;
-constexpr float EntryOther = 2.5f;
-constexpr float EntryUnknownStored = 3.0f;
-// Particles.Lifetime 속성 기본값이다(PlumeAttributeDefaults).
-constexpr float EntryLifetimeDefault = 5.0f;
-constexpr float EntryBound = 4.5f;
-constexpr float EntryLinked = 6.5f;
-constexpr float EntryOtherLinked = 1.25f;
-constexpr int32 EntryPickedCase = 1;
-constexpr int32 EntrySwitchCases = 2;
-constexpr StringView EntrySwitchPins[] = {"Value if 0", "Value if 1"};
-constexpr StringView EntryLinkedName = "User.Linked";
-constexpr StringView EntryOtherLinkedName = "User.Other";
-constexpr StringView EntryEmitter = "Fountain";
-// 생성 단계 속성 Binding이 읽는 uniform이다.
-constexpr StringView EntryBoundUniform = "User.Bound";
-constexpr StringView EntryPickName = "Constants.Fountain.Mod.Pick";
-
-PlumeCompileVariable EntryVariable(ScriptEnv& env, StringView name, PlumeDefaultMode mode,
-                                   StringView binding = StringView(),
-                                   PlumeTypeId type = PlumeTypes::Float) noexcept {
-    return PlumeCompileVariable{env.Intern(name), type, mode,
-                                binding.IsEmpty() ? Name() : env.Intern(binding)};
-}
-
-const PlumeCompiledUniform* EntryUniform(const PlumeCompiledScript& compiled,
-                                         StringView name) noexcept {
-    for (const PlumeCompiledUniform& uniform : compiled.uniforms) {
-        if (uniform.name.View() == name) {
-            return &uniform;
-        }
-    }
-
-    return nullptr;
-}
-
-// seed가 고정된 SeededRand Float(Max·seed는 User. 입력 — EntryRun이 EntryRandomMax·EntrySeeds로
-// 채운다) 연산이다.
-Guid EntryRandom(ScriptDoc& doc) noexcept {
-    const Guid op = doc.Op("Numeric::SeededRand Float");
-    doc.Connect(doc.Input(EntryMaxName, "float", PlumeInputUsage::SystemConstant), "Output", op,
-                "Max");
-    for (usize index = 0; index < 3; ++index) {
-        doc.Connect(doc.Input(EntrySeedNames[index], "int", PlumeInputUsage::SystemConstant),
-                    "Output", op, EntrySeedPins[index]);
-    }
-
-    return op;
-}
-
-// 맵 → (frontName이 있으면 그 속성에 EntryOther를 쓰는 MapSet) → Mod(EntryModuleScript) → 출력
-// 단계를 role·statics로 컴파일한다.
-PlumeCompiledScript EntryCompile(ScriptEnv& env, ScriptLibrary& scripts, PlumeScriptRole role,
-                                 StringView frontName = StringView(),
-                                 Span<const PlumeStaticValue> statics = {}) noexcept {
-    ScriptDoc doc(env);
-    doc.scripts = &scripts;
-    doc.emitterName = EntryEmitter;
-    const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
-    Guid head = map;
-    StringView headPin = "Output";
-    if (!frontName.IsEmpty()) {
-        const Guid front = doc.MapSet({{frontName, "float"}});
-        doc.SetValue(front, frontName, FloatBytes({EntryOther}));
-        doc.Connect(map, "Output", front, "Source");
-        head = front;
-        headPin = "Dest";
-    }
-
-    const Guid call = ModuleCall(doc, "Mod", CallScriptId(EntryModuleScript));
-    const Guid output = doc.Output(role);
-    doc.Connect(head, headPin, call, "Source");
-    doc.Connect(call, "Dest", output, "Source");
-    const PlumeScriptAttribute attributes[] = {
-        {env.Intern("Particles.Age"), PlumeTypes::Float},
-        {env.Intern("Particles.Mass"), PlumeTypes::Float},
-        {env.Intern("Particles.Lifetime"), PlumeTypes::Float},
-        {env.Intern("Particles.Foo"), PlumeTypes::Float}};
-    return doc.Compile(output, role, attributes, statics);
-}
-
-// 알려진 uniform(User.Linked·User.Other·User.Bound·난수 입력)을 채우고 실행한 out 출력 행 0이다.
-float EntryRun(const PlumeCompiledScript& compiled, StringView out) noexcept {
-    ScriptRun run(compiled, EntryRows);
-    if (EntryUniform(compiled, EntryLinkedName) != nullptr) {
-        run.SetUniform(EntryLinkedName, 0, FloatBits(EntryLinked));
-    }
-
-    if (EntryUniform(compiled, EntryOtherLinkedName) != nullptr) {
-        run.SetUniform(EntryOtherLinkedName, 0, FloatBits(EntryOtherLinked));
-    }
-
-    if (EntryUniform(compiled, EntryBoundUniform) != nullptr) {
-        run.SetUniform(EntryBoundUniform, 0, FloatBits(EntryBound));
-    }
-
-    if (EntryUniform(compiled, EntryMaxName) != nullptr) {
-        run.SetUniform(EntryMaxName, 0, FloatBits(EntryRandomMax));
-        for (usize index = 0; index < 3; ++index) {
-            run.SetUniform(EntrySeedNames[index], 0, static_cast<uint32>(EntrySeeds[index]));
-        }
-    }
-
-    run.Execute();
-    return run.OutFloat(out, 0, 0);
-}
-
-bool EntryReads(const PlumeCompiledScript& compiled, Name name) noexcept {
-    for (const Name read : compiled.attributesRead) {
-        if (read == name) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-// 정수 StaticSwitch(경우 둘, Selector 핀)다.
-Guid EntrySwitch(ScriptDoc& doc) noexcept {
-    PlumeStaticSwitchNodeProperties properties(doc.env.allocator);
-    properties.switchType = PlumeStaticSwitchType::Integer;
-    properties.caseCount = EntrySwitchCases;
-    properties.exposeAsPin = true;
-    doc.env.Pins(properties.outputs, {{"Value", "float"}});
-    return doc.Add(PlumeNodeKind::StaticSwitch, properties);
-}
-
-// 모듈 몸통: read{name}을 읽어 Local.Z에만 옮긴다(죽은 코드 — 생성 단계 속성 값은 남는다).
-void EntryDeadReadModule(ScriptDoc& callee, StringView name, StringView type) noexcept {
-    const ModuleShell shell = MakeModuleShell(callee);
-    const Guid get = callee.MapGet({{name, type}});
-    const Guid set = callee.MapSet({{"Local.Z", type}});
-    callee.Connect(shell.map, "Output", get, "Source");
-    callee.Connect(shell.map, "Output", set, "Source");
-    callee.Connect(get, name, set, "Local.Z");
-    callee.Connect(set, "Dest", shell.output, "Source");
-}
 
 } // namespace
 
@@ -177,24 +28,7 @@ TEST(PlumeCompiler_EntrySeedOrder) {
         EntryVariable(env, "Module.X", PlumeDefaultMode::Custom)};
     const auto compile = [&env, &custom](bool body) noexcept {
         ScriptDoc callee(env);
-        const ModuleShell shell = MakeModuleShell(callee);
-        Guid head = shell.map;
-        StringView headPin = "Output";
-        if (body) {
-            const Guid early = callee.MapSet({{"Particles.Mass", "float"}});
-            callee.Connect(shell.map, "Output", early, "Source");
-            callee.Connect(EntryRandom(callee), "Result", early, "Particles.Mass");
-            head = early;
-            headPin = "Dest";
-        }
-
-        const Guid get = callee.MapGet({{"Module.X", "float"}});
-        const Guid set = callee.MapSet({{"Particles.Age", "float"}});
-        callee.Connect(EntryRandom(callee), "Result", get, "Module.X Default");
-        callee.Connect(head, headPin, get, "Source");
-        callee.Connect(head, headPin, set, "Source");
-        callee.Connect(get, "Module.X", set, "Particles.Age");
-        callee.Connect(set, "Dest", shell.output, "Source");
+        EntrySeedModule(callee, body);
         ScriptLibrary scripts;
         scripts.Add(CallScriptId(EntryModuleScript), callee, custom);
         return EntryCompile(env, scripts, PlumeScriptRole::ParticleUpdate);

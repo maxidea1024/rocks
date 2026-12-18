@@ -51,6 +51,9 @@ struct TryoutLevelBody {
 
     // 레벨 패키지 id다(패키지 없는 Level이면 null — 로그와 Tryout Level의 GetLevelAsset).
     AssetId level{};
+    // 편집 World Level의 조명 자료 id다(World::GetLevelLightingData — Tryout Level에 그대로 넘긴다,
+    // Docs/Design/Ignis 14.6.7절).
+    AssetId lightingData{};
     // 편집 구성 graph v2 본문이다(LevelPackage 3.1절 — 저장 본문과 같은 형식).
     Array<uint8> bytes;
     // 본문 타입 표다(DescribeLevelBody 결과 — 편집 구성 지문).

@@ -9,6 +9,7 @@
 #include <Core/Text/String.h>
 #include <Object/ObjectRefArray.h>
 #include <Object/SoftObjectRef.h>
+#include <StaticLighting/LevelLightingData.h>
 #include <WorldBody/WorldBodyTypes.h>
 
 // 레벨 패키지의 대표 에셋이다(Docs/Design/LevelPackage/02-PackageFormat.ko.md 2.1·2.2절, UE UWorld
@@ -72,7 +73,8 @@ public:
 #if ROCKS_WITH_EDITOR_DATA
           editorAssetReferences(allocator), placementTypes(allocator),
 #endif
-          softReferences(allocator), entityLevels(allocator), componentData(allocator) {
+          softReferences(allocator), entityLevels(allocator), componentData(allocator),
+          lightingData(allocator) {
     }
 
     // 레벨 본문 — graph v2 byte(2.3절). 에디터 패키지는 패키지 안 bulk(Zstd), 쿠킹 패키지는
@@ -113,6 +115,10 @@ public:
     // Actor·Component마다의 리플렉션 밖 데이터 표다(07-ComponentData.ko.md 7.2절 — (entity,
     // subPath) 순). 배치·codec은 body와 같은 규칙이다.
     ROCKS_PROPERTY(ReadOnly) Array<LevelComponentData> componentData;
+    // 레벨 조명 자료다(Docs/Design/Ignis 14.6.7절 IGD25 — UE ULevel::MapBuildData). Soft라 쿠킹
+    // 폐포에는 들어가지만 자료가 없거나 손상돼도 레벨 적재는 실패하지 않는다(미구움으로 그린다).
+    // 굽기 게시(IG7)만 바꾼다 — 편집 저장은 그대로 두고 복제는 비운다.
+    ROCKS_PROPERTY(ReadOnly) SoftObjectRef<LevelLightingData> lightingData;
 };
 
 } // namespace rocks

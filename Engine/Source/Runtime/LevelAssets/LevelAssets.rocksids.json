@@ -73,6 +73,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::LevelAsset::lightingData",
+      "id": "27bc353332d3443085a2b236b1280b87",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::LevelAsset::navigationCodec",
       "id": "8f34cb2b95474012a432b1e7c60b8750",
       "aliases": [],

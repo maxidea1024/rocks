@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::ui::budget::BudgetCellModel::progress_",
+      "id": "9dc37e0027b9448f8a95444a82b3286d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::budget::BudgetCellModel::title_",
+      "id": "df7621eb5f6449eab1264a641935aadc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::budget::BudgetCellModel::value_",
+      "id": "24d075405a5948b79916c2b0d5b3d2e2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::budget::BudgetStatusModel::message_",
+      "id": "fdad1f295e174d5ea57324bab1bc846d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::budget::BudgetCellModel",
+      "id": "365465e952464b40b29e1bd7d8f6d744",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::budget::BudgetStatusModel",
+      "id": "6adec031fec64abeb6dd2817f6e5a64d",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}
