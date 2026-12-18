@@ -5,6 +5,7 @@
 #include "MaterialEditorRegistration.h"
 
 #include "EditorMaterialLog.h"
+#include "MaterialEditorVisuals.h"
 #include "MaterialEditorWindow.h"
 
 #include <EditorFramework/Commands/EditorCommands.h>
@@ -24,6 +25,7 @@
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/GraphEditing/GraphEditing.h>
 #include <GraphView/GraphEditorCommandIds.h>
+#include <GraphView/GraphVisualRegistry.h>
 #include <Localization/Loc.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
@@ -40,7 +42,7 @@ namespace rocks::editor {
 
 namespace {
 
-// Material 종류다(셸 표에서 옮겨 왔다 — 같은 Loc 키·아이콘·색·분류, 5.8절 Startup 1).
+// Material 종류다(셸 테이블에서 옮겨 왔다 — 같은 Loc 키·아이콘·색·분류, 5.8절 Startup 1).
 constexpr TextLiteral MaterialKindText = Loc("AssetKind.Material", "Material");
 constexpr ui::VectorImageKey MaterialKindIcon =
     ui::VectorImageKey::FromPath("AssetBrowser/Material");
@@ -223,6 +225,7 @@ void MaterialEditorRegistration::Release() noexcept {
         catalog_.Reset();
     }
 
+    visuals_.Reset();
     extensions_ = nullptr;
     commands_ = nullptr;
 }
@@ -392,6 +395,7 @@ Result<AssetEditorContent> MaterialEditorRegistration::Make(const AssetEditorArg
         .commandSet = commandSet_,
         .extensions = extensions_,
         .registry = &catalog_->MutableRegistry(),
+        .visuals = visuals_,
         .generic = commands_ != nullptr ? commands_->FindSet(GenericCommandSetName) : nullptr,
         .graphEditor =
             commands_ != nullptr ? commands_->FindSet(GraphEditorCommandSetName) : nullptr};
@@ -475,6 +479,15 @@ Result<void> MaterialEditorRegistration::EnsureCatalog(const AssetEditorArgs& ar
         return ready;
     }
 
+    // 그래프 색 테이블은 catalog 등록부로 만든다(ME1c2b 세부 5 — 실패면 창을 열지 않는다).
+    auto visuals = MakeMaterialEditorVisuals(allocator_, made->Registry());
+    if (!visuals) {
+        Log::Error(LogEditorMaterial, "The material graph colors could not be built ({Error})",
+                   ErrorCodeName(visuals.Error()));
+        return Result<void>::Failure(visuals.Error());
+    }
+
+    visuals_ = Move(visuals.Value());
     catalog_ = Move(made);
     return Result<void>::Success();
 }

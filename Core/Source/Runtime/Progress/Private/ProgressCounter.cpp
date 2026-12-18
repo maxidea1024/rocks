@@ -72,8 +72,9 @@ void ProgressCounter::Add(uint64 done) noexcept {
         return;
     }
 
+    // Release: 읽는 쪽이 완료 수를 먼저 보고 총량을 읽는다(6.4절 — 남은 수가 작게 보이지 않게).
     auto& target = kind_ == Kind::Task ? record_->taskDone : record_->scopeDone;
-    (void)target.FetchAdd<platform::MemoryOrder::Relaxed>(done);
+    (void)target.FetchAdd<platform::MemoryOrder::Release>(done);
     detail::MaybePumpUi();
 }
 
@@ -83,7 +84,7 @@ void ProgressCounter::AddTotal(uint64 more) noexcept {
     }
 
     auto& target = kind_ == Kind::Task ? record_->taskTotal : record_->scopeTotal;
-    (void)target.FetchAdd<platform::MemoryOrder::Relaxed>(more);
+    (void)target.FetchAdd<platform::MemoryOrder::Release>(more);
     detail::MaybePumpUi();
 }
 

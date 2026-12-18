@@ -17,6 +17,7 @@
 8. **스레드 계약**: 가짜 presenter의 생성 gate에서 스플래시 스레드를 세운 채 `Hide` → gate 해제 → 교착 없이 끝나고 `release`가 한 번 불림(UE 1.4절 경쟁). 생성 실패 presenter → `State() == Failed`, Hide 정상. 여러 스레드 `SetText`와 Hide 겹침.
 8b. **이동 루프 step**(개정 10): 가짜 presenter의 `Wait`가 OS 이동 루프처럼 step 콜백만 되풀이해 부른다. step 안에서 `SetText`가 모델에 들어가 그려지고(소스 당기기는 바깥 루프와 같은 Step 코드다), `Hide`를 부르면 step이 닫기 요청을 돌려 루프가 끝나며 Hide가 돌아온다. `Suspend`도 step이 숨기기 요청을 돌리고, 이동 루프 안에서는 숨기지 않는다(루프가 끝난 뒤 바깥 루프가 숨긴다). `StartupModuleLoads`: 모듈 문구·잘림·바인딩 없으면 문구 없음.
 8a. **최소 표시 시간**: 주입 시계로 창이 뜬 뒤 1.9초에는 `CanHide()` 거짓, 2.0초에는 참, 최소 0이면 뜨자마자 참, 생성 실패면 참, `Starting` 동안 거짓.
+8c. **남은 수 문구**(개정 11): 단계 계수(`MakeStepCounter`)에 총량을 주고 일부 `Add`하면 소스 문구가 "<단계 문구> (<남은 수>)"이고, 큰 수는 자리 구분(원문 언어 "1,234"), 다 더하면 수가 빠진다. 계수를 만들기 전·계수를 놓은 뒤·다음 단계는 수가 없다.
 9. **대화상자 hook**: 등록·해제, 두 번째 등록 `AlreadyExists`, Show 전·Hide 뒤 `NotifySystemDialogOpening`이 아무 일 없음, 가짜 presenter에서 숨김 요청 기록.
 10. **창 연기 시험(Windows, 대화형 데스크톱만)**: `Sandbox --splash-self-test`(창을 띄우는 시험은 Sandbox 자체 시험에 둔다 — PlatformWindow 시험과 같은 관례). 실제 presenter로 `Show`(최소 표시 0)→`Shown`→`SetText`·`Suspend`·`Resume`→`Hide`를 세 번 되풀이한다(창 클래스 등록·해제 반복). 데스크톱 세션이 `Disconnected`이거나 창을 만들 수 없으면 NOT RUN(종료 코드 2). GDI·USER 객체 수 누수 검사는 플랫폼 조회 API가 생길 때(후속).
 11. **사람 확인**: `Sandbox --engine --window`에서 스플래시·막대·주 창 전환, `--no-splash`, 배율 100·150·200%, 다중 모니터, 시작 화면 끌기(끄는 중 문구·막대 갱신, 누른 채 시작이 끝나도 주 창이 뜸), 진행 문구(Sandbox 개발 빌드·Strata), 시작 중 다른 앱으로 옮기기, macOS Retina·다른 앱 전환, Strata(생기면) 작업 표시줄 진행.

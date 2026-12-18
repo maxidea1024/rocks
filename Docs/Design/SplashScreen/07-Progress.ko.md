@@ -21,8 +21,8 @@
 - 소스 poll(`StartupSplashSource` 역할, 스플래시 스레드):
   1. 자기 allocator와 cursor로 `Snapshot`을 당긴다.
   2. **비율** = 시작 작업의 자기 진행 `selfFraction`(ProgressReporting 7.2절 — 하위 작업을 섞지 않은 `S`)의 지금까지 최댓값이다(소스가 단조를 지킨다). 중계의 `D`는 하위 작업 합성을 포함하므로 쓰지 않는다 — 시작 작업에 누가 하위 작업을 붙여도 비율이 단계 밖으로 섞이지 않는다(시험 5). 시작 작업이 끝났거나 스냅샷에 없거나 hub가 닫혔으면 끝남·1.
-  3. **문구** = 시작 작업의 한 줄 문구— 가장 안쪽의 비어 있지 않은 구간 문구 → 작업 문구 → 기본 문구 "Loading…"(ProgressReporting 6.2절의 사슬과 달리 제목 "Starting <앱>"은 쓰지 않는다 — 앱 이름은 제목 칸에 이미 있다).
-  4. 문구는 소스를 만들 때 받은 `TextContextSnapshot`으로 `ResolveText`한다(원문 언어면 `TextContextSnapshot::Source()`, 무효 문맥은 InvalidArgument). 한 줄 최대 `kMaxSplashLineBytes`(512 B, UTF-8 경계에서 자름). 계수를 문구에 보이고 싶은 코드는 구간 문구에 직접 넣는다(구간 계수의 완료 수는 스냅샷에 없다).
+  3. **문구** = 시작 작업의 한 줄 문구— 가장 안쪽의 비어 있지 않은 구간 문구 → 작업 문구 → 기본 문구 "Loading…"(ProgressReporting 6.2절의 사슬과 달리 제목 "Starting <앱>"은 쓰지 않는다 — 앱 이름은 제목 칸에 이미 있다). 시작 작업 보기의 구간 계수 총량 `stepTotal`(ProgressReporting 6.4절)이 0보다 크고 남은 수 `stepTotal − stepDone`이 1 이상이면 문구 뒤에 남은 수를 붙인다: `SplashScreen.RemainingCount` "{Message} ({Remaining})"(UE `FShaderCompilingManager`의 "Compiling Shaders ({0})" — 남은 job 수, 개정 11). Remaining은 정수 인자라 문맥 언어로 자리 구분한다. 다 끝났으면(남은 수 0) 붙이지 않는다. 기본 문구에도 붙인다(구간 문구 없이 계수만 있을 때 — 지금 시작 단계는 모두 문구가 있어 방어용이다). 계수를 놓으면 같은 단계에서도 붙이지 않는다.
+  4. 문구는 소스를 만들 때 받은 `TextContextSnapshot`으로 `ResolveText`한다(원문 언어면 `TextContextSnapshot::Source()`, 무효 문맥은 InvalidArgument). 한 줄 최대 `kMaxSplashLineBytes`(512 B, UTF-8 경계에서 자름). 남은 수는 구간 계수가 있을 때 소스가 붙인다(3) — 계수를 쓰는 코드는 문구에 수를 넣지 않는다.
 - 소스는 비율·끝남·문구만 넘기고, 퍼센트 prefix와 99% 막기는 모델(`SplashModel`, SP1)이 한다.
 - 진행 문구 칸은 `"<percent>%  <문구>"`다. percent는 `floor(D × 100)`이고 시작 작업이 끝나기 전에는 99로 막는다(다 된 것처럼 보이고 멈추는 일을 막는다). UE의 도는 점은 두지 않는다(막대가 움직임을 보인다).
 
@@ -32,7 +32,7 @@ UE 에디터 스플래시처럼 `"<percent>%  <가장 안쪽 문구>"`로 지금
 
 | 호스트 | 단계 | 단계 안 세부 문구 |
 |---|---|---|
-| Sandbox | HostServices → Engine → (창 렌더면 Shaders) → FirstFrame | `StartPhase` 모듈마다 "Starting module X"(Engine `ModuleStartProgress`), 엔진 초기화 "Starting engine modules"·"Creating engine subsystems"·"Finishing engine startup" |
+| Sandbox | HostServices → Engine → (창 렌더면 Shaders) → FirstFrame | 셰이더 준비 동안 "Loading shaders (N)"(N = 남은 준비 job — 단계 계수, 개정 11), `StartPhase` 모듈마다 "Starting module X"(Engine `ModuleStartProgress`), 엔진 초기화 "Starting engine modules"·"Creating engine subsystems"·"Finishing engine startup" |
 | Strata | HostServices → Shaders → Content → FirstFrame | 이름으로 싣는 모듈마다 "Loading module X"(`StartupModuleLoads` — 그래픽 backend·셸·런타임·기능 모듈) |
 
 - **Strata 경계.** HostServices = 시작 화면 직후부터 그래픽 backend 고르기·등록까지, Shaders = `StandaloneShaderHost` 시작, Content = 이름으로 모듈 싣기(`StartupModuleLoads` 구간은 Content 단계 하나를 다 쓰고 끝날 때 단계를 채운다 — 셸 시작까지 Content에 넣으면 셸이 도는 동안 막대가 Content 끝에 멈춘다), FirstFrame = 셰이더 고정과 셸 시작(장치·주 창·기본 화면 만들기 — 셸이 여는 구간 문구가 보인다)부터 숨긴 주 창의 첫 그리기까지. 첫 그리기 뒤 넘기기 판정 `canHideSplash`의 첫 호출이 `MarkReady()`로 단계 시간을 닫는다(8.2절 — 비율은 그대로, 막대는 `Finish` 때 끝까지 간다). 넘기기 콜백(`hideSplash`)이 `Finish()` 뒤 `Hide()`한다(9.4절 4). 셸까지 가지 못하고 끝나면 `Finish(Abandoned)`. 넘기기 콜백은 성공·실패를 받지 않으므로 `MarkReady` 뒤의 넘기기는 Succeeded다(첫 그리기까지 갔다 — 보정 값이 유효하다), 그 전의 넘기기는 Abandoned다.

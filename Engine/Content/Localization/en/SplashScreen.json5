@@ -11,6 +11,10 @@
       "source": "Loading module {Module}",
       "note": "Startup progress line while the host loads one module by name. Module is the module name."
     },
+    "SplashScreen.RemainingCount": {
+      "source": "{Message} ({Remaining})",
+      "note": "Startup progress line with the number of jobs left in the current step, like 'Loading shaders (123)'. Message is the step or section line; Remaining is the number of unfinished jobs."
+    },
     "SplashScreen.StartupTaskTitle": {
       "source": "Starting {App}",
       "note": "Title of the startup progress task. App is the application name."

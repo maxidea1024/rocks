@@ -16,7 +16,7 @@ PG2 시험 파일: `Core/Source/Runtime/Progress/Tests/ProgressScopeTests.cpp`(3
 
 1. 연결 취소: 부모·자식·다단, 깊이 상한, 기본 부모 token, Source 쪽 조회도 사슬을 봄.
 2. `CheckCancelled`가 `Cancelled`를 돌려줌.
-3. 중첩 구간 비율: 3단 중첩, 가중치 다른 구간, 총량 0 범위, 남은 양 채움 — UE `FSlowTaskStack` 곱셈 합성과 같은 값(손 계산 표).
+3. 중첩 구간 비율: 3단 중첩, 가중치 다른 구간, 총량 0 범위, 남은 양 채움 — UE `FSlowTaskStack` 곱셈 합성과 같은 값(손 계산 테이블).
 4. 입력 검사: 음수·NaN 작업량, 총량 초과 `EnterStep`, 깊이 상한 — 값과 Warning 1회.
 5. 바인딩 없는 스레드의 구간은 아무 일도 안 하고 할당이 없다(할당 계수기).
 6. 바인딩: Primary 둘 → `AlreadyExists`, 스택 순서, Secondary 구간 무시, `ProgressBindingSuspend`, 끝난 작업 → `StaleHandle`, handle을 다른 스레드에서 `Finish`해도 바인딩이 남지 않음.
@@ -24,7 +24,7 @@ PG2 시험 파일: `Core/Source/Runtime/Progress/Tests/ProgressScopeTests.cpp`(3
 8. 구간 계수: 그 구간 몫만 채움, 구간이 끝난 뒤 `Add` 무시, 둘째 계수 → `AlreadyExists`.
 9. 하위 작업 합성: `selfWeight`·`weightInParent`, 끝난 하위 작업 1, 늦게 붙는 하위 작업에도 `D` 단조, 자기 보고 없는 부모의 `w₀ = 0`.
 10. 수명: `Finish` 없이 소멸 → `Abandoned` + Warning, 끝난 뒤 보고 no-op, `Shutdown` 뒤 handle·계수 no-op, 부모 끝 → 하위 `Abandoned`가 먼저 기록됨.
-11. 오류 코드 표(5.2절) 각 줄.
+11. 오류 코드 테이블(5.2절) 각 줄.
 12. 사건 기록: 두 소비자가 각자 cursor로 같은 사건을 받음, 고리 넘침 → `lostEvents`, 첫 호출 cursor 0.
 13. 취소: `RequestCancel` → 작업·하위 작업 token, `RequestCancelAllTopLevel`, 취소 불가 → `Unsupported`.
 14. UI 펌프 hook: 가짜 시계로 0.2 s 경계(직전·정확히·직후), 등록 스레드만 펌프, 펌프 안 재진입 없음.
@@ -46,3 +46,4 @@ PG2 시험 파일: `Core/Source/Runtime/Progress/Tests/ProgressScopeTests.cpp`(3
 30. 셰이더 취소: 시작 전 취소 → 모든 job `Cancelled`·워커 0·`Cancelled` 반환. 진행 중 묶음 취소(held hook이 취소하고 `Keep`) → 워커와 손자 프로세스가 끝남(`WaitForProcessExit`)·묶음 `Cancelled`·대기 묶음은 워커 없이 `Cancelled`·sink 합계 일치.
 31. `shader-compile --progress=jsonl`: 표준 출력 줄이 모두 JSONL v1(`v`·`e`)이고 begin "Compiling shaders"·count 모양 progress(`done` = `total`)·end succeeded, 결과 줄은 표준 오류. 취소 대기(hub `RequestCancelAllTopLevel` 뒤 실행) → 종료 코드 130·end cancelled.
 32. Sandbox: 창 엔진 실행(`--engine --window --graphics=opengl` — 쿠킹하지 않는 형식이라 공급자가 만든다)이 `Shaders` 시작 단계에 들어가 준비 진행 "N of N"(N > 0)을 남긴다.
+33. 구간 계수 수 보이기(개정 9): 구간 계수를 만들고 `Add`·`AddTotal`하면 스냅샷 `stepDone`·`stepTotal`이 따라간다(`done`·`total`은 작업 수준 계수가 없으니 0). 총량을 넘는 `Add`는 `stepTotal`로 잘린다. 다음 구간에 들어가거나 더 안쪽 구간이 발행되면 둘 다 0이다(안쪽 구간이 끝나 돌아와도 그 구간 번호가 아니면 0). 계수를 놓으면 같은 구간에서도 0. 작업 수준 계수가 함께 있으면 둘 다 0(`done`·`total`은 작업 계수).
