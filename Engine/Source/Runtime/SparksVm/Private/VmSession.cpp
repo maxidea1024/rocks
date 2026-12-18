@@ -516,7 +516,14 @@ Result<VmCallResult> VmSession::RunHookImpl(uint32 instance, BytecodeHookKind ki
         refArguments[at + 1] = refs[at];
     }
 
-    for (uint32 at = depth; at > 0; --at) {
+    // 한 hook 동안 이 instance의 격리가 정해지면(중첩 CallSync의 fault — 적용됐거나 미뤄졌거나)
+    // 사슬의 남은 hook과 Enable 후처리를 하지 않는다: 격리된 instance에서 사용자 코드가 더 돌거나
+    // 다시 켜지지 않는다(ScriptRuntime 33.9절 e10c-D6). teardown(Disable·Destroy)은 잇는다.
+    const bool stopsOnIsolation = !instances_[instance].isolated &&
+                                  kind != BytecodeHookKind::Disable &&
+                                  kind != BytecodeHookKind::Destroy;
+    bool chainStopped = false;
+    for (uint32 at = depth; at > 0 && !chainStopped; --at) {
         const BytecodeModule& bytecode = chainModules[at - 1]->Module();
         const BytecodeClass& entry = bytecode.classes[chainClasses[at - 1]];
         for (uint32 hook = entry.firstHook; hook < entry.firstHook + entry.hookCount; ++hook) {
@@ -679,6 +686,12 @@ Result<VmCallResult> VmSession::RunHookImpl(uint32 instance, BytecodeHookKind ki
 
                 return Result<VmCallResult>::Success(result);
             }
+
+            if (stopsOnIsolation &&
+                (instances_[instance].isolated || instances_[instance].isolatePending)) {
+                chainStopped = true;
+                break;
+            }
         }
     }
 
@@ -690,7 +703,7 @@ Result<VmCallResult> VmSession::RunHookImpl(uint32 instance, BytecodeHookKind ki
         suppressChanged_ = false;
     }
 
-    if (kind == BytecodeHookKind::Enable) {
+    if (kind == BytecodeHookKind::Enable && !chainStopped) {
         instances_[instance].enabled = true;
         instances_[instance].enabledOnce = true;
         for (Connection& connection : connections_) {
@@ -815,6 +828,110 @@ Result<VmCallResult> VmSession::Call(uint32 instance, const VmLinkedModule& modu
 
     return Enter(instance, module, function, scalars,
                  Span<const uint64>(refArguments, refs.Size() + 1), buffers);
+}
+
+Result<VmSyncResult> VmSession::CallSync(uint32 instance, const VmLinkedModule& module,
+                                         uint32 function, Span<const uint64> scalars,
+                                         Span<const uint64> refs,
+                                         Span<VmBuffer* const> buffers) noexcept {
+    using Out = Result<VmSyncResult>;
+    // 거부는 VM을 돌리지 않고 진입 기록도 바꾸지 않는다(33.9절 e10c-D3).
+    if (closed_ || instance >= instances_.Size() || !instances_[instance].attached ||
+        refs.Size() + 1 > VmSessionMaxRefArguments ||
+        function >= module.Module().functions.Size()) {
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const BytecodeFunction& shape = module.Module().functions[function];
+    if (scalars.Size() != shape.parameters[0] || refs.Size() + 1 != shape.parameters[1] ||
+        buffers.Size() != shape.parameters[2] || shape.awaitCount != 0 ||
+        shape.returnSlots > VmSyncMaxReturnSlots) {
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const bool nested = execution_.running_;
+    VmSyncResult out;
+    const Instance& target = instances_[instance];
+    if (target.isolated || target.isolatePending) {
+        if (!nested) {
+            BeginEntry(); // 앞 진입의 기록·반환 값을 남기지 않는다(Call과 같다)
+            execution_.ReleaseReturned();
+            execution_.returned_.Clear();
+        }
+
+        out.call.skipped = true;
+        return Out::Success(out);
+    }
+
+    uint64 refArguments[VmSessionMaxRefArguments] = {};
+    refArguments[0] = target.handle;
+    for (usize at = 0; at < refs.Size(); ++at) {
+        refArguments[at + 1] = refs[at];
+    }
+
+    const Span<const uint64> allRefs(refArguments, refs.Size() + 1);
+    Result<VmCallResult> called = Result<VmCallResult>::Failure(ErrorCode::InvalidArgument);
+    if (nested) {
+        // 중첩 진입(e10c-D5): 진입 기록·조각 끝·전달은 부른 조각의 것이다. host 호출의 Viewer는
+        // 중첩 동안 이 instance다.
+        const uint32 outerInstance = currentInstance_;
+        currentInstance_ = instance;
+        called = execution_.CallNested(module, function, scalars, allRefs, buffers);
+        currentInstance_ = outerInstance;
+        if (called && called.Value().outcome == VmOutcome::Faulted) {
+            NoteFault(instance, called.Value(), true);
+        }
+    } else {
+        called = Enter(instance, module, function, scalars, allRefs, buffers);
+    }
+
+    if (!called) {
+        return Out::Failure(called.Error());
+    }
+
+    out.call = called.Value();
+    out.bank = shape.returnBank;
+    if (out.call.outcome == VmOutcome::Returned) {
+        // 반환 값을 결과로 옮긴다(Buf는 참조째 — 실행 문맥의 반환 자리에는 남기지 않는다).
+        const bool bufferReturn = shape.returnBank == static_cast<uint8>(BytecodeBank::Buf);
+        const usize count =
+            bufferReturn ? execution_.returnedBuffers_.Size() : execution_.returned_.Size();
+        // verifier가 반환 slot을 VmSyncMaxReturnSlots 이하로 묶으므로 닿지 않는다(verifier 위반
+        // 방어 — VM을 돌린 뒤의 거부라 e10c-D3의 거부와 다르다).
+        if (count > VmSyncMaxReturnSlots) {
+            execution_.ReleaseReturned();
+            execution_.returned_.Clear();
+            return Out::Failure(ErrorCode::InvalidArgument);
+        }
+
+        for (usize at = 0; at < count; ++at) {
+            if (bufferReturn) {
+                out.buffers[at] = execution_.returnedBuffers_[at];
+            } else {
+                out.values[at] = execution_.returned_[at];
+            }
+        }
+
+        out.slots = static_cast<uint32>(count);
+        if (bufferReturn) {
+            execution_.returnedBuffers_.Clear(); // 참조는 out이 쥔다
+        }
+    }
+
+    execution_.ReleaseReturned();
+    execution_.returned_.Clear();
+    return Out::Success(out);
+}
+
+void VmSession::ReleaseSyncResult(VmSyncResult& result) noexcept {
+    if (result.bank == static_cast<uint32>(BytecodeBank::Buf)) {
+        for (uint32 at = 0; at < result.slots; ++at) {
+            execution_.Release(result.buffers[at]);
+            result.buffers[at] = nullptr;
+        }
+    }
+
+    result.slots = 0;
 }
 
 Result<VmCallResult> VmSession::CallFunction(const VmLinkedModule& module, uint32 function,
@@ -949,6 +1066,11 @@ Result<void> VmSession::Detach(uint32 instance) noexcept {
     ReleaseFields(entry);
     static_cast<void>(byHandle_.Erase(entry.handle));
     entry.attached = false;
+    if (entry.isolatePending) {
+        entry.isolatePending = false; // 뗀 instance는 격리할 것이 없다(e10c-D6)
+        --pendingIsolations_;
+    }
+
     if (entry.pendingDestroy) {
         --pendingInstances_; // 마커는 남긴다(번호 재사용 때 새 instance가 덮는다)
     }
@@ -1551,7 +1673,31 @@ void VmSession::NoteFault(uint32 instance, const VmCallResult& result, bool coun
     if (entry.faultCount >= IsolationFaults) {
         const uint64 oldest = entry.faultFrames[entry.faultCount % IsolationFaults];
         if (activeFrame_ - oldest <= IsolationWindowFrames) {
-            Isolate(instance);
+            // 실행 중(중첩 동기 호출의 fault)이면 바깥 frame이 같은 instance를 쓰고 있을 수 있다:
+            // 표시만 하고 맨 바깥 실행이 끝난 뒤 격리한다(33.9절 e10c-D6).
+            if (!execution_.running_) {
+                Isolate(instance);
+            } else if (!entry.isolatePending) {
+                entry.isolatePending = true;
+                ++pendingIsolations_;
+            }
+        }
+    }
+}
+
+void VmSession::SettlePendingIsolations() noexcept {
+    if (pendingIsolations_ == 0 || execution_.running_) {
+        return;
+    }
+
+    pendingIsolations_ = 0;
+    for (uint32 at = 0; at < instances_.Size(); ++at) {
+        Instance& entry = instances_[at];
+        if (entry.isolatePending) {
+            entry.isolatePending = false;
+            if (entry.attached) {
+                Isolate(at);
+            }
         }
     }
 }

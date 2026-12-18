@@ -85,7 +85,9 @@ using EditorPrepareLauncher = platform::ThreadStatus (*)(
 // 원천 설정이다(모두 빌림 — lock을 뺀 칸은 원천보다 오래 산다). Thread 방식이면 allocator·
 // files·로그 sink·clock은 두 스레드의 동시 호출을 받아야 하고(SystemAllocator·
 // PhysicalFileSystem은 받는다), hooks·processors(와 처리기 인스턴스)·scheduler·scratch는 원천만
-// 쓰는 것이어야 한다(셸 집합·셸 쿠킹과 같이 쓰지 않는다 — 22.4.2 2).
+// 쓰는 것이어야 한다(셸 집합·셸 쿠킹과 같이 쓰지 않는다 — 22.4.2 2). 원천 안에서는 processors의
+// Find와 처리기의 ClassifyCookDependency를 준비 스레드(대상 계산)와 원천 소유 스레드(Begin의 준비
+// 폐포)가 동시에 부른다(AssetSystem 10.2절 "IG1c1 개정" — 처리기는 가변 상태를 쓰지 않는다).
 struct EditorAssetSourceConfig {
     TypeRegistry* types = nullptr;
     // 원천 패키지 집합의 Name 칸 pool이다(필수 — 셸의 이름 pool. 원천 집합의 Name은 쿠킹 때

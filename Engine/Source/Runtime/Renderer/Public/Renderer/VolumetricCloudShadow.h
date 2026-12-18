@@ -37,13 +37,16 @@ inline constexpr uint32 VolumetricCloudShadowMaxLights = 2;
 // 쓴다.
 inline constexpr uint32 VolumetricCloudSkyAoSlot = VolumetricCloudShadowMaxLights;
 inline constexpr uint32 VolumetricCloudMapSlots = VolumetricCloudShadowMaxLights + 1;
-// 정점 경로 표지(44.5d절 VC4b3b — 상수 cloudShadowLights.w의 비트, 셰이더
+// 정점 경로 마커(44.5d절 VC4b3b — 상수 cloudShadowLights.w의 비트, 셰이더
 // Fog/VolumetricCloudShadowSample.rsh의 CloudShadowVertex…Bit와 같은 값)다.
 inline constexpr uint32 CloudShadowVertexTranslucent = 1u;
 inline constexpr uint32 CloudShadowVertexWater = 2u;
 // 1/2 추적의 배율과 오프셋 주기(UE :1797–1803 — frame mod 4)다.
 inline constexpr uint32 VolumetricCloudShadowHalfTracingScale = 2;
 inline constexpr uint32 VolumetricCloudShadowFrameCycle = 4;
+// capture view(ViewState 없음)의 맵 frame 번호다(UE Status 0 — 오프셋 (0, 0), 44.5f절 VC6c2 리뷰
+// 반영).
+inline constexpr uint64 VolumetricCloudCaptureShadowFrameIndex = 0;
 
 // 광원 하나의 맵 공간이다. 위치는 world cm, 방향은 광원이 나아가는 단위 방향(UE GetDirection —
 // RenderLightDesc::direction의 반대)이다. 행렬은 world → 광원 clip(UE ReversedZOrtho — near z 1·

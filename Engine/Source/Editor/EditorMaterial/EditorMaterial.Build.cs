@@ -22,12 +22,13 @@ public sealed class EditorMaterial : EngineModuleRules
     // pre-save hook) and the command sets. EditorBackend: graph editing sessions and the pre-save hook arguments. GraphView: the graph
     // canvas and its session model. AssetDatabase: the editor package set. AssetCooker: the dependency opener of the reference sync.
     // MaterialCook: the node catalog and the reference sync. Material, MaterialSchema, NodeGraph: the material type and its graph.
+    // NodeGraphTools: the fragment JSON context of the canvas clipboard.
     // ToolElements, UiFramework, UiCore: the dock area and the tab labels. TextLayout: the wrapped viewport hint. Localization: the
     // tab and kind names.
     protected override string[] PrivateDependencies =>
     [
         "ObjectRuntime", "ModuleLoader", "EditorShellApi", "EditorFramework", "EditorBackend", "GraphView", "AssetDatabase",
-        "AssetCooker", "MaterialCook", "Material", "MaterialSchema", "NodeGraph", "ToolElements", "UiFramework", "UiCore", "TextLayout",
+        "AssetCooker", "MaterialCook", "Material", "MaterialSchema", "NodeGraph", "NodeGraphTools", "ToolElements", "UiFramework", "UiCore", "TextLayout",
         "Localization"
     ];
 }

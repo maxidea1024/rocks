@@ -3,7 +3,8 @@
 #include <StateTree/StateTreeInstanceData.h>
 
 // StateTree 에셋·template 시험이다(Docs/Design/StateTree 3.10절, SR1a): 같은 에셋의 template
-// 결정성(패키지 왕복 뒤 포함), instance data 전역 자리 만들기·소멸, 에디터 패키지 왕복.
+// 결정성(패키지 왕복 뒤 포함), instance data Initialize(template만 쥔다 — SRD25), 에디터 패키지
+// 왕복.
 namespace rocks::test {
 
 namespace state_tree_asset_tests_file {
@@ -109,7 +110,7 @@ bool SameNode(const StateTreeRuntimeNode& a, const StateTreeRuntimeNode& b) noex
            a.InstanceTemplateIndex() == b.InstanceTemplateIndex();
 }
 
-// 두 template의 번호·표·기본값 형식이 같은가.
+// 두 template의 번호·테이블·기본값 형식이 같은가.
 bool SameTemplates(const StateTreeTemplate& a, const StateTreeTemplate& b) noexcept {
     if (a.States().Size() != b.States().Size() ||
         a.Transitions().Size() != b.Transitions().Size() ||
@@ -172,7 +173,7 @@ TEST(StateTreeCompile_Deterministic) {
     REQUIRE(first && second);
     CHECK(first.Value().Get() != second.Value().Get());
     CHECK(SameTemplates(*first.Value(), *second.Value()));
-    // 이름 표가 같은 번호를 준다.
+    // 이름 테이블이 같은 번호를 준다.
     const StateTreeTemplate& templ = *first.Value();
     for (usize index = 0; index < templ.NodeCount(); ++index) {
         CHECK(second.Value()->FindNode(templ.Node(index).NodeId()).value == index);
@@ -198,7 +199,7 @@ TEST(StateTreeCompile_Deterministic) {
     CHECK(SameTemplates(*first.Value(), *reloaded.Value()));
 }
 
-TEST(StateTreeInstanceData_GlobalSlots) {
+TEST(StateTreeInstanceData_InitializeHoldsTemplate) {
     state_tree_test::TreeLogs logs;
     LogInstallScope installed(logs.logs);
     state_tree_test::TreeScene scene;
@@ -210,49 +211,22 @@ TEST(StateTreeInstanceData_GlobalSlots) {
     const SharedPtr<const StateTreeTemplate> templ = built.Value();
     REQUIRE(templ->GlobalInstanceDataNum() == 2);
     const StateTreeDataHandle evaluatorSlot = templ->Node(1).InstanceDataHandle();
-    const StateTreeDataHandle globalSlot = templ->Node(2).InstanceDataHandle();
 
+    // SRD25: Initialize는 template만 쥔다 — 전역 자리는 Start가 만든다(StateTreeExec_StartStop).
     state_tree_test::TreeLiveAllocator allocator(scene.env.allocator);
     {
         StateTreeInstanceData data(allocator);
         REQUIRE(data.Initialize(templ));
         CHECK(data.Template() == templ.Get());
-        CHECK(data.GlobalSlotCount() == 2);
-        CHECK(data.TypeOf(evaluatorSlot) == GeneratedType<TestTaskInstanceData>::Id());
-        auto* evaluatorValue = static_cast<TestTaskInstanceData*>(data.GetMutable(evaluatorSlot));
-        auto* globalValue = static_cast<TestTaskInstanceData*>(data.GetMutable(globalSlot));
-        REQUIRE(evaluatorValue != nullptr && globalValue != nullptr);
-        CHECK(evaluatorValue->value == EvaluatorValue && globalValue->value == GlobalTaskValue);
-        // 자리는 기본값의 사본이다.
-        evaluatorValue->value = 42;
-        CHECK(
-            static_cast<const TestTaskInstanceData*>(templ->InstanceTemplates()[0].Data())->value ==
-            EvaluatorValue);
-        // SR1a는 전역 자리만 둔다(다른 종류·범위 밖은 null).
-        CHECK(data.GetMutable(templ->Node(3).InstanceDataHandle()) == nullptr);
-        CHECK(data.GetMutable(StateTreeDataHandle{}) == nullptr);
-        CHECK(data.TypeOf(StateTreeDataHandle{}) == TypeId{});
-        CHECK(allocator.live > 0);
+        CHECK(data.GlobalSlotCount() == 0 && data.ActiveSlotCount() == 0);
+        CHECK(data.GetMutable(evaluatorSlot) == nullptr);
+        CHECK(data.TypeOf(evaluatorSlot) == TypeId{});
+        CHECK(data.ExecutionState().treeRunStatus == StateTreeRunStatus::Unset);
+        CHECK(data.ExecutionState().lastTickStatus == StateTreeRunStatus::Failed);
+        CHECK(!data.ExecutionState().hasFrame);
+        CHECK(allocator.attempts == 0 && allocator.live == 0);
         data.Reset();
-        CHECK(data.GlobalSlotCount() == 0 && data.Template() == nullptr);
-        CHECK(allocator.live == 0);
-        // 다시 만들 수 있고 소멸자가 놓는다.
-        REQUIRE(data.Initialize(templ));
-        CHECK(data.GlobalSlotCount() == 2);
-    }
-
-    CHECK(allocator.live == 0);
-    const uint64 needed = allocator.attempts / 2;
-
-    // 어느 할당이 실패해도 만든 자리를 소멸하고 빈 상태로 남는다.
-    for (uint64 attempt = 1; attempt <= needed; ++attempt) {
-        StateTreeInstanceData data(allocator);
-        allocator.FailFrom(attempt);
-        auto made = data.Initialize(templ);
-        CHECK(!made);
-        CHECK(data.GlobalSlotCount() == 0 && data.Template() == nullptr);
-        allocator.FailFrom(0);
-        CHECK(allocator.live == 0);
+        CHECK(data.Template() == nullptr);
     }
 
     StateTreeInstanceData empty(allocator);

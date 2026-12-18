@@ -9,11 +9,12 @@
 #include <Cloth/ClothCollisionData.h>
 #include <Cloth/ClothSolver.h>
 #include "../Private/ClothSolverInternal.h"
+#include "../Private/ClothSolverTestAccess.h"
 
-// 천 solver CX6b1 자기 충돌 구 시험이다(Docs/Design/ClothSimulation 12.3.8절): 칸 번호·해시, 켜짐,
-// 쌍 차례 golden(UE 사슬 차례 독립 모사 — 해시 충돌 버킷 포함), 좁은 시험, 적용 golden(numpy
-// float32 모사 — Gauss-Seidel 차례·성분 나눗셈), 경계, init의 x, 충돌 규칙 뒤 자리, 진행·결정성,
-// 할당 실패.
+// 천 solver CX6b1 자기 충돌 구 시험이다(Docs/Design/ClothSimulation 12.3.9절): 칸 번호·해시, 켜짐
+// (D² underflow·k NaN 포함), 쌍 차례 golden(UE 사슬 차례 독립 모사 — 해시 충돌 버킷 포함), 좁은
+// 시험, 적용 golden(numpy float32 모사 — Gauss-Seidel 차례·성분 나눗셈), 경계, init의 x, 충돌
+// 규칙 뒤 자리, 진행(격자·접힌 두 층·LOD)·결정성·쌍 수, 할당 실패.
 using namespace rocks;
 namespace cloth_self_collision_sphere_tests_file {
 
@@ -24,6 +25,10 @@ constexpr float SphereTestDelta = 1.0f / 60.0f;
 constexpr float SphereTestFree = 1000.0f;
 // INT32_MIN >> 1(범위 밖·NaN 칸)이다.
 constexpr int32 SphereTestOutOfRangeCell = -1073741824;
+// D² = (2R)²가 float에서 0으로 underflow하는 반경이다(D는 0이 아니다).
+constexpr float SphereTestTinyRadius = 1.0e-30f;
+// 항목 300개 격자(20 × 15, 간격 1.5, R = 1)에서 독립 모사가 찾은 쌍 수다(후보 — 거리 무관).
+constexpr usize SphereTestManyEntriesPairCount = 2016;
 
 Vec3 SphereTestBits(uint32 x, uint32 y, uint32 z) noexcept {
     return Vec3(platform::BitCast<float>(x), platform::BitCast<float>(y),
@@ -171,9 +176,8 @@ const float SphereTestApplyInverseMasses[] = {1.0f, 0.5f, 2.0f};
 const int32 SphereTestApplyVertices[] = {0, 1, 2};
 constexpr float SphereTestApplyStiffness = 0.7f;
 
-// 정사각 격자 천이다(columns × rows 정점, 간격 spacing, z = 0 평면).
-bool SphereTestGridCloth(ClothingData& data, Allocator& allocator, uint32 columns, uint32 rows,
-                         float spacing) noexcept {
+// 구속·공기·감쇠를 끄고 자기 충돌 구(R = 1)를 켠 천 설정이다.
+void SphereTestConfig(ClothingData& data) noexcept {
     data.config.dampingCoefficient = 0.0f;
     data.config.edgeStiffnessWeighted = ClothWeightedValue{0.0f, 0.0f};
     data.config.bendingStiffnessWeighted = ClothWeightedValue{0.0f, 0.0f};
@@ -183,22 +187,31 @@ bool SphereTestGridCloth(ClothingData& data, Allocator& allocator, uint32 column
     data.config.lift = ClothWeightedValue{0.0f, 0.0f};
     data.config.useSelfCollisionSpheres = true;
     data.config.selfCollisionSphereRadius = 1.0f;
-    if (!data.usedBoneIndices.TryPushBack(0)) {
-        return false;
-    }
+}
 
+// 빈 LOD(MaxDistance map 하나)를 더한 sim 메시다. 할당 실패면 nullptr이다.
+ClothSimMesh* SphereTestAddLod(ClothingData& data, Allocator& allocator) noexcept {
+    ClothSimMesh* mesh = nullptr;
     auto lod = data.lods.TryEmplaceBack(allocator);
-    if (!lod) {
-        return false;
+    if (lod) {
+        ClothSimMesh& sim = lod.Value()->simMesh;
+        auto distances = sim.weightMaps.TryEmplaceBack(allocator);
+        if (distances) {
+            distances.Value()->target = ClothWeightTarget::MaxDistance;
+            mesh = &sim;
+        }
     }
 
-    ClothSimMesh& mesh = lod.Value()->simMesh;
-    auto distances = mesh.weightMaps.TryEmplaceBack(allocator);
-    if (!distances) {
-        return false;
-    }
+    return mesh;
+}
 
-    distances.Value()->target = ClothWeightTarget::MaxDistance;
+// 메시에 격자 하나(columns × rows 정점, 간격 spacing, 높이 z)를 더한다. inSet이면 정점을 자기 충돌
+// 집합에 넣는다.
+bool SphereTestAddGrid(ClothSimMesh& mesh, uint32 columns, uint32 rows, float spacing, float z,
+                       bool inSet) noexcept {
+    const uint32 base = static_cast<uint32>(mesh.positions.Size());
+    Array<float>& distances = mesh.weightMaps[0].values;
+    bool added = true;
     for (uint32 row = 0; row < rows; ++row) {
         for (uint32 column = 0; column < columns; ++column) {
             ClothVertexBones bones;
@@ -206,30 +219,36 @@ bool SphereTestGridCloth(ClothingData& data, Allocator& allocator, uint32 column
             bones.boneIndices[0] = 0;
             bones.boneWeights[0] = 1.0f;
             const Vec3 position(static_cast<float>(column) * spacing,
-                                static_cast<float>(row) * spacing, 0.0f);
-            if (!mesh.positions.TryPushBack(position) ||
-                !mesh.normals.TryPushBack(Vec3(0.0f, 0.0f, 1.0f)) ||
-                !mesh.boneData.TryPushBack(bones) ||
-                !distances.Value()->values.TryPushBack(SphereTestFree) ||
-                !mesh.selfCollisionVertices.TryPushBack(
-                    static_cast<int32>(row * columns + column))) {
-                return false;
-            }
+                                static_cast<float>(row) * spacing, z);
+            added = added && mesh.positions.TryPushBack(position).IsOk() &&
+                    mesh.normals.TryPushBack(Vec3(0.0f, 0.0f, 1.0f)).IsOk() &&
+                    mesh.boneData.TryPushBack(bones).IsOk() &&
+                    distances.TryPushBack(SphereTestFree).IsOk() &&
+                    (!inSet || mesh.selfCollisionVertices
+                                   .TryPushBack(static_cast<int32>(base + row * columns + column))
+                                   .IsOk());
         }
     }
 
     for (uint32 row = 0; row + 1 < rows; ++row) {
         for (uint32 column = 0; column + 1 < columns; ++column) {
-            const uint32 corner = row * columns + column;
+            const uint32 corner = base + row * columns + column;
             const uint32 quad[] = {corner,           corner + 1, corner + columns,
                                    corner + columns, corner + 1, corner + columns + 1};
-            if (!mesh.indices.TryAppend(Span<const uint32>(quad, 6))) {
-                return false;
-            }
+            added = added && mesh.indices.TryAppend(Span<const uint32>(quad, 6)).IsOk();
         }
     }
 
-    return true;
+    return added;
+}
+
+// 정사각 격자 천이다(columns × rows 정점, 간격 spacing, z = 0 평면, 모든 정점이 집합).
+bool SphereTestGridCloth(ClothingData& data, Allocator& allocator, uint32 columns, uint32 rows,
+                         float spacing) noexcept {
+    SphereTestConfig(data);
+    ClothSimMesh* mesh =
+        data.usedBoneIndices.TryPushBack(0).IsOk() ? SphereTestAddLod(data, allocator) : nullptr;
+    return mesh != nullptr && SphereTestAddGrid(*mesh, columns, rows, spacing, 0.0f, true);
 }
 
 ClothSolverFrame SphereTestFrame(const Mat4* bones) noexcept {
@@ -373,6 +392,14 @@ TEST(ClothSelfCollisionSphere_PairOrder) {
     REQUIRE(cloth_solver::InitSelfCollisionSpheres(direct.state, spheres, 1.0f));
     CHECK(spheres.pairs.Size() == 24);
     spheres.radius = 0.0f;
+    REQUIRE(cloth_solver::InitSelfCollisionSpheres(direct.state, spheres, 1.0f));
+    CHECK(spheres.pairs.Size() == 0);
+
+    // D는 0이 아니어도 D²가 0으로 underflow하면 찾지 않는다(개정 85).
+    spheres.radius = SphereTestTinyRadius;
+    const float tinyDiameter = 2.0f * spheres.radius;
+    CHECK(tinyDiameter != 0.0f);
+    CHECK(tinyDiameter * tinyDiameter == 0.0f);
     REQUIRE(cloth_solver::InitSelfCollisionSpheres(direct.state, spheres, 1.0f));
     CHECK(spheres.pairs.Size() == 0);
 }
@@ -530,8 +557,9 @@ TEST(ClothSelfCollisionSphere_AfterCollision) {
     }
 }
 
-// 12.3.8절 진행: 겹친 격자(간격 1, 지름 2)는 벌어지고, 꺼진 갈래(설정 끔·useSelfCollisions·강성 0·
-// 음수·반경 0·음수·빈 집합)는 구 없는 천과 bit가 같다. 같은 입력 두 solver는 같은 bit다.
+// 12.3.9절 진행: 겹친 격자(간격 1, 지름 2)는 벌어지고, 꺼진 갈래(설정 끔·useSelfCollisions·강성 0·
+// 음수·반경 0·음수·D² underflow·빈 집합)는 구 없는 천과 bit가 같다. 같은 입력 두 solver는 같은
+// bit다.
 TEST(ClothSelfCollisionSphere_Progress) {
     SystemAllocator allocator;
     constexpr uint32 stepCount = 10;
@@ -555,7 +583,7 @@ TEST(ClothSelfCollisionSphere_Progress) {
     const Vec3 baselineGap = baseline[5] - baseline[4];
     CHECK(baselineGap.x == 1.0f);
 
-    for (uint32 variant = 0; variant < 6; ++variant) {
+    for (uint32 variant = 0; variant < 7; ++variant) {
         ClothingData off(allocator);
         REQUIRE(SphereTestGridCloth(off, allocator, 3, 3, 1.0f));
         if (variant == 0) {
@@ -568,6 +596,8 @@ TEST(ClothSelfCollisionSphere_Progress) {
             off.config.selfCollisionSphereRadius = 0.0f;
         } else if (variant == 4) {
             off.config.selfCollisionSphereRadius = -1.0f;
+        } else if (variant == 5) {
+            off.config.selfCollisionSphereRadius = SphereTestTinyRadius;
         } else {
             off.lods[0].simMesh.selfCollisionVertices.Clear();
         }
@@ -578,12 +608,25 @@ TEST(ClothSelfCollisionSphere_Progress) {
     }
 }
 
-// 12.3.5절: 항목 300개(UE 병렬 문턱 256 위)도 단일 스레드 차례라 두 번 돌려 같은 bit다.
+// 12.3.5절: 항목 300개(UE 병렬 문턱 256 위)도 단일 스레드 차례라 두 번 돌려 같은 bit다. 첫 Step의
+// 쌍 수는 독립 모사(UE 사슬 차례) 값과 같다.
 TEST(ClothSelfCollisionSphere_ManyEntriesDeterministic) {
     SystemAllocator allocator;
     ClothingData data(allocator);
     REQUIRE(SphereTestGridCloth(data, allocator, 20, 15, 1.5f));
     REQUIRE(data.lods[0].simMesh.selfCollisionVertices.Size() == 300);
+    {
+        const Mat4 bones[] = {Mat4::Identity()};
+        const ClothSolverFrame frame = SphereTestFrame(bones);
+        ClothSolver solver(allocator);
+        REQUIRE(solver.AddCloth(data, frame));
+        REQUIRE(solver.SetActiveLod(0, 0));
+        REQUIRE(solver.Step(frame));
+        const ClothSolverState& state = ClothSolverTestAccess::State(solver);
+        CHECK(state.cloths[0].lods[0].selfCollisionSpheres.pairs.Size() ==
+              SphereTestManyEntriesPairCount * 2);
+    }
+
     Array<Vec3> first(allocator);
     REQUIRE(SphereTestRun(allocator, data, 3, first));
     Array<Vec3> second(allocator);
@@ -596,6 +639,106 @@ TEST(ClothSelfCollisionSphere_ManyEntriesDeterministic) {
     Array<Vec3> baseline(allocator);
     REQUIRE(SphereTestRun(allocator, off, 3, baseline));
     CHECK(!SphereTestSameSpan(first.View(), baseline.View()));
+}
+
+// 12.3.2절: k NaN은 1이다(UE FMath::Clamp — 직접 만든 설정, 로드 검증은 NaN을 막는다). 같은 substep
+// 진행이 k = 1과 같은 bit다.
+TEST(ClothSelfCollisionSphere_NanStiffnessIsOne) {
+    SystemAllocator allocator;
+    const float stiffnesses[] = {platform::PlatformMath::QuietNaN<float>(), 1.0f};
+    Array<Vec3> results[2] = {Array<Vec3>(allocator), Array<Vec3>(allocator)};
+    for (usize run = 0; run < 2; ++run) {
+        ClothingData data(allocator);
+        SphereTestDirect direct(allocator, data);
+        REQUIRE(direct.Init(allocator, Span<const Vec3>(SphereTestApplyPositions, 3),
+                            Span<const float>(SphereTestApplyInverseMasses, 3),
+                            Span<const int32>(SphereTestApplyVertices, 3)));
+        data.config.selfCollisionSphereStiffness = stiffnesses[run];
+        // 직접 만든 천의 실행 중 설정은 데이터 설정이다(13.6.1절).
+        direct.cloth.config = data.config;
+        REQUIRE(cloth_solver::AdvanceOneTimeStep(direct.state, direct.cloth, direct.cloth.lods[0],
+                                                 SphereTestDelta, 1));
+        REQUIRE(direct.Spheres().pairs.Size() == 6);
+        REQUIRE(results[run].TryAppend(direct.state.x.View()));
+    }
+
+    CHECK(SphereTestSameSpan(results[0].View(), results[1].View()));
+    CHECK(!SphereTestSameVec(results[1][0], SphereTestApplyPositions[0]));
+}
+
+// 12.3.9절 진행: 접힌 천(층 안 간격 3 > D라 층 안 쌍은 겹치지 않고, 두 층이 z로 0.5 — D = 2보다
+// 가깝게 겹침)에서 두 층 사이 z 거리가 D 쪽으로 벌어진다. 구 없는 천은 0.5 그대로다(중력 0).
+TEST(ClothSelfCollisionSphere_FoldedLayers) {
+    SystemAllocator allocator;
+    constexpr float layerGap = 0.5f;
+    constexpr uint32 layerVertices = 9;
+    Array<Vec3> results[2] = {Array<Vec3>(allocator), Array<Vec3>(allocator)};
+    for (usize run = 0; run < 2; ++run) {
+        ClothingData data(allocator);
+        SphereTestConfig(data);
+        data.config.useSelfCollisionSpheres = run == 0;
+        REQUIRE(data.usedBoneIndices.TryPushBack(0));
+        ClothSimMesh* mesh = SphereTestAddLod(data, allocator);
+        REQUIRE(mesh != nullptr);
+        REQUIRE(SphereTestAddGrid(*mesh, 3, 3, 3.0f, 0.0f, true));
+        REQUIRE(SphereTestAddGrid(*mesh, 3, 3, 3.0f, layerGap, true));
+        const Mat4 bones[] = {Mat4::Identity()};
+        ClothSolverFrame frame = SphereTestFrame(bones);
+        frame.gravity = Vec3(0.0f, 0.0f, 0.0f);
+        ClothSolver solver(allocator);
+        REQUIRE(solver.AddCloth(data, frame));
+        REQUIRE(solver.SetActiveLod(0, 0));
+        // 한 Step 뒤다(감쇠 0이라 벌어진 속도가 남아 다음 Step부터는 D를 지나 계속 멀어진다).
+        REQUIRE(solver.Step(frame));
+        REQUIRE(results[run].TryAppend(solver.Positions(0)));
+    }
+
+    for (uint32 i = 0; i < layerVertices; ++i) {
+        const float pushed = results[0][layerVertices + i].z - results[0][i].z;
+        const float plain = results[1][layerVertices + i].z - results[1][i].z;
+        CHECK(pushed > 1.9f);
+        CHECK(pushed < 2.1f);
+        CHECK(plain == layerGap);
+    }
+}
+
+// 12.3.9절 LOD: 구 자료는 LOD 칸이다. LOD 1에만 집합이 있는 천은 LOD 0 진행이 구 없는 천과 같은
+// bit이고, LOD 1로 바꾼 뒤 첫 진행부터 LOD 1에 쌍이 생긴다.
+TEST(ClothSelfCollisionSphere_LodSets) {
+    SystemAllocator allocator;
+    constexpr uint32 stepCount = 5;
+    ClothingData data(allocator);
+    SphereTestConfig(data);
+    REQUIRE(data.usedBoneIndices.TryPushBack(0));
+    ClothSimMesh* lod0 = SphereTestAddLod(data, allocator);
+    REQUIRE(lod0 != nullptr);
+    REQUIRE(SphereTestAddGrid(*lod0, 3, 3, 1.0f, 0.0f, false));
+    ClothSimMesh* lod1 = SphereTestAddLod(data, allocator);
+    REQUIRE(lod1 != nullptr);
+    REQUIRE(SphereTestAddGrid(*lod1, 3, 3, 1.0f, 0.0f, true));
+    ClothingData plainData(allocator);
+    REQUIRE(SphereTestGridCloth(plainData, allocator, 3, 3, 1.0f));
+    plainData.config.useSelfCollisionSpheres = false;
+    Array<Vec3> plain(allocator);
+    REQUIRE(SphereTestRun(allocator, plainData, stepCount, plain));
+
+    const Mat4 bones[] = {Mat4::Identity()};
+    const ClothSolverFrame frame = SphereTestFrame(bones);
+    ClothSolver solver(allocator);
+    REQUIRE(solver.AddCloth(data, frame));
+    REQUIRE(solver.SetActiveLod(0, 0));
+    for (uint32 step = 0; step < stepCount; ++step) {
+        REQUIRE(solver.Step(frame));
+    }
+
+    CHECK(SphereTestSameSpan(solver.Positions(0), plain.View()));
+    const ClothSolverState& state = ClothSolverTestAccess::State(solver);
+    REQUIRE(state.cloths[0].lods.Size() == 2);
+    CHECK(!state.cloths[0].lods[0].selfCollisionSpheres.enabled);
+    CHECK(state.cloths[0].lods[1].selfCollisionSpheres.pairs.Size() == 0);
+    REQUIRE(solver.SetActiveLod(0, 1));
+    REQUIRE(solver.Step(frame));
+    CHECK(state.cloths[0].lods[1].selfCollisionSpheres.pairs.Size() > 0);
 }
 
 // 12.3.6절: AddCloth의 n번째 할당 실패는 OutOfMemory다(구 자료 포함 모든 할당 자리).
@@ -621,6 +764,33 @@ TEST(ClothSelfCollisionSphere_AddClothAllocation) {
     }
 
     CHECK(added);
+}
+
+// 12.3.9절: 진행하지 않는 Step(delta 0)은 쌍 목록과 입자를 건드리지 않는다.
+TEST(ClothSelfCollisionSphere_IdleStep) {
+    SystemAllocator allocator;
+    ClothingData data(allocator);
+    REQUIRE(SphereTestGridCloth(data, allocator, 3, 3, 1.0f));
+    const Mat4 bones[] = {Mat4::Identity()};
+    ClothSolverFrame frame = SphereTestFrame(bones);
+    ClothSolver solver(allocator);
+    REQUIRE(solver.AddCloth(data, frame));
+    REQUIRE(solver.SetActiveLod(0, 0));
+    REQUIRE(solver.Step(frame));
+    const ClothSelfCollisionSpheres& spheres =
+        ClothSolverTestAccess::State(solver).cloths[0].lods[0].selfCollisionSpheres;
+    Array<uint32> pairs(allocator);
+    REQUIRE(pairs.TryAppend(spheres.pairs.View()));
+    REQUIRE(pairs.Size() > 0);
+    Array<Vec3> before(allocator);
+    REQUIRE(before.TryAppend(solver.Positions(0)));
+    frame.deltaTime = 0.0f;
+    REQUIRE(solver.Step(frame));
+    CHECK(SphereTestSameSpan(solver.Positions(0), before.View()));
+    REQUIRE(spheres.pairs.Size() == pairs.Size());
+    for (usize i = 0; i < pairs.Size(); ++i) {
+        CHECK(spheres.pairs[i] == pairs[i]);
+    }
 }
 
 // 12.3.6절(CXD26): 쌍 목록을 늘리지 못하면 Step은 끝까지 진행하고 OutOfMemory다. 그 substep은 구

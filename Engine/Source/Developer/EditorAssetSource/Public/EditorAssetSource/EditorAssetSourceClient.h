@@ -36,7 +36,8 @@ public:
     EditorAssetSourceClient(const EditorAssetSourceClient&) = delete;
     EditorAssetSourceClient& operator=(const EditorAssetSourceClient&) = delete;
 
-    // asset을 준비한다. 아직 쿠킹하지 않은 기록 중 그 폐포(Begin 때 셸 색인의 Hard·bundle 구성원)에
+    // asset을 준비한다. 아직 쿠킹하지 않은 기록 중 그 폐포(Begin 때 셸 색인의 Hard·처리기가
+    // Follow한 Soft·bundle 구성원 — 처리기가 Skip한 간선은 빼고, AssetSystem 10.2절 "IG1c1 개정")에
     // asset이 든 것이 있으면 그 기록에 붙고(우선순위를 올린다), 없으면 새 기록이다(끝난 기록에는
     // 붙지 않는다). 오류(표는 그대로): 다른 스레드 WrongThread, priority가 LoadPriority 값이 아님
     // InvalidArgument, 원천 고장 상태면 그 오류, 색인에 없음 NotFound, 같은 id 파일 둘

@@ -66,6 +66,55 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::CheatDepth::level",
+      "id": "764e2f9de9f24e43b7ee720710e9b322",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CheatDepth::scale",
+      "id": "cf9fdf8b304746d8ba4080cf0145ad08",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CheatNote::count",
+      "id": "dd673a00ed934380a230b39a49aca2bc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CheatNote::label",
+      "id": "8d70c340339345c9936f8a1131970853",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CheatSpot::depth",
+      "id": "28363bd35493403da77ad10c7cf53a2c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CheatSpot::x",
+      "id": "bfee9af561d84860b3c5c46565b81393",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CheatSpot::y",
+      "id": "8b455ee22ac1468185077c0030b8f3e1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::CommandBagProbeComponent::bag",
       "id": "a5f8fad0996a4d79a55796371a2152b5",
       "aliases": [],
@@ -1783,6 +1832,90 @@
     },
     {
       "kind": "function",
+      "name": "rocks::world_fixture::CheatAlpha::Check",
+      "id": "4ac92b8dd5124c819a27a10f55c8ac52",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::world_fixture::CheatAlpha::Grant",
+      "id": "12078f727458402d9baed6448b5df5e2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::world_fixture::CheatAlpha::Say",
+      "id": "5ffb8fb892374fa9a8d5b1bdcee63142",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::world_fixture::CheatAlpha::SetAll",
+      "id": "f731f91a6cee47c9822ed494f8e80f58",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::world_fixture::CheatAlpha::SetExtra",
+      "id": "5839949e51074cb3a811823c3529eb4d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::world_fixture::CheatAlpha::Warp",
+      "id": "8bd0bb7e7c784b5d82c957b3ca82be8e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::world_fixture::CheatAlphaTwo::AIDebug",
+      "id": "a9f7ecd923a247e893517d48a0135d9b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::world_fixture::CheatBase::Ping",
+      "id": "be9495e6d96b4f5da087239514ada974",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::world_fixture::CheatBravo::AiDebug",
+      "id": "0f8792039a7c46a48850fcbc308f8ec4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::world_fixture::CheatBravo::Hook",
+      "id": "25fbf555886a4bd2a54ae9a3ad7c5ea1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::world_fixture::CheatBravo::Label",
+      "id": "d37381d8ecbe41fb9a729a189c6e5b26",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::world_fixture::CheatBravo::Sum",
+      "id": "fe2101fb0da046f0aae0d705b5aab1d1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::world_fixture::PrefabEventComponent::Add",
       "id": "48c27324244a4a65a6fb8aa70099f95d",
       "aliases": [],
@@ -1960,6 +2093,62 @@
       "kind": "type",
       "name": "rocks::world_fixture::AvoidanceAgentFixture",
       "id": "1311c54581374cd69e78517c693be4b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::CheatAlpha",
+      "id": "112efd9fee50416b94a96390d6d89736",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::CheatAlphaTwo",
+      "id": "6c6c22d7d0794120b17d0cfecf244c6a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::CheatBase",
+      "id": "7d575038c4aa4fffbc4b44884efc12a9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::CheatBravo",
+      "id": "a14df00330664d2aba4c80901a11e740",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::CheatDepth",
+      "id": "6888a9889e1842f39f1bc4eeef1870fc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::CheatNote",
+      "id": "5ff71e28c6cd4b3385781c36251d0c93",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::CheatSpot",
+      "id": "f22dbd57496c4164b490e529f2caa230",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::CheatTeam",
+      "id": "f68183b674d24d569635b0bbb78a2622",
       "aliases": [],
       "retired": false
     },

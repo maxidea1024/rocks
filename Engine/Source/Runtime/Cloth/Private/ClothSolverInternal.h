@@ -30,11 +30,6 @@ inline float ClothClamp(float value, float low, float high) noexcept {
 // 기준 값 → solver cm — 9.2.4절·9.7.1절·12.2.1절).
 inline constexpr float ClothWorldScale = 100.0f;
 
-// UE FMath::Abs(float)다.
-inline float ClothAbs(float value) noexcept {
-    return value < 0.0f ? -value : value;
-}
-
 // 켜진 제한 값, 아니면 FLT_MAX다(UE 제한 속성 — 10.3.1절·13.6.1절).
 inline float ClothLimitValue(bool enabled, float value) noexcept {
     return enabled ? value : NumericLimits<float>::Max();

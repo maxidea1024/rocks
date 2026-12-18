@@ -49,6 +49,11 @@ inline constexpr uint32 MaxCallDepth = 256;
 // 다시 생성하는 사슬의 native stack 보호). 넘는 VmSession::BeginSpawn은 CapacityExceeded다.
 inline constexpr uint32 VmMaxSpawnNesting = 16;
 
+// 실행 중 중첩 진입(VmExecution::CallNested — 동기 호출 CallSync·spawn hook) 수 상한이다
+// (ScriptRuntime 43장 33.9절 e10c-D7 — 한 겹마다 Run·host 호출의 native frame이 쌓인다). 넘는
+// 진입은 실행하지 않고 BudgetExceeded fault다.
+inline constexpr uint32 VmMaxNestedEntries = 32;
+
 // fault 종류다(SL 8.3절 테이블 + VM의 두 자리).
 enum class VmFaultKind : uint8 {
     None,

@@ -25,7 +25,8 @@ constexpr float ClothFieldTurbulenceRatio = 1.0f;
 constexpr float ClothFieldMinCoefficient = 0.0f;
 constexpr float ClothFieldMaxCoefficient = 10.0f;
 // UE FMath::Cube(WorldScale) = 100.f³(정확)다(공기 밀도 kg/m³ → kg/cm³).
-constexpr float ClothFieldDensityScale = 1.0e6f;
+constexpr float ClothFieldDensityScale = ClothWorldScale * ClothWorldScale * ClothWorldScale;
+static_assert(ClothFieldDensityScale == 1.0e6f);
 // UE OneQuarter(qρ = ρ × 0.25f)다.
 constexpr float ClothFieldOneQuarter = 0.25f;
 
@@ -42,7 +43,7 @@ ClothFieldCoefficient ClothFieldMakeCoefficient(float low, float high,
     ClothFieldCoefficient coefficient;
     coefficient.low = low;
     coefficient.range = high - low;
-    if (weights.Size() != 0 && ClothAbs(coefficient.range) > ClothFieldWeightMapRangeThreshold) {
+    if (weights.Size() != 0 && math::Abs(coefficient.range) > ClothFieldWeightMapRangeThreshold) {
         coefficient.weights = &weights;
     }
 
@@ -200,14 +201,13 @@ ClothVelocityFieldValues MakeClothVelocityFieldValues(const ClothVelocityField& 
     return values;
 }
 
-bool UpdateVelocityFieldAccelerations(const ClothSolverState& state, ClothSolverLod& lod,
-                                      const ClothVelocityFieldValues& values, const Vec3& gravity,
-                                      const ClothFictitiousForce& fictitious,
-                                      const ClothPointWind& wind) noexcept {
-    if (!values.enabled) {
-        return false;
-    }
+namespace {
 
+// 요소 힘과 입자 가속도를 채운다(켜진 속도장 — 9.7.4절).
+void ClothVelocityFieldApply(const ClothSolverState& state, ClothSolverLod& lod,
+                             const ClothVelocityFieldValues& values, const Vec3& gravity,
+                             const ClothFictitiousForce& fictitious,
+                             const ClothPointWind& wind) noexcept {
     ClothVelocityField& field = lod.velocityField;
     const uint32 begin = lod.offset;
     const usize elementCount = field.forces.Size();
@@ -224,8 +224,13 @@ bool UpdateVelocityFieldAccelerations(const ClothSolverState& state, ClothSolver
     // 9.7.4절: 입자마다 중력 + 외력(10.4.2절·12.2.5절)에서 시작해 요소 번호 오름차순으로 invM ×
     // 힘을 더한다(UE Apply — PointToTriangleMap 순서). 요소를 차례로 돌며 세 꼭짓점에 더해도
     // 입자마다 순서가 같다.
+    // 고정 입자(invM = 0)는 외력을 계산하지 않는다(UE는 동적 입자만 force rule을 부른다 —
+    // PBDEvolution.cpp:427–437, 개정 85). 읽는 쪽이 동적 입자뿐이라 칸은 0으로 둔다.
     for (uint32 i = 0; i < lod.count; ++i) {
-        field.accelerations[i] = ClothBaseAcceleration(state, begin + i, gravity, fictitious, wind);
+        field.accelerations[i] =
+            state.invM[begin + i] != 0.0f
+                ? ClothBaseAcceleration(state, begin + i, gravity, fictitious, wind)
+                : Vec3(0.0f, 0.0f, 0.0f);
     }
 
     for (usize element = 0; element < elementCount; ++element) {
@@ -238,8 +243,19 @@ bool UpdateVelocityFieldAccelerations(const ClothSolverState& state, ClothSolver
             }
         }
     }
+}
 
-    return true;
+} // namespace
+
+bool UpdateVelocityFieldAccelerations(const ClothSolverState& state, ClothSolverLod& lod,
+                                      const ClothVelocityFieldValues& values, const Vec3& gravity,
+                                      const ClothFictitiousForce& fictitious,
+                                      const ClothPointWind& wind) noexcept {
+    if (values.enabled) {
+        ClothVelocityFieldApply(state, lod, values, gravity, fictitious, wind);
+    }
+
+    return values.enabled;
 }
 
 } // namespace rocks::cloth_solver

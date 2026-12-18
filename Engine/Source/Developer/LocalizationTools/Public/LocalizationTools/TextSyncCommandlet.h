@@ -40,11 +40,16 @@ class TypeRegistry;
 
 class TextSyncAssetSource;
 
+class TextSyncAssetWriter;
+
 // 메타데이터 범위도 맞추는 호스트가 명령에 주는 context다(7.3절 "LZ5a2d2a 구현 규칙"). types는
 // 호스트가 모든 리플렉션 모듈(엔진·엔진 플러그인, `--project`면 프로젝트·프로젝트 플러그인)을
 // 시작하고 타입 등록기를 붙인 등록부다. 빌림이고 명령 동안 살아 있으며 다른 스레드가 바꾸지 않는다.
 // assets는 에셋 문구를 모을 호스트 공급이다(7.3절 "LZ5c3d1 구현 규칙" — 빌림, null이면 에셋 범위는
 // Keep). text-check도 같은 context를 받는다(7.3절 "LZ5c3e1 구현 규칙" — types는 쓰지 않는다).
+// text-fix-ids도 받는다(7.3절 "LZ5c3e2a 구현 규칙" — types·assets 둘 다 있어야 한다). writer는
+// text-fix-ids `--apply`가 에셋을 저장할 호스트 쓰기다(7.3절 "LZ5c3e2b2 구현 규칙" — 빌림, null이면
+// `--apply`는 사용법 오류). text-sync·text-check는 writer를 쓰지 않는다.
 //
 // 사용 예(호스트):
 //   TextSyncCommandContext metadata{&registrations.Types(), &assetSource};
@@ -52,6 +57,7 @@ class TextSyncAssetSource;
 struct TextSyncCommandContext {
     TypeRegistry* types = nullptr;
     TextSyncAssetSource* assets = nullptr;
+    TextSyncAssetWriter* writer = nullptr;
 };
 
 // 명령 본체다. context가 nullptr이면 메타데이터 범위(`Meta` 폴더)를 손대지 않는다(RocksCommandlet —

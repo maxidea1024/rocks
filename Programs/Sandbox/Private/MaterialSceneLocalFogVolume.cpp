@@ -245,12 +245,14 @@ bool LocalFogVolumeSceneVolumetric(LocalFogVolumeSceneMode mode) noexcept {
            mode == LocalFogVolumeSceneMode::IntoVolumetricFog ||
            mode == LocalFogVolumeSceneMode::ZeroDensity ||
            mode == LocalFogVolumeSceneMode::NotIntoVolumetricFog ||
-           mode == LocalFogVolumeSceneMode::VolumetricFogHidden;
+           mode == LocalFogVolumeSceneMode::VolumetricFogHidden ||
+           mode == LocalFogVolumeSceneMode::IntoVolumetricFogHidden;
 }
 
 bool LocalFogVolumeSceneFogHidden(LocalFogVolumeSceneMode mode) noexcept {
     return mode == LocalFogVolumeSceneMode::HeightFogHidden ||
-           mode == LocalFogVolumeSceneMode::VolumetricFogHidden;
+           mode == LocalFogVolumeSceneMode::VolumetricFogHidden ||
+           mode == LocalFogVolumeSceneMode::IntoVolumetricFogHidden;
 }
 
 bool LocalFogVolumeSceneNotInto(LocalFogVolumeSceneMode mode) noexcept {
@@ -313,6 +315,7 @@ void CheckLocalFogVolumeScene(
     const LocalFogVolumeSceneReadback& notInto = runs[7];
     const LocalFogVolumeSceneReadback& heightHidden = runs[8];
     const LocalFogVolumeSceneReadback& volumetricHidden = runs[9];
+    const LocalFogVolumeSceneReadback& intoHidden = runs[10];
     bool present = true;
     for (const LocalFogVolumeSceneReadback& run : runs) {
         present = present && run.present;
@@ -473,6 +476,17 @@ void CheckLocalFogVolumeScene(
            heightSame ? "yes" : "no", volumetricSame ? "yes" : "no");
     check(heightSame && volumetricSame,
           "scene LF fog hidden in the main pass leaves only the local fog volumes");
+    // (12) 주입 숨김 run(개정 451): 볼륨 안개에 넣은 볼륨도 fog pass 결과와 함께 버린다.
+    const bool intoHiddenSame =
+        intoHidden.fogConstants.fogDistances.w == rocks::render::HeightFogHiddenInView &&
+        intoHidden.volumetricFog.enabled && intoHidden.volumes.intoVolumetricFog &&
+        SceneLfSameBytes(intoHidden.colors[0], off.colors[0]) &&
+        SceneLfSameBytes(intoHidden.colors[1], off.colors[1]);
+    printf("    scene LF injected volumes with the fog hidden in the main pass: same bytes as the "
+           "run without local fog %s\n",
+           intoHiddenSame ? "yes" : "no");
+    check(intoHiddenSame, "scene LF fog hidden in the main pass drops the local fog volumes "
+                          "injected into the volumetric fog");
 }
 
 } // namespace sandbox

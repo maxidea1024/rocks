@@ -248,10 +248,14 @@ struct RenderHeightFogDesc {
     // render.volumetric_fog도 켜졌고 거리 > 0이면 froxel 격자를 그리고 height fog는 볼륨 원평면
     // 뒤만 그린다).
     bool volumetricFog = false;
-    // 주 pass(반사 capture가 아닌 view)에 그리는가와 실시간 sky capture에 보이는가다(Renderer
-    // 44.5f절 VC6c1 — UE bRenderInMainPass·bVisibleInRealTimeSkyCaptures). 주 pass에 그리지 않으면
-    // 그 view의 해석 안개·볼륨 안개 조회가 (0, 1)이다(지역 안개 볼륨은 그대로).
+    // 주 pass(반사 capture가 아닌 view)에 그리는가, 반사 capture에 보이는가, 실시간 sky capture에
+    // 보이는가다(Renderer 44.5f절 VC6c1·개정 451 — UE
+    // bRenderInMainPass·bVisibleInReflectionCaptures· bVisibleInRealTimeSkyCaptures). 주 pass에
+    // 그리지 않으면 그 view의 해석 안개·볼륨 안개 조회가 (0, 1)이다(지역 안개 볼륨은 그대로). 반사
+    // capture에 보이지 않으면 반사 capture view는 fog pass를 돌지 않는다(안개 상수는 그대로 —
+    // 반투명·구름·볼륨 안개는 안개를 쓴다).
     bool renderInMainPass = true;
+    bool visibleInReflectionCaptures = true;
     bool visibleInRealTimeSkyCaptures = true;
 };
 
