@@ -20,7 +20,7 @@
 | `LightBakeImportanceVolume` | 있으면 | 볼륨 라이트맵 범위, 장면 경계 | UE `ALightmassImportanceVolume`(brush volume). 형상은 ComponentCatalog CD1의 `VolumeShape`(상자·구·캡슐·볼록체)로, PostProcess 볼륨과 같은 구조(형상 컴포넌트 + 역할 컴포넌트)다 |
 | `VolumeLightmapDensityVolume` | 있으면 | 그 안의 볼륨 라이트맵 세분 단계 상한·하한 | UE `AVolumetricLightmapDensityVolume`. 형상은 위와 같다 |
 | `LightBakePortal` | 있으면 | 하늘 표본(7.4.2절) | |
-| Terrain·인스턴스 메시·Polyte 메시 | IG10 전까지는 가림·반사만(Polyte는 대체 메시), Info | | 1.3절 |
+| Terrain·인스턴스 메시·Polyte 메시 | IG10 전까지는 가림·반사만(Polyte는 대체 메시), Info. Terrain은 조합 머티리얼 instance가 생기기 전(IG3e2 전)에는 가림에도 없고 Info만(14.8.4절) | | 1.3절 |
 
 **LOD**는 UE와 같다(결정 IGD22).
 

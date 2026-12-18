@@ -33,6 +33,8 @@ constexpr uint64 AdjustedResolution = 2;
 // IGN002 detail이다: 1 해상도 0, 2 좌표 번호 채널 없음.
 constexpr uint64 MissingResolution = 1;
 constexpr uint64 MissingChannel = 2;
+// IGN010 detail이다: 1 ISM(IG3e1).
+constexpr uint64 InstancedTarget = 1;
 
 // 진단이 아니라 실패로 돌려줄 오류다(할당 실패). 나머지 열기·빌드 오류는 IGN032로 바꾼다.
 bool IsHardFailure(ErrorCode error) noexcept {
@@ -153,9 +155,10 @@ int32 ResolutionOf(const ExtractState& state, const MeshComponent& component) no
                                         component.overriddenResolution);
 }
 
-// 컴포넌트가 라이트맵을 받을 수 있는지다(굽기 집합, 볼륨 강제 아님, 해상도 1–4096).
+// 컴포넌트가 라이트맵을 받을 수 있는지다(ISM 아님, 굽기 집합, 볼륨 강제 아님, 해상도 1–4096).
 bool MayReceiveLightmap(const ExtractState& state, const MeshComponent& component) noexcept {
-    if (!component.inBuildSet || component.lightmapType == LightmapType::ForceVolumetric ||
+    if (component.instanced || !component.inBuildSet ||
+        component.lightmapType == LightmapType::ForceVolumetric ||
         state.settings.forceVolumeLightmapsOnly) {
         return false;
     }
@@ -262,10 +265,15 @@ Result<void> AddMeshDiagnostics(ExtractState& state) noexcept {
             continue;
         }
 
+        // 라이트맵 진단은 ISM이 아닌 사용자가 있을 때만이다(IG3e1 — ISM은 할당이 없다).
+        if (!mesh.hasLightmapUser) {
+            continue;
+        }
+
         if (mesh.adjusted != 0) {
             if (auto added = AddDiagnostic(state, IgnisDiagnosticCode::LightmapSettingAdjusted,
-                                           IgnisDiagnosticSeverity::Warning, mesh.firstUser,
-                                           mesh.firstUserKey, mesh.adjusted);
+                                           IgnisDiagnosticSeverity::Warning, mesh.firstLightmapUser,
+                                           mesh.firstLightmapUserKey, mesh.adjusted);
                 !added) {
                 return added;
             }
@@ -273,9 +281,10 @@ Result<void> AddMeshDiagnostics(ExtractState& state) noexcept {
 
         for (uint32 lod = 0; lod < mesh.lodMismatch.Size(); ++lod) {
             if (mesh.lodMismatch[lod] != 0) {
-                if (auto added = AddDiagnostic(state, IgnisDiagnosticCode::LodLightmapUvMismatch,
-                                               IgnisDiagnosticSeverity::Warning, mesh.firstUser,
-                                               mesh.firstUserKey, lod);
+                if (auto added =
+                        AddDiagnostic(state, IgnisDiagnosticCode::LodLightmapUvMismatch,
+                                      IgnisDiagnosticSeverity::Warning, mesh.firstLightmapUser,
+                                      mesh.firstLightmapUserKey, lod);
                     !added) {
                     return added;
                 }
@@ -284,6 +293,37 @@ Result<void> AddMeshDiagnostics(ExtractState& state) noexcept {
     }
 
     return Result<void>::Success();
+}
+
+// ISM 컴포넌트의 가림 인스턴스와 IGN010이다(14.8.4절 IG3e1): 인스턴스마다 LOD 0 OccluderOnly
+// 인스턴스 하나(할당 없음 — UE ISM은 정적 조명에 LOD 0만 쓴다). NegativeDeterminant는 인스턴스
+// 행렬로 정한다. 라이트맵 진단은 내지 않는다.
+Result<void> DecideInstanced(ExtractState& state, uint32 componentNumber) noexcept {
+    const MeshComponent& component = state.meshComponents[componentNumber];
+    const uint32 negative = BakeInstanceFlagBit(BakeInstanceFlags::NegativeDeterminant);
+    const uint32 base =
+        (component.flags & ~negative) | BakeInstanceFlagBit(BakeInstanceFlags::OccluderOnly);
+    for (uint32 instance = 0; instance < component.instanceWorlds.Size(); ++instance) {
+        const bool mirrored = component.instanceWorlds[instance].Determinant() < 0.0;
+        InstanceRecord record;
+        record.key = component.key;
+        record.subIndex = instance;
+        record.component = componentNumber;
+        record.lod = 0;
+        record.flags = mirrored ? base | negative : base;
+        if (auto pushed = state.instances.TryPushBack(record); !pushed) {
+            return pushed;
+        }
+    }
+
+    // 굽기 집합 밖 컴포넌트는 어차피 가림 전용이라 IGN010을 내지 않는다.
+    if (!component.inBuildSet) {
+        return Result<void>::Success();
+    }
+
+    return AddDiagnostic(state, IgnisDiagnosticCode::TargetNotBakedYet,
+                         IgnisDiagnosticSeverity::Info, component.component, component.key,
+                         InstancedTarget);
 }
 
 // 컴포넌트 하나의 인스턴스와 진단을 만든다(14.8.4절 메시 인스턴스 3·4항 — 첫 해당 조건에서
@@ -295,6 +335,10 @@ Result<void> DecideComponent(ExtractState& state, uint32 componentNumber, Array<
     const MeshAsset& mesh = state.meshes[component.mesh];
     if (!mesh.usable) {
         return Result<void>::Success();
+    }
+
+    if (component.instanced) {
+        return DecideInstanced(state, componentNumber);
     }
 
     uint32 flags = component.flags;
@@ -363,9 +407,10 @@ Result<void> DecideComponent(ExtractState& state, uint32 componentNumber, Array<
                     reported = 1;
                     const uint64 detail = (static_cast<uint64>(check.overlapCount) << 32) |
                                           static_cast<uint64>(check.outOfBoundsCount);
-                    if (auto added = AddDiagnostic(state, IgnisDiagnosticCode::LightmapUvOverlap,
-                                                   IgnisDiagnosticSeverity::Warning, mesh.firstUser,
-                                                   mesh.firstUserKey, detail);
+                    if (auto added =
+                            AddDiagnostic(state, IgnisDiagnosticCode::LightmapUvOverlap,
+                                          IgnisDiagnosticSeverity::Warning, mesh.firstLightmapUser,
+                                          mesh.firstLightmapUserKey, detail);
                         !added) {
                         return added;
                     }

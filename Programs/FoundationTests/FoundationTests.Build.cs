@@ -326,7 +326,7 @@ public abstract class TestsModule : ModuleRules
         // packages made in an editor package set (the asset database test support and the mesh tool test support build their sources), and
         // the sky cube and IES texture packages the texture decode reads (IG3d3).
         ["Ignis"] = ["AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "GraphicsTypes", "Material", "Mesh", "MeshSource",
-            "MeshTools", "StaticLightingWorld", "Texture", "World", "WorldIntegration"],
+            "MeshTools", "StaticLightingWorld", "Terrain", "Texture", "World", "WorldIntegration"],
         // The terrain editor drag merge tests (Docs/Design/Terrain section 5.7, TN2d4c2) turn the project setting
         // TerrainSettings::updateEditLayersDuringInteractiveChanges on through a config fixture (ConfigTestSupportSource). The world
         // service tests (TN2d4c3) open levels in the EditorBackend level session scene (EditorLevelSessionTestSupport.h — asset and

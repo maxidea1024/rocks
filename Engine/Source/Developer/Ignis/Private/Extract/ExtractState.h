@@ -73,11 +73,17 @@ struct MeshAsset {
     ObjectHandle firstUser{};
     LightBakeKey firstUserKey;
     bool hasUser = false;
+    // ISM이 아닌 사용자 가운데 키가 가장 작은 것이다(메시 단위 라이트맵 진단 IGN003·IGN009·IGN031의
+    // object — ISM은 할당이 없어 후보가 아니다, IG3e1).
+    ObjectHandle firstLightmapUser{};
+    LightBakeKey firstLightmapUserKey;
+    bool hasLightmapUser = false;
 };
 
 // 정적 메시 컴포넌트 snapshot이다(게임 스레드에서 값만 모은다).
 struct MeshComponent {
-    explicit MeshComponent(Allocator& allocator) noexcept : overrides(allocator) {
+    explicit MeshComponent(Allocator& allocator) noexcept
+        : overrides(allocator), instanceWorlds(allocator) {
     }
 
     MeshComponent(MeshComponent&&) noexcept = default;
@@ -100,7 +106,15 @@ struct MeshComponent {
     // 슬롯마다 컴포넌트 override 머티리얼이다(빈 값 = override 없음).
     Array<AssetId> overrides;
     BakeTargetLevel level;
+    // ISM(IG3e1)이면 참이고 인스턴스마다 world 행렬(인스턴스 지역 × 컴포넌트 — 행 벡터)이다.
+    bool instanced = false;
+    Array<Mat4d> instanceWorlds;
 };
+
+// 인스턴스 subIndex의 world 행렬이다(ISM은 그 인스턴스의 행렬, 아니면 컴포넌트 행렬).
+inline const Mat4d& InstanceWorld(const MeshComponent& component, uint32 subIndex) noexcept {
+    return component.instanced ? component.instanceWorlds[subIndex] : component.world;
+}
 
 // 인스턴스 하나다(정렬 전 — 할당 판정이 끝난 값).
 struct InstanceRecord {

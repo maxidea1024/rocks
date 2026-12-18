@@ -45,7 +45,7 @@ Vec3d OriginOf(const ExtractState& state) noexcept {
             const Vec3d local((corner & 1) != 0 ? bounds.boxMax.x : bounds.boxMin.x,
                               (corner & 2) != 0 ? bounds.boxMax.y : bounds.boxMin.y,
                               (corner & 4) != 0 ? bounds.boxMax.z : bounds.boxMin.z);
-            const Vec3d point = component.world.TransformPoint(local);
+            const Vec3d point = InstanceWorld(component, instance.subIndex).TransformPoint(local);
             low = Vec3d(math::Min(low.x, point.x), math::Min(low.y, point.y),
                         math::Min(low.z, point.z));
             high = Vec3d(math::Max(high.x, point.x), math::Max(high.y, point.y),
@@ -285,7 +285,8 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
         instance.mesh = sceneMesh[lodBase[component.mesh] + record.lod];
         instance.lod = record.lod;
         instance.firstMaterial = static_cast<uint32>(scene.instanceMaterials.Size());
-        instance.localToWorld = TransformOf(component.world, scene.origin);
+        instance.localToWorld =
+            TransformOf(InstanceWorld(component, record.subIndex), scene.origin);
         instance.flags = record.flags;
         instance.diffuseBoost = component.diffuseBoost;
         instance.emissiveBoost = component.emissiveBoost;

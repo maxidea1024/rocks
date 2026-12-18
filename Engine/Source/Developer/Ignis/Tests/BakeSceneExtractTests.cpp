@@ -2,7 +2,8 @@
 // 변환·대상 Level 테이블, 결정성(두 번·만드는 순서·seed), 포함 규칙(이동성·ForceSurface·숨김·그림자
 // 플래그·광원 조건), 광원 종류별 값 복사, 진단 양성·음성(라이트맵·설정·하늘·볼륨·광원 함수·메시
 // 원본), LOD, 부분 굽기, 거울 변환, half UV, 연 패키지 닫기, 텍스처 풀기(하늘 cube 면·회전·상자
-// 평균· 쿠킹 데이터·IES·IGN030)와 장면 파일 왕복(IG3d3). ISM·지형은 IG3e 시험이다.
+// 평균·쿠킹 데이터·IES·IGN030)와 장면 파일 왕복(IG3d3), ISM 가림 인스턴스와 Terrain IGN010(IG3e1).
+// Terrain 가림 메시는 IG3e2 시험이다.
 #include "../../AssetDatabase/Tests/EditorPackageSetTestSupport.h"
 #include "IgnisTestScenes.h"
 
@@ -20,6 +21,11 @@
 #include <Object/PropertyPath.h>
 #include <StaticLightingTypes/LightBakeWorldSettingsField.h>
 #include <StaticLightingWorld/ComponentLightBakeKey.h>
+#include <Terrain/Actors/Terrain.generated.h>
+#include <Terrain/Actors/Terrain.h>
+#include <Terrain/Components/TerrainComponent.generated.h>
+#include <Terrain/Components/TerrainComponent.h>
+#include <Terrain/TerrainModule.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/LightBake/LightBakeImportanceVolumeComponent.generated.h>
@@ -30,6 +36,8 @@
 #include <World/Lights/SpotLightComponent.h>
 #include <World/World.h>
 #include <World/WorldSettings.h>
+#include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
+#include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/WorldIntegrationTypes.h>
 #include <stdio.h>
@@ -128,7 +136,8 @@ struct TestWorld {
 // 테이블로 연 에디터 패키지 집합, 편집 World 하나.
 struct Fixture {
     explicit Fixture(const TempProject* disk = nullptr) noexcept
-        : registered(RegisterWorldIntegrationTypes(env.modules).IsOk()),
+        : registered(RegisterWorldIntegrationTypes(env.modules).IsOk() &&
+                     RegisterTerrainTypes(env.modules).IsOk()),
           project(env.allocator, disk != nullptr ? disk->Root() : StringView(MemoryRoot)),
           hooks(env.allocator, env.types), set(env.allocator, SaveConfig(env, project, hooks)),
           scene(env, 1) {
@@ -200,7 +209,14 @@ struct Fixture {
     // setter를 거치지 않는 int32 필드 쓰기다(저장 데이터처럼 setter 범위 밖 값을 만든다 — Raw
     // 경로는 ReadOnly·setter·통지 없음).
     bool RawWriteInt(CornellPart part, const char* field, int32 value) noexcept {
-        auto lease = env.types.Acquire(ObjectTypeIdOf<StaticMeshComponent>());
+        return RawWriteIntOn<StaticMeshComponent>(box.meshes[static_cast<usize>(part)], field,
+                                                  value);
+    }
+
+    // T 객체 하나의 int32 필드를 Raw 경로로 쓴다(RawWriteInt와 같다 — 타입은 객체의 타입).
+    template <class T>
+    bool RawWriteIntOn(ObjectHandle object, const char* field, int32 value) noexcept {
+        auto lease = env.types.Acquire(ObjectTypeIdOf<T>());
         if (!lease) {
             return false;
         }
@@ -214,7 +230,7 @@ struct Fixture {
         written.kind = ValueKind::Int32;
         written.signedInteger = value;
         World& world = GetWorld();
-        return EditPart(part, [&](StaticMeshComponent& component) noexcept {
+        return Edit<T>(object, [&](T& component) noexcept {
             return PathWrite(world.Objects(), world.Access(),
                              PathTarget::Raw(component, lease.Value()), path.View(), written);
         });
@@ -254,6 +270,48 @@ struct Fixture {
         return Edit<LightComponent>(box.light, [&](LightComponent& light) noexcept {
             return light.SetIesTexture(reference);
         });
+    }
+
+    // level에 Actor 하나와 그 ISM을 location·scale에 두고 인스턴스(지역 변환)를 넣는다. 메시는
+    // useMesh(비면 Cornell 육면체)다. 실패하면 null이다.
+    ObjectHandle SpawnIsm(ObjectHandle level, const Vec3d& location,
+                          Span<const Transform> instances,
+                          ComponentMobility mobility = ComponentMobility::Static,
+                          const Vec3d& scale = Vec3d::One(), AssetId useMesh = {}) noexcept {
+        World& world = GetWorld();
+        SpawnParams params;
+        params.level = level;
+        auto actor = world.SpawnActor<Actor>(params);
+        if (!actor) {
+            return {};
+        }
+
+        auto component = world.AddComponent<InstancedStaticMeshComponent>(actor.Value());
+        if (!component) {
+            return {};
+        }
+
+        SoftObjectRef<StaticMesh> meshRef(env.allocator);
+        if (!meshRef.TryAssign(useMesh.IsNull() ? mesh : useMesh, "").IsOk()) {
+            return {};
+        }
+
+        auto edited = world.With<InstancedStaticMeshComponent>(
+            component.Value(), [&](InstancedStaticMeshComponent& ism) noexcept -> Result<void> {
+                ism.SetMobility(mobility);
+                if (auto placed =
+                        ism.SetRelativeTransform(Transform(Quatd::Identity(), location, scale));
+                    !placed) {
+                    return placed;
+                }
+
+                if (auto set = ism.SetStaticMesh(meshRef); !set) {
+                    return set;
+                }
+
+                return ism.AddInstances(instances);
+            });
+        return edited ? component.Value() : ObjectHandle{};
     }
 
     // 라이트맵 해상도 override를 setter 범위 밖 값으로 둔다.
@@ -1524,6 +1582,296 @@ TEST(BakeSceneExtract_SceneFileRoundTrip) {
     CHECK(loaded.sky.Value().resolution == SkySize);
     REQUIRE(loaded.lights.Size() == 1);
     CHECK(loaded.lights[0].iesProfile.HasValue());
+}
+
+namespace {
+
+// ISM 시험 자리(cm — Cornell box에서 +X로 멀리)와 인스턴스 축척·지역 자리다. 셋째 인스턴스는
+// X 축척이 음수(거울)다.
+constexpr Vec3d IsmLocation(3000.0, 0.0, 0.0);
+constexpr double IsmScale = 10.0;
+constexpr usize IsmInstanceCount = 3;
+constexpr Vec3d IsmOffsets[IsmInstanceCount] = {Vec3d(0.0, 0.0, 0.0), Vec3d(100.0, 0.0, 0.0),
+                                                Vec3d(0.0, 100.0, 0.0)};
+constexpr usize MirroredInstance = 2;
+
+// 비균일 scale 컴포넌트(X 2배) 아래 yaw 45° 인스턴스의 손 계산 행렬이다. 곱의 행은
+// X = (2c, s, 0), Y = (−2s, c, 0)(c = s = √½)이고, Gram-Schmidt가 Y −= (Y·X / X·X)X = Y + 0.6X로
+// shear를 없앤다: X = (√2, √½, 0), Y = (−0.4√2, 1.6√½, 0), Z = (0, 0, 1).
+constexpr double ShearYaw = 45.0;
+constexpr Vec3d ShearComponentScale(2.0, 1.0, 1.0);
+constexpr float Sqrt2 = 1.41421356f;
+constexpr float SqrtHalf = 0.70710678f;
+constexpr float ShearAxisYX = -0.4f * Sqrt2;
+constexpr float ShearAxisYY = 1.6f * SqrtHalf;
+
+// ISM 시험의 다른 메시(원본 LOD 둘 — LOD마다 라이트맵, 공유가 아님)다.
+constexpr StringView LodMeshPath = "/Game/Ignis/LodCube";
+constexpr uint64 LodMeshVariant = 2;
+constexpr uint32 LodMeshLods = 2;
+
+// ISM 인스턴스 지역 변환이다.
+void IsmTransforms(Transform (&out)[IsmInstanceCount]) noexcept {
+    for (usize index = 0; index < IsmInstanceCount; ++index) {
+        const double scaleX = index == MirroredInstance ? -IsmScale : IsmScale;
+        out[index] =
+            Transform(Quatd::Identity(), IsmOffsets[index], Vec3d(scaleX, IsmScale, IsmScale));
+    }
+}
+
+Span<const Transform> IsmSpan(const Transform (&instances)[IsmInstanceCount]) noexcept {
+    return Span<const Transform>(instances, IsmInstanceCount);
+}
+
+// 키와 subIndex의 인스턴스다(LOD 무관 — 첫 것).
+const BakeInstance* FindSubInstance(const BakeExtractResult& result, const LightBakeKey& key,
+                                    uint32 subIndex) noexcept {
+    for (const BakeInstance& instance : result.scene.instances) {
+        if (instance.key == key && instance.subIndex == subIndex) {
+            return &instance;
+        }
+    }
+
+    return nullptr;
+}
+
+} // namespace
+
+// 14.8.7절 IG3e1: ISM 인스턴스 셋은 가림 인스턴스 셋(subIndex 0–2, LOD 0, OccluderOnly, 할당 없음,
+// 변환 = 인스턴스 × 컴포넌트, 메시는 Static 메시와 공유)이고 IGN010 detail 1이 하나다. 거울
+// 인스턴스만 NegativeDeterminant다. 원점은 인스턴스 경계를 따르고, Static 메시의 할당·진단은
+// 그대로다.
+TEST(BakeSceneExtract_IsmOccluders) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    REQUIRE(fixture.Build());
+    BakeExtractResult baseline;
+    REQUIRE(fixture.Extract(baseline).IsOk());
+
+    Transform instances[IsmInstanceCount];
+    IsmTransforms(instances);
+    const ObjectHandle ism = fixture.SpawnIsm(fixture.scene.level, IsmLocation, IsmSpan(instances));
+    REQUIRE(!ism.IsNull());
+    BakeExtractResult result;
+    REQUIRE(fixture.Extract(result).IsOk());
+    PrintDiagnostics(result);
+    CHECK(result.status == BakeExtractStatus::Ok);
+    CHECK(result.scene.instances.Size() == CornellInstances + IsmInstanceCount);
+    CHECK(result.scene.allocations.Size() == baseline.scene.allocations.Size());
+    CHECK(result.scene.meshes.Size() == baseline.scene.meshes.Size());
+    CHECK(result.diagnostics.Size() == baseline.diagnostics.Size() + 1);
+    CHECK(CountCode(result, IgnisDiagnosticCode::LightmapUvOverlap) ==
+          CountCode(baseline, IgnisDiagnosticCode::LightmapUvOverlap));
+
+    const LightBakeKey key = fixture.KeyOf(ism);
+    CHECK(InstanceCount(result, key) == IsmInstanceCount);
+    CHECK(CountCode(result, IgnisDiagnosticCode::TargetNotBakedYet) == 1);
+    CHECK(HasDiagnostic(result, IgnisDiagnosticCode::TargetNotBakedYet, 1,
+                        IgnisDiagnosticSeverity::Info, key));
+    const BakeInstance* floor = FindInstance(result, fixture.PartKey(CornellPart::Floor));
+    REQUIRE(floor != nullptr);
+    const Vec3d origin = result.scene.origin;
+    for (uint32 index = 0; index < IsmInstanceCount; ++index) {
+        const BakeInstance* instance = FindSubInstance(result, key, index);
+        REQUIRE(instance != nullptr);
+        CHECK(instance->lod == 0);
+        CHECK(HasFlag(*instance, BakeInstanceFlags::OccluderOnly));
+        CHECK(HasFlag(*instance, BakeInstanceFlags::CastShadow));
+        CHECK(!HasFlag(*instance, BakeInstanceFlags::ForceVolumetric));
+        CHECK(instance->allocation == BakeNoAllocation);
+        CHECK(instance->mesh == floor->mesh);
+        CHECK(HasFlag(*instance, BakeInstanceFlags::NegativeDeterminant) ==
+              (index == MirroredInstance));
+        const Vec3d world = IsmLocation + IsmOffsets[index];
+        CHECK(NearVector(instance->localToWorld.translation, static_cast<float>(world.x - origin.x),
+                         static_cast<float>(world.y - origin.y),
+                         static_cast<float>(world.z - origin.z)));
+        const float scaleX = static_cast<float>(index == MirroredInstance ? -IsmScale : IsmScale);
+        CHECK(NearVector(instance->localToWorld.axisX, scaleX, 0.0f, 0.0f));
+        CHECK(NearVector(instance->localToWorld.axisZ, 0.0f, 0.0f, static_cast<float>(IsmScale)));
+    }
+
+    // 멀리 둔 인스턴스로 경계 상자가 +X로 넓어져 원점이 움직인다.
+    CHECK(result.scene.origin.x > baseline.scene.origin.x);
+}
+
+// 14.8.7절 IG3e1: 행렬식은 인스턴스 world 행렬로 정한다(컴포넌트 −1 × 인스턴스 −1은 거울 아님),
+// 비균일 scale 컴포넌트 아래 회전 인스턴스는 곱 → Gram-Schmidt 값이고, 컴포넌트 플래그가
+// 인스턴스로 옮겨지며, 여러 LOD 메시의 ISM도 인스턴스마다 LOD 0 하나다.
+TEST(BakeSceneExtract_IsmMatricesAndFlags) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    REQUIRE(fixture.Build());
+    Transform instances[IsmInstanceCount];
+    IsmTransforms(instances);
+    // 컴포넌트 X 축척 −1: 셋째(인스턴스 −1)는 거울이 아니고 나머지는 거울이다.
+    const ObjectHandle mirrored =
+        fixture.SpawnIsm(fixture.scene.level, IsmLocation, IsmSpan(instances),
+                         ComponentMobility::Static, Vec3d(-1.0, 1.0, 1.0));
+    const Transform rotated[] = {Transform(Rotator<double>(0.0, ShearYaw, 0.0).ToQuaternion(),
+                                           Vec3d(0.0, 0.0, 0.0), Vec3d::One())};
+    const ObjectHandle sheared =
+        fixture.SpawnIsm(fixture.scene.level, IsmLocation, Span<const Transform>(rotated, 1),
+                         ComponentMobility::Static, ShearComponentScale);
+    BakeTestMeshSpec spec;
+    spec.path = LodMeshPath;
+    spec.variant = LodMeshVariant;
+    spec.sourceLods = LodMeshLods;
+    auto lodMesh = MakeBakeTestMesh(fixture.set, Seed, spec);
+    REQUIRE(static_cast<bool>(lodMesh));
+    const ObjectHandle lods =
+        fixture.SpawnIsm(fixture.scene.level, IsmLocation, IsmSpan(instances),
+                         ComponentMobility::Static, Vec3d::One(), lodMesh.Value());
+    REQUIRE(!mirrored.IsNull());
+    REQUIRE(!sheared.IsNull());
+    REQUIRE(!lods.IsNull());
+    REQUIRE(fixture.Edit<InstancedStaticMeshComponent>(
+        lods, [](InstancedStaticMeshComponent& ism) noexcept { ism.SetCastShadow(false); }));
+
+    BakeExtractResult result;
+    REQUIRE(fixture.Extract(result).IsOk());
+    PrintDiagnostics(result);
+    CHECK(result.status == BakeExtractStatus::Ok);
+    const LightBakeKey mirroredKey = fixture.KeyOf(mirrored);
+    for (uint32 index = 0; index < IsmInstanceCount; ++index) {
+        const BakeInstance* instance = FindSubInstance(result, mirroredKey, index);
+        REQUIRE(instance != nullptr);
+        CHECK(HasFlag(*instance, BakeInstanceFlags::NegativeDeterminant) ==
+              (index != MirroredInstance));
+    }
+
+    const BakeInstance* shear = FindSubInstance(result, fixture.KeyOf(sheared), 0);
+    REQUIRE(shear != nullptr);
+    CHECK(NearVector(shear->localToWorld.axisX, Sqrt2, SqrtHalf, 0.0f));
+    CHECK(NearVector(shear->localToWorld.axisY, ShearAxisYX, ShearAxisYY, 0.0f));
+    CHECK(NearVector(shear->localToWorld.axisZ, 0.0f, 0.0f, 1.0f));
+    CHECK(Near(Dot(shear->localToWorld.axisX, shear->localToWorld.axisY), 0.0f));
+
+    const LightBakeKey lodKey = fixture.KeyOf(lods);
+    CHECK(InstanceCount(result, lodKey) == IsmInstanceCount);
+    for (const BakeInstance& instance : result.scene.instances) {
+        if (instance.key == lodKey) {
+            CHECK(instance.lod == 0);
+            CHECK(!HasFlag(instance, BakeInstanceFlags::CastShadow));
+        }
+    }
+
+    CHECK(CountCode(result, IgnisDiagnosticCode::TargetNotBakedYet) == 3);
+}
+
+// 14.8.7절 IG3e1: 인스턴스 0개·Movable·보이지 않는·숨긴 Actor의 ISM은 빠지고, Movable +
+// ForceSurface는 들어가며, 굽기 집합 밖 ISM은 가림 인스턴스가 있고 IGN010이 없다. override 해상도가
+// −1이어도 IGN004로 막지 않는다.
+TEST(BakeSceneExtract_IsmInclusion) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    REQUIRE(fixture.Build());
+    World& world = fixture.GetWorld();
+    auto other = world.CreateLevel("Other");
+    REQUIRE(static_cast<bool>(other));
+    Transform instances[IsmInstanceCount];
+    IsmTransforms(instances);
+    const ObjectHandle level = fixture.scene.level;
+    const ObjectHandle empty = fixture.SpawnIsm(level, IsmLocation, Span<const Transform>());
+    const ObjectHandle movable =
+        fixture.SpawnIsm(level, IsmLocation, IsmSpan(instances), ComponentMobility::Movable);
+    const ObjectHandle forced =
+        fixture.SpawnIsm(level, IsmLocation, IsmSpan(instances), ComponentMobility::Movable);
+    const ObjectHandle invisible = fixture.SpawnIsm(level, IsmLocation, IsmSpan(instances));
+    const ObjectHandle hidden = fixture.SpawnIsm(level, IsmLocation, IsmSpan(instances));
+    const ObjectHandle badResolution = fixture.SpawnIsm(level, IsmLocation, IsmSpan(instances));
+    const ObjectHandle outside = fixture.SpawnIsm(other.Value(), IsmLocation, IsmSpan(instances));
+    for (const ObjectHandle made :
+         {empty, movable, forced, invisible, hidden, badResolution, outside}) {
+        REQUIRE(!made.IsNull());
+    }
+
+    REQUIRE(fixture.Edit<InstancedStaticMeshComponent>(
+        forced, [](InstancedStaticMeshComponent& ism) noexcept {
+            ism.SetLightmapType(LightmapType::ForceSurface);
+        }));
+    REQUIRE(fixture.Edit<InstancedStaticMeshComponent>(
+        invisible, [](InstancedStaticMeshComponent& ism) noexcept { ism.SetVisibility(false); }));
+    auto owner = world.With<InstancedStaticMeshComponent>(
+        hidden, [](InstancedStaticMeshComponent& ism) noexcept { return ism.GetOwner(); });
+    REQUIRE(static_cast<bool>(owner));
+    REQUIRE(fixture.Edit<Actor>(
+        owner.Value(), [](Actor& actor) noexcept { return actor.SetActorHiddenInGame(true); }));
+    REQUIRE(fixture.Edit<InstancedStaticMeshComponent>(
+        badResolution,
+        [](InstancedStaticMeshComponent& ism) noexcept { ism.SetOverrideLightMapRes(true); }));
+    REQUIRE(fixture.RawWriteIntOn<InstancedStaticMeshComponent>(
+        badResolution, "overriddenLightMapRes", NegativeResolution));
+
+    const ObjectHandle levels[] = {level};
+    BakeExtractResult result;
+    REQUIRE(fixture.Extract(result, levels).IsOk());
+    PrintDiagnostics(result);
+    CHECK(result.status == BakeExtractStatus::Ok);
+    CHECK(CountCode(result, IgnisDiagnosticCode::LightmapResolutionOutOfRange) == 0);
+    CHECK(InstanceCount(result, fixture.KeyOf(empty)) == 0);
+    CHECK(InstanceCount(result, fixture.KeyOf(movable)) == 0);
+    CHECK(InstanceCount(result, fixture.KeyOf(invisible)) == 0);
+    CHECK(InstanceCount(result, fixture.KeyOf(hidden)) == 0);
+    CHECK(InstanceCount(result, fixture.KeyOf(forced)) == IsmInstanceCount);
+    CHECK(InstanceCount(result, fixture.KeyOf(badResolution)) == IsmInstanceCount);
+    CHECK(InstanceCount(result, fixture.KeyOf(outside)) == IsmInstanceCount);
+    const BakeInstance* occluder = FindSubInstance(result, fixture.KeyOf(outside), 0);
+    REQUIRE(occluder != nullptr);
+    CHECK(HasFlag(*occluder, BakeInstanceFlags::OccluderOnly));
+    CHECK(occluder->allocation == BakeNoAllocation);
+    // IGN010은 굽기 집합의 들어간 ISM 둘(forced·badResolution)만이다.
+    CHECK(CountCode(result, IgnisDiagnosticCode::TargetNotBakedYet) == 2);
+    CHECK(HasDiagnostic(result, IgnisDiagnosticCode::TargetNotBakedYet, 1,
+                        IgnisDiagnosticSeverity::Info, fixture.KeyOf(forced)));
+    CHECK(HasDiagnostic(result, IgnisDiagnosticCode::TargetNotBakedYet, 1,
+                        IgnisDiagnosticSeverity::Info, fixture.KeyOf(badResolution)));
+}
+
+// 14.8.7절 IG3e1: ISM만 쓰는 메시의 원본이 없으면 IGN032(object = ISM)로 막고 인스턴스·IGN010이
+// 없다.
+TEST(BakeSceneExtract_IsmMeshSourceMissing) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    REQUIRE(fixture.Build());
+    Transform instances[IsmInstanceCount];
+    IsmTransforms(instances);
+    const ObjectHandle ism = fixture.SpawnIsm(fixture.scene.level, IsmLocation, IsmSpan(instances),
+                                              ComponentMobility::Static, Vec3d::One(), MissingMesh);
+    REQUIRE(!ism.IsNull());
+    BakeExtractResult result;
+    REQUIRE(fixture.Extract(result).IsOk());
+    PrintDiagnostics(result);
+    CHECK(result.status == BakeExtractStatus::Blocked);
+    const LightBakeKey key = fixture.KeyOf(ism);
+    CHECK(HasDiagnostic(result, IgnisDiagnosticCode::MeshSourceUnavailable, 1,
+                        IgnisDiagnosticSeverity::Error, key));
+    CHECK(CountCode(result, IgnisDiagnosticCode::TargetNotBakedYet) == 0);
+}
+
+// 14.8.7절 IG3e1: Terrain component는 IG3e2 전에는 IGN010 detail 2 하나만 내고 인스턴스가 없다.
+TEST(BakeSceneExtract_TerrainNotYetExtracted) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    REQUIRE(fixture.Build());
+    World& world = fixture.GetWorld();
+    SpawnParams params;
+    params.level = fixture.scene.level;
+    auto terrain = world.SpawnActorDeferred<Terrain>(params);
+    REQUIRE(static_cast<bool>(terrain));
+    auto component = world.AddComponent<TerrainComponent>(terrain.Value());
+    REQUIRE(static_cast<bool>(component));
+    REQUIRE(world.FinishSpawning(terrain.Value()).IsOk());
+    REQUIRE(!world.IsPendingDestroy(component.Value()));
+
+    BakeExtractResult result;
+    REQUIRE(fixture.Extract(result).IsOk());
+    PrintDiagnostics(result);
+    CHECK(result.status == BakeExtractStatus::Ok);
+    CHECK(result.scene.instances.Size() == CornellInstances);
+    CHECK(CountCode(result, IgnisDiagnosticCode::TargetNotBakedYet) == 1);
+    CHECK(HasDiagnostic(result, IgnisDiagnosticCode::TargetNotBakedYet, 2,
+                        IgnisDiagnosticSeverity::Info, fixture.KeyOf(component.Value())));
 }
 
 } // namespace bake_scene_extract_tests_file

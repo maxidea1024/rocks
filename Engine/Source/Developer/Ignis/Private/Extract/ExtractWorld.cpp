@@ -13,6 +13,7 @@
 #include <World/Lights/RectLightComponent.h>
 #include <World/Lights/SkyLightComponent.h>
 #include <World/Lights/SpotLightComponent.h>
+#include <Terrain/Components/TerrainComponent.h>
 #include <World/World.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
@@ -39,6 +40,9 @@ struct LevelScope {
     BakeTargetLevel target;
     bool inBuildSet = true;
 };
+
+// IGN010 detail이다: 2 Terrain(IG3e2 전 — 가림에도 없음).
+constexpr uint64 TerrainTarget = 2;
 
 bool InBuildSet(Span<const ObjectHandle> buildLevels, ObjectHandle level) noexcept {
     if (buildLevels.IsEmpty()) {
@@ -77,10 +81,55 @@ Vec3 UnitAxis(const Mat4d& matrix, int axis, const Vec3& fallback) noexcept {
     return Vec3(static_cast<float>(unit.x), static_cast<float>(unit.y), static_cast<float>(unit.z));
 }
 
+// 3 × 3 부분의 행을 수정 Gram-Schmidt로 직교화해 shear를 없앤다(행 길이·X 방향은 둔다 — UE
+// FRenderTransform::Orthogonalize, RenderTransform.h:223–242). X나 Y가 0 벡터면 그대로다.
+Mat4d RemoveShear(const Mat4d& matrix) noexcept {
+    const Vec3d x = matrix.Row(0).Xyz();
+    Vec3d y = matrix.Row(1).Xyz();
+    Vec3d z = matrix.Row(2).Xyz();
+    const double xx = Dot(x, x);
+    if (xx == 0.0 || y.LengthSquared() == 0.0) {
+        return matrix;
+    }
+
+    y = y - x * (Dot(y, x) / xx);
+    z = z - x * (Dot(z, x) / xx);
+    const double yy = Dot(y, y);
+    if (yy != 0.0) {
+        z = z - y * (Dot(z, y) / yy);
+    }
+
+    Mat4d result = matrix;
+    result.SetRow(1, Vec4d(y.x, y.y, y.z, matrix.Row(1).w));
+    result.SetRow(2, Vec4d(z.x, z.y, z.z, matrix.Row(2).w));
+    return result;
+}
+
+// ISM 인스턴스마다 world 행렬(인스턴스 지역 × 컴포넌트 → shear 제거 — UE ISM 렌더·GPU Lightmass와
+// 같다)을 모은다(14.8.4절 IG3e1).
+Result<void> CollectInstanceWorlds(ExtractState& state, ObjectHandle component,
+                                   MeshComponent& snapshot) noexcept {
+    return state.world.With<InstancedStaticMeshComponent>(
+        component, [&](InstancedStaticMeshComponent& value) noexcept -> Result<void> {
+            const Array<InstancedStaticMeshInstanceData>& instances = value.PerInstanceSmData();
+            if (auto reserved = snapshot.instanceWorlds.TryReserve(instances.Size()); !reserved) {
+                return reserved;
+            }
+
+            for (const InstancedStaticMeshInstanceData& instance : instances) {
+                (void)snapshot.instanceWorlds.TryPushBack(
+                    RemoveShear(instance.transform.ToMatrix() * snapshot.world));
+            }
+
+            return Result<void>::Success();
+        });
+}
+
 // 정적 메시 컴포넌트를 snapshot으로 모은다(14.8.4절 메시 인스턴스 1항 — 보임, 메시 있음, Static
-// 또는 ForceSurface).
+// 또는 ForceSurface). instanced면 ISM이다(인스턴스마다 가림 인스턴스 — IG3e1, 인스턴스가 없으면
+// 넣지 않는다).
 Result<void> CollectMesh(ExtractState& state, const LevelScope& scope, ObjectHandle actor,
-                         ObjectHandle component) noexcept {
+                         ObjectHandle component, bool instanced) noexcept {
     MeshComponent snapshot(state.allocator);
     AssetId mesh;
     bool visible = false;
@@ -147,6 +196,17 @@ Result<void> CollectMesh(ExtractState& state, const LevelScope& scope, ObjectHan
         return Result<void>::Success();
     }
 
+    if (instanced) {
+        snapshot.instanced = true;
+        if (auto collected = CollectInstanceWorlds(state, component, snapshot); !collected) {
+            return collected;
+        }
+
+        if (snapshot.instanceWorlds.IsEmpty()) {
+            return Result<void>::Success();
+        }
+    }
+
     auto key = MakeLightBakeKey(state.world, state.allocator, component);
     if (!key) {
         return Result<void>::Failure(key.Error());
@@ -169,12 +229,20 @@ Result<void> CollectMesh(ExtractState& state, const LevelScope& scope, ObjectHan
         }
     }
 
-    // 메시 단위 진단의 object는 그 메시를 쓰는 컴포넌트 가운데 키가 가장 작은 것이다.
+    // 메시 단위 진단(IGN032)의 object는 그 메시를 쓰는 컴포넌트 가운데 키가 가장 작은 것이다.
     MeshAsset& asset = state.meshes[meshNumber];
     if (!asset.hasUser || LightBakeKeyLess(key.Value(), asset.firstUserKey)) {
         asset.hasUser = true;
         asset.firstUser = component;
         asset.firstUserKey = key.Value();
+    }
+
+    // 메시 단위 라이트맵 진단의 object는 ISM이 아닌 사용자 가운데 고른다(IG3e1).
+    if (!instanced &&
+        (!asset.hasLightmapUser || LightBakeKeyLess(key.Value(), asset.firstLightmapUserKey))) {
+        asset.hasLightmapUser = true;
+        asset.firstLightmapUser = component;
+        asset.firstLightmapUserKey = key.Value();
     }
 
     snapshot.component = component;
@@ -473,6 +541,33 @@ Result<void> CollectPortal(ExtractState& state, ObjectHandle component) noexcept
     return state.portals.TryPushBack(Move(record));
 }
 
+// Terrain 컴포넌트다(14.8.4절 IG3e2 전): 굽기 집합 Level의 보이는 컴포넌트마다 Info IGN010(detail
+// 2)만 낸다. 조합 머티리얼 instance가 생기기 전에는 가림에도 넣지 않는다(RQ-IG9).
+Result<void> CollectTerrain(ExtractState& state, const LevelScope& scope, ObjectHandle actor,
+                            ObjectHandle component) noexcept {
+    if (!scope.inBuildSet || state.world.IsActorHiddenInGame(actor)) {
+        return Result<void>::Success();
+    }
+
+    auto visible = state.world.With<SceneComponent>(
+        component, [](SceneComponent& value) noexcept { return value.GetVisibleFlag(); });
+    if (!visible) {
+        return Result<void>::Failure(visible.Error());
+    }
+
+    if (!visible.Value()) {
+        return Result<void>::Success();
+    }
+
+    auto key = MakeLightBakeKey(state.world, state.allocator, component);
+    if (!key) {
+        return Result<void>::Failure(key.Error());
+    }
+
+    return AddDiagnostic(state, IgnisDiagnosticCode::TargetNotBakedYet,
+                         IgnisDiagnosticSeverity::Info, component, key.Value(), TerrainTarget);
+}
+
 // 컴포넌트 하나를 종류에 따라 모은다(파생 먼저).
 Result<void> CollectComponent(ExtractState& state, const LevelScope& scope, ObjectHandle actor,
                               ObjectHandle component) noexcept {
@@ -481,13 +576,17 @@ Result<void> CollectComponent(ExtractState& state, const LevelScope& scope, Obje
         return Result<void>::Success();
     }
 
-    // ISM은 정적 메시의 파생이다. 가림 전용 대상 규칙은 IG3e가 더한다(14.8.4절 IG3e).
+    if (IsA<TerrainComponent>(world, component)) {
+        return CollectTerrain(state, scope, actor, component);
+    }
+
+    // ISM은 정적 메시의 파생이다(인스턴스마다 가림 인스턴스 — 14.8.4절 IG3e1).
     if (IsA<InstancedStaticMeshComponent>(world, component)) {
-        return Result<void>::Success();
+        return CollectMesh(state, scope, actor, component, true);
     }
 
     if (IsA<StaticMeshComponent>(world, component)) {
-        return CollectMesh(state, scope, actor, component);
+        return CollectMesh(state, scope, actor, component, false);
     }
 
     if (IsA<SkyLightComponent>(world, component)) {

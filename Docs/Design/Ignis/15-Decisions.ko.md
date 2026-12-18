@@ -47,6 +47,7 @@
 | IGD37 | 추출은 메시·텍스처 원본을 에디터 패키지 집합(`EditorPackageSet::Open`)에서 읽고, 새로 연 패키지는 끝에 닫는다. UE Lightmass가 에디터 `UStaticMesh` 원본 모델을 읽는 것과 같다 | 컴포넌트 렌더 사본(`ComponentAssetLoader` lease): 에디터 AssetManager는 `EditorAssetSource`가 쿠킹한 객체라 원본 bulk가 없다. 연 패키지를 그대로 둠: 큰 레벨 굽기마다 메시 패키지가 쌓인다 |
 | IGD38 | 메시 원본을 열 수 없거나 빌드할 수 없으면 Error IGN032로 막는다(IGN030과 같은 규칙) | 렌더러처럼 빼고 진행: 쿠킹 사본은 그려지는데 굽기만 빠지면 결과가 조용히 어긋난다. Result 실패: 사용자가 어느 컴포넌트인지 알 수 없고 다른 진단을 한 번에 보지 못한다 |
 | IGD39 | 원본 없는 텍스처는 에디터 패키지 Texture의 `platformData`(차이 저장)를 풀고 IGN023으로 알린다. 원본·쿠킹 풀기 함수는 TextureTools 공용 API다 | AssetManager lease로 쿠킹 사본 받기: 비동기라 추출 결과가 적재 상태에 따라 달라진다. Ignis 안에 디코더: 머티리얼 평가(6.4절)·다른 도구와 중복된다 |
+| IGD40 | IG3e를 둘로 나눈다: ISM(IG3e1)은 지금, Terrain(IG3e2)은 지형 조합 머티리얼 instance(지형 TN5·TNR1c)가 생긴 뒤(RQ-IG9 — 그 전에는 IGN010 detail 2). ISM 인스턴스 world는 인스턴스 × 컴포넌트를 행 Gram-Schmidt로 직교화한 값(UE 렌더·GPU Lightmass와 같다)이고 LOD 0만 넣는다. IGN010은 굽기 집합 컴포넌트만 낸다 | Terrain을 지형 머티리얼 하나나 엔진 기본 머티리얼로 지금 추출: layer blend가 빠져 반사 색이 조용히 틀린다. CPU Lightmass식 곱만: 렌더 기하와 shear가 달라진다. 굽기 LOD마다 인스턴스: UE는 ISM에 LOD 0만 쓰고, 표본점이 없는 가림 LOD는 어떤 광선에도 맞지 않는다. 굽기 집합 밖에도 IGN010: 굽지 않는 Level마다 알림이 쌓인다 |
 
 ### 15.2 UE와 다른 점
 
@@ -89,9 +90,11 @@
 | 볼륨 라이트맵 밀도 범위 | `AllowedMipLevelRange` 범위 제한 없음 | 0 ≤ min ≤ max ≤ 3(벽돌 단계 넷 — 9.5절) | 14.8.2절 |
 | 하늘 cubemap 없음 | GPU Lightmass는 log 뒤 하늘을 뺌 | IGN030 Error | 조용한 대체 금지 |
 | 하늘 광원 여럿 | GPU: 나중 등록, CPU: 모두 | 키가 가장 작은 것 + IGN029 | IGD35 |
+| ISM 인스턴스 행렬 | CPU Lightmass: 인스턴스 × 컴포넌트 곱만(shear 남음). GPU Lightmass·렌더: 곱 → 행 Gram-Schmidt | GPU Lightmass·렌더와 같다(곱 → Gram-Schmidt) | IGD40 |
 
 ### 15.3 개정 기록
 
+- 개정 24(2026-12-19): IG3e를 IG3e1(ISM)·IG3e2(Terrain — RQ-IG9 지형 조합 머티리얼 instance 뒤, 그 전에는 IGN010 detail 2)로 나눔(IGD40). ISM 인스턴스 world(곱 → 행 Gram-Schmidt, UE 렌더와 같다 — RQ-IG10)·LOD 0만·플래그·라이트맵 진단 제외·진단 object 후보·축척 0·custom data, 시험 항목. 4.1절 Terrain 행.
 - 개정 23(2026-12-19): IG3d3 세부 — 텍스처 풀기(원본·쿠킹 경로, slice 수, 하늘 다시 표본·회전 UE 식, IES 첫 채널, 스레드), 원본 없는 텍스처는 `platformData`(IGD39), TextureTools 공용 풀기 API(AssetSystem 12.17.7절).
 - 개정 22(2026-12-19): IG3d2 세부 — 추출이 메시·텍스처 원본을 에디터 패키지 집합에서 연다(IGD37), 메시 원본 없음 Error IGN032(IGD38), 메시 빌드는 게임 스레드·UV 검사와 LOD 대조는 `scheduler` 병렬, Cornell box 메시 함수 분리, 4.5절 용어(헤더·테이블).
 - 개정 21(2026-12-19): IG3a 구현 — 새 모듈 `StaticLightingTypes`(굽기 설정 형·enum·`ValidateLightBakeWorldSettings`, 의존에 ObjectRuntime — 리플렉션), WorldSettings `lightBakeSettings`·`forceNoPrecomputedLighting`·`forceVolumeLightmapsOnly`, primitive `lightmapType`·`lightBakeSettings`, `LightComponent` `lightBakeSettings`, `LevelLightingData` 판 2(snapshot 셋, `Auto` 거부).

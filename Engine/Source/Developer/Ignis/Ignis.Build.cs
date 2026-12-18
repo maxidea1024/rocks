@@ -22,7 +22,8 @@ public sealed class Ignis : EngineModuleRules
     // StaticLightingWorld: MakeLightBakeKey. WorldIntegration: the static mesh components. Mesh and MeshTools: the static mesh asset, the
     // bake LOD build, the lightmap restrictions, the UV check and the shared LOD comparison. AssetRuntime: the mesh package bulk.
     // Material: the engine default surface material that stands in for an empty slot. Texture and TextureTools: the sky cube and IES
-    // texture assets and their linear decode.
+    // texture assets and their linear decode. Terrain: the terrain components the extraction reports (IGN010).
     protected override string[] PrivateDependencies =>
-        ["StaticLightingWorld", "WorldIntegration", "Mesh", "MeshSource", "MeshTools", "AssetRuntime", "Material", "Texture", "TextureTools"];
+        ["StaticLightingWorld", "WorldIntegration", "Mesh", "MeshSource", "MeshTools", "AssetRuntime", "Material", "Texture",
+            "TextureTools", "Terrain"];
 }
