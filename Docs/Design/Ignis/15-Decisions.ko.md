@@ -58,10 +58,14 @@
 | 화면 미분(ddx·ddy) | 머티리얼을 GPU로 렌더해 실제 미분 | 0 | 6.5절 |
 | `StaticLightingLevelScale` | CPU Lightmass 표본 간격·반경 배율 | 두지 않음(GPU Lightmass도 쓰지 않음) | 5.4절 |
 | 반사 capture | 굽기 때 capture를 찍어 결과에 저장 | 실행 중 capture가 라이트맵을 표본 | 11.7절 |
+| `Float3Packed` 아주 작은 값 | 2⁻⁴⁶ 미만(0·float32 비정규 포함)에서 비정규 shift가 32 이상(정의되지 않은 동작 — x86은 shift & 31이라 2⁻⁴⁷이 3.05e−5) | 0(수학적 결과) | 결정성(IG1a 리뷰) |
+| 큰 값·+Inf의 byte 변환 | SSE `cvtss2si`가 2³¹ 이상·+Inf에서 INT_MIN을 내 clamp가 0 — ARM은 포화라 255(플랫폼마다 다름) | 255(포화) | 플랫폼 독립 결정성(IG1a 리뷰) |
 | LQ 디코딩 휘도 계수 | 셰이더 `Luminance()`(작업 색 공간 계수) — 인코딩 0.3·0.59·0.11과 다름 | 인코딩과 같은 0.3·0.59·0.11 | IGD26 |
 
 ### 15.3 개정 기록
 
+- 개정 7(2026-12-18): IG1a 리뷰 반영(15.4절 리뷰 2) — 14.6.4절 `Validate` 넘침 검사·벽돌 층 규칙·atlas 없는 그림자 mask, 15.2절 `Float3Packed` 아주 작은 값과 큰 값 byte 변환.
+- 개정 6(2026-12-18): IG1b를 IG1b1(World·LevelAssets·LevelAssetsEditor 경로)·IG1b2(`StaticLightingWorld`)로 나눔. 14.6.6절 레벨 listener가 알리지 않는 경우(CreateLevel·persistent·EndPlay·Shutdown)와 선언 위치, 14.6.7절 로더가 조명 자료를 요청하는 때(`LevelAsset` 상주 뒤)·동기 경로, 사본 저장 정정(`LevelCopyFields`는 `lightingData`를 쓰지 않는다)과 복제 칸 맞바꿈. 레벨 패키지 문서 개정 20·06장 개정 10.
 - 개정 5(2026-12-18): IG1a 구현 반영(14.6절) — `StaticLighting` 의존에 GraphicsTypes, `Mat4`·`Mat4d` 리플렉션 미러(CoreTypeBindings), `shadowMapChannel` int32, 볼륨 층 `pixelFormat` uint8 번호와 층별 받는 형식, `atlases`는 StructRefArray, `Validate`는 등록부·쿠킹 처리기가 부름(에셋 단위 자동 hook 없음), `DecodeStaticShadow` 인자(표본 거리), SH 정규화 배율 함수, LQ 디코딩 휘도 계수(IGD26), Strata 런타임 모듈에 `StaticLighting`.
 - 개정 4(2026-12-17): 14.6절 IG1 세부 — IG1a(굽기 키·자료 타입·`LevelLightingData`·CPU 디코딩·인코딩)·IG1b(World 레벨 조명 자료 통로·레벨 listener·`LevelAsset.lightingData`·`StaticLightingWorld` 등록부·유효성 hook)·IG1c(TargetProfile 두 칸·폐포 걸러내기·쿠킹 처리기). 리뷰 2 반영(15.4절): atlas 텍스처 별도 패키지(IGD24), `lightingData` Soft·AssetId 통로(IGD25), persistent Level → 주 Level(9.5.2·9.6·12·13장), 모듈 `StaticLightingWorld`·`StaticLightingCook`(3.2절), 볼륨 인스턴스별, 정적 그림자 깊이 맵.
 - 개정 3(2026-12-16): 선행 단계 코드 WS → WT와 WorldSettings 스펙 링크(14.1절), 소비자 목록 정정(28·37장 빼기), `lightBakeSettings` 형 이름. 조명 시나리오는 선택만, 혼합 제외(IGD23 — 사용자 결정, 1.3·13.1·14.5절).
@@ -69,6 +73,17 @@
 - 개정 1(2026-12-16): 초안. IG0 범위 전부(1–15장). 사용자 결정 반영: 이름 Ignis·서술형 이름 유지(1.4절), WorldSettings 정식 구현 선행(IGD14), 없는 기반을 임시안으로 메우지 않음(하늘 capture 전부 계산 — 4.3절, 볼륨 라이트맵 레벨 나누기 — 9.5.2절).
 
 ### 15.4 리뷰
+
+리뷰 2(2026-12-18, IG1a 구현 9947e8305, 서브에이전트 하나, 읽기 전용, UE 5.8 줄 단위 대조). 식·상수·반올림·채널 배치는 UE와 같음을 확인했다. 지적과 반영:
+
+| 지적 | 반영 |
+| --- | --- |
+| `Validate` byte 수 곱셈이 uint64를 넘쳐 손상 자료가 통과(볼륨 차원·깊이 맵) | 곱셈마다 넘침 검사, 벽돌 atlas 축 상한(256 벽돌)·(brickSize + 1) 배수, 시험에 감기는 입력 |
+| `Float3Packed` 비정규 shift ≥ 32(UB) | shift ≥ 24면 0, 시험 `Float3Packed_TinyValuesAreZero`, 15.2절 |
+| 큰 값·+Inf byte 변환이 UE SSE(0)와 다름(Rocks 255) | UE 결과가 플랫폼마다 달라(ARM 255) 포화를 유지, 15.2절에 기록 |
+| 벽돌 층 일부만 빈 자료, indirection 없는 벽돌, atlas −1에 그림자 mask 통과 | 벽돌이 있으면 UE가 늘 만드는 층 모두 필수, atlas −1이면 mask 0(14.6.4절) |
+| 굽기 키 시험이 같은 해시로 기대값을 만들어 해시 변경을 못 잡음 | 독립 BLAKE3 구현으로 구한 golden 키 시험 `StaticLighting_LightBakeKeyGolden` |
+| 시험 fixture 벽돌 차원이 UE 배치와 다름 | brickSize 3·벽돌 4³, SH 여섯 층 모두 채움 |
 
 리뷰 1(2026-12-16, 서브에이전트 하나, 읽기 전용, UE 5.8.4 원본·Rocks 코드 대조). 지적 23건, 모두 반영했다.
 
