@@ -16,7 +16,7 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | [02-EditorFrame](02-EditorFrame.ko.md) | 편집기 창·host·탭·툴바·명령·저장의 결정(MED1–MED13) |
 | [03-GraphLook](03-GraphLook.ko.md) | 그래프 화면 시각 정돈(GraphView 기본 모양 — MEG1–MEG8, ME0 범위, 대체되는 NodeGraph 결정) |
 | [04-Stages](04-Stages.ko.md) | 단계 ME0–ME9, 선행·막힘, 완료 기준, 화면 확인, 창 상태 표시줄 |
-| [05-ME1Details](05-ME1Details.ko.md) | ME1 세부: 하위 단계 ME1a–ME1d, 탭 줄 숨김, 저장 전 hook 테이블, 그래프 세션 닫기·셸 소유, 공개 에셋 편집기 host API(창 틀·메뉴·창마다 서랍·배치), EditorMaterial 모듈, 일반 에셋 만들기, 다른 세션 요청, 시험 |
+| [05-ME1Details](05-ME1Details/README.ko.md) | ME1 세부: 하위 단계 ME1a–ME1d, 탭 줄 숨김, 저장 전 hook 테이블, 그래프 세션 닫기·셸 소유, 공개 에셋 편집기 host API(창 틀·메뉴·창마다 서랍·배치), EditorMaterial 모듈, 일반 에셋 만들기, 다른 세션 요청, 시험 |
 
 ## 요약
 
