@@ -8,6 +8,7 @@
 |---|---|---|
 | `kSplashPollInterval`(코드 `SplashPollIntervalNanoseconds`) | 0.1 s | 문구 갱신으로 충분, ProgressReporting `kChildControlPollInterval`과 같음 |
 | `kSplashAnimationInterval` | 1/60 s | 보간·불확정 표시 동안만 |
+| `kSplashMoveTickInterval`(코드 `SplashMoveTickMilliseconds`) | 16 ms | 끄는 동안(모달 이동 루프) step 주기 — Hide는 약 두 tick까지 기다린다(시스템 타이머 해상도, 개정 10) |
 | `kSplashBarEaseSeconds` | 0.15 s | 튀지 않되 늦어 보이지 않음 |
 | `kSplashBarSettleEpsilon` | 0.001 | 막대 1 px 미만 |
 | `kSplashMarqueePeriod` | 1.2 s | 불확정 표시 한 바퀴 |

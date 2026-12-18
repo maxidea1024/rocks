@@ -23,6 +23,13 @@ struct SplashPresenterSetup {
     const SplashBarPlacement* bar = nullptr;
 };
 
+// 창을 끄는 동안(OS 모달 이동 루프) 부를 스플래시 루프 한 바퀴다(9.2절). step이 true를 돌려주면
+// 닫기·숨기기 요청이 있다는 뜻이라 presenter가 이동을 끝낸다.
+struct SplashMoveStep {
+    bool (*step)(void* context) noexcept = nullptr;
+    void* context = nullptr;
+};
+
 // 실패한 OS 호출 이름의 최대 byte 수(NUL 포함)다.
 inline constexpr usize MaxSplashCallNameBytes = 48;
 
@@ -47,6 +54,10 @@ public:
 
     // 창을 잠시 숨기거나 다시 보인다(스플래시 스레드).
     virtual void SetSuspended(bool suspended) noexcept = 0;
+
+    // 창을 끄는 동안 부를 루프 한 바퀴를 건다(스플래시 스레드, Create 성공 뒤). 빈 값이면 뗀다.
+    // 걸린 동안 presenter는 Wait 밖(OS 이동 루프 안)에서도 step을 부를 수 있다.
+    virtual void SetMoveStep(SplashMoveStep step) noexcept = 0;
 
     // OS 메시지를 처리하며 Wake나 제한 시간까지 기다린다(스플래시 스레드).
     virtual void Wait(uint64 timeoutNanoseconds) noexcept = 0;
