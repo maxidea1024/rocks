@@ -2105,6 +2105,9 @@ RendererGpu::SkyLightHandles RendererGpu::LatestSkyLight(RenderSceneId scene) co
         out.irradiance = buffers->skyIrradiance;
         out.size = buffers->skyCubeSize;
         out.captureFaces = buffers->latestSkyLightCaptureFaces;
+        if (out.captureFaces.IsNull() && desc_.exportCaptureFaces) {
+            out.captureFaces = buffers->skyCaptureCube;
+        }
     }
 
     return out;
@@ -4047,8 +4050,30 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
             }
 
             if (work.task == SkyLightTimeSliceTask::Full) {
-                auto captured =
-                    AddSkyLightCapturePasses(graph, cache, *shaders_, skyLight_, inputs);
+                // 실시간 capture(지정 cube 아님)는 capture CS(하늘·안개) 뒤 face마다 구름을
+                // 추적·합성하고(44.5f절 VC6d1 — 아래 반구도 합성 PS) 필터한다.
+                Result<SkyLightCaptureOutputs> captured =
+                    Result<SkyLightCaptureOutputs>::Failure(ErrorCode::InvalidArgument);
+                if (specified) {
+                    captured = AddSkyLightCapturePasses(graph, cache, *shaders_, skyLight_, inputs);
+                } else {
+                    auto sky = AddSkyCapturePass(graph, cache, *shaders_, skyLight_, inputs);
+                    if (!sky) {
+                        return Result<void>::Failure(sky.Error());
+                    }
+
+                    if (auto clouds =
+                            AddSkyCloudCapturePasses(device, handles, graph, cache, buffers,
+                                                     cloudShadow, inputs, sky.Value(), 0,
+                                                     CubeFaceCount);
+                        !clouds) {
+                        return clouds;
+                    }
+
+                    captured = AddSkyLightFilterPasses(graph, cache, *shaders_, skyLight_,
+                                                       bindings, sky.Value(), frame.resolution);
+                }
+
                 if (!captured) {
                     return Result<void>::Failure(captured.Error());
                 }
@@ -4070,6 +4095,23 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
                     }
 
                     captureHandle = exported.Value();
+                } else if (desc_.exportCaptureFaces && !specified) {
+                    // 시험 호스트는 실시간 capture의 필터 전 cube(mip 0 — 하늘·구름·아래 반구 합성
+                    // 뒤)를 받는다(44.5f절 VC6d1). 시간 분할이면 이어 쓰는 capture cube다.
+                    if (auto reserved = retired.TryReserve(retired.Size() + 1); !reserved) {
+                        return reserved;
+                    }
+
+                    auto exportedFaces = graph.ExportTexture(captured.Value().capture);
+                    if (!exportedFaces) {
+                        return Result<void>::Failure(exportedFaces.Error());
+                    }
+
+                    if (!buffers.latestSkyLightCaptureFaces.IsNull()) {
+                        (void)retired.TryPushBack(buffers.latestSkyLightCaptureFaces);
+                    }
+
+                    buffers.latestSkyLightCaptureFaces = exportedFaces.Value();
                 }
 
                 const RenderHandle previous[] = {buffers.skyCube, buffers.skyIrradiance,
@@ -4091,9 +4133,9 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
                 out.cube = captured.Value().convolved;
                 out.irradiance = captured.Value().irradiance;
             } else {
-                if (auto sliced = AddSkyLightTimeSlicePasses(graph, cache, buffers, work, inputs,
-                                                             bindings, frame.resolution, retired,
-                                                             out.cube, out.irradiance);
+                if (auto sliced = AddSkyLightTimeSlicePasses(
+                        device, handles, graph, cache, buffers, work, inputs, cloudShadow,
+                        bindings, frame.resolution, retired, out.cube, out.irradiance);
                     !sliced) {
                     return sliced;
                 }
@@ -5925,6 +5967,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
     skyCloudShadow.skyAo = ownerCloudShadows.skyAo;
     skyCloudShadow.skyAoSpace = &cloudSkyAoSpace;
+    skyCloudShadow.importedTextures = &importedTextures;
+    skyCloudShadow.sceneParameters = parameters;
+    skyCloudShadow.shadowAtlas = sampledAtlas;
 
     if (auto prepared = PrepareSkyLight(device, handles, graph, cache, scene, buffers, retired,
                                         skySceneLuts, skySceneLutsReady, skyCloudShadow, sky);

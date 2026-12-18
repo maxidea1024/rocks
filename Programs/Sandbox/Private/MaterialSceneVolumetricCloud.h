@@ -143,6 +143,22 @@ enum class VolumetricCloudSceneMode : rocks::uint8 {
     CloudCaptureShadowSpace,
     CloudSkyLightCapture,
     NoCloudSkyLightCapture,
+    // 장면 CL 실시간 sky light capture(44.5f절 VC6d1): 장면 CL 구름 run(위를 보는 카메라, 대기·안개
+    // 없음)에 원점 실시간 capture sky light(128 cube, 색 0)를 둔다 — capture가 저해상도 face
+    // view(64)로 구름을 추적해 합성한다. 먼 sky light 표본은 끈다(CVar
+    // render.volumetric_cloud.enable_distant_sky_light_sampling — 직전 SH가 프레임마다 바뀌지
+    // 않게). 구름(시간 분할 끔), 구름 visibleInRealTimeSkyCaptures 끔, 구름 없음, 아래 반구 단색,
+    // 시간 분할 켬(한 바퀴)이다.
+    CloudSkyRealTime,
+    CloudSkyRealTimeHidden,
+    NoCloudSkyRealTime,
+    CloudSkyRealTimeLowerHemisphere,
+    CloudSkyRealTimeSliced,
+    // 장면 CS capture 표면(개정 453이 미룬 시험 — 44.5f절 VC6d1): 표면 run(CloudSurface — 바닥·기운
+    // 해·반공간 구름, 해가 구름 그림자 맵을 만든다)에 반사 capture를 표면 카메라 위치에 둔다. 아래
+    // face가 바닥을 보고 capture job 맵으로 표면 구름 그림자를 받는다. 표면 강도 1과 0이다.
+    CloudCaptureSurface,
+    CloudCaptureSurfaceNone,
     // 장면 CS 반투명 안개(44.5f절 VC6c1 리뷰 반영 — 개정 451): 정점 반투명 run(CloudTranslucent)에
     // 장면 CL height fog를 둔 run과 그 안개의 renderInMainPass를 끈 run이다. 숨김 run은 안개 없는
     // run과 byte 같다(반투명 forward 안개 적분을 건너뛴다).
@@ -177,6 +193,17 @@ inline constexpr rocks::uint32 VolumetricCloudCaptureSceneRunCount = 6;
 inline constexpr rocks::uint32 VolumetricCloudCaptureResolution = 128;
 inline constexpr rocks::uint32 VolumetricCloudCaptureFaceCount = 6;
 inline constexpr rocks::uint32 VolumetricCloudCaptureUpFace = 4;
+// 아래를 보는 face(−Z) 번호다.
+inline constexpr rocks::uint32 VolumetricCloudCaptureDownFace = 5;
+// 장면 CL 실시간 capture run 수(44.5f절 VC6d1), 시간 분할 run 프레임 수(첫 프레임 전부 + 한 바퀴
+// 16 — 마지막이 irradiance 상태라 capture cube mip 0은 첫 바퀴 값이다)와 아래 반구 단색·덮는
+// 비율이다.
+inline constexpr rocks::uint32 VolumetricCloudRealTimeCaptureSceneRunCount = 7;
+inline constexpr rocks::uint32 VolumetricCloudRealTimeSlicedFrames = 17;
+inline const rocks::Vec3d VolumetricCloudRealTimeLowerHemisphere(8.0, 4.0, 2.0);
+inline constexpr double VolumetricCloudRealTimeLowerHemisphereCoverage = 0.75;
+// capture 표면 run의 아래 face 평균이 표면 강도 0 run보다 이만큼(비율) 어두워야 한다.
+inline constexpr double VolumetricCloudCaptureSurfaceDarkening = 0.05;
 // 반사 capture 영향 반경(cm)과 맵 공간 run의 주 카메라(cm — capture(원점)에서 옆으로 30 km)다.
 inline constexpr double VolumetricCloudCaptureInfluenceRadius = 100000.0;
 inline const rocks::Vec3d VolumetricCloudCaptureShadowCamera(3000000.0, 0.0, 0.0);
@@ -356,6 +383,9 @@ struct VolumetricCloudSceneReadback {
     rocks::IntVec2 captureShadowMapSize;
     rocks::uint32 captureShadowOtherFaces = 0;
     rocks::render::VolumetricCloudSettings captureCloudSettings;
+    // 실시간 capture run(44.5f절 VC6d1)의 capture 노출이다(captureViews는 저해상도 구름 face
+    // view, captureFaces는 필터 전 capture cube mip 0).
+    float captureExposure = 0.0f;
     // 1/2 추적 run의 프레임별 렌더러 오프셋과 그 프레임의 최종 맵이 추적 맵의 CPU 복제·2×2
     // 축소와 같았는가다.
     rocks::uint32 shadowFrameCount = 0;
@@ -563,6 +593,21 @@ void CheckVolumetricCloudSkyAoScene(
 void CheckVolumetricCloudCaptureScene(
     const VolumetricCloudSceneReadback (&runs)[VolumetricCloudCaptureSceneRunCount],
     const VolumetricCloudSceneReadback& cloud, const VolumetricCloudSceneReadback& noCloud,
+    VolumetricCloudSceneCheck check) noexcept;
+
+// 실시간 sky light capture run인가다(44.5f절 VC6d1).
+bool VolumetricCloudSceneRealTimeCapture(VolumetricCloudSceneMode mode) noexcept;
+
+// 장면 CL 실시간 capture run을 대조한다(44.5f절 VC6d1 — runs는 CloudSkyRealTime부터
+// CloudSkyRealTimeSliced까지 순서): (1) 필터 전 위 face 격자 텍셀이 저해상도 face view 광선 넷의
+// CPU 층 참조(jitter 0.5·반사 표본 수)를 bilinear로 섞고 capture 노출을 곱한 값과 맞는다, (2)
+// 구름 표시 끔 run의 capture cube는 구름 없는 run과 byte 같고 구름 run과 다르다, (3) 아래 반구
+// run의 아래 face는 모두 단색 × 노출 × 비율(구름 없는 하늘 0 위 — UE ApplyLowerHemisphereColor)이고
+// 위 face는 (1)과 byte 같다, (4) 시간 분할 run의 첫 바퀴 뒤 capture cube는 (1)과 byte 같다, (5)
+// capture 표면 run의 아래 face(바닥) 평균이 표면 강도 0 run보다 어둡다(capture view가 capture job
+// 구름 그림자 맵을 표면에 적용 — 개정 453이 미룬 시험).
+void CheckVolumetricCloudRealTimeCaptureScene(
+    const VolumetricCloudSceneReadback (&runs)[VolumetricCloudRealTimeCaptureSceneRunCount],
     VolumetricCloudSceneCheck check) noexcept;
 
 } // namespace sandbox

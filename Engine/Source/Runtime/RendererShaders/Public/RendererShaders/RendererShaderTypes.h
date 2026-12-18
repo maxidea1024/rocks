@@ -369,6 +369,10 @@ ROCKS_SHADER_TYPE_NAME(ReflectionCaptureCopyComputeType, "ReflectionCaptureCopyC
 // 지정 cube 복사 CS(30.3절 RS7b5b — 같은 원문): 원본 cube를 Z축으로 돌려 capture cube mip 0에
 // 쓴다(captureTarget).
 ROCKS_SHADER_TYPE_NAME(SkyCubemapCopyComputeType, "SkyCubemapCopyCompute");
+// 실시간 sky light capture 구름 합성 PS(44.5f절 VC6d1 — SkyCloudCompose.rsf,
+// FullscreenTriangleVertex와 짝): capture cube face mip 0에 저해상도 구름과 아래 반구 단색을
+// One·SrcAlpha로 섞는다.
+ROCKS_SHADER_TYPE_NAME(SkyCloudComposePixelType, "SkyCloudComposePixel");
 inline constexpr char SkyCaptureTargetName[] = "captureTarget";
 inline constexpr char SkyCubeTargetName[] = "cubeTarget";
 inline constexpr char SkyIrradianceTargetName[] = "irradianceTarget";

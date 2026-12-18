@@ -86,6 +86,12 @@ inline constexpr float VolumetricCloudSkyAoDefaultSnapLength = 20.0f;
 inline constexpr uint32 VolumetricCloudSkyAoDefaultMaxResolution = 2048;
 inline constexpr uint32 VolumetricCloudSkyAoDefaultTraceSampleCount = 10;
 inline constexpr uint32 VolumetricCloudSkyAoMaxTraceSampleCount = 65536;
+// 실시간 sky light capture 구름의 해상도 나눔(44.5f절 VC6d1 — UE
+// r.SkyLight.RealTimeReflectionCapture.VolumetricCloudResolutionDivider 2, [1, 8])과 그 구름의
+// 머티리얼 발광 상한(UE MaterialMaxEmissiveValue — 10 bit float 최대)이다.
+inline constexpr uint32 VolumetricCloudSkyCaptureDefaultResolutionDivider = 2;
+inline constexpr uint32 VolumetricCloudSkyCaptureMaxResolutionDivider = 8;
+inline constexpr double VolumetricCloudSkyCaptureMaxEmissive = 64512.0;
 
 // 설정(render.volumetric_cloud.*)이다.
 struct VolumetricCloudSettings {
@@ -153,6 +159,9 @@ struct VolumetricCloudSettings {
     uint32 skyAoMaxResolution = VolumetricCloudSkyAoDefaultMaxResolution;
     uint32 skyAoTraceSampleCount = VolumetricCloudSkyAoDefaultTraceSampleCount;
     bool skyAoFiltering = true;
+    // 실시간 sky light capture 구름 face의 해상도 나눔(44.5f절 VC6d1 — face 크기 = max(1, cube 크기 ÷
+    // 나눔), [1, 8]로 자른다)이다.
+    uint32 skyCaptureResolutionDivider = VolumetricCloudSkyCaptureDefaultResolutionDivider;
 };
 
 // 층 기하와 추적 거리다(UE FVolumetricCloudCommonShaderParameters 몫 — VolumetricCloudRendering.cpp

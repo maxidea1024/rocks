@@ -546,7 +546,8 @@ public:
         uint32 size = 0;
         // 마지막 AddScenePasses가 찍은 비실시간 sky light capture의 face 장면 색 cube(필터 전 mip
         // 0, 크기 size — RendererGpuDesc::exportCaptureFaces일 때만, 44.5f절 VC6c2 리뷰 반영)다.
-        // 그 프레임에 찍지 않았으면 null이다.
+        // 실시간 capture는 한 프레임 전부 찍은 capture cube(하늘·구름·아래 반구 합성 뒤 — 44.5f절
+        // VC6d1), 시간 분할이면 이어 쓰는 capture cube다. 그 프레임에 찍지 않았으면 null이다.
         RenderHandle captureFaces;
     };
     SkyLightHandles LatestSkyLight(RenderSceneId scene) const noexcept;
@@ -948,6 +949,13 @@ private:
         UniquePtr<ConstantBlock> skyCaptureView;
         UniquePtr<ConstantBlock> skyCaptureAtmosphere;
         UniquePtr<ConstantBlock> skyCaptureFog;
+        // 실시간 capture 구름(44.5f절 VC6d1): face마다 View·VolumetricCloud 상수, 추적 안 Fog
+        // 상수와 구름 그림자·sky AO 표본 상수(capture 위치 값)다.
+        UniquePtr<ConstantBlock> skyCloudView[CubeFaceCount];
+        UniquePtr<ConstantBlock> skyCloudConstants[CubeFaceCount];
+        UniquePtr<ConstantBlock> skyCloudFog;
+        UniquePtr<ConstantBlock> skyCloudShadowSampling;
+        UniquePtr<ConstantBlock> skyCloudSkyAoSampling;
         RenderHandle skyCube;
         RenderHandle skyIrradiance;
         uint32 skyCubeSize = 0;
@@ -1160,6 +1168,12 @@ private:
         // 주인 view의 구름 sky AO 맵과 그 공간(44.5e절 VC5b — 없으면 null)이다.
         GraphTexture skyAo;
         const VolumetricCloudShadowMap* skyAoSpace = nullptr;
+        // 실시간 capture 구름(44.5f절 VC6d1)이 추적에 쓰는 장면 파라미터·import 목록과 표본할
+        // 그림자 atlas(capture 구름 상수가 불투명 그림자를 끄면 읽지 않는 자리)다. 하나라도 없으면
+        // 구름 없이 아래 반구만 합성한다(Warning 한 번).
+        Array<ImportedTexture>* importedTextures = nullptr;
+        const MeshPassParameters* sceneParameters = nullptr;
+        GraphTexture shadowAtlas;
     };
     Result<void> PrepareSkyLight(graphics::Device& device, RenderHandleTable& handles,
                                  RenderGraph& graph, PipelineCache& cache, RenderSceneId scene,
@@ -1170,13 +1184,27 @@ private:
     // 시간 분할 실시간 capture의 이번 프레임 일(Full 말고)을 넣고 셰이딩이 읽을 ready cube·
     // irradiance를 준다(43.5e절 BW4 — RendererSkyLightTimeSlice.cpp). 한 바퀴가 끝났으면 먼저
     // ready·work cube를 바꾼다.
-    Result<void> AddSkyLightTimeSlicePasses(RenderGraph& graph, PipelineCache& cache,
+    Result<void> AddSkyLightTimeSlicePasses(graphics::Device& device, RenderHandleTable& handles,
+                                            RenderGraph& graph, PipelineCache& cache,
                                             SceneBuffers& buffers,
                                             const SkyLightTimeSliceWork& work,
                                             const SkyLightCaptureInputs& inputs,
+                                            const SkyCaptureCloudShadowSource& cloudSource,
                                             const SharedConstantBindings& bindings, uint32 size,
                                             Array<RenderHandle>& retired, GraphTexture& cube,
                                             GraphTexture& irradiance) noexcept;
+    // 실시간 sky light capture 구름(44.5f절 VC6d1 — RendererSkyCloudCapture.cpp)이다. capture
+    // cube 면 [firstFace, firstFace + faceCount)마다 SkyLightFrame에 구름이 있으면 저해상도 face
+    // view로 추적하고, 합성 PS가 그 결과와 아래 반구 색을 capture cube mip 0에 섞는다(구름이
+    // 없어도 아래 반구 때문에 합성은 돈다 — capture CS는 하늘·안개만 쓴다). 실패: 범위 밖
+    // InvalidArgument, 블록 OutOfMemory, 그래프·파이프라인 오류.
+    Result<void> AddSkyCloudCapturePasses(graphics::Device& device, RenderHandleTable& handles,
+                                          RenderGraph& graph, PipelineCache& cache,
+                                          SceneBuffers& buffers,
+                                          const SkyCaptureCloudShadowSource& source,
+                                          const SkyLightCaptureInputs& inputs,
+                                          GraphTexture capture, uint32 firstFace,
+                                          uint32 faceCount) noexcept;
     // 장면 capture sky의 face view 장면 색을 sky capture cube로 옮기고, 마지막 face 뒤 필터·SH
     // 결과를 export해 sky의 셰이딩 자원으로 바꾼다(30.3절 RS7b5c2 — 뒤에 기록하는 view가 읽는다).
     Result<void> AddSkyLightCaptureFace(RenderGraph& graph, PipelineCache& cache,
@@ -1781,6 +1809,8 @@ private:
     bool volumetricCloudMissingReported_ = false;
     bool volumetricCloudMsaaReported_ = false;
     bool volumetricCloudOrthoReported_ = false;
+    // 실시간 sky light capture가 구름을 추적할 문맥이 없음을 알렸는가(44.5f절 VC6d1 — 한 번)다.
+    bool skyCloudCaptureReported_ = false;
     // view 출력 대상(41.6a절 RS14a): (렌더러 프레임 번호, 그래프) 쌍마다 이번에 들인 대상과 그
     // import다. 그래프는 같은 handle의 import를 합치지 않으므로(두 import의 끝 상태 전이가 겹친다)
     // 대상마다 한 번만 들이고 재사용하며, 처음 들인 view가 지운다. 쌍이 바뀌면 비운다.

@@ -352,7 +352,9 @@ struct alignas(16) VolumetricCloudConstants {
     // 쓴다(시작은 셰이더가 view AP 시작 거리와 max).
     shader::ShaderFloat4 cloudAerialPerspectiveDistances;
     // 구름 안개(44.5f절 VC6b — UE EnableHeightFog·FogStruct.ApplyVolumetricFog·FApplyFog): (추적 안
-    // height fog 0·1·2 — 2는 모든 추적 픽셀, 추적 안 볼륨 안개 1·0, 합성 늦은 안개 1·0, 0)이다.
+    // height fog 0·1·2 — 2는 모든 추적 픽셀, 추적 안 볼륨 안개 1·0, 합성 늦은 안개 1·0, 머티리얼
+    // 발광 상한 — 0이면 기본 상한, 실시간 sky light capture는 64512 — 44.5f절 VC6d1 UE
+    // MaterialMaxEmissiveValue)다.
     shader::ShaderFloat4 cloudFog;
 };
 
@@ -1183,7 +1185,8 @@ struct alignas(16) SkyLightPassConstants {
     // TextureViewBaseMip)다. SH는 x가 읽는 mip이다. 반사 capture 배열 복사는 z가 mip 크기다.
     shader::ShaderUint4 mip;
     // 반사 capture face 옮기기(30.3절 RS7b2): (face, capture view near(cm), sky light 있음 1·0, sky
-    // 문턱 거리(cm))다.
+    // 문턱 거리(cm))다. 실시간 capture 구름 합성 PS(44.5f절 VC6d1)는 (face, 구름 텍스처 있음 1·0, 0,
+    // 0)이다.
     shader::ShaderFloat4 reflection;
     // 지정 cube 복사(30.3절 RS7b5b): (sin, cos — 원본 cube의 Z축 회전, 0, 0)이다(UE
     // SinCosSourceCubemapRotation).
@@ -1231,6 +1234,15 @@ struct alignas(16) SkyLightParameters {
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> cloudShadowSamplingData;
     // 구름 sky AO 맵(capture CS만 묶는다 — 44.5e절 VC5b, 대기 광원 0의 다중 산란 항에 곱한다)이다.
     GraphTextureParameter<shader::ShaderTexture2D<>> cloudSkyAoMap;
+};
+
+// 실시간 sky light capture 구름 합성 PS의 자원이다(Renderer 44.5f절 VC6d1 — 엔진 타입
+// SkyCloudComposePixel, UE ApplyLowerHemisphereColorPS). face의 저해상도 구름(휘도, 투과율 —
+// RGBA16Float, 짝 샘플러 bilinear clamp)이다. 구름이 없으면 1×1 (0, 0, 0, 1)을 묶고 읽지 않는다.
+// dispatch별 상수는 SkyLightPassConstants(capture·lowerHemisphere·reflection)다.
+ROCKS_SHADER_PARAMETERS(Name = "SkyCloudCompose")
+struct alignas(16) SkyCloudComposeParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> skyCloudColor;
 };
 
 // 하늘 pass 파라미터 구조체다(Renderer 28.5절 RS5d2 — 엔진 타입 SkyAtmospherePixel). 모두 Load로

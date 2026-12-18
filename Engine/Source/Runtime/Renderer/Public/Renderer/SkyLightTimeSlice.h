@@ -50,10 +50,13 @@ struct SkyLightTimeSliceState {
 enum class SkyLightTimeSliceTask : uint8 {
     // 한 프레임에 모두(capture → mip → 필터 → irradiance) 찍어 ready cube에 쓴다.
     Full,
-    // 일이 없다(구름 상태 — Rocks에는 부피 구름이 아직 없다, 마지막 mip이 없는 필터 상태).
+    // 일이 없다(마지막 mip이 없는 필터 상태).
     Idle,
     // 하늘 면 [firstFace, firstFace + faceCount)를 capture cube mip 0에 찍는다.
     Sky,
+    // 구름 면 [firstFace, firstFace + faceCount)를 추적해 capture cube mip 0에 합성하고 아래쪽
+    // 반구 색을 적용한다(구름이 없어도 합성 pass는 아래쪽 반구 때문에 돈다 — 44장 VC6d 세부).
+    Cloud,
     // capture cube의 mip 1..을 만든다.
     CaptureMips,
     // work cube의 mip [firstMip, firstMip + mipCount), 면 [firstFace, firstFace + faceCount)를

@@ -87,6 +87,7 @@ constexpr char VoxelReduceDirectionalSource[] =
 constexpr char VoxelAmbientOcclusionSource[] =
     "/Engine/Private/VoxelConeTracing/VoxelAmbientOcclusion.rsf";
 constexpr char SkyLightCaptureSource[] = "/Engine/Private/Sky/SkyLightCapture.rsf";
+constexpr char SkyCloudComposeSource[] = "/Engine/Private/Sky/SkyCloudCompose.rsf";
 constexpr char SkyAtmospherePassSource[] = "/Engine/Private/Sky/SkyAtmospherePass.rsf";
 constexpr char PostHistogramSource[] = "/Engine/Private/PostProcess/PostHistogram.rsf";
 constexpr char EyeAdaptationSource[] = "/Engine/Private/PostProcess/EyeAdaptation.rsf";
@@ -1401,6 +1402,21 @@ constexpr shader::ShaderTypeDesc ReflectionCaptureCopyComputeDesc =
 constexpr shader::ShaderTypeDesc SkyCubemapCopyComputeDesc =
     MakeSkyLightCaptureCompute(SkyCubemapCopyComputeType, "SkyCubemapCopyCompute");
 
+// 실시간 sky light capture 구름 합성 PS(44.5f절 VC6d1 — 엔진 타입, 퍼뮤테이션 없음, 모든 형식)다.
+constexpr shader::ShaderParameterLayout SkyCloudComposeLayouts[] = {
+    shader::ShaderParameterLayoutOf<SkyLightPassConstants>(),
+    shader::ShaderParameterLayoutOf<SkyCloudComposeParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeSkyCloudComposePixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        SkyCloudComposePixelType, SkyCloudComposeSource, "SkyCloudComposePixel",
+        shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = SkyCloudComposeLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc SkyCloudComposePixelDesc = MakeSkyCloudComposePixel();
+
 constexpr shader::ShaderParameterLayout SkyAtmospherePassLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
@@ -1650,6 +1666,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &ReflectionCaptureFaceComputeDesc,
                                                    &ReflectionCaptureCopyComputeDesc,
                                                    &SkyCubemapCopyComputeDesc,
+                                                   &SkyCloudComposePixelDesc,
                                                    &PostHistogramComputeDesc,
                                                    &EyeAdaptationComputeDesc,
                                                    &CombineLutComputeDesc,

@@ -6512,6 +6512,10 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     // run마다 고른다.
     desc.volumetricCloud.applyFogLate = mode != VolumetricCloudSceneMode::CloudFogInTrace;
     desc.volumetricCloud.applyFogOnAllPixel = mode == VolumetricCloudSceneMode::CloudFogAllPixel;
+    // 실시간 capture run(44.5f절 VC6d1)은 먼 sky light 표본을 끈다(구름이 직전 capture SH를 읽지
+    // 않아 CPU 층 참조·프레임 사이 대조가 그대로 맞는다).
+    const bool realTimeCapture = VolumetricCloudSceneRealTimeCapture(mode);
+    desc.volumetricCloud.distantSkyLightSampling = !realTimeCapture;
     // 볼륨 안개는 CPU 열 참조가 그대로 맞게 jitter·history·장면 깊이 컬링 없이 그린다.
     desc.volumetricFog.temporalReprojection = false;
     desc.volumetricFog.conservativeDepth = false;
@@ -6546,6 +6550,11 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     const bool skyCapture = VolumetricCloudSceneSkyCapture(mode);
     if (skyCapture) {
         gpuDesc.skyLightTimeSlice.enabled = false;
+    }
+
+    // 실시간 capture run(44.5f절 VC6d1)은 시간 분할 run만 시간 분할한다.
+    if (realTimeCapture) {
+        gpuDesc.skyLightTimeSlice.enabled = mode == VolumetricCloudSceneMode::CloudSkyRealTimeSliced;
     }
 
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
@@ -6653,12 +6662,16 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     render::RenderReflectionCaptureAdd captureAdd;
     captureAdd.id = render::RenderReflectionCaptureId{SlotHandle{0, 1}};
     captureAdd.desc.influenceRadius = VolumetricCloudCaptureInfluenceRadius;
+    // capture 표면 run(44.5f절 VC6d1)은 표면 카메라 위치에서 바닥을 찍는다.
+    if (VolumetricCloudSceneSurface(mode)) {
+        captureAdd.desc.position = VolumetricCloudSceneSurfaceCamera;
+    }
     if (VolumetricCloudSceneCapture(mode)) {
         packet.changes.reflectionCaptureAdds =
             Span<const render::RenderReflectionCaptureAdd>(&captureAdd, 1);
     }
 
-    if (VolumetricCloudSceneCapturedSky(mode)) {
+    if (VolumetricCloudSceneCapturedSky(mode) || realTimeCapture) {
         packet.changes.skyLightChanged = true;
         packet.changes.skyLight = VolumetricCloudSceneSkyLight(mode);
     }
@@ -6680,6 +6693,9 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         }
 
         packet.changes.volumetricCloud.material = MaterialIdOf(cloudMaterial);
+        // 실시간 capture 표시 끔 run(44.5f절 VC6d1)이다.
+        packet.changes.volumetricCloud.visibleInRealTimeSkyCaptures =
+            mode != VolumetricCloudSceneMode::CloudSkyRealTimeHidden;
         // 대기 run은 구름을 그리지 않고 맵만 만든다(Renderer.cpp volumetricCloudShadowWanted는 주
         // pass 그리기와 따로 본다).
         packet.changes.volumetricCloud.renderInMainPass =
@@ -7005,6 +7021,33 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
 
             Check(faceViews == VolumetricCloudCaptureFaceCount,
                   "scene CL sky light capture run renders the six sky face views");
+        }
+
+        // 실시간 capture run(44.5f절 VC6d1)은 렌더러가 시험 readback으로 export한 필터 전 capture
+        // cube(시간 분할이면 이어 쓰는 cube)와 Renderer의 저해상도 구름 face view·capture 노출을
+        // 읽는다.
+        if (realTimeCapture) {
+            const render::RendererGpu::SkyLightHandles skyHandles =
+                gpu.LatestSkyLight(VolumetricCloudSceneId);
+            auto skyFaces = handles.Texture(skyHandles.captureFaces);
+            const usize bytes = usize{render::CubeFaceCount} * skyHandles.size * skyHandles.size *
+                                4 * sizeof(uint16);
+            const bool read =
+                skyFaces && skyHandles.size == VolumetricCloudCaptureResolution &&
+                out.captureFaces.TryResize(bytes) &&
+                device.ReadTexture(skyFaces.Value(), 0, 0, out.captureFaces.View()).IsOk();
+            Check(read, "scene CL real-time capture run reads back its sky light capture cube");
+            out.captureSize = read ? skyHandles.size : 0u;
+            const render::SkyLightFrame& skyFrame = renderer.SkyLight();
+            out.captureExposure = skyFrame.exposure;
+            const bool viewsMade =
+                out.captureViews.TryResize(VolumetricCloudCaptureFaceCount).IsOk();
+            Check(viewsMade, "scene CL real-time capture run allocates its cloud face views");
+            if (viewsMade && skyFrame.cloud) {
+                for (uint32 face = 0; face < VolumetricCloudCaptureFaceCount; ++face) {
+                    out.captureViews[face] = skyFrame.cloudFaces[face].view;
+                }
+            }
         }
     }
 
@@ -16232,6 +16275,31 @@ ROCKS_NOINLINE void RunVolumetricCloudCaptureScenes(
     CheckVolumetricCloudCaptureScene(captureRuns, cloudRuns[1], cloudRuns[0], &Check);
 }
 
+ROCKS_NOINLINE void
+RunVolumetricCloudRealTimeCaptureScenes(const VolumetricCloudSceneTarget& target) noexcept {
+    Allocator& allocator = target.allocator;
+    // 장면 CL 실시간 capture(44.5f절 VC6d1): 구름·표시 끔·구름 없음·아래 반구·시간 분할과 capture
+    // 표면 강도 1·0이다.
+    VolumetricCloudSceneReadback realTimeRuns[] = {
+        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
+        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
+        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
+        VolumetricCloudSceneReadback(allocator)};
+    const VolumetricCloudSceneMode realTimeModes[] = {
+        VolumetricCloudSceneMode::CloudSkyRealTime,
+        VolumetricCloudSceneMode::CloudSkyRealTimeHidden,
+        VolumetricCloudSceneMode::NoCloudSkyRealTime,
+        VolumetricCloudSceneMode::CloudSkyRealTimeLowerHemisphere,
+        VolumetricCloudSceneMode::CloudSkyRealTimeSliced,
+        VolumetricCloudSceneMode::CloudCaptureSurface,
+        VolumetricCloudSceneMode::CloudCaptureSurfaceNone};
+    static_assert(sizeof(realTimeModes) / sizeof(realTimeModes[0]) ==
+                  VolumetricCloudRealTimeCaptureSceneRunCount);
+    RunVolumetricCloudSceneModes(target, realTimeModes, realTimeRuns);
+
+    CheckVolumetricCloudRealTimeCaptureScene(realTimeRuns, &Check);
+}
+
 // 장면 CL(볼륨 구름 — 44.5b절 VC2·44.5c절 VC3)과 장면 CS(구름 그림자 — 44.5d절 VC4)를 그려
 // 대조한다: 구름 run 넷, 맵 run 아홉, 표면 run 여섯, 정점 run 여섯, 반투명 안개 run 셋, 대기 run
 // 셋이다.
@@ -16265,6 +16333,7 @@ ROCKS_NOINLINE void RunVolumetricCloudScenes(graphics::Device& device, Allocator
     RunVolumetricCloudSkyScenes(target);
     RunVolumetricCloudSkyAoScenes(target);
     RunVolumetricCloudCaptureScenes(target, cloudRuns);
+    RunVolumetricCloudRealTimeCaptureScenes(target);
 }
 
 // 장면 LF(지역 안개 볼륨 — 40.5e절 LFV1·40.5f절 LFV2·44.5f절 VC6c1): 볼륨 하나·겹침·우선순위·빈

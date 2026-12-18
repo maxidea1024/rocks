@@ -61,6 +61,16 @@ class WorkerScheduler;
 
 namespace rocks::render {
 
+// 실시간 sky light capture 구름 face 하나다(Docs/Design/Renderer 44.5f절 VC6d1 — UE
+// ReflectionEnvironmentRealTimeCapture.cpp:627–681). capture 위치·90°·near 5 cm·저해상도 view와 그
+// View 상수, 추적 상수(반사 표본 수, 직접 배치 좌표, 추적 안 height fog, 발광 상한 64512, 공중 원근
+// 끔 — VC6d2 전)다. RendererGpu가 이 값으로 구름을 추적해 capture cube face에 합성한다.
+struct SkyCloudCaptureFace {
+    RenderView view;
+    ViewConstants constants{};
+    VolumetricCloudConstants cloudConstants{};
+};
+
 // 장면 sky light 프레임 값이다(Docs/Design/Renderer 30.2절 RS7a2 — 마지막 ApplyFrame 장면).
 // RendererGpu가 capture(다시 찍을지는 RendererGpu의 장면 상태가 정한다)와 셰이딩 상수에 쓴다.
 struct SkyLightFrame {
@@ -85,6 +95,16 @@ struct SkyLightFrame {
     uint32 firstCaptureView = 0;
     // 그 view의 near(cm — 문턱 거리, capture 근평면보다 작으면 근평면)다.
     double captureNearPlane = 0.0;
+    // 실시간 capture 구름(44.5f절 VC6d1)이다: 그리는가(실시간 capture — 지정 cube 아님, 구름
+    // present·설정 켬·머티리얼 있음·visibleInRealTimeSkyCaptures — renderInMainPass는 보지 않는다),
+    // 머티리얼, 설정, 추적 안 height fog 상수(capture 위치 관측 높이 — 안개 표시 마커는 보지
+    // 않는다, 장면 height fog가 없으면 NoHeightFogConstants), face 여섯(ReflectionCaptureFaceRotation
+    // 순 — face 픽셀 = cube texel)이다.
+    bool cloud = false;
+    RenderMaterialId cloudMaterial;
+    VolumetricCloudSettings cloudSettings{};
+    HeightFogConstants cloudFogConstants = NoHeightFogConstants();
+    SkyCloudCaptureFace cloudFaces[ReflectionCaptureFaceCount];
 };
 
 // 두 sky light 값이 같은 capture를 내는가다(30.2절 — 실시간이 아닌 sky는 desc가 바뀔 때만 다시
@@ -621,6 +641,9 @@ private:
     // 장면 sky light 프레임 값을 만든다(30.2절 RS7a2). view보다 먼저 돌고 장면 capture sky의 찍기를
     // 계획한다(30.3절 RS7b5c2 — RenderScene::SkySceneCapture를 고친다).
     void BuildSkyLightFrame(RenderScene& scene) noexcept;
+    // 실시간 capture 구름 face 값을 채운다(44.5f절 VC6d1 — BuildSkyLightFrame 끝, 실시간 capture일
+    // 때).
+    void BuildSkyCloudCaptureFaces(const RenderScene& scene) noexcept;
     // 장면 capture sky를 찍는 프레임이면 face view 6개를 덧붙인다(반사 capture view 앞).
     Result<void> AddSkyLightCaptureViews(const RenderScene& scene, const GpuScene& gpuScene,
                                          uint64 frame, uint32& skipped) noexcept;
@@ -691,6 +714,11 @@ private:
     bool volumetricCloudPerSampleTransmittanceReported_ = false;
     // 지원하지 않는 볼륨 렌더 타깃 방식(2·3)을 0으로 그림을 알렸는가(Warning 한 번 — 44.5c절)다.
     bool volumetricCloudModeReported_ = false;
+    // 실시간 capture 구름의 공중 원근(360 방식 AP 볼륨 — 44.5f절 VC6d2)이 아직 없음을 알렸는가
+    // (Warning 한 번)다.
+    bool skyCloudAerialPerspectiveReported_ = false;
+    // 실시간 capture 구름 face view를 만들 수 없음을 알렸는가(Error 한 번)다.
+    bool skyCloudViewReported_ = false;
     // light grid pixel size를 장치 상한에 맞춰 올렸음을 알렸는가(Warning 한 번 — 24.4절).
     bool lightGridRaiseLogged_ = false;
     // local 광원을 상한으로 잘랐음을 알렸는가(Warning 한 번 — 24.4절)다.

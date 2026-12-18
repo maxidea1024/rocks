@@ -5,6 +5,9 @@
 #include <Graphics/Device.h>
 #include <Platform/Atomics.h>
 #include <RenderBase/ComputeDispatch.h>
+#include <RenderBase/EngineShaderTypes.h>
+#include <RenderBase/FullscreenPass.h>
+#include <RenderBase/PipelineStatePresets.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SkyAtmosphereGpu.h>
 #include <RenderData/RenderLightDesc.h>
@@ -27,6 +30,7 @@ TraceScopeName ReflectionFacePassName("Renderer.ReflectionCaptureFace");
 TraceScopeName ReflectionFilterPassName("Renderer.ReflectionCaptureFilter");
 TraceScopeName ReflectionCopyPassName("Renderer.ReflectionCaptureCopy");
 TraceScopeName SkyCubemapCopyPassName("Renderer.SkyLightCubemapCopy");
+TraceScopeName SkyCloudComposePassName("Renderer.SkyLightCloudCompose");
 
 // CS 번호(SkyLightShaders 배열 순)다.
 constexpr uint32 SkyCaptureIndex = 0;
@@ -185,6 +189,67 @@ Result<void> AddSkyLightPass(RenderGraph& graph, const SkyLightShaders& opened, 
     return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
 }
 
+// 구름 합성 pass 람다가 값으로 잡는 기록이다(44.5f절 VC6d1).
+struct SkyCloudComposeRecord {
+    explicit SkyCloudComposeRecord(const SharedConstantBindings& source) noexcept
+        : bindings(source) {
+    }
+
+    SharedConstantBindings bindings;
+    SharedConstantSlotMap slotMap;
+    const ShaderResourceMap* resourceMap = nullptr;
+    const SkyCloudComposeParameters* parameters = nullptr;
+    graphics::PipelineHandle pipeline;
+    SkyLightPassConstants constants{};
+    uint32 size = 0;
+    uint32* failures = nullptr;
+};
+
+void ExecuteSkyCloudCompose(GraphPassContext& pass, const SkyCloudComposeRecord& record) noexcept {
+    graphics::CommandContext& commands = pass.Commands();
+    commands.SetPipeline(record.pipeline);
+    const float size = static_cast<float>(record.size);
+    commands.SetViewport(graphics::Viewport{0.0f, 0.0f, size, size, 0.0f, 1.0f});
+    commands.SetScissor(graphics::ScissorRect{0, 0, record.size, record.size});
+    const bool bound = record.bindings.Apply(commands, record.slotMap) &&
+                       pass.SetParameters(*record.resourceMap, record.parameters) &&
+                       commands.SetDrawConstants(graphics::DrawConstantBytes(record.constants));
+    if (!bound) {
+        if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
+            Log::Error(LogRenderer, "Renderer sky light cloud compose could not bind its constants "
+                                    "or resources; the pass draws nothing");
+        }
+
+        return;
+    }
+
+    DrawFullscreenTriangle(commands);
+}
+
+// 구름이 없는 face의 자리(1×1 (0, 0, 0, 1) — UE BlackAlphaOneDummy)다.
+Result<GraphTexture> CreateSkyCloudNoneTexture(RenderGraph& graph) noexcept {
+    graphics::TextureDesc desc;
+    desc.width = 1;
+    desc.height = 1;
+    desc.format = SkyLightCubeFormat;
+    desc.usage = graphics::TextureUsage::Sampled;
+    auto texture = graph.CreateTexture(desc, "SkyLightCloudNone");
+    if (!texture) {
+        return texture;
+    }
+
+    // half 1.0(0x3C00)이 알파다.
+    const uint16 none[4] = {0u, 0u, 0u, 0x3C00u};
+    if (auto uploaded = graph.UploadTexture(
+            texture.Value(), 0,
+            Span<const uint8>(reinterpret_cast<const uint8*>(none), sizeof(none)));
+        !uploaded) {
+        return Result<GraphTexture>::Failure(uploaded.Error());
+    }
+
+    return texture;
+}
+
 // 단계 입력 크기 검사다(2의 거듭제곱, [16, 1024]). 위반은 Log Error와 거짓이다.
 bool ValidSkyCubeSize(uint32 size, const char* what) noexcept {
     if (size < MinSkyLightCubemapResolution || size > MaxSkyLightCubemapResolution ||
@@ -216,7 +281,8 @@ Result<GraphTexture> CreateSkyCaptureCube(RenderGraph& graph, uint32 size) noexc
     desc.height = size;
     desc.mipLevels = SkyLightCubeMipCount(size);
     desc.format = SkyLightCubeFormat;
-    desc.usage = graphics::TextureUsage::Storage;
+    // 구름 합성 PS(44.5f절 VC6d1)가 face에 그린다.
+    desc.usage = graphics::TextureUsage::RenderTarget | graphics::TextureUsage::Storage;
     return graph.CreateTexture(desc, "SkyLightCaptureCube");
 }
 
@@ -319,7 +385,22 @@ Result<void> OpenSkyLight(Allocator& allocator, ShaderSet& shaders,
         out.resources[index] = Move(owned.Value());
     }
 
-    return Result<void>::Success();
+    // 실시간 capture 구름 합성 PS(44.5f절 VC6d1)다.
+    auto vertex = shaders.FindEntry(FullscreenTriangleVertexType.hash, shader::NoVertexInputType);
+    auto pixel = shaders.FindEntry(SkyCloudComposePixelType.hash, shader::NoVertexInputType);
+    if (!vertex || !pixel) {
+        Log::Error(LogRenderer,
+                   "Renderer sky light needs FullscreenTriangleVertex and {Type} in the engine "
+                   "shader set (recook the engine shaders): {Error}",
+                   SkyCloudComposePixelType.name,
+                   ErrorCodeName(!vertex ? vertex.Error() : pixel.Error()));
+        return Result<void>::Failure(!vertex ? vertex.Error() : pixel.Error());
+    }
+
+    return OpenFullscreenPixelShader(
+        allocator, shaders, slots, vertex.Value(), pixel.Value(),
+        shader::ShaderParameterLayoutOf<SkyCloudComposeParameters>(),
+        graphics::PipelineBindingNames{}, "sky light cloud compose", out.cloudCompose);
 }
 
 Result<GraphTexture> AddSkyCapturePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
@@ -415,6 +496,97 @@ Result<GraphTexture> AddSkyCapturePass(RenderGraph& graph, PipelineCache& cache,
     }
 
     return capture;
+}
+
+Result<void> AddSkyCloudComposePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                                    const SkyLightShaders& opened,
+                                    const SkyCloudComposeInputs& inputs) noexcept {
+    if (inputs.bindings == nullptr || inputs.capture.IsNull() || inputs.face >= CubeFaceCount ||
+        !opened.cloudCompose.IsOpen() || !(inputs.exposure > 0.0f)) {
+        Log::Error(LogRenderer,
+                   "Renderer sky light cloud compose inputs are invalid (bindings, capture cube, "
+                   "face {Face}, exposure or shader); the face is not composed",
+                   inputs.face);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!ValidSkyCubeSize(inputs.size, "cloud compose")) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const bool cloud = !inputs.cloud.IsNull();
+    if (!cloud && inputs.lowerHemisphere.w < 0.0f) {
+        return Result<void>::Success();
+    }
+
+    auto request = FullscreenPipelineRequest(shaders, opened.cloudCompose.entry, SkyLightCubeFormat);
+    if (!request) {
+        return Result<void>::Failure(request.Error());
+    }
+
+    // dst.rgb = out.rgb + dst.rgb × out.a(UE ApplyLowerHemisphereColor — CW_RGB, BF_One·
+    // BF_SourceAlpha)다.
+    GraphicsPipelineRequest pipeline = request.Value();
+    pipeline.state.drawConstantBytes = sizeof(SkyLightPassConstants);
+    graphics::ColorTargetBlend blend;
+    blend.enable = true;
+    blend.sourceColor = graphics::BlendFactor::One;
+    blend.destinationColor = graphics::BlendFactor::SourceAlpha;
+    blend.sourceAlpha = graphics::BlendFactor::Zero;
+    blend.destinationAlpha = graphics::BlendFactor::One;
+    blend.writeMask = graphics::ColorWriteMask::Red | graphics::ColorWriteMask::Green |
+                      graphics::ColorWriteMask::Blue;
+    SetBlend(pipeline.state, blend);
+    auto handle = cache.FindOrCreate(pipeline);
+    if (!handle) {
+        Log::Error(LogRenderer,
+                   "Renderer sky light cloud compose pipeline could not be created: {Error}",
+                   ErrorCodeName(handle.Error()));
+        return Result<void>::Failure(handle.Error());
+    }
+
+    GraphTexture source = inputs.cloud;
+    if (!cloud) {
+        auto none = CreateSkyCloudNoneTexture(graph);
+        if (!none) {
+            return SkyGraphFailure<void>("cloud compose", none.Error());
+        }
+
+        source = none.Value();
+    }
+
+    auto* parameters = graph.AllocateParameters<SkyCloudComposeParameters>();
+    auto failures = graph.Arena().TryNew<uint32>(0u);
+    if (parameters == nullptr || !failures) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    parameters->skyCloudColor.texture = source;
+    parameters->skyCloudColor.sampler =
+        SamplerOverride::Of(SkyClampSampler(graphics::Filter::Bilinear));
+    GraphColorTarget color;
+    color.texture = inputs.capture;
+    color.load = GraphLoadAction::Load;
+    color.mipLevel = 0;
+    color.slice = inputs.face;
+    GraphPassAccesses accesses(graph);
+    accesses.ColorTarget(color).Texture(source, graphics::ResourceAccess::SrvGraphics);
+    SkyCloudComposeRecord record(*inputs.bindings);
+    record.slotMap = opened.cloudCompose.slotMap;
+    record.resourceMap = opened.cloudCompose.resourceMap.Get();
+    record.parameters = parameters;
+    record.pipeline = handle.Value();
+    record.constants.capture = {static_cast<float>(inputs.size), inputs.exposure, 0.0f, 0.0f};
+    record.constants.lowerHemisphere = {inputs.lowerHemisphere.x, inputs.lowerHemisphere.y,
+                                        inputs.lowerHemisphere.z, inputs.lowerHemisphere.w};
+    record.constants.reflection = {static_cast<float>(inputs.face), cloud ? 1.0f : 0.0f, 0.0f,
+                                   0.0f};
+    record.size = inputs.size;
+    record.failures = failures.Value();
+    auto added = graph.AddPass(
+        SkyCloudComposePassName, GraphPassKind::Raster, GraphPassFlags::None, accesses,
+        [record](GraphPassContext& pass) noexcept { ExecuteSkyCloudCompose(pass, record); });
+    return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
 }
 
 Result<GraphTexture> AddSkyCubemapCopyPass(RenderGraph& graph, PipelineCache& cache,
@@ -703,6 +875,24 @@ AddSkyLightCapturePasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& sh
                        : AddSkyCubemapCopyPass(graph, cache, shaders, opened, inputs);
     if (!capture) {
         return Result<SkyLightCaptureOutputs>::Failure(capture.Error());
+    }
+
+    // capture CS 뒤 아래 반구는 합성 PS가 덮는다(44.5f절 VC6d1 — UE ApplyLowerHemisphereColor,
+    // 구름 없음). 덮지 않으면(w 음수) pass가 없다.
+    if (inputs.specifiedCubemap.IsNull() && inputs.lowerHemisphere.w >= 0.0f) {
+        for (uint32 face = 0; face < CubeFaceCount; ++face) {
+            SkyCloudComposeInputs compose;
+            compose.bindings = inputs.bindings;
+            compose.capture = capture.Value();
+            compose.face = face;
+            compose.size = inputs.size;
+            compose.exposure = inputs.exposure;
+            compose.lowerHemisphere = inputs.lowerHemisphere;
+            if (auto composed = AddSkyCloudComposePass(graph, cache, shaders, opened, compose);
+                !composed) {
+                return Result<SkyLightCaptureOutputs>::Failure(composed.Error());
+            }
+        }
     }
 
     return AddSkyLightFilterPasses(graph, cache, shaders, opened, *inputs.bindings, capture.Value(),

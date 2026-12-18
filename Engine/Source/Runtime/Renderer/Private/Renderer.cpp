@@ -3,6 +3,7 @@
 #include <Renderer/TemporalAA.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Platform/Fatal.h>
 #include <RenderBase/RenderLane.h>
@@ -697,6 +698,108 @@ void Renderer::BuildSkyLightFrame(RenderScene& scene) noexcept {
         skyLight_.fogConstants =
             ComputeHeightFogConstants(fog, sky.capturePosition.z, HeightFogSunOf(scene.Lights()),
                                       HeightFogAtmosphereOf(scene.Lights()));
+    }
+
+    BuildSkyCloudCaptureFaces(scene);
+}
+
+void Renderer::BuildSkyCloudCaptureFaces(const RenderScene& scene) noexcept {
+    const RenderLightTable& lights = scene.Lights();
+    const RenderVolumetricCloudDesc& cloud = lights.VolumetricCloud();
+    // UE는 표시 끔이면 저해상도 텍스처를 (0, 0, 0, 1)로 지워 합성한다(:681) — 구름 없음과 같다.
+    skyLight_.cloud = cloud.present && cloud.visibleInRealTimeSkyCaptures &&
+                      volumetricCloud_.enabled && !cloud.material.IsNull();
+    if (!skyLight_.cloud) {
+        return;
+    }
+
+    skyLight_.cloudMaterial = cloud.material;
+    skyLight_.cloudSettings = volumetricCloud_;
+    const Vec3d capture = skyLight_.desc.capturePosition;
+    // 추적 안 height fog는 장면 height fog 있음만 본다(UE :744 — 안개 표시 마커를 보지 않는다).
+    const RenderHeightFogDesc& fog = lights.HeightFog();
+    if (fog.present) {
+        skyLight_.cloudFogConstants = ComputeHeightFogConstants(
+            fog, capture.z, HeightFogSunOf(lights), HeightFogAtmosphereOf(lights));
+    }
+
+    const RenderSkyAtmosphereDesc& atmosphere = lights.SkyAtmosphere();
+    if (atmosphere.present && volumetricCloud_.aerialPerspectiveSampling &&
+        !skyCloudAerialPerspectiveReported_) {
+        skyCloudAerialPerspectiveReported_ = true;
+        Log::Warning(LogRenderer,
+                     "Volumetric clouds in the real-time sky light capture are drawn without "
+                     "aerial perspective yet (Renderer 44.5f VC6d2)");
+    }
+
+    // face 크기는 cube 크기 ÷ 나눔(UE 정수 나눗셈, 하한 1)이다.
+    const uint32 divider =
+        math::Clamp(volumetricCloud_.skyCaptureResolutionDivider, 1u,
+                    VolumetricCloudSkyCaptureMaxResolutionDivider);
+    const int32 size = static_cast<int32>(math::Max(1u, skyLight_.resolution / divider));
+    VolumetricCloudViewInputs cloudView;
+    cloudView.cameraLocationCm = capture;
+    cloudView.traceSize = IntVec2(size, size);
+    // 반사 표본 수(UE :2352–2362 — 실시간 capture도 반사 렌더링)다.
+    cloudView.reflection = true;
+    for (uint32 index = 0; index < RenderAtmosphereLightCount; ++index) {
+        if (const RenderLightDesc* light = lights.AtmosphereLight(index)) {
+            cloudView.lights[index].enabled = true;
+            cloudView.lights[index].toLight = light->direction;
+            cloudView.lights[index].illuminance =
+                volumetricCloud_.atmosphericLightsSampling
+                    ? lights.AtmosphereLightIlluminanceOnGround(index) *
+                          light->cloudScatteredLuminanceScale
+                    : Vec3d();
+        }
+    }
+
+    const VolumetricCloudRenderTarget target = VolumetricCloudDirectTargetOf(IntVec2(size, size));
+    for (uint32 face = 0; face < ReflectionCaptureFaceCount; ++face) {
+        // UE 저해상도 capture view(주 view snapshot, 90°, near GReflectionCaptureNearPlane)다. 노출은
+        // capture 노출(UE RealTimeReflectionCapturePreExposure)이다.
+        ViewDesc desc;
+        desc.id = ViewId{SlotHandle{RenderIdIndexLimit + face, 2}};
+        desc.cameraLocation = capture;
+        desc.horizontalFov = math::HalfPi<double>;
+        desc.nearPlane = ReflectionCaptureNearPlane;
+        desc.renderSize = IntVec2(size, size);
+        desc.bufferSize = IntVec2(size, size);
+        desc.outputSize = IntVec2(size, size);
+        desc.preExposure = skyLight_.exposure;
+        desc.renderPath = RenderPath::ForwardPlus;
+        desc.post.antiAliasing = AntiAliasingMethod::None;
+        auto made = MakeRenderView(desc, ReflectionCaptureFaceRotation(face));
+        if (!made) {
+            if (!skyCloudViewReported_) {
+                skyCloudViewReported_ = true;
+                Log::Error(LogRenderer,
+                           "The real-time sky light capture cloud views could not be made "
+                           "({Error}); the capture has no clouds",
+                           ErrorCodeName(made.Error()));
+            }
+
+            skyLight_.cloud = false;
+            return;
+        }
+
+        SkyCloudCaptureFace& out = skyLight_.cloudFaces[face];
+        out.view = made.Value();
+        FillViewConstants(out.view, out.view, frame_, out.constants);
+        out.constants.msaaSampleCount = 1;
+        out.cloudConstants =
+            ComputeVolumetricCloudConstants(cloud, atmosphere, volumetricCloud_, cloudView);
+        // 직접 배치·jitter 없음(첫 표본 0.5 × step — UE VolumetricCloud.usf:797–805)이다.
+        VolumetricCloudReconstructInputs inputs;
+        inputs.jitter = false;
+        inputs.clipToTranslatedWorld = out.view.clipToTranslatedWorldNoJitter;
+        ApplyVolumetricCloudRenderTarget(out.cloudConstants, target, volumetricCloud_, inputs);
+        // 추적 안 height fog만(UE :2377–2381 — 늦은 적용 없음, 볼륨 안개 끔, LFV 없음)이다.
+        ApplyVolumetricCloudFog(out.cloudConstants, volumetricCloud_, fog.present, fog.present,
+                                false, target.mode);
+        out.cloudConstants.cloudFog.w = static_cast<float>(VolumetricCloudSkyCaptureMaxEmissive);
+        // 360 방식 AP 볼륨(VC6d2) 전에는 공중 원근을 끈다.
+        out.cloudConstants.cloudAerialPerspective = shader::ShaderFloat4{0.0f, 0.0f, 0.0f, 0.0f};
     }
 }
 

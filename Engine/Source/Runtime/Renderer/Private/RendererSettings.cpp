@@ -656,6 +656,16 @@ constinit CVar<int32> SkyLightTimeSliceVar =
               "(UE r.SkyLight.RealTimeReflectionCapture.TimeSlice).")
         .Range(0, 1);
 
+// 실시간 sky light capture 구름 해상도 나눔(Renderer 44.5f절 VC6d1 — UE
+// r.SkyLight.RealTimeReflectionCapture.VolumetricCloudResolutionDivider 기본 2,
+// ReflectionEnvironmentRealTimeCapture.cpp:65–68)이다.
+constinit CVar<int32> SkyLightCloudResolutionDividerVar =
+    cvar::Var("render.sky_light.real_time_capture.volumetric_cloud_resolution_divider",
+              static_cast<int32>(VolumetricCloudSkyCaptureDefaultResolutionDivider))
+        .Help("Divider of the cube resolution the real-time sky light capture traces volumetric "
+              "clouds at (UE r.SkyLight.RealTimeReflectionCapture.VolumetricCloudResolutionDivider).")
+        .Range(1, static_cast<int32>(VolumetricCloudSkyCaptureMaxResolutionDivider));
+
 constinit CVar<int32> SkyLightTimeSliceFacesVar =
     cvar::Var("render.sky_light.real_time_capture.faces_per_frame",
               static_cast<int32>(SkyLightTimeSliceDefaultFacesPerFrame))
@@ -886,7 +896,8 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::ShadowWholeSceneCacheMbVar,
         renderer_settings_detail::ShadowCsmCachingVar,
         renderer_settings_detail::SkyLightTimeSliceVar,
-        renderer_settings_detail::SkyLightTimeSliceFacesVar);
+        renderer_settings_detail::SkyLightTimeSliceFacesVar,
+        renderer_settings_detail::SkyLightCloudResolutionDividerVar);
 }
 
 ShadowCacheSettings ShadowCacheSettingsFromCVars() noexcept {
@@ -1002,6 +1013,8 @@ VolumetricCloudSettings VolumetricCloudSettingsFromCVars() noexcept {
     settings.skyAoTraceSampleCount =
         static_cast<uint32>(VolumetricCloudSkyAoTraceSampleCountVar.Get());
     settings.skyAoFiltering = VolumetricCloudSkyAoFilteringVar.Get() != 0;
+    settings.skyCaptureResolutionDivider =
+        static_cast<uint32>(SkyLightCloudResolutionDividerVar.Get());
     return settings;
 }
 

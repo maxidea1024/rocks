@@ -777,4 +777,79 @@ TEST(RenderLightTable_RealTimeSkyCaptureFog) {
     CHECK(renderer.SkyLight().fog);
 }
 
+// 시험 14(44.5f절 VC6d1·개정 454): 실시간 sky light capture 구름 face 값이다. 구름이 실시간 capture에
+// 보이고 머티리얼이 있으면 face 여섯이 cube 크기 ÷ 나눔(128 ÷ 2 = 64) 정사각 90° view이고, capture
+// 노출·반사 표본 수·emissive 상한 64512·공중 원근 끔·추적 안 height fog(안개 표시 마커를 보지
+// 않는다)다. 나눔은 [1, 8]로 자르고, 표시 끔·머티리얼 없음·실시간 아님은 구름 없음이다.
+TEST(RenderLightTable_RealTimeSkyCaptureCloud) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    const auto run = [&](uint32 divider, bool visible, bool material, bool realTime,
+                         render::SkyLightFrame& out) {
+        render::RendererDesc desc;
+        desc.scheduler = &scheduler;
+        desc.frameSlots = render::DefaultFrameSlots;
+        desc.volumetricCloud.skyCaptureResolutionDivider = divider;
+        Renderer renderer(allocator, desc);
+        RendererFramePacket packet;
+        packet.scene = Scene;
+        packet.changes.skyLightChanged = true;
+        packet.changes.skyLight.present = true;
+        packet.changes.skyLight.realTimeCapture = realTime;
+        packet.changes.fogChanged = true;
+        packet.changes.fog.present = true;
+        packet.changes.fog.visibleInRealTimeSkyCaptures = false;
+        packet.changes.volumetricCloudChanged = true;
+        packet.changes.volumetricCloud.present = true;
+        packet.changes.volumetricCloud.visibleInRealTimeSkyCaptures = visible;
+        if (material) {
+            packet.changes.volumetricCloud.material = render::RenderMaterialId{SlotHandle{5, 1}};
+        }
+
+        const bool applied = renderer.ApplyFrame(packet, renderer.FrameNumber() + 1).IsOk();
+        out = renderer.SkyLight();
+        return applied;
+    };
+
+    render::SkyLightFrame frame;
+    REQUIRE(run(render::VolumetricCloudSkyCaptureDefaultResolutionDivider, true, true, true, frame));
+    REQUIRE(frame.present && frame.desc.realTimeCapture);
+    CHECK(frame.cloud);
+    CHECK(frame.cloudMaterial.slot == (SlotHandle{5, 1}));
+    // 안개 표시 마커가 꺼져도 추적 안 height fog는 켜진다(UE :744).
+    CHECK(!frame.fog);
+    const render::VolumetricCloudSettings defaults;
+    const double reflectionSamples =
+        render::VolumetricCloudSampleCountMax(defaults, render::RenderVolumetricCloudDesc{}, true);
+    for (uint32 face = 0; face < render::ReflectionCaptureFaceCount; ++face) {
+        const render::SkyCloudCaptureFace& values = frame.cloudFaces[face];
+        CHECK(values.view.renderSize == IntVec2(64, 64));
+        CHECK(values.view.preExposure == frame.exposure);
+        CHECK(values.view.nearPlane == render::ReflectionCaptureNearPlane);
+        CHECK(values.constants.msaaSampleCount == 1);
+        CHECK(values.cloudConstants.cloudFog.x == 1.0f);
+        CHECK(values.cloudConstants.cloudFog.y == 0.0f && values.cloudConstants.cloudFog.z == 0.0f);
+        CHECK(values.cloudConstants.cloudFog.w ==
+              static_cast<float>(render::VolumetricCloudSkyCaptureMaxEmissive));
+        CHECK(values.cloudConstants.cloudAerialPerspective.x == 0.0f &&
+              values.cloudConstants.cloudAerialPerspective.w == 0.0f);
+        CHECK(values.cloudConstants.cloudTracing.y == static_cast<float>(reflectionSamples));
+    }
+
+    const uint32 dividers[] = {1, 8, 0, 9};
+    const int32 sizes[] = {128, 16, 128, 16};
+    for (usize index = 0; index < 4; ++index) {
+        REQUIRE(run(dividers[index], true, true, true, frame));
+        CHECK(frame.cloud);
+        CHECK(frame.cloudFaces[5].view.renderSize == IntVec2(sizes[index], sizes[index]));
+    }
+
+    REQUIRE(run(2, false, true, true, frame));
+    CHECK(frame.present && !frame.cloud);
+    REQUIRE(run(2, true, false, true, frame));
+    CHECK(frame.present && !frame.cloud);
+    REQUIRE(run(2, true, true, false, frame));
+    CHECK(frame.present && !frame.cloud);
+}
+
 } // namespace render_light_table_tests_file

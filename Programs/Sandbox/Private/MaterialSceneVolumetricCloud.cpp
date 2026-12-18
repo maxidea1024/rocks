@@ -514,6 +514,7 @@ rocks::render::RenderLightDesc VolumetricCloudSceneSun(VolumetricCloudSceneMode 
     if (mode == VolumetricCloudSceneMode::CloudSurfaceHalf) {
         light.cloudShadowOnSurfaceStrength = SceneClHalfSurfaceStrength;
     } else if (mode == VolumetricCloudSceneMode::CloudSurfaceNone ||
+               mode == VolumetricCloudSceneMode::CloudCaptureSurfaceNone ||
                mode == VolumetricCloudSceneMode::CloudSurfaceForwardNone ||
                mode == VolumetricCloudSceneMode::CloudTranslucentNone ||
                mode == VolumetricCloudSceneMode::CloudWaterNone) {
@@ -566,7 +567,8 @@ bool VolumetricCloudSceneFog(VolumetricCloudSceneMode mode) noexcept {
     return SceneClFogTilted(mode) ||
            (SceneClReconstructed(mode) && mode != VolumetricCloudSceneMode::CloudTemporal) ||
            (VolumetricCloudSceneWithoutCloud(mode) && mode != VolumetricCloudSceneMode::NoCloud &&
-            mode != VolumetricCloudSceneMode::NoCloudSkyLightCapture) ||
+            mode != VolumetricCloudSceneMode::NoCloudSkyLightCapture &&
+            mode != VolumetricCloudSceneMode::NoCloudSkyRealTime) ||
            mode == VolumetricCloudSceneMode::CloudCaptureFogHidden ||
            mode == VolumetricCloudSceneMode::CloudTranslucentFog ||
            mode == VolumetricCloudSceneMode::CloudTranslucentFogHidden;
@@ -578,7 +580,8 @@ bool VolumetricCloudSceneWithoutCloud(VolumetricCloudSceneMode mode) noexcept {
            mode == VolumetricCloudSceneMode::NoCloudVolumetricFog ||
            mode == VolumetricCloudSceneMode::NoCloudLocalFogInto ||
            mode == VolumetricCloudSceneMode::NoCloudLocalFogNotInto ||
-           mode == VolumetricCloudSceneMode::NoCloudSkyLightCapture;
+           mode == VolumetricCloudSceneMode::NoCloudSkyLightCapture ||
+           mode == VolumetricCloudSceneMode::NoCloudSkyRealTime;
 }
 
 bool VolumetricCloudSceneLocalFog(VolumetricCloudSceneMode mode) noexcept {
@@ -673,6 +676,17 @@ VolumetricCloudSceneSkyLight(VolumetricCloudSceneMode mode) noexcept {
         sky.capturePosition = rocks::Vec3d();
     }
 
+    // 실시간 capture run(44.5f절 VC6d1)은 원점에서 128 cube로 찍는다(구름 face 64).
+    if (VolumetricCloudSceneRealTimeCapture(mode)) {
+        sky.capturePosition = rocks::Vec3d();
+        sky.cubemapResolution = VolumetricCloudCaptureResolution;
+        if (mode == VolumetricCloudSceneMode::CloudSkyRealTimeLowerHemisphere) {
+            sky.lowerHemisphereIsBlack = true;
+            sky.lowerHemisphereColor = VolumetricCloudRealTimeLowerHemisphere;
+            sky.lowerHemisphereCoverage = VolumetricCloudRealTimeLowerHemisphereCoverage;
+        }
+    }
+
     if (VolumetricCloudSceneSkyAo(mode)) {
         sky.cloudAmbientOcclusion = mode != VolumetricCloudSceneMode::CloudSkyAoOff &&
                                     mode != VolumetricCloudSceneMode::CloudSkyAoSpaceOff;
@@ -715,6 +729,8 @@ rocks::Rotator<double> VolumetricCloudSceneRotation(VolumetricCloudSceneMode mod
 
 bool VolumetricCloudSceneSurface(VolumetricCloudSceneMode mode) noexcept {
     return mode == VolumetricCloudSceneMode::CloudSurface ||
+           mode == VolumetricCloudSceneMode::CloudCaptureSurface ||
+           mode == VolumetricCloudSceneMode::CloudCaptureSurfaceNone ||
            mode == VolumetricCloudSceneMode::CloudSurfaceHalf ||
            mode == VolumetricCloudSceneMode::CloudSurfaceNone ||
            mode == VolumetricCloudSceneMode::CloudSurfaceDark ||
@@ -794,6 +810,10 @@ rocks::uint32 VolumetricCloudSceneFrames(VolumetricCloudSceneMode mode) noexcept
         return SceneClSkyCaptureFrames;
     }
 
+    if (mode == VolumetricCloudSceneMode::CloudSkyRealTimeSliced) {
+        return VolumetricCloudRealTimeSlicedFrames;
+    }
+
     return SceneClReconstructed(mode) ? VolumetricCloudSceneTemporalFrames : 1u;
 }
 
@@ -827,7 +847,17 @@ bool VolumetricCloudSceneCapture(VolumetricCloudSceneMode mode) noexcept {
     return mode == VolumetricCloudSceneMode::CloudCapture ||
            mode == VolumetricCloudSceneMode::CloudCaptureHidden ||
            mode == VolumetricCloudSceneMode::CloudCaptureFogHidden ||
-           mode == VolumetricCloudSceneMode::CloudCaptureShadowSpace;
+           mode == VolumetricCloudSceneMode::CloudCaptureShadowSpace ||
+           mode == VolumetricCloudSceneMode::CloudCaptureSurface ||
+           mode == VolumetricCloudSceneMode::CloudCaptureSurfaceNone;
+}
+
+bool VolumetricCloudSceneRealTimeCapture(VolumetricCloudSceneMode mode) noexcept {
+    return mode == VolumetricCloudSceneMode::CloudSkyRealTime ||
+           mode == VolumetricCloudSceneMode::CloudSkyRealTimeHidden ||
+           mode == VolumetricCloudSceneMode::NoCloudSkyRealTime ||
+           mode == VolumetricCloudSceneMode::CloudSkyRealTimeLowerHemisphere ||
+           mode == VolumetricCloudSceneMode::CloudSkyRealTimeSliced;
 }
 
 bool VolumetricCloudSceneCapturedSky(VolumetricCloudSceneMode mode) noexcept {

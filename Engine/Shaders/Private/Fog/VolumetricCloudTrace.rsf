@@ -337,7 +337,9 @@ void VolumetricCloudTracePixel(float4 svPosition : SV_Position, out float4 outCo
                 const SurfaceAttributes surface = EvaluateMaterialSurface(VolumetricCloudInputs);
                 const float3 extinction = clamp(surface.subsurfaceColor, 0.0, VolumetricCloudMaxCoefficient);
                 const float3 albedo = saturate(surface.baseColor);
-                const float3 emissive = clamp(surface.emissive, 0.0, VolumetricCloudMaxCoefficient);
+                // 실시간 sky light capture는 발광을 64512로 자른다(44.5f절 VC6d1 — UE MaterialMaxEmissiveValue, cloudFog.w).
+                const float3 emissive =
+                    clamp(surface.emissive, 0.0, cloudFog.w > 0.0 ? cloudFog.w : VolumetricCloudMaxCoefficient);
 #if VOLUMETRIC_CLOUD_PHASE_PER_SAMPLE
                 const float basePhase0 = VolumetricCloudLightPhase(phaseCos0);
                 const float basePhase1 = VolumetricCloudLightPhase(phaseCos1);
