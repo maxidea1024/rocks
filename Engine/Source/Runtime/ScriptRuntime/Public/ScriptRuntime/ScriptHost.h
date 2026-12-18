@@ -750,6 +750,21 @@ public:
                               const sparks::BytecodeFunction& body, StringView descriptor,
                               ScriptOverridePlan& plan, StringBuilderBase& why) noexcept;
 
+    // Sparks 함수 body가 엔진 interface owner의 함수 function을 구현할 수 있는지 대조하고 plan을
+    // 채운다(45장 33.11 e-D4 — Sparks 클래스의 interface 항목 링크 대조). PlanOverride와 달리
+    // ScriptOverridable을 요구하지 않고(interface 함수는 본디 구현 대상) 함수를 owner에서 찾는다.
+    // owner는 interface 타입이고 function은 그 interface가 선언한 인스턴스 함수여야 한다. 그 뒤
+    // 서술자·모양 대조와 실패는 PlanOverride와 같다(plan.function·functionOps는 interface 함수 것
+    // — 생성 interface thunk가 넘기는 frame 배치다).
+    //
+    // 사용 예:
+    //   if (auto planned = host.PlanInterface(interfaceId, functionId, body,
+    //                                         bytecode.String(native.descriptor), plan, why);
+    //       !planned) { /* 등록 거부 */ }
+    Result<void> PlanInterface(TypeId owner, const Guid& function,
+                               const sparks::BytecodeFunction& body, StringView descriptor,
+                               ScriptOverridePlan& plan, StringBuilderBase& why) noexcept;
+
     // 재정의 호출 frame(plan.functionOps 배치 — 생성 대리가 만든 칸)의 인자를 VM 값으로 바꿔
     // bank별로 덧붙인다(44장 d-D6 7행 — FrameArgumentsToVm과 같은 변환, this는 CallSync가 앞에
     // 둔다). 배열은 호출마다 지역이어야 한다(재정의 안 C++ 호출이 다시 재정의로 오는 중첩). 실패와
@@ -1321,6 +1336,13 @@ private:
                                                 ObjectHandle object) noexcept;
     // layout(중첩 struct 포함)에 강한 참조(ObjectRef) 멤버가 있는지다(12절 EI2f5f).
     bool LayoutHasStrongReference(usize layout) noexcept;
+    // PlanOverride·PlanInterface의 공통 대조다(찾은 엔진 함수 function·ops와 그 owner lease):
+    // 매개변수·결과 변환 모양, 서술자 글자, body의 bank별 모양을 보고 plan을 채운다(실패는
+    // PlanOverride와 같다).
+    Result<void> PlanShape(const FunctionSchema& function, const RuntimeFunctionOps& ops,
+                           TypeLease owner, const sparks::BytecodeFunction& body,
+                           StringView descriptor, ScriptOverridePlan& plan,
+                           StringBuilderBase& why) noexcept;
     // 엔진 매개변수 하나의 서술자 글자를 expected에 붙인다(first면 앞 쉼표 없이). 함수 매개변수와
     // 엔진 Event 인자가 같은 형식 테이블을 쓴다(13장 d1b2 — Optional은 단일 값 내부, 강한 참조
     // struct· 컨테이너는 아직 없음). 받지 않는 형식이면 why에 원인 글자를 두고 거짓이다.

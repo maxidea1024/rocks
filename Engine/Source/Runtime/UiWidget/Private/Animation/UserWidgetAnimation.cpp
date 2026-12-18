@@ -1,4 +1,5 @@
 #include "UserWidgetAnimationSet.h"
+#include "WidgetAnimationEventFunctions.h"
 #include "WidgetAnimationProperties.h"
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/NamePool.h>
@@ -93,14 +94,17 @@ Vec4 UserWidgetAnimation::MergedPropertyValue(const PropertyTarget& record, Vec4
 }
 
 UserWidgetAnimation::UserWidgetAnimation(Allocator& allocator) noexcept
-    : targets_(allocator), channels_(allocator), materials_(allocator), properties_(allocator) {
+    : targets_(allocator), channels_(allocator), materials_(allocator), properties_(allocator),
+      events_(allocator) {
 }
 
 Result<void> UserWidgetAnimation::Bind(ObjectRegistry& objects, Application& app, UserWidget& owner,
                                        const WidgetAnimation& clip,
                                        WidgetAnimationPlayback&& options,
                                        const SharedPtr<UserWidgetAnimation>& self) noexcept {
-    if (clip.Tracks().IsEmpty() || !math::IsFinite(clip.Duration()) || clip.Duration() <= 0 ||
+    // 트랙 없이 이벤트 키만 있는 애니메이션도 재생한다(53.6.3절 5항).
+    if ((clip.Tracks().IsEmpty() && clip.EventKeys().IsEmpty()) ||
+        !math::IsFinite(clip.Duration()) || clip.Duration() <= 0 ||
         !math::IsFinite(options.startAt) || options.startAt < 0 ||
         options.startAt > clip.Duration() || !math::IsFinite(options.speed) || options.speed <= 0 ||
         options.mode > WidgetAnimationMode::PingPong) {
@@ -121,6 +125,35 @@ Result<void> UserWidgetAnimation::Bind(ObjectRegistry& objects, Application& app
     // 트랙 검사·중복·Scalar/Vector 혼합은 템플릿 검사와 같은 규칙이다(41.13절 3항).
     if (auto valid = ValidateWidgetAnimationTracks(clip.Tracks()); !valid) {
         return valid;
+    }
+
+    // 이벤트 키는 시각 규칙과 재생 위젯 형식의 함수 규칙을 본다(53.6.3절 1항·5항).
+    if (!clip.EventKeys().IsEmpty()) {
+        if (auto keys = ValidateWidgetAnimationEventKeys(clip.EventKeys(), clip.Duration());
+            !keys) {
+            return keys;
+        }
+
+        auto ownerType = objects.AcquireType(access, owner.Handle());
+        if (!ownerType) {
+            return Result<void>::Failure(ownerType.Error());
+        }
+
+        for (const auto& key : clip.EventKeys()) {
+            auto function = FindWidgetAnimationEventFunction(
+                objects.Types(), ownerType.Value().Schema().id, key.function);
+            if (!function) {
+                Log::Error(
+                    LogWidgetAnimation,
+                    "Widget animation event key at {Time}s has no callable function ({Error})",
+                    key.time, ErrorCodeName(function.Error()));
+                return Result<void>::Failure(function.Error());
+            }
+        }
+
+        if (auto copied = events_.TryAppend(clip.EventKeys()); !copied) {
+            return copied;
+        }
     }
 
     for (const auto& track : clip.Tracks()) {
@@ -220,6 +253,9 @@ Result<void> UserWidgetAnimation::Bind(ObjectRegistry& objects, Application& app
     }
 
     animation_ = clip.StableId();
+    owner_ = owner.Handle();
+    eventsForward_ = clip.FiresEventsForward();
+    eventsBackward_ = clip.FiresEventsBackward();
     objects_ = &objects;
     app_ = Move(context.Value());
     self_ = WeakPtr<UserWidgetAnimation>(self);
@@ -790,6 +826,8 @@ bool UserWidgetAnimation::Finish(bool restore) noexcept {
     targets_.Reset();
     materials_.Reset();
     properties_.Reset();
+    events_.Reset();
+    windowCount_ = 0;
     return restored;
 }
 
@@ -877,6 +915,7 @@ Result<void> UserWidgetAnimation::Pause() noexcept {
     }
 
     status_ = WidgetAnimationStatus::Paused;
+    ++control_;
     return Result<void>::Success();
 }
 
@@ -892,6 +931,7 @@ Result<void> UserWidgetAnimation::Resume() noexcept {
     if (status_ == WidgetAnimationStatus::Paused) {
         // 평가기 등록은 일시 정지 중에도 남아 있다(다음 프레임부터 진행한다).
         status_ = started_ ? WidgetAnimationStatus::Playing : WidgetAnimationStatus::Queued;
+        ++control_;
     }
 
     return Result<void>::Success();
@@ -907,6 +947,7 @@ Result<void> UserWidgetAnimation::Reverse() noexcept {
     }
 
     reversed_ = !reversed_;
+    ++control_;
     return Result<void>::Success();
 }
 
@@ -950,12 +991,18 @@ Result<void> UserWidgetAnimation::Seek(float seconds) noexcept {
         }
     }
 
+    // seek는 키를 내지 않는다. seek 위치의 키는 다음 평가가 낸다(53.6.3절 2항).
+    includeNextStart_ = true;
+    ++control_;
     return Result<void>::Success();
 }
 
 Result<UserWidgetAnimation::Step> UserWidgetAnimation::Progress(double delta) noexcept {
+    windowCount_ = 0;
     if (status_ == WidgetAnimationStatus::Queued) {
-        // 시작 전 재생은 지금 시각에서 첫 평가만 한다.
+        // 시작 전 재생은 지금 시각에서 첫 평가만 한다. 시작 시각의 키를 낸다(53.6.3절 2항).
+        (void)RecordEventWindow(time_, time_, !reversed_, true, true);
+        includeNextStart_ = false;
         return Result<Step>::Success(Step::First);
     }
 
@@ -968,21 +1015,37 @@ Result<UserWidgetAnimation::Step> UserWidgetAnimation::Progress(double delta) no
         return Result<Step>::Failure(ErrorCode::Overflow);
     }
 
+    const double from = time_;
+    const bool forward = !reversed_;
+    const bool includeStart = includeNextStart_;
+    includeNextStart_ = false;
     const double distance = reversed_ ? time_ : duration_ - time_;
     if (travel < distance) {
         time_ += reversed_ ? -travel : travel;
+        (void)RecordEventWindow(from, time_, forward, includeStart, true);
         return Result<Step>::Success(Step::Moved);
     }
 
-    // 지연된 한 프레임에 여러 주기가 들어와도 반복 횟수만큼 루프를 돌지 않는다.
+    // 지연된 한 프레임에 여러 주기가 들어와도 반복 횟수만큼 루프를 돌지 않는다. 키도 처음
+    // 구간(이번 구간 끝까지)과 마지막 구간(마지막 구간 시작부터)만 낸다. 왕복에서 바로 이은 마지막
+    // 구간의 시작은 처음 구간이 낸 꺾임 시각이라 빼고(처음 구간을 방향 플래그로 기록하지 않았으면
+    // 넣는다), 꺾임을 둘 이상 건넜으면 넣는다.
+    const bool firstRecorded =
+        RecordEventWindow(from, forward ? duration_ : 0, forward, includeStart, true);
+    const bool pingPong = options_.mode == WidgetAnimationMode::PingPong;
     const double remaining = travel - distance;
     const double legsAfter = math::Floor(remaining / duration_);
     if (options_.loops != 0 && legsAfter >= static_cast<double>(remainingLegs_ - 1)) {
-        if (options_.mode == WidgetAnimationMode::PingPong && (remainingLegs_ % 2 == 0)) {
+        if (pingPong && (remainingLegs_ % 2 == 0)) {
             reversed_ = !reversed_;
         }
 
         time_ = reversed_ ? 0 : duration_;
+        if (remainingLegs_ > 1) {
+            (void)RecordEventWindow(reversed_ ? duration_ : 0, time_, !reversed_,
+                                    !(pingPong && remainingLegs_ == 2 && firstRecorded), true);
+        }
+
         return Result<Step>::Success(Step::Finished);
     }
 
@@ -991,13 +1054,82 @@ Result<UserWidgetAnimation::Step> UserWidgetAnimation::Progress(double delta) no
     }
 
     const double inPair = math::Fmod(remaining, 2 * duration_);
-    if (options_.mode == WidgetAnimationMode::PingPong && inPair < duration_) {
+    if (pingPong && inPair < duration_) {
         reversed_ = !reversed_;
     }
 
     const double phase = math::Fmod(remaining, duration_);
     time_ = reversed_ ? duration_ - phase : phase;
+    (void)RecordEventWindow(reversed_ ? duration_ : 0, time_, !reversed_,
+                            !(pingPong && legsAfter == 0 && firstRecorded), true);
     return Result<Step>::Success(Step::Moved);
+}
+
+bool UserWidgetAnimation::RecordEventWindow(double from, double to, bool forward, bool includeFrom,
+                                            bool includeTo) noexcept {
+    if (events_.IsEmpty() || windowCount_ == MaxEventWindows ||
+        (forward ? !eventsForward_ : !eventsBackward_)) {
+        return false;
+    }
+
+    EventWindow& window = windows_[windowCount_++];
+    window.forward = forward;
+    window.low = forward ? from : to;
+    window.high = forward ? to : from;
+    window.lowInclusive = forward ? includeFrom : includeTo;
+    window.highInclusive = forward ? includeTo : includeFrom;
+    return true;
+}
+
+bool UserWidgetAnimation::FireEvents() noexcept {
+    const usize count = windowCount_;
+    windowCount_ = 0;
+    // 시작 전 재생(다른 재생의 시작 알림이 첫 평가 뒤 멈춘 경우)은 내지 않는다 — 다시 갈 때 첫
+    // 평가가 시작 시각 키를 낸다.
+    if (count == 0 || objects_ == nullptr || !started_ || status_ == WidgetAnimationStatus::Ended) {
+        return true;
+    }
+
+    const uint32 control = control_;
+
+    auto keepAlive = self_.Lock();
+    (void)keepAlive;
+    // 키 함수가 재생을 끝내면 Finish가 objects_·키를 비우므로 먼저 잡아 둔다.
+    ObjectRegistry& objects = *objects_;
+    const ObjectHandle owner = owner_;
+    EventWindow windows[MaxEventWindows];
+    for (usize index = 0; index < count; ++index) {
+        windows[index] = windows_[index];
+    }
+
+    for (usize index = 0; index < count; ++index) {
+        const EventWindow& window = windows[index];
+        const usize size = events_.Size();
+        for (usize step = 0; step < size; ++step) {
+            // 키 함수가 재생을 멈추거나 위젯을 해체하면 남은 키는 버린다(53.6.3절 2항).
+            if (status_ == WidgetAnimationStatus::Ended) {
+                return true;
+            }
+
+            const WidgetAnimationEventKey key = events_[window.forward ? step : size - 1 - step];
+            const double time = key.time;
+            const bool inside =
+                (time > window.low || (window.lowInclusive && time == window.low)) &&
+                (time < window.high || (window.highInclusive && time == window.high));
+            if (!inside) {
+                continue;
+            }
+
+            if (auto called = CallWidgetAnimationEventFunction(objects, owner, key.function);
+                !called) {
+                Log::Warning(LogWidgetAnimation,
+                             "A widget animation event key at {Time}s failed ({Error})", key.time,
+                             ErrorCodeName(called.Error()));
+            }
+        }
+    }
+
+    return control == control_;
 }
 
 Result<void> UserWidgetAnimation::Advance(double delta) noexcept {
@@ -1033,6 +1165,8 @@ Result<void> UserWidgetAnimation::Advance(double delta) noexcept {
             Begin();
         }
 
+        // 키는 Started 뒤다(53.6.3절 5항).
+        (void)FireEvents();
         return Result<void>::Success();
     }
 
@@ -1041,7 +1175,10 @@ Result<void> UserWidgetAnimation::Advance(double delta) noexcept {
         return ready;
     }
 
-    if (step.Value() == Step::Finished) {
+    // 키는 Finished 앞이다. 키 함수가 재생을 끝냈거나 제어(Seek·Reverse·Pause·Resume)를 바꿨으면
+    // Finished를 내지 않는다(바꾼 상태로 다음 진행이 이어 간다).
+    const bool kept = FireEvents();
+    if (step.Value() == Step::Finished && kept && status_ != WidgetAnimationStatus::Ended) {
         End(WidgetAnimationEnd::Finished);
     }
 

@@ -74,6 +74,8 @@
 | 71 | 2026-12-18 | PU4f2f2a 구현·리뷰 반영(24.52절): 6.12.19절 "PU4f2f2 나눔과 host 모델"(f2a–f2d, 공통 변환 고정, 사슬, 보는 값, 분포 성질 — \|V\|² ≤ ε면 법선·접선 0, 행·seed 사이 다름), 공용 호출 틀 `PlumeShapeLocationExpected.h`, Sphere golden(Uniform·Direct·Random × 입력·경계, seed 셋) |
 | 72 | 2026-12-18 | PU4f2f2b–d 구현·리뷰 반영(24.53·24.54절): 공용 시험 틀 `PlumeShapeLocationBench.h`, Box/Plane golden(마지막 MapSet `_54` — 접선 cross(T, N)·종법선 T, `Normalize Band Thickness` 기본값 참·결과 미사용), Cylinder golden(Random·Direct, 뚜껑 Top = 낮은 끝 UE 그대로), Cone golden(Spherical Cone — Cone 004 결과 X↔Z, Spherical Wedge — 방위각·극각·분포 seed 호출 1·2·3, 안쪽 각은 늘 도), 모듈 static `Evaluation Type` 비전파 단언(Box·Plane·Cylinder·Cone·Wedge), 6.12.19절 공통 변환 문장을 모양별 마지막 MapSet과 `MapSet_9` 조건으로 정정 |
 | 73 | 2026-12-18 | PU4f2f3 구현·리뷰 반영(24.55절): 6.12.19절 "PU4f2f3 Ring/Disc·Torus" 절(f3a·f3b), Ring/Disc golden(Circle·Hexagon × Random·Direct, Uniform은 NEI 1.0 펼침 길 — 모드 무관·max 보호 없음·인덱스는 행, 생성 단계 호출 중 Hexagon 구역 호출만 `Evaluation Type` 전파 — Every Frame이면 s2 = TickCount), Torus golden(Torus·Knot × Random·Direct, Knot은 √ 없는 반지름, Knot 관 반지름), 시험 틀 `Engine.System.TickCount`를 0이 아닌 값으로 |
+| 74 | 2026-12-18 | PU4f2f4 구현·리뷰 반영(24.56절): 6.12.19절 "PU4f2f4 공통 변환" 절(사슬 판독, f4a·f4b), 모양 기대값을 모양 값(`SlRaw`)과 공통 변환으로 나눔, 공통 변환 golden(Scale — Sphere·Torus는 역 크기 정규화·나머지는 크기 곱, Offset 공간 셋, Rotation 여섯·Additional, 차례 둘, Custom Matrix — Origin·Scale·Offset·Rotation 무시, Apply·Output, `MaskSpawnGroup`, 무작위 static 셋 전파 — Fixed·Deterministic, `Shape Origin` 생성·갱신), 시험 틀 갱신 단계(`SlCheckWith`), 갱신 단계 seed 난수는 PU4f3 사슬 golden으로 미룸 |
+| 75 | 2026-12-18 | PU4f3 설계·설계 리뷰 반영(24.57절): 6.12.20절(입자 갱신 힘·적분 모듈 — Drag 1.1·Solve Forces and Velocity 1.0·Particle State 1.2·함수 셋 판독, 세부 a–e), PUD116(갱신 단계 속성 이름 변수의 기본값 모드 — 미룬 속성 즉시·미룸 묶음, 핀마다 모드, 즉시 묶음 대상은 생성 커밋 값, 핀 없는 첫 접촉은 타입 기본값, 근원 특례 없앰 — PUO17 닫음), PUD117(변환기 static 핀·Select 선택자 대체·빈 binding·OutputTag), PUD118(`Plume.OutputTag` 컴파일 태그), PUO19(태그 쿠킹·실행 조회), 6.12.13·6.12.16절 옛 규칙 표시 |
 | 28 | 2026-12-16 | PU4f1b 2차 반영 재리뷰(24.30절 셋째 테이블): 의존 설명 키의 이름 조각에서 `\`·`#`·`]` 이스케이프(이름 `A#2`와 둘째 `A`가 같은 키), 확정 실패 주석을 스펙 표기에 맞춤, 닿지 않는 오류 길 두 곳은 주입 시험 없음으로 적음(6.12.13·6.12.14절) |
 | 27 | 2026-12-16 | PU4f1b 리뷰 반영 리뷰(24.30절 둘째 테이블): binding은 생성의 첫 읽기 기본값·외부 상수로만 풂(UE `UniqueVarToChunk`), 근원 기본값 속성은 Binding 모드처럼 핀을 보지 않음, 순회 깊이 한도 대신 노드 수 초과는 `GraphCycle`, 확정 실패는 새 버전을 지우고 남는 상태를 적음, 의존 이름 겹침·빈 이름 허용(`#n` 키), 역할 칸은 이름만 |
 
@@ -134,3 +136,5 @@
 - [24.53 PU4f2f2b 구현 리뷰](24-Revisions/24.53-Pu4f2f2bReview.ko.md)
 - [24.54 PU4f2f2c·d 구현 리뷰](24-Revisions/24.54-Pu4f2f2cdReview.ko.md)
 - [24.55 PU4f2f3 구현 리뷰](24-Revisions/24.55-Pu4f2f3Review.ko.md)
+- [24.56 PU4f2f4 구현 리뷰](24-Revisions/24.56-Pu4f2f4Review.ko.md)
+- [24.57 PU4f3 설계 리뷰](24-Revisions/24.57-Pu4f3DesignReview.ko.md)

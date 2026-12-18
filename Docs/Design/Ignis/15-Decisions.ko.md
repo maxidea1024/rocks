@@ -36,6 +36,8 @@
 | IGD26 | LQ 라이트맵 디코딩의 LogL은 인코딩(Lightmass `GetLUVW`)과 같은 휘도 계수 0.3·0.59·0.11로 구한다(14.6.5절). CPU 디코딩과 RS7e 셰이더가 이 계수를 직접 쓴다 | UE 5.8 셰이더의 `Luminance()`: 기본이 작업 색 공간 계수(0.2126·0.7152·0.0722)라 Lightmass가 0.3·0.59·0.11로 인코딩한 값과 어긋나 색 있는 빛의 LQ 밝기가 달라진다. 인코딩과 디코딩은 같은 계수여야 왕복이 맞는다 |
 | IGD27 | Level 인스턴스의 볼륨 라이트맵은 주 Level 자료 안에 인스턴스마다 따로 두고(`VolumeLightmapEntry::levelInstance`) 등록부가 인스턴스 Guid로 찾는다(14.6.8절). UE는 소유 Level 볼륨 하나에 합치고 소유자가 아닌 Level은 볼륨을 장면에 넣지 않는다(`EN/Private/Level.cpp:3486–3490, 3739–3743`) | 인스턴스를 내리면 그 벽돌도 빠져야 한다(UE는 내린 인스턴스 자리의 벽돌이 남는다) |
 | IGD28 | 라이트맵 굽기 시험의 기본 장면은 Cornell box 레벨이다(13.3.1절 — 사용자 결정 2026-12-18 "라이트맵 빌드 테스트는 코넬 박스 형태로 구성한다음해"). 시험은 광원·이동성·칸막이 같은 변형만 더한다 | 시험마다 따로 만든 장면: 결과를 서로 대조하기 어렵고 다중 반사·색 번짐이 드러나지 않는 장면이 섞인다. 식 정답 장면(white furnace·평면)은 정답 계산을 위해 따로 둔다 |
+| IGD29 | 라이트맵 UV 검사기는 굽기가 실제로 읽는 채널(제약을 적용한 `lightMapCoordinateIndex`)을 검사한다(14.7.4절) | UE 일괄 보고 `CheckLightMapUVs`처럼 좌표 번호 0 이하·채널 둘 이상이면 1을 검사: 굽기 보고에 굽기가 쓰지 않는 채널의 결과가 들어간다(UE Lightmass도 `LightMapCoordinateIndex`를 쓴다) |
+| IGD30 | UE `FLayoutUV` 결과와의 chart 수·면적 비 대조는 IG-U(13.9절)에서 한다. IG2는 해석 가능한 입력(평면·상자·원통·격자)으로 배치 규칙을 확인한다(14.7.5절) | IG2에서 대조: UE가 만든 라이트맵 UV를 담은 교환 묶음이 아직 없어 대조 기준이 없다 |
 
 ### 15.2 UE와 다른 점
 
@@ -64,9 +66,17 @@
 | 큰 값·+Inf의 byte 변환 | SSE `cvtss2si`가 2³¹ 이상·+Inf에서 INT_MIN을 내 clamp가 0 — ARM은 포화라 255(플랫폼마다 다름) | 255(포화) | 플랫폼 독립 결정성(IG1a 리뷰) |
 | LQ 디코딩 휘도 계수 | 셰이더 `Luminance()`(작업 색 공간 계수) — 인코딩 0.3·0.59·0.11과 다름 | 인코딩과 같은 0.3·0.59·0.11 | IGD26 |
 | Level 인스턴스 볼륨 라이트맵 | 소유 Level 볼륨에 합침, 인스턴스 Level은 볼륨을 장면에 넣지 않음 | 인스턴스마다 따로 두고 편입·해제 때 합치고 뺀다 | IGD27 |
+| 라이트맵 UV 배치 래스터 정수 | int32(2048 초과에서 넘침) | int64(설정 상한 2048이라 결과 같음) | 14.7.1절 |
+| 라이트맵 UV 배치 정렬 | `Algo::IntroSort`(불안정) | 같은 IntroSort를 그대로 옮김 | 결정적이고 UE와 bit 같음(14.7.1절) |
+| 라이트맵 UV `minLightmapResolution` 범위 | 메타값 1–2048, 3 미만이면 uint32로 감김 | 3–2048, 밖이면 `InvalidSetting` | 14.7.2절 |
+| 라이트맵 설정 제약 시점 | 빌드·`PostLoad`에서 에셋 값을 고침 | 임포트만 에셋에 쓰고, 쿠킹·추출·렌더 proxy는 제약한 값을 씀 | 14.7.3절 |
+| 빌드 LOD UV 채널 0개 | `NumUVs > 0` check 실패 | 1로 셈 | 14.7.3절 |
+| baked LOD가 있는 메시의 LOD 공유 | (baked LOD 없음 — 축소 LOD는 base UV 상속) | 따로 굽기(LOD 0 UV는 Rocks가, baked LOD UV는 UE가 만듦) | 14.7.4절 |
+| 라이트맵 UV 검사 채널 | 좌표 번호 0 이하·채널 둘 이상이면 1 | 굽기가 읽는 채널 | IGD29 |
 
 ### 15.3 개정 기록
 
+- 개정 16(2026-12-18): IG2 세부(14.7절) — 세 커밋(IG2a `LightmapUvLayout`·2D 할당기, IG2b 빌드 연결·채널 규칙·`LightmapUvPackFailed`·설정 제약·`LightmapSettingAdjusted`·임포트 기본값·쿠킹 키, IG2c 검사기·해상도·LOD 규칙), UE 옮김 값(임계값·배율 탐색·병렬 문턱), 시험(14.7.5절). IGD29(검사 채널)·IGD30(UE 대조는 IG-U). 리뷰 반영: 배치 실패는 경고(UE와 같이 빌드 계속), 첫 성공 탐색은 빈 래스터로 끝남(`ScaleUnderflow` 없음), 검사기 식(외적 곱 ≥ 0.001), 쿠킹 제약은 render 경로, 임포트 해상도는 UE Interchange와 같이 쓰지 않음(4), `WorkerScheduler`, wedge 단위 입력, 스킨 보존 유지, baked LOD·complex 충돌 빌드는 생성 안 함, 설정 검증, 병렬 중단 규칙, 5장 정정(배율 하나·좌표 번호는 임포트가 맞춤·검사 시점).
 - 개정 15(2026-12-18): IG1c2b 시험 장면을 정함(14.6.9절) — Cornell box 모양 레벨, 조명 자료·텍스처는 alwaysCook 밖(`Follow`·`Skip` 판정만으로 대상), 쿠킹 참조는 AssetManager 적재로 확인. 시험 파일 `StaticLightingCook/Tests/LightingCookFlowTests.cpp`.
 - 개정 14(2026-12-18): 라이트맵 굽기 시험의 기본 장면을 Cornell box 레벨로 정함(13.3.1절, IGD28 — 사용자 결정). 형태·재질 값·변형·쓰는 곳, 장면 함수는 IG3·TestContent 레벨은 IG7(14.5절).
 - 개정 13(2026-12-18): IG1c2를 IG1c2a(`StaticLightingCook` 모듈·태그 hook·처리기·진단 `StaleIndexTags`·레벨 처리기 `Follow`·등록 목록·쿠커 버전 3·단위 시험)와 IG1c2b(`CookProject` 두 프로파일 흐름·공유 HQ 텍스처·적재·레벨 로더 성공과 취소 시험)로 나눔(14.6.9절). 에셋 타입 모듈 목록에 `StaticLighting`.

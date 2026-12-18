@@ -2013,6 +2013,57 @@ Result<void> ScriptHost::PlanOverride(TypeId engineBase, TypeId owner, const Gui
         return mismatch("the engine function is static");
     }
 
+    return PlanShape(*schema, *ops, Move(lease.Value()), body, descriptor, plan, why);
+}
+
+Result<void> ScriptHost::PlanInterface(TypeId owner, const Guid& function,
+                                       const sparks::BytecodeFunction& body, StringView descriptor,
+                                       ScriptOverridePlan& plan, StringBuilderBase& why) noexcept {
+    using Out = Result<void>;
+    const auto mismatch = [&](const char* text) noexcept {
+        why.Append(text);
+        return Out::Failure(ErrorCode::InvalidArgument);
+    };
+    // interface 함수는 본디 구현 대상이라 ScriptOverridable을 요구하지 않는다(45장 e-D4). Sparks
+    // 클래스의 엔진 기반은 이 interface를 구현하지 않으므로 owner(선언 interface)에서 찾는다.
+    TypeRegistry& types = registry_->Types();
+    auto found = types.FindFunction(owner, function);
+    if (!found) {
+        if (found.Error() == ErrorCode::OutOfMemory) {
+            return Out::Failure(found.Error());
+        }
+
+        return mismatch("the interface no longer declares the function");
+    }
+
+    auto lease = found.Value().Owner().Clone();
+    if (!lease) {
+        return Out::Failure(lease.Error());
+    }
+
+    if (lease.Value().Kind() != TypeKind::Interface) {
+        return mismatch("the function's owner is not an engine interface");
+    }
+
+    const FunctionSchema& schema = found.Value().Schema();
+    if (HasFunctionFlag(schema.flags, FunctionFlags::Static)) {
+        return mismatch("the interface function is static");
+    }
+
+    return PlanShape(schema, found.Value().Ops(), Move(lease.Value()), body, descriptor, plan, why);
+}
+
+Result<void> ScriptHost::PlanShape(const FunctionSchema& function, const RuntimeFunctionOps& ops,
+                                   TypeLease owner, const sparks::BytecodeFunction& body,
+                                   StringView descriptor, ScriptOverridePlan& plan,
+                                   StringBuilderBase& why) noexcept {
+    using Out = Result<void>;
+    const auto mismatch = [&](const char* text) noexcept {
+        why.Append(text);
+        return Out::Failure(ErrorCode::InvalidArgument);
+    };
+    TypeRegistry& types = registry_->Types();
+    const FunctionSchema* schema = &function;
     const auto unconvertible = [&](StringView place, const char* text) noexcept {
         why.AppendFormat("{} has no script override conversion ({})", place, text);
         return Out::Failure(ErrorCode::Unsupported);
@@ -2161,7 +2212,7 @@ Result<void> ScriptHost::PlanOverride(TypeId engineBase, TypeId owner, const Gui
     // 못한다. 객체 참조 결과의 null 금지 `x`는 묶기처럼 받는다.
     StringBuilder<DescriptorBytes> engine(*allocator_);
     const char* refusal = nullptr;
-    auto described = EngineDescriptor(*schema, *ops, 0, engine, refusal);
+    auto described = EngineDescriptor(*schema, ops, 0, engine, refusal);
     if (!described) {
         if (refusal == nullptr) {
             return Out::Failure(described.Error());
@@ -2195,9 +2246,9 @@ Result<void> ScriptHost::PlanOverride(TypeId engineBase, TypeId owner, const Gui
         return mismatch("the script function's result differs from the engine signature");
     }
 
-    plan.owner = Move(lease.Value());
+    plan.owner = Move(owner);
     plan.function = schema;
-    plan.functionOps = ops;
+    plan.functionOps = &ops;
     return Out::Success();
 }
 

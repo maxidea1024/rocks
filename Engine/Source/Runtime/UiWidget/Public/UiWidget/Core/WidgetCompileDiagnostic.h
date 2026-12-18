@@ -29,6 +29,9 @@ enum class WidgetCompileDiagnosticCode : uint16 {
     ViewModelBindingModeInvalid = 1016,
     ViewModelConversionInvalid = 1017,
     AnimationPropertyInvalid = 1018,
+    // 애니메이션 이벤트 키·사건 결합이 규칙을 어김(53.6.3절 — 함수 없음·규칙 위반·길이 밖 키·없는
+    // 애니메이션). 대상 칸은 애니메이션 stable ID다.
+    AnimationEventInvalid = 1019,
 };
 
 // 코드 이름이다(테이블의 이름 — 모르는 값은 "Unknown").

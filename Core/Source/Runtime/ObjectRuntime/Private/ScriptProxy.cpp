@@ -22,9 +22,9 @@ constexpr LogCategory LogScriptOverride{"Object.ScriptOverride"};
 namespace detail {
 
 struct ScriptObjectAccess {
-    // object의 실제 타입 ops다. state는 ScriptOverrides의 판정(Registry 없음 NotOverridden·다른
-    // 스레드 OffThread·준비 안 됨 NotReady — ops는 null, 그 밖은 NotOverridden에 ops)이다.
-    static const RuntimeTypeOps* Lookup(const Object& object, ScriptOverrideCheck& state) noexcept {
+    // object의 실제 타입 lease다. state는 ScriptOverrides의 판정(Registry 없음 NotOverridden·다른
+    // 스레드 OffThread·준비 안 됨 NotReady — lease는 null, 그 밖은 NotOverridden에 lease)이다.
+    static const TypeLease* LookupType(const Object& object, ScriptOverrideCheck& state) noexcept {
         ObjectRegistry* registry = object.registry_;
         if (registry == nullptr) {
             state = ScriptOverrideCheck::NotOverridden;
@@ -46,7 +46,13 @@ struct ScriptObjectAccess {
         }
 
         state = ScriptOverrideCheck::NotOverridden;
-        return &slot->type.Ops();
+        return &slot->type;
+    }
+
+    // object의 실제 타입 ops다(LookupType과 같은 판정).
+    static const RuntimeTypeOps* Lookup(const Object& object, ScriptOverrideCheck& state) noexcept {
+        const TypeLease* type = LookupType(object, state);
+        return type != nullptr ? &type->Ops() : nullptr;
     }
 
     static ObjectHandle Handle(const Object& object) noexcept {
@@ -96,6 +102,18 @@ ExternalInvokeOutcome InvokeScript(const Object& object, const Guid& functionId,
     }
 
     return external.invoke(external, ScriptObjectAccess::Handle(object), functionId, frame);
+}
+
+bool ScriptImplementsInterface(const Object& object, TypeId interfaceType) noexcept {
+    ScriptOverrideCheck state = ScriptOverrideCheck::NotOverridden;
+    const TypeLease* type = ScriptObjectAccess::LookupType(object, state);
+    if (type == nullptr) {
+        return false;
+    }
+
+    const InterfaceImplSchema* entry = type->FindInterface(interfaceType);
+    return entry != nullptr &&
+           (entry->flags & static_cast<uint32>(InterfaceImplFlags::ScriptImplemented)) != 0;
 }
 
 void ReportOffThreadOverride(const char* type, const char* function, uint32& reported) noexcept {

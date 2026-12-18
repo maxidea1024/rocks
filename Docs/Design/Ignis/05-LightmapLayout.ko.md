@@ -16,25 +16,25 @@
 | `MeshBuildSettings.minLightmapResolution` | `MinLightmapResolution` | 64 | 배치(packing) 기준 해상도 |
 | `MeshBuildSettings.srcLightmapIndex` | `SrcLightmapIndex` | 0 | chart를 찾을 원본 UV 채널 |
 | `MeshBuildSettings.dstLightmapIndex` | `DstLightmapIndex` | 1 | 결과를 쓸 UV 채널 |
-| `StaticMesh.lightMapResolution` | `UStaticMesh::LightMapResolution` | 4(코드 기본), 임포트 64 | 인스턴스 라이트맵 한 변 |
-| `StaticMesh.lightMapCoordinateIndex` | `LightMapCoordinateIndex` | 0(빌드가 dst로 맞춤) | 라이트맵이 읽는 UV 채널 |
+| `StaticMesh.lightMapResolution` | `UStaticMesh::LightMapResolution` | 4(코드 기본 — 임포트도 4, 14.7.3절) | 인스턴스 라이트맵 한 변 |
+| `StaticMesh.lightMapCoordinateIndex` | `LightMapCoordinateIndex` | 0(임포트가 dst로 맞춤) | 라이트맵이 읽는 UV 채널 |
 | `StaticMeshComponent.overrideLightMapRes`·`overriddenLightMapRes` | `bOverrideLightMapRes`·`OverriddenLightMapRes` | false·64 | 인스턴스별 해상도 |
 
-- 임포트가 만든 메시는 `lightMapResolution` = 64다(UE `ED/Fbx/FbxStaticMeshImport.cpp:1866`). 메시 LOD 그룹이 기본 해상도를 주면 그 값을 쓰고 4의 배수로 올린다(UE `EN/Private/StaticMesh.cpp:3305–3306, 5639`).
-- 메시 빌드가 끝나면 UE `EnforceLightmapRestrictions`(`EN/Private/StaticMesh.cpp:9731`)와 같이 `lightMapResolution` ≥ 4, `lightMapCoordinateIndex` < (LOD 전부의 UV 채널 수, 최대 4)로 맞춘다. `generateLightmapUVs`가 참이면 채널 수에 `dstLightmapIndex + 1`을 넣어 센다. 값을 바꾸면 메시 빌드 진단에 Info로 남긴다(조용한 변경 금지).
+- 임포트는 `lightMapResolution`을 쓰지 않는다(UE Interchange와 같다 — 생성자 값 4. 64는 옛 FBX 경로 `ED/Fbx/FbxStaticMeshImport.cpp:1866`의 값). 메시 LOD 그룹이 생기면 그룹 기본 해상도를 쓰고 4의 배수로 올린다(UE `EN/Private/StaticMesh.cpp:3305–3306, 5639`). 임포트는 `lightMapCoordinateIndex`를 결과 채널(`dstLightmapIndex`)로 맞춘다(14.7.3절).
+- 임포트·쿠킹·굽기 추출이 UE `EnforceLightmapRestrictions`(`EN/Private/StaticMesh.cpp:9731`)와 같이 `lightMapResolution` ≥ 4, `lightMapCoordinateIndex` < (LOD 전부의 UV 채널 수, 최대 4)로 맞춘다. `generateLightmapUVs`가 참이면 채널 수에 `dstLightmapIndex + 1`을 넣어 센다. 쿠킹·추출은 빌드한 LOD의 채널 수를 센다(UE render data 경로). 값을 바꾸면 경고 `LightmapSettingAdjusted`를 남긴다(조용한 변경 금지 — 14.7.3절).
 
 ### 5.3 UV 생성(`LightmapUvLayout`, MeshTools)
 
 UE `FLayoutUV`(`MUC/Private/LayoutUV.cpp`, `MUC/Public/LayoutUV.h`)와 같은 알고리즘을 MeshTools에 자체 구현한다. 판은 UE `ELightmapUVVersion::Latest`(= `ScaleByEdgesLength`, 10)에 해당하는 규칙 하나만 둔다(Rocks는 옛 판 콘텐츠가 없다).
 
 1. **chart 찾기.** `srcLightmapIndex` UV에서 삼각형을 이웃(같은 위치 꼭짓점 — MeshTools 안의 `FindOverlappingWedges`(`Engine/Source/Developer/MeshTools/Private/MeshBuildInternal.h:160–181`, 같은 모듈이라 private 그대로 쓴다) — 이면서 UV도 같은 변)으로 묶는다. UV 같음 임계값은 UE `UVLAYOUT_THRESH_UVS_ARE_SAME`과 같다. 평행 이동만 다른 변(대칭 UV)도 UE 규칙대로 잇는다.
-2. **chart 크기.** chart마다 world 변 길이 합 / UV 변 길이 합으로 축별 배율을 정한다(UE `ScaleByEdgesLength`). 이 배율이 texel 밀도를 world 크기에 맞춘다.
+2. **chart 크기.** chart마다 world 변 길이 합 / UV 변 길이 합으로 배율 하나를 정해 두 축에 같이 쓴다(UE `ScaleByEdgesLength`). 이 배율이 texel 밀도를 world 크기에 맞춘다.
 3. **chart 잇기.** 축에 붙은 경계가 맞닿는 chart를 UE 규칙(경계·중심·길이 일치)대로 합친다. 합치면 seam이 줄어든다.
-4. **배치.** 해상도 R = `minLightmapResolution` − 2(가장자리 1 texel 여백 — UE `ForceLightmapPadding`, `StaticMeshOperations.cpp:1992–1995`)에서 전체 배율을 찾는다. UE와 같이 채움률 0.5에 맞춘 배율(R × √(0.5 / chart UV 면적 합))에서 시작해 실패할 때마다 배율을 0.5배로 줄이고, 처음 성공한 배율과 바로 앞 실패 배율 사이를 이분 탐색 6단계로 좁힌다(`LayoutUV.cpp:734–866`). 배율마다 chart를 면적 큰 순으로 8방향 회전·뒤집기 중 최적 자리에 래스터 단위로 넣는다(`Allocator2D`의 segment 방식, UE `Segments2D`·`OptimalSurfaceArea`). 래스터는 chart 삼각형을 1/16 texel 고정 소수로 보수적으로 칠한다(UE `LayoutUV.cpp:1389–1395`). 한 chart의 긴 변은 R − 1을 넘지 않는다.
-5. **기록.** 배치 결과를 `dstLightmapIndex` 채널에 쓰고 `lightMapCoordinateIndex`를 그 채널로 맞춘다.
+4. **배치.** 해상도 R = `minLightmapResolution` − 2(가장자리 1 texel 여백 — UE `ForceLightmapPadding`, `StaticMeshOperations.cpp:1992–1995`)에서 전체 배율을 찾는다. UE와 같이 채움률 0.5에 맞춘 배율(R × √(0.5 / chart UV 면적 합))에서 시작해 실패할 때마다 배율을 0.5배로 줄이고, 처음 성공한 배율과 바로 앞 실패 배율 사이를 이분 탐색 6단계로 좁힌다(`LayoutUV.cpp:734–866`). 배율마다 chart를 면적 큰 순으로 8방향 회전·뒤집기 중 최적 자리에 래스터 단위로 넣는다(`Allocator2D`의 segment 방식, UE `Segments2D`·`OptimalSurfaceArea`). 래스터는 chart 삼각형을 1/16 texel 고정 소수로 칠하고 1 texel 팽창한다(UE `LayoutUV.cpp:1389–1395` — chart 사이 최소 1 texel). 한 chart의 긴 변은 R − 1을 넘지 않는다.
+5. **기록.** 배치 결과를 `dstLightmapIndex` 채널에 쓴다. 빌드는 `lightMapCoordinateIndex`를 바꾸지 않는다(UE와 같다 — 맞추는 것은 임포트, 5.2절).
 
 - 결정성: 같은 입력이면 같은 UV다. UE는 큰 메시(chart 10만 개 이상·해상도 1000 이상)에서 배율 후보를 병렬로 시도하지만 고르는 규칙은 순서와 무관하다. Ignis도 병렬로 돌리되 결과는 UE와 같이 큰 배율부터 차례로 보아 처음 성공한 것을 고른다(실행 순서와 무관).
-- 배치 실패(어떤 배율로도 안 들어감)는 메시 빌드 오류다(`LightmapUvPackFailed` — 메시 진단). UV 없이 빌드를 계속하지 않는다.
+- 배치 실패(chart 수 > R², UV 면적 합 0)는 경고 `LightmapUvPackFailed`를 내고 빌드를 계속한다(UE `MeshDescriptionHelper.cpp:123`이 결과를 버리고 계속하는 것과 같다). 결과 채널은 쓰지 않고, 굽기 검사기가 IGN003으로 보고한다(14.7.2절).
 - 생성 결과는 메시 빌드 결과의 일부라 메시 빌드 캐시 키에 위 설정이 들어간다. 원본 UV(`srcLightmapIndex`)를 그대로 쓰려면 `generateLightmapUVs`를 끄고 `lightMapCoordinateIndex`를 지정한다.
 - UE와 같은 출력인지는 IG-U 비교(13.9절)에서 chart 수·배치 효율·겹침 0을 본다. byte 단위 같음은 요구하지 않는다(자체 구현).
 
@@ -57,12 +57,12 @@ res = overrideLightMapRes ? overriddenLightMapRes : StaticMesh.lightMapResolutio
 
 ### 5.6 검사기
 
-굽기 전(4장 BakeScene 만들기)과 메시 빌드 뒤에 라이트맵 UV를 검사한다. 검사 규칙은 UE `UStaticMesh::CheckLightMapUVs`(`EN/Private/StaticMesh.cpp:9826`)와 같다.
+굽기 전(4장 BakeScene 만들기 — IG3)에 라이트맵 UV를 검사한다. 메시 에디터의 검사 표시는 Strata 몫이다. 검사 규칙은 UE `UStaticMesh::CheckLightMapUVs`(`EN/Private/StaticMesh.cpp:9826`)와 같다.
 
 | 결과 | 조건 | 진단 |
 | --- | --- | --- |
 | 없음 | `lightMapCoordinateIndex` 채널이 없음 | IGN002 Warning(가림만) |
-| 겹침 | 두 삼각형의 라이트맵 UV가 겹침(UE 점-삼각형 판정, ε 0.001) | IGN003 Warning, 겹친 삼각형 비율 |
+| 겹침 | 두 삼각형의 라이트맵 UV가 겹침(UE 점-삼각형 판정, 외적 곱 ≥ 0.001 — 14.7.4절) | IGN003 Warning, 겹친 삼각형 비율 |
 | 범위 밖 | UV가 [0, 1] 밖 | IGN003 Warning |
 | 삼각형 없음 | LOD 0에 삼각형 없음 | 건너뜀 |
 

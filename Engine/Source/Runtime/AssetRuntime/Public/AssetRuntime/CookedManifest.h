@@ -31,13 +31,17 @@ inline constexpr uint8 CookedManifestMagic[4] = {'R', 'M', 'A', 'N'};
 // 4: 헤더의 엔진 콘텐츠 설정 SHA-256(AS 10.4절 — EngineContent.json5).
 // 5: 항목의 선택 sidecar 크기·SHA-256(AS 21.1 4 — 선택 payload).
 // 8: 헤더의 프로젝트 셰이더 설정 비트(Renderer 32.4절 RS9a2 — CookedManifestShaderSetting*).
-inline constexpr uint32 CookedManifestFormatVersion = 8;
+// 9: 언어별 에셋 판 짝 테이블(Localization 6.5절 LZ5d2a — CookedManifest::localizedVariants).
+inline constexpr uint32 CookedManifestFormatVersion = 9;
 
 // 파일 byte 상한이다.
 inline constexpr uint64 CookedManifestMaxFileBytes = uint64{1} * 1024 * 1024 * 1024;
 
 // 항목 수 상한이다.
 inline constexpr uint32 CookedManifestMaxEntries = uint32{1} << 20;
+
+// v9 언어별 에셋 판 짝 테이블의 행 수 상한이다(판도 항목이므로 항목 수 상한과 같다).
+inline constexpr uint32 CookedManifestMaxLocalizedVariants = CookedManifestMaxEntries;
 
 // 항목당 bundle 수 상한이다.
 inline constexpr uint32 CookedManifestMaxBundles = 256;
@@ -158,7 +162,15 @@ enum class CookedManifestField : uint32 {
     OptionalSidecarBytes,
     OptionalSidecarHash,
     // v8 헤더의 셰이더 설정 비트(정의 밖 bit — Renderer 32.4절 RS9a2)다.
-    ShaderSettings
+    ShaderSettings,
+    // v9 언어별 에셋 판 짝 테이블(Localization 6.5절 LZ5d2a — detail = 행 번호, 개수는
+    // CookedManifestNoEntry)이다: 개수, 정렬·중복, 언어 태그, 원본, 판, 대표 타입.
+    LocalizedVariantCount,
+    LocalizedVariantOrder,
+    LocalizedVariantCulture,
+    LocalizedVariantSource,
+    LocalizedVariantTarget,
+    LocalizedVariantType
 };
 
 // 헤더 칸 진단의 detail 값이다(항목 번호가 없다).
@@ -269,6 +281,30 @@ struct CookedManifestArtifact {
     ContentHash cookKey{};
 };
 
+// 언어별 에셋 판 짝 하나다(v9 — Docs/Design/Localization 6.5절 LZ5d2a). 원본 에셋을 그 언어로
+// 로드할 때 판 에셋을 대신 읽는다(LZ5d3 — AssetManager 해석기가 언어 사슬로 고른다). 판은 제
+// AssetId를 가진 따로인 에셋이고, 둘 다 매니페스트 항목이며 대표 타입이 같다.
+//
+// 사용 예(쿠커):
+//   CookedManifestLocalizedVariant row(allocator);
+//   row.source = intro;      // /Game/Audio/Intro
+//   row.variant = introKo;   // /Game/Localized/ko/Audio/Intro
+//   if (auto named = row.culture.TryAssign("ko"); !named) { ... }
+struct CookedManifestLocalizedVariant {
+    explicit CookedManifestLocalizedVariant(Allocator& allocator) noexcept : culture(allocator) {
+    }
+
+    CookedManifestLocalizedVariant(CookedManifestLocalizedVariant&&) noexcept = default;
+    CookedManifestLocalizedVariant& operator=(CookedManifestLocalizedVariant&&) noexcept = default;
+    CookedManifestLocalizedVariant(const CookedManifestLocalizedVariant&) = delete;
+    CookedManifestLocalizedVariant& operator=(const CookedManifestLocalizedVariant&) = delete;
+
+    AssetId source{};
+    // 정규화한 번역 언어 태그다(원문 언어·pseudo·모르는 언어가 아니다 — 예 "ko", "pt-BR").
+    String culture;
+    AssetId variant{};
+};
+
 // artifact 표의 정렬 순서다: kind 값 → 이름 byte 순 → formatId byte 순(검증·FindArtifact·쿠커
 // 병합이 같은 함수를 쓴다).
 ROCKS_ASSETRUNTIME_API bool CookedArtifactLess(const CookedManifestArtifact& left,
@@ -278,7 +314,8 @@ ROCKS_ASSETRUNTIME_API bool CookedArtifactLess(const CookedManifestArtifact& lef
 // 오름차순이다.
 struct ROCKS_ASSETRUNTIME_API CookedManifest {
     explicit CookedManifest(Allocator& allocator) noexcept
-        : profileId(allocator), backends(allocator), entries(allocator), artifacts(allocator) {
+        : profileId(allocator), backends(allocator), entries(allocator), artifacts(allocator),
+          localizedVariants(allocator) {
     }
 
     CookedManifest(CookedManifest&&) noexcept = default;
@@ -300,6 +337,9 @@ struct ROCKS_ASSETRUNTIME_API CookedManifest {
     Array<CookedManifestBackend> backends;
     Array<CookedManifestEntry> entries;
     Array<CookedManifestArtifact> artifacts;
+    // v9 언어별 에셋 판 짝 테이블이다((source GuidLess, culture byte) 엄격 오름차순 — 판이 없으면
+    // 비어 있다).
+    Array<CookedManifestLocalizedVariant> localizedVariants;
 
     // asset의 항목이다(이진 탐색 — entries가 정렬되어 있어야 한다). 없으면 null이다. 반환 포인터는
     // entries가 바뀌기 전까지 유효하다.
@@ -337,12 +377,13 @@ ROCKS_ASSETRUNTIME_API Result<void> CopyCookedManifestEntry(const CookedManifest
 ROCKS_ASSETRUNTIME_API bool SameCookedManifestEntry(const CookedManifestEntry& left,
                                                     const CookedManifestEntry& right) noexcept;
 
-// 모델을 AS 10.1절·10.3절 4항 규칙(헤더 → backend 표 → 항목 칸 → 항목 사이 → artifact 표)으로
-// 검증한다. scratch는 경로 힌트·bundle 비교
-// 키의 임시 저장소다(반환 전에 돌려준다).
+// 모델을 AS 10.1절·10.3절 4항 규칙(헤더 → backend 표 → 항목 칸 → 항목 사이 → artifact 표 → 판
+// 짝 테이블 — Localization 6.5절 LZ5d2a)으로 검증한다. scratch는 경로 힌트·bundle 비교 키와 판 짝
+// variant 정렬의 임시 저장소다(반환 전에 돌려준다).
 //
-// 오류: 위반은 CorruptPackage / InvalidArgument(section = CookedManifestField, detail = 항목 번호
-// 또는 CookedManifestNoEntry, asset·related), scratch 할당 실패는 진단 None과 그 오류다.
+// 오류: 위반은 CorruptPackage / InvalidArgument(section = CookedManifestField, detail = 항목·
+// artifact·판 짝 행 번호 또는 CookedManifestNoEntry, asset·related), scratch 할당 실패는 진단
+// None과 그 오류다.
 ROCKS_ASSETRUNTIME_API Result<void>
 ValidateCookedManifest(const CookedManifest& manifest, Allocator& scratch,
                        AssetDiagnostic* failure = nullptr) noexcept;
@@ -363,8 +404,8 @@ WriteCookedManifest(Allocator& allocator, const CookedManifest& manifest, Array<
 
 // 매니페스트 byte를 검증하고 모델로 푼다(AS 10.1절 2의 순서). 결과는 bytes를 빌리지 않는다.
 //
-// 오류: formatVersion이 3이 아니면(v1·v2 포함) UnsupportedVersion / Unsupported, 그 밖의
-// 위반(magic·CRC·칸·항목 사이 규칙·남는 byte)은 CorruptPackage / CorruptData, 할당 실패는 진단
+// 오류: formatVersion이 CookedManifestFormatVersion이 아니면 UnsupportedVersion / Unsupported, 그
+// 밖의 위반(magic·CRC·칸·항목 사이 규칙·남는 byte)은 CorruptPackage / CorruptData, 할당 실패는 진단
 // None과 그 오류다.
 //
 // 사용 예:

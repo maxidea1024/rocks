@@ -2,12 +2,13 @@
 
 #include <Object/ObjectRegistry.h>
 #include <UiWidget/Animation/WidgetAnimationClock.h>
+#include <UiWidget/Animation/WidgetAnimationEventKey.h>
 #include <UiWidget/Animation/WidgetAnimationTrack.h>
 
 namespace rocks::ui {
 
-// 여러 위젯의 불투명도·렌더 변환·머티리얼 파라미터·여백·색·보이기 곡선을 담는 직렬화 가능한
-// 애니메이션이다.
+// 여러 위젯의 불투명도·렌더 변환·머티리얼 파라미터·여백·색·보이기 곡선과 이벤트 키를 담는
+// 직렬화 가능한 애니메이션이다.
 // 같은 정의를 여러 UserWidget에서 재생할 수 있다. 재생 시 곡선을 복사하므로 편집 중인
 // 정의를 바꿔도 이미 실행 중인 인스턴스의 시간과 바인딩은 유지된다.
 ROCKS_CLASS()
@@ -50,6 +51,24 @@ public:
     Result<void> SetPropertyTrack(Guid target, bool slot, WidgetAnimationChannel channel,
                                   Name property, const TangentCurve& curve) noexcept;
     Span<const WidgetAnimationTrack> Tracks() const noexcept;
+    // 이벤트 키를 시간 순 자리에 넣는다(Docs/Design/UiToolkit/53-Ut6Completion/
+    // 53.06-Uh2Design.ko.md 53.6.3절 — UE 이벤트 트랙). 같은 시각 키는 넣은 순서로 둔다. 함수는
+    // 재생 위젯(controller)의 매개변수·반환 값 없는 멤버 함수이고, 있는지는 에셋
+    // Compile(RUI1019)이나 재생 시작(NotFound·InvalidArgument)이 본다. 길이 밖 키도 그때
+    // InvalidArgument다. 트랙 없이 키만 있는 애니메이션도 재생할 수 있다. 오류: 시각이 유한하지
+    // 않거나 음수, 빈 함수 id면 InvalidArgument.
+    //
+    // 사용 예:
+    //   (void)clip.AddEventKey(0.5f, playClickId);
+    Result<void> AddEventKey(float time, Guid function) noexcept;
+    // index 키를 지운다(범위 밖 InvalidArgument).
+    Result<void> RemoveEventKey(usize index) noexcept;
+    // 키다(시간 오름차순).
+    Span<const WidgetAnimationEventKey> EventKeys() const noexcept;
+    // 앞으로·뒤로 재생에서 키를 낼지다(UE bFireEventsWhenForwards·Backwards — 기본 둘 다 참).
+    void SetEventDirections(bool forward, bool backward) noexcept;
+    bool FiresEventsForward() const noexcept;
+    bool FiresEventsBackward() const noexcept;
 
 private:
     friend class WidgetAsset;
@@ -61,6 +80,9 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "clock")
     WidgetAnimationClock clock_ = WidgetAnimationClock::Real;
     ROCKS_PROPERTY(ReadOnly, Name = "tracks") Array<WidgetAnimationTrack> tracks_;
+    ROCKS_PROPERTY(ReadOnly, Name = "events") Array<WidgetAnimationEventKey> events_;
+    ROCKS_PROPERTY(ReadOnly, Name = "eventsForward") bool eventsForward_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "eventsBackward") bool eventsBackward_ = true;
 };
 
 } // namespace rocks::ui
