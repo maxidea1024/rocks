@@ -68,6 +68,10 @@ constexpr double CloudCentimetersToKilometers = 0.00001;
 // OrderDithering2x2)다.
 constexpr int32 CloudReconstructDownsample = 2;
 constexpr int32 CloudTraceDownsample = 2;
+// 직접 배치(44.5f절 VC6c2)의 방식(재구성 없음 — 안개는 추적 안)과 추적 픽셀 → 장면 픽셀 중심
+// 치우침이다.
+constexpr uint32 VolumetricCloudDirectMode = 1;
+constexpr double VolumetricCloudDirectPixelCenter = 0.5;
 constexpr uint32 CloudPixelOffsetOrder[VolumetricRenderTargetFrameCycle] = {0u, 2u, 3u, 1u};
 
 // 층 안 정규 고도(0–1 밖이면 층 밖 — UE CloudSampleNormAltitudeInLayer)다.
@@ -254,11 +258,15 @@ VolumetricCloudOctaves ComputeVolumetricCloudOctaves(const Vec3d& albedo, const 
 }
 
 double VolumetricCloudShadowSampleCount(const VolumetricCloudSettings& settings,
-                                        const RenderVolumetricCloudDesc& cloud) noexcept {
-    return math::Max(static_cast<double>(VolumetricCloudMinSampleCountMax),
-                     math::Min(static_cast<double>(VolumetricCloudBaseShadowRaySampleCount) *
-                                   cloud.shadowViewSampleCountScale,
-                               static_cast<double>(settings.shadowViewRaySampleMaxCount)));
+                                        const RenderVolumetricCloudDesc& cloud,
+                                        bool reflection) noexcept {
+    const double scale =
+        reflection ? cloud.shadowReflectionViewSampleCountScale : cloud.shadowViewSampleCountScale;
+    const double maximum = reflection ? settings.shadowReflectionRaySampleMaxCount
+                                      : settings.shadowViewRaySampleMaxCount;
+    return math::Max(
+        static_cast<double>(VolumetricCloudMinSampleCountMax),
+        math::Min(static_cast<double>(VolumetricCloudBaseShadowRaySampleCount) * scale, maximum));
 }
 
 IntVec2 VolumetricCloudTraceSize(const IntVec2& viewSize) noexcept {
@@ -297,6 +305,19 @@ VolumetricCloudRenderTarget VolumetricCloudRenderTargetOf(const IntVec2& viewSiz
     target.traceBias = Vec2d(bias(target.pixelOffset.x), bias(target.pixelOffset.y));
     target.depthScale = static_cast<uint32>(reconstructDownsample * traceDownsample / 2);
     target.depthBias = reconstruct ? target.pixelOffset : IntVec2();
+    return target;
+}
+
+VolumetricCloudRenderTarget VolumetricCloudDirectTargetOf(const IntVec2& viewSize) noexcept {
+    VolumetricCloudRenderTarget target;
+    target.mode = VolumetricCloudDirectMode;
+    target.direct = true;
+    target.reconstructSize = IntVec2(math::Max(viewSize.x, 0), math::Max(viewSize.y, 0));
+    target.traceSize = target.reconstructSize;
+    target.frameId = 0;
+    target.traceScale = Vec2d(1.0, 1.0);
+    target.traceBias = Vec2d(VolumetricCloudDirectPixelCenter, VolumetricCloudDirectPixelCenter);
+    target.depthScale = 1;
     return target;
 }
 
@@ -370,10 +391,10 @@ VolumetricCloudConstants ComputeVolumetricCloudConstants(
     const double shadowDistanceCm = VolumetricCloudKilometersToCentimeters *
                                     math::Max(VolumetricCloudMinShadowTracingDistanceKm,
                                               static_cast<double>(cloud.shadowTracingDistanceKm));
-    constants.cloudShadow =
-        CloudFloat4(shadowDistanceCm, VolumetricCloudShadowSampleCount(settings, cloud),
-                    1.0 - static_cast<double>(cloud.skyLightCloudBottomOcclusion),
-                    atmosphere.present ? 1.0 : 0.0);
+    constants.cloudShadow = CloudFloat4(
+        shadowDistanceCm, VolumetricCloudShadowSampleCount(settings, cloud, view.reflection),
+        1.0 - static_cast<double>(cloud.skyLightCloudBottomOcclusion),
+        atmosphere.present ? 1.0 : 0.0);
     constants.cloudControl = {static_cast<uint32>(cloud.tracingMaxDistanceMode),
                               settings.sampleMinCount, settings.sampleClampCount,
                               math::Max(settings.stepSizeOnZeroConservativeDensity, 1u)};
@@ -386,7 +407,7 @@ VolumetricCloudConstants ComputeVolumetricCloudConstants(
     constants.cloudLight1Illuminance = CloudFloat4(view.lights[1].illuminance, 0.0);
     constants.cloudDistantSkyLuminance =
         CloudFloat4(0.0, 0.0, 0.0, settings.distantSkyLightSampling ? 1.0 : 0.0);
-    // 분리 공중 원근(44.5f절 VC6a2 — UE :2369–2372)이다. 분리 켬은 SkyAtmosphere 표지가 정한다(AP
+    // 분리 공중 원근(44.5f절 VC6a2 — UE :2369–2372)이다. 분리 켬은 SkyAtmosphere 마커가 정한다(AP
     // CS가 분리 볼륨을 만든 view만 켜진다).
     constants.cloudAerialPerspective =
         CloudFloat4(settings.aerialPerspectiveSampling ? 1.0 : 0.0, 0.0, 0.0, 0.0);

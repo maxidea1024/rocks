@@ -346,6 +346,8 @@ TEST(Renderer_VolumetricCloudSettingsFromCVars) {
         CHECK(cloud.distanceToSampleMaxCount == 15.0f && cloud.sampleMinCount == 2);
         CHECK(cloud.sampleClampCount == render::VolumetricCloudDefaultSampleClampCount);
         CHECK(cloud.viewRaySampleMaxCount == 768.0f && cloud.reflectionRaySampleMaxCount == 80.0f);
+        // 반사 view 그림자 표본 수 최대(44.5f절 VC6c2 — UE 24)다.
+        CHECK(cloud.shadowReflectionRaySampleMaxCount == 24.0f);
         CHECK(cloud.stepSizeOnZeroConservativeDensity == 1);
         // 반투명·물 정점 구름 그림자(44.5d절 VC4b3b — UE 기본 0)다.
         CHECK(!cloud.cloudShadowOnForwardLitTranslucent && !cloud.cloudShadowOnSingleLayerWater);
@@ -521,7 +523,7 @@ TEST(Renderer_VolumetricCloudConstants) {
     CHECK(constants.cloudLight0Direction.w == 1.0f && constants.cloudLight1Direction.w == 0.0f);
     CHECK(constants.cloudLight0Illuminance.z == 4.0f &&
           constants.cloudDistantSkyLuminance.w == 1.0f);
-    // 공중 원근 표지(44.5f절 VC6a)는 설정을 따른다.
+    // 공중 원근 마커(44.5f절 VC6a)는 설정을 따른다.
     CHECK(constants.cloudAerialPerspective.x == 1.0f && constants.cloudAerialPerspective.y == 0.0f);
     render::VolumetricCloudSettings noAerial;
     noAerial.aerialPerspectiveSampling = false;
@@ -571,7 +573,48 @@ TEST(Renderer_VolumetricCloudConstants) {
           CloudNear(constants.cloudTraceSize.w, 1.0 / 50.0, 1.0e-9));
     // 그림자 배율 100이면 그림자 view 최대 80이다.
     cloud.shadowViewSampleCountScale = 100.0f;
-    CHECK(CloudNear(render::VolumetricCloudShadowSampleCount(settings, cloud), 80.0));
+    CHECK(CloudNear(render::VolumetricCloudShadowSampleCount(settings, cloud, false), 80.0));
+    // 반사 view(44.5f절 VC6c2)는 그림자 반사 배율 × 10을 반사 최대 24로 자르고, 배율 0이면 2다.
+    cloud.shadowReflectionViewSampleCountScale = 100.0f;
+    CHECK(CloudNear(render::VolumetricCloudShadowSampleCount(settings, cloud, true), 24.0));
+    cloud.shadowReflectionViewSampleCountScale = 1.5f;
+    CHECK(CloudNear(render::VolumetricCloudShadowSampleCount(settings, cloud, true), 15.0));
+    cloud.shadowReflectionViewSampleCountScale = 0.0f;
+    CHECK(CloudNear(render::VolumetricCloudShadowSampleCount(settings, cloud, true), 2.0));
+    // 반사 view 상수는 반사 시야·그림자 표본 수를 싣는다.
+    cloud.shadowReflectionViewSampleCountScale = 1.0f;
+    cloud.reflectionViewSampleCountScale = 0.5f;
+    render::VolumetricCloudViewInputs reflectionView;
+    reflectionView.traceSize = IntVec2(64, 64);
+    reflectionView.reflection = true;
+    const render::VolumetricCloudConstants reflected = render::ComputeVolumetricCloudConstants(
+        cloud, render::RenderSkyAtmosphereDesc{}, settings, reflectionView);
+    CHECK(CloudNear(reflected.cloudTracing.y, 48.0) && CloudNear(reflected.cloudShadow.y, 10.0));
+}
+
+// 직접 배치(44.5f절 VC6c2 — 반사·sky capture view): 추적 크기 = view 크기, 배율 1·치우침 0.5, 깊이
+// 배율 1·오프셋 0, 재구성 없음(방식 1 — 안개 추적 안), jitter 끔이면 깊이 칸 w 0이다.
+TEST(Renderer_VolumetricCloudDirectTarget) {
+    const render::VolumetricCloudRenderTarget target =
+        render::VolumetricCloudDirectTargetOf(IntVec2(128, 96));
+    CHECK(target.direct && target.mode == 1u);
+    CHECK(target.traceSize == IntVec2(128, 96) && target.reconstructSize == IntVec2(128, 96));
+    CHECK(CloudNear(target.traceScale.x, 1.0) && CloudNear(target.traceBias.y, 0.5));
+    CHECK(target.depthScale == 1u && target.depthBias == IntVec2() &&
+          target.pixelOffset == IntVec2());
+    render::VolumetricCloudSettings settings;
+    render::VolumetricCloudReconstructInputs inputs;
+    inputs.jitter = false;
+    render::VolumetricCloudConstants constants;
+    render::ApplyVolumetricCloudRenderTarget(constants, target, settings, inputs);
+    CHECK(constants.cloudTraceDepthMap.x == 1 && constants.cloudTraceDepthMap.y == 0 &&
+          constants.cloudTraceDepthMap.w == 0);
+    CHECK(CloudNear(constants.cloudTraceMap.z, 0.5) &&
+          CloudNear(constants.cloudTraceSize.x, 128.0));
+    // 늦은 안개 설정이 켜져도 추적 안 안개다.
+    settings.applyFogLate = true;
+    render::ApplyVolumetricCloudFog(constants, settings, true, true, false, target.mode);
+    CHECK(constants.cloudFog.x == 1.0f && constants.cloudFog.z == 0.0f);
 }
 
 // 층 참조(44.5b절): 위로 보는 광선이 두께 1 km·σt 0.001/m 층을 지나면 투과율 e^(−1), 발광만이면
