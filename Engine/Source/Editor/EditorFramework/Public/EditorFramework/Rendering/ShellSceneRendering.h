@@ -211,6 +211,9 @@ private:
     AppendViewElements(FrameArena& arena, Span<const render::RendererFramePacket> packets) noexcept;
     // 받아들여진 프레임 뒤 공급자에 그려짐·장면 바뀜을 알린다.
     void NotifyAccepted(Span<const render::RendererFramePacket> packets) noexcept;
+    // view 등록부의 레벨 내용 로드 질의다(37.16절 STD236 — user는 이 서비스). 연결이 없으면
+    // 로드 없음이다.
+    static bool ContentLoading(void* user) noexcept;
 
     render::RenderLane& lane_;
     const graphics::Device& device_;

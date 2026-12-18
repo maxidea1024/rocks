@@ -1,6 +1,6 @@
 ## 37. 레벨 viewport(ST9b 상세 설계)
 
-상태: 개정 17(2026-12-19 — orbit pitch 부호를 UE대로 바로잡음: 위로 끌면 올려다본다, 37.11절). 개정 16(2026-12-19 — 배치한 Cube가 보이지 않던 것을 고침: 편집 World 프레임 끝 갱신, 37.14절 4b STD232. 격자 jitter 결정 번호를 STD231로 바로잡음 — STD227은 36장 기본 도형 원본). 개정 15(2026-12-19 — Lit에서 격자가 일렁이는 것을 고침: 합성 선 jitter 제거·깊이 de-jitter, 37.14절 4a STD231). 개정 14(2026-12-18 — 바닥 격자·축 표시·Show 메뉴를 앞당김, 37.14절). 개정 13(2026-12-18 — 그려진 장면 프레임이 타깃 내용 바뀜을 알려 창이 다시 제출, UI 툴킷 41.18절). 개정 12(2026-12-18 — 첫 배치에서 지은 툴바를 배치 전에 잼, 37.12절 6). 개정 11(2026-12-18 — ST9b4 세부 37.13절: 셸 viewport 장면 재료·STD214 마무리·loader 바깥 계약 키·프레임·바뀜 마커·다시 그리기·종료 순서·서비스 API·의존·시험, ST9b3 리뷰 반영). 개정 10(2026-12-18 — ST9b3 구현 세부 37.12절 11: 의존·셸 자리 패널 제거·툴바 공개·패널 재료·툴바 짓는 때·아이콘·배치 위치 거부·파괴 대기 제외). 개정 9(2026-12-18 — ST9b2 리뷰 반영 37.11절: 직교 끌기 확대 식·Ctrl 끌기·orbit 수정키·pitch 한계·직교 휠 칸마다·키 놓기·Tick 깨우기·커서 잠금 시점·유한 값 거부·의존). 개정 8(2026-12-18 — ST9b3 세부 37.12절: 서비스 view 등록부·공급자, 레벨 viewport 패널·툴바·명령 셋 "EditorViewport"·보기 모드 여섯·Realtime 저장 map·배치 위치·Frame Selected bounds. 편집 World subsystem은 ST9b4로, World·카메라 소스 추상은 view 등록 API로 대신). 개정 7(2026-12-18 — ST9b1 리뷰 반영(lane 시작 확인·한계 둘), ST9b2 세부 37.11절: 카메라·조작·view 채우기·요소, Realtime 저장과 World·카메라 소스 추상은 ST9b3으로). 개정 6(2026-12-18 — ST9b1 세부 37.10절: 처리기 재료·서비스 API·시험 입구·view 설정 함수·셸 링크·self-test). 개정 5(2026-12-16 — 37.2절 편집 World 사실에 40장 WS1 표시). 개정 4(2026-12-15 — 소스 호스트는 39장 ES로). 개정 3(2026-12-15 — SP-AS5 설계 확정에 맞춤). 개정 2(2026-12-14 — 설계 리뷰 반영). 개정 1(2026-12-14 — 첫 설계). 렌더 RS14(Renderer 41장 — `ViewDesc::outputTarget`, World당 view 목록, `SceneLaneRenderer`·`LaneSceneRenderer`)가 끝나 시작한다.
+상태: 개정 19(2026-12-19 — 레벨을 연 직후 Cube가 하얗게 날아가던 것을 고침: 레벨 내용이 처음 준비된 프레임에 cut, 37.16절 STD236. 37.15절 2 읽는 때·4 시험 이름을 구현에 맞춤). 개정 18(2026-12-19 — 가운데 끌기 반전 설정·Outliner 더블클릭 포커스·원근 Frame Selected 여백, 37.15절 STD233–STD235). 개정 17(2026-12-19 — orbit pitch 부호를 UE대로 바로잡음: 위로 끌면 올려다본다, 37.11절). 개정 16(2026-12-19 — 배치한 Cube가 보이지 않던 것을 고침: 편집 World 프레임 끝 갱신, 37.14절 4b STD232. 격자 jitter 결정 번호를 STD231로 바로잡음 — STD227은 36장 기본 도형 원본). 개정 15(2026-12-19 — Lit에서 격자가 일렁이는 것을 고침: 합성 선 jitter 제거·깊이 de-jitter, 37.14절 4a STD231). 개정 14(2026-12-18 — 바닥 격자·축 표시·Show 메뉴를 앞당김, 37.14절). 개정 13(2026-12-18 — 그려진 장면 프레임이 타깃 내용 바뀜을 알려 창이 다시 제출, UI 툴킷 41.18절). 개정 12(2026-12-18 — 첫 배치에서 지은 툴바를 배치 전에 잼, 37.12절 6). 개정 11(2026-12-18 — ST9b4 세부 37.13절: 셸 viewport 장면 재료·STD214 마무리·loader 바깥 계약 키·프레임·바뀜 마커·다시 그리기·종료 순서·서비스 API·의존·시험, ST9b3 리뷰 반영). 개정 10(2026-12-18 — ST9b3 구현 세부 37.12절 11: 의존·셸 자리 패널 제거·툴바 공개·패널 재료·툴바 짓는 때·아이콘·배치 위치 거부·파괴 대기 제외). 개정 9(2026-12-18 — ST9b2 리뷰 반영 37.11절: 직교 끌기 확대 식·Ctrl 끌기·orbit 수정키·pitch 한계·직교 휠 칸마다·키 놓기·Tick 깨우기·커서 잠금 시점·유한 값 거부·의존). 개정 8(2026-12-18 — ST9b3 세부 37.12절: 서비스 view 등록부·공급자, 레벨 viewport 패널·툴바·명령 셋 "EditorViewport"·보기 모드 여섯·Realtime 저장 map·배치 위치·Frame Selected bounds. 편집 World subsystem은 ST9b4로, World·카메라 소스 추상은 view 등록 API로 대신). 개정 7(2026-12-18 — ST9b1 리뷰 반영(lane 시작 확인·한계 둘), ST9b2 세부 37.11절: 카메라·조작·view 채우기·요소, Realtime 저장과 World·카메라 소스 추상은 ST9b3으로). 개정 6(2026-12-18 — ST9b1 세부 37.10절: 처리기 재료·서비스 API·시험 입구·view 설정 함수·셸 링크·self-test). 개정 5(2026-12-16 — 37.2절 편집 World 사실에 40장 WS1 표시). 개정 4(2026-12-15 — 소스 호스트는 39장 ES로). 개정 3(2026-12-15 — SP-AS5 설계 확정에 맞춤). 개정 2(2026-12-14 — 설계 리뷰 반영). 개정 1(2026-12-14 — 첫 설계). 렌더 RS14(Renderer 41장 — `ViewDesc::outputTarget`, World당 view 목록, `SceneLaneRenderer`·`LaneSceneRenderer`)가 끝나 시작한다.
 
 이 장은 셸 가운데의 레벨 viewport 자리("The level viewport will appear here.", 20장 STD157)를 실제 장면 화면으로 바꾼다. 범위는 다음과 같다.
 
@@ -160,6 +160,8 @@ ST9b와 함께 정리할 다른 장 항목: 36장 STD187 (3) viewport로 끌어 
 | 15 | 2026-12-19 | 격자 일렁임(37.14절 4a STD231 — 사용자 보고 "Lit에서 가만히 있어도 격자가 일렁인다, Unlit은 괜찮다"): 편집 합성 선을 TAA jitter 없는 행렬로 만들고, 합성 PS가 장면 깊이를 jitter만큼 옮긴 자리에서 겹선형으로 읽어 부드러운 깊이 여유로 판정(렌더러 39.5b절 개정 484) |
 | 16 | 2026-12-19 | 편집 World 프레임 끝 갱신(37.14절 4b STD232 — 사용자 보고 "큐브 같은 오브젝트를 배치해도 안 보인다"): 편집 World는 Tick하지 않아 미룬 편집 효과·시스템 상태 다시 보내기가 돌지 않았다. `World::UpdateEditorFrame`·`HasPendingFrameUpdates`, `EditorLevelSession::UpdateWorldFrame`, 셸 장면 프레임 hook 맨 앞에서 부름. 37.7절 2 갱신. 격자 jitter 번호 STD227 → STD231(36장 기본 도형과 겹침) |
 | 17 | 2026-12-19 | orbit(Alt + 왼쪽) pitch 부호를 UE `ComputeOrbitMatrix` 기준으로 바로잡음(pitch += dy × S — 위로 끌면 올려다본다, 사용자 보고) |
+| 18 | 2026-12-19 | 37.15절: 가운데 끌기 반전 설정 `LevelViewportControlSettings`(STD233 — UE `bInvertMiddleMousePan`, 기본 끔, 사용자 결정 "UE 기본 유지 + 설정 추가"), Outliner Actor 줄 더블클릭 = 모든 레벨 viewport Frame Selected(STD234 — UE `OnItemDoubleClick`, 사용자 보고), 원근 Frame Selected 거리 × 1.5(STD235 — UE보다 여유, 사용자 보고 "너무 가까이 포커싱") |
+| 19 | 2026-12-19 | 37.16절: view가 World에 걸린 뒤 렌더 캐시 로드·업로드가 처음 다 끝난 프레임의 view에 cut(STD236 — UE는 맵을 동기로 읽어 첫 프레임에 내용이 있다, 사용자 보고 "큐브가 맨처음에 매우 밝게 빛나"). 37.15절 2 설정 읽는 때(시작·Sync 알림)·없을 때 Warning 한 번, 4 시험 이름을 구현에 맞춤 |
 | 13 | 2026-12-18 | 실행 고침: 카메라를 움직이거나 크기를 바꿔도 viewport 화면이 그대로였음 — 장면은 매 프레임 그렸으나 창은 그리기 목록이 같아 제출하지 않음. 그려진 장면 프레임이 타깃 내용 바뀜을 UI 렌더러에 알리고 그 텍스처를 그리는 창이 다시 제출(UI 툴킷 41.18절, `ShellSceneRendering::NoteTargetDrawn`) |
 | 12 | 2026-12-18 | 묶음 빌드 뒤 실행 고침(37.12절 6): 첫 배치에서 지은 툴바를 배치 전에 잼(셸 첫 프레임 InvalidArgument), 시험 `LevelViewportPanel_ToolBarArrangesOnFirstFrame` |
 | 11 | 2026-12-18 | ST9b4 세부(37.13절): 셸 viewport 장면 재료 `ShellSceneConnection`(바깥 표 뒤·레벨 재료 앞, `Start`는 원천 뒤·열린 레벨이면 Error — 재등록 길 없음), STD214 마무리(원천 `shaderTypes`), `ComponentAssetLoader` 바깥 계약 키 `AssetManager`, 프레임(에셋 Pump·GC, lane 통지·캐시·연결, 준비 전·실을 것 없음은 slot을 놓음, World가 0이 된 프레임 한 번 더), 바뀜 마커(`render::HasSceneChanges`·`NotifySceneChanged`), viewport 다시 그리기(`EditorViewportRedraw`), 종료 순서, 서비스 API, 의존, 시험. ST9b3 리뷰 반영: 원근에서만 FOV, 창 바뀌면 툴바 다시 짓기, FOV 범위 공용 상수, Frame Selected는 파괴 대기 컴포넌트 제외·목록 실패 Warning, Tryout 키 양보 공용 함수, 모듈 종료는 패널 먼저, 지금 viewport는 누름만(37.12절 5), 저장 값 헤더 분리, 키 F 시험은 패널 키 경로. ST9b4 리뷰 반영: lane 통지는 연결이 없어도 늘 거둠, 실을 것 없는 프레임은 `Commit(true)`(텍스처 Release 표지), 반복 오류 한 번만(통지·BuildFrame·프레임), BuildFrame 실패에도 시험 일은 보냄, 바뀜 마커는 이번 프레임에 그린 공급자 건너뜀·빈 장면 id 안 적음, 유휴 대기에 viewport 에셋 일, GC 재시도는 단조 초, 준비 서비스 없음은 Error, 종료 첫 단계 `FlushConnection`, self-test는 Realtime 꺼짐도 Step 두 번 안에, 시험 보강(칸 모두·배선·ViewSource), STD202 한계 기록 |
@@ -433,3 +435,65 @@ UE 5.8 확인 위치: `UE/Editor/UnrealEd/Private/EditorViewportClient.cpp`(`Inv
    - EditorTests: 원근 격자 — h = 500 cm에서 s₀ = 100, 1000 m 높이에서 s₀ = 10000, 축선 둘 색, 모든 조각 알파 > 0, 겹친 선 없음(가는 단계에 10의 배수 선 없음), 선 수 상한. 직교 Top — 간격 규칙(기본 확대 u = 10000 ÷ 7500에서 8u ≈ 10.7 → s = 100), 모든 선 z = 0, 축선 색. 축 표시 화면 벡터 — 기본 원근 카메라(pitch −15, yaw −90 — −Y를 본다)에서 X 축이 화면 오른쪽(+x)·Z 축이 위(−cos 15°)·Y 축이 짧게 아래(sin 15°), Top에서 X 아래·Y 왼쪽·Z 길이 0. 작은 요소는 그리지 않음, 원점 칸 자리·색. Grid 명령 — 기본 켬·체크·뒤집기(`LevelViewportPanelTests`), 명령 정의 열여섯째·단축키 없음.
    - `ShellSceneRendering`은 lane이 있어야 해서 단위 시험이 없다. 셸 self-test(viewport 패널)는 Grid 명령 토글·되돌림을 보고, 격자가 보이고 크기가 있으면 공급자 `DrawSceneViewElements`가 선을 내는지 직접 본다(제출 프레임 시점에 기대지 않는다 — 결정적). `LastEditorElementLines`는 마지막 제출 프레임에 실은 Editor 선 수 진단이다.
    - 화면: 실제 에디터 캡처로 격자·축 표시·Show 토글을 직접 본다.
+
+### 37.15 조작 설정·Outliner 포커스(개정 18)
+
+2026-12-19 사용자 보고("가운데 마우스 버튼으로 좌우 이동하는거 반대", "아웃라이너에서 더블클릭하면 포커싱이 되어야하는데")를 UE 5.8과 맞춘다.
+
+1. **UE 확인(5.8).**
+   - 가운데 끌기(orbit 아님): `ConvertMovementToDragRot`가 `FQuat(ViewRotation) * (0, dx, dy)`(× −1 when `bInvertMiddleMousePan`)를 `MoveViewportCamera`로 카메라 위치에 더한다(EditorViewportClient.cpp 5608–5624, 6122–6123). 마우스 X는 오른쪽 +(SceneViewport.cpp 928). 그래서 기본은 오른쪽으로 끌면 카메라가 오른쪽으로 가고 화면 내용은 왼쪽으로 간다 — Rocks 지금 동작과 같다(화면 캡처로 확인).
+   - `ULevelEditorViewportSettings::bInvertMiddleMousePan`(Editor Preferences › Level Editor › Viewports › Controls, 툴팁 "Whether or not to invert the direction of middle mouse panning in viewports", 기본 False — BaseEditorPerProjectUserSettings.ini 359). trackpad가 아니고 가운데 버튼일 때만 쓴다. Alt + 가운데(orbit 평행 이동 `IsOrbitPanMode`)는 쓰지 않는다.
+   - Outliner Actor 줄 더블클릭: `FActorBrowsingMode::OnItemDoubleClick`이 고른 Actor들로 `GEditor->MoveViewportCamerasToActor(…, bActiveViewportOnly = false)`(모든 레벨 viewport, ActorBrowsingMode.cpp 1162–1193). Alt + Level Instance는 편집 들어가기(Rocks에 없음 — 뒤).
+2. **가운데 끌기 반전 설정(STD233).**
+   - struct `LevelViewportControlSettings`(LevelEditor 공개 `LevelEditor/LevelViewportControlSettings.h`): `ROCKS_STRUCT(Settings(Branch = "Editor", Section = "LevelViewportControls"), DisplayName = "Viewports", Help = "How the mouse and keyboard move level editor viewport cameras.")`. 필드 `invertMiddleMousePan`(`Edit, UserConfig`, Category "Controls", DisplayName "Invert Middle Mouse Pan", Help "Invert the direction of middle mouse panning in viewports.", 기본 `false`). Editor Preferences의 Viewports 절에 서고 바꾼 값은 사용자 층에 저장된다(Inspector 설정과 같은 경로). LevelEditor 모듈 `RegisterSettings`가 등록한다.
+   - 조작: `EditorViewportNavigation::SetInvertMiddleMousePan(bool)`·`InvertMiddleMousePan()`. 원근 가운데 끌기(orbit 아님)의 이동이 × −1이다. 직교·orbit 평행 이동·왼쪽+오른쪽 평행 이동은 그대로다(UE와 같다).
+   - 레벨 viewport 패널은 config 문맥이 있으면 시작할 때와 Sync 알림(`OnSynced`)마다 값(`FindSettings`)을 읽어 조작에 넣는다(설정 값은 Sync에서만 바뀐다 — 프레임마다 읽지 않는다). 패널이 부서질 때 알림을 뗀다. config 문맥이 없으면(셸 밖 시험) 읽지 않고 기본 끔이다. 문맥에 struct가 등록되지 않았으면 Warning 한 번 뒤 끔이다(조용히 기본으로 가지 않는다).
+3. **Outliner 더블클릭 포커스(STD234).**
+   - `LevelViewportTracker::FrameSelectionInAll()`: 살아 있는 레벨 viewport 패널마다 `FrameSelection()`(선택 상자 — 37.12절 8)을 부른다. 패널이 없으면 아무 일도 없다.
+   - `OutlinerView::SetViewports(LevelViewportTracker*)`(LevelEditor 모듈이 패널을 만들 때 넣는다 — 모듈 수명). Actor 줄(World 줄이 아니고 모델 항목인 키) 더블클릭은 `FrameSelectionInAll()`이다(첫 누름이 이미 그 줄을 골랐다 — UE도 고른 Actor들로 맞춘다). tracker가 없으면 Warning 없이 아무 일도 없다(셸 밖 시험 — 패널 없음과 같다).
+4. **원근 Frame Selected 여백(STD235 — UE와 다름).**
+   - UE `FocusViewportOnBox`는 bounds 구(반경 = |extent|)가 viewport 높이에 꼭 맞는 거리(반경 × 가로세로비(>1일 때) / tan(가로 화각/2))로 간다. 여백이 없어 넓은 viewport에서 100 cm Cube 앞면이 높이의 약 74%를 채운다(Rocks도 같았다 — 2026-12-19 캡처, 가로세로비 2.64). 사용자 보고("너무 가까이 포커싱됨. 답답함")로 Rocks는 그 거리에 `EditorViewportFocusPadding` = 1.5를 곱한다(구 지름이 짧은 축의 약 2/3 — 같은 Cube 앞면이 약 45%).
+   - 직교는 그대로다(UE 확대 = 반경 × 30 — 이미 여유가 있다). 최소 반경(10 cm)·LookAt = 중심·회전 유지는 그대로다.
+   - 시험: `EditorViewport_FramePerspective`·`EditorViewport_ViewFrameAndFov`의 기대 거리가 × `EditorViewportFocusPadding`이다.
+5. **시험.**
+   - EditorTests: 가운데 끌기 반전 — 켜면 같은 끌기의 이동이 끈 때와 부호만 반대, Alt + 가운데·직교는 같다.
+   - EditorTests: 설정 struct 기본 끔·사용자 층 값이 Sync 뒤 보이고 Sync 알림이 온다. 패널 둘에서 `FrameSelectionInAll()`이 둘 다 고른 Actor에 맞추고, 레벨이 없으면 카메라가 그대로다.
+   - 화면: 실제 에디터에서 Cube를 놓고 Outliner 더블클릭으로 포커스, Editor Preferences에서 반전을 켜고 가운데 끌기 방향을 캡처로 본다.
+
+### 37.16 레벨 내용 준비 뒤 첫 프레임 cut(개정 19)
+
+2026-12-19 사용자 보고("큐브가 맨처음에 매우 밝게 빛나")를 고친다.
+
+1. **현상.** 레벨을 열면 Cube가 하얗게 날아가고 bloom이 번진다. 약 10초에 걸쳐 제 밝기로 내려온다(실제 에디터 캡처 — 0.4초 간격 여섯 장과 10초 뒤 한 장).
+2. **원인.**
+   - 레벨이 열린 뒤 메시·머티리얼 로드·업로드가 끝나기 전 프레임들이 빈 장면(검정)을 그린다. 2026-12-19 로그에서 레벨 열기는 0.39초, Cube 렌더 인스턴스는 0.80초였다.
+   - view의 첫 프레임은 이력이 없어 노출을 바로 목표로 맞춘다(렌더러 `forceTarget` — UE `ForceTarget`의 `bPrevTransformsReset`). 그런데 그 목표가 빈 장면의 것(최대 밝힘)이다.
+   - Cube가 나타난 뒤에는 어두워지는 속도(UE `AutoExposureSpeedDown`)로 천천히 내려온다.
+3. **UE 확인(5.8).**
+   - 에디터는 맵을 동기로 읽는다. 그래서 viewport 첫 프레임에 이미 내용이 있고, 그 프레임이 ForceTarget이다(PostProcessEyeAdaptation.cpp 723).
+   - 카메라를 바꾸면(`ResetCamera`, Actor lock) `SetIsCameraCut`이다(LevelEditorViewport.cpp 2758·4513).
+   - 비동기 로드가 끝날 때는 cut이 없다.
+   - Rocks는 에셋을 비동기로 준비한다. 그래서 "view가 World에 걸린 뒤 레벨 내용이 처음 준비된 프레임"을 UE의 첫 프레임으로 본다.
+4. **STD236.**
+   - **질의 함수.** `SceneViewRegistry::SetContentLoadingQuery(ContentLoadingQuery query, void* user)`는 렌더 캐시에 로드·업로드가 남았는지 묻는 함수(`bool(void*) noexcept`)를 건다.
+     - 셸 장면 렌더(`ShellSceneRendering`)가 자기 연결로 건다.
+     - 셈은 `SceneLoadsInFlight`다: 메시 Loading·Uploading, 머티리얼 Loading·WaitingTextures, 텍스처 Loading·Uploading. `ShellSceneConnection::HasPendingWork`도 같은 함수를 쓴다.
+     - 연결이 없거나 질의가 없으면 로드 없음이다.
+   - **내용 대기.** 등록마다 "내용 대기" 표시가 있고, `Add` 때 켠다. 레벨을 다시 열면 패널이 새로 건다(`ConnectView`). 그래서 레벨마다 한 번이다.
+   - **cut을 켜는 때.** `FillViews`가 대기 중인 공급자의 view를 채운 뒤 로드가 없으면 그 view의 `cut`을 켠다. 공급자가 이미 켠 cut은 그대로다.
+     - 묻는 때는 `BuildFrame` 안의 view 채우기다. 이번 프레임에 준비된 인스턴스가 실린 뒤라, 렌더러가 그 인스턴스를 넣은 장면을 cut으로 그린다. 시점 경쟁이 없다.
+     - 질의는 대기 중인 등록이 있을 때 World마다 한 번만 부른다.
+   - **대기를 끄는 때.** 그 프레임이 받아들여지면(`NotifyDrawn`) 대기를 끈다. 프레임이 버려지면(`DiscardFrame`) 대기가 남아 다음 프레임에 다시 cut이다.
+   - **그 밖의 로드.** 그 뒤의 로드(끌어 놓기·새 Actor·머티리얼 교체)는 cut이 아니다. UE의 비동기 로드 완료와 같다.
+   - **cut의 범위.** cut은 노출뿐 아니라 TAA·GTAO·SSR 이력을 모두 새로 시작한다. UE 카메라 cut과 같고, 한 프레임이다.
+   - **빈 레벨.** 로드가 없으므로 첫 프레임이 곧 cut이다. 새 view의 첫 프레임과 같다.
+5. **시험.**
+   - EditorTests(`SceneViewRegistry`):
+     - 질의가 로드 중이면 cut이 없다.
+     - 로드가 끝난 첫 채우기에 cut이 켜진다.
+     - 받아들인 뒤에는 cut이 없다.
+     - 버린 프레임 뒤에는 다시 cut이다.
+     - 질의가 없으면 첫 채우기가 cut이다.
+     - 토큰을 놓고 다시 걸면 다시 대기다.
+     - 대기 중인 등록이 없으면 질의를 부르지 않는다.
+   - 화면: 에디터를 띄워 첫 캡처부터 Cube 밝기가 10초 뒤 캡처와 같은지 본다.

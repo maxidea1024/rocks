@@ -2,6 +2,7 @@
 
 #include "LevelViewportToolbarContext.h"
 
+#include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/StringView.h>
@@ -63,7 +64,8 @@ struct LevelViewportPanelArgs {
     LevelViewportTracker* tracker = nullptr;
     // Realtime 저장이다(null이면 저장하지 않고 UE 기본값으로 시작한다).
     LevelViewportPreferences* preferences = nullptr;
-    // 호스트 설정 문맥이다(null이면 preferences를 붙이지 않는다 — 메모리 값만).
+    // 호스트 설정 문맥이다(null이면 preferences를 붙이지 않고 — 메모리 값만 — 조작 설정도
+    // 기본값이다).
     config::ConfigContext* settings = nullptr;
 };
 
@@ -163,6 +165,9 @@ private:
     void UpdateHint() noexcept;
     void OnViewChanged() noexcept;
     void SaveRealtime(bool realtime) noexcept;
+    // 조작 설정(LevelViewportControlSettings)을 조작에 넣는다(37.15절 2 — 시작·Sync마다). 문맥에
+    // 등록되지 않았으면 기본값이고 Warning 한 번이다.
+    void ApplyControlSettings() noexcept;
     // Tryout 중 Tryout 키면 참이다(창 목록이 받는다 — Outliner와 같다).
     bool YieldsToTryout(const ui::KeyChord& chord) const noexcept;
 
@@ -179,12 +184,16 @@ private:
     SharedPtr<ui::TextLabel> hint_;
     UniquePtr<ShellMenuToolBar> toolBar_;
     SceneViewRegistration registration_;
+    // 설정 Sync 알림 구독이다(args_.settings가 있을 때).
+    DelegateHandle synced_{};
     // 보이는 안내 글이다(null이면 숨음).
     const TextLiteral* hintShown_ = nullptr;
     bool initialized_ = false;
     bool listening_ = false;
     bool tracked_ = false;
     bool preferencesAttached_ = false;
+    // 조작 설정이 없음을 알렸는지다(한 번만 Warning).
+    bool controlSettingsMissingNoted_ = false;
     // 툴바를 지으려 했는지다(실패해도 다시 하지 않는다 — Warning 한 번).
     bool toolBarTried_ = false;
 };

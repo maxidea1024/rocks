@@ -12,6 +12,7 @@ using namespace rocks;
 namespace editor_viewport_view_fill_tests_file {
 
 using editor::EditorViewportCamera;
+using editor::EditorViewportFocusPadding;
 using editor::EditorViewportPixelSize;
 using editor::EditorViewportType;
 using editor::EditorViewportViewInput;
@@ -137,11 +138,13 @@ TEST(EditorViewport_FramePerspective) {
     const Vec3d forward = camera.perspective.rotation.Vector();
     const Vec3d center(100.0, 0.0, 0.0);
 
-    // |extent| = 50, 가로가 넓으면(4:3) 반경 × 종횡비, 화각 90°라 거리 = 반경이다.
+    // |extent| = 50, 가로가 넓으면(4:3) 반경 × 종횡비, 화각 90°라 거리 = 반경 × 여백 1.5다(UE는
+    // 반경 — 37.15절 4).
     const auto framed =
         FrameEditorViewportBox(camera, center, Vec3d(30.0, 40.0, 0.0), IntVec2(800, 600), false);
     REQUIRE(framed);
-    const double wideRadius = 50.0 * 800.0 / 600.0;
+    CHECK(EditorViewportFocusPadding == 1.5);
+    const double wideRadius = 50.0 * 800.0 / 600.0 * EditorViewportFocusPadding;
     CHECK(framed.Value().perspective.lookAt == center);
     CHECK(NearVec(framed.Value().perspective.location, center - forward * wideRadius));
     // 회전·직교 값은 그대로다.
@@ -152,11 +155,13 @@ TEST(EditorViewport_FramePerspective) {
     const auto tall =
         FrameEditorViewportBox(camera, center, Vec3d(30.0, 40.0, 0.0), IntVec2(600, 800), false);
     REQUIRE(tall);
-    CHECK(NearVec(tall.Value().perspective.location, center - forward * 50.0));
+    CHECK(NearVec(tall.Value().perspective.location,
+                  center - forward * (50.0 * EditorViewportFocusPadding)));
     const auto unsized =
         FrameEditorViewportBox(camera, center, Vec3d(30.0, 40.0, 0.0), IntVec2(), false);
     REQUIRE(unsized);
-    CHECK(NearVec(unsized.Value().perspective.location, center - forward * 50.0));
+    CHECK(NearVec(unsized.Value().perspective.location,
+                  center - forward * (50.0 * EditorViewportFocusPadding)));
 
     // 작은 상자는 최소 반경 10이다. 화각 60°면 거리 = 반경 / tan 30°.
     EditorViewportCamera narrow;
@@ -164,7 +169,7 @@ TEST(EditorViewport_FramePerspective) {
     const auto point = FrameEditorViewportBox(narrow, center, Vec3d(), IntVec2(400, 400), false);
     REQUIRE(point);
     CHECK(NearVec(point.Value().perspective.location,
-                  center - forward * (10.0 / 0.57735026918962573)));
+                  center - forward * (10.0 / 0.57735026918962573 * EditorViewportFocusPadding)));
 }
 
 TEST(EditorViewport_FrameOrtho) {

@@ -1,6 +1,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <EditorViewport/EditorViewportView.h>
+#include <EditorViewport/EditorViewportViewFill.h>
 #include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
 #include <UiCore/ManualClock.h>
@@ -321,13 +322,14 @@ TEST(EditorViewport_ViewFrameAndFov) {
     EditorViewportView& view = *bench.view;
     (void)view.Navigation().TakeCut();
 
-    // 320 × 240에서 |extent| = 50 → 반경 50 × 4/3, 화각 90°라 거리 = 반경이다.
+    // 320 × 240에서 |extent| = 50 → 반경 50 × 4/3, 화각 90°라 거리 = 반경 × 여백(37.15절 4)이다.
     const Vec3d center(100.0, 200.0, 300.0);
     REQUIRE(view.FrameBox(center, Vec3d(30.0, 40.0, 0.0)));
     const editor::EditorViewportCamera& camera = view.Navigation().Camera();
     CHECK(NearVec(camera.perspective.lookAt, center));
-    CHECK(
-        NearVec(camera.perspective.location, center - ViewDefaultForward * (50.0 * 320.0 / 240.0)));
+    CHECK(NearVec(camera.perspective.location,
+                  center - ViewDefaultForward *
+                               (50.0 * 320.0 / 240.0 * editor::EditorViewportFocusPadding)));
     CHECK(view.Navigation().TakeCut());
 
     // 유한하지 않으면 거부하고 카메라는 그대로다.

@@ -84,7 +84,8 @@ Result<EditorViewportCamera> FrameEditorViewportBox(const EditorViewportCamera& 
         }
 
         const double halfFov = math::DegreesToRadians(camera.fovDegrees * 0.5);
-        const double distance = radius / math::Tan(halfFov);
+        // UE 거리(구가 높이에 꼭 맞음)에 여백을 곱한다(37.15절 4 — STD235).
+        const double distance = radius / math::Tan(halfFov) * EditorViewportFocusPadding;
         framed.perspective.lookAt = center;
         framed.perspective.location = center - camera.perspective.rotation.Vector() * distance;
         if (!framed.perspective.location.IsFinite()) {

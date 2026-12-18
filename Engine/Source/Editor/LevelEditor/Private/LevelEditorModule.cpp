@@ -20,6 +20,7 @@
 #include <EditorFramework/Shell/ShellPanelIds.h>
 #include <EditorShellApi/EditorShell.h>
 #include <LevelEditor/LevelEditorIds.h>
+#include <LevelEditor/LevelViewportControlSettings.generated.h>
 #include <LevelEditor/LevelViewportUserSettings.generated.h>
 #include <LevelEditor/PlacementUserSettings.generated.h>
 #include <Localization/Loc.h>
@@ -44,7 +45,8 @@ constexpr TextLiteral OutlinerName = Loc("LevelEditor.Panel.Outliner", "Outliner
 constexpr float OutlinerShare = 0.2f;
 
 Result<SharedPtr<ui::Element>> MakeOutlinerPanel(const PanelContext& context,
-                                                 ShellExtensions* extensions) noexcept {
+                                                 ShellExtensions* extensions,
+                                                 LevelViewportTracker* viewports) noexcept {
     if (context.levels == nullptr || !context.shaper) {
         Log::Error(LogLevelEditor,
                    "The Outliner panel needs the shell level session and text shaper");
@@ -61,6 +63,8 @@ Result<SharedPtr<ui::Element>> MakeOutlinerPanel(const PanelContext& context,
     panel.Value()->SetCommands(context.commands);
     // World 줄이 World Settings 패널을 연다(41장 41.4절 4).
     panel.Value()->SetExtensions(extensions);
+    // Actor 줄 더블클릭이 레벨 viewport들을 그 Actor에 맞춘다(37.15절 3).
+    panel.Value()->SetViewports(viewports);
     // 셸 안(Outliner는 레벨 세션이 있어야 선다)인데 창 명령 목록이 없으면 빈 화면 단추가 빠진다.
     if (!context.mainFrameCommands) {
         Log::Warning(LogLevelEditor,
@@ -149,11 +153,16 @@ class LevelEditorModule final : public ModuleImplementation {
 public:
     // 배치 사용자 설정(Editor branch Placement 절 — 36.3절 15)을 등록한다(HostSettings가 모듈 표
     // 순서로 부른다).
-    // 레벨 viewport 사용자 설정(Editor branch LevelViewport 절 — 37.12절 7)도 등록한다.
+    // 레벨 viewport 사용자 설정(Editor branch LevelViewport 절 — 37.12절 7)과 조작 설정
+    // (LevelViewportControls 절 — 37.15절 2)도 등록한다.
     static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
         Result<void> registered = context.RegisterSettings<PlacementUserSettings>();
         if (registered) {
             registered = context.RegisterSettings<LevelViewportUserSettings>();
+        }
+
+        if (registered) {
+            registered = context.RegisterSettings<LevelViewportControlSettings>();
         }
 
         return registered;
@@ -204,13 +213,14 @@ public:
         }
 
         ShellExtensions* extensions = &shell->Extensions();
+        LevelViewportTracker* viewports = &viewportTracker_;
         auto token = shell->Extensions().RegisterPanel(
             {.panel = {.id = OutlinerPanelId,
                        .displayName = OutlinerName,
                        .owner = LevelEditorModuleName,
                        .makeContent = PanelContentFactory::CreateLambda(
-                           [extensions](const PanelContext& panelContext) noexcept {
-                               return MakeOutlinerPanel(panelContext, extensions);
+                           [extensions, viewports](const PanelContext& panelContext) noexcept {
+                               return MakeOutlinerPanel(panelContext, extensions, viewports);
                            })},
              .placement = {.side = ui::DockSide::Right, .share = OutlinerShare, .edge = true},
              .lease = context.Lease(),

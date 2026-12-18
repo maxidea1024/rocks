@@ -17,6 +17,8 @@ namespace rocks::editor {
 inline constexpr double EditorViewportOrthoDepthHalfRange = 1048576.0;
 // Frame Selected의 최소 반경(cm — UE MinimumFocusRadius)이다.
 inline constexpr double EditorViewportMinFocusRadius = 10.0;
+// 원근 Frame Selected 거리 배수다(37.15절 4 — STD235, UE는 1: bounds 구가 높이에 꼭 맞아 답답하다).
+inline constexpr double EditorViewportFocusPadding = 1.5;
 
 // view 채우기 입력이다(카메라 밖의 값).
 struct EditorViewportViewInput {
@@ -53,10 +55,11 @@ ROCKS_EDITORVIEWPORT_API bool FillEditorViewportView(const EditorViewportCamera&
 ROCKS_EDITORVIEWPORT_API IntVec2 EditorViewportPixelSize(Vec2 layoutSize, float scale) noexcept;
 
 // bounds(중심·반 크기)에 카메라를 맞춘다(37.11절 5 — UE FocusViewportOnBox, 바로 옮김). 원근은
-// 회전을 두고 거리를 옮기며 LookAt을 중심에 둔다. 직교는 위치를 중심에 두고, keepOrthoZoom(UE
-// Ctrl)이 아니면 확대를 반경 × 30으로 맞춘다. viewSize는 물리 픽셀이다(0이면 원근 비 1, 직교 기본
-// 확대). 결과를 EditorViewportNavigation::SetCamera로 넣으면 다음 view가 cut이다. 중심·반 크기·
-// 화각이 유한하지 않거나 결과 위치가 넘치면 InvalidArgument다.
+// 회전을 두고 거리를 옮기며 LookAt을 중심에 둔다(거리는 UE 값 × EditorViewportFocusPadding —
+// 37.15절 4). 직교는 위치를 중심에 두고, keepOrthoZoom(UE Ctrl)이 아니면 확대를 반경 × 30으로
+// 맞춘다. viewSize는 물리 픽셀이다(0이면 원근 비 1, 직교 기본 확대). 결과를
+// EditorViewportNavigation::SetCamera로 넣으면 다음 view가 cut이다. 중심·반 크기·화각이 유한하지
+// 않거나 결과 위치가 넘치면 InvalidArgument다.
 ROCKS_EDITORVIEWPORT_API Result<EditorViewportCamera>
 FrameEditorViewportBox(const EditorViewportCamera& camera, const Vec3d& center, const Vec3d& extent,
                        IntVec2 viewSize, bool keepOrthoZoom) noexcept;

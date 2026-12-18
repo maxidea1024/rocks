@@ -10,7 +10,9 @@
 // generation(다시 쓴 슬롯), World별 분리, 칸을 넘는 공급자 Error 한 번, 거짓 공급자 건너뜀,
 // 그려짐 알림은 채운 공급자만·알림 중 토큰 놓기, 프레임 버리기, 토큰 놓기·옮기기, 같은 쌍 거절,
 // 장면 바뀜 알림은 그 장면 id를 적은 공급자만·이번 프레임에 그린 공급자는 건너뜀·장면 subsystem
-// 없는 World는 적지 않음(37.13절 4).
+// 없는 World는 적지 않음(37.13절 4). 레벨 내용 대기 cut(37.16절 STD236): 로드 중이면 없음, 끝난 첫
+// 채우기에 켬, 받아들인 뒤·대기 없는 등록은 질의 없이 끔, 버린 프레임 뒤 다시 켬, 질의 없으면 첫
+// 채우기에 켬, 다시 걸면 다시 대기.
 
 using namespace rocks;
 
@@ -65,6 +67,26 @@ private:
     double mark_;
     bool fills_;
 };
+
+// 로드 질의 대역이다(부른 수를 센다).
+struct LoadingStub {
+    static bool Query(void* user) noexcept {
+        auto* self = static_cast<LoadingStub*>(user);
+        ++self->calls;
+        return self->loading;
+    }
+
+    bool loading = true;
+    uint32 calls = 0;
+};
+
+// world의 view를 새 칸에 채우고 첫 view의 cut을 돌려준다(채운 수는 하나여야 한다).
+bool FillOneCut(SceneViewRegistry& registry, World& world) noexcept {
+    render::ViewDesc views[ViewSlots];
+    const uint32 filled = registry.FillViews(world, Span<render::ViewDesc>(views, ViewSlots));
+    CHECK(filled == 1);
+    return filled == 1 && views[0].cut;
+}
 
 // 비교만 할 World 둘이다(등록부는 World를 역참조하지 않는다 — 그래도 실제 World로 시험한다).
 struct WorldPair {
@@ -363,6 +385,95 @@ TEST(EditorFramework_SceneViewRegistryViewSourceWithoutScene) {
     registry.NotifySceneChanged(render::RenderSceneId{.session = 1, .worldEpoch = 1, .index = 1});
     CHECK(provider.changed == 0);
     CHECK(provider.drawn == 1);
+}
+
+// 레벨 내용 대기 cut이다(37.16절 STD236): view가 World에 걸린 뒤 로드가 처음 다 끝난 프레임의
+// view만 cut이고, 그 프레임이 받아들여져야 대기가 끝난다.
+TEST(EditorFramework_SceneViewRegistryContentCut) {
+    WorldPair worlds;
+    REQUIRE(worlds.ok);
+    SystemAllocator allocator;
+    SceneViewRegistry registry(allocator);
+    LoadingStub stub;
+    registry.SetContentLoadingQuery(&LoadingStub::Query, &stub);
+    CountingProvider provider(1.0);
+    auto token = registry.Add(*worlds.a, provider);
+    REQUIRE(token);
+
+    // 로드 중이면 cut이 없고 대기가 남는다(받아들여져도).
+    CHECK(!FillOneCut(registry, *worlds.a));
+    CHECK(stub.calls == 1);
+    registry.NotifyDrawn();
+    CHECK(!FillOneCut(registry, *worlds.a));
+    registry.NotifyDrawn();
+
+    // 로드가 끝난 첫 채우기에 cut이다. 버린 프레임이면 다음 채우기에 다시 cut이다.
+    stub.loading = false;
+    CHECK(FillOneCut(registry, *worlds.a));
+    registry.DiscardFrame();
+    CHECK(FillOneCut(registry, *worlds.a));
+    registry.NotifyDrawn();
+    CHECK(provider.drawn == 3);
+
+    // 받아들여진 뒤에는 cut이 없고, 대기 중인 등록이 없으니 질의도 부르지 않는다. 그 뒤 로드가
+    // 생겨도(끌어 놓기 등) cut이 아니다.
+    const uint32 asked = stub.calls;
+    CHECK(!FillOneCut(registry, *worlds.a));
+    registry.NotifyDrawn();
+    stub.loading = true;
+    CHECK(!FillOneCut(registry, *worlds.a));
+    registry.NotifyDrawn();
+    stub.loading = false;
+    CHECK(!FillOneCut(registry, *worlds.a));
+    registry.NotifyDrawn();
+    CHECK(stub.calls == asked);
+
+    // 다시 걸면(레벨을 다시 엶) 다시 대기다.
+    token.Value().Reset();
+    auto again = registry.Add(*worlds.a, provider);
+    REQUIRE(again);
+    stub.loading = true;
+    CHECK(!FillOneCut(registry, *worlds.a));
+    registry.NotifyDrawn();
+    stub.loading = false;
+    CHECK(FillOneCut(registry, *worlds.a));
+    registry.NotifyDrawn();
+    CHECK(!FillOneCut(registry, *worlds.a));
+    registry.DiscardFrame();
+
+    // 대기 중인 등록 둘은 한 채우기에 질의 한 번이다. 다른 World 등록은 따로 기다린다.
+    CountingProvider second(2.0);
+    CountingProvider other(3.0);
+    auto secondToken = registry.Add(*worlds.a, second);
+    auto otherToken = registry.Add(*worlds.b, other);
+    REQUIRE(secondToken && otherToken);
+    again.Value().Reset();
+    auto third = registry.Add(*worlds.a, provider);
+    REQUIRE(third);
+    const uint32 before = stub.calls;
+    render::ViewDesc views[ViewSlots];
+    CHECK(registry.FillViews(*worlds.a, Span<render::ViewDesc>(views, ViewSlots)) == 2);
+    CHECK(views[0].cut);
+    CHECK(views[1].cut);
+    CHECK(stub.calls == before + 1);
+    registry.NotifyDrawn();
+    CHECK(FillOneCut(registry, *worlds.b));
+    registry.NotifyDrawn();
+}
+
+// 질의가 없으면 로드가 없는 것으로 보고 첫 채우기가 cut이다(시험·연결 없는 호스트).
+TEST(EditorFramework_SceneViewRegistryContentCutWithoutQuery) {
+    WorldPair worlds;
+    REQUIRE(worlds.ok);
+    SystemAllocator allocator;
+    SceneViewRegistry registry(allocator);
+    CountingProvider provider(1.0);
+    auto token = registry.Add(*worlds.a, provider);
+    REQUIRE(token);
+    CHECK(FillOneCut(registry, *worlds.a));
+    registry.NotifyDrawn();
+    CHECK(!FillOneCut(registry, *worlds.a));
+    registry.NotifyDrawn();
 }
 
 } // namespace scene_view_registry_tests_file

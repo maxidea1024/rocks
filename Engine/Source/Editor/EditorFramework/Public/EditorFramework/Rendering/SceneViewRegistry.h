@@ -26,6 +26,9 @@ namespace rocks::editor {
 //   history를 물려받지 않는다).
 // - World는 포인터로만 비교하고 역참조하지 않는다(레벨을 닫은 뒤 패널 관찰자가 토큰을 놓기 전에도
 //   안전하다 — 그 사이 장면 프레임은 없다).
+// - 등록마다 레벨 내용 대기가 있다(37.16절 STD236): 로드·업로드가 처음 다 끝난 프레임의 view에
+//   cut을 켜서 노출·시간 이력이 빈 장면을 이어받지 않게 한다(UE는 맵을 동기로 읽어 첫 프레임에
+//   내용이 있다).
 //
 // 사용 예(패널 — 레벨이 열릴 때):
 //   auto token = scenes.Views().Add(*levels.GetWorld(), *this);
@@ -45,9 +48,23 @@ public:
     // AlreadyExists, 할당 실패 OutOfMemory.
     Result<SceneViewRegistration> Add(World& world, SceneViewProvider& provider) noexcept;
 
+    // 렌더 캐시에 로드·업로드가 남았는지 묻는 함수 꼴이다(37.16절 STD236). user는
+    // SetContentLoadingQuery에 준 값이다.
+    using ContentLoadingQuery = bool (*)(void* user) noexcept;
+
+    // 레벨 내용 대기 판정에 쓸 질의를 건다(셸 장면 렌더가 자기 캐시로 건다 — 37.16절 STD236).
+    // null이면 로드가 없는 것으로 본다(시험·연결 없는 호스트). user는 질의보다 오래 산다.
+    //
+    // 사용 예:
+    //   views_.SetContentLoadingQuery(&ShellSceneRendering::ContentLoading, this);
+    void SetContentLoadingQuery(ContentLoadingQuery query, void* user) noexcept;
+
     // world 공급자를 등록 순으로 불러 out 앞에서부터 채우고 채운 수를 돌려준다(거짓을 돌려준
     // 공급자는 건너뛴다). out 칸 수를 넘는 공급자는 공급자마다 Error 한 번 뒤 빠진다(다음 프레임에
     // 다시 남기지 않는다). 채운 공급자를 이번 프레임 목록에 더한다.
+    // 내용 대기 중인 등록(Add 뒤 아직 cut 프레임이 받아들여지지 않음)의 view는 로드가 없으면
+    // cut을 켠다(37.16절 STD236 — 공급자가 켠 cut은 그대로). 질의는 대기 중인 등록이 있을 때만
+    // 호출마다 한 번 부른다.
     uint32 FillViews(World& world, Span<render::ViewDesc> out) noexcept;
 
     // 렌더 장면 연결의 view 함수 꼴(RenderSceneViewSource)이다. user는 이 등록부다. World에 렌더
@@ -67,9 +84,11 @@ public:
     void NotifySceneChanged(render::RenderSceneId scene) noexcept;
 
     // 이번 프레임 목록의 공급자에 OnSceneViewDrawn을 부르고 목록을 비운다(프레임이 받아들여짐).
+    // 이번 프레임에 내용 대기 cut을 실은 등록은 대기를 끈다(37.16절 STD236).
     void NotifyDrawn() noexcept;
 
-    // 이번 프레임 목록을 알리지 않고 비운다(프레임 거부·건너뜀).
+    // 이번 프레임 목록을 알리지 않고 비운다(프레임 거부·건너뜀). 내용 대기는 남는다(다음 프레임에
+    // 다시 cut이다).
     void DiscardFrame() noexcept;
 
     // world에 걸린 공급자 수다.
@@ -91,6 +110,10 @@ private:
         bool sceneNoted = false;
         // 칸 수를 넘었다고 이미 Error를 남겼다.
         bool overflowReported = false;
+        // 레벨 내용이 처음 준비된 프레임의 cut을 기다린다(Add 때 켬 — 37.16절 STD236).
+        bool awaitingContent = true;
+        // 이번 프레임에 내용 대기 cut을 실었다(받아들여지면 대기를 끈다).
+        bool contentCutFilled = false;
     };
 
     void Remove(SlotHandle slot) noexcept;
@@ -104,6 +127,9 @@ private:
     Array<SlotHandle> drawn_;
     // NotifyDrawn이 drawn_을 도는 중이다(Remove가 목록을 건드리지 않는다).
     bool notifying_ = false;
+    // 레벨 내용 로드 질의다(null이면 로드 없음 — 37.16절 STD236).
+    ContentLoadingQuery contentLoading_ = nullptr;
+    void* contentLoadingUser_ = nullptr;
 };
 
 } // namespace rocks::editor

@@ -7,6 +7,7 @@
 #include "LevelViewportToolbar.h"
 #include "LevelViewportTracker.h"
 
+#include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
@@ -18,6 +19,7 @@
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
 #include <EditorViewport/EditorViewportCommands.h>
 #include <EditorViewport/EditorViewportGrid.h>
+#include <LevelEditor/LevelViewportControlSettings.generated.h>
 #include <Platform/File.h>
 #include <PlatformWindow/RemoteSession.h>
 #include <UiCore/Styles/CoreStyles.h>
@@ -58,6 +60,10 @@ LevelViewportPanel::~LevelViewportPanel() noexcept {
     // 37.12절 5 순서: 관찰자 해제 → view 토큰 → 툴바 → 요소.
     if (listening_) {
         session_.RemoveListener(*this);
+    }
+
+    if (synced_.IsValid()) {
+        (void)args_.settings->OnSynced().Remove(synced_);
     }
 
     registration_.Reset();
@@ -124,6 +130,19 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
     viewport_->SetOnViewChanged(EditorViewportView::ViewChangedHandler::CreateLambda(
         [self]() noexcept { self->OnViewChanged(); }));
 
+    // 조작 설정을 넣고 바뀌면 다시 읽는다(37.15절 2 — Editor Preferences에서 바꾼 값은 Sync로
+    // 들어온다).
+    if (args_.settings != nullptr) {
+        ApplyControlSettings();
+        auto synced = args_.settings->OnSynced().TryAddLambda(
+            [self](const config::SyncChanges&) noexcept { self->ApplyControlSettings(); });
+        if (!synced) {
+            return Result<void>::Failure(synced.Error());
+        }
+
+        synced_ = synced.Value();
+    }
+
     Result<void> built = BuildCommands();
     if (built) {
         built = TryAddChild(viewport_);
@@ -155,6 +174,24 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
     ConnectView();
     UpdateHint();
     return Result<void>::Success();
+}
+
+void LevelViewportPanel::ApplyControlSettings() noexcept {
+    const void* value =
+        args_.settings->FindSettings(GeneratedType<LevelViewportControlSettings>::Id());
+    if (value == nullptr) {
+        if (!controlSettingsMissingNoted_) {
+            controlSettingsMissingNoted_ = true;
+            Log::Warning(LogLevelEditor, "The level viewport control settings are not registered "
+                                         "in the settings context; viewports use the defaults");
+        }
+
+        viewport_->Navigation().SetInvertMiddleMousePan(false);
+        return;
+    }
+
+    const auto& controls = *static_cast<const LevelViewportControlSettings*>(value);
+    viewport_->Navigation().SetInvertMiddleMousePan(controls.invertMiddleMousePan);
 }
 
 Text LevelViewportPanel::HintText() const noexcept {

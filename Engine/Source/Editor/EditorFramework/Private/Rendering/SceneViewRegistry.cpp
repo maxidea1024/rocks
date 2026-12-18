@@ -52,7 +52,16 @@ Result<SceneViewRegistration> SceneViewRegistry::Add(World& world,
     return Result<SceneViewRegistration>::Success(SceneViewRegistration(*this, slot.Value()));
 }
 
+void SceneViewRegistry::SetContentLoadingQuery(ContentLoadingQuery query, void* user) noexcept {
+    contentLoading_ = query;
+    contentLoadingUser_ = user;
+}
+
 uint32 SceneViewRegistry::FillViews(World& world, Span<render::ViewDesc> out) noexcept {
+    // 로드 질의는 대기 중인 등록이 처음 나올 때 한 번 부른다(37.16절 STD236 — BuildFrame 안이라
+    // 이번 프레임에 준비된 인스턴스가 이미 실렸다).
+    bool loadingAsked = false;
+    bool loading = false;
     uint32 filled = 0;
     for (const SlotHandle slot : order_) {
         Entry& entry = entries_[slot];
@@ -73,6 +82,18 @@ uint32 SceneViewRegistry::FillViews(World& world, Span<render::ViewDesc> out) no
 
         if (!entry.provider->FillSceneView(out[filled], render::ViewId{slot})) {
             continue;
+        }
+
+        if (entry.awaitingContent) {
+            if (!loadingAsked) {
+                loadingAsked = true;
+                loading = contentLoading_ != nullptr && contentLoading_(contentLoadingUser_);
+            }
+
+            entry.contentCutFilled = !loading;
+            if (!loading) {
+                out[filled].cut = true;
+            }
         }
 
         ++filled;
@@ -153,6 +174,13 @@ void SceneViewRegistry::NotifyDrawn() noexcept {
     notifying_ = true;
     for (usize index = 0; index < drawn_.Size(); ++index) {
         if (Entry* entry = entries_.Find(drawn_[index])) {
+            // 내용 대기 cut이 그려졌다(37.16절 STD236 — 알림 안에서 토큰을 놓을 수 있어 먼저
+            // 적는다).
+            if (entry->contentCutFilled) {
+                entry->contentCutFilled = false;
+                entry->awaitingContent = false;
+            }
+
             entry->provider->OnSceneViewDrawn();
         }
     }
@@ -162,6 +190,13 @@ void SceneViewRegistry::NotifyDrawn() noexcept {
 }
 
 void SceneViewRegistry::DiscardFrame() noexcept {
+    // 버린 프레임의 cut은 그려지지 않았다 — 대기가 남아 다음 프레임에 다시 켠다(37.16절 STD236).
+    for (const SlotHandle slot : drawn_) {
+        if (Entry* entry = entries_.Find(slot)) {
+            entry->contentCutFilled = false;
+        }
+    }
+
     drawn_.Clear();
 }
 

@@ -32,7 +32,7 @@
 // 등록부로): 안내 글(레벨 없음·장면 연결 없음), 지금 viewport 등록, 보기 종류·보기 모드 명령
 // 라디오(원근·직교 따로), 키 F(패널 OnKeyEvent) → Frame Selected(선택 없음은 꺼짐, Tryout 중
 // Play World 키면 양보), 레벨 열고 닫기에 view 다시 걸기, 패널이 부서지면 등록·지금 viewport가
-// 빠짐, 창에 붙은 패널의 첫 배치(툴바를 짓고 바로 잼).
+// 빠짐, 창에 붙은 패널의 첫 배치(툴바를 짓고 바로 잼), 모든 viewport Frame Selected(37.15절 3).
 #if ROCKS_WITH_EDITOR_DATA
 
 namespace level_viewport_panel_tests_file {
@@ -259,6 +259,52 @@ TEST(LevelViewportPanel_CommandsHintsAndViews) {
     CHECK(scene.views.Size() == 0);
     CHECK(scene.tracker.Size() == 0);
     CHECK(!scene.tracker.CurrentCamera().HasValue());
+    REQUIRE(scene.levels->Close(true));
+}
+
+// Outliner Actor 줄 더블클릭의 길이다(37.15절 3 — UE MoveViewportCamerasToActor, 모든 viewport):
+// 고른 Actor에 모든 레벨 viewport가 맞추고, 선택이 없으면 카메라가 그대로다.
+TEST(LevelViewportPanel_FrameSelectionInAllViewports) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ViewportPanelScene scene(env);
+    REQUIRE(scene.Start(env));
+    auto shaper =
+        SharedPtr<ui::test::ToolElementsTestShaper>::TryMake(env.allocator, env.allocator);
+    REQUIRE(shaper);
+    const LevelViewportPanelArgs args{
+        .views = &scene.views, .commands = &scene.commands, .tracker = &scene.tracker};
+    auto first = SharedPtr<LevelViewportPanel>::TryMake(env.allocator, env.allocator, *scene.levels,
+                                                        shaper.Value(), args);
+    auto second = SharedPtr<LevelViewportPanel>::TryMake(env.allocator, env.allocator,
+                                                         *scene.levels, shaper.Value(), args);
+    REQUIRE(first);
+    REQUIRE(second);
+    REQUIRE(first.Value()->Initialize());
+    REQUIRE(second.Value()->Initialize());
+    REQUIRE(scene.tracker.Size() == 2);
+
+    // 레벨이 없으면 아무 일도 없다.
+    const Vec3d start = first.Value()->Viewport().Navigation().Camera().perspective.location;
+    scene.tracker.FrameSelectionInAll();
+    CHECK(first.Value()->Viewport().Navigation().Camera().perspective.location == start);
+
+    REQUIRE(scene.levels->Open(FixedId(ViewportPanelLevelId)));
+    const OutlinerEditTarget target = MakeOutlinerLevelTarget(env.allocator, *scene.levels);
+    auto placed = OutlinerActions::PlaceActor(target, scene.levels->Document()->Revision(),
+                                              ObjectTypeIdOf<Actor>(), "Actor",
+                                              Vec3d(ViewportPanelActorX, 0.0, 0.0), false);
+    REQUIRE(placed.IsSuccess());
+    scene.tracker.FrameSelectionInAll();
+    const LevelViewportPanel* panels[] = {first.Value().Get(), second.Value().Get()};
+    for (const LevelViewportPanel* panel : panels) {
+        CHECK(panel->Viewport().Navigation().Camera().perspective.lookAt ==
+              Vec3d(ViewportPanelActorX, 0.0, 0.0));
+    }
+
+    first.Value().Reset();
+    second.Value().Reset();
+    CHECK(scene.tracker.Size() == 0);
     REQUIRE(scene.levels->Close(true));
 }
 

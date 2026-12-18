@@ -43,6 +43,9 @@ public:
     LevelViewportPanel* Current() const noexcept;
     // 지금 viewport의 카메라다(패널이 없으면 빈 Optional — 배치는 원점에 놓는다).
     Optional<EditorViewportCamera> CurrentCamera() const noexcept;
+    // 모든 패널이 선택을 맞춘다(37.15절 3 — UE MoveViewportCamerasToActor, bActiveViewportOnly
+    // 거짓). 패널이 없거나 맞출 것이 없으면 아무 일도 없다.
+    void FrameSelectionInAll() noexcept;
 
     usize Size() const noexcept {
         return panels_.Size();

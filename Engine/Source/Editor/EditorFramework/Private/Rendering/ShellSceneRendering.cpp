@@ -1,5 +1,7 @@
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
 
+#include "SceneLoadsInFlight.h"
+
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Rendering/EditorViewSettings.h>
 
@@ -48,6 +50,8 @@ ShellSceneRendering::ShellSceneRendering(Allocator& allocator, render::RenderLan
                                          ui::LaneUiRenderer& ui) noexcept
     : lane_(lane), device_(device), scenes_(lane, laneRenderer), ui_(ui), notices_(allocator),
       targets_(allocator), views_(allocator), viewElements_(allocator) {
+    // 레벨 내용이 처음 준비된 프레임에 view cut을 건다(37.16절 STD236).
+    views_.SetContentLoadingQuery(&ShellSceneRendering::ContentLoading, this);
 }
 
 ShellSceneRendering::~ShellSceneRendering() noexcept {
@@ -566,6 +570,15 @@ void ShellSceneRendering::NotifyAccepted(Span<const render::RendererFramePacket>
     }
 
     views_.NotifyDrawn();
+}
+
+bool ShellSceneRendering::ContentLoading(void* user) noexcept {
+    const auto* self = static_cast<const ShellSceneRendering*>(user);
+    if (self->connection_ == nullptr) {
+        return false;
+    }
+
+    return SceneLoadsInFlight(*self->caches_, *self->textures_);
 }
 
 void ShellSceneRendering::ReportConnectionError(ErrorCode error) noexcept {

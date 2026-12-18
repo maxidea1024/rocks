@@ -69,4 +69,10 @@ Optional<EditorViewportCamera> LevelViewportTracker::CurrentCamera() const noexc
     return Optional<EditorViewportCamera>(panel->Viewport().Navigation().Camera());
 }
 
+void LevelViewportTracker::FrameSelectionInAll() noexcept {
+    for (LevelViewportPanel* panel : panels_) {
+        panel->FrameSelection();
+    }
+}
+
 } // namespace rocks::editor

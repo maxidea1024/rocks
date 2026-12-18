@@ -88,6 +88,17 @@ public:
     // 원근 휠 속도 단계다(1–8). 범위 밖은 InvalidArgument다.
     Result<void> SetMouseScrollCameraSpeed(uint32 step) noexcept;
 
+    bool InvertMiddleMousePan() const noexcept {
+        return invertMiddleMousePan_;
+    }
+
+    // 가운데 끌기 반전이다(Docs/Design/RocksStrata 37.15절 2 — UE bInvertMiddleMousePan, 기본 끔).
+    // 켜면 원근 가운데 끌기(orbit 아님)의 평행 이동이 반대 방향이다. Alt + 가운데(orbit 평행
+    // 이동)·왼쪽+오른쪽·직교 끌기는 그대로다. 레벨 viewport가 사용자 설정에서 넣는다.
+    void SetInvertMiddleMousePan(bool invert) noexcept {
+        invertMiddleMousePan_ = invert;
+    }
+
     void ButtonDown(EditorViewportButton button) noexcept;
     void ButtonUp(EditorViewportButton button) noexcept;
     bool IsButtonDown(EditorViewportButton button) const noexcept;
@@ -144,6 +155,8 @@ private:
     uint32 handledKeys_ = 0;
     // Alt orbit 끌기 중인가다(시작 때 LookAt을 앞 직선에 다시 놓는다).
     bool orbiting_ = false;
+    // 가운데 끌기 반전이다(37.15절 2).
+    bool invertMiddleMousePan_ = false;
     Vec3d velocity_{};
     double fovVelocity_ = 0.0;
     // 화각 되돌림의 원래 화각이다(음수면 없음 — UE OriginalFOVForRecoil).

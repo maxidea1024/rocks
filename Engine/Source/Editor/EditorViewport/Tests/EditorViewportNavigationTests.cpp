@@ -3,10 +3,10 @@
 #include <EditorViewport/EditorViewportNavigation.h>
 #include <TestSupport/Test.h>
 
-// 편집 viewport 조작 시험이다(Docs/Design/RocksStrata 37.11절 3·7): 원근 끌기 넷·pitch 자르기,
-// orbit 셋(LookAt 다시 놓기·거리 유지·당기기가 LookAt을 넘지 않음·평행 이동), 직교 잡아 끌기·확대·
-// 휠 포인터 고정, 원근 휠 96 cm·비행 중 ±10%, 비행 켜짐 조건, 키 처리 답, 비행 물리(한 Tick 값·dt
-// 자르기·멈춤)·화각(범위·되돌림), 모두 놓기, cut·판, 설정 범위.
+// 편집 viewport 조작 시험이다(Docs/Design/RocksStrata 37.11절 3·7): 원근 끌기 넷·가운데
+// 반전(37.15절 2)·pitch 자르기, orbit 셋(LookAt 다시 놓기·거리 유지·당기기가 LookAt을 넘지
+// 않음·평행 이동), 직교 잡아 끌기·확대·휠 포인터 고정, 원근 휠 96 cm·비행 중 ±10%, 비행 켜짐 조건,
+// 키 처리 답, 비행 물리(한 Tick 값·dt 자르기·멈춤)·화각(범위·되돌림), 모두 놓기, cut·판, 설정 범위.
 
 using namespace rocks;
 
@@ -102,6 +102,40 @@ TEST(EditorViewport_NavigationPerspectiveDrags) {
         navigation.MouseMove(Vec2(4.0f, -3.0f), {});
         const Vec3d moved = navigation.Camera().perspective.location - Vec3d(0.0, 1024.0, 512.0);
         CHECK(NearVec(moved, Vec3d(4.0, -3.0 * 0.25881904510252074, 3.0 * 0.96592582628906831)));
+    }
+
+    // 가운데 끌기 반전(37.15절 2 — UE bInvertMiddleMousePan)은 같은 끌기의 이동 부호만 뒤집는다.
+    {
+        EditorViewportNavigation navigation;
+        CHECK(!navigation.InvertMiddleMousePan());
+        navigation.SetInvertMiddleMousePan(true);
+        CHECK(navigation.InvertMiddleMousePan());
+        navigation.ButtonDown(EditorViewportButton::Middle);
+        navigation.MouseMove(Vec2(4.0f, -3.0f), {});
+        const Vec3d moved = navigation.Camera().perspective.location - Vec3d(0.0, 1024.0, 512.0);
+        CHECK(NearVec(moved, Vec3d(-4.0, 3.0 * 0.25881904510252074, -3.0 * 0.96592582628906831)));
+    }
+
+    // 반전은 Alt + 가운데(orbit 평행 이동)·왼쪽+오른쪽을 바꾸지 않는다.
+    {
+        EditorViewportNavigation navigation;
+        navigation.SetInvertMiddleMousePan(true);
+        navigation.ButtonDown(EditorViewportButton::Middle);
+        navigation.MouseMove(Vec2(1.0f, 0.0f), Alt());
+        const Vec3d location = navigation.Camera().perspective.location;
+        navigation.MouseMove(Vec2(6.0f, -4.0f), Alt());
+        const EditorViewportAxes axes =
+            EditorViewportAxesOf(navigation.Camera().perspective.rotation);
+        CHECK(NearVec(navigation.Camera().perspective.location - location,
+                      axes.right * 6.0 + axes.up * 4.0));
+        navigation.ButtonUp(EditorViewportButton::Middle);
+        navigation.ButtonDown(EditorViewportButton::Left);
+        navigation.ButtonDown(EditorViewportButton::Right);
+        const Vec3d before = navigation.Camera().perspective.location;
+        navigation.MouseMove(Vec2(10.0f, 0.0f), {});
+        const double yaw = math::DegreesToRadians(navigation.Camera().perspective.rotation.yaw);
+        CHECK(NearVec(navigation.Camera().perspective.location - before,
+                      Vec3d(-10.0 * math::Sin(yaw), 10.0 * math::Cos(yaw), 0.0)));
     }
 
     // 왼쪽+오른쪽 = 세계 평행 이동(−dx sin yaw, dx cos yaw, dy).

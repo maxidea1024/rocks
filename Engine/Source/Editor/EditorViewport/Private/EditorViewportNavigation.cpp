@@ -276,8 +276,10 @@ void EditorViewportNavigation::MouseMove(Vec2 delta, EditorViewportModifiers mod
         MovePerspective(Vec3d(math::Cos(yaw) * dy, math::Sin(yaw) * dy, 0.0) * speed, 0.0,
                         dx * EditorViewportMouseSensitivity);
     } else if (middle) {
-        // 카메라 기준 평행 이동이다(bWorldSpaceVerticalPan 끔).
-        MovePerspective(rotation.RotateVector(Vec3d(0.0, dx, dy)) * speed, 0.0, 0.0);
+        // 카메라 기준 평행 이동이다(bWorldSpaceVerticalPan 끔). 반전 설정은 방향만 뒤집는다
+        // (37.15절 2).
+        const double direction = invertMiddleMousePan_ ? -1.0 : 1.0;
+        MovePerspective(rotation.RotateVector(Vec3d(0.0, dx, dy)) * (speed * direction), 0.0, 0.0);
     } else if (left && right) {
         // 세계 평행 이동이다.
         MovePerspective(Vec3d(-dx * math::Sin(yaw), dx * math::Cos(yaw), dy) * speed, 0.0, 0.0);

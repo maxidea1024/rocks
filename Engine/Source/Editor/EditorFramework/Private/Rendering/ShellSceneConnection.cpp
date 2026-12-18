@@ -1,5 +1,6 @@
 #include "ShellSceneConnection.h"
 
+#include "SceneLoadsInFlight.h"
 #include "../Shell/ShellAssetSource.h"
 #include "../Shell/ShellOuterSubsystems.h"
 
@@ -19,8 +20,6 @@
 #include <Platform/Clock.h>
 #include <RenderBase/EngineShaderHost.h>
 #include <World/Subsystem.h>
-#include <WorldIntegration/Materials/MaterialRenderCache.h>
-#include <WorldIntegration/Meshes/MeshRenderCache.h>
 #include <WorldIntegration/Rendering/RenderSceneCaches.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
 #include <WorldIntegration/Rendering/RenderSceneEngineSubsystem.h>
@@ -259,14 +258,7 @@ bool ShellSceneConnection::HasPendingWork() const noexcept {
 
     // 로드·업로드 대기는 캐시 상태로 본다(캐시가 AssetManager에 요청한다 — 37.13절 4). 남은 재시도
     // 시간은 일이 아니다(다음 프레임에 잰다).
-    RenderSceneCaches& caches = *caches_;
-    return !connection_->IsReady() || gcPending_ ||
-           caches.Meshes().CountIn(MeshRenderState::Loading) != 0 ||
-           caches.Meshes().CountIn(MeshRenderState::Uploading) != 0 ||
-           caches.Materials().CountIn(MaterialRenderState::Loading) != 0 ||
-           caches.Materials().CountIn(MaterialRenderState::WaitingTextures) != 0 ||
-           textures_->CountIn(TextureRenderState::Loading) != 0 ||
-           textures_->CountIn(TextureRenderState::Uploading) != 0;
+    return !connection_->IsReady() || gcPending_ || SceneLoadsInFlight(*caches_, *textures_);
 }
 
 void ShellSceneConnection::StepGarbageCollection() noexcept {

@@ -11,6 +11,7 @@
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
 #include <LevelEditor/LevelEditor.module.generated.h>
+#include <LevelEditor/LevelViewportControlSettings.generated.h>
 #include <LevelEditor/LevelViewportUserSettings.generated.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
@@ -23,7 +24,7 @@
 // 레벨 viewport 사용자 설정 시험이다(Docs/Design/RocksStrata 37.12절 7 — STD203, Placement 시험
 // 꼴): 붙지 않으면 자기 값(viewport마다·빈 key 거부), 붙으면 사용자 층에 써서 Editor 파일로 저장,
 // 저장 파일을 새 문맥이 읽어 되살림, 다른 viewport를 써도 앞 viewport 값이 남음, 놓으면 마지막
-// 값을 자기 값으로, 사용자 층 없으면 메모리 값, 등록 없는 문맥 NotFound.
+// 값을 자기 값으로, 사용자 층 없으면 메모리 값, 등록 없는 문맥 NotFound, 조작 설정(37.15절 2).
 namespace level_viewport_preferences_tests_file {
 
 using namespace rocks;
@@ -235,6 +236,28 @@ TEST(LevelViewportPreferences_AttachNeedsRegisteredSettings) {
     CHECK(!preferences.IsAttached());
     REQUIRE(preferences.SetRealtime(LevelViewportDefaultKey, false));
     CHECK(RealtimeIs(preferences, LevelViewportDefaultKey, false));
+}
+
+// 조작 설정은 Editor branch LevelViewportControls 절이다(37.15절 2 — STD233): 기본 꺼짐, 사용자 층
+// 값(설정 화면이 쓰는 길)이 다음 Sync에 보이고 Sync 알림이 온다(패널이 이 알림으로 다시 읽는다).
+TEST(LevelViewportPreferences_ControlSettingsFollowUserLayer) {
+    ViewportPrefsFixture fixture("controls", false);
+    REQUIRE(fixture.config->RegisterSettings<editor::LevelViewportControlSettings>());
+    REQUIRE(fixture.config->Sync());
+    const auto& controls = fixture.config->Get<editor::LevelViewportControlSettings>();
+    CHECK(!controls.invertMiddleMousePan);
+
+    usize synced = 0;
+    auto handle = fixture.config->OnSynced().TryAddLambda(
+        [&synced](const config::SyncChanges&) noexcept { ++synced; });
+    REQUIRE(handle);
+    REQUIRE(fixture.config->AddAssignment(config::ConfigLayer::User, config::UserChangeTag,
+                                          "Editor.LevelViewportControls.invertMiddleMousePan",
+                                          "true"));
+    REQUIRE(fixture.config->Sync());
+    CHECK(synced == 1);
+    CHECK(fixture.config->Get<editor::LevelViewportControlSettings>().invertMiddleMousePan);
+    CHECK(fixture.config->OnSynced().Remove(handle.Value()));
 }
 
 } // namespace level_viewport_preferences_tests_file
