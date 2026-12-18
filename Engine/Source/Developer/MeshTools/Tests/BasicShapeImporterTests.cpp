@@ -27,7 +27,8 @@ public:
                        StringView text) noexcept
         : bulk(allocator), registry_(registry), access_(registry.OwnerAccess()), output_(output) {
         source_.path = "Shape.rshape";
-        source_.bytes = Span<const uint8>(reinterpret_cast<const uint8*>(text.Data()), text.Size());
+        source_.bytes =
+            Span<const uint8>(reinterpret_cast<const uint8*>(text.Data()), text.ByteCount());
     }
 
     Span<const AssetImportSource> Sources() const noexcept override {
