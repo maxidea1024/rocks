@@ -117,7 +117,7 @@ bool SolverTestNear(float actual, float expected, float tolerance) noexcept {
 struct SolverTestDirect {
     SolverTestDirect(Allocator& allocator, const ClothingData& data) noexcept
         : state(allocator), cloth(allocator) {
-        cloth.data = &data;
+        cloth.data = data;
     }
 
     bool Resize(Allocator& allocator, uint32 count) noexcept {
@@ -651,14 +651,14 @@ TEST(ClothSolver_KinematicFollowsInterpolatedSkin) {
     const Vec3 skinVelocity = Vec3(0.0f, 0.0f, 10.0f) / delta;
     cloth_solver::InterpolateAnimation(state, lod, 0.5f);
     // 직접 만든 천의 실행 중 설정은 데이터 설정이다(13.6.1절).
-    direct.cloth.config = direct.cloth.data->config;
+    direct.cloth.config = *direct.cloth.data.config;
     REQUIRE(cloth_solver::AdvanceOneTimeStep(state, direct.cloth, lod, substepDelta, 1));
     CHECK(state.x[0] == Vec3(0.0f, 0.0f, 5.0f));
     CHECK(SolverTestNear(state.v[0].z, skinVelocity.z, SolverTestTolerance * skinVelocity.z));
 
     cloth_solver::InterpolateAnimation(state, lod, 1.0f);
     // 직접 만든 천의 실행 중 설정은 데이터 설정이다(13.6.1절).
-    direct.cloth.config = direct.cloth.data->config;
+    direct.cloth.config = *direct.cloth.data.config;
     REQUIRE(cloth_solver::AdvanceOneTimeStep(state, direct.cloth, lod, substepDelta, 1));
     CHECK(state.x[0] == Vec3(0.0f, 0.0f, 10.0f));
 }
@@ -683,7 +683,7 @@ TEST(ClothSolver_LocalDampingCentersOnMass) {
     }
 
     // 직접 만든 천의 실행 중 설정은 데이터 설정이다(13.6.1절).
-    translating.cloth.config = translating.cloth.data->config;
+    translating.cloth.config = *translating.cloth.data.config;
     REQUIRE(cloth_solver::AdvanceOneTimeStep(translating.state, translating.cloth,
                                              translating.cloth.lods[0], dt, 1));
     for (usize i = 0; i < 4; ++i) {
@@ -698,7 +698,7 @@ TEST(ClothSolver_LocalDampingCentersOnMass) {
     }
 
     // 직접 만든 천의 실행 중 설정은 데이터 설정이다(13.6.1절).
-    rotating.cloth.config = rotating.cloth.data->config;
+    rotating.cloth.config = *rotating.cloth.data.config;
     REQUIRE(cloth_solver::AdvanceOneTimeStep(rotating.state, rotating.cloth, rotating.cloth.lods[0],
                                              dt, 1));
     // v = (0, 1, 0) + Dv(0, −0.5, 0) = (0, 0.5, 0) — 회전 성분이 (1 − 2c)배다.

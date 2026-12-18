@@ -67,7 +67,7 @@ struct SphereTestDirect {
         data.config.collisionThickness = 0.0f;
         data.config.useSelfCollisionSpheres = true;
         data.config.selfCollisionSphereRadius = 1.0f;
-        cloth.data = &data;
+        cloth.data = data;
     }
 
     // 입자를 놓고 vertices를 자기 충돌 집합으로 LOD를 만든다(v = 0).
@@ -119,7 +119,7 @@ struct SphereTestDirect {
         lod.Value()->offset = 0;
         lod.Value()->count = static_cast<uint32>(count);
         return cloth_solver::BuildLodVelocityField(*lod.Value(), mesh).IsOk() &&
-               cloth_solver::BuildLodSelfCollisionSpheres(*lod.Value(), cloth.data->config, mesh)
+               cloth_solver::BuildLodSelfCollisionSpheres(*lod.Value(), *cloth.data.config, mesh)
                    .IsOk();
     }
 
@@ -520,7 +520,7 @@ TEST(ClothSelfCollisionSphere_AfterCollision) {
                               Span<const float>(dynamic, 2), Span<const int32>(both, 2)));
         REQUIRE(advanced.AddCollisionSphere(allocator, 3.0f));
         // 직접 만든 천의 실행 중 설정은 데이터 설정이다(13.6.1절).
-        advanced.cloth.config = advanced.cloth.data->config;
+        advanced.cloth.config = *advanced.cloth.data.config;
         REQUIRE(cloth_solver::AdvanceOneTimeStep(advanced.state, advanced.cloth,
                                                  advanced.cloth.lods[0], SphereTestDelta,
                                                  iterationCount));

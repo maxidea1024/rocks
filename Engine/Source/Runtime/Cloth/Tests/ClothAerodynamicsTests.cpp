@@ -64,7 +64,7 @@ bool AeroTestAddMap(ClothSimMesh& mesh, Allocator& allocator, ClothWeightTarget 
 struct AeroTestDirect {
     AeroTestDirect(Allocator& allocator, const ClothingData& data) noexcept
         : state(allocator), cloth(allocator) {
-        cloth.data = &data;
+        cloth.data = data;
     }
 
     bool Init(Allocator& allocator, Span<const Vec3> positions, Span<const Vec3> velocities,
@@ -575,7 +575,7 @@ TEST(ClothAerodynamics_KinematicVelocityTiming) {
     direct.state.interpolatedAnimPositions[0] = Vec3(1.0f, 0.0f, 0.0f);
     direct.state.animVelocities[0] = Vec3(30.0f, 0.0f, 0.0f);
     // 직접 만든 천의 실행 중 설정은 데이터 설정이다(13.6.1절).
-    direct.cloth.config = direct.cloth.data->config;
+    direct.cloth.config = *direct.cloth.data.config;
     REQUIRE(cloth_solver::AdvanceOneTimeStep(direct.state, direct.cloth, direct.Lod(),
                                              AeroTestDelta, 1));
     REQUIRE(direct.state.x[0] == Vec3(1.0f, 0.0f, 0.0f));
@@ -588,7 +588,7 @@ TEST(ClothAerodynamics_KinematicVelocityTiming) {
     direct.state.interpolatedAnimPositions[0] = Vec3(2.0f, 0.0f, 0.0f);
     direct.state.animVelocities[0] = Vec3(7.0f, 0.0f, 0.0f);
     // 직접 만든 천의 실행 중 설정은 데이터 설정이다(13.6.1절).
-    direct.cloth.config = direct.cloth.data->config;
+    direct.cloth.config = *direct.cloth.data.config;
     REQUIRE(cloth_solver::AdvanceOneTimeStep(direct.state, direct.cloth, direct.Lod(),
                                              AeroTestDelta, 1));
     const Vec3& force = direct.Lod().velocityField.forces[0];

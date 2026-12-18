@@ -43,7 +43,7 @@ internal sealed partial class ClangAstParser
         public required string DeclPath { get; init; }
 
         // 전역 한정 C++ 철자다(특수화는 `::ns::Name<인자…>`, NTTP 값 자리는 Casts의 표지). 부를 수 없으면 null이다.
-        public required string? Spelling { get; init; }
+        public required string? Spelling { get; set; }
 
         public required IReadOnlyList<ParamCast> Casts { get; init; }
 
@@ -113,6 +113,19 @@ internal sealed partial class ClangAstParser
     // 클래스 템플릿(선언 경로) → 첫 선언의 템플릿 매개변수다.
     private readonly Dictionary<string, List<TemplateParameter>> templateParameters = new(StringComparer.Ordinal);
 
+    // 형식 인자 안의 특수화 레코드 형식의 Clang 출력 → 그 특수화 노드 id들이다. Clang 22는 명시적 특수화(`template <> struct Hash<Name>`)의
+    // 형식을 정의에 쓴 인자 그대로(`rocks::Hash<Name>`) 내므로 그 철자는 전역 범위에서 부를 수 없다(4.4절).
+    private readonly Dictionary<string, HashSet<string>> writtenSpecializations = new(StringComparer.Ordinal);
+
+    // 특수화 노드 id → 노드의 정규 형식 인자(pack은 펼친 순서)다. 값 인자가 있으면 null이다.
+    private readonly Dictionary<string, List<string>?> specializationArguments = new(StringComparer.Ordinal);
+
+    // 쓴 그대로의 철자 → 정규 인자 철자 쌍이다(긴 것 먼저). 탐침 답·base 철자(Clang 출력)에 쓴다. 색인이 끝난 뒤 채운다.
+    private List<(string Written, string Canonical)> specializationRewrites = [];
+
+    // 같은 쌍에서 익명 이름공간 칸을 뺀 것이다. 레코드 철자(Spelling·Query — SpellArgument가 그 칸을 뺀다)에 쓴다.
+    private List<(string Written, string Canonical)> spelledRewrites = [];
+
     // 정규 형식 탐침의 형식 철자가 builtin이면 걷기를 끝낸다(class 여부를 묻지 않는다).
     private static readonly HashSet<string> BuiltinSpellings = new(StringComparer.Ordinal)
     {
@@ -123,7 +136,11 @@ internal sealed partial class ClangAstParser
 
     private static readonly Regex Identifier = new(@"[A-Za-z_]\w*", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
-    private void IndexClosure(JsonElement root) => IndexChildren(root, new([], "", "", [], true, false, false));
+    private void IndexClosure(JsonElement root)
+    {
+        IndexChildren(root, new([], "", "", [], true, false, false));
+        FinishSpecializationRewrites();
+    }
 
     // 자식 선언을 색인한다. typedef로 이름을 받은 이름 없는 class(`typedef struct { … } Name;` — 정규 철자가 `ns::Name`이다)는 바로 뒤
     // typedef의 이름으로 색인하고, 그 밖의 이름 없는 class는 넣지 않는다(익명·선언자 멤버는 부모 필드로 묻는다).
@@ -226,6 +243,8 @@ internal sealed partial class ClangAstParser
         List<TemplateParameter>? parameters = templateParameters.GetValueOrDefault(templatePath);
         JsonElement[] arguments = Children(node).Where(child => Text(child, "kind") == "TemplateArgument").ToArray();
         bool spellable = parameters is not null && parameters.Count == arguments.Length;
+        bool printable = true;
+        List<string> printed = [];
         List<string> spelled = [];
         List<bool> argumentTypes = [];
         List<ParamCast> casts = [.. scope.Casts];
@@ -241,7 +260,10 @@ internal sealed partial class ClangAstParser
                 bool isType = element.TryGetProperty("type", out JsonElement type);
                 if (isType)
                 {
-                    text = SpellArgument(Text(type, "qualType"));
+                    string written = Text(type, "qualType");
+                    printed.Add(written);
+                    CollectSpecializationReferences(element);
+                    text = SpellArgument(written);
                     if (text is not null && parameter is { Kind: "type", Pack: false } && parameter.Name.Length != 0)
                     {
                         typeArguments[parameter.Name] = text;
@@ -249,7 +271,12 @@ internal sealed partial class ClangAstParser
                 }
                 else if (parameter is { Kind: "value" } && element.TryGetProperty("value", out JsonElement value) && value.ValueKind == JsonValueKind.Number)
                 {
+                    printable = false;
                     text = SpellValue(parameter, value.GetRawText(), parameters!, typeArguments, scope, casts);
+                }
+                else
+                {
+                    printable = false;
                 }
 
                 spellable &= text is not null;
@@ -258,8 +285,163 @@ internal sealed partial class ClangAstParser
             }
         }
 
+        // 클래스 템플릿 노드 안의 명시적 특수화·명시적 인스턴스화는 인자 없는 참조로만 나오므로 인자가 있는 노드에서만 정한다.
+        string id = Text(node, "id");
+        if (arguments.Length != 0 && id.Length != 0)
+        {
+            specializationArguments.TryAdd(id, printable ? printed : null);
+        }
+
         IndexClosureRecord(node, scope, name, spellable ? $"{name}<{string.Join(", ", spelled)}>" : null, spellable ? casts : scope.Casts, true)?
             .ArgumentTypes.AddRange(argumentTypes);
+    }
+
+    // 형식 인자의 형식 트리(포인터·참조·const 안 포함)에서 특수화 레코드 형식마다 그 출력 → 노드 id를 모은다.
+    private void CollectSpecializationReferences(JsonElement node)
+    {
+        foreach (JsonElement child in Children(node))
+        {
+            if (Text(child, "kind") == "RecordType" && child.TryGetProperty("decl", out JsonElement decl) &&
+                Text(decl, "kind") == "ClassTemplateSpecializationDecl" && Text(decl, "id") is { Length: > 0 } id &&
+                child.TryGetProperty("type", out JsonElement type) && Text(type, "qualType") is { Length: > 0 } written)
+            {
+                if (!writtenSpecializations.TryGetValue(written, out HashSet<string>? ids))
+                {
+                    writtenSpecializations.Add(written, ids = new(StringComparer.Ordinal));
+                }
+
+                ids.Add(id);
+            }
+
+            CollectSpecializationReferences(child);
+        }
+    }
+
+    // 색인이 끝나면 쓴 그대로의 철자마다 정규 인자 철자를 정하고 레코드 철자(Spelling·Query)·base 철자를 다시 쓴다. 이름 부분(마지막
+    // 템플릿 인자 목록 앞)은 쓴 철자 것을 그대로 쓰고(Clang이 낸 한정 이름 — 둘러싼 특수화의 인자, inline 이름공간 생략이 맞다), 인자는
+    // 노드의 정규 인자 가운데 쓴 철자의 인자 수만큼 앞에서 쓴다(Clang은 끝의 기본 인자를 생략한다). 그래서 암시적 인스턴스화는 같은
+    // 철자가 되어 버려진다. 값 인자가 있는 특수화, 같은 철자가 다른 정규 철자로 갈리는 경우는 바꾸지 않는다(열쇠 질문이 실패해
+    // cannot verify로 드러난다).
+    private void FinishSpecializationRewrites()
+    {
+        List<(string Written, string Canonical)> rewrites = [];
+        foreach ((string written, HashSet<string> ids) in writtenSpecializations)
+        {
+            if (SplitTemplate(written) is not (string name, List<string> writtenArguments))
+            {
+                continue;
+            }
+
+            int count = writtenArguments is [""] ? 0 : writtenArguments.Count;
+            HashSet<string> canonicals = new(StringComparer.Ordinal);
+            foreach (string id in ids)
+            {
+                if (specializationArguments.GetValueOrDefault(id) is List<string> arguments && arguments.Count >= count)
+                {
+                    canonicals.Add($"{name}<{string.Join(", ", arguments.Take(count))}>");
+                }
+            }
+
+            if (canonicals.Count == 1 && canonicals.First() is string canonical && canonical != written)
+            {
+                rewrites.Add((written, canonical));
+            }
+        }
+
+        specializationRewrites = Ordered(rewrites);
+        spelledRewrites = Ordered(rewrites.Select(pair => (StripAnonymous(pair.Written), StripAnonymous(pair.Canonical))).Where(pair => pair.Item1 != pair.Item2));
+        if (specializationRewrites.Count == 0)
+        {
+            return;
+        }
+
+        foreach (ClosureRecord record in closureRecords)
+        {
+            if (record.Spelling is not null)
+            {
+                record.Spelling = RewriteSpecializations(record.Spelling, spelledRewrites);
+            }
+
+            if (record.Query is not null)
+            {
+                record.Query = RewriteSpecializations(record.Query, spelledRewrites);
+            }
+
+            for (int position = 0; position < record.Bases.Count; ++position)
+            {
+                (string resolved, string written) = record.Bases[position];
+                record.Bases[position] = (RewriteSpecializations(resolved, specializationRewrites), written);
+            }
+        }
+
+        static List<(string Written, string Canonical)> Ordered(IEnumerable<(string Written, string Canonical)> pairs) =>
+            pairs.Distinct().OrderByDescending(pair => pair.Written.Length).ThenBy(pair => pair.Written, StringComparer.Ordinal).ToList();
+
+        static string StripAnonymous(string spelling) => spelling.Replace("(anonymous namespace)::", "", StringComparison.Ordinal);
+    }
+
+    // 철자 안의 명시적 특수화(쓴 그대로의 인자)를 정규 인자 철자로 바꾼다. 바꾼 철자 안에 또 있을 수 있어(정규 인자 안의 다른 명시적
+    // 특수화) 더 바뀌지 않을 때까지, 많아야 쌍 수 + 1번 되풀이한다. 앞이 식별자나 다른 이름공간 한정이면 같은 철자가 아니다.
+    private static string RewriteSpecializations(string text, List<(string Written, string Canonical)> rewrites)
+    {
+        for (int pass = 0; pass < rewrites.Count + 1; ++pass)
+        {
+            string before = text;
+            foreach ((string written, string canonical) in rewrites)
+            {
+                text = ReplaceWhole(text, written, canonical);
+            }
+
+            if (text == before)
+            {
+                return text;
+            }
+        }
+
+        return text;
+
+        static string ReplaceWhole(string text, string written, string canonical)
+        {
+            int start = text.IndexOf(written, StringComparison.Ordinal);
+            if (start < 0)
+            {
+                return text;
+            }
+
+            StringBuilder result = new();
+            int copied = 0;
+            for (; start >= 0; start = text.IndexOf(written, start + 1, StringComparison.Ordinal))
+            {
+                if (start < copied || !StartsName(text, start))
+                {
+                    continue;
+                }
+
+                result.Append(text, copied, start - copied).Append(canonical);
+                copied = start + written.Length;
+            }
+
+            return copied == 0 ? text : result.Append(text, copied, text.Length - copied).ToString();
+        }
+
+        static bool StartsName(string text, int start)
+        {
+            if (start == 0)
+            {
+                return true;
+            }
+
+            char previous = text[start - 1];
+            if (previous == ':')
+            {
+                // 전역 한정(`::rocks::…`)만 같은 철자다. `outer::rocks::…`는 다른 이름공간이다.
+                return start >= 2 && text[start - 2] == ':' && (start == 2 || !IsNameChar(text[start - 3]));
+            }
+
+            return !IsNameChar(previous);
+        }
+
+        static bool IsNameChar(char value) => char.IsAsciiLetterOrDigit(value) || value == '_' || value == ':';
     }
 
     // 특수화 노드의 형식 인자(정규 철자)를 전역 범위에서 부를 철자로 바꾼다. 익명 이름공간은 한 칸을 빼고, 람다·이름 없는 타입은 부를 수 없다.
@@ -537,7 +719,7 @@ internal sealed partial class ClangAstParser
     }
 
     // 묶음을 실행해 질문별 답·실패를 얻는다. 어느 질문에도 대응하지 않는 실패가 형판만으로도 나면 탐침 자체의 실패(RMC3000)다.
-    private static async Task<ClangProbe.Outcome<string>> AskAsync(ClangProbe.Session<string> session, string prelude, ProbeBatch batch, SourceSite site)
+    private async Task<ClangProbe.Outcome<string>> AskAsync(ClangProbe.Session<string> session, string prelude, ProbeBatch batch, SourceSite site)
     {
         ClangProbe.Outcome<string> outcome = new();
         if (batch.Questions.Count == 0)
@@ -558,6 +740,14 @@ internal sealed partial class ClangAstParser
         }
 
         await session.JudgeAsync(prelude, batch.Questions, "", outcome, first);
+        if (specializationRewrites.Count != 0)
+        {
+            foreach (int index in outcome.Answers.Keys.ToList())
+            {
+                outcome.Answers[index] = RewriteSpecializations(outcome.Answers[index], specializationRewrites);
+            }
+        }
+
         return outcome;
     }
 

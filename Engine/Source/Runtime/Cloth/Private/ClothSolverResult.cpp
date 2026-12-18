@@ -43,7 +43,8 @@ bool ValidComponentToWorld(const ClothSolverFrame& frame) noexcept {
     return frame.componentToWorld.IsValid();
 }
 
-bool ValidReferenceBone(const ClothingData& data, const ClothSolverFrame& frame) noexcept {
+bool ValidReferenceBone(const ClothingSimulationView& data,
+                        const ClothSolverFrame& frame) noexcept {
     const int32 bone = data.referenceBoneIndex;
     if (bone < 0 || static_cast<usize>(bone) >= frame.boneTransforms.Size()) {
         return true;
@@ -61,7 +62,7 @@ void CaptureReferenceSpace(ClothSolverCloth& cloth, const ClothSolverFrame& fram
     // UE GetReferenceBoneTransform: 본이 있으면 BoneTransforms[i] * ComponentToWorld, 없으면
     // ComponentToWorld다. 그 뒤 scale을 1로 둔다(ChaosClothingSimulationCloth.cpp:1005–1006). 본은
     // double로 정규화한다(ClothWidenBone).
-    const int32 bone = cloth.data->referenceBoneIndex;
+    const int32 bone = cloth.data.referenceBoneIndex;
     const Transform3d componentToWorld = frame.componentToWorld.ToTransform3d();
     Transform3d reference = componentToWorld;
     if (bone >= 0 && static_cast<usize>(bone) < frame.boneTransforms.Size()) {
@@ -101,7 +102,7 @@ Result<bool> ClothSolver::GetResult(uint32 cloth, const ClothResultInput& input,
     }
 
     // 기준 본(leader pose면 leader 본 번호)이 지금 pose 안을 가리켜야 한다(CXD25).
-    int32 bone = target.data->referenceBoneIndex;
+    int32 bone = target.data.referenceBoneIndex;
     if (input.leaderBoneMap.Size() != 0) {
         if (bone < 0 || static_cast<usize>(bone) >= input.leaderBoneMap.Size()) {
             return Result<bool>::Failure(ErrorCode::InvalidArgument);
@@ -157,7 +158,7 @@ Result<bool> ClothSolver::GetResult(uint32 cloth, const ClothResultInput& input,
     }
 
     // 9.8.4절 7: lodMap에서 진행한 천 LOD와 같은 첫 메시 LOD, 없으면 0이다.
-    const Array<int32>& lodMap = target.data->lodMap;
+    const Span<const int32> lodMap = target.data.lodMap;
     for (usize meshLod = 0; meshLod < lodMap.Size(); ++meshLod) {
         if (lodMap[meshLod] == target.steppedLod) {
             out.lod = static_cast<int32>(meshLod);
