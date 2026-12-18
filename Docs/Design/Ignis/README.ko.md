@@ -25,5 +25,5 @@ Ignis는 Rocks의 정적 조명 베이커다(이름: 사용자 결정 2026-12-16
 | [11. 런타임 계약](11-RuntimeContract.ko.md) | 렌더러 RS7e 입력, 정책 선택, 상수, 이중 가산, invalidation |
 | [12. 작업 흐름](12-Workflow.ko.md) | 에디터, headless, 중단·재개, 원자 게시, stale·영향 범위, 시각화, 진행 중 미리보기 |
 | [13. 검증](13-Verification.ko.md) | LT 대응, 단위·해석 장면, CPU↔GPU 대조, 런타임 대조 |
-| [14. 단계·선행·다른 문서 개정](14-Stages.ko.md) | 선행 WT(WorldSettings)·IG-RT, 다른 문서 개정, 외부 라이브러리, 단계 IG1–IG12 |
+| [14. 단계·선행·다른 문서 개정](14-Stages/README.ko.md) | 선행 WT(WorldSettings)·IG-RT, 다른 문서 개정, 외부 라이브러리, 단계 IG1–IG12 |
 | [15. 결정·UE와 다른 점·개정 기록](15-Decisions.ko.md) | 결정 IGD1–, UE와 다른 점, 개정 이력, 리뷰 |
