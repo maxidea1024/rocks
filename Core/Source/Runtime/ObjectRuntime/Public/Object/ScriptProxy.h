@@ -72,6 +72,14 @@ ROCKS_OBJECTRUNTIME_API ExternalInvokeOutcome InvokeScript(const Object& object,
                                                            const Guid& functionId,
                                                            void* frame) noexcept;
 
+// object의 실제 타입 구현 표에 interfaceType의 Sparks 구현 항목(InterfaceImplFlags::
+// ScriptImplemented)이 있는지다(ScriptRuntime 45장 e-D2 — 생성 interface thunk가 ObjectCast가
+// null일 때 host로 넘길지 정한다). 소유 스레드가 아니거나 슬롯이 준비되지
+// 않았으면(ScriptOverrides의 OffThread·NotReady) 거짓이다. C++ 구현 항목·구현하지 않은 interface도
+// 거짓이다.
+ROCKS_OBJECTRUNTIME_API bool ScriptImplementsInterface(const Object& object,
+                                                       TypeId interfaceType) noexcept;
+
 // 다른 스레드에서 Sparks 객체의 재정의 가능 함수를 부른 계약 위반을 대리 함수마다 한 번 Error로
 // 남긴다(33.4절 첫 행). reported는 대리 함수의 정적 표지(0으로 시작)다 — 처음 부른 스레드만 남긴다.
 ROCKS_OBJECTRUNTIME_API void ReportOffThreadOverride(const char* type, const char* function,

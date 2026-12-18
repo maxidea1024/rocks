@@ -48,7 +48,7 @@ struct ClothEditContext {
 };
 
 struct ClothFromSectionSettings {
-    String name;                // 천 이름(메뉴가 UE 기본값을 채운다 — MX5)
+    StringView name;            // 천 이름(메뉴가 UE 기본값을 채운다 — MX5, 부르는 동안 살아 있음)
     bool removeFromMesh = false;
     ObjectHandle physicsAsset;  // 없으면 빈 handle
     int32 vertexBudget = 0;     // 시뮬레이션 정점 예산(0 이하 = 끔 — 5.4절 10)
@@ -57,8 +57,8 @@ struct ClothFromSectionSettings {
 
 공통 규칙:
 
-- 함수는 `(SkeletalMesh& mesh, const ClothEditContext& context, …, MeshDiagnostic* failure = nullptr)` 꼴이고 `noexcept`, `Result`를 돌려준다. allocator 인자는 없다(MeshTools 모듈 기본 allocator — 사용자 규칙).
-- 실패하면 메시는 그대로다. 만들기는 지역 `ClothingData`를 완성한 뒤 `registry.AddElement` → `CopyClothingData`(참조 칸 밖 값) → `SetElementReference`(physicsAsset) 순서로 넣고, 넣은 뒤 단계가 실패하면 `RemoveElementAt`으로 되돌린다. 다른 함수는 고치기 전에 모든 조건을 본다.
+- 함수는 `(SkeletalMesh& mesh, const ClothEditContext& context, …, MeshDiagnostic* failure = nullptr)` 꼴이고 `noexcept`, `Result`를 돌려준다. allocator 인자는 없다(사용자 규칙). 새 천 자료는 메시 Registry의 객체 allocator(`ObjectAllocator()`)로, 기존 배열에 넣는 값은 그 배열의 allocator로 만든다(Array 이동 대입이 원본 allocator를 받으므로 섞이지 않게). `CreateClothFromSection`만 Registry·Package·Name pool을 모두 쓰고, 바인딩·지우기·마스크 함수는 메시만 바꾼다.
+- 실패하면 메시는 그대로다. 만들기는 지역 `ClothingData`를 완성한 뒤 `registry.AddElement` → `CopyClothingData`(참조 칸 밖 값) → `SetElementReference`(physicsAsset) 순서로 넣고, 넣은 뒤 단계가 실패하면 `RemoveElementAt`으로 되돌린다(방금 끝에 더한 원소 지우기라 실패하지 않아야 하고 assert로 확인한다). 다른 함수는 고치기 전에 모든 조건을 본다.
 - 실패 진단: code = `AssetDiagnosticCode::InvalidSetting`, error = `InvalidArgument`(할당 실패는 `OutOfMemory`·issue None), issue = 5.5절 표, index = 걸린 번호. 경고는 `context.warnings`에 code None·error None·issue로 더한다.
 - 성공 뒤 메시는 `ValidateSkeletalMeshClothing`을 통과한다(시험이 연산마다 본다). 편집 객체는 원본 패키지라 `renderData`가 비어 있고, `lodMap` 길이는 `sourceLods.Size()`다.
 - 스레드: 메시 객체를 고치므로 그 Registry 소유 스레드(에디터 주 스레드)에서 부른다.
@@ -70,7 +70,7 @@ struct ClothFromSectionSettings {
 | `CreateClothLodFromSection(mesh, context, lod, section, dataIndex, clothLod, removeFromMesh, vertexBudget, failure)` | 천 LOD 번호 | `clothLod`가 천 LOD 수면 끝에 더하고, 작으면 그 LOD를 바꾼다. 바꾸기는 시뮬레이션 메시·마스크만 새로 하고 LOD 설정(`useMultipleInfluences`·`skinningKernelRadius`·`smoothTransition`)은 그대로다(UE `PhysicalMeshData`만 리셋). 새 마스크는 5.4절 9(remap은 MX7). 섹션이 이미 묶였으면 실패. 추출은 그 천의 `usedBoneNames`에 이어 붙인다(UE `AddUnique`). 바인딩·`lodMap`은 바꾸지 않는다(UE의 remap 때 다시 묶기는 렌더 매핑 재계산용이라 Rocks에서는 할 일이 없다 — 쿠킹이 만든다). 그 천 모든 LOD의 전환 자료(`transitionUp/DownSkinData`)를 비운다(쿠킹이 다시 계산). `removeFromMesh`면 5.6절 3 |
 | `BindCloth(mesh, context, lod, section, dataIndex, clothLod, failure)` | — | 섹션 번호는 고른 입력의 `MeshSourceData::polygonGroupCount` 안이어야 한다(빌드 없이 — 5.2절). 섹션이 이미 묶였으면 실패(UI는 먼저 `UnbindCloth`). UE `BindToSkeletalMesh` 순서: 천 LOD가 없으면 실패(알림 `Error_NoClothingLod`) → 그 천 LOD가 `lodMap`의 어느 칸에든(이 메시 LOD 포함) 있으면 실패(알림 3장 MXC3 글) → `lodMap[lod]`가 다른 천 LOD를 가리키면 실패(알림 없음) → 성공하면 `lodMap[lod] = clothLod`, 바인딩을 `clothBindings`의 section 오름차순 자리에 넣고, 5.4절 7로 기준 본을 다시 계산한다. 빈 섹션은 막지 않는다(쿠킹이 `RenderClothSection`으로 알린다) |
 | `UnbindCloth(mesh, context, lod, section, failure)` | 바인딩이 있었는지 | 그 섹션 바인딩을 지우고 그 천의 `lodMap[lod] = ClothNoLod`(UE `UnbindFromSkeletalMesh` — 무조건. 한 LOD에 같은 천 바인딩은 하나뿐이다 — 검증). 없으면 거짓(실패 아님) |
-| `DeleteCloth(mesh, context, dataIndex, failure)` | — | 모든 LOD에서 그 천 바인딩을 지우고, 뒤 천을 가리키는 바인딩의 `dataIndex`를 1 줄인 뒤 `RemoveElementAt` |
+| `DeleteCloth(mesh, context, dataIndex, failure)` | — | `RemoveElementAt`(실패하면 그대로) 뒤 모든 LOD에서 그 천 바인딩을 지우고, 뒤 천을 가리키는 바인딩의 `dataIndex`를 1 줄인다(실패할 수 있는 단계가 먼저) |
 | `RenameCloth(mesh, context, dataIndex, name, failure)` | 실제 이름 | 5.4절 8 이름 규칙(자르기 있음 — UE 이름 바꾸기와 같음, 자기 자신은 겹침에서 뺀다) |
 | `DeleteLastClothLod(mesh, context, dataIndex, failure)` | — | LOD가 하나뿐이면 실패. 마지막 LOD를 가리키는 `lodMap` 칸은 `ClothNoLod`, 그 (천, LOD) 바인딩은 지운다. 그 천 모든 LOD의 전환 자료를 비운다 |
 | `AddClothMask(mesh, context, dataIndex, clothLod, failure)` | 마스크 번호 | 끝에 `{name "New Mask", target None, enabled 거짓, values = 정점 수 × 0}` |
@@ -90,7 +90,7 @@ struct ClothFromSectionSettings {
 4. 영향: 렌더 정점 v의 칸 k = 0..influencesPerVertex−1을 가중치가 0이 아닌 동안 돈다. 메시 본 = `boneMap[boneIndex]`, 이름 = 본 계층 이름. `usedBoneNames`에 없으면 끝에 더한다. 칸 = (그 이름의 번호, 가중치 / `weightTotal`(65535)). `influenceCount` = 0이 아닌 칸 수, 남은 칸은 `(ClothUnusedBoneSlot, 0)`(천 2.8절). 12를 넘으면 앞 12개다(방어).
 5. `maxBoneWeights` = 구간 정점 영향 수의 최댓값. index = 섹션 index − minVertex를 대표 번호로 바꾼 것이다. 삼각형마다 `|cross(b − a, c − a)|² ≤ 1e-8`이면 실패(index = 삼각형 번호 — UE 알림 "Failed to generate clothing sim mesh due to degenerate triangle, found conincident vertices in triangle A={0} B={1} C={2}", UE 철자 그대로). 정점 수가 3–65536 밖이면 실패(천 2장 범위).
 6. 추출 뒤 `usedBoneIndices`는 `ResolveClothUsedBones`(UE `RefreshBoneMapping`)로 다시 찾는다. `referenceBoneIndex`는 만들 때 0이다.
-7. 기준 본(`BindCloth`): `ClothReferenceBone`(UE `CalculateReferenceBoneIndex` — 모든 천 LOD의 가중치 > 1e-8 칸 본의 가장 깊은 공통 조상, 없으면 0). scratch는 모듈 기본 allocator다.
+7. 기준 본(`BindCloth`): `ClothReferenceBone`(UE `CalculateReferenceBoneIndex` — 모든 천 LOD의 가중치 > 1e-8 칸 본의 가장 깊은 공통 조상, 없으면 0). scratch는 `cloth.lods`의 allocator다.
 8. 이름 규칙:
    - 이름 바꾸기만 앞뒤 공백을 자른다(UE `SClothAssetSelector.cpp` 171행). 만들기는 자르지 않는다(UE Factory 170행).
    - UE `INVALID_OBJECTNAME_CHARACTERS`(`"' ,/.:|&!~\n\r\t@#(){}[]=;^%$` + 백틱)를 `_`로 바꾼다.
@@ -105,13 +105,14 @@ struct ClothFromSectionSettings {
 
 | issue | 경우 | index |
 |---|---|---|
-| `ClothEditSection` | 메시 LOD·섹션 번호 밖, 원본이 없는 LOD(`hasInput` 거짓), 빈 섹션(만들기), 섹션이 이미 묶임 | 섹션 번호 |
+| `ClothEditSection` | 메시 LOD·섹션 번호 밖, 원본이 없는 LOD(`hasInput` 거짓), 빈 섹션(만들기), 섹션이 이미 묶임(만들기·LOD 만들기·묶기 — UE `HasClothingData`) | 섹션 번호 |
 | `ClothEditDegenerate` | 넓이 0 삼각형 | 섹션 안 삼각형 번호 |
 | `ClothEditVertexCount` | 용접 뒤 정점 수가 3–65536 밖 | 정점 수 |
-| `ClothEditBind` | 천 LOD 없음(UE 알림 `Error_NoClothingLod`), 천 LOD가 이미 매핑됨(UE 알림), `lodMap[lod]`가 다른 천 LOD(알림 없음) | 메시 LOD |
-| `ClothEditTarget` | 천·천 LOD·마스크 번호 밖, LOD 하나뿐인데 마지막 LOD 지우기, 대상 None 마스크 켜기 | 걸린 번호 |
+| `ClothEditBind` | 천 LOD 번호 밖(UE `!LodData.IsValidIndex` — 알림 `Error_NoClothingLod`), 천 LOD가 이미 매핑됨(UE 알림), `lodMap[lod]`가 다른 천 LOD(알림 없음) | 메시 LOD |
+| `InvalidBoneHierarchy` | 묶기: 메시 본 계층이 `ValidateBoneHierarchy`를 통과하지 못함(기준 본 계산 전 — 쿠킹과 같음, 쓰는 본 번호는 지금 본 이름으로 다시 구함) | 본 번호 |
+| `ClothEditTarget` | 천·마스크 번호 밖, 천 LOD 번호 밖(묶기 밖), LOD 하나뿐인데 마지막 LOD 지우기, 대상 None 마스크 켜기 | 걸린 번호 |
 | `ClothEditName` | 정리 뒤 빈 이름·None | — |
-| `ClothLodVertexBudget`(경고) | 예산 넘음 | 정점 수 |
+| `ClothLodVertexBudget`(경고) | 예산 넘음 | 정점 수(`count`는 예산) |
 
 UI 알림(MX4·MX5)은 issue와 경우로 UE 글을 고른다. UE가 알림을 띄우지 않는 경우는 알림 없이 진단만 남긴다.
 

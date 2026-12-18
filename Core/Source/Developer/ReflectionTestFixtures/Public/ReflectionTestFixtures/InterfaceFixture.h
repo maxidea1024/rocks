@@ -162,6 +162,39 @@ public:
     }
 };
 
+// 반환 없는 함수를 가진 interface다(Sparks 구현 호출 — ScriptRuntime 45장 33.11: Sparks 클래스가
+// 구현하면 interface 호출이 생성 thunk의 Sparks 분기로 간다, 33.4절 순수 가상 열의 void 행).
+ROCKS_INTERFACE(ScriptType)
+class IFixtureSignaled {
+    ROCKS_GENERATED_BODY()
+
+public:
+    ROCKS_FUNCTION(ScriptCallable) virtual void Signal(int32 value) noexcept = 0;
+
+protected:
+    ~IFixtureSignaled() = default;
+};
+
+// IFixtureScored를 C++로 구현한 확장 클래스다(ScriptRuntime 45장 33.11 — Sparks 파생이
+// IFixtureRanked를 더하면 조상 IFixtureScored 호출은 이 C++ 구현이, Rank는 Sparks 구현이 받는다).
+ROCKS_CLASS(ScriptExtensible)
+class ScriptScoreHolder : public Object, public IFixtureScored {
+    ROCKS_GENERATED_BODY()
+
+public:
+    int32 Score(int32 bonus) noexcept override {
+        score += bonus;
+        return score;
+    }
+
+    Result<int32> Spend(int32 amount) noexcept override {
+        score -= amount;
+        return Result<int32>::Success(score);
+    }
+
+    ROCKS_PROPERTY() int32 score = 0;
+};
+
 // interface를 구현하지 않는다(ObjectCast가 Success(nullptr)).
 ROCKS_CLASS()
 class InterfaceFree : public Object {

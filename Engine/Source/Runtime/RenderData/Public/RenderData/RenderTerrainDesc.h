@@ -1,0 +1,115 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Span.h>
+#include <Core/Math/BoxSphereBounds.h>
+#include <Core/Math/IntVector.h>
+#include <Core/Math/Matrix4.h>
+#include <Core/Math/Vector2.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Math/Vector4.h>
+#include <RenderData/RenderIds.h>
+#include <RenderData/RenderMeshDesc.h>
+
+// 지형 렌더 값이다(Docs/Design/Renderer 45.2.2절 TNR1 — UE FLandscapeComponentSceneProxy가
+// component 에서 읽는 값의 렌더 몫). 게임 lane의 WorldIntegration이 지형 component 값(Terrain 모듈
+// — 3.2절 목록)으로 채워 SceneChangeList 지형 목록에 싣는다. 렌더러는 RenderTerrainTable에 담고
+// 그린다.
+//
+// 사용 예(WorldIntegration — 머티리얼 id를 채운 뒤):
+//   render::TerrainRenderDesc desc = component.BuildRenderDesc();   // 지형 모듈(TN4)
+//   desc.materials = materialIds;                                   // 렌더 머티리얼 캐시 결과
+//   adds[n] = render::RenderTerrainAdd{id, desc};                   // Span은 arena로 복사한다
+namespace rocks::render {
+
+// 강제 LOD가 없다는 값이다(UE ForcedLOD −1).
+inline constexpr int32 NoTerrainForcedLod = -1;
+
+// heightmap·weightmap 삽입 텍스처의 기술이다(45.2.1절 — 텍스처 에셋이 아니다). 형식은 BGRA8 선형
+// (sRGB 끔)·Clamp로 고정이다(Terrain 2.2절 7·9, 9.4절 TND17). 픽셀은 mip 0부터 꽉 찬 행으로 이은
+// mip 사슬 전체다.
+struct TerrainTextureDesc {
+    uint32 width = 0;
+    uint32 height = 0;
+    // mip 수(1 이상, 그 크기의 전체 mip 수 이하)다.
+    uint32 mipCount = 1;
+};
+
+// 지형 component 하나의 렌더 값이다(값만 — 45.2.2절).
+struct TerrainRenderDesc {
+    // --- 배치 ---
+    // 같은 키의 component가 한 LOD 격자(이웃 LOD 읽기)를 쓴다(Terrain TND16 — UE LandscapeKey)다.
+    uint64 lodGroupKey = 0;
+    // LOD 그룹 격자 좌표(sectionBase / componentSizeQuads)다.
+    IntVec2 gridCoord{};
+    // component 칸 수·subsection 칸 수·subsection 수(한 변 — 1 또는 2)다.
+    uint32 componentSizeQuads = 0;
+    uint32 subsectionSizeQuads = 0;
+    uint32 numSubsections = 1;
+
+    // --- 변환 ---
+    // component local → world 행렬(지형 scale 포함, 행 벡터 p · M, cm)이다.
+    Mat4d localToWorld = Mat4d::Identity();
+    // actor world 위치(cm — UE ActorWorldPosition)다.
+    Vec3d actorWorldPosition;
+    // local bounds(UE CalcLocalBounds — 위·아래 확장 포함, GPU Scene 항목 bounds)다.
+    RenderLocalBounds localBounds;
+    // world bounds(위·아래 확장 포함 — UE NegativeZBoundsExtension·PositiveZBoundsExtension, 가시성
+    // 판정)다.
+    BoxSphereBounds<double> bounds;
+
+    // --- 텍스처 ---
+    // heightmap 삽입 텍스처와 UV scale·bias(UE HeightmapUVScaleBias)다.
+    RenderTextureRef heightmap;
+    Vec4 heightmapScaleBias{1.0f, 1.0f, 0.0f, 0.0f};
+    // weightmap UV scale·bias와 subsection offset(UE WeightmapUVScaleBias·WeightmapSubsectionOffset
+    // — weightmap 텍스처는 머티리얼 파라미터다)이다.
+    Vec4 weightmapScaleBias{1.0f, 1.0f, 0.0f, 0.0f};
+    Vec2 weightmapSubsectionOffset{0.0f, 0.0f};
+
+    // --- 머티리얼 ---
+    // 머티리얼 목록과 LOD마다 그 목록 번호(UE LODIndexToMaterialIndex — 수가 lastLodIndex + 1)다.
+    // null 머티리얼은 엔진 기본 머티리얼로 그린다. 지형 모듈은 비워 두고 WorldIntegration이 채운다.
+    Span<const RenderMaterialId> materials;
+    Span<const uint8> lodToMaterial;
+    // 구멍 머티리얼(구멍이 있는 component만 — 없으면 null)이다.
+    RenderMaterialId holeMaterial;
+
+    // --- LOD 설정(Terrain 3.1절 1의 결과 — UE FLandscapeRenderSystem LOD 값) ---
+    float lod0ScreenSizeSquared = 0.0f;
+    float lod1ScreenSizeSquared = 0.0f;
+    float lodOnePlusDistributionScalarSquared = 1.0f;
+    float lastLodScreenSizeSquared = 0.0f;
+    // 마지막 LOD 번호(ceil(log2(subsection 정점 수)) − 1 이하)다.
+    int32 lastLodIndex = 0;
+    // component 강제 LOD(NoTerrainForcedLod = 없음)다.
+    int32 forcedLod = NoTerrainForcedLod;
+    // heightmap mip bias(스트리밍으로 빠진 앞 mip 수 — 정점 셰이더가 heightmap mip에서 뺀다)다.
+    int32 lodBias = 0;
+    // LOD 이음매 섞기 범위(UE InvLODBlendRange의 역수 — 0보다 크다)다.
+    float lodBlendRange = 1.0f;
+
+    // --- 마커 ---
+    bool castShadow = true;
+    bool renderCustomDepth = false;
+    uint8 customDepthStencilValue = 0;
+    bool visibleInMainPass = true;
+    // 최대 그리기 거리(cm — 0 = 끝없음)다.
+    double maxDrawDistance = 0.0;
+
+    // mip 사이 최대 높이 차(LOD 오차 bounds 보정 — UE MipToMipMaxDeltas)다.
+    Span<const float> mipToMipMaxDeltas;
+};
+
+struct RenderTerrainAdd {
+    RenderTerrainId id;
+    TerrainRenderDesc desc;
+};
+
+// 값 교체다(변환·LOD 설정·머티리얼·텍스처 참조 전체).
+struct RenderTerrainUpdate {
+    RenderTerrainId id;
+    TerrainRenderDesc desc;
+};
+
+} // namespace rocks::render

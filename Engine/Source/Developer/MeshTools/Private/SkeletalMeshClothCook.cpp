@@ -179,7 +179,8 @@ Result<ClothMappingOutcome> ClothTransition(const ClothSimMesh& target, const Cl
 Result<void> PrepareClothValues(const CookContext& context, const SkeletalMesh& mesh,
                                 Span<const uint32> sourceLods, ClothCookValues& out) noexcept {
     // 원본 검사다(8.9절 1 — 로드 검증 ValidateSkeletalMesh는 쿠킹 경로에서 불리지 않는다). 천 단위
-    // 규칙은 아래 루프 끝에서 쿠킹 값으로 본다(원본 usedBoneIndices는 비어 있다).
+    // 규칙은 아래 루프 끝에서 쿠킹 값으로 본다(쿠킹은 usedBoneIndices·기준 본을 이름에서 다시
+    // 찾는다 — 원본 값은 편집·임포트가 채웠어도 쓰지 않는다).
     MeshDiagnostic invalid;
     if (auto valid = ValidateClothingSet(mesh.clothing, &invalid); !valid) {
         return mesh_cook::CookFail(context, AssetDiagnosticCode::InvalidSource,

@@ -1037,6 +1037,59 @@ TEST(SkeletalMeshCook_NuggetKeys) {
           graphics::VertexFormatNumber(VertexFormat::UShort4Unorm));
 }
 
+// 섹션 disabled(천 "Remove From Mesh" — MeshEditor 5.6절): 쿠킹 섹션에 옮기고 삼각형·정점 범위는
+// 그대로이며 너겟 키가 바뀐다. 항목 없는 섹션은 false이고, LOD 0 항목의 disabled는 항목 없는 LOD 1
+// 섹션이 물려받지 않는다(5.6.2절). 너겟 적중(빌드 없음)도 disabled를 되살린다.
+TEST(SkeletalMeshCook_SectionDisabled) {
+    CookScene scene;
+    REQUIRE(scene.ready);
+    NuggetScene nuggets(scene.allocator, "skeletal-mesh-cook-disabled");
+    REQUIRE(nuggets.ready);
+    SkeletalMeshCookProcessor processor;
+    REQUIRE(scene.Make(11, 2));
+    CookOut before(scene.allocator);
+    REQUIRE(scene.Cook(processor, before, nuggets.cache.Get()));
+    const ContentHash baseKey = processor.LastNuggetKey();
+    Loaded baseLoaded;
+    REQUIRE(scene.Load(before.sink.Bytes(), baseLoaded));
+    const SkeletalMesh* base = scene.LoadedMesh(baseLoaded);
+    REQUIRE(base != nullptr && base->renderData.lods.Size() == 2);
+    const MeshRenderSection baseSection = base->renderData.lods[0].sections[0];
+    CHECK(!baseSection.disabled);
+    REQUIRE(scene.Edit([](SkeletalMesh& value) noexcept {
+        MeshSectionInfoEntry entry;
+        entry.info.disabled = true;
+        return value.sectionInfo.TryPushBack(entry).IsOk();
+    }));
+    CookOut after(scene.allocator);
+    REQUIRE(scene.Cook(processor, after, nuggets.cache.Get()));
+    CHECK(processor.LastNuggetKey() != baseKey);
+    Loaded loaded;
+    REQUIRE(scene.Load(after.sink.Bytes(), loaded));
+    const SkeletalMesh* mesh = scene.LoadedMesh(loaded);
+    REQUIRE(mesh != nullptr && mesh->renderData.lods.Size() == 2);
+    const MeshRenderSection& section = mesh->renderData.lods[0].sections[0];
+    CHECK(section.disabled && section.firstIndex == baseSection.firstIndex &&
+          section.triangleCount == baseSection.triangleCount &&
+          section.minVertex == baseSection.minVertex &&
+          section.maxVertex == baseSection.maxVertex &&
+          mesh->renderData.lods[0].vertexCount == base->renderData.lods[0].vertexCount);
+    CHECK(!mesh->renderData.lods[1].sections[0].disabled);
+
+    // 같은 입력을 다시 쿠킹하면 너겟 적중이고(빌드 없음) 머리 왕복으로 disabled가 그대로다.
+    const uint32 builds = processor.Builds();
+    CookOut hit(scene.allocator);
+    REQUIRE(scene.Cook(processor, hit, nuggets.cache.Get()));
+    CHECK(processor.Builds() == builds);
+    Loaded hitLoaded;
+    REQUIRE(scene.Load(hit.sink.Bytes(), hitLoaded));
+    const SkeletalMesh* cached = scene.LoadedMesh(hitLoaded);
+    REQUIRE(cached != nullptr && cached->renderData.lods.Size() == 2);
+    CHECK(cached->renderData.lods[0].sections[0].disabled &&
+          !cached->renderData.lods[1].sections[0].disabled);
+    CHECK(scene.EditorUntouched());
+}
+
 // 너겟 머리 왕복(프로필·morph 이름 원문·stream, bone map·필요 본, 영향 칸, 천 섹션)과 손상(버전·LOD
 // 수·남는 byte·빠진 byte·이름 길이·천 섹션 수).
 TEST(SkeletalMeshCook_NuggetHeader) {

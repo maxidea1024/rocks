@@ -6,7 +6,7 @@
 
 설계일 2026-12-18. [컴포넌트 카탈로그](../ComponentCatalog/03-RequiredComponents.ko.md) CM6 중 `InstancedStaticMeshComponent`다(UE `UInstancedStaticMeshComponent` — HISM은 별도 클래스 없이 흡수, 카탈로그 CD2). 사용자 결정(2026-12-18, 물리 세션 전달): "ISM은 컴포넌트 세션이 맡아". CM6의 스플라인 메시(`SplineMeshComponent`)는 CM6b로 따로 둔다. UE 경로 약어: `E/` = `Engine/Source/Runtime/Engine/`(UE 5.8.4), `ISM.cpp` = `E/Private/InstancedStaticMesh.cpp`, `Bodies.cpp` = `E/Private/InstancedMeshComponentBodies.cpp`.
 
-기준은 [30장](30-MeshComponents.ko.md)과 같다: UE 5.8 속성·기본값을 리플렉션 영속 필드로 넣고, 순수 계산(인스턴스 목록·custom data·bounds·인스턴스 겹침)은 끝까지 구현하고, 렌더·물리 연결은 그 시스템의 개정과 함께 붙인다(43.8절 단계). 설계 리뷰 반영(같은 날): 질의 오류 보고·Core 근사 역변환, 필드 직접 변경, 단계별 통지, 통지 버퍼 선확보, 해지 즉시 건너뜀, teleport, 구 허용 오차, UE와 다른 점 결정 테이블, `item` 계약. CM6a1 구현 반영(같은 날): 필드 직접 변경의 경로(생성 setter `Apply`·등록 맞추기), 파생 상태 선확보 hook `ReserveInstanceStates`, 중첩 알림, 물리 세션 정정(PhysicsModule 개정 121 13.6절 — Bodies.cpp 경로·줄 번호, body 형상, `OnInstancesRebuilt` 순서).
+기준은 [30장](30-MeshComponents.ko.md)과 같다: UE 5.8 속성·기본값을 리플렉션 영속 필드로 넣고, 순수 계산(인스턴스 목록·custom data·bounds·인스턴스 겹침)은 끝까지 구현하고, 렌더·물리 연결은 그 시스템의 개정과 함께 붙인다(43.8절 단계). 설계 리뷰 반영(같은 날): 질의 오류 보고·Core 근사 역변환, 필드 직접 변경, 단계별 통지, 통지 버퍼 선확보, 해지 즉시 건너뜀, teleport, 구 허용 오차, UE와 다른 점 결정 테이블, `item` 계약. CM6a1 구현 반영(같은 날): 필드 직접 변경의 경로(생성 setter `Apply`·등록 맞추기), 파생 상태 선확보 hook `ReserveInstanceStates`, 중첩 알림, 물리 세션 정정(PhysicsModule 개정 121 13.6절 — Bodies.cpp 경로·줄 번호, body 형상, `OnInstancesRebuilt` 순서). CM6a1 구현 리뷰 반영(같은 날): 편집기 원소 편집의 번호 맞추기(`BeforeEdit` — ERD162), 번호를 모르는 길이 변경의 Warning, 동반 필드(undo가 custom data를 함께 되돌림), `numCustomDataFloats` 쓰기의 유지 조건, 맞추기의 변환 검증(ERD163), 통지 중 `supportRemoveAtSwap` 변경 Fatal, 빈 범위 쓰기 거부, 여럿 더하기의 world 변환 시점, 시험 보강.
 
 ### 43.1 모듈·클래스·파일
 
@@ -35,12 +35,20 @@
 | `disableCollision` | 거짓 | 참이면 물리 상태를 만들지 않는다(UE `bDisableCollision` — `ShouldCreatePhysicsState`) |
 
 불변식: `perInstanceSmCustomData.Size() == perInstanceSmData.Size() × numCustomDataFloats`. API 밖에서 필드가 바뀌는 길에서 다시 맞춘다(UE `PostEditChangeChainProperty` 대응, ERD154·ERD156):
-- 경로·편집·prefab override·리플렉션 쓰기: 세 필드(`perInstanceSmData`·`numCustomDataFloats`·`perInstanceSmCustomData`)는 `ReadOnly` + 생성 setter(`ROCKS_SETTER` — [변경 통지](../ChangeNotification.ko.md) CN-D13·CN-D14)이고, 생성 setter의 `Apply`가 맞춘다. 인스턴스 배열 길이가 바뀐 것은 정상 편집이라 Warning 없이 custom data를 맞춘다. `numCustomDataFloats`에 음수가 들어오면 Warning `InstancedStaticMeshCustomDataSize` 뒤 0으로 둔다(`Apply`는 실패를 돌려줄 수 없다 — 편집기는 `Min = 0`으로 막는다).
-- 저장 데이터 읽기(staged 쓰기 — setter를 거치지 않는다): 등록(`OnRegister` — 편입·Spawn 모두 지난다) 때 불변식이 어긋났을 때만 맞춘다(어긋나지 않으면 `Reset`을 보내지 않는다).
+- 경로·편집·prefab override·리플렉션 쓰기: 세 필드(`perInstanceSmData`·`numCustomDataFloats`·`perInstanceSmCustomData`)는 `ReadOnly` + 생성 setter(`ROCKS_SETTER` — [변경 통지](../ChangeNotification.ko.md) CN-D13·CN-D14)이고, 생성 setter의 `Apply`가 맞춘다.
+  - 편집기 원소 편집(에디터 데이터 빌드 — 편집 항목 종류 `ElementAdded`·`ElementDuplicated`·`ElementRemoved`, 항목 경로가 `perInstanceSmData` — [변경 통지](../ChangeNotification.ko.md) CN-D16 개정 27의 원소 번호 `elementIndex`, 번호가 없는 더하기는 끝): `BeforeEdit`가 종류와 새 원소·지운 원소의 번호 i(복제는 원본 바로 뒤)를 두고, 그 쓰기의 `Apply`가 번호대로 custom data 묶음을 맞춘다 — 더하기·복제는 i·N 자리에 0 N개를 넣고(복제도 UE처럼 0이다), 지우기는 i·N부터 N개를 지운다(UE `PostEditChangeChainProperty` `ISM.cpp:5590–5611` — 지우기는 `RemoveInstanceInternal(i, true)`와 같고, 더하기는 UE가 custom data를 끝에 붙여 뒤 인스턴스의 값이 한 칸씩 밀린다, ERD162). Warning은 없다. `AfterEdit`(취소 포함)가 둔 값을 지운다.
+  - 번호를 모르는 인스턴스 배열 길이 변경(편집 밖의 경로 원소 연산·prefab override·배열 통째 쓰기): 끝에서 맞춘다(짧으면 0 채움, 길면 자름). `numCustomDataFloats > 0`이면 남은 인스턴스와 custom data 묶음이 어긋났을 수 있어 Warning `InstancedStaticMeshCustomDataSize`(UE는 편집 밖 쓰기를 맞추지 않는다 — ERD162). `numCustomDataFloats`가 0이거나 인스턴스가 남지 않으면(비우기) 맞출 값이 없어 Warning이 없다.
+  - 동반 필드: `perInstanceSmData`·`numCustomDataFloats` 편집은 `CollectEditCompanions`로 `perInstanceSmCustomData`를 알린다(CN-D31 — Transaction이 함께 기록해 undo가 둘을 같이 되돌린다).
+  - `numCustomDataFloats` 쓰기: 새 값으로 불변식이 이미 맞으면(인스턴스 0개, 또는 undo·`AssignDetachedValues`가 custom data를 함께 되돌림 — 개수가 바뀌었는데 길이가 맞는 것은 이 두 경우뿐이다) 데이터를 유지하고, 아니면 `SetNumCustomDataFloats`와 같이 0으로 다시 만든다. 음수가 들어오면 Warning `InstancedStaticMeshCustomDataSize` 뒤 0으로 둔다(`Apply`는 실패를 돌려줄 수 없다 — 편집기는 `Min = 0`으로 막는다).
+  - `perInstanceSmCustomData` 직접 쓰기의 길이 어긋남은 아래 맞추기 규칙의 Warning이다(UE `EditFixedSize`).
+  - 원소 옮기기(`ElementMoved`)는 아직 내는 명령이 없다. 생기면 CN-D16에 옛·새 번호를 더하고 custom data 묶음을 함께 옮긴다(길이가 그대로라 끝 맞추기로는 어긋남을 알 수 없다). asset-set Erase(도구 편집)는 항목 경로가 원소 경로이고 번호가 없어 번호를 모르는 길이 변경으로 다룬다.
+  - undo는 되돌린 필드마다 `Apply`를 부르므로 맞추기·`Reset`이 필드 수만큼 반복된다(결과는 같다). CM6a3·CM6a4가 전체 재구성 비용을 가지면 undo 중(`IsApplyingUndo`)에는 `Apply`를 미루고 `AfterUndo`(UE `PostEditUndo`)에서 한 번 맞춘다.
+- 저장 데이터 읽기(staged 쓰기 — setter를 거치지 않는다): 등록(`OnRegister` — 편입·Spawn 모두 지난다) 때 불변식이 어긋났거나 잘못된 변환(ERD163)이 있을 때만 맞춘다(그렇지 않으면 `Reset`을 보내지 않는다).
 맞추기 규칙:
 - `numCustomDataFloats`만 바뀌었으면 `SetNumCustomDataFloats`와 같이 0으로 다시 만든다.
 - custom data 길이가 어긋나면 Warning `InstancedStaticMeshCustomDataSize`(컴포넌트·기대·실제 길이) 뒤 짧으면 0으로 채우고 길면 뒤를 자른다.
-- 그 뒤 내부 hook을 전체 재구성으로 부르고(43.5절 `OnInstancesRebuilt` — 구독자 `Reset`보다 먼저), 구독자에 `Reset` 하나를 보낸다(UE는 직렬화·undo에서 delegate를 부르지 않는다 — Rocks는 구독자가 어긋나지 않게 알린다).
+- 인스턴스 변환이 API 검증(43.3절 — 유한·정규화된 회전)을 통과하지 못하면 Warning `InstancedStaticMeshInstanceTransform`(컴포넌트·번호·어긋난 수) 뒤 그 인스턴스를 항등 변환으로 둔다(저장·경로 쓰기는 API 검증을 거치지 않는다 — 렌더·질의·물리에 NaN을 넣지 않는다, ERD163).
+- 그 뒤 내부 hook을 부른다: custom data 개수가 바뀌었으면 `OnInstanceCustomDataLayoutChanged`, 이어서 전체 재구성 `OnInstancesRebuilt`(43.5절 — 둘 다 구독자 `Reset`보다 먼저). 구독자에 `Reset` 하나를 보낸다(UE는 직렬화·undo에서 delegate를 부르지 않는다 — Rocks는 구독자가 어긋나지 않게 알린다).
 - 맞추기에 필요한 할당이 실패하면 Error 뒤 인스턴스·custom data를 비우고 `Reset`을 보낸다(불변식이 깨진 채 두지 않는다).
 
 native 런타임 상태(저장하지 않음):
@@ -57,7 +65,7 @@ native 런타임 상태(저장하지 않음):
 | Rocks | UE | 동작 |
 |---|---|---|
 | `Result<int32> AddInstance(transform, worldSpace = false)` | `AddInstance` (`ISM.cpp:3627`) | 끝에 더한다. custom data는 0으로 `numCustomDataFloats`개 붙인다. 번호를 돌려준다 |
-| `Result<void> AddInstances(Span<const Transform>, worldSpace, Array<int32>* indices = nullptr)` | `AddInstances` (`:3697`) | 순서대로 더한다. 용량·통지 버퍼를 먼저 다 확보한다. 통지는 인스턴스마다다(43.5절) |
+| `Result<void> AddInstances(Span<const Transform>, worldSpace, Array<int32>* indices = nullptr)` | `AddInstances` (`:3697`) | 순서대로 더한다. 용량·통지 버퍼를 먼저 다 확보한다. 통지는 인스턴스마다다(43.5절). world 변환은 인스턴스마다 그때의 컴포넌트 변환으로 바꾼다(UE `:3750` 반복과 같다 — `Added` 알림 안에서 컴포넌트를 옮기면 뒤 인스턴스는 새 변환 기준이다. 검증은 호출 때의 컴포넌트 변환으로 한 번 한다) |
 | `Result<void> ReserveInstances(n)` | `PreAllocateInstancesMemory` | 인스턴스·custom data·통지 버퍼 용량 |
 | `Result<void> RemoveInstance(index)` | `RemoveInstance` → `RemoveInstanceInternal` (`:4006`) | `supportRemoveAtSwap`이면 끝 인스턴스를 그 자리로 옮기고(RemoveAtSwap), 아니면 뒤를 당긴다(RemoveAt). custom data도 같은 방식으로 `numCustomDataFloats`개 묶음을 옮긴다(TArray `RemoveAtSwap(i·N, N)` — 끝의 N개를 순서대로) |
 | `Result<void> RemoveInstances(Span<const int32>)` | `RemoveInstances` (`:4172`) | 내림차순으로 정렬한 사본을 하나씩 지운다. 비면 `InvalidArgument`(UE false). 중복이 있거나 범위 밖이 하나라도 있으면 `InvalidArgument`로 아무것도 지우지 않는다(UE는 정렬된 첫·끝만 보고 중복을 그대로 지워 다른 인스턴스를 더 지운다 — ERD157) |
@@ -70,7 +78,7 @@ native 런타임 상태(저장하지 않음):
 | `Result<void> SetNumCustomDataFloats(n)` | `SetNumCustomDataFloats` (`:3987`) | n < 0은 `InvalidArgument`(UE는 0으로 자름 — ERD158). 같은 값이면 데이터 유지(UE `:3989` 조건). 바뀌면 custom data를 인스턴스 수 × n개의 0으로 다시 만든다(UE 그대로 — 옛 값은 버린다) |
 | `Result<void> SetCustomDataValue(i, dataIndex, value)` | `SetCustomDataValue` (`:3902`) | 비유한 값은 `InvalidArgument`(ERD159 — 렌더·저장에 NaN을 넣지 않는다) |
 | `Result<void> SetCustomData(i, Span<const float>)` | `SetCustomData` (`:3922`) | 비면 `InvalidArgument`. 앞 min(n, numCustomDataFloats)개만 쓴다(UE 그대로). 비유한 값 거부 |
-| `Result<void> SetCustomDataRange(firstInstance, lastInstance, Span<const float>)` | `SetCustomData(start, end, floats)` (`:3947`) | 양 끝 포함 범위. 길이 = (last − first + 1) × numCustomDataFloats가 아니면 `InvalidArgument`(UE ensure) |
+| `Result<void> SetCustomDataRange(firstInstance, lastInstance, Span<const float>)` | `SetCustomData(start, end, floats)` (`:3947`) | 양 끝 포함 범위. 입력이 비면 `InvalidArgument`(UE `:3951–3954` false — `numCustomDataFloats` 0이면 늘 거부). 길이 = (last − first + 1) × numCustomDataFloats가 아니면 `InvalidArgument`(UE ensure) |
 | `Result<float> CustomDataValue(i, dataIndex)`·`Result<Span<const float>> CustomData(i)` | (UE는 배열 직접) | 읽기 |
 | `void SetCullDistances(start, end)` | `SetCullDistances` (`:4869`) | 검증 없음(UE int32) |
 | `Result<void> SetLodDistanceScale(scale)` | `SetLODDistanceScale` (`:5562`) | 비유한 거부 |
@@ -95,7 +103,7 @@ UE `FInstancedStaticMeshDelegates::OnInstanceIndexUpdated`(전역 static delegat
 - Rocks 추가:
   - `TransformChanged`(index — 인스턴스 변환이 바뀜, teleport 칸이 그 호출의 방식).
   - `AllTransformsChanged`(index −1 — 컴포넌트 월드 변환이 바뀌어 모든 인스턴스 월드 변환이 바뀜). `OnTransformUpdated` 재정의에서 보낸다(부모 전파 포함 — `IsTransformUpdateFromParent`). teleport는 `PrimitiveComponent::CurrentMoveTeleport()`(이동 중이면 그 방식, 밖이면 None — UE `OnUpdateTransform(…, Teleport)`).
-  - `Reset`(index = 새 수 − 1 — API 밖 필드 변경, 43.2절).
+  - `Reset`(index = 새 수 − 1 — API 밖 필드 변경과 편집기 원소 편집, 43.2절. 편집기 원소 편집도 `Reset`이다: UE는 더하기에 `Added(i)`만 보내 뒤로 밀린 인스턴스를 알리지 않고, swap 모드 지우기에 실제 이동(당김)과 다른 swap 항목을 보낸다 — ERD162).
 - UE는 변환 변경을 delegate가 아니라 `PrimitiveInstanceDataManager`(렌더)와 `UpdateInstanceBodyTransform`(물리 — 컴포넌트 안)으로 따로 보낸다. Rocks는 물리 세션 요구(인스턴스 "옮기기 알림" — 천 환경 수집)로 같은 통로에 둔다.
 
 항목 `InstanceIndexUpdate { InstanceIndexUpdateType type; int32 index; int32 oldIndex; TeleportMode teleport; }`(oldIndex는 Relocated만, 나머지 −1. teleport는 `TransformChanged`·`AllTransformsChanged`만, 나머지 None). CM6a2가 안정 id 칸 `instanceId`를 더한다(종류는 그대로 — 통지 형식을 두 번 바꾸지 않도록 지금 정해 둔다).
@@ -108,7 +116,7 @@ UE `FInstancedStaticMeshDelegates::OnInstanceIndexUpdated`(전역 static delegat
 통지 시점(UE와 같은 단계별 — ERD160):
 - 한 변경 단계가 끝난 직후 그 단계의 항목만 보낸다: `AddInstance` 하나 = `Added` 하나. `AddInstances`는 인스턴스마다 `Added` 하나씩(UE `:3781–3785`). `RemoveInstance`는 `Removed` + `Relocated`들 한 묶음. `RemoveInstances`는 지우는 인스턴스마다 한 묶음(UE `RemoveInstanceInternal` 호출마다). batch 변환은 인스턴스마다 `TransformChanged` 항목을 모아 한 묶음.
 - 콜백 안에서 컴포넌트를 읽으면 그 단계까지 적용한 상태다(UE 구독자와 같다).
-- 통지 안에서 같은 컴포넌트의 인스턴스를 바꾸면 Fatal `InstancedStaticMeshComponent instances changed during an index update notification`(재진입으로 번호가 어긋나는 것을 막는다 — UE는 막지 않는다, ERD153).
+- 통지 안에서 같은 컴포넌트의 인스턴스를 바꾸거나 `SetSupportRemoveAtSwap`을 부르면 Fatal `InstancedStaticMeshComponent instances changed during an index update notification`(재진입으로 번호가 어긋나는 것을 막는다 — 지우기 방식이 바뀌면 진행 중인 여럿 지우기의 통지 칸·뜻이 바뀐다. UE는 막지 않는다, ERD153).
 - 통지 버퍼는 컴포넌트가 가진 native 배열이다. 가장 큰 묶음(RemoveAt — 1 + 남은 인스턴스 수)을 담을 용량을 변경 API가 데이터를 바꾸기 전에 확보한다(실패하면 `OutOfMemory`·무변경). `OnTransformUpdated`의 `AllTransformsChanged`는 항목 하나라 컴포넌트에 고정 칸으로 둔다(실패 없음).
 
 내부 hook(구독자보다 먼저 같은 단계 안에서 부른다 — UE도 body 갱신 뒤 delegate):
@@ -168,16 +176,18 @@ UE `FInstancedStaticMeshDelegates::OnInstanceIndexUpdated`(전역 static delegat
 | ERD158 | `SetNumCustomDataFloats` 음수 | `InvalidArgument` | UE는 0으로 자른다 — 24.2.3절 거부 규칙 |
 | ERD159 | custom data 비유한 값 | `InvalidArgument` | 렌더·저장에 NaN을 넣지 않는다(UE는 검사 없음) |
 | ERD160 | 통지 단위 | UE처럼 변경 단계마다(여럿 더하기는 인스턴스마다, 여럿 지우기는 지우기마다) | 구독자가 콜백에서 읽는 상태와 항목 번호가 맞는다 |
-| ERD161 | 질의 역변환 | Core `InverseDiscardShear`(UE `Inverse`) | `TryInverse`는 비균일 scale + 회전에서 실패한다 — UE 결과와 같게, 실패 없음 |
+| ERD161 | 질의 역변환 | Core `InverseDiscardShear`(UE `Inverse`) | `TryInverse`는 비균일 scale + 회전에서 일반적으로(축만 바꾸는 90° 배수 회전 외) 실패한다 — UE 결과와 같게, 실패 없음 |
+| ERD162 | 인스턴스 배열 원소 편집 | 편집기 원소 편집은 `BeforeEdit`의 번호로 custom data를 제자리에 넣고 지운 뒤 `Reset`. 번호를 모르는 길이 변경은 끝에서 맞추고 custom data가 있으면 Warning | UE는 더하기의 custom data를 끝에 붙여 값이 밀리고, 편집 밖 쓰기는 맞추지 않는다 — 조용한 데이터 어긋남 금지 |
+| ERD163 | 맞추기의 변환 검증 | 잘못된 변환은 Warning 뒤 항등 | 저장·경로 쓰기는 API 검증을 거치지 않는다(UE는 검사 없음) |
 
 시험 `WorldIntegration/Tests/InstancedStaticMeshComponentTests.cpp`(`InstancedStaticMesh_` 접두)와 Core Transform 시험:
-1. Core `InverseDiscardShear`: 균일·비균일 scale + 회전, 거의 0인 축(역수 0), 세 축 모두 거의 0(항등) — UE 값 대조.
+1. Core `InverseDiscardShear`: 균일·비균일 scale + 회전, 거의 0인 축(역수 0), 세 축 모두 거의 0(항등) — UE 값 대조(yaw 90·이동 (2,0,0)·scale (2,1,1)의 역 이동 (0,1,0), 근사라 점 왕복이 원래 점으로 돌아오지 않음, 90°는 `TryInverse`가 정확한 역).
 2. 기본값(43.1–43.2절 표, Movable·multiBodyOverlap·profile), 리플렉션 형태(base·필드 수)와 저장 왕복(인스턴스·custom data·거리·seed 0), 길이 어긋난 저장 데이터(짧음 → 0 채움, 김 → 자름) Warning·`Reset`.
-3. 필드 직접 변경(리플렉션 setter·prefab override 적용): `numCustomDataFloats` 변경 → 0으로 다시 만듦, 인스턴스 배열 길이 변경 → custom data 맞춤·bounds 무효화·`Reset` 통지.
+3. 필드 직접 변경(리플렉션 setter·prefab override 적용): `numCustomDataFloats` 변경 → 0으로 다시 만듦·음수 Warning, 인스턴스 배열 길이 변경 → custom data 끝 맞춤(custom data가 있으면 Warning)·bounds 무효화·`Reset` 통지, 편집기 원소 편집(가운데 지우기·넣기·복제)의 번호 맞춤과 undo가 custom data를 함께 되돌림, 잘못된 변환 Warning·항등.
 4. 더하기(local·world — 회전·비균일 scale 부모에서 `GetInstanceTransform(world)`가 넣은 값), 여럿 더하기(world 포함) 번호, `ReserveInstances`, 꺼내기·바꾸기·batch(범위 밖 무변경), 비유한 변환 거부, 할당 실패 주입(무변경·통지 없음).
 5. 지우기: RemoveAt(당김)·RemoveAtSwap(끝 옮김) 각각의 인스턴스·custom data 순서(`numCustomDataFloats` 0 포함), 여럿 지우기(정렬 안 된 입력·중복 거부·범위 밖 무변경), Clear(빈 상태 `Cleared(−1)` 포함).
 6. custom data: 같은 값 개수 → 유지, 개수 바꾸기 → 0으로 다시 만듦, 값 쓰기·묶음 쓰기(짧은·긴 입력)·범위 쓰기(길이 불일치 거부)·읽기 범위 밖·비유한 거부.
 7. bounds: 로드 정보 없음·인스턴스 없음 = 점, 인스턴스 셋(회전·scale)과 회전 인스턴스 + 비균일 부모(행렬 곱 shear 유지)의 손계산 대조(상자 합·구 규칙), `boundsScale`, 컴포넌트 이동, 인스턴스 변경 뒤 캐시 무효화.
-8. 알림: 종류·순서(Added, 여럿 더하기의 인스턴스마다 통지, RemoveAt의 Removed + Relocated 여럿, RemoveAtSwap의 Removed + Relocated 하나, 끝 인스턴스 지우기는 Relocated 없음, 여럿 지우기의 지우기마다 묶음과 콜백 안 중간 상태, Cleared 번호, TransformChanged·batch의 teleport, 부모 이동 전파 → AllTransformsChanged와 teleport, 파괴의 Destroyed), 통지 중 해지된 구독자가 다시 불리지 않음·통지 중 추가는 다음부터, 통지 중 인스턴스 변경 Fatal(죽음 시험).
+8. 알림: 종류·순서(Added, 여럿 더하기의 인스턴스마다 통지, RemoveAt의 Removed + Relocated 여럿, RemoveAtSwap의 Removed + Relocated 하나, 끝 인스턴스 지우기는 Relocated 없음, 여럿 지우기의 지우기마다 묶음과 콜백 안 중간 상태, Cleared 번호, TransformChanged·batch의 teleport, 부모 이동 전파 → AllTransformsChanged와 teleport, 파괴의 Destroyed), 통지 중 해지된 구독자가 다시 불리지 않음·통지 중 추가는 다음부터, 콜백 안 컴포넌트 이동의 중첩 `AllTransformsChanged`, 0개 파괴의 `Destroyed(−1)`, 통지 중 인스턴스 변경과 `SetSupportRemoveAtSwap` Fatal(죽음 시험).
 9. 겹침 질의: 구·상자 world/local, 회전 + 비균일 scale 컴포넌트의 world 질의, 구 경계 접함과 1e-5 밖(허용 오차 안 — 겹침)·1e-3 밖(겹치지 않음), 상자 경계 접함, 로드 정보 없음 = 빈 결과, 음수 반지름·뒤집힌 상자·비유한 거부.
 10. 렌더·물리 상태를 만들지 않음(CM6a1 — 등록된 World에서 render 프리미티브·body 없음).

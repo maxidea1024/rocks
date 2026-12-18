@@ -141,8 +141,18 @@ bool R2SameClass(const detail::ScriptClassRecord& left,
         !R2SameBase(left, right) || !R2SameInit(left, right) || !R2SameEvents(left, right) ||
         left.owned.Size() != right.owned.Size() ||
         left.overrides.Size() != right.overrides.Size() ||
-        left.overridePlans.Size() != right.overridePlans.Size()) {
+        left.overridePlans.Size() != right.overridePlans.Size() ||
+        left.interfaces.Size() != right.interfaces.Size()) {
         return false;
+    }
+
+    // 타입 구현 표(45장 e-D7): interface 집합이 바뀌면 새 기록·새 타입 revision이다(배치 비교
+    // HasSameObjectLayout도 다르게 본다 — instance가 있으면 R3).
+    for (usize at = 0; at < left.interfaces.Size(); ++at) {
+        if (left.interfaces[at].interfaceType != right.interfaces[at].interfaceType ||
+            left.interfaces[at].flags != right.interfaces[at].flags) {
+            return false;
+        }
     }
 
     // 엔진 재정의 표(44장 d-D10): 같은 함수 순서면 같은 기록이다(계획은 엔진 schema와 서술자로
@@ -151,7 +161,8 @@ bool R2SameClass(const detail::ScriptClassRecord& left,
     // 기반이 바뀌면 파생은 따로 R2가 된다(baseChanged). Relink가 자기 항목을 Override 항목으로 찾아
     // body를 고친다.
     for (usize at = 0; at < left.overrides.Size(); ++at) {
-        if (left.overrides[at].function != right.overrides[at].function) {
+        if (left.overrides[at].function != right.overrides[at].function ||
+            left.overrides[at].kind != right.overrides[at].kind) {
             return false;
         }
     }
