@@ -36,7 +36,9 @@ ME1(4.1절)을 하위 단계 넷으로 나눈다. 단계마다 리뷰어 하나�
 | ME1a | 기반: DockManager 탭 줄 숨김(5.3절), 저장 전 hook 표(5.4절), 그래프 세션 닫기와 셸 소유(5.5·5.6절), 일반 에셋 만들기(5.8절 끝) | 각 기반의 시험(5.10절 ME1a) |
 | ME1b | 공개 에셋 편집기 host(5.7절): `RegisterAssetEditor`, 창 틀(메뉴 막대·툴바·내용·상태 표시줄), 창마다 서랍, Window 메뉴 탭 목록, 배치 저장, 일반 에셋 창을 기본 공장으로 옮김. 하위 단계 ME1b1–ME1b3(5.7절 끝). 스펙 먼저: Strata 20장 20.10절 10, 33장 STD150·33.10절 4·6(일반 창이 host로 옮겨감, 메뉴·툴바 생김), 25장(AssetEditor 메뉴 이름), 26장(Find in Asset Browser 명령). UI 툴킷 요청(5.9절) | 일반 에셋 창이 새 host로 열리고 메뉴·툴바·상태 표시줄이 보임(캡처 직접 확인), 셸 시험 통과 |
 | ME1c1 | `EditorMaterial` 모듈 뼈대(5.8절 ME1c 세부): `MutableRegistry()`, 셸 표 Material 줄 빼기·TerrainLayerInfo 줄, 종류·편집기·저장 전 hook 등록, 탭 셋·기본 배치, Graph·Details·Viewport 글, self-test 대상 옮김 | 머티리얼을 두 번 누르거나 Edit로 열면 머티리얼 창이 열림, 그래프 편집·undo 하나·Save |
-| ME1c2 | 명령 셋·Home, 툴바 묶음, 아이콘, 노드 색, 결과 노드 Warning, Viewport Info, 열기 실패 | EditorTests `MaterialEditor_*` 나머지, 캡처 |
+| ME1c2a | 명령 셋 `Strata.MaterialEditor`(Home·연결선 Curve·Line), 창 명령 목록, host `elementCommands`, 툴바 묶음 `MaterialTools`·`Graph`, 아이콘 SVG(5.8절 ME1c2 세부) | EditorTests `MaterialEditor_*`(5.10절 ME1c2a)·`AssetEditorHost_*` elementCommands, 캡처 툴바 직접 확인 |
+| ME1c2b | 노드 제목색(UE `GetNodeTitleColor` 규칙)·핀·연결선 색(`GraphVisualRegistry`), 캔버스 클립보드 | 시험·캡처 직접 확인 |
+| ME1c2c | 결과 노드 없음 Warning·Home 원점, Viewport Info, 열기 실패 시험, Details 분류 순서 | EditorTests `MaterialEditor_*` 나머지 |
 | ME1d | 새 머티리얼(MED13), `/Engine` 시험 머티리얼·텍스처 원본과 임포트, Strata self-test 캡처와 `/Game` 저장 왕복 | 4.1절 ME1 완료 기준 전부 |
 
 ### 5.3 DockManager 탭 줄 숨김(ME1a)
@@ -124,7 +126,7 @@ Result<ShellExtensionToken> ShellExtensions::RegisterAssetEditor(TypeId type, As
 - 메뉴 이름 둘(`AssetEditor.<name>.MainMenu`·`AssetEditor.<name>.ToolBar`)
 - 창 서비스 `AssetEditorWindow*`: 에셋 id, 창 닫기 요청
 
-**공장 결과 `AssetEditorContent`.** `element`(내용 — 툴바 줄과 상태 표시줄 사이), `commands`(공장이 만든 창 명령 목록 — 없어도 된다. host가 그 창 Application·메뉴·툴바 채우기 문맥에 단다 — 창에만 걸린다, 개정 5), `docks`(내용 안 독 영역 — 없으면 null), `release`, `lease`. `lease`는 host가 desc의 lease로 채운다(`MakeAssetDetails`와 같다). `docks`가 있으면 host가 Window 메뉴 탭 목록을 채우고 배치를 저장·복원한다.
+**공장 결과 `AssetEditorContent`.** `element`(내용 — 툴바 줄과 상태 표시줄 사이), `commands`(공장이 만든 창 명령 목록 — 없어도 된다. host가 그 창 Application·메뉴·툴바 채우기 문맥에 단다 — 창에만 걸린다, 개정 5), `elementCommands`(내용 안 요소의 명령 목록 — 없어도 된다. host가 메뉴·툴바 채우기 문맥에만 `commands` 뒤에 단다. 창 Application에는 달지 않는다 — 단축키는 그 요소가 초점일 때 요소가 처리한다, 개정 12 ME1c2a), `docks`(내용 안 독 영역 — 없으면 null), `release`, `lease`. `lease`는 host가 desc의 lease로 채운다(`MakeAssetDetails`와 같다). `docks`가 있으면 host가 Window 메뉴 탭 목록을 채우고 배치를 저장·복원한다.
 
 **창 틀.** 위에서 아래로 다음과 같다.
 1. 제목 막대 왼쪽 메뉴 막대(주 창 `ShellMenuBar`와 같은 부품 — 메뉴 `AssetEditor.<name>.MainMenu`).
@@ -236,7 +238,7 @@ ME1b3b — Window 메뉴 탭 목록·배치.
 1. 셸 종류 표 `ShellAssetKinds`에서 "Material" 줄을 빼고, 같은 표시 이름(Loc 키 `AssetKind.Material` 그대로)·아이콘·색·분류로 `AssetKinds().Register`한다(`open` 비움, `create` = 5.8절 끝 MED13).
 2. `RegisterAssetEditor(Material, {"MaterialEditor", make, 1000, 600, 1, lease})`.
 3. `RegisterAssetPreSave(Material, SyncReferences)` — `EditorDependencyOpener`로 `SyncMaterialReferences`를 부른다(의존 패키지는 열어 둔다 — 5.4절).
-4. 명령 셋 `MaterialEditor`(단축키 표 범주 "Material Editor"): Home(`MaterialEditorHomeCommand` — `RecenterEditor`, 결과 노드로, 없으면 원점·배율 유지. 기본 단축키 없음 — UE도 없다). Auto Arrange·연결선 모양은 GraphEditor 셋 명령을 툴바에 놓는다.
+4. 명령 셋 `Strata.MaterialEditor`(단축키 표 범주 "Material Editor"): Home(`MaterialEditorHomeCommand` — UE `CameraHome`·`RecenterEditor`, 결과 노드로, 없으면 원점·배율 유지. 기본 단축키 없음 — UE도 없다), 연결선 Curve·Line(라디오). Auto Arrange는 GraphEditor 셋 명령을 툴바에 놓는다(5.8절 ME1c2 세부).
 
 **노드 등록부.** 새로 짜지 않고 `MaterialCookCatalog`를 다시 쓴다(공용 유틸 중복 금지).
 - MaterialCook에 non-const 등록부 접근(`MutableRegistry()`)을 더한다(그래프 세션 결합이 `NodeTypeRegistry&`를 받는다). MaterialCook 소유 세션에 알린다.
@@ -252,7 +254,7 @@ ME1b3b — Window 메뉴 탭 목록·배치.
 - Viewport: 가운데 글 "Preview needs the editor viewport (ST9b) and the material preview session (MS5)."(Loc). 칸 폭에서 줄을 나누고(가운데 정렬) 빈 패널 안내 글처럼 흐린 색(`White25` — Reference Viewer 빈 글과 같음)이며, 칸 가장자리와는 테마 간격 `spacing.xLarge`만큼 띄운다. 탭을 처음 만들 때 Info 로그 한 줄이다(창마다 한 번 — ME1c2).
 
 **툴바.** `AssetEditor.MaterialEditor.ToolBar`에 묶음 순서대로 더한다(부모 `CommonActions` 묶음 뒤).
-- `Material`: Home
+- `MaterialTools`: Home(UE 묶음 이름 — MaterialEditor.cpp 2021행)
 - `Graph`: Auto Arrange, 연결선 모양 콤보(Curve·Line)
 - 아이콘은 `Engine/Content/Editor/Icons/MaterialEditor/`의 새 SVG(Home·AutoArrange·WireStyle)다.
 
@@ -262,8 +264,8 @@ ME1b3b — Window 메뉴 탭 목록·배치.
 1. **나눔.** ME1c1: MaterialCook `MutableRegistry()`, 셸 표에서 Material 줄 빼기·`TerrainLayerInfo` 줄 더하기, `EditorMaterial` 모듈(종류·편집기·저장 전 hook 등록, 창 내용 독 영역 세 탭, 기본 배치, Shutdown `CloseSessions`), Strata 타깃·EditorTests 등록, self-test 대상 옮김. ME1c2: 명령 셋과 Home, 툴바 묶음 `Material`·`Graph`, 아이콘 SVG, `GraphVisualRegistry` 색, 결과 노드 없음 Warning, Viewport Info, 열기 실패 시험.
 2. **Details.** 공장이 `ShellExtensions::MakeAssetDetails(args.details)`를 부른다(Inspector 공장 재사용 — 대상은 머티리얼 객체, 보기 상태 공유). 그 `release`는 편집기 내용 release가 부르고, 그 `lease`는 편집기 내용이 쥔다(Inspector 코드 보존).
 3. **Graph.** `MakeGraphBinding<Material, &Material::graph, &Material::layout>(catalog.MutableRegistry(), "graph", "layout", ids)` → `args.graphs->Open(document, object, binding)` → `GraphSessionModel::TryMake(…, *args.graphCommands, *args.details.commands, document)` → `GraphCanvas`(`SetModel`·`SetClipboard`·`SetCommands(Generic, GraphEditor, bindings)`). release는 `SetModel({})`·`SetClipboard({})`(갤러리 쪽과 같은 순서). 그래프 기반(`args.graphs`·`graphCommands`)이 null이면 NotReady(MED12).
-4. **Auto Arrange·연결선 모양(ME1c2).** 편집기 셋 `MaterialEditor`는 부모가 GraphEditor 셋이다 — 창 명령 목록(`AssetEditorContent::commands`)이 `GraphAutoArrangeCommand`를 Map한다(실행 = 캔버스 `AutoArrange`). 연결선 모양은 툴바 하위 메뉴 콤보(Curve·Line 라디오 동작 항목 — `SetWireShape`)다(UE도 연결선 모양은 명령이 아닌 설정).
-5. **Home(ME1c2).** 결과 노드 bounds 가운데로 보기를 옮기고 배율은 그대로다(`SetView`). 결과 노드가 없으면 원점이다.
+4. **Auto Arrange·연결선 모양(ME1c2).** 개정 12에서 바꿈 — 아래 ME1c2 세부 3·4.
+5. **Home(ME1c2).** 개정 12에서 바꿈 — 아래 ME1c2 세부 5.
 6. **셸 표.** "Material" 줄을 빼고(`EditorMaterial`이 같은 Loc 키·아이콘·색·분류로 등록), `TerrainLayerInfo` 줄을 더한다(Loc `AssetKind.TerrainLayerInfo` "Terrain Layer Info", 아이콘 `AssetBrowser/Landscape`, 색 AccentBlue, 분류 Misc — 지형 줄은 이것이 처음이다). 시험 `ShellAssetKinds_TableRowsAreDistinctAndNamed`에 Material 제외를 더한다.
 8. **Shutdown의 세션 닫기.** 공장 인자 `graphs`는 내용 release까지만 유효하고, 셸이 끝난 뒤(RunShell 지역인 `GraphEditing`이 부서진 뒤) 모듈 Shutdown이 온다. 그래서 `ShellExtensions::AttachGraphEditing(GraphEditing*)`·`Graphs()`를 둔다: 셸이 RunWindows에서 걸고 `Detach`가 비운다. 모듈 Shutdown은 편집기 등록을 놓은 뒤 `Graphs()`가 있으면 `CloseSessions(catalog.Registry())`(Busy면 Error 뒤 catalog를 부수지 않고 남긴다 — 5.5절 사용 예), 없으면 부르지 않는다(셸이 끝나 세션은 이미 없다). 창을 닫아도 세션은 남으므로(5.1절) 창 수로 판단하지 않는다.
 9. **복사·붙여넣기(ME1c2).** 캔버스 클립보드(`GraphCanvasClipboard` — `GraphTextContext`)는 ME1c2다. ME1c1 캔버스는 클립보드 없이 연다(캔버스가 Info로 알린다).
@@ -271,6 +273,42 @@ ME1b3b — Window 메뉴 탭 목록·배치.
 10. **엔진 머티리얼 노드 배치(ME1c1).** `M_DefaultSurface` 원본에는 노드 위치가 없어(모두 (0, 0)) 편집기에서 노드가 한자리에 겹친다. 원본 노드마다 `layout`(x, y)을 넣는다 — 결과 노드가 원점, 왼쪽에서 오른쪽으로 흐르고(UE 그래프 관례) 상수는 받는 핀 쪽(아래 핀이면 아래, 위 핀이면 위 — Lerp A·B의 두 Constant3는 위)이며, 노드 사이 세로 틈은 40단위 안팎이다. 같은 id로 다시 임포트한다(옛 패키지를 치우고 `asset-import /Engine/Materials/M_DefaultSurface <원본> --asset-id=740a1bef-… --project=<아무 프로젝트>` — MaterialSystem 11장 EC4b 절차). layout은 EditorOnly라 쿠킹 결과는 같다. 캔버스의 첫 전체 보기(FitAll)가 그래프 전체를 보인다.
 11. **공개 헤더·catalog 수명.** 편집기 이름·탭 id는 공개 `EditorMaterial/MaterialEditorIds.h`다(배치 파일·메뉴 이름이 가리키는 약속 — 다른 모듈이 툴바·메뉴에 더할 때 쓴다). 편집기 catalog는 allocator 직접 할당(사용자 deleter `MaterialEditorCatalogDeleter`)이라 세션을 닫지 못하면 소유를 놓아 남길 수 있다(세부 8 — 의도한 누수).
 12. **Details 분류 순서(ME1c2).** 머티리얼 Details 첫 분류가 "Post Process Material"이다(UE는 Physical Material·Material이 앞). Material에 `PrioritizeCategories`가 없으므로 Inspector 배치 우선순위·평탄 구조 범주 수집 중 어디서 순서가 바뀌는지 ME1c2에서 원인을 재고 UE 순서로 맞춘다.
+
+**ME1c2 세부(개정 12).** 코드 사실(2026-12-18):
+- `ui::CommandSet::Find`는 자기 셋만 본다(부모 셋은 보지 않는다). 그래서 편집기 셋으로 만든 창 명령 목록은 GraphEditor 셋의 `GraphAutoArrangeCommand`를 Map하지 못한다(InvalidArgument).
+- 캔버스는 자기 GraphEditor 목록(`GraphCanvas::GraphEditorCommands()` — 내부는 `SharedPtr<ui::CommandList>`)에 Auto Arrange(Shift+Q)를 이미 Map한다.
+- host는 메뉴 막대·툴바 채우기 문맥에 창 Generic·AssetEditor 목록과 `content.commands`를 단다. 메뉴 항목 `MenuAction`에는 창 문맥이 없다. 창마다 다른 동작은 명령 항목(창 명령 목록에서 찾음)이나 동적 묶음으로 한다.
+- `GraphCanvas::JumpToNode(node)`가 있다. 그 노드 하나를 선택하고, 측정 상자 가운데로 보기를 옮기며, 배율은 그대로다. 배치 전이면 다음 배치에서 옮긴다(UE `SGraphEditor::JumpToNode` — 선택 기본 true).
+- UE 머티리얼 툴바 묶음은 `MaterialTools`(Apply·Find·Home·Hierarchy·Live Update)와 `Graph`(Clean Graph·Preview State·Hide Unrelated)다(MaterialEditor.cpp 2021·2063행). Home 아이콘은 `Starship/Common/Home`이다.
+- 결과 노드 종류 이름은 `MaterialOutputNodeTypeName`("Material.Output" — MaterialSchema `MaterialGraphTypes.h`)이다.
+
+1. **나눔.**
+   - ME1c2a: 명령 셋과 Home·연결선 명령, 창 명령 목록, host `elementCommands`, 툴바 묶음, 아이콘.
+   - ME1c2b: 노드 제목색(UE `UMaterialGraphNode::GetNodeTitleColor` 규칙을 Rocks 노드 종류로 옮긴 표)·핀·연결선 색(`GraphVisualRegistry`), 캔버스 클립보드.
+   - ME1c2c: 결과 노드 없음 Warning과 Home 원점 시험(결과 노드 없는 시험 그래프가 같이 필요하다), Viewport Info, 열기 실패 시험, Details 분류 순서.
+2. **명령 셋.** 이름은 `Strata.MaterialEditor`이고 id 영역은 "STRAMTED"다. 부모는 GraphEditor 셋이며(단축키 겹침 검사 범위), 범주는 "Material Editor"다.
+   - Home(`MaterialEditorHomeCommand` — UE `CameraHome` "Home"·"Goes home on the canvas.", 단축키 없음).
+   - Curve(`MaterialEditorCurveWiresCommand` — "Curve"·"Draws wires as curves.")와 Line(`MaterialEditorLineWiresCommand` — "Line"·"Draws wires as straight lines with rounded corners."). 둘 다 단축키가 없다.
+   - 모듈 Startup이 정의하고 등록한다(GraphView 모듈과 같은 모양 — 다시 시작하면 같은 정의). Shutdown은 토큰을 놓고 부모를 끊는다.
+   - GraphEditor 셋이 없으면 Warning을 남기고 부모 없이 등록한다. 창은 그 셋이 없으면 NotReady로 열지 않는다(5.8절 ME1c 세부 3).
+   - id·셋 이름은 공개 `MaterialEditorIds.h`에 둔다(다른 모듈이 같은 명령을 메뉴에 놓을 때 쓴다).
+3. **창 명령 목록.** `CommandList(편집기 셋, args.bindings)`에 Home·Curve·Line을 Map해 `AssetEditorContent::commands`로 돌려준다.
+   - canExecute는 셋 모두 캔버스에 모델이 있을 때다. release가 모델을 떼므로 release 뒤에는 거짓이다(`AssetEditorContent` 계약).
+   - Curve·Line의 isChecked는 캔버스의 지금 모양이다. 그래서 메뉴는 라디오 항목, 툴바는 토글로 보인다.
+4. **host `elementCommands`.** `AssetEditorContent`에 `SharedPtr<ui::CommandList> elementCommands`를 더한다.
+   - host는 이 목록을 메뉴 막대·툴바 채우기 문맥에 `commands` 뒤에 단다. 창 Application에는 달지 않는다. 단축키는 그 요소가 키 초점일 때 요소가 처리한다(캔버스 `OnKeyEvent`). 창에도 달면 같은 키가 두 번 처리된다.
+   - 머티리얼 창은 캔버스 GraphEditor 목록을 준다. `GraphCanvas`에 `GraphEditorCommandList()`(그 `SharedPtr` — 다음 `SetCommands`까지 그 목록)를 더한다.
+   - 툴바 Auto Arrange는 명령 항목(`GraphAutoArrangeCommand`)이고, 이 목록에서 찾는다. 실행은 캔버스 `AutoArrange`(편집 하나)다.
+   - release 뒤에는 캔버스 명령의 canExecute가 모델 없음으로 거짓이다.
+5. **Home.** 캔버스 그래프에서 종류가 `MaterialOutputNodeTypeName`인 첫 노드를 찾아 `JumpToNode`한다. UE `RecenterEditor`와 같이 그 노드 하나를 선택하고 가운데에 두며, 배율은 그대로다.
+   - 결과 노드가 없으면 보기 가운데를 그래프 원점으로 옮기고 배율은 그대로다(UE `SetViewLocation(Zero, CurrZoomLevel)` — 선택은 그대로). 캔버스 크기가 0(배치 전)이면 보기를 바꾸지 않고 Warning이다.
+   - 모델을 읽지 못하면 Warning이고 보기는 그대로다.
+6. **연결선 모양 수명.** 창마다 따로이고 기본은 Curve(캔버스 기본)다. 저장하지 않는다. 편집기 사용자 설정은 뒤 단계다(UE는 Graph Editor 설정).
+7. **툴바.** `AssetEditor.MaterialEditor.ToolBar`에 묶음 둘을 더한다. 메뉴 소유자는 모듈이 만들고(등록 lease) Release에서 놓는다.
+   - `MaterialTools`: Home(명령 항목, 아이콘 `MaterialEditor/Home`).
+   - `Graph`: Auto Arrange(명령 항목, 아이콘 `MaterialEditor/AutoArrange`), 연결선 콤보.
+   - 연결선 콤보는 하위 메뉴 항목 "Wires"다(아이콘 `MaterialEditor/WireStyle`, 툴팁 "Choose how wires are drawn"). 하위 메뉴 `AssetEditor.MaterialEditor.ToolBar.Wires`의 묶음 `WireShape`에 Curve·Line 명령 항목(라디오)을 둔다.
+8. **아이콘.** `Engine/Content/Editor/Icons/MaterialEditor/`에 Home·AutoArrange·WireStyle SVG를 둔다. 16×16, 흰 선 1단위, 끝과 꺾임은 둥글게 한다(기존 툴바 아이콘과 같은 규칙). 캡처로 직접 확인한다.
 
 **새 머티리얼(ME1d — MED13).**
 - 일반 만들기(ME1a): EditorBackend `EditorAssetSession::CreateAsset(StringView path, TypeId type, const AssetCreateInitializer& init, AssetOperationReport& report) → Result<void>`. `CreateLevel`의 단계를 일반화한다: 이름 규칙 검사(같은 이름이면 복제 이름 규칙) → 패키지 쓰기 시작 → 대표 객체 생성 → `init`이 내용을 채움 → 바로 저장 → 닫기. 실패하면 만들기를 되돌린다(파일·색인에 남지 않는다). `CreateLevel`은 이 함수 위에 다시 쓴다(동작 같음).
@@ -348,6 +386,15 @@ ME1b3b — Window 메뉴 탭 목록·배치.
 - 열기 실패(로그·창 없음), 그래프 기반 null이면 NotReady
 - 결과 노드 없음 Warning
 - Viewport Info 로그가 창마다 한 번
+
+**ME1c2a(EditorTests `MaterialEditor_*`·`AssetEditorHost_*`).**
+- 명령 셋: 이름·부모(GraphEditor)·명령 셋(Home·Curve·Line)과 단축키 없음, Release 뒤 셋이 등록부에서 빠짐
+- 툴바 순서: `CommonActions`(Save·Browse) → `MaterialTools`(Home) → `Graph`(Auto Arrange·Wires), Wires 하위 메뉴의 Curve·Line
+- Home: 결과 노드 하나만 선택되고 그 가운데가 보기 가운데, 배율 같음
+- Curve·Line 실행이 캔버스 모양을 바꾸고 isChecked가 따라감
+- 툴바 Auto Arrange가 캔버스 목록으로 실행됨(undo 하나)
+- release 뒤 Home·Curve·Line·Auto Arrange canExecute 거짓
+- host: `elementCommands`가 메뉴·툴바 채우기 문맥에 달리고 창 Application에는 달리지 않음(그 목록 단축키가 창에서 처리되지 않음)
 
 **self-test 대상 옮김(ME1c).** ME1c 뒤에는 `M_DefaultSurface`를 열면 머티리얼 창이 열린다.
 - `CheckAssetWindows`(`AssetProperties.ppm`): 일반 창(기본 공장) 검사 대상을 `/Engine/Terrain/HoleLayer`(편집기 없는 형식)로 바꾼다. 그 형식에 편집기가 생기면 그 단계가 대상을 다시 고른다.
