@@ -74,7 +74,8 @@ struct EditorLevelSessionConfig {
     TypeRegistry* types = nullptr;
     // 편집 World 문맥이다(살아 있는 다른 World와 겹치지 않는다).
     ContextId worldContext = EditorLevelWorldContext;
-    // 편집 World의 시간 단계다(기본값 — 편집 World는 viewport가 Tick한다, ST9b).
+    // 편집 World의 시간 단계다(기본값 — 편집 World 시계는 흐르지 않는다, viewport 전용 Tick은 뒤 —
+    // Docs/Design/RocksStrata 37.7절 2).
     TimeStepPolicy timeStep{};
     // 선택 — 편집 World 객체 Registry의 이름 pool이다(에셋 세션과 같은 pool — 셸은 타입 세션
     // pool, Docs/Design/RocksStrata 40.5절 3). 없으면 pool 없는 Registry라 이름으로 찾는

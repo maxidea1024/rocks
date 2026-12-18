@@ -601,12 +601,6 @@
     "Shell.Panel.ToolParts.PageFailed": {
       "source": "The page could not be built."
     },
-    "Shell.Panel.Viewport.Hint": {
-      "source": "The level viewport will appear here."
-    },
-    "Shell.Panel.Viewport.Name": {
-      "source": "Viewport 1"
-    },
     "Shell.Progress.Dismiss": {
       "source": "Dismiss"
     },

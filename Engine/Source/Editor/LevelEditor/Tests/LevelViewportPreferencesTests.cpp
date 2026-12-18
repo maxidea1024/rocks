@@ -1,0 +1,242 @@
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "../Private/Viewport/LevelViewportPreferences.h"
+
+#include <Config/ConfigContext.h>
+#include <Config/UserConfig.h>
+#include <Core/Containers/Array.h>
+#include <Core/FileRead.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Text/NamePool.h>
+#include <Core/Text/StringBuilder.h>
+#include <LevelEditor/LevelEditor.module.generated.h>
+#include <LevelEditor/LevelViewportUserSettings.generated.h>
+#include <Object/ModuleRegistration.h>
+#include <Object/ObjectRegistry.h>
+#include <Object/TypeRegistry.h>
+#include <Platform/File.h>
+#include <Platform/Process.h>
+#include <TestSupport/Test.h>
+#include <stdio.h>
+
+// 레벨 viewport 사용자 설정 시험이다(Docs/Design/RocksStrata 37.12절 7 — STD203, Placement 시험
+// 꼴): 붙지 않으면 자기 값(viewport마다·빈 key 거부), 붙으면 사용자 층에 써서 Editor 파일로 저장,
+// 저장 파일을 새 문맥이 읽어 되살림, 다른 viewport를 써도 앞 viewport 값이 남음, 놓으면 마지막
+// 값을 자기 값으로, 사용자 층 없으면 메모리 값, 등록 없는 문맥 NotFound.
+namespace level_viewport_preferences_tests_file {
+
+using namespace rocks;
+using editor::LevelViewportDefaultKey;
+using editor::LevelViewportPreferences;
+using editor::LevelViewportUserSettings;
+
+namespace {
+
+// 시험 프로젝트 이름이다(사용자 층 폴더 `<User>/<이름>/Config`).
+constexpr StringView ViewportPrefsProjectName = "Game";
+// 둘째 viewport 키다(배치 분할 — 앞 viewport 값을 덮지 않는지 본다).
+constexpr StringView ViewportPrefsSecondKey = "LevelViewport1";
+// 시험 파일 읽기 상한이다.
+constexpr uint64 ViewportPrefsFileBytes = uint64{1} << 20;
+// 시험 Registry 식별자다.
+constexpr uint32 ViewportPrefsRegistryTag = 0x4C565054;
+
+RegistryOptions ViewportPrefsRegistryOptions(NamePool& pool) noexcept {
+    RegistryOptions options;
+    options.names = &pool;
+    return options;
+}
+
+// 시험 문맥이다(현재 폴더 아래 `rocks-viewport-preferences-<tag>-<pid>`에 엔진·프로젝트·사용자
+// 폴더를 두고 끝나면 지운다). registerSettings면 LevelViewportUserSettings를 등록한다. 소멸 순서:
+// 문맥 → Registry → 등록 → pool → 형식.
+struct ViewportPrefsFixture {
+    // withUser가 거짓이면 사용자 층 폴더가 없다(봉인·프로젝트 없음과 같은 Unsupported).
+    ViewportPrefsFixture(const char* tag, bool registerSettings, bool withUser = true) noexcept
+        : types(allocator), registration(types, allocator), names(allocator),
+          objects(allocator, types, {ViewportPrefsRegistryTag, 1},
+                  ViewportPrefsRegistryOptions(names)),
+          engine(allocator), project(allocator), user(allocator) {
+        const int count = snprintf(root, sizeof(root), "rocks-viewport-preferences-%s-%u", tag,
+                                   static_cast<unsigned>(platform::CurrentProcessId()));
+        rootBytes = count > 0 ? static_cast<usize>(count) : 0;
+        made = rootBytes != 0 && rootBytes < sizeof(root) &&
+               platform::MakeDirectoryTree(platform::PhysicalFileSystem(), root, rootBytes);
+        REQUIRE(made);
+        REQUIRE(engine.TryAppendFormat("{}/Engine", Root()));
+        REQUIRE(project.TryAppendFormat("{}/Game", Root()));
+        REQUIRE(user.TryAppendFormat("{}/User", Root()));
+
+        REQUIRE(names.Initialize());
+        REQUIRE(generated::LevelEditor::RegisterModuleTypes(registration));
+        config::ConfigContextOptions options;
+        options.mode = config::ConfigMode::Standard;
+        options.engineDir = engine.View();
+        options.projectDir = project.View();
+        options.projectName = ViewportPrefsProjectName;
+        options.userDataDir = withUser ? user.View() : StringView();
+        auto context =
+            UniquePtr<config::ConfigContext>::TryMake(allocator, allocator, objects, options);
+        REQUIRE(context);
+        config = Move(context.Value());
+        REQUIRE(config->Initialize());
+        if (registerSettings) {
+            REQUIRE(config->RegisterSettings<LevelViewportUserSettings>());
+        }
+
+        REQUIRE(config->Sync());
+    }
+
+    ~ViewportPrefsFixture() noexcept {
+        config = nullptr;
+        REQUIRE(objects.Shutdown(objects.OwnerAccess()));
+        CHECK(registration.Unregister());
+        CHECK(names.Shutdown());
+        CHECK(types.Shutdown());
+        if (made) {
+            CHECK(platform::DeleteDirectoryTree(platform::PhysicalFileSystem(), root, rootBytes));
+        }
+    }
+
+    StringView Root() const noexcept {
+        return StringView(root, rootBytes);
+    }
+
+    // 사용자 층 Editor 파일 글자다(없으면 빈 글자, existed는 거짓).
+    String UserEditorFile(bool& existed) noexcept {
+        StringBuilder<> path(allocator);
+        String text(allocator);
+        Array<uint8> bytes(allocator);
+        existed = false;
+        if (!path.TryAppendFormat("{}/{}/Config/Editor.json", user.View(),
+                                  ViewportPrefsProjectName) ||
+            !ReadWholeFile(platform::PhysicalFileSystem(), path.View(), ViewportPrefsFileBytes,
+                           bytes, existed)) {
+            return text;
+        }
+
+        CHECK(
+            text.TryAssign(StringView(reinterpret_cast<const char*>(bytes.Data()), bytes.Size())));
+        return text;
+    }
+
+    SystemAllocator allocator;
+    TypeRegistry types;
+    ModuleRegistration registration;
+    NamePool names;
+    ObjectRegistry objects;
+    char root[96] = {};
+    usize rootBytes = 0;
+    bool made = false;
+    StringBuilder<> engine;
+    StringBuilder<> project;
+    StringBuilder<> user;
+    UniquePtr<config::ConfigContext> config;
+};
+
+// key viewport의 저장된 Realtime이 expected인지다(값이 없으면 거짓).
+bool RealtimeIs(const LevelViewportPreferences& preferences, StringView key,
+                bool expected) noexcept {
+    const Optional<bool> value = preferences.Realtime(key);
+    return value.HasValue() && value.Value() == expected;
+}
+
+} // namespace
+
+TEST(LevelViewportPreferences_DetachedKeepsOwnValue) {
+    SystemAllocator allocator;
+    LevelViewportPreferences preferences(allocator);
+    CHECK(!preferences.IsAttached());
+    // 저장값이 없으면 비어 있다(패널이 원근·원격 세션으로 정한다).
+    CHECK(!preferences.Realtime(LevelViewportDefaultKey).HasValue());
+    REQUIRE(preferences.SetRealtime(LevelViewportDefaultKey, false));
+    CHECK(RealtimeIs(preferences, LevelViewportDefaultKey, false));
+    REQUIRE(preferences.SetRealtime(ViewportPrefsSecondKey, true));
+    CHECK(RealtimeIs(preferences, ViewportPrefsSecondKey, true));
+    CHECK(RealtimeIs(preferences, LevelViewportDefaultKey, false));
+    REQUIRE(preferences.SetRealtime(LevelViewportDefaultKey, true));
+    CHECK(RealtimeIs(preferences, LevelViewportDefaultKey, true));
+    CHECK(preferences.Values().viewports.Size() == 2);
+
+    auto empty = preferences.SetRealtime({}, true);
+    REQUIRE(!empty);
+    CHECK(empty.Error() == ErrorCode::InvalidArgument);
+}
+
+TEST(LevelViewportPreferences_AttachedWritesUserLayerAndReloads) {
+    ViewportPrefsFixture fixture("write", true);
+    LevelViewportPreferences preferences(fixture.allocator);
+    REQUIRE(preferences.Attach(*fixture.config, platform::PhysicalFileSystem()));
+    CHECK(preferences.IsAttached());
+    CHECK(!preferences.Realtime(LevelViewportDefaultKey).HasValue());
+
+    // 쓰기는 config 값을 바꾸고 사용자 파일에 저장한다.
+    REQUIRE(preferences.SetRealtime(LevelViewportDefaultKey, false));
+    const editor::LevelViewportInstanceSettings* written =
+        fixture.config->Get<LevelViewportUserSettings>().viewports.Find(LevelViewportDefaultKey);
+    REQUIRE(written != nullptr);
+    CHECK(!written->realtime);
+    bool existed = false;
+    const String saved = fixture.UserEditorFile(existed);
+    CHECK(existed);
+    CHECK(saved.View().Contains("\"LevelViewport\""));
+    CHECK(saved.View().Contains("\"viewports\""));
+    CHECK(saved.View().Contains("\"LevelViewport0\""));
+    CHECK(saved.View().Contains("\"realtime\""));
+
+    // 다른 viewport를 써도 앞 viewport 값이 남는다(입력은 지금 viewport 값 전부다).
+    REQUIRE(preferences.SetRealtime(ViewportPrefsSecondKey, true));
+    CHECK(RealtimeIs(preferences, LevelViewportDefaultKey, false));
+    CHECK(RealtimeIs(preferences, ViewportPrefsSecondKey, true));
+    const String both = fixture.UserEditorFile(existed);
+    CHECK(existed);
+    CHECK(both.View().Contains("\"LevelViewport0\""));
+    CHECK(both.View().Contains("\"LevelViewport1\""));
+
+    // 저장한 파일을 새 문맥이 읽으면 값이 되살아난다(설정 왕복).
+    {
+        ViewportPrefsFixture reload("reload", true);
+        REQUIRE(config::AddUserFileText(*reload.config, config::UserChangeTag, "Editor", "<saved>",
+                                        both.View()));
+        REQUIRE(reload.config->Sync());
+        LevelViewportPreferences reloaded(reload.allocator);
+        REQUIRE(reloaded.Attach(*reload.config, platform::PhysicalFileSystem()));
+        CHECK(RealtimeIs(reloaded, LevelViewportDefaultKey, false));
+        CHECK(RealtimeIs(reloaded, ViewportPrefsSecondKey, true));
+        reloaded.Release();
+    }
+
+    // 놓으면 마지막 config 값을 자기 값으로 둔다.
+    preferences.Release();
+    CHECK(!preferences.IsAttached());
+    CHECK(RealtimeIs(preferences, LevelViewportDefaultKey, false));
+    CHECK(RealtimeIs(preferences, ViewportPrefsSecondKey, true));
+}
+
+TEST(LevelViewportPreferences_NoUserFolderKeepsMemoryValue) {
+    ViewportPrefsFixture fixture("nouser", true, false);
+    LevelViewportPreferences preferences(fixture.allocator);
+    REQUIRE(preferences.Attach(*fixture.config, platform::PhysicalFileSystem()));
+    // 저장할 곳이 없으면 메모리 값만 두고 성공이다(Info 한 번).
+    REQUIRE(preferences.SetRealtime(LevelViewportDefaultKey, false));
+    CHECK(RealtimeIs(preferences, LevelViewportDefaultKey, false));
+    REQUIRE(preferences.SetRealtime(LevelViewportDefaultKey, true));
+    CHECK(RealtimeIs(preferences, LevelViewportDefaultKey, true));
+    preferences.Release();
+}
+
+TEST(LevelViewportPreferences_AttachNeedsRegisteredSettings) {
+    ViewportPrefsFixture fixture("unregistered", false);
+    LevelViewportPreferences preferences(fixture.allocator);
+    auto attached = preferences.Attach(*fixture.config, platform::PhysicalFileSystem());
+    REQUIRE(!attached);
+    CHECK(attached.Error() == ErrorCode::NotFound);
+    CHECK(!preferences.IsAttached());
+    REQUIRE(preferences.SetRealtime(LevelViewportDefaultKey, false));
+    CHECK(RealtimeIs(preferences, LevelViewportDefaultKey, false));
+}
+
+} // namespace level_viewport_preferences_tests_file
+
+#endif

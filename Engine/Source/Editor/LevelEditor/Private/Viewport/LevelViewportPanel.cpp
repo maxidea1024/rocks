@@ -1,0 +1,467 @@
+#include "LevelViewportPanel.h"
+
+#include "../LevelEditorLog.h"
+#include "LevelViewportFocus.h"
+#include "LevelViewportPreferences.h"
+#include "LevelViewportToolbar.h"
+#include "LevelViewportTracker.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <EditorBackend/Selection/SelectionSet.h>
+#include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <EditorBackend/WorldEditing/WorldDocument.h>
+#include <EditorFramework/Commands/EditorCommands.h>
+#include <EditorFramework/Commands/GenericCommandIds.h>
+#include <EditorFramework/Menus/MenuRegistry.h>
+#include <EditorFramework/Menus/ShellMenuToolBar.h>
+#include <EditorFramework/Rendering/SceneViewRegistry.h>
+#include <EditorFramework/Rendering/ShellSceneRendering.h>
+#include <EditorFramework/Shell/ShellTryoutState.h>
+#include <EditorViewport/EditorViewportCommands.h>
+#include <Platform/File.h>
+#include <PlatformWindow/RemoteSession.h>
+#include <UiCore/Styles/CoreStyles.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Application/Commands.h>
+#include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Text/PlainLabel.h>
+#include <UiFramework/Text/TextLabel.h>
+
+namespace rocks::editor {
+
+namespace {
+
+// viewport 칸 가운데 안내 글이다(37.12절 5).
+constexpr TextLiteral LevelViewportNoLevelHint =
+    Loc("LevelEditor.Viewport.NoLevel", "Open a level to view it here.");
+// 장면 연결이 없을 때다(STD193 — 편집기 에셋 소스가 있어야 장면을 그린다).
+constexpr TextLiteral LevelViewportNoSceneHint =
+    Loc("LevelEditor.Viewport.NoScene", "Scene rendering needs the editor asset source");
+
+// 왼쪽 위 원점 배치 변환이다(x, y만큼 옮긴다).
+ui::AffineTransform2D LevelViewportOffset(float x, float y) noexcept {
+    return {1, 0, 0, 1, x, y};
+}
+
+} // namespace
+
+LevelViewportPanel::LevelViewportPanel(Allocator& allocator, EditorLevelSession& session,
+                                       SharedPtr<ui::TextShaper> shaper,
+                                       const LevelViewportPanelArgs& args) noexcept
+    : Element(allocator), allocator_(allocator), session_(session), shaper_(Move(shaper)),
+      args_(args), toolbarContext_{this} {
+    views_ = args_.views != nullptr ? args_.views
+                                    : (args_.scenes != nullptr ? &args_.scenes->Views() : nullptr);
+}
+
+LevelViewportPanel::~LevelViewportPanel() noexcept {
+    // 37.12절 5 순서: 관찰자 해제 → view 토큰 → 툴바 → 요소.
+    if (listening_) {
+        session_.RemoveListener(*this);
+    }
+
+    registration_.Reset();
+    toolBar_.Reset();
+    if (viewport_) {
+        // 요소는 트리가 더 쥘 수 있다 — 이 패널을 가리키는 처리기를 먼저 푼다.
+        viewport_->SetOnRealtimeChanged({});
+        viewport_->SetOnViewChanged({});
+    }
+
+    if (tracked_) {
+        args_.tracker->Remove(*this);
+    }
+
+    if (preferencesAttached_) {
+        args_.preferences->Release();
+    }
+}
+
+Result<void> LevelViewportPanel::Initialize() noexcept {
+    if (initialized_) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    if (!shaper_) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto viewport = SharedPtr<EditorViewportView>::TryMake(allocator_, allocator_, args_.scenes,
+                                                           EditorViewportType::Perspective);
+    auto host = SharedPtr<ui::Overlay>::TryMake(allocator_, allocator_);
+    auto hint =
+        ui::MakePlainLabel(allocator_, shaper_, Text(LevelViewportNoLevelHint), ui::NormalFontSize);
+    if (!viewport || !host) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    if (!hint) {
+        return Result<void>::Failure(hint.Error());
+    }
+
+    viewport_ = Move(viewport.Value());
+    toolBarHost_ = Move(host.Value());
+    hint_ = Move(hint.Value());
+    hint_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
+    hint_->SetVisibility(ui::Visibility::Collapsed);
+
+    // Realtime 초깃값은 처리기를 달기 전에 둔다(시작 값을 다시 저장하지 않는다 — STD197·STD203).
+    if (args_.preferences != nullptr && args_.settings != nullptr) {
+        // 붙지 못하면 LevelViewportPreferences가 알리고 메모리 값만 쓴다.
+        preferencesAttached_ =
+            args_.preferences->Attach(*args_.settings, platform::PhysicalFileSystem()).IsOk();
+    }
+
+    const Optional<bool> saved = args_.preferences != nullptr
+                                     ? args_.preferences->Realtime(LevelViewportDefaultKey)
+                                     : Optional<bool>();
+    viewport_->SetRealtime(saved.HasValue() ? saved.Value()
+                                            : viewport_->Navigation().Camera().IsPerspective() &&
+                                                  !platform::IsRemoteSession());
+    LevelViewportPanel* self = this;
+    viewport_->SetOnRealtimeChanged(EditorViewportView::RealtimeChangedHandler::CreateLambda(
+        [self](bool realtime) noexcept { self->SaveRealtime(realtime); }));
+    viewport_->SetOnViewChanged(EditorViewportView::ViewChangedHandler::CreateLambda(
+        [self]() noexcept { self->OnViewChanged(); }));
+
+    Result<void> built = BuildCommands();
+    if (built) {
+        built = TryAddChild(viewport_);
+    }
+
+    if (built) {
+        built = TryAddChild(hint_);
+    }
+
+    if (built) {
+        built = TryAddChild(toolBarHost_);
+    }
+
+    if (built) {
+        built = session_.AddListener(*this);
+        listening_ = built.IsOk();
+    }
+
+    if (built && args_.tracker != nullptr) {
+        built = args_.tracker->Add(*this);
+        tracked_ = built.IsOk();
+    }
+
+    if (!built) {
+        return built;
+    }
+
+    initialized_ = true;
+    ConnectView();
+    UpdateHint();
+    return Result<void>::Success();
+}
+
+Text LevelViewportPanel::HintText() const noexcept {
+    return hintShown_ != nullptr ? Text(*hintShown_) : Text();
+}
+
+void LevelViewportPanel::FrameSelection() noexcept {
+    World* world = session_.GetWorld();
+    WorldDocument* document = session_.Document();
+    if (world == nullptr || document == nullptr) {
+        return;
+    }
+
+    auto box = LevelSelectionFocusBox(*world, document->Selection().Elements(), allocator_);
+    if (!box) {
+        Log::Warning(LogLevelEditor, "The selection bounds could not be read ({Error})",
+                     ErrorCodeName(box.Error()));
+        return;
+    }
+
+    // 맞출 것이 없으면 아무 일도 하지 않는다(UE MoveViewportCamerasToActor 빈 상자).
+    if (!box.Value().HasValue()) {
+        return;
+    }
+
+    const Box<double>& bounds = box.Value().Value();
+    if (auto framed = viewport_->FrameBox(bounds.Center(), bounds.HalfExtents()); !framed) {
+        Log::Warning(LogLevelEditor, "The viewport could not frame the selection ({Error})",
+                     ErrorCodeName(framed.Error()));
+    }
+}
+
+bool LevelViewportPanel::CanFrameSelection() const noexcept {
+    const WorldDocument* document = session_.Document();
+    return session_.IsOpen() && document != nullptr && document->Selection().Count() > 0;
+}
+
+Vec2 LevelViewportPanel::ComputeDesiredSize(float) const noexcept {
+    // 독 칸이 크기를 정한다(viewport는 바라는 크기가 없다 — UE SViewport 기본).
+    return toolBarHost_ ? Vec2{0.0f, toolBarHost_->GetDesiredSize().y} : Vec2{};
+}
+
+Result<void> LevelViewportPanel::Arrange(const ui::Geometry& geometry) noexcept {
+    SetGeometry(geometry);
+    if (!initialized_) {
+        return Result<void>::Success();
+    }
+
+    // 툴바는 창에 붙은 뒤 짓는다(Application이 다시 짓기 타이머를 쥔다).
+    if (!toolBarTried_) {
+        BuildToolBar();
+    }
+
+    // 장면 연결은 서비스가 정한다(ST9b4) — 배치마다 안내 글을 맞춘다.
+    UpdateHint();
+    const float width = geometry.size.x;
+    const float bar = toolBarHost_->GetDesiredSize().y < geometry.size.y
+                          ? toolBarHost_->GetDesiredSize().y
+                          : geometry.size.y;
+    const float below = geometry.size.y - bar;
+    // 세로 상자다(UE SEditorViewport 새 툴바 — 툴바 줄 + viewport 칸).
+    Result<void> arranged = toolBarHost_->ArrangeIfNeeded(
+        geometry.MakeChild({width, bar}, LevelViewportOffset(0, 0), {}, {}));
+    if (arranged) {
+        arranged = viewport_->ArrangeIfNeeded(
+            geometry.MakeChild({width, below}, LevelViewportOffset(0, bar), {}, {}));
+    }
+
+    if (arranged && hint_->GetVisibility() != ui::Visibility::Collapsed) {
+        const Vec2 size = hint_->GetDesiredSize();
+        arranged = hint_->ArrangeIfNeeded(geometry.MakeChild(
+            size, LevelViewportOffset((width - size.x) * 0.5f, bar + (below - size.y) * 0.5f), {},
+            {}));
+    }
+
+    return arranged;
+}
+
+ui::KeyReply LevelViewportPanel::OnKeyEvent(const ui::KeyEvent& key) noexcept {
+    // viewport 요소가 먼저 받는다(비행 키). 받지 않은 키가 목록으로 간다(UE SEditorViewport
+    // OnKeyDown ProcessCommandBindings — Outliner와 같은 꼴, Tryout 키는 창 목록에 양보한다).
+    if (key.input.type == input::InputEventType::KeyDown && commands_ &&
+        !YieldsToTryout(key.chord) && commands_->Process(key.chord, key.input.repeat)) {
+        return ui::KeyReply::Handled();
+    }
+
+    return Element::OnKeyEvent(key);
+}
+
+ui::PointerReply LevelViewportPanel::OnPreviewPointerDown(const ui::PointerEvent& event) noexcept {
+    if (tracked_) {
+        args_.tracker->SetCurrent(*this);
+    }
+
+    return Element::OnPreviewPointerDown(event);
+}
+
+void LevelViewportPanel::OnLevelChanged(EditorLevelSession&) noexcept {
+    // 새 World로 다시 건다(STD200 — 앞 World는 이미 닫혔다, 등록부는 World를 역참조하지 않는다).
+    ConnectView();
+    UpdateHint();
+    if (toolBar_) {
+        // Frame Selected 켜짐이 바뀐다.
+        toolBar_->RequestRebuild();
+    }
+}
+
+bool LevelViewportPanel::FillSceneView(render::ViewDesc& view, render::ViewId id) noexcept {
+    return viewport_->FillView(view, id, true);
+}
+
+void LevelViewportPanel::OnSceneViewDrawn() noexcept {
+    viewport_->NotifySceneFrame();
+}
+
+Result<void> LevelViewportPanel::BuildCommands() noexcept {
+    const ui::CommandSet* set =
+        args_.commands != nullptr ? args_.commands->FindSet(EditorViewportCommandSetName) : nullptr;
+    if (set == nullptr) {
+        // 목록 없이 간다 — 보기 종류·보기 모드 키와 툴바 명령 항목이 빠진다.
+        Log::Warning(LogLevelEditor,
+                     "The level viewport has no {Set} command set; its shortcuts and tool bar "
+                     "commands are unavailable",
+                     EditorViewportCommandSetName);
+        return Result<void>::Success();
+    }
+
+    auto list = SharedPtr<ui::CommandList>::TryMake(allocator_, allocator_, *set,
+                                                    args_.commands->Bindings());
+    if (!list) {
+        return Result<void>::Failure(list.Error());
+    }
+
+    LevelViewportPanel* self = this;
+    Result<void> mapped = Result<void>::Success();
+    for (const EditorViewportTypeCommand& command : EditorViewportTypeCommands) {
+        const EditorViewportType type = command.type;
+        mapped = list.Value()->Map(
+            command.id, {.execute = Delegate<void()>::CreateLambda(
+                             [self, type]() noexcept { self->viewport_->SetViewportType(type); }),
+                         .isChecked = Delegate<bool()>::CreateLambda([self, type]() noexcept {
+                             return self->viewport_->ViewportType() == type;
+                         })});
+        if (!mapped) {
+            return mapped;
+        }
+    }
+
+    for (const EditorViewportViewModeCommand& command : EditorViewportViewModeCommands) {
+        const render::RenderViewMode mode = command.mode;
+        mapped = list.Value()->Map(
+            command.id, {.execute = Delegate<void()>::CreateLambda([self, mode]() noexcept {
+                             if (auto set = self->viewport_->SetViewMode(mode); !set) {
+                                 Log::Warning(LogLevelEditor,
+                                              "The view mode could not be changed ({Error})",
+                                              ErrorCodeName(set.Error()));
+                             }
+                         }),
+                         .isChecked = Delegate<bool()>::CreateLambda([self, mode]() noexcept {
+                             return self->viewport_->ViewMode() == mode;
+                         })});
+        if (!mapped) {
+            return mapped;
+        }
+    }
+
+    mapped = list.Value()->Map(EditorViewportToggleRealtimeCommand,
+                               {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
+                                    self->viewport_->SetRealtime(!self->viewport_->IsRealtime());
+                                }),
+                                .isChecked = Delegate<bool()>::CreateLambda(
+                                    [self]() noexcept { return self->viewport_->IsRealtime(); })});
+    if (mapped) {
+        mapped = list.Value()->Map(EditorViewportFrameSelectedCommand,
+                                   {.execute = Delegate<void()>::CreateLambda(
+                                        [self]() noexcept { self->FrameSelection(); }),
+                                    .canExecute = Delegate<bool()>::CreateLambda(
+                                        [self]() noexcept { return self->CanFrameSelection(); })});
+    }
+
+    if (!mapped) {
+        return mapped;
+    }
+
+    commands_ = Move(list.Value());
+    return Result<void>::Success();
+}
+
+void LevelViewportPanel::BuildToolBar() noexcept {
+    ui::Application* app = ui::Application::Find(*this);
+    if (app == nullptr) {
+        // 아직 창에 붙지 않았다 — 다음 배치가 다시 한다.
+        return;
+    }
+
+    toolBarTried_ = true;
+    if (args_.menus == nullptr) {
+        Log::Warning(LogLevelEditor, "The level viewport has no menu registry; it has no tool bar");
+        return;
+    }
+
+    auto toolBar =
+        UniquePtr<ShellMenuToolBar>::TryMake(allocator_, allocator_, *args_.menus, shaper_, true);
+    if (!toolBar) {
+        Log::Warning(LogLevelEditor, "The level viewport tool bar could not be made ({Error})",
+                     ErrorCodeName(toolBar.Error()));
+        return;
+    }
+
+    Result<void> built = toolBar.Value()->AddMenuContext(toolbarContext_);
+    if (built && commands_) {
+        built = toolBar.Value()->AddCommands(*commands_);
+    }
+
+    if (built) {
+        built = toolBar.Value()->Build(*app, LevelViewportToolbarMenuName, toolBarHost_);
+    }
+
+    if (!built) {
+        Log::Warning(LogLevelEditor, "The level viewport tool bar could not be built ({Error})",
+                     ErrorCodeName(built.Error()));
+        return;
+    }
+
+    toolBar_ = Move(toolBar.Value());
+    // 새 툴바 크기는 다음 배치가 잰다.
+    InvalidateLayout();
+}
+
+void LevelViewportPanel::ConnectView() noexcept {
+    registration_.Reset();
+    World* world = session_.GetWorld();
+    if (views_ == nullptr || world == nullptr) {
+        return;
+    }
+
+    auto added = views_->Add(*world, *this);
+    if (!added) {
+        Log::Warning(LogLevelEditor,
+                     "The level viewport could not join the scene views; it shows no scene "
+                     "({Error})",
+                     ErrorCodeName(added.Error()));
+        return;
+    }
+
+    registration_ = Move(added.Value());
+}
+
+void LevelViewportPanel::UpdateHint() noexcept {
+    const TextLiteral* shown = nullptr;
+    if (!session_.IsOpen()) {
+        shown = &LevelViewportNoLevelHint;
+    } else if (args_.scenes == nullptr || !args_.scenes->IsSceneConnected()) {
+        shown = &LevelViewportNoSceneHint;
+    }
+
+    if (shown == hintShown_) {
+        return;
+    }
+
+    if (shown != nullptr) {
+        if (auto bound = ui::BindPlainLabel(*hint_, shaper_, Text(*shown), ui::NormalFontSize);
+            !bound) {
+            Log::Warning(LogLevelEditor, "The level viewport hint could not be shown ({Error})",
+                         ErrorCodeName(bound.Error()));
+        }
+    }
+
+    hintShown_ = shown;
+    // 안내 글은 맞음 대상이 아니다(누름은 viewport가 받는다).
+    hint_->SetVisibility(shown != nullptr ? ui::Visibility::HitTestInvisible
+                                          : ui::Visibility::Collapsed);
+    InvalidateLayout();
+}
+
+void LevelViewportPanel::OnViewChanged() noexcept {
+    // 콤보 글(보기 종류·보기 모드)이 따라간다(37.12절 6 — UE 툴바 글 attribute).
+    if (toolBar_) {
+        toolBar_->RequestRebuild();
+    }
+}
+
+void LevelViewportPanel::SaveRealtime(bool realtime) noexcept {
+    if (args_.preferences == nullptr) {
+        return;
+    }
+
+    if (auto saved = args_.preferences->SetRealtime(LevelViewportDefaultKey, realtime); !saved) {
+        Log::Warning(LogLevelEditor, "The viewport realtime setting could not be saved ({Error})",
+                     ErrorCodeName(saved.Error()));
+    }
+}
+
+bool LevelViewportPanel::YieldsToTryout(const ui::KeyChord& chord) const noexcept {
+    if (args_.tryout == nullptr || !args_.tryout->IsTryoutInProgress() ||
+        args_.commands == nullptr) {
+        return false;
+    }
+
+    const ui::CommandSet* play = args_.commands->FindSet(PlayWorldCommandSetName);
+    if (play == nullptr) {
+        return false;
+    }
+
+    const Optional<ui::CommandChordMatch> match =
+        args_.commands->Bindings().FindByChord(chord, *play);
+    return match.HasValue() && match.Value().set == play;
+}
+
+} // namespace rocks::editor

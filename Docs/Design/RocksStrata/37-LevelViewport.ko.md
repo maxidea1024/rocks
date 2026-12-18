@@ -1,6 +1,6 @@
 ## 37. 레벨 viewport(ST9b 상세 설계)
 
-상태: 개정 9(2026-12-18 — ST9b2 리뷰 반영 37.11절: 직교 끌기 확대 식·Ctrl 끌기·orbit 수정키·pitch 한계·직교 휠 칸마다·키 놓기·Tick 깨우기·커서 잠금 시점·유한 값 거부·의존). 개정 8(2026-12-18 — ST9b3 세부 37.12절: 서비스 view 등록부·공급자, 레벨 viewport 패널·툴바·명령 셋 "EditorViewport"·보기 모드 여섯·Realtime 저장 map·배치 위치·Frame Selected bounds. 편집 World subsystem은 ST9b4로, World·카메라 소스 추상은 view 등록 API로 대신). 개정 7(2026-12-18 — ST9b1 리뷰 반영(lane 시작 확인·한계 둘), ST9b2 세부 37.11절: 카메라·조작·view 채우기·요소, Realtime 저장과 World·카메라 소스 추상은 ST9b3으로). 개정 6(2026-12-18 — ST9b1 세부 37.10절: 처리기 재료·서비스 API·시험 입구·view 설정 함수·셸 링크·self-test). 개정 5(2026-12-16 — 37.2절 편집 World 사실에 40장 WS1 표시). 개정 4(2026-12-15 — 소스 호스트는 39장 ES로). 개정 3(2026-12-15 — SP-AS5 설계 확정에 맞춤). 개정 2(2026-12-14 — 설계 리뷰 반영). 개정 1(2026-12-14 — 첫 설계). 렌더 RS14(Renderer 41장 — `ViewDesc::outputTarget`, World당 view 목록, `SceneLaneRenderer`·`LaneSceneRenderer`)가 끝나 시작한다.
+상태: 개정 10(2026-12-18 — ST9b3 구현 세부 37.12절 11: 의존·셸 자리 패널 제거·툴바 공개·패널 재료·툴바 짓는 때·아이콘·배치 위치 거부·파괴 대기 제외). 개정 9(2026-12-18 — ST9b2 리뷰 반영 37.11절: 직교 끌기 확대 식·Ctrl 끌기·orbit 수정키·pitch 한계·직교 휠 칸마다·키 놓기·Tick 깨우기·커서 잠금 시점·유한 값 거부·의존). 개정 8(2026-12-18 — ST9b3 세부 37.12절: 서비스 view 등록부·공급자, 레벨 viewport 패널·툴바·명령 셋 "EditorViewport"·보기 모드 여섯·Realtime 저장 map·배치 위치·Frame Selected bounds. 편집 World subsystem은 ST9b4로, World·카메라 소스 추상은 view 등록 API로 대신). 개정 7(2026-12-18 — ST9b1 리뷰 반영(lane 시작 확인·한계 둘), ST9b2 세부 37.11절: 카메라·조작·view 채우기·요소, Realtime 저장과 World·카메라 소스 추상은 ST9b3으로). 개정 6(2026-12-18 — ST9b1 세부 37.10절: 처리기 재료·서비스 API·시험 입구·view 설정 함수·셸 링크·self-test). 개정 5(2026-12-16 — 37.2절 편집 World 사실에 40장 WS1 표시). 개정 4(2026-12-15 — 소스 호스트는 39장 ES로). 개정 3(2026-12-15 — SP-AS5 설계 확정에 맞춤). 개정 2(2026-12-14 — 설계 리뷰 반영). 개정 1(2026-12-14 — 첫 설계). 렌더 RS14(Renderer 41장 — `ViewDesc::outputTarget`, World당 view 목록, `SceneLaneRenderer`·`LaneSceneRenderer`)가 끝나 시작한다.
 
 이 장은 셸 가운데의 레벨 viewport 자리("The level viewport will appear here.", 20장 STD157)를 실제 장면 화면으로 바꾼다. 범위는 다음과 같다.
 
@@ -156,6 +156,7 @@ ST9b와 함께 정리할 다른 장 항목: 36장 STD187 (3) viewport로 끌어 
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 10 | 2026-12-18 | ST9b3 구현 세부(37.12절 11): EditorViewport 의존·RocksStrata 동적 모듈·화각 설정·휠 속도 하한, 셸 자리 패널 제거(닫힌 자리 선언은 그대로)·`ShellMenuToolBar` 공개, 패널 재료·Realtime 저장 참조 수, 툴바는 첫 배치에서 짓기·모듈 객체 등록, 콤보 SVG 아이콘(Performance and Scalability·Settings는 아이콘만), 지금 viewport는 누름 미리 보기, 배치 위치 유한 값 거부·원점이면 루트 위치 쓰기 없음, Frame Selected bounds는 파괴 대기 제외 |
 | 9 | 2026-12-18 | ST9b2 리뷰 반영(37.11절 1·3·5·6·7): 직교 왼쪽+오른쪽 확대는 픽셀 그대로 1 + 절댓값(dy) ÷ 200·위로 끌면 멀어짐(UE `TranslateDelta`·`MoveViewportCamera` 확인), Ctrl 끌기 멈춤·orbit은 Alt만(`ShouldPanOrDollyCamera`·`ShouldOrbitCamera`), pitch 90 − 0.0001, 직교 휠 칸마다 곱, 키 누름 기억·놓기는 쓴 키만·`NeedsTick` 비행 키는 단추 있을 때만, `Tick`은 Alt만일 때 쉼, 커서 잠금은 첫 이동, 마지막 단추 놓기의 capture 상실은 키를 지킴, 타이머 실패 로그 한 번, `SetCamera`·`FrameEditorViewportBox` 유한 값 거부(`Result`), 의존 목록 바로잡음 |
 | 8 | 2026-12-18 | ST9b3 세부(37.12절 — 서비스 view 등록부·공급자, 레벨 viewport 패널(셸 자리 패널 대신)·툴바·명령 셋 "EditorViewport"·보기 모드 여섯·Realtime 저장 map·원격 세션 판정·배치 위치·Frame Selected bounds·시험). 편집 World subsystem(STD194)은 ST9b4로, World·카메라 소스 추상은 view 등록 API로 대신(37.4절 2). STD196 보기 모드 여섯·Show는 ST9c, STD203 map 모양. 37.5절 패널 닫기·종료 handle 시험은 ST9b4 self-test로. 37.7절 1·5 고침, 10·11 더함. SP-RN6 끝 표시. 37.11절 1 모듈 객체가 명령 셋을 등록 |
 | 7 | 2026-12-18 | ST9b1 리뷰 반영(37.10절 1 — lane 시작을 마커로 확인, 한계 둘: 엔진 셰이더 감시 교체·프레임 slot), ST9b2 세부(37.11절 — 모듈·카메라 값·UE 조작 식·view 채우기·Frame Selected 틀·요소·시험). Realtime 저장(STD203)과 World·카메라 소스 추상은 ST9b3으로. 37.7절 7–9(Frame Selected 바로 옮김·직교 깊이 범위·빠진 조작). 용어 원천→소스·표→테이블·표지→마커 |
@@ -342,3 +343,12 @@ UE 5.8 확인 위치(경로 약어 UE/ — 37.1절): `UE/Editor/UnrealEd/Private
     - EditorTests(EditorViewport): 명령 정의(열다섯·단축키), 보기 모드(원근·직교 따로·`ViewDesc` 실음), `SetViewportType`(Realtime 그대로·`cut`), `FrameBox`, 바뀜 통지.
     - EditorTests(LevelEditor): `LevelViewportPreferences` 저장 왕복·없을 때 메모리 + Info(Placement 시험 꼴), 배치 위치(원근 818 cm 앞·직교 위치), Frame Selected bounds(프리미티브 합·없으면 루트 위치·루트 없음 빠짐·빈 선택), `PlaceActor` 위치(일반 타입·Empty Actor 루트·undo 하나), 패널(서비스 없음 — 안내 글·명령 라디오·키 F → Frame·레벨 열고 닫기에 view 다시 걸기 — 시험용 등록부로).
     - 셸 self-check(패널 `selfCheck`): 내용이 `LevelViewportPanel`, 툴바 묶음 순서, 보기 종류·보기 모드 명령 실행 → 요소 값(되돌림), Realtime 토글은 버려도 되는 프로젝트에서만(저장을 쓴다 — 아니면 Info와 건너뜀), 안내 글 보임. snapshot에 툴바와 안내 글.
+11. **구현 세부(개정 10).**
+    - EditorViewport 모듈 의존: 공개 Localization(명령 글), 비공개 EditorFramework·EditorShellApi·ModuleLoader(명령 셋 등록 — 모듈 객체). RocksStrata `DynamicModules`에 EditorViewport를 EditorFramework 뒤에 둔다. 화각은 `EditorViewportNavigation::SetFieldOfView`·`EditorViewportView::SetFieldOfView`(5–170° 자르기, 화각 움직임만 멈추고 `cut` 없음)다. 휠 속도 하한 상수 `EditorViewportMinScrollSpeed`(1)를 둔다.
+    - 셸 자리 패널은 뺐지만 Output Log·Message Log 닫힌 자리 선언(이름 기준)은 그대로다. viewport 등록 전에 선언하고 실패하면 Error 뒤 실패를 돌려준다. `ShellMenuToolBar`는 공개 헤더 `EditorFramework/Menus/ShellMenuToolBar.h`(구현은 `Private/Menus/`)로 옮겼다.
+    - 패널 재료 `LevelViewportPanelArgs`(장면 서비스·view 등록부·명령 등록부·메뉴 등록부·Tryout·지금 viewport·Realtime 저장·설정 문맥). 시험은 view 등록부만 따로 준다(장면 서비스 없이 view 다시 걸기를 본다). 저장은 모듈 객체 하나를 패널마다 Attach·Release(참조 수)한다.
+    - 툴바는 패널이 창에 붙은 뒤 첫 배치에서 짓는다(다시 짓기 타이머에 Application이 있어야 한다). 메뉴 등록부가 없거나 짓기에 실패하면 Warning 한 번 뒤 툴바 없이 간다. 툴바 등록은 모듈 객체 `LevelViewportToolbar`(Outliner 메뉴 소유자와 같은 토큰)다.
+    - 콤보 아이콘은 SVG `Engine/Content/Editor/Icons/Viewport/`(Camera·ViewMode·Performance·Settings)다. Camera·View Modes는 아이콘 + 지금 값 글, Performance and Scalability·Settings는 아이콘만(툴팁이 이름)이다(UE 새 viewport 툴바와 같다). Performance and Scalability 메뉴 묶음 이름은 Viewport다.
+    - 지금 viewport는 패널의 누름 미리 보기(`OnPreviewPointerDown` — 자식보다 먼저)가 정한다.
+    - `OutlinerActions::PlaceActor`는 유한하지 않은 위치를 Rejected·InvalidValue로 거부한다. Empty Actor 루트 위치는 원점이면 쓰지 않는다(축마다 `SetProperty` 하나 — 같은 범위).
+    - `LevelSelectionFocusBox`는 파괴 대기 Actor를 뺀다(Outliner 행과 같다).

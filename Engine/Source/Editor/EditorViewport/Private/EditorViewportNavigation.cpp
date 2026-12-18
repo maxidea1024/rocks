@@ -192,7 +192,7 @@ Result<void> EditorViewportNavigation::SetCameraSpeed(float speed) noexcept {
 }
 
 Result<void> EditorViewportNavigation::SetMouseScrollCameraSpeed(uint32 step) noexcept {
-    if (step == 0 || step > EditorViewportMaxScrollSpeed) {
+    if (step < EditorViewportMinScrollSpeed || step > EditorViewportMaxScrollSpeed) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

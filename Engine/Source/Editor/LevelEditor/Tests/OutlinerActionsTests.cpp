@@ -11,6 +11,7 @@
 #include <Object/PropertyPath.h>
 #include <Object/RuntimeTypeOps.h>
 #include <Object/TypeRegistry.h>
+#include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Lights/PointLight.generated.h>
@@ -22,7 +23,7 @@
 // 기록 없음·검사 거부·revision 충돌), 지우기(undo·빈 목록), 고르기, 부착 판정(자기·자손·루트 없음·
 // 이미 붙음·빈 목록)과 Attach·Detach(한 범위·undo 하나·붙은 것만 떼기). 배치(36장 36.3절 15
 // PA2b): 겹치지 않는 label(끝 숫자·대소문자·ignore·파괴 대기·9자리·상한, 빈 label은 타입 이름·앞
-// 0·처음 비는 번호), PlaceActor(범위 "Create Actor"·선택·Empty Actor 루트·undo 하나·Tryout·빈
+// 0·처음 비는 번호), PlaceActor(범위 "Create Actor"·선택·Empty Actor 루트·위치·undo 하나·Tryout·빈
 // 이름·revision 충돌·중간 실패 취소·열린 레벨 없음). Attach To 후보(36.3절 19 PA4b — 레벨·파괴
 // 대기· 부착 판정 제외, 이름 순·같으면 handle 순, 빈 label은 타입 이름, filter 대소문자 무시).
 #if ROCKS_WITH_EDITOR_DATA
@@ -393,8 +394,9 @@ TEST(OutlinerActions_AttachCandidates) {
     REQUIRE(sublevel);
     auto target = fixture.Target();
     target.level = sublevel.Value();
-    auto elsewhere = OutlinerActions::PlaceActor(target, fixture.Revision(),
-                                                 ObjectTypeIdOf<PointLight>(), "PointLight", false);
+    auto elsewhere =
+        OutlinerActions::PlaceActor(target, fixture.Revision(), ObjectTypeIdOf<PointLight>(),
+                                    "PointLight", Vec3d::Zero(), false);
     REQUIRE(elsewhere.IsSuccess());
     const ObjectHandle level = world.PersistentLevel();
 
@@ -581,14 +583,16 @@ TEST(OutlinerActions_PlaceActorUsesTargetLevel) {
     REQUIRE(level);
     auto target = fixture.Target();
     target.level = level.Value();
-    auto placed = OutlinerActions::PlaceActor(target, fixture.Revision(),
-                                              ObjectTypeIdOf<PointLight>(), "PointLight", false);
+    auto placed =
+        OutlinerActions::PlaceActor(target, fixture.Revision(), ObjectTypeIdOf<PointLight>(),
+                                    "PointLight", Vec3d::Zero(), false);
     REQUIRE(placed.IsSuccess());
     auto owner = fixture.world->GetActorLevel(placed.created);
     CHECK(owner && owner.Value() == level.Value());
 
-    auto persistent = OutlinerActions::PlaceActor(
-        fixture.Target(), fixture.Revision(), ObjectTypeIdOf<PointLight>(), "PointLight", false);
+    auto persistent = OutlinerActions::PlaceActor(fixture.Target(), fixture.Revision(),
+                                                  ObjectTypeIdOf<PointLight>(), "PointLight",
+                                                  Vec3d::Zero(), false);
     REQUIRE(persistent.IsSuccess());
     auto other = fixture.world->GetActorLevel(persistent.created);
     CHECK(other && other.Value() != level.Value());
@@ -602,8 +606,9 @@ TEST(OutlinerActions_PlaceActorRecordsOneStep) {
     const usize before = fixture.document->History().UndoCount();
 
     // 겹치는 label은 뒤에 숫자를 붙이고, 새 Actor 하나만 고른다.
-    auto placed = OutlinerActions::PlaceActor(target, fixture.Revision(),
-                                              ObjectTypeIdOf<PointLight>(), "PointLight", false);
+    auto placed =
+        OutlinerActions::PlaceActor(target, fixture.Revision(), ObjectTypeIdOf<PointLight>(),
+                                    "PointLight", Vec3d::Zero(), false);
     REQUIRE(placed.IsSuccess());
     const ObjectHandle light = placed.created;
     REQUIRE(!light.IsNull());
@@ -617,7 +622,7 @@ TEST(OutlinerActions_PlaceActorRecordsOneStep) {
 
     // Empty Actor는 루트 SceneComponent와 함께다(UE UActorFactoryEmptyActor).
     auto empty = OutlinerActions::PlaceActor(target, fixture.Revision(), ObjectTypeIdOf<Actor>(),
-                                             "Actor", false);
+                                             "Actor", Vec3d::Zero(), false);
     REQUIRE(empty.IsSuccess());
     const ObjectHandle actor = empty.created;
     REQUIRE(!actor.IsNull());
@@ -639,6 +644,52 @@ TEST(OutlinerActions_PlaceActorRecordsOneStep) {
     CHECK(fixture.document->History().UndoCount() == before);
 }
 
+// 배치 위치다(RocksStrata 37.12절 8): 일반 타입은 Spawn transform, Empty Actor는 루트를 더한 뒤
+// 같은 범위에서 상대 위치를 쓴다(undo 하나).
+TEST(OutlinerActions_PlaceActorUsesLocation) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const auto target = fixture.Target();
+    const usize before = fixture.document->History().UndoCount();
+    const Vec3d at(120.0, -40.0, 75.5);
+    const auto locationOf = [&fixture](ObjectHandle actor) noexcept {
+        auto root = fixture.world->With<Actor>(
+            actor, [](Actor& value) noexcept { return value.RootComponent(); });
+        if (!root || root.Value().IsNull()) {
+            return Vec3d(-1.0, -1.0, -1.0);
+        }
+
+        auto location = fixture.world->With<SceneComponent>(
+            root.Value(), [](SceneComponent& value) noexcept { return value.WorldLocation(); });
+        return location ? location.Value() : Vec3d(-1.0, -1.0, -1.0);
+    };
+
+    auto light = OutlinerActions::PlaceActor(target, fixture.Revision(),
+                                             ObjectTypeIdOf<PointLight>(), "PointLight", at, false);
+    REQUIRE(light.IsSuccess());
+    CHECK(locationOf(light.created) == at);
+
+    auto empty = OutlinerActions::PlaceActor(target, fixture.Revision(), ObjectTypeIdOf<Actor>(),
+                                             "Actor", at, false);
+    REQUIRE(empty.IsSuccess());
+    CHECK(locationOf(empty.created) == at);
+    CHECK(fixture.document->History().UndoCount() == before + 2);
+
+    // undo 하나가 Empty Actor(루트·위치·label)를 모두 되돌린다.
+    REQUIRE(fixture.commands.Undo(fixture.Header()).IsSuccess());
+    CHECK(!fixture.IsAlive(empty.created));
+    CHECK(fixture.IsAlive(light.created));
+
+    // 유한하지 않은 위치는 InvalidValue이고 아무것도 만들지 않는다.
+    const double nan = platform::PlatformMath::QuietNaN<double>();
+    auto invalid =
+        OutlinerActions::PlaceActor(target, fixture.Revision(), ObjectTypeIdOf<PointLight>(),
+                                    "PointLight", Vec3d(nan, 0.0, 0.0), false);
+    CHECK(invalid.status == CommandStatus::Rejected);
+    CHECK(invalid.issue == CommandIssue::InvalidValue);
+    CHECK(fixture.document->History().UndoCount() == before + 1);
+}
+
 TEST(OutlinerActions_PlaceActorRejects) {
     Fixture fixture;
     REQUIRE(fixture.Start());
@@ -646,44 +697,50 @@ TEST(OutlinerActions_PlaceActorRejects) {
     const usize before = fixture.document->History().UndoCount();
 
     // Tryout 동안은 배치하지 않는다.
-    auto tryout = OutlinerActions::PlaceActor(target, fixture.Revision(),
-                                              ObjectTypeIdOf<PointLight>(), "PointLight", true);
+    auto tryout =
+        OutlinerActions::PlaceActor(target, fixture.Revision(), ObjectTypeIdOf<PointLight>(),
+                                    "PointLight", Vec3d::Zero(), true);
     CHECK(tryout.status == CommandStatus::Rejected);
     CHECK(tryout.issue == CommandIssue::NotPermitted);
 
     // 빈 타입 이름은 label을 만들 수 없다.
-    auto unnamed = OutlinerActions::PlaceActor(target, fixture.Revision(),
-                                               ObjectTypeIdOf<PointLight>(), "", false);
+    auto unnamed = OutlinerActions::PlaceActor(
+        target, fixture.Revision(), ObjectTypeIdOf<PointLight>(), "", Vec3d::Zero(), false);
     CHECK(unnamed.status == CommandStatus::Rejected);
     CHECK(unnamed.issue == CommandIssue::InvalidValue);
 
     // 낡은 revision은 Conflict이고 아무것도 만들지 않는다.
-    auto first = OutlinerActions::PlaceActor(target, fixture.Revision(),
-                                             ObjectTypeIdOf<PointLight>(), "PointLight", false);
+    auto first =
+        OutlinerActions::PlaceActor(target, fixture.Revision(), ObjectTypeIdOf<PointLight>(),
+                                    "PointLight", Vec3d::Zero(), false);
     REQUIRE(first.IsSuccess());
-    auto stale = OutlinerActions::PlaceActor(target, fixture.Revision() - 1,
-                                             ObjectTypeIdOf<PointLight>(), "PointLight", false);
+    auto stale =
+        OutlinerActions::PlaceActor(target, fixture.Revision() - 1, ObjectTypeIdOf<PointLight>(),
+                                    "PointLight", Vec3d::Zero(), false);
     CHECK(stale.status == CommandStatus::Conflict);
     CHECK(stale.created.IsNull());
     CHECK(fixture.document->History().UndoCount() == before + 1);
 
     // 중간 명령이 실패하면(Actor가 아닌 타입) 범위를 취소한다: 기록이 늘지 않고 범위가 닫혀 다음
     // 배치가 된다.
-    auto wrong = OutlinerActions::PlaceActor(
-        target, fixture.Revision(), ObjectTypeIdOf<SceneComponent>(), "SceneComponent", false);
+    auto wrong =
+        OutlinerActions::PlaceActor(target, fixture.Revision(), ObjectTypeIdOf<SceneComponent>(),
+                                    "SceneComponent", Vec3d::Zero(), false);
     CHECK(!wrong.IsSuccess());
     CHECK(wrong.created.IsNull());
     CHECK(fixture.document->History().UndoCount() == before + 1);
-    auto after = OutlinerActions::PlaceActor(target, fixture.Revision(),
-                                             ObjectTypeIdOf<PointLight>(), "PointLight", false);
+    auto after =
+        OutlinerActions::PlaceActor(target, fixture.Revision(), ObjectTypeIdOf<PointLight>(),
+                                    "PointLight", Vec3d::Zero(), false);
     REQUIRE(after.IsSuccess());
     CHECK(fixture.Label(after.created).View() == "PointLight2");
     CHECK(fixture.document->History().UndoCount() == before + 2);
 
     // 열린 레벨이 없으면 UnknownDocument다.
     const OutlinerEditTarget none{};
-    CHECK(OutlinerActions::PlaceActor(none, 0, ObjectTypeIdOf<Actor>(), "Actor", false).issue ==
-          CommandIssue::UnknownDocument);
+    CHECK(
+        OutlinerActions::PlaceActor(none, 0, ObjectTypeIdOf<Actor>(), "Actor", Vec3d::Zero(), false)
+            .issue == CommandIssue::UnknownDocument);
 }
 
 TEST(OutlinerActions_InvalidTargetIsRejected) {

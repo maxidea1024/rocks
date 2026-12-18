@@ -3,13 +3,13 @@
 #include "ShellDrawers.h"
 #include "ShellReadOnlyBadge.h"
 #include "ShellMenuBar.h"
-#include "ShellMenuToolBar.h"
 #include "ShellResources.h"
 #include "ShellStatusBar.h"
 
 #include <EditorFramework/Layouts/LayoutFile.h>
 #include <EditorFramework/Menus/MenuFillContext.h>
 #include <EditorFramework/Menus/MenuOwnerToken.h>
+#include <EditorFramework/Menus/ShellMenuToolBar.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>

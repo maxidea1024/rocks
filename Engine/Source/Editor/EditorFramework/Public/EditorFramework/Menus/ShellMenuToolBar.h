@@ -18,20 +18,21 @@ class UiTimer;
 namespace rocks::editor {
 
 // 등록부 툴바 메뉴 하나로 지은 Slim 툴바다(Docs/Design/MaterialEditor 5.7절 ME1b2b 세부 2 — 에셋
-// 편집기 창 툴바 줄·창 상태 표시줄 도구 막대, 주 창 상태 표시줄 도구 막대). Build가 메뉴 이름을
-// 복사해 쥐고 툴바를 지어 자리(Overlay)에 넣는다. 툴바는 지을 때 한 번 채우므로 등록부가 바뀌면
-// 다음 프레임에 다시 짓는다(새 툴바를 먼저 붙이고 앞 툴바를 뗀다 — 실패하면 Error 뒤 앞 툴바를
-// 둔다). 부서질 때 툴바를 자리에서 뗀다(블록이 채우기 문맥의 명령 목록을 가리킨다). 채우기
-// 문맥(명령 목록·형식 있는 문맥)은 Build 전에 더한다. 등록부·shaper·명령 목록·문맥 객체는 이
-// 객체보다 오래 산다. Build에 준 Application(그 창)보다 먼저 부순다 — 창이 먼저 사라진 뒤 등록부가
-// 바뀌면 Error 뒤 아무것도 하지 않는다(ShellMenuBar와 같다). 소유 스레드 전용이다.
+// 편집기 창 툴바 줄·창 상태 표시줄 도구 막대, 주 창 상태 표시줄 도구 막대, 레벨 viewport 툴바 —
+// RocksStrata 37.12절 6). Build가 메뉴 이름을 복사해 쥐고 툴바를 지어 자리(Overlay)에 넣는다.
+// 툴바는 지을 때 한 번 채우므로 등록부가 바뀌거나 RequestRebuild가 오면 다음 프레임에 다시
+// 짓는다(새 툴바를 먼저 붙이고 앞 툴바를 뗀다 — 실패하면 Error 뒤 앞 툴바를 둔다). 부서질 때 툴바를
+// 자리에서 뗀다(블록이 채우기 문맥의 명령 목록을 가리킨다). 채우기 문맥(명령 목록·형식 있는 문맥)은
+// Build 전에 더한다. 등록부·shaper·명령 목록·문맥 객체는 이 객체보다 오래 산다. Build에 준
+// Application(그 창)보다 먼저 부순다 — 창이 먼저 사라진 뒤 등록부가 바뀌면 Error 뒤 아무것도 하지
+// 않는다(ShellMenuBar와 같다). 소유 스레드 전용이다.
 //
 // 사용 예(에셋 편집기 창 툴바 줄):
 //   ShellMenuToolBar toolBar(allocator, registry, shaper, true);
 //   (void)toolBar.AddCommands(*windowCommands);
 //   (void)toolBar.AddMenuContext(menuContext);
 //   (void)toolBar.Build(window.App(), "AssetEditor.MaterialEditor.ToolBar", toolBarHost);
-class ShellMenuToolBar final : public MenuRegistryListener {
+class ROCKS_EDITORFRAMEWORK_API ShellMenuToolBar final : public MenuRegistryListener {
 public:
     // showLabels가 거짓이면 아이콘만 보인다(상태 표시줄 도구 막대).
     ShellMenuToolBar(Allocator& allocator, MenuRegistry& registry, SharedPtr<ui::TextShaper> shaper,
@@ -72,6 +73,11 @@ public:
     bool IsRebuildPending() const noexcept {
         return static_cast<bool>(rebuild_);
     }
+
+    // 다음 프레임 다시 짓기를 요청한다(Docs/Design/RocksStrata 37.12절 6 — 콤보 글처럼 채울 때 읽는
+    // 값이 바뀌면 쓰는 쪽이 부른다, UE 툴바 글 attribute 대응). Build 전이거나 이미 기다리면 아무
+    // 일도 없다. 예약하지 못하면 Error 뒤 앞 툴바가 그대로다.
+    void RequestRebuild() noexcept;
 
     void OnMenusChanged(MenuRegistry& registry, uint64 revision) noexcept override;
 

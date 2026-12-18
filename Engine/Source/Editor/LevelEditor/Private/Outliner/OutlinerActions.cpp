@@ -234,6 +234,53 @@ CommandResult OutlinerFailed(const OutlinerEditTarget& target, ErrorCode error) 
     return failed;
 }
 
+// 루트 SceneComponent root의 상대 위치를 location으로 쓴다(열린 범위 transactionId 안 — 축마다
+// SetProperty 하나). location이 원점이면 쓸 것이 없어 previous를 그대로 돌려준다.
+CommandResult WriteRootLocation(const OutlinerEditTarget& target, uint64 transactionId,
+                                const CommandResult& previous, ObjectHandle root,
+                                const Vec3d& location) noexcept {
+    static constexpr StringView AxisPaths[] = {
+        "relativeTransform.translation.x",
+        "relativeTransform.translation.y",
+        "relativeTransform.translation.z",
+    };
+
+    if (location == Vec3d::Zero()) {
+        return previous;
+    }
+
+    const double axes[] = {location.x, location.y, location.z};
+    const ObjectHandle targets[] = {root};
+    CommandResult last = previous;
+    for (usize axis = 0; axis < 3; ++axis) {
+        PropertyPathBuffer path;
+        if (!ParsePropertyPath(target.world->Objects(), target.world->Access(), root,
+                               AxisPaths[axis], path)) {
+            // SceneComponent에는 relativeTransform이 늘 있다 — 찾지 못하면 계약 위반이다.
+            Log::Error(LogLevelEditor,
+                       "The placed root component has no '{Field}' field; the placement is "
+                       "cancelled",
+                       AxisPaths[axis]);
+            CommandResult unknown;
+            unknown.status = CommandStatus::Rejected;
+            unknown.issue = CommandIssue::UnknownField;
+            unknown.revision = last.revision;
+            return unknown;
+        }
+
+        FieldValue value(*target.allocator);
+        value.kind = ValueKind::Float64;
+        value.float64 = axes[axis];
+        last = target.commands->SetProperty(OutlinerHeader(target, last.revision, transactionId),
+                                            targets, path.View(), value);
+        if (!last.IsSuccess()) {
+            return last;
+        }
+    }
+
+    return last;
+}
+
 } // namespace
 
 StringView OutlinerActions::TrimLabel(StringView text) noexcept {
@@ -546,7 +593,7 @@ Result<void> OutlinerActions::MakeUniqueLabel(World& world, StringView base, Obj
 }
 
 CommandResult OutlinerActions::PlaceActor(const OutlinerEditTarget& target, uint64 revision,
-                                          TypeId type, StringView typeName,
+                                          TypeId type, StringView typeName, const Vec3d& location,
                                           bool tryoutRunning) noexcept {
     if (!target.IsValid()) {
         return OutlinerRejected(target, CommandIssue::UnknownDocument);
@@ -554,6 +601,10 @@ CommandResult OutlinerActions::PlaceActor(const OutlinerEditTarget& target, uint
 
     if (tryoutRunning) {
         return OutlinerRejected(target, CommandIssue::NotPermitted);
+    }
+
+    if (!location.IsFinite()) {
+        return OutlinerRejected(target, CommandIssue::InvalidValue);
     }
 
     // label은 Spawn 전에 정한다(새 Actor는 아직 World에 없다 — UE는 새 Actor를 ignore로 준다).
@@ -575,9 +626,10 @@ CommandResult OutlinerActions::PlaceActor(const OutlinerEditTarget& target, uint
         return begun;
     }
 
-    // 편집 중인 레벨에 둔다(비면 영구 Level — Outliner는 열린 레벨만 보인다).
-    SpawnParams params;
-    params.level = target.level;
+    // 편집 중인 레벨의 location에 둔다(비면 영구 Level — Outliner는 열린 레벨만 보인다).
+    Transform at;
+    at.translation = location;
+    const SpawnParams params = SpawnParams::At(at, target.level);
     const CommandResult spawned = target.structure->SpawnActor(
         OutlinerHeader(target, begun.revision, begun.transactionId), type, params, true);
     if (!spawned.IsSuccess()) {
@@ -586,11 +638,17 @@ CommandResult OutlinerActions::PlaceActor(const OutlinerEditTarget& target, uint
 
     const ObjectHandle actor = spawned.created;
     CommandResult last = spawned;
-    // Empty Actor는 루트 SceneComponent와 함께 만든다(UE UActorFactoryEmptyActor).
+    // Empty Actor는 루트 SceneComponent와 함께 만든다(UE UActorFactoryEmptyActor). 루트가 Spawn
+    // 뒤에 생기므로 위치는 루트 상대 위치로 쓴다(37.12절 8).
     if (type == ObjectTypeIdOf<Actor>()) {
         last = target.structure->AddComponent(
             OutlinerHeader(target, last.revision, begun.transactionId), actor,
             ObjectTypeIdOf<SceneComponent>());
+        if (!last.IsSuccess()) {
+            return OutlinerFinishScope(target, begun.transactionId, last);
+        }
+
+        last = WriteRootLocation(target, begun.transactionId, last, last.created, location);
         if (!last.IsSuccess()) {
             return OutlinerFinishScope(target, begun.transactionId, last);
         }

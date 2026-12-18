@@ -35,6 +35,7 @@ inline constexpr float EditorViewportMinCameraSpeed = 0.00001f;
 inline constexpr float EditorViewportMaxCameraSpeed = 10000.0f;
 // 원근 휠 속도 단계 기본값과 범위다(UE MouseScrollCameraSpeed 1–8, 기본 5 — 옛 속도 테이블의 단계).
 inline constexpr uint32 EditorViewportDefaultScrollSpeed = 5;
+inline constexpr uint32 EditorViewportMinScrollSpeed = 1;
 inline constexpr uint32 EditorViewportMaxScrollSpeed = 8;
 
 // 편집 viewport 카메라 조작이다(Docs/Design/RocksStrata 37.11절 3 — UE FEditorViewportClient의

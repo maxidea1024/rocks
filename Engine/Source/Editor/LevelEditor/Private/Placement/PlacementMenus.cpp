@@ -3,6 +3,8 @@
 #include "../LevelEditorLog.h"
 #include "../Outliner/OutlinerLevelTarget.h"
 #include "../Outliner/OutlinerMenus.h"
+#include "../Viewport/LevelViewportFocus.h"
+#include "../Viewport/LevelViewportTracker.h"
 #include "PlacementCatalog.h"
 #include "PlacementRecent.h"
 
@@ -138,15 +140,25 @@ bool PlacementMenus::CanPlace(const LevelEditorMenuContext& context) noexcept {
 }
 
 CommandResult PlacementMenus::PlaceActor(Allocator& allocator,
-                                         const LevelEditorMenuContext& context,
-                                         TypeId type) noexcept {
+                                         const LevelEditorMenuContext& context, TypeId type,
+                                         const Vec3d& location) noexcept {
     String typeName(allocator);
-    return PlaceNamed(allocator, context, type, typeName);
+    return PlaceNamed(allocator, context, type, location, typeName);
+}
+
+Vec3d PlacementMenus::PlacementLocation() const noexcept {
+    if (viewports_ == nullptr) {
+        return Vec3d::Zero();
+    }
+
+    // 지금 viewport가 없으면(패널이 닫혔다) 원점이다(37.7절 10·11 — viewport 전과 같다).
+    const Optional<EditorViewportCamera> camera = viewports_->CurrentCamera();
+    return camera.HasValue() ? LevelViewportPlacementLocation(camera.Value()) : Vec3d::Zero();
 }
 
 CommandResult PlacementMenus::PlaceNamed(Allocator& allocator,
                                          const LevelEditorMenuContext& context, TypeId type,
-                                         String& typeName) noexcept {
+                                         const Vec3d& location, String& typeName) noexcept {
     typeName.Clear();
     if (context.types == nullptr) {
         Log::Warning(LogLevelEditor, "Placing an actor needs the type registry");
@@ -166,7 +178,7 @@ CommandResult PlacementMenus::PlaceNamed(Allocator& allocator,
     }
 
     const bool tryout = context.tryout != nullptr && context.tryout->IsTryoutInProgress();
-    return OutlinerActions::PlaceActor(target, revision, type, typeName.View(), tryout);
+    return OutlinerActions::PlaceActor(target, revision, type, typeName.View(), location, tryout);
 }
 
 Result<void> PlacementMenus::FillPlaceActors(ui::MenuBuilder& menu,
@@ -307,7 +319,8 @@ Result<void> PlacementMenus::AddItems(ui::MenuBuilder& menu, const LevelEditorMe
 
 void PlacementMenus::PlaceFromMenu(const LevelEditorMenuContext& context, TypeId type) noexcept {
     String typeName(allocator_);
-    const CommandResult placed = PlaceNamed(allocator_, context, type, typeName);
+    const CommandResult placed =
+        PlaceNamed(allocator_, context, type, PlacementLocation(), typeName);
     if (!placed.IsSuccess()) {
         // UE도 배치 실패는 로그만 남긴다(대화상자 없음 — 36.3절 17).
         Log::Warning(LogLevelEditor, "The actor could not be placed ({Status}, {Issue}, {Error})",

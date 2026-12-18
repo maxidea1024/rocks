@@ -171,15 +171,19 @@ public:
     static Result<void> MakeUniqueLabel(World& world, StringView base, ObjectHandle ignore,
                                         String& out) noexcept;
 
-    // type Actor를 World 원점에 놓는다(범위 "Create Actor" — STD186). SpawnActor(select)로 만들고
-    // 고르며, type이 Actor 자체면 루트 SceneComponent를 더하고(UE EmptyActor), label을
-    // MakeUniqueLabel(typeName)로 쓴다. undo는 하나다. 결과의 created가 새 Actor다.
+    // type Actor를 location(월드 cm — 레벨 viewport 앞, 37.12절 8)에 놓는다(범위 "Create Actor" —
+    // STD186). SpawnActor(select)로 만들고 고르며 location은 Spawn transform이다. type이 Actor
+    // 자체면 루트 SceneComponent를 Spawn 뒤에 더하므로(UE EmptyActor) Spawn transform이 닿지 않는다
+    // — 루트를 더한 뒤 같은 범위 안에서 루트 상대 위치를 쓴다. label을 MakeUniqueLabel(typeName)로
+    // 쓴다. undo는 하나다. 결과의 created가 새 Actor다.
     //
     // 오류: 대상이 유효하지 않으면(열린 레벨 없음) Rejected·UnknownDocument, tryoutRunning이면
-    // Rejected·NotPermitted, typeName이 비었거나 label 상한을 넘으면 Rejected·InvalidValue다.
-    // label 할당 실패는 Failed·OutOfMemory다. 중간 명령 실패는 범위를 취소하고 그 결과다.
+    // Rejected·NotPermitted, typeName이 비었거나 label 상한을 넘거나 location이 유한하지 않으면
+    // Rejected·InvalidValue다. label 할당 실패는 Failed·OutOfMemory다. 중간 명령 실패는 범위를
+    // 취소하고 그 결과다.
     static CommandResult PlaceActor(const OutlinerEditTarget& target, uint64 revision, TypeId type,
-                                    StringView typeName, bool tryoutRunning) noexcept;
+                                    StringView typeName, const Vec3d& location,
+                                    bool tryoutRunning) noexcept;
 };
 
 } // namespace rocks::editor

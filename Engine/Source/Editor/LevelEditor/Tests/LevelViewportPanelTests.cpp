@@ -1,0 +1,205 @@
+#include "../../../Developer/ToolElements/Tests/ToolElementsTestShaper.h"
+#include "../../EditorBackend/Tests/EditorAssetSessionTestSupport.h"
+#include "../Private/Outliner/OutlinerActions.h"
+#include "../Private/Outliner/OutlinerLevelTarget.h"
+#include "../Private/Viewport/LevelViewportPanel.h"
+#include "../Private/Viewport/LevelViewportTracker.h"
+
+#include <Core/Memory/UniquePtr.h>
+#include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <EditorBackend/WorldEditing/WorldDocument.h>
+#include <EditorFramework/Commands/EditorCommands.h>
+#include <EditorFramework/Rendering/SceneViewRegistry.h>
+#include <EditorViewport/EditorViewportCommands.h>
+#include <LevelAssets/LevelAssetsModule.h>
+#include <LevelAssetsEditor/LevelAssetsEditor.h>
+#include <Localization/Text.h>
+#include <TestSupport/Test.h>
+#include <UiFramework/Application/Commands.h>
+#include <World/Actor.generated.h>
+#include <World/World.h>
+
+// 레벨 viewport 패널 시험이다(Docs/Design/RocksStrata 37.12절 10 — 셸 서비스 없이 시험용 view
+// 등록부로): 안내 글(레벨 없음·장면 연결 없음), 지금 viewport 등록, 보기 종류·보기 모드 명령
+// 라디오(원근·직교 따로), 키 F → Frame Selected(선택 없음은 꺼짐), 레벨 열고 닫기에 view 다시
+// 걸기, 패널이 부서지면 등록·지금 viewport가 빠짐.
+#if ROCKS_WITH_EDITOR_DATA
+
+namespace level_viewport_panel_tests_file {
+
+using namespace rocks;
+using namespace rocks::editor;
+using namespace rocks::editor_session_test;
+
+namespace {
+
+constexpr uint64 ViewportPanelLevelId = 3390;
+constexpr StringView ViewportPanelLevelPath = "/Game/Maps/ViewportPanel";
+// 배치 위치다(Frame Selected가 이 점으로 카메라를 옮긴다).
+constexpr double ViewportPanelActorX = 1500.0;
+
+// 안내 글 원문이다(빈 Text면 빈 글자).
+StringView ViewportPanelHintSource(const Text& text, TextPersistentView& view) noexcept {
+    return text.TryGetPersistentForm(view) ? view.source : StringView();
+}
+
+// 에셋 세션(레벨 하나)과 레벨 세션, 명령 등록부(셋 "EditorViewport")다. 소멸: 명령 토큰 → 레벨
+// 세션 → 에셋 세션.
+struct ViewportPanelScene {
+    explicit ViewportPanelScene(AssetEnv& env) noexcept
+        : allocator(env.allocator), base(env, "viewport-panel-project", "viewport-panel-engine"),
+          commands(env.allocator), set(env.allocator), views(env.allocator),
+          tracker(env.allocator) {
+    }
+
+    ~ViewportPanelScene() {
+        token.Reset();
+        levels.Reset();
+    }
+
+    bool Start(AssetEnv& env) noexcept {
+        if (!RegisterWorldTypes(env.modules) || !RegisterLevelAssetsTypes(env.modules) ||
+            !base.Prepare(env, nullptr) || !RegisterLevelAssetHooks(base.hooks) ||
+            !base.Open(env) || !MakeLevel(env)) {
+            return false;
+        }
+
+        EditorLevelSessionConfig config;
+        config.assets = &base.session;
+        config.types = &env.types;
+        auto made = UniquePtr<EditorLevelSession>::TryMake(allocator, allocator, config);
+        if (!made || !DefineEditorViewportCommands(set)) {
+            return false;
+        }
+
+        levels = Move(made.Value());
+        auto registered = commands.RegisterSet(EditorViewportCommandSetName, set);
+        if (!registered) {
+            return false;
+        }
+
+        token = Move(registered.Value());
+        return true;
+    }
+
+    bool MakeLevel(AssetEnv& env) noexcept {
+        auto path = ParseLogicalPath(allocator, ViewportPanelLevelPath);
+        auto scope = base.session.BeginWrite();
+        return path && scope &&
+               NewLevelAsset(allocator, base.session.Packages(), env.types, path.Value(),
+                             FixedId(ViewportPanelLevelId)) &&
+               base.session.Packages().Save(FixedId(ViewportPanelLevelId), scope.Value().Lock(),
+                                            EditorSaveOptions{}) &&
+               base.session.Packages().Close(FixedId(ViewportPanelLevelId));
+    }
+
+    Allocator& allocator;
+    SessionScene base;
+    EditorCommands commands;
+    ui::CommandSet set;
+    CommandSetToken token;
+    SceneViewRegistry views;
+    LevelViewportTracker tracker;
+    UniquePtr<EditorLevelSession> levels;
+};
+
+} // namespace
+
+TEST(LevelViewportPanel_CommandsHintsAndViews) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ViewportPanelScene scene(env);
+    REQUIRE(scene.Start(env));
+    auto shaper =
+        SharedPtr<ui::test::ToolElementsTestShaper>::TryMake(env.allocator, env.allocator);
+    REQUIRE(shaper);
+    const LevelViewportPanelArgs args{
+        .views = &scene.views, .commands = &scene.commands, .tracker = &scene.tracker};
+
+    {
+        auto made = SharedPtr<LevelViewportPanel>::TryMake(env.allocator, env.allocator,
+                                                           *scene.levels, shaper.Value(), args);
+        REQUIRE(made);
+        LevelViewportPanel& panel = *made.Value();
+        REQUIRE(panel.Initialize());
+        CHECK(panel.Initialize().Error() == ErrorCode::AlreadyExists);
+        CHECK(scene.tracker.Size() == 1);
+        CHECK(scene.tracker.Current() == &panel);
+        CHECK(scene.tracker.CurrentCamera().HasValue());
+
+        // 레벨이 없으면 레벨 안내 글이고 view가 없다.
+        TextPersistentView hintView;
+        CHECK(ViewportPanelHintSource(panel.HintText(), hintView) ==
+              "Open a level to view it here.");
+        CHECK(!panel.HasSceneView());
+        CHECK(scene.views.Size() == 0);
+
+        // 보기 종류는 라디오다. 보기 모드는 원근·직교가 따로 기억한다.
+        const ui::CommandList* commands = panel.Commands();
+        REQUIRE(commands != nullptr);
+        CHECK(commands->IsChecked(EditorViewportPerspectiveCommand));
+        CHECK(commands->Execute(EditorViewportTopCommand));
+        CHECK(panel.Viewport().ViewportType() == EditorViewportType::Top);
+        CHECK(commands->IsChecked(EditorViewportTopCommand));
+        CHECK(!commands->IsChecked(EditorViewportPerspectiveCommand));
+        CHECK(commands->Execute(EditorViewportWireframeModeCommand));
+        CHECK(panel.Viewport().ViewMode() == render::RenderViewMode::Wireframe);
+        CHECK(commands->IsChecked(EditorViewportWireframeModeCommand));
+        CHECK(commands->Execute(EditorViewportPerspectiveCommand));
+        CHECK(panel.Viewport().ViewMode() == render::RenderViewMode::Lit);
+        CHECK(commands->IsChecked(EditorViewportLitModeCommand));
+
+        // Realtime은 체크 명령이다(저장 없음 — preferences가 없다).
+        const bool realtime = panel.Viewport().IsRealtime();
+        CHECK(commands->Execute(EditorViewportToggleRealtimeCommand));
+        CHECK(panel.Viewport().IsRealtime() != realtime);
+        CHECK(commands->IsChecked(EditorViewportToggleRealtimeCommand) != realtime);
+
+        // 레벨이 없으면 F가 켜지지 않는다.
+        CHECK(!panel.CanFrameSelection());
+        CHECK(!commands->Process(EditorViewportFrameSelectedChord, false));
+
+        // 레벨을 열면 그 World에 view를 건다(장면 연결이 없어 장면 안내 글이다).
+        REQUIRE(scene.levels->Open(FixedId(ViewportPanelLevelId)));
+        World* world = scene.levels->GetWorld();
+        REQUIRE(world != nullptr);
+        CHECK(panel.HasSceneView());
+        CHECK(scene.views.ViewCount(*world) == 1);
+        CHECK(ViewportPanelHintSource(panel.HintText(), hintView) ==
+              "Scene rendering needs the editor asset source");
+
+        // 놓은 Actor가 고른 채라 F가 그 자리로 카메라를 옮긴다.
+        const OutlinerEditTarget target = MakeOutlinerLevelTarget(env.allocator, *scene.levels);
+        auto placed = OutlinerActions::PlaceActor(target, scene.levels->Document()->Revision(),
+                                                  ObjectTypeIdOf<Actor>(), "Actor",
+                                                  Vec3d(ViewportPanelActorX, 0.0, 0.0), false);
+        REQUIRE(placed.IsSuccess());
+        CHECK(panel.CanFrameSelection());
+        const Vec3d before = panel.Viewport().Navigation().Camera().perspective.location;
+        CHECK(commands->Process(EditorViewportFrameSelectedChord, false));
+        const Vec3d after = panel.Viewport().Navigation().Camera().perspective.location;
+        CHECK(after != before);
+        CHECK(panel.Viewport().Navigation().Camera().perspective.lookAt ==
+              Vec3d(ViewportPanelActorX, 0.0, 0.0));
+
+        // 닫으면 view를 놓고, 다시 열면 새 World에 다시 건다.
+        REQUIRE(scene.levels->Close(true));
+        CHECK(!panel.HasSceneView());
+        CHECK(scene.views.Size() == 0);
+        CHECK(ViewportPanelHintSource(panel.HintText(), hintView) ==
+              "Open a level to view it here.");
+        REQUIRE(scene.levels->Open(FixedId(ViewportPanelLevelId)));
+        CHECK(panel.HasSceneView());
+        CHECK(scene.views.Size() == 1);
+    }
+
+    // 패널이 부서지면 view 등록·지금 viewport가 빠진다(배치는 원점으로 돌아간다).
+    CHECK(scene.views.Size() == 0);
+    CHECK(scene.tracker.Size() == 0);
+    CHECK(!scene.tracker.CurrentCamera().HasValue());
+    REQUIRE(scene.levels->Close(true));
+}
+
+} // namespace level_viewport_panel_tests_file
+
+#endif
