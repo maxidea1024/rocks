@@ -43,6 +43,10 @@ struct AssetTextGatherInput {
     StringView asset;
     // 모은 문구의 진단 위치 `file`(에셋 파일의 보이는 경로, 행 0 — 비면 InvalidArgument)이다.
     StringView file;
+    // 본문 노드 글자다(LZ5c3d2b — 레벨·Prefab 본문의 Outer 없는 노드마다 모을 때 그 노드를 가린다:
+    // `Level`, entity Guid·NodeGuid 표준형). 비어 있지 않으면 자리 글자 앞에 `<node>/`를 붙인다.
+    // `/`를 담으면 InvalidArgument다(첫 `/`로 가르므로).
+    StringView node;
     // Soft 키 Map 자리의 키 글자를 짓는 resolver다(없으면 ReflectionText 규칙대로 36자 AssetId).
     reflection_text::TextReferenceResolver* resolver = nullptr;
 };
@@ -72,13 +76,14 @@ struct AssetTextGatherResult {
 //
 // 자리 글자(field)는 `<객체 경로>:<속성 경로>`다. 객체 경로는 ObjectRegistry::GetObjectPath이고
 // 비면(outermost·대표 자식) `<속성 경로>`만이다. 속성 경로는 FormatPropertyPath의 정규 글자(예:
-// `lines[2]`, `byName["a b"]`, `slot.caption`)라 ParsePropertyPath로 되읽을 수 있다.
+// `lines[2]`, `byName["a b"]`, `slot.caption`)라 ParsePropertyPath로 되읽을 수 있다. input.node가
+// 있으면 그 앞에 `<node>/`가 붙는다(`3f…/Body.Socket:label`).
 //
 // 스레드: 패키지 객체의 소유 스레드에서 부른다(값 순회·경로 연산 규칙). 순회 중 객체를 바꾸지
 // 않는다.
 //
-// 오류: registry·access가 null이거나 asset·file이 비면 InvalidArgument. 객체 모으기·값 순회·자리
-// 글자 짓기의 오류와 할당 실패는 그 오류다. 실패하면 out의 두 목록은 비어 있다.
+// 오류: registry·access가 null이거나 asset·file이 비거나 node가 `/`를 담으면 InvalidArgument. 객체
+// 모으기·값 순회·자리 글자 짓기의 오류와 할당 실패는 그 오류다. 실패하면 out의 두 목록은 비어 있다.
 //
 // 수명: 결과 문자열은 문구 allocator(TextAllocator)가 가진다. 객체·Registry를 붙잡지 않는다.
 ROCKS_LOCALIZATIONTOOLS_API Result<void> GatherAssetTexts(const AssetTextGatherInput& input,

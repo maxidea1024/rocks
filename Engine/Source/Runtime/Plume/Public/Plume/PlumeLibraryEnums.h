@@ -76,5 +76,8 @@ inline constexpr StringView PlumeTorusDistributionModeTypeName = "PlumeTorusDist
 // UE ENiagara_AttributeSamplingApplyOutput: Apply, Output.
 inline constexpr StringView PlumeAttributeSamplingApplyOutputTypeName =
     "PlumeAttributeSamplingApplyOutput";
+// UE ENiagaraHSVToRGBInputSelector: Hsv, HueSaturationValueAlpha(HSVToRGB 2.0 입력 고르기 —
+// 06.12.17절 PU4f2d2).
+inline constexpr StringView PlumeHsvToRgbInputTypeName = "PlumeHsvToRgbInput";
 
 } // namespace rocks
