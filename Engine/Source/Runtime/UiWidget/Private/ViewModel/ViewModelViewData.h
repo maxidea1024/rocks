@@ -4,6 +4,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Text/String.h>
 #include <UiWidget/ViewModel/ViewModelBindingMode.h>
+#include <UiWidget/ViewModel/ViewModelExecution.h>
 #include <UiWidget/ViewModel/ViewModelCreation.h>
 #include <UiWidget/ViewModel/ViewModelSourceKind.h>
 
@@ -39,6 +40,8 @@ struct CompiledViewModelBinding {
     usize target = 0;
     Guid targetField;
     ViewModelBindingMode mode = ViewModelBindingMode::OneWay;
+    // 푼 실행 시점이다(Auto는 Compile이 Immediate·Delayed로 바꾼다).
+    ViewModelExecution execution = ViewModelExecution::Immediate;
     bool enabled = true;
     WidgetPropertyAccess forward{};
     bool hasReverse = false;

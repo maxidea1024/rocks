@@ -199,7 +199,8 @@ struct ViewModelOneDisplay {
     Guid checked;
 };
 
-ViewModelOneDisplay ViewModelMakeOneDisplay(ViewModelBench& bench) noexcept {
+// 이 헤더를 쓰는 시험 파일 중 일부만 쓴다.
+[[maybe_unused]] ViewModelOneDisplay ViewModelMakeOneDisplay(ViewModelBench& bench) noexcept {
     ViewModelOneDisplay made;
     made.asset = ViewModelMakeAsset(bench);
     made.display =
