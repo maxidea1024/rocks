@@ -157,6 +157,7 @@ struct LevelAdoptOptions {
     AssetId levelAsset{};                     // 레벨 패키지의 AssetId(비면 패키지 없는 Level — 시험·도구)
     bool clustered = false;                   // 본문 생성 때 Level을 클러스터 루트로 했는지(6.9절)
     UniquePtr<LevelKeepAlive> keepAlive{};    // 성공하면 Level 레코드로 옮긴다(6.8절)
+    AssetId lightingData{};                   // 레벨 조명 자료 AssetId(비면 없음 — Ignis 14.6.6절)
 };
 
 // 실패하면 options.keepAlive는 그대로다(호출자 소유).
@@ -165,7 +166,12 @@ Result<LevelAdoption> World::AdoptLevel(RootRef<Object>&& loaded, LevelAdoptOpti
 // level을 편입할 때 받은 레벨 패키지 AssetId다(CreateLevel·패키지 없는 편입은 빈 값).
 // 이 World의 Level이 아니면 StaleHandle.
 Result<AssetId> World::GetLevelAsset(ObjectHandle level) const noexcept;
+
+// level을 편입할 때 받은 레벨 조명 자료 AssetId다(Ignis 14.6.6절 — 오류는 GetLevelAsset과 같다).
+Result<AssetId> World::GetLevelLightingData(ObjectHandle level) const noexcept;
 ```
+
+- **레벨 조명 자료·레벨 listener**(개정 10, Ignis 14.6.6절 IG1b): World는 `StaticLighting`을 모르고 형식 없는 id만 Level 레코드에 둔다(navigation 데이터와 같은 자리). `World::AddLevelListener`·`RemoveLevelListener`(`LevelListener` — `LevelChange::Adopted`·`Removing`)는 편입 확정 뒤·Actor 시작 앞과 첫 파괴 요청·Actor 파괴를 넣기 전(내비게이션 `OnLevelAdopting`·`OnLevelRemoving`과 같은 자리)에 hook 범위로 부른다. CreateLevel·persistent Level·EndPlay·Shutdown 정리는 알리지 않는다. 오류 규칙은 `AddWorldSettingsListener`와 같다.
 
 - `AdoptLevel(root, Guid)` 오버로드는 없앤다(하위호환을 두지 않는다 — 호출자를 옵션 struct로 바꾼다).
 - **레벨 AssetId**(LP-W8): Level 레코드가 기억한다(Level 필드가 아니다 — 저장되는 값이 아니고, 같은 본문이 여러 인스턴스로 편입될 때도 패키지는 하나다). 4.4절 `entityLevels` 채우기는 `GetActorLevel` → `GetLevelAsset`이다. 빈 값(CreateLevel로 만든 Level의 Actor)은 4.4절의 "대상 레벨 모름" 경고로 간다. 같은 AssetId를 인스턴스 Guid 없이 두 번 편입하면 Entity ID 중복으로 거부된다(WE-D3 — Actor가 없는 레벨은 겹칠 값이 없어 거부되지 않는다).
@@ -330,6 +336,7 @@ Result<void> RemapEntities(ObjectRegistry&, TypeRegistry&, const ObjectAccessCon
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 10 | 2026-12-18 | 6.6절 `LevelAdoptOptions::lightingData`·`GetLevelLightingData`·레벨 listener(Ignis 14.6.6절 IG1b) |
 | 9 | 2026-12-07 | 6.7절 경로 목록: 구조 기록 복원을 RocksStrata 17.7절(`RestoreActor`·`RestoreComponent` → `AdoptActors` 내부 경로)로. `SettleForSave`·`IsSaveSettled`를 `Settle`·`IsSettled`로 개명(같은 동작) |
 | 8 | 2026-12-04 | 검증 비용(rocks-73 LevelBench 1M: 편집기 저장 검증 = Editor 인코딩 1.27배, 쿠킹 검증 두 번): Strip이 검증 결과 `found`를 돌려주고 쿠커는 따로 검증하지 않는다, EditorOnly 소속이 없으면 편집기 저장의 쿠킹 구성 훑기를 건너뛴다 |
 | 7 | 2026-12-04 | 6.6절 편집 열기 손실: 기본을 실패에서 Warning + 읽기 전용으로(rocks-73 연결 때 제안 — 03장과 맞춤) |
