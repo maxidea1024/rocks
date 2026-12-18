@@ -34,7 +34,7 @@ void StateTreeInstanceData::Reset() noexcept {
     template_.Reset();
 }
 
-Result<void> StateTreeInstanceData::CreateFrame() noexcept {
+Result<void> StateTreeInstanceData::CreateFrame(StateTreeStateHandle root) noexcept {
     DestroyFrame();
     if (template_.Get() == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -79,7 +79,7 @@ Result<void> StateTreeInstanceData::CreateFrame() noexcept {
     }
 
     state_.frame = StateTreeExecutionFrame{};
-    state_.frame.rootState = StateTreeStateHandle::Root();
+    state_.frame.rootState = root;
     state_.hasFrame = true;
     return Result<void>::Success();
 }

@@ -2,6 +2,8 @@
 
 #include <Base/Types.h>
 #include <StateTree/Execution/StateTreeExecutionFrame.h>
+#include <StateTree/Execution/StateTreeExecutionTypes.h>
+#include <StateTree/Execution/StateTreePendingTransitionRequest.h>
 #include <StateTree/StateTreeTypes.h>
 
 namespace rocks {
@@ -34,6 +36,9 @@ struct StateTreeExecutionState {
     // 상태 id 순번이다(0을 건너뛴다).
     uint32 uniqueIdGenerator = 0;
     StateTreeExecutionFrame frame;
+    // 판정 밖에서 넣은 전환 요청이다(넣은 순서 — 5.4절 3·4, SRD38).
+    StateTreePendingTransitionRequest pendingRequests[StateTreeMaxPendingTransitionRequests]{};
+    uint32 pendingRequestCount = 0;
 };
 
 } // namespace rocks

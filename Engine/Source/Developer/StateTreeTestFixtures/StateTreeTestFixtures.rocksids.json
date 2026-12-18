@@ -38,6 +38,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::state_tree_fixture::ProbeCondition::requestFresh",
+      "id": "ce2f6e7f324d4a08bd94088178d8d2c8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::ProbeCondition::requestInTest",
+      "id": "ff6506f2334842d59d355a9f8edf2fec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::state_tree_fixture::ProbeCondition::result",
       "id": "0903cc50a0e04300b8363e66732d1f5e",
       "aliases": [],
@@ -73,6 +87,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::state_tree_fixture::ProbeTask::finishIn",
+      "id": "fefcf9ccd7c945a2a31452f9ba40ba09",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::ProbeTask::finishSecondType",
+      "id": "1a24bbf047664f4291dbb064d70e7c15",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::ProbeTask::finishTwice",
+      "id": "c578ab992b7a4156a55f45e9ea1631f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::ProbeTask::finishType",
+      "id": "9f383a0c007141f2a6923a8357e06c7b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::ProbeTask::freshContext",
+      "id": "14ccacd3041f46488ae661da5156440d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::state_tree_fixture::ProbeTask::instance",
       "id": "c1159f85e7724c11802305ab6f1cdc1b",
       "aliases": [],
@@ -80,8 +129,43 @@
     },
     {
       "kind": "field",
+      "name": "rocks::state_tree_fixture::ProbeTask::requestCount",
+      "id": "a894f6a4dac244d2aebde1d6c8f34250",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::ProbeTask::requestFallback",
+      "id": "fe7bcf324dd144c59e40e65b11169ca4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::ProbeTask::requestIn",
+      "id": "ab59d05e366446ac818abb6908a244c4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::ProbeTask::requestPriority",
+      "id": "fc9ba0970f314aabb623493a87fbc0d6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::state_tree_fixture::ProbeTask::restartIn",
       "id": "19a3af8f5cbe4032b6b639e8597e1c4d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::state_tree_fixture::ProbeTask::restartSplit",
+      "id": "aa1735f52bcb4bdbb786df698fc244d7",
       "aliases": [],
       "retired": false
     },

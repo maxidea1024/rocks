@@ -43,6 +43,9 @@ public:
     // 뒤에서부터 찾은 id의 번호다(없으면 Num()).
     uint32 IndexOfReverse(uint32 id) const noexcept;
 
+    // 뒤에서부터 찾은 같은 handle의 id다(없거나 무효 handle이면 0 — UE FindStateID).
+    uint32 IdOfReverse(StateTreeStateHandle state) const noexcept;
+
     // 뒤에 더한다(가득이면 거짓 — 바뀌지 않는다).
     bool Push(StateTreeActiveState state) noexcept;
 
