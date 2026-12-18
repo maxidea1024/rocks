@@ -14,6 +14,7 @@
 #include <UiWidget/Core/NamedSlotWidget.generated.h>
 #include <UiWidget/Core/Widget.generated.h>
 #include <UiWidget/Layout/BorderWidget.generated.h>
+#include <UiWidget/ViewModel/ViewModelAssetData.generated.h>
 
 namespace rocks::ui {
 
@@ -546,10 +547,25 @@ TEST(UiScreens_DerivedAssetBindingsResolveAcrossTheChain) {
         // 필수 결합의 대상이 트리에 없으면 RUI1001이다(대상 widget·field).
         {
             constexpr Guid Missing{0x5255493130303100ull, 1};
+            ObjectHandle data;
             REQUIRE(edit(third, [&](WidgetAsset& asset) noexcept {
-                return asset.AddPropertyBinding({focusField, Missing, focusField, true, false})
-                    .IsOk();
+                auto created =
+                    asset.CreateExtension(source, GeneratedType<ViewModelAssetData>::Id());
+                data = created ? created.Value().Handle() : ObjectHandle{};
+                return created.IsOk();
             }));
+            {
+                auto models = source.ResolveForWrite<ViewModelAssetData>(access, data);
+                REQUIRE(models);
+                REQUIRE(models.Value().Get().Value()->AddBinding(
+                    {.id = Missing,
+                     .sourceKind = ViewModelSourceKind::Self,
+                     .sourceField = focusField,
+                     .widget = Missing,
+                     .targetField = focusField,
+                     .mode = ViewModelBindingMode::OneTime}));
+            }
+
             WidgetCompileDiagnostic diagnostic(allocator);
             auto widgetAsset = source.Resolve<WidgetAsset>(access, third);
             REQUIRE(widgetAsset);
