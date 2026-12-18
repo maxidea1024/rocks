@@ -45,10 +45,10 @@ Result<void> BuildNewMaterialGraph(const nodegraph::NodeTypeRegistry& registry,
     document.domain = domain;
     document.documentFormatVersion = nodegraph::GraphDocumentFormatVersion;
     document.mainGraph = mainId.Value();
-    nodegraph::Graph main(document.graphs.GetAllocator());
-    main.id = mainId.Value();
-    main.role = nodegraph::GraphRole::Main;
-    if (auto pushed = document.graphs.TryPushBack(Move(main)); !pushed) {
+    nodegraph::Graph mainGraph(document.graphs.GetAllocator());
+    mainGraph.id = mainId.Value();
+    mainGraph.role = nodegraph::GraphRole::Main;
+    if (auto pushed = document.graphs.TryPushBack(Move(mainGraph)); !pushed) {
         return pushed;
     }
 

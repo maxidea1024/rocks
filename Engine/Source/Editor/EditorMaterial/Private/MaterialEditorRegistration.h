@@ -2,8 +2,8 @@
 
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
-#include <EditorFramework/Shell/AssetEditorExtension.h>
 #include <EditorFramework/Shell/AssetCreateArgs.h>
+#include <EditorFramework/Shell/AssetEditorExtension.h>
 #include <EditorFramework/Shell/AssetKindToken.h>
 #include <EditorFramework/Shell/ShellExtensionToken.h>
 

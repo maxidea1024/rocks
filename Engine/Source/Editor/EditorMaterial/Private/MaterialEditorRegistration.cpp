@@ -452,10 +452,10 @@ Result<AssetEditorContent> MaterialEditorRegistration::Make(const AssetEditorArg
 
 Result<AssetId> MaterialEditorRegistration::Create(const AssetCreateArgs& args) noexcept {
     EditorAssetSession* session = extensions_ != nullptr ? extensions_->AssetSession() : nullptr;
-    if (session == nullptr) {
+    if (session == nullptr || !session->IsOpen()) {
         Log::Error(LogEditorMaterial,
                    "The material '{Path}' could not be created: the editor asset session is not "
-                   "attached",
+                   "attached or not open",
                    args.path);
         return Result<AssetId>::Failure(ErrorCode::NotReady);
     }

@@ -54,17 +54,17 @@ TEST(MaterialEditor_NewMaterialGraph) {
     CHECK(document.domain == domain.Value());
     CHECK(document.mainGraph != Guid{});
     REQUIRE(document.graphs.Size() == 1);
-    const nodegraph::Graph& main = document.graphs[0];
-    CHECK(main.id == document.mainGraph);
-    CHECK(main.role == nodegraph::GraphRole::Main);
-    REQUIRE(main.nodes.Size() == 1);
-    CHECK(main.nodes[0].type == output.Value());
-    CHECK(main.nodes[0].id != Guid{});
-    CHECK(main.edges.IsEmpty());
+    const nodegraph::Graph& graph = document.graphs[0];
+    CHECK(graph.id == document.mainGraph);
+    CHECK(graph.role == nodegraph::GraphRole::Main);
+    REQUIRE(graph.nodes.Size() == 1);
+    CHECK(graph.nodes[0].type == output.Value());
+    CHECK(graph.nodes[0].id != Guid{});
+    CHECK(graph.edges.IsEmpty());
     REQUIRE(layout.graphs.Size() == 1);
     CHECK(layout.graphs[0].graph == document.mainGraph);
     REQUIRE(layout.graphs[0].nodes.Size() == 1);
-    CHECK(layout.graphs[0].nodes[0].node == main.nodes[0].id);
+    CHECK(layout.graphs[0].nodes[0].node == graph.nodes[0].id);
     CHECK(layout.graphs[0].nodes[0].position.x == 0.0f);
     CHECK(layout.graphs[0].nodes[0].position.y == 0.0f);
 

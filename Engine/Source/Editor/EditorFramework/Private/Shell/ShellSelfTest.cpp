@@ -2310,7 +2310,8 @@ Optional<MaterialWindowNode> FindMaterialWindowSingleNode(GraphEditing* graphs, 
 }
 
 // 머티리얼 창 노드 하나를 셸 그래프 명령(SetLayout)으로 position에 옮긴다(기록 한 단계). 성공이면
-// 참이다.
+// 참이다. 배치를 새로 만들어 position 말고는 기본값이 된다 — 기본 배치뿐인 새 머티리얼 결과 노드
+// 전용이다(다른 노드에 쓰려면 지금 배치를 복사해 position만 바꾼다).
 bool MoveMaterialWindowNode(Allocator& allocator, ShellAssetEditors& assetEditors,
                             const MaterialWindowNode& node, Vec2 position) noexcept {
     GraphCommands* commands = assetEditors.Editing().GraphCommandsOf();
@@ -3706,6 +3707,7 @@ int32 RunShellSelfTest(
         CheckNewMaterial(allocator, windows, assets, kinds, assetEditors, extensions.Graphs(),
                          expect);
     }
+
     CheckOpenLevelDialog(allocator, windows, primary, levels, expect);
     CheckNewLevelDialog(allocator, windows, primary, levels, expect);
     CheckImportContentDialog(allocator, windows, primary, toolBar, expect);

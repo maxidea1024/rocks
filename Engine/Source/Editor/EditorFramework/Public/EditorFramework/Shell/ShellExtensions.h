@@ -20,6 +20,8 @@
 
 namespace rocks::editor {
 
+class EditorAssetSession;
+
 // 확장 패널의 기본 배치 자리다(셸이 기본 배치를 만들 때 쓴다 — Docs/Design/RocksStrata 20장
 // STD32: 기본 배치를 바꾸면 셸 배치 판을 올린다).
 struct PanelPlacement {
