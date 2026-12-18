@@ -13,6 +13,8 @@ namespace rocks::plume_compiler_detail {
 namespace {
 
 constexpr StringView EntryParticlesPrefix = "Particles.";
+// 히스토리 표에 호출 구간이 없을 때의 InternalError 주제다.
+constexpr StringView EntryMissingRange = "history range missing for call";
 
 } // namespace
 
@@ -30,13 +32,18 @@ bool PlumeScriptTranslator::EvaluateEntry(uint32 node, uint32 child) noexcept {
 
         Array<Guid> path(allocator_);
         if (!FramePath(child, path)) {
-            return true;
+            return false;
         }
 
         nodes_[node].entryRange = history_.FindRange(path.View());
         if (nodes_[node].entryRange >= 0) {
             nodes_[node].entryCursor =
                 history_.Range(static_cast<usize>(nodes_[node].entryRange)).first;
+        } else if (history_.Complete()) {
+            // 끝까지 걸은 표에 맵이 연결된 호출의 구간이 없다: 모으기와 마지막 번역이 다른 틀을
+            // 열었다(조용히 입구를 건너뛰지 않는다).
+            Report(PlumeCompileMessageCode::InternalError, GraphNodeOf(node).id, sourcePin_,
+                   EntryMissingRange);
         }
     }
 
