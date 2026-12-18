@@ -29,11 +29,15 @@ inline constexpr int32 SlRotationNone = 5;
 inline constexpr float SlRadiusFloor = 0.00001f;
 inline constexpr float SlGoldenRatio = 1.618033f;
 inline constexpr float SlTwo = 2.0f;
+inline constexpr usize SlVector2Lanes = 2;
 
 // 시험 엔진 값이다: Engine.ExecutionCount(Uniform Count binding — 행 수와 같아 Uniform 기본 경우가
 // 두 극점과 적도를 지난다)와 Emitter.RandomSeed(Override 거짓 seed G).
 inline constexpr int32 SlExecutionCount = static_cast<int32>(BenchRows);
-inline constexpr int32 SlEmitterSeed = 0x2A7;
+// G는 Box 함수 기대값(BoxRandom)의 묶음 seed와 같아야 한다.
+inline constexpr int32 SlEmitterSeed = BoxEmitterSeed;
+// 앞 모듈이 쓴 Particles.Position(Shape Origin 기본값 — 생성 단계 StackContext.Position)이다.
+inline constexpr VmVec3 SlDefaultOrigin{{12.5f, -40.0f, 7.25f}};
 
 // Sphere 경우의 모듈 입력이다(UE 기본값 — 다르면 별칭 이름 ShapeLocation.<입력>으로 쓴다).
 struct SlSphereCase {
@@ -58,8 +62,7 @@ struct SlSphereCase {
     float radiusPosition = 1.0f;
     float hemisphere[2] = {1.0f, 1.0f};
     float surfaceDistribution = 0.0f;
-    // 앞 모듈이 쓴 Particles.Position(Shape Origin 기본값 — 생성 단계 StackContext.Position)이다.
-    VmVec3 origin{{12.5f, -40.0f, 7.25f}};
+    VmVec3 origin = SlDefaultOrigin;
 };
 
 struct SlExpected {
@@ -68,6 +71,9 @@ struct SlExpected {
     VmVec3 normal;
     VmVec3 tangent;
     VmVec3 bitangent;
+    // Output.ShapeLocation.IsEndcapTop·IsEndcapBottom이다(Cylinder 겉면 뚜껑 — 다른 모양은 거짓).
+    bool endcapTop = false;
+    bool endcapBottom = false;
 };
 
 // fmod: |b| > ε이면 a − b × trunc(a ÷ b), 아니면 0(VM Fmod).
@@ -83,6 +89,13 @@ inline float SlFmod(float a, float b) noexcept {
 // sqrt: a > ε이면 √a, 아니면 0(VM Sqrt).
 inline float SlSqrt(float value) noexcept {
     return VmGuardEpsilon < value ? platform::PlatformMath::Sqrt(value) : 0.0f;
+}
+
+// Direct V Position 경계다(Sphere·Cylinder 같은 식): |V| ≥ 1이고 정수면 1, 아니면 fmod(|V|, 1).
+inline float SlDirectV(float v) noexcept {
+    const float magnitude = ShapeAbs(v);
+    const float fraction = SlFmod(magnitude, 1.0f);
+    return magnitude >= 1.0f && fraction == 0.0f ? 1.0f : fraction;
 }
 
 inline VmVec3 SlScale(const VmVec3& value, float scalar) noexcept {
@@ -132,11 +145,8 @@ inline VmVec3 SlSphereVectorOf(const SlSphereCase& test, usize row,
     }
 
     if (test.distribution == SlSphereDirect) {
-        // V는 |V| ≥ 1이고 정수면 1, 아니면 fmod(|V|, 1)이고 cos θ = 2V − 1이다.
-        const float magnitude = ShapeAbs(test.vPosition);
-        const float fraction = SlFmod(magnitude, 1.0f);
-        const float picked = magnitude >= 1.0f && fraction == 0.0f ? 1.0f : fraction;
-        const float cosTheta = picked * SlTwo - 1.0f;
+        // cos θ = 2V′ − 1(V′는 SlDirectV).
+        const float cosTheta = SlDirectV(test.vPosition) * SlTwo - 1.0f;
         const float sinTheta = SlSqrt(1.0f - cosTheta * cosTheta);
         const VmVec3 direction{{probes.CosinePeriodOne(test.uPosition) * sinTheta,
                                 probes.SinePeriodOne(test.uPosition) * sinTheta, cosTheta}};
@@ -165,8 +175,10 @@ inline VmVec3 SlSphereVectorOf(const SlSphereCase& test, usize row,
     return ConeExpectedOf(cone, 0, probes).vector;
 }
 
-// 공통 사슬(Offset 0 → Rotation None → 더하기 0 → Shape Origin + V → Apply)과 MapSet_50(종법선 =
-// cross(N, T))이다.
+// 공통 사슬(Offset 0 → Rotation None → 더하기 0 → Shape Origin + V → Apply)과
+// Sphere·Cylinder·Cone의 마지막 MapSet_50(종법선 = cross(N, T))이다. 마지막 MapSet은 모양마다
+// 다르다(StaticSwitch_35 — Box/Plane _54는 SlBoxPlaneCommonOf, Torus _46은 cross(N, T), Ring/Disc
+// _39는 cross(T, N)).
 inline SlExpected SlCommonOf(const VmVec3& vector, const VmVec3& normal, const VmVec3& tangent,
                              const VmVec3& origin) noexcept {
     SlExpected out;
@@ -186,6 +198,452 @@ inline SlExpected SlSphereOf(const SlSphereCase& test, usize row, FunctionProbes
     VmVec3 normal;
     VmVec3 tangent;
     SlSphereFrame(vector, normal, tangent);
+    return SlCommonOf(vector, normal, tangent, test.origin);
+}
+
+// 모듈 안 seed 난수의 입자 seed 셋이다(Fixed 거짓·Spawn Only — 06.12.15절 r(X)): s1 = 행(첫 생성
+// UniqueID), s2 = Translator.CallID(읽기 차례 n = 호출 번호 − 1 — 모듈의 seed 난수 호출은 모두
+// CallID를 읽는다), s3 = Override ? Seed : G.
+inline RandomSeeds SlParticleSeeds(bool overrideSeed, int32 seed, usize row,
+                                   int32 counter) noexcept {
+    RandomSeeds seeds;
+    seeds.s1 = static_cast<int32>(row);
+    seeds.s2 = RandomCallId(plume_compiler_test::SystemEmitterA, PlumeScriptRole::ParticleSpawn,
+                            static_cast<uint32>(counter - 1));
+    seeds.s3 = overrideSeed ? seed : SlEmitterSeed;
+    seeds.counter = counter;
+    return seeds;
+}
+
+// Calculate Random Integer 기대값이다: Min + int(r × (Max − Min + 1))(Bool은 (0, 1) > 0).
+inline int32 SlRandomInteger(const RandomSeeds& seeds, int32 min, int32 max) noexcept {
+    float lanes[RandomLanes] = {};
+    RandomReference(seeds.s1, seeds.s2, seeds.s3, seeds.counter, 1, lanes);
+    const int32 width = max - min + 1;
+    const float product = lanes[0] * static_cast<float>(width);
+    return min + static_cast<int32>(product);
+}
+
+// ---- Box / Plane ----
+
+inline constexpr int32 SlShapeBoxPlane = 2;
+// PlumeBoxPlaneMode·PlumeExpansionMode 값이다.
+inline constexpr int32 SlBoxMode = 0;
+inline constexpr int32 SlPlaneMode = 1;
+inline constexpr int32 SlExpansionInside = 0;
+inline constexpr int32 SlExpansionCentered = 1;
+inline constexpr int32 SlExpansionOutside = 2;
+inline constexpr float SlHalf = 0.5f;
+// Plane Calculate Random Range의 seed 호출 번호다(모듈 안 첫 seed 난수 — Translator.CallID 0).
+inline constexpr int32 SlPlaneCounter = 1;
+
+// Box/Plane 경우의 모듈 입력이다(변환된 그래프 기본값 — 6.12.19절 변수 테이블).
+struct SlBoxCase {
+    int32 mode = SlBoxMode;
+    bool surfaceOnly = false;
+    bool overrideSeed = false;
+    int32 randomSeed = 0;
+    VmVec3 boxSize{{100.0f, 100.0f, 100.0f}};
+    VmVec3 boxMidpoint{{0.5f, 0.5f, 0.5f}};
+    float bandThickness = 0.0f;
+    int32 expansionMode = SlExpansionInside;
+    // 생성 그래프는 이 입력의 If 결과를 쓰지 않는다(값 차이 없음 — 시험이 단언한다). UE 기본값 참.
+    bool normalizeBand = true;
+    // 모듈 static Evaluation Type(이 모양 호출엔 전파되지 않는다 — 핀 저장 값 0, 시험이 단언한다).
+    int32 evaluationType = 0;
+    float planeSize[2] = {100.0f, 100.0f};
+    float planeMidpoint[2] = {0.5f, 0.5f};
+    VmVec3 origin = SlDefaultOrigin;
+};
+
+// Box 함수에 넘기는 크기와 두께다: Size = Madd(Band, Expansion Mode, Box Size), Thickness =
+// Clamp(Band, 0, max(Size) × 0.5).
+inline BoxCase SlBoxFunctionCase(const SlBoxCase& test) noexcept {
+    BoxCase box;
+    const float expansion = static_cast<float>(test.expansionMode);
+    for (usize axis = 0; axis < VmVector3; ++axis) {
+        box.size.v[axis] = ShapeMadd(test.bandThickness, expansion, test.boxSize.v[axis]);
+    }
+
+    const float largest = VmMax(VmMax(box.size.v[0], box.size.v[1]), box.size.v[2]);
+    box.thickness = VmClamp(test.bandThickness, 0.0f, largest * SlHalf);
+    box.seed = test.randomSeed;
+    box.midpoint = test.boxMidpoint;
+    box.surface = test.surfaceOnly;
+    box.fixedSeed = false;
+    box.everyFrame = false;
+    box.overrideSeed = test.overrideSeed;
+    return box;
+}
+
+// Plane: (Madd(Size, −Midpoint, r), 0), r = Calculate Random Range(0, Size) — 입자 seed 셋(s1 = 행,
+// s2 = Translator.CallID 0, s3 = Override ? Seed : G). 법선 Z, 접선 X.
+inline void SlPlaneOf(const SlBoxCase& test, usize row, VmVec3& vector, VmVec3& normal,
+                      VmVec3& tangent) noexcept {
+    const RandomSeeds seeds =
+        SlParticleSeeds(test.overrideSeed, test.randomSeed, row, SlPlaneCounter);
+    float lanes[RandomLanes] = {};
+    RandomReference(seeds.s1, seeds.s2, seeds.s3, seeds.counter, SlVector2Lanes, lanes);
+    for (usize axis = 0; axis < SlVector2Lanes; ++axis) {
+        const float range = test.planeSize[axis] - 0.0f;
+        const float random = 0.0f + lanes[axis] * range;
+        vector.v[axis] = ShapeMadd(test.planeSize[axis], -test.planeMidpoint[axis], random);
+    }
+
+    vector.v[2] = 0.0f;
+    normal = ShapeAxisZ;
+    tangent = ShapeAxisX;
+}
+
+// Box/Plane의 마지막 MapSet_54다: 접선 = cross(T, N)(Op_151 — A 접선, B 법선), 종법선 = 모양 접선
+// T. −cross(N, T)는 0 성분 부호가 달라 쓰지 않는다.
+inline SlExpected SlBoxPlaneCommonOf(const VmVec3& vector, const VmVec3& normal,
+                                     const VmVec3& tangent, const VmVec3& origin) noexcept {
+    SlExpected out = SlCommonOf(vector, normal, tangent, origin);
+    out.tangent = VmCross(tangent, normal);
+    out.bitangent = tangent;
+    return out;
+}
+
+inline SlExpected SlBoxOf(const SlBoxCase& test, usize row) noexcept {
+    if (test.mode == SlPlaneMode) {
+        VmVec3 vector;
+        VmVec3 normal;
+        VmVec3 tangent;
+        SlPlaneOf(test, row, vector, normal, tangent);
+        return SlBoxPlaneCommonOf(vector, normal, tangent, test.origin);
+    }
+
+    const BoxExpected box = BoxExpectedOf(SlBoxFunctionCase(test), 0, row);
+    return SlBoxPlaneCommonOf(box.output, box.normal, box.tangent, test.origin);
+}
+
+// ---- Cylinder ----
+
+inline constexpr int32 SlShapeCylinder = 1;
+// PlumeCylinderMode 값이다.
+inline constexpr int32 SlCylinderRandom = 0;
+inline constexpr int32 SlCylinderDirect = 1;
+// MapSet_36 seed 난수 넷의 호출 번호다(맵 쓰기 차례 — vec3 Range, Float(0, 1), Bool, Float(0, 2)).
+inline constexpr int32 SlCylinderVectorCounter = 1;
+inline constexpr int32 SlCylinderFloatCounter = 2;
+inline constexpr int32 SlCylinderBoolCounter = 3;
+inline constexpr int32 SlCylinderEndcapCounter = 4;
+inline constexpr float SlEndcapRandomMax = 2.0f;
+// 반원이면 넓이에 곱하는 값이다.
+inline constexpr float SlHemicircleFactor = 0.5f;
+// Direction And Length Safe 문턱 1e−5의 bit다(UE 핀 값 0.000010).
+inline constexpr uint32 SlSafeThresholdBits = 0x3727C5ACu;
+
+// Cylinder 경우의 모듈 입력이다(변환된 그래프 기본값 — 6.12.19절 static·변수 테이블).
+struct SlCylinderCase {
+    int32 distribution = SlCylinderRandom;
+    bool surfaceOnly = false;
+    bool useEndcaps = true;
+    bool hemicircleX = false;
+    bool hemicircleY = false;
+    bool internalCap = true;
+    bool overrideSeed = false;
+    int32 randomSeed = 0;
+    float radius = 100.0f;
+    float height = 100.0f;
+    float heightMidpoint = 0.5f;
+    float bandThickness = 0.0f;
+    // 0이면 쓰지 않아 binding(Emitter.Age — 시험 값 0)을 읽는다.
+    float uPosition = 0.0f;
+    float vPosition = 0.5f;
+    // 모듈 static Evaluation Type(이 모양 호출엔 전파되지 않는다 — 핀 저장 값 0, 시험이 단언한다).
+    int32 evaluationType = 0;
+    VmVec3 origin = SlDefaultOrigin;
+};
+
+inline float SlFloor(float value) noexcept {
+    const float truncated = static_cast<float>(static_cast<int64>(value));
+    return truncated > value ? truncated - 1.0f : truncated;
+}
+
+inline float SlCeil(float value) noexcept {
+    const float truncated = static_cast<float>(static_cast<int64>(value));
+    return truncated < value ? truncated + 1.0f : truncated;
+}
+
+// 성분마다 a − b다(상수 벡터 빼기 — VM은 0을 빼도 연산한다).
+inline VmVec3 SlSub(const VmVec3& a, const VmVec3& b) noexcept {
+    VmVec3 out;
+    for (usize axis = 0; axis < VmVector3; ++axis) {
+        out.v[axis] = a.v[axis] - b.v[axis];
+    }
+
+    return out;
+}
+
+// 성분마다 a × b다.
+inline VmVec3 SlMul(const VmVec3& a, const VmVec3& b) noexcept {
+    VmVec3 out;
+    for (usize axis = 0; axis < VmVector3; ++axis) {
+        out.v[axis] = a.v[axis] * b.v[axis];
+    }
+
+    return out;
+}
+
+inline constexpr VmVec3 SlHalfZ{{0.0f, 0.0f, 0.5f}};
+inline constexpr VmVec3 SlMaskZ{{0.0f, 0.0f, 1.0f}};
+inline constexpr VmVec3 SlMaskXY{{1.0f, 1.0f, 0.0f}};
+
+// Random 분포(MapSet_36·40·6/20·11/23·8·26·28)의 정규 원통 벡터(높이 중심점 빼기 전)·법선·접선·뚜껑
+// 표지다.
+inline void SlCylinderRandomOf(const SlCylinderCase& test, usize row, FunctionProbes& probes,
+                               VmVec3& unit, VmVec3& normal, VmVec3& tangent,
+                               SlExpected& out) noexcept {
+    // MapSet_36: seed 난수 넷(맵 쓰기 차례).
+    const RandomSeeds vectorSeeds =
+        SlParticleSeeds(test.overrideSeed, test.randomSeed, row, SlCylinderVectorCounter);
+    float lanes[RandomLanes] = {};
+    RandomReference(vectorSeeds.s1, vectorSeeds.s2, vectorSeeds.s3, vectorSeeds.counter, VmVector3,
+                    lanes);
+    VmVec3 random01;
+    for (usize axis = 0; axis < VmVector3; ++axis) {
+        random01.v[axis] = 0.0f + lanes[axis] * (1.0f - 0.0f);
+    }
+
+    const float float01 = RandomExpectedFloat(
+        SlParticleSeeds(test.overrideSeed, test.randomSeed, row, SlCylinderFloatCounter), 0.0f,
+        1.0f);
+    const bool flag = SlRandomInteger(SlParticleSeeds(test.overrideSeed, test.randomSeed, row,
+                                                      SlCylinderBoolCounter),
+                                      0, 1) > 0;
+    const float float02 = RandomExpectedFloat(
+        SlParticleSeeds(test.overrideSeed, test.randomSeed, row, SlCylinderEndcapCounter), 0.0f,
+        SlEndcapRandomMax);
+
+    // MapSet_40: 옆면·뚜껑 넓이(Scale None — 배율 1)와 비율.
+    const float radius = VmMax(test.radius, 0.0f);
+    const float height = VmMax(test.height, 0.0f);
+    const float scaledX = radius * 1.0f;
+    const float scaledY = radius * 1.0f;
+    const float scaledZ = height * 1.0f;
+    const float hemiX = test.hemicircleX ? SlHemicircleFactor : 1.0f;
+    const float hemiY = test.hemicircleY ? SlHemicircleFactor : 1.0f;
+    const float hemi = hemiX * hemiY;
+    const float lateral = VmPi * (scaledX + scaledY) * scaledZ * hemi;
+    const float endcap = VmTwoPi * scaledX * scaledY * hemi;
+    const bool lateralLarger = lateral >= endcap;
+
+    // MapSet_20(겉면)·_6(부피): 뚜껑 고르기.
+    bool isEndcap = false;
+    bool isEndcapTop = false;
+    if (test.surfaceOnly) {
+        const bool picked =
+            lateralLarger ? VmDiv(endcap, lateral) > float02 : VmDiv(lateral, endcap) < float02;
+        isEndcap = test.useEndcaps && picked;
+        isEndcapTop = test.useEndcaps && picked && flag;
+    }
+
+    // MapSet_11(부피)·_23(겉면): 극좌표와 높이.
+    VmVec3 n;
+    if (test.surfaceOnly) {
+        const float polarRadius = test.useEndcaps && isEndcap ? SlSqrt(random01.v[0]) : 1.0f;
+        const ShapePolarExpected polar = ShapePolarOf(random01.v[1], polarRadius, 1.0f, probes);
+        float z = random01.v[2];
+        if (test.useEndcaps && isEndcap) {
+            z = isEndcapTop ? SlFloor(random01.v[2]) : SlCeil(random01.v[2]);
+        }
+
+        n = VmVec3{{polar.x, polar.y, z}};
+    } else {
+        const ShapePolarExpected polar =
+            ShapePolarOf(random01.v[1], SlSqrt(random01.v[0]), 1.0f, probes);
+        n = VmVec3{{polar.x, polar.y, random01.v[2]}};
+    }
+
+    // MapSet_8: 반원(겉면이고 내부 cap이면 음수 쪽을 뚜껑·내부 면으로 접는다).
+    const bool negativeX = n.v[0] < 0.0f;
+    const bool negativeY = n.v[1] < 0.0f;
+    VmVec3 folded = n;
+    if (test.surfaceOnly && test.internalCap) {
+        const float endcapX = isEndcap ? ShapeAbs(n.v[0]) : 0.0f;
+        folded.v[0] = test.hemicircleX ? (negativeX ? endcapX : n.v[0]) : n.v[0];
+        const float sideY = test.hemicircleX ? (negativeX ? ShapeAbs(n.v[1]) : 0.0f) : 0.0f;
+        const float endcapY = isEndcap ? ShapeAbs(n.v[1]) : sideY;
+        folded.v[1] = test.hemicircleY ? (negativeY ? endcapY : n.v[1]) : n.v[1];
+    } else {
+        folded.v[0] = test.hemicircleX ? ShapeAbs(n.v[0]) : n.v[0];
+        folded.v[1] = test.hemicircleY ? ShapeAbs(n.v[1]) : n.v[1];
+    }
+
+    // MapSet_26: 겉면 띠 두께(가운데 축으로 1 − Remap(r, 0, 1, 0, saturate(Band))만큼 당김).
+    unit = folded;
+    if (test.surfaceOnly) {
+        const float band = VmClamp(test.bandThickness, 0.0f, 1.0f);
+        const float shrink = 1.0f - ShapeRemapOf(float01, 0.0f, 1.0f, 0.0f, band, true);
+        const VmVec3 centered = SlSub(folded, SlHalfZ);
+        for (usize axis = 0; axis < VmVector3; ++axis) {
+            unit.v[axis] = centered.v[axis] * shrink + SlHalfZ.v[axis];
+        }
+    }
+
+    // MapSet_28: 법선·접선(Lathe 끔).
+    const VmVec3 centered = SlSub(unit, SlHalfZ);
+    const VmVec3 alongZ = SlMul(centered, SlMaskZ);
+    const VmVec3 radial = SlMul(centered, SlMaskXY);
+    const VmVec3 surfaceNormal = isEndcap ? alongZ : radial;
+    normal = VmNormalize(test.surfaceOnly ? surfaceNormal : centered);
+    const VmVec3 side = VmNormalize(isEndcap ? radial : unit);
+    tangent = VmCross(normal, VmCross(side, normal));
+    out.endcapTop = isEndcapTop;
+    out.endcapBottom = isEndcap && !isEndcapTop;
+}
+
+// Direct 분포(MapSet_41): (Polar(U, 1, 1), V′), 법선 = Safe(벡터 × (1, 1, 0)), 접선 = Safe((dX, dY,
+// 0)) — Fallback Z, 문턱 1e−5.
+inline void SlCylinderDirectOf(const SlCylinderCase& test, FunctionProbes& probes, VmVec3& unit,
+                               VmVec3& normal, VmVec3& tangent) noexcept {
+    const ShapePolarExpected polar = ShapePolarOf(test.uPosition, 1.0f, 1.0f, probes);
+    unit = VmVec3{{polar.x, polar.y, SlDirectV(test.vPosition)}};
+    const float threshold = platform::BitCast<float>(SlSafeThresholdBits);
+    float length = 0.0f;
+    bool below = false;
+    probes.SafeDirection(SlMul(unit, SlMaskXY), ShapeAxisZ, threshold, normal, length, below);
+    probes.SafeDirection(VmVec3{{polar.dx, polar.dy, 0.0f}}, ShapeAxisZ, threshold, tangent, length,
+                         below);
+}
+
+// MapSet_14(높이 중심점 빼기)·_25((R, R, H) × 벡터)와 공통 사슬이다.
+inline SlExpected SlCylinderOf(const SlCylinderCase& test, usize row,
+                               FunctionProbes& probes) noexcept {
+    SlExpected out;
+    VmVec3 unit;
+    VmVec3 normal;
+    VmVec3 tangent;
+    if (test.distribution == SlCylinderDirect) {
+        SlCylinderDirectOf(test, probes, unit, normal, tangent);
+    } else {
+        SlCylinderRandomOf(test, row, probes, unit, normal, tangent, out);
+    }
+
+    const VmVec3 shifted = SlSub(unit, VmVec3{{0.0f, 0.0f, test.heightMidpoint}});
+    const VmVec3 vector = SlMul(VmVec3{{test.radius, test.radius, test.height}}, shifted);
+    SlExpected common = SlCommonOf(vector, normal, tangent, test.origin);
+    common.endcapTop = out.endcapTop;
+    common.endcapBottom = out.endcapBottom;
+    return common;
+}
+
+// ---- Cone ----
+
+inline constexpr int32 SlShapeCone = 5;
+// PlumeConeMode 값이다.
+inline constexpr int32 SlSphericalCone = 0;
+inline constexpr int32 SlSphericalWedge = 1;
+// Wedge 각 Clamp 범위와 나누는 값(도 → 주기 1의 반 — 360 × 2)이다(UE 핀 값).
+inline constexpr float SlWedgeMinAngle = 0.0001f;
+inline constexpr float SlWedgeMaxAngle = 360.0f;
+inline constexpr float SlWedgeDivisor = 720.0f;
+// Wedge seed 난수 셋의 호출 번호다(방위각·극각·표면 분포 — 핀 차례).
+inline constexpr int32 SlWedgeAzimuthCounter = 1;
+inline constexpr int32 SlWedgePolarCounter = 2;
+inline constexpr int32 SlWedgeDistributionCounter = 3;
+
+// Cone 경우의 모듈 입력이다(변환된 그래프 기본값 — 6.12.19절 static·변수 테이블).
+struct SlConeCase {
+    int32 mode = SlSphericalCone;
+    // Cone Angle Type(Cone Sphere 교차 004의 Angle Input으로 이름 바꿔 전파).
+    int32 angleType = ConeDegrees;
+    // Flatten Endcaps(Enable Flattened Endcaps로 이름 바꿔 전파).
+    bool flattenEndcaps = false;
+    bool overrideSeed = false;
+    int32 randomSeed = 0;
+    float coneAngle = 30.0f;
+    float coneLength = 50.0f;
+    float surfaceDistribution = 0.0f;
+    float radialAngle = 360.0f;
+    float innerAngle = 0.0f;
+    float wedgeHorizontal = 45.0f;
+    float wedgeVertical = 45.0f;
+    // 모듈 static Evaluation Type(이 모양 호출엔 전파되지 않는다 — 핀 저장 값 0, 시험이 단언한다).
+    int32 evaluationType = 0;
+    VmVec3 origin = SlDefaultOrigin;
+};
+
+// (x, y, z) → (z, y, x)다(MapSet_59 Convert — 축 X 원뿔을 Z 축 결과로 옮김).
+inline VmVec3 SlSwapXZ(const VmVec3& value) noexcept {
+    return VmVec3{{value.v[2], value.v[1], value.v[0]}};
+}
+
+// Spherical Cone(MapSet_59): Cone Sphere 교차 004(축 X, 회전 켬, Random 켬)를 (z, y, x)로 옮긴다.
+inline void SlSphericalConeOf(const SlConeCase& test, usize row, FunctionProbes& probes,
+                              VmVec3& vector, VmVec3& normal, VmVec3& tangent) noexcept {
+    ConeCase cone;
+    cone.angle = test.coneAngle;
+    cone.scale = test.coneLength;
+    cone.distribution = test.surfaceDistribution;
+    cone.radial = test.radialAngle;
+    cone.axis = ConeUnitX;
+    cone.inner = test.innerAngle;
+    cone.angleInput = test.angleType;
+    cone.rotation = true;
+    cone.endcaps = test.flattenEndcaps;
+    cone.random = true;
+    const int32 seed = test.overrideSeed ? test.randomSeed : SlEmitterSeed;
+    cone.seed = seed;
+    cone.fixedSeed = false;
+    cone.perParticle = true;
+    cone.particle = static_cast<int32>(row);
+    cone.callIdBase =
+        RandomCallId(plume_compiler_test::SystemEmitterA, PlumeScriptRole::ParticleSpawn, 0);
+    cone.group = seed;
+    const ConeExpected point = ConeExpectedOf(cone, 0, probes);
+    vector = SlSwapXZ(point.vector);
+    normal = SlSwapXZ(point.normal);
+    tangent = SlSwapXZ(point.tangent);
+}
+
+// Wedge 각 하나의 범위 끝(Clamp(각, 0.0001, 360) ÷ 720)이다.
+inline float SlWedgeHalf(float angle) noexcept {
+    return VmDiv(VmClamp(angle, SlWedgeMinAngle, SlWedgeMaxAngle), SlWedgeDivisor);
+}
+
+// Spherical Wedge(MapSet_51): Spherical To Cartesian(방위각 r₁ ∈ ±h, 극각 r₂ ∈ ±v — 주기 1) × 길이
+// × (분포 = 1 ? 분포 : √r₃), r₃ ∈ [분포, 1]. 법선 = normalize(V), 접선 = (N × X) × N.
+inline void SlSphericalWedgeOf(const SlConeCase& test, usize row, FunctionProbes& probes,
+                               VmVec3& vector, VmVec3& normal, VmVec3& tangent) noexcept {
+    const float horizontal = SlWedgeHalf(test.wedgeHorizontal);
+    const float vertical = SlWedgeHalf(test.wedgeVertical);
+    ShapeSphericalCase spherical;
+    spherical.azimuth = RandomExpectedFloat(
+        SlParticleSeeds(test.overrideSeed, test.randomSeed, row, SlWedgeAzimuthCounter),
+        -horizontal, horizontal);
+    spherical.polar = RandomExpectedFloat(
+        SlParticleSeeds(test.overrideSeed, test.randomSeed, row, SlWedgePolarCounter), -vertical,
+        vertical);
+    spherical.radians = false;
+    spherical.polarForm = false;
+    const VmVec3 direction = ShapeSphericalOf(spherical, probes);
+    const float distribution = test.surfaceDistribution;
+    const float random = RandomExpectedFloat(
+        SlParticleSeeds(test.overrideSeed, test.randomSeed, row, SlWedgeDistributionCounter),
+        distribution, 1.0f);
+    const float radius = distribution == 1.0f ? distribution : SlSqrt(random);
+    for (usize axis = 0; axis < VmVector3; ++axis) {
+        const float scaled = direction.v[axis] * test.coneLength;
+        vector.v[axis] = scaled * radius;
+    }
+
+    normal = VmNormalize(vector);
+    tangent = VmCross(VmCross(normal, ShapeAxisX), normal);
+}
+
+inline SlExpected SlConeOf(const SlConeCase& test, usize row, FunctionProbes& probes) noexcept {
+    VmVec3 vector;
+    VmVec3 normal;
+    VmVec3 tangent;
+    if (test.mode == SlSphericalWedge) {
+        SlSphericalWedgeOf(test, row, probes, vector, normal, tangent);
+    } else {
+        SlSphericalConeOf(test, row, probes, vector, normal, tangent);
+    }
+
     return SlCommonOf(vector, normal, tangent, test.origin);
 }
 
