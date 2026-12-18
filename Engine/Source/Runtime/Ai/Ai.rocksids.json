@@ -430,6 +430,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::BehaviorTreeComponent::scriptNodeObjects_",
+      "id": "e05c1f117f3f4e4c80411f3bd15e901f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::BlackboardComponent::defaultBlackboardAsset_",
       "id": "26f8419cbc1d44479a49cffae47a7a16",
       "aliases": [],
@@ -1258,6 +1265,27 @@
       "kind": "field",
       "name": "rocks::BtTaskRunEqsQuery::updateBlackboardOnFail",
       "id": "e478f4dc637e4bc4abc5c519ba6e26d2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskScriptNode::customDescription",
+      "id": "2e4362106b704d679ebffd2f1b24ef82",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskScriptNode::scriptClass",
+      "id": "aabf20b1fdcb4782b422f3a85cab1cfe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskScriptNode::tickInterval",
+      "id": "021d1e475eb549af9b4db3fb11831c41",
       "aliases": [],
       "retired": false
     },
@@ -2515,6 +2543,104 @@
       "retired": false
     },
     {
+      "kind": "function",
+      "name": "rocks::BtScriptTask::FinishAbort",
+      "id": "203db34ffdbd4536aa0ce1a0e3444909",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::BtScriptTask::FinishExecute",
+      "id": "561d0dfff1d64dafa86d6cc00982c003",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::BtScriptTask::IsTaskAborting",
+      "id": "b840abc7832240408b435c2793a8d814",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::BtScriptTask::IsTaskExecuting",
+      "id": "2b1a82779e2248fcbe533324d9dc1a59",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::BtScriptTask::OwnerActor",
+      "id": "72afaa11bd74423ba5c6795dce39ba1d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::BtScriptTask::OwnerController",
+      "id": "821f5bc0a92b4dbdbe7e63ca2b73a3bc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::BtScriptTask::ReceiveAbort",
+      "id": "5afe09231fa64074a135b75964279b97",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::BtScriptTask::ReceiveAbortAi",
+      "id": "0d8db8e4061041daad810f47ea2bfb63",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::BtScriptTask::ReceiveExecute",
+      "id": "cacd4448423c4871babb7c57d70f28d2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::BtScriptTask::ReceiveExecuteAi",
+      "id": "641ad8e304eb4e27b114a57e79ff0227",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::BtScriptTask::ReceiveTick",
+      "id": "2ce45bb25f1443c396d07b3f51a507b0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::BtScriptTask::ReceiveTickAi",
+      "id": "3d26b174960f44ad926a350a155f807f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::BtScriptTask::SetFinishOnMessage",
+      "id": "1be0049c62094fcfbe4582fd28d52d7f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::BtScriptTask::SetFinishOnMessageWithId",
+      "id": "959310281ee24889991e2d2fe7033e0f",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::AiDataProvider",
       "id": "d58c8e090678475e9cc2c07ad0a88f74",
@@ -2950,6 +3076,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::BtScriptTask",
+      "id": "35edae6c74b44ce6ab995378ee6c157b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::BtSelector",
       "id": "582456de191a42458f879ef12efe658b",
       "aliases": [],
@@ -3085,6 +3218,13 @@
       "kind": "type",
       "name": "rocks::BtTaskRunEqsQuery",
       "id": "c04e43ea69f94850b20debfaab8031e1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BtTaskScriptNode",
+      "id": "bc0b26bb7e164656b75d6e1e9d83bb19",
       "aliases": [],
       "retired": false
     },

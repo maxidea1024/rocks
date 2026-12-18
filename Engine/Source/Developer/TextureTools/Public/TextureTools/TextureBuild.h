@@ -183,4 +183,23 @@ BuildTexture(Allocator& allocator, const TextureBuildSettings& settings,
              const TextureBuildExecution& execution = {},
              const TextureCompositeSource* composite = nullptr) noexcept;
 
+// 굽기용 빌드 값이다(Docs/Design/AssetSystem 12.13.1절 — Ignis 하늘·IES·머티리얼 텍스처).
+// BuildTexture와 같은 단계(같은 본문 — 선형화 … 합성, 형식 선택)를 돌고, 쿠킹 LOD 편향(mip
+// 버리기)은 하지 않으며, 출력 부호화 대신 mip 전부를 RGBA32F 선형 byte로 낸다.
+//
+// 값은 고른 형식을 GPU가 표본한 값에서 양자화(bit 수·블록 압축)만 뺀 것이다: 인코더 입력 채널
+// 배치(예: BC4는 G·B = 0·A = 1, ASTC 노멀은 RGB = R·A = G) → 형식 값 범위(UNORM [0, 1], 16F ±65504,
+// BC6H [0, 65504], NaN → 0) → view swizzle. out.pixelFormat은 RGBA32Float, srgb는 거짓, swizzle은
+// 항등이다. 경고·오류는 BuildTexture와 같다.
+//
+// 사용 예:
+//   TextureBuildResult linear(allocator);
+//   if (auto done = BuildTextureLinear(allocator, settings, pixels, linear); !done) { ... }
+//   // linear.mips[0].bytes = 첫 mip의 RGBA32F texel(slice 순서)
+ROCKS_TEXTURETOOLS_API Result<void>
+BuildTextureLinear(Allocator& allocator, const TextureBuildSettings& settings,
+                   Span<const uint8> sourcePixels, TextureBuildResult& out,
+                   const TextureBuildExecution& execution = {},
+                   const TextureCompositeSource* composite = nullptr) noexcept;
+
 } // namespace rocks
