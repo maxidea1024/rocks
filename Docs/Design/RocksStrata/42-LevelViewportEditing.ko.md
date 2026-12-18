@@ -1,6 +1,6 @@
 ## 42. 레벨 viewport 편집(ST9c 상세 설계)
 
-상태: 개정 2(2026-12-19 — ST9c2 gizmo 상세 42.8절·STD250–STD253. 개정 1 초안: 범위·UE 확인·결정 STD240–STD249·단계 ST9c1–ST9c5·렌더 요청 SP-RN2a·SP-RN2b — 렌더 접수함). 단계마다 구현 전에 세부 절을 덧붙인다.
+상태: 개정 3(2026-12-19 — 42.8절 겹침·여러 actor 크기·대상·Alt 보강. 개정 2: ST9c2 gizmo 상세 42.8절·STD250–STD253. 개정 1 초안: 범위·UE 확인·결정 STD240–STD249·단계 ST9c1–ST9c5·렌더 요청 SP-RN2a·SP-RN2b — 렌더 접수함). 단계마다 구현 전에 세부 절을 덧붙인다.
 
 이 장은 [37장](37-LevelViewport.ko.md)(ST9b — 장면 화면·카메라·툴바)에 이어 레벨 viewport에서 **편집**을 한다. 사용자 보고(2026-12-18·19)가 범위를 정했다: "선택한 오브젝트 아웃라인도 없다", "viewport에서 클릭해도 선택이 안 된다", "기본 프리미티브 액터 만드는 메뉴도 없다"(Add 메뉴는 36장 PA2로 풀림). 범위는 다음과 같다.
 
@@ -55,7 +55,7 @@
 | STD241 | **picking은 GPU hit proxy다**(UE 방식 — 42.1절 2). 렌더러가 편집 view의 클릭 자리 11×11 영역에 장면 인스턴스 id를 그려 읽어 준다(SP-RN2a). 결과는 비동기다 — 클릭은 결과가 올 때 처리한다(같은 view의 다음 장면 프레임 — 시간에 기대지 않고 결과 도착으로). 그 사이 들어온 다른 클릭은 순서대로 처리한다 | CPU 광선·삼각형 판정(메시 CPU 사본이 필요하고 masked·skinned·지형·foliage가 UE와 달라진다), bounds만 판정(겹친 물체를 잘못 고른다) | 확정(권장안) |
 | STD242 | **고르는 단위는 actor다**. 인스턴스 id → 컴포넌트 → 소유 actor로 올린다(UE `HActor`). 컴포넌트 선택·하위 선택은 뒤(UE도 기본은 actor다) | 컴포넌트를 바로 고르기 | 확정(권장안) |
 | STD243 | **선택 외곽선은 렌더러 편집 pass다**(SP-RN2b — UE PostProcessSelectionOutline). 호스트가 선택된 actor의 장면 인스턴스에 편집 표시 flag를 단다. 색은 UE 기본 선택색 선형 (0.828, 0.364, 0.003), 가려진 테두리는 흐린 점무늬, 안쪽 강조 0(UE 기본) | 외곽선을 단순 요소 선으로 그리기(실루엣을 CPU에서 구할 수 없다), 강조 색으로 물체 칠하기(UE와 다르다) | 확정(권장안) |
-| STD244 | **gizmo는 UE 5.8 TRS gizmo 모양을 편집 단순 요소(Foreground)로 그리고 CPU로 잡는다.** `SceneViewElements`에 삼각형을 더한다(렌더 경계 변경 없음 — RS13d1 삼각형). 잡기는 UE처럼 요소별 화면 거리 판정이다(UE TRS gizmo도 hit proxy를 쓰지 않는다). 우선순위는 gizmo가 actor보다 먼저다(클릭 자리가 gizmo에 닿으면 picking을 기다리지 않는다). 치수·색은 42.9절 | 옛 `FWidget` 모양(UE 5.8 기본이 아니다), gizmo도 hit proxy로 | 확정(권장안, 개정 2) |
+| STD244 | **gizmo는 UE 5.8 TRS gizmo 모양을 편집 단순 요소(Foreground)로 그리고 CPU로 잡는다.** `SceneViewElements`에 삼각형을 더한다(렌더 경계 변경 없음 — RS13d1 삼각형). 잡기는 UE처럼 요소별 화면 거리 판정이다(UE TRS gizmo도 hit proxy를 쓰지 않는다). 우선순위는 gizmo가 actor보다 먼저다(클릭 자리가 gizmo에 닿으면 picking을 기다리지 않는다). 치수·색은 42.8절 | 옛 `FWidget` 모양(UE 5.8 기본이 아니다), gizmo도 hit proxy로 | 확정(권장안, 개정 2) |
 | STD245 | **gizmo 끌기는 Transaction 하나다**(`BeginTransaction` → 걸음마다 actor마다 `SetProperty` → 놓을 때 `EndTransaction` — undo 하나, 제목 UE "Move Actors"·"Rotate Actors"·"Scale Actors"). 값이 actor마다 달라 한 값 끌기(`BeginInteractive`)는 맞지 않는다 — Inspector 회전 끌기와 같은 길이다. 움직이지 않고 놓으면 기록 없이 취소한다. Alt+끌기 복제는 ST9c3 Duplicate 뒤 | 한 값 끌기(actor마다 값이 달라 못 쓴다), 걸음마다 따로 기록(undo가 프레임마다 쌓인다) | 확정(권장안, 개정 2) |
 | STD246 | **Copy·Paste 형식은 레벨 텍스트 조각이다**(UE T3D 대응 — 레벨 패키지 직렬화의 actor 단위 글, 클립보드 글). Duplicate는 Copy·Paste와 같은 길이되 클립보드를 건드리지 않는다(UE는 클립보드를 쓴다 — 사용자 클립보드를 지우지 않는 쪽으로 다르게). Paste 자리는 UE처럼 원래 자리다 | 메모리 안 복사(다른 창·다른 레벨로 못 옮긴다), 이진 형식(클립보드 글이 아니다) | 확정(권장안) |
 | STD247 | **문맥 메뉴는 UE 레벨 viewport 메뉴 순서의 첫 판이다**: actor 위 — Edit(Cut·Copy·Paste·Duplicate·Delete·Rename)·Select(Select All·Unselect All·Invert)·Transform(Snap to Floor는 뒤)·Browse to Asset·Edit Asset. 빈 곳 — Paste·Select All, Add(36장 배치 메뉴 그대로 — 자리는 클릭 광선이 닿은 곳, picking 깊이로) | 자체 순서 | 확정(권장안) |
@@ -141,19 +141,21 @@
 - 색은 선형 값을 sRGB 8비트로 부호화한다(축 색은 격자 축선과 같은 값 — 37.14절). hover 주황 (255, 196, 43), 끄는 중 노랑 (255, 255, 0).
 - 끄는 동안은 잡은 부위만 그린다(UE도 끄는 동안 다른 부위를 흐리게 숨긴다 — `SubdueColor`. 첫 판은 숨김).
 - arcball 채움은 반투명이 필요해 뒤다(단순 요소 삼각형은 불투명 — 잡기는 된다).
+- 겹침: Foreground 단순 요소는 자기들끼리 깊이 시험 없이 낸 순서대로 그려진다(렌더러 PC9a). 그래서 gizmo가 CPU에서 뒷면을 버리고(바깥 법선 · 눈 방향 ≤ 0) 부위를 먼 것부터 낸다(원근은 눈까지 거리², 직교는 앞 방향 내적 — 화가 순서). 이동 원점 점은 맨 끝이다.
 
 **4. 끌기 수학.** 시작 때 틀(pivot·축)을 고정하고 걸음마다 시작 픽셀과 지금 픽셀로 다시 셈한다(걸음 누적 없음).
 
 - 이동 축: 축을 품고 카메라를 가장 마주 보는 평면(법선 = 축 × (보는 방향 × 축))에 두 광선을 맞혀 차이를 축에 사영한다. 평면: 그 평면에 맞힌 차이다. 화면 이동: 원점을 지나 보는 방향에 수직인 평면이다. 광선이 평면과 거의 나란하면(|cos| < 0.0001) 그 걸음은 앞 값을 둔다.
 - 회전 축: 고리 평면에 두 광선을 맞혀 원점에서 본 각 차이다(고리 위 잡은 점이 커서를 따라간다 — UE ScreenArc). 고리 면이 보는 방향과 거의 나란하면(|cos| < 0.2) 화면에 그린 고리 접선 방향 끌기 픽셀 ÷ 고리 화면 반지름(라디안)이다. 화면 고리: 보는 방향 축으로, 원점 화면 자리에서 본 커서 각 차이다. arcball: 화면 끌기 벡터에 수직인 화면 축으로, 끌기 픽셀 ÷ 105 px(라디안)다.
 - 크기 축·평면·균일: 원점 화면 자리에서 커서까지 거리(축은 축 화면 방향 사영)의 시작 대비 비 r를 잡은 축 성분에 곱한다(균일은 셋 다). r ≤ 0이면 최소 크기 0.0001(UE `MinimumScale`)로 자른다.
-- 여러 actor: 이동은 같은 변화를 더한다. 회전은 pivot 둘레로 위치와 회전을 함께 돌린다. 크기는 각 actor의 크기에 곱하고 위치는 두지 않는다.
-- 쓰기: 새 world 값을 루트의 부모 world 변환으로 상대 값으로 바꿔 루트 컴포넌트 상대 위치·회전·크기 필드에 쓴다(부모 없으면 그대로).
+- 여러 actor: 이동은 같은 변화를 더한다. 회전은 pivot 둘레로 위치와 회전을 함께 돌린다. 크기는 각 actor의 상대 크기에 곱하고, 위치도 pivot에서 그 actor 회전 틀로 본 차이에 같은 비를 곱해 옮긴다(UE `AActor::EditorApplyScale` — 개정 3에서 바로잡음).
+- 대상: 선택에서 조상 actor가 함께 선택된 actor는 뺀다(부모가 옮기면 따라온다 — UE `GetEditorNormalizedSelectionSet`의 `FollowAttachment`). 루트 컴포넌트가 없는 actor도 뺀다.
+- 쓰기: 새 world 값을 루트의 부모 틀(시작 때 world 행렬 = 상대 행렬 × 부모 틀로 구한 것)로 상대 값으로 바꿔 루트 컴포넌트 상대 위치·회전·크기 필드(`relativeTransform`의 성분)에 쓴다(부모 없으면 그대로). 크기 성분의 절댓값이 0.0001보다 작아지면 부호를 두고 0.0001로 자른다.
 - Snapping은 ST9c5가 끈다(그 전에는 끔 — STD249 값은 ST9c5에서 처음 켠다).
 
 **5. 입력·명령.**
 
-- 왼쪽 누름이 gizmo 부위에 닿으면 끌기를 시작한다(STD245 BeginTransaction — 제목 "Move Actors"·"Rotate Actors"·"Scale Actors"). 뗄 때 바뀐 것이 있으면 EndTransaction, 없으면 CancelTransaction이다. capture를 잃으면 뗌과 같다(지금 값으로 끝낸다).
+- 왼쪽 누름이 gizmo 부위에 닿으면 끌기를 시작한다(STD245 BeginTransaction — 제목 "Move Actors"·"Rotate Actors"·"Scale Actors"). 뗄 때 바뀐 것이 있으면 EndTransaction, 없으면 CancelTransaction이다. capture를 잃으면 뗌과 같다(지금 값으로 끝낸다). Alt를 누른 왼쪽 누름은 ST9c2에서 받지 않는다(카메라 궤도 — Alt 복제 끌기는 ST9c3, STD245).
 - 단추 없이 움직이면 hover 부위를 다시 정하고 바뀌면 다시 그린다. 포인터가 떠나면 hover를 지운다.
 - 명령(셋 "EditorViewport", 단축키 UE 그대로): Translate Mode(W)·Rotate Mode(E)·Scale Mode(R)·Cycle Between Translate, Rotate, and Scale(Space)·Cycle Transform Coordinate System(Ctrl+\`). 툴바 왼쪽에 모드 버튼 셋(고른 것 강조)과 좌표계 버튼(World 지구·Local 상자 아이콘 — 자체 SVG)을 둔다(UE 새 viewport 툴바 왼쪽 Transform 묶음).
 - 선택이 비었거나 열린 레벨이 없으면 gizmo가 없다. 선택이 바뀌거나 actor가 움직이면(Outliner·Inspector·undo) 다음 그리기 때 pivot을 다시 읽는다.
@@ -175,3 +177,4 @@
 |---|---|---|
 | 1 | 2026-12-19 | 초안: 범위, UE 확인(클릭 규칙·hit proxy·외곽선·gizmo·편집 명령), 결정 STD240–STD249, 렌더 요청 SP-RN2a·b, 단계 ST9c1–ST9c5 |
 | 2 | 2026-12-19 | ST9c2 상세(42.8절): UE 5.8 기본 gizmo는 TRS gizmo로 바로잡음(42.1절 4), STD244·STD245 고침(끌기는 Transaction — actor마다 값), 결정 STD250–STD253, 툴바 Transform 묶음을 ST9c2로 |
+| 3 | 2026-12-19 | 42.8절 3 겹침(뒷면 버림·화가 순서), 4 여러 actor 크기는 위치도 옮김(UE EditorApplyScale)·조상 선택 actor 뺌·부모 틀·최소 크기, 5 Alt 누름은 ST9c3까지 받지 않음 |
