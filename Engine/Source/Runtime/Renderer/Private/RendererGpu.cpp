@@ -55,6 +55,7 @@ TraceScopeName DepthPrepassName("Renderer.DepthPrepass");
 TraceScopeName VelocityPassName("Renderer.Velocity");
 TraceScopeName HzbPassName("Renderer.Hzb");
 TraceScopeName MorphGatherPassName("Renderer.MorphGather");
+TraceScopeName ClothDeformPassName("Renderer.ClothDeform");
 TraceScopeName BasePassName("Renderer.BasePass");
 TraceScopeName WireframePassName("Renderer.Wireframe");
 TraceScopeName TranslucentPassName("Renderer.Translucent");
@@ -231,6 +232,72 @@ void ExecuteMorphGather(GraphPassContext& pass, const MorphGatherDispatch& dispa
     commands.Dispatch(dispatch.groups.x, dispatch.groups.y, dispatch.groups.z);
 }
 
+// 천 변형 dispatch 하나다(38.5e절 RS12e — pass 람다가 값으로 잡는다).
+struct ClothDeformDispatch {
+    graphics::PipelineHandle pipeline;
+    GraphBufferView mappings;
+    GraphBufferView simData;
+    GraphBufferView vertices;
+    ClothDeformConstants constants;
+    ComputeGroupCount groups;
+};
+
+// 천 변형 파이프라인 이름 자리다(읽기 mappings·simData, 쓰기 vertices).
+constexpr uint32 ClothDeformMappingsSlot = 0;
+constexpr uint32 ClothDeformSimDataSlot = 1;
+constexpr uint32 ClothDeformVerticesSlot = 0;
+
+void ExecuteClothDeform(GraphPassContext& pass, const ClothDeformDispatch& dispatch) noexcept {
+    graphics::CommandContext& commands = pass.Commands();
+    commands.SetPipeline(dispatch.pipeline);
+    commands.SetBufferView(ClothDeformMappingsSlot, pass.View(dispatch.mappings));
+    commands.SetBufferView(ClothDeformSimDataSlot, pass.View(dispatch.simData));
+    commands.SetWritableBufferView(ClothDeformVerticesSlot, pass.View(dispatch.vertices));
+    if (!commands.SetDrawConstants(graphics::DrawConstantBytes(dispatch.constants))) {
+        Log::Error(LogRenderer, "Renderer cloth deform constants could not be set; the dispatch "
+                                "is skipped");
+        return;
+    }
+
+    commands.Dispatch(dispatch.groups.x, dispatch.groups.y, dispatch.groups.z);
+}
+
+// mesh의 section번 섹션이 천 섹션인가다(38.5e절 RS12e — clothSections는 section 엄격 증가).
+bool IsRenderClothSection(const RenderMesh& mesh, uint32 section) noexcept {
+    for (const RenderMeshClothSection& cloth : mesh.clothSections) {
+        if (cloth.section == section) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 천 결과 buffer의 0 대체(천 변형 pass가 없는 프레임 — 그래프는 쓰지 않은 buffer 읽기를
+// 거부한다)다. 천 결과가 없는 섹션(머리 w = -1)도 VS가 quad 0–2를 읽고 0을 곱하므로 정점 하나의
+// 현재 quad만큼 둔다(범위 밖 읽기 없음 — robust access가 없는 GLES·Vulkan).
+Result<GraphBufferView> UploadZeroClothVertices(RenderGraph& graph) noexcept {
+    const uint32 zeros[ClothVertexCurrentQuads * ClothVertexQuadUints] = {};
+    graphics::BufferDesc zeroDesc;
+    zeroDesc.size = sizeof(zeros);
+    zeroDesc.usage = graphics::BufferUsage::ShaderRead;
+    auto buffer = graph.CreateBuffer(zeroDesc, "ClothVertices");
+    if (!buffer) {
+        return Result<GraphBufferView>::Failure(buffer.Error());
+    }
+
+    if (auto uploaded = graph.UploadBuffer(
+            buffer.Value(),
+            Span<const uint8>(reinterpret_cast<const uint8*>(zeros), sizeof(zeros)));
+        !uploaded) {
+        return Result<GraphBufferView>::Failure(uploaded.Error());
+    }
+
+    graphics::BufferViewDesc zeroView;
+    zeroView.format = graphics::PixelFormat::R32Uint;
+    return graph.CreateBufferView(buffer.Value(), zeroView);
+}
+
 // pass 실행 상태다(그래프 arena — 묶기 실패를 pass마다 한 번 로그).
 struct PassFailures {
     uint32 bindFailures = 0;
@@ -396,7 +463,7 @@ uint32 HzbMipCountFor(IntVec2 hzbSize) noexcept {
 
 RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
                          const RendererGpuDesc& desc) noexcept
-    : allocator_(&allocator), renderer_(&renderer), desc_(desc),
+    : allocator_(&allocator), renderer_(&renderer), desc_(desc), frameCloth_(allocator),
       lastFrameShadowCacheModes_(allocator), decalSkipReports_(allocator), aoRandom_(allocator),
       outputTargetsWritten_(allocator), preintegratedGf_(allocator), ltcTable_(allocator),
       subsurfaceAtlas_(allocator), scenes_(allocator), pipelines_(allocator),
@@ -1013,6 +1080,20 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
                  SkinnedMeshMorphVertexInputName.hash, shadowMorphShaders_,
                  SkinnedMeshMorphVertexInputName.hash)
             .IsOk();
+    // 천 위치 전용 pass(38.5e절 RS12e)다. 없으면 천 섹션 그리기 때 Error 한 번이다.
+    clothPositionOpen_ =
+        OpenPass(shaders, slots, DepthPositionOnlyVertexType, DepthOnlyPixelType,
+                 shader::NoVertexInputType, depthClothShaders_,
+                 SkinnedMeshClothVertexInputName.hash)
+            .IsOk() &&
+        OpenPass(shaders, slots, VelocityPositionOnlyVertexType, VelocityPositionOnlyPixelType,
+                 SkinnedMeshClothVertexInputName.hash, velocityClothShaders_,
+                 SkinnedMeshClothVertexInputName.hash)
+            .IsOk() &&
+        OpenPass(shaders, slots, ShadowDepthPositionOnlyVertexType, ShadowDepthLinearPixelType,
+                 SkinnedMeshClothVertexInputName.hash, shadowClothShaders_,
+                 SkinnedMeshClothVertexInputName.hash)
+            .IsOk();
     // 편집 Wireframe pass(42.5c절 RN6c)다. 엔진 집합에 없으면(옛 쿠킹) Wireframe view 때 Error
     // 한 번이다.
     wireframeOpen_ =
@@ -1027,8 +1108,13 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
                                    SkinnedMeshMorphVertexInputName.hash, wireframeMorphShaders_,
                                    SkinnedMeshMorphVertexInputName.hash)
                               .IsOk();
+    wireframeClothOpen_ = OpenPass(shaders, slots, WireframeVertexType, WireframePixelType,
+                                   SkinnedMeshClothVertexInputName.hash, wireframeClothShaders_,
+                                   SkinnedMeshClothVertexInputName.hash)
+                              .IsOk();
     wireframeMissingReported_ = false;
     morphGatherFailureReported_ = false;
+    clothDeformFailureReported_ = false;
     shadowAtlasLimitReported_ = false;
     // 늦게 만드는 파이프라인은 다음 프레임이 이 집합으로 다시 만든다(23.10절 RS0b6).
     pipelines_.Clear();
@@ -2699,6 +2785,162 @@ uint32 RendererGpu::SkinRecordOf(uint32 row) const noexcept {
     return row < frameSkinRecords_.Size() ? frameSkinRecords_[row] : NoSkinRecord;
 }
 
+uint32 RendererGpu::SkinRecordOf(uint32 row, const RenderMesh* mesh,
+                                 uint32 section) const noexcept {
+    if (row == NoSkinRow || mesh == nullptr || !IsRenderClothSection(*mesh, section)) {
+        return SkinRecordOf(row);
+    }
+
+    // 천 섹션은 천 묶음만 쓴다: 천 레코드를 못 만든 프레임·묶음이 없는 섹션은 그리지 않는다(행
+    // 레코드의 w는 천 머리가 아니다). morph 자료가 준비되지 않아 지운 행 레코드와는 무관하다(천
+    // 섹션은 morph를 쓰지 않는다 — UE도 천 섹션을 그린다). records는 (행, section) 오름차순이다.
+    uint32 record = NoSkinRecord;
+    if (frameClothReady_) {
+        usize low = 0;
+        usize high = frameCloth_.records.Size();
+        while (low < high) {
+            const usize middle = low + (high - low) / 2;
+            const ClothSectionRecord& entry = frameCloth_.records[middle];
+            if (entry.row < row || (entry.row == row && entry.section < section)) {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+
+        if (low < frameCloth_.records.Size() && frameCloth_.records[low].row == row &&
+            frameCloth_.records[low].section == section) {
+            record = frameCloth_.records[low].record;
+        }
+    }
+
+    return record;
+}
+
+Result<uint32> RendererGpu::AddClothDeformPasses(RenderHandleTable& handles, RenderGraph& graph,
+                                                 PipelineCache& cache, GraphBufferView simData,
+                                                 GraphBufferView vertices,
+                                                 Array<ImportedBuffer>& imported) noexcept {
+    const RenderMeshTable& meshes = renderer_->Meshes();
+    // 그리지 않을 천 섹션이다(레코드를 지운다 — 그리기가 건너뛴다).
+    const auto dropSection = [&](const ClothDeformJob& job) noexcept {
+        const RenderMesh* mesh = meshes.Find(job.mesh);
+        if (mesh == nullptr || job.clothSection >= mesh->clothSections.Size()) {
+            return;
+        }
+
+        const uint32 section = mesh->clothSections[job.clothSection].section;
+        for (ClothSectionRecord& record : frameCloth_.records) {
+            if (record.row == job.row && record.section == section) {
+                record.record = NoSkinRecord;
+            }
+        }
+    };
+    graphics::PipelineHandle pipeline;
+    if (shaders_ != nullptr) {
+        if (auto entry =
+                shaders_->FindEntry(ClothDeformComputeType.hash, shader::NoVertexInputType, 0)) {
+            ComputePipelineRequest request;
+            request.set = shaders_;
+            request.computeEntry = entry.Value();
+            request.state.drawConstantBytes = sizeof(ClothDeformConstants);
+            request.state.bindings.bufferViews[ClothDeformMappingsSlot] = ClothMappingsName;
+            request.state.bindings.bufferViews[ClothDeformSimDataSlot] = ClothSimDataName;
+            request.state.bindings.writableBuffers[ClothDeformVerticesSlot] = ClothVerticesOutName;
+            if (auto created = cache.FindOrCreate(request)) {
+                pipeline = created.Value();
+            }
+        }
+    }
+
+    if (pipeline.IsNull()) {
+        if (!clothDeformFailureReported_) {
+            clothDeformFailureReported_ = true;
+            Log::Error(LogRenderer, "The cloth deform shader is missing from the engine shader set "
+                                    "or its pipeline could not be created; cloth sections are not "
+                                    "drawn (reported once)");
+        }
+
+        for (const ClothDeformJob& job : frameCloth_.jobs) {
+            dropSection(job);
+        }
+
+        return Result<uint32>::Success(0u);
+    }
+
+    uint32 passes = 0;
+    for (const ClothDeformJob& job : frameCloth_.jobs) {
+        const RenderMesh* mesh = meshes.Find(job.mesh);
+        if (mesh == nullptr || job.clothSection >= mesh->clothSections.Size()) {
+            dropSection(job);
+            continue;
+        }
+
+        const RenderMeshClothSection& cloth = mesh->clothSections[job.clothSection];
+        const RenderHandle mappingsHandle{cloth.mappingsBuffer.slot};
+        auto mappingsState = handles.State(mappingsHandle);
+        if (!mappingsState || mappingsState.Value() != RenderResourceState::Ready) {
+            ReportMeshState(job.mesh,
+                            !mappingsState ? RenderResourceState::Failed : mappingsState.Value());
+            dropSection(job);
+            continue;
+        }
+
+        auto mappings = ImportBufferOnce(graph, imported, mappingsHandle, "ClothMappings");
+        if (!mappings) {
+            return Result<uint32>::Failure(mappings.Error());
+        }
+
+        graphics::BufferViewDesc mappingsDesc;
+        mappingsDesc.format = graphics::PixelFormat::R32Uint;
+        auto mappingsView = graph.CreateBufferView(mappings.Value(), mappingsDesc);
+        if (!mappingsView) {
+            if (mappingsView.Error() == ErrorCode::OutOfMemory) {
+                return Result<uint32>::Failure(mappingsView.Error());
+            }
+
+            // 그 섹션만 그리지 않는다(메시 버퍼가 typed buffer 상한을 넘는 등 — 결정 6, Error 한
+            // 번).
+            if (!clothMappingViewReported_) {
+                clothMappingViewReported_ = true;
+                Log::Error(LogRenderer,
+                           "Render mesh {Index}:{Generation} cloth mappings could not be viewed "
+                           "({Error}); its cloth sections are not drawn (reported once)",
+                           job.mesh.slot.index, job.mesh.slot.generation,
+                           ErrorCodeName(mappingsView.Error()));
+            }
+
+            dropSection(job);
+            continue;
+        }
+
+        ClothDeformDispatch dispatch;
+        dispatch.pipeline = pipeline;
+        dispatch.mappings = mappingsView.Value();
+        dispatch.simData = simData;
+        dispatch.vertices = vertices;
+        dispatch.constants.counts = {job.vertexCount, job.influenceCount, job.simFirst,
+                                     job.outputFirst};
+        dispatch.constants.sources = {static_cast<uint32>(cloth.mappingsOffset / sizeof(uint32)),
+                                      job.simVertexCount, job.outputQuads, 0u};
+        dispatch.groups = WrapGroupCount(GroupsFor(job.vertexCount, ClothDeformGroupSize));
+        GraphPassAccesses accesses(graph);
+        accesses.BufferView(dispatch.mappings, graphics::ResourceAccess::SrvCompute)
+            .BufferView(dispatch.simData, graphics::ResourceAccess::SrvCompute)
+            .BufferView(dispatch.vertices, graphics::ResourceAccess::UavCompute);
+        auto added = graph.AddPass(
+            ClothDeformPassName, GraphPassKind::Compute, GraphPassFlags::None, accesses,
+            [dispatch](GraphPassContext& pass) noexcept { ExecuteClothDeform(pass, dispatch); });
+        if (!added) {
+            return Result<uint32>::Failure(added.Error());
+        }
+
+        ++passes;
+    }
+
+    return Result<uint32>::Success(passes);
+}
+
 void RendererGpu::ReportMeshState(RenderMeshId mesh, RenderResourceState state) noexcept {
     MeshState* known = nullptr;
     for (MeshState& entry : meshStates_) {
@@ -3216,6 +3458,27 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         }
 
         entry->morph = Move(morph.Value());
+    }
+
+    // 천 섹션용 pass(38.5e절 RS12e): 묶음이 SkinnedMeshCloth pass를 모두 가질 때만 연다.
+    if (!meshless &&
+        MaterialBundlePasses(*project_, found->bundleId, SkinnedMeshClothVertexInputName.hash,
+                             found->traits) == MaterialBundleState::Complete) {
+        auto cloth = UniquePtr<MaterialGpu>::TryMake(*allocator_, *allocator_);
+        if (!cloth) {
+            return fail("out of memory");
+        }
+
+        meshInput = SkinnedMeshClothVertexInputName.hash;
+        target = cloth.Value().Get();
+        target->id = id;
+        target->revision = found->revision;
+        target->shadingModels = found->traits.shadingModels;
+        if (const char* reason = openMeshPasses(); reason != nullptr) {
+            return fail(reason);
+        }
+
+        entry->cloth = Move(cloth.Value());
     }
 
     if (!entry->textures.TryResize(textureCount)) {
@@ -4184,6 +4447,25 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
     }
 
+    // 천 섹션 레코드·작업·시뮬레이션 자료(38.5e절 RS12e)다. skin 자료 끝에 붙이므로 올리기 전에
+    // 만든다. 넘치면(Unsupported) 그 프레임 천 섹션을 그리지 않는다(Error 한 번 — 결정 R18).
+    frameClothReady_ = false;
+    if (auto built = BuildClothRecords(*renderScene, renderer_->Meshes(), renderScene->LastFrame(),
+                                       device.Caps().limits.texelBufferElements, skinRows.View(),
+                                       skinValues, frameCloth_);
+        built) {
+        frameClothReady_ = true;
+    } else if (built.Error() != ErrorCode::Unsupported) {
+        return built;
+    } else if (!clothCapacityReported_) {
+        clothCapacityReported_ = true;
+        Log::Error(LogRenderer,
+                   "Cloth section records, simulation data or deformed vertices exceed the device "
+                   "typed buffer limit ({Limit} elements); cloth sections are not drawn (reported "
+                   "once)",
+                   device.Caps().limits.texelBufferElements);
+    }
+
     auto skinRecords = graph.Arena().TryNewArray<uint32>(skinRows.Size());
     if (!skinRecords) {
         return Result<void>::Failure(skinRecords.Error());
@@ -4275,6 +4557,55 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     }
 
     parameters->sceneResources.morphDeltas.view = morphDeltasView;
+    // 천 결과(38.5e절 RS12e): 천 변형 작업마다 CS dispatch 하나가 ClothVertices에 쓴다. 매핑 자료가
+    // 준비되지 않았거나 파이프라인이 없으면 그 천 섹션을 이번 프레임 그리지 않는다. pass가 하나도
+    // 없으면 0 하나를 올린 읽기 buffer를 묶는다(morphDeltas와 같다).
+    GraphBufferView clothVerticesView;
+    uint32 clothPasses = 0;
+    if (frameClothReady_ && !frameCloth_.jobs.IsEmpty()) {
+        graphics::BufferDesc simDesc;
+        simDesc.size = frameCloth_.simData.Size() * sizeof(float);
+        simDesc.usage = graphics::BufferUsage::ShaderRead;
+        auto simBuffer = graph.CreateBuffer(simDesc, "ClothSimData");
+        if (!simBuffer) {
+            return Result<void>::Failure(simBuffer.Error());
+        }
+
+        if (auto uploaded = graph.UploadBuffer(
+                simBuffer.Value(),
+                Span<const uint8>(reinterpret_cast<const uint8*>(frameCloth_.simData.Data()),
+                                  simDesc.size));
+            !uploaded) {
+            return uploaded;
+        }
+
+        auto simView = graph.CreateBufferView(simBuffer.Value(), dataView);
+        auto clothVertices = CreateUintBuffer(
+            graph, static_cast<uint32>(frameCloth_.vertexElements), "ClothVertices");
+        if (!simView || !clothVertices) {
+            return Result<void>::Failure(!simView ? simView.Error() : clothVertices.Error());
+        }
+
+        auto deformed = AddClothDeformPasses(handles, graph, cache, simView.Value(),
+                                             clothVertices.Value().write, imported);
+        if (!deformed) {
+            return Result<void>::Failure(deformed.Error());
+        }
+
+        clothPasses = deformed.Value();
+        clothVerticesView = clothVertices.Value().read;
+    }
+
+    if (clothPasses == 0) {
+        auto zeroCloth = UploadZeroClothVertices(graph);
+        if (!zeroCloth) {
+            return Result<void>::Failure(zeroCloth.Error());
+        }
+
+        clothVerticesView = zeroCloth.Value();
+    }
+
+    parameters->sceneResources.clothVertices.view = clothVerticesView;
     // VoxelConeTracing voxel화(36.5절 VC2b — 화면 pass와 독립, 메시 버퍼 import를 같이 쓴다)다.
     if (auto added = AddVoxelConeTracingPasses(device, handles, graph, cache, buffers, *renderScene,
                                                imported, retired);
@@ -4398,41 +4729,57 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // skinned 묶음(38.5a절 RS12a)은 SkinnedMesh 위치 전용 셰이더와 VS attributeMask의 메시
             // 배치(위치·영향 — 영향 4개면 둘째 벌은 공용 기본 stream)로 그린다.
             // skin 레코드를 쓰지 못한 skinned 행(넘침 — 위에서 알렸다)은 그리지 않는다.
-            if (batch.skinRow != NoSkinRow && SkinRecordOf(batch.skinRow) == NoSkinRecord) {
+            if (batch.skinRow != NoSkinRow &&
+                SkinRecordOf(batch.skinRow, mesh, batch.section) == NoSkinRecord) {
                 continue;
             }
 
             if (batch.skinRow != NoSkinRow) {
-                // morph 메시는 SkinnedMeshMorph 위치 전용 셰이더다(38.5c절 RS12c).
-                const bool morphMesh = mesh != nullptr && mesh->morphTargetCount != 0;
+                // 천 섹션은 SkinnedMeshCloth(38.5e절 RS12e — morph 없음), morph 메시는
+                // SkinnedMeshMorph 위치 전용 셰이더다(38.5c절 RS12c).
+                const bool clothSection =
+                    mesh != nullptr && IsRenderClothSection(*mesh, batch.section);
+                const bool morphMesh =
+                    !clothSection && mesh != nullptr && mesh->morphTargetCount != 0;
                 // Wireframe(42.5c절 RN6c)는 자기 엔진 셰이더가 열렸는가다.
-                const bool positionOpen =
-                    pass == MeshPass::Wireframe
-                        ? (morphMesh ? wireframeMorphOpen_ : wireframeSkinnedOpen_)
-                        : (morphMesh ? morphPositionOpen_ : skinnedPositionOpen_);
+                const bool positionOpen = pass == MeshPass::Wireframe
+                                              ? (clothSection ? wireframeClothOpen_
+                                                 : morphMesh  ? wireframeMorphOpen_
+                                                              : wireframeSkinnedOpen_)
+                                              : (clothSection ? clothPositionOpen_
+                                                 : morphMesh  ? morphPositionOpen_
+                                                              : skinnedPositionOpen_);
                 if (!positionOpen) {
-                    bool& reported =
-                        morphMesh ? morphPositionMissingReported_ : skinnedPositionMissingReported_;
+                    bool& reported = clothSection ? clothPositionMissingReported_
+                                     : morphMesh  ? morphPositionMissingReported_
+                                                  : skinnedPositionMissingReported_;
                     if (!reported) {
                         reported = true;
                         Log::Error(LogRenderer,
                                    "The engine shader set has no {Input} position-only shaders "
                                    "(an old cook); those meshes are not drawn in depth, velocity "
                                    "and shadow passes",
-                                   morphMesh ? "SkinnedMeshMorph" : "SkinnedMesh");
+                                   clothSection ? "SkinnedMeshCloth"
+                                   : morphMesh  ? "SkinnedMeshMorph"
+                                                : "SkinnedMesh");
                     }
 
                     continue;
                 }
 
                 const PassShaders& skinnedShaders =
-                    pass == MeshPass::Velocity
-                        ? (morphMesh ? velocityMorphShaders_ : velocitySkinnedShaders_)
-                    : pass == MeshPass::ShadowDepth
-                        ? (morphMesh ? shadowMorphShaders_ : shadowSkinnedShaders_)
-                    : pass == MeshPass::Wireframe
-                        ? (morphMesh ? wireframeMorphShaders_ : wireframeSkinnedShaders_)
-                        : (morphMesh ? depthMorphShaders_ : depthSkinnedShaders_);
+                    pass == MeshPass::Velocity      ? (clothSection ? velocityClothShaders_
+                                                       : morphMesh  ? velocityMorphShaders_
+                                                                    : velocitySkinnedShaders_)
+                    : pass == MeshPass::ShadowDepth ? (clothSection ? shadowClothShaders_
+                                                       : morphMesh  ? shadowMorphShaders_
+                                                                    : shadowSkinnedShaders_)
+                    : pass == MeshPass::Wireframe   ? (clothSection ? wireframeClothShaders_
+                                                       : morphMesh  ? wireframeMorphShaders_
+                                                                    : wireframeSkinnedShaders_)
+                                                    : (clothSection ? depthClothShaders_
+                                                       : morphMesh  ? depthMorphShaders_
+                                                                    : depthSkinnedShaders_);
                 MaterialVertexLayout layout;
                 const MaterialLayoutResult laid =
                     BuildMaterialVertexLayout(*mesh, skinnedShaders.attributeMask, layout);
@@ -4539,7 +4886,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 skinnedDraw.sectionCount = 1;
                 skinnedDraw.instanceOffset = batch.offset;
                 skinnedDraw.instanceCount = batch.count;
-                skinnedDraw.skinRecord = SkinRecordOf(batch.skinRow);
+                skinnedDraw.skinRecord = SkinRecordOf(batch.skinRow, mesh, batch.section);
                 skinnedDraw.slotMap = &skinnedShaders.slotMap;
                 skinnedDraw.resourceMap = skinnedShaders.resourceMap.Get();
                 ++drawCount;
@@ -4639,7 +4986,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // 메시만).
             MaterialGpu* passes = material;
             // skin 레코드를 쓰지 못한 skinned 행(넘침 — 위에서 알렸다)은 그리지 않는다.
-            if (batch.skinRow != NoSkinRow && SkinRecordOf(batch.skinRow) == NoSkinRecord) {
+            if (batch.skinRow != NoSkinRow &&
+                SkinRecordOf(batch.skinRow, mesh, batch.section) == NoSkinRecord) {
                 continue;
             }
 
@@ -4648,16 +4996,23 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     continue;
                 }
 
-                // morph 메시는 SkinnedMeshMorph pass다(38.5c절 RS12c — 같은 대체 규칙).
-                const bool morphMesh = mesh != nullptr && mesh->morphTargetCount != 0;
-                const auto inputPasses = [morphMesh](MaterialGpu* owner) noexcept -> MaterialGpu* {
+                // 천 섹션은 SkinnedMeshCloth pass(38.5e절 RS12e — morph 없음), morph 메시는
+                // SkinnedMeshMorph pass다(38.5c절 RS12c — 같은 대체 규칙).
+                const bool clothSection =
+                    mesh != nullptr && IsRenderClothSection(*mesh, batch.section);
+                const bool morphMesh =
+                    !clothSection && mesh != nullptr && mesh->morphTargetCount != 0;
+                const auto inputPasses = [clothSection,
+                                          morphMesh](MaterialGpu* owner) noexcept -> MaterialGpu* {
                     return owner == nullptr ? nullptr
+                           : clothSection   ? owner->cloth.Get()
                            : morphMesh      ? owner->morph.Get()
                                             : owner->skinned.Get();
                 };
                 if (material != nullptr && inputPasses(material) == nullptr) {
-                    bool& reported = morphMesh ? material->morphFallbackReported
-                                               : material->skinnedFallbackReported;
+                    bool& reported = clothSection ? material->clothFallbackReported
+                                     : morphMesh  ? material->morphFallbackReported
+                                                  : material->skinnedFallbackReported;
                     if (!reported) {
                         reported = true;
                         Log::Warning(LogRenderer,
@@ -4665,7 +5020,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                      "shaders; meshes using it are drawn with the engine "
                                      "default material",
                                      batch.material.slot.index, batch.material.slot.generation,
-                                     morphMesh ? "SkinnedMeshMorph" : "SkinnedMesh");
+                                     clothSection ? "SkinnedMeshCloth"
+                                     : morphMesh  ? "SkinnedMeshMorph"
+                                                  : "SkinnedMesh");
                     }
 
                     material = PrepareMaterial(device, renderer_->Materials().EngineDefault());
@@ -5003,7 +5360,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                         ? RendererStencilReceiveDecal
                                         : 0u;
             draw.castContactShadow = pass == MeshPass::BasePass && batch.castContactShadow;
-            draw.skinRecord = SkinRecordOf(batch.skinRow);
+            draw.skinRecord = SkinRecordOf(batch.skinRow, mesh, batch.section);
             ++drawCount;
         }
 
@@ -5191,6 +5548,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                     .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                     .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                     .BufferView(instanceIndicesView.Value(), graphics::ResourceAccess::SrvGraphics);
                 SharedConstantBindings staticPassBindings(*slots_);
                 const MeshPassRecord staticRecord{
@@ -5287,6 +5645,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
             .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
             .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
+            .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
             .BufferView(instanceIndicesView.Value(), graphics::ResourceAccess::SrvGraphics);
         SharedConstantBindings passBindings(*slots_);
         const MeshPassRecord shadowRecord{
@@ -5548,6 +5907,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(voxelIndexRead.Value(), graphics::ResourceAccess::SrvGraphics);
             for (uint32 update = 0; update < updateCount; ++update) {
                 const uint32 begin = voxelRanges[update * 2];
@@ -6547,6 +6907,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(list.listRead, graphics::ResourceAccess::SrvGraphics);
             if (!args.Value().IsNull()) {
                 depthAccesses.Buffer(args.Value(), graphics::ResourceAccess::IndirectArgs);
@@ -7154,6 +7515,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(finalList.Value().listRead, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(lightGridOutput.lightDataView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(lightGridOutput.gridView, graphics::ResourceAccess::SrvGraphics)
@@ -7270,6 +7632,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(parameters->sceneResources.instanceIndices.view,
                             graphics::ResourceAccess::SrvGraphics);
             MeshPassRecord wireRecord = record;
@@ -7368,6 +7731,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(finalList.Value().listRead, graphics::ResourceAccess::SrvGraphics);
             if (!velocityArgs.Value().IsNull()) {
                 velocityAccesses.Buffer(velocityArgs.Value(),
@@ -8904,6 +9268,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(parameters->sceneResources.instanceIndices.view,
                             graphics::ResourceAccess::SrvGraphics)
                 .BufferView(lightGridOutput.lightDataView, graphics::ResourceAccess::SrvGraphics)
@@ -9260,6 +9625,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(parameters->sceneResources.instanceIndices.view,
                             graphics::ResourceAccess::SrvGraphics)
                 .BufferView(lightGridOutput.lightDataView, graphics::ResourceAccess::SrvGraphics)
@@ -9471,6 +9837,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(parameters->sceneResources.instanceIndices.view,
                             graphics::ResourceAccess::SrvGraphics);
             MeshPassRecord distortionRecord = record;
