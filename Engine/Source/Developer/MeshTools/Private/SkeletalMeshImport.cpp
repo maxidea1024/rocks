@@ -7,9 +7,13 @@
 #include <Core/Text/NamePool.h>
 #include <Material/Material.generated.h>
 #include <Material/MaterialBase.generated.h>
+#include <Mesh/SkeletalMesh/Clothing/ClothingData.generated.h>
+#include <Mesh/SkeletalMesh/Clothing/ClothingDataCopy.h>
+#include <Mesh/SkeletalMesh/Clothing/SkeletalMeshClothingValidation.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <MeshSource/MeshSourceValidation.h>
 #include <Object/ObjectRegistry.h>
+#include <PhysicsAssets/PhysicsAsset/PhysicsAsset.generated.h>
 
 #include "MeshImportCommon.h"
 
@@ -322,6 +326,184 @@ Result<void> OpenSlots(AssetImportContext& context, const SkeletalMeshImportSpec
     return Result<void>::Success();
 }
 
+// 검증을 마친 천이다(명세 순서 — physics는 열린 physics asset, null id면 비움).
+struct OpenedCloths {
+    explicit OpenedCloths(Allocator& allocator) noexcept : data(allocator), physics(allocator) {
+    }
+
+    Array<const ClothingData*> data;
+    Array<ObjectHandle> physics;
+};
+
+// 천 명세를 보고 physics asset을 연다(6.7.3절 6 — 저장 전). 위반은 InvalidSetting(null data·참조가
+// 든 data, detail = 천 번호) 또는 InvalidMeshData(천 검증 진단 — meshFailure에 그대로)다.
+Result<void> OpenCloths(AssetImportContext& context, const SkeletalMeshImportSpec& spec,
+                        uint32 boneCount, MeshDiagnostic* meshFailure, OpenedCloths& out) noexcept {
+    for (usize index = 0; index < spec.clothing.Size(); ++index) {
+        const ClothingData* data = spec.clothing[index].data;
+        if (data == nullptr || !data->physicsAsset.Handle().IsNull()) {
+            return Invalid(context, index);
+        }
+
+        if (!out.data.TryPushBack(data)) {
+            return OutOfMemory(context);
+        }
+    }
+
+    MeshDiagnostic failure;
+    Result<void> valid = ValidateClothingSet(out.data.View(), &failure);
+    for (usize index = 0; valid && index < out.data.Size(); ++index) {
+        valid = ValidateClothingData(*out.data[index], static_cast<uint32>(index), boneCount,
+                                     spec.lods.Size(), &failure);
+    }
+
+    for (usize lod = 0; valid && lod < spec.lods.Size(); ++lod) {
+        valid = ValidateClothBindings(spec.lods[lod].clothBindings, static_cast<uint32>(lod),
+                                      out.data.View(), &failure);
+    }
+
+    if (!valid) {
+        if (meshFailure != nullptr) {
+            *meshFailure = failure;
+        }
+
+        return context.Fail(AssetDiagnosticCode::InvalidMeshData, valid.Error(), failure.index);
+    }
+
+    for (usize index = 0; index < spec.clothing.Size(); ++index) {
+        auto opened =
+            OpenTyped(context, spec.clothing[index].physicsAsset, TypeIdOf<PhysicsAsset>(), index);
+        if (!opened) {
+            return Result<void>::Failure(opened.Error());
+        }
+
+        if (!out.physics.TryPushBack(opened.Value())) {
+            return OutOfMemory(context);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 천 하나를 메시 원소로 복사한다(실행 칸은 CopyClothingData, 그것이 건너뛰는 EditorOnly 칠한 map은
+// 여기서).
+Result<void> CopyImportedCloth(const ClothingData& from, ClothingData& to) noexcept {
+    if (auto copied = CopyClothingData(from, to); !copied) {
+        return copied;
+    }
+
+    for (usize lod = 0; lod < from.lods.Size(); ++lod) {
+        Array<ClothWeightMap>& maps = to.lods[lod].weightMaps;
+        maps.Clear();
+        if (auto reserved = maps.TryReserve(from.lods[lod].weightMaps.Size()); !reserved) {
+            return reserved;
+        }
+
+        for (const ClothWeightMap& source : from.lods[lod].weightMaps) {
+            ClothWeightMap map(maps.GetAllocator());
+            map.name = source.name;
+            map.target = source.target;
+            map.enabled = source.enabled;
+            if (auto appended = map.values.TryAppend(source.values.View()); !appended) {
+                return appended;
+            }
+
+            // 용량을 앞에서 잡았다.
+            (void)maps.TryPushBack(Move(map));
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 메시 천을 명세 값으로 다시 만든다(6.7.3절 6 — 비우고 천마다 더해 복사한 뒤 physics asset을
+// 건다).
+Result<void> WriteCloths(ObjectRegistry& registry, const ObjectAccessContext& access,
+                         ObjectHandle output, StructRefArray<ClothingData>& target,
+                         const OpenedCloths& cloths) noexcept {
+    if (auto cleared = registry.ClearElements(access, output, target); !cleared) {
+        return cleared;
+    }
+
+    for (usize index = 0; index < cloths.data.Size(); ++index) {
+        auto added = registry.AddElement(access, output, target);
+        if (!added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        ClothingData& cloth = target[added.Value()];
+        if (auto copied = CopyImportedCloth(*cloths.data[index], cloth); !copied) {
+            return copied;
+        }
+
+        if (auto set = registry.SetElementReference(access, output, target, added.Value(),
+                                                    cloth.physicsAsset, cloths.physics[index]);
+            !set) {
+            return set;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 재임포트 보존: 옛 천의 lodMap을 새 LOD 수에 맞춘다(늘면 ClothNoLod, 줄면 자르고 쓰던 칸을
+// 버리면 Warning ClothLodMapTrimmed — detail = 천 번호, 6.7.3절 6).
+Result<void> FitClothLodMaps(AssetImportContext& context, StructRefArray<ClothingData>& clothing,
+                             usize lodCount) noexcept {
+    for (usize index = 0; index < clothing.Size(); ++index) {
+        Array<int32>& lodMap = clothing[index].lodMap;
+        bool trimmed = false;
+        while (lodMap.Size() > lodCount) {
+            trimmed = trimmed || lodMap[lodMap.Size() - 1] != ClothNoLod;
+            (void)lodMap.TryPopBack();
+        }
+
+        while (lodMap.Size() < lodCount) {
+            if (auto pushed = lodMap.TryPushBack(ClothNoLod); !pushed) {
+                return context.Fail(AssetDiagnosticCode::None, pushed.Error());
+            }
+        }
+
+        if (trimmed) {
+            if (auto warned = context.Warn(AssetDiagnosticCode::ClothLodMapTrimmed, index);
+                !warned) {
+                return warned;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 다시 찾지 못한 천 본이 가리키는 루트 본 번호다(UE RefreshBoneMapping).
+constexpr int32 ClothFallbackBone = 0;
+
+// 재임포트 보존: 옛 천의 쓰는 본 번호를 새 메시 본에서 이름으로 다시 찾고(UE
+// UClothingAssetCommon::RefreshBoneMapping — 이름 수와 번호 수가 다르면 번호를 이름 수로 다시
+// 만든다), 기준 본도 옛 본 이름으로 다시 찾는다. 없는 이름은 루트 0이다(6.7.3절 6).
+Result<void> RemapKeptClothBones(StructRefArray<ClothingData>& clothing,
+                                 const BoneHierarchy& oldBones,
+                                 const BoneHierarchy& newBones) noexcept {
+    Result<void> step = Result<void>::Success();
+    for (usize index = 0; step && index < clothing.Size(); ++index) {
+        ClothingData& cloth = clothing[index];
+        step = cloth.usedBoneIndices.TryResize(cloth.usedBoneNames.Size());
+        for (usize position = 0; step && position < cloth.usedBoneNames.Size(); ++position) {
+            const int32 bone = FindBoneIndex(newBones, cloth.usedBoneNames[position]);
+            cloth.usedBoneIndices[position] = bone == NoParentBone ? ClothFallbackBone : bone;
+        }
+
+        const int32 old = cloth.referenceBoneIndex;
+        const bool known = old >= 0 && static_cast<usize>(old) < oldBones.bones.Size();
+        const int32 reference =
+            known ? FindBoneIndex(newBones, oldBones.bones[static_cast<usize>(old)].name)
+                  : NoParentBone;
+        cloth.referenceBoneIndex = reference == NoParentBone ? ClothFallbackBone : reference;
+    }
+
+    return step;
+}
+
 // 스켈레톤을 정한다(6.7.3절 2·3): null이면 보조 출력, 아니면 기존·구성원 스켈레톤에 메시 본을
 // 맞출 수 있는지 판정한다. out은 메시가 참조할 스켈레톤 대표 객체, needsMerge는 기존 스켈레톤에
 // 본을 더해야 하는지다(고치기는 다른 단계가 모두 끝난 뒤 MergeIntoSkeleton — 실패해도 이미 열려
@@ -504,6 +686,18 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
         return opened;
     }
 
+    // 천(6.7.3절 6): 보존 재임포트면 명세 천·바인딩을 버리고 옛 천을 둔다.
+    const bool reimport = context.IsReimport();
+    const bool keepSettings = reimport && !spec.replaceSettingsOnReimport;
+    OpenedCloths cloths(allocator);
+    if (!keepSettings) {
+        if (auto opened = OpenCloths(context, spec, static_cast<uint32>(bones.bones.Size()),
+                                     meshFailure, cloths);
+            !opened) {
+            return opened;
+        }
+    }
+
     // 2. 스켈레톤(보조 출력·참조·본 더하기).
     ObjectHandle skeleton{};
     bool needsMerge = false;
@@ -547,7 +741,8 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
         lod.weightOfPrioritization = source.weightOfPrioritization;
         lod.bonesToRemove = Move(interned.removes[index]);
         lod.bonesToPrioritize = Move(interned.prioritizes[index]);
-        if (!lod.lodMaterialMap.TryAppend(source.lodMaterialMap)) {
+        if (!lod.lodMaterialMap.TryAppend(source.lodMaterialMap) ||
+            (!keepSettings && !lod.clothBindings.TryAppend(source.clothBindings))) {
             return OutOfMemory(context);
         }
 
@@ -566,8 +761,6 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
     }
 
     SkeletalMesh& mesh = *value.Value();
-    const bool reimport = context.IsReimport();
-    const bool keepSettings = reimport && !spec.replaceSettingsOnReimport;
     Array<PreservedSlot> oldSlots(allocator);
     if (reimport) {
         if (auto collected = mesh_import::CollectSlots(mesh.materialSlots, oldSlots); !collected) {
@@ -599,6 +792,11 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
 
         if (step) {
             step = lod.bonesToPrioritize.TryAppend(old.bonesToPrioritize.View());
+        }
+
+        // 옛 천 바인딩(같은 원본 LOD 번호 — UE RestoreClothingFromBackup).
+        if (step) {
+            step = lod.clothBindings.TryAppend(old.clothBindings.View());
         }
     }
 
@@ -648,6 +846,10 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
         step = sockets.TryPushBack(socket);
     }
 
+    if (step && keepSettings) {
+        step = RemapKeptClothBones(mesh.clothing, mesh.bones, bones);
+    }
+
     if (!step) {
         return context.Fail(AssetDiagnosticCode::None, step.Error());
     }
@@ -670,8 +872,19 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
         step = registry.SetReference(access, output, mesh.skeleton, skeleton);
     }
 
+    if (step && !keepSettings) {
+        step = WriteCloths(registry, access, output, mesh.clothing, cloths);
+    }
+
     if (!step) {
         return context.Fail(AssetDiagnosticCode::None, step.Error());
+    }
+
+    if (keepSettings) {
+        if (auto fitted = FitClothLodMaps(context, mesh.clothing, mesh.sourceLods.Size());
+            !fitted) {
+            return fitted;
+        }
     }
 
     mesh.sockets = Move(sockets);

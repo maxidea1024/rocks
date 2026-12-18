@@ -426,8 +426,9 @@ TEST(AssetPackage_LoadHooksClassifyDiagnostics) {
 
 // 진단 이름표(AS 4.6절): 모든 코드가 고유한 이름을 갖고 열거 밖 값은 "Unknown"이다.
 TEST(AssetPackage_DiagnosticNames) {
-    // 마지막 값은 레벨 저장 검증의 레벨 스크립트 충돌체 규칙이다(Docs/Design/LevelScript 11.8절).
-    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::LevelScriptCollider);
+    // 마지막 값은 스킨 메시 임포트의 천 physics asset
+    // 경고다(Docs/Design/MeshAnimationAssets 6.7.3절 6).
+    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::ClothPhysicsAssetMissing);
     for (uint32 index = 0; index <= last; ++index) {
         const char* name = AssetDiagnosticName(static_cast<AssetDiagnosticCode>(index));
         CHECK(StringView(name) != StringView("Unknown"));

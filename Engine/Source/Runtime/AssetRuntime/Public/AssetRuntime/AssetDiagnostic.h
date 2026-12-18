@@ -344,7 +344,13 @@ enum class AssetDiagnosticCode : uint16 {
     // 레벨 저장 검증의 LD18(Docs/Design/LevelScript 11.8절 — World LevelDiagnosticCode의 같은 이름
     // 값, 오류): 레벨 스크립트의 Component가 PrimitiveComponent다. 편집기 저장·쿠킹이 낸다(Tryout
     // 복제는 같은 검사를 로그로 남기고, 쿠킹 본문 로드 위반은 CorruptData다).
-    LevelScriptCollider
+    LevelScriptCollider,
+    // 스킨 메시 임포트의 천 경고(Docs/Design/MeshAnimationAssets 6.7.3절 6·UnrealExchange 20.2절):
+    // 천 lodMap을 메시 LOD 수로 자르며 쓰던 칸을 버렸다(ClothLodMapTrimmed — detail = 천 번호),
+    // 천의 physics asset을 찾지 못해 비웠다(ClothPhysicsAssetMissing — detail = 천 번호, 천은 충돌
+    // 없이 돈다).
+    ClothLodMapTrimmed,
+    ClothPhysicsAssetMissing
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

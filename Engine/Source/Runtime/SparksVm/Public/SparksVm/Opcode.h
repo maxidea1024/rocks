@@ -20,8 +20,9 @@ namespace rocks::sparks {
 // 항목의 `@tick` 표지·값(EI3b1d), 15: CLASS 이벤트의 FieldId(EI3d2), 16: CLASS 이벤트의 매개변수
 // 이름(EI3d2c1), 17: CLASS 클래스 표지(service — EI3f2a), 18: 물리 hook의 재진입 정책(EI3f3b),
 // 19: `@cvar` 표(EI5d4), 20: `@edit` 범위 표(EI6f3a3b1 — ScriptRuntime 35장 32.107절), 21: 엔진
-// 재정의·interface 구현 표와 NativeBaseFunction 참조(EI10b1 — ScriptRuntime 41장 33.8.2).
-inline constexpr uint32 BytecodeFormatVersion = 21;
+// 재정의·interface 구현 표와 NativeBaseFunction 참조(EI10b1 — ScriptRuntime 41장 33.8.2), 22:
+// 재정의 항목의 엔진 서술자(EI10d1 — ScriptRuntime 44장 33.10.2 d-D3a).
+inline constexpr uint32 BytecodeFormatVersion = 22;
 
 // bank 하나의 레지스터 수 상한이다(8비트 피연산자 — D3).
 inline constexpr uint32 MaxBankRegisters = 256;

@@ -388,21 +388,23 @@ TEST(LevelBody_LevelActorArrayCoversObjectLimit) {
 namespace {
 
 // 본문 인코딩 Text id 바꾸기를 기록하는 호출자 hook이다: 부른 수를 세고 copy에서 파생한 id를
-// 돌려준다(rewrite.textCopy와 같은 값 — 결과 byte를 견준다).
+// 돌려준다(rewrite.textCopy와 같은 값 — 결과 byte를 견준다). chosen이 있으면 그 id만 바꾼다
+// (rewrite.textIds와 같은 값).
 class RecordTextIds final : public FieldCodecHooks {
 public:
-    explicit RecordTextIds(AssetId copy) noexcept : copy_(copy) {
+    RecordTextIds(AssetId copy, Span<const Guid> chosen) noexcept : copy_(copy), chosen_(chosen) {
     }
 
     Result<Guid> SubstituteTextId(Guid id) noexcept override {
         ++calls;
-        return Result<Guid>::Success(DeriveDuplicatedTextId(copy_, id));
+        return Result<Guid>::Success(DeriveChosenTextId(copy_, chosen_, id));
     }
 
     usize calls = 0;
 
 private:
     AssetId copy_;
+    Span<const Guid> chosen_;
 };
 
 // level 하나를 root로 Editor 구성 본문을 인코딩한다.
@@ -457,12 +459,12 @@ TEST(WorldBody_TextCopyRewrite) {
                value.lines.TryPushBack(Text::FromValue("fixed")).IsOk();
     }));
 
-    RecordTextIds recorded(Copy);
+    RecordTextIds recorded(Copy, {});
     WorldBodyEncodeResult viaHook(fixture.allocator);
     REQUIRE(EncodeLevelRoot(fixture, level.Value(), WorldBodyRewrite{}, &recorded, viaHook));
     CHECK(recorded.calls == 2);
 
-    RecordTextIds unused(Copy);
+    RecordTextIds unused(Copy, {});
     WorldBodyEncodeResult viaCopy(fixture.allocator);
     REQUIRE(EncodeLevelRoot(fixture, level.Value(), WorldBodyRewrite{{}, Copy}, &unused, viaCopy));
     CHECK(unused.calls == 0);
@@ -486,6 +488,68 @@ TEST(WorldBody_TextCopyRewrite) {
         TextPersistentView view;
         return value.title.TryGetPersistentForm(view) && view.id == Title;
     }));
+}
+
+// 고른 id 목록(WorldBodyRewrite::textIds — Localization 7.3절 LZ5c3e2b1, 제자리 재발급): textCopy와
+// 함께 주면 목록의 id만 바꾼다(같은 일을 하는 호출자 hook과 byte가 같고, 모든 id를 바꾼 복제와
+// 다르다). textCopy 없이 주거나 목록 꼴이 아니면 InvalidArgument다.
+TEST(WorldBody_ChosenTextIdsRewrite) {
+    constexpr AssetId Self{Guid{0x0c0b1e000000cc02ull, 0x22}};
+    constexpr TextId Title{0x7e5a, 1};
+    constexpr TextId Line{0x7e5a, 2};
+    constexpr uint64 Revision = 3;
+    EncodeWorld fixture;
+    REQUIRE(fixture.registered && fixture.world.Get() != nullptr);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto level = world.CreateLevel("Chosen");
+    REQUIRE(level);
+    SpawnParams params;
+    params.level = level.Value();
+    auto actor = world.SpawnActorDeferred<DuplicateTextActor>(params);
+    REQUIRE(actor);
+    REQUIRE(world.With<DuplicateTextActor>(actor.Value(), [&](DuplicateTextActor& value) noexcept {
+        auto title = Text::Localized(Title, Revision, "Title");
+        auto line = Text::Localized(Line, Revision, "Line");
+        if (!title || !line) {
+            return false;
+        }
+
+        value.title = Move(title.Value());
+        return value.lines.TryPushBack(Move(line.Value())).IsOk();
+    }));
+
+    const Guid chosen[] = {Title};
+    RecordTextIds recorded(Self, Span<const Guid>(chosen));
+    WorldBodyEncodeResult viaHook(fixture.allocator);
+    REQUIRE(EncodeLevelRoot(fixture, level.Value(), WorldBodyRewrite{}, &recorded, viaHook));
+    CHECK(recorded.calls == 2);
+
+    RecordTextIds unused(Self, {});
+    WorldBodyEncodeResult viaList(fixture.allocator);
+    REQUIRE(EncodeLevelRoot(fixture, level.Value(),
+                            WorldBodyRewrite{{}, Self, Span<const Guid>(chosen)}, &unused,
+                            viaList));
+    CHECK(unused.calls == 0);
+    CHECK(SameBytes(viaHook, viaList));
+
+    WorldBodyEncodeResult all(fixture.allocator);
+    REQUIRE(EncodeLevelRoot(fixture, level.Value(), WorldBodyRewrite{{}, Self}, nullptr, all));
+    CHECK(!SameBytes(all, viaList));
+
+    WorldBodyEncodeOptions options;
+    options.limits = MakeLevelGraphLimits();
+    const ObjectHandle roots[] = {level.Value()};
+    WorldBodyEncodeResult rejected(fixture.allocator);
+    options.rewrite = WorldBodyRewrite{{}, AssetId{}, Span<const Guid>(chosen)};
+    CHECK(EncodeWorldBody(fixture.allocator, world.Objects(), fixture.types, world.Access(), roots,
+                          options, rejected)
+              .Error() == ErrorCode::InvalidArgument);
+    const Guid unsorted[] = {Line, Title};
+    options.rewrite = WorldBodyRewrite{{}, Self, Span<const Guid>(unsorted)};
+    CHECK(EncodeWorldBody(fixture.allocator, world.Objects(), fixture.types, world.Access(), roots,
+                          options, rejected)
+              .Error() == ErrorCode::InvalidArgument);
 }
 
 } // namespace level_body_encode_tests_file
