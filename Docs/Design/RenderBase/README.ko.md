@@ -1,6 +1,6 @@
 # 렌더 기반(RenderBase) 설계
 
-기준일: 2026-12-16, 개정 84(파란 잡음 셰이더 값 바로잡음 — 11.6절 5항). 개정 83(파란 잡음 시스템 텍스처 — 11.6절, Renderer 44.5c절). 개정 82(공유 slot 표 상한 16 — Renderer 44.5b절). 개정 79(초안 — 텍스처 slot 비우기 `ClearTexture`, 9.13절 2항). 개정 77(초안 — 그래프는 복사 읽기를 셰이더 읽기와 pass 사이에서 합치지 않음). 개정 76(초안 — 그리기는 파이프라인 표본 수 = 패스 attachment 표본 수일 때만). 개정 75(초안 — `CopyTexture`가 표본 수가 같은 MSAA 텍스처를 표본마다 복사). 개정 74(초안 — 5.6절 손실 확인 스레드 안전 계약, UI 추적 업로드와 제출 묶기). 개정 73(초안 — 깊이 attachment 상태 계약: 그래프 구간 상태를 `DepthAttachment::stateAccess`로 장치에 넘김). 개정 72(초안 — 업로드 복사 순서 계약). UE 5.8 RenderCore 모듈이 맡는 일을 Rocks에 세우는 구현 스펙이다. 범위는 다음과 같다.
+기준일: 2026-12-18, 개정 85(텍스처 사각형 갱신 `UpdateTextureRegion` — 6.2절, 지형 TNR2). 개정 84(파란 잡음 셰이더 값 바로잡음 — 11.6절 5항). 개정 83(파란 잡음 시스템 텍스처 — 11.6절, Renderer 44.5c절). 개정 82(공유 slot 테이블 상한 16 — Renderer 44.5b절). 개정 79(초안 — 텍스처 slot 비우기 `ClearTexture`, 9.13절 2항). 개정 77(초안 — 그래프는 복사 읽기를 셰이더 읽기와 pass 사이에서 합치지 않음). 개정 76(초안 — 그리기는 파이프라인 표본 수 = 패스 attachment 표본 수일 때만). 개정 75(초안 — `CopyTexture`가 표본 수가 같은 MSAA 텍스처를 표본마다 복사). 개정 74(초안 — 5.6절 손실 확인 스레드 안전 계약, UI 추적 업로드와 제출 묶기). 개정 73(초안 — 깊이 attachment 상태 계약: 그래프 구간 상태를 `DepthAttachment::stateAccess`로 장치에 넘김). 개정 72(초안 — 업로드 복사 순서 계약). UE 5.8 RenderCore 모듈이 맡는 일을 Rocks에 세우는 구현 스펙이다. 범위는 다음과 같다.
 - 렌더 lane과 프레임 전달, 장치 스레드 모델, 장치 자원 수명, 렌더 그래프
 - 셰이더 런타임 객체(셰이더 집합·파라미터 바인딩·상수 블록·파이프라인 캐시)
 - 정점 입력 타입, 공용 자원·그리기 유틸리티, GPU 계측
@@ -12,7 +12,7 @@ UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275
 
 상태 표기는 AssetSystem과 같다: **구현**(동작·시험), **계약**(API·형식이 있고 미지원 값은 명시 오류), **후속**(API도 없음). 이 문서는 **설계**다. 화면 마일스톤(18.1절)에서 구현하며, 미리 해서 유리한 Core 선행 작업만 먼저 착수했다(16절 결정 R10). 다만 결정 R12(샘플러 위치)와 SX13(비교 샘플러)은 A0-G에 걸리므로 **A0-G 착수 전**에 정해 AssetSystem에 반영해야 한다(6절의 기한 가운데 가장 이르다).
 
-**용어 방침.** UE 구조는 따르되 이름은 Rocks 이름을 쓴다. UE의 모듈·타입·함수·매크로 이름은 대응표(2절)와 "UE 5.8 방식" 표·근거 열에만 적는다. Rocks 규칙을 적는 본문에는 UE 이름 대신 근거 `파일:줄`만 단다. pass·barrier·pipeline·descriptor·render target·swap chain·fence·SRV·UAV처럼 그래픽 API와 업계에서 함께 쓰는 말은 그대로 쓴다. 계획 문서에 이미 있는 Rocks 이름(`RenderGraph`·`RenderResourceLease`·`Retire`·`GpuFencePoint`·`DeviceCaps`·`BuiltinId`·`BuiltinReady`)도 그대로 쓴다.
+**용어 방침.** UE 구조는 따르되 이름은 Rocks 이름을 쓴다. UE의 모듈·타입·함수·매크로 이름은 대응표(2절)와 "UE 5.8 방식" 테이블·근거 열에만 적는다. Rocks 규칙을 적는 본문에는 UE 이름 대신 근거 `파일:줄`만 단다. pass·barrier·pipeline·descriptor·render target·swap chain·fence·SRV·UAV처럼 그래픽 API와 업계에서 함께 쓰는 말은 그대로 쓴다. 계획 문서에 이미 있는 Rocks 이름(`RenderGraph`·`RenderResourceLease`·`Retire`·`GpuFencePoint`·`DeviceCaps`·`BuiltinId`·`BuiltinReady`)도 그대로 쓴다.
 
 **UE 레거시 제외.** Rocks는 새로 만드는 엔진이므로 UE가 하위 호환을 위해 남긴 코드(deprecated API·옛 경로·이전 버전 형식 대응·전환기 이중 경로)는 조사·설계 대상이 아니다(2026-11-16 사용자 지시). UE의 현재 기본 경로만 근거로 삼고 UE 버전 사이의 변경 이력은 적지 않는다.
 
