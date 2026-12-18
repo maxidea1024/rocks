@@ -209,3 +209,4 @@ UE `FNiagaraOpInfo::Init`(`NiagaraEditorCommon.cpp`)의 100개를 같은 순서�
 - [6.12.19 Shape Location 모듈(PU4f2f)](06-ScriptGraphAndCompile/06.12.19-ShapeLocationModule.ko.md)
 - [6.12.20 입자 갱신 힘·적분 모듈(PU4f3)](06-ScriptGraphAndCompile/06.12.20-UpdateForceModules.ko.md)
 - [6.12.21 입자 갱신 외형 모듈(PU4f4)](06-ScriptGraphAndCompile/06.12.21-UpdateAppearanceModules.ko.md)
+- [6.12.22 SubUV Animation(PU4f4b)](06-ScriptGraphAndCompile/06.12.22-SubUvAnimation.ko.md)
