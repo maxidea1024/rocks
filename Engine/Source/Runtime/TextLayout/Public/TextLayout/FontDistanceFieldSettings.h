@@ -97,7 +97,7 @@ ROCKS_TEXTLAYOUT_API FontFaceRaster ResolveFontFaceRaster(const FontDistanceFiel
                                                           const FontRasterPolicy& policy) noexcept;
 
 // 모드 이름 표다(UE EFontRasterizationMode 이름 — 값 0부터 차례). enum CVar
-// (ui.font.distance_field_mode)가 ADL로 찾는다(Docs/Design/CVarSystem.ko.md 4.4절 — 이름 입력은
+// (ui.font.distance_field_mode)가 ADL로 찾는다(Docs/Design/CVarSystem/README.ko.md 4.4절 — 이름 입력은
 // 대소문자를 무시하고 모르는 이름은 쓰기 때 거절된다).
 constexpr Span<const StringView> CVarEnumNames(FontRasterMode) noexcept {
     static constexpr StringView Names[] = {"Bitmap", "Msdf", "Sdf", "SdfApproximation"};

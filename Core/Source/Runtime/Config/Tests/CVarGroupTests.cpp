@@ -2,7 +2,7 @@
 
 #include <Config/CVar.h>
 
-// CVar CVR5 프리셋 묶음 시험이다(Docs/Design/CVarSystem.ko.md 10·11절, Config 6.1절): 묶음 등급이
+// CVar CVR5 프리셋 묶음 시험이다(Docs/Design/CVarSystem/README.ko.md 10·11절, Config 6.1절): 묶음 등급이
 // 품질 묶음 층에 펼쳐져 프로젝트 값을 이기고 더 강한 층(세션)에는 진다, 등급을 바꾸면 앞 펼침이
 // 빠진다, 정의되지 않은 등급 거부(UndefinedLevel), 늦게 등록한 항목 변수는 등록 때 펼친 값을
 // 받는다, `Quality.json5`은 코드 항목의 값만 바꾼다(잘못된 값은 진단 한 번 뒤 코드 값, 파일 층만,

@@ -16,7 +16,7 @@
 | 통계 | `WorldStats`에 늦춰진 항목 수·엔진 단계 시간·LifeSpan 대기 수, `GameplayStats`에 Controller·Pawn·PlayerState 수 | 기존 통계 경로 |
 | 진단 코드 | `SubsystemSkippedMissingDependency`, `AutoTickPrerequisiteCycleSkipped`, `BeginPlayDispatchContractViolated`, `InvalidDirectorType`, `PossessDeniedNoAuthority` | 로그 + Result 오류 |
 
-- 콘솔 명령은 CVar 시스템의 명령 등록([CVar 시스템](../CVarSystem.ko.md))으로 둔다. 로그 문구는 영어다.
+- 콘솔 명령은 CVar 시스템의 명령 등록([CVar 시스템](../CVarSystem/README.ko.md))으로 둔다. 로그 문구는 영어다.
 - 문서: GameInstance·GameDirector·Controller·Pawn 사용법과 14단계 흐름 요약은 새 안내 [게임 프레임워크 안내](../../Guides/GameFrameworkGuide.ko.md)에 둔다. [게임플레이 작업 안내](../../Guides/GameplayWorkflowGuide.ko.md)는 이미 500줄을 넘었다. 그 문서를 고치면 장별 분리 이동을 먼저 해야 하는데([문서 배치 규칙](../../Guides/DocumentLayout.ko.md) 4절), 그 문서는 다른 세션과 같이 쓴다. 그래서 내용은 새 안내에 두고 서로 링크한다.
 
 S14 구현:

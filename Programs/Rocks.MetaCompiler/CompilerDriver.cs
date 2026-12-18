@@ -234,7 +234,7 @@ internal static class CompilerDriver
         }
 
         // Sparks 노출(상속·끊기)과 노출 규칙이다(Docs/Design/SparksBinding.ko.md — descriptor가 실효 노출 flag를 싣는다). AST 모양 예외 변환
-        // 밖에서 부른다(이름 표 적재 실패가 RMC2001로 바뀌지 않게).
+        // 밖에서 부른다(이름 테이블 적재 실패가 RMC2001로 바뀌지 않게).
         SparksBinding.Resolve(schema, SparksNames.Load());
         foreach (ClassModel type in schema.Ordered)
         {
@@ -264,7 +264,7 @@ internal static class CompilerDriver
             // (등록이 NotFound가 된다), public 생성 헤더는 private 생성 헤더를 include할 수 없다. NATIVE 멤버의 직접
             // 타입인 struct도 생성 헤더가 include하므로 같다.
             // 배열 필드의 원소 enum·struct도 같다(대상 종류가 원소 종류다).
-            // 이벤트 인자 칸도 같다(파생 모듈이 상속 이벤트의 연산표·인자 schema를 다시 낸다 — EventReflection ED18).
+            // 이벤트 인자 칸도 같다(파생 모듈이 상속 이벤트의 연산 테이블·인자 schema를 다시 낸다 — EventReflection ED18).
             FieldModel? privateValue = type.Private ? null : type.OwnFields.Concat(type.OwnFields.SelectMany(field => field.EventParameters)).FirstOrDefault(field =>
                 (ValueKindTable.Has(field.TargetKind, ValueKindProperty.RequiresTargetId) || field.TargetKind == "InstancedStruct") &&
                 field.Reference is not null && schema.Classes.TryGetValue(field.Reference, out ClassModel? target) && target.Private);
@@ -1187,7 +1187,7 @@ internal static class CompilerDriver
             // 리플렉션 함수는 EditorOnly 함수만 게임 조합에서 빠질 수 있다(이름·static·const·지정자·쓴 형식 철자가 같아야 한다).
             static string FunctionShape(FunctionModel function) =>
                 $"{function.Name} {function.IsStatic} {function.IsConst} {function.IsVirtual} {function.IsPureVirtual} {function.IsFinal} {function.Spec.Pure} " +
-                $"{function.Spec.ToolName} {function.Spec.ScriptCallable} {function.Spec.ScriptOverridable} " +
+                $"{function.Spec.ToolName} {function.Spec.ScriptCallable} {function.Spec.ScriptOverridable} {function.Spec.Cheat} {function.Spec.Authority} {function.Spec.Help} " +
                 $"{function.Spec.ScriptName} {string.Join(",", function.Spec.ScriptEffects)} {function.Spec.ScriptOneShot} {function.Spec.ScriptStageDeferred} {function.Spec.ScriptNonNull} {string.Join(",", function.Spec.ScriptPerSecond)} " +
                 string.Join(",", function.Parameters.Select(slot => slot.Name + ":" + slot.NativeSpelling)) + " -> " + (function.Result?.NativeSpelling ?? "void");
             string[] editorFunctions = [.. type.Functions.Where(function => !function.Spec.EditorOnly).Select(FunctionShape)];

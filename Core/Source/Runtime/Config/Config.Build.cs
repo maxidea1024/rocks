@@ -6,7 +6,7 @@ using Rocks.Build.Rules;
 // (ROCKS_STRUCT(Settings(...))) are read through ReflectionText JSON import and assignment batches.
 // CF3 adds user layer saving (difference against the lower layers, atomic replace), lenient reading of old user files, restart-pending
 // values and development hot reload of config files at the sync point. CF4 adds device profiles (selection order, parent chain, memory
-// buckets) and the quality combination check as a pure function (quality groups themselves are CVarGroup, Docs/Design/CVarSystem.ko.md
+// buckets) and the quality combination check as a pure function (quality groups themselves are CVarGroup, Docs/Design/CVarSystem/README.ko.md
 // section 11). Device traits are plain name/value input filled by the host; this module does not depend on Graphics.
 // Wiring to the render lane (RenderBase RB1) is outside this module; it only holds the settings snapshot data structures and generation numbers.
 public sealed class Config : CoreModuleRules

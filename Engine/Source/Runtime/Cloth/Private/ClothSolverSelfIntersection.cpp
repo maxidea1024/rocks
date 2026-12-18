@@ -1,5 +1,6 @@
 #include "ClothSolverInternal.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -17,6 +18,10 @@ constexpr int32 ClothIntersectionNone = -1;
 // 삼각형 꼭짓점 수·가장자리 꼭짓점 수다.
 constexpr usize ClothIntersectionTriangleValence = 3;
 constexpr usize ClothIntersectionEdgeValence = 2;
+// 삼각형 안 꼭짓점 자리(0 … 2)를 도는 int32 꼭짓점 수다.
+constexpr int32 ClothIntersectionCornerCount = static_cast<int32>(ClothIntersectionTriangleValence);
+// 가장자리 표에 아직 없는 가장자리 마커다.
+constexpr uint32 ClothIntersectionNoEdge = NumericLimits<uint32>::Max();
 // UE PreallocatedIntersectionsPerEdge다(교차 용량 = 3 × 가장자리 — 12.5.12절).
 constexpr usize ClothIntersectionHitsPerEdge = 3;
 // 쌍 하나의 구간 수 상한 = 쓴 교차 + 2, 전체 구간 상한 = 3 × 교차 용량이다(12.5.12절).
@@ -40,6 +45,8 @@ constexpr int32 ClothContourOpen = 0;
 constexpr int32 ClothContourSimpleClosed = 1;
 constexpr int32 ClothContourLoopClosed = 2;
 constexpr int32 ClothContourBoundaryClosed = 3;
+// 경계 닫힘 쌍에서 두 끝이 모두 경계에 닿은 색 윤곽의 경계 수다.
+constexpr int32 ClothContourBoundaryEnds = 2;
 // 윤곽 만들기의 처음 면 윤곽·가장자리 윤곽(UE InitialFaceContourIndex·InitialEdgeContourIndex)이다.
 constexpr int32 ClothContourInitialFace = 0;
 constexpr int32 ClothContourInitialEdge = 1;
@@ -206,7 +213,7 @@ Result<void> ClothIntersectionBuildEdges(const ClothCollisionSprings& springs,
     for (usize k = 0; k < cornerCount; ++k) {
         const uint32 low = cornerLow(k);
         const uint32 high = cornerHigh(k);
-        uint32 edge = NumericLimits<uint32>::Max();
+        uint32 edge = ClothIntersectionNoEdge;
         for (uint32 l = lowStarts[low - lodOffset]; lowCorners[l] != k; ++l) {
             if (cornerHigh(lowCorners[l]) == high) {
                 edge = cornerEdges[lowCorners[l]];
@@ -214,7 +221,7 @@ Result<void> ClothIntersectionBuildEdges(const ClothCollisionSprings& springs,
             }
         }
 
-        if (edge == NumericLimits<uint32>::Max()) {
+        if (edge == ClothIntersectionNoEdge) {
             edge = edgeCount++;
             const uint32 vertices[ClothIntersectionEdgeValence] = {low, high};
             if (auto appended = intersections.edges.TryAppend(
@@ -466,7 +473,8 @@ void ClothIntersectionBuildContours(ClothSelfIntersections& intersections,
         uint32 counts[2] = {0, 0};
         int32 faceContour = ClothContourInitialFace;
         int32 edgeContour = ClothContourInitialEdge;
-        const int32 firstEdgeFace = edgeFaces[static_cast<usize>(firstEdge) * 2];
+        const int32 firstEdgeFace =
+            edgeFaces[static_cast<usize>(firstEdge) * ClothIntersectionEdgeValence];
         ROCKS_ASSERT(firstEdgeFace != ClothIntersectionNone);
 
         bool reverse = false;
@@ -503,10 +511,11 @@ void ClothIntersectionBuildContours(ClothSelfIntersections& intersections,
             ROCKS_ASSERT(crossing != ClothIntersectionNone);
 
             // 1) 고리 꼭짓점: 가장자리 쪽 면에서 가로지른 가장자리 맞은편 꼭짓점이 현재 면에 있다.
-            const int32 opposite = (crossing + 2) % 3;
+            const int32 opposite =
+                (crossing + ClothIntersectionCornerCount - 1) % ClothIntersectionCornerCount;
             const uint32 oppositeVertex = corner(edgeFace, opposite);
             int32 faceLoop = ClothIntersectionNone;
-            for (int32 k = 0; k < 3; ++k) {
+            for (int32 k = 0; k < ClothIntersectionCornerCount; ++k) {
                 if (faceLoop == ClothIntersectionNone && corner(currentFace, k) == oppositeVertex) {
                     faceLoop = k;
                 }
@@ -527,7 +536,8 @@ void ClothIntersectionBuildContours(ClothSelfIntersections& intersections,
                 }
 
                 ROCKS_ASSERT(endCount() == 1);
-                edgeFace = edgeFaces[static_cast<usize>(firstEdge) * 2 + 1];
+                edgeFace =
+                    edgeFaces[static_cast<usize>(firstEdge) * ClothIntersectionEdgeValence + 1];
                 if (edgeFace == ClothIntersectionNone) {
                     ++boundary[ClothContourInitialEdge];
                     break;
@@ -545,8 +555,10 @@ void ClothIntersectionBuildContours(ClothSelfIntersections& intersections,
             // 2a) 가장자리 쪽 면의 다른 가장자리가 첫 교차다(정방향만 — 닫힘).
             if (!reverse) {
                 int32 closing = ClothIntersectionNone;
-                for (int32 offset = 1; offset < 3 && closing == ClothIntersectionNone; ++offset) {
-                    const int32 local = (offset + crossing) % 3;
+                for (int32 offset = 1;
+                     offset < ClothIntersectionCornerCount && closing == ClothIntersectionNone;
+                     ++offset) {
+                    const int32 local = (offset + crossing) % ClothIntersectionCornerCount;
                     if (firstEdge == faceEdges[edgeFaceBase + static_cast<usize>(local)] &&
                         firstFace == currentFace) {
                         closing = local;
@@ -581,7 +593,9 @@ void ClothIntersectionBuildContours(ClothSelfIntersections& intersections,
                 }
 
                 // 3a) 현재 면의 가장자리와 가장자리 쪽 면의 교차가 첫 교차다(닫힘).
-                for (int32 local = 0; local < 3 && closing == ClothIntersectionNone; ++local) {
+                for (int32 local = 0;
+                     local < ClothIntersectionCornerCount && closing == ClothIntersectionNone;
+                     ++local) {
                     if (firstEdge == faceEdges[currentFaceBase + static_cast<usize>(local)] &&
                         firstFace == edgeFace) {
                         closing = local;
@@ -614,8 +628,9 @@ void ClothIntersectionBuildContours(ClothSelfIntersections& intersections,
             // 2b) 가장자리 쪽 면의 다른 가장자리와 현재 면의 교차다.
             int32 next = ClothIntersectionNone;
             int32 nextLocal = ClothIntersectionNone;
-            for (int32 offset = 1; offset < 3 && next == ClothIntersectionNone; ++offset) {
-                const int32 local = (offset + crossing) % 3;
+            for (int32 offset = 1;
+                 offset < ClothIntersectionCornerCount && next == ClothIntersectionNone; ++offset) {
+                const int32 local = (offset + crossing) % ClothIntersectionCornerCount;
                 next = ClothIntersectionTakeHit(intersections,
                                                 faceEdges[edgeFaceBase + static_cast<usize>(local)],
                                                 currentFace);
@@ -631,7 +646,8 @@ void ClothIntersectionBuildContours(ClothSelfIntersections& intersections,
                 ClothIntersectionAddPairHit(intersections, static_cast<uint32>(next),
                                             edgeContour == ClothContourInitialFace);
                 const usize nextEdgeBase =
-                    static_cast<usize>(intersections.hitEdges[static_cast<usize>(next)]) * 2;
+                    static_cast<usize>(intersections.hitEdges[static_cast<usize>(next)]) *
+                    ClothIntersectionEdgeValence;
                 const int32 nextEdgeFace = edgeFaces[nextEdgeBase] == edgeFace
                                                ? edgeFaces[nextEdgeBase + 1]
                                                : edgeFaces[nextEdgeBase];
@@ -646,7 +662,8 @@ void ClothIntersectionBuildContours(ClothSelfIntersections& intersections,
                     }
 
                     ROCKS_ASSERT(endCount() == 1);
-                    edgeFace = edgeFaces[static_cast<usize>(firstEdge) * 2 + 1];
+                    edgeFace =
+                        edgeFaces[static_cast<usize>(firstEdge) * ClothIntersectionEdgeValence + 1];
                     if (edgeFace == ClothIntersectionNone) {
                         ++boundary[ClothContourInitialEdge];
                         if (boundary[edgeContour] == 2) {
@@ -673,7 +690,8 @@ void ClothIntersectionBuildContours(ClothSelfIntersections& intersections,
             }
 
             // 3b) 현재 면의 다른 가장자리와 가장자리 쪽 면의 교차다.
-            for (int32 local = 0; local < 3 && next == ClothIntersectionNone; ++local) {
+            for (int32 local = 0;
+                 local < ClothIntersectionCornerCount && next == ClothIntersectionNone; ++local) {
                 next = ClothIntersectionTakeHit(
                     intersections, faceEdges[currentFaceBase + static_cast<usize>(local)],
                     edgeFace);
@@ -689,7 +707,8 @@ void ClothIntersectionBuildContours(ClothSelfIntersections& intersections,
                 ClothIntersectionAddPairHit(intersections, static_cast<uint32>(next),
                                             edgeContour == ClothContourInitialEdge);
                 const usize nextEdgeBase =
-                    static_cast<usize>(intersections.hitEdges[static_cast<usize>(next)]) * 2;
+                    static_cast<usize>(intersections.hitEdges[static_cast<usize>(next)]) *
+                    ClothIntersectionEdgeValence;
                 const int32 nextEdgeFace = edgeFaces[nextEdgeBase] == currentFace
                                                ? edgeFaces[nextEdgeBase + 1]
                                                : edgeFaces[nextEdgeBase];
@@ -704,7 +723,8 @@ void ClothIntersectionBuildContours(ClothSelfIntersections& intersections,
                     }
 
                     ROCKS_ASSERT(endCount() == 1);
-                    edgeFace = edgeFaces[static_cast<usize>(firstEdge) * 2 + 1];
+                    edgeFace =
+                        edgeFaces[static_cast<usize>(firstEdge) * ClothIntersectionEdgeValence + 1];
                     if (edgeFace == ClothIntersectionNone) {
                         ++boundary[ClothContourInitialEdge];
                         if (boundary[faceContour] == 2) {
@@ -838,13 +858,15 @@ bool ClothIntersectionFillStep(ClothSelfIntersections& intersections,
             intersections, slot, ClothIntersectionSectionCrossing + 1);
         ROCKS_ASSERT(crossing0 != ClothIntersectionNone && crossing1 != ClothIntersectionNone);
         ROCKS_ASSERT(crossing0 != crossing1);
-        const int32 firstCrossing = crossing1 != (crossing0 + 1) % 3 ? crossing1 : crossing0;
+        const int32 firstCrossing =
+            crossing1 != (crossing0 + 1) % ClothIntersectionCornerCount ? crossing1 : crossing0;
         if (firstCrossing == vertexLocal) {
-            if (!mark(corners[(vertexLocal + 2) % 3])) {
+            if (!mark(corners[(vertexLocal + ClothIntersectionCornerCount - 1) %
+                              ClothIntersectionCornerCount])) {
                 return false;
             }
-        } else if (firstCrossing == (vertexLocal + 1) % 3) {
-            if (!mark(corners[(vertexLocal + 1) % 3])) {
+        } else if (firstCrossing == (vertexLocal + 1) % ClothIntersectionCornerCount) {
+            if (!mark(corners[(vertexLocal + 1) % ClothIntersectionCornerCount])) {
                 return false;
             }
         }
@@ -933,7 +955,7 @@ bool ClothIntersectionSimplify(ClothSelfIntersections& intersections,
         intersections.simplifiedOrder[simplifiedCount++] = u;
         if (loopCount > 0) {
             const usize base = static_cast<usize>(triangle) * ClothIntersectionTriangleValence;
-            for (int32 local = 0; local < 3; ++local) {
+            for (int32 local = 0; local < ClothIntersectionCornerCount; ++local) {
                 if (loops[local] == 0) {
                     continue;
                 }
@@ -957,7 +979,7 @@ bool ClothIntersectionSimplify(ClothSelfIntersections& intersections,
 
         ROCKS_ASSERT(crossingCount <= 2);
         usize crossingIndex = 0;
-        for (int32 local = 0; local < 3; ++local) {
+        for (int32 local = 0; local < ClothIntersectionCornerCount; ++local) {
             if (odd[local] != 0) {
                 ClothIntersectionSimplifiedField(
                     intersections, slot, ClothIntersectionSectionCrossing + crossingIndex++) =
@@ -1009,7 +1031,7 @@ bool ClothIntersectionFillRegions(ClothSelfIntersections& intersections,
             const int32 crossing = ClothIntersectionSimplifiedField(
                 intersections, slot, ClothIntersectionSectionCrossing);
             if (isLoopVertex(corner(triangle, crossing)) ||
-                isLoopVertex(corner(triangle, (crossing + 1) % 3))) {
+                isLoopVertex(corner(triangle, (crossing + 1) % ClothIntersectionCornerCount))) {
                 continue;
             }
 
@@ -1024,7 +1046,8 @@ bool ClothIntersectionFillRegions(ClothSelfIntersections& intersections,
         const int32 crossing =
             ClothIntersectionSimplifiedField(intersections, slot, ClothIntersectionSectionCrossing);
         ROCKS_ASSERT(crossing != ClothIntersectionNone);
-        const uint32 seeds[2] = {corner(triangle, crossing), corner(triangle, (crossing + 1) % 3)};
+        const uint32 seeds[2] = {corner(triangle, crossing),
+                                 corner(triangle, (crossing + 1) % ClothIntersectionCornerCount)};
         const uint32 contourBit = 1u << static_cast<uint32>(contourIndex);
         if ((intersections.vertexContours[seeds[0] - lodOffset] & contourBit) != 0 ||
             (intersections.vertexContours[seeds[1] - lodOffset] & contourBit) != 0) {
@@ -1173,10 +1196,10 @@ void ClothIntersectionFillContours(ClothSelfIntersections& intersections,
             ClothIntersectionBundleContour(intersections, pair, 1, bundleCount);
         } else {
             ROCKS_ASSERT(status == ClothContourBoundaryClosed);
-            if (pair[ClothIntersectionPairBoundary] == 2) {
+            if (pair[ClothIntersectionPairBoundary] == ClothContourBoundaryEnds) {
                 ClothIntersectionBundleContour(intersections, pair, 0, bundleCount);
             } else {
-                ROCKS_ASSERT(pair[ClothIntersectionPairBoundary + 1] == 2);
+                ROCKS_ASSERT(pair[ClothIntersectionPairBoundary + 1] == ClothContourBoundaryEnds);
                 ClothIntersectionBundleContour(intersections, pair, 1, bundleCount);
             }
         }
@@ -1203,14 +1226,15 @@ Vec3 ClothIntersectionLocalGradient(const ClothSolverState& state,
                                     const ClothCollisionSprings& springs,
                                     const ClothSelfIntersections& intersections,
                                     uint32 hit) noexcept {
-    const usize edgeBase = static_cast<usize>(intersections.hitEdges[hit]) * 2;
+    const usize edgeBase =
+        static_cast<usize>(intersections.hitEdges[hit]) * ClothIntersectionEdgeValence;
     const uint32 v0 = intersections.edges[edgeBase];
     const uint32 v1 = intersections.edges[edgeBase + 1];
     const Vec3& faceNormal = intersections.hitNormals[hit];
     Vec3 gradient(0.0f, 0.0f, 0.0f);
     const Vec3 edgeDirection = state.x[v1] - state.x[v0];
     const float edgeDotNormal = Dot(edgeDirection, faceNormal);
-    if (!(ClothAbs(edgeDotNormal) >= cloth_math::SmallNumber)) {
+    if (!(math::Abs(edgeDotNormal) >= cloth_math::SmallNumber)) {
         return gradient;
     }
 
@@ -1235,7 +1259,8 @@ Vec3 ClothIntersectionLocalGradient(const ClothSolverState& state,
                              : v0 == corners[2] ? 2
                                                 : ClothIntersectionNone;
         ROCKS_ASSERT(local0 != ClothIntersectionNone);
-        const bool flipped = v1 != corners[static_cast<usize>((local0 + 1) % 3)];
+        const bool flipped =
+            v1 != corners[static_cast<usize>((local0 + 1) % ClothIntersectionCornerCount)];
         const float test = (Dot(faceNormal, faceNormalI) * Dot(faceNormalI, edgeDirection) -
                             Dot(faceNormal, edgeDirection)) *
                            (flipped ? -1.0f : 1.0f);
@@ -1270,7 +1295,8 @@ void ClothIntersectionBuildGradients(const ClothSolverState& state,
             const uint32 hit = intersections.pairHits[hitStart + k];
             const Vec3 local = ClothIntersectionLocalGradient(state, springs, intersections, hit);
             const uint32 entry = intersections.contourCount++;
-            const usize edgeBase = static_cast<usize>(intersections.hitEdges[hit]) * 2;
+            const usize edgeBase =
+                static_cast<usize>(intersections.hitEdges[hit]) * ClothIntersectionEdgeValence;
             const usize faceBase =
                 static_cast<usize>(intersections.hitFaces[hit]) * ClothIntersectionTriangleValence;
             uint32* const vertices = intersections.contourVertices.Data() +
@@ -1308,7 +1334,7 @@ bool ClothLineIntersection(const Vec3& start, const Vec3& end, const Vec3& a, co
     const Vec3 normal = Cross(ab, ac);
     const Vec3 negativeRay = -ray;
     const float denominator = Dot(negativeRay, normal);
-    if (ClothAbs(denominator) < cloth_math::SmallNumber) {
+    if (math::Abs(denominator) < cloth_math::SmallNumber) {
         return false;
     }
 

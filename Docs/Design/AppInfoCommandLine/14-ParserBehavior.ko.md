@@ -165,7 +165,7 @@ Usage: RocksCommandlet trace-report <input> [<output>] [options]
 Run 'RocksCommandlet trace-report --help' for more information.
 ```
 
-- **이름 제안(공용 함수).** 거리 계산은 Core `EditDistance`(Damerau-Levenshtein, 인접 전치 하나 — OSA) 하나다. [CVar](../CVarSystem.ko.md) 12절의 `ReportUnresolved`와 같은 함수다. 문턱은 호출자가 이름 붙은 상수로 준다.
+- **이름 제안(공용 함수).** 거리 계산은 Core `EditDistance`(Damerau-Levenshtein, 인접 전치 하나 — OSA) 하나다. [CVar](../CVarSystem/README.ko.md) 12절의 `ReportUnresolved`와 같은 함수다. 문턱은 호출자가 이름 붙은 상수로 준다.
   - 명령줄 문턱: `max(MinCommandLineSuggestionDistance, 길이 / CommandLineSuggestionLengthDivisor)`. 값은 1과 3이다. 짧은 옵션 이름에 CVar 문턱(3)을 쓰면 `--fps`→`--out` 같은 엉뚱한 제안이 나온다.
   - 후보는 그 명령의 옵션·별칭과 공용 옵션이다. 명령 오류면 형제 명령, enum 값 오류면 enum 값이다. 대상은 대시를 뗀 이름이고 ASCII 대소문자를 무시하고 비교한다. 가장 가까운 것을 고르고, 같은 거리면 사전순 첫째다. 후보가 없으면 제안 문장을 붙이지 않는다.
   - C#은 같은 알고리즘·문턱을 `RocksCli`에 옮겨 쓰고, 같은 사례 표로 시험한다(17절).

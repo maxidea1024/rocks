@@ -39,7 +39,7 @@ ME1(4.1절)을 하위 단계 넷으로 나눈다. 단계마다 리뷰어 하나�
 | ME1c2a | 명령 셋 `Strata.MaterialEditor`(Home·연결선 Curve·Line), 창 명령 목록, host `elementCommands`, 툴바 묶음 `MaterialTools`·`Graph`, 아이콘 SVG(5.8절 ME1c2 세부) | EditorTests `MaterialEditor_*`(5.10절 ME1c2a)·`AssetEditorHost_*` elementCommands, 캡처 툴바 직접 확인 |
 | ME1c2b1 | 머티리얼 그래프 색(5.8절 ME1c2b 세부 1–5): 노드 제목색(UE `GetNodeTitleColor` 규칙)·핀 색(UE 기본 모양 — 흰색·마스크 색·Substrate)·연결선 색(고정 흰색·Substrate), GraphView 핀 열쇠 색·연결선 타입 색 | EditorTests `GraphView_VisualRegistry*`·`MaterialEditor_Visuals*`, 캡처 직접 확인 |
 | ME1c2b1b | UE 핀·연결선 색 정밀화(5.8절 ME1c2b1b 세부 — 개정 15): UE 출력 마스크 테이블(생성), Substrate 핀 색(연결 상태·연산 입력 accent·BSDF 출력·함수 핀·결과 노드 흰색), 연결선 양 끝 Substrate 판정, GraphView 연결 상태별 핀 색·노드별 핀 타입 색·입력 타입 연결선 | EditorTests `GraphView_VisualRegistry*`·`MaterialEditor_Visuals*`, 캡처 직접 확인 |
-| ME1c2b2 | 캔버스 클립보드(5.8절 ME1c2b 세부 6–7): 창 조각 문맥, 결과 노드 붙여넣기 거부 | EditorTests `MaterialEditor_Clipboard*`·MaterialSchema 시험, self-test 복사·붙여넣기 |
+| ME1c2b2 | 캔버스 클립보드(5.8절 ME1c2b 세부 6–7): 창 조각 문맥, 결과 노드는 복제 금지 능력으로 복사·붙여넣기에서 빠짐(개정 17) | EditorTests `MaterialEditor_ResultNodeIsNotDuplicable`, self-check 복사·붙여넣기 |
 | ME1c2c | 결과 노드 없음 Warning·Home 원점, Viewport Info, 열기 실패 시험, Details 분류 순서 | EditorTests `MaterialEditor_*` 나머지 |
 | ME1d | 새 머티리얼(MED13), `/Engine` 시험 머티리얼·텍스처 원본과 임포트, Strata self-test 캡처와 `/Game` 저장 왕복 | 4.1절 ME1 완료 기준 전부 |
 
@@ -326,7 +326,8 @@ ME1b3b — Window 메뉴 탭 목록·배치.
 - 머티리얼 창 캔버스는 `SetVisuals`를 부르지 않는다. 그래서 공통 기본색(제목 파랑 0.4·0.62·1.0, 핀 갈색 0.75·0.6·0.4, 연결선 출력 핀 색)으로 그린다.
 - `GraphVisualRegistry`는 노드 종류별 제목색과 핀 타입별 색만 안다. 핀 색 조회는 (kind, type)뿐이라 노드 종류·핀 열쇠별 색을 줄 수 없고, Fixed 연결선은 한 색뿐이다.
 - 머티리얼 핀 정의에는 UE 마스크 정보가 없다. 많은 단일 채널 마스크 출력이 열쇠 `R`·`G`·`B`·`A`이고 타입이 Float1이다(Constant2·3·4Vector, VectorParameter, TextureSample 등). 다만 전부는 아니다(개정 15 리뷰 — PixelDepth·SceneDepth 출력(R), WorldPosition·LocalPosition `Z`(B), DoubleVectorParameter `X`·`Y`·`Z`·`W` 등). ME1c2b1은 열쇠로 근사하고 ME1c2b1b가 UE 출력 마스크로 바꾼다.
-- `MaterialGraphSchema`는 `CanPasteNode`를 재정의하지 않는다. 그래서 결과 노드도 붙여넣기로 늘어난다. UE는 결과 노드를 복제하지 못한다(`UMaterialGraphNode_Root::CanDuplicateNode` 거짓).
+- `MaterialGraphSchema`는 `CanPasteNode`를 재정의하지 않는다. UE는 결과 노드를 복제하지 못한다(`UMaterialGraphNode_Root::CanDuplicateNode` 거짓).
+  - (개정 17 정정) "그래서 결과 노드도 붙여넣기로 늘어난다"는 틀린 사실이었다. 결과 노드 정의에 `CanDuplicate`가 없어 Copy가 빼고 붙여넣기가 거부한다(세부 7).
 - UE 클래스 → Rocks 노드 종류 테이블은 `MaterialUnrealClassEntries()`(MaterialSchema)다.
 - UE 5.8 기본 머티리얼 편집기는 예전 HLSL 생성기다(`IsUsingNewHLSLGenerator` 거짓). 핀은 값 타입을 모르므로 흰색(`ActivePinColor`)이다. 새 생성기의 타입별 핀 색(`GetColorForConnectionType`)은 실험 기능이라 따르지 않는다.
 
@@ -358,7 +359,11 @@ ME1b3b — Window 메뉴 탭 목록·배치.
    - 수명: 색 테이블은 만든 때의 등록부를 본 스냅샷이다. 편집기 catalog는 `Initialize`에서만 노드 종류를 등록하고 뒤에 더하지 않는다(MaterialCookCatalog 계약). 그래서 늦게 등록되어 색을 못 받는 종류는 없다. 이 계약이 바뀌면 등록부 구독으로 다시 만든다.
 6. **클립보드(ME1c2b2).** 창이 조각 JSON 문맥(`nodegraph::GraphTextContext` — allocator, 에셋 Registry의 Name pool, `Packages().Registry()`, `Packages().Access()`)을 만들어 쥐고 `SetClipboard({.text, .sourceAsset = 머티리얼 에셋 id})`한다(OS 클립보드). release는 `SetClipboard({})` 뒤 문맥을 부순다. 문맥을 만들지 못하면 Build 오류다.
    - EditorMaterial Build.cs 의존에 NodeGraphTools를 더한다.
-7. **결과 노드 붙여넣기 거부(MaterialSchema).** `MaterialGraphSchema::CanPasteNode`가 `Material.Output`이면 Deny다(UE `CanDuplicateNode` 거짓). 머티리얼 세션에 알린다(5.9절). 결과 노드를 포함해 복사해도 나머지 노드는 붙는다(캔버스의 Deny 규칙).
+   - (개정 17 — 코드 사실) 재료: 에셋 세션은 `AssetDetailsArgs::assets`(`EditorAssetSession::Packages()`)다. 없으면 Build가 InvalidArgument다(그래프 세션 Open은 pool을 받았으면 같은 pool을 요구한다). Name pool이 없으면 NotReady다(catalog와 같은 판정). 호스트 공장 경로에서는 catalog 지연 생성(`EnsureCatalog`)이 같은 조건을 먼저 NotReady로 거부하므로, Build의 두 검사는 창을 직접 만드는 경로의 방어다. 출처 에셋 id는 그래프 세션의 에셋 id다(`GraphEditSession::GetAssetId`).
+   - (개정 17) 캔버스는 창보다 오래 살 수 있다(탭 생성기가 쥔다). 그래서 release가 문맥 포인터를 캔버스에서 먼저 뗀다(모델을 떼기 전).
+7. **결과 노드 붙여넣기 거부.** 결과 노드를 포함해 복사해도 나머지 노드만 붙는다.
+   - (개정 17 — 코드 사실, 옛 결정 대체) `Material.Output` 정의는 능력이 `SinglePerDocument`뿐이다(`CanDuplicate`·`CanDelete` 없음 — OutputNodes.cpp). UE 결과 노드도 `CanDuplicateNode`·`CanUserDeleteNode`가 거짓이다(MaterialGraphNode_Root.h 27–28행). 그래서 능력 플래그가 UE 대응이다.
+   - 캔버스 Copy는 이미 복제 금지 종류를 조각에서 뺀다(GraphCanvasEdit — UE CanDuplicateNode). 붙여넣기는 공통 규칙이 `CannotDuplicate`로 거부한다(GraphPaste). 그래서 `MaterialGraphSchema::CanPasteNode`를 더하지 않는다. 같은 규칙을 두 곳에 두지 않으려는 것이다. 머티리얼 세션 알림도 필요 없다.
 
 **ME1c2b1b 세부(개정 15).** 코드 사실(2026-12-18 — ME1c2b1 리뷰):
 - UE 마스크 핀은 출력 마스크로 정한다(`UMaterialGraphNode::CreateOutputPins` 781–803행). `bShowMaskColorsOnPin`이 켜져 있고 `Mask`가 있으며 R·G·B·A 중 하나만 켜졌으면 Red·Green·Blue·Alpha다. 마스크는 식 생성자의 `Outputs`(`FExpressionOutput(Name, Mask, R, G, B, A)`)다. 파생 클래스는 부모 생성자의 출력을 물려받는다(`Outputs.Reset()`이면 비운다).
@@ -411,7 +416,7 @@ ME1b3b — Window 메뉴 탭 목록·배치.
   - 주석에 스레드 규칙을 적는다: 구독 붙이기·떼기(`AddListener`·`RemoveListener` — `GraphEditing::Watch`)는 등록부를 바꾸므로 소유 스레드에서 다른 스레드가 읽지 않을 때만 부른다. 노드 종류 등록·해제는 하지 않는다(엔진 노드 묶음은 `Initialize`만 등록한다).
   - 편집기용 `MaterialCookCatalog`는 따로 둔다(소스 구독자 `EditorSourceMaterialBundles`·쿠킹 처리기의 catalog와 같이 쓰지 않는다 — 둘 다 준비 스레드에서 읽는다). Name pool은 에셋 Registry 것을 같이 쓴다(스레드 안전).
   - 시험: `MutableRegistry()`와 `Registry()`가 같은 객체이고, listener를 붙였다 뗀 뒤에도 `Catalog()` 번역 결과가 같다.
-- **MaterialSchema(머티리얼 세션에 알림 — ME1c2b2):** `MaterialGraphSchema::CanPasteNode`가 결과 노드(`Material.Output`)를 거부한다(5.8절 ME1c2b 세부 7). 시험은 MaterialSchema 시험에 더한다.
+- **MaterialSchema:** 바꾸지 않는다(개정 17 — 결과 노드는 정의의 능력 플래그가 복사·붙여넣기에서 뺀다, 5.8절 ME1c2b 세부 7).
 - **Strata 문서(스펙 먼저 — ME1b):** 20장 20.10절 10("에셋 편집기 창은 서랍 줄이 있다(MaterialEditor 5.7절). 띄운 패널 창은 지금처럼 없다"), 33장 STD150·33.10절 4·6(일반 창이 host로 옮겨감, 메뉴·툴바·상태 표시줄 생김), 25장(AssetEditor 메뉴 이름과 하위 메뉴 등록), 26장(`AssetEditorFindInAssetBrowserCommand` Ctrl+B).
 
 ### 5.10 시험
@@ -487,10 +492,14 @@ ME1b3b — Window 메뉴 탭 목록·배치.
 - EditorTests `MaterialEditor_VisualsFollowUnrealMasksAndSubstrate`: 출력 마스크 테이블의 줄마다 종류가 대응표에 있고 등록된 노드면 정적 줄은 그 열쇠의 정적 출력 핀이 있음·동적 줄은 동적 핀 함수가 있고 정적 출력이 아님, (종류, 열쇠) 쌍 중복 없음, 연산 입력마다 Surface 정적 입력 핀 있음, BSDF·함수 테이블이 대응표에 있고 중복 없음, 등록된 BSDF 종류마다 정적 Surface 출력이 Substrate 색(센 수 > 0), FunctionInput Surface 핀 Substrate 색, 리뷰가 든 출력(PixelDepth·SceneDepth 빨강, WorldPosition `Z` 파랑, DoubleVectorParameter `X`·`Y`·`Z`·`W` 빨강·초록·파랑·회색)과 기존 대표(Constant3Vector R·G·B, TextureSample A), 마스크가 RGBA 전체인 출력 흰색(Constant3Vector `Result`), DynamicParameter 동적 핀 `Param1` 빨강·`Param4` 회색, 테이블에 제외 클래스 없음, accent 색 값(따로 계산한 sRGB decode), 연산 입력의 연결 상태별 색(연결 accent·안 됨 Substrate), BSDF Surface 출력 Substrate 색(연결 상태 무관), Surface 입력 연결 흰색·안 됨 Substrate, FunctionCall Surface 핀 Substrate 색, 결과 노드 Surface 입력 흰색(두 상태), Surface 입력으로 들어가는 연결선 Substrate 색.
 - 캡처 `MaterialWindow.ppm`: 결과 노드로 가는 Surface 연결선 Substrate 색, 결과 노드 Surface 입력 흰색, Surface Unlit 출력 Substrate 색(직접 확인).
 
-**ME1c2b2.**
-- MaterialSchema 시험: `CanPasteNode`가 결과 노드 Deny, 다른 노드 Allow.
-- EditorTests `MaterialEditor_ClipboardCopiesNodesButNotResult`: 노드 하나 Copy·Paste로 하나 늘고 undo 하나, 결과 노드를 함께 고른 Copy·Paste는 결과 노드 없이 붙음, release 뒤 클립보드 꺼짐.
-- Strata self-test(세부 9 self-check에 더함): 노드 하나 고르고 Ctrl+C·Ctrl+V → 노드 하나 늘고 Ctrl+Z 하나로 되돌아감(메모리 클립보드 대역 — OS 클립보드를 건드리지 않는다).
+**ME1c2b2(개정 17).**
+- EditorTests `MaterialEditor_ResultNodeIsNotDuplicable`: 편집기 catalog 등록부의 `Material.Output` 종류에 `CanDuplicate`·`CanDelete`가 없고 `SinglePerDocument`가 있다. 다른 엔진 노드(Constant3·Multiply)는 `CanDuplicate`가 있다. 복제 금지 종류를 Copy가 빼고 붙여넣기가 거부하는 것은 GraphView 시험이 본다(`GraphView_EditCopyText`·붙여넣기 시험).
+- Strata self-check(세부 9에 더함 — 실제 머티리얼 창, 메모리 클립보드 대역으로 바꿔 OS 클립보드를 건드리지 않고, 끝나면 원래 클립보드로 되돌린다):
+  - 결과 노드가 아닌 노드 하나를 골라 캔버스 명령 목록의 Copy·Paste(Ctrl+C·Ctrl+V와 같은 명령)를 실행한다. 노드가 하나 늘고 붙인 노드 하나만 골라진다. undo 하나로 되돌아간다.
+  - 노드 전부(결과 노드 포함)를 골라 Copy·Paste한다. 노드가 (전체 − 1)만큼 늘고 결과 노드는 하나 그대로다. undo 하나로 되돌아간다.
+  - 창 문맥이 붙어 있다(캔버스 클립보드 문맥이 있고 출처가 머티리얼 에셋 id).
+  - 노드 수는 보이는 graph만 센다(캔버스 Copy·SelectAll과 같은 범위). 전제(결과 노드 하나와 다른 노드)가 어긋나거나 붙여넣기로 노드가 늘지 않으면 undo하지 않는다(이 검사와 무관한 앞 편집을 되돌리지 않게).
+  - release가 캔버스에서 문맥을 떼는 순서는 창 단위 시험 기반이 생길 때 시험한다(지금은 GraphView 갤러리와 같은 순서 — 코드 리뷰로 확인).
 
 **self-test 대상 옮김(ME1c).** ME1c 뒤에는 `M_DefaultSurface`를 열면 머티리얼 창이 열린다.
 - `CheckAssetWindows`(`AssetProperties.ppm`): 일반 창(기본 공장) 검사 대상을 `/Engine/Terrain/HoleLayer`(편집기 없는 형식)로 바꾼다. 그 형식에 편집기가 생기면 그 단계가 대상을 다시 고른다.

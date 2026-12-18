@@ -7,7 +7,7 @@
 #include <TestSupport/HostFailure.h>
 #include <TestSupport/ProcessProbe.h>
 
-// CVar CVR2 여러 스레드 시험이다(Docs/Design/CVarSystem.ko.md 10.1·19절). 순서는 모두 명시적
+// CVar CVR2 여러 스레드 시험이다(Docs/Design/CVarSystem/README.ko.md 10.1·19절). 순서는 모두 명시적
 // gate(semaphore)로 만들고 sleep·경쟁 운에 기대지 않는다.
 // - 스트레스: 게임 스레드가 프레임마다 변수 둘을 짝(a = n, b = -n)으로 바꿔 Sync하고, 렌더 스레드가
 //   프레임 gate마다 그 프레임 snapshot에 묶어 읽는다(다음 프레임의 Sync와 겹친다). 짝 어긋남 0건.
@@ -351,6 +351,33 @@ TEST(CVar_ScopedOverrideEndsOnAnotherThread) {
 
 namespace {
 
+// 사망 시험의 동적 명령이다(CVar 24.3절 — 처리기 수명·스레드 규칙).
+constexpr StringView DeathCommandName = "obj.dyndeath.command";
+
+Result<void> DeathCommand(cvar::CommandContext&, StringView) noexcept {
+    return Result<void>::Success();
+}
+
+DynamicCommandDefinition DeathCommandDefinition() noexcept {
+    DynamicCommandDefinition definition;
+    definition.name = DeathCommandName;
+    definition.help = "Exists for the death test";
+    definition.invoke = &DeathCommand;
+    return definition;
+}
+
+// 처리기 대상(int32)을 다른 타입으로 꺼낸다(Fatal).
+Result<void> WrongTargetType(cvar::CommandContext& context, StringView) noexcept {
+    static_cast<void>(context.Target<float>());
+    return Result<void>::Success();
+}
+
+// 다른 스레드에서 처리기를 더하거나 치트 허용을 읽는 자식 스레드의 입력이다.
+struct OffOwnerCall {
+    ConfigContext* context = nullptr;
+    int32 target = 0;
+};
+
 // 사망 시험 자식이다(PrepareFatalTestProcess로 오류 대화상자를 막는다).
 int CVarDeathProbe(int argc, const char* const* argv) noexcept {
     rocks::test::PrepareFatalTestProcess();
@@ -464,6 +491,74 @@ int CVarDeathProbe(int argc, const char* const* argv) noexcept {
         }
 
         lane.Value() = nullptr;
+        return 0;
+    }
+
+    if (strcmp(scenario, "handler-off-owner") == 0) {
+        struct Adder {
+            static void Run(void* input) noexcept {
+                OffOwnerCall& call = *static_cast<OffOwnerCall*>(input);
+                static_cast<void>(
+                    call.context->AddCommandHandler(DeathCommandDefinition(), call.target));
+            }
+        };
+
+        OffOwnerCall call;
+        call.context = &fixture.Context();
+        platform::Thread thread;
+        if (thread.Start(&Adder::Run, &call) != platform::ThreadStatus::Success) {
+            return 30;
+        }
+
+        static_cast<void>(thread.Join());
+        return 0;
+    }
+
+    if (strcmp(scenario, "cheats-allowed-off-owner") == 0) {
+        struct Reader {
+            static void Run(void* input) noexcept {
+                OffOwnerCall& call = *static_cast<OffOwnerCall*>(input);
+                static_cast<void>(call.context->CheatsAllowed({}));
+            }
+        };
+
+        OffOwnerCall call;
+        call.context = &fixture.Context();
+        platform::Thread thread;
+        if (thread.Start(&Reader::Run, &call) != platform::ThreadStatus::Success) {
+            return 31;
+        }
+
+        static_cast<void>(thread.Join());
+        return 0;
+    }
+
+    if (strcmp(scenario, "handler-outlives-context") == 0) {
+        auto made = UniquePtr<ConfigContext>::TryMake(fixture.system, fixture.system,
+                                                      fixture.objects, ConfigContextOptions{});
+        if (!made || !made.Value()->Initialize()) {
+            return 32;
+        }
+
+        int32 target = 0;
+        if (!made.Value()->AddCommandHandler(DeathCommandDefinition(), target)) {
+            return 33;
+        }
+
+        made.Value() = nullptr;
+        return 0;
+    }
+
+    if (strcmp(scenario, "dynamic-target-type") == 0) {
+        DynamicCommandDefinition definition = DeathCommandDefinition();
+        definition.invoke = &WrongTargetType;
+        int32 target = 0;
+        if (!fixture.Context().AddCommandHandler(definition, target) ||
+            !fixture.Context().ExecuteConsoleLine(DeathCommandName, nullptr)) {
+            return 34;
+        }
+
+        static_cast<void>(fixture.Context().Sync());
         return 0;
     }
 
@@ -697,6 +792,14 @@ TEST(CVar_MisuseIsFatal) {
          "cvar::ContextLaneBinding made on a thread other than the context owner"},
         {"lane-out-of-order",
          "cvar::ContextLaneBinding released on another thread or out of order"},
+        {"handler-off-owner", "ConfigContext::AddCommandHandler/RemoveCommandHandler called from "
+                              "a thread other than the context owner"},
+        {"cheats-allowed-off-owner",
+         "ConfigContext::CheatsAllowed called from a thread other than the context owner"},
+        {"handler-outlives-context",
+         "ConfigContext destroyed while a dynamic console command still has a handler"},
+        {"dynamic-target-type",
+         "Console command 'obj.dyndeath.command' read its bound target as a different type"},
     };
     CHECK(CVarDeathProbeRegistered);
     for (const Case& entry : cases) {

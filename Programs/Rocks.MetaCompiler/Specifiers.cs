@@ -51,7 +51,7 @@ internal sealed record ScriptTypeSpec(bool Type, bool NotType, bool Extensible, 
 // STRUCT 지정자 결과다. Version은 Record schema version(없으면 1)이다. Binds는 미러 선언이 결합하는 실제 C++ 타입의
 // 원문 철자다(Core 값 타입 결합 — Docs/Design/ReflectionFoundations.ko.md 4.5절, 없으면 ""). 정규 철자는 Clang이
 // 정한다(문자열로 비교하지 않는다). Atomic은 TypeFlags::Atomic(값이 통째 단위 — Docs/Design/ReflectionExtensions.ko.md
-// 3.1절)이고 struct 전용이다(CLASS 지정자 표에는 없으므로 ROCKS_CLASS(Atomic)은 모르는 지정자다). ToolName은 Name="…"의
+// 3.1절)이고 struct 전용이다(CLASS 지정자 테이블에는 없으므로 ROCKS_CLASS(Atomic)은 모르는 지정자다). ToolName은 Name="…"의
 // 타입 도구 이름(없으면 "")이다.
 // INTERFACE 지정자 결과다(Docs/Design/InterfaceReflection.ko.md IR-D2). ToolName은 Name="…"의 값(없으면 "")이다. Script는 Sparks 노출
 // 지정자(ScriptType·NotScriptType — 클래스와 같이 base interface에서 상속하고 NotScriptType이 끊는다, IF2 10절)다.
@@ -190,7 +190,7 @@ internal sealed record FunctionSpec(bool Pure, bool EditorOnly, string ToolName)
     // 객체 참조 반환을 `?` 없이 싣는다(SparksBinding B14 개정 10 — host가 null을 계약 위반으로 본다, schema 내보내기만 바꾼다).
     public bool ScriptNonNull { get; init; }
 
-    // 요청이 스크립트 단계 끝에 적용된다는 schema 표지 `deferred`다(SparksBinding B11 — 동작은 World가 정한다).
+    // 요청이 스크립트 단계 끝에 적용된다는 schema 마커 `deferred`다(SparksBinding B11 — 동작은 World가 정한다).
     public bool ScriptStageDeferred { get; init; }
 
     public IReadOnlyList<string> ScriptPerSecond { get; init; } = [];
@@ -214,6 +214,14 @@ internal sealed record FunctionSpec(bool Pure, bool EditorOnly, string ToolName)
 
     // 계산 속성 접근자의 속성 이름이다(아니면 "").
     public string ScriptProperty => ScriptGetter.Length != 0 ? ScriptGetter : ScriptSetter;
+
+    // 치트 함수 지정자다(Docs/Design/CVarSystem/24-CheatSetDesign.ko.md 24.2절 — UE UCheatManager Exec 함수). Help는 치트 함수의 콘솔 도움말(실행
+    // schema에 남는다 — FunctionReflection FD12), Authority는 서버 권한 치트다. 소유 클래스·형식 규칙은 SchemaValidator(RMC2707)가 본다.
+    public bool Cheat { get; init; }
+
+    public bool Authority { get; init; }
+
+    public string Help { get; init; } = "";
 }
 
 // ENUM 지정자 결과다. ToolPrefix는 도구 이름 조회가 앞에 붙어 있어도 받는 접두([A-Za-z0-9_]+, 없으면 "")이고,
@@ -386,7 +394,7 @@ internal static class Specifiers
     }
 
     // Settings(Branch="…", Section="…")의 두 값이다(Docs/Design/ConfigSystem.ko.md 3.2·7절). 둘 다 필수인 ASCII 식별자이고 Section
-    // `Settings`는 콘솔 설정 이름 → 값 섹션으로 예약이다(대소문자 무시). branch 이름 표 판정은 설정 계층이 등록 때 한다(플러그인이 branch를
+    // `Settings`는 콘솔 설정 이름 → 값 섹션으로 예약이다(대소문자 무시). branch 이름 테이블 판정은 설정 계층이 등록 때 한다(플러그인이 branch를
     // 더할 수 있다).
     private static (string Branch, string Section) SettingsGroup(Dictionary<string, Value?> group, string symbol)
     {
@@ -416,7 +424,7 @@ internal static class Specifiers
     }
 
     // 콘솔 설정 이름 문법이다(Docs/Design/ConfigSystem.ko.md 5.1절 — 결정 D7): 소문자 점 경로 `[a-z][a-z0-9_]*('.' [a-z][a-z0-9_]*)+`(마디
-    // 둘 이상). 첫 마디(영역 이름 공간)가 등록 표에 있는지는 설정 계층이 등록 때 본다. 런타임 IsConsoleSettingName과 같은 규칙이다.
+    // 둘 이상). 첫 마디(영역 이름 공간)가 등록 테이블에 있는지는 설정 계층이 등록 때 본다. 런타임 IsConsoleSettingName과 같은 규칙이다.
     public static bool IsConsoleName(string text)
     {
         string[] segments = text.Split('.');
@@ -598,22 +606,42 @@ internal static class Specifiers
         };
     }
 
-    // ROCKS_FUNCTION 지정자다(Pure·EditorOnly·Name — 그 밖은 뒤 단계가 받는다: DisplayName·Category·Help(FR2)·ScriptOverridable(FR3)·
-    // Cheat·Authority(CVR8)·Sparks 함수 지정자(EI1b) — 지금은 모르는 지정자 RMC2000).
+    // ROCKS_FUNCTION 지정자다(Pure·EditorOnly·Name·Notify, Sparks 지정자, 치트 Cheat·Authority·Help(CVarSystem 24.2절) — DisplayName·Category와
+    // 치트가 아닌 함수의 Help는 FR2가 받는다, 지금은 모르는 지정자 RMC2000).
     public static FunctionSpec Function(string text, string symbol, string functionName)
     {
         Dictionary<string, Value?> values = Parse(text, symbol);
         foreach ((string key, Value? value) in values)
         {
-            bool flag = key is "Pure" or "EditorOnly" or "ScriptCallable" or "ScriptOverridable" or "ScriptOneShot" or "ScriptStageDeferred" or "ScriptNonNull" or "Notify";
-            bool label = key is "Name" or "ScriptName" or "ScriptEffects" or "ScriptPerSecond" or "ScriptGetter" or "ScriptSetter";
+            bool flag = key is "Pure" or "EditorOnly" or "ScriptCallable" or "ScriptOverridable" or "ScriptOneShot" or "ScriptStageDeferred" or "ScriptNonNull" or "Notify" or
+                "Cheat" or "Authority";
+            bool label = key is "Name" or "ScriptName" or "ScriptEffects" or "ScriptPerSecond" or "ScriptGetter" or "ScriptSetter" or "Help";
             if ((!flag && !label) || (flag && value is not null) || (label && value?.Text is null))
             {
                 throw new MetadataException($"{symbol}: unsupported FUNCTION specifier/value {key}",
-                    hint: "ROCKS_FUNCTION takes Pure, EditorOnly, Notify, Name=\"<tool name>\" and the Sparks specifiers ScriptCallable, ScriptOverridable, ScriptName, " +
-                        "ScriptEffects, ScriptOneShot, ScriptStageDeferred, ScriptNonNull, ScriptPerSecond, ScriptGetter and ScriptSetter (display metadata and cheat " +
-                        "specifiers come with later stages).");
+                    hint: "ROCKS_FUNCTION takes Pure, EditorOnly, Notify, Name=\"<tool name>\", the Sparks specifiers ScriptCallable, ScriptOverridable, ScriptName, " +
+                        "ScriptEffects, ScriptOneShot, ScriptStageDeferred, ScriptNonNull, ScriptPerSecond, ScriptGetter and ScriptSetter, and the cheat specifiers Cheat, " +
+                        "Authority and Help=\"<console help>\" (display metadata comes with a later stage).");
             }
+        }
+
+        // 치트 지정자(Docs/Design/CVarSystem/24-CheatSetDesign.ko.md 24.2절): Authority·Help는 Cheat와 함께만(RMC2708 — 치트가 아닌 함수의 Help는 FR2의
+        // 편집 메타다), 치트 함수는 Sparks 노출·재정의·계산 속성·Notify·Pure·EditorOnly와 함께 쓰지 않는다(RMC2707 — 콘솔에서 상태를 바꾸는 개발 빌드 함수다).
+        bool cheat = values.ContainsKey("Cheat");
+        string? needsCheat = new[] { "Authority", "Help" }.FirstOrDefault(values.ContainsKey);
+        if (needsCheat is not null && !cheat)
+        {
+            throw new MetadataException($"{symbol}: {needsCheat} needs Cheat", "RMC2708",
+                needsCheat == "Help" ? "Help on a function is the console help of a cheat; add Cheat, or remove Help (editor help for functions comes with FR2)."
+                    : "Authority marks a cheat that needs server authority; add Cheat, or remove Authority.");
+        }
+
+        string? cheatConflict = new[] { "EditorOnly", "Pure", "Notify", "ScriptCallable", "ScriptOverridable", "ScriptGetter", "ScriptSetter" }
+            .FirstOrDefault(values.ContainsKey);
+        if (cheat && cheatConflict is not null)
+        {
+            throw new MetadataException($"{symbol}: Cheat cannot be combined with {cheatConflict}", "RMC2707",
+                $"A cheat is a console command of development game builds on a CheatSet instance; remove {cheatConflict} or Cheat.");
         }
 
         // Sparks 노출 지정자(Docs/Design/SparksBinding.ko.md B11): 부속 지정자는 ScriptCallable(또는 노출을 포함하는 ScriptOverridable)과 함께만,
@@ -720,7 +748,10 @@ internal static class Specifiers
             ScriptPerSecond = perSecond,
             Notify = values.ContainsKey("Notify"),
             ScriptGetter = scriptGetter,
-            ScriptSetter = scriptSetter
+            ScriptSetter = scriptSetter,
+            Cheat = cheat,
+            Authority = values.ContainsKey("Authority"),
+            Help = values.GetValueOrDefault("Help")?.Text ?? ""
         };
     }
 
@@ -770,7 +801,7 @@ internal static class Specifiers
         return new(prefix, values.ContainsKey("Flags"), binds) { ScriptType = values.ContainsKey("ScriptType"), Editor = TypeEditor(values, symbol) };
     }
 
-    // 타입 편집 지정자(EditorMetadata 2.9절)를 읽는다. 받는 키는 호출자의 지정자 표가 이미 걸렀다.
+    // 타입 편집 지정자(EditorMetadata 2.9절)를 읽는다. 받는 키는 호출자의 지정자 테이블이 이미 걸렀다.
     private static TypeEditorSpec TypeEditor(Dictionary<string, Value?> values, string symbol) =>
         EditorSpecifiers.ParseType(
             values.Where(pair => pair.Key is "DisplayName" or "Category" or "Help" || EditorSpecifiers.TypeListKeys.Contains(pair.Key) ||

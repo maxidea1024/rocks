@@ -556,7 +556,7 @@ LG11–LG19의 검증도 같다: Debug 빌드, format, policy, 바뀐 부분 시
 
 #### 14.1.2 LG12 설정 검증 hook과 레이아웃 설정
 
-- **설정 검증의 자리(L18, 개정 10):** Config에 validate hook을 더하지 않는다. CVar 설계(CVarSystem.ko.md 개정 2, VD10)가 Config 5절 콘솔 설정을 대체하고, 핸들의 `Validate`(`StringView (*)(const T&) noexcept`)로 설정 단계 거부를 제공하며, CVR7에서 `log.*`를 그 핸들로 옮긴다. 지금 hook을 더하면 CVR7에서 버려진다. 그래서 이 단계는 LogHost가 **적용 시점**에 검사하고, 설정 단계 거부는 CVR7 이관 때 `Validate`로 옮긴다(15.1절 CVar 항목).
+- **설정 검증의 자리(L18, 개정 10):** Config에 validate hook을 더하지 않는다. CVar 설계(CVarSystem/README.ko.md 개정 2, VD10)가 Config 5절 콘솔 설정을 대체하고, 핸들의 `Validate`(`StringView (*)(const T&) noexcept`)로 설정 단계 거부를 제공하며, CVR7에서 `log.*`를 그 핸들로 옮긴다. 지금 hook을 더하면 CVR7에서 버려진다. 그래서 이 단계는 LogHost가 **적용 시점**에 검사하고, 설정 단계 거부는 CVR7 이관 때 `Validate`로 옮긴다(15.1절 CVar 항목).
 - **거부 범위(Config 동작 그대로):** 검증에 실패한 항목이 하나라도 있으면 **그 층 입력 전체**가 거부된다(`ConfigContext.cpp:731–738`의 `ValidateEntry` → `InvalidArgument`). 설정 파일 하나에 잘못된 값이 있으면 그 파일 층이 통째로 빠지고 호스트가 거부를 알린다(`HostSettings.cpp:207–213`). 콘솔 변경은 그 한 줄이 거부된다. 어느 쪽이든 앞 값이 유지된다.
 - **레이아웃 설정:** `log.console.layout`·`log.file.layout`. `LogHost::Start`가 `LogLayout::Parse`를 부르고, 실패하면 Error를 한 번 남기고 기본 레이아웃으로 계속한다(P3). 이유 문장을 위해 `Parse`에 선택 출력 `LogLayoutParseError { usize offset; ErrorCode code; }`를 더한다(예: `unknown layout token near offset 14`). 빈 값은 기본 콘솔 레이아웃이다.
 - **시작 뒤 고정:** sink는 생성 때 레이아웃을 해석해 값으로 가진다(9절). 실행 중에 바꾸려면 sink를 빼고 다시 넣어야 하고, 그 사이 기록의 모양이 섞인다. 얻는 것보다 복잡하다.

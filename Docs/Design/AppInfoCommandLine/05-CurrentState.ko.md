@@ -16,7 +16,7 @@
 | 빌드 정보 | 구성·플랫폼 매크로, 로그 하한 매크로, 생성 TU의 `ToolchainFingerprint`·`ToolBuildId`·`CurrentEngineVersion`. 대상 종류·브랜치·커밋·날짜는 없다 | `Programs/Rocks.Build/BuildInfo.cs:298–370,596–616`, `ActionGraph.cs:376–486` |
 | 실행 성격 | `Unattended`·`nullrhi`·`FixedSeed`가 코드에 없다. 실행 모드 구분은 `LogSystemConfig::ForTool()`(Sync)과 `ForEngineHost()`(Async)뿐이다 | `Core/Source/Runtime/Core/Public/Core/Diagnostics/LogSystem.h:104–112` |
 | 대화상자 억제 | PlatformBase 공용 API가 없다. 같은 Windows 억제 코드(`_set_abort_behavior`·`_CrtSetReportMode`·`SetErrorMode`)가 두 곳에 복사돼 있다 | `Core/Source/Developer/TestSupport/Private/Win64/HostFailure.cpp:19–34`, `Programs/ShaderToolSpike/Private/Win64/SpikeHostWin64.cpp:13–18` |
-| 프레임 값 상속 | Task 모듈에 작업 문맥 상속이 없다. CVar 설계가 "worker는 Task 생성 때 만든 lane의 묶음을 넘긴다"를 계획으로 적었다 | `Core/Source/Runtime/Task/Public/Task/WorkerScheduler.h:31`, [CVar](../CVarSystem.ko.md) 10.1·16절 |
+| 프레임 값 상속 | Task 모듈에 작업 문맥 상속이 없다. CVar 설계가 "worker는 Task 생성 때 만든 lane의 묶음을 넘긴다"를 계획으로 적었다 | `Core/Source/Runtime/Task/Public/Task/WorkerScheduler.h:31`, [CVar](../CVarSystem/README.ko.md) 10.1·16절 |
 
 ### 5.2 C++ 명령줄 도구
 
@@ -87,7 +87,7 @@
 | 제약: 반복 대입 | ReflectionText 대입 표기는 `<경로>=<값>`·Unset·Erase뿐이고 원소 추가 표기가 없다(`$append`는 Config JSON 층 전용). 같은 경로 두 번은 `DuplicateAssignment`다. 목록 텍스트는 `,;`만 escape하고 그 밖의 `\`는 글자 그대로라, `\`로 끝나는 원소(`C:\dir\`)를 이어 붙이면 다음 쉼표와 합쳐진다 | `ReflectionText/TextAssignments.h:40–46,265`, `TextValue.h:20–24`, [설정 계층](../ConfigSystem.ko.md) 104행 |
 | 제약: Validate 이유 | struct `Validate` hook은 `Result<void>`만 돌려준다. 대입 묶음은 `Publish` 안에서 hook을 부르고 고정 문구 "the value failed its struct validation hook"과 InvalidArgument로 바꾼다. 사람에게 보일 이유 문자열이 없다 | `ClangAstParser.cs:268–271`, `ReflectionText/Private/TextAssignments.cpp:884–896`, `Object/ValueCopy.h:333` |
 | 제약: enum·bool 표기 | ReflectionText enum 입력은 대소문자 무시·접두 일치(`j` → `json`), bool은 on·off도 받는다. 일반 enum 도구 이름은 `[A-Za-z0-9_]+`라 `-`를 쓸 수 없다 | `TextValue.h:12–14`, `Specifiers.cs:323` |
-| 제약: 설정 지정자 | `DevelopmentOnly`는 설정 지정자다(`HasSettings`). Settings struct 밖에서 쓰면 RMC2210이다. CVar VD5·Config 개정 4가 `Cheat`로 바꾸기로 했다 | `Specifiers.cs:71`, `SchemaValidator.cs:1059–1066`, [CVar](../CVarSystem.ko.md) VD5 |
+| 제약: 설정 지정자 | `DevelopmentOnly`는 설정 지정자다(`HasSettings`). Settings struct 밖에서 쓰면 RMC2210이다. CVar VD5·Config 개정 4가 `Cheat`로 바꾸기로 했다 | `Specifiers.cs:71`, `SchemaValidator.cs:1059–1066`, [CVar](../CVarSystem/README.ko.md) VD5 |
 | 제약: identity | Metadata가 있는 모듈은 `<Name>.rocksids.json`이 필요하고(RMC2100), 새 선언은 `ids add`로 등록해야 한다. 일반 빌드는 manifest를 바꾸지 않는다. 지금 Programs 아래 실행 모듈에는 Metadata가 하나도 없고 HostConfig에도 없다 | `ClangAstParser.cs:566–582`, [리플렉션 기반](../ReflectionFoundations.ko.md) 33행 |
 | 제약: 계층 | MathBench·LogBench는 Core만, CryptoBench는 Crypto, CompressionBench는 Compression, ShaderToolSpike는 ShaderToolLoader만 링크한다. FoundationTests Core 계층은 ReflectionText를 일부러 빼고 링크한다 | 각 `Programs/*/*.Build.cs`, `Programs/FoundationTests/FoundationTests.Build.cs:63` |
 | 수 변환 | Core `NumberText`의 `TryParseInt64`·`TryParseUInt64`·`TryParseDouble` 등. 전체 소비, 꼬리 문자 거부, 범위 넘침 `Overflow` | `Core/Source/Runtime/Core/Public/Core/Text/NumberText.h:28–41` |

@@ -5,10 +5,8 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 #include <Localization/TextMemory.h>
-#include <LocalizationTools/MetadataTextGather.h>
 #include <LocalizationTools/TextSync.h>
 #include <LocalizationTools/TextSyncAssetSource.h>
-#include <Platform/Fatal.h>
 
 namespace rocks {
 
@@ -103,38 +101,14 @@ public:
     }
 
 private:
-    // 루트마다 귀속 파일의 모듈로 메타데이터 문구를 모아 metadataDomains에 넣는다(7.3절 "LZ5a2d2a
-    // 구현 규칙" — 모으기). 귀속 파일 오류(걷기가 이미 알렸다)와 모으지 못한 항목이 하나라도 있으면
-    // 모두 알린 뒤 TextSyncCommandFailed다.
+    // 루트마다 메타데이터 문구를 모은다(TextToolCommand::GatherMetadata — 7.3절 "LZ5a2d2a 구현
+    // 규칙" 모으기). 귀속 파일 오류와 모으지 못한 항목이 하나라도 있으면 모두 알린 뒤
+    // TextSyncCommandFailed다.
     Result<int32> GatherMetadata() noexcept {
-        usize errors = tool_.MetadataErrors();
-        Array<MetadataGatherProblem> problems(tool_.TextMemory());
-        Array<TextSyncRoot>& roots = tool_.Roots();
-        for (usize index = 0; index < roots.Size(); ++index) {
-            const Span<const MetadataGatherModule> modules = tool_.MetadataModules(index);
-            if (auto gathered =
-                    GatherMetadataTexts(*types_, modules, roots[index].metadataDomains, problems);
-                !gathered) {
-                return tool_.Failed(gathered.Error());
-            }
-
-            for (const MetadataGatherProblem& problem : problems) {
-                ++errors;
-                auto message = ProblemMessage(problem);
-                if (!message) {
-                    return tool_.Failed(message.Error());
-                }
-
-                if (auto printed = tool_.PrintDiagnostic(true, ProblemFile(modules, problem), 0, 0,
-                                                         message.Value().View());
-                    !printed) {
-                    return Result<int32>::Failure(printed.Error());
-                }
-            }
-
-            for (const TextSyncDomain& domain : roots[index].metadataDomains) {
-                metadataTexts_ += domain.texts.Size();
-            }
+        usize errors = 0;
+        auto gathered = tool_.GatherMetadata(*types_, metadataTexts_, errors);
+        if (!gathered || gathered.Value() != TextSyncCommandSuccess) {
+            return gathered;
         }
 
         if (errors != 0) {
@@ -144,40 +118,6 @@ private:
         }
 
         return Result<int32>::Success(TextSyncCommandSuccess);
-    }
-
-    // 모으지 못한 항목을 알릴 귀속 파일 경로다. problem의 모듈은 늘 입력 모듈 가운데 하나다
-    // (GatherMetadataTexts 계약 — 아니면 Fatal).
-    static StringView ProblemFile(Span<const MetadataGatherModule> modules,
-                                  const MetadataGatherProblem& problem) noexcept {
-        for (const MetadataGatherModule& module : modules) {
-            if (module.name.View() == problem.module.View()) {
-                return module.idsFile.View();
-            }
-        }
-
-        platform::Fatal("A text-sync metadata gather problem names a module that was not given");
-    }
-
-    // 모으지 못한 항목의 영어 메시지다(7.3절 "LZ5a2d2a 구현 규칙").
-    Result<String> ProblemMessage(const MetadataGatherProblem& problem) noexcept {
-        if (problem.error == ErrorCode::NotFound) {
-            return TryFormat(tool_.TextMemory(),
-                             "type '{}' of module {} is not registered; the text-sync host must "
-                             "load every reflection module",
-                             problem.context.View(), problem.module.View());
-        }
-
-        if (problem.error == ErrorCode::AlreadyExists) {
-            return TryFormat(tool_.TextMemory(),
-                             "type '{}' is listed again in module {}; a type belongs to one module",
-                             problem.context.View(), problem.module.View());
-        }
-
-        return TryFormat(tool_.TextMemory(),
-                         "the metadata texts of '{}' in module {} could not be gathered ({})",
-                         problem.context.View(), problem.module.View(),
-                         StringView(ErrorCodeName(problem.error)));
     }
 
     // 에셋 문구를 모아 루트의 assetDomains에 넣는다(TextToolCommand::GatherAssets — 7.3절

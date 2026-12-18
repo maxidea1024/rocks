@@ -244,7 +244,8 @@ Vec3 ClothBaseAcceleration(const ClothSolverState& state, uint32 particle, const
             const double dot = ((delta.x * scale) * static_cast<double>(normal.x) +
                                 (delta.y * scale) * static_cast<double>(normal.y)) +
                                (delta.z * scale) * static_cast<double>(normal.z);
-            const double absolute = dot < 0.0 ? -dot : dot;
+            // UE FMath::Abs(double)는 fabs다(부호 bit만 지운다 — 12장 머리).
+            const double absolute = math::Abs(dot);
             const double product = absolute * static_cast<double>(wind.adaptation);
             // UE FMath::Min(1.f, x) = (1 < x) ? 1 : x다(NaN이면 x).
             const double factor = 1.0 < product ? 1.0 : product;
