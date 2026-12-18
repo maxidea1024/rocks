@@ -39,10 +39,13 @@ void ViewModelDirectionCheck(ViewModelBench& bench, const UserWidget& screen, St
     }
 }
 
-// display 하나와 Manual 정의 Model(CheckBox)에 sourceField → targetField OneWayToSource 결합
-// 하나를 둔 에셋의 Compile 오류다(성공이면 None).
-ErrorCode ViewModelDirectionCompileError(ViewModelBench& bench, Allocator& allocator,
-                                         StringView sourceField, StringView targetField) noexcept {
+// display 하나와 Manual 정의 Model(CheckBox)에 sourceField → targetField 결합(mode) 하나를 둔
+// 에셋의 Compile 오류다(성공이면 None). code에는 진단 코드를 적는다.
+ErrorCode
+ViewModelDirectionCompileError(ViewModelBench& bench, Allocator& allocator, StringView sourceField,
+                               StringView targetField,
+                               ViewModelBindingMode mode = ViewModelBindingMode::OneWayToSource,
+                               WidgetCompileDiagnosticCode* code = nullptr) noexcept {
     const ViewModelOneDisplay made = ViewModelMakeOneDisplay(bench);
     if (made.display.IsNull() || made.data.IsNull() ||
         !ViewModelDefine<CheckBoxWidget>(bench, made.data, ViewModelTestId(1), "Model",
@@ -56,12 +59,17 @@ ErrorCode ViewModelDirectionCompileError(ViewModelBench& bench, Allocator& alloc
                                 .sourceField = ViewModelField(bench, made.display, sourceField),
                                 .widget = ViewModelStableId(bench, made.display),
                                 .targetField = ViewModelField(bench, made.display, targetField),
-                                .mode = ViewModelBindingMode::OneWayToSource});
+                                .mode = mode});
     if (!bound) {
         return bound.Error();
     }
 
-    auto compiled = ViewModelCompile(bench, made.asset, allocator);
+    WidgetCompileDiagnostic diagnostic(allocator);
+    auto compiled = ViewModelCompile(bench, made.asset, allocator, &diagnostic);
+    if (code != nullptr) {
+        *code = diagnostic.code;
+    }
+
     return compiled ? ErrorCode::None : compiled.Error();
 }
 
@@ -187,11 +195,16 @@ TEST(UiWidget_ViewModelToSourceChecksAndWidgetSource) {
     REQUIRE(warnings.started);
     CHECK(ViewModelDirectionCompileError(bench, allocator, "checked", "checked") ==
           ErrorCode::None);
-    // indeterminate는 Notify도 setter도 없다.
-    CHECK(ViewModelDirectionCompileError(bench, allocator, "checked", "indeterminate") ==
-          ErrorCode::InvalidArgument);
-    CHECK(ViewModelDirectionCompileError(bench, allocator, "indeterminate", "checked") ==
-          ErrorCode::Unsupported);
+    // indeterminate는 Notify도 setter도 없다. 둘 다 방향 위반 RUI1016이다(53.5.3절 5항).
+    WidgetCompileDiagnosticCode code = WidgetCompileDiagnosticCode::None;
+    CHECK(ViewModelDirectionCompileError(bench, allocator, "checked", "indeterminate",
+                                         ViewModelBindingMode::OneWayToSource,
+                                         &code) == ErrorCode::InvalidArgument);
+    CHECK(code == WidgetCompileDiagnosticCode::ViewModelBindingModeInvalid);
+    CHECK(ViewModelDirectionCompileError(bench, allocator, "indeterminate", "checked",
+                                         ViewModelBindingMode::OneWayToSource,
+                                         &code) == ErrorCode::Unsupported);
+    CHECK(code == WidgetCompileDiagnosticCode::ViewModelBindingModeInvalid);
 
     const ObjectHandle asset = ViewModelMakeAsset(bench);
     const ObjectHandle column =
@@ -232,6 +245,29 @@ TEST(UiWidget_ViewModelToSourceChecksAndWidgetSource) {
     CHECK(ViewModelDirectionChecked(bench, screen, "mirror"));
     CHECK(warnings.UiWarnings() == 0);
     screen.ReleaseElements();
+}
+
+// 소스 필드가 Notify가 아니면 OneWay·TwoWay는 RUI1015 ViewModelNotifyMissing이고(UE는 경고 뒤
+// 한 번만 실행 — Rocks는 오류, 53.5.3절 3·5항), 같은 결합을 OneTime으로 적으면 성공한다.
+TEST(UiWidget_ViewModelNotifyMissingDiagnostic) {
+    SystemAllocator allocator;
+    ViewModelBench bench(allocator);
+    REQUIRE(RegisterWidgetTypes(bench.modules));
+    WidgetCompileDiagnosticCode code = WidgetCompileDiagnosticCode::None;
+    for (const ViewModelBindingMode mode :
+         {ViewModelBindingMode::OneWay, ViewModelBindingMode::TwoWay}) {
+        code = WidgetCompileDiagnosticCode::None;
+        CHECK(ViewModelDirectionCompileError(bench, allocator, "indeterminate", "checked", mode,
+                                             &code) == ErrorCode::InvalidArgument);
+        CHECK(code == WidgetCompileDiagnosticCode::ViewModelNotifyMissing);
+    }
+
+    CHECK(ViewModelDirectionCompileError(bench, allocator, "indeterminate", "checked",
+                                         ViewModelBindingMode::OneTime) == ErrorCode::None);
+    CHECK(WidgetCompileDiagnosticName(WidgetCompileDiagnosticCode::ViewModelNotifyMissing) ==
+          StringView("ViewModelNotifyMissing"));
+    CHECK(WidgetCompileDiagnosticName(WidgetCompileDiagnosticCode::ViewModelBindingModeInvalid) ==
+          StringView("ViewModelBindingModeInvalid"));
 }
 
 // 결합이 자기 자신을 다시 부르는 순환(a → b의 범위 자르기 → a)은 들어온 결합을 Warning 한 번 후
