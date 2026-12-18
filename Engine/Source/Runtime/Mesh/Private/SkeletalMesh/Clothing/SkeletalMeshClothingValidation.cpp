@@ -489,29 +489,51 @@ Result<void> ValidateClothingSet(Span<const ClothingData* const> clothing,
 }
 
 #if ROCKS_WITH_EDITOR_DATA
+namespace {
+
+// 원본 LOD 하나의 바인딩을 본다(진단 index = 원본 LOD, count = 바인딩 위치 — 7.7.6절).
+Result<void> ValidateClothBindingRefs(Span<const SkeletalMeshClothBinding> bindings,
+                                      uint32 sourceLod, const SkeletalClothingRefs& clothing,
+                                      MeshDiagnostic* failure) noexcept {
+    for (usize position = 0; position < bindings.Size(); ++position) {
+        const SkeletalMeshClothBinding& binding = bindings[position];
+        bool valid = (position == 0 || binding.section > bindings[position - 1].section) &&
+                     binding.dataIndex < clothing.Size();
+        for (usize earlier = 0; valid && earlier < position; ++earlier) {
+            valid = bindings[earlier].dataIndex != binding.dataIndex;
+        }
+
+        if (valid) {
+            const Array<int32>& lodMap = clothing[binding.dataIndex].lodMap;
+            valid = sourceLod < lodMap.Size() && lodMap[sourceLod] >= 0 &&
+                    static_cast<uint32>(lodMap[sourceLod]) == binding.clothLod;
+        }
+
+        if (!valid) {
+            return mesh_render_checks::Corrupt(failure, MeshIssue::ClothSourceBinding, sourceLod,
+                                               position);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace
+
+Result<void> ValidateClothBindings(Span<const SkeletalMeshClothBinding> bindings, uint32 sourceLod,
+                                   Span<const ClothingData* const> clothing,
+                                   MeshDiagnostic* failure) noexcept {
+    return ValidateClothBindingRefs(bindings, sourceLod, SkeletalClothingRefs(clothing), failure);
+}
+
 Result<void> ValidateSkeletalMeshClothBindings(const SkeletalMesh& mesh,
                                                MeshDiagnostic* failure) noexcept {
-    // 진단 index = 원본 LOD, count = 바인딩 위치다(7.7.6절).
+    const SkeletalClothingRefs clothing(mesh.clothing);
     for (usize lod = 0; lod < mesh.sourceLods.Size(); ++lod) {
-        const Array<SkeletalMeshClothBinding>& bindings = mesh.sourceLods[lod].clothBindings;
-        for (usize position = 0; position < bindings.Size(); ++position) {
-            const SkeletalMeshClothBinding& binding = bindings[position];
-            bool valid = (position == 0 || binding.section > bindings[position - 1].section) &&
-                         binding.dataIndex < mesh.clothing.Size();
-            for (usize earlier = 0; valid && earlier < position; ++earlier) {
-                valid = bindings[earlier].dataIndex != binding.dataIndex;
-            }
-
-            if (valid) {
-                const Array<int32>& lodMap = mesh.clothing[binding.dataIndex].lodMap;
-                valid = lod < lodMap.Size() && lodMap[lod] >= 0 &&
-                        static_cast<uint32>(lodMap[lod]) == binding.clothLod;
-            }
-
-            if (!valid) {
-                return mesh_render_checks::Corrupt(failure, MeshIssue::ClothSourceBinding,
-                                                   static_cast<uint32>(lod), position);
-            }
+        if (auto valid = ValidateClothBindingRefs(mesh.sourceLods[lod].clothBindings.View(),
+                                                  static_cast<uint32>(lod), clothing, failure);
+            !valid) {
+            return valid;
         }
     }
 

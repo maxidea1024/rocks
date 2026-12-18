@@ -5,6 +5,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothingData.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshClothBinding.h>
 #include <MeshSource/MeshSourceTypes.h>
 #include <Object/StructRefArray.h>
 
@@ -69,6 +70,22 @@ ROCKS_MESH_API Result<void> ValidateClothingSet(Span<const ClothingData* const> 
                                                 MeshDiagnostic* failure = nullptr) noexcept;
 
 #if ROCKS_WITH_EDITOR_DATA
+// 원본 LOD 하나의 바인딩 목록을 본다(7.7.6절): section 엄격 증가, dataIndex < 천 수·목록 안 유일,
+// clothLod = 그 천 lodMap[sourceLod]. clothing은 바인딩이 가리킬 천 목록이다(임포트 서비스가 저장
+// 전 명세 값으로 부른다 — MeshAnimationAssets 6.7.3절 6).
+//
+// 사용 예:
+//   MeshDiagnostic invalid;
+//   if (!ValidateClothBindings(lod.clothBindings, 0, cloths, &invalid)) { /* invalid.count = 위치
+//   */ }
+//
+// 오류: 위반은 failure->code CorruptPackage, error CorruptData, issue ClothSourceBinding, index =
+// sourceLod, attribute = MeshNoAttribute, count = 바인딩 위치. 스레드: 읽기만 한다.
+ROCKS_MESH_API Result<void> ValidateClothBindings(Span<const SkeletalMeshClothBinding> bindings,
+                                                  uint32 sourceLod,
+                                                  Span<const ClothingData* const> clothing,
+                                                  MeshDiagnostic* failure = nullptr) noexcept;
+
 // 원본 LOD마다 clothBindings를 본다(7.7.6절): section 엄격 증가, dataIndex < 천 수·LOD 안 유일,
 // clothLod = lodMap[원본 LOD]. 천이 없으면 바인딩도 없어야 성공이다(쿠킹 처리기의 원본 검사도
 // 부른다 — ClothSimulation 8.9절 1).

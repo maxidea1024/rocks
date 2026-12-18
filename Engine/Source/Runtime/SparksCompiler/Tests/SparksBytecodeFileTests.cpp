@@ -253,7 +253,7 @@ bool CompileFile(Allocator& allocator, Array<uint8>& out, StringView program = P
 // 끝 4자리다(항목의 소속 클래스·순서·개수를 한 번에 본다).
 bool AppendNativeSummary(StringView dump, StringBuilderBase& out) noexcept {
     constexpr StringView Native = "  native ";
-    constexpr usize Words = 7; // kind owner <id> function <id> -> body
+    constexpr usize Words = 7; // kind owner <id> function <id> -> body(뒤에 재정의 서술자 `"…"`)
     constexpr usize IdTail = 4;
     const auto next = [](StringView& rest, StringView separator) noexcept {
         const usize found = rest.Find(separator, StringComparison::CaseSensitive);
@@ -292,7 +292,11 @@ bool AppendNativeSummary(StringView dump, StringBuilderBase& out) noexcept {
             words[count++] = next(tail, " ");
         }
 
-        if (count != Words || !tail.IsEmpty() || words[2].ByteCount() < IdTail ||
+        // 재정의 항목은 끝에 따옴표 친 엔진 서술자 하나가 더 있다(형식 22 — 공백 없는 글자).
+        const bool described = tail.ByteCount() >= 2 &&
+                               tail.StartsWith("\"", StringComparison::CaseSensitive) &&
+                               tail.EndsWith("\"", StringComparison::CaseSensitive);
+        if (count != Words || !(tail.IsEmpty() || described) || words[2].ByteCount() < IdTail ||
             words[4].ByteCount() < IdTail) {
             return false;
         }
@@ -1171,7 +1175,8 @@ TEST(SparksBytecodeFile_AllocationFailureEverywhere) {
 }
 
 // 엔진 재정의·interface 구현 표(형식 21 — ScriptRuntime 41장 33.8.2): 컴파일러가 싣는 항목, 왕복,
-// 덤프, verifier 거부(범위·종류·ID·본문·function 중복·CALLN 참조 종류)와 읽기 거부(종류·채움 byte).
+// 덤프, verifier 거부(범위·종류·ID·본문·function 중복·서술자(형식 22)·CALLN 참조 종류)와 읽기
+// 거부(종류·채움 byte).
 TEST(SparksBytecodeFile_ClassNativeTable) {
     SystemAllocator allocator;
     Array<uint8> file(allocator);
@@ -1182,7 +1187,10 @@ TEST(SparksBytecodeFile_ClassNativeTable) {
     StringBuilder<16384> dump(allocator);
     REQUIRE(AppendBytecodeDump(dump, loaded));
     CHECK(dump.View().Contains("  native override owner 5a7e000000000000000000000000000b function "
-                               "5a7e0000000000000000000000000b01 -> Hero.Ping\n"));
+                               "5a7e0000000000000000000000000b01 -> Hero.Ping \"x,"));
+    // 재정의는 컴파일한 엔진 서술자를 싣는다(형식 22 — 44장 33.10.2 d-D3a).
+    CHECK(dump.View().Contains("  native override owner 5a7e000000000000000000000000000b function "
+                               "5a7e0000000000000000000000000b02 -> Hero.Signal \"x>void\"\n"));
     // 클래스마다 항목(소속·순서·개수 — 리뷰 S5): Hero 5, Base 1, Kid 1(Greet는 Base 항목), Late 1,
     // Plainer 0, Inh 1(NoIndex), Mid 2, Leaf 1.
     StringBuilder<2048> summary(allocator);
@@ -1268,6 +1276,16 @@ TEST(SparksBytecodeFile_ClassNativeTable) {
     CHECK(verify([&](BytecodeModule& m) noexcept {
               m.classNatives[m.classes[kid].firstNative].body = m.classes[kid].initializer;
           }) == Bad);
+    // 재정의의 서술자는 문자열 표 안이어야 하고, interface 구현은 NoIndex다(형식 22).
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              m.classNatives[0].descriptor = NoBytecodeIndex;
+          }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              m.classNatives[0].descriptor = static_cast<uint32>(m.stringOffsets.Size());
+          }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              m.classNatives[3].descriptor = m.classNatives[0].descriptor;
+          }) == Bad);
     // 같은 클래스 안 function 중복: 같은 종류(재정의 둘)와 다른 종류(재정의·interface).
     CHECK(verify([](BytecodeModule& m) noexcept {
               m.classNatives[1].function = m.classNatives[0].function;
@@ -1305,7 +1323,7 @@ TEST(SparksBytecodeFile_ClassNativeTable) {
     REQUIRE(AppendBytecodeDump(basedDump, based));
     CHECK(basedDump.View().Contains("native-base"));
 
-    // 읽기: 마지막 항목(CLAS 구역 끝 40 byte)의 종류와 채움 byte.
+    // 읽기: 마지막 항목(CLAS 구역 끝 44 byte — 형식 22)의 종류와 채움 byte.
     usize classes = NoBytecodeIndex;
     for (usize section = 0; section < 16 && classes == NoBytecodeIndex; ++section) {
         const usize at = SectionAt(file.View(), section);
@@ -1318,7 +1336,7 @@ TEST(SparksBytecodeFile_ClassNativeTable) {
     REQUIRE(classes != NoBytecodeIndex);
     const usize length = uint32(file[classes + 4]) | (uint32(file[classes + 5]) << 8) |
                          (uint32(file[classes + 6]) << 16) | (uint32(file[classes + 7]) << 24);
-    const usize last = classes + 8 + length - (1 + 3 + 16 + 16 + 4);
+    const usize last = classes + 8 + length - (1 + 3 + 16 + 16 + 4 + 4);
     auto tampered = [&](usize offset, uint8 value) noexcept {
         Array<uint8> copy(allocator);
         static_cast<void>(copy.TryAppend(file.View()));
