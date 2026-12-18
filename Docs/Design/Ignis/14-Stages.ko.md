@@ -438,7 +438,7 @@ UE `UStaticMesh::EnforceLightmapRestrictions`(`StaticMesh.cpp:9731–9815`)를 �
 
 #### 14.7.4 검사기와 해상도·LOD 규칙(IG2c)
 
-`CheckLightmapUvs(const StaticMeshBuildResult& lod, uint32 channel) → LightmapUvCheck{status: Ok·Bad·Missing·NoTriangles, overlapCount, outOfBoundsCount, triangleCount}`(`MeshTools/LightmapUvCheck.h`)는 UE `CheckLODLightMapUVs`(`StaticMesh.cpp:9935–10000`)와 같다.
+`CheckLightmapUvs(const StaticMeshBuildResult& lod, uint32 channel) → Result<LightmapUvCheck>`(`LightmapUvCheck{status: Ok·Bad·Missing·NoTriangles, overlapCount, outOfBoundsCount, triangleCount}` — `MeshTools/LightmapUvCheck.h`)는 UE `CheckLODLightMapUVs`(`StaticMesh.cpp:9935–10000`)와 같다. 오류는 삼각형마다의 표시 배열(UE `TriangleOverlapCounts`) 할당 실패뿐이다(allocator는 `lod.indices`의 것이다).
 
 - 삼각형이 0이면 `NoTriangles`, 채널 ≥ 채널 수면 `Missing`이다. UE와 같이 이 순서로 본다.
 - **범위 밖**: 삼각형 UV 성분 하나라도 [−0.001, 1.001] 밖이다.
@@ -447,6 +447,8 @@ UE `UStaticMesh::EnforceLightmapRestrictions`(`StaticMesh.cpp:9731–9815`)를 �
   - 안쪽 판정은 UE 식 그대로다. 각 변에서 `Cross1 = (B − A) × (P − A)`, `Cross2 = (B − A) × (C − A)`로 두고 `Cross1 · Cross2 ≥ 0.001`이면 같은 쪽이다. UE는 `Epsilon = −0.001`을 넘기고 `≥ −Epsilon`으로 비교한다(`StaticMesh.cpp:9851–9853, 9873`).
   - 이 값은 두 외적의 곱이라 UV⁴ 단위다. 아주 작은 삼각형의 겹침은 잡지 못한다(UE와 같다).
   - 계산은 double이다. UE `FVector2D`도 double이다.
+  - 무게중심은 UE처럼 `(A + B) + C`에 `1/3`을 곱한다(`TVector2::operator/`는 역수를 곱한다). 여유 0.001은 UE가 float로 넘긴 값이라 float 0.001을 double로 옮겨 비교한다.
+  - 바깥 삼각형은 한 번 표시돼도 남은 삼각형과 계속 견준다(UE는 바깥 삼각형의 표시 여부를 고리 처음에만 본다). 그래서 세 삼각형이 한데 겹치면 겹침 수는 4다.
   - O(n²)이다(UE와 같다). 메시마다 한 번이고, 결과 캐시는 IG3에서 한다.
 - **검사 채널**: UE 일괄 보고(`CheckLightMapUVs`)는 좌표 번호가 0 이하이고 채널이 둘 이상이면 1을 검사한다. Ignis는 굽기가 실제로 읽는 채널(제약을 적용한 `lightMapCoordinateIndex`)을 검사한다. 검사 결과가 굽기 보고에 들어가기 때문이다(UE Lightmass도 그 채널을 쓴다).
 - UE는 render data(기본 half UV)를 검사하고, Rocks는 float 빌드 결과를 본다. 쿠킹 결과 UV 형식이 half이면 IG3가 그 정밀도로 낮춘 값을 넘긴다.
@@ -456,6 +458,7 @@ UE `UStaticMesh::EnforceLightmapRestrictions`(`StaticMesh.cpp:9731–9815`)를 �
   - 범위(0 < res ≤ 4096) 판정은 호출자가 IGN002·IGN004로 낸다.
 - `StaticMeshLodLightmapResolution(res, lod)` = lod 0이면 res, 아니면 max(res / 2^lod, 32)다(UE `StaticMeshLight.cpp:373–375` — 정수 나눗셈).
   - 전제는 res > 0이다. 호출자가 먼저 확인한다(res 0이면 라이트맵을 받지 않는다 — 5.4절).
+  - lod는 쿠킹 렌더 LOD 번호다. 쿠킹이 빼는 원본 LOD가 있으면 원본 LOD 번호와 다르다.
   - 나눗셈은 부호 없는 값으로 한다. 음수 override에 `>>`를 쓰지 않는다.
 - `StaticMeshLodsShareStaticLighting(const StaticMesh&)`: LOD 1 이상이 모두 원본 없음(`!hasSource` — UE `!IsMeshDescriptionValid`)이고 baked 원본도 없으면 참이다.
   - UE `CanLODsShareStaticLighting`(`StaticMesh.cpp:10277–10292`)과 같다. SpeedTree 예외는 Rocks에 없다.
