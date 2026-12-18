@@ -319,6 +319,9 @@ public abstract class TestsModule : ModuleRules
         // its lighting data, cook it with CookProject and the level cook processor, and load the cooked output through the AssetManager
         // test rig into a World with the level loader and the lighting registry.
         ["StaticLightingCook"] = ["AssetTestFixtures", "ContentHashing", "LevelAssets", "LevelAssetsEditor", "StaticLightingWorld", "World"],
+        // The BakeScene format tests (Docs/Design/Ignis section 14.8.3, IG3c) take the chunks out of a written file and assemble damaged
+        // files with valid hashes, so they compress chunks and hash them like the writer.
+        ["IgnisCore"] = ["Compression", "ContentHashing"],
         // The terrain editor drag merge tests (Docs/Design/Terrain section 5.7, TN2d4c2) turn the project setting
         // TerrainSettings::updateEditLayersDuringInteractiveChanges on through a config fixture (ConfigTestSupportSource). The world
         // service tests (TN2d4c3) open levels in the EditorBackend level session scene (EditorLevelSessionTestSupport.h — asset and
