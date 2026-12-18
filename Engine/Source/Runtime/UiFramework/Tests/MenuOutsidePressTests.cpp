@@ -1,6 +1,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Application/InputAdapter.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Layout/AnchorCanvas.h>
 #include <UiFramework/Layout/Frame.h>
@@ -383,6 +384,33 @@ TEST(UiFramework_MenuDragFromOpenerActivatesItem) {
     CHECK(!bench.anchor->IsPressed());
     REQUIRE(bench.Press(PointerEventType::Up, menu_outside_press_tests_file::MenuPoint));
     CHECK(itemClicks == 1);
+}
+
+// 창이 초점을 잃으면(다른 창을 누름·앱 전환) 열린 메뉴와 하위 메뉴를 모두 닫는다(UE
+// FMenuStack::OnWindowActivated — 메뉴가 아닌 창이 활성화되면 DismissAll). 창 테두리 누름도 닫는다.
+TEST(UiFramework_MenuClosesWhenWindowLosesFocus) {
+    menu_outside_press_tests_file::MenuBench bench;
+    REQUIRE(bench.Build());
+    InputAdapter adapter(bench.app);
+    REQUIRE(bench.anchor->Open());
+    REQUIRE(bench.Draw());
+    REQUIRE(bench.inner->Open());
+    REQUIRE(bench.Draw());
+    REQUIRE(bench.app.HasOpenPopups());
+
+    REQUIRE(adapter.Route(input::InputEvent::FocusLost()));
+    REQUIRE(bench.Draw());
+    CHECK(!bench.inner->IsOpen());
+    CHECK(!bench.anchor->IsOpen());
+    CHECK(!bench.app.HasOpenPopups());
+
+    REQUIRE(bench.plain->Open());
+    REQUIRE(bench.Draw());
+    input::InputEvent frame;
+    frame.type = input::InputEventType::NonClientPressed;
+    REQUIRE(adapter.Route(frame));
+    REQUIRE(bench.Draw());
+    CHECK(!bench.plain->IsOpen());
 }
 
 } // namespace rocks::ui
