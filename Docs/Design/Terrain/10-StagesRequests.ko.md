@@ -103,7 +103,7 @@ TN2는 열 묶음으로 나눠 묶음마다 커밋·리뷰한다. TN2b2b1은 끝
 | 번호 | 받는 곳 | 내용 | 쓰는 단계 |
 | --- | --- | --- | --- |
 | TNR1 | 렌더 세션(Renderer·RendererShaders·RenderData·WorldIntegration) | 받는 곳 문서에 적음, 접수 전(개정 74 — 렌더러 17.3절). World interface `RenderTerrainScene`(광원 `RenderLightScene`과 같은 방식)과 `RenderSceneSubsystem` 구현(삽입 텍스처 올리기·packet), 인스턴스 종류 `Terrain`과 처리기, `RenderData`의 `TerrainRenderDesc`(LOD 그룹 키·component LOD bias 포함), 정점 입력 타입 `TerrainVertexInput`(`UByte4`), LOD 그룹별 view LOD 버퍼(3.2절) | TN4 |
-| TNR2 | 렌더 세션(RenderLane·RenderBlob) | 받는 곳 문서에 적음, 접수 전(개정 74 — 렌더러 17.3절). 텍스처 부분 갱신(사각형·mip 하나 — 지금 `RenderLane.h:350` `UpdateTexture`는 mip 전체) — 편집 중 heightmap·weightmap 올리기 | TN4 |
+| TNR2 | 렌더 세션(RenderLane·RenderBlob) | 스펙 접수(개정 90 — RenderBase 6.2절 "사각형 갱신" 개정 85: `Device::UpdateTextureRegion`·`RenderLane::UpdateTextureRegion`, 구현은 이 세션). 처음 기록은 개정 74 — 렌더러 17.3절). 텍스처 부분 갱신(사각형·mip 하나 — 지금 `RenderLane.h:350` `UpdateTexture`는 mip 전체) — 편집 중 heightmap·weightmap 올리기 | TN4 |
 | TNR3 | 텍스처 스트리밍(렌더 세션) | 에셋이 아닌 삽입 텍스처(레벨 패키지 bulk)의 mip 스트리밍 기록, 그룹 둘(heightmap·weightmap — 지금 3.1절은 "Terrain" 하나), 상주 mip → component LOD bias | 텍스처 스트리밍 도입 때 |
 | TNR4 | 머티리얼 | 받는 곳 문서에 적음, 접수 전(개정 74 — 머티리얼 8.4절 사용 대상 `Terrain`·9.3절 정적 파라미터). Rocks 사용 마커는 bool이 아니라 사용 대상 집합(`VertexInputUsage` — 머티리얼 8.4절)의 이름 `Terrain`이고 쿠킹 유도는 Plume처럼 패키지 태그 `VertexInputType`을 바란다(태그를 내는 쪽은 지형 TN4). 사용 마커 "지형"(UE `bIsUsedWithLandscape` — `TerrainVertexInput` 셰이더 조건, TN4 선행), 정적 파라미터 종류 "지형 layer weight"(UE `FStaticTerrainLayerWeightParameter` — Rocks 9.3절 테이블에 없음, TN5 선행) | TN4·TN5 |
 | TNR5 | 렌더 세션 | 받는 곳 문서에 적음, 접수 전(개정 74 — 렌더러 17.3절, 렌더 요청을 한 번에). 지형 처리기의 편집 표시 상태(붓 감쇠 색·선택 mask·구멍 칸·보기 모드 — 3.9절). 선·원·상자는 기존 simple element 묶음(RS13) | TN6 |
