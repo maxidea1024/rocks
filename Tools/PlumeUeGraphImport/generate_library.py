@@ -34,11 +34,22 @@ SHAPE_DOC = "Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.18-ShapeLocation.k
 SHAPE_HEADER = "Shape Location library function, converted from the UE graph"
 MODULE_DOC = "Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.19-ShapeLocationModule.ko.md PU4f2f"
 MODULE_HEADER = "spawn location on a shape primitive, converted from the UE graph"
+UPDATE_DOC = "Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.20-UpdateForceModules.ko.md PU4f3b"
+UPDATE_HEADER = "particle update solver function, converted from the UE graph"
+MATH_HEADER = "unit conversion math function, converted from the UE graph"
 PROJECT_FILE = '{\n  "fileVersion": 1,\n  "engineVersion": "0.1",\n  "plugins": []\n}\n'
 
 # path: UE content path under /Niagara (= Rocks /Engine/Plume path). source: the script source export of the
-# version the step copies. minor: version.minor. mask: moduleUsageMask. The rest are UE version metadata.
+# version the step copies. minor: version.minor. mask: moduleUsageMask. visibility: libraryVisibility (default
+# Library). The rest are UE version metadata.
 SCRIPTS = [
+    # 갱신 해석기 함수(06.12.20 PU4f3b).
+    {"path": "Functions/Drag/DragVelocity", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 248,
+     "visibility": "Unexposed", "doc": UPDATE_DOC, "header": UPDATE_HEADER},
+    {"path": "Functions/Math/CentimeterMeterConversion", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 3,
+     "category": "Math", "keywords": "Centimeters meters convert units cm m",
+     "description": "This function converts meters to centimeters and centimeters to meters.",
+     "doc": UPDATE_DOC, "header": MATH_HEADER},
     {"path": "Functions/IsolateLongestVectorComponent", "source": "NiagaraScriptSource_0", "minor": 0,
      "mask": 1, "category": "Vectors",
      "description": "Tkes a vector as an input, isolates the longest component of that vector, and zeroes out the other two components while maintaining the original magnitude"},
@@ -57,6 +68,11 @@ SCRIPTS = [
      "description": "Generates Cartesian Coordinates from a spherical coordinate using normalized 0-1 angles, or radians.\n\nBy default, uses \nX = Cos(a) * Cos(p)\nY = Sin(a) * Cos(p)\nZ = Sin(p)\n\nToggling \"Use Polar Coordinate Form\"\nX = Cos(a) * Sin(a)\nY = Sin(p) * Sin(a)\nZ = Cos(a)"},
     {"path": "Functions/V2/RemapRange", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 7,
      "category": "Utility", "description": "Remaps an input value from the input range to the output range."},
+    # UE Modules/ 폴더의 함수(usage Function — 06.12.20 PU4f3b).
+    {"path": "Modules/Solvers/ApplyRotationVector", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 249,
+     "category": "Rotation", "keywords": "Rotation update velocity rate",
+     "description": "Converts a Rotational Velocity vector into a quat and multiplies it against the existing orientation quat. ",
+     "doc": UPDATE_DOC, "header": UPDATE_HEADER},
     # 모듈(06.12.19 PU4f2f): 노출 1.1의 소스는 NiagaraScriptSource_0이다.
     {"path": "Modules/Spawn/Location/V2/ShapeLocation", "source": "NiagaraScriptSource_0", "minor": 1, "mask": 248,
      "role": "Module", "suggested": True, "category": "Location",
@@ -91,7 +107,7 @@ def version_properties(script):
     properties = {"version.major": 1}
     if script["minor"]:
         properties["version.minor"] = script["minor"]
-    properties["libraryVisibility"] = "Library"
+    properties["libraryVisibility"] = script.get("visibility", "Library")
     if script.get("suggested"):
         properties["suggested"] = True
     for key in ("category", "keywords", "description"):
