@@ -23,7 +23,7 @@ namespace rocks::render {
 
 class ShaderSet;
 
-// 머티리얼 pass 타입(21.3절 표)이다. base pass는 렌더 경로마다 하나다(25.2절 — 타입 desc의
+// 머티리얼 pass 타입(21.3절 테이블)이다. base pass는 렌더 경로마다 하나다(25.2절 — 타입 desc의
 // renderPaths: ForwardOpaque*는 ForwardPlus, GBuffer*는 Deferred가 쿠킹 렌더 경로 집합에 있을 때만
 // 컴파일한다). depth pass는 두 경로가 같이 쓴다.
 ROCKS_SHADER_TYPE_NAME(DepthPassVertexType, "DepthPassVertex");
@@ -361,7 +361,7 @@ ROCKS_SHADER_TYPE_NAME(SkyCaptureComputeType, "SkyCaptureCompute");
 ROCKS_SHADER_TYPE_NAME(SkyCubeDownsampleComputeType, "SkyCubeDownsampleCompute");
 ROCKS_SHADER_TYPE_NAME(SkyCubeFilterComputeType, "SkyCubeFilterCompute");
 ROCKS_SHADER_TYPE_NAME(SkyIrradianceComputeType, "SkyIrradianceCompute");
-// 반사 capture CS 둘(30.3절 RS7b2 — 같은 원문·같은 상수 표·자원 구조체): face view 장면 색을
+// 반사 capture CS 둘(30.3절 RS7b2 — 같은 원문·같은 상수 테이블·자원 구조체): face view 장면 색을
 // capture cube face mip 0에 옮기고(captureTarget — α·미리 곱하기), cube array를 키울 때 옛 층을
 // 복사한다 (cubeTarget).
 ROCKS_SHADER_TYPE_NAME(ReflectionCaptureFaceComputeType, "ReflectionCaptureFaceCompute");
@@ -508,6 +508,9 @@ ROCKS_SHADER_TYPE_NAME(SkinnedMeshVertexInputName, "SkinnedMesh");
 ROCKS_SHADER_TYPE_NAME(SkinnedMeshMorphVertexInputName, "SkinnedMeshMorph");
 // 천 섹션 skinned 메시 정점 입력 타입이다(38.5e절 RS12e — 사용 대상 "SkinnedMeshCloth").
 ROCKS_SHADER_TYPE_NAME(SkinnedMeshClothVertexInputName, "SkinnedMeshCloth");
+// 지형 정점 입력 타입이다(45.2.4·45.2.8절 TNR1b2 — 사용 대상 "Terrain", UE
+// FLandscapeVertexFactory).
+ROCKS_SHADER_TYPE_NAME(TerrainVertexInputName, "Terrain");
 
 // shading model 하나의 집합 비트(1u << 번호 — 머티리얼 생성 정의 MATERIAL_SHADING_MODELS와 같은
 // 배치)다.
@@ -634,7 +637,7 @@ enum class MaterialBundleState : uint8 {
 // 경로에서 쓰이는 머티리얼 pass 타입 모두를 요구한다(21.4절 — 대체 대상이 어떤 pass든 그린다).
 // 퍼뮤테이션 0만 본다(머티리얼 퍼뮤테이션 차원은 RS1 — 14.3절, 그때 넓힌다).
 //
-// 사용 예(렌더러가 머티리얼을 표에 넣을 때):
+// 사용 예(렌더러가 머티리얼을 테이블에 넣을 때):
 //   if (render::MaterialBundlePasses(*project, bundle, StaticMeshVertexInputName.hash, traits) !=
 //       render::MaterialBundleState::Complete) { /* 대체 */ }
 ROCKS_RENDERERSHADERS_API MaterialBundleState MaterialBundlePasses(
@@ -650,7 +653,7 @@ ROCKS_RENDERERSHADERS_API Span<const shader::ShaderVertexInputType>
 RendererVertexInputTypes() noexcept;
 
 // 렌더러 공유 상수 slot 선언이다(Renderer 22.8절 — RS0은 View·Scene, 수명 PerFrame, 정적 수명).
-// Renderer 모듈 Startup이 EngineShaderHost 표에 등록한다.
+// Renderer 모듈 Startup이 EngineShaderHost 테이블에 등록한다.
 ROCKS_RENDERERSHADERS_API Span<const SharedConstantSlotDesc> RendererSharedConstantSlots() noexcept;
 
 } // namespace rocks::render

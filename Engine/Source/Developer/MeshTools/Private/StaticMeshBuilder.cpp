@@ -1,4 +1,5 @@
 #include "MeshBuildInternal.h"
+#include "StaticMeshLightmapUvs.h"
 
 #include <Base/NumericLimits.h>
 #include <Platform/FloatingPointEnvironment.h>
@@ -65,7 +66,7 @@ bool CheckScaledPositions(const MeshSource& source, const Vec3& scale,
     return true;
 }
 
-// 5.2절 6·7단계(보존 설정)와 8단계 경고: 기본값이 아닌 보존 필드마다 UnsupportedSetting, 음수
+// 5.2절 7단계(보존 설정)와 8단계 경고: 기본값이 아닌 보존 필드마다 UnsupportedSetting, 음수
 // 성분이 홀수 개면 NegativeBuildScale.
 Result<void> AppendSettingWarnings(const MeshBuildSettings& settings, uint32 negatives,
                                    Array<MeshDiagnostic>& out) noexcept {
@@ -90,7 +91,7 @@ Result<void> AppendSettingWarnings(const MeshBuildSettings& settings, uint32 neg
     return Result<void>::Success();
 }
 
-// 5.2절 1–5·8–10·12단계를 차례로 한다(결정적 부동소수점 환경 안).
+// 5.2절 1–6·8–10·12단계를 차례로 한다(결정적 부동소수점 환경 안).
 Result<void> BuildInEnvironment(const StaticMeshBuildInput& input, Allocator& scratch,
                                 StaticMeshBuildResult& result, MeshDiagnostic* failure) noexcept {
     const MeshSource& source = *input.source;
@@ -104,6 +105,13 @@ Result<void> BuildInEnvironment(const StaticMeshBuildInput& input, Allocator& sc
     if (static_cast<uint64>(triangles) * 3 > NumericLimits<uint32>::Max() ||
         triangles > MeshMikkTSpaceMaxTriangles) {
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    MeshBuildSettingField lightmapField = MeshBuildSettingField::GenerateLightmapUVs;
+    if (!mesh_build::ValidateLightmapSettings(input.settings, lightmapField)) {
+        Fail(failure, AssetDiagnosticCode::InvalidSetting, ErrorCode::InvalidArgument,
+             MeshIssue::InvalidLightmapSetting, static_cast<uint32>(lightmapField));
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     Vec3 scale;
@@ -151,13 +159,27 @@ Result<void> BuildInEnvironment(const StaticMeshBuildInput& input, Allocator& sc
         return found;
     }
 
+    // 6단계(UE는 렌더 메시 설명을 만든 직후 — buildScale 전 위치).
+    mesh_build::LightmapUvBuildInput lightmapInput;
+    lightmapInput.settings = &input.settings;
+    lightmapInput.work = &work;
+    lightmapInput.attributes = &attributes;
+    lightmapInput.basis = &bases.basis;
+    lightmapInput.overlaps = &overlaps;
+    lightmapInput.scheduler = input.scheduler;
+    lightmapInput.scratch = &scratch;
+    mesh_build::LightmapUvBuild lightmap(scratch);
+    if (auto built = mesh_build::BuildLightmapUvs(lightmapInput, result, lightmap); !built) {
+        return built;
+    }
+
     // 8–10·12단계(11단계 정점 cache 최적화는 meshoptimizer 어댑터 전까지 원본 순서).
     mesh_build::WeldOptions weld;
     weld.degenerateThreshold = threshold;
     weld.positionThreshold = threshold;
     mesh_build::VertexBuffers buffers(scratch);
     if (auto built = mesh_build::BuildRenderVertices(work, bases.basis, attributes, overlaps, scale,
-                                                     weld, result, buffers);
+                                                     weld, lightmap.generated, result, buffers);
         !built) {
         return built;
     }

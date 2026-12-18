@@ -32,8 +32,8 @@
 // AssetManager에 올리고 시험이 PCM을 넣는다(호스트의 LoadCookedClip 자리). 결정적 엔진 오디오
 // (Inline 제어·Manual render·Null 장치)를 바깥 Subsystem으로 둔 게임 World에서 스크립트 component가
 // `World.Audio.Play2D`·`PlayAt`·`StartLoop`을 부른다. loop 값이 끝나면(null 대입·블록 끝·비활성·
-// 파괴·World 종료) fade-stop하고, `IsPlaying`·`Stop`은 그 재생을 본다. 실패는 null·Warning이고
-// 엔진 오디오가 없으면 실패가 아니다.
+// 파괴·World 종료) fade-stop하고, `IsPlaying`·`Stop`·`Pause`·`Resume`·`IsPaused`(30.5절 EI5f3)는 그
+// 재생을 본다. 실패는 null·Warning이고 엔진 오디오가 없으면 실패가 아니다.
 using namespace rocks;
 using namespace rocks::asset_test;
 using namespace rocks::test::script_runtime;
@@ -64,7 +64,10 @@ constexpr StringView SchemaText =
 { "name": "SoundAsset", "id": @{SoundSource}, "kind": "asset" },
 { "name": "LoopHandle", "id": "00000000534155440000004c4f4f5001", "kind": "object", "held": true, "functions": [
   { "name": "IsPlaying", "id": "00000000534155440000004953504c01", "returns": "bool", "pure": true },
-  { "name": "Stop", "id": "000000005341554400000053544f5001" } ] },
+  { "name": "Stop", "id": "000000005341554400000053544f5001" },
+  { "name": "Pause", "id": "00000000534155440000005041555301" },
+  { "name": "Resume", "id": "00000000534155440000005245535501" },
+  { "name": "IsPaused", "id": "00000000534155440000004953504101", "returns": "bool", "pure": true } ] },
 { "name": "AudioSystem", "id": @{ScriptAudioSystem}, "kind": "object", "functions": [
   { "name": "Play2D", "id": "0000000053415544000000504c324401", "parameters": [ { "name": "sound", "type": "SoundAsset" } ], "oneShot": true },
   { "name": "PlayAt", "id": "0000000053415544000000504c415401", "parameters": [ { "name": "sound", "type": "SoundAsset" }, { "name": "location", "type": "vec3" } ], "oneShot": true },
@@ -77,7 +80,8 @@ constexpr StringView SchemaText =
 // Looper는 Enable에서 반복 사운드 loop를 쥐고(SL 7.1절 — 획득은 Tick 계열에서 할 수 없다), Tick마다
 // IsPlaying을 Playing에 적는다. Drop이 1이면 null을 넣는다. Once는 한 번 사운드로 Play2D·PlayAt과
 // loop를 시작하고 Halt가 1이면 Stop한다. Scoped는 GameStarted 지역 값으로 두 번 기다린다.
-// Broken은 상주 아닌 사운드·PCM 없는 사운드를 부른다.
+// Broken은 상주 아닌 사운드·PCM 없는 사운드를 부른다. Pauser는 반복 loop를 쥐고 Tick마다 Act(1
+// Pause, 2 Resume, 3 null 대입)를 한 뒤 IsPaused·IsPlaying을 적는다.
 constexpr StringView Program = R"(class Looper : ScriptableComponent {
     var Drop: int = 0;
     var Playing: int = -1;
@@ -158,6 +162,44 @@ class Broken : ScriptableComponent {
         }
     }
 }
+
+class Pauser : ScriptableComponent {
+    var Act: int = 0;
+    var Paused: int = -1;
+    var Playing: int = -1;
+    var Hum: LoopHandle? = null;
+
+    on Enable() {
+        Hum = World.Audio.StartLoop(Asset("/Game/P1"));
+    }
+
+    on Tick() {
+        if (Act == 1) {
+            Hum?.Pause();
+        }
+
+        if (Act == 2) {
+            Hum?.Resume();
+        }
+
+        if (Act == 3) {
+            Hum = null;
+        }
+
+        Act = 0;
+        if (Hum?.IsPaused() ?? false) {
+            Paused = 1;
+        } else {
+            Paused = 0;
+        }
+
+        if (Hum?.IsPlaying() ?? false) {
+            Playing = 1;
+        } else {
+            Playing = 0;
+        }
+    }
+}
 )";
 
 constexpr TypeId LooperType{0, 0xe01};
@@ -170,6 +212,16 @@ constexpr TypeId ScopedType{0, 0xe03};
 constexpr Guid ScopedStepId{0, 0xe31};
 constexpr TypeId BrokenType{0, 0xe04};
 constexpr Guid BrokenNullsId{0, 0xe41};
+constexpr TypeId PauserType{0, 0xe05};
+constexpr Guid PauserActId{0, 0xe51};
+constexpr Guid PauserPausedId{0, 0xe52};
+constexpr Guid PauserPlayingId{0, 0xe53};
+// Pauser.Act의 값이다.
+constexpr int64 ActPause = 1;
+constexpr int64 ActResume = 2;
+constexpr int64 ActDrop = 3;
+// 멈춤·이음 명령이 제어 쪽에 닿기를 기다리는 엔진 frame 수다.
+constexpr uint32 PauseSettleFrames = 4;
 
 constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Main.Looper", "id": "00000000000000000000000000000e01", "aliases": [], "retired": false },
@@ -185,7 +237,12 @@ constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Main.Broken", "id": "00000000000000000000000000000e04", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Broken.Nulls", "id": "00000000000000000000000000000e41", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Broken.Gone", "id": "00000000000000000000000000000e42", "aliases": [], "retired": false },
-{ "kind": "field", "name": "Game/Main.Broken.Mute", "id": "00000000000000000000000000000e43", "aliases": [], "retired": false }
+{ "kind": "field", "name": "Game/Main.Broken.Mute", "id": "00000000000000000000000000000e43", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Pauser", "id": "00000000000000000000000000000e05", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Pauser.Act", "id": "00000000000000000000000000000e51", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Pauser.Paused", "id": "00000000000000000000000000000e52", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Pauser.Playing", "id": "00000000000000000000000000000e53", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Pauser.Hum", "id": "00000000000000000000000000000e54", "aliases": [], "retired": false }
 ] })json";
 
 constexpr StringView Package = R"({ name: "Game", sparks: 1, profile: "full" })";
@@ -605,18 +662,83 @@ TEST(ScriptAudio_NoAudioOutput) {
     REQUIRE(actor);
     const ObjectHandle looper = scene.Add(actor.Value(), LooperType);
     const ObjectHandle once = scene.Add(actor.Value(), OnceType);
+    const ObjectHandle pauser = scene.Add(actor.Value(), PauserType);
     REQUIRE(!looper.IsNull());
     REQUIRE(!once.IsNull());
+    REQUIRE(!pauser.IsNull());
     REQUIRE(scene.Tick(2));
     REQUIRE(scene.Tick());
-    CHECK(scene.audioBridge->LoopCount() == 2);
+    CHECK(scene.audioBridge->LoopCount() == 3);
     CHECK(scene.IntOf(looper, LooperPlayingId) == 0);
     CHECK(scene.IntOf(once, OncePlayingId) == 0);
     CHECK(scene.Voices() == 0);
+    // 엔진 오디오가 없으면 Pause는 할 일이 없고 IsPaused는 거짓이다(30.5절 f3-D1).
+    REQUIRE(scene.WriteInt(pauser, PauserActId, ActPause));
+    REQUIRE(scene.Tick());
+    CHECK(scene.IntOf(pauser, PauserPausedId) == 0);
+    CHECK(scene.IntOf(pauser, PauserPlayingId) == 0);
     REQUIRE(scene.WriteInt(looper, LooperDropId, 1));
     REQUIRE(scene.Tick());
-    CHECK(scene.audioBridge->LoopCount() == 1);
+    CHECK(scene.audioBridge->LoopCount() == 2);
     CHECK(scene.audioBridge->PlayFailures() == 0);
+    CHECK(logs.Warnings() == 0);
+}
+
+// 재생별 일시정지(30.5절 f3-D1·f3-D3): Pause하면 IsPaused·IsPlaying이 참이고 엔진에서 수동 정지
+// 재생이 하나·voice가 남는다(다시 Pause해도 같다). Resume하면 IsPaused가 거짓이고 수동 정지가
+// 풀린다. 멈춘 채 null을 넣으면 칸이 비고 voice가 없어진다.
+TEST(ScriptAudio_LoopPause) {
+    Logs logs;
+    AssetEnv env;
+    Scene scene(env, true);
+    REQUIRE(scene.Prepare());
+    REQUIRE(scene.AddModule());
+    REQUIRE(scene.MakeWorld());
+    REQUIRE(scene.world->BeginPlay());
+    REQUIRE(scene.Preload());
+    auto actor = scene.world->SpawnActor<Actor>();
+    REQUIRE(actor);
+    const ObjectHandle pauser = scene.Add(actor.Value(), PauserType);
+    REQUIRE(!pauser.IsNull());
+    REQUIRE(scene.Tick(4));
+    CHECK(scene.audioBridge->LoopCount() == 1);
+    CHECK(scene.Voices() == 1);
+    REQUIRE(scene.Tick());
+    CHECK(scene.IntOf(pauser, PauserPausedId) == 0);
+    CHECK(scene.IntOf(pauser, PauserPlayingId) == 1);
+
+    REQUIRE(scene.WriteInt(pauser, PauserActId, ActPause));
+    REQUIRE(scene.Tick());
+    CHECK(scene.IntOf(pauser, PauserPausedId) == 1);
+    CHECK(scene.IntOf(pauser, PauserPlayingId) == 1);
+    REQUIRE(scene.audio.Frames(PauseSettleFrames));
+    CHECK(scene.audio.audio->ControlStats().manualPausedPlaybacks == 1);
+    CHECK(scene.Voices() == 1);
+    REQUIRE(scene.WriteInt(pauser, PauserActId, ActPause));
+    REQUIRE(scene.Tick());
+    CHECK(scene.IntOf(pauser, PauserPausedId) == 1);
+    CHECK(scene.IntOf(pauser, PauserPlayingId) == 1);
+
+    REQUIRE(scene.WriteInt(pauser, PauserActId, ActResume));
+    REQUIRE(scene.Tick());
+    CHECK(scene.IntOf(pauser, PauserPausedId) == 0);
+    CHECK(scene.IntOf(pauser, PauserPlayingId) == 1);
+    REQUIRE(scene.audio.Frames(PauseSettleFrames));
+    CHECK(scene.audio.audio->ControlStats().manualPausedPlaybacks == 0);
+    CHECK(scene.Voices() == 1);
+
+    REQUIRE(scene.WriteInt(pauser, PauserActId, ActPause));
+    REQUIRE(scene.Tick());
+    CHECK(scene.IntOf(pauser, PauserPausedId) == 1);
+    REQUIRE(scene.WriteInt(pauser, PauserActId, ActDrop));
+    REQUIRE(scene.Tick());
+    CHECK(scene.IntOf(pauser, PauserPausedId) == 0);
+    CHECK(scene.IntOf(pauser, PauserPlayingId) == 0);
+    CHECK(scene.audioBridge->LoopCount() == 0);
+    REQUIRE(scene.audio.RunUntilIdle());
+    CHECK(scene.Voices() == 0);
+    CHECK(scene.audioBridge->PlayFailures() == 0);
+    CHECK(scene.session.Runtime()->Session().Faults().Size() == 0);
     CHECK(logs.Warnings() == 0);
 }
 

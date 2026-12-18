@@ -12,7 +12,7 @@ shader::ShaderFloat4 TerrainRecordFloat4(const Vec4& value) noexcept {
     return {value.x, value.y, value.z, value.w};
 }
 
-// UE 최소 LOD 섞기 범위다(LandscapeRender.cpp:1401 — InvLODBlendRange = 1 / max(0.01, 범위)).
+// UE 최소 LOD 섞기 범위다(LandscapeRender.cpp:1400 — InvLODBlendRange = 1 / max(0.01, 범위)).
 constexpr float TerrainMinLodBlendRange = 0.01f;
 
 } // namespace
@@ -22,7 +22,7 @@ void PackTerrainRecord(const TerrainRenderDesc& desc, const TerrainLodGroup& gro
                        shader::ShaderFloat4* out) noexcept {
     const uint32 subsectionVerts = desc.subsectionSizeQuads + 1;
     const float verts = static_cast<float>(subsectionVerts);
-    // UE는 heightmap 크기를 1 이상으로 둔다(:1486–1487·2341–2342).
+    // UE는 heightmap 크기를 1 이상으로 둔다(:1486–1487·2344–2348).
     const float width = static_cast<float>(heightmapWidth > 0 ? heightmapWidth : 1u);
     const float height = static_cast<float>(heightmapHeight > 0 ? heightmapHeight : 1u);
     out[TerrainRecordHeightmapScaleBiasFloat4] = TerrainRecordFloat4(desc.heightmapScaleBias);

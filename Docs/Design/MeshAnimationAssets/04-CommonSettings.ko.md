@@ -11,7 +11,7 @@
 | `useHighPrecisionTangentBasis`, `useFullPrecisionUVs` | :2972, :2976 | 구현(쿠킹 정점 형식 선택) |
 | `buildScale` `Vec3d` | BuildScale3D(:3009) | 구현(5.2절 8단계) |
 | `buildReversedIndexBuffer` | :2968 | 보존 |
-| `generateLightmapUVs`, `minLightmapResolution`, `srcLightmapIndex`, `dstLightmapIndex` | :2983, 2996-3002 | 보존(라이트맵 단계, 계획 14.10절) |
+| `generateLightmapUVs`, `minLightmapResolution`, `srcLightmapIndex`, `dstLightmapIndex` | :2983, 2996-3002 | 구현(정적 빌드 5.2절 6단계 — [Ignis](../Ignis/README.ko.md) 14.7.2절). 스킨 빌드는 보존 |
 | `generateDistanceFieldAsIfTwoSided`, `distanceFieldResolutionScale`, `maxLumenMeshCards` | :2990, 3016, 3033 | 보존(GI 단계) |
 | `supportFaceRemap` | :2993 | 보존(물리 단계) |
 
