@@ -1,4 +1,5 @@
 #include <AssetRuntime/Tests/AssetTestSupport.h>
+#include <Base/Compiler.h>
 #include <Base/Endian.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <GraphicsTypes/IndexFormat.h>
@@ -6,11 +7,16 @@
 #include <Mesh/MeshBuildSettings.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothConfig.generated.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothRenderMappingCodec.h>
+#include <Mesh/SkeletalMesh/Clothing/ClothSharedConfig.generated.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothUnsupportedSettings.h>
+#include <Mesh/SkeletalMesh/Clothing/ClothWeightedValue.generated.h>
 #include <Mesh/SkeletalMesh/Clothing/SkeletalMeshClothingValidation.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshValidation.h>
+#include <Meta/EditorMetadata.h>
+#include <Object/EditObjects.h>
+#include <Object/PropertyPath.h>
 #include <PhysicsAssets/PhysicsAsset/PhysicsAsset.generated.h>
 #include <Platform/Memory.h>
 #include <TestSupport/Test.h>
@@ -664,7 +670,9 @@ struct ClothMeshRig {
 
                     ClothingData& data = value.clothing[added.Value()];
                     FillSample(data, env.allocator);
-                    data.name = Intern(index == 0 ? StringView("Cape") : StringView("Skirt"));
+                    const StringView names[] = {StringView("Cape"), StringView("Skirt"),
+                                                StringView("Sash")};
+                    data.name = Intern(names[index % 3]);
                 }
 
                 return true;
@@ -1258,5 +1266,499 @@ TEST(SkeletalMeshClothing_SourceBindings) {
     mesh.clothing[0].lodMap[1] = ClothNoLod;
     CHECK(failsAt(1, 0));
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+
+// 이름이 name인 필드 스키마다(없으면 null).
+const FieldSchema* ClothEditField(Span<const FieldSchema> fields, StringView name) {
+    const FieldSchema* found = nullptr;
+    for (const FieldSchema& schema : fields) {
+        if (StringView(schema.name.Data(), schema.name.Size()) == name) {
+            found = &schema;
+        }
+    }
+
+    return found;
+}
+
+StringView ClothEditText(Span<const char> text) {
+    return StringView(text.Data(), text.Size());
+}
+
+// 범위 값이다(Float32 칸은 float로 반올림해 저장한다 — EditorMetadata 2.3절. 숫자 struct 칸은 멤버
+// 형식에 따라 다를 수 있어 두 표현을 받는다).
+bool ClothEditReal(const EditNumber& number, double expected) {
+    const double rounded = static_cast<double>(static_cast<float>(expected));
+    return number.kind == EditNumber::Kind::Float &&
+           (number.real == rounded || number.real == expected);
+}
+
+// 천 설정 편집 메타데이터가 UE UPROPERTY meta와 같다(15.2절 CX9a — 대표 칸).
+TEST(SkeletalMeshClothing_EditMetadataMatchesUe) {
+    const Span<const FieldSchema> fields = GeneratedType<ClothConfig>::Schema().fields;
+    const FieldSchema* uniformMass = ClothEditField(fields, "uniformMass");
+    REQUIRE(uniformMass != nullptr && uniformMass->editor != nullptr);
+    const FieldEditorMeta& mass = *uniformMass->editor;
+    CHECK(mass.exposure == EditExposure::Edit);
+    CHECK(ClothEditText(mass.category) == StringView("Mass Properties"));
+    CHECK(ClothEditReal(mass.min, 0.0));
+    CHECK(mass.max.kind == EditNumber::Kind::None);
+    CHECK(ClothEditReal(mass.sliderMin, 0.000001));
+    CHECK(ClothEditReal(mass.sliderMax, 0.001));
+    CHECK(ClothEditText(mass.enableIf.text) ==
+          StringView("massMode == ClothMassMode::UniformMass"));
+    CHECK(!mass.enableIf.ops.IsEmpty());
+
+    // 강제 범위와 다른 끌기 범위, 가중 값(숫자 struct) 칸이다.
+    const FieldSchema* tetherScale = ClothEditField(fields, "tetherScale");
+    REQUIRE(tetherScale != nullptr && tetherScale->editor != nullptr);
+    CHECK(ClothEditReal(tetherScale->editor->min, 0.01));
+    CHECK(ClothEditReal(tetherScale->editor->max, 10.0));
+    CHECK(ClothEditReal(tetherScale->editor->sliderMin, 1.0));
+    CHECK(ClothEditReal(tetherScale->editor->sliderMax, 1.1));
+    CHECK(ClothEditText(tetherScale->editor->category) == StringView("Long Range Attachment"));
+
+    // 칸 안 체크 상자와 그것을 켜짐 조건으로 쓰는 칸이다.
+    const FieldSchema* enableOuterDrag = ClothEditField(fields, "enableOuterDrag");
+    REQUIRE(enableOuterDrag != nullptr && enableOuterDrag->editor != nullptr);
+    CHECK(HasFlag(enableOuterDrag->editor->flags, FieldEditFlags::InlineToggle));
+    const FieldSchema* outerDrag = ClothEditField(fields, "outerDrag");
+    REQUIRE(outerDrag != nullptr && outerDrag->editor != nullptr);
+    CHECK(ClothEditText(outerDrag->editor->enableIf.text) == StringView("enableOuterDrag"));
+    CHECK(ClothEditText(outerDrag->editor->category) == StringView("Environmental Properties"));
+
+    // 음수 범위다.
+    const FieldSchema* pressure = ClothEditField(fields, "pressure");
+    REQUIRE(pressure != nullptr && pressure->editor != nullptr);
+    CHECK(ClothEditReal(pressure->editor->min, -100.0));
+    CHECK(ClothEditReal(pressure->editor->max, 100.0));
+    CHECK(ClothEditReal(pressure->editor->sliderMin, -10.0));
+    CHECK(ClothEditReal(pressure->editor->sliderMax, 10.0));
+
+    // Min만 있는 칸과 두 조건을 잇는 식이다.
+    const FieldSchema* cull = ClothEditField(fields, "selfCollisionSphereRadiusCullMultiplier");
+    REQUIRE(cull != nullptr && cull->editor != nullptr);
+    CHECK(ClothEditReal(cull->editor->min, 1.0));
+    CHECK(cull->editor->max.kind == EditNumber::Kind::None);
+    CHECK(cull->editor->sliderMin.kind == EditNumber::Kind::None);
+    CHECK(ClothEditText(cull->editor->enableIf.text) ==
+          StringView("!useSelfCollisions && useSelfCollisionSpheres"));
+    const FieldSchema* fictitious = ClothEditField(fields, "fictitiousAngularScale");
+    REQUIRE(fictitious != nullptr && fictitious->editor != nullptr);
+    CHECK(ClothEditText(fictitious->editor->enableIf.text) ==
+          StringView("fictitiousForcesModel != ClothFictitiousForces::None"));
+    const FieldSchema* edge = ClothEditField(fields, "edgeStiffnessWeighted");
+    REQUIRE(edge != nullptr);
+    CHECK(ClothEditText(edge->displayName) == StringView("Edge Stiffness"));
+
+    // UE UPROPERTY() 칸은 편집 칸이 아니다.
+    const char* hidden[] = {"minPerParticleMass", "volumeStiffness", "shapeTargetStiffness",
+                            "useTetrahedralConstraints", "useThinShellVolumeConstraints"};
+    for (const char* name : hidden) {
+        const FieldSchema* field = ClothEditField(fields, name);
+        REQUIRE(field != nullptr);
+        CHECK(field->editor == nullptr || field->editor->exposure == EditExposure::None);
+    }
+
+    const Span<const FieldSchema> shared = GeneratedType<ClothSharedConfig>::Schema().fields;
+    const char* sharedHidden[] = {"useLocalSpaceSimulation", "useXpbdConstraints"};
+    for (const char* name : sharedHidden) {
+        const FieldSchema* field = ClothEditField(shared, name);
+        REQUIRE(field != nullptr);
+        CHECK(field->editor == nullptr || field->editor->exposure == EditExposure::None);
+    }
+
+    const FieldSchema* iterations = ClothEditField(shared, "iterationCount");
+    REQUIRE(iterations != nullptr && iterations->editor != nullptr);
+    const FieldEditorMeta& iterationMeta = *iterations->editor;
+    CHECK(iterationMeta.min.kind == EditNumber::Kind::Int && iterationMeta.min.integer == 1);
+    CHECK(iterationMeta.max.kind == EditNumber::Kind::Int && iterationMeta.max.integer == 100);
+    CHECK(iterationMeta.sliderMin.kind == EditNumber::Kind::Int &&
+          iterationMeta.sliderMin.integer == 1);
+    CHECK(iterationMeta.sliderMax.kind == EditNumber::Kind::Int &&
+          iterationMeta.sliderMax.integer == 10);
+    CHECK(ClothEditText(iterationMeta.category) == StringView("Simulation"));
+
+    // 나머지 범주 이름이다(15.2절 — UE 범주 그대로).
+    struct CategoryCase {
+        const char* field;
+        const char* category;
+    };
+    const CategoryCase categories[] = {{"edgeStiffnessWeighted", "Material Properties"},
+                                       {"collisionThickness", "Collision Properties"},
+                                       {"animDriveStiffness", "Animation Properties"},
+                                       {"dampingCoefficient", "Environmental Properties"}};
+    for (const CategoryCase& entry : categories) {
+        const FieldSchema* field = ClothEditField(fields, entry.field);
+        REQUIRE(field != nullptr && field->editor != nullptr);
+        CHECK(ClothEditText(field->editor->category) == StringView(entry.category));
+    }
+
+    const Span<const FieldSchema> weighted = GeneratedType<ClothWeightedValue>::Schema().fields;
+    const FieldSchema* low = ClothEditField(weighted, "low");
+    const FieldSchema* high = ClothEditField(weighted, "high");
+    REQUIRE(low != nullptr && high != nullptr);
+    CHECK(ClothEditText(low->displayName) == StringView("Low Weight"));
+    CHECK(ClothEditText(high->displayName) == StringView("High Weight"));
+    // 기본값은 UE FChaosClothWeightedValue(Low 0, High 1)와 같다.
+    CHECK(ClothWeightedValue{}.low == 0.0f && ClothWeightedValue{}.high == 1.0f);
+}
+
+// 공유 설정 편집 시험의 경로를 만든다(메시 타입 스키마로).
+bool ClothSharedPath(ClothMeshRig& rig, StringView text, PropertyPathBuffer& out) {
+    auto meshType = rig.env.types.Acquire(GeneratedType<SkeletalMesh>::Id());
+    return meshType && ParsePropertyPath(meshType.Value(), text, out).IsOk();
+}
+
+// 천 index의 공유 설정이다.
+ClothSharedConfig ClothSharedOf(ClothMeshRig& rig, usize index) {
+    ClothSharedConfig value{};
+    CHECK(asset_test::WithBorrow<SkeletalMesh>(*rig.env.source, rig.handle,
+                                               [&](SkeletalMesh& mesh) noexcept {
+                                                   value = mesh.clothing[index].sharedConfig;
+                                                   return true;
+                                               }));
+    return value;
+}
+
+// 천마다 iterationCount를 values로 둔다(편집 밖 — 미리 어긋난 메시).
+void ClothSharedDiverge(ClothMeshRig& rig, Span<const int32> values) {
+    CHECK(asset_test::WithBorrow<SkeletalMesh>(
+        *rig.env.source, rig.handle, [&](SkeletalMesh& mesh) noexcept {
+            for (usize index = 0; index < values.Size(); ++index) {
+                mesh.clothing[index].sharedConfig.iterationCount = values[index];
+            }
+
+            return true;
+        }));
+}
+
+// 쓰기 콜백 문맥이다: mutate가 메시를 고친다(거짓이면 쓰기 실패).
+struct ClothSharedWrite {
+    ClothMeshRig& rig;
+    bool (*mutate)(ClothSharedWrite& write, SkeletalMesh& mesh) noexcept = nullptr;
+    usize index = 0;
+    int32 value = 0;
+};
+
+EditWrite ClothSharedWriteCall(void* user, ObjectHandle, uint32) noexcept {
+    auto& write = *static_cast<ClothSharedWrite*>(user);
+    const bool done = asset_test::WithBorrow<SkeletalMesh>(
+        *write.rig.env.source, write.rig.handle,
+        [&](SkeletalMesh& mesh) noexcept { return write.mutate(write, mesh); });
+    return done ? EditWrite{EditWriteState::Written, true, ErrorCode::None}
+                : EditWrite{EditWriteState::NotWritten, false, ErrorCode::InvalidArgument};
+}
+
+// 항목 하나(path, kind)를 write로 편집한다.
+Result<EditOutcome> ClothSharedEditOne(ClothMeshRig& rig, StringView text, EditChangeKind kind,
+                                       ClothSharedWrite& write) {
+    PropertyPathBuffer path;
+    Result<EditOutcome> result = Result<EditOutcome>::Failure(ErrorCode::InvalidArgument);
+    if (ClothSharedPath(rig, text, path)) {
+        const EditItem items[] = {{path.View(), kind}};
+        const ObjectHandle objects[] = {rig.handle};
+        ObjectRegistry& registry = *rig.env.source;
+        result = EditObjects(registry, registry.OwnerAccess(), {objects, items, EditOrigin::Tool},
+                             &ClothSharedWriteCall, &write);
+    }
+
+    return result;
+}
+
+// 정수 칸 하나를 EditField로 쓴다.
+EditOutcome ClothSharedEditField(ClothMeshRig& rig, StringView text, int64 value) {
+    EditOutcome outcome;
+    PropertyPathBuffer path;
+    const bool parsed = ClothSharedPath(rig, text, path);
+    CHECK(parsed);
+    if (parsed) {
+        ObjectRegistry& registry = *rig.env.source;
+        FieldValue number(rig.env.allocator);
+        number.kind = ValueKind::Int32;
+        number.signedInteger = value;
+        const ObjectHandle targets[] = {rig.handle};
+        auto edited = EditField(registry, registry.OwnerAccess(), targets, path.View(), number,
+                                EditChangeKind::Committed, EditOrigin::User);
+        CHECK(edited);
+        if (edited) {
+            outcome = edited.Value();
+        }
+    }
+
+    return outcome;
+}
+
+// 한 천의 공유 설정을 편집하면 모든 천에 퍼진다(15.3절 CX9b — UE PropagateSharedConfigs).
+TEST(SkeletalMeshClothing_SharedConfigEditPropagates) {
+    ClothMeshRig rig;
+    REQUIRE(rig.Make(0x5e9, PackageKind::Editor, 3));
+    const EditOutcome first =
+        ClothSharedEditField(rig, StringView("clothing[1].sharedConfig.iterationCount"), 4);
+    CHECK(first.written == 1);
+    for (usize index = 0; index < 3; ++index) {
+        CHECK(ClothSharedOf(rig, index).iterationCount == 4);
+    }
+
+    // 천 설정(config)은 천마다 다르므로 퍼뜨리지 않는다.
+    ObjectRegistry& registry = *rig.env.source;
+    PropertyPathBuffer configPath;
+    REQUIRE(ClothSharedPath(rig, StringView("clothing[0].config.collisionThickness"), configPath));
+    FieldValue thickness(rig.env.allocator);
+    thickness.kind = ValueKind::Float32;
+    thickness.float32 = 3.0f;
+    const ObjectHandle targets[] = {rig.handle};
+    auto configEdit = EditField(registry, registry.OwnerAccess(), targets, configPath.View(),
+                                thickness, EditChangeKind::Committed, EditOrigin::User);
+    REQUIRE(configEdit);
+    CHECK(configEdit.Value().written == 1);
+    CHECK(asset_test::WithBorrow<SkeletalMesh>(
+        registry, rig.handle, [&](SkeletalMesh& mesh) noexcept {
+            CHECK(mesh.clothing[0].config.collisionThickness == 3.0f);
+            CHECK(mesh.clothing[1].config.collisionThickness == ClothConfig{}.collisionThickness);
+            CHECK(mesh.clothing[2].config.collisionThickness == ClothConfig{}.collisionThickness);
+            CHECK(ValidateSkeletalMeshClothing(mesh));
+            return true;
+        }));
+}
+
+// 천이 하나면 퍼뜨릴 곳이 없다(편집만 된다).
+TEST(SkeletalMeshClothing_SharedConfigEditSingleCloth) {
+    ClothMeshRig rig;
+    REQUIRE(rig.Make(0x5ea, PackageKind::Editor, 1));
+    const EditOutcome edited =
+        ClothSharedEditField(rig, StringView("clothing[0].sharedConfig.subdivisionCount"), 3);
+    CHECK(edited.written == 1);
+    CHECK(asset_test::WithBorrow<SkeletalMesh>(
+        *rig.env.source, rig.handle, [&](SkeletalMesh& mesh) noexcept {
+            CHECK(mesh.clothing.Size() == 1);
+            CHECK(mesh.clothing[0].sharedConfig.subdivisionCount == 3);
+            return true;
+        }));
+}
+
+// 원소 추가(끝·0번 넣기 — 컨테이너 명령의 clothing 경로)는 새 천이 기존 공유 설정을 받는다(UE는
+// 다른 천의 값을 가져온다 — 0번에 넣어도 기존 값이 이긴다).
+TEST(SkeletalMeshClothing_SharedConfigAddKeepsExisting) {
+    ClothMeshRig rig;
+    REQUIRE(rig.Make(0x5eb, PackageKind::Editor, 3));
+    REQUIRE(ClothSharedEditField(rig, StringView("clothing[0].sharedConfig.iterationCount"), 6)
+                .written == 1);
+    ClothSharedWrite append{rig};
+    append.mutate = [](ClothSharedWrite& write, SkeletalMesh& mesh) noexcept {
+        return write.rig.env.source
+            ->AddElement(write.rig.env.source->OwnerAccess(), write.rig.handle, mesh.clothing)
+            .IsOk();
+    };
+    auto appended =
+        ClothSharedEditOne(rig, StringView("clothing"), EditChangeKind::ElementAdded, append);
+    REQUIRE(appended);
+    CHECK(appended.Value().written == 1);
+    ClothSharedWrite insert{rig};
+    insert.mutate = [](ClothSharedWrite& write, SkeletalMesh& mesh) noexcept {
+        return write.rig.env.source
+            ->InsertElementAt(write.rig.env.source->OwnerAccess(), write.rig.handle, mesh.clothing,
+                              0)
+            .IsOk();
+    };
+    auto inserted =
+        ClothSharedEditOne(rig, StringView("clothing"), EditChangeKind::ElementAdded, insert);
+    REQUIRE(inserted);
+    CHECK(inserted.Value().written == 1);
+    for (usize index = 0; index < 5; ++index) {
+        CHECK(ClothSharedOf(rig, index).iterationCount == 6);
+    }
+}
+
+// asset-set 모양(clothing 경로 + Committed, 쓰기가 천 1의 값을 바꿈)과 원소 대입(clothing[1])은
+// 바뀐 천의 값이 퍼진다(첫 천이 이기지 않는다).
+TEST(SkeletalMeshClothing_SharedConfigWholeWritesTakeChanged) {
+    ClothMeshRig rig;
+    REQUIRE(rig.Make(0x5ec, PackageKind::Editor, 3));
+    ClothSharedWrite subdivide{rig};
+    subdivide.index = 1;
+    subdivide.value = 3;
+    subdivide.mutate = [](ClothSharedWrite& write, SkeletalMesh& mesh) noexcept {
+        mesh.clothing[write.index].sharedConfig.subdivisionCount = write.value;
+        return true;
+    };
+    auto whole =
+        ClothSharedEditOne(rig, StringView("clothing"), EditChangeKind::Committed, subdivide);
+    REQUIRE(whole);
+    for (usize index = 0; index < 3; ++index) {
+        CHECK(ClothSharedOf(rig, index).subdivisionCount == 3);
+    }
+
+    // 원소 대입: 천 2의 공유·천 설정을 함께 바꾼다(천 설정은 그 천만).
+    ClothSharedWrite element{rig};
+    element.index = 2;
+    element.value = 7;
+    element.mutate = [](ClothSharedWrite& write, SkeletalMesh& mesh) noexcept {
+        mesh.clothing[write.index].sharedConfig.iterationCount = write.value;
+        mesh.clothing[write.index].config.collisionThickness = 2.0f;
+        return true;
+    };
+    auto assigned =
+        ClothSharedEditOne(rig, StringView("clothing[2]"), EditChangeKind::Committed, element);
+    REQUIRE(assigned);
+    CHECK(asset_test::WithBorrow<SkeletalMesh>(
+        *rig.env.source, rig.handle, [&](SkeletalMesh& mesh) noexcept {
+            for (usize index = 0; index < 3; ++index) {
+                CHECK(mesh.clothing[index].sharedConfig.iterationCount == 7);
+                CHECK(mesh.clothing[index].sharedConfig.subdivisionCount == 3);
+            }
+
+            CHECK(mesh.clothing[2].config.collisionThickness == 2.0f);
+            CHECK(mesh.clothing[0].config.collisionThickness == ClothConfig{}.collisionThickness);
+            return true;
+        }));
+}
+
+// 항목 둘(천 1의 iterationCount, 천 2의 subdivisionCount)이 둘 다 남는다(앞 항목의 hook이 뒤
+// 항목의 쓰기를 지우지 않는다).
+TEST(SkeletalMeshClothing_SharedConfigMultiItem) {
+    ClothMeshRig rig;
+    REQUIRE(rig.Make(0x5ed, PackageKind::Editor, 3));
+    PropertyPathBuffer iterationPath;
+    PropertyPathBuffer subdivisionPath;
+    REQUIRE(
+        ClothSharedPath(rig, StringView("clothing[1].sharedConfig.iterationCount"), iterationPath));
+    REQUIRE(ClothSharedPath(rig, StringView("clothing[2].sharedConfig.subdivisionCount"),
+                            subdivisionPath));
+    ClothSharedWrite both{rig};
+    both.mutate = [](ClothSharedWrite&, SkeletalMesh& mesh) noexcept {
+        mesh.clothing[1].sharedConfig.iterationCount = 5;
+        mesh.clothing[2].sharedConfig.subdivisionCount = 4;
+        return true;
+    };
+    const EditItem items[] = {{iterationPath.View(), EditChangeKind::Committed},
+                              {subdivisionPath.View(), EditChangeKind::Committed}};
+    const ObjectHandle objects[] = {rig.handle};
+    ObjectRegistry& registry = *rig.env.source;
+    auto edited = EditObjects(registry, registry.OwnerAccess(), {objects, items, EditOrigin::User},
+                              &ClothSharedWriteCall, &both);
+    REQUIRE(edited);
+    CHECK(edited.Value().written == 1);
+    for (usize index = 0; index < 3; ++index) {
+        const ClothSharedConfig shared = ClothSharedOf(rig, index);
+        CHECK(shared.iterationCount == 5);
+        CHECK(shared.subdivisionCount == 4);
+    }
+}
+
+// 반복 수 연동이다(UE UChaosClothSharedSimConfig::PostEditChangeChainProperty).
+TEST(SkeletalMeshClothing_SharedConfigIterationLink) {
+    ClothMeshRig rig;
+    REQUIRE(rig.Make(0x5ee, PackageKind::Editor, 2));
+    const int32 initialMax = ClothSharedOf(rig, 0).maxIterationCount;
+    CHECK(ClothSharedEditField(rig, StringView("clothing[1].sharedConfig.iterationCount"),
+                               initialMax + 5)
+              .written == 1);
+    for (usize index = 0; index < 2; ++index) {
+        CHECK(ClothSharedOf(rig, index).iterationCount == initialMax + 5);
+        CHECK(ClothSharedOf(rig, index).maxIterationCount == initialMax + 5);
+    }
+
+    CHECK(ClothSharedEditField(rig, StringView("clothing[0].sharedConfig.maxIterationCount"), 3)
+              .written == 1);
+    for (usize index = 0; index < 2; ++index) {
+        CHECK(ClothSharedOf(rig, index).iterationCount == 3);
+        CHECK(ClothSharedOf(rig, index).maxIterationCount == 3);
+    }
+
+    // 작은 iterationCount는 maxIterationCount를 줄이지 않는다.
+    CHECK(ClothSharedEditField(rig, StringView("clothing[0].sharedConfig.iterationCount"), 2)
+              .written == 1);
+    CHECK(ClothSharedOf(rig, 1).iterationCount == 2);
+    CHECK(ClothSharedOf(rig, 1).maxIterationCount == 3);
+}
+
+// 미리 어긋난 메시에서 취소된 편집(Interactive Cancel — clothing은 강한 참조를 담아 Interactive
+// 편집을 시작할 수 없으므로 hook을 직접 부른다)은 퍼뜨리지 않는다. 쓰지 않은 편집도 어긋난 값을
+// 그대로 둔다.
+TEST(SkeletalMeshClothing_SharedConfigCancelAndNotWritten) {
+    ClothMeshRig rig;
+    REQUIRE(rig.Make(0x5ef, PackageKind::Editor, 3));
+    const int32 diverged[] = {2, 3, 4};
+    ClothSharedDiverge(rig, diverged);
+    PropertyPathBuffer path;
+    REQUIRE(ClothSharedPath(rig, StringView("clothing[1].sharedConfig.iterationCount"), path));
+    EditChange change;
+    change.object = rig.handle;
+    change.path = path.View();
+    change.memberField = change.path.steps[0].fieldId;
+    change.kind = EditChangeKind::Interactive;
+    change.write = EditWriteState::Written;
+    change.cancelled = true;
+    CHECK(asset_test::WithBorrow<SkeletalMesh>(
+        *rig.env.source, rig.handle, [&](SkeletalMesh& mesh) noexcept {
+            const bool before = mesh.BeforeEdit(change).IsOk();
+            mesh.AfterEdit(change);
+            return before;
+        }));
+    for (usize index = 0; index < 3; ++index) {
+        CHECK(ClothSharedOf(rig, index).iterationCount == diverged[index]);
+    }
+
+    ClothSharedWrite refuse{rig};
+    refuse.mutate = [](ClothSharedWrite&, SkeletalMesh&) noexcept { return false; };
+    auto refused = ClothSharedEditOne(rig, StringView("clothing[1].sharedConfig.iterationCount"),
+                                      EditChangeKind::Committed, refuse);
+    REQUIRE(refused);
+    CHECK(refused.Value().failed == 1);
+    for (usize index = 0; index < 3; ++index) {
+        CHECK(ClothSharedOf(rig, index).iterationCount == diverged[index]);
+    }
+}
+
+// 기록 관찰자는 객체마다 최상위 필드 clothing 하나만 받는다(동반 필드 없음 — Transaction이 그
+// 필드 하나로 모든 천을 되돌린다).
+struct ClothSharedRecorder final : EditObserver {
+    uint32 afterCount = 0;
+    usize companions = 0;
+    usize items = 0;
+    Guid firstField{};
+
+    void OnBeforeEdit(const EditBatch&) noexcept override {
+    }
+
+    void OnAfterEdit(const EditBatch& batch) noexcept override {
+        ++afterCount;
+        companions += batch.companions.Size();
+        items += batch.items.Size();
+        if (!batch.items.IsEmpty() && !batch.items[0].path.steps.IsEmpty()) {
+            firstField = batch.items[0].path.steps[0].fieldId;
+        }
+    }
+
+    void OnEditCancelled(const EditBatch&) noexcept override {
+    }
+};
+
+TEST(SkeletalMeshClothing_SharedConfigRecordsClothingOnly) {
+    ClothMeshRig rig;
+    REQUIRE(rig.Make(0x5f0, PackageKind::Editor, 3));
+    ObjectRegistry& registry = *rig.env.source;
+    EditObservers observers(rig.env.allocator);
+    ClothSharedRecorder recorder;
+    REQUIRE(observers.Add(recorder));
+    registry.SetEditObservers(&observers);
+    const EditOutcome edited =
+        ClothSharedEditField(rig, StringView("clothing[2].sharedConfig.subdivisionCount"), 2);
+    registry.SetEditObservers(nullptr);
+    CHECK(edited.written == 1);
+    CHECK(recorder.afterCount == 1 && recorder.items == 1 && recorder.companions == 0);
+    PropertyPathBuffer clothingPath;
+    REQUIRE(ClothSharedPath(rig, StringView("clothing"), clothingPath));
+    CHECK(recorder.firstField == clothingPath.View().steps[0].fieldId);
+    CHECK(ClothSharedOf(rig, 0).subdivisionCount == 2);
+}
+
+// hook의 멤버 표가 ClothSharedConfig의 모든 칸이다(칸을 더하면 hook 표도 고친다 — 15.3절).
+TEST(SkeletalMeshClothing_SharedConfigMembersCovered) {
+    CHECK(GeneratedType<ClothSharedConfig>::Schema().fields.Size() == 5);
+}
+
+#endif
 
 } // namespace skeletal_mesh_clothing_tests_file
