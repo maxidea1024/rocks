@@ -388,7 +388,7 @@ Result<void> DecodeTexturePlatformMip(Allocator& allocator, const TexturePlatfor
 
     auto format = graphics::PixelFormatFromNumber(data.pixelFormat);
     if (!format) {
-        return Result<void>::Failure(ErrorCode::NotSupported);
+        return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
     const usize count = static_cast<usize>(sizeX) * sizeY * slices;
@@ -450,7 +450,7 @@ Result<void> DecodeTexturePlatformMip(Allocator& allocator, const TexturePlatfor
 
         srgb = srgb || block.srgb;
     } else {
-        return Result<void>::Failure(ErrorCode::NotSupported);
+        return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
     texture_linear_decode::Finish(data, srgb, out);

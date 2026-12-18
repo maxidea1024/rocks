@@ -1,5 +1,6 @@
 #include "ExtractState.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
 #include <Core/Math/MathUtility.h>
 #include <Material/EngineMaterialIds.h>
@@ -14,7 +15,7 @@ namespace extract_assemble {
 
 namespace {
 
-constexpr uint32 NoMesh = 0xFFFFFFFFu;
+constexpr uint32 NoMesh = NumericLimits<uint32>::Max();
 
 Vec3 ToFloat(const Vec3d& value) noexcept {
     return Vec3(static_cast<float>(value.x), static_cast<float>(value.y),
@@ -36,8 +37,10 @@ Vec3d OriginOf(const ExtractState& state) noexcept {
         return Vec3d(0.0, 0.0, 0.0);
     }
 
-    Vec3d low(math::Infinity<double>(), math::Infinity<double>(), math::Infinity<double>());
-    Vec3d high(-math::Infinity<double>(), -math::Infinity<double>(), -math::Infinity<double>());
+    Vec3d low(NumericLimits<double>::Max(), NumericLimits<double>::Max(),
+              NumericLimits<double>::Max());
+    Vec3d high(-NumericLimits<double>::Max(), -NumericLimits<double>::Max(),
+               -NumericLimits<double>::Max());
     for (const InstanceRecord& instance : state.instances) {
         const MeshComponent& component = state.meshComponents[instance.component];
         const MeshBuildBounds& bounds = state.meshes[component.mesh].lods[instance.lod].bounds;
@@ -136,7 +139,7 @@ Result<void> FillMesh(const MeshAsset& asset, uint32 lod, BakeMesh& out) noexcep
 // 키 순서 정렬이다(광원·볼륨·portal — 같은 키는 없다).
 template <class T, class KeyOf>
 void SortByKey(Array<T>& values, KeyOf keyOf) noexcept {
-    Sort(values.View(), [&](const T& left, const T& right) noexcept {
+    algo::Sort(values.View(), [&](const T& left, const T& right) noexcept {
         return LightBakeKeyLess(keyOf(left), keyOf(right));
     });
 }
@@ -156,7 +159,7 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
         order[index] = index;
     }
 
-    Sort(order.View(), [&](uint32 left, uint32 right) noexcept {
+    algo::Sort(order.View(), [&](uint32 left, uint32 right) noexcept {
         return InstanceLess(state.instances[left], state.instances[right]);
     });
     for (usize index = 1; index < order.Size(); ++index) {
@@ -214,7 +217,7 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
 
     // usedLods 원소는 (메시 번호, LOD)를 lodBase로 펼친 자리다.
     auto meshOfSlot = [&](uint32 slot) noexcept { return slotMesh[slot]; };
-    Sort(usedLods.View(), [&](uint32 left, uint32 right) noexcept {
+    algo::Sort(usedLods.View(), [&](uint32 left, uint32 right) noexcept {
         const uint32 leftMesh = meshOfSlot(left);
         const uint32 rightMesh = meshOfSlot(right);
         if (leftMesh != rightMesh) {
@@ -253,7 +256,7 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
         }
     }
 
-    Sort(materials.View(), AssetLess);
+    algo::Sort(materials.View(), AssetLess);
     for (usize index = 0; index < materials.Size(); ++index) {
         if (index == 0 || !(materials[index] == materials[index - 1])) {
             if (auto pushed = scene.materialCombos.TryPushBack(BakeMaterialCombo{materials[index]});
@@ -265,7 +268,7 @@ Result<void> AssembleInstances(ExtractState& state, BakeExtractResult& out) noex
 
     const Span<const BakeMaterialCombo> combos = scene.materialCombos.View();
     auto comboOf = [&](const AssetId& material) noexcept {
-        return static_cast<uint32>(LowerBound(
+        return static_cast<uint32>(algo::LowerBound(
             combos, material, [](const BakeMaterialCombo& combo, const AssetId& key) noexcept {
                 return AssetLess(combo.material, key);
             }));
@@ -411,7 +414,7 @@ bool DiagnosticLess(const PendingDiagnostic& left, const PendingDiagnostic& righ
 
 // 진단을 정렬해 EntityRef로 바꾸고 상태를 정한다.
 Result<void> AssembleDiagnostics(ExtractState& state, BakeExtractResult& out) noexcept {
-    Sort(state.diagnostics.View(), DiagnosticLess);
+    algo::Sort(state.diagnostics.View(), DiagnosticLess);
     if (auto reserved = out.diagnostics.TryReserve(state.diagnostics.Size()); !reserved) {
         return reserved;
     }

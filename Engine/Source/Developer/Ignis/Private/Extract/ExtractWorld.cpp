@@ -1,21 +1,36 @@
 #include "ExtractState.h"
 
 #include <StaticLightingWorld/ComponentLightBakeKey.h>
+#include <Terrain/Components/TerrainComponent.generated.h>
+#include <Terrain/Components/TerrainComponent.h>
+#include <World/Actor.generated.h>
 #include <World/Actor.h>
+#include <World/Level.generated.h>
+#include <World/Level.h>
+#include <World/LightBake/LightBakeImportanceVolumeComponent.generated.h>
 #include <World/LightBake/LightBakeImportanceVolumeComponent.h>
+#include <World/LightBake/LightBakePortalComponent.generated.h>
 #include <World/LightBake/LightBakePortalComponent.h>
 #include <World/LightBake/LightBakeVolumeShape.h>
+#include <World/LightBake/VolumeLightmapDensityVolumeComponent.generated.h>
 #include <World/LightBake/VolumeLightmapDensityVolumeComponent.h>
-#include <World/Level.h>
+#include <World/Lights/DirectionalLightComponent.generated.h>
 #include <World/Lights/DirectionalLightComponent.h>
+#include <World/Lights/LightComponent.generated.h>
 #include <World/Lights/LightUnits.h>
+#include <World/Lights/PointLightComponent.generated.h>
 #include <World/Lights/PointLightComponent.h>
+#include <World/Lights/RectLightComponent.generated.h>
 #include <World/Lights/RectLightComponent.h>
+#include <World/Lights/SkyLightComponent.generated.h>
 #include <World/Lights/SkyLightComponent.h>
+#include <World/Lights/SpotLightComponent.generated.h>
 #include <World/Lights/SpotLightComponent.h>
-#include <Terrain/Components/TerrainComponent.h>
+#include <World/SceneComponent.generated.h>
 #include <World/World.h>
+#include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
+#include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
 
 // World 순회다(Docs/Design/Ignis 14.8.4절 "순회"·"메시 인스턴스" 1항·"광원"·"하늘"·"볼륨·portal").

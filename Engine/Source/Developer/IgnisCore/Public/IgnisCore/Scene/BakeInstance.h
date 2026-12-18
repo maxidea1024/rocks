@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <IgnisCore/Scene/BakeTransform.h>
 #include <StaticLighting/LightBakeKey.h>
@@ -7,7 +8,7 @@
 namespace rocks {
 
 // 라이트맵을 받지 않는 인스턴스의 allocation 값이다.
-inline constexpr uint32 BakeNoAllocation = 0xFFFFFFFFu;
+inline constexpr uint32 BakeNoAllocation = NumericLimits<uint32>::Max();
 
 // 인스턴스 플래그 bit다(Docs/Design/Ignis 14.8.3절 — UE GPU Lightmass와 같은 조합, Scene.cpp:727,
 // 943).

@@ -1,7 +1,9 @@
 #include "ExtractState.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
+#include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
+#include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <Mesh/StaticMesh/StaticMeshLightmapRestrictions.h>
 #include <MeshTools/LightmapUvCheck.h>

@@ -2,12 +2,15 @@
 
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetRuntime/OutermostPackage.h>
+#include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
 #include <Core/Math/Float16.h>
 #include <Core/Math/MathUtility.h>
 #include <Object/ObjectRegistry.h>
 #include <Task/ParallelFor.h>
+#include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
+#include <Texture/TextureLightProfile.generated.h>
 #include <Texture/TextureLightProfile.h>
 #include <Texture/TextureSource.h>
 #include <TextureTools/TextureBuild.h>
@@ -60,6 +63,9 @@ struct TextureJob {
     // 하늘 cube인지(거짓이면 lights의 IES)다.
     bool sky = false;
     Array<uint32> lights;
+    // 텍스처 값이 필요한지다(하늘, 또는 IES 테이블을 쓰는 국소 광원이 있을 때). 거짓이면 IES
+    // 에셋 밝기만 읽는다(Directional — 빌드·풀기 없음).
+    bool needsTexels = false;
     AssetId asset;
     // 쿠킹 데이터를 풀었는지(IGN023)와 쓸 수 없는지(IGN030 — cause는 원인 진단 코드)다.
     bool cooked = false;
@@ -174,10 +180,13 @@ Result<void> ReadBuildInput(ExtractState& state, ObjectHandle texture, const Pac
     }
 
     // 합성 참조 패키지는 Hard·EditorOnly 닫힘째 열려 있다(EditorPackageSet). Open은 열린 것을
-    // 그대로 준다.
-    const Package* compositePackage = nullptr;
+    // 그대로 준다. Package 포인터는 Borrow 수명 안에서만 쓴다.
     if (prepared.settings.compositeMode != TextureCompositeMode::Disabled) {
         auto packageId = OutermostPackageId(registry, access, prepared.composite);
+        if (!packageId && IsHardFailure(packageId.Error())) {
+            return Result<void>::Failure(packageId.Error());
+        }
+
         auto opened = packageId && !packageId.Value().IsNull()
                           ? state.packages.Open(packageId.Value())
                           : Result<ObjectHandle>::Failure(ErrorCode::NotFound);
@@ -191,25 +200,31 @@ Result<void> ReadBuildInput(ExtractState& state, ObjectHandle texture, const Pac
         }
 
         if (auto described = DescribeTextureComposite(registry, access, prepared); !described) {
+            if (IsHardFailure(described.Error())) {
+                return described;
+            }
+
             Fail(job, prepared.failureCode);
             return Result<void>::Success();
         }
 
         auto resolved = registry.Resolve<Package>(access, opened.Value());
-        if (resolved) {
-            if (auto value = resolved.Value().Get(); value) {
-                compositePackage = value.Value();
+        if (!resolved) {
+            if (IsHardFailure(resolved.Error())) {
+                return Result<void>::Failure(resolved.Error());
             }
-        }
 
-        if (compositePackage == nullptr) {
             Fail(job, AssetDiagnosticCode::MissingDependency);
             return Result<void>::Success();
         }
-    }
 
-    if (prepared.settings.compositeMode != TextureCompositeMode::Disabled) {
-        auto read = compositePackage->BulkBytes(prepared.compositeBulk);
+        auto compositePackage = resolved.Value().Get();
+        if (!compositePackage) {
+            Fail(job, AssetDiagnosticCode::MissingDependency);
+            return Result<void>::Success();
+        }
+
+        auto read = compositePackage.Value()->BulkBytes(prepared.compositeBulk);
         if (!read) {
             if (IsHardFailure(read.Error())) {
                 return Result<void>::Failure(read.Error());
@@ -242,6 +257,18 @@ Result<void> ReadBuildInput(ExtractState& state, ObjectHandle texture, const Pac
     return job.bytes.TryAppend(read.Value());
 }
 
+// 원본이 있으면 빌드 입력을, 없으면 쿠킹 첫 mip을 job에 복사한다(게임 스레드).
+Result<void> ReadTexture(ExtractState& state, ObjectHandle object, const Texture& texture,
+                         const Package& package, TextureJob& job) noexcept {
+    const TextureSource& source = texture.source;
+    if (source.format != TextureSourceFormat::Invalid && !source.bulk.IsEmpty() &&
+        source.bulk.rawBytes != 0) {
+        return ReadBuildInput(state, object, package, source, job);
+    }
+
+    return ReadCooked(texture, package, job);
+}
+
 // 텍스처 패키지 하나를 열어 job을 채운다(게임 스레드). 열 수 없거나 타입이 다르면 job.failed다.
 Result<void> LoadTexture(ExtractState& state, TextureJob& job) noexcept {
     ObjectRegistry& registry = state.packages.Registry();
@@ -264,35 +291,49 @@ Result<void> LoadTexture(ExtractState& state, TextureJob& job) noexcept {
     }
 
     auto packageValue = package.Value().Get();
-    // 대표 객체 형: 하늘 TextureCube, IES TextureLightProfile(UE 칸 형).
-    const Texture* texture = nullptr;
-    if (job.sky) {
-        if (auto cube = registry.Resolve<TextureCube>(access, representative.Value()); cube) {
-            if (auto value = cube.Value().Get(); value) {
-                texture = value.Value();
-            }
-        }
-    } else if (auto profile = registry.Resolve<TextureLightProfile>(access, representative.Value());
-               profile) {
-        if (auto value = profile.Value().Get(); value) {
-            texture = value.Value();
-            job.brightness.brightness = value.Value()->brightness;
-            job.brightness.textureMultiplier = value.Value()->textureMultiplier;
-        }
-    }
-
-    if (texture == nullptr || !packageValue) {
+    if (!packageValue) {
         Fail(job);
         return Result<void>::Success();
     }
 
-    const TextureSource& source = texture->source;
-    if (source.format != TextureSourceFormat::Invalid && !source.bulk.IsEmpty() &&
-        source.bulk.rawBytes != 0) {
-        return ReadBuildInput(state, representative.Value(), *packageValue.Value(), source, job);
+    // 대표 객체 형: 하늘 TextureCube, IES TextureLightProfile(UE 칸 형). 텍스처 포인터는 그
+    // Borrow 수명 안에서만 쓴다.
+    if (job.sky) {
+        auto cube = registry.Resolve<TextureCube>(access, representative.Value());
+        if (!cube) {
+            Fail(job);
+            return Result<void>::Success();
+        }
+
+        auto value = cube.Value().Get();
+        if (!value) {
+            Fail(job);
+            return Result<void>::Success();
+        }
+
+        return ReadTexture(state, representative.Value(), *value.Value(), *packageValue.Value(),
+                           job);
     }
 
-    return ReadCooked(*texture, *packageValue.Value(), job);
+    auto profile = registry.Resolve<TextureLightProfile>(access, representative.Value());
+    if (!profile) {
+        Fail(job);
+        return Result<void>::Success();
+    }
+
+    auto value = profile.Value().Get();
+    if (!value) {
+        Fail(job);
+        return Result<void>::Success();
+    }
+
+    job.brightness.brightness = value.Value()->brightness;
+    job.brightness.textureMultiplier = value.Value()->textureMultiplier;
+    if (!job.needsTexels) {
+        return Result<void>::Success();
+    }
+
+    return ReadTexture(state, representative.Value(), *value.Value(), *packageValue.Value(), job);
 }
 
 // 면 texel 중심의 [−1, 1] 좌표에서 방향을 만든다(UE GetCubemapVector — D3D cube 배치).
@@ -444,19 +485,6 @@ Result<void> ResampleSky(Allocator& allocator, TextureJob& job, const SkyParams&
         return resized;
     }
 
-    // 32F 원본은 UE 렌더러처럼 배율로 줄였다 되돌린다(원본 최대 성분 기준 — cpp:2846, 2873–2889).
-    float scale = 1.0f;
-    if (job.float32) {
-        float maximum = 0.0f;
-        for (const LinearColor& texel : job.texels) {
-            maximum = math::Max(maximum,
-                                math::Max(NonNegative(texel.r),
-                                          math::Max(NonNegative(texel.g), NonNegative(texel.b))));
-        }
-
-        scale = maximum > SkyHalfMax ? SkyHalfMax / maximum : 1.0f;
-    }
-
     const SourceCube cube{job.texels.Data(), job.sizeX};
     const double radians = math::DegreesToRadians(static_cast<double>(params.angleDegrees));
     const double sine = math::Sin(radians);
@@ -480,10 +508,28 @@ Result<void> ResampleSky(Allocator& allocator, TextureJob& job, const SkyParams&
                 }
 
                 faces[(static_cast<usize>(face) * target + y) * target + x] =
-                    LinearColor(SkyChannel(color.r, scale), SkyChannel(color.g, scale),
-                                SkyChannel(color.b, scale), 1.0f);
+                    LinearColor(color.r, color.g, color.b, 1.0f);
             }
         }
+    }
+
+    // 32F 원본은 UE 렌더러처럼 배율로 줄였다 되돌린다. 배율은 다시 표본·하반구 섞기를 마친 FP32
+    // cube의 최대 성분으로 정한다(UE ComputeSpecifiedCubemapColorScale — 목표 해상도 cube).
+    float scale = 1.0f;
+    if (job.float32) {
+        float maximum = 0.0f;
+        for (const LinearColor& texel : faces) {
+            maximum = math::Max(maximum,
+                                math::Max(NonNegative(texel.r),
+                                          math::Max(NonNegative(texel.g), NonNegative(texel.b))));
+        }
+
+        scale = maximum > SkyHalfMax ? SkyHalfMax / maximum : 1.0f;
+    }
+
+    for (LinearColor& texel : faces) {
+        texel = LinearColor(SkyChannel(texel.r, scale), SkyChannel(texel.g, scale),
+                            SkyChannel(texel.b, scale), 1.0f);
     }
 
     job.texels = Move(faces);
@@ -608,6 +654,7 @@ Result<void> CollectJobs(ExtractState& state, Array<TextureJob>& jobs) noexcept 
     if (!state.skies.IsEmpty() && state.skies[0].usable) {
         TextureJob job(state.allocator);
         job.sky = true;
+        job.needsTexels = true;
         job.asset = state.skies[0].cubemap;
         if (!SkyWithinWorkingBytes(math::Max(state.skies[0].cubemapResolution, 1u))) {
             Fail(job);
@@ -645,6 +692,8 @@ Result<void> CollectJobs(ExtractState& state, Array<TextureJob>& jobs) noexcept 
         if (auto pushed = found->lights.TryPushBack(static_cast<uint32>(index)); !pushed) {
             return pushed;
         }
+
+        found->needsTexels = found->needsTexels || state.lights[index].iesTable;
     }
 
     for (TextureJob& job : jobs) {
@@ -672,7 +721,7 @@ Result<void> RunJobs(ExtractState& state, Array<TextureJob>& jobs) noexcept {
     }
 
     const auto run = [&](TextureJob& job) noexcept -> ErrorCode {
-        return job.failed ? ErrorCode::None : RunJob(state.allocator, job, sky);
+        return job.failed || !job.needsTexels ? ErrorCode::None : RunJob(state.allocator, job, sky);
     };
 
     if (state.scheduler == nullptr) {

@@ -8,6 +8,8 @@
 #include "IgnisTestScenes.h"
 
 #include <AssetDatabase/AssetDatabaseLock.h>
+#include <AssetRuntime/Package.generated.h>
+#include <AssetRuntime/Package.h>
 #include <Base/InitializerList.h>
 #include <Core/Math/Float16.h>
 #include <Core/Math/MathUtility.h>
@@ -29,20 +31,34 @@
 #include <Terrain/Components/TerrainComponent.h>
 #include <Terrain/TerrainModule.h>
 #include <TestSupport/Test.h>
+#include <Texture/Texture.generated.h>
+#include <Texture/Texture.h>
+#include <TextureTools/TextureBuild.h>
+#include <TextureTools/TextureBuildPrepare.h>
 #include <World/Actor.generated.h>
 #include <World/LightBake/LightBakeImportanceVolumeComponent.generated.h>
 #include <World/LightBake/LightBakeImportanceVolumeComponent.h>
+#include <World/Lights/Light.generated.h>
+#include <World/Lights/LightComponent.generated.h>
 #include <World/Lights/LightComponent.h>
+#include <World/Lights/LightComponentBase.generated.h>
+#include <World/Lights/LocalLightComponent.generated.h>
 #include <World/Lights/LocalLightComponent.h>
+#include <World/Lights/RectLightComponent.generated.h>
+#include <World/Lights/SkyLightComponent.generated.h>
 #include <World/Lights/SkyLightComponent.h>
+#include <World/Lights/SpotLightComponent.generated.h>
 #include <World/Lights/SpotLightComponent.h>
+#include <World/Primitives/BoxComponent.generated.h>
 #include <World/World.h>
+#include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/WorldIntegrationTypes.h>
 #include <stdio.h>
+#include <string.h>
 
 using namespace rocks;
 namespace bake_scene_extract_tests_file {
@@ -97,7 +113,14 @@ bool Near(float value, float expected, float tolerance = Tolerance) noexcept {
 }
 
 bool NearVector(const Vec3& value, float x, float y, float z) noexcept {
-    return Near(value.x, x) && Near(value.y, y) && Near(value.z, z);
+    const bool near = Near(value.x, x) && Near(value.y, y) && Near(value.z, z);
+    if (!near) {
+        printf("  vector (%g, %g, %g), expected (%g, %g, %g)\n", static_cast<double>(value.x),
+               static_cast<double>(value.y), static_cast<double>(value.z), static_cast<double>(x),
+               static_cast<double>(y), static_cast<double>(z));
+    }
+
+    return near;
 }
 
 bool HasFlag(const BakeInstance& instance, BakeInstanceFlags flag) noexcept {
@@ -1300,6 +1323,21 @@ Array<LinearColor> PositionCube(Allocator& allocator, uint32 size) noexcept {
     return texels;
 }
 
+// 면마다 바둑판인 cube다((x + y)가 짝수면 0, 홀수면 1). 상자 축소 한 번이면 모두 0.5다.
+Array<LinearColor> CheckerCube(Allocator& allocator, uint32 size) noexcept {
+    Array<LinearColor> texels(allocator);
+    for (usize face = 0; face < CubeFaces; ++face) {
+        for (uint32 y = 0; y < size; ++y) {
+            for (uint32 x = 0; x < size; ++x) {
+                const float value = static_cast<float>((x + y) % 2);
+                CHECK(texels.TryPushBack(LinearColor(value, value, value, 1.0f)).IsOk());
+            }
+        }
+    }
+
+    return texels;
+}
+
 // IES 값이다(첫 채널 = 번호 / 16, 나머지 채널은 다르게 — 첫 채널만 쓰는지 본다).
 Array<LinearColor> IesTexels(Allocator& allocator) noexcept {
     Array<LinearColor> texels(allocator);
@@ -1374,6 +1412,18 @@ bool HasDiagnosticKind(const BakeExtractResult& result, IgnisDiagnosticCode code
     }
 
     return false;
+}
+
+// code 진단 첫째의 원인(detail 위 32bit — AssetDiagnosticCode 값)이다. 없으면 UINT64_MAX다.
+uint64 DiagnosticCause(const BakeExtractResult& result, IgnisDiagnosticCode code) noexcept {
+    constexpr uint32 CauseShift = 32;
+    for (const BakeDiagnostic& diagnostic : result.diagnostics) {
+        if (diagnostic.code == code) {
+            return diagnostic.detail >> CauseShift;
+        }
+    }
+
+    return ~uint64{0};
 }
 
 } // namespace
@@ -1615,15 +1665,140 @@ TEST(BakeSceneExtract_TextureDiagnostics) {
         CHECK(HasDiagnosticKind(result, IgnisDiagnosticCode::ReferencedTextureMissing, ies ? 2 : 1,
                                 IgnisDiagnosticSeverity::Error,
                                 fixture.KeyOf(ies ? fixture.box.light : fixture.box.sky)));
+        // 원인: 빌드가 거부한 slice 수는 그 진단 코드(0 아님)이고, 열기·형·풀기 실패는 0이다.
+        const uint64 cause = DiagnosticCause(result, IgnisDiagnosticCode::ReferencedTextureMissing);
+        if (which == Case::SkySlices) {
+            CHECK(cause != 0);
+            CHECK(cause != ~uint64{0});
+        } else {
+            CHECK(cause == 0);
+        }
     }
 }
 
-// 14.8.7절: 면 경계·꼭짓점은 이웃 면과 섞인다(D3D10 이후 cube 표본). 원본 한 변 1·목표 2이면
+// 14.8.7절: 합성 참조(compositeTexture)가 있는 텍스처는 같은 설정 BuildTexture의 합성을 거친
+// 값이다. 참조 원본은 에디터 패키지 집합이 연 다른 패키지에 있다. 기대값은 같은
+// 준비(PrepareTextureBuild· DescribeTextureComposite)로 BuildTextureLinear를 직접 돌린 첫 채널이다.
+// 법선이 바둑판이면 roughness가 바뀌어 원본 R과 다르다.
+TEST(BakeSceneExtract_CompositeTexture) {
+    constexpr StringView NormalPath = "/Game/Ignis/CompositeNormal";
+    constexpr uint64 NormalVariant = 2;
+    // 법선 (±0.6, 0, 0.8)을 [0, 1]로 담은 값이다.
+    const LinearColor plus(0.8f, 0.5f, 0.9f, 1.0f);
+    const LinearColor minus(0.2f, 0.5f, 0.9f, 1.0f);
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    REQUIRE(fixture.Build());
+    Array<LinearColor> normals(fixture.env.allocator);
+    for (uint32 y = 0; y < IesSize; ++y) {
+        for (uint32 x = 0; x < IesSize; ++x) {
+            REQUIRE(normals.TryPushBack((x + y) % 2 == 0 ? plus : minus).IsOk());
+        }
+    }
+
+    BakeTestTextureSpec normalSpec;
+    normalSpec.path = NormalPath;
+    normalSpec.variant = NormalVariant;
+    normalSpec.cube = false;
+    normalSpec.plainTexture2D = true;
+    normalSpec.size = IesSize;
+    normalSpec.slices = 1;
+    normalSpec.texels = normals.View();
+    auto normal = MakeBakeTestTexture(fixture.set, Seed, normalSpec);
+    REQUIRE(static_cast<bool>(normal));
+    const Array<LinearColor> texels = IesTexels(fixture.env.allocator);
+    auto ies = MakeBakeTestTexture(fixture.set, Seed, IesSpec(texels));
+    REQUIRE(static_cast<bool>(ies));
+
+    ObjectRegistry& registry = fixture.set.Registry();
+    const ObjectAccessContext access = fixture.set.Access();
+    auto normalPackage = fixture.set.Open(normal.Value());
+    REQUIRE(static_cast<bool>(normalPackage));
+    auto normalObject = registry.FindChild(access, normalPackage.Value(), "");
+    REQUIRE(static_cast<bool>(normalObject));
+    auto iesPackage = fixture.set.Open(ies.Value());
+    REQUIRE(static_cast<bool>(iesPackage));
+    auto iesObject = registry.FindChild(access, iesPackage.Value(), "");
+    REQUIRE(static_cast<bool>(iesObject));
+    {
+        auto borrowed = registry.ResolveForWrite<Texture>(access, iesObject.Value());
+        REQUIRE(static_cast<bool>(borrowed));
+        auto texture = borrowed.Value().Get();
+        REQUIRE(static_cast<bool>(texture));
+        REQUIRE(registry
+                    .SetReference(access, iesObject.Value(), texture.Value()->compositeTexture,
+                                  normalObject.Value())
+                    .IsOk());
+        texture.Value()->compositeTextureMode = TextureCompositeMode::NormalRoughnessToRed;
+    }
+
+    REQUIRE(fixture.UseIes(ies.Value()));
+    BakeExtractResult result;
+    REQUIRE(fixture.Extract(result).IsOk());
+    PrintDiagnostics(result);
+    CHECK(result.status == BakeExtractStatus::Ok);
+    REQUIRE(result.scene.lights.Size() == 1);
+    REQUIRE(result.scene.lights[0].iesProfile.HasValue());
+    const BakeIesProfile& profile = result.scene.lights[0].iesProfile.Value();
+
+    // 기대값: 같은 준비로 직접 빌드한다.
+    TextureBuildPreparation prepared;
+    REQUIRE(PrepareTextureBuild(fixture.env.allocator, registry, access, iesObject.Value(),
+                                fixture.profile, prepared)
+                .IsOk());
+    REQUIRE(prepared.settings.compositeMode == TextureCompositeMode::NormalRoughnessToRed);
+    REQUIRE(DescribeTextureComposite(registry, access, prepared).IsOk());
+    REQUIRE(prepared.settings.compositeMode == TextureCompositeMode::NormalRoughnessToRed);
+    Array<uint8> sourceBytes(fixture.env.allocator);
+    Array<uint8> compositeBytes(fixture.env.allocator);
+    {
+        auto iesBorrow = registry.Resolve<Package>(access, iesPackage.Value());
+        REQUIRE(static_cast<bool>(iesBorrow));
+        auto iesValue = iesBorrow.Value().Get();
+        REQUIRE(static_cast<bool>(iesValue));
+        auto textureBorrow = registry.Resolve<Texture>(access, iesObject.Value());
+        REQUIRE(static_cast<bool>(textureBorrow));
+        auto textureValue = textureBorrow.Value().Get();
+        REQUIRE(static_cast<bool>(textureValue));
+        auto read = iesValue.Value()->BulkBytes(textureValue.Value()->source.bulk);
+        REQUIRE(static_cast<bool>(read));
+        REQUIRE(sourceBytes.TryAppend(read.Value()).IsOk());
+        auto normalBorrow = registry.Resolve<Package>(access, normalPackage.Value());
+        REQUIRE(static_cast<bool>(normalBorrow));
+        auto normalValue = normalBorrow.Value().Get();
+        REQUIRE(static_cast<bool>(normalValue));
+        auto composite = normalValue.Value()->BulkBytes(prepared.compositeBulk);
+        REQUIRE(static_cast<bool>(composite));
+        REQUIRE(compositeBytes.TryAppend(composite.Value()).IsOk());
+    }
+
+    TextureBuildResult built(fixture.env.allocator);
+    const TextureCompositeSource compositeSource{compositeBytes.View()};
+    REQUIRE(BuildTextureLinear(fixture.env.allocator, prepared.settings, sourceBytes.View(), built,
+                               {}, &compositeSource)
+                .IsOk());
+    REQUIRE(!built.mips.IsEmpty());
+    constexpr usize TexelFloats = 4;
+    const TextureBuiltMip& first = built.mips[0];
+    REQUIRE(first.bytes.Size() == texels.Size() * TexelFloats * sizeof(float));
+    REQUIRE(profile.values.Size() == texels.Size());
+    bool changed = false;
+    for (usize index = 0; index < texels.Size(); ++index) {
+        float expected = 0.0f;
+        memcpy(&expected, first.bytes.Data() + index * TexelFloats * sizeof(float), sizeof(float));
+        CHECK(profile.values[index] == expected);
+        changed = changed || !Near(expected, texels[index].r);
+    }
+
+    CHECK(changed);
+}
+
+// 14.8.7절: 면 경계·꼭짓점은 이웃 면과 섞인다(D3D10 이후 cube 표본). 원본 한 변 4·목표 8이면
 // +X 면 texel (0, 0)의 bilinear 네 자리는 (−1, −1)·(0, −1)·(−1, 0)·(0, 0)이고 무게는 1/16·3/16·
 // 3/16·9/16이다. +X의 왼쪽(u < −1)은 +Z, 위쪽(v < −1)은 +Y이고, 꼭짓점은 세 면 평균이다.
 TEST(BakeSceneExtract_SkySeamlessEdges) {
-    constexpr uint32 Source = 1;
-    constexpr uint32 Target = 2;
+    constexpr uint32 Source = 4;
+    constexpr uint32 Target = 8;
     constexpr usize PlusX = 0;
     constexpr usize PlusY = 2;
     constexpr usize PlusZ = 4;
@@ -1690,7 +1865,9 @@ TEST(BakeSceneExtract_SkyLowerHemisphere) {
 }
 
 // 14.8.7절: 빌드 값이다 — 보정(adjustBrightness)이 반영되고, LOD 편향이 켜져도 한 변이 줄지
-// 않으며(쿠킹 편향 제외 — UE 에디터 자원), maxTextureSize는 반영된다.
+// 않으며(쿠킹 편향 제외 — UE 에디터 자원), maxTextureSize는 반영된다. 편향·최대 크기는 바둑판
+// 원본으로 본다 — 목표 한 변이 원본과 같으면 첫 mip이 그대로일 때 texel 값이 0·1이고, 반으로
+// 줄었으면(상자 축소) 모두 0.5다.
 TEST(BakeSceneExtract_TextureBuildValues) {
     enum class Case : uint8 {
         Brightness,
@@ -1698,7 +1875,7 @@ TEST(BakeSceneExtract_TextureBuildValues) {
         MaxSize
     };
 
-    constexpr float Brightness = 2.0f;
+    constexpr float Brightness = 0.5f;
     constexpr int32 Bias = 1;
     constexpr int32 MaxSize = SkySize / 2;
     for (const Case which : {Case::Brightness, Case::LodBias, Case::MaxSize}) {
@@ -1707,14 +1884,16 @@ TEST(BakeSceneExtract_TextureBuildValues) {
         CornellBoxOptions options;
         options.skyLight = true;
         REQUIRE(fixture.Build(options));
-        const Array<LinearColor> texels = SolidCube(fixture.env.allocator, SkySize);
+        const bool solid = which == Case::Brightness;
+        const Array<LinearColor> texels = solid ? SolidCube(fixture.env.allocator, SkySize)
+                                                : CheckerCube(fixture.env.allocator, SkySize);
         BakeTestTextureSpec spec = CubeSpec(texels, SkySize);
         spec.adjustBrightness = which == Case::Brightness ? Brightness : 1.0f;
         spec.lodBias = which == Case::LodBias ? Bias : 0;
         spec.maxTextureSize = which == Case::MaxSize ? MaxSize : 0;
         auto cube = MakeBakeTestTexture(fixture.set, Seed, spec);
         REQUIRE(static_cast<bool>(cube));
-        // 목표 한 변은 원본과 같다 — maxTextureSize면 원본 첫 mip이 반이라 bilinear가 면 색을 준다.
+        // 목표 한 변은 원본과 같다.
         REQUIRE(fixture.UseSkyCube(cube.Value(), 0.0f, static_cast<int32>(SkySize)));
         BakeExtractResult result;
         REQUIRE(fixture.Extract(result).IsOk());
@@ -1722,12 +1901,24 @@ TEST(BakeSceneExtract_TextureBuildValues) {
         CHECK(result.status == BakeExtractStatus::Ok);
         REQUIRE(result.scene.sky.HasValue());
         const BakeSky& sky = result.scene.sky.Value();
-        const LinearColor& source = FaceColors[0];
-        const float scale = which == Case::Brightness ? Brightness : 1.0f;
-        // 면 가운데 texel(이웃 면과 섞이지 않는 자리)을 본다.
-        const usize center = (SkySize / 2) * SkySize + SkySize / 2;
-        CHECK(NearColor(sky.faces[center],
-                        LinearColor(source.r * scale, source.g * scale, source.b * scale, 1.0f)));
+        REQUIRE(sky.resolution == SkySize);
+        // 면 가운데 texel(이웃 면과 섞이지 않는 자리)을 본다. (x + y)가 짝수·홀수인 두 자리다.
+        const usize even = (SkySize / 2) * SkySize + SkySize / 2;
+        const usize odd = even + 1;
+        if (solid) {
+            const LinearColor& source = FaceColors[0];
+            CHECK(
+                NearColor(sky.faces[even], LinearColor(source.r * Brightness, source.g * Brightness,
+                                                       source.b * Brightness, 1.0f)));
+            continue;
+        }
+
+        const bool halved = which == Case::MaxSize;
+        constexpr float Mixed = 0.5f;
+        const float evenValue = halved ? Mixed : 0.0f;
+        const float oddValue = halved ? Mixed : 1.0f;
+        CHECK(NearColor(sky.faces[even], LinearColor(evenValue, evenValue, evenValue, 1.0f)));
+        CHECK(NearColor(sky.faces[odd], LinearColor(oddValue, oddValue, oddValue, 1.0f)));
     }
 }
 
@@ -1770,7 +1961,17 @@ TEST(BakeSceneExtract_SkyHdrRange) {
 TEST(BakeSceneExtract_IesBrightness) {
     constexpr float Brightness = 1500.0f;
     constexpr float Multiplier = 2.0f;
-    for (const BakeLightType type : {BakeLightType::Rect, BakeLightType::Directional}) {
+    struct Case {
+        BakeLightType type;
+        // 풀 수 없는 쿠킹 형식(R8Sint)인지다 — Directional은 텍스처를 빌드·풀지 않으므로
+        // IGN030·IGN023이 없다(14.8.4절 IES).
+        bool undecodable;
+    };
+
+    for (const Case which :
+         {Case{BakeLightType::Rect, false}, Case{BakeLightType::Directional, false},
+          Case{BakeLightType::Directional, true}}) {
+        const BakeLightType type = which.type;
         Fixture fixture;
         REQUIRE(fixture.ready);
         CornellBoxOptions options;
@@ -1780,6 +1981,11 @@ TEST(BakeSceneExtract_IesBrightness) {
         BakeTestTextureSpec spec = IesSpec(texels);
         spec.iesBrightness = Brightness;
         spec.iesTextureMultiplier = Multiplier;
+        if (which.undecodable) {
+            spec.cooked = true;
+            spec.cookedFormat = graphics::PixelFormat::R8Sint;
+        }
+
         auto ies = MakeBakeTestTexture(fixture.set, Seed, spec);
         REQUIRE(static_cast<bool>(ies));
         REQUIRE(fixture.UseIes(ies.Value()));
@@ -1787,6 +1993,8 @@ TEST(BakeSceneExtract_IesBrightness) {
         REQUIRE(fixture.Extract(result).IsOk());
         PrintDiagnostics(result);
         CHECK(result.status == BakeExtractStatus::Ok);
+        CHECK(CountCode(result, IgnisDiagnosticCode::ReferencedTextureMissing) == 0);
+        CHECK(CountCode(result, IgnisDiagnosticCode::TextureSourceMissing) == 0);
         REQUIRE(result.scene.lights.Size() == 1);
         const BakeLight& light = result.scene.lights[0];
         REQUIRE(light.iesBrightness.HasValue());

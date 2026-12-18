@@ -325,7 +325,7 @@ TEST(TextureLinearDecode_Astc) {
     }
 }
 
-// 오류: mip 범위 밖·크기 0 InvalidArgument, 표 밖 형식 NotSupported, byte 수 불일치 CorruptData.
+// 오류: mip 범위 밖·크기 0 InvalidArgument, 표 밖 형식 Unsupported, byte 수 불일치 CorruptData.
 TEST(TextureLinearDecode_PlatformErrors) {
     SystemAllocator allocator;
     Array<LinearColor> out(allocator);
@@ -346,7 +346,7 @@ TEST(TextureLinearDecode_PlatformErrors) {
                                      PixelFormat::ASTC4x4Hdr, PixelFormat::Unknown}) {
         TexturePlatformData other = PlatformData(allocator, format, 4, 4);
         auto unsupported = DecodeTexturePlatformMip(allocator, other, 0, BytesOf(bytes), out);
-        CHECK(!unsupported && unsupported.Error() == ErrorCode::NotSupported);
+        CHECK(!unsupported && unsupported.Error() == ErrorCode::Unsupported);
     }
 }
 

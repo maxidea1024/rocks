@@ -8,6 +8,7 @@
 #include <StaticLightingTypes/LightBakeWorldSettingsField.h>
 #include <StaticLightingWorld/ComponentLightBakeKey.h>
 #include <World/World.h>
+#include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
 
 // 굽기 장면 추출의 진입점이다(Docs/Design/Ignis 14.8.4절): 설정 판정 → World 순회 → 메시 →
@@ -110,7 +111,7 @@ Result<void> ExtractBakeScene(World& world, const BakeExtractOptions& options,
         (void)before.TryPushBack(packages.At(index).id);
     }
 
-    Sort(before.View(), [](const AssetId& left, const AssetId& right) noexcept {
+    algo::Sort(before.View(), [](const AssetId& left, const AssetId& right) noexcept {
         return GuidLess(left.value, right.value);
     });
 
@@ -134,7 +135,11 @@ Result<void> ExtractBakeScene(World& world, const BakeExtractOptions& options,
     auto closed = packages.CloseOpened(before.View());
     if (!ran || !closed) {
         out = BakeExtractResult();
-        return !ran ? ran : closed;
+        if (!ran) {
+            return ran;
+        }
+
+        return closed;
     }
 
     return Result<void>::Success();

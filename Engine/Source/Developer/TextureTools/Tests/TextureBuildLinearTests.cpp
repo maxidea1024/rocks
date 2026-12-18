@@ -87,7 +87,7 @@ TEST(TextureBuildLinear_SingleFloatMatchesBuild) {
     Source source(allocator);
     const float texel[Channels] = {3.5f, -2.0f, 70000.0f, 0.25f};
     MakeSource(texel, TextureCompressionSettings::HDR_F32, source);
-    source.settings.mipGenSettings = TextureMipGenSettings::FromTextureGroup;
+    source.settings.mipGenSettings = TextureMipGenSettings::SimpleAverage;
     TextureBuildResult cooked(allocator);
     REQUIRE(BuildTexture(allocator, source.settings, source.bytes.View(), cooked).IsOk());
     REQUIRE(cooked.pixelFormat == PixelFormat::RGBA32Float);
@@ -107,7 +107,7 @@ TEST(TextureBuildLinear_NoCookBias) {
     Source source(allocator);
     const float texel[Channels] = {0.5f, 0.5f, 0.5f, 1.0f};
     MakeSource(texel, TextureCompressionSettings::HDR_F32, source);
-    source.settings.mipGenSettings = TextureMipGenSettings::FromTextureGroup;
+    source.settings.mipGenSettings = TextureMipGenSettings::SimpleAverage;
     source.settings.lodBias = 1;
     TextureBuildResult cooked(allocator);
     REQUIRE(BuildTexture(allocator, source.settings, source.bytes.View(), cooked).IsOk());
@@ -134,10 +134,10 @@ TEST(TextureBuildLinear_FormatSampling) {
         CHECK(Same(value, 1.0f, 0.0f, 0.25f, 1.0f));
     }
 
-    // HDR(BC6H UF16): 음수 → 0, 65504로 자르고 A = 1.
+    // HDR_Compressed(BC6H UF16): 음수 → 0, 65504로 자르고 A = 1.
     {
         const float texel[Channels] = {70000.0f, -3.0f, 1.5f, 0.25f};
-        MakeSource(texel, TextureCompressionSettings::HDR, source);
+        MakeSource(texel, TextureCompressionSettings::HDR_Compressed, source);
         REQUIRE(TextureBuildOutput(source.settings, false).pixelFormat == PixelFormat::BC6HUfloat);
         REQUIRE(FirstTexel(allocator, source, value));
         CHECK(Same(value, 65504.0f, 0.0f, 1.5f, 1.0f));
@@ -150,6 +150,57 @@ TEST(TextureBuildLinear_FormatSampling) {
         REQUIRE(TextureBuildOutput(source.settings, false).pixelFormat == PixelFormat::BC5Unorm);
         REQUIRE(FirstTexel(allocator, source, value));
         CHECK(Same(value, 0.75f, 0.25f, 0.0f, 1.0f));
+    }
+
+    // HalfFloat(R16F, 항등 swizzle): 1채널 저장이라 G·B = 0, A = 1이고 ±65504로 자른다.
+    {
+        const float texel[Channels] = {70000.0f, 0.5f, 0.75f, 0.25f};
+        MakeSource(texel, TextureCompressionSettings::HalfFloat, source);
+        REQUIRE(TextureBuildOutput(source.settings, false).pixelFormat == PixelFormat::R16Float);
+        REQUIRE(FirstTexel(allocator, source, value));
+        CHECK(Same(value, 65504.0f, 0.0f, 0.0f, 1.0f));
+    }
+
+    // Alpha(BC4): R 복제 뒤 1채널 저장, swizzle (R, R, R, R) — [0, 1]로 자른다.
+    {
+        const float texel[Channels] = {0.25f, 0.5f, 0.75f, 0.125f};
+        MakeSource(texel, TextureCompressionSettings::Alpha, source);
+        REQUIRE(TextureBuildOutput(source.settings, false).pixelFormat == PixelFormat::BC4Unorm);
+        REQUIRE(FirstTexel(allocator, source, value));
+        CHECK(Same(value, 0.25f, 0.25f, 0.25f, 0.25f));
+    }
+
+    // BC7: 무알파 프로필(compressionNoAlpha)이면 A = 1, 알파 프로필이면 A를 담는다.
+    {
+        const float texel[Channels] = {0.25f, 0.5f, 2.0f, 0.25f};
+        MakeSource(texel, TextureCompressionSettings::BC7, source);
+        source.settings.compressionNoAlpha = true;
+        REQUIRE(TextureBuildOutput(source.settings, false).pixelFormat == PixelFormat::BC7Unorm);
+        REQUIRE(FirstTexel(allocator, source, value));
+        CHECK(Same(value, 0.25f, 0.5f, 1.0f, 1.0f));
+        source.settings.compressionNoAlpha = false;
+        REQUIRE(FirstTexel(allocator, source, value));
+        CHECK(Same(value, 0.25f, 0.5f, 1.0f, 0.25f));
+    }
+
+    // norm16 대체(G16 원본·norm16Supported 거짓 → R16F [0, 1]): R 복제, swizzle (R, R, R, R).
+    {
+        constexpr uint16 Half = 0x8000;
+        constexpr float Unorm16Max = 65535.0f;
+        MakeSource({}, TextureCompressionSettings::Grayscale, source);
+        source.settings.format = TextureSourceFormat::G16;
+        source.settings.norm16Supported = false;
+        source.bytes.Clear();
+        for (uint32 index = 0; index < Size * Size; ++index) {
+            const uint8 bytes[sizeof(uint16)] = {static_cast<uint8>(Half & 0xff),
+                                                 static_cast<uint8>(Half >> 8)};
+            CHECK(source.bytes.TryAppend(Span<const uint8>(bytes, sizeof(bytes))).IsOk());
+        }
+
+        REQUIRE(TextureBuildOutput(source.settings, false).pixelFormat == PixelFormat::R16Float);
+        REQUIRE(FirstTexel(allocator, source, value));
+        const float expected = static_cast<float>(Half) / Unorm16Max;
+        CHECK(Same(value, expected, expected, expected, expected));
     }
 
     // Android 노멀(ASTC NormalLa): RGB = R, A = G를 swizzle (R, A, 0, 1)로 읽어 (R, G, 0, 1).

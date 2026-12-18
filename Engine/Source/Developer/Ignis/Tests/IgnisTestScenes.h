@@ -373,13 +373,21 @@ inline Result<ObjectHandle> LightComponentOf(World& world, ObjectHandle actor) n
                              [](Light& value) noexcept { return value.LightComponentHandle(); });
 }
 
-// 광원 종류의 Actor를 놓는다. 국소 광원은 천장 바로 아래에서 −Z를 보고(광원 앞 = 컴포넌트 +X,
-// pitch −90°), directional은 열린 앞면으로 비스듬히 든다.
+// 광원 root의 world 회전이다. 국소 광원은 −Z를 보고(광원 앞 = 컴포넌트 +X, pitch −90°),
+// directional은 열린 앞면으로 비스듬히 든다(pitch CornellSunPitch).
+inline Quatd CornellLightRotation(const CornellBoxOptions& options) noexcept {
+    const double pitch = options.light == BakeLightType::Directional ? CornellSunPitch : -90.0;
+    return Rotator<double>(pitch, 0.0, 0.0).ToQuaternion();
+}
+
+// 광원 종류의 Actor를 놓는다. 국소 광원은 천장 바로 아래, directional은 상자 가운데다. 회전은
+// 생성 뒤 SpawnLight가 root에 직접 준다 — UE처럼 생성 변환은 root 기본 회전(SpotLight −90°·
+// DirectionalLight −46°)에 곱해지므로(UE AActor::PostSpawnInitialize의 RootTransform ×
+// SpawnTransform) 생성 변환에 회전을 넣으면 두 번 돈다.
 inline Result<ObjectHandle> SpawnLightActor(World& world, ObjectHandle level,
                                             const CornellBoxOptions& options) noexcept {
     const Vec3d below = options.center + Vec3d(0.0, 0.0, CornellInner * 0.5 - CornellLightDrop);
-    const Quatd down = Rotator<double>(-90.0, 0.0, 0.0).ToQuaternion();
-    SpawnParams params = SpawnParams::At(Transform(down, below, Vec3d::One()), level);
+    SpawnParams params = SpawnParams::At(Transform(Quatd::Identity(), below, Vec3d::One()), level);
     params.entityGuid = CornellEntity(CornellLightRole, options.guidSeed);
     switch (options.light) {
     case BakeLightType::Rect:
@@ -389,8 +397,7 @@ inline Result<ObjectHandle> SpawnLightActor(World& world, ObjectHandle level,
     case BakeLightType::Spot:
         return world.SpawnActor<SpotLight>(params);
     case BakeLightType::Directional:
-        params.transform = Transform(Rotator<double>(CornellSunPitch, 0.0, 0.0).ToQuaternion(),
-                                     options.center, Vec3d::One());
+        params.transform = Transform(Quatd::Identity(), options.center, Vec3d::One());
         return world.SpawnActor<DirectionalLight>(params);
     }
 
@@ -409,9 +416,13 @@ inline Result<void> SpawnLight(World& world, ObjectHandle level, const CornellBo
         return Result<void>::Failure(component.Error());
     }
 
+    // root라 상대 회전이 world 회전이다.
     if (auto moved = world.With<SceneComponent>(
             component.Value(),
-            [&](SceneComponent& value) noexcept { value.SetMobility(options.lightMobility); });
+            [&](SceneComponent& value) noexcept -> Result<void> {
+                value.SetMobility(options.lightMobility);
+                return value.SetRelativeRotation(CornellLightRotation(options));
+            });
         !moved) {
         return moved;
     }

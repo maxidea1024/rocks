@@ -59,7 +59,7 @@ Result<void> Build(const StaticMesh& mesh, Bulk& bulk, NamePool& names,
     for (usize index = 0; index < inputs.Size(); ++index) {
         const mesh_cook::LodInput& input = inputs[index];
         const MeshSourceData& data = mesh_cook::InputData(mesh, input);
-        const auto fail = [&](const Result<void>& result) noexcept {
+        const auto fail = [&](Result<void> result) noexcept {
             if (failedLod != nullptr) {
                 *failedLod = static_cast<uint32>(index);
             }
@@ -69,7 +69,7 @@ Result<void> Build(const StaticMesh& mesh, Bulk& bulk, NamePool& names,
 
         MeshSource source(allocator);
         if (auto loaded = source.Load(data, bulk, names, failure); !loaded) {
-            return fail(loaded);
+            return fail(Move(loaded));
         }
 
         Array<MeshBuildSectionInfo> build(allocator);
@@ -77,7 +77,7 @@ Result<void> Build(const StaticMesh& mesh, Bulk& bulk, NamePool& names,
         if (auto chosen = mesh_cook::ChooseSections(mesh.sectionInfo.View(), input.sourceLod,
                                                     data.polygonGroupCount, build, pack);
             !chosen) {
-            return fail(chosen);
+            return fail(Move(chosen));
         }
 
         StaticMeshBuildInput buildInput;
@@ -88,7 +88,7 @@ Result<void> Build(const StaticMesh& mesh, Bulk& bulk, NamePool& names,
         buildInput.scratch = &allocator;
         StaticMeshBuildResult built(allocator);
         if (auto done = BuildStaticMeshLod(buildInput, built, failure); !done) {
-            return fail(done);
+            return fail(Move(done));
         }
 
         if (!input.build.useFullPrecisionUVs) {

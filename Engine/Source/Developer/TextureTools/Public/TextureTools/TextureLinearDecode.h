@@ -53,7 +53,7 @@ ROCKS_TEXTURETOOLS_API Result<void> DecodeTextureSourceLinear(Allocator& allocat
 // 형식은 (R, 0, 0, 1)이고 그다음 data의 스위즐을 적용한다. sRGB 형식이거나 data.srgb면 RGB를
 // 선형으로 바꾼다(알파는 그대로).
 //
-// 오류: mip 범위 밖·크기 0·slice 0 InvalidArgument, 위 밖의 형식 NotSupported, bytes 길이가 형식의
+// 오류: mip 범위 밖·크기 0·slice 0 InvalidArgument, 위 밖의 형식 Unsupported, bytes 길이가 형식의
 // mip 크기와 다름 CorruptData, DecodeAstcBlocks의 오류, 할당 실패.
 ROCKS_TEXTURETOOLS_API Result<void> DecodeTexturePlatformMip(Allocator& allocator,
                                                              const TexturePlatformData& data,
