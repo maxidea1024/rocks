@@ -1446,6 +1446,25 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
     }
 
     scene.latestVolumetricCloudShadow.Clear();
+    // 실시간 capture 구름 시험 export(44.5f절 VC6d2)다.
+    RenderHandle* skyCloudExports[] = {&scene.latestSkyCloudAerialPerspective,
+                                       &scene.latestSkyCloudTraceColor,
+                                       &scene.latestSkyCloudTraceDepth};
+    for (RenderHandle* exported : skyCloudExports) {
+        if (exported->IsNull()) {
+            continue;
+        }
+
+        if (auto pushed = retired.TryPushBack(*exported); !pushed) {
+            Log::Error(LogRenderer,
+                       "Sky light capture cloud export handle {Index} could not be handed back "
+                       "for retire: {Error}",
+                       exported->slot.index, ErrorCodeName(pushed.Error()));
+        }
+
+        *exported = RenderHandle{};
+    }
+
     // sky light capture 결과(30.2절 RS7a2)와 시간 분할 cube(43.5e절 BW4)다.
     // 반사 capture face 장면 색 export(44.5f절 VC6c2 — 시험 readback)다.
     if (!scene.latestReflectionCaptureFaces.IsNull()) {
@@ -2105,6 +2124,9 @@ RendererGpu::SkyLightHandles RendererGpu::LatestSkyLight(RenderSceneId scene) co
         out.irradiance = buffers->skyIrradiance;
         out.size = buffers->skyCubeSize;
         out.captureFaces = buffers->latestSkyLightCaptureFaces;
+        out.cloudAerialPerspective = buffers->latestSkyCloudAerialPerspective;
+        out.cloudTraceColor = buffers->latestSkyCloudTraceColor;
+        out.cloudTraceDepth = buffers->latestSkyCloudTraceDepth;
         if (out.captureFaces.IsNull() && desc_.exportCaptureFaces) {
             out.captureFaces = buffers->skyCaptureCube;
         }
@@ -4267,7 +4289,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             buffers.latestGtaoHistory.Size() + buffers.latestSsrHistory.Size() +
             buffers.latestSubsurfaceHistory.Size() + 2 * buffers.latestVolumetricFog.Size() +
             buffers.latestLightShaft.Size() + 2 * buffers.latestVolumetricCloud.Size() +
-            2 * buffers.latestVolumetricCloudShadow.Size() + 1);
+            2 * buffers.latestVolumetricCloudShadow.Size() + 5);
         !reserved) {
         return reserved;
     }
@@ -4486,6 +4508,17 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     if (!buffers.latestSkyLightCaptureFaces.IsNull()) {
         (void)retired.TryPushBack(buffers.latestSkyLightCaptureFaces);
         buffers.latestSkyLightCaptureFaces = RenderHandle{};
+    }
+
+    // 실시간 capture 구름 시험 export(44.5f절 VC6d2)를 놓는다.
+    RenderHandle* skyCloudExports[] = {&buffers.latestSkyCloudAerialPerspective,
+                                       &buffers.latestSkyCloudTraceColor,
+                                       &buffers.latestSkyCloudTraceDepth};
+    for (RenderHandle* exported : skyCloudExports) {
+        if (!exported->IsNull()) {
+            (void)retired.TryPushBack(*exported);
+            *exported = RenderHandle{};
+        }
     }
 
     if (!buffers.latestReflectionCaptureFaces.IsNull()) {

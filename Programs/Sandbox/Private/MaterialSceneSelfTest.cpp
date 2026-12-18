@@ -6583,8 +6583,10 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     const bool vertex = VolumetricCloudSceneVertex(mode);
     // 대기 run(44.5d절 VC4b5)은 물체 없이 장면 E 대기만 그린다(모든 픽셀이 하늘).
     const bool sky = VolumetricCloudSceneSky(mode);
-    // 대기를 두는 run이다: 대기 run과 공중 원근 run(44.5f절 VC6a — 구름은 주 pass에 그린다).
-    const bool atmosphere = sky || VolumetricCloudSceneAerial(mode);
+    // 대기를 두는 run이다: 대기 run과 공중 원근 run(44.5f절 VC6a — 구름은 주 pass에 그린다), 실시간
+    // capture 대기 run(44.5f절 VC6d2)이다.
+    const bool atmosphere =
+        sky || VolumetricCloudSceneAerial(mode) || VolumetricCloudSceneRealTimeAtmosphere(mode);
     TestMaterial boxTestMaterial =
         surface ? TestMaterial::LitOccluded : TestMaterial::UnlitConstant;
     if (vertex) {
@@ -7047,6 +7049,29 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
                 for (uint32 face = 0; face < VolumetricCloudCaptureFaceCount; ++face) {
                     out.captureViews[face] = skyFrame.cloudFaces[face].view;
                 }
+            }
+
+            // 대기 run(44.5f절 VC6d2)은 렌더러가 export한 capture 위치 360 AP 볼륨·export face 구름
+            // 추적 결과와 capture 대기 view 값을 읽는다.
+            if (VolumetricCloudSceneRealTimeAtmosphere(mode)) {
+                out.captureSkyView = skyFrame.atmosphereView;
+                const usize aerialBytes = static_cast<usize>(render::SkyAerialPerspectiveLutSize) *
+                                          render::SkyAerialPerspectiveLutSize *
+                                          render::SkyAerialPerspectiveLutDepth * 8;
+                const render::RenderView& exportView =
+                    skyFrame.cloudFaces[render::SkyCloudCaptureExportFace].view;
+                const usize faceSize =
+                    skyFrame.cloud ? static_cast<usize>(exportView.renderSize.x) : 0u;
+                const bool cloudRead =
+                    skyFrame.cloud && skyFrame.atmosphere &&
+                    ReadExported(device, handles, skyHandles.cloudAerialPerspective, aerialBytes,
+                                 out.captureAerialPerspective) &&
+                    ReadExported(device, handles, skyHandles.cloudTraceColor,
+                                 faceSize * faceSize * 8, out.captureCloudColor) &&
+                    ReadExported(device, handles, skyHandles.cloudTraceDepth,
+                                 faceSize * faceSize * 4, out.captureCloudDepth);
+                Check(cloudRead, "scene CL real-time capture atmosphere run reads back its 360 "
+                                 "aerial perspective volume and cloud face trace");
             }
         }
     }
@@ -16275,6 +16300,21 @@ ROCKS_NOINLINE void RunVolumetricCloudCaptureScenes(
     CheckVolumetricCloudCaptureScene(captureRuns, cloudRuns[1], cloudRuns[0], &Check);
 }
 
+// 장면 CL 실시간 capture 대기(44.5f절 VC6d2): 공중 원근 켬·끔이다(readback 배열은 이 함수 frame에만
+// 있다).
+ROCKS_NOINLINE void
+RunVolumetricCloudRealTimeAerialScenes(const VolumetricCloudSceneTarget& target) noexcept {
+    Allocator& allocator = target.allocator;
+    VolumetricCloudSceneReadback aerialRuns[] = {VolumetricCloudSceneReadback(allocator),
+                                                 VolumetricCloudSceneReadback(allocator)};
+    const VolumetricCloudSceneMode aerialModes[] = {
+        VolumetricCloudSceneMode::CloudSkyRealTimeAtmosphere,
+        VolumetricCloudSceneMode::CloudSkyRealTimeAtmosphereAerialOff};
+    RunVolumetricCloudSceneModes(target, aerialModes, aerialRuns);
+
+    CheckVolumetricCloudRealTimeAerialScene(aerialRuns[0], aerialRuns[1], allocator, &Check);
+}
+
 ROCKS_NOINLINE void
 RunVolumetricCloudRealTimeCaptureScenes(const VolumetricCloudSceneTarget& target) noexcept {
     Allocator& allocator = target.allocator;
@@ -16334,6 +16374,7 @@ ROCKS_NOINLINE void RunVolumetricCloudScenes(graphics::Device& device, Allocator
     RunVolumetricCloudSkyAoScenes(target);
     RunVolumetricCloudCaptureScenes(target, cloudRuns);
     RunVolumetricCloudRealTimeCaptureScenes(target);
+    RunVolumetricCloudRealTimeAerialScenes(target);
 }
 
 // 장면 LF(지역 안개 볼륨 — 40.5e절 LFV1·40.5f절 LFV2·44.5f절 VC6c1): 볼륨 하나·겹침·우선순위·빈

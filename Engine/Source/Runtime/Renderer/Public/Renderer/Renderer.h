@@ -82,6 +82,9 @@ struct SkyLightFrame {
     bool atmosphere = false;
     bool fog = false;
     SkyAtmosphereConstants atmosphereConstants{};
+    // capture 위치의 대기 view 값(atmosphereConstants를 만든 값 — 360 AP 볼륨의 CPU 참조가 쓴다,
+    // 44.5f절 VC6d2)이다.
+    SkyAtmosphereViewData atmosphereView;
     HeightFogConstants fogConstants = NoHeightFogConstants();
     // cube 크기(ResolveSkyLightCubemapResolution), capture 노출(real-time 2⁻⁴, 아니면 1)과 셰이딩
     // 색 보정(1 ÷ 노출)이다.
@@ -714,9 +717,6 @@ private:
     bool volumetricCloudPerSampleTransmittanceReported_ = false;
     // 지원하지 않는 볼륨 렌더 타깃 방식(2·3)을 0으로 그림을 알렸는가(Warning 한 번 — 44.5c절)다.
     bool volumetricCloudModeReported_ = false;
-    // 실시간 capture 구름의 공중 원근(360 방식 AP 볼륨 — 44.5f절 VC6d2)이 아직 없음을 알렸는가
-    // (Warning 한 번)다.
-    bool skyCloudAerialPerspectiveReported_ = false;
     // 실시간 capture 구름 face view를 만들 수 없음을 알렸는가(Error 한 번)다.
     bool skyCloudViewReported_ = false;
     // light grid pixel size를 장치 상한에 맞춰 올렸음을 알렸는가(Warning 한 번 — 24.4절).

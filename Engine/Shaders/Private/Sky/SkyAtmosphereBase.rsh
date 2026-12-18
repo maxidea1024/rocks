@@ -6,6 +6,7 @@
 
 #include "/Engine/Generated/RendererShaders/SkyAtmosphereConstants.rsh"
 #include "/Engine/Private/Common/TextureLoadFilter.rsh"
+#include "/Engine/Private/Math/MathConstants.rsh"
 
 // LUT 크기다(C++ Renderer/SkyAtmosphere.h와 같다).
 static const uint2 SkyTransmittanceLutSize = uint2(256u, 64u);
@@ -50,11 +51,46 @@ bool SkyAtmospherePresent() {
 // atmosphereFlags.x 표지 bit다(RendererShaderParameters.h SkyAtmosphereFlag*와 같은 값).
 static const uint SkyAtmosphereFlagAerialPerspectiveOnSurfaces = 1u;
 static const uint SkyAtmosphereFlagSeparatedAerialPerspective = 2u;
+static const uint SkyAtmosphereFlag360AerialPerspective = 4u;
 
 // 표면(반투명·구름)에 카메라 AP를 적용하는가다(44.5f절 — UE GetAerialPerspectiveLuminanceTransmittance
 // :54: 반사 capture가 아닌 view에서 대기를 주 pass에 그리지 않으면 (0, 1)).
 bool SkyAerialPerspectiveOnSurfaces() {
     return SkyAtmospherePresent() && (atmosphereFlags.x & SkyAtmosphereFlagAerialPerspectiveOnSurfaces) != 0u;
+}
+
+// AP 볼륨이 360 방식(위도·경도 셀 — 실시간 sky light capture, 44.5f절 VC6d2)인가다.
+bool SkyAerialPerspective360() {
+    return SkyAtmospherePresent() && (atmosphereFlags.x & SkyAtmosphereFlag360AerialPerspective) != 0u;
+}
+
+// 360 AP 볼륨 셀 uv(텍셀 중심 (i + 0.5) ÷ 크기)의 world 방향이다(UE SkyAtmosphere.usf:1559–1571 —
+// FromSubUvsToUnit, sin φ = 2v − 1, θ = 2πu, θ > π면 sin θ 음수).
+float3 SkyAerialPerspective360Direction(float2 uv) {
+    const float2 size = float2(SkyAerialPerspectiveLutSize.xy);
+    const float2 unit = (uv - 0.5 / size) * (size / (size - 1.0));
+    const float sinPhi = 2.0 * unit.y - 1.0;
+    const float cosPhi = sqrt(saturate(1.0 - sinPhi * sinPhi));
+    const float theta = TwoPi * unit.x;
+    const float cosTheta = cos(theta);
+    const float sinTheta = sqrt(saturate(1.0 - cosTheta * cosTheta)) * (theta > Pi ? -1.0 : 1.0);
+    return normalize(float3(cosTheta * cosPhi, sinTheta * cosPhi, sinPhi));
+}
+
+// world 방향의 360 AP 볼륨 uv다(UE SkyAtmosphereCommon.ush:84–99 — 역사상 뒤 FromUnitToSubUvs). 극 방향의
+// cos φ 0 나눗셈과 acos 범위는 막는다(UE는 막지 않는다 — 셀 중심 방향은 극에 닿지 않는다).
+float2 SkyAerialPerspective360Uv(float3 direction) {
+    const float2 size = float2(SkyAerialPerspectiveLutSize.xy);
+    const float sinPhi = direction.z;
+    const float cosPhi = max(sqrt(saturate(1.0 - sinPhi * sinPhi)), 0.000001);
+    float2 unit;
+    unit.y = direction.z * 0.5 + 0.5;
+    const float cosTheta = clamp(direction.x / cosPhi, -1.0, 1.0);
+    const float sinTheta = direction.y / cosPhi;
+    float theta = acos(cosTheta);
+    theta = sinTheta < 0.0 ? (Pi - theta) + Pi : theta;
+    unit.x = theta / TwoPi;
+    return (unit + 0.5 / size) * (size / (size + 1.0));
 }
 
 // AP CS가 Mie·Rayleigh 분리 볼륨을 만들었는가다(44.5f절 VC6a2).
@@ -191,7 +227,8 @@ float4 SkySampleLut3D(Texture3D<float4> lut, uint3 size, float3 uvw) {
 // startDepthKm은 깊이 slice를 재는 시작 거리(UE AerialPerspectiveVolumeStartDepth), nearFadeInvKm은
 // 근거리 fade(1/km)다(44.5f절 VC6a — 구름은 view 시작 거리·1 cm fade, Mie·Rayleigh 분리는 각자 시작·
 // fade). CPU 참조는 Renderer/SkyAtmosphere.h SampleSkyAerialPerspective다.
-// sliceOffset은 분리 볼륨(Mie slice 0–15, Rayleigh 16–31 — 44.5f절 VC6a2)의 시작 slice다.
+// sliceOffset은 분리 볼륨(Mie slice 0–15, Rayleigh 16–31 — 44.5f절 VC6a2)의 시작 slice다. 360 방식 볼륨(44.5f절
+// VC6d2)이면 ndc 대신 카메라에서 본 방향으로 uv를 구한다.
 float4 SkyAerialPerspectiveSlices(Texture3D<float4> volume, float3 translatedPosition, float2 ndc,
                                   float startDepthKm, float nearFadeInvKm, uint sliceOffset) {
     const float3 relativeKm = (translatedPosition - atmosphereSkyCameraTranslated.xyz) * 0.00001;
@@ -207,8 +244,13 @@ float4 SkyAerialPerspectiveSlices(Texture3D<float4> volume, float3 translatedPos
     }
 
     weight *= saturate(tDepth * nearFadeInvKm);
-    const float4 ap = LoadTrilinear3DSlices(volume, SkyAerialPerspectiveLutSize,
-                                            float3(ndc.x * 0.5 + 0.5, -ndc.y * 0.5 + 0.5, nonLinearW), sliceOffset);
+    float2 uv = float2(ndc.x * 0.5 + 0.5, -ndc.y * 0.5 + 0.5);
+    if (SkyAerialPerspective360()) {
+        const float distanceKm = length(relativeKm);
+        uv = SkyAerialPerspective360Uv(distanceKm > 0.0 ? relativeKm / distanceKm : float3(0.0, 0.0, 1.0));
+    }
+
+    const float4 ap = LoadTrilinear3DSlices(volume, SkyAerialPerspectiveLutSize, float3(uv, nonLinearW), sliceOffset);
     return float4(ap.rgb * weight, 1.0 - weight * (1.0 - ap.a));
 }
 

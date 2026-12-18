@@ -159,6 +159,11 @@ enum class VolumetricCloudSceneMode : rocks::uint8 {
     // face가 바닥을 보고 capture job 맵으로 표면 구름 그림자를 받는다. 표면 강도 1과 0이다.
     CloudCaptureSurface,
     CloudCaptureSurfaceNone,
+    // 장면 CL 실시간 capture 대기(44.5f절 VC6d2): 실시간 capture run(CloudSkyRealTime)에 장면 E 대기를
+    // 두어 capture 구름 face가 capture 위치 360 AP 볼륨을 읽는다. 공중 원근 켬과 끔(CVar
+    // render.volumetric_cloud.enable_aerial_perspective_sampling)이다.
+    CloudSkyRealTimeAtmosphere,
+    CloudSkyRealTimeAtmosphereAerialOff,
     // 장면 CS 반투명 안개(44.5f절 VC6c1 리뷰 반영 — 개정 451): 정점 반투명 run(CloudTranslucent)에
     // 장면 CL height fog를 둔 run과 그 안개의 renderInMainPass를 끈 run이다. 숨김 run은 안개 없는
     // run과 byte 같다(반투명 forward 안개 적분을 건너뛴다).
@@ -312,7 +317,8 @@ struct VolumetricCloudSceneReadback {
           shadowMap(allocator), skyViewLut(allocator), skyAerialPerspective(allocator),
           skyCaptureClear(allocator), skyCaptureClouded(allocator), skyAoTraced(allocator),
           skyAoMap(allocator), skyAerialPerspectiveSeparated(allocator), localFogVolumes(allocator),
-          captureFaces(allocator), captureViews(allocator) {
+          captureFaces(allocator), captureViews(allocator), captureAerialPerspective(allocator),
+          captureCloudColor(allocator), captureCloudDepth(allocator) {
     }
 
     bool present = false;
@@ -386,6 +392,13 @@ struct VolumetricCloudSceneReadback {
     // 실시간 capture run(44.5f절 VC6d1)의 capture 노출이다(captureViews는 저해상도 구름 face
     // view, captureFaces는 필터 전 capture cube mip 0).
     float captureExposure = 0.0f;
+    // 실시간 capture 대기 run(44.5f절 VC6d2)의 capture 위치 360 AP 볼륨(RGBA16Float), export face
+    // (SkyCloudCaptureExportFace)의 구름 추적 결과(휘도·투과율 RGBA16Float, 앞 깊이·추적 깊이
+    // RG16Float — face 크기)와 capture 위치 대기 view 값이다.
+    rocks::Array<rocks::uint8> captureAerialPerspective;
+    rocks::Array<rocks::uint8> captureCloudColor;
+    rocks::Array<rocks::uint8> captureCloudDepth;
+    rocks::render::SkyAtmosphereViewData captureSkyView;
     // 1/2 추적 run의 프레임별 렌더러 오프셋과 그 프레임의 최종 맵이 추적 맵의 CPU 복제·2×2
     // 축소와 같았는가다.
     rocks::uint32 shadowFrameCount = 0;
@@ -597,6 +610,19 @@ void CheckVolumetricCloudCaptureScene(
 
 // 실시간 sky light capture run인가다(44.5f절 VC6d1).
 bool VolumetricCloudSceneRealTimeCapture(VolumetricCloudSceneMode mode) noexcept;
+
+// 실시간 sky light capture 대기 run인가다(44.5f절 VC6d2).
+bool VolumetricCloudSceneRealTimeAtmosphere(VolumetricCloudSceneMode mode) noexcept;
+
+// 장면 CL 실시간 capture 대기 run 둘(공중 원근 켬 on·끔 off — 44.5f절 VC6d2)을 대조한다: (1)
+// readback 360 AP 볼륨이 CPU 360 볼륨(BuildSkyAerialPerspectiveVolume360 — capture 위치 대기 view
+// 값, 구름 그림자 없는 해)과 맞는다(지평선 아래 voxel 경계 몇 texel 제외), (2) export face 구름
+// 추적 텍셀의 켬 값이 끔 run의 (L, T)와 앞 깊이 tAP에서 readback 360 볼륨을 방향으로 표본한 AP로
+// 예측한 값(AP.rgb × 노출 × (1 − T) + AP.a × L)과 맞고, 먼 텍셀에서 AP가 휘도를 분명히 바꾼다.
+void CheckVolumetricCloudRealTimeAerialScene(const VolumetricCloudSceneReadback& on,
+                                             const VolumetricCloudSceneReadback& off,
+                                             rocks::Allocator& allocator,
+                                             VolumetricCloudSceneCheck check) noexcept;
 
 // 장면 CL 실시간 capture run을 대조한다(44.5f절 VC6d1 — runs는 CloudSkyRealTime부터
 // CloudSkyRealTimeSliced까지 순서): (1) 필터 전 위 face 격자 텍셀이 저해상도 face view 광선 넷의

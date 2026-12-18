@@ -115,6 +115,10 @@ inline constexpr graphics::PixelFormat RendererSceneVelocityFormat =
 // y = 0이고(소비자는 x ≥ 마커면 카메라 이동분만 쓴다), 쓴 표본은 (이전 − 현재) viewport UV를
 // 성분마다 [−MaxMagnitude, MaxMagnitude]로 자른 값이며 clip w는 MinClipW 아래로 내리지 않는다.
 inline constexpr float RendererVelocityNotWrittenMarker = 65504.0f;
+// 시험 호스트(RendererGpuDesc::exportCaptureFaces)가 받는 실시간 sky light capture 구름 추적 face다
+// (44.5f절 VC6d2 — ReflectionCaptureFaceRotation 순 +X, 수평을 보는 face: 지평선 쪽 먼 구름이
+// 공중 원근을 분명히 받는다).
+inline constexpr uint32 SkyCloudCaptureExportFace = 0;
 inline constexpr float RendererVelocityMaxMagnitude = 2.0f;
 inline constexpr float RendererVelocityMinClipW = 1.0e-6f;
 
@@ -549,6 +553,13 @@ public:
         // 실시간 capture는 한 프레임 전부 찍은 capture cube(하늘·구름·아래 반구 합성 뒤 — 44.5f절
         // VC6d1), 시간 분할이면 이어 쓰는 capture cube다. 그 프레임에 찍지 않았으면 null이다.
         RenderHandle captureFaces;
+        // 마지막 AddScenePasses의 실시간 capture 구름 시험 export다(exportCaptureFaces일 때만 —
+        // 44.5f절 VC6d2): capture 위치 360 AP 볼륨(대기가 있을 때 — 크기·형식은 카메라 AP 볼륨과
+        // 같다)과 SkyCloudCaptureExportFace의 추적 결과(휘도·투과율 RGBA16F, 앞 깊이·추적 깊이 —
+        // face 크기)다. 그 프레임에 만들지 않았으면 null이다.
+        RenderHandle cloudAerialPerspective;
+        RenderHandle cloudTraceColor;
+        RenderHandle cloudTraceDepth;
     };
     SkyLightHandles LatestSkyLight(RenderSceneId scene) const noexcept;
 
@@ -975,6 +986,11 @@ private:
         // 마지막으로 찍은 비실시간 sky light capture의 face 장면 색 cube export다(개정 453 — 시험
         // readback, 다음 AddScenePasses가 놓는다).
         RenderHandle latestSkyLightCaptureFaces;
+        // 실시간 capture 구름의 시험 export(44.5f절 VC6d2 — SkyLightHandles 같은 이름 칸, 다음
+        // AddScenePasses가 놓는다)다.
+        RenderHandle latestSkyCloudAerialPerspective;
+        RenderHandle latestSkyCloudTraceColor;
+        RenderHandle latestSkyCloudTraceDepth;
         RenderSkyLightDesc skyCaptured;
         // subsurface profile atlas(32.6.10절 RS9b1b2b — export handle, 그 높이, 올린 값의 cache
         // revision)다. 값은 렌더러 전역이고 장면마다 텍스처 하나다(한 그래프에 장면 여럿 — 장면마다

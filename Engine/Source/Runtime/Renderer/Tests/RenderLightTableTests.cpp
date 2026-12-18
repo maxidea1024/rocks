@@ -779,13 +779,14 @@ TEST(RenderLightTable_RealTimeSkyCaptureFog) {
 
 // 시험 14(44.5f절 VC6d1·개정 454): 실시간 sky light capture 구름 face 값이다. 구름이 실시간 capture에
 // 보이고 머티리얼이 있으면 face 여섯이 cube 크기 ÷ 나눔(128 ÷ 2 = 64) 정사각 90° view이고, capture
-// 노출·반사 표본 수·emissive 상한 64512·공중 원근 끔·추적 안 height fog(안개 표시 마커를 보지
-// 않는다)다. 나눔은 [1, 8]로 자르고, 표시 끔·머티리얼 없음·실시간 아님은 구름 없음이다.
+// 노출·반사 표본 수·emissive 상한 64512·공중 원근 설정 그대로·추적 안 height fog(안개 표시 마커를
+// 보지 않는다)다. 나눔은 [1, 8]로 자르고, 표시 끔·머티리얼 없음·실시간 아님은 구름 없음이다. 대기가
+// 있으면 capture 대기 상수에 360 AP 마커가 켜지고(VC6d2 — 분리 표지는 꺼짐), 구름이 없으면 꺼진다.
 TEST(RenderLightTable_RealTimeSkyCaptureCloud) {
     SystemAllocator allocator;
     WorkerScheduler scheduler(allocator);
     const auto run = [&](uint32 divider, bool visible, bool material, bool realTime,
-                         render::SkyLightFrame& out) {
+                         render::SkyLightFrame& out, bool atmosphere = false) {
         render::RendererDesc desc;
         desc.scheduler = &scheduler;
         desc.frameSlots = render::DefaultFrameSlots;
@@ -802,6 +803,8 @@ TEST(RenderLightTable_RealTimeSkyCaptureCloud) {
         packet.changes.volumetricCloudChanged = true;
         packet.changes.volumetricCloud.present = true;
         packet.changes.volumetricCloud.visibleInRealTimeSkyCaptures = visible;
+        packet.changes.skyAtmosphereChanged = atmosphere;
+        packet.changes.skyAtmosphere.present = atmosphere;
         if (material) {
             packet.changes.volumetricCloud.material = render::RenderMaterialId{SlotHandle{5, 1}};
         }
@@ -831,8 +834,8 @@ TEST(RenderLightTable_RealTimeSkyCaptureCloud) {
         CHECK(values.cloudConstants.cloudFog.y == 0.0f && values.cloudConstants.cloudFog.z == 0.0f);
         CHECK(values.cloudConstants.cloudFog.w ==
               static_cast<float>(render::VolumetricCloudSkyCaptureMaxEmissive));
-        CHECK(values.cloudConstants.cloudAerialPerspective.x == 0.0f &&
-              values.cloudConstants.cloudAerialPerspective.w == 0.0f);
+        CHECK(values.cloudConstants.cloudAerialPerspective.x ==
+              (defaults.aerialPerspectiveSampling ? 1.0f : 0.0f));
         CHECK(values.cloudConstants.cloudTracing.y == static_cast<float>(reflectionSamples));
     }
 
@@ -850,6 +853,20 @@ TEST(RenderLightTable_RealTimeSkyCaptureCloud) {
     CHECK(frame.present && !frame.cloud);
     REQUIRE(run(2, true, true, false, frame));
     CHECK(frame.present && !frame.cloud);
+    CHECK((frame.atmosphereConstants.atmosphereFlags.x &
+           render::SkyAtmosphereFlag360AerialPerspective) == 0u);
+
+    // 대기(VC6d2): 구름이 있으면 360 마커, 분리 표지 없음, 표면 AP 표지는 그대로다.
+    REQUIRE(run(2, true, true, true, frame, true));
+    REQUIRE(frame.cloud && frame.atmosphere);
+    const uint32 flags = frame.atmosphereConstants.atmosphereFlags.x;
+    CHECK((flags & render::SkyAtmosphereFlag360AerialPerspective) != 0u);
+    CHECK((flags & render::SkyAtmosphereFlagSeparatedAerialPerspective) == 0u);
+    CHECK((flags & render::SkyAtmosphereFlagAerialPerspectiveOnSurfaces) != 0u);
+    REQUIRE(run(2, false, true, true, frame, true));
+    REQUIRE(!frame.cloud && frame.atmosphere);
+    CHECK((frame.atmosphereConstants.atmosphereFlags.x &
+           render::SkyAtmosphereFlag360AerialPerspective) == 0u);
 }
 
 } // namespace render_light_table_tests_file

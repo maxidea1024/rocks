@@ -1021,13 +1021,43 @@ Vec3d ComputeSkyDistantLight(const RenderSkyAtmosphereDesc& atmosphere,
     return sum * (1.0 / SkyDistantLightDirectionCount);
 }
 
-Result<void>
-BuildSkyAerialPerspectiveVolume(const RenderSkyAtmosphereDesc& atmosphere,
-                                const SkyAtmosphereViewData& view,
-                                const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount],
-                                const Mat4d& clipToTranslatedWorld, const SkyAtmosphereLuts& luts,
-                                Array<float>& out, const SkyCloudShadowSampler* cloudShadow,
-                                Array<float>* mieOnly, Array<float>* rayOnly) noexcept {
+Vec3d SkyAerialPerspective360Direction(double u, double v) noexcept {
+    const double size = SkyAerialPerspectiveLutSize;
+    const double unitX = (u - 0.5 / size) * (size / (size - 1.0));
+    const double unitY = (v - 0.5 / size) * (size / (size - 1.0));
+    const double sinPhi = 2.0 * unitY - 1.0;
+    const double cosPhi = math::Sqrt(SkySaturate(1.0 - sinPhi * sinPhi));
+    const double theta = 2.0 * math::Pi<double> * unitX;
+    const double cosTheta = math::Cos(theta);
+    const double sinTheta = math::Sqrt(SkySaturate(1.0 - cosTheta * cosTheta)) *
+                            (theta > math::Pi<double> ? -1.0 : 1.0);
+    return Normalized(Vec3d(cosTheta * cosPhi, sinTheta * cosPhi, sinPhi));
+}
+
+Vec2d SkyAerialPerspective360Uv(const Vec3d& direction) noexcept {
+    const double size = SkyAerialPerspectiveLutSize;
+    const double sinPhi = direction.z;
+    // 극 방향의 0 나눗셈·acos 범위를 막는다(셰이더와 같은 하한).
+    const double cosPhi = math::Max(math::Sqrt(SkySaturate(1.0 - sinPhi * sinPhi)), 0.000001);
+    const double unitY = direction.z * 0.5 + 0.5;
+    const double cosTheta = math::Clamp(direction.x / cosPhi, -1.0, 1.0);
+    const double sinTheta = direction.y / cosPhi;
+    double theta = math::Acos(cosTheta);
+    theta = sinTheta < 0.0 ? (math::Pi<double> - theta) + math::Pi<double> : theta;
+    const double unitX = theta / (2.0 * math::Pi<double>);
+    return Vec2d((unitX + 0.5 / size) * (size / (size + 1.0)),
+                 (unitY + 0.5 / size) * (size / (size + 1.0)));
+}
+
+namespace {
+
+// AP 볼륨 본체다. clipToTranslatedWorld가 null이면 360 방식(위도·경도 셀 — 44.5f절 VC6d2)이다.
+Result<void> BuildAerialPerspectiveVolume(
+    const RenderSkyAtmosphereDesc& atmosphere, const SkyAtmosphereViewData& view,
+    const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount],
+    const Mat4d* clipToTranslatedWorld, const SkyAtmosphereLuts& luts, Array<float>& out,
+    const SkyCloudShadowSampler* cloudShadow, Array<float>* mieOnly,
+    Array<float>* rayOnly) noexcept {
     const usize texels = static_cast<usize>(SkyAerialPerspectiveLutSize) *
                          SkyAerialPerspectiveLutSize * SkyAerialPerspectiveLutDepth;
     if (auto sized = Resize(out, texels); !sized) {
@@ -1074,8 +1104,10 @@ BuildSkyAerialPerspectiveVolume(const RenderSkyAtmosphereDesc& atmosphere,
                                     x;
                 const double u = (x + 0.5) / SkyAerialPerspectiveLutSize;
                 const double v = (y + 0.5) / SkyAerialPerspectiveLutSize;
-                Vec3d direction =
-                    ScreenDirection(clipToTranslatedWorld, u * 2.0 - 1.0, 1.0 - v * 2.0);
+                Vec3d direction = clipToTranslatedWorld == nullptr
+                                      ? SkyAerialPerspective360Direction(u, v)
+                                      : ScreenDirection(*clipToTranslatedWorld, u * 2.0 - 1.0,
+                                                        1.0 - v * 2.0);
                 Vec3d camera = PlanetCameraKm(view);
                 double slice = (z + 0.5) / depthResolution;
                 slice *= slice;
@@ -1143,6 +1175,27 @@ BuildSkyAerialPerspectiveVolume(const RenderSkyAtmosphereDesc& atmosphere,
     }
 
     return Result<void>::Success();
+}
+
+} // namespace
+
+Result<void>
+BuildSkyAerialPerspectiveVolume(const RenderSkyAtmosphereDesc& atmosphere,
+                                const SkyAtmosphereViewData& view,
+                                const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount],
+                                const Mat4d& clipToTranslatedWorld, const SkyAtmosphereLuts& luts,
+                                Array<float>& out, const SkyCloudShadowSampler* cloudShadow,
+                                Array<float>* mieOnly, Array<float>* rayOnly) noexcept {
+    return BuildAerialPerspectiveVolume(atmosphere, view, lights, &clipToTranslatedWorld, luts,
+                                        out, cloudShadow, mieOnly, rayOnly);
+}
+
+Result<void> BuildSkyAerialPerspectiveVolume360(
+    const RenderSkyAtmosphereDesc& atmosphere, const SkyAtmosphereViewData& view,
+    const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount], const SkyAtmosphereLuts& luts,
+    Array<float>& out, const SkyCloudShadowSampler* cloudShadow) noexcept {
+    return BuildAerialPerspectiveVolume(atmosphere, view, lights, nullptr, luts, out, cloudShadow,
+                                        nullptr, nullptr);
 }
 
 Vec4d SampleSkyLut2D(Span<const float> lut, uint32 width, uint32 height, double u,
@@ -1251,11 +1304,11 @@ SkyAtmospherePixel EvaluateSkyAtmospherePixel(
     return pixel;
 }
 
-Vec4d SampleSkyAerialPerspective(const SkyAtmosphereViewData& view, Span<const float> volume,
-                                 const Vec3d& translatedPosition, double ndcX, double ndcY,
-                                 double startDepthKm, double nearFadeInvKm) noexcept {
-    const Vec3d relativeKm =
-        (translatedPosition - view.skyCameraTranslated) * SkyKilometersPerCentimeter;
+namespace {
+
+// AP 볼륨 조회 본체다(uv는 화면 또는 360 사상이 정한다).
+Vec4d SampleAerialPerspectiveAt(Span<const float> volume, const Vec3d& relativeKm, double u,
+                                double v, double startDepthKm, double nearFadeInvKm) noexcept {
     const double depthResolution = SkyAerialPerspectiveLutDepth;
     const double sliceLengthKm = SkyAerialPerspectiveDepthKm / depthResolution;
     const double tDepth = math::Max(0.0, relativeKm.Length() - startDepthKm);
@@ -1269,9 +1322,32 @@ Vec4d SampleSkyAerialPerspective(const SkyAtmosphereViewData& view, Span<const f
 
     weight *= SkySaturate(tDepth * nearFadeInvKm);
     const Vec4d ap = SampleSkyLut3D(volume, SkyAerialPerspectiveLutSize,
-                                    SkyAerialPerspectiveLutSize, SkyAerialPerspectiveLutDepth,
-                                    ndcX * 0.5 + 0.5, -ndcY * 0.5 + 0.5, nonLinearW);
+                                    SkyAerialPerspectiveLutSize, SkyAerialPerspectiveLutDepth, u, v,
+                                    nonLinearW);
     return Vec4d(ap.x * weight, ap.y * weight, ap.z * weight, 1.0 - weight * (1.0 - ap.w));
+}
+
+} // namespace
+
+Vec4d SampleSkyAerialPerspective(const SkyAtmosphereViewData& view, Span<const float> volume,
+                                 const Vec3d& translatedPosition, double ndcX, double ndcY,
+                                 double startDepthKm, double nearFadeInvKm) noexcept {
+    const Vec3d relativeKm =
+        (translatedPosition - view.skyCameraTranslated) * SkyKilometersPerCentimeter;
+    return SampleAerialPerspectiveAt(volume, relativeKm, ndcX * 0.5 + 0.5, -ndcY * 0.5 + 0.5,
+                                     startDepthKm, nearFadeInvKm);
+}
+
+Vec4d SampleSkyAerialPerspective360(const SkyAtmosphereViewData& view, Span<const float> volume,
+                                    const Vec3d& translatedPosition, double startDepthKm,
+                                    double nearFadeInvKm) noexcept {
+    const Vec3d relativeKm =
+        (translatedPosition - view.skyCameraTranslated) * SkyKilometersPerCentimeter;
+    const double distanceKm = relativeKm.Length();
+    const Vec2d uv = SkyAerialPerspective360Uv(
+        distanceKm > 0.0 ? relativeKm / distanceKm : Vec3d(0.0, 0.0, 1.0));
+    return SampleAerialPerspectiveAt(volume, relativeKm, uv.x, uv.y, startDepthKm,
+                                     nearFadeInvKm);
 }
 
 } // namespace rocks::render

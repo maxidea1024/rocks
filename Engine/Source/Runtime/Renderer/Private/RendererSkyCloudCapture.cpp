@@ -22,6 +22,23 @@ namespace rocks::render {
 
 namespace {
 
+// 시험 호스트가 받을 그래프 텍스처를 export한다(44.5f절 VC6d2). 이번 프레임에 이미 export했으면
+// 그대로 둔다(프레임 시작에 놓으므로 한 프레임 한 번이다).
+Result<void> ExportSkyCloudTexture(RenderGraph& graph, GraphTexture texture,
+                                   RenderHandle& out) noexcept {
+    if (!out.IsNull() || texture.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    auto exported = graph.ExportTexture(texture);
+    if (!exported) {
+        return Result<void>::Failure(exported.Error());
+    }
+
+    out = exported.Value();
+    return Result<void>::Success();
+}
+
 // 장면마다 한 번 만드는 constant block이다(PerFrame — 프레임마다 값을 다시 쓴다).
 bool EnsureSkyCloudBlock(Allocator& allocator, UniquePtr<ConstantBlock>& block,
                          const shader::ShaderParameterLayout& layout) noexcept {
@@ -179,8 +196,9 @@ Result<void> RendererGpu::AddSkyCloudCapturePasses(graphics::Device& device,
         }
 
         // face들이 함께 읽는 자원이다: 먼 깊이, 먼 하늘빛 LUT(대기가 없으면 검정), 직전 sky 조도(없으면
-        // 0), 파란 잡음, 빈 AP·볼륨 안개 볼륨(capture는 읽지 않는다 — 44장 VC6d 세부), 불투명 그림자
-        // 자리(광원 데이터 한 행 — 구름 상수가 끄면 읽지 않는다).
+        // 0), 파란 잡음, AP 볼륨(대기가 있으면 capture 위치 360 방식 — 44.5f절 VC6d2, 없으면 빈 볼륨),
+        // 빈 분리 AP·볼륨 안개 볼륨(capture는 읽지 않는다 — 44장 VC6d 세부), 불투명 그림자 자리(광원
+        // 데이터 한 행 — 구름 상수가 끄면 읽지 않는다).
         auto farDepth = CreateSkyCloudFarDepth(graph, size);
         if (!farDepth) {
             return Result<void>::Failure(farDepth.Error());
@@ -226,6 +244,31 @@ Result<void> RendererGpu::AddSkyCloudCapturePasses(graphics::Device& device,
         auto emptyVolume = AddSkyAtmosphereEmptyVolume(graph);
         if (!emptyVolume) {
             return Result<void>::Failure(emptyVolume.Error());
+        }
+
+        // 360 방식 AP 볼륨(UE :613–622 — capture view의 AP는 capture 위치 위도·경도 볼륨)이다. capture
+        // 묶음(View·SkyAtmosphere — Renderer가 360 마커를 켠 capture 상수)과 capture CS의 구름 그림자
+        // 입력(capture 위치 표본 값)을 쓴다.
+        GraphTexture aerialPerspective = emptyVolume.Value();
+        if (inputs.atmosphere) {
+            const SkyAtmosphereSceneLuts sceneLuts{inputs.transmittanceLut,
+                                                   inputs.multiScatteringLut,
+                                                   inputs.distantSkyLightLut};
+            auto volume = AddSkyAtmosphereAerialPerspective360Pass(
+                graph, cache, *shaders_, skyAtmosphere_, sceneLuts, *inputs.bindings,
+                inputs.cloudShadow);
+            if (!volume) {
+                return Result<void>::Failure(volume.Error());
+            }
+
+            aerialPerspective = volume.Value();
+            if (desc_.exportCaptureFaces) {
+                if (auto exported = ExportSkyCloudTexture(graph, aerialPerspective,
+                                                          buffers.latestSkyCloudAerialPerspective);
+                    !exported) {
+                    return exported;
+                }
+            }
         }
 
         const shader::ShaderFloat4 noLightData[1] = {};
@@ -280,7 +323,7 @@ Result<void> RendererGpu::AddSkyCloudCapturePasses(graphics::Device& device,
 
             trace.lightData = lightData.Value();
             trace.shadowAtlas = source.shadowAtlas;
-            trace.aerialPerspective = emptyVolume.Value();
+            trace.aerialPerspective = aerialPerspective;
             trace.aerialPerspectiveSeparated = emptyVolume.Value();
             trace.volumetricFogIntegrated = emptyVolume.Value();
             auto traced = AddVolumetricCloudTracePass(device, handles, graph, cache,
@@ -293,6 +336,19 @@ Result<void> RendererGpu::AddSkyCloudCapturePasses(graphics::Device& device,
 
             // 머티리얼에 추적 PS가 없으면(Warning 한 번 — 추적 pass) 이 face는 구름 없이 합성한다.
             cloudColors[face] = traced.Value().color;
+            if (desc_.exportCaptureFaces && face == SkyCloudCaptureExportFace) {
+                if (auto exported = ExportSkyCloudTexture(graph, traced.Value().color,
+                                                          buffers.latestSkyCloudTraceColor);
+                    !exported) {
+                    return exported;
+                }
+
+                if (auto exported = ExportSkyCloudTexture(graph, traced.Value().depth,
+                                                          buffers.latestSkyCloudTraceDepth);
+                    !exported) {
+                    return exported;
+                }
+            }
         }
     }
 

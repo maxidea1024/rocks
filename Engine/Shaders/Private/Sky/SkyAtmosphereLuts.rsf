@@ -111,7 +111,10 @@ void SkyAerialPerspectiveVolumeCompute(uint3 id : SV_DispatchThreadID) {
     const float sliceLengthKm = SkyAerialPerspectiveDepthKm / depthResolution;
     const float startDepthKm = atmosphereSampleCounts.w;
     const float2 uv = (float2(id.xy) + 0.5) / float2(SkyAerialPerspectiveLutSize.xy);
-    float3 direction = SkyScreenDirection(float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0));
+    // 360 방식(44.5f절 VC6d2 — 실시간 sky light capture 구름)은 위도·경도 셀 방향이다.
+    float3 direction = SkyAerialPerspective360()
+                           ? SkyAerialPerspective360Direction(uv)
+                           : SkyScreenDirection(float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0));
     float3 camera = atmosphereCameraPlanetKm.xyz;
     float slice = (float(id.z) + 0.5) / depthResolution;
     slice *= slice;

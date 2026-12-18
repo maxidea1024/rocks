@@ -684,6 +684,7 @@ void Renderer::BuildSkyLightFrame(RenderScene& scene) noexcept {
         const SkyAtmosphereViewData view = ComputeSkyAtmosphereViewData(
             atmosphere, sky.capturePosition, Vec3d(1.0, 0.0, 0.0), SkyLightCaptureNearPlane);
         skyLight_.atmosphere = true;
+        skyLight_.atmosphereView = view;
         skyLight_.atmosphereConstants = ComputeSkyAtmosphereConstants(atmosphere, view, lights);
         // sky light capture는 반사 capture view다(표면 AP — 44.5f절).
         skyLight_.atmosphereConstants.atmosphereFlags.x |=
@@ -724,14 +725,6 @@ void Renderer::BuildSkyCloudCaptureFaces(const RenderScene& scene) noexcept {
     }
 
     const RenderSkyAtmosphereDesc& atmosphere = lights.SkyAtmosphere();
-    if (atmosphere.present && volumetricCloud_.aerialPerspectiveSampling &&
-        !skyCloudAerialPerspectiveReported_) {
-        skyCloudAerialPerspectiveReported_ = true;
-        Log::Warning(LogRenderer,
-                     "Volumetric clouds in the real-time sky light capture are drawn without "
-                     "aerial perspective yet (Renderer 44.5f VC6d2)");
-    }
-
     // face 크기는 cube 크기 ÷ 나눔(UE 정수 나눗셈, 하한 1)이다.
     const uint32 divider =
         math::Clamp(volumetricCloud_.skyCaptureResolutionDivider, 1u,
@@ -798,8 +791,13 @@ void Renderer::BuildSkyCloudCaptureFaces(const RenderScene& scene) noexcept {
         ApplyVolumetricCloudFog(out.cloudConstants, volumetricCloud_, fog.present, fog.present,
                                 false, target.mode);
         out.cloudConstants.cloudFog.w = static_cast<float>(VolumetricCloudSkyCaptureMaxEmissive);
-        // 360 방식 AP 볼륨(VC6d2) 전에는 공중 원근을 끈다.
-        out.cloudConstants.cloudAerialPerspective = shader::ShaderFloat4{0.0f, 0.0f, 0.0f, 0.0f};
+    }
+
+    // 공중 원근은 capture 위치 360 방식 AP 볼륨이다(44.5f절 VC6d2 — UE :613–622). capture
+    // SkyAtmosphere 상수(capture CS·구름 face가 같이 묶는다 — CS는 AP 볼륨을 읽지 않는다)에 360
+    // 마커를 켜고, 분리 표지는 켜지 않는다(UE :1725 — 360 볼륨은 분리하지 않는다).
+    if (skyLight_.atmosphere) {
+        skyLight_.atmosphereConstants.atmosphereFlags.x |= SkyAtmosphereFlag360AerialPerspective;
     }
 }
 

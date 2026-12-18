@@ -1038,4 +1038,93 @@ TEST(SkyAtmosphere_AerialPerspectiveSeparated) {
     CHECK(product < combined[far * 4 + 3] - 1.0e-4);
 }
 
+// 360 방식 AP 볼륨(44.5f절 VC6d2 — UE RealTimeReflection360Mode): (1) 셀 중심 방향의 역사상 uv는 같은
+// 셀이다(극 행과 θ = 2π 끝 열 제외 — 끝 열은 θ 0 방향과 같아 반올림에 따라 첫 열이나 끝 열이다),
+// (2) v가 크면 위(sin φ = 2v − 1), u 1/4 단위는 +Y다, (3) 해가 행성 축 위에 있으면 볼륨이 방위각에
+// 대칭이다(같은 v·slice의 열이 같다), 수평 행과 위 행은 다르다, (4) SampleSkyAerialPerspective360은 셀 중심 방향·slice 중심 깊이에서
+// 역사상 uv의 trilinear 표본이고 그 texel에 가깝다(UE 역사상은 셀 중심을 정확히 돌려주지 않는다 —
+// 이웃 셀이 1% 안쪽으로 섞인다).
+TEST(SkyAtmosphere_AerialPerspective360) {
+    const uint32 size = render::SkyAerialPerspectiveLutSize;
+    bool sameCell = true;
+    for (uint32 y = 1; y + 1 < size; ++y) {
+        for (uint32 x = 0; x + 1 < size; ++x) {
+            const Vec3d direction =
+                render::SkyAerialPerspective360Direction((x + 0.5) / size, (y + 0.5) / size);
+            const Vec2d uv = render::SkyAerialPerspective360Uv(direction);
+            sameCell = sameCell && static_cast<uint32>(uv.x * size) == x &&
+                       static_cast<uint32>(uv.y * size) == y;
+        }
+    }
+
+    CHECK(sameCell);
+    const Vec3d up = render::SkyAerialPerspective360Direction(0.5, (size - 0.5) / size);
+    const Vec3d down = render::SkyAerialPerspective360Direction(0.5, 0.5 / size);
+    CHECK(Near(up.z, 1.0, 1.0e-12) && Near(down.z, -1.0, 1.0e-12));
+    // u 단위 1/4(θ = π/2)는 셀 중심 uv로 (1/4 × (n − 1) + 0.5) ÷ n이다.
+    const Vec3d side =
+        render::SkyAerialPerspective360Direction((0.25 * (size - 1) + 0.5) / size, 0.5);
+    CHECK(Near(side.x, 0.0, 1.0e-9) && Near(side.y, 1.0, 1.0e-9) && Near(side.z, 0.0, 1.0e-9));
+
+    const render::RenderSkyAtmosphereDesc atmosphere = UniformAtmosphere();
+    render::SkyAtmosphereLuts luts(TestAllocator());
+    REQUIRE(render::BuildSkyTransmittanceLut(atmosphere, luts.transmittance));
+    REQUIRE(render::BuildSkyMultiScatteringLut(atmosphere, luts.transmittance.View(),
+                                               luts.multiScattering));
+    const render::SkyAtmosphereViewData view = render::ComputeSkyAtmosphereViewData(
+        atmosphere, Vec3d(0.0, 0.0, 50000.0), Vec3d(1.0, 0.0, 0.0), 10.0);
+    render::RenderLightDesc sun;
+    sun.kind = render::RenderLightKind::Directional;
+    sun.direction = Vec3d(0.0, 0.0, 1.0);
+    sun.color = Vec3d(3.0, 3.0, 3.0);
+    render::SkyAtmosphereLight lights[render::RenderAtmosphereLightCount];
+    lights[0] = render::MakeSkyAtmosphereLight(&sun);
+    Array<float> volume(TestAllocator());
+    REQUIRE(render::BuildSkyAerialPerspectiveVolume360(atmosphere, view, lights, luts, volume));
+    REQUIRE(volume.Size() == static_cast<usize>(size) * size *
+                                 render::SkyAerialPerspectiveLutDepth * render::SkyLutChannels);
+    const auto at = [&](uint32 x, uint32 y, uint32 z, uint32 channel) noexcept {
+        return static_cast<double>(
+            volume[((static_cast<usize>(z) * size + y) * size + x) * render::SkyLutChannels +
+                   channel]);
+    };
+    bool symmetric = true;
+    for (uint32 z = 0; z < render::SkyAerialPerspectiveLutDepth; z += 5) {
+        for (uint32 y = 1; y + 1 < size; y += 3) {
+            for (uint32 x = 1; x < size; ++x) {
+                for (uint32 channel = 0; channel < render::SkyLutChannels; ++channel) {
+                    const double first = at(0, y, z, channel);
+                    symmetric = symmetric &&
+                                Near(at(x, y, z, channel), first, 1.0e-5 * (1.0 + first));
+                }
+            }
+        }
+    }
+
+    CHECK(symmetric);
+    const uint32 farSlice = render::SkyAerialPerspectiveLutDepth - 1;
+    CHECK(at(0, size / 2, farSlice, 0) != at(0, size - 2, farSlice, 0));
+
+    const uint32 cellX = 5;
+    const uint32 cellY = 20;
+    const uint32 cellZ = 6;
+    const Vec3d direction =
+        render::SkyAerialPerspective360Direction((cellX + 0.5) / size, (cellY + 0.5) / size);
+    const double depthResolution = render::SkyAerialPerspectiveLutDepth;
+    const double w = (cellZ + 0.5) / depthResolution;
+    const double tKm = w * w * render::SkyAerialPerspectiveDepthKm;
+    const double startKm = view.aerialPerspectiveStartDepthKm;
+    const Vec3d position = view.skyCameraTranslated + direction * ((startKm + tKm) * 1.0e5);
+    const Vec4d sampled = render::SampleSkyAerialPerspective360(
+        view, volume.View(), position, startKm, render::SkyAerialPerspectiveNearFadeInvKm);
+    const Vec2d uv = render::SkyAerialPerspective360Uv(direction);
+    const Vec4d direct = render::SampleSkyLut3D(volume.View(), size, size,
+                                                render::SkyAerialPerspectiveLutDepth, uv.x, uv.y, w);
+    CHECK(Near(sampled.x, direct.x, 1.0e-12) && Near(sampled.w, direct.w, 1.0e-12));
+    const double texel = at(cellX, cellY, cellZ, 0);
+    CHECK(texel > 0.0);
+    CHECK(Near(sampled.x, texel, 0.02 * texel));
+    CHECK(Near(sampled.w, at(cellX, cellY, cellZ, 3), 0.02));
+}
+
 } // namespace sky_atmosphere_tests_file

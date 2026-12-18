@@ -25,6 +25,7 @@ TraceScopeName SkyTransmittanceLutPassName("Renderer.SkyTransmittanceLut");
 TraceScopeName SkyMultiScatteringLutPassName("Renderer.SkyMultiScatteringLut");
 TraceScopeName SkyViewLutPassName("Renderer.SkyViewLut");
 TraceScopeName SkyAerialPerspectivePassName("Renderer.SkyAerialPerspective");
+TraceScopeName SkyAerialPerspective360PassName("Renderer.SkyAerialPerspective360");
 TraceScopeName SkyDistantLightLutPassName("Renderer.SkyDistantLightLut");
 TraceScopeName SkyAtmospherePassName("Renderer.SkyAtmosphere");
 TraceScopeName SkyEmptyVolumePassName("Renderer.SkyEmptyVolume");
@@ -395,6 +396,41 @@ Result<SkyAtmosphereViewLuts> AddSkyAtmosphereViewLutPasses(
     }
 
     return Result<SkyAtmosphereViewLuts>::Success(luts);
+}
+
+Result<GraphTexture> AddSkyAtmosphereAerialPerspective360Pass(
+    RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+    const SkyAtmosphereShaders& opened, const SkyAtmosphereSceneLuts& sceneLuts,
+    const SharedConstantBindings& bindings, const SkyAtmosphereCloudShadow& cloudShadow) noexcept {
+    if (cloudShadow.maps[0].IsNull() || cloudShadow.maps[1].IsNull() ||
+        cloudShadow.skyAo.IsNull() || cloudShadow.sampling.IsNull()) {
+        Log::Error(LogRenderer, "Renderer 360 aerial perspective volume needs both cloud shadow "
+                                "maps and the cloud sky AO map (black when absent) and the cloud "
+                                "shadow sampling buffer; the volume is not built");
+        return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto volume = CreateSkyLut(graph, SkyAerialPerspectiveLutSize, SkyAerialPerspectiveLutSize,
+                               SkyAerialPerspectiveLutDepth, "SkyAerialPerspective360Volume");
+    // 분리는 없다(UE :1725) — CS가 묶는 분리 출력 자리다.
+    auto unused = CreateSkyLut(graph, 1, 1, SkyAerialPerspectiveSeparatedUnusedDepth,
+                               "SkyAerialPerspective360SeparatedUnused");
+    if (!volume || !unused) {
+        return Result<GraphTexture>::Failure(!volume ? volume.Error() : unused.Error());
+    }
+
+    if (auto added = AddSkyLutPass(
+            graph, cache, shaders, opened, SkyAtmosphereLut::AerialPerspective, bindings, sceneLuts,
+            &cloudShadow, volume.Value(), unused.Value(),
+            GroupCountFor(SkyAerialPerspectiveLutSize, SkyAerialPerspectiveLutSize,
+                          SkyAerialPerspectiveLutDepth, SkyAerialPerspectiveGroupSide,
+                          SkyAerialPerspectiveGroupSide, SkyAerialPerspectiveGroupSide),
+            SkyAerialPerspective360PassName, "360 aerial perspective volume");
+        !added) {
+        return Result<GraphTexture>::Failure(added.Error());
+    }
+
+    return volume;
 }
 
 Result<GraphTexture> AddSkyAtmosphereEmptyVolume(RenderGraph& graph) noexcept {

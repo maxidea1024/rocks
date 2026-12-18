@@ -251,6 +251,20 @@ ROCKS_RENDERER_API Result<void> BuildSkyAerialPerspectiveVolume(
     const Mat4d& clipToTranslatedWorld, const SkyAtmosphereLuts& luts, Array<float>& out,
     const SkyCloudShadowSampler* cloudShadow = nullptr, Array<float>* mieOnly = nullptr,
     Array<float>* rayOnly = nullptr) noexcept;
+// 360 방식 AP 볼륨이다(44.5f절 VC6d2 — 실시간 sky light capture 구름, UE RealTimeReflection360Mode):
+// 셀 방향이 위도·경도(SkyAerialPerspective360Direction)이고 나머지는 카메라 AP 볼륨과 같다(크기·
+// 형식·slice, Mie·Rayleigh 분리 없음). view는 capture 위치의 view 값이다. 오류: 할당 실패.
+ROCKS_RENDERER_API Result<void> BuildSkyAerialPerspectiveVolume360(
+    const RenderSkyAtmosphereDesc& atmosphere, const SkyAtmosphereViewData& view,
+    const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount], const SkyAtmosphereLuts& luts,
+    Array<float>& out, const SkyCloudShadowSampler* cloudShadow = nullptr) noexcept;
+
+// 360 AP 볼륨 셀 uv(텍셀 중심 (i + 0.5) ÷ 크기)의 world 단위 방향이다(UE SkyAtmosphere.usf:1559–1571 —
+// 셀 0과 끝 셀이 θ 0·2π, sin φ −1·1). 셰이더 SkyAerialPerspective360Direction과 같은 식이다.
+ROCKS_RENDERER_API Vec3d SkyAerialPerspective360Direction(double u, double v) noexcept;
+// world 단위 방향의 360 AP 볼륨 uv다(UE SkyAtmosphereCommon.ush:84–99 — 위 사상의 역에
+// FromUnitToSubUvs, 셀 방향은 그 셀 안으로 돌아온다). 셰이더 SkyAerialPerspective360Uv와 같다.
+ROCKS_RENDERER_API Vec2d SkyAerialPerspective360Uv(const Vec3d& direction) noexcept;
 
 // 먼 하늘빛 LUT 값(1×1의 rgb — 노출 전)이다(28.8절 RS5g): (0, 0, 바닥 + 6 km)에서 방향 64개의
 // 단일 산란 휘도(균일 위상, 지면 끔, 표본 10, 다중 산란 LUT 포함 — UE
@@ -291,6 +305,14 @@ ROCKS_RENDERER_API Vec4d SampleSkyAerialPerspective(const SkyAtmosphereViewData&
                                                     const Vec3d& translatedPosition, double ndcX,
                                                     double ndcY, double startDepthKm,
                                                     double nearFadeInvKm) noexcept;
+// 360 방식 AP 볼륨 조회다(44.5f절 VC6d2 — 셰이더 SkyAerialPerspectiveSlices의 360 갈래): uv를 ndc
+// 대신 view의 sky 카메라에서 translatedPosition으로 가는 방향의 SkyAerialPerspective360Uv로 구한다.
+// 나머지(깊이 slice·근거리 fade)는 SampleSkyAerialPerspective와 같다.
+ROCKS_RENDERER_API Vec4d SampleSkyAerialPerspective360(const SkyAtmosphereViewData& view,
+                                                       Span<const float> volume,
+                                                       const Vec3d& translatedPosition,
+                                                       double startDepthKm,
+                                                       double nearFadeInvKm) noexcept;
 
 // 하늘 pass 한 픽셀이다. direction은 world 단위 시선 방향, deviceDepth가 0이면 하늘(원반·sky view
 // LUT), 아니면 translatedPosition(cm)의 AP 볼륨 조회다. ndc는 그 픽셀의 (x, y)다. lights는 대기
