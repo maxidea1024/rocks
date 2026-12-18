@@ -47,7 +47,7 @@ ShellSceneRendering::ShellSceneRendering(Allocator& allocator, render::RenderLan
                                          render::SceneLaneRenderer& laneRenderer,
                                          ui::LaneUiRenderer& ui) noexcept
     : lane_(lane), device_(device), scenes_(lane, laneRenderer), ui_(ui), notices_(allocator),
-      targets_(allocator), views_(allocator) {
+      targets_(allocator), views_(allocator), viewElements_(allocator) {
 }
 
 ShellSceneRendering::~ShellSceneRendering() noexcept {
@@ -340,7 +340,13 @@ Result<void> ShellSceneRendering::SubmitPending(bool connectionWork) noexcept {
         }
     }
 
-    auto appended = AppendTestPacket(arena, connectionFrame.packets);
+    // 편집 view의 격자 등 편집 단순 요소를 view 공급자에게서 받아 싣는다(37.14절 2).
+    auto withElements = AppendViewElements(arena, connectionFrame.packets);
+    if (!withElements) {
+        return fail(withElements.Error());
+    }
+
+    auto appended = AppendTestPacket(arena, withElements.Value());
     if (!appended) {
         return fail(appended.Error());
     }
@@ -387,6 +393,7 @@ Result<void> ShellSceneRendering::SubmitPending(bool connectionWork) noexcept {
     }
 
     ++framesSubmitted_;
+    lastEditorElementLines_ = pendingEditorElementLines_;
     if (built) {
         connection_->Commit(true);
         committedWorlds_ = connection_->WorldCount();
@@ -451,6 +458,101 @@ ShellSceneRendering::AppendTestPacket(FrameArena& arena,
     packet.changes.fog.density[0] = ShellTestFogDensity;
     packet.changes.fog.inscatteringColor = testFrame_.fogColor;
     return Result<Packets>::Success(Packets(made.Value().Data(), packets.Size() + 1));
+}
+
+Result<Span<const render::RendererFramePacket>>
+ShellSceneRendering::AppendViewElements(FrameArena& arena,
+                                        Span<const render::RendererFramePacket> packets) noexcept {
+    using Packets = Span<const render::RendererFramePacket>;
+    using Sets = Span<const render::RenderSimpleElementSet>;
+    pendingEditorElementLines_ = 0;
+    render::RendererFramePacket* rewritten = nullptr;
+    for (usize packetIndex = 0; packetIndex < packets.Size(); ++packetIndex) {
+        const render::RendererFramePacket& packet = packets[packetIndex];
+        for (const render::ViewDesc& view : packet.views) {
+            if (!view.editorView) {
+                continue;
+            }
+
+            viewElements_.Clear();
+            if (auto drawn = views_.DrawViewElements(view, viewElements_); !drawn) {
+                if (drawn.Error() != reportedViewElementsError_) {
+                    reportedViewElementsError_ = drawn.Error();
+                    Log::Warning(LogEditorFramework,
+                                 "A viewport's editor elements were left out of the scene frame "
+                                 "({Error})",
+                                 ErrorCodeName(drawn.Error()));
+                }
+
+                continue;
+            }
+
+            reportedViewElementsError_ = ErrorCode::None;
+            if (viewElements_.IsEmpty()) {
+                continue;
+            }
+
+            // 처음 선을 낸 view에서 packet 목록을 arena에 옮겨 쓴다(연결 packet은 그대로).
+            if (rewritten == nullptr) {
+                auto made = arena.TryNewArray<render::RendererFramePacket>(packets.Size());
+                if (!made) {
+                    return Result<Packets>::Failure(made.Error());
+                }
+
+                for (usize index = 0; index < packets.Size(); ++index) {
+                    made.Value()[index] = packets[index];
+                }
+
+                rewritten = made.Value().Data();
+            }
+
+            render::RendererFramePacket& target = rewritten[packetIndex];
+            const Sets before = target.simpleElements;
+            auto sets = arena.TryNewArray<render::RenderSimpleElementSet>(
+                before.Size() + render::RenderDepthGroupCount);
+            if (!sets) {
+                return Result<Packets>::Failure(sets.Error());
+            }
+
+            usize count = 0;
+            for (const render::RenderSimpleElementSet& set : before) {
+                sets.Value()[count++] = set;
+            }
+
+            const render::RenderDepthGroup groups[] = {render::RenderDepthGroup::World,
+                                                       render::RenderDepthGroup::Foreground};
+            for (const render::RenderDepthGroup group : groups) {
+                const Span<const render::RenderSimpleLine> lines = viewElements_.Lines(group);
+                if (lines.IsEmpty()) {
+                    continue;
+                }
+
+                auto copied = arena.TryNewArray<render::RenderSimpleLine>(lines.Size());
+                if (!copied) {
+                    return Result<Packets>::Failure(copied.Error());
+                }
+
+                for (usize index = 0; index < lines.Size(); ++index) {
+                    copied.Value()[index] = lines[index];
+                }
+
+                render::RenderSimpleElementSet& set = sets.Value()[count++];
+                set = render::RenderSimpleElementSet{};
+                set.collection = render::RenderSimpleElementCollection::Editor;
+                set.group = group;
+                set.view = view.id;
+                set.lines =
+                    Span<const render::RenderSimpleLine>(copied.Value().Data(), lines.Size());
+                pendingEditorElementLines_ += lines.Size();
+            }
+
+            target.simpleElements = Sets(sets.Value().Data(), count);
+        }
+    }
+
+    viewElements_.Clear();
+    return Result<Packets>::Success(rewritten != nullptr ? Packets(rewritten, packets.Size())
+                                                         : packets);
 }
 
 void ShellSceneRendering::NotifyAccepted(Span<const render::RendererFramePacket> packets) noexcept {

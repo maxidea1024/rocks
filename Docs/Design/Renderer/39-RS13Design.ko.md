@@ -98,7 +98,7 @@
   - Rocks PostChain은 FXAA까지 render 크기이고 마지막 단계(업스케일, 없으면 FXAA·tone map)만 표시 대상의 출력 사각형에 쓴다. 그래서 합성은 PostChain 마지막 pass 뒤에 표시 대상(스왑체인 또는 표시 텍스처, `RGBA8UnormSrgb`)의 출력 사각형에 바로 그린다. 11장 PC9a·PC9b의 "출력 해상도"와 같다.
   - UE는 primary upscale 앞(render 해상도)에서 합성한다. Rocks는 업스케일 뒤라 선이 출력 픽셀로 또렷하다 — 주의만.
   - 표시 대상은 sRGB 형식이라 PS가 선형 값(`SIMPLE_ELEMENT_LINEAR_OUTPUT` 1)을 쓰면 장치가 부호화해 입력 sRGB 색 그대로 표시된다. tone map·FXAA·업스케일을 거치지 않는다(39.4절 (d)).
-  - 블렌드는 불투명이다(UE 디버그 합성의 직접 그리기와 같은 결과).
+  - 블렌드는 알파 블렌드다(src α, 1 − src α — RocksStrata 37.14절 4 STD224, 렌더 세션 확인 대기). 합성 PS는 정점 알파(sprite는 1)를 내므로 알파 255 선·삼각형은 불투명일 때와 같고, 알파가 작은 선은 반투명이다(UE PDI `DrawTranslucentLine` — 편집 격자의 거리 흐려짐). 이전에는 불투명이었다(UE 디버그 합성의 직접 그리기와 같은 결과).
 - **가림 판정 — PS가 장면 깊이를 읽는다(깊이 attachment 없음).** 표시 대상이 스왑체인이면 그래프가 백버퍼만 붙여 깊이 attachment를 둘 수 없다. 그래서 깊이 사본·깊이 시험 대신 합성 PS(`SimpleElementCompositePixel`)가 장면 깊이(1표본 `SceneDepth` — MSAA는 resolve된 것)를 읽어 조각 깊이와 비교한다.
   - 출력 픽셀 → render 픽셀은 최근접 대응이다(`viewRectMin + floor((출력 − outputRectMin) × renderSize / outputSize)`). TAA 시간 upscale은 하지 않는다 — 주의.
   - World: 조각 깊이 ≥ 장면 깊이(reversed Z)면 보인다. 아니면 PC9b는 discard, PC9a는 가림 표시(아래)다. Foreground는 판정하지 않는다.

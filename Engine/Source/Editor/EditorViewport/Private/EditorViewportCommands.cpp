@@ -13,7 +13,7 @@ static_assert(sizeof(EditorViewportTypeCommands) / sizeof(EditorViewportTypeComm
 static_assert(sizeof(EditorViewportViewModeCommands) / sizeof(EditorViewportViewModeCommands[0]) ==
               static_cast<size_t>(render::LastRenderViewMode) + 1);
 static_assert(static_cast<size_t>(EditorViewportType::Back) + 1 + render::LastRenderViewMode + 1 +
-                  2 ==
+                  3 ==
               EditorViewportCommandCount);
 
 Result<void> AddViewportCommand(ui::CommandSet& set, Guid id, TextLiteral label,
@@ -52,9 +52,15 @@ Result<void> DefineEditorViewportCommands(ui::CommandSet& set) noexcept {
         return added;
     }
 
-    return AddViewportCommand(
-        set, EditorViewportFrameSelectedCommand, EditorViewportFrameSelectedLabelText,
-        EditorViewportFrameSelectedDescriptionText, EditorViewportFrameSelectedChord);
+    if (auto added = AddViewportCommand(
+            set, EditorViewportFrameSelectedCommand, EditorViewportFrameSelectedLabelText,
+            EditorViewportFrameSelectedDescriptionText, EditorViewportFrameSelectedChord);
+        !added) {
+        return added;
+    }
+
+    return AddViewportCommand(set, EditorViewportToggleGridCommand, EditorViewportGridLabelText,
+                              EditorViewportGridDescriptionText, ui::KeyChord{});
 }
 
 const EditorViewportTypeCommand& EditorViewportTypeCommandOf(EditorViewportType type) noexcept {

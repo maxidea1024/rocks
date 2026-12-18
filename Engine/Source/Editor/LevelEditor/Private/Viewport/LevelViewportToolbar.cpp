@@ -27,6 +27,7 @@ constexpr ui::VectorImageKey LevelViewportCameraIcon =
     ui::VectorImageKey::FromPath("Viewport/Camera");
 constexpr ui::VectorImageKey LevelViewportViewModeIcon =
     ui::VectorImageKey::FromPath("Viewport/ViewMode");
+constexpr ui::VectorImageKey LevelViewportShowIcon = ui::VectorImageKey::FromPath("Viewport/Show");
 constexpr ui::VectorImageKey LevelViewportPerformanceIcon =
     ui::VectorImageKey::FromPath("Viewport/Performance");
 constexpr ui::VectorImageKey LevelViewportSettingsIcon =
@@ -37,6 +38,8 @@ constexpr TextLiteral LevelViewportCameraToolTip =
     Loc("LevelEditor.ViewportToolbar.CameraToolTip", "Camera type and movement options");
 constexpr TextLiteral LevelViewportViewModesToolTip =
     Loc("LevelEditor.ViewportToolbar.ViewModesToolTip", "View mode options");
+constexpr TextLiteral LevelViewportShowToolTip =
+    Loc("LevelEditor.ViewportToolbar.ShowToolTip", "Show flags related to the current viewport");
 constexpr TextLiteral LevelViewportPerformanceToolTip =
     Loc("LevelEditor.ViewportToolbar.Performance", "Performance and Scalability");
 constexpr TextLiteral LevelViewportSettingsToolTip =
@@ -53,6 +56,8 @@ constexpr TextLiteral LevelViewportViewHeading =
     Loc("LevelEditor.ViewportToolbar.ViewHeading", "View");
 constexpr TextLiteral LevelViewportViewModeHeading =
     Loc("LevelEditor.ViewportToolbar.ViewModeHeading", "View Mode");
+constexpr TextLiteral LevelViewportCommonShowFlagsHeading =
+    Loc("LevelEditor.ViewportToolbar.CommonShowFlagsHeading", "Common Show Flags");
 constexpr TextLiteral LevelViewportViewportHeading =
     Loc("LevelEditor.ViewportToolbar.ViewportHeading", "Viewport");
 
@@ -153,14 +158,16 @@ Result<void> LevelViewportToolbar::FillRight(ui::ToolBarBuilder& bar,
     LevelViewportPanel& panel = *context->panel;
     auto camera = MakeFill(panel, &LevelViewportToolbar::FillCamera);
     auto modes = MakeFill(panel, &LevelViewportToolbar::FillViewModes);
+    auto show = MakeFill(panel, &LevelViewportToolbar::FillShow);
     auto performance = MakeFill(panel, &LevelViewportToolbar::FillPerformance);
     auto settings = MakeFill(panel, &LevelViewportToolbar::FillSettings);
-    if (!camera || !modes || !performance || !settings) {
+    if (!camera || !modes || !show || !performance || !settings) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     // 콤보 글은 지금 값이다(UE GetCameraSubmenuLabelFromViewportType·GetViewModesSubmenuLabel —
-    // 바뀌면 패널이 다시 짓기를 요청한다). Performance and Scalability·Settings는 아이콘만이다.
+    // 바뀌면 패널이 다시 짓기를 요청한다). Show·Performance and Scalability·Settings는 아이콘만이다
+    // (UE CreateShowSubmenu LabelOverride 빈 글).
     const EditorViewportView& viewport = panel.Viewport();
     bar.BeginSection(LevelViewportToolbarRightSection, false);
     bar.AddComboButton(Text(EditorViewportTypeCommandOf(viewport.ViewportType()).label),
@@ -169,6 +176,8 @@ Result<void> LevelViewportToolbar::FillRight(ui::ToolBarBuilder& bar,
     bar.AddComboButton(Text(EditorViewportViewModeCommandOf(viewport.ViewMode()).name),
                        LevelViewportViewModeIcon, Move(modes.Value()),
                        Text(LevelViewportViewModesToolTip));
+    bar.AddComboButton(Text(), LevelViewportShowIcon, Move(show.Value()),
+                       Text(LevelViewportShowToolTip));
     bar.AddComboButton(Text(), LevelViewportPerformanceIcon, Move(performance.Value()),
                        Text(LevelViewportPerformanceToolTip));
     bar.AddComboButton(Text(), LevelViewportSettingsIcon, Move(settings.Value()),
@@ -253,6 +262,14 @@ Result<void> LevelViewportToolbar::FillViewModes(ui::MenuBuilder& menu,
         AddLevelViewportCommand(menu, panel, command.id, ui::MenuCheckKind::Radio);
     }
 
+    return Result<void>::Success();
+}
+
+Result<void> LevelViewportToolbar::FillShow(ui::MenuBuilder& menu,
+                                            LevelViewportPanel& panel) noexcept {
+    // 지금은 Grid 하나다(37.14절 5 — 다른 show flag는 렌더러에 생길 때 더한다).
+    menu.BeginSection(Text(LevelViewportCommonShowFlagsHeading));
+    AddLevelViewportCommand(menu, panel, EditorViewportToggleGridCommand, ui::MenuCheckKind::Check);
     return Result<void>::Success();
 }
 

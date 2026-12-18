@@ -36,5 +36,7 @@ inline constexpr Guid EditorViewportReflectionsModeCommand{EditorViewportCommand
 inline constexpr Guid EditorViewportToggleRealtimeCommand{EditorViewportCommandDomain, 14};
 // 고른 것에 카메라를 맞춘다(UE FocusViewportToSelection).
 inline constexpr Guid EditorViewportFrameSelectedCommand{EditorViewportCommandDomain, 15};
+// 바닥 격자 토글이다(UE Show > Grid show flag — 37.14절 5).
+inline constexpr Guid EditorViewportToggleGridCommand{EditorViewportCommandDomain, 16};
 
 } // namespace rocks::editor

@@ -54,6 +54,10 @@ public:
     // 장면 subsystem이 있고 장면 id가 비지 않았으면 그 id를 먼저 적고(NoteScene) 채운다.
     static uint32 ViewSource(void* user, World& world, Span<render::ViewDesc> out) noexcept;
 
+    // view(이번 프레임에 FillViews가 채운 것 — id는 등록 슬롯)의 공급자에 편집 단순 요소를 묻는다
+    // (37.14절 2 STD222). 오류: 이번 프레임에 채운 view가 아니면 NotFound, 그 밖은 공급자 오류.
+    Result<void> DrawViewElements(const render::ViewDesc& view, SceneViewElements& out) noexcept;
+
     // world 공급자의 장면 id를 적는다(37.13절 4 — 바뀜 마커가 장면 id로 공급자를 찾는다).
     void NoteScene(const World& world, render::RenderSceneId scene) noexcept;
 

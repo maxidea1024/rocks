@@ -55,6 +55,7 @@ private:
     Result<void> FillRight(ui::ToolBarBuilder& bar, const MenuFillContext& fill) noexcept;
     Result<void> FillCamera(ui::MenuBuilder& menu, LevelViewportPanel& panel) noexcept;
     Result<void> FillViewModes(ui::MenuBuilder& menu, LevelViewportPanel& panel) noexcept;
+    Result<void> FillShow(ui::MenuBuilder& menu, LevelViewportPanel& panel) noexcept;
     Result<void> FillPerformance(ui::MenuBuilder& menu, LevelViewportPanel& panel) noexcept;
     Result<void> FillSettings(ui::MenuBuilder& menu, LevelViewportPanel& panel) noexcept;
     // panel을 쥐고 fill을 부르는 콤보 메뉴 채우기를 만든다.

@@ -201,6 +201,15 @@ TEST(LevelViewportPanel_CommandsHintsAndViews) {
         CHECK(panel.Viewport().IsRealtime() != realtime);
         CHECK(commands->IsChecked(EditorViewportToggleRealtimeCommand) != realtime);
 
+        // Grid는 기본 켬인 체크 명령이다(37.14절 5 — 저장 없음).
+        CHECK(panel.Viewport().IsGridVisible());
+        CHECK(commands->IsChecked(EditorViewportToggleGridCommand));
+        CHECK(commands->Execute(EditorViewportToggleGridCommand));
+        CHECK(!panel.Viewport().IsGridVisible());
+        CHECK(!commands->IsChecked(EditorViewportToggleGridCommand));
+        CHECK(commands->Execute(EditorViewportToggleGridCommand));
+        CHECK(panel.Viewport().IsGridVisible());
+
         // 레벨이 없으면 F가 켜지지 않는다.
         CHECK(!panel.CanFrameSelection());
         CHECK(!PressViewportPanelFrameKey(panel).IsHandled());

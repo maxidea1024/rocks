@@ -1,0 +1,69 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+#include <RenderData/RenderSimpleElements.h>
+
+namespace rocks::editor {
+
+// view 하나의 편집 단순 요소 목록이다(Docs/Design/RocksStrata 37.14절 2 STD222 — UE
+// FEditorViewportClient::Draw의 PDI 몫). 공급자가 SceneViewProvider::DrawSceneViewElements에서 선을
+// 더하고, 셸 장면 서비스가 프레임 arena에 옮겨 그 view의 Editor 수집 집합으로 싣는다. 서비스가 view
+// 마다 비우고 다시 쓴다(배열 용량은 남는다 — 할당은 처음 몇 프레임만).
+//
+// 사용 예(공급자):
+//   Result<void> DrawSceneViewElements(const render::ViewDesc& view,
+//                                      SceneViewElements& out) noexcept override {
+//       return out.AddLine(render::RenderDepthGroup::World,
+//                          {Vec3d(0, 0, 0), Vec3d(100, 0, 0), render::RenderSimpleColor(255, 0,
+//                          0)});
+//   }
+//
+// 셸 UI 스레드 전용이다.
+class SceneViewElements {
+public:
+    explicit SceneViewElements(Allocator& allocator) noexcept
+        : world_(allocator), foreground_(allocator) {
+    }
+
+    SceneViewElements(const SceneViewElements&) = delete;
+    SceneViewElements& operator=(const SceneViewElements&) = delete;
+
+    // 선 하나를 group 목록 끝에 더한다. 오류: 할당 실패(목록은 그대로).
+    Result<void> AddLine(render::RenderDepthGroup group,
+                         const render::RenderSimpleLine& line) noexcept {
+        return ListOf(group).TryPushBack(line);
+    }
+
+    // group 목록에 count칸을 더 쓸 자리를 미리 잡는다. 오류: 할당 실패.
+    Result<void> Reserve(render::RenderDepthGroup group, usize count) noexcept {
+        Array<render::RenderSimpleLine>& list = ListOf(group);
+        return list.TryReserve(list.Size() + count);
+    }
+
+    Span<const render::RenderSimpleLine> Lines(render::RenderDepthGroup group) const noexcept {
+        return group == render::RenderDepthGroup::World ? world_.View() : foreground_.View();
+    }
+
+    bool IsEmpty() const noexcept {
+        return world_.IsEmpty() && foreground_.IsEmpty();
+    }
+
+    // 두 목록을 비운다(용량은 남긴다).
+    void Clear() noexcept {
+        world_.Clear();
+        foreground_.Clear();
+    }
+
+private:
+    Array<render::RenderSimpleLine>& ListOf(render::RenderDepthGroup group) noexcept {
+        return group == render::RenderDepthGroup::World ? world_ : foreground_;
+    }
+
+    Array<render::RenderSimpleLine> world_;
+    Array<render::RenderSimpleLine> foreground_;
+};
+
+} // namespace rocks::editor

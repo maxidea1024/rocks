@@ -139,11 +139,17 @@ inline constexpr TextLiteral EditorViewportFrameSelectedDescriptionText =
     Loc("EditorViewport.Commands.FocusViewportToSelectionToolTip",
         "Centers the viewport on the selected actors");
 inline constexpr ui::KeyChord EditorViewportFrameSelectedChord{.key = input::Key::F};
+// Grid 토글 글·툴팁이다(UE GridSF "Grid"·ShowFlagMenuCommands "Show {ShowFlagName}" — 단축키
+// 없음).
+inline constexpr TextLiteral EditorViewportGridLabelText =
+    Loc("EditorViewport.Commands.ToggleGrid", "Grid");
+inline constexpr TextLiteral EditorViewportGridDescriptionText =
+    Loc("EditorViewport.Commands.ToggleGridToolTip", "Show Grid");
 
-// 명령 수다(보기 종류 일곱 + 보기 모드 여섯 + Realtime + Frame Selected).
-inline constexpr uint32 EditorViewportCommandCount = 15;
+// 명령 수다(보기 종류 일곱 + 보기 모드 여섯 + Realtime + Frame Selected + Grid).
+inline constexpr uint32 EditorViewportCommandCount = 16;
 
-// set에 명령 열다섯을 정의한다(이미 정의된 id는 그대로 — 모듈을 다시 시작해도 같은 정의). 오류는
+// set에 명령 열여섯을 정의한다(이미 정의된 id는 그대로 — 모듈을 다시 시작해도 같은 정의). 오류는
 // ui::CommandSet::Add의 것이다.
 //
 // 사용 예:

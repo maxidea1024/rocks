@@ -17,6 +17,7 @@
 #include <EditorFramework/Rendering/SceneViewRegistry.h>
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
 #include <EditorViewport/EditorViewportCommands.h>
+#include <EditorViewport/EditorViewportGrid.h>
 #include <Platform/File.h>
 #include <PlatformWindow/RemoteSession.h>
 #include <UiCore/Styles/CoreStyles.h>
@@ -288,6 +289,16 @@ void LevelViewportPanel::OnSceneChanged() noexcept {
     viewport_->RequestRedraw();
 }
 
+Result<void> LevelViewportPanel::DrawSceneViewElements(const render::ViewDesc&,
+                                                       SceneViewElements& out) noexcept {
+    // 바닥 격자다(37.14절 2 — 채운 view와 같은 카메라·크기로 짓는다).
+    if (!viewport_->IsGridVisible()) {
+        return Result<void>::Success();
+    }
+
+    return AppendEditorViewportGrid(viewport_->Navigation().Camera(), viewport_->PixelSize(), out);
+}
+
 Result<void> LevelViewportPanel::BuildCommands() noexcept {
     const ui::CommandSet* set =
         args_.commands != nullptr ? args_.commands->FindSet(EditorViewportCommandSetName) : nullptr;
@@ -351,6 +362,16 @@ Result<void> LevelViewportPanel::BuildCommands() noexcept {
                                         [self]() noexcept { self->FrameSelection(); }),
                                     .canExecute = Delegate<bool()>::CreateLambda(
                                         [self]() noexcept { return self->CanFrameSelection(); })});
+    }
+
+    if (mapped) {
+        mapped = list.Value()->Map(
+            EditorViewportToggleGridCommand,
+            {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
+                 self->viewport_->SetGridVisible(!self->viewport_->IsGridVisible());
+             }),
+             .isChecked = Delegate<bool()>::CreateLambda(
+                 [self]() noexcept { return self->viewport_->IsGridVisible(); })});
     }
 
     if (!mapped) {

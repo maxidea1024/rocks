@@ -142,6 +142,11 @@ public:
         return framesSubmitted_;
     }
 
+    // 마지막으로 보낸 장면 프레임에 실은 편집 단순 요소 선 수다(37.14절 7 — self-test·진단).
+    uint64 LastEditorElementLines() const noexcept {
+        return lastEditorElementLines_;
+    }
+
     // view 등록부다(37.12절 2 — viewport 패널이 World에 공급자를 건다).
     SceneViewRegistry& Views() noexcept {
         return views_;
@@ -199,6 +204,11 @@ private:
     // 시험 packet을 arena에 만든다(packets 뒤에 붙인다).
     Result<Span<const render::RendererFramePacket>>
     AppendTestPacket(FrameArena& arena, Span<const render::RendererFramePacket> packets) noexcept;
+    // packet의 editorView view마다 공급자의 편집 단순 요소를 물어 그 packet의 simpleElements 끝에
+    // Editor 수집 집합으로 더한 packet 목록을 arena에 만든다(37.14절 2 STD222 — 낸 선이 없으면
+    // packets 그대로). 공급자 오류는 그 view만 빼고 Warning 한 번이다. 오류: arena 할당 실패.
+    Result<Span<const render::RendererFramePacket>>
+    AppendViewElements(FrameArena& arena, Span<const render::RendererFramePacket> packets) noexcept;
     // 받아들여진 프레임 뒤 공급자에 그려짐·장면 바뀜을 알린다.
     void NotifyAccepted(Span<const render::RendererFramePacket> packets) noexcept;
 
@@ -222,6 +232,13 @@ private:
     // 이 서비스가 만든 렌더 타깃이다(만든 순서).
     Array<ui::UiTextureId> targets_;
     SceneViewRegistry views_;
+    // view 하나의 편집 단순 요소를 받는 칸이다(view마다 비우고 다시 쓴다).
+    SceneViewElements viewElements_;
+    // 이번에 만든 프레임의 편집 단순 요소 선 수(보내면 lastEditorElementLines_로 옮긴다)다.
+    uint64 pendingEditorElementLines_ = 0;
+    uint64 lastEditorElementLines_ = 0;
+    // 공급자 편집 요소 오류를 남겼다(성공하면 지운다).
+    ErrorCode reportedViewElementsError_ = ErrorCode::None;
     ShellSceneTestFrame testFrame_{};
     bool testFramePending_ = false;
     bool testRemovePending_ = false;

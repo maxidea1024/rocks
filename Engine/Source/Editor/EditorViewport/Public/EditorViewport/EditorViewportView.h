@@ -76,6 +76,14 @@ public:
     void SetRealtime(bool realtime) noexcept;
     void SetOnRealtimeChanged(RealtimeChangedHandler&& handler) noexcept;
 
+    // 바닥 격자를 보이는가다(37.14절 5 — UE Show > Grid, 기본 켬·저장하지 않음).
+    bool IsGridVisible() const noexcept {
+        return gridVisible_;
+    }
+
+    // 바닥 격자 보임을 바꾼다(같으면 아무 일도 없다). 바뀌면 다시 그리고 바뀜 처리기를 부른다.
+    void SetGridVisible(bool visible) noexcept;
+
     EditorViewportType ViewportType() const noexcept {
         return navigation_.Camera().type;
     }
@@ -187,6 +195,7 @@ private:
     // 마지막으로 남긴 프레임 타이머 실패다(같은 오류가 이어지면 다시 남기지 않는다).
     ErrorCode reportedTimerFailure_ = ErrorCode::None;
     bool realtime_ = false;
+    bool gridVisible_ = true;
     // 이번 끌기에서 커서 잠금을 요청했는가다(처음 Move에 한 번 — capture가 풀리면 지운다).
     bool cursorLocked_ = false;
 };

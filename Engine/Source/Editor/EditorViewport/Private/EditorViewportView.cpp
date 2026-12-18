@@ -7,6 +7,7 @@
 #include <Core/Move.h>
 #include <EditorFramework/Rendering/EditorViewSettings.h>
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
+#include <EditorViewport/EditorViewportAxisIndicator.h>
 #include <EditorViewport/EditorViewportViewFill.h>
 #include <UiCore/PaintList.h>
 #include <UiFramework/Application/Application.h>
@@ -65,6 +66,16 @@ void EditorViewportView::SetRealtime(bool realtime) noexcept {
     onRealtimeChanged_.ExecuteIfBound(realtime);
     MarkChanged();
     UpdateTimer();
+    onViewChanged_.ExecuteIfBound();
+}
+
+void EditorViewportView::SetGridVisible(bool visible) noexcept {
+    if (gridVisible_ == visible) {
+        return;
+    }
+
+    gridVisible_ = visible;
+    MarkChanged();
     onViewChanged_.ExecuteIfBound();
 }
 
@@ -211,7 +222,13 @@ Result<void> EditorViewportView::OnPaint(ui::PaintList& list, int32 layer) const
 
     ui::PaintBox image{GetGeometry(), ViewportImageTint, layer};
     image.resource = target_;
-    return list.TryAddBox(image);
+    if (auto painted = list.TryAddBox(image); !painted) {
+        return painted;
+    }
+
+    // 왼쪽 아래 축 표시다(37.14절 6 — UE DrawAxes, 장면 이미지 위).
+    return PaintEditorViewportAxisIndicator(list, GetGeometry(),
+                                            navigation_.Camera().ViewRotation(), layer);
 }
 
 ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& event) noexcept {

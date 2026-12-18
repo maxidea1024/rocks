@@ -15,8 +15,8 @@
 #include <UiFramework/Text/TextLabel.h>
 
 // 레벨 viewport 패널 셸 self-check다(Docs/Design/RocksStrata 37.12절 10): 툴바 묶음 순서, 보기
-// 종류·보기 모드 명령 실행 → 요소 값(되돌림), Realtime 토글(버려도 되는 프로젝트만), 안내 글,
-// 화면 캡처.
+// 종류·보기 모드 명령 실행 → 요소 값(되돌림), Realtime 토글(버려도 되는 프로젝트만), Grid 토글·
+// 격자 선, 안내 글, 화면 캡처.
 namespace rocks::editor {
 
 namespace {
@@ -94,6 +94,23 @@ bool LevelViewportPanel::SelfCheck(const PanelSelfCheckContext& context) noexcep
                       "The level viewport Realtime check is skipped (it writes user settings and "
                       "this is not a scratch project)");
         }
+
+        // Grid는 저장하지 않으므로 늘 본다(37.14절 5).
+        const bool grid = viewport_->IsGridVisible();
+        expect(commands_->Execute(EditorViewportToggleGridCommand) &&
+                   viewport_->IsGridVisible() != grid,
+               "the Grid command toggles the grid");
+        expect(commands_->Execute(EditorViewportToggleGridCommand) &&
+                   viewport_->IsGridVisible() == grid,
+               "the Grid command toggles the grid back");
+    }
+
+    // 격자: 보이고 크기가 있으면 장면 프레임에 실을 선이 있다(37.14절 2 — 지금 카메라로 짓는다).
+    if (viewport_->IsGridVisible() && viewport_->PixelSize().x > 0 &&
+        viewport_->PixelSize().y > 0) {
+        SceneViewElements elements(allocator_);
+        expect(DrawSceneViewElements(render::ViewDesc{}, elements).IsOk() && !elements.IsEmpty(),
+               "the level viewport grid has lines");
     }
 
     // 안내 글: 레벨이 없거나 장면 연결이 없으면 보인다(37.12절 5).

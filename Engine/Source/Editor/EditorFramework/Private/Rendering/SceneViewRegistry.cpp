@@ -101,6 +101,21 @@ uint32 SceneViewRegistry::ViewSource(void* user, World& world,
     return registry->FillViews(world, out);
 }
 
+Result<void> SceneViewRegistry::DrawViewElements(const render::ViewDesc& view,
+                                                 SceneViewElements& out) noexcept {
+    // 이번 프레임에 채운 view만 공급자에 묻는다(다른 프레임·다른 등록의 id는 모른다).
+    if (!IsDrawnThisFrame(view.id.slot)) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    Entry* entry = entries_.Find(view.id.slot);
+    if (entry == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return entry->provider->DrawSceneViewElements(view, out);
+}
+
 void SceneViewRegistry::NoteScene(const World& world, render::RenderSceneId scene) noexcept {
     for (const SlotHandle slot : order_) {
         Entry& entry = entries_[slot];

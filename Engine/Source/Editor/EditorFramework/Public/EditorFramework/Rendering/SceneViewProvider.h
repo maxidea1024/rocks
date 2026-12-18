@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Core/Result.h>
+#include <EditorFramework/Rendering/SceneViewElements.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/ViewDesc.h>
 
@@ -31,6 +33,17 @@ public:
     // 머티리얼 Ready, 변환·광원 변경 등). Realtime이 꺼진 viewport가 다시 그리기를 요청한다. 안에서
     // 등록 토큰을 놓지 않는다.
     virtual void OnSceneChanged() noexcept = 0;
+
+    // 이번 프레임에 채운 view의 편집 단순 요소(격자 등 — 37.14절 2 STD222, UE
+    // FEditorViewportClient::Draw)를 out에 더한다. 셸이 FillSceneView가 참이고 editorView인
+    // view마다 같은 프레임에 부른다(view는 채운 값이다). 기본은 아무것도 더하지 않는다. 오류면 그
+    // view의 선은 빠진다(셸이 Warning 한 번 — 프레임은 보낸다).
+    virtual Result<void> DrawSceneViewElements(const render::ViewDesc& view,
+                                               SceneViewElements& out) noexcept {
+        (void)view;
+        (void)out;
+        return Result<void>::Success();
+    }
 
 protected:
     ~SceneViewProvider() = default;

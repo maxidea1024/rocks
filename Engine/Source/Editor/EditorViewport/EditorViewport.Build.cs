@@ -4,8 +4,9 @@ using Rocks.Build.Rules;
 
 // Rocks Strata reusable viewport (Docs/Design/RocksStrata section 37 STD189, UE SEditorViewport and FEditorViewportClient): the viewport UI element
 // that draws a shell scene render target, the editor camera value, the UE camera navigation (perspective drags, orbit, flight, orthographic pan and
-// zoom, wheel), the view fill, the Frame Selected framing and the "EditorViewport" command set (section 37.12 item 3). The level viewport
-// (LevelEditor) and the asset editor previews reuse it. Loaded at run time by the RocksStrata host (DynamicModules) as a LevelEditor dependency.
+// zoom, wheel), the view fill, the Frame Selected framing, the "EditorViewport" command set (section 37.12 item 3) and the floor grid and axis
+// indicator (section 37.14). The level viewport (LevelEditor) and the asset editor previews reuse it. Loaded at run time by the RocksStrata host
+// (DynamicModules) as a LevelEditor dependency.
 public sealed class EditorViewport : EngineModuleRules
 {
     protected override string Group => "Editor";
