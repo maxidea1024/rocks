@@ -543,11 +543,12 @@ void EditorViewportNavigation::Orbit(double dx, double dy) noexcept {
         transform.location += move;
         transform.lookAt += move;
     } else if (left) {
-        // LookAt 둘레를 돈다(UE IsOrbitRotationMode — 위로 끌면 카메라가 위로 돌아 내려다본다).
+        // LookAt 둘레를 돈다(UE IsOrbitRotationMode — 위로 끌면 카메라가 아래로 돌아 올려다본다,
+        // ComputeOrbitMatrix 기준. 37.11절 개정 17).
         transform.rotation.yaw = Rotator<double>::NormalizeAxis(
             transform.rotation.yaw + dx * EditorViewportMouseSensitivity);
         transform.rotation.pitch =
-            ClampPitch(transform.rotation.pitch - dy * EditorViewportMouseSensitivity);
+            ClampPitch(transform.rotation.pitch + dy * EditorViewportMouseSensitivity);
         transform.location = transform.lookAt - transform.rotation.Vector() * distance;
     } else {
         return;

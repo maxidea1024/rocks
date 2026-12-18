@@ -863,10 +863,12 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         const bool progressPending = background->progress->Pull();
         // 원천에 준비 기록이 남았으면 유휴 대기를 줄인다(39.3절 4 — 프레임 갱신이 거둔다). viewport
         // 에셋 로드·업로드·연결 준비도 프레임이 거둔다(Rocks Strata 37.13절 4). Visual Studio 대기
-        // 열기도 프레임이 와야 다시 해 본다(ScriptRuntime 36장 32.125절 d2-D4).
+        // 열기도 프레임이 와야 다시 해 본다(ScriptRuntime 36장 32.125절 d2-D4). 편집 World의 남은
+        // 프레임 끝 갱신도 프레임이 한다(37.14절 4b STD232).
         return progressPending || background->tryout->NeedsFrames() ||
                background->assetSource->HasPendingWork() ||
                background->sceneConnection->HasPendingWork() ||
+               background->levels->Session().HasPendingWorldFrame() ||
                background->sourceCode->HasPendingOpen();
     }));
     // 진행 창은 창 집합을 바꿔도 되는 프레임 갱신에서 열고 닫는다(28.5절 5 — 백그라운드 갱신은
@@ -979,9 +981,16 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         Delegate<void()>::CreateLambda([frame]() noexcept { frame->progress->SyncWindow(); }));
     // 장면 프레임은 배치 뒤·UI 제출 앞에 보낸다(37장 STD199 — live resize 바로 그리기 포함, 모달
     // 프레임 제외). 서비스는 창 집합보다 오래 산다(RunShell).
+    // 편집 World의 프레임 끝 갱신(미룬 편집 효과·시스템 상태 다시 보내기)이 그 바로 앞이다(37.14절
+    // 4b STD232 — UE도 편집 World Tick 뒤 viewport를 그린다). 같은 프레임 입력의 편집과 앞선 프레임
+    // 갱신의 메시 로드 통지가 이번 장면에 실린다.
     ShellSceneRendering* sceneRendering = &scenes;
+    EditorLevelSession* levelSession = &levels.Session();
     windows.SetPreDrawUpdate(
-        Delegate<void()>::CreateLambda([sceneRendering]() noexcept { sceneRendering->Frame(); }));
+        Delegate<void()>::CreateLambda([sceneRendering, levelSession]() noexcept {
+            levelSession->UpdateWorldFrame();
+            sceneRendering->Frame();
+        }));
     ROCKS_ON_SCOPE_EXIT {
         progress.DetachWindows();
     };
@@ -1003,11 +1012,15 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 먼저 만든다.
     ShellElementTree elementTree;
     // 주 메뉴 Select(LevelEditor)가 찾는 레벨 편집 문맥이다(36장 36.3절 18 — 툴바와 같은 값).
-    // 막대가 가리키므로 막대보다 먼저 만든다.
+    // 막대가 가리키므로 막대보다 먼저 만든다. 에셋 칸은 PanelContext와 같은 값이다(36장 36.3절 24
+    // 문맥 채우기 — 도형 놓기가 색인을 쓴다).
     LevelEditorMenuContext levelMenuContext{.levels = &levels.Session(),
                                             .types = &assets.Types(),
                                             .settings = args.settings,
-                                            .tryout = &tryout};
+                                            .tryout = &tryout,
+                                            .assets = &assets.Session(),
+                                            .browsing = &assetBrowsing,
+                                            .kinds = &kinds};
     ShellMenuBar menuBar(allocator, menus, makeLabel);
     // 막대 메뉴의 명령 항목(Save Current Level)이 찾을 창 단위 목록이다(26장 STD89).
     Result<void> menuCommands = menuBar.AddCommands(*levels.MainFrameCommands());
@@ -1310,7 +1323,10 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                          {.levels = &levels.Session(),
                           .types = &assets.Types(),
                           .settings = args.settings,
-                          .tryout = &tryout});
+                          .tryout = &tryout,
+                          .assets = &assets.Session(),
+                          .browsing = &assetBrowsing,
+                          .kinds = &kinds});
     Result<void> toolBarReady = toolBar.Register();
     if (toolBarReady) {
         toolBarReady = toolBar.Build(primary.Value()->App(), content.Value().toolBar);

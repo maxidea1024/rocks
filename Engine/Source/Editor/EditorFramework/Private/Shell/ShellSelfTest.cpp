@@ -2702,6 +2702,9 @@ void CheckAddMenu(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
                context->types != nullptr && context->tryout == state &&
                !state->IsTryoutInProgress(),
            "the tool bar fill context has the level editor menu context");
+    expect(context != nullptr && context->assets != nullptr && context->browsing != nullptr &&
+               context->kinds != nullptr,
+           "the tool bar fill context has the asset session, browsing and kinds");
     expect(panels.Services().tryout == state, "panels receive the shell Tryout state");
 }
 

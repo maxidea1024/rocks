@@ -985,14 +985,35 @@ public:
     Result<void> CollectSubtree(ObjectHandle root, Array<ObjectHandle>& out) noexcept;
 
     // 편집·undo 쓰기가 미뤄 둔 부수 효과를 지금 한다(Docs/Design/WorldEditing.ko.md 3.1절 3항 —
-    // relativeTransform 같은 setter의 Apply는 쓰기 borrow 안이라 전파를 대기열에 넣는다). 편집
-    // 명령· undo 적용 뒤(묶음이 닫힌 뒤) 편집 기반이 부르고, Tick 시작에서도 돈다. 대기열이 비면
+    // relativeTransform 같은 setter의 Apply는 쓰기 borrow 안이라 전파를 대기열에 넣는다). Tick하지
+    // 않는 편집 World는 UpdateEditorFrame이 프레임마다 부르고, Tick 시작에서도 돈다. 대기열이 비면
     // 아무것도 하지 않는다. 처리 중 다시 쌓인 항목도 같은 호출에서 돈다.
     void FlushDeferredEditEffects() noexcept;
 
     // 대기 중인 미룬 부수 효과 수다(시험·진단).
     usize DeferredEditEffectCount() const noexcept {
         return pendingEditEffects_.Size();
+    }
+
+    // Tick하지 않는 World(에디터 편집 World)의 프레임 끝 갱신이다(Docs/Design/RocksStrata 37.14절
+    // 4b STD232 — UE 편집 World Tick(LEVELTICK_ViewportsOnly) 끝의 SendAllEndOfFrameUpdates 자리).
+    // Tick과 같은 순서로 미룬 편집 효과 → 넘긴 지연 변경 → 시스템 상태 다시 보내기만 한다. 시계·
+    // Tick 함수·물리·파괴 정리는 하지 않는다. 호스트가 장면을 그리기 직전 프레임마다 부른다.
+    // 오류는 Settle 진입과 같다: Tick·hook·스크립트 진입 안 Busy, Created InvalidArgument, 종료
+    // 이후 ShuttingDown.
+    //
+    // 사용 예:
+    //   if (auto updated = world.UpdateEditorFrame(); !updated) {
+    //       Log::Error(...);
+    //   }
+    //   scenes.Frame();   // 다시 만든 Render 상태가 이번 장면에 실린다
+    Result<void> UpdateEditorFrame() noexcept;
+
+    // UpdateEditorFrame이 할 일이 남았는지다(미룬 편집 효과·넘긴 지연 변경·시스템 상태 다시 보내기
+    // 가운데 하나 — 호스트의 유휴 대기 판정).
+    bool HasPendingFrameUpdates() const noexcept {
+        return pendingEditEffects_.Size() != 0 || deferredChanges_.Size() != 0 ||
+               systemStateUpdates_.Size() != 0;
     }
 
     // 저장 전에 미룬 일을 끝낸다(Docs/Design/LevelPackage/06-World.ko.md 6.3절): 미룬 편집 효과 →

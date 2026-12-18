@@ -1665,6 +1665,34 @@ TEST(MeshLoad_CopyMarksRenderState) {
     CHECK(creates() == registered + 2);
 }
 
+// Rocks Strata 37.14절 4b STD232: Tick하지 않는 편집 World에서도 메시 로드가 남긴 Render 다시
+// 보내기를 UpdateEditorFrame이 한다(배치한 Cube가 장면에 들어가는 길).
+TEST(MeshLoad_EditorFrameRecreatesRenderState) {
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld());
+    ObjectHandle actor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn<RenderProbeMesh>(MeshA, actor, mesh));
+    auto creates = [&]() noexcept {
+        auto counted = rig.world->With<RenderProbeMesh>(
+            mesh, [](RenderProbeMesh& probe) noexcept { return probe.renderCreates; });
+        return counted ? counted.Value() : 0u;
+    };
+    REQUIRE(rig.world->UpdateEditorFrame());
+    const uint32 registered = creates();
+    CHECK(registered >= 1);
+    CHECK(!rig.world->HasPendingFrameUpdates());
+
+    // 로드가 사본을 넣으면 다시 보내기만 남는다(Tick 없이는 다시 만들지 않는다).
+    REQUIRE(rig.Settle());
+    CHECK(rig.View(mesh).loaded);
+    CHECK(creates() == registered);
+    CHECK(rig.world->HasPendingFrameUpdates());
+    REQUIRE(rig.world->UpdateEditorFrame());
+    CHECK(creates() == registered + 1);
+    CHECK(!rig.world->HasPendingFrameUpdates());
+}
+
 // PhysicsModule 7.1.26절: 메시 단순 충돌이 UE 생성 순서(구·상자·캡슐·테이퍼드 캡슐)와 값으로
 // 원소가 된다. convex·실린더는 미룬 수로 센다. 다시 읽으면 앞 값을 비운다.
 TEST(MeshCollision_ReadConvertsSimpleShapes) {

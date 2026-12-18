@@ -163,10 +163,14 @@ TEST(EditorViewport_NavigationOrbit) {
                    1.0e-6));
         CHECK(NearVec(camera.perspective.location,
                       pivot - camera.perspective.rotation.Vector() * distance));
-        // 위로 끌면 카메라가 위로 돌아 더 내려다본다.
+        // 위로 끌면 카메라가 아래로 돌아 올려다본다(UE ComputeOrbitMatrix — 카메라가 내려간다).
+        const double heightBefore = navigation.Camera().perspective.location.z;
         navigation.MouseMove(Vec2(0.0f, -10.0f), Alt());
-        CHECK(Near(navigation.Camera().perspective.rotation.pitch, -17.0));
+        CHECK(Near(navigation.Camera().perspective.rotation.pitch, -13.0));
         CHECK(NearVec(navigation.Camera().perspective.lookAt, pivot));
+        CHECK(navigation.Camera().perspective.location.z < heightBefore);
+        CHECK(NearVec(navigation.Camera().perspective.location,
+                      pivot - navigation.Camera().perspective.rotation.Vector() * distance));
     }
 
     // 오른쪽 = 당기기(LookAt을 지나지 않는다).
