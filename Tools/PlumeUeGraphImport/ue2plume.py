@@ -65,7 +65,7 @@ UE_ENUMS = {
     "ENiagara_AttributeSamplingApplyOutput": "PlumeAttributeSamplingApplyOutput",
     "ENiagaraHSVToRGBInputSelector": "PlumeHsvToRgbInput",
     "ENiagaraCompileUsageStaticSwitch": "PlumeCompileUsage", "ENiagaraScriptContextStaticSwitch": "PlumeScriptContext",
-    "ENiagaraExecutionState": "PlumeExecutionState",
+    "ENiagaraExecutionState": "PlumeExecutionState", "ENiagara_ScaleSpriteSize": "PlumeScaleSpriteSize",
 }
 # 패키지가 없는 UE C++ enum의 항목 이름(차례 = 값): NiagaraTypes.h 582·632, NiagaraCommon.h 1173·1189.
 NATIVE_ENUMS = {
@@ -98,6 +98,10 @@ INTERFACE_ONLY_PINS = {
 # PU8이 RichCurve 읽기·포트 기본값을 더하고 다시 만든다. 그 밖의 하위 객체는 ConvertError다.
 DEFERRED_DATA_INTERFACE_DEFAULTS = {
     ("Modules/Spawn/Location/V2/ShapeLocation", "LatheCurve"),
+    # 외형 모듈 커브 모드(06.12.21 PU4f4a).
+    ("Modules/Update/Color/ScaleColor", "ColorCurve"),
+    ("Modules/Update/Size/ScaleSpriteSize", "UniformCurve"),
+    ("Modules/Update/Size/ScaleSpriteSize", "NonUniformCurve"),
 }
 ROCKS_ENUM_SOURCES = ("Runtime/Plume/Private/PlumeLibraryEnums.cpp", "Runtime/Plume/Private/PlumeEngineConstants.cpp")
 FLOAT_WIDTH = {"float": 1, "vec2": 2, "vec3": 3, "vec4": 4, "color": 4, "quat": 4, "position": 3, "matrix": 16}

@@ -40,6 +40,7 @@ MATH_HEADER = "unit conversion math function, converted from the UE graph"
 UPDATE_MODULE_DOC = "Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.20-UpdateForceModules.ko.md PU4f3c"
 UPDATE_MODULE_HEADER = "particle update module, converted from the UE graph"
 SOLVE_MODULE_DOC = "Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.20-UpdateForceModules.ko.md PU4f3d"
+APPEARANCE_MODULE_DOC = "Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.21-UpdateAppearanceModules.ko.md PU4f4a"
 # UE FNiagaraModuleDependency 기본 OnlyEvaluateInScriptUsage(Spawn·Update·Event·SimulationStage bit 1–4)다.
 ALL_DEPENDENCY_USAGES = 30
 PROJECT_FILE = '{\n  "fileVersion": 1,\n  "engineVersion": "0.1",\n  "plugins": []\n}\n'
@@ -111,6 +112,23 @@ SCRIPTS = [
                     "in Particles.NormalizedAge, where a value 0.0 is the birth of the particle and 1.0 is a full "
                     "lifetime. This is convenient in animated ranges.",
      "doc": UPDATE_MODULE_DOC, "header": UPDATE_MODULE_HEADER},
+    # 입자 갱신 외형 모듈(06.12.21 PU4f4a): 노출 판 소스는 Scale Color 1.1 = _1, Scale Sprite Size 1.1 = _1,
+    # Sprite Rotation Rate 1.0 = _0이다. 커브 모드는 포트 호출이라 PU8 전 막힌다(PUO15).
+    {"path": "Modules/Update/Color/ScaleColor", "source": "NiagaraScriptSource_1", "minor": 1, "mask": 224,
+     "role": "Module", "suggested": True, "category": "Color",
+     "description": "By Default, accepts the initial color as determined in the particle spawn script (Cached off as "
+                    "Particles.Initial.Color), and scales the RGB and Alpha components separately.",
+     "doc": APPEARANCE_MODULE_DOC, "header": UPDATE_MODULE_HEADER},
+    {"path": "Modules/Update/Size/ScaleSpriteSize", "source": "NiagaraScriptSource_1", "minor": 1, "mask": 160,
+     "role": "Module", "category": "Size",
+     "description": "Takes the initial particle scale as set in the spawn script, and scales it by a scale factor.",
+     "doc": APPEARANCE_MODULE_DOC, "header": UPDATE_MODULE_HEADER},
+    {"path": "Modules/Update/Orientation/SpriteRotationRate", "source": "NiagaraScriptSource_0", "minor": 0,
+     "mask": 224, "role": "Module", "category": "Orientation",
+     "keywords": "Rotation Mesh Orient Orientation Turn Rotate",
+     "description": "Rotate a sprite over time. Input is in Degrees, use the NormalizedAngleToDegrees dynamic input to "
+                    "remap the input range to 0-1 if desired.",
+     "doc": APPEARANCE_MODULE_DOC, "header": UPDATE_MODULE_HEADER},
 ]
 
 

@@ -79,5 +79,8 @@ inline constexpr StringView PlumeAttributeSamplingApplyOutputTypeName =
 // UE ENiagaraHSVToRGBInputSelector: Hsv, HueSaturationValueAlpha(HSVToRGB 2.0 입력 고르기 —
 // 06.12.17절 PU4f2d2).
 inline constexpr StringView PlumeHsvToRgbInputTypeName = "PlumeHsvToRgbInput";
+// UE ENiagara_ScaleSpriteSize: Uniform, UniformCurve, NonUniform, NonUniformCurve(Scale Sprite Size
+// 1.1 모드 — 06.12.21절 PU4f4a).
+inline constexpr StringView PlumeScaleSpriteSizeTypeName = "PlumeScaleSpriteSize";
 
 } // namespace rocks

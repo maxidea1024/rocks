@@ -7,7 +7,9 @@
 
 // 입자 갱신 모듈 한 프레임 기대 함수다(Docs/Design/Plume/06-ScriptGraphAndCompile/
 // 06.12.20-UpdateForceModules.ko.md "PU4f3e 사슬 golden" bench): Gravity Force·Drag·Particle
-// State 1.2·Solve Forces and Velocity 1.0 모듈 시험과 사슬 시험이 함께 쓴다.
+// State 1.2·Solve Forces and Velocity 1.0 모듈 시험과 사슬 시험이 함께 쓴다. 외형 모듈(Scale Color·
+// Scale Sprite Size·Sprite Rotation Rate — 06.12.21-UpdateAppearanceModules.ko.md PU4f4a)도 여기
+// 있다.
 namespace rocks::plume_cook_test {
 
 // ---- Gravity Force ----
@@ -464,6 +466,136 @@ inline void SolveInit(const SolveCase& test, SolveParticle (&particles)[BenchRow
             particle.orientation = test.orientations[row];
         }
     }
+}
+
+// ---- 외형 모듈(06.12.21-UpdateAppearanceModules.ko.md PU4f4a) ----
+
+// 성분별 곱이다(성분마다 곱 하나 — 반올림 하나).
+template <typename Vector>
+inline Vector AppearanceMul(const Vector& a, const Vector& b) noexcept {
+    Vector out;
+    for (usize component = 0; component < sizeof(a.v) / sizeof(a.v[0]); ++component) {
+        out.v[component] = a.v[component] * b.v[component];
+    }
+
+    return out;
+}
+
+// Scale Color `Scale Mode` 정수 경우다(UE 정수 static switch — 2 RGBA Linear Color Curve는 PU8 전
+// 막힘).
+inline constexpr int32 ScaleColorSeparate = 0;
+inline constexpr int32 ScaleColorTogether = 1;
+inline constexpr int32 ScaleColorCurve = 2;
+inline constexpr int32 ScaleColorLinear = 3;
+// 흰색이다(색 입력 기본값, Transient.ParticleColorScaleFactor 핀 기본값).
+inline constexpr VmVec4 AppearanceWhite{{1.0f, 1.0f, 1.0f, 1.0f}};
+
+// Scale Color 호출 하나의 static과 입력이다(기본값은 모듈 기본값).
+struct ScaleColorCall {
+    int32 mode = ScaleColorSeparate;
+    bool scaleRgb = true;
+    bool scaleA = true;
+    bool scaleRgba = true;
+    VmVec3 rgb{{1.0f, 1.0f, 1.0f}};
+    float alpha = 1.0f;
+    VmVec4 rgba = AppearanceWhite;
+    VmVec4 colorScale = AppearanceWhite;
+};
+
+// Scale Color 뒤 값이다: k'(Transient.ParticleColorScaleFactor)와 Particles.Color.
+struct ScaleColorResult {
+    VmVec4 factor;
+    VmVec4 color;
+};
+
+// Scale Color 한 호출이다(판독 테이블 — factor는 앞 k, value는 Color Value To Scale).
+inline ScaleColorResult ScaleColorOf(const ScaleColorCall& call, const VmVec4& factor,
+                                     const VmVec4& value) noexcept {
+    ScaleColorResult out;
+    if (call.mode == ScaleColorSeparate) {
+        VmVec4 scale = AppearanceWhite;
+        if (call.scaleRgb) {
+            for (usize axis = 0; axis < VmVector3; ++axis) {
+                scale.v[axis] = call.rgb.v[axis];
+            }
+        }
+
+        if (call.scaleA) {
+            scale.v[VmVector3] = call.alpha;
+        }
+
+        out.factor = AppearanceMul(factor, scale);
+        out.color = AppearanceMul(value, out.factor);
+        return out;
+    }
+
+    if (call.mode == ScaleColorTogether) {
+        if (!call.scaleRgba) {
+            out.factor = factor;
+            out.color = value;
+            return out;
+        }
+
+        out.factor = AppearanceMul(call.rgba, factor);
+        out.color = AppearanceMul(value, out.factor);
+        return out;
+    }
+
+    plume_compiler_test::Need(call.mode == ScaleColorLinear,
+                              "scale color curve mode has no expected value before PU8");
+    out.factor = AppearanceMul(factor, call.colorScale);
+    out.color = AppearanceMul(value, out.factor);
+    return out;
+}
+
+// Scale Sprite Size `Scale Sprite Size Mode`(PlumeScaleSpriteSize) 값이다(1·3 커브는 PU8 전 막힘).
+inline constexpr int32 SpriteSizeUniform = 0;
+inline constexpr int32 SpriteSizeUniformCurve = 1;
+inline constexpr int32 SpriteSizeNonUniform = 2;
+inline constexpr int32 SpriteSizeNonUniformCurve = 3;
+// 배율 핀 기본값(Transient.SpriteSizeScaleFactor)이다.
+inline constexpr VmVec2 SpriteSizeUnit{{1.0f, 1.0f}};
+// Particles.SpriteSize 속성 기본값이다(UE NiagaraConstants.cpp 394 — PlumeAttributeDefaults).
+inline constexpr VmVec2 SpriteSizeAttributeDefault{{50.0f, 50.0f}};
+
+// Scale Sprite Size 호출 하나의 static과 입력이다(모듈 기본 모드는 Uniform Curve지만 PU8 전 막혀
+// 시험 기본값은 Uniform이다).
+struct ScaleSpriteSizeCall {
+    int32 mode = SpriteSizeUniform;
+    float uniform = 1.0f;
+    VmVec2 factor = SpriteSizeUnit;
+};
+
+// Scale Sprite Size 뒤 값이다: k'(Transient.SpriteSizeScaleFactor)와 Particles.SpriteSize.
+struct ScaleSpriteSizeResult {
+    VmVec2 factor;
+    VmVec2 size;
+};
+
+// Scale Sprite Size 한 호출이다(factor는 앞 k, initial은 Initial Sprite Size).
+inline ScaleSpriteSizeResult ScaleSpriteSizeOf(const ScaleSpriteSizeCall& call,
+                                               const VmVec2& factor,
+                                               const VmVec2& initial) noexcept {
+    ScaleSpriteSizeResult out;
+    if (call.mode == SpriteSizeUniform) {
+        for (usize axis = 0; axis < VmVector2; ++axis) {
+            out.factor.v[axis] = call.uniform * factor.v[axis];
+        }
+    } else {
+        plume_compiler_test::Need(call.mode == SpriteSizeNonUniform,
+                                  "scale sprite size curve mode has no expected value before PU8");
+        out.factor = AppearanceMul(call.factor, factor);
+    }
+
+    out.size = AppearanceMul(initial, out.factor);
+    return out;
+}
+
+// Sprite Rotation Rate 한 프레임이다: Madd(Delta Time, Rotation Rate, 앞 회전) — 곱 다음
+// 덧셈(반올림 둘).
+inline float SpriteRotationOf(float rotation, float rate, float deltaTime) noexcept {
+    const float product = deltaTime * rate;
+    return product + rotation;
 }
 
 } // namespace rocks::plume_cook_test

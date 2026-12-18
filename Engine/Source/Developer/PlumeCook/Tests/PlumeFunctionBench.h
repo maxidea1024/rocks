@@ -47,6 +47,7 @@ inline constexpr float VmGuardEpsilon = 1.0e-8f;
 // UE 셰이더 PI·TWO_PI다(번역기 낮추기와 같은 float 계산).
 inline constexpr float VmPi = 3.1415926535897932f;
 inline constexpr float VmTwoPi = VmPi * 2.0f;
+inline constexpr usize VmVector2 = 2;
 inline constexpr usize VmVector3 = 3;
 inline constexpr usize VmVector4 = 4;
 // bool 참의 int 값이다.
@@ -57,6 +58,15 @@ struct VmVec3 {
 };
 
 struct VmQuat {
+    float v[VmVector4] = {};
+};
+
+struct VmVec2 {
+    float v[VmVector2] = {};
+};
+
+// vec4·color 값이다.
+struct VmVec4 {
     float v[VmVector4] = {};
 };
 

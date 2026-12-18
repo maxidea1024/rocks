@@ -304,6 +304,25 @@ inline constexpr AssetId PlumeEngineScriptSolveForcesAndVelocityId{
 inline constexpr Guid PlumeEngineScriptSolveForcesAndVelocityVersionId{0x501d0d4b744941c4ull,
                                                                        0xa12c74b732a4b32bull};
 
+// Scale Color: 초기 색에 배율을 곱하고 배율을 Transient.ParticleColorScaleFactor에 누적한다.
+inline constexpr AssetId PlumeEngineScriptScaleColorId{
+    Guid{0x40ccb24d5002498eull, 0x83034bb2050d8476ull}};
+inline constexpr Guid PlumeEngineScriptScaleColorVersionId{0x5b3de01fedc54964ull,
+                                                           0x823e903ae404ecc5ull};
+
+// Scale Sprite Size: 초기 sprite 크기에 배율을 곱하고 배율을 Transient.SpriteSizeScaleFactor에
+// 누적한다.
+inline constexpr AssetId PlumeEngineScriptScaleSpriteSizeId{
+    Guid{0x64a3f05593ef4965ull, 0x8159e00fcf1ba959ull}};
+inline constexpr Guid PlumeEngineScriptScaleSpriteSizeVersionId{0x544260db6bd344f3ull,
+                                                                0x9e5354283abd1ef9ull};
+
+// Sprite Rotation Rate: sprite 회전(도)에 초당 회전 × 시간 간격을 더한다.
+inline constexpr AssetId PlumeEngineScriptSpriteRotationRateId{
+    Guid{0xcb4121ea3db34319ull, 0xbc0c784a8bb5b17eull}};
+inline constexpr Guid PlumeEngineScriptSpriteRotationRateVersionId{0x3a7ca769c2f74284ull,
+                                                                   0x99cd413d4857e613ull};
+
 // 모든 엔진 스크립트다(경로 순).
 inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptDirectionAndLengthSafeId, PlumeEngineScriptDirectionAndLengthSafeVersionId,
@@ -446,6 +465,9 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptAddVelocityId, PlumeEngineScriptAddVelocityVersionId,
      "/Engine/Plume/Modules/Spawn/Velocity/AddVelocity",
      "SourceArt/Plume/Modules/Spawn/Velocity/AddVelocity.rplumescript"},
+    {PlumeEngineScriptScaleColorId, PlumeEngineScriptScaleColorVersionId,
+     "/Engine/Plume/Modules/Update/Color/ScaleColor",
+     "SourceArt/Plume/Modules/Update/Color/ScaleColor.rplumescript"},
     {PlumeEngineScriptDragId, PlumeEngineScriptDragVersionId,
      "/Engine/Plume/Modules/Update/Forces/Drag",
      "SourceArt/Plume/Modules/Update/Forces/Drag.rplumescript"},
@@ -455,6 +477,12 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptParticleStateId, PlumeEngineScriptParticleStateVersionId,
      "/Engine/Plume/Modules/Update/Lifetime/ParticleState",
      "SourceArt/Plume/Modules/Update/Lifetime/ParticleState.rplumescript"},
+    {PlumeEngineScriptSpriteRotationRateId, PlumeEngineScriptSpriteRotationRateVersionId,
+     "/Engine/Plume/Modules/Update/Orientation/SpriteRotationRate",
+     "SourceArt/Plume/Modules/Update/Orientation/SpriteRotationRate.rplumescript"},
+    {PlumeEngineScriptScaleSpriteSizeId, PlumeEngineScriptScaleSpriteSizeVersionId,
+     "/Engine/Plume/Modules/Update/Size/ScaleSpriteSize",
+     "SourceArt/Plume/Modules/Update/Size/ScaleSpriteSize.rplumescript"},
 };
 
 } // namespace rocks

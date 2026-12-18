@@ -15,6 +15,7 @@
 #include <Plume/PlumeEngineScriptIds.h>
 #include <Plume/PlumeEngineTypes.h>
 #include <Plume/PlumeModule.h>
+#include <PlumeCompiler/PlumeCompileMessage.h>
 #include <PlumeCompiler/PlumeCompileTag.h>
 #include <PlumeCompiler/PlumeCompileVariables.h>
 #include <PlumeCompiler/PlumeCompiledSystemWriter.h>
@@ -383,6 +384,11 @@ inline uint32 BenchValues(PlumeUniformSourceKind kind, StringView name, uint32 c
 }
 
 // 시스템을 합성하고 결과 형식을 쓴 뒤(values가 있으면 즉시 상수 값을 입힘) 다시 읽는다. 메시지는
+// message의 callPath 첫 원소다(비면 0).
+inline Guid BenchCallHead(const PlumeCompileMessage& message) noexcept {
+    return message.callPath.IsEmpty() ? Guid{} : message.callPath[0];
+}
+
 // 컴파일 다음 값 입히기 차례의 code다.
 struct BenchCompile {
     BenchCompile(ModuleBench& bench, plume_compiler_test::SystemDoc& system,
@@ -395,7 +401,8 @@ struct BenchCompile {
     BenchCompile(ModuleBench& bench, const PlumeSystemCompileRequest& request,
                  Span<const PlumeCompileConstant> values = {}) noexcept
         : bytes(bench.env.allocator), messages(bench.env.allocator), subjects(bench.env.allocator),
-          nodes(bench.env.allocator), particleUpdateTags(bench.env.allocator) {
+          nodes(bench.env.allocator), callHeads(bench.env.allocator),
+          particleUpdateTags(bench.env.allocator) {
         // 컴파일·형식 쓰기·값 입히기·읽기는 시험 대상이다 — 실패는 CHECK로 그 시험의 실패가 되고
         // succeeded가 거짓으로 끝난다(시험은 REQUIRE(succeeded)로 멈춘다).
         auto compiled = CompilePlumeSystem(request);
@@ -412,7 +419,8 @@ struct BenchCompile {
             plume_compiler_test::Need(subject.TryAssign(message.subject.View()).IsOk() &&
                                           messages.TryPushBack(message.code).IsOk() &&
                                           subjects.TryPushBack(Move(subject)).IsOk() &&
-                                          nodes.TryPushBack(message.node).IsOk(),
+                                          nodes.TryPushBack(message.node).IsOk() &&
+                                          callHeads.TryPushBack(BenchCallHead(message)).IsOk(),
                                       "bench messages failed");
         }
 
@@ -441,7 +449,8 @@ struct BenchCompile {
             plume_compiler_test::Need(subject.TryAssign(message.subject.View()).IsOk() &&
                                           messages.TryPushBack(message.code).IsOk() &&
                                           subjects.TryPushBack(Move(subject)).IsOk() &&
-                                          nodes.TryPushBack(message.node).IsOk(),
+                                          nodes.TryPushBack(message.node).IsOk() &&
+                                          callHeads.TryPushBack(BenchCallHead(message)).IsOk(),
                                       "bench messages failed");
         }
 
@@ -491,6 +500,9 @@ struct BenchCompile {
     // messages와 같은 차례의 메시지 노드다(그 노드가 있는 그래프의 id — 호출 안 노드는 피호출
     // 그래프 노드).
     Array<Guid> nodes;
+    // messages와 같은 차례의 callPath 첫 원소다(단계 틀의 모듈 호출 노드 — 어느 모듈에서 났는지,
+    // callPath가 비면 0).
+    Array<Guid> callHeads;
     // 첫 이미터 입자 갱신 단계의 컴파일 태그다(06.12.20 PUD118 — 합성이 성공했을 때).
     Array<PlumeCompileTag> particleUpdateTags;
     PlumeCompiledSystemData data;

@@ -59,9 +59,12 @@ constexpr StringView LibraryShapeTorusMode[] = {"Torus", "TorusKnot"};
 constexpr StringView LibraryAttributeSamplingApplyOutput[] = {"Apply", "Output"};
 // 06.12.17절 PU4f2d2가 더한 enum이다.
 constexpr StringView LibraryHsvToRgbInput[] = {"Hsv", "HueSaturationValueAlpha"};
+// 06.12.21절 PU4f4a가 더한 enum이다.
+constexpr StringView LibraryScaleSpriteSize[] = {"Uniform", "UniformCurve", "NonUniform",
+                                                 "NonUniformCurve"};
 
-// 문서 표의 타입 수다(06.12.15절 표 30 + 06.12.17절 1).
-constexpr usize LibraryEnumCount = 31;
+// 문서 표의 타입 수다(06.12.15절 표 30 + 06.12.17절 1 + 06.12.21절 1).
+constexpr usize LibraryEnumCount = 32;
 
 const LibraryEnumExpectation LibraryExpected[] = {
     {"PlumeCoordinateSpace", Span<const StringView>(LibraryCoordinateSpace)},
@@ -96,6 +99,7 @@ const LibraryEnumExpectation LibraryExpected[] = {
     {"PlumeAttributeSamplingApplyOutput",
      Span<const StringView>(LibraryAttributeSamplingApplyOutput)},
     {"PlumeHsvToRgbInput", Span<const StringView>(LibraryHsvToRgbInput)},
+    {"PlumeScaleSpriteSize", Span<const StringView>(LibraryScaleSpriteSize)},
 };
 
 // 공개 이름 상수다(문서 표와 같은 차례).
@@ -131,6 +135,7 @@ const StringView LibraryNameConstants[] = {
     PlumeTorusDistributionModeTypeName,
     PlumeAttributeSamplingApplyOutputTypeName,
     PlumeHsvToRgbInputTypeName,
+    PlumeScaleSpriteSizeTypeName,
 };
 
 } // namespace
