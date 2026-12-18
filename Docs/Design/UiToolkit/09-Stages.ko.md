@@ -16,7 +16,9 @@ UiCore·UiFramework는 창·GPU 없이 시험할 수 있으므로 에디터 일�
 
 **UT3 판정(50장, 2026-12-16) — 완료(50장 UB3d 뒤, 2026-12-16).** UT3 범위의 표준 Element(UiFramework)와 독·색 선택·메뉴 막대·툴바(ToolElements), UV9 독·명령 부분은 통과다. 빈자리였던 예산 측정(21.5절 — 500개 visible·초당 100번 갱신에서 CPU p95 ≤1 ms·GPU p95 ≤0.75 ms, 가상 목록 비용 비례)을 50장 UB1–UB3로 채웠다. 모든 세션을 멈춘 최종 측정에서 `Game`(게임 lane UI p95 0.64·GPU 0.32 ms)·`Editor`(1.83·0.28 ms — Output Log를 연 채. UE 5.8은 서랍을 닫고 Slate p95 4.47 ms, 조건부 참고값)·`VirtualList`(목록 100–100만 같은 시간·같은 횟수)가 모두 목표 안이다(50.5절). UT3는 완료다. Mac·Metal 측정과 Widget 층 다시 재기는 50.4절로 남긴다.
 
-**UT5 판정(51장, 2026-12-16) — 진행 중.** Widget·slot 객체·UserWidget·WidgetTree·Widget 풀·화면 스택·입력 장치 전환은 통과다. 빈자리는 게임 쪽 연결(LocalPlayer 화면 layer·게임 viewport 앞 입력·입력 모드·InputActions 동작), 버튼 아이콘·동작 표시줄, 파생 WidgetAsset, 검증·쿠킹, 게임 견본, Widget으로 다시 잰 예산이다(51.1절). 51장 UG1–UG6으로 채운다. Designer 기초는 Strata ST12로 넘겼다(51.3절 결정 1).
+**UT5 판정(51장, 2026-12-16) — 진행 중.** Widget·slot 객체·UserWidget·WidgetTree·Widget 풀·화면 스택·입력 장치 전환은 통과다. 빈자리는 게임 쪽 연결(LocalPlayer 화면 layer·게임 viewport 앞 입력·입력 모드·InputActions 동작), 버튼 아이콘·동작 표시줄, 파생 WidgetAsset, 검증·쿠킹, 게임 견본, Widget으로 다시 잰 예산이다(51.1절). 51장 UG1–UG6으로 채운다. Designer 기초는 Strata ST12로 넘겼다(51.3절 결정 1). UG1–UG6 구현은 끝났고(2026-12-18), UG6c의 Widget 판 예산 측정만 다음 전체 빌드 멈춤 때 남았다(51.10절).
+
+**UT6 판정(53장, 2026-12-18) — 시작 전.** ViewModel 바인딩·UI 애니메이션·Widget 층 엔트리 목록·월드 공간 Widget·cache/retained panel은 기반이 있고 넓힐 것이 남았다. 서식 텍스트는 27장으로 대부분 통과다. 곡선·타임라인·코드 편집 Element와 접근성 OS 다리(PW8)는 없다. 필수 견본 5종 중 HUD·패드 설정은 51장으로 통과, inventory·대화·자막·채팅이 남았다(53.1절). 53장 UH1–UH10으로 채운다. 전문 Designer는 Strata ST12로 넘겼다(53.3절 결정 1).
 
 그래프 편집 화면은 [노드 그래프](../NodeGraph/14-Stages.ko.md) 단계 NG5–NG7이다. NG5는 UT3과 EditorBackend Transaction(UT4의 headless 부분, 노드 그래프 NG4) 뒤에, NG6은 공용 2D 격자([공간 색인](../SpatialIndex.ko.md) 5.3절) 뒤에 착수한다.
 
