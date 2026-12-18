@@ -1,4 +1,5 @@
 #include <AssetCooker/CookPublish.h>
+#include <AssetCooker/CookLocalizedVariants.h>
 #include <Core/AtomicFileWrite.h>
 #include <Core/Algorithms.h>
 #include <ContentHashing/ContentHasher.h>
@@ -1070,6 +1071,11 @@ Result<void> CookPublisher::Finish(const CookedManifest* merge,
         }
 
         algo::Sort(manifest.artifacts.View(), CookedArtifactLess);
+    }
+
+    // 언어별 에셋 판 짝 테이블은 병합까지 끝낸 항목으로 다시 짓는다(Localization 6.5절 LZ5d2b).
+    if (auto filled = FillCookedLocalizedVariants(*allocator_, manifest); !filled) {
+        return filled;
     }
 
     Array<uint8> bytes(*allocator_);

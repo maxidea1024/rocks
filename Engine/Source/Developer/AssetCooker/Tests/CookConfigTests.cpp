@@ -7,6 +7,7 @@
 #include <AssetCooker/CookHeaderHashes.h>
 #include <AssetCooker/CookKeys.h>
 #include <AssetCooker/EditorSourceManifest.h>
+#include <AssetRuntime/LocalizedAssetCulture.h>
 #include <TargetProfiles/TargetProfile.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <ShaderCore/ShaderFormatTypes.h>
@@ -251,7 +252,12 @@ TEST(CookConfig_SettingsFields) {
     REQUIRE(scene.Settings(settings, nullptr));
     CHECK(settings.alwaysCook.IsEmpty() && settings.neverCook.IsEmpty() &&
           settings.primaryAssets.IsEmpty() && !settings.cookSoftReferences &&
-          settings.renderPaths.IsEmpty());
+          settings.renderPaths.IsEmpty() && settings.cultures.IsEmpty());
+    // 쿠킹할 언어별 에셋 판 언어(Localization 6.5절 LZ5d2b): 정규화한 번역 언어 태그.
+    REQUIRE(scene.Write("Project/CookSettings.json5", "{\"cultures\": [\"ko\", \"pt-BR\"]}"));
+    REQUIRE(scene.Settings(settings, nullptr));
+    CHECK(settings.cultures.Size() == 2 && settings.cultures[0].View() == "ko" &&
+          settings.cultures[1].View() == "pt-BR");
     // 렌더 경로가 비면 ForwardPlus다(Renderer 25.2절).
     uint32 renderPaths = 0;
     uint32 renderPathFailure = 0;
@@ -354,6 +360,19 @@ TEST(CookConfig_SettingsRejects) {
         {"{\"renderPaths\": [\"ForwardPlus\", \"Mobile\"]}", CookConfigField::RenderPaths, 1},
         {"{\"renderPaths\": [\"Deferred\", \"Deferred\"]}", CookConfigField::RenderPaths, 1},
         {"{\"renderPaths\": [\"forwardplus\"]}", CookConfigField::RenderPaths, 0},
+        // 쿠킹할 언어(LZ5d2b — item = LocalizedCultureFolder, 중복은 Valid 0).
+        {"{\"cultures\": [\"ko\", \"ko_kr\"]}", CookConfigField::Cultures, 1,
+         static_cast<uint32>(LocalizedCultureFolder::NotNormalized)},
+        {"{\"cultures\": [\"en\"]}", CookConfigField::Cultures, 0,
+         static_cast<uint32>(LocalizedCultureFolder::SourceCulture)},
+        {"{\"cultures\": [\"ja\", \"en-XA\"]}", CookConfigField::Cultures, 1,
+         static_cast<uint32>(LocalizedCultureFolder::Pseudo)},
+        {"{\"cultures\": [\"qaa\"]}", CookConfigField::Cultures, 0,
+         static_cast<uint32>(LocalizedCultureFolder::UnknownLanguage)},
+        {"{\"cultures\": [\"Korean1\"]}", CookConfigField::Cultures, 0,
+         static_cast<uint32>(LocalizedCultureFolder::NotCulture)},
+        {"{\"cultures\": [\"ko\", \"ja\", \"ko\"]}", CookConfigField::Cultures, 2,
+         static_cast<uint32>(LocalizedCultureFolder::Valid)},
     };
     for (const Case& item : cases) {
         REQUIRE(scene.Write("Project/CookSettings.json5", item.text));
@@ -446,6 +465,9 @@ TEST(CookConfig_Hashes) {
         "{\"cookDevelopmentShaders\": true}",
         "{\"primaryAssets\": [{\"type\": \"TestAsset\", \"directories\": [\"/Game/\"]}]}",
         "{\"primaryAssets\": [{\"type\": \"TestAsset\", \"directories\": [\"/Game/A/\"]}]}",
+        // 쿠킹할 언어(LZ5d2b — 언어를 바꾸면 부분 쿠킹 병합이 IncompatibleCook이다).
+        "{\"cultures\": [\"ko\"]}",
+        "{\"cultures\": [\"ko\", \"ja\"]}",
     };
     for (const char* text : variants) {
         REQUIRE(scene.Write("Project/CookSettings.json5", text));

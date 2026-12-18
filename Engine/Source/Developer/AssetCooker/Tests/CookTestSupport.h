@@ -240,6 +240,7 @@ struct CookScene {
         settings.neverCook.Clear();
         settings.primaryAssets.Clear();
         settings.cookSoftReferences = false;
+        settings.cultures.Clear();
     }
 
     AssetEnv& env;
