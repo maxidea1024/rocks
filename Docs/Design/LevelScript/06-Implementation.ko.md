@@ -14,7 +14,7 @@
 | LS3 | Sparks `class X : LevelScript` 끝단 시험, `RequestDestroy` 거부의 위치별 보고, R3 재생성 묶음의 LevelScript 순서(11.9절) | Sparks |
 | LS4 | 편집기: Outliner "레벨 스크립트" 항목, 열기·참조 추가·이벤트 추가·제거 명령, undo, `DefaultLevelScriptClass`, LSP 명령(4.8절, 11.10절) | Strata·Sparks |
 
-상태(개정 3, 2026-12-18): LS1a·LS1b 구현 끝(`World/Private/WorldLevelScripts.cpp` 외, 시험 11.11절). 다음은 LS2다. LS3·LS4는 Sparks·Strata 몫이다.
+상태(개정 4, 2026-12-18): LS1a·LS1b 구현 끝(`World/Private/WorldLevelScripts.cpp` 외, 시험 11.11절), LS2 구현 끝(`World/Private/LevelSaveChecks.cpp` `CheckLevelScriptRules` 외, 시험 11.8절). 엔진 런타임 몫은 끝났다. LS3·LS4는 Sparks·Strata 몫이다.
 
 ### 11.1 타입(LS1a)
 
@@ -85,7 +85,27 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
 - `ValidateLevelForSave`(LevelPackage 6.4절 표의 LD5·LD6 `SoftEntityId` 행): 세 지점 모두 LD5(`LevelScriptNotInLevel`·`DuplicateLevelScript`)와 LD18(`LevelScriptCollider` — 새 `LevelDiagnosticCode`·`AssetDiagnosticCode`)을 본다. EditorSave·Cook은 LevelScript와 그 Component의 `SoftEntityId`가 다른 Level을 가리키면 `CrossLevelReference`다. CookedLoad 위반은 로더가 `CorruptData`로 바꾼다(지금 길 그대로).
 - prefab 본문: 원형 Actor·세션 추가 Actor가 LevelScript면 `PrefabUnsaveableNode`(4.7절 표).
 - 시험: 넘겨받은 CookedLoad 로더 위반 시험(LevelPackage 03 3.7절), LevelScript 파생 클래스 cookKey 시험, Tryout 복제가 간선을 복제본 안으로 잇는 시험(`LevelScript_TryoutCopyRebindsInsideCopy`).
-- 세부는 LS1 push 뒤 이 절에 더한다.
+
+세부(개정 4, LS1 push 뒤):
+
+- **검사 자리**: `World/Private/LevelSaveChecks.cpp`다. LD5 중복은 WorldSettings 규칙과 같은 `actors` 한 번 훑기(`CheckLevelActors` — 출시 빌드 로드마다 도는 검사라 순회를 늘리지 않는다)가 보고, 나머지는 `CheckLevelScriptRules`가 CookedLoad가 일찍 끝나기 전에 본다. 그래서 LD5·LD18은 세 지점 모두 보고, `SoftEntityId` 규칙은 EditorSave·Cook만 본다. 편입 전 Level(쿠커 임시 Registry)에도 쓰므로 World 장부가 아니라 Level 그래프를 읽는다. 레벨 스크립트는 `actors`(null 원소 제외) 가운데 `LevelScript` 형(파생 포함 — 타입 lease `IsA`)인 Actor다.
+- **LD5 진단**(편입 거부 `CheckAdoptedLevelScript`와 같은 위반 — 진단은 Actor마다·필드마다라 둘이 함께 나올 수 있다. 편입은 첫 위반 하나만 로그로 남긴다):
+  - `levelScript` 필드가 가리키지 않는 레벨 스크립트마다 `DuplicateLevelScript`다(object = 그 Actor, fieldPath `actors[i]` — WorldSettings 진단과 같은 꼴). 필드가 null인데 하나 있어도 이 진단이다(어느 것이 Level의 것인지 정할 수 없다 — 4.9절 표).
+  - 필드가 null이 아닌데 `actors`에 없으면 `LevelScriptNotInLevel`이다(object = Level, target = 필드 값, fieldPath `levelScript`). 이때 그 레벨 스크립트는 이 Level의 것이 아니므로 LD18·`SoftEntityId` 검사는 하지 않는다. 편집기 저장·쿠킹은 필드가 다른 Level 객체를 가리키는 LD6 Object 참조 위반(`CrossLevelReference`)도 함께 낸다.
+- **LD18 진단**(새 코드 `LevelScriptCollider` — World `LevelDiagnosticCode`와 `AssetDiagnosticCode` 끝에 더한다): 필드가 가리키는 레벨 스크립트의 `components` 가운데 `PrimitiveComponent` 형마다 하나다(object = 레벨 스크립트, target = 그 Component, fieldPath `components[i]`). EditorOnly Component도 센다(실행 중 `AddComponent` 거부와 같다).
+- **LD6 `SoftEntityId`**(EditorSave·Cook): 노드는 LD6 소속과 같은 정의인 레벨 스크립트와 그 Outer 아래 객체(Component·instanced 하위 객체)다. 이를 지점의 구성으로 고른다: 저장 불가 클래스·Runtime 출처는 빼고, Cook이면 EditorOnly 클래스 부분 트리와 EditorOnly 필드도 뺀다 — 쿠킹 결과에 없는 값으로 쿠킹이 실패하지 않는다. 노드마다 따로 graph 저장을 한 번 돌린다(Admit — 집합 밖 참조는 null, 저장 hook에는 객체 순번이 없다). 이때 `referencesOnly`는 끈다(`SoftEntityId`는 참조를 담지 않아 참조만 저장 모드가 건너뛴다). 인코더 hook `SubstituteStruct`로 `SoftEntityId` 값과 프레임 사슬의 경로를 모은다(PropertyBag·InstancedStruct·Map 값·Optional 안도 잡힌다). 값이 없으면 끝난다. 값이 있으면 값 쪽 Guid 집합을 만들고 `actors`를 한 번 훑어 이 Level Actor의 `entityGuid`를 지운다(큰 레벨에서도 Actor 수만큼 집합을 만들지 않는다). 남은 값마다 `CrossLevelReference`다(object = 그 노드, fieldPath = 값의 경로 — 배열 원소는 `list[1]`, Map·Set 항목·PropertyBag처럼 텍스트로 쓸 수 없는 경로는 맨 위 필드 뒤 `[...]`). 같은 노드·같은 경로는 하나만 담는다. `subPath`는 보지 않는다.
+- **결정 LS2-D1(권장안)**: "다른 Level을 가리킴"은 "이 Level Actor의 entity가 아님"으로 판정한다. 그래서 지운 같은 Level Actor를 가리키는 값도 위반이다. 저장 값은 Level 정보를 담지 않아 둘을 가를 수 없다(WE-D19 — 같은 Level이면 원래 `entityGuid`, 다른 Level이면 Entity ID, 레벨 인스턴스가 아닌 Level에서는 둘이 같다). 조용히 받아 로드 뒤 풀리지 않게 두지 않는다. 대안 "로드 때 풀리지 않는 값은 Warning만"은 다른 Level 값이 상주하는 그 Level Actor로 풀려 LD6을 우회하므로 택하지 않는다.
+- **결정 LS2-D2(권장안, 리뷰 뒤)**: 같은 Level의 prefab 배치가 펼친 Actor(Transient `spawnedActors` — PF D15)를 가리키는 `SoftEntityId`도 위반이다. 레벨 스크립트는 펼친 노드를 weak 참조로만 가리킨다(펼친 노드 참조 행 — LD17, 3장 4.6절 "prefab 배치가 펼친 Actor"). 펼친 Actor의 entity는 prefab 원형 경로에서 파생되는데(`DerivePrefabAddressEntity`), World 검사는 원형을 모르고 쿠커 임시 Registry는 배치를 펼치지 않아 검증할 수 없기 때문이다. 대안 "이 Level 배치의 파생 entity를 집합에 넣는다"는 검사가 원형 적재에 의존하게 되므로 택하지 않는다.
+- **후속(LS4·WP)**: (1) LS4 편집기는 같은 Level Actor를 지울 때 레벨 스크립트의 `SoftEntityId` 값이 그 Actor를 가리키면 경고하고 비울 수 있게 한다(LS2-D1이라 그대로 두면 저장·Tryout이 막힌다). 진단에서 필드로 이동하는 기능과, 펼친 노드에는 weak 참조만 제안하는 "참조 추가"(LS2-D2)도 함께 넣는다. (2) World Partition 셀 Actor를 `SoftEntityId`로 가리키는 일(3장 4.6절 "World Partition 셀")은 WP 단계에서 이 판정을 셀 소속으로 넓힌다 — 지금은 셀이 없다.
+- **CookedLoad**: `LevelBodyAdoptChecks::cookedLoad`(로더가 켠다)가 위반마다 Error 로그를 남기고 `CorruptData`를 돌려준다. 만든 객체는 root를 놓아 GC가 회수한다(지금 길 그대로).
+- **prefab 본문**: `Prefab/Private/PrefabBody.cpp` `CheckSaveable`이 `Level` 파생과 같이 `LevelScript` 파생 노드를 `PrefabUnsaveableNode`(`Unsupported`)로 거부한다. 원형 Actor와 세션 추가 Actor가 같은 길을 지난다.
+- **문서**: LevelPackage 06-World 6.4절(코드 목록·표의 LD18 행·`SoftEntityId` 문단), AS 04 4.6절 표(`LevelScriptCollider` 등록), Prefab 08-Pf2 "LS에서 더한다" 문장.
+- **시험**:
+  - World(`LevelScriptTests.cpp`) `LevelScript_SaveChecksStructure`: 세 지점에서 LD5(필드 null인데 하나·둘·필드가 actors 밖·필드가 actors 밖인데 actors에 레벨 스크립트 하나 — 중복과 소속 밖 둘)와 LD18을 본다(편입 전 그래프 — 편집 경로가 만들지 못한다). `LevelScript_SaveChecksSoftEntities`(편집 World): 같은 Level `SoftEntityId`는 통과하고, 다른 entity는 레벨 스크립트 필드와 Component(배열 원소 `list[i]`·Map 값 둘이 `byKey[...]` 하나로·Optional·PropertyBag) 모두 EditorSave·Cook에서 `CrossLevelReference`, CookedLoad에서는 위반이 아니다. EditorOnly 필드 값과 EditorOnly 클래스 Component의 값은 Cook에서 보지 않는다. 지운 같은 Level Actor 값은 위반이다(LS2-D1). 일반 Actor의 다른 entity 값은 위반이 아니다. 진단의 object·target·fieldPath도 확인한다.
+  - LevelAssets(`LevelPreparedTests.cpp`) `LevelPackage_LevelScriptCookedLoadRejects`: 필드를 비운 본문을 `cookedLoad` 검사로 준비하면 `CorruptData`이고, World에 Level이 남지 않으며, GC가 회수한다(살아 있는 객체 수가 준비 전과 같다). 필드를 비우는 데 `World/Private/LevelGraphTestAccess.h`를 쓰므로 EngineTests `TestGroupInternals`에 `LevelAssets → World`를 더한다.
+  - Prefab(`PrefabBodyTests.cpp`) `PrefabAsset_RejectsUnsaveableNodes`에 LevelScript 노드 경우를 더한다.
+  - LevelAssetsEditor(`LevelScriptHookTests.cpp`) `LevelScriptHooks_LevelScriptClassEntersCookKey`: 레벨 스크립트가 든 레벨이면 키 공급이 그 클래스로 불리고, 참이면 키가 바뀐다.
+  - LevelAssetsEditor(`TryoutLevelCopyTests.cpp`) `LevelScript_TryoutCopyRebindsInsideCopy`: Tryout 사본의 `GetLevelScript`가 사본 Level 안의 Actor(같은 entity Guid)이고 깨어 있으며, 같은 Level을 가리키는 `SoftEntityId` 값은 그대로 옮기고, 편집 World의 것은 그대로다. 레벨 스크립트 값이 다른 entity를 가리키면 Tryout 복사가 EditorSave 검사로 `InvalidArgument`다(편집 World는 필드를 비울 공개 길이 없어 `SoftEntityId` 위반으로 본다).
 
 ### 11.9 Sparks(LS3 — Sparks 세션)
 

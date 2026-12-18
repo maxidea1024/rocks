@@ -5,10 +5,10 @@
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Text/String.h>
-#include "PrefabGraphStage.h"
 #include <Object/ConstructionContext.h>
 #include <ObjectSerialization/ObjectGraph.h>
 #include <Prefab/PrefabArchetype.h>
+#include <Prefab/PrefabGraphStage.h>
 #include <Prefab/PrefabOverride.h>
 #include <Prefab/PrefabSpawn.h>
 #include <WorldBody/WorldBody.h>
@@ -214,8 +214,7 @@ public:
     // 번호 — Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 E5). 오류: layer가 층 수
     // 밖이거나 stage 노드 수가 그 층 원형 노드 수와 다르면 InvalidArgument(계약 위반), 요약 조회,
     // 할당 실패.
-    Result<void> ReportBodyReferences(const prefab_graph_stage::PrefabGraphStage& stage,
-                                      uint32 layer = 0) noexcept;
+    Result<void> ReportBodyReferences(const PrefabGraphStage& stage, uint32 layer = 0) noexcept;
 
     // afterApply 밖에서 적용한다(펼치기 — 묶음의 층이 모두 staged인 뒤, 15.16절): nodes는 층
     // 순서대로 이어 붙인 층 Stage 노드(plan.archetypeCount 개)다. AfterApply와 같은 일을 한다.

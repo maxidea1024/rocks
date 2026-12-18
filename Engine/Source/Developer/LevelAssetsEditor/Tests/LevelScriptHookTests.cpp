@@ -13,8 +13,13 @@
 #include <LevelAssetsEditor/LevelCook.h>
 #include <LevelAssetsEditor/LevelEditing.h>
 #include <LevelAssetsEditor/LevelScriptHooks.h>
+#include <Object/ClassRef.h>
 #include <World/Component.generated.h>
+#include <World/LevelScript.generated.h>
+#include <World/LevelScript.h>
 #include <World/World.h>
+#include <WorldTestFixtures/LevelScriptFixture.generated.h>
+#include <WorldTestFixtures/LevelScriptFixture.h>
 #include <WorldTestFixtures/NativeEditDataFixture.generated.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
@@ -30,6 +35,7 @@ using namespace rocks;
 using namespace rocks::editor_set_test;
 using level_script_test::RecordingLevelScriptBinder;
 using world_fixture::NativePayloadComponent;
+using world_fixture::PlainLevelScript;
 using world_fixture::SaveActor;
 
 namespace level_script_hook_tests_file {
@@ -44,18 +50,20 @@ constexpr ErrorCode BindError = ErrorCode::Busy;
 constexpr ErrorCode KeyError = ErrorCode::IoError;
 constexpr uint8 Payload[] = {0x31, 0x32};
 
-// SaveActor 형을 Sparks 클래스로 보는 시험 키 공급이다(salt를 쓴다).
+// target 형(기본 SaveActor)을 Sparks 클래스로 보는 시험 키 공급이다(salt를 쓴다). 그 형으로
+// 불렸는지 기록한다.
 class SaltKeySource final : public LevelScriptClassKeySource {
 public:
     Result<bool> WriteClassKey(NuggetKeyWriter& writer, TypeId type) const noexcept override {
         ++calls;
+        sawTarget = sawTarget || type == target;
         if (error != ErrorCode::None) {
             return Result<bool>::Failure(error);
         }
 
         // 거짓을 돌려주기 전에 byte를 써도 키에 들지 않아야 한다(형마다 새 writer).
         writer.WriteU32(salt);
-        if (!scripted || type != GeneratedType<SaveActor>::Id()) {
+        if (!scripted || type != target) {
             return Result<bool>::Success(false);
         }
 
@@ -64,8 +72,10 @@ public:
 
     uint32 salt = 1;
     bool scripted = true;
+    TypeId target = GeneratedType<SaveActor>::Id();
     ErrorCode error = ErrorCode::None;
     mutable uint32 calls = 0;
+    mutable bool sawTarget = false;
 };
 
 // 노드 형에 쿠커를 걸어 Bind 뒤 쿠킹이 실패하게 하는 시험 쿠커다(NativePayloadComponent에는 런타임
@@ -200,6 +210,11 @@ struct ScriptHookScene {
             component.Value(), [&](NativePayloadComponent& value) noexcept {
                 return value.payload.TryAppend(Span<const uint8>(Payload, sizeof(Payload)));
             });
+        if (withScript && !world.SetLevelScript(opened.Value().level,
+                                                ClassRef<LevelScript>::Of<PlainLevelScript>())) {
+            return false;
+        }
+
         return written.IsOk() && world.FinishSpawning(holder.Value()) &&
                SaveLevel(env.allocator, *set, lock, world, opened.Value().level,
                          FixedId(ScriptLevelId))
@@ -303,6 +318,8 @@ struct ScriptHookScene {
     ObjectHandle asset{};
     PackageBulkSource* store = nullptr;
     AssetDiagnostic failure;
+    // 참이면 SaveShape가 레벨 스크립트(PlainLevelScript)를 둔다(Start 전에 정한다).
+    bool withScript = false;
 };
 
 // 처리기를 장면의 TypeRegistry에 등록한다(WriteDerivedKey가 그 등록소를 쓴다).
@@ -438,6 +455,33 @@ TEST(LevelScriptHooks_ClassKeySourceEntersCookKey) {
     auto detached = scene.DerivedKey(cook.processor);
     REQUIRE(detached);
     CHECK(detached.Value() == plain.Value());
+}
+
+// 레벨 스크립트 클래스도 키에 든다(Docs/Design/LevelScript 11.8절): 레벨 스크립트가 든 레벨이면 키
+// 공급이 그 클래스로 불리고, 그 클래스에 참이면 키가 바뀐다.
+TEST(LevelScriptHooks_LevelScriptClassEntersCookKey) {
+    ScriptHookScene scene("level-script-hooks-script-key");
+    scene.withScript = true;
+    REQUIRE(scene.Start());
+    ScriptHookCook cook(scene);
+    REQUIRE(cook.ready);
+    auto plain = scene.DerivedKey(cook.processor);
+    REQUIRE(plain);
+
+    SaltKeySource source;
+    source.target = GeneratedType<PlainLevelScript>::Id();
+    source.scripted = false;
+    cook.processor.SetScriptClassKeySource(&source);
+    auto none = scene.DerivedKey(cook.processor);
+    REQUIRE(none);
+    CHECK(none.Value() == plain.Value());
+    CHECK(source.sawTarget);
+
+    source.scripted = true;
+    auto scripted = scene.DerivedKey(cook.processor);
+    REQUIRE(scripted);
+    CHECK(!(scripted.Value() == plain.Value()));
+    cook.processor.SetScriptClassKeySource(nullptr);
 }
 
 } // namespace level_script_hook_tests_file

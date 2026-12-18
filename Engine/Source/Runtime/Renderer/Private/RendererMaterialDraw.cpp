@@ -16,6 +16,7 @@ graphics::PipelineBindingNames MeshPassBindingNames() noexcept {
     names.bufferViews[ForwardLightGridSlot] = "forwardLight_lightGrid";
     names.bufferViews[SkinDataSlot] = "sceneResources_skinData";
     names.bufferViews[MorphDeltasSlot] = "sceneResources_morphDeltas";
+    names.bufferViews[ClothVerticesSlot] = "sceneResources_clothVertices";
     return names;
 }
 

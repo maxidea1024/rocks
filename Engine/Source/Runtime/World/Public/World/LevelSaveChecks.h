@@ -24,11 +24,17 @@ enum class LevelCheckPoint : uint8 {
 // AssetDiagnosticCode의 같은 이름 값으로 옮겨 낸다.
 enum class LevelDiagnosticCode : uint16 {
     // LD6 — 다른 Level·World 밖 객체를 Object 참조(강한·weak)로 가리킨다. 펼친 프리팹 소속
-    // 객체(ExpandedPrefab)의 강한 참조도 이 위반이다.
+    // 객체(ExpandedPrefab)의 강한 참조도 이 위반이다. 레벨 스크립트 소속 객체(레벨 스크립트와 그
+    // Outer 아래)의 SoftEntityId가 이 Level actors의 entity가 아닌 값을 가리키는 것도 이 위반이다
+    // (편집기 저장·쿠킹 — Docs/Design/LevelScript 11.8절. object는 그 노드, fieldPath는 값의 경로 —
+    // 텍스트로 쓸 수 없으면 맨 위 필드 뒤 "[...]". 같은 노드·같은 경로는 하나).
     CrossLevelReference,
-    // LD5 — LevelScript 둘 이상(levelScript 필드가 생기는 LevelScript 단계에서 넣는다).
+    // LD5 — levelScript 필드가 가리키지 않는 레벨 스크립트다(그 Actor마다 하나 — object는 그 Actor,
+    // fieldPath는 "actors[i]". 필드가 null인데 하나여도 이 진단이다 —
+    // Docs/Design/LevelScript 11.8절).
     DuplicateLevelScript,
-    // LD5 — levelScript가 이 Level의 Actor가 아니다(같은 단계).
+    // LD5 — levelScript가 이 Level의 Actor가 아니다(object는 Level, target은 필드 값, fieldPath는
+    // "levelScript").
     LevelScriptNotInLevel,
     // 비EditorOnly SceneComponent의 attachParent가 EditorOnly 클래스(또는 그 아래) 객체다(쿠킹에서
     // 부모가 사라진다).
@@ -51,6 +57,9 @@ enum class LevelDiagnosticCode : uint16 {
     DuplicateWorldSettings,
     // 첫 WorldSettings가 actors 0번이 아니다(object는 그 Actor, fieldPath는 "actors[i]").
     WorldSettingsNotFirst,
+    // LD18 — 레벨 스크립트의 Component가 PrimitiveComponent다(그 Component마다 하나 — object는 레벨
+    // 스크립트, target은 그 Component, fieldPath는 "components[i]").
+    LevelScriptCollider,
 };
 
 // 위반 하나다.
@@ -80,9 +89,12 @@ struct LevelDiagnostic {
 // - EditorSave: 편집 구성으로 LD6을, 쿠킹 구성(EditorOnly 부분 트리·EditorOnly 필드 제외)으로
 //   EditorOnly 규칙을 본다(두 번 훑는다). 편집 구성 훑기가 펼친 노드 참조 행도 만든다(아래).
 // - Cook: 쿠킹 구성 한 번으로 LD6과 EditorOnly 규칙을 본다.
-// - CookedLoad: LD5만이다(levelScript 필드가 생길 때 넣는다 — 지금은 검사 없이 성공).
+// - CookedLoad: 아래 세 지점 공통 규칙만 본다.
 // 세 지점 모두 WorldSettings 규칙(정확히 하나·actors 0번 — Docs/Design/WorldSettings 4.2절,
-// MissingWorldSettings·DuplicateWorldSettings·WorldSettingsNotFirst)을 본다.
+// MissingWorldSettings·DuplicateWorldSettings·WorldSettingsNotFirst)과 레벨 스크립트 LD5
+// (DuplicateLevelScript·LevelScriptNotInLevel)·LD18(LevelScriptCollider)을 본다. 레벨 스크립트와 그
+// Component의 SoftEntityId 값이 이 Level Actor의 entity가 아니면 편집기 저장·쿠킹의
+// CrossLevelReference다(Docs/Design/LevelScript 11.8절 LS2-D1 — 지운 같은 Level Actor 값도).
 //
 // 펼친 노드 참조 행(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.8절): EditorSave이고 references가
 // 있으면 references를 비우고 편집 구성 훑기가 모은 집합 밖 weak 가운데 대상이 ExpandedPrefab 소속인

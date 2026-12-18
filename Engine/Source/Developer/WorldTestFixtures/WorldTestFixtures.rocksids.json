@@ -500,6 +500,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::EditorLinkComponent::target",
+      "id": "a973c9c55fe44b259e2f37678caf59d0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::EditorNoteWorldSettings::editorNote",
       "id": "30649360a6134557a27ff2a0421cd000",
       "aliases": [],
@@ -950,6 +957,20 @@
       "kind": "field",
       "name": "rocks::world_fixture::InspectorProbeTint::red",
       "id": "54d1b129107d4f95ba643cad1f4b8b0b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::LinkedLevelScript::editorTarget",
+      "id": "087f2a7afc6341e2bf6b4c82dccf020a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::LinkedLevelScript::target",
+      "id": "02c91fe4dd034a7c8b79846155c314ec",
       "aliases": [],
       "retired": false
     },
@@ -2105,6 +2126,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::EditorLinkComponent",
+      "id": "a197dbc3b30745bd8e8066414bdc1f4e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::EditorMarkerActor",
       "id": "b0923e12cc3a427099df5771ac4229ac",
       "aliases": [],
@@ -2233,6 +2261,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::InspectorProbeTint",
       "id": "6a8628d50be04402adb7840b767a895a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::LinkedLevelScript",
+      "id": "476ebb0f00a74c25b4985da6ef320f30",
       "aliases": [],
       "retired": false
     },

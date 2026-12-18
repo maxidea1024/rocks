@@ -7,11 +7,16 @@
 #include <LevelAssetsEditor/LevelEditing.h>
 #include <LevelAssetsEditor/TryoutLevelCopy.h>
 #include <World/Actor.generated.h>
+#include <Object/ClassRef.h>
 #include <World/Level.generated.h>
+#include <World/LevelScript.generated.h>
+#include <World/LevelScript.h>
 #include <World/World.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>
+#include <WorldTestFixtures/LevelScriptFixture.generated.h>
+#include <WorldTestFixtures/LevelScriptFixture.h>
 #include <WorldTestFixtures/NativeEditDataFixture.generated.h>
 #include <WorldTestFixtures/PrefabFixture.generated.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
@@ -26,6 +31,7 @@
 using namespace rocks;
 using namespace rocks::editor_set_test;
 using level_script_test::RecordingLevelScriptBinder;
+using world_fixture::LinkedLevelScript;
 using world_fixture::NativeInnerComponent;
 using world_fixture::NativePayloadActor;
 using world_fixture::NativePayloadComponent;
@@ -45,6 +51,8 @@ constexpr int32 CachedValue = 5;
 constexpr int32 KeptValue = 6;
 // prepare가 report를 먼저 비우는지 보려고 미리 넣어 두는 값이다.
 constexpr uint32 DirtyReportValue = 99;
+// 이 Level Actor의 entity가 아닌 SoftEntityId 값이다(레벨 스크립트 저장 검증 위반).
+constexpr Guid ForeignEntity{0x54525953ull, 0x99ull};
 
 // Tryout Engine의 타입 Registry를 흉내 낸다(편집기와 다른 Registry, 같은 모듈 집합).
 struct TryoutTypes {
@@ -1020,6 +1028,77 @@ TEST(TryoutLevelCopy_BindsScriptRegistries) {
         REQUIRE(tryout->Shutdown());
     }
 
+    REQUIRE(edit->Shutdown());
+}
+
+// 레벨 스크립트도 복제한다(Docs/Design/LevelScript 11.8절): Tryout 사본의 GetLevelScript는 사본
+// Level 안의 Actor(같은 Entity Guid, 편집 World의 것과 다른 객체)이고 깨어 있으며, 같은 Level을
+// 가리키는 SoftEntityId 값은 그대로 옮긴다. 편집 World의 것은 그대로다. 다른 entity를 가리키는 레벨
+// 스크립트 값은 복제 전 저장 검증(EditorSave)이 InvalidArgument로 막는다.
+TEST(LevelScript_TryoutCopyRebindsInsideCopy) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterWorldTypes(env.modules));
+    REQUIRE(RegisterLevelAssetsTypes(env.modules));
+    REQUIRE(generated::WorldTestFixtures::RegisterModuleTypes(env.modules));
+    TryoutTypes tryoutTypes(true);
+    REQUIRE(tryoutTypes.registered);
+
+    UniquePtr<World> edit = MakeCopyWorld(env.allocator, env.types, WorldKind::Editor, 31);
+    REQUIRE(edit.Get() != nullptr);
+    auto made = edit->CreateLevel("TryoutScript");
+    REQUIRE(made);
+    const ObjectHandle level = made.Value();
+    SpawnParams params;
+    params.level = level;
+    auto actor = edit->SpawnActor<SaveActor>(params);
+    REQUIRE(actor);
+    const Guid actorEntity = edit->GetEntityId(actor.Value());
+    auto script = edit->SetLevelScript(level, ClassRef<LevelScript>::Of<LinkedLevelScript>());
+    REQUIRE(script);
+    const Guid scriptEntity = edit->GetEntityId(script.Value());
+    REQUIRE(edit->With<LinkedLevelScript>(script.Value(), [&](LinkedLevelScript& value) noexcept {
+        value.target.entity = actorEntity;
+        return true;
+    }));
+
+    REQUIRE(SyncLevelsForTryout(*edit));
+    TryoutLevelBody body(env.allocator);
+    REQUIRE(EncodeLevelForTryout(env.allocator, *edit, level, nullptr, body));
+    UniquePtr<World> tryout =
+        MakeCopyWorld(tryoutTypes.allocator, tryoutTypes.types, WorldKind::Tryout, 32);
+    REQUIRE(tryout.Get() != nullptr);
+    auto adopted = AdoptTryoutLevel(tryoutTypes.allocator, *tryout, body, nullptr, nullptr);
+    REQUIRE(adopted);
+    const ObjectHandle copyLevel = adopted.Value().adopted.level;
+    const ObjectHandle copyScript = tryout->GetLevelScript(copyLevel);
+    REQUIRE(!copyScript.IsNull());
+    CHECK(copyScript != script.Value());
+    CHECK(tryout->FindActorByEntityId(scriptEntity) == copyScript);
+    auto owner = tryout->GetActorLevel(copyScript);
+    CHECK(owner && owner.Value() == copyLevel);
+    auto state = tryout->GetActorState(copyScript);
+    CHECK(state && state.Value() == ActorState::Initialized);
+    Guid target{};
+    CHECK(tryout->With<LinkedLevelScript>(copyScript, [&](LinkedLevelScript& value) noexcept {
+        target = value.target.entity;
+        return true;
+    }));
+    CHECK(target == actorEntity);
+    CHECK(!tryout->FindActorByEntityId(target).IsNull());
+    CHECK(edit->GetLevelScript(level) == script.Value());
+
+    // 다른 entity를 가리키면 복제하지 않는다.
+    REQUIRE(edit->With<LinkedLevelScript>(script.Value(), [](LinkedLevelScript& value) noexcept {
+        value.target.entity = ForeignEntity;
+        return true;
+    }));
+    TryoutLevelBody rejected(env.allocator);
+    CHECK(EncodeLevelForTryout(env.allocator, *edit, level, nullptr, rejected).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(rejected.bytes.IsEmpty());
+
+    REQUIRE(tryout->Shutdown());
     REQUIRE(edit->Shutdown());
 }
 
