@@ -5,6 +5,7 @@
 #include <World/Actor.h>
 #include <World/LevelScript.h>
 #include <World/Primitives/SphereComponent.h>
+#include <World/SoftEntityId.h>
 #include <World/World.h>
 
 namespace rocks::world_fixture {
@@ -183,6 +184,41 @@ public:
     }
 
     ROCKS_PROPERTY(Subobject, Root) ObjectRef<SphereComponent> sensor;
+};
+
+// SoftEntityId 필드를 가진 레벨 스크립트 fixture다(저장 검증 LD6 — 같은 Level Actor만 가리킨다,
+// Docs/Design/LevelScript 11.8절). editorTarget은 쿠킹 구성에서 보지 않는 EditorOnly 필드다.
+ROCKS_CLASS()
+class LinkedLevelScript final : public LevelScript {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit LinkedLevelScript(Allocator& allocator) noexcept
+        : LevelScript(allocator),
+#if ROCKS_WITH_EDITOR_DATA
+          editorTarget(allocator),
+#endif
+          target(allocator) {
+    }
+
+#if ROCKS_WITH_EDITOR_DATA
+    ROCKS_PROPERTY(EditorOnly) SoftEntityId editorTarget;
+#endif
+    ROCKS_PROPERTY() SoftEntityId target;
+};
+
+// 레벨 스크립트 저장 검증 시험의 EditorOnly 클래스 Component다(Docs/Design/LevelScript 11.8절 —
+// 쿠킹 구성에 없으므로 쿠킹 검사는 그 SoftEntityId 값을 보지 않는다).
+ROCKS_CLASS(EditorOnly)
+class EditorLinkComponent final : public Component {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit EditorLinkComponent(Allocator& allocator) noexcept
+        : Component(allocator), target(allocator) {
+    }
+
+    ROCKS_PROPERTY() SoftEntityId target;
 };
 
 } // namespace rocks::world_fixture

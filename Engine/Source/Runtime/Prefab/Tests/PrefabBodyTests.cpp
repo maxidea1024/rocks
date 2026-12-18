@@ -12,6 +12,8 @@
 #include <World/Level.generated.h>
 #include <World/World.h>
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>
+#include <WorldTestFixtures/LevelScriptFixture.generated.h>
+#include <WorldTestFixtures/LevelScriptFixture.h>
 #include <WorldTestFixtures/PrefabFixture.generated.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
 #include <WorldTestFixtures/SubobjectFixture.generated.h>
@@ -22,6 +24,7 @@
 // 거부(조용히 null로 쓰지 않는다), NodeGuid 규칙, 타입 지문 표, 노드 수 한도, contentRevision,
 // 클래스 기본값 대비 차이, 복제 제외 필드, native 파생 노드.
 using namespace rocks;
+using world_fixture::PlainLevelScript;
 using world_fixture::PrefabCacheActor;
 using world_fixture::PrefabDeprecatedActor;
 using world_fixture::PrefabTransientComponent;
@@ -469,9 +472,10 @@ TEST(PrefabAsset_RejectsRuntimeOriginNodes) {
 }
 
 // 저장할 수 없는 노드는 조용히 빼지 않고 거부한다: Deprecated 클래스 Actor root, Actor가 소유한
-// Transient 클래스 Component(Inner), Actor가 소유한 Level(정책 없는 registry — World에는 그런 길이
-// 없다). 모두 Unsupported·PrefabUnsaveableNode. root 아닌 Actor 노드도 NodeGuid가 entityGuid라
-// entity 0이면 PrefabDuplicateNodeGuid다.
+// Transient 클래스 Component(Inner), Actor가 소유한 Level·레벨 스크립트(정책 없는 registry —
+// World에는 그런 길이 없다 — Docs/Design/LevelScript 11.8절). 모두
+// Unsupported·PrefabUnsaveableNode. root 아닌 Actor 노드도 NodeGuid가 entityGuid라 entity 0이면
+// PrefabDuplicateNodeGuid다.
 TEST(PrefabAsset_RejectsUnsaveableNodes) {
     PrefabTypes fixture;
     REQUIRE(fixture.registered);
@@ -508,6 +512,16 @@ TEST(PrefabAsset_RejectsUnsaveableNodes) {
                                        encoded, &failure)) == ErrorCode::Unsupported);
         CHECK(failure.code == AssetDiagnosticCode::PrefabUnsaveableNode);
 
+        RootRef<Object> host = LoadCopy(fixture.allocator, plain, fixture.types, lone.bytes.View());
+        const ObjectHandle hosts[] = {host.Handle()};
+        auto script = plain.NewObject<PlainLevelScript>(
+            access, GeneratedType<PlainLevelScript>::Id(), host.Handle(), "script");
+        REQUIRE(script);
+        failure = AssetDiagnostic{};
+        CHECK(ErrorOf(EncodePrefabBody(fixture.allocator, plain, fixture.types, access, hosts, {},
+                                       encoded, &failure)) == ErrorCode::Unsupported);
+        CHECK(failure.code == AssetDiagnosticCode::PrefabUnsaveableNode);
+
         RootRef<Object> other =
             LoadCopy(fixture.allocator, plain, fixture.types, lone.bytes.View());
         const ObjectHandle others[] = {other.Handle()};
@@ -519,6 +533,7 @@ TEST(PrefabAsset_RejectsUnsaveableNodes) {
                                        encoded, &failure)) == ErrorCode::InvalidArgument);
         CHECK(failure.code == AssetDiagnosticCode::PrefabDuplicateNodeGuid);
         copy.Reset();
+        host.Reset();
         other.Reset();
     }
 

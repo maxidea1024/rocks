@@ -5,9 +5,12 @@
 #include <Object/ClassRef.h>
 #include <Object/InstancedStruct.h>
 #include <TestSupport/Test.h>
+#include <World/Actor.generated.h>
+#include <World/Component.generated.h>
 #include <World/Level.generated.h>
 #include <World/LevelScript.generated.h>
 #include <World/LevelScript.h>
+#include <World/Private/LevelGraphTestAccess.h>
 #include <World/World.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
@@ -22,9 +25,11 @@
 // 유효 것), AdoptPreparedLevel의 편입 결과가 AdoptLevelBody와 같고, 편입하지 않고 놓으면 GC가
 // 회수한다. 쿠킹 본문 검사의 WorldSettings 위반은 CorruptData, 편집 World 수리는 없는 것을 만들고,
 // 게임 World 수리는 InvalidArgument다(허가는 모두 놓인다). 레벨 스크립트는 배치 펼치기·참조
-// 되살리기 뒤에 깨어난다(Docs/Design/LevelScript 11.5절 — 펼친 Actor가 먼저 켜진다).
+// 되살리기 뒤에 깨어난다(Docs/Design/LevelScript 11.5절 — 펼친 Actor가 먼저 켜진다). 레벨 스크립트
+// 규칙 위반 본문은 쿠킹 본문 검사에서 CorruptData다(11.8절).
 using namespace rocks;
 using world_fixture::LevelScriptTrace;
+using world_fixture::PlainLevelScript;
 using world_fixture::SaveActor;
 using world_fixture::SavePlacement;
 using world_fixture::TraceActor;
@@ -202,6 +207,33 @@ bool EncodeScriptSource(SystemAllocator& allocator, TypeRegistry& types,
     Array<InstancedStruct<>> placements(allocator);
     if (!placements.TryPushBack(Move(element)) ||
         !source->SetLevelPlacements(level.Value(), Move(placements))) {
+        return false;
+    }
+
+    return EncodeLevelBody(allocator, source->Objects(), types, source->Access(), level.Value(),
+                           LevelSaveConfig::Editor, body)
+               .IsOk() &&
+           source->Shutdown().IsOk();
+}
+
+// 편집 World의 CreateLevel에 레벨 스크립트(PlainLevelScript)를 두고 levelScript 필드를 비워 편집
+// 구성으로 인코딩한다(편집 경로가 만들지 못하는 본문 — 필드가 null인데 레벨 스크립트가 하나, LD5).
+bool EncodeUnnamedScriptSource(SystemAllocator& allocator, TypeRegistry& types,
+                               LevelBodyEncodeResult& body) noexcept {
+    UniquePtr<World> source = MakeWorld(allocator, types, WorldKind::Editor, 14);
+    if (source.Get() == nullptr) {
+        return false;
+    }
+
+    auto level = source->CreateLevel("Map");
+    if (!level) {
+        return false;
+    }
+
+    auto script =
+        source->SetLevelScript(level.Value(), ClassRef<LevelScript>::Of<PlainLevelScript>());
+    if (!script ||
+        !detail::LevelGraphTestAccess::SetLevelScript(*source, level.Value(), ObjectHandle{})) {
         return false;
     }
 
@@ -515,6 +547,37 @@ TEST(LevelPackage_LevelScriptWakesAfterPlacements) {
         CHECK(state && state.Value() == ActorState::Initialized);
     }
 
+    REQUIRE(world->Shutdown());
+}
+
+// 쿠킹 본문 검사는 레벨 스크립트 규칙도 본다(Docs/Design/LevelScript 11.8절): levelScript 필드를
+// 비운 본문(레벨 스크립트가 actors에 하나)은 CorruptData이고 World에 Level이 남지 않으며, 만든
+// 객체는 GC가 회수하고 허가는 놓인다.
+TEST(LevelPackage_LevelScriptCookedLoadRejects) {
+    SystemAllocator allocator;
+    TypesScope scope(allocator);
+    REQUIRE(scope.registered);
+    TypeRegistry& types = scope.types;
+    LevelBodyEncodeResult body(allocator);
+    REQUIRE(EncodeUnnamedScriptSource(allocator, types, body));
+    UniquePtr<World> world = MakeWorld(allocator, types, WorldKind::Game, 13);
+    REQUIRE(world.Get() != nullptr);
+    const usize levels = LevelCount(*world);
+    REQUIRE(world->Objects().Collect(world->Access()));
+    const uint32 live = world->Objects().Stats().liveObjects;
+    {
+        auto stage = Stage(allocator, types, *world, body);
+        REQUIRE(stage);
+        LevelBodyAdoptChecks checks;
+        checks.cookedLoad = true;
+        CHECK(PrepareLevelBody(allocator, *world, *stage.Value(), {}, checks).Error() ==
+              ErrorCode::CorruptData);
+        stage.Value().Reset();
+    }
+
+    CHECK(world->ExternalCreationPermits() == 0 && LevelCount(*world) == levels);
+    REQUIRE(world->Objects().Collect(world->Access()));
+    CHECK(world->Objects().Stats().liveObjects == live);
     REQUIRE(world->Shutdown());
 }
 

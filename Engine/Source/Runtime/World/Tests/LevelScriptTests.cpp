@@ -13,6 +13,7 @@
 #include <World/Component.generated.h>
 #include <World/Level.generated.h>
 #include <World/LevelScript.generated.h>
+#include <World/LevelSaveChecks.h>
 #include <World/LevelScript.h>
 #include <World/Primitives/SphereComponent.generated.h>
 #include <World/Primitives/SphereComponent.h>
@@ -23,6 +24,10 @@
 #include <World/Private/LevelGraphTestAccess.h>
 #include <WorldTestFixtures/LevelScriptFixture.generated.h>
 #include <WorldTestFixtures/LevelScriptFixture.h>
+#include <WorldTestFixtures/SaveFixture.generated.h>
+#include <WorldTestFixtures/SaveFixture.h>
+#include <WorldTestFixtures/SkipFixture.generated.h>
+#include <WorldTestFixtures/SkipFixture.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 #include <string.h>
 
@@ -36,6 +41,7 @@ namespace {
 using world_fixture::AbstractLevelScript;
 using world_fixture::ColliderLevelScript;
 using world_fixture::LevelScriptTrace;
+using world_fixture::LinkedLevelScript;
 using world_fixture::PlainLevelScript;
 using world_fixture::TraceActor;
 using world_fixture::TraceLevelScript;
@@ -717,6 +723,361 @@ TEST(LevelScript_AwakeFailureCutsEdge) {
     REQUIRE(world.Settle());
     CHECK(!world.HasActor(script));
     REQUIRE(world.Shutdown());
+}
+
+// 레벨 스크립트 Component PropertyBag 속성 설명의 ID 앞 절반이다.
+constexpr uint64 LinkBagDescIdHigh = 0x4C53424147ull;
+
+// 세 지점을 모두 돈다(저장 검증 — LevelScript 11.8절).
+constexpr LevelCheckPoint AllCheckPoints[] = {LevelCheckPoint::EditorSave, LevelCheckPoint::Cook,
+                                              LevelCheckPoint::CookedLoad};
+
+// owner registry의 level을 point로 검사한다. 위반이 없으면 성공이고 found는 빈다.
+Result<void> CheckLevel(World& owner, TypeRegistry& types, ObjectHandle level,
+                        LevelCheckPoint point, Array<LevelDiagnostic>& found) noexcept {
+    found.Clear();
+    return ValidateLevelForSave(owner.Objects(), types, owner.Access(), level, point, found);
+}
+
+// found에서 code인 첫 진단이다(없으면 null).
+const LevelDiagnostic* FindDiagnostic(const Array<LevelDiagnostic>& found,
+                                      LevelDiagnosticCode code) noexcept {
+    for (const LevelDiagnostic& diagnostic : found) {
+        if (diagnostic.code == code) {
+            return &diagnostic;
+        }
+    }
+
+    return nullptr;
+}
+
+// found에서 fieldPath가 prefix로 시작하는 진단 수다.
+usize CountFieldPathPrefix(const Array<LevelDiagnostic>& found, const char* prefix) noexcept {
+    usize count = 0;
+    for (const LevelDiagnostic& diagnostic : found) {
+        count += diagnostic.fieldPath.View().StartsWith(StringView(prefix)) ? 1u : 0u;
+    }
+
+    return count;
+}
+
+// found에서 fieldPath가 path인 진단 수다.
+usize CountFieldPath(const Array<LevelDiagnostic>& found, const char* path) noexcept {
+    usize count = 0;
+    for (const LevelDiagnostic& diagnostic : found) {
+        count += diagnostic.fieldPath.View() == StringView(path) ? 1u : 0u;
+    }
+
+    return count;
+}
+
+// 저장 검증의 레벨 스크립트 규칙(LevelScript 11.8절): LD5(필드가 가리키지 않는 것·필드 null인데
+// 하나·필드가 actors 밖)와 LD18(충돌체)은 세 지점 모두 위반이다(아무것도 바꾸지 않는다).
+TEST(LevelScript_SaveChecksStructure) {
+    ScriptFixture fixture(WorldKind::Game);
+    REQUIRE(fixture.ready);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    Array<LevelDiagnostic> found(fixture.allocator);
+
+    // 맞는 그래프는 세 지점 모두 통과한다.
+    auto clean = fixture.Build(1, ObjectTypeIdOf<PlainLevelScript>());
+    REQUIRE(clean);
+    for (const LevelCheckPoint point : AllCheckPoints) {
+        CHECK(CheckLevel(world, fixture.types, clean.Value().Handle(), point, found));
+        CHECK(found.IsEmpty());
+    }
+
+    // 필드 null인데 하나: 그 Actor의 DuplicateLevelScript다(actors 끝 — WorldSettings·Actor 하나
+    // 뒤).
+    auto unnamed = fixture.Build(1, ObjectTypeIdOf<PlainLevelScript>());
+    REQUIRE(unnamed);
+    const ObjectHandle unnamedLevel = unnamed.Value().Handle();
+    const ObjectHandle unnamedScript = fixture.Field(unnamedLevel);
+    REQUIRE(detail::LevelGraphTestAccess::SetLevelScript(world, unnamedLevel, ObjectHandle{}));
+    for (const LevelCheckPoint point : AllCheckPoints) {
+        CHECK(CheckLevel(world, fixture.types, unnamedLevel, point, found).Error() ==
+              ErrorCode::InvalidArgument);
+        REQUIRE(found.Size() == 1);
+        CHECK(found[0].code == LevelDiagnosticCode::DuplicateLevelScript);
+        CHECK(found[0].object == unnamedScript && found[0].target.IsNull());
+        CHECK(found[0].fieldPath.View() == StringView("actors[2]"));
+    }
+
+    // 둘: 필드가 가리키지 않는 것만이다.
+    auto first = fixture.Build(1, ObjectTypeIdOf<PlainLevelScript>());
+    auto second = fixture.Build(0, ObjectTypeIdOf<PlainLevelScript>());
+    REQUIRE(first && second);
+    const ObjectHandle firstLevel = first.Value().Handle();
+    const ObjectHandle secondScript = fixture.Field(second.Value().Handle());
+    REQUIRE(detail::LevelGraphTestAccess::AppendActor(world, firstLevel, secondScript));
+    for (const LevelCheckPoint point : AllCheckPoints) {
+        CHECK(CheckLevel(world, fixture.types, firstLevel, point, found).Error() ==
+              ErrorCode::InvalidArgument);
+        REQUIRE(found.Size() == 1);
+        CHECK(found[0].code == LevelDiagnosticCode::DuplicateLevelScript);
+        CHECK(found[0].object == secondScript);
+        CHECK(found[0].fieldPath.View() == StringView("actors[3]"));
+    }
+
+    // 필드가 actors 밖: object는 Level, target은 필드 값이다.
+    auto bare = fixture.Build(1, TypeId{});
+    auto other = fixture.Build(0, ObjectTypeIdOf<PlainLevelScript>());
+    REQUIRE(bare && other);
+    const ObjectHandle bareLevel = bare.Value().Handle();
+    const ObjectHandle outside = fixture.Field(other.Value().Handle());
+    REQUIRE(detail::LevelGraphTestAccess::SetLevelScript(world, bareLevel, outside));
+    for (const LevelCheckPoint point : AllCheckPoints) {
+        CHECK(CheckLevel(world, fixture.types, bareLevel, point, found).Error() ==
+              ErrorCode::InvalidArgument);
+        // 편집기 저장·쿠킹은 필드가 다른 Level 객체를 가리키는 LD6 참조 위반도 낸다.
+        const bool cookedLoad = point == LevelCheckPoint::CookedLoad;
+        REQUIRE(found.Size() == (cookedLoad ? 1u : 2u));
+        const LevelDiagnostic* missing =
+            FindDiagnostic(found, LevelDiagnosticCode::LevelScriptNotInLevel);
+        REQUIRE(missing != nullptr);
+        CHECK(missing->object == bareLevel && missing->target == outside);
+        CHECK(missing->fieldPath.View() == StringView("levelScript"));
+        if (!cookedLoad) {
+            const LevelDiagnostic* crossing =
+                FindDiagnostic(found, LevelDiagnosticCode::CrossLevelReference);
+            REQUIRE(crossing != nullptr);
+            CHECK(crossing->object == bareLevel && crossing->target == outside);
+        }
+    }
+
+    // 필드가 actors 밖인데 actors에 레벨 스크립트가 있다: 그 Actor의 중복과 필드의 소속 밖이 함께다
+    // (편입 거부와 같은 위반 — 진단은 Actor마다·필드마다).
+    auto mixed = fixture.Build(1, ObjectTypeIdOf<PlainLevelScript>());
+    auto away = fixture.Build(0, ObjectTypeIdOf<PlainLevelScript>());
+    REQUIRE(mixed && away);
+    const ObjectHandle mixedLevel = mixed.Value().Handle();
+    const ObjectHandle ownScript = fixture.Field(mixedLevel);
+    const ObjectHandle awayScript = fixture.Field(away.Value().Handle());
+    REQUIRE(detail::LevelGraphTestAccess::SetLevelScript(world, mixedLevel, awayScript));
+    for (const LevelCheckPoint point : AllCheckPoints) {
+        CHECK(CheckLevel(world, fixture.types, mixedLevel, point, found).Error() ==
+              ErrorCode::InvalidArgument);
+        const LevelDiagnostic* duplicate =
+            FindDiagnostic(found, LevelDiagnosticCode::DuplicateLevelScript);
+        REQUIRE(duplicate != nullptr);
+        CHECK(duplicate->object == ownScript);
+        const LevelDiagnostic* missing =
+            FindDiagnostic(found, LevelDiagnosticCode::LevelScriptNotInLevel);
+        REQUIRE(missing != nullptr);
+        CHECK(missing->target == awayScript);
+        CHECK(found.Size() == (point == LevelCheckPoint::CookedLoad ? 2u : 3u));
+    }
+
+    // 충돌체: object는 레벨 스크립트, target은 그 Component다.
+    auto host = fixture.Build(1, TypeId{});
+    auto made = fixture.Create(ObjectTypeIdOf<ColliderLevelScript>());
+    REQUIRE(host && made);
+    const ObjectHandle hostLevel = host.Value().Handle();
+    const ObjectHandle collider = made.Value().Handle();
+    REQUIRE(detail::LevelGraphTestAccess::SetEntityGuid(world, collider, Guid{0x4C53, 3}));
+    REQUIRE(detail::LevelGraphTestAccess::AppendActor(world, hostLevel, collider));
+    REQUIRE(detail::LevelGraphTestAccess::SetLevelScript(world, hostLevel, collider));
+    auto sensor = world.With<Actor>(collider, [](Actor& value) noexcept {
+        return value.Components().IsEmpty() ? ObjectHandle{} : value.Components()[0];
+    });
+    REQUIRE(sensor && !sensor.Value().IsNull());
+    for (const LevelCheckPoint point : AllCheckPoints) {
+        CHECK(CheckLevel(world, fixture.types, hostLevel, point, found).Error() ==
+              ErrorCode::InvalidArgument);
+        REQUIRE(found.Size() == 1);
+        CHECK(found[0].code == LevelDiagnosticCode::LevelScriptCollider);
+        CHECK(found[0].object == collider && found[0].target == sensor.Value());
+        CHECK(found[0].fieldPath.View() == StringView("components[0]"));
+    }
+
+    CHECK(LevelDiagnosticCodeName(LevelDiagnosticCode::LevelScriptCollider) ==
+          StringView("LevelScriptCollider"));
+    clean.Value().Reset();
+    unnamed.Value().Reset();
+    first.Value().Reset();
+    second.Value().Reset();
+    bare.Value().Reset();
+    other.Value().Reset();
+    mixed.Value().Reset();
+    away.Value().Reset();
+    host.Value().Reset();
+    made.Value().Reset();
+    REQUIRE(world.Shutdown());
+}
+
+// 저장 검증의 SoftEntityId 규칙(LevelScript 11.8절 LD6·LS2-D1): 레벨 스크립트와 그 Component의
+// 값은 이 Level Actor의 entity만 가리킨다. 다른 entity(다른 Level 값·지운 Actor 값)는 편집기
+// 저장·쿠킹의 CrossLevelReference이고 쿠킹 본문 로드는 보지 않는다. EditorOnly 필드는 쿠킹 구성에서
+// 보지 않는다. 일반 Actor의 다른 entity 값은 위반이 아니다.
+TEST(LevelScript_SaveChecksSoftEntities) {
+    ScriptFixture fixture(WorldKind::Game);
+    REQUIRE(fixture.ready);
+    World& author = *fixture.author;
+    auto made = author.CreateLevel("Linked");
+    REQUIRE(made);
+    const ObjectHandle level = made.Value();
+    SpawnParams params;
+    params.level = level;
+    auto actor = author.SpawnActor<world_fixture::SaveActor>(params);
+    REQUIRE(actor);
+    auto script =
+        author.SetLevelScript(level, ClassRef<LevelScript>(ObjectTypeIdOf<LinkedLevelScript>()));
+    REQUIRE(script);
+    auto same = author.With<Actor>(actor.Value(),
+                                   [](Actor& value) noexcept { return value.GetEntityGuid(); });
+    REQUIRE(same && same.Value() != Guid{});
+    const Guid foreign{0x4C53, 0x77};
+    Array<LevelDiagnostic> found(fixture.allocator);
+    auto setTarget = [&](Guid value) noexcept {
+        return author
+            .With<LinkedLevelScript>(
+                script.Value(),
+                [value](LinkedLevelScript& linked) noexcept { linked.target.entity = value; })
+            .IsOk();
+    };
+
+    // 같은 Level 값은 통과한다.
+    REQUIRE(setTarget(same.Value()));
+    for (const LevelCheckPoint point : AllCheckPoints) {
+        CHECK(CheckLevel(author, fixture.types, level, point, found));
+    }
+
+    // 다른 entity는 편집기 저장·쿠킹 위반이다(object는 레벨 스크립트, fieldPath는 그 필드).
+    REQUIRE(setTarget(foreign));
+    for (const LevelCheckPoint point : AllCheckPoints) {
+        const Result<void> checked = CheckLevel(author, fixture.types, level, point, found);
+        if (point == LevelCheckPoint::CookedLoad) {
+            CHECK(checked);
+            CHECK(found.IsEmpty());
+            continue;
+        }
+
+        CHECK(checked.Error() == ErrorCode::InvalidArgument);
+        REQUIRE(found.Size() == 1);
+        CHECK(found[0].code == LevelDiagnosticCode::CrossLevelReference);
+        CHECK(found[0].object == script.Value() && found[0].target.IsNull());
+        CHECK(found[0].fieldPath.View() == StringView("target"));
+    }
+
+    REQUIRE(setTarget(Guid{}));
+#if ROCKS_WITH_EDITOR_DATA
+    // EditorOnly 필드는 편집기 저장만 본다(쿠킹 구성에는 그 필드가 없다).
+    REQUIRE(author.With<LinkedLevelScript>(script.Value(), [&](LinkedLevelScript& linked) noexcept {
+        linked.editorTarget.entity = foreign;
+    }));
+    CHECK(CheckLevel(author, fixture.types, level, LevelCheckPoint::EditorSave, found).Error() ==
+          ErrorCode::InvalidArgument);
+    REQUIRE(found.Size() == 1);
+    CHECK(found[0].fieldPath.View() == StringView("editorTarget"));
+    CHECK(CheckLevel(author, fixture.types, level, LevelCheckPoint::Cook, found));
+    CHECK(CheckLevel(author, fixture.types, level, LevelCheckPoint::CookedLoad, found));
+    REQUIRE(author.With<LinkedLevelScript>(script.Value(), [](LinkedLevelScript& linked) noexcept {
+        linked.editorTarget.entity = Guid{};
+    }));
+#endif
+
+    // Component 안 값(배열 원소·Map 값·Optional)도 본다. 같은 Level 값은 위반이 아니다.
+    auto links = author.AddComponent<world_fixture::EntityLinksComponent>(script.Value());
+    REQUIRE(links);
+    REQUIRE(author.With<world_fixture::EntityLinksComponent>(
+        links.Value(), [&](world_fixture::EntityLinksComponent& value) noexcept {
+            SoftEntityId bagOther(fixture.allocator);
+            bagOther.entity = foreign;
+            PropertyBagPropertyDesc desc(fixture.allocator);
+            desc.id = Guid{LinkBagDescIdHigh, 1};
+            desc.valueType = PropertyBagPropertyType::Struct;
+            desc.valueTypeId = TypeIdOf<SoftEntityId>();
+            if (!desc.name.TryAssign(StringView("Other")) ||
+                !value.bag.AddProperties(fixture.types, fixture.allocator,
+                                         Span<const PropertyBagPropertyDesc>(&desc, 1)) ||
+                !value.bag.SetStruct("Other", TypeIdOf<SoftEntityId>(), &bagOther)) {
+                return false;
+            }
+
+            SoftEntityId listedSame(fixture.allocator);
+            SoftEntityId listedOther(fixture.allocator);
+            SoftEntityId listedThird(fixture.allocator);
+            SoftEntityId keyed(fixture.allocator);
+            SoftEntityId keyedAgain(fixture.allocator);
+            SoftEntityId maybe(fixture.allocator);
+            listedSame.entity = same.Value();
+            listedOther.entity = foreign;
+            listedThird.entity = foreign;
+            keyed.entity = foreign;
+            keyedAgain.entity = foreign;
+            maybe.entity = foreign;
+            return value.list.TryPushBack(Move(listedSame)).IsOk() &&
+                   value.list.TryPushBack(Move(listedOther)).IsOk() &&
+                   value.list.TryPushBack(Move(listedThird)).IsOk() &&
+                   value.byKey.Insert(1, Move(keyed)).IsOk() &&
+                   value.byKey.Insert(2, Move(keyedAgain)).IsOk() &&
+                   (value.maybe.Emplace(Move(maybe)), true);
+        }));
+    for (const LevelCheckPoint point : {LevelCheckPoint::EditorSave, LevelCheckPoint::Cook}) {
+        CHECK(CheckLevel(author, fixture.types, level, point, found).Error() ==
+              ErrorCode::InvalidArgument);
+        for (const LevelDiagnostic& diagnostic : found) {
+            CHECK(diagnostic.code == LevelDiagnosticCode::CrossLevelReference);
+            CHECK(diagnostic.object == links.Value());
+        }
+
+        // 배열 원소는 index까지 적는다(같은 Level 값인 0번은 없다). Map 항목은 경로를 텍스트로 쓸
+        // 수 없어 맨 위 필드로 줄이고 그 둘은 하나로 묶인다. PropertyBag 안 값도 본다. 순서는
+        // 인코더의 필드 순회 순서라 정하지 않는다.
+        CHECK(CountFieldPath(found, "list[0]") == 0);
+        CHECK(CountFieldPath(found, "list[1]") == 1);
+        CHECK(CountFieldPath(found, "list[2]") == 1);
+        CHECK(CountFieldPath(found, "byKey[...]") == 1);
+        CHECK(CountFieldPathPrefix(found, "maybe") == 1);
+        CHECK(CountFieldPathPrefix(found, "bag") == 1);
+        CHECK(found.Size() == 5);
+    }
+
+    CHECK(CheckLevel(author, fixture.types, level, LevelCheckPoint::CookedLoad, found));
+    REQUIRE(author.DestroyComponent(links.Value()));
+    REQUIRE(author.Settle());
+
+    // EditorOnly 클래스 Component의 값은 편집기 저장만 본다(쿠킹 구성에 없다).
+    auto editorLink = author.AddComponent<world_fixture::EditorLinkComponent>(script.Value());
+    REQUIRE(editorLink);
+    REQUIRE(author.With<world_fixture::EditorLinkComponent>(
+        editorLink.Value(), [&](world_fixture::EditorLinkComponent& value) noexcept {
+            value.target.entity = foreign;
+        }));
+    CHECK(CheckLevel(author, fixture.types, level, LevelCheckPoint::EditorSave, found).Error() ==
+          ErrorCode::InvalidArgument);
+    REQUIRE(found.Size() == 1);
+    CHECK(found[0].object == editorLink.Value());
+    CHECK(found[0].fieldPath.View() == StringView("target"));
+    CHECK(CheckLevel(author, fixture.types, level, LevelCheckPoint::Cook, found));
+    REQUIRE(author.DestroyComponent(editorLink.Value()));
+    REQUIRE(author.Settle());
+
+    // 지운 같은 Level Actor를 가리키는 값도 위반이다(LS2-D1 — 저장 값은 Level 정보를 담지 않는다).
+    auto doomed = author.SpawnActor<world_fixture::SaveActor>(params);
+    REQUIRE(doomed);
+    auto doomedEntity = author.With<Actor>(
+        doomed.Value(), [](Actor& value) noexcept { return value.GetEntityGuid(); });
+    REQUIRE(doomedEntity);
+    REQUIRE(setTarget(doomedEntity.Value()));
+    CHECK(CheckLevel(author, fixture.types, level, LevelCheckPoint::EditorSave, found));
+    REQUIRE(author.DestroyActor(doomed.Value()));
+    REQUIRE(author.Settle());
+    CHECK(CheckLevel(author, fixture.types, level, LevelCheckPoint::EditorSave, found).Error() ==
+          ErrorCode::InvalidArgument);
+    REQUIRE(found.Size() == 1);
+    CHECK(found[0].fieldPath.View() == StringView("target"));
+    REQUIRE(setTarget(Guid{}));
+
+    // 일반 Actor의 다른 entity 값은 위반이 아니다(WE-D19 — entityLevels).
+    REQUIRE(author.With<world_fixture::SaveActor>(
+        actor.Value(),
+        [&](world_fixture::SaveActor& value) noexcept { value.target.entity = foreign; }));
+    for (const LevelCheckPoint point : AllCheckPoints) {
+        CHECK(CheckLevel(author, fixture.types, level, point, found));
+        CHECK(found.IsEmpty());
+    }
 }
 
 // 막는 분기: 스크립트 진입 안 SetLevelScript Busy, 파괴 대기 Level의

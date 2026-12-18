@@ -46,6 +46,7 @@ ScriptRuntime::ScriptRuntime(Allocator& allocator, ObjectRegistry& registry,
                                                      &ScriptRuntime::EventLinkDisconnected, this});
     host_.SetEventEmitSink(&detail::EmitScriptEvent, this);
     host_.SetFragmentEndSink(&ScriptRuntime::FragmentEnded, this);
+    host_.SetVirtualSink(&detail::ResolveScriptVirtual, this);
     // 공유 객체 자리(16장 20.3절 g2-D1·D2): 같은 TypeRegistry여야 하고 Registry 하나에 runtime
     // 하나다(ScriptSession이 앞에서 거른다 — 여기서 어긋나면 계약 위반).
     if (&share_->Types() != types_) {

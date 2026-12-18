@@ -418,6 +418,10 @@ ROCKS_SHADER_TYPE_NAME(IndirectArgsBuildComputeType, "IndirectArgsBuildCompute")
 // MorphGatherConstants, 퍼뮤테이션 없음, 모든 형식). 읽기 셋은 typed, 쓰기는 typed r32ui이고 원자
 // 연산은 없다(정점마다 고정 순서 gather).
 ROCKS_SHADER_TYPE_NAME(MorphGatherComputeType, "MorphGatherCompute");
+// 천 변형 CS다(Renderer 38.5e절 RS12e, 원문 /Engine/Private/Skinning/ClothDeform.rsf —
+// ClothDeformConstants, 퍼뮤테이션 없음, 모든 형식). 읽기 둘은 typed, 쓰기는 typed r32ui이고 원자
+// 연산은 없다(정점마다 독립).
+ROCKS_SHADER_TYPE_NAME(ClothDeformComputeType, "ClothDeformCompute");
 // 볼륨 안개 CS 넷이다(Renderer 40.5b·40.5c절 VF2·VF3, 원문 /Engine/Private/Fog/VolumetricFog.rsf —
 // View·Fog·SkyLight 상수와 VolumetricFogParameters, 퍼뮤테이션 없음, 모든 경로).
 ROCKS_SHADER_TYPE_NAME(VolumetricFogConservativeDepthComputeType,
@@ -452,6 +456,11 @@ inline constexpr char MorphWeightsName[] = "MorphWeights";
 inline constexpr char MorphDeltasOutName[] = "MorphDeltasOut";
 // gather CS의 그룹 스레드 수다([numthreads(64, 1, 1)]).
 inline constexpr uint32 MorphGatherGroupSize = 64;
+inline constexpr char ClothMappingsName[] = "ClothMappings";
+inline constexpr char ClothSimDataName[] = "ClothSimData";
+inline constexpr char ClothVerticesOutName[] = "ClothVerticesOut";
+// 천 변형 CS의 그룹 스레드 수다([numthreads(64, 1, 1)]).
+inline constexpr uint32 ClothDeformGroupSize = 64;
 
 inline constexpr char InstanceCullSceneDataName[] = "InstanceCullSceneData";
 inline constexpr char InstanceCullCandidatesName[] = "InstanceCullCandidates";
@@ -497,6 +506,8 @@ ROCKS_SHADER_TYPE_NAME(SkinnedMeshVertexInputName, "SkinnedMesh");
 // morph target이 있는 skinned 메시 정점 입력 타입이다(38.5c절 RS12c — 사용 대상
 // "SkinnedMeshMorph").
 ROCKS_SHADER_TYPE_NAME(SkinnedMeshMorphVertexInputName, "SkinnedMeshMorph");
+// 천 섹션 skinned 메시 정점 입력 타입이다(38.5e절 RS12e — 사용 대상 "SkinnedMeshCloth").
+ROCKS_SHADER_TYPE_NAME(SkinnedMeshClothVertexInputName, "SkinnedMeshCloth");
 
 // shading model 하나의 집합 비트(1u << 번호 — 머티리얼 생성 정의 MATERIAL_SHADING_MODELS와 같은
 // 배치)다.
@@ -633,7 +644,8 @@ ROCKS_RENDERERSHADERS_API MaterialBundleState MaterialBundlePasses(
 // 등록할 셰이더 타입 desc 목록이다(정적 수명).
 ROCKS_RENDERERSHADERS_API Span<const shader::ShaderTypeDesc* const> RendererShaderTypes() noexcept;
 
-// 등록할 정점 입력 타입 목록이다(정적 수명 — StaticMesh·SkinnedMesh·SkinnedMeshMorph).
+// 등록할 정점 입력 타입 목록이다(정적 수명 —
+// StaticMesh·SkinnedMesh·SkinnedMeshMorph·SkinnedMeshCloth).
 ROCKS_RENDERERSHADERS_API Span<const shader::ShaderVertexInputType>
 RendererVertexInputTypes() noexcept;
 
