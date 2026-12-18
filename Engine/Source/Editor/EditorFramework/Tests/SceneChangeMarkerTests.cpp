@@ -63,6 +63,9 @@ TEST(EditorFramework_SceneChangeMarkerLists) {
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::localFogVolumeRemoves));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::localFogVolumeAdds));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::localFogVolumeUpdates));
+    CHECK(SceneChangeMarkerMarks(&SceneChangeList::terrainRemoves));
+    CHECK(SceneChangeMarkerMarks(&SceneChangeList::terrainAdds));
+    CHECK(SceneChangeMarkerMarks(&SceneChangeList::terrainUpdates));
 }
 
 TEST(EditorFramework_SceneChangeMarkerFlags) {

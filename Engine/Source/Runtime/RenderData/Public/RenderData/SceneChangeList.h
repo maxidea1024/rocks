@@ -196,7 +196,8 @@ inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
         !changes.reflectionCaptureUpdates.IsEmpty() || !changes.decalRemoves.IsEmpty() ||
         !changes.decalAdds.IsEmpty() || !changes.decalUpdates.IsEmpty() ||
         !changes.localFogVolumeRemoves.IsEmpty() || !changes.localFogVolumeAdds.IsEmpty() ||
-        !changes.localFogVolumeUpdates.IsEmpty();
+        !changes.localFogVolumeUpdates.IsEmpty() || !changes.terrainRemoves.IsEmpty() ||
+        !changes.terrainAdds.IsEmpty() || !changes.terrainUpdates.IsEmpty();
     return lists || changes.skyLightChanged || changes.fogChanged || changes.skyAtmosphereChanged ||
            changes.volumetricCloudChanged || !changes.engineDefaultMaterial.IsNull();
 }
