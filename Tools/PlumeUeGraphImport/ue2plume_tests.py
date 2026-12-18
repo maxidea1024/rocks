@@ -1,0 +1,215 @@
+"""Converter tests for ue2plume (Docs/Design/Plume 06.12.20 PU4f3a — PUD117).
+
+Usage: python -I ue2plume_tests.py
+
+Builds small UE graphs as uasset_reader export lists (no UE package needed) and checks the converted source:
+static pins (MapGet output through a reroute, Op all-static and partly static), the Select selector type
+(stored, unreadable stored → Selector pin, mismatch), Binding variables without a binding name, and
+NiagaraNodeOutputTag (properties, input pins in order without AddPin, map pins Source·Dest, literal
+defaults, unknown severity). Exit code 1 when a check fails.
+"""
+
+import base64
+import json
+import struct
+import sys
+import uuid
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ENGINE = HERE.parents[1] / "Engine"
+sys.path.insert(0, str(HERE))
+from ue2plume import NAMESPACE, ZERO_GUID, ConvertError, convert  # noqa: E402
+
+FLOAT = "/Script/Niagara.NiagaraFloat"
+BOOL = "/Script/Niagara.NiagaraBool"
+INT = "/Script/Niagara.NiagaraInt32"
+MAP = "/Script/Niagara.NiagaraParameterMap"
+SOURCE = "NiagaraScriptSource_0"
+SOURCE_OUTER = "Pkg." + SOURCE
+GRAPH_OUTER = SOURCE_OUTER + ".NiagaraGraph_0"
+PATH = "Test/Graph"
+INPUT = "NiagaraNodeInput_0"
+REROUTE = "NiagaraNodeReroute_0"
+
+
+def pin(name, direction, ref, category="Type", links=(), default="", persistent=None):
+    return {"id": f"{name}/{direction}/{persistent or ''}", "name": name, "direction": direction,
+            "type": {"category": category, "object": ref}, "default": default,
+            "links": [{"label": label} for label in links], "persistent": persistent or f"{name}/{direction}"}
+
+
+def node(cls, name, pins, props=None):
+    return {"class": cls, "name": name, "outer": GRAPH_OUTER, "props": props or {}, "pins": pins}
+
+
+def type_ref(ref):
+    return {"ClassStructOrEnum": {"ref": ref}}
+
+
+def map_input():
+    return node("NiagaraNodeInput", INPUT, [pin("InputMap", "out", MAP)],
+                {"Input": {"name": "InputMap", "type": type_ref(MAP)}, "Usage": "ENiagaraInputNodeUsage::Parameter"})
+
+
+def variable(name, mode, binding):
+    return {"class": "NiagaraScriptVariable", "name": f"Variable/{name}", "outer": GRAPH_OUTER,
+            "props": {"Variable": {"name": name, "type": type_ref(FLOAT)}, "DefaultMode": f"ENiagaraDefaultMode::{mode}",
+                      "DefaultBinding": {"Name": binding}}}
+
+
+def run(nodes, extra=()):
+    graph = {"class": "NiagaraGraph", "name": "NiagaraGraph_0", "outer": SOURCE_OUTER,
+             "props": {"Nodes": [{"ref": f"{GRAPH_OUTER}.{item['name']}"} for item in nodes]}}
+    text, _, _ = convert({"engine": ENGINE, "content": None, "ue_exports": [graph, *nodes, *extra], "source": SOURCE,
+                          "path": PATH, "role": "Module", "asset_id": ZERO_GUID, "version_id": ZERO_GUID,
+                          "properties": {}, "header": []})
+    return json.loads("".join(line for line in text.splitlines(True) if not line.startswith("//")))
+
+
+def node_id(name):
+    return str(uuid.uuid5(NAMESPACE, f"{PATH}/{name}"))
+
+
+def find(document, name):
+    return next(item for item in document["graph"]["graphs"][0]["nodes"] if item["id"] == node_id(name))
+
+
+def edges(document):
+    return [(tuple(edge["from"]), tuple(edge["to"])) for edge in document["graph"]["graphs"][0]["edges"]]
+
+
+def raises(nodes, text, extra=()):
+    try:
+        run(nodes, extra)
+    except ConvertError as error:
+        return text in str(error)
+    return False
+
+
+def output_tag(props, extra_pins=()):
+    return node("NiagaraNodeOutputTag", "Tag", [
+        pin("ParameterMap", "in", MAP, links=[f"{INPUT}.InputMap"]),
+        pin("Flag", "in", BOOL, "StaticType", links=[f"{REROUTE}.OutputPin"]),
+        pin("Speed", "in", FLOAT, default="2.5"),
+        *extra_pins,
+        pin("Add", "in", "", "Misc"),
+        pin("ParameterMap", "out", MAP)], props)
+
+
+def tag_graph(props):
+    get = node("NiagaraNodeParameterMapGet", "Get", [
+        pin("Source", "in", MAP, links=[f"{INPUT}.InputMap"]),
+        pin("None", "in", BOOL, "StaticType", default="false", persistent="Default"),
+        pin("Module.Flag", "out", BOOL, "StaticType", persistent="Flag")],
+        {"PinOutputToPinDefaultPersistentId": [["Flag", "Default"]]})
+    reroute = node("NiagaraNodeReroute", REROUTE, [
+        pin("InputPin", "in", BOOL, "StaticType", links=["Get.Module.Flag"]),
+        pin("OutputPin", "out", BOOL, "StaticType")])
+    output = node("NiagaraNodeOutput", "Out", [pin("ParameterMap", "in", MAP, links=["Tag.ParameterMap"])],
+                  {"Outputs": [], "ScriptType": "ENiagaraScriptUsage::Module"})
+    return [map_input(), get, reroute, output_tag(props), output]
+
+
+def test_output_tag():
+    document = run(tag_graph({"bEditorOnly": True, "FailureSeverity": "FNiagaraCompileEventSeverity::Warning"}))
+    tag = find(document, "Tag")
+    value = tag["properties"]["value"]
+    checks = [
+        tag["type"] == "Plume.OutputTag",
+        tag["properties"]["type"] == "PlumeOutputTagNodeProperties",
+        value["editorOnly"] is True,
+        value["emitMessageOnFailure"] is True,
+        value["failureSeverity"] == "Warning",
+        value["inputs"] == [{"name": "Flag", "type": "bool", "isStatic": True},
+                            {"name": "Speed", "type": "float", "isStatic": False}],
+        set(tag["inputDefaults"]) == {"Speed"},
+        tag["inputDefaults"]["Speed"]["value"]["value"] == base64.b64encode(struct.pack("<f", 2.5)).decode("ascii"),
+        ((node_id(INPUT), "Output"), (node_id("Tag"), "Source")) in edges(document),
+        ((node_id("Tag"), "Dest"), (node_id("Out"), "Source")) in edges(document),
+        # static MapGet 출력은 reroute를 지나 static 태그 핀으로 간다(reroute는 간선이 지나간다).
+        ((node_id("Get"), "Module.Flag"), (node_id("Tag"), "Flag")) in edges(document),
+        find(document, "Get")["properties"]["value"]["outputs"] == [
+            {"name": "Module.Flag", "type": "bool", "isStatic": True}],
+    ]
+    # UE 기본값(bEditorOnly 거짓·bEmitMessageOnFailure 참·Display)과 꺼진 메시지.
+    defaults = find(run(tag_graph({})), "Tag")["properties"]["value"]
+    quiet = find(run(tag_graph({"bEmitMessageOnFailure": False})), "Tag")["properties"]["value"]
+    checks += [defaults["editorOnly"] is False, defaults["emitMessageOnFailure"] is True,
+               defaults["failureSeverity"] == "Display", quiet["emitMessageOnFailure"] is False]
+    checks.append(raises(tag_graph({"FailureSeverity": "FNiagaraCompileEventSeverity::Fatal"}),
+                         "unknown failure severity"))
+    return all(checks)
+
+
+def test_output_tag_map_pins():
+    # 맵 입력·출력은 하나씩이어야 한다.
+    nodes = tag_graph({})
+    nodes[3] = output_tag({}, [pin("Second", "in", MAP)])
+    return raises(nodes, "output tag has 2 in map pins")
+
+
+def op_node(b_category):
+    return node("NiagaraNodeOp", "Or", [
+        pin("A", "in", BOOL, "StaticType"), pin("B", "in", BOOL, b_category),
+        pin("Result", "out", BOOL, "StaticType")], {"OpName": "Boolean::LogicOr"})
+
+
+def test_op_static():
+    # 모두 static인 Op는 그대로 옮긴다(Rocks static 접기), 일부만 static이면 ConvertError다.
+    document = run([op_node("StaticType")])
+    converted = find(document, "Or")["properties"]["value"]
+    return converted["op"] == "Boolean::LogicOr" and raises([op_node("Type")], "mixes static and non-static pins")
+
+
+def select_node(stored, selector_pin):
+    pins = [pin("Selector", "in", selector_pin)] if selector_pin else []
+    props = {"NumOptionsPerVariable": 2, "OutputVars": [{"name": "Value", "type": type_ref(FLOAT)}]}
+    if stored is not None:
+        props["SelectorPinType"] = stored
+    return node("NiagaraNodeSelect", "Select", pins + [pin("Value", "out", FLOAT)], props)
+
+
+def selector_type(stored, selector_pin):
+    return find(run([select_node(stored, selector_pin)]), "Select")["properties"]["value"]["selectorType"]
+
+
+def test_select_selector():
+    unreadable = {"raw": "00", "error": "native serialization"}
+    return (selector_type(unreadable, INT) == "int"
+            and selector_type(type_ref(BOOL), BOOL) == "bool"
+            and selector_type(type_ref(INT), None) == "int"
+            and raises([select_node(type_ref(BOOL), INT)], "selector type bool but Selector pin int")
+            and raises([select_node(unreadable, None)], "select without a selector type"))
+
+
+def test_empty_binding():
+    # 빈 binding은 Binding 모드만 적고, 이름 있는 binding은 그대로다.
+    document = run([map_input()], [variable("Particles.Mass", "Binding", ""),
+                                   variable("Particles.RotationalInertia", "Binding", "Particles.Mass")])
+    return document["version"]["variables"] == [
+        {"name": "Particles.Mass", "type": "float", "defaultMode": "Binding"},
+        {"name": "Particles.RotationalInertia", "type": "float", "defaultMode": "Binding",
+         "defaultBinding": "Particles.Mass"}]
+
+
+TESTS = [test_output_tag, test_output_tag_map_pins, test_op_static, test_select_selector, test_empty_binding]
+
+
+def main():
+    failed = 0
+    for test in TESTS:
+        try:
+            passed = test()
+        except Exception as error:  # noqa: BLE001 — 시험 하나의 예외는 그 시험 실패다.
+            print(f"FAIL {test.__name__}: {type(error).__name__}: {error}")
+            failed += 1
+            continue
+        print(("PASS " if passed else "FAIL ") + test.__name__)
+        failed += 0 if passed else 1
+    print(f"{len(TESTS) - failed}/{len(TESTS)} passed")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

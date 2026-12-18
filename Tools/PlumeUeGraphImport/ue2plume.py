@@ -22,6 +22,11 @@ propagated static switch parameters become edges from those Input nodes to the c
 auto-bind Parameter Input becomes a SystemConstant read only when its name is in the Rocks engine
 constant table; other usages keep the UE value. An empty UE default on an unlinked literal pin is the
 zero of the pin type on every node kind.
+
+Rules (06.12.20 PUD117): UE static pin categories (StaticType·StaticEnum) make MapGet outputs and OutputTag
+inputs static; an Op is either all static (Rocks static folding) or a ConvertError. A Select whose stored
+selector type is unreadable takes the Selector pin type (both present must match). A Binding variable without a
+binding name keeps only defaultMode. NiagaraNodeOutputTag becomes Plume.OutputTag. Tests: ue2plume_tests.py.
 """
 import base64
 import json
@@ -94,6 +99,10 @@ DEFERRED_DATA_INTERFACE_DEFAULTS = {
 }
 ROCKS_ENUM_SOURCES = ("Runtime/Plume/Private/PlumeLibraryEnums.cpp", "Runtime/Plume/Private/PlumeEngineConstants.cpp")
 FLOAT_WIDTH = {"float": 1, "vec2": 2, "vec3": 3, "vec4": 4, "color": 4, "quat": 4, "position": 3, "matrix": 16}
+# static 타입 핀 category다(UEdGraphSchema_Niagara PinCategoryStaticType·PinCategoryStaticEnum — 06.12.20 PUD117).
+STATIC_PIN_CATEGORIES = ("StaticType", "StaticEnum")
+# UE FNiagaraCompileEventSeverity 항목 이름 = Rocks PlumeCompileSeverity 이름(Log·Display·Warning·Error).
+COMPILE_SEVERITIES = ("Log", "Display", "Warning", "Error")
 INPUT_USAGE = {"Parameter": "Parameter", "SystemConstant": "SystemConstant",
                "TranslatorConstant": "TranslatorConstant", "Attribute": "Attribute"}
 
@@ -179,6 +188,15 @@ def parse_default(text, type_name, enum_value=None):
 
 def pin_record(name, type_name, is_static=False):
     return {"name": name, "type": type_name, "isStatic": is_static}
+
+
+def is_static_pin(pin):
+    """UE static pin category (StaticType·StaticEnum) → Rocks static type (06.12.20 PUD117 — PinToTypeDefinition)."""
+    return pin["type"]["category"] in STATIC_PIN_CATEGORIES
+
+
+def map_pin(pin):
+    return (pin["type"].get("object") or "").endswith("NiagaraParameterMap")
 
 
 class Callees:
@@ -416,6 +434,11 @@ def convert(spec):
         if added_names and not op_pins[op_name][2]:
             raise ConvertError(f"{name}: {op_name} takes no added inputs")
         added_inputs[name] = []
+        # UE bAllStatic은 Rocks static 접기가 대신한다. 일부만 static인 Op는 막는다(06.12.20 PUD117).
+        statics_seen = {is_static_pin(pin) for pin in export.get("pins") or []
+                        if pin and pin["type"]["category"] != "Misc" and pin["name"] != "Add"}
+        if len(statics_seen) > 1:
+            raise ConvertError(f"{name}: {op_name} mixes static and non-static pins")
         for direction, rocks_pins in (("in", op_pins[op_name][0]), ("out", op_pins[op_name][1])):
             rocks_names = [pin[0] for pin in rocks_pins]
             ue_pins = [pin for pin in export.get("pins") or []
@@ -676,6 +699,13 @@ def convert(spec):
             for pin in real_pins(export, "in"):
                 if pin_type(pin) == "parameterMap":
                     alias[(name, "in", pin["name"])] = "Source"
+        if export["class"] == "NiagaraNodeOutputTag":
+            # 맵 핀은 Source·Dest다(Rocks OutputTag 고정 핀 — 06.12.20 PUD117).
+            for direction, key in (("in", "Source"), ("out", "Dest")):
+                maps = [pin for pin in real_pins(export, direction) if map_pin(pin)]
+                if len(maps) != 1:
+                    raise ConvertError(f"{name}: output tag has {len(maps)} {direction} map pins")
+                alias[(name, direction, maps[0]["name"])] = key
         if export["class"] != "NiagaraNodeFunctionCall":
             continue
         props = export["props"]
@@ -838,7 +868,17 @@ def convert(spec):
             add(name, "Plume.If", "PlumePinListProperties", {"outputs": var_outputs(props)}, export, defaults or None)
             wire_inputs(name, export)
         elif cls == "NiagaraNodeSelect":
-            selector = rocks_type(props["SelectorPinType"]["ClassStructOrEnum"]["ref"])
+            # SelectorPinType을 읽지 못한 노드(네이티브 직렬화 — reader error 칸)는 Selector 핀 타입이다.
+            # 둘 다 있으면 같아야 한다(06.12.20 PUD117).
+            selector_pins = [pin for pin in real_pins(export, "in") if pin["name"] == "Selector"]
+            pin_selector = pin_type(selector_pins[0]) if selector_pins else ""
+            stored = props.get("SelectorPinType") or {}
+            stored_ref = ((stored.get("ClassStructOrEnum") or {}).get("ref") or "") if "error" not in stored else ""
+            selector = rocks_type(stored_ref) if stored_ref else pin_selector
+            if not selector:
+                raise ConvertError(f"{name}: select without a selector type")
+            if pin_selector and selector != pin_selector:
+                raise ConvertError(f"{name}: selector type {selector} but Selector pin {pin_selector}")
             defaults, _ = literal_defaults(export, typed=False)
             add(name, "Plume.Select", "PlumeSelectNodeProperties", {
                 "selectorType": selector, "caseCount": int(props.get("NumOptionsPerVariable", 2)),
@@ -872,7 +912,7 @@ def convert(spec):
             used = set()
             for out in real_pins(export, "out"):
                 type_name = pin_type(out)
-                outputs.append(pin_record(out["name"], type_name))
+                outputs.append(pin_record(out["name"], type_name, is_static_pin(out)))
                 default_pin = by_persistent.get(pairs.get(out["persistent"], ""))
                 if default_pin is None or default_pin["id"] in used:
                     raise ConvertError(f"{name}: output {out['name']!r} has no default pin of its own")
@@ -905,6 +945,26 @@ def convert(spec):
             add(name, "Plume.MapSet", "PlumePinListProperties", {
                 "inputs": [pin_record(pin["name"], pin_type(pin)) for pin in values], "outputs": []}, export,
                 defaults or None)
+            wire_inputs(name, export)
+        elif cls == "NiagaraNodeOutputTag":
+            # 컴파일 태그 노드(06.12.20 PUD117·PUD118): 맵 밖 입력 핀을 차례대로 inputs로 옮긴다(AddPin 제외).
+            values = [pin for pin in real_pins(export, "in") if not map_pin(pin)]
+            defaults = {}
+            for pin in values:
+                if linked(pin):
+                    continue
+                type_name = pin_type(pin)
+                raw = pin_default(pin, type_name)
+                defaults[pin["name"]] = raw if raw is not None else zero_bytes(type_name)
+            severity = props.get("FailureSeverity", "FNiagaraCompileEventSeverity::Display").split("::")[-1]
+            if severity not in COMPILE_SEVERITIES:
+                raise ConvertError(f"{name}: unknown failure severity {severity!r}")
+            add(name, "Plume.OutputTag", "PlumeOutputTagNodeProperties", {
+                "editorOnly": bool(props.get("bEditorOnly", False)),
+                "emitMessageOnFailure": bool(props.get("bEmitMessageOnFailure", True)),
+                "failureSeverity": severity,
+                "inputs": [pin_record(pin["name"], pin_type(pin), is_static_pin(pin)) for pin in values]},
+                export, defaults or None)
             wire_inputs(name, export)
         elif cls == "NiagaraNodeFunctionCall" and plans[name].get("port"):
             # 데이터 포트 함수 호출(PU8 전에는 컴파일러가 UnsupportedFeature — 06.12.17 Mesh 분기 전례).
@@ -1006,10 +1066,10 @@ def convert(spec):
         item = {"name": variable["name"], "type": rocks_type(variable["type"]["ClassStructOrEnum"]["ref"]),
                 "defaultMode": mode}
         if mode == "Binding":
+            # 빈 binding은 Binding 모드만 적는다(컴파일러가 Value로 읽는다 — UE DefaultBinding.IsValid, PUD117).
             binding = (props.get("DefaultBinding") or {}).get("Name", "")
-            if not binding:
-                raise ConvertError(f"variable {variable['name']!r} is Binding without a binding name")
-            item["defaultBinding"] = binding
+            if binding:
+                item["defaultBinding"] = binding
         variables.append(item)
 
     graph_id = str(uuid.uuid5(NAMESPACE, prefix + "graph"))

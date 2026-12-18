@@ -1,9 +1,11 @@
 #include <AssetCooker/CookTargets.h>
 #include <AssetCooker/CookProcessor.h>
+#include <AssetDatabase/LocalizedAssetPath.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/Algorithms.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
+#include <Localization/CultureTag.h>
 #include <Object/TypeRegistry.h>
 
 namespace rocks {
@@ -17,6 +19,23 @@ constexpr StringView EngineEditorContentDirectoryKey = "engine/editor";
 
 bool AssetIdLess(AssetId left, AssetId right) noexcept {
     return GuidLess(left.value, right.value);
+}
+
+// 언어별 에셋 판을 찾는 마운트 폴더다(Docs/Design/Localization 6.5절 "LZ5d2b 구현 규칙").
+constexpr StringView LocalizedCookFolders[] = {"/Game/Localized", "/Engine/Localized"};
+
+// 원본 하나와 그 판 하나다(원본 AssetId·판 AssetId 순으로 정렬해 원본마다 찾는다).
+struct LocalizedCookLink {
+    AssetId source{};
+    const AssetIndexEntry* variant = nullptr;
+};
+
+bool LocalizedCookLinkLess(const LocalizedCookLink& left, const LocalizedCookLink& right) noexcept {
+    if (!(left.source == right.source)) {
+        return AssetIdLess(left.source, right.source);
+    }
+
+    return AssetIdLess(left.variant->id, right.variant->id);
 }
 
 bool IsCookBundleTag(const PackageTag& tag) noexcept {
@@ -140,7 +159,8 @@ public:
         : allocator_(allocator), request_(request), out_(out),
           source_(request.mode == CookTargetMode::EditorSource), never_(allocator),
           primary_(allocator), primaryList_(allocator), visited_(allocator), excluded_(allocator),
-          queue_(allocator), reversed_(allocator), reverseQueue_(allocator) {
+          queue_(allocator), reversed_(allocator), reverseQueue_(allocator), cultures_(allocator),
+          localizedNever_(allocator), links_(allocator) {
     }
 
     Result<void> Run() noexcept {
@@ -171,6 +191,11 @@ public:
             }
 
             return Finish();
+        }
+
+        // 언어별 에셋 판을 먼저 가른다(뿌리·폐포가 쓰지 않을 판을 제외 대상으로 안다).
+        if (auto scanned = ScanLocalizedVariants(); !scanned) {
+            return scanned;
         }
 
         // 엔진 필수 에셋은 전체·부분 쿠킹 모두 먼저 뿌리다(10.4절 결정 2 — 부분 쿠킹에서도 기존
@@ -250,9 +275,12 @@ private:
     // UnsupportedVersion 오류를 낸다). 그 밖의 조회 오류는 함수 오류로 남긴다.
     // 원천 모드는 EditorOnly 클래스만 본다(에디터 프로세스는 neverCook·에디터 콘텐츠를 쓴다
     // — 22.4절 3).
+    // 게임 쿠킹은 쓰지 않을 언어별 에셋 판(지정 밖 언어·경로 오류·원본 오류 —
+    // ScanLocalizedVariants)도 제외 대상이다.
     bool IsNever(const AssetIndexEntry& entry) noexcept {
-        if (!source_ && (IsEngineEditorContentKey(entry.key.View()) ||
-                         AnyMatches(never_.View(), entry.key.View()))) {
+        if (!source_ &&
+            (IsEngineEditorContentKey(entry.key.View()) ||
+             AnyMatches(never_.View(), entry.key.View()) || localizedNever_.Contains(entry.id))) {
             return true;
         }
 
@@ -263,6 +291,190 @@ private:
         }
 
         return editorOnly.Value();
+    }
+
+    // 마운트마다 `/<마운트>/Localized` 아래 항목을 가른다(Localization 6.5절 "LZ5d2b 구현 규칙").
+    // 이미 제외 대상인 항목은 건너뛴다. 경로·언어 폴더 오류는 오류 InvalidPath, 쿠킹하는 언어
+    // 폴더가 아닌 판과 원본이 경로 규칙(neverCook·에디터 콘텐츠)으로 빠지는 판은 진단 없이 제외
+    // 대상, 원본 없음 InvalidPath·같은 경로 원본 DuplicatePath·타입 다름 TypeMismatch·판 자신이
+    // 같은 id DuplicateAssetId(모두 오류 진단과 영어 Log Error 한 줄 — 그 판은 제외 대상)이고,
+    // 나머지는 원본 → 판 목록이다. 같은 id 판은 id를 함께 쓰는 다른 항목을 가리지 않도록 제외
+    // 집합에 넣지 않는다. 오류: 지정 언어 읽기·폴더 고르기의 오류(설정은 ReadCookSettings가
+    // 검증했다), 색인 조회 오류, 할당 실패.
+    Result<void> ScanLocalizedVariants() noexcept {
+        for (const String& culture : request_.settings->cultures) {
+            auto tag = CultureTag::Parse(culture.View());
+            if (!tag) {
+                return Result<void>::Failure(tag.Error() == ErrorCode::OutOfMemory
+                                                 ? tag.Error()
+                                                 : ErrorCode::InvalidArgument);
+            }
+
+            if (auto pushed = cultures_.TryPushBack(tag.Value()); !pushed) {
+                return pushed;
+            }
+        }
+
+        for (StringView folder : LocalizedCookFolders) {
+            Array<const AssetIndexEntry*> entries(allocator_);
+            if (auto listed = request_.index->ListUnder(folder, true, entries); !listed) {
+                return listed;
+            }
+
+            for (const AssetIndexEntry* entry : entries) {
+                if (IsNever(*entry)) {
+                    continue;
+                }
+
+                if (auto judged = JudgeLocalizedVariant(*entry); !judged) {
+                    return judged;
+                }
+            }
+        }
+
+        algo::Sort(links_.View(), LocalizedCookLinkLess);
+        return error_ != ErrorCode::None ? Result<void>::Failure(error_) : Result<void>::Success();
+    }
+
+    // 판 하나를 가른다(ScanLocalizedVariants 주석).
+    Result<void> JudgeLocalizedVariant(const AssetIndexEntry& entry) noexcept {
+        auto path = ParseLogicalPath(allocator_, entry.path.View(), nullptr);
+        if (!path) {
+            return Result<void>::Failure(path.Error());
+        }
+
+        const LocalizedAssetPathParts parts = SplitLocalizedAssetPath(path.Value());
+        if (parts.kind != LocalizedAssetPathKind::Variant) {
+            RejectVariant(entry, AssetDiagnosticCode::InvalidPath, {},
+                          parts.kind == LocalizedAssetPathKind::Nested
+                              ? StringView("is a localized version of a localized version")
+                              : StringView("is not inside a culture folder"));
+            return Result<void>::Success();
+        }
+
+        const LocalizedCultureFolder verdict = CheckLocalizedAssetCulture(parts.culture);
+        if (verdict != LocalizedCultureFolder::Valid) {
+            Log::Error(LogCookTargets,
+                       "Localized asset {Path} ({Id}) has an invalid culture folder '{Culture}' "
+                       "({Verdict})",
+                       entry.path.View(), entry.id, parts.culture,
+                       LocalizedCultureFolderName(verdict));
+            Diagnose(AssetDiagnosticCode::InvalidPath, false, entry.id, {});
+            ExcludeVariant(entry);
+            return Result<void>::Success();
+        }
+
+        auto staged = IsStagedCulture(parts.culture);
+        if (!staged) {
+            return Result<void>::Failure(staged.Error());
+        }
+
+        if (!staged.Value()) {
+            ExcludeVariant(entry);
+            return Result<void>::Success();
+        }
+
+        auto sourcePath = LocalizedAssetSourcePath(allocator_, path.Value());
+        if (!sourcePath) {
+            return Result<void>::Failure(sourcePath.Error());
+        }
+
+        // FindByPath의 오류는 NotFound·AlreadyExists뿐이다.
+        auto source = request_.index->FindByPath(sourcePath.Value());
+        if (!source) {
+            const bool duplicate = source.Error() == ErrorCode::AlreadyExists;
+            RejectVariant(entry,
+                          duplicate ? AssetDiagnosticCode::DuplicatePath
+                                    : AssetDiagnosticCode::InvalidPath,
+                          {},
+                          duplicate ? StringView("has several source package files")
+                                    : StringView("has no source asset"));
+            return Result<void>::Success();
+        }
+
+        // 원본이 경로 규칙으로 빠지면 판도 쓰이지 않는다(판 경로는 원본의 neverCook·
+        // `/Engine/Editor/` 규칙에 걸리지 않으므로 여기서 가린다). 원본의 EditorOnly 타입은 같은
+        // 타입인 판 자신이 이미 제외 대상이다.
+        const AssetIndexEntry& original = *source.Value();
+        if (IsEngineEditorContentKey(original.key.View()) ||
+            AnyMatches(never_.View(), original.key.View())) {
+            ExcludeVariant(entry);
+            return Result<void>::Success();
+        }
+
+        if (original.type != entry.type) {
+            RejectVariant(entry, AssetDiagnosticCode::TypeMismatch, original.id,
+                          StringView("has a different asset type from its source"));
+            return Result<void>::Success();
+        }
+
+        if (entry.duplicateId) {
+            RejectVariant(entry, AssetDiagnosticCode::DuplicateAssetId, original.id,
+                          StringView("shares its asset id with another package file"));
+            return Result<void>::Success();
+        }
+
+        // 같은 id 원본은 그 id로 닿을 때 진단된다(짝은 짓지 않는다).
+        if (original.duplicateId) {
+            return Result<void>::Success();
+        }
+
+        return links_.TryPushBack(LocalizedCookLink{original.id, &entry});
+    }
+
+    // 쓰지 않을 판이다: 오류 진단·영어 Log Error 한 줄을 남기고 제외 대상으로 둔다.
+    void RejectVariant(const AssetIndexEntry& entry, AssetDiagnosticCode code, AssetId related,
+                       StringView reason) noexcept {
+        Diagnose(code, false, entry.id, related);
+        Log::Error(LogCookTargets, "Localized asset {Path} ({Id}) {Reason}", entry.path.View(),
+                   entry.id, reason);
+        ExcludeVariant(entry);
+    }
+
+    // 판을 제외 대상으로 둔다. 같은 id 판은 id를 함께 쓰는 다른 항목을 가리지 않도록 넣지 않는다
+    // (그 id로 닿으면 Follow·AddExisting이 같은 id를 진단한다).
+    void ExcludeVariant(const AssetIndexEntry& entry) noexcept {
+        if (entry.duplicateId) {
+            return;
+        }
+
+        auto added = localizedNever_.Add(entry.id);
+        Keep(added ? Result<void>::Success() : Result<void>::Failure(added.Error()));
+    }
+
+    // 판 언어 폴더를 지정 언어 하나라도 실행 중에 고를 수 있는지다(SelectCultureFolders — LZ5d3과
+    // 같은 판정). folder는 Valid 판정을 지난 이름이다. 오류: 태그 읽기·폴더 고르기의 오류.
+    Result<bool> IsStagedCulture(StringView folder) const noexcept {
+        auto tag = CultureTag::Parse(folder);
+        if (!tag) {
+            return Result<bool>::Failure(tag.Error());
+        }
+
+        const CultureTag folders[] = {tag.Value()};
+        for (const CultureTag& culture : cultures_) {
+            auto selected = SelectCultureFolders(culture, folders);
+            if (!selected) {
+                return Result<bool>::Failure(selected.Error());
+            }
+
+            if (selected.Value().count != 0) {
+                return Result<bool>::Success(true);
+            }
+        }
+
+        return Result<bool>::Success(false);
+    }
+
+    // 원본 id의 판들을 대상으로 넣는다(UE FRequestCluster::GetLocalizationReferences — 판의 의존도
+    // 폐포가 따라간다). 에디터 원천은 판을 넣지 않는다(LZ5d5).
+    void EnqueueLocalizedVariants(AssetId source) noexcept {
+        usize at = algo::LowerBound(links_.View(), source,
+                                    [](const LocalizedCookLink& link, AssetId key) noexcept {
+                                        return AssetIdLess(link.source, key);
+                                    });
+        for (; at < links_.Size() && links_[at].source == source; ++at) {
+            Enqueue(*links_[at].variant);
+        }
     }
 
     // PrimaryAsset 규칙에 맞는 항목을 모은다(전체·부분 모두 — PrimaryAsset 표시에 쓴다).
@@ -399,7 +611,7 @@ private:
             Diagnose(AssetDiagnosticCode::NeverCookReferenced, false, entry.id, {}, setting);
             Log::Error(LogCookTargets,
                        "Engine required asset {Path} ({Id}) is excluded by neverCook, an "
-                       "editor-only class, or /Engine/Editor",
+                       "editor-only class, /Engine/Editor, or the localized version rules",
                        required.path.View(), entry.id);
             return Result<void>::Success();
         }
@@ -434,7 +646,11 @@ private:
             if (entry->duplicateId) {
                 Diagnose(AssetDiagnosticCode::DuplicateAssetId, false, entry->id, {}, setting);
             } else if (IsNever(*entry)) {
-                if (editorItem || !IsEngineEditorContentKey(entry->key.View())) {
+                // 디렉터리가 품은 쓰지 않을 언어별 에셋 판도 진단 없이 뺀다(지정 밖 언어 — 오류
+                // 판은 ScanLocalizedVariants가 이미 진단했다).
+                const bool quietVariant =
+                    matcher.kind == CookPathKind::Directory && localizedNever_.Contains(entry->id);
+                if ((editorItem || !IsEngineEditorContentKey(entry->key.View())) && !quietVariant) {
                     // 명시한 에셋이 NeverCook이다 — NeverCook이 이긴다(UE와 같다).
                     Diagnose(AssetDiagnosticCode::NeverCookReferenced, true, entry->id, {},
                              setting);
@@ -669,6 +885,10 @@ private:
                 }
             }
         }
+
+        if (!source_) {
+            EnqueueLocalizedVariants(id);
+        }
     }
 
     // entry를 Build로 의존하는 에셋도 다시 쿠킹한다(원본을 고치면 그것을 묶는 에셋도 — 10절). 제외
@@ -796,6 +1016,12 @@ private:
     // 역방향 Build를 넓힐 에셋이다(인자 뿌리와 역방향으로 더한 에셋).
     AssetIdSet reversed_;
     Array<const AssetIndexEntry*> reverseQueue_;
+    // 쿠킹할 언어(CookSettings::cultures를 읽은 태그)다.
+    Array<CultureTag> cultures_;
+    // 쓰지 않을 언어별 에셋 판이다(지정 밖 언어·경로 오류·원본 오류 — 제외 대상).
+    AssetIdSet localizedNever_;
+    // 원본 → 판(LocalizedCookLinkLess 순)이다.
+    Array<LocalizedCookLink> links_;
     ErrorCode error_ = ErrorCode::None;
 };
 

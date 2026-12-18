@@ -69,13 +69,14 @@ PlumeScriptTranslator::PlumeScriptTranslator(const PlumeScriptCompileRequest& re
       instance_(TranslatorStageContext(request.role) != PlumeScriptContext::Particle),
       calledNames_(allocator), loweredEmitters_(allocator), messages_(allocator),
       uniforms_(allocator), uniformValues_(allocator), written_(allocator), read_(allocator),
-      missing_(allocator), storedBytes_(allocator), attributes_(allocator), frames_(allocator),
-      nodes_(allocator), outputs_(allocator), values_(allocator), components_(allocator),
-      entries_(allocator), implicit_(allocator), moduleAliased_(allocator),
-      defaultSites_(allocator), ignoredDefaults_(allocator), stack_(allocator),
-      codeVariables_(allocator), codeMapWrites_(allocator), codeWork_(allocator),
-      codeValues_(allocator), codePinNames_(allocator), history_(allocator), walked_(allocator),
-      walkTouches_(allocator) {
+      missing_(allocator), storedBytes_(allocator), chainWritten_(allocator),
+      compileTags_(allocator), compileTagsEditorOnly_(allocator), spawnTouched_(allocator),
+      spawnDeferred_(allocator), attributes_(allocator), frames_(allocator), nodes_(allocator),
+      outputs_(allocator), values_(allocator), components_(allocator), entries_(allocator),
+      implicit_(allocator), moduleAliased_(allocator), defaultSites_(allocator),
+      ignoredDefaults_(allocator), stack_(allocator), codeVariables_(allocator),
+      codeMapWrites_(allocator), codeWork_(allocator), codeValues_(allocator),
+      codePinNames_(allocator), history_(allocator), walked_(allocator), walkTouches_(allocator) {
     NamePool& names = request.registry.Names();
     sourcePin_ = TranslatorFindName(names, PlumeSourcePinName);
     destPin_ = TranslatorFindName(names, PlumeDestPinName);
@@ -215,8 +216,16 @@ void PlumeScriptTranslator::Report(PlumeCompileMessageCode code, Guid node, Name
 void PlumeScriptTranslator::ReportAt(PlumeCompileMessageCode code, Guid node, Name pin,
                                      StringView subject, uint32 line, uint32 column,
                                      Guid emitter) noexcept {
+    ReportSeverityAt(code, PlumeCompileMessageSeverity(code), node, pin, subject, line, column,
+                     emitter);
+}
+
+void PlumeScriptTranslator::ReportSeverityAt(PlumeCompileMessageCode code,
+                                             PlumeCompileSeverity severity, Guid node, Name pin,
+                                             StringView subject, uint32 line, uint32 column,
+                                             Guid emitter) noexcept {
     PlumeCompileMessage message(allocator_);
-    message.severity = PlumeCompileMessageSeverity(code);
+    message.severity = severity;
     message.code = code;
     message.node = node;
     message.pin = pin;

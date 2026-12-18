@@ -675,6 +675,16 @@ PlumeIrType PlumeIrBuilder::TypeOf(PlumeIrValue value) const noexcept {
     return script_.instructions_[value.index].type;
 }
 
+bool PlumeIrBuilder::ConstantBits(PlumeIrValue value, uint32& bits) const noexcept {
+    if (!value.IsValid() || value.index >= script_.instructions_.Size() ||
+        script_.instructions_[value.index].kind != PlumeIrKind::Constant) {
+        return false;
+    }
+
+    bits = script_.instructions_[value.index].immediate;
+    return true;
+}
+
 Result<PlumeIrScript> PlumeIrBuilder::Finish() noexcept {
     if (error_ == ErrorCode::None && statDepth_ != 0) {
         Fail(ErrorCode::InvalidArgument, "stat scope is not closed");

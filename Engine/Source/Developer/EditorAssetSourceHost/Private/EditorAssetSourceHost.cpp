@@ -110,6 +110,8 @@ StringView HostConfigFieldName(CookConfigField field) noexcept {
         return "renderPaths";
     case CookConfigField::PreviewGraphicsBackends:
         return "previewGraphicsBackends";
+    case CookConfigField::Cultures:
+        return "cultures";
     }
 
     return "unknown";

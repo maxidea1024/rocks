@@ -483,6 +483,7 @@ config::ConfigContext* ScriptSession::LinkSettings() const noexcept {
 }
 
 void ScriptSession::SetWorldCallbacks(World* world) noexcept {
+    entryWorld_ = world;
     if (world == nullptr) {
         runtime_->SetEntryBoundary(nullptr, nullptr, nullptr);
         runtime_->Host().SetPendingDestroyQuery(nullptr, nullptr);
@@ -525,7 +526,7 @@ void ScriptSession::SetWorldCallbacks(World* world) noexcept {
 
     // 스크립트 진입 안 파괴·활성 전환은 스크립트 단계 끝에 적용되고, 적용된 파괴 대기는 스크립트가
     // null로 읽는다(EI3b2 D2·D4 — EngineRuntime 7.4절 ERD104).
-    runtime_->SetEntryBoundary(&OnEntryBegin, &OnEntryEnd, world);
+    runtime_->SetEntryBoundary(&OnEntryBegin, &OnEntryEnd, this);
     runtime_->Host().SetPendingDestroyQuery(&QueryPendingDestroy, world);
     runtime_->Host().SetLifetimeBundleQuery(&QueryOwningActor, world);
 }
@@ -810,11 +811,22 @@ void ScriptSession::OnRevision(void* user, ObjectHandle handle,
 }
 
 void ScriptSession::OnEntryBegin(void* user) noexcept {
-    static_cast<World*>(user)->BeginScriptEntry();
+    ScriptSession& session = *static_cast<ScriptSession*>(user);
+    if (session.entryWorld_ != nullptr) {
+        session.entryWorld_->BeginScriptEntry();
+    }
 }
 
 void ScriptSession::OnEntryEnd(void* user) noexcept {
-    static_cast<World*>(user)->EndScriptEntry();
+    ScriptSession& session = *static_cast<ScriptSession*>(user);
+    if (session.entryWorld_ != nullptr) {
+        session.entryWorld_->EndScriptEntry();
+    }
+
+    // World 지연 변경 뒤 미룬 스크립트 객체 파괴다(so-D5 — 진입 표지는 이미 내려갔다).
+    if (session.entryEndWork_ != nullptr) {
+        session.entryEndWork_(session.entryEndContext_);
+    }
 }
 
 bool ScriptSession::QueryPendingDestroy(void* user, ObjectHandle object) noexcept {
