@@ -370,6 +370,10 @@ struct alignas(16) VolumetricCloudConstants {
     // 대기를 주 pass에 그림 1·0, 0, 0)이다. 켜면 추적 AP·추적 안 안개 칸이 0이고 AP pass가 y를
     // 읽는다.
     shader::ShaderFloat4 cloudHighQuality;
+    // 추적 출력(44.5g절 VC8b — UE bBlendCloudColor): (직접 배치 섞기 1·0, 0, 0, 0)이다. 1이면 추적
+    // CS가 쓰기 대상(장면 색)을 읽어 rgb = 현재 × 투과율 + 구름을 쓰고 알파는 그대로 둔다. PS는
+    // 고정 섞기라 읽지 않는다.
+    shader::ShaderFloat4 cloudTraceOutput;
 };
 
 // 볼륨 구름 그림자 맵 상수 slot `VolumetricCloudShadow`다(Renderer 44.5d절 VC4 — view·광원마다

@@ -215,7 +215,10 @@ enum class VolumetricCloudSceneMode : rocks::uint8 {
     NoCloudWater,
     // 장면 CL 추적 CS(44.5g절 VC8a): 구름 run에 CVar render.volumetric_cloud.disable_compute를 켠
     // run이다(PS 추적 — 구름 run은 형식이 지원하면 CS다).
-    CloudPixelShader
+    CloudPixelShader,
+    // 장면 CL 직접 배치 CS(44.5g절 VC8b): 직교 run(CloudOrtho — 형식이 지원하면 장면 색에 섞는 CS)에
+    // CVar render.volumetric_cloud.disable_compute를 켠 run이다(PS 고정 섞기).
+    CloudOrthoPixelShader
 };
 
 // 장면 CL MSAA run의 요청 표본 수다(44.5f절 VC6g).
@@ -790,6 +793,13 @@ void CheckVolumetricCloudComputeScene(
     const VolumetricCloudSceneReadback& pixelRun,
     const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount],
     VolumetricCloudSceneCheck check) noexcept;
+
+// 장면 CL 직교 PS 강제 run(44.5g절 VC8b — CloudOrthoPixelShader)을 직교 run(CS 직접 배치)과
+// 대조한다. 장면 색 rgb가 같다(텍셀마다 상대 1%·절대 1e-3 × 노출, 어긋남 1% 이하). 알파는 UE처럼
+// 갈래마다 다르다(CS는 그대로, PS는 × 투과율)라 보지 않는다.
+void CheckVolumetricCloudOrthoComputeScene(const VolumetricCloudSceneReadback& pixelRun,
+                                           const VolumetricCloudSceneReadback& ortho,
+                                           VolumetricCloudSceneCheck check) noexcept;
 
 // 장면 CL 늦은 안개의 반투명 위 구름 run(44.5f절 VC6h3 — CloudOnTranslucentFogLate)을 안개 늦게
 // run(late — CloudFogLate)과 대조한다: 추적·재구성·장면 색이 byte 같고, 반투명이 묶은 색이 재구성

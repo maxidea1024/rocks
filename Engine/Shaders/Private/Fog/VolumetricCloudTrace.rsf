@@ -627,6 +627,13 @@ void VolumetricCloudTraceCompute(uint3 dispatchThread : SV_DispatchThreadID) {
     float4 color;
     float2 depth;
     VolumetricCloudTraceEvaluate(float4(float2(dispatchThread.xy) + 0.5, 0.0, 1.0), color, depth);
+    // 직접 배치(44.5g절 VC8b — UE bBlendCloudColor)는 장면 색을 읽어 섞고 알파는 그대로 둔다(UE MainCS
+    // "No alpha holdout supported with blending").
+    if (cloudTraceOutput.x > 0.0) {
+        const float4 current = VolumetricCloudTraceColorOutput[dispatchThread.xy];
+        color = float4(current.rgb * color.a + color.rgb, current.a);
+    }
+
     VolumetricCloudTraceColorOutput[dispatchThread.xy] = color;
     VolumetricCloudTraceDepthOutput[dispatchThread.xy] = depth;
 }

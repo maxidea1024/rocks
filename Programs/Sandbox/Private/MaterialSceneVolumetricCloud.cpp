@@ -856,7 +856,8 @@ rocks::Vec3d VolumetricCloudSceneCamera(VolumetricCloudSceneMode mode) noexcept 
 
 bool VolumetricCloudSceneOrtho(VolumetricCloudSceneMode mode) noexcept {
     return mode == VolumetricCloudSceneMode::CloudOrtho ||
-           mode == VolumetricCloudSceneMode::CloudOrthoMsaa;
+           mode == VolumetricCloudSceneMode::CloudOrthoMsaa ||
+           mode == VolumetricCloudSceneMode::CloudOrthoPixelShader;
 }
 
 rocks::uint32 VolumetricCloudSceneSampleCount(VolumetricCloudSceneMode mode) noexcept {

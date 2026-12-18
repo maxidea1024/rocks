@@ -440,6 +440,28 @@ uint32 RoundUpToPowerOfTwo(uint32 value) noexcept {
     return result;
 }
 
+// view 장면 색의 용도다(23.5절 RB5). 볼륨 구름 직접 배치 CS가 장면 색을 읽고 섞으면(44.5g절 VC8b —
+// VolumetricCloudSceneColorStorage) Storage를 더한다.
+graphics::TextureUsage SceneColorUsageFor(graphics::Device& device, const RenderViewResult& view,
+                                          uint32 sampleCount) noexcept {
+    if (!view.volumetricCloud) {
+        return graphics::TextureUsage::RenderTarget;
+    }
+
+    const bool direct =
+        view.reflectionCapture || view.view.projection == ViewProjection::Orthographic;
+    const bool highQuality = VolumetricCloudUsesHighQualityAerialPerspective(
+        view.volumetricCloudSettings, view.skyAtmosphere, view.reflectionCapture);
+    const bool colorStorage = graphics::HasPixelFormatCaps(
+        device.GetPixelFormatCaps(RendererSceneColorFormat),
+        graphics::PixelFormatCaps::StorageRead | graphics::PixelFormatCaps::StorageWrite);
+    return VolumetricCloudSceneColorStorage(direct && !highQuality, sampleCount,
+                                            view.volumetricCloudSettings.disableCompute,
+                                            colorStorage)
+               ? graphics::TextureUsage::RenderTarget | graphics::TextureUsage::Storage
+               : graphics::TextureUsage::RenderTarget;
+}
+
 // 빌린 장치 자원 handle의 retire sink다(21.13절 — 내장 팩 텍스처는 팩 주인이 retire한다).
 class BorrowedResourceSink final : public RenderRetireSink {
 public:
@@ -7743,7 +7765,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             colorDesc.width = depthDesc.width;
             colorDesc.height = depthDesc.height;
             colorDesc.format = RendererSceneColorFormat;
-            colorDesc.usage = graphics::TextureUsage::RenderTarget;
+            colorDesc.usage = SceneColorUsageFor(device, view, viewSamples);
             colorDesc.sampleCount = viewSamples;
             auto sceneColor =
                 graph.CreateTexture(colorDesc, viewSamples > 1 ? "SceneColorMsaa" : "SceneColor");
@@ -7948,7 +7970,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             colorDesc.width = depthDesc.width;
             colorDesc.height = depthDesc.height;
             colorDesc.format = RendererSceneColorFormat;
-            colorDesc.usage = graphics::TextureUsage::RenderTarget;
+            colorDesc.usage = SceneColorUsageFor(device, view, viewSamples);
             colorDesc.sampleCount = viewSamples;
             auto sceneColor =
                 graph.CreateTexture(colorDesc, viewSamples > 1 ? "SceneColorMsaa" : "SceneColor");
@@ -9554,6 +9576,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     return Result<void>::Failure(cloudBlock.Error());
                 }
 
+                // 추적이 장면 색에 바로 섞는가(44.5g절 VC8b — CS 섞기 표지)다.
+                ApplyVolumetricCloudTraceOutput(cloudConstants,
+                                                cloudDirect && !cloudHighQuality);
                 if (auto set = cloudBlock.Value()->SetStruct(cloudConstants); !set) {
                     return set;
                 }
@@ -9638,6 +9663,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 if (cloudDirect && !cloudHighQuality) {
                     traceInputs.directSceneColor = output.sceneColor;
                     traceInputs.sampleCount = viewSamples;
+                    // 장면 색을 Storage로 만들었으면 CS가 섞는다(44.5g절 VC8b).
+                    traceInputs.directSceneColorStorage =
+                        SceneColorUsageFor(device, view, viewSamples) !=
+                        graphics::TextureUsage::RenderTarget;
                 }
 
                 traceInputs.distantSkyLightLut = cloudDistantLight;

@@ -175,6 +175,9 @@ struct VolumetricCloudTraceInputs {
     // CS 추적을 끄는가다(44.5g절 VC8a — VolumetricCloudSettings::disableCompute). 끄지 않아도 CS는
     // VolumetricCloudTraceUsesCompute가 참일 때만이다.
     bool disableCompute = false;
+    // 직접 배치 장면 색이 Storage 용도인가다(44.5g절 VC8b — VolumetricCloudSceneColorStorage가 참일
+    // 때 장면 색을 만든 쪽이 더한다). 아니면 직접 배치는 PS다.
+    bool directSceneColorStorage = false;
 };
 
 // 재구성 pass 입력이다(44.5c절 VC3): 이번 추적 결과 둘, 직전 재구성 결과 둘(history가 없으면 null —

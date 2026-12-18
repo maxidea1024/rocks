@@ -1211,7 +1211,7 @@ TEST(Renderer_VolumetricCloudFogsCloudOnTranslucent) {
 // 하나라도 빠지면 PS다. CVar 기본값은 CS를 막지 않는다.
 TEST(VolumetricCloud_TraceUsesCompute) {
     CHECK(!render::VolumetricCloudSettings{}.disableCompute);
-    const render::VolumetricCloudComputeSupport all{false, true, true, true, false};
+    const render::VolumetricCloudComputeSupport all{false, true, true, true, false, true};
     CHECK(render::VolumetricCloudTraceUsesCompute(all));
     render::VolumetricCloudComputeSupport support = all;
     support.disableCompute = true;
@@ -1226,8 +1226,26 @@ TEST(VolumetricCloud_TraceUsesCompute) {
     support.computeShader = false;
     CHECK(!render::VolumetricCloudTraceUsesCompute(support));
     support = all;
-    support.direct = true;
+    support.multisample = true;
     CHECK(!render::VolumetricCloudTraceUsesCompute(support));
+    support = all;
+    support.targetStorage = false;
+    CHECK(!render::VolumetricCloudTraceUsesCompute(support));
+
+    // 직접 배치 장면 색 Storage 용도(44.5g절 VC8b): 바로 섞음 ∧ 1표본 ∧ CS 켬 ∧ 형식 능력이다.
+    CHECK(render::VolumetricCloudSceneColorStorage(true, 1, false, true));
+    CHECK(!render::VolumetricCloudSceneColorStorage(false, 1, false, true));
+    CHECK(!render::VolumetricCloudSceneColorStorage(true, 4, false, true));
+    CHECK(!render::VolumetricCloudSceneColorStorage(true, 1, true, true));
+    CHECK(!render::VolumetricCloudSceneColorStorage(true, 1, false, false));
+
+    // 추적 출력 칸(44.5g절 VC8b)은 바로 섞을 때만 1이다(기본 0 — 추적 텍스처 갈래).
+    render::VolumetricCloudConstants constants{};
+    CHECK(constants.cloudTraceOutput.x == 0.0f);
+    render::ApplyVolumetricCloudTraceOutput(constants, true);
+    CHECK(constants.cloudTraceOutput.x == 1.0f && constants.cloudTraceOutput.y == 0.0f);
+    render::ApplyVolumetricCloudTraceOutput(constants, false);
+    CHECK(constants.cloudTraceOutput.x == 0.0f);
 }
 
 } // namespace rocks::test

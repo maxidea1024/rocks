@@ -227,7 +227,8 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     support.colorStorage = StorageReadWrite(device, VolumetricCloudColorFormat);
     support.depthStorage = StorageReadWrite(device, VolumetricCloudDepthFormat);
     support.computeShader = material->hasVolumetricCloudCompute;
-    support.direct = direct;
+    support.multisample = inputs.sampleCount > 1;
+    support.targetStorage = !direct || inputs.directSceneColorStorage;
     const bool compute = VolumetricCloudTraceUsesCompute(support);
     const uint8 path = static_cast<uint8>(compute ? 2u : 1u);
     if (!direct && volumetricCloudTracePath_ != path) {
@@ -386,7 +387,8 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     graphics::TextureDesc desc;
     desc.width = static_cast<uint32>(inputs.traceSize.x);
     desc.height = static_cast<uint32>(inputs.traceSize.y);
-    // CS 갈래는 쓰기 view로 쓰고 앞 pass가 지운다(44.5g절 VC8a 5항).
+    // CS 갈래는 쓰기 view로 쓰고 앞 pass가 지운다(44.5g절 VC8a 5항). 직접 배치의 임시 깊이도 쓰기
+    // view다(VC8b).
     desc.usage = compute ? graphics::TextureUsage::RenderTarget | graphics::TextureUsage::Storage
                          : graphics::TextureUsage::RenderTarget;
     GraphTexture color = inputs.directSceneColor;
@@ -430,11 +432,15 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
 
     GraphTextureView outputViews[VolumetricCloudTraceTargetCount];
     if (compute) {
-        if (auto added = graph.AddPass(VolumetricCloudTraceClearPassName, GraphPassKind::Raster,
-                                       GraphPassFlags::None, clearAccesses,
-                                       [](GraphPassContext&) noexcept {});
-            !added) {
-            return ResultType::Failure(added.Error());
+        // 직접 배치(44.5g절 VC8b)는 지우지 않는다: 장면 색을 읽어 섞고, 묶기가 실패해 dispatch하지
+        // 않으면 장면 색이 그대로다(임시 깊이는 아무도 읽지 않는다).
+        if (!direct) {
+            if (auto added = graph.AddPass(VolumetricCloudTraceClearPassName,
+                                           GraphPassKind::Raster, GraphPassFlags::None,
+                                           clearAccesses, [](GraphPassContext&) noexcept {});
+                !added) {
+                return ResultType::Failure(added.Error());
+            }
         }
 
         for (uint32 index = 0; index < VolumetricCloudTraceTargetCount; ++index) {

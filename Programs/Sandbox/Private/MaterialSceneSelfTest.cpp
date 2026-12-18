@@ -6861,7 +6861,8 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     // render.volumetric_cloud.high_quality_aerial_perspective를 켠다.
     desc.volumetricCloud.highQualityAerialPerspective = VolumetricCloudSceneHighQuality(mode);
     // PS 강제 run(44.5g절 VC8a)은 CVar render.volumetric_cloud.disable_compute를 켠다.
-    desc.volumetricCloud.disableCompute = mode == VolumetricCloudSceneMode::CloudPixelShader;
+    desc.volumetricCloud.disableCompute = mode == VolumetricCloudSceneMode::CloudPixelShader ||
+                                          mode == VolumetricCloudSceneMode::CloudOrthoPixelShader;
     // 반투명 위 구름 soft run(44.5f절 VC6h2)은 CVar
     // render.volumetric_cloud.soft_blending_distance_on_translucent를 1e5 km로 둔다.
     if (mode == VolumetricCloudSceneMode::CloudOnTranslucentSoft) {
@@ -16846,13 +16847,18 @@ RunVolumetricCloudRealTimeAerialScenes(const VolumetricCloudSceneTarget& target)
 ROCKS_NOINLINE void
 RunVolumetricCloudOrthoScenes(const VolumetricCloudSceneTarget& target) noexcept {
     VolumetricCloudSceneReadback orthoRuns[] = {VolumetricCloudSceneReadback(target.allocator),
+                                                VolumetricCloudSceneReadback(target.allocator),
                                                 VolumetricCloudSceneReadback(target.allocator)};
     const VolumetricCloudSceneMode orthoModes[] = {VolumetricCloudSceneMode::CloudOrtho,
-                                                   VolumetricCloudSceneMode::CloudOrthoMsaa};
+                                                   VolumetricCloudSceneMode::CloudOrthoMsaa,
+                                                   VolumetricCloudSceneMode::CloudOrthoPixelShader};
     RunVolumetricCloudSceneModes(target, orthoModes, orthoRuns);
 
     CheckVolumetricCloudOrthoScene(orthoRuns[0], &Check);
     CheckVolumetricCloudMsaaScene(orthoRuns[1], orthoRuns[0], false, &Check);
+    // 직접 배치 CS(44.5g절 VC8b)는 PS 강제 run과 rgb가 같다.
+    CheckVolumetricCloudOrthoScene(orthoRuns[2], &Check);
+    CheckVolumetricCloudOrthoComputeScene(orthoRuns[2], orthoRuns[0], &Check);
 }
 
 // 장면 CL MSAA run(44.5f절 VC6g)이다. 장면 CL 구름 run(cloud — 1표본)과 견준다.

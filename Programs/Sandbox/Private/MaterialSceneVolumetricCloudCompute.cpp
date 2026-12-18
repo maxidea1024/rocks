@@ -29,14 +29,16 @@ bool ComputeNear(double actual, double expected, double absolute) noexcept {
            absolute + ComputeRelative * rocks::math::Abs(expected);
 }
 
-// RGBA16Float 텍셀 count개를 대조해 어긋난 텍셀 수를 센다(rgb는 노출 배율 절대 허용, a는 1e-3).
+// RGBA16Float 텍셀 count개를 대조해 어긋난 텍셀 수를 센다(rgb는 노출 배율 절대 허용, a는 1e-3 —
+// channels가 3이면 알파는 보지 않는다).
 rocks::uint32 ComputeMismatches(const rocks::Array<rocks::uint8>& actual,
                                 const rocks::Array<rocks::uint8>& expected, rocks::usize count,
-                                double exposure, const char* what) noexcept {
+                                double exposure, const char* what,
+                                rocks::usize channels = 4) noexcept {
     rocks::uint32 mismatches = 0;
     for (rocks::usize texel = 0; texel < count; ++texel) {
         bool near = true;
-        for (rocks::usize channel = 0; channel < 4; ++channel) {
+        for (rocks::usize channel = 0; channel < channels; ++channel) {
             const double absolute =
                 channel == 3 ? ComputeAbsolute : ComputeAbsolute * exposure;
             near = near && ComputeNear(ComputeHalf(actual, texel * 4 + channel),
@@ -97,6 +99,29 @@ void CheckVolumetricCloudComputeScene(
           "scene CL compute tracing matches the pixel shader tracing");
     check(sceneMismatches <= static_cast<double>(pixels) * ComputeMaxMismatchRatio,
           "scene CL compute tracing composes like the pixel shader tracing");
+}
+
+void CheckVolumetricCloudOrthoComputeScene(const VolumetricCloudSceneReadback& pixelRun,
+                                           const VolumetricCloudSceneReadback& ortho,
+                                           VolumetricCloudSceneCheck check) noexcept {
+    const rocks::usize pixels = static_cast<rocks::usize>(ortho.size.x) * ortho.size.y;
+    const bool read = pixels != 0 && ortho.view.preExposure > 0.0f && ortho.present &&
+                      pixelRun.present && pixelRun.size == ortho.size &&
+                      ortho.color.Size() == pixels * 8 && pixelRun.color.Size() == pixels * 8;
+    check(read, "scene CL ortho compute runs read back their scene colors");
+    if (!read) {
+        return;
+    }
+
+    check(pixelRun.cloudSettings.disableCompute && !ortho.cloudSettings.disableCompute,
+          "scene CL ortho pixel shader run disables compute tracing and the ortho run does not");
+    const rocks::uint32 mismatches =
+        ComputeMismatches(pixelRun.color, ortho.color, pixels,
+                          static_cast<double>(ortho.view.preExposure), "ortho", 3);
+    printf("    scene CL ortho compute: %u of %u scene pixels differ from the pixel shader run\n",
+           mismatches, static_cast<rocks::uint32>(pixels));
+    check(mismatches <= static_cast<double>(pixels) * ComputeMaxMismatchRatio,
+          "scene CL ortho compute tracing blends into the scene color like the pixel shader");
 }
 
 } // namespace sandbox

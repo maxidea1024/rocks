@@ -397,18 +397,37 @@ struct VolumetricCloudComputeSupport {
     bool depthStorage = false;
     // 머티리얼에 추적 CS 항목이 있는가다(형식이 compute·typed UAV load를 컴파일했다).
     bool computeShader = false;
-    // 직접 배치(장면 색에 섞기 — MSAA 직교 view 포함)인가다. VC8b까지 PS다(MSAA는 UE도 PS).
-    bool direct = false;
+    // 출력 대상이 여러 표본인가다(직접 배치 MSAA 직교 view — UE도 MSAA는 PS다).
+    bool multisample = false;
+    // 출력 색 대상을 storage로 쓸 수 있는가다(44.5g절 VC8b): 추적 텍스처는 늘 참이고, 직접 배치는
+    // 장면 색이 Storage 용도일 때(VolumetricCloudSceneColorStorage)다.
+    bool targetStorage = false;
 };
 
-// 볼륨 구름 추적을 CS로 하는가다(44.5g절 VC8a): CVar가 끄지 않음 ∧ 두 형식 storage 읽기·쓰기 ∧ CS
-// 항목 있음 ∧ 직접 배치 아님. 아니면 PS다(UE 정식 갈래). 예: 기본 장치에서
-// VolumetricCloudTraceUsesCompute({false, true, true, true, false})는 참이다.
+// 볼륨 구름 추적을 CS로 하는가다(44.5g절 VC8a·VC8b): CVar가 끄지 않음 ∧ 두 형식 storage 읽기·쓰기
+// ∧ CS 항목 있음 ∧ 1표본 ∧ 출력 대상 storage. 아니면 PS다(UE 정식 갈래). 예: 기본 장치에서
+// VolumetricCloudTraceUsesCompute({false, true, true, true, false, true})는 참이다.
 constexpr bool
 VolumetricCloudTraceUsesCompute(const VolumetricCloudComputeSupport& support) noexcept {
     return !support.disableCompute && support.colorStorage && support.depthStorage &&
-           support.computeShader && !support.direct;
+           support.computeShader && !support.multisample && support.targetStorage;
 }
+
+// 직접 배치 view의 1표본 장면 색에 Storage 용도를 더하는가다(44.5g절 VC8b — UE SceneColor UAV):
+// 추적이 장면 색에 바로 섞음(직접 배치 ∧ 고품질 공중 원근 아님) ∧ 1표본 ∧ CVar가 CS를 끄지 않음 ∧
+// RGBA16Float storage 읽기·쓰기. 머티리얼에 CS가 없으면 그 용도는 쓰이지 않는다(PS 갈래).
+// 예: VolumetricCloudSceneColorStorage(true, 1, false, true)는 참이다.
+constexpr bool VolumetricCloudSceneColorStorage(bool directBlend, uint32 sampleCount,
+                                                bool disableCompute,
+                                                bool colorStorage) noexcept {
+    return directBlend && sampleCount == 1 && !disableCompute && colorStorage;
+}
+
+// 추적 출력 칸(44.5g절 VC8b — cloudTraceOutput)을 싣는다. blendSceneColor는 추적이 장면 색에 바로
+// 섞는가(직접 배치 ∧ 고품질 공중 원근 아님)다. 예: ApplyVolumetricCloudTraceOutput(constants,
+// true)면 (1, 0, 0, 0)이다.
+ROCKS_RENDERER_API void ApplyVolumetricCloudTraceOutput(VolumetricCloudConstants& constants,
+                                                        bool blendSceneColor) noexcept;
 
 // 고품질 공중 원근 view의 구름 상수를 고친다(44.5f절 VC6h1 — UE bSkipAerialPerspective·
 // bSkipHeightFog): 추적 AP 칸(cloudAerialPerspective.x)과 추적 안 안개 칸(cloudFog.x·.y)을 0으로,
