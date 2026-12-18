@@ -23,27 +23,23 @@
 
 #include "CookPhysicsSettings.h"
 #include "MeshCookCommon.h"
+#include "StaticMeshLodInputs.h"
 
 // 정적 메시 쿠킹 처리기다(Docs/Design/MeshAnimationAssets 5.5.2절 — MA2b2).
 namespace rocks {
 namespace {
 
 using mesh_cook::CookFail;
+using mesh_cook::InputData;
+using mesh_cook::LodInput;
 using mesh_cook::PendingBulkId;
+using mesh_cook::SelectLodInputs;
 using reflection_text::AssignmentTarget;
 
 // 정적 메시 쿠킹 설정 로그 범주다(문구는 영어).
 constexpr LogCategory LogStaticMeshCook{"StaticMeshCook"};
 // 머리의 고정부(버전·LOD 수·bounds·경고 수)다(나머지는 MeshCookCommon.h 단계가 본다).
 constexpr usize HeaderFixedBytes = 4 + 4 + mesh_cook::HeaderBoundsBytes + 4;
-// 쿠킹 LOD 하나의 입력이다(원본 LOD 번호, baked를 쓰는지, 유효 빌드 설정).
-struct LodInput {
-    uint32 sourceLod = 0;
-    bool baked = false;
-    MeshBuildSettings build;
-    float screenSize = 0.0f;
-};
-
 // convex 하나의 물리 쿠킹 입력이다(PhysicsModule 7.1.30절 PH6e3b — 점·index bulk와 원소
 // transform).
 struct ConvexInput {
@@ -51,63 +47,6 @@ struct ConvexInput {
     BulkDataRef indices;
     Transform transform;
 };
-
-const MeshSourceData& InputData(const StaticMesh& mesh, const LodInput& input) noexcept {
-    const StaticMeshSourceLod& lod = mesh.sourceLods[input.sourceLod];
-    return input.baked ? lod.bakedSource : lod.source;
-}
-
-// 쿠킹 LOD 입력을 고른다(5.5.2절 5 — 생성 LOD이고 baked 원본이 있으면 그것, 원본 없는 LOD는 뺀다).
-// selection이 있으면 입력 선택 경고를 쿠킹 LOD 번호로 더한다(뺀 LOD는 다음 쿠킹 LOD, 마지막 LOD를
-// 뺐으면 마지막 쿠킹 LOD). 입력이 비면 호출자가 InvalidSource로 다룬다. 오류: 할당 실패.
-Result<void> SelectLodInputs(const StaticMesh& mesh, Name profileName, Array<LodInput>& inputs,
-                             Array<MeshCookWarning>* selection) noexcept {
-    for (uint32 index = 0; index < mesh.sourceLods.Size(); ++index) {
-        const StaticMeshSourceLod& lod = mesh.sourceLods[index];
-        LodInput input;
-        input.sourceLod = index;
-        input.build = lod.build;
-        input.screenSize = lod.screenSize.Resolve(profileName);
-        const bool generated = IsStaticMeshLodGenerated(lod);
-        if (generated && lod.hasBakedSource) {
-            // 교환 경로의 baked는 크기·법선·tangent와 UE가 만든 라이트맵 UV 채널이 이미 들어
-            // 있다(5.5.2절 5, Docs/Design/Ignis 14.7.2절).
-            input.baked = true;
-            input.build.buildScale = Vec3d(1.0, 1.0, 1.0);
-            input.build.recomputeNormals = false;
-            input.build.recomputeTangents = false;
-            input.build.generateLightmapUVs = false;
-        } else if (!lod.hasSource || generated) {
-            // 뺀 LOD·축소 없이 빌드한 LOD의 경고다(쿠킹 LOD 번호 — 뺀 LOD는 다음 쿠킹 LOD).
-            if (selection != nullptr) {
-                const MeshCookWarning warning{AssetDiagnosticCode::UnsupportedSetting,
-                                              static_cast<uint32>(inputs.Size())};
-                if (auto pushed = selection->TryPushBack(warning); !pushed) {
-                    return pushed;
-                }
-            }
-
-            if (!lod.hasSource) {
-                continue;
-            }
-        }
-
-        if (auto pushed = inputs.TryPushBack(input); !pushed) {
-            return pushed;
-        }
-    }
-
-    // 마지막 LOD를 뺀 경고는 마지막 쿠킹 LOD에 둔다.
-    if (selection != nullptr && !inputs.IsEmpty()) {
-        for (MeshCookWarning& warning : *selection) {
-            if (warning.lod >= inputs.Size()) {
-                warning.lod = static_cast<uint32>(inputs.Size() - 1);
-            }
-        }
-    }
-
-    return Result<void>::Success();
-}
 
 // 유효 빌드 설정을 키에 쓴다(리플렉션 값 — 지역 키와 complex 충돌 메시 키가 같이 쓴다).
 Result<void> WriteBuildSettingsKey(const CookContext& context, NuggetKeyWriter& writer,
