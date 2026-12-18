@@ -6,6 +6,7 @@
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/TerrainSharedGeometry.h>
+#include <RendererShaders/RendererShaderTypes.h>
 
 namespace rocks::render {
 
@@ -34,7 +35,7 @@ GpuSceneExternalEntry TerrainGpuEntry(const TerrainRenderDesc& desc) noexcept {
 
 RenderTerrainTable::RenderTerrainTable(Allocator& allocator) noexcept
     : allocator_(&allocator), rows_(allocator), lodGroups_(allocator), lodCells_(allocator),
-      lodGroupOf_(allocator) {
+      lodGroupOf_(allocator), rejectedMaterials_(allocator) {
 }
 
 const char* RenderTerrainTable::ValidateDesc(const TerrainRenderDesc& desc) noexcept {
@@ -83,6 +84,10 @@ const char* RenderTerrainTable::ValidateDesc(const TerrainRenderDesc& desc) noex
 
     if (desc.heightmap.IsNull()) {
         return "terrain heightmap texture is null";
+    }
+
+    if (desc.heightmapSize.x <= 0 || desc.heightmapSize.y <= 0) {
+        return "terrain heightmap size is not positive";
     }
 
     if (desc.lastLodIndex < 0 || desc.lastLodIndex > TerrainMaxLodIndex(subsection) ||
@@ -208,6 +213,28 @@ Result<void> RenderTerrainTable::CopyDesc(Row& row, const TerrainRenderDesc& des
         return reserved;
     }
 
+    // 머티리얼 목록 번호마다 고르기 칸 하나 + 구멍 머티리얼 칸 하나다. 목록이 바뀔 때만 처음부터
+    // 고른다(45.2.9 — heightmap 갱신 같은 값 교체가 로그를 다시 내지 않는다). add는 칸을 비우고
+    // 들어오므로 늘 처음부터다.
+    const usize choiceCount = desc.materials.Size() + 1;
+    if (auto reserved = row.choices.TryEnsureCapacity(choiceCount); !reserved) {
+        return reserved;
+    }
+
+    bool sameMaterials = row.choices.Size() == choiceCount &&
+                         row.desc.holeMaterial == desc.holeMaterial &&
+                         row.materials.Size() == desc.materials.Size();
+    for (usize index = 0; sameMaterials && index < desc.materials.Size(); ++index) {
+        sameMaterials = row.materials[index] == desc.materials[index];
+    }
+
+    if (!sameMaterials) {
+        row.choices.Clear();
+        while (row.choices.Size() < choiceCount) {
+            (void)row.choices.TryPushBack(MaterialState{});
+        }
+    }
+
     row.materials.Clear();
     row.lodToMaterial.Clear();
     row.mipToMipMaxDeltas.Clear();
@@ -218,6 +245,7 @@ Result<void> RenderTerrainTable::CopyDesc(Row& row, const TerrainRenderDesc& des
     row.desc.materials = row.materials.View();
     row.desc.lodToMaterial = row.lodToMaterial.View();
     row.desc.mipToMipMaxDeltas = row.mipToMipMaxDeltas.View();
+    row.negativeDeterminant = row.desc.localToWorld.Determinant() < 0.0;
     return Result<void>::Success();
 }
 
@@ -288,6 +316,7 @@ void RenderTerrainTable::Apply(const SceneChangeList& changes, RenderMaterialTab
             continue;
         }
 
+        row.choices.Clear();
         if (auto copied = CopyDesc(row, add.desc); !copied) {
             Log::Error(LogRenderer,
                        "Render terrain add dropped for terrain {Index}:{Generation}: {Error}",
@@ -296,6 +325,7 @@ void RenderTerrainTable::Apply(const SceneChangeList& changes, RenderMaterialTab
         }
 
         row.generation = add.id.slot.generation;
+        row.revision = ++revisionCounter_;
         row.alive = true;
         row.gpuRow = NoTerrainGpuRow;
         row.gpuDirty = false;
@@ -344,6 +374,7 @@ void RenderTerrainTable::Apply(const SceneChangeList& changes, RenderMaterialTab
         }
 
         lodGroupsDirty_ = lodGroupsDirty_ || regrouped;
+        row.revision = ++revisionCounter_;
         AddUsers(row.desc, materials);
         released.materials = oldMaterials.View();
         RemoveUsers(released, materials);
@@ -503,6 +534,113 @@ void RenderTerrainTable::RebuildLodGroups() noexcept {
     }
 
     lodGroupsDirty_ = false;
+}
+
+bool RenderTerrainTable::FirstRejection(RenderMaterialId material) const noexcept {
+    for (const RenderMaterialId rejected : rejectedMaterials_) {
+        if (rejected == material) {
+            return false;
+        }
+    }
+
+    // 기억하지 못하면 다음 프레임에 다시 낸다(할당 실패 — 조용히 빼지 않는다).
+    (void)rejectedMaterials_.TryPushBack(material);
+    return true;
+}
+
+TerrainMaterialPick
+RenderTerrainTable::ChooseMaterial(uint32 row, uint32 lod,
+                                   const RenderMaterialTable& materials) const noexcept {
+    const Row& entry = rows_[row];
+    const TerrainRenderDesc& desc = entry.desc;
+    const bool hole = !desc.holeMaterial.IsNull();
+    const usize index = hole ? desc.materials.Size() : desc.lodToMaterial[lod];
+    const RenderMaterialId own = hole ? desc.holeMaterial : desc.materials[index];
+    const RenderMaterial* ownMaterial = own.IsNull() ? nullptr : materials.Find(own);
+    TerrainMaterialPick pick;
+    // Volume 영역은 볼륨 안개 voxel화 몫이다(TNR1d — 지형은 아직 그리지 않는다).
+    if (ownMaterial != nullptr && ownMaterial->traits.domain == MaterialDomain::Volume) {
+        if (FirstRejection(own)) {
+            Log::Error(
+                LogRenderer,
+                "Render terrain {Index}:{Generation} material {Material}:{MaterialGeneration} "
+                "is a Volume domain material; terrain volume voxelization is not drawn yet",
+                row, entry.generation, own.slot.index, own.slot.generation);
+        }
+
+        return pick;
+    }
+
+    MaterialState state;
+    if (ownMaterial != nullptr && ownMaterial->traits.domain != MaterialDomain::Surface) {
+        // decal 등 표면이 아닌 머티리얼은 지형이 그릴 수 없다(메시와 같다 — 엔진 기본).
+        state.verdict = RenderMaterialVerdict::Skip;
+        state.reason = RenderMaterialReason::NotSurfaceDomain;
+    } else if (ownMaterial != nullptr) {
+        state.verdict = ownMaterial->verdict;
+        state.reason = ownMaterial->reason;
+    }
+
+    const RenderMaterial* engineDefault = materials.FindEngineDefault();
+    state.choice = ChooseSectionMaterial(ownMaterial, engineDefault, materials.HasContext());
+    const bool substituted = state.choice == SectionMaterialChoice::EngineDefault;
+    MaterialState& previous = entry.choices[index];
+    if (state.verdict != previous.verdict || state.reason != previous.reason ||
+        state.choice != previous.choice) {
+        if (state.choice == SectionMaterialChoice::MissingDefault) {
+            Log::Error(LogRenderer,
+                       "Render terrain {Index}:{Generation} needs the engine default material "
+                       "({Reason}, material {Material}:{MaterialGeneration}) but it is not in the "
+                       "material table or cannot be drawn",
+                       row, entry.generation, RenderMaterialReasonName(state.reason),
+                       own.slot.index, own.slot.generation);
+        } else if (substituted && state.reason != RenderMaterialReason::Compiling &&
+                   state.reason != RenderMaterialReason::CompileFailed) {
+            Log::Warning(LogRenderer,
+                         "Render terrain {Index}:{Generation} is drawn with the engine default "
+                         "material: {Reason} (material {Material}:{MaterialGeneration})",
+                         row, entry.generation, RenderMaterialReasonName(state.reason),
+                         own.slot.index, own.slot.generation);
+        } else if (state.choice == SectionMaterialChoice::Wait) {
+            Log::Info(LogRenderer,
+                      "Render terrain {Index}:{Generation} waits: {Reason} (material "
+                      "{Material}:{MaterialGeneration})",
+                      row, entry.generation, RenderMaterialReasonName(state.reason), own.slot.index,
+                      own.slot.generation);
+        }
+
+        previous = state;
+    }
+
+    if (state.choice == SectionMaterialChoice::Wait) {
+        pick.outcome = TerrainMaterialOutcome::Wait;
+        return pick;
+    }
+
+    if (state.choice == SectionMaterialChoice::MissingDefault) {
+        return pick;
+    }
+
+    const RenderMaterialId id = substituted ? materials.EngineDefault() : own;
+    const RenderMaterial* material = substituted ? engineDefault : ownMaterial;
+    // 투명·물 지형은 TNR1d다(조용히 빼지 않는다).
+    if (TranslucentPassNeeded(material->traits) || SingleLayerWaterPassNeeded(material->traits)) {
+        if (FirstRejection(id)) {
+            Log::Error(
+                LogRenderer,
+                "Render terrain {Index}:{Generation} material {Material}:{MaterialGeneration} "
+                "is translucent or single layer water; terrain draws only opaque and masked "
+                "materials for now",
+                row, entry.generation, id.slot.index, id.slot.generation);
+        }
+
+        return pick;
+    }
+
+    pick.outcome = TerrainMaterialOutcome::Draw;
+    pick.id = id;
+    pick.material = material;
+    return pick;
 }
 
 void RenderTerrainTable::Clear(RenderMaterialTable& materials) noexcept {

@@ -70,4 +70,56 @@ Result<void> ComputeVisibleRows(const RenderScene& scene, const RenderView& view
     return Result<void>::Success();
 }
 
+Result<void> ComputeVisibleTerrain(const RenderTerrainTable& table, const RenderView& view,
+                                   WorkerScheduler& scheduler, Allocator& scratch,
+                                   Array<uint32>& visibleRows) noexcept {
+    visibleRows.Clear();
+    const uint32 rows = table.RowCount();
+    Array<uint8> visible(scratch);
+    if (auto sized = visible.TryResize(rows); !sized) {
+        return sized;
+    }
+
+    ParallelForOptions options;
+    options.minBatchSize = VisibilityMinBatchRows;
+    auto done = ParallelFor(
+        scheduler, scratch, rows,
+        [&table, &view, &visible](usize begin, usize end) noexcept {
+            for (usize row = begin; row < end; ++row) {
+                const uint32 index = static_cast<uint32>(row);
+                if (!table.IsRowAlive(index) || table.GpuRow(index) == NoTerrainGpuRow ||
+                    table.LodCell(index) == NoTerrainLodCell) {
+                    visible[row] = 0;
+                    continue;
+                }
+
+                const TerrainRenderDesc& desc = table.Desc(index);
+                const uint32 flags = desc.visibleInMainPass ? RenderInstanceVisible : 0u;
+                visible[row] =
+                    IsInstanceVisible(desc.bounds, flags, desc.maxDrawDistance, view) ? 1 : 0;
+            }
+        },
+        options);
+    if (!done) {
+        return done;
+    }
+
+    usize count = 0;
+    for (const uint8 flag : visible) {
+        count += flag;
+    }
+
+    if (auto reserved = visibleRows.TryReserve(count); !reserved) {
+        return reserved;
+    }
+
+    for (uint32 row = 0; row < rows; ++row) {
+        if (visible[row] != 0) {
+            (void)visibleRows.TryPushBack(row);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace rocks::render
