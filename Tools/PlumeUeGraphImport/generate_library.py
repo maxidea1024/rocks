@@ -41,6 +41,8 @@ UPDATE_MODULE_DOC = "Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.20-UpdateF
 UPDATE_MODULE_HEADER = "particle update module, converted from the UE graph"
 SOLVE_MODULE_DOC = "Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.20-UpdateForceModules.ko.md PU4f3d"
 APPEARANCE_MODULE_DOC = "Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.21-UpdateAppearanceModules.ko.md PU4f4a"
+SUBUV_DOC = "Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.22-SubUvAnimation.ko.md PU4f4b"
+HELPER_HEADER = "helper function, converted from the UE graph"
 # UE FNiagaraModuleDependency 기본 OnlyEvaluateInScriptUsage(Spawn·Update·Event·SimulationStage bit 1–4)다.
 ALL_DEPENDENCY_USAGES = 30
 PROJECT_FILE = '{\n  "fileVersion": 1,\n  "engineVersion": "0.1",\n  "plugins": []\n}\n'
@@ -52,6 +54,11 @@ SCRIPTS = [
     # 갱신 해석기 함수(06.12.20 PU4f3b).
     {"path": "Functions/Drag/DragVelocity", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 248,
      "visibility": "Unexposed", "doc": UPDATE_DOC, "header": UPDATE_HEADER},
+    # SubUV Animation이 부르는 timer 함수(06.12.22 PU4f4b) — SubUV보다 먼저 만든다(부르는 쪽 인터페이스).
+    {"path": "Functions/Helpers/SetBoolByTimer", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 1,
+     "category": "Helpers", "keywords": "Bool Timer",
+     "description": "Returns a bool which says whether a timer is active or not. Takes a timer attribute (Particles.MyDelayTimer, for example) as input and expects that attribute to be written back to the parameter map for subsequent reads as the timer ticks down. The timer is triggered by a \"Timer Trigger\" Which sets the state of the timer upon the toggling of the bool.",
+     "doc": SUBUV_DOC, "header": HELPER_HEADER},
     {"path": "Functions/Math/CentimeterMeterConversion", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 3,
      "category": "Math", "keywords": "Centimeters meters convert units cm m",
      "description": "This function converts meters to centimeters and centimeters to meters.",
@@ -129,6 +136,9 @@ SCRIPTS = [
      "description": "Rotate a sprite over time. Input is in Degrees, use the NormalizedAngleToDegrees dynamic input to "
                     "remap the input range to 0-1 if desired.",
      "doc": APPEARANCE_MODULE_DOC, "header": UPDATE_MODULE_HEADER},
+    {"path": "Modules/Update/SubUV/V2/SubUVAnimation", "source": "NiagaraScriptSource_2", "minor": 2,
+     "mask": 1786, "role": "Module", "category": "SubUV", "keywords": "Flipbook UV Movie Loop",
+     "doc": SUBUV_DOC, "header": UPDATE_MODULE_HEADER},
 ]
 
 

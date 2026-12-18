@@ -62,9 +62,16 @@ constexpr StringView LibraryHsvToRgbInput[] = {"Hsv", "HueSaturationValueAlpha"}
 // 06.12.21절 PU4f4a가 더한 enum이다.
 constexpr StringView LibraryScaleSpriteSize[] = {"Uniform", "UniformCurve", "NonUniform",
                                                  "NonUniformCurve"};
+// 06.12.22절 PU4f4b가 더한 enum이다.
+constexpr StringView LibrarySubUvLookupModeV2[] = {"Linear", "Curve", "Random", "InfiniteLoop",
+                                                   "DirectIndex"};
+constexpr StringView LibraryAutomaticManual[] = {"Automatic", "Manual"};
+constexpr StringView LibraryMeshOrSprite[] = {"Sprite", "Mesh"};
+constexpr StringView LibraryFpsPlayrate[] = {"LoopsPerSecond", "FramesPerSecond"};
+constexpr StringView LibraryWrapClamp[] = {"Clamp", "Wrap"};
 
-// 문서 표의 타입 수다(06.12.15절 표 30 + 06.12.17절 1 + 06.12.21절 1).
-constexpr usize LibraryEnumCount = 32;
+// 문서 표의 타입 수다(06.12.15절 표 30 + 06.12.17절 1 + 06.12.21절 1 + 06.12.22절 5).
+constexpr usize LibraryEnumCount = 37;
 
 const LibraryEnumExpectation LibraryExpected[] = {
     {"PlumeCoordinateSpace", Span<const StringView>(LibraryCoordinateSpace)},
@@ -100,6 +107,11 @@ const LibraryEnumExpectation LibraryExpected[] = {
      Span<const StringView>(LibraryAttributeSamplingApplyOutput)},
     {"PlumeHsvToRgbInput", Span<const StringView>(LibraryHsvToRgbInput)},
     {"PlumeScaleSpriteSize", Span<const StringView>(LibraryScaleSpriteSize)},
+    {"PlumeSubUvLookupModeV2", Span<const StringView>(LibrarySubUvLookupModeV2)},
+    {"PlumeAutomaticManual", Span<const StringView>(LibraryAutomaticManual)},
+    {"PlumeMeshOrSprite", Span<const StringView>(LibraryMeshOrSprite)},
+    {"PlumeFpsPlayrate", Span<const StringView>(LibraryFpsPlayrate)},
+    {"PlumeWrapClamp", Span<const StringView>(LibraryWrapClamp)},
 };
 
 // 공개 이름 상수다(문서 표와 같은 차례).
@@ -136,6 +148,11 @@ const StringView LibraryNameConstants[] = {
     PlumeAttributeSamplingApplyOutputTypeName,
     PlumeHsvToRgbInputTypeName,
     PlumeScaleSpriteSizeTypeName,
+    PlumeSubUvLookupModeV2TypeName,
+    PlumeAutomaticManualTypeName,
+    PlumeMeshOrSpriteTypeName,
+    PlumeFpsPlayrateTypeName,
+    PlumeWrapClampTypeName,
 };
 
 } // namespace

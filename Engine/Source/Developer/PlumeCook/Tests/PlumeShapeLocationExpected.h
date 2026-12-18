@@ -281,15 +281,6 @@ inline RandomSeeds SlSeeds(bool fixedSeed, bool overrideSeed, int32 seed, usize 
     return seeds;
 }
 
-// Calculate Random Integer 기대값이다: Min + int(r × (Max − Min + 1))(Bool은 (0, 1) > 0).
-inline int32 SlRandomInteger(const RandomSeeds& seeds, int32 min, int32 max) noexcept {
-    float lanes[RandomLanes] = {};
-    RandomReference(seeds.s1, seeds.s2, seeds.s3, seeds.counter, 1, lanes);
-    const int32 width = max - min + 1;
-    const float product = lanes[0] * static_cast<float>(width);
-    return min + static_cast<int32>(product);
-}
-
 // ---- Box / Plane ----
 
 inline constexpr int32 SlShapeBoxPlane = 2;
@@ -430,13 +421,11 @@ struct SlCylinderCase {
 };
 
 inline float SlFloor(float value) noexcept {
-    const float truncated = static_cast<float>(static_cast<int64>(value));
-    return truncated > value ? truncated - 1.0f : truncated;
+    return VmFloor(value);
 }
 
 inline float SlCeil(float value) noexcept {
-    const float truncated = static_cast<float>(static_cast<int64>(value));
-    return truncated < value ? truncated + 1.0f : truncated;
+    return VmCeil(value);
 }
 
 // 성분마다 a − b다(상수 벡터 빼기 — VM은 0을 빼도 연산한다).
@@ -482,9 +471,9 @@ inline void SlCylinderRandomOf(const SlCylinderCase& test, usize row, FunctionPr
     const float float01 = RandomExpectedFloat(
         SlParticleSeeds(test.overrideSeed, test.randomSeed, row, SlCylinderFloatCounter), 0.0f,
         1.0f);
-    const bool flag = SlRandomInteger(SlParticleSeeds(test.overrideSeed, test.randomSeed, row,
-                                                      SlCylinderBoolCounter),
-                                      0, 1) > 0;
+    const bool flag = RandomExpectedInteger(SlParticleSeeds(test.overrideSeed, test.randomSeed, row,
+                                                            SlCylinderBoolCounter),
+                                            0, 1) > 0;
     const float float02 = RandomExpectedFloat(
         SlParticleSeeds(test.overrideSeed, test.randomSeed, row, SlCylinderEndcapCounter), 0.0f,
         SlEndcapRandomMax);

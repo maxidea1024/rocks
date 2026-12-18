@@ -66,6 +66,11 @@ UE_ENUMS = {
     "ENiagaraHSVToRGBInputSelector": "PlumeHsvToRgbInput",
     "ENiagaraCompileUsageStaticSwitch": "PlumeCompileUsage", "ENiagaraScriptContextStaticSwitch": "PlumeScriptContext",
     "ENiagaraExecutionState": "PlumeExecutionState", "ENiagara_ScaleSpriteSize": "PlumeScaleSpriteSize",
+    "ENiagara_SubUVLookupModeV2": "PlumeSubUvLookupModeV2",
+    "ENiagara_AutomaticManual": "PlumeAutomaticManual",
+    "ENiagaraMeshOrSprite": "PlumeMeshOrSprite",
+    "ENiagara_FPSPlayrate": "PlumeFpsPlayrate",
+    "ENiagara_WrapClamp": "PlumeWrapClamp",
 }
 # 패키지가 없는 UE C++ enum의 항목 이름(차례 = 값): NiagaraTypes.h 582·632, NiagaraCommon.h 1173·1189.
 NATIVE_ENUMS = {
@@ -102,6 +107,9 @@ DEFERRED_DATA_INTERFACE_DEFAULTS = {
     ("Modules/Update/Color/ScaleColor", "ColorCurve"),
     ("Modules/Update/Size/ScaleSpriteSize", "UniformCurve"),
     ("Modules/Update/Size/ScaleSpriteSize", "NonUniformCurve"),
+    # SubUV Animation 커브 모드·재생 배율 커브(06.12.22 PU4f4b).
+    ("Modules/Update/SubUV/V2/SubUVAnimation", "DefaultCurve"),
+    ("Modules/Update/SubUV/V2/SubUVAnimation", "DefaultScaleCurve"),
 }
 ROCKS_ENUM_SOURCES = ("Runtime/Plume/Private/PlumeLibraryEnums.cpp", "Runtime/Plume/Private/PlumeEngineConstants.cpp")
 FLOAT_WIDTH = {"float": 1, "vec2": 2, "vec3": 3, "vec4": 4, "color": 4, "quat": 4, "position": 3, "matrix": 16}

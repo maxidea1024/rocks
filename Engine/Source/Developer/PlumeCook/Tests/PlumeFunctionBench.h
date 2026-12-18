@@ -76,6 +76,17 @@ inline float VmMadd(float a, float b, float c) noexcept {
     return product + c;
 }
 
+// VM `floor`·`ceil`이다(0 쪽 자른 값에서 ±1 보정 — 시험 값은 |x| < 2⁶³).
+inline float VmFloor(float value) noexcept {
+    const float truncated = static_cast<float>(static_cast<int64>(value));
+    return truncated > value ? truncated - 1.0f : truncated;
+}
+
+inline float VmCeil(float value) noexcept {
+    const float truncated = static_cast<float>(static_cast<int64>(value));
+    return truncated < value ? truncated + 1.0f : truncated;
+}
+
 // GuardedDiv: |b| > ε이면 a ÷ b, 아니면 0.
 inline float VmDiv(float a, float b) noexcept {
     const float magnitude = b < 0.0f ? -b : b;
@@ -250,6 +261,15 @@ inline float RandomExpectedFloat(const RandomSeeds& seeds, float min, float max)
     const float width = max - min;
     const float product = lanes[0] * width;
     return min + product;
+}
+
+// Calculate Random Range Integer 기대값이다: Min + int(r × (Max − Min + 1))(Bool은 (0, 1) > 0).
+inline int32 RandomExpectedInteger(const RandomSeeds& seeds, int32 min, int32 max) noexcept {
+    float lanes[RandomLanes] = {};
+    RandomReference(seeds.s1, seeds.s2, seeds.s3, seeds.counter, 1, lanes);
+    const int32 width = max - min + 1;
+    const float product = lanes[0] * static_cast<float>(width);
+    return min + static_cast<int32>(product);
 }
 
 // Unit Vector 함수의 각 범위·z 범위다(UE 호출 핀 저장 값 6.283185, −1·1).

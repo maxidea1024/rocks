@@ -323,6 +323,19 @@ inline constexpr AssetId PlumeEngineScriptSpriteRotationRateId{
 inline constexpr Guid PlumeEngineScriptSpriteRotationRateVersionId{0x3a7ca769c2f74284ull,
                                                                    0x99cd413d4857e613ull};
 
+// Set Bool By Timer: timer 속성을 Delta Time만큼 줄이고, 끝났을 때 Trigger면 다시 채운다.
+inline constexpr AssetId PlumeEngineScriptSetBoolByTimerId{
+    Guid{0xef5b5df0e406437full, 0xacfb21b0737ba2e2ull}};
+inline constexpr Guid PlumeEngineScriptSetBoolByTimerVersionId{0x9b81d915a5d4433aull,
+                                                               0x89f7c96e8c04c9d3ull};
+
+// SubUV Animation: flipbook 프레임 색인(Particles.SubImageIndex)을 모드(Linear·Curve·Random·
+// Infinite Loop·Direct Index)로 정한다.
+inline constexpr AssetId PlumeEngineScriptSubUVAnimationId{
+    Guid{0x1489544ff7bd4536ull, 0xbf5dacf208a8116dull}};
+inline constexpr Guid PlumeEngineScriptSubUVAnimationVersionId{0xf9961d6410534c3full,
+                                                               0xa1ce319b5cf2528aull};
+
 // 모든 엔진 스크립트다(경로 순).
 inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptDirectionAndLengthSafeId, PlumeEngineScriptDirectionAndLengthSafeVersionId,
@@ -331,6 +344,9 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptDragVelocityId, PlumeEngineScriptDragVelocityVersionId,
      "/Engine/Plume/Functions/Drag/DragVelocity",
      "SourceArt/Plume/Functions/Drag/DragVelocity.rplumescript"},
+    {PlumeEngineScriptSetBoolByTimerId, PlumeEngineScriptSetBoolByTimerVersionId,
+     "/Engine/Plume/Functions/Helpers/SetBoolByTimer",
+     "SourceArt/Plume/Functions/Helpers/SetBoolByTimer.rplumescript"},
     {PlumeEngineScriptIsolateLongestVectorComponentId,
      PlumeEngineScriptIsolateLongestVectorComponentVersionId,
      "/Engine/Plume/Functions/IsolateLongestVectorComponent",
@@ -483,6 +499,9 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptScaleSpriteSizeId, PlumeEngineScriptScaleSpriteSizeVersionId,
      "/Engine/Plume/Modules/Update/Size/ScaleSpriteSize",
      "SourceArt/Plume/Modules/Update/Size/ScaleSpriteSize.rplumescript"},
+    {PlumeEngineScriptSubUVAnimationId, PlumeEngineScriptSubUVAnimationVersionId,
+     "/Engine/Plume/Modules/Update/SubUV/V2/SubUVAnimation",
+     "SourceArt/Plume/Modules/Update/SubUV/V2/SubUVAnimation.rplumescript"},
 };
 
 } // namespace rocks
