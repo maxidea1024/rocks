@@ -8,6 +8,7 @@
 #include <ScriptWorld/ScriptSession.h>
 #include <ScriptWorld/ScriptWorldModule.h>
 #include <ScriptWorld/ScriptWorldSubsystem.h>
+#include <ScriptWorld/Tests/RecordingRegeneration.h>
 #include <ScriptWorld/Tests/ScriptWorldTestSupport.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
@@ -468,6 +469,41 @@ TEST(ScriptWorld_RegenerationRemapsWhenAllLost) {
     // 표는 listener 뒤에 비었다.
     CHECK(!world.IsEndedForRegeneration(fragile.Value()));
     REQUIRE(world.RemoveRegenerationHandleListener(&LostRemapObserve, &seen));
+}
+
+// 처리기가 나중이라 한 객체는 묶음의 다른 객체가 모두 끝난 뒤에 끝난다(Docs/Design/ScriptRuntime/
+// 42-LS3.ko.md ls3-D4). 기록 처리기가 처음 판정을 묻는 객체(묶음의 첫 항목)를 나중으로 두므로 묶음
+// 순서와 관계없이 두 번 돌기가 없으면 그 객체가 먼저 끝나 실패한다. LevelScript가 아닌 Actor의
+// World 판정은 거짓이다.
+TEST(ScriptWorld_RegenerationFinishesMarkedLast) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Open());
+    World& world = *fixture.world;
+    auto first = world.SpawnActor(WalkerType);
+    auto second = world.SpawnActor(WalkerType);
+    auto runner = world.SpawnActor(RunnerType);
+    REQUIRE(first && second && runner);
+    REQUIRE(fixture.Tick());
+    ScriptRuntime* const runtime = fixture.session.Runtime();
+    REQUIRE(runtime != nullptr);
+    REQUIRE(runtime->RegenerationHandler() != nullptr);
+    RecordingRegeneration recording(fixture.allocator, *runtime->RegenerationHandler(), true);
+    runtime->SetRegenerationHandler(&recording);
+    const bool reloaded = fixture.RequestRebase() && fixture.Tick();
+    runtime->SetRegenerationHandler(&recording.Inner());
+    REQUIRE(reloaded);
+
+    const ScriptSessionReload& result = fixture.session.LastReload();
+    REQUIRE(result.error == ErrorCode::None);
+    CHECK(result.report.regenerated == 3);
+    REQUIRE(recording.Asked().Size() == 3);
+    REQUIRE(recording.Finished().Size() == 3);
+    CHECK(recording.Finished()[2] == recording.Asked()[0]);
+    CHECK(recording.Finished()[0] != recording.Asked()[0]);
+    CHECK(!recording.Answers()[1]); // Walker·Runner는 LevelScript가 아니다
+    CHECK(!recording.Answers()[2]);
 }
 
 TEST(ScriptWorld_RegenerationIsolatesAwakeFault) {

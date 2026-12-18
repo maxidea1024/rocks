@@ -446,6 +446,20 @@ Result<void> ScriptWorldRegeneration::Finish(ObjectHandle fresh) noexcept {
     return world_->FinishSpawning(fresh);
 }
 
+bool ScriptWorldRegeneration::FinishesLast(ObjectHandle fresh) noexcept {
+    // 새 LevelScript Actor는 같은 Level의 재생성 Actor가 깨어난 뒤에 깨어난다(LevelScript LD8).
+    // 판정은 타입이다(Actor::IsLevelScript — Level 레코드와 무관). component·Actor 아닌 객체는
+    // 묶음 순서 그대로다.
+    if (world_ == nullptr || FindFreshComponent(fresh) != nullptr) {
+        return false;
+    }
+
+    bool levelScript = false;
+    auto read = world_->With<Actor>(
+        fresh, [&levelScript](Actor& actor) noexcept { levelScript = actor.IsLevelScript(); });
+    return read && levelScript;
+}
+
 void ScriptWorldRegeneration::Discard(ObjectHandle fresh) noexcept {
     if (world_ == nullptr) {
         return;
