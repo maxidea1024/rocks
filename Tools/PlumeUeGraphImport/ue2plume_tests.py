@@ -188,7 +188,9 @@ def test_select_selector():
 
 def test_empty_binding():
     # 빈 binding은 Binding 모드만 적고, 이름 있는 binding은 그대로다.
+    # 이름이 None인 낡은 변수는 버린다.
     document = run([map_input()], [variable("Particles.Mass", "Binding", ""),
+                                   variable("None", "FailIfPreviouslyNotSet", ""),
                                    variable("Particles.RotationalInertia", "Binding", "Particles.Mass")])
     return document["version"]["variables"] == [
         {"name": "Particles.Mass", "type": "float", "defaultMode": "Binding"},
@@ -230,8 +232,27 @@ def test_op_enum_numeric_input():
             and state_edge in edges(document))
 
 
+def switch_node(expose, parameter):
+    props = {"SwitchTypeData": {"bExposeAsPin": expose}, "NumOptionsPerVariable": 2,
+             "OutputVars": [{"name": "NiagaraParameterMap", "type": type_ref(MAP)}]}
+    if parameter:
+        props["InputParameterName"] = parameter
+    pins = [pin("Selector", "in", BOOL, "StaticType")] if expose else []
+    return node("NiagaraNodeStaticSwitch", "Switch", pins + [pin("NiagaraParameterMap", "out", MAP)], props)
+
+
+def test_static_switch_exposed_selector():
+    # 핀으로 정하는 switch(UE IsSetByPin)는 이름 없이 받고, 이름도 핀도 상수도 없으면 ConvertError다
+    # (06.12.20 PU4f3d — Solve 끌림 오프셋).
+    exposed = find(run([switch_node(True, "")]), "Switch")["properties"]["value"]
+    named = find(run([switch_node(False, "Flag")]), "Switch")["properties"]["value"]
+    return (exposed["exposeAsPin"] and exposed["inputParameter"] == ""
+            and not named["exposeAsPin"] and named["inputParameter"] == "Flag"
+            and raises([switch_node(False, "")], "static switch without a parameter name, a switch constant or a pin"))
+
+
 TESTS = [test_output_tag, test_output_tag_map_pins, test_op_static, test_select_selector, test_empty_binding,
-         test_op_enum_numeric_input]
+         test_op_enum_numeric_input, test_static_switch_exposed_selector]
 
 
 def main():

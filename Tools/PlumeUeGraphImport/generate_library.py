@@ -39,6 +39,7 @@ UPDATE_HEADER = "particle update solver function, converted from the UE graph"
 MATH_HEADER = "unit conversion math function, converted from the UE graph"
 UPDATE_MODULE_DOC = "Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.20-UpdateForceModules.ko.md PU4f3c"
 UPDATE_MODULE_HEADER = "particle update module, converted from the UE graph"
+SOLVE_MODULE_DOC = "Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.20-UpdateForceModules.ko.md PU4f3d"
 # UE FNiagaraModuleDependency 기본 OnlyEvaluateInScriptUsage(Spawn·Update·Event·SimulationStage bit 1–4)다.
 ALL_DEPENDENCY_USAGES = 30
 PROJECT_FILE = '{\n  "fileVersion": 1,\n  "engineVersion": "0.1",\n  "plugins": []\n}\n'
@@ -77,6 +78,15 @@ SCRIPTS = [
      "category": "Rotation", "keywords": "Rotation update velocity rate",
      "description": "Converts a Rotational Velocity vector into a quat and multiplies it against the existing orientation quat. ",
      "doc": UPDATE_DOC, "header": UPDATE_HEADER},
+    # 입자 갱신 해석기 모듈(06.12.20 PU4f3d): 노출 판 1.0의 소스는 NiagaraScriptSource_0이다.
+    {"path": "Modules/Solvers/SolveForcesAndVelocity", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 160,
+     "role": "Module", "category": "Forces", "keywords": "Force Solve",
+     "description": "Takes the values accumulated into Transient.PhysicsForce, multiplies by Engine.DeltaTime and "
+                    "adds to the current Velocity. Outputs the updated Particles.Velocity and Particles.Position."
+                    "\r\n\r\nIf the forces have been converted to Velocity (Write to Intrinsic Properties is "
+                    "checked in the advanced tab which means the force was applied to velocity), then zero out "
+                    "Transient.PhysicsForce and Transient.PhysicsDrag.",
+     "doc": SOLVE_MODULE_DOC, "header": UPDATE_MODULE_HEADER},
     # 모듈(06.12.19 PU4f2f): 노출 1.1의 소스는 NiagaraScriptSource_0이다.
     {"path": "Modules/Spawn/Location/V2/ShapeLocation", "source": "NiagaraScriptSource_0", "minor": 1, "mask": 248,
      "role": "Module", "suggested": True, "category": "Location",

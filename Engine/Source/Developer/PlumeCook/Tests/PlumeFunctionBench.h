@@ -450,6 +450,8 @@ inline constexpr usize FunctionProbeOutputs = 5;
 inline constexpr usize FunctionProbeCapacity = 128;
 // 기대값 계산·실행을 되풀이하는 상한이다(probe 입력이 앞 probe 값에 기대는 깊이보다 크다).
 inline constexpr usize FunctionProbePasses = 8;
+// 여러 프레임 probe 실행의 패스 상한 여유다(프레임 수 + 이 값 — 첫 수집 패스와 마지막 시험 패스).
+inline constexpr usize FunctionProbeFrameSlack = 2;
 // 번호 붙은 이름 하나의 byte 상한이다(끝 0 포함).
 inline constexpr usize BenchNumberedNameBytes = 32;
 
@@ -609,20 +611,24 @@ struct FunctionProbes {
     // 이미 읽은 probe의 bit가 이번 실행과 모두 같으면 참이다(기대값은 앞 패스 bit로 계산했으므로
     // 마지막 패스는 이 값으로 시험 호출과 같은 시스템의 bit임을 단언한다 — PUD104).
     bool Read(BenchExecution& run) noexcept {
+        return Read(run.particleSpawn);
+    }
+
+    // 입자 실행 run(입자 생성 실행, 또는 probe 속성을 그대로 넘긴 입자 갱신 프레임 실행 —
+    // BenchFramesWithProbes)의 행 0에서 읽는다. 돌려주는 값은 위와 같다.
+    bool Read(plume_compiler_test::VmRun& run) noexcept {
         bool same = true;
         for (usize index = 0; index < count; ++index) {
             FunctionProbe& probe = probes[index];
             float outputs[FunctionProbeOutputs] = {};
             const usize width = OutputWidth(probe.kind);
             for (usize component = 0; component < width; ++component) {
-                outputs[component] =
-                    run.particleSpawn.OutFloat(names[index], static_cast<uint32>(component), 0);
+                outputs[component] = run.OutFloat(names[index], static_cast<uint32>(component), 0);
             }
 
             if (probe.kind == FunctionProbeKind::SafeDirection) {
-                outputs[VmVector3] = run.particleSpawn.OutFloat(lengthNames[index], 0, 0);
-                outputs[VmVector3 + 1] =
-                    run.particleSpawn.OutInt(belowNames[index], 0, 0) != 0 ? 1.0f : 0.0f;
+                outputs[VmVector3] = run.OutFloat(lengthNames[index], 0, 0);
+                outputs[VmVector3 + 1] = run.OutInt(belowNames[index], 0, 0) != 0 ? 1.0f : 0.0f;
             }
 
             for (usize component = 0; component < FunctionProbeOutputs; ++component) {
@@ -832,6 +838,60 @@ void BenchWithProbes(const BenchProbeSetup& setup, Build&& build, Expect&& expec
     }
 
     // probe 깊이가 FunctionProbePasses를 넘었다(시험 결함).
+    CHECK(false);
+}
+
+// 여러 프레임 probe 실행이다(06.12.20-UpdateForceModules.ko.md "여러 프레임 probe" — PUD120):
+// expect(probes)로 모든 프레임의 기대값을 계산해, 모르는 probe가 없을 때까지 probe만 넣은 시스템을
+// 한 번씩 돌려 bit를 모은다(프레임 f의 probe 입력이 앞 프레임 probe 결과에 기댈 수 있어 패스 상한은
+// max(frames + 2, FunctionProbePasses)다 — 한 프레임 안의 probe 사슬은 단일 실행과 같은 상한).
+// 마지막 패스는 build(function)의 시험 사슬과 probe를 한 시스템에 넣어 BenchFrames로 frames 프레임
+// 돌리고 visit(frame, 실행, 남은 행 수)을 부른다. probe 값은 입자 생성이 쓰고 입자 갱신이 그대로
+// 넘기므로, 첫 프레임 실행의 행 0에서 다시 읽어 앞 패스 bit와 같다고 단언한다(비교에 쓴 bit가
+// 시험과 같은 시스템의 값이다). 입자 갱신 uniform은 고치지 않는다(prepare 없음).
+template <typename Build, typename Expect, typename Visit>
+void BenchFramesWithProbes(usize frames, Build&& build, Expect&& expect, Visit&& visit) noexcept {
+    // 엔진 스크립트는 한 번 가져와 모든 패스가 함께 쓴다.
+    ModuleBench scripts;
+    REQUIRE(scripts.ready);
+    REQUIRE(scripts.ImportAll());
+    FunctionProbes probes;
+    const usize framePasses = frames + FunctionProbeFrameSlack;
+    const usize passes = FunctionProbePasses < framePasses ? framePasses : FunctionProbePasses;
+    for (usize pass = 0; pass < passes; ++pass) {
+        probes.Begin();
+        expect(probes);
+        probes.Prune();
+        BenchFunctionEmitter function(scripts);
+        if (!probes.Complete()) {
+            probes.Add(function);
+            BenchFunctionCompile compiled(function, false);
+            REQUIRE(compiled.Clean());
+            BenchExecution run(compiled.compiled.data);
+            probes.Read(run);
+            continue;
+        }
+
+        build(function);
+        probes.Add(function);
+        BenchFunctionCompile compiled(function, false);
+        REQUIRE(compiled.Clean());
+        bool same = true;
+        BenchFrames(
+            compiled.compiled.data, BenchValues, frames,
+            [](usize, plume_compiler_test::VmRun&) noexcept {},
+            [&](usize frame, plume_compiler_test::VmRun& run, usize alive) noexcept {
+                if (frame == 0) {
+                    same = probes.Read(run);
+                }
+
+                visit(frame, run, alive);
+            });
+        CHECK(same);
+        return;
+    }
+
+    // probe 깊이가 패스 상한을 넘었다(시험 결함).
     CHECK(false);
 }
 

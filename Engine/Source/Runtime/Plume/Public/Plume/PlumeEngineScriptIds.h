@@ -298,6 +298,12 @@ inline constexpr AssetId PlumeEngineScriptParticleStateId{
 inline constexpr Guid PlumeEngineScriptParticleStateVersionId{0xd1310a0134f549edull,
                                                               0xbf96f074d6cb9970ull};
 
+// Solve Forces and Velocity: Transient 힘·끌림을 속도·위치에 적분하고, 켜지면 회전 해석기를 돈다.
+inline constexpr AssetId PlumeEngineScriptSolveForcesAndVelocityId{
+    Guid{0xa11fd3f39eb14cb8ull, 0x90b671edcc3430e1ull}};
+inline constexpr Guid PlumeEngineScriptSolveForcesAndVelocityVersionId{0x501d0d4b744941c4ull,
+                                                                       0xa12c74b732a4b32bull};
+
 // 모든 엔진 스크립트다(경로 순).
 inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptDirectionAndLengthSafeId, PlumeEngineScriptDirectionAndLengthSafeVersionId,
@@ -428,6 +434,9 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptApplyRotationVectorId, PlumeEngineScriptApplyRotationVectorVersionId,
      "/Engine/Plume/Modules/Solvers/ApplyRotationVector",
      "SourceArt/Plume/Modules/Solvers/ApplyRotationVector.rplumescript"},
+    {PlumeEngineScriptSolveForcesAndVelocityId, PlumeEngineScriptSolveForcesAndVelocityVersionId,
+     "/Engine/Plume/Modules/Solvers/SolveForcesAndVelocity",
+     "SourceArt/Plume/Modules/Solvers/SolveForcesAndVelocity.rplumescript"},
     {PlumeEngineScriptInitializeParticleId, PlumeEngineScriptInitializeParticleVersionId,
      "/Engine/Plume/Modules/Spawn/Initialization/V2/InitializeParticle",
      "SourceArt/Plume/Modules/Spawn/Initialization/V2/InitializeParticle.rplumescript"},

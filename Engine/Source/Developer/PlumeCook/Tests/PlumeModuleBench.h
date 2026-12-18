@@ -340,6 +340,14 @@ struct BenchChain {
         Then(set);
     }
 
+    // static 맵 쓰기다: name(static 타입 type)에 저장 값 bytes를 쓴다(뒤 모듈의 static 읽기가
+    // 받는다 — 6.12.7절 static 값 전파, 예: Particles.RotationalVelocityEnabled).
+    void WriteStatic(StringView name, StringView type, const Array<uint8>& bytes) noexcept {
+        const Guid set = doc.MapSet({{name, type, true}});
+        doc.SetValue(set, name, bytes);
+        Then(set);
+    }
+
     // value 노드의 pin 출력을 target(타입 type)에 쓴다.
     void Store(Guid value, StringView pin, StringView target, StringView type) noexcept {
         const Guid set = doc.MapSet({{target, type}});

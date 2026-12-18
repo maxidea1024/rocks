@@ -895,14 +895,17 @@ def convert(spec):
             defaults, _ = literal_defaults(export, typed=False)
             # 컴파일러가 정하는 switch(SwitchConstant — Script.Usage 등)는 UE에 매개변수 이름이 없다.
             # SwitchConstant가 있으면 그것이 우선이고 이름은 버린다(UE IsSetByCompiler — PUD113).
+            # 핀으로 정하는 switch(bExposeAsPin — UE IsSetByPin)는 Selector 핀의 static 값이 고르므로 이름이
+            # 없어도 된다(Solve Forces and Velocity의 끌림 오프셋 — 06.12.20 PU4f3d).
             switch_constant = data.get("SwitchConstant", "") or ""
+            expose_as_pin = bool(data.get("bExposeAsPin", False))
             input_parameter = "" if switch_constant else props.get("InputParameterName", "")
-            if not input_parameter and not switch_constant:
-                raise ConvertError(f"{name}: static switch without a parameter name or a switch constant")
+            if not input_parameter and not switch_constant and not expose_as_pin:
+                raise ConvertError(f"{name}: static switch without a parameter name, a switch constant or a pin")
             add(name, "Plume.StaticSwitch", "PlumeStaticSwitchNodeProperties", {
                 "switchType": {"Bool": "Bool", "Integer": "Integer", "Enum": "Enum"}[switch_type],
                 "enumType": enum_type, "caseCount": int(props.get("NumOptionsPerVariable", 2)),
-                "inputParameter": input_parameter, "exposeAsPin": bool(data.get("bExposeAsPin", False)),
+                "inputParameter": input_parameter, "exposeAsPin": expose_as_pin,
                 "switchConstant": switch_constant, "outputs": var_outputs(props)},
                 export, defaults or None)
             wire_inputs(name, export)
@@ -1064,9 +1067,10 @@ def convert(spec):
             continue
         props = export.get("props", {})
         mode = props.get("DefaultMode", "ENiagaraDefaultMode::Value").split("::")[-1]
-        if props.get("bIsStaticSwitch") or mode == "Value":
-            continue
         variable = props["Variable"]
+        # 이름이 None(UE 빈 FName)인 낡은 변수는 어떤 읽기도 닿지 않으므로 버린다(06.12.20 PU4f3d — Solve).
+        if props.get("bIsStaticSwitch") or mode == "Value" or variable["name"] == "None":
+            continue
         item = {"name": variable["name"], "type": rocks_type(variable["type"]["ClassStructOrEnum"]["ref"]),
                 "defaultMode": mode}
         if mode == "Binding":
