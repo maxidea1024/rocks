@@ -2,14 +2,14 @@
 
 구현은 별도 worktree(브랜치 `feature/localization`)에서 한다. 단계마다 리뷰를 받고, 준비되면 `feature/engine-runtime`에 병합한다. 공개 API가 바뀌는 단계(LZ1·LZ2)는 착수 전과 병합 전에 다른 세션에 알린다.
 
-### 11.1 단계 표
+### 11.1 단계 테이블
 
 | 단계 | 내용 | 완료 조건 |
 |---|---|---|
-| LZ1 | Localization 핵심: `Loc.h`(`TextLiteral`·`Loc`·`Invariant`·`LocInfo`, 컴파일 때 검사), intern 표, TextId v2, 서식 문법 파서(constexpr 하나 — 5.2절, `{{`·`}}` 폐지, 인자 없는 문구도 패턴), `TextArgumentValue`, `Format`이 `Text`를 돌려줌, 문구 allocator와 allocator 인자 삭제·`DeepClone` 삭제·`Text::Invariant` → `FromValue`(쓰는 곳 전수 — 4.7절), 영속 형태 CodeLiteral(키 참조, 리플렉션 쪽과 함께), 코드 문구 등록부(개발 중 원문 언어 JSON5), 음성 컴파일 시험 자리, `TextContextProvider`·`SourceTextContextProvider`. 복수형·숫자는 임시 영어 규칙(5.5절) | 10.1절 LZ1 행, 저장소 전체 빌드·바뀐 시험 통과, 컴파일 시간·변환·`Format` 비용 측정 기록 |
+| LZ1 | Localization 핵심: `Loc.h`(`TextLiteral`·`Loc`·`Invariant`·`LocInfo`, 컴파일 때 검사), intern 테이블, TextId v2, 서식 문법 파서(constexpr 하나 — 5.2절, `{{`·`}}` 폐지, 인자 없는 문구도 패턴), `TextArgumentValue`, `Format`이 `Text`를 돌려줌, 문구 allocator와 allocator 인자 삭제·`DeepClone` 삭제·`Text::Invariant` → `FromValue`(쓰는 곳 전수 — 4.7절), 영속 형태 CodeLiteral(키 참조, 리플렉션 쪽과 함께), 코드 문구 등록부(개발 중 원문 언어 JSON5), 음성 컴파일 시험 자리, `TextContextProvider`·`SourceTextContextProvider`. 복수형·숫자는 임시 영어 규칙(5.5절) | 10.1절 LZ1 행, 저장소 전체 빌드·바뀐 시험 통과, 컴파일 시간·변환·`Format` 비용 측정 기록 |
 | LZ2 | UI 연결: UI API `Text` 전환(9.1절), `TextLabel`의 Text 보관과 revision 캐시(9.2절), 레이블 factory 전환, 셸 이전(`ShellTexts`·`LocalizedTextDesc`·`ResolveLocalizedText` 삭제), ToolElements·UiFramework·EditorFramework 문자열 이전, LZ1의 `FromValue` 바꾼 자리 전수 검토(LZ1a 뒤 StringView를 받는 UI API — `ShapePlainLabel`·`DragDecorator::SetText`·`HeaderRow` 열 이름·`SearchBox`·`TextEntryPopup` 안내문·`MenuContext`·`ControlCaption`·`TextShaper::ShapeRuns`·`Breadcrumb` — 는 잘못된 UTF-8이면 InvalidArgument 대신 Fatal이다. 지금 호출원은 모두 검사된 `String`이나 리터럴이고, Text로 바뀔 때 외부 입력 경계에서 검사한다), `CommonText`, LP1·LP2·LP3 정책 검사(켜기 전 위반 수 측정), `ProgressHub` 미리 풀기 제거 | LP 위반 0(허용 목록 제외), UiDemo 갤러리 self-test·화면 확인, 해석 호출 시험 |
-| LZ3 | 번역 데이터(하위 단계 LZ3a–LZ3k — 표 아래): `TextCatalog`(언어 고르기·정규화·사슬·`TextService`·`OnTextRevisionChanged`·부트 TextService·창 단위 서비스), 메모리 안 catalog 재구성(7.6절), JSON5 읽기·감시, `LocalizationTools`(sync·check·accept·status·fix-ids, C++ lexer, PO·XLIFF·CSV 내보내기·가져오기, 7.9절 항목 검사), UI 언어 변경(9.3절), pseudo 언어, 시작 화면·진행 표시 연결 | 10.2·10.3·10.4절 해당 행, 엔진 `en` 원문 파일 생성, pseudo로 갤러리 확인, PO를 번역 도구 하나(Poedit 또는 Weblate)에 넣어 왕복 |
-| LZ4 | 서식 규칙(하위 단계 LZ4a–LZ4d — 표 아래): CLDR 데이터 vendoring과 생성기, `CultureRules`(복수형·서수·숫자), `josa`, 번역문 범주 검사 | 10.1절 서식·CLDR·josa 행, 생성 표 크기 기록 |
+| LZ3 | 번역 데이터(하위 단계 LZ3a–LZ3k — 테이블 아래): `TextCatalog`(언어 고르기·정규화·사슬·`TextService`·`OnTextRevisionChanged`·부트 TextService·창 단위 서비스), 메모리 안 catalog 재구성(7.6절), JSON5 읽기·감시, `LocalizationTools`(sync·check·accept·status·fix-ids, C++ lexer, PO·XLIFF·CSV 내보내기·가져오기, 7.9절 항목 검사), UI 언어 변경(9.3절), pseudo 언어, 시작 화면·진행 표시 연결 | 10.2·10.3·10.4절 해당 행, 엔진 `en` 원문 파일 생성, pseudo로 갤러리 확인, PO를 번역 도구 하나(Poedit 또는 Weblate)에 넣어 왕복 |
+| LZ4 | 서식 규칙(하위 단계 LZ4a–LZ4d — 테이블 아래): CLDR 데이터 vendoring과 생성기, `CultureRules`(복수형·서수·숫자), `josa`, 번역문 범주 검사 | 10.1절 서식·CLDR·josa 행, 생성 테이블 크기 기록 |
 | LZ5 | 에셋·쿠킹: 메타데이터 Text(6.2절), 에셋 Text id 규칙(6.4절)과 인스펙터 Text 편집기, 이진 catalog와 쿠킹(7.6절), 언어별 에셋 판(6.5절), 에디터 미리보기 언어(8.4절) | 10.3절 메타데이터·에셋·쿠킹 행, 쿠킹 결정성, Tryout 미리보기 언어 확인 |
 | LZ6 | Sparks: `Loc` 꼴 변경과 컴파일 때 인자 대조(6.3절), 스크립트 수집 | Sparks 규칙별 양성·음성·golden |
 
@@ -22,9 +22,9 @@ LZ1은 저장소 전체를 건드리므로 하위 단계로 나눈다. 하위 �
 | 하위 단계 | 내용 |
 |---|---|
 | LZ1a | 문구 allocator(4.8절)와 allocator 인자 삭제, `Text::Invariant` → `FromValue`, `Format`·`FromValue`·`Integer`가 `Text`를 돌려줌, `TextArgumentValue`(Text·정수·실수), `DeepClone` 삭제, `ResolveText`·`CatalogSnapshot::Create`의 allocator 삭제, 저장소 전체 쓰는 곳 변경과 시험 이전, 시험 전용 헤더 정책 `test-only-header` |
-| LZ1b | `Loc.h`(`TextLiteral`·`Loc`·`Invariant`·`LocInfo`, 컴파일 때 키·NUL·길이 검사 — 원문 UTF-8은 첫 변환 때, LD28), intern 표(주소 빠른 길·모듈 내림 통지), 문구 allocator 누수 확인과 통계 함수(4.8절), TextId v2, 음성 컴파일 시험 자리, 컴파일 시간·변환 비용 측정 |
-| LZ1c | constexpr 서식 파서 하나(5.2절 — consteval 검사·해석 공용), 패턴 표지, `{{`·`}}` 폐지, `Invariant` 글자 그대로, `Format` 인자 이름 대조와 출처별 처리(4.6절), 임시 영어 규칙(5.5절) |
-| LZ1d | 영속 형태 CodeLiteral(키 참조)과 코드 문구 등록부(4.9절), 리플렉션 codec(wire 형태 3·JSON `{"key","source"}`), intern 표 키 색인 |
+| LZ1b | `Loc.h`(`TextLiteral`·`Loc`·`Invariant`·`LocInfo`, 컴파일 때 키·NUL·길이 검사 — 원문 UTF-8은 첫 변환 때, LD28), intern 테이블(주소 빠른 길·모듈 내림 통지), 문구 allocator 누수 확인과 통계 함수(4.8절), TextId v2, 음성 컴파일 시험 자리, 컴파일 시간·변환 비용 측정 |
+| LZ1c | constexpr 서식 파서 하나(5.2절 — consteval 검사·해석 공용), 패턴 마커, `{{`·`}}` 폐지, `Invariant` 글자 그대로, `Format` 인자 이름 대조와 출처별 처리(4.6절), 임시 영어 규칙(5.5절) |
+| LZ1d | 영속 형태 CodeLiteral(키 참조)과 코드 문구 등록부(4.9절), 리플렉션 codec(wire 형태 3·JSON `{"key","source"}`), intern 테이블 키 색인 |
 | LZ1e | `TextContextProvider`·`TextContextSnapshot`·`SourceTextContextProvider`, `ResolveText`의 문맥 인자(5.6·8.3절) |
 
 LZ2도 UI 세션·Strata 세션과 맞춘 순서로 나눈다(2026-12-07 — 두 세션 동의, 기다릴 단계 없음. UI 세션의 머티리얼 작업 파일 Brush·PaintList·UiRender·Image·ImageWidget·RetainedPanel·갤러리는 피하고 갤러리·UiDemo는 호출만 고친다).
@@ -36,26 +36,26 @@ LZ2도 UI 세션·Strata 세션과 맞춘 순서로 나눈다(2026-12-07 — 두
 | LZ2c | 위쪽 모듈: UiWidget(`RefreshText` → 문맥 훅)·ToolElements 문구 상수, EditorFramework(`ShellTexts`·`LocalizedTextDesc` 삭제, `PanelRegistry`·상태 표시줄·셸 메뉴), 알림 다시 풀기·필터 막대 문구 |
 | LZ2d | 나머지: Progress·SplashScreen 문구(미리 풀기는 LZ1e에서 없어짐), LZ1a `FromValue` 자리 검토, `CommonText`, LP1–LP3 정책 검사. 하위 단계 LZ2d1–LZ2d6(LZ2d5는 a·b — 9.2d절) |
 
-LZ3도 하위 단계로 나눈다(2026-12-12). LZ3a·LZ3b는 Localization(Core) 안이라 다른 세션 파일에 닿지 않는다. LZ3d부터 호스트(Sandbox·Strata·UiDemo)에 닿으므로 그 단계마다 공지한다. 복수 범주 검사·숫자 서식은 LZ4이고, LZ3b가 들여오는 CLDR 판 위에 LZ4가 규칙 표를 더한다(같은 판, 생성기 하나).
+LZ3도 하위 단계로 나눈다(2026-12-12). LZ3a·LZ3b는 Localization(Core) 안이라 다른 세션 파일에 닿지 않는다. LZ3d부터 호스트(Sandbox·Strata·UiDemo)에 닿으므로 그 단계마다 공지한다. 복수 범주 검사·숫자 서식은 LZ4이고, LZ3b가 들여오는 CLDR 판 위에 LZ4가 규칙 테이블을 더한다(같은 판, 생성기 하나).
 
 | 하위 단계 | 내용 |
 |---|---|
 | LZ3a | 메모리 안 catalog 재구성(7.6절): snapshot = TextId 정렬 배열 + (revision, 오프셋, 길이) 배열 + 번역 묶음 하나, 이진 탐색, 정렬 뒤 이웃 비교 중복 검사, 한도 `MaxCatalogEntries` 1M·`MaxCatalogBytes` 256 MiB, 해석 작업량은 사슬 단계마다 조회 1(사슬 자체와 revision이 맞는 첫 번역 고르기는 LZ1e에서 끝 — 8.2절) |
-| LZ3b | 언어 태그(8.2절): `CultureTag`(BCP 47 정규화·CLDR 별칭), CLDR 49 likelySubtags·parentLocales·aliases vendoring(`Core/Source/ThirdParty/CldrData`)과 생성 표(`CldrTables.generated.h`, 정책 `cldr-tables` — 5.5절), 확장형·비교형, 부모 사슬, 폴더 고르기(비교형이 같은 폴더가 여럿이면 더 구체적인 쪽 먼저) |
-| LZ3c1 | `TextCatalog` 모듈(Engine Runtime, 새)과 JSON5 catalog 읽기(7.2절 "실행 중 읽기"): `ReadCultureCatalog` — 루트마다 원문 언어 파일과 언어 폴더 파일, 파일 머리 검사(format·culture·domain), 출처 병합(같은 키 다른 원문 `AlreadyExists`), revision(확정 항목은 `translatedFrom`, 확정 전 항목은 지금 원문), 확정 해시 `TextAcceptanceHash`, 읽기 방식(Preview·Accepted — 7.8절), 항목 거부(모르는 키·필드·state, 중복)와 진단(파일·행·열). Localization에 공개 `TextAllocator()` |
+| LZ3b | 언어 태그(8.2절): `CultureTag`(BCP 47 정규화·CLDR 별칭), CLDR 49 likelySubtags·parentLocales·aliases vendoring(`Core/Source/ThirdParty/CldrData`)과 생성 테이블(`CldrTables.generated.h`, 정책 `cldr-tables` — 5.5절), 확장형·비교형, 부모 사슬, 폴더 고르기(비교형이 같은 폴더가 여럿이면 더 구체적인 쪽 먼저) |
+| LZ3c1 | `TextCatalog` 모듈(Engine Runtime, 새)과 JSON5 catalog 읽기(7.2절 "실행 중 읽기"): `ReadCultureCatalog` — 루트마다 원문 언어 파일과 언어 폴더 파일, 파일 헤더 검사(format·culture·domain), 출처 병합(같은 키 다른 원문 `AlreadyExists`), revision(확정 항목은 `translatedFrom`, 확정 전 항목은 지금 원문), 확정 해시 `TextAcceptanceHash`, 읽기 방식(Preview·Accepted — 7.8절), 항목 거부(모르는 키·필드·state, 중복)와 진단(파일·행·열). Localization에 공개 `TextAllocator()` |
 | LZ3c2a | 서식 문구 구조 꺼내기(5.2절): 검사 모드 파서의 선택 hook(값 자리 표기·선택 인자 case — 기존 처리기는 그대로, Loc 컴파일 때 검사 비용 없음)과 공개 `TextPatternOutline`(인자·사용·josa·선택 인자마다 selector·글자 수) |
 | LZ3c2b | `RichTextMarkup`을 UiFramework에서 Localization으로 옮김(LD31 — 이동만, 이름 공간 `rocks`, 시험도 옮김, UiToolkit 27장 위치 정정) |
 | LZ3c2c | 7.9절 항목 검사 중 실행 중 몫(`TranslatedTextChecker` — TextCatalog, 7.9절 "실행 중 항목 검사"): 인자 이름·형식, 문법, selector, 전각 괄호, josa 언어, 리치 텍스트 태그, 앞뒤 공백, 보이지 않는 문자, 원문 복사, 글자 수 한도. `ReadCultureCatalog`가 거부 항목은 넣지 않고 진단. 문자 체계 비율·복수 범주는 LZ4 |
 | LZ3d1 | `TextService` 본체(8.3절, `TextCatalog/TextService.h`): `Create`(루트 복사)·`SetCulture`(언어 폴더 찾기·사슬 폴더 고르기·폴더마다 `ReadCultureCatalog`·읽기 진단 로그·문맥 게시와 알림)·`Culture`·`Acquire`(여러 스레드)·`OnTextRevisionChanged`, 원문 언어(`en`)는 catalog 없이 원문 문맥 |
 | LZ3d2 | 처음 언어 고르기(8.2절): PlatformBase `platform::GetPreferredUiLanguages`·`RegisterPreferredUiLanguages`(Windows·macOS·iOS·Android — Android는 Launch가 JNI로 등록), 설정 `internationalization.culture`(부팅 CVar, TextCatalog `RegisterSettings`)·명령줄 `--culture=`, `ApplyStartupCulture`(고르기 순서와 실패 규칙 — 명령줄은 시작 실패, 설정·OS의 쓸 수 없는 언어는 Warning 뒤 다음, catalog 문제는 실패) |
 | LZ3d3 | 진단(8.7절): Localization `TextTranslationObserver`(해석이 못 찾은 번역마다 알림, `TextContextSnapshot::Create`가 공유해 쥠), TextService가 언어마다 관찰자 하나로 (언어, TextId)마다 한 번 Warning(코드 문구면 키)·한도 4096, Trace 카운터 `text.translation.missing`·`text.translation.stale`(지금 언어의 서로 다른 TextId 수) |
-| LZ3d4 | 엔진 부트 연결(8.3절 "호스트 연결"): TextCatalog `StartHostTextService`(엔진·프로젝트 `Content/Localization`, 사람 없는 실행은 OS 목록 안 씀), Sandbox(`--engine` — 설정 뒤 시작 화면 전, 진행 원천 문맥)·UiDemo·Strata 호스트가 TextService를 기본 공급자로 설치(`SourceTextContextProvider` 대신), OS 목록의 쓸 수 없는 언어는 Info, 엔진 폴더 없는 Sandbox는 Warning 뒤 엔진 번역 없이, UiDemo 실패 종료 코드 17 |
-| LZ3e | 개발 빌드 파일 감시와 재게시(7.8절·8.3절 "파일 감시와 재게시"): 루트 감시(`StartWatching`), 지금 언어 폴더·원문 폴더의 `.json5`가 바뀔 때만 다시 읽어 게시(설정 sync 지점 — `ReloadAtConfigSync`), 파일 거부면 기억한 이전 내용 유지·Error·`OnFileRejected`(화면 알림 원천 — Strata toast는 LZ3f), 항목 검사 실패 항목만 원문, 재게시 실패는 지금 문맥 유지, Sandbox·Strata 호스트가 설정 문맥으로 감시를 켬 |
+| LZ3d4 | 엔진 부트 연결(8.3절 "호스트 연결"): TextCatalog `StartHostTextService`(엔진·프로젝트 `Content/Localization`, 사람 없는 실행은 OS 목록 안 씀), Sandbox(`--engine` — 설정 뒤 시작 화면 전, 진행 소스 문맥)·UiDemo·Strata 호스트가 TextService를 기본 공급자로 설치(`SourceTextContextProvider` 대신), OS 목록의 쓸 수 없는 언어는 Info, 엔진 폴더 없는 Sandbox는 Warning 뒤 엔진 번역 없이, UiDemo 실패 종료 코드 17 |
+| LZ3e | 개발 빌드 파일 감시와 재게시(7.8절·8.3절 "파일 감시와 재게시"): 루트 감시(`StartWatching`), 지금 언어 폴더·원문 폴더의 `.json5`가 바뀔 때만 다시 읽어 게시(설정 sync 지점 — `ReloadAtConfigSync`), 파일 거부면 기억한 이전 내용 유지·Error·`OnFileRejected`(화면 알림 소스 — Strata toast는 LZ3f), 항목 검사 실패 항목만 원문, 재게시 실패는 지금 문맥 유지, Sandbox·Strata 호스트가 설정 문맥으로 감시를 켬 |
 | LZ3f1 | UI 언어 변경의 글꼴 몫(9.3절 "LZ3f1 구현"): 문맥이 언어 태그를 실음(`TextContextSnapshot::Create(culture, chain)`·`Culture()` — LZ4 서식도 씀), `UiWindowSet`이 공급자 문맥의 언어로 `FontText::SetCulture`(→ `CompositeFont::SetCulture`), 글꼴 culture가 바뀌면 묶인 레이블이 푼 글자가 같아도 다시 셰이핑(`TextShaper::ShapingGeneration`). 창 단위 공급자·revision 변경 때 Layout 무효화·창 제목은 LZ2a·LZ2b5에서 끝 |
 | LZ3f2 | Strata 언어 변경(8.2절·8.3절 "설정 따르기"): `internationalization.culture`를 실행 중 CVar로, `TextService::FollowCultureSetting`(OnSynced → 같은 고르기 규칙), `ShellProjectSwitch` 대화상자 글을 설치된 공급자로(`EditorNotifications` 로그는 원문 그대로), 번역 파일 거부 알림(`EditorShellArgs::textService`·`ShellTranslationNotices`) |
 | LZ3f3 | 게임 미리보기 서비스(8.4절 "구현(LZ3f3)"): EditorFramework가 `internationalization.preview_culture` 등록, `HostTextServiceRole::GamePreview`(엔진+프로젝트 루트, 원문 시작, 따르기 없음, 감시는 같음), `EditorShellArgs::previewTextService`, Tryout 시작 때 `ApplyPreviewCulture`, 세션 시작·프레임 동안 게임용 기본 공급자 |
-| LZ3f4 | 묶지 않은 셰이핑 자리도 글꼴 세대를 봄(9.3절 "LZ3f4 구현"): 트리 안 값 레이블은 `Text::FromValue` 묶음, 트리 밖 owner 값 레이블은 `TextLabel::ShapeValue`(차트), 말줄임 표지는 묶인 `MakeEllipsisMarker`(쓰는 레이블이 다시 풂), 편집 텍스트·출력 로그는 세대 비교, `CommandBindingTable`·`AssetBrowserView`는 행이 묶인 레이블이라 그대로 |
-| LZ3g | pseudo 언어(8.5절 "LZ3g 구현 규칙"): `IsPseudoCulture`(`pseudo`·`en-XA`), `TextContextSnapshot::Create`가 pseudo 문맥(빈 사슬, `IsPseudo`, 출시 빌드 `Unsupported`), 해석이 Localized 단위로 변환(글자 표 16자, 태그·엔티티·링크 주소·URL 건너뜀, 인자·숫자·Invariant 그대로, 대괄호는 Markdown 블록 표지 뒤·끝 펜스·표 행 뒤 빈 줄, 채움 30%), `TextService::SetCulture`·처음 고르기가 폴더 없이 받음 |
+| LZ3f4 | 묶지 않은 셰이핑 자리도 글꼴 세대를 봄(9.3절 "LZ3f4 구현"): 트리 안 값 레이블은 `Text::FromValue` 묶음, 트리 밖 owner 값 레이블은 `TextLabel::ShapeValue`(차트), 말줄임 마커는 묶인 `MakeEllipsisMarker`(쓰는 레이블이 다시 풂), 편집 텍스트·출력 로그는 세대 비교, `CommandBindingTable`·`AssetBrowserView`는 행이 묶인 레이블이라 그대로 |
+| LZ3g | pseudo 언어(8.5절 "LZ3g 구현 규칙"): `IsPseudoCulture`(`pseudo`·`en-XA`), `TextContextSnapshot::Create`가 pseudo 문맥(빈 사슬, `IsPseudo`, 출시 빌드 `Unsupported`), 해석이 Localized 단위로 변환(글자 테이블 16자, 태그·엔티티·링크 주소·URL 건너뜀, 인자·숫자·Invariant 그대로, 대괄호는 Markdown 블록 마커 뒤·끝 펜스·테이블 행 뒤 빈 줄, 채움 30%), `TextService::SetCulture`·처음 고르기가 폴더 없이 받음 |
 | LZ3h1 | `LocalizationTools` 모듈(Developer, 새)과 C++ lexer `ScanCodeTexts`(7.3절 "LZ3h 구현 규칙" — 주석·리터럴·raw 문자열·전처리 줄 건너뜀, 다른 이름·선언 구분, 리터럴 열·`LocInfo` 지정 초기화·이스케이프, 매크로 정의 안 `Loc`과 리터럴 아닌 인자 오류, 컴파일 때와 같은 값 검사) |
 | LZ3h2 | 동기화 핵심 `SyncTextFiles`(7.3절): 루트·domain 합치기와 소유 루트, 원문 언어 파일 생성(`args` 파생), 언어 파일의 `new`·`needs-review`·모듈 옮김, 1:1 이름 변경 짝, Retired 보관·되살리기, 결정적 원자 쓰기·지우기. 실행 중 읽기가 `Retired.json5`·`Waivers.json5`를 건너뜀 |
 | LZ3h3 | `text-sync` 명령(루트·모듈 폴더 찾기, 오류·요약 출력, `--check`), 엔진 `en` 원문 파일 생성·커밋, 저장소 생성 파일이 코드와 맞는지 보는 시험. 메타데이터·에셋 문구 수집은 LZ5, Sparks 패키지 수집은 LZ6 |
@@ -64,34 +64,34 @@ LZ3도 하위 단계로 나눈다(2026-12-12). LZ3a·LZ3b는 Localization(Core) 
 | LZ3i2 | `text-check`(7.4절): 도구 명령 공통부(text-sync에서 꺼냄 — 인자·루트와 모듈 찾기·출력), 동기화 비교(`SyncTextFiles` Check — 바꿀 파일마다 오류), 대소문자만 다른 키·플러그인 접두·`Common.` 같은 원문·문장 조각, 언어마다 검사용 읽기와 개수, 확정 전 낡은 항목 경고, `--cultures`·`--invariants`. LP3는 정책 검사 몫, 에셋 행·`--assets`는 LZ5 |
 | LZ3i3 | `text-check --strict`(출시 문 — 7.9절)와 `Waivers.json5`(키·발견 종류·원문 revision·이유, 안 쓰이는 승인 경고) |
 | LZ3i4 | `text-accept`(7.5절): `--key`·`--all-unaccepted`, 항목 검사 거부, `translatedFrom`·`state`·`accepted` 고치기, text-sync와 같은 언어 파일 쓰기(공용으로 꺼냄) |
-| LZ3i5 | `text-status`(7.7절): 언어·영역별 개수(번역·검수·낡음·확정 전·새·거부)와 원문 단어 수, 표·CSV |
+| LZ3i5 | `text-status`(7.7절): 언어·영역별 개수(번역·검수·낡음·확정 전·새·거부)와 원문 단어 수, 테이블·CSV |
 | LZ3j | `text-export`·`text-import` PO·XLIFF·CSV(7.5·7.9절 — 기준 지문·충돌·잃지 않기·CSV 부작용), XLIFF 판과 `.xlsx` 여부 결정(1.2·만들지 않음), PO를 번역 도구 하나로 왕복 — 하위 단계 LZ3j1–LZ3j5 |
 | LZ3j1 | 내보내기 기록(`Exports/<id>.json5`)과 `text-export` PO(7.7절 "LZ3j 구현 규칙" — 내보내기 상태 일곱·`--only`, 메모·인자·한도·발견·보조 지문·쓰인 자리 주석, fuzzy·이전 원문, 이스케이프·여러 줄), 검사용 읽기 원문에 `maxChars`·`args`·`note` |
-| LZ3j2 | `text-import` PO: 미리보기·`--apply`, 기준 지문 찾기(기록·보조·`--trust-unbased`), 원문 바뀜 거부·저장소 번역 바뀜 충돌, 검토 표지, 항목 검사, 빈 번역(`--allow-clear`), 언어 파일 쓰기(없는 파일 만들기 포함), 요약 |
-| LZ3j3 | CSV 내보내기·가져오기: Core CSV 쓰기(읽기 옆), BOM·CRLF, 수식 칸 `'`, 첫 행 주석 id, `state` 열 표지 — 둘로 나눈다 |
+| LZ3j2 | `text-import` PO: 미리보기·`--apply`, 기준 지문 찾기(기록·보조·`--trust-unbased`), 원문 바뀜 거부·저장소 번역 바뀜 충돌, 검토 마커, 항목 검사, 빈 번역(`--allow-clear`), 언어 파일 쓰기(없는 파일 만들기 포함), 요약 |
+| LZ3j3 | CSV 내보내기·가져오기: Core CSV 쓰기(읽기 옆), BOM·CRLF, 수식 칸 `'`, 첫 행 주석 id, `state` 열 마커 — 둘로 나눈다 |
 | LZ3j3a | Core `AppendCsvField`(앞붙임 판 포함)와 `TryParseCsv`의 비ASCII 칸 수정(byte마다 붙이던 것을 구간째로), `text-export --format=csv`(7.7절 "CSV 쓰기" — 주석 행 `Language`·id, 열 열하나, 수식 막기 `TextCsvFormat`, `TextKeyArea` 공용화) |
-| LZ3j3b | `text-import` CSV(7.7절 "CSV 읽기" — 엄격한 따옴표 검사, 주석·머리 행, 열 이름, 넘친 칸, `state` 칸 판정), 가져오기 항목 목록을 형식 공용(`TextImportFile`)으로 |
+| LZ3j3b | `text-import` CSV(7.7절 "CSV 읽기" — 엄격한 따옴표 검사, 주석·헤더 행, 열 이름, 넘친 칸, `state` 칸 판정), 가져오기 항목 목록을 형식 공용(`TextImportFile`)으로 |
 | LZ3j4 | XLIFF 1.2 내보내기·가져오기: Core XML 읽기·쓰기(필요한 부분 — 요소·속성·글자·엔티티·CDATA·주석, DTD 없음), `maxwidth`·note·`state`·`alt-trans` — 셋으로 나눈다 |
 | LZ3j4a | Core XML(7.7절 "Core XML" — `TryParseXml` 노드 목록·네임스페이스·엔티티·문자 참조·CDATA·줄 끝·속성 정규화·DTD 거부·깊이 상한, `AppendXmlText`·`AppendXmlAttribute`) |
 | LZ3j4b | `text-export --format=xliff`(7.7절 "XLIFF 쓰기" — `file` 속성 id, `trans-unit` 보조 지문·한도, `target state` 대응, note·`context-group`·`alt-trans`, XML에 쓸 수 없는 글자 거부) |
-| LZ3j4c | `text-import` XLIFF(7.7절 "XLIFF 읽기" — 머리 검사, `body`·`group` 구조, `mrk` 잇기와 inline 요소 거부, `target state` 판정) |
+| LZ3j4c | `text-import` XLIFF(7.7절 "XLIFF 읽기" — 헤더 검사, `body`·`group` 구조, `mrk` 잇기와 inline 요소 거부, `target state` 판정) |
 | LZ3j5 | 번역 도구 왕복: 내보낸 PO를 실제 도구(gettext `msgcat`·`msgfmt --check` 또는 translate-toolkit)로 읽고 다시 쓴 파일을 가져와 같은 결과인지 확인, 내보낸 XLIFF의 XLIFF 1.2 transitional·strict XSD 검증(`rocks:` 확장 속성 — 7.7절 "XLIFF 쓰기")(자동 시험 밖 한 번 — 결과를 기록) |
 | LZ3k | 시작 화면·진행 표시 연결(9.1절 — 부트 TextService로 풀기), 키 보기 단축키(7.8절 `Ctrl+Alt+K`), pseudo로 갤러리 확인 — 하위 단계 LZ3k1–LZ3k3 |
 | LZ3k1 | 시작 화면·진행 표시 확인(코드 변경 없음): Sandbox 시작 화면은 LZ3d4부터 부트 TextService 문맥으로 풀고(`MakeSplashSource(allocator, textContext)`), catalog 문맥 시험은 `StartupProgress_SourceUsesCatalogAndEndsWithTheHub`다. 진행 제목은 LZ1e부터 Text로 쥐고 표시하는 쪽이 푼다. 남은 원문 문맥 해석(`EditorNotifications` 버린 알림 로그, `GraphSessionModel` 편집 기록 제목, `FontTextShaper::Shape`의 값 Text)은 로그·값이라 맞다(2026-12-15 확인) |
 | LZ3k2a | 키 보기 데이터(7.8절 "키 보기 구현 규칙"): Localization `CollectTextKeyParts`·`TextKeyState`·`DescribeTextKeyPart`·`TextKeyStateName`·`TextKeyArea`(LocalizationTools에서 옮김), `CatalogEntry::unaccepted`와 해석의 `unacceptedTranslations`, `ReadCultureCatalog` 미리보기 읽기의 확정 전 표시 |
 | LZ3k2b | 키 보기 UI: `TextLabel::BoundText`, `Application::ShowToolTipAt`, `DescribeTextKeyLines`, `TextKeyViewer` 전처리기(마지막 포인터 위치·`Ctrl+Alt+K`·가장 안쪽 묶인 레이블·줄 만들기), 개발 빌드 UiDemo·Strata 연결과 화면 확인 |
 | LZ3k3a | pseudo로 갤러리 확인(8.5절 "갤러리 확인"): UiDemo `--snapshot --culture=pseudo` 스냅샷에서 대괄호 없는 글자를 찾아 분류·결정을 기록하고, 창 테두리 스냅샷 제목을 대화상자 제목 Text로 그림 |
-| LZ3k3b | 단축키 글자 현지화(8.5절 "LZ3k3b 구현 규칙" — UE `FInputChord::GetInputText`): UiCore `KeyChordText`·`KeyChordModifierText`·키·마우스·패드 표시 이름 표(`Loc`), UE 수정키 순서, `FormatKeyChord` 제거, 호출처(UiFramework `MenuBuilder`·`MenuRow`·`InputKeySelector`(캡션 콜백 `const Text&` — UiWidget `ControlCaption`·UiDemo `WidgetsPage`), ToolElements `ToolBarButton`·`CommandBindingTable`(검색 포함)·`ChordEditBox`(누른 수정키 글자 포함), LevelEditor self-test 둘) Text로, 문자열 비교 시험(ToolElements `MenuBarTests`, Editor `GraphCanvasArrangeTests`·`GraphCanvasEditTests`), 허용 목록 정리, en catalog 갱신(`text-sync`) |
+| LZ3k3b | 단축키 글자 현지화(8.5절 "LZ3k3b 구현 규칙" — UE `FInputChord::GetInputText`): UiCore `KeyChordText`·`KeyChordModifierText`·키·마우스·패드 표시 이름 테이블(`Loc`), UE 수정키 순서, `FormatKeyChord` 제거, 호출처(UiFramework `MenuBuilder`·`MenuRow`·`InputKeySelector`(캡션 콜백 `const Text&` — UiWidget `ControlCaption`·UiDemo `WidgetsPage`), ToolElements `ToolBarButton`·`CommandBindingTable`(검색 포함)·`ChordEditBox`(누른 수정키 글자 포함), LevelEditor self-test 둘) Text로, 문자열 비교 시험(ToolElements `MenuBarTests`, Editor `GraphCanvasArrangeTests`·`GraphCanvasEditTests`), 허용 목록 정리, en catalog 갱신(`text-sync`) |
 
 LZ4도 하위 단계로 나눈다(2026-12-15). 모두 Localization·TextCatalog 안이다. LZ4b부터 해석 결과(숫자 표기·복수형)가 언어를 따라 바뀌므로 그 단계를 병합할 때 공지한다.
 
 | 하위 단계 | 내용 |
 |---|---|
-| LZ4a | CLDR 복수·숫자 데이터와 `CultureRules`(5.5절 "LZ4a 구현 규칙"): `plurals.json`·`ordinals.json`·`numberingSystems.json`·`coverageLevels.json`·`availableLocales.json`과 modern 언어 locale의 `numbers.json` vendoring, 생성기 확장(복수 규칙 함수·숫자 profile·locale 표 — 정책 `cldr-tables`), `Localization/CultureRules.h`(`PluralCategory`·`TextNumber`·`CultureRules::Find`·`Root`·`Cardinal`·`Ordinal`·`FormatNumber`·범주 목록), 생성 표 크기 기록. 해석은 아직 임시 영어 규칙이다 |
+| LZ4a | CLDR 복수·숫자 데이터와 `CultureRules`(5.5절 "LZ4a 구현 규칙"): `plurals.json`·`ordinals.json`·`numberingSystems.json`·`coverageLevels.json`·`availableLocales.json`과 modern 언어 locale의 `numbers.json` vendoring, 생성기 확장(복수 규칙 함수·숫자 profile·locale 테이블 — 정책 `cldr-tables`), `Localization/CultureRules.h`(`PluralCategory`·`TextNumber`·`CultureRules::Find`·`Root`·`Cardinal`·`Ordinal`·`FormatNumber`·범주 목록), 생성 테이블 크기 기록. 해석은 아직 임시 영어 규칙이다 |
 | LZ4b | 해석 연결(5.6절 "LZ4b 구현 규칙"): `TextContextSnapshot::Rules()`·`UsesRootNumbers()`, `CultureRules::FindWithRootNumbers`, `ResolveText`의 임시 영어 규칙을 `CultureRules`로 바꿈, CLDR 숫자 데이터가 없는 언어는 root 숫자 표기·그 언어 복수 규칙과 경고(TextService — culture 태그마다 처음 게시할 때 한 번), pseudo는 원문 언어 규칙, 언어 전환 재해석 시험. 병합 때 공지 |
-| LZ4c | josa 받침 판정(5.4절 "LZ4c 구현 규칙"): 인자 값으로 고름(Text는 푼 결과의 끝 글자, Number는 보이는 값의 한국어 읽기 — 만·억·조 단위), 한글 음절·조합형 자모·숫자 묶음·그 밖 두 형태, 건너뛰는 글자(공백·닫는 괄호·따옴표·보이지 않는 글자), 쌍 표의 ㄹ 규칙(`rieulTakesVowel`). 병합 때 공지 |
+| LZ4c | josa 받침 판정(5.4절 "LZ4c 구현 규칙"): 인자 값으로 고름(Text는 푼 결과의 끝 글자, Number는 보이는 값의 한국어 읽기 — 만·억·조 단위), 한글 음절·조합형 자모·숫자 묶음·그 밖 두 형태, 건너뛰는 글자(공백·닫는 괄호·따옴표·보이지 않는 글자), 쌍 테이블의 ㄹ 규칙(`rieulTakesVowel`). 병합 때 공지 |
 | LZ4d1 | 번역문 항목 검사 규칙 13(7.9절): 그 언어에 필요한 복수 범주 빠짐 거부(`missing-plural-category`), 그 언어가 고르지 않는 범주 경고(`unused-plural-category`), 언어 규칙은 해석과 같은 함수(`CultureRules::FindForText` — `Find` → `FindWithRootNumbers` → `Root`, 해석 문맥도 이것을 쓴다) |
-| LZ4d2a | Core Unicode Script 속성(CoreDataFoundations 1.1·1.3·1.4절 — 2026-12-16): UCD 18.0.0 `Scripts.txt`·`PropertyValueAliases.txt`를 같은 `UCD.zip`(manifest SHA-256)에서 꺼내 vendoring, 생성기 레코드에 Script 색인(bit 17–24)과 ISO 15924 code 표, `GetScript`·`IsScriptCode`, 생성기 버전 2 |
+| LZ4d2a | Core Unicode Script 속성(CoreDataFoundations 1.1·1.3·1.4절 — 2026-12-16): UCD 18.0.0 `Scripts.txt`·`PropertyValueAliases.txt`를 같은 `UCD.zip`(manifest SHA-256)에서 꺼내 vendoring, 생성기 레코드에 Script 색인(bit 17–24)과 ISO 15924 code 테이블, `GetScript`·`IsScriptCode`, 생성기 버전 2 |
 | LZ4d2b | 번역문 항목 검사 규칙 14(7.9절 — 문자 체계, `script-mismatch` 경고): 기대 문자 체계는 likely subtags 확장형의 Script를 UCD Script 집합으로 푼 것(Kore·Jpan·Hrkt·Hans·Hant·Hanb 묶음), 서식 밖 문자의 맞음·다름 셈(기대에 Latn이 없으면 Latn은 세지 않음), 다름 ≥ 2이고 맞음 이상이면 경고, 검수 끝은 하지 않음. `Check`는 빈 culture·pseudo culture를 내용과 상관없이 InvalidArgument로 |
 
 LZ5도 하위 단계로 나눈다(2026-12-16). 메타데이터(LZ5a)는 현지화·리플렉션·에디터 안이라 먼저 한다. 이진 catalog와 쿠킹(LZ5b)·언어별 에셋 판(LZ5d)은 에셋·쿠킹 세션과 맞추며 한다(11.2절). 화면에 닿는 단계(LZ5a3·LZ5c1·LZ5e)는 push 전에 스냅샷으로 직접 확인한다.
@@ -106,16 +106,16 @@ LZ5도 하위 단계로 나눈다(2026-12-16). 메타데이터(LZ5a)는 현지�
 | LZ5a2d1 | 리플렉션 등록부에서 모으기(7.3절 "LZ5a2d1 구현 규칙"): `GatherMetadataTexts`(모듈마다 귀속 타입의 표시 이름·도움말·범주 경로, 자기 필드만, 모든 필드·열거자, 문맥 `<한정 이름> DisplayName`), 등록부에 없는 타입은 problem |
 | LZ5a2d2a | 귀속 파일 읽기와 명령 연결(7.3절 "LZ5a2d2a 구현 규칙"): `text-sync` context(`TextSyncCommandContext` — 등록부)가 있으면 걷기에서 `<모듈>.rocksids.json`의 type 항목을 읽어 `GatherMetadataTexts` 뒤 `Sync`(귀속 파일 오류·problem은 진단 뒤 종료 1), 끝줄에 메타데이터 문구 수. context가 없으면(RocksCommandlet) 지금처럼 `Keep` |
 | LZ5a2d2b | 호스트: 모든 리플렉션 모듈과 프로젝트 모듈을 싣고 context를 주는 실행 파일(권장: Strata 명령 모드 — UE `UnrealEditor-Cmd -run=GatherText`, Strata가 리플렉션 모듈을 모두 싣게 한 뒤, Strata 세션과 맞춘다) |
-| LZ5a2d3 | 엔진 `en/Meta` 생성·커밋(Strata `--run=text-sync`), 메타데이터 파일 머리말을 호스트 명령으로, `--check` 저장소 확인(7.3절 "LZ5a2d3 구현 규칙") |
+| LZ5a2d3 | 엔진 `en/Meta` 생성·커밋(Strata `--run=text-sync`), 메타데이터 파일 헤더 주석을 호스트 명령으로, `--check` 저장소 확인(7.3절 "LZ5a2d3 구현 규칙") |
 | LZ5a3a | PropertyGrid 이름·툴팁 Text(6.2절 "LZ5a3 구현 규칙"): `PropertyGridItem::displayName`·`toolTip`을 Text로, 행 label·툴팁이 그대로 씀, 검색·복사·접근성 이름은 지금 언어 글자(내부 이름도 검색) |
 | LZ5a3b1 | Inspector 짓기 행 Text(6.2절 "LZ5a3 구현 규칙"): 필드 이름·도움말은 메타데이터 Text(선언 타입 기준), 범주·묶음 행은 `CategoryText`(범주 없는 필드의 범주는 `TypeDisplayName`), 객체 구획 행은 레이아웃 `Loc`, 원소·키 행은 값 Text, 남은 원소 수 행은 `Loc` 복수 서식 |
-| LZ5a3b2 | Inspector 값 편집기·머리 Text: enum 콤보 항목(`EnumeratorDisplayName`), 형 고르기 후보 `InspectorTypeChoice::displayName` Text(정렬은 원문), 이름 칸의 대상 이름 `TargetName` Text |
+| LZ5a3b2 | Inspector 값 편집기·헤더 Text: enum 콤보 항목(`EnumeratorDisplayName`), 형 고르기 후보 `InspectorTypeChoice::displayName` Text(정렬은 원문), 이름 칸의 대상 이름 `TargetName` Text |
 | LZ5a3b3 | enum 콤보 항목 툴팁(`EnumeratorHelp`): `TextComboBox::Args::toolTipFor`(UI 세션 e9a0e9a2a — UE `SEnumComboBox`)로 선택지 도움말 Text(`InspectorEnumOptions::helps`) |
 | LZ5a3c | 배치 목록·설정 화면 이름·도움말 Text(`PlacementItem`·`SettingsCatalogSection`·`SettingsSectionDesc`), 표시 이름 없던 엔진 설정 struct에 `DisplayName`, 배치 목록 검색 규칙(PA5가 만들 때) |
 | LZ5a3d | LP1·LP2 허용 목록의 해당 기준선 항목 정리, 레이아웃 범주 표시 이름(`EditCategory` displayName — Actor Transform `Loc`), pseudo 확인(시험 — 스냅샷은 셸 한 장) |
 | LZ5b1 | 이진 catalog(7.6절 `.textcat` "RTXC"): 쓰기·읽기(검사·한도), 원문 언어 catalog의 코드 문구 등록부, TextService가 쿠킹한 catalog를 읽음 |
-| LZ5b1a | 형식 판 1(머리·id·칸·번역 묶음, BLAKE3 내용 해시)과 `WriteCatalogBinary`·`CatalogSnapshot::FromBinary`(검사·한도, 결정적 쓰기) |
-| LZ5b1b | 코드 키 표(`HasCodeKeys`)와 원문 언어 catalog로 코드 문구 등록부 채우기(7.6절 "LZ5b1b 구현 규칙": 키 표 `WriteCatalogBinary` overload, 읽기 키 검사, `SetCodeTextRegistryFromCatalog`) |
+| LZ5b1a | 형식 판 1(헤더·id·칸·번역 묶음, BLAKE3 내용 해시)과 `WriteCatalogBinary`·`CatalogSnapshot::FromBinary`(검사·한도, 결정적 쓰기) |
+| LZ5b1b | 코드 키 테이블(`HasCodeKeys`)와 원문 언어 catalog로 코드 문구 등록부 채우기(7.6절 "LZ5b1b 구현 규칙": 키 테이블 `WriteCatalogBinary` overload, 읽기 키 검사, `SetCodeTextRegistryFromCatalog`) |
 | LZ5b1c | TextService가 쿠킹한 catalog 폴더를 읽음(7.6절 "LZ5b1c 구현 규칙": `TextServiceDesc::cookedFolder`, 언어 사슬 순 `FromBinary`, `en.textcat`으로 등록부, 손상은 SetCulture 실패, 감시 없음 — 출시 빌드 강제·호스트 연결은 LZ5b2) |
 | LZ5b2 | 쿠킹: 대상 타깃 링크 폐포의 코드 문구·에셋 문구로 언어별 `.textcat`, 에디터 `<언어>.editor.textcat`, 쿠킹 결정성(쿠킹 세션과 맞춤 — 7.6절 "LZ5b2 나눔") |
 | LZ5b2a | 읽기 범위(`TextCatalogReadScope` — Meta 빼기·domain 고르기·지금 원문의 번역만)와 `CookTextCatalogs`·`text-cook` 명령(7.6절 "LZ5b2a 구현 규칙") |
@@ -142,8 +142,10 @@ LZ5도 하위 단계로 나눈다(2026-12-16). 메타데이터(LZ5a)는 현지�
 | LZ5c3d2c | override 모으기(7.3절 "LZ5c3d2c 구현 규칙"): Prefab `PrefabGraphStage` 공개 이동(이동 커밋), `GatherPrefabOverrideTexts`(집합을 원형에 펼쳐(`ExpandPrefabOverrideSet`) 모으고 기준·nested 원형과 id·원문이 같은 문구 빼기, `ScanPrefabOverrideTexts` 앞 거르기, 노드 글자 `<site>\|<경로>\|<NodeGuid>`) |
 | LZ5c3d2d | 공급 클래스(같은 모듈 — 필요한 것은 생성자로): 열거·열기·종류별 모으기·닫기 — 7.3절 "LZ5c3d2d 구현 규칙" |
 | LZ5c3d2d1 | `GatherWorldBodyTexts`의 레벨 배치 꺼내기(`levelPlacements` — 복제) |
-| LZ5c3d2d2 | 원형별 빼기 열쇠 `PrefabArchetypeTexts`·`GatherPrefabArchetypeTexts`, `PrefabOverrideTextInput::archetypeTexts` |
+| LZ5c3d2d2 | 원형별 빼기 키 `PrefabArchetypeTexts`·`GatherPrefabArchetypeTexts`, `PrefabOverrideTextInput::archetypeTexts` |
 | LZ5c3d2d3 | `EditorPackageTextSource`(AssetService·EditorPackageSet·편집기 원형 공급)·`EditorPackageTextSourceSession` |
+| LZ5c3d2d3a | `EditorPackageTextSource`(생성자 types·names·layout·service·hooks)와 저장한 레벨·prefab 패키지로 열거·모으기 시험 |
+| LZ5c3d2d3b | `EditorPackageTextSourceSession::Create(types, projectRoot)`(엔진 폴더·배치·이름 풀·읽기 전용 서비스) |
 | LZ5c3d2e | Strata 등록(Strata 세션): `RunStrataTextSync`의 `context.assets`·Build.cs 의존 |
 | LZ5c3e | `text-check` 에셋 행(에셋 간 같은 id·CodeLiteral 키 없음)·`text-fix-ids` |
 | LZ5d | 언어별 에셋 판(6.5절): `Content/Localized/<언어>/` 경로 해석기(언어 사슬 순, 언어를 바꾸면 해석 cache만 다시), 형식 불일치 쿠킹 오류, `text-check --assets`, 지정 언어 판만 쿠킹(에셋 세션과 맞춤) |
@@ -171,4 +173,4 @@ LZ5도 하위 단계로 나눈다(2026-12-16). 메타데이터(LZ5a)는 현지�
 - 언어 태그의 여러 subtag 별칭·regular grandfathered(`zh-hakka` → `hak`)와 문자 체계·변이형 별칭(8.2절 — LZ3b는 한 subtag 언어 별칭과 지역 별칭만)
 - 앱 표시 이름·스토어 문구(플랫폼 패키징)
 - 네트워크로 조합 문구 보내기(Format 이력의 전송 형태 — 8.6절)
-- Rocks Strata 안 번역 패널(UE Localization Dashboard·Translation Editor 자리): 언어별 항목 표, 화면 미리보기 옆에서 번역, 문구가 보이는 화면 캡처를 번역자 문맥으로 첨부
+- Rocks Strata 안 번역 패널(UE Localization Dashboard·Translation Editor 자리): 언어별 항목 테이블, 화면 미리보기 옆에서 번역, 문구가 보이는 화면 캡처를 번역자 문맥으로 첨부
