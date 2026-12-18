@@ -2145,6 +2145,11 @@ AssetId CheckMaterialCopy(Allocator& allocator, ui::UiWindowSet& windows, ShellA
     auto bounds = content->GetGeometry().WindowBounds();
     const MaterialCanvasDelete deleted =
         bounds ? RouteMaterialCanvasDelete(*window, bounds.Value()) : MaterialCanvasDelete{};
+    // 결과 노드는 지워지지 않는다(정의에 CanDelete 없음 — UE CanUserDeleteNode 거짓, 5.8절 ME1c2c).
+    const Optional<usize> remaining =
+        MaterialWindowNodeCount(extensions.Graphs(), assets, assetEditors, copy);
+    expect(deleted.handled && remaining.HasValue() && remaining.Value() == 1,
+           "Ctrl+A and Delete keep only the result node of the /Game material copy");
     const EditorPackageInfo* package = assets.Session().Packages().Find(copy);
     const ui::CommandList* save = AssetWindowSaveCommands(assetEditors, copy);
     const bool canSave = deleted.handled && package != nullptr && package->dirty &&

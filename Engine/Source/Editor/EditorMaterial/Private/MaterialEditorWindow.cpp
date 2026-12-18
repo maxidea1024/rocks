@@ -11,6 +11,8 @@
 #include "EditorMaterialLog.h"
 #include "MaterialEditorCommands.h"
 
+#include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
@@ -188,6 +190,19 @@ Result<void> MaterialEditorWindow::Build(const MaterialEditorWindowArgs& args) n
         return built;
     }
 
+    // 결과 노드가 없는 그래프도 연다(MED12 — Home은 원점으로 간다). 한 번 Warning이다.
+    usize nodes = 0;
+    usize results = 0;
+    if (CountNodes(nodes, results) && results == 0) {
+        auto entry = editor.details.assets->Service().Index().FindById(asset_);
+        if (entry) {
+            Log::Warning(LogEditorMaterial, "The material {Asset} has no result node",
+                         entry.Value()->path.View());
+        } else {
+            Log::Warning(LogEditorMaterial, "The material {Asset} has no result node", asset_);
+        }
+    }
+
     return Result<void>::Success();
 }
 
@@ -246,7 +261,8 @@ Result<void> MaterialEditorWindow::BuildGraph(const MaterialEditorWindowArgs& ar
         return Result<void>::Failure(text.Error());
     }
 
-    clipboardAsset_ = session.Value()->GetAssetId().value;
+    asset_ = session.Value()->GetAssetId();
+    clipboardAsset_ = asset_.value;
     canvas.Value()->SetClipboard({.text = text.Value().Get(), .sourceAsset = clipboardAsset_});
     clipboardText_ = Move(text.Value());
     model_ = Move(model.Value());
@@ -341,6 +357,11 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
 
     viewport_ = SharedPtr<ui::Element>(frame.Value());
     docks_ = Move(docks.Value());
+    // 미리 보기 자리 글을 보인다는 Info다(창마다 한 번 — 탭 내용은 이때 한 번 짓고 다시 열어도
+    // 같은 요소다).
+    Log::Info(LogEditorMaterial,
+              "The material editor viewport shows a placeholder until the editor viewport (ST9b) "
+              "and the material preview session (MS5) exist");
     return Result<void>::Success();
 }
 

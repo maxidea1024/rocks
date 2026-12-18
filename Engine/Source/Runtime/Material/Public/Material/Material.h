@@ -28,7 +28,15 @@ namespace rocks {
 //   material->traits.blendMode = BlendMode::Masked;
 //
 // 스레드: 에셋 객체 Registry의 소유 스레드 전용이다.
-ROCKS_CLASS()
+//
+// Details 분류 순서는 UE 머티리얼 Details와 같다(Docs/Design/MaterialEditor 5.8절 ME1c 세부 12 —
+// UE는 파생 클래스부터 모으고 Blueprint에 보이는 분류를 앞에 둔다. Rocks Inspector는 기반부터
+// 모으므로 순서를 여기 적는다).
+ROCKS_CLASS(PrioritizeCategories = "Material;Layered Surface;Usage;Mobile;Forward Shading;"
+                                   "Post Process Material;World Position Offset;"
+                                   "Physical Material;Physical Material Mask;Virtualized Geometry;"
+                                   "Translucency;Light Function Material;Virtual Texture;"
+                                   "Refraction;Pixel Depth Offset;Light Bake;Previewing")
 class ROCKS_MATERIAL_API Material final : public MaterialBase {
     ROCKS_GENERATED_BODY()
 

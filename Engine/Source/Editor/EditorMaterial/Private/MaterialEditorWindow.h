@@ -9,6 +9,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
+#include <Object/AssetId.h>
 
 namespace rocks::nodegraph {
 class NodeTypeRegistry;
@@ -71,7 +72,8 @@ public:
     // 없음 NotReady, 재료가 모자람 InvalidArgument, 세부 공장·그래프 세션·모델·캔버스·독 영역의
     // 오류(지은 내용·모델은 놓는다 — 그래프 세션은 남는다: 세션은 창보다 오래 살고 패키지 닫기나
     // 모듈 Shutdown이 닫는다, 5.1절). 에셋 세션(editor->details.assets)이 없으면 InvalidArgument,
-    // 그 Registry에 Name pool이 없으면 NotReady다(클립보드 문맥 — ME1c2b 세부 6).
+    // 그 Registry에 Name pool이 없으면 NotReady다(클립보드 문맥 — ME1c2b 세부 6). 결과 노드가 없는
+    // 그래프는 열고 Warning 한 줄이다(MED12). Viewport 자리 글은 Info 한 줄이다(창마다 한 번).
     Result<void> Build(const MaterialEditorWindowArgs& args) noexcept;
 
     // 캔버스 클립보드 문맥을 떼고 캔버스 모델과 세부 내용을 놓는다(한 번 — 두 번째는 아무것도
@@ -137,7 +139,9 @@ private:
     SharedPtr<ui::CommandList> commands_;
     // 캔버스 클립보드의 조각 JSON 문맥이다(ME1c2b 세부 6 — Release가 캔버스에서 뗀 뒤 놓는다).
     SharedPtr<nodegraph::GraphTextContext> clipboardText_;
-    // 클립보드 출처 에셋 id다(그래프 세션의 에셋 — self-check가 본다).
+    // 그래프 세션의 에셋이다(결과 노드 없음 Warning의 경로를 찾는다).
+    AssetId asset_{};
+    // 클립보드 출처 에셋 id다(asset_의 값 — self-check가 본다).
     Guid clipboardAsset_{};
     // 결과 노드 종류 이름이다(BuildCommands가 찾는다).
     Name outputType_{};
