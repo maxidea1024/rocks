@@ -110,7 +110,7 @@ modifier 안(`UpdateCamera`·`ProcessViewRotation` 중)에서 부르면 상태�
 - alpha 갱신(UE `UpdateAlpha`): 목표 = 꺼짐 대기면 0, 아니면 1. 시간 = 목표 0이면 `alphaOutTime`, 아니면 `alphaInTime`. 시간 ≤ 0이면 목표로 바로, 아니면 `dt / 시간`씩 넘치지 않게 간다.
 - 적용(view target view 계산 끝, UE `ApplyCameraModifiers`): 켜진 것마다 `ModifyCamera(dt, view)`. 기본 구현은 alpha 갱신 → `OnModifyCamera(dt, view)`(사용자 hook) → 꺼짐 대기이고 alpha ≤ 0이면 꺼짐, 거짓(다음으로)이다. 참을 돌려주면 뒤 modifier를 건너뛴다. alpha로 결과를 섞는 것은 파생 클래스 몫이다(UE 기본도 섞지 않는다). view target 둘(전환 중)이면 둘 모두에 적용된다(UE와 같다 — alpha가 한 프레임에 두 번 간다).
 - `ProcessViewRotation(viewTarget, dt, rotation, deltaRotation)`: 37.5절 시점 처리에서 부른다. `viewTarget`은 지금(나가는) 대상이다(UE `ViewTarget.Target`). 참이면 멈춘다. 기본은 거짓.
-- modifier는 `Director()`로 소유 `CameraDirector`를, `ViewTarget()`으로 `CameraDirector::ViewTarget()`(도착 대상 우선)을 본다.
+- modifier는 `Director()`로 소유 `CameraDirector`의 핸들을, `GetWorld()`로 그 World를(추가 전에는 null 핸들·null), `ViewTarget()`으로 `CameraDirector::ViewTarget()`(도착 대상 우선)을 본다. Director 본체는 `GetWorld()->With<CameraDirector>(Director(), …)`로 빌려 쓴다. modifier는 `ROCKS_NATIVE` 목록(`modifiers_`)이 값으로 담으므로 Object 파생 포인터를 들 수 없다(RMC2205 — GC가 추적하지 않는 강한 참조). 그래서 소유자를 날 포인터 대신 핸들로 들고, World(Object 아님)는 빌린 포인터로 든다.
 - 수명: modifier는 World 객체가 아니다. `CameraDirector`의 EndPlay에서 목록을 비우며 파괴되고(제거와 같이 hook 없음), 소멸자에서는 World를 부르지 않는다.
 
 ### 37.5 시점 입력·시점 제한·fade

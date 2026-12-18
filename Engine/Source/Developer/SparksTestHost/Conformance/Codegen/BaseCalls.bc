@@ -32,11 +32,12 @@ t24 = "Mid"
 t25 = "Leaf"
 t26 = "Meter"
 t27 = "Gauge"
-t28 = "Joined"
-t29 = "Plain"
-t30 = "Late"
-t31 = "sparks 0.4.0"
-t32 = "Main"
+t28 = "x>f32"
+t29 = "Joined"
+t30 = "Plain"
+t31 = "Late"
+t32 = "sparks 0.4.0"
+t33 = "Main"
 ref0 = native-base ScriptableComponent.DescribeState args "x,b>s" id 5a7e0000000000000000000000000271 owner 5a7e0000000000000000000000000007
 ref1 = language NextTick args ">w"
 ref2 = function Root.Step #0
@@ -47,18 +48,18 @@ ref6 = native-base Gauge.Interact args "x,x>void" id 5a7e00000000000000000000000
 ref7 = function Root.Pause #3
 ref8 = language All args "w,w>w"
 class0 = Root : ScriptableComponent s0 r0 b0 base 5a7e0000000000000000000000000007
-  native override owner 5a7e0000000000000000000000000007 function 5a7e0000000000000000000000000271 -> Root.DescribeState
+  native override owner 5a7e0000000000000000000000000007 function 5a7e0000000000000000000000000271 -> Root.DescribeState "x,b>s"
 class1 = Mid : class0 s0 r0 b0
 class2 = Leaf : class1 s0 r0 b0
-  native override owner 5a7e0000000000000000000000000007 function 5a7e0000000000000000000000000271 -> Leaf.DescribeState
+  native override owner 5a7e0000000000000000000000000007 function 5a7e0000000000000000000000000271 -> Leaf.DescribeState "x,b>s"
 class3 = Meter : Gauge s0 r0 b0 base 5a7e0000000000000000000000000040
-  native override owner 5a7e0000000000000000000000000040 function 5a7e0000000000000000000000000401 -> Meter.Reading
-  native override owner 5a7e0000000000000000000000000040 function 5a7e0000000000000000000000000402 -> Meter.Tare
-  native override owner 5a7e0000000000000000000000000040 function 5a7e0000000000000000000000000311 -> Meter.Interact
+  native override owner 5a7e0000000000000000000000000040 function 5a7e0000000000000000000000000401 -> Meter.Reading "x>f32"
+  native override owner 5a7e0000000000000000000000000040 function 5a7e0000000000000000000000000402 -> Meter.Tare "x,f32>void"
+  native override owner 5a7e0000000000000000000000000040 function 5a7e0000000000000000000000000311 -> Meter.Interact "x,x>void"
 class4 = Joined : class0 s0 r0 b0
 class5 = Plain : ScriptableComponent s0 r0 b0 base 5a7e0000000000000000000000000007
 class6 = Late : class5 s0 r0 b0
-  native override owner 5a7e0000000000000000000000000007 function 5a7e0000000000000000000000000271 -> Late.DescribeState
+  native override owner 5a7e0000000000000000000000000007 function 5a7e0000000000000000000000000271 -> Late.DescribeState "x,b>s"
 
 function Root.Step  scalar=2/2 ref=1/1 buf=0/0 params=1/1/0 returns sx1
   body e631abb30407ef5b4f856ec7846b7d028089aa9dbefbc7c31edef27e9db9c668

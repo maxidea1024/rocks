@@ -4150,6 +4150,77 @@ struct ScriptClassOps {
         return Result<void>::Success();
     }
 
+    // 엔진 재정의 표(44장 33.10절 d-D1·d-D3)다: 기반 Sparks 기록의 표를 물려받고 자기
+    // classNatives의 Override 항목마다 링크 대조와 변환 계획을 만들어 더한다(같은 함수면 자기 것이
+    // 이긴다 — SL 3.2 재정의의 재정의). Interface 항목은 EI10e다. 대조 실패는 reason과 그
+    // 오류(어긋남 InvalidArgument, 변환 없음 Unsupported)로 클래스 등록 거부다.
+    static Result<void> BuildOverrides(ScriptRuntime& runtime, ScriptClassRecord& record,
+                                       const sparks::BytecodeModule& bytecode,
+                                       const sparks::BytecodeClass& entry, StringView className,
+                                       StringBuilderBase& reason) noexcept {
+        if (record.base != nullptr && !record.overrides.TryAppend(record.base->overrides.View())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        for (uint32 at = entry.firstNative; at < entry.firstNative + entry.nativeCount; ++at) {
+            const sparks::BytecodeClassNative& native = bytecode.classNatives[at];
+            if (native.kind != sparks::BytecodeClassNativeKind::Override) {
+                continue;
+            }
+
+            // verifier가 body를 이 class의 메서드로 묶었다(e10-D7).
+            const sparks::BytecodeFunction& body = bytecode.functions[native.body];
+            // 메서드의 짧은 이름이다(엔진 함수 이름과 같다 — 본문 이름은 `<클래스>.<메서드>`).
+            const StringView qualified = bytecode.String(body.name);
+            const usize prefix = className.ByteCount() + 1;
+            const StringView method = qualified.SliceBytes(prefix, qualified.ByteCount() - prefix);
+            auto plan =
+                UniquePtr<ScriptOverridePlan>::TryMake(*runtime.allocator_, *runtime.allocator_);
+            if (!plan) {
+                return Result<void>::Failure(plan.Error());
+            }
+
+            StringBuilder<256> why(*runtime.allocator_);
+            const Guid function = GuidOf(native.function);
+            auto planned =
+                runtime.host_.PlanOverride(record.engineBase, GuidOf(native.owner), function, body,
+                                           bytecode.String(native.descriptor), *plan.Value(), why);
+            if (!planned) {
+                if (planned.Error() == ErrorCode::Unsupported) {
+                    reason.AppendFormat("Sparks class '{}' overrides {}, whose {}", className,
+                                        method, why.View());
+                } else if (planned.Error() != ErrorCode::OutOfMemory) {
+                    reason.AppendFormat("Sparks class '{}' overrides {}, which is no longer "
+                                        "overridable or has a different signature; recompile "
+                                        "the script ({})",
+                                        className, method, why.View());
+                }
+
+                return planned;
+            }
+
+            const ScriptOverrideEntry made{function, record.module, native.body,
+                                           plan.Value().Get()};
+            if (!record.overridePlans.TryPushBack(Move(plan.Value()))) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            bool replaced = false;
+            for (ScriptOverrideEntry& inherited : record.overrides) {
+                if (inherited.function == function) {
+                    inherited = made;
+                    replaced = true;
+                }
+            }
+
+            if (!replaced && !record.overrides.TryPushBack(made)) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
     // 클래스의 수명 hook 비트다: 기반 Sparks 사슬의 비트(엔진 기반이면 늘 싣는 Awake·Enable·
     // Disable·Destroy와 편집 World 생성 초기화 Construct — 35장 32.110절 f3c-D2)에 자기가 선언한
     // Start·Tick 계열을 더한다. 물리 hook·Validate는 수명 칸이
@@ -5949,9 +6020,11 @@ struct ScriptClassOps {
         const TypeSchema& baseSchema =
             stagedBase != nullptr ? stagedBase->schema : baseLease.Schema();
         const RuntimeTypeOps& baseOps = stagedBase != nullptr ? stagedBase->ops : baseLease.Ops();
-        if (baseOps.construct == nullptr) {
+        // 추상 C++ 기반은 대리(재정의 가능 함수가 있는 기반의 ScriptProxy)로 만든다(44장 33.10절
+        // d-D4 — 구체 Sparks class가 모든 abstract 함수를 구현했는지는 컴파일러 S0328이 본다).
+        if (baseOps.construct == nullptr && baseOps.scriptProxy.construct == nullptr) {
             return refuse(ErrorCode::Unsupported,
-                          "the C++ base class is abstract (a proxy class arrives with FR3)");
+                          "the C++ base class is abstract and has no script overridable functions");
         }
 
         uint32 baseFields = 0;
@@ -6576,6 +6649,13 @@ struct ScriptClassOps {
             return events;
         }
 
+        // 엔진 재정의 표와 링크 대조(44장 33.10절 d-D1·d-D3).
+        record.engineBase = sparksBase != nullptr ? sparksBase->engineBase : GuidOf(entry.baseId);
+        if (auto built = BuildOverrides(runtime, record, bytecode, entry, className, reason);
+            !built) {
+            return built;
+        }
+
         // 초기값 캡처(SR-D10 — NeedsInit이면 attach는 0 값, raw load는 Unsupported). 준비 모드는
         // 캡처하지 않는다(새 revision이 아직 VM session 모듈이 아니다 — 적용 뒤 캡처하고 소유
         // component 초안을 대조한다, b-D5 4·32.31절 c1-D2).
@@ -6640,6 +6720,14 @@ struct ScriptClassOps {
         ops.nativeType = baseOps.nativeType;
         ops.construct = baseOps.construct;
         ops.destroy = baseOps.destroy;
+        // 재정의 대리(44장 33.10절 d-D4): 기반의 대리를 물려받고, 있으면 객체를 대리로
+        // 만든다(vtable만 다르다 — 크기·배치는 기반과 같다, e10-D2).
+        ops.scriptProxy = baseOps.scriptProxy;
+        if (baseOps.scriptProxy.construct != nullptr) {
+            ops.construct = baseOps.scriptProxy.construct;
+            ops.destroy = baseOps.scriptProxy.destroy;
+        }
+
         ops.trace = baseOps.trace;
         ops.fields = record.fieldOps.View();
         ops.nativeBaseType = baseOps.nativeType;

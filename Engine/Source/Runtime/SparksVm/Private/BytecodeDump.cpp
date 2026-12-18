@@ -245,7 +245,7 @@ public:
             }
 
             // 엔진 재정의·interface 구현(형식 21): 종류, owner·function ID, 본문(물려받은 구현은
-            // `(inherited)`).
+            // `(inherited)`), 재정의의 엔진 서술자(형식 22).
             for (uint32 at = entry.firstNative; at < entry.firstNative + entry.nativeCount; ++at) {
                 const BytecodeClassNative& native = module_.classNatives[at];
                 out_.AppendFormat("  native {}", BytecodeClassNativeKindName(native.kind));
@@ -255,6 +255,10 @@ public:
                                   native.body == NoBytecodeIndex
                                       ? StringView("(inherited)")
                                       : module_.String(module_.functions[native.body].name));
+                if (native.descriptor != NoBytecodeIndex) {
+                    out_.AppendFormat(" \"{}\"", module_.String(native.descriptor));
+                }
+
                 out_.Append("\n");
             }
         }

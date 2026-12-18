@@ -66,6 +66,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::CheatBravo::power",
+      "id": "98203730434c4917b70f60dce1896874",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::CheatDepth::level",
       "id": "764e2f9de9f24e43b7ee720710e9b322",
       "aliases": [],
@@ -516,6 +523,55 @@
       "kind": "field",
       "name": "rocks::world_fixture::CommandTextProbeComponent::shownOnly",
       "id": "dcb5d2a1bf26427ba856a0c75e9ab98f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ConsoleProbe::buddy",
+      "id": "f7b5a399f172468ea61c64e0624c65d1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ConsoleProbe::fixed",
+      "id": "87cf984bc0f1490696472d2e3d17d1d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ConsoleProbe::health",
+      "id": "fa1c15a6431241f9881cdcd8639b8fd3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ConsoleProbe::spot",
+      "id": "c91b4196766c4251a6bd94da97857e0b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ConsoleProbe::target",
+      "id": "5ec9c19ecf0e42ed90cb3376f2209509",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ConsoleProbe::values",
+      "id": "22025900880d412fa525f02e81567549",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ConsoleProbeChild::extra",
+      "id": "f4b265bba8ba4561b93f5583669e2b93",
       "aliases": [],
       "retired": false
     },
@@ -2275,6 +2331,20 @@
       "kind": "type",
       "name": "rocks::world_fixture::CommandTextProbeComponent",
       "id": "0a2ced00316f4789b5e259ea94e59a72",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::ConsoleProbe",
+      "id": "ff8862020d364652a65d460ceef584a0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::ConsoleProbeChild",
+      "id": "e7dd930afba74683832ab3449869e1df",
       "aliases": [],
       "retired": false
     },

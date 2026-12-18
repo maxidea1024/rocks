@@ -285,7 +285,7 @@ bool CameraShakeModifier::OnModifyCamera(double deltaSeconds, CameraView& view) 
             // 원천 거리 감쇠(UE CameraModifier_CameraShake.cpp:96–101 — 앞 shake가 고친 위치).
             // 원천이 사라졌거나 다른 종류면 잃은 것이다(Stop 없이 정리 — 37.12.3절). 그 밖의
             // 오류는 원천이 살아 있을 수 있어 버리지 않고 이번 갱신만 감쇠 없이 한다.
-            auto attenuated = Director()->GetWorld().With<CameraShakeSourceComponent>(
+            auto attenuated = GetWorld()->With<CameraShakeSourceComponent>(
                 source, [&](const CameraShakeSourceComponent& component) noexcept {
                     return component.GetAttenuationFactor(view.location);
                 });

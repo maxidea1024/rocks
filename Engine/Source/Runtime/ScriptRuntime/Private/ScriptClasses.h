@@ -200,12 +200,22 @@ struct ScriptMethodEntry {
     uint32 function = sparks::NoBytecodeIndex;
 };
 
+// 클래스 기록의 엔진 재정의 하나다(Docs/Design/ScriptRuntime/44-EI10d.ko.md 33.10절 d-D1): 재정의한
+// 엔진 함수 ID(IR-D14면 interface 함수 ID), 그 Sparks 구현(모듈과 함수 번호), 변환 계획(그 항목을
+// 낸 기록의 overridePlans가 쥔다 — 기반에서 물려받은 항목은 기반 기록의 것).
+struct ScriptOverrideEntry {
+    Guid function{};
+    const sparks::VmLinkedModule* module = nullptr;
+    uint32 body = sparks::NoBytecodeIndex;
+    const ScriptOverridePlan* plan = nullptr;
+};
+
 struct ScriptClassRecord {
     explicit ScriptClassRecord(Allocator& allocator) noexcept
-        : name(allocator), toolName(allocator), methods(allocator), fields(allocator),
-          fieldOps(allocator), scriptFields(allocator), owned(allocator), subobjects(allocator),
-          subobjectOps(allocator), events(allocator), chainEvents(allocator), eventOps(allocator),
-          initial(allocator)
+        : name(allocator), toolName(allocator), methods(allocator), overrides(allocator),
+          overridePlans(allocator), fields(allocator), fieldOps(allocator), scriptFields(allocator),
+          owned(allocator), subobjects(allocator), subobjectOps(allocator), events(allocator),
+          chainEvents(allocator), eventOps(allocator), initial(allocator)
 #if ROCKS_WITH_EDITOR_DATA
           ,
           fieldEditors(allocator), editorOrder(allocator)
@@ -249,6 +259,11 @@ struct ScriptClassRecord {
     // 만든 모듈이다. 처음 쓸 때 만들고, 본문 reload가 module을 바꾸면 다시 만든다.
     Array<ScriptMethodEntry> methods;
     const sparks::VmLinkedModule* methodsModule = nullptr;
+    // 엔진 기반(사슬에서 가장 가까운 엔진 클래스)과 엔진 재정의 표(d-D1 — 기반 Sparks 기록의 항목
+    // 뒤 자기 항목, 같은 함수면 자기 것), 자기 항목의 변환 계획이다.
+    TypeId engineBase{};
+    Array<ScriptOverrideEntry> overrides;
+    Array<UniquePtr<ScriptOverridePlan>> overridePlans;
     Array<FieldSchema> fields;
     Array<RuntimeFieldOps> fieldOps;
     Array<UniquePtr<ScriptFieldRecord>> scriptFields;

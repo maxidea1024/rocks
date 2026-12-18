@@ -35,6 +35,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "CheatTestSupport.h"
+
 // 시험 실행기의 자식 프로세스 probe 등록이다(PlatformBase/Tests/ProcessProbe.cpp가 정의한다).
 namespace rocks::test {
 bool RegisterProcessProbe(const char* mode,
@@ -45,6 +47,13 @@ namespace rocks::test::cheat_system_tests_file {
 
 namespace {
 
+using cheat_test_support::CheatScene;
+using cheat_test_support::ConsoleText;
+using cheat_test_support::Contains;
+using cheat_test_support::FirstWorldContext;
+using cheat_test_support::Lacks;
+using cheat_test_support::Run;
+using cheat_test_support::SecondWorldContext;
 using rocks::config::ConfigContext;
 using rocks::config::ConfigContextOptions;
 using rocks::config::ConsoleLineResult;
@@ -57,10 +66,6 @@ using rocks::world_fixture::CheatRecord;
 using rocks::world_fixture::CheatTeam;
 using rocks::world_fixture::LastCheat;
 
-constexpr double TickSeconds = 1.0 / 60.0;
-// 시험 World의 문맥 번호다(World마다 다르다).
-constexpr uint64 FirstWorldContext = 0x43484541ull;
-constexpr uint64 SecondWorldContext = 0x43484542ull;
 // Guid·AssetId 인자의 36자 표기다.
 constexpr const char* GuidText = "00112233-4455-6677-8899-aabbccddeeff";
 constexpr const char* AssetText = "8899aabb-ccdd-eeff-0011-223344556677";
@@ -68,30 +73,6 @@ constexpr const char* AssetText = "8899aabb-ccdd-eeff-0011-223344556677";
 constexpr usize FixtureCommandCount = 11;
 // 할당 실패 시험의 최대 실패 위치다(이 안에서 World가 만들어져야 한다).
 constexpr uint64 MaxFailureSteps = 512;
-
-// 콘솔 출력을 모으는 sink다.
-struct ConsoleText final : config::ConsoleSink {
-    explicit ConsoleText(Allocator& allocator) noexcept : text(allocator) {
-    }
-
-    Result<void> Write(StringView line) noexcept override {
-        return text.TryAppend(line);
-    }
-
-    String text;
-};
-
-bool Contains(StringView text, const char* needle) noexcept {
-    const usize length = strlen(needle);
-    for (usize at = 0; at + length <= text.ByteCount(); ++at) {
-        if (memcmp(text.Data() + at, needle, length) == 0) {
-            return true;
-        }
-    }
-
-    printf("  missing \"%s\" in:\n%.*s\n", needle, static_cast<int>(text.ByteCount()), text.Data());
-    return false;
-}
 
 // 시험 동안 Manual LogSystem을 설치하고 World 범주 Warning 문구를 모은다.
 class CheatLogCapture final : public RuntimeLogSink {
@@ -163,79 +144,6 @@ public:
 private:
     Allocator& inner_;
 };
-
-bool Lacks(StringView text, const char* needle) noexcept {
-    const usize length = strlen(needle);
-    for (usize at = 0; at + length <= text.ByteCount(); ++at) {
-        if (memcmp(text.Data() + at, needle, length) == 0) {
-            printf("  unexpected \"%s\" in:\n%.*s\n", needle, static_cast<int>(text.ByteCount()),
-                   text.Data());
-            return false;
-        }
-    }
-
-    return true;
-}
-
-// 시험 하나의 타입 등록·NamePool·World 생성 도우미다. 설정 문맥(ConfigFixture)보다 늦게 만들고
-// 먼저 없앤다(World가 처리기를 뺀 뒤 문맥이 없어진다).
-struct CheatScene {
-    CheatScene() noexcept : types(allocator), modules(types, allocator), names(allocator) {
-        registered = names.Initialize().IsOk() && RegisterWorldTypes(modules).IsOk() &&
-                     generated::WorldTestFixtures::RegisterModuleTypes(modules).IsOk();
-        subsystemTypes[0] = CheatSystem::Type();
-        world_fixture::ResetCheatRecord();
-    }
-
-    ~CheatScene() {
-        CHECK(modules.Unregister().IsOk());
-        CHECK(names.Shutdown().IsOk());
-    }
-
-    CheatScene(const CheatScene&) = delete;
-    CheatScene& operator=(const CheatScene&) = delete;
-
-    // 치트 Subsystem을 가진 Game World를 만들고 초기화한다(실패하면 빈 포인터).
-    UniquePtr<World> MakeWorld(StringView name, uint64 context, ConfigContext* settings) noexcept {
-        return MakeWorldOfKind(name, context, settings, WorldKind::Game);
-    }
-
-    // 치트 Subsystem을 목록에 넣은 kind World를 만들고 초기화한다(실패하면 빈 포인터).
-    UniquePtr<World> MakeWorldOfKind(StringView name, uint64 context, ConfigContext* settings,
-                                     WorldKind kind) noexcept {
-        WorldDesc desc;
-        desc.name = name;
-        desc.context = {context, 1};
-        desc.timeStep = {TickSeconds, 0.25, 8};
-        desc.kind = kind;
-        desc.subsystems = Span<const WorldSubsystemType>(subsystemTypes);
-        desc.settings = settings;
-        desc.objects.names = &names;
-        auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
-        if (!created || !created.Value()->Initialize().IsOk()) {
-            return {};
-        }
-
-        return Move(created.Value());
-    }
-
-    SystemAllocator allocator;
-    TypeRegistry types;
-    ModuleRegistration modules;
-    NamePool names;
-    bool registered = false;
-    WorldSubsystemType subsystemTypes[1];
-};
-
-// 콘솔 줄 하나를 넣고 Sync한다(출력은 console에 새로 모인다). 반환은 넣기 결과다.
-ConsoleLineResult Run(ConfigContext& settings, const SharedPtr<ConsoleText>& console,
-                      StringView line) noexcept {
-    console->text.Clear();
-    auto queued = settings.ExecuteConsoleLine(line, console);
-    CHECK(queued);
-    CHECK(settings.Sync());
-    return queued ? queued.Value() : ConsoleLineResult::Rejected;
-}
 
 // name 명령의 usage다(없으면 "<none>").
 StringView UsageOf(const CheatSystem& cheats, StringView name) noexcept {
