@@ -32,6 +32,9 @@
 #include <Renderer/SimpleElementVertices.h>
 #include <Renderer/SkyAtmosphere.h>
 #include <Renderer/SubsurfaceProfileAtlas.h>
+#include <Renderer/TerrainDrawItem.h>
+#include <Renderer/TerrainFrame.h>
+#include <Renderer/TerrainRenderSettings.h>
 #include <RendererShaders/RendererShaderParameters.h>
 
 // 렌더러다(Docs/Design/Renderer 22장, 4.2절). 렌더 lane이 프레임 packet을 받아 장면 변경을 적용하고
@@ -192,6 +195,12 @@ struct ShadowViewBatches {
     // 이 view의 정적 시전 서명(ShadowFrame::staticCasters 안의 범위)이다.
     uint32 staticCasterOffset = 0;
     uint32 staticCasterCount = 0;
+    // 지형 caster(ShadowFrame::terrainDraws 안의 범위 — 45.2.9절 TNR1b3)와 그 LOD 블록의 view
+    // 번호(cascade는 그 view, local은 view 0)다. 지형은 정적 caster다: 나누는 view는 캐시
+    // Refresh에만, 나누지 않는 view는 매 프레임 그린다.
+    uint32 terrainOffset = 0;
+    uint32 terrainCount = 0;
+    uint32 terrainLodView = 0;
 };
 
 // 그림자 캐시에서 자주 움직이는 물체인가다(43.5c절 BW3a — UE often moving: Mobility Movable ∨ 캐시
@@ -202,7 +211,8 @@ ROCKS_RENDERER_API bool ShadowCasterOftenMoving(const RenderScene& scene, uint32
 // 장면 하나의 그림자 프레임이다(26.2–26.5절 — 마지막 ApplyFrame, CSM은 view마다·local은 공유).
 struct ShadowFrame {
     explicit ShadowFrame(Allocator& allocator) noexcept
-        : views(allocator), batches(allocator), ranges(allocator), staticCasters(allocator) {
+        : views(allocator), batches(allocator), ranges(allocator), staticCasters(allocator),
+          terrainDraws(allocator) {
     }
 
     // 우선순위 순(view별 CSM → local)이다. placed가 거짓이면 atlas에 못 들어가 그림자 없이 그린다.
@@ -210,8 +220,11 @@ struct ShadowFrame {
     // 그림자 view마다의 묶음(offset은 Renderer::InstanceIndices() 안)과 범위(views와 같은 번호)다.
     Array<InstanceBatch> batches;
     Array<ShadowViewBatches> ranges;
-    // local view들의 정적 시전 서명(행 순 — 범위는 ShadowViewBatches::staticCaster*)이다.
+    // local view들의 정적 시전 서명(행 순 — 범위는 ShadowViewBatches::staticCaster*)이다. 지형
+    // caster는 메시 뒤에 TerrainShadowCasterRowBit | 행으로 붙는다(45.2.9절).
     Array<ShadowStaticCaster> staticCasters;
+    // 그림자 view들의 지형 caster(범위는 ShadowViewBatches::terrain*)다.
+    Array<TerrainDrawItem> terrainDraws;
     ShadowAtlasStats atlas;
     // 그림자를 켠 가시 directional 가운데 고르지 않은 수와 local 상한으로 뺀 수다.
     uint32 droppedDirectional = 0;
@@ -226,7 +239,8 @@ struct RenderViewResult {
           baseBatches(allocator), translucentBatches(allocator), distortionBatches(allocator),
           waterBatches(allocator), wireframeBatches(allocator),
           volumetricFogVoxelizeBatches(allocator), lights(allocator), lightGrid(allocator),
-          simpleElements(allocator) {
+          simpleElements(allocator), visibleTerrain(allocator), terrainLods(allocator),
+          terrainDraws(allocator) {
     }
 
     RenderView view;
@@ -325,17 +339,24 @@ struct RenderViewResult {
     // 장면 capture sky light의 face view인가다(30.3절 RS7b5c2 — reflectionCapture도 참이고
     // captureJob은 쓰지 않는다. 장면 색을 sky capture cube로 옮긴다).
     bool skyLightCapture = false;
-    // 가시 광원(장면 광원 표 행 — 24.2절)이다.
+    // 가시 광원(장면 광원 테이블 행 — 24.2절)이다.
     ViewLights lights;
     // light grid 입력(24.4절 — 광원 데이터·판정 데이터·셀 모양)이다.
     ViewLightGrid lightGrid;
     // 이 view의 단순 요소 정점([수집][깊이 그룹] — 39.5a절 RS13a, capture view는 비었다)이다.
     SimpleElementViewVertices simpleElements;
+    // 지형(45.2.9절 TNR1b3): 보이는 지형 행(오름차순), LOD 블록(테이블 LodCellCount 칸 — 장면에
+    // 지형이 없으면 비었다), 그리기 항목(보이는 행 순서로 depth·base, Wireframe view는
+    // Wireframe만)과 머티리얼 Wait로 뺀 행 수(capture view는 다시 찍는다)다.
+    Array<uint32> visibleTerrain;
+    Array<float> terrainLods;
+    Array<TerrainDrawItem> terrainDraws;
+    uint32 terrainWaiting = 0;
 };
 
 class ROCKS_RENDERER_API Renderer {
 public:
-    // allocator는 표·결과와 가시성 ParallelFor 작업 본문을 할당한다 — 여러 스레드의 할당·해제를
+    // allocator는 테이블·결과와 가시성 ParallelFor 작업 본문을 할당한다 — 여러 스레드의 할당·해제를
     // 지원해야 한다(SystemAllocator 같은 범용 allocator, 단일 스레드 arena는 안 된다).
     Renderer(Allocator& allocator, const RendererDesc& desc) noexcept;
     ~Renderer();
@@ -345,13 +366,13 @@ public:
 
     // packet의 변경을 적용하고 view 결과를 만든다. frameNumber는 lane 프레임
     // 번호(RenderFrameContext:: FrameNumber — 22.9.2절)이고 그 장면의 직전 적용보다 커야
-    // 한다(아니면 InvalidArgument, 아무것도 바꾸지 않는다). 장면 행·메시 표 용량을 먼저 확보하므로
-    // 할당 실패면 packet이 바뀌지 않는다. 예외: 머티리얼 추가·갱신의 머티리얼별 배열(텍스처·profile
-    // id) 할당 실패는 앞서 적용한 subsurface profile 추가·갱신과 앞선 머티리얼이 남고, 메시 desc
-    // 목록 복사의 할당 실패는 앞선 메시 추가가 남는다. 둘 다 그 뒤 변경은 적용하지 않는다(렌더러
-    // 프레임 실패 — 같은 packet을 다시 보내면 남은 추가는 AlreadyExists 계약 위반이 된다). view
-    // 단계의 할당 실패는 장면 변경이 적용된 뒤라 프레임 번호를 올리고 실패를 돌려준다(view 결과
-    // 없음).
+    // 한다(아니면 InvalidArgument, 아무것도 바꾸지 않는다). 장면 행·메시 테이블 용량을 먼저
+    // 확보하므로 할당 실패면 packet이 바뀌지 않는다. 예외: 머티리얼 추가·갱신의 머티리얼별
+    // 배열(텍스처·profile id) 할당 실패는 앞서 적용한 subsurface profile 추가·갱신과 앞선
+    // 머티리얼이 남고, 메시 desc 목록 복사의 할당 실패는 앞선 메시 추가가 남는다. 둘 다 그 뒤
+    // 변경은 적용하지 않는다(렌더러 프레임 실패 — 같은 packet을 다시 보내면 남은 추가는
+    // AlreadyExists 계약 위반이 된다). view 단계의 할당 실패는 장면 변경이 적용된 뒤라 프레임
+    // 번호를 올리고 실패를 돌려준다(view 결과 없음).
     Result<void> ApplyFrame(const RendererFramePacket& packet, uint64 frameNumber) noexcept;
 
     // light grid grid 버퍼 원소 상한(장치 texelBufferElements — 24.4절 RS1c2)을 바꾼다. 다음
@@ -415,12 +436,12 @@ public:
         return materials_;
     }
 
-    // subsurface profile 표다(32.6.5절 — 렌더러 전역, 머티리얼이 행을 쓴다).
+    // subsurface profile 테이블이다(32.6.5절 — 렌더러 전역, 머티리얼이 행을 쓴다).
     const RenderSubsurfaceProfileTable& SubsurfaceProfiles() const noexcept {
         return subsurfaceProfiles_;
     }
 
-    // atlas를 만드는 쪽(RendererGpu — 바뀐 행을 반영한 뒤 비운다)이 쓰는 표다.
+    // atlas를 만드는 쪽(RendererGpu — 바뀐 행을 반영한 뒤 비운다)이 쓰는 테이블이다.
     RenderSubsurfaceProfileTable& SubsurfaceProfiles() noexcept {
         return subsurfaceProfiles_;
     }
@@ -483,6 +504,25 @@ public:
         return maxAnisotropy_;
     }
 
+    // 지형 렌더 설정을 바꾼다(45.2.9절 TNR1b3 — terrain.forced_lod·allow_shadows·
+    // async_lod_computation). 호스트가 프레임마다 준다(RendererLaneScenes::SetTerrainSettings).
+    // 다음 ApplyFrame부터 쓴다. 주지 않으면 CVar 기본값과 같은 시작 값이다.
+    void SetTerrainSettings(const TerrainRenderSettings& settings) noexcept {
+        terrainSettings_ = settings;
+    }
+
+    const TerrainRenderSettings& GetTerrainSettings() const noexcept {
+        return terrainSettings_;
+    }
+
+    // 지형 자료 버퍼(LOD 영역 + 레코드) float4 원소 상한(장치 texelBufferElements — 45.2.9절)을
+    // 바꾼다. 다음 ApplyFrame부터 쓴다. 0이면 무시한다.
+    void SetMaxTerrainDataElements(uint32 elements) noexcept {
+        if (elements != 0) {
+            maxTerrainDataElements_ = elements;
+        }
+    }
+
     // 머티리얼 판정 문맥을 바꾸고 모든 머티리얼을 다시 판정한다(23.4절 개정 32 — 장치 형식·묶음
     // 판정·텍스처 상태 hook; null이면 문맥 없음, 모든 머티리얼이 Wait). 바뀐 판정은 다음
     // ApplyFrame이 모든 장면의 그리기 항목에 반영한다.
@@ -496,6 +536,12 @@ public:
     // 마지막 ApplyFrame의 그림자 프레임이다(26장 — 다음 ApplyFrame 전까지 유효).
     const ShadowFrame& Shadows() const noexcept {
         return shadows_;
+    }
+
+    // 마지막 ApplyFrame의 지형 프레임 자료다(45.2.9절 TNR1b3 — LOD 영역 + 레코드, 다음 ApplyFrame
+    // 전까지 유효).
+    const TerrainFrame& Terrain() const noexcept {
+        return terrain_;
     }
 
     // 마지막 ApplyFrame 장면의 sky light 값이다(30.2절 RS7a2 — 다음 ApplyFrame 전까지 유효).
@@ -524,8 +570,8 @@ public:
         return rectLightAtlas_;
     }
 
-    // 마지막 ApplyFrame 장면의 광원 profile atlas 배치다(32.14.6절 RS9e3 — slice 0 LTC 표, 1부터
-    // IES, 한 변은 늘 LightProfileAtlasResolution, 다음 ApplyFrame 전까지 유효).
+    // 마지막 ApplyFrame 장면의 광원 profile atlas 배치다(32.14.6절 RS9e3 — slice 0 LTC 테이블,
+    // 1부터 IES, 한 변은 늘 LightProfileAtlasResolution, 다음 ApplyFrame 전까지 유효).
     const LightProfileAtlasLayout& LightProfileAtlas() const noexcept {
         return lightProfileAtlas_;
     }
@@ -628,6 +674,13 @@ private:
     // view마다 단순 요소 정점을 만든다(39.5a절 RS13a — BuildViews 뒤).
     void BuildSimpleElements(const RendererFramePacket& packet) noexcept;
     Result<void> BuildShadows(const RenderScene& scene, const GpuScene& gpuScene) noexcept;
+    // view 하나의 지형 가시성·LOD 블록·그리기 항목을 만든다(45.2.9절 TNR1b3 — RendererTerrain.cpp).
+    Result<void> AddViewTerrain(const RenderScene& scene, RenderViewResult& result) noexcept;
+    // 그림자 view 하나의 지형 caster를 붙인다(45.2.9절 — BuildShadows가 정적 서명 끝에서 부른다).
+    Result<void> AddShadowTerrain(const RenderScene& scene, const ShadowViewSetup& setup,
+                                  bool split, ShadowViewBatches& range) noexcept;
+    // 지형 프레임 자료를 만든다(45.2.9절 — 모든 view·그림자 목록 뒤).
+    Result<void> BuildTerrain(const RenderScene& scene) noexcept;
     Result<RenderViewResult*> NextViewResult() noexcept;
     // view 하나의 결과(광원·grid·안개·대기·가시성·묶음)를 만든다 — packet view와 capture view가
     // 같이 쓴다. capture view(reflectionCapture)는 반사 capture를 셰이딩하지 않는다(30.3절).
@@ -637,10 +690,10 @@ private:
                                uint32& skipped) noexcept;
     // 반사 capture 계획과 프레임 값(30.3절 RS7b2)이다.
     Result<void> PlanReflectionCaptures(RenderScene& scene) noexcept;
-    // 장면 rect light의 source texture를 모아 atlas 배치와 광원 행 → 슬롯 표를 만든다(32.14.5절
+    // 장면 rect light의 source texture를 모아 atlas 배치와 광원 행 → 슬롯 테이블을 만든다(32.14.5절
     // RS9e2c).
     Result<void> BuildRectLightAtlas(const RenderScene& scene) noexcept;
-    // 장면 local 광원의 IES profile을 모아 atlas 배치와 광원 행 → slice 표를 만든다(32.14.6절
+    // 장면 local 광원의 IES profile을 모아 atlas 배치와 광원 행 → slice 테이블을 만든다(32.14.6절
     // RS9e3 — 넘친 광원은 slice 없음, Warning 한 번).
     Result<void> BuildLightProfileAtlas(const RenderScene& scene) noexcept;
     // 광원 함수가 있는 광원의 slot을 정한다(32.14.7절 RS9e4 — UE AllocateAtlasSlots: view 원점과의
@@ -660,11 +713,15 @@ private:
     WorkerScheduler* scheduler_;
     uint32 frameSlots_;
     RenderMeshTable meshes_;
-    // 머티리얼 표가 행을 읽고 사용자 수를 잡으므로 머티리얼 표보다 먼저 만들고 나중에 지운다.
+    // 머티리얼 테이블이 행을 읽고 사용자 수를 잡으므로 머티리얼 테이블보다 먼저 만들고 나중에
+    // 지운다.
     RenderSubsurfaceProfileTable subsurfaceProfiles_;
     SubsurfaceSamplingChannel subsurfaceSamplingChannel_ =
         SubsurfaceSamplingChannel::MaxMeanFreePath;
     uint32 maxAnisotropy_ = 0;
+    TerrainRenderSettings terrainSettings_;
+    // 지형 자료 버퍼 원소 상한이다(SetMaxTerrainDataElements — 시작 값은 instance index 기본 상한).
+    uint32 maxTerrainDataElements_ = DefaultMaxInstanceIndices;
     RenderMaterialTable materials_;
     // 장면 id 순서가 아니라 처음 본 순서다(찾기만 한다 — 적용은 packet 하나에 장면 하나).
     Array<UniquePtr<RenderScene>> scenes_;
@@ -732,10 +789,13 @@ private:
     // 설정의 atlas 한 변 상한(장치 한도와 짝 — SetShadowAtlasDeviceLimit)이다.
     uint32 shadowAtlasMaxSize_ = 0;
     ShadowFrame shadows_;
+    TerrainFrame terrain_;
+    // 지형 자료가 typed buffer 상한을 넘은 Error를 냈다(넘는 동안 한 번).
+    bool terrainOverLimitLogged_ = false;
     SkyLightFrame skyLight_;
     ReflectionCapturePlan capturePlan_;
     ReflectionCaptureFrame reflectionCaptures_;
-    // rect light source texture atlas(32.14.5절 RS9e2c): 슬롯 원천, 배치, 광원 행 → 슬롯(없으면
+    // rect light source texture atlas(32.14.5절 RS9e2c): 슬롯 소스, 배치, 광원 행 → 슬롯(없으면
     // RectLightAtlasNoSlot), 배치 실패를 알렸는가다.
     Array<RectLightAtlasSource> rectLightAtlasSources_;
     RectLightAtlasLayout rectLightAtlas_;

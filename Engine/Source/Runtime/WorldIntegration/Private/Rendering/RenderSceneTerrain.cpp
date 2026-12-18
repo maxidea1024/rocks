@@ -121,7 +121,7 @@ Result<void> RenderSceneSubsystem::UpdateTextureRegion(SlotHandle texture, uint3
         return Result<void>::Success();
     }
 
-    const TerrainTexture* entry =
+    TerrainTexture* entry =
         texture.IsNull() ? nullptr : terrainTextures_.Find(TerrainTextureKey(texture));
     if (entry == nullptr) {
         return Result<void>::Failure(ErrorCode::StaleHandle);
@@ -144,8 +144,26 @@ Result<void> RenderSceneSubsystem::UpdateTextureRegion(SlotHandle texture, uint3
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    return connection_->UpdateLaneTextureRegion(
-        entry->handle, mipLevel, graphics::TextureRegion2D{x, y, width, height}, rowBytes, pixels);
+    if (auto updated = connection_->UpdateLaneTextureRegion(
+            entry->handle, mipLevel, graphics::TextureRegion2D{x, y, width, height}, rowBytes,
+            pixels);
+        !updated) {
+        return updated;
+    }
+
+    // 내용 revision을 올리고 이 텍스처를 쓰는 살아 있는 component를 값 교체로 다시 보낸다(그림자
+    // 캐시 서명이 읽는다 — Renderer 45.2.9절. 같은 텍스처를 여러 component가 쓴다).
+    ++entry->revision;
+    for (TerrainEntry& component : terrains_) {
+        if (component.live && component.desc.heightmap.slot == texture) {
+            component.desc.heightmapRevision = entry->revision;
+            component.dirty = true;
+            component.waitFrames = 0;
+            component.waitReported = false;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 // --- component ---
@@ -173,6 +191,15 @@ Result<void> RenderSceneSubsystem::SetTerrainValues(TerrainEntry& entry,
         if (index >= materials.Size()) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
+    }
+
+    // heightmap 크기·내용 revision은 삽입 텍스처 등록부 값이다(Renderer 45.2.9절 — 렌더러 CPU에는
+    // 텍스처 테이블이 없다. 공급자 값은 무시한다). 등록부에 없는 heightmap은 받지 않는다.
+    const TerrainTexture* heightmap =
+        desc.heightmap.IsNull() ? nullptr
+                                : terrainTextures_.Find(TerrainTextureKey(desc.heightmap.slot));
+    if (heightmap == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     // 사본 용량을 먼저 모두 확보한다(실패하면 항목은 그대로다).
@@ -214,6 +241,9 @@ Result<void> RenderSceneSubsystem::SetTerrainValues(TerrainEntry& entry,
     entry.desc = desc;
     entry.desc.lodToMaterial = {};
     entry.desc.mipToMipMaxDeltas = {};
+    entry.desc.heightmapSize =
+        IntVec2{static_cast<int32>(heightmap->width), static_cast<int32>(heightmap->height)};
+    entry.desc.heightmapRevision = heightmap->revision;
     entry.dirty = true;
     entry.waitFrames = 0;
     entry.waitReported = false;

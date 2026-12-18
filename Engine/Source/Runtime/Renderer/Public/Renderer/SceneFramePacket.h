@@ -5,6 +5,7 @@
 #include <Meta/LaneTransfer.h>
 #include <RenderData/RendererFramePacket.h>
 #include <Renderer/SubsurfaceProfileAtlas.h>
+#include <Renderer/TerrainRenderSettings.h>
 
 namespace rocks::render {
 
@@ -12,11 +13,13 @@ class SceneLaneRenderer;
 
 // 장면 프레임 설정이다(Docs/Design/Renderer 41.6c절 RS14c — 렌더 lane은 설정을 읽지 않으므로
 // 게임 lane이 읽어 싣는다). maxAnisotropy가 0이면 장치 기본 이방성을 건드리지
-// 않는다(Renderer 33.2절).
+// 않는다(Renderer 33.2절). terrain은 지형 렌더 설정이다(45.2.9절 TNR1b3 —
+// TerrainRenderSettingsFromCVars).
 struct SceneFrameSettings {
     SubsurfaceSamplingChannel subsurfaceSamplingChannel =
         SubsurfaceSamplingChannel::MaxMeanFreePath;
     uint32 maxAnisotropy = 0;
+    TerrainRenderSettings terrain;
 };
 
 // 게임 lane이 RenderLane::SubmitFrame으로 넘기는 장면 프레임 packet이다(41.6c절 RS14c). 목록은

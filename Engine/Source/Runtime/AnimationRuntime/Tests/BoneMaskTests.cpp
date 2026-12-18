@@ -13,7 +13,7 @@
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
-#include <initializer_list>
+#include <Base/InitializerList.h>
 
 // AR4e 시험이다(Docs/Design/AnimationRuntime 7.9.6절): 스켈레톤 본 표·마스크 가중·pose 옮기기·본별
 // 섞기·커브 방식.

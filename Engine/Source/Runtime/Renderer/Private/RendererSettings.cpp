@@ -5,6 +5,7 @@
 #include <Config/CVarGroup.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/MsaaResolve.h>
+#include <Renderer/TerrainSharedGeometry.h>
 #include <Shared/GpuSceneLayout.h>
 
 namespace rocks::render {
@@ -769,9 +770,39 @@ constinit CVar<int32> VoxelGiSunShadowMapVar =
               "map per clipmap level instead of voxel visibility rays.")
         .Range(0, 1);
 
+// 지형 렌더 설정(Renderer 45.2.9절 TNR1b3 — 지형 3.8절 테이블)이다.
+// 지형 최대 LOD 번호다(설정 범위 상한 — 공유 기하의 LOD 수 − 1).
+constexpr int32 TerrainMaxForcedLodSetting = static_cast<int32>(TerrainMaxLodCount) - 1;
+
+constinit CVar<int32> TerrainForcedLodVar =
+    cvar::Var("terrain.forced_lod", -1)
+        .Help(
+            "Forced terrain LOD for every terrain component (UE render system ForcedLODOverride): "
+            "-1 computes the LOD from the screen size, 0 or more forces that LOD clamped to the "
+            "last LOD of each component.")
+        .Range(-1, TerrainMaxForcedLodSetting);
+
+constinit CVar<int32> TerrainAllowShadowsVar =
+    cvar::Var("terrain.allow_shadows", 1)
+        .Help("Terrain components cast shadows (UE r.AllowLandscapeShadows).")
+        .Range(0, 1);
+
+constinit CVar<int32> TerrainAsyncLodComputationVar =
+    cvar::Var("terrain.async_lod_computation", 1)
+        .Help("Split the per-view terrain LOD computation into worker ranges (UE "
+              "r.LandscapeUseAsyncTasksForLODComputation).")
+        .Range(0, 1);
+
 } // namespace renderer_settings_detail
 
 Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
+    // 지형 설정은 영역 terrain이다(지형 3.8절 — 기본 영역 테이블에 없다. 지형 모듈 설정이 먼저
+    // 더했으면 그대로 쓴다).
+    if (auto region = context.RegisterConsoleRegion("terrain");
+        !region && region.Error() != ErrorCode::AlreadyExists) {
+        return region;
+    }
+
     if (auto registered = context.Register(renderer_settings_detail::GpuSceneMaxInstancesVar);
         !registered) {
         return registered;
@@ -886,7 +917,10 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::ShadowWholeSceneCacheMbVar,
         renderer_settings_detail::ShadowCsmCachingVar,
         renderer_settings_detail::SkyLightTimeSliceVar,
-        renderer_settings_detail::SkyLightTimeSliceFacesVar);
+        renderer_settings_detail::SkyLightTimeSliceFacesVar,
+        renderer_settings_detail::TerrainForcedLodVar,
+        renderer_settings_detail::TerrainAllowShadowsVar,
+        renderer_settings_detail::TerrainAsyncLodComputationVar);
 }
 
 ShadowCacheSettings ShadowCacheSettingsFromCVars() noexcept {
@@ -895,6 +929,15 @@ ShadowCacheSettings ShadowCacheSettingsFromCVars() noexcept {
     settings.cacheWholeScene = ShadowCacheWholeSceneVar.Get() != 0;
     settings.wholeSceneCacheMb = static_cast<uint32>(ShadowWholeSceneCacheMbVar.Get());
     settings.csmCaching = ShadowCsmCachingVar.Get() != 0;
+    return settings;
+}
+
+TerrainRenderSettings TerrainRenderSettingsFromCVars() noexcept {
+    using namespace renderer_settings_detail;
+    TerrainRenderSettings settings;
+    settings.forcedLod = TerrainForcedLodVar.Get();
+    settings.allowShadows = TerrainAllowShadowsVar.Get() != 0;
+    settings.asyncLodComputation = TerrainAsyncLodComputationVar.Get() != 0;
     return settings;
 }
 

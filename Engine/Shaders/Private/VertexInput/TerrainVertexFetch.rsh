@@ -7,13 +7,15 @@
 //   정점        UByte4(x, y, subsection x, subsection y) — LOD 0 격자(공유 정점 버퍼, 45.2.7).
 //   레코드      sceneResources_terrainData의 MeshDraw.vertexInputRecord부터 float4 TerrainRecordFloat4Count개
 //               (/Engine/Shared/TerrainRecordLayout.h — C++ PackTerrainRecord와 같은 번호).
-//   LOD 블록    sceneResources_terrainLods의 terrainLodBase(ViewConstants)부터(칸마다 연속 LOD, 빈 칸 −1).
-//               그림자 깊이 pass도 View에 그림자를 낳은 주 view 상수를 묶으므로 같은 값을 읽는다(45.2.5).
+//   LOD 블록    sceneResources_terrainData의 LOD 영역, MeshDraw.instanceListOffset(float 번호)부터(칸마다 연속
+//               LOD, 빈 칸 −1 — float 넷을 원소 하나에 담는다, 45.2.9). 그림자 그리기는 그림자를 낳은 주 view의
+//               블록 시작을 받는다.
+//   instance    레코드의 GPU Scene 행 칸(asuint — 지형은 instance 목록을 쓰지 않는다, 45.2.9).
 //   heightmap   TerrainHeightmap(BGRA8 — R·G 높이 16 bit, B·A 법선 x·y), 샘플러 TerrainHeightmapSampler(정점
 //               단계 point·clamp, 픽셀 단계 bilinear·clamp — 묶기가 단계마다 값을 정한다).
 //
-// 위치 전용 pass가 부르는 VertexInputAttributes·GetVertexInputLocalPosition·GetVertexInputPreviousLocalPosition을
-// 이 파일이 준다.
+// 위치 전용 pass가 부르는 VertexInputAttributes·GetVertexInputInstanceIndex·GetVertexInputLocalPosition·
+// GetVertexInputPreviousLocalPosition을 이 파일이 준다.
 #pragma once
 
 #include "/Engine/Private/Scene/GpuSceneRead.rsh"
@@ -32,7 +34,8 @@ struct VertexInputAttributes {
 Texture2D TerrainHeightmap;
 SamplerState TerrainHeightmapSampler;
 
-// 그리기의 지형 레코드다(정점 단계가 쓰는 앞 일곱 칸 — heightmap 크기 칸은 읽지 않는다).
+// 그리기의 지형 레코드다(정점 단계가 쓰는 앞 일곱 칸 — heightmap 크기 칸은 읽지 않고 GPU Scene 행 칸은
+// GetVertexInputInstanceIndex가 따로 읽는다).
 struct TerrainRecord {
     // heightmap UV scale·bias(UE HeightmapUVScaleBias)다.
     float4 heightmapScaleBias;
@@ -67,6 +70,13 @@ TerrainRecord LoadTerrainRecord() {
     return record;
 }
 
+// 그리기의 GPU Scene 행이다(레코드 칸의 아래·위 16 bit — 45.2.9). instanceId는 쓰지 않는다(지형 그리기는
+// instance 1).
+uint GetVertexInputInstanceIndex(uint instanceId) {
+    const float4 row = TerrainRecordLoad(TerrainRecordInstanceFloat4);
+    return uint(row.x) | (uint(row.y) << TerrainRecordGpuRowHighShift);
+}
+
 // 그룹 격자 칸 cell(격자 좌표)의 section LOD다(UE GetSectionLod — min(view LOD + bias, LastLOD), :42–55).
 // view LOD bias(UE FarShadowStaticMeshLODBias)는 Rocks에 먼 그림자 cascade가 없어 0이다. 빈 칸(−1)은 이웃
 // 섞기의 max가 자기 LOD로 바꾼다(UE는 빈 칸이 0 — 같은 결과, 지형 9.5절).
@@ -74,8 +84,9 @@ float TerrainSectionLod(TerrainRecord record, int2 cell) {
     const int2 gridMin = int2(record.group.yz);
     const int sizeX = int(record.group.w);
     const int local = (cell.y - gridMin.y) * sizeX + (cell.x - gridMin.x);
-    const uint element = terrainLodBase + uint(record.group.x) + uint(local);
-    return min(sceneResources_terrainLods.Load(int(element)), record.lod.y);
+    const uint cellIndex = MeshDraw.instanceListOffset + uint(record.group.x) + uint(local);
+    const float4 cells = sceneResources_terrainData.Load(int(cellIndex >> 2));
+    return min(cells[cellIndex & 3u], record.lod.y);
 }
 
 // subsection 안 정규화 좌표 xy·subsection 번호의 연속 LOD다(UE CalcLOD — :121–150). 가까운 변의 이웃

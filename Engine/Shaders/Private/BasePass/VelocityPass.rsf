@@ -20,7 +20,7 @@ struct VelocityVaryings {
 VelocityVaryings VelocityPositionOnlyVertex(VertexInputAttributes input,
                                             uint instanceId : SV_InstanceID) {
     VelocityVaryings varyings;
-    const GpuSceneInstance instance = LoadGpuSceneInstance(GpuSceneInstanceIndex(instanceId));
+    const GpuSceneInstance instance = LoadGpuSceneInstance(GetVertexInputInstanceIndex(instanceId));
     const float3 localPosition = GetVertexInputLocalPosition(input);
     const float3 translated = GpuSceneTranslatedWorldPosition(instance, localPosition);
     varyings.position = GpuSceneClipPosition(translated);
