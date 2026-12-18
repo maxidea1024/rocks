@@ -879,8 +879,10 @@ struct SubobjectSchema {
 };
 
 // 클래스 interface 구현 항목의 플래그다(Docs/Design/InterfaceReflection.ko.md IR-D4).
-//   ScriptImplemented — Sparks 클래스가 구현한 항목이다(C++ 하위 객체가 없다 — IF3이 받는다,
-//                       그 전 등록은 InvalidArgument).
+//   ScriptImplemented — Sparks 클래스가 구현한 항목이다(C++ 하위 객체가 없다 — ScriptRuntime 45장
+//                       e-D2). thisOffset은 0이고 타입 ops에 외부 instance의 invoke·overrides가
+//                       있어야 한다(아니면 등록 InvalidArgument). interface 함수 호출은 생성
+//                       thunk가 host로 넘긴다.
 enum class InterfaceImplFlags : uint32 {
     None = 0,
     ScriptImplemented = 1u << 0

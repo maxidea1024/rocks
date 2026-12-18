@@ -2809,6 +2809,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::ViewModelDefinition::followCollection",
+      "id": "e2f6b1c9f9fb4e92845e5fa6f6dacc19",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::ViewModelDefinition::id",
       "id": "a44894e284884d4c91a4c07d7c9ca7df",
       "aliases": [],
@@ -3075,8 +3082,36 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::WidgetAnimation::clock_",
+      "id": "9c5c9846e7ee43fa99454b813b577805",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::WidgetAnimation::duration_",
       "id": "306a2d76efdc4a29a0bc6b5282a42268",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WidgetAnimation::eventsBackward_",
+      "id": "e50db9cd3db64d51a0fc09c171921719",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WidgetAnimation::eventsForward_",
+      "id": "41082038cad744c9ac11c1d1e15d4b72",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WidgetAnimation::events_",
+      "id": "e7ac5a7063dd4a0982463c68468e494e",
       "aliases": [],
       "retired": false
     },
@@ -3091,6 +3126,48 @@
       "kind": "field",
       "name": "rocks::ui::WidgetAnimation::tracks_",
       "id": "544a942968f640fd9ff2cbd2212721f2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WidgetAnimationEventBinding::animation",
+      "id": "4ab51f2c764d403792e52ed97839be75",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WidgetAnimationEventBinding::event",
+      "id": "7bacb529a6af42078242dcb43f7c496f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WidgetAnimationEventBinding::function",
+      "id": "277eefbb08e24c2caec89f930186ea0d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WidgetAnimationEventBinding::userTag",
+      "id": "8fd33c48f3864bae90b3ae48f8f26db0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WidgetAnimationEventKey::function",
+      "id": "f1aded33eade47d0bfd2d090ecef8fb4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WidgetAnimationEventKey::time",
+      "id": "d07b4698a64f4906b691c5cced1323ee",
       "aliases": [],
       "retired": false
     },
@@ -3117,8 +3194,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::WidgetAnimationTrack::slot",
+      "id": "9614bbf047a840718e26fe3a146d912d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::WidgetAnimationTrack::target",
       "id": "4c4de03178514541940e9512b5ef9e07",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WidgetAsset::animationEventBindings_",
+      "id": "bd404ed89e0d4321b4f8013ae3af8dc9",
       "aliases": [],
       "retired": false
     },
@@ -4273,6 +4364,34 @@
       "kind": "type",
       "name": "rocks::ui::WidgetAnimationChannel",
       "id": "8af0d947e5d242578340816e35e2c34a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetAnimationClock",
+      "id": "373609c02e534792a9e239948bcde4e3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetAnimationEvent",
+      "id": "f857543469b4406ab8fe882aef73f8b0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetAnimationEventBinding",
+      "id": "dbe6a8a05a0f45ebacbd3a84b8cf2001",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetAnimationEventKey",
+      "id": "a08870f97fce44da8cd9a1c35f6a0503",
       "aliases": [],
       "retired": false
     },

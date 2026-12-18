@@ -124,8 +124,9 @@ Result<WidgetTemplate> GameWidgetBudgetScene::CompileCell(ObjectRegistry& object
     auto button =
         tree.ConstructWidget(objects, GeneratedType<ButtonWidget>::Id(), GameWidgetButtonName);
     auto icon = tree.ConstructWidget(objects, GeneratedType<ImageWidget>::Id(), GameWidgetIconName);
-    if (!box || !title || !value || !bar || !button || !icon) {
-        return Result<WidgetTemplate>::Failure(ErrorCode::OutOfMemory);
+    if (const ErrorCode error = FirstBudgetFailure(box, title, value, bar, button, icon);
+        error != ErrorCode::None) {
+        return Result<WidgetTemplate>::Failure(error);
     }
 
     Result<void> built = tree.SetRoot(objects, box.Value().Handle());

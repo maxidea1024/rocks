@@ -68,10 +68,24 @@ struct SlSphereCase {
 struct SlExpected {
     VmVec3 vector;
     VmVec3 position;
+    // Particles.Position이다(Apply면 ShapePosition, Output이거나 MaskSpawnGroup이 다른 그룹이면 앞
+    // 값 — f4).
+    VmVec3 particle;
     VmVec3 normal;
     VmVec3 tangent;
     VmVec3 bitangent;
     // Output.ShapeLocation.IsEndcapTop·IsEndcapBottom이다(Cylinder 겉면 뚜껑 — 다른 모양은 거짓).
+    bool endcapTop = false;
+    bool endcapBottom = false;
+};
+
+// 모양 값이다: 모양 값을 Shape*로 옮기는 MapSet(Sphere _17·Cylinder _32·Box/Plane _53·Torus _47·
+// Ring/Disc _45·Cone _15)이 쓴 벡터·법선·접선과 Cylinder 뚜껑 출력. 공통 변환과 모양별 마지막
+// MapSet이 이 값에서 시작한다.
+struct SlRaw {
+    VmVec3 vector;
+    VmVec3 normal;
+    VmVec3 tangent;
     bool endcapTop = false;
     bool endcapBottom = false;
 };
@@ -187,18 +201,23 @@ inline SlExpected SlCommonOf(const VmVec3& vector, const VmVec3& normal, const V
     }
 
     out.position = VmAdd(origin, out.vector);
+    out.particle = out.position;
     out.normal = normal;
     out.tangent = tangent;
     out.bitangent = VmCross(normal, tangent);
     return out;
 }
 
+inline SlRaw SlSphereRawOf(const SlSphereCase& test, usize row, FunctionProbes& probes) noexcept {
+    SlRaw raw;
+    raw.vector = SlSphereVectorOf(test, row, probes);
+    SlSphereFrame(raw.vector, raw.normal, raw.tangent);
+    return raw;
+}
+
 inline SlExpected SlSphereOf(const SlSphereCase& test, usize row, FunctionProbes& probes) noexcept {
-    const VmVec3 vector = SlSphereVectorOf(test, row, probes);
-    VmVec3 normal;
-    VmVec3 tangent;
-    SlSphereFrame(vector, normal, tangent);
-    return SlCommonOf(vector, normal, tangent, test.origin);
+    const SlRaw raw = SlSphereRawOf(test, row, probes);
+    return SlCommonOf(raw.vector, raw.normal, raw.tangent, test.origin);
 }
 
 // 모듈 안 seed 난수의 입자 seed 셋이다(Fixed 거짓·Spawn Only — 06.12.15절 r(X)): s1 = 행(첫 생성
@@ -211,6 +230,20 @@ inline RandomSeeds SlParticleSeeds(bool overrideSeed, int32 seed, usize row,
     seeds.s2 = RandomCallId(plume_compiler_test::SystemEmitterA, PlumeScriptRole::ParticleSpawn,
                             static_cast<uint32>(counter - 1));
     seeds.s3 = overrideSeed ? seed : SlEmitterSeed;
+    seeds.counter = counter;
+    return seeds;
+}
+
+// Fixed Random Seed까지 보는 seed 셋이다: 참이면 s1 = Override ? Seed : G, s2 = s3 = 0(호출
+// 번호만 다르다 — 행이 모두 같다), 거짓이면 SlParticleSeeds.
+inline RandomSeeds SlSeeds(bool fixedSeed, bool overrideSeed, int32 seed, usize row,
+                           int32 counter) noexcept {
+    if (!fixedSeed) {
+        return SlParticleSeeds(overrideSeed, seed, row, counter);
+    }
+
+    RandomSeeds seeds;
+    seeds.s1 = overrideSeed ? seed : SlEmitterSeed;
     seeds.counter = counter;
     return seeds;
 }
@@ -305,17 +338,23 @@ inline SlExpected SlBoxPlaneCommonOf(const VmVec3& vector, const VmVec3& normal,
     return out;
 }
 
-inline SlExpected SlBoxOf(const SlBoxCase& test, usize row) noexcept {
+inline SlRaw SlBoxRawOf(const SlBoxCase& test, usize row) noexcept {
+    SlRaw raw;
     if (test.mode == SlPlaneMode) {
-        VmVec3 vector;
-        VmVec3 normal;
-        VmVec3 tangent;
-        SlPlaneOf(test, row, vector, normal, tangent);
-        return SlBoxPlaneCommonOf(vector, normal, tangent, test.origin);
+        SlPlaneOf(test, row, raw.vector, raw.normal, raw.tangent);
+        return raw;
     }
 
     const BoxExpected box = BoxExpectedOf(SlBoxFunctionCase(test), 0, row);
-    return SlBoxPlaneCommonOf(box.output, box.normal, box.tangent, test.origin);
+    raw.vector = box.output;
+    raw.normal = box.normal;
+    raw.tangent = box.tangent;
+    return raw;
+}
+
+inline SlExpected SlBoxOf(const SlBoxCase& test, usize row) noexcept {
+    const SlRaw raw = SlBoxRawOf(test, row);
+    return SlBoxPlaneCommonOf(raw.vector, raw.normal, raw.tangent, test.origin);
 }
 
 // ---- Cylinder ----
@@ -510,23 +549,30 @@ inline void SlCylinderDirectOf(const SlCylinderCase& test, FunctionProbes& probe
 }
 
 // MapSet_14(높이 중심점 빼기)·_25((R, R, H) × 벡터)와 공통 사슬이다.
-inline SlExpected SlCylinderOf(const SlCylinderCase& test, usize row,
-                               FunctionProbes& probes) noexcept {
-    SlExpected out;
+inline SlRaw SlCylinderRawOf(const SlCylinderCase& test, usize row,
+                             FunctionProbes& probes) noexcept {
+    SlExpected flags;
     VmVec3 unit;
-    VmVec3 normal;
-    VmVec3 tangent;
+    SlRaw raw;
     if (test.distribution == SlCylinderDirect) {
-        SlCylinderDirectOf(test, probes, unit, normal, tangent);
+        SlCylinderDirectOf(test, probes, unit, raw.normal, raw.tangent);
     } else {
-        SlCylinderRandomOf(test, row, probes, unit, normal, tangent, out);
+        SlCylinderRandomOf(test, row, probes, unit, raw.normal, raw.tangent, flags);
     }
 
     const VmVec3 shifted = SlSub(unit, VmVec3{{0.0f, 0.0f, test.heightMidpoint}});
-    const VmVec3 vector = SlMul(VmVec3{{test.radius, test.radius, test.height}}, shifted);
-    SlExpected common = SlCommonOf(vector, normal, tangent, test.origin);
-    common.endcapTop = out.endcapTop;
-    common.endcapBottom = out.endcapBottom;
+    raw.vector = SlMul(VmVec3{{test.radius, test.radius, test.height}}, shifted);
+    raw.endcapTop = flags.endcapTop;
+    raw.endcapBottom = flags.endcapBottom;
+    return raw;
+}
+
+inline SlExpected SlCylinderOf(const SlCylinderCase& test, usize row,
+                               FunctionProbes& probes) noexcept {
+    const SlRaw raw = SlCylinderRawOf(test, row, probes);
+    SlExpected common = SlCommonOf(raw.vector, raw.normal, raw.tangent, test.origin);
+    common.endcapTop = raw.endcapTop;
+    common.endcapBottom = raw.endcapBottom;
     return common;
 }
 
@@ -634,17 +680,280 @@ inline void SlSphericalWedgeOf(const SlConeCase& test, usize row, FunctionProbes
     tangent = VmCross(VmCross(normal, ShapeAxisX), normal);
 }
 
-inline SlExpected SlConeOf(const SlConeCase& test, usize row, FunctionProbes& probes) noexcept {
-    VmVec3 vector;
-    VmVec3 normal;
-    VmVec3 tangent;
+inline SlRaw SlConeRawOf(const SlConeCase& test, usize row, FunctionProbes& probes) noexcept {
+    SlRaw raw;
     if (test.mode == SlSphericalWedge) {
-        SlSphericalWedgeOf(test, row, probes, vector, normal, tangent);
+        SlSphericalWedgeOf(test, row, probes, raw.vector, raw.normal, raw.tangent);
     } else {
-        SlSphericalConeOf(test, row, probes, vector, normal, tangent);
+        SlSphericalConeOf(test, row, probes, raw.vector, raw.normal, raw.tangent);
     }
 
-    return SlCommonOf(vector, normal, tangent, test.origin);
+    return raw;
+}
+
+inline SlExpected SlConeOf(const SlConeCase& test, usize row, FunctionProbes& probes) noexcept {
+    const SlRaw raw = SlConeRawOf(test, row, probes);
+    return SlCommonOf(raw.vector, raw.normal, raw.tangent, test.origin);
+}
+
+// ---- Ring / Disc ----
+
+inline constexpr int32 SlShapeRingDisc = 4;
+// PlumeSphereDistributionMode(Ring / Disc Distribution Mode)·PlumeRingDiscMode 값이다.
+inline constexpr int32 SlRingRandom = 0;
+inline constexpr int32 SlRingDirect = 1;
+inline constexpr int32 SlRingUniform = 2;
+inline constexpr int32 SlRingCircle = 0;
+inline constexpr int32 SlRingHexagon = 1;
+// Ring seed 난수의 호출 번호다(반지름·U·Hexagon 구역 — 낮추는 차례).
+inline constexpr int32 SlRingRadiusCounter = 1;
+inline constexpr int32 SlRingUCounter = 2;
+inline constexpr int32 SlRingSectorCounter = 3;
+// 그래프 리터럴이다: Clamp 상한 999, Hexagon 구역 수 6·변 중심 x 0.86603·반 변 0.5, Uniform 각
+// 배수 1.618034·NEI 하한 0.000001.
+inline constexpr float SlClampMax = 999.0f;
+inline constexpr float SlHexagonSectors = 6.0f;
+inline constexpr float SlHexagonApothem = 0.86603f;
+inline constexpr float SlHexagonHalfSide = 0.5f;
+inline constexpr float SlRingGoldenRatio = 1.618034f;
+inline constexpr float SlUniformRadiusFloor = 0.000001f;
+// PlumeRandomnessEvaluation Every Frame 값이다.
+inline constexpr int32 SlEveryFrame = 1;
+
+// Ring/Disc 경우의 모듈 입력이다(변환된 그래프 기본값 — 6.12.19절).
+struct SlRingCase {
+    int32 mode = SlRingCircle;
+    int32 distribution = SlRingRandom;
+    bool overrideSeed = false;
+    int32 randomSeed = 0;
+    float ringRadius = 100.0f;
+    float discCoverage = 0.0f;
+    float uDistribution = 0.0f;
+    float radiusPosition = 1.0f;
+    // 0이면 쓰지 않아 binding(Emitter.Age — 시험 값 0)을 읽는다.
+    float uPosition = 0.0f;
+    // 거짓이면 Uniform Count는 binding(Engine.ExecutionCount)이다.
+    bool overrideCount = false;
+    int32 uniformCount = 0;
+    // 거짓이면 Uniform Particle Index는 Custom 기본값(Engine.ExecIndex)이다.
+    bool overrideIndex = false;
+    int32 particleIndex = 0;
+    float spiralAmount = 1.0f;
+    float spiralFalloff = 1.0f;
+    // 모듈 static Evaluation Type(Hexagon 구역 호출만 받는다 — 변환 원본 간선).
+    int32 evaluationType = 0;
+    VmVec3 origin = SlDefaultOrigin;
+};
+
+// Every Frame이면 s2 = Engine.System.TickCount(시험 값 BoxTickCount)다. Calculate Random Range는
+// 사용 단계를 보지 않는다(06.12.15절).
+inline RandomSeeds SlEvaluatedSeeds(bool overrideSeed, int32 seed, usize row, int32 counter,
+                                    int32 evaluationType) noexcept {
+    RandomSeeds seeds = SlParticleSeeds(overrideSeed, seed, row, counter);
+    if (evaluationType == SlEveryFrame) {
+        seeds.s2 = BoxTickCount;
+    }
+
+    return seeds;
+}
+
+// frac: a − floor(a)(VM Frac).
+inline float SlFrac(float value) noexcept {
+    return value - SlFloor(value);
+}
+
+// sign: 양수 1, 음수 −1, 그 밖 0(VM Sign).
+inline float SlSign(float value) noexcept {
+    if (0.0f < value) {
+        return 1.0f;
+    }
+
+    return value < 0.0f ? -1.0f : 0.0f;
+}
+
+// Uniform(MapSet_48 — NEI 1.0 펼침): θ = float(인덱스) × 1.618034, 반지름 = pow(√max(n, 1e−6),
+// Falloff), n = float(행) ÷ float(Uniform Count)(Includes One 거짓, max 보호 없음).
+inline void SlRingUniformOf(const SlRingCase& test, usize row, FunctionProbes& probes,
+                            VmVec3& vector, VmVec3& tangent) noexcept {
+    const int32 index = test.overrideIndex ? test.particleIndex : static_cast<int32>(row);
+    const int32 count = test.overrideCount ? test.uniformCount : SlExecutionCount;
+    const float theta = static_cast<float>(index) * SlRingGoldenRatio;
+    const float normalized = VmDiv(static_cast<float>(row), static_cast<float>(count));
+    const float floored = VmMax(normalized, SlUniformRadiusFloor);
+    const float radius = probes.Pow(SlSqrt(floored), test.spiralFalloff);
+    const ShapePolarExpected polar = ShapePolarOf(theta, radius, test.spiralAmount, probes);
+    for (usize axis = 0; axis < VmVector3; ++axis) {
+        const float unit = axis == 0 ? polar.x : (axis == 1 ? polar.y : 0.0f);
+        vector.v[axis] = test.ringRadius * unit;
+    }
+
+    tangent = VmNormalize(VmVec3{{polar.dx, polar.dy, 0.0f}});
+}
+
+// Hexagon(MapSet_49): a = u × 6, f = Madd(frac(a), 2, −1), p = r × (0.86603, 0) + (r × |f|) ×
+// (sign(f) × (0, 0.5)), 구역 s(Random Float(0, 6) — 호출 3, Direct fmod(a, 6))로 RotateVector2D(p,
+// floor(s) ÷ 6) × 반지름.
+inline VmVec3 SlHexagonOf(const SlRingCase& test, usize row, float radius, float u,
+                          FunctionProbes& probes) noexcept {
+    const float scaled = u * SlHexagonSectors;
+    const float folded = ShapeMadd(SlFrac(scaled), SlTwo, -1.0f);
+    const float edge = radius * ShapeAbs(folded);
+    const float sign = SlSign(folded);
+    const float offset[SlVector2Lanes] = {sign * 0.0f, sign * SlHexagonHalfSide};
+    const float corner[SlVector2Lanes] = {radius * SlHexagonApothem, radius * 0.0f};
+    float point[SlVector2Lanes];
+    for (usize lane = 0; lane < SlVector2Lanes; ++lane) {
+        const float along = edge * offset[lane];
+        point[lane] = corner[lane] + along;
+    }
+
+    float sector = SlFmod(scaled, SlHexagonSectors);
+    if (test.distribution == SlRingRandom) {
+        sector = RandomExpectedFloat(SlEvaluatedSeeds(test.overrideSeed, test.randomSeed, row,
+                                                      SlRingSectorCounter, test.evaluationType),
+                                     0.0f, SlHexagonSectors);
+    }
+
+    float rotated[SlVector2Lanes];
+    ShapeRotate2DOf(point, VmDiv(SlFloor(sector), SlHexagonSectors), probes, rotated);
+    return VmVec3{{test.ringRadius * rotated[0], test.ringRadius * rotated[1], 0.0f}};
+}
+
+// Ring/Disc 모양 벡터·접선이다(법선은 (0, 0, 1)). Random: r = √Float(Clamp(1 − Coverage, 0, 999),
+// 1)(호출 1), u = Float(Clamp(U Distribution, 0, 1), 1)(호출 2). Direct: r·u = 입력.
+// Circle(MapSet_3): Polar(u, r × 반지름, 1), Hexagon은 SlHexagonOf, 접선 = normalize(V).
+inline void SlRingVectorOf(const SlRingCase& test, usize row, FunctionProbes& probes,
+                           VmVec3& vector, VmVec3& tangent) noexcept {
+    if (test.distribution == SlRingUniform) {
+        SlRingUniformOf(test, row, probes, vector, tangent);
+        return;
+    }
+
+    float radius = test.radiusPosition;
+    float u = test.uPosition;
+    if (test.distribution == SlRingRandom) {
+        const float low = VmClamp(1.0f - test.discCoverage, 0.0f, SlClampMax);
+        radius = SlSqrt(RandomExpectedFloat(
+            SlParticleSeeds(test.overrideSeed, test.randomSeed, row, SlRingRadiusCounter), low,
+            1.0f));
+        u = RandomExpectedFloat(
+            SlParticleSeeds(test.overrideSeed, test.randomSeed, row, SlRingUCounter),
+            VmClamp(test.uDistribution, 0.0f, 1.0f), 1.0f);
+    }
+
+    if (test.mode == SlRingHexagon) {
+        vector = SlHexagonOf(test, row, radius, u, probes);
+    } else {
+        const ShapePolarExpected polar = ShapePolarOf(u, radius * test.ringRadius, 1.0f, probes);
+        vector = VmVec3{{polar.x, polar.y, 0.0f}};
+    }
+
+    tangent = VmNormalize(vector);
+}
+
+// 마지막 MapSet_39는 종법선 = cross(T, N)이다(다른 모양과 반대 차례).
+inline SlRaw SlRingRawOf(const SlRingCase& test, usize row, FunctionProbes& probes) noexcept {
+    SlRaw raw;
+    SlRingVectorOf(test, row, probes, raw.vector, raw.tangent);
+    raw.normal = ShapeAxisZ;
+    return raw;
+}
+
+inline SlExpected SlRingOf(const SlRingCase& test, usize row, FunctionProbes& probes) noexcept {
+    const SlRaw raw = SlRingRawOf(test, row, probes);
+    SlExpected out = SlCommonOf(raw.vector, raw.normal, raw.tangent, test.origin);
+    out.bitangent = VmCross(raw.tangent, raw.normal);
+    return out;
+}
+
+// ---- Torus ----
+
+inline constexpr int32 SlShapeTorus = 3;
+// PlumeShapeTorusMode·PlumeTorusDistributionMode 값이다.
+inline constexpr int32 SlTorusPlain = 0;
+inline constexpr int32 SlTorusKnot = 1;
+inline constexpr int32 SlTorusRandom = 0;
+inline constexpr int32 SlTorusDirect = 1;
+// Torus seed 난수의 호출 번호다(반지름·U·V — 핀 차례).
+inline constexpr int32 SlTorusRadiusCounter = 1;
+inline constexpr int32 SlTorusUCounter = 2;
+inline constexpr int32 SlTorusVCounter = 3;
+
+// Torus 경우의 모듈 입력이다(변환된 그래프 기본값 — 6.12.19절).
+struct SlTorusCase {
+    int32 mode = SlTorusPlain;
+    int32 distribution = SlTorusRandom;
+    bool knotRadius = false;
+    bool overrideSeed = false;
+    int32 randomSeed = 0;
+    float handleRadius = 25.0f;
+    float largeRadius = 100.0f;
+    float surfaceDistribution = 0.0f;
+    float uDistribution = 0.0f;
+    float vDistribution = 0.0f;
+    // 0이면 쓰지 않아 binding(Emitter.Age — 시험 값 0)을 읽는다.
+    float uPosition = 0.0f;
+    float vPosition = 0.5f;
+    int32 helixLoops = 2;
+    int32 ringLoops = 5;
+    float tubeRadius = 10.0f;
+    // 모듈 static Evaluation Type(Torus 호출엔 전파되지 않는다 — 시험이 단언한다).
+    int32 evaluationType = 0;
+    // 모듈 static Fixed Random Seed(Torus 난수 셋에 같은 이름으로 전파 — f4).
+    bool fixedSeed = false;
+    VmVec3 origin = SlDefaultOrigin;
+};
+
+// Torus: Random r·u·v = Float(Clamp(Surface Distribution, 0, 999), 1)·Float(Clamp(U Distribution,
+// 0, 1), 1)·Float(Clamp(V Distribution, 0, 1), 1)(호출 1·2·3), Direct r = 1·U·V Position. Torus는
+// Parametric Torus(√r × Handle, Large, u, v), Knot은 Parametric Torus Knot(r × Handle, Large, q, p,
+// u)이고 Knot Radius면 관 둘레로 민다(MapSet_21). MapSet_47이 접선 칸에 Torus 종법선을 넣고 마지막
+// MapSet_46은 종법선 = cross(N, 그 접선)이다.
+inline SlRaw SlTorusRawOf(const SlTorusCase& test, usize row, FunctionProbes& probes) noexcept {
+    float radius = 1.0f;
+    float u = test.uPosition;
+    float v = test.vPosition;
+    if (test.distribution == SlTorusRandom) {
+        radius = RandomExpectedFloat(
+            SlSeeds(test.fixedSeed, test.overrideSeed, test.randomSeed, row, SlTorusRadiusCounter),
+            VmClamp(test.surfaceDistribution, 0.0f, SlClampMax), 1.0f);
+        u = RandomExpectedFloat(
+            SlSeeds(test.fixedSeed, test.overrideSeed, test.randomSeed, row, SlTorusUCounter),
+            VmClamp(test.uDistribution, 0.0f, 1.0f), 1.0f);
+        v = RandomExpectedFloat(
+            SlSeeds(test.fixedSeed, test.overrideSeed, test.randomSeed, row, SlTorusVCounter),
+            VmClamp(test.vDistribution, 0.0f, 1.0f), 1.0f);
+    }
+
+    ShapeTorusExpected torus;
+    if (test.mode == SlTorusPlain) {
+        torus = ShapeTorusOf(SlSqrt(radius) * test.handleRadius, test.largeRadius, u, v, probes);
+    } else {
+        torus = ShapeTorusKnotOf(radius * test.handleRadius, test.largeRadius, test.helixLoops,
+                                 test.ringLoops, u, probes);
+        if (test.knotRadius) {
+            // (x, y) = Polar(v, 관 반지름, 1), a = B × x, b = N × y, V′ = (V + a) + b, N′ =
+            // normalize(a + b), B′ = cross(N′, T).
+            const ShapePolarExpected polar = ShapePolarOf(v, test.tubeRadius, 1.0f, probes);
+            const VmVec3 alongBitangent = SlScale(torus.bitangent, polar.x);
+            const VmVec3 alongNormal = SlScale(torus.normal, polar.y);
+            torus.vector = VmAdd(VmAdd(torus.vector, alongBitangent), alongNormal);
+            torus.normal = VmNormalize(VmAdd(alongBitangent, alongNormal));
+            torus.bitangent = VmCross(torus.normal, torus.tangent);
+        }
+    }
+
+    // MapSet_47은 접선 칸에 Torus 종법선을 넣는다.
+    SlRaw raw;
+    raw.vector = torus.vector;
+    raw.normal = torus.normal;
+    raw.tangent = torus.bitangent;
+    return raw;
+}
+
+inline SlExpected SlTorusOf(const SlTorusCase& test, usize row, FunctionProbes& probes) noexcept {
+    const SlRaw raw = SlTorusRawOf(test, row, probes);
+    return SlCommonOf(raw.vector, raw.normal, raw.tangent, test.origin);
 }
 
 // Shape Location 호출 노드다(static 핀 서른셋 — 값을 저장하지 않은 핀은 UE

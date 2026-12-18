@@ -11,6 +11,7 @@
 namespace rocks {
 
 class AssetManager;
+class GameInstance;
 
 // 게임 viewport에 붙인 UserWidget의 테이블이다(UE UGameViewportSubsystem — GameViewportSubsystem.h
 // 52행, Docs/Design/UiToolkit 51.5절). 호스트가 EngineConfig::subsystems에 넣고(모듈 catalog에
@@ -74,6 +75,19 @@ public:
     void SetViewModelCollection(ObjectHandle collection) noexcept;
     ObjectHandle ViewModelCollection() const noexcept;
 
+    // UI 애니메이션 Game·GameUndilated 시계가 읽을 GameInstance다(Docs/Design/UiToolkit/
+    // 53-Ut6Completion/53.06-Uh2Design.ko.md 53.6.1절 4항). GameUiClock이 GameInstance 시작에
+    // 정하고 끝에 비운다. 창이 붙어 있고 GameInstance가 있으면 창 Application에 두 시계 소스를
+    // 건다. 소스는 UI 프레임마다 그 CurrentWorld 시계를 읽어 늘어난 만큼 누적한다(Game은 게임
+    // 시간, GameUndilated는 pause가 아닐 때의 unscaled 시간). World가 바뀐 프레임은 0으로 다시
+    // 잡는다. null은 해제로, 창 Application에서 두 소스를 뗀다(그 시계로 재생 중인 애니메이션은
+    // Failed로 끝난다). instance는 해제 전까지 살아 있어야 한다.
+    //
+    // 사용 예:
+    //   viewports->SetClockInstance(&instance);
+    void SetClockInstance(GameInstance* instance) noexcept;
+    GameInstance* ClockInstance() const noexcept;
+
     // 전체 화면 canvas에 붙인다(UE AddWidget). 오류: 창이 없으면 NotReady, Detach·플레이어 제거가
     // 떼는 중이면 Busy, 자동 제거인데 world가 null이면 InvalidArgument, 이미 붙었으면
     // AlreadyExists, 없는 Widget은 Resolve 오류.
@@ -127,6 +141,8 @@ private:
     void RemoveWidgetsWhere(Predicate&& predicate) noexcept;
     // 통지 없이 테이블에서 버린 Widget의 owner 포인터를 지운다(이 Subsystem일 때만).
     void ForgetOwnerOf(ObjectHandle widget) noexcept;
+    // 붙은 창 Application의 Game·GameUndilated 시계 소스를 지금 상태(창·GameInstance)에 맞춘다.
+    void SyncClockSources() noexcept;
 
     Engine* engine_ = nullptr;
     GameViewportUi* viewport_ = nullptr;
@@ -134,6 +150,8 @@ private:
     AssetManager* inputAssets_ = nullptr;
     // 붙는 화면에 줄 ViewModelCollection handle이다(약한 값).
     ObjectHandle viewModelCollection_{};
+    // UI 시계가 읽을 GameInstance다(SetClockInstance).
+    GameInstance* clockInstance_ = nullptr;
     UniquePtr<State> state_;
     // Detach·플레이어 제거가 Widget을 떼는 중이다(그동안 AddWidget은 Busy).
     bool detaching_ = false;

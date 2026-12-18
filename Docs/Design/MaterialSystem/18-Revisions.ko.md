@@ -4,7 +4,9 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 144 | 2026-12-18 | 12.8절 TNR4a 구현 기록: MaterialSchema `TerrainVertexInputName`·`TerrainMaterialTagKey`, `DeriveMaterialVertexInputs`가 참조자의 `TerrainMaterial` 값(`AssetId::TryParse`)이 따라가는 머티리얼·instance id와 같을 때만 `Terrain`을 냄, 읽지 못하는 값은 Error·`InvalidArgument`(건너뛰지 않음), 시험 MS-T11b. 지형 세션 확인(머티리얼 세션 구현) |
 | 143 | 2026-12-18 | 8.4절 지형 사용 대상 `Terrain` 접수(지형 TNR4의 사용 대상 몫 — 이름·MaterialSchema 상수·쿠킹 유도는 지형 전용 태그 `TerrainMaterial` = 머티리얼 id — 12.8절, 레벨 패키지에 `VertexInputType`을 내면 지형 밖 머티리얼까지 퍼지므로, 렌더러 45장 개정 460). 9.3절 정적 파라미터 "지형 layer weight"는 지형 TN5 스펙 때 접수한다(아직 접수 전). |
+| 142(초안) | 2026-12-16 | 11절: Volume 영역은 기본 머티리얼이 없다(UE와 같음 — `RE/Private/Materials/Material.cpp:589–591`은 MD_Volume 칸을 Surface 기본으로 둔다). 소비자는 렌더러 40.5i절 VF5 하나이고, 쿠킹 안 된·불완전한 Volume 머티리얼은 voxel화하지 않고 Warning 하나. 머티리얼 쪽 후속 없음 |
 | 141(초안) | 2026-12-15 | 11.6절 MDS-4b 결과: 렌더 RS0b6(엔진 셰이더 집합 교체) 뒤 실행 A frame 806·B frame 823에 259 Supplied로 가라앉고, 표본이 A 빨강 (45.5, 20.6)·B 초록 (16.1, 52.7), B는 M_CarPaint 하나만 다시 쿠킹. 확인 절차 2번의 Compiling 줄 요구를 뺐다(실측 Loading → Supplied). MDS-4 끝 |
 | 140(초안) | 2026-12-15 | 11.6절 MDS-4 세부를 ES3 구현(RocksStrata 개정 8–10)에 맞췄다: 소스 모드는 Program 타깃 `SandboxSource`에만 있어 실행 A·B와 확인 스크립트가 `SandboxSource`를 쓰고, 판정·옵션 연결은 `#if SANDBOX_EDITOR_SOURCE` 안이다. 판정할 수 없는 실행은 크게 실패한다 — 장면 연결이 없으면, 스폰한 머티리얼이 없으면 Error·종료 1, Failed가 있으면 요약 Error. 리뷰 반영: `--window`·`--frames`도 필수(사용 오류), 가라앉은 뒤 캡처 전에 끝난 실행은 따로 Error |
 | 139(초안) | 2026-12-15 | 11.6절 MDS-4 확인 절차 스크립트를 `check_source_mode.py`(Python 하나 — 상수를 JSON으로 고침)로, 스크립트는 실행·로그 요약·캡처 경로만 내고 표본 색은 캡처를 직접 보고 잼 |

@@ -11,15 +11,21 @@ t4 = "panel"
 t5 = "Mover"
 t6 = "Pawn"
 t7 = "x>b"
-t8 = "Panel"
-t9 = "ScriptableComponent"
-t10 = "x,b>s"
-t11 = "sparks 0.4.0"
-t12 = "Main"
+t8 = "x>void"
+t9 = "Press"
+t10 = "x,x>void"
+t11 = "Interact"
+t12 = "Panel"
+t13 = "ScriptableComponent"
+t14 = "x,b>s"
+t15 = "sparks 0.4.0"
+t16 = "Main"
 class0 = Mover : Pawn s0 r0 b0 base 5a7e0000000000000000000000000002
   native override owner 5a7e0000000000000000000000000002 function 5a7e0000000000000000000000000213 -> Mover.CanMove "x>b"
-  native interface owner 5a7e0000000000000000000000000032 function 5a7e0000000000000000000000000321 -> Mover.Press
-  native interface owner 5a7e0000000000000000000000000031 function 5a7e0000000000000000000000000311 -> Mover.Interact
+  native interface owner 5a7e0000000000000000000000000032 function 5a7e0000000000000000000000000321 -> Mover.Press "x>void" member Press
+  native interface owner 5a7e0000000000000000000000000031 function 5a7e0000000000000000000000000311 -> Mover.Interact "x,x>void" member Interact
+  interface 5a7e0000000000000000000000000032
+  interface 5a7e0000000000000000000000000031
 class1 = Panel : ScriptableComponent s0 r0 b0 base 5a7e0000000000000000000000000007
   native override owner 5a7e0000000000000000000000000007 function 5a7e0000000000000000000000000271 -> Panel.DescribeState "x,b>s"
 

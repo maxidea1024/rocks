@@ -17,28 +17,39 @@ t9 = "Lister.Press"
 t10 = "Pane"
 t11 = "Gauge"
 t12 = "x>f32"
-t13 = "Knob"
-t14 = "x,x>void"
-t15 = "Faces"
-t16 = "ScriptableComponent"
-t17 = "Lister"
-t18 = "Relister"
-t19 = "sparks 0.4.0"
-t20 = "Main"
+t13 = "x>void"
+t14 = "Press"
+t15 = "Knob"
+t16 = "x,x>void"
+t17 = "Faces"
+t18 = "ScriptableComponent"
+t19 = "Interact"
+t20 = "Squeeze"
+t21 = "Lister"
+t22 = "Relister"
+t23 = "sparks 0.4.0"
+t24 = "Main"
 class0 = Pane : Gauge s0 r0 b0 base 5a7e0000000000000000000000000040
   native override owner 5a7e0000000000000000000000000040 function 5a7e0000000000000000000000000401 -> Pane.Reading "x>f32"
-  native interface owner 5a7e0000000000000000000000000032 function 5a7e0000000000000000000000000321 -> Pane.Press
+  native interface owner 5a7e0000000000000000000000000032 function 5a7e0000000000000000000000000321 -> Pane.Press "x>void" member Press
+  interface 5a7e0000000000000000000000000032
 class1 = Knob : Gauge s0 r0 b0 base 5a7e0000000000000000000000000040
   native override owner 5a7e0000000000000000000000000040 function 5a7e0000000000000000000000000401 -> Knob.Reading "x>f32"
   native override owner 5a7e0000000000000000000000000040 function 5a7e0000000000000000000000000311 -> Knob.Interact "x,x>void"
-  native interface owner 5a7e0000000000000000000000000032 function 5a7e0000000000000000000000000321 -> Knob.Press
+  native interface owner 5a7e0000000000000000000000000032 function 5a7e0000000000000000000000000321 -> Knob.Press "x>void" member Press
+  interface 5a7e0000000000000000000000000032
 class2 = Faces : ScriptableComponent s0 r0 b0 base 5a7e0000000000000000000000000007
-  native interface owner 5a7e0000000000000000000000000032 function 5a7e0000000000000000000000000321 -> Faces.Press
-  native interface owner 5a7e0000000000000000000000000031 function 5a7e0000000000000000000000000311 -> Faces.Interact
-  native interface owner 5a7e0000000000000000000000000035 function 5a7e0000000000000000000000000351 -> Faces.Squeeze
+  native interface owner 5a7e0000000000000000000000000032 function 5a7e0000000000000000000000000321 -> Faces.Press "x>void" member Press
+  native interface owner 5a7e0000000000000000000000000031 function 5a7e0000000000000000000000000311 -> Faces.Interact "x,x>void" member Interact
+  native interface owner 5a7e0000000000000000000000000035 function 5a7e0000000000000000000000000351 -> Faces.Squeeze "x>void" member Squeeze
+  interface 5a7e0000000000000000000000000032
+  interface 5a7e0000000000000000000000000031
+  interface 5a7e0000000000000000000000000035
 class3 = Lister : ScriptableComponent s0 r0 b0 base 5a7e0000000000000000000000000007
-  native interface owner 5a7e0000000000000000000000000032 function 5a7e0000000000000000000000000321 -> Lister.Press
-  native interface owner 5a7e0000000000000000000000000031 function 5a7e0000000000000000000000000311 -> Lister.Interact
+  native interface owner 5a7e0000000000000000000000000032 function 5a7e0000000000000000000000000321 -> Lister.Press "x>void" member Press
+  native interface owner 5a7e0000000000000000000000000031 function 5a7e0000000000000000000000000311 -> Lister.Interact "x,x>void" member Interact
+  interface 5a7e0000000000000000000000000032
+  interface 5a7e0000000000000000000000000031
 class4 = Relister : class3 s0 r0 b0
 
 function Pane.Reading  scalar=1/1 ref=1/1 buf=0/0 params=0/1/0 returns sx1
