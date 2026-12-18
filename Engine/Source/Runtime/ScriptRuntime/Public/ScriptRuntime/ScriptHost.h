@@ -31,6 +31,12 @@ struct MathMirror;
 
 } // namespace script_math
 
+namespace sparks {
+
+struct VmSyncResult;
+
+} // namespace sparks
+
 namespace tags {
 
 class TagDictionary;
@@ -744,6 +750,49 @@ public:
                               const sparks::BytecodeFunction& body, StringView descriptor,
                               ScriptOverridePlan& plan, StringBuilderBase& why) noexcept;
 
+    // Sparks 함수 body가 엔진 interface owner의 함수 function을 구현할 수 있는지 대조하고 plan을
+    // 채운다(45장 33.11 e-D4 — Sparks 클래스의 interface 항목 링크 대조). PlanOverride와 달리
+    // ScriptOverridable을 요구하지 않고(interface 함수는 본디 구현 대상) 함수를 owner에서 찾는다.
+    // owner는 interface 타입이고 function은 그 interface가 선언한 인스턴스 함수여야 한다. 그 뒤
+    // 서술자·모양 대조와 실패는 PlanOverride와 같다(plan.function·functionOps는 interface 함수 것
+    // — 생성 interface thunk가 넘기는 frame 배치다).
+    //
+    // 사용 예:
+    //   if (auto planned = host.PlanInterface(interfaceId, functionId, body,
+    //                                         bytecode.String(native.descriptor), plan, why);
+    //       !planned) { /* 등록 거부 */ }
+    Result<void> PlanInterface(TypeId owner, const Guid& function,
+                               const sparks::BytecodeFunction& body, StringView descriptor,
+                               ScriptOverridePlan& plan, StringBuilderBase& why) noexcept;
+
+    // 재정의 호출 frame(plan.functionOps 배치 — 생성 대리가 만든 칸)의 인자를 VM 값으로 바꿔
+    // bank별로 덧붙인다(44장 d-D6 7행 — FrameArgumentsToVm과 같은 변환, this는 CallSync가 앞에
+    // 둔다). 배열은 호출마다 지역이어야 한다(재정의 안 C++ 호출이 다시 재정의로 오는 중첩). 실패와
+    // 버퍼 소유는 FrameArgumentsToVm과 같다.
+    Result<void> OverrideArgumentsToVm(const ScriptOverridePlan& plan, const void* frame,
+                                       sparks::VmExecution& execution, Array<uint64>& scalars,
+                                       Array<uint64>& refs,
+                                       Array<sparks::VmBuffer*>& buffers) noexcept {
+        return FrameArgumentsToVm(plan.function->parameters, plan.functionOps->parameters,
+                                  plan.structTypes.View(), plan.structLayouts.View(), frame,
+                                  execution, scalars, refs, buffers);
+    }
+
+    // CallSync가 돌려준 재정의 반환(synced — 반환된 실행)을 frame의 결과 칸과 실패 칸에 쓴다(44장
+    // d-D7 — WriteFunctionResult·WriteOutcome의 역). `Result<T>`의 Sparks `Error` case는 실패 칸의
+    // ErrorCode가 된다(정상 결과 — 값 칸은 기본값 그대로). 실패: 반환 모양이 계획과 다르거나 범위
+    // 밖 Error 코드·형식에 맞지 않는 버퍼면 CorruptData, 엔진 값으로 담을 수 없는 값(float 범위 밖
+    // 성분·대응 없는 enum case 등 — 원인 로그)이나 결과 칸 쓰기 거부는 그 오류, 할당 실패는
+    // OutOfMemory다. synced의 버퍼는 빌려 읽기만 한다(호출자가 ReleaseSyncResult로 놓는다).
+    //
+    // 사용 예:
+    //   auto synced = session.CallSync(instance, linked, function, scalars, refs, buffers);
+    //   if (synced && synced.Value().call.outcome == sparks::VmOutcome::Returned) {
+    //       auto written = host.WriteOverrideResult(plan, synced.Value(), frame);
+    //   }
+    Result<void> WriteOverrideResult(const ScriptOverridePlan& plan,
+                                     const sparks::VmSyncResult& synced, void* frame) noexcept;
+
     // Sparks 이벤트 `EMIT`의 인자 창(call — OnScriptEventEmitted의 창)을 발행 frame에 쓴다(13장
     // 17.6–17.7절 d2d — 함수 인자와 같은 변환: ReadArgument, 수학 값은 ValuesFromSlots). frame은
     // parameters 배치로 construct된 칸이고 ops는 그 값 연산이다. event는 원인 로그의 이름이다.
@@ -1115,6 +1164,15 @@ private:
     // 할당 실패는 call.Fail(OutOfMemory)까지 하고 거짓이다.
     bool ReadArgument(sparks::VmHostCall& call, const ValueType& type, WindowCursor& cursor,
                       FieldValue& out) noexcept;
+    // VM 값 하나(type의 bank — Scalar·Ref는 slots, Buf는 buffer)를 FieldValue로 옮긴다
+    // (ReadArgument·재정의 결과 공용). 실패: slot 수가 형식과 다르거나 Text 자리에 다른 버퍼면
+    // CorruptData, 형식에 맞지 않는 값(원인 로그)은 InvalidArgument, 할당 실패는 OutOfMemory다.
+    Result<void> ValueFromVm(const ValueType& type, Span<const uint64> slots,
+                             const sparks::VmBuffer* buffer, FieldValue& out) noexcept;
+    // 재정의 결과 값 하나(bank의 slots — Buf는 버퍼 포인터 값)를 결과 칸 slot에 쓴다
+    // (WriteOverrideResult의 값 부분 — Result·Optional 밖 형식).
+    Result<void> WriteOverrideValue(const ScriptOverridePlan& plan, const ValueType& type,
+                                    uint8 bank, Span<const uint64> slots, void* slot) noexcept;
     // value(type 형식)를 결과 창 0번에 쓴다(Buf는 새 문자열·Text 버퍼).
     sparks::VmFaultKind WriteResult(sparks::VmHostCall& call, const ValueType& type,
                                     const FieldValue& value) noexcept;
@@ -1260,6 +1318,12 @@ private:
     // 0·1 밖이거나 0이 아닌 slot을 단 없음이면 원인 로그 뒤 거짓이다.
     bool ReadOptionalArgument(sparks::VmHostCall& call, const ValueType& element,
                               WindowCursor& cursor, FieldValue& out) noexcept;
+    // 단일 값 Optional 하나(문자열 내부는 buffer — null이 없음, 그 밖은 slots [있음, 내부])를
+    // FieldValue로 옮긴다(ReadOptionalArgument·재정의 결과 공용). 실패: slot 수가 다르면
+    // CorruptData, 표지가 VM이 만드는 값이 아니거나 내부가 형식에 맞지 않으면(원인 로그)
+    // InvalidArgument, 할당 실패는 OutOfMemory다.
+    Result<void> OptionalFromVm(const ValueType& element, Span<const uint64> slots,
+                                const sparks::VmBuffer* buffer, FieldValue& out) noexcept;
     // 단일 값 Optional value(element 내부)를 결과 창 0번에 쓴다(없음은 0 slot·null).
     sparks::VmFaultKind WriteOptionalResult(sparks::VmHostCall& call, const ValueType& element,
                                             const FieldValue& value) noexcept;
@@ -1272,6 +1336,13 @@ private:
                                                 ObjectHandle object) noexcept;
     // layout(중첩 struct 포함)에 강한 참조(ObjectRef) 멤버가 있는지다(12절 EI2f5f).
     bool LayoutHasStrongReference(usize layout) noexcept;
+    // PlanOverride·PlanInterface의 공통 대조다(찾은 엔진 함수 function·ops와 그 owner lease):
+    // 매개변수·결과 변환 모양, 서술자 글자, body의 bank별 모양을 보고 plan을 채운다(실패는
+    // PlanOverride와 같다).
+    Result<void> PlanShape(const FunctionSchema& function, const RuntimeFunctionOps& ops,
+                           TypeLease owner, const sparks::BytecodeFunction& body,
+                           StringView descriptor, ScriptOverridePlan& plan,
+                           StringBuilderBase& why) noexcept;
     // 엔진 매개변수 하나의 서술자 글자를 expected에 붙인다(first면 앞 쉼표 없이). 함수 매개변수와
     // 엔진 Event 인자가 같은 형식 테이블을 쓴다(13장 d1b2 — Optional은 단일 값 내부, 강한 참조
     // struct· 컨테이너는 아직 없음). 받지 않는 형식이면 why에 원인 글자를 두고 거짓이다.

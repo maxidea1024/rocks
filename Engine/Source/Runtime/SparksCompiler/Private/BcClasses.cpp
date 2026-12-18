@@ -719,7 +719,8 @@ bool BytecodeEncoder::AppendClassNatives(uint32 symbol, uint32 node,
     const SyntaxTree& tree = c_.trees_[module_];
     stored.firstNative = static_cast<uint32>(out_.classNatives.Size());
     auto push = [&](BytecodeClassNativeKind kind, const BytecodeStableId& owner,
-                    const BytecodeStableId& function, uint32 body, uint32 descriptor) noexcept {
+                    const BytecodeStableId& function, uint32 body, uint32 descriptor,
+                    uint32 member) noexcept {
         // 같은 클래스 안에서 function은 하나다(verifier). IR-D14 interface를 다시 쓰는 class는
         // S0329가, C++이 구현한 조상 interface는 아래 collect가 막으므로 겹침은 계약 위반이다.
         for (usize at = stored.firstNative; at < out_.classNatives.Size(); ++at) {
@@ -735,6 +736,7 @@ bool BytecodeEncoder::AppendClassNatives(uint32 symbol, uint32 node,
         native.function = function;
         native.body = body;
         native.descriptor = descriptor;
+        native.member = member;
         if (!out_.classNatives.TryPushBack(native)) {
             return Fail(ErrorCode::OutOfMemory);
         }
@@ -778,7 +780,8 @@ bool BytecodeEncoder::AppendClassNatives(uint32 symbol, uint32 node,
             return false;
         }
 
-        if (!push(BytecodeClassNativeKind::Override, owner, id, body, descriptor)) {
+        if (!push(BytecodeClassNativeKind::Override, owner, id, body, descriptor,
+                  NoBytecodeIndex)) {
             return false;
         }
     }
@@ -881,11 +884,49 @@ bool BytecodeEncoder::AppendClassNatives(uint32 symbol, uint32 node,
                     return Fail(ErrorCode::InvalidArgument); // 위와 같다(계약 위반)
                 }
 
-                if (!push(BytecodeClassNativeKind::Interface, owner, id, body, NoBytecodeIndex)) {
+                // interface 함수의 엔진 서술자와 구현 메서드의 Sparks 이름이다(형식 23 — host가
+                // 등록 때 지금 엔진 시그니처와 대조하고, NoIndex body는 이 이름으로 기반 사슬에서
+                // 잇는다, ScriptRuntime 45장 33.11 e-D1).
+                const uint32 engine =
+                    checker_.binder_.FindMemberInChain(interfaceSymbol, schema.Text(required.name));
+                if (engine == NoSymbol) {
+                    return Fail(ErrorCode::InvalidArgument); // schema 함수는 멤버다(계약 위반)
+                }
+
+                const uint32 descriptor = HostDescriptor(BytecodeRefKind::NativeFunction, engine);
+                const uint32 member = AddString(schema.Text(required.name));
+                if (descriptor == NoBytecodeIndex || member == NoBytecodeIndex) {
+                    return false;
+                }
+
+                if (!push(BytecodeClassNativeKind::Interface, owner, id, body, descriptor,
+                          member)) {
                     return false;
                 }
             }
         }
+    }
+
+    // 클래스가 처음 쓴 엔진 interface(형식 23 — Sparks 기반이 이미 쓴 것은 기반 타입 표에 있다).
+    // host가 타입 구현 표에 ScriptImplemented 항목으로 싣는다(함수 없는 표지 interface 포함).
+    stored.firstInterface = static_cast<uint32>(out_.classInterfaces.Size());
+    for (const uint32 interfaceSymbol : own) {
+        if (contains(inherited, interfaceSymbol)) {
+            continue;
+        }
+
+        BytecodeStableId id;
+        BytecodeStableId unused;
+        EngineIds(interfaceSymbol, id, unused);
+        if (id.IsZero()) {
+            return Fail(ErrorCode::InvalidArgument); // 위와 같다(계약 위반)
+        }
+
+        if (auto pushed = out_.classInterfaces.TryPushBack(id); !pushed) {
+            return Fail(pushed.Error());
+        }
+
+        ++stored.interfaceCount;
     }
 
     return checker_.binder_.error_ == ErrorCode::None;

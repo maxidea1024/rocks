@@ -234,6 +234,16 @@ public:
     Result<int32> GatherAssets(TextSyncAssetSource& source, Array<TextAssetCodeUse>* codeUses,
                                TextAssetCounts& counts) noexcept;
 
+    // 언어별 에셋 판을 본다(Docs/Design/Localization 6.5절 "LZ5d1 구현 규칙" — text-check
+    // --assets, Collect 뒤): GatherAssets와 같은 마운트 차례로 열거해(열지 않는다) 판 경로 오류마다
+    // 오류 진단을 내고 errors를 늘린 뒤, 표준 출력에 판 수 줄과 cultures 차례로 언어마다 있음 수
+    // 줄·빠진 원본 줄을 낸다. 언어 고르기 실패는 그 언어 줄 대신 오류 줄이다(errors를 늘린다).
+    // 반환: TextToolExitSuccess, 또는 할당·ListAssets·경로 실패를 Failed로 알린 TextToolExitFailed.
+    // Result 실패는 공급 계약 위반(InvalidArgument — 논리 경로가 아닌 path, 비교 키가 같은 path 둘
+    // 포함)과 출력 실패다.
+    Result<int32> ReportLocalizedAssets(TextSyncAssetSource& source,
+                                        Span<const CultureTag> cultures, usize& errors) noexcept;
+
     // 루트마다 귀속 파일의 모듈(MetadataModules)로 메타데이터 문구를 모아 metadataDomains에
     // 넣는다(7.3절 "LZ5a2d2a 구현 규칙" — 모으기, "LZ5c3e2a 구현 규칙" — text-sync·text-fix-ids
     // 공용, IncludeMetadata 뒤 Collect 다음). 모으지 못한 항목마다 귀속 파일 자리 진단을 쓴다.

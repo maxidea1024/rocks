@@ -31,6 +31,9 @@ private:
     const bool* resultSource_;
     bool result_;
     bool allocating_;
+    bool requestInTest_;
+    bool requestFresh_;
+    const StateTreeStateHandle* requestTarget_;
 };
 
 } // namespace rocks::state_tree_fixture

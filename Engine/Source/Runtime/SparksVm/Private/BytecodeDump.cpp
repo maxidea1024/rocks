@@ -245,7 +245,7 @@ public:
             }
 
             // 엔진 재정의·interface 구현(형식 21): 종류, owner·function ID, 본문(물려받은 구현은
-            // `(inherited)`), 재정의의 엔진 서술자(형식 22).
+            // `(inherited)`), 엔진 서술자(형식 22·23), interface 구현 이름(형식 23 — `member`).
             for (uint32 at = entry.firstNative; at < entry.firstNative + entry.nativeCount; ++at) {
                 const BytecodeClassNative& native = module_.classNatives[at];
                 out_.AppendFormat("  native {}", BytecodeClassNativeKindName(native.kind));
@@ -259,6 +259,18 @@ public:
                     out_.AppendFormat(" \"{}\"", module_.String(native.descriptor));
                 }
 
+                if (native.member != NoBytecodeIndex) {
+                    out_.AppendFormat(" member {}", module_.String(native.member));
+                }
+
+                out_.Append("\n");
+            }
+
+            // 클래스가 처음 쓴 엔진 interface(형식 23).
+            for (uint32 at = entry.firstInterface; at < entry.firstInterface + entry.interfaceCount;
+                 ++at) {
+                out_.Append("  interface");
+                AppendStableId(module_.classInterfaces[at], " ");
                 out_.Append("\n");
             }
         }

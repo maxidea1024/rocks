@@ -28,6 +28,10 @@ WidgetFieldBindings::Setter WidgetModelConnections::FieldWriter(Guid field) noex
         });
 }
 
+void WidgetModelConnections::AllowReentrantSetters() noexcept {
+    bindings_.AllowReentrantSetters();
+}
+
 usize WidgetModelConnections::BindingCount() const noexcept {
     return bindings_.BindingCount();
 }

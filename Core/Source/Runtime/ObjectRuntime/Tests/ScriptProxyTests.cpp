@@ -3,12 +3,14 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/String.h>
 #include <Object/FunctionCall.h>
+#include <Object/Interface.h>
 #include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/ReclaimObserver.h>
 #include <Object/ScriptProxy.h>
 #include <Object/TypeRegistry.h>
 #include <Platform/Thread.h>
+#include <ReflectionTestFixtures/InterfaceFixture.generated.h>
 #include <ReflectionTestFixtures/ScriptOverrideFixture.generated.h>
 #include <TestSupport/Test.h>
 
@@ -18,8 +20,11 @@
 // RuntimeExternalInstanceOps::overrides·invoke)로 스크립트 클래스를 흉내 내 등록하고, C++ 가상
 // 호출이 재정의 판정(33.4절 표)을 따르는지, frame 인자·결과 왕복, 인자 복사 실패, 다른
 // 스레드·Registry 없음·준비되지 않은 객체, 기반 호출 (FunctionCall::InvokeBase), 등록 거부, native
-// 파생이 대리를 물려받지 않음을 본다.
+// 파생이 대리를 물려받지 않음을 본다. Sparks 구현 interface(ScriptRuntime 45장 e-D2·e-D3)의 등록
+// 규칙과 생성 interface thunk의 host 분기도 같은 가짜 host로 본다.
 using namespace rocks;
+using reflection_fixture::IFixtureScored;
+using reflection_fixture::IFixtureSignaled;
 using reflection_fixture::IScriptOverrideProbe;
 using reflection_fixture::ScriptOverrideAbstract;
 using reflection_fixture::ScriptOverrideBase;
@@ -45,10 +50,17 @@ constexpr TypeId FakeBaseType{0x5350524f58590000ull, 1};
 constexpr TypeId FakeAbstractType{0x5350524f58590000ull, 2};
 constexpr TypeId FakeDerivedType{0x5350524f58590000ull, 3};
 constexpr TypeId RejectedType{0x5350524f58590000ull, 4};
+// Sparks 구현 interface 시험의 가짜 스크립트 타입이다(ScriptOverrideAbstract 기반 — 구현 표, 거부
+// 경우, 외부 호출 없는 기준).
+constexpr TypeId FakeScoredType{0x5350524f58590000ull, 5};
+constexpr TypeId OffsetScoredType{0x5350524f58590000ull, 6};
+constexpr TypeId FlaggedScoredType{0x5350524f58590000ull, 7};
+constexpr TypeId SilentType{0x5350524f58590000ull, 8};
+constexpr TypeId SilentScoredType{0x5350524f58590000ull, 9};
 
-// fixture X의 기반 호출 항목 수다: 본문 있는 재정의 가능 함수 7과 IR-D14 override Probe의 둘째
+// fixture X의 기반 호출 항목 수다: 본문 있는 재정의 가능 함수 15와 IR-D14 override Probe의 둘째
 // 항목(클래스 함수 자신의 ID).
-constexpr usize BaseOverridableCount = 9;
+constexpr usize BaseOverridableCount = 17;
 
 // 가짜 host가 첫 매개변수 칸에서 읽는 값의 종류다.
 enum class ArgumentKind : uint8 {
@@ -836,6 +848,152 @@ TEST(ScriptProxy_RegistrationRejects) {
     ops = FakeOps(baseOps, scene.host);
     ops.scriptProxy.baseCalls = {edited, calls.Size()};
     CHECK(scene.types.Register(FakeSchema(RejectedType, baseSchema), Move(ops)));
+}
+
+// Sparks 구현 interface(45장 e-D2·e-D3): ScriptImplemented 항목은 offset 0이고 외부 호출(invoke·
+// overrides)이 있어야 등록되고 모르는 flag bit는 거부한다. 구현 판정(ScriptImplementsInterface·
+// Implements)은 참, ObjectCast는 null이다. 생성 interface thunk는 C++ 포인터가 없으면 host로
+// 넘기고(void·값·Result 모두 frame 왕복), host가 부르지 못하면 33.4절 순수 가상 열이다(void는 성공,
+// Result는 실패 칸, 값 반환은 호출 실패). 구현하지 않은 객체는 그대로 TypeMismatch다.
+TEST(ScriptProxy_ScriptImplementedInterface) {
+    SystemAllocator allocator;
+    Scene scene(allocator);
+    REQUIRE(scene.Register());
+    REQUIRE(GeneratedType<IFixtureScored>::Register(scene.types));
+    REQUIRE(GeneratedType<IFixtureSignaled>::Register(scene.types));
+    const TypeSchema& scored = GeneratedType<IFixtureScored>::Schema();
+    const TypeSchema& signaled = GeneratedType<IFixtureSignaled>::Schema();
+    REQUIRE(scored.functions.Size() == 3 && signaled.functions.Size() == 1);
+    const Guid scoredSlots[] = {scored.functions[0].id, scored.functions[1].id,
+                                scored.functions[2].id};
+    const Guid signalSlots[] = {signaled.functions[0].id};
+    constexpr uint32 Scripted = static_cast<uint32>(InterfaceImplFlags::ScriptImplemented);
+    constexpr uint32 UnknownFlag = 1u << 1;
+    const InterfaceImplSchema table[] = {{scored.id, 0, {scoredSlots, 3}, Scripted},
+                                         {signaled.id, 0, {signalSlots, 1}, Scripted}};
+    const InterfaceImplSchema offset[] = {{scored.id, 8, {scoredSlots, 3}, Scripted}};
+    const InterfaceImplSchema flagged[] = {
+        {scored.id, 0, {scoredSlots, 3}, Scripted | UnknownFlag}};
+    const TypeSchema& baseSchema = GeneratedType<ScriptOverrideAbstract>::Schema();
+    const RuntimeTypeOps& baseOps = GeneratedType<ScriptOverrideAbstract>::Ops();
+    const auto attempt = [&](TypeId id, Span<const InterfaceImplSchema> interfaces,
+                             RuntimeTypeOps ops) noexcept {
+        TypeSchema schema = FakeSchema(id, baseSchema);
+        schema.interfaces = interfaces;
+        auto registered = scene.types.Register(schema, Move(ops));
+        return registered ? ErrorCode::None : registered.Error();
+    };
+    const auto silent = [&]() noexcept {
+        RuntimeTypeOps ops = FakeOps(baseOps, scene.host);
+        ops.externalInstance.invoke = nullptr;
+        ops.externalInstance.overrides = nullptr;
+        return ops;
+    };
+
+    CHECK(attempt(OffsetScoredType, offset, FakeOps(baseOps, scene.host)) ==
+          ErrorCode::InvalidArgument);
+    CHECK(attempt(FlaggedScoredType, flagged, FakeOps(baseOps, scene.host)) ==
+          ErrorCode::InvalidArgument);
+    // 외부 호출이 없는 ops는 표가 없으면 받고, Sparks 구현 항목이 있으면 거부한다.
+    CHECK(attempt(SilentType, {}, silent()) == ErrorCode::None);
+    CHECK(attempt(SilentScoredType, table, silent()) == ErrorCode::InvalidArgument);
+    REQUIRE(attempt(FakeScoredType, table, FakeOps(baseOps, scene.host)) == ErrorCode::None);
+
+    RootRef<ScriptOverrideAbstract> root;
+    ScriptOverrideAbstract* object = scene.Make<ScriptOverrideAbstract>(FakeScoredType, root);
+    REQUIRE(object != nullptr);
+    CHECK(detail::ScriptImplementsInterface(*object, scored.id));
+    CHECK(detail::ScriptImplementsInterface(*object, signaled.id));
+    CHECK(!detail::ScriptImplementsInterface(*object, TypeIdOf<IScriptOverrideProbe>()));
+    {
+        auto lease = scene.registry.AcquireType(scene.access, root.Handle());
+        REQUIRE(lease);
+        CHECK(lease.Value().Implements(scored.id) && lease.Value().Implements(signaled.id));
+        auto borrow = scene.registry.Resolve<Object>(scene.access, root.Handle());
+        REQUIRE(borrow);
+        auto cast = ObjectCast<IFixtureScored>(borrow.Value());
+        CHECK(cast && cast.Value() == nullptr);
+    }
+
+    const auto argument = [&](FunctionCall& call, int32 value) noexcept {
+        FieldValue given(allocator);
+        given.kind = ValueKind::Int32;
+        given.signedInteger = value;
+        REQUIRE(call.SetArgument(scene.registry, scene.access, 0, given));
+    };
+    FakeHost& host = scene.host;
+    auto signalFound = scene.types.FindFunctionByName(signaled.id, "Signal");
+    auto scoreFound = scene.types.FindFunctionByName(scored.id, "Score");
+    auto spendFound = scene.types.FindFunctionByName(scored.id, "Spend");
+    auto peekFound = scene.types.FindFunctionByName(scored.id, "Peek");
+    REQUIRE(signalFound && scoreFound && spendFound && peekFound);
+    FunctionCall signal(allocator, Move(signalFound.Value()));
+    FunctionCall score(allocator, Move(scoreFound.Value()));
+    FunctionCall spend(allocator, Move(spendFound.Value()));
+    FunctionCall peek(allocator, Move(peekFound.Value()));
+    REQUIRE(signal.Prepare());
+    REQUIRE(score.Prepare());
+    REQUIRE(spend.Prepare());
+    REQUIRE(peek.Prepare());
+    argument(signal, 7);
+    argument(score, 3);
+    argument(spend, 5);
+    const FunctionSchema& signalSchema = signal.Function().Schema();
+    const FunctionSchema& scoreSchema = score.Function().Schema();
+    const FunctionSchema& spendSchema = spend.Function().Schema();
+
+    // void: host가 인자를 읽는다.
+    host.Override(signalSchema.id);
+    host.argumentKind = ArgumentKind::Int32;
+    host.argumentOffset = signalSchema.parameters[0].offset;
+    REQUIRE(signal.Invoke(scene.registry, scene.access, root.Handle()));
+    CHECK(host.invokes == 1 && host.lastFunction == signalSchema.id && host.argument == 7);
+
+    // 값 반환: host가 결과 칸을 쓴다.
+    host.Clear();
+    host.Override(scoreSchema.id);
+    host.writeInt = true;
+    host.resultOffset = scoreSchema.result.offset;
+    host.resultInt = 40;
+    REQUIRE(score.Invoke(scene.registry, scene.access, root.Handle()));
+    FieldValue result(allocator);
+    REQUIRE(score.ReadResult(result));
+    CHECK(result.signedInteger == 40 && host.lastFunction == scoreSchema.id);
+
+    // Result<T>: host가 실패 칸을 쓴다.
+    host.Clear();
+    host.Override(spendSchema.id);
+    host.writeError = true;
+    host.errorOffset = spend.Function().Ops().errorOffset;
+    host.error = ErrorCode::Overflow;
+    REQUIRE(spend.Invoke(scene.registry, scene.access, root.Handle()));
+    CHECK(spend.FunctionError() == ErrorCode::Overflow);
+
+    // host가 부르지 못하면(33.4절 순수 가상 열) void는 성공, Result는 실패 칸, 값 반환은 실패다.
+    host.Clear();
+    host.refuse = ErrorCode::NotReady;
+    const uint32 invokes = host.invokes;
+    CHECK(signal.Invoke(scene.registry, scene.access, root.Handle()));
+    auto refused = score.Invoke(scene.registry, scene.access, root.Handle());
+    CHECK(!refused && refused.Error() == ErrorCode::NotReady);
+    REQUIRE(spend.Invoke(scene.registry, scene.access, root.Handle()));
+    CHECK(spend.FunctionError() == ErrorCode::NotReady);
+    CHECK(host.invokes == invokes + 3);
+
+    // host 표에 없는 함수(Peek)는 InvokeScript가 WrongContext로 막는다(host를 부르지 않는다).
+    host.Clear();
+    auto missing = peek.Invoke(scene.registry, scene.access, root.Handle());
+    CHECK(!missing && missing.Error() == ErrorCode::WrongContext);
+    CHECK(host.invokes == invokes + 3);
+
+    // 구현하지 않은 객체는 TypeMismatch다(쓰기 함수는 읽기 probe에서, 읽기 함수는 본 경로에서).
+    RootRef<ScriptOverrideBase> plainRoot;
+    REQUIRE(scene.Make<ScriptOverrideBase>(FakeBaseType, plainRoot) != nullptr);
+    auto mismatch = score.Invoke(scene.registry, scene.access, plainRoot.Handle());
+    CHECK(!mismatch && mismatch.Error() == ErrorCode::TypeMismatch);
+    auto constMismatch = peek.Invoke(scene.registry, scene.access, plainRoot.Handle());
+    CHECK(!constMismatch && constMismatch.Error() == ErrorCode::TypeMismatch);
+    CHECK(host.invokes == invokes + 3);
 }
 
 // native 파생(RegisterNativeClass)은 기반의 대리를 물려받지 않는다(MakeRuntimeTypeOps가 ops를 새로

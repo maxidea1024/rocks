@@ -2,6 +2,7 @@
 
 #include <Config/ConfigContext.h>
 #include <Config/Tests/ConfigTestSupport.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Localization/Loc.h>
 #include <Gameplay/GameInstance.generated.h>
@@ -26,7 +27,9 @@
 #include <UiWorld/BoundActionBarWidget.h>
 #include <UiWorld/BoundActionButtonWidget.generated.h>
 #include <UiWorld/BoundActionButtonWidget.h>
+#include <UiWidget/Animation/WidgetAnimation.generated.h>
 #include <UiWorld/GameInputFilter.h>
+#include <UiWorld/GameUiClock.h>
 #include <UiWorld/GameViewportDpiScale.h>
 #include <UiWorld/GameViewModelCollection.h>
 #include <UiWorld/GameViewportUiSubsystem.h>
@@ -262,7 +265,8 @@ const EngineSubsystemType viewportEngineSubsystems[] = {
 const LocalPlayerSubsystemType viewportPlayerSubsystems[] = {
     MakeSubsystemType<LocalPlayerSubsystem, PlayerScreenUi>("PlayerScreenUi")};
 const GameInstanceSubsystemType viewportGameSubsystems[] = {
-    MakeSubsystemType<GameInstanceSubsystem, GameViewModelCollection>("GameViewModelCollection")};
+    MakeSubsystemType<GameInstanceSubsystem, GameViewModelCollection>("GameViewModelCollection"),
+    MakeSubsystemType<GameInstanceSubsystem, GameUiClock>("GameUiClock")};
 
 struct ViewportFixture {
     explicit ViewportFixture(bool withEngineSubsystem = true) noexcept : viewport(allocator, host) {
@@ -840,6 +844,129 @@ TEST(UiWorld_GameViewportGivesViewModelCollection) {
     }
 
     REQUIRE(fixture.engine->DestroyWorld(world.Value()));
+}
+
+// GameUiClock은 GameInstance CurrentWorld의 시계를 viewport 창의 Game·GameUndilated UI 시계로
+// 건다(Docs/Design/UiToolkit/53-Ut6Completion/53.06-Uh2Design.ko.md 53.6.1절 4항). Game은 pause·
+// time scale을 따르고 GameUndilated는 pause만 따른다. GameInstance를 거두면 두 소스가 빠져 재생이
+// Failed로 끝난다.
+TEST(UiWorld_GameUiClockDrivesViewportAnimations) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    auto* subsystem = fixture.Subsystem();
+    GameInstance* instance = subsystem->ClockInstance();
+    REQUIRE(instance != nullptr);
+    World* world = instance->CurrentWorld();
+    REQUIRE(world != nullptr);
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    GameViewportWidgetSlot slot;
+    slot.world = world;
+    auto hud = fixture.NewScreen();
+    REQUIRE(hud);
+    REQUIRE(subsystem->AddWidget(hud.Value().Handle(), slot));
+
+    ObjectRegistry& objects = fixture.engine->Objects();
+    const auto access = objects.OwnerAccess();
+    Array<RootRef<ui::WidgetAnimation>> clips(fixture.allocator);
+    auto play = [&](ui::WidgetAnimationClock clock,
+                    ui::WidgetAnimationEnd& ended) noexcept -> SharedPtr<ui::UserWidgetAnimation> {
+        ObjectAccessScope scope(access);
+        auto made = objects.NewObject<ui::WidgetAnimation>(
+            access, GeneratedType<ui::WidgetAnimation>::Id());
+        if (!made) {
+            return {};
+        }
+
+        auto clip = objects.ResolveForWrite<ui::WidgetAnimation>(access, made.Value().Handle());
+        TangentCurve curve(fixture.allocator);
+        if (!clip || !curve.TryAddKey(0, 0) || !curve.TryAddKey(10, 1)) {
+            return {};
+        }
+
+        auto* definition = clip.Value().Get().Value();
+        if (!definition->SetTrack({}, ui::WidgetAnimationChannel::Opacity, curve) ||
+            !definition->SetDuration(10) || !definition->SetClock(clock)) {
+            return {};
+        }
+
+        auto screen = objects.ResolveForWrite<ui::UserWidget>(access, hud.Value().Handle());
+        if (!screen) {
+            return {};
+        }
+
+        ui::WidgetAnimationPlayback options;
+        options.onEnded = Delegate<void(ui::WidgetAnimationEnd)>::CreateLambda(
+            [&ended](ui::WidgetAnimationEnd why) noexcept { ended = why; });
+        auto player =
+            screen.Value().Get().Value()->PlayAnimation(objects, *definition, Move(options));
+        if (!player || !clips.TryPushBack(Move(made.Value()))) {
+            return {};
+        }
+
+        return player.Value();
+    };
+    ui::WidgetAnimationEnd gameEnd = ui::WidgetAnimationEnd::Finished;
+    ui::WidgetAnimationEnd undilatedEnd = ui::WidgetAnimationEnd::Finished;
+    auto game = play(ui::WidgetAnimationClock::Game, gameEnd);
+    auto undilated = play(ui::WidgetAnimationClock::GameUndilated, undilatedEnd);
+    REQUIRE(game && undilated);
+
+    const Vec2 size(static_cast<float>(ViewportWidth), static_cast<float>(ViewportHeight));
+    auto uiFrame = [&fixture, size]() noexcept {
+        fixture.viewport.App().BeginFrame();
+        return fixture.viewport.App().UpdatePaintCache(ui::Geometry::Root(size, {}), 1.0f).IsOk();
+    };
+    auto near = [](float value, double expected) noexcept {
+        return math::Abs(static_cast<double>(value) - expected) < 1e-4;
+    };
+    GameClock& clock = world->Clock();
+    // 세계 시계를 delta만큼 진행하고 게임·unscaled 증가분을 잰다.
+    double gameSum = 0, undilatedSum = 0;
+    auto advance = [&clock](double delta, double& gameDelta, double& unscaledDelta) noexcept {
+        const double game0 = clock.GameTimeSeconds();
+        const double unscaled0 = clock.UnscaledTimeSeconds();
+        const bool advanced = clock.Advance(delta).IsOk();
+        gameDelta = clock.GameTimeSeconds() - game0;
+        unscaledDelta = clock.UnscaledTimeSeconds() - unscaled0;
+        return advanced;
+    };
+
+    double gameDelta = 0, unscaledDelta = 0;
+    REQUIRE(advance(0.05, gameDelta, unscaledDelta));
+    CHECK(gameDelta > 0);
+    REQUIRE(uiFrame());
+    gameSum += gameDelta;
+    undilatedSum += unscaledDelta;
+    CHECK(near(game->CurrentTime(), gameSum));
+    CHECK(near(undilated->CurrentTime(), undilatedSum));
+
+    // time scale 0.5: Game만 느려진다.
+    REQUIRE(clock.SetTimeScale(0.5));
+    REQUIRE(advance(0.05, gameDelta, unscaledDelta));
+    CHECK(gameDelta > 0 && gameDelta < unscaledDelta);
+    REQUIRE(uiFrame());
+    gameSum += gameDelta;
+    undilatedSum += unscaledDelta;
+    CHECK(near(game->CurrentTime(), gameSum));
+    CHECK(near(undilated->CurrentTime(), undilatedSum));
+
+    // 게임 pause: 둘 다 멈춘다(GameUndilated도 pause는 따른다).
+    world->SetPaused(true);
+    REQUIRE(advance(0.05, gameDelta, unscaledDelta));
+    REQUIRE(uiFrame());
+    CHECK(near(game->CurrentTime(), gameSum));
+    CHECK(near(undilated->CurrentTime(), undilatedSum));
+    world->SetPaused(false);
+    REQUIRE(clock.SetTimeScale(1));
+
+    // GameInstance를 거두면 소스가 빠져 다음 프레임에 Failed로 끝난다.
+    subsystem->SetClockInstance(nullptr);
+    REQUIRE(uiFrame());
+    CHECK(game->Status() == ui::WidgetAnimationStatus::Ended);
+    CHECK(undilated->Status() == ui::WidgetAnimationStatus::Ended);
+    CHECK(gameEnd == ui::WidgetAnimationEnd::Failed);
+    CHECK(undilatedEnd == ui::WidgetAnimationEnd::Failed);
+    subsystem->SetClockInstance(instance);
 }
 
 // World 제거는 자동 제거 slot만 떼고 끈 slot은 남긴다(테이블의 World 포인터는 지운다). 여러

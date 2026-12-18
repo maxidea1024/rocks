@@ -209,3 +209,38 @@ Content/Localized/ko/Textures/Signs/ShopSign
 - 쿠킹은 프로젝트에 지정한 언어의 판만 넣는다(7.6절).
 - **언어를 바꿀 때**: UE와 같이 경로 해석 cache만 새 언어로 다시 만들고, 이미 로드한 에셋은 다시 로드하지 않는다(`Runtime/CoreUObject/Private/Internationalization/PackageLocalizationCache.cpp` 377–395행). 바꾼 뒤 새로 로드하는 에셋(다음에 재생하는 대사, 다음 레벨)부터 새 판이다. 재생 중인 소리와 GPU에 올라간 텍스처를 바꾸지 않는다. 게임은 보통 언어를 메뉴에서 바꾸고 레벨을 다시 읽으므로 충분하다.
 - 폴더 이름 `Localized`는 UE `L10N`(1.4절)의 자리다. 마운트 지점(`/Game`·`/Engine`)마다 하나다. 에셋 시스템과의 연결(경로 해석기, 쿠킹)은 LZ5에서 [에셋 시스템](../AssetSystem/README.ko.md)과 맞춘다.
+
+**LZ5d 나눔**(2026-12-18 — Rocks의 영속 참조는 경로가 아니라 AssetId다(AS 4.2절). 그래서 "원본 경로만 안다"는 "원본 AssetId만 안다"이고, 판은 제 AssetId를 가진 따로인 에셋이다. 짝은 논리 경로로 짓고(에디터·쿠킹), 실행 중에는 쿠킹한 짝 테이블로 AssetId를 바꾼다)
+
+- LZ5d1 경로 규칙과 보고(아래 "LZ5d1 구현 규칙"): AssetDatabase `LocalizedAssetPath.h`(판 경로 가르기·원본 경로·언어 폴더 검사 — 에디터·쿠커·도구가 같이 쓴다)와 `text-check --assets`(빠진 판 목록, 판 경로 오류). 현지화 세션이 한다.
+- LZ5d2 쿠킹(에셋·쿠킹 세션과 맞춤): 쿠킹 매니페스트에 짝 테이블(원본 AssetId, 언어, 판 AssetId — 원본·언어 byte 순)을 더하고 매니페스트 판을 올린다. 쿠커가 원본을 쿠킹하면 프로젝트 `Localization.cultures`의 판도 함께 넣는다(다른 언어의 판은 넣지 않는다). 판과 원본의 대표 타입이 다르면 쿠킹 오류, 판 경로 오류(LZ5d1과 같은 판정)도 쿠킹 오류다.
+- LZ5d3 실행 중 해석(엔진 런타임 세션과 맞춤): AssetRuntime의 해석기가 짝 테이블과 요청 언어로 원본 → 판 표를 짓는다(원본마다 판 언어들에 `SelectCultureFolders`). `AssetManager`가 요청·의존 로드 들머리에서 AssetId를 바꾸고, 상주 단위와 lease는 판의 것이다. 언어를 바꾸면 표만 다시 짓는다(이미 로드한 것은 그대로).
+- d2·d3 담당(엔진 런타임 세션과 맞춤, 2026-12-18): 현지화 세션이 구현한다(AssetRuntime·쿠커는 엔진 런타임 세션 영역이 아니다). 매니페스트 형식은 8 → 9로 한 번만 올리고(8은 렌더 RS9a2a — push 전에 렌더 세션에 알린다), 짝 테이블은 항목 테이블과 섞지 않고 따로 둔다(원본 AssetId·언어 byte 순, 중복은 CorruptData, 판이 없으면 빈 테이블). 형식을 올리면 TestContent·Sandbox 재쿠킹이 필요하므로 push 공지에 적는다(Sparks EI4c5a도 매니페스트를 대조한다).
+- LZ5d2 나눔: LZ5d2a 매니페스트 형식 9(아래 "LZ5d2a 구현 규칙" — AssetRuntime만), LZ5d2b 쿠커가 판을 짝지어 테이블을 채우고 지정 언어 판만 쿠킹(규칙은 착수 때 — 프로젝트 `Localization.cultures` 읽기는 LZ5b2c와 함께 본다).
+- LZ5d4 연결: TextService 언어가 바뀌면 그 언어를 AssetManager 해석기에 넘긴다(둘을 가진 엔진 시작 쪽).
+- LZ5d5 에디터 미리보기(Tryout — LZ5e와 함께): 에디터 원천 매니페스트(`EditorSourceManifest`)도 같은 짝 테이블을 지어 미리보기 언어로 판을 고른다.
+
+**LZ5d1 구현 규칙**(2026-12-18 — 판 경로 규칙과 `text-check --assets`)
+
+- **판 경로**(AssetDatabase `AssetDatabase/LocalizedAssetPath.h`): 논리 경로 `/<마운트>/Localized/<언어>/<나머지>`가 판이고 원본은 `/<마운트>/<나머지>`다. 폴더 이름 `Localized`는 논리 경로처럼 비교 키로 맞춘다(대소문자 무시 — `localized`도 같다). 마운트마다 따로다(`/Engine` 판의 원본은 `/Engine` 에셋).
+  - `SplitLocalizedAssetPath(const LogicalPath&) → LocalizedAssetPathParts`(`kind`·`culture`·`relative` — 뷰는 경로의 `Text()` 안). `kind`는 `Source`(마운트 바로 아래 첫 구성 요소가 `Localized`가 아님), `Variant`, `NoCultureFolder`(`/<마운트>/Localized` 자체나 `/<마운트>/Localized/<x>` — 나머지가 없음), `Nested`(나머지의 첫 구성 요소가 또 `Localized` — 판의 판)다.
+  - `LocalizedAssetSourcePath(allocator, path) → Result<LogicalPath>`: 원본 경로(마운트 철자 + `/` + 나머지를 `ParseLogicalPath`). 오류: path가 `Variant`가 아님 InvalidArgument, 할당 실패(나머지는 이미 검증한 구성 요소라 규칙 위반은 없다 — 생기면 그 오류 그대로).
+  - 아래 언어 폴더 검사 둘은 LZ5d2a에서 AssetRuntime `AssetRuntime/LocalizedAssetCulture.h`로 옮겼다(쿠킹 매니페스트 검증도 같은 판정을 쓴다 — `LocalizedAssetPath.h`가 그 헤더를 include해 쓰는 쪽은 그대로).
+  - `LocalizedCultureFolderName(value)`: 검사 결과 이름(진단용, 모르는 값 "Unknown").
+  - `CheckLocalizedAssetCulture(StringView folder) → LocalizedCultureFolder`: `Valid`, `NotNormalized`(`CultureTag::Parse`가 받지만 정규화 표기와 다름 — `ko_kr`·`KO`), `NotCulture`(`Parse` 실패, 또는 확장형이 태그 길이 상한을 넘음 — `CultureMatchForm`의 CapacityExceeded), `SourceCulture`(원문 언어 `en` — 원본이 그 판이다), `Pseudo`(`IsPseudoCulture` — pseudo 글은 만들어 쓰므로 판이 없다), `UnknownLanguage`(`CultureMatchForm`이 Unsupported — 언어 사슬로 고를 수 없다). 판정 차례(리뷰 반영): `Parse` → 정규화한 태그로 `Pseudo` → `SourceCulture` → `UnknownLanguage`·긴 태그 → 마지막에 `NotNormalized`(고치면 `Valid`가 될 폴더에만 — `EN`은 SourceCulture, `en_xa`는 Pseudo). 할당하지 않는다.
+- **`text-check --assets`**(LocalizationTools): context의 `assets`가 있어야 한다. 없으면 사용법 오류 `text-check: --assets needs a host that lists assets` 뒤 종료 2. 옵션이 없으면 지금 그대로다(목록 줄 없음).
+  - 차례: 에셋 행(LZ5c3e1)과 코드 문구 검사 뒤, 언어별 검사 앞. 코드 문구 lexer 오류로 에셋 행을 건너뛰어도 판 보고는 한다(열지 않고 열거만 한다).
+  - 마운트마다(Engine → Game, 루트가 있는 것만) `ListAssets`로 다시 열거하고 정렬·계약 검사(LZ5c3d1과 같다)를 한 뒤 경로마다 `ParseLogicalPath`(실패는 공급 계약 위반 InvalidArgument). 원본 색인은 비교 키다. 한 마운트에 비교 키가 같은 경로 둘(대소문자만 다름)도 공급 계약 위반 InvalidArgument다(색인은 키마다 에셋 하나 — 그래서 한 원본에 같은 언어 판이 둘 붙지 않는다).
+  - 판 오류(오류로 센다, 자리는 `entry.file`·행 0): `NoCultureFolder` "localized asset <경로> is not in a culture folder (Localized/<culture>/...)", `Nested` "localized asset <경로> is inside another Localized folder", 언어 폴더 `NotNormalized` "localized asset <경로> is in the culture folder '<폴더>'; use '<정규화 표기>'", `NotCulture` "… '<폴더>', which is not a culture tag", `SourceCulture` "… '<폴더>', the source culture (the original asset is that version)", `Pseudo` "… '<폴더>', a pseudo culture (pseudo text has no assets)", `UnknownLanguage` "… '<폴더>', an unknown language", 원본 없음 "localized asset <경로> has no original asset <원본 경로>".
+  - 보고(표준 출력, 오류·경고가 아니다 — `--strict`에서도): 먼저 `text-check: <판 수> localized assets for <원본 수> assets`(오류 없는 판과 판이 하나라도 있는 원본의 수 — 0이어도 낸다). 다음 검사하는 언어(`--cultures`, 없으면 `ListCultures` — 언어별 검사와 같은 목록)마다 `text-check: <언어> localized assets: <있음>/<원본 수>`이고, 빠진 원본마다 `  missing <원본 경로>`(마운트 차례·경로 byte 순)다. 원본의 판 언어들에 `SelectCultureFolders(언어, 판 언어들)`이 하나라도 고르면 있음이다(`ko-KR` 검사에 `ko` 판이 있으면 있음). 고르기 실패(할당 제외)는 그 언어 줄 대신 오류 `text-check: error: the localized assets for <언어> could not be matched (<오류 이름>)`.
+  - UE 대응: UE는 `L10N/<culture>` 패키지를 `PackageLocalizationCache`가 원본 이름과 짝짓고(`PackageLocalizationCache.cpp` `FindLocalizedPackages`), 빠진 판을 보고하는 commandlet은 없다(Rocks 추가). 판 경로 오류를 쿠킹 전에 text-check로 잡는다.
+
+**LZ5d2a 구현 규칙**(2026-12-18 — 쿠킹 매니페스트 형식 9, AssetRuntime `CookedManifest.h`)
+
+- **모델**: `CookedManifestLocalizedVariant { AssetId source; String culture; AssetId variant; }`(culture는 정규화한 번역 언어 태그 — LZ5d1 `Valid`와 같은 판정)와 `CookedManifest::localizedVariants`(배열 — 판이 없으면 빈 테이블). 정렬은 (source `GuidLess`, culture byte) 엄격 오름차순이다.
+- **byte 배치**: artifact 테이블 뒤, CRC 앞에 `u32 개수` + 행마다 `Guid source`·`string culture`·`Guid variant`. 형식 판 `CookedManifestFormatVersion` 8 → 9(설명 줄 "9: 언어별 에셋 판 짝 테이블(Localization 6.5절 LZ5d2a)"), 다른 판은 지금처럼 UnsupportedVersion이다(이전 판 읽기 호환 없음 — 다시 쿠킹한다).
+- **상한**: 행 수 ≤ `CookedManifestMaxLocalizedVariants`(= `CookedManifestMaxEntries`), 개수는 남은 byte(행 최소 byte)로도 먼저 묶는다. culture 길이는 reader가 따로 묶지 않는다 — 문자열 칸 상한(`PackageMaxStringBytes`)까지 읽고, `MaxCultureTagBytes`를 넘는 이름은 검증의 culture 판정(`CultureTag::Parse` 실패 → NotCulture)이 `LocalizedVariantCulture`로 잡는다.
+- **검증**(`ValidateCookedManifest` — 쓰기·읽기 모두, 어기면 CorruptData와 새 진단 칸, detail은 행 번호): `LocalizedVariantCount`(개수 상한), `LocalizedVariantOrder`(정렬·중복 — 같은 (source, culture) 둘), `LocalizedVariantCulture`(정규화 표기가 아님·원문 언어·pseudo·모르는 언어·언어 아님), `LocalizedVariantSource`(source가 항목에 없음), `LocalizedVariantTarget`(variant가 항목에 없음, source와 같음, 또는 variant가 다른 행의 source — 판의 판은 늘 이쪽으로 잡힌다: 원본이 다른 행의 판이면 그 행의 판이 원본 행을 가리킨다), `LocalizedVariantType`(두 항목의 대표 타입이 다름 — 6.5절 "같은 에셋 형식"). 한 variant가 두 행에 나오는 것은 허용하지 않는다(`LocalizedVariantTarget` — 판 하나는 원본 하나·언어 하나). 판정 순서: artifact 표까지 끝난 뒤 개수 → 정렬(모든 행) → 행마다 culture → source → variant → 타입 → 마지막으로 두 행이 같은 variant(뒤 행 번호)다.
+- **병합**(`CheckCookedManifestMerge`·증분 쿠킹): 판 테이블은 쿠커가 항목과 함께 다시 짓는다(LZ5d2b). 병합 판정 규칙은 바꾸지 않는다.
+- **시험**(ManifestTests): 빈 테이블 왕복, 행 둘 왕복(byte 결정성), 형식 8 파일 UnsupportedVersion, 검증 음성(칸마다 하나 — source 역순·같은 source의 culture 역순·중복·culture 다섯·source 없음·판의 판 둘·variant 없음·자기 자신·두 번·타입 다름), 잘림(개수만 있음·행 중간), 개수 상한 초과, 형식 9로 바뀐 기존 구조 사례(artifact 개수가 실제보다 적음 → 판 짝 개수 칸).
+- **알림**: push 전에 렌더 세션(형식 8의 RS9a2a 주인)에, push 공지에 TestContent·Sandbox 재쿠킹 필요(Sparks EI4c5a 매니페스트 대조)를 적는다.

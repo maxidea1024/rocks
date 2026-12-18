@@ -130,8 +130,10 @@ internal static partial class CppEmitter
                 else if (type.IsInterface)
                 {
                     // interface 함수는 대상을 Object로 열고 실제 타입의 구현 테이블에서 interface 포인터를 찾아 가상 호출한다(Docs/Design/
-                    // InterfaceReflection.ko.md IR-D7 — C++ 구현·리플렉션 override 모두 닿는다). 미구현·스크립트 구현(IF3 전)은 TypeMismatch다.
+                    // InterfaceReflection.ko.md IR-D7 — C++ 구현·리플렉션 override 모두 닿는다). C++ 포인터가 없으면 Sparks 구현인지 보고 host에
+                    // 넘긴다(ScriptRuntime 45장 e-D3). 둘 다 아니면 TypeMismatch다.
                     // 쓰기 함수는 읽기 Borrow로 구현 여부를 먼저 본다(미구현 객체의 쓰기 Borrow가 변경 마커를 올리지 않게).
+                    string interfaceId = $"GeneratedType<{native}>::Id()";
                     if (!function.IsConst)
                     {
                         Body("{");
@@ -144,7 +146,13 @@ internal static partial class CppEmitter
                         Body("return Result<void>::Failure(implemented.Error());");
                         Body("}");
                         Body("if (implemented.Value() == nullptr) {");
+                        Body("auto object = probe.Value().Get();");
+                        Body("if (!object) {");
+                        Body("return Result<void>::Failure(object.Error());");
+                        Body("}");
+                        Body($"if (!detail::ScriptImplementsInterface(*object.Value(), {interfaceId})) {{");
                         Body("return Result<void>::Failure(ErrorCode::TypeMismatch);");
+                        Body("}");
                         Body("}");
                         Body("}");
                     }
@@ -158,7 +166,7 @@ internal static partial class CppEmitter
                     Body("return Result<void>::Failure(target.Error());");
                     Body("}");
                     Body("if (target.Value() == nullptr) {");
-                    Body("return Result<void>::Failure(ErrorCode::TypeMismatch);");
+                    EmitScriptInterfaceCall(function, interfaceId, Body);
                     Body("}");
                     call = $"target.Value()->{function.Name}({arguments})";
                 }
@@ -180,6 +188,38 @@ internal static partial class CppEmitter
                 Body("}");
             });
         }
+    }
+
+    // C++ interface 포인터가 없는 대상의 Sparks 구현 호출이다(ScriptRuntime 45장 e-D3). host가 frame의 결과·실패 칸을 쓴다. host가 부르지
+    // 못하면 33.4절 순수 가상 열이다: void는 아무것도 하지 않고, Result<T>는 실패 칸에 이유를 쓰고, 값 반환은 쓸 결과가 없어 호출 실패다.
+    private static void EmitScriptInterfaceCall(FunctionModel function, string interfaceId, Action<string> Body)
+    {
+        Body("auto object = borrow.Value().Get();");
+        Body("if (!object) {");
+        Body("return Result<void>::Failure(object.Error());");
+        Body("}");
+        Body($"if (!detail::ScriptImplementsInterface(*object.Value(), {interfaceId})) {{");
+        Body("return Result<void>::Failure(ErrorCode::TypeMismatch);");
+        Body("}");
+        Body($"const ExternalInvokeOutcome invoked = detail::InvokeScript(*object.Value(), {GuidValue(function.Id)}, frame);");
+        if (function.ReturnsResult)
+        {
+            Body("if (!invoked.called) {");
+            Body("f.error = invoked.reason;");
+            Body("}");
+        }
+        else if (function.Result is not null)
+        {
+            Body("if (!invoked.called) {");
+            Body("return Result<void>::Failure(invoked.reason);");
+            Body("}");
+        }
+        else
+        {
+            Body("static_cast<void>(invoked);");
+        }
+
+        Body("return Result<void>::Success();");
     }
 
     // thunk의 호출과 결과 기록이다(frame `f`의 result·error 칸 — invoke thunk와 기반 호출 thunk가 같이 쓴다). 함수 본문의 끝 return까지 낸다.

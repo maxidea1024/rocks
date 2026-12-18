@@ -184,6 +184,8 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 
 ### 1.8 개정 이력
 
+- 개정 15(2026-12-18): SR1c 구현 리뷰 반영(5장) — 대기열 소비 중 넣은 요청은 다음 판정(SRD40), 시작 인자 헤더 셋(클래스당 파일), fixture `ProbeCondition::requestFresh`·`TestCallLog::Truncate`, 리뷰 반영 시험.
+- 개정 14(2026-12-18): SR1c 구현 정정(5장) — 시작 상태 찾기는 깊이별 배열 훑기(대기열 없음), 대기열 원소는 공개 헤더, frame `listed` 마커, 문맥 `InstanceData()`, Sustained로 남는 상태의 ExitState 끝내기는 같은 Tick의 다음 판정 반복에서 완료, fixture 칸(`finishSecondType`·`freshContext`·`publishSelf`·`finishOther`·`restartSplit`·기록 `target`).
 - 개정 13(2026-12-18): SR1c 설계(5장)와 설계 리뷰 반영 — 시작 대상은 실행 상태 되돌림(4a) 뒤에 찾음, 압축 부모로 frame 뿌리, 바로 처리 마커는 판정 함수 전체, Start 중 요청은 frame 없음 Warning(`frameListed`), handle로 활성 id 찾기, 대기열 원소·내부 판정 결과 이름, 태그 시작 상태(너비 우선·frame 뿌리)와 태그 사전 문맥 인자(SRD36), 나눠 부르는 Tick, RequestTransition 바로 처리·대기열 32(SRD38)·소비, condition 안 바로 처리 요청 거부(SRD37), FinishTask(계약 위반 Error — SRD39), 지금 상태 마커, `RandomSeed`는 SR3(SRD35).
 - 개정 12(2026-12-18): SR1b 리뷰 반영(4장) — 새 상태 Enter event 묶음 실패면 상태를 활성에서 뺌(SRD34), 평가 범위 버퍼 사용 중 마커와 겹침 Fatal, 실행 중 빈 활성 상태·처리기 배열 넘침 Fatal, 자리 위치(instance data), fixture 칸(할당하는 condition instance 포함)·시험 파일 수, 닿지 않는 시험 줄을 검토로.
 - 개정 11(2026-12-18): SR1b 구현 정정(4장) — 헤더 경로(`StateTree/Execution/`), ResetStatus 문장(task bit 전체와 mask), 실패한 선택 걷기의 target 되돌림(SRD32), 요청 전환의 currentRunStatus, 식 값 6칸, template 상태 이름, TryFollowTransitions 따라가기 사슬의 루프 검사(SRD33), SR1b에서 닿지 않는 시험 줄(활성 형제 fallback) 정리.

@@ -13,6 +13,9 @@ inline constexpr uint32 StateTreeMaxTransitionIterations = 5;
 // frame 하나의 완료 칸 버퍼 수다(전역 하나 + 깊이 단계마다 많아야 하나 — 4.4절, SRD30).
 inline constexpr uint32 StateTreeMaxTasksStatusMasks = 1 + StateTreeMaxActiveStates;
 
+// 판정 밖에서 넣은 전환 요청 대기열의 칸 수다(UE MaxPendingTransitionRequests — SRD38).
+inline constexpr uint32 StateTreeMaxPendingTransitionRequests = 32;
+
 // task 하나의 완료 상태다(UE UE::StateTree::ETaskCompletionStatus — 값 순서가 우선순위다).
 enum class StateTreeTaskStatus : uint8 {
     Running,

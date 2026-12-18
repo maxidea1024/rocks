@@ -1,6 +1,5 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
-#include <Gameplay/Ai/CrowdFollowingAgent.h>
 #include <Gameplay/Ai/CrowdFollowingComponent.generated.h>
 #include <Gameplay/Ai/CrowdFollowingComponent.h>
 #include <Gameplay/Ai/PathFollowingComponent.generated.h>
@@ -60,78 +59,24 @@ bool WithCrowdAvoidance(World& world, ObjectHandle movement, Function&& function
 
 } // namespace
 
-// --- CrowdFollowingAgent ---
+// --- crowd 회피 그룹 ---
 
-Vec3d CrowdFollowingAgent::CrowdLocation() const noexcept {
-    return owner_.CrowdLocation();
+uint32 CrowdFollowingComponent::CrowdAvoidanceGroup() const noexcept {
+    return AvoidanceGroup();
 }
 
-Vec3d CrowdFollowingAgent::CrowdVelocity() const noexcept {
-    return owner_.CrowdVelocity();
+uint32 CrowdFollowingComponent::CrowdGroupsToAvoid() const noexcept {
+    return GroupsToAvoid();
 }
 
-void CrowdFollowingAgent::CrowdCollision(float& radius, float& halfHeight) const noexcept {
-    owner_.CrowdCollision(radius, halfHeight);
-}
-
-float CrowdFollowingAgent::CrowdMaxSpeed() const noexcept {
-    return owner_.CrowdMaxSpeed();
-}
-
-uint32 CrowdFollowingAgent::CrowdAvoidanceGroup() const noexcept {
-    return owner_.AvoidanceGroup();
-}
-
-uint32 CrowdFollowingAgent::CrowdGroupsToAvoid() const noexcept {
-    return owner_.GroupsToAvoid();
-}
-
-uint32 CrowdFollowingAgent::CrowdGroupsToIgnore() const noexcept {
-    return owner_.GroupsToIgnore();
-}
-
-NavCrowdAgentParams CrowdFollowingAgent::CrowdParams() const noexcept {
-    return owner_.CrowdParams();
-}
-
-bool CrowdFollowingAgent::CrowdTrackMovingGoal(Vec3d& goal) const noexcept {
-    return owner_.CrowdTrackMovingGoal(goal);
-}
-
-void CrowdFollowingAgent::ApplyCrowdVelocity(const Vec3d& velocity, const Vec3d& nextCorner,
-                                             bool traversingLink, bool nearEndOfPath) noexcept {
-    owner_.ApplyCrowdVelocity(velocity, nextCorner, traversingLink, nearEndOfPath);
-}
-
-void CrowdFollowingAgent::ApplyCrowdPosition(const Vec3d& position) noexcept {
-    owner_.ApplyCrowdPosition(position);
-}
-
-void CrowdFollowingAgent::OnCrowdPolyChanged(NavPolyRef newPoly, NavPolyRef previousPoly,
-                                             int32 corridorCount) noexcept {
-    owner_.OnCrowdPolyChanged(newPoly, previousPoly, corridorCount);
-}
-
-bool CrowdFollowingAgent::OnCrowdCustomLinkStarted(ObjectHandle link, const Vec3d& end) noexcept {
-    return owner_.OnCrowdCustomLinkStarted(link, end);
-}
-
-void CrowdFollowingAgent::OnCrowdMovingGoalUpdated(const Vec3d& goal) noexcept {
-    owner_.OnCrowdMovingGoalUpdated(goal);
-}
-
-void CrowdFollowingAgent::OnCrowdReset() noexcept {
-    owner_.OnCrowdReset();
-}
-
-void CrowdFollowingAgent::OnCrowdRejected() noexcept {
-    owner_.OnCrowdRejected();
+uint32 CrowdFollowingComponent::CrowdGroupsToIgnore() const noexcept {
+    return GroupsToIgnore();
 }
 
 // --- 등록 ---
 
 CrowdFollowingComponent::CrowdFollowingComponent(Allocator& allocator) noexcept
-    : PathFollowingComponent(allocator), crowdAgent_(*this) {
+    : PathFollowingComponent(allocator) {
 }
 
 CrowdFollowingComponent::~CrowdFollowingComponent() noexcept {
@@ -190,7 +135,7 @@ void CrowdFollowingComponent::RegisterCrowdAgent() noexcept {
     }
 
     // 등록 안에서 OnCrowdRejected가 올 수 있다(crowdRejected_ 표지 — 등록은 남는다).
-    const NavCrowdAgentId id = crowd->RegisterAgent(crowdAgent_);
+    const NavCrowdAgentId id = crowd->RegisterAgent(*this);
     if (id == InvalidNavCrowdAgentId) {
         // 원인(할당 실패 등)은 crowd가 남겼다.
         WarnCrowdUnavailable();

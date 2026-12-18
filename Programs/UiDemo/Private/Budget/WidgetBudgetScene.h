@@ -8,6 +8,16 @@
 
 namespace rocks::ui::budget {
 
+// 결과들 가운데 앞에서부터 처음 실패한 것의 오류다(모두 성공이면 None). 여러 Widget을 만든 뒤 한
+// 번에 검사할 때 원인 코드를 잃지 않게 쓴다.
+//   if (const ErrorCode error = FirstBudgetFailure(root, label); error != ErrorCode::None) { ... }
+template <class... Results>
+ErrorCode FirstBudgetFailure(const Results&... results) noexcept {
+    ErrorCode error = ErrorCode::None;
+    ((error == ErrorCode::None && !results ? (void)(error = results.Error()) : (void)0), ...);
+    return error;
+}
+
 // Widget 판 예산 장면의 공통 바탕이다(Docs/Design/UiToolkit 51.10절 UG6c). 갤러리 Widget 호스트
 // (형식 등록부·객체 등록부·글꼴 서비스)를 장면 allocator로 한 번 만들고, 예산 모델 형식을 함께
 // 등록한다. 뿌리 Widget의 Element를 장면 내용으로 내주고, 경우가 바뀔 때와 장면이 부서질 때 그

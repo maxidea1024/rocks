@@ -16,6 +16,8 @@
 #include <UiCore/SystemModalService.h>
 #include <UiCore/Styles/MetricStyles.h>
 #include <UiCore/TextInputService.h>
+#include <UiCore/UiClock.h>
+#include <UiCore/UiClockSource.h>
 
 namespace rocks::ui {
 
@@ -68,6 +70,15 @@ public:
     // 연다).
     void SetSystemModalService(SharedPtr<SystemModalService> service) noexcept;
     const SharedPtr<SystemModalService>& SystemModal() const noexcept;
+    // Real이 아닌 시계의
+    // 소스다(Docs/Design/UiToolkit/53-Ut6Completion/53.06-Uh2Design.ko.md 53.6.1절 4항 — UI
+    // 애니메이션의 게임·컷씬 시계). 빈 포인터면 뗀다. Real은 프레임 시간이라 소스를 받지
+    // 않는다(InvalidArgument). 범위 밖 종류도 InvalidArgument다. 없는 소스는 빈 포인터다.
+    //
+    // 사용 예:
+    //   (void)host.SetClockSource(UiClock::Game, gameClock);
+    Result<void> SetClockSource(UiClock clock, SharedPtr<UiClockSource> source) noexcept;
+    SharedPtr<UiClockSource> ClockSource(UiClock clock) const noexcept;
 
     void SetFrameTime(const FrameTime& time) noexcept;
     const FrameTime& Time() const noexcept;
@@ -151,6 +162,7 @@ public:
     Result<void> DeferFrameAction(Delegate<void()>&& action) noexcept;
     // 대기열을 지금 돌린다. 다시 들어오면 0이다. 돈 항목 수다.
     usize RunFrameActions() noexcept;
+    // 아직 돌지 않은 프레임 동작 수다(유휴 호스트 루프가 쉴 시간을 줄이는 데 쓴다).
     usize PendingFrameActionCount() const noexcept;
     // 돌리지 않고 버린다. 버린 수다. 버림 세대(FrameActionEpoch)가 오른다.
     usize DiscardFrameActions() noexcept;
@@ -171,6 +183,7 @@ public:
     Result<void> DeferUntilLayout(Delegate<void()>&& action) noexcept;
     // 배치를 하나 시작해(LayoutPass가 오른다) 대기열을 돌린다. 다시 들어오면 0이다. 돈 항목 수다.
     usize RunLayoutActions() noexcept;
+    // 아직 돌지 않은 배치 전 동작 수다(상한을 넘겨 다음 배치로 남은 항목 포함).
     usize PendingLayoutActionCount() const noexcept;
     // 돌리지 않고 버린다. 버린 수다.
     usize DiscardLayoutActions() noexcept;
@@ -226,6 +239,7 @@ private:
     SharedPtr<WindowAttentionService> attention_;
     SharedPtr<ModalWindowService> modalWindows_;
     SharedPtr<SystemModalService> systemModal_;
+    SharedPtr<UiClockSource> clocks_[UiClockCount];
     FrameTime time_{};
     const ThemeColors* theme_ = nullptr;
     uint64 themeRevision_ = 0;
