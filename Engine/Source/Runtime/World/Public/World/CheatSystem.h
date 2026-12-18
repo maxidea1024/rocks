@@ -20,6 +20,10 @@ class ConfigContext;
 
 } // namespace config
 
+// obj.list가 쓰는 객체 줄 수 상한이다(넘으면 `... <n> more`로 끝낸다 —
+// Docs/Design/CVarSystem/24-CheatSetDesign.ko.md 24.5절).
+inline constexpr usize ObjectConsoleMaxLines = 1000;
+
 // 치트 함수 도구 이름의 콘솔 이름을 out에 쓴다(Docs/Design/CVarSystem/24-CheatSetDesign.ko.md
 // 24.2절 — 메타 컴파일러 CheatRules.ConsoleName과 같은 규칙, 양쪽 시험이 같은 테이블을 쓴다).
 // `cheat.` + 도구 이름의 소문자 밑줄 형태다: 대문자 앞에 `_`를 넣되, 앞 글자가 소문자·숫자이거나 앞
@@ -64,6 +68,10 @@ ROCKS_WORLD_API Result<void> CheatConsoleName(StringView toolName, String& out) 
 //   - 단일 값은 ReflectionText 표기이고 enum은 이름이나 수다.
 //   치트는 자기 World를 동기적으로 끝내면 안 된다(실행 중 Deinitialize는 Fatal — 끝내기는 다음
 //   프레임 요청으로 한다, UE travel과 같다).
+// - 객체 콘솔(24.5절): 치트 명령과 함께 obj.list·obj.get·obj.set을 같은 처리기 쌓기로 더한다
+//   (obj.set만 치트 — 실행 때 치트 허용을 다시 본다). 객체 지정은 `#<slot>:<generation>`,
+//   `<outermost 이름>`, `<outermost 이름>:<경로>`이고 obj.list 출력과 왕복한다. 값은
+//   ReflectionText 줄(`<경로>=<값>`)이다.
 // - Deinitialize: 더한 처리기를 모두 빼고 인스턴스 RootRef를 놓는다.
 //
 // 사용 예(호스트):
@@ -122,6 +130,8 @@ private:
 
     // 설정 문맥이 부르는 동적 명령 실행 함수다(대상은 이 Subsystem).
     static Result<void> Run(cvar::CommandContext& context, StringView arguments) noexcept;
+    // 객체 콘솔 명령 셋의 실행 함수다(CheatSystemObjects.cpp — 명령 이름으로 고른다).
+    static Result<void> RunObject(cvar::CommandContext& context, StringView arguments) noexcept;
 
     Result<void> CreateInstances(TypeRegistry& types) noexcept;
     Result<void> CollectCommands(TypeRegistry& types) noexcept;
@@ -129,6 +139,17 @@ private:
                             String& name) noexcept;
     Result<void> Execute(cvar::CommandContext& context, const Command& command,
                          StringView arguments) noexcept;
+    // 객체 콘솔 명령 셋을 더한다(다른 등록과 겹치면 Warning으로 건너뛴다). 오류: 할당 실패.
+    Result<void> AddObjectCommands() noexcept;
+    // 더한 객체 콘솔 처리기를 뺀다.
+    void RemoveObjectCommands() noexcept;
+    Result<void> ListObjects(cvar::CommandContext& context, StringView arguments) noexcept;
+    Result<void> ShowObject(cvar::CommandContext& context, StringView arguments) noexcept;
+    Result<void> SetObjectValue(cvar::CommandContext& context, StringView arguments) noexcept;
+    // object의 path 줄들(obj.get 규칙)을 쓴다. 반환은 쓴 줄이 있었는지다(내보내기 실패 줄을 썼으면
+    // 참).
+    Result<bool> WriteObjectValues(cvar::CommandContext& context, StringView command,
+                                   ObjectHandle object, StringView path) noexcept;
     // 더한 처리기를 빼고 인스턴스·명령을 비운다. 치트 실행 중이면 Fatal이다.
     void Release() noexcept;
 
@@ -137,7 +158,9 @@ private:
     config::ConfigContext* config_ = nullptr;
     Array<Instance> instances_;
     Array<Command> commands_;
-    // Run이 치트를 실행하는 동안 참이다(그동안 Release는 Fatal).
+    // 더한 객체 콘솔 명령의 비트다(obj.list·obj.get·obj.set 순서).
+    uint32 objectCommands_ = 0;
+    // Run·RunObject가 명령을 실행하는 동안 참이다(그동안 Release는 Fatal).
     bool executing_ = false;
 };
 

@@ -13,6 +13,7 @@
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <LevelAssetsEditor/LevelCook.h>
 #include <LevelAssetsEditor/LevelEditing.h>
+#include <TargetProfiles/TargetProfile.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
 #include <World/World.h>
@@ -724,6 +725,39 @@ TEST(LevelCook_ComponentDataNotCooked) {
     asset = Pointer<LevelAsset>(registry, representative.Value());
     REQUIRE(asset != nullptr);
     CHECK(asset->componentData.Size() == CookDataRows);
+}
+
+// 조명 자료 판정(Docs/Design/Ignis 14.6.9절 IG1c2): 태그 LightBake.LevelData가 가리키는 Soft
+// 간선만 Follow이고(프로파일과 무관), 같은 대상의 Hard 간선·다른 Soft 간선·태그 없는 항목·값이
+// AssetId가 아닌 태그는 Default다.
+TEST(LevelCook_FollowsLightingData) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    constexpr uint64 lightingId = 0x4c4447;
+    constexpr uint64 otherId = 0x4c4448;
+    LevelCookProcessor processor(env.allocator);
+    TargetProfile profile(env.allocator);
+    AssetIndexEntry entry(env.allocator);
+    const PackageDependencyEntry soft{FixedId(lightingId), PackageDependencyKind::Soft};
+    const PackageDependencyEntry hard{FixedId(lightingId), PackageDependencyKind::Hard};
+    const PackageDependencyEntry other{FixedId(otherId), PackageDependencyKind::Soft};
+    CHECK(processor.ClassifyCookDependency(entry, profile, soft) == CookDependencyRule::Default);
+
+    auto text = TryFormat(env.allocator, "{}", FixedId(lightingId));
+    REQUIRE(text);
+    const StringView values[] = {StringView("not-an-id"), text.Value().View()};
+    for (const StringView value : values) {
+        PackageTag tag(env.allocator);
+        REQUIRE(tag.key.TryAssign(LevelLightingDataTagKey) && tag.value.TryAssign(value) &&
+                entry.tags.TryPushBack(Move(tag)));
+    }
+
+    CHECK(processor.ClassifyCookDependency(entry, profile, soft) == CookDependencyRule::Follow);
+    profile.highQualityLightmaps = false;
+    profile.lowQualityLightmaps = false;
+    CHECK(processor.ClassifyCookDependency(entry, profile, soft) == CookDependencyRule::Follow);
+    CHECK(processor.ClassifyCookDependency(entry, profile, hard) == CookDependencyRule::Default);
+    CHECK(processor.ClassifyCookDependency(entry, profile, other) == CookDependencyRule::Default);
 }
 
 } // namespace level_cook_tests_file

@@ -11,7 +11,7 @@
 | CX9a | 천 설정 편집 메타데이터: 강제·끌기 범위, 켜짐 조건, 칸 안 체크 상자, 범주 이름, 편집 칸 여부를 UE와 같게(15.2절) | 물리 |
 | CX9b | 공유 설정 퍼뜨리기: 한 천의 `sharedConfig`를 편집하면 같은 메시의 모든 천에 같은 값을 쓴다(15.3절) | 물리 |
 | CX9c | UnrealExchange 천 데이터(요청 CXR5 — 2.8절) | 물리 |
-| CX9d | Strata skeletal mesh 편집기의 천 패널: 섹션에서 천 만들기·weight map 칠하기(요청 CXR4) | 물리 |
+| CX9d | Strata skeletal mesh 편집기의 천 패널: 섹션에서 천 만들기·weight map 칠하기(요청 CXR4). 세부는 [메시 편집기](../MeshEditor/README.ko.md) 3장(MXC1–MXC15, 단계 MX3–MX7) | 물리 |
 
 CX9c·CX9d도 물리 세션이 맡는다(맡을 세션이 없음 — 2026-12-18 사용자). CX9b의 퍼뜨리기는 편집 hook이라 CX9d 패널이 생기기 전에도 편집 진입점(`EditObjects` — asset-set·컨테이너 명령 등)으로 쓰면 동작한다. 진입점마다 항목 경로의 깊이가 다르므로(asset-set은 첫 `[` 앞에서 끊은 `clothing`, 컨테이너 명령은 배열 경로 `clothing`, Inspector는 칸 경로) 규칙은 경로 모양에 기대지 않고 편집 전 값과 비교한다(15.3절).
 
@@ -109,5 +109,6 @@ UE는 공유 설정이 메시가 가진 객체 하나라(`DuplicateObject`로 �
 
 ## 15.4 개정
 
+- 개정 87(2026-12-18): CX9d 세부를 [메시 편집기](../MeshEditor/README.ko.md) 3장으로 — 천 편집 함수 층(섹션에서 천 만들기·묶기·풀기·마스크·칠하기 연산), Details 섹션 Clothing 콤보, Clothing 탭, 칠하기 모드. 시뮬레이션 메시 정점 색 `colors`(UE `VertexColors`)를 MX7에서 더하기로 함, 실행 중 천 갱신은 메시 편집기 MXC12가 정함.
 - 개정 86(2026-12-18): CX9a·CX9b 리뷰 반영 — 15.3절 규칙을 편집 전 공통값(BeforeEdit) 기준으로(asset-set·컨테이너 명령의 `clothing` 경로에서 첫 천이 이기던 결함, 항목 여럿에서 struct 복사가 뒤 항목을 지우던 결함), 취소 때 퍼뜨리지 않음, 반복 수 연동(UE), 실행 중 갱신은 범위 밖. 15.2절 짧은 이름 Lo/Hi 버림·`high` 기본값 1(UE). CX9c·CX9d를 물리 세션이 맡음.
 - 개정 84(2026-12-18): 첫 작성 — CX9를 CX9a–CX9d로 나눔, CX9a 메타데이터 표, CX9b 공유 설정 퍼뜨리기.
