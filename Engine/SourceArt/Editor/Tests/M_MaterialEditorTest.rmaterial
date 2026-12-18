@@ -17,7 +17,10 @@
         "nodes": [
           {"id": "00000000-0000-0ed1-0001-000000000001", "type": "Material.Output", "typeVersion": 1, "layout": {"x": 0.0, "y": 0.0}},
           {"id": "00000000-0000-0ed1-0001-000000000002", "type": "Material.SurfaceUnlit", "typeVersion": 1, "layout": {"x": -300.0, "y": 0.0}},
-          {"id": "00000000-0000-0ed1-0001-000000000003", "type": "Material.TextureCoordinate", "typeVersion": 1, "layout": {"x": -1000.0, "y": 0.0}},
+          {
+            "id": "00000000-0000-0ed1-0001-000000000003", "type": "Material.TextureCoordinate", "typeVersion": 1, "layout": {"x": -1000.0, "y": 0.0},
+            "properties": {"type": "TextureCoordinateProperties", "value": {"coordinateIndex": 0, "uTiling": 1.0, "vTiling": 1.0, "unMirrorU": false, "unMirrorV": false}}
+          },
           {
             "id": "00000000-0000-0ed1-0001-000000000004", "type": "Material.TextureSample", "typeVersion": 1, "layout": {"x": -800.0, "y": 0.0},
             "properties": {"type": "TextureSampleProperties", "value": {"texture": {"assetId": "6308d2f4-bab6-4968-8058-caa486201093", "expectedClass": "Texture2D"}}}

@@ -55,6 +55,7 @@
 #include <EditorBackend/GraphEditing/GraphEditSession.h>
 #include <EditorBackend/GraphEditing/GraphEditing.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <Engine/PendingWorkRegistry.h>
 #include <Gameplay/GameDirector.generated.h>
 #include <Gameplay/GameDirector.h>
 #include <Object/EditorDisplayText.h>
@@ -1386,6 +1387,21 @@ void CheckFileNotices(const ShellContent& content, ShellFileNotices& fileNotices
            "the user file failure notification has Show Log and its expire time (STD95)");
     fileNotices.ReportKeyBindings(ErrorCode::None);
     fileNotices.ReportLayout(ErrorCode::None);
+}
+
+// 엔진 대기 작업(셰이더 묶음 다시 만들기 등 — 자기 Background 진행 작업을 연다)을 끝내고 hub 사건을
+// 거둔다. 진행 검사는 다른 작업이 없는 hub를 전제한다. FinishAll은 일 구간이 닫힐 때까지 막고,
+// 공급자는 진행 작업을 일 구간 안에서 닫으므로 돌아오면 그 작업도 끝났다(시간 대기 없음).
+void FinishEnginePendingWork(ModuleLoader& modules, ShellProgress& progress,
+                             const auto& expect) noexcept {
+    if (PendingWorkRegistry* registry = modules.Services().Find<PendingWorkRegistry>()) {
+        expect(registry->FinishAll().IsOk(),
+               "the engine pending work finishes before the progress checks");
+    }
+
+    (void)progress.Pull();
+    expect(progress.Model().TrackedCount() == 0,
+           "no progress task is live before the progress checks");
 }
 
 // 진행 표시 검사다(28장 28.6절 ST5f1). 진짜 hub에 Background 작업을 열어 Pull이 그 작업을 보고
@@ -3788,6 +3804,7 @@ int32 RunShellSelfTest(
     CheckElementTreePick(allocator, windows, primary, content, panels, elementTree, expect);
     CheckNotifications(allocator, windows, primary, content, panels, layout, notifications, expect);
     CheckFileNotices(content, fileNotices, expect);
+    FinishEnginePendingWork(modules, progress, expect);
     CheckProgress(allocator, windows, primary, content, progress, expect);
     CheckProgressList(allocator, windows, primary, content, progress, expect);
     CheckProgressWindow(allocator, windows, content, progress, expect);

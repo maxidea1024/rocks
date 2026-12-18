@@ -40,6 +40,8 @@ constexpr double SceneCheckStrong = 0.6;
 constexpr double SceneCheckWeak = 0.05;
 // 보낼 장면 프레임 수다(색 셋·리사이즈 하나·제거 하나).
 constexpr uint64 SceneCheckFrames = SceneCheckColors + 2;
+// viewport 색 검사 표본 격자다(가로·세로 4등분의 안쪽 점 3×3 — 축 선 하나가 과반을 가리지 못한다).
+constexpr uint32 SceneCheckSampleGrid = 4;
 // viewport 장면 연결이 준비되기를 기다리는 상한이다(기본 머티리얼 쿠킹·셰이더 묶음 게시 — 판정은
 // 상태로 하고 이 시간은 끝나지 않을 때의 실패 판정만이다).
 constexpr double ViewportSceneReadySeconds = 300.0;
@@ -75,6 +77,36 @@ bool CenterDominates(const Array<uint8>& rgba, uint32 width, uint32 height,
     }
 
     return true;
+}
+
+// 화면 4등분 격자점 9곳 가운데 과반에서 channel이 나머지 두 채널보다 큰가다(viewport는 편집 격자·축
+// 선을 함께 그린다 — 가운데 한 점은 화면 가운데를 지나는 축 선 위일 수 있다).
+bool MostlyDominates(const Array<uint8>& rgba, uint32 width, uint32 height,
+                     uint32 channel) noexcept {
+    const usize expected = static_cast<usize>(width) * height * SceneCheckPixelBytes;
+    if (rgba.Size() != expected) {
+        return false;
+    }
+
+    uint32 dominant = 0;
+    for (uint32 row = 1; row < SceneCheckSampleGrid; ++row) {
+        for (uint32 column = 1; column < SceneCheckSampleGrid; ++column) {
+            const usize x = static_cast<usize>(width) * column / SceneCheckSampleGrid;
+            const usize y = static_cast<usize>(height) * row / SceneCheckSampleGrid;
+            const uint8* pixel = rgba.Data() + (y * width + x) * SceneCheckPixelBytes;
+            bool wins = true;
+            for (uint32 other = 0; other < SceneCheckChannels; ++other) {
+                if (other != channel && pixel[other] >= pixel[channel]) {
+                    wins = false;
+                }
+            }
+
+            dominant += wins ? 1 : 0;
+        }
+    }
+
+    const uint32 samples = (SceneCheckSampleGrid - 1) * (SceneCheckSampleGrid - 1);
+    return dominant * 2 > samples;
 }
 
 // 연결이 준비될 때까지 Step한다(상한을 넘으면 거짓).
@@ -115,13 +147,13 @@ bool SetViewportSceneFog(World& world, ObjectHandle fog, uint32 channel) noexcep
     return set && set.Value();
 }
 
-// 서비스 타깃 가운데 가운데 픽셀이 channel 우세인 것이 있는지 본다(viewport 타깃 — 미리보기 등
+// 서비스 타깃 가운데 표본 과반이 channel 우세인 것이 있는지 본다(viewport 타깃 — 미리보기 등
 // 다른 타깃은 레벨 안개를 그리지 않는다).
 bool SceneTargetShows(ShellSceneRendering& scenes, Array<uint8>& rgba, uint32 channel) noexcept {
     for (const ui::UiTextureId target : scenes.RenderTargets()) {
         const IntVec2 size = scenes.RenderTargetSize(target);
         if (size.x > 0 && size.y > 0 && scenes.CaptureRenderTarget(target, rgba).IsOk() &&
-            CenterDominates(rgba, static_cast<uint32>(size.x), static_cast<uint32>(size.y),
+            MostlyDominates(rgba, static_cast<uint32>(size.x), static_cast<uint32>(size.y),
                             channel)) {
             return true;
         }
