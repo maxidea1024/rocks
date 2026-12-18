@@ -48,12 +48,10 @@ Result<void> CopyClothSimMesh(const ClothSimMesh& from, ClothSimMesh& to) noexce
     return Result<void>::Success();
 }
 
-} // namespace
-
-Result<void> CopyClothingData(const ClothingData& from, ClothingData& to) noexcept {
+// ClothingData·ClothingSimulationData가 같은 이름으로 든 실행 칸을 복사한다.
+template <typename To>
+Result<void> CopyClothingRuntimeFields(const ClothingData& from, To& to) noexcept {
     Allocator& allocator = to.lods.GetAllocator();
-    // ObjectRef는 Registry만 쓴다(대입이 없다). 새로 만든 값에만 복사한다.
-    ROCKS_ASSERT(to.physicsAsset.Handle().IsNull());
     to.name = from.name;
     to.config = from.config;
     to.sharedConfig = from.sharedConfig;
@@ -88,6 +86,19 @@ Result<void> CopyClothingData(const ClothingData& from, ClothingData& to) noexce
     }
 
     return Result<void>::Success();
+}
+
+} // namespace
+
+Result<void> CopyClothingData(const ClothingData& from, ClothingData& to) noexcept {
+    // ObjectRef는 Registry만 쓴다(대입이 없다). 새로 만든 값에만 복사한다.
+    ROCKS_ASSERT(to.physicsAsset.Handle().IsNull());
+    return CopyClothingRuntimeFields(from, to);
+}
+
+Result<void> CopyClothingSimulationData(const ClothingData& from,
+                                        ClothingSimulationData& to) noexcept {
+    return CopyClothingRuntimeFields(from, to);
 }
 
 } // namespace rocks

@@ -45,6 +45,8 @@ protected:
 
 private:
     Result<void> RebuildHierarchy(bool expandAll) noexcept;
+    // RebuildHierarchy 본문이다(원본의 Begin·EndHierarchy 사이에서 visible_을 만든다).
+    Result<void> RebuildVisible(bool expandAll) noexcept;
     // 키보드 자리 항목에 왼쪽·오른쪽을 적용한다. 자리가 없으면 거짓(목록 기본 처리)이다.
     bool ApplyExpansionKey(uint32 user, bool right) noexcept;
     // 바뀐 키들을 알린다(알림 중 펼침이 바뀌어도 이 목록은 그대로다).

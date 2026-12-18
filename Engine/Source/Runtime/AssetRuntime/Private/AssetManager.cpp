@@ -3,6 +3,7 @@
 #include <AssetRuntime/CookedManifest.h>
 #include <AssetRuntime/Package.generated.h>
 #include <Core/Text/StringBuilder.h>
+#include <Core/Algorithms.h>
 #include <Core/Move.h>
 #include <Platform/Clock.h>
 #include <Platform/Fatal.h>
@@ -12,14 +13,14 @@ namespace rocks {
 
 AssetManager::Impl::Impl(AssetManager& owner, const AssetManagerConfig& config) noexcept
     : owner(owner), config(config), allocator(*config.loader.allocator),
-      loaderConfig(config.loader), redirects(allocator), discardedAssets(allocator),
-      discardedUnitEnds(allocator), tickets(allocator), deferred(allocator), scopes(allocator),
-      primaries(allocator), packages(allocator), entryPackage(allocator), packageOf(allocator),
-      units(allocator), edges(allocator), edgeNodeOf(allocator), edgeNodes(allocator),
-      freeEdgeNodes(allocator), emptiedEdgeNodes(allocator), published(allocator),
-      changes(allocator), workStack(allocator), mergeSet(allocator), cycleOwners(allocator),
-      cycleTargets(allocator), scratchAssets(allocator), scratchSlots(allocator),
-      deliver(allocator) {
+      loaderConfig(config.loader), redirects(allocator), variantSources(allocator),
+      discardedAssets(allocator), discardedUnitEnds(allocator), tickets(allocator),
+      deferred(allocator), scopes(allocator), primaries(allocator), packages(allocator),
+      entryPackage(allocator), packageOf(allocator), units(allocator), edges(allocator),
+      edgeNodeOf(allocator), edgeNodes(allocator), freeEdgeNodes(allocator),
+      emptiedEdgeNodes(allocator), published(allocator), changes(allocator), workStack(allocator),
+      mergeSet(allocator), cycleOwners(allocator), cycleTargets(allocator),
+      scratchAssets(allocator), scratchSlots(allocator), deliver(allocator) {
     preparer = config.preparer;
 }
 
@@ -134,6 +135,22 @@ Result<void> AssetManager::Initialize(AssetDiagnostic* failure) noexcept {
     }
 
     impl.loader->SetLocalizedRedirects(&impl.redirects);
+    // 판 → 원본 색인이다(검증한 매니페스트 — 판 하나는 행 하나).
+    const Span<const CookedManifestLocalizedVariant> rows =
+        loader.manifest->localizedVariants.View();
+    if (auto reserved = impl.variantSources.TryReserve(rows.Size()); !reserved) {
+        discard();
+        return fail(reserved.Error());
+    }
+
+    for (const CookedManifestLocalizedVariant& row : rows) {
+        (void)impl.variantSources.TryPushBack(LocalizedAssetRedirect{row.source, row.variant});
+    }
+
+    impl.variantSources.Sort(
+        [](const LocalizedAssetRedirect& left, const LocalizedAssetRedirect& right) noexcept {
+            return GuidLess(left.variant.value, right.variant.value);
+        });
 
     const usize entries = impl.loader->EntryCount();
     if (auto sized = impl.entryPackage.TryResize(entries); !sized) {
@@ -702,6 +719,36 @@ Result<void> AssetManager::AddEntries(Span<const CookedManifestEntry> add,
     }
 
     return changed;
+}
+
+Result<AssetId> AssetManager::SourceAssetOf(AssetId asset) const noexcept {
+    if (impl_ == nullptr) {
+        return Result<AssetId>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!impl_->OnOwnerThread()) {
+        return Result<AssetId>::Failure(ErrorCode::WrongThread);
+    }
+
+    const Span<const LocalizedAssetRedirect> rows = impl_->variantSources.View();
+    const usize at = algo::LowerBound(
+        rows, asset, [](const LocalizedAssetRedirect& row, AssetId variant) noexcept {
+            return GuidLess(row.variant.value, variant.value);
+        });
+    const bool found = at < rows.Size() && rows[at].variant == asset;
+    return Result<AssetId>::Success(found ? rows[at].source : asset);
+}
+
+Result<AssetId> AssetManager::ResolveLocalizedAsset(AssetId asset) const noexcept {
+    if (impl_ == nullptr) {
+        return Result<AssetId>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!impl_->OnOwnerThread()) {
+        return Result<AssetId>::Failure(ErrorCode::WrongThread);
+    }
+
+    return Result<AssetId>::Success(impl_->redirects.Resolve(asset));
 }
 
 Result<void> AssetManager::SetAssetCulture(const CultureTag& culture) noexcept {

@@ -543,6 +543,32 @@ public:
     // 언어 그대로).
     Result<void> SetAssetCulture(const CultureTag& culture) noexcept;
 
+    // asset을 지금 에셋 언어로 요청하면 로드할 AssetId다(SetAssetCulture의 해석 표 — 판이 있으면
+    // 판, 없으면 asset 그대로, 로드하지 않는다). 원본 id와 로드된 객체에서 얻은 판 id를 같은 키로
+    // 맞출 때 쓴다(렌더·UI 캐시 — Localization 6.5절 LZ5d3c). 매니페스트에 없는 id도 그대로
+    // 돌려준다. 결과는 다음 SetAssetCulture까지 유효하다. 소유 스레드, callback 안에서도 되고
+    // Shutdown 뒤에도 마지막 표로 답한다.
+    //
+    // 예:
+    //   auto key = manager.ResolveLocalizedAsset(component.texture);
+    //   if (key) { cache.Acquire(key.Value()); }
+    //
+    // 오류: 시작 전 InvalidArgument, WrongThread.
+    Result<AssetId> ResolveLocalizedAsset(AssetId asset) const noexcept;
+
+    // asset이 언어별 판이면 그 원본 AssetId, 아니면(원본·판 없는 에셋·매니페스트에 없는 id) asset
+    // 그대로다(매니페스트 짝 테이블 전체 — 지금 언어와 무관, 로드하지 않는다). 판 lease의
+    // Asset()에서 요청한 원본(논리) id를 얻어 언어와 무관한 키·저장 값으로 쓸 때 쓴다(스크립트 에셋
+    // 값 — Localization 6.5절 LZ5d3c). 판 하나는 원본 하나에만 속한다(매니페스트 검증 — LZ5d2a).
+    // 소유 스레드, callback 안·Shutdown 뒤에도 된다.
+    //
+    // 예:
+    //   auto source = manager.SourceAssetOf(lease.Asset());
+    //   if (source) { slots.Adopt(source.Value(), Move(lease)); }
+    //
+    // 오류: 시작 전 InvalidArgument, WrongThread.
+    Result<AssetId> SourceAssetOf(AssetId asset) const noexcept;
+
     // 로더 항목 표와 AssetManager 표를 한 묶음으로 바꾼다(AS 22.4절 1 — 에디터 원천 준비자가
     // 쿠킹한 항목을 넘긴다). add는 덧붙이거나 같은 id 칸을 덮고(같은 항목이면 무동작), remove는
     // 칸을 빈 칸으로 만든다. 칸 번호는 바뀌지 않는다. 예:

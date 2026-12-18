@@ -29,6 +29,11 @@ public:
     Result<SharedPtr<Element>> CreateRow(Allocator& allocator) noexcept override;
     Result<void> BindRow(Element& row, TableItem item) noexcept override;
     bool IsItemSelectable(TableItem item) const noexcept override;
+    // 트리 자식은 목록 Widget에 묻는다(TreeViewWidget의 자식 delegate — 53.7.1절 12항).
+    void BeginHierarchy() noexcept override;
+    void EndHierarchy(bool succeeded) noexcept override;
+    uint32 ChildCount(uint64 parent) const noexcept override;
+    uint64 ChildKey(uint64 parent, uint32 index) const noexcept override;
 
 protected:
     ObjectHandle ItemOf(TableItem item) const noexcept;

@@ -14,4 +14,8 @@ public sealed class EngineAssets : EngineModuleRules
     protected override UnityMode Unity => UnityMode.On;
 
     protected override string[] PublicDependencies => ["Engine", "AssetRuntime"];
+
+    // Localization: the asset culture follows the default text context provider (Docs/Design/Localization section 6.5 LZ5d4 —
+    // DefaultTextContextProvider, CultureTag). Not used by the public headers.
+    protected override string[] PrivateDependencies => ["Localization"];
 }
