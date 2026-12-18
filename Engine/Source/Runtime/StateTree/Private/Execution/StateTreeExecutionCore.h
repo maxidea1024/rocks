@@ -132,9 +132,9 @@ private:
         return call();
     }
 
-    // 4.7절 1·4: Tick·나눠 부르는 Tick이 함께 쓰는 앞뒤다. prelude가 Running이 아니면 그 결과를
-    // 바로 돌려준다.
-    StateTreeRunStatus TickPrelude() noexcept;
+    // 4.7절 1·4: Tick·나눠 부르는 Tick이 함께 쓰는 앞뒤다(function은 수집 실패 Warning의 이름).
+    // prelude가 Running이 아니면 그 결과를 바로 돌려준다.
+    StateTreeRunStatus TickPrelude(StringView function) noexcept;
     StateTreeRunStatus TickPostlude() noexcept;
     // 4.7절 2·3.
     void TickUpdateTasksInternal(float deltaTime) noexcept;
@@ -165,6 +165,15 @@ private:
     static StringView Indent(uint32 depth) noexcept;
     static StringView RunStatusName(StateTreeRunStatus status) noexcept;
     static StringView ChangeTypeName(StateTreeStateChangeType type) noexcept;
+
+    // ---- StateTreeExecutionData.cpp (6.6절)
+    // 수집기 안에서 같은 instance data로 부른 Start·Stop·Tick이면 Error 뒤 참이다.
+    bool RejectWhileCollecting() noexcept;
+    // 문맥 data 검사와 외부 data 수집이다. 실패면 Warning 뒤 거짓. frame이 없으면 startFrame이
+    // 아닌 한 보지 않고 성공한다.
+    bool CollectActiveExternalData(StringView function, bool startFrame) noexcept;
+    bool CheckContextData() noexcept;
+    bool CollectExternalData() noexcept;
 
     // ---- StateTreeExecutionSelect.cpp (4.8절)
     bool SelectState(const SelectArgs& args, StateTreeSelectionResult& out) noexcept;

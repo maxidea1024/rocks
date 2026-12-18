@@ -34,6 +34,9 @@ class InspectorSource;
 // 기본 보기 식별자다(격자 펼침·열 폭 저장 키 앞말 — UE DetailsView 식별자).
 inline constexpr StringView InspectorDefaultViewId = "Inspector";
 
+// EditorFramework/Shell/AssetDetailsLayout.h다(보기 하나의 배치 — 29장 ST6d4).
+struct InspectorInstanceLayout;
+
 // InspectorView::Initialize 인자다. editors는 보기보다 오래 산다(모듈 등록부). viewId는 보기보다
 // 오래 사는 글자다(상수). state는 보기 설정·펼침 기억이다(29장 ST6c1 세부 8 — null이면 기억 없이
 // 격자 기본, 있으면 보기보다 오래 산다). layouts는 클래스 배치 등록부다(29장 ST6d 세부 2 — null이면
@@ -54,6 +57,10 @@ struct InspectorViewArgs {
     InspectorDefaultsProvider* defaults = nullptr;
     InspectorEditGate* editGate = nullptr;
     float valueColumnRatio = ui::PropertyGridValueColumnRatio;
+    // 이 보기에만 거는 배치다(29장 ST6d4 — 같은 타입의 등록부 배치 대신). 보기가 빌리므로 배열과
+    // customize가 잡은 상태는 보기를 놓을 때까지 산다. 같은 타입이 둘이면 Initialize가
+    // InvalidArgument, InspectorMaxInstanceLayouts를 넘으면 CapacityExceeded다.
+    Span<const InspectorInstanceLayout> instanceLayouts{};
 };
 
 // Inspector 보기다(Docs/Design/RocksStrata 29장 STD108·STD113 — UE SDetailsView).
@@ -137,6 +144,9 @@ public:
 
 private:
     void OnRevisionChanged(const EditDocument& document, uint64 revision) noexcept override;
+    // 다음 프레임 다시 읽기를 건다(화면 트리 밖이면 canRunNow일 때 바로 — revision 통지·다시 짓기
+    // 요청, 거짓이면 미뤄 두기만 한다).
+    void ScheduleReread(bool canRunNow) noexcept;
 
     void Watch(EditDocument* document) noexcept;
     Result<void> StartFrameWork() noexcept;

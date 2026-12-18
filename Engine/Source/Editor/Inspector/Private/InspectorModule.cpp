@@ -413,7 +413,8 @@ private:
                                            .viewId = AssetDetailsViewId,
                                            .state = &detailsState_,
                                            .layouts = &layouts_,
-                                           .preferences = &preferences_});
+                                           .preferences = &preferences_,
+                                           .instanceLayouts = args.instanceLayouts});
             !ready) {
             Log::Error(LogInspector, "The asset details view could not be built ({Error})",
                        ErrorCodeName(ready.Error()));
