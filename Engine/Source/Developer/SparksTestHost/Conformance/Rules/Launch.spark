@@ -27,7 +27,7 @@ open class Worker : ScriptableComponent {
 
     fn Good() {
         Launch(Later());
-        Launch(this.Step(2));
+        Launch(Step(2));
         Launch((Later()));
     }
 
@@ -45,8 +45,8 @@ open class Worker : ScriptableComponent {
     }
 
     fn Bad() {
-        if (let peer = Peer) {
-            Launch(peer.Later());
+        if (let other = Peer) {
+            Launch(other.Later());
         }
 
         Launch(Value());
@@ -121,7 +121,6 @@ class Child : Worker {
 
     fn More() {
         Launch();
-        Launch(TopLater());
         let x = Launch(Later());
         _ = x;
     }
@@ -134,13 +133,13 @@ class Other : Worker {
     }
 }
 
-async fn TopLater() {
-    await NextTick();
-}
-
 class Meter : Gauge {
     async fn Later() {
         await NextTick();
+    }
+
+    override fn Reading(): float32 {
+        return 1.0;
     }
 
     override fn Label(): string {

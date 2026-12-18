@@ -56,10 +56,10 @@ class Entry : Shelf, ItemTaker {
     var Seen: Array<Object> = [];
     var Held: Slot = Slot();
 
-    fn Take(item: Object?) {
-        Item = item;
-        if (let held = item) {
-            Seen.Add(held);
+    fn Take(value: Object?) {
+        Item = value;
+        if (let taken = value) {
+            Seen.Add(taken);
         }
     }
 
@@ -123,8 +123,7 @@ struct Bench {
     Bench& operator=(const Bench&) = delete;
 
     bool Start() noexcept {
-        const NamedTypeId named[] = {
-            {"IFixtureItemTaker", GeneratedType<IFixtureItemTaker>::Id()}};
+        const NamedTypeId named[] = {{"IFixtureItemTaker", GeneratedType<IFixtureItemTaker>::Id()}};
         if (!generated::ReflectionTestFixtures::RegisterModuleTypes(registration) ||
             !ExpandSchema(types, named, SchemaText, schema)) {
             return FailWith("schema", schema.View());
@@ -201,8 +200,8 @@ struct Bench {
     Result<ObjectHandle> ReadReference(ObjectHandle object, Guid id) noexcept {
         FieldValue value(memory);
         const PathStep step{id};
-        auto read = PathRead(registry, access, object, PropertyPath{Span<const PathStep>(&step, 1)},
-                             value);
+        auto read =
+            PathRead(registry, access, object, PropertyPath{Span<const PathStep>(&step, 1)}, value);
         if (!read) {
             return Result<ObjectHandle>::Failure(read.Error());
         }

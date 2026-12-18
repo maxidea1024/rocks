@@ -46,7 +46,7 @@
 ### 37.3 시험
 
 - **컴파일러(Conformance — 양성·음성):**
-  - 양성: 동기 메서드·`override fn`(Sparks open 재정의)·async 메서드·`on Start`·`on Tick`·`Changed` handler 안의 `Launch(Later())`, `this.Step(2)`, 상속한 async 메서드.
+  - 양성: 동기 메서드·`override fn`(Sparks open 재정의)·async 메서드·`on Start`·`on Tick`·`Changed` handler 안의 `Launch(Later())`, `Launch(Step(2))`, 상속한 async 메서드(자기 멤버에 `this.`는 쓰지 않는다 — S0423).
   - 음성(S0435):
     - 다른 객체의 메서드.
     - 최상위 async.

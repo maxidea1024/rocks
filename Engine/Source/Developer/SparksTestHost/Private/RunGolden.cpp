@@ -1827,7 +1827,7 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
         // 로그 줄은 앞 호출의 기록이다 — 실행기가 다시 쓴다.
         if (line.StartsWith(RunLogPrefix) || line.StartsWith(RunHostPrefix) ||
             line.StartsWith(RunDeliverPrefix) || line.StartsWith(RunResumePrefix) ||
-            line.StartsWith(RunHookPrefix)) {
+            line.StartsWith(RunHookPrefix) || line.StartsWith(RunLaunchPrefix)) {
             continue;
         }
 
@@ -1843,7 +1843,8 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
             line == "endframe" || line.StartsWith("endframe ") || line == "close" ||
             line.StartsWith("close ") || line.StartsWith("reload ") || line == "refs" ||
             line.StartsWith("refs ") || line.StartsWith("remap ") || line.StartsWith("save ") ||
-            line.StartsWith("restore ") || line == "launch" || line.StartsWith("cancel ")) {
+            line.StartsWith("restore ") || line == "launch" || line.StartsWith("launch ") ||
+            line.StartsWith("cancel ")) {
             usize arrowAt = line.ByteCount();
             for (usize index = 0; index + RunArrow.ByteCount() <= line.ByteCount(); ++index) {
                 if (StringView(line.Data() + index, RunArrow.ByteCount()) == RunArrow) {

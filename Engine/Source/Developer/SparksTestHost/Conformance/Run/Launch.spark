@@ -22,7 +22,7 @@ class Starter : ScriptableComponent {
         Items = values;
     }
 
-    async fn Tag(peer: Starter) {
+    async fn Grab(peer: Starter) {
         await NextTick();
         Held = peer;
     }
@@ -41,7 +41,7 @@ class Starter : ScriptableComponent {
     }
 
     fn Pass(peer: Starter) {
-        Launch(Tag(peer));
+        Launch(Grab(peer));
     }
 
     fn Flood(count: int) {
