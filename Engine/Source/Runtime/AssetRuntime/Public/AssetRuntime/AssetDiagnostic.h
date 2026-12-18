@@ -340,7 +340,11 @@ enum class AssetDiagnosticCode : uint16 {
     WorldSettingsNotFirst,
     // WidgetAsset 쿠킹 검증(Docs/Design/UiToolkit/51-Ut5Completion/51.09-Ug5Design.ko.md — 오류):
     // WidgetAsset::Compile이 실패했다(detail = RUI 진단 코드 번호, 코드가 없는 실패는 0).
-    InvalidWidgetAsset
+    InvalidWidgetAsset,
+    // 레벨 저장 검증의 LD18(Docs/Design/LevelScript 11.8절 — World LevelDiagnosticCode의 같은 이름
+    // 값, 오류): 레벨 스크립트의 Component가 PrimitiveComponent다. 편집기 저장·쿠킹이 낸다(Tryout
+    // 복제는 같은 검사를 로그로 남기고, 쿠킹 본문 로드 위반은 CorruptData다).
+    LevelScriptCollider
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

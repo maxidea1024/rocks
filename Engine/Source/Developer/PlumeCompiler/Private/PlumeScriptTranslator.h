@@ -211,7 +211,12 @@ private:
     bool Require(uint32 node, Name pin) noexcept;
     bool RequireInputs(uint32 node) noexcept;
     bool PeekStatic(uint32 node, Name pin, int32& out) noexcept;
-    FrontSource ResolveSource(uint32 node, Name pin) noexcept;
+    // node의 pin에 연결된 근원이다. throughDisabled면 비활성 노드를 통과 쌍으로 건너고(값 낮추기),
+    // 아니면 비활성 노드에서 멈춰 그 노드를 돌려준다(맵 히스토리 걷기 — UE는 비활성 노드도 입력을
+    // 먼저 방문한다).
+    FrontSource ResolveSource(uint32 node, Name pin, bool throughDisabled = true) noexcept;
+    // 노드가 비활성인가.
+    bool NodeDisabled(uint32 node) const noexcept;
     uint32 InputValue(uint32 node, Name pin, PlumePinTypeRef type) noexcept;
     uint32 SourceValue(const FrontSource& source, PlumePinTypeRef type) noexcept;
     // 입력 핀의 저장 값을 찾는다(있으면 true). 값을 읽지 못하면 InvalidPinValue를 남기고 valid가

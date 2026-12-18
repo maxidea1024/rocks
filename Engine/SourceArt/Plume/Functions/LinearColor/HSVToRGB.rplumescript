@@ -11,6 +11,7 @@
     "properties": {
       "version.major": 2,
       "libraryVisibility": "Library",
+      "suggested": true,
       "category": "Color",
       "keywords": "HSV Hue Saturation RGB",
       "description": "Converts hue, saturation and value to a linear color, from a packed HSV color or from separate inputs.",

@@ -12,6 +12,7 @@
 #include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <LevelAssetsEditor/LevelEditing.h>
+#include <LevelAssetsEditor/TryoutLevelCopy.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
 #include <Localization/Text.h>
@@ -1260,6 +1261,105 @@ TEST(LevelEditing_SavesNavigationData) {
     const PackageFingerprint original = set.Find(FixedId(MainId))->fingerprint;
     REQUIRE(other.OpenFromCopy(FixedId(MainId), copyPath.View(), mainPath.Value(), &original));
     CHECK(StoredNavigationIs(other, MainId, Span<const uint8>(copied)));
+}
+
+namespace {
+
+constexpr uint64 LitMainId = 5418;
+constexpr uint64 LitCopyId = 5419;
+// 조명 자료 id다(색인에 없다 — 편집 경로는 id만 옮기고 읽지 않는다).
+constexpr uint64 LitDataId = 5498;
+
+// id 레벨 대표 에셋의 lightingData 대상이다(열 수 없으면 빈 값).
+AssetId LightingIdOf(EditorPackageSet& set, uint64 id) noexcept {
+    const LevelAsset* level = GroupLevelAsset(set, id);
+    return level != nullptr ? level->lightingData.asset : AssetId{};
+}
+
+} // namespace
+
+// Docs/Design/Ignis 14.6.7절: 편집 열기는 LevelAsset.lightingData id를 Level 레코드에 넘기고(Tryout
+// 복제 본문도 같은 id), 편집 저장·사본 저장은 값을 그대로 쓰며, 복제는 사본의 값을 비운다(원본은
+// 그대로).
+TEST(LevelEditing_LightingDataPaths) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterWorldTypes(env.modules));
+    REQUIRE(RegisterLevelAssetsTypes(env.modules));
+    REQUIRE(generated::WorldTestFixtures::RegisterModuleTypes(env.modules));
+    TempProject root("level-lighting");
+    REQUIRE(root.made);
+    Project project(env.allocator, root.Root());
+    REQUIRE(project.ready && project.Rebuild());
+    AssetTypeHookTable hooks(env.allocator, env.types);
+    auto registration = RegisterLevelAssetHooks(hooks);
+    REQUIRE(registration);
+    EditorPackageSetConfig config = Config(env, project);
+    config.hooks = &hooks;
+    EditorPackageSet set(env.allocator, config);
+    REQUIRE(set.Initialize());
+    AssetDatabaseLock lock;
+    REQUIRE(lock.Acquire(project.layout, 0));
+    auto mainPath = ParseLogicalPath(env.allocator, "/Game/Maps/Lit");
+    REQUIRE(mainPath);
+    REQUIRE(NewLevelAsset(env.allocator, set, env.types, mainPath.Value(), FixedId(LitMainId)));
+    // 굽기 게시(IG7) 대신 대표 에셋 칸에 직접 둔다.
+    {
+        ObjectRegistry& registry = set.Registry();
+        auto package = set.Open(FixedId(LitMainId));
+        REQUIRE(package);
+        auto representative = registry.FindChild(set.Access(), package.Value(), StringView());
+        REQUIRE(representative);
+        auto borrowed = registry.ResolveForWrite<LevelAsset>(set.Access(), representative.Value());
+        REQUIRE(borrowed);
+        auto value = borrowed.Value().Get();
+        REQUIRE(value);
+        REQUIRE(value.Value()->lightingData.TryAssign(FixedId(LitDataId), ""));
+    }
+
+    String copyPath(env.allocator);
+    REQUIRE(copyPath.TryAssign(project.layout.SavedDirectory()) &&
+            copyPath.TryAppend("/Autosaves/Game/Maps/Lit.rasset"));
+    {
+        UniquePtr<World> world = MakeEditorWorld(env, 9);
+        REQUIRE(world.Get() != nullptr);
+        auto opened = OpenLevel(env.allocator, set, *world, FixedId(LitMainId));
+        REQUIRE(opened);
+        const ObjectHandle level = opened.Value().level;
+        auto lighting = world->GetLevelLightingData(level);
+        CHECK(lighting && lighting.Value() == FixedId(LitDataId));
+        TryoutLevelBody body(env.allocator);
+        REQUIRE(EncodeLevelForTryout(env.allocator, *world, level, nullptr, body));
+        CHECK(body.lightingData == FixedId(LitDataId));
+
+        // 편집 저장은 lightingData를 쓰지 않는다(이전 값 그대로).
+        SpawnParams params;
+        params.level = level;
+        REQUIRE(world->SpawnActor<SaveActor>(params));
+        REQUIRE(SaveLevel(env.allocator, set, lock, *world, level, FixedId(LitMainId)));
+        CHECK(LightingIdOf(set, LitMainId) == FixedId(LitDataId));
+
+        // 사본 저장도 같은 값을 쓰고 원본 칸은 그대로다.
+        REQUIRE(
+            SaveLevelCopy(env.allocator, set, *world, level, FixedId(LitMainId), copyPath.View()));
+        CHECK(LightingIdOf(set, LitMainId) == FixedId(LitDataId));
+        REQUIRE(world->Shutdown());
+    }
+
+    EditorPackageSet other(env.allocator, config);
+    REQUIRE(other.Initialize());
+    const PackageFingerprint original = set.Find(FixedId(LitMainId))->fingerprint;
+    REQUIRE(other.OpenFromCopy(FixedId(LitMainId), copyPath.View(), mainPath.Value(), &original));
+    CHECK(LightingIdOf(other, LitMainId) == FixedId(LitDataId));
+
+    // 복제는 사본의 조명 자료를 비운다(다른 레벨 자료를 공유하지 않는다).
+    auto copyLogical = ParseLogicalPath(env.allocator, "/Game/Maps/LitCopy");
+    REQUIRE(copyLogical);
+    Array<EditorWarning> warnings(env.allocator);
+    REQUIRE(set.Duplicate(FixedId(LitMainId), copyLogical.Value(), FixedId(LitCopyId), lock,
+                          &warnings));
+    CHECK(LightingIdOf(set, LitCopyId).IsNull());
+    CHECK(LightingIdOf(set, LitMainId) == FixedId(LitDataId));
 }
 
 } // namespace level_editing_tests_file

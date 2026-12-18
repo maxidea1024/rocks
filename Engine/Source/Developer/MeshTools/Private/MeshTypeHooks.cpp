@@ -57,6 +57,18 @@ Result<bool> HasMorphTargets(NamePool& names, const SkeletalMesh& mesh) noexcept
     return Result<bool>::Success(false);
 }
 
+// 원본 LOD 가운데 하나라도 천 바인딩이 있는지다(쿠킹이 clothSections로 굽는다 — UE
+// bUsedWithClothing, Docs/Design/Renderer 38.5e절 RS12e).
+bool HasClothBindings(const SkeletalMesh& mesh) noexcept {
+    for (const SkeletalMeshSourceLod& lod : mesh.sourceLods) {
+        if (!lod.clothBindings.IsEmpty()) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 Result<void> StaticMeshTags(const AssetTypeHookContext& context, AssetTagSink& sink) noexcept {
     if (auto base = context.CallBaseTags(sink); !base) {
         return base;
@@ -94,6 +106,14 @@ Result<void> SkeletalMeshTags(const AssetTypeHookContext& context, AssetTagSink&
             sink.Add(material::VertexInputTypeTagKey, material::SkinnedMeshVertexInputName);
         !added) {
         return added;
+    }
+
+    if (HasClothBindings(*value.Value())) {
+        if (auto added = sink.Add(material::VertexInputTypeTagKey,
+                                  material::SkinnedMeshClothVertexInputName);
+            !added) {
+            return added;
+        }
     }
 
     return morph.Value() ? sink.Add(material::VertexInputTypeTagKey,

@@ -92,6 +92,7 @@ bool FrontEntryTable::CopyFrom(const FrontEntryTable& other) noexcept {
     lastPathOffset_ = other.lastPathOffset_;
     lastPathCount_ = other.lastPathCount_;
     hasLastPath_ = other.hasLastPath_;
+    complete_ = other.complete_;
     return variables_.TryAppend(other.variables_.View()) &&
            ranges_.TryAppend(other.ranges_.View()) && paths_.TryAppend(other.paths_.View()) &&
            bytes_.TryAppend(other.bytes_.View());
