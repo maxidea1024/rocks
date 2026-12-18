@@ -43,7 +43,7 @@ Result<void> EditorLaneProcessor::OnLaneStart(render::RenderLaneContext& context
         return opened;
     }
 
-    // 집합 원천으로 연다 — 감시 재컴파일의 셰이더 교체를 UI 프레임마다 받는다(SSD76).
+    // 집합 소스로 연다 — 감시 재컴파일의 셰이더 교체를 UI 프레임마다 받는다(SSD76).
     if (auto opened = ui_.Open(device, resources_, graphics::PixelFormat::RGBA8UnormSrgb);
         !opened) {
         Log::Error(LogEditorFramework, "The editor UI renderer could not be opened ({Error})",

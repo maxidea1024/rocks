@@ -72,7 +72,7 @@ public:
         return targets_.Size();
     }
 
-    // 렌더 타깃을 읽는다(그 앞에 보낸 장면·UI 프레임이 끝난 뒤의 픽셀 — lane 표지를 기다린다,
+    // 렌더 타깃을 읽는다(그 앞에 보낸 장면·UI 프레임이 끝난 뒤의 픽셀 — lane 마커를 기다린다,
     // 결정적). rgba는 위에서 아래로 width × height × 4 byte다. viewport 화면 찍기와 self-test가
     // 쓴다. 오류: 이 서비스가 만들지 않은 id InvalidArgument, UI 렌더러
     // RequestCapture·WaitCapture·TakeCapture의 오류.

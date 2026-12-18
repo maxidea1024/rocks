@@ -1,6 +1,7 @@
+#include <EditorFramework/Rendering/ShellSceneRendering.h>
+
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Rendering/EditorViewSettings.h>
-#include <EditorFramework/Rendering/ShellSceneRendering.h>
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -51,7 +52,7 @@ Result<ui::UiTextureId> ShellSceneRendering::CreateRenderTarget(uint32 width,
     }
 
     // 자리를 먼저 잡는다(만든 뒤 넣지 못해 놓치는 타깃이 없게).
-    if (auto reserved = targets_.TryReserve(targets_.Size() + 1); !reserved) {
+    if (auto reserved = targets_.TryEnsureCapacity(targets_.Size() + 1); !reserved) {
         return Result<ui::UiTextureId>::Failure(reserved.Error());
     }
 
@@ -233,11 +234,8 @@ Result<void> ShellSceneRendering::SubmitPending() noexcept {
     }
 
     ++framesSubmitted_;
-    if (!removed.IsEmpty()) {
-        testSceneLive_ = false;
-    } else if (!packets.IsEmpty()) {
-        testSceneLive_ = true;
-    }
+    // 렌더러는 제거 뒤 packet을 적용하므로 같은 프레임에 둘이 실리면 장면은 다시 산다.
+    testSceneLive_ = !packets.IsEmpty() || (testSceneLive_ && removed.IsEmpty());
 
     return Result<void>::Success();
 }

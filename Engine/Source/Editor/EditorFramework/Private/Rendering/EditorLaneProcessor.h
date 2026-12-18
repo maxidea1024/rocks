@@ -11,7 +11,7 @@ namespace rocks::editor {
 
 // 에디터 셸의 렌더 lane 처리기다(Docs/Design/RocksStrata 37장 STD190·37.10절 1). 엔진 렌더 자원
 // 하나(EngineRenderResources)를 UI 렌더러(UiLaneRenderer)와 장면 lane 렌더러(SceneLaneRenderer)가
-// 함께 쓴다 — 한 lane·한 handle 표라 view 출력 대상(UI 렌더 타깃)을 장면과 UI가 같이 쓴다.
+// 함께 쓴다 — 한 lane·한 handle 테이블이라 view 출력 대상(UI 렌더 타깃)을 장면과 UI가 같이 쓴다.
 // StandaloneShaderHost가 Freeze한 뒤에 lane을 시작한다. 장면 렌더러를 열지 못하면 lane 시작이
 // 실패한다(장면 없이 UI만으로 열지 않는다).
 //

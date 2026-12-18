@@ -1510,8 +1510,8 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
         return ExitCode(ShellExit::DeviceFailed);
     }
 
-    // 에디터 lane 처리기는 UI와 장면 렌더러를 한 lane·한 handle 표에 연다(37장 STD190). 공유 상수
-    // slot 표는 호스트가 서비스로 붙인 엔진 셰이더 호스트의 것이다.
+    // 에디터 lane 처리기는 UI와 장면 렌더러를 한 lane·한 handle 테이블에 연다(37장 STD190). 공유
+    // 상수 slot 테이블은 호스트가 서비스로 붙인 엔진 셰이더 호스트의 것이다.
     const auto* shaderHost = args.modules->Services().Find<render::EngineShaderHost>();
     if (shaderHost == nullptr) {
         Log::Error(LogEditorFramework,
@@ -1539,6 +1539,16 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
         }
     };
     ui::LaneUiRenderer renderer(allocator, lane, processor.Ui());
+    // Thread lane의 Start는 OnLaneStart를 기다리지 않는다. lane 작업은 차례대로 돌므로 마커 하나를
+    // 기다리면 시작 작업이 끝나 있다 — 처리기(UI·장면 렌더러)가 열리지 않았으면 지금 끝낸다(37.10절
+    // 1 — 장면 없이 UI만으로 열지 않는다, 원인은 처리기가 Error로 남겼다).
+    if (auto flushed = renderer.Flush(); !flushed || !lane.IsReady()) {
+        const ErrorCode error = !flushed ? flushed.Error() : lane.Failure();
+        Log::Error(LogEditorFramework, "The render lane did not start ({Error})",
+                   ErrorCodeName(error));
+        return ExitCode(ShellExit::LaneFailed);
+    }
+
     // 셸 장면 렌더 서비스다(37장 STD201): 패널·레벨·Tryout(RunWindows 안)보다 먼저 만들어 나중에,
     // lane Shutdown 전에 부순다.
     ShellSceneRendering scenes(allocator, lane, processor.Scenes(), renderer);

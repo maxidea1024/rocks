@@ -111,7 +111,7 @@ public:
     //
     // 사용 예:
     //   windows.SetPreDrawUpdate(Delegate<void()>::CreateLambda(
-    //       [&scenes]() noexcept { scenes.SubmitFrame(); }));
+    //       [&scenes]() noexcept { scenes.Frame(); }));
     void SetPreDrawUpdate(Delegate<void()>&& update) noexcept;
 
     // 모달 프레임 갱신이다(33.17절): PumpModalFrame 맨 앞에서만 부른다 — 막는 작업 중 진행 창 같은

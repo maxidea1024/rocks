@@ -5,7 +5,6 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
-#include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/StringView.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
 
@@ -20,6 +19,8 @@ constexpr uint32 SceneCheckResizedHeight = 48;
 constexpr uint32 SceneCheckPixelBytes = 4;
 // 프레임마다 바꾸는 안개 색 수다(빨강·초록·파랑 우세 — 채널 번호가 색 번호다).
 constexpr uint32 SceneCheckColors = 3;
+// 픽셀의 색 채널 수다(R·G·B — 알파는 보지 않는다).
+constexpr uint32 SceneCheckChannels = 3;
 // 우세 채널 값과 나머지 값(선형)이다.
 constexpr double SceneCheckStrong = 0.6;
 constexpr double SceneCheckWeak = 0.05;
@@ -43,7 +44,7 @@ bool CenterDominates(const Array<uint8>& rgba, uint32 width, uint32 height,
 
     const uint8* center =
         rgba.Data() + (static_cast<usize>(height / 2) * width + width / 2) * SceneCheckPixelBytes;
-    for (uint32 other = 0; other < SceneCheckColors; ++other) {
+    for (uint32 other = 0; other < SceneCheckChannels; ++other) {
         if (other != channel && center[other] >= center[channel]) {
             return false;
         }
@@ -54,7 +55,8 @@ bool CenterDominates(const Array<uint8>& rgba, uint32 width, uint32 height,
 
 } // namespace
 
-bool RunSceneRenderingSelfTest(ui::UiWindowSet& windows, ShellSceneRendering& scenes) noexcept {
+bool RunSceneRenderingSelfTest(Allocator& allocator, ui::UiWindowSet& windows,
+                               ShellSceneRendering& scenes) noexcept {
     bool passed = true;
     const auto expect = [&passed](bool condition, StringView what) noexcept {
         if (!condition) {
@@ -71,7 +73,6 @@ bool RunSceneRenderingSelfTest(ui::UiWindowSet& windows, ShellSceneRendering& sc
         return false;
     }
 
-    SystemAllocator allocator;
     Array<uint8> rgba(allocator);
     // 프레임마다 색을 바꾸고, 그 Step 바로 뒤 캡처가 이번 색이다(지연 0).
     for (uint32 channel = 0; channel < SceneCheckColors; ++channel) {

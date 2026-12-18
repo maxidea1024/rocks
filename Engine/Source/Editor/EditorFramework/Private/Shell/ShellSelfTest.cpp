@@ -3672,7 +3672,8 @@ int32 RunShellSelfTest(
     const Color background = primary.App().Theme().Get(ui::ThemeSlot::Background).ToSRGB();
     CheckPixels(image.View(), background, content, *menu, expect);
     // 장면 렌더(37장 ST9b1): 그리기 앞 갱신이 보낸 시험 장면 프레임을 같은 Step 뒤 캡처로 본다.
-    expect(RunSceneRenderingSelfTest(windows, scenes), "the scene rendering checks pass");
+    expect(RunSceneRenderingSelfTest(allocator, windows, scenes),
+           "the scene rendering checks pass");
     CheckLayoutRoundTrip(allocator, content, panels, layout, expect);
     CheckOutputLog(content, panels, outputLog, logs, expect);
     CheckPanelPlaces(allocator, windows, primary, content, panels, expect);
