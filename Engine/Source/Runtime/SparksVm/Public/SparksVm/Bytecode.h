@@ -253,6 +253,12 @@ struct BytecodeClass {
     // 41장 33.8.2). 클래스 순서대로 빈틈없이 이어진다.
     uint32 firstNative = 0;
     uint32 nativeCount = 0;
+    // 이 클래스가 base 목록에 처음 쓴 엔진 interface(조상 포함 — 엔진 사슬이 C++로 구현한
+    // interface에서 멈춘다)의 범위다(형식 23 — BytecodeModule::classInterfaces, ScriptRuntime 45장
+    // 33.11 e-D1). host가 타입의 구현 표에 ScriptImplemented 항목으로 싣는다. 클래스 순서대로
+    // 빈틈없이 이어진다.
+    uint32 firstInterface = 0;
+    uint32 interfaceCount = 0;
 };
 
 // 엔진 재정의·interface 구현 항목의 종류다(형식 21).
@@ -271,15 +277,19 @@ ROCKS_SPARKSVM_API const char* BytecodeClassNativeKindName(BytecodeClassNativeKi
 // - function: 엔진 FunctionId(IR-D14 재정의·interface 구현은 interface 함수 ID)다.
 // - body: 이 모듈 함수 표 번호(그 클래스의 메서드)다. Interface 항목의 NoBytecodeIndex는 구현을
 //   Sparks 기반 클래스에서 물려받았다는 뜻이고 host가 등록 때 기반 사슬에서 같은 이름으로 잇는다.
-// - descriptor: Override는 컴파일한 엔진 함수 서술자(NativeFunction 참조와 같은 문법 — 수신자 `x`
-//   먼저)의 문자열 번호이고 host가 지금 엔진 시그니처와 글자로 대조한다. Interface는
-//   NoBytecodeIndex다(형식 22 — ScriptRuntime 44장 33.10.2 d-D3a).
+// - descriptor: 컴파일한 엔진 함수 서술자(NativeFunction 참조와 같은 문법 — 수신자 `x` 먼저)의
+//   문자열 번호이고 host가 지금 엔진 시그니처와 글자로 대조한다(Override는 형식 22 — ScriptRuntime
+//   44장 33.10.2 d-D3a, Interface는 형식 23 — 45장 33.11 e-D1, interface 함수의 서술자).
+// - member: Interface는 구현 메서드의 Sparks 이름(binding schema 함수 이름)의 문자열 번호다(형식
+//   23 — host가 NoBytecodeIndex body를 기반 사슬에서 이 이름으로 잇는다). Override는
+//   NoBytecodeIndex다(메서드 이름은 body 이름에서 나온다).
 struct BytecodeClassNative {
     BytecodeClassNativeKind kind = BytecodeClassNativeKind::Override;
     BytecodeStableId owner{};
     BytecodeStableId function{};
     uint32 body = NoBytecodeIndex;
     uint32 descriptor = NoBytecodeIndex;
+    uint32 member = NoBytecodeIndex;
 };
 
 // CLASS 클래스 표지 비트다(형식 17). 패키지 manifest `services`가 가리킨 `WorldService` 파생
@@ -446,7 +456,8 @@ public:
           classes(allocator), classFields(allocator), hooks(allocator), handlers(allocator),
           handlerPaths(allocator), events(allocator), functions(allocator), words(allocator),
           locations(allocator), switches(allocator), cases(allocator), awaits(allocator),
-          liveRanges(allocator), cvars(allocator), editRanges(allocator), classNatives(allocator) {
+          liveRanges(allocator), cvars(allocator), editRanges(allocator), classNatives(allocator),
+          classInterfaces(allocator) {
     }
 
     BytecodeModule(BytecodeModule&&) noexcept = default;
@@ -493,6 +504,9 @@ public:
     Array<BytecodeEditRange> editRanges;
     // 형식 21: 엔진 재정의·interface 구현 표(CLAS 구역 끝 editRanges 뒤 — 클래스 순).
     Array<BytecodeClassNative> classNatives;
+    // 형식 23: 클래스가 처음 쓴 엔진 interface의 TypeId 표(CLAS 구역 끝 classNatives 뒤 — 클래스
+    // 순).
+    Array<BytecodeStableId> classInterfaces;
 };
 
 // 모듈의 bytecode 덤프(Docs/Design/SparksBytecode.ko.md 4.6절 `.bc`)를 out에 붙인다:

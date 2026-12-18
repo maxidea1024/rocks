@@ -417,10 +417,20 @@ internal static partial class CppEmitter
         }
 
         // 대리 클래스(ScriptRuntime 40장 a-D5)의 dispatch 진입점·시그니처 대조(SameMemberSignatureV)와 재정의 helper의 인자 복사(TryCopyValue)다.
-        if (own.Any(type => SparksBinding.HasProxy(schema, type) || type.Functions.Any(function => function.Spec.ScriptOverridable)))
+        // interface 함수 thunk도 Sparks 구현 판정·호출(ScriptImplementsInterface·InvokeScript — 45장 e-D3)에 ScriptProxy.h를 쓴다.
+        bool proxies = own.Any(type => SparksBinding.HasProxy(schema, type) || type.Functions.Any(function => function.Spec.ScriptOverridable));
+        if (proxies)
         {
             Body("#include <Object/Interface.h>");
+        }
+
+        if (proxies || own.Any(type => type.IsInterface && type.Functions.Count != 0))
+        {
             Body("#include <Object/ScriptProxy.h>");
+        }
+
+        if (proxies)
+        {
             Body("#include <Object/ValueCopy.h>");
         }
 

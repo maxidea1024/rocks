@@ -4046,6 +4046,10 @@ struct ScriptClassOps {
 
     // reload 확정 뒤 재정의 표를 지금 모듈로 다시 잇는다(d-D10 — RelinkScriptOverrides). 기록은
     // 기반이 파생보다 앞이라(classes_ 순서) 물려받은 항목은 기반의 이미 고친 항목을 복사한다.
+    // Interface 항목(45장 e-D4)은 (a) 본문이면 지금 모듈의 같은 항목, (b) NoIndex면 기반 사슬
+    // 재조회(할당 없음 — FindScriptMethod)다. (b) 재조회 실패는 Fatal이다(기반 메서드를 지우면 기반
+    // interface hash가 바뀌어 R2이고 파생도 묶음으로 다시 등록되므로 commit 뒤에는 일어날 수 없다 —
+    // 계약 위반).
     static void RelinkOverrides(ScriptRuntime& runtime) noexcept {
         for (usize index = 0; index < runtime.classes_.Size(); ++index) {
             ScriptClassRecord& record = *runtime.classes_[index];
@@ -4069,12 +4073,28 @@ struct ScriptClassOps {
                 for (uint32 at = entry.firstNative; at < entry.firstNative + entry.nativeCount;
                      ++at) {
                     const sparks::BytecodeClassNative& native = bytecode.classNatives[at];
-                    if (native.kind == sparks::BytecodeClassNativeKind::Override &&
-                        GuidOf(native.function) == item.function) {
-                        item.module = record.module;
-                        item.body = native.body;
-                        own = true;
+                    if (native.kind != item.kind || GuidOf(native.function) != item.function) {
+                        continue;
                     }
+
+                    own = true;
+                    item.module = record.module;
+                    item.body = native.body;
+                    if (native.body != sparks::NoBytecodeIndex) {
+                        continue;
+                    }
+
+                    ScriptClassRecord* found =
+                        record.base != nullptr
+                            ? FindScriptMethod(*record.base, bytecode.String(native.member),
+                                               item.body)
+                            : nullptr;
+                    if (found == nullptr) {
+                        platform::Fatal("A Sparks interface implementation inherited from a "
+                                        "Sparks base was not found after a reload");
+                    }
+
+                    item.module = found->module;
                 }
 
                 if (own || record.base == nullptr) {
@@ -4223,8 +4243,9 @@ struct ScriptClassOps {
 
     // 엔진 재정의 표(44장 33.10절 d-D1·d-D3)다: 기반 Sparks 기록의 표를 물려받고 자기
     // classNatives의 Override 항목마다 링크 대조와 변환 계획을 만들어 더한다(같은 함수면 자기 것이
-    // 이긴다 — SL 3.2 재정의의 재정의). Interface 항목은 EI10e다. 대조 실패는 reason과 그
-    // 오류(어긋남 InvalidArgument, 변환 없음 Unsupported)로 클래스 등록 거부다.
+    // 이긴다 — SL 3.2 재정의의 재정의). 그 뒤 Interface 항목(45장 33.11 e-D4 —
+    // BuildInterfaceItems)을 같은 표에 싣는다. 대조 실패는 reason과 그 오류(어긋남
+    // InvalidArgument, 변환 없음 Unsupported)로 클래스 등록 거부다.
     static Result<void> BuildOverrides(ScriptRuntime& runtime, ScriptClassRecord& record,
                                        const sparks::BytecodeModule& bytecode,
                                        const sparks::BytecodeClass& entry, StringView className,
@@ -4289,7 +4310,8 @@ struct ScriptClassOps {
             }
         }
 
-        return Result<void>::Success();
+        return BuildInterfaceItems(runtime, *runtime.types_, record, bytecode, entry, className,
+                                   reason);
     }
 
     // 클래스의 수명 hook 비트다: 기반 Sparks 사슬의 비트(엔진 기반이면 늘 싣는 Awake·Enable·
@@ -6727,6 +6749,13 @@ struct ScriptClassOps {
             return built;
         }
 
+        // 타입 구현 표(45장 33.11 e-D5 — 기반 표 뒤 자기 ScriptImplemented 항목).
+        if (auto built = BuildInterfaceTable(types, record, bytecode, entry, baseSchema.interfaces,
+                                             className, reason);
+            !built) {
+            return built;
+        }
+
         // 초기값 캡처(SR-D10 — NeedsInit이면 attach는 0 값, raw load는 Unsupported). 준비 모드는
         // 캡처하지 않는다(새 revision이 아직 VM session 모듈이 아니다 — 적용 뒤 캡처하고 소유
         // component 초안을 대조한다, b-D5 4·32.31절 c1-D2).
@@ -6755,8 +6784,9 @@ struct ScriptClassOps {
             }
         }
 
-        // TypeSchema(SR-D8): 기반의 subobject·interface·Within·EditorOnly 목록을 그대로, 함수 표는
-        // 비운다(FD10), Abstract는 물려받지 않는다.
+        // TypeSchema(SR-D8): 기반의 subobject·Within·EditorOnly 목록을 그대로(interface 표는 자기
+        // 항목이 있으면 기반 표 + 자기 항목 — e-D5), 함수 표는 비운다(FD10), Abstract는 물려받지
+        // 않는다.
         TypeSchema schema;
         schema.id = record.id;
         schema.version = 1;
@@ -6773,7 +6803,8 @@ struct ScriptClassOps {
         schema.subobjectListField = baseSchema.subobjectListField;
         schema.subobjectRootField = baseSchema.subobjectRootField;
         schema.subobjectAttachField = baseSchema.subobjectAttachField;
-        schema.interfaces = baseSchema.interfaces;
+        schema.interfaces =
+            entry.interfaceCount == 0 ? baseSchema.interfaces : record.interfaces.View();
 #if ROCKS_WITH_EDITOR_DATA
         // 타입 블록(35장 32.109절 f3b2-D3): 선언 이름과 자기 블록 필드의 선언 순서.
         record.typeEditor.displayName = schema.name;
