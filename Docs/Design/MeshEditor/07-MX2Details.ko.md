@@ -7,7 +7,7 @@ MX2는 2장 MXD8(Details 배치)·MXD5(Reimport 명령)와 요청 MXR1·MXR5의 
 | 단계 | 내용 | 선행 | 검증 |
 |---|---|---|---|
 | MX2a | Inspector 사용자 정의 행·묶음·새 범주·범주 순서·인스턴스 배치·다시 짓기 요청(MXR1 — Strata 29장 ST6d 세부 6 ST6d4 구현) | MX1 | EditorTests |
-| MX2b | 스킨·정적 메시 Details 배치: 범주 순서, Material Slots, LOD 범주와 섹션 묶음(섹션 행 — 머티리얼 슬롯·그림자·법선 재계산 등), 고른 섹션 강조(MXD9) | MX2a | EditorTests, self-test 캡처 |
+| MX2b | 스킨·정적 메시 Details 배치: 범주 순서, Material Slots, LOD 범주와 섹션 묶음(섹션 행 — 머티리얼 슬롯·그림자·법선 재계산 등), 고른 섹션 강조(MXD9) | MX2a, MXR7 | EditorTests, self-test 캡처 |
 | MX2c | LOD 설정 Apply Changes(UE `IsApplyNeeded` 조건 — 1.2절 5) | MX2b | EditorTests |
 | MX2d | Reimport 명령(MXD5 툴바 `Mesh` 묶음)과 제자리 재임포트(MXR5 — Strata 23장 개정, 구현 전 Strata 확인) | MX2b | EditorTests, self-test |
 
@@ -38,6 +38,7 @@ MX2는 2장 MXD8(Details 배치)·MXD5(Reimport 명령)와 요청 MXR1·MXR5의 
 3. **LOD Picker**(Important): "LOD" 콤보(미리보기 LOD — MXD9), Custom Mode 체크와 LOD별 체크(고급 행)다.
 4. **LOD n 범주:** 섹션 묶음(`FSectionList` — 섹션 행마다 이름 칸 위젯과 값 칸 위젯), LOD Info 설정(`CustomizeLODInfoSetingsDetails`), 축소·빌드 설정 묶음(`FSkelMeshReductionSettingsLayout`·`FSkeletalMeshBuildSettingsLayout`)이다.
 5. **섹션 행의 출처**는 MXD8 규칙이다: LOD n의 섹션 = 그 LOD 원본 다각형 묶음이고, 값 = `sectionInfo`의 (lod, section) 항목이다(없으면 기본값). 빌드 없이 행을 만든다.
+   - **쓰기**는 함수 편집 명령 `EditFields(fields = {sectionInfo})`(MXR7 — Strata 18장 개정 23)다. 항목이 없으면 정렬 자리에 대체 값(같은 섹션 LOD 0 항목, 없으면 기본값 — `disabled`는 물려받지 않음)으로 넣고 그 칸을 바꾼다. UE도 `FScopedTransaction` + `Modify` + 직접 쓰기다(`PersonaMeshDetails.cpp` 6271행). `SetProperty`로는 못 한다(항목의 `lod`·`section`이 DisplayOnly, `EditContainer` 새 원소는 영 값).
 6. **정적 메시**는 UE `FStaticMeshDetails`·`FLevelOfDetailSettingsLayout`·`FMeshSectionSettingsLayout`(`StaticMeshEditorTools.cpp`)을 MX2b 시작 때 읽어 같은 모양으로 적는다. 정적 메시 Details에서 `MeshSectionInfo::disabled`를 숨기는 것(5장 MX3 1)도 이 단계다.
 7. 행 글·Transaction 제목·위젯 순서는 MX2b 세부에서 UE 줄 번호와 함께 표로 적는다.
 
