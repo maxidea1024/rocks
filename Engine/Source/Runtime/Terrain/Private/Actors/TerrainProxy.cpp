@@ -5,6 +5,7 @@
 #include <Terrain/Components/TerrainCollisionComponent.generated.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
 #include <Terrain/TerrainAllocator.h>
+#include <Terrain/World/TerrainInfo.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
 
 #include "../TerrainLog.h"
@@ -171,6 +172,10 @@ void TerrainProxy::OnFrameworkComponentsRegistered() noexcept {
     if (auto* subsystem = GetWorld().GetSubsystem<TerrainWorldSubsystem>()) {
         subsystem->RegisterProxy(*this);
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    RememberCollisionValues();
+#endif
 }
 
 void TerrainProxy::OnFrameworkComponentsUnregistering() noexcept {
@@ -211,6 +216,12 @@ void TerrainProxy::AfterEdit(const EditChange& change) noexcept {
                    "after an edit: {Error}",
                    ErrorCodeName(pushed.Error()));
     }
+
+    // 진행 중 미리보기는 충돌을 다시 만들지 않는다(UE ChangeType != Interactive — 놓을 때
+    // Committed가 이어진다). 취소는 값이 되돌아와 기억 값과 같다.
+    if (!HasEditKind(change.kind, EditChangeKind::Interactive) || change.cancelled) {
+        ReserveCollisionIfChanged();
+    }
 }
 
 void TerrainProxy::AfterUndo(const UndoEvent& event) noexcept {
@@ -236,6 +247,68 @@ void TerrainProxy::AfterUndo(const UndoEvent& event) noexcept {
                    "after undo or redo: {Error}",
                    ErrorCodeName(pushed.Error()));
     }
+
+    ReserveCollisionIfChanged();
+}
+
+void TerrainProxy::RememberCollisionValues() noexcept {
+    reservedCollisionMipLevel_ = collisionMipLevel;
+    reservedSimpleCollisionMipLevel_ = simpleCollisionMipLevel;
+    reservedPhysicalMaterial_ = defaultPhysicalMaterial.asset;
+    collisionReserveFailed_ = false;
+}
+
+void TerrainProxy::ReserveCollisionIfChanged() noexcept {
+    if (!collisionReserveFailed_ && collisionMipLevel == reservedCollisionMipLevel_ &&
+        simpleCollisionMipLevel == reservedSimpleCollisionMipLevel_ &&
+        defaultPhysicalMaterial.asset == reservedPhysicalMaterial_) {
+        return;
+    }
+
+    auto* subsystem = GetWorld().GetSubsystem<TerrainWorldSubsystem>();
+    if (subsystem == nullptr) {
+        return;
+    }
+
+    // 색인에 없는 지형·칸 테이블 밖 component는 병합을 처리할 곳이 없다(RequestMerge 계약). 지형에
+    // 들 때 열기 검사가 충돌 데이터를 맞춘다.
+    const TerrainInfo* info = subsystem->FindInfo(terrainGuid);
+    if (info == nullptr) {
+        RememberCollisionValues();
+        return;
+    }
+
+    Array<ObjectHandle> components(TerrainAllocator());
+    ErrorCode failure = ErrorCode::None;
+    if (auto collected = TerrainComponents(components); !collected) {
+        failure = collected.Error();
+    }
+
+    for (usize index = 0; index < components.Size(); ++index) {
+        if (!info->ComponentKey(components[index]).HasValue()) {
+            continue;
+        }
+
+        // 하나가 실패해도 나머지는 예약한다(처리가 일부 component만 새 값으로 만든다).
+        if (auto requested = subsystem->RequestMerge(terrainGuid, components[index],
+                                                     TerrainMergeKind::Collision);
+            !requested && failure == ErrorCode::None) {
+            failure = requested.Error();
+        }
+    }
+
+    if (failure != ErrorCode::None) {
+        // 일부만 예약됐을 수 있어 기억 값으로는 어긋남을 알 수 없다. 다음 편집·undo는 값과 상관없이
+        // 다시 예약한다.
+        collisionReserveFailed_ = true;
+        Log::Error(terrain::LogTerrain,
+                   "Terrain {Terrain} collision rebuild could not be requested after its collision "
+                   "settings changed: {Error}",
+                   terrainGuid, ErrorCodeName(failure));
+        return;
+    }
+
+    RememberCollisionValues();
 }
 #endif
 
