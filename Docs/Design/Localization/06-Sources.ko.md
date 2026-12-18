@@ -218,7 +218,7 @@ Content/Localized/ko/Textures/Signs/ShopSign
 - d2·d3 담당(엔진 런타임 세션과 맞춤, 2026-12-18): 현지화 세션이 구현한다(AssetRuntime·쿠커는 엔진 런타임 세션 영역이 아니다). 매니페스트 형식은 8 → 9로 한 번만 올리고(8은 렌더 RS9a2a — push 전에 렌더 세션에 알린다), 짝 테이블은 항목 테이블과 섞지 않고 따로 둔다(원본 AssetId·언어 byte 순, 중복은 CorruptData, 판이 없으면 빈 테이블). 형식을 올리면 TestContent·Sandbox 재쿠킹이 필요하므로 push 공지에 적는다(Sparks EI4c5a도 매니페스트를 대조한다).
 - LZ5d2 나눔: LZ5d2a 매니페스트 형식 9(아래 "LZ5d2a 구현 규칙" — AssetRuntime만), LZ5d2b 쿠커가 판을 짝지어 테이블을 채우고 지정 언어 판만 쿠킹(아래 "LZ5d2b 구현 규칙" — 언어 목록은 `CookSettings::cultures`).
 - LZ5d4 연결: TextService 언어가 바뀌면 그 언어를 AssetManager 해석기에 넘긴다(EngineAssets가 기본 텍스트 공급자를 본다 — 아래 "LZ5d4 구현 규칙").
-- LZ5d5 에디터 미리보기(Tryout — LZ5e와 함께): 에디터 원천 매니페스트(`EditorSourceManifest`)도 같은 짝 테이블을 지어 미리보기 언어로 판을 고른다.
+- LZ5d5 에디터(2026-12-19 — UE 확인으로 바꿈): 에디터 Engine(Tryout)은 판으로 바꾸지 않는다. 에디터 안 Tryout은 미리보기 언어로 문구만 바꾸고 에셋은 원본이다. 판을 보려면 별도 프로세스 실행(Standalone)에 미리보기 언어를 언어 인자로 넘긴다(LZ5e). 규칙은 아래 "LZ5d5 구현 규칙"이다.
 
 **LZ5d1 구현 규칙**(2026-12-18 — 판 경로 규칙과 `text-check --assets`)
 
@@ -249,7 +249,7 @@ Content/Localized/ko/Textures/Signs/ShopSign
 
 - **쿠킹할 언어**: `CookSettings::cultures`(Array<String>, `Config/CookSettings.json5` — UE `UProjectPackagingSettings::CulturesToStage` 자리). 처음 문서의 "프로젝트 `Localization.cultures`"가 이 칸이다(쿠킹 규칙 파일이 UE 패키징 설정 자리다). 원소는 `CheckLocalizedAssetCulture`가 `Valid`인 이름(정규화한 번역 언어 태그 — 원문 언어·pseudo·모르는 언어가 아님)이고 중복이 없다. 어기면 `ReadCookSettings`가 `InvalidSetting`(field `CookConfigField::Cultures`, index = 순번, item = 판정 값 `LocalizedCultureFolder` — 중복은 0 `Valid`)으로 거부한다. 비면 판을 쿠킹하지 않는다. 칸은 CookSettings SHA-256에 들어간다(언어를 바꾸면 부분 쿠킹 병합이 `IncompatibleCook`이라 전체 쿠킹 — 짝 테이블이 늘 그 목록의 것이다). LZ5b2c(쿠킹 루트 `.textcat`)도 같은 목록을 쓴다. 명령행 덮어쓰기(UE `-CookCultures=`)는 LZ5b2c와 함께 본다.
 - **쿠킹하는 판 언어 폴더**(UE는 지정 언어마다 상위 언어까지 넓힌다): 판의 언어 폴더 F는 지정 언어 L 하나라도 `SelectCultureFolders(L, {F})`가 F를 고르면 쿠킹 대상이다(실행 중 해석 LZ5d3과 같은 판정 — `ko-KR`을 지정하면 `ko` 폴더도, `ko`만 지정해도 `ko-KR` 폴더를 고른다: `ko`의 확장형이 `ko-Kore-KR`이다. UE `GetPrioritizedCultureNames`는 상위 언어만 더하지만, 쿠킹한 판을 실행 중에 고르지 못하거나 고를 판이 빠지지 않게 실행 중 판정을 따른다).
-- **대상 계산**(`ComputeCookTargets`, 게임 쿠킹만 — 에디터 원천은 LZ5d5): 시작 때 마운트마다 `/<마운트>/Localized` 아래 색인 항목을 본다(NeverCook·EditorOnly·에디터 콘텐츠는 건너뛴다 — 그 규칙이 먼저다). `/Localized` 아래 경로 오류는 언어 목록이 비어도 쿠킹(부분 쿠킹 포함)을 막는다(UE는 쿠킹할 언어 폴더만 훑는다 — Rocks는 잘못 둔 판을 빨리 알린다).
+- **대상 계산**(`ComputeCookTargets`, 게임 쿠킹만 — 에디터 원천은 판을 쓰지 않는다, LZ5d5): 시작 때 마운트마다 `/<마운트>/Localized` 아래 색인 항목을 본다(NeverCook·EditorOnly·에디터 콘텐츠는 건너뛴다 — 그 규칙이 먼저다). `/Localized` 아래 경로 오류는 언어 목록이 비어도 쿠킹(부분 쿠킹 포함)을 막는다(UE는 쿠킹할 언어 폴더만 훑는다 — Rocks는 잘못 둔 판을 빨리 알린다).
   - 경로 오류(`NoCultureFolder`·`Nested`)와 언어 폴더 오류(`Valid`가 아님)는 오류 진단 `InvalidPath`(asset = 그 판, setting 0)와 영어 Log Error 한 줄이고 그 판은 쿠킹하지 않는다.
   - 원본이 경로 규칙(neverCook·`/Engine/Editor/`)으로 빠지는 판은 진단 없이 제외 대상이다(판 경로는 그 규칙에 걸리지 않으므로 원본으로 가린다 — 고아 판이 쿠킹되지 않게). 원본의 EditorOnly 타입은 같은 타입인 판 자신이 이미 걸린다.
   - 같은 id 판(`duplicateId`)은 위 판정을 모두 거친 뒤 짝이 될 차례에 오류 `DuplicateAssetId`(asset = 판, related = 원본)와 Log Error 한 줄이다(조용히 빠지면 원문으로 보인다). 같은 id 판은 제외 집합에 넣지 않는다(id를 함께 쓰는 다른 항목을 가리지 않게 — 그 id로 닿으면 기존 같은 id 진단이 난다).
@@ -287,6 +287,16 @@ Content/Localized/ko/Textures/Signs/ShopSign
 - **때**: `Initialize` 끝(첫 프레임 전 `LoadBlocking`·레벨 로드도 그 언어의 판)과 `OnFrameBegin`의 Pump 앞(World Tick 전 — 그 프레임의 요청부터 새 판). 공급자는 쥐지 않고 부를 때마다 묻는다(설치 범위가 닫히면 무효 — Application과 같다). revision 알림(`OnTextRevisionChanged`)에 등록하지 않는다 — 공급자 수명이 엔진과 따로라 등록 해제 순서를 맞출 수 없고, 프레임 경계가 바꾸는 때로 알맞다(요청 사이).
 - **판정**: 문맥 `Revision()`이 지난번과 같으면 아무것도 하지 않는다. 다르면 `Culture()`가 지금 건 언어와 같은지 본다(같은 언어의 catalog 재게시는 표를 다시 짓지 않는다). 다르면 `CultureTag::Parse` → `AssetManager::SetAssetCulture`. 원문 언어 `en`과 pseudo 문맥도 그대로 넘긴다(표가 원본·en 계열 판을 정한다 — LZ5d3).
 - **실패**: 언어 이름 복사·Parse·`SetAssetCulture` 오류는 Warning 한 번(`Localized asset versions for culture … could not be selected`)과 `EngineAssetsStats::assetCultureFailures` + 1, 앞 언어 그대로다. 같은 문맥 revision에서는 다시 하지 않고, 걸지 못한 언어는 기억해 같은 언어의 재게시(개발 중 catalog 다시 읽기)에서도 다시 하지 않는다 — 다른 언어가 오면 다시 한다(일시적 실패도 그때까지 원본이나 앞 판 — 기본 문구 allocator는 실패하면 Fatal이라 실해는 작다). 성공은 Info 한 번과 `assetCultureChanges` + 1이다 — 처음 건 언어도 든다(원문 공급자의 `en`이면 표는 원본 그대로여도 1).
-- **안 하는 경우**: 공급자 없음(처음부터 없으면 원본 그대로 — 처음 표가 비어 있다. 중간에 없어지면 마지막 언어를 둔다 — 돌아온 문맥이 같으면 그대로, 다르면 다시 맞춘다), 에디터 원천 모드(준비자가 있어 판 짝이 없다 — LZ5d5에서 미리보기 언어와 함께). 에디터 쿠킹 모드(`asset.editor_source` 끔)는 준비자가 없어 Strata가 설치한 UI 언어를 따른다 — Tryout은 Tick 동안만 미리보기 공급자를 건다. 미리보기 언어를 따르게 하는 일은 LZ5d5다.
+- **안 하는 경우**: 공급자 없음(처음부터 없으면 원본 그대로 — 처음 표가 비어 있다. 중간에 없어지면 마지막 언어를 둔다 — 돌아온 문맥이 같으면 그대로, 다르면 다시 맞춘다), 에디터 Engine(`EngineConfig::editor` — Tryout)과 원천 모드(준비자가 있어 판 짝이 없다), 아래 "LZ5d5 구현 규칙".
 - **시험**(EngineAssets `EngineAssetsCultureTests.cpp`): ko 공급자로 시작하면 Initialize가 걸어 원본 요청이 판(Info 한 번), 같은 언어 재게시는 다시 걸지 않음, 고를 수 없는 언어(qaa)는 Warning·실패 한 번(같은 문맥·같은 언어 재게시에서 되풀이 없음)·앞 판 그대로, 공급자가 중간에 없어지면 마지막 언어, pseudo `en-XA`와 `en`은 원본, 공급자 없음은 원본·횟수 0, 원천 모드는 횟수 0(`EngineAssetsEditorSourceTests.cpp`).
 - **원본 id 조회**(Sparks 요청 — LZ5d3c): `AssetManager::SourceAssetOf(AssetId) → Result<AssetId>`는 판 id면 그 원본, 아니면 그대로다(매니페스트 짝 테이블 전체 — 지금 언어와 무관. Initialize가 판 순 색인을 짓는다 — 할당 실패는 Initialize 실패). 스크립트 에셋 값이 원본(논리) id로 같은 값 규칙과 저장 값을 지킨다. 오류: 시작 전 InvalidArgument, WrongThread.
+
+
+**LZ5d5 구현 규칙**(2026-12-19 — 에디터 Engine은 판으로 바꾸지 않는다)
+
+- **UE 확인**(5.8.4 `f45729c0b`): `Linker.cpp` 693행 "The editor must not redirect packages for localization" — `GIsEditor`면 `GetLocalizedPackagePath`를 부르지 않는다. 느슨한 파일 로드(`AsyncLoading2.cpp` 712–715행 `ApplyLooseFileLocalizationPackageNameRedirects` — "when running as -game or using loose cooked files in a runtime process")도 `!GIsEditor`이고 느슨한 파일 로드가 켜졌을 때만 바꾼다. 게임 미리보기(`FTextLocalizationManager::EnableGameLocalizationPreview`)는 문구 자원만 다시 읽고 현재 언어(`FInternationalization`)를 바꾸지 않는다 — 판 cache(`FPackageLocalizationCache`)는 현재 언어를 따르므로 PIE에서 판이 바뀌지 않는다. Standalone 실행(`PlayLevelNewProcess.cpp` 130–136행)은 미리보기 언어를 `-culture=`로 넘겨 그 프로세스가 판을 쓴다. `-game`(GIsEditor 거짓)은 비쿠킹 콘텐츠여도 판으로 바꾼다.
+- **에디터 표시**: `EngineConfig::editor`(Engine — UE `GIsEditor` 자리, 기본 거짓)와 `Engine::IsEditor()`. Rocks Strata Tryout 세션 Engine(`TryoutSession`)이 참으로 둔다. 준비자 서비스 유무로 가르지 않는다 — Sandbox도 `--editor-source`로 서비스를 올리는 게임 호스트(UE `-game`)다.
+- **규칙**: `EngineAssetsSubsystem::SyncAssetCulture`는 에디터 Engine이면 아무것도 하지 않는다(횟수 0, 원본). 원천 모드(준비자가 있음 — Tryout·Sandbox `--editor-source`)도 판 짝 테이블이 없어 걸지 않는다(`SetAssetCulture` Unsupported 그대로). 매니페스트 모드의 게임 호스트(서비스가 있어도 `asset.editor_source` 끔인 Sandbox 포함)는 LZ5d4대로 따른다.
+- **처음 계획과 다른 점**: 에디터 원천 매니페스트의 짝 테이블로 Tryout이 미리보기 언어의 판을 고르는 것(처음 LZ5d5)은 하지 않는다 — UE에 없는 동작이고, 에디터 안 Tryout이 판을 바꾸면 같은 프로세스의 편집 viewport와 상주 에셋이 엇갈린다.
+- **후속**: Sandbox 원천 모드(게임 호스트 — UE `-game` 비쿠킹은 판으로 바꾼다)의 짝 테이블은 준비자가 색인에서 짝을 지어 주는 단계로 남긴다(LZ5d6 — 쓰는 곳이 생기면). Standalone 실행에 미리보기 언어를 언어 인자(`--culture=` — 8.3절 처음 언어 고르기)로 넘기는 것은 LZ5e다(그 프로세스는 게임 호스트라 LZ5d4대로 판을 쓴다).
+- **시험**: `EngineAssets_AssetCultureEditorEngine`(에디터 Engine은 ko 공급자에도 횟수 0·원본 2·Info 없음), `EngineAssets_EditorSourceDisabledOrAbsent`(원문 공급자 — 매니페스트 모드는 서비스가 있어도 Initialize 뒤와 프레임 뒤 횟수 1), 원천 모드 0은 `EngineAssetsEditorSourceTests.cpp` 앞 시험(LZ5d4).
