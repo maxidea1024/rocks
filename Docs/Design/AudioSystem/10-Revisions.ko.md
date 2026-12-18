@@ -1,5 +1,7 @@
 ## 10. 개정 이력
 
+- 개정 173(2026-12-18): 3.58.5절 AU7e3 구현 반영 — `audio.playback`은 요청 값 `paused=`, 실효·수동 수는 `audio.stats` 줄, `AudioComponent::SetPaused`는 `Result<void>`.
+- 개정 172(2026-12-18): 3.58절 AU7e3 재생별 일시정지 설계 — UE `UAudioComponent::SetPaused`·`PauseActiveSound`, `SetPlaybackPaused`·`IsPlaybackPaused`·`PlayOptions::startPaused`·`AudioComponent::SetPaused`, 기록의 원인 둘(`scenePaused`·`manualPaused`)과 실효값, 수동 pause는 UI 재생도 멈춤, 분리 voice는 따르지 않음, 7장 차이 셋.
 - 개정 171(2026-12-18): 3.17.1절 AU3b 결과 — Sparks 세션의 ScriptRuntime EI5f(`ScriptAudio`, 4d1662c00)로 끝남, `StartLoop` null 원인 범위와 `Ignored` 핸들(빈 handle) 정정, `LoopHandle.Pause`는 재생별 일시정지 뒤.
 - 개정 170(2026-12-14): 3.35.8절 `AudioComponent::autoDestroy`(UE `bAutoDestroy` — 재생 끝 콜백으로 파괴)와 `AudioWorldSubsystem::SpawnSoundAttached`(UE `UGameplayStatics::SpawnSoundAttached`), 3.35.4절 콜백 문장. AI 런타임 AI4c2(BT PlaySound)가 쓴다.
 - 개정 169(2026-12-09): 3.57.47절 f10f 리뷰 반영 — 07장 WaveTable 블록 값 노드 행에 Bank Evaluate 캐시 결함 둘(bank 바뀜·음수 Index)·Input NaN, sampler 행에 끝 판정이 출력을 지우지 않는 결함. 초과 계수 시험은 entry 0.25·0.75로 floor 값을 가르고 재생당 경고 한 번을 로그 sink로 센다.

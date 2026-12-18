@@ -260,6 +260,9 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
         case ControlCommandType::SetParameter:
             ApplySetParameter(command, now);
             break;
+        case ControlCommandType::SetPlaybackPaused:
+            ApplySetPlaybackPaused(command, batch, now);
+            break;
         case ControlCommandType::RemoveScene:
             ApplyRemoveScene(command, batch);
             break;
@@ -777,6 +780,10 @@ AudioControlStats AudioDeviceContext::StatsWithoutStreams() const noexcept {
             ++stats.pausedPlaybacks;
         }
 
+        if (record.state != RecordState::Inactive && record.manualPaused) {
+            ++stats.manualPausedPlaybacks;
+        }
+
         // 리버브 send를 실은 재생(3.48.3절)이다.
         if (record.state == RecordState::Submitted && record.reverbSend) {
             ++stats.reverbSends;
@@ -887,8 +894,10 @@ void AudioDeviceContext::ApplyPlay(ControlCommand& command, ControlBatch& batch)
     record.isUiSound = command.isUiSound || record.categoryValues.isUiSound;
     record.reverb = command.reverb;
     record.reverbSend = false;
-    // 일시정지된 scene의 UI 아닌 재생은 시계가 멈춘 채 연다(3.44.2절).
-    record.paused = scenes_[command.scene].paused && !record.isUiSound;
+    // 일시정지된 scene의 UI 아닌 재생과 startPaused 재생은 시계가 멈춘 채 연다(3.44.2·3.58.2절).
+    record.scenePaused = scenes_[command.scene].paused && !record.isUiSound;
+    record.manualPaused = command.paused;
+    record.paused = record.scenePaused || record.manualPaused;
     record.pauseStartMixFrame = now;
     record.voicePaused = false;
     record.cursorUnread = 0;

@@ -476,7 +476,11 @@ private:
         // 시계 항목(사용자·resume·차폐 ramp, focus·차폐 검사 frame, 재생 시간, voice 없는 커서)은
         // pauseStartMixFrame에서 멈추고, 풀 때 멈춘 길이만큼 민다(그래서 필드는 모두 mix frame
         // 도메인이다).
+        // paused는 실효값 scenePaused || manualPaused다(3.58.2절). scenePaused는 scene 전환 때만
+        // 정하고(UI 아님), manualPaused는 SetPlaybackPaused·startPaused가 정한다(UI도 멈춤).
         bool paused = false;
+        bool scenePaused = false;
+        bool manualPaused = false;
         uint64 pauseStartMixFrame = 0;
         // 지금 voice에 paused를 낸 적이 있다(커서가 믹서의 읽지 않은 누적을 본다)와 커서가
         // 마지막으로 반영한 그 누적이다(3.44.6절).
@@ -797,6 +801,12 @@ private:
     void ApplySnapshots(const ControlBatch& batch) noexcept;
     // 장면 일시정지(AudioPause.cpp — 3.44절): scene 전환을 재생·분리 voice에 반영한다.
     void UpdatePause(ControlBatch& batch, uint64 now) noexcept;
+    // 재생별 일시정지 명령(3.58.2절)이다.
+    void ApplySetPlaybackPaused(const ControlCommand& command, ControlBatch& batch,
+                                uint64 now) noexcept;
+    // 원인 둘을 바꾸고 실효값이 바뀌면 PauseRecord·ResumeRecord를 부른다.
+    void SetRecordPause(uint32 slot, bool scenePaused, bool manualPaused, ControlBatch& batch,
+                        uint64 now) noexcept;
     void PauseRecord(uint32 slot, ControlBatch& batch, uint64 now) noexcept;
     static void ResumeRecord(Record& record, uint64 now) noexcept;
     // record 시계의 지금이다(일시정지 중이면 걸린 frame).

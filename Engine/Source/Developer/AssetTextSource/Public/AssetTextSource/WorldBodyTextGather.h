@@ -1,10 +1,12 @@
 #pragma once
 
 #include <Base/Guid.h>
+#include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <LocalizationTools/AssetTextGather.h>
+#include <Object/InstancedStruct.h>
 #include <WorldBody/WorldBody.h>
 
 // 레벨·Prefab 본문(WorldBody)에 저장된 에셋 문구를 모은다(Docs/Design/Localization 7.3절 "LZ5c3d2b
@@ -57,6 +59,11 @@ struct WorldBodyTextInput {
     // 클래스 객체는 모르는 형 — 그 본문은 실패다). Prefab이면 null이어야 한다(아니면
     // InvalidArgument).
     const LevelScriptRegistryBinder* binder = nullptr;
+    // 레벨만: 주면 모으기 뒤 Level(노드 0)의 배치 기록(`Level::Placements()` — PrefabPlacement
+    // 등)을 이 배열을 비운 뒤 같은 차례로 깊은 복사한다(배열의 allocator로 — 임시 Registry가 닫힌
+    // 뒤에도 산다). 공급이 배치의 override 집합을 모을 때 본문을 다시 풀지 않으려고 쓴다. null이면
+    // 손대지 않는다. Prefab이면 null이어야 한다(아니면 InvalidArgument).
+    Array<InstancedStruct<>>* levelPlacements = nullptr;
     // 모은 문구의 asset·file이다(AssetTextGatherInput과 같음 — 비면 InvalidArgument).
     StringView asset;
     StringView file;
@@ -77,15 +84,18 @@ struct WorldBodyTextInput {
 // 스레드: 부르는 스레드가 임시 Registry의 소유 스레드다(접근 scope를 스스로 연다). 다른 Registry의
 // 접근 scope 안에서 불러도 된다.
 //
-// 오류: types null·asset·file 빔·종류와 맞지 않는 prefabNodes·binder InvalidArgument, Prefab 노드
-// 수 다름·본문 byte 없이 다른 칸만 있음 CorruptData, 레벨 본문의 노드 0이 Level이 아니거나 그 밖의
-// Outer 없는 노드가 Actor가 아님 InvalidArgument, 노드 표 읽기(ReadGraphNodeTable — 손상
-// CorruptData·형식 판 Unsupported·한도 CapacityExceeded 등)·binder·본문 풀기(표의 미등록 형
-// NotFound, BeginWorldBody·ValidateWorldBody·CommitWorldBody)·모으기·Registry 닫기의 오류는 그
-// 오류. 실패하면 out의 뒤쪽 내용은 정하지 않는다(부르는 쪽은 그 에셋을 실패로 보고 결과를 버린다).
+// 오류: types null·asset·file 빔·종류와 맞지 않는 prefabNodes·binder·levelPlacements
+// InvalidArgument, 배치 복제(TryClone — lease 복제 ShuttingDown·Overflow, 복사할 수 없는 struct
+// Unsupported, 할당 실패)의 오류, Prefab 노드 수 다름·본문 byte 없이 다른 칸만 있음 CorruptData,
+// 레벨 본문의 노드 0이 Level이 아니거나 그 밖의 Outer 없는 노드가 Actor가 아님 InvalidArgument,
+// 노드 표 읽기(ReadGraphNodeTable — 손상 CorruptData·형식 판 Unsupported·한도 CapacityExceeded
+// 등)·binder·본문 풀기(표의 미등록 형 NotFound, BeginWorldBody·ValidateWorldBody·
+// CommitWorldBody)·모으기·Registry 닫기의 오류는 그 오류. 실패하면 out의 뒤쪽 내용은 정하지
+// 않는다(부르는 쪽은 그 에셋을 실패로 보고 결과를 버린다).
 //
 // 수명: 결과 문자열은 문구 allocator(TextAllocator)가 가진다. 임시 Registry와 객체(모듈 allocator
-// 위)는 돌아오기 전에 모두 사라진다.
+// 위)는 돌아오기 전에 모두 사라진다. levelPlacements의 원소는 input.types의 TypeLease를 쥐므로
+// 부르는 쪽이 types를 닫기 전에 비운다. 실패하면 levelPlacements의 내용은 정하지 않는다.
 ROCKS_ASSETTEXTSOURCE_API Result<void> GatherWorldBodyTexts(const WorldBodyTextInput& input,
                                                             AssetTextGatherResult& out) noexcept;
 
