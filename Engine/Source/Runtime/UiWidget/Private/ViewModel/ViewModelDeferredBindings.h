@@ -13,7 +13,8 @@ namespace rocks::ui {
 // 통지를 부를 수 있다). 키는 결합 번호 * 2 + 방향(1이 역방향)이다.
 struct ViewModelDeferredBindings {
     explicit ViewModelDeferredBindings(Allocator& allocator) noexcept
-        : forward(allocator), reverse(allocator), pending(allocator), executed(allocator) {
+        : forward(allocator), reverse(allocator), pending(allocator), executed(allocator),
+          emptyWarned(allocator) {
     }
 
     // 결합마다 방향별 실행이다(그 방향이 없으면 null). ConnectBindings가 새로 만든다 — 실행 중인
@@ -36,11 +37,18 @@ struct ViewModelDeferredBindings {
     bool frameQueued = false;
     // 대기 목록을 도는 중이다(그 사이 든 키는 도는 쪽이 줍는다 — 대기열에 따로 넣지 않는다).
     bool flushing = false;
+    // 결합마다 빈 소스·빈 경로 끝 Warning을 냈는지다(53.5.4절 11항 — 결합마다 한 번, 한 곳).
+    // WidgetViewModels·경로 감시자·변환 실행이 함께 본다. Reset(Destruct)과 그 결합 소스 교체가
+    // 지운다.
+    Array<bool> emptyWarned;
     // 활성 Tick 결합이 있는지다.
     bool hasTick = false;
     ObjectRegistry* objects = nullptr;
     // 이 상태를 가진 WidgetViewModels handle이다.
     ObjectHandle self{};
+    // 자기 약한 참조다 — 대기열 항목이 WidgetViewModels를 빌리지 못했을 때 대기 표시를 내린다
+    // (53.5.4절 7항).
+    WeakPtr<ViewModelDeferredBindings> weakSelf;
 
     // key를 대기 목록에 넣고(이미 있으면 그대로) 처리를 건다.
     void Queue(usize key) noexcept;
@@ -53,6 +61,11 @@ struct ViewModelDeferredBindings {
     void Rebind(const SharedPtr<UiHostServices>& host) noexcept;
     // 대기 목록·세대·호스트를 비운다(Destruct — UE RemoveDelayedBindings).
     void Reset() noexcept;
+    // binding의 빈 소스·빈 끝을 이번에 처음 만났으면 표시하고 참이다(이미 알렸거나 범위 밖이면
+    // 거짓 — 표시 칸이 모자라면 늘린다).
+    bool FirstEmpty(usize binding) noexcept;
+    // binding의 표시를 지운다(소스가 바뀌어 다시 알릴 수 있다).
+    void ClearEmpty(usize binding) noexcept;
     // 구독 delegate다. 즉시 결합은 통지 값을 guard로 바로 쓰고, 지연 결합은 key를 state 대기
     // 목록에 넣는다(값은 실행 때 다시 읽는다 — 53.5.2절 8항).
     static WidgetFieldBindings::Setter

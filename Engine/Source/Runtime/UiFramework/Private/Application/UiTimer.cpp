@@ -1,5 +1,6 @@
 #include <UiFramework/Application/UiTimer.h>
 #include <UiFramework/Application/Application.h>
+#include <UiCore/UiHostServices.h>
 
 namespace rocks::ui {
 
@@ -59,6 +60,11 @@ Result<void> Application::RescheduleTimer(UiTimer& timer, double interval) noexc
     timer.interval_ = interval;
     timer.due_ = TimerTime() + interval;
     return Result<void>::Success();
+}
+
+bool Application::HasPendingHostActions() const noexcept {
+    return host_ &&
+           (host_->PendingFrameActionCount() != 0 || host_->PendingLayoutActionCount() != 0);
 }
 
 double Application::SecondsUntilNextTimer() const noexcept {

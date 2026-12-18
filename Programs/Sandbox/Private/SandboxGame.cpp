@@ -1,7 +1,7 @@
 #include "SandboxGame.h"
 #include "MaterialShowcase.h"
 #include "MaterialShowcaseTourCamera.h"
-#include "SandboxMenuScreens.h"
+#include "SandboxPadSettings.h"
 #include "SandboxSounds.h"
 #include "SandboxSpawn.h"
 

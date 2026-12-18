@@ -3,6 +3,7 @@
 #include <Graphics/DeviceTypes.h>
 #include <Graphics/ResourceAccess.h>
 #include <Platform/Atomics.h>
+#include <Platform/Memory.h>
 
 namespace rocks::graphics {
 
@@ -347,6 +348,63 @@ uint64 TextureDataBytes(const TextureDesc& desc) noexcept {
     }
 
     return total;
+}
+
+Result<TextureRegionLayout> CheckTextureRegion(const TextureDesc& desc, uint32 mipLevel,
+                                               const TextureRegion2D& region, uint64 sourceRowPitch,
+                                               uint64 pixelBytes) noexcept {
+    const PixelFormatInfo& info = GetPixelFormatInfo(desc.format);
+    // 색·블록 압축 형식만이다(깊이 형식은 깊이 타깃이고 비디오는 다중 plane이다).
+    const bool colorLike =
+        info.kind == PixelFormatKind::Color || info.kind == PixelFormatKind::Compressed;
+    const bool single = desc.dimension == TextureDimension::Texture2D && desc.arraySize == 1 &&
+                        desc.depth == 1 && desc.sampleCount == 1 && colorLike &&
+                        info.planeCount == 1 && info.blockBytes != 0 && info.blockWidth != 0 &&
+                        info.blockHeight != 0;
+    if (!single || mipLevel >= desc.mipLevels || region.width == 0 || region.height == 0) {
+        return Result<TextureRegionLayout>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const uint32 mipWidth = MipExtent(desc.width, mipLevel);
+    const uint32 mipHeight = MipExtent(desc.height, mipLevel);
+    if (region.x >= mipWidth || region.width > mipWidth - region.x || region.y >= mipHeight ||
+        region.height > mipHeight - region.y) {
+        return Result<TextureRegionLayout>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const uint32 blockWidth = info.blockWidth;
+    const uint32 blockHeight = info.blockHeight;
+    const bool widthFits = region.width % blockWidth == 0 || region.x + region.width == mipWidth;
+    const bool heightFits =
+        region.height % blockHeight == 0 || region.y + region.height == mipHeight;
+    if (region.x % blockWidth != 0 || region.y % blockHeight != 0 || !widthFits || !heightFits) {
+        return Result<TextureRegionLayout>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    TextureRegionLayout layout;
+    layout.blockX = region.x / blockWidth;
+    layout.blockY = region.y / blockHeight;
+    layout.blockColumns = (region.width + blockWidth - 1) / blockWidth;
+    layout.blockRows = (region.height + blockHeight - 1) / blockHeight;
+    layout.blockBytes = info.blockBytes;
+    layout.rowBytes = uint64{layout.blockColumns} * info.blockBytes;
+    uint64 needed = 0;
+    if (sourceRowPitch < layout.rowBytes ||
+        !TryMultiply(sourceRowPitch, uint64{layout.blockRows - 1}, needed) ||
+        !TryAdd(needed, layout.rowBytes, needed) || pixelBytes < needed) {
+        return Result<TextureRegionLayout>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Result<TextureRegionLayout>::Success(layout);
+}
+
+void CopyTextureRegionRows(const TextureRegionLayout& layout, const uint8* source,
+                           uint64 sourceRowPitch, uint8* destination,
+                           uint64 destinationRowPitch) noexcept {
+    for (uint32 row = 0; row < layout.blockRows; ++row) {
+        platform::MemoryCopy(destination + row * destinationRowPitch, source + row * sourceRowPitch,
+                             static_cast<usize>(layout.rowBytes));
+    }
 }
 
 bool IsValidSampleCount(uint32 sampleCount) noexcept {

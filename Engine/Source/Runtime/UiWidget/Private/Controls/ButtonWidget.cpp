@@ -99,6 +99,10 @@ Result<void> ButtonWidget::SetPadding(Vec4 padding) noexcept {
     return Result<void>::Success();
 }
 
+Vec4 ButtonWidget::Padding() const noexcept {
+    return padding_;
+}
+
 void ButtonWidget::ApplyProperties(Element& element, PropertyApplyReport& report) noexcept {
     auto& button = StaticElementCast<Button>(element);
     button.SetColor(backgroundColor_);

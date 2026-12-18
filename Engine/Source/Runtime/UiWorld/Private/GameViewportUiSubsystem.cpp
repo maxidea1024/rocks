@@ -1,7 +1,13 @@
 #include <UiWorld/GameViewportUiSubsystem.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Time/GameClock.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
+#include <Gameplay/GameInstance.h>
+#include <UiCore/UiClock.h>
+#include <UiCore/UiClockSource.h>
+#include <World/World.h>
 
 #include <UiWidget/Core/UserWidget.generated.h>
 #include <UiWidget/Core/Widget.generated.h>
@@ -33,6 +39,50 @@ private:
     bool previous_;
 };
 
+// UI 애니메이션의 Game·GameUndilated 시계 소스다(53.6.1절 4항). Subsystem이 정한 GameInstance의
+// CurrentWorld 시계를 읽어 지난번 읽은 뒤 늘어난 만큼 누적한다. 같은 프레임에 여러 재생이 읽어도
+// 둘째부터는 늘어난 것이 없어 값이 같다. World가 없으면 게임 시간이 흐르지 않으므로 누적값에
+// 머문다. World가 바뀐 첫 읽기는 새 시계를 기준점으로 잡고 늘리지 않는다(새 World는 0부터다).
+class GameViewportClockSource final : public ui::UiClockSource {
+public:
+    GameViewportClockSource(const GameViewportUiSubsystem& owner, bool undilated) noexcept
+        : owner_(owner), undilated_(undilated) {
+    }
+
+    double Seconds() const noexcept override {
+        const GameInstance* instance = owner_.ClockInstance();
+        const World* world = instance != nullptr ? instance->CurrentWorld() : nullptr;
+        if (world == nullptr) {
+            world_ = nullptr;
+            return accumulated_;
+        }
+
+        const GameClock& clock = world->Clock();
+        const double raw = undilated_ ? clock.UnscaledTimeSeconds() : clock.GameTimeSeconds();
+        if (world != world_) {
+            world_ = world;
+            raw_ = raw;
+            return accumulated_;
+        }
+
+        const double delta = raw - raw_;
+        raw_ = raw;
+        // GameUndilated는 pause 중 흐른 unscaled 시간을 버린다(읽는 순간의 pause 상태로 가른다).
+        if (delta > 0.0 && (!undilated_ || !clock.IsPaused())) {
+            accumulated_ += delta;
+        }
+
+        return accumulated_;
+    }
+
+private:
+    const GameViewportUiSubsystem& owner_;
+    bool undilated_;
+    mutable const World* world_ = nullptr;
+    mutable double raw_ = 0.0;
+    mutable double accumulated_ = 0.0;
+};
+
 } // namespace
 
 // 테이블 묶음이다. Subsystem은 기본 생성자로 만들어지므로 Initialize가 엔진 allocator로 만든다.
@@ -56,6 +106,9 @@ struct GameViewportUiSubsystem::State {
     Array<ObjectHandle> players;
     MulticastDelegate<void(ObjectHandle)> playerAdded;
     MulticastDelegate<void(ObjectHandle)> playerRemoved;
+    // 붙은 창 Application에 거는 Game·GameUndilated 시계 소스다(SyncClockSources).
+    SharedPtr<ui::UiClockSource> gameClock;
+    SharedPtr<ui::UiClockSource> undilatedClock;
 };
 
 GameViewportUiSubsystem::GameViewportUiSubsystem() noexcept = default;
@@ -68,6 +121,19 @@ Result<void> GameViewportUiSubsystem::Initialize(Engine& engine) noexcept {
         return Result<void>::Failure(state.Error());
     }
 
+    Allocator& allocator = engine.GetAllocator();
+    auto gameClock = SharedPtr<GameViewportClockSource>::TryMake(allocator, *this, false);
+    if (!gameClock) {
+        return Result<void>::Failure(gameClock.Error());
+    }
+
+    auto undilatedClock = SharedPtr<GameViewportClockSource>::TryMake(allocator, *this, true);
+    if (!undilatedClock) {
+        return Result<void>::Failure(undilatedClock.Error());
+    }
+
+    state.Value()->gameClock = Move(gameClock.Value());
+    state.Value()->undilatedClock = Move(undilatedClock.Value());
     engine_ = &engine;
     state_ = Move(state.Value());
     return Result<void>::Success();
@@ -118,6 +184,7 @@ Result<void> GameViewportUiSubsystem::Attach(GameViewportUi& viewport) noexcept 
     viewport_ = &viewport;
     viewport.attachedTo_ = this;
     ++attachGeneration_;
+    SyncClockSources();
     return Result<void>::Success();
 }
 
@@ -138,6 +205,10 @@ void GameViewportUiSubsystem::Detach() noexcept {
         }
     }
 
+    // 창 Application이 이 Subsystem보다 오래 살 수 있으므로 소스를 떼고 놓는다.
+    (void)viewport_->App().SetClockSource(ui::UiClock::Game, {});
+    (void)viewport_->App().SetClockSource(ui::UiClock::GameUndilated, {});
+
     viewport_->attachedTo_ = nullptr;
     viewport_ = nullptr;
     ++attachGeneration_;
@@ -157,6 +228,36 @@ void GameViewportUiSubsystem::SetViewModelCollection(ObjectHandle collection) no
 
 ObjectHandle GameViewportUiSubsystem::ViewModelCollection() const noexcept {
     return viewModelCollection_;
+}
+
+void GameViewportUiSubsystem::SetClockInstance(GameInstance* instance) noexcept {
+    clockInstance_ = instance;
+    SyncClockSources();
+}
+
+GameInstance* GameViewportUiSubsystem::ClockInstance() const noexcept {
+    return clockInstance_;
+}
+
+void GameViewportUiSubsystem::SyncClockSources() noexcept {
+    if (viewport_ == nullptr || !state_) {
+        return;
+    }
+
+    const bool active = clockInstance_ != nullptr;
+    auto apply = [this, active](ui::UiClock clock,
+                                const SharedPtr<ui::UiClockSource>& source) noexcept {
+        auto set = viewport_->App().SetClockSource(clock, active ? source
+                                                                 : SharedPtr<ui::UiClockSource>{});
+        if (!set) {
+            Log::Warning(
+                LogGameViewportSubsystem,
+                "Could not set a game UI clock source on the viewport application: {Error}",
+                ErrorCodeName(set.Error()));
+        }
+    };
+    apply(ui::UiClock::Game, state_->gameClock);
+    apply(ui::UiClock::GameUndilated, state_->undilatedClock);
 }
 
 AssetManager* GameViewportUiSubsystem::InputAssets() const noexcept {

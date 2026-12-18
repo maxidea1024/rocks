@@ -793,6 +793,59 @@ TEST(RenderLane_ReadbackNoticeArrivesOnlyAfterGpuCompletion) {
     CHECK(lane.Shutdown());
 }
 
+// 사각형 갱신(6.2절 개정 85)은 lane FIFO에서 전체 갱신 뒤에 장치 UpdateTextureRegion이 되고 사각형·
+// 행 간격·mip·byte 수를 그대로 넘긴다. Ready 전 handle(생성 작업 전)의 갱신은 버린다.
+TEST(RenderLane_TextureRegionUpdateReachesDeviceInOrder) {
+    SystemAllocator allocator;
+    RecordingDevice device(allocator);
+    TestProcessor processor;
+    RenderLane lane(allocator, device);
+    REQUIRE(lane.Start(MakeConfig(RenderLaneMode::Thread, processor)));
+    auto texture = lane.ReserveHandle(RenderResourceKind::Texture);
+    REQUIRE(texture);
+    constexpr uint32 RegionPitch = 12;
+    constexpr uint32 RegionRows = 2;
+    const uint8 pixels[RegionPitch * RegionRows] = {};
+    auto early = RenderBlob::TryCopy(allocator, Span<const uint8>(pixels, sizeof(pixels)));
+    REQUIRE(early);
+    const graphics::TextureRegion2D region{1, 2, 3, RegionRows};
+    REQUIRE(lane.UpdateTextureRegion(texture.Value(), 0, region, RegionPitch, Move(early.Value())));
+    auto blob = RenderBlob::TryCopy(allocator, Span<const uint8>(pixels, sizeof(pixels)));
+    REQUIRE(blob);
+    REQUIRE(lane.PostResource(TextureUpload{texture.Value(), 2, Move(blob.Value())},
+                              &CreateTextureOnLane));
+    auto whole = RenderBlob::TryCopy(allocator, Span<const uint8>(pixels, sizeof(pixels)));
+    REQUIRE(whole);
+    REQUIRE(lane.UpdateTexture(texture.Value(), 0, Move(whole.Value())));
+    auto rect = RenderBlob::TryCopy(allocator, Span<const uint8>(pixels, sizeof(pixels)));
+    REQUIRE(rect);
+    REQUIRE(lane.UpdateTextureRegion(texture.Value(), 1, region, RegionPitch, Move(rect.Value())));
+    REQUIRE(lane.Drain(RenderDrainReason::Test));
+
+    int64 wholeAt = -1;
+    int64 regionAt = -1;
+    uint32 regionCalls = 0;
+    const Span<const RecordingDevice::Call> calls = device.Calls();
+    for (usize index = 0; index < calls.Size(); ++index) {
+        if (calls[index].op == RecordingDevice::Op::UpdateTexture) {
+            wholeAt = static_cast<int64>(index);
+        }
+
+        if (calls[index].op == RecordingDevice::Op::UpdateTextureRegion) {
+            regionAt = static_cast<int64>(index);
+            ++regionCalls;
+            CHECK(calls[index].value == ((uint64{1} << 32) | sizeof(pixels)));
+        }
+    }
+
+    CHECK(regionCalls == 1);
+    CHECK(wholeAt >= 0 && regionAt > wholeAt);
+    CHECK(device.LastTextureRegion() == region);
+    CHECK(device.LastTextureRegionPitch() == RegionPitch);
+    REQUIRE(lane.Retire(texture.Value()));
+    CHECK(lane.Shutdown());
+}
+
 namespace {
 
 // notices에서 kind 통지를 모은다.

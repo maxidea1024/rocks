@@ -150,6 +150,14 @@ ViewModelCompileResult AppendViewModelDefinitions(const WidgetExtensionCompileCo
                                         ErrorCode::Unsupported, definition.id);
         }
 
+        // CreateInstance는 선택이 아니다 — 만들지 못하면 결합이 null Warning을 낸다(UE 컴파일러
+        // ensure(bIsOptional == false), 53.5.4절 5항).
+        if (definition.creation == ViewModelCreation::CreateInstance && definition.optional) {
+            return ViewModelCompileFail(context.diagnostic,
+                                        WidgetCompileDiagnosticCode::ViewModelDefinitionInvalid,
+                                        ErrorCode::InvalidArgument, definition.id);
+        }
+
         // 이름은 CreateInstance 객체 이름으로도 쓴다(이름 구성 요소 규칙).
         if (auto valid = ValidateNameComponent(definition.name.View(), context.allocator); !valid) {
             return ViewModelCompileFail(context.diagnostic,
@@ -180,6 +188,8 @@ ViewModelCompileResult AppendViewModelDefinitions(const WidgetExtensionCompileCo
         const bool context = definition.creation == ViewModelCreation::Context;
         compiled.optional = definition.optional || manual || context;
         compiled.settable = (definition.settable || manual) && !context;
+        compiled.followCollection = definition.creation == ViewModelCreation::GlobalCollection &&
+                                    definition.followCollection;
         compiled.resolver = definition.creation == ViewModelCreation::Resolver
                                 ? definition.resolver.Id()
                                 : TypeId{};
@@ -564,6 +574,7 @@ Result<void> ViewModelAssetData::AddDefinition(const ViewModelDefinition& defini
     copy.creation = definition.creation;
     copy.optional = definition.optional;
     copy.settable = definition.settable;
+    copy.followCollection = definition.followCollection;
     copy.resolver = definition.resolver;
     Result<void> copied = copy.collectionName.TryAssign(definition.collectionName.View());
     if (copied) {
