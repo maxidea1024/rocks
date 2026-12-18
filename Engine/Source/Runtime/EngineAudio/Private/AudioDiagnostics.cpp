@@ -381,6 +381,8 @@ Result<void> AudioEngineSubsystem::DescribeStats(StringBuilderBase& out) const n
         stats.activeVoices, stats.effectiveVoiceLimit, stats.stoppingVoices,
         stats.voicelessPlaybacks, stats.virtualPlaybacks, stats.releasingVoices,
         stats.registeredClips);
+    (void)out.TryAppendFormat("audio paused playbacks={} manual={}\n", stats.pausedPlaybacks,
+                              stats.manualPausedPlaybacks);
     (void)out.TryAppendFormat(
         "audio streams={} wideStreams={} buses={} effects={} draining={} reverbSends={} "
         "reverbWet={} zone={}\n",
@@ -472,9 +474,11 @@ Result<void> AudioEngineSubsystem::DescribePlayback(uint32 slot,
     }
 
     const GamePlayback& playback = playbacks_[slot];
-    (void)out.TryAppendFormat("playback {}:{} status={} scene={}:{} asset={} revision={}\n", slot,
-                              playback.generation, StatusName(playback.status), playback.scene,
-                              playback.sceneEpoch, playback.asset, playback.revision);
+    // paused는 재생별 일시정지 요청 값이다(scene 일시정지는 audio.stats의 paused 수 — 3.58.2절).
+    (void)out.TryAppendFormat(
+        "playback {}:{} status={} scene={}:{} asset={} revision={} paused={}\n", slot,
+        playback.generation, StatusName(playback.status), playback.scene, playback.sceneEpoch,
+        playback.asset, playback.revision, playback.paused ? 1 : 0);
     if (!playback.hasEvent) {
         return out.TryAppend("last event none\n");
     }

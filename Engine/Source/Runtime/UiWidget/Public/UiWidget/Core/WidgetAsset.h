@@ -4,6 +4,7 @@
 #include <UiWidget/Binding/WidgetBinding.h>
 #include <UiWidget/Core/WidgetCompileDiagnostic.h>
 #include <UiWidget/Core/WidgetTemplate.h>
+#include <UiWidget/Extensions/WidgetAssetExtension.h>
 
 namespace rocks::ui {
 
@@ -39,14 +40,26 @@ public:
     void SetController(ClassRef<UserWidget> controller) noexcept;
     Result<void> AddBinding(WidgetBinding binding) noexcept;
     // 한 이벤트에 연결한 여러 메서드는 등록 순서대로 호출한다.
-    // 모델 타입을 생략하면 현재 화면 컨트롤러가 원천이다.
-    void SetViewModelType(TypeId model) noexcept;
-    Result<void> AddPropertyBinding(WidgetPropertyBinding binding) noexcept;
     Result<void> AddEventBinding(WidgetEventBinding binding) noexcept;
+    // 확장 자료를 에셋의 하위 객체로 만든다(Docs/Design/UiToolkit/53-Ut6Completion/
+    // 53.05-Uh1Design.ko.md 53.5.1절 1항 — UE UWidgetBlueprint::AddExtension). 클래스마다 하나다.
+    // 오류: type이 WidgetAssetExtension 파생이 아님 TypeMismatch, 같은 클래스 확장이 이미 있음
+    // AlreadyExists(FindExtension으로 꺼낸다), 생성 오류는 그대로다.
+    //
+    // 사용 예:
+    //   auto data = asset->CreateExtension(objects, GeneratedType<ViewModelAssetData>::Id());
+    //   auto models = objects.ResolveForWrite<ViewModelAssetData>(access, data.Value().Handle());
+    Result<RootRef<WidgetAssetExtension>> CreateExtension(ObjectRegistry& objects,
+                                                          TypeId type) noexcept;
+    // 클래스가 정확히 type인 확장이다(없으면 빈 handle).
+    ObjectHandle FindExtension(ObjectRegistry& objects, TypeId type) const noexcept;
+    Span<const ObjectHandle> Extensions() const noexcept;
     // 파생 에셋 오류(51.8절 UG4a 3항): 순환 부모·주인 위 트리 InvalidArgument, 사슬 깊이
     // CapacityExceeded, 없는 slot NotFound, 두 번 채움·원래 내용 있는 slot·안정 ID·이름 충돌
-    // AlreadyExists, 컨트롤러가 사슬 컨트롤러의 파생이 아님 TypeMismatch.
-    // diagnostic이 있으면 실패 때 원인 코드와 대상을 쓴다(51.9절 RUI 표 — 성공이면 그대로 둔다).
+    // AlreadyExists, 컨트롤러가 사슬 컨트롤러의 파생이 아님 TypeMismatch. 확장 자료는 클래스마다
+    // 사슬 위에서 아래 순서로 모아 그 클래스의 WidgetAssetExtension::Compile을 한 번 부른다.
+    // diagnostic이 있으면 실패 때 원인 코드와 대상을 쓴다(51.9절 RUI 테이블 — 성공이면 그대로
+    // 둔다).
     Result<WidgetTemplate> Compile(ObjectRegistry& source, Allocator& allocator,
                                    const WidgetEventCatalog* events = nullptr,
                                    WidgetCompileDiagnostic* diagnostic = nullptr) const noexcept;
@@ -66,9 +79,8 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "animations") ObjectRefArray<WidgetAnimation> animations_;
     ROCKS_PROPERTY(Name = "controller") ClassRef<UserWidget> controller_;
     ROCKS_PROPERTY(Name = "bindings") Array<WidgetBinding> bindings_;
-    ROCKS_PROPERTY(Name = "viewModelType") Guid viewModelType_ {};
-    ROCKS_PROPERTY(Name = "propertyBindings") Array<WidgetPropertyBinding> propertyBindings_;
     ROCKS_PROPERTY(Name = "eventBindings") Array<WidgetEventBinding> eventBindings_;
+    ROCKS_PROPERTY(ReadOnly, Name = "extensions") ObjectRefArray<WidgetAssetExtension> extensions_;
 };
 
 } // namespace rocks::ui

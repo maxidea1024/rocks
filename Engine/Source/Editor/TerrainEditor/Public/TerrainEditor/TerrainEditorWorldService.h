@@ -13,6 +13,7 @@
 #include <Core/Text/StringView.h>
 #include <EditorBackend/WorldEditing/EditorWorldServiceToken.h>
 #include <Object/AssetId.h>
+#include <TerrainEditor/TerrainEditorCollisionSource.h>
 #include <TerrainEditor/TerrainEditorPaintLayers.h>
 
 namespace rocks {
@@ -30,7 +31,8 @@ class TransactionHistory;
 // 처리기(TerrainEditorMerge)를 만들어 달고(달자마자 재저장 목록을 dirty로 둔다 — TN2d5), 셸
 // 프레임마다 그 Tick을, 에셋 패키지 변경 알림마다 layer info 변경 예약을, 레벨 저장 직전마다 저장
 // 전 처리(ProcessBeforeSave — TN2d5)를 부르며, World를 놓기 전에 뗀다. 칠 layer
-// 원천(TerrainEditorPaintLayers)은 등록할 같은 서비스 목록으로 만든다.
+// 소스(TerrainEditorPaintLayers)와 충돌 값 소스(TerrainEditorCollisionSource — 4.6절 5 TN3c1)는
+// 등록할 같은 서비스 목록으로 만든다.
 //
 // 모듈(TerrainEditorModule)은 이것 하나를 쥐고 셸의 목록에 등록만 한다 — 시험은 셸 없이 목록에
 // 직접 등록한다.
@@ -47,7 +49,7 @@ class TransactionHistory;
 //   service_.Reset();
 //
 // 수명: 서비스 목록을 빌린다. 등록 토큰을 이 객체보다 먼저 놓는다(놓으면 열린 World의 ended가 불려
-// 처리기 표가 빈다) — 소멸 때 처리기가 남았으면 Fatal이다. 게임 스레드 전용이다.
+// 처리기 테이블이 빈다) — 소멸 때 처리기가 남았으면 Fatal이다. 게임 스레드 전용이다.
 class ROCKS_TERRAINEDITOR_API TerrainEditorWorldService final {
 public:
     // 서비스 목록에 등록하는 이름이다(로그용).
@@ -74,9 +76,14 @@ public:
         return entries_.Size();
     }
 
-    // 칠 layer 원천이다(처리기가 빌린다).
+    // 칠 layer 소스다(처리기가 빌린다).
     TerrainEditorPaintLayers& PaintLayers() noexcept {
         return paintLayers_;
+    }
+
+    // 충돌 값 소스다(처리기가 빌린다).
+    TerrainEditorCollisionSource& Collision() noexcept {
+        return collision_;
     }
 
 private:
@@ -98,6 +105,7 @@ private:
 
     editor::EditorWorldServices& services_;
     TerrainEditorPaintLayers paintLayers_;
+    TerrainEditorCollisionSource collision_;
     Array<Entry> entries_;
 };
 

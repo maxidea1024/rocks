@@ -19,7 +19,8 @@
 namespace rocks {
 
 TerrainEditorWorldService::TerrainEditorWorldService(editor::EditorWorldServices& services) noexcept
-    : services_(services), paintLayers_(services), entries_(TerrainAllocator()) {
+    : services_(services), paintLayers_(services), collision_(services),
+      entries_(TerrainAllocator()) {
 }
 
 TerrainEditorWorldService::~TerrainEditorWorldService() {
@@ -66,7 +67,7 @@ Result<void> TerrainEditorWorldService::Started(void* context, World& world,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 자리를 먼저 잡아 표에 넣기가 실패하지 않게 한다.
+    // 자리를 먼저 잡아 테이블에 넣기가 실패하지 않게 한다.
     if (auto reserved = self.entries_.TryReserve(self.entries_.Size() + 1); !reserved) {
         Log::Error(LogTerrainEditor, "The terrain merge processor could not be kept: {Error}",
                    ErrorCodeName(reserved.Error()));
@@ -74,7 +75,7 @@ Result<void> TerrainEditorWorldService::Started(void* context, World& world,
     }
 
     auto made = UniquePtr<TerrainEditorMerge>::TryMake(TerrainAllocator(), world, history,
-                                                       self.paintLayers_);
+                                                       self.paintLayers_, self.collision_);
     if (!made) {
         Log::Error(LogTerrainEditor, "The terrain merge processor could not be made: {Error}",
                    ErrorCodeName(made.Error()));
@@ -88,7 +89,7 @@ Result<void> TerrainEditorWorldService::Started(void* context, World& world,
         platform::Fatal("A reserved terrain merge processor entry could not be added");
     }
 
-    // Attach가 실패 원인을 Error로 남긴다. 표에서 빼고 그 오류를 돌려준다 — 병합 없이 여는
+    // Attach가 실패 원인을 Error로 남긴다. 테이블에서 빼고 그 오류를 돌려준다 — 병합 없이 여는
     // 대체는 하지 않는다(그 레벨 열기가 실패한다).
     if (auto attached = self.entries_[self.entries_.Size() - 1].merge->Attach(); !attached) {
         if (auto removed = self.entries_.TryPopBack(); !removed) {

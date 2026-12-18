@@ -257,11 +257,16 @@ uint32 IrBuilder::LowerCall(uint32 node, uint32 expected) noexcept {
         const SymbolKind objectKind =
             objectSymbol == NoSymbol ? SymbolKind::BuiltinType : c_.symbols_[objectSymbol].kind;
         rpc = objectKind == SymbolKind::RpcPrefix;
+        // `Time.SetDilation(x)`는 수신자 없는 언어 함수 호출이다(`Time`은 값이 아니다 —
+        // ScriptRuntime 22장 26.6절 w6-D2).
+        const bool timeTarget =
+            entry.owner != NoSymbol && entry.owner == checker_.binder_.timeType_;
         const bool staticTarget =
-            objectKind == SymbolKind::Alias || objectKind == SymbolKind::PreludeValue ||
-            objectKind == SymbolKind::Class || objectKind == SymbolKind::Struct ||
-            objectKind == SymbolKind::Enum || objectKind == SymbolKind::EngineType ||
-            objectKind == SymbolKind::BuiltinType || objectKind == SymbolKind::PreludeType;
+            timeTarget || objectKind == SymbolKind::Alias ||
+            objectKind == SymbolKind::PreludeValue || objectKind == SymbolKind::Class ||
+            objectKind == SymbolKind::Struct || objectKind == SymbolKind::Enum ||
+            objectKind == SymbolKind::EngineType || objectKind == SymbolKind::BuiltinType ||
+            objectKind == SymbolKind::PreludeType;
         chained = (tree_->Node(calleeNode).flags & SyntaxFlags::NullConditional) != 0;
         if (rpc) {
             receiver = this_;

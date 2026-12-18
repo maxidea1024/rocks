@@ -1,0 +1,14 @@
+# Time dilation (ScriptRuntime 22-EI5e 26.6 w6-D1..D3): 'Time.Dilation' is a read-only property and
+# 'Time.SetDilation' a receiverless engine call. Its result must be used or discarded with '_ ='; 'Time'
+# is still not a value; changing the clock is refused in Destroy, '@pure', '@worker' and const
+# overrides; a top-level function cannot name 'Time' at all.
+error S0713 9:9
+error S0401 11:36
+error S0405 12:20
+error S0405 13:19
+error S0706 14:9
+error S0602 18:13
+error S0602 26:16
+error S0602 34:13
+error S0321 39:12
+error S0602 48:13

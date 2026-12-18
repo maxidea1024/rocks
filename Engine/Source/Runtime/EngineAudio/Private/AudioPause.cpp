@@ -4,6 +4,9 @@
 // 일시정지 되는 묶음에 그 scene의 UI 아닌 재생을 멈추고(record 시계 동결 + voice paused), 풀리는
 // 묶음에 멈춘 길이만큼 record 시계 항목을 밀어 이어 간다. 판정은 전환 때만 한다(정지 요청이
 // 일시정지를 풀지 않게).
+//
+// 재생별 일시정지(3.58절, UE FSoundSource::SetPauseManually)도 같은 경로다. 기록은 원인 둘
+// (scenePaused·manualPaused)을 따로 두고, 실효값이 바뀔 때만 멈추고 잇는다.
 namespace rocks {
 
 void AudioDeviceContext::UpdatePause(ControlBatch& batch, uint64 now) noexcept {
@@ -27,10 +30,10 @@ void AudioDeviceContext::UpdatePause(ControlBatch& batch, uint64 now) noexcept {
             continue;
         }
 
-        if (scene.paused && !record.paused && !record.isUiSound) {
-            PauseRecord(slot, batch, now);
-        } else if (!scene.paused && record.paused) {
-            ResumeRecord(record, now);
+        if (scene.paused && !record.scenePaused && !record.isUiSound) {
+            SetRecordPause(slot, true, record.manualPaused, batch, now);
+        } else if (!scene.paused && record.scenePaused) {
+            SetRecordPause(slot, false, record.manualPaused, batch, now);
         }
     }
 
@@ -50,6 +53,30 @@ void AudioDeviceContext::UpdatePause(ControlBatch& batch, uint64 now) noexcept {
         if (!detached.fading) {
             (void)mixer_.PublishParams(detached.voice, detached.params);
         }
+    }
+}
+
+void AudioDeviceContext::ApplySetPlaybackPaused(const ControlCommand& command, ControlBatch& batch,
+                                                uint64 now) noexcept {
+    Record* record = FindRecord(command.handle);
+    if (record == nullptr) {
+        return;
+    }
+
+    SetRecordPause(command.handle.slot, record->scenePaused, command.paused, batch, now);
+}
+
+void AudioDeviceContext::SetRecordPause(uint32 slot, bool scenePaused, bool manualPaused,
+                                        ControlBatch& batch, uint64 now) noexcept {
+    Record& record = records_[slot];
+    const bool paused = scenePaused || manualPaused;
+    record.scenePaused = scenePaused;
+    record.manualPaused = manualPaused;
+    // 한 원인이 풀려도 다른 원인이 남으면 처음 멈춘 frame에서 계속 멈춰 있다.
+    if (paused && !record.paused) {
+        PauseRecord(slot, batch, now);
+    } else if (!paused && record.paused) {
+        ResumeRecord(record, now);
     }
 }
 

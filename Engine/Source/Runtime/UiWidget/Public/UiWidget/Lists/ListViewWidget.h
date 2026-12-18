@@ -1,6 +1,7 @@
 #pragma once
 
 #include <UiWidget/Lists/ListViewBaseWidget.h>
+#include <UiWidget/Lists/WidgetListRowHeightMode.h>
 #include <Object/ObjectRefArray.h>
 
 namespace rocks::ui {
@@ -28,10 +29,22 @@ public:
     // 고른 항목 객체다(UE UListView::GetSelectedItem — 여럿이면 첫째, 없으면 빈 handle).
     ObjectHandle SelectedItem() const noexcept;
     Result<void> ScrollObjectIntoView(ObjectHandle item) noexcept;
+    // 줄 높이다. Measured에서는 줄의 최소 높이다. 유한한 양수가 아니면 InvalidArgument다.
     Result<void> SetRowHeight(float height) noexcept;
+    // 줄 높이 방식이다(기본 Fixed). Measured는 보이는 줄의 내용 높이를 잰다(UE UListView의 항목
+    // 높이 — ListView::SetRowHeightMode와 같다). 화면에 있으면 바로 다시 배치한다. 여러 열
+    // 보기(TileViewWidget)는 Measured를 받지 않는다(InvalidArgument — 값 불변).
+    //
+    // 사용 예:
+    //   (void)list->SetRowHeightMode(ListRowHeightMode::Measured);
+    //   (void)list->SetRowHeight(26);   // 최소 높이
+    Result<void> SetRowHeightMode(ListRowHeightMode mode) noexcept;
+    ListRowHeightMode RowHeightMode() const noexcept;
 
 protected:
     void ApplyProperties(Element& element, PropertyApplyReport& report) noexcept override;
+    // 잰 줄 높이를 받는 보기인지다(기본 참 — 여러 열 보기는 거짓).
+    virtual bool SupportsMeasuredRows() const noexcept;
     Result<SharedPtr<Element>>
     CreateView(Allocator& allocator, const SharedRef<TableRowSource>& source) noexcept override;
 
@@ -40,6 +53,12 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "rowHeight", Edit, Category = "List Entries",
                    DisplayName = "Entry Height", Min = 0, ExclusiveMin)
     float rowHeight_ = 24;
+    ROCKS_PROPERTY(ReadOnly, Name = "rowHeightMode", Edit, Category = "List Entries",
+                   DisplayName = "Entry Height Mode",
+                   Help =
+                       "Fixed gives every entry the entry height; Measured uses the height of the "
+                       "entry content and treats the entry height as the minimum.")
+    WidgetListRowHeightMode rowHeightMode_ = WidgetListRowHeightMode::Fixed;
 };
 
 } // namespace rocks::ui

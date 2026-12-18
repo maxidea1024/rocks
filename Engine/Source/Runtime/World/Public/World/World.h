@@ -1470,8 +1470,9 @@ public:
     // Level이 편입될 때(LevelChange::Adopted — 확정 뒤·Actor 시작 앞)와 파괴 요청될 때
     // (Removing — 첫 요청에서 한 번, Actor 파괴를 큐에 넣기 전) 더한 순서로 부를 listener를
     // 더한다·지운다(Docs/Design/Ignis 14.6.6절). CreateLevel·persistent Level·EndPlay·Shutdown
-    // 정리는 알리지 않는다. listener는 hook이다 — 그 안에서 Level을 편입·파괴하지 않는다. owner는
-    // 그동안 살아 있어야 한다.
+    // 정리는 알리지 않는다. Removing은 Adopted를 받은 Level만 받는다(CreateLevel로 만든 Level의
+    // 파괴는 알리지 않는다). listener는 hook이다 — 그 안의 편입(AdoptLevel)·파괴(DestroyLevel)·
+    // Shutdown은 Busy다. owner는 그동안 살아 있어야 한다.
     // 오류: listener가 null InvalidArgument, 같은 (listener, owner)가 있으면 AlreadyExists,
     // 지울 것이 없으면 NotFound, 알리는 중(listener 안)이면 Busy, 할당 실패 OutOfMemory.
     //
@@ -1513,7 +1514,8 @@ public:
 
     // Level 파괴를 요청한다. 소속 Actor를 모두 파괴 대기로 만들고, 정리 단계에서 Actor가 모두
     // 정리되면 Level을 회수한다(Tick 밖에서 비어 있으면 즉시). 영구 Level은 InvalidArgument, 이미
-    // 요청됐으면 성공, 모르는 handle은 StaleHandle이다.
+    // 요청됐으면 성공, 모르는 handle은 StaleHandle, 레벨 listener 안이면 Busy다(Docs/Design/Ignis
+    // 14.6.6절).
     Result<void> DestroyLevel(ObjectHandle level) noexcept;
 
     // --- 레벨 스크립트(Docs/Design/LevelScript 11장) ---
@@ -2406,6 +2408,8 @@ private:
         AssetId levelAsset;
         // 편입 때 받은 레벨 조명 자료 AssetId다(Docs/Design/Ignis 14.6.6절 — 없으면 빈 값).
         AssetId lightingData;
+        // 레벨 listener에 Adopted를 알렸다(Removing은 이 Level만 알린다 — 14.6.6절).
+        bool announced = false;
         // Level이 World에 있는 동안 살려 둘 것이다(편입 옵션 — 레코드를 지운 뒤 소멸, 6.8절).
         UniquePtr<LevelKeepAlive> keepAlive;
         // sync가 묶인 타입의 spawn hook이 통째로 실패해(오류·잘못된 실패 수) 보관을 장담할 수 없는
