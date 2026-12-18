@@ -1,0 +1,160 @@
+# 렌더러(Renderer) 설계 — 49. 편집 picking·선택 외곽선 설계(SP-RN2)
+
+[목차](README.ko.md)
+
+## 49. 편집 picking·선택 외곽선 설계(2026-12-19, 개정 494)
+
+Strata 레벨 viewport의 클릭 선택·사각형 선택·선택 외곽선(Strata 42장 42.4절 계약 — SP-RN2a·SP-RN2b)을 렌더러에 들인다. UE 5.8의 hit proxy pass와 `PostProcessSelectionOutline`을 따른다. 클릭 결과가 다음 프레임에 오는 것(UE는 동기 렌더)만 다르다.
+
+- 경로 약어: **R/** = `Engine/Source/Runtime/Renderer/Private`, **S/** = `Engine/Shaders/Private`, **UEd/** = `Engine/Source/Editor/UnrealEd/Private`(UE 5.8 로컬 클론).
+- Rocks 이름과 UE 이름의 대응은 49.2절 테이블에만 둔다.
+
+### 49.1 UE 구조
+
+1. **hit proxy pass**(R/SceneHitProxyRendering.cpp).
+   - 대상: B8G8R8A8 색(proxy id를 색으로 — `FHitProxyId::GetColor`)과 별도 깊이다. 둘 다 view마다 지우고(:356–374), 깊이 시험 NearOrEqual·쓰기, 블렌드 없음(:441)이다. 크기는 viewport 크기다(화면 비율을 쓰지 않는다).
+   - 머티리얼(`TryAddMeshBatch` :840–884): 모든 픽셀을 쓰고(마스크 아님) 양면이 아니고 정점 위치를 바꾸지 않는 머티리얼은 기본 머티리얼로 바꿔 그린다. 마스크·양면·WPO 머티리얼만 자기 셰이더로 그린다(버림·양면 cull). 반투명은 view `bAllowTranslucentPrimitivesInHitProxy`일 때만 넣는다.
+   - 반투명 허용(R/SceneRendering.cpp:2921–2924) = 사용자 설정 `bAllowSelectTranslucent`(BaseEditorPerProjectUserSettings.ini:33 기본 True — 에디터 T 키) ∨ 직교 view다.
+   - 클릭은 클릭 자리 ±`HitProxySize`(5) 영역을 읽고, 사각형 선택(`GetElementHandlesInRect`)은 사각형 전체를 읽는다(Strata 42.1절 2·6).
+2. **선택 외곽선**(R/PostProcess/PostProcessSelectionOutline.cpp, S/PostProcessSelectionOutline.usf).
+   - `EditorSelectionDepth`: 선택된 primitive를 hit proxy 셰이더(같은 머티리얼 규칙, cull 없음 `CM_None`)로 깊이·stencil에 그린다. stencil 8 bit = 색 index 3 bit(위) + 고유 id 5 bit(SceneHitProxyRendering.cpp:1112–1186 — 선택은 색 0·id는 예약값 `COUNT`(4) 위로, 하위 선택은 색 1). 고유 id는 actor마다 하나다(같은 actor의 컴포넌트 사이에는 외곽선이 없다).
+   - 테두리 지우기: viewport 가장자리 1 px의 깊이·stencil을 0으로 지운다(화면 밖으로 걸친 물체에도 외곽선 — :269–306).
+   - 합성 PS: 이웃 stencil ±2 정찰(모두 0이면 건너뜀) → 대각 4 이웃의 (선택 깊이, stencil, 보임) → 경계(이웃 id 최소 ≠ 최대)면 보이는 경계는 선택색 불투명, 가려진 경계는 `lerp(0, 색, lerp(0.2, 1, 무늬))`(무늬 = 반해상도 격자 홀짝 × 0.6). 안쪽 강조는 `SelectionHighlightIntensity`(기본 0 — ini:469). 보임 판정은 장면 깊이 평면 복원과 선택 깊이 차의 부드러운 bias(`DeviceDepthFade` 0.01)다. 장면 색은 sRGB를 풀어 선형으로 섞고 다시 sRGB로 감는다.
+   - 색: `OutlineColors[0]` = 선택색 (0.828, 0.364, 0.003)(UEd/Settings/EditorStyleClasses.cpp:39), `[1]` = 하위 선택색 = 선택색 HSV의 채도 × 0.55·명도 × 0.8(`GetSubduedSelectionColor` :83–90), 나머지 = 선택색(`r.Viewport.EnableSelectionOutlineColors` 0).
+   - 자리: 후처리 사슬 뒤 `EPass::SelectionOutline`, 편집 요소 합성(EditorPrimitive) 앞이다.
+
+### 49.2 대응
+
+| Rocks | UE |
+|---|---|
+| `EditorPickRequest`(점·사각형) | 클릭 `FViewport::GetHitProxy`·사각형 `GetElementHandlesInRect` |
+| hit proxy pass(`MeshPass::HitProxy`) | `EMeshPass::HitProxy`·`HitProxyOpaqueOnly` |
+| `HitProxyVertex`·`HitProxyPixel`(엔진)·`HitProxyMaterialVertex`·`HitProxyMaterialPixel` | `FHitProxyVS`·`FHitProxyPS`(기본 머티리얼·자기 머티리얼) |
+| `EditorPickRadius`(5) | `HitProxySize` |
+| `ViewDesc::editorAllowSelectTranslucent` | `bAllowSelectTranslucent`(T 키) |
+| `RenderInstanceEditorSelected`·`RenderInstanceEditorSubdued` | `IsIndividuallySelected`·`IsParentSelected`(하위 선택색) |
+| 선택 깊이 pass(`MeshPass::EditorSelection`) | `EMeshPass::EditorSelection`(`EditorSelectionDepth`) |
+| `SelectionOutlinePixel` | `FSelectionOutlinePS` |
+| `ViewDesc::editorSelectionColor`·`editorSubduedSelectionColor`·`editorSelectionHighlightIntensity` | `SelectionOutlineColor`·`SubduedSelectionOutlineColor`·`SelectionHighlightIntensity` |
+
+### 49.3 단계
+
+| 단계 | 내용 | 선행 |
+|---|---|---|
+| SP-RN2a | picking: 요청·결과 형식, RenderBase readback tag, hit proxy pass, 점·사각형 모음 CS, 결과 해석 | — |
+| SP-RN2b | 선택 외곽선: 인스턴스 flag, 선택 깊이 pass, 외곽선 합성 | SP-RN2a(hit proxy 셰이더) |
+
+두 단계를 한 묶음으로 구현한다(Strata ST9c1이 둘을 같이 쓴다).
+
+### 49.4 SP-RN2a picking 세부(개정 494)
+
+**요청**(RenderData `RenderData/EditorPicking.h`).
+
+```cpp
+enum class EditorPickKind : uint8 { Point = 0, Rect = 1 };
+
+struct EditorPickRequest {
+    ViewId view;            // 같은 packet의 에디터 view(ViewDesc::editorView)
+    uint64 request = 0;     // 호스트 번호(결과에 그대로 — 짝짓기)
+    EditorPickKind kind = EditorPickKind::Point;
+    IntVec2 point;          // Point: 출력 사각형 기준 픽셀(왼쪽 위 0)
+    IntVec2 rectMin;        // Rect: 출력 사각형 기준, 끝 픽셀 포함
+    IntVec2 rectMax;
+};
+inline constexpr int32 EditorPickRadius = 5;             // UE HitProxySize
+inline constexpr uint64 EditorPickReadbackTag = 0x4B434950u; // "PICK"
+```
+
+- `RendererFramePacket::editorPicks`(`Span<const EditorPickRequest>`)에 싣는다. 한 프레임에 여러 개(점·사각형 섞임, view 여럿)를 받는다. 그 프레임 view의 카메라로 판정한다.
+- 좌표는 view **출력 사각형** 기준이다(`outputSize`가 0이면 render 사각형). UE처럼 hit proxy는 화면 비율 없이 출력 크기로 그린다 — 업스케일 view도 사용자가 보는 픽셀이 곧 좌표다.
+- 점: 영역은 `point ± EditorPickRadius`를 출력 사각형 안으로 자른 것이다. 사각형: `rectMin`·`rectMax`(min > max인 축은 바꿔 쓴다)를 출력 사각형 안으로 자른다. 크기 제한은 없다.
+- **거부**(결과는 보내되 `status = Rejected` — 호스트가 결과를 영영 기다리지 않게): view가 packet에 없음, 에디터 view 아님, 그 view를 그리지 않음(PathTracing Unsupported 등), 점이 출력 사각형 밖, 자른 사각형이 빔. 거부마다 Warning 한 번(요청 번호·이유)과 계수 `EditorPickRejections`를 남긴다.
+- 유효한 요청이 없는 view에는 hit proxy pass가 frame graph에 없다(비용 0). 에디터 view가 아니면 요청이 있어도 없다(거부).
+
+**hit proxy pass**(view마다, 그 view에 유효 요청이 있을 때 한 번).
+
+- 대상: `HitProxyId` RGBA8Unorm(출력 크기, 0으로 지움 — 0 = 없음)과 `HitProxyDepth` D32Float(0으로 지움 — reversed-Z), 시험 GreaterEqual·쓰기, 블렌드 없음이다.
+- view 상수: 출력 크기·jitter 없는 같은 카메라(편집 view 상수 — 장면 view 상수와 따로 만든다).
+- 그리는 것: `MeshPass::HitProxy` 항목 = 보이는(`RenderInstanceVisible`, 거리 cull 통과) 인스턴스의 모든 Draw section(정적·skinned). 반투명 section은 `ViewDesc::editorAllowSelectTranslucent`(기본 참 — UE 기본) ∨ 직교일 때만이다. 숨긴 인스턴스는 그리지 않는다.
+- 셰이더(UE `TryAddMeshBatch` 규칙): 마스크·양면·WPO(PDO 포함) section은 머티리얼 셰이더 `HitProxyMaterialVertex`·`HitProxyMaterialPixel`(마스크 버림, 양면이면 cull 없음), 나머지는 엔진 셰이더 `HitProxyVertex`·`HitProxyPixel`(위치만, 뒷면 cull)이다.
+- 값: 픽셀 색 = GPU Scene 행 + 1을 byte 넷(R = 하위 byte)으로 쓴다(`PackUintUnorm4`).
+- 지형: 지형은 렌더 인스턴스가 아니다 — 지형 hit proxy는 지형 세션 몫(49.7절 1)이다.
+
+**모음 CS**(요청마다, hit proxy pass 뒤).
+
+- 행 → 인스턴스 id 버퍼: 요청이 있는 프레임에만 장면의 GPU Scene 행마다 `RenderInstanceId`(index, generation)를 올린다(`EditorPickInstanceIds` — uint2, 행 high water까지).
+- 결과 텍스처: RGBA8Unorm `RenderTarget | Storage`, 폭 256, 높이 `ceil((16 + 2 × 용량) / 256)`이다. uint32 하나 = texel 하나(byte 순 R·G·B·A = little endian)다. 렌더러가 export해 PostEditorPickReadbacks까지 들고 있는다.
+- 머리(texel 0–15): magic `0x4B434950`, 형식 1, 요청 번호 하위·상위, view index·generation, `kind | status << 8`, 원점 x·y, 크기 x·y, 항목 수, 깊이 유효, 장면 깊이(float bit), 0, 0.
+- 항목(texel 16부터, 항목마다 둘 — index, generation): 빈 칸은 (0, 0)(generation 0 = null id).
+- **점**(`EditorPickPointCompute` — 8×8): 영역 픽셀마다 행 순서로 항목을 쓴다(항목 수 = 폭 × 높이, 최대 121). 클릭 픽셀에 인스턴스가 있으면 깊이 유효·장면 깊이 = 그 픽셀 hit proxy 깊이의 view 거리(cm — UE `ConvertFromDeviceZ`, 직교 포함)다. 영역에서 고르는 규칙은 Strata 몫이다(Strata 42.4절).
+- **사각형**(UE는 사각형 지도를 다 읽고 CPU가 모은다 — Rocks는 GPU에서 모아 readback을 줄인다):
+  1. `EditorPickRectMarkCompute`(8×8): 사각형 픽셀의 행에 `seen[행] = 1`(같은 값 쓰기라 원자 연산이 필요 없다). `seen`은 요청마다 0으로 지운다.
+  2. `EditorPickRectCompactCompute`(64): 행마다 seen이면 원자 증가로 자리를 받아 항목을 쓴다. 용량 = min(사각형 픽셀 수, 행 high water)라 넘치지 않는다.
+  3. `EditorPickRectHeaderCompute`(1): 원자 계수를 항목 수로 머리에 쓴다. 순서는 정하지 않는다(계약 — 집합).
+- 거부 요청은 머리만 쓰는 CS(`EditorPickRectHeaderCompute`의 거부 permutation)로 결과 텍스처(높이 1)를 만든다.
+
+**readback·전달**.
+
+- RenderBase: `RenderLane::RequestReadback(RenderHandle texture, uint64 tag)`를 더한다(기존 함수는 tag 0). `ReadbackReady` 통지의 `value`가 그 tag다.
+- `RendererLaneScenes::PostEditorPickReadbacks(RenderLane& lane, Array<RenderHandle>& retired)`: 처리기가 Record 뒤(같은 프레임 작업 안 아무 때)에 부른다. 이번 Record가 만든 결과 텍스처마다 `RequestReadback(texture, EditorPickReadbackTag)`을 게시하고 그 texture를 retired에 붙인다. lane 작업 FIFO라 복사는 이 프레임 제출 뒤, Retire는 복사 뒤다. 다음 Record 때 게시하지 않은 결과가 남아 있으면 Error(처리기 계약 위반 — 그 결과는 버린다)다.
+- 게임 lane(호스트): 통지를 비울 때 `kind == ReadbackReady ∧ value == EditorPickReadbackTag`면 `lane.TakeReadback(notice.frame)` → `DecodeEditorPickResult(blob.View(), result)`다.
+
+```cpp
+enum class EditorPickStatus : uint8 { Ok = 0, Rejected = 1 };
+
+struct EditorPickResult {
+    uint64 request = 0;
+    ViewId view;
+    EditorPickKind kind = EditorPickKind::Point;
+    EditorPickStatus status = EditorPickStatus::Ok;
+    IntVec2 origin;            // 자른 영역의 왼쪽 위(출력 사각형 기준)
+    IntVec2 size;              // 자른 영역 크기(사각형도 기록)
+    Array<RenderInstanceId> instances; // 점: 폭×높이 행 순(null = 빈 칸), 사각형: 중복 없는 집합
+    bool depthValid = false;   // 점: 클릭 픽셀에 인스턴스가 있었다
+    float sceneDepth = 0.0f;   // view 거리(cm)
+};
+// 실패: magic·형식·크기가 맞지 않으면 CorruptData, 할당 실패.
+Result<void> DecodeEditorPickResult(Span<const uint8> bytes, EditorPickResult& out) noexcept;
+```
+
+- id는 판정 프레임의 인스턴스다. 결과가 오기 전에 그 인스턴스가 지워졌으면 호스트의 id 표에서 generation이 맞지 않는다 — 호스트가 버린다.
+
+### 49.5 SP-RN2b 선택 외곽선 세부(개정 494)
+
+**값.**
+
+- 인스턴스 flag(장면 상태 — 추가·`flagUpdates`로 켜고 끈다): `RenderInstanceEditorSelected = 1u << 6`, `RenderInstanceEditorSubdued = 1u << 7`(하위 선택색 — 둘 다면 Subdued). GPU Scene flag 비트로도 싣는다(선택 깊이 셰이더가 코드를 만든다).
+- `ViewDesc`: `editorSelectionColor`(선형, 기본 (0.828, 0.364, 0.003)), `editorSubduedSelectionColor`(기본 (0.6624, 0.4582, 0.2994) — 위 색의 UE 하위 선택 식), `editorSelectionHighlightIntensity`(기본 0, [0, 1]로 자른다), `editorAllowSelectTranslucent`(기본 참 — hit proxy 49.4절). 색은 유한·음수 아님(ValidateViewDesc).
+
+**선택 깊이 pass**(에디터 view에 선택·하위 선택 인스턴스가 하나라도 보일 때만).
+
+- 대상: `EditorSelectionDepth` D32Float·`EditorSelectionCode` R8Unorm(출력 크기, 둘 다 0으로 지움), 시험 GreaterEqual·쓰기, cull 없음(UE `CM_None`)이다. view 상수는 hit proxy와 같은 편집 view 상수다.
+- 그리는 것: `MeshPass::EditorSelection` = flag가 켜진 보이는 인스턴스의 모든 Draw section(반투명 포함 — UE `bUseSelectionOutline` 기본 참). 셰이더는 hit proxy 셰이더의 선택 permutation(`EDITOR_SELECTION_PASS` — 같은 머티리얼 규칙)이다.
+- 코드(8 bit, UE stencil 식): Selected면 색 0·고유 id = `행 mod (32 − 4) + 4`, Subdued면 색 1·고유 id = `행 mod 32`, 코드 = 색 << 5 | id. 고유 id는 인스턴스마다다(49.7절 2).
+- 테두리 지우기: 출력 사각형 가장자리 1 px의 깊이·코드를 0으로 지운다(UE :269–306).
+
+**외곽선 합성**(`SelectionOutlinePixel` — 전체 화면).
+
+- 자리: 선택 깊이 pass가 있는 view는 후처리 사슬이 표시 대상 대신 중간 텍스처(표시 형식·출력 크기)에 쓰고, 외곽선 합성이 그것을 읽어 표시 대상에 쓴다. 그 뒤 PC9a·PC9b(UE EditorPrimitive 앞).
+- 셰이더는 UE `MainPS`·`PerSample` 그대로다(MSAA 1, lens distortion 없음, HDR 출력 없음 — 표시 형식 sRGB 감기): 정찰 ±2, 대각 4 이웃, 장면 깊이 평면 복원(render 크기 장면 깊이를 출력 → render UV 변환으로 읽음), `DeviceDepthFade` 0.01, 가려진 경계 무늬, 안쪽 강조. 복원 offset은 0.5다(편집 view 상수에 jitter가 없다 — 49.7절 3).
+- 선택이 없는 에디터 view·에디터 view 아님은 pass가 없고 후처리 사슬이 표시 대상에 바로 쓴다(비용 0).
+
+### 49.6 시험
+
+- RendererTests: 요청 자르기(점 가장자리·사각형 뒤집힘·빈 사각형), 거부 판정 테이블, 결과 텍스처 높이·용량, 머리 encode → `DecodeEditorPickResult` 왕복, 망가진 머리 CorruptData, 선택 코드 식(선택·하위 선택·예약값), 하위 선택 기본색 식, ValidateViewDesc 새 칸, 선택 flag가 GPU Scene 비트로.
+- RenderBase 시험: tag readback 통지 `value`.
+- Sandbox GPU self-test(형식 넷): 두 Cube가 겹친 장면 — 점 picking(가운데 id·영역 지도·깊이 cm), 사각형 picking(둘 다·하나만·빈 곳), 마스크 머티리얼 구멍 픽셀은 뒤 물체, 반투명 허용 끔, 거부 요청, 에디터 view 아님 → hit proxy·선택 pass 없음, 외곽선 테두리 픽셀 = 선택색, 가려진 테두리 무늬, 하위 선택색, 선택 없음 → pass 없음.
+
+### 49.7 UE와 다른 점·후속
+
+1. 지형 hit proxy·선택 외곽선은 지형 세션 몫이다(지형 draw는 렌더 인스턴스가 아니다 — Terrain 렌더 경로가 같은 대상·셰이더 규칙으로 더한다). 지형 세션에 요청한다.
+2. 선택 코드의 고유 id가 actor가 아니라 인스턴스마다다 — 한 actor의 여러 컴포넌트가 붙어 있으면 그 사이에도 외곽선이 생긴다. 인스턴스에 소유 묶음 값이 생기면 UE대로 묶는다.
+3. 선택 깊이·hit proxy를 jitter 없이 그리고 외곽선 복원 offset을 0.5로 둔다(UE는 `TemporalAAParams.zw` 보정). 장면 깊이와의 차는 `DeviceDepthFade`가 흡수한다.
+4. 클릭 결과는 다음 프레임 이후 readback이다(UE 동기 렌더 — Strata 42.7절 2).
+5. 사각형은 GPU에서 집합으로 모은다(UE는 지도 전체를 CPU로 읽는다 — 결과는 같다).
+
+### 49.8 개정 이력
+
+| 개정 | 날짜 | 내용 |
+|---|---|---|
+| 494 | 2026-12-19 | 장 신설: UE hit proxy·선택 외곽선 확인, SP-RN2a(요청·결과·hit proxy pass·모음 CS·readback tag)·SP-RN2b(flag·선택 깊이·외곽선 합성) 세부 |
