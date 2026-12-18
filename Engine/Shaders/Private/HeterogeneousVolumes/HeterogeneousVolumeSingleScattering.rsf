@@ -23,6 +23,8 @@
 // holdout(휘도 대신 holdout 타깃), 축소 렌더(배율 f — 축소 타깃에 쓰고 업샘플·필터 CS가 늘린다), jitter(파란 잡음),
 // velocity(첫 산란 점), 오프라인 렌더(화면 jitter 파란 잡음 쌍·stochastic filtering)다.
 // CPU 참조는 Renderer/HeterogeneousVolume.h EvaluateHeterogeneousVolumeBox다(안개·jitter·holdout·축소 없음).
+// HV6a(47.5e절): 그림자 맵 CS(HeterogeneousVolumeShadowMapCompute)가 같은 원문이다 — 광원 쪽에서 볼륨을 행진해 Beer 그림자
+// 맵 텍셀을 쓴다.
 
 #define RENDER_PATH_DEFERRED 0
 #define RENDER_PATH_FORWARD_PLUS 1
@@ -70,6 +72,7 @@
 #include "/Engine/Private/Math/ScreenNoise.rsh"
 #include "/Engine/Private/Math/RandomNumbers.rsh"
 #include "/Engine/Private/BasePass/VelocityEncoding.rsh"
+#include "/Engine/Private/HeterogeneousVolumes/HeterogeneousVolumeShadowSampling.rsh"
 
 // CS 묶음 한 변이다(UE THREADGROUP_SIZE_2D 8 — C++ HeterogeneousVolumeGroupSize와 같다).
 #define HETEROGENEOUS_VOLUME_GROUP_SIZE 8
@@ -107,6 +110,10 @@ ROCKS_IMAGE_FORMAT(rgba16f) RWTexture3D<float4> HeterogeneousVolumeLightingCache
 // holdout 타깃(47.5d절 — 축소 타깃 크기 R32Float, 없으면 쓰지 않는 1×1)과 장면 velocity(view 크기 RG16Float, 같은 방식)다.
 ROCKS_IMAGE_FORMAT(r32f) RWTexture2D<float> HeterogeneousVolumeHoldoutOutput;
 ROCKS_IMAGE_FORMAT(rg16f) RWTexture2D<float2> HeterogeneousVolumeVelocityOutput;
+// Beer 그림자 맵 배열(47.5e절 HV6a — 그림자 맵 CS만 쓴다)이다: RGBA16Float와 RGBA32Float(hvShadow.w) 중 하나를 쓰고
+// 다른 쪽은 1×1×1이다.
+ROCKS_IMAGE_FORMAT(rgba16f) RWTexture2DArray<float4> HeterogeneousVolumeShadowMapOutput;
+ROCKS_IMAGE_FORMAT(rgba32f) RWTexture2DArray<float4> HeterogeneousVolumeShadowMapOutput32;
 
 static MaterialInputs HeterogeneousVolumeInputs;
 
@@ -645,4 +652,105 @@ void HeterogeneousVolumeLightingCacheCompute(uint3 dispatchThread : SV_DispatchT
     const float3 inscattering = HeterogeneousVolumeInscattering(light, translated, hvLightingCache.w, false);
     const float3 previous = HeterogeneousVolumeLightingCacheOutput[voxel].rgb;
     HeterogeneousVolumeLightingCacheOutput[voxel] = float4(previous + inscattering * preExposure, 1.0);
+}
+
+// Beer 그림자 맵 CS다(47.5e절 HV6a — UE RenderVolumetricShadowMapForLightWithLiveShadingCS·RayMarchTransmittance
+// SHADOW_MAP_TYPE_BEER, LiveShadingShadows.usf:420–700). 시전 볼륨 하나에 대해 맵 면 z의 텍셀 (x, y)마다:
+//   1. shadow UV = (텍셀 + 화면 jitter) ÷ r(jitter는 view TAA jitter, 오프라인은 파란 잡음 쌍), 광선은 W⁻¹·(uv, 1, 1)에서
+//      W⁻¹·(uv, 0, 1) 쪽으로 맵 추적 거리(hvShadow.x)만큼이다.
+//   2. local box 교차가 있으면 그림자 step(그림자 step 크기·계수 — 계수에 LOD 계수가 곱해져 온다, UE처럼 world 방향으로
+//      잰다)으로 T ×= exp(−σ_t·step)를 쌓는다. 표본 t = min(tMin + step·(j + i), tMax)(j = jitter), 마지막 step은 jitter 없는
+//      위치에서 tMax까지다. 소멸 > 0인 첫 표본이 (T₀ = world 거리, τ₀ = 휘도(T)), 마지막 표본 거리가 T₁, τ₁ = saturate(휘도(최종 T))다.
+//   3. 초기 값 (추적 거리, 0, 1, 1)(무효)과 텍스처 값을 EXPAND로 합쳐 쓴다(배열 층 hvShadow.z, x = 면·r + 텍셀 x).
+// 기록(광원 데이터 hvShadow.y — 머리 (r, 면 수, directional, 층) + 면마다 11 float4)은 Renderer/HeterogeneousVolumeShadow.h
+// PackHeterogeneousVolumeShadowRecord가 쓴다.
+[numthreads(HETEROGENEOUS_VOLUME_GROUP_SIZE, HETEROGENEOUS_VOLUME_GROUP_SIZE, 1)]
+void HeterogeneousVolumeShadowMapCompute(uint3 dispatchThread : SV_DispatchThreadID) {
+    const uint record = uint(hvShadow.y);
+    const float4 header = forwardLight_lightData[record];
+    const uint resolution = uint(header.x);
+    const uint face = dispatchThread.z;
+    if (any(dispatchThread.xy >= resolution) || face >= uint(header.y)) {
+        return;
+    }
+
+    const uint2 pixel = dispatchThread.xy;
+    const bool offline = hvView.w != 0u;
+    float2 screenJitter = temporalAaParams.zw;
+    if (offline) {
+        screenJitter = float2(BlueNoiseScalar(systemTextures_blueNoise, pixel, stateFrameIndex),
+                              BlueNoiseScalar(systemTextures_blueNoise, pixel + uint2(64u, 64u), stateFrameIndex));
+    }
+
+    const float2 shadowUv = (float2(pixel) + screenJitter) / float(resolution);
+    const uint faceBase = HeterogeneousVolumeShadowFaceBase(record, face);
+    const float4x4 shadowToTranslated =
+        float4x4(forwardLight_lightData[faceBase + 4u], forwardLight_lightData[faceBase + 5u],
+                 forwardLight_lightData[faceBase + 6u], forwardLight_lightData[faceBase + 7u]);
+    const float4 startHomogeneous = mul(float4(shadowUv, 1.0, 1.0), shadowToTranslated);
+    const float4 endHomogeneous = mul(float4(shadowUv, 0.0, 1.0), shadowToTranslated);
+    const float3 start = startHomogeneous.xyz / startHomogeneous.w;
+    const float3 worldDirection = normalize(endHomogeneous.xyz / endHomogeneous.w - start);
+    const float worldLength = hvShadow.x;
+    const float3 translatedEnd = start + worldDirection * worldLength;
+
+    const float3 localOrigin = mul(float4(start, 1.0), hvTranslatedToLocal).xyz;
+    const float3 localEnd = mul(float4(translatedEnd, 1.0), hvTranslatedToLocal).xyz;
+    float3 localDirection = localEnd - localOrigin;
+    const float localLength = length(localDirection);
+    localDirection /= localLength;
+    const float localToWorldScale = worldLength / localLength;
+
+    // 무효 초기 값(UE InitializeBeerShadowMapData(1, 추적 거리))이다.
+    float4 texel = float4(worldLength, 0.0, 1.0, 1.0);
+    const float2 hit = HeterogeneousVolumeIntersect(localOrigin, localDirection, 0.0, localLength);
+    if (hit.y - hit.x > 0.0) {
+        HeterogeneousVolumeBeginInputs(float4(float2(pixel) + 0.5, 0.0, 1.0), translatedEnd);
+        const float jitter = hvView.y != 0u ? BlueNoiseScalar(systemTextures_blueNoise, pixel, frameIndexMod8) : 0.0;
+        float stepSize = HeterogeneousVolumeStepSize(worldDirection, hvSteps.z, hvSteps.w);
+        const uint count = HeterogeneousVolumeStepCount(hit.x, hit.y, stepSize);
+        const float jitterSize = stepSize * jitter;
+        // 오프라인 렌더의 난수열이다(UE RandomSequenceCreate(GetLinearIndex(면, 텍셀), StateFrameIndex)).
+        const uint linearIndex = (face * resolution + pixel.y) * resolution + pixel.x;
+        RandomPcgState rng = RandomPcgSeed(HashCombine(linearIndex, stateFrameIndex));
+        float3 transmittance = float3(1.0, 1.0, 1.0);
+        float lastWorldT = hit.x * localToWorldScale;
+        bool first = true;
+        [loop] for (uint step = 0u; step < count; ++step) {
+            const float t = min(hit.x + stepSize * (jitter + float(step)), hit.y);
+            const float size = step == count - 1u ? hit.y - (t - jitterSize) : stepSize;
+            const float worldT = t * localToWorldScale;
+            float3 samplePosition = localOrigin + localDirection * t;
+            if (offline) {
+                samplePosition =
+                    HeterogeneousVolumeStochasticPosition(samplePosition, hvFeatures.y, RandomPcgNextFloat(rng));
+            }
+
+            const HeterogeneousVolumeMedium medium = HeterogeneousVolumeSample(samplePosition);
+            transmittance *= exp(-medium.extinction * size);
+            if (any(medium.extinction > 0.0)) {
+                lastWorldT = worldT;
+                if (first) {
+                    texel.x = worldT;
+                    texel.z = Luminance(transmittance);
+                    first = false;
+                }
+            }
+
+            if (all(transmittance < HeterogeneousVolumeTransmittanceEpsilon)) {
+                transmittance = float3(0.0, 0.0, 0.0);
+                break;
+            }
+        }
+
+        texel.y = lastWorldT;
+        texel.w = saturate(Luminance(transmittance));
+    }
+
+    const uint3 at = uint3(face * resolution + pixel.x, pixel.y, uint(hvShadow.z));
+    if (hvShadow.w != 0.0) {
+        HeterogeneousVolumeShadowMapOutput32[at] = HeterogeneousVolumeBeerCombine(HeterogeneousVolumeShadowMapOutput32[at], texel);
+    } else {
+        HeterogeneousVolumeShadowMapOutput[at] = HeterogeneousVolumeBeerCombine(HeterogeneousVolumeShadowMapOutput[at], texel);
+    }
 }

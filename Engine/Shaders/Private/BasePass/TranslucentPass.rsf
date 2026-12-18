@@ -37,6 +37,8 @@
 #define CONTACT_SHADOW_ORTHOGRAPHIC() MaterialPassIsOrthographicView()
 #endif
 #define DIRECT_LIGHTING_CLOUD_SHADOW 2
+// 이종 볼륨 Beer 그림자(47.5e절 HV6a — UE 반투명 조명 볼륨 주입 대응, 픽셀마다)다.
+#define DIRECT_LIGHTING_HETEROGENEOUS_VOLUME_SHADOW 1
 #include "/Engine/Generated/RendererShaders/CloudShadowSamplingConstants.rsh"
 #include "/Engine/Private/Fog/VolumetricCloudShadowSample.rsh"
 #include "/Engine/Private/Lighting/ForwardLighting.rsh"

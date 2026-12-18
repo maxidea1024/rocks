@@ -66,9 +66,8 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       maxSimpleElementVertices_(desc.maxSimpleElementVertices), lightGrid_(desc.lightGrid),
       maxLightGridEntries_(desc.maxLightGridEntries), volumetricFog_(desc.volumetricFog),
       localFogVolume_(desc.localFogVolume), heterogeneousVolume_(desc.heterogeneousVolume),
-      lightShaft_(desc.lightShaft),
-      volumetricCloud_(desc.volumetricCloud), views_(allocator), history_(allocator),
-      shadowSettings_(desc.shadows), occlusion_(desc.occlusion),
+      lightShaft_(desc.lightShaft), volumetricCloud_(desc.volumetricCloud), views_(allocator),
+      history_(allocator), shadowSettings_(desc.shadows), occlusion_(desc.occlusion),
       supportPrimitiveAlphaHoldout_(desc.supportPrimitiveAlphaHoldout),
       shadowAtlasMaxSize_(desc.shadows.atlasMaxSize), shadows_(allocator), capturePlan_(allocator),
       reflectionCaptures_(allocator), rectLightAtlasSources_(allocator), rectLightAtlas_(allocator),
@@ -266,6 +265,16 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         shadows_.batches.Clear();
         shadows_.ranges.Clear();
         return shadows;
+    }
+
+    if (auto volumeShadows = BuildHeterogeneousVolumeShadows(scene); !volumeShadows) {
+        viewCount_ = 0;
+        instanceIndices_.Clear();
+        instanceCandidates_.Clear();
+        shadows_.views.Clear();
+        shadows_.batches.Clear();
+        shadows_.ranges.Clear();
+        return volumeShadows;
     }
 
     return Result<void>::Success();
@@ -772,9 +781,8 @@ void Renderer::BuildSkyCloudCaptureFaces(const RenderScene& scene) noexcept {
 
     const RenderSkyAtmosphereDesc& atmosphere = lights.SkyAtmosphere();
     // face 크기는 cube 크기 ÷ 나눔(UE 정수 나눗셈, 하한 1)이다.
-    const uint32 divider =
-        math::Clamp(volumetricCloud_.skyCaptureResolutionDivider, 1u,
-                    VolumetricCloudSkyCaptureMaxResolutionDivider);
+    const uint32 divider = math::Clamp(volumetricCloud_.skyCaptureResolutionDivider, 1u,
+                                       VolumetricCloudSkyCaptureMaxResolutionDivider);
     const int32 size = static_cast<int32>(math::Max(1u, skyLight_.resolution / divider));
     VolumetricCloudViewInputs cloudView;
     cloudView.cameraLocationCm = capture;
@@ -786,8 +794,8 @@ void Renderer::BuildSkyCloudCaptureFaces(const RenderScene& scene) noexcept {
     const VolumetricCloudRenderTarget target =
         VolumetricCloudDirectTargetOf(IntVec2(), IntVec2(size, size));
     for (uint32 face = 0; face < ReflectionCaptureFaceCount; ++face) {
-        // UE 저해상도 capture view(주 view snapshot, 90°, near GReflectionCaptureNearPlane)다. 노출은
-        // capture 노출(UE RealTimeReflectionCapturePreExposure)이다.
+        // UE 저해상도 capture view(주 view snapshot, 90°, near GReflectionCaptureNearPlane)다.
+        // 노출은 capture 노출(UE RealTimeReflectionCapturePreExposure)이다.
         ViewDesc desc;
         desc.id = ViewId{SlotHandle{RenderIdIndexLimit + face, 2}};
         desc.cameraLocation = capture;
@@ -1359,8 +1367,8 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
             VolumetricCloudRenderTargetMode(volumetricCloud_.renderTargetMode);
 
         result.volumetricCloudSettings = volumetricCloud_;
-        // capture view(44.5f절 VC6c2)와 직교 view(VC6e — UE는 직교에 볼륨 렌더 타깃을 쓰지 않는다)는
-        // 직접 배치다(추적 크기 = view 크기).
+        // capture view(44.5f절 VC6c2)와 직교 view(VC6e — UE는 직교에 볼륨 렌더 타깃을 쓰지
+        // 않는다)는 직접 배치다(추적 크기 = view 크기).
         const bool orthographic = result.view.projection == ViewProjection::Orthographic;
         result.volumetricCloudTraceSize =
             reflectionCapture || orthographic

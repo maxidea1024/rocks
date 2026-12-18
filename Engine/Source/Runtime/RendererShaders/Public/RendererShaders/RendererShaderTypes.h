@@ -254,8 +254,8 @@ ROCKS_SHADER_TYPE_NAME(VolumetricCloudEmptySpaceSkippingComputeType,
 inline constexpr char VolumetricCloudEmptySpaceSkippingOutputName[] =
     "VolumetricCloudEmptySpaceSkippingOutput";
 // 추적 CS 두 타입(VolumetricCloudTraceCompute·VolumetricCloudTraceMinMaxCompute)의 Bool 차원
-// VOLUMETRIC_CLOUD_LOCAL_LIGHTS(44.5h절 VC7b — UE FCloudSampleLocalLights)다. 퍼뮤테이션 1이 표본마다
-// 광원 격자의 local 광원을 더하는 판이다.
+// VOLUMETRIC_CLOUD_LOCAL_LIGHTS(44.5h절 VC7b — UE FCloudSampleLocalLights)다. 퍼뮤테이션 1이
+// 표본마다 광원 격자의 local 광원을 더하는 판이다.
 inline constexpr char VolumetricCloudTraceLocalLightsDefine[] = "VOLUMETRIC_CLOUD_LOCAL_LIGHTS";
 inline constexpr uint32 VolumetricCloudTraceLocalLightsPermutation = 1;
 // 추적 CS 둘이 읽는 지역 안개 볼륨 버퍼(44.5g절 VC8d — MeshPassParameters 멤버, 버퍼 view slot
@@ -283,8 +283,19 @@ ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeLightingCacheComputeType,
                        "HeterogeneousVolumeLightingCacheCompute");
 inline constexpr char HeterogeneousVolumeLightingCacheOutputName[] =
     "HeterogeneousVolumeLightingCacheOutput";
-// 이종 볼륨 합성 엔진 PS(47.5b절 HV2 — UE HeterogeneousVolumesComposite.usf, FullscreenTriangleVertex와
-// 짝): 휘도 타깃을 (휘도, 투과율)로 내고 블렌드가 장면 색에 합성한다.
+// 이종 볼륨 Beer 그림자 맵 머티리얼 CS(47.5e절 HV6a — UE
+// RenderVolumetricShadowMapForLightWithLiveShadingCS, 같은 원문)다. 파라미터는 단일 산란 CS와 같고
+// (HeterogeneousVolume 상수 hvShadow = (추적 거리, 기록 위치, 배열 층, 32-bit 0/1)) 쓰기 slot 0이
+// RGBA16Float, slot 1이 RGBA32Float 2D 배열 읽고 쓰기다. 묶음은 HeterogeneousVolumeGroupSize²
+// 스레드, z가 면이다.
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeShadowMapComputeType,
+                       "HeterogeneousVolumeShadowMapCompute");
+inline constexpr char HeterogeneousVolumeShadowMapOutputName[] =
+    "HeterogeneousVolumeShadowMapOutput";
+inline constexpr char HeterogeneousVolumeShadowMapOutput32Name[] =
+    "HeterogeneousVolumeShadowMapOutput32";
+// 이종 볼륨 합성 엔진 PS(47.5b절 HV2 — UE HeterogeneousVolumesComposite.usf,
+// FullscreenTriangleVertex와 짝): 휘도 타깃을 (휘도, 투과율)로 내고 블렌드가 장면 색에 합성한다.
 ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeComposePixelType, "HeterogeneousVolumeComposePixel");
 // holdout alpha 합성 PS(47.5d절 HV5 — UE HeterogeneousVolumesCompositeCS의 VolumeOpacity 몫, 같은
 // 원문)다. 색 쓰기 mask A, One·One으로 alpha에 holdout을 더한다.
@@ -411,10 +422,11 @@ ROCKS_SHADER_TYPE_NAME(TranslucencyComposePassthroughPixelType,
                        "TranslucencyComposePassthroughPixel");
 ROCKS_SHADER_TYPE_NAME(TranslucencyComposePassthroughMsaaPixelType,
                        "TranslucencyComposePassthroughMsaaPixel");
-// 반투명 holdout 초기화·합성 PS(46.7절 HO4, 원문 /Engine/Private/Translucency/TranslucentHoldout.rsf —
-// 엔진 타입, 두 렌더 경로)다. VS는 FullscreenTriangleVertex, 파라미터는 TranslucentHoldoutInput이다.
-// 표본별 판 *MsaaPixel은 퍼뮤테이션 MSAA_SAMPLE_COUNT {4, 2}, 요구 기능 sampleRateShading, Forward+만,
-// 파라미터 TranslucentHoldoutInputMsaa다.
+// 반투명 holdout 초기화·합성 PS(46.7절 HO4, 원문
+// /Engine/Private/Translucency/TranslucentHoldout.rsf — 엔진 타입, 두 렌더 경로)다. VS는
+// FullscreenTriangleVertex, 파라미터는 TranslucentHoldoutInput이다. 표본별 판 *MsaaPixel은
+// 퍼뮤테이션 MSAA_SAMPLE_COUNT {4, 2}, 요구 기능 sampleRateShading, Forward+만, 파라미터
+// TranslucentHoldoutInputMsaa다.
 ROCKS_SHADER_TYPE_NAME(TranslucentHoldoutInitPixelType, "TranslucentHoldoutInitPixel");
 ROCKS_SHADER_TYPE_NAME(TranslucentHoldoutInitMsaaPixelType, "TranslucentHoldoutInitMsaaPixel");
 ROCKS_SHADER_TYPE_NAME(TranslucentHoldoutComposePixelType, "TranslucentHoldoutComposePixel");

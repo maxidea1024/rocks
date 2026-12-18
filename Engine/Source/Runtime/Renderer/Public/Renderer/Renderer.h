@@ -22,6 +22,7 @@
 #include <Renderer/LightShaft.h>
 #include <Renderer/LocalFogVolume.h>
 #include <Renderer/HeterogeneousVolume.h>
+#include <Renderer/HeterogeneousVolumeShadow.h>
 #include <Renderer/VolumetricCloud.h>
 #include <Renderer/VolumetricCloudShadow.h>
 #include <Renderer/VolumetricFog.h>
@@ -102,16 +103,17 @@ struct SkyLightFrame {
     // 실시간 capture 구름(44.5f절 VC6d1)이다: 그리는가(실시간 capture — 지정 cube 아님, 구름
     // present·설정 켬·머티리얼 있음·visibleInRealTimeSkyCaptures — renderInMainPass는 보지 않는다),
     // 머티리얼, 설정, 추적 안 height fog 상수(capture 위치 관측 높이 — 안개 표시 마커는 보지
-    // 않는다, 장면 height fog가 없으면 NoHeightFogConstants), face 여섯(ReflectionCaptureFaceRotation
-    // 순 — face 픽셀 = cube texel)이다.
+    // 않는다, 장면 height fog가 없으면 NoHeightFogConstants), face
+    // 여섯(ReflectionCaptureFaceRotation 순 — face 픽셀 = cube texel)이다.
     bool cloud = false;
     RenderMaterialId cloudMaterial;
     VolumetricCloudSettings cloudSettings{};
     HeightFogConstants cloudFogConstants = NoHeightFogConstants();
     SkyCloudCaptureFace cloudFaces[ReflectionCaptureFaceCount];
-    // capture 구름의 불투명 그림자(44.5f절 VC6d3 — UE ShadowFromOpaque)다: 읽는가와 주 view(capture가
-    // 아닌 첫 view)의 대기 광원 0 cascade(구름 불투명 그림자와 같은 단)를 capture 위치 기준으로 묶은
-    // 그림자 view 데이터다(face 구름 상수 cloudOpaqueShadow.x = 0이 이 데이터를 가리킨다).
+    // capture 구름의 불투명 그림자(44.5f절 VC6d3 — UE ShadowFromOpaque)다: 읽는가와 주
+    // view(capture가 아닌 첫 view)의 대기 광원 0 cascade(구름 불투명 그림자와 같은 단)를 capture
+    // 위치 기준으로 묶은 그림자 view 데이터다(face 구름 상수 cloudOpaqueShadow.x = 0이 이 데이터를
+    // 가리킨다).
     bool cloudOpaqueShadow = false;
     shader::ShaderFloat4 cloudOpaqueShadowData[ShadowViewFloat4Count] = {};
 };
@@ -256,10 +258,10 @@ struct ShadowFrame {
 struct RenderViewResult {
     explicit RenderViewResult(Allocator& allocator) noexcept
         : localFogVolumes(allocator), heterogeneousVolumes(allocator),
-          lightShaftBlooms(allocator), visibleRows(allocator),
-          batches(allocator), velocityBatches(allocator), materialDepthBatches(allocator),
-          baseBatches(allocator), translucentBatches(allocator), distortionBatches(allocator),
-          waterBatches(allocator), wireframeBatches(allocator),
+          heterogeneousVolumeShadows(allocator), lightShaftBlooms(allocator),
+          visibleRows(allocator), batches(allocator), velocityBatches(allocator),
+          materialDepthBatches(allocator), baseBatches(allocator), translucentBatches(allocator),
+          distortionBatches(allocator), waterBatches(allocator), wireframeBatches(allocator),
           volumetricFogVoxelizeBatches(allocator), lights(allocator), lightGrid(allocator),
           simpleElements(allocator) {
     }
@@ -293,6 +295,9 @@ struct RenderViewResult {
     // 이종 볼륨(47.5b절 HV2 — 가까운 것부터, 볼륨마다 광원 데이터 번호 목록)이다. 켜는 조건이
     // 거짓이면 비었다.
     HeterogeneousVolumeView heterogeneousVolumes;
+    // HV가 드리우는 Beer 그림자 맵(47.5e절 HV6a — 광원마다 맵 설정·시전 볼륨, 기록은 광원 데이터
+    // 뒤)이다. 켜는 조건이 거짓이면 비었다.
+    HeterogeneousVolumeShadowView heterogeneousVolumeShadows;
     // 광선 축(40.5g절 LS1b — 설정 켬·조명 view): 가림 광원(장면 행 순서 마지막의 가림 켬
     // directional — 없거나 카메라 뒤면 visible 거짓, UE처럼 마지막이 남는다), bloom 켬
     // directional마다 셰이더 값(카메라 앞만, 행 순서), 흐림 pass 수·첫 pass 거리다.
@@ -674,6 +679,9 @@ private:
     // view마다 단순 요소 정점을 만든다(39.5a절 RS13a — BuildViews 뒤).
     void BuildSimpleElements(const RendererFramePacket& packet) noexcept;
     Result<void> BuildShadows(const RenderScene& scene, const GpuScene& gpuScene) noexcept;
+    // view마다 HV 그림자 맵을 만들고 기록을 광원 데이터 뒤에 붙인다(47.5e절 HV6a —
+    // RendererHeterogeneousVolumeShadow.cpp, BuildShadows 뒤).
+    Result<void> BuildHeterogeneousVolumeShadows(const RenderScene& scene) noexcept;
     Result<RenderViewResult*> NextViewResult() noexcept;
     // view 하나의 결과(광원·grid·안개·대기·가시성·묶음)를 만든다 — packet view와 capture view가
     // 같이 쓴다. capture view(reflectionCapture)는 반사 capture를 셰이딩하지 않는다(30.3절).
@@ -823,6 +831,12 @@ private:
     uint32 lastShadowSkipped_ = 0;
     // 직전 프레임의 광원 데이터 상한으로 뺀 그림자 수다(바뀔 때 Warning 한 번).
     uint32 lastShadowOverLimit_ = 0;
+    // 직전 프레임의 광원 데이터 상한으로 뺀 HV 그림자 맵 수와 설정을 만들지 못한 맵 수다(바뀔 때
+    // Warning 한 번 — 47.5e절 HV6a).
+    uint32 lastHeterogeneousVolumeShadowOverLimit_ = 0;
+    uint32 lastHeterogeneousVolumeShadowSetupFailures_ = 0;
+    // AVSM(그림자 종류 0)을 아직 그리지 않음을 알렸는가(Warning 한 번 — 47.5e절 HV6a, HV6b 전)다.
+    bool heterogeneousVolumeShadowTypeReported_ = false;
 };
 
 } // namespace rocks::render

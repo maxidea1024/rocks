@@ -6869,14 +6869,12 @@ void RunVolumeMaterialScene(graphics::Device& device, Allocator& allocator,
 // 색을 읽는다. mode가 볼륨 유무·show flag·경로·숨김을 정한다.
 constexpr render::RenderSceneId HeterogeneousVolumeSceneId{30, 1, 0};
 
-void RunHeterogeneousVolumeScene(graphics::Device& device, Allocator& allocator,
-                                 render::RenderHandleTable& handles,
-                                 render::ShaderSet& engineShaders,
-                                 render::ShaderSet& projectShaders,
-                                 const render::SharedConstantSlotTable& slots,
-                                 LoadedContent& content, HeterogeneousVolumeSceneMode mode,
-                                 Array<render::RenderHandle>& removals,
-                                 HeterogeneousVolumeSceneReadback& out) noexcept {
+void RunHeterogeneousVolumeScene(
+    graphics::Device& device, Allocator& allocator, render::RenderHandleTable& handles,
+    render::ShaderSet& engineShaders, render::ShaderSet& projectShaders,
+    const render::SharedConstantSlotTable& slots, LoadedContent& content, const MaterialMesh& cube,
+    HeterogeneousVolumeSceneMode mode, Array<render::RenderHandle>& removals,
+    HeterogeneousVolumeSceneReadback& out) noexcept {
     out.size = IntVec2(SceneSize, SceneSize);
     out.mode = mode;
     render::GraphResourcePool pool(allocator, device);
@@ -6897,6 +6895,9 @@ void RunHeterogeneousVolumeScene(graphics::Device& device, Allocator& allocator,
         desc.heterogeneousVolume.upsampleMode = 2;
         desc.heterogeneousVolume.filterMode = 2;
     }
+
+    // 그림자 run(47.5e절 HV6a)은 Beer 그림자 맵을 켠다(끔 run은 같은 장면의 기준).
+    desc.heterogeneousVolume.shadows = mode == HeterogeneousVolumeSceneMode::Shadow;
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
     gpuDesc.screenSpaceReflectionQuality = 0;
@@ -6926,9 +6927,22 @@ void RunHeterogeneousVolumeScene(graphics::Device& device, Allocator& allocator,
     const render::RenderHeterogeneousVolumeAdd volume{
         render::RenderHeterogeneousVolumeId{SlotHandle{0, 1}},
         HeterogeneousVolumeSceneVolume(MaterialIdOf(TestMaterial::VolumeConstant),
-                                       mode != HeterogeneousVolumeSceneMode::Hidden)};
+                                       mode != HeterogeneousVolumeSceneMode::Hidden, mode)};
     const render::RenderLightAdd light{render::RenderLightId{SlotHandle{0, 1}},
-                                       HeterogeneousVolumeSceneSun()};
+                                       HeterogeneousVolumeSceneSun(mode)};
+    // 그림자 run의 바닥(DefaultLit 상자 — 그림자를 드리우지 않는다)이다.
+    const render::RenderMeshAdd floorMesh{render::RenderMeshId{SlotHandle{0, 1}},
+                                          MeshDescOf(cube, false)};
+    const render::RenderMaterialId floorMaterial = MaterialIdOf(TestMaterial::LitOccluded);
+    render::RenderInstanceAdd floor;
+    floor.id = render::RenderInstanceId{SlotHandle{0, 1}};
+    floor.desc.mesh = floorMesh.id;
+    floor.desc.localToWorld =
+        Mat4d::Scale(HeterogeneousVolumeSceneFloorHalf * (1.0 / SimpleSceneCubeHalf)) *
+        Mat4d::Translation(HeterogeneousVolumeSceneFloorCenter);
+    floor.desc.actorWorldPosition = HeterogeneousVolumeSceneFloorCenter;
+    floor.desc.flags = render::RenderInstanceVisible;
+    floor.desc.sectionMaterials = Span<const render::RenderMaterialId>(&floorMaterial, 1);
     render::ViewDesc view;
     view.id = render::ViewId{SlotHandle{0, 1}};
     view.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
@@ -6953,6 +6967,11 @@ void RunHeterogeneousVolumeScene(graphics::Device& device, Allocator& allocator,
             Span<const render::RenderHeterogeneousVolumeAdd>(&volume, 1);
     }
 
+    if (HeterogeneousVolumeSceneShadowRun(mode)) {
+        packet.changes.meshAdds = Span<const render::RenderMeshAdd>(&floorMesh, 1);
+        packet.changes.adds = Span<const render::RenderInstanceAdd>(&floor, 1);
+    }
+
     packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
     render::RenderGraphDesc graphDesc;
     graphDesc.device = &device;
@@ -6968,8 +6987,8 @@ void RunHeterogeneousVolumeScene(graphics::Device& device, Allocator& allocator,
         Array<render::RendererSceneOutput> outputs(allocator);
         ok = renderer.ApplyFrame(packet, FirstFrame).IsOk() &&
              gpu.UploadScene(device, handles, HeterogeneousVolumeSceneId).IsOk() &&
-             gpu.AddScenePasses(device, handles, graph, cache, HeterogeneousVolumeSceneId,
-                                outputs, frameRetired)
+             gpu.AddScenePasses(device, handles, graph, cache, HeterogeneousVolumeSceneId, outputs,
+                                frameRetired)
                  .IsOk() &&
              outputs.Size() == 1 && !outputs[0].sceneColor.IsNull();
         Check(ok, "scene HV applies, uploads and adds the scene passes");
@@ -7116,7 +7135,8 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
 
     // 실시간 capture run(44.5f절 VC6d1)은 시간 분할 run만 시간 분할한다.
     if (realTimeCapture) {
-        gpuDesc.skyLightTimeSlice.enabled = mode == VolumetricCloudSceneMode::CloudSkyRealTimeSliced;
+        gpuDesc.skyLightTimeSlice.enabled =
+            mode == VolumetricCloudSceneMode::CloudSkyRealTimeSliced;
     }
 
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
@@ -7519,10 +7539,10 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         }
 
         out.minMax = history.minMax;
-        out.minMaxExpected = reconstructed && target.mode == 0 &&
-                             device.Info().backend != graphics::Backend::OpenGL;
-        out.traceComputeExpected = device.Info().backend != graphics::Backend::OpenGL &&
-                                   !out.cloudSettings.disableCompute;
+        out.minMaxExpected =
+            reconstructed && target.mode == 0 && device.Info().backend != graphics::Backend::OpenGL;
+        out.traceComputeExpected =
+            device.Info().backend != graphics::Backend::OpenGL && !out.cloudSettings.disableCompute;
         const usize depthBytes = out.minMax ? 8 : 4;
         if (cloudExported) {
             out.present =
@@ -7537,12 +7557,12 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
             const usize halfTexels =
                 static_cast<usize>(out.reconstructSize.x) * out.reconstructSize.y;
             out.reconstructFrameId = history.frameId;
-            out.present =
-                out.present && !history.color.IsNull() && history.size == out.reconstructSize &&
-                ReadExported(device, handles, history.color, halfTexels * 8,
-                             out.reconstructColor) &&
-                ReadExported(device, handles, history.depth, halfTexels * depthBytes,
-                             out.reconstructDepth);
+            out.present = out.present && !history.color.IsNull() &&
+                          history.size == out.reconstructSize &&
+                          ReadExported(device, handles, history.color, halfTexels * 8,
+                                       out.reconstructColor) &&
+                          ReadExported(device, handles, history.depth, halfTexels * depthBytes,
+                                       out.reconstructDepth);
             if (out.minMax) {
                 out.present =
                     out.present && !history.secondary.IsNull() &&
@@ -17504,9 +17524,8 @@ ROCKS_NOINLINE void RunAlphaHoldoutScenes(const char* name, graphics::Device& de
         readback->alphaHoldoutSupport = support;
         readback->alphaHoldoutPropagate = propagate;
         RunShadingModelScene(device, allocator, handles, engineShaders, projectShaders, slots,
-                             content, cube,
-                             Span<const SceneInstance>(cubes, ShadingModelCubeCount), false, true,
-                             removals, *readback);
+                             content, cube, Span<const SceneInstance>(cubes, ShadingModelCubeCount),
+                             false, true, removals, *readback);
         return readback;
     };
     const UniquePtr<ShadingModelSceneReadback> propagateOff = run(true, false);
@@ -17541,8 +17560,8 @@ ROCKS_NOINLINE void RunEnvironmentHoldoutScenes(const char* name, graphics::Devi
     CheckEnvironmentHoldoutScene(name, runs, &Check);
 }
 
-// 장면 TH(46.7절 HO4 — 반투명 holdout, 46.8절 HO5 — 소비자)를 판 열로 그려 대조한다. readback 배열은 이 함수 frame에만
-// 있다(RunContentChecks frame이 크다 — ROCKS_NOINLINE).
+// 장면 TH(46.7절 HO4 — 반투명 holdout, 46.8절 HO5 — 소비자)를 판 열로 그려 대조한다. readback
+// 배열은 이 함수 frame에만 있다(RunContentChecks frame이 크다 — ROCKS_NOINLINE).
 ROCKS_NOINLINE void RunTranslucentHoldoutScenes(const char* name, graphics::Device& device,
                                                 Allocator& allocator,
                                                 render::RenderHandleTable& handles,
@@ -18311,10 +18330,12 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 CheckVolumeMaterialScene(volumeRuns, &Check);
             }
 
-            // 장면 HV(이종 볼륨 — 47.5b·47.5c·47.5d절): 없음·볼륨·show flag 끔·Forward+·숨김·캐시
-            // 끔·투과율 캐시·축소 2.
-            if (testContent) {
+            // 장면 HV(이종 볼륨 — 47.5b–47.5e절): 없음·볼륨·show flag 끔·Forward+·숨김·캐시
+            // 끔·투과율 캐시·축소 2·그림자 켬·끔(바닥 cube).
+            if (meshes && testContent) {
                 HeterogeneousVolumeSceneReadback heterogeneousRuns[] = {
+                    HeterogeneousVolumeSceneReadback(allocator),
+                    HeterogeneousVolumeSceneReadback(allocator),
                     HeterogeneousVolumeSceneReadback(allocator),
                     HeterogeneousVolumeSceneReadback(allocator),
                     HeterogeneousVolumeSceneReadback(allocator),
@@ -18324,20 +18345,23 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     HeterogeneousVolumeSceneReadback(allocator),
                     HeterogeneousVolumeSceneReadback(allocator)};
                 const HeterogeneousVolumeSceneMode heterogeneousModes[] = {
-                    HeterogeneousVolumeSceneMode::NoVolume, HeterogeneousVolumeSceneMode::Volume,
+                    HeterogeneousVolumeSceneMode::NoVolume,
+                    HeterogeneousVolumeSceneMode::Volume,
                     HeterogeneousVolumeSceneMode::ShowFlagOff,
                     HeterogeneousVolumeSceneMode::ForwardPlus,
                     HeterogeneousVolumeSceneMode::Hidden,
                     HeterogeneousVolumeSceneMode::LightingCacheOff,
                     HeterogeneousVolumeSceneMode::TransmittanceCache,
-                    HeterogeneousVolumeSceneMode::Downsampled};
+                    HeterogeneousVolumeSceneMode::Downsampled,
+                    HeterogeneousVolumeSceneMode::Shadow,
+                    HeterogeneousVolumeSceneMode::ShadowOff};
                 static_assert(sizeof(heterogeneousModes) / sizeof(heterogeneousModes[0]) ==
                               HeterogeneousVolumeSceneRunCount);
                 for (uint32 index = 0; index < HeterogeneousVolumeSceneRunCount; ++index) {
                     RunHeterogeneousVolumeScene(
                         device, allocator, handles, *resources.Shaders(),
                         *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(), content,
-                        heterogeneousModes[index], removals, heterogeneousRuns[index]);
+                        cube, heterogeneousModes[index], removals, heterogeneousRuns[index]);
                 }
 
                 CheckHeterogeneousVolumeScene(heterogeneousRuns, &Check);

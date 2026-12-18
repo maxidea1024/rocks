@@ -73,6 +73,9 @@ struct DeferredLightingInputs {
     // CreateVolumetricCloudShadowBlackTexture의 1×1 검정). 직접광 pass는 null을 거부하고 반사
     // 합성 pass는 읽지 않는다.
     GraphTexture cloudShadowMaps[VolumetricCloudShadowMaxLights];
+    // 이종 볼륨 Beer 그림자 맵 배열(47.5e절 HV6a — 직접광 pass만 읽는다, 맵이 없는 view는
+    // CreateHeterogeneousVolumeShadowMapEmpty의 1×1×1). 직접광 pass는 null을 거부한다.
+    GraphTexture heterogeneousVolumeShadowMaps;
     // view 사각형(픽셀)이다.
     IntVec2 viewRectMin;
     IntVec2 renderSize;

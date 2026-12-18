@@ -365,9 +365,9 @@ struct alignas(16) VolumetricCloudConstants {
     // 투영(44.5f절 VC6e — UE IsOrthoProjection·View.OrthoFarPlane): (직교 1·0, 직교 먼 평면 cm —
     // 카메라 기준, 0, 0)이다. 직교면 추적 광선 원점이 픽셀 근평면 점이다.
     shader::ShaderFloat4 cloudProjection;
-    // 대기 광원 0·1의 raw 조도(44.5f절 VC6f — UE Light0Illuminance·Light1Illuminance: 산란 배율·표본
-    // 켬을 곱하기 전, 지면 기여만 쓴다, 광원이 없으면 0)다. 광원 0의 w는 표본마다 대기 투과율(UE
-    // CLOUD_PER_SAMPLE_ATMOSPHERE_TRANSMITTANCE) 1·0, 광원 1의 w는 0이다.
+    // 대기 광원 0·1의 raw 조도(44.5f절 VC6f — UE Light0Illuminance·Light1Illuminance: 산란
+    // 배율·표본 켬을 곱하기 전, 지면 기여만 쓴다, 광원이 없으면 0)다. 광원 0의 w는 표본마다 대기
+    // 투과율(UE CLOUD_PER_SAMPLE_ATMOSPHERE_TRANSMITTANCE) 1·0, 광원 1의 w는 0이다.
     shader::ShaderFloat4 cloudLight0RawIlluminance;
     shader::ShaderFloat4 cloudLight1RawIlluminance;
     // 고품질 공중 원근(44.5f절 VC6h1 — UE r.VolumetricCloud.HighQualityAerialPerspective): (켬 1·0,
@@ -382,8 +382,9 @@ struct alignas(16) VolumetricCloudConstants {
     // UE bAccumulateAlphaHoldOut, Mode 3). PS는 셋 다 읽지 않는다(고정 섞기, UE도 CS 전용).
     shader::ShaderFloat4 cloudTraceOutput;
     // 빈 공간 건너뛰기(44.5h절 VC7a — UE EmptySpaceSkippingSliceDepth·StartTracingSliceBias·
-    // SampleCorners): (slice 깊이 cm, 시작 slice bias, 모서리 표본 1·0, 0)이다. 추적 주 행진의 머티리얼
-    // 구 반지름(0.5 × slice × 1.73)은 켬과 무관하게 x를 쓰고, 빈 공간 건너뛰기 CS가 셋을 읽는다.
+    // SampleCorners): (slice 깊이 cm, 시작 slice bias, 모서리 표본 1·0, 0)이다. 추적 주 행진의
+    // 머티리얼 구 반지름(0.5 × slice × 1.73)은 켬과 무관하게 x를 쓰고, 빈 공간 건너뛰기 CS가 셋을
+    // 읽는다.
     shader::ShaderFloat4 cloudEmptySpaceSkipping;
 };
 
@@ -493,10 +494,10 @@ struct alignas(16) HeightFogConstants {
     shader::ShaderFloat4 volumetricFogHistory;
     // 화면이 덮는 격자 UV 비(xy — history 거부 상한, UE VolumetricFogPrevUVMaxForTemporalBlend)다.
     shader::ShaderFloat4 volumetricFogHistoryUv;
-    // 반투명 위 구름(Renderer 44.5f절 VC6h2 — UE TranslucentBasePass ApplyVolumetricCloudOnTransparent·
-    // SoftBlendingDistanceKm·VolumetricCloudColorUVMax)이다: (적용 1·0, soft blending 거리 km, 구름
-    // 버퍼 UV 상한 x·y). 적용이 0이면 나머지는 읽지 않는다. 구름 버퍼는 메시 pass 파라미터
-    // cloudOnTranslucentColor·Depth다.
+    // 반투명 위 구름(Renderer 44.5f절 VC6h2 — UE TranslucentBasePass
+    // ApplyVolumetricCloudOnTransparent· SoftBlendingDistanceKm·VolumetricCloudColorUVMax)이다:
+    // (적용 1·0, soft blending 거리 km, 구름 버퍼 UV 상한 x·y). 적용이 0이면 나머지는 읽지 않는다.
+    // 구름 버퍼는 메시 pass 파라미터 cloudOnTranslucentColor·Depth다.
     shader::ShaderFloat4 cloudOnTranslucent;
 };
 
@@ -510,8 +511,9 @@ inline constexpr uint32 VolumetricFogFlagPrevConservativeDepth = 1u << 3;
 // sky atmosphere 상수 atmosphereFlags.x의 표지 bit다(HLSL은 Sky/SkyAtmosphereBase.rsh에 같은 값):
 // 표면(반투명·구름)에 카메라 AP를 적용하는가(Renderer 44.5f절 — UE IsSkyAtmosphereRenderedInMain ∨
 // 반사 capture view, SkyAtmosphereCommon.ush:54)와 AP CS가 Mie·Rayleigh 분리 볼륨을 쓰는가(44.5f절
-// VC6a2 — 구름 렌더 값의 공중 원근 Mie·Rayleigh 시작 거리 > 0)다. 360은 AP 볼륨이 위도·경도 셀인가다
-// (44.5f절 VC6d2 — 실시간 sky light capture 구름의 capture 위치 볼륨, UE RealTimeReflection360Mode).
+// VC6a2 — 구름 렌더 값의 공중 원근 Mie·Rayleigh 시작 거리 > 0)다. 360은 AP 볼륨이 위도·경도
+// 셀인가다 (44.5f절 VC6d2 — 실시간 sky light capture 구름의 capture 위치 볼륨, UE
+// RealTimeReflection360Mode).
 inline constexpr uint32 SkyAtmosphereFlagAerialPerspectiveOnSurfaces = 1u << 0;
 inline constexpr uint32 SkyAtmosphereFlagSeparatedAerialPerspective = 1u << 1;
 inline constexpr uint32 SkyAtmosphereFlag360AerialPerspective = 1u << 2;
@@ -582,11 +584,11 @@ inline constexpr uint32 MeshDrawFlagTranslucentHoldoutPass = 1u << 3;
 // View.bPrimitiveAlphaHoldoutEnabled, HLSL VIEW_FLAG_PRIMITIVE_ALPHA_HOLDOUT). bit 1·2는
 // SubsurfaceView*다.
 inline constexpr uint32 ViewFlagPrimitiveAlphaHoldout = 1u << 2;
-// View 상수 viewFlags bit: 이 view가 출력 알파를 전파하고 반사 capture view가 아니다(Renderer 46.6절
-// HO3 — UE bPropagateAlphaNonReflection, HLSL VIEW_FLAG_PROPAGATE_ALPHA).
+// View 상수 viewFlags bit: 이 view가 출력 알파를 전파하고 반사 capture view가
+// 아니다(Renderer 46.6절 HO3 — UE bPropagateAlphaNonReflection, HLSL VIEW_FLAG_PROPAGATE_ALPHA).
 inline constexpr uint32 ViewFlagPropagateAlpha = 1u << 3;
-// View 상수 viewFlags bit: 장면의 하늘 대기·볼륨 구름·height fog가 holdout이다(Renderer 46.6절 HO3 —
-// UE EnvironmentComponentsFlags, HLSL VIEW_FLAG_*_HOLDOUT). view가 holdout을 허용하지 않거나
+// View 상수 viewFlags bit: 장면의 하늘 대기·볼륨 구름·height fog가 holdout이다(Renderer 46.6절 HO3
+// — UE EnvironmentComponentsFlags, HLSL VIEW_FLAG_*_HOLDOUT). view가 holdout을 허용하지 않거나
 // capture view면 0이다.
 inline constexpr uint32 ViewFlagSkyAtmosphereHoldout = 1u << 4;
 inline constexpr uint32 ViewFlagVolumetricCloudHoldout = 1u << 5;
@@ -803,8 +805,9 @@ struct alignas(16) MeshPassParameters {
     // 1/4 장면 깊이 min/max(Renderer 44.5g절 VC8c — RG16Float (min, max) device Z, 정수 Load)다.
     // min/max 추적 CS(VolumetricCloudTraceMinMaxCompute)만 묶는다.
     GraphTextureParameter<shader::ShaderTexture2D<>> cloudSceneDepthMinMax;
-    // 빈 공간 건너뛰기 앞 깊이(Renderer 44.5h절 VC7a — R16Float 32 × 32 km, 정수 Load)다. 추적 CS 둘이
-    // 머티리얼에 빈 공간 건너뛰기 출력이 있을 때 읽는다(끄면 1 × 1 검정 — 0이라 건너뛰지 않는다).
+    // 빈 공간 건너뛰기 앞 깊이(Renderer 44.5h절 VC7a — R16Float 32 × 32 km, 정수 Load)다. 추적 CS
+    // 둘이 머티리얼에 빈 공간 건너뛰기 출력이 있을 때 읽는다(끄면 1 × 1 검정 — 0이라 건너뛰지
+    // 않는다).
     GraphTextureParameter<shader::ShaderTexture2D<float>> cloudStartTracingDistance;
     // 추적 안 지역 안개 볼륨(Renderer 44.5g절 VC8d — UE FCloudLocalFogVolume): view의 지역 안개
     // 볼륨 값(머리 float4 다섯 + 볼륨마다 일곱)과 tile 목록이다. 추적 CS 둘만 묶는다(이름 표가
@@ -819,6 +822,10 @@ struct alignas(16) MeshPassParameters {
     // 1은 광원 투과율, 정수 Load 삼선형)다. 단일 산란 CS만 묶는다(캐시를 쓰지 않으면 셰이더가 읽지
     // 않는 1×1×1).
     GraphTextureParameter<shader::ShaderTexture3D<>> heterogeneousVolumeLightingCache;
+    // 이종 볼륨 Beer 그림자 맵 배열(Renderer 47.5e절 HV6a — RGBA16Float 또는 RGBA32Float, 층마다 맵
+    // 하나, 짝 샘플러 bilinear clamp)이다. 반투명 pass만 묶어 읽는다(광원 칸 10.y ≥ 0인 광원 — 맵이
+    // 없는 view는 1×1×1 0).
+    GraphTextureParameter<shader::ShaderTexture2DArray<>> heterogeneousVolumeShadowMaps;
 };
 
 // Forward+ screen-space 반사 상수 slot `ForwardScreenSpaceReflections`다(Renderer 34.2절 RS10d — UE
@@ -864,6 +871,9 @@ struct alignas(16) DeferredLightingParameters {
     // 대기 광원 0·1의 구름 그림자 맵(44.5d절 VC4b3 — 직접광 PS가 directional 기여에 곱한다, 없으면
     // 1×1 검정)이다.
     CloudShadowMapResources cloudShadowMaps;
+    // 이종 볼륨 Beer 그림자 맵 배열(47.5e절 HV6a — 직접광 PS가 광원 칸 10.y ≥ 0인 광원 기여에
+    // 곱한다, 짝 샘플러 bilinear clamp, 맵이 없는 view는 1×1×1 0)이다.
+    GraphTextureParameter<shader::ShaderTexture2DArray<>> heterogeneousVolumeShadowMaps;
 };
 
 // 물 반사 합성 pass 파라미터 구조체다(Renderer 32.13절 RS9d3c — 엔진 타입
@@ -1148,8 +1158,9 @@ struct alignas(16) VolumetricCloudComposeParameters {
 };
 
 // 이종 볼륨 합성 PS의 파라미터 구조체다(Renderer 47.5b절 HV2 — 엔진 타입
-// HeterogeneousVolumeComposePixel·HeterogeneousVolumeHoldoutComposePixel): 휘도 타깃(rgb 휘도 × 노출
-// 전 배율, a 투과율 — 정수 Load)과 holdout 타깃(47.5d절 HV5 — R32Float, holdout PS만 읽는다)이다.
+// HeterogeneousVolumeComposePixel·HeterogeneousVolumeHoldoutComposePixel): 휘도 타깃(rgb 휘도 ×
+// 노출 전 배율, a 투과율 — 정수 Load)과 holdout 타깃(47.5d절 HV5 — R32Float, holdout PS만
+// 읽는다)이다.
 ROCKS_SHADER_PARAMETERS(Name = "HeterogeneousVolumeCompose")
 struct alignas(16) HeterogeneousVolumeComposeParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> heterogeneousVolumeRadiance;
@@ -1178,7 +1189,8 @@ struct alignas(16) HeterogeneousVolumeUpsampleParameters {
 // 업샘플·필터 CS의 dispatch별 상수다(48 byte — 셰이더는 HeterogeneousVolumeUpsampleRoot.<멤버>).
 // rect = (업샘플 사각형 min x·y, 크기 x·y — UE UpsampledViewRectMin·UpsampledViewRect),
 // controls = (이번 배율 i, 방식 — 업샘플 1 최근접·2 bilinear, 필터 1 bilateral·2 Gaussian 3×3·3
-// Gaussian 5×5, bilateral 폭, 0), extent = (대상 폭, 높이 — UE UpsampledResolution, 원본 폭, 높이)다.
+// Gaussian 5×5, bilateral 폭, 0), extent = (대상 폭, 높이 — UE UpsampledResolution, 원본 폭,
+// 높이)다.
 ROCKS_SHADER_PARAMETERS(Name = "HeterogeneousVolumeUpsampleRoot", RootConstants)
 struct alignas(16) HeterogeneousVolumeUpsampleConstants {
     shader::ShaderInt4 rect;
@@ -1353,8 +1365,8 @@ struct alignas(16) SkyLightPassConstants {
     // TextureViewBaseMip)다. SH는 x가 읽는 mip이다. 반사 capture 배열 복사는 z가 mip 크기다.
     shader::ShaderUint4 mip;
     // 반사 capture face 옮기기(30.3절 RS7b2): (face, capture view near(cm), sky light 있음 1·0, sky
-    // 문턱 거리(cm))다. 실시간 capture 구름 합성 PS(44.5f절 VC6d1)는 (face, 구름 텍스처 있음 1·0, 0,
-    // 0)이다.
+    // 문턱 거리(cm))다. 실시간 capture 구름 합성 PS(44.5f절 VC6d1)는 (face, 구름 텍스처 있음 1·0,
+    // 0, 0)이다.
     shader::ShaderFloat4 reflection;
     // 지정 cube 복사(30.3절 RS7b5b): (sin, cos — 원본 cube의 Z축 회전, 0, 0)이다(UE
     // SinCosSourceCubemapRotation).

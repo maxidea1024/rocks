@@ -44,6 +44,8 @@
 #define CONTACT_SHADOW_ORTHOGRAPHIC() DeferredIsOrthographicView()
 // 대기 광원 directional의 표면 구름 그림자(44.5d절 VC4b3 — UE USE_CLOUD_TRANSMITTANCE, Forward+는 쓰지 않는다)다.
 #define DIRECT_LIGHTING_CLOUD_SHADOW 1
+// 이종 볼륨 Beer 그림자(47.5e절 HV6a — UE RenderVolumetricShadowMaskForLight)다.
+#define DIRECT_LIGHTING_HETEROGENEOUS_VOLUME_SHADOW 1
 
 // 직교 투영인가(UE IsOrthoProjection — viewToClip._44 ≥ 1)다. contact shadow 길이도 읽는다.
 bool DeferredIsOrthographicView() {

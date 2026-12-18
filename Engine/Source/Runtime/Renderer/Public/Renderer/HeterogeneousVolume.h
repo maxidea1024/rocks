@@ -100,6 +100,24 @@ struct HeterogeneousVolumeSettings {
     // 상수·2 선형·3 3차 — UE StochasticFiltering 3)이다.
     bool velocity = false;
     int32 stochasticFiltering = 3;
+    // HV가 드리우는 그림자(47.5e절 HV6a — UE Shadows 0), 그림자 맵 종류(0 AVSM — HV6b, 1 Beer —
+    // UE Shadows.Type 1), 해상도(UE Shadows.Resolution 512 — [1, 2048]), 정밀도(0 RGBA16Float·1
+    // RGBA32Float — UE Shadows.Precision 0), point·rect·spot 투영 near(cm — UE
+    // Shadows.NearClippingDistance 1)다.
+    bool shadows = false;
+    int32 shadowType = 1;
+    int32 shadowResolution = 512;
+    int32 shadowPrecision = 0;
+    float shadowNearClippingDistance = 1.0f;
+    // directional cascade 방식(0 끔·1 view frustum·2 clipmap·3 autofit — UE Shadows.Cascades 1)과
+    // pixel snapping 단위(UE Shadows.Cascades.PixelSnapping 16)다.
+    int32 shadowCascades = 1;
+    int32 shadowCascadePixelSnapping = 16;
+    // 광원 종류마다 HV 그림자를 만드는가다(UE Shadows.LightType.* 1).
+    bool shadowLightTypeDirectional = true;
+    bool shadowLightTypePoint = true;
+    bool shadowLightTypeSpot = true;
+    bool shadowLightTypeRect = true;
 };
 
 // local bounds다(중심·반 크기). sphereRadius는 world bounds의 구 반경이다(UE FBoxSphereBounds —
@@ -112,27 +130,27 @@ struct HeterogeneousVolumeBounds {
 
 // 해상도의 local bounds다: 반 크기 = 해상도 ÷ 2(voxel 하나 = 1 unit), 중심 = pivot이면 0, 아니면
 // 반 크기(UE CalcBounds — HeterogeneousVolumeComponent.cpp:371–386). 해상도 성분은 ≥ 1이어야 한다.
-ROCKS_RENDERER_API HeterogeneousVolumeBounds HeterogeneousVolumeLocalBounds(
-    const IntVec3& resolution, bool pivotAtCentroid) noexcept;
+ROCKS_RENDERER_API HeterogeneousVolumeBounds
+HeterogeneousVolumeLocalBounds(const IntVec3& resolution, bool pivotAtCentroid) noexcept;
 
 // local bounds 여덟 꼭짓점을 instanceToLocal × localToWorld(행 벡터 — p × M)로 옮긴 world AABB다
 // (UE FBoxSphereBounds::TransformBy(FrameTransform × LocalToWorld)). 구 반경 = min(행렬 열 길이
 // 최대 × |local 반 크기|, |world 반 크기|)다(같은 UE 함수 — 47.5d절 HV5).
-ROCKS_RENDERER_API HeterogeneousVolumeBounds HeterogeneousVolumeWorldBounds(
-    const HeterogeneousVolumeBounds& local, const Mat4d& instanceToLocal,
-    const Mat4d& localToWorld) noexcept;
+ROCKS_RENDERER_API HeterogeneousVolumeBounds
+HeterogeneousVolumeWorldBounds(const HeterogeneousVolumeBounds& local, const Mat4d& instanceToLocal,
+                               const Mat4d& localToWorld) noexcept;
 
 // 최소 voxel 크기다: max(min(2 × world 반 크기 ÷ 해상도), 0.001)(UE 프록시 —
 // HeterogeneousVolumeComponent.cpp:94–99, world bounds를 쓰는 UE 식 그대로).
 ROCKS_RENDERER_API float HeterogeneousVolumeMinimumVoxelSize(const Vec3d& worldExtent,
-                                                            const IntVec3& resolution) noexcept;
+                                                             const IntVec3& resolution) noexcept;
 
 // step 크기(local 단위)다: stepSize > 0이면 그 값, 아니면 voxel = 반 크기 ÷ 해상도(UE 그대로 — 반
 // voxel)와 광선의 축별 t = |voxel ÷ 방향|의 최소 × stepFactor다. 결과는 0.01 이상이다(UE
 // CalcStepSize — RayMarchingTypes.ush:146–157). 방향 성분 0인 축은 건너뛴다(t = +∞).
 ROCKS_RENDERER_API float HeterogeneousVolumeStepSize(const Vec3& localDirection, float stepSize,
-                                                    float stepFactor, const Vec3& localExtent,
-                                                    const IntVec3& resolution) noexcept;
+                                                     float stepFactor, const Vec3& localExtent,
+                                                     const IntVec3& resolution) noexcept;
 
 // step 크기와 수다.
 struct HeterogeneousVolumeSteps {
@@ -142,9 +160,9 @@ struct HeterogeneousVolumeSteps {
 
 // bounds 대각선 ÷ step이 maxStepCount를 넘으면 step = 대각선 ÷ maxStepCount로 늘리고, 수 =
 // max(ceil((tMax − tMin) ÷ step), 1)이다(UE RecalculateStepSize·CalcStepCount — :173–190).
-ROCKS_RENDERER_API HeterogeneousVolumeSteps HeterogeneousVolumeStepCount(
-    float localTMin, float localTMax, float stepSize, const Vec3& localExtent,
-    int32 maxStepCount) noexcept;
+ROCKS_RENDERER_API HeterogeneousVolumeSteps
+HeterogeneousVolumeStepCount(float localTMin, float localTMax, float stepSize,
+                             const Vec3& localExtent, int32 maxStepCount) noexcept;
 
 // 광선과 local box의 교차 구간이다(hit 거짓이면 빗나감). tMin은 0 아래를 0으로 자른다(원점이 안).
 struct HeterogeneousVolumeHit {
@@ -153,9 +171,9 @@ struct HeterogeneousVolumeHit {
     float tMax = 0.0f;
 };
 
-ROCKS_RENDERER_API HeterogeneousVolumeHit IntersectHeterogeneousVolumeBox(
-    const Vec3& origin, const Vec3& direction, const Vec3& boundsOrigin,
-    const Vec3& boundsExtent) noexcept;
+ROCKS_RENDERER_API HeterogeneousVolumeHit
+IntersectHeterogeneousVolumeBox(const Vec3& origin, const Vec3& direction, const Vec3& boundsOrigin,
+                                const Vec3& boundsExtent) noexcept;
 
 // CPU 참조의 상수 매질과 directional 광원 하나다(local 단위 — 시험 box는 world 배율 1).
 struct HeterogeneousVolumeReferenceMedium {
@@ -186,8 +204,8 @@ struct HeterogeneousVolumeReferenceShadow {
 
 // CPU 참조의 조명 캐시다(47.5c절 HV3 — 상수 매질, world 배율이 축마다 같은 box). 방식 2면 voxel
 // 값 = 광원 휘도 × (그림자면 voxel 중심 + toLight × bias에서 행진한 투과율)이고, 방식 1이면 voxel
-// 값 = voxel 중심에서 transmittanceDistance까지 행진한 투과율이다(소멸이 모든 성분 1e−7 아래면 0·1).
-// bias(local) = |2 × 반 크기 ÷ resolution| × voxelBias다(UE CalcShadowBias).
+// 값 = voxel 중심에서 transmittanceDistance까지 행진한 투과율이다(소멸이 모든 성분 1e−7 아래면
+// 0·1). bias(local) = |2 × 반 크기 ÷ resolution| × voxelBias다(UE CalcShadowBias).
 struct HeterogeneousVolumeReferenceCache {
     HeterogeneousVolumeLightingCache mode = HeterogeneousVolumeLightingCache::Off;
     IntVec3 resolution{1, 1, 1};
@@ -205,10 +223,10 @@ struct HeterogeneousVolumeReferenceResult {
 };
 
 // 상수 매질 box 하나를 지나는 광선을 셰이더와 같은 단계 적분으로 계산한다(UE RayMarchingUtils.ush
-// :405–580): 표본 t = tMin + step × (jitter + i), 마지막 step은 tMax − (t − jitter × step)로 줄인다.
-// 휘도 += 발광 × step × T + 입사 × albedo × 소멸 × 1/(4π) × T × step, T ×= exp(−소멸 × step), 모든
-// 성분 T < 1e−7이면 T = 0으로 멈춘다. 입사 = 광원 휘도 × (그림자면 shadow 행진 투과율 — 상수
-// 매질이면 exp(−소멸 × step × 수)). 광선이 box를 빗나가면 (0, 1)이다.
+// :405–580): 표본 t = tMin + step × (jitter + i), 마지막 step은 tMax − (t − jitter × step)로
+// 줄인다. 휘도 += 발광 × step × T + 입사 × albedo × 소멸 × 1/(4π) × T × step, T ×= exp(−소멸 ×
+// step), 모든 성분 T < 1e−7이면 T = 0으로 멈춘다. 입사 = 광원 휘도 × (그림자면 shadow 행진 투과율 —
+// 상수 매질이면 exp(−소멸 × step × 수)). 광선이 box를 빗나가면 (0, 1)이다.
 //   const auto hit = IntersectHeterogeneousVolumeBox(origin, dir, {0, 0, 0}, extent);
 //   const auto steps = HeterogeneousVolumeStepCount(hit.tMin, hit.tMax, step, extent, 512);
 //   const auto r = EvaluateHeterogeneousVolumeBox(origin, dir, {0, 0, 0}, extent, medium, steps,
@@ -251,14 +269,15 @@ ROCKS_RENDERER_API Vec3 HeterogeneousVolumeReferenceShadowTransmittance(
 // 설정 enabled ∧ view의 show flag ∧ Deferred ∧ 반사 capture view가 아님이다(보이는 볼륨 수는
 // BuildHeterogeneousVolumeView가 정한다).
 ROCKS_RENDERER_API bool HeterogeneousVolumesWanted(const HeterogeneousVolumeSettings& settings,
-                                                  const RenderView& view,
-                                                  bool reflectionCapture) noexcept;
+                                                   const RenderView& view,
+                                                   bool reflectionCapture) noexcept;
 
 // local 광원이 world bounds(중심·반 크기, 구 반경 = |반 크기|)에 닿는가다(UE
 // FLocalLightSceneProxy::AffectsBounds — 거리² ≤ (반경 + 구 반경)², spot은
 // FSpotLightSceneProxy::AffectsBounds 구-원뿔 검사). directional은 늘 참이다.
-ROCKS_RENDERER_API bool HeterogeneousVolumeLightAffectsBounds(
-    const RenderLightDesc& light, const HeterogeneousVolumeBounds& worldBounds) noexcept;
+ROCKS_RENDERER_API bool
+HeterogeneousVolumeLightAffectsBounds(const RenderLightDesc& light,
+                                      const HeterogeneousVolumeBounds& worldBounds) noexcept;
 
 // 유효 조명 캐시 방식이다(UE GetLightingCacheMode — 47.5c절 HV3): scalability가 Cinematic이면
 // clamp(lightingCacheMode, 0, 2), 아니면 in-scattering이다.
@@ -283,7 +302,7 @@ HeterogeneousVolumeDownsampleFactor(const HeterogeneousVolumeSettings& settings)
 
 // 축소 크기다(UE DivideAndRoundUp — ceil(size ÷ factor), factor ≥ 1).
 ROCKS_RENDERER_API IntVec2 HeterogeneousVolumeDownsampledSize(const IntVec2& size,
-                                                             int32 factor) noexcept;
+                                                              int32 factor) noexcept;
 
 // 업샘플 방식(clamp 0–2)·필터 방식(clamp 0–3)·bilateral 폭(clamp 0–11)이다.
 ROCKS_RENDERER_API int32
@@ -322,7 +341,7 @@ HeterogeneousVolumeOfflineRender(const HeterogeneousVolumeSettings& settings,
 // 볼륨을 holdout으로 그리는가다(UE IsHoldout — alpha 전파 ∧ 볼륨 holdout). propagateAlpha는 view
 // 상수 ViewFlagPropagateAlpha bit다.
 ROCKS_RENDERER_API bool HeterogeneousVolumeIsHoldout(const RenderHeterogeneousVolumeDesc& volume,
-                                                    bool propagateAlpha) noexcept;
+                                                     bool propagateAlpha) noexcept;
 
 // CLOD 값이다(UE FLODValue — 기본 0, 0).
 struct HeterogeneousVolumeLod {
@@ -344,13 +363,13 @@ ROCKS_RENDERER_API HeterogeneousVolumeLod HeterogeneousVolumeContinuousLod(
 ROCKS_RENDERER_API float HeterogeneousVolumeLodFactor(float lod, float bias) noexcept;
 
 // 조명 캐시 해상도다(UE GetLightingCacheResolution — LOD 0): 계수 = (설정 덮어쓰기 > 0 ? 그것 :
-// 볼륨 lightingDownsampleFactor)를 0.125 아래로 자르고, int(voxel 해상도(축마다 [1, 1024]) ÷ 계수)를
-// x·y [1, 1024], z [1, 512]로 자른다.
+// 볼륨 lightingDownsampleFactor)를 0.125 아래로 자르고, int(voxel 해상도(축마다 [1, 1024]) ÷
+// 계수)를 x·y [1, 1024], z [1, 512]로 자른다.
 //   // 해상도 128³, 계수 2 → 64³
 //   const IntVec3 size = HeterogeneousVolumeLightingCacheResolution(desc, settings);
-ROCKS_RENDERER_API IntVec3 HeterogeneousVolumeLightingCacheResolution(
-    const RenderHeterogeneousVolumeDesc& volume,
-    const HeterogeneousVolumeSettings& settings) noexcept;
+ROCKS_RENDERER_API IntVec3
+HeterogeneousVolumeLightingCacheResolution(const RenderHeterogeneousVolumeDesc& volume,
+                                           const HeterogeneousVolumeSettings& settings) noexcept;
 
 // LOD를 넣은 캐시 해상도다(47.5d절 HV5): 볼륨 계수에 2^lod(bias 없음 — UE CalcLODFactor(LOD,
 // 0))를 곱한다. 설정 덮어쓰기는 LOD와 무관하다.
@@ -391,7 +410,7 @@ HeterogeneousVolumeLightingCacheDispatches(const HeterogeneousVolumeVoxelRange& 
 // 그림자 bias(world cm)다(UE CalcShadowBias): voxel 벡터 = 2 × local 반 크기 ÷ 캐시 해상도를
 // instance → world 행렬로 방향 변환한 길이 × 볼륨 shadowBiasFactor다. 해상도 축이 0 이하면 0이다.
 ROCKS_RENDERER_API float HeterogeneousVolumeShadowBias(const RenderHeterogeneousVolumeDesc& volume,
-                                                      const IntVec3& cacheResolution) noexcept;
+                                                       const IntVec3& cacheResolution) noexcept;
 
 // 볼륨 하나를 비추는 광원의 광원 데이터 번호(directional 순서, 그다음 local — view 광원 데이터와
 // 같은 순서)를 out 끝에 붙인다(UE GatherLights — HeterogeneousVolumes.cpp:1722–1735): 종류 설정이

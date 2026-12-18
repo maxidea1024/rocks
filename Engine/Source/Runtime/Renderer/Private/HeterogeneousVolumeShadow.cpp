@@ -1,0 +1,812 @@
+#include <Renderer/HeterogeneousVolumeShadow.h>
+
+#include <Core/Math/MathUtility.h>
+#include <Core/Math/MatrixFactory.h>
+#include <Core/Math/Rotator.h>
+#include <Platform/PlatformMath.h>
+#include <Renderer/LightGrid.h>
+#include <Renderer/RenderHeterogeneousVolumeTable.h>
+#include <Renderer/RenderLightTable.h>
+
+namespace rocks::render {
+
+namespace {
+
+using platform::PlatformMath;
+
+// UE ScreenMatrix = Scale(0.5, −0.5, −0.5) · Translation(0.5, 0.5, 0.5)다(행 벡터).
+Mat4d ShadowScreenMatrix() noexcept {
+    return Mat4d::Scale(Vec3d(0.5, -0.5, -0.5)) * Mat4d::Translation(Vec3d(0.5, 0.5, 0.5));
+}
+
+// UE FaceMatrix(행 (0,0,1,0)·(0,1,0,0)·(−1,0,0,0)·(0,0,0,1)) — light x(빛 방향)를 깊이로 보낸다.
+Mat4d ShadowFaceMatrix() noexcept {
+    return Mat4d::FromRows(Vec4d(0.0, 0.0, 1.0, 0.0), Vec4d(0.0, 1.0, 0.0, 0.0),
+                           Vec4d(-1.0, 0.0, 0.0, 0.0), Vec4d(0.0, 0.0, 0.0, 1.0));
+}
+
+// UE FInverseRotationMatrix(L.Rotation())다.
+Mat4d InverseRotationOf(const Vec3d& direction) noexcept {
+    return MakeInverseRotation(Rotator<double>::FromDirection(direction).ToQuaternion());
+}
+
+HeterogeneousVolumeBounds PointBounds(const Vec3d& point) noexcept {
+    return HeterogeneousVolumeBounds{point, Vec3d(), 0.0};
+}
+
+// 점들을 차례로 더한 bounds다(UE FBoxSphereBounds::Builder += 점 — 순서대로 합친다).
+HeterogeneousVolumeBounds BoundsOfPoints(const Vec3d* points, usize count) noexcept {
+    HeterogeneousVolumeBounds bounds = PointBounds(points[0]);
+    for (usize index = 1; index < count; ++index) {
+        bounds = UnionHeterogeneousVolumeBounds(bounds, PointBounds(points[index]));
+    }
+
+    return bounds;
+}
+
+Vec3d TransformPoint(const Mat4d& matrix, const Vec3d& point) noexcept {
+    return matrix.TransformPosition(point);
+}
+
+// UE GetFrustumVertices(ClipToWorld) — clip (±1, ±1, ±1)을 동차 나눗셈으로 보낸다.
+void FrustumVertices(const Mat4d& clipToWorld, Vec3d (&out)[8]) noexcept {
+    for (uint32 index = 0; index < 8; ++index) {
+        const double x = (index & 1u) != 0 ? 1.0 : -1.0;
+        const double y = ((index >> 1) & 1u) != 0 ? 1.0 : -1.0;
+        const double z = ((index >> 2) & 1u) != 0 ? 1.0 : -1.0;
+        const Vec4d result = clipToWorld.TransformVector4(Vec4d(x, y, z, 1.0));
+        out[index] = Vec3d(result.x / result.w, result.y / result.w, result.z / result.w);
+    }
+}
+
+// 방식 1·2 공통(UE :2525–2580·:2608–2660): world 꼭짓점 8개에서 ToLight·중심·반 크기를 정하고
+// pixel snapping을 건다. translation·scale·원점을 채운다.
+void FitCascadeToVertices(const Vec3d (&worldVertices)[8], const Vec3d& lightDirection,
+                          const Mat4d& rotation, int32 snapping, int32 resolution,
+                          double& maxTraceDistance, Mat4d& translation, Mat4d& scale,
+                          Vec3d& worldOrigin) noexcept {
+    HeterogeneousVolumeBounds worldBounds = BoundsOfPoints(worldVertices, 8);
+    const double maxRadius = math::Max(worldBounds.sphereRadius, maxTraceDistance / 2.0);
+    Vec3d toLight = worldBounds.origin - lightDirection * maxRadius;
+    worldOrigin = toLight;
+    maxTraceDistance = maxRadius * 2.0;
+    const Mat4d worldToLight = Mat4d::Translation(-toLight) * rotation;
+    auto inverse = worldToLight.TryInverse();
+    const Mat4d lightToWorld = inverse ? inverse.Value() : Mat4d::Identity();
+    Vec3d lightVertices[9];
+    for (uint32 index = 0; index < 8; ++index) {
+        lightVertices[index] = TransformPoint(worldToLight, worldVertices[index]);
+    }
+
+    lightVertices[8] = Vec3d();
+    HeterogeneousVolumeBounds lightBounds = BoundsOfPoints(lightVertices, 9);
+    worldBounds.origin = TransformPoint(lightToWorld, lightBounds.origin);
+    if (snapping > 0) {
+        const double pixelDistance =
+            math::Max(lightBounds.extent.y, lightBounds.extent.z) / static_cast<double>(resolution);
+        const double quantum = static_cast<double>(snapping) * pixelDistance;
+        if (quantum > 0.0) {
+            const Vec3d snapped(PlatformMath::Floor(worldBounds.origin.x / quantum) * quantum,
+                                PlatformMath::Floor(worldBounds.origin.y / quantum) * quantum,
+                                PlatformMath::Floor(worldBounds.origin.z / quantum) * quantum);
+            const Vec3d delta = snapped - worldBounds.origin;
+            worldBounds.origin = snapped;
+            const double units[2] = {
+                PlatformMath::Floor(lightBounds.extent.y / quantum + 1.0) + 1.0,
+                PlatformMath::Floor(lightBounds.extent.z / quantum + 1.0) + 1.0};
+            lightBounds.extent.y = units[0] * quantum;
+            lightBounds.extent.z = units[1] * quantum;
+            toLight += delta;
+            worldOrigin = toLight;
+        }
+    }
+
+    translation = Mat4d::Translation(-worldBounds.origin);
+    scale = Mat4d::Scale(
+        Vec3d(1.0 / lightBounds.extent.x, 1.0 / lightBounds.extent.y, 1.0 / lightBounds.extent.z));
+}
+
+Result<void> FinishFace(const Mat4d& translatedToWorldShadow, const Vec3d& translatedOrigin,
+                        const Vec3d& lightDirection, HeterogeneousVolumeShadowFace& face) noexcept {
+    face.translatedWorldToShadow = translatedToWorldShadow;
+    auto inverse = translatedToWorldShadow.TryInverse();
+    if (!inverse) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    face.shadowToTranslatedWorld = inverse.Value();
+    face.translatedOrigin = translatedOrigin;
+    face.plane = Vector4<double>(lightDirection.x, lightDirection.y, lightDirection.z,
+                                 -Dot(translatedOrigin, lightDirection));
+    return Result<void>::Success();
+}
+
+// spot 맵: 그림자 view 투영(reversed-Z — 광원 쪽 1)을 맵 전체 uv로 보낸다(47.5e절 결정).
+Mat4d SpotTranslatedWorldToShadow(const ShadowViewSetup& setup,
+                                  const Vec3d& cameraLocation) noexcept {
+    const Vec3d origin = setup.origin - cameraLocation;
+    const double n = setup.nearZ;
+    const double f = setup.farZ;
+    const Vec3d a0 = setup.axisX * setup.cotHalfFov;
+    const Vec3d a1 = setup.axisY * setup.cotHalfFov;
+    const Vec3d a3 = setup.axisZ;
+    const Vec3d a2 = setup.axisZ * (n / (n - f));
+    const double b0 = -Dot(a0, origin);
+    const double b1 = -Dot(a1, origin);
+    const double b3 = -Dot(a3, origin);
+    const double b2 = -Dot(a2, origin) + n * (f / (f - n));
+    const Mat4d clip = Mat4d::FromColumns(
+        Vector4<double>(a0.x, a0.y, a0.z, b0), Vector4<double>(a1.x, a1.y, a1.z, b1),
+        Vector4<double>(a2.x, a2.y, a2.z, b2), Vector4<double>(a3.x, a3.y, a3.z, b3));
+    return clip * Mat4d::Scale(Vec3d(0.5, -0.5, 1.0)) * Mat4d::Translation(Vec3d(0.5, 0.5, 0.0));
+}
+
+float SafeReciprocal(float value) noexcept {
+    return value > 0.0f ? 1.0f / value : 0.0f;
+}
+
+} // namespace
+
+bool HeterogeneousVolumeShadowsForLightType(const HeterogeneousVolumeSettings& settings,
+                                            RenderLightKind kind) noexcept {
+    switch (kind) {
+    case RenderLightKind::Directional:
+        return settings.lightTypeDirectional && settings.shadowLightTypeDirectional;
+    case RenderLightKind::Point:
+        return settings.lightTypePoint && settings.shadowLightTypePoint;
+    case RenderLightKind::Spot:
+        return settings.lightTypeSpot && settings.shadowLightTypeSpot;
+    case RenderLightKind::Rect:
+        return settings.lightTypeRect && settings.shadowLightTypeRect;
+    }
+
+    return false;
+}
+
+HeterogeneousVolumeCascadeMode
+HeterogeneousVolumeShadowCascadeMode(const HeterogeneousVolumeSettings& settings) noexcept {
+    if (!HeterogeneousVolumeShadowsForLightType(settings, RenderLightKind::Directional) ||
+        settings.shadowCascades == 0) {
+        return HeterogeneousVolumeCascadeMode::Disabled;
+    }
+
+    return static_cast<HeterogeneousVolumeCascadeMode>(math::Clamp(settings.shadowCascades, 0, 3));
+}
+
+int32 HeterogeneousVolumeShadowPixelSnapping(const HeterogeneousVolumeSettings& settings) noexcept {
+    if (HeterogeneousVolumeShadowCascadeMode(settings) ==
+        HeterogeneousVolumeCascadeMode::Disabled) {
+        return 0;
+    }
+
+    return settings.shadowCascadePixelSnapping;
+}
+
+int32 HeterogeneousVolumeShadowResolution(const HeterogeneousVolumeSettings& settings) noexcept {
+    return math::Clamp(settings.shadowResolution, 1, HeterogeneousVolumeShadowMaxResolution);
+}
+
+HeterogeneousVolumeBounds
+UnionHeterogeneousVolumeBounds(const HeterogeneousVolumeBounds& a,
+                               const HeterogeneousVolumeBounds& b) noexcept {
+    const BoxSphereBounds<double> joined =
+        UnionBoxSphereBounds(BoxSphereBounds<double>{a.origin, a.extent, a.sphereRadius},
+                             BoxSphereBounds<double>{b.origin, b.extent, b.sphereRadius});
+    return HeterogeneousVolumeBounds{joined.origin, joined.boxExtent, joined.sphereRadius};
+}
+
+Result<HeterogeneousVolumeShadowMapSetup>
+SetupHeterogeneousVolumeShadowMap(const HeterogeneousVolumeSettings& settings,
+                                  const HeterogeneousVolumeShadowSetupInput& input) noexcept {
+    using SetupResult = Result<HeterogeneousVolumeShadowMapSetup>;
+    if (input.view == nullptr || input.light == nullptr) {
+        return SetupResult::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const RenderView& view = *input.view;
+    const RenderLightDesc& light = *input.light;
+    const Vec3d camera = view.cameraLocation;
+    // translated → world(UE TranslatedWorldToWorldMatrix = Translation(−PreViewTranslation))다.
+    const Mat4d translatedToWorld = Mat4d::Translation(camera);
+    // 빛이 나아가는 방향(UE GetDirection — Rocks desc.direction은 그 반대)이다.
+    const Vec3d L = (-light.direction).NormalizedOr(Vec3d(0.0, 0.0, -1.0));
+    HeterogeneousVolumeShadowMapSetup setup;
+    setup.resolution = HeterogeneousVolumeShadowResolution(settings);
+    setup.maxTraceDistance = static_cast<double>(settings.maxShadowTraceDistance);
+    const Mat4d face = ShadowFaceMatrix();
+    const Mat4d screen = ShadowScreenMatrix();
+    const HeterogeneousVolumeBounds& global = input.globalBounds;
+    if (light.kind == RenderLightKind::Directional) {
+        setup.directional = true;
+        const Mat4d rotation = InverseRotationOf(L);
+        const HeterogeneousVolumeCascadeMode mode = HeterogeneousVolumeShadowCascadeMode(settings);
+        if (mode == HeterogeneousVolumeCascadeMode::Disabled) {
+            // cascade 없음(UE :2770–2795): globalBounds 구 하나.
+            setup.faceCount = 1;
+            const Mat4d worldToShadow =
+                Mat4d::Translation(-global.origin) * rotation *
+                Mat4d::Scale(Vec3d(1.0 / global.sphereRadius, 1.0 / global.sphereRadius,
+                                   1.0 / global.sphereRadius)) *
+                face * screen;
+            const Vec3d origin = global.origin - L * global.sphereRadius - camera;
+            if (auto finished =
+                    FinishFace(translatedToWorld * worldToShadow, origin, L, setup.faces[0]);
+                !finished) {
+                return SetupResult::Failure(finished.Error());
+            }
+
+            return setup;
+        }
+
+        const usize cascadeCount = math::Min(input.lightViews.Size(),
+                                             static_cast<usize>(HeterogeneousVolumeShadowMaxFaces));
+        if (cascadeCount == 0) {
+            return SetupResult::Failure(ErrorCode::InvalidArgument);
+        }
+
+        setup.cascaded = true;
+        setup.faceCount = static_cast<uint32>(cascadeCount);
+        const HeterogeneousVolumeCascadeMode cascadeMode =
+            cascadeCount == 1 ? HeterogeneousVolumeCascadeMode::Disabled : mode;
+        const int32 snapping = HeterogeneousVolumeShadowPixelSnapping(settings);
+        double maxTraceDistance = setup.maxTraceDistance;
+        double previousFade = 0.0;
+        for (usize index = 0; index < cascadeCount; ++index) {
+            const ShadowViewSetup& cascadeView = *input.lightViews[index];
+            const CsmCascade& cascade = cascadeView.cascade;
+            Mat4d translation = Mat4d::Identity();
+            Mat4d scale = Mat4d::Identity();
+            Vec3d worldOrigin;
+            if (cascadeMode == HeterogeneousVolumeCascadeMode::Frustums) {
+                // 단 frustum(UE :2500–2525 — 표준 깊이 FPerspectiveMatrix, 꼭짓점 z ∈ {−1, 1}).
+                const Mat4d& projection = view.viewToClipNoJitter;
+                const double aspect = projection.At(1, 1) / projection.At(0, 0);
+                const double fov = view.projection == ViewProjection::Perspective
+                                       ? math::Atan(1.0 / projection.At(0, 0))
+                                       : math::Pi<double> / 4.0;
+                auto perspective = TryMakePerspective(fov, aspect, 1.0, cascade.splitNear,
+                                                      cascade.splitFar, DepthRange::Standard);
+                if (!perspective) {
+                    return SetupResult::Failure(ErrorCode::InvalidArgument);
+                }
+
+                const Mat4d worldToView = Mat4d::Translation(-camera) * view.translatedWorldToView;
+                auto cascadeToWorld = (worldToView * perspective.Value()).TryInverse();
+                if (!cascadeToWorld) {
+                    return SetupResult::Failure(ErrorCode::InvalidArgument);
+                }
+
+                Vec3d vertices[8];
+                FrustumVertices(cascadeToWorld.Value(), vertices);
+                FitCascadeToVertices(vertices, L, rotation, snapping, setup.resolution,
+                                     maxTraceDistance, translation, scale, worldOrigin);
+            } else if (cascadeMode == HeterogeneousVolumeCascadeMode::Clipmaps) {
+                // 카메라 중심 box(UE :2584–2600).
+                const double far = cascade.splitFar;
+                Vec3d vertices[8];
+                for (uint32 corner = 0; corner < 8; ++corner) {
+                    const Vec3d sign(((corner >> 2) & 1u) != 0 ? 1.0 : -1.0,
+                                     ((corner >> 1) & 1u) != 0 ? 1.0 : -1.0,
+                                     (corner & 1u) != 0 ? 1.0 : -1.0);
+                    vertices[corner] = camera + Vec3d(sign.x * far, sign.y * far, sign.z * far);
+                }
+
+                FitCascadeToVertices(vertices, L, rotation, snapping, setup.resolution,
+                                     maxTraceDistance, translation, scale, worldOrigin);
+            } else {
+                // autofit(단과 겹치는 볼륨 — 없으면 global)과 단 하나(UE :2663–2700).
+                const HeterogeneousVolumeBounds& bounds =
+                    cascadeMode == HeterogeneousVolumeCascadeMode::Autofit &&
+                            index < input.cascadeBounds.Size()
+                        ? input.cascadeBounds[index]
+                        : global;
+                translation = Mat4d::Translation(-bounds.origin);
+                const double inverseRadius = 1.0 / bounds.sphereRadius;
+                scale = Mat4d::Scale(Vec3d(inverseRadius, inverseRadius, inverseRadius));
+                worldOrigin = bounds.origin - L * bounds.sphereRadius;
+            }
+
+            const Mat4d worldToShadow = translation * rotation * scale * face * screen;
+            HeterogeneousVolumeShadowFace& out = setup.faces[index];
+            if (auto finished =
+                    FinishFace(translatedToWorld * worldToShadow, worldOrigin - camera, L, out);
+                !finished) {
+                return SetupResult::Failure(finished.Error());
+            }
+
+            out.splitDepths = Vector4<double>(cascade.splitNear, cascade.splitFar, previousFade,
+                                              cascade.fadeLength);
+            previousFade = cascade.fadeLength;
+        }
+
+        if (cascadeMode == HeterogeneousVolumeCascadeMode::Frustums ||
+            cascadeMode == HeterogeneousVolumeCascadeMode::Clipmaps) {
+            setup.maxTraceDistance = maxTraceDistance;
+        }
+
+        return setup;
+    }
+
+    const Vec3d lightTranslated = light.position - camera;
+    if (light.kind == RenderLightKind::Spot) {
+        if (input.lightViews.IsEmpty()) {
+            return SetupResult::Failure(ErrorCode::InvalidArgument);
+        }
+
+        setup.faceCount = 1;
+        if (auto finished = FinishFace(SpotTranslatedWorldToShadow(*input.lightViews[0], camera),
+                                       lightTranslated, L, setup.faces[0]);
+            !finished) {
+            return SetupResult::Failure(finished.Error());
+        }
+
+        return setup;
+    }
+
+    // point·rect 6면(UE :2800–2832 — 회전 보정은 47.5e절 결정으로 생략).
+    static constexpr double FaceDirections[6][6] = {
+        {-1.0, 0.0, 0.0, 0.0, 0.0, 1.0}, {1.0, 0.0, 0.0, 0.0, 0.0, 1.0},
+        {0.0, -1.0, 0.0, 0.0, 0.0, 1.0}, {0.0, 1.0, 0.0, 0.0, 0.0, 1.0},
+        {0.0, 0.0, -1.0, 1.0, 0.0, 0.0}, {0.0, 0.0, 1.0, 1.0, 0.0, 0.0}};
+    const double resolution = static_cast<double>(setup.resolution);
+    auto perspective = TryMakePerspective(math::Pi<double> / 4.0, resolution, resolution,
+                                          static_cast<double>(settings.shadowNearClippingDistance),
+                                          light.attenuationRadius, DepthRange::Standard);
+    if (!perspective) {
+        return SetupResult::Failure(ErrorCode::InvalidArgument);
+    }
+
+    setup.faceCount = HeterogeneousVolumeShadowMaxFaces;
+    const Mat4d toLight = Mat4d::Translation(-lightTranslated);
+    for (uint32 index = 0; index < HeterogeneousVolumeShadowMaxFaces; ++index) {
+        const double* d = FaceDirections[index];
+        auto lookFrom = TryMakeLookFrom(Vec3d(), Vec3d(d[0], d[1], d[2]), Vec3d(d[3], d[4], d[5]));
+        if (!lookFrom) {
+            return SetupResult::Failure(ErrorCode::InvalidArgument);
+        }
+
+        const Mat4d matrix = toLight * lookFrom.Value() * perspective.Value() * screen;
+        if (auto finished = FinishFace(matrix, lightTranslated, L, setup.faces[index]); !finished) {
+            return SetupResult::Failure(finished.Error());
+        }
+    }
+
+    return setup;
+}
+
+float HeterogeneousVolumeShadowLodFactor(const HeterogeneousVolumeSettings& settings,
+                                         const HeterogeneousVolumeShadowMapSetup& setup,
+                                         const RenderLightDesc& light,
+                                         const ShadowViewSetup* spotView,
+                                         const RenderHeterogeneousVolumeDesc& volume,
+                                         const HeterogeneousVolumeBounds& worldBounds,
+                                         const HeterogeneousVolumeBounds& globalBounds) noexcept {
+    if (setup.cascaded || !settings.continuousLod) {
+        return 1.0f;
+    }
+
+    const int32 minimumResolution =
+        math::Max(math::Min(volume.voxelResolution.x,
+                            math::Min(volume.voxelResolution.y, volume.voxelResolution.z)),
+                  1);
+    const float maxLod = static_cast<float>(
+        PlatformMath::Floor(PlatformMath::Log2(static_cast<double>(minimumResolution))));
+    float lod = maxLod;
+    float bias = 0.0f;
+    if (light.kind != RenderLightKind::Spot) {
+        // 직교 식(UE :818–825): bias는 0이고 볼륨·CLOD bias를 LOD에 더한다.
+        const Vec3d ratio(globalBounds.extent.x / worldBounds.extent.x,
+                          globalBounds.extent.y / worldBounds.extent.y,
+                          globalBounds.extent.z / worldBounds.extent.z);
+        const float viewLod = math::Max(static_cast<float>(PlatformMath::Log2(ratio.Length())) +
+                                            volume.mipBias + settings.continuousLodBias,
+                                        0.0f);
+        lod = math::Min(viewLod, lod);
+        return HeterogeneousVolumeLodFactor(lod, bias);
+    }
+
+    const bool overlaps = spotView == nullptr || ShadowCasterOverlaps(*spotView, worldBounds.origin,
+                                                                      worldBounds.sphereRadius);
+    if (overlaps) {
+        // 원근 식(UE :826–850 — 가로 FOV π/4, 폭 = 해상도, 축소 1).
+        const double tanHalfFov = math::Tan(math::Pi<double> / 8.0);
+        const double pixelWidth = tanHalfFov / (static_cast<double>(setup.resolution) * 0.5);
+        const double distance =
+            math::Max((worldBounds.origin - light.position).Length() - worldBounds.sphereRadius,
+                      static_cast<double>(settings.shadowNearClippingDistance));
+        const double maxExtent =
+            math::Max(worldBounds.extent.x, math::Max(worldBounds.extent.y, worldBounds.extent.z));
+        const double coverage = 2.0 * maxExtent / (distance * pixelWidth);
+        const float viewLod = math::Max(static_cast<float>(PlatformMath::Log2(
+                                            static_cast<double>(minimumResolution) / coverage)),
+                                        0.0f);
+        lod = math::Min(viewLod, maxLod);
+    }
+
+    bias = math::Min(volume.mipBias + settings.continuousLodBias, maxLod - lod);
+    return HeterogeneousVolumeLodFactor(lod, bias);
+}
+
+uint32 HeterogeneousVolumeShadowRecordFloat4Count(
+    const HeterogeneousVolumeShadowMapSetup& setup) noexcept {
+    return HeterogeneousVolumeShadowHeaderFloat4Count +
+           setup.faceCount * HeterogeneousVolumeShadowFaceFloat4Count;
+}
+
+void PackHeterogeneousVolumeShadowRecord(const HeterogeneousVolumeShadowMapSetup& setup,
+                                         uint32 layer, shader::ShaderFloat4* out) noexcept {
+    out[0] = shader::ShaderFloat4{static_cast<float>(setup.resolution),
+                                  static_cast<float>(setup.faceCount),
+                                  setup.directional ? 1.0f : 0.0f, static_cast<float>(layer)};
+    const auto row = [](const Mat4d& matrix, int index) noexcept {
+        return shader::ShaderFloat4{
+            static_cast<float>(matrix.At(index, 0)), static_cast<float>(matrix.At(index, 1)),
+            static_cast<float>(matrix.At(index, 2)), static_cast<float>(matrix.At(index, 3))};
+    };
+    for (uint32 index = 0; index < setup.faceCount; ++index) {
+        const HeterogeneousVolumeShadowFace& face = setup.faces[index];
+        shader::ShaderFloat4* f = out + HeterogeneousVolumeShadowHeaderFloat4Count +
+                                  index * HeterogeneousVolumeShadowFaceFloat4Count;
+        for (int r = 0; r < 4; ++r) {
+            f[r] = row(face.translatedWorldToShadow, r);
+            f[4 + r] = row(face.shadowToTranslatedWorld, r);
+        }
+
+        f[8] = shader::ShaderFloat4{static_cast<float>(face.translatedOrigin.x),
+                                    static_cast<float>(face.translatedOrigin.y),
+                                    static_cast<float>(face.translatedOrigin.z), 0.0f};
+        f[9] = shader::ShaderFloat4{
+            static_cast<float>(face.plane.x), static_cast<float>(face.plane.y),
+            static_cast<float>(face.plane.z), static_cast<float>(face.plane.w)};
+        f[10] = shader::ShaderFloat4{
+            static_cast<float>(face.splitDepths.x), static_cast<float>(face.splitDepths.y),
+            static_cast<float>(face.splitDepths.z), static_cast<float>(face.splitDepths.w)};
+    }
+}
+
+Result<void> BuildHeterogeneousVolumeShadowView(
+    const RenderHeterogeneousVolumeTable& table, const RenderLightTable& lightTable,
+    const ViewLights& lights, const ViewLightGrid& grid, Span<const ShadowViewSetup> shadowViews,
+    uint32 viewIndex, const HeterogeneousVolumeSettings& settings, const RenderView& view,
+    bool wanted, HeterogeneousVolumeShadowView& out) noexcept {
+    out.maps.Clear();
+    out.casters.Clear();
+    out.resolution = HeterogeneousVolumeShadowResolution(settings);
+    out.maxFaces = 0;
+    out.precision32 = settings.shadowPrecision == 1;
+    out.setupFailures = 0;
+    if (!wanted || !settings.shadows || settings.shadowType != 1) {
+        return Result<void>::Success();
+    }
+
+    const uint32 lightCount = grid.directionalCount + grid.localCount;
+    for (uint32 slot = 0; slot < lightCount; ++slot) {
+        const uint32 row = slot < grid.directionalCount
+                               ? lights.directional[slot]
+                               : lights.local[slot - grid.directionalCount];
+        const RenderLightDesc& light = lightTable.Desc(row);
+        const usize shadowSlot = static_cast<usize>(slot) * ForwardLightFloat4Count + 6;
+        const bool dynamicShadow =
+            shadowSlot < grid.forwardLightData.Size() && grid.forwardLightData[shadowSlot].y > 0.0f;
+        if (!HeterogeneousVolumeShadowsForLightType(settings, light.kind) ||
+            !light.castVolumetricShadow || !dynamicShadow) {
+            continue;
+        }
+
+        // 이 view의 그 광원 그림자 view다(cascade는 단 번호 순서로 놓는다).
+        const ShadowViewSetup* lightViews[HeterogeneousVolumeShadowMaxFaces] = {};
+        usize lightViewCount = 0;
+        for (const ShadowViewSetup& setup : shadowViews) {
+            const bool mine =
+                setup.lightRow == row && setup.kind != ShadowViewKind::VoxelSun &&
+                (setup.kind != ShadowViewKind::Cascade || setup.viewIndex == viewIndex);
+            if (!mine || lightViewCount == HeterogeneousVolumeShadowMaxFaces) {
+                continue;
+            }
+
+            usize position = lightViewCount++;
+            while (position > 0 && lightViews[position - 1]->index > setup.index) {
+                lightViews[position] = lightViews[position - 1];
+                --position;
+            }
+
+            lightViews[position] = &setup;
+        }
+
+        const usize casterOffset = out.casters.Size();
+        HeterogeneousVolumeBounds global;
+        HeterogeneousVolumeBounds cascadeBounds[HeterogeneousVolumeShadowMaxFaces];
+        bool cascadeFound[HeterogeneousVolumeShadowMaxFaces] = {};
+        for (uint32 volumeRow = 0; volumeRow < table.RowCount(); ++volumeRow) {
+            if (!table.IsRowAlive(volumeRow)) {
+                continue;
+            }
+
+            const RenderHeterogeneousVolumeDesc& desc = table.Desc(volumeRow);
+            if (!desc.visible || desc.material.IsNull() || !desc.castShadow) {
+                continue;
+            }
+
+            const HeterogeneousVolumeBounds local{
+                Vec3d(desc.localBoundsOrigin.x, desc.localBoundsOrigin.y, desc.localBoundsOrigin.z),
+                Vec3d(desc.localBoundsExtent.x, desc.localBoundsExtent.y,
+                      desc.localBoundsExtent.z)};
+            const HeterogeneousVolumeBounds world =
+                HeterogeneousVolumeWorldBounds(local, desc.instanceToLocal, desc.localToWorld);
+            bool overlaps = false;
+            for (usize index = 0; index < lightViewCount; ++index) {
+                if (ShadowCasterOverlaps(*lightViews[index], world.origin, world.sphereRadius)) {
+                    overlaps = true;
+                    cascadeBounds[index] =
+                        cascadeFound[index]
+                            ? UnionHeterogeneousVolumeBounds(cascadeBounds[index], world)
+                            : world;
+                    cascadeFound[index] = true;
+                }
+            }
+
+            if (!overlaps) {
+                continue;
+            }
+
+            global = out.casters.Size() == casterOffset
+                         ? world
+                         : UnionHeterogeneousVolumeBounds(global, world);
+            HeterogeneousVolumeShadowCaster caster;
+            caster.row = volumeRow;
+            caster.material = desc.material;
+            caster.desc = desc;
+            caster.worldBounds = world;
+            if (auto added = out.casters.TryPushBack(caster); !added) {
+                return added;
+            }
+        }
+
+        const usize casterCount = out.casters.Size() - casterOffset;
+        if (casterCount == 0) {
+            continue;
+        }
+
+        for (usize index = 0; index < lightViewCount; ++index) {
+            if (!cascadeFound[index]) {
+                cascadeBounds[index] = global;
+            }
+        }
+
+        HeterogeneousVolumeShadowSetupInput input;
+        input.view = &view;
+        input.light = &light;
+        input.lightViews = Span<const ShadowViewSetup* const>(lightViews, lightViewCount);
+        input.globalBounds = global;
+        input.cascadeBounds = Span<const HeterogeneousVolumeBounds>(cascadeBounds, lightViewCount);
+        auto setup = SetupHeterogeneousVolumeShadowMap(settings, input);
+        if (!setup) {
+            ++out.setupFailures;
+            if (auto trimmed = out.casters.TryResize(casterOffset); !trimmed) {
+                return trimmed;
+            }
+
+            continue;
+        }
+
+        const ShadowViewSetup* spotView =
+            light.kind == RenderLightKind::Spot && lightViewCount > 0 ? lightViews[0] : nullptr;
+        for (usize index = casterOffset; index < out.casters.Size(); ++index) {
+            HeterogeneousVolumeShadowCaster& caster = out.casters[index];
+            caster.lodFactor = HeterogeneousVolumeShadowLodFactor(
+                settings, setup.Value(), light, spotView, caster.desc, caster.worldBounds, global);
+        }
+
+        HeterogeneousVolumeShadowMap map;
+        map.lightIndex = slot;
+        map.lightRow = row;
+        map.setup = setup.Value();
+        map.casterOffset = static_cast<uint32>(casterOffset);
+        map.casterCount = static_cast<uint32>(casterCount);
+        if (auto added = out.maps.TryPushBack(map); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AppendHeterogeneousVolumeShadowRecords(HeterogeneousVolumeShadowView& maps,
+                                                    usize maxEntries,
+                                                    Array<shader::ShaderFloat4>& forwardLightData,
+                                                    uint32& dropped) noexcept {
+    uint32 layer = 0;
+    maps.maxFaces = 0;
+    for (HeterogeneousVolumeShadowMap& map : maps.maps) {
+        map.recorded = false;
+        const usize count = HeterogeneousVolumeShadowRecordFloat4Count(map.setup);
+        const usize at = forwardLightData.Size();
+        if (at + count > maxEntries) {
+            ++dropped;
+            continue;
+        }
+
+        if (auto resized = forwardLightData.TryResize(at + count); !resized) {
+            return resized;
+        }
+
+        map.layer = layer++;
+        map.recordOffset = static_cast<uint32>(at);
+        map.recorded = true;
+        PackHeterogeneousVolumeShadowRecord(map.setup, map.layer, &forwardLightData[at]);
+        forwardLightData[static_cast<usize>(map.lightIndex) * ForwardLightFloat4Count + 10].y =
+            static_cast<float>(at);
+        maps.maxFaces = math::Max(maps.maxFaces, map.setup.faceCount);
+    }
+
+    return Result<void>::Success();
+}
+
+bool HeterogeneousVolumeBeerValid(const HeterogeneousVolumeBeerTexel& texel) noexcept {
+    return texel.t1 > texel.t0;
+}
+
+HeterogeneousVolumeBeerTexel
+HeterogeneousVolumeBeerCombine(const HeterogeneousVolumeBeerTexel& stored,
+                               const HeterogeneousVolumeBeerTexel& incoming) noexcept {
+    if (!HeterogeneousVolumeBeerValid(stored)) {
+        return incoming;
+    }
+
+    if (!HeterogeneousVolumeBeerValid(incoming)) {
+        return stored;
+    }
+
+    return HeterogeneousVolumeBeerTexel{
+        math::Min(stored.t0, incoming.t0), math::Max(stored.t1, incoming.t1),
+        math::Max(stored.tau0, incoming.tau0), math::Min(stored.tau1, incoming.tau1)};
+}
+
+float HeterogeneousVolumeBeerInterpolate(const HeterogeneousVolumeBeerTexel& texel,
+                                         float shadowZ) noexcept {
+    if (!(shadowZ > texel.t0)) {
+        return 1.0f;
+    }
+
+    if (texel.tau0 <= 0.0f) {
+        return 0.0f;
+    }
+
+    const float deltaX = math::Max(texel.t1 - texel.t0, 0.0f);
+    const float x = math::Clamp(shadowZ - texel.t0, 0.0f, deltaX);
+    if (deltaX <= 0.0f) {
+        return math::Clamp(texel.tau0, 0.0f, 1.0f);
+    }
+
+    if (texel.tau1 <= 0.0f) {
+        return x > 0.0f ? 0.0f : math::Clamp(texel.tau0, 0.0f, 1.0f);
+    }
+
+    const float sigma =
+        -PlatformMath::Log(texel.tau1 * SafeReciprocal(texel.tau0)) * SafeReciprocal(deltaX);
+    return math::Clamp(texel.tau0 * PlatformMath::Exp(-x * sigma), 0.0f, 1.0f);
+}
+
+namespace {
+
+// 하드웨어 bilinear로 uv = corner ÷ 크기(텍셀 모서리)를 읽은 값이다: 둘레 네 텍셀의 평균(clamp
+// 주소)이고, x는 n·r − 0.5 이하로 자른 좌표다(47.5e절).
+HeterogeneousVolumeBeerTexel FetchCorner(Span<const HeterogeneousVolumeBeerTexel> texels,
+                                         int32 width, int32 height, double cornerX,
+                                         double cornerY) noexcept {
+    const double u = cornerX - 0.5;
+    const double v = cornerY - 0.5;
+    const double fu = u - PlatformMath::Floor(u);
+    const double fv = v - PlatformMath::Floor(v);
+    const int32 x0 = static_cast<int32>(PlatformMath::Floor(u));
+    const int32 y0 = static_cast<int32>(PlatformMath::Floor(v));
+    const auto at = [&](int32 x, int32 y) noexcept {
+        x = math::Clamp(x, 0, width - 1);
+        y = math::Clamp(y, 0, height - 1);
+        return texels[static_cast<usize>(y) * static_cast<usize>(width) + static_cast<usize>(x)];
+    };
+    const HeterogeneousVolumeBeerTexel a = at(x0, y0);
+    const HeterogeneousVolumeBeerTexel b = at(x0 + 1, y0);
+    const HeterogeneousVolumeBeerTexel c = at(x0, y0 + 1);
+    const HeterogeneousVolumeBeerTexel d = at(x0 + 1, y0 + 1);
+    const auto mix = [&](float va, float vb, float vc, float vd) noexcept {
+        const double top = va + (vb - va) * fu;
+        const double bottom = vc + (vd - vc) * fu;
+        return static_cast<float>(top + (bottom - top) * fv);
+    };
+    return HeterogeneousVolumeBeerTexel{mix(a.t0, b.t0, c.t0, d.t0), mix(a.t1, b.t1, c.t1, d.t1),
+                                        mix(a.tau0, b.tau0, c.tau0, d.tau0),
+                                        mix(a.tau1, b.tau1, c.tau1, d.tau1)};
+}
+
+float SampleFaceReference(const HeterogeneousVolumeShadowMapSetup& setup,
+                          Span<const HeterogeneousVolumeBeerTexel> texels, int32 width,
+                          uint32 faceIndex, const Vec3d& translated) noexcept {
+    const HeterogeneousVolumeShadowFace& face = setup.faces[faceIndex];
+    const Vec4d q = face.translatedWorldToShadow.TransformVector4(Vec4d::Point(translated));
+    if (!(q.w > 0.0)) {
+        return 1.0f;
+    }
+
+    const double n = static_cast<double>(setup.faceCount);
+    const double sx = (static_cast<double>(faceIndex) + q.x / q.w) / n;
+    const double sy = q.y / q.w;
+    const double sz = q.z / q.w;
+    if (!(sx > faceIndex / n && sy > 0.0 && sz > -1.0 && sx < (faceIndex + 1) / n && sy < 1.0 &&
+          sz < 1.0)) {
+        return 1.0f;
+    }
+
+    double shadowZ = (translated - face.translatedOrigin).Length();
+    if (setup.directional) {
+        shadowZ = Dot(Vec3d(face.plane.x, face.plane.y, face.plane.z), translated) + face.plane.w;
+    }
+
+    const double atlasX = n * static_cast<double>(setup.resolution);
+    const double atlasY = static_cast<double>(setup.resolution);
+    const double cx = sx * atlasX;
+    const double cy = sy * atlasY;
+    const double baseX = PlatformMath::Floor(cx);
+    const double baseY = PlatformMath::Floor(cy);
+    float values[4];
+    for (uint32 corner = 0; corner < 4; ++corner) {
+        const double x = math::Min(math::Clamp(baseX + (corner & 1u), 0.0, atlasX), atlasX - 0.5);
+        const double y = math::Clamp(baseY + (corner >> 1), 0.0, atlasY);
+        values[corner] = HeterogeneousVolumeBeerInterpolate(
+            FetchCorner(texels, width, setup.resolution, x, y), static_cast<float>(shadowZ));
+    }
+
+    const double wx = cx - baseX;
+    const double wy = cy - baseY;
+    const double top = values[0] + (values[1] - values[0]) * wx;
+    const double bottom = values[2] + (values[3] - values[2]) * wx;
+    return static_cast<float>(top + (bottom - top) * wy);
+}
+
+} // namespace
+
+float SampleHeterogeneousVolumeShadowReference(const HeterogeneousVolumeShadowMapSetup& setup,
+                                               Span<const HeterogeneousVolumeBeerTexel> texels,
+                                               int32 width, const Vec3d& translated) noexcept {
+    if (setup.faceCount == 0 || setup.resolution <= 0) {
+        return 1.0f;
+    }
+
+    const uint32 last = setup.faceCount - 1;
+    uint32 faces[2] = {last, last};
+    double alpha = 1.0;
+    if (setup.directional) {
+        const double depth = translated.Length();
+        for (; faces[1] > 0; --faces[1]) {
+            if (depth <= setup.faces[faces[1]].splitDepths.y) {
+                break;
+            }
+        }
+
+        faces[0] = faces[1] > 0 ? faces[1] - 1 : 0;
+        const Vector4<double>& split = setup.faces[faces[1]].splitDepths;
+        if (depth - split.x < split.z) {
+            alpha = math::Clamp((depth - split.x) / split.z, 0.0, 1.0);
+            faces[0] = math::Min(faces[1] + 1, last);
+        }
+
+        if (split.y - depth < split.w) {
+            alpha = math::Clamp((split.y - depth) / split.w, 0.0, 1.0);
+            faces[0] = faces[1] > 0 ? faces[1] - 1 : 0;
+        }
+    } else if (setup.faceCount > 1) {
+        const Vec3d d = translated - setup.faces[0].translatedOrigin;
+        const Vec3d a(math::Abs(d.x), math::Abs(d.y), math::Abs(d.z));
+        uint32 axis = a.y > a.x ? 1u : 0u;
+        const double component[3] = {a.x, a.y, a.z};
+        axis = a.z > component[axis] ? 2u : axis;
+        const double components[3] = {d.x, d.y, d.z};
+        faces[0] = faces[1] = axis * 2u + (components[axis] > 0.0 ? 1u : 0u);
+    }
+
+    const float t0 = SampleFaceReference(setup, texels, width, faces[0], translated);
+    const float t1 = SampleFaceReference(setup, texels, width, faces[1], translated);
+    return static_cast<float>((1.0 - alpha) * t0 + alpha * t1);
+}
+
+} // namespace rocks::render

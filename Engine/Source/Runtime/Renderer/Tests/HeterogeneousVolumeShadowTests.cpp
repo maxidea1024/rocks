@@ -1,0 +1,548 @@
+#include <Config/ConfigContext.h>
+#include <Config/Tests/ConfigTestSupport.h>
+#include <Core/Containers/Array.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Platform/PlatformMath.h>
+#include <RenderData/RenderHeterogeneousVolumeDesc.h>
+#include <RenderData/RenderLightDesc.h>
+#include <RenderData/SceneChangeList.h>
+#include <RenderData/ViewDesc.h>
+#include <Renderer/HeterogeneousVolume.h>
+#include <Renderer/HeterogeneousVolumeShadow.h>
+#include <Renderer/LightGrid.h>
+#include <Renderer/RenderHeterogeneousVolumeTable.h>
+#include <Renderer/RenderLightTable.h>
+#include <Renderer/RenderView.h>
+#include <Renderer/RendererSettings.h>
+#include <Renderer/ShadowSetup.h>
+#include <TestSupport/Test.h>
+
+// HV6a 시험이다(Docs/Design/Renderer 47.5e절): 설정 CVar·판정 함수, 광원·시전 볼륨 고르기, 맵 설정
+// 행렬(directional 방식 0, spot, point 6면, autofit 빈 단), 기록 배치·광원 칸 10.y·상한, Beer 보간·
+// 합치기·표본(면 고르기·단 섞기·경계 밖).
+namespace rocks::test {
+
+namespace heterogeneous_volume_shadow_tests_file {
+
+using platform::PlatformMath;
+using render::HeterogeneousVolumeBeerTexel;
+using render::HeterogeneousVolumeBounds;
+using render::HeterogeneousVolumeCascadeMode;
+using render::HeterogeneousVolumeSettings;
+using render::HeterogeneousVolumeShadowMapSetup;
+using render::RenderHeterogeneousVolumeAdd;
+using render::RenderHeterogeneousVolumeDesc;
+using render::RenderHeterogeneousVolumeId;
+using render::RenderHeterogeneousVolumeTable;
+using render::SceneChangeList;
+using render::ShadowViewSetup;
+
+constexpr double Tolerance = 1.0e-6;
+
+bool Near(double actual, double expected, double tolerance = Tolerance) noexcept {
+    return math::Abs(actual - expected) <= tolerance;
+}
+
+// 시험 view(원점, +X를 본다, 90°)다.
+render::RenderView MakeView() noexcept {
+    render::ViewDesc desc;
+    desc.id = render::ViewId{SlotHandle{0, 1}};
+    desc.horizontalFov = math::HalfPi<double>;
+    desc.nearPlane = 10.0;
+    desc.renderSize = IntVec2(1280, 720);
+    desc.bufferSize = IntVec2(1280, 720);
+    return render::MakeRenderView(desc).Value();
+}
+
+// 점 translated를 면 행렬로 보낸 동차 나눗셈 결과다.
+Vec3d Project(const render::HeterogeneousVolumeShadowFace& face, const Vec3d& translated) noexcept {
+    const Vec4d q = face.translatedWorldToShadow.TransformVector4(Vec4d::Point(translated));
+    return Vec3d(q.x / q.w, q.y / q.w, q.z / q.w);
+}
+
+// 모든 점을 (0.5, 0.5, 0.5)로 보내는 면 행렬이다(표본 시험 — 면마다 자기 영역 중앙을 읽는다).
+Mat4d CenterMatrix() noexcept {
+    return Mat4d::FromRows(Vec4d(0.0, 0.0, 0.0, 0.0), Vec4d(0.0, 0.0, 0.0, 0.0),
+                           Vec4d(0.0, 0.0, 0.0, 0.0), Vec4d(0.5, 0.5, 0.5, 1.0));
+}
+
+// 면마다 같은 텍셀(T₀ = 0, T₁ = 1000, τ₀ = τ₁ = value)을 채운 폭 resolution × faces 층이다.
+void FillFaces(Array<HeterogeneousVolumeBeerTexel>& texels, int32 resolution, uint32 faces,
+               const float* values) noexcept {
+    const int32 width = resolution * static_cast<int32>(faces);
+    REQUIRE(texels.TryResize(static_cast<usize>(width * resolution)));
+    for (int32 y = 0; y < resolution; ++y) {
+        for (int32 x = 0; x < width; ++x) {
+            const float value = values[x / resolution];
+            texels[static_cast<usize>(y * width + x)] =
+                HeterogeneousVolumeBeerTexel{0.0f, 1000.0f, value, value};
+        }
+    }
+}
+
+render::RenderLightDesc DirectionalDown() noexcept {
+    render::RenderLightDesc light;
+    light.kind = render::RenderLightKind::Directional;
+    // 빛이 아래(−Z)로 나아간다(desc.direction은 그 반대).
+    light.direction = Vec3d(0.0, 0.0, 1.0);
+    light.castShadows = true;
+    light.castVolumetricShadow = true;
+    return light;
+}
+
+} // namespace heterogeneous_volume_shadow_tests_file
+
+using namespace heterogeneous_volume_shadow_tests_file;
+
+// CVar 기본값(UE 같은 값)·대입과 판정 함수(종류 = HV 종류 ∧ 그림자 종류, cascade 방식, snapping,
+// 해상도 clamp)다.
+TEST(Renderer_HeterogeneousVolumeShadowSettings) {
+    {
+        test::config::ConfigFixture fixture(test::config::DevelopmentRules());
+        config::ConfigContext& context = fixture.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        const HeterogeneousVolumeSettings volume = render::HeterogeneousVolumeSettingsFromCVars();
+        CHECK(!volume.shadows && volume.shadowType == 1 && volume.shadowResolution == 512 &&
+              volume.shadowPrecision == 0 && volume.shadowNearClippingDistance == 1.0f);
+        CHECK(volume.shadowCascades == 1 && volume.shadowCascadePixelSnapping == 16);
+        CHECK(volume.shadowLightTypeDirectional && volume.shadowLightTypePoint &&
+              volume.shadowLightTypeSpot && volume.shadowLightTypeRect);
+    }
+
+    test::config::ConfigFixture fixture(test::config::DevelopmentRules());
+    config::ConfigContext& context = fixture.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    const char* const assignments[][2] = {
+        {"render.heterogeneous_volumes.shadows", "1"},
+        {"render.heterogeneous_volumes.shadows.type", "0"},
+        {"render.heterogeneous_volumes.shadows.resolution", "256"},
+        {"render.heterogeneous_volumes.shadows.precision", "1"},
+        {"render.heterogeneous_volumes.shadows.near_clipping_distance", "5"},
+        {"render.heterogeneous_volumes.shadows.cascades", "3"},
+        {"render.heterogeneous_volumes.shadows.cascades.pixel_snapping", "0"},
+        {"render.heterogeneous_volumes.shadows.light_type.point", "0"}};
+    for (const auto& assignment : assignments) {
+        REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                      assignment[1]));
+    }
+
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    HeterogeneousVolumeSettings volume = render::HeterogeneousVolumeSettingsFromCVars();
+    CHECK(volume.shadows && volume.shadowType == 0 && volume.shadowResolution == 256 &&
+          volume.shadowPrecision == 1 && volume.shadowNearClippingDistance == 5.0f);
+    CHECK(volume.shadowCascades == 3 && volume.shadowCascadePixelSnapping == 0 &&
+          !volume.shadowLightTypePoint && volume.shadowLightTypeSpot);
+
+    // 판정 함수다.
+    HeterogeneousVolumeSettings settings;
+    CHECK(render::HeterogeneousVolumeShadowsForLightType(settings, render::RenderLightKind::Point));
+    settings.lightTypePoint = false;
+    CHECK(
+        !render::HeterogeneousVolumeShadowsForLightType(settings, render::RenderLightKind::Point));
+    settings.lightTypePoint = true;
+    settings.shadowLightTypeRect = false;
+    CHECK(!render::HeterogeneousVolumeShadowsForLightType(settings, render::RenderLightKind::Rect));
+    CHECK(render::HeterogeneousVolumeShadowCascadeMode(settings) ==
+          HeterogeneousVolumeCascadeMode::Frustums);
+    CHECK(render::HeterogeneousVolumeShadowPixelSnapping(settings) == 16);
+    settings.shadowCascades = 7;
+    CHECK(render::HeterogeneousVolumeShadowCascadeMode(settings) ==
+          HeterogeneousVolumeCascadeMode::Autofit);
+    settings.shadowLightTypeDirectional = false;
+    CHECK(render::HeterogeneousVolumeShadowCascadeMode(settings) ==
+          HeterogeneousVolumeCascadeMode::Disabled);
+    CHECK(render::HeterogeneousVolumeShadowPixelSnapping(settings) == 0);
+    settings.shadowResolution = 0;
+    CHECK(render::HeterogeneousVolumeShadowResolution(settings) == 1);
+    settings.shadowResolution = 4096;
+    CHECK(render::HeterogeneousVolumeShadowResolution(settings) == 2048);
+}
+
+// 광원 고르기(종류·castVolumetricShadow·동적 그림자·wanted·shadows·shadowType)와 시전 볼륨(보임·
+// 머티리얼·castShadow·그림자 view와 겹침, 행 순서)이다.
+TEST(Renderer_HeterogeneousVolumeShadowLights) {
+    SystemAllocator allocator;
+    const render::RenderView view = MakeView();
+    render::RenderLightTable lights(allocator);
+    const render::RenderLightAdd lightAdds[] = {
+        {render::RenderLightId{SlotHandle{0, 1}}, DirectionalDown()}};
+    SceneChangeList lightChanges;
+    lightChanges.lightAdds = lightAdds;
+    REQUIRE(lights.Reserve(lightChanges));
+    lights.Apply(lightChanges);
+    render::ViewLights visible(allocator);
+    REQUIRE(lights.GatherViewLights(view, visible));
+    REQUIRE(visible.directional.Size() == 1);
+
+    render::ViewLightGrid grid(allocator);
+    grid.directionalCount = 1;
+    REQUIRE(grid.forwardLightData.TryResize(render::ForwardLightFloat4Count));
+    grid.forwardLightData[6].y = 1.0f;
+
+    // 행 0: 시전, 1: castShadow 꺼짐, 2: 숨김, 3: 시전(먼 곳 — 그림자 view 밖).
+    const render::RenderMaterialId material{SlotHandle{1, 1}};
+    RenderHeterogeneousVolumeDesc descs[4];
+    const Vec3d positions[4] = {Vec3d(1000.0, 0.0, 0.0), Vec3d(1200.0, 0.0, 0.0),
+                                Vec3d(1400.0, 0.0, 0.0), Vec3d(90000.0, 0.0, 0.0)};
+    RenderHeterogeneousVolumeAdd volumeAdds[4];
+    for (uint32 index = 0; index < 4; ++index) {
+        descs[index].localToWorld = Mat4d::Translation(positions[index]);
+        descs[index].localBoundsExtent = Vec3(50.0f, 50.0f, 50.0f);
+        descs[index].material = material;
+        descs[index].castShadow = true;
+    }
+
+    descs[1].castShadow = false;
+    descs[2].visible = false;
+    for (uint32 index = 0; index < 4; ++index) {
+        volumeAdds[index] = {RenderHeterogeneousVolumeId{SlotHandle{index, 1}}, descs[index]};
+    }
+
+    RenderHeterogeneousVolumeTable table(allocator);
+    SceneChangeList volumeChanges;
+    volumeChanges.heterogeneousVolumeAdds = volumeAdds;
+    REQUIRE(table.Reserve(volumeChanges));
+    table.Apply(volumeChanges);
+
+    // 이 view의 cascade 하나(1000 근처를 덮는 직교 view)와 다른 view의 cascade다.
+    ShadowViewSetup cascade;
+    cascade.kind = render::ShadowViewKind::Cascade;
+    cascade.lightRow = visible.directional[0];
+    cascade.origin = Vec3d(1000.0, 0.0, 0.0);
+    cascade.halfWidth = 2000.0;
+    cascade.depthRange = 2000.0;
+    cascade.cascade.splitNear = 10.0;
+    cascade.cascade.splitFar = 5000.0;
+    ShadowViewSetup other = cascade;
+    other.viewIndex = 1;
+    other.origin = Vec3d(90000.0, 0.0, 0.0);
+    const ShadowViewSetup shadowViews[] = {cascade, other};
+
+    HeterogeneousVolumeSettings settings;
+    settings.shadows = true;
+    settings.shadowCascades = 0;
+    render::HeterogeneousVolumeShadowView built(allocator);
+    REQUIRE(render::BuildHeterogeneousVolumeShadowView(table, lights, visible, grid, shadowViews, 0,
+                                                       settings, view, true, built));
+    REQUIRE(built.maps.Size() == 1);
+    CHECK(built.maps[0].lightIndex == 0 && built.maps[0].casterCount == 1 &&
+          built.casters[built.maps[0].casterOffset].row == 0);
+    CHECK(built.maps[0].setup.faceCount == 1 && built.maps[0].setup.directional &&
+          !built.maps[0].setup.cascaded && built.resolution == 512);
+
+    // 맵을 만들지 않는 조건들이다.
+    const auto expectNone = [&](const HeterogeneousVolumeSettings& changed, bool wanted) {
+        REQUIRE(render::BuildHeterogeneousVolumeShadowView(
+            table, lights, visible, grid, shadowViews, 0, changed, view, wanted, built));
+        CHECK(built.maps.IsEmpty() && built.casters.IsEmpty());
+    };
+    expectNone(settings, false);
+    HeterogeneousVolumeSettings changed = settings;
+    changed.shadows = false;
+    expectNone(changed, true);
+    changed = settings;
+    changed.shadowType = 0;
+    expectNone(changed, true);
+    changed = settings;
+    changed.shadowLightTypeDirectional = false;
+    expectNone(changed, true);
+    grid.forwardLightData[6].y = 0.0f;
+    expectNone(settings, true);
+    grid.forwardLightData[6].y = 1.0f;
+    // 다른 view의 cascade만 있으면 시전 볼륨이 겹치지 않는다(view 1의 cascade는 행 3과 겹친다).
+    REQUIRE(render::BuildHeterogeneousVolumeShadowView(table, lights, visible, grid, shadowViews, 1,
+                                                       settings, view, true, built));
+    REQUIRE(built.maps.Size() == 1);
+    CHECK(built.maps[0].casterCount == 1 && built.casters[built.maps[0].casterOffset].row == 3);
+}
+
+// directional 방식 0(globalBounds 중심 → uv (0.5, 0.5)·깊이 0.5, 광원 쪽 끝 → 깊이 1, 원점·평면),
+// autofit 빈 단 = global, spot(축 위 점 → uv 중앙, 광원 쪽 깊이 1), point 6면(각 면 방향 점이 그 면
+// 중앙), LOD 계수(cascade 1, CLOD 끔 1)다.
+TEST(Renderer_HeterogeneousVolumeShadowSetup) {
+    const render::RenderView view = MakeView();
+    const Vec3d camera = view.cameraLocation;
+    const render::RenderLightDesc sun = DirectionalDown();
+    HeterogeneousVolumeSettings settings;
+    settings.shadowCascades = 0;
+    render::HeterogeneousVolumeShadowSetupInput input;
+    input.view = &view;
+    input.light = &sun;
+    input.globalBounds =
+        HeterogeneousVolumeBounds{Vec3d(1000.0, 200.0, 300.0), Vec3d(50.0, 50.0, 50.0), 80.0};
+    auto disabled = render::SetupHeterogeneousVolumeShadowMap(settings, input);
+    REQUIRE(disabled);
+    const HeterogeneousVolumeShadowMapSetup& sunSetup = disabled.Value();
+    REQUIRE(sunSetup.faceCount == 1);
+    CHECK(sunSetup.directional && !sunSetup.cascaded && sunSetup.resolution == 512);
+    CHECK(Near(sunSetup.maxTraceDistance, settings.maxShadowTraceDistance));
+    const Vec3d center = input.globalBounds.origin - camera;
+    const Vec3d atCenter = Project(sunSetup.faces[0], center);
+    CHECK(Near(atCenter.x, 0.5) && Near(atCenter.y, 0.5) && Near(atCenter.z, 0.5));
+    // 광원 쪽(빛이 오는 +Z) 구 끝이 깊이 1, 반대쪽 끝이 0이다.
+    CHECK(Near(Project(sunSetup.faces[0], center + Vec3d(0.0, 0.0, 80.0)).z, 1.0));
+    CHECK(Near(Project(sunSetup.faces[0], center - Vec3d(0.0, 0.0, 80.0)).z, 0.0));
+    CHECK(Near(sunSetup.faces[0].translatedOrigin.z, center.z + 80.0));
+    // 평면 거리는 원점에서 빛 방향으로 잰다(중심은 반경 거리).
+    const Vector4<double>& plane = sunSetup.faces[0].plane;
+    CHECK(Near(plane.x * center.x + plane.y * center.y + plane.z * center.z + plane.w, 80.0));
+    // 역행렬이 shadow → translated다.
+    const Vec4d back =
+        sunSetup.faces[0].shadowToTranslatedWorld.TransformVector4(Vec4d(0.5, 0.5, 0.5, 1.0));
+    CHECK(Near(back.x / back.w, center.x, 1.0e-6) && Near(back.z / back.w, center.z, 1.0e-6));
+
+    // autofit: 겹치는 볼륨이 없던 단(호출자가 global로 채운다)은 방식 0과 같은 행렬이다.
+    settings.shadowCascades = 3;
+    ShadowViewSetup cascades[2];
+    cascades[0].kind = render::ShadowViewKind::Cascade;
+    cascades[0].cascade.splitNear = 10.0;
+    cascades[0].cascade.splitFar = 1000.0;
+    cascades[0].cascade.fadeLength = 100.0;
+    cascades[1] = cascades[0];
+    cascades[1].cascade.splitNear = 1000.0;
+    cascades[1].cascade.splitFar = 5000.0;
+    cascades[1].cascade.fadeLength = 400.0;
+    const ShadowViewSetup* const lightViews[] = {&cascades[0], &cascades[1]};
+    const HeterogeneousVolumeBounds cascadeBounds[] = {
+        HeterogeneousVolumeBounds{Vec3d(900.0, 0.0, 0.0), Vec3d(10.0, 10.0, 10.0), 17.0},
+        input.globalBounds};
+    input.lightViews = Span<const ShadowViewSetup* const>(lightViews, 2);
+    input.cascadeBounds = Span<const HeterogeneousVolumeBounds>(cascadeBounds, 2);
+    auto autofit = render::SetupHeterogeneousVolumeShadowMap(settings, input);
+    REQUIRE(autofit);
+    REQUIRE(autofit.Value().faceCount == 2 && autofit.Value().cascaded);
+    const Vec3d face1 = Project(autofit.Value().faces[1], center);
+    CHECK(Near(face1.x, 0.5) && Near(face1.y, 0.5) && Near(face1.z, 0.5));
+    const Vec3d face0 = Project(autofit.Value().faces[0], Vec3d(900.0, 0.0, 0.0) - camera);
+    CHECK(Near(face0.x, 0.5) && Near(face0.y, 0.5));
+    // 분할은 (near, far, 앞 단 fade, 이 단 fade)다. autofit 추적 거리는 설정 값 그대로다.
+    CHECK(Near(autofit.Value().faces[0].splitDepths.z, 0.0) &&
+          Near(autofit.Value().faces[0].splitDepths.w, 100.0) &&
+          Near(autofit.Value().faces[1].splitDepths.x, 1000.0) &&
+          Near(autofit.Value().faces[1].splitDepths.z, 100.0) &&
+          Near(autofit.Value().faces[1].splitDepths.w, 400.0));
+    CHECK(Near(autofit.Value().maxTraceDistance, settings.maxShadowTraceDistance));
+    RenderHeterogeneousVolumeDesc volume;
+    volume.voxelResolution = IntVec3(64, 64, 64);
+    CHECK(render::HeterogeneousVolumeShadowLodFactor(settings, autofit.Value(), sun, nullptr,
+                                                     volume, input.globalBounds,
+                                                     input.globalBounds) == 1.0f);
+    // cascade 단이 없으면 실패다.
+    input.lightViews = {};
+    CHECK(!render::SetupHeterogeneousVolumeShadowMap(settings, input));
+
+    // spot: 광원 축(빛이 나아가는 +X) 위 점이 uv 중앙, near가 깊이 1·far가 0이다.
+    render::RenderLightDesc spot;
+    spot.kind = render::RenderLightKind::Spot;
+    spot.position = Vec3d(0.0, 0.0, 500.0);
+    spot.direction = Vec3d(-1.0, 0.0, 0.0);
+    spot.attenuationRadius = 2000.0;
+    ShadowViewSetup spotView;
+    spotView.kind = render::ShadowViewKind::Spot;
+    spotView.origin = spot.position;
+    spotView.axisX = Vec3d(0.0, 1.0, 0.0);
+    spotView.axisY = Vec3d(0.0, 0.0, -1.0);
+    spotView.axisZ = Vec3d(1.0, 0.0, 0.0);
+    spotView.cotHalfFov = 1.0;
+    spotView.nearZ = 10.0;
+    spotView.farZ = 2000.0;
+    const ShadowViewSetup* const spotViews[] = {&spotView};
+    input.light = &spot;
+    input.lightViews = Span<const ShadowViewSetup* const>(spotViews, 1);
+    auto spotSetup = render::SetupHeterogeneousVolumeShadowMap(settings, input);
+    REQUIRE(spotSetup);
+    REQUIRE(spotSetup.Value().faceCount == 1 && !spotSetup.Value().directional);
+    const Vec3d lightTranslated = spot.position - camera;
+    const Vec3d onAxis =
+        Project(spotSetup.Value().faces[0], lightTranslated + Vec3d(700.0, 0.0, 0.0));
+    CHECK(Near(onAxis.x, 0.5) && Near(onAxis.y, 0.5) && onAxis.z > 0.0 && onAxis.z < 1.0);
+    CHECK(Near(Project(spotSetup.Value().faces[0], lightTranslated + Vec3d(10.0, 0.0, 0.0)).z, 1.0,
+               1.0e-9));
+    CHECK(Near(spotSetup.Value().faces[0].translatedOrigin.x, lightTranslated.x));
+    input.lightViews = {};
+    CHECK(!render::SetupHeterogeneousVolumeShadowMap(settings, input));
+
+    // point: 면 순서 −X, +X, −Y, +Y, −Z, +Z이고 각 면 방향의 점이 그 면 uv 중앙이다.
+    render::RenderLightDesc point;
+    point.kind = render::RenderLightKind::Point;
+    point.position = Vec3d(300.0, -200.0, 100.0);
+    point.attenuationRadius = 1000.0;
+    input.light = &point;
+    auto pointSetup = render::SetupHeterogeneousVolumeShadowMap(settings, input);
+    REQUIRE(pointSetup);
+    REQUIRE(pointSetup.Value().faceCount == 6);
+    const Vec3d directions[6] = {Vec3d(-1.0, 0.0, 0.0), Vec3d(1.0, 0.0, 0.0),
+                                 Vec3d(0.0, -1.0, 0.0), Vec3d(0.0, 1.0, 0.0),
+                                 Vec3d(0.0, 0.0, -1.0), Vec3d(0.0, 0.0, 1.0)};
+    const Vec3d pointTranslated = point.position - camera;
+    for (uint32 face = 0; face < 6; ++face) {
+        const Vec3d projected =
+            Project(pointSetup.Value().faces[face], pointTranslated + directions[face] * 100.0);
+        CHECK(Near(projected.x, 0.5) && Near(projected.y, 0.5));
+    }
+
+    // CLOD를 끄면 계수 1이다.
+    settings.continuousLod = false;
+    CHECK(render::HeterogeneousVolumeShadowLodFactor(settings, pointSetup.Value(), point, nullptr,
+                                                     volume, input.globalBounds,
+                                                     input.globalBounds) == 1.0f);
+}
+
+// 기록 배치(머리 (r, 면 수, directional, 층), 면마다 W 행·W⁻¹ 행·원점·평면·분할)와 붙이기(광원 칸
+// 10.y = 기록 위치, 기본 −1, 상한 넘침은 dropped·layer 없음)다.
+TEST(Renderer_HeterogeneousVolumeShadowRecord) {
+    SystemAllocator allocator;
+    HeterogeneousVolumeShadowMapSetup setup;
+    setup.faceCount = 2;
+    setup.directional = true;
+    setup.resolution = 128;
+    setup.faces[1].translatedWorldToShadow = Mat4d::Translation(Vec3d(1.0, 2.0, 3.0));
+    setup.faces[1].shadowToTranslatedWorld = Mat4d::Translation(Vec3d(-1.0, -2.0, -3.0));
+    setup.faces[1].translatedOrigin = Vec3d(4.0, 5.0, 6.0);
+    setup.faces[1].plane = Vector4<double>(0.0, 0.0, -1.0, 7.0);
+    setup.faces[1].splitDepths = Vector4<double>(10.0, 20.0, 1.0, 2.0);
+    CHECK(render::HeterogeneousVolumeShadowRecordFloat4Count(setup) == 1 + 2 * 11);
+    shader::ShaderFloat4 packed[23] = {};
+    render::PackHeterogeneousVolumeShadowRecord(setup, 3, packed);
+    CHECK(packed[0].x == 128.0f && packed[0].y == 2.0f && packed[0].z == 1.0f &&
+          packed[0].w == 3.0f);
+    const shader::ShaderFloat4* face = packed + 1 + 11;
+    CHECK(face[3].x == 1.0f && face[3].y == 2.0f && face[3].z == 3.0f && face[3].w == 1.0f);
+    CHECK(face[7].x == -1.0f && face[7].z == -3.0f);
+    CHECK(face[8].x == 4.0f && face[8].z == 6.0f && face[8].w == 0.0f);
+    CHECK(face[9].z == -1.0f && face[9].w == 7.0f);
+    CHECK(face[10].x == 10.0f && face[10].y == 20.0f && face[10].z == 1.0f && face[10].w == 2.0f);
+
+    // 광원 둘(칸 10.y 기본 −1)과 맵 둘이다.
+    Array<shader::ShaderFloat4> lightData(allocator);
+    REQUIRE(lightData.TryResize(2 * render::ForwardLightFloat4Count));
+    lightData[10].y = render::ForwardLightNoHeterogeneousVolumeShadow;
+    lightData[render::ForwardLightFloat4Count + 10].y =
+        render::ForwardLightNoHeterogeneousVolumeShadow;
+    render::HeterogeneousVolumeShadowView maps(allocator);
+    render::HeterogeneousVolumeShadowMap first;
+    first.lightIndex = 1;
+    first.setup = setup;
+    render::HeterogeneousVolumeShadowMap second;
+    second.lightIndex = 0;
+    second.setup.faceCount = 6;
+    REQUIRE(maps.maps.TryPushBack(first));
+    REQUIRE(maps.maps.TryPushBack(second));
+    uint32 dropped = 0;
+    // 상한: 첫 맵(23)만 들어간다.
+    const usize limit = lightData.Size() + 23 + 10;
+    REQUIRE(render::AppendHeterogeneousVolumeShadowRecords(maps, limit, lightData, dropped));
+    CHECK(dropped == 1 && lightData.Size() == 22 + 23);
+    CHECK(maps.maps[0].recorded && maps.maps[0].layer == 0 && maps.maps[0].recordOffset == 22);
+    CHECK(!maps.maps[1].recorded && maps.maxFaces == 2);
+    CHECK(lightData[render::ForwardLightFloat4Count + 10].y == 22.0f);
+    CHECK(lightData[10].y == render::ForwardLightNoHeterogeneousVolumeShadow);
+    CHECK(lightData[22].w == 0.0f && lightData[22].y == 2.0f);
+}
+
+// Beer 보간(T₀ 앞 1, 지수 맞춤, ΔX 0, τ₀ 0, τ₁ 0), 합치기(무효·유효 조합, τ₀ max — UE 오타
+// 바로잡음), 표본(경계 밖 1, 면 고르기, directional 단 고르기·fade 섞기)이다.
+TEST(Renderer_HeterogeneousVolumeBeer) {
+    const HeterogeneousVolumeBeerTexel fit{0.2f, 1.2f, 0.9f, 0.3f};
+    CHECK(render::HeterogeneousVolumeBeerInterpolate(fit, 0.1f) == 1.0f);
+    CHECK(render::HeterogeneousVolumeBeerInterpolate(fit, 0.2f) == 1.0f);
+    const double expected = 0.9 * PlatformMath::Exp(-0.5 * PlatformMath::Log(3.0));
+    CHECK(Near(render::HeterogeneousVolumeBeerInterpolate(fit, 0.7f), expected, 1.0e-5));
+    // T₁ 뒤는 τ₁이다.
+    CHECK(Near(render::HeterogeneousVolumeBeerInterpolate(fit, 5.0f), 0.3, 1.0e-5));
+    CHECK(render::HeterogeneousVolumeBeerInterpolate({0.2f, 0.2f, 0.6f, 0.1f}, 1.0f) == 0.6f);
+    CHECK(render::HeterogeneousVolumeBeerInterpolate({0.2f, 1.2f, 0.0f, 0.0f}, 1.0f) == 0.0f);
+    CHECK(render::HeterogeneousVolumeBeerInterpolate({0.2f, 1.2f, 0.5f, 0.0f}, 1.0f) == 0.0f);
+
+    const HeterogeneousVolumeBeerTexel invalid{30000.0f, 0.0f, 1.0f, 1.0f};
+    const HeterogeneousVolumeBeerTexel other{0.5f, 2.0f, 0.95f, 0.1f};
+    CHECK(!render::HeterogeneousVolumeBeerValid(invalid) &&
+          render::HeterogeneousVolumeBeerValid(fit));
+    const HeterogeneousVolumeBeerTexel keep = render::HeterogeneousVolumeBeerCombine(invalid, fit);
+    CHECK(keep.t0 == fit.t0 && keep.tau1 == fit.tau1);
+    CHECK(render::HeterogeneousVolumeBeerCombine(fit, invalid).t1 == fit.t1);
+    const HeterogeneousVolumeBeerTexel expand = render::HeterogeneousVolumeBeerCombine(fit, other);
+    CHECK(expand.t0 == 0.2f && expand.t1 == 2.0f && expand.tau0 == 0.95f && expand.tau1 == 0.1f);
+    // clear 값(65504, 0, 1, 1)은 어느 거리에서도 1이다.
+    CHECK(render::HeterogeneousVolumeBeerInterpolate({65504.0f, 0.0f, 1.0f, 1.0f}, 1.0e6f) == 1.0f);
+
+    SystemAllocator allocator;
+    Array<HeterogeneousVolumeBeerTexel> texels(allocator);
+    // 면 하나 표본(면 행렬 = translated 그대로, 원점 0): 고른 텍셀이면 보간 값 하나, 경계 밖은
+    // 1이다.
+    HeterogeneousVolumeShadowMapSetup single;
+    single.faceCount = 1;
+    single.resolution = 2;
+    single.faces[0].translatedWorldToShadow = Mat4d::Identity();
+    REQUIRE(texels.TryResize(4));
+    for (HeterogeneousVolumeBeerTexel& texel : texels) {
+        texel = fit;
+    }
+
+    const Span<const HeterogeneousVolumeBeerTexel> fitTexels(texels.Data(), texels.Size());
+    const Vec3d inside(0.5, 0.5, 0.0);
+    CHECK(Near(render::SampleHeterogeneousVolumeShadowReference(single, fitTexels, 2, inside),
+               render::HeterogeneousVolumeBeerInterpolate(fit, static_cast<float>(inside.Length())),
+               1.0e-6));
+    CHECK(render::SampleHeterogeneousVolumeShadowReference(single, fitTexels, 2,
+                                                           Vec3d(1.5, 0.5, 0.0)) == 1.0f);
+
+    // point 6면: 면마다 다른 투과율, 각 면 방향의 점이 자기 면을 읽는다.
+    render::RenderView view = MakeView();
+    render::RenderLightDesc point;
+    point.kind = render::RenderLightKind::Point;
+    point.position = view.cameraLocation + Vec3d(100.0, 0.0, 0.0);
+    point.attenuationRadius = 1000.0;
+    HeterogeneousVolumeSettings settings;
+    settings.shadowResolution = 4;
+    render::HeterogeneousVolumeShadowSetupInput input;
+    input.view = &view;
+    input.light = &point;
+    auto pointSetup = render::SetupHeterogeneousVolumeShadowMap(settings, input);
+    REQUIRE(pointSetup);
+    const float faceValues[6] = {0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f};
+    FillFaces(texels, 4, 6, faceValues);
+    const Span<const HeterogeneousVolumeBeerTexel> faceTexels(texels.Data(), texels.Size());
+    const Vec3d directions[6] = {Vec3d(-1.0, 0.0, 0.0), Vec3d(1.0, 0.0, 0.0),
+                                 Vec3d(0.0, -1.0, 0.0), Vec3d(0.0, 1.0, 0.0),
+                                 Vec3d(0.0, 0.0, -1.0), Vec3d(0.0, 0.0, 1.0)};
+    for (uint32 face = 0; face < 6; ++face) {
+        const Vec3d at = Vec3d(100.0, 0.0, 0.0) + directions[face] * 200.0;
+        CHECK(Near(render::SampleHeterogeneousVolumeShadowReference(pointSetup.Value(), faceTexels,
+                                                                    24, at),
+                   faceValues[face], 1.0e-6));
+    }
+
+    // directional 두 단(면 행렬은 모든 점을 영역 중앙으로): 단 고르기는 UE 루프 그대로다.
+    HeterogeneousVolumeShadowMapSetup sun;
+    sun.faceCount = 2;
+    sun.directional = true;
+    sun.resolution = 4;
+    for (uint32 face = 0; face < 2; ++face) {
+        sun.faces[face].translatedWorldToShadow = CenterMatrix();
+        sun.faces[face].plane = Vector4<double>(0.0, 0.0, 0.0, 10.0);
+    }
+
+    sun.faces[0].splitDepths = Vector4<double>(0.0, 1000.0, 0.0, 100.0);
+    sun.faces[1].splitDepths = Vector4<double>(1000.0, 5000.0, 100.0, 500.0);
+    const float sunValues[2] = {0.2f, 0.6f};
+    FillFaces(texels, 4, 2, sunValues);
+    const Span<const HeterogeneousVolumeBeerTexel> sunTexels(texels.Data(), texels.Size());
+    const auto sampleAt = [&](double depth) noexcept {
+        return render::SampleHeterogeneousVolumeShadowReference(sun, sunTexels, 8,
+                                                                Vec3d(depth, 0.0, 0.0));
+    };
+    // 마지막 단 far 안이면 마지막 단이다(앞 단으로 내려가지 않는다 — UE 그대로).
+    CHECK(Near(sampleAt(3000.0), 0.6, 1.0e-6));
+    CHECK(Near(sampleAt(500.0), 0.6, 1.0e-6));
+    // far fade(5000 − 4800 = 200 < 500): α = 0.4, 앞 단과 섞는다.
+    CHECK(Near(sampleAt(4800.0), 0.6 * 0.2 + 0.4 * 0.6, 1.0e-6));
+    // 마지막 far 밖이면 0단이다.
+    CHECK(Near(sampleAt(6000.0), 0.2, 1.0e-6));
+}
+
+} // namespace rocks::test

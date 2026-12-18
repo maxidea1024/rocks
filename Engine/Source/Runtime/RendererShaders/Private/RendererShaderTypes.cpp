@@ -1232,8 +1232,9 @@ constexpr shader::ShaderTypeDesc VolumetricCloudEmptySpaceSkippingComputeDesc =
     MakeVolumetricCloudTraceCompute(VolumetricCloudEmptySpaceSkippingComputeType, false);
 
 // 이종 볼륨 단일 산란 CS(47.5b절 HV2)다: 파라미터는 메시 pass 넷(장면 깊이는 sceneDepth, 광원은
-// forwardLight, 광원 번호 목록은 heterogeneousVolumeLights)·HeterogeneousVolume(PerDraw)·Fog(47.5d절
-// HV5 — 공유 slot Fog, 반투명 pass와 같은 묶음)다.
+// forwardLight, 광원 번호 목록은
+// heterogeneousVolumeLights)·HeterogeneousVolume(PerDraw)·Fog(47.5d절 HV5 — 공유 slot Fog, 반투명
+// pass와 같은 묶음)다.
 constexpr shader::ShaderParameterLayout HeterogeneousVolumeSingleScatteringLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<SceneConstants>(),
@@ -1270,8 +1271,8 @@ constexpr shader::ShaderTypeDesc MakeHeterogeneousVolumeSingleScatteringCompute(
 constexpr shader::ShaderTypeDesc HeterogeneousVolumeSingleScatteringComputeDesc =
     MakeHeterogeneousVolumeSingleScatteringCompute();
 
-// 이종 볼륨 조명 캐시 CS(47.5c절 HV3 — UE FRenderLightingCacheWithLiveShadingCS)다. 거르기·파라미터는
-// 단일 산란 CS와 같다(캐시 읽고 쓰기 — typed UAV load).
+// 이종 볼륨 조명 캐시 CS(47.5c절 HV3 — UE FRenderLightingCacheWithLiveShadingCS)다.
+// 거르기·파라미터는 단일 산란 CS와 같다(캐시 읽고 쓰기 — typed UAV load).
 constexpr shader::ShaderTypeDesc MakeHeterogeneousVolumeLightingCacheCompute() noexcept {
     shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
         HeterogeneousVolumeLightingCacheComputeType, HeterogeneousVolumeSingleScatteringSource,
@@ -1286,6 +1287,24 @@ constexpr shader::ShaderTypeDesc MakeHeterogeneousVolumeLightingCacheCompute() n
 
 constexpr shader::ShaderTypeDesc HeterogeneousVolumeLightingCacheComputeDesc =
     MakeHeterogeneousVolumeLightingCacheCompute();
+
+// 이종 볼륨 Beer 그림자 맵 CS(47.5e절 HV6a — UE
+// RenderVolumetricShadowMapForLightWithLiveShadingCS)다. 거르기·파라미터는 단일 산란 CS와 같다(맵
+// 읽고 쓰기 — typed UAV load).
+constexpr shader::ShaderTypeDesc MakeHeterogeneousVolumeShadowMapCompute() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        HeterogeneousVolumeShadowMapComputeType, HeterogeneousVolumeSingleScatteringSource,
+        "HeterogeneousVolumeShadowMapCompute", shader::ShaderStageCompute,
+        shader::ShaderTypeOwner::Engine);
+    desc.requiredFeatures = shader::ShaderFeatureCompute | shader::ShaderFeatureTypedUavLoad;
+    desc.flags = shader::ShaderTypeMaterialShader | shader::ShaderTypeDomainSpecific;
+    desc.materialShouldCompile = &HeterogeneousVolumeShouldCompile;
+    desc.parameterLayouts = HeterogeneousVolumeSingleScatteringLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc HeterogeneousVolumeShadowMapComputeDesc =
+    MakeHeterogeneousVolumeShadowMapCompute();
 
 // 이종 볼륨 합성 엔진 PS(47.5b절 HV2)다.
 constexpr shader::ShaderParameterLayout HeterogeneousVolumeComposeLayouts[] = {
@@ -1323,8 +1342,9 @@ constexpr shader::ShaderParameterLayout HeterogeneousVolumeUpsampleLayouts[] = {
     shader::ShaderParameterLayoutOf<HeterogeneousVolumeUpsampleParameters>(),
     shader::ShaderParameterLayoutOf<HeterogeneousVolumeUpsampleConstants>()};
 
-constexpr shader::ShaderTypeDesc MakeHeterogeneousVolumeUpsampleType(
-    const shader::ShaderTypeName& type, const char* entry) noexcept {
+constexpr shader::ShaderTypeDesc
+MakeHeterogeneousVolumeUpsampleType(const shader::ShaderTypeName& type,
+                                    const char* entry) noexcept {
     shader::ShaderTypeDesc desc =
         shader::MakeShaderTypeDesc(type, HeterogeneousVolumeUpsampleSource, entry,
                                    shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
@@ -1496,10 +1516,9 @@ constexpr shader::ShaderParameterLayout VolumetricCloudFogLayouts[] = {
     shader::ShaderParameterLayoutOf<HeightFogConstants>(),
     shader::ShaderParameterLayoutOf<VolumetricCloudFogParameters>()};
 constexpr shader::ShaderTypeDesc VolumetricCloudAerialPerspectivePixelDesc =
-    MakeVolumetricCloudEnginePixel(VolumetricCloudAerialPerspectivePixelType,
-                                   VolumetricCloudAerialPerspectiveSource,
-                                   "VolumetricCloudAerialPerspectivePixel",
-                                   VolumetricCloudAerialPerspectiveLayouts);
+    MakeVolumetricCloudEnginePixel(
+        VolumetricCloudAerialPerspectivePixelType, VolumetricCloudAerialPerspectiveSource,
+        "VolumetricCloudAerialPerspectivePixel", VolumetricCloudAerialPerspectiveLayouts);
 constexpr shader::ShaderTypeDesc VolumetricCloudFogPixelDesc =
     MakeVolumetricCloudEnginePixel(VolumetricCloudFogPixelType, VolumetricCloudFogSource,
                                    "VolumetricCloudFogPixel", VolumetricCloudFogLayouts);
@@ -1710,16 +1729,13 @@ constexpr shader::ShaderTypeDesc VolumetricCloudComposeMsaaPixelDesc =
                       "VolumetricCloudComposeMsaaPixel", VolumetricCloudComposeMsaaLayouts);
 constexpr shader::ShaderTypeDesc VolumetricCloudComposeMinMaxMsaaPixelDesc =
     MakeMsaaPassPixel(VolumetricCloudComposeMinMaxMsaaPixelType, VolumetricCloudComposeSource,
-                      "VolumetricCloudComposeMinMaxMsaaPixel",
-                      VolumetricCloudComposeMsaaLayouts);
+                      "VolumetricCloudComposeMinMaxMsaaPixel", VolumetricCloudComposeMsaaLayouts);
 constexpr shader::ShaderTypeDesc VolumetricCloudComposeNearestMsaaPixelDesc =
     MakeMsaaPassPixel(VolumetricCloudComposeNearestMsaaPixelType, VolumetricCloudComposeSource,
-                      "VolumetricCloudComposeNearestMsaaPixel",
-                      VolumetricCloudComposeMsaaLayouts);
+                      "VolumetricCloudComposeNearestMsaaPixel", VolumetricCloudComposeMsaaLayouts);
 constexpr shader::ShaderTypeDesc VolumetricCloudComposeHoldoutMsaaPixelDesc =
     MakeMsaaPassPixel(VolumetricCloudComposeHoldoutMsaaPixelType, VolumetricCloudComposeSource,
-                      "VolumetricCloudComposeHoldoutMsaaPixel",
-                      VolumetricCloudComposeMsaaLayouts);
+                      "VolumetricCloudComposeHoldoutMsaaPixel", VolumetricCloudComposeMsaaLayouts);
 
 // 분리 반투명 합성 PS(28.4.2절 RS5c3 — 정점 입력 축 없음, 두 렌더 경로)와 표본별
 // 판(Forward+만)이다.
@@ -1731,8 +1747,8 @@ constexpr shader::ShaderParameterLayout TranslucencyComposeMsaaLayouts[] = {
 constexpr shader::ShaderTypeDesc MakeTranslucencyComposePixel(shader::ShaderTypeName name,
                                                               StringView entry) noexcept {
     shader::ShaderTypeDesc desc =
-        shader::MakeShaderTypeDesc(name, TranslucencyComposeSource, entry,
-                                   shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+        shader::MakeShaderTypeDesc(name, TranslucencyComposeSource, entry, shader::ShaderStagePixel,
+                                   shader::ShaderTypeOwner::Engine);
     desc.parameterLayouts = TranslucencyComposeLayouts;
     return desc;
 }
@@ -1746,9 +1762,9 @@ constexpr shader::ShaderTypeDesc TranslucencyComposeMsaaPixelDesc =
 constexpr shader::ShaderTypeDesc TranslucencyComposePassthroughPixelDesc =
     MakeTranslucencyComposePixel(TranslucencyComposePassthroughPixelType,
                                  "TranslucencyComposePassthroughPixel");
-constexpr shader::ShaderTypeDesc TranslucencyComposePassthroughMsaaPixelDesc = MakeMsaaPassPixel(
-    TranslucencyComposePassthroughMsaaPixelType, TranslucencyComposeSource,
-    "TranslucencyComposePassthroughMsaaPixel", TranslucencyComposeMsaaLayouts);
+constexpr shader::ShaderTypeDesc TranslucencyComposePassthroughMsaaPixelDesc =
+    MakeMsaaPassPixel(TranslucencyComposePassthroughMsaaPixelType, TranslucencyComposeSource,
+                      "TranslucencyComposePassthroughMsaaPixel", TranslucencyComposeMsaaLayouts);
 
 // 반투명 holdout 초기화·합성 PS(46.7절 HO4 — 정점 입력 축 없음, 두 렌더 경로)와 표본별
 // 판(Forward+만)이다.
@@ -1759,9 +1775,9 @@ constexpr shader::ShaderParameterLayout TranslucentHoldoutMsaaLayouts[] = {
 
 constexpr shader::ShaderTypeDesc MakeTranslucentHoldoutPixel(shader::ShaderTypeName name,
                                                              StringView entry) noexcept {
-    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
-        name, TranslucentHoldoutSource, entry, shader::ShaderStagePixel,
-        shader::ShaderTypeOwner::Engine);
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(name, TranslucentHoldoutSource, entry, shader::ShaderStagePixel,
+                                   shader::ShaderTypeOwner::Engine);
     desc.parameterLayouts = TranslucentHoldoutLayouts;
     return desc;
 }
@@ -1928,6 +1944,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &VolumetricCloudEmptySpaceSkippingComputeDesc,
                                                    &HeterogeneousVolumeSingleScatteringComputeDesc,
                                                    &HeterogeneousVolumeLightingCacheComputeDesc,
+                                                   &HeterogeneousVolumeShadowMapComputeDesc,
                                                    &HeterogeneousVolumeComposePixelDesc,
                                                    &HeterogeneousVolumeHoldoutComposePixelDesc,
                                                    &HeterogeneousVolumeUpsampleComputeDesc,

@@ -699,6 +699,74 @@ constinit CVar<int32> HeterogeneousVolumesStochasticFilteringVar =
               "cubic (UE r.HeterogeneousVolumes.StochasticFiltering).")
         .Range(0, 3);
 
+// 이종 볼륨 그림자(Renderer 47.5e절 HV6a — UE r.HeterogeneousVolumes.Shadows.*, 기본값 같음)다.
+constinit CVar<int32> HeterogeneousVolumesShadowsVar =
+    cvar::Var("render.heterogeneous_volumes.shadows", 0)
+        .Help("Heterogeneous volumes cast shadows onto opaque surfaces and translucency (UE "
+              "r.HeterogeneousVolumes.Shadows).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesShadowsTypeVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.type", 1)
+        .Help("Heterogeneous volume shadow map type: 0 adaptive volumetric shadow map, 1 Beer "
+              "shadow map (UE r.HeterogeneousVolumes.Shadows.Type).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesShadowsResolutionVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.resolution", 512)
+        .Help("Heterogeneous volume shadow map resolution, clamped to 1-2048 (UE "
+              "r.HeterogeneousVolumes.Shadows.Resolution).")
+        .Range(1, 4096);
+
+constinit CVar<int32> HeterogeneousVolumesShadowsPrecisionVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.precision", 0)
+        .Help("Heterogeneous volume shadow map precision: 0 16-bit, 1 32-bit (UE "
+              "r.HeterogeneousVolumes.Shadows.Precision).")
+        .Range(0, 1);
+
+constinit CVar<float> HeterogeneousVolumesShadowsNearClippingDistanceVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.near_clipping_distance", 1.0f)
+        .Help("Near plane distance (cm) of point, rect and spot heterogeneous volume shadow "
+              "projections (UE r.HeterogeneousVolumes.Shadows.NearClippingDistance).")
+        .Range(0.001f, 100000.0f);
+
+constinit CVar<int32> HeterogeneousVolumesShadowsCascadesVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.cascades", 1)
+        .Help("Directional light heterogeneous volume shadow cascades: 0 off, 1 view frustums, 2 "
+              "clipmaps about the camera, 3 auto-fit to the volumes (UE "
+              "r.HeterogeneousVolumes.Shadows.Cascades).")
+        .Range(0, 3);
+
+constinit CVar<int32> HeterogeneousVolumesShadowsCascadesPixelSnappingVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.cascades.pixel_snapping", 16)
+        .Help("Cascade quantization unit in shadow map pixels (UE "
+              "r.HeterogeneousVolumes.Shadows.Cascades.PixelSnapping).")
+        .Range(0, 4096);
+
+constinit CVar<int32> HeterogeneousVolumesShadowsLightTypeDirectionalVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.light_type.directional", 1)
+        .Help("Directional lights get heterogeneous volume shadows (UE "
+              "r.HeterogeneousVolumes.Shadows.LightType.Directional).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesShadowsLightTypePointVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.light_type.point", 1)
+        .Help("Point lights get heterogeneous volume shadows (UE "
+              "r.HeterogeneousVolumes.Shadows.LightType.Point).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesShadowsLightTypeSpotVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.light_type.spot", 1)
+        .Help("Spot lights get heterogeneous volume shadows (UE "
+              "r.HeterogeneousVolumes.Shadows.LightType.Spot).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesShadowsLightTypeRectVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.light_type.rect", 1)
+        .Help("Rect lights get heterogeneous volume shadows (UE "
+              "r.HeterogeneousVolumes.Shadows.LightType.Rect).")
+        .Range(0, 1);
+
 constinit CVar<int32> VolumetricCloudApplyFogLateVar =
     cvar::Var("render.volumetric_cloud.apply_fog_late", 1)
         .Help("Apply the height fog, local fog volumes and volumetric fog over clouds when "
@@ -938,8 +1006,9 @@ constinit CVar<int32> SkyLightTimeSliceVar =
 constinit CVar<int32> SkyLightCloudResolutionDividerVar =
     cvar::Var("render.sky_light.real_time_capture.volumetric_cloud_resolution_divider",
               static_cast<int32>(VolumetricCloudSkyCaptureDefaultResolutionDivider))
-        .Help("Divider of the cube resolution the real-time sky light capture traces volumetric "
-              "clouds at (UE r.SkyLight.RealTimeReflectionCapture.VolumetricCloudResolutionDivider).")
+        .Help(
+            "Divider of the cube resolution the real-time sky light capture traces volumetric "
+            "clouds at (UE r.SkyLight.RealTimeReflectionCapture.VolumetricCloudResolutionDivider).")
         .Range(1, static_cast<int32>(VolumetricCloudSkyCaptureMaxResolutionDivider));
 
 // 실시간 sky light capture 불투명 그림자(Renderer 44.5f절 VC6d3 — UE
@@ -1226,7 +1295,18 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::HeterogeneousVolumesFilterVar,
         renderer_settings_detail::HeterogeneousVolumesFilterWidthVar,
         renderer_settings_detail::HeterogeneousVolumesVelocityVar,
-        renderer_settings_detail::HeterogeneousVolumesStochasticFilteringVar);
+        renderer_settings_detail::HeterogeneousVolumesStochasticFilteringVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsTypeVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsResolutionVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsPrecisionVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsNearClippingDistanceVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsCascadesVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsCascadesPixelSnappingVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsLightTypeDirectionalVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsLightTypePointVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsLightTypeSpotVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsLightTypeRectVar);
 }
 
 ShadowCacheSettings ShadowCacheSettingsFromCVars() noexcept {
@@ -1302,6 +1382,18 @@ HeterogeneousVolumeSettings HeterogeneousVolumeSettingsFromCVars() noexcept {
     settings.filterWidth = HeterogeneousVolumesFilterWidthVar.Get();
     settings.velocity = HeterogeneousVolumesVelocityVar.Get() != 0;
     settings.stochasticFiltering = HeterogeneousVolumesStochasticFilteringVar.Get();
+    settings.shadows = HeterogeneousVolumesShadowsVar.Get() != 0;
+    settings.shadowType = HeterogeneousVolumesShadowsTypeVar.Get();
+    settings.shadowResolution = HeterogeneousVolumesShadowsResolutionVar.Get();
+    settings.shadowPrecision = HeterogeneousVolumesShadowsPrecisionVar.Get();
+    settings.shadowNearClippingDistance = HeterogeneousVolumesShadowsNearClippingDistanceVar.Get();
+    settings.shadowCascades = HeterogeneousVolumesShadowsCascadesVar.Get();
+    settings.shadowCascadePixelSnapping = HeterogeneousVolumesShadowsCascadesPixelSnappingVar.Get();
+    settings.shadowLightTypeDirectional =
+        HeterogeneousVolumesShadowsLightTypeDirectionalVar.Get() != 0;
+    settings.shadowLightTypePoint = HeterogeneousVolumesShadowsLightTypePointVar.Get() != 0;
+    settings.shadowLightTypeSpot = HeterogeneousVolumesShadowsLightTypeSpotVar.Get() != 0;
+    settings.shadowLightTypeRect = HeterogeneousVolumesShadowsLightTypeRectVar.Get() != 0;
     return settings;
 }
 
