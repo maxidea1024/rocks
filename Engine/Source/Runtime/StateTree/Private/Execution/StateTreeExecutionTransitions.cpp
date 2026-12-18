@@ -1,0 +1,292 @@
+#include "StateTreeExecutionCore.h"
+#include "../StateTreeLog.h"
+
+#include <Base/NumericLimits.h>
+#include <Platform/Fatal.h>
+#include <StateTree/Execution/StateTreeExecutionTypes.h>
+#include <StateTree/Runtime/StateTreeRuntimeTask.h>
+
+// 전환 판정과 요청이다(UE TriggerTransitions·RequestTransitionInternal — Docs/Design/StateTree
+// 4.11절). 외부 요청·지연·event·delegate는 SR1c·SR3이다.
+namespace rocks {
+
+namespace {
+
+// 처리기 수 상한이다(활성 상태마다 task 묶음 + 상태 하나, 전역 task 묶음).
+constexpr uint32 StateTreeMaxTransitionHandlers =
+    StateTreeMaxActiveStates * (StateTreeMaxTasksPerGroup + 1) + StateTreeMaxTasksPerGroup;
+
+// 전역 처리기의 활성 번호 마커다(상태 처리기가 아닌 task 처리기에만 쓴다).
+constexpr uint32 StateTreeGlobalHandlerIndex = NumericLimits<uint32>::Max();
+
+} // namespace
+
+bool StateTreeExecutionCore::TriggerTransitions() noexcept {
+    request_ = StateTreeTransitionRequest{};
+    if (!state_.hasFrame) {
+        return false;
+    }
+
+    StateTreeExecutionFrame& frame = state_.frame;
+
+    // 4.11절 2: 처리기를 잎에서 뿌리로, 끝에 전역 task를 모은다.
+    TransitionHandler handlers[StateTreeMaxTransitionHandlers];
+    uint32 handlerCount = 0;
+    // 컴파일 상한으로 넘칠 수 없는 고정 칸이다 — 넘치면 내부 오류다.
+    auto addHandler = [&](const TransitionHandler& handler) noexcept {
+        if (handlerCount == StateTreeMaxTransitionHandlers) {
+            platform::Fatal("StateTree transition handler list is full");
+        }
+
+        handlers[handlerCount] = handler;
+        ++handlerCount;
+    };
+    auto addTasks = [&](uint32 begin, uint32 count, uint32 activeIndex) noexcept {
+        for (uint32 nodeIndex = begin + count; nodeIndex > begin; --nodeIndex) {
+            if (!HasEntered(nodeIndex - 1)) {
+                continue;
+            }
+
+            const StateTreeRuntimeTask& task = TaskAt(nodeIndex - 1);
+            if (task.TaskEnabled() && task.ShouldAffectTransitions()) {
+                addHandler(
+                    TransitionHandler{&task, activeIndex, task.TransitionHandlingPriority()});
+            }
+        }
+    };
+
+    for (uint32 index = frame.activeStates.Num(); index != 0; --index) {
+        const StateTreeCompactState& state = StateOf(frame.activeStates[index - 1].state);
+        if (state.hasTransitionTasks) {
+            addTasks(state.tasksBegin, state.tasksNum, index - 1);
+        }
+
+        if (state.hasTickTriggerTransitions || state.hasTransitionTasks) {
+            addHandler(TransitionHandler{nullptr, index - 1, StateTreeTransitionPriority::Normal});
+        }
+    }
+
+    if (templ_.HasGlobalTransitionTasks()) {
+        addTasks(templ_.GlobalTasksBegin(), templ_.GlobalTasksNum(), StateTreeGlobalHandlerIndex);
+    }
+
+    // 4.11절 3: 우선순위 높은 것부터 안정 정렬(같으면 모은 순서 — Array::Sort는 안정이 아니다).
+    for (uint32 index = 1; index < handlerCount; ++index) {
+        const TransitionHandler moving = handlers[index];
+        uint32 at = index;
+        while (at != 0 && handlers[at - 1].priority < moving.priority) {
+            handlers[at] = handlers[at - 1];
+            --at;
+        }
+
+        handlers[at] = moving;
+    }
+
+    // 4.11절 4.
+    for (uint32 index = 0; index < handlerCount; ++index) {
+        const TransitionHandler& handler = handlers[index];
+        if (handler.task != nullptr) {
+            const StateTreeRuntimeTask& task = *handler.task;
+            const uint32 depth =
+                handler.activeIndex == StateTreeGlobalHandlerIndex ? 1 : handler.activeIndex + 1;
+            Log::Trace(LogStateTree, "{Indent}TriggerTransitions: '{Node}'", Indent(depth),
+                       task.NodeName());
+            CallNode(task, [&]() noexcept { task.TriggerTransitions(context_); });
+        } else if (handler.activeIndex < frame.activeStates.Num()) {
+            TriggerStateTransitions(handler.activeIndex);
+        }
+    }
+
+    // 4.11절 6.
+    if (!request_.valid &&
+        (state_.lastTickStatus != StateTreeRunStatus::Running || state_.hasPendingCompletedState)) {
+        TriggerCompletionTransitions();
+    }
+
+    // 4.11절 7: 무효(None) 대상 요청은 낮은 전환을 가리기만 한다.
+    if (request_.valid && !request_.transition.targetState.IsValid()) {
+        request_ = StateTreeTransitionRequest{};
+    }
+
+    return request_.valid;
+}
+
+void StateTreeExecutionCore::TriggerStateTransitions(uint32 activeIndex) noexcept {
+    const StateTreeActiveState source = state_.frame.activeStates[activeIndex];
+    const StateTreeCompactState& state = StateOf(source.state);
+    const Span<const StateTreeCompactTransition> transitions = templ_.Transitions();
+    for (uint32 offset = 0; offset < state.transitionsNum; ++offset) {
+        const StateTreeCompactTransition& transition =
+            transitions[static_cast<uint32>(state.transitionsBegin) + offset];
+        if (!transition.transitionEnabled) {
+            continue;
+        }
+
+        if (request_.valid && transition.priority <= request_.transition.priority) {
+            continue;
+        }
+
+        if (StateTreeTriggerHasAny(transition.trigger,
+                                   StateTreeTransitionTrigger::OnStateCompleted)) {
+            continue;
+        }
+
+        // 요청이 성공해도 다음 전환으로 간다 — 같은 상태 뒤쪽의 더 높은 우선순위가 바꾼다.
+        if (transition.trigger == StateTreeTransitionTrigger::OnTick &&
+            TestConditions(transition.conditionsBegin, transition.conditionsNum)) {
+            RequestTransition(source.id, transition.state, transition.priority, transition.fallback,
+                              transition.changeTypeTargetStateRule);
+        }
+    }
+}
+
+void StateTreeExecutionCore::TriggerCompletionTransitions() noexcept {
+    const StateTreeTaskStatus global = GlobalTasksStatus().CompletionStatus();
+    if (global != StateTreeTaskStatus::Running) {
+        RequestStop(StateTreeToRunStatus(global));
+        return;
+    }
+
+    // 뿌리부터 보아 완료된 첫 상태를 찾는다.
+    const StateTreeActiveStates& active = state_.frame.activeStates;
+    uint32 completedIndex = active.Num();
+    StateTreeTaskStatus completed = StateTreeTaskStatus::Running;
+    for (uint32 index = 0; index < active.Num(); ++index) {
+        const StateTreeTaskStatus status = StateTasksStatus(active[index].state).CompletionStatus();
+        if (status != StateTreeTaskStatus::Running) {
+            completedIndex = index;
+            completed = status;
+            break;
+        }
+    }
+
+    // 완료된 상태가 없으면 아무것도 하지 않는다(4.11절 6).
+    if (completedIndex == active.Num()) {
+        return;
+    }
+
+    const bool succeeded = completed == StateTreeTaskStatus::Succeeded;
+    const bool failed = completed == StateTreeTaskStatus::Failed;
+    const bool stopped = completed == StateTreeTaskStatus::Stopped;
+    const StateTreeTransitionTrigger trigger = succeeded
+                                                   ? StateTreeTransitionTrigger::OnStateSucceeded
+                                                   : StateTreeTransitionTrigger::OnStateFailed;
+    const Span<const StateTreeCompactTransition> transitions = templ_.Transitions();
+    for (uint32 index = completedIndex + 1; index != 0 && !request_.valid; --index) {
+        const StateTreeActiveState source = active[index - 1];
+        const StateTreeCompactState& state = StateOf(source.state);
+        const bool hasCompletionTransitions = state.hasCompletedTriggerTransitions ||
+                                              (succeeded && state.hasSucceededTriggerTransitions) ||
+                                              (failed && state.hasFailedTriggerTransitions);
+        if (!hasCompletionTransitions) {
+            continue;
+        }
+
+        for (uint32 offset = 0; offset < state.transitionsNum; ++offset) {
+            const StateTreeCompactTransition& transition =
+                transitions[static_cast<uint32>(state.transitionsBegin) + offset];
+            if (!transition.transitionEnabled) {
+                continue;
+            }
+
+            const bool accepted =
+                !stopped ? StateTreeTriggerHasAny(transition.trigger, trigger)
+                         : transition.trigger == StateTreeTransitionTrigger::OnStateCompleted;
+            if (accepted && TestConditions(transition.conditionsBegin, transition.conditionsNum) &&
+                RequestTransition(source.id, transition.state, StateTreeTransitionPriority::Normal,
+                                  transition.fallback, transition.changeTypeTargetStateRule)) {
+                break;
+            }
+        }
+    }
+
+    if (request_.valid) {
+        return;
+    }
+
+    // 완료 전환이 없으면 뿌리로 되돌린다(UE 6303–6330).
+    Log::Debug(LogStateTree, "Could not trigger completion transition, jump back to root state.");
+    if (!RequestTransition(active[0].id, StateTreeStateHandle::Root(),
+                           StateTreeTransitionPriority::Normal, StateTreeSelectionFallback::None,
+                           StateTreeTransitionChangeTypeRules::Default)) {
+        Log::Warning(LogStateTree,
+                     "State Tree ({Asset}) failed to select the root state. Stopping the tree with "
+                     "failure.",
+                     templ_.AssetName());
+        RequestStop(StateTreeRunStatus::Failed);
+    }
+}
+
+bool StateTreeExecutionCore::RequestTransition(uint32 sourceStateId, StateTreeStateHandle target,
+                                               StateTreeTransitionPriority priority,
+                                               StateTreeSelectionFallback fallback,
+                                               StateTreeTransitionChangeTypeRules rule) noexcept {
+    // 낮거나 같은 우선순위는 건너뛴다.
+    if (request_.valid && request_.transition.priority >= priority) {
+        return false;
+    }
+
+    const StateTreeActiveStates& active = state_.frame.activeStates;
+    StateTreeTransitionResult transition;
+    transition.sourceStateId = sourceStateId;
+    transition.targetState = target;
+    transition.currentRunStatus = state_.lastTickStatus;
+    transition.changeType = StateTreeStateChangeType::Changed;
+    transition.priority = priority;
+
+    if (target.IsCompletionState()) {
+        request_ = StateTreeTransitionRequest{};
+        request_.valid = true;
+        request_.transition = transition;
+        Log::Debug(LogStateTree, "Transition on state '{State}' -> state '{Target}'",
+                   active.IsEmpty() ? StateNameOf(StateTreeStateHandle::Invalid())
+                                    : StateNameOf(active.Last().state),
+                   StateNameOf(target));
+        return true;
+    }
+
+    if (!target.IsValid()) {
+        // None 대상은 아무것도 하지 않지만 낮은 전환을 가린다.
+        request_ = StateTreeTransitionRequest{};
+        request_.valid = true;
+        request_.transition = transition;
+        return true;
+    }
+
+    // 소스 경로: 소스 상태까지(소스 없는 요청은 frame 첫 상태까지 — UE SelectState).
+    StateTreeStateHandle sourceHandle;
+    uint32 sourceCount = active.IsEmpty() ? 0 : 1;
+    if (sourceStateId != 0) {
+        const uint32 found = active.IndexOfReverse(sourceStateId);
+        if (found == active.Num()) {
+            return false;
+        }
+
+        sourceCount = found + 1;
+        sourceHandle = active[found].state;
+    }
+
+    SelectArgs args;
+    args.active = active.View();
+    args.activeRoot = state_.frame.rootState;
+    args.sourceCount = sourceCount;
+    args.target = target;
+    args.fallback = fallback;
+    args.reselectedCreatesNew = rule == StateTreeTransitionChangeTypeRules::ForceChanged;
+    StateTreeSelectionResult selection;
+    if (!SelectState(args, selection)) {
+        return false;
+    }
+
+    Log::Debug(LogStateTree,
+               "Transition request. Source: '{State}'. Target: '{Target}'. Selected: '{Selected}'",
+               StateNameOf(sourceHandle), StateNameOf(target),
+               StateNameOf(selection.states.Last().state));
+    request_ = StateTreeTransitionRequest{};
+    request_.valid = true;
+    request_.transition = transition;
+    request_.selection = selection;
+    return true;
+}
+
+} // namespace rocks

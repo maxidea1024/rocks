@@ -567,7 +567,9 @@ bool VolumetricCloudSceneFog(VolumetricCloudSceneMode mode) noexcept {
            (SceneClReconstructed(mode) && mode != VolumetricCloudSceneMode::CloudTemporal) ||
            (VolumetricCloudSceneWithoutCloud(mode) && mode != VolumetricCloudSceneMode::NoCloud &&
             mode != VolumetricCloudSceneMode::NoCloudSkyLightCapture) ||
-           mode == VolumetricCloudSceneMode::CloudCaptureFogHidden;
+           mode == VolumetricCloudSceneMode::CloudCaptureFogHidden ||
+           mode == VolumetricCloudSceneMode::CloudTranslucentFog ||
+           mode == VolumetricCloudSceneMode::CloudTranslucentFogHidden;
 }
 
 bool VolumetricCloudSceneWithoutCloud(VolumetricCloudSceneMode mode) noexcept {
@@ -615,7 +617,9 @@ VolumetricCloudSceneFogDesc(VolumetricCloudSceneMode mode) noexcept {
     fog.startDistance = 0.0f;
     fog.maxOpacity = 1.0f;
     // capture 안개 run(44.5f절 VC6c2)은 안개를 주 pass에 그리지 않는다(capture view는 그린다).
-    fog.renderInMainPass = mode != VolumetricCloudSceneMode::CloudCaptureFogHidden;
+    // 반투명 안개 숨김 run(개정 451)도 같다.
+    fog.renderInMainPass = mode != VolumetricCloudSceneMode::CloudCaptureFogHidden &&
+                           mode != VolumetricCloudSceneMode::CloudTranslucentFogHidden;
     fog.volumetricFog = VolumetricCloudSceneLocalFog(mode) ||
                         mode == VolumetricCloudSceneMode::CloudVolumetricFogTrace ||
                         mode == VolumetricCloudSceneMode::CloudVolumetricFogLate ||
@@ -723,6 +727,8 @@ bool VolumetricCloudSceneVertex(VolumetricCloudSceneMode mode) noexcept {
     return mode == VolumetricCloudSceneMode::CloudTranslucent ||
            mode == VolumetricCloudSceneMode::CloudTranslucentOff ||
            mode == VolumetricCloudSceneMode::CloudTranslucentNone ||
+           mode == VolumetricCloudSceneMode::CloudTranslucentFog ||
+           mode == VolumetricCloudSceneMode::CloudTranslucentFogHidden ||
            VolumetricCloudSceneVertexWater(mode);
 }
 
@@ -735,6 +741,8 @@ bool VolumetricCloudSceneVertexWater(VolumetricCloudSceneMode mode) noexcept {
 bool VolumetricCloudSceneTranslucentFlag(VolumetricCloudSceneMode mode) noexcept {
     return mode == VolumetricCloudSceneMode::CloudTranslucent ||
            mode == VolumetricCloudSceneMode::CloudTranslucentNone ||
+           mode == VolumetricCloudSceneMode::CloudTranslucentFog ||
+           mode == VolumetricCloudSceneMode::CloudTranslucentFogHidden ||
            mode == VolumetricCloudSceneMode::CloudWaterOff;
 }
 

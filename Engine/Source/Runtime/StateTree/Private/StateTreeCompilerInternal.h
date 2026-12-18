@@ -137,6 +137,13 @@ private:
     void CheckIds() noexcept;
     void FinishNodeNames() noexcept;
 
+    // 9단계(SR1b): 상태 이름·실행 마커·평가 범위 배치(UE UpdateRuntimeFlags — 4.13절).
+    Result<void> FinishRuntimeData() noexcept;
+    Result<void> AppendStateName(uint16 stateIndex) noexcept;
+    // condition 목록의 평가 범위 instance를 배치하고 요구(크기·정렬)를 돌려준다.
+    Result<void> LayoutEvaluationScope(uint16 begin, uint8 count, uint32& size,
+                                       uint32& alignment) noexcept;
+
     CompletionMask MakeCompletionMask(uint32 startBit, const CompletionTasks& tasks,
                                       const DiagnosticPlace& where) noexcept;
 

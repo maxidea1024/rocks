@@ -741,6 +741,9 @@ Result<void> CookProject(Allocator& allocator, const CookProjectRequest& request
     targetRequest.engineContent = request.engineContent;
     targetRequest.paths = result.partial ? request.paths : Span<const StringView>();
     targetRequest.existing = result.partial ? previous : nullptr;
+    // 프로파일별 의존 제외(10.2절 "IG1c1 개정").
+    targetRequest.processors = request.processors;
+    targetRequest.profile = request.profile;
     CookTargetSet targets(allocator);
     if (auto computed = ComputeCookTargets(allocator, targetRequest, targets); !computed) {
         return computed;

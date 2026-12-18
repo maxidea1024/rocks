@@ -716,7 +716,8 @@ TEST(WorldIntegration_RenderSceneHeightFog) {
     CHECK(Near(added.fog.heightFalloff[0], 0.2 / HeightFogComponent::DensityArtistScale, 1.0e-9));
     CHECK(Near(added.fog.height[0], 0.0));
     CHECK(!added.fog.volumetricFog);
-    CHECK(added.fog.renderInMainPass && added.fog.visibleInRealTimeSkyCaptures);
+    CHECK(added.fog.renderInMainPass && added.fog.visibleInReflectionCaptures &&
+          added.fog.visibleInRealTimeSkyCaptures);
     rig.connection->Commit(true);
     REQUIRE(rig.Frame(frame));
     CHECK(!frame.packets[0].changes.fogChanged);
@@ -747,9 +748,6 @@ TEST(WorldIntegration_RenderSceneHeightFog) {
         settings.volumetricFogDistance = 4000.0f;
         settings.volumetricFogNearFadeInDistance = 200.0f;
         settings.overrideLightColorsWithFogInscatteringColors = true;
-        // 주 pass·실시간 capture 표시(Renderer 44.5f절 VC6c1)다.
-        settings.renderInMainPass = false;
-        settings.visibleInRealTimeSkyCaptures = false;
         return value.SetSettings(settings).IsOk();
     }));
     REQUIRE(rig.Frame(frame));
@@ -768,8 +766,26 @@ TEST(WorldIntegration_RenderSceneHeightFog) {
     CHECK(Near(volumetric.volumetricFogStartDistance, 500.0));
     CHECK(Near(volumetric.volumetricFogNearFadeInDistanceInv, 1.0 / 200.0, 1.0e-6));
     CHECK(volumetric.overrideLightColorsWithFogInscatteringColors);
-    CHECK(!volumetric.renderInMainPass && !volumetric.visibleInRealTimeSkyCaptures);
     rig.connection->Commit(true);
+
+    // 주 pass·반사 capture·실시간 capture 표시(Renderer 44.5f절 VC6c1·개정 451)는 하나씩 끈다.
+    for (uint32 hidden = 0; hidden < 3; ++hidden) {
+        REQUIRE(
+            rig.world->With<HeightFogComponent>(fog, [hidden](HeightFogComponent& value) noexcept {
+                HeightFogSettings settings = value.Settings();
+                settings.renderInMainPass = hidden != 0;
+                settings.visibleInReflectionCaptures = hidden != 1;
+                settings.visibleInRealTimeSkyCaptures = hidden != 2;
+                return value.SetSettings(settings).IsOk();
+            }));
+        REQUIRE(rig.Frame(frame));
+        CHECK(frame.packets[0].changes.fogChanged);
+        const render::RenderHeightFogDesc& marked = frame.packets[0].changes.fog;
+        CHECK(marked.renderInMainPass == (hidden != 0));
+        CHECK(marked.visibleInReflectionCaptures == (hidden != 1));
+        CHECK(marked.visibleInRealTimeSkyCaptures == (hidden != 2));
+        rig.connection->Commit(true);
+    }
 
     REQUIRE(rig.world->DestroyComponent(fog));
     REQUIRE(rig.Frame(frame));

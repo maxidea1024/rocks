@@ -1,0 +1,404 @@
+#include "CookTestSupport.h"
+
+#include <AssetCooker/CookProcessor.h>
+
+// 처리기의 의존 판정 시험이다(Docs/Design/AssetSystem 10.2절 "IG1c1 개정"): Skip한 Hard·Soft
+// 간선은 진단·excluded 없이 빠지고(그 너머도 닿지 않음) 다른 대상이 Hard로 걸면 대상, Follow한
+// Soft는 cookSoftReferences 없이 대상·없으면 경고·NeverCook이면 excluded, bundle 구성원은 판정하지
+// 않음, 기본 처리기 타입은 판정하지 않음, 디렉터리·PrimaryAsset 뿌리는 ImportOwner 소유자 판정으로
+// 빠지고(부분 쿠킹 디렉터리 인자면 역방향 Build는 넓힘, 소유자가 색인에 없으면 판정 없음) 에셋
+// 경로 뿌리는 남음, 처리기 표·프로파일 둘 다 null이면 판정 없음·하나만 주면
+// InvalidArgument, 에디터 원천 모드도 같음, 판정 helper 둘.
+using namespace rocks;
+
+namespace cook_targets_exclusion_tests_file {
+
+using namespace rocks::cook_test;
+
+namespace {
+
+constexpr StringView StripTagKey = "Strip.Hq";
+constexpr StringView FollowTagKey = "Follow.Soft";
+
+// entry의 key 태그 중 값(AssetId 표준 문자열)이 asset을 가리키는 것이 있는지다.
+bool ExclusionTagPoints(const AssetIndexEntry& entry, StringView key, AssetId asset) noexcept {
+    for (const PackageTag& tag : entry.tags) {
+        if (tag.key.View() != key) {
+            continue;
+        }
+
+        auto id = AssetId::TryParse(tag.value.View());
+        if (id && id.Value() == asset) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 시험 처리기다(라이트맵 처리기 IG1c2와 같은 모양): 프로파일이 HQ 라이트맵을 쓰지 않으면 대상 태그
+// `Strip.Hq`(값 = 의존 AssetId 표준 문자열)의 의존을 Skip하고, 태그 `Follow.Soft`의 Soft 의존은
+// Follow한다.
+class StripProcessor final : public CookProcessor {
+public:
+    NuggetProcessorId Identity() const noexcept override {
+        return NuggetProcessorId{Guid{0x5354524950505243ull, 1}, Guid{0x5354524950505256ull, 1}};
+    }
+
+    CookDependencyRule
+    ClassifyCookDependency(const AssetIndexEntry& entry, const TargetProfile& profile,
+                           const PackageDependencyEntry& dependency) const noexcept override {
+        if (!profile.highQualityLightmaps &&
+            ExclusionTagPoints(entry, StripTagKey, dependency.asset)) {
+            return CookDependencyRule::Skip;
+        }
+
+        if (dependency.kind == PackageDependencyKind::Soft &&
+            ExclusionTagPoints(entry, FollowTagKey, dependency.asset)) {
+            return CookDependencyRule::Follow;
+        }
+
+        return CookDependencyRule::Default;
+    }
+};
+
+// 장면(Content 상대):
+// - L(Maps/Level, TestAsset — 시험 처리기): Hard → H·Q·H2·T, Soft → S·F·FM·FN, 태그 Strip.Hq =
+//   H·H2·S·U·T, Follow.Soft = F·FM·FN, bundle Ui = U.
+// - O(Other/O, BaseGameAsset — 기본 처리기): Hard → H2, 태그 Strip.Hq = H2(기본 처리기는 보지
+//   않는다).
+// - H(Lit/H, TestAsset)는 Hard → H3(빠지면 그 너머도 닿지 않는다).
+// - T(Maps/LevelTex, TestAsset — PrimaryAsset 규칙 디렉터리 안)는 ImportOwner → L(자료 옆 라이트맵
+//   텍스처).
+// - F는 있고, FM은 색인에 없고, FN(Never/N)은 neverCook 아래다.
+// - R(Lit/R, BaseGameAsset)은 Build → T(부분 쿠킹이 T를 고쳤다고 보면 다시 쿠킹할 에셋).
+// - Z(Maps/Orphan, BaseGameAsset)는 ImportOwner → 색인에 없는 id(소유자 판정을 하지 않는다).
+constexpr uint64 LevelId = 700;
+constexpr uint64 OtherId = 701;
+constexpr uint64 HqId = 702;
+constexpr uint64 KeepId = 703;
+constexpr uint64 SharedId = 704;
+constexpr uint64 SoftId = 705;
+constexpr uint64 MemberId = 706;
+constexpr uint64 BeyondId = 707;
+constexpr uint64 FollowId = 708;
+constexpr uint64 FollowMissingId = 709;
+constexpr uint64 FollowNeverId = 710;
+constexpr uint64 TextureId = 711;
+constexpr uint64 ReverseId = 712;
+constexpr uint64 OrphanId = 713;
+constexpr uint64 MissingOwnerId = 714;
+const uint64 TextIds[] = {HqId,     SharedId,        SoftId,        MemberId,
+                          FollowId, FollowMissingId, FollowNeverId, TextureId};
+const Dep LevelDeps[] = {
+    {HqId, K::Hard},   {KeepId, K::Hard},   {SharedId, K::Hard},        {TextureId, K::Hard},
+    {SoftId, K::Soft}, {FollowId, K::Soft}, {FollowMissingId, K::Soft}, {FollowNeverId, K::Soft}};
+const Dep OtherDeps[] = {{SharedId, K::Hard}};
+const Dep HqDeps[] = {{BeyondId, K::Hard}};
+const Dep TextureDeps[] = {{LevelId, K::ImportOwner}};
+const Dep ReverseDeps[] = {{TextureId, K::Build}};
+const Dep OrphanDeps[] = {{MissingOwnerId, K::ImportOwner}};
+constexpr usize ExclusionFileCount = 13;
+
+bool BuildScene(CookScene& scene, const IdTexts& ids, StringView prefix) noexcept {
+    const PackageTagInput levelTags[] = {
+        {"Bundle.Ui", ids(MemberId)},      {StripTagKey, ids(HqId)},
+        {StripTagKey, ids(SharedId)},      {StripTagKey, ids(SoftId)},
+        {StripTagKey, ids(MemberId)},      {StripTagKey, ids(TextureId)},
+        {FollowTagKey, ids(FollowId)},     {FollowTagKey, ids(FollowMissingId)},
+        {FollowTagKey, ids(FollowNeverId)}};
+    const PackageTagInput otherTags[] = {{StripTagKey, ids(SharedId)}};
+    Array<String> files(scene.env.allocator);
+    const StringView names[ExclusionFileCount] = {
+        "Maps/Level.rasset", "Other/O.rasset", "Lit/H.rasset",         "Lit/Q.rasset",
+        "Lit/H2.rasset",     "Lit/S.rasset",   "UI/U.rasset",          "Lit/H3.rasset",
+        "Lit/F.rasset",      "Never/N.rasset", "Maps/LevelTex.rasset", "Lit/R.rasset",
+        "Maps/Orphan.rasset"};
+    if (!files.TryReserve(ExclusionFileCount)) {
+        return false;
+    }
+
+    for (const StringView name : names) {
+        String file(scene.env.allocator);
+        if (!file.TryAppend(prefix) || !file.TryAppend(name) || !files.TryPushBack(Move(file))) {
+            return false;
+        }
+    }
+
+    const Node nodes[] = {{files[0].View(), LevelId, NodeType::Test, LevelDeps, levelTags},
+                          {files[1].View(), OtherId, NodeType::Base, OtherDeps, otherTags},
+                          {files[2].View(), HqId, NodeType::Test, HqDeps},
+                          {files[3].View(), KeepId},
+                          {files[4].View(), SharedId},
+                          {files[5].View(), SoftId},
+                          {files[6].View(), MemberId},
+                          {files[7].View(), BeyondId},
+                          {files[8].View(), FollowId},
+                          {files[9].View(), FollowNeverId},
+                          {files[10].View(), TextureId, NodeType::Test, TextureDeps},
+                          {files[11].View(), ReverseId, NodeType::Base, ReverseDeps},
+                          {files[12].View(), OrphanId, NodeType::Base, OrphanDeps}};
+    return scene.Build(nodes);
+}
+
+struct ExclusionScene {
+    explicit ExclusionScene(AssetEnv& sceneEnv, bool withEngine = false) noexcept
+        : scene(sceneEnv, withEngine), ids(sceneEnv.allocator, TextIds),
+          table(sceneEnv.allocator, sceneEnv.types, fallback), profile(sceneEnv.allocator) {
+        ready =
+            ids.ready &&
+            BuildScene(scene, ids, withEngine ? StringView("Project/Content/") : StringView()) &&
+            table.Register(IdOf<TestAsset>(), strip) && profile.id.TryAssign("Android") &&
+            ApplySettings(true);
+    }
+
+    // alwaysCook O, PrimaryAsset 규칙 TestAsset(/Game/Maps/), neverCook /Game/Never/다.
+    // withPrimary가 거짓이면 PrimaryAsset 규칙을 두지 않는다.
+    bool ApplySettings(bool withPrimary) noexcept {
+        scene.ResetSettings();
+        const StringView maps[] = {"/Game/Maps/"};
+        return Push(scene.settings.alwaysCook, "/Game/Other/O") &&
+               Push(scene.settings.neverCook, "/Game/Never/") &&
+               (!withPrimary || AddRule(scene.settings, "TestAsset", maps));
+    }
+
+    CookTargetRequest Request(Span<const StringView> paths = {}) noexcept {
+        CookTargetRequest request = scene.Request(paths);
+        request.processors = &table;
+        request.profile = &profile;
+        return request;
+    }
+
+    CookScene scene;
+    IdTexts ids;
+    DefaultCookProcessor fallback;
+    StripProcessor strip;
+    CookProcessorTable table;
+    TargetProfile profile;
+    bool ready = false;
+};
+
+// Follow한 FM이 색인에 없다는 경고다(L이 참조자).
+const ExpectedDiagnostic FollowMissing[] = {
+    {AssetDiagnosticCode::MissingDependency, true, LevelId, FollowMissingId, 0}};
+
+} // namespace
+
+// HQ를 쓰는 프로파일은 Strip 태그를 판정하지 않는다 — Follow한 F는 cookSoftReferences 없이 대상,
+// FM은 경고, FN은 excluded이고 Soft S는 대상이 아니다. HQ를 쓰지 않으면 L이 표시한 H(와 그 너머
+// H3)·T는 대상이 아니고 진단·excluded도 늘지 않는다(T는 PrimaryAsset 규칙 뿌리지만 소유자 L이
+// Skip한다). H2는 O(기본 처리기)가 Hard로 걸어 대상이다. 표시하지 않은 Q와 bundle 구성원 U는
+// 남는다. 처리기 표·프로파일이 둘 다 null이면 판정하지 않는다(Follow도 없다).
+TEST(CookTargets_ProfileExclusion) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ExclusionScene scene(env);
+    REQUIRE(scene.ready);
+    CookTargetSet out(env.allocator);
+    const uint64 never[] = {FollowNeverId};
+
+    REQUIRE(ComputeCookTargets(env.allocator, scene.Request(), out));
+    const uint64 everything[] = {LevelId,  OtherId,  HqId,     KeepId,   SharedId,
+                                 MemberId, BeyondId, FollowId, TextureId};
+    CHECK(SameTargets(out, everything));
+    CHECK(SameDiagnostics(out.diagnostics, FollowMissing) && SameIds(out.excluded, never));
+    const CookTarget* texture = TargetOf(out, TextureId);
+    CHECK(texture != nullptr && texture->primary);
+
+    scene.profile.highQualityLightmaps = false;
+    REQUIRE(ComputeCookTargets(env.allocator, scene.Request(), out));
+    const uint64 stripped[] = {LevelId, OtherId, KeepId, SharedId, MemberId, FollowId};
+    CHECK(SameTargets(out, stripped));
+    CHECK(SameDiagnostics(out.diagnostics, FollowMissing) && SameIds(out.excluded, never));
+    const CookTarget* level = TargetOf(out, LevelId);
+    REQUIRE(level != nullptr && level->primary && level->bundles.Size() == 1);
+    const uint64 ui[] = {MemberId};
+    CHECK(SameIds(level->bundles[0].members, ui));
+
+    // O가 없으면 H2도 빠진다(L의 간선만 남는다).
+    scene.scene.settings.alwaysCook.Clear();
+    REQUIRE(ComputeCookTargets(env.allocator, scene.Request(), out));
+    const uint64 levelOnly[] = {LevelId, KeepId, MemberId, FollowId};
+    CHECK(SameTargets(out, levelOnly) && SameDiagnostics(out.diagnostics, FollowMissing));
+
+    // 둘 다 null이면 판정하지 않는다(대상 규칙만 본다 — Soft는 cookSoftReferences가 없어 F도
+    // 따라가지 않는다).
+    CookTargetRequest plain = scene.scene.Request();
+    REQUIRE(ComputeCookTargets(env.allocator, plain, out));
+    const uint64 unfiltered[] = {LevelId, HqId, KeepId, SharedId, MemberId, BeyondId, TextureId};
+    CHECK(SameTargets(out, unfiltered) && out.diagnostics.IsEmpty() && out.excluded.IsEmpty());
+}
+
+// cookSoftReferences의 Soft 간선도 Skip이면 뺀다. HQ를 쓰면 Soft 대상 S가 들어온다. Follow한
+// 간선의 진단은 cookSoftReferences와 같다(한 번만).
+TEST(CookTargets_ProfileExclusionSoft) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ExclusionScene scene(env);
+    REQUIRE(scene.ready);
+    scene.scene.settings.cookSoftReferences = true;
+    CookTargetSet out(env.allocator);
+    const uint64 never[] = {FollowNeverId};
+
+    REQUIRE(ComputeCookTargets(env.allocator, scene.Request(), out));
+    const uint64 withSoft[] = {LevelId, OtherId,  HqId,     KeepId,   SharedId,
+                               SoftId,  MemberId, BeyondId, FollowId, TextureId};
+    CHECK(SameTargets(out, withSoft));
+    CHECK(SameDiagnostics(out.diagnostics, FollowMissing) && SameIds(out.excluded, never));
+
+    scene.profile.highQualityLightmaps = false;
+    REQUIRE(ComputeCookTargets(env.allocator, scene.Request(), out));
+    const uint64 stripped[] = {LevelId, OtherId, KeepId, SharedId, MemberId, FollowId};
+    CHECK(SameTargets(out, stripped));
+    CHECK(SameDiagnostics(out.diagnostics, FollowMissing) && SameIds(out.excluded, never));
+}
+
+// 디렉터리 뿌리(alwaysCook·부분 쿠킹 인자)가 품은 T는 소유자 L이 Skip하면 넣지 않는다(진단 없음).
+// 부분 쿠킹 디렉터리 인자면 T를 Build로 쓰는 R은 역방향으로 넓힌다(alwaysCook 디렉터리는 넓히지
+// 않는다). 소유자가 색인에 없는 Z는 판정하지 않고 디렉터리 뿌리다. 에셋 경로로 명시한 뿌리는
+// 판정하지 않는다(명시한 쪽이 이긴다). PrimaryAsset 규칙이 없어 L의 bundle 구성원 U는 따라오지
+// 않는다.
+TEST(CookTargets_ProfileExclusionOwnerRoots) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ExclusionScene scene(env);
+    REQUIRE(scene.ready);
+    REQUIRE(scene.ApplySettings(false));
+    REQUIRE(Push(scene.scene.settings.alwaysCook, "/Game/Maps/"));
+    scene.profile.highQualityLightmaps = false;
+    CookTargetSet out(env.allocator);
+
+    REQUIRE(ComputeCookTargets(env.allocator, scene.Request(), out));
+    const uint64 stripped[] = {LevelId, OtherId, KeepId, SharedId, FollowId, OrphanId};
+    CHECK(SameTargets(out, stripped) && SameDiagnostics(out.diagnostics, FollowMissing));
+
+    // HQ를 쓰면 디렉터리가 T를 넣는다.
+    scene.profile.highQualityLightmaps = true;
+    REQUIRE(ComputeCookTargets(env.allocator, scene.Request(), out));
+    const uint64 everything[] = {LevelId,  OtherId,  HqId,      KeepId,  SharedId,
+                                 BeyondId, FollowId, TextureId, OrphanId};
+    CHECK(SameTargets(out, everything));
+
+    // 에셋 경로 뿌리는 남는다.
+    scene.profile.highQualityLightmaps = false;
+    REQUIRE(Push(scene.scene.settings.alwaysCook, "/Game/Maps/LevelTex"));
+    REQUIRE(ComputeCookTargets(env.allocator, scene.Request(), out));
+    const uint64 explicitRoot[] = {LevelId,  OtherId,   KeepId,  SharedId,
+                                   FollowId, TextureId, OrphanId};
+    CHECK(SameTargets(out, explicitRoot) && SameDiagnostics(out.diagnostics, FollowMissing));
+
+    // 부분 쿠킹의 디렉터리 인자도 같고 T의 역방향 Build R은 넓힌다(에셋 경로 인자는 남는다).
+    REQUIRE(scene.ApplySettings(false));
+    const StringView directory[] = {"/Game/Maps/"};
+    REQUIRE(ComputeCookTargets(env.allocator, scene.Request(directory), out));
+    const uint64 partial[] = {LevelId, KeepId, FollowId, ReverseId, OrphanId};
+    CHECK(SameTargets(out, partial) && SameDiagnostics(out.diagnostics, FollowMissing));
+
+    const StringView asset[] = {"/Game/Maps/LevelTex"};
+    REQUIRE(ComputeCookTargets(env.allocator, scene.Request(asset), out));
+    const uint64 textureOnly[] = {TextureId, ReverseId};
+    CHECK(SameTargets(out, textureOnly) && out.diagnostics.IsEmpty());
+
+    // 처리기 표가 없으면 판정하지 않는다.
+    REQUIRE(ComputeCookTargets(env.allocator, scene.scene.Request(directory), out));
+    const uint64 unjudged[] = {LevelId,  HqId,      KeepId,    SharedId,
+                               BeyondId, TextureId, ReverseId, OrphanId};
+    CHECK(SameTargets(out, unjudged) && out.diagnostics.IsEmpty());
+}
+
+// 에디터 원천 모드도 같은 판정이다(원천은 호스트 프로파일로 쿠킹한다). 원천은 neverCook을 보지 않고
+// Soft를 따라가지 않지만 Follow한 Soft는 따라간다.
+TEST(CookTargets_ProfileExclusionEditorSource) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ExclusionScene scene(env, true);
+    REQUIRE(scene.ready);
+    scene.profile.highQualityLightmaps = false;
+    const StringView paths[] = {"/Game/Maps/Level"};
+    CookTargetRequest request = scene.Request(paths);
+    request.mode = CookTargetMode::EditorSource;
+    CookTargetSet out(env.allocator);
+    REQUIRE(ComputeCookTargets(env.allocator, request, out));
+    const uint64 stripped[] = {LevelId, KeepId, MemberId, FollowId, FollowNeverId};
+    CHECK(SameTargets(out, stripped) && SameDiagnostics(out.diagnostics, FollowMissing));
+
+    scene.profile.highQualityLightmaps = true;
+    REQUIRE(ComputeCookTargets(env.allocator, request, out));
+    const uint64 everything[] = {LevelId,  HqId,     KeepId,        SharedId, MemberId,
+                                 BeyondId, FollowId, FollowNeverId, TextureId};
+    CHECK(SameTargets(out, everything) && SameDiagnostics(out.diagnostics, FollowMissing));
+}
+
+// 처리기 표와 프로파일 중 하나만 주면 InvalidArgument이고 out은 빈다.
+TEST(CookTargets_ProfileExclusionRejects) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ExclusionScene scene(env);
+    REQUIRE(scene.ready);
+    CookTargetSet out(env.allocator);
+    REQUIRE(out.diagnostics.TryPushBack(CookDiagnostic{}));
+
+    CookTargetRequest tableOnly = scene.Request();
+    tableOnly.profile = nullptr;
+    auto rejected = ComputeCookTargets(env.allocator, tableOnly, out);
+    CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
+    CHECK(out.targets.IsEmpty() && out.diagnostics.IsEmpty());
+
+    REQUIRE(ComputeCookTargets(env.allocator, scene.Request(), out));
+    REQUIRE(!out.targets.IsEmpty() && !out.diagnostics.IsEmpty());
+    CookTargetRequest profileOnly = scene.Request();
+    profileOnly.processors = nullptr;
+    rejected = ComputeCookTargets(env.allocator, profileOnly, out);
+    CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
+    CHECK(out.targets.IsEmpty() && out.diagnostics.IsEmpty());
+}
+
+// 판정 helper 둘이다: 처리기 찾기(표 없음·타입 0은 null, 등록 타입은 그 처리기, 그 밖은 기본
+// 처리기)와 간선 판정(Hard는 Skip이 아니면, Soft는 Follow이거나 followSoft이고 Skip이 아니면,
+// 그 밖의 간선은 늘 거짓, 처리기나 프로파일이 없으면 Default).
+TEST(CookTargets_DependencyClassifierHelpers) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ExclusionScene scene(env);
+    REQUIRE(scene.ready);
+    auto levelFound = scene.scene.index.FindById(FixedId(LevelId));
+    auto otherFound = scene.scene.index.FindById(FixedId(OtherId));
+    REQUIRE(levelFound && otherFound);
+    const AssetIndexEntry& level = *levelFound.Value();
+
+    auto none = FindCookDependencyClassifier(nullptr, level);
+    CHECK(none && none.Value() == nullptr);
+    AssetIndexEntry untyped(env.allocator);
+    auto zero = FindCookDependencyClassifier(&scene.table, untyped);
+    CHECK(zero && zero.Value() == nullptr);
+    auto strip = FindCookDependencyClassifier(&scene.table, level);
+    CHECK(strip && strip.Value() == &scene.strip);
+    auto fallback = FindCookDependencyClassifier(&scene.table, *otherFound.Value());
+    CHECK(fallback && fallback.Value() == &scene.fallback);
+
+    const CookProcessor* classifier = &scene.strip;
+    const TargetProfile* profile = &scene.profile;
+    const PackageDependencyEntry hq{FixedId(HqId), K::Hard};
+    const PackageDependencyEntry soft{FixedId(SoftId), K::Soft};
+    const PackageDependencyEntry follow{FixedId(FollowId), K::Soft};
+    CHECK(CookDependencyFollowed(classifier, profile, level, hq, false));
+    CHECK(!CookDependencyFollowed(classifier, profile, level, soft, false));
+    CHECK(CookDependencyFollowed(classifier, profile, level, soft, true));
+    CHECK(CookDependencyFollowed(classifier, profile, level, follow, false));
+
+    scene.profile.highQualityLightmaps = false;
+    CHECK(!CookDependencyFollowed(classifier, profile, level, hq, false));
+    CHECK(!CookDependencyFollowed(classifier, profile, level, soft, true));
+    CHECK(CookDependencyFollowed(nullptr, profile, level, hq, false));
+    CHECK(CookDependencyFollowed(classifier, nullptr, level, hq, false));
+    CHECK(!CookDependencyFollowed(nullptr, profile, level, follow, false));
+
+    // 그 밖의 간선은 묻지 않는다(Follow로 표시돼도 거짓).
+    const K others[] = {K::EditorOnly, K::Build, K::ImportOwner};
+    for (const K kind : others) {
+        const PackageDependencyEntry edge{FixedId(FollowId), kind};
+        CHECK(!CookDependencyFollowed(classifier, profile, level, edge, true));
+    }
+}
+
+} // namespace cook_targets_exclusion_tests_file

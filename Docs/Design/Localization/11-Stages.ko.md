@@ -149,7 +149,9 @@ LZ5도 하위 단계로 나눈다(2026-12-16). 메타데이터(LZ5a)는 현지�
 | LZ5c3d2e | Strata 등록(Strata 세션): `RunStrataTextSync`의 `context.assets`·Build.cs 의존 |
 | LZ5c3e1 | `text-check` 에셋 행(공용 에셋 모으기, 에셋 범위 비교 — 에셋 간 같은 id, CodeLiteral 키 없음) |
 | LZ5c3e2a | `text-fix-ids` 계획·미리보기(남길 에셋 — 경로 순 첫 것·`--keep=`, 메타데이터 id 겹침은 모두 바꿈, 새 id `DeriveDuplicatedTextId`, 메타데이터 모으기 공용으로 옮김) |
-| LZ5c3e2b | `text-fix-ids --apply`(공급 쓰기 — 쓰기 패키지 집합·DB 잠금, 에셋 세션·Strata와 맞춤) |
+| LZ5c3e2b1 | 고른 에셋 문구 id 재발급 기반: writer hook·`WorldBodyRewrite`·Prefab override 재발급의 id 목록 거르개(비면 모두 — 복제 길 그대로), `EditorPackageSet` 제자리 다시 쓰기와 서비스 진입점(이 세션 구현 — 엔진 런타임 세션 합의, 그 세션 소유 두 곳은 push 전 확인) |
+| LZ5c3e2b2 | `text-fix-ids --apply`: `TextSyncAssetWriter` interface, context `writer`, 에셋별 쓰기·출력·끝줄(가짜 writer 시험) |
+| LZ5c3e2b3 | Strata 명령 모드가 세션 서비스로 writer를 구현하고 DB 잠금을 쥔다(Strata 몫) |
 | LZ5d | 언어별 에셋 판(6.5절): `Content/Localized/<언어>/` 경로 해석기(언어 사슬 순, 언어를 바꾸면 해석 cache만 다시), 형식 불일치 쿠킹 오류, `text-check --assets`, 지정 언어 판만 쿠킹(에셋 세션과 맞춤) |
 | LZ5e | 에디터 미리보기 언어 메뉴(8.4절): 게임 미리보기 언어 고르기 UI, Tryout 창 subtree 연결(ST10e) |
 
