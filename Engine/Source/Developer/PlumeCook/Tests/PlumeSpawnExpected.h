@@ -5,8 +5,10 @@
 #include "PlumeDistanceExpected.h"
 #include "PlumeRotationExpected.h"
 
+#include <Core/Text/StringBuilder.h>
 #include <Platform/Memory.h>
 #include <Platform/PlatformMath.h>
+#include <Plume/PlumeLibraryEnums.h>
 #include <Plume/PlumeScriptRole.h>
 
 // 입자 생성 모듈 기대 함수다(Docs/Design/Plume/06-ScriptGraphAndCompile/
@@ -183,8 +185,11 @@ inline uint32 IpValues(PlumeUniformSourceKind kind, StringView name, uint32 comp
 
 // seed 난수 호출 번호를 차례로 나눠 주는 행 하나의 기대값 계산이다(Fixed·Override 거짓: s1 =
 // UniqueID(첫 생성이라 행 번호), s2 = Translator.CallID(읽기 차례 = 호출 번호 − 1), s3 = G).
+// groupIn은 G(Emitter.RandomSeed — 시험 값 함수가 주는 값)다. 같은 단계의 다음 모듈은 counter를
+// 이어 받는다(06.12.20절 "seed 경로").
 struct IpRandom {
-    explicit IpRandom(usize rowIn) noexcept : row(rowIn) {
+    explicit IpRandom(usize rowIn, int32 groupIn = IpEmitterSeed) noexcept
+        : row(rowIn), group(groupIn) {
     }
 
     RandomSeeds Next() noexcept {
@@ -193,7 +198,7 @@ struct IpRandom {
         seeds.s1 = static_cast<int32>(row);
         seeds.s2 = RandomCallId(plume_compiler_test::SystemEmitterA, PlumeScriptRole::ParticleSpawn,
                                 static_cast<uint32>(counter - 1));
-        seeds.s3 = IpEmitterSeed;
+        seeds.s3 = group;
         seeds.counter = counter;
         return seeds;
     }
@@ -228,6 +233,7 @@ struct IpRandom {
     }
 
     usize row;
+    int32 group;
     int32 counter = 0;
 };
 
@@ -415,6 +421,202 @@ inline IpExpected IpExpectedOf(const IpCase& test, const IpExpected& prior, IpRa
     }
 
     return out;
+}
+
+// Initialize Particle 호출 만들기다(모듈 시험과 사슬 시험).
+
+inline bool IpSameBytes(const Array<uint8>& left, const Array<uint8>& right) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.Size(); ++index) {
+        if (left[index] != right[index]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+inline bool IpSameBits(const float* left, const float* right, usize count) noexcept {
+    for (usize index = 0; index < count; ++index) {
+        if (plume_compiler_test::FloatBits(left[index]) !=
+            plume_compiler_test::FloatBits(right[index])) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+inline Array<uint8> IpBytes(const float* values, usize count) noexcept {
+    Array<uint8> bytes = plume_compiler_test::FloatBytes({values[0]});
+    for (usize index = 1; index < count; ++index) {
+        const Array<uint8> next = plume_compiler_test::FloatBytes({values[index]});
+        plume_compiler_test::Need(bytes.TryAppend(next.View()).IsOk(),
+                                  "initialize particle bytes failed");
+    }
+
+    return bytes;
+}
+
+// alias.input에 value를 쓴다(기본값과 bit가 같으면 쓰지 않는다).
+inline void IpWrite(BenchChain& chain, StringView alias, StringView input, StringView type,
+                    const float* value, const float* base, usize count) noexcept {
+    if (IpSameBits(value, base, count)) {
+        return;
+    }
+
+    StringBuilder<> name(chain.doc.env.allocator);
+    plume_compiler_test::Need(name.TryAppend(alias).IsOk() && name.TryAppend(".").IsOk() &&
+                                  name.TryAppend(input).IsOk(),
+                              "initialize particle name failed");
+    chain.Write(name.View(), type, IpBytes(value, count));
+}
+
+inline void IpWriteInt(BenchChain& chain, StringView alias, StringView input, StringView type,
+                       int32 value, int32 base) noexcept {
+    if (value == base) {
+        return;
+    }
+
+    StringBuilder<> name(chain.doc.env.allocator);
+    plume_compiler_test::Need(name.TryAppend(alias).IsOk() && name.TryAppend(".").IsOk() &&
+                                  name.TryAppend(input).IsOk(),
+                              "initialize particle name failed");
+    chain.Write(name.View(), type, plume_compiler_test::IntBytes({value}));
+}
+
+// 모듈 입력 override(별칭 이름 alias.<입력>)다.
+inline void IpInputs(BenchChain& chain, StringView alias, const IpCase& test) noexcept {
+    const IpCase base;
+    IpWrite(chain, alias, "Lifetime", "float", &test.lifetime, &base.lifetime, 1);
+    IpWrite(chain, alias, "Lifetime Min", "float", &test.lifetimeRange[0], &base.lifetimeRange[0],
+            1);
+    IpWrite(chain, alias, "Lifetime Max", "float", &test.lifetimeRange[1], &base.lifetimeRange[1],
+            1);
+    IpWrite(chain, alias, "Color", "color", test.color.v, base.color.v, ColorChannels);
+    IpWrite(chain, alias, "Color Minimum", "color", test.colorMin.v, base.colorMin.v,
+            ColorChannels);
+    IpWrite(chain, alias, "Color Maximum", "color", test.colorMax.v, base.colorMax.v,
+            ColorChannels);
+    IpWrite(chain, alias, "Hue Shift Range", "vec2", test.hueRange, base.hueRange, IpPair);
+    IpWrite(chain, alias, "Saturation Range", "vec2", test.saturationRange, base.saturationRange,
+            IpPair);
+    IpWrite(chain, alias, "Value Range", "vec2", test.valueRange, base.valueRange, IpPair);
+    IpWrite(chain, alias, "Alpha Scale Range", "vec2", test.alphaRange, base.alphaRange, IpPair);
+    IpWrite(chain, alias, "Mass", "float", &test.mass, &base.mass, 1);
+    IpWrite(chain, alias, "Mass Min", "float", &test.massRange[0], &base.massRange[0], 1);
+    IpWrite(chain, alias, "Mass Max", "float", &test.massRange[1], &base.massRange[1], 1);
+    IpWrite(chain, alias, "Sprite Size", "vec2", test.spriteSize, base.spriteSize, IpPair);
+    IpWrite(chain, alias, "Sprite Size Min", "vec2", test.spriteSizeMin, base.spriteSizeMin,
+            IpPair);
+    IpWrite(chain, alias, "Sprite Size Max", "vec2", test.spriteSizeMax, base.spriteSizeMax,
+            IpPair);
+    IpWrite(chain, alias, "Uniform Sprite Size", "float", &test.uniformSize, &base.uniformSize, 1);
+    IpWrite(chain, alias, "Uniform Sprite Size Min", "float", &test.uniformSizeRange[0],
+            &base.uniformSizeRange[0], 1);
+    IpWrite(chain, alias, "Uniform Sprite Size Max", "float", &test.uniformSizeRange[1],
+            &base.uniformSizeRange[1], 1);
+    IpWrite(chain, alias, "Sprite UV Scale", "vec2", test.uvScale, base.uvScale, IpPair);
+    IpWrite(chain, alias, "Sprite Rotation Angle", "float", &test.rotation, &base.rotation, 1);
+    IpWrite(chain, alias, "Sprite Rotation Angle Min", "float", &test.rotationRange[0],
+            &base.rotationRange[0], 1);
+    IpWrite(chain, alias, "Sprite Rotation Angle Max", "float", &test.rotationRange[1],
+            &base.rotationRange[1], 1);
+    IpWrite(chain, alias, "Mesh Scale", "vec3", test.meshScale.v, base.meshScale.v, VmVector3);
+    IpWrite(chain, alias, "Mesh Scale Min", "vec3", test.meshScaleMin.v, base.meshScaleMin.v,
+            VmVector3);
+    IpWrite(chain, alias, "Mesh Scale Max", "vec3", test.meshScaleMax.v, base.meshScaleMax.v,
+            VmVector3);
+    IpWrite(chain, alias, "Mesh Uniform Scale", "float", &test.meshUniform, &base.meshUniform, 1);
+    IpWrite(chain, alias, "Mesh Uniform Scale Min", "float", &test.meshUniformRange[0],
+            &base.meshUniformRange[0], 1);
+    IpWrite(chain, alias, "Mesh Uniform Scale Max", "float", &test.meshUniformRange[1],
+            &base.meshUniformRange[1], 1);
+    IpWrite(chain, alias, "Position", "position", test.position.v, base.position.v, VmVector3);
+    IpWrite(chain, alias, "Position Offset", "vec3", test.offset.v, base.offset.v, VmVector3);
+    IpWriteInt(chain, alias, "Position Offset Coordinate Space", PlumeCoordinateSpaceTypeName,
+               test.offsetSpace, base.offsetSpace);
+    IpWriteInt(chain, alias, "Mesh Renderer Mesh Index", "int", test.meshIndex, base.meshIndex);
+    IpWrite(chain, alias, "Ribbon Width", "float", &test.width, &base.width, 1);
+    // 이름 끝 빈칸은 UE 그대로다.
+    IpWrite(chain, alias, "Ribbon Twist ", "float", &test.twist, &base.twist, 1);
+    IpWrite(chain, alias, "Ribbon Facing Vector", "vec3", test.facing.v, base.facing.v, VmVector3);
+    if (test.overrideMaterialRandom) {
+        IpWrite(chain, alias, "Material Random", "float", &test.materialRandom,
+                &base.materialRandom, 1);
+    }
+}
+
+// Initialize Particle 호출 노드다(static 핀 스물일곱 — storeStatics면 값을 저장한다).
+inline Guid IpCall(BenchFunctionEmitter& function, StringView name, const IpCase& test) noexcept {
+    const Guid call = function.Call(
+        name, PlumeEngineScriptInitializeParticleId,
+        {{"Source", "parameterMap"},
+         {"Write Material Random", "bool", true},
+         {"Lifetime Mode", PlumeLifetimeModeTypeName, true},
+         {"Color Mode", PlumeColorInitializationModeTypeName, true},
+         {"Color Channel Mode", PlumeChannelCorrelationTypeName, true},
+         {"AdjustHue", "bool", true},
+         {"AdjustSaturation", "bool", true},
+         {"AdjustValue", "bool", true},
+         {"AdjustAlpha", "bool", true},
+         {"Mass Mode", PlumeMassInitializationModeTypeName, true},
+         {"Sprite Size Mode", PlumeSizeScaleModeTypeName, true},
+         {"Sprite UV Mode", PlumeUvFlippingModeTypeName, true},
+         {"Sprite Rotation Mode", PlumeSpriteRotationModeTypeName, true},
+         {"Mesh Scale Mode", PlumeSizeScaleModeTypeName, true},
+         {"Position Mode", PlumePositionInitializationModeTypeName, true},
+         {"UsePositionOffset", "bool", true},
+         {"Mesh Renderer Array Visibility Mode", PlumeUnsetDirectSetRandomTypeName, true},
+         {"Wrap Index By Mesh Count", "bool", true},
+         {"Ribbon Width Mode", PlumeUnsetDirectSetTypeName, true},
+         {"Ribbon Twist Mode", PlumeUnsetDirectSetTypeName, true},
+         {"Ribbon Facing Mode", PlumeUnsetDirectSetTypeName, true},
+         {"Lifetime Randomness Mode", PlumeRandomnessModeTypeName, true},
+         {"Color Randomness Mode", PlumeRandomnessModeTypeName, true},
+         {"Mass Randomness Mode", PlumeRandomnessModeTypeName, true},
+         {"Sprite Size Randomness Mode", PlumeRandomnessModeTypeName, true},
+         {"Sprite UV Randomness Mode", PlumeRandomnessModeTypeName, true},
+         {"Sprite Rotation Randomness Mode", PlumeRandomnessModeTypeName, true},
+         {"Mesh Scale Randomness Mode", PlumeRandomnessModeTypeName, true}},
+        {{"Dest", "parameterMap"}});
+    if (!test.storeStatics) {
+        return call;
+    }
+
+    function.SetBool(call, "Write Material Random", test.writeMaterialRandom);
+    function.SetInt(call, "Lifetime Mode", test.lifetimeMode);
+    function.SetInt(call, "Color Mode", test.colorMode);
+    function.SetInt(call, "Color Channel Mode", test.channelMode);
+    function.SetBool(call, "AdjustHue", test.adjustHue);
+    function.SetBool(call, "AdjustSaturation", test.adjustSaturation);
+    function.SetBool(call, "AdjustValue", test.adjustValue);
+    function.SetBool(call, "AdjustAlpha", test.adjustAlpha);
+    function.SetInt(call, "Mass Mode", test.massMode);
+    function.SetInt(call, "Sprite Size Mode", test.sizeMode);
+    function.SetInt(call, "Sprite UV Mode", test.uvMode);
+    function.SetInt(call, "Sprite Rotation Mode", test.rotationMode);
+    function.SetInt(call, "Mesh Scale Mode", test.meshScaleMode);
+    function.SetInt(call, "Position Mode", test.positionMode);
+    function.SetBool(call, "UsePositionOffset", test.usePositionOffset);
+    function.SetInt(call, "Mesh Renderer Array Visibility Mode", test.meshVisibilityMode);
+    function.SetBool(call, "Wrap Index By Mesh Count", test.wrapIndex);
+    function.SetInt(call, "Ribbon Width Mode", test.widthMode);
+    function.SetInt(call, "Ribbon Twist Mode", test.twistMode);
+    function.SetInt(call, "Ribbon Facing Mode", test.facingMode);
+    constexpr StringView groups[IpRandomGroups] = {
+        "Lifetime Randomness Mode",  "Color Randomness Mode",
+        "Mass Randomness Mode",      "Sprite Size Randomness Mode",
+        "Sprite UV Randomness Mode", "Sprite Rotation Randomness Mode",
+        "Mesh Scale Randomness Mode"};
+    for (usize group = 0; group < IpRandomGroups; ++group) {
+        function.SetInt(call, groups[group], test.randomness[group]);
+    }
+
+    return call;
 }
 
 // ---- Add Velocity ----
@@ -740,6 +942,133 @@ inline AvExpected AvExpectedOf(const AvCase& test, FunctionProbes& probes, usize
     }
 
     return out;
+}
+
+// Add Velocity 호출 만들기다(모듈 시험과 사슬 시험).
+
+// 기본값과 bit가 다르면 name(타입 type)에 value를 쓴다.
+inline void AvWrite(BenchChain& chain, StringView name, StringView type, const float* value,
+                    const float* base, usize count) noexcept {
+    if (AvSameBits(value, base, count)) {
+        return;
+    }
+
+    Array<uint8> bytes = plume_compiler_test::FloatBytes({value[0]});
+    for (usize index = 1; index < count; ++index) {
+        const Array<uint8> next = plume_compiler_test::FloatBytes({value[index]});
+        plume_compiler_test::Need(bytes.TryAppend(next.View()).IsOk(), "add velocity bytes failed");
+    }
+
+    chain.Write(name, type, bytes);
+}
+
+inline void AvWriteInt(BenchChain& chain, StringView name, StringView type, int32 value,
+                       int32 base) noexcept {
+    if (value != base) {
+        chain.Write(name, type, plume_compiler_test::IntBytes({value}));
+    }
+}
+
+inline void AvWriteBool(BenchChain& chain, StringView name, bool value, bool base) noexcept {
+    AvWriteInt(chain, name, "bool", value ? VmTrue : 0, base ? VmTrue : 0);
+}
+
+// 앞 모듈 쓰기와 모듈 입력 override(별칭 이름 AddVelocity.<입력>)다.
+inline void AvInputs(BenchChain& chain, const AvCase& test) noexcept {
+    const AvCase base;
+    if (test.writePosition) {
+        chain.Write("Particles.Position", "position",
+                    plume_compiler_test::FloatBytes(
+                        {test.position.v[0], test.position.v[1], test.position.v[2]}));
+    }
+
+    if (test.writePrior) {
+        chain.Write(
+            AvVelocityName, "vec3",
+            plume_compiler_test::FloatBytes({test.prior.v[0], test.prior.v[1], test.prior.v[2]}));
+    }
+
+    AvWrite(chain, "AddVelocity.Velocity", "vec3", test.velocity.v, base.velocity.v, VmVector3);
+    AvWrite(chain, "AddVelocity.Velocity Speed Scale", "float", &test.speedScale, &base.speedScale,
+            1);
+    AvWrite(chain, "AddVelocity.Velocity Speed", "float", &test.speed, &base.speed, 1);
+    AvWriteBool(chain, "AddVelocity.Use Falloff Distance", test.useFalloff, base.useFalloff);
+    AvWrite(chain, "AddVelocity.Constrain To Radius", "float", &test.constrain, &base.constrain, 1);
+    AvWriteBool(chain, "AddVelocity.Invert Velocity Falloff", test.invert, base.invert);
+    AvWrite(chain, "AddVelocity.Radius Falloff Near / Far", "vec2", test.nearFar, base.nearFar,
+            AvNearFarComponents);
+    AvWrite(chain, "AddVelocity.Radius Falloff Exponent", "float", &test.exponent, &base.exponent,
+            1);
+    AvWrite(chain, "AddVelocity.Origin Offset", "vec3", test.originOffset.v, base.originOffset.v,
+            VmVector3);
+    AvWriteInt(chain, "AddVelocity.Origin Offset Coordinate Space", PlumeCoordinateSpaceTypeName,
+               test.originSpace, base.originSpace);
+    if (test.overrideOrigin) {
+        chain.Write("AddVelocity.Velocity Origin", "position",
+                    plume_compiler_test::FloatBytes(
+                        {test.origin.v[0], test.origin.v[1], test.origin.v[2]}));
+    }
+
+    if (test.overrideDefaultPosition) {
+        chain.Write(
+            "AddVelocity.Default Position", "position",
+            plume_compiler_test::FloatBytes(
+                {test.defaultPosition.v[0], test.defaultPosition.v[1], test.defaultPosition.v[2]}));
+    }
+
+    AvWrite(chain, "AddVelocity.Cone Axis", "vec3", test.coneAxis.v, base.coneAxis.v, VmVector3);
+    AvWrite(chain, "AddVelocity.Cone Angle", "float", &test.coneAngle, &base.coneAngle, 1);
+    AvWrite(chain, "AddVelocity.Inner Cone Angle", "float", &test.innerCone, &base.innerCone, 1);
+    AvWriteBool(chain, "AddVelocity.UseVelDistribution", test.useVelDistribution,
+                base.useVelDistribution);
+    AvWrite(chain, "AddVelocity.Distribution Along Cone Axis", "float", &test.distribution,
+            &base.distribution, 1);
+    AvWriteBool(chain, "AddVelocity.UseConeFalloff", test.useConeFalloff, base.useConeFalloff);
+    AvWrite(chain, "AddVelocity.Speed Falloff From Cone Axis", "float", &test.speedFalloff,
+            &base.speedFalloff, 1);
+    AvWriteInt(chain, "AddVelocity.Random Seed", "int", test.seed, base.seed);
+    AvWriteInt(chain, "AddVelocity.Rotation Coordinate Space", PlumeCoordinateSpaceTypeName,
+               test.rotationSpace, base.rotationSpace);
+    AvWrite(chain, "AddVelocity.Yaw / Pitch / Roll", "vec3", test.yawPitchRoll.v,
+            base.yawPitchRoll.v, VmVector3);
+    AvWrite(chain, "AddVelocity.Rotation Axis", "vec3", test.rotationAxis.v, base.rotationAxis.v,
+            VmVector3);
+    AvWrite(chain, "AddVelocity.Rotation Angle", "float", &test.rotationAngle, &base.rotationAngle,
+            1);
+    AvWrite(chain, "AddVelocity.Rotation Quaternion", "quat", test.quaternion, base.quaternion,
+            AvQuaternionComponents);
+    AvWriteBool(chain, "AddVelocity.Invert Rotation Quaternion", test.invertQuaternion,
+                base.invertQuaternion);
+    AvWrite(chain, "AddVelocity.Additional Yaw / Pitch / Roll", "vec3",
+            test.additionalYawPitchRoll.v, base.additionalYawPitchRoll.v, VmVector3);
+}
+
+// 앞 쓰기 → Add Velocity 호출(static은 호출 핀) → 출력 두 값 옮기기다.
+inline void AvBuild(BenchFunctionEmitter& function, const AvCase& test) noexcept {
+    AvInputs(function.spawn, test);
+    const Guid call = function.Call(AvCallName, PlumeEngineScriptAddVelocityId,
+                                    {{"Source", "parameterMap"},
+                                     {"Velocity Mode", PlumeVelocityModeTypeName, true},
+                                     {"Rotation Mode", PlumeRotationModeTypeName, true},
+                                     {"Additional Quaternion Rotation", "bool", true},
+                                     {"Cone Angle Mode", PlumeAngleInputTypeName, true},
+                                     {"Fixed Random Seed", "bool", true},
+                                     {"Override Seed", "bool", true},
+                                     {"Randomness Mode", PlumeRandomnessModeTypeName, true}},
+                                    {{"Dest", "parameterMap"}});
+    function.SetInt(call, "Velocity Mode", test.mode);
+    function.SetInt(call, "Rotation Mode", test.rotationMode);
+    function.SetBool(call, "Additional Quaternion Rotation", test.additional);
+    function.SetInt(call, "Cone Angle Mode", test.coneAngleMode);
+    function.SetBool(call, "Fixed Random Seed", test.fixedSeed);
+    function.SetBool(call, "Override Seed", test.overrideSeed);
+    function.SetInt(call, "Randomness Mode", test.randomnessMode);
+    function.spawn.Then(call);
+    if (test.mode == AvFromPoint) {
+        function.spawn.Copy("Output.AddVelocity.NormalizedFalloff", AvFalloffName, "float");
+    } else if (test.mode == AvInCone) {
+        function.spawn.Copy("Output.AddVelocity.ConeAxis", AvConeAxisName, "vec3");
+    }
 }
 
 } // namespace rocks::plume_cook_test

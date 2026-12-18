@@ -5,7 +5,6 @@
 #include <Plume/PlumeLibraryVisibility.h>
 #include <Plume/PlumeScriptVersion.h>
 #include <PlumeCompiler/PlumeCompileTag.h>
-#include <PlumeSchema/PlumeSelectNodeProperties.generated.h>
 #include <TestSupport/Test.h>
 
 #include <stdio.h>
@@ -46,23 +45,7 @@ constexpr StringView PsCanDieTag = "bCanDieWhenEmitterDeactivates";
 // 입자 생성: Particles.Lifetime = Select(Engine.ExecIndex){행마다 수명}, spawnAge가 0이 아니면
 // Particles.Age도 쓴다.
 void PsWriteLifetimes(BenchFunctionEmitter& function, const PsCase& test) noexcept {
-    pct::ScriptDoc& doc = function.emitter.doc;
-    PlumeSelectNodeProperties select(doc.env.allocator);
-    select.selectorType = doc.env.Intern("int");
-    select.caseCount = static_cast<int32>(BenchRows);
-    doc.env.Pins(select.outputs, {{"Value", "float"}});
-    const Guid choose = doc.Add(PlumeNodeKind::Select, select);
-    const StringView cases[BenchRows] = {"Value if 0", "Value if 1", "Value if 2"};
-    for (usize row = 0; row < BenchRows; ++row) {
-        function.SetFloat(choose, cases[row], test.lifetimes[row]);
-    }
-
-    const Guid get = doc.MapGet({{"Engine.ExecIndex", "int"}});
-    const Guid set = doc.MapSet({{PsLifetimeName, "float"}});
-    doc.Connect(function.spawn.node, function.spawn.pin, get, "Source");
-    doc.Connect(get, "Engine.ExecIndex", choose, "Selector");
-    doc.Connect(choose, "Value", set, PsLifetimeName);
-    function.spawn.Then(set);
+    BenchWriteRows(function, PsLifetimeName, "float", test.lifetimes, 1);
     if (test.spawnAge != 0.0f) {
         function.spawn.Write(PsAgeName, "float", pct::FloatBytes({test.spawnAge}));
     }

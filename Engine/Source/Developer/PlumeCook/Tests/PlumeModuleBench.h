@@ -698,9 +698,12 @@ void BenchFrame(const PlumeCompiledSystemData& data, const Values& values,
 // 사용 예:
 //   BenchFrames(compiled.data, BenchValues, 8, [](usize, VmRun&) {}, [&](usize frame, VmRun& run,
 //   usize alive) { ... });
-template <typename Values, typename Prepare, typename Visit>
+//
+// spawned(입자 생성 실행, 생성된 행 수)를 받는 판은 첫 프레임 전에 그것을 부른다(사슬 시험이
+// 비결정 생성 값을 읽는다 — 06.12.20절 "PU4f3e 사슬 golden" bench).
+template <typename Values, typename Prepare, typename Spawned, typename Visit>
 void BenchFrames(const PlumeCompiledSystemData& data, const Values& values, usize frames,
-                 const Prepare& prepare, const Visit& visit) noexcept {
+                 const Prepare& prepare, const Spawned& spawned, const Visit& visit) noexcept {
     BenchSystemRun system(data, values);
     const PlumeCompiledEmitterData& emitter = BenchFirstEmitter(data);
     plume_compiler_test::DataRun spawn(emitter.particleSpawn, emitter.particleLayout, BenchRows);
@@ -708,8 +711,16 @@ void BenchFrames(const PlumeCompiledSystemData& data, const Values& values, usiz
     const int32 born = spawn.Execute().outputCount[0];
     plume_compiler_test::Need(born >= 0 && static_cast<usize>(born) <= BenchRows,
                               "bench spawn kept more rows than it ran");
+    spawned(spawn, static_cast<usize>(born));
     BenchFrame(data, values, system.update, spawn, static_cast<usize>(born), 0, frames, prepare,
                visit);
+}
+
+template <typename Values, typename Prepare, typename Visit>
+void BenchFrames(const PlumeCompiledSystemData& data, const Values& values, usize frames,
+                 const Prepare& prepare, const Visit& visit) noexcept {
+    BenchFrames(
+        data, values, frames, prepare, [](plume_compiler_test::VmRun&, usize) noexcept {}, visit);
 }
 
 } // namespace rocks::plume_cook_test

@@ -135,8 +135,31 @@ inline void SlSphereFrame(const VmVec3& vector, VmVec3& normal, VmVec3& tangent)
     tangent = VmCross(VmCross(normal, side), normal);
 }
 
-// Sphere 벡터(MapSet_1·_2·_4)다. row는 행(Engine.ExecIndex — 입자 seed)이다.
-inline VmVec3 SlSphereVectorOf(const SlSphereCase& test, usize row,
+// 모듈 seed 난수의 seed 셋 기준이다(Fixed 거짓 — 06.12.20-UpdateForceModules.ko.md "seed 경로"):
+// s1 = particle(Particles.UniqueID), s2 = callIdBase + 읽기 차례 n, s3 = group, 호출 번호 =
+// counterBase + 모듈 안 차례. counterBase는 같은 단계 앞 모듈이 쓴 seed 난수 호출 수다(n도 같이
+// 늘어난다 — seed 난수 호출은 모두 CallID를 읽는다).
+struct SlSeedBase {
+    int32 particle = 0;
+    int32 callIdBase = 0;
+    int32 group = 0;
+    int32 counterBase = 0;
+};
+
+// 생성 단계 단독 호출의 seed 셋 기준이다: s1 = 행(첫 생성 UniqueID), CallID 기준은 입자 생성,
+// s3 = Override ? Seed : G.
+inline SlSeedBase SlSpawnSeedBase(bool overrideSeed, int32 seed, usize row) noexcept {
+    SlSeedBase base;
+    base.particle = static_cast<int32>(row);
+    base.callIdBase =
+        RandomCallId(plume_compiler_test::SystemEmitterA, PlumeScriptRole::ParticleSpawn, 0);
+    base.group = overrideSeed ? seed : SlEmitterSeed;
+    return base;
+}
+
+// Sphere 벡터(MapSet_1·_2·_4)다. row는 행(Engine.ExecIndex — Uniform 입자 번호 기본값)이고,
+// seeds는 무작위 분포의 seed 셋 기준이다.
+inline VmVec3 SlSphereVectorOf(const SlSphereCase& test, usize row, const SlSeedBase& seeds,
                                FunctionProbes& probes) noexcept {
     const float radius = VmMax(ShapeAbs(test.sphereRadius), SlRadiusFloor);
     if (test.distribution == SlSphereUniform) {
@@ -178,15 +201,13 @@ inline VmVec3 SlSphereVectorOf(const SlSphereCase& test, usize row,
     cone.rotation = false;
     cone.endcaps = false;
     cone.random = true;
-    const int32 seed = test.overrideSeed ? test.randomSeed : SlEmitterSeed;
-    cone.seed = seed;
+    cone.seed = seeds.group;
     cone.fixedSeed = false;
     cone.perParticle = true;
-    cone.particle = static_cast<int32>(row);
-    cone.callIdBase =
-        RandomCallId(plume_compiler_test::SystemEmitterA, PlumeScriptRole::ParticleSpawn, 0);
-    cone.group = seed;
-    return ConeExpectedOf(cone, 0, probes).vector;
+    cone.particle = seeds.particle;
+    cone.callIdBase = seeds.callIdBase;
+    cone.group = seeds.group;
+    return ConeExpectedOf(cone, seeds.counterBase, probes).vector;
 }
 
 // 공통 사슬(Offset 0 → Rotation None → 더하기 0 → Shape Origin + V → Apply)과
@@ -208,16 +229,28 @@ inline SlExpected SlCommonOf(const VmVec3& vector, const VmVec3& normal, const V
     return out;
 }
 
-inline SlRaw SlSphereRawOf(const SlSphereCase& test, usize row, FunctionProbes& probes) noexcept {
+inline SlRaw SlSphereRawOf(const SlSphereCase& test, usize row, const SlSeedBase& seeds,
+                           FunctionProbes& probes) noexcept {
     SlRaw raw;
-    raw.vector = SlSphereVectorOf(test, row, probes);
+    raw.vector = SlSphereVectorOf(test, row, seeds, probes);
     SlSphereFrame(raw.vector, raw.normal, raw.tangent);
     return raw;
 }
 
-inline SlExpected SlSphereOf(const SlSphereCase& test, usize row, FunctionProbes& probes) noexcept {
-    const SlRaw raw = SlSphereRawOf(test, row, probes);
+inline SlRaw SlSphereRawOf(const SlSphereCase& test, usize row, FunctionProbes& probes) noexcept {
+    return SlSphereRawOf(test, row, SlSpawnSeedBase(test.overrideSeed, test.randomSeed, row),
+                         probes);
+}
+
+// Sphere 모듈 출력이다(seed 셋 기준 seeds — 사슬·갱신 단계 경우).
+inline SlExpected SlSphereOf(const SlSphereCase& test, usize row, const SlSeedBase& seeds,
+                             FunctionProbes& probes) noexcept {
+    const SlRaw raw = SlSphereRawOf(test, row, seeds, probes);
     return SlCommonOf(raw.vector, raw.normal, raw.tangent, test.origin);
+}
+
+inline SlExpected SlSphereOf(const SlSphereCase& test, usize row, FunctionProbes& probes) noexcept {
+    return SlSphereOf(test, row, SlSpawnSeedBase(test.overrideSeed, test.randomSeed, row), probes);
 }
 
 // 모듈 안 seed 난수의 입자 seed 셋이다(Fixed 거짓·Spawn Only — 06.12.15절 r(X)): s1 = 행(첫 생성

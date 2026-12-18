@@ -5,7 +5,6 @@
 #include <Platform/PlatformMath.h>
 #include <Plume/PlumeLibraryVisibility.h>
 #include <Plume/PlumeScriptVersion.h>
-#include <PlumeSchema/PlumeSelectNodeProperties.generated.h>
 #include <TestSupport/Test.h>
 
 #include <stdio.h>
@@ -71,38 +70,6 @@ constexpr StringView SolveRotationalForceOut = "Particles.RotationalForceOut";
 constexpr StringView SolveRotationalDragOut = "Particles.RotationalDragOut";
 constexpr StringView SolveAppliedOut = "Particles.AppliedOut";
 
-// 입자 생성: name(type, 성분 width개) = Select(Engine.ExecIndex){행마다 values}.
-void SolveWriteRows(BenchFunctionEmitter& function, StringView name, StringView type,
-                    const float* values, usize width) noexcept {
-    pct::ScriptDoc& doc = function.emitter.doc;
-    PlumeSelectNodeProperties select(doc.env.allocator);
-    select.selectorType = doc.env.Intern("int");
-    select.caseCount = static_cast<int32>(BenchRows);
-    doc.env.Pins(select.outputs, {{"Value", type}});
-    const Guid choose = doc.Add(PlumeNodeKind::Select, select);
-    const StringView cases[BenchRows] = {"Value if 0", "Value if 1", "Value if 2"};
-    for (usize row = 0; row < BenchRows; ++row) {
-        function.SetFloats(choose, cases[row], values + row * width, width);
-    }
-
-    const Guid get = doc.MapGet({{"Engine.ExecIndex", "int"}});
-    const Guid set = doc.MapSet({{name, type}});
-    doc.Connect(function.spawn.node, function.spawn.pin, get, "Source");
-    doc.Connect(get, "Engine.ExecIndex", choose, "Selector");
-    doc.Connect(choose, "Value", set, name);
-    function.spawn.Then(set);
-}
-
-void SolveWriteVectors(BenchFunctionEmitter& function, StringView name, StringView type,
-                       const VmVec3 (&values)[BenchRows]) noexcept {
-    float flat[BenchRows * VmVector3] = {};
-    for (usize row = 0; row < BenchRows; ++row) {
-        platform::MemoryCopy(flat + row * VmVector3, values[row].v, sizeof(values[row].v));
-    }
-
-    SolveWriteRows(function, name, type, flat, VmVector3);
-}
-
 Array<uint8> SolveVectorBytes(const VmVec3& value) noexcept {
     return pct::FloatBytes({value.v[0], value.v[1], value.v[2]});
 }
@@ -113,21 +80,21 @@ Array<uint8> SolveBoolBytes(bool value) noexcept {
 
 // 입자 생성 쓰기 → 갱신 사슬(static 속성·Transient·입력 쓰기 → Solve → Transient 출력을 probe로).
 void SolveBuild(BenchFunctionEmitter& function, const SolveCase& test) noexcept {
-    SolveWriteVectors(function, SolvePositionName, "position", test.positions);
-    SolveWriteVectors(function, SolveVelocityName, "vec3", test.velocities);
+    BenchWriteVectors(function, SolvePositionName, "position", test.positions);
+    BenchWriteVectors(function, SolveVelocityName, "vec3", test.velocities);
     if (test.spawnMass) {
-        SolveWriteRows(function, SolveMassName, "float", test.masses, 1);
+        BenchWriteRows(function, SolveMassName, "float", test.masses, 1);
     }
 
     if (test.spawnRotation) {
-        SolveWriteVectors(function, SolveRotationalVelocityName, "vec3", test.rotationalVelocities);
+        BenchWriteVectors(function, SolveRotationalVelocityName, "vec3", test.rotationalVelocities);
         float flat[BenchRows * VmVector4] = {};
         for (usize row = 0; row < BenchRows; ++row) {
             platform::MemoryCopy(flat + row * VmVector4, test.orientations[row].v,
                                  sizeof(test.orientations[row].v));
         }
 
-        SolveWriteRows(function, SolveOrientationName, "quat", flat, VmVector4);
+        BenchWriteRows(function, SolveOrientationName, "quat", flat, VmVector4);
     }
 
     BenchChain& update = function.update;

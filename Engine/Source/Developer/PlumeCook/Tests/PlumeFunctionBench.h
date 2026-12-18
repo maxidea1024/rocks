@@ -12,6 +12,7 @@
 #include <PlumeSchema/PlumeCustomCodeNodeProperties.generated.h>
 #include <PlumeSchema/PlumeNodeKind.h>
 #include <PlumeSchema/PlumeOpNodeProperties.generated.h>
+#include <PlumeSchema/PlumeSelectNodeProperties.generated.h>
 
 #include <stdio.h>
 
@@ -391,6 +392,40 @@ struct BenchFunctionCompile {
     plume_compiler_test::SystemDoc system;
     BenchCompile compiled;
 };
+
+// 입자 생성 사슬에 행마다 다른 값을 쓴다: name(type, 성분 width개) =
+// Select(Engine.ExecIndex){행마다 values — BenchRows × width개}.
+inline void BenchWriteRows(BenchFunctionEmitter& function, StringView name, StringView type,
+                           const float* values, usize width) noexcept {
+    plume_compiler_test::ScriptDoc& doc = function.emitter.doc;
+    PlumeSelectNodeProperties select(doc.env.allocator);
+    select.selectorType = doc.env.Intern("int");
+    select.caseCount = static_cast<int32>(BenchRows);
+    doc.env.Pins(select.outputs, {{"Value", type}});
+    const Guid choose = doc.Add(PlumeNodeKind::Select, select);
+    const StringView cases[BenchRows] = {"Value if 0", "Value if 1", "Value if 2"};
+    for (usize row = 0; row < BenchRows; ++row) {
+        function.SetFloats(choose, cases[row], values + row * width, width);
+    }
+
+    const Guid get = doc.MapGet({{"Engine.ExecIndex", "int"}});
+    const Guid set = doc.MapSet({{name, type}});
+    doc.Connect(function.spawn.node, function.spawn.pin, get, "Source");
+    doc.Connect(get, "Engine.ExecIndex", choose, "Selector");
+    doc.Connect(choose, "Value", set, name);
+    function.spawn.Then(set);
+}
+
+// vec3 행 값 판이다.
+inline void BenchWriteVectors(BenchFunctionEmitter& function, StringView name, StringView type,
+                              const VmVec3 (&values)[BenchRows]) noexcept {
+    float flat[BenchRows * VmVector3] = {};
+    for (usize row = 0; row < BenchRows; ++row) {
+        platform::MemoryCopy(flat + row * VmVector3, values[row].v, sizeof(values[row].v));
+    }
+
+    BenchWriteRows(function, name, type, flat, VmVector3);
+}
 
 // 입자 생성 결과 name의 행 row가 expected(성분 count개)와 bit까지 같은가.
 inline bool BenchFloatsAt(BenchExecution& run, StringView name, usize row, const float* expected,
@@ -849,8 +884,15 @@ void BenchWithProbes(const BenchProbeSetup& setup, Build&& build, Expect&& expec
 // 돌리고 visit(frame, 실행, 남은 행 수)을 부른다. probe 값은 입자 생성이 쓰고 입자 갱신이 그대로
 // 넘기므로, 첫 프레임 실행의 행 0에서 다시 읽어 앞 패스 bit와 같다고 단언한다(비교에 쓴 bit가
 // 시험과 같은 시스템의 값이다). 입자 갱신 uniform은 고치지 않는다(prepare 없음).
-template <typename Build, typename Expect, typename Visit>
-void BenchFramesWithProbes(usize frames, Build&& build, Expect&& expect, Visit&& visit) noexcept {
+//
+// setup(결정성·공간 마커, 엔진 값)과 spawned(입자 생성 실행, 생성된 행 수 — 첫 프레임 전)를 받는
+// 판은 사슬 시험이 쓴다(06.12.20절 "PU4f3e 사슬 golden" bench). probe 모으는 패스는 다른 시스템이라
+// VM 난수 생성 값이 마지막 패스와 다르다 — probe 입력은 비결정 생성 값에 기대지 않아야 한다.
+// spawned는 probe 테이블도 받는다(생성 값으로 기대값을 다시 계산할 때 이미 모은 bit를 쓴다 — 새
+// probe를 찾으면 Complete가 거짓이 되므로 부르는 쪽이 단언한다).
+template <typename Build, typename Expect, typename Spawned, typename Visit>
+void BenchFramesWithProbes(const BenchProbeSetup& setup, usize frames, Build&& build,
+                           Expect&& expect, Spawned&& spawned, Visit&& visit) noexcept {
     // 엔진 스크립트는 한 번 가져와 모든 패스가 함께 쓴다.
     ModuleBench scripts;
     REQUIRE(scripts.ready);
@@ -865,21 +907,24 @@ void BenchFramesWithProbes(usize frames, Build&& build, Expect&& expect, Visit&&
         BenchFunctionEmitter function(scripts);
         if (!probes.Complete()) {
             probes.Add(function);
-            BenchFunctionCompile compiled(function, false);
+            BenchFunctionCompile compiled(function, setup.determinism, setup.localSpace);
             REQUIRE(compiled.Clean());
-            BenchExecution run(compiled.compiled.data);
+            BenchExecution run(compiled.compiled.data, setup.values);
             probes.Read(run);
             continue;
         }
 
         build(function);
         probes.Add(function);
-        BenchFunctionCompile compiled(function, false);
+        BenchFunctionCompile compiled(function, setup.determinism, setup.localSpace);
         REQUIRE(compiled.Clean());
         bool same = true;
         BenchFrames(
-            compiled.compiled.data, BenchValues, frames,
+            compiled.compiled.data, setup.values, frames,
             [](usize, plume_compiler_test::VmRun&) noexcept {},
+            [&](plume_compiler_test::VmRun& run, usize born) noexcept {
+                spawned(probes, run, born);
+            },
             [&](usize frame, plume_compiler_test::VmRun& run, usize alive) noexcept {
                 if (frame == 0) {
                     same = probes.Read(run);
@@ -893,6 +938,14 @@ void BenchFramesWithProbes(usize frames, Build&& build, Expect&& expect, Visit&&
 
     // probe 깊이가 패스 상한을 넘었다(시험 결함).
     CHECK(false);
+}
+
+// 비결정·월드 공간·엔진 값 BenchValues, 생성 실행을 읽지 않는 판이다.
+template <typename Build, typename Expect, typename Visit>
+void BenchFramesWithProbes(usize frames, Build&& build, Expect&& expect, Visit&& visit) noexcept {
+    BenchFramesWithProbes(
+        BenchProbeSetup{}, frames, build, expect,
+        [](FunctionProbes&, plume_compiler_test::VmRun&, usize) noexcept {}, visit);
 }
 
 // determinism은 이미터 결정성 마커다(월드 공간, 엔진 값 BenchValues).
