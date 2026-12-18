@@ -342,17 +342,19 @@ struct VolumetricCloudSceneReadback {
     rocks::render::VolumetricFogView volumetricFog;
     rocks::render::LocalFogVolumeView localFogVolumes;
     rocks::render::LocalFogVolumeLighting localFogVolumeLighting;
-    // capture run(44.5f절 VC6c2)이다: face 여섯 장(RGBA16Float, face 우선 — 반사 capture는
-    // 렌더러가 시험 readback으로 export한 필터 전 face 장면 색, 비실시간 sky light capture는 sky
-    // light cube mip 0)과 그 크기, 반사 capture face view(face 번호 순서 — run 배열이 여러 stack
-    // frame에 함께 있으므로 heap에 둔다), 첫 face view의 capture 구름 그림자 맵(대기 광원 0)이
-    // 있는가와 그 맵 공간, 그 view의 frame mod 8과 구름 설정이다.
+    // capture run(44.5f절 VC6c2)이다: face 여섯 장(RGBA16Float, face 우선 — 렌더러가 시험
+    // readback으로 export한 필터 전 face 장면 색, 반사 capture와 비실시간 sky light capture 모두 —
+    // 개정 453)과 그 크기, capture face view(face 번호 순서 — run 배열이 여러 stack frame에 함께
+    // 있으므로 heap에 둔다), 첫 face view의 capture 구름 그림자 맵(대기 광원 0)이 있는가와 그 맵
+    // 공간·최종 맵 크기, 자기 맵을 가진 둘째 face 뒤 view 수(0이어야 한다 — job마다 맵 하나)와 첫
+    // face view의 구름 설정이다.
     rocks::Array<rocks::uint8> captureFaces;
     rocks::uint32 captureSize = 0;
     rocks::Array<rocks::render::RenderView> captureViews;
     bool captureShadowPresent = false;
     rocks::render::VolumetricCloudShadowMap captureShadowSpace;
-    rocks::uint32 captureFrameIndexMod8 = 0;
+    rocks::IntVec2 captureShadowMapSize;
+    rocks::uint32 captureShadowOtherFaces = 0;
     rocks::render::VolumetricCloudSettings captureCloudSettings;
     // 1/2 추적 run의 프레임별 렌더러 오프셋과 그 프레임의 최종 맵이 추적 맵의 CPU 복제·2×2
     // 축소와 같았는가다.
@@ -553,8 +555,11 @@ void CheckVolumetricCloudSkyAoScene(
 // run의 주 view는 구름 없는 run과, face는 (1)과 byte 같다, (3) height fog renderInMainPass 끔 run의
 // 주 view는 (1)과 byte 같고 face 텍셀은 추적 안 안개(앞 깊이 점 CPU 안개 F: F × (1 − T) + F.a ×
 // L)와 fog pass 하늘 안개(× T)를 얹은 CPU 값과 맞으며 안개가 분명히 바꾼 텍셀이 있다, (4) 맵 공간
-// run의 capture 맵 기준점이 capture 위치로 따로 구한 CPU 맵 공간과 같고 주 view 맵 기준점과 10 km
-// 넘게 다르다, (5) 비실시간 sky light capture의 위 face가 구름 없는 run보다 밝다.
+// run의 capture 맵 기준점이 capture 위치·frame 0으로 따로 구한 CPU 맵 공간과 같고 주 view 맵
+// 기준점과 10 km 넘게 다르다 — 1/2 추적이면 오프셋 (0, 0)이고 최종 맵이 1/2 크기 그대로이며(UE
+// ViewState 없는 갈래 — 개정 453), 둘째 face 뒤 view는 자기 맵이 없다(job마다 맵 하나), (5)
+// 비실시간 sky light capture의 필터 전 위 face가 (1)처럼 CPU 층 참조와 맞고 구름 없는 run의 위
+// face는 0이다(개정 453).
 void CheckVolumetricCloudCaptureScene(
     const VolumetricCloudSceneReadback (&runs)[VolumetricCloudCaptureSceneRunCount],
     const VolumetricCloudSceneReadback& cloud, const VolumetricCloudSceneReadback& noCloud,

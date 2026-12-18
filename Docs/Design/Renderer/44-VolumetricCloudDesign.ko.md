@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 44. 볼륨 구름 설계(2026-12-16, 개정 414·VC1 세부 415·416·기록 417·VC2 세부 418·리뷰 반영 419·VC6 나눔·VC6a·b 세부 437·리뷰 반영 438·UE 요소 빼지 않음 439·VC6b 추적 안 LFV는 CS(VC8)로 443·VC6b 구현·시험 run 444·VC6c 세부 446·VC6b 리뷰 반영 447·VC6c1 구현 449·VC6c2 구현 450·VC6c1 리뷰 반영 451)
+## 44. 볼륨 구름 설계(2026-12-16, 개정 414·VC1 세부 415·416·기록 417·VC2 세부 418·리뷰 반영 419·VC6 나눔·VC6a·b 세부 437·리뷰 반영 438·UE 요소 빼지 않음 439·VC6b 추적 안 LFV는 CS(VC8)로 443·VC6b 구현·시험 run 444·VC6c 세부 446·VC6b 리뷰 반영 447·VC6c1 구현 449·VC6c2 구현 450·VC6c1 리뷰 반영 451·VC6c2 리뷰 반영 453)
 
 UE 볼륨 구름(UVolumetricCloudComponent·VolumetricCloudRendering)을 들인다. 40.2절이 "구름(VC)은 설계 장을 따로 둔다"고 정했고, 머티리얼 볼륨 domain(VF5 — 40.5i절)과 `VolumetricAdvancedOutput` 노드가 이미 있어 선행이 갖춰졌다. 이 장은 범위·결정·단계를 정한다. 단계마다 세부(식·시험)는 구현 전에 덧붙인다(40장과 같다).
 
@@ -368,6 +368,13 @@ VC4를 둘로 나눈다. **VC4a**는 그림자 맵을 만든다(데이터·CVar�
     - 장면 LS 지역 안개 run 둘(광선 축 가림 켬·끔, height fog 없음, 비주입 LFV 하나가 상자 앞): 두 run의 장면 색이 byte 같다(비주입 LFV는 광선 축 가림 뒤에 얹는다 — 40.5e절 개정 449). LFV가 보이고 가림 마스크가 1보다 작은 픽셀(가림 run과 끔 run이 다른 하늘 픽셀)이 분명히 있다.
     - 구름 추적·합성 숨김 경로는 VC6c2 장면 CL capture 안개 숨김 run의 주 view가 본다(안개 없는 run과 byte 같다).
   - Sandbox: 장면 LF·LS run 배열은 `RunContentChecks` 밖 함수로 옮긴다(그 frame이 크다 — 44.5f절 VC6c2 구현 기록의 stack 넘침).
+- **VC6c2 리뷰 반영(개정 453).**
+  - capture 그림자 맵(UE ViewState 없는 갈래): capture view는 1/2 추적 오프셋이 늘 (0, 0)이다(`VolumetricCloudCaptureShadowFrameIndex` 0 — UE R/VolumetricCloudRendering.cpp:1794–1800 Status 0). 시간 처리가 없으니 1/2 추적 결과를 전체 해상도로 복제하지 않고 그대로 맵으로 쓴다(공간 필터는 그 크기로 — UE :2181–2199). 주 view는 그대로(복제 갈래)다.
+  - face export: 반사 capture face 장면 색 cube export(시험 readback)는 `RendererGpuDesc::exportCaptureFaces`(기본 끔 — 시험 호스트만 켠다)일 때만 한다. 끄면 scratch cube가 transient aliasing에 남는다. 비실시간 sky light capture도 같은 플래그로 필터 전 face cube(mip 0 — 축소는 mip 1부터)를 export한다(`SkyLightHandles::captureFaces`).
+  - 시험(장면 CL capture 고침, 형식 넷):
+    - (4) 맵 공간 run: CPU 맵 공간은 capture 카메라·frame 0으로 구한다. 1/2 추적이면 렌더러 맵 공간 오프셋이 (0, 0)이고 최종 맵 크기가 추적 크기 이하다(복제 없음). 둘째 face 뒤 view는 자기 맵 entry가 없다(job마다 맵 하나 — face 1–5가 주 view 맵이나 자기 맵을 따로 만들면 잡는다).
+    - (5) 비실시간 sky light capture: GGX 필터 뒤 평균 비교 대신 필터 전 위 face를 (1)처럼 CPU 층 참조(jitter 0.5·반사 표본 수)와 격자 대조하고, 구름 없는 run의 위 face 평균은 0(1e-6 이하 — 대기 없음)이다.
+  - 남은 것: capture face가 capture 맵을 표본하는지(표면 구름 그림자·sky AO)의 장면 시험은 장면 CL에 조명 받는 표면이 없어 VC6d(실시간 sky light capture 장면)에서 표면을 두고 함께 본다.
 - **VC6c2 capture view 구름.**
   - 조건: 반사 capture face view(`reflectionCapture` — 비실시간 sky light capture face view도 참)는 장면 구름 present·설정 켬·조명 view·머티리얼 있음이면 구름을 그린다. 구름 `renderInMainPass`는 보지 않는다(UE :2905 — capture view는 그 검사를 건너뛴다). MSAA·직교 view 제외는 주 view와 같다(VC6e·VC6g).
   - 배치(`VolumetricCloudDirectTargetOf` — VRT 없음): 추적 크기 = view 크기, 추적 픽셀 → 장면 픽셀 배율 1·치우침 0.5, 깊이는 장면 깊이 버퍼를 같은 좌표로(배율 1·오프셋 0 — 1/2 깊이를 만들지 않는다), jitter 끔(첫 표본 0.5 × step), 재구성·history·늦은 안개 없음(안개·공중 원근은 추적 안 — `ApplyVolumetricCloudFog`의 늦게 = 거짓).
