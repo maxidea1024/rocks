@@ -64,11 +64,12 @@ const BtRuntimeService& BehaviorTreeServiceAt(const BehaviorTreeTemplate& tree,
 } // namespace
 
 BehaviorTreeComponent::BehaviorTreeComponent(Allocator& allocator) noexcept
-    : BrainComponent(allocator), defaultBehaviorTreeAsset_(allocator), allocator_(&allocator),
-      instanceStack_(allocator), knownInstances_(allocator), searchData_(*this, allocator),
-      detachedSearch_(*this, allocator), spareUpdates_(allocator), pendingBranchActions_(allocator),
-      taskMessageObservers_(allocator), gameplayTasks_(allocator), dynamicSubtrees_(allocator),
-      tagCooldowns_(allocator), random_(DefaultBehaviorTreeRandomSeed) {
+    : BrainComponent(allocator), defaultBehaviorTreeAsset_(allocator),
+      scriptNodeObjects_(allocator), allocator_(&allocator), instanceStack_(allocator),
+      knownInstances_(allocator), searchData_(*this, allocator), detachedSearch_(*this, allocator),
+      spareUpdates_(allocator), pendingBranchActions_(allocator), taskMessageObservers_(allocator),
+      gameplayTasks_(allocator), dynamicSubtrees_(allocator), tagCooldowns_(allocator),
+      random_(DefaultBehaviorTreeRandomSeed) {
     // Tick은 ScheduleNextTick이 켜고 끈다(4.3절).
     PrimaryTick().tick = true;
     (void)SetTickEnabled(false);
@@ -1304,8 +1305,12 @@ uint8* BehaviorTreeComponent::NodeMemory(const BtRuntimeNode& node,
 }
 
 BtTaskStatus BehaviorTreeComponent::TaskStatus(const BtRuntimeTask& task) const noexcept {
-    const int32 instance = FindInstanceContainingNode(task);
-    if (instance < 0) {
+    return TaskStatus(task, FindInstanceContainingNode(task));
+}
+
+BtTaskStatus BehaviorTreeComponent::TaskStatus(const BtRuntimeTask& task,
+                                               int32 instance) const noexcept {
+    if (instance < 0 || static_cast<usize>(instance) >= instanceStack_.Size()) {
         return BtTaskStatus::Inactive;
     }
 
@@ -1328,6 +1333,51 @@ BtTaskStatus BehaviorTreeComponent::TaskStatus(const BtRuntimeTask& task) const 
 
     return info.activeNodeType == BtActiveNode::AbortingTask ? BtTaskStatus::Aborting
                                                              : BtTaskStatus::Inactive;
+}
+
+int32 BehaviorTreeComponent::FindInstanceByIdIndex(uint16 idIndex) const noexcept {
+    for (usize index = 0; index < instanceStack_.Size(); ++index) {
+        if (instanceStack_[index].instanceIdIndex == idIndex) {
+            return static_cast<int32>(index);
+        }
+    }
+
+    return -1;
+}
+
+Result<void> BehaviorTreeComponent::AddScriptNodeObject(ObjectHandle object) noexcept {
+    if (!HasWorld()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    World& world = GetWorld();
+    return world.Objects().AddReference(world.Access(), Handle(), scriptNodeObjects_, object);
+}
+
+bool BehaviorTreeComponent::RemoveScriptNodeObject(ObjectHandle object) noexcept {
+    if (!HasWorld() || object.IsNull()) {
+        return false;
+    }
+
+    bool found = false;
+    for (ObjectHandle held : scriptNodeObjects_.View()) {
+        found = found || held == object;
+    }
+
+    if (!found) {
+        return false;
+    }
+
+    World& world = GetWorld();
+    auto removed =
+        world.Objects().RemoveReference(world.Access(), Handle(), scriptNodeObjects_, object);
+    if (!removed) {
+        Log::Warning(LogBehaviorTree,
+                     "Behavior tree ({Asset}) could not release a script node object: {Error}",
+                     CurrentAssetName(), ErrorCodeName(removed.Error()));
+    }
+
+    return true;
 }
 
 bool BehaviorTreeComponent::IsAuxNodeActive(const BtRuntimeAuxiliary& node) const noexcept {

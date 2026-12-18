@@ -155,7 +155,10 @@ public abstract class TestsModule : ModuleRules
         // hold the fixture struct ComboPoint in Struct keys and bind the world's ComponentAssetLoader to their AssetManager.
         // The AI move task tests (Docs/Design/AiRuntime section 7.10) put the NavigationWorldSubsystem in the game world.
         // The sight tests (Docs/Design/AiRuntime section 9.14) put the PhysicsWorldSubsystem in the game world to block line traces.
-        ["Ai"] = ["AiTestFixtures", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "EngineAssets", "ObjectSerialization", "Navigation", "Physics"],
+        // The script node tests (Docs/Design/AiRuntime section 14.12) compile Sparks classes (test only, SR-D1) with the script runtime and script
+        // world test support and run them in a world with the ScriptWorldSubsystem.
+        ["Ai"] = ["AiTestFixtures", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "EngineAssets", "ObjectSerialization", "Navigation", "Physics",
+            "ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost", "ReflectionTestFixtures"],
         ["Animation"] = ["AssetTestFixtures", "ContentHashing"],
         // The StateTree compile tests (Docs/Design/StateTree section 3.10) build trees from the fixture nodes and round trip the asset package.
         ["StateTree"] = ["StateTreeTestFixtures", "AssetTestFixtures", "ContentHashing"],

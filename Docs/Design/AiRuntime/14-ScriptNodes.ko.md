@@ -52,8 +52,8 @@ push 때 Sparks 세션에 이 절을 알리고, S1–S3이 들어오면 AI7a를 
 |---|---|---|
 | `FinishExecute(bool success)` | `BTTask_BlueprintBase.cpp:131` | 동기 호출 안(`storeFinishResult`)이면 결과 칸에 Succeeded·Failed를 적는다(중단 중 동기 호출이어도 적는다 — 그래서 `ReceiveAbort` 안의 `FinishExecute`는 `AbortTask` 결과를 Succeeded로 만든다, UE 그대로). 밖이면 실행 중이고 중단 중이 아닐 때 `FinishLatentTask`. 밖에서 실행 중이 아니거나 중단 중이면 Warning "Behavior tree script task {Node} FinishExecute was called while the task is not executing"(UE는 조용히 무시 — AID84) |
 | `FinishAbort()` | `:146` | 같은 규칙으로 동기 호출 안이면 결과 칸에 Aborted(`ReceiveExecute` 안이면 `ExecuteTask` 결과가 Aborted — UE 그대로), 밖이면 중단 중일 때 `FinishLatentAbort`, 밖에서 중단 중이 아니면 Warning |
-| `SetFinishOnMessage(Name message)`·`SetFinishOnMessageWithId(Name message, AiRequestId requestId)` | 같음 | `RegisterMessageObserver`(지금 component·노드·위치). UE의 `RequestID = -1`(uint32 최댓값)은 `AiRequestId::Invalid()`(아무 요청 id)다. 등록 실패는 Error "Behavior tree script task {Node} could not wait for message {Message} ({Error})" |
-| `IsTaskExecuting()`·`IsTaskAborting()` | 같음 | 자기 BT instance의 task 상태(UE `GetTaskStatus`) |
+| `SetFinishOnMessage(Name message)`·`SetFinishOnMessageWithId(Name message, int32 requestId)` | 같음 | `RegisterMessageObserver`(지금 component·노드·위치). id는 UE `FAIRequestID(int32)`처럼 uint32로 바꾼 `AiRequestId::FromValue`라 UE의 `RequestID = -1`(uint32 최댓값)은 `AiRequestId::Invalid()`(아무 요청 id)다(개정 66 — `AiRequestId` struct 대신 UE 그대로 int32, Sparks 노출 문제 없음). 등록 실패는 Error "Behavior tree script task {Node} could not wait for message {Message} ({Error})" |
+| `IsTaskExecuting()`·`IsTaskAborting()` | 같음 | `IsTaskExecuting`은 자기 BT instance의 task 상태 Active(UE `GetTaskStatus`). `IsTaskAborting`은 호출 상태의 중단 표지(UE `bIsAborting` — `AbortTask`가 켜고 다음 `ExecuteTask`가 끈다. 그래서 `ReceiveAbort` 안에서 참이고, 중단이 끝난 뒤에도 다음 실행까지 참이다 — 개정 66) |
 | `OwnerActor()`·`OwnerController()` | `ActorOwner`·`AIOwner` | `WeakObjectRef` 읽기 |
 
 **`BtScriptDecorator`**(UE `UBTDecorator_BlueprintBase`): 재정의 가능 `PerformConditionCheck(owner) → Result<bool>`·`PerformConditionCheckAi(controller, pawn) → Result<bool>`, `ReceiveExecutionStart(owner)`·`…Ai`, `ReceiveExecutionFinish(owner, BtNodeResult result)`·`…Ai`, `ReceiveObserverActivated(owner)`·`…Ai`, `ReceiveObserverDeactivated(owner)`·`…Ai`, `ReceiveTick(owner, dt)`·`…Ai`. 호출 가능 `IsDecoratorExecutionActive()`(UE `IsExecutingBranch`)·`IsDecoratorObserverActive()`(UE `IsAuxNodeActive`), `OwnerActor()`·`OwnerController()`.
@@ -65,7 +65,7 @@ push 때 Sparks 세션에 이 절을 알리고, S1–S3이 들어오면 AI7a를 
 ### 14.4 에셋 노드·실행 노드·노드 instance 수명
 
 **에셋 노드**(BehaviorTree 에셋의 하위 객체 — 3장 꼴): `BtTaskScriptNode : BtTaskNode`, `BtDecoratorScriptNode : BtDecorator`, `BtServiceScriptNode : BtService`.
-- 공통 필드: `scriptClass`(`ClassRef<BtScriptTask>` 등 — Sparks `Class<T>`), `customDescription`(String — UE `CustomDescription`, 편집기 표시는 Strata 때).
+- 공통 필드: `scriptClass`(`ClassRef<BtScriptTask>` 등 — Sparks `Class<T>`), `customDescription`(String — UE `CustomDescription`. UE처럼 편집기 데이터다: `#if ROCKS_WITH_EDITOR_DATA` 안 EditorOnly 필드이고, 쿠킹 실행 노드의 설명은 기본값이다 — 개정 66. 편집기 표시는 Strata 때).
 - task: `tickInterval`(float, 기본 −1 — UE `FIntervalCountdown` 기본 `Interval = -1`, 0 이하면 매 tick, `BTTask_BlueprintBase.h:55`·`AITypes.h:600`). decorator: `checkConditionOnlyBlackboardChanges`(UE `bCheckConditionOnlyBlackBoardChanges`, 기본 거짓), 중단 모드·반전은 기반 decorator 필드. service: 간격·`callTickOnSearchStart`·`restartTimerOnEachActivation`은 기반 service 필드.
 
 **template 만들기(`CreateRuntimeNode`):**
@@ -75,28 +75,28 @@ push 때 Sparks 세션에 이 절을 알리고, S1–S3이 들어오면 AI7a를 
 
 **실행 노드**(`BtRuntimeScriptTask` 등 — 공유, 3.2절):
 - 알림 표지는 공유 노드 생성자가 정하므로 instance마다 다를 수 없다. 그래서 스크립트 실행 노드는 알림 표지(task tick·task finished, 보조 노드 relevant·cease·tick, service search)를 모두 켜고, 처리기가 호출 때의 구현 판정(14.5절)과 memory 비트로 거른다(AID86). UE와 다른 점: tick을 구현하지 않은 스크립트 노드도 component tick을 깨운다(성능 차이 — 14.10절).
-- node memory: `{ObjectHandle instance; float tickTimeLeft; uint8 flags}` — flags는 조건 tick 활성, 조건 Error 기록함, AI 전용 경고함이다. 호출 상태는 객체에 있다(14.3절).
+- node memory(task): `{ObjectHandle instance; float tickTimeLeft; bool missingReported}` — `missingReported`는 있어야 할 객체를 빌리지 못한 Error를 남겼는지다(memory마다 한 번 — 14.12절). 경고 표지(NotReady·AI 전용)와 호출 상태는 객체에 있다(14.3절·AID93). decorator 표지(조건 tick 활성·조건 Error 기록함)는 AI7b가 그 memory에 둔다.
 
 **노드 instance 수명**(UE `BTNode.cpp:90–117`, `BehaviorTreeTypes.cpp:92–115`):
 - `InitializeMemory(Initialize)`: World의 TypeRegistry로 TypeId를 해석한다(R2 뒤에도 같은 persistent id — 새 revision). 등록되지 않았거나, Sparks 클래스가 아니거나(외부 instance 함수표 없음), 기반의 파생이 아니면 만들기 실패다. 객체는 S2 `CreateScriptObject`(outer = 소유 `BehaviorTreeComponent` — UE `GetOuter`)로 만든다. 만든 뒤 호출 상태를 채운다.
-- 참조: `BehaviorTreeComponent`의 `scriptNodeObjects`(reflected Transient strong 참조 배열 — 저장하지 않음, UE `NodeInstances`)에 넣어 GC 수명을 잡는다. 넣기 용량은 만들기 전에 확보한다(확보 실패 = 만들기 실패, 만든 뒤 실패 없음).
+- 참조: `BehaviorTreeComponent`의 `scriptNodeObjects`(reflected Transient strong 참조 배열 — 저장하지 않음, UE `NodeInstances`)에 넣어 GC 수명을 잡는다. `ObjectRefArray`에는 미리 확보하는 API가 없어서 만든 뒤 넣고, 넣기가 실패하면 만든 객체를 `DestroyScriptObject`로 되돌린 뒤 만들기 실패다(14.12절 AID95).
 - `InitializeMemory(RestoreSubtree)`: 보관했던 같은 객체를 다시 쓴다(UE `NextInstancedIndex` 재사용 — memory byte 복사라 handle이 그대로다). 호출 상태(트리 instance id·component)는 다시 채운다(UE도 매번 `SetOwner`·`InitializeFromAsset` — `BTNode.cpp:107–114`).
 - `CleanupMemory(StoreSubtree)`: 객체를 남긴다. 대기 중 비동기는 취소한다(S3 — UE는 Store 때도 `OnInstanceDestroyed`를 부른다).
 - `CleanupMemory(Destroy)`: S2 `DestroyScriptObject`로 파괴하고 목록에서 뺀다(AID87). 강제 정지(`StopTree` Forced — `BehaviorTreeComponent.cpp:251–258`)는 latent 중단이 끝나지 않은 채 여기 올 수 있다 — 파괴가 대기 중 비동기를 취소하므로 늦은 Finish가 없다.
 - 호출 중 파괴: `Receive*` 안에서 `StopLogic`·`Cleanup`을 불러도 그 객체는 World 파괴 경계(미룬 파괴)라 호출 동안 살아 있다.
 - 만들기 실패(해석 실패·S2 오류·목록 확보 실패·script session 없음): Error "Behavior tree {Tree} could not create script node {Node} ({Error})" 뒤 node memory의 instance가 null이다. 그 노드는 task면 Failed, decorator면 조건 거짓, service면 할 일 없음이다(AID91).
 
-### 14.5 호출 규칙(구현 판정·빈 본문·AI 버전)
+### 14.5 호출 규칙(구현 판정·호출 결과·AI 버전)
 
 - **구현 판정**: 각 처리기는 부르기 직전에 AI 버전과 일반 버전 각각을 S1로 묻는다(AID85). `Overridden`만 구현 있음이다. `NotReady`는 Warning 한 번(객체마다) 뒤 구현 없음으로 본다(`OffThread`는 생기지 않는다 — BT는 World 게임 스레드).
-- **빈 본문 표지**: 기반의 C++ 본문은 객체의 "빈 본문" 표지를 세운다. 처리기는 부르기 전에 표지를 끄고 뒤에 본다. 판정은 구현 있음이었는데 표지가 섰으면(대리가 C++로 돌아옴 — 격리 skipped·Detach·EndWorld·편집 모드 등 EI10d d-D6 행) 그 호출을 구현 없음과 같게 처리한다: task는 결과 칸을 Failed(실행)·Aborted(중단)로, decorator는 거짓, service는 할 일 없음. Warning 한 번(객체·함수마다) "Behavior tree script node {Node} could not run {Function}; it is treated as not implemented"(원인 로그는 ScriptRuntime이 이미 남긴 행도 있다). 이로써 task가 InProgress로 영원히 멈추지 않는다.
+- **호출 결과(개정 66 — AID98)**: 처리기는 가상 호출 대신 생성 호출 helper `GeneratedType<기반>::RocksScriptCall_F(object, args)`(Object/ScriptProxy.h `ScriptCallOutcome` — 대리 dispatch와 같은 판정)로 스크립트 구현을 부른다. `called`가 거짓이면(격리 skipped·Detach·EndWorld·편집 모드 등 EI10d d-D6 행 — `reason`이 원인) 그 호출을 구현 없음과 같게 처리한다: task는 결과 칸을 Failed(실행)·Aborted(중단)로, decorator는 거짓, service는 할 일 없음. Warning 한 번(객체·함수마다) "Behavior tree script node {Node} could not run {Function} ({Error}); it is treated as not implemented". 이로써 task가 InProgress로 영원히 멈추지 않는다. 기반의 C++ 본문은 비어 있다 — 스크립트의 `base.F(...)`(EI10 e10-D5)는 구현 안에서 그 본문을 부를 뿐이므로 실패로 보지 않는다(개정 65의 "빈 본문 표지"는 `base.` 호출과 대리 실패를 가르지 못해 버렸다).
 - **AI 버전 선택**: owner가 AiController면 AI 버전이 구현됐을 때 AI 버전, 아니면 일반 버전(UE 순서). AI 버전만 구현했고 owner가 AiController가 아니면 UE는 아무것도 부르지 않는다(task는 InProgress로 남는다). Rocks는 UE 결과를 지키되 Warning 한 번(객체마다) "Behavior tree script node {Node} implements only the AI version of {Function} but its owner is not an AI controller"를 남긴다(AID92).
 
 ### 14.6 task 실행(UE `BTTask_BlueprintBase.cpp`)
 
 - `ExecuteTask`(`:47–70`): 결과 칸 = (실행 또는 tick 구현이 있으면) InProgress, 아니면 Failed. 중단 표지 끔. 실행 구현이 있으면 `storeFinishResult`를 켜고 AI·일반 선택(14.5절)대로 부른 뒤 끄고 결과 칸을 돌려준다.
 - `AbortTask`(`:72–98`): 대기 중 비동기 취소(S3 — UE `:76`). 결과 칸 = 중단 구현이 있으면 InProgress, 아니면 Aborted. 중단 표지 켬. 같은 꼴로 `ReceiveAbortAi`·`ReceiveAbort`.
-- `TickTask`(`:100–117`): tick 구현이 없으면 할 일 없음(알림 표지는 켜져 있다 — 14.4절). 카운트다운(UE `FIntervalCountdown` — `AITypes.h:591–633`): 간격이 0 이하면 매 tick 그 dt로 부른다. 아니면 `tickTimeLeft -= dt`, 0 이하가 되면 dt = `interval − tickTimeLeft`(UE `GetElapsedTimeWithFallback`)로 부르고 `tickTimeLeft = interval`. 그래서 `OnTaskFinished`가 0으로 둔 뒤 첫 tick의 dt는 `interval + dt`다(UE 그대로).
+- `TickTask`(`:100–117`): tick 구현이 없으면 할 일 없음(알림 표지는 켜져 있다 — 14.4절). 카운트다운(UE `FIntervalCountdown` — `AITypes.h:591–633`): 간격이 0 이하면 매 tick 그 dt로 부른다. 아니면 `tickTimeLeft -= dt`, 0 이하가 되면 dt = `interval − tickTimeLeft`(UE `GetElapsedTimeWithFallback`)로 부르고, 부른 **뒤** `tickTimeLeft = interval`(UE `:102–116` — `Reset`이 호출 뒤다. 개정 66). 그래서 실행 첫 tick의 dt는 `interval + dt`이고(memory 0에서 시작), tick 안 `FinishExecute`로 끝나면 `OnTaskFinished`의 0을 `Reset`이 덮어 다음 실행의 첫 tick도 간격 하나를 기다린다(UE 그대로). tick 단계는 위상 변경을 미루므로(SuspendScope) 호출 뒤 memory 쓰기가 안전하다.
 - `OnTaskFinished`(`:119–129`): 기반 동작(메시지 관찰 해제 — 8장) 뒤 `tickTimeLeft = 0`(다시 실행되면 첫 tick에 바로). 결과가 InProgress가 아니면 대기 중 비동기 취소(S3 — UE `:125–128`).
 - 메시지: `SetFinishOnMessage`가 등록한 메시지가 오면 기반 task 메시지 규칙(8장)으로 끝난다.
 
@@ -126,7 +126,7 @@ push 때 Sparks 세션에 이 절을 알리고, S1–S3이 들어오면 AI7a를 
 | AID82 | 노드 instance 경계 | 에셋 노드는 `ClassRef`·노드별 설정, Sparks 객체는 BT instance마다 World에 | Sparks 객체는 runtime이 묶은 Registry에만 있다(EI10d) |
 | AID83 | decorator 조건 | `Result<bool>`, 실패는 Error(다음 성공까지 한 번) 뒤 거짓 | FD13 반환 제약, 실패를 보이게, 매 tick 로그 폭주 방지 |
 | AID84 | 실행·중단 중 아닐 때 Finish | Warning 뒤 무시 | UE는 조용히 무시 — 스크립트 실수를 보이게 |
-| AID85 | 구현 판정 | 호출마다 S1 `QueryScriptOverride`(캐시 없음) + 빈 본문 표지 | R2가 재정의를 바꾸면 다음 호출부터(EI10d d-D10). 대리가 C++로 돌아온 호출을 구현 없음으로(멈춤 방지) |
+| AID85 | 구현 판정 | 호출마다 S1 `QueryScriptOverride`(캐시 없음) + 호출 helper 결과(AID98) | R2가 재정의를 바꾸면 다음 호출부터(EI10d d-D10). 대리가 C++로 돌아온 호출을 구현 없음으로(멈춤 방지) |
 | AID86 | 알림 표지 | 스크립트 실행 노드는 모두 켜고 처리기가 거른다 | 공유 실행 노드의 표지는 instance마다 다를 수 없다 |
 | AID87 | instance 파괴 | `CleanupMemory(Destroy)`에서 S2로 명시 파괴, 보관은 유지 | Rocks는 명시 수명(UE는 Destroy 뒤에도 `NodeInstances`에 남겨 재사용하고 `RemoveAllInstances`·`Cleanup`이 치운다) |
 | AID88 | 객체 만들기 경로 | World 추상 S2(ScriptWorld가 채움) — 수명 hook·`@cvar` 거울·노드별 값 포함 | WorldService와 같은 수명이어야 instance가 붙는다. Ai는 ScriptWorld에 의존하지 않는다 |
@@ -135,7 +135,7 @@ push 때 Sparks 세션에 이 절을 알리고, S1–S3이 들어오면 AI7a를 
 | AID91 | 만들기 실패 | Error 뒤 task Failed·decorator 거짓·service 무동작 | 실패를 보이게, BT는 계속 돈다 |
 | AID92 | AI 버전만 + 비 AiController | UE 결과 그대로, Warning 한 번 | UE는 조용히 아무것도 부르지 않는다 |
 
-UE와 다른 점(정리): (1) tick을 구현하지 않은 스크립트 노드도 component tick을 깨운다(AID86 — 비용만 다르고 결과는 같다). (2) 노드 instance는 Destroy 정리 때 파괴한다(AID87). (3) 재정의 추가·삭제(R2)가 살아 있는 노드에 다음 호출부터 반영된다(UE BP 재컴파일은 instance를 다시 만든다). (4) 실수 진단 Warning(AID84·AID92·빈 본문).
+UE와 다른 점(정리): (1) tick을 구현하지 않은 스크립트 노드도 component tick을 깨운다(AID86 — 비용만 다르고 결과는 같다). (2) 노드 instance는 Destroy 정리 때 파괴한다(AID87). (3) 재정의 추가·삭제(R2)가 살아 있는 노드에 다음 호출부터 반영된다(UE BP 재컴파일은 instance를 다시 만든다). (4) 실수 진단 Warning(AID84·AID92·호출 실패).
 
 ### 14.11 시험
 
@@ -143,8 +143,56 @@ UE와 다른 점(정리): (1) tick을 구현하지 않은 스크립트 노드도
 - 기반(S1–S3은 Sparks 세션 시험이 덮고, 여기서는 쓰는 쪽): 수명 hook 없이 만든 객체가 없음(Awake 뒤 재정의가 돈다), Tick hook 클래스 거부, 파괴가 비동기를 취소함.
 - template: 클래스 null·기반 자신 거부, 함수 찾기(ScriptOverridable·기반 선언 확인), 등록 전 클래스로 template 만들기(성공 — 해석은 instance 때).
 - 수명: 만들기·component 목록·보관/되살림 같은 객체와 필드 값 유지·보관 중 GC 생존·되살림 뒤 문맥 다시 채움·파괴, 재귀 하위 트리(같은 트리가 stack에 둘 — 객체가 각각이고 `IsTaskExecuting`·`IsServiceActive`가 자기 instance), 목록 확보 실패 주입, 만들기 실패 Error·Failed, script session 없는 World, `Receive*` 안 `StopLogic`이 호출 중 객체를 파괴하지 않음, 강제 정지가 latent 중단 중일 때.
-- 호출 규칙: 살아 있는 instance의 R2 재정의 추가(다음 호출부터 실행)·삭제(멈추지 않고 구현 없음 결과), 격리 뒤 호출(빈 본문 → 구현 없음·Warning 한 번), AI 버전만 + 비 AiController(Warning 한 번·InProgress).
+- 호출 규칙: 살아 있는 instance의 R2 재정의 추가(다음 호출부터 실행)·삭제(멈추지 않고 구현 없음 결과), 격리 뒤 호출(helper `called` 거짓 → 구현 없음·Warning 한 번), `base.` 호출이 결과를 바꾸지 않음, AI 버전만 + 비 AiController(Warning 한 번·InProgress).
 - task: 실행 구현만·tick만·둘 다 없음(Failed)·AI 우선, 동기 `FinishExecute`(결과 칸)·나중 `FinishExecute`(latent), `ReceiveAbort` 안 동기 `FinishExecute` → Succeeded, `ReceiveExecute` 안 동기 `FinishAbort` → Aborted, 실행 중 아님 Warning, 중단(구현 있음 InProgress → `FinishAbort`, 없음 Aborted), 중단 뒤 늦은 비동기 `FinishExecute`가 다음 실행을 끝내지 않음, tick 간격(기본 −1 매 tick, 첫 tick dt = interval + dt, 간격 dt 식), 메시지 끝내기(`AiRequestId::Invalid()` 포함)·등록 실패 Error.
 - decorator(AI7b): 조건 참·거짓·Error case(Error 한 번·성공 뒤 다시)·구현 없음 거짓(반전이면 참), 관찰 tick 매 tick 판정과 Self·LowerPriority 중단, 중단 모드 None + key selector 있음(AI7c 뒤), 활성·실행 통지 순서.
 - service(AI7b): 활성·검색 시작·tick·비활성(비동기 취소), tick·검색 시작 모두 없음이면 부모 활성 효과를 건너뜀, `callTickOnSearchStart`·`restartTimerOnEachActivation`과 구현 조합.
 - AI7c: 노드별 값(Awake 전에 보임)·형식 다름 Error, key selector 해석과 관찰 key 변경 시 다시 확인, 함수 모음.
+
+### 14.12 AI7a 구현 세부(개정 65)
+
+구현일 2026-12-18. 14.2절 선행 S1–S3은 Sparks 세션이 [ScriptRuntime 46장 33.12절](../ScriptRuntime/46-ScriptObjects.ko.md)(8ec274950)로 넣었고, 에셋 경계는 [47장 33.13절 EI10f](../ScriptRuntime/47-EI10f.ko.md)(6e26624fb)이다. 요청 권장안과 다른 점과 이 단계에서 정한 세부다.
+
+**받은 기반(요청과 다른 점).**
+- S1 `QueryScriptOverride(const Object&, const Guid&)`(Object/ScriptProxy.h)는 요청 그대로다.
+- S2는 `World::CreateScriptObject(TypeId, ObjectHandle outer, const ScriptObjectPrepare&)`이고 결과는 `Result<RootRef<Object>>`(생성 루트)다. 노드는 루트를 쥔 채 `scriptNodeObjects`에 넣고 범위 끝에서 루트를 놓는다. 순서는 `@cvar` 거울 → `$init` → prepare → Awake → Enable이다(요청은 prepare가 `$init` 앞이었다 — 캡처하지 않는 클래스의 `$init`이 노드별 값을 덮지 않게 Sparks가 정정, AI7c에 맞다). outer가 있으면 이름은 `<Class>_<n>`이다.
+- 일반 Object 파생 Sparks 클래스(BT 스크립트 기반 셋)는 수명 hook·`on` handler를 선언할 수 없다(HookUnavailable). 엔진과는 재정의 함수로만 만난다. 그래서 14.2절의 Tick hook 거부는 BT 노드 클래스에서 생기지 않는다(host의 일반 규칙으로 남는다).
+- S2 파괴 `World::DestroyScriptObject`는 스크립트 호출 안이면 가장 바깥 진입 끝까지 미룬다(그동안 객체는 산다 — 14.4절 "호출 중 파괴"가 기반으로 보장된다). host가 없는 World(스크립트 session 끝 뒤)는 Registry 파괴 요청만 한다.
+- S3 `World::CancelPendingScriptCalls`: 지금 도는 조각은 취소하지 않는다(await 지점에서만 — UE `AbortLatentActions`도 등록된 latent만 지운다).
+- EI10f: 에셋 범위 Registry는 Sparks 객체를 만들 수 없다(WrongContext). AID82(에셋 노드는 `ClassRef`·설정만)와 같은 경계다. 노드별 값 묶음의 형식(필드 이름 대응인지 Sparks 필드 manifest ID인지)과 instance 수명(공유 또는 instance마다)은 AI7c가 정한다 — 수명은 AID82대로 BT instance마다다.
+- Sparks 노드는 Game lane 전용이다(worker 스레드에서는 재정의가 돌지 않는다). BT는 World 게임 스레드에서만 돈다(14.5절 `OffThread`가 생기지 않는다는 전제와 같다).
+
+**파일.** 스크립트 기반 `Public/Ai/BehaviorTree/Script/BtScriptTask.h`(호출 상태 `BtScriptCallState.h`), 에셋 노드 `Public/Ai/BehaviorTree/Tasks/BtTaskScriptNode.h`, 실행 노드 `Private/BehaviorTree/Tasks/BtRuntimeScriptTask.h`와 `BtScriptTasks.cpp`(template·수명·task), 기반 본문 `Private/BehaviorTree/Script/BtScriptTask.cpp`. decorator·service 기반(`BtScriptDecorator`·`BtScriptService`)과 그 노드는 AI7b가 더한다.
+
+**결정.**
+
+| ID | 항목 | 결정 | 근거 |
+|---|---|---|---|
+| AID93 | 호출 상태 | 객체 native 칸 `BtScriptCallState`: World 포인터, 소유 component handle, 실행 노드 포인터, 트리 instance 기록 번호(`instanceIdIndex`), 주인 Actor·controller handle, `storeFinishResult`·`isAborting`·`currentCallResult`, 경고 표지(NotReady·AI 전용·함수별 호출 실패). `CleanupMemory(Destroy)`가 파괴 전에 비운다 — 미룬 파괴 동안 남은 호출 가능 함수는 "실행 중 아님" Warning이고, 풀린 template의 노드 포인터를 쓰지 않는다 | 호출 상태는 UE도 노드 객체에 둔다. 파괴가 미뤄질 수 있다(so-D5) |
+| AID94 | 주인 | `OwnerActor` = component 주인 Actor(UE `SetOwner(OwnerComp.GetOwner())`), `OwnerController` = 그 Actor가 AiController면 그것(UE `Cast<AAIController>`), AI 버전의 pawn = 그 controller의 `PawnHandle`(UE `AIOwner->GetPawn()`). Rocks `BrainComponent::AiOwner`의 pawn 경로(pawn에 붙은 brain)는 쓰지 않는다 | UE 기반과 같은 판정 |
+| AID95 | 목록 넣기 | 만든 뒤 `scriptNodeObjects`에 넣고, 실패면 `DestroyScriptObject`로 되돌린 뒤 만들기 실패(Error, 14.4절 AID91 결과) | `ObjectRefArray`는 확보 API가 없다 |
+| AID96 | 두 번 정리 | `CleanupMemory(Destroy)`는 목록에서 뺀 handle만 파괴한다(목록에 없으면 할 일 없음) | 탐색 되돌림·보관 사본이 같은 handle을 byte로 가질 수 있다 — 두 번째 정리가 host Warning을 내지 않게 |
+| AID97 | 자기 instance 상태 | component에 `TaskStatus(task, instanceIndex)`와 `FindInstanceByIdIndex(uint16)`를 더한다. `IsTaskExecuting`·`IsTaskAborting`과 Finish 판정은 자기 instance의 상태다. latent 끝(`FinishLatentTask`·`FinishLatentAbort`)은 기존 경로 그대로다(UE와 같이 노드로 instance를 찾는다) | 재귀 하위 트리(같은 template이 stack에 둘)에서 남의 instance 상태를 보지 않게 |
+
+**로그 문구(그대로).**
+- 만들기 실패: Error "Behavior tree {Tree} could not create script node {Node} ({Error})". `{Tree}`는 template 에셋 이름이다.
+- template: InvalidArgument와 Error "Behavior tree script node {Node} has no script class", "Behavior tree script node {Node} must use a Sparks class derived from {Base}", "Behavior tree script node {Node} cannot find the overridable function {Function} on {Base}".
+- 호출: Warning "Behavior tree script node {Node} could not run {Function} ({Error}); it is treated as not implemented"(객체·함수마다 한 번 — 개정 66), Warning "Behavior tree script node {Node} implements only the AI version of {Function} but its owner is not an AI controller"(객체마다 한 번), Warning "Behavior tree script node {Node} override check for {Function} is not ready; it is treated as not implemented"(NotReady — 객체마다 한 번).
+- 호출 가능 함수: Warning "Behavior tree script task {Node} FinishExecute was called while the task is not executing", "Behavior tree script task {Node} FinishAbort was called while the task is not aborting", Error "Behavior tree script task {Node} could not wait for message {Message} ({Error})". 호출 상태가 비었으면(만들기 전·파괴 뒤) `{Node}`는 객체 이름이 아니라 "(detached)"다. 메시지 등록에 닿지 못했으면(떨어짐·component 없음) `{Error}`는 NotReady다.
+- 객체 빌리기 실패(개정 66): Error "Behavior tree {Tree} could not use script node {Node} ({Error})"(memory마다 한 번 — handle이 있는데 외부 파괴 등으로 빌리지 못함. handle이 null이면 만들기 실패 Error가 이미 있다), Error "Behavior tree {Tree} script node {Node} could not find its tree instance"(memory가 stack instance 밖 — 생기면 결함).
+
+**시험 장면.** `Ai/Tests/BtScriptNodeTests.cpp`는 Engine 없이 World 하나를 만든다(ScriptWorld 시험 꼴: TypeRegistry에 ScriptWorld·Ai 타입 등록, schema 글 → Sparks 컴파일 → session, `ScriptWorldSubsystem`을 꽂은 Game World, BeginPlay 뒤 `World::Tick`). BT 에셋은 BT 시험 환경(`TreeEnv` — 자기 Registry)에서 짓고 template 묶음을 World의 component에 준다(TypeId가 같은 영구 값이라 Registry가 달라도 맞다). Ai 시험 의존에 ScriptRuntime·ScriptWorld·SparksCompiler·SparksTestHost·ReflectionTestFixtures를 더한다(FoundationTests 규칙 — 시험 전용).
+
+**미룬 시험.** 14.11절 "중단 뒤 늦은 비동기 `FinishExecute`가 다음 실행을 끝내지 않음"과 "파괴가 비동기를 취소함"은 재정의 본문(동기 진입)에서 비동기 실행을 시작하는 Sparks 형태가 있어야 시험할 수 있다. 지금 언어에는 그 길이 없다(async 호출은 `await`로만 — Unawaited 오류, `override fn`은 CallSync라 동기, 일반 Object 파생엔 handler가 없다). Sparks 세션이 "동기 재정의에서 떼어 낸 async 실행 시작"(소유 instance에 묶여 Disable·Destroy·CancelPendingCalls로 취소)을 남은 목록에 넣었고, 설계가 정해지면 더한다. 그때까지 latent 실행은 tick 재정의에서 `FinishExecute`를 부르는 형태이고, 취소 호출 자리(대기 실행이 없으면 할 일 없음)는 리뷰로 본다.
+
+**리뷰 반영(개정 66).** 시험을 처음 돌리기 전 읽기 리뷰에서 나온 것을 고쳤다.
+
+| ID | 항목 | 결정 | 근거 |
+|---|---|---|---|
+| AID98 | 구현 없음 판정 | 가상 호출 + 빈 본문 표지 대신 생성 호출 helper `RocksScriptCall_F`의 `called`·`reason`(14.5절) | 스크립트가 `base.F(...)`를 부르면 C++ 본문이 돌아 "대리가 C++로 돌아옴"과 구분되지 않았다 — `FinishExecute(true)`를 적어도 Failed와 잘못된 Warning이 됐다 |
+| AID99 | 객체 접근 | 처리기는 `World::With<BtScriptTask>`로 호출 동안 Borrow를 쥔다(raw pointer를 Borrow 밖으로 내지 않는다) | Borrow 계약(ObjectRefs.h — 종료 뒤 포인터 사용 금지) |
+| AID100 | UE와 다른 것 줄이기 | `IsTaskAborting` = `bIsAborting`, tick `Reset`은 호출 뒤, `SetFinishOnMessageWithId`의 id는 int32, `customDescription`은 EditorOnly(14.3절·14.4절·14.6절) | UE 그대로 |
+
+시험(`BtScript_` 11개): 트리는 [스크립트 task, Next] 꼴이고 Next는 늘 실행 중으로 남아 트리 완료(SingleRun의 `StopTree` — 객체 파괴)와 판정 frame을 떼어 놓는다. TreeEnv는 World보다 먼저 선언한다(World 정리가 template 묶음의 시험 노드를 지우며 TreeEnv 기록을 쓴다). World마다 `WorldDesc::context` 뒤 칸을 늘린다(살아 있는 World끼리 겹치지 않는다). 더한 시험: 실행 안 `FinishAbort`(Aborted), `ReceiveAbort` 안 `IsTaskAborting` 참, AI 버전 tick·중단, tick 지난 시간 값(첫 tick `interval + dt`, 이후 3 frame), 메시지 끝내기(요청 id 거름·아무 요청), latent 중단 중 강제 정지(Warning 뒤 파괴), `base.` 호출, 하위 트리 보관·되살림(같은 객체·필드 유지·자기 instance `IsTaskExecuting`·정지가 한 번만 파괴 — AID96).
+
+아직 없는 시험: 재귀 하위 트리(같은 template이 stack에 둘), `Receive*` 안 `StopLogic`, R2 재정의 추가·삭제, 목록 확보 실패 주입, 비동기 취소(위 "미룬 시험"). 덧붙여 기존 결함 하나를 적어 둔다: `TryPushInstance`가 persistent memory를 할당한 뒤 실패하면, 다음 push가 0으로 채운 memory로 `RestoreSubtree`를 해 스크립트 노드가 객체 없이 Failed가 된다(Error 없음 — 6장 push 경로 몫, 이 단계 범위 밖).

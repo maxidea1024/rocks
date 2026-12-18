@@ -9,6 +9,7 @@
 #include <Ai/BehaviorTree/Runtime/BtSearchData.h>
 #include <Base/TypeTraits.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Move.h>
@@ -19,6 +20,7 @@
 #include <Tags/Tag.h>
 #include <Tags/TagId.h>
 #include <Meta/Annotations.h>
+#include <Object/ObjectRefArray.h>
 #include <Object/SoftObjectRef.h>
 #include <World/World.h>
 
@@ -332,6 +334,27 @@ public:
     // task 상태다(UE GetTaskStatus — 병렬 목록을 먼저 본다).
     BtTaskStatus TaskStatus(const BtRuntimeTask& task) const noexcept;
 
+    // instanceIndex instance 안의 task 상태다(범위 밖이면 Inactive — 스크립트 노드가 자기
+    // instance를 본다, Docs/Design/AiRuntime 14.12절 AID97).
+    BtTaskStatus TaskStatus(const BtRuntimeTask& task, int32 instanceIndex) const noexcept;
+
+    // 기록 번호 idIndex(BtInstance::instanceIdIndex)의 stack instance 번호다(stack에 없으면 -1).
+    int32 FindInstanceByIdIndex(uint16 idIndex) const noexcept;
+
+    // --- 스크립트 노드 객체(Docs/Design/AiRuntime 14.4절 — UE NodeInstances) ---
+
+    // 스크립트 노드 객체를 GC 목록에 넣는다(실행 노드가 만든 직후). 오류: 할당 실패 등 참조 넣기
+    // 오류(World 밖이면 InvalidArgument).
+    Result<void> AddScriptNodeObject(ObjectHandle object) noexcept;
+
+    // 목록에서 뺀다(있었으면 참 — 두 번째 정리는 거짓, AID96).
+    bool RemoveScriptNodeObject(ObjectHandle object) noexcept;
+
+    // 지금 쥔 스크립트 노드 객체다(넣은 순서 — 다음 변경까지 유효, 디버깅·시험).
+    Span<const ObjectHandle> ScriptNodeObjects() const noexcept {
+        return scriptNodeObjects_.View();
+    }
+
     // 활성 보조 노드인지다(UE IsAuxNodeActive).
     bool IsAuxNodeActive(const BtRuntimeAuxiliary& node) const noexcept;
     bool IsAuxNodeActive(const BtRuntimeAuxiliary& node, int32 instanceIndex) const noexcept;
@@ -596,6 +619,9 @@ private:
     // 등록 때 로드할 기본 트리다(UE DefaultBehaviorTreeAsset — 6.6절).
     ROCKS_PROPERTY(Name = "defaultBehaviorTreeAsset", Edit, Category = "AI")
     SoftObjectRef<BehaviorTree> defaultBehaviorTreeAsset_;
+    // 스크립트 노드 객체다(UE NodeInstances — 저장하지 않는 강한 참조, 14.4절).
+    ROCKS_PROPERTY(Transient, ReadOnly, Name = "scriptNodeObjects")
+    ObjectRefArray<Object> scriptNodeObjects_;
     ROCKS_NATIVE() Allocator* allocator_ = nullptr;
     // 로드한 기본 트리 묶음이다(공유 값 — 6.6절).
     ROCKS_NATIVE() SharedPtr<const BehaviorTreeTemplateSet> defaultTemplates_;
