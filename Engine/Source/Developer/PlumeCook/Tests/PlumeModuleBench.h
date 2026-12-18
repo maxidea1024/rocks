@@ -383,12 +383,12 @@ inline uint32 BenchValues(PlumeUniformSourceKind kind, StringView name, uint32 c
     return 0;
 }
 
-// 시스템을 합성하고 결과 형식을 쓴 뒤(values가 있으면 즉시 상수 값을 입힘) 다시 읽는다. 메시지는
 // message의 callPath 첫 원소다(비면 0).
 inline Guid BenchCallHead(const PlumeCompileMessage& message) noexcept {
     return message.callPath.IsEmpty() ? Guid{} : message.callPath[0];
 }
 
+// 시스템을 합성하고 결과 형식을 쓴 뒤(values가 있으면 즉시 상수 값을 입힘) 다시 읽는다. 메시지는
 // 컴파일 다음 값 입히기 차례의 code다.
 struct BenchCompile {
     BenchCompile(ModuleBench& bench, plume_compiler_test::SystemDoc& system,

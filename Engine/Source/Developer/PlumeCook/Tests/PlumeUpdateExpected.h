@@ -555,7 +555,9 @@ inline constexpr int32 SpriteSizeNonUniform = 2;
 inline constexpr int32 SpriteSizeNonUniformCurve = 3;
 // 배율 핀 기본값(Transient.SpriteSizeScaleFactor)이다.
 inline constexpr VmVec2 SpriteSizeUnit{{1.0f, 1.0f}};
-// Particles.SpriteSize 속성 기본값이다(UE NiagaraConstants.cpp 394 — PlumeAttributeDefaults).
+// Particles.SpriteSize 속성 기본값이다(PlumeAttributeDefaults — UE NiagaraConstants.cpp 394 테이블
+// 값). 생성이 쓰지 않은 초기 크기의 지금 Rocks 값이고, UE 번역기는 이 경로에서 타입 기본값 (0, 0)을
+// 쓴다 (06.12.20절 PUD116 규칙 5 차이 — PU17).
 inline constexpr VmVec2 SpriteSizeAttributeDefault{{50.0f, 50.0f}};
 
 // Scale Sprite Size 호출 하나의 static과 입력이다(모듈 기본 모드는 Uniform Curve지만 PU8 전 막혀
@@ -594,8 +596,7 @@ inline ScaleSpriteSizeResult ScaleSpriteSizeOf(const ScaleSpriteSizeCall& call,
 // Sprite Rotation Rate 한 프레임이다: Madd(Delta Time, Rotation Rate, 앞 회전) — 곱 다음
 // 덧셈(반올림 둘).
 inline float SpriteRotationOf(float rotation, float rate, float deltaTime) noexcept {
-    const float product = deltaTime * rate;
-    return product + rotation;
+    return VmMadd(deltaTime, rate, rotation);
 }
 
 } // namespace rocks::plume_cook_test

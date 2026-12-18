@@ -84,6 +84,7 @@
 | 81 | 2026-12-19 | PU4f3e 사슬 golden 구현·리뷰 반영(24.63절): 기대 함수 공용 헤더(`PlumeUpdateExpected.h`·`PlumeSpawnExpected.h`), 사슬 시험 넷, bench `spawned` 판(probe 테이블·`BenchProbeSetup`)·`BenchWriteRows`, seed 셋 인자(`SlSeedBase`·`IpRandom` 묶음 seed), 리뷰 낮음 여섯(새 probe면 재확인 건너뜀, 수명 범위는 비교, 중복 id, 질량 1 비교, 스펙 문구) |
 | 82 | 2026-12-19 | PU4f4 설계(6.12.21절): 세부 a·b(PUD121), 판독(Scale Color 1.1 정수 모드 넷, Scale Sprite Size 1.1 기본 Uniform Curve, Sprite Rotation Rate `Madd`, SubUV V2 1.2 예고), 읽기 도구 FText `DevNotes`(UE 260) 정정과 변환기 시험, 미룬 포트 기본값 자리 셋, enum `PlumeScaleSpriteSize`, PUO15 덧붙임, PUO20(입력 표시 메타데이터), 21장 빠진 행 PUD119·PUD120, 06.12.20 사용 mask 128 = 시뮬레이션 단계 정정, 설계 리뷰 반영(24.64절 — PUO20·PUO10 경계, reader 조건 `PKG_FilterEditorOnly`, 시험 보강, Initial 기본값 (50, 50) 경우) |
 | 83 | 2026-12-19 | PU4f4b SubUV Animation 설계(6.12.22절): 판독(static·입력·맵 사슬 차례·모드별 식·Set Bool By Timer), enum 다섯(`PlumeSubUvLookupModeV2`·`PlumeAutomaticManual`·`PlumeMeshOrSprite`·`PlumeFpsPlayrate`·`PlumeWrapClamp`), 미룬 포트 기본값 자리 둘, 라이브러리 둘, 시험 목록, PUD122 |
+| 84 | 2026-12-19 | PU4f4a 구현 리뷰 반영(24.65절): 생성 없는 `SpriteSize` 초기 크기는 PUD116 규칙 5 차이(Rocks (50, 50), UE (0, 0) — PU17이 맞추면 시험 기대 값 바뀜, 06.12.20·06.12.21절 문구), bench 주석, 공용 `VmMadd`, 자산 단언 보강 |
 | 28 | 2026-12-16 | PU4f1b 2차 반영 재리뷰(24.30절 셋째 테이블): 의존 설명 키의 이름 조각에서 `\`·`#`·`]` 이스케이프(이름 `A#2`와 둘째 `A`가 같은 키), 확정 실패 주석을 스펙 표기에 맞춤, 닿지 않는 오류 길 두 곳은 주입 시험 없음으로 적음(6.12.13·6.12.14절) |
 | 27 | 2026-12-16 | PU4f1b 리뷰 반영 리뷰(24.30절 둘째 테이블): binding은 생성의 첫 읽기 기본값·외부 상수로만 풂(UE `UniqueVarToChunk`), 근원 기본값 속성은 Binding 모드처럼 핀을 보지 않음, 순회 깊이 한도 대신 노드 수 초과는 `GraphCycle`, 확정 실패는 새 버전을 지우고 남는 상태를 적음, 의존 이름 겹침·빈 이름 허용(`#n` 키), 역할 칸은 이름만 |
 
@@ -153,3 +154,4 @@
 - [24.62 PU4f3e 사슬 golden 설계 리뷰](24-Revisions/24.62-Pu4f3eChainDesignReview.ko.md)
 - [24.63 PU4f3e 사슬 golden 구현과 리뷰](24-Revisions/24.63-Pu4f3eChainImplementation.ko.md)
 - [24.64 PU4f4 외형 모듈 설계 리뷰](24-Revisions/24.64-Pu4f4DesignReview.ko.md)
+- [24.65 PU4f4a 외형 모듈 구현 리뷰](24-Revisions/24.65-Pu4f4aImplementationReview.ko.md)

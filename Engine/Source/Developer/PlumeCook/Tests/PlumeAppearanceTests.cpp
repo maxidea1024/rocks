@@ -252,7 +252,8 @@ void ApColorCheck(const ApColorCase& test) noexcept {
 struct ApSizeCase {
     ScaleSpriteSizeCall calls[ApMaxCalls];
     usize count = 1;
-    // 거짓이면 입자 생성이 Particles.SpriteSize를 쓰지 않는다(초기 크기 = 속성 기본값).
+    // 거짓이면 입자 생성이 Particles.SpriteSize를 쓰지 않는다(초기 크기 = 지금 속성 기본값 — 규칙 5
+    // 차이).
     bool spawnSize = true;
 };
 
@@ -483,8 +484,9 @@ TEST(PlumeCook_ScaleSpriteSizeModes) {
     chain.calls[0] = uniform.calls[0];
     chain.calls[1] = nonUniform.calls[0];
     ApSizeCheck(chain);
-    // 생성이 SpriteSize를 쓰지 않으면 초기 크기는 속성 기본값 (50, 50)이다(UE 생성 기본값 뒤
-    // Initial.X = X — MapGet 핀 값 0이 아니다).
+    // 생성이 SpriteSize를 쓰지 않으면 초기 크기는 지금 속성 기본값 (50, 50)이다. UE와 다른 알려진
+    // 차이다(06.12.20절 PUD116 규칙 5 — UE는 갱신 첫 등록이 MapSet 쓰기라 타입 기본값 (0, 0)).
+    // PU17이 UE에 맞추면 이 기대 값을 (0, 0)으로 바꾼다.
     ApSizeCase unspawned = nonUniform;
     unspawned.spawnSize = false;
     ApSizeCheck(unspawned);
@@ -562,6 +564,7 @@ TEST(PlumeCook_AppearanceAssets) {
     CHECK(color.libraryVisibility == PlumeLibraryVisibility::Library);
     CHECK(color.suggested);
     CHECK(BenchTextIs(color.category, "Color"));
+    CHECK(color.keywords.IsEmpty());
     CHECK(color.moduleUsageMask == 224);
     CHECK(BenchTextIs(color.description,
                       "By Default, accepts the initial color as determined in the particle spawn "
@@ -577,6 +580,7 @@ TEST(PlumeCook_AppearanceAssets) {
     CHECK(size.libraryVisibility == PlumeLibraryVisibility::Library);
     CHECK(!size.suggested);
     CHECK(BenchTextIs(size.category, "Size"));
+    CHECK(size.keywords.IsEmpty());
     CHECK(size.moduleUsageMask == 160);
     CHECK(BenchTextIs(size.description, "Takes the initial particle scale as set in the spawn "
                                         "script, and scales it by a scale factor."));
@@ -590,6 +594,7 @@ TEST(PlumeCook_AppearanceAssets) {
     CHECK(rotation.version.major == 1);
     CHECK(rotation.version.minor == 0);
     CHECK(rotation.libraryVisibility == PlumeLibraryVisibility::Library);
+    CHECK(!rotation.suggested);
     CHECK(BenchTextIs(rotation.category, "Orientation"));
     CHECK(BenchTextIs(rotation.keywords, "Rotation Mesh Orient Orientation Turn Rotate"));
     CHECK(rotation.moduleUsageMask == 224);

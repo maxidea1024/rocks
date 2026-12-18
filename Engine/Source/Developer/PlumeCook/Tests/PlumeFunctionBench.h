@@ -70,6 +70,12 @@ struct VmVec4 {
     float v[VmVector4] = {};
 };
 
+// mad: a × b + c(곱 다음 덧셈 — 반올림 두 번, VM Madd).
+inline float VmMadd(float a, float b, float c) noexcept {
+    const float product = a * b;
+    return product + c;
+}
+
 // GuardedDiv: |b| > ε이면 a ÷ b, 아니면 0.
 inline float VmDiv(float a, float b) noexcept {
     const float magnitude = b < 0.0f ? -b : b;
