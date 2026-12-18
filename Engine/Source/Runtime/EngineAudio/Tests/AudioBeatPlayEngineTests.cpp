@@ -230,6 +230,54 @@ TEST(EngineAudio_BeatPlayPausedSceneReschedules) {
     CHECK(fixture.audio->ControlStats().beatReschedules >= 1);
 }
 
+// 재생별로 멈춘(startPaused) 박자 재생도 scene이 돌아가는 채 확정 때 Rescheduled(Paused)로
+// 미뤄지고, 풀면 그 뒤 경계에서 시작한다(3.58.2절).
+TEST(EngineAudio_BeatPlayManualPauseReschedules) {
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    auto clock = fixture.audio->CreateBeatClock(AudioSceneId{}, FastSettings());
+    REQUIRE(clock);
+    REQUIRE(fixture.audio->StartBeatClock(clock.Value()));
+    EventLog playbackLog(fixture.allocator);
+    BeatLog beatLog(fixture.allocator);
+    PlayOptions options;
+    options.startPaused = true;
+    options.onEvent = playbackLog.Callback(fixture.allocator);
+    BeatPlay beat;
+    beat.clock = clock.Value();
+    beat.boundary = NextBar();
+    beat.onBeat = beatLog.Callback(fixture.allocator);
+    options.beat = Move(beat);
+    const SharedPtr<const SoundPcm> pcm = MakeConstantPcm(fixture.allocator, 0.25f, SourceFrames);
+    auto played = fixture.audio->Play2D(MakeSound(fixture.allocator, pcm, true), Move(options));
+    REQUIRE(played);
+    uint64 rescheduled = 0;
+    BeatRescheduleReason reason = BeatRescheduleReason::None;
+    for (uint32 step = 0; step < MaxTestFrames &&
+                          !beatLog.Find(BeatCommandEventKind::Rescheduled, rescheduled, &reason);
+         ++step) {
+        REQUIRE(fixture.Frame());
+    }
+
+    CHECK(beatLog.Find(BeatCommandEventKind::Rescheduled, rescheduled, &reason));
+    CHECK(reason == BeatRescheduleReason::Paused);
+    CHECK(StartedFrame(playbackLog) == audio::UnsetMixFrame);
+
+    REQUIRE(fixture.audio->SetPlaybackPaused(played.Value(), false));
+    for (uint32 step = 0; step < MaxTestFrames && StartedFrame(playbackLog) == audio::UnsetMixFrame;
+         ++step) {
+        REQUIRE(fixture.Frame());
+    }
+
+    uint64 queued = 0;
+    REQUIRE(beatLog.Find(BeatCommandEventKind::Queued, queued));
+    const uint64 started = StartedFrame(playbackLog);
+    REQUIRE(started != audio::UnsetMixFrame);
+    // Rescheduled의 frame은 새 기한이다. 그 전에 풀었으면 그 기한에, 늦었으면 뒤 경계에 시작한다.
+    CHECK(started >= rescheduled);
+    CHECK((started - queued) % BarFrames == 0);
+}
+
 // 낡은 시계로는 재생하지 않는다(NotFound), 무효 시계는 InvalidArgument.
 TEST(EngineAudio_BeatPlayStaleClock) {
     AudioEngine fixture(DeterministicOptions(true));

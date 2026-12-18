@@ -13,12 +13,13 @@
 #include <SparksVm/VmHost.h>
 #include <TestSupport/Test.h>
 #include <World/World.h>
+#include <World/WorldSettingsValues.h>
 #include <stdio.h>
 
 // 시간 문맥 시험이다(Docs/Design/ScriptRuntime/22-EI5e.ko.md 26.2절 e-D3·D4): `Time.X`는 session이
 // 묶은 World 시계의 값이다(Delta·UiDelta·Frame은 마지막 Tick의 스텝 계획, FixedDelta는 고정 스텝
 // 정책, GameSeconds는 World 게임 시간 누적). 첫 Tick 전에는 FixedDelta 말고 0이고, travel한 새
-// World는 0부터 센다.
+// World는 0부터 센다. `Time.Dilation`·`Time.SetDilation`은 게임 시계 배율이다(26.6절 w6-D4).
 using namespace rocks;
 using namespace rocks::test::script_runtime;
 using namespace rocks::test::script_world;
@@ -98,14 +99,53 @@ constexpr Guid GameId{0, 0xd24};
 constexpr Guid FrameId{0, 0xd25};
 constexpr Guid TickDtId{0, 0xd26};
 
+// 시간 배율 프로그램이다: Tick마다 그 프레임 Delta와 지금 배율을 읽고 Requested로 배율을 바꾼다.
+constexpr StringView DilationProgram = R"(class Pacer : WorldService {
+    var Requested: float = 0.5;
+    var Delta: float = -1.0;
+    var Seen: float = -1.0;
+    var Applied: float = -1.0;
+    var After: float = -1.0;
+
+    on Tick() {
+        Delta = Time.Delta;
+        Seen = Time.Dilation;
+        Applied = Time.SetDilation(Requested);
+        After = Time.Dilation;
+    }
+}
+)";
+
+constexpr StringView DilationManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Main.Pacer", "id": "00000000000000000000000000000d31", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Pacer.Requested", "id": "00000000000000000000000000000d32", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Pacer.Delta", "id": "00000000000000000000000000000d33", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Pacer.Seen", "id": "00000000000000000000000000000d34", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Pacer.Applied", "id": "00000000000000000000000000000d35", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Pacer.After", "id": "00000000000000000000000000000d36", "aliases": [], "retired": false }
+] })json";
+
+constexpr StringView DilationPackage =
+    R"({ name: "Game", sparks: 1, profile: "full", services: ["Main.Pacer"] })";
+
+constexpr Guid RequestedId{0, 0xd32};
+constexpr Guid PacerDeltaId{0, 0xd33};
+constexpr Guid SeenId{0, 0xd34};
+constexpr Guid AppliedId{0, 0xd35};
+constexpr Guid AfterId{0, 0xd36};
+
+constexpr double HalfScale = 0.5;
+constexpr double TooFast = 5000.0;
+
 const WorldSubsystemType ScriptOnly[] = {ScriptWorldSubsystem::Type()};
 
 // 타입·컴파일·session 한 벌이다. 소멸은 Shutdown → EndWorld → World 소멸 → session → 타입 순이다.
 struct Fixture {
-    Fixture() noexcept
+    Fixture(StringView program = Program, StringView manifest = Manifest,
+            StringView package = Package) noexcept
         : types(allocator), modules(types, allocator), schema(allocator), compiled(allocator),
           session(allocator), reason(allocator) {
-        prepared = Prepare();
+        prepared = Prepare(program, manifest, package);
     }
 
     ~Fixture() {
@@ -122,7 +162,7 @@ struct Fixture {
         CHECK(modules.Unregister().IsOk());
     }
 
-    bool Prepare() noexcept {
+    bool Prepare(StringView program, StringView manifest, StringView package) noexcept {
         if (!RegisterWorldTypes(modules) || !RegisterScriptWorldTypes(modules)) {
             return FailWith("register", "World types");
         }
@@ -131,7 +171,7 @@ struct Fixture {
             return FailWith("schema", schema.View());
         }
 
-        module = compiled.Build(schema.View(), Program, "Main.spark", Manifest, Package);
+        module = compiled.Build(schema.View(), program, "Main.spark", manifest, package);
         if (module == nullptr) {
             return FailWith("compile", compiled.FirstDiagnostic());
         }
@@ -187,6 +227,20 @@ struct Fixture {
         }
 
         return Result<FieldValue>::Success(Move(value));
+    }
+
+    bool WriteReal(Guid id, double real) noexcept {
+        FieldValue value(allocator);
+        value.kind = ValueKind::Float64;
+        value.float64 = real;
+        const PathStep step{id};
+        if (auto written = PathWrite(world->Objects(), world->Access(), Keeper(),
+                                     PropertyPath{Span<const PathStep>(&step, 1)}, value);
+            !written) {
+            return FailWith("write", ErrorCodeName(written.Error()));
+        }
+
+        return true;
     }
 
     bool RealIs(Guid id, double expected) noexcept {
@@ -305,6 +359,56 @@ TEST(ScriptTime_TravelStartsNewClock) {
     CHECK(logs.Warnings() == 0);
 }
 
+// `Time.SetDilation`은 배율을 바꾸고 적용한 배율을 돌려준다. 바꾼 배율은 다음 프레임 Delta에
+// 보이고 `Time.Dilation`이 읽는다(w6-D1·D4).
+TEST(ScriptTime_SetDilationScalesNextFrame) {
+    Logs logs;
+    Fixture fixture(DilationProgram, DilationManifest, DilationPackage);
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start(1));
+    REQUIRE(fixture.Keeper() != ObjectHandle{});
+
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.RealIs(PacerDeltaId, RealDelta));
+    CHECK(fixture.RealIs(SeenId, 1.0));
+    CHECK(fixture.RealIs(AppliedId, HalfScale));
+    CHECK(fixture.RealIs(AfterId, HalfScale));
+    CHECK(fixture.world->Clock().TimeScale() == HalfScale);
+
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.RealIs(PacerDeltaId, RealDelta * HalfScale));
+    CHECK(fixture.RealIs(SeenId, HalfScale));
+    CHECK(fixture.RealIs(AppliedId, HalfScale));
+    CHECK(logs.Warnings() == 0);
+    CHECK(logs.Errors() == 0);
+}
+
+// 범위 밖 요청은 WorldSettings 범위(기본 [0.0001, 20])로 잘리고 Warning을 남긴다(UE
+// SetGlobalTimeDilation과 같다). 돌려준 값은 적용한 배율이다.
+TEST(ScriptTime_SetDilationClampsWithWarning) {
+    Logs logs;
+    Fixture fixture(DilationProgram, DilationManifest, DilationPackage);
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start(1));
+    REQUIRE(fixture.WriteReal(RequestedId, TooFast));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.RealIs(AppliedId, DefaultMaxGlobalTimeDilation));
+    CHECK(fixture.RealIs(AfterId, DefaultMaxGlobalTimeDilation));
+    CHECK(logs.Warnings() == 1);
+    CHECK(logs.Contains("Time.SetDilation clamped 5000 to 20 (WorldSettings range [0.0001, 20], "
+                        "clock limit 1000)"));
+
+    REQUIRE(fixture.WriteReal(RequestedId, 0.0));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.RealIs(PacerDeltaId, RealDelta * DefaultMaxGlobalTimeDilation));
+    CHECK(fixture.RealIs(AppliedId, DefaultMinGlobalTimeDilation));
+    CHECK(fixture.world->Clock().TimeScale() == DefaultMinGlobalTimeDilation);
+    CHECK(logs.Warnings() == 2);
+    CHECK(logs.Contains("Time.SetDilation clamped 0 to 0.0001 (WorldSettings range [0.0001, 20], "
+                        "clock limit 1000)"));
+    CHECK(logs.Errors() == 0);
+}
+
 // 서술자가 표와 다르면 묶지 않는다(수신자를 싣는 앞 내리기 `zb1>f64`, 종류가 다른 `>f64` Frame).
 TEST(ScriptTime_RefusesOtherDescriptor) {
     Logs logs;
@@ -323,6 +427,10 @@ TEST(ScriptTime_RefusesOtherDescriptor) {
          "'Time.Delta': descriptor 'zb1>f64' does not match the host signature '>f64'"},
         {"Time.Frame", ">f64",
          "'Time.Frame': descriptor '>f64' does not match the host signature '>i64'"},
+        {"Time.Dilation", "f64>f64",
+         "'Time.Dilation': descriptor 'f64>f64' does not match the host signature '>f64'"},
+        {"Time.SetDilation", ">f64",
+         "'Time.SetDilation': descriptor '>f64' does not match the host signature 'f64>f64'"},
     };
     for (const Case& item : cases) {
         StringBuilder<256> why(fixture.allocator);

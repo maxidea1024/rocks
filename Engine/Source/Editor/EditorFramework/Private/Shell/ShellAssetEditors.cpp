@@ -544,6 +544,11 @@ Result<void> ShellAssetEditors::MakeMenuBar(Entry& entry) noexcept {
         ready = bar.Value()->AddCommands(*entry.content.commands);
     }
 
+    // 내용 안 요소 목록은 채우기 문맥에만 단다(창 Application에는 달지 않는다 — ME1c2 세부 4).
+    if (ready && entry.content.elementCommands) {
+        ready = bar.Value()->AddCommands(*entry.content.elementCommands);
+    }
+
     if (ready) {
         ready = bar.Value()->AddMenuContext(entry.menuContext);
     }
@@ -653,6 +658,10 @@ Result<void> ShellAssetEditors::BuildWindowBars(Entry& entry) noexcept {
 
     if (ready && entry.content.commands) {
         ready = toolBar.AddCommands(*entry.content.commands);
+    }
+
+    if (ready && entry.content.elementCommands) {
+        ready = toolBar.AddCommands(*entry.content.elementCommands);
     }
 
     if (ready) {

@@ -45,7 +45,7 @@ UE는 편집으로 조명이 무효가 되면 컴포넌트의 `MapBuildDataId`·
 
 - 인스턴스 표·광원 표 항목마다 굽기 때의 입력 지문(64 bit)을 저장한다: primitive는 (world transform, 메시 빌드 해시, 머티리얼 조합마다 굽기 캐시 키(6.4절 — IR 해시·static 파라미터·파라미터 값·참조 텍스처 콘텐츠 해시, 함수·layer는 IR에 펼쳐져 있다), 라이트맵 해상도·UV 채널·LOD, 굽기에 쓰인 primitive 설정), 광원은 (transform, 종류, Mobility, 색·세기·반경 등 굽기에 쓰인 필드).
 - 에디터(`ROCKS_WITH_EDITOR_DATA`)는 proxy를 만들 때 현재 지문을 계산해 비교하고, 다르면 미구움으로 본다. 쿠킹한 게임은 비교하지 않는다(편집이 없다).
-- 지문 계산은 머티리얼 컴파일(Developer)이 필요하므로 Ignis가 한다. `StaticLighting` 등록부는 에디터 전용 판정 hook(`LightingValidityProvider`)을 두고 Ignis가 에디터 시작 때 등록한다. hook이 없는 실행(쿠킹한 게임)은 비교하지 않는다.
+- 지문 계산은 머티리얼 컴파일(Developer)이 필요하므로 Ignis가 한다. `StaticLightingWorld` 등록부는 에디터 전용 판정 hook(`LightingValidityProvider`)을 두고 Ignis가 에디터 시작 때 등록한다. hook이 없는 실행(쿠킹한 게임)은 비교하지 않는다.
 - 12.5절 stale 판정과 다시 굽기 영향 범위가 이 함수를 그대로 쓴다. 지문 정의는 여기 하나다.
 
 ### 11.4 정책 선택

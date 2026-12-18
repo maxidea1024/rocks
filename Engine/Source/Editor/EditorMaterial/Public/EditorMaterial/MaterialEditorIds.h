@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Guid.h>
 #include <Core/Text/StringView.h>
 
 namespace rocks::editor {
@@ -14,5 +15,28 @@ inline constexpr StringView MaterialEditorName = "MaterialEditor";
 inline constexpr StringView MaterialEditorViewportTab = "MaterialEditor.Viewport";
 inline constexpr StringView MaterialEditorDetailsTab = "MaterialEditor.Details";
 inline constexpr StringView MaterialEditorGraphTab = "MaterialEditor.Graph";
+
+// 머티리얼 편집기 명령 셋이다(5.8절 ME1c2 세부 2 — UE FMaterialEditorCommands, 부모는 GraphEditor
+// 셋). 사용자 단축키 파일이 id로 가리키므로 바꾸지 않는다.
+//
+// 사용 예(다른 모듈이 Home을 자기 메뉴에 놓는다 — 창 명령 목록에서 찾는 명령 항목):
+//   (void)menus.AddEntry(owner, menu, section, {.kind = MenuEntryKind::Command, .name = "Home",
+//                                               .command = MaterialEditorHomeCommand});
+inline constexpr StringView MaterialEditorCommandSetName = "Strata.MaterialEditor";
+// 명령 id 영역이다("STRAMTED").
+inline constexpr uint64 MaterialEditorCommandDomain = 0x535452414D544544ull;
+// 결과 노드를 보기 가운데에 두고 고른다(없으면 원점 — 배율 그대로, UE CameraHome).
+inline constexpr Guid MaterialEditorHomeCommand{MaterialEditorCommandDomain, 1};
+// 연결선 모양이다(라디오 — 창마다, 기본 Curve).
+inline constexpr Guid MaterialEditorCurveWiresCommand{MaterialEditorCommandDomain, 2};
+inline constexpr Guid MaterialEditorLineWiresCommand{MaterialEditorCommandDomain, 3};
+
+// 툴바 묶음과 연결선 하위 메뉴다(5.8절 ME1c2 세부 7 — UE 묶음 이름 MaterialTools·Graph).
+inline constexpr StringView MaterialEditorToolBarName = "AssetEditor.MaterialEditor.ToolBar";
+inline constexpr StringView MaterialEditorToolsSection = "MaterialTools";
+inline constexpr StringView MaterialEditorGraphSection = "Graph";
+inline constexpr StringView MaterialEditorWiresMenuName =
+    "AssetEditor.MaterialEditor.ToolBar.Wires";
+inline constexpr StringView MaterialEditorWireShapeSection = "WireShape";
 
 } // namespace rocks::editor

@@ -424,7 +424,8 @@ struct alignas(16) HeightFogConstants {
     shader::ShaderFloat4 inscatteringLightDirection;
     // 방향성 inscattering 색(× 광원 휘도)과 exponent(w)다.
     shader::ShaderFloat4 directionalInscatteringColor;
-    // (끝 거리 — 0이면 없음, 하늘 픽셀 거리, 카메라 world Z, 0)이다(cm).
+    // (끝 거리 — 0이면 없음, 하늘 픽셀 거리, 카메라 world Z — cm, 주 pass 숨김 1·0 — 44.5f절
+    // VC6c1)다.
     shader::ShaderFloat4 fogDistances;
     // 대기 하늘 ambient(rgb — 색 배율 × 대기 heightFogContribution, 대기가 없으면 0)다(28.8절 —
     // 셰이더가 먼 하늘빛 LUT를 곱해 안개 색에 더한다).

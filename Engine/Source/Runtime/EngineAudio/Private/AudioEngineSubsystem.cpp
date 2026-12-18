@@ -2111,6 +2111,35 @@ PlaybackStatus AudioEngineSubsystem::Status(PlaybackHandle handle) const noexcep
     return playback != nullptr ? playback->status : PlaybackStatus::Finished;
 }
 
+Result<void> AudioEngineSubsystem::SetPlaybackPaused(PlaybackHandle handle, bool paused) noexcept {
+    if (!handle.IsValid()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    GamePlayback* playback = FindLive(handle);
+    if (playback == nullptr || playback->status == PlaybackStatus::Ignored ||
+        playback->status == PlaybackStatus::Finished || drained_ || playback->paused == paused) {
+        return Result<void>::Success();
+    }
+
+    // 한 묶음 안에서 켜고 끄면 명령 둘이 차례로 적용된다(결과는 마지막 값 — 3.58.1절).
+    ControlCommand command;
+    command.type = ControlCommandType::SetPlaybackPaused;
+    command.handle = handle;
+    command.paused = paused;
+    if (!current_->commands.TryPushBack(Move(command))) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    playback->paused = paused;
+    return Result<void>::Success();
+}
+
+bool AudioEngineSubsystem::IsPlaybackPaused(PlaybackHandle handle) const noexcept {
+    const GamePlayback* playback = FindLive(handle);
+    return playback != nullptr && playback->status != PlaybackStatus::Finished && playback->paused;
+}
+
 AudioEngineStats AudioEngineSubsystem::Stats() const noexcept {
     AudioEngineStats stats = stats_;
     stats.livePlaybacks = static_cast<uint32>(MaxPlaybacks - freeSlots_.Size());
@@ -2338,6 +2367,7 @@ Result<PlaybackHandle> AudioEngineSubsystem::Accept(const SoundSourceRef& reques
                                                    : defaultCategory_;
         command.alwaysPlay = options.alwaysPlay;
         command.isUiSound = options.isUiSound;
+        command.paused = options.startPaused;
         command.reverb = options.reverb || sound.Get()->reverb;
         command.lowPassFrequency = options.lowPassFrequency.HasValue()
                                        ? options.lowPassFrequency.Value()
@@ -2441,6 +2471,8 @@ Result<PlaybackHandle> AudioEngineSubsystem::Accept(const SoundSourceRef& reques
                                              : SharedPtr<const soundgraph::SoundGraphProgram>{};
     playback.graphWarned = false;
     playback.hasEvent = false;
+    // Ignored 재생은 명령이 없으니 요청 값도 없다(3.58.1절).
+    playback.paused = options.startPaused && playback.status != PlaybackStatus::Ignored;
     TraceAudioPlaybackRequested(handle, scene.index, playback.asset, playback.revision);
     return Accepted::Success(handle);
 }

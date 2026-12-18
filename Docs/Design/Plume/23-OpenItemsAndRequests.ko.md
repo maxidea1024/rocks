@@ -10,9 +10,9 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUR2 | **닫힘** — MaterialSystem 개정 127(d7c8dfc7b): 10.8절 값 모두 6.9절에 있음, 사용 대상 셋(8.4절). 받은 수정 요청 둘(쿠킹 태그 `VertexInputType`, 편집기 자동 켜기 대신 진단·명령 — MD6)은 10.8절에 반영 |
 | PUR3·PUR4·PUR5·PUR11·PUR12 | PU6·PU9 직전에 렌더링 세션에 보냄 |
 | PUR6 | **닫힘** — UiToolkit 15장 4절 G16·1.8절 `SColorGradientEditor`(UT6과 함께), RocksStrata 9.3절 `EditorCurve` 줄(3791a9f9a) |
-| PUR7 | **닫힘** — SparksTools 개정 21, 13절(ef782beea). 엔진이 User 매개변수 표를 사전으로 내보낸다(EI5h 틀). 스크립트 쪽 효과 API는 PU15 전에 Sparks 세션에 알린다 |
+| PUR7 | **닫힘** — SparksTools 개정 21, 13절(ef782beea). 엔진이 User 매개변수 테이블을 사전으로 내보낸다(EI5h 틀). 스크립트 쪽 효과 API는 PU15 전에 Sparks 세션에 알린다 |
 | PUR8·PUR9·PUR10·PUR15 | 담당 세션 미상 — 엔진 런타임 계획 세션·로컬라이징 세션에 공지 |
-| PUR13 | 소유 문서는 ShaderSystem으로 정해짐(MaterialSystem 16절 MSR20). 표가 생기기 전 정본은 MaterialSystem 6.5절(정확히 반올림되는 연산만 상수 접기, NaN·Inf 결과는 접지 않음, 호스트 libm 금지). PU4 때 렌더링 세션에 요청 |
+| PUR13 | 소유 문서는 ShaderSystem으로 정해짐(MaterialSystem 16절 MSR20). 테이블이 생기기 전 정본은 MaterialSystem 6.5절(정확히 반올림되는 연산만 상수 접기, NaN·Inf 결과는 접지 않음, 호스트 libm 금지). PU4 때 렌더링 세션에 요청 |
 | PUR14 | **닫힘** — RocksStrata 9.3절 묶음 F `EditorPlume` 줄(3791a9f9a) |
 
 | ID | 대상 문서 | 요청 | 필요한 단계 |
@@ -22,15 +22,15 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUR3 | EngineShaders | 영역 "A36 Plume"(`Engine/Shaders/Private/Plume/`) 추가, SLQ3의 "Niagara 셰이더 후속"을 이 문서로 연결 | PU6 |
 | PUR4 | Renderer(광원) | MegaLights 대응 기능이 생기면 Light 렌더러의 많은 광원·그림자 flag(UE `bAllowMegaLights`·`bMegaLightsCastShadows`, 10.6절)를 연결할 자리 | 후속 |
 | PUR5 | Renderer 40장 HV 설계 장 | A25가 이종 볼륨(HV)을 별도 설계 장으로 두기로 했으므로(40.1.4절), 그 장에 입자 볼륨 입력(입자마다 볼륨, step·조명 다운샘플·그림자 step·bias, binding 셋 — 10.7절)을 넣어 달라는 요청 | PU15 |
-| PUR6 | Strata 9.3절 묶음 F·UiToolkit | 이미 계획된 공용 `EditorCurve`에 Plume이 쓰는 것을 넣어 달라는 요청: 여러 커브 원천을 한 편집기에 모으는 어댑터 interface, 그라데이션(색 커브) 편집기(UiToolkit 15장 "없음"), 분포(상수·범위·커브) 값 위젯 | PU20 |
+| PUR6 | Strata 9.3절 묶음 F·UiToolkit | 이미 계획된 공용 `EditorCurve`에 Plume이 쓰는 것을 넣어 달라는 요청: 여러 커브 소스를 한 편집기에 모으는 어댑터 interface, 그라데이션(색 커브) 편집기(UiToolkit 15장 "없음"), 분포(상수·범위·커브) 값 위젯 | PU20 |
 | PUR7 | Sparks LSP | 효과 자산 User 매개변수 이름 자동완성·형 검사 | PU15 |
 | PUR8 | Animation | 클립 알림 틀에 효과 알림 두 종류(한 번·구간) 등록 | PU15 |
 | PUR9 | 컷신(SequencePlayer·`EditorSequence`) | 효과 트랙(시스템 생성 구간·User 매개변수 트랙 — UE `NI/Public/MovieScene/`)·기록 트랙. 재생은 `DesiredAge` seek, 굽기는 13장. 트랙 모델은 18.3절 효과 타임라인과 공유(PUD27) | 후속 |
-| PUR10 | TraceSystem·개발 연결 | `Plume` 채널, 원격 디버거 명령 채널(대상 장치 효과 목록·캡처 요청·속성 표 응답) | PU22 |
+| PUR10 | TraceSystem·개발 연결 | `Plume` 채널, 원격 디버거 명령 채널(대상 장치 효과 목록·캡처 요청·속성 테이블 응답) | PU22 |
 | PUR11 | ShaderSystem | Plume compute 셰이더 종류(시뮬레이션·정렬 키·간접 인자·격자 단계)와 퍼뮤테이션 축, 원문 직접 생성 셰이더의 캐시 키 규칙 | PU9 |
 | PUR12 | Renderer(장면 흐름) | GPU 시뮬레이션 지점 셋(view 준비 전·뒤·불투명 뒤, 8.11절) hook과 깊이·GBuffer·장면 색 읽기 허용, 반투명 지연(1프레임) 계약 | PU9 |
-| PUR13 | ShaderSystem(또는 MaterialSystem) | 셰이더 산술 의미 공용 표 `ShaderMathSemantics`(정밀도·NaN·정수 나눗셈 0·초월 함수 허용 오차)의 소유 문서 정하기. 머티리얼·Plume HLSL 백엔드·PlumeVm이 같이 따른다(6.7절) | PU4 |
-| PUR14 | RocksStrata 9장(9.3절 묶음 F 표) | 편집기 줄 `EditorPlume` 추가: 선행 `GraphView`·NodeGraph NG7·미리보기 viewport(ST9b)·`EditorCurve`, 이 문서 PU16–PU23 | PU16 |
+| PUR13 | ShaderSystem(또는 MaterialSystem) | 셰이더 산술 의미 공용 테이블 `ShaderMathSemantics`(정밀도·NaN·정수 나눗셈 0·초월 함수 허용 오차)의 소유 문서 정하기. 머티리얼·Plume HLSL 백엔드·PlumeVm이 같이 따른다(6.7절) | PU4 |
+| PUR14 | RocksStrata 9장(9.3절 묶음 F 테이블) | 편집기 줄 `EditorPlume` 추가: 선행 `GraphView`·NodeGraph NG7·미리보기 viewport(ST9b)·`EditorCurve`, 이 문서 PU16–PU23 | PU16 |
 | PUR15 | BuildTargets | `PlumeRender` ClientOnly 배치와 Server 타깃 링크 검사에 Plume 모듈을 넣는 확인(3.3절) | PU6 |
 
 ## 23.2 열린 항목
@@ -44,20 +44,21 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUO5 | UI 렌더러(UE `NiagaraUIRenderer`, 실험) | UI 툴킷이 위젯 안 입자 그리기 방식을 정한 뒤 | 후속 |
 | PUO6 | OpenVDB 출력(외부 라이브러리 반입 여부) | 볼륨 굽기가 필요할 때 | 후속 |
 | PUO7 | **닫힘(개정 2)** — 영속 ID는 모든 이미터에서 행 번호 순 배정(7.6절, PUD42) | — | — |
-| PUO8 | `DataTablePort`: Rocks 데이터 표 자산 형식 | 데이터 표 자산 스펙이 생길 때 | 등급 C, 그 전엔 배열 포트로 대신 |
+| PUO8 | `DataTablePort`: Rocks 데이터 테이블 자산 형식 | 데이터 테이블 자산 스펙이 생길 때 | 등급 C, 그 전엔 배열 포트로 대신 |
 | PUO9 | GeometryCache 렌더러(10.7절): Rocks에 geometry cache 자산이 없다 | geometry cache 자산 스펙이 생길 때(메시·애니메이션 에셋 문서) | 렌더러 설정·binding만 정의, 그리기는 자산 뒤 |
-| PUO10 | 스크립트 변수 메타데이터(UE `UNiagaraScriptVariable` — 기본값 모드 Value·Binding·Custom·FailIfPreviouslyNotSet, binding 이름)의 저장 자리와 컴파일 규칙(6.12.7절 즉시 상수 읽기). Custom 모드의 MapGet 기본값 핀 연결(UE `bNotConnectable` 해제)과 그 사슬 뿌리 `Begin Defaults`(UE는 쓰지 않은 변수에서만 기본값 핀을 컴파일하고 `Begin Defaults`가 그때의 단계 맵) | 스크립트 편집기 Selected Details(17장, PU17) 설계 때 | **일부 닫힘(PUD105 — 6.12.16절 PU4f2c1)**: 저장 자리(버전 `variables`)와 Value·Binding 컴파일, 진단 없는 FailIfPreviouslyNotSet. PUD107·PUD108(6.12.17절 PU4f2d1)이 Custom(기본값 핀 연결·`Begin Defaults`·입구 평가)과 생성 단계 속성 변수의 Binding·Custom을 닫는다. 남은 것: FailIfPreviouslyNotSet 진단(`UsedBeforeSet`·시스템 의존), 갱신 단계 속성 변수의 모드(`BuildMissingDefaults` — PUO17), 깊이 2 이상 함수 자기 표의 별칭 없는 이름 모드(모듈 표와 함께 쓰는 규칙 — 지금 `UnsupportedFeature`), 나머지 메타데이터 |
-| PUO11 | 그래프 `Hash Integer`·`Hash Float` 핀과 낮추기의 어긋남: 연산 표 핀은 float(`numericsCanBeFloats`)을 받는데 낮추기(6.12.5절 해시)는 int만 받아 `IncompatibleOperandTypes`다. 표를 int로 좁힐지, `Hash Float` 첫 입력 float을 UE float 판 `hash_float(float, int)`(`f2i(a × 2²⁴)` — 코드 노드는 받는다, 6.12.9절 PU4d4b2)으로 받을지 | 스크립트 편집기 Op 노드 핀 표시(17장, PU17) 전 | 그 전엔 float 연결이 낮추기 오류 |
-| PUO12 | **닫힘(PUD80)** — 코드 읽기는 떨어진 값을 기록하지 않는다(뒤 MapGet은 제 연결 기본값, 코드 값의 차례 의존은 UE와 같은 한계 — 6.12.9절 주의). 원래 문제: 코드 노드 맵 읽기와 핀에 연결된 MapGet 기본값: 모은 표는 저장 기본값 byte·static 기본값만 담는다(연결 값은 그 번역 안 노드 값이다). 그래서 다른 사슬 MapGet이 연결 기본값으로 읽는 이름을 코드가 먼저 읽으면 타입 0이 떨어진 값으로 기록되고 뒤 MapGet도 그 값을 받는다(MapGet이 먼저면 연결 값). UE는 사슬마다 맵 값이 따로라 다른 사슬 코드는 그 기본값을 보지 않는다. 떨어진 값 기록을 사슬별로 나눌지, 코드 읽기는 기록하지 않을지 | PU4e(합성) 전 | 그 전엔 연결 기본값 이름의 코드 읽기가 낮추는 차례에 좌우된다(6.12.9절 PU4d4c1) |
+| PUO10 | 스크립트 변수 메타데이터(UE `UNiagaraScriptVariable` — 기본값 모드 Value·Binding·Custom·FailIfPreviouslyNotSet, binding 이름)의 저장 자리와 컴파일 규칙(6.12.7절 즉시 상수 읽기). Custom 모드의 MapGet 기본값 핀 연결(UE `bNotConnectable` 해제)과 그 사슬 뿌리 `Begin Defaults`(UE는 쓰지 않은 변수에서만 기본값 핀을 컴파일하고 `Begin Defaults`가 그때의 단계 맵) | 스크립트 편집기 Selected Details(17장, PU17) 설계 때 | **일부 닫힘(PUD105 — 6.12.16절 PU4f2c1)**: 저장 자리(버전 `variables`)와 Value·Binding 컴파일, 진단 없는 FailIfPreviouslyNotSet. PUD107·PUD108(6.12.17절 PU4f2d1)이 Custom(기본값 핀 연결·`Begin Defaults`·입구 평가)과 생성 단계 속성 변수의 Binding·Custom을 닫는다. 남은 것: FailIfPreviouslyNotSet 진단(`UsedBeforeSet`·시스템 의존), 갱신 단계 속성 변수의 모드(`BuildMissingDefaults` — PUO17), 깊이 2 이상 함수 자기 테이블의 별칭 없는 이름 모드(모듈 테이블과 함께 쓰는 규칙 — 지금 `UnsupportedFeature`), 나머지 메타데이터 |
+| PUO11 | 그래프 `Hash Integer`·`Hash Float` 핀과 낮추기의 어긋남: 연산 테이블 핀은 float(`numericsCanBeFloats`)을 받는데 낮추기(6.12.5절 해시)는 int만 받아 `IncompatibleOperandTypes`다. 테이블을 int로 좁힐지, `Hash Float` 첫 입력 float을 UE float 판 `hash_float(float, int)`(`f2i(a × 2²⁴)` — 코드 노드는 받는다, 6.12.9절 PU4d4b2)으로 받을지 | 스크립트 편집기 Op 노드 핀 표시(17장, PU17) 전 | 그 전엔 float 연결이 낮추기 오류 |
+| PUO12 | **닫힘(PUD80)** — 코드 읽기는 떨어진 값을 기록하지 않는다(뒤 MapGet은 제 연결 기본값, 코드 값의 차례 의존은 UE와 같은 한계 — 6.12.9절 주의). 원래 문제: 코드 노드 맵 읽기와 핀에 연결된 MapGet 기본값: 모은 테이블은 저장 기본값 byte·static 기본값만 담는다(연결 값은 그 번역 안 노드 값이다). 그래서 다른 사슬 MapGet이 연결 기본값으로 읽는 이름을 코드가 먼저 읽으면 타입 0이 떨어진 값으로 기록되고 뒤 MapGet도 그 값을 받는다(MapGet이 먼저면 연결 값). UE는 사슬마다 맵 값이 따로라 다른 사슬 코드는 그 기본값을 보지 않는다. 떨어진 값 기록을 사슬별로 나눌지, 코드 읽기는 기록하지 않을지 | PU4e(합성) 전 | 그 전엔 연결 기본값 이름의 코드 읽기가 낮추는 차례에 좌우된다(6.12.9절 PU4d4c1) |
 | PUO13 | **닫힘(24.30절)** — UE는 연결된 식을 생성에서 계산하지 않는다(`HandleReadUnknownMissingDefault`: 외부 상수 MapGet 읽기·지역 MapGet 기본값 핀 따라감·핀 자신의 저장 값). Rocks가 같은 순회를 따르고 `AttributeDefaultNotConstant`는 없앴다. 원래 문제: 갱신만 읽는 속성의 기본값 입력이 식(연결)이면 UE는 그 식을 입자 생성 스크립트 안에서 컴파일한다고 보았다(6.12.13절 PU4f1b) | 그 식을 쓰는 UE 기본 모듈을 만나면 — 갱신 문서의 그 핀 식을 입자 생성 번역에서 낮추는 방법(호출 틀 경로 포함)을 정함 | Warning으로 드러냄 |
-| PUO14 | `Plume.Call`의 대상 스크립트가 패키지 의존으로 기록되지 않는다(참조자 찾기·삭제 경고에 안 보임 — 머티리얼은 `SyncMaterialReferences`가 기록) | PU16 스크립트 편집기 — 저장 때 호출 대상을 참조 필드로 동기화 | 엔진 원본은 엔진 자산 시험이 대상을 표와 대조(6.12.14절) |
-| PUO15 | 데이터 포트에 기대는 모듈 분기와 enum 자산: Initialize Particle의 Mesh Renderer Info 분기(UE `UNiagaraDataInterfaceMeshRendererInfo`), Shape Location의 Lathe Profile(Curve 포트), 사용자 enum 자산 타입(엔진 라이브러리 enum은 코드 등록 — PUD98) | PU8(포트 틀)·PU16(편집기) | PU4f2는 그 분기 없이 만들고, 포트가 들어오면 같은 버전에 분기를 더한다(입력 이름·기본값은 UE와 같게 미리 둔다). 그 전에 그 분기를 고르면 컴파일 `UnsupportedFeature`(조용히 다른 분기로 가지 않는다) |
-| PUO17 | 미룬 속성(PU4f1b)의 기본값 모드: 갱신 단계 binding 안쪽 읽기가 쓰지 않은 속성을 만나 미뤄지면 합성은 생성 기본값(속성 기본값 표 — `sourced`)을 쓴다. UE `BuildMissingDefaults`가 미룬 속성에 변수 기본값 모드(Binding·Custom)를 적용하는 방식과 맞출지 | 속성 이름 변수의 Value가 아닌 모드를 쓰는 엔진 모듈이 들어올 때(6.12.16절 규칙 5) | 24.40절 리뷰 6. Add Velocity는 생성 전용이라 이 경우가 없다. 생성 단계 속성의 Binding·Custom은 PUD108(6.12.17절)이 닫는다 — 갱신 단계만 남는다(Initialize Particle도 생성 전용) |
+| PUO14 | `Plume.Call`의 대상 스크립트가 패키지 의존으로 기록되지 않는다(참조자 찾기·삭제 경고에 안 보임 — 머티리얼은 `SyncMaterialReferences`가 기록) | PU16 스크립트 편집기 — 저장 때 호출 대상을 참조 필드로 동기화 | 엔진 원본은 엔진 자산 시험이 대상을 테이블과 대조(6.12.14절) |
+| PUO15 | 데이터 포트에 기대는 모듈 분기와 enum 자산: Initialize Particle의 Mesh Renderer Info 분기(UE `UNiagaraDataInterfaceMeshRendererInfo`), Shape Location의 Lathe Profile(Curve 포트), 사용자 enum 자산 타입(엔진 라이브러리 enum은 코드 등록 — PUD98) | PU8(포트 틀)·PU16(편집기) | PU4f2는 그 분기 없이 만들고, 포트가 들어오면 같은 버전에 분기를 더한다(입력 이름·기본값은 UE와 같게 미리 둔다). 그 전에 그 분기를 고르면 컴파일 `UnsupportedFeature`(조용히 다른 분기로 가지 않는다). Initialize Particle Mesh Random 분기의 `CalculateRandomRangeInteger` seed 번호 차례는 PU8 golden으로 확인(24.47절) |
+| PUO17 | 미룬 속성(PU4f1b)의 기본값 모드: 갱신 단계 binding 안쪽 읽기가 쓰지 않은 속성을 만나 미뤄지면 합성은 생성 기본값(속성 기본값 테이블 — `sourced`)을 쓴다. UE `BuildMissingDefaults`가 미룬 속성에 변수 기본값 모드(Binding·Custom)를 적용하는 방식과 맞출지 | 속성 이름 변수의 Value가 아닌 모드를 쓰는 엔진 모듈이 들어올 때(6.12.16절 규칙 5) | 24.40절 리뷰 6. Add Velocity는 생성 전용이라 이 경우가 없다. 생성 단계 속성의 Binding·Custom은 PUD108(6.12.17절)이 닫는다 — 갱신 단계만 남는다(Initialize Particle도 생성 전용) |
 | PUO16 | 엔진 모듈 사용 mask를 UE 그대로 옮기기: Gravity Force는 UE 184(생성·보간 생성·갱신·시뮬레이션 단계 — 이벤트 없음)인데 Rocks는 PU4f1c부터 기본 mask(이벤트 포함). PUD106(UE `RequiredDependencies` 그대로)을 사용 mask까지 넓힐지 | 이벤트 단계(PU8 이후)·스택 편집기(PU16) 전 | 6.12.16절 PU4f2c3 리뷰(24.39절 참고 8). 지금은 이벤트 단계가 없어 값 차이가 드러나지 않는다 |
+| PUO18 | 생성 판정(`spawn_`)에 보간 생성 `ParticleSpawnInterpolated`가 없다(UE `IsSpawnScript`는 넣는다). 지금 그 역할은 `UnsupportedRole`이라 차이가 없다 | 보간 생성 단계를 열 때(PU5) | 판정에 넣는다. 넣지 않으면 PUD108 Binding(Initialize Particle Ribbon 거리)이 `UnsupportedFeature`(24.47절) |
 
 ## 23.3 미확인 목록
 
-로컬 UE 5.8 클론으로 확인하지 못한 것. 착수 단계에서 확인하고 이 표를 지운다.
+로컬 UE 5.8 클론으로 확인하지 못한 것. 착수 단계에서 확인하고 이 테이블을 지운다.
 
 | 항목 | 이유 | 확인 방법 | 단계 |
 |---|---|---|---|

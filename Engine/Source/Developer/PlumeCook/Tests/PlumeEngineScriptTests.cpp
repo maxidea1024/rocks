@@ -8,10 +8,10 @@
 #include <TestSupport/Test.h>
 
 // PU4f1c 엔진 원본·golden 틀 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/
-// 06.12.14-Pu4fTests.ko.md PU4f1c): 고정 id 표의 모든 원본이 가져와지고 노출 버전이 표의 버전
-// id이며, SourceArt/Plume 아래 원본 목록이 표와 같고, 엔진 원본 전체에서 그래프·노드 id가 서로
-// 다르고 모든 호출 노드의 대상이 표에 있다. golden 틀은 모르는 id를 ScriptNotFound로 알리고 원본을
-// 읽지 못하면 실패한다(건너뛰지 않는다).
+// 06.12.14-Pu4fTests.ko.md PU4f1c): 고정 id 테이블의 모든 원본이 가져와지고 노출 버전이 테이블의
+// 버전 id이며, SourceArt/Plume 아래 원본 목록이 테이블과 같고, 엔진 원본 전체에서 그래프·노드 id가
+// 서로 다르고 모든 호출 노드의 대상이 테이블에 있다. golden 틀은 모르는 id를 ScriptNotFound로
+// 알리고 원본을 읽지 못하면 실패한다(건너뛰지 않는다).
 namespace rocks::plume_cook_test {
 
 namespace {
@@ -25,8 +25,13 @@ constexpr AssetId EngineScriptUnknownId{Guid{0x504c434f4f4b554eull, 1}};
 // 1 + Make Quaternion From 3 Basis Vectors 1 + Transform Stack Rotation 37 + Normalize Distance
 // Range 2 + Distance Based Falloff 1 + Calculate Random Point In Cone Sphere Intersection 10 + Add
 // Velocity 11 — Transform Vector·Calculate Random Unit Vector·Distance Based Falloff·Direction And
-// Length Safe·Saturate Float 넷·Calculate Random Range Float·원뿔·Transform Stack Rotation 각 1).
-constexpr usize EngineScriptCallNodes = 74;
+// Length Safe·Saturate Float 넷·Calculate Random Range Float·원뿔·Transform Stack Rotation 각 1 +
+// Initialize Particle 23 — 스크립트 호출 21, 포트 호출 GetNumMeshes 2).
+constexpr usize EngineScriptCallNodes = 97;
+// 그중 데이터 포트 함수 호출(스크립트 없이 함수 이름·포트 타입 — 06.12.17절 PU4f2d3)이다.
+constexpr usize EngineScriptPortCallNodes = 2;
+constexpr StringView EngineScriptPortFunction = "GetNumMeshes";
+constexpr StringView EngineScriptPortType = "MeshRendererInfo";
 
 // ids에 id가 이미 있는가(없으면 더한다).
 bool EngineScriptSeen(Array<Guid>& ids, Guid id) noexcept {
@@ -40,7 +45,7 @@ bool EngineScriptSeen(Array<Guid>& ids, Guid id) noexcept {
     return false;
 }
 
-// script·version이 고정 id 표의 한 줄인가.
+// script·version이 고정 id 테이블의 한 줄인가.
 bool EngineScriptListed(AssetId script, Guid version) noexcept {
     for (const PlumeEngineScriptEntry& entry : PlumeEngineScripts) {
         if (entry.id == script && entry.versionId == version) {
@@ -64,8 +69,8 @@ bool EngineScriptPathListed(const Array<String>& paths, StringView path) noexcep
 
 } // namespace
 
-// SourceArt/Plume 아래(하위 폴더 포함) 모든 .rplumescript가 표의 원본이고 표의 모든 원본이 그
-// 목록에 있다 — 표에 빠뜨린 원본이 아래 원본 검사를 피하지 못한다.
+// SourceArt/Plume 아래(하위 폴더 포함) 모든 .rplumescript가 테이블의 원본이고 테이블의 모든 원본이
+// 그 목록에 있다 — 테이블에 빠뜨린 원본이 아래 원본 검사를 피하지 못한다.
 TEST(PlumeCook_EngineScriptSourceList) {
     plume_compiler_test::ScriptEnv env;
     Array<String> sources(env.allocator);
@@ -90,8 +95,8 @@ TEST(PlumeCook_EngineScriptSourceList) {
                                 env.allocator, missing));
 }
 
-// 표의 모든 원본이 가져와지고(노출 버전 = 표의 버전 id — Import가 본다) 엔진 원본 전체에서
-// 그래프·노드 id가 서로 다르며 호출 노드(Plume.Call)의 script·scriptVersion이 표에 있다.
+// 테이블의 모든 원본이 가져와지고(노출 버전 = 테이블의 버전 id — Import가 본다) 엔진 원본 전체에서
+// 그래프·노드 id가 서로 다르며 호출 노드(Plume.Call)의 script·scriptVersion이 테이블에 있다.
 TEST(PlumeCook_EngineScriptSources) {
     ModuleBench bench;
     REQUIRE(bench.ready);
@@ -104,6 +109,7 @@ TEST(PlumeCook_EngineScriptSources) {
     REQUIRE(static_cast<bool>(lease));
     const Name call = bench.env.Intern(PlumeNodeTypeName(PlumeNodeKind::Call));
     usize calls = 0;
+    usize portCalls = 0;
     for (usize index = 0; index < bench.Count(); ++index) {
         for (const nodegraph::Graph& graph : bench.Graph(index).graphs) {
             CHECK(!EngineScriptSeen(graphs, graph.id));
@@ -117,8 +123,19 @@ TEST(PlumeCook_EngineScriptSources) {
                 REQUIRE(static_cast<bool>(LoadStructRecord(
                     bench.env.allocator, bench.env.objects, bench.env.objects.OwnerAccess(),
                     node.properties.bytes.View(), lease.Value(), &properties)));
-                CHECK(EngineScriptListed(properties.script, properties.scriptVersion));
                 ++calls;
+                // 포트 호출은 대상 스크립트가 없고 Initialize Particle의 메시 수 함수뿐이다.
+                if (!properties.portType.IsNone()) {
+                    CHECK(properties.script == AssetId{});
+                    CHECK(properties.scriptVersion == Guid{});
+                    CHECK(properties.function == bench.env.Intern(EngineScriptPortFunction));
+                    CHECK(properties.portType == bench.env.Intern(EngineScriptPortType));
+                    ++portCalls;
+                    continue;
+                }
+
+                CHECK(properties.function.IsNone());
+                CHECK(EngineScriptListed(properties.script, properties.scriptVersion));
             }
         }
     }
@@ -130,12 +147,13 @@ TEST(PlumeCook_EngineScriptSources) {
     // 각 하나와 Gravity Force의 Transform Vector 호출 하나(PU4f2b1), Make Quaternion From 3 Basis
     // Vectors의 Matrix To Quaternion 호출 하나와 Transform Stack Rotation의 서른일곱 개(모드별
     // Transform Vector 넷, Axis Angle 여덟, 벡터 넷 × 사원수 모드 셋의 Multiply Vector With
-    // Quaternion 열둘, Yaw / Pitch / Roll 일곱, Quaternion 여섯 — PU4f2b2)다. 부르는 스크립트가
-    // 들어오면 이 수가 는다.
+    // Quaternion 열둘, Yaw / Pitch / Roll 일곱, Quaternion 여섯 — PU4f2b2), Initialize Particle의
+    // 스물셋(포트 호출 둘 — PU4f2d3)이다. 부르는 스크립트가 들어오면 이 수가 는다.
     CHECK(calls == EngineScriptCallNodes);
+    CHECK(portCalls == EngineScriptPortCallNodes);
 }
 
-// 원본을 읽지 못하거나 표의 버전 id가 원본과 다르면 가져오기 틀이 실패한다(건너뛰지 않는다).
+// 원본을 읽지 못하거나 테이블의 버전 id가 원본과 다르면 가져오기 틀이 실패한다(건너뛰지 않는다).
 TEST(PlumeCook_ModuleBenchRejectsMissingSource) {
     ModuleBench bench;
     REQUIRE(bench.ready);

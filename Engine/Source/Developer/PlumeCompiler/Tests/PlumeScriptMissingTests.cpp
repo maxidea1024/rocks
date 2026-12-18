@@ -39,6 +39,8 @@ constexpr StringView MissingMass = "Particles.Mass";
 constexpr StringView MissingMassDefaultPin = "Particles.Mass Default";
 constexpr StringView MissingCounter = "Particles.Counter";
 constexpr StringView MissingDeltaTimeName = "Engine.DeltaTime";
+constexpr StringView MissingLinked = "Particles.Linked";
+constexpr StringView MissingLinkedDefaultPin = "Particles.Linked Default";
 constexpr StringView MissingPositionSuffix = ".SimulationPosition";
 
 // map → get{name} → set{target} → output 그래프다(stored면 get 기본값 핀 저장 값).
@@ -174,7 +176,7 @@ void MissingCounterChain(ScriptDoc& doc, Guid map, Guid output) noexcept {
 
 // 합성 시험 이미터다: 이미터 단계·입자 생성은 통과(spawnMass면 입자 생성이 Mass를 씀,
 // spawnRead면 입자 생성이 Mass를 기본값 4로 읽어 Particles.Seen에 씀), 입자 갱신은 Mass(저장
-// 기본값 1)·SpriteSize(기본값 없음)·Custom(기본값 없음, 표에도 없음)·Position(근원 값)을 읽어
+// 기본값 1)·SpriteSize(기본값 없음)·Custom(기본값 없음, 테이블에도 없음)·Position(근원 값)을 읽어
 // Age·Probe·Copy·Where에 쓴다. 갱신 get 노드 id다.
 // 입자 생성이 지역 이름 Local.Value를 어떻게 다루는가(binding 풀기 시험).
 enum class MissingLocal : uint8 {
@@ -251,7 +253,7 @@ void MissingRunEmitter(const PlumeCompiledEmitter& slot, ScriptRun& particleSpaw
 
 TEST(PlumeCompiler_ScriptDefersMissingAttribute) {
     // 미루지 않으면 지금 규칙(AttributeNotWritten), 미루면 attributesMissing에 이름·타입·저장
-    // 기본값 byte를 남기고 읽기는 그 기본값이다. 핀 기본값이 없으면 빈 byte이고 읽기는 표
+    // 기본값 byte를 남기고 읽기는 그 기본값이다. 핀 기본값이 없으면 빈 byte이고 읽기는 테이블
     // 기본값(SpriteSize (50,50))이다. 생성 단계는 미루기 요청을 쓰지 않는다.
     ScriptEnv env;
     const Array<uint8> mass = FloatBytes({MissingMassDefault});
@@ -324,9 +326,9 @@ TEST(PlumeCompiler_ScriptMissingDefaultRules) {
     // UE HandleReadUnknownMissingDefault 순회: 지역 맵 읽기 연결은 그 이름을 binding으로 두고 그
     // 기본값 핀을 따라간다(안쪽 핀부터 저장 값), 외부 상수 연결은 binding에서 멈추고(byte 없음 —
     // 읽기 값은 그 외부 값), 연산 노드 연결은 핀 자신의 저장 값(없으면 빈 byte)이다. 메시지는
-    // 없다. 같은 이름 두 읽기는 처음 낮춘 읽기, 타입이 다른 두 읽기는 TypeMismatch다. 표에 근원이
-    // 있는 속성(Position)은 UE Binding 모드처럼 핀을 보지 않는다(저장 값이 있어도 bindings·byte
-    // 없음 — 커밋이 근원 값).
+    // 없다. 같은 이름 두 읽기는 처음 낮춘 읽기, 타입이 다른 두 읽기는 TypeMismatch다. 테이블에
+    // 근원이 있는 속성(Position)은 UE Binding 모드처럼 핀을 보지 않는다(저장 값이 있어도
+    // bindings·byte 없음 — 커밋이 근원 값).
     ScriptEnv env;
     {
         ScriptDoc doc(env);
@@ -491,7 +493,7 @@ TEST(PlumeCompiler_ScriptMissingDefaultRules) {
 }
 
 TEST(PlumeCompiler_ScriptMissingReadPaths) {
-    // Input 노드 Attribute 용도(노드 저장 기본값)와 코드 노드 맵 읽기(모은 표의 저장 기본값)도
+    // Input 노드 Attribute 용도(노드 저장 기본값)와 코드 노드 맵 읽기(모은 테이블의 저장 기본값)도
     // attributesMissing에 남는다. 수식 읽기(Particles.Previous.X)는 미루기 참이어도
     // AttributeNotWritten이다. 갱신이 먼저 읽고 나중에 쓰는 속성은 속성이 있든 없든 그 읽기
     // 기본값을 남기고 읽기는 데이터셋 입력이다(나중에 쓰므로 속성이다).
@@ -705,10 +707,10 @@ TEST(PlumeCompiler_ScriptSpawnCommitsMissingDefaults) {
 }
 
 TEST(PlumeCompiler_SystemGathersUpdateOnlyAttributes) {
-    // 합성 golden: 갱신만 읽는 Mass(저장 기본값 1)·SpriteSize(표 (50,50))·Custom(0)·Position(근원
-    // 값 — 시뮬레이션 위치)이 속성이 되고 입자 생성이 그 값을 쓰며 갱신이 데이터셋에서 읽는다(갱신
-    // 쓰기 Age·Probe·Copy·Where도 같은 바퀴에 모인다). 입자 생성이 Mass를 쓰면 생성 값, 입자
-    // 생성이 Mass를 읽으면(기본값 4) 떨어진 값 기록이 먼저다.
+    // 합성 golden: 갱신만 읽는 Mass(저장 기본값 1)·SpriteSize(테이블
+    // (50,50))·Custom(0)·Position(근원 값 — 시뮬레이션 위치)이 속성이 되고 입자 생성이 그 값을 쓰며
+    // 갱신이 데이터셋에서 읽는다(갱신 쓰기 Age·Probe·Copy·Where도 같은 바퀴에 모인다). 입자 생성이
+    // Mass를 쓰면 생성 값, 입자 생성이 Mass를 읽으면(기본값 4) 떨어진 값 기록이 먼저다.
     const auto run = [](MissingSpawn spawn, float expectedMass) noexcept {
         ScriptEnv env;
         SystemEmitterDoc emitter(env);
@@ -806,7 +808,7 @@ TEST(PlumeCompiler_SystemMissingDefaultsSurviveTrim) {
 TEST(PlumeCompiler_SystemMissingExternalBinding) {
     // 갱신만 읽는 Mass의 기본값 입력이 Engine.DeltaTime 연결(Custom 모드)이면 입자 생성이 그 외부
     // 값을 쓴다(경고 없음 — UE와 같다). 속성 이름 연결은 Custom 항목만 받고 단계 그래프에는 변수
-    // 표가 없으므로(DefaultPinLinkNotCustom) 갱신 모듈 안에서 읽는다.
+    // 테이블이 없으므로(DefaultPinLinkNotCustom) 갱신 모듈 안에서 읽는다.
     ScriptEnv env;
     ScriptDoc module(env);
     {
@@ -845,6 +847,54 @@ TEST(PlumeCompiler_SystemMissingExternalBinding) {
     MissingRunEmitter(slot, particleSpawn, particleUpdate);
     for (usize row = 0; row < MissingRows; ++row) {
         CHECK(particleSpawn.OutFloat(MissingMass, 0, row) == MissingDeltaTime);
+    }
+}
+
+TEST(PlumeCompiler_SystemSpawnLinkedCustomAttribute) {
+    // 입자 생성 모듈이 읽기만 하는 속성(Particles.Linked — 아무도 쓰지 않음)의 Custom 연결
+    // (Engine.DeltaTime)은 생성 값이라 쓴 속성이다(PUD108): 합성 layout에 들고 데이터셋 값이 연결
+    // 값이다(06.12.17 PU4f2d3 — UE 생성 스크립트가 정해진 값을 맵에 쓴다).
+    ScriptEnv env;
+    ScriptDoc module(env);
+    {
+        const ModuleShell shell = MakeModuleShell(module);
+        const Guid get = module.MapGet({{MissingLinked, "float"}});
+        const Guid engine = module.MapGet({{MissingDeltaTimeName, "float"}});
+        const Guid set = module.MapSet({{"Particles.Age", "float"}});
+        module.Connect(shell.map, "Output", get, "Source");
+        module.Connect(MissingBeginDefaults(module), "Output", engine, "Source");
+        module.Connect(shell.map, "Output", set, "Source");
+        module.Connect(engine, MissingDeltaTimeName, get, MissingLinkedDefaultPin);
+        module.Connect(get, MissingLinked, set, "Particles.Age");
+        module.Connect(set, "Dest", shell.output, "Source");
+    }
+
+    const PlumeCompileVariable custom[] = {MissingCustom(env, MissingLinked)};
+    ScriptLibrary scripts;
+    scripts.Add(CallScriptId(1), module, custom);
+    SystemEmitterDoc emitter(env);
+    emitter.Pass(emitter.emitterSpawn);
+    emitter.Pass(emitter.emitterUpdate);
+    emitter.Pass(emitter.particleUpdate);
+    const Guid call = ModuleCall(emitter.doc, "Linked", CallScriptId(1));
+    emitter.doc.Connect(emitter.map, "Output", call, "Source");
+    emitter.doc.Connect(call, "Dest", emitter.particleSpawn, "Source");
+    SystemDoc system(env);
+    system.scripts = &scripts;
+    PlumeSystemCompileEmitter emitters[] = {emitter.Entry(0, SystemEmitterA)};
+    const PlumeCompiledSystem compiled = system.Compile(env, emitters);
+    REQUIRE(compiled.succeeded);
+    CHECK(compiled.messages.IsEmpty());
+    const PlumeCompiledEmitter& slot = compiled.emitters[0];
+    REQUIRE(static_cast<bool>(slot.particleSpawn.particleLayout.FindVariable(MissingLinked)));
+    CHECK(static_cast<bool>(slot.particleUpdate.particleLayout.FindVariable(MissingLinked)));
+    REQUIRE(!MissingUniform(slot.particleSpawn, MissingDeltaTimeName).IsEmpty());
+    ScriptRun particleSpawn(slot.particleSpawn, MissingRows);
+    ScriptRun particleUpdate(slot.particleUpdate, MissingRows);
+    MissingRunEmitter(slot, particleSpawn, particleUpdate);
+    for (usize row = 0; row < MissingRows; ++row) {
+        CHECK(particleSpawn.OutFloat(MissingLinked, 0, row) == MissingDeltaTime);
+        CHECK(particleSpawn.OutFloat("Particles.Age", 0, row) == MissingDeltaTime);
     }
 }
 
