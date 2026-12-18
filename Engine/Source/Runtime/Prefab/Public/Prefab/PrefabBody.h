@@ -195,8 +195,9 @@ struct PrefabNormalizedRevision {
 // 같게 — 저장은 빈 값). duplicate.table은 묶음 복제의 Soft 다시 쓰기 표(from 오름차순 —
 // PackageAssetRemap 계약, Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G8)다. 비면 본문
 // Soft 값 중 self만 PrefabSelfReference로 바꾼다. 있으면 그 표를 따르되 from == self 행은
-// PrefabSelfReference로 바꾼다(self가 표에 없으면 그 행을 더한다). duplicate.textCopy는 인코딩에
-// 그대로 넘긴다(16.34.2절 D10 — 에셋 문구 id를 사본 id에서 파생).
+// PrefabSelfReference로 바꾼다(self가 표에 없으면 그 행을 더한다). duplicate.textCopy와
+// duplicate.textIds는 인코딩에 그대로 넘긴다(16.34.2절 D10 — 에셋 문구 id를 사본 id에서 파생,
+// 제자리 재발급은 textCopy가 self이고 textIds가 고른 옛 id — Localization 07.03 LZ5c3e2b1b2).
 ROCKS_PREFAB_API Result<PrefabNormalizedRevision> ComputePrefabNormalizedRevision(
     Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
     const ObjectAccessContext& access, Span<const ObjectHandle> roots, const PrefabNodeGuids& guids,

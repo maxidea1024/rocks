@@ -172,7 +172,7 @@ bool StateTreeExecutionCore::SelectWalk(const SelectArgs& args, const WalkArgs& 
     }
 
     if (isTarget || state.checkPrerequisitesWhenActivatingChildDirectly) {
-        if (!TestConditions(state.enterConditionsBegin, state.enterConditionsNum)) {
+        if (!TestConditions(next, state.enterConditionsBegin, state.enterConditionsNum)) {
             StateTreeRestoreSelection(out, mark);
             return false;
         }
@@ -283,7 +283,7 @@ bool StateTreeExecutionCore::SelectFollowTransitions(StateTreeStateHandle state,
             continue;
         }
 
-        if (!TestConditions(transition.conditionsBegin, transition.conditionsNum)) {
+        if (!TestConditions(state, transition.conditionsBegin, transition.conditionsNum)) {
             continue;
         }
 

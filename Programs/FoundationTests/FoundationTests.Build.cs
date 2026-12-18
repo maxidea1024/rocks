@@ -313,8 +313,10 @@ public abstract class TestsModule : ModuleRules
         // copied entries field by field (SameValue needs the core value generated header) (Docs/Design/Ignis section 14.6.8 IG1b2).
         ["StaticLightingWorld"] = ["AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "ObjectSerialization"],
         // The lighting data cook tests build lighting data and texture packages with the asset test support and read the cooked
-        // package dependencies (Docs/Design/Ignis section 14.6.9 IG1c2a).
-        ["StaticLightingCook"] = ["AssetTestFixtures"],
+        // package dependencies (Docs/Design/Ignis section 14.6.9 IG1c2a). The cook flow tests (IG1c2b) save a Cornell box level with
+        // its lighting data, cook it with CookProject and the level cook processor, and load the cooked output through the AssetManager
+        // test rig into a World with the level loader and the lighting registry.
+        ["StaticLightingCook"] = ["AssetTestFixtures", "ContentHashing", "LevelAssets", "LevelAssetsEditor", "StaticLightingWorld", "World"],
         // The terrain editor drag merge tests (Docs/Design/Terrain section 5.7, TN2d4c2) turn the project setting
         // TerrainSettings::updateEditLayersDuringInteractiveChanges on through a config fixture (ConfigTestSupportSource). The world
         // service tests (TN2d4c3) open levels in the EditorBackend level session scene (EditorLevelSessionTestSupport.h — asset and
@@ -461,6 +463,7 @@ public abstract class TestsModule : ModuleRules
         ["UiWorld"] = ["AssetRuntime"],
         ["WorldIntegration"] = ["AssetRuntime"],
         ["StaticLightingWorld"] = ["AssetRuntime"],
+        ["StaticLightingCook"] = ["AssetRuntime"],
         // LevelGraphTestAccess.h: the level body tests build level graphs the World edit path rejects (Docs/Design/LevelScript section 11.8).
         ["LevelAssets"] = ["World"],
         // VirtualMemoryTestAccess.h: the access overlap checker tests drive the virtual memory backend.

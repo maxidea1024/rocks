@@ -34,6 +34,20 @@ uint32 StateTreeActiveStates::IndexOfReverse(uint32 id) const noexcept {
     return num_;
 }
 
+uint32 StateTreeActiveStates::IdOfReverse(StateTreeStateHandle state) const noexcept {
+    if (!state.IsValid()) {
+        return 0;
+    }
+
+    for (uint32 index = num_; index != 0; --index) {
+        if (states_[index - 1].state == state) {
+            return states_[index - 1].id;
+        }
+    }
+
+    return 0;
+}
+
 bool StateTreeActiveStates::Push(StateTreeActiveState state) noexcept {
     if (num_ == StateTreeMaxActiveStates) {
         return false;

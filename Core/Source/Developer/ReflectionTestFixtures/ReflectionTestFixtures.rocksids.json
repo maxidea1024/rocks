@@ -6607,6 +6607,20 @@
     },
     {
       "kind": "function",
+      "name": "rocks::reflection_fixture::ScriptOverrideBase::Aim",
+      "id": "85bd83c5ef2c42e9b763958be15b14fb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ScriptOverrideBase::Apply",
+      "id": "7381dbf2d15c489ca2d0a8f0d2431509",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::reflection_fixture::ScriptOverrideBase::Check",
       "id": "19f2080d59684135a67b9d1c5a6ed08d",
       "aliases": [],
@@ -6614,8 +6628,43 @@
     },
     {
       "kind": "function",
+      "name": "rocks::reflection_fixture::ScriptOverrideBase::Deepen",
+      "id": "34b4a262931e48319d9ce84e2922fb8c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ScriptOverrideBase::Find",
+      "id": "afcfbf3d32934f3a98c12cc2b29aa717",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ScriptOverrideBase::Label",
+      "id": "231743adaeb14bb6a8dd1e06fe7a9647",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::reflection_fixture::ScriptOverrideBase::Measure",
       "id": "567dfbe13c514d2498b6c5ad83a8ae1f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ScriptOverrideBase::Mode",
+      "id": "656eb7c9b16541548fa427ad674c96aa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ScriptOverrideBase::Partner",
+      "id": "e460dccdae7540f9bc493f684a34cf09",
       "aliases": [],
       "retired": false
     },
@@ -6649,6 +6698,13 @@
     },
     {
       "kind": "function",
+      "name": "rocks::reflection_fixture::ScriptOverrideBase::Scale",
+      "id": "a9fc3b255bd6424b9588880f9c0d4b40",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::reflection_fixture::ScriptOverrideBase::Score",
       "id": "e87b0f7c30d0466c92c139b2b3e6ab7e",
       "aliases": [],
@@ -6672,6 +6728,13 @@
       "kind": "function",
       "name": "rocks::reflection_fixture::ScriptOverrideShapes::List",
       "id": "4b4c3132ffe146e4ba240ffd758c1aa1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ScriptOverrideShapes::Spare",
+      "id": "30cb65ef6e4047b5bd0f7258265d45cc",
       "aliases": [],
       "retired": false
     },

@@ -29,7 +29,8 @@ StateTreeExecutionCore::StateTreeExecutionCore(StateTreeExecutionContext& contex
       state_(context.data_.state_) {
 }
 
-StateTreeRunStatus StateTreeExecutionCore::Start() noexcept {
+StateTreeRunStatus
+StateTreeExecutionCore::Start(const StateTreeStartParameters& parameters) noexcept {
     // 4.5절 2: 노드 콜백 안에서 부른 Start(UE ensure).
     if (state_.phase != StateTreeUpdatePhase::Unset) {
         Log::Error(LogStateTree, "State Tree ({Asset}) can't be started while it is updating",
@@ -41,10 +42,17 @@ StateTreeRunStatus StateTreeExecutionCore::Start() noexcept {
         Stop(StateTreeRunStatus::Stopped);
     }
 
-    // 4.5절 4: 실행 상태를 초기값으로 되돌리고 frame을 만든다(SRD26 — 그 자리 Failed는 이
-    // 단계뿐이다).
+    // 4.5절 4a: 실행 상태를 초기값으로 되돌린다(요청 대기열 포함). 시작 대상 찾기가 실패해도
+    // 실행 상태는 시작 전이다(UE InstanceData.Reset 1493 뒤 GetSelectStartStateInfo 1520).
     data_.ResetExecution();
-    if (auto made = data_.CreateFrame(); !made) {
+    StateTreeStateHandle startTarget;
+    StateTreeStateHandle frameRoot;
+    if (!FindStartState(parameters, startTarget, frameRoot)) {
+        return StateTreeRunStatus::Failed;
+    }
+
+    // 4.5절 4b: frame을 만든다(SRD26 — 그 자리 Failed는 이 단계뿐이다).
+    if (auto made = data_.CreateFrame(frameRoot); !made) {
         Log::Error(LogStateTree, "State Tree ({Asset}) can't be started: {Code}",
                    templ_.AssetName(), ErrorCodeName(made.Error()));
         data_.ResetExecution();
@@ -66,11 +74,12 @@ StateTreeRunStatus StateTreeExecutionCore::Start() noexcept {
         SelectArgs args;
         args.active = state_.frame.activeStates.View();
         args.activeRoot = state_.frame.rootState;
-        args.target = StateTreeStateHandle::Root();
+        args.target = startTarget;
         StateTreeSelectionResult selection;
         if (SelectState(args, selection)) {
+            // UE 1599: 들어가기 전환의 대상은 frame 뿌리다(시작 태그로 고른 상태가 아니다).
             StateTreeTransitionResult enterTransition;
-            enterTransition.targetState = StateTreeStateHandle::Root();
+            enterTransition.targetState = frameRoot;
             enterTransition.currentRunStatus = StateTreeRunStatus::Unset;
             state_.lastTickStatus = EnterState(selection, enterTransition);
             if (state_.lastTickStatus != StateTreeRunStatus::Running) {
@@ -147,7 +156,38 @@ StateTreeRunStatus StateTreeExecutionCore::Stop(StateTreeRunStatus completion) n
 }
 
 StateTreeRunStatus StateTreeExecutionCore::Tick(float deltaTime) noexcept {
-    // 4.7절 1: prelude.
+    const StateTreeRunStatus prelude = TickPrelude();
+    if (prelude != StateTreeRunStatus::Running) {
+        return prelude;
+    }
+
+    TickUpdateTasksInternal(deltaTime);
+    TickTriggerTransitionsInternal();
+    return TickPostlude();
+}
+
+StateTreeRunStatus StateTreeExecutionCore::TickUpdateTasks(float deltaTime) noexcept {
+    const StateTreeRunStatus prelude = TickPrelude();
+    if (prelude != StateTreeRunStatus::Running) {
+        return prelude;
+    }
+
+    TickUpdateTasksInternal(deltaTime);
+    return TickPostlude();
+}
+
+StateTreeRunStatus StateTreeExecutionCore::TickTriggerTransitions() noexcept {
+    const StateTreeRunStatus prelude = TickPrelude();
+    if (prelude != StateTreeRunStatus::Running) {
+        return prelude;
+    }
+
+    TickTriggerTransitionsInternal();
+    return TickPostlude();
+}
+
+StateTreeRunStatus StateTreeExecutionCore::TickPrelude() noexcept {
+    // 4.7절 1(UE TickPrelude).
     if (state_.treeRunStatus != StateTreeRunStatus::Running) {
         return state_.treeRunStatus;
     }
@@ -159,47 +199,11 @@ StateTreeRunStatus StateTreeExecutionCore::Tick(float deltaTime) noexcept {
     }
 
     state_.phase = StateTreeUpdatePhase::TickStateTree;
+    return StateTreeRunStatus::Running;
+}
 
-    // 4.7절 2: task 갱신(UE TickUpdateTasksInternal).
-    if (state_.requestedStop == StateTreeRunStatus::Unset) {
-        const float clampedDelta = deltaTime > 0.0f ? deltaTime : 0.0f;
-        const StateTreeRunStatus previous = state_.lastTickStatus;
-        state_.lastTickStatus = TickTasks(clampedDelta);
-        if (state_.lastTickStatus != StateTreeRunStatus::Running &&
-            state_.requestedStop == StateTreeRunStatus::Unset &&
-            previous == StateTreeRunStatus::Running) {
-            StateCompleted();
-        }
-    }
-
-    // 4.7절 3: 전환(UE TickTriggerTransitionsInternal — 실패한 들어가기가 같은 Tick에 새 상태를
-    // 찾게 반복한다).
-    if (state_.requestedStop == StateTreeRunStatus::Unset) {
-        for (uint32 iteration = 0; iteration < StateTreeMaxTransitionIterations; ++iteration) {
-            if (TriggerTransitions()) {
-                const bool completion = request_.transition.targetState.IsCompletionState();
-                ExitState(completion ? nullptr : &request_.selection, request_.transition);
-                if (completion) {
-                    // 나가기가 전역을 멈추고 frame을 없앴다.
-                    state_.treeRunStatus =
-                        StateTreeCompletionStatusOf(request_.transition.targetState);
-                    break;
-                }
-
-                state_.lastTickStatus = EnterState(request_.selection, request_.transition);
-                request_ = StateTreeTransitionRequest{};
-                if (state_.lastTickStatus != StateTreeRunStatus::Running) {
-                    StateCompleted();
-                }
-            }
-
-            if (state_.lastTickStatus == StateTreeRunStatus::Running) {
-                break;
-            }
-        }
-    }
-
-    // 4.7절 4: postlude.
+StateTreeRunStatus StateTreeExecutionCore::TickPostlude() noexcept {
+    // 4.7절 4(UE TickPostlude).
     state_.phase = StateTreeUpdatePhase::Unset;
     if (state_.requestedStop != StateTreeRunStatus::Unset) {
         Log::Trace(LogStateTree, "Processing the deferred Stop");
@@ -207,6 +211,52 @@ StateTreeRunStatus StateTreeExecutionCore::Tick(float deltaTime) noexcept {
     }
 
     return state_.treeRunStatus;
+}
+
+void StateTreeExecutionCore::TickUpdateTasksInternal(float deltaTime) noexcept {
+    // 4.7절 2(UE TickUpdateTasksInternal).
+    if (state_.requestedStop != StateTreeRunStatus::Unset) {
+        return;
+    }
+
+    const float clampedDelta = deltaTime > 0.0f ? deltaTime : 0.0f;
+    const StateTreeRunStatus previous = state_.lastTickStatus;
+    state_.lastTickStatus = TickTasks(clampedDelta);
+    if (state_.lastTickStatus != StateTreeRunStatus::Running &&
+        state_.requestedStop == StateTreeRunStatus::Unset &&
+        previous == StateTreeRunStatus::Running) {
+        StateCompleted();
+    }
+}
+
+void StateTreeExecutionCore::TickTriggerTransitionsInternal() noexcept {
+    // 4.7절 3(UE TickTriggerTransitionsInternal — 실패한 들어가기가 같은 Tick에 새 상태를 찾게
+    // 반복한다).
+    if (state_.requestedStop != StateTreeRunStatus::Unset) {
+        return;
+    }
+
+    for (uint32 iteration = 0; iteration < StateTreeMaxTransitionIterations; ++iteration) {
+        if (TriggerTransitions()) {
+            const bool completion = request_.transition.targetState.IsCompletionState();
+            ExitState(completion ? nullptr : &request_.selection, request_.transition);
+            if (completion) {
+                // 나가기가 전역을 멈추고 frame을 없앴다.
+                state_.treeRunStatus = StateTreeCompletionStatusOf(request_.transition.targetState);
+                break;
+            }
+
+            state_.lastTickStatus = EnterState(request_.selection, request_.transition);
+            request_ = StateTreeRequestedTransition{};
+            if (state_.lastTickStatus != StateTreeRunStatus::Running) {
+                StateCompleted();
+            }
+        }
+
+        if (state_.lastTickStatus == StateTreeRunStatus::Running) {
+            break;
+        }
+    }
 }
 
 void* StateTreeExecutionCore::NodeInstance(const StateTreeRuntimeNode& node,
@@ -249,7 +299,8 @@ void StateTreeExecutionCore::TickEvaluators(float deltaTime) noexcept {
     for (uint32 index = templ_.EvaluatorsBegin(); index < end; ++index) {
         const StateTreeRuntimeEvaluator& evaluator = EvaluatorAt(index);
         Log::Trace(LogStateTree, "  Tick: '{Node}'", evaluator.NodeName());
-        CallNode(evaluator, [&]() noexcept { evaluator.Tick(context_, deltaTime); });
+        CallNode(StateTreeStateHandle::Invalid(), evaluator,
+                 [&]() noexcept { evaluator.Tick(context_, deltaTime); });
     }
 }
 
