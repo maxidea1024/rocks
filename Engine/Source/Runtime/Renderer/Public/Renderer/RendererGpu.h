@@ -1820,11 +1820,10 @@ private:
     LightShaftShaders lightShafts_;
     bool volumetricFogMissingReported_ = false;
     // 볼륨 구름 엔진 PS 둘(44.5b절 VC2 — 옛 쿠킹이면 열리지 않고, 쓰려는 view에서 Error 한 번)과
-    // MSAA·직교 view에서 그리지 않음을 알렸는가(각각 한 번)다.
+    // MSAA view에서 그리지 않음을 알렸는가(한 번)다.
     VolumetricCloudShaders volumetricCloud_;
     bool volumetricCloudMissingReported_ = false;
     bool volumetricCloudMsaaReported_ = false;
-    bool volumetricCloudOrthoReported_ = false;
     // 실시간 sky light capture가 구름을 추적할 문맥이 없음을 알렸는가(44.5f절 VC6d1 — 한 번)다.
     bool skyCloudCaptureReported_ = false;
     // view 출력 대상(41.6a절 RS14a): (렌더러 프레임 번호, 그래프) 쌍마다 이번에 들인 대상과 그

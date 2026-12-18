@@ -173,7 +173,10 @@ enum class VolumetricCloudSceneMode : rocks::uint8 {
     // 장면 CL height fog를 둔 run과 그 안개의 renderInMainPass를 끈 run이다. 숨김 run은 안개 없는
     // run과 byte 같다(반투명 forward 안개 적분을 건너뛴다).
     CloudTranslucentFog,
-    CloudTranslucentFogHidden
+    CloudTranslucentFogHidden,
+    // 장면 CL 직교(44.5f절 VC6e): 층 꼭대기 높이(2 km) 카메라가 30° 아래를 보는 1 km 폭 직교 view다.
+    // 근평면 위쪽 픽셀은 광선 원점이 꼭대기 구 밖(구름 있음), 아래쪽은 안(UE 이른 끝 — 구름 없음)이다.
+    CloudOrtho
 };
 
 // 장면 CS run 수와 1/2 추적 run 프레임 수(오프셋 넷을 한 바퀴 돈다)다.
@@ -217,6 +220,11 @@ inline constexpr double VolumetricCloudCaptureSurfaceDarkening = 0.05;
 // 반사 capture 영향 반경(cm)과 맵 공간 run의 주 카메라(cm — capture(원점)에서 옆으로 30 km)다.
 inline constexpr double VolumetricCloudCaptureInfluenceRadius = 100000.0;
 inline const rocks::Vec3d VolumetricCloudCaptureShadowCamera(3000000.0, 0.0, 0.0);
+
+// 직교 run(44.5f절 VC6e)의 카메라(cm — 층 꼭대기 높이), pitch(도), 보이는 폭(cm)이다.
+inline const rocks::Vec3d VolumetricCloudOrthoCamera(0.0, 0.0, 200000.0);
+inline constexpr double VolumetricCloudOrthoPitch = -30.0;
+inline constexpr double VolumetricCloudOrthoWidth = 100000.0;
 
 // 가림 상자 중심(cm)과 반 크기(cm)다.
 inline const rocks::Vec3d VolumetricCloudSceneBoxCenter(0.0, 0.0, 50000.0);
@@ -312,6 +320,12 @@ bool VolumetricCloudSceneCapturedSky(VolumetricCloudSceneMode mode) noexcept;
 rocks::render::VolumetricCloudLayerReferenceResult
 VolumetricCloudSceneCaptureReference(VolumetricCloudSceneMode mode, const rocks::Vec3d& cameraCm,
                                      const rocks::Vec3d& direction, double jitter) noexcept;
+// 직교 광선의 CPU 층 참조다(44.5f절 VC6e — 주 표본 수, 하늘 깊이, 광원 ray march). originCm은 픽셀
+// 근평면 점(world cm), orthoFarPlaneCm은 view 먼 평면이다.
+rocks::render::VolumetricCloudLayerReferenceResult
+VolumetricCloudSceneOrthoReference(VolumetricCloudSceneMode mode, const rocks::Vec3d& originCm,
+                                   const rocks::Vec3d& direction, double jitter,
+                                   double orthoFarPlaneCm) noexcept;
 
 // run readback이다(마지막 프레임): 장면 색(RGBA16Float), 추적 결과 둘(RGBA16Float·RG16Float — 구름
 // run만), 재구성 결과 둘(시간 run만 — 1/2 크기)과 그 프레임 번호, 첫 렌더러 프레임 번호, view다.
@@ -615,6 +629,18 @@ void CheckVolumetricCloudCaptureScene(
 
 // 실시간 sky light capture run인가다(44.5f절 VC6d1).
 bool VolumetricCloudSceneRealTimeCapture(VolumetricCloudSceneMode mode) noexcept;
+
+// 추적 픽셀 (x, y)의 파란 잡음 jitter다(셰이더 BlueNoiseScalar 복제 — scale은 추적 → 장면 픽셀 배율,
+// 첫 프레임).
+double VolumetricCloudSceneBlueNoiseJitter(const VolumetricCloudSceneReadback& run, rocks::int32 x,
+                                           rocks::int32 y, double scale) noexcept;
+
+// 장면 CL 직교 run(44.5f절 VC6e)을 대조한다: 장면 색 격자 텍셀 가운데 광선 원점(픽셀 근평면 점)이
+// 층 꼭대기 구 밖인 것은 그 원점·view forward 광선의 CPU 층 참조(주 표본 수, 파란 잡음 jitter, 직교,
+// 노출 — 배경 0 위)와 맞고, 안인 것은 배경(구름 없음 — UE 이른 끝)이다. 꼭대기에서 5 m 안인 원점은
+// 뺀다.
+void CheckVolumetricCloudOrthoScene(const VolumetricCloudSceneReadback& run,
+                                    VolumetricCloudSceneCheck check) noexcept;
 
 // 실시간 sky light capture 대기 run인가다(44.5f절 VC6d2).
 bool VolumetricCloudSceneRealTimeAtmosphere(VolumetricCloudSceneMode mode) noexcept;

@@ -177,6 +177,44 @@ TEST(Renderer_VolumetricCloudTraceRange) {
                .trace);
 }
 
+// 직교 구간(44.5f절 VC6e — UE VolumetricCloud.usf:563–569·:626): 깊이 시험이면 꼭대기 구 안 원점은
+// 그리지 않고(깊이 시험을 끄면 그린다), 바깥 원점은 tMax < 먼 평면일 때만 깊이로 자르거나 끝낸다.
+// 원근은 꼭대기 구 안에서도 그린다.
+TEST(Renderer_VolumetricCloudTraceRangeOrthographic) {
+    const Vec3d down(0.0, 0.0, -1.0);
+    const render::VolumetricCloudLayer layer = DefaultLayer();
+    const double sky = 1.0e9;
+    const double far = 21.0 * CloudKm;
+    const double nearFar = 10.0 * CloudKm;
+    // 층 안(10 km) 원점이다.
+    const Vec3d inside(0.0, 0.0, 10.0);
+    CHECK(!render::ComputeVolumetricCloudTraceRange(layer, inside, down, true, sky, true, far)
+               .trace);
+    render::VolumetricCloudTraceRange range =
+        render::ComputeVolumetricCloudTraceRange(layer, inside, down, false, sky, true, far);
+    CHECK(range.trace && CloudNear(range.tMinCm, 0.0) &&
+          CloudNear(range.tMaxCm, 5.0 * CloudKm, 1.0e-3));
+    range = render::ComputeVolumetricCloudTraceRange(layer, inside, down, true, sky);
+    CHECK(range.trace && CloudNear(range.tMaxCm, 5.0 * CloudKm, 1.0e-3));
+
+    // 층 위(20 km) 원점: 꼭대기 5 km·바닥 15 km다. tMax 15 km < 먼 평면 21 km면 깊이 8 km에서 자르고
+    // 깊이 3 km(층 앞)면 그리지 않는다. 먼 평면 10 km면 깊이를 보지 않는다.
+    const Vec3d above(0.0, 0.0, 20.0);
+    range = render::ComputeVolumetricCloudTraceRange(layer, above, down, true, 8.0 * CloudKm, true,
+                                                     far);
+    CHECK(range.trace && CloudNear(range.tMinCm, 5.0 * CloudKm, 1.0e-3) &&
+          CloudNear(range.tMaxCm, 8.0 * CloudKm, 1.0e-3));
+    CHECK(!render::ComputeVolumetricCloudTraceRange(layer, above, down, true, 3.0 * CloudKm, true,
+                                                    far)
+               .trace);
+    range = render::ComputeVolumetricCloudTraceRange(layer, above, down, true, 8.0 * CloudKm, true,
+                                                     nearFar);
+    CHECK(range.trace && CloudNear(range.tMaxCm, 15.0 * CloudKm, 1.0e-3));
+    range = render::ComputeVolumetricCloudTraceRange(layer, above, down, true, 3.0 * CloudKm, true,
+                                                     nearFar);
+    CHECK(range.trace && CloudNear(range.tMinCm, 5.0 * CloudKm, 1.0e-3));
+}
+
 // 최대 = max(2, min(96 × 배율, CVar 최대)), 수 = max(최소, 최대 × saturate(구간 ÷ 15 km))를 내리고
 // clamp 수로 자른다.
 TEST(Renderer_VolumetricCloudSampleCount) {
@@ -516,8 +554,17 @@ TEST(Renderer_VolumetricCloudConstants) {
     view.lights[0] = render::VolumetricCloudLight{Vec3d(0.0, 0.0, 1.0), Vec3d(2.0, 3.0, 4.0), true};
     view.traceSize = render::VolumetricCloudTraceSize(IntVec2(199, 100));
     CHECK(view.traceSize.x == 100 && view.traceSize.y == 50);
+    // 원근 view는 투영 칸이 0이다(44.5f절 VC6e). 직교 view는 (1, 먼 평면 cm)이다.
+    view.orthoFarPlaneCm = 5000.0;
     const render::VolumetricCloudConstants constants = render::ComputeVolumetricCloudConstants(
         cloud, render::RenderSkyAtmosphereDesc{}, settings, view);
+    CHECK(constants.cloudProjection.x == 0.0f && constants.cloudProjection.y == 0.0f);
+    render::VolumetricCloudViewInputs orthographicView = view;
+    orthographicView.orthographic = true;
+    const render::VolumetricCloudConstants orthographic = render::ComputeVolumetricCloudConstants(
+        cloud, render::RenderSkyAtmosphereDesc{}, settings, orthographicView);
+    CHECK(orthographic.cloudProjection.x == 1.0f && orthographic.cloudProjection.y == 5000.0f);
+    CHECK(orthographic.cloudProjection.z == 0.0f && orthographic.cloudProjection.w == 0.0f);
     CHECK(CloudNear(constants.cloudLayerCenterKm.z, -6361.0, 1.0e-3) &&
           CloudNear(constants.cloudLayerCenterKm.w, 6360.0, 1.0e-3));
     CHECK(CloudNear(constants.cloudLayerRadiiKm.x, 6365.0, 1.0e-3) &&

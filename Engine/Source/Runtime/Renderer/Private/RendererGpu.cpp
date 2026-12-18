@@ -976,7 +976,6 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     volumetricCloud_ = Move(volumetricCloud);
     volumetricCloudMissingReported_ = false;
     volumetricCloudMsaaReported_ = false;
-    volumetricCloudOrthoReported_ = false;
     skyAtmosphere_ = Move(sky);
     skyLight_ = Move(skyLight);
     distortion_ = Move(distortion);
@@ -8787,11 +8786,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // VC6b — 추적 안·합성 안개)도 같은 블록을 묶는다.
         SharedConstantBindings* fogBindings = nullptr;
         ConstantBlock* fogBlockForClouds = nullptr;
-        // 구름 pass를 그리는 view다(직교·MSAA·셰이더 없음은 아래에서 그리지 않는다 — 반사·sky
-        // capture view는 직접 배치로 그린다, 44.5f절 VC6c2).
-        const bool cloudsTraced = drawMaterials && view.volumetricCloud &&
-                                  view.view.projection != ViewProjection::Orthographic &&
-                                  viewSamples == 1 && volumetricCloud_.IsOpen();
+        // 구름 pass를 그리는 view다(MSAA·셰이더 없음은 아래에서 그리지 않는다 — 반사·sky capture
+        // view(44.5f절 VC6c2)와 직교 view(VC6e)는 직접 배치로 그린다).
+        const bool cloudsTraced =
+            drawMaterials && view.volumetricCloud && viewSamples == 1 && volumetricCloud_.IsOpen();
         const bool cloudFogResources = cloudsTraced;
         // 볼륨 안개(40.5b절 VF2)는 셰이더가 열렸을 때만 적용한다(아니면 적용 마커를 끈 상수 — Error
         // 한 번).
@@ -9147,16 +9145,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
 
         // 볼륨 구름(44.5b절 VC2 — UE처럼 height fog 뒤·물 앞, 두 경로): 1/2 깊이 → 머티리얼 추적 →
-        // 합성이다. 반사·sky capture view(44.5f절 VC6c2)는 직접 배치로 장면 색에 바로 추적한다(1/2
-        // 깊이·재구성·합성 없음). MSAA·직교 view·옛 쿠킹은 그리지 않고 한 번 알린다.
+        // 합성이다. 반사·sky capture view(44.5f절 VC6c2)와 직교 view(VC6e — UE는 직교에 볼륨 렌더
+        // 타깃을 쓰지 않는다)는 직접 배치로 장면 색에 바로 추적한다(1/2 깊이·재구성·합성 없음).
+        // MSAA view·옛 쿠킹은 그리지 않고 한 번 알린다.
         if (drawMaterials && view.volumetricCloud) {
-            if (view.view.projection == ViewProjection::Orthographic) {
-                if (!volumetricCloudOrthoReported_) {
-                    volumetricCloudOrthoReported_ = true;
-                    Log::Warning(LogRenderer, "Volumetric clouds are not drawn in orthographic "
-                                              "views yet (Renderer 44.5b VC2)");
-                }
-            } else if (viewSamples > 1) {
+            if (viewSamples > 1) {
                 if (!volumetricCloudMsaaReported_) {
                     volumetricCloudMsaaReported_ = true;
                     Log::Warning(LogRenderer, "Volumetric clouds are not drawn in MSAA views "
@@ -9172,7 +9165,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             } else {
                 // 볼륨 렌더 타깃 배치(44.5c절 VC3): Mode 0은 직전 재구성 결과(같은 크기)의 프레임
                 // 번호를 잇고 그것을 history로 읽는다.
-                const bool cloudDirect = view.reflectionCapture;
+                const bool cloudDirect = view.reflectionCapture ||
+                                         view.view.projection == ViewProjection::Orthographic;
                 const IntVec2 cloudHalfSize = VolumetricCloudTraceSize(view.view.renderSize);
                 const VolumetricCloudHistoryEntry* cloudHistory = nullptr;
                 if (view.volumetricCloudMode == 0 && !cloudDirect) {
@@ -9197,8 +9191,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         ? view.view.preExposure / cloudHistory->preExposure
                         : 1.0f;
                 // 반사·capture view는 jitter 없이 첫 표본 0.5 × step이다(UE
-                // VolumetricCloud.usf:797–805).
-                reconstructInputs.jitter = !cloudDirect;
+                // VolumetricCloud.usf:797–805). 직교 view는 직접 배치라도 파란 잡음이다(44.5f절 VC6e).
+                reconstructInputs.jitter = !view.reflectionCapture;
                 reconstructInputs.clipToPrevClip = view.clipToPrevClip;
                 reconstructInputs.clipToTranslatedWorld = view.view.clipToTranslatedWorldNoJitter;
                 VolumetricCloudConstants cloudConstants = view.volumetricCloudConstants;

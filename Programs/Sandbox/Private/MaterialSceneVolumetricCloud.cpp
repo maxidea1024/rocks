@@ -279,11 +279,12 @@ struct SceneClTransmittance {
 };
 
 // 광선의 CPU 층 참조다: 카메라 cameraCm, reflection이면 반사 표본 수(44.5f절 VC6c2 — capture
-// view)다.
+// view)다. orthographic이면 cameraCm은 픽셀 근평면 점이고 먼 평면이 orthoFarPlaneCm이다(VC6e).
 rocks::render::VolumetricCloudLayerReferenceResult
 SceneClExpectedFrom(VolumetricCloudSceneMode mode, const rocks::Vec3d& cameraCm, bool reflection,
                     const rocks::Vec3d& direction, double jitter,
-                    const SceneClTransmittance& transmittance) noexcept {
+                    const SceneClTransmittance& transmittance, bool orthographic = false,
+                    double orthoFarPlaneCm = 0.0) noexcept {
     rocks::render::RenderVolumetricCloudDesc cloud = VolumetricCloudSceneCloud();
     rocks::render::VolumetricCloudSettings settings;
     rocks::render::VolumetricCloudLayerReferenceInput input;
@@ -293,6 +294,8 @@ SceneClExpectedFrom(VolumetricCloudSceneMode mode, const rocks::Vec3d& cameraCm,
     input.direction = direction;
     input.jitter = jitter;
     input.depthCm = SceneClSkyDepthCm;
+    input.orthographic = orthographic;
+    input.orthoFarPlaneCm = orthoFarPlaneCm;
     input.settings = settings;
     input.sampleCountMax =
         rocks::render::VolumetricCloudSampleCountMax(settings, cloud, reflection);
@@ -724,6 +727,10 @@ rocks::Rotator<double> VolumetricCloudSceneRotation(VolumetricCloudSceneMode mod
         return rocks::Rotator<double>(SceneClAerialPitch, SceneClAerialYaw, 0.0);
     }
 
+    if (mode == VolumetricCloudSceneMode::CloudOrtho) {
+        return rocks::Rotator<double>(VolumetricCloudOrthoPitch, 0.0, 0.0);
+    }
+
     return mode == VolumetricCloudSceneMode::CloudTilted ||
                    mode == VolumetricCloudSceneMode::CloudTiltedAerialOff || SceneClFogTilted(mode)
                ? rocks::Rotator<double>(SceneClTiltedPitch, SceneClTiltedYaw, 0.0)
@@ -789,6 +796,10 @@ rocks::Vec3d VolumetricCloudSceneCamera(VolumetricCloudSceneMode mode) noexcept 
 
     if (mode == VolumetricCloudSceneMode::CloudCaptureShadowSpace) {
         return VolumetricCloudCaptureShadowCamera;
+    }
+
+    if (mode == VolumetricCloudSceneMode::CloudOrtho) {
+        return VolumetricCloudOrthoCamera;
     }
 
     return VolumetricCloudSceneSurface(mode) ? VolumetricCloudSceneSurfaceCamera
@@ -880,6 +891,19 @@ rocks::render::VolumetricCloudLayerReferenceResult
 VolumetricCloudSceneCaptureReference(VolumetricCloudSceneMode mode, const rocks::Vec3d& cameraCm,
                                      const rocks::Vec3d& direction, double jitter) noexcept {
     return SceneClExpectedFrom(mode, cameraCm, true, direction, jitter, SceneClTransmittance{});
+}
+
+rocks::render::VolumetricCloudLayerReferenceResult
+VolumetricCloudSceneOrthoReference(VolumetricCloudSceneMode mode, const rocks::Vec3d& originCm,
+                                   const rocks::Vec3d& direction, double jitter,
+                                   double orthoFarPlaneCm) noexcept {
+    return SceneClExpectedFrom(mode, originCm, false, direction, jitter, SceneClTransmittance{},
+                               true, orthoFarPlaneCm);
+}
+
+double VolumetricCloudSceneBlueNoiseJitter(const VolumetricCloudSceneReadback& run, rocks::int32 x,
+                                           rocks::int32 y, double scale) noexcept {
+    return SceneClJitter(run, x, y, scale, 0);
 }
 
 VolumetricCloudSceneGridResult CompareVolumetricCloudSceneGrid(

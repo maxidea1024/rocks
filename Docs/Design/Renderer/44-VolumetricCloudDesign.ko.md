@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 44. 볼륨 구름 설계(2026-12-16, 개정 414·VC1 세부 415·416·기록 417·VC2 세부 418·리뷰 반영 419·VC6 나눔·VC6a·b 세부 437·리뷰 반영 438·UE 요소 빼지 않음 439·VC6b 추적 안 LFV는 CS(VC8)로 443·VC6b 구현·시험 run 444·VC6c 세부 446·VC6b 리뷰 반영 447·VC6c1 구현 449·VC6c2 구현 450·VC6c1 리뷰 반영 451·VC6c2 리뷰 반영 453·VC6d 세부 454)
+## 44. 볼륨 구름 설계(2026-12-16, 개정 414·VC1 세부 415·416·기록 417·VC2 세부 418·리뷰 반영 419·VC6 나눔·VC6a·b 세부 437·리뷰 반영 438·UE 요소 빼지 않음 439·VC6b 추적 안 LFV는 CS(VC8)로 443·VC6b 구현·시험 run 444·VC6c 세부 446·VC6b 리뷰 반영 447·VC6c1 구현 449·VC6c2 구현 450·VC6c1 리뷰 반영 451·VC6c2 리뷰 반영 453·VC6d 세부 454·VC6e 세부 455)
 
 UE 볼륨 구름(UVolumetricCloudComponent·VolumetricCloudRendering)을 들인다. 40.2절이 "구름(VC)은 설계 장을 따로 둔다"고 정했고, 머티리얼 볼륨 domain(VF5 — 40.5i절)과 `VolumetricAdvancedOutput` 노드가 이미 있어 선행이 갖춰졌다. 이 장은 범위·결정·단계를 정한다. 단계마다 세부(식·시험)는 구현 전에 덧붙인다(40장과 같다).
 
@@ -425,3 +425,25 @@ VC4를 둘로 나눈다. **VC4a**는 그림자 맵을 만든다(데이터·CVar�
   - CPU: `BuildShadows`가 광원 데이터 그림자 칸을 채울 때 CVar를 켜고 실시간 capture 구름이 있고 대기 광원 0이 그림자 directional이면, capture가 아닌 첫 view에서 구름 불투명 그림자와 같은 단(배치된 cascade)을 골라 capture 위치 기준으로 다시 묶는다(`SkyLightFrame::cloudOpaqueShadowData` — face view의 translated world가 capture 위치라서, UE는 주 view 매개 변수를 그대로 쓴다). face 구름 상수 `cloudOpaqueShadow`는 (0, fade scale, fade offset, 1)이다. UE처럼 광원 `castShadowsOnClouds`·`sample_atmospheric_light_shadowmap`은 보지 않는다. 거리 fade의 view 깊이는 face view 깊이다.
   - GPU: `AddSkyCloudCapturePasses`가 그 데이터를 face 추적의 광원 데이터로 올린다(끄면 빈 한 행). atlas는 주 view의 그림자 atlas다.
   - 시험: 단위 `Renderer_VolumetricCloudSettingsFromCVars`(기본 끔·대입). Sandbox 장면 CS 실시간 capture 불투명 그림자 run 둘(`CloudOpaqueShadowRealTime`·`Off` — 불투명 그림자 run에 원점 실시간 capture): capture cube 위 face에서 켬 run이 끔 run보다 5% 넘게 어두운 텍셀 20 이상, 밝은 텍셀 0(`CheckVolumetricCloudRealTimeOpaqueScene` — MaterialSceneVolumetricCloudRealTime.cpp).
+
+**VC6e 세부(개정 455).** 직교 view 구름이다.
+
+근거(UE 5.8): S/VolumetricCloud.usf:488–491(광선 원점 `GetTranslatedWorldCameraPosFromView` — 직교는 픽셀마다 근평면 점, 방향 −CameraVector = ViewForward, world 원점 = 원점 − PreViewTranslation)·:562–569(직교 이른 끝)·:612–617(깊이 거리 = |깊이 점 − 원점|)·:626–639(깊이 시험은 원근이거나 TMax < `OrthoFarPlane`일 때만)·:1500–1501(AP·안개 위치 = tAP·방향, clip은 원점 + tAP·방향), S/VolumetricCloudMaterialPixelCommon.ush:56(표본 CameraVector — 직교는 ViewForward), S/Common.ush:1570–1585, R/VolumetricRenderTarget.cpp:92–96(직교는 볼륨 렌더 타깃을 쓰지 않는다), Engine SceneView.h:729–736(`ComputeOrthoFarPlane`).
+
+- **경로.** 직교 view는 직접 배치다(UE — 볼륨 렌더 타깃 없음, 장면 색에 바로 블렌드). 반사 capture view와 달리 주 view 표본 수(`reflection` 거짓)·파란 잡음 jitter(UE `IsReflectionRendering` 0)다. 직접 배치는 Mode 0이 아니므로 안개는 추적 안이다(UE도 늦은 적용은 볼륨 렌더 타깃 합성 몫). 추적 크기 = view 크기. VC2부터 둔 직교 Warning과 그 멤버는 지운다. 구름 안개 자원 판정(`cloudsTraced`)에서도 직교 제외를 뺀다.
+- **상수.** 구름 상수 끝에 `cloudProjection`(직교 1·0, 직교 먼 평면 cm, 0, 0)을 둔다. 먼 평면은 `RenderView::orthoFarPlane`(새 칸 — `ViewDesc::orthoFarPlane`, 원근은 0, UE `View.OrthoFarPlane` = `ComputeOrthoFarPlane()`과 같은 카메라 기준 거리)이다. `VolumetricCloudViewInputs`에 `orthographic`·`orthoFarPlaneCm`을 둔다. capture face view는 원근이다.
+- **셰이더(추적 PS).** 직교면 원점 o = 픽셀 근평면 점(translated — 추적 view 행렬, 44.5c절처럼 jitter 뺀 것), 방향 d = view forward(정규화). 원근은 o = 0, d = normalize(근평면 점)이다.
+  - 구간: `VolumetricCloudTraceRange(o, d, …)` — 층 중심은 카메라 기준 중심 − o(km)다.
+  - 이른 끝: 직교이고 깊이 시험(Rocks 추적은 늘 — UE 불투명 교차 2)이고 |o − 층 중심| < 꼭대기 반지름이면 그리지 않는다(UE :566 — 대기 안의 직교 view는 구름이 없다). 이때 깊이 출력도 쓰지 않는다(UE는 깊이 버퍼를 읽기 전에 끝난다).
+  - 깊이 거리 = |깊이 점 − o|(UE :615). 깊이 시험(층 앞 깊이면 끝·tMax 자르기)은 원근이거나 tMax < 먼 평면일 때만이다(UE :626). 최대 거리 방식의 재진입 자르기(먼 깊이)는 직교에서도 늘 한다(UE :683).
+  - 표본 위치 = o + d·t, 머티리얼 1 cm 앞 갱신 = o + d. AP·height fog·볼륨 안개 거리에 주는 위치는 UE처럼 d·tAP(원점 기준 — 직교 보정은 각 함수 몫: AP는 RS-T13, height fog 직교 높이 보정은 28.2절 후속)이고, clip(AP uv·볼륨 안개 uv)은 o + d·tAP다(UE :1500–1501).
+  - 머티리얼 CameraVector: 직교면 view forward, 원근은 normalize(−위치)다(UE :56 그대로 — 직교의 부호가 원근의 "카메라 쪽"과 반대인 것도 UE와 같다).
+- **공중 원근.** UE AP 함수의 직교 보정(S/SkyAtmosphereCommon.ush:59–63)은 sky atmosphere 직교 보정(28.5절 RS-T13 — 하늘 pass·AP·sky view LUT 전체)과 함께 들인다. VC6e는 AP 함수에 그 점을 그대로 준다(직교 view의 구름 AP는 RS-T13까지 원근 식이다). 직교 view에 대기가 있으면 Renderer가 Warning을 한 번 낸다("sky atmosphere is not corrected for orthographic views yet (Renderer RS-T13)").
+- **CPU.** `ComputeVolumetricCloudTraceRange`에 끝 인자 `orthographic`·`orthoFarPlaneCm`(기본 원근)을 둔다: 직교면 깊이 시험 전에 원점이 꼭대기 구 안이면 그리지 않고, 깊이 시험은 tMax < 먼 평면일 때만이다. `VolumetricCloudLayerReferenceInput`에 같은 두 칸을 두고 `cameraKm`은 광선 원점(world km)이다.
+- **시험.** 단위 — 구간(직교: 꼭대기 구 안 원점은 그리지 않음·바깥 원점은 깊이로 자름·tMax ≥ 먼 평면이면 깊이를 보지 않음, 원근은 그대로), 상수(`cloudProjection` 원근 0·직교 (1, 먼 평면)), view 값(직교 view 추적 크기 = view 크기·주 표본 수). Sandbox 장면 CL 직교 run `CloudOrtho`(형식 넷): 꼭대기 높이(2 km) 카메라가 30° 아래를 보는 1 km 폭 직교 view — 근평면 위쪽 픽셀은 원점이 꼭대기 구 밖(구름 있음), 아래쪽은 안(UE 이른 끝 — 구름 없음)이다. 장면 색 격자 텍셀을 픽셀 원점의 CPU 층 참조(주 표본 수, 파란 잡음 jitter, 직교, 노출)와 견주고(위쪽 50 이상, 층 경계는 장면 CL 대조와 같게), 아래쪽 텍셀은 배경(rgb ≤ 1e-3)이어야 한다. 원점이 꼭대기에서 5 m 안인 텍셀은 뺀다(GPU float 고도 오차).
+- **VC6e 구현 기록(개정 455).** 설계대로다.
+  - 상수·view: `VolumetricCloudConstants::cloudProjection`, `RenderView::orthoFarPlane`, `VolumetricCloudViewInputs::orthographic`·`orthoFarPlaneCm`. Renderer는 직교 view의 추적 크기를 직접 배치 크기로 정하고 구름 상수에 투영을 넣는다. 직교 view에 대기가 있으면 `skyAtmosphereOrthoReported_`로 Warning 한 번이다.
+  - RendererGpu: `cloudDirect = 반사 capture ∨ 직교`, jitter = 반사 capture 아님. 직교 Warning·`volumetricCloudOrthoReported_`와 `cloudsTraced`의 직교 제외를 지웠다.
+  - 셰이더: `VolumetricCloudTraceRange(origin, direction, depthTest, depthCm)`(Fog/VolumetricCloudCommon.rsh), `VolumetricCloudViewForward()`(Fog/VolumetricCloudTrace.rsf).
+  - CPU: `ComputeVolumetricCloudTraceRange(…, orthographic, orthoFarPlaneCm)`, `VolumetricCloudLayerReferenceInput::orthographic`·`orthoFarPlaneCm`(꼭대기 구 안 직교 원점은 깊이 출력도 하늘 값).
+  - 시험: 단위 `Renderer_VolumetricCloudTraceRangeOrthographic`, `Renderer_VolumetricCloudConstants`(투영 칸), `RenderLightTable_VolumetricCloudOrthographicView`(추적 크기·표본 수·투영·Warning 한 번). Sandbox 장면 CL 직교 run `CloudOrtho` — 대조 `CheckVolumetricCloudOrthoScene`(MaterialSceneVolumetricCloudOrtho.cpp).

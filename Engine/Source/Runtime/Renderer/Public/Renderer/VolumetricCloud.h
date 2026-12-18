@@ -195,10 +195,14 @@ struct VolumetricCloudTraceRange {
 
 // 추적 구간이다(UE VolumetricCloud.usf:529–705). rayOriginKm은 world km(층 중심과 같은 공간),
 // rayDirection은 단위 벡터다. depthTest가 참이면(UE OpaqueIntersectionMode ≥ 2) 깊이 버퍼 거리
-// depthDistanceCm이 층 진입보다 앞이면 그리지 않고 뒤면 그 거리에서 자른다.
+// depthDistanceCm이 층 진입보다 앞이면 그리지 않고 뒤면 그 거리에서 자른다. orthographic이면(44.5f절
+// VC6e — 광선 원점은 픽셀 근평면 점) 깊이 시험일 때 원점이 층 꼭대기 구 안이면 그리지 않고(UE :566),
+// 깊이 시험은 tMax < orthoFarPlaneCm(카메라 기준 먼 평면)일 때만 한다(UE :626). 최대 거리 방식의
+// 재진입 자르기는 깊이 시험이면 늘 한다(UE :683).
 ROCKS_RENDERER_API VolumetricCloudTraceRange ComputeVolumetricCloudTraceRange(
     const VolumetricCloudLayer& layer, const Vec3d& rayOriginKm, const Vec3d& rayDirection,
-    bool depthTest, double depthDistanceCm) noexcept;
+    bool depthTest, double depthDistanceCm, bool orthographic = false,
+    double orthoFarPlaneCm = 0.0) noexcept;
 
 // 표본 수 최대다: max(2, min(96 × view 배율, view 최대)). reflection이면 반사 배율·반사 최대다(UE
 // VolumetricCloudRendering.cpp:1773·2356–2358).
@@ -270,6 +274,9 @@ struct VolumetricCloudViewInputs {
     IntVec2 traceSize;
     // 반사 view인가다(표본 수 최대가 반사 값).
     bool reflection = false;
+    // 직교 view인가와 그 먼 평면(cm — 카메라 기준, 44.5f절 VC6e)이다.
+    bool orthographic = false;
+    double orthoFarPlaneCm = 0.0;
 };
 
 // 추적 텍스처 크기(Mode 1 — ceil(view / 2))다.
@@ -401,11 +408,16 @@ ROCKS_RENDERER_API double VolumetricCloudShadowMapOctaveTransmittance(double opt
 // 구 층 CPU 참조 입력이다(44.5b절 — 추적 PS와 같은 식, 층 안 상수 매질).
 struct VolumetricCloudLayerReferenceInput {
     VolumetricCloudLayer layer;
-    // 카메라 위치(world km — 층 중심과 같은 공간)와 단위 광선 방향이다.
+    // 광선 원점(world km — 층 중심과 같은 공간, 원근은 카메라·직교는 픽셀 근평면 점)과 단위 광선
+    // 방향이다.
     Vec3d cameraKm;
     Vec3d direction;
-    // 깊이 버퍼 거리(cm — 깊이 시험은 늘 켬, 하늘은 큰 값)다.
+    // 깊이 버퍼 거리(cm — 원점에서, 깊이 시험은 늘 켬, 하늘은 큰 값)다.
     double depthCm = 0.0;
+    // 직교 view인가와 먼 평면(cm — 카메라 기준)이다(44.5f절 VC6e — ComputeVolumetricCloudTraceRange
+    // 같은 인자).
+    bool orthographic = false;
+    double orthoFarPlaneCm = 0.0;
     VolumetricCloudSettings settings;
     double sampleCountMax = 0.0;
     double shadowSampleCount = 0.0;

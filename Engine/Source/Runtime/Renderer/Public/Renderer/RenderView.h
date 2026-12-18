@@ -62,6 +62,8 @@ struct RenderView {
     ConvexVolume<double> frustum;
     // 가까운 평면(cm — 원근 nearPlane, 직교 orthoNearPlane)이다.
     double nearPlane = 0.0;
+    // 직교 먼 평면(cm — ViewDesc::orthoFarPlane, 원근은 0 — UE View.OrthoFarPlane)이다.
+    double orthoFarPlane = 0.0;
     IntVec2 renderSize;
     IntVec2 bufferSize;
     IntVec2 viewRectMin;

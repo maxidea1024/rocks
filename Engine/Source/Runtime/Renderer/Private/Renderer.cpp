@@ -1292,9 +1292,12 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         }
 
         result.volumetricCloudSettings = volumetricCloud_;
-        // capture view는 직접 배치다(44.5f절 VC6c2 — 추적 크기 = view 크기).
+        // capture view(44.5f절 VC6c2)와 직교 view(VC6e — UE는 직교에 볼륨 렌더 타깃을 쓰지 않는다)는
+        // 직접 배치다(추적 크기 = view 크기).
+        const bool orthographic = result.view.projection == ViewProjection::Orthographic;
         result.volumetricCloudTraceSize =
-            reflectionCapture ? VolumetricCloudDirectTargetOf(result.view.renderSize).traceSize
+            reflectionCapture || orthographic
+                ? VolumetricCloudDirectTargetOf(result.view.renderSize).traceSize
                               : VolumetricCloudRenderTargetOf(result.view.renderSize,
                                                               result.volumetricCloudMode, 0u)
                                     .traceSize;
@@ -1343,6 +1346,9 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
             cloudView.traceSize = result.volumetricCloudTraceSize;
             // 반사 표본 수(44.5f절 VC6c2 — UE :2352–2362)다.
             cloudView.reflection = reflectionCapture;
+            // 직교 광선 원점·먼 평면(44.5f절 VC6e)이다.
+            cloudView.orthographic = orthographic;
+            cloudView.orthoFarPlaneCm = result.view.orthoFarPlane;
             for (uint32 index = 0; index < RenderAtmosphereLightCount; ++index) {
                 if (const RenderLightDesc* light = cloudLights.AtmosphereLight(index)) {
                     cloudView.lights[index].enabled = true;
@@ -1367,6 +1373,15 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         atmosphere.present && atmosphere.renderInMainPass && result.view.lighting;
     result.skyAtmosphereView = SkyAtmosphereViewData{};
     result.skyAtmosphereConstants = SkyAtmosphereConstants{};
+    // 직교 view의 대기 보정(UE IsOrthoProjection 갈래 — 하늘·AP·sky view LUT)은 28.5절 RS-T13이다
+    // (44.5f절 VC6e — 구름 AP도 그때까지 원근 식).
+    if (atmosphere.present && result.view.projection == ViewProjection::Orthographic &&
+        !skyAtmosphereOrthoReported_) {
+        skyAtmosphereOrthoReported_ = true;
+        Log::Warning(LogRenderer, "Sky atmosphere is not corrected for orthographic views yet "
+                                  "(Renderer RS-T13)");
+    }
+
     if (atmosphere.present) {
         const SkyAtmosphereLight atmosphereLights[RenderAtmosphereLightCount] = {
             MakeSkyAtmosphereLight(scene.Lights().AtmosphereLight(0)),

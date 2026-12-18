@@ -356,6 +356,9 @@ struct alignas(16) VolumetricCloudConstants {
     // 발광 상한 — 0이면 기본 상한, 실시간 sky light capture는 64512 — 44.5f절 VC6d1 UE
     // MaterialMaxEmissiveValue)다.
     shader::ShaderFloat4 cloudFog;
+    // 투영(44.5f절 VC6e — UE IsOrthoProjection·View.OrthoFarPlane): (직교 1·0, 직교 먼 평면 cm —
+    // 카메라 기준, 0, 0)이다. 직교면 추적 광선 원점이 픽셀 근평면 점이다.
+    shader::ShaderFloat4 cloudProjection;
 };
 
 // 볼륨 구름 그림자 맵 상수 slot `VolumetricCloudShadow`다(Renderer 44.5d절 VC4 — view·광원마다

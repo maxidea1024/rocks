@@ -148,6 +148,11 @@ float VolumetricCloudOpaqueShadow(float3 translated) {
 
 static MaterialInputs VolumetricCloudInputs;
 
+// view forward(translated world 단위 벡터)다.
+float3 VolumetricCloudViewForward() {
+    return normalize(float3(translatedWorldToView[0].z, translatedWorldToView[1].z, translatedWorldToView[2].z));
+}
+
 // 표본 위치(translated world cm)의 공급 값과 머티리얼 위치 칸을 갱신하고 보수 밀도를 돌려준다(UE UpdateMaterialCloudParam).
 float VolumetricCloudUpdate(float3 translated, float shadowDistance) {
     const float radiusKm = length(translated * VolumetricCloudCentimetersToKilometers - cloudLayerCenterKm.xyz);
@@ -166,7 +171,8 @@ float VolumetricCloudUpdate(float3 translated, float shadowDistance) {
     VolumetricCloudInputs.localPositionNoShaderOffsets = VolumetricCloudPassWorldPosition;
     VolumetricCloudInputs.primitivePosition = VolumetricCloudPassWorldPosition;
     VolumetricCloudInputs.primitivePositionNoShaderOffsets = VolumetricCloudPassWorldPosition;
-    VolumetricCloudInputs.cameraVector = normalize(-translated);
+    // 직교 view는 view forward다(44.5f절 VC6e — UE VolumetricCloudMaterialPixelCommon.ush:56 그대로, 원근의 카메라 쪽과 부호가 반대).
+    VolumetricCloudInputs.cameraVector = cloudProjection.x > 0.0 ? VolumetricCloudViewForward() : normalize(-translated);
     VolumetricCloudInputs.reflectionVector = -VolumetricCloudInputs.cameraVector;
     // 사용자가 주지 않으면 매질이 있을 수 있다(1)이다.
     VolumetricCloudPassConservativeDensity = float4(1.0, 1.0, 1.0, 1.0);
@@ -247,7 +253,11 @@ void VolumetricCloudTracePixel(float4 svPosition : SV_Position, out float4 outCo
     // reversed-Z 근평면(장치 깊이 1) 점이다 — 먼 평면(0)은 무한 원평면에서 w가 0이다. 카메라가 translated 원점이다.
     // TAA jitter를 뺀 행렬이다(UE 추적 view — 44.5c절).
     const float4 nearPoint = mul(float4(ndc, VolumetricCloudNearDeviceDepth, 1.0), cloudClipToTranslatedWorld);
-    const float3 direction = normalize(nearPoint.xyz / nearPoint.w);
+    const float3 nearTranslated = nearPoint.xyz / nearPoint.w;
+    // 직교 view는 픽셀 근평면 점에서 view forward로 나간다(44.5f절 VC6e — UE GetTranslatedWorldCameraPosFromView, −CameraVector).
+    const bool orthographic = cloudProjection.x > 0.0;
+    const float3 origin = orthographic ? nearTranslated : float3(0.0, 0.0, 0.0);
+    const float3 direction = orthographic ? VolumetricCloudViewForward() : normalize(nearTranslated);
 
     VolumetricCloudInputs = (MaterialInputs)0;
     MATERIAL_PASS_FILL_VIEW_FIELDS(VolumetricCloudInputs);
@@ -263,9 +273,9 @@ void VolumetricCloudTracePixel(float4 svPosition : SV_Position, out float4 outCo
     VolumetricCloudInputs.tangentToWorld = float3x3(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0);
     VolumetricCloudInputs.unMirrored = 1.0;
     VolumetricCloudInputs.pixelNormal = float3(0.0, 0.0, 1.0);
-    VolumetricCloudInputs.screenPosition = mul(float4(direction, 1.0), translatedWorldToClip);
+    VolumetricCloudInputs.screenPosition = mul(float4(origin + direction, 1.0), translatedWorldToClip);
     // 픽셀마다 한 번 평가하는 값(위상·다중 산란 배율)은 광선 1 cm 앞 위치로 공급 값을 채운 뒤 본다.
-    VolumetricCloudUpdate(direction, 0.0);
+    VolumetricCloudUpdate(origin + direction, 0.0);
 
     // 1/2 깊이의 깊이 버퍼 거리(UE :612–617 — device Z ≥ 1e-12, km는 65504에서 자름)다.
     // 1/2 깊이 크기 안으로 자른다(UE SceneDepthTextureMinMaxCoord — 1/2 크기가 홀수면 마지막 texel의 오프셋 1 자리가 밖이다).
@@ -273,10 +283,11 @@ void VolumetricCloudTracePixel(float4 svPosition : SV_Position, out float4 outCo
                                 int2(cloudReconstructSize.xy) - int2(1, 1));
     const float deviceZ = max(sceneDepth.Load(int3(depthPixel, 0)), 0.000000000001);
     const float4 depthPoint = mul(float4(ndc, deviceZ, 1.0), cloudClipToTranslatedWorld);
-    const float depthKm = min(length(depthPoint.xyz / depthPoint.w) * VolumetricCloudCentimetersToKilometers, VolumetricCloudMaxHalfFloat);
+    const float depthKm =
+        min(length(depthPoint.xyz / depthPoint.w - origin) * VolumetricCloudCentimetersToKilometers, VolumetricCloudMaxHalfFloat);
     const float depthCm = depthKm * VolumetricCloudKilometersToCentimeters;
 
-    const VolumetricCloudRange range = VolumetricCloudTraceRange(direction, true, depthCm);
+    const VolumetricCloudRange range = VolumetricCloudTraceRange(origin, direction, true, depthCm);
     // 깊이 버퍼를 읽는 단계에 이르렀으면 깊이 출력은 깊이 버퍼 거리다(깊이가 층 앞이라 끝나도 그렇다 — UE :616).
     if (range.reachedDepth) {
         outDepth = float2(depthKm, depthKm);
@@ -325,7 +336,7 @@ void VolumetricCloudTracePixel(float4 svPosition : SV_Position, out float4 outCo
         float t = tMin + jitter * stepCm;
         bool tracing = true;
         for (uint sampleIndex = 0u; sampleIndex < traced && tracing; ++sampleIndex) {
-            const float3 translated = direction * t;
+            const float3 translated = origin + direction * t;
             const float density = VolumetricCloudUpdate(translated, 0.0);
             const bool inLayer = VolumetricCloudPassNormAltitude > 0.0 && VolumetricCloudPassNormAltitude < 1.0;
             // 보수 밀도 0이면 설정 수만큼 건너뛴다(UE :858–866 — i += 수 − 1, t += 수 × step).
@@ -454,9 +465,10 @@ void VolumetricCloudTracePixel(float4 svPosition : SV_Position, out float4 outCo
         // (SkyScreenDirection)와 같은 jitter 든 행렬이다.
         // AP·안개 적용 조건(UE bApplyFogOnCloud :1510 — 모든 추적 픽셀 표지 2이거나 tAP 가중 합 > 0)이다.
         const bool applyFogOnCloud = cloudFog.x >= 2.0 || weights > 0.0;
+        // AP 함수에 주는 위치는 원점 기준 d·tAP, clip은 o + d·tAP다(44.5f절 VC6e — UE :1500–1501, 직교 AP 보정은 RS-T13).
+        const float3 apPosition = direction * tAp;
         if (cloudAerialPerspective.x > 0.0 && applyFogOnCloud && SkyAerialPerspectiveOnSurfaces()) {
-            const float3 apPosition = direction * tAp;
-            const float4 apClip = mul(float4(apPosition, 1.0), translatedWorldToClip);
+            const float4 apClip = mul(float4(origin + apPosition, 1.0), translatedWorldToClip);
             const float2 apNdc = apClip.xy / apClip.w;
             float4 ap = float4(0.0, 0.0, 0.0, 1.0);
             if (SkyAerialPerspectiveSeparated()) {
@@ -490,7 +502,7 @@ void VolumetricCloudTracePixel(float4 svPosition : SV_Position, out float4 outCo
             }
 
             if (cloudFog.y > 0.0) {
-                const float4 fogClip = mul(float4(fogPosition, 1.0), translatedWorldToClip);
+                const float4 fogClip = mul(float4(origin + fogPosition, 1.0), translatedWorldToClip);
                 const float2 fogUv = float2(fogClip.x / fogClip.w * 0.5 + 0.5, 0.5 - fogClip.y / fogClip.w * 0.5);
                 fog = CombineVolumetricFog(fog, fogUv / invRenderSize, fogClip.w, length(fogPosition));
             }

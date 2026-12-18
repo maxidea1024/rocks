@@ -296,6 +296,7 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
 
         view.viewToClip = projection.Value();
         view.nearPlane = desc.orthoNearPlane;
+        view.orthoFarPlane = desc.orthoFarPlane;
     }
 
     // 극단 입력(아주 작은 화각·near·폭, 아주 큰 폭)은 역행렬·평면이 유한하지 않아 실패한다.

@@ -110,7 +110,9 @@ VolumetricCloudTraceRange ComputeVolumetricCloudTraceRange(const VolumetricCloud
                                                            const Vec3d& rayOriginKm,
                                                            const Vec3d& rayDirection,
                                                            bool depthTest,
-                                                           double depthDistanceCm) noexcept {
+                                                           double depthDistanceCm,
+                                                           bool orthographic,
+                                                           double orthoFarPlaneCm) noexcept {
     VolumetricCloudTraceRange range;
     // 층 꼭대기·바닥 구와의 해다(UE tTop2·tBottom2 — 바닥과 만나지 않으면 −1).
     double topNear = -1.0;
@@ -147,11 +149,17 @@ VolumetricCloudTraceRange ComputeVolumetricCloudTraceRange(const VolumetricCloud
 
     tMin = math::Max(0.0, tMin) * VolumetricCloudKilometersToCentimeters;
     tMax = math::Max(0.0, tMax) * VolumetricCloudKilometersToCentimeters;
+    // 직교 view는 먼 평면까지 그리므로 꼭대기 구 안의 원점은 앞을 모두 자른다(UE :563–569).
+    if (orthographic && depthTest &&
+        (rayOriginKm - layer.centerKm).Length() < layer.topRadiusKm) {
+        return range;
+    }
+
     if (tMax <= tMin || tMin > layer.tracingStartMaxDistanceCm) {
         return range;
     }
 
-    if (depthTest) {
+    if (depthTest && (!orthographic || tMax < orthoFarPlaneCm)) {
         if (depthDistanceCm < tMin) {
             return range;
         }
@@ -421,6 +429,10 @@ VolumetricCloudConstants ComputeVolumetricCloudConstants(
     const double width = math::Max(view.traceSize.x, 1);
     const double height = math::Max(view.traceSize.y, 1);
     constants.cloudTraceSize = CloudFloat4(width, height, 1.0 / width, 1.0 / height);
+    // 투영(44.5f절 VC6e)이다.
+    const double orthoFarPlaneCm = view.orthographic ? view.orthoFarPlaneCm : 0.0;
+    constants.cloudProjection =
+        CloudFloat4(view.orthographic ? 1.0 : 0.0, orthoFarPlaneCm, 0.0, 0.0);
     return constants;
 }
 
@@ -458,13 +470,18 @@ EvaluateVolumetricCloudLayerReference(const VolumetricCloudLayerReferenceInput& 
         RenderVolumetricCloudTracingMaxDistanceMode::DistanceFromCloudLayerEntryPoint;
     layerNoLimits.tracingMaxDistanceCm = NumericLimits<double>::Max();
     layerNoLimits.tracingStartDistanceFromCameraCm = 0.0;
-    if (ComputeVolumetricCloudTraceRange(layerNoLimits, input.cameraKm, input.direction, false, 0.0)
+    // 직교 원점이 꼭대기 구 안이면 깊이 버퍼를 읽기 전에 끝난다(44.5f절 VC6e — UE :566).
+    const double originRadiusKm = (input.cameraKm - input.layer.centerKm).Length();
+    const bool orthoInside = input.orthographic && originRadiusKm < input.layer.topRadiusKm;
+    if (!orthoInside &&
+        ComputeVolumetricCloudTraceRange(layerNoLimits, input.cameraKm, input.direction, false, 0.0)
             .trace) {
         result.depthKm = Vec2d(depthKm, depthKm);
     }
 
-    const VolumetricCloudTraceRange range = ComputeVolumetricCloudTraceRange(
-        input.layer, input.cameraKm, input.direction, true, depthCm);
+    const VolumetricCloudTraceRange range =
+        ComputeVolumetricCloudTraceRange(input.layer, input.cameraKm, input.direction, true,
+                                         depthCm, input.orthographic, input.orthoFarPlaneCm);
     if (!range.trace) {
         return result;
     }

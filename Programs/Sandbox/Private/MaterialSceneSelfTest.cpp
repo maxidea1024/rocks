@@ -6639,6 +6639,13 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     view.post.antiAliasing = render::AntiAliasingMethod::None;
     view.post.ambientOcclusionIntensity = 0.0f;
     view.post.screenSpaceReflectionIntensity = 0.0f;
+    // 직교 run(44.5f절 VC6e)이다.
+    const bool orthographic = mode == VolumetricCloudSceneMode::CloudOrtho;
+    if (orthographic) {
+        view.projection = render::ViewProjection::Orthographic;
+        view.orthoWidth = VolumetricCloudOrthoWidth;
+    }
+
     render::RendererFramePacket packet;
     packet.scene = VolumetricCloudSceneId;
     packet.views = Span<const render::ViewDesc>(&view, 1);
@@ -6793,8 +6800,9 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         if (ok) {
             cloudExported = !outputs[0].volumetricCloudColor.IsNull() &&
                             !outputs[0].volumetricCloudDepth.IsNull();
-            Check(cloudExported ==
-                      (withCloud && !sky && mode != VolumetricCloudSceneMode::CloudCaptureHidden),
+            // 직교 view(44.5f절 VC6e)는 직접 배치라 추적 텍스처가 없다.
+            Check(cloudExported == (withCloud && !sky && !orthographic &&
+                                    mode != VolumetricCloudSceneMode::CloudCaptureHidden),
                   "scene CL traces the volumetric cloud exactly when the main pass draws one");
         }
 
@@ -16329,6 +16337,16 @@ RunVolumetricCloudRealTimeAerialScenes(const VolumetricCloudSceneTarget& target)
     CheckVolumetricCloudRealTimeOpaqueScene(opaqueRuns[0], opaqueRuns[1], &Check);
 }
 
+// 장면 CL 직교 run(44.5f절 VC6e)이다(readback 배열은 이 함수 frame에만 있다).
+ROCKS_NOINLINE void
+RunVolumetricCloudOrthoScenes(const VolumetricCloudSceneTarget& target) noexcept {
+    VolumetricCloudSceneReadback orthoRuns[] = {VolumetricCloudSceneReadback(target.allocator)};
+    const VolumetricCloudSceneMode orthoModes[] = {VolumetricCloudSceneMode::CloudOrtho};
+    RunVolumetricCloudSceneModes(target, orthoModes, orthoRuns);
+
+    CheckVolumetricCloudOrthoScene(orthoRuns[0], &Check);
+}
+
 ROCKS_NOINLINE void
 RunVolumetricCloudRealTimeCaptureScenes(const VolumetricCloudSceneTarget& target) noexcept {
     Allocator& allocator = target.allocator;
@@ -16389,6 +16407,7 @@ ROCKS_NOINLINE void RunVolumetricCloudScenes(graphics::Device& device, Allocator
     RunVolumetricCloudCaptureScenes(target, cloudRuns);
     RunVolumetricCloudRealTimeCaptureScenes(target);
     RunVolumetricCloudRealTimeAerialScenes(target);
+    RunVolumetricCloudOrthoScenes(target);
 }
 
 // 장면 LF(지역 안개 볼륨 — 40.5e절 LFV1·40.5f절 LFV2·44.5f절 VC6c1): 볼륨 하나·겹침·우선순위·빈

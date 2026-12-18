@@ -869,4 +869,54 @@ TEST(RenderLightTable_RealTimeSkyCaptureCloud) {
            render::SkyAtmosphereFlag360AerialPerspective) == 0u);
 }
 
+// 시험 15(44.5f절 VC6e·개정 455): 직교 view 구름은 직접 배치(추적 크기 = view 크기)·주 view 표본
+// 수이고 구름 상수 투영 칸이 (1, 먼 평면)이다. 원근 view는 Mode 0 추적 크기·투영 0이다. 대기가 있는
+// 직교 view는 대기가 원근 식임을 렌더러마다 한 번 알린다(RS-T13).
+TEST(RenderLightTable_VolumetricCloudOrthographicView) {
+    CapturedLogs logs;
+    LogInstallScope installed(logs.logs);
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    Renderer renderer(allocator, {&scheduler, render::DefaultFrameSlots});
+    ViewDesc views[2];
+    views[0].id = ViewId{SlotHandle{0, 1}};
+    views[0].renderSize = IntVec2(199, 100);
+    views[0].bufferSize = views[0].renderSize;
+    views[1] = views[0];
+    views[1].id = ViewId{SlotHandle{1, 1}};
+    views[1].projection = render::ViewProjection::Orthographic;
+    views[1].orthoWidth = 1000.0;
+    views[1].orthoFarPlane = 123456.0;
+    RendererFramePacket packet;
+    packet.scene = Scene;
+    packet.views = views;
+    packet.changes.volumetricCloudChanged = true;
+    packet.changes.volumetricCloud.present = true;
+    packet.changes.volumetricCloud.material = render::RenderMaterialId{SlotHandle{5, 1}};
+    packet.changes.skyAtmosphereChanged = true;
+    packet.changes.skyAtmosphere.present = true;
+    REQUIRE(renderer.ApplyFrame(packet, renderer.FrameNumber() + 1));
+    REQUIRE(renderer.Views().Size() == 2);
+    const render::RenderViewResult& perspective = renderer.Views()[0];
+    const render::RenderViewResult& orthographic = renderer.Views()[1];
+    REQUIRE(perspective.volumetricCloud && orthographic.volumetricCloud);
+    CHECK(perspective.volumetricCloudTraceSize == IntVec2(50, 25));
+    CHECK(perspective.volumetricCloudConstants.cloudProjection.x == 0.0f);
+    CHECK(orthographic.view.orthoFarPlane == 123456.0);
+    CHECK(orthographic.volumetricCloudTraceSize == IntVec2(199, 100));
+    CHECK(orthographic.volumetricCloudConstants.cloudProjection.x == 1.0f &&
+          orthographic.volumetricCloudConstants.cloudProjection.y == 123456.0f);
+    const double mainSamples = render::VolumetricCloudSampleCountMax(
+        render::VolumetricCloudSettings{}, render::RenderVolumetricCloudDesc{}, false);
+    CHECK(orthographic.volumetricCloudConstants.cloudTracing.y == static_cast<float>(mainSamples));
+    const char* warning = "Sky atmosphere is not corrected for orthographic views yet "
+                          "(Renderer RS-T13)";
+    CHECK(logs.Count(LogLevel::Warning, warning) == 1);
+    RendererFramePacket next;
+    next.scene = Scene;
+    next.views = views;
+    REQUIRE(renderer.ApplyFrame(next, renderer.FrameNumber() + 1));
+    CHECK(logs.Count(LogLevel::Warning, warning) == 1);
+}
+
 } // namespace render_light_table_tests_file
