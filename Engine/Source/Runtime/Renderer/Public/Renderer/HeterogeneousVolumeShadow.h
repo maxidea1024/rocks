@@ -97,6 +97,20 @@ HeterogeneousVolumeCompositeAfterTranslucency(const HeterogeneousVolumeSettings&
 ROCKS_RENDERER_API bool
 HeterogeneousVolumeBeerCameraMap(const HeterogeneousVolumeSettings& settings) noexcept;
 
+// AVSM 카메라 맵을 만드는가다(47.5e절 HV6c2 — 합성 켬 ∧ clamp(종류, 0, 1) = 0, UE
+// GetTranslucencyCompositingMode() == AdaptiveVolumetricShadowMap).
+ROCKS_RENDERER_API bool
+HeterogeneousVolumeAvsmCameraMap(const HeterogeneousVolumeSettings& settings) noexcept;
+
+// 단일 산란이 카메라 맵 투과율을 읽는가다(UE SupportsOverlappingVolumes — AVSM 카메라 맵 ∧
+// supportOverlappingVolumes).
+ROCKS_RENDERER_API bool
+HeterogeneousVolumeOverlappingVolumes(const HeterogeneousVolumeSettings& settings) noexcept;
+
+// AVSM 카메라 맵 축소 배율이다(max(설정, 1) — UE GetCameraDownsampleFactor).
+ROCKS_RENDERER_API int32 HeterogeneousVolumeShadowCameraDownsampleFactor(
+    const HeterogeneousVolumeSettings& settings) noexcept;
+
 // 맵 해상도다(clamp(설정, 1, 2048)).
 ROCKS_RENDERER_API int32
 HeterogeneousVolumeShadowResolution(const HeterogeneousVolumeSettings& settings) noexcept;
@@ -158,25 +172,40 @@ ROCKS_RENDERER_API float HeterogeneousVolumeShadowLodFactor(
     const RenderHeterogeneousVolumeDesc& volume, const HeterogeneousVolumeBounds& worldBounds,
     const HeterogeneousVolumeBounds& globalBounds) noexcept;
 
-// 반투명 합성 카메라 맵이다(47.5e절 HV6c1): 해상도(휘도 타깃의 축소 view 크기 — UE
-// GetDownsampledResolution(ViewRect, DownsampleFactor))와 면(카메라 원근 — 원점 카메라, 평면·
-// 분할 0)이다.
+// 반투명 합성 카메라 맵이다(47.5e절 HV6c1·HV6c2): 종류(AVSM이면 그림자 CS가 만들고, 아니면
+// Beer 변환), 해상도(ceil(render 크기 ÷ f) — UE GetDownsampledResolution(ViewRect, f)), 축소
+// 배율 f(Beer는 HV 축소 배율, AVSM은 카메라 축소 배율), 픽셀당 표본 수(Beer 2, AVSM M)와 면(카메라
+// 원근 — 원점 카메라, 평면·분할 0)이다.
 struct HeterogeneousVolumeCameraMapSetup {
+    bool avsm = false;
     int32 width = 0;
     int32 height = 0;
+    int32 downsampleFactor = 1;
+    uint32 maxSampleCount = HeterogeneousVolumeBeerCameraSampleCount;
     HeterogeneousVolumeShadowFace face;
 };
 
-// 카메라 맵 설정을 만든다: W = translatedWorldToView · UE FPerspectiveMatrix(atan(1 ÷ P₀₀), w, h,
-// 1, 최대 추적 거리) · Screen이다(P = view.viewToClip). 오류: InvalidArgument(직교 view —
-// viewToClip (2, 3) = 0, 크기 0, 투영 행렬·역행렬을 만들 수 없음).
+// 카메라 맵 설정을 만든다: 종류는 HeterogeneousVolumeAvsmCameraMap, W = translatedWorldToView · UE
+// FPerspectiveMatrix(atan(1 ÷ P₀₀), w, h, 1, 최대 추적 거리) · Screen이다(P = view.viewToClip).
+// 예: render 1280 × 720, AVSM(카메라 배율 2)이면 640 × 360, M = 표본 수 상한이다. 오류:
+// InvalidArgument(직교 view — viewToClip (2, 3) = 0, 크기 0, 투영 행렬·역행렬을 만들 수 없음).
 ROCKS_RENDERER_API Result<HeterogeneousVolumeCameraMapSetup>
 SetupHeterogeneousVolumeCameraMap(const HeterogeneousVolumeSettings& settings,
                                   const RenderView& view) noexcept;
 
+// 시전 볼륨 하나의 AVSM 카메라 맵 그림자 step 계수 배수다(47.5e절 HV6c2 — UE CalcLOD(LODInfo)
+// 원근 갈래, 값은 UE 식 그대로): CLOD가 꺼졌으면 1, 아니면 2^(LOD + bias)이고 덮는 픽셀은
+// 2·max(world 반 크기) ÷ (max(|중심 − 카메라| − 구 반경, 그림자 near) × tan(atan(1 ÷ P₀₀) ÷ 2) ÷
+// (w × 0.5 ÷ f))다(view 목록 볼륨이라 frustum과 늘 겹친다고 본다).
+ROCKS_RENDERER_API float HeterogeneousVolumeCameraLodFactor(
+    const HeterogeneousVolumeSettings& settings, const HeterogeneousVolumeCameraMapSetup& camera,
+    const RenderView& view, const RenderHeterogeneousVolumeDesc& volume,
+    const HeterogeneousVolumeBounds& worldBounds) noexcept;
+
 // 카메라 기록을 out(HeterogeneousVolumeCameraRecordFloat4Count개)에 묶는다: 머리 (w, 1,
-// AVSM | 카메라, h)와 (2, r, Σn, M) — r·Σn·M은 광원 AVSM 구역(카메라 구역 시작 r²·Σn·(4 + S(M)),
-// 광원 맵이 Beer면 Σn = 0) — 와 면 하나(광원 기록과 같은 11 float4)다.
+// AVSM | 카메라, h)와 (M_cam, r, Σn, M) — M_cam은 카메라 맵 표본 수(Beer 2), r·Σn·M은 광원 AVSM
+// 구역(카메라 구역 시작 r²·Σn·(4 + S(M)), 광원 맵이 Beer면 Σn = 0) — 와 면 하나(광원 기록과 같은
+// 11 float4)다.
 ROCKS_RENDERER_API void
 PackHeterogeneousVolumeCameraRecord(const HeterogeneousVolumeCameraMapSetup& camera,
                                     uint32 lightResolution, uint32 lightFaceSlots,
@@ -247,14 +276,15 @@ struct HeterogeneousVolumeShadowView {
     uint32 avsmTooLarge = 0;
     // 맵 설정을 만들지 못한 광원 수다(Warning 판단용).
     uint32 setupFailures = 0;
-    // 반투명 합성 카메라 맵(47.5e절 HV6c1 — BuildHeterogeneousVolumeCameraMap): 만드는가, 설정,
-    // forward light data 안 기록 위치(없으면 −1 — AppendHeterogeneousVolumeShadowRecords가
-    // 채운다), 종류 0이라 만들지 않음(HV6c2 전), 설정 실패(직교 view 등), 한도 넘침이다(Warning
-    // 판단용 — 0 또는 1).
+    // 반투명 합성 카메라 맵(47.5e절 HV6c1·HV6c2 — BuildHeterogeneousVolumeCameraMap): 만드는가,
+    // 설정, forward light data 안 기록 위치(없으면 −1 — AppendHeterogeneousVolumeShadowRecords가
+    // 채운다), AVSM 카메라 맵 시전 볼륨(casters 끝의 (시작, 수) — Beer는 0), 설정 실패(직교 view
+    // 등), 한도 넘침이다(Warning 판단용 — 0 또는 1).
     bool cameraWanted = false;
     HeterogeneousVolumeCameraMapSetup camera;
     int32 cameraRecordOffset = -1;
-    uint32 cameraUnsupportedType = 0;
+    uint32 cameraCasterOffset = 0;
+    uint32 cameraCasterCount = 0;
     uint32 cameraSetupFailures = 0;
     uint32 cameraTooLarge = 0;
 };
@@ -269,13 +299,15 @@ ROCKS_RENDERER_API Result<void> BuildHeterogeneousVolumeShadowView(
     uint32 viewIndex, const HeterogeneousVolumeSettings& settings, const RenderView& view,
     bool wanted, HeterogeneousVolumeShadowView& out) noexcept;
 
-// view의 카메라 맵을 정한다(47.5e절 HV6c1): wanted(HV를 그리는 view — 목록이 비지 않음)이고
-// 합성이 켜져 있을 때 Beer 카메라 맵이면 설정을 만들고(실패면 cameraSetupFailures), 종류 0이면
-// cameraUnsupportedType이다. BuildHeterogeneousVolumeShadowView 뒤·Append 앞에 부른다.
-ROCKS_RENDERER_API void
+// view의 카메라 맵을 정한다(47.5e절 HV6c1·HV6c2): wanted(HV를 그리는 view — 목록이 비지 않음)이고
+// 합성이 켜져 있으면 설정을 만든다(실패면 cameraSetupFailures). AVSM 카메라 맵이면 view 목록
+// volumes의 볼륨 전체(castShadow와 무관 — UE bCollectForShadowCasting false)를 목록 순서로 casters
+// 끝에 붙이고 카메라 LOD 계수를 채운다(다시 부르면 앞 호출이 붙인 것을 뗀다).
+// BuildHeterogeneousVolumeShadowView 뒤·Append 앞에 부른다. 오류: 할당 실패.
+ROCKS_RENDERER_API Result<void>
 BuildHeterogeneousVolumeCameraMap(const HeterogeneousVolumeSettings& settings,
-                                  const RenderView& view, bool wanted,
-                                  HeterogeneousVolumeShadowView& out) noexcept;
+                                  const RenderView& view, const HeterogeneousVolumeView& volumes,
+                                  bool wanted, HeterogeneousVolumeShadowView& out) noexcept;
 
 // 반투명·굴절 pass의 이종 볼륨 칸(Fog 상수 heterogeneousVolumeOnTranslucent — 47.5e절 HV6c1)이다:
 // 카메라 기록이 붙었으면(maps.cameraRecordOffset ≥ 0) (기록 위치, 1/(f·타깃 폭), 1/(f·타깃 높이),
@@ -288,7 +320,7 @@ HeterogeneousVolumeOnTranslucentConstants(const HeterogeneousVolumeSettings& set
                                           const HeterogeneousVolumeShadowView& maps) noexcept;
 
 // view AVSM 버퍼의 광원 구역 원소 수(카메라 구역 시작 — AVSM 광원 맵이면 r²·Σn·(4 + S(M)),
-// 아니면 0)와 전체 원소 수(+ 카메라 기록이 있으면 w·h·(4 + 8))다.
+// 아니면 0)와 전체 원소 수(+ 카메라 기록이 있으면 w·h·(4 + S(M_cam)) — Beer는 S(2) = 8)다.
 ROCKS_RENDERER_API uint64
 HeterogeneousVolumeAvsmLightRegionElements(const HeterogeneousVolumeShadowView& maps) noexcept;
 ROCKS_RENDERER_API uint64
@@ -300,8 +332,8 @@ HeterogeneousVolumeAvsmViewElements(const HeterogeneousVolumeShadowView& maps) n
 // HeterogeneousVolumeAvsmMaxMapSamples를 넘거나 view AVSM 버퍼((Σn + n)·r²·(4 + S))·시전 볼륨
 // list(2·r²·n·M)가 maxEntries를 넘으면 붙이지 않고 maps.avsmTooLarge를 늘린다. 다 붙인 뒤 AVSM
 // 기록의 둘째 머리 z에 Σn(maps.faceSlotCount)을 적는다. cameraWanted면 그 뒤에 카메라 기록을
-// 붙인다(표본 자리 w·h·8 > 2²⁶, view 버퍼 전체·기록이 maxEntries를 넘으면 붙이지 않고
-// cameraTooLarge). 오류: 할당 실패.
+// 붙인다(표본 자리 w·h·S(M_cam) > 2²⁶, view 버퍼 전체·기록·AVSM 카메라 맵 시전 볼륨 list
+// 2·w·h·M_cam이 maxEntries를 넘으면 붙이지 않고 cameraTooLarge). 오류: 할당 실패.
 ROCKS_RENDERER_API Result<void>
 AppendHeterogeneousVolumeShadowRecords(HeterogeneousVolumeShadowView& maps, usize maxEntries,
                                        Array<shader::ShaderFloat4>& forwardLightData,

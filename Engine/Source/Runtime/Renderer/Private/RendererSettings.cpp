@@ -836,6 +836,27 @@ constinit CVar<float> HeterogeneousVolumesRefractionTransmittanceThresholdVar =
               "TransmittanceThreshold).")
         .Range(0.0f, 1.0f);
 
+// AVSM 카메라 맵·겹친 볼륨(Renderer 47.5e절 HV6c2 — UE 같은 이름·기본값)이다.
+constinit CVar<int32> HeterogeneousVolumesShadowsCameraDownsampleFactorVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.camera_downsample_factor", 2)
+        .Help("Downsample factor of the adaptive volumetric camera map used to composite "
+              "heterogeneous volumes with translucency (UE "
+              "r.HeterogeneousVolumes.Shadows.CameraDownsampleFactor).")
+        .Range(1, 16);
+
+constinit CVar<int32> HeterogeneousVolumesShadowsUseCameraSceneDepthVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.use_camera_scene_depth", 0)
+        .Help("The adaptive volumetric camera map stops its rays at the opaque scene depth (UE "
+              "r.HeterogeneousVolumes.Shadows.UseCameraSceneDepth).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesSupportOverlappingVolumesVar =
+    cvar::Var("render.heterogeneous_volumes.support_overlapping_volumes", 0)
+        .Help("Heterogeneous volumes read their transmittance from the adaptive volumetric "
+              "camera map so overlapping volumes attenuate each other; needs compositing with "
+              "translucency of type 0 (UE r.HeterogeneousVolumes.SupportOverlappingVolumes).")
+        .Range(0, 1);
+
 constinit CVar<int32> VolumetricCloudApplyFogLateVar =
     cvar::Var("render.volumetric_cloud.apply_fog_late", 1)
         .Help("Apply the height fog, local fog volumes and volumetric fog over clouds when "
@@ -1380,7 +1401,15 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::HeterogeneousVolumesShadowsAbsoluteErrorThresholdVar,
         renderer_settings_detail::HeterogeneousVolumesShadowsRelativeErrorThresholdVar,
         renderer_settings_detail::HeterogeneousVolumesShadowsUseAvsmCompressionVar,
-        renderer_settings_detail::HeterogeneousVolumesLightingCacheUseAvsmVar);
+        renderer_settings_detail::HeterogeneousVolumesLightingCacheUseAvsmVar,
+        renderer_settings_detail::TranslucencyHeterogeneousVolumesVar,
+        renderer_settings_detail::TranslucencyHeterogeneousVolumesTypeVar,
+        renderer_settings_detail::HeterogeneousVolumesCompositionVar,
+        renderer_settings_detail::HeterogeneousVolumesRefractionUseAvsmVar,
+        renderer_settings_detail::HeterogeneousVolumesRefractionTransmittanceThresholdVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsCameraDownsampleFactorVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsUseCameraSceneDepthVar,
+        renderer_settings_detail::HeterogeneousVolumesSupportOverlappingVolumesVar);
 }
 
 ShadowCacheSettings ShadowCacheSettingsFromCVars() noexcept {
@@ -1481,6 +1510,12 @@ HeterogeneousVolumeSettings HeterogeneousVolumeSettingsFromCVars() noexcept {
     settings.refractionUseAvsm = HeterogeneousVolumesRefractionUseAvsmVar.Get() != 0;
     settings.refractionTransmittanceThreshold =
         HeterogeneousVolumesRefractionTransmittanceThresholdVar.Get();
+    settings.shadowCameraDownsampleFactor =
+        HeterogeneousVolumesShadowsCameraDownsampleFactorVar.Get();
+    settings.shadowUseCameraSceneDepth =
+        HeterogeneousVolumesShadowsUseCameraSceneDepthVar.Get() != 0;
+    settings.supportOverlappingVolumes =
+        HeterogeneousVolumesSupportOverlappingVolumesVar.Get() != 0;
     return settings;
 }
 

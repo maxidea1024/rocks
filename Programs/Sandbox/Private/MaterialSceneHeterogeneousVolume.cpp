@@ -214,7 +214,8 @@ bool HeterogeneousVolumeSceneShadowRun(HeterogeneousVolumeSceneMode mode) noexce
 
 bool HeterogeneousVolumeSceneTranslucentRun(HeterogeneousVolumeSceneMode mode) noexcept {
     return mode == HeterogeneousVolumeSceneMode::TranslucentFront ||
-           mode == HeterogeneousVolumeSceneMode::TranslucentFrontComposite;
+           mode == HeterogeneousVolumeSceneMode::TranslucentFrontComposite ||
+           mode == HeterogeneousVolumeSceneMode::TranslucentFrontAvsm;
 }
 
 rocks::render::RenderLightDesc
@@ -396,7 +397,10 @@ void CheckHeterogeneousVolumeScene(
         {&runs[12], volumeCenter + plane * centerTransmittance,
          "scene HV without translucency compositing composes the volume over the plane in front"},
         {&runs[13], plane + volumeCenter * (1.0 - SceneHvPlaneOpacity),
-         "scene HV composited with translucency keeps the plane in front of the volume"}};
+         "scene HV composited with translucency keeps the plane in front of the volume"},
+        {&runs[14], plane + volumeCenter * (1.0 - SceneHvPlaneOpacity),
+         "scene HV composited with translucency through the adaptive camera map keeps the plane "
+         "in front of the volume"}};
     for (const auto& entry : translucentRuns) {
         const rocks::Vec3d pixel = SceneHvPixel(*entry.run, SceneHvCenterPixel, SceneHvCenterPixel);
         check(
@@ -408,6 +412,14 @@ void CheckHeterogeneousVolumeScene(
                entry.expected.y, entry.expected.z);
     }
 
+    // (7) 겹친 볼륨(47.5e절 HV6c2)이다: 단일 산란이 AVSM 카메라 맵 투과율을 읽어도 볼륨 하나면 행진
+    // 투과율과 같다(상수 매질 — 지수 맞춤이 정확하고 step 위치만큼 다르다).
+    const rocks::Vec3d overlapped = SceneHvPixel(runs[15], SceneHvCenterPixel, SceneHvCenterPixel);
+    check(SceneHvNear(overlapped, volumeCenter, SceneHvShadowTolerance, SceneHvAbsoluteTolerance),
+          "scene HV reading the adaptive camera map transmittance matches the marched volume");
+    printf(
+        "    scene HV overlapping volumes: center (%.5f, %.5f, %.5f) marched (%.5f, %.5f, %.5f)\n",
+        overlapped.x, overlapped.y, overlapped.z, volumeCenter.x, volumeCenter.y, volumeCenter.z);
     printf("    scene HV: center (%.5f, %.5f, %.5f) CPU (%.5f, %.5f, %.5f), far pixels %u\n",
            actual.x, actual.y, actual.z, expected.x, expected.y, expected.z, farPixels);
 }

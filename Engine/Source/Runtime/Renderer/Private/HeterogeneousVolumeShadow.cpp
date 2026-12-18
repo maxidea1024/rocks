@@ -437,12 +437,29 @@ bool HeterogeneousVolumeBeerCameraMap(const HeterogeneousVolumeSettings& setting
     return settings.translucencyComposite && math::Clamp(settings.translucencyType, 0, 1) == 1;
 }
 
+bool HeterogeneousVolumeAvsmCameraMap(const HeterogeneousVolumeSettings& settings) noexcept {
+    return settings.translucencyComposite && math::Clamp(settings.translucencyType, 0, 1) == 0;
+}
+
+bool HeterogeneousVolumeOverlappingVolumes(const HeterogeneousVolumeSettings& settings) noexcept {
+    return HeterogeneousVolumeAvsmCameraMap(settings) && settings.supportOverlappingVolumes;
+}
+
+int32 HeterogeneousVolumeShadowCameraDownsampleFactor(
+    const HeterogeneousVolumeSettings& settings) noexcept {
+    return math::Max(settings.shadowCameraDownsampleFactor, 1);
+}
+
 Result<HeterogeneousVolumeCameraMapSetup>
 SetupHeterogeneousVolumeCameraMap(const HeterogeneousVolumeSettings& settings,
                                   const RenderView& view) noexcept {
     using SetupResult = Result<HeterogeneousVolumeCameraMapSetup>;
-    const IntVec2 size = HeterogeneousVolumeDownsampledSize(
-        view.renderSize, HeterogeneousVolumeDownsampleFactor(settings));
+    // AVSM 카메라 맵은 카메라 축소 배율·표본 수 상한 M이다(47.5e절 HV6c2 — UE
+    // RenderAdaptiveVolumetricCameraMapWithLiveShading).
+    const bool avsm = HeterogeneousVolumeAvsmCameraMap(settings);
+    const int32 factor = avsm ? HeterogeneousVolumeShadowCameraDownsampleFactor(settings)
+                              : HeterogeneousVolumeDownsampleFactor(settings);
+    const IntVec2 size = HeterogeneousVolumeDownsampledSize(view.renderSize, factor);
     const double p00 = view.viewToClip.At(0, 0);
     // 직교 view는 만들지 않는다(UE는 원근 행렬만 만든다 — 47.5e절 결정).
     if (size.x <= 0 || size.y <= 0 || view.viewToClip.At(2, 3) == 0.0 || !(p00 > 0.0)) {
@@ -457,8 +474,12 @@ SetupHeterogeneousVolumeCameraMap(const HeterogeneousVolumeSettings& settings,
     }
 
     HeterogeneousVolumeCameraMapSetup camera;
+    camera.avsm = avsm;
     camera.width = size.x;
     camera.height = size.y;
+    camera.downsampleFactor = factor;
+    camera.maxSampleCount = avsm ? HeterogeneousVolumeAvsmSampleCount(settings)
+                                 : HeterogeneousVolumeBeerCameraSampleCount;
     const Mat4d matrix = view.translatedWorldToView * perspective.Value() * ShadowScreenMatrix();
     auto inverse = matrix.TryInverse();
     if (!inverse) {
@@ -476,6 +497,42 @@ SetupHeterogeneousVolumeCameraMap(const HeterogeneousVolumeSettings& settings,
     return camera;
 }
 
+float HeterogeneousVolumeCameraLodFactor(const HeterogeneousVolumeSettings& settings,
+                                         const HeterogeneousVolumeCameraMapSetup& camera,
+                                         const RenderView& view,
+                                         const RenderHeterogeneousVolumeDesc& volume,
+                                         const HeterogeneousVolumeBounds& worldBounds) noexcept {
+    if (!settings.continuousLod) {
+        return 1.0f;
+    }
+
+    const int32 minimumResolution =
+        math::Max(math::Min(volume.voxelResolution.x,
+                            math::Min(volume.voxelResolution.y, volume.voxelResolution.z)),
+                  1);
+    const float maxLod = static_cast<float>(
+        PlatformMath::Floor(PlatformMath::Log2(static_cast<double>(minimumResolution))));
+    // UE CalcLOD(LODInfo) 원근 갈래다: FOV 칸의 반화각 atan(1 ÷ P₀₀)을 다시 반으로 나누고, 이미
+    // 축소한 폭을 다시 축소 배율로 나눈다(UE 식 그대로).
+    const double p00 = view.viewToClip.At(0, 0);
+    const double tanHalfFov = math::Tan(PlatformMath::Atan(1.0 / p00) * 0.5);
+    const double halfViewWidth = static_cast<double>(camera.width) * 0.5 /
+                                 static_cast<double>(math::Max(camera.downsampleFactor, 1));
+    const double pixelWidth = tanHalfFov / halfViewWidth;
+    const double distance =
+        math::Max((worldBounds.origin - view.cameraLocation).Length() - worldBounds.sphereRadius,
+                  static_cast<double>(settings.shadowNearClippingDistance));
+    const double maxExtent =
+        math::Max(worldBounds.extent.x, math::Max(worldBounds.extent.y, worldBounds.extent.z));
+    const double coverage = 2.0 * maxExtent / (distance * pixelWidth);
+    const float viewLod = math::Max(
+        static_cast<float>(PlatformMath::Log2(static_cast<double>(minimumResolution) / coverage)),
+        0.0f);
+    const float lod = math::Min(viewLod, maxLod);
+    const float bias = math::Min(volume.mipBias + settings.continuousLodBias, maxLod - lod);
+    return HeterogeneousVolumeLodFactor(lod, bias);
+}
+
 void PackHeterogeneousVolumeCameraRecord(const HeterogeneousVolumeCameraMapSetup& camera,
                                          uint32 lightResolution, uint32 lightFaceSlots,
                                          uint32 lightSampleCount,
@@ -486,45 +543,69 @@ void PackHeterogeneousVolumeCameraRecord(const HeterogeneousVolumeCameraMapSetup
     setup.faces[0] = camera.face;
     HeterogeneousVolumeShadowRecordPlace place;
     place.avsm = true;
-    place.maxSampleCount = HeterogeneousVolumeBeerCameraSampleCount;
+    place.maxSampleCount = camera.maxSampleCount;
     PackHeterogeneousVolumeShadowRecord(setup, place, out);
     out[0] = shader::ShaderFloat4{
         static_cast<float>(camera.width), 1.0f,
         static_cast<float>(HeterogeneousVolumeShadowFlagAvsm | HeterogeneousVolumeShadowFlagCamera),
         static_cast<float>(camera.height)};
-    out[1] = shader::ShaderFloat4{static_cast<float>(HeterogeneousVolumeBeerCameraSampleCount),
-                                  static_cast<float>(lightResolution),
-                                  static_cast<float>(lightFaceSlots),
-                                  static_cast<float>(lightSampleCount)};
+    out[1] = shader::ShaderFloat4{
+        static_cast<float>(camera.maxSampleCount), static_cast<float>(lightResolution),
+        static_cast<float>(lightFaceSlots), static_cast<float>(lightSampleCount)};
 }
 
-void BuildHeterogeneousVolumeCameraMap(const HeterogeneousVolumeSettings& settings,
-                                       const RenderView& view, bool wanted,
-                                       HeterogeneousVolumeShadowView& out) noexcept {
+Result<void> BuildHeterogeneousVolumeCameraMap(const HeterogeneousVolumeSettings& settings,
+                                               const RenderView& view,
+                                               const HeterogeneousVolumeView& volumes, bool wanted,
+                                               HeterogeneousVolumeShadowView& out) noexcept {
+    // 앞 호출이 붙인 카메라 시전 볼륨(늘 casters 끝)을 뗀다.
+    if (out.cameraCasterCount > 0) {
+        if (auto trimmed = out.casters.TryResize(out.cameraCasterOffset); !trimmed) {
+            return trimmed;
+        }
+    }
+
     out.cameraWanted = false;
     out.camera = HeterogeneousVolumeCameraMapSetup{};
     out.cameraRecordOffset = -1;
-    out.cameraUnsupportedType = 0;
+    out.cameraCasterOffset = static_cast<uint32>(out.casters.Size());
+    out.cameraCasterCount = 0;
     out.cameraSetupFailures = 0;
     out.cameraTooLarge = 0;
     if (!wanted || !settings.translucencyComposite) {
-        return;
-    }
-
-    // 종류 0(AVSM 카메라 맵)은 47.5e절 HV6c2다 — 조용히 Beer로 바꾸지 않는다.
-    if (!HeterogeneousVolumeBeerCameraMap(settings)) {
-        out.cameraUnsupportedType = 1;
-        return;
+        return Result<void>::Success();
     }
 
     auto camera = SetupHeterogeneousVolumeCameraMap(settings, view);
     if (!camera) {
         out.cameraSetupFailures = 1;
-        return;
+        return Result<void>::Success();
     }
 
     out.camera = camera.Value();
     out.cameraWanted = true;
+    if (!out.camera.avsm) {
+        return Result<void>::Success();
+    }
+
+    // AVSM 카메라 맵(47.5e절 HV6c2)의 시전 볼륨은 view 목록 전체다(UE
+    // CollectHeterogeneousVolumeMeshBatchesForView(bCollectForShadowCasting false)).
+    for (const HeterogeneousVolumeViewItem& item : volumes.volumes) {
+        HeterogeneousVolumeShadowCaster caster;
+        caster.row = item.row;
+        caster.material = item.material;
+        caster.desc = item.desc;
+        caster.worldBounds = item.worldBounds;
+        caster.lodFactor = HeterogeneousVolumeCameraLodFactor(settings, out.camera, view, item.desc,
+                                                              item.worldBounds);
+        if (auto added = out.casters.TryPushBack(caster); !added) {
+            return added;
+        }
+
+        ++out.cameraCasterCount;
+    }
+
+    return Result<void>::Success();
 }
 
 shader::ShaderFloat4
@@ -561,9 +642,9 @@ HeterogeneousVolumeAvsmLightRegionElements(const HeterogeneousVolumeShadowView& 
 uint64 HeterogeneousVolumeAvsmViewElements(const HeterogeneousVolumeShadowView& maps) noexcept {
     uint64 elements = HeterogeneousVolumeAvsmLightRegionElements(maps);
     if (maps.cameraRecordOffset >= 0) {
-        elements +=
-            static_cast<uint64>(maps.camera.width) * static_cast<uint64>(maps.camera.height) *
-            (4u + HeterogeneousVolumeAvsmSampleStride(HeterogeneousVolumeBeerCameraSampleCount));
+        elements += static_cast<uint64>(maps.camera.width) *
+                    static_cast<uint64>(maps.camera.height) *
+                    (4u + HeterogeneousVolumeAvsmSampleStride(maps.camera.maxSampleCount));
     }
 
     return elements;
@@ -625,6 +706,8 @@ Result<void> BuildHeterogeneousVolumeShadowView(
     bool wanted, HeterogeneousVolumeShadowView& out) noexcept {
     out.maps.Clear();
     out.casters.Clear();
+    out.cameraCasterOffset = 0;
+    out.cameraCasterCount = 0;
     out.resolution = HeterogeneousVolumeShadowResolution(settings);
     out.maxFaces = 0;
     out.precision32 = settings.shadowPrecision == 1;
@@ -843,12 +926,15 @@ Result<void> AppendHeterogeneousVolumeShadowRecords(HeterogeneousVolumeShadowVie
     if (maps.cameraWanted) {
         const uint64 pixels =
             static_cast<uint64>(maps.camera.width) * static_cast<uint64>(maps.camera.height);
-        const uint64 cameraStride =
-            HeterogeneousVolumeAvsmSampleStride(HeterogeneousVolumeBeerCameraSampleCount);
+        const uint64 cameraStride = HeterogeneousVolumeAvsmSampleStride(maps.camera.maxSampleCount);
+        // AVSM 카메라 맵은 시전 볼륨마다 list 2·w·h·M_cam을 만든다(47.5e절 HV6c2).
+        const uint64 listElements =
+            maps.camera.avsm ? 2u * pixels * maps.camera.maxSampleCount : 0u;
         const usize at = forwardLightData.Size();
         if (pixels * cameraStride > HeterogeneousVolumeAvsmMaxMapSamples ||
             HeterogeneousVolumeAvsmLightRegionElements(maps) + pixels * (4u + cameraStride) >
                 maxEntries ||
+            listElements > maxEntries ||
             at + HeterogeneousVolumeCameraRecordFloat4Count > maxEntries) {
             maps.cameraTooLarge = 1;
         } else {

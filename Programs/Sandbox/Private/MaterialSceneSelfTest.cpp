@@ -6908,9 +6908,15 @@ void RunHeterogeneousVolumeScene(
 
     desc.heterogeneousVolume.lightingCacheUseAvsm =
         mode == HeterogeneousVolumeSceneMode::SelfShadowAvsm;
-    // 반투명 합성(47.5e절 HV6c1 — Beer 카메라 맵, composition 0이라 반투명 앞 합성)이다.
+    // 반투명 합성(47.5e절 HV6c1 — Beer 카메라 맵, composition 0이라 반투명 앞 합성)과 AVSM 카메라
+    // 맵·겹친 볼륨(HV6c2 — 종류 0)이다.
+    const bool avsmCamera = mode == HeterogeneousVolumeSceneMode::TranslucentFrontAvsm ||
+                            mode == HeterogeneousVolumeSceneMode::OverlappingVolumes;
     desc.heterogeneousVolume.translucencyComposite =
-        mode == HeterogeneousVolumeSceneMode::TranslucentFrontComposite;
+        mode == HeterogeneousVolumeSceneMode::TranslucentFrontComposite || avsmCamera;
+    desc.heterogeneousVolume.translucencyType = avsmCamera ? 0 : 1;
+    desc.heterogeneousVolume.supportOverlappingVolumes =
+        mode == HeterogeneousVolumeSceneMode::OverlappingVolumes;
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
     gpuDesc.screenSpaceReflectionQuality = 0;
@@ -18390,7 +18396,9 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     HeterogeneousVolumeSceneMode::ShadowAvsm,
                     HeterogeneousVolumeSceneMode::SelfShadowAvsm,
                     HeterogeneousVolumeSceneMode::TranslucentFront,
-                    HeterogeneousVolumeSceneMode::TranslucentFrontComposite};
+                    HeterogeneousVolumeSceneMode::TranslucentFrontComposite,
+                    HeterogeneousVolumeSceneMode::TranslucentFrontAvsm,
+                    HeterogeneousVolumeSceneMode::OverlappingVolumes};
                 static_assert(sizeof(heterogeneousModes) / sizeof(heterogeneousModes[0]) ==
                               HeterogeneousVolumeSceneRunCount);
                 for (uint32 index = 0; index < HeterogeneousVolumeSceneRunCount; ++index) {

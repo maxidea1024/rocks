@@ -13,7 +13,6 @@ Result<void> Renderer::BuildHeterogeneousVolumeShadows(const RenderScene& scene)
     uint32 overLimit = 0;
     uint32 setupFailures = 0;
     uint32 avsmTooLarge = 0;
-    uint32 cameraUnsupportedType = 0;
     uint32 cameraSetupFailures = 0;
     uint32 cameraTooLarge = 0;
     const Span<const ShadowViewSetup> shadowViews = shadows_.views.View();
@@ -31,11 +30,15 @@ Result<void> Renderer::BuildHeterogeneousVolumeShadows(const RenderScene& scene)
         }
 
         setupFailures += result.heterogeneousVolumeShadows.setupFailures;
-        // 반투명 합성 카메라 맵(47.5e절 HV6c1)은 HV를 그리는 view만이다.
-        BuildHeterogeneousVolumeCameraMap(heterogeneousVolume_, result.view,
-                                          wanted && !result.heterogeneousVolumes.volumes.IsEmpty(),
-                                          result.heterogeneousVolumeShadows);
-        cameraUnsupportedType += result.heterogeneousVolumeShadows.cameraUnsupportedType;
+        // 반투명 합성 카메라 맵(47.5e절 HV6c1·HV6c2)은 HV를 그리는 view만이다.
+        if (auto camera = BuildHeterogeneousVolumeCameraMap(
+                heterogeneousVolume_, result.view, result.heterogeneousVolumes,
+                wanted && !result.heterogeneousVolumes.volumes.IsEmpty(),
+                result.heterogeneousVolumeShadows);
+            !camera) {
+            return camera;
+        }
+
         cameraSetupFailures += result.heterogeneousVolumeShadows.cameraSetupFailures;
         if (auto appended = AppendHeterogeneousVolumeShadowRecords(
                 result.heterogeneousVolumeShadows, maxLightGridEntries_,
@@ -79,14 +82,6 @@ Result<void> Renderer::BuildHeterogeneousVolumeShadows(const RenderScene& scene)
 
     lastHeterogeneousVolumeAvsmTooLarge_ = avsmTooLarge;
     // 반투명 합성 카메라 맵(47.5e절 HV6c1)이다.
-    if (cameraUnsupportedType > 0 && !heterogeneousVolumeCameraTypeReported_) {
-        heterogeneousVolumeCameraTypeReported_ = true;
-        Log::Warning(LogRenderer,
-                     "render.translucency.heterogeneous_volumes.type 0 (adaptive volumetric "
-                     "camera map) is not supported yet; heterogeneous volumes are composited "
-                     "with translucency without a camera map (reported once)");
-    }
-
     if (cameraSetupFailures > 0 && !heterogeneousVolumeCameraSetupReported_) {
         heterogeneousVolumeCameraSetupReported_ = true;
         Log::Warning(LogRenderer,

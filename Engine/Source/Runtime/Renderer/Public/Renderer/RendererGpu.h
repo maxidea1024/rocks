@@ -1657,13 +1657,18 @@ private:
     //   - AVSM: view 버퍼를 0(노드 0개 — 투과율 1)으로 지우고 맵마다 시전 볼륨마다 AVSM CS가 list를
     //     만들어 앞 list와 합친 뒤 압축 CS가 view 버퍼에 쓴다. 합치기·압축 CS가 없으면 Warning 한
     //     번, 빈 버퍼다.
+    //   - AVSM 카메라 맵(47.5e절 HV6c2): 광원 맵 뒤에 view 목록 볼륨마다 같은 AVSM CS가 카메라
+    //     기록으로 list를 만들고 합쳐 카메라 구역에 압축한다(sceneDepth — base pass 깊이, 장면
+    //     깊이 자르기에 쓴다).
     // 머티리얼에 CS가 없으면 그 볼륨을 건너뛴다(머티리얼마다 Warning 한 번). 쓰지 않는 쪽은 빈
-    // 자원이다.
+    // 자원이다. 오류: 광원 데이터가 없음·카메라 맵인데 장면 깊이가 없음(InvalidArgument), 할당
+    // 실패.
     Result<HeterogeneousVolumeShadowResources> AddHeterogeneousVolumeShadowPasses(
         graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
         PipelineCache& cache, Array<ImportedTexture>& importedTextures,
         const RenderViewResult& view, const MeshPassParameters& sceneParameters,
-        const SharedConstantBindings& bindings, GraphBufferView lightData) noexcept;
+        const SharedConstantBindings& bindings, GraphBufferView lightData,
+        GraphTexture sceneDepth) noexcept;
     // 이종 볼륨이 장면 velocity를 쓰는 view인가다(47.5d절 HV5 — HeterogeneousVolumeWritesVelocity ∧
     // 볼륨 있음 ∧ 장치가 RG16Float storage 쓰기를 함). 참이면 장면 velocity를 storage로도 만든다.
     bool HeterogeneousVolumeVelocityStorage(graphics::Device& device,

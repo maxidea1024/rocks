@@ -136,6 +136,13 @@ struct HeterogeneousVolumeSettings {
     int32 composition = 0;
     bool refractionUseAvsm = true;
     float refractionTransmittanceThreshold = 0.9f;
+    // AVSM 카메라 맵(47.5e절 HV6c2): 축소 배율(UE Shadows.CameraDownsampleFactor 2 — max(값, 1)),
+    // 광선을 장면 깊이에서 자르는가(UE Shadows.UseCameraSceneDepth 0), 단일 산란이 행진 투과율 대신
+    // 카메라 맵을 읽어 겹친 볼륨이 서로 가리는가(UE SupportOverlappingVolumes 0 — 합성 켬 ∧ 종류
+    // 0일 때만)다.
+    int32 shadowCameraDownsampleFactor = 2;
+    bool shadowUseCameraSceneDepth = false;
+    bool supportOverlappingVolumes = false;
 };
 
 // local bounds다(중심·반 크기). sphereRadius는 world bounds의 구 반경이다(UE FBoxSphereBounds —

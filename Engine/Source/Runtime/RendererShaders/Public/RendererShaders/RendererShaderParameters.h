@@ -2165,7 +2165,9 @@ struct alignas(16) HeterogeneousVolumeConstants {
     shader::ShaderFloat4 hvResolution;
     // (step 크기 — 0 이하면 voxel에서, step 계수, 그림자 step 크기, 그림자 step 계수)다.
     shader::ShaderFloat4 hvSteps;
-    // (광원 번호 목록 offset, 광원 수, Beer 카메라 텍스처 쓰기 0/1 — 47.5e절 HV6c1, 0)이다.
+    // (광원 번호 목록 offset, 광원 수, Beer 카메라 텍스처 쓰기 0/1 — 47.5e절 HV6c1, 겹친 볼륨의
+    // AVSM 카메라 기록 위치 + 1 — HV6c2, 0이면 행진)이다. 카메라 그림자 맵 CS(HV6c2)는 z = 장면
+    // 깊이 자르기 0/1이고 hvView.x = 카메라 축소 배율이다.
     shader::ShaderUint4 hvLights;
     // 조명 캐시(47.5c절 HV3): (캐시 해상도 xyz — float, 캐시를 쓰지 않으면 0, 그림자 bias cm —
     // UE CalcShadowBias), (voxel 범위 min xyz, 캐시 방식 0–2), (voxel 범위 max xyz, 발광·투과율

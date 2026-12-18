@@ -8367,7 +8367,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         if (drawMaterials) {
             auto volumeShadows = AddHeterogeneousVolumeShadowPasses(
                 device, handles, graph, cache, importedTextures, view, *parameters, bindings,
-                lightGridOutput.lightDataView);
+                lightGridOutput.lightDataView, depth.Value());
             if (!volumeShadows) {
                 return Result<void>::Failure(volumeShadows.Error());
             }
