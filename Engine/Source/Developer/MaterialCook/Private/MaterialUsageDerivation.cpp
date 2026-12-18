@@ -1,3 +1,5 @@
+#include "MaterialCookLog.h"
+
 #include <Core/Algorithms.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
@@ -7,6 +9,41 @@
 
 // 머티리얼 사용 대상 유도다(Docs/Design/MaterialSystem 12.8절 MS3g).
 namespace rocks {
+namespace {
+
+// out에 없는 이름이면 더한다(정렬은 유도 끝에 한 번).
+Result<void> UsageDerivationAddName(Array<String>& out, StringView value) noexcept {
+    for (const String& name : out) {
+        if (name.View() == value) {
+            return Result<void>::Success();
+        }
+    }
+
+    String name(out.GetAllocator());
+    if (auto assigned = name.TryAssign(value); !assigned) {
+        return assigned;
+    }
+
+    return out.TryPushBack(Move(name));
+}
+
+// 참조자의 TerrainMaterial 태그 값이 지금 따라가는 머티리얼·instance를 가리키는가다(12.8절 TNR4a).
+// 읽지 못하는 값(빈 값 포함)과 null id는 태그를 내는 지형 코드의 결함이라 건너뛰지 않는다 — 영어
+// Log Error와 InvalidArgument.
+Result<bool> UsageDerivationTerrainTagMatches(const AssetIndexEntry& referencer,
+                                              const PackageTag& tag, AssetId current) noexcept {
+    auto parsed = AssetId::TryParse(tag.value.View());
+    if (!parsed || parsed.Value().IsNull()) {
+        Log::Error(LogMaterialCook,
+                   "Package {Referencer} has a {Key} tag whose value '{Value}' is not an asset id",
+                   referencer.id, material::TerrainMaterialTagKey, tag.value.View());
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Result<bool>::Success(parsed.Value() == current);
+}
+
+} // namespace
 
 Result<void> DeriveMaterialVertexInputs(const AssetIndex& index, AssetId material,
                                         Array<String>& out) noexcept {
@@ -67,26 +104,33 @@ Result<void> DeriveMaterialVertexInputs(const AssetIndex& index, AssetId materia
             }
 
             for (const PackageTag& tag : referencer->tags) {
+                // 지형 태그는 값이 가리키는 머티리얼 하나에만 붙는다(12.8절 TNR4a).
+                if (tag.key.View() == material::TerrainMaterialTagKey) {
+                    auto matched = UsageDerivationTerrainTagMatches(*referencer, tag, current);
+                    if (!matched) {
+                        // 실패면 정렬 전 중간 목록을 남기지 않는다.
+                        out.Clear();
+                        return Result<void>::Failure(matched.Error());
+                    }
+
+                    if (!matched.Value()) {
+                        continue;
+                    }
+
+                    if (auto added = UsageDerivationAddName(out, material::TerrainVertexInputName);
+                        !added) {
+                        return added;
+                    }
+
+                    continue;
+                }
+
                 if (!(tag.key.View() == material::VertexInputTypeTagKey) || tag.value.IsEmpty()) {
                     continue;
                 }
 
-                bool known = false;
-                for (const String& name : out) {
-                    known = known || name.View() == tag.value.View();
-                }
-
-                if (known) {
-                    continue;
-                }
-
-                String name(allocator);
-                if (auto assigned = name.TryAssign(tag.value.View()); !assigned) {
-                    return assigned;
-                }
-
-                if (auto pushed = out.TryPushBack(Move(name)); !pushed) {
-                    return pushed;
+                if (auto added = UsageDerivationAddName(out, tag.value.View()); !added) {
+                    return added;
                 }
             }
         }
