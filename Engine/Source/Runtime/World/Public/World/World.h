@@ -4,6 +4,7 @@
 #include <Collision/CollisionProfileTable.h>
 #include <Config/CVarDefinition.h>
 #include <Base/Guid.h>
+#include <Base/NumericLimits.h>
 #include <World/LevelPlacementSyncPurpose.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/HashSet.h>
@@ -395,10 +396,10 @@ struct WorldDesc {
     GcBudget gcBudget;
     // GC 일정(증분·주기 전체 수집, 전체 수집 뒤 회수 예산)이다.
     WorldGcSchedule gcSchedule;
-    // 주면 World의 GC 표식(증분 slice, 전체 수집, 종료 수집)을 이 scheduler로 병렬로 한다(GC 설계
+    // 주면 World의 GC 마킹(증분 slice, 전체 수집, 종료 수집)을 이 scheduler로 병렬로 한다(GC 설계
     // GC-S4 — ObjectRegistry::StepCollection의 scheduler 규칙). 빌림이며 시작된 scheduler여야 하고
     // World보다 오래 살아야 한다. World를 그 worker 스레드에서 tick하지 않는다. 없으면 직렬
-    // 표식이다.
+    // 마킹이다.
     WorkerScheduler* gcScheduler = nullptr;
     // 초기화할 WorldSubsystem 종류다. 배열은 Initialize가 끝날 때까지 살아 있어야 한다.
     Span<const WorldSubsystemType> subsystems;
@@ -408,9 +409,9 @@ struct WorldDesc {
     OuterSubsystemLookup outerSubsystems;
     // Level마다 GC 클러스터를 만든다(기본 — Docs/Design/GarbageCollectionScale.ko.md 13.3절).
     // Level이 클러스터 루트이고 SpawnActor·AddComponent로 만든 리플렉션 Actor·Component가 가입한다.
-    // 끄는 것은 측정 비교와 객체 단위 표식 순서를 보는 시험용이다.
+    // 끄는 것은 측정 비교와 객체 단위 마킹 순서를 보는 시험용이다.
     bool levelClusters = true;
-    // 설정 문맥이다(선택 — Docs/Design/CVarSystem.ko.md 14.2절). 있으면 Initialize가 Global의 자식
+    // 설정 문맥이다(선택 — Docs/Design/CVarSystem/README.ko.md 14.2절). 있으면 Initialize가 Global의 자식
     // CVar 범위를 만들고 Shutdown이 파괴한다(CVarScope). World와 같은 게임 lane이 소유하고
     // World보다 오래 살아야 한다(범위가 남은 채 문맥을 파괴하면 문맥이 Fatal로 잡는다).
     config::ConfigContext* settings = nullptr;
@@ -573,7 +574,7 @@ public:
         return gcSchedule_;
     }
 
-    // GC 표식에 쓰는 병렬 scheduler다(WorldDesc::gcScheduler — 없으면 nullptr, 직렬).
+    // GC 마킹에 쓰는 병렬 scheduler다(WorldDesc::gcScheduler — 없으면 nullptr, 직렬).
     WorkerScheduler* GcScheduler() const noexcept {
         return gcScheduler_;
     }
@@ -697,10 +698,11 @@ public:
         return shutdownRequested_;
     }
 
-    // 충돌 profile 표다(Docs/Design/CollisionData.ko.md 9절 CD2): Initialize가 설정 문맥의
-    // CollisionSettings로 만든다. 문맥이 없거나 CollisionSettings가 등록되지 않았으면 빈 표다(모든
-    // 이름이 profileMissing — PrimitiveComponent가 사용자 지정 값으로 해석한다). 참조는 World 수명
-    // 동안 유효하고, Initialize가 테이블을 바꾸므로 그 전에 얻은 profile 포인터는 쓰지 않는다.
+    // 충돌 profile 테이블이다(Docs/Design/CollisionData.ko.md 9절 CD2): Initialize가 설정 문맥의
+    // CollisionSettings로 만든다. 문맥이 없거나 CollisionSettings가 등록되지 않았으면 빈
+    // 테이블이다(모든 이름이 profileMissing — PrimitiveComponent가 사용자 지정 값으로 해석한다).
+    // 참조는 World 수명 동안 유효하고, Initialize가 테이블을 바꾸므로 그 전에 얻은 profile 포인터는
+    // 쓰지 않는다.
     const CollisionProfileTable& CollisionProfiles() const noexcept {
         return collisionProfiles_;
     }
@@ -1893,6 +1895,15 @@ public:
     //   if (data && !data.Value().IsNull()) { /* 자료 요청 */ }
     Result<AssetId> GetLevelLightingData(ObjectHandle level) const noexcept;
 
+    // level이 파괴 요청을 받았는지다(DestroyLevel 뒤 실제 파괴 전 — 레벨 listener Removing이 이미
+    // 지났다). 편입 뒤 이미 있는 Level을 훑는 쪽이 파괴 대기 Level을 건너뛸 때
+    // 쓴다(Docs/Design/Ignis 14.6.8절). 이 World의 Level이 아니면 StaleHandle이다.
+    //
+    // 사용 예:
+    //   auto pending = world.IsLevelPendingDestroy(level);
+    //   if (pending && !pending.Value()) { /* 맡기 */ }
+    Result<bool> IsLevelPendingDestroy(ObjectHandle level) const noexcept;
+
     // level을 레벨 인스턴스로 편입했으면 그 Guid다(LevelAdoptOptions::levelInstanceGuid — 단독
     // 편입·CreateLevel은 빈 Guid, WorldEditing 2.3절). 그 Level의 Actor는 World 안 Entity ID가
     // DeriveGuid(LevelInstanceEntityDomain, 이 Guid, 레벨 지역 값)이다(AdoptActors도 같다). 이
@@ -2565,7 +2576,7 @@ private:
     Result<void> AdvanceComponent(ObjectHandle actor, ObjectHandle component,
                                   bool* externalFault = nullptr) noexcept;
     // AddComponentAt의 목록 끝 자리다.
-    static constexpr usize AppendComponentPosition = ~static_cast<usize>(0);
+    static constexpr usize AppendComponentPosition = NumericLimits<usize>::Max();
     // AddComponent 본체다: position은 소유 목록 안 자리(끝을 넘으면 끝), advance가 거짓이면 hook
     // 단계를 미룬다(AddComponentForRegeneration — Constructed로 남는다). regeneration이 있으면 그
     // 기록의 이름·출처로 만든다(c6a-D5).
@@ -2630,7 +2641,8 @@ private:
     void EnableActor(ObjectHandle actor, bool enabled, bool spawning = false) noexcept;
     bool EnableComponent(ObjectHandle component, bool enabled, bool spawning = false) noexcept;
     // ---- 외부 instance 수명 통로(ScriptRuntime 11장 14절 EI3b1a — WorldExternalLifecycle.cpp)
-    // ---- object(Borrow 안 value)의 타입이 hook을 선언했으면 그 수명 함수표, 아니면 nullptr다.
+    // ---- object(Borrow 안 value)의 타입이 hook을 선언했으면 그 수명 함수 테이블, 아니면
+    // nullptr다.
     static const RuntimeExternalInstanceOps*
     ExternalLifecycleOf(const Object& value, ExternalLifecycleHook hook) noexcept;
     // 타입이 선언한 통로 hook 비트다(통로가 없으면 0).
@@ -3199,7 +3211,7 @@ private:
     Array<ObjectHandle> pendingComponentStart_;
     Array<ObjectHandle> destroyActors_;
     Array<ObjectHandle> destroyComponents_;
-    // 재생성 끝내기가 쥔 자리 표다(RegenerationSlot).
+    // 재생성 끝내기가 쥔 자리 테이블이다(RegenerationSlot).
     Array<RegenerationSlot> regenerationSlots_;
     // 지금 재생성 묶음이 끝낸 Actor·component다(IsEndedForRegeneration — 32.79절 c6b-D1).
     HashSet<ObjectHandle> regenerationEnded_;
@@ -3269,7 +3281,7 @@ private:
     uint32 hookDepth_ = 0;
     // 스크립트 프레임 끝 엔진 단계를 도는 동안 그 단계의 hook 깊이다(아니면 NoFrameEndStage —
     // EndActorsForRegeneration이 이 깊이에서만 Tick 안을 허용한다, ScriptRuntime 30장 32.40절).
-    static constexpr uint32 NoFrameEndStage = ~uint32(0);
+    static constexpr uint32 NoFrameEndStage = NumericLimits<uint32>::Max();
     uint32 frameEndHookDepth_ = NoFrameEndStage;
     // Subsystem Initialize 구간의 hook 깊이다(그 밖이면 0 — BindActorLedger가 이 깊이를 허용한다).
     // 예외는 Initialize만을 위한 것이다: 실패 되돌림의 Deinitialize도 같은 깊이에서 돌지만 장부를

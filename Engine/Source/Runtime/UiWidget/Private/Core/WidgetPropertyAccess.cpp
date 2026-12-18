@@ -107,20 +107,27 @@ bool BindingSourceWritable(const TypeLease& source, usize field, Guid fieldId) n
 
 } // namespace
 
-Result<WidgetPropertyAccess> ValidateWidgetPropertyBinding(const TypeLease& source,
-                                                           const TypeLease& target,
-                                                           Guid sourceField, Guid targetField,
-                                                           ViewModelBindingMode mode) noexcept {
+Result<WidgetPropertyAccess>
+ValidateWidgetPropertyBinding(const TypeLease& source, const TypeLease& target, Guid sourceField,
+                              Guid targetField, ViewModelBindingMode mode,
+                              WidgetCompileDiagnosticCode& code) noexcept {
+    // 실패 원인 코드를 적고 오류를 돌려준다(53.5.3절 5항 테이블).
+    const auto fail = [&code](WidgetCompileDiagnosticCode reason, ErrorCode error) noexcept {
+        code = reason;
+        return Result<WidgetPropertyAccess>::Failure(error);
+    };
+
+    code = WidgetCompileDiagnosticCode::None;
     const usize from = source.FieldIndex(sourceField);
     const usize to = target.FieldIndex(targetField);
     if (from == TypeLease::NoField || to == TypeLease::NoField) {
-        return Result<WidgetPropertyAccess>::Failure(ErrorCode::NotFound);
+        return fail(WidgetCompileDiagnosticCode::BindingFieldMissing, ErrorCode::NotFound);
     }
 
     const auto& sourceValue = source.Schema().fields[from].value;
     const auto& targetValue = target.Schema().fields[to].value;
     if (sourceValue.kind != targetValue.kind || sourceValue.type != targetValue.type) {
-        return Result<WidgetPropertyAccess>::Failure(ErrorCode::TypeMismatch);
+        return fail(WidgetCompileDiagnosticCode::BindingTypeMismatch, ErrorCode::TypeMismatch);
     }
 
     if (mode == ViewModelBindingMode::OneWayToSource) {
@@ -128,15 +135,17 @@ Result<WidgetPropertyAccess> ValidateWidgetPropertyBinding(const TypeLease& sour
         // 소스 읽기·대상 setter는 쓰지 않는다 — 대상 접근자는 없다.
         const auto* targetOps = target.FieldOps(to);
         if (!targetOps || !targetOps->read) {
-            return Result<WidgetPropertyAccess>::Failure(ErrorCode::Unsupported);
+            return fail(WidgetCompileDiagnosticCode::BindingInvalid, ErrorCode::Unsupported);
         }
 
         if (target.NotifyIndex(targetField) == NotifyIndexNone) {
-            return Result<WidgetPropertyAccess>::Failure(ErrorCode::InvalidArgument);
+            return fail(WidgetCompileDiagnosticCode::ViewModelBindingModeInvalid,
+                        ErrorCode::InvalidArgument);
         }
 
         if (!BindingSourceWritable(source, from, sourceField)) {
-            return Result<WidgetPropertyAccess>::Failure(ErrorCode::Unsupported);
+            return fail(WidgetCompileDiagnosticCode::ViewModelBindingModeInvalid,
+                        ErrorCode::Unsupported);
         }
 
         return Result<WidgetPropertyAccess>::Success(WidgetPropertyAccess{});
@@ -144,19 +153,20 @@ Result<WidgetPropertyAccess> ValidateWidgetPropertyBinding(const TypeLease& sour
 
     const auto* ops = source.FieldOps(from);
     if (!ops || !ops->read) {
-        return Result<WidgetPropertyAccess>::Failure(ErrorCode::Unsupported);
+        return fail(WidgetCompileDiagnosticCode::BindingInvalid, ErrorCode::Unsupported);
     }
 
     auto forward = ResolveWidgetProperty(target, targetField);
     if (!forward) {
-        return forward;
+        return fail(WidgetCompileDiagnosticCode::BindingInvalid, forward.Error());
     }
 
     // 바뀔 때 따라가려면 소스가 Notify 필드여야 한다(자산 컴파일 때 막는다 — 갱신된다고 믿은 결합이
     // 조용히 멈추지 않게, 53.5.3절 3항).
     if (mode != ViewModelBindingMode::OneTime &&
         source.NotifyIndex(sourceField) == NotifyIndexNone) {
-        return Result<WidgetPropertyAccess>::Failure(ErrorCode::InvalidArgument);
+        return fail(WidgetCompileDiagnosticCode::ViewModelNotifyMissing,
+                    ErrorCode::InvalidArgument);
     }
 
     if (mode != ViewModelBindingMode::TwoWay) {
@@ -165,11 +175,13 @@ Result<WidgetPropertyAccess> ValidateWidgetPropertyBinding(const TypeLease& sour
 
     // 양방향은 대상 쪽 변경도 받는다 — 대상 필드도 Notify다.
     if (target.NotifyIndex(targetField) == NotifyIndexNone) {
-        return Result<WidgetPropertyAccess>::Failure(ErrorCode::InvalidArgument);
+        return fail(WidgetCompileDiagnosticCode::ViewModelBindingModeInvalid,
+                    ErrorCode::InvalidArgument);
     }
 
     if (!BindingSourceWritable(source, from, sourceField)) {
-        return Result<WidgetPropertyAccess>::Failure(ErrorCode::Unsupported);
+        return fail(WidgetCompileDiagnosticCode::ViewModelBindingModeInvalid,
+                    ErrorCode::Unsupported);
     }
 
     return forward;

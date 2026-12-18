@@ -167,7 +167,7 @@ struct ThreadStackRange {
 // 현재 스레드의 스택 주소 범위다(Windows GetCurrentThreadStackLimits, macOS
 // pthread_get_stackaddr_np·pthread_get_stacksize_np, Android pthread_getattr_np). 정적 저장
 // 기간이어야 하는 객체가 함수 안 지역 변수로 만들어졌는지 확인하는 데 쓴다(CVar 핸들 — Docs/Design/
-// CVarSystem.ko.md 4.2절). OS 조회 실패는 Fatal이다. 스레드: 아무 스레드에서나 부를 수 있고 그
+// CVarSystem/README.ko.md 4.2절). OS 조회 실패는 Fatal이다. 스레드: 아무 스레드에서나 부를 수 있고 그
 // 스레드의 범위를 돌려준다.
 //
 // 사용 예:

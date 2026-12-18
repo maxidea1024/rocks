@@ -269,7 +269,7 @@ TEST(UiWidget_AssetRejectsBindingFromPlainField) {
     WidgetCompileDiagnostic diagnostic(bench.allocator);
     auto compiled = blueprint->Compile(*bench.objects, bench.allocator, nullptr, &diagnostic);
     CHECK(!compiled && compiled.Error() == ErrorCode::InvalidArgument);
-    CHECK(diagnostic.code == WidgetCompileDiagnosticCode::BindingInvalid);
+    CHECK(diagnostic.code == WidgetCompileDiagnosticCode::ViewModelNotifyMissing);
 }
 
 namespace {

@@ -9,7 +9,7 @@
 #include <Object/RuntimeTypeOps.h>
 
 // 콘솔 설정의 값 종류·성질·설명과 콘솔 입출력 타입이다(Docs/Design/ConfigSystem.ko.md 5절,
-// CVarSystem.ko.md — 설정 snapshot은 Config/ConfigSnapshot.h). 콘솔 설정은 CVar(핸들·동적 변수 —
+// CVarSystem/README.ko.md — 설정 snapshot은 Config/ConfigSnapshot.h). 콘솔 설정은 CVar(핸들·동적 변수 —
 // Config/CVar.h, ConfigContext::RegisterDynamic)와 설정 struct 필드의 ConsoleName이다. 등록과
 // 조회는 ConfigContext가 한다(ConfigContext.h). UE 대응: 콘솔 설정은 console
 // variable(IConsoleVariable), 콘솔 명령은 console command다.
@@ -60,7 +60,7 @@ constexpr bool HasFlag(uint32 flags, ConsoleSettingFlags flag) noexcept {
 ValueKind ConsoleValueKind(ConsoleValueType type) noexcept;
 
 // 기본 영역 이름 공간 표다(5.1절 — 이름의 첫 마디). `cvar`·`cheat`·`obj`는 CVar 도구·치트·객체
-// 콘솔 자리다(Docs/Design/CVarSystem.ko.md 15절). ConfigContext::RegisterConsoleRegion으로 더한다.
+// 콘솔 자리다(Docs/Design/CVarSystem/README.ko.md 15절). ConfigContext::RegisterConsoleRegion으로 더한다.
 inline constexpr StringView DefaultConsoleRegions[] = {
     "render", "graph", "stream", "shader", "quality", "net",   "physics", "log",
     "game",   "input", "audio",  "ui",     "cvar",    "cheat", "obj"};

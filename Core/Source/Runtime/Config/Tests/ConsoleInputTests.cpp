@@ -5,7 +5,7 @@
 #include <Core/Text/StringBuilder.h>
 
 // 콘솔 입력·명령·sync 지점·콜백·설정 snapshot 시험이다(Docs/Design/ConfigSystem.ko.md 5.2·5.3절,
-// CVarSystem.ko.md 15절): 입력 문법(`<이름>`·`<이름> ?`·`<이름> <값>`·`<이름> reset`·`<명령>
+// CVarSystem/README.ko.md 15절): 입력 문법(`<이름>`·`<이름> ?`·`<이름> <값>`·`<이름> reset`·`<명령>
 // <인자…>`), 자동완성, 명령(cvar::Command — 매개변수 인자, BindCommand 대상)이 sync 지점에서만
 // 실행되는지, 콜백이 Sync 끝에 구독 순서대로 불리는지(바뀐 대상만, 콜백 안 Sync는 Busy), snapshot
 // 세대·재사용·불변.

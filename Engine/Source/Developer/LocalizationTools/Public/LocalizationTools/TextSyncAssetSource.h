@@ -6,11 +6,12 @@
 #include <Core/Text/String.h>
 #include <LocalizationTools/AssetTextGather.h>
 
-// text-sync가 에셋 문구를 모으려고 호스트에게 묻는 에셋 공급이다(Docs/Design/Localization 7.3절
-// "LZ5c3d1 구현 규칙"). 명령은 에셋을 열 줄 모르고(LocalizationTools는 AssetDatabase·World에 기대지
-// 않는다), 에디터 패키지 집합과 편집 World를 가진 호스트가 마운트의 에셋을 열거하고 에셋 하나를
-// 열어 모은다. 명령은 열거를 경로 순으로 정렬하고 모은 문구를 Content 아래 첫 폴더의 domain에 넣어
-// `SyncTextFiles`(TextSyncAssets::Sync)에 넘긴다.
+// text-sync·text-check가 에셋 문구를 모으려고 호스트에게 묻는 에셋
+// 공급이다(Docs/Design/Localization 7.3절 "LZ5c3d1 구현 규칙"·"LZ5c3e1 구현 규칙"). 명령은 에셋을
+// 열 줄 모르고(LocalizationTools는 AssetDatabase·World에 기대지 않는다), 에디터 패키지 집합과 편집
+// World를 가진 호스트가 마운트의 에셋을 열거하고 에셋 하나를 열어 모은다. 명령은 열거를 경로 순으로
+// 정렬하고 모은 문구를 Content 아래 첫 폴더의 domain에 넣어 `SyncTextFiles`(TextSyncAssets::Sync)에
+// 넘긴다.
 //
 // 사용 예(호스트):
 //   class HostAssets final : public TextSyncAssetSource {

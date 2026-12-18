@@ -104,7 +104,7 @@ public:
     }
 
     // metric 키의 값이다(Docs/Design/UiToolkit 42.2절 — 부품 ApplyStyles에서 읽는다). 스타일
-    // revision이 바뀐 뒤 처음 부를 때 표의 모든 키를 한 번 풀어 배열에 두고, 그 뒤로는 배열을
+    // revision이 바뀐 뒤 처음 부를 때 테이블의 모든 키를 한 번 풀어 배열에 두고, 그 뒤로는 배열을
     // 읽는다(문자열 비교·부모 사슬 탐색이 부품마다 일어나지 않는다). 해석 규칙:
     // - 활성 집합(부모 사슬 포함)에 키 이름이 있으면 그 값이다.
     // - 없으면 키의 기본값 식을 활성 집합의 단계 항목("Spacing.*"·"Radius.*")으로 만든
@@ -113,7 +113,8 @@ public:
     //   남기고 다른 키의 기본값 식을 기본 단계로 푼다. 단계 키 자신("Spacing.Small" 등)은 첫
     //   규칙대로 등록 값 그대로다(앱이 정한 명시 값 — 덮지 않는다).
     // - 등록부가 없으면 DefaultStyleMetrics로 푼 기본값이다.
-    // 표 밖 키(index가 표 크기 이상)는 계약 위반이다(단언, 릴리스는 오류 로그 + 기본 단계 값).
+    // 테이블 밖 키(index가 테이블 크기 이상)는 계약 위반이다(단언, 릴리스는 오류 로그 + 기본 단계
+    // 값).
     //
     // 사용 예:
     //   void ApplyStyles(const UiHostServices& host) noexcept override {
@@ -157,8 +158,30 @@ public:
     // — 22.6절).
     uint64 FrameActionEpoch() const noexcept;
 
+    // 배치 전에 할 일이다(Docs/Design/UiToolkit/53-Ut6Completion/53.05-Uh1Design.ko.md 53.5.2절
+    // 8항 — ViewModel 지연·매 프레임 결합). Application이 PrepareLayout 시작(입력 처리 뒤, 묶음
+    // 평가·측정 전)에 넣은 순서대로 돌린다. 도는 중 넣은 항목은 같은 배치의 다음 바퀴에 돈다(상한
+    // MaxLayoutRounds 바퀴 — 넘는 항목은 다음 배치로 남고 Warning이다). 그래서 매 프레임 다시 넣을
+    // 일은 여기 말고 DeferFrameAction을 거쳐 넣는다. Shutdown·소멸에서는 돌리지 않고 버린다. 항목은
+    // 대상을 약하게 잡는다. 실패: 빈 delegate InvalidArgument, 할당 실패 OutOfMemory.
+    //
+    // 사용 예(통지에서 배치 전 한 번):
+    //   (void)host->DeferUntilLayout(Delegate<void()>::CreateLambda(
+    //       [weak = WeakPtr<Element>(self)]() noexcept { if (auto e = weak.Lock()) { ... } }));
+    Result<void> DeferUntilLayout(Delegate<void()>&& action) noexcept;
+    // 배치를 하나 시작해(LayoutPass가 오른다) 대기열을 돌린다. 다시 들어오면 0이다. 돈 항목 수다.
+    usize RunLayoutActions() noexcept;
+    usize PendingLayoutActionCount() const noexcept;
+    // 돌리지 않고 버린다. 버린 수다.
+    usize DiscardLayoutActions() noexcept;
+    // 시작한 배치 수다(처음 0). 대기열을 쓰는 쪽이 "이 배치에 이미 실행함"을 가린다.
+    uint64 LayoutPass() const noexcept;
+
+    // 한 번의 RunLayoutActions가 도는 바퀴(도는 중 넣은 항목) 상한이다.
+    static constexpr usize MaxLayoutRounds = 64;
+
     // 이 묶음을 가진 상위 층 객체다(Docs/Design/UiToolkit 22.7a절 — UiFramework Application이
-    // 자기를 달고 Application::Find가 찾는다). UiCore는 형식을 모르므로 표지 kind(형식마다 하나인
+    // 자기를 달고 Application::Find가 찾는다). UiCore는 형식을 모르므로 마커 kind(형식마다 하나인
     // 주소)가 같을 때만 돌려준다. 소유자가 사라지기 전에 SetOwner(nullptr, nullptr)로 뗀다.
     void SetOwner(const void* kind, void* owner) noexcept;
     void* FindOwner(const void* kind) const noexcept;
@@ -184,13 +207,13 @@ public:
     // 그대로이고 글꼴 언어가 바뀐 때, UE 언어 변경의 InvalidateAllWidgets). 다음 측정에서 모든
     // 요소가 ApplyTextContext를 다시 받는다.
     void InvalidateTextShaping() noexcept;
-    // 문구 적용 표지다. SetTextContext와 InvalidateTextShaping이 프로세스 전역 계수에서 새 값을
+    // 문구 적용 마커다. SetTextContext와 InvalidateTextShaping이 프로세스 전역 계수에서 새 값을
     // 받는다(다른 호스트로 옮긴 요소도 다시 적용하게 — 호스트마다 다르다). 문맥을 건 적 없는
     // 호스트는 0이다. Element가 마지막으로 적용한 값과 비교한다.
     uint64 TextEpoch() const noexcept;
 
 private:
-    // 표의 모든 metric 키를 지금 스타일로 푼다(metricRevision_이 StyleRevision과 다를 때).
+    // 테이블의 모든 metric 키를 지금 스타일로 푼다(metricRevision_이 StyleRevision과 다를 때).
     void ResolveMetrics() const noexcept;
     template <typename T>
     T ResolveMetric(const MetricKey<T>& key, const StyleMetrics& steps) const noexcept;
@@ -212,11 +235,14 @@ private:
     String appStyle_;
     Array<Delegate<void()>> teardown_;
     Array<Delegate<void()>> frameActions_;
+    Array<Delegate<void()>> layoutActions_;
     const void* ownerKind_ = nullptr;
     void* owner_ = nullptr;
     bool runningTeardown_ = false;
     bool runningFrameActions_ = false;
     uint64 frameActionEpoch_ = 0;
+    bool runningLayoutActions_ = false;
+    uint64 layoutPass_ = 0;
     uint64 styleChanges_ = 1;
     mutable uint64 inputPathRevision_ = 0;
     // 푼 metric 값과 그때의 StyleRevision이다(0이면 아직 풀지 않음 — StyleRevision은 1부터).

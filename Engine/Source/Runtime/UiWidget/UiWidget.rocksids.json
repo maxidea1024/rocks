@@ -2648,6 +2648,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::ViewModelBinding::execution",
+      "id": "bdc3e9c0e5514f4fb0aeeedf9d0b169f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::ViewModelBinding::id",
       "id": "ef9ee5f9de9f473fa2258953e16602ca",
       "aliases": [],
@@ -2678,6 +2685,13 @@
       "kind": "field",
       "name": "rocks::ui::ViewModelBinding::sourceKind",
       "id": "fb2b22cb3d484411b65ff3cb96d7f3f4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ViewModelBinding::sourcePath",
+      "id": "126097a727994aa2bbb8457e08676d6b",
       "aliases": [],
       "retired": false
     },
@@ -4063,6 +4077,13 @@
       "kind": "type",
       "name": "rocks::ui::ViewModelDefinition",
       "id": "51a2fbd017f84fd380550313a9591528",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::ViewModelExecution",
+      "id": "b45fe04544a149448b19b4f3ca0286b6",
       "aliases": [],
       "retired": false
     },

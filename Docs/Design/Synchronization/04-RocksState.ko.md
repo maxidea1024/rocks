@@ -24,7 +24,7 @@
 ### 4.3 BoundedMpscQueue
 
 - `Core/Public/Core/Containers/BoundedMpscQueue.h`(196행). Vyukov 유한 MPSC, 칸마다 64-bit 순번, 용량은 2의 거듭제곱, `Initialize`에서 한 번 할당하고 push·pop은 할당하지 않는다. 생산자는 lock-free, 소비자는 예약 후 미공개 칸에서 멈출 수 있다. T는 trivially copyable이다. 칸과 head·tail은 `alignas(CacheLineSize)`다(178–185행).
-- 사용처는 로그 큐 하나다(`Core/Public/Core/Diagnostics/LogSystem.h` 294행). CVar 쓰기 큐 후보로도 적혀 있다(`CVarSystem.ko.md` 353행).
+- 사용처는 로그 큐 하나다(`Core/Public/Core/Diagnostics/LogSystem.h` 294행). CVar 쓰기 큐 후보로도 적혀 있다(`CVarSystem/10-Sync.ko.md` 10절).
 - 시험은 순서·가득·감김, 4생산자×20000건 stress, 멈춘 생산자를 이벤트로 재현하는 시험이다(`Core/Tests/BoundedMpscQueueTests.cpp` 64·92·141행).
 
 ### 4.4 잠금 사용 현황

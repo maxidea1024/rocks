@@ -170,7 +170,7 @@ rocks::Vec3d SceneClRay(const rocks::render::RenderView& view, double pixelX,
 }
 
 // 추적 픽셀 (x, y)의 파란 잡음 jitter다(셰이더와 같다): 잡음 좌표 uint((t + 0.5) × S), frame = (첫
-// 프레임 + frameIndex) mod 8, R2 오프셋으로 옮긴 표 texel (byte + 0.5) / 256.
+// 프레임 + frameIndex) mod 8, R2 오프셋으로 옮긴 테이블 texel (byte + 0.5) / 256.
 double SceneClJitter(const VolumetricCloudSceneReadback& run, rocks::int32 x, rocks::int32 y,
                      double scale, rocks::uint32 frameIndex) noexcept {
     const rocks::uint32 frame =
@@ -278,22 +278,26 @@ struct SceneClTransmittance {
     const void* opaqueContext = nullptr;
 };
 
-// 추적 텍셀의 CPU 참조다(추적 픽셀 중심 × 2의 장면 픽셀 위치, 광선은 주어진 것).
+// 광선의 CPU 층 참조다: 카메라 cameraCm, reflection이면 반사 표본 수(44.5f절 VC6c2 — capture
+// view)다.
 rocks::render::VolumetricCloudLayerReferenceResult
-SceneClExpectedAlong(const VolumetricCloudSceneReadback& run, const rocks::Vec3d& direction,
-                     double jitter, const SceneClTransmittance& transmittance) noexcept {
+SceneClExpectedFrom(VolumetricCloudSceneMode mode, const rocks::Vec3d& cameraCm, bool reflection,
+                    const rocks::Vec3d& direction, double jitter,
+                    const SceneClTransmittance& transmittance) noexcept {
     rocks::render::RenderVolumetricCloudDesc cloud = VolumetricCloudSceneCloud();
     rocks::render::VolumetricCloudSettings settings;
     rocks::render::VolumetricCloudLayerReferenceInput input;
     input.layer =
         rocks::render::VolumetricCloudLayerOf(cloud, rocks::render::RenderSkyAtmosphereDesc{});
-    input.cameraKm = run.view.cameraLocation * (1.0 / SceneClKmToCm);
+    input.cameraKm = cameraCm * (1.0 / SceneClKmToCm);
     input.direction = direction;
     input.jitter = jitter;
     input.depthCm = SceneClSkyDepthCm;
     input.settings = settings;
-    input.sampleCountMax = rocks::render::VolumetricCloudSampleCountMax(settings, cloud, false);
-    input.shadowSampleCount = rocks::render::VolumetricCloudShadowSampleCount(settings, cloud);
+    input.sampleCountMax =
+        rocks::render::VolumetricCloudSampleCountMax(settings, cloud, reflection);
+    input.shadowSampleCount =
+        rocks::render::VolumetricCloudShadowSampleCount(settings, cloud, reflection);
     input.shadowTracingDistanceCm =
         static_cast<double>(cloud.shadowTracingDistanceKm) * SceneClKmToCm;
     input.stopTracingTransmittanceThreshold = cloud.stopTracingTransmittanceThreshold;
@@ -301,7 +305,7 @@ SceneClExpectedAlong(const VolumetricCloudSceneReadback& run, const rocks::Vec3d
     input.albedo = SceneClAlbedo;
     input.emissive = SceneClEmissive;
     input.lights[0].enabled = true;
-    input.lights[0].toLight = VolumetricCloudSceneSun(run.mode).direction;
+    input.lights[0].toLight = VolumetricCloudSceneSun(mode).direction;
     input.lights[0].illuminance =
         rocks::Vec3d(SceneClLightLevel, SceneClLightLevel, SceneClLightLevel);
     input.skyLightBottomVisibility = 1.0 - static_cast<double>(cloud.skyLightCloudBottomOcclusion);
@@ -311,6 +315,14 @@ SceneClExpectedAlong(const VolumetricCloudSceneReadback& run, const rocks::Vec3d
     input.opaqueShadow = transmittance.opaqueShadow;
     input.opaqueShadowContext = transmittance.opaqueContext;
     return rocks::render::EvaluateVolumetricCloudLayerReference(input);
+}
+
+// 추적 텍셀의 CPU 참조다(주 view 카메라, 광선은 주어진 것).
+rocks::render::VolumetricCloudLayerReferenceResult
+SceneClExpectedAlong(const VolumetricCloudSceneReadback& run, const rocks::Vec3d& direction,
+                     double jitter, const SceneClTransmittance& transmittance) noexcept {
+    return SceneClExpectedFrom(run.mode, run.view.cameraLocation, false, direction, jitter,
+                               transmittance);
 }
 
 bool SceneClNear(double actual, double expected, double relative, double absolute) noexcept {
@@ -481,6 +493,7 @@ rocks::render::RenderLightDesc VolumetricCloudSceneSun(VolumetricCloudSceneMode 
         mode == VolumetricCloudSceneMode::CloudShadowNoStrength ||
         mode == VolumetricCloudSceneMode::CloudShadowDisabled ||
         mode == VolumetricCloudSceneMode::CloudShadowApplied || surface ||
+        mode == VolumetricCloudSceneMode::CloudCaptureShadowSpace ||
         (sky && (!VolumetricCloudSceneSkyAo(mode) || VolumetricCloudSceneSkyAoSpace(mode)));
     light.cloudShadowStrength = 1.0f;
     if (mode == VolumetricCloudSceneMode::CloudShadowNoStrength) {
@@ -552,7 +565,9 @@ bool VolumetricCloudSceneSkyAo(VolumetricCloudSceneMode mode) noexcept {
 bool VolumetricCloudSceneFog(VolumetricCloudSceneMode mode) noexcept {
     return SceneClFogTilted(mode) ||
            (SceneClReconstructed(mode) && mode != VolumetricCloudSceneMode::CloudTemporal) ||
-           (VolumetricCloudSceneWithoutCloud(mode) && mode != VolumetricCloudSceneMode::NoCloud);
+           (VolumetricCloudSceneWithoutCloud(mode) && mode != VolumetricCloudSceneMode::NoCloud &&
+            mode != VolumetricCloudSceneMode::NoCloudSkyLightCapture) ||
+           mode == VolumetricCloudSceneMode::CloudCaptureFogHidden;
 }
 
 bool VolumetricCloudSceneWithoutCloud(VolumetricCloudSceneMode mode) noexcept {
@@ -560,7 +575,8 @@ bool VolumetricCloudSceneWithoutCloud(VolumetricCloudSceneMode mode) noexcept {
            mode == VolumetricCloudSceneMode::NoCloudFog ||
            mode == VolumetricCloudSceneMode::NoCloudVolumetricFog ||
            mode == VolumetricCloudSceneMode::NoCloudLocalFogInto ||
-           mode == VolumetricCloudSceneMode::NoCloudLocalFogNotInto;
+           mode == VolumetricCloudSceneMode::NoCloudLocalFogNotInto ||
+           mode == VolumetricCloudSceneMode::NoCloudSkyLightCapture;
 }
 
 bool VolumetricCloudSceneLocalFog(VolumetricCloudSceneMode mode) noexcept {
@@ -598,6 +614,8 @@ VolumetricCloudSceneFogDesc(VolumetricCloudSceneMode mode) noexcept {
     fog.directionalInscatteringColor = rocks::Vec3d();
     fog.startDistance = 0.0f;
     fog.maxOpacity = 1.0f;
+    // capture 안개 run(44.5f절 VC6c2)은 안개를 주 pass에 그리지 않는다(capture view는 그린다).
+    fog.renderInMainPass = mode != VolumetricCloudSceneMode::CloudCaptureFogHidden;
     fog.volumetricFog = VolumetricCloudSceneLocalFog(mode) ||
                         mode == VolumetricCloudSceneMode::CloudVolumetricFogTrace ||
                         mode == VolumetricCloudSceneMode::CloudVolumetricFogLate ||
@@ -645,6 +663,12 @@ VolumetricCloudSceneSkyLight(VolumetricCloudSceneMode mode) noexcept {
     sky.capturePosition = SceneClSkyCamera;
     sky.cubemapResolution = SceneClSkyCaptureResolution;
     sky.lowerHemisphereIsBlack = false;
+    // 비실시간 sky light capture run(44.5f절 VC6c2)은 원점에서 장면을 찍는다.
+    if (VolumetricCloudSceneCapturedSky(mode)) {
+        sky.realTimeCapture = false;
+        sky.capturePosition = rocks::Vec3d();
+    }
+
     if (VolumetricCloudSceneSkyAo(mode)) {
         sky.cloudAmbientOcclusion = mode != VolumetricCloudSceneMode::CloudSkyAoOff &&
                                     mode != VolumetricCloudSceneMode::CloudSkyAoSpaceOff;
@@ -736,6 +760,10 @@ rocks::Vec3d VolumetricCloudSceneCamera(VolumetricCloudSceneMode mode) noexcept 
         return SceneClSkyCamera;
     }
 
+    if (mode == VolumetricCloudSceneMode::CloudCaptureShadowSpace) {
+        return VolumetricCloudCaptureShadowCamera;
+    }
+
     return VolumetricCloudSceneSurface(mode) ? VolumetricCloudSceneSurfaceCamera
                                              : rocks::Vec3d(0.0, 0.0, 0.0);
 }
@@ -780,7 +808,29 @@ rocks::render::RenderVolumetricCloudDesc VolumetricCloudSceneCloud() noexcept {
     cloud.layerBottomAltitudeKm = SceneClBottomKm;
     cloud.layerHeightKm = SceneClHeightKm;
     cloud.groundAlbedo = rocks::Vec3d(0.4, 0.4, 0.4);
+    // 반사 view 표본 수 배율(44.5f절 VC6c2 — capture face 시야 48·그림자 5)이다. 주 view는 읽지
+    // 않는다.
+    cloud.reflectionViewSampleCountScale = 0.5f;
+    cloud.shadowReflectionViewSampleCountScale = 0.5f;
     return cloud;
+}
+
+bool VolumetricCloudSceneCapture(VolumetricCloudSceneMode mode) noexcept {
+    return mode == VolumetricCloudSceneMode::CloudCapture ||
+           mode == VolumetricCloudSceneMode::CloudCaptureHidden ||
+           mode == VolumetricCloudSceneMode::CloudCaptureFogHidden ||
+           mode == VolumetricCloudSceneMode::CloudCaptureShadowSpace;
+}
+
+bool VolumetricCloudSceneCapturedSky(VolumetricCloudSceneMode mode) noexcept {
+    return mode == VolumetricCloudSceneMode::CloudSkyLightCapture ||
+           mode == VolumetricCloudSceneMode::NoCloudSkyLightCapture;
+}
+
+rocks::render::VolumetricCloudLayerReferenceResult
+VolumetricCloudSceneCaptureReference(VolumetricCloudSceneMode mode, const rocks::Vec3d& cameraCm,
+                                     const rocks::Vec3d& direction, double jitter) noexcept {
+    return SceneClExpectedFrom(mode, cameraCm, true, direction, jitter, SceneClTransmittance{});
 }
 
 VolumetricCloudSceneGridResult CompareVolumetricCloudSceneGrid(

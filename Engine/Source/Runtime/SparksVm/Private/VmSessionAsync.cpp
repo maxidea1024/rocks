@@ -1066,6 +1066,7 @@ Result<void> VmSession::ResumeSuspended(uint32 chosen, uint64 wait, uint32 depth
     currentChildWait_ = 0;
     SettleWaits(continued);
     if (!continued) {
+        SettlePendingIsolations();
         // 하위 실행이었으면 끝나지 않은 채 끝났다: 부모 묶음에 알린다(LC6c2 리뷰 S2).
         uint32 lost = NoBytecodeIndex;
         if (childWait != 0 && DecodeWait(childWait, lost)) {
@@ -1101,6 +1102,10 @@ Result<void> VmSession::ResumeSuspended(uint32 chosen, uint64 wait, uint32 depth
     if (childWait == 0 && continued.Value().outcome == VmOutcome::Faulted) {
         NoteFault(instance, continued.Value(), true); // 실행 트리의 뿌리 fault(하위는 부모가 센다)
     }
+
+    // 재개 안의 중첩 fault가 정한 격리는 조각 끝 정리 뒤 이 자리(실행 밖 fault의 NoteFault
+    // 자리)에서 적용한다(ScriptRuntime 33.9절 e10c-D6).
+    SettlePendingIsolations();
 
     if (childWait != 0 && continued.Value().outcome != VmOutcome::Suspended) {
         if (auto finished = FinishChild(childWait, continued.Value(), depth, root, inDrain);

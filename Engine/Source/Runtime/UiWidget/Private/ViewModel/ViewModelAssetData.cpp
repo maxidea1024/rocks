@@ -43,18 +43,6 @@ ViewModelCompileResult ViewModelCompileFail(WidgetCompileDiagnostic* diagnostic,
     return ViewModelCompileResult::Failure(error);
 }
 
-// 결합 검사 오류를 진단 코드로 바꾼다(UG5 테이블 — 없는 필드·형식·그 밖).
-WidgetCompileDiagnosticCode ViewModelBindingDiagnostic(ErrorCode error) noexcept {
-    switch (error) {
-    case ErrorCode::NotFound:
-        return WidgetCompileDiagnosticCode::BindingFieldMissing;
-    case ErrorCode::TypeMismatch:
-        return WidgetCompileDiagnosticCode::BindingTypeMismatch;
-    default:
-        return WidgetCompileDiagnosticCode::BindingInvalid;
-    }
-}
-
 // 노드 번호의 노드 칸 번호다(없으면 칸을 더한다).
 Result<usize> ViewModelNodeSlot(Array<usize>& slots, usize node) noexcept {
     for (usize index = 0; index < slots.Size(); ++index) {
@@ -304,6 +292,22 @@ ViewModelCompileResult ViewModelAssetData::Compile(const WidgetExtensionCompileC
         compiled.targetField = binding.targetField;
         compiled.mode = binding.mode;
         compiled.enabled = binding.enabled;
+        // Auto는 구독하는 통지 필드 수로 푼다(53.5.2절 8항 — UE MVVMViewClass.cpp 480행). 지금
+        // 결합은 소스 필드 하나만 구독하므로 즉시다(둘 이상은 UH1c 변환 인자).
+        switch (binding.execution) {
+        case ViewModelExecution::Immediate:
+        case ViewModelExecution::Delayed:
+        case ViewModelExecution::Tick:
+            compiled.execution = binding.execution;
+            break;
+        case ViewModelExecution::Auto:
+            compiled.execution = ViewModelExecution::Immediate;
+            break;
+        default:
+            return ViewModelCompileFail(
+                context.diagnostic, WidgetCompileDiagnosticCode::BindingInvalid,
+                ErrorCode::InvalidArgument, binding.widget, binding.targetField);
+        }
 
         TypeId sourceType = context.controller;
         if (binding.sourceKind == ViewModelSourceKind::Definition) {
@@ -340,6 +344,52 @@ ViewModelCompileResult ViewModelAssetData::Compile(const WidgetExtensionCompileC
             sourceType = context.nodeTypes[*node];
         }
 
+        // 객체 참조 단계를 따라 끝 클래스를 정한다(53.5.3절 6항): 단계 필드가 있고(RUI1002), 객체
+        // 참조이며(RUI1003), 한 번 결합이 아니면 Notify다(RUI1015). 빈 칸 뒤의 값은 RUI1012다.
+        bool pathEnded = false;
+        for (const Guid& hop : binding.sourcePath) {
+            if (hop == Guid{}) {
+                pathEnded = true;
+                continue;
+            }
+
+            if (pathEnded) {
+                return ViewModelCompileFail(
+                    context.diagnostic, WidgetCompileDiagnosticCode::BindingInvalid,
+                    ErrorCode::InvalidArgument, binding.widget, binding.targetField);
+            }
+
+            auto hopLease = context.source.Types().Acquire(sourceType);
+            if (!hopLease) {
+                return ViewModelCompileResult::Failure(hopLease.Error());
+            }
+
+            const usize hopIndex = hopLease.Value().FieldIndex(hop);
+            if (hopIndex == TypeLease::NoField) {
+                return ViewModelCompileFail(
+                    context.diagnostic, WidgetCompileDiagnosticCode::BindingFieldMissing,
+                    ErrorCode::NotFound, binding.widget, binding.targetField);
+            }
+
+            const ValueType& hopValue = hopLease.Value().Schema().fields[hopIndex].value;
+            if (hopValue.kind != ValueKind::ObjectReference &&
+                hopValue.kind != ValueKind::WeakObjectReference) {
+                return ViewModelCompileFail(
+                    context.diagnostic, WidgetCompileDiagnosticCode::BindingTypeMismatch,
+                    ErrorCode::TypeMismatch, binding.widget, binding.targetField);
+            }
+
+            if (binding.mode != ViewModelBindingMode::OneTime &&
+                hopLease.Value().NotifyIndex(hop) == NotifyIndexNone) {
+                return ViewModelCompileFail(
+                    context.diagnostic, WidgetCompileDiagnosticCode::ViewModelNotifyMissing,
+                    ErrorCode::InvalidArgument, binding.widget, binding.targetField);
+            }
+
+            compiled.sourcePath[compiled.sourcePathLength++] = hop;
+            sourceType = hopValue.type;
+        }
+
         const auto* target = context.nodes.Find(binding.widget);
         if (!target) {
             return ViewModelCompileFail(context.diagnostic,
@@ -371,13 +421,13 @@ ViewModelCompileResult ViewModelAssetData::Compile(const WidgetExtensionCompileC
             return ViewModelCompileResult::Failure(targetLease.Error());
         }
 
-        auto accessor =
-            ValidateWidgetPropertyBinding(sourceLease.Value(), targetLease.Value(),
-                                          binding.sourceField, binding.targetField, binding.mode);
+        WidgetCompileDiagnosticCode reason = WidgetCompileDiagnosticCode::None;
+        auto accessor = ValidateWidgetPropertyBinding(sourceLease.Value(), targetLease.Value(),
+                                                      binding.sourceField, binding.targetField,
+                                                      binding.mode, reason);
         if (!accessor) {
-            return ViewModelCompileFail(context.diagnostic,
-                                        ViewModelBindingDiagnostic(accessor.Error()),
-                                        accessor.Error(), binding.widget, binding.targetField);
+            return ViewModelCompileFail(context.diagnostic, reason, accessor.Error(),
+                                        binding.widget, binding.targetField);
         }
 
         compiled.forward = accessor.Value();
