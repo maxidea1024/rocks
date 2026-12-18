@@ -75,7 +75,9 @@ public:
                                    ObjectHandle content) noexcept;
     // 화면에 연결된 Application이 재생 중인 애니메이션의 시간을 진행한다(화면 트리에 붙은 뒤 부른다
     // — 붙은 트리의 Application을 찾는다, 26.3절. 아니면 NotReady).
-    // QueuePlayAnimation은 다음 프레임 시작까지 초기값과 시작 콜백 적용을 미룬다.
+    // PlayAnimation은 반환 전에 첫 평가를 한다 — 시작 콜백과 시작 시각(정방향 0, 역방향 끝)의
+    // 이벤트 키 함수가 이 호출 안에서 불린다(53.6.3절 5항). QueuePlayAnimation은 다음 프레임
+    // 시작까지 초기값·시작 콜백·시작 키 적용을 미룬다.
     Result<SharedPtr<UserWidgetAnimation>>
     PlayAnimation(ObjectRegistry& objects, const WidgetAnimation& clip,
                   WidgetAnimationPlayback options = {}) noexcept;

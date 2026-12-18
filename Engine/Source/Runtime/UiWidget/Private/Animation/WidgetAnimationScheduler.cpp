@@ -116,6 +116,8 @@ void WidgetAnimationScheduler::OnFrame(double elapsed) noexcept {
         SharedPtr<UserWidgetAnimation> player;
         UserWidgetAnimation::Step step = UserWidgetAnimation::Step::Idle;
         ErrorCode error = ErrorCode::None;
+        // 키 함수가 재생 제어를 바꾸지 않았는지다(바꿨으면 이번 프레임 Finished를 내지 않는다).
+        bool kept = true;
     };
 
     Array<Work> work(players_.GetAllocator());
@@ -130,7 +132,7 @@ void WidgetAnimationScheduler::OnFrame(double elapsed) noexcept {
         ++i;
         // 일시 정지·숨김 중에도 시계 기준을 옮긴다(다시 갈 때 멈춘 동안의 시간을 더하지 않는다).
         auto delta = player->ClockDelta(elapsed);
-        Work item{player, UserWidgetAnimation::Step::Idle, ErrorCode::None};
+        Work item{player, UserWidgetAnimation::Step::Idle, ErrorCode::None, true};
         if (!delta) {
             item.error = delta.Error();
         } else if (player->Status() == WidgetAnimationStatus::Paused || !root ||
@@ -182,6 +184,13 @@ void WidgetAnimationScheduler::OnFrame(double elapsed) noexcept {
         }
     }
 
+    // 이벤트 키: 시작 알림 뒤, 끝 알림 앞에 재생 순서대로 낸다(53.6.3절 5항 — UE 평가 뒤 사건).
+    for (Work& item : work) {
+        if (item.error == ErrorCode::None) {
+            item.kept = item.player->FireEvents();
+        }
+    }
+
     // 끝: 이번 프레임의 평가가 모두 끝난 뒤 재생 순서대로 알린다(UE flush 뒤 Finished).
     for (const Work& item : work) {
         if (item.player->Status() == WidgetAnimationStatus::Ended) {
@@ -192,7 +201,7 @@ void WidgetAnimationScheduler::OnFrame(double elapsed) noexcept {
             Log::Error(LogWidgetAnimationScheduler, "A widget animation failed ({Error})",
                        ErrorCodeName(item.error));
             item.player->End(WidgetAnimationEnd::Failed);
-        } else if (item.step == UserWidgetAnimation::Step::Finished) {
+        } else if (item.step == UserWidgetAnimation::Step::Finished && item.kept) {
             item.player->End(WidgetAnimationEnd::Finished);
         }
     }

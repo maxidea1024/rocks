@@ -1,4 +1,5 @@
 #include <UiWidget/Core/WidgetTemplate.h>
+#include "../Animation/WidgetAnimationEventFunctions.h"
 #include <UiWidget/Animation/WidgetAnimation.generated.h>
 #include <UiWidget/Binding/WidgetEventCatalog.h>
 #include <ObjectSerialization/ObjectGraph.h>
@@ -13,7 +14,7 @@ namespace rocks::ui {
 
 WidgetTemplate::WidgetTemplate(Allocator& allocator) noexcept
     : animations_(allocator), graph_(allocator), bindings_(allocator), events_(allocator),
-      extensions_(allocator) {
+      animationEvents_(allocator), extensions_(allocator) {
 }
 
 Result<RootRef<UserWidget>>
@@ -194,7 +195,38 @@ WidgetTemplate::Instantiate(ObjectRegistry& objects, ObjectHandle outer, StringV
         (void)clip->BindEvents();
     }
 
-    return objects.TryPin<UserWidget>(access, root.Value().Handle());
+    auto pinned = objects.TryPin<UserWidget>(access, root.Value().Handle());
+    if (!pinned || animationEvents_.IsEmpty()) {
+        return pinned;
+    }
+
+    // 애니메이션 사건 결합은 controller 함수를 부르는 UserWidget 결합으로 등록한다(53.6.3절 3항 —
+    // 등록 실패는 인스턴스 생성 실패이고, 반쯤 결합된 인스턴스는 남기지 않고 파괴를 요청한다).
+    ErrorCode failure = ErrorCode::None;
+    {
+        auto screen = objects.ResolveForWrite<UserWidget>(access, root.Value().Handle());
+        if (!screen) {
+            failure = screen.Error();
+        } else {
+            for (const auto& binding : animationEvents_) {
+                auto callback = MakeWidgetAnimationEventCallback(objects, root.Value().Handle(),
+                                                                 binding.function);
+                auto bound = screen.Value().Get().Value()->BindToAnimationEvent(
+                    objects, binding.animation, binding.event, Move(callback), binding.userTag);
+                if (!bound) {
+                    failure = bound.Error();
+                    break;
+                }
+            }
+        }
+    }
+
+    if (failure != ErrorCode::None) {
+        (void)objects.RequestDestroy(access, root.Value().Handle());
+        return Result<RootRef<UserWidget>>::Failure(failure);
+    }
+
+    return pinned;
 }
 
 } // namespace rocks::ui

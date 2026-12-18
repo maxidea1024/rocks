@@ -1,6 +1,6 @@
 ## 53. UT6 판정과 완성(UH)
 
-- 상태: 개정 16(2026-12-18) — 판정과 단계 계획, UH1 세부 설계(53.5절), UH1a1·UH1a2·UH1b1·UH1b2·UH1c1·UH1c2 구현, UH1c3 변환 함수 구현(UH1 끝), UH2 세부 설계(53.6절), UH2a 재생 틀·UH2b 트랙 구현. 세부 설계는 단계마다 시작 때 이 장에 절로 더한다.
+- 상태: 개정 17(2026-12-18) — 판정과 단계 계획, UH1 세부 설계(53.5절), UH1a1·UH1a2·UH1b1·UH1b2·UH1c1·UH1c2 구현, UH1c3 변환 함수 구현(UH1 끝), UH2 세부 설계(53.6절), UH2a 재생 틀·UH2b 트랙·UH2c 이벤트 트랙 구현(UH2 끝). 세부 설계는 단계마다 시작 때 이 장에 절로 더한다.
   - 개정 1: UT5 구현(51장 UG1–UG6 — UG6c 측정은 다음 전체 빌드 멈춤 때)이 끝난 뒤 9장 UT6(완성)의 범위·완료 조건을 지금 코드·시험과 맞춰 본 판정이다. 바인딩·애니메이션·엔트리 목록·월드 Widget·cache는 기반이 있고 넓힐 것이 남았다. 서식 텍스트는 27장으로 대부분 통과다. 곡선·타임라인·코드 편집 Element와 접근성 OS 다리는 없다. 단계 UH1–UH10을 둔다. 전문 Designer는 Strata ST12로 넘긴다(53.3절 결정 1).
   - 개정 2(UH1 세부 설계 — 53.5절): 지금 단일 ViewModel·한 단계 결합을 UE MVVM 구조로 옮긴다 — 에셋 확장 자료 `ViewModelAssetData`와 인스턴스 확장 `WidgetViewModels`(UE `UMVVMViewClass`·`UMVVMView`), 정의 여럿과 생성 방식 6종(수동·인스턴스 생성·전역 모음·속성 경로·해석기·문맥), 방향 넷·실행 시점 넷(지연·매 프레임은 `Application` 배치 전 대기열 — 엔진 tick이 없는 UiWidget의 UE와 다른 점), 변환 함수·긴 경로·진단 코드. 통지 없는 소스는 UE와 달리 오류로 둔다(40.7절 규칙 유지, 5.5절 문장 고침). 컬렉션 → 목록은 UH3.
   - 개정 3(UH1a1 구현 — 53.5.1절 9항): UH1a를 UH1a1(확장 틀·수동·인스턴스 생성·위젯·자기 소스·옛 구조 이전)과 UH1a2(나머지 생성 방식 넷)로 나눈다. 확장 자료는 클래스마다 사슬을 모아 한 번 Compile해 값 자료(템플릿 확장)를 만들고, 수명 hook은 UE 순서(Destruct만 사용자 먼저), 결합은 Construct에서 실행한다(`Instantiate`의 외부 소스 인자를 없앤다). `Manual`만 늘 설정 가능하고 그 밖은 `settable`(UE `bCreateSetterFunction`)을 따른다.
@@ -17,6 +17,7 @@
   - 개정 14(UH2a 구현 — 53.6.1절 7항 결과): 평가기·Application 부착 자료·해체 취소·시계 소스·사건 결합·통계를 구현했다. UiWorld 게임 시계는 새 GameInstance Subsystem `GameUiClock`이 viewport Subsystem에 GameInstance를 알리고, 소스가 UI 프레임마다 World 시계를 읽는다. 결합은 에셋으로 만든 클립(stable ID)만 받는다.
   - 개정 15(UH1 리뷰 반영 — 53.5.4절): Construct 두 번 정리, 정의마다 모음 다시 찾기(`followCollection`), CreateInstance 객체 번호 이름·optional 거절, 같은 값 SetViewModel 무시, 지연 대기열 Resolve 실패 처리, 재귀 Warning 문구, 유휴 창 프레임 동작, 빈 끝 Warning 한 곳, 상수 인자 변환, 시험 보강. 53.1절 생성 방식 여섯.
   - 개정 16(UH2b 구현·R6 리뷰 반영 — 53.6.2절 6항): 여백·색·보이기 채널, 트랙 `slot`, 애니메이션 속성 테이블, 진단 RUI1018 `AnimationPropertyInvalid`를 구현했다. R6 리뷰 반영은 다섯 가지다 — 앱 루트가 바뀌면 평가기 타이머를 다시 건다(`ApplicationAttachment::OnRootChanged`), 숨은 조상 아래 재생은 멈춘다, 부착 key는 비const 변수다, Started 결합은 onStarted보다 먼저다, 변환 인자 빈 끝 판정은 빈 인자 전부를 본다. 53.5.4절 3항·11항과 53.6.1절 4항 문장을 코드에 맞췄다.
+  - 개정 17(UH2c 구현 — 53.6.3절 5항–7항): 이벤트 키(`WidgetAnimationEventKey`·방향 플래그)와 에셋 사건 결합(`WidgetAnimationEventBinding` — 인스턴스 Commit 뒤 UserWidget 결합으로 등록), 진단 RUI1019 `AnimationEventInvalid`, `validate --ui` RUI1018·RUI1019 줄 시험을 더했다. 트랙 없이 키만 있는 애니메이션도 재생한다. 리뷰 반영으로 끝나는 프레임의 키가 재생 제어를 바꾸면 Finished를 내지 않는다. UH2 끝.
 
 | 절 | 내용 |
 |---|---|
