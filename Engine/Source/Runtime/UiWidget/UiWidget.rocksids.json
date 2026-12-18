@@ -841,6 +841,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::ListViewWidget::entryGenerated_",
+      "id": "4d0647f236d141eca6a6ad5f7703a2dc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ListViewWidget::entryReleased_",
+      "id": "ea986e2c9915449d8aa5df2934b7e71a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ListViewWidget::entryWidgetClass_",
+      "id": "e6306ff1c8464377a371566f9abb8310",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ListViewWidget::entryWidgets_",
+      "id": "e33e4f99d5514d17bf37ca5ecc21ed0c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::ListViewWidget::items_",
       "id": "80d37d327ddd4ac88abc5287700062ba",
       "aliases": [],
@@ -2403,6 +2431,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::TreeViewWidget::treeChildren_",
+      "id": "3c50c04b996a46f4be07bf5a4a37f3e1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::UniformGridPanelWidget::cellPadding_",
       "id": "6733b75aa01840faa9ebb73660a92638",
       "aliases": [],
@@ -3580,6 +3615,41 @@
     },
     {
       "kind": "function",
+      "name": "rocks::ui::IUserListEntry::IsListItemSelectable",
+      "id": "65f267eb055d4964b0c335f142a80a4a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui::IUserListEntry::OnEntryReleased",
+      "id": "5e60d8a803794d3a954217d4d0e584f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui::IUserListEntry::OnItemExpansionChanged",
+      "id": "ce5167e450af47f8af7a4f6b394c23dc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui::IUserListEntry::OnItemSelectionChanged",
+      "id": "c2435b3bf81a418984d81e9707a46c9b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui::IUserObjectListEntry::OnListItemObjectSet",
+      "id": "465ac7d6b54d474dacaf0405f37ca718",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::ui::ViewModelConversions::BoolToVisibility",
       "id": "a4227a4dea8d4609aa607b669bacb084",
       "aliases": [],
@@ -3847,6 +3917,20 @@
       "kind": "type",
       "name": "rocks::ui::HorizontalBoxWidgetSlot",
       "id": "a739da89b45f461cadd6256570bbd858",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::IUserListEntry",
+      "id": "26c8e87065df452282eb5e2277348856",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::IUserObjectListEntry",
+      "id": "cd86f2a7b88842f782fc606f4d19c528",
       "aliases": [],
       "retired": false
     },

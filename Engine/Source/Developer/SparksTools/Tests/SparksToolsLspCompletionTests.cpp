@@ -3,8 +3,8 @@
 #include <SparksCompiler/Lexer.h>
 
 // 언어 서버 자동완성 시험이다(Docs/Design/SparksTools.ko.md 11.6절·11.8절 — LC8f2): 자리마다 후보
-// golden(이름·종류·순위·detail), core 숨김, Unity 별칭, 주석·문자열·선언 이름, prefix fuzz(토큰
-// 경계마다 — 결정적), 할당 실패.
+// golden(이름·종류·순위·detail), core 숨김, Unity 별칭, 주석·문자열·선언 이름, `base.`(재정의한
+// 함수 하나 — 개정 32), prefix fuzz(토큰 경계마다 — 결정적), 할당 실패.
 using namespace rocks;
 namespace sparks_tools_lsp_completion_tests_file {
 
@@ -140,6 +140,15 @@ constexpr LspCompletionProbe LspCompletionProbes[] = {
     {"engine object members (visible extension events only)", "@@body", "_ = Owner.|;"},
     {"Unity GetComponent", "@@body", "_ = Owner.GetC|;"},
     {"override seen once", "@@gate", "_ = this.|;"},
+    {"base in an override (the overridden function only)", "@@gate", "base.|"},
+    {"base prefix in an override", "@@gate", "base.A|"},
+    {"base after ?.", "@@gate", "base?.|"},
+    {"base outside an override", "@@body", "base.|"},
+    {"base in a handler", "@@start", "base.|"},
+    {"base of an engine function", "@@member",
+     "override fn DescribeState(detailed: bool): string { base.| }"},
+    {"base of an abstract engine function", "@@top",
+     "class Meter : Gauge { override fn Reading(): float32 { base.| } }"},
     {"scope prefix", "@@body", "_ = co|;"},
     {"scope prefix (engine type)", "@@body", "_ = Sph|;"},
     {"keyword prefix", "@@body", "ret|"},
@@ -425,6 +434,20 @@ DescribeState 2 1DescribeState | fn Rocks.ScriptableComponent.DescribeState(deta
 Owner 5 1Owner | let Rocks.Component.Owner: Actor
 Slid 23 1Slid | event Panel.Slid()
 Width 5 1Width | var Panel.Width: int
+== base in an override (the overridden function only)
+Act 2 1Act | fn Panel.Act()
+== base prefix in an override
+Act 2 1Act | fn Panel.Act()
+== base after ?.
+(empty)
+== base outside an override
+(empty)
+== base in a handler
+(empty)
+== base of an engine function
+DescribeState 2 1DescribeState | fn Rocks.ScriptableComponent.DescribeState(detailed: bool): string
+== base of an abstract engine function
+(empty)
 == scope prefix
 count 6 0count | param count: int
 Color 7 4Color | type Color

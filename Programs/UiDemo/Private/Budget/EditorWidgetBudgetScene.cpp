@@ -4,6 +4,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/StringBuilder.h>
+#include <Localization/Loc.h>
 #include <UiBudgetModels/BudgetStatusModel.generated.h>
 #include <UiWidget/Core/NativeWidgetHost.generated.h>
 #include <UiWidget/Core/Widget.generated.h>
@@ -218,7 +219,7 @@ Result<SharedPtr<Element>> EditorWidgetBudgetScene::Build(BudgetSceneContext& co
 
     bindings_ = Move(bindings.Value());
     made = host.Edit<BudgetStatusModel>(status_.Handle(), [](BudgetStatusModel& model) noexcept {
-        return model.SetMessage(Text::FromValue("Ready"));
+        return model.SetMessage(Invariant("Ready"));
     });
     if (made) {
         auto bound = bindings_->Bind(status_.Handle(), "message", label.Value(),

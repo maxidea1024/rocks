@@ -30,7 +30,8 @@ namespace {
 // CookedLevelHolderChild·CookedLevelHolderGrandchild·CookedLevelPlain 추가 — LevelPackage TNR13b1,
 // PropertyBagHolder 추가 — 리플렉션 B9n, 2026-12-17 PropertyBagHolder locked·ValidHolder
 // wrapperByKey 필드 — 리플렉션 B9n3a, 2026-12-18 ScriptOverrideMute·ScriptOverrideShapes·
-// ScriptScoreHolder·ScriptObjectProbe 추가 — Sparks EI10d·EI10e·S1–S3).
+// ScriptScoreHolder·ScriptObjectProbe 추가 — Sparks EI10d·EI10e·S1–S3, 같은 날 ScriptNodeSpec
+// 추가 — Sparks EI10f).
 constexpr const char* GoldenLines[] = {
     "030270f0-1ebf-46a8-8fe9-b961b318b41b present "
     "6cf3a0dccaaa56dbb293b53edbfee752d2c550892e06609eef2c4cdfe2fadbe7 "
@@ -276,6 +277,9 @@ constexpr const char* GoldenLines[] = {
     "8f85ae95-83c9-49bf-8bf9-8c3f8dd4119b present "
     "dc8833eca5dcf5e7d00dff295141d10effe84480a843f674e07983c776de03c2 "
     "3f6c443caf921ee1ed10783f1a1d3f99b840b649ba2193e787dfdb67ed02cc51",
+    "8fe2a28f-f0ad-41bb-b100-5318161f8d73 present "
+    "f5b8fe563decc5f92110cd1d196a5f79df34c9d8c727b729958dc4b0a054ca54 "
+    "9b14de9e2d091e98ec15e031fa72c84b8a636ee8e52a693c16ffdd011d5fe8da",
     "8fe9a370-f66a-41af-b79a-7f43450fcd13 present "
     "9921093273915c904cb38dc8fddb379b97d1ccb52da5d373cb59a5d2fa6d7996 "
     "a0996536e8257f2c93722cd03f1b24c63bf062a46c05ffc18d0a1848090123a7",

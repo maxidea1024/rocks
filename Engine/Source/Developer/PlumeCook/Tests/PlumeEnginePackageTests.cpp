@@ -20,6 +20,7 @@
 #include <Plume/PlumeAssetVersion.h>
 #include <Plume/PlumeInputRename.generated.h>
 #include <Plume/PlumeInputRename.h>
+#include <Plume/PlumeLibraryVisibility.h>
 #include <Plume/PlumeModule.h>
 #include <Plume/PlumeModuleDependency.generated.h>
 #include <Plume/PlumeModuleDependency.h>
@@ -391,6 +392,21 @@ TEST(PlumeCook_EngineScriptsSuggested) {
             id == PlumeEngineScriptAddVelocityId || id == PlumeEngineScriptRGBToHSVId ||
             id == PlumeEngineScriptHSVToRGBId || id == PlumeEngineScriptShapeLocationId;
         CHECK(bench.Version(index).suggested == expected);
+    }
+}
+
+// 라이브러리 목록에 보이는 범위는 UE 노출 판 값이다: Drag Velocity·Transform Stack Rotation만
+// Unexposed이고 나머지는 Library다(06.12.20 PU4f3b — 생성 도구 visibility 칸).
+TEST(PlumeCook_EngineScriptsVisibility) {
+    ModuleBench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(bench.ImportAll());
+    for (usize index = 0; index < bench.Count(); ++index) {
+        const AssetId id = PlumeEngineScripts[index].id;
+        const bool hidden = id == PlumeEngineScriptDragVelocityId ||
+                            id == PlumeEngineScriptTransformStack_RotationId;
+        CHECK(bench.Version(index).libraryVisibility ==
+              (hidden ? PlumeLibraryVisibility::Unexposed : PlumeLibraryVisibility::Library));
     }
 }
 

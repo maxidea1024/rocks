@@ -118,10 +118,13 @@ enum class PlumeCompileMessageCode : uint16 {
     BeginDefaultsOutsideDefault,
     DefaultPinLinkNotCustom,
     DefaultPinLinkIgnored,
-    BeginDefaultsShared
+    BeginDefaultsShared,
+    // Plume.OutputTag 입력이 컴파일 상수도 uniform 그대로도 아님(06.12.20절 PUD118 — subject는 핀
+    // 이름, 수준은 노드의 failureSeverity — 표 수준은 노드 기본값 Display).
+    OutputTagNotConstant
 };
 
-inline constexpr uint32 PlumeCompileMessageCodeCount = 80;
+inline constexpr uint32 PlumeCompileMessageCodeCount = 81;
 
 // code의 영어 문구 틀(Loc 원문 — ICU 서식이라 따옴표로 싼 '{Name}'은 ''{Name}''로 쓰여 있다)이다.
 // 표시용이 아니다(화면 문구는 FormatPlumeCompileMessage). 모르는 값이면 빈 문자열이다.
@@ -130,7 +133,8 @@ ROCKS_PLUMECOMPILER_API StringView PlumeCompileMessageText(PlumeCompileMessageCo
 // code의 수준이다: StaticSwitchOutOfRange와 위치 검사 code 아홉(PositionOperand부터
 // ComparePositions까지), CodeImplicitTruncation·InvalidWriteNamespace·DuplicateOutputNode, 결합
 // code 넷(ParameterNotProvided·EmitterStateNotWritten·SystemStateNotWritten·
-// LiveConstantTypeMismatch), DefaultPinLinkIgnored는 Warning(결과는 성공할 수 있다), 나머지는
+// LiveConstantTypeMismatch), DefaultPinLinkIgnored는 Warning(결과는 성공할 수 있다),
+// OutputTagNotConstant는 Display(노드 기본값 — 실제 메시지는 노드 failureSeverity), 나머지는
 // Error다.
 ROCKS_PLUMECOMPILER_API PlumeCompileSeverity
 PlumeCompileMessageSeverity(PlumeCompileMessageCode code) noexcept;

@@ -2,6 +2,7 @@
 #include "PlumeTranslatorNames.h"
 
 #include <Core/Text/StringBuilder.h>
+#include <Platform/Memory.h>
 #include <Plume/PlumeAttributeDefaults.h>
 #include <Plume/PlumeEngineConstants.h>
 #include <Plume/PlumeTypeLayout.h>
@@ -16,6 +17,8 @@ namespace rocks::plume_compiler_detail {
 namespace {
 
 constexpr StringView MapParticlesPrefix = "Particles.";
+// UE 타입 기본값의 quat w 성분(x·y·z·w)이다(GetHlslDefaultForType — 항등).
+constexpr usize MapQuatW = 3;
 
 // 외부 상수 이름공간이다(UE IsExternalConstantNamespace — 입자 단계는 IsParentName 이름도).
 constexpr StringView MapConstantNamespaces[] = {"Engine.", "User.", "NPC.", "Array."};
@@ -230,6 +233,28 @@ uint32 PlumeScriptTranslator::RecordImplicit(Name name, uint32 value) noexcept {
     }
 
     return value;
+}
+
+bool PlumeScriptTranslator::NoteSpawnTouch(Name name, uint32 head, bool deferred) noexcept {
+    // UE 히스토리 첫 접촉(GetDefaultValuePin — PerVariableWriteHistory 처음)이다: 앞선 사슬
+    // 쓰기·읽기(떨어진 값 기록)가 있으면 이 읽기는 첫 접촉이 아니다.
+    uint32 existing = FrontNone;
+    if (LatestWrite(head, name, existing) || FindImplicit(name, existing)) {
+        return true;
+    }
+
+    for (const Name touched : spawnTouched_) {
+        if (touched == name) {
+            return true;
+        }
+    }
+
+    if (!spawnTouched_.TryPushBack(name) || (deferred && !spawnDeferred_.TryPushBack(name))) {
+        outOfMemory_ = true;
+        return false;
+    }
+
+    return true;
 }
 
 uint32 PlumeScriptTranslator::ReadStaticParameter(uint32 node, Name name, PlumeTypeId type,
@@ -559,15 +584,33 @@ Name PlumeScriptTranslator::MapGetDefaultPin(uint32 node, Name output) noexcept 
     return Name();
 }
 
-bool PlumeScriptTranslator::MissingDefaultFrom(uint32 node, Name pin, PlumeTypeId pinType,
-                                               PlumeTypeId type, uint32 depth,
+PlumeDefaultMode
+PlumeScriptTranslator::GraphModeOf(uint32 node, Name output, PlumePinTypeRef type,
+                                   const PlumeCompileVariable*& variable) noexcept {
+    variable = FindVariable(nodes_[node].frame, output, type.type);
+    return variable != nullptr ? variable->mode : PlumeDefaultMode::Value;
+}
+
+bool PlumeScriptTranslator::MissingDefaultFrom(uint32 node, Name output, Name pin,
+                                               PlumeTypeId pinType, PlumeTypeId type, uint32 depth,
                                                PlumeMissingAttribute& missing) noexcept {
-    // 연결 근원이 맵 읽기면 그 이름이 binding이다: 외부 상수면 멈추고, 지역이면 그 기본값 핀으로
-    // 되풀이한다(UE HandleReadUnknownMissingDefault — 생성 사슬 값·외부 상수 읽기는 커밋이 푼다).
+    // 핀마다 그 그래프 테이블의 모드다(UE HandleReadUnknownMissingDefault를 되풀이마다 다시
+    // 부른다): Binding은 binding 이름에서 멈추고(되풀이하지 않는다), Custom은 연결된 맵 읽기 이름을
+    // 더해 외부 상수가 아니면 그 기본값 핀으로 되풀이한다. Value·빈 binding·FailIfPreviouslyNotSet·
+    // 변수 없음은 연결을 따라가지 않는다. 이름은 커밋이 푼다(즉시 묶음 속성·외부 상수 — 규칙 5).
+    const PlumeCompileVariable* variable = nullptr;
+    const PlumeDefaultMode mode =
+        GraphModeOf(node, output, PlumePinTypeRef{pinType, false}, variable);
+    if (mode == PlumeDefaultMode::Binding && !variable->binding.IsNone() &&
+        !missing.bindings.TryPushBack(PlumeMissingBinding{variable->binding, pinType})) {
+        outOfMemory_ = true;
+        return false;
+    }
+
     const FrontSource source = ResolveSource(node, pin);
     PlumeNodeKind kind = PlumeNodeKind::Input;
-    if (source.kind == FrontSource::Kind::Node && KindOf(source.node, kind) &&
-        kind == PlumeNodeKind::MapGet) {
+    if (mode == PlumeDefaultMode::Custom && source.kind == FrontSource::Kind::Node &&
+        KindOf(source.node, kind) && kind == PlumeNodeKind::MapGet) {
         const nodegraph::PinDescriptor* output = FindPin(source.node, source.pin);
         const Name bound =
             AliasName(source.node, source.pin, GraphNodeOf(source.node).id, source.pin);
@@ -592,8 +635,8 @@ bool PlumeScriptTranslator::MissingDefaultFrom(uint32 node, Name pin, PlumeTypeI
                 return false;
             }
 
-            if (!inner.IsNone() &&
-                !MissingDefaultFrom(source.node, inner, boundType, type, depth + 1, missing)) {
+            if (!inner.IsNone() && !MissingDefaultFrom(source.node, source.pin, inner, boundType,
+                                                       type, depth + 1, missing)) {
                 return false;
             }
         }
@@ -637,17 +680,26 @@ bool PlumeScriptTranslator::RecordMissing(Name name, StringView text, PlumeTypeI
     PlumeMissingAttribute missing(allocator_);
     missing.name = name;
     missing.type = type;
-    // 읽기 규칙 5 표에 근원이 있는 속성(Position)은 UE Binding 모드처럼 핀을 보지 않는다(빈
-    // bindings·byte — 커밋이 근원 값을 쓴다).
-    const PlumeAttributeDefault* table = FindPlumeAttributeDefault(text);
-    const bool sourced = table != nullptr && table->type == type && !table->source.IsEmpty();
-    if (!sourced && readDefaultNode_ != FrontNone) {
-        // 맵 읽기: 기본값 핀부터 UE 순회다.
-        if (!MissingDefaultFrom(readDefaultNode_, readDefaultPin_, type, type, 0, missing)) {
+    if (readDefaultNode_ != FrontNone) {
+        // 맵 읽기: 첫 접촉 핀이다. 묶음은 핀 연결과 MapGet 그래프 테이블의 원래 모드로 정하고
+        // (UE InitializeParameterMapDefaults — 06.12.20절 PUD116 규칙 3), 기본값은 핀부터 UE
+        // 순회다(규칙 4).
+        const PlumeCompileVariable* variable = nullptr;
+        const PlumeDefaultMode mode = GraphModeOf(readDefaultNode_, readDefaultOutput_,
+                                                  PlumePinTypeRef{type, false}, variable);
+        const bool linked =
+            ResolveSource(readDefaultNode_, readDefaultPin_).kind != FrontSource::Kind::Default;
+        missing.hasPin = true;
+        missing.immediate = !linked && mode != PlumeDefaultMode::Binding &&
+                            mode != PlumeDefaultMode::FailIfPreviouslyNotSet;
+        if (!MissingDefaultFrom(readDefaultNode_, readDefaultOutput_, readDefaultPin_, type, type,
+                                0, missing)) {
             return false;
         }
-    } else if (!sourced && defaultValue != FrontNone && !values_[defaultValue].IsError()) {
-        // Input 노드 Attribute 용도·코드 노드 맵 읽기: 저장 기본값이다(연결 기본값이 없다).
+    } else if (defaultValue != FrontNone && !values_[defaultValue].IsError()) {
+        // Input 노드 Attribute 용도·코드 노드 맵 읽기: 저장 기본값이다(연결 기본값·모드가 없다 —
+        // 즉시 묶음). 기본값 입력이 없는 읽기(binding 안쪽 읽기)는 핀 없는 첫 접촉이다(규칙 2).
+        missing.hasPin = true;
         const FrontValue& entry = values_[defaultValue];
         if (entry.stored && entry.type == type &&
             !missing.defaultValue.TryAppend(
@@ -693,34 +745,129 @@ bool PlumeScriptTranslator::MissingDefault(const FrontAttribute& attribute, Stri
             return true;
         }
 
+        // UE BuildMissingDefaults(생성 본문 뒤): binding 이름은 UniqueVarToChunk(즉시 묶음 속성 —
+        // 생성 본문이 끝난 때의 맵 값), 다음 외부 상수다. 그 밖(미룸 속성·지역 이름)은 다음
+        // 이름이다(06.12.20절 PUD116 규칙 5).
         const PlumePinTypeRef type{attribute.type, false};
         for (const PlumeMissingBinding& binding : missing.bindings) {
-            uint32 found = FrontNone;
             NameLease lease;
             const StringView bound = NameText(binding.name, lease);
-            // 생성의 첫 읽기 기본값(떨어진 값 기록)만 쓴다 — 생성이 쓰기만 한 이름은 UE
-            // UniqueVarToChunk에 없어 다음 binding(안쪽 핀)으로 간다.
-            if (!FindImplicit(binding.name, found)) {
-                if (!IsExternalName(bound)) {
+            uint32 found = FrontNone;
+            if (ImmediateValue(binding.name, head, node, found)) {
+                // UE 조회는 이름·타입 쌍이다(타입이 다르면 다음 이름).
+                if (!values_[found].IsError() && values_[found].type != attribute.type) {
                     continue;
                 }
-
+            } else if (request_.localSpace && binding.type == PlumeTypes::Position &&
+                       EqualsIgnoringAsciiCase(bound, TranslatorSimulationPositionName)) {
+                // 시뮬레이션 위치는 로컬 공간이면 0이다(UE HandleBoundConstantVariableToDataSetRead
+                // — AttributeDefault와 같다).
+                found = ZeroValue(PlumePinTypeRef{binding.type, false}, node, Name());
+            } else if (IsExternalName(bound)) {
                 found = ReadParameter(binding.name, binding.type, head, FrontNone, node, Name());
+            } else {
+                continue;
             }
 
             value = Retype(found, type, node, Name());
             return true;
         }
 
-        if (missing.defaultValue.IsEmpty()) {
-            return false;
-        }
-
-        value = BytesValue(type, missing.defaultValue.View(), node, Name());
+        value = MissingFallback(missing, text, node);
         return true;
     }
 
     return false;
+}
+
+bool PlumeScriptTranslator::ImmediateValue(Name bound, uint32 head, Guid node,
+                                           uint32& value) noexcept {
+    // 즉시 묶음은 1차 데이터셋 속성만이다(수식 속성은 UE 초기값 묶음, 엔진 배정 id는 원본·엔진
+    // 값 길 — 둘 다 UniqueVarToChunk에 없다).
+    NameLease lease;
+    const StringView text = NameText(bound, lease);
+    if (!MapIsAttribute(text) || EngineManagedAttribute(text)) {
+        return false;
+    }
+
+    // 생성 단계 히스토리가 먼저다(UE 첫 묶음 — 쓰기만 한 속성·binding 안쪽 읽기는 핀 없음 =
+    // 즉시). 첫 읽기가 미룸이면 즉시 묶음이 아니다.
+    for (const Name deferred : spawnDeferred_) {
+        if (deferred == bound) {
+            return false;
+        }
+    }
+
+    if (LatestWrite(head, bound, value) || FindImplicit(bound, value)) {
+        return true;
+    }
+
+    // 생성이 닿지 않은 속성은 다른 단계 히스토리다: 미룬 원소면 그 묶음, 갱신이 쓰기만 한 속성은
+    // 핀 없는 즉시 묶음이다.
+    for (const PlumeMissingAttribute& missing : request_.missingDefaults) {
+        if (missing.name != bound) {
+            continue;
+        }
+
+        if (!missing.immediate) {
+            return false;
+        }
+
+        value = MissingFallback(missing, text, node);
+        return true;
+    }
+
+    const FrontAttribute* attribute = FindAttribute(bound);
+    if (attribute == nullptr) {
+        return false;
+    }
+
+    value = AttributeDefault(text, attribute->type, node, Name());
+    return true;
+}
+
+uint32 PlumeScriptTranslator::MissingFallback(const PlumeMissingAttribute& missing, StringView text,
+                                              Guid node) noexcept {
+    const PlumePinTypeRef type{missing.type, false};
+    if (!missing.defaultValue.IsEmpty()) {
+        return BytesValue(type, missing.defaultValue.View(), node, Name());
+    }
+
+    // 핀이 있으면 UE MapGet 핀이 속성 기본값으로 채워진 값(읽기 규칙 5), 없으면 UE 타입
+    // 기본값이다(PUD116 규칙 6).
+    return missing.hasPin ? AttributeDefault(text, missing.type, node, Name())
+                          : TypeDefaultValue(missing.type, node, Name());
+}
+
+uint32 PlumeScriptTranslator::TypeDefaultValue(PlumeTypeId type, Guid node, Name pin) noexcept {
+    // 핀 없는 즉시 묶음 읽기의 UE 값이다(GetConstant → GetHlslDefaultForType 11082 — 색 1, quat
+    // 항등, 그 밖 0).
+    const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(type);
+    if (layout == nullptr) {
+        ReportType(PlumeCompileMessageCode::UnsupportedType, node, pin, type);
+        return ErrorValue();
+    }
+
+    Array<uint8> bytes(allocator_);
+    if (!bytes.TryResize(layout->valueBytes)) {
+        outOfMemory_ = true;
+        return ErrorValue();
+    }
+
+    const auto setFloat = [&](usize component, float value) noexcept {
+        platform::MemoryCopy(bytes.Data() + layout->floatOffsets[component], &value, sizeof(value));
+    };
+    if (type == PlumeTypes::Color) {
+        for (usize component = 0; component < layout->floatOffsets.Size(); ++component) {
+            setFloat(component, 1.0f);
+        }
+    } else if (type == PlumeTypes::Quat) {
+        setFloat(MapQuatW, 1.0f);
+    }
+
+    // 그 밖(행렬 (float4x4)0·enum (int)0 포함)은 0이다.
+
+    return BytesValue(PlumePinTypeRef{type, false}, bytes.View(), node, pin);
 }
 
 uint32 PlumeScriptTranslator::AttributeDefault(StringView text, PlumeTypeId type, Guid node,
@@ -867,6 +1014,18 @@ bool PlumeScriptTranslator::Commit(uint32 head, Guid node) noexcept {
 
         if (!seen &&
             !written_.TryPushBack(PlumeScriptAttribute{write.name, values_[write.value].type})) {
+            outOfMemory_ = true;
+            return true;
+        }
+
+        // 입자 생성 단계의 사슬 쓰기는 갱신 단계 FailIfPreviouslyNotSet 읽기의 앞선 쓰기다(UE
+        // ValidateFailIfPreviouslyNotSet — 보이는 입력 핀 쓰기, 06.12.20절 PUD116 규칙 7).
+        bool chained = !spawn_ || instance_ || Discarded(write.name);
+        for (const Name name : chainWritten_) {
+            chained = chained || name == write.name;
+        }
+
+        if (!chained && !chainWritten_.TryPushBack(write.name)) {
             outOfMemory_ = true;
             return true;
         }

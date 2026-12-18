@@ -408,6 +408,14 @@ private:
             return Result<void>::Success();
         }
 
+        // 판을 둘 수 없는 형식이다(LZ5d2c — Prefab·레벨은 원본 id로 다른 자료와 맞물린다).
+        if (const CookProcessor* processor = Classifier(entry);
+            processor != nullptr && !processor->AcceptsLocalizedVariants()) {
+            RejectVariant(entry, AssetDiagnosticCode::LocalizedVariantTypeNotSupported, original.id,
+                          StringView("has an asset type that cannot have localized versions"));
+            return Result<void>::Success();
+        }
+
         if (entry.duplicateId) {
             RejectVariant(entry, AssetDiagnosticCode::DuplicateAssetId, original.id,
                           StringView("shares its asset id with another package file"));

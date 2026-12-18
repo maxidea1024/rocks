@@ -212,9 +212,10 @@ TEST(PlumeCompiler_EntrySpawnAttributeBinding) {
     }
 }
 
-TEST(PlumeCompiler_EntryAttributeModesBlocked) {
-    // 갱신 단계 속성의 Binding, 생성 단계 엔진 배정 id(Particles.UniqueID)의 Binding은
-    // UnsupportedFeature다(PUD108 — 그 값 길이 기본값보다 먼저다).
+TEST(PlumeCompiler_EntryAttributeModes) {
+    // 갱신 단계 속성의 Binding은 막지 않고 데이터셋 값을 읽는다(PUD116 — UE 7675 갱신 단계
+    // 기본값 무시). binding uniform은 걸지 않는다. 생성 단계 엔진 배정 id(Particles.UniqueID)의
+    // Binding은 UnsupportedFeature다(PUD108 — 그 값 길이 기본값보다 먼저다).
     ScriptEnv env;
     {
         ScriptDoc callee(env);
@@ -223,8 +224,12 @@ TEST(PlumeCompiler_EntryAttributeModesBlocked) {
             EntryVariable(env, "Particles.Mass", PlumeDefaultMode::Binding, EntryBoundUniform)};
         ScriptLibrary scripts;
         scripts.Add(CallScriptId(EntryModuleScript), callee, bound);
-        CHECK(OnlyMessage(EntryCompile(env, scripts, PlumeScriptRole::ParticleUpdate),
-                          PlumeCompileMessageCode::UnsupportedFeature, "Particles.Mass"));
+        const PlumeCompiledScript compiled =
+            EntryCompile(env, scripts, PlumeScriptRole::ParticleUpdate);
+        REQUIRE(compiled.succeeded);
+        CHECK(compiled.messages.IsEmpty());
+        CHECK(EntryUniform(compiled, EntryBoundUniform) == nullptr);
+        CHECK(EntryReads(compiled, env.Intern("Particles.Mass")));
     }
 
     {

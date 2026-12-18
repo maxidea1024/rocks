@@ -5,31 +5,20 @@
 #include <Renderer/GpuScene.h>
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RendererLog.h>
+#include <Renderer/TerrainSharedGeometry.h>
 
 namespace rocks::render {
 
 namespace {
 
-// subsection 칸 수 하한·상한이다(UE 지형 subsection 크기 7·15·31·63·127·255).
-constexpr uint32 TerrainMinSubsectionSizeQuads = 7;
-constexpr uint32 TerrainMaxSubsectionSizeQuads = 255;
-// subsection 수 상한(한 변)이다(UE NumSubsections 1 또는 2).
-constexpr uint32 TerrainMaxSubsections = 2;
+bool IsTerrainGridCoordInRange(const IntVec2& value) noexcept {
+    return value.x >= -TerrainMaxGridCoord && value.x <= TerrainMaxGridCoord &&
+           value.y >= -TerrainMaxGridCoord && value.y <= TerrainMaxGridCoord;
+}
 
 bool IsFiniteVec4(const Vec4& value) noexcept {
     return math::IsFinite(value.x) && math::IsFinite(value.y) && math::IsFinite(value.z) &&
            math::IsFinite(value.w);
-}
-
-// UE 지형 component의 최대 LOD(CeilLogTwo(SubsectionSizeQuads + 1) − 1 —
-// LandscapeRender.cpp:1393)다.
-int32 TerrainMaxLod(uint32 subsectionSizeQuads) noexcept {
-    int32 lod = 0;
-    while ((1u << (lod + 1)) < subsectionSizeQuads + 1) {
-        ++lod;
-    }
-
-    return lod;
 }
 
 // 바깥 GPU 행 값이다(지형은 정적이라 이전 변환은 현재와 같다).
@@ -44,7 +33,8 @@ GpuSceneExternalEntry TerrainGpuEntry(const TerrainRenderDesc& desc) noexcept {
 } // namespace
 
 RenderTerrainTable::RenderTerrainTable(Allocator& allocator) noexcept
-    : allocator_(&allocator), rows_(allocator) {
+    : allocator_(&allocator), rows_(allocator), lodGroups_(allocator), lodCells_(allocator),
+      lodGroupOf_(allocator) {
 }
 
 const char* RenderTerrainTable::ValidateDesc(const TerrainRenderDesc& desc) noexcept {
@@ -86,18 +76,27 @@ const char* RenderTerrainTable::ValidateDesc(const TerrainRenderDesc& desc) noex
         return "terrain subsection layout is not a supported size";
     }
 
+    if (!IsTerrainGridCoordInRange(desc.gridCoord) ||
+        !IsTerrainGridCoordInRange(desc.sectionBase)) {
+        return "terrain grid coordinate or section base is out of range";
+    }
+
     if (desc.heightmap.IsNull()) {
         return "terrain heightmap texture is null";
     }
 
-    if (desc.lastLodIndex < 0 || desc.lastLodIndex > TerrainMaxLod(subsection) ||
-        desc.forcedLod < NoTerrainForcedLod || desc.forcedLod > desc.lastLodIndex ||
+    if (desc.lastLodIndex < 0 || desc.lastLodIndex > TerrainMaxLodIndex(subsection) ||
+        desc.forcedLod < NoTerrainForcedLod ||
+        (desc.forcedLod != NoTerrainForcedLod && desc.forcedLod != desc.lastLodIndex) ||
         desc.lodBias < 0) {
         return "terrain LOD index, forced LOD or LOD bias is out of range";
     }
 
-    if (desc.lod0ScreenSizeSquared < 0.0f || desc.lod1ScreenSizeSquared < 0.0f ||
-        desc.lastLodScreenSizeSquared < 0.0f || desc.lodOnePlusDistributionScalarSquared <= 0.0f ||
+    // UE 불변식: 분포 나눔수 ≥ 1.01이라 분포² > 1이고 LOD0² >
+    // LOD1²다(LandscapeRender.cpp:1548·1559).
+    if (desc.lod1ScreenSizeSquared < 0.0f ||
+        desc.lod0ScreenSizeSquared <= desc.lod1ScreenSizeSquared ||
+        desc.lastLodScreenSizeSquared < 0.0f || desc.lodOnePlusDistributionScalarSquared <= 1.0f ||
         desc.lodBlendRange <= 0.0f || desc.maxDrawDistance < 0.0) {
         return "terrain LOD screen sizes, blend range or draw distance are out of range";
     }
@@ -258,6 +257,7 @@ void RenderTerrainTable::Apply(const SceneChangeList& changes, RenderMaterialTab
 
         row.alive = false;
         --liveCount_;
+        lodGroupsDirty_ = true;
     }
 
     for (const RenderTerrainAdd& add : changes.terrainAdds) {
@@ -299,8 +299,10 @@ void RenderTerrainTable::Apply(const SceneChangeList& changes, RenderMaterialTab
         row.alive = true;
         row.gpuRow = NoTerrainGpuRow;
         row.gpuDirty = false;
+        row.sharedCellReported = false;
         AddUsers(row.desc, materials);
         ++liveCount_;
+        lodGroupsDirty_ = true;
         SyncGpuRow(row, gpuScene);
     }
 
@@ -323,6 +325,8 @@ void RenderTerrainTable::Apply(const SceneChangeList& changes, RenderMaterialTab
         // 옛 머티리얼을 남겨 두고 값을 바꾼 뒤, 새 사용자를 먼저 잡고 옛 사용자를 놓는다(같은
         // 머티리얼이 사용자 0을 지나지 않는다).
         Row& row = rows_[update.id.slot.index];
+        const bool regrouped = row.desc.lodGroupKey != update.desc.lodGroupKey ||
+                               !(row.desc.gridCoord == update.desc.gridCoord);
         TerrainRenderDesc released;
         released.holeMaterial = row.desc.holeMaterial;
         Array<RenderMaterialId> oldMaterials(*allocator_);
@@ -339,6 +343,7 @@ void RenderTerrainTable::Apply(const SceneChangeList& changes, RenderMaterialTab
             continue;
         }
 
+        lodGroupsDirty_ = lodGroupsDirty_ || regrouped;
         AddUsers(row.desc, materials);
         released.materials = oldMaterials.View();
         RemoveUsers(released, materials);
@@ -360,6 +365,144 @@ void RenderTerrainTable::Apply(const SceneChangeList& changes, RenderMaterialTab
                    "{Capacity})",
                    waitingCount_, gpuScene.Capacity());
     }
+
+    if (lodGroupsDirty_) {
+        RebuildLodGroups();
+    }
+}
+
+void RenderTerrainTable::RebuildLodGroups() noexcept {
+    lodGroups_.Clear();
+    lodCellCount_ = 0;
+    const usize rowCount = rows_.Size();
+    Array<uint32> order(*allocator_);
+    Array<uint32> occupant(*allocator_);
+    Result<void> reserved = Result<void>::Success();
+    const auto ensure = [&reserved](auto& values, usize capacity) noexcept {
+        if (reserved) {
+            reserved = values.TryEnsureCapacity(capacity);
+        }
+    };
+    ensure(order, liveCount_);
+    ensure(lodGroups_, liveCount_);
+    if (reserved && lodCells_.Size() != rowCount) {
+        reserved = lodCells_.TryResize(rowCount);
+    }
+
+    if (reserved && lodGroupOf_.Size() != rowCount) {
+        reserved = lodGroupOf_.TryResize(rowCount);
+    }
+
+    for (usize row = 0; row < lodCells_.Size(); ++row) {
+        lodCells_[row] = NoTerrainLodCell;
+    }
+
+    if (!reserved) {
+        Log::Error(LogRenderer, "Render terrain LOD groups were not rebuilt: {Error}",
+                   ErrorCodeName(reserved.Error()));
+        return;
+    }
+
+    // 키 → 행 번호 순으로 그룹을 모은다(같은 칸이면 행 번호가 작은 것을 그린다).
+    for (uint32 row = 0; row < rowCount; ++row) {
+        if (rows_[row].alive) {
+            (void)order.TryPushBack(row);
+        }
+    }
+
+    order.Sort([this](uint32 left, uint32 right) noexcept {
+        const uint64 leftKey = rows_[left].desc.lodGroupKey;
+        const uint64 rightKey = rows_[right].desc.lodGroupKey;
+        return leftKey != rightKey ? leftKey < rightKey : left < right;
+    });
+    uint64 cellTotal = 0;
+    for (usize begin = 0; begin < order.Size();) {
+        const uint64 key = rows_[order[begin]].desc.lodGroupKey;
+        IntVec2 low = rows_[order[begin]].desc.gridCoord;
+        IntVec2 high = low;
+        usize end = begin;
+        for (; end < order.Size() && rows_[order[end]].desc.lodGroupKey == key; ++end) {
+            const IntVec2 coord = rows_[order[end]].desc.gridCoord;
+            low = IntVec2(math::Min(low.x, coord.x), math::Min(low.y, coord.y));
+            high = IntVec2(math::Max(high.x, coord.x), math::Max(high.y, coord.y));
+        }
+
+        // 격자 좌표는 ±2^24 안이라(ValidateDesc) 폭·높이 곱이 uint64를 넘지 않는다.
+        const uint64 width = static_cast<uint64>(static_cast<int64>(high.x) - low.x + 1);
+        const uint64 height = static_cast<uint64>(static_cast<int64>(high.y) - low.y + 1);
+        if (width > TerrainMaxLodCells || height > TerrainMaxLodCells ||
+            cellTotal + width * height > TerrainMaxLodCells) {
+            Log::Error(LogRenderer,
+                       "Render terrain LOD group {Key} would bring the view LOD block to {Cells} "
+                       "cells (limit {Limit}); its components are not drawn",
+                       key, cellTotal + width * height, TerrainMaxLodCells);
+            begin = end;
+            continue;
+        }
+
+        TerrainLodGroup group;
+        group.key = key;
+        group.min = low;
+        group.size = IntVec2(static_cast<int32>(width), static_cast<int32>(height));
+        group.offset = static_cast<uint32>(cellTotal);
+        const uint32 groupIndex = static_cast<uint32>(lodGroups_.Size());
+        (void)lodGroups_.TryPushBack(group);
+        for (usize at = begin; at < end; ++at) {
+            const uint32 row = order[at];
+            const IntVec2 coord = rows_[row].desc.gridCoord;
+            lodCells_[row] = group.offset + static_cast<uint32>(coord.y - low.y) * group.size.x +
+                             static_cast<uint32>(coord.x - low.x);
+            lodGroupOf_[row] = groupIndex;
+        }
+
+        cellTotal += width * height;
+        begin = end;
+    }
+
+    lodCellCount_ = static_cast<uint32>(cellTotal);
+    // 같은 칸의 둘째 행은 그리지 않는다(UE는 한 칸에 하나 — 행 번호가 작은 것이 남는다).
+    if (auto resized = occupant.TryResize(lodCellCount_); !resized) {
+        Log::Error(LogRenderer, "Render terrain LOD groups were not rebuilt: {Error}",
+                   ErrorCodeName(resized.Error()));
+        lodGroups_.Clear();
+        lodCellCount_ = 0;
+        for (usize row = 0; row < lodCells_.Size(); ++row) {
+            lodCells_[row] = NoTerrainLodCell;
+        }
+
+        return;
+    }
+
+    for (uint32 cell = 0; cell < lodCellCount_; ++cell) {
+        occupant[cell] = NoTerrainLodCell;
+    }
+
+    for (uint32 row = 0; row < rowCount; ++row) {
+        const uint32 cell = lodCells_[row];
+        if (cell == NoTerrainLodCell) {
+            continue;
+        }
+
+        if (occupant[cell] != NoTerrainLodCell) {
+            lodCells_[row] = NoTerrainLodCell;
+            if (rows_[row].sharedCellReported) {
+                continue;
+            }
+
+            rows_[row].sharedCellReported = true;
+            Log::Error(LogRenderer,
+                       "Render terrain {Index} shares LOD group {Key} grid cell ({X}, {Y}) with "
+                       "terrain {Other}; it is not drawn",
+                       row, rows_[row].desc.lodGroupKey, rows_[row].desc.gridCoord.x,
+                       rows_[row].desc.gridCoord.y, occupant[cell]);
+            continue;
+        }
+
+        occupant[cell] = row;
+        rows_[row].sharedCellReported = false;
+    }
+
+    lodGroupsDirty_ = false;
 }
 
 void RenderTerrainTable::Clear(RenderMaterialTable& materials) noexcept {
@@ -373,6 +516,7 @@ void RenderTerrainTable::Clear(RenderMaterialTable& materials) noexcept {
 
     liveCount_ = 0;
     waitingCount_ = 0;
+    RebuildLodGroups();
 }
 
 } // namespace rocks::render

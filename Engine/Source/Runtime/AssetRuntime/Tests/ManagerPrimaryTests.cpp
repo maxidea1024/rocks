@@ -1,6 +1,7 @@
 #include "ManagerTestSupport.h"
 
 #include <AssetTestFixtures/TestAssets.generated.h>
+#include <Localization/CultureTag.h>
 
 // AssetManager PrimaryAsset·bundle 시험이다(Docs/Design/AssetSystem 10.1절 5·11.7절 10):
 // bundle 구성원 함께 로드·caseless 이름·bundle 사이 중복 제거·lease 묶음, 오류(PrimaryAsset
@@ -268,6 +269,49 @@ TEST(AssetManager_EstimatePrimaryAsset) {
           all.Value().sidecarBytes == OneSidecar + ThreeSidecar);
     CHECK(rig.manager->EstimatePrimaryAsset(FixedId(3), {}).Error() == ErrorCode::InvalidArgument);
     CHECK(!rig.IsLoaded(1));
+}
+
+// 언어별 판(Localization 6.5절 LZ5d3b): PrimaryAsset 판정과 bundle은 원본 항목으로 보고, 요청하는
+// 구성원과 Hard 의존은 판으로 바꾼다. ko에서 2의 판은 4, 3의 판은 5다 — Visual 묶음은 {1, 4}이고
+// 1의 Hard 의존 3 대신 5가 로드된다. 추정도 판 항목의 byte다.
+TEST(AssetManager_PrimaryAssetLocalized) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ManagerRig rig(env);
+    rig.scene.Add(4);
+    rig.scene.Add(5);
+    REQUIRE(CookPrimaryScene(rig));
+    CookedManifest& manifest = rig.scene.manifest;
+    REQUIRE(AddLocalizedVariant(manifest, 2, "ko", 4));
+    REQUIRE(AddLocalizedVariant(manifest, 3, "ko", 5));
+    REQUIRE(rig.Start());
+    auto culture = CultureTag::Parse("ko");
+    REQUIRE(culture);
+    REQUIRE(rig.manager->SetAssetCulture(culture.Value()));
+    PrimaryRecord visual(env.allocator);
+    {
+        const StringView names[] = {"Visual"};
+        auto ticket = rig.manager->LoadPrimaryAsset(FixedId(1), names);
+        REQUIRE(ticket);
+        REQUIRE(rig.manager->OnReady(ticket.Value(), TaskLane::Game,
+                                     RecordPrimary(env.allocator, visual)));
+        REQUIRE(rig.Settle());
+    }
+
+    const uint64 expected[] = {1, 4};
+    CHECK(visual.calls == 1 && visual.error == ErrorCode::None &&
+          SameAssets(visual.assets, expected));
+    CHECK(rig.IsLoaded(1) && rig.IsLoaded(4) && rig.IsLoaded(5));
+    CHECK(!rig.IsLoaded(2) && !rig.IsLoaded(3));
+
+    const StringView names[] = {"Visual", "Gameplay"};
+    auto all = rig.manager->EstimatePrimaryAsset(FixedId(1), names);
+    REQUIRE(all);
+    const CookedManifestEntry& one = rig.scene.EntryOf(1);
+    const CookedManifestEntry& four = rig.scene.EntryOf(4);
+    const CookedManifestEntry& five = rig.scene.EntryOf(5);
+    CHECK(all.Value().packages == 3 &&
+          all.Value().packageBytes == one.packageBytes + four.packageBytes + five.packageBytes);
 }
 
 } // namespace manager_primary_tests_file

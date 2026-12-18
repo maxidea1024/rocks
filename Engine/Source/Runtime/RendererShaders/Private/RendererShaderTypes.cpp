@@ -125,13 +125,14 @@ constexpr char MorphGatherSource[] = "/Engine/Private/Skinning/MorphGather.rsf";
 constexpr char SkinnedMeshClothVertexInputSource[] =
     "/Engine/Private/VertexInput/SkinnedMeshClothVertexInput.rsh";
 constexpr char ClothDeformSource[] = "/Engine/Private/Skinning/ClothDeform.rsf";
+constexpr char TerrainVertexInputSource[] = "/Engine/Private/VertexInput/TerrainVertexInput.rsh";
 constexpr char VolumetricFogSource[] = "/Engine/Private/Fog/VolumetricFog.rsf";
 constexpr char SimpleElementSource[] = "/Engine/Private/Utility/SimpleElement.rsf";
 constexpr char SimpleElementCompositeSource[] =
     "/Engine/Private/Utility/SimpleElementComposite.rsf";
 
 // traits 바이트의 고정 부분을 할당 없이 읽는다(머티리얼 MSR20 — 조합마다 불린다, 21.4절). 묶음
-// 원천(MaterialCook)이 묶음을 넣기 전에 traits를 읽기로 검사하므로(MaterialShaderBundle.traits
+// 소스(MaterialCook)이 묶음을 넣기 전에 traits를 읽기로 검사하므로(MaterialShaderBundle.traits
 // 계약) 실패는 계약 위반이다(셰이더 시스템 SSD86 — Log Error와 false).
 bool ReadTraits(Span<const uint8> bytes, material::MaterialShaderTraitsFixed& traits) noexcept {
     usize consumed = 0;
@@ -158,13 +159,19 @@ bool IsMeshVertexInput(shader::VertexInputTypeId vertexInputType) noexcept {
            vertexInputType == SkinnedMeshClothVertexInputName.hash;
 }
 
+// 그리는 정점 입력(메시 넷과 지형 — 45.2.8절 TNR1b2)인가다. 머티리얼 pass와 위치 전용 depth·그림자·
+// Wireframe이 받는다. velocity는 메시 넷만이다(지형은 velocity pass에 없다 — 45.2.6절).
+bool IsDrawnVertexInput(shader::VertexInputTypeId vertexInputType) noexcept {
+    return IsMeshVertexInput(vertexInputType) || vertexInputType == TerrainVertexInputName.hash;
+}
+
 // 머티리얼 pass 타입의 공통 거르기: 메시 정점 입력·지원 머티리얼, 그리고 pass 조건. 렌더 경로
 // 조건은 desc의 renderPaths다(열거가 거르기 전에 본다 — ShaderTypeAvailableInFormat).
 template <bool (*PassCondition)(const material::MaterialShaderTraitsFixed&)>
 bool MaterialPassShouldCompile(Span<const uint8> traitsBytes,
                                shader::VertexInputTypeId vertexInputType, uint32,
                                const shader::ShaderFormatFacts& format) noexcept {
-    if (!IsMeshVertexInput(vertexInputType)) {
+    if (!IsDrawnVertexInput(vertexInputType)) {
         return false;
     }
 
@@ -219,10 +226,16 @@ bool GBufferPassShouldCompile(Span<const uint8> traitsBytes,
 }
 
 // 엔진 메시 타입의 거르기: 메시 정점
-// 입력(StaticMesh·SkinnedMesh·SkinnedMeshMorph·SkinnedMeshCloth)만.
+// 입력(StaticMesh·SkinnedMesh·SkinnedMeshMorph·SkinnedMeshCloth)만(velocity).
 bool MeshVertexInputOnly(shader::VertexInputTypeId vertexInputType, uint32,
                          const shader::ShaderFormatFacts&) noexcept {
     return IsMeshVertexInput(vertexInputType);
+}
+
+// 엔진 메시 타입의 거르기: 그리는 정점 입력(메시 넷과 Terrain — 위치 전용 depth·그림자·Wireframe).
+bool DrawnVertexInputOnly(shader::VertexInputTypeId vertexInputType, uint32,
+                          const shader::ShaderFormatFacts&) noexcept {
+    return IsDrawnVertexInput(vertexInputType);
 }
 
 constexpr shader::ShaderParameterLayout MeshPassLayouts[] = {
@@ -251,7 +264,7 @@ constexpr shader::ShaderTypeDesc MakeEngineMeshPass(shader::ShaderTypeName name,
     shader::ShaderTypeDesc desc =
         shader::MakeShaderTypeDesc(name, source, entry, stage, shader::ShaderTypeOwner::Engine);
     desc.flags = shader::ShaderTypeVertexInputAxis;
-    desc.shouldCompile = &MeshVertexInputOnly;
+    desc.shouldCompile = &DrawnVertexInputOnly;
     desc.parameterLayouts = MeshPassLayouts;
     return desc;
 }
@@ -279,12 +292,18 @@ constexpr shader::ShaderTypeDesc GBufferPixelDesc =
 constexpr shader::ShaderTypeDesc DepthPositionOnlyVertexDesc =
     MakeEngineMeshPass(DepthPositionOnlyVertexType, PositionOnlyDepthSource,
                        "DepthPositionOnlyVertex", shader::ShaderStageVertex);
-constexpr shader::ShaderTypeDesc VelocityPositionOnlyVertexDesc =
-    MakeEngineMeshPass(VelocityPositionOnlyVertexType, VelocitySource, "VelocityPositionOnlyVertex",
-                       shader::ShaderStageVertex);
-constexpr shader::ShaderTypeDesc VelocityPositionOnlyPixelDesc =
-    MakeEngineMeshPass(VelocityPositionOnlyPixelType, VelocitySource, "VelocityPositionOnlyPixel",
-                       shader::ShaderStagePixel);
+// velocity는 메시 넷만이다(지형은 velocity pass에 없다 — 45.2.6절).
+constexpr shader::ShaderTypeDesc MakeVelocityPass(shader::ShaderTypeName name, StringView entry,
+                                                  uint32 stage) noexcept {
+    shader::ShaderTypeDesc desc = MakeEngineMeshPass(name, VelocitySource, entry, stage);
+    desc.shouldCompile = &MeshVertexInputOnly;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc VelocityPositionOnlyVertexDesc = MakeVelocityPass(
+    VelocityPositionOnlyVertexType, "VelocityPositionOnlyVertex", shader::ShaderStageVertex);
+constexpr shader::ShaderTypeDesc VelocityPositionOnlyPixelDesc = MakeVelocityPass(
+    VelocityPositionOnlyPixelType, "VelocityPositionOnlyPixel", shader::ShaderStagePixel);
 // 편집 Wireframe(42.5c절 RN6c)이다: 엔진 타입 둘(정점 입력 축)과 WPO 머티리얼 타입 둘이다.
 constexpr shader::ShaderTypeDesc WireframeVertexDesc = MakeEngineMeshPass(
     WireframeVertexType, WireframeSource, "WireframeVertex", shader::ShaderStageVertex);
@@ -1028,7 +1047,7 @@ constexpr shader::ShaderParameterLayout DecalVertexLayouts[] = {
     shader::ShaderParameterLayoutOf<DecalConstants>()};
 
 // decal PS 거르기: 지원 DeferredDecal 머티리얼이고 그 stage가 desc에 있다(엔진 기본 머티리얼은 영역
-// 전용 표지로 빠진다).
+// 전용 마커로 빠진다).
 template <bool (*StageCondition)(const material::MaterialShaderTraitsFixed&)>
 bool DecalPassShouldCompile(Span<const uint8> traitsBytes, shader::VertexInputTypeId, uint32,
                             const shader::ShaderFormatFacts& format) noexcept {
@@ -1691,6 +1710,8 @@ constexpr shader::ShaderVertexInputType VertexInputs[] = {
                                         shader::ShaderTypeOwner::Engine),
     shader::MakeMaterialVertexInputType(SkinnedMeshClothVertexInputName,
                                         SkinnedMeshClothVertexInputSource,
+                                        shader::ShaderTypeOwner::Engine),
+    shader::MakeMaterialVertexInputType(TerrainVertexInputName, TerrainVertexInputSource,
                                         shader::ShaderTypeOwner::Engine)};
 
 } // namespace

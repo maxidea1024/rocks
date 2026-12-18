@@ -18,6 +18,8 @@ public sealed class AssetRuntime : EngineModuleRules
     protected override string[] PublicDependencies => ["ObjectSerialization", "ObjectRuntime", "Serialization", "Task", "Crypto"];
 
     // Not used by the public headers, so dependents do not see them (Docs/Design/BuildTargets section 3.5 BS3b). Localization: the
-    // culture checks of localized asset variants (LocalizedAssetCulture.h, Docs/Design/Localization section 6.5 LZ5d1 and LZ5d2a).
+    // culture checks of localized asset variants (LocalizedAssetCulture.h, Docs/Design/Localization section 6.5 LZ5d1 and LZ5d2a)
+    // and the culture chain of the runtime variant table (LocalizedAssetRedirects.h, LZ5d3 - the header only forward-declares
+    // CultureTag).
     protected override string[] PrivateDependencies => ["ContentHashing", "Compression", "Localization"];
 }

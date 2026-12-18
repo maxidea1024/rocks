@@ -6,6 +6,7 @@
 #include <Core/Math/Shapes.h>
 #include <Meta/Annotations.h>
 #include <Object/EditChange.h>
+#include <World/Physics/PhysicsBodyHandle.h>
 #include <WorldIntegration/Components/InstanceIndexListener.h>
 #include <WorldIntegration/Components/InstanceIndexListenerHandle.h>
 #include <WorldIntegration/Components/InstanceIndexUpdate.h>
@@ -14,12 +15,18 @@
 
 namespace rocks {
 
+// 인스턴스 body 만들기 값과 장면이다(구현 파일만 include한다).
+struct BodyCreateDesc;
+class PhysicsScene;
+
 // 같은 정적 메시를 여러 변환으로 그리는 컴포넌트다(UE UInstancedStaticMeshComponent —
 // Docs/Design/EngineRuntime 43장). 인스턴스는 컴포넌트 local 변환 목록이고 번호는 배열 번호다.
 // 인스턴스마다 custom float을 numCustomDataFloats개 둔다.
 //
-// CM6a1 범위: 데이터·API·bounds·알림·인스턴스 겹침 질의다. 렌더·물리 상태는 만들지 않는다
-// (ERD155 — 그리지도 막지도 않는다. 인스턴스 body는 CM6a3, 렌더는 CM6a4).
+// 범위: 데이터·API·bounds·알림·인스턴스 겹침 질의(CM6a1)와 인스턴스마다 body(CM6a3 — 43.10절,
+// PhysicsModule 13.3절)다. 렌더 상태는 아직 만들지 않는다(ERD155 — 보이지 않는다, 렌더는 CM6a4).
+// 컴포넌트 자기 body는 없다: 컴포넌트 단위 body 값 setter는 값만 담고(다음에 만드는 인스턴스
+// body가 쓴다), 힘·속도 같은 물리 동작은 무동작이다(UE 값 틀 BodyInstance와 같다).
 //
 // 규약:
 // - 번호는 0부터다. 범위 밖·잘못된 인자는 InvalidArgument이고 바뀌지 않는다(ERD151).
@@ -197,10 +204,19 @@ public:
         return disableCollision_;
     }
 
-    // 참이면 물리 상태를 만들지 않는다(UE bDisableCollision — CM6a3이 쓴다).
-    void SetDisableCollision(bool disable) noexcept {
-        Change(disableCollision_, disable);
-    }
+    // 참이면 물리 상태를 만들지 않는다(UE bDisableCollision — ISM.cpp:4733). 값이 바뀌고 등록돼
+    // 있으면 물리 상태를 다시 만든다(UE PostEditChange → RecreatePhysicsState — ERD165).
+    //
+    // 사용 예:
+    //   if (auto set = ism.SetDisableCollision(true); !set) { ... }   // 인스턴스 body가 없어진다
+    //
+    // 오류: 다시 만들기 오류(값은 바뀐 채다 — ERD25).
+    Result<void> SetDisableCollision(bool disable) noexcept;
+
+    // 인스턴스 body다(UE GetBodyInstance(…, Index) — PhysicsModule 13.3절 6). 범위 밖·빈
+    // 자리(scale이 거의 0·형상 없음)·물리 상태 없음은 null handle이다. body는 시뮬레이션하지
+    // 않는다(Movable이면 Kinematic, 아니면 Static).
+    PhysicsBodyHandle GetInstanceBodyHandle(int32 instance) const noexcept;
 
     // --- 겹침 질의(43.6절) ---
 
@@ -237,8 +253,24 @@ protected:
         return false;
     }
 
-    // CM6a1은 렌더·물리 상태를 만들지 않는다(ERD155).
+    // 렌더 상태는 만들지 않는다(ERD155). 물리 상태는 PhysicsModule 13.3절 1 조건이다(형상이 비어도,
+    // 인스턴스가 0개여도 만든다).
     bool WantsSystemState(SystemStateKind kind) const noexcept override;
+    // 물리 상태는 인스턴스 body들이다(기반 자기 body·자동 weld 없음 — 13.3절 2).
+    Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
+    void DestroySystemState(SystemStateKind kind) noexcept override;
+    // 컴포넌트 질의는 인스턴스 body마다다(null 칸은 건너뛴다 — 13.3절 6).
+    bool QueryBodies(Span<const PhysicsBodyHandle>& out) const noexcept override;
+    // 인스턴스 body와 마지막으로 맞춘 컴포넌트 월드 위치·회전이다(만들기·재구성·컴포넌트 이동 —
+    // PhysicsModule 11.3.3절).
+    void BodyReferencePose(Vec3d& location, Quatd& rotation) const noexcept override;
+    // 충돌·재질 값을 모든 인스턴스 body에 넣는다(13.3절 7, ERD166).
+    void PushBodyCollision() noexcept override;
+    void PushTriangleMaterials() noexcept override;
+    void OnBodyMaterialRefreshed() noexcept override;
+    void OnBodyContactMaterialRefreshed() noexcept override;
+    // weld하지 않는다(컴포넌트마다 처음 한 번 Warning — 43.10절).
+    bool AllowsWeldToParent() noexcept override;
     // 컴포넌트 월드 변환이 바뀌면 AllTransformsChanged를 보낸다(teleport는 이동 방식, 인스턴스가
     // 없으면 보내지 않는다). 알림 안에서 컴포넌트를 옮겨도 된다(인스턴스 변경이 아니다).
     void OnTransformUpdated() noexcept override;
@@ -322,6 +354,37 @@ private:
     // 인스턴스 변경 뒤의 공통 처리(bounds 무효화).
     void OnInstanceGeometryChanged() noexcept;
 
+    // --- 인스턴스 body(43.10절 — InstancedStaticMeshPhysics.cpp) ---
+
+    // disableCollision 경로 쓰기의 Apply다(물리 상태 다시 만들기 — 실패는 기반 Warning).
+    void OnDisableCollisionAssigned() noexcept;
+    // disableCollision이 바뀐 뒤 겹침·navigation을 맞춘다(기반 UpdateBodyCollision과 같다).
+    void OnDisableCollisionChanged() noexcept;
+    // 물리 상태가 있으면 body 칸 배열을 count개로 확보한다(늘리는 API가 데이터를 바꾸기 전에).
+    Result<void> ReserveInstanceBodies(int32 count) noexcept;
+    // 공유 값(형상·삼각형 재질·재질)을 만들고 모든 인스턴스 body를 만든다. 실패하면 body가 없다.
+    Result<void> CreateInstanceBodies() noexcept;
+    // 모든 인스턴스 body를 지우고 공유 값을 비운다.
+    void DestroyInstanceBodies() noexcept;
+    // 번호 알림 묶음을 body에 반영한다(내부 virtual hook보다 먼저 — ERD164).
+    void SyncInstanceBodies(Span<const InstanceIndexUpdate> updates) noexcept;
+    // 필드 직접 변경 뒤 body를 다시 만든다(실패는 Warning 뒤 모든 칸 빈 자리 — 13.3절 4).
+    void RebuildInstanceBodies() noexcept;
+    // 인스턴스 index의 월드 transform이다(UE FTransform(local) * GetComponentTransform()).
+    Transform InstanceWorldTransform(int32 index) const noexcept;
+    // 칸 index를 지금 인스턴스 변환에 맞춘다(빈 자리면 body를 지우고, body가 있으면 옮기고, 없으면
+    // 만든다 — UE UpdateTransform).
+    void UpdateInstanceBody(PhysicsScene& scene, int32 index, TeleportMode teleport) noexcept;
+    // 인스턴스 index의 body를 만든다(빈 자리면 null handle). 실패는 Warning 뒤 null handle이다.
+    PhysicsBodyHandle CreateInstanceBody(PhysicsScene& scene, int32 index) noexcept;
+    // body 만들기 값이다(bodyIndex·transform만 칸마다 다르다).
+    BodyCreateDesc InstanceBodyDesc(const ResolvedCollision& collision,
+                                    bool startAwake) const noexcept;
+    // 시작 잠듦 값이다(기반 CreateOwnBody와 같다).
+    bool InstanceBodiesStartAwake() const noexcept;
+    // 컴포넌트 질의 기준 자세를 지금 컴포넌트 자세로 둔다(13.3절 6 — body와 맞춘 때).
+    void RecordBodyReferencePose() noexcept;
+
     ROCKS_PROPERTY(ReadOnly, Name = "perInstanceSmData", Edit, Category = "Instances",
                    Apply = "OnInstanceDataAssigned", DisplayName = "Instances",
                    Help = "Instances of the mesh, in component space.")
@@ -360,8 +423,10 @@ private:
                    DisplayName = "Use GPU LOD Selection")
     bool useGpuLodSelection_ = true;
     ROCKS_PROPERTY(ReadOnly, Name = "disableCollision", Edit, Category = "Collision",
+                   Apply = "OnDisableCollisionAssigned",
                    Help = "Do not create collision for the instances.")
     bool disableCollision_ = false;
+    ROCKS_SETTER(AssignDisableCollision, disableCollision_)
 
     ROCKS_NATIVE() bool supportRemoveAtSwap_ = false;
     // 편집기 원소 편집의 종류와 번호다(BeforeEdit가 두고 Apply가 쓴다 — 저장하지 않는다. native
@@ -376,6 +441,18 @@ private:
     ROCKS_NATIVE() uint32 notifyDepth_ = 0;
     // 알림 중 해지가 있었다(알림이 끝난 뒤 목록을 정리한다).
     ROCKS_NATIVE() bool listenersRemoved_ = false;
+    // 인스턴스 body 칸이다(물리 상태가 있으면 길이 = 인스턴스 수, 빈 자리는 null — 43.10절).
+    ROCKS_NATIVE() Array<PhysicsBodyHandle> instanceBodies_;
+    // 상태가 있는 동안의 공유 형상·삼각형 재질 표와 장면에 넣은 body 재질이다.
+    ROCKS_NATIVE() BodyGeometry instanceGeometry_;
+    ROCKS_NATIVE() Array<BodyMaterial> instanceTriangleMaterials_;
+    ROCKS_NATIVE() BodyMaterial instanceSceneMaterial_;
+    // body와 마지막으로 맞춘 컴포넌트 월드 위치·회전이다(BodyReferencePose).
+    ROCKS_NATIVE() Vec3d bodyReferenceLocation_ = Vec3d::Zero();
+    ROCKS_NATIVE() Quatd bodyReferenceRotation_ = Quatd::Identity();
+    // 재구성이 칸조차 못 잡았다(다음 상태 만들기까지 body를 맞추지 않는다 — 43.10절).
+    ROCKS_NATIVE() bool instanceBodiesLost_ = false;
+    ROCKS_NATIVE() bool weldRejectReported_ = false;
 };
 
 } // namespace rocks

@@ -4,6 +4,7 @@
 #include "LightmapIntroSort.h"
 
 #include <Base/NumericLimits.h>
+#include <Core/Assert.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Math/MathUtility.h>
 #include <Platform/Atomics.h>
@@ -773,6 +774,13 @@ Result<void> LayoutLightmapUvs(const LightmapUvLayoutInput& input, LightmapUvLay
         return resized;
     }
 
+    Array<uint32> triangleOrder(out.triangleOrder.GetAllocator());
+    if (auto resized = triangleOrder.TryResize(found.sortedTris.Size()); !resized) {
+        return resized;
+    }
+
+    usize committed = 0;
+
     // UE CommitPackedUVs: 배율과 편향을 해상도로 나눠 [0, 1]로 옮긴다. UE FVector2f operator/=는
     // 역수를 곱한다(1/R × 성분 — 직접 나누면 마지막 bit가 다르다).
     const float inverse = 1.0f / static_cast<float>(packer.resolution);
@@ -787,10 +795,16 @@ Result<void> LayoutLightmapUvs(const LightmapUvLayoutInput& input, LightmapUvLay
                 const uint32 index = 3 * found.sortedTris[tri] + k;
                 texCoords[index] = PackUv(found.texCoords[index], chart);
             }
+
+            ROCKS_ASSERT(committed < triangleOrder.Size());
+            triangleOrder[committed++] = found.sortedTris[tri];
         }
     }
 
+    // chart 범위는 정렬된 삼각형을 빠짐없이 한 번씩 나눈다(UE와 같다).
+    ROCKS_ASSERT(committed == triangleOrder.Size());
     out.texCoords = Move(texCoords);
+    out.triangleOrder = Move(triangleOrder);
     out.chartCount = static_cast<uint32>(found.charts.Size());
     out.efficiency = efficiency;
     return Result<void>::Success();
