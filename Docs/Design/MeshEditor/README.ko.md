@@ -1,12 +1,12 @@
 # 메시 편집기(MeshEditor) 설계
 
-기준일: 2026-12-18, 개정 2. 이 문서는 Rocks Strata의 메시 에셋 편집기(`EditorMesh` 모듈)를 정한다. 다루는 편집기는 정적 메시 편집기(Static Mesh Editor)와 스킨 메시 편집기(Skeletal Mesh Editor)다. 스켈레톤·애니메이션 클립 편집기는 `EditorAnimation`(Strata 9장 묶음 F)이 맡고 이 문서 범위 밖이다.
+기준일: 2026-12-18, 개정 4. 이 문서는 Rocks Strata의 메시 에셋 편집기(`EditorMesh` 모듈)를 정한다. 다루는 편집기는 정적 메시 편집기(Static Mesh Editor)와 스킨 메시 편집기(Skeletal Mesh Editor)다. 스켈레톤·애니메이션 클립 편집기는 `EditorAnimation`(Strata 9장 묶음 F)이 맡고 이 문서 범위 밖이다.
 
 기준은 UE 5.8 `ED/StaticMeshEditor`·`ED/SkeletalMeshEditor`(Persona 위)·`ED/ClothPainter`다. 목표는 UE와 같은 수준으로 메시를 살펴보고 고칠 수 있는 편집기다. 축소하지 않고 단계로 나눈다. 천 패널(천 시뮬레이션 CX9d — 요청 CXR4)이 이 문서의 첫 구현 목표다. 맡을 세션이 없어 물리 세션이 쓴다(2026-12-18 사용자).
 
 UE 근거는 UE 5.8 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약어는 [MaterialEditor](../MaterialEditor/README.ko.md)와 같다(`ED/` = `Engine/Source/Editor/`).
 
-상태: **설계(개정 2)**. 결정은 모두 권장안이다. 다음은 MX1이다(4장).
+상태: **설계(개정 4)**. 결정은 모두 권장안이다. 다음은 MX1이다(4장).
 
 ## 장
 
@@ -16,6 +16,7 @@ UE 근거는 UE 5.8 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약어
 | [02-EditorFrame](02-EditorFrame.ko.md) | 편집기 틀의 결정(MXD1–MXD12): 모듈·종류 등록, 창·배치·툴바, Details, 미리보기 장면, LOD·섹션 고르기, 재임포트, 저장·undo |
 | [03-Clothing](03-Clothing.ko.md) | 천 패널(CX9d)의 결정(MXC1–MXC15): 천 편집 함수(UI 없는 층), 섹션 천 콤보, viewport 섹션 메뉴, Clothing 탭, 칠하기 모드·도구, 칠한 값 보기, 시뮬레이션 미리보기 |
 | [04-Stages](04-Stages.ko.md) | 단계 MX1–MX9, 선행·막힘·다른 세션 요청, 완료 기준, 시험 |
+| [05-MX3ClothEditing](05-MX3ClothEditing.ko.md) | MX3 세부: 천 편집 함수 API·섹션 추출·이름 규칙·진단, 쿠킹 LOD 고르기 공용화, 섹션 `disabled` 데이터 |
 
 ## 요약
 
@@ -37,5 +38,7 @@ UE 근거는 UE 5.8 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약어
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 4 | 2026-12-18 | MX3 리뷰 반영: `ClothEditContext`(Registry StructRefArray API·Package·Name pool·경고 출력), allocator 인자 없음, `ObjectHandle physicsAsset`, 기존 공용 함수 재사용(`ResolveClothUsedBones`·`ClothReferenceBone`·`PushClothWeightMaps`·`CountClothFixedVertices`), `BindCloth`·`UnbindCloth` 규칙을 UE대로, LOD 만들기는 바인딩을 건드리지 않음·Remove From Mesh 인자, `influenceCount`, 칠한 map 기본 항목, 전환 자료 비움, `disabled`는 LOD 0 대체로 물려받지 않고 켤 때 유효 정보 사본, 쿠킹 머리 섹션 flag와 머리 판 올림, 이름 규칙(None 거부·접미), UE와 다른 점 3.2절 9–11 |
+| 3 | 2026-12-18 | MX3 세부(5장): 함수 API·`ClothEditSource`·섹션 추출(격자 해시 용접·고정밀 가중치·기준 본)·이름 규칙(UE `INVALID_OBJECTNAME_CHARACTERS`)·`ClothEdit*` 진단, 쿠킹 LOD 고르기 공용 함수, `disabled` 쿠킹 키. 고침: 생성 LOD는 쿠킹과 같은 원본(3.2절 8), 정점 색은 8비트 sRGB, 정점 예산은 UE와 같은 에디터 설정 키, Rebuild Asset Parameter Masks는 LOD 사이 옮기기라 MX7 |
 | 2 | 2026-12-18 | Strata 답 반영: MXR1·MXR5는 물리 세션이 Strata 29장·23장을 개정해 구현(스펙 diff는 Strata 확인), MXR4는 `EditorViewport`로 정해짐(37장 STD189·STD191·STD192 — MXD7·MXD12 글 고침), MXR3은 ST9b4 때 39장 개정 |
 | 1 | 2026-12-18 | 첫 초안. 사용자 지시("EditorMesh 스펙 써" — 천 CX9d의 선행). UE 5.8 정적·스킨 메시 편집기·ClothPainter 구성, 결정 MXD1–MXD12·MXC1–MXC15, 단계 MX1–MX9, 요청 MXR1–MXR6. 리뷰 반영: UE 글(Transaction·툴바 토글·섹션 메뉴 묶음·흐림 조건)·칠하기 기본값(Ignore Back-Facing 거짓 등)·Gradient 거리 제곱 비·마스크 켜기 배타, 고정밀 가중치·가중치 0 칸, 섹션 `disabled` 저장 자리(MXC15 — 렌더 MXR6), 제자리 재임포트(MXR5), MX5 선행(SP-AS5·SP-AS6), Clothing 탭 떠 있는 창, UE와 다른 점 3.2절 4–8 |
