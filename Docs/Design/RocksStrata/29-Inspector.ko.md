@@ -311,7 +311,7 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
      - `IDetailLayoutBuilder::ForceRefreshDetails()`는 보기를 다시 짓는다(Persona `ForceLayoutRebuild` 3848행 — LOD 수가 바뀐 뒤 등).
    - **인스턴스 배치.** 함수 포인터 배치(ST6d1)는 상태가 없어 창 상태(고른 섹션·미리보기 LOD)를 볼 수 없다. 그래서 상태를 쥔 배치를 보기 하나에 건다.
      - 형식은 `InspectorInstanceLayout{type(TypeId), customize(Delegate<Result<void>(InspectorLayoutBuilder&)>)}`다. 셸 `AssetDetailsArgs`도 이 형식을 넘기므로 EditorFramework 공개 헤더 `EditorFramework/Shell/AssetDetailsLayout.h`에 둔다(`InspectorLayoutBuilder`는 앞 선언 — Inspector가 정의한다).
-     - `InspectorViewArgs::instanceLayouts`(Span — 보기가 복사한다)와 `AssetDetailsArgs::instanceLayouts`(Inspector 세부 공장이 보기에 넘긴다 — 33.10절 3)가 받는다. 한 보기에 같은 타입이 둘이면 InvalidArgument다. 상한은 `InspectorMaxInstanceLayouts`(16)다.
+     - `InspectorViewArgs::instanceLayouts`(Span — 보기가 빌린다, delegate가 이동 전용이라 배열은 보기를 놓을 때까지 산다)와 `AssetDetailsArgs::instanceLayouts`(Inspector 세부 공장이 보기에 넘긴다 — 33.10절 3)가 받는다. 한 보기에 같은 타입이 둘이면 InvalidArgument다. 상한은 `InspectorMaxInstanceLayouts`(16)이고 넘으면 CapacityExceeded다(둘 다 `Initialize`가 다른 준비 전에 검사한다).
      - 적용 순서: 조상부터 자신까지 타입마다 인스턴스 배치가 있으면 그것을, 없으면 등록부 배치를 부른다(UE와 같다 — 같은 타입이면 대신 쓴다). 오류는 ST6d1과 같다(그 배치만 버리고 Warning).
      - delegate가 잡은 상태는 보기가 놓일 때까지 살아야 한다. 셸 세부 내용의 `release`가 그 끝이다.
    - **새 범주.** 리플렉션 필드가 없는 범주(LOD0 등)도 사용자 정의 행이 있으면 만든다.
@@ -320,26 +320,28 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
    - **범주 순서.** `SortCategories(Span<const StringView> names)`: 나열한 맨 위 범주를 그 순서로 맨 앞에 두고, 나머지는 지금 규칙(우선순위 → 처음 나온 순서)대로 뒤에 둔다. 없는 이름은 무시한다. 여러 번이면 마지막 기록이 이긴다(UE 순서 함수 결과와 같다).
    - **사용자 정의 행.** `AddCustomRow(StringView category, InspectorCustomRow&&)`(이동 — delegate를 쥔다).
      - `InspectorCustomRow` 필드:
-       - `tag`: 범주 안에서 유일한 행 이름이다(UE RowTag — 펼침·persistId).
-       - `name`: 표시·검색·접근성 이름(Text)이다.
+       - `tag`: 범주 안에서 유일한 행 이름이다(UE RowTag — 펼침·persistId). persistId 구분자 '/'는 못 쓴다. 같은 범주 필드 행 persistId와 겹치면 짓기가 Warning이다(찾기·펼침 기억이 앞의 사용자 정의 행으로 간다).
+       - `name`: 표시·검색·접근성 이름(Text)이다. 필수다(한 행 전체 행도 — 이름 없는 마디는 짓기 전체를 실패시킨다).
        - `filterText`: 검색 글자(Text — `name`처럼 Loc로 수집된다)다(UE FilterString도 FText다).
        - `advanced`(기본 거짓), `valueWidth`(Optional — 격자 35.16절).
        - 칸 공장 `makeName`·`makeValue`·`makeWholeRow`(`Delegate<Result<SharedPtr<ui::Element>>(Allocator&)>`). `makeWholeRow`가 있으면 이름·값 대신이다. 없으면 `makeValue`가 필수다. `makeName`이 비면 기본 이름 칸(`name`)이다.
        - 상태 `visible`·`enabled`(`Delegate<bool()>` — 비면 참).
        - 복사·붙여넣기 `copy`(`Delegate<void()>`)·`paste`(`Delegate<void()>`)·`canPaste`(`Delegate<bool()>` — 비면 paste가 있으면 참).
-     - 오류: 빈 category·tag, 공장 없음은 InvalidArgument이다. 같은 범주 같은 tag는 AlreadyExists다. 상한 `InspectorMaxCustomRows`(1024 — LOD 8 × 섹션 64를 넘는다)를 넘으면 CapacityExceeded다.
+     - category는 맨 위 범주 이름이다('|' 경로는 InvalidArgument — 짓기가 새 맨 위 범주로 만든다).
+     - 오류: 빈 category·tag·name, category의 '|'·tag의 '/', 공장 없음은 InvalidArgument이다. 같은 범주 같은 tag는 AlreadyExists다. 상한 `InspectorMaxCustomRows`(1024 — LOD 8 × 섹션 64를 넘는다)를 넘으면 CapacityExceeded다.
    - **사용자 정의 묶음.** `AddCustomGroup(StringView category, InspectorCustomGroup&&)` — UE 사용자 정의 빌더다.
-     - `InspectorCustomGroup` 필드: `tag`·`name`(머리 행 이름 — Group 항목), `header`(Optional 행 — 머리 행의 값 칸·한 행 전체 공장, 비면 이름만), `rows`(자식 `InspectorCustomRow` 배열 — 그 행의 category는 무시), `initiallyCollapsed`(기본 거짓).
+     - `InspectorCustomGroup` 필드: `tag`·`name`·`filterText`·`advanced`(머리 행 — 격자 Group 항목), `makeWholeRow`(선택 — 머리 행 한 행 전체. 격자 Group 행에는 값 칸이 없다 — UiToolkit 35장), `rows`(자식 `InspectorCustomRow`의 Span — 성공하면 기록이 원소의 delegate·Text를 옮긴다), `initiallyCollapsed`(기본 거짓 — 묶음은 처음 펼쳐 있다. 격자 기본은 묶음 접힘이라 원본이 정한다).
+     - 머리와 자식 모두 사용자 정의 행 규칙을 따른다(머리 `name` 필수, 머리는 칸 공장이 없어도 된다). 검사는 옮기기 전에 모두 하므로 실패하면 아무것도 기록하지 않는다.
      - 묶음 안 묶음은 없다(UE 섹션·머티리얼 목록도 한 단계).
      - 묶음 상한은 `InspectorMaxCustomGroups`(64)이고, 자식 행도 `InspectorMaxCustomRows`에 센다.
    - **범주 안 순서.** 객체 구획 → 사용자 정의 행·묶음(기록 순서) → 필드 행이다(UE도 배치가 더한 행이 기본 속성 행보다 앞이다).
    - **다시 짓기 요청.** `InspectorLayoutBuilder::RefreshRequest()`는 `InspectorRefreshRequest`(값 — 보기 원본의 약한 참조)를 준다.
-     - `Request()`는 다음 프레임에 같은 대상으로 다시 짓는다(UE ForceRefreshDetails). 보기가 없어졌으면 아무 일도 없다. 콜백 안에서 불러도 된다(짓기를 미룬다 — 행 안 콜백에서 표를 바꾸지 않는다).
+     - `Request()`는 다음 프레임에 같은 대상으로 다시 짓는다(UE ForceRefreshDetails). 보기가 없어졌으면 아무 일도 없다. 콜백 안에서 불러도 된다(짓기를 미룬다 — 행 안 콜백에서 표를 바꾸지 않는다). 사용자 정의 delegate(공장·`visible`·`enabled`·copy·paste·canPaste) 안에서 부르면 보기는 바로 다시 읽지 않고 미뤄 두기만 한다(다음 revision·프레임 일이 다시 읽는다). 요청은 실제로 다시 지을 때까지 남는다(다시 짓지 않는 읽기가 끼어도 사라지지 않는다).
      - UE `SetOnRebuildChildren`(묶음 하나만 다시 짓기)도 이 전체 다시 짓기로 한다. 펼침·스크롤은 persistId로 남는다.
    - **짓기·격자 연결.**
      - 마디 종류에 `Custom`(행 — 격자 Property 항목)·`CustomGroup`(격자 Group 항목)을 더한다.
      - persistId는 "{기준 타입}/{범주}/{tag}"이고, 묶음 자식은 "{…}/{묶음 tag}/{tag}"다.
-     - Describe는 이름·검색 글자·고급·활성(`enabled`)·값 폭을 채운다. 사용자 정의 행에는 되돌리기·편집 조건이 없다.
+     - Describe는 이름·검색 글자·고급·활성(`enabled`)·값 폭을 채운다. 사용자 정의 행에는 되돌리기·편집 조건이 없다. 검색 글자는 `filterText`의 원문(`SourcePattern`)이다 — 격자 `filterText`는 문자열이고 원본에는 언어 문맥이 없다. 번역한 이름은 격자가 행 label 언어로 찾으므로 번역 화면에서는 이름(번역)과 검색 글자(영어 원문)로 찾는다(내부 이름과 같은 규칙).
      - 격자 공장(`MakeNameElement`·`MakeValueElement`·`MakeWholeRowElement`)은 행을 묶을 때마다 그 delegate를 부른다(가상화로 여러 번 — 공장은 지금 상태로 새 요소를 만든다).
      - `CanCopy`는 copy가 있음, `CanPaste`는 paste·canPaste, `OnCopy`·`OnPaste`는 그 delegate다.
      - `visible`·`enabled`는 짓기와 다시 읽기(revision 통지 — STD113)마다 묻는다. 보임이 바뀌면 `Refresh`, 활성만 바뀌면 `UpdateItemStates`다.
@@ -349,13 +351,14 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
      - 필드 없는 새 범주에 사용자 정의 행이 보임(이름·persistId). displayName이 비면 Warning.
      - `SortCategories` 순서와 없는 이름 무시.
      - 범주 안 순서(구획 → 사용자 정의 → 필드).
-     - 묶음 머리·자식 행·처음 접힘.
+     - 묶음 머리·자식 행·처음 펼침과 `initiallyCollapsed` 접힘.
      - 공장이 행 묶기마다 불림.
      - `visible` 바뀜이 다시 읽기 뒤 행을 숨김.
      - copy·paste delegate 연결.
-     - tag 중복 AlreadyExists, 상한 CapacityExceeded, 공장 없음 InvalidArgument.
+     - tag 중복 AlreadyExists, 상한 CapacityExceeded, 공장 없음·tag의 '/'·category의 '|'·name 없음(행·묶음) InvalidArgument.
      - `RefreshRequest` 뒤 다음 프레임 다시 짓기, 보기 소멸 뒤 요청 무시.
-     - 셸 `AssetDetailsArgs::instanceLayouts`가 세부 공장의 보기에 닿음.
+     - 셸 `AssetDetailsArgs::instanceLayouts`가 세부 공장의 보기에 닿음 — 첫 사용 모듈(MeshEditor MX2b `EditorMesh`) 시험·self-test가 본다(Inspector 모듈 세부 공장은 셸이 있어야 한다).
+   - 구현 기록(ST6d4): 형식은 `EditorFramework/Shell/AssetDetailsLayout.h`(`InspectorInstanceLayout`), Inspector 공개 헤더는 앞 선언과 `Span`만 쓴다(EditorFramework는 Inspector의 사적 의존 그대로). 작성기는 사용자 정의 기록을 `Custom{category, tag, parent, group, initiallyCollapsed, row}` 배열 하나로 쥐고(묶음 바로 뒤에 자식 — parent가 묶음 기록 번호), `SortCategories`는 편집 기록(`SortStart`·`SortedCategory`)이라 `Mark`·`Rollback`이 함께 자른다. 원본은 짓기 전에 기록을 자기 `customs_`로 옮기고(칸 공장이 보기 수명 동안 불린다) 보임을 `customShown_`에 둔다. 다시 읽기(`ReadCustoms`)는 보임이 다르거나 다시 짓기 요청이 있으면 구조 바뀜이다. 다시 짓기 신호는 원본이 쥔 `SharedPtr<InspectorRefreshSignal>`이고 요청은 약한 참조다. 보기는 `ScheduleReread`(revision 통지와 같은 길)로 깨운다. 원본 소멸이 신호 delegate를 푼다. 사용자 정의 delegate 호출은 깊이(`CustomCall`)를 센다 — 그 안에서 기록을 지워야 하면(재진입 다시 짓기) `retiredCustoms_`로 옮겨 실행 중인 delegate를 지우지 않고, 깨우기는 `ScheduleReread(false)`(미루기만)다. 표시 이름 없는 새 범주 Warning은 원본이 기억해 다시 짓기마다 되풀이하지 않는다. 등록부 없이 인스턴스 배치만 있으면 빈 등록부로 `Apply`를 부른다. 공장은 `Private/InspectorSourceCustom.cpp`다. 시험 `InspectorCustomRow_InstanceLayoutReplacesRegistry`·`_CategoriesGroupsAndOrder`·`_FactoriesActionsAndVisibility`·`_BuilderRules`·`_ViewRefreshRequest`(EditorTests).
 
 ### 29.9 개정 이력
 

@@ -2,6 +2,7 @@
 
 #include "InspectorNode.h"
 
+#include <Core/Containers/HashSet.h>
 #include <Core/Optional.h>
 #include <Object/EditorDisplayText.h>
 #include <Object/TypeLease.h>
@@ -10,6 +11,7 @@
 namespace rocks::editor {
 
 class InspectorLayoutBuilder;
+struct InspectorCustomRow;
 
 // 컨테이너 원소 질의 결과다(29장 ST6b3b 세부 3·4): 원소 수와, Set·Map이면 삽입 순서의 키(wire —
 // 모든 대상이 byte까지 같다).
@@ -70,6 +72,19 @@ struct InspectorBuildSection {
     Span<const InspectorBuildSectionRow> rows{};
 };
 
+// 짓는 쪽이 보는 사용자 정의 행·묶음이다(29장 ST6d4 — 원본 저장소 기록의 뷰, 기록 순서). parent는
+// 묶음 자식이면 묶음 기록 번호(아니면 InspectorNoCustom), shown은 보임 delegate 결과다(숨긴 행은
+// 마디가 없다).
+struct InspectorBuildCustom {
+    StringView category{};
+    StringView tag{};
+    uint32 parent = InspectorNoCustom;
+    bool group = false;
+    bool initiallyCollapsed = false;
+    bool shown = true;
+    const InspectorCustomRow* row = nullptr;
+};
+
 // 기준 타입 → 마디 표다(Docs/Design/RocksStrata 29장 STD111, 29.3절 InspectorBuilder — UE
 // DetailLayoutHelpers::UpdateSinglePropertyMapRecursive). 노출(Edit·DisplayOnly) 필드만 마디가 되고
 // Event·노출 없음·숨김 범주는 빠진다. 루트는 범주(첫 범주 마디)이고 범주 경로의 나머지 마디는
@@ -114,6 +129,18 @@ public:
     // 있어야 한다.
     void SetSections(Span<const InspectorBuildSection> sections) noexcept {
         sections_ = sections;
+    }
+
+    // 사용자 정의 행·묶음이다(29장 ST6d4 — 범주 안 구획 뒤, 필드 앞. 숨긴 범주면 없다). 다음
+    // Build까지 살아 있어야 한다.
+    void SetCustoms(Span<const InspectorBuildCustom> customs) noexcept {
+        customs_ = customs;
+    }
+
+    // 알린 Warning 기억이다(표시 이름 없는 새 범주 — 범주 이름 해시, 다시 짓기마다 되풀이하지
+    // 않는다). null이면 매번 알린다. 다음 Build까지 살아 있어야 한다.
+    void SetWarned(HashSet<uint64>* warned) noexcept {
+        warned_ = warned;
     }
 
     // 필드를 내려가는 동안의 경로·상태다: 경로 단계와 그 도구 이름·원소 번호(선택자 있는 단계 —
@@ -165,6 +192,11 @@ private:
     Result<void> AddCategoryFields(StringView top, Span<const Entry> entries) noexcept;
     // 범주 마디 category 맨 위에 top 범주의 객체 구획 행을 짓는다.
     Result<void> AddSections(StringView top, uint32 category) noexcept;
+    // 범주 마디 category에 top 범주의 사용자 정의 행·묶음을 짓는다(기록 순서).
+    Result<void> AddCustoms(StringView top, uint32 category) noexcept;
+    // 사용자 정의 마디 하나를 짓는다(묶음 자식이면 groupTag가 persistId·키에 섞인다).
+    Result<uint32> AddCustomNode(uint32 custom, uint32 parent, StringView top,
+                                 StringView groupTag) noexcept;
     Result<uint32> FindOrAddGroups(uint32 category, StringView path) noexcept;
     // owner는 field를 가진 타입(클래스·struct — 인라인 토글 bool을 찾는다)이다.
     Result<void> AddField(const FieldSchema& field, const TypeSchema& owner, StructView fieldStruct,
@@ -200,6 +232,8 @@ private:
     const TypeEditorMeta* typeMeta_ = nullptr;
     const InspectorLayoutBuilder* layout_ = nullptr;
     Span<const InspectorBuildSection> sections_{};
+    Span<const InspectorBuildCustom> customs_{};
+    HashSet<uint64>* warned_ = nullptr;
     // 지금 짓는 마디의 대상 묶음 번호다(AddNode가 마디에 두고 키 씨앗에 섞는다).
     uint32 currentGroup_ = 0;
     uint64 typeHash_ = 0;
