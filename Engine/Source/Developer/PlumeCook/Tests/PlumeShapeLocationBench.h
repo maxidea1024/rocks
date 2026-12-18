@@ -25,11 +25,16 @@ inline constexpr StringView SlEndcapBottomName = "Particles.SlEndcapBottom";
 // 경계 허용 범위다(분포 성질 — 반지름·크기 비율).
 inline constexpr float SlRadiusSlack = 1.0001f;
 
-// 엔진 값이다: Uniform Count binding(Engine.ExecutionCount)과 Override 거짓 seed G.
+// 엔진 값이다: Uniform Count binding(Engine.ExecutionCount), Override 거짓 seed G, Every Frame
+// 난수의 s2(Engine.System.TickCount — 0이 아니라 Every Frame을 받은 호출은 값이 갈린다).
 inline uint32 SlValues(PlumeUniformSourceKind kind, StringView name, uint32 component) noexcept {
     if (kind == PlumeUniformSourceKind::Engine && component == 0) {
         if (name == "Engine.ExecutionCount") {
             return static_cast<uint32>(SlExecutionCount);
+        }
+
+        if (name == "Engine.System.TickCount") {
+            return static_cast<uint32>(BoxTickCount);
         }
 
         if (name == "Emitter.RandomSeed") {
