@@ -1,6 +1,6 @@
 ## 37. 레벨 viewport(ST9b 상세 설계)
 
-상태: 개정 5(2026-12-16 — 37.2절 편집 World 사실에 40장 WS1 표시). 개정 4(2026-12-15 — 원천 호스트는 39장 ES로). 개정 3(2026-12-15 — SP-AS5 설계 확정에 맞춤). 개정 2(2026-12-14 — 설계 리뷰 반영). 개정 1(2026-12-14 — 첫 설계). 렌더 RS14(Renderer 41장 — `ViewDesc::outputTarget`, World당 view 목록, `SceneLaneRenderer`·`LaneSceneRenderer`)가 끝나 시작한다.
+상태: 개정 6(2026-12-18 — ST9b1 세부 37.10절: 처리기 재료·서비스 API·시험 입구·view 설정 함수·셸 링크·self-test). 개정 5(2026-12-16 — 37.2절 편집 World 사실에 40장 WS1 표시). 개정 4(2026-12-15 — 원천 호스트는 39장 ES로). 개정 3(2026-12-15 — SP-AS5 설계 확정에 맞춤). 개정 2(2026-12-14 — 설계 리뷰 반영). 개정 1(2026-12-14 — 첫 설계). 렌더 RS14(Renderer 41장 — `ViewDesc::outputTarget`, World당 view 목록, `SceneLaneRenderer`·`LaneSceneRenderer`)가 끝나 시작한다.
 
 이 장은 셸 가운데의 레벨 viewport 자리("The level viewport will appear here.", 20장 STD157)를 실제 장면 화면으로 바꾼다. 범위는 다음과 같다.
 
@@ -151,8 +151,31 @@ ST9b와 함께 정리할 다른 장 항목: 36장 STD187 (3) viewport로 끌어 
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 6 | 2026-12-18 | ST9b1 세부(37.10절): `EditorLaneProcessor` 재료(호스트 서비스의 공유 slot 표·자기 scheduler)와 자원 판 장면 렌더러 Open, `ShellSceneRendering` 렌더 타깃·`Frame`·시험 입구(`SubmitTestFrame`·`RemoveTestScene`, 시험 세션 id), `FillEditorViewSettings`·`EditorSceneFrameSettings`, Renderer 공개 의존, self-test 우세 채널 단언 |
 | 5 | 2026-12-16 | 37.2절 "편집 World는 World Subsystem 없이" 사실을 설계 때 사실로 표시(40장 WS1이 catalog subsystem·셸 설정 문맥으로 바꿈). STD194의 subsystem 목록은 catalog 경로, `outerSubsystems`는 ST9b3이 더한다 |
 | 4 | 2026-12-15 | 원천 호스트(만들기·서비스·`Tick`·파괴 순서)는 39장 ES4가 먼저 한다. ST9b4는 호스트 `Start`를 셰이더 타입 등록부 Freeze 뒤로 옮기는 일이 남음 |
 | 3 | 2026-12-15 | SP-AS5 설계 확정(AssetSystem 22장 개정 4)에 맞춤: 37.8절 SP-AS5 — 원천 하나 공유·`AssetManager`는 Engine마다(`CreateEngineAssetManager`), SP-AS6 행(머티리얼 셰이더), ST9b4에 원천 Tick·파괴 순서 |
 | 2 | 2026-12-14 | 설계 리뷰 반영. 장면 프레임은 배치 뒤·그리기 앞 hook(STD199 — `Step`·`RenderNow`). Realtime은 `InvalidatePaint`와 연결 변경 다시 그리기, Tryout 중 꺼짐(STD197), Realtime 자리는 Performance and Scalability·Ctrl+R, 저장 키·EditorTests(STD203). 편집 World는 `outerSubsystems`로 만들 때 연결(STD194). view 토큰·handle 다시 읽기·World 수명(STD192·STD200), 종료 순서(STD201), 건너뛰기(STD202). Path Tracing 항목 뺌. 렌더 타깃은 서비스가 소유. view 채우기에 `frameIndex`·`cut`·`editorView` 호출자 결정, 공용 `FillEditorViewSettings`. 처리기 재료·셰이더 등록 시점 바로잡음. UE 조작·속도 사실 바로잡음(아무 단추 비행, R·F·Z·C, 휠 96 cm, 직교 marquee, Frame Selected). 시험 절(37.5) 새로 둠, ST9b1 시험은 Thread lane·캡처·프레임마다 색. 선행 SP-RN7, SP-AS5 파생 데이터 확인 |
 | 1 | 2026-12-14 | 첫 설계: UE 확인 사실(렌더 타깃·모듈·툴바·Realtime·속도·조작), STD189–STD198, 구조, 단계 ST9b1–ST9b4, UE와 다른 점, 선행 SP-AS5·SP-RN6 |
+
+### 37.10 ST9b1 세부(개정 6)
+
+1. **처리기 `EditorLaneProcessor`**(EditorFramework 비공개 `Rendering/EditorLaneProcessor.h`).
+   - 생성자는 allocator와 공유 상수 slot 표(`render::SharedConstantSlotTable`)를 받는다. 셸은 표를 호스트 서비스의 `render::EngineShaderHost`(`StandaloneShaderHost`가 붙인 호스트)에서 찾는다. 없으면 Error와 `ShellExit::LaneFailed`다.
+   - 자기 `WorkerScheduler`(가시성 ParallelFor — 장면 렌더러보다 오래 산다)를 갖는다. 장면 렌더러 desc는 `RendererDesc{&scheduler, DefaultFrameSlots}`와 `RendererGpuDesc::builtinResources = &resources.Builtins()`다(Sandbox `ScreenRenderer`와 같다).
+   - `OnLaneStart`: `StandaloneShaderHost::OpenShaders` → `UiLaneRenderer::Open(device, resources, RGBA8UnormSrgb)` → `SceneLaneRenderer::Open(context, resources, slots)`(자원 판 — 감시 재컴파일 교체는 UI 프레임 맨 앞 `ApplyShaderUpdates`가 적용하고 장면 렌더러는 Project 집합 epoch를 따른다). 하나라도 실패하면 원인 Error와 lane 시작 실패다(셸 종료 `LaneFailed` — 장면 없이 UI만으로 열지 않는다).
+   - `OnLaneStop`: 장면 Close → UI Close → 자원 Retire(STD201). lane 펌프는 `StandaloneUiLaneProcessor::Pump()` 그대로다.
+2. **서비스 `ShellSceneRendering`**(공개 `EditorFramework/Rendering/ShellSceneRendering.h`, 셸 수명).
+   - `RunShell`이 lane·처리기·UI 렌더러 뒤에 만들고 `RunWindows`가 끝난 뒤(패널·레벨·Tryout이 먼저 부서진 뒤), lane Shutdown 전에 부순다. 패널은 `PanelContext::scenes`로 받는다(셸 밖 시험 패널은 null).
+   - 렌더 타깃: `CreateRenderTarget(width, height)`는 UI 렌더 타깃(`Rgba8Srgb`, 샘플 Image)의 `ui::UiTextureId`를 준다. UI는 그 id를 이미지로 그린다. `ResizeRenderTarget(id, width, height)`, `ReleaseRenderTarget(id)`, `RenderTargetHandle(id)`(UI 렌더러 `HandleOf` — 리사이즈하면 바뀐다), `LiveRenderTargets()`다. 서비스가 만든 id만 받는다(다른 id는 InvalidArgument, 크기 0도 InvalidArgument). 소멸 때 남은 타깃은 수를 Warning 한 줄로 남기고 놓는다.
+   - `Frame()`: 33.22절 그리기 앞 hook에서 돈다. ST9b1에는 연결이 없어 시험 프레임만 보낸다. 보낼 것이 없으면 `BeginFrame`을 부르지 않는다(STD202).
+   - 시험 입구 `SubmitTestFrame(const ShellSceneTestFrame&)`: 칸은 대상 id와 안개 색(`Vec3d` inscattering)이다. 다음 `Frame()`이 시험 장면 packet 하나·view 하나를 보낸다. 시험 장면 id의 세션은 `ShellSceneTestSession`(uint64 최댓값 — 연결이 주는 세션과 겹치지 않는다)이다. view는 대상 크기 전체이고 AA 없음·AO 0이다(렌더 41.6c절 시험 view 값). 안개는 매번 바뀜 표지를 단다. 대기는 하나다(두 번째는 Busy). `RemoveTestScene()`은 다음 `Frame()`이 그 장면을 제거 목록으로 보낸다. 대상 handle이 비었으면 그 프레임을 `Abandon`하고 Error다.
+   - `FramesSubmitted()`는 보낸 장면 프레임 수다(self-test 단언용).
+3. **view 설정 공용 함수**(공개 `EditorFramework/Rendering/EditorViewSettings.h`).
+   - `FillEditorViewSettings(render::ViewDesc&)`: Renderer 설정을 view에 싣는다 — `renderPath`, TAA 방식, subsurface 열둘(투과 거리·enable·scale·half res·subpixel 문턱·표본 집합·필터·force separable·Burley 다섯), 분리 반투명 둘. Sandbox `ScreenHost::SceneViewOf`와 같은 설정 함수를 쓴다. 화면 비율(view 사각형)은 view 채우기(ST9b2)가 한다.
+   - `EditorSceneFrameSettings()`: `SceneFrameSettings`의 subsurface 표본 채널과 이방성(`render.max_anisotropy`)이다.
+4. **셸 링크.** EditorFramework 공개 의존에 Renderer를 더한다(공개 헤더가 `ViewDesc`·`SceneFrameSettings`를 쓴다). Renderer는 호스트 폐포 밖이라 onRequest 행이 되어 `Load(EditorFramework)` 때 시작하고, Freeze 전에 셰이더 타입·공유 slot·`render.*` 설정을 등록한다. 묶음 끝 빌드의 self-test가 확인한다(셰이더 타입이 없으면 lane 시작이 실패한다). `StandaloneShaderHost.h`의 "엔진 렌더러를 쓰는 프로그램은 이것 대신 …" 주석은 "에디터 셸은 같은 호스트로 UI와 장면 렌더러를 한 처리기에 연다(Strata 37장)"로 고친다.
+5. **self-test**(`ShellSelfTestScenes.cpp` — `ShellSelfTest.cpp`가 커서 파일을 나눈다).
+   - 64×64 타깃을 만든다. 안개 색 셋(빨강·초록·파랑 우세)을 프레임마다 `SubmitTestFrame` → `Step` → 대상 캡처(`RequestCapture`·`WaitCapture`·`TakeCapture`)로 돈다. 가운데 픽셀의 가장 큰 채널이 이번 색 채널이고 나머지 둘보다 크다(톤 매핑·노출은 값을 바꾸지만 우세 채널은 지킨다).
+   - 96×48로 리사이즈한 프레임의 캡처는 새 byte 수(96×48×4)이고 이번 색이다.
+   - 시험 장면을 빼는 `Step` 뒤 타깃을 놓으면 `LiveRenderTargets()`가 0이다. 보낸 장면 프레임 수는 다섯이다(색 셋·리사이즈·제거).
