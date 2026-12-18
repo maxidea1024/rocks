@@ -815,6 +815,10 @@ struct alignas(16) MeshPassParameters {
     // HeterogeneousVolume 상수)이다. 단일 산란 CS만 묶는다(이름 테이블이 skin slot 4를 이것으로
     // 바꾼다).
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> heterogeneousVolumeLights;
+    // 이종 볼륨 조명 캐시(Renderer 47.5c절 HV3 — RGBA16Float 3D, 방식 2는 입사 × 노출 전 배율, 방식
+    // 1은 광원 투과율, 정수 Load 삼선형)다. 단일 산란 CS만 묶는다(캐시를 쓰지 않으면 셰이더가 읽지
+    // 않는 1×1×1).
+    GraphTextureParameter<shader::ShaderTexture3D<>> heterogeneousVolumeLightingCache;
 };
 
 // Forward+ screen-space 반사 상수 slot `ForwardScreenSpaceReflections`다(Renderer 34.2절 RS10d — UE
@@ -2067,6 +2071,14 @@ struct alignas(16) HeterogeneousVolumeConstants {
     shader::ShaderFloat4 hvSteps;
     // (광원 번호 목록 offset, 광원 수, 0, 0)이다.
     shader::ShaderUint4 hvLights;
+    // 조명 캐시(47.5c절 HV3): (캐시 해상도 xyz — float, 캐시를 쓰지 않으면 0, 그림자 bias cm —
+    // UE CalcShadowBias), (voxel 범위 min xyz, 캐시 방식 0–2), (voxel 범위 max xyz, 발광·투과율
+    // 적용 0/1 — UE bApplyEmissionAndTransmittance)다.
+    shader::ShaderFloat4 hvLightingCache;
+    shader::ShaderUint4 hvCacheVoxelMin;
+    shader::ShaderUint4 hvCacheVoxelMax;
+    // (최대 그림자 추적 거리 cm — UE MaxShadowTraceDistance, 0, 0, 0)이다.
+    shader::ShaderFloat4 hvShadow;
 };
 
 } // namespace rocks::render

@@ -56,7 +56,8 @@ rocks::Vec3d SceneHvRay(const rocks::render::RenderView& view, rocks::int32 x,
         .Value();
 }
 
-// 셰이더와 같은 단계 적분이다(local 공간 — 배율이 고르니 방향은 world와 같다).
+// 셰이더와 같은 단계 적분이다(local 공간 — 배율이 고르니 방향은 world와 같다, 조명 캐시는 run
+// 방식 — 47.5c절).
 rocks::Vec3d SceneHvExpected(const HeterogeneousVolumeSceneReadback& run, rocks::int32 x,
                              rocks::int32 y) noexcept {
     const rocks::Vec3d ray = SceneHvRay(run.view, x, y);
@@ -72,8 +73,10 @@ rocks::Vec3d SceneHvExpected(const HeterogeneousVolumeSceneReadback& run, rocks:
     const rocks::IntVec3 resolution(HeterogeneousVolumeSceneResolution,
                                     HeterogeneousVolumeSceneResolution,
                                     HeterogeneousVolumeSceneResolution);
-    const rocks::render::HeterogeneousVolumeSettings settings;
-    const rocks::render::RenderHeterogeneousVolumeDesc desc;
+    rocks::render::HeterogeneousVolumeSettings settings;
+    settings.lightingCacheMode = HeterogeneousVolumeSceneCacheMode(run.mode);
+    const rocks::render::RenderHeterogeneousVolumeDesc desc =
+        HeterogeneousVolumeSceneVolume(rocks::render::RenderMaterialId{}, true);
     const rocks::Vec3 center(0.0f, 0.0f, 0.0f);
     const rocks::render::HeterogeneousVolumeHit hit =
         rocks::render::IntersectHeterogeneousVolumeBox(localOrigin, direction, center, extent);
@@ -101,9 +104,15 @@ rocks::Vec3d SceneHvExpected(const HeterogeneousVolumeSceneReadback& run, rocks:
     shadow.maxStepCount = settings.maxStepCount;
     shadow.distance = static_cast<float>(rocks::render::HeterogeneousVolumeDirectionalShadowLength /
                                          HeterogeneousVolumeSceneWorldPerLocal);
+    rocks::render::HeterogeneousVolumeReferenceCache cache;
+    cache.mode = rocks::render::HeterogeneousVolumeLightingCacheMode(settings);
+    cache.resolution = rocks::render::HeterogeneousVolumeLightingCacheResolution(desc, settings);
+    cache.voxelBias = desc.shadowBiasFactor;
+    cache.transmittanceDistance = static_cast<float>(
+        settings.maxShadowTraceDistance / HeterogeneousVolumeSceneWorldPerLocal);
     const rocks::render::HeterogeneousVolumeReferenceResult result =
         rocks::render::EvaluateHeterogeneousVolumeBox(localOrigin, direction, center, extent,
-                                                      medium, steps, 0.0f, shadow);
+                                                      medium, steps, 0.0f, shadow, cache);
     const double preExposure = run.view.preExposure;
     return rocks::Vec3d(result.radiance.x, result.radiance.y, result.radiance.z) * preExposure;
 }
@@ -138,6 +147,17 @@ bool SceneHvSame(const HeterogeneousVolumeSceneReadback& run,
 }
 
 } // namespace
+
+rocks::int32 HeterogeneousVolumeSceneCacheMode(HeterogeneousVolumeSceneMode mode) noexcept {
+    switch (mode) {
+    case HeterogeneousVolumeSceneMode::LightingCacheOff:
+        return 0;
+    case HeterogeneousVolumeSceneMode::TransmittanceCache:
+        return 1;
+    default:
+        return 2;
+    }
+}
 
 rocks::render::RenderLightDesc HeterogeneousVolumeSceneSun() noexcept {
     rocks::render::RenderLightDesc light;
@@ -186,19 +206,38 @@ void CheckHeterogeneousVolumeScene(
 
     const HeterogeneousVolumeSceneReadback& none = runs[0];
     const HeterogeneousVolumeSceneReadback& volume = runs[1];
-    // (1) 가운데 픽셀이 CPU 참조와 같고 볼륨 없는 run보다 밝다(발광 빨강).
-    const rocks::Vec3d actual = SceneHvPixel(volume, SceneHvCenterPixel, SceneHvCenterPixel);
-    const rocks::Vec3d expected = SceneHvExpected(volume, SceneHvCenterPixel, SceneHvCenterPixel);
     const rocks::Vec3d without = SceneHvPixel(none, SceneHvCenterPixel, SceneHvCenterPixel);
-    const bool matches =
-        SceneHvNear(actual, expected, SceneHvRelativeTolerance, SceneHvAbsoluteTolerance);
-    if (!matches) {
-        printf("    scene HV center: (%.6f, %.6f, %.6f) expected (%.6f, %.6f, %.6f)\n", actual.x,
-               actual.y, actual.z, expected.x, expected.y, expected.z);
+    // (1) 볼륨 run 셋(캐시 2·0·1)의 가운데 픽셀이 같은 방식의 CPU 참조와 같고 볼륨 없는 run보다
+    // 밝다(발광 빨강).
+    const struct {
+        const HeterogeneousVolumeSceneReadback* run;
+        const char* what;
+    } lit[] = {{&runs[1], "scene HV in-scattering cache matches the CPU reference at the center"},
+               {&runs[5], "scene HV without a lighting cache matches the CPU reference"},
+               {&runs[6], "scene HV transmittance cache matches the CPU reference"}};
+    rocks::Vec3d actual;
+    rocks::Vec3d expected;
+    for (const auto& entry : lit) {
+        const rocks::Vec3d pixel =
+            SceneHvPixel(*entry.run, SceneHvCenterPixel, SceneHvCenterPixel);
+        const rocks::Vec3d reference =
+            SceneHvExpected(*entry.run, SceneHvCenterPixel, SceneHvCenterPixel);
+        const bool matches =
+            SceneHvNear(pixel, reference, SceneHvRelativeTolerance, SceneHvAbsoluteTolerance);
+        if (!matches) {
+            printf("    scene HV center (cache %d): (%.6f, %.6f, %.6f) expected (%.6f, %.6f, "
+                   "%.6f)\n",
+                   HeterogeneousVolumeSceneCacheMode(entry.run->mode), pixel.x, pixel.y, pixel.z,
+                   reference.x, reference.y, reference.z);
+        }
+
+        check(matches && pixel.x > without.x + SceneHvAbsoluteTolerance, entry.what);
+        if (entry.run == &volume) {
+            actual = pixel;
+            expected = reference;
+        }
     }
 
-    check(matches && actual.x > without.x + SceneHvAbsoluteTolerance,
-          "scene HV single scattering matches the CPU reference at the volume center");
     // (2) 볼륨에서 먼 픽셀이다.
     rocks::uint32 farPixels = 0;
     bool farSame = true;

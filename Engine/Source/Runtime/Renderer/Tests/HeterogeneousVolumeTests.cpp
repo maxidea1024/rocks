@@ -21,7 +21,8 @@
 
 // HV1 시험이다(Docs/Design/Renderer 47.5a절): bounds·최소 voxel, step 크기·수, box 교차, CPU 참조
 // 적분(발광·산란 = 등비 합 해석 해, 그림자·불투명 멈춤), 장면 표, 설정 CVar. HV2(47.5b절): 자기
-// 그림자 행진, 켜는 조건, 광원 bounds 판정·모음, view 목록 정렬.
+// 그림자 행진, 켜는 조건, 광원 bounds 판정·모음, view 목록 정렬. HV3(47.5c절): 캐시 방식·해상도, 광원
+// 경계 구·voxel 범위, 그림자 bias, CPU 참조 캐시.
 namespace rocks::test {
 
 namespace heterogeneous_volume_tests_file {
@@ -521,6 +522,210 @@ TEST(Renderer_HeterogeneousVolumeTableApplies) {
     CHECK(table.ContractViolations() == 6 && logs.Errors() == 6);
 }
 
+// 유효 캐시 방식은 Cinematic이면 값(0–2로 자름), 아니면 늘 in-scattering이다(UE GetLightingCacheMode).
+TEST(Renderer_HeterogeneousVolumeLightingCacheMode) {
+    using render::HeterogeneousVolumeLightingCache;
+    render::HeterogeneousVolumeSettings settings;
+    CHECK(render::HeterogeneousVolumeLightingCacheMode(settings) ==
+          HeterogeneousVolumeLightingCache::Inscattering);
+    const int32 values[] = {0, 1, 2};
+    const HeterogeneousVolumeLightingCache cinematic[] = {
+        HeterogeneousVolumeLightingCache::Off, HeterogeneousVolumeLightingCache::Transmittance,
+        HeterogeneousVolumeLightingCache::Inscattering};
+    for (int32 scalability = 0; scalability <= 3; ++scalability) {
+        settings.scalability = scalability;
+        for (int32 index = 0; index < 3; ++index) {
+            settings.lightingCacheMode = values[index];
+            const HeterogeneousVolumeLightingCache expected =
+                scalability == 3 ? cinematic[index]
+                                 : HeterogeneousVolumeLightingCache::Inscattering;
+            CHECK(render::HeterogeneousVolumeLightingCacheMode(settings) == expected);
+        }
+    }
+
+    settings.scalability = 3;
+    settings.lightingCacheMode = 7;
+    CHECK(render::HeterogeneousVolumeLightingCacheMode(settings) ==
+          HeterogeneousVolumeLightingCache::Inscattering);
+    settings.lightingCacheMode = -1;
+    CHECK(render::HeterogeneousVolumeLightingCacheMode(settings) ==
+          HeterogeneousVolumeLightingCache::Off);
+}
+
+// 캐시 해상도는 voxel 해상도 ÷ 계수(볼륨 값 또는 덮어쓰기, 0.125 하한)를 int로 내리고 x·y 1024, z 512로
+// 자른다(UE GetLightingCacheResolution).
+TEST(Renderer_HeterogeneousVolumeLightingCacheResolution) {
+    render::HeterogeneousVolumeSettings settings;
+    RenderHeterogeneousVolumeDesc desc;
+    const IntVec3 halved = render::HeterogeneousVolumeLightingCacheResolution(desc, settings);
+    CHECK(halved.x == 64 && halved.y == 64 && halved.z == 64);
+    settings.lightingCacheDownsampleFactor = 4.0f;
+    const IntVec3 quarter = render::HeterogeneousVolumeLightingCacheResolution(desc, settings);
+    CHECK(quarter.x == 32 && quarter.y == 32 && quarter.z == 32);
+    settings.lightingCacheDownsampleFactor = 0.01f;
+    const IntVec3 capped = render::HeterogeneousVolumeLightingCacheResolution(desc, settings);
+    CHECK(capped.x == 1024 && capped.y == 1024 && capped.z == 512);
+
+    settings.lightingCacheDownsampleFactor = 0.0f;
+    desc.lightingDownsampleFactor = 3.0f;
+    desc.voxelResolution = IntVec3(2000, 10, 3);
+    const IntVec3 truncated = render::HeterogeneousVolumeLightingCacheResolution(desc, settings);
+    CHECK(truncated.x == 341 && truncated.y == 3 && truncated.z == 1);
+    desc.lightingDownsampleFactor = 100.0f;
+    desc.voxelResolution = IntVec3(16, 16, 16);
+    const IntVec3 floor = render::HeterogeneousVolumeLightingCacheResolution(desc, settings);
+    CHECK(floor.x == 1 && floor.y == 1 && floor.z == 1);
+}
+
+// 광원 경계 구: point는 (위치, 반경), spot은 원뿔 경계 구 두 갈래(UE ComputeBoundingSphereForCone),
+// directional은 반경 0이다.
+TEST(Renderer_HeterogeneousVolumeLightBoundingSphere) {
+    const render::HeterogeneousVolumeLightSphere point =
+        render::HeterogeneousVolumeLightBoundingSphere(PointAt(Vec3d(1.0, 2.0, 3.0), 100.0));
+    CHECK(point.center.x == 1.0 && point.center.y == 2.0 && point.center.z == 3.0 &&
+          point.radius == 100.0);
+
+    // 바깥 60°(cos 0.5 < cos 45°): 중심 = 위치 + 축 × r cos, 반경 = r sin이다.
+    const render::HeterogeneousVolumeLightSphere wide =
+        render::HeterogeneousVolumeLightBoundingSphere(
+            SpotAt(Vec3d(0.0, 0.0, 0.0), Vec3d(1.0, 0.0, 0.0), 100.0, 60.0));
+    CHECK(Near(wide.center.x, 50.0, 1.0e-5) && Near(wide.radius, 100.0 * 0.8660254, 1.0e-5));
+
+    // 바깥 30°: 반경 = r ÷ (2 cos), 중심 = 위치 + 축 × 반경이다.
+    const render::HeterogeneousVolumeLightSphere narrow =
+        render::HeterogeneousVolumeLightBoundingSphere(
+            SpotAt(Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 1.0, 0.0), 100.0, 30.0));
+    const double radius = 100.0 / (2.0 * 0.8660254);
+    CHECK(Near(narrow.radius, radius, 1.0e-5) && Near(narrow.center.y, radius, 1.0e-5) &&
+          math::Abs(narrow.center.x) < 1.0e-9);
+
+    render::RenderLightDesc sun;
+    sun.kind = render::RenderLightKind::Directional;
+    CHECK(render::HeterogeneousVolumeLightBoundingSphere(sun).radius == 0.0);
+}
+
+// voxel 범위: 광원 구를 instance 공간 UV로 바꿔 floor·ceil로 자르고, directional·culling 끔은 전
+// 범위다. 한 축이 voxel 하나면 dispatch하지 않는다(UE :965–1013).
+TEST(Renderer_HeterogeneousVolumeLightingCacheVoxelRange) {
+    RenderHeterogeneousVolumeDesc desc;
+    const IntVec3 size(64, 64, 64);
+    const render::HeterogeneousVolumeVoxelRange inside =
+        render::HeterogeneousVolumeLightingCacheVoxelRange(PointAt(Vec3d(0.0, 0.0, 0.0), 10.0),
+                                                           desc, size, true);
+    CHECK(inside.min.x == 27 && inside.min.y == 27 && inside.min.z == 27);
+    CHECK(inside.max.x == 37 && inside.max.y == 37 && inside.max.z == 37);
+    CHECK(render::HeterogeneousVolumeLightingCacheDispatches(inside));
+
+    const render::HeterogeneousVolumeVoxelRange outside =
+        render::HeterogeneousVolumeLightingCacheVoxelRange(PointAt(Vec3d(500.0, 0.0, 0.0), 10.0),
+                                                           desc, size, true);
+    CHECK(outside.min.x == 63 && outside.max.x == 63);
+    CHECK(!render::HeterogeneousVolumeLightingCacheDispatches(outside));
+
+    const render::HeterogeneousVolumeVoxelRange unculled =
+        render::HeterogeneousVolumeLightingCacheVoxelRange(PointAt(Vec3d(500.0, 0.0, 0.0), 10.0),
+                                                           desc, size, false);
+    CHECK(unculled.min.x == 0 && unculled.max.x == 63 && unculled.max.z == 63);
+    render::RenderLightDesc sun;
+    sun.kind = render::RenderLightKind::Directional;
+    const render::HeterogeneousVolumeVoxelRange directional =
+        render::HeterogeneousVolumeLightingCacheVoxelRange(sun, desc, size, true);
+    CHECK(directional.min.y == 0 && directional.max.y == 63);
+
+    // world 배율 2: instance 반 크기 = 반경 × 0.5(UE GetScaleVector)다.
+    desc.localToWorld = Mat4d::Scale(Vec3d(2.0, 2.0, 2.0));
+    const render::HeterogeneousVolumeVoxelRange scaled =
+        render::HeterogeneousVolumeLightingCacheVoxelRange(PointAt(Vec3d(0.0, 0.0, 0.0), 10.0),
+                                                           desc, size, true);
+    CHECK(scaled.min.x == 29 && scaled.max.x == 35);
+
+    // 한 축 해상도 1이면 그 축 max − min = 0이다.
+    const render::HeterogeneousVolumeVoxelRange flat =
+        render::HeterogeneousVolumeLightingCacheVoxelRange(sun, desc, IntVec3(64, 64, 1), true);
+    CHECK(flat.max.z == 0 && !render::HeterogeneousVolumeLightingCacheDispatches(flat));
+}
+
+// 그림자 bias = |instance → world voxel 벡터| × shadowBiasFactor, 해상도 0이면 0이다(UE CalcShadowBias).
+TEST(Renderer_HeterogeneousVolumeShadowBias) {
+    RenderHeterogeneousVolumeDesc desc;
+    const double root3 = math::Sqrt(3.0);
+    CHECK(Near(render::HeterogeneousVolumeShadowBias(desc, IntVec3(64, 64, 64)), root3, 1.0e-6));
+    CHECK(render::HeterogeneousVolumeShadowBias(desc, IntVec3(0, 0, 0)) == 0.0f);
+    desc.localToWorld = Mat4d::Scale(Vec3d(2.0, 2.0, 2.0));
+    CHECK(Near(render::HeterogeneousVolumeShadowBias(desc, IntVec3(64, 64, 64)), 2.0 * root3,
+               1.0e-6));
+}
+
+// CPU 참조 캐시: 그림자 없으면 voxel 값 = 광원 휘도(방식 2 적분 = 방식 0), 삼선형은 가장자리를
+// 자르고, bias 0·옅은 매질이면 방식 2·1 적분이 방식 0과 상대 1e−2 안이다.
+TEST(Renderer_HeterogeneousVolumeReferenceCache) {
+    using render::HeterogeneousVolumeLightingCache;
+    const Vec3 boundsOrigin(0.0f, 0.0f, 0.0f);
+    const Vec3 extent(50.0f, 50.0f, 50.0f);
+    HeterogeneousVolumeReferenceMedium medium;
+    medium.extinction = Vec3(0.001f, 0.001f, 0.001f);
+    medium.albedo = Vec3(0.5f, 0.5f, 0.5f);
+    medium.lightLuminance = Vec3(2.0f, 2.0f, 2.0f);
+    medium.toLight = Vec3(0.0f, 0.0f, 1.0f);
+    medium.shadowTransmittance = false;
+    render::HeterogeneousVolumeReferenceShadow shadow;
+    shadow.resolution = IntVec3(16, 16, 16);
+    render::HeterogeneousVolumeReferenceCache cache;
+    cache.mode = HeterogeneousVolumeLightingCache::Inscattering;
+    cache.resolution = IntVec3(16, 16, 16);
+    cache.voxelBias = 0.0f;
+    const Vec3 lit = render::HeterogeneousVolumeReferenceCacheVoxel(
+        IntVec3(3, 4, 5), boundsOrigin, extent, medium, shadow, cache);
+    CHECK(lit.x == 2.0f && lit.y == 2.0f && lit.z == 2.0f);
+
+    const Vec3 origin(-100.0f, 0.0f, 0.0f);
+    const Vec3 direction(1.0f, 0.0f, 0.0f);
+    const HeterogeneousVolumeHit hit =
+        render::IntersectHeterogeneousVolumeBox(origin, direction, boundsOrigin, extent);
+    const float step = render::HeterogeneousVolumeStepSize(direction, -1.0f, 1.0f, extent,
+                                                           shadow.resolution);
+    const HeterogeneousVolumeSteps steps =
+        render::HeterogeneousVolumeStepCount(hit.tMin, hit.tMax, step, extent, 512);
+    const HeterogeneousVolumeReferenceResult direct = render::EvaluateHeterogeneousVolumeBox(
+        origin, direction, boundsOrigin, extent, medium, steps, 0.0f, shadow);
+    const HeterogeneousVolumeReferenceResult cached = render::EvaluateHeterogeneousVolumeBox(
+        origin, direction, boundsOrigin, extent, medium, steps, 0.0f, shadow, cache);
+    CHECK(Near(cached.radiance.x, direct.radiance.x, 1.0e-5));
+
+    // 그림자 행진 투과율 캐시: uvw z 0은 voxel 0 그대로다(가장자리 clamp).
+    medium.shadowTransmittance = true;
+    cache.mode = HeterogeneousVolumeLightingCache::Transmittance;
+    const Vec3 edge = render::SampleHeterogeneousVolumeReferenceCache(
+        Vec3(0.5f, 0.5f, 0.0f), boundsOrigin, extent, medium, shadow, cache);
+    const Vec3 low = render::HeterogeneousVolumeReferenceCacheVoxel(IntVec3(7, 7, 0), boundsOrigin,
+                                                                    extent, medium, shadow, cache);
+    const Vec3 high = render::HeterogeneousVolumeReferenceCacheVoxel(
+        IntVec3(8, 8, 0), boundsOrigin, extent, medium, shadow, cache);
+    CHECK(Near(edge.x, 0.5 * (low.x + high.x), 1.0e-6) && low.x < 1.0f);
+
+    const HeterogeneousVolumeReferenceResult shadowed = render::EvaluateHeterogeneousVolumeBox(
+        origin, direction, boundsOrigin, extent, medium, steps, 0.0f, shadow);
+    const HeterogeneousVolumeReferenceResult transmittanceCached =
+        render::EvaluateHeterogeneousVolumeBox(origin, direction, boundsOrigin, extent, medium,
+                                               steps, 0.0f, shadow, cache);
+    CHECK(Near(transmittanceCached.radiance.x, shadowed.radiance.x, 1.0e-2));
+    cache.mode = HeterogeneousVolumeLightingCache::Inscattering;
+    const HeterogeneousVolumeReferenceResult inscatteringCached =
+        render::EvaluateHeterogeneousVolumeBox(origin, direction, boundsOrigin, extent, medium,
+                                               steps, 0.0f, shadow, cache);
+    CHECK(Near(inscatteringCached.radiance.x, shadowed.radiance.x, 1.0e-2));
+
+    // 빈 매질: 방식 2는 0, 방식 1은 1이다.
+    medium.extinction = Vec3(0.0f, 0.0f, 0.0f);
+    CHECK(render::HeterogeneousVolumeReferenceCacheVoxel(IntVec3(0, 0, 0), boundsOrigin, extent,
+                                                         medium, shadow, cache)
+              .x == 0.0f);
+    cache.mode = HeterogeneousVolumeLightingCache::Transmittance;
+    CHECK(render::HeterogeneousVolumeReferenceCacheVoxel(IntVec3(0, 0, 0), boundsOrigin, extent,
+                                                         medium, shadow, cache)
+              .x == 1.0f);
+}
+
 // 설정 기본값은 UE와 같고(show flag 켬), allowed 0이면 켬과 무관하게 끈다.
 TEST(Renderer_HeterogeneousVolumeSettingsFromCVars) {
     CHECK(render::ViewDesc{}.heterogeneousVolumes);
@@ -538,6 +743,8 @@ TEST(Renderer_HeterogeneousVolumeSettingsFromCVars) {
               volume.jitter);
         CHECK(volume.lightTypeDirectional && volume.lightTypePoint && volume.lightTypeSpot &&
               volume.lightTypeRect);
+        CHECK(volume.scalability == 3 && volume.lightingCacheMode == 2 &&
+              volume.lightingCacheDownsampleFactor == 0.0f && volume.lightingCacheBoundsCulling);
     }
 
     test::config::ConfigFixture settings(test::config::DevelopmentRules());
@@ -551,7 +758,11 @@ TEST(Renderer_HeterogeneousVolumeSettingsFromCVars) {
         {"render.heterogeneous_volumes.max_trace_distance", "1000"},
         {"render.heterogeneous_volumes.max_shadow_trace_distance", "500"},
         {"render.heterogeneous_volumes.jitter", "0"},
-        {"render.heterogeneous_volumes.light_type.rect", "0"}};
+        {"render.heterogeneous_volumes.light_type.rect", "0"},
+        {"render.heterogeneous_volumes.scalability", "2"},
+        {"render.heterogeneous_volumes.lighting_cache", "1"},
+        {"render.heterogeneous_volumes.lighting_cache.downsample_factor", "4"},
+        {"render.heterogeneous_volumes.lighting_cache.bounds_culling", "0"}};
     for (const auto& assignment : assignments) {
         REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
                                       assignment[1]));
@@ -565,6 +776,8 @@ TEST(Renderer_HeterogeneousVolumeSettingsFromCVars) {
           volume.shadowStepSize == 4.0f);
     CHECK(volume.maxTraceDistance == 1000.0f && volume.maxShadowTraceDistance == 500.0f &&
           !volume.jitter && !volume.lightTypeRect && volume.lightTypeSpot);
+    CHECK(volume.scalability == 2 && volume.lightingCacheMode == 1 &&
+          volume.lightingCacheDownsampleFactor == 4.0f && !volume.lightingCacheBoundsCulling);
 }
 
 } // namespace rocks::test

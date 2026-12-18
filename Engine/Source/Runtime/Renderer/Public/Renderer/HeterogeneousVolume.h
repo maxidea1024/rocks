@@ -32,6 +32,23 @@ inline constexpr float HeterogeneousVolumeTransmittanceEpsilon = 1.0e-7f;
 // 표본 위치(step 비율 — UE ComputeTransmittance ShadowBias 0.5)다(47.5b절 HV2).
 inline constexpr float HeterogeneousVolumeDirectionalShadowLength = 10000.0f;
 inline constexpr float HeterogeneousVolumeShadowJitter = 0.5f;
+// scalability 단계(UE r.HeterogeneousVolumes.Scalability — 0 Low·1 High·2 Epic·3 Cinematic, 기본
+// 3)다(47.5c절 HV3).
+inline constexpr int32 HeterogeneousVolumeScalabilityCinematic = 3;
+// 조명 캐시 해상도 상한(x·y, z — UE GetLightingCacheResolution)과 다운샘플 계수 하한이다.
+inline constexpr int32 HeterogeneousVolumeLightingCacheMaxXY = 1024;
+inline constexpr int32 HeterogeneousVolumeLightingCacheMaxZ = 512;
+inline constexpr float HeterogeneousVolumeLightingCacheMinDownsample = 0.125f;
+// 조명 캐시 CS 묶음 한 변이다(UE THREADGROUP_SIZE_3D 4).
+inline constexpr int32 HeterogeneousVolumeLightingCacheGroupSize = 4;
+
+// 조명 캐시 방식이다(UE r.HeterogeneousVolumes.LightingCache — 47.5c절 HV3): 끔, 광원 쪽 투과율
+// (UE deprecated), 광원마다 입사 합(기본).
+enum class HeterogeneousVolumeLightingCache : uint8 {
+    Off = 0,
+    Transmittance = 1,
+    Inscattering = 2
+};
 
 // 렌더러 설정이다(UE r.HeterogeneousVolumes.* — 47.5a절, 호스트가
 // HeterogeneousVolumeSettingsFromCVars로 채운다). 기본값은 UE와 같다.
@@ -53,6 +70,15 @@ struct HeterogeneousVolumeSettings {
     bool lightTypePoint = true;
     bool lightTypeSpot = true;
     bool lightTypeRect = true;
+    // scalability 단계(0–3 — UE Scalability 기본 3 Cinematic)다. Cinematic이 아니면 조명 캐시는 늘
+    // in-scattering이다(47.5c절 HV3).
+    int32 scalability = HeterogeneousVolumeScalabilityCinematic;
+    // 조명 캐시 방식 값(0–2 — UE LightingCache 2), 다운샘플 덮어쓰기(0 이하면 볼륨 값 — UE
+    // LightingCache.DownsampleFactor 0), 광원 bounds로 voxel 범위를 자르는가(UE
+    // LightingCache.BoundsCulling 1)다.
+    int32 lightingCacheMode = 2;
+    float lightingCacheDownsampleFactor = 0.0f;
+    bool lightingCacheBoundsCulling = true;
 };
 
 // local bounds다(중심·반 크기).
@@ -134,6 +160,19 @@ struct HeterogeneousVolumeReferenceShadow {
     float distance = HeterogeneousVolumeDirectionalShadowLength;
 };
 
+// CPU 참조의 조명 캐시다(47.5c절 HV3 — 상수 매질, world 배율이 축마다 같은 box). 방식 2면 voxel
+// 값 = 광원 휘도 × (그림자면 voxel 중심 + toLight × bias에서 행진한 투과율)이고, 방식 1이면 voxel
+// 값 = voxel 중심에서 transmittanceDistance까지 행진한 투과율이다(소멸이 모든 성분 1e−7 아래면 0·1).
+// bias(local) = |2 × 반 크기 ÷ resolution| × voxelBias다(UE CalcShadowBias).
+struct HeterogeneousVolumeReferenceCache {
+    HeterogeneousVolumeLightingCache mode = HeterogeneousVolumeLightingCache::Off;
+    IntVec3 resolution{1, 1, 1};
+    // 볼륨 shadowBiasFactor(UE GetShadowBiasFactor)다.
+    float voxelBias = 0.5f;
+    // 투과율 캐시의 광원 쪽 거리(local 단위 — UE GetMaxShadowTraceDistance)다.
+    float transmittanceDistance = HeterogeneousVolumeDefaultMaxTraceDistance;
+};
+
 // 광선 하나의 휘도와 투과율이다.
 struct HeterogeneousVolumeReferenceResult {
     Vec3 radiance{0.0f, 0.0f, 0.0f};
@@ -155,6 +194,30 @@ ROCKS_RENDERER_API HeterogeneousVolumeReferenceResult EvaluateHeterogeneousVolum
     const HeterogeneousVolumeReferenceMedium& medium, const HeterogeneousVolumeSteps& steps,
     float jitter, const HeterogeneousVolumeReferenceShadow& shadow) noexcept;
 
+// 조명 캐시를 쓰는 같은 적분이다(47.5c절 HV3): 방식 2면 표본의 입사 = 캐시 삼선형(UVW =
+// saturate((위치 − local min) ÷ (2 × 반 크기)))이고, 방식 1이면 자기 그림자 투과율 = 캐시
+// 삼선형(위치 = 표본 + toLight × bias)이다. 방식 0이면 위 함수와 같다.
+ROCKS_RENDERER_API HeterogeneousVolumeReferenceResult EvaluateHeterogeneousVolumeBox(
+    const Vec3& origin, const Vec3& direction, const Vec3& boundsOrigin, const Vec3& boundsExtent,
+    const HeterogeneousVolumeReferenceMedium& medium, const HeterogeneousVolumeSteps& steps,
+    float jitter, const HeterogeneousVolumeReferenceShadow& shadow,
+    const HeterogeneousVolumeReferenceCache& cache) noexcept;
+
+// 참조 캐시 voxel 하나의 값이다(위 규칙 — voxel은 [0, resolution − 1]로 자른다).
+ROCKS_RENDERER_API Vec3 HeterogeneousVolumeReferenceCacheVoxel(
+    const IntVec3& voxel, const Vec3& boundsOrigin, const Vec3& boundsExtent,
+    const HeterogeneousVolumeReferenceMedium& medium,
+    const HeterogeneousVolumeReferenceShadow& shadow,
+    const HeterogeneousVolumeReferenceCache& cache) noexcept;
+
+// 참조 캐시의 삼선형 표본이다(셰이더 Common/TextureLoadFilter.rsh LoadTrilinear3D와 같다: 위치 =
+// uvw × 해상도 − 0.5, 이웃 voxel은 가장자리로 자른다).
+ROCKS_RENDERER_API Vec3 SampleHeterogeneousVolumeReferenceCache(
+    const Vec3& uvw, const Vec3& boundsOrigin, const Vec3& boundsExtent,
+    const HeterogeneousVolumeReferenceMedium& medium,
+    const HeterogeneousVolumeReferenceShadow& shadow,
+    const HeterogeneousVolumeReferenceCache& cache) noexcept;
+
 // 상수 매질의 자기 그림자 투과율이다(position·toLight는 local, toLight는 단위 — 위 행진).
 ROCKS_RENDERER_API Vec3 HeterogeneousVolumeReferenceShadowTransmittance(
     const Vec3& position, const Vec3& toLight, const Vec3& boundsOrigin, const Vec3& boundsExtent,
@@ -172,6 +235,55 @@ ROCKS_RENDERER_API bool HeterogeneousVolumesWanted(const HeterogeneousVolumeSett
 // FSpotLightSceneProxy::AffectsBounds 구-원뿔 검사). directional은 늘 참이다.
 ROCKS_RENDERER_API bool HeterogeneousVolumeLightAffectsBounds(
     const RenderLightDesc& light, const HeterogeneousVolumeBounds& worldBounds) noexcept;
+
+// 유효 조명 캐시 방식이다(UE GetLightingCacheMode — 47.5c절 HV3): scalability가 Cinematic이면
+// clamp(lightingCacheMode, 0, 2), 아니면 in-scattering이다.
+ROCKS_RENDERER_API HeterogeneousVolumeLightingCache
+HeterogeneousVolumeLightingCacheMode(const HeterogeneousVolumeSettings& settings) noexcept;
+
+// 조명 캐시 해상도다(UE GetLightingCacheResolution — LOD 0): 계수 = (설정 덮어쓰기 > 0 ? 그것 :
+// 볼륨 lightingDownsampleFactor)를 0.125 아래로 자르고, int(voxel 해상도(축마다 [1, 1024]) ÷ 계수)를
+// x·y [1, 1024], z [1, 512]로 자른다.
+//   // 해상도 128³, 계수 2 → 64³
+//   const IntVec3 size = HeterogeneousVolumeLightingCacheResolution(desc, settings);
+ROCKS_RENDERER_API IntVec3 HeterogeneousVolumeLightingCacheResolution(
+    const RenderHeterogeneousVolumeDesc& volume,
+    const HeterogeneousVolumeSettings& settings) noexcept;
+
+// 광원의 경계 구다(UE GetBoundingSphere): point·rect는 (위치, 감쇠 반경), spot은 원뿔 경계 구(UE
+// ComputeBoundingSphereForCone — 축은 비추는 방향), directional은 반경 0이다.
+struct HeterogeneousVolumeLightSphere {
+    Vec3d center;
+    double radius = 0.0;
+};
+
+ROCKS_RENDERER_API HeterogeneousVolumeLightSphere
+HeterogeneousVolumeLightBoundingSphere(const RenderLightDesc& light) noexcept;
+
+// 조명 캐시 voxel 범위다(양 끝 포함).
+struct HeterogeneousVolumeVoxelRange {
+    IntVec3 min{0, 0, 0};
+    IntVec3 max{0, 0, 0};
+};
+
+// 광원 하나가 채울 캐시 voxel 범위다(UE RenderLightingCacheWithLiveShading :965–1009): 기본은 [0,
+// 해상도 − 1]이고, boundsCulling이 참이고 directional이 아니면 광원 경계 구를 instance 공간으로
+// 옮겨(중심은 점 변환, 반 크기 = world → instance 행렬 행 길이 × 반경 — UE GetScaleVector) local
+// bounds 기준 UV로 바꾸고 min = clamp(floor(UV × 해상도)), max = clamp(ceil(UV × 해상도))이다(clamp
+// 범위 [0, 해상도 − 1]). world → instance 역행렬이 없으면 기본 범위다.
+ROCKS_RENDERER_API HeterogeneousVolumeVoxelRange HeterogeneousVolumeLightingCacheVoxelRange(
+    const RenderLightDesc& light, const RenderHeterogeneousVolumeDesc& volume,
+    const IntVec3& resolution, bool boundsCulling) noexcept;
+
+// 범위를 dispatch하는가다(UE :1012–1013 — 모든 축에서 max − min > 0, 한 축이 voxel 하나면 그
+// 광원은 캐시를 채우지 않는다).
+ROCKS_RENDERER_API bool
+HeterogeneousVolumeLightingCacheDispatches(const HeterogeneousVolumeVoxelRange& range) noexcept;
+
+// 그림자 bias(world cm)다(UE CalcShadowBias): voxel 벡터 = 2 × local 반 크기 ÷ 캐시 해상도를
+// instance → world 행렬로 방향 변환한 길이 × 볼륨 shadowBiasFactor다. 해상도 축이 0 이하면 0이다.
+ROCKS_RENDERER_API float HeterogeneousVolumeShadowBias(const RenderHeterogeneousVolumeDesc& volume,
+                                                      const IntVec3& cacheResolution) noexcept;
 
 // 볼륨 하나를 비추는 광원의 광원 데이터 번호(directional 순서, 그다음 local — view 광원 데이터와
 // 같은 순서)를 out 끝에 붙인다(UE GatherLights — HeterogeneousVolumes.cpp:1722–1735): 종류 설정이
@@ -193,16 +305,24 @@ struct HeterogeneousVolumeViewItem {
     // 광원 번호 목록의 (시작, 수)다.
     uint32 lightOffset = 0;
     uint32 lightCount = 0;
+    // 조명 캐시 해상도(방식 0이어도 계산한다 — 47.5c절 HV3)다.
+    IntVec3 cacheResolution{1, 1, 1};
 };
 
 // view의 이종 볼륨 목록과 광원 번호 목록이다.
 struct HeterogeneousVolumeView {
     explicit HeterogeneousVolumeView(Allocator& allocator) noexcept
-        : volumes(allocator), lightIndices(allocator) {
+        : volumes(allocator), lightIndices(allocator), lightRanges(allocator),
+          lightVolumetricShadows(allocator) {
     }
 
     Array<HeterogeneousVolumeViewItem> volumes;
     Array<uint32> lightIndices;
+    // lightIndices와 같은 자리의 조명 캐시 voxel 범위다(47.5c절 HV3 — 그 볼륨 캐시 해상도 기준).
+    Array<HeterogeneousVolumeVoxelRange> lightRanges;
+    // lightIndices와 같은 자리의 광원 볼륨 그림자 여부(1/0 — 광원 castVolumetricShadow, 방식 1이
+    // 그 광원의 투과율 캐시를 채우는가)다.
+    Array<uint8> lightVolumetricShadows;
 };
 
 // 장면 표에서 view 목록을 만든다(47.5b절): 보이고 머티리얼이 있고 world bounds가 frustum과 겹치는

@@ -6887,6 +6887,8 @@ void RunHeterogeneousVolumeScene(graphics::Device& device, Allocator& allocator,
     desc.scheduler = &scheduler;
     desc.frameSlots = render::DefaultFrameSlots;
     desc.gpuSceneCapacity = 64;
+    // 조명 캐시 방식(47.5c절 HV3 — Cinematic에서 run마다)이다.
+    desc.heterogeneousVolume.lightingCacheMode = HeterogeneousVolumeSceneCacheMode(mode);
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
     gpuDesc.screenSpaceReflectionQuality = 0;
@@ -18301,9 +18303,12 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 CheckVolumeMaterialScene(volumeRuns, &Check);
             }
 
-            // 장면 HV(이종 볼륨 — 47.5b절 HV2): 없음·볼륨·show flag 끔·Forward+·숨김.
+            // 장면 HV(이종 볼륨 — 47.5b·47.5c절): 없음·볼륨·show flag 끔·Forward+·숨김·캐시 끔·
+            // 투과율 캐시.
             if (testContent) {
                 HeterogeneousVolumeSceneReadback heterogeneousRuns[] = {
+                    HeterogeneousVolumeSceneReadback(allocator),
+                    HeterogeneousVolumeSceneReadback(allocator),
                     HeterogeneousVolumeSceneReadback(allocator),
                     HeterogeneousVolumeSceneReadback(allocator),
                     HeterogeneousVolumeSceneReadback(allocator),
@@ -18313,7 +18318,9 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     HeterogeneousVolumeSceneMode::NoVolume, HeterogeneousVolumeSceneMode::Volume,
                     HeterogeneousVolumeSceneMode::ShowFlagOff,
                     HeterogeneousVolumeSceneMode::ForwardPlus,
-                    HeterogeneousVolumeSceneMode::Hidden};
+                    HeterogeneousVolumeSceneMode::Hidden,
+                    HeterogeneousVolumeSceneMode::LightingCacheOff,
+                    HeterogeneousVolumeSceneMode::TransmittanceCache};
                 static_assert(sizeof(heterogeneousModes) / sizeof(heterogeneousModes[0]) ==
                               HeterogeneousVolumeSceneRunCount);
                 for (uint32 index = 0; index < HeterogeneousVolumeSceneRunCount; ++index) {

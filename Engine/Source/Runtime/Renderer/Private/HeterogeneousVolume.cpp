@@ -27,6 +27,11 @@ int32 ResolutionComponent(const IntVec3& value, int axis) noexcept {
     return axis == 0 ? value.x : (axis == 1 ? value.y : value.z);
 }
 
+Vec3 SaturateVec3(const Vec3& value) noexcept {
+    return Vec3(math::Clamp(value.x, 0.0f, 1.0f), math::Clamp(value.y, 0.0f, 1.0f),
+                math::Clamp(value.z, 0.0f, 1.0f));
+}
+
 Vec3 ExpNegative(const Vec3& opticalDepth) noexcept {
     return Vec3(PlatformMath::Exp(-opticalDepth.x), PlatformMath::Exp(-opticalDepth.y),
                 PlatformMath::Exp(-opticalDepth.z));
@@ -36,6 +41,20 @@ bool BelowEpsilon(const Vec3& transmittance) noexcept {
     return transmittance.x < HeterogeneousVolumeTransmittanceEpsilon &&
            transmittance.y < HeterogeneousVolumeTransmittanceEpsilon &&
            transmittance.z < HeterogeneousVolumeTransmittanceEpsilon;
+}
+
+// 참조 캐시 bias(local)다(UE CalcShadowBias — world 배율 1).
+float ReferenceCacheBias(const Vec3& boundsExtent,
+                         const HeterogeneousVolumeReferenceCache& cache) noexcept {
+    if (cache.mode == HeterogeneousVolumeLightingCache::Off || cache.resolution.x <= 0 ||
+        cache.resolution.y <= 0 || cache.resolution.z <= 0) {
+        return 0.0f;
+    }
+
+    const Vec3 voxel(2.0f * boundsExtent.x / static_cast<float>(cache.resolution.x),
+                     2.0f * boundsExtent.y / static_cast<float>(cache.resolution.y),
+                     2.0f * boundsExtent.z / static_cast<float>(cache.resolution.z));
+    return voxel.Length() * cache.voxelBias;
 }
 
 bool LightKindEnabled(const HeterogeneousVolumeSettings& settings, RenderLightKind kind) noexcept {
@@ -193,6 +212,16 @@ HeterogeneousVolumeReferenceResult EvaluateHeterogeneousVolumeBox(
     const Vec3& origin, const Vec3& direction, const Vec3& boundsOrigin, const Vec3& boundsExtent,
     const HeterogeneousVolumeReferenceMedium& medium, const HeterogeneousVolumeSteps& steps,
     float jitter, const HeterogeneousVolumeReferenceShadow& shadow) noexcept {
+    return EvaluateHeterogeneousVolumeBox(origin, direction, boundsOrigin, boundsExtent, medium,
+                                          steps, jitter, shadow,
+                                          HeterogeneousVolumeReferenceCache{});
+}
+
+HeterogeneousVolumeReferenceResult EvaluateHeterogeneousVolumeBox(
+    const Vec3& origin, const Vec3& direction, const Vec3& boundsOrigin, const Vec3& boundsExtent,
+    const HeterogeneousVolumeReferenceMedium& medium, const HeterogeneousVolumeSteps& steps,
+    float jitter, const HeterogeneousVolumeReferenceShadow& shadow,
+    const HeterogeneousVolumeReferenceCache& cache) noexcept {
     HeterogeneousVolumeReferenceResult result;
     const HeterogeneousVolumeHit hit =
         IntersectHeterogeneousVolumeBox(origin, direction, boundsOrigin, boundsExtent);
@@ -203,6 +232,9 @@ HeterogeneousVolumeReferenceResult EvaluateHeterogeneousVolumeBox(
     const bool lit = medium.lightLuminance.x > 0.0f || medium.lightLuminance.y > 0.0f ||
                      medium.lightLuminance.z > 0.0f;
     const Vec3 scattering = medium.albedo * medium.extinction;
+    const bool albedo = medium.albedo.x > 0.0f || medium.albedo.y > 0.0f || medium.albedo.z > 0.0f;
+    const Vec3 boxMin = boundsOrigin - boundsExtent;
+    const float bias = ReferenceCacheBias(boundsExtent, cache);
     Vec3 transmittance(1.0f, 1.0f, 1.0f);
     Vec3 radiance(0.0f, 0.0f, 0.0f);
     float stepSize = steps.stepSize;
@@ -216,12 +248,27 @@ HeterogeneousVolumeReferenceResult EvaluateHeterogeneousVolumeBox(
         }
 
         radiance += medium.emission * stepSize * transmittance;
-        if (lit && (medium.extinction.x > 0.0f || medium.extinction.y > 0.0f ||
-                    medium.extinction.z > 0.0f)) {
+        const bool extinct = medium.extinction.x > 0.0f || medium.extinction.y > 0.0f ||
+                             medium.extinction.z > 0.0f;
+        const Vec3 position = origin + direction * t;
+        if (cache.mode == HeterogeneousVolumeLightingCache::Inscattering && extinct && albedo) {
+            const Vec3 uvw = SaturateVec3((position - boxMin) / (boundsExtent * 2.0f));
+            const Vec3 incoming = SampleHeterogeneousVolumeReferenceCache(
+                uvw, boundsOrigin, boundsExtent, medium, shadow, cache);
+            radiance += incoming * scattering * HeterogeneousVolumeIsotropicPhase *
+                        transmittance * stepSize;
+        } else if (cache.mode != HeterogeneousVolumeLightingCache::Inscattering && lit &&
+                   extinct) {
             Vec3 incoming = medium.lightLuminance;
-            if (medium.shadowTransmittance) {
+            if (medium.shadowTransmittance &&
+                cache.mode == HeterogeneousVolumeLightingCache::Transmittance) {
+                const Vec3 biased = position + medium.toLight * bias;
+                const Vec3 uvw = SaturateVec3((biased - boxMin) / (boundsExtent * 2.0f));
+                incoming = incoming * SampleHeterogeneousVolumeReferenceCache(
+                                          uvw, boundsOrigin, boundsExtent, medium, shadow, cache);
+            } else if (medium.shadowTransmittance) {
                 incoming = incoming * HeterogeneousVolumeReferenceShadowTransmittance(
-                                          origin + direction * t, medium.toLight, boundsOrigin,
+                                          position, medium.toLight, boundsOrigin,
                                           boundsExtent, medium.extinction, shadow);
             }
 
@@ -269,6 +316,71 @@ Vec3 HeterogeneousVolumeReferenceShadowTransmittance(
     }
 
     return transmittance;
+}
+
+Vec3 HeterogeneousVolumeReferenceCacheVoxel(
+    const IntVec3& voxel, const Vec3& boundsOrigin, const Vec3& boundsExtent,
+    const HeterogeneousVolumeReferenceMedium& medium,
+    const HeterogeneousVolumeReferenceShadow& shadow,
+    const HeterogeneousVolumeReferenceCache& cache) noexcept {
+    const bool transmittanceCache = cache.mode == HeterogeneousVolumeLightingCache::Transmittance;
+    if (BelowEpsilon(medium.extinction)) {
+        return transmittanceCache ? Vec3(1.0f, 1.0f, 1.0f) : Vec3(0.0f, 0.0f, 0.0f);
+    }
+
+    const IntVec3 size(math::Max(cache.resolution.x, 1), math::Max(cache.resolution.y, 1),
+                       math::Max(cache.resolution.z, 1));
+    const Vec3 index(static_cast<float>(math::Clamp(voxel.x, 0, size.x - 1)),
+                     static_cast<float>(math::Clamp(voxel.y, 0, size.y - 1)),
+                     static_cast<float>(math::Clamp(voxel.z, 0, size.z - 1)));
+    const Vec3 uvw = (index + Vec3(0.5f, 0.5f, 0.5f)) /
+                     Vec3(static_cast<float>(size.x), static_cast<float>(size.y),
+                          static_cast<float>(size.z));
+    const Vec3 center = uvw * boundsExtent * 2.0f + (boundsOrigin - boundsExtent);
+    if (transmittanceCache) {
+        HeterogeneousVolumeReferenceShadow far = shadow;
+        far.distance = cache.transmittanceDistance;
+        return HeterogeneousVolumeReferenceShadowTransmittance(
+            center, medium.toLight, boundsOrigin, boundsExtent, medium.extinction, far);
+    }
+
+    Vec3 incoming = medium.lightLuminance;
+    if (medium.shadowTransmittance) {
+        const Vec3 biased = center + medium.toLight * ReferenceCacheBias(boundsExtent, cache);
+        incoming = incoming * HeterogeneousVolumeReferenceShadowTransmittance(
+                                  biased, medium.toLight, boundsOrigin, boundsExtent,
+                                  medium.extinction, shadow);
+    }
+
+    return incoming;
+}
+
+Vec3 SampleHeterogeneousVolumeReferenceCache(
+    const Vec3& uvw, const Vec3& boundsOrigin, const Vec3& boundsExtent,
+    const HeterogeneousVolumeReferenceMedium& medium,
+    const HeterogeneousVolumeReferenceShadow& shadow,
+    const HeterogeneousVolumeReferenceCache& cache) noexcept {
+    const IntVec3 size(math::Max(cache.resolution.x, 1), math::Max(cache.resolution.y, 1),
+                       math::Max(cache.resolution.z, 1));
+    const Vec3 position = uvw * Vec3(static_cast<float>(size.x), static_cast<float>(size.y),
+                                     static_cast<float>(size.z)) -
+                          Vec3(0.5f, 0.5f, 0.5f);
+    const IntVec3 base(PlatformMath::FloorToInt32(position.x),
+                       PlatformMath::FloorToInt32(position.y),
+                       PlatformMath::FloorToInt32(position.z));
+    const Vec3 fraction = position - Vec3(static_cast<float>(base.x), static_cast<float>(base.y),
+                                          static_cast<float>(base.z));
+    const auto voxel = [&](int32 dx, int32 dy, int32 dz) noexcept {
+        const IntVec3 at(base.x + dx, base.y + dy, base.z + dz);
+        return HeterogeneousVolumeReferenceCacheVoxel(at, boundsOrigin, boundsExtent, medium,
+                                                      shadow, cache);
+    };
+    const auto mix = [](const Vec3& a, const Vec3& b, float t) noexcept { return a + (b - a) * t; };
+    const Vec3 front = mix(mix(voxel(0, 0, 0), voxel(1, 0, 0), fraction.x),
+                           mix(voxel(0, 1, 0), voxel(1, 1, 0), fraction.x), fraction.y);
+    const Vec3 back = mix(mix(voxel(0, 0, 1), voxel(1, 0, 1), fraction.x),
+                          mix(voxel(0, 1, 1), voxel(1, 1, 1), fraction.x), fraction.y);
+    return mix(front, back, fraction.z);
 }
 
 bool HeterogeneousVolumesWanted(const HeterogeneousVolumeSettings& settings,
@@ -322,6 +434,135 @@ bool HeterogeneousVolumeLightAffectsBounds(const RenderLightDesc& light,
     return true;
 }
 
+HeterogeneousVolumeLightingCache
+HeterogeneousVolumeLightingCacheMode(const HeterogeneousVolumeSettings& settings) noexcept {
+    if (settings.scalability != HeterogeneousVolumeScalabilityCinematic) {
+        return HeterogeneousVolumeLightingCache::Inscattering;
+    }
+
+    return static_cast<HeterogeneousVolumeLightingCache>(
+        math::Clamp(settings.lightingCacheMode, 0, 2));
+}
+
+IntVec3 HeterogeneousVolumeLightingCacheResolution(
+    const RenderHeterogeneousVolumeDesc& volume,
+    const HeterogeneousVolumeSettings& settings) noexcept {
+    // LOD 계수는 1이다(CLOD는 HV5).
+    float factor = settings.lightingCacheDownsampleFactor > 0.0f
+                       ? settings.lightingCacheDownsampleFactor
+                       : volume.lightingDownsampleFactor;
+    factor = math::Max(factor, HeterogeneousVolumeLightingCacheMinDownsample);
+    // UE FIntVector(FVector ÷ 계수)는 0 쪽으로 자른다.
+    const auto axis = [factor](int32 resolution, int32 maximum) noexcept {
+        const double size = static_cast<double>(math::Clamp(resolution, 1, 1024)) /
+                            static_cast<double>(factor);
+        return math::Clamp(static_cast<int32>(size), 1, maximum);
+    };
+    return IntVec3(axis(volume.voxelResolution.x, HeterogeneousVolumeLightingCacheMaxXY),
+                   axis(volume.voxelResolution.y, HeterogeneousVolumeLightingCacheMaxXY),
+                   axis(volume.voxelResolution.z, HeterogeneousVolumeLightingCacheMaxZ));
+}
+
+HeterogeneousVolumeLightSphere
+HeterogeneousVolumeLightBoundingSphere(const RenderLightDesc& light) noexcept {
+    HeterogeneousVolumeLightSphere sphere;
+    sphere.center = light.position;
+    if (light.kind == RenderLightKind::Directional) {
+        return sphere;
+    }
+
+    sphere.radius = light.attenuationRadius;
+    if (light.kind != RenderLightKind::Spot) {
+        return sphere;
+    }
+
+    // UE ComputeBoundingSphereForCone(Sphere.h:394–407 — 축은 비추는 방향 = desc.direction의
+    // 반대)이다.
+    constexpr double CosQuarterPi = 0.70710678118;
+    const Vec3d axis = -light.direction;
+    const double cosOuter = math::Clamp(static_cast<double>(light.cosOuterCone), -1.0, 1.0);
+    const double sinOuter = math::Sqrt(math::Max(0.0, 1.0 - cosOuter * cosOuter));
+    if (cosOuter < CosQuarterPi) {
+        sphere.center = light.position + axis * (light.attenuationRadius * cosOuter);
+        sphere.radius = light.attenuationRadius * sinOuter;
+    } else {
+        sphere.radius = light.attenuationRadius / (2.0 * cosOuter);
+        sphere.center = light.position + axis * sphere.radius;
+    }
+
+    return sphere;
+}
+
+HeterogeneousVolumeVoxelRange
+HeterogeneousVolumeLightingCacheVoxelRange(const RenderLightDesc& light,
+                                           const RenderHeterogeneousVolumeDesc& volume,
+                                           const IntVec3& resolution, bool boundsCulling) noexcept {
+    HeterogeneousVolumeVoxelRange range;
+    const IntVec3 last(math::Max(resolution.x, 1) - 1, math::Max(resolution.y, 1) - 1,
+                       math::Max(resolution.z, 1) - 1);
+    range.max = last;
+    if (!boundsCulling || light.kind == RenderLightKind::Directional) {
+        return range;
+    }
+
+    auto worldToInstance = (volume.instanceToLocal * volume.localToWorld).TryInverse();
+    if (!worldToInstance) {
+        return range;
+    }
+
+    const Mat4d& inverse = worldToInstance.Value();
+    const HeterogeneousVolumeLightSphere sphere = HeterogeneousVolumeLightBoundingSphere(light);
+    const Vec3d center = inverse.TransformPoint(sphere.center);
+    // UE GetScaleVector: 행 i의 xyz 길이다(행 벡터 규약 — 행 i가 축 i의 상).
+    const auto rowLength = [&inverse](int32 row) noexcept {
+        const double* m = inverse.m;
+        return math::Sqrt(m[row * 4] * m[row * 4] + m[row * 4 + 1] * m[row * 4 + 1] +
+                          m[row * 4 + 2] * m[row * 4 + 2]);
+    };
+    const Vec3d extent = Vec3d(rowLength(0), rowLength(1), rowLength(2)) * sphere.radius;
+    const Vec3d boundsOrigin(volume.localBoundsOrigin.x, volume.localBoundsOrigin.y,
+                             volume.localBoundsOrigin.z);
+    const Vec3d boundsExtent(volume.localBoundsExtent.x, volume.localBoundsExtent.y,
+                             volume.localBoundsExtent.z);
+    const Vec3d cacheMin = boundsOrigin - boundsExtent;
+    const Vec3d cacheSize = boundsExtent * 2.0;
+    const Vec3d uvMin = (center - extent - cacheMin) / cacheSize;
+    const Vec3d uvMax = (center + extent - cacheMin) / cacheSize;
+    // 범위를 double에서 먼저 잘라 int 변환이 넘치지 않게 한다.
+    const auto lower = [](double uv, int32 size, int32 top) noexcept {
+        const double v = PlatformMath::Floor(uv * static_cast<double>(size));
+        return static_cast<int32>(math::Clamp(v, 0.0, static_cast<double>(top)));
+    };
+    const auto upper = [](double uv, int32 size, int32 top) noexcept {
+        const double v = PlatformMath::Ceil(uv * static_cast<double>(size));
+        return static_cast<int32>(math::Clamp(v, 0.0, static_cast<double>(top)));
+    };
+    range.min = IntVec3(lower(uvMin.x, last.x + 1, last.x), lower(uvMin.y, last.y + 1, last.y),
+                        lower(uvMin.z, last.z + 1, last.z));
+    range.max = IntVec3(upper(uvMax.x, last.x + 1, last.x), upper(uvMax.y, last.y + 1, last.y),
+                        upper(uvMax.z, last.z + 1, last.z));
+    return range;
+}
+
+bool HeterogeneousVolumeLightingCacheDispatches(
+    const HeterogeneousVolumeVoxelRange& range) noexcept {
+    return range.max.x - range.min.x > 0 && range.max.y - range.min.y > 0 &&
+           range.max.z - range.min.z > 0;
+}
+
+float HeterogeneousVolumeShadowBias(const RenderHeterogeneousVolumeDesc& volume,
+                                    const IntVec3& cacheResolution) noexcept {
+    if (cacheResolution.x <= 0 || cacheResolution.y <= 0 || cacheResolution.z <= 0) {
+        return 0.0f;
+    }
+
+    const Vec3d voxel(2.0 * volume.localBoundsExtent.x / cacheResolution.x,
+                      2.0 * volume.localBoundsExtent.y / cacheResolution.y,
+                      2.0 * volume.localBoundsExtent.z / cacheResolution.z);
+    const Vec3d world = (volume.instanceToLocal * volume.localToWorld).TransformVector(voxel);
+    return static_cast<float>(world.Length()) * volume.shadowBiasFactor;
+}
+
 Result<void> GatherHeterogeneousVolumeLights(const RenderLightTable& table,
                                              const ViewLights& lights, uint32 localCount,
                                              const HeterogeneousVolumeSettings& settings,
@@ -357,6 +598,8 @@ Result<void> BuildHeterogeneousVolumeView(const RenderHeterogeneousVolumeTable& 
                                           HeterogeneousVolumeView& out) noexcept {
     out.volumes.Clear();
     out.lightIndices.Clear();
+    out.lightRanges.Clear();
+    out.lightVolumetricShadows.Clear();
     if (!wanted) {
         return {};
     }
@@ -419,6 +662,27 @@ Result<void> BuildHeterogeneousVolumeView(const RenderHeterogeneousVolumeTable& 
         }
 
         item.lightCount = static_cast<uint32>(out.lightIndices.Size()) - item.lightOffset;
+        item.cacheResolution = HeterogeneousVolumeLightingCacheResolution(item.desc, settings);
+        // 광원 행과 캐시 voxel 범위(47.5c절 HV3)다. 번호는 directional 먼저, 그다음 local이다.
+        const uint32 directionalCount = static_cast<uint32>(lights.directional.Size());
+        for (uint32 slot = item.lightOffset; slot < out.lightIndices.Size(); ++slot) {
+            const uint32 index = out.lightIndices[slot];
+            const uint32 lightRow = index < directionalCount
+                                        ? lights.directional[index]
+                                        : lights.local[index - directionalCount];
+            const HeterogeneousVolumeVoxelRange range =
+                HeterogeneousVolumeLightingCacheVoxelRange(lightTable.Desc(lightRow), item.desc,
+                                                           item.cacheResolution,
+                                                           settings.lightingCacheBoundsCulling);
+            if (auto added = out.lightRanges.TryPushBack(range); !added) {
+                return added;
+            }
+
+            const uint8 shadow = lightTable.Desc(lightRow).castVolumetricShadow ? 1u : 0u;
+            if (auto added = out.lightVolumetricShadows.TryPushBack(shadow); !added) {
+                return added;
+            }
+        }
     }
 
     return {};

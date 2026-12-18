@@ -2,7 +2,7 @@
 
 [목차](../README.ko.md)
 
-## 47. 이종 볼륨 설계(2026-12-19, 개정 482 — 장 신설·HV1 세부, 개정 483 — HV2 세부)
+## 47. 이종 볼륨 설계(2026-12-19, 개정 482 — 장 신설·HV1 세부, 개정 483 — HV2 세부, 개정 486 — HV3 세부)
 
 UE 이종 볼륨(Heterogeneous Volumes — `UHeterogeneousVolumeComponent`·R/HeterogeneousVolumes/)을 들인다. 40.2절(A25)이 "구름(VC)과 이종 볼륨(HV)은 설계 장을 따로 둔다"고 정했다. 선행인 머티리얼 Volume 영역(VF5 — 40.5i절)과 머티리얼 compute 문맥(VC8a — 44.5g절)이 이미 있다. 이 장은 범위·결정·단계를 정한다. 단계마다 세부(식·시험)는 구현 전에 덧붙인다(40·44장과 같다).
 
@@ -16,3 +16,4 @@ UE 이종 볼륨(Heterogeneous Volumes — `UHeterogeneousVolumeComponent`·R/He
 - [47.4 완료 기준](47.04-Completion.ko.md)
 - [47.5a HV1 세부(개정 482)](47.05a-HV1.ko.md)
 - [47.5b HV2 세부(개정 483)](47.05b-HV2.ko.md)
+- [47.5c HV3 세부(개정 486)](47.05c-HV3.ko.md)

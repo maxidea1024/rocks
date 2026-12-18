@@ -1328,7 +1328,8 @@ private:
               volumetricCloudComputeLocalLights(allocator),
               volumetricCloudMinMaxComputeLocalLights(allocator),
               volumetricCloudEmptySpaceSkipping(allocator), volumetricCloudShadow(allocator),
-              heterogeneousVolume(allocator), textures(allocator) {
+              heterogeneousVolume(allocator), heterogeneousVolumeCache(allocator),
+              textures(allocator) {
         }
 
         RenderMaterialId id;
@@ -1407,6 +1408,10 @@ private:
         // 컴파일했을 때만)와 HeterogeneousVolume 상수 지도, 없다고 알렸는가(revision마다 한 번)다.
         MaterialPassShaders heterogeneousVolume;
         ShaderBindingMap heterogeneousVolumeConstants;
+        // 조명 캐시 CS와 그 상수 지도(47.5c절 HV3 — 단일 산란 CS와 같은 형식 조건, 둘이 함께 있어야
+        // hasHeterogeneousVolume이다)다.
+        MaterialPassShaders heterogeneousVolumeCache;
+        ShaderBindingMap heterogeneousVolumeCacheConstants;
         bool hasHeterogeneousVolume = false;
         bool heterogeneousVolumeFailureReported = false;
         // 텍스처 slot k의 렌더 handle이다(Material::referencedTextures → RenderTextureRef).
@@ -1538,7 +1543,8 @@ private:
         GraphTexture shadowAtlas;
     };
     // view의 이종 볼륨을 휘도 타깃(view 크기 RGBA16Float, (0, 0, 0, 1)에서 시작)에 가까운 것부터
-    // 그리고 그 타깃을 돌려준다(47.5b절 — bindings는 View·Scene·SkyLight). 볼륨이 없거나 장치가
+    // 그리고 그 타깃을 돌려준다(47.5b절 — bindings는 View·Scene·SkyLight). 조명 캐시 방식(47.5c절
+    // HV3)이 켜져 있으면 볼륨마다 캐시 3D 텍스처를 지우고 광원마다 캐시 CS를 돌린다. 볼륨이 없거나 장치가
     // 타깃을 읽고 쓰지 못하면(Warning 한 번) null이다. 머티리얼에 CS가 없으면 그 볼륨을 건너뛴다
     // (머티리얼마다 Warning 한 번).
     Result<GraphTexture> AddHeterogeneousVolumePasses(

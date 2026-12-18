@@ -272,6 +272,13 @@ ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeSingleScatteringComputeType,
 inline constexpr char HeterogeneousVolumeRadianceOutputName[] = "HeterogeneousVolumeRadianceOutput";
 inline constexpr char HeterogeneousVolumeLightsName[] = "heterogeneousVolumeLights";
 inline constexpr uint32 HeterogeneousVolumeGroupSize = 8;
+// 이종 볼륨 조명 캐시 머티리얼 CS(47.5c절 HV3 — UE FRenderLightingCacheWithLiveShadingCS, 같은
+// 원문)다. 파라미터는 단일 산란 CS와 같고 쓰기 slot 0이 캐시 3D 텍스처
+// (HeterogeneousVolumeLightingCacheOutputName — RGBA16Float 읽고 쓰기)다. 묶음은 4³ 스레드다.
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeLightingCacheComputeType,
+                       "HeterogeneousVolumeLightingCacheCompute");
+inline constexpr char HeterogeneousVolumeLightingCacheOutputName[] =
+    "HeterogeneousVolumeLightingCacheOutput";
 // 이종 볼륨 합성 엔진 PS(47.5b절 HV2 — UE HeterogeneousVolumesComposite.usf, FullscreenTriangleVertex와
 // 짝): 휘도 타깃을 (휘도, 투과율)로 내고 블렌드가 장면 색에 합성한다.
 ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeComposePixelType, "HeterogeneousVolumeComposePixel");

@@ -13,6 +13,12 @@
 //   5. 입사 E = 광원 색 × 볼륨 산란 배율 × 감쇠(local: 반경 마스크·spot·rect 면 뒤 × capsule(DistBiasSqr 0)·rect 조도) ×
 //      표면 그림자(동적 그림자 광원) × 자기 그림자(볼륨 그림자 광원 — 광원 쪽 box 행진, 표본 t = tMin + step·(0.5 + i), 마지막
 //      step을 줄이지 않는다)다.
+// 조명 캐시(47.5c절 HV3 — UE .LightingCache, 상수 hvCacheVoxelMin.w가 방식):
+//   - 방식 2(기본): 캐시 CS(HeterogeneousVolumeLightingCacheCompute — 볼륨의 광원마다 dispatch)가 voxel 중심의 입사 E × 노출 전
+//     배율을 캐시에 더하고, 단일 산란은 광원을 돌지 않고 표본마다 캐시 삼선형 ÷ 노출 전 배율을 입사로 쓴다.
+//   - 방식 1: 볼륨 그림자 광원마다 캐시 CS가 voxel 중심의 광원 쪽 투과율을 쓰고, 그 광원 하나의 단일 산란 dispatch가 자기
+//     그림자를 행진 대신 캐시(표본 + L × bias)에서 읽는다. 발광·투과율은 마지막 dispatch만 쓴다.
+//   - 자기 그림자 행진은 표본 + L × bias(UE CalcShadowBias — hvLightingCache.w, 캐시가 없으면 0)에서 시작한다.
 // CPU 참조는 Renderer/HeterogeneousVolume.h EvaluateHeterogeneousVolumeBox다.
 
 #define RENDER_PATH_DEFERRED 0
@@ -53,9 +59,16 @@
 #include "/Engine/Private/Common/DeviceDepth.rsh"
 #include "/Engine/Private/Color/ColorSpaces.rsh"
 #include "/Engine/Private/Material/MaterialCommon.rsh"
+#include "/Engine/Private/Common/TextureLoadFilter.rsh"
 
 // CS 묶음 한 변이다(UE THREADGROUP_SIZE_2D 8 — C++ HeterogeneousVolumeGroupSize와 같다).
 #define HETEROGENEOUS_VOLUME_GROUP_SIZE 8
+// 조명 캐시 CS 묶음 한 변이다(UE THREADGROUP_SIZE_3D 4 — C++ HeterogeneousVolumeLightingCacheGroupSize와 같다).
+#define HETEROGENEOUS_VOLUME_CACHE_GROUP_SIZE 4
+// 조명 캐시 방식이다(C++ HeterogeneousVolumeLightingCache와 같다).
+#define HETEROGENEOUS_VOLUME_CACHE_OFF 0u
+#define HETEROGENEOUS_VOLUME_CACHE_TRANSMITTANCE 1u
+#define HETEROGENEOUS_VOLUME_CACHE_INSCATTERING 2u
 
 // UE 상수다(RayMarchingTypes.ush·RayMarchingUtils.ush).
 static const float HeterogeneousVolumeMinStepSize = 0.01;
@@ -69,6 +82,8 @@ static const float HeterogeneousVolumeShadowJitter = 0.5;
 static const float HeterogeneousVolumeMinDeviceZ = 0.000000000001;
 
 ROCKS_IMAGE_FORMAT(rgba16f) RWTexture2D<float4> HeterogeneousVolumeRadianceOutput;
+// 조명 캐시(47.5c절 HV3 — 캐시 CS만 쓴다, 방식 2는 광원마다 읽고 더한다)다.
+ROCKS_IMAGE_FORMAT(rgba16f) RWTexture3D<float4> HeterogeneousVolumeLightingCacheOutput;
 
 static MaterialInputs HeterogeneousVolumeInputs;
 
@@ -181,7 +196,7 @@ float2 HeterogeneousVolumeIntersect(float3 origin, float3 direction, float tMin,
 }
 
 // 표본(translated world)에서 광원 쪽 local box 투과율이다(UE ComputeTransmittance(WorldRayOrigin, ToLight, MaxStepCount)·
-// RayMarchTransmittance — 마지막 step을 줄이지 않는다, 시작 bias 0 — 조명 캐시 해상도 0).
+// RayMarchTransmittance — 마지막 step을 줄이지 않는다). 시작 bias는 호출자가 더한다.
 float3 HeterogeneousVolumeShadowTransmittance(float3 translated, float3 toLight) {
     const float3 localOrigin = mul(float4(translated, 1.0), hvTranslatedToLocal).xyz;
     const float3 localEnd = mul(float4(translated + toLight, 1.0), hvTranslatedToLocal).xyz;
@@ -207,6 +222,13 @@ float3 HeterogeneousVolumeShadowTransmittance(float3 translated, float3 toLight)
     return transmittance;
 }
 
+// 캐시 삼선형 표본이다(UE SampleLightingCache — UVW = saturate((local − local min) ÷ (2 × 반 크기)), mip 0, 가장자리 clamp).
+float3 HeterogeneousVolumeSampleCache(float3 localPosition) {
+    const float3 boundsMin = hvBoundsOrigin.xyz - hvBoundsExtent.xyz;
+    const float3 uvw = saturate((localPosition - boundsMin) / (2.0 * hvBoundsExtent.xyz));
+    return LoadTrilinear3D(heterogeneousVolumeLightingCache, uint3(hvLightingCache.xyz), uvw).rgb;
+}
+
 // capsule 광원 감쇠다(UE IntegrateLight(FCapsuleLight, bInverseSquared) — HV는 DistBiasSqr 0, RayMarchingUtils.ush:290).
 float HeterogeneousVolumeCapsuleFalloff(float3 toLight, ForwardLight light, bool inverseSquared) {
     if (!inverseSquared) {
@@ -226,8 +248,9 @@ float HeterogeneousVolumeCapsuleFalloff(float3 toLight, ForwardLight light, bool
     return rcp(dot(toLight, toLight));
 }
 
-// 광원 하나의 입사 E다(UE ComputeInscattering — RayMarchingUtils.ush:273–325). translated는 표본 위치다.
-float3 HeterogeneousVolumeInscattering(ForwardLight light, float3 translated) {
+// 광원 하나의 입사 E다(UE ComputeInscattering — RayMarchingUtils.ush:273–325). translated는 표본 위치, shadowBias는 자기
+// 그림자 시작 bias(cm — UE CalcShadowBias), transmittanceCache면 자기 그림자를 투과율 캐시에서 읽는다(방식 1).
+float3 HeterogeneousVolumeInscattering(ForwardLight light, float3 translated, float shadowBias, bool transmittanceCache) {
     float3 L = light.direction;
     float3 toLight = L * HeterogeneousVolumeDirectionalShadowLength;
     float attenuation = 1.0;
@@ -277,9 +300,14 @@ float3 HeterogeneousVolumeInscattering(ForwardLight light, float3 translated) {
                                            noTransmission, false).x;
     }
 
-    // 자기 그림자(UE bApplyShadowTransmittance = CastsVolumetricShadow)다.
+    // 자기 그림자(UE bApplyShadowTransmittance = CastsVolumetricShadow — BiasedWorldPosition = 표본 + L × bias)다.
     if (light.castsVolumetricShadow && any(inscattering > 0.0)) {
-        inscattering *= HeterogeneousVolumeShadowTransmittance(translated, toLight);
+        const float3 biased = translated + L * shadowBias;
+        if (transmittanceCache) {
+            inscattering *= HeterogeneousVolumeSampleCache(mul(float4(biased, 1.0), hvTranslatedToLocal).xyz);
+        } else {
+            inscattering *= HeterogeneousVolumeShadowTransmittance(biased, toLight);
+        }
     }
 
     return inscattering;
@@ -325,6 +353,9 @@ void HeterogeneousVolumeSingleScatteringCompute(uint3 dispatchThread : SV_Dispat
     const uint count = HeterogeneousVolumeStepCount(hit.x, hit.y, stepSize);
     const uint lightOffset = hvLights.x;
     const uint lightCount = hvLights.y;
+    const uint cacheMode = hvCacheVoxelMin.w;
+    const bool applyEmissionAndTransmittance = hvCacheVoxelMax.w != 0u;
+    const bool transmittanceCache = cacheMode == HETEROGENEOUS_VOLUME_CACHE_TRANSMITTANCE && hvLightingCache.x > 0.0;
 
     float3 radiance = float3(0.0, 0.0, 0.0);
     float3 transmittance = previous.aaa;
@@ -332,14 +363,23 @@ void HeterogeneousVolumeSingleScatteringCompute(uint3 dispatchThread : SV_Dispat
         const float t = hit.x + stepSize * float(step);
         // 마지막 step은 tMax까지로 줄인다(UE :421–426 — jitter 0).
         const float size = step == count - 1u ? hit.y - t : stepSize;
-        const HeterogeneousVolumeMedium medium = HeterogeneousVolumeSample(localOrigin + localDirection * t);
-        radiance += medium.emission * size * transmittance;
+        const float3 localPosition = localOrigin + localDirection * t;
+        const HeterogeneousVolumeMedium medium = HeterogeneousVolumeSample(localPosition);
+        if (applyEmissionAndTransmittance) {
+            radiance += medium.emission * size * transmittance;
+        }
+
         if (any(medium.extinction > 0.0) && any(medium.albedo > 0.0)) {
             const float3 translated = worldDirection * (t * localToWorldScale);
             float3 incoming = float3(0.0, 0.0, 0.0);
-            [loop] for (uint item = 0u; item < lightCount; ++item) {
-                const ForwardLight light = LoadForwardLight(heterogeneousVolumeLights[lightOffset + item]);
-                incoming += HeterogeneousVolumeInscattering(light, translated);
+            if (cacheMode == HETEROGENEOUS_VOLUME_CACHE_INSCATTERING) {
+                // UE DIM_USE_INSCATTERING_VOLUME(RayMarchingUtils.ush:476–483)이다.
+                incoming = HeterogeneousVolumeSampleCache(localPosition) / preExposure;
+            } else {
+                [loop] for (uint item = 0u; item < lightCount; ++item) {
+                    const ForwardLight light = LoadForwardLight(heterogeneousVolumeLights[lightOffset + item]);
+                    incoming += HeterogeneousVolumeInscattering(light, translated, hvLightingCache.w, transmittanceCache);
+                }
             }
 
             // 광원 쪽 행진이 공급 값을 덮어쓰므로 이 표본 값은 앞에서 읽은 medium을 쓴다.
@@ -354,6 +394,52 @@ void HeterogeneousVolumeSingleScatteringCompute(uint3 dispatchThread : SV_Dispat
         }
     }
 
-    HeterogeneousVolumeRadianceOutput[pixel] =
-        float4(previous.rgb + radiance * preExposure, Luminance(transmittance));
+    // 발광·투과율을 쓰지 않는 dispatch(방식 1의 마지막이 아닌 광원)는 rgb만 더한다(UE :828–833).
+    HeterogeneousVolumeRadianceOutput[pixel] = float4(previous.rgb + radiance * preExposure,
+                                                      applyEmissionAndTransmittance ? Luminance(transmittance) : previous.a);
+}
+
+// 조명 캐시 CS다(UE RenderLightingCacheWithLiveShadingCS — LiveShadingPipeline.usf:443–531). 광원 하나(hvLights.x)의 voxel 범위
+// [hvCacheVoxelMin, hvCacheVoxelMax]를 채운다. 스레드 t가 어느 축에서 max를 넘으면 끝낸다(UE 비교 그대로 — t와 max), voxel = t + min,
+// 해상도 밖은 쓰지 않는다. voxel 중심에서 머티리얼을 평가해 소멸이 모든 성분 1e−7 아래면 방식 2는 0, 방식 1은 1을 쓴다.
+//   - 방식 2: 캐시 += 입사 E(표면 그림자·bias 자기 그림자 포함) × 노출 전 배율.
+//   - 방식 1: 캐시 = voxel 중심(bias 없음)에서 광원 쪽 투과율(directional은 L × 최대 그림자 추적 거리 — UE GetMaxShadowTraceDistance).
+[numthreads(HETEROGENEOUS_VOLUME_CACHE_GROUP_SIZE, HETEROGENEOUS_VOLUME_CACHE_GROUP_SIZE, HETEROGENEOUS_VOLUME_CACHE_GROUP_SIZE)]
+void HeterogeneousVolumeLightingCacheCompute(uint3 dispatchThread : SV_DispatchThreadID) {
+    if (any(dispatchThread > hvCacheVoxelMax.xyz)) {
+        return;
+    }
+
+    const uint3 voxel = dispatchThread + hvCacheVoxelMin.xyz;
+    const uint3 resolution = uint3(hvLightingCache.xyz);
+    if (any(voxel >= resolution)) {
+        return;
+    }
+
+    const float3 uvw = (float3(voxel) + 0.5) / float3(resolution);
+    const float3 boundsMin = hvBoundsOrigin.xyz - hvBoundsExtent.xyz;
+    const float3 localPosition = uvw * hvBoundsExtent.xyz * 2.0 + boundsMin;
+    const float3 translated = mul(float4(localPosition, 1.0), hvLocalToTranslated).xyz;
+    HeterogeneousVolumeBeginInputs(float4(0.0, 0.0, 0.0, 1.0), translated);
+    const HeterogeneousVolumeMedium medium = HeterogeneousVolumeSample(localPosition);
+    const bool transmittanceMode = hvCacheVoxelMin.w == HETEROGENEOUS_VOLUME_CACHE_TRANSMITTANCE;
+    if (all(medium.extinction < HeterogeneousVolumeTransmittanceEpsilon)) {
+        HeterogeneousVolumeLightingCacheOutput[voxel] = transmittanceMode ? float4(1.0, 1.0, 1.0, 1.0) : float4(0.0, 0.0, 0.0, 1.0);
+        return;
+    }
+
+    const ForwardLight light = LoadForwardLight(heterogeneousVolumeLights[hvLights.x]);
+    if (transmittanceMode) {
+        float3 toLight = light.direction * hvShadow.x;
+        if (light.kind != ForwardLightKindDirectional) {
+            toLight = light.position - translated;
+        }
+
+        HeterogeneousVolumeLightingCacheOutput[voxel] = float4(HeterogeneousVolumeShadowTransmittance(translated, toLight), 1.0);
+        return;
+    }
+
+    const float3 inscattering = HeterogeneousVolumeInscattering(light, translated, hvLightingCache.w, false);
+    const float3 previous = HeterogeneousVolumeLightingCacheOutput[voxel].rgb;
+    HeterogeneousVolumeLightingCacheOutput[voxel] = float4(previous + inscattering * preExposure, 1.0);
 }

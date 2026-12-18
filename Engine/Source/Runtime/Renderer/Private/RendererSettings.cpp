@@ -600,6 +600,32 @@ constinit CVar<int32> HeterogeneousVolumesLightTypeRectVar =
               "r.HeterogeneousVolumes.LightType.Rect).")
         .Range(0, 1);
 
+constinit CVar<int32> HeterogeneousVolumesScalabilityVar =
+    cvar::Var("render.heterogeneous_volumes.scalability", HeterogeneousVolumeScalabilityCinematic)
+        .Help("Heterogeneous volume scalability: 0 Low, 1 High, 2 Epic, 3 Cinematic; below "
+              "Cinematic the lighting cache always stores in-scattering (UE "
+              "r.HeterogeneousVolumes.Scalability).")
+        .Range(0, 3);
+
+constinit CVar<int32> HeterogeneousVolumesLightingCacheVar =
+    cvar::Var("render.heterogeneous_volumes.lighting_cache", 2)
+        .Help("Heterogeneous volume lighting cache: 0 off, 1 light transmittance (deprecated in "
+              "UE), 2 in-scattering; honoured at Cinematic scalability only (UE "
+              "r.HeterogeneousVolumes.LightingCache).")
+        .Range(0, 2);
+
+constinit CVar<float> HeterogeneousVolumesLightingCacheDownsampleFactorVar =
+    cvar::Var("render.heterogeneous_volumes.lighting_cache.downsample_factor", 0.0f)
+        .Help("Overrides the per-volume lighting cache downsample factor when above 0 (UE "
+              "r.HeterogeneousVolumes.LightingCache.DownsampleFactor).")
+        .Range(0.0f, 1024.0f);
+
+constinit CVar<int32> HeterogeneousVolumesLightingCacheBoundsCullingVar =
+    cvar::Var("render.heterogeneous_volumes.lighting_cache.bounds_culling", 1)
+        .Help("Limit each local light's lighting cache pass to the voxels inside its bounding "
+              "sphere (UE r.HeterogeneousVolumes.LightingCache.BoundsCulling).")
+        .Range(0, 1);
+
 constinit CVar<int32> VolumetricCloudApplyFogLateVar =
     cvar::Var("render.volumetric_cloud.apply_fog_late", 1)
         .Help("Apply the height fog, local fog volumes and volumetric fog over clouds when "
@@ -1111,7 +1137,11 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::HeterogeneousVolumesLightTypeDirectionalVar,
         renderer_settings_detail::HeterogeneousVolumesLightTypePointVar,
         renderer_settings_detail::HeterogeneousVolumesLightTypeSpotVar,
-        renderer_settings_detail::HeterogeneousVolumesLightTypeRectVar);
+        renderer_settings_detail::HeterogeneousVolumesLightTypeRectVar,
+        renderer_settings_detail::HeterogeneousVolumesScalabilityVar,
+        renderer_settings_detail::HeterogeneousVolumesLightingCacheVar,
+        renderer_settings_detail::HeterogeneousVolumesLightingCacheDownsampleFactorVar,
+        renderer_settings_detail::HeterogeneousVolumesLightingCacheBoundsCullingVar);
 }
 
 ShadowCacheSettings ShadowCacheSettingsFromCVars() noexcept {
@@ -1169,6 +1199,12 @@ HeterogeneousVolumeSettings HeterogeneousVolumeSettingsFromCVars() noexcept {
     settings.lightTypePoint = HeterogeneousVolumesLightTypePointVar.Get() != 0;
     settings.lightTypeSpot = HeterogeneousVolumesLightTypeSpotVar.Get() != 0;
     settings.lightTypeRect = HeterogeneousVolumesLightTypeRectVar.Get() != 0;
+    settings.scalability = HeterogeneousVolumesScalabilityVar.Get();
+    settings.lightingCacheMode = HeterogeneousVolumesLightingCacheVar.Get();
+    settings.lightingCacheDownsampleFactor =
+        HeterogeneousVolumesLightingCacheDownsampleFactorVar.Get();
+    settings.lightingCacheBoundsCulling =
+        HeterogeneousVolumesLightingCacheBoundsCullingVar.Get() != 0;
     return settings;
 }
 

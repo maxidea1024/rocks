@@ -1266,6 +1266,23 @@ constexpr shader::ShaderTypeDesc MakeHeterogeneousVolumeSingleScatteringCompute(
 constexpr shader::ShaderTypeDesc HeterogeneousVolumeSingleScatteringComputeDesc =
     MakeHeterogeneousVolumeSingleScatteringCompute();
 
+// 이종 볼륨 조명 캐시 CS(47.5c절 HV3 — UE FRenderLightingCacheWithLiveShadingCS)다. 거르기·파라미터는
+// 단일 산란 CS와 같다(캐시 읽고 쓰기 — typed UAV load).
+constexpr shader::ShaderTypeDesc MakeHeterogeneousVolumeLightingCacheCompute() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        HeterogeneousVolumeLightingCacheComputeType, HeterogeneousVolumeSingleScatteringSource,
+        "HeterogeneousVolumeLightingCacheCompute", shader::ShaderStageCompute,
+        shader::ShaderTypeOwner::Engine);
+    desc.requiredFeatures = shader::ShaderFeatureCompute | shader::ShaderFeatureTypedUavLoad;
+    desc.flags = shader::ShaderTypeMaterialShader | shader::ShaderTypeDomainSpecific;
+    desc.materialShouldCompile = &HeterogeneousVolumeShouldCompile;
+    desc.parameterLayouts = HeterogeneousVolumeSingleScatteringLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc HeterogeneousVolumeLightingCacheComputeDesc =
+    MakeHeterogeneousVolumeLightingCacheCompute();
+
 // 이종 볼륨 합성 엔진 PS(47.5b절 HV2)다.
 constexpr shader::ShaderParameterLayout HeterogeneousVolumeComposeLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
@@ -1870,6 +1887,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &VolumetricCloudTraceMinMaxComputeDesc,
                                                    &VolumetricCloudEmptySpaceSkippingComputeDesc,
                                                    &HeterogeneousVolumeSingleScatteringComputeDesc,
+                                                   &HeterogeneousVolumeLightingCacheComputeDesc,
                                                    &HeterogeneousVolumeComposePixelDesc,
                                                    &VolumetricCloudDepthDownsamplePixelDesc,
                                                    &VolumetricCloudDepthMinMaxPixelDesc,
