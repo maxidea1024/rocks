@@ -1,4 +1,4 @@
-#include "PlumeFunctionBench.h"
+#include "PlumeUpdateExpected.h"
 
 #include <Base/InitializerList.h>
 #include <Plume/PlumeLibraryVisibility.h>
@@ -32,9 +32,6 @@ constexpr StringView DragIgnoreName = "Transient.DragIgnoreMass";
 constexpr StringView DragLinearProbe = "Particles.Probe";
 constexpr StringView DragRotationalProbe = "Particles.RotationalProbe";
 constexpr StringView DragIgnoreProbe = "Particles.IgnoreProbe";
-// 판독 상수다(Rotational Drag × 100 뒤 × 0.01).
-constexpr float DragRotationalScale = 100.0f;
-constexpr float DragRotationalUnscale = 0.01f;
 
 // golden 경우다.
 struct DragCase {
@@ -107,14 +104,10 @@ void DragCheck(const DragCase& test) noexcept {
     // 쓰지 않은 Transient 읽기는 핀 기본값 0이다.
     const float priorLinear = test.prior ? test.priorLinear : 0.0f;
     const float priorRotational = test.prior ? test.priorRotational : 0.0f;
-    const float linear = test.linear ? test.drag + priorLinear : priorLinear;
-    float rotational = priorRotational;
-    if (test.rotational) {
-        const float scaled = test.rotationalDrag * DragRotationalScale;
-        rotational = scaled + priorRotational;
-    }
-
-    rotational = rotational * DragRotationalUnscale;
+    const DragTransients expected = DragExpectedOf(
+        test.linear, test.rotational, test.drag, test.rotationalDrag, priorLinear, priorRotational);
+    const float linear = expected.linear;
+    const float rotational = expected.rotational;
     for (usize row = 0; row < BenchRows; ++row) {
         const float actualLinear = run.particleUpdate.OutFloat(DragLinearProbe, 0, row);
         const float actualRotational = run.particleUpdate.OutFloat(DragRotationalProbe, 0, row);

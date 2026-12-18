@@ -1,4 +1,4 @@
-#include "PlumeFunctionBench.h"
+#include "PlumeUpdateExpected.h"
 
 #include <Base/InitializerList.h>
 #include <Platform/Memory.h>
@@ -42,102 +42,6 @@ constexpr StringView PsSystemStateName = "System.ExecutionState";
 constexpr StringView PsAliveName = "DataInstance.Alive";
 constexpr StringView PsInfiniteTag = "bIsInfinitelyLived";
 constexpr StringView PsCanDieTag = "bCanDieWhenEmitterDeactivates";
-// 판독 상수다(06.12.20 Particle State 1.2).
-constexpr float PsLifetimeFloor = 1.0e-5f;
-constexpr float PsFirstFrameLifetime = 1.0e-6f;
-constexpr float PsDeactivateMargin = 1.0e-4f;
-constexpr int32 PsActive = 0;
-constexpr int32 PsInactive = 1;
-constexpr int32 PsComplete = 3;
-// 입력 override 없음 표지다(수명·DeltaTime은 음수가 아니다).
-constexpr float PsNoOverride = -1.0f;
-
-// golden 경우다.
-struct PsCase {
-    // 행마다 수명이다(입자 생성이 Particles.Lifetime에 쓴다 — 행 구별에도 쓰므로 서로 다르다).
-    float lifetimes[BenchRows] = {0.5f, 1.0f, 1.5f};
-    // static Kill Particles When Lifetime Has Elapsed다.
-    bool kill = true;
-    // 거짓이면 호출 노드에 static 핀을 두지 않는다(모듈 기본값 참 — kill도 참이어야 한다).
-    bool declareKill = true;
-    // 입자 생성이 Particles.Age에 쓰는 값이다(0이 아니면 첫 프레임 예외가 없다).
-    float spawnAge = 0.0f;
-    // 갱신 사슬이 Particle State 앞에서 DataInstance.Alive를 거짓으로 쓴다(되살리지 않는다).
-    bool priorDead = false;
-    // 입력 Loop Particles Lifetime·Let Infinitely Lived Particles Die When Emitter
-    // Deactivates다(거짓이면 쓰지 않는다 — 기본값).
-    bool loop = false;
-    bool letDie = false;
-    // 인스턴스 실행 상태다(시스템 갱신 결과 열을 고친다). activeFrames 앞 프레임은 둘 다 Active다
-    // (프레임 사이에 비활성화되는 경우).
-    int32 emitterState = PsActive;
-    int32 systemState = PsActive;
-    usize activeFrames = 0;
-    // DeltaTime·Lifetime 입력 override다(PsNoOverride면 기본값 —
-    // Engine.DeltaTime·Particles.Lifetime).
-    float deltaTime = PsNoOverride;
-    float lifetime = PsNoOverride;
-};
-
-// 입자 하나의 기대 상태다.
-struct PsParticle {
-    float lifetime = 0.0f;
-    float age = 0.0f;
-    float normalized = 0.0f;
-    bool first = false;
-    bool alive = true;
-};
-
-// frame의 이미터·시스템 실행 상태다.
-int32 PsEmitterState(const PsCase& test, usize frame) noexcept {
-    return frame < test.activeFrames ? PsActive : test.emitterState;
-}
-
-int32 PsSystemState(const PsCase& test, usize frame) noexcept {
-    return frame < test.activeFrames ? PsActive : test.systemState;
-}
-
-// 판독 식 한 프레임이다(같은 차례 — float 연산 하나씩).
-void PsStep(const PsCase& test, usize frame, PsParticle& particle) noexcept {
-    if (test.priorDead) {
-        particle.alive = false;
-    }
-
-    const float deltaTime = test.deltaTime == PsNoOverride ? BenchDeltaTime : test.deltaTime;
-    const float lifetime = test.lifetime == PsNoOverride ? particle.lifetime : test.lifetime;
-    const float previous = particle.age;
-    const float updated = previous + deltaTime;
-    const float safe = VmMax(lifetime, PsLifetimeFloor);
-    const bool firstAge = previous == 0.0f;
-    if (test.kill) {
-        particle.first = firstAge;
-        particle.alive =
-            particle.alive && ((firstAge && PsFirstFrameLifetime < lifetime) || updated < safe);
-        particle.age = updated;
-        particle.normalized = VmClamp(VmDiv(updated, safe), 0.0f, 1.0f);
-        return;
-    }
-
-    const bool deactivating = test.letDie && (PsEmitterState(test, frame) != PsActive ||
-                                              PsSystemState(test, frame) != PsActive);
-    const bool looping = test.loop && !deactivating;
-    particle.first = test.loop ? (safe <= updated || firstAge) : firstAge;
-    particle.age = looping ? VmFmod(updated, safe) : updated;
-    const float threshold = safe - PsDeactivateMargin;
-    if (threshold < particle.age && deactivating) {
-        particle.alive = false;
-    }
-
-    particle.normalized = VmDiv(particle.age, safe);
-}
-
-// 입자 생성 직후 상태다(행마다 수명, 나이는 spawnAge).
-void PsInit(const PsCase& test, PsParticle (&particles)[BenchRows]) noexcept {
-    for (usize row = 0; row < BenchRows; ++row) {
-        particles[row].lifetime = test.lifetimes[row];
-        particles[row].age = test.spawnAge;
-    }
-}
 
 // 입자 생성: Particles.Lifetime = Select(Engine.ExecIndex){행마다 수명}, spawnAge가 0이 아니면
 // Particles.Age도 쓴다.
