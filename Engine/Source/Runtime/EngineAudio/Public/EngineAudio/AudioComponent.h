@@ -145,7 +145,8 @@ public:
     // 재생별 일시정지다(UE UAudioComponent::SetPaused — 3.58.1절). 값은 컴포넌트에 남아 다음 Play도
     // 멈춘 채 시작하고, Stop은 지우지 않는다. 재생 중이면 바로 반영한다(소리·시계가 멈추고, 풀면
     // 멈춘 곳에서 이어진다 — AudioEngineSubsystem::SetPlaybackPaused). 예: 대화 창을 여는 동안
-    // 주변 소리 컴포넌트만 SetPaused(true). 오류: 할당 실패(값은 남고 지금 재생에는 실리지 않는다).
+    // 주변 소리 컴포넌트만 SetPaused(true). 오류: 할당 실패(값은 남고 지금 재생에는 실리지 않는다 —
+    // 같은 값으로 다시 부르면 실린다).
     Result<void> SetPaused(bool paused) noexcept;
     bool IsPaused() const noexcept {
         return paused_;

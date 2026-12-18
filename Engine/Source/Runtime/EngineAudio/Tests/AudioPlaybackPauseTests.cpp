@@ -12,9 +12,9 @@
 #include <World/World.h>
 
 // AU7e3 재생별 일시정지 시험이다(Docs/Design/AudioSystem 3.58.4절): API 입력, 소리·시계 동결과
-// 이어짐, UI 재생도 멈춤, scene pause와 겹침, startPaused, 멈춘 채 Stop, 컴포넌트 값 유지,
-// 통계·진단. Inline 제어 + Manual 렌더로 프레임·Pump만으로 순서를 만든다. 출력은 mono 상수 0.2의
-// Direct(0.5배) = 0.1 기준이다.
+// 이어짐, UI 재생도 멈춤, scene pause와 겹침, startPaused, 멈춘 채 Stop, scene pause와 bit까지
+// 같은 비교 실행, Ignored·scene 제거, 컴포넌트 값 유지·재동기화, 통계·진단. Inline 제어 + Manual
+// 렌더로 프레임·Pump만으로 순서를 만든다. 출력은 mono 상수 0.2의 Direct(0.5배) = 0.1 기준이다.
 namespace rocks::engine_audio_test::audio_playback_pause_tests_file {
 
 namespace {
@@ -290,6 +290,203 @@ TEST(EngineAudio_PlaybackPauseFreezesFadeIn) {
     CHECK(after > before - step && after < before + step * 6.0f);
 }
 
+namespace {
+
+// 비교 실행의 일시정지 방식이다. 겹침은 첫 원인을 FirstOn에, 둘째를 SecondOn에 걸고 첫 원인을
+// FirstOff에, 둘째를 LastOff에 푼다. 나머지는 한 원인을 FirstOn부터 LastOff까지 건다.
+enum class PauseMode : uint8 {
+    None,
+    Scene,
+    Manual,
+    SceneThenManual,
+    ManualThenScene
+};
+
+constexpr uint32 CompareFrames = 32;
+constexpr uint32 RampAt = 1;
+constexpr uint32 FirstOn = 4;
+constexpr uint32 SecondOn = 6;
+constexpr uint32 StealAt = 7;
+constexpr uint32 FirstOff = 9;
+constexpr uint32 LastOff = 12;
+constexpr uint32 ReturnAt = 16;
+// 상한(audio.voices.max 기본)과 그것을 채우는 재생의 우선순위·volume이다.
+constexpr uint32 VoiceLimit = 32;
+constexpr float FillerPriority = 10.0f;
+constexpr float FillerVolume = 0.5f;
+
+SoundSourceRef Playable(Allocator& allocator, const SharedPtr<const SoundPcm>& pcm, bool looping,
+                        SoundVirtualizationMode mode,
+                        float priority = DefaultSoundPriority) noexcept {
+    SoundPlayable playable;
+    playable.pcm = pcm;
+    playable.looping = looping;
+    playable.virtualizationMode = mode;
+    playable.priority = priority;
+    auto made = SoundSourceRef::TryCreate(allocator, playable);
+    return made ? made.Value() : SoundSourceRef{};
+}
+
+Result<void> SetCause(AudioEngine& fixture, AudioSceneId scene, PlaybackHandle handle,
+                      bool sceneCause, bool paused) noexcept {
+    return sceneCause ? fixture.audio->SetScenePaused(scene, paused)
+                      : fixture.audio->SetPlaybackPaused(handle, paused);
+}
+
+// ramp loop L(SeekRestart)에 fade-in과 volume ramp를 걸고, 일시정지 중 StealAt에 상한을 채우는
+// 엔진 scene 재생으로 voice를 빼앗아 ReturnAt(풀린 뒤)에 돌려준다. 출력 전체를 capture에 둔다.
+void RunPauseCompare(PauseMode mode, Array<float>& capture) noexcept {
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    REQUIRE(capture.TryResize(static_cast<usize>(CompareFrames) * PumpFrames * 2));
+    fixture.audio->Device()->NullOutput()->CaptureTo(Span<float>(capture.Data(), capture.Size()));
+    const AudioSceneId scene = fixture.audio->RegisterScene();
+    const SharedPtr<const SoundPcm> ramp =
+        MakeRampPcm(fixture.allocator, 1.0f / OneSecond, OneSecond);
+    const SharedPtr<const SoundPcm> silent = MakeConstantPcm(fixture.allocator, 0.0f, OneSecond);
+    EventLog log(fixture.allocator);
+    PlayOptions options;
+    options.fadeInFrames = OneSecond;
+    const PlaybackHandle handle =
+        PlayIn(fixture, log, scene,
+               Playable(fixture.allocator, ramp, true, SoundVirtualizationMode::SeekRestart),
+               Move(options));
+    REQUIRE(handle.IsValid());
+    const bool sceneFirst = mode == PauseMode::Scene || mode == PauseMode::SceneThenManual;
+    const bool overlap = mode == PauseMode::SceneThenManual || mode == PauseMode::ManualThenScene;
+    const uint32 firstOff = overlap ? FirstOff : LastOff;
+    Array<PlaybackHandle> fillers(fixture.allocator);
+    for (uint32 frame = 0; frame < CompareFrames; ++frame) {
+        if (frame == RampAt) {
+            REQUIRE(
+                fixture.audio->SetParameter(handle, PlaybackParameter::Volume, 0.5f, OneSecond));
+        }
+
+        if (mode != PauseMode::None) {
+            if (frame == FirstOn) {
+                REQUIRE(SetCause(fixture, scene, handle, sceneFirst, true));
+            }
+
+            if (frame == firstOff) {
+                REQUIRE(SetCause(fixture, scene, handle, sceneFirst, false));
+            }
+
+            if (overlap && frame == SecondOn) {
+                REQUIRE(SetCause(fixture, scene, handle, !sceneFirst, true));
+            }
+
+            if (overlap && frame == LastOff) {
+                REQUIRE(SetCause(fixture, scene, handle, !sceneFirst, false));
+            }
+        }
+
+        if (frame == StealAt) {
+            const SoundSourceRef filler = Playable(
+                fixture.allocator, silent, true, SoundVirtualizationMode::Restart, FillerPriority);
+            for (uint32 index = 0; index < VoiceLimit; ++index) {
+                PlayOptions fill;
+                fill.volume = FillerVolume;
+                auto played = fixture.audio->Play2D(filler, Move(fill));
+                REQUIRE(played);
+                REQUIRE(fillers.TryPushBack(played.Value()));
+            }
+        }
+
+        if (frame == ReturnAt) {
+            for (const PlaybackHandle filler : fillers) {
+                REQUIRE(fixture.audio->Stop(filler, 0));
+            }
+        }
+
+        REQUIRE(fixture.Frame());
+    }
+
+    CHECK(CountFor(log, handle, PlaybackEventKind::Started) == 1);
+}
+
+bool SameCapture(const Array<float>& left, const Array<float>& right) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.Size(); ++index) {
+        if (left[index] != right[index]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+float CapturePeakBetween(const Array<float>& capture, uint32 from, uint32 to) noexcept {
+    const usize begin = static_cast<usize>(from) * PumpFrames * 2;
+    const usize end = static_cast<usize>(to) * PumpFrames * 2;
+    return MaxAbs(Span<const float>(capture.Data() + begin, end - begin));
+}
+
+} // namespace
+
+// 재생별 pause는 scene pause와 같은 시계·커서 규칙이다: fade-in·volume ramp·일시정지 중 빼앗긴
+// SeekRestart 커서가 모두 멈췄다 이어져 출력이 bit까지 같다. 원인이 겹쳐도(두 순서) 처음 멈춘
+// frame부터 마지막 해제까지 한 번 민다. 일시정지가 없는 실행과는 다르다.
+TEST(EngineAudio_PlaybackPauseMatchesScenePause) {
+    SystemAllocator allocator;
+    Array<float> scene(allocator);
+    Array<float> none(allocator);
+    RunPauseCompare(PauseMode::Scene, scene);
+    RunPauseCompare(PauseMode::None, none);
+    // 일시정지 없는 실행에서 L은 빼앗겨 무음이다(steal이 실제로 일어난다).
+    CHECK(CapturePeakBetween(none, StealAt + 3, ReturnAt) == 0.0f);
+    CHECK(CapturePeakBetween(scene, ReturnAt + 3, CompareFrames) > 0.0f);
+    CHECK(!SameCapture(scene, none));
+    for (PauseMode mode :
+         {PauseMode::Manual, PauseMode::SceneThenManual, PauseMode::ManualThenScene}) {
+        Array<float> run(allocator);
+        RunPauseCompare(mode, run);
+        CHECK(SameCapture(run, scene));
+    }
+}
+
+// Ignored 재생은 startPaused여도 요청 값을 두지 않는다. scene을 지우면 멈춘 재생도 끝나고 요청
+// 값·통계가 비워진다.
+TEST(EngineAudio_PlaybackPauseIgnoredAndRemovedScene) {
+    {
+        AudioEngine silent(DeterministicOptions(false));
+        REQUIRE(silent.initialized);
+        const SharedPtr<const SoundPcm> pcm = MakeConstantPcm(silent.allocator, 0.2f, OneSecond);
+        PlayOptions options;
+        options.startPaused = true;
+        auto played = silent.audio->Play2D(MakeSound(silent.allocator, pcm, true), Move(options));
+        REQUIRE(played);
+        CHECK(silent.audio->Status(played.Value()) == PlaybackStatus::Ignored);
+        CHECK(!silent.audio->IsPlaybackPaused(played.Value()));
+        CHECK(silent.audio->SetPlaybackPaused(played.Value(), true));
+        CHECK(!silent.audio->IsPlaybackPaused(played.Value()));
+    }
+
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    const AudioSceneId scene = fixture.audio->RegisterScene();
+    EventLog log(fixture.allocator);
+    const SharedPtr<const SoundPcm> pcm = MakeConstantPcm(fixture.allocator, 0.2f, OneSecond);
+    PlayOptions options;
+    options.startPaused = true;
+    const PlaybackHandle handle =
+        PlayIn(fixture, log, scene, MakeSound(fixture.allocator, pcm, true), Move(options));
+    REQUIRE(fixture.Frames(StartFrames));
+    CHECK(fixture.audio->IsPlaybackPaused(handle));
+    CHECK(fixture.audio->ControlStats().manualPausedPlaybacks == 1);
+
+    fixture.audio->UnregisterScene(scene);
+    REQUIRE(fixture.Frames(StartFrames));
+    CHECK(fixture.audio->Status(handle) == PlaybackStatus::Finished);
+    CHECK(!fixture.audio->IsPlaybackPaused(handle));
+    // 콜백은 UnregisterScene 자리에서 끊긴다(3.48.5절) — 시작도 끝도 오지 않는다.
+    CHECK(log.events.Size() == 0);
+    CHECK(fixture.audio->ControlStats().pausedPlaybacks == 0);
+    CHECK(fixture.audio->ControlStats().manualPausedPlaybacks == 0);
+}
+
 // 컴포넌트 값은 다음 Play에 넘어가고 Stop이 지우지 않는다. IsPlaying은 pause여도 참이다.
 TEST(EngineAudioWorld_ComponentSetPaused) {
     AudioEngine fixture(DeterministicOptions(true));
@@ -343,6 +540,20 @@ TEST(EngineAudioWorld_ComponentSetPaused) {
         stillPaused = audio.IsPaused() && scope.audio->IsPlaybackPaused(audio.Playback());
     }));
     CHECK(stillPaused);
+
+    // 엔진 값이 컴포넌트 값과 어긋나도(직접 해제) 같은 값 SetPaused가 다시 맞춘다(할당 실패 뒤
+    // 재시도와 같은 경로 — 3.58.1절).
+    PlaybackHandle current;
+    REQUIRE(scope.world->With<AudioComponent>(
+        component, [&](AudioComponent& audio) noexcept { current = audio.Playback(); }));
+    REQUIRE(scope.audio->SetPlaybackPaused(current, false));
+    REQUIRE(fixture.Frames(StartFrames));
+    CHECK(Near(Peak(fixture), DirectLevel));
+    REQUIRE(scope.world->With<AudioComponent>(
+        component, [](AudioComponent& audio) noexcept { return audio.SetPaused(true); }));
+    REQUIRE(fixture.Frames(SettleFrames));
+    CHECK(Peak(fixture) == 0.0f);
+    CHECK(scope.audio->IsPlaybackPaused(current));
     REQUIRE(scope.world->With<AudioComponent>(
         component, [](AudioComponent& audio) noexcept { audio.Stop(0); }));
     REQUIRE(fixture.Frames(StartFrames));
