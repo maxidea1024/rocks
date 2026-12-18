@@ -17,9 +17,10 @@ class World;
 
 // 새 지형을 만든다(Docs/Design/Terrain 8.5절 TN2d3 — UE 새 지형 화면 OnCreateButtonClicked·
 // ALandscapeProxy::Import·ALandscape::CreateDefaultLayer). 지형 주인(Terrain) 하나에 한 변
-// sizing.componentCountX·Y개 component와 기본 edit layer 하나("Layer" — TerrainStandardLayer,
-// 보임·잠기지 않음·alpha 1)를 두고, 기본 layer 높이를 heights로 채운 뒤 전체 병합(높이·weight)을
-// 예약한다. 병합 처리는 에디터가 정한 시점에 한다(5.4절).
+// sizing.componentCountX·Y개 component(칸마다 같은 sectionBase의 TerrainCollisionComponent 짝 —
+// 4.6절 5)와 기본 edit layer 하나("Layer" — TerrainStandardLayer, 보임·잠기지 않음·alpha 1)를
+// 두고, 기본 layer 높이를 heights로 채운 뒤 전체 병합(높이·weight)을 예약한다. 병합 처리는 에디터가
+// 정한 시점에 한다(5.4절 — 높이를 병합하므로 충돌 데이터도 그때 채운다).
 //
 // 인자:
 // - params: 크기·자리·Level·칠 layer 목록(TerrainCreateParams). Actor 위치는 params.location에서

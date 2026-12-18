@@ -1,7 +1,7 @@
 // 지형 World 질의 시험이다(Docs/Design/Terrain 2.7절 TN2c2b·12.1절 "등록·질의" — 에디터 데이터
 // 빌드): frame(주인·주인 없으면 첫 region·sectionBase 되돌림·주인 해제 뒤 칸 빠짐), 로컬·world
-// 높이·법선·ray(pitch·yaw·roll·비균일 scale, 단위가 아닌 기울인 ray), 구멍 칸 170 경계, 편집 원천
-// 없는 component 빠짐 Warning, 칸 표·편집 원천 바뀜 뒤 다시 만들기, World API 밖 파괴 정리,
+// 높이·법선·ray(pitch·yaw·roll·비균일 scale, 단위가 아닌 기울인 ray), 구멍 칸 170 경계, 편집 소스
+// 없는 component 빠짐 Warning, 칸 테이블·편집 소스 바뀜 뒤 다시 만들기, World API 밖 파괴 정리,
 // NotifyMergedDataChanged 높이·구멍·오류·component With 안 알림·빠졌던 component 되돌림, 0 scale
 // Warning, component With 안 질의, 칠 weight 보간·없는 layer 0·밖은 비움, 없는 지형은 비움.
 #include <Base/Compiler.h>
@@ -65,8 +65,8 @@ constexpr double TerrainQueryRegionScale = 100.0;
 constexpr double TerrainQueryRegionRoot = TerrainQueryQuads * TerrainQueryRegionScale;
 constexpr double TerrainQueryRegionProbe = 70.0;
 constexpr double TerrainQueryOwnerLift = 500.0;
-// TerrainMergeKind 표지 밖 값이다.
-constexpr uint8 TerrainQueryUnknownMergeBit = 4;
+// TerrainMergeKind 마커 밖 값이다.
+constexpr uint8 TerrainQueryUnknownMergeBit = 8;
 
 constexpr Guid TerrainQueryGuid(uint64 low) noexcept {
     return Guid{TerrainQueryGuidHigh, low};
@@ -89,7 +89,7 @@ double TerrainQueryPlane(double x, double y) noexcept {
     return x * TerrainQuerySlopeX + y * TerrainQuerySlopeY;
 }
 
-// sectionBase의 component 편집 원천이다: 병합 높이는 높이 평면, 칠 layer 없음. 할당 실패는 시험을
+// sectionBase의 component 편집 소스다: 병합 높이는 높이 평면, 칠 layer 없음. 할당 실패는 시험을
 // 이어갈 수 없어 Fatal이다.
 TerrainComponentEditData TerrainQueryEditData(IntVec2 sectionBase) noexcept {
     auto created = TerrainComponentEditData::TryCreate(TerrainQueryQuads);
@@ -126,7 +126,7 @@ usize TerrainQueryVertex(int32 x, int32 y) noexcept {
     return static_cast<usize>(y * TerrainQuerySide + x);
 }
 
-// 지형 Actor(T)를 지연 spawn해 GUID·sectionBase·root를 정하고 bases마다 component(편집 원천 —
+// 지형 Actor(T)를 지연 spawn해 GUID·sectionBase·root를 정하고 bases마다 component(편집 소스 —
 // 병합 높이는 높이 평면)를 더한 뒤 FinishSpawning한다. component handle은 components에 담는다.
 template <class T>
 Result<ObjectHandle> TerrainQuerySpawn(World& world, const Guid& guid, IntVec2 sectionBase,
@@ -376,7 +376,7 @@ TEST(Terrain_WorldQueryHolesFollowTheHoleLayer) {
     REQUIRE(world.Shutdown());
 }
 
-// 묶음은 칸 표·편집 원천이 바뀌면 다시 만든다: 편집 원천 없는 나중 component는 Warning과 함께
+// 묶음은 칸 테이블·편집 소스가 바뀌면 다시 만든다: 편집 소스 없는 나중 component는 Warning과 함께
 // 빠지고, SetEditData 뒤 들어오며, 해제·World API 밖 파괴(Warning)로 빠진다. ResetEditData도
 // 버린다.
 TEST(Terrain_WorldQueryRebuildsAfterChanges) {
@@ -409,7 +409,7 @@ TEST(Terrain_WorldQueryRebuildsAfterChanges) {
     REQUIRE(added);
     CHECK(TerrainQueryNear(*added, TerrainQueryPlane(1.0, 1.0)));
 
-    // 편집 원천을 해제하면 그 component가 다시 빠진다(Warning).
+    // 편집 소스를 해제하면 그 component가 다시 빠진다(Warning).
     warnings = logs.Warnings();
     REQUIRE(world.With<TerrainComponent>(
         later.Value(), [](TerrainComponent& value) noexcept { value.ResetEditData(); }));
@@ -432,8 +432,8 @@ TEST(Terrain_WorldQueryRebuildsAfterChanges) {
     CHECK(subsystem->SampleHeight(guid, IntVec2{130, 1}));
     REQUIRE(world.Objects().RequestDestroy(world.Access(), regionComponents[0]));
     REQUIRE(world.Tick(TerrainQueryStep));
-    // 지금 묶음은 사본이라 정리 전에는 옛 값으로 답한다. 칸 표가 바뀌면(새 component) 다시 만들면서
-    // 사라진 component를 정리한다.
+    // 지금 묶음은 사본이라 정리 전에는 옛 값으로 답한다. 칸 테이블이 바뀌면(새 component) 다시
+    // 만들면서 사라진 component를 정리한다.
     auto another = world.AddComponent<TerrainComponent>(owner);
     REQUIRE(another);
     REQUIRE(world.With<TerrainComponent>(another.Value(), [](TerrainComponent& value) noexcept {
@@ -451,10 +451,10 @@ TEST(Terrain_WorldQueryRebuildsAfterChanges) {
 }
 
 // 병합 결과를 그 자리에서 고치면 알림 전에는 옛 사본, 알림 뒤에는 새 값이다: 높이(범위를 다시
-// 구해 ray가 올린 곳을 맞힌다)와 구멍. 오류: 종류 0·모르는 표지 InvalidArgument, 없는 지형·칸 표에
-// 없는 component NotFound. 묶음이 없으면 할 일이 없다. 그 component의 With 안에서도 알릴 수 있다.
-// 읽을 수 없게 된 component는 알림이 묶음을 버려 다음 질의가 Warning과 함께 빼고, 다시 읽을 수 있게
-// 된 뒤의 알림이 되돌린다.
+// 구해 ray가 올린 곳을 맞힌다)와 구멍. 오류: 종류 0·모르는 마커 InvalidArgument, 없는 지형·칸
+// 테이블에 없는 component NotFound. 묶음이 없으면 할 일이 없다. 그 component의 With 안에서도 알릴
+// 수 있다. 읽을 수 없게 된 component는 알림이 묶음을 버려 다음 질의가 Warning과 함께 빼고, 다시
+// 읽을 수 있게 된 뒤의 알림이 되돌린다.
 TEST(Terrain_WorldQueryNotifyMergedDataChanged) {
     TerrainTestLogs logs;
     TerrainTestWorld fixture;
@@ -508,6 +508,13 @@ TEST(Terrain_WorldQueryNotifyMergedDataChanged) {
     auto unknownBit = subsystem->NotifyMergedDataChanged(
         guid, component, static_cast<TerrainMergeKind>(TerrainQueryUnknownMergeBit));
     CHECK((!unknownBit && unknownBit.Error() == ErrorCode::InvalidArgument));
+    // 충돌은 알림 대상이 아니다(4.6절 5): 혼자든 다른 종류와 함께든 거부한다.
+    auto collision =
+        subsystem->NotifyMergedDataChanged(guid, component, TerrainMergeKind::Collision);
+    CHECK((!collision && collision.Error() == ErrorCode::InvalidArgument));
+    auto withCollision = subsystem->NotifyMergedDataChanged(
+        guid, component, TerrainMergeKind::Heightmap | TerrainMergeKind::Collision);
+    CHECK((!withCollision && withCollision.Error() == ErrorCode::InvalidArgument));
     auto noTerrain = subsystem->NotifyMergedDataChanged(TerrainQueryGuid(9), component,
                                                         TerrainMergeKind::Heightmap);
     CHECK((!noTerrain && noTerrain.Error() == ErrorCode::NotFound));

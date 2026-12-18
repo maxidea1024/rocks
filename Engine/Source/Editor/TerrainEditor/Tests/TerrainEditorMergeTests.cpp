@@ -41,7 +41,7 @@ Guid MergeSecondGuid() noexcept {
     return Guid{MergeSecondHigh, 2};
 }
 
-// 칠 layer 섞기 값 원천이다: 부른 수를 세고, fail이면 NotFound, merge가 있으면 그 안에서
+// 칠 layer 섞기 값 소스다: 부른 수를 세고, fail이면 NotFound, merge가 있으면 그 안에서
 // ProcessPending을 다시 불러 결과를 둔다(재진입 시험).
 class MergeCountingPaint final : public TerrainPaintLayerSource {
 public:
@@ -100,6 +100,10 @@ Result<void> MergeSpawnSecond(OpsScene& scene) noexcept {
                                          });
         !set) {
         return set;
+    }
+
+    if (auto paired = OpsAddCollisionPair(world, owner, IntVec2{0, 0}); !paired) {
+        return paired;
     }
 
     if (auto finished = world.FinishSpawning(owner); !finished) {
@@ -206,7 +210,7 @@ TEST(TerrainEditor_MergeAttach) {
     World& world = editor.GetWorld();
     OpsNoPaintLayers paint;
     {
-        TerrainEditorMerge merge(world, editor.History(), paint);
+        TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
         CHECK(!merge.IsAttached());
         merge.Detach();
         REQUIRE(merge.Attach());
@@ -235,7 +239,7 @@ TEST(TerrainEditor_MergeAttach) {
     EditObservers* saved = registry.GetEditObservers();
     registry.SetEditObservers(nullptr);
     {
-        TerrainEditorMerge merge(world, editor.History(), paint);
+        TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
         auto attached = merge.Attach();
         CHECK(!attached);
         CHECK(!attached && attached.Error() == ErrorCode::NotFound);
@@ -257,7 +261,7 @@ TEST(TerrainEditor_MergeReservesEdits) {
     OpsScene& scene = editor.scene;
     World& world = editor.GetWorld();
     OpsNoPaintLayers paint;
-    TerrainEditorMerge merge(world, editor.History(), paint);
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
     REQUIRE(merge.Attach());
 
     PropertyPathBuffer castShadow;
@@ -354,7 +358,7 @@ TEST(TerrainEditor_MergeReservesUndo) {
     OpsScene& scene = editor.scene;
     World& world = editor.GetWorld();
     OpsNoPaintLayers paint;
-    TerrainEditorMerge merge(world, editor.History(), paint);
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
     REQUIRE(merge.Attach());
 
     MergeSendUndo(merge, scene.component);
@@ -407,7 +411,7 @@ TEST(TerrainEditor_MergeUndoRecorded) {
     OpsScene& scene = editor.scene;
     World& world = editor.GetWorld();
     MergeCountingPaint paint;
-    TerrainEditorMerge merge(world, editor.History(), paint);
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
     REQUIRE(merge.Attach());
     TerrainSettings settings(TerrainAllocator());
     TerrainEditorChangeSink sink(editor.History(), world);
@@ -482,7 +486,7 @@ TEST(TerrainEditor_MergeProcessPending) {
     OpsScene& scene = editor.scene;
     World& world = editor.GetWorld();
     MergeCountingPaint paint;
-    TerrainEditorMerge merge(world, editor.History(), paint);
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
     {
         auto scope = editor.History().BeginUnrecorded();
         REQUIRE(scope);
@@ -548,7 +552,7 @@ TEST(TerrainEditor_MergeClosingRecords) {
     OpsScene& scene = editor.scene;
     World& world = editor.GetWorld();
     OpsNoPaintLayers paint;
-    TerrainEditorMerge merge(world, editor.History(), paint);
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
     REQUIRE(merge.Attach());
     REQUIRE(scene.Subsystem().RequestFullMerge(OpsTerrainGuid(), MergeAllKinds));
     {
@@ -584,14 +588,14 @@ TEST(TerrainEditor_MergeClosingRecords) {
 }
 
 // 끌기(Interactive 편집)가 열린 채 Transaction이 닫히면 닫기 직전·Finalized 통지 모두 처리하지
-// 않고 예약을 둔다(관찰자 예약으로 새 예약 표지가 켜진 채 — Warning·Error 없음).
+// 않고 예약을 둔다(관찰자 예약으로 새 예약 마커가 켜진 채 — Warning·Error 없음).
 TEST(TerrainEditor_MergeClosingSkipsDuringDrag) {
     EditorScene editor(OpsLayerCount, true);
     REQUIRE(editor.ready);
     OpsScene& scene = editor.scene;
     World& world = editor.GetWorld();
     MergeCountingPaint paint;
-    TerrainEditorMerge merge(world, editor.History(), paint);
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
     REQUIRE(merge.Attach());
     PropertyPathBuffer visible;
     REQUIRE(MergeParsePath(world, ObjectTypeIdOf<TerrainStandardLayer>(), "visible", visible));
@@ -619,15 +623,15 @@ TEST(TerrainEditor_MergeClosingSkipsDuringDrag) {
 }
 
 // 닫기 직전 처리가 실패하면 Warning과 함께 예약이 남고, 같은 닫기의 통지(빈 End의 Canceled·
-// 커밋의 Finalized)가 다시 처리하지 않는다(칠 원천은 닫기마다 한 번 불렸다 — 둘 다 관찰자 예약으로
-// 표지가 켜진 채 닫는다). 남은 예약은 다음 undo 뒤 기록 없는 구간에서 기록부 Warning 없이 쓴다.
+// 커밋의 Finalized)가 다시 처리하지 않는다(칠 소스는 닫기마다 한 번 불렸다 — 둘 다 관찰자 예약으로
+// 마커가 켜진 채 닫는다). 남은 예약은 다음 undo 뒤 기록 없는 구간에서 기록부 Warning 없이 쓴다.
 TEST(TerrainEditor_MergeAfterFailedClosing) {
     EditorScene editor(OpsLayerCount, true);
     REQUIRE(editor.ready);
     OpsScene& scene = editor.scene;
     World& world = editor.GetWorld();
     MergeCountingPaint paint;
-    TerrainEditorMerge merge(world, editor.History(), paint);
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
     REQUIRE(merge.Attach());
     REQUIRE(scene.Subsystem().RequestFullMerge(OpsTerrainGuid(), MergeAllKinds));
     {

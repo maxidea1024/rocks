@@ -1,10 +1,10 @@
 // World 편집 묶음·병합 처리 시험이다(Docs/Design/Terrain 2.7절 TN2d1 세부·12.1절 "World 병합" —
-// 에디터 데이터 빌드): 묶음의 layer 순서·상태·칸 키·편집 원천·frame, 사라진 component 정리, 주인
-// 없음·편집 원천 없음·null layer·null 빼기 항목 오류와 로그, 처리 결과 = TerrainMerge 직접
+// 에디터 데이터 빌드): 묶음의 layer 순서·상태·칸 키·편집 소스·frame, 사라진 component 정리, 주인
+// 없음·편집 소스 없음·null layer·null 빼기 항목 오류와 로그, 처리 결과 = TerrainMerge 직접
 // 병합(높이· 두 component 경계와 이웃 한 줄 법선·처리 순서 무관), bounds·LOD 오차, 질의 묶음 새 값,
 // 예약 없음 무동작, full과 component 예약 합치기, Heightmap만이면 weight·배치 그대로, 0인 칠 layer
 // 빼기·칠 layer 순서, 배치 필드는 집합이 바뀔 때만·같은 값은 쓰지 않음·관찰자가 Tool 편집으로 받음,
-// 섞기 값 원천 실패는 오류·로그·예약 되돌림.
+// 섞기 값 소스 실패는 오류·로그·예약 되돌림.
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -17,6 +17,8 @@
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Actors/TerrainRegion.generated.h>
 #include <Terrain/Actors/TerrainTargetLayerSettings.generated.h>
+#include <Terrain/Components/TerrainCollisionComponent.generated.h>
+#include <Terrain/Components/TerrainCollisionData.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
 #include <Terrain/Components/TerrainWeightmapAllocation.generated.h>
 #include <Terrain/Edit/TerrainComponentEditData.h>
@@ -42,6 +44,7 @@
 #include <World/World.h>
 
 #include "../../../Runtime/Terrain/Tests/TerrainWorldTestSupport.h"
+#include "TerrainTestCollisionSource.h"
 
 namespace rocks::test::terrain_world_merge_tests_file {
 
@@ -56,7 +59,7 @@ constexpr uint64 MergeGuidLow = 0x0123456789abcdefull;
 constexpr uint64 MergeLayerHigh = 0x6564697477726c64ull;
 constexpr uint64 MergeBaseLow = 1;
 constexpr uint64 MergeUpperLow = 2;
-// 칠 layer id다. sand는 구멍 layer id보다 작고 dirt는 크다(표에 없는 칠 layer의 AssetId 순).
+// 칠 layer id다. sand는 구멍 layer id보다 작고 dirt는 크다(테이블에 없는 칠 layer의 AssetId 순).
 constexpr uint64 MergeRockHigh = 0x726f636b00000001ull;
 constexpr uint64 MergeGrassHigh = 0x6772617373000002ull;
 constexpr uint64 MergeSandHigh = 0x1000000000000003ull;
@@ -100,7 +103,7 @@ constexpr AssetId MergeGrass = MergePaint(MergeGrassHigh);
 constexpr AssetId MergeSand = MergePaint(MergeSandHigh);
 constexpr AssetId MergeDirt = MergePaint(MergeDirtHigh);
 
-// 칠 layer 섞기 값 표다(missing이면 그 칠 layer를 찾지 못한다).
+// 칠 layer 섞기 값 테이블이다(missing이면 그 칠 layer를 찾지 못한다).
 class MergePaintTable final : public TerrainPaintLayerSource {
 public:
     MergePaintTable() noexcept {
@@ -120,7 +123,7 @@ public:
             return Result<void>::Failure(ErrorCode::NotFound);
         }
 
-        // 다른 칠 layer 값으로 답한다(원천 오류 — 처리가 InvalidArgument로 거부한다).
+        // 다른 칠 layer 값으로 답한다(소스 오류 — 처리가 InvalidArgument로 거부한다).
         if (layerInfo == wrong) {
             out = blends[1];
             return Result<void>::Success();
@@ -211,8 +214,8 @@ void MergeAddWeights(TerrainEditLayerData& layer, const AssetId& id, Fill&& fill
     }
 }
 
-// key 칸 component의 편집 원천이다. base layer: 기울기 높이, rock·grass·sand(0)·dirt weight. upper
-// layer: 높이 무늬, rock(빼기), (0, 0) 칸만 구멍 몇 정점. 병합 결과 법선은 표지 값이다.
+// key 칸 component의 편집 소스다. base layer: 기울기 높이, rock·grass·sand(0)·dirt weight. upper
+// layer: 높이 무늬, rock(빼기), (0, 0) 칸만 구멍 몇 정점. 병합 결과 법선은 마커 값이다.
 TerrainComponentEditData MergeEditData(IntVec2 key) noexcept {
     auto created = TerrainComponentEditData::TryCreate(MergeQuads);
     if (!created) {
@@ -274,7 +277,7 @@ TerrainComponentEditData MergeEditData(IntVec2 key) noexcept {
     return data;
 }
 
-// 편집 원천의 높이 병합 기대값이다(base Additive alpha 1, upper Additive alpha 0.5).
+// 편집 소스의 높이 병합 기대값이다(base Additive alpha 1, upper Additive alpha 0.5).
 Array<uint16> MergeExpectedHeights(const TerrainComponentEditData& data) noexcept {
     Array<uint16> heights(TerrainAllocator());
     if (!heights.TryResize(MergeVertices)) {
@@ -330,7 +333,7 @@ void MergeExpectedWeights(const TerrainComponentEditData& data, const MergePaint
                                      MergeVertices, output.View()));
 }
 
-// component의 병합 weight 기대값이다: 칠 layer 목록(표 순서 rock·grass, 그 뒤 AssetId 순
+// component의 병합 weight 기대값이다: 칠 layer 목록(테이블 순서 rock·grass, 그 뒤 AssetId 순
 // sand·hole·dirt — hole이면 구멍 포함)으로 직접 병합해 모두 0인 칠 layer를 뺀 id와 평면.
 void MergeExpectedKept(const TerrainComponentEditData& data, const MergePaintTable& table,
                        bool hole, Array<AssetId>& ids, Array<uint8>& kept) noexcept {
@@ -354,7 +357,7 @@ void MergeExpectedKept(const TerrainComponentEditData& data, const MergePaintTab
     }
 }
 
-// actor(지연 spawn 중인 proxy, sectionBase proxyBase)에 keys 칸 component(편집 원천)를 더한다.
+// actor(지연 spawn 중인 proxy, sectionBase proxyBase)에 keys 칸 component(편집 소스)를 더한다.
 Result<void> MergeAddComponents(World& world, ObjectHandle actor, Span<const IntVec2> keys,
                                 IntVec2 proxyBase, Array<ObjectHandle>& components) noexcept {
     for (const IntVec2 key : keys) {
@@ -381,6 +384,23 @@ Result<void> MergeAddComponents(World& world, ObjectHandle actor, Span<const Int
 
         if (auto pushed = components.TryPushBack(added.Value()); !pushed) {
             return pushed;
+        }
+
+        // 같은 칸의 충돌 짝이다(만들기와 같다 — 4.6절 5).
+        auto collision = world.AddComponent<TerrainCollisionComponent>(actor);
+        if (!collision) {
+            return Result<void>::Failure(collision.Error());
+        }
+
+        auto placed = world.With<TerrainCollisionComponent>(
+            collision.Value(), [&](TerrainCollisionComponent& value) noexcept {
+                value.sectionBase = base;
+                return value.SetRelativeTransform(Transform(
+                    Quatd::Identity(), TerrainComponent::ExpectedRelativeLocation(base, proxyBase),
+                    Vec3d::One()));
+            });
+        if (!placed) {
+            return placed;
         }
     }
 
@@ -521,7 +541,7 @@ void MergeReadComponent(World& world, ObjectHandle component, Read&& read) noexc
                                        [&](TerrainComponent& value) noexcept { read(value); }));
 }
 
-// component 편집 원천을 고친다.
+// component 편집 소스를 고친다.
 template <class Change>
 void MergeChangeData(World& world, ObjectHandle component, Change&& change) noexcept {
     MergeReadComponent(world, component, [&](TerrainComponent& value) noexcept {
@@ -550,6 +570,41 @@ void MergeSnapshot(World& world, Span<const ObjectHandle> components,
 
 const IntVec2 MergeThreeKeys[] = {IntVec2{0, 0}, IntVec2{1, 0}, IntVec2{2, 0}};
 
+// 칸 충돌 짝의 높이다(짝이나 데이터가 없으면 빈 배열).
+Array<uint16> MergeCollisionHeights(World& world, TerrainWorldSubsystem& subsystem,
+                                    IntVec2 key) noexcept {
+    Array<uint16> heights(TerrainAllocator());
+    const TerrainInfo* info = subsystem.FindInfo(MergeTerrainGuid());
+    CHECK(info != nullptr);
+    const ObjectHandle pair = info != nullptr ? info->FindCollisionComponent(key) : ObjectHandle{};
+    CHECK(!pair.IsNull());
+    if (pair.IsNull()) {
+        return heights;
+    }
+
+    CHECK(
+        world.With<TerrainCollisionComponent>(pair, [&](TerrainCollisionComponent& value) noexcept {
+            if (value.CollisionData() != nullptr) {
+                CHECK(heights.TryAppend(value.CollisionData()->heights.View()));
+            }
+        }));
+    return heights;
+}
+
+bool MergeSameHeights(Span<const uint16> left, Span<const uint16> right) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.Size(); ++index) {
+        if (left[index] != right[index]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 // 세 칸 장면을 만들고 (2, 0) 칸 병합 높이를 미리 기대값으로 둔 뒤(예약하지 않는 이웃) (1, 0)·
 // (0, 0)의 Heightmap 예약을 따로 처리한다.
 void MergeRunSplit(Array<uint8>& snapshot) noexcept {
@@ -568,11 +623,13 @@ void MergeRunSplit(Array<uint8>& snapshot) noexcept {
     MergePaintTable table;
     const Guid guid = MergeTerrainGuid();
     REQUIRE(subsystem->RequestMerge(guid, components[1], TerrainMergeKind::Heightmap));
-    auto first = TerrainWorldMerge::Process(world, guid, table, world.Access());
+    auto first =
+        TerrainWorldMerge::Process(world, guid, table, TerrainTestCollision(), world.Access());
     REQUIRE(first);
     CHECK(first.Value().heightComponents == 1u);
     REQUIRE(subsystem->RequestMerge(guid, components[0], TerrainMergeKind::Heightmap));
-    auto second = TerrainWorldMerge::Process(world, guid, table, world.Access());
+    auto second =
+        TerrainWorldMerge::Process(world, guid, table, TerrainTestCollision(), world.Access());
     REQUIRE(second);
     CHECK(second.Value().heightComponents == 1u);
 
@@ -586,7 +643,7 @@ void MergeRunSplit(Array<uint8>& snapshot) noexcept {
 } // namespace
 
 // 묶음은 주인 editLayers 순서의 layer 상태(guid·alpha·weight alpha·빼기 목록)와 칸 키 행 우선
-// component(편집 원천 포인터 그대로)를 담고, frame은 root scale을 갖는다. World API 밖에서 파괴된
+// component(편집 소스 포인터 그대로)를 담고, frame은 root scale을 갖는다. World API 밖에서 파괴된
 // component는 열 때 Warning과 함께 정리된다.
 TEST(TerrainTools_WorldEditOpensTheTerrainIndex) {
     TerrainTestLogs logs;
@@ -638,7 +695,7 @@ TEST(TerrainTools_WorldEditOpensTheTerrainIndex) {
     CHECK(logs.ToolErrors() == 0 && logs.ToolWarnings() == 0 && logs.Errors() == 0);
 }
 
-// 열기 실패: 없는 지형·region만(주인 없음 — Warning)은 NotFound, 편집 원천 없는 component·null edit
+// 열기 실패: 없는 지형·region만(주인 없음 — Warning)은 NotFound, 편집 소스 없는 component·null edit
 // layer·null 빼기 항목은 InvalidArgument와 Error 로그다.
 TEST(TerrainTools_WorldEditOpenFailures) {
     TerrainTestLogs logs;
@@ -703,7 +760,7 @@ TEST(TerrainTools_WorldEditOpenFailures) {
     }));
     REQUIRE(TerrainWorldEdit::Open(world, MergeTerrainGuid(), sink));
 
-    // 편집 원천 없는 component.
+    // 편집 소스 없는 component.
     REQUIRE(world.With<TerrainComponent>(
         components[0], [](TerrainComponent& value) noexcept { value.ResetEditData(); }));
     auto noData = TerrainWorldEdit::Open(world, MergeTerrainGuid(), sink);
@@ -734,7 +791,8 @@ TEST(TerrainTools_WorldMergeMatchesTheDirectMerge) {
     const Guid guid = MergeTerrainGuid();
     REQUIRE(subsystem->RequestMerge(guid, components[1], TerrainMergeKind::Heightmap));
     REQUIRE(subsystem->RequestMerge(guid, components[0], TerrainMergeKind::Heightmap));
-    auto processed = TerrainWorldMerge::Process(world, guid, table, world.Access());
+    auto processed =
+        TerrainWorldMerge::Process(world, guid, table, TerrainTestCollision(), world.Access());
     REQUIRE(processed);
     CHECK(processed.Value().heightComponents == 2u);
     // (0, 0)·(1, 0)과 사각형이 닿는 이웃 (2, 0)이다.
@@ -862,13 +920,15 @@ TEST(TerrainTools_WorldMergeRequests) {
     REQUIRE(subsystem != nullptr);
     MergePaintTable table;
     const Guid guid = MergeTerrainGuid();
-    auto unknown = TerrainWorldMerge::Process(world, guid, table, world.Access());
+    auto unknown =
+        TerrainWorldMerge::Process(world, guid, table, TerrainTestCollision(), world.Access());
     REQUIRE(!unknown);
     CHECK(unknown.Error() == ErrorCode::NotFound);
 
     Array<ObjectHandle> components(TerrainAllocator());
     REQUIRE(MergeSpawn(fixture, Span<const IntVec2>(MergeThreeKeys), components));
-    auto idle = TerrainWorldMerge::Process(world, guid, table, world.Access());
+    auto idle =
+        TerrainWorldMerge::Process(world, guid, table, TerrainTestCollision(), world.Access());
     REQUIRE(idle);
     CHECK(idle.Value().heightComponents == 0u && idle.Value().normalComponents == 0u &&
           idle.Value().weightComponents == 0u && idle.Value().allocationComponents == 0u);
@@ -877,7 +937,7 @@ TEST(TerrainTools_WorldMergeRequests) {
         CHECK(value.EditData()->merged.normalX[0] == MergeNormalSentinel);
     });
 
-    // Heightmap만: 표지 weight와 배치가 그대로다.
+    // Heightmap만: 마커 weight와 배치가 그대로다.
     for (const ObjectHandle component : components) {
         MergeChangeData(world, component, [](TerrainComponentEditData& data) noexcept {
             TerrainMergedWeights sentinel;
@@ -889,7 +949,8 @@ TEST(TerrainTools_WorldMergeRequests) {
     }
 
     REQUIRE(subsystem->RequestMerge(guid, components[1], TerrainMergeKind::Heightmap));
-    auto heights = TerrainWorldMerge::Process(world, guid, table, world.Access());
+    auto heights =
+        TerrainWorldMerge::Process(world, guid, table, TerrainTestCollision(), world.Access());
     REQUIRE(heights);
     CHECK(heights.Value().heightComponents == 1u && heights.Value().weightComponents == 0u);
     CHECK(table.calls == 0u);
@@ -906,7 +967,8 @@ TEST(TerrainTools_WorldMergeRequests) {
     // component Heightmap + full Weightmap: (0, 0)은 둘 다, 나머지는 weight만이다.
     REQUIRE(subsystem->RequestMerge(guid, components[0], TerrainMergeKind::Heightmap));
     REQUIRE(subsystem->RequestFullMerge(guid, TerrainMergeKind::Weightmap));
-    auto combined = TerrainWorldMerge::Process(world, guid, table, world.Access());
+    auto combined =
+        TerrainWorldMerge::Process(world, guid, table, TerrainTestCollision(), world.Access());
     REQUIRE(combined);
     CHECK(combined.Value().heightComponents == 1u);
     CHECK(combined.Value().weightComponents == 3u);
@@ -917,7 +979,8 @@ TEST(TerrainTools_WorldMergeRequests) {
     REQUIRE(subsystem->RequestMerge(guid, components[2], TerrainMergeKind::Heightmap));
     REQUIRE(world.Objects().RequestDestroy(world.Access(), components[2]));
     REQUIRE(world.Tick(MergeStep));
-    auto pruned = TerrainWorldMerge::Process(world, guid, table, world.Access());
+    auto pruned =
+        TerrainWorldMerge::Process(world, guid, table, TerrainTestCollision(), world.Access());
     REQUIRE(pruned);
     CHECK(pruned.Value().heightComponents == 0u && pruned.Value().normalComponents == 0u);
     CHECK(!subsystem->HasMergeRequests(guid));
@@ -925,10 +988,10 @@ TEST(TerrainTools_WorldMergeRequests) {
     CHECK(logs.ToolErrors() == 0 && logs.ToolWarnings() == 0);
 }
 
-// weight: 칠 layer 목록(표 순서 rock·grass, 그 뒤 AssetId 순 sand·hole·dirt)으로 직접 병합한 값에서
-// 모두 0인 칠 layer(sand, (1, 0)·(2, 0)의 구멍)를 뺀 것이다. 배치 필드는 직접 배치와 같고, 집합이
-// 그대로인 두 번째 처리는 쓰지 않는다. 관찰자는 Tool 편집으로 받는다(bounds도 같은 값이면 쓰지
-// 않는다).
+// weight: 칠 layer 목록(테이블 순서 rock·grass, 그 뒤 AssetId 순 sand·hole·dirt)으로 직접 병합한
+// 값에서 모두 0인 칠 layer(sand, (1, 0)·(2, 0)의 구멍)를 뺀 것이다. 배치 필드는 직접 배치와 같고,
+// 집합이 그대로인 두 번째 처리는 쓰지 않는다. 관찰자는 Tool 편집으로 받는다(bounds도 같은 값이면
+// 쓰지 않는다).
 TEST(TerrainTools_WorldMergeWeights) {
     TerrainTestLogs logs;
     TerrainTestWorld fixture;
@@ -946,7 +1009,8 @@ TEST(TerrainTools_WorldMergeWeights) {
     MergePaintTable table;
     const Guid guid = MergeTerrainGuid();
     REQUIRE(subsystem->RequestFullMerge(guid, TerrainMergeKind::Weightmap));
-    auto processed = TerrainWorldMerge::Process(world, guid, table, world.Access());
+    auto processed =
+        TerrainWorldMerge::Process(world, guid, table, TerrainTestCollision(), world.Access());
     REQUIRE(processed);
     CHECK(processed.Value().weightComponents == 3u);
     CHECK(processed.Value().allocationComponents == 3u);
@@ -1039,17 +1103,18 @@ TEST(TerrainTools_WorldMergeWeights) {
 
     // 집합이 그대로면 배치를 다시 쓰지 않는다.
     REQUIRE(subsystem->RequestFullMerge(guid, TerrainMergeKind::Weightmap));
-    auto again = TerrainWorldMerge::Process(world, guid, table, world.Access());
+    auto again =
+        TerrainWorldMerge::Process(world, guid, table, TerrainTestCollision(), world.Access());
     REQUIRE(again);
     CHECK(again.Value().weightComponents == 3u && again.Value().allocationComponents == 0u);
     CHECK(counter.toolEdits == 1u);
 
     // bounds는 처음에 한 번 쓰고, 같은 값이면 다시 쓰지 않는다.
     REQUIRE(subsystem->RequestFullMerge(guid, TerrainMergeKind::Heightmap));
-    REQUIRE(TerrainWorldMerge::Process(world, guid, table, world.Access()));
+    REQUIRE(TerrainWorldMerge::Process(world, guid, table, TerrainTestCollision(), world.Access()));
     CHECK(counter.toolEdits == 2u && counter.toolObjects == 6u);
     REQUIRE(subsystem->RequestFullMerge(guid, TerrainMergeKind::Heightmap));
-    REQUIRE(TerrainWorldMerge::Process(world, guid, table, world.Access()));
+    REQUIRE(TerrainWorldMerge::Process(world, guid, table, TerrainTestCollision(), world.Access()));
     CHECK(counter.toolEdits == 2u);
 
     // 질의 묶음은 새 weight로 답한다(dirt는 섞기 방식 None이라 base 값 그대로다).
@@ -1060,8 +1125,8 @@ TEST(TerrainTools_WorldMergeWeights) {
     CHECK(logs.ToolErrors() == 0 && logs.ToolWarnings() == 0);
 }
 
-// 섞기 값 원천 실패: 그 칠 layer를 쓰는 component weight는 그대로이고 오류·Error 로그와 함께 예약이
-// 남는다. 원천을 고치면 다음 처리가 끝낸다.
+// 섞기 값 소스 실패: 그 칠 layer를 쓰는 component weight는 그대로이고 오류·Error 로그와 함께 예약이
+// 남는다. 소스를 고치면 다음 처리가 끝낸다.
 TEST(TerrainTools_WorldMergePaintSourceFailure) {
     TerrainTestLogs logs;
     TerrainTestWorld fixture;
@@ -1077,7 +1142,8 @@ TEST(TerrainTools_WorldMergePaintSourceFailure) {
     const Guid guid = MergeTerrainGuid();
     REQUIRE(subsystem->RequestFullMerge(guid, TerrainMergeKind::Heightmap));
     REQUIRE(subsystem->RequestMerge(guid, components[1], TerrainMergeKind::Weightmap));
-    auto failed = TerrainWorldMerge::Process(world, guid, table, world.Access());
+    auto failed =
+        TerrainWorldMerge::Process(world, guid, table, TerrainTestCollision(), world.Access());
     REQUIRE(!failed);
     CHECK(failed.Error() == ErrorCode::NotFound);
     // 섞기 값 로그와 component 병합 실패 로그다.
@@ -1092,7 +1158,8 @@ TEST(TerrainTools_WorldMergePaintSourceFailure) {
 
     // 되돌린 예약은 weight뿐이다(높이는 끝났다).
     table.missing = AssetId{};
-    auto retried = TerrainWorldMerge::Process(world, guid, table, world.Access());
+    auto retried =
+        TerrainWorldMerge::Process(world, guid, table, TerrainTestCollision(), world.Access());
     REQUIRE(retried);
     CHECK(retried.Value().heightComponents == 0u && retried.Value().weightComponents == 1u);
     CHECK(retried.Value().allocationComponents == 1u);
@@ -1118,7 +1185,8 @@ TEST(TerrainTools_WorldMergeNormalsAcrossRowsAndGaps) {
     MergePaintTable table;
     const Guid guid = MergeTerrainGuid();
     REQUIRE(subsystem->RequestFullMerge(guid, TerrainMergeKind::Heightmap));
-    auto processed = TerrainWorldMerge::Process(world, guid, table, world.Access());
+    auto processed =
+        TerrainWorldMerge::Process(world, guid, table, TerrainTestCollision(), world.Access());
     REQUIRE(processed);
     CHECK(processed.Value().heightComponents == 3u && processed.Value().normalComponents == 3u);
 
@@ -1201,7 +1269,8 @@ TEST(TerrainTools_WorldMergeLayoutPerProxyBatch) {
     MergePaintTable table;
     const Guid guid = MergeTerrainGuid();
     REQUIRE(subsystem->RequestFullMerge(guid, TerrainMergeKind::Weightmap));
-    auto processed = TerrainWorldMerge::Process(world, guid, table, world.Access());
+    auto processed =
+        TerrainWorldMerge::Process(world, guid, table, TerrainTestCollision(), world.Access());
     REQUIRE(processed);
     CHECK(processed.Value().weightComponents == 3u);
     CHECK(processed.Value().allocationComponents == 3u);
@@ -1266,8 +1335,8 @@ TEST(TerrainTools_WorldMergeLayoutPerProxyBatch) {
     CHECK(logs.ToolErrors() == 0 && logs.ToolWarnings() == 0);
 }
 
-// 섞기 값 원천이 다른 칠 layer 값으로 답하거나 구멍 표지가 구멍 layer id와 어긋나면
-// InvalidArgument와 Error 로그(원천·component 둘)이고 weight는 그대로, 예약은 남는다.
+// 섞기 값 소스가 다른 칠 layer 값으로 답하거나 구멍 마커가 구멍 layer id와 어긋나면
+// InvalidArgument와 Error 로그(소스·component 둘)이고 weight는 그대로, 예약은 남는다.
 TEST(TerrainTools_WorldMergeRejectsInconsistentBlends) {
     TerrainTestLogs logs;
     TerrainTestWorld fixture;
@@ -1283,7 +1352,8 @@ TEST(TerrainTools_WorldMergeRejectsInconsistentBlends) {
 
     table.wrong = MergeDirt;
     REQUIRE(subsystem->RequestMerge(guid, components[0], TerrainMergeKind::Weightmap));
-    auto wrongId = TerrainWorldMerge::Process(world, guid, table, world.Access());
+    auto wrongId =
+        TerrainWorldMerge::Process(world, guid, table, TerrainTestCollision(), world.Access());
     REQUIRE(!wrongId);
     CHECK(wrongId.Error() == ErrorCode::InvalidArgument);
     CHECK(logs.ToolErrors() == 2u);
@@ -1291,7 +1361,8 @@ TEST(TerrainTools_WorldMergeRejectsInconsistentBlends) {
 
     table.wrong = AssetId{};
     table.blends[4].hole = false;
-    auto wrongHole = TerrainWorldMerge::Process(world, guid, table, world.Access());
+    auto wrongHole =
+        TerrainWorldMerge::Process(world, guid, table, TerrainTestCollision(), world.Access());
     REQUIRE(!wrongHole);
     CHECK(wrongHole.Error() == ErrorCode::InvalidArgument);
     CHECK(logs.ToolErrors() == 4u);
@@ -1302,7 +1373,8 @@ TEST(TerrainTools_WorldMergeRejectsInconsistentBlends) {
     });
 
     table.blends[4].hole = true;
-    auto fixed = TerrainWorldMerge::Process(world, guid, table, world.Access());
+    auto fixed =
+        TerrainWorldMerge::Process(world, guid, table, TerrainTestCollision(), world.Access());
     REQUIRE(fixed);
     CHECK(fixed.Value().weightComponents == 1u && fixed.Value().allocationComponents == 1u);
     CHECK(!subsystem->HasMergeRequests(guid));
@@ -1326,7 +1398,7 @@ TEST(TerrainTools_WorldMergeDeferFieldWrites) {
     REQUIRE(MergeSpawn(fixture, Span<const IntVec2>(MergeThreeKeys), components));
     REQUIRE(subsystem->RequestFullMerge(guid,
                                         TerrainMergeKind::Heightmap | TerrainMergeKind::Weightmap));
-    REQUIRE(TerrainWorldMerge::Process(world, guid, table, world.Access()));
+    REQUIRE(TerrainWorldMerge::Process(world, guid, table, TerrainTestCollision(), world.Access()));
     REQUIRE(!subsystem->HasMergeRequests(guid));
 
     Box<double> box{};
@@ -1338,6 +1410,10 @@ TEST(TerrainTools_WorldMergeDeferFieldWrites) {
         box = value.cachedLocalBox;
         height = value.EditData()->merged.heights[0];
     });
+    // 높이를 미룬 component의 충돌은 미루는 동안 그대로이고 놓은 뒤 새 높이로 다시 만든다.
+    const Array<uint16> collisionBefore =
+        MergeCollisionHeights(world, *subsystem, MergeThreeKeys[0]);
+    REQUIRE(!collisionBefore.IsEmpty());
     Array<uint8> neighborNormals(TerrainAllocator());
     MergeReadComponent(world, components[1], [&](TerrainComponent& value) noexcept {
         allocations = value.weightmapLayerAllocations.Size();
@@ -1386,7 +1462,8 @@ TEST(TerrainTools_WorldMergeDeferFieldWrites) {
                                     TerrainMergeKind::Heightmap | TerrainMergeKind::Weightmap));
     TerrainWorldMergeOptions defer;
     defer.deferFieldWrites = true;
-    auto deferred = TerrainWorldMerge::Process(world, guid, table, world.Access(), defer);
+    auto deferred = TerrainWorldMerge::Process(world, guid, table, TerrainTestCollision(),
+                                               world.Access(), defer);
     REQUIRE(deferred);
     CHECK(deferred.Value().heightComponents == 2u);
     CHECK(deferred.Value().normalComponents >= 2u);
@@ -1397,6 +1474,8 @@ TEST(TerrainTools_WorldMergeDeferFieldWrites) {
         CHECK(value.EditData()->merged.heights[0] != height);
         CHECK(value.cachedLocalBox.min == box.min && value.cachedLocalBox.max == box.max);
     });
+    CHECK(MergeSameHeights(MergeCollisionHeights(world, *subsystem, MergeThreeKeys[0]).View(),
+                           collisionBefore.View()));
     MergeReadComponent(world, components[1], [&](TerrainComponent& value) noexcept {
         CHECK(value.weightmapLayerAllocations.Size() == allocations);
         CHECK(value.EditData()->merged.weights.Size() == weightPlanes);
@@ -1432,7 +1511,8 @@ TEST(TerrainTools_WorldMergeDeferFieldWrites) {
     REQUIRE(batch.components.Size() == 2u);
     for (const TerrainMergeRequest& request : batch.components) {
         if (request.component == components[0]) {
-            CHECK(request.kind == TerrainMergeKind::Heightmap);
+            // 높이를 미룬 component는 충돌도 만들지 않아 Collision 예약이 함께 돌아온다(4.6절 5).
+            CHECK(request.kind == (TerrainMergeKind::Heightmap | TerrainMergeKind::Collision));
         } else {
             CHECK(request.component == components[1]);
             CHECK(request.kind == TerrainMergeKind::Weightmap);
@@ -1441,13 +1521,16 @@ TEST(TerrainTools_WorldMergeDeferFieldWrites) {
         REQUIRE(subsystem->RequestMerge(guid, request.component, request.kind));
     }
 
-    auto written = TerrainWorldMerge::Process(world, guid, table, world.Access());
+    auto written =
+        TerrainWorldMerge::Process(world, guid, table, TerrainTestCollision(), world.Access());
     REQUIRE(written);
     CHECK(written.Value().deferredComponents == 0u);
     CHECK(written.Value().allocationComponents >= 1u);
     CHECK(!subsystem->HasMergeRequests(guid));
     MergeReadComponent(world, components[0], [&](TerrainComponent& value) noexcept {
         CHECK(!(value.cachedLocalBox.min == box.min && value.cachedLocalBox.max == box.max));
+        CHECK(MergeSameHeights(MergeCollisionHeights(world, *subsystem, MergeThreeKeys[0]).View(),
+                               value.EditData()->merged.heights.View()));
     });
     MergeReadComponent(world, components[1], [&](TerrainComponent& value) noexcept {
         bool sand = false;
