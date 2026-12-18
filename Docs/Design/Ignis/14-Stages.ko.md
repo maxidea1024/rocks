@@ -60,7 +60,7 @@ Ignis의 레벨 굽기 설정(4.2절 `lightBakeSettings`)은 UE와 같이 WorldS
 | IG0 | 이 스펙(리뷰 반영) | — | 리뷰 반영, 14.3절 IG0 행 개정 |
 | IG1 | `StaticLighting` 모듈: 데이터 타입, `LevelLightingData` 에셋, 인코딩(IgnisCore)·디코딩(CPU 짝) 왕복, 등록부(11.2절), 레벨 패키지 필드. 세부 IG1a–IG1c는 14.6절 | IG0 | 13.2절 인코딩·직렬화 시험, 합성 데이터 에셋 저장·적재 |
 | IG2 | `LightmapUvLayout`(5장), 검사기, 라이트맵 제약, LOD 규칙 | IG0 | 13.2절 배치 시험 |
-| IG3 | `BakeScene` 추출·형식·revision·진단(4장), 볼륨·portal 컴포넌트, primitive·광원 설정 필드 | WT1·WT2, IG1, IG2 | 13.2절 직렬화, 지문 시험(13.8절 첫 항) |
+| IG3 | `BakeScene` 추출·형식·revision·진단(4장), 볼륨·portal 컴포넌트, primitive·광원 설정 필드 | WT1·WT2, IG1, IG2 | 13.2절 직렬화, 지문 시험(13.8절 첫 항), Cornell box 장면 함수(13.3.1절) |
 | IG4 | `BakeMaterialProfile` 평가기(6장), 표면 데이터 캐시 | IG3 | 13.2절 머티리얼 시험 전 연산 |
 | IG5 | IgnisCore 추정식(7장) + CPU 백엔드(Embree) + `IgnisWorker` 프로세스·진행·취소, 라이트맵 직접·간접 | IG4, Embree | 13.3절 해석 장면, 13.5절 항 분리(라이트맵 몫) |
 | IG6 | Stationary 정적 그림자 SDF·채널 배정, 하늘 가림, 하늘 CapturedScene(4.3절) | IG5 | 13.3절 그림자 장면, 13.5절 |
@@ -79,6 +79,7 @@ Ignis의 레벨 굽기 설정(4.2절 `lightBakeSettings`)은 UE와 같이 WorldS
 - IG-V는 계획 14.10절 필수(progressive preview)라 후속이 아니다. IG7 바로 뒤에 한다.
 - 렌더 RS7e는 IG1이 끝나면 합성 데이터로 시작할 수 있다. 실제 결과로 하는 대조는 IG12다.
 - Strata 화면 확인은 스냅샷·창 캡처로 직접 한다(IG7·IG12 끝).
+- 굽기 시험은 Cornell box 레벨(13.3.1절, IGD28)을 기본 장면으로 쓴다. 장면 함수는 IG3, TestContent 레벨은 IG7에서 만든다.
 
 ### 14.6 IG1 세부
 
@@ -88,7 +89,7 @@ IG1은 런타임 자료(`StaticLighting`), 인코딩(`IgnisCore`), 그 자료가
 | --- | --- | --- |
 | IG1a | `StaticLighting` 모듈: 굽기 키 해시, 자료 타입, `LevelLightingData` 에셋, CPU 디코딩, 라이트맵 텍스처 설정 규칙. `IgnisCore` 모듈: 인코딩(9.1·9.3·9.4절, 볼륨 texel 9.5절). Core `Float3Packed`(R11G11B10F 저장 값, UE `FFloat3Packed`) | 13.2절 인코딩 왕복, 합성 에셋(텍스처 패키지 포함) 에디터 패키지 저장·적재, 손상 거부 |
 | IG1b | World 레벨 조명 자료 통로와 레벨 listener, `LevelAsset.lightingData`와 편입·저장 경로, `StaticLightingWorld` 모듈(등록부 `LevelLightingRegistry`, 컴포넌트 굽기 키, 유효성 hook). 커밋 둘: IG1b1(World·LevelAssets·LevelAssetsEditor 경로 — 14.6.6·14.6.7절), IG1b2(`StaticLightingWorld` — 14.6.8절) | 등록부 시험(편입·해제·인스턴스·중복·늦은 도착·알림·hook), 레벨 패키지 왕복 |
-| IG1c | 쿠킹. 커밋 둘: IG1c1(에셋 시스템 10.2절 개정 — 처리기의 의존 판정 `ClassifyCookDependency`·대상 계산의 처리기 표·프로파일, TargetProfile `highQualityLightmaps`·`lowQualityLightmaps`), IG1c2(`StaticLightingCook` 모듈 — 태그 hook·`LevelLightingData` 쿠킹 처리기, 레벨 처리기의 조명 자료 `Follow`, 레벨 로더 성공·기다리는 중 취소 시험) — 14.6.9절 | 걸러내기 시험, 두 프로파일 쿠킹 결과, 쿠킹 패키지 적재·등록부 찾기 |
+| IG1c | 쿠킹. 커밋 둘: IG1c1(에셋 시스템 10.2절 개정 — 처리기의 의존 판정 `ClassifyCookDependency`·대상 계산의 처리기 표·프로파일, TargetProfile `highQualityLightmaps`·`lowQualityLightmaps`), IG1c2a(`StaticLightingCook` 모듈 — 태그 hook·`LevelLightingData` 쿠킹 처리기, 레벨 처리기의 조명 자료 `Follow`, 처리기 단위 시험), IG1c2b(두 프로파일 쿠킹 흐름·쿠킹 패키지 적재와 등록부 찾기·레벨 로더 성공·기다리는 중 취소 시험) — 14.6.9절 | 걸러내기 시험, 두 프로파일 쿠킹 결과, 쿠킹 패키지 적재·등록부 찾기 |
 
 #### 14.6.1 모듈 경계
 
@@ -209,29 +210,36 @@ UE는 HQ·LQ 라이트맵 기능이 없는 대상 플랫폼으로 쿠킹할 때 
   - `lowQualityLightmaps`는 Rocks 확장이다(UE는 플랫폼 기능이 늘 참이다). UE `r.SupportLowQualityLightmaps`는 쿠킹 기준이 아니라 굽기 때 LQ 생성을 건너뛰고(`LightMap.cpp:1291–1296`) 셰이더 permutation을 정하는 프로젝트 값이다 — 그 대응은 Ignis 굽기 설정 후속(IG3)이다. 둘 다 거짓이면 둘 다 뺀다(거부하지 않는다).
   - 프로파일 출력 설정 SHA-256이 새 칸을 담으므로 값이 바뀌면 모든 cookKey가 바뀐다(처리기 설정 키를 따로 두지 않는다).
   - UE는 VT 라이트맵을 쓰면 비VT 텍스처도 빼고, 서버 쿠킹은 `MapBuildData`를 통째 뺀다(`MapBuildData.cpp:538–547`). VT 라이트맵은 Ignis 범위 밖이고, 서버 프로파일은 생길 때 이 처리기가 자료를 빼는 칸을 정한다.
-- **처리기 판정**: `CookProcessor::ClassifyCookDependency(entry, profile, dependency)` → `Default`·`Skip`·`Follow`. 대상 자신의 처리기가 이 프로파일에서 그 간선을 쓰지 않으면(`Skip`) 대상 계산이 따라가지 않고, Soft라도 늘 함께 쿠킹해야 하면(`Follow`) 따라간다. 디렉터리·PrimaryAsset 규칙으로만 닿은 뿌리는 ImportOwner 소유자의 판정으로 빠진다(텍스처가 자료 옆 폴더에 있다). 에디터 원천 준비 폐포도 같은 판정이다. 세부는 에셋 시스템 10.2절 "IG1c1 개정"이다.
+- **처리기 판정**: `CookProcessor::ClassifyCookDependency(entry, profile, dependency)` → `Default`·`Skip`·`Follow`. 대상 자신의 처리기가 이 프로파일에서 그 간선을 쓰지 않으면(`Skip`) 대상 계산이 따라가지 않고, Soft라도 늘 함께 쿠킹해야 하면(`Follow`) 따라간다. 디렉터리·PrimaryAsset 규칙으로만 닿은 뿌리는 ImportOwner 소유자의 판정으로 빠진다(텍스처가 자료 옆 폴더에 있다). 에디터 소스 준비 폐포도 같은 판정이다. 세부는 에셋 시스템 10.2절 "IG1c1 개정"이다.
 - 처음 이름 `FilterCookDependencies(entry, profile, dependencies)`(목록을 걸러 돌려줌)는 간선마다 묻는 세 갈래 판정으로 바꿨다(설계 리뷰 — 15.4절 리뷰 6).
 
 **IG1c2 — `StaticLightingCook`과 레벨 처리기**
 
-- **모듈**: Developer `StaticLightingCook`(3.2절 — MaterialCook·PlumeCook과 같은 자리). 의존 `StaticLighting`·`AssetCooker`·`AssetRuntime`·`TargetProfiles`. 태그 hook은 `ProductAssetHooks`가, 처리기는 `ProductCookProcessors`가 등록한다(명령 실행 파일과 에디터 원천 호스트가 같은 목록).
+커밋 둘로 나눈다(개정 13 — 시험 장면이 둘이라서다):
+
+- **IG1c2a**: 모듈·태그 hook·처리기(판정·Cook)·진단 코드·레벨 태그와 `Follow`·등록 목록·쿠커 버전, 그리고 처리기 단위 시험(에디터 패키지와 `CookContext`를 직접 꾸린다 — 아래 시험의 태그 hook, `Validate` 위반·`MissingDependency`·`StaleIndexTags`, 꺼진 역할 null·되돌림·쿠킹 패키지 의존).
+- **IG1c2b**: 쿠킹 흐름 시험(`CookProject` 두 프로파일, 다른 에셋이 건 HQ 텍스처), 쿠킹 패키지를 AssetManager로 적재해 등록부 찾기·bulk 읽기, 레벨 로더 성공·기다리는 중 취소.
+
+- **모듈**: Developer `StaticLightingCook`(3.2절 — MaterialCook·PlumeCook과 같은 자리). 공개 의존 `AssetCooker`·`AssetRuntime`·`TargetProfiles`, 비공개 의존 `StaticLighting`·`ObjectRuntime`·`AssetDatabase`·`Texture`. 태그 hook은 `ProductAssetHooks`가, 처리기는 `ProductCookProcessors`가 등록한다(명령 실행 파일과 에디터 소스 호스트가 같은 목록).
 - **태그 hook**(저장 때 — 에셋 시스템 A2c 타입 hook Tags): 각 atlas의 텍스처 참조마다 그 패키지 AssetId 표준 문자열(`OutermostPackageId`)을 값으로 역할 태그를 낸다. `LightBake.HqTexture`는 `hqCoefficients`·`skyOcclusion`(·IG11의 AO mask), `LightBake.LqTexture`는 `lqCoefficients`, `LightBake.ShadowTexture`는 `staticShadow`다. null 참조는 태그가 없다. 같은 쌍은 sink가 합친다.
 - **빼는 것**(UE `LightMap.cpp:3072–3101`): `highQualityLightmaps` 거짓이면 HQ 역할 텍스처를, `lowQualityLightmaps` 거짓이면 LQ 역할 텍스처를 뺀다. 그림자 텍스처는 늘 남는다.
 - **처리기** `LevelLightingDataCookProcessor`:
   - `ClassifyCookDependency`: Hard 간선의 의존이 꺼진 역할의 태그에 있고 켜진 역할(그림자 포함)의 태그에는 없으면 `Skip`, 아니면 `Default`다(같은 텍스처가 두 역할에 걸리는 자료는 정상 굽기에 없지만, 켜진 역할이 하나라도 있으면 남긴다 — Cook과 같은 규칙).
   - `Cook`: `Validate()`를 먼저 부른다(어기면 진단 `CorruptPackage`, error `CorruptData` — 14.6.4절). 꺼진 역할의 칸을 `ObjectRegistry::SetElementReference`로 null로 바꾸고 기본 쓰기(`WriteCookedPackage`)를 한 뒤, 성공·실패 모두 에디터 값을 되돌린다(레벨·프리팹 처리기와 같은 방식 — 되돌리기가 실패하면 열린 에디터 패키지를 저장하지 않고 닫아야 한다는 Error 로그와 그 오류).
   - 색인 태그와 자료 대조(저장 hook 없이 저장된 패키지 — IG1a·IG1b 때 저장한 자료가 그렇다):
-    - 남기는 텍스처를 판정이 `Skip`이라 하면 쓰지 않고 진단 `MissingDependency`(related = 그 텍스처, error NotFound — 에디터 원천의 "색인 낡음"과 같은 꼴)로 실패한다. 그대로 쓰면 게시가 매니페스트 검증으로 실패한다.
-    - 반대로 null로 쓰는 텍스처의 판정이 `Default`면(태그가 없어 빼지 못해 대상이 됨) 쓰기는 하고 경고 `StaleIndexTags`(새 진단 코드 — related = 그 텍스처)를 `context.warnings`에 낸다. 다시 저장하면 태그가 맞는다(조용히 넘기지 않는다).
+    - 남기는 텍스처를 판정이 `Skip`이라 하면 쓰지 않고 진단 `MissingDependency`(related = 그 텍스처, error NotFound — 에디터 소스의 "색인 낡음"과 같은 꼴)로 실패한다. 그대로 쓰면 게시가 매니페스트 검증으로 실패한다.
+    - 반대로 null로 쓰는 외부 텍스처의 그 역할 태그 쌍(역할 키, 텍스처 id)이 색인에 없으면(대상 계산이 빼지 못했을 수 있다) 쓰기는 하고 경고 `StaleIndexTags`(새 진단 코드 — related = 그 텍스처, 텍스처마다 하나)를 `context.warnings`에 낸다. 같은 텍스처가 켜진 역할에도 바르게 태그되어 남는 경우는 경고가 아니다(리뷰 반영). 다시 저장하면 태그가 맞는다(조용히 넘기지 않는다).
   - EditorOnly 칸(헤더의 굽기 재현 값)은 writer가 뺀다.
   - 깊이 맵·볼륨 층 bulk는 쿠킹 패키지 안에 둔다(기본 배치 — UE도 볼륨 층(`PrecomputedVolumetricLightmap.cpp:90–92`)과 그림자 깊이 맵을 `MapBuildData`에 함께 직렬화한다). 등록부는 `AssetManager::With(lease, …)` 안에서 `Package::BulkBytes`로 읽는다(14.6.8절). sidecar로 옮기는 것은 스트리밍이 필요해지면 정한다.
   - 정체성은 처리기 Guid·버전 Guid다. 출력 의미가 바뀌면 버전 Guid를 바꾼다.
   - 텍스처 패키지는 일반 텍스처 처리기가 쿠킹한다(라이트맵 설정은 저장 때 정해졌다 — 14.6.4절 `ConfigureLightmapTexture`).
+- **에셋 타입 모듈 목록**: AssetDatabase `AssetTypeModules`(명령 실행 파일·에디터 셸·에디터 소스 호스트가 시작하는 에셋 타입 모듈)에 `StaticLighting`을 더한다. 빠지면 그 호스트가 조명 자료 패키지를 모르는 타입으로 열지 못한다(목록 호스트는 `ProductAssetHooks` → `StaticLightingCook` → `StaticLighting`으로 링크한다).
+- **쿠커 버전**: `CookerVersion`을 2 → 3으로 올린다(에셋 시스템 10.2절 "판정이 바뀐 뒤의 부분 쿠킹" — 처리기 판정이 생겨 옛 매니페스트의 대상이 달라진다).
 - **레벨 처리기**(LevelAssetsEditor): 레벨 태그 hook이 `lightingData` 대상을 태그 `LightBake.LevelData`(값 = AssetId 표준 문자열, 비면 없음)로 내고, `LevelCookProcessor::ClassifyCookDependency`가 그 Soft 간선을 `Follow`로 답한다(조명 자료를 레벨과 늘 함께 쿠킹 — UE `ULevel::MapBuildData`). 레벨 쿠킹 패키지의 참조는 Soft 그대로다(자료 실패가 레벨 실패가 되지 않는다 — IGD25).
 - **진단 코드** `StaleIndexTags`(경고 — 마지막 열거자 뒤에 더한다): 색인 태그가 패키지 자료와 맞지 않아 쿠킹 판정이 보수적으로 됐다(다시 저장하면 사라진다).
 - **시험**:
   - 태그 hook: 역할별 태그, null 칸은 태그 없음, 텍스처 둘 이상 atlas, 레벨 `LightBake.LevelData`.
-  - 두 프로파일 쿠킹(`CookProject` 흐름 — HQ·LQ 둘 다 켠 프로파일과 모바일 프로파일, alwaysCook은 디렉터리 `/Game/Maps/`): 레벨과 조명 자료가 함께 쿠킹됨(`cookSoftReferences` 거짓), 매니페스트에 든 텍스처 패키지, 쿠킹 패키지의 남은 참조와 의존, 볼륨 byte·깊이 맵 byte가 에디터 값과 같음, 쿠킹 뒤 에디터 객체의 참조가 그대로임.
+  - 두 프로파일 쿠킹(`CookProject` 흐름 — HQ·LQ 둘 다 켠 프로파일과 모바일 프로파일, alwaysCook은 디렉터리 `/Game/Maps/`): 레벨과 조명 자료가 함께 쿠킹됨(`cookSoftReferences` 거짓), 매니페스트에 든 텍스처 패키지, 쿠킹 패키지의 남은 참조와 의존, 볼륨 byte·깊이 맵 byte가 에디터 값과 같음, 쿠킹 뒤 에디터 객체의 참조가 그대로임. 시험 레벨은 Cornell box 모양(13.3.1절 — 면 일곱의 컴포넌트와 천장 rect 광원, 조명 값은 합성)이고, 조명 자료와 텍스처는 alwaysCook 밖(`/Game/Lighting/`)에 두어 레벨 처리기의 `Follow`와 조명 자료 처리기의 `Skip`만으로 대상이 정해지는지 본다(개정 15). 쿠킹 참조의 null 여부는 쿠킹 출력을 AssetManager에 올려 읽는다(텍스처 패키지가 Hard 의존이라 패키지 하나만 따로 인스턴스화하지 않는다). 시험의 atlas 텍스처는 source 없는 합성 `Texture2D`라 기본 처리기가 쿠킹한다(실제 라이트맵 텍스처는 일반 텍스처 처리기 — 위). 레벨 매니페스트 항목은 조명 자료를 Soft로만 의존하고, 런타임 World에서 만든 굽기 키(`FindValidInstance`·`FindValidLight`)가 등록부의 면 일곱과 광원을 찾는다.
   - 다른 에셋이 같은 HQ 텍스처를 Hard로 걸면 모바일 쿠킹에도 그 텍스처가 대상이다(라이트맵 참조는 그래도 null).
   - `Validate` 위반 자료는 `CorruptPackage`, 태그가 자료보다 많으면(남기는 텍스처를 `Skip`) `MissingDependency`, 태그가 없으면 경고 `StaleIndexTags`와 함께 쿠킹.
   - 쿠킹 패키지를 AssetManager로 적재해 등록부가 같은 인스턴스·광원·볼륨을 찾고, 깊이 맵·볼륨 bulk를 읽는다.

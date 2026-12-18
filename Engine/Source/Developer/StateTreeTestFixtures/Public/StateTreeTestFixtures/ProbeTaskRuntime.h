@@ -27,7 +27,10 @@ public:
     void TriggerTransitions(StateTreeExecutionContext& context) const noexcept override;
 
 private:
-    void StopIf(StateTreeExecutionContext& context, ProbeStopPoint point) const noexcept;
+    // point 콜백의 끝내기·요청·Stop·다시 부르기를 이 순서로 한다.
+    void ActAt(StateTreeExecutionContext& context, ProbeStopPoint point) const noexcept;
+    void FinishAt(StateTreeExecutionContext& context) const noexcept;
+    void RequestAt(StateTreeExecutionContext& context) const noexcept;
 
     TestCallLog* log_;
     int32* live_;
@@ -37,6 +40,18 @@ private:
     ProbeStopPoint stopIn_;
     StateTreeRunStatus stopStatus_;
     ProbeStopPoint restartIn_;
+    bool restartSplit_;
+    ProbeStopPoint finishIn_;
+    StateTreeFinishTaskType finishType_;
+    bool finishTwice_;
+    StateTreeFinishTaskType finishSecondType_;
+    ProbeStopPoint requestIn_;
+    StateTreeTransitionPriority requestPriority_;
+    StateTreeSelectionFallback requestFallback_;
+    int32 requestCount_;
+    bool freshContext_;
+    const StateTreeStateHandle* requestTarget_;
+    const StateTreeRuntimeTask* const* finishOther_;
 };
 
 } // namespace rocks::state_tree_fixture

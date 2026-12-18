@@ -24,7 +24,7 @@
 
 **상태.** 이 문서는 **설계**다. 정식 렌더러는 화면 마일스톤 다음 단계다([렌더 기반](../RenderBase/18-ScreenMilestone.ko.md) 18.1절 "범위 밖" 첫 항목). 상태 표기는 AssetSystem과 같다: **구현**(동작·시험), **계약**(API·형식이 있고 미지원 값은 명시 오류), **후속**(API도 없음).
 
-**용어 방침.** UE 구조는 따르되 이름은 Rocks 이름을 쓴다. UE 타입·함수·설정 변수 이름은 용어 대응(2절)과 "UE 5.8 방식" 표·근거 열에만 적는다. GBuffer·Forward+·clustered·light grid·HZB·CSM·shadow atlas·PCF·TAA·tone mapping처럼 업계에서 함께 쓰는 말은 그대로 쓴다. 계획·RenderBase에 이미 있는 Rocks 이름(`RenderPath`·`ViewDesc`·`RenderInstanceId`·`StaticLighting`·`DynamicGiMethod`·`RenderMode`·`Upscaler`·`RayScene`·`GpuScope`·`FramePacket`·`RenderHandle`)은 그대로 쓴다.
+**용어 방침.** UE 구조는 따르되 이름은 Rocks 이름을 쓴다. UE 타입·함수·설정 변수 이름은 용어 대응(2절)과 "UE 5.8 방식" 테이블·근거 열에만 적는다. GBuffer·Forward+·clustered·light grid·HZB·CSM·shadow atlas·PCF·TAA·tone mapping처럼 업계에서 함께 쓰는 말은 그대로 쓴다. 계획·RenderBase에 이미 있는 Rocks 이름(`RenderPath`·`ViewDesc`·`RenderInstanceId`·`StaticLighting`·`DynamicGiMethod`·`RenderMode`·`Upscaler`·`RayScene`·`GpuScope`·`FramePacket`·`RenderHandle`)은 그대로 쓴다.
 
 **UE 레거시 제외.** UE가 하위 호환이나 제거 예정으로 남긴 경로는 근거로 삼지 않는다(2026-11-16 사용자 지시). 이 문서에 해당하는 것: clustered deferred shading(제거 예정, "low utility and thus use", `R/ClusteredDeferredShadingPass.cpp:36–46`), SSGI(5.8부터 deprecated, `R/IndirectLightRendering.cpp:599`, `EN/Classes/Engine/EngineTypes.h:463`), 레거시 RT 반투명(`EN/Classes/Engine/Scene.h:116`), 독립 RT 반사(선언만 있고 정의 없음, `R/DeferredShadingRenderer.h:1010, 1018`). 다만 UE가 "Legacy"라고 이름 붙인 GBuffer layout 함수(`RC/Private/GBufferInfo.cpp:247`)는 5.8 새 프로젝트 기본값(Substrate Blendable GBuffer)이 그대로 쓰는 현재 경로이므로 근거로 쓴다(7.1절).
 
@@ -74,3 +74,4 @@
 - [42. RN6 설계(편집 보기 모드 — Lit·Unlit·Wireframe·Detail Lighting·Lighting Only·Reflections)](42-RN6ViewModesDesign.ko.md)
 - [43. BW 설계(breakwater 렌더러 변경 반입 — 그림자 캐시·하늘 capture 시간 분할·DefaultLit 조명 PS·VCT 개정)](43-BWBreakwaterIntakeDesign.ko.md)
 - [44. 볼륨 구름 설계(VC1–VC7 — 추적 CS·볼륨 렌더 타깃·그림자 맵·sky AO)](44-VolumetricCloudDesign.ko.md)
+- [45. 지형 설계(TNR1 — 지형 렌더 장면·정점 입력 `Terrain`·LOD, 개정 460)](45-TerrainDesign.ko.md)

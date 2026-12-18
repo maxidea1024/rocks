@@ -24,9 +24,14 @@ inline constexpr StringView LevelActorsTagKey = "Level.Actors";
 // 본문 타입 태그 키다(bodyTypes 행마다 하나, 값 = 타입 Guid 표준 문자열 — 4.1절 cookKey 입력,
 // 쿠커 키가 패키지를 열지 않고 본문 타입을 안다).
 inline constexpr StringView LevelBodyTypeTagKey = "Level.BodyType";
+// 레벨 조명 자료 태그 키다(값 = LevelAsset.lightingData 대상 AssetId 표준 문자열, 비면 태그 없음 —
+// Docs/Design/Ignis 14.6.9절 IG1c2). 레벨 쿠킹 처리기가 그 Soft 간선을 Follow로 판정한다(조명
+// 자료를 레벨과 늘 함께 쿠킹 — UE ULevel::MapBuildData).
+inline constexpr StringView LevelLightingDataTagKey = "LightBake.LevelData";
 
 // LevelAsset의 hook을 table에 등록한다: 값 본문 대표 에셋 표지(경로 있는 Soft 참조 거부 — 4.3절)와
-// 태그(Level.Objects = objectCount, Level.Actors = actorCount, bodyTypes 행마다 Level.BodyType).
+// 태그(Level.Objects = objectCount, Level.Actors = actorCount, bodyTypes 행마다 Level.BodyType,
+// lightingData가 비지 않으면 LightBake.LevelData).
 // 반환 handle을 모듈 수명 동안 쥔다. 오류: table.Register의 오류(이미 등록 AlreadyExists 등).
 //
 // 사용 예:

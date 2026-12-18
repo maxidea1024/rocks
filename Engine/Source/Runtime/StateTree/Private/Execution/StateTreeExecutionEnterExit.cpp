@@ -42,6 +42,10 @@ StateTreeExecutionCore::EnterState(const StateTreeSelectionResult& selection,
         frame.rootState = selection.rootState;
     }
 
+    // UE 3705: Start의 frame은 들어가기에서야 활성 목록에 오른다(그 전 요청은 frame 없음 —
+    // 5.4절 3).
+    frame.listed = true;
+
     ++state_.stateChangeCount;
     if (Log::IsEnabled(LogLevel::Debug, LogStateTree)) {
         char storage[StateTreeEnterExitPathTextBytes];
@@ -132,8 +136,9 @@ StateTreeExecutionCore::EnterState(const StateTreeSelectionResult& selection,
             if (!sustained || task.ShouldStateChangeOnReselect()) {
                 Log::Debug(LogStateTree, "{Indent}Task '{Node}'.EnterState()", Indent(depth),
                            task.NodeName());
-                const StateTreeRunStatus entered = CallNode(
-                    task, [&]() noexcept { return task.EnterState(context_, transition); });
+                const StateTreeRunStatus entered = CallNode(selected.state, task, [&]() noexcept {
+                    return task.EnterState(context_, transition);
+                });
                 const StateTreeTaskStatus kept =
                     status.SetStatusWithPriority(offset, StateTreeToTaskStatus(entered));
                 // 부르지 않은 task는 결과에 넣지 않는다(UE 3842–3880 — 병합이 호출 블록 안).
@@ -210,7 +215,8 @@ void StateTreeExecutionCore::ExitState(const StateTreeSelectionResult* selection
             } else if (!common || task.ShouldStateChangeOnReselect()) {
                 Log::Debug(LogStateTree, "{Indent}Task '{Node}'.ExitState()", Indent(index),
                            task.NodeName());
-                CallNode(task, [&]() noexcept { task.ExitState(context_, transition); });
+                CallNode(exiting.state, task,
+                         [&]() noexcept { task.ExitState(context_, transition); });
             }
 
             frame.activeNodeIndex = StateTreeNodeBefore(nodeIndex - 1);
@@ -281,7 +287,7 @@ void StateTreeExecutionCore::StateCompleted() noexcept {
                 continue;
             }
 
-            CallNode(task, [&]() noexcept {
+            CallNode(handle, task, [&]() noexcept {
                 task.StateCompleted(context_, completion, frame.activeStates);
             });
         }
@@ -305,7 +311,8 @@ StateTreeExecutionCore::StartGlobals(StateTreeTransitionResult transition) noexc
         const StateTreeRuntimeEvaluator& evaluator = EvaluatorAt(nodeIndex);
         frame.activeNodeIndex = StateTreeIndex16{static_cast<uint16>(nodeIndex)};
         Log::Debug(LogStateTree, "  Start: '{Node}'", evaluator.NodeName());
-        CallNode(evaluator, [&]() noexcept { evaluator.TreeStart(context_); });
+        CallNode(StateTreeStateHandle::Invalid(), evaluator,
+                 [&]() noexcept { evaluator.TreeStart(context_); });
     }
 
     StateTreeTasksCompletionStatus status = GlobalTasksStatus();
@@ -321,7 +328,8 @@ StateTreeExecutionCore::StartGlobals(StateTreeTransitionResult transition) noexc
         frame.activeNodeIndex = StateTreeIndex16{static_cast<uint16>(nodeIndex)};
         Log::Debug(LogStateTree, "  Start: '{Node}'", task.NodeName());
         const StateTreeRunStatus entered =
-            CallNode(task, [&]() noexcept { return task.EnterState(context_, transition); });
+            CallNode(StateTreeStateHandle::Invalid(), task,
+                     [&]() noexcept { return task.EnterState(context_, transition); });
         const StateTreeTaskStatus kept =
             status.SetStatusWithPriority(offset, StateTreeToTaskStatus(entered));
         if (status.IsConsideredForCompletion(offset)) {
@@ -353,7 +361,8 @@ void StateTreeExecutionCore::StopGlobals(StateTreeTransitionResult transition) n
                        Indent(1), task.NodeName());
         } else {
             Log::Debug(LogStateTree, "  Stop: '{Node}'", task.NodeName());
-            CallNode(task, [&]() noexcept { task.ExitState(context_, transition); });
+            CallNode(StateTreeStateHandle::Invalid(), task,
+                     [&]() noexcept { task.ExitState(context_, transition); });
         }
 
         frame.activeNodeIndex = StateTreeNodeBefore(nodeIndex - 1);
@@ -366,7 +375,8 @@ void StateTreeExecutionCore::StopGlobals(StateTreeTransitionResult transition) n
          nodeIndex > evaluatorsBegin; --nodeIndex) {
         const StateTreeRuntimeEvaluator& evaluator = EvaluatorAt(nodeIndex - 1);
         Log::Debug(LogStateTree, "  Stop: '{Node}'", evaluator.NodeName());
-        CallNode(evaluator, [&]() noexcept { evaluator.TreeStop(context_); });
+        CallNode(StateTreeStateHandle::Invalid(), evaluator,
+                 [&]() noexcept { evaluator.TreeStop(context_); });
         frame.activeNodeIndex = StateTreeNodeBefore(nodeIndex - 1);
     }
 

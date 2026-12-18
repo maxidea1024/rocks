@@ -20,6 +20,9 @@ struct StateTreeExecutionFrame {
     StateTreeIndex16 activeNodeIndex;
     // 전역 노드가 시작됐다(UE bHaveEntered).
     bool haveEntered = false;
+    // frame이 활성 목록에 올랐다(들어가기가 첫 상태를 넣을 때 — UE는 Start의 init frame을 임시
+    // frame으로 두고 상태 들어가기에서 활성 frame에 넣는다. 그 전 요청은 frame 없음이다 — 5.4절 3).
+    bool listed = false;
 };
 
 } // namespace rocks

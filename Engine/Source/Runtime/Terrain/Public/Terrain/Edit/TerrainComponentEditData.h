@@ -14,7 +14,7 @@
 
 namespace rocks {
 
-// component 하나의 편집 원천이다(Docs/Design/Terrain 2.3절, TND6). TerrainComponent(TN2)가 소유하는
+// component 하나의 편집 소스이다(Docs/Design/Terrain 2.3절, TND6). TerrainComponent(TN2)가 소유하는
 // 리플렉션 밖 메모리 객체이고, 저장할 때 TerrainEditDataFormat의 byte 형식으로 레벨 패키지의
 // component별 bulk에 두며, 열 때 그 bulk에서 읽는다. 쿠킹 게임에는 없다(에디터 데이터 빌드 전용).
 //
@@ -43,7 +43,7 @@ struct ROCKS_TERRAIN_API TerrainComponentEditData {
     // 정점 수 V = (componentSizeQuads + 1)²다.
     usize VertexCount() const noexcept;
 
-    // 빈 편집 원천을 만든다: edit layer 없음, 병합 높이는 모두 32768(로컬 0), 법선 byte는
+    // 빈 편집 소스를 만든다: edit layer 없음, 병합 높이는 모두 32768(로컬 0), 법선 byte는
     // 127·127(UE 기본 texel), 칠 layer 없음, 이웃 없음. 실패: 허용 밖 component 크기(TerrainSizing
     // IsValidComponentSizeQuads)는 InvalidArgument, 할당 실패는 OutOfMemory.
     static Result<TerrainComponentEditData> TryCreate(int32 componentSizeQuads) noexcept;
@@ -84,6 +84,17 @@ struct ROCKS_TERRAIN_API TerrainComponentEditData {
     // 대해 n log n이다.
     Result<void> Validate() const noexcept;
 };
+
+} // namespace rocks
+
+#else // ROCKS_WITH_EDITOR_DATA
+
+namespace rocks {
+
+// 에디터 데이터가 없는 빌드의 빈 정의다. TerrainComponent의 소유 자리(ROCKS_NATIVE UniquePtr —
+// 리플렉션 선언은 조건 블록에 둘 수 없다, RMC2501)가 모든 빌드에 있고 UniquePtr 소멸이 완전 타입을
+// 요구하므로 이름과 정의만 둔다. 넣는 API(SetEditData)가 없어 이 빌드에서 자리는 늘 null이다.
+struct TerrainComponentEditData {};
 
 } // namespace rocks
 

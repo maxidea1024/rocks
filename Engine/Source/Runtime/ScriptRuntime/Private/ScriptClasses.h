@@ -213,9 +213,10 @@ struct ScriptOverrideEntry {
 struct ScriptClassRecord {
     explicit ScriptClassRecord(Allocator& allocator) noexcept
         : name(allocator), toolName(allocator), methods(allocator), overrides(allocator),
-          overridePlans(allocator), fields(allocator), fieldOps(allocator), scriptFields(allocator),
-          owned(allocator), subobjects(allocator), subobjectOps(allocator), events(allocator),
-          chainEvents(allocator), eventOps(allocator), initial(allocator)
+          overridePlans(allocator), reportedNesting(allocator), reportedMissing(allocator),
+          fields(allocator), fieldOps(allocator), scriptFields(allocator), owned(allocator),
+          subobjects(allocator), subobjectOps(allocator), events(allocator), chainEvents(allocator),
+          eventOps(allocator), initial(allocator)
 #if ROCKS_WITH_EDITOR_DATA
           ,
           fieldEditors(allocator), editorOrder(allocator)
@@ -264,6 +265,10 @@ struct ScriptClassRecord {
     TypeId engineBase{};
     Array<ScriptOverrideEntry> overrides;
     Array<UniquePtr<ScriptOverridePlan>> overridePlans;
+    // 동기 진입 깊이 상한(d-D6 2행 — Error)과 표에 없는 함수(6행 — Warning)를 이미 알린 재정의
+    // 함수 ID다(기록·함수마다 한 번).
+    Array<Guid> reportedNesting;
+    Array<Guid> reportedMissing;
     Array<FieldSchema> fields;
     Array<RuntimeFieldOps> fieldOps;
     Array<UniquePtr<ScriptFieldRecord>> scriptFields;
@@ -592,6 +597,11 @@ Result<void> StageScriptClass(ScriptRuntime& runtime, const sparks::VmLinkedModu
 
 // 준비한 새 클래스의 공유 번호를 놓는다(지금 기록을 바꾸는 준비는 할 일이 없다).
 void DiscardStagedClass(ScriptRuntime& runtime, ScriptStagedClass& staged) noexcept;
+
+// reload 확정 뒤 모든 클래스 기록의 엔진 재정의 표를 지금 모듈로 다시 잇는다(44장 33.10절 d-D10):
+// 자기 항목은 기록 모듈의 Override 항목 body로, 물려받은 항목은 기반 기록의 지금 항목으로 바꾼다.
+// 표의 함수 집합은 그대로다(집합·서술자가 바뀌면 등록 서명이 달라 새 기록이다). 할당 없음.
+void RelinkScriptOverrides(ScriptRuntime& runtime) noexcept;
 
 // reload 적용 뒤 다시 캡처한 record 초기값의 component 초안을 자기 소유 component 필드에 대조한다
 // (32.31절 c1-D2 — 등록의 대조와 같다). 실패: 캡처하지 못한 소유 component(Unsupported)·초안

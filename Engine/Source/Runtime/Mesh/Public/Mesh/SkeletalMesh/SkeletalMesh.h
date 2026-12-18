@@ -120,8 +120,8 @@ public:
 private:
     // 편집 전 공통값이다(편집 빌드의 BeforeEdit가 두고 AfterEdit가 읽는다 — 저장하지 않는다.
     // native 멤버는 조건부 블록에 둘 수 없어 모든 빌드에 있다 — BuildTargets 3.4절).
-    ROCKS_NATIVE() [[maybe_unused]] ClothSharedConfig editSharedBaseline_ {};
-    ROCKS_NATIVE() [[maybe_unused]] bool hasEditSharedBaseline_ = false;
+    [[maybe_unused]] ROCKS_NATIVE() ClothSharedConfig editSharedBaseline_ {};
+    [[maybe_unused]] ROCKS_NATIVE() bool hasEditSharedBaseline_ = false;
 };
 
 } // namespace rocks

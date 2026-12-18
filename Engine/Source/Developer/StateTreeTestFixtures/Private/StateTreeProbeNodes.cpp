@@ -17,9 +17,10 @@ namespace {
 
 void ProbeRecord(TestCallLog* log, const StateTreeRuntimeNode& node, TestCall call,
                  StateTreeStateChangeType changeType, StateTreeStateHandle state,
-                 StateTreeRunStatus status, int32 value) noexcept {
+                 StateTreeRunStatus status, int32 value,
+                 StateTreeStateHandle target = StateTreeStateHandle{}) noexcept {
     if (log != nullptr) {
-        log->Add(node.NodeName(), call, changeType, state, status, value);
+        log->Add(node.NodeName(), call, changeType, state, status, value, target);
     }
 }
 
@@ -62,24 +63,69 @@ StateTreeInstanceDefaults ProbeEvaluator::InstanceDefaults() const noexcept {
 ProbeTaskRuntime::ProbeTaskRuntime(const ProbeTask& source) noexcept
     : log_(source.log), live_(source.liveCounter), enterResult_(source.enterResult),
       tickResult_(source.tickResult), ticksBeforeResult_(source.ticksBeforeResult),
-      stopIn_(source.stopIn), stopStatus_(source.stopStatus), restartIn_(source.restartIn) {
+      stopIn_(source.stopIn), stopStatus_(source.stopStatus), restartIn_(source.restartIn),
+      restartSplit_(source.restartSplit), finishIn_(source.finishIn),
+      finishType_(source.finishType), finishTwice_(source.finishTwice),
+      finishSecondType_(source.finishSecondType), requestIn_(source.requestIn),
+      requestPriority_(source.requestPriority), requestFallback_(source.requestFallback),
+      requestCount_(source.requestCount), freshContext_(source.freshContext),
+      requestTarget_(source.requestTarget), finishOther_(source.finishOther) {
     shouldCallTick_ = source.shouldCallTick;
     shouldStateChangeOnReselect_ = source.shouldStateChangeOnReselect;
     shouldAffectTransitions_ = source.shouldAffectTransitions;
     ProbeCountLive(live_, 1);
+    if (source.publishSelf != nullptr) {
+        *source.publishSelf = this;
+    }
 }
 
 ProbeTaskRuntime::~ProbeTaskRuntime() noexcept {
     ProbeCountLive(live_, -1);
 }
 
-void ProbeTaskRuntime::StopIf(StateTreeExecutionContext& context,
-                              ProbeStopPoint point) const noexcept {
+void ProbeTaskRuntime::FinishAt(StateTreeExecutionContext& context) const noexcept {
+    const StateTreeRuntimeTask& task = finishOther_ != nullptr ? **finishOther_ : *this;
+    context.FinishTask(task, finishType_);
+    if (finishTwice_) {
+        context.FinishTask(task, finishSecondType_);
+    }
+}
+
+void ProbeTaskRuntime::RequestAt(StateTreeExecutionContext& context) const noexcept {
+    const StateTreeStateHandle target =
+        requestTarget_ != nullptr ? *requestTarget_ : StateTreeStateHandle{};
+    for (int32 index = 0; index < requestCount_; ++index) {
+        context.RequestTransition(target, requestPriority_, requestFallback_);
+    }
+}
+
+void ProbeTaskRuntime::ActAt(StateTreeExecutionContext& context,
+                             ProbeStopPoint point) const noexcept {
+    if (finishIn_ == point || requestIn_ == point) {
+        // 새 문맥은 같은 실행 상태를 빌리지만 지금 노드·지금 상태 마커가 없다(5.6절).
+        StateTreeExecutionContext fresh(context.InstanceData());
+        StateTreeExecutionContext& target = freshContext_ ? fresh : context;
+        if (finishIn_ == point) {
+            FinishAt(target);
+        }
+
+        if (requestIn_ == point) {
+            RequestAt(target);
+        }
+    }
+
     if (stopIn_ == point) {
         context.Stop(stopStatus_);
     }
 
-    if (restartIn_ == point) {
+    if (restartIn_ == point && restartSplit_) {
+        const StateTreeRunStatus updated = context.TickUpdateTasks(0.0f);
+        ProbeRecord(log_, *this, TestCall::ReentrantTick, StateTreeStateChangeType::None,
+                    StateTreeStateHandle{}, updated, 0);
+        const StateTreeRunStatus triggered = context.TickTriggerTransitions();
+        ProbeRecord(log_, *this, TestCall::ReentrantTick, StateTreeStateChangeType::None,
+                    StateTreeStateHandle{}, triggered, 0);
+    } else if (restartIn_ == point) {
         const StateTreeRunStatus started = context.Start();
         ProbeRecord(log_, *this, TestCall::ReentrantStart, StateTreeStateChangeType::None,
                     StateTreeStateHandle{}, started, 0);
@@ -94,8 +140,8 @@ ProbeTaskRuntime::EnterState(StateTreeExecutionContext& context,
                              const StateTreeTransitionResult& transition) const noexcept {
     const auto* instance = context.InstanceDataAs<TestTaskInstanceData>(*this);
     ProbeRecord(log_, *this, TestCall::EnterState, transition.changeType, transition.currentState,
-                transition.currentRunStatus, instance->value);
-    StopIf(context, ProbeStopPoint::EnterState);
+                transition.currentRunStatus, instance->value, transition.targetState);
+    ActAt(context, ProbeStopPoint::EnterState);
     return enterResult_;
 }
 
@@ -103,8 +149,8 @@ void ProbeTaskRuntime::ExitState(StateTreeExecutionContext& context,
                                  const StateTreeTransitionResult& transition) const noexcept {
     const auto* instance = context.InstanceDataAs<TestTaskInstanceData>(*this);
     ProbeRecord(log_, *this, TestCall::ExitState, transition.changeType, transition.currentState,
-                transition.currentRunStatus, instance->value);
-    StopIf(context, ProbeStopPoint::ExitState);
+                transition.currentRunStatus, instance->value, transition.targetState);
+    ActAt(context, ProbeStopPoint::ExitState);
 }
 
 void ProbeTaskRuntime::StateCompleted(
@@ -115,7 +161,7 @@ void ProbeTaskRuntime::StateCompleted(
                                           : completedActiveStates.Last().state;
     ProbeRecord(log_, *this, TestCall::StateCompleted, StateTreeStateChangeType::None, leaf,
                 completionStatus, static_cast<int32>(completedActiveStates.Num()));
-    StopIf(context, ProbeStopPoint::StateCompleted);
+    ActAt(context, ProbeStopPoint::StateCompleted);
 }
 
 StateTreeRunStatus ProbeTaskRuntime::Tick(StateTreeExecutionContext& context,
@@ -125,19 +171,21 @@ StateTreeRunStatus ProbeTaskRuntime::Tick(StateTreeExecutionContext& context,
     ++instance->value;
     ProbeRecord(log_, *this, TestCall::Tick, StateTreeStateChangeType::None, StateTreeStateHandle{},
                 StateTreeRunStatus::Unset, instance->value);
-    StopIf(context, ProbeStopPoint::Tick);
+    ActAt(context, ProbeStopPoint::Tick);
     return instance->value > ticksBeforeResult_ ? tickResult_ : StateTreeRunStatus::Running;
 }
 
 void ProbeTaskRuntime::TriggerTransitions(StateTreeExecutionContext& context) const noexcept {
     ProbeRecord(log_, *this, TestCall::TriggerTransitions, StateTreeStateChangeType::None,
                 StateTreeStateHandle{}, StateTreeRunStatus::Unset, 0);
-    StopIf(context, ProbeStopPoint::TriggerTransitions);
+    ActAt(context, ProbeStopPoint::TriggerTransitions);
 }
 
 ProbeConditionRuntime::ProbeConditionRuntime(const ProbeCondition& source) noexcept
     : log_(source.log), live_(source.liveCounter), resultSource_(source.resultSource),
-      result_(source.result), allocating_(source.allocatingInstance) {
+      result_(source.result), allocating_(source.allocatingInstance),
+      requestInTest_(source.requestInTest), requestFresh_(source.requestFresh),
+      requestTarget_(source.requestTarget) {
     shouldCallStateChangeEvents_ = source.stateChangeEvents;
     shouldStateChangeOnReselect_ = source.shouldStateChangeOnReselect;
     ProbeCountLive(live_, 1);
@@ -161,6 +209,17 @@ bool ProbeConditionRuntime::TestCondition(StateTreeExecutionContext& context) co
     ProbeRecord(log_, *this, TestCall::TestCondition, StateTreeStateChangeType::None,
                 StateTreeStateHandle{}, StateTreeRunStatus::Unset, *value);
     *value += 1000;
+    if (requestInTest_) {
+        const StateTreeStateHandle target =
+            requestTarget_ != nullptr ? *requestTarget_ : StateTreeStateHandle{};
+        if (requestFresh_) {
+            StateTreeExecutionContext fresh(context.InstanceData());
+            fresh.RequestTransition(target);
+        } else {
+            context.RequestTransition(target);
+        }
+    }
+
     return resultSource_ != nullptr ? *resultSource_ : result_;
 }
 

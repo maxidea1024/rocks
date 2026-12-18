@@ -229,47 +229,70 @@ sparks::VmFaultKind ScriptHost::SetOptionalField(sparks::VmHostCall& call, const
 
 bool ScriptHost::ReadOptionalArgument(sparks::VmHostCall& call, const ValueType& element,
                                       WindowCursor& cursor, FieldValue& out) noexcept {
-    out.kind = element.kind;
+    Span<const uint64> slots;
+    const sparks::VmBuffer* buffer = nullptr;
     if (element.kind == ValueKind::Utf8String) {
-        // 문자열 내부: null이 없음, 빈 버퍼도 있음(VM `string`은 null이 아니다 — SparksVm 2.2절).
         if (cursor.buf >= call.Buffers().Size()) {
             return false;
         }
 
-        const sparks::VmBuffer* buffer = call.Buffers()[cursor.buf++];
-        out.present = buffer != nullptr;
-        if (out.present) {
-            if (auto assigned = out.string.TryAssign(sparks::VmStringOf(buffer)); !assigned) {
-                call.Fail(assigned.Error());
-                return false;
-            }
+        buffer = call.Buffers()[cursor.buf++];
+    } else {
+        const usize inner = InnerScalarSlots(element);
+        if (cursor.scalar > call.Scalars().Size() ||
+            call.Scalars().Size() - cursor.scalar < 1 + inner) {
+            return false;
         }
 
-        return true;
+        slots = Span<const uint64>(call.Scalars().Data() + cursor.scalar, 1 + inner);
+        cursor.scalar += 1 + inner;
+    }
+
+    auto read = OptionalFromVm(element, slots, buffer, out);
+    if (!read && read.Error() == ErrorCode::OutOfMemory) {
+        call.Fail(read.Error());
+    }
+
+    return static_cast<bool>(read);
+}
+
+Result<void> ScriptHost::OptionalFromVm(const ValueType& element, Span<const uint64> slots,
+                                        const sparks::VmBuffer* buffer, FieldValue& out) noexcept {
+    using Out = Result<void>;
+    out.kind = element.kind;
+    if (element.kind == ValueKind::Utf8String) {
+        // 문자열 내부: null이 없음, 빈 버퍼도 있음(VM `string`은 null이 아니다 — SparksVm 2.2절).
+        if (!slots.IsEmpty()) {
+            return Out::Failure(ErrorCode::CorruptData);
+        }
+
+        out.present = buffer != nullptr;
+        if (out.present) {
+            return out.string.TryAssign(sparks::VmStringOf(buffer));
+        }
+
+        return Out::Success();
     }
 
     const usize inner = InnerScalarSlots(element);
-    if (cursor.scalar > call.Scalars().Size() ||
-        call.Scalars().Size() - cursor.scalar < 1 + inner) {
-        return false;
+    if (slots.Size() != 1 + inner) {
+        return Out::Failure(ErrorCode::CorruptData);
     }
 
-    const uint64* slots = call.Scalars().Data() + cursor.scalar;
-    cursor.scalar += 1 + inner;
     bool present = false;
-    if (!OptionalFlag(slots, inner, present)) {
-        return false;
+    if (!OptionalFlag(slots.Data(), inner, present)) {
+        return Out::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (present && !FromScalars(element, slots + 1, out)) {
-        return false;
+    if (present && !FromScalars(element, slots.Data() + 1, out)) {
+        return Out::Failure(ErrorCode::InvalidArgument);
     }
 
     // FromScalars가 kind를 정한다. 없음이면 내부 값은 보지 않는다(B9e — present false가 unset).
     out.kind = element.kind;
     out.type = element.type;
     out.present = present;
-    return true;
+    return Out::Success();
 }
 
 sparks::VmFaultKind ScriptHost::WriteOptionalResult(sparks::VmHostCall& call,

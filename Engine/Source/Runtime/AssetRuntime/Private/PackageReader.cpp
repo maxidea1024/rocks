@@ -1231,6 +1231,8 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "ClothLodMapTrimmed";
     case AssetDiagnosticCode::ClothPhysicsAssetMissing:
         return "ClothPhysicsAssetMissing";
+    case AssetDiagnosticCode::StaleIndexTags:
+        return "StaleIndexTags";
     case AssetDiagnosticCode::EncoderUnavailable:
         return "EncoderUnavailable";
     case AssetDiagnosticCode::PlatformFormatFallback:
@@ -1440,6 +1442,7 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::ClothMappingDegenerate:
     case AssetDiagnosticCode::ClothLodMapTrimmed:
     case AssetDiagnosticCode::ClothPhysicsAssetMissing:
+    case AssetDiagnosticCode::StaleIndexTags:
         return true;
     default:
         return false;

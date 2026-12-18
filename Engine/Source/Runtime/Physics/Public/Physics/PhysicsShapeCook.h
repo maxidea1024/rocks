@@ -6,11 +6,13 @@
 #include <Core/Result.h>
 #include <Physics/PhysicsSettings.h>
 #include <World/Physics/CookedShape.h>
+#include <World/Physics/HeightfieldData.h>
 
-// 쿠킹 형상 API다(Docs/Design/PhysicsModule 7.1.30절 PH6e3a, 계획 16.4절 cook — PC05). 쿠커·도구가
-// hull·삼각형 메시의 안쪽 물리 형상을 미리 만들어 직렬화하고, 실행 중 body 경로는 형식이 맞으면
-// 복원해 쓴다(BodyShapeElement::cooked). 쿠킹 함수는 모든 구성에서 동작한다(도구 함수 — 실행 중
-// body 경로는 부르지 않는다, Release는 body 경로가 실행 중 만들기를 거부한다).
+// 쿠킹 형상 API다(Docs/Design/PhysicsModule 7.1.30절 PH6e3a·12.5절 PH13d, 계획 16.4절 cook — PC05).
+// 쿠커·도구가 hull·삼각형 메시·heightfield의 안쪽 물리 형상을 미리 만들어 직렬화하고, 실행 중 body
+// 경로는 형식이 맞으면 복원해 쓴다(BodyShapeElement::cooked). 쿠킹 함수는 모든 구성에서
+// 동작한다(도구 함수 — 실행 중 body 경로는 부르지 않는다, Release는 body 경로가 실행 중 만들기를
+// 거부한다).
 //
 // 사용 예(쿠커):
 //   CookedShape cooked(allocator);
@@ -75,13 +77,28 @@ ROCKS_PHYSICS_API Result<void> CookConvexShape(Span<const Vec3d> points,
 // 할당 실패(OutOfMemory).
 //
 // slots가 있으면(삼각형마다 컴포넌트 머티리얼 슬롯 — PhysicsModule 7.1.32절 PH7b2b) 삼각형 재질
-// index를 함께 굽고 out.materialSlots에 압축 번호 → 슬롯 표를 둔다. 쓰는 슬롯이 Jolt 메시 재질
-// 한도(32)를 넘으면 슬롯 없이 굽고 Warning이다(실행 중에는 원천 삼각형이 나눠 만든다 — 쿠킹은 메시
+// index를 함께 굽고 out.materialSlots에 압축 번호 → 슬롯 테이블을 둔다. 쓰는 슬롯이 Jolt 메시 재질
+// 한도(32)를 넘으면 슬롯 없이 굽고 Warning이다(실행 중에는 소스 삼각형이 나눠 만든다 — 쿠킹은 메시
 // 하나).
 ROCKS_PHYSICS_API Result<void> CookTriangleMeshShape(Span<const Vec3d> vertices,
                                                      Span<const uint32> indices,
                                                      const PhysicsSettings& settings,
                                                      CookedShape& out,
                                                      Span<const uint16> slots = {}) noexcept;
+
+// heightfield(PhysicsModule 12장 — 표본·칸 재질·구멍)를 만들어 out에 직렬화한다(12.5절 PH13d — 위
+// 쿠킹 함수와 같은 계약). 쿠킹 형상은 원소 공간 원점이다(쿠킹 원소는 center 0·회전 단위 — 지형은
+// body 자리로 둔다). out.materialSlots는 비운다(칸 번호가 곧 슬롯이다 — 복원이 256칸 테이블을 단다).
+// out.format의 margin은 settings 값이다(heightfield 비교는 margin을 보지 않는다). 오류(거부는
+// Warning을 남긴다 — 실행 중 heightfield와 같은 규칙): 표본 수 범위 밖·높이·칸 재질 배열 길이·
+// sampleScale·라이브러리 실패(InvalidArgument), 물리 라이브러리 프로세스 자원 참조 실패(정의
+// 불일치 InvalidArgument), 할당 실패(OutOfMemory).
+//
+// 사용 예(지형 쿠커 — Terrain TN12):
+//   CookedShape cooked(allocator);
+//   if (auto made = CookHeightfieldShape(collisionHeights, settings, cooked); !made) { ... }
+ROCKS_PHYSICS_API Result<void> CookHeightfieldShape(const HeightfieldData& data,
+                                                    const PhysicsSettings& settings,
+                                                    CookedShape& out) noexcept;
 
 } // namespace rocks
