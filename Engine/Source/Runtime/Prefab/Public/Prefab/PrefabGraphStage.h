@@ -26,6 +26,7 @@ using PrefabGraphAfterFields = Result<void> (*)(ConstructionContext& transaction
 
 class ROCKS_PREFAB_API PrefabGraphStage {
 public:
+    // allocator는 그래프 Stage·노드 handle 표·import 표를 둔다(부품보다 오래 산다).
     explicit PrefabGraphStage(Allocator& allocator) noexcept;
     PrefabGraphStage(const PrefabGraphStage&) = delete;
     PrefabGraphStage& operator=(const PrefabGraphStage&) = delete;
@@ -38,10 +39,11 @@ public:
     //
     // 사용 예:
     //   PrefabGraphStage stage(allocator);
-    //   if (auto begun = stage.Begin(registry, types, access, archetype, load, skip); !begun) { ...
-    //   } auto nodes = stage.Stage(transaction, &AfterFields, user);
-    //   ... transaction.Commit(...) ...
-    //   (void)stage.Finish();
+    //   auto begun = stage.Begin(registry, types, access, archetype, load, skip);
+    //   if (!begun) { return begun; }
+    //   auto nodes = stage.Stage(transaction, &AfterFields, user);
+    //   ... transaction.Commit(rootHandles, held) ...
+    //   if (auto finished = stage.Finish(); !finished) { return finished; }
     //
     // 삭제 노드를 가리키는 import 표지는 모든 그래프를 연 뒤 대상 그래프 요약의 removed로 만든다
     // (표지 노드의 Outer 자손 포함 — 16.38.1절 E5).
@@ -53,13 +55,16 @@ public:
                        const WorldBodyLoadOptions& load, Span<const uint8> skip) noexcept;
 
     // 모든 그래프 Create → 그래프마다 Apply(imports — PrefabGraphImportNone·삭제 노드는 null) →
-    // after(있으면) → 그래프마다 Required. 반환 view는 원형 노드 순서의 handle이다(Nodes()와 같다).
+    // after(있으면) → 그래프마다 Required. 반환 view는 원형 노드 순서의 handle이다(Nodes()와 같다 —
+    // 부품이 사는 동안 유효하다).
     // 오류: Begin 전·두 번 부름 InvalidArgument(transaction 고정), WorldBody 단계의 오류, after의
     // 오류(transaction을 그 오류로 고정한다), 할당 실패(transaction 고정).
     Result<Span<const ObjectHandle>> Stage(ConstructionContext& transaction,
                                            PrefabGraphAfterFields after, void* user) noexcept;
 
-    // transaction.Commit 성공 뒤 그래프마다 FinishWorldBodyCommit을 부른다. 오류: 첫 실패의 오류.
+    // transaction.Commit 성공 뒤 한 번 부른다: 그래프마다 FinishWorldBodyCommit(이벤트 바인딩 연결·
+    // 건너뛴 노드 Warning). 오류: 첫 실패의 오류 — Stage 전·단계 실패 뒤·두 번째 호출은
+    // FinishWorldBodyCommit의 InvalidArgument다(그래프 없는 노드 0개 원형은 늘 성공).
     Result<void> Finish() noexcept;
 
     // 원형 노드 node가 삭제 노드를 가리키는 값 수다(그래프 안 참조 NodeSummary().removedReferences
