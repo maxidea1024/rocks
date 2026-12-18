@@ -42,7 +42,7 @@ constexpr usize CVarBytes = 4 * 4 + 1 + 1 + 8 + 8 + 8;
 // 형식 20: owner·종류·표지, 필드, Min·Max.
 constexpr usize EditRangeBytes = 1 + 1 + 1 + 4 + 8 + 8;
 // 형식 21: 종류·채움 3 byte, owner, function, body.
-constexpr usize ClassNativeBytes = 1 + 3 + 16 + 16 + 4;
+constexpr usize ClassNativeBytes = 1 + 3 + 16 + 16 + 4 + 4;
 constexpr usize ClassNativePadding = 3;
 constexpr usize FunctionBytes =
     4 * 3 + 2 * 3 * BytecodeBankCount + 2 + BytecodeHashBytes + 4 * 4 + 2 * 2;
@@ -394,6 +394,7 @@ Result<void> WriteBytecodeFile(const BytecodeModule& module, Array<uint8>& out) 
             writer.WriteU64LE(native.function.high);
             writer.WriteU64LE(native.function.low);
             writer.WriteU32LE(native.body);
+            writer.WriteU32LE(native.descriptor);
         }
     });
     WriteSection(writer, FunctionsTag, [&]() noexcept {
@@ -892,6 +893,7 @@ private:
             native.function.high = reader.ReadU64LE();
             native.function.low = reader.ReadU64LE();
             native.body = reader.ReadU32LE();
+            native.descriptor = reader.ReadU32LE();
         }
 
         return Result<void>::Success();
@@ -1479,11 +1481,18 @@ private:
     // 33.8.2): owner·function은 0이 아니고(엔진 ID는 발급 대기가 없다), body는 그 클래스의
     // 메서드(이름 `<클래스>.`로 시작)이며 Interface만 NoBytecodeIndex(물려받은 구현)일 수 있고,
     // 같은 클래스 안에서 function은 종류와 상관없이 하나다(e10-D12 — Override와 Interface가 같은
-    // ID를 갖지 않는다).
+    // ID를 갖지 않는다). descriptor는 Override면 문자열 표 안, Interface면 NoBytecodeIndex다(형식
+    // 22 — 44장 33.10.2 d-D3a).
     bool ValidClassNative(const BytecodeClass& owner, uint32 at) const noexcept {
         const BytecodeClassNative& native = module_.classNatives[at];
         if (native.kind >= BytecodeClassNativeKind::Count || native.owner.IsZero() ||
             native.function.IsZero()) {
+            return false;
+        }
+
+        if (native.kind == BytecodeClassNativeKind::Override
+                ? native.descriptor >= module_.stringOffsets.Size()
+                : native.descriptor != NoBytecodeIndex) {
             return false;
         }
 

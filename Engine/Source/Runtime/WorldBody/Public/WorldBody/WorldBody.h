@@ -3,6 +3,8 @@
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <AssetRuntime/PackageAssetRemap.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Guid.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Object/ClassDefaults.h>
@@ -142,12 +144,20 @@ struct WorldBodySoftUse {
 // LZ5c2a2). 클래스 소유 문구(차이 쓰기 기준의 같은 자리 같은 id)는 그대로다(Core 그래프 저장
 // 문맥이 판정한다). null이면 바꾸지 않는다(호출자 hook의 SubstituteTextId가 받는다).
 //
+// textIds: textCopy와 함께 쓰는 고른 id 목록이다(Docs/Design/Localization 7.3절 "LZ5c3e2b1 구현
+// 규칙" — text-fix-ids 제자리 재발급, textCopy는 자기 id). 비면 모든 id를 바꾸고(복제), 아니면
+// 그 목록에 든 id만 바꾼다(DeriveChosenTextId). GuidLess 엄격 오름차순·null 없음이어야 하고
+// textCopy가 null이면 비어야 한다(어기면 InvalidArgument). 인코딩이 끝날 때까지 살아 있어야 한다.
+//
 // 사용 예(복제 hook — 원소 하나인 표와 사본 id):
 //   const PackageAssetRemap self[] = {{original, copy}};
 //   options.rewrite = WorldBodyRewrite{self, copy};
+// 사용 예(제자리 재발급 — 테이블 없이 자기 id와 고른 id):
+//   options.rewrite = WorldBodyRewrite{{}, self, chosen};
 struct WorldBodyRewrite {
     Span<const PackageAssetRemap> table{};
     AssetId textCopy{};
+    Span<const Guid> textIds{};
 };
 
 // 인코딩의 노드 집합 정책이다.
@@ -214,8 +224,9 @@ struct WorldBodyEncodeResult {
 //   WorldBodyEncodeResult encoded(allocator);
 //   auto done = EncodeWorldBody(allocator, objects, types, access, roots, options, encoded);
 //
-// 오류: graph 저장의 오류(외부 참조 — Include의 본문 밖 강한 참조는 graph 정책대로, Fixed의 Admit
-// 거부, 한도 CapacityExceeded, Required InvalidArgument), DescribeWorldBody의 오류, 할당 실패.
+// 오류: rewrite.textIds가 목록 꼴이 아니거나 textCopy 없이 주어짐 InvalidArgument, graph 저장의
+// 오류(외부 참조 — Include의 본문 밖 강한 참조는 graph 정책대로, Fixed의 Admit 거부, 한도
+// CapacityExceeded, Required InvalidArgument), DescribeWorldBody의 오류, 할당 실패.
 ROCKS_WORLDBODY_API Result<void>
 EncodeWorldBody(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
                 const ObjectAccessContext& access, Span<const ObjectHandle> roots,

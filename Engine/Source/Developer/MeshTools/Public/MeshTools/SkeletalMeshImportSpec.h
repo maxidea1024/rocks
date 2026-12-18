@@ -6,6 +6,7 @@
 #include <Core/Math/Vector3.h>
 #include <Mesh/Common/MeshSectionInfoEntry.h>
 #include <Mesh/Common/VirtualGeometrySettings.h>
+#include <MeshTools/SkeletalMeshImportCloth.h>
 #include <MeshTools/SkeletalMeshImportLod.h>
 #include <MeshTools/SkeletalMeshImportProfile.h>
 #include <MeshTools/StaticMeshImport.h>
@@ -40,11 +41,15 @@ struct SkeletalMeshImportSpec {
     int32 minLod = 0;
     Span<const StaticMeshImportInt> minLodPerPlatform{};
     VirtualGeometrySettings virtualGeometry;
+    // 천이다(6.7.3절 6 — 바인딩은 LOD의 clothBindings). 재임포트에서 replaceSettingsOnReimport가
+    // 거짓이면 버리고 옛 천을 둔다(천은 편집기에서 만드는 설정이다 — UE도 재임포트가 천을 다시
+    // 묶는다).
+    Span<const SkeletalMeshImportCloth> clothing{};
     // 참조할 스켈레톤이다. null이면 서비스가 보조 출력 "Skeleton"을 메시 본으로 만든다(UE
     // 스켈레톤을 만들며 임포트). 아니면 그 스켈레톤에 메시 본을 맞춘다(모자란 본은 EditAsset으로
     // 더한다 — 묶음 구성원 스켈레톤이면 실패, 6.7.3절 3).
     AssetId skeleton{};
-    // 재임포트에서도 설정(LOD 설정·가중치 프로필 설정·소켓·bounds 확장·minLod·virtualGeometry)을
+    // 재임포트에서도 설정(LOD 설정·가중치 프로필 설정·소켓·bounds 확장·minLod·virtualGeometry·천)을
     // 명세 값으로 바꾼다. 거짓이면 재임포트가 옛 설정을 보존한다(UE와 같다).
     bool replaceSettingsOnReimport = false;
 };
