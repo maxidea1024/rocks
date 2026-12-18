@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Error.h>
@@ -63,10 +64,18 @@ enum class EditWriteState : uint8 {
     Written
 };
 
+// 원소 번호가 없음이다(EditItem·EditChange의 elementIndex 기본값).
+inline constexpr uint32 NoEditElement = NumericLimits<uint32>::Max();
+
 // 편집 항목 하나다: 바꾸는 경로(최상위 필드부터 — 하위 경로 포함)와 그 변경 종류.
 struct EditItem {
     PropertyPath path;
     EditChangeKind kind = EditChangeKind::Committed;
+    // 배열 원소 편집의 원소 번호다(CN-D16 개정 27 — UE FPropertyChangedEvent::GetArrayIndex):
+    // ElementAdded는 새 원소, ElementRemoved는 지운 원소, ElementDuplicated는 원본(사본은 바로
+    // 뒤)이고, 그때 path는 컨테이너 경로다. 끝에 더하기·값 편집·keyed 컨테이너·번호를 모르는 도구
+    // 편집은 NoEditElement다.
+    uint32 elementIndex = NoEditElement;
 };
 
 // 타입 hook(BeforeEdit·AfterEdit)이 받는 편집 하나(객체 하나 × 항목 하나)다. path는 호출자 버퍼를
@@ -80,6 +89,8 @@ struct EditChange {
     // 편집 항목 순번이다(EditRequest::items의 index).
     uint32 pathIndex = 0;
     EditChangeKind kind = EditChangeKind::General;
+    // 배열 원소 편집의 원소 번호다(EditItem::elementIndex를 옮긴다 — 없으면 NoEditElement).
+    uint32 elementIndex = NoEditElement;
     EditOrigin origin = EditOrigin::User;
     // 다중 선택의 순번과 같은 편집의 객체 수다.
     uint32 objectIndex = 0;

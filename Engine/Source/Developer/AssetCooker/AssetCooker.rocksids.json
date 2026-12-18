@@ -215,6 +215,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::CookSettings::cultures",
+      "id": "53a53321afd149909a7abb65a417a90d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::CookSettings::neverCook",
       "id": "069b81a97fee4faf938adc93043d40ae",
       "aliases": [],

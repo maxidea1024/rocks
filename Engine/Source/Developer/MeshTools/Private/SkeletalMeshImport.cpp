@@ -15,6 +15,7 @@
 #include <Object/ObjectRegistry.h>
 #include <PhysicsAssets/PhysicsAsset/PhysicsAsset.generated.h>
 
+#include "Clothing/ClothingEditorCopy.h"
 #include "MeshImportCommon.h"
 
 // 스킨 메시 임포트 서비스다(Docs/Design/MeshAnimationAssets 6.7.3절 — MA5b3). 정적 메시 임포트와
@@ -385,37 +386,6 @@ Result<void> OpenCloths(AssetImportContext& context, const SkeletalMeshImportSpe
     return Result<void>::Success();
 }
 
-// 천 하나를 메시 원소로 복사한다(실행 칸은 CopyClothingData, 그것이 건너뛰는 EditorOnly 칠한 map은
-// 여기서).
-Result<void> CopyImportedCloth(const ClothingData& from, ClothingData& to) noexcept {
-    if (auto copied = CopyClothingData(from, to); !copied) {
-        return copied;
-    }
-
-    for (usize lod = 0; lod < from.lods.Size(); ++lod) {
-        Array<ClothWeightMap>& maps = to.lods[lod].weightMaps;
-        maps.Clear();
-        if (auto reserved = maps.TryReserve(from.lods[lod].weightMaps.Size()); !reserved) {
-            return reserved;
-        }
-
-        for (const ClothWeightMap& source : from.lods[lod].weightMaps) {
-            ClothWeightMap map(maps.GetAllocator());
-            map.name = source.name;
-            map.target = source.target;
-            map.enabled = source.enabled;
-            if (auto appended = map.values.TryAppend(source.values.View()); !appended) {
-                return appended;
-            }
-
-            // 용량을 앞에서 잡았다.
-            (void)maps.TryPushBack(Move(map));
-        }
-    }
-
-    return Result<void>::Success();
-}
-
 // 메시 천을 명세 값으로 다시 만든다(6.7.3절 6 — 비우고 천마다 더해 복사한 뒤 physics asset을
 // 건다).
 Result<void> WriteCloths(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -432,7 +402,7 @@ Result<void> WriteCloths(ObjectRegistry& registry, const ObjectAccessContext& ac
         }
 
         ClothingData& cloth = target[added.Value()];
-        if (auto copied = CopyImportedCloth(*cloths.data[index], cloth); !copied) {
+        if (auto copied = CopyClothingDataWithMasks(*cloths.data[index], cloth); !copied) {
             return copied;
         }
 

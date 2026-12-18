@@ -52,7 +52,7 @@ struct CookSettings {
 
     explicit CookSettings(Allocator& allocator) noexcept
         : alwaysCook(allocator), neverCook(allocator), primaryAssets(allocator),
-          renderPaths(allocator) {
+          renderPaths(allocator), cultures(allocator) {
     }
 
     ROCKS_PROPERTY() Array<String> alwaysCook;
@@ -70,6 +70,12 @@ struct CookSettings {
     // 순서는 뜻이 없다(비트 집합) — 순서만 바꿔도 설정 파일 SHA가 바뀌어 재쿠킹 판정이 달라질 수
     // 있으니 한 순서(ForwardPlus, Deferred)로 쓴다.
     ROCKS_PROPERTY() Array<String> renderPaths;
+    // 쿠킹할 언어별 에셋 판의 언어다(Docs/Design/Localization 6.5절 "LZ5d2b 구현 규칙" — UE
+    // UProjectPackagingSettings::CulturesToStage). 원소는 정규화한 번역 언어 태그(예 "ko",
+    // "pt-BR" — CheckLocalizedAssetCulture가 Valid)이고 중복이 없다. 판 언어 폴더는 이 언어
+    // 하나라도 실행 중에 고를 수 있으면(SelectCultureFolders — "ko-KR"이면 "ko" 폴더도, "ko"면
+    // "ko-KR" 폴더도) 쿠킹한다. 비면 판을 쿠킹하지 않는다.
+    ROCKS_PROPERTY() Array<String> cultures;
 };
 
 // CookSettings::renderPaths의 비트(ShaderRenderPathBits)다. 비면 ForwardPlus다. 모르는
@@ -170,7 +176,10 @@ enum class CookConfigField : uint8 {
     // 렌더 경로 이름(index = 순번 — 모르는 이름·중복, Renderer 25.2절).
     RenderPaths,
     // 미리보기 backend(TargetProfileField와 같은 뜻 — Renderer 31.10절 RS8c2).
-    PreviewGraphicsBackends
+    PreviewGraphicsBackends,
+    // 쿠킹할 언어(index = 순번, item = CheckLocalizedAssetCulture 판정 값 — 앞 원소와 같으면 0
+    // Valid, Localization 6.5절 LZ5d2b).
+    Cultures
 };
 
 // TargetProfiles 실패 칸·파일의 대응이다(같은 이름 값 1:1 — 10.3.1절).
@@ -185,8 +194,8 @@ struct CookConfigFailure {
     CookConfigField field = CookConfigField::None;
     // 배열 칸의 원소 순번이다(그 밖은 0).
     uint32 index = 0;
-    // PrimaryAssetDirectory의 디렉터리 순번, RequiredAsset의 칸(EngineRequiredAssetField)이다(그
-    // 밖은 0).
+    // PrimaryAssetDirectory의 디렉터리 순번, RequiredAsset의 칸(EngineRequiredAssetField),
+    // Cultures의 판정 값(LocalizedCultureFolder — 앞 원소와 같으면 0 Valid)이다(그 밖은 0).
     uint32 item = 0;
     // Json일 때 문법 오류 위치(1부터)다.
     uint32 line = 0;

@@ -86,6 +86,39 @@ public:
     // 오류: 형상 없음·잘못된 값(InvalidArgument), 장면 body 용량 초과(CapacityExceeded), 할당 실패.
     virtual Result<PhysicsBodyHandle> CreateBody(const BodyCreateDesc& desc) noexcept = 0;
 
+    // body 여럿을 한 번에 만든다(PhysicsModule 13.2.2절 — UE FBodyInstance::InitStaticBodies, 많은
+    // 인스턴스를 broadphase에 묶어 넣는다). 만든 직후의 handle 차례·세대·body 값·질의 결과 집합은
+    // descs 차례로 CreateBody를 부른 것과 같다(그 뒤 step 결과의 bit 일치는 약속하지 않는다 —
+    // broadphase 트리가 다르게 만들어진다). 같은 원인의 desc별 Warning은 묶음당 한 번이다.
+    //
+    // 사용 예:
+    //   if (auto created = scene.CreateBodies(descs.View(), handles.View()); !created) { ... }
+    //
+    // 오류: out 크기가 descs와 다르면 InvalidArgument. desc 하나의 CreateBody 오류(값
+    // InvalidArgument·용량 CapacityExceeded·할당 실패)면 그 오류다. 실패하면 장면은 호출 전과
+    // 같고(칸·빈 칸 목록·세대 포함 — 다음 CreateBody의 handle도 같다) out은 그대로다. descs가 비면
+    // 성공·무동작. descs와 그 desc가 가리키는 값은 호출 동안만 읽는다.
+    virtual Result<void> CreateBodies(Span<const BodyCreateDesc> descs,
+                                      Span<PhysicsBodyHandle> out) noexcept = 0;
+
+    // 번호 body(BodyCreateDesc::bodyIndex ≥ 0 — 뼈 body·인스턴스 body)의 번호를 바꾼다(13.2.1절 —
+    // UE ISM RemoveAt·RemoveAtSwap·Insert 뒤 InstanceBodyIndex 고치기). body는 다시 만들지 않는다
+    // (접촉·잠듦·constraint 유지). 그 뒤의 hit item·myItem·overlap item이 새 번호다(이미 기록한
+    // 접촉 hit는 기록 당시 번호다). 번호가 겹치는지는 보지 않는다(번호는 컴포넌트 몫이다).
+    //
+    // 사용 예(인스턴스 3을 지운 뒤 끝 인스턴스 9가 3으로 옮겨짐):
+    //   if (auto set = scene.SetBodyIndex(instanceBodies[3], 3); !set) { ... }
+    //
+    // 오류: 없는 handle·옛 세대는 StaleHandle, 번호 body가 아니거나 index < 0이면 InvalidArgument.
+    // 실패하면 바뀌지 않는다.
+    virtual Result<void> SetBodyIndex(PhysicsBodyHandle body, int32 index) noexcept = 0;
+
+    // body의 번호다(번호 body가 아니면 NoBodyIndex). overlap 결과의 body로 인스턴스 번호를 찾을 때
+    // 쓴다(multiBodyOverlap이 꺼진 컴포넌트·overlapPerBody 질의는 item이 NoBodyIndex다).
+    //
+    // 오류: 없는 handle·옛 세대는 StaleHandle.
+    virtual Result<int32> BodyIndex(PhysicsBodyHandle body) const noexcept = 0;
+
     // body를 장면에서 빼고 지운다. 없는 handle·옛 세대는 무시한다.
     virtual void DestroyBody(PhysicsBodyHandle body) noexcept = 0;
 

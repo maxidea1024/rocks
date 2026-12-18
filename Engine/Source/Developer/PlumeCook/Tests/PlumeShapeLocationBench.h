@@ -1,5 +1,6 @@
 #pragma once
 
+#include "PlumeRotationExpected.h"
 #include "PlumeShapeLocationExpected.h"
 
 #include <Base/InitializerList.h>
@@ -25,24 +26,61 @@ inline constexpr StringView SlEndcapBottomName = "Particles.SlEndcapBottom";
 // 경계 허용 범위다(분포 성질 — 반지름·크기 비율).
 inline constexpr float SlRadiusSlack = 1.0001f;
 
+// 공통 변환 시험 엔진 값이다(06.12.19절 "PU4f2f4 공통 변환"): Apply Owner Scale binding, Rotation
+// Quaternion binding, 입자 문맥 Spawn Group 기본값의 끝(Emitter.SpawnGroup), 갱신 단계 Shape Origin
+// 기본값.
+inline constexpr VmVec3 SlOwnerScale{{1.5f, 0.75f, 2.0f}};
+inline constexpr VmQuat SlOwnerRotation{{0.2f, -0.3f, 0.4f, 0.8f}};
+inline constexpr int32 SlSpawnGroup = 3;
+inline constexpr VmVec3 SlSimulationPosition{{-5.0f, 9.0f, 30.0f}};
+// Custom Transform Matrix binding(Engine.Owner.SystemLocalToWorld)은 회전 시험 Rotation Matrix
+// 값이다(4행이 0이 아니라 TransformPosition의 이동이 드러난다). Rotation Matrix binding
+// (Engine.Owner.SystemLocalToWorldNoScale)은 회전 시험 값 그대로 RotLocalToWorld다.
+inline constexpr usize SlCustomMatrixSample = RotRotationMatrix;
+inline constexpr usize SlRotationMatrix = RotLocalToWorld;
+
 // 엔진 값이다: Uniform Count binding(Engine.ExecutionCount), Override 거짓 seed G, Every Frame
-// 난수의 s2(Engine.System.TickCount — 0이 아니라 Every Frame을 받은 호출은 값이 갈린다).
+// 난수의 s2(Engine.System.TickCount — 0이 아니라 Every Frame을 받은 호출은 값이 갈린다), 공통 변환
+// 값. 나머지(System 축·크기 없는 두 행렬)는 회전 시험 값이다.
 inline uint32 SlValues(PlumeUniformSourceKind kind, StringView name, uint32 component) noexcept {
-    if (kind == PlumeUniformSourceKind::Engine && component == 0) {
-        if (name == "Engine.ExecutionCount") {
-            return static_cast<uint32>(SlExecutionCount);
+    if (kind == PlumeUniformSourceKind::Engine) {
+        if (component == 0) {
+            if (name == "Engine.ExecutionCount") {
+                return static_cast<uint32>(SlExecutionCount);
+            }
+
+            if (name == "Engine.System.TickCount") {
+                return static_cast<uint32>(BoxTickCount);
+            }
+
+            if (name == "Emitter.RandomSeed") {
+                return static_cast<uint32>(SlEmitterSeed);
+            }
+
+            if (name == "Emitter.SpawnGroup") {
+                return static_cast<uint32>(SlSpawnGroup);
+            }
         }
 
-        if (name == "Engine.System.TickCount") {
-            return static_cast<uint32>(BoxTickCount);
+        if (name == "Engine.Owner.Scale" && component < VmVector3) {
+            return plume_compiler_test::FloatBits(SlOwnerScale.v[component]);
         }
 
-        if (name == "Emitter.RandomSeed") {
-            return static_cast<uint32>(SlEmitterSeed);
+        if (name == "Engine.Owner.Rotation" && component < VmVector4) {
+            return plume_compiler_test::FloatBits(SlOwnerRotation.v[component]);
+        }
+
+        if (name == "Engine.Owner.SystemLocalToWorld" && component < RotMatrixComponents) {
+            return plume_compiler_test::FloatBits(
+                RotFormulaMatrix(SlCustomMatrixSample).m[component]);
+        }
+
+        if (name == "Engine.Emitter.SimulationPosition" && component < VmVector3) {
+            return plume_compiler_test::FloatBits(SlSimulationPosition.v[component]);
         }
     }
 
-    return BenchValues(kind, name, component);
+    return RotValues(kind, name, component);
 }
 
 inline bool SlSameBits(const float* left, const float* right, usize count) noexcept {
@@ -111,22 +149,33 @@ inline Guid SlShapeCall(BenchFunctionEmitter& function, int32 shape, bool overri
     return call;
 }
 
-// 호출을 생성 사슬에 잇고 Output.ShapeLocation.IsEndcapTop·IsEndcapBottom을 입자 속성으로 옮긴다.
+// 호출을 사슬 chain에 잇고 Output.ShapeLocation.IsEndcapTop·IsEndcapBottom을 입자 속성으로 옮긴다.
+inline void SlFinishCallIn(BenchChain& chain, Guid call) noexcept {
+    chain.Then(call);
+    chain.Copy("Output.ShapeLocation.IsEndcapTop", SlEndcapTopName, "bool");
+    chain.Copy("Output.ShapeLocation.IsEndcapBottom", SlEndcapBottomName, "bool");
+}
+
+// 호출을 생성 사슬에 잇는다.
 inline void SlFinishCall(BenchFunctionEmitter& function, Guid call) noexcept {
-    function.spawn.Then(call);
-    function.spawn.Copy("Output.ShapeLocation.IsEndcapTop", SlEndcapTopName, "bool");
-    function.spawn.Copy("Output.ShapeLocation.IsEndcapBottom", SlEndcapBottomName, "bool");
+    SlFinishCallIn(function.spawn, call);
 }
 
 // 행 row의 bool 속성 name이 flag인가(참은 정규 mask −1).
+inline bool SlFlagIs(plume_compiler_test::DataRun& data, StringView name, usize row,
+                     bool flag) noexcept {
+    return data.OutInt(name, 0, row) == (flag ? VmTrue : 0);
+}
+
 inline bool SlFlagIs(BenchExecution& run, StringView name, usize row, bool flag) noexcept {
-    return run.particleSpawn.OutInt(name, 0, row) == (flag ? VmTrue : 0);
+    return SlFlagIs(run.particleSpawn, name, row, flag);
 }
 
 // 행 row의 name 성분 셋이 value와 bit로 같은가.
-inline bool SlRowIs(BenchExecution& run, StringView name, usize row, const VmVec3& value) noexcept {
+inline bool SlRowIs(plume_compiler_test::DataRun& data, StringView name, usize row,
+                    const VmVec3& value) noexcept {
     for (uint32 component = 0; component < VmVector3; ++component) {
-        if (plume_compiler_test::FloatBits(run.particleSpawn.OutFloat(name, component, row)) !=
+        if (plume_compiler_test::FloatBits(data.OutFloat(name, component, row)) !=
             plume_compiler_test::FloatBits(value.v[component])) {
             return false;
         }
@@ -135,24 +184,37 @@ inline bool SlRowIs(BenchExecution& run, StringView name, usize row, const VmVec
     return true;
 }
 
-inline VmVec3 SlRow(BenchExecution& run, StringView name, usize row) noexcept {
+inline VmVec3 SlRow(plume_compiler_test::DataRun& data, StringView name, usize row) noexcept {
     VmVec3 out;
     for (uint32 component = 0; component < VmVector3; ++component) {
-        out.v[component] = run.particleSpawn.OutFloat(name, component, row);
+        out.v[component] = data.OutFloat(name, component, row);
     }
 
     return out;
 }
 
+inline VmVec3 SlRow(BenchExecution& run, StringView name, usize row) noexcept {
+    return SlRow(run.particleSpawn, name, row);
+}
+
+// 시험 실행 조건이다(이미터 결정성·로컬 공간 마커, 모듈을 부르는 단계).
+struct SlRunSetup {
+    bool determinism = true;
+    bool localSpace = false;
+    // 참이면 모듈을 입자 갱신 사슬에서 부르고 갱신 실행 출력을 본다(06.12.19절 f4b).
+    bool update = false;
+};
+
 // build(function)로 시험 호출을 만들고, expectRow(row, probes)의 기대값과 출력 여섯·IsEndcap 둘을
 // 행마다 비교한 뒤 properties(run, row, 벡터, 법선, 접선)로 실행 출력의 분포 성질을 본다. vectors가
-// 있으면 행마다 실행 모양 벡터를 담는다(경우 사이 비교). 이미터 결정성 — 입자 seed가 행 번호다.
+// 있으면 행마다 실행 모양 벡터를 담는다(경우 사이 비교). runSetup이 결정성·공간·단계를 정한다.
 template <typename Build, typename ExpectRow, typename Properties>
-void SlCheck(Build&& build, ExpectRow&& expectRow, Properties&& properties,
-             VmVec3* vectors = nullptr) noexcept {
+void SlCheckWith(const SlRunSetup& runSetup, Build&& build, ExpectRow&& expectRow,
+                 Properties&& properties, VmVec3* vectors = nullptr) noexcept {
     SlExpected expected[BenchRows];
     BenchProbeSetup setup;
-    setup.determinism = true;
+    setup.determinism = runSetup.determinism;
+    setup.localSpace = runSetup.localSpace;
     setup.values = SlValues;
     BenchWithProbes(
         setup, build,
@@ -162,24 +224,34 @@ void SlCheck(Build&& build, ExpectRow&& expectRow, Properties&& properties,
             }
         },
         [&](BenchExecution& run) {
+            plume_compiler_test::DataRun& data =
+                runSetup.update ? run.particleUpdate : run.particleSpawn;
             for (usize row = 0; row < BenchRows; ++row) {
                 const SlExpected& wanted = expected[row];
-                CHECK(SlRowIs(run, SlVectorName, row, wanted.vector));
-                CHECK(SlRowIs(run, SlShapePositionName, row, wanted.position));
-                CHECK(SlRowIs(run, SlPositionName, row, wanted.position));
-                CHECK(SlRowIs(run, SlNormalName, row, wanted.normal));
-                CHECK(SlRowIs(run, SlTangentName, row, wanted.tangent));
-                CHECK(SlRowIs(run, SlBitangentName, row, wanted.bitangent));
-                CHECK(SlFlagIs(run, SlEndcapTopName, row, wanted.endcapTop));
-                CHECK(SlFlagIs(run, SlEndcapBottomName, row, wanted.endcapBottom));
-                const VmVec3 vector = SlRow(run, SlVectorName, row);
-                properties(run, row, vector, SlRow(run, SlNormalName, row),
-                           SlRow(run, SlTangentName, row));
+                CHECK(SlRowIs(data, SlVectorName, row, wanted.vector));
+                CHECK(SlRowIs(data, SlShapePositionName, row, wanted.position));
+                CHECK(SlRowIs(data, SlPositionName, row, wanted.particle));
+                CHECK(SlRowIs(data, SlNormalName, row, wanted.normal));
+                CHECK(SlRowIs(data, SlTangentName, row, wanted.tangent));
+                CHECK(SlRowIs(data, SlBitangentName, row, wanted.bitangent));
+                CHECK(SlFlagIs(data, SlEndcapTopName, row, wanted.endcapTop));
+                CHECK(SlFlagIs(data, SlEndcapBottomName, row, wanted.endcapBottom));
+                const VmVec3 vector = SlRow(data, SlVectorName, row);
+                properties(run, row, vector, SlRow(data, SlNormalName, row),
+                           SlRow(data, SlTangentName, row));
                 if (vectors != nullptr) {
                     vectors[row] = vector;
                 }
             }
         });
+}
+
+// 이미터 결정성·월드 공간·생성 단계다(입자 seed가 행 번호).
+template <typename Build, typename ExpectRow, typename Properties>
+void SlCheck(Build&& build, ExpectRow&& expectRow, Properties&& properties,
+             VmVec3* vectors = nullptr) noexcept {
+    SlCheckWith(SlRunSetup{}, static_cast<Build&&>(build), static_cast<ExpectRow&&>(expectRow),
+                static_cast<Properties&&>(properties), vectors);
 }
 
 // 행 셋의 벡터가 서로 다른가.

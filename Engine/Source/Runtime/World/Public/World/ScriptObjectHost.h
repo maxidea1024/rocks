@@ -1,0 +1,45 @@
+#pragma once
+
+#include <Core/Result.h>
+#include <Meta/TypeSchema.h>
+#include <Object/ObjectHandle.h>
+#include <Object/ObjectRefs.h>
+#include <World/ScriptObjectPrepare.h>
+
+namespace rocks {
+
+// World 범위 스크립트(Sparks) 객체를 만들고 끝내는 host다(33.12절 so-D2 — Ai 스크립트 노드처럼
+// 스크립트 모듈에 의존하지 않는 엔진 코드가 World를 통해 쓴다). 스크립트 session을 묶은 World의
+// ScriptWorld가 채우고(World::SetScriptObjectHost), 쓰는 쪽은 World의 넘기는 함수
+// (World::CreateScriptObject 등)를 부른다. World는 host를 소유하지 않는다.
+//
+// 스레드: World 게임 스레드 전용이다.
+class ScriptObjectHost {
+public:
+    ScriptObjectHost(const ScriptObjectHost&) = delete;
+    ScriptObjectHost& operator=(const ScriptObjectHost&) = delete;
+
+    // type(Sparks 클래스)의 객체를 outer 아래 만들고 수명 hook을 부른다: `@cvar` 거울 → `$init` →
+    // prepare → Awake → Enable(so-D4). 결과는 생성 루트다(호출자가 강한 참조를 넣을 때까지 쥔다).
+    // 오류: Sparks 클래스가 아님 InvalidArgument, Start·Tick 계열 hook이나 `@tick` 인자가 있는
+    // 클래스 Unsupported(아무것도 만들지 않는다), 생성 hook fault DependencyFailed, 그 밖은
+    // 생성·hook·prepare의 오류(만든 것은 되돌린다 — 원인은 Error 로그).
+    virtual Result<RootRef<Object>>
+    CreateScriptObject(TypeId type, ObjectHandle outer,
+                       const ScriptObjectPrepare& prepare) noexcept = 0;
+
+    // CreateScriptObject로 만든 객체를 끝낸다: Disable → Destroy hook(instance 떼기 — 대기 중
+    // 비동기도 취소) 뒤 World에서 파괴한다. 스크립트 호출 안이면 그 호출이 끝날 때까지
+    // 미룬다(객체는 그동안 산다 — so-D5). 이 host가 만들지 않은 객체는 Warning 뒤 무시한다.
+    virtual void DestroyScriptObject(ObjectHandle object) noexcept = 0;
+
+    // object를 this로 기다리는 스크립트 비동기를 취소한다(so-D9 — UE AbortLatentActions). 지금 도는
+    // 스크립트 조각은 취소하지 않는다. 실패는 Warning 로그다.
+    virtual void CancelPendingScriptCalls(ObjectHandle object) noexcept = 0;
+
+protected:
+    ScriptObjectHost() noexcept = default;
+    ~ScriptObjectHost() = default;
+};
+
+} // namespace rocks

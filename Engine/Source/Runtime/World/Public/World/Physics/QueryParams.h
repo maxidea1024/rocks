@@ -30,7 +30,7 @@ struct QueryParams {
     // 막음·겹침 hit를 버린다.
     bool ignoreBlocks = false;
     bool ignoreTouches = false;
-    // 참이면 overlap 결과를 articulated body마다 낸다(Rocks 선택 — Docs/Design/PhysicsModule 4.2절,
+    // 참이면 overlap 결과를 번호 body마다 낸다(Rocks 선택 — Docs/Design/PhysicsModule 4.2절,
     // 9.8절). 기본(거짓)은 multiBodyOverlap가 아닌 컴포넌트의 body를 컴포넌트마다 하나로 합친다.
     // 참이면 UE FOverlapKey처럼 body마다 결과이고 item은 그대로 multiBodyOverlap일 때만 body
     // 번호다(UE ItemIndex). 천 환경 충돌처럼 겹친 body마다 다루는 쪽이 켠다.
