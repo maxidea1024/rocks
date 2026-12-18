@@ -2431,6 +2431,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::TreeViewWidget::treeChildren_",
+      "id": "3c50c04b996a46f4be07bf5a4a37f3e1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::UniformGridPanelWidget::cellPadding_",
       "id": "6733b75aa01840faa9ebb73660a92638",
       "aliases": [],
