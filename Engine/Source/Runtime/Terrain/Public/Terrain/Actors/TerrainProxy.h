@@ -9,6 +9,7 @@
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
+#include <Object/AssetId.h>
 #include <Object/EditChange.h>
 #include <Object/ObjectRefs.h>
 #include <Object/SoftObjectRef.h>
@@ -299,10 +300,29 @@ protected:
 private:
 #if ROCKS_WITH_EDITOR_DATA
     // 편집(취소 포함)·undo 뒤 렌더 값을 component에 다시 넣는다(component 값은 Transaction이
-    // 기록하지 않는다).
+    // 기록하지 않는다). 충돌 값이 바뀌었으면 Collision을 예약한다(진행 중 미리보기 제외).
     void AfterEdit(const EditChange& change) noexcept;
     void AfterUndo(const UndoEvent& event) noexcept;
+
+    // 충돌 값(mip 둘·기본 물리 재질)을 기억 값으로 맞춘다(등록 때 — 예약하지 않는다).
+    void RememberCollisionValues() noexcept;
+
+    // 충돌 값이 기억 값과 다르면 이 proxy의 TerrainComponent 가운데 지형 색인 칸 테이블에 든 것마다
+    // Collision을 예약하고 기억 값을 맞춘다(Docs/Design/Terrain 4.6절 5 TN3c2 세부 — UE
+    // RecreateCollisionComponents·ChangedPhysMaterial). 예약이 하나라도 실패하면 나머지는 예약하고
+    // Error 로그를 남긴 뒤 실패 마커를 켠다(다음 편집·undo는 값과 상관없이 다시 예약한다). 지형
+    // 색인이 없는 World면 아무것도 하지 않고, 색인에 이 지형이 없으면 기억 값만 맞춘다(병합을
+    // 처리할 곳이 없다).
+    void ReserveCollisionIfChanged() noexcept;
 #endif
+
+    // 마지막으로 Collision을 예약한(또는 등록 때 맞춘) 충돌 값과 예약 실패 마커다(리플렉션 밖 —
+    // 저장·기록하지 않는다). 에디터 데이터 빌드만 쓰지만, 리플렉션 헤더의 native 선언은 조건
+    // 블록 안에 둘 수 없어(RMC2501) 늘 둔다.
+    ROCKS_NATIVE() int32 reservedCollisionMipLevel_ = 0;
+    ROCKS_NATIVE() int32 reservedSimpleCollisionMipLevel_ = 0;
+    ROCKS_NATIVE() AssetId reservedPhysicalMaterial_ {};
+    ROCKS_NATIVE() bool collisionReserveFailed_ = false;
 };
 
 } // namespace rocks

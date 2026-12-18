@@ -7,7 +7,7 @@
 
 namespace rocks::ui {
 
-// UserWidgetRoot(이 파일의 익명 이름공간)가 UserWidget의 미룬 해체 번호를 다루는 통로다.
+// UserWidgetRoot(이 파일의 익명 이름공간)가 UserWidget의 미룬 해체 번호·붙는 통지를 다루는 통로다.
 struct UserWidgetTeardown {
     // 새 미룬 해체 번호를 매기고 돌려준다.
     static uint64 Begin(UserWidget& widget) noexcept {
@@ -25,6 +25,11 @@ struct UserWidgetTeardown {
     // 지금 Destruct한다(UserWidgetRoot::Detach — 명시 해제).
     static void Destruct(UserWidget& widget, ObjectRegistry& objects) noexcept {
         widget.RunDestruct(objects);
+    }
+
+    // 트리에 붙은 것을 확장에 알린다(UserWidgetRoot 붙는 통지 — 53.5.2절 8항).
+    static void HostAttached(UserWidget& widget, ObjectRegistry& objects) noexcept {
+        widget.NotifyHostAttached(objects);
     }
 };
 
@@ -59,7 +64,35 @@ public:
     }
 
     void OnUiHostServicesChanged() noexcept override {
-        host_ = WeakPtr<UiHostServices>(FindUiHostServicesRef());
+        SharedPtr<UiHostServices> host = FindUiHostServicesRef();
+        host_ = WeakPtr<UiHostServices>(host);
+        if (!host || tree_.IsNull()) {
+            return;
+        }
+
+        // 확장 OnHostAttached는 트리 순회 밖(배치 전)에서 부른다(53.5.2절 8항 — 붙는 통지 안에서
+        // 사용자 결합을 돌리지 않는다). 그 사이 사라진 위젯이면 아무 일도 하지 않는다.
+        auto queued = host->DeferUntilLayout(Delegate<void()>::CreateLambda(
+            [objects = &objects_, owner = owner_.Handle()]() noexcept {
+                auto widget = objects->ResolveForWrite<UserWidget>(objects->OwnerAccess(), owner);
+                if (widget) {
+                    UserWidgetTeardown::HostAttached(*widget.Value().Get().Value(), *objects);
+                    return;
+                }
+
+                if (widget.Error() != ErrorCode::StaleHandle &&
+                    widget.Error() != ErrorCode::Destroyed) {
+                    Log::Warning(LogUiWidget,
+                                 "A user widget could not be told that it was attached ({Error})",
+                                 ErrorCodeName(widget.Error()));
+                }
+            }));
+        if (!queued) {
+            Log::Warning(LogUiWidget,
+                         "Could not queue the attach notice of a user widget ({Error}); its "
+                         "extensions are not told",
+                         ErrorCodeName(queued.Error()));
+        }
     }
 
     bool SupportsKeyboardFocus() const noexcept override {
@@ -368,6 +401,13 @@ void UserWidget::OnRebuilt(ObjectRegistry& objects) noexcept {
     extensionsConstructed_ = true;
     RunExtensionHook(objects, &UserWidgetExtension::OnConstruct);
     OnConstruct();
+}
+
+void UserWidget::NotifyHostAttached(ObjectRegistry& objects) noexcept {
+    // Construct 전이거나 이미 Destruct됐으면 알릴 확장 상태가 없다.
+    if (extensionsConstructed_) {
+        RunExtensionHook(objects, &UserWidgetExtension::OnHostAttached);
+    }
 }
 
 void UserWidget::RunDestruct(ObjectRegistry& objects) noexcept {

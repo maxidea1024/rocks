@@ -38,6 +38,9 @@ inline constexpr uint32 VolumetricCloudDefaultStepSizeOnZeroConservativeDensity 
 // 기준(UE UVolumetricCloudComponent::BaseShadowRaySampleCount), 그림자 추적 거리 아래 끝(km — UE
 // FMath::Max(0.1f, …))이다.
 inline constexpr float VolumetricCloudDefaultShadowViewRaySampleMaxCount = 80.0f;
+// 반사 view 그림자 표본 수 최대 기본(44.5f절 VC6c2 — UE
+// r.VolumetricCloud.Shadow.ReflectionRaySampleMaxCount)이다.
+inline constexpr float VolumetricCloudDefaultShadowReflectionRaySampleMaxCount = 24.0f;
 inline constexpr float VolumetricCloudBaseShadowRaySampleCount = 10.0f;
 inline constexpr double VolumetricCloudMinShadowTracingDistanceKm = 0.1;
 // view 표본 수 기준(UE UVolumetricCloudComponent::BaseViewRaySampleCount)과 표본 수 최대의 아래
@@ -98,6 +101,10 @@ struct VolumetricCloudSettings {
         VolumetricCloudDefaultStepSizeOnZeroConservativeDensity;
     // 그림자 ray march 표본 수 최대(VC2 — UE Shadow.ViewRaySampleMaxCount)다.
     float shadowViewRaySampleMaxCount = VolumetricCloudDefaultShadowViewRaySampleMaxCount;
+    // 반사 view 그림자 ray march 표본 수 최대(44.5f절 VC6c2 — UE
+    // Shadow.ReflectionRaySampleMaxCount)다.
+    float shadowReflectionRaySampleMaxCount =
+        VolumetricCloudDefaultShadowReflectionRaySampleMaxCount;
     // 먼 sky light·대기 광원을 구름 조명에 쓰는가다(UE EnableDistantSkyLightSampling·
     // EnableAtmosphericLightsSampling — 기본 켬).
     bool distantSkyLightSampling = true;
@@ -136,7 +143,7 @@ struct VolumetricCloudSettings {
     // 반투명(Forward 조명)·물 표면이 대표 directional 광원의 구름 그림자를 정점마다 표본하는가다
     // (44.5d절 VC4b3b — UE r.SupportCloudShadowOnForwardLitTranslucent·
     // r.Water.SingleLayerWater.SupportCloudShadow, 둘 다 BootCVar 기본 끔). 상수
-    // CloudShadowSampling의 정점 경로 표지가 된다.
+    // CloudShadowSampling의 정점 경로 마커가 된다.
     bool cloudShadowOnForwardLitTranslucent = false;
     bool cloudShadowOnSingleLayerWater = false;
     // 구름 sky AO 맵(44.5e절 VC5 — UE r.VolumetricCloud.SkyAO.*)이다. 켜도 sky light의
@@ -228,10 +235,11 @@ ROCKS_RENDERER_API VolumetricCloudOctaves ComputeVolumetricCloudOctaves(
     double basePhase) noexcept;
 
 // 그림자 표본 수다: max(2, min(10 × 그림자 배율, 그림자 view 최대))다(UE
-// VolumetricCloudRendering.cpp:1774).
-ROCKS_RENDERER_API double
-VolumetricCloudShadowSampleCount(const VolumetricCloudSettings& settings,
-                                 const RenderVolumetricCloudDesc& cloud) noexcept;
+// VolumetricCloudRendering.cpp:1774). reflection이면 반사 view 값(그림자 반사 배율·반사 최대
+// — 44.5f절 VC6c2, UE :2359–2361)이다.
+ROCKS_RENDERER_API double VolumetricCloudShadowSampleCount(const VolumetricCloudSettings& settings,
+                                                           const RenderVolumetricCloudDesc& cloud,
+                                                           bool reflection) noexcept;
 
 // 구름 조명 광원 하나(대기 광원 번호 0·1)다: 광원 쪽 단위 벡터, 지면 투과율 뒤 조도 × 구름 산란
 // 배율(대기 광원 표본을 끄면 0), 있음이다.
@@ -271,6 +279,8 @@ struct VolumetricCloudRenderTarget {
     // 1/2 깊이 좌표 t·Z + 오프셋이다.
     uint32 depthScale = 1;
     IntVec2 depthBias;
+    // 장면 색에 바로 추적하는 배치인가다(44.5f절 VC6c2 — 반사·sky capture view, UE VRT 없음).
+    bool direct = false;
 };
 
 // 지원하는 방식이다: 0·1은 그대로, 그 밖(2·3 — 후속)은 0이다.
@@ -286,6 +296,15 @@ ROCKS_RENDERER_API uint32 VolumetricCloudRenderTargetMode(uint32 requested) noex
 ROCKS_RENDERER_API VolumetricCloudRenderTarget VolumetricCloudRenderTargetOf(
     const IntVec2& viewSize, uint32 mode, uint32 previousFrameId) noexcept;
 
+// 반사·sky capture view의 직접 배치다(44.5f절 VC6c2 — UE :2903–2950): 추적 크기 = view 크기, 추적
+// 픽셀 → 장면 픽셀 배율 1·치우침 0.5, 깊이는 장면 깊이 버퍼를 같은 좌표로(배율 1·오프셋 0 — view
+// 사각형 원점이 0인 capture view), 재구성 없음(방식 1 — 안개는 추적 안)이다.
+//
+// 사용 예:
+//   const VolumetricCloudRenderTarget target = VolumetricCloudDirectTargetOf(view.renderSize);
+ROCKS_RENDERER_API VolumetricCloudRenderTarget
+VolumetricCloudDirectTargetOf(const IntVec2& viewSize) noexcept;
+
 // 재구성 입력이다: history가 있는가, 노출 전 배율 보정(이번 ÷ 직전), 파란 잡음 jitter를 쓰는가(주
 // view — 반사·capture는 0.5), 현재 clip → 직전 clip, TAA jitter를 뺀 clip → translated
 // world(RenderView clipToTranslatedWorldNoJitter)다.
@@ -300,7 +319,7 @@ struct VolumetricCloudReconstructInputs {
 // 구름 안개 칸 cloudFog(44.5f절 VC6b — UE :742–752·:2365·:2377–2388)를 싣는다. heightFog는 view가
 // 장면 height fog를 그리는가, fog는 view가 안개 pass를 그리는가(height fog ∨ 지역 안개 볼륨),
 // volumetricFog는 view가 볼륨 안개를 그리는가, mode는 실제로 그리는 VRT 방식(0·1)이다. 늦게 적용 =
-// applyFogLate ∧ mode 0이면 추적 안 안개 둘을 끄고 합성 표지를 켠다(fog일 때 — UE FApplyFog).
+// applyFogLate ∧ mode 0이면 추적 안 안개 둘을 끄고 합성 마커를 켠다(fog일 때 — UE FApplyFog).
 ROCKS_RENDERER_API void ApplyVolumetricCloudFog(VolumetricCloudConstants& constants,
                                                 const VolumetricCloudSettings& settings,
                                                 bool heightFog, bool fog, bool volumetricFog,

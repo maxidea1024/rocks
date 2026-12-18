@@ -10,7 +10,7 @@
 // prefab override 집합 문구 모으기 시험이다(Docs/Design/Localization 7.3절 "LZ5c3d2c 구현 규칙"):
 // 집합을 기준 원형에 펼쳐 모으고 기준·nested 원형과 (id, 원문)이 같은 문구를 빼는지, 노드 글자
 // (`<site>|<경로>|<NodeGuid>`), 앞 거르기(빈 집합은 펼치지 않음), 부분 그래프 둘 이상인 원형, 입력
-// 오류를 본다. 원형별 빼기 열쇠(LZ5c3d2d2 — PrefabArchetypeTexts)를 줘도 결과가 같은지와 열쇠 계약
+// 오류를 본다. 원형별 빼기 키(LZ5c3d2d2 — PrefabArchetypeTexts)를 줘도 결과가 같은지와 키 계약
 // 위반도 본다.
 using namespace rocks;
 using world_fixture::DuplicateTextActor;
@@ -44,9 +44,9 @@ constexpr uint64 CorruptTextContext = 79;
 constexpr uint64 KeysTextContext = 80;
 constexpr uint64 KeysErrorContext = 81;
 constexpr uint64 KeysCookedContext = 82;
-// 기준 원형(문구 Actor 둘)의 빼기 열쇠 수다(TitleId·OtherId·두 Actor가 같은 classTitle).
+// 기준 원형(문구 Actor 둘)의 빼기 키 수다(TitleId·OtherId·두 Actor가 같은 classTitle).
 constexpr usize BaseKeyTexts = 3;
-// 안쪽 원형(문구 Actor 하나)의 빼기 열쇠 수다(InnerTitleId·classTitle).
+// 안쪽 원형(문구 Actor 하나)의 빼기 키 수다(InnerTitleId·classTitle).
 constexpr usize InnerKeyTexts = 2;
 // 코드 문구 시험의 키다(원형 것 — 빠진다, 집합 것 — 남는다).
 constexpr StringView KeptCodeKey = "Test.OverrideText.Kept";
@@ -343,7 +343,7 @@ TEST(PrefabOverrideTextGather_CodeTexts) {
     CHECK(out.codeTexts[0].key.View() == NewCodeKey);
     CHECK(out.codeTexts[0].field.View() == OverrideField({}, otherNode, "title").View());
 
-    // 미리 센 열쇠를 줘도 같다(코드 문구 키 표로 뺀다).
+    // 미리 센 키를 줘도 같다(코드 문구 키 테이블로 뺀다).
     PrefabArchetypeTexts codeKeys;
     REQUIRE(GatherPrefabArchetypeTexts(scene.types, scene.names, codeBase, codeKeys));
     CHECK(codeKeys.CodeTextCount() == 1);
@@ -487,9 +487,9 @@ TEST(PrefabOverrideTextGather_InvalidInput) {
     CHECK(refused(InputOf(cooked, cookedBase, builder.set)));
 }
 
-// 미리 센 빼기 열쇠(Docs/Design/Localization 7.3절 "LZ5c3d2d 구현 규칙" d2d2): 원형마다 (id, 원문)
-// 쌍·코드 키를 세고(Covers), 같은 집합에 열쇠를 주든 안 주든 결과가 같다. 칸 수 다름·null 원소·
-// 다른 원형의 열쇠(차례 바꿈)는 InvalidArgument이고 out을 건드리지 않는다.
+// 미리 센 빼기 키(Docs/Design/Localization 7.3절 "LZ5c3d2d 구현 규칙" d2d2): 원형마다 (id, 원문)
+// 쌍·코드 키를 세고(Covers), 같은 집합에 키를 주든 안 주든 결과가 같다. 칸 수 다름·null 원소·
+// 다른 원형의 키(차례 바꿈)는 InvalidArgument이고 out을 건드리지 않는다.
 TEST(PrefabOverrideTextGather_ArchetypeTexts) {
     TextBaseScene base(KeysTextContext);
     REQUIRE(base.Build());
@@ -517,7 +517,7 @@ TEST(PrefabOverrideTextGather_ArchetypeTexts) {
     covered = baseKeys.Covers(probe);
     CHECK(covered && !covered.Value());
 
-    // 이동하면 센 원형·표가 옮겨 간다.
+    // 이동하면 센 원형·테이블이 옮겨 간다.
     PrefabArchetypeTexts moved = Move(innerKeys);
     CHECK(moved.Archetype() == inner.Get());
     CHECK(moved.TextCount() == InnerKeyTexts);
@@ -561,7 +561,7 @@ TEST(PrefabOverrideTextGather_ArchetypeTexts) {
     CHECK(refused(withNull));
     CHECK(refused(swapped));
 
-    // 같은 nested 원형이 두 칸이면 같은 열쇠를 거듭 줘도 되고 결과는 스스로 셀 때와 같다(칸 수가
+    // 같은 nested 원형이 두 칸이면 같은 키를 거듭 줘도 되고 결과는 스스로 셀 때와 같다(칸 수가
     // 모자라면 InvalidArgument).
     SetBuilder twice(scene.allocator);
     SetTitle(scene, twice, twice.Archetype(base.firstNode), NewId, NewSource);
@@ -589,13 +589,13 @@ TEST(PrefabOverrideTextGather_ArchetypeTexts) {
     CHECK(!shortResult && shortResult.Error() == ErrorCode::InvalidArgument);
 }
 
-// GatherPrefabArchetypeTexts 입력 위반은 InvalidArgument이고 out은 빈 열쇠다: null 원형, 층 원형,
+// GatherPrefabArchetypeTexts 입력 위반은 InvalidArgument이고 out은 빈 키다: null 원형, 층 원형,
 // Cooked 원형.
 TEST(PrefabOverrideTextGather_ArchetypeTextsInvalid) {
     TextBaseScene base(KeysErrorContext);
     REQUIRE(base.Build());
     ExpandScene& scene = base.scene;
-    // 먼저 채운 열쇠가 실패 뒤 빈 열쇠가 되는지도 본다.
+    // 먼저 채운 키가 실패 뒤 빈 키가 되는지도 본다.
     const auto refused = [&](const SharedPtr<const PrefabArchetype>& archetype) noexcept {
         PrefabArchetypeTexts out;
         if (!GatherPrefabArchetypeTexts(scene.types, scene.names, base.base, out) ||

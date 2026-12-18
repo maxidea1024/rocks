@@ -31,6 +31,18 @@ TraceScopeName VolumetricCloudShadowTracePassName("Renderer.VolumetricCloudShado
 // 추적 출력 수다.
 constexpr uint32 VolumetricCloudTraceTargetCount = 2;
 
+// 직접 배치(44.5f절 VC6c2)의 장면 색 섞기다(UE TStaticBlendState<CW_RGBA, BO_Add, BF_One,
+// BF_SourceAlpha, BO_Add, BF_Zero, BF_SourceAlpha>).
+constexpr graphics::ColorTargetBlend VolumetricCloudDirectBlend() noexcept {
+    graphics::ColorTargetBlend blend;
+    blend.enable = true;
+    blend.sourceColor = graphics::BlendFactor::One;
+    blend.destinationColor = graphics::BlendFactor::SourceAlpha;
+    blend.sourceAlpha = graphics::BlendFactor::Zero;
+    blend.destinationAlpha = graphics::BlendFactor::SourceAlpha;
+    return blend;
+}
+
 struct VolumetricCloudTraceRecord {
     explicit VolumetricCloudTraceRecord(const SharedConstantBindings& source) noexcept
         : bindings(source) {
@@ -162,9 +174,15 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     request.vertexEntry = shaders.vertexEntry;
     request.pixelSet = shaders.pixelSet;
     request.pixelEntry = shaders.pixelEntry;
+    // 직접 배치는 장면 색에 섞는 갈래다(같은 셰이더 — 44.5f절 VC6c2).
+    const bool direct = !inputs.directSceneColor.IsNull();
     request.state.colorTargetCount = VolumetricCloudTraceTargetCount;
-    request.state.colorFormats[0] = VolumetricCloudColorFormat;
+    request.state.colorFormats[0] = direct ? RendererSceneColorFormat : VolumetricCloudColorFormat;
     request.state.colorFormats[1] = VolumetricCloudDepthFormat;
+    if (direct) {
+        request.state.blend[0] = VolumetricCloudDirectBlend();
+    }
+
     request.state.depthStencil.depthTest = false;
     request.state.depthStencil.depthWrite = false;
     request.state.raster.cullMode = graphics::CullMode::None;
@@ -273,26 +291,36 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     graphics::TextureDesc desc;
     desc.width = static_cast<uint32>(inputs.traceSize.x);
     desc.height = static_cast<uint32>(inputs.traceSize.y);
-    desc.format = VolumetricCloudColorFormat;
     desc.usage = graphics::TextureUsage::RenderTarget;
-    auto color = graph.CreateTexture(desc, "VolumetricCloudColor");
+    GraphTexture color = inputs.directSceneColor;
+    if (!direct) {
+        desc.format = VolumetricCloudColorFormat;
+        auto created = graph.CreateTexture(desc, "VolumetricCloudColor");
+        if (!created) {
+            return ResultType::Failure(created.Error());
+        }
+
+        color = created.Value();
+    }
+
     desc.format = VolumetricCloudDepthFormat;
-    auto depth = graph.CreateTexture(desc, "VolumetricCloudDepth");
-    if (!color || !depth) {
-        return ResultType::Failure(!color ? color.Error() : depth.Error());
+    auto depth =
+        graph.CreateTexture(desc, direct ? "VolumetricCloudDummyDepth" : "VolumetricCloudDepth");
+    if (!depth) {
+        return ResultType::Failure(depth.Error());
     }
 
     // 두 대상을 "구름 없음"((0, 0, 0, 1)·(65504, 65504))으로 지운다 — 묶기가 실패해 그리지 않으면
-    // 합성이 장면을 그대로 둔다(44.5b절 개정 421).
+    // 합성이 장면을 그대로 둔다(44.5b절 개정 421). 직접 배치의 장면 색은 그대로 읽어 섞는다.
     const float noDepthKm = static_cast<float>(VolumetricCloudNoDepthKm);
-    const GraphTexture outputs[VolumetricCloudTraceTargetCount] = {color.Value(), depth.Value()};
+    const GraphTexture outputs[VolumetricCloudTraceTargetCount] = {color, depth.Value()};
     const graphics::ClearColor clears[VolumetricCloudTraceTargetCount] = {
         graphics::ClearColor{0.0f, 0.0f, 0.0f, 1.0f},
         graphics::ClearColor{noDepthKm, noDepthKm, 0.0f, 0.0f}};
     for (uint32 index = 0; index < VolumetricCloudTraceTargetCount; ++index) {
         GraphColorTarget target;
         target.texture = outputs[index];
-        target.load = GraphLoadAction::Clear;
+        target.load = direct && index == 0 ? GraphLoadAction::Load : GraphLoadAction::Clear;
         target.clear = clears[index];
         accesses.ColorTarget(target);
     }
@@ -328,8 +356,11 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
         return ResultType::Failure(added.Error());
     }
 
-    targets.color = color.Value();
-    targets.depth = depth.Value();
+    if (!direct) {
+        targets.color = color;
+        targets.depth = depth.Value();
+    }
+
     return ResultType::Success(targets);
 }
 

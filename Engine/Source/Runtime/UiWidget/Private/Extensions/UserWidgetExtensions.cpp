@@ -145,6 +145,48 @@ Result<ObjectHandle> UserWidget::ViewModel(ObjectRegistry& objects,
     return models.Value().Get().Value()->ViewModel(name);
 }
 
+void UserWidget::SetViewModelCollection(ObjectHandle collection) noexcept {
+    viewModelCollection_ = collection;
+}
+
+ObjectHandle UserWidget::ViewModelCollectionHandle() const noexcept {
+    return viewModelCollection_;
+}
+
+ObjectHandle UserWidget::NearestViewModelCollection(ObjectRegistry& objects,
+                                                    ObjectHandle widget) noexcept {
+    const auto access = objects.OwnerAccess();
+    auto current = widget;
+    while (!current.IsNull()) {
+        auto user = objects.Resolve<UserWidget>(access, current);
+        if (user) {
+            const ObjectHandle collection = user.Value().Get().Value()->viewModelCollection_;
+            if (!collection.IsNull()) {
+                return collection;
+            }
+        } else if (user.Error() != ErrorCode::TypeMismatch) {
+            Log::Warning(
+                LogUserWidgetExtensions,
+                "Could not read an ancestor widget for its view model collection ({Error})",
+                ErrorCodeName(user.Error()));
+            return {};
+        }
+
+        auto outer = objects.GetOuter(access, current);
+        if (!outer) {
+            Log::Warning(LogUserWidgetExtensions,
+                         "Could not walk to an ancestor widget for its view model collection "
+                         "({Error})",
+                         ErrorCodeName(outer.Error()));
+            return {};
+        }
+
+        current = outer.Value();
+    }
+
+    return {};
+}
+
 void UserWidget::RunExtensionHook(
     ObjectRegistry& objects,
     void (UserWidgetExtension::*hook)(ObjectRegistry&, UserWidget&) noexcept) noexcept {

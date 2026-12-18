@@ -1,9 +1,13 @@
 ## 53. UT6 판정과 완성(UH)
 
-- 상태: 개정 3(2026-12-18) — 판정과 단계 계획, UH1 세부 설계(53.5절), UH1a1 구현. 세부 설계는 단계마다 시작 때 이 장에 절로 더한다.
+- 상태: 개정 7(2026-12-18) — 판정과 단계 계획, UH1 세부 설계(53.5절), UH1a1·UH1a2·UH1b1·UH1b2 구현, UH1c 나누기와 UH1c1 진단 코드. 세부 설계는 단계마다 시작 때 이 장에 절로 더한다.
   - 개정 1: UT5 구현(51장 UG1–UG6 — UG6c 측정은 다음 전체 빌드 멈춤 때)이 끝난 뒤 9장 UT6(완성)의 범위·완료 조건을 지금 코드·시험과 맞춰 본 판정이다. 바인딩·애니메이션·엔트리 목록·월드 Widget·cache는 기반이 있고 넓힐 것이 남았다. 서식 텍스트는 27장으로 대부분 통과다. 곡선·타임라인·코드 편집 Element와 접근성 OS 다리는 없다. 단계 UH1–UH10을 둔다. 전문 Designer는 Strata ST12로 넘긴다(53.3절 결정 1).
   - 개정 2(UH1 세부 설계 — 53.5절): 지금 단일 ViewModel·한 단계 결합을 UE MVVM 구조로 옮긴다 — 에셋 확장 자료 `ViewModelAssetData`와 인스턴스 확장 `WidgetViewModels`(UE `UMVVMViewClass`·`UMVVMView`), 정의 여럿과 생성 방식 6종(수동·인스턴스 생성·전역 모음·속성 경로·해석기·문맥), 방향 넷·실행 시점 넷(지연·매 프레임은 `Application` 배치 전 대기열 — 엔진 tick이 없는 UiWidget의 UE와 다른 점), 변환 함수·긴 경로·진단 코드. 통지 없는 소스는 UE와 달리 오류로 둔다(40.7절 규칙 유지, 5.5절 문장 고침). 컬렉션 → 목록은 UH3.
   - 개정 3(UH1a1 구현 — 53.5.1절 9항): UH1a를 UH1a1(확장 틀·수동·인스턴스 생성·위젯·자기 소스·옛 구조 이전)과 UH1a2(나머지 생성 방식 넷)로 나눈다. 확장 자료는 클래스마다 사슬을 모아 한 번 Compile해 값 자료(템플릿 확장)를 만들고, 수명 hook은 UE 순서(Destruct만 사용자 먼저), 결합은 Construct에서 실행한다(`Instantiate`의 외부 소스 인자를 없앤다). `Manual`만 늘 설정 가능하고 그 밖은 `settable`(UE `bCreateSetterFunction`)을 따른다.
+  - 개정 4(UH1a2 구현 — 53.5.1절 10항): 나머지 생성 방식 넷을 연다. 전역 모음 `ViewModelCollection`(UserWidget `SetViewModelCollection` — outer 사슬의 가장 가까운 값, 게임은 UiWorld `GameViewModelCollection`이 viewport 화면에 준다 — 6항의 `Instantiate` 선택 인자를 이것으로 바꾼다), 속성 경로(객체 참조 단계를 따라 평가), 해석기(정의는 클래스, 인스턴스마다 객체 하나, Resolve·Release는 owner handle), 문맥(가장 가까운 조상의 같은 이름 소스, 조상 소스가 바뀌면 자손이 따라감). 모음 변화·조상 변화는 수동으로 설정한 정의를 바꾸지 않는다.
+  - 개정 5(UH1b1 구현 — 53.5.2절 7항): UH1b를 UH1b1(OneWayToSource·재귀 막기·스레드 규칙)과 UH1b2(실행 시점·`Application` 대기열)로 나눈다. OneWayToSource는 Construct 때 실행하지 않고(UE는 → 대상 결합만 첫 실행) 대상 필드 통지를 소스 쓰기로 옮긴다. 구독 setter는 결합 방향마다 실행 중 마커로 감싸 재진입을 Warning 후 건너뛴다.
+  - 개정 6(UH1b2 결정 — 53.5.2절 8항): 실행 시점 `ViewModelExecution`(기본 Auto — 구독 필드가 둘 이상이면 지연, UH1c 전까지는 늘 즉시)과 배치 전 대기열을 정한다. 대기열은 `Application`이 아니라 UiCore `UiHostServices::DeferUntilLayout`이다. `PrepareLayout` 시작에서 돌고, 도는 중 넣은 항목도 같은 배치에 돈다(UE 같은 프레임 규칙). Tick 결합은 프레임 시작 대기열을 거쳐 다음 배치에 다시 든다. 트리에 붙을 때 Rocks 확장 hook `OnHostAttached`가 처리를 다시 건다. 첫 실행은 실행 시점과 무관하게 바로 한다(UE와 같다).
+  - 개정 7(UH1c1 — 53.5.3절 5항): UH1c를 UH1c1(진단 코드)·UH1c2(긴 소스 경로)·UH1c3(변환 함수)으로 나눈다. 결합 검사가 원인 코드를 함께 돌려주어 통지 없는 소스는 RUI1015 `ViewModelNotifyMissing`, 방향에 맞지 않는 대상 Notify·소스 쓰기는 RUI1016 `ViewModelBindingModeInvalid`가 된다(지금까지는 RUI1012). `validate --ui`·쿠킹은 코드를 그대로 쓴다.
 
 | 절 | 내용 |
 |---|---|

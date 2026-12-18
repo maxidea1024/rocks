@@ -35,7 +35,7 @@ private:
 
 } // namespace
 
-// 표 묶음이다. Subsystem은 기본 생성자로 만들어지므로 Initialize가 엔진 allocator로 만든다.
+// 테이블 묶음이다. Subsystem은 기본 생성자로 만들어지므로 Initialize가 엔진 allocator로 만든다.
 struct GameViewportUiSubsystem::State {
     struct Entry {
         ObjectHandle widget;
@@ -151,6 +151,14 @@ void GameViewportUiSubsystem::SetInputAssets(AssetManager* assets) noexcept {
     inputAssets_ = assets;
 }
 
+void GameViewportUiSubsystem::SetViewModelCollection(ObjectHandle collection) noexcept {
+    viewModelCollection_ = collection;
+}
+
+ObjectHandle GameViewportUiSubsystem::ViewModelCollection() const noexcept {
+    return viewModelCollection_;
+}
+
 AssetManager* GameViewportUiSubsystem::InputAssets() const noexcept {
     if (inputAssets_ != nullptr) {
         return inputAssets_;
@@ -232,9 +240,20 @@ Result<void> GameViewportUiSubsystem::AddEntry(ObjectHandle widget, ObjectHandle
         }
     }
 
+    // 전역 ViewModel 모음도 같은 규칙으로 없을 때만 준다(53.5.1절 10항).
+    const bool collectionSet =
+        screen.ViewModelCollectionHandle().IsNull() && !viewModelCollection_.IsNull();
+    if (collectionSet) {
+        screen.SetViewModelCollection(viewModelCollection_);
+    }
+
     const auto undoOwner = [&]() noexcept {
         if (ownerSet) {
             (void)screen.SetOwningPlayer(objects, {});
+        }
+
+        if (collectionSet) {
+            screen.SetViewModelCollection({});
         }
     };
     if (auto reserved = state_->entries.TryReserve(state_->entries.Size() + 1); !reserved) {
@@ -270,7 +289,7 @@ Result<void> GameViewportUiSubsystem::RemoveWidget(ObjectHandle widget) noexcept
         return Result<void>::Failure(borrowed.Error());
     }
 
-    // 떼면 통지(OnViewportWidgetRemoved)가 표 항목을 지운다.
+    // 떼면 통지(OnViewportWidgetRemoved)가 테이블 항목을 지운다.
     return borrowed.Value().Get().Value()->RemoveFromParent(objects);
 }
 
@@ -435,8 +454,8 @@ void GameViewportUiSubsystem::RemoveWidgetsWhere(Predicate&& predicate) noexcept
 
         auto removed = RemoveWidget(widget);
         if (!removed || IsWidgetAdded(widget)) {
-            // 떼지 못했거나 통지가 오지 않은 Widget도 표에서 지우고 Widget의 owner 포인터도
-            // 지운다(표가 창과 어긋나거나 낡은 포인터가 남지 않게 — 경고로 알린다).
+            // 떼지 못했거나 통지가 오지 않은 Widget도 테이블에서 지우고 Widget의 owner 포인터도
+            // 지운다(테이블이 창과 어긋나거나 낡은 포인터가 남지 않게 — 경고로 알린다).
             Log::Warning(LogGameViewportSubsystem,
                          "Could not remove a game viewport widget cleanly ({Error}); it is dropped "
                          "from the table",
