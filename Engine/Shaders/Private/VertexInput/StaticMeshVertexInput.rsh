@@ -117,7 +117,7 @@ struct VertexInputIntermediates {
 
 VertexInputIntermediates VertexInputGetIntermediates(VertexInputAttributes input, uint instanceId) {
     VertexInputIntermediates intermediates;
-    intermediates.instanceIndex = GpuSceneInstanceIndex(instanceId);
+    intermediates.instanceIndex = GetVertexInputInstanceIndex(instanceId);
     intermediates.instance = LoadGpuSceneInstance(intermediates.instanceIndex);
     intermediates.localPosition = GetVertexInputLocalPosition(input);
     intermediates.previousLocalPosition = GetVertexInputPreviousLocalPosition(input);

@@ -1,4 +1,5 @@
 // 레벨 조명 자료 에셋의 테이블 검사와 찾기(Docs/Design/Ignis 14.6.4절).
+#include <Base/Compiler.h>
 #include <Base/NumericLimits.h>
 #include <GraphicsTypes/PixelFormat.h>
 #include <StaticLighting/LevelLightingData.h>
@@ -171,6 +172,14 @@ Result<void> LevelLightingData::Validate() const noexcept {
     if (formatVersion != LevelLightingDataFormatVersion) {
         return LevelLightingCorrupt();
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 실제로 쓴 백엔드만 담는다(Auto는 고르기 전 값이다 — 14.8.1절).
+    if ((bakedBackend != LightBakeBackend::Cpu && bakedBackend != LightBakeBackend::Gpu) ||
+        static_cast<uint32>(bakedQuality) > static_cast<uint32>(LightBakeQuality::Production)) {
+        return LevelLightingCorrupt();
+    }
+#endif
 
     const int64 atlasCount = static_cast<int64>(atlases.Size());
     for (usize index = 0; index < instances.Size(); ++index) {

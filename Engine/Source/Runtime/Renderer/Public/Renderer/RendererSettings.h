@@ -10,6 +10,7 @@
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/SkyLightTimeSlice.h>
 #include <Renderer/SubsurfaceProfileAtlas.h>
+#include <Renderer/TerrainRenderSettings.h>
 #include <Renderer/VolumetricCloud.h>
 #include <Renderer/VolumetricFogGrid.h>
 #include <Renderer/VoxelConeTracing.h>
@@ -214,6 +215,11 @@ ROCKS_RENDERER_API ShadowCacheSettings ShadowCacheSettingsFromCVars() noexcept;
 // 설정(render.sky_light.real_time_capture.time_slice·faces_per_frame — Renderer 43.5e절 BW4)이다.
 // RendererGpuDesc::skyLightTimeSlice에 준다.
 ROCKS_RENDERER_API SkyLightTimeSliceSettings SkyLightTimeSliceSettingsFromCVars() noexcept;
+
+// 지형 렌더 설정(terrain.forced_lod·allow_shadows·async_lod_computation — Renderer 45.2.9절
+// TNR1b3)이다(등록 전이면 기본값). 게임 lane이 장면 프레임 설정(SceneFrameSettings::terrain·Sandbox
+// ScreenPacket::terrain)에 싣는다.
+ROCKS_RENDERER_API TerrainRenderSettings TerrainRenderSettingsFromCVars() noexcept;
 
 // 장면마다 GPU Scene 용량이다: min(texelBufferElements ÷ 11, 설정). texelBufferElements가 11보다
 // 작으면 0이다(GPU Scene을 만들 수 없는 장치 — 렌더러 생성자가 거부한다).

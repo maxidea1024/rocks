@@ -13,7 +13,7 @@ struct ShadowDepthPositionVaryings {
 };
 
 ShadowDepthPositionVaryings ShadowDepthPositionOnlyVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
-    const GpuSceneInstance instance = LoadGpuSceneInstance(GpuSceneInstanceIndex(instanceId));
+    const GpuSceneInstance instance = LoadGpuSceneInstance(GetVertexInputInstanceIndex(instanceId));
     const float3 translated = GpuSceneTranslatedWorldPosition(instance, GetVertexInputLocalPosition(input));
     ShadowDepthPositionVaryings varyings;
     varyings.position = ShadowDepthClipPosition(translated);

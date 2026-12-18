@@ -10,16 +10,13 @@
 #include <Core/Encoding/ByteReader.h>
 #include <Core/Encoding/ByteWriter.h>
 #include <Core/Hash/ContentHash.h>
-#include <Core/Text/NamePool.h>
-#include <GraphicsTypes/GraphicsBackend.h>
-#include <GraphicsTypes/GraphicsPlatform.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Memory.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/TextureBuildSettings.generated.h>
-#include <Texture/TextureSettingsCheck.h>
 #include <TextureTools/TextureBlockEncode.h>
+#include <TextureTools/TextureBuildPrepare.h>
 #include <TextureTools/TextureFormatSelect.h>
 
 #include "TextureBuildSteps.h"
@@ -74,25 +71,6 @@ Result<void> CookWarn(const CookContext& context, AssetDiagnosticCode code,
     const AssetId asset = context.entry != nullptr ? context.entry->id : AssetId{};
     return context.warnings->TryPushBack(
         CookDiagnostic{code, true, asset, {}, setting, ErrorCode::None});
-}
-
-// 객체 타입의 차원이다(Texture 파생 다섯과 그 파생 — 색 커브 atlas는 Texture2D, 아니면 false).
-bool CookDimensionOf(const TypeLease& type, TextureDimension& out) noexcept {
-    if (type.IsA(TypeIdOf<Texture2D>())) {
-        out = TextureDimension::Texture2D;
-    } else if (type.IsA(TypeIdOf<TextureCube>())) {
-        out = TextureDimension::TextureCube;
-    } else if (type.IsA(TypeIdOf<Texture2DArray>())) {
-        out = TextureDimension::Texture2DArray;
-    } else if (type.IsA(TypeIdOf<TextureCubeArray>())) {
-        out = TextureDimension::TextureCubeArray;
-    } else if (type.IsA(TypeIdOf<VolumeTexture>())) {
-        out = TextureDimension::Volume;
-    } else {
-        return false;
-    }
-
-    return true;
 }
 
 bool CookIsCube(TextureDimension dimension) noexcept {
@@ -754,34 +732,23 @@ Result<void> TextureCookProcessor::Cook(CookContext& context) const noexcept {
     }
 
     const TypeId typeId = type.Value().Id();
-    TextureDimension dimension = TextureDimension::Texture2D;
-    if (!CookDimensionOf(type.Value(), dimension)) {
-        return CookFail(context, AssetDiagnosticCode::TypeMismatch, ErrorCode::TypeMismatch);
+
+    // 1–3. 차원·설정 판정(12.8절)·유효 설정(텍스처 + LOD 그룹)·형식 대상·TD12 사전 검사(12.13.1절 —
+    // 굽기 추출과 같은 함수).
+    TextureBuildPreparation prepared;
+    if (auto done = PrepareTextureBuild(allocator, registry, access, asset.Value(),
+                                        *context.profile, prepared);
+        !done) {
+        return CookFail(context, prepared.failureCode, done.Error(), prepared.failureDetail);
     }
 
-    // 2. 설정 판정(12.8절).
-    {
-        Array<TextureSettingIssue> issues(allocator);
-        if (auto checked = CheckTextureSettings(registry, access, asset.Value(), allocator, issues);
-            !checked) {
-            return CookFail(context, AssetDiagnosticCode::None, checked.Error());
-        }
-
-        if (!issues.IsEmpty()) {
-            const AssetDiagnosticCode code = issues[0].code;
-            return CookFail(context, code,
-                            code == AssetDiagnosticCode::UnsupportedSetting
-                                ? ErrorCode::Unsupported
-                                : ErrorCode::InvalidArgument,
-                            issues.Size());
-        }
-    }
-
-    // 3. 유효 설정(텍스처 + LOD 그룹)과 쿠킹 밖 값.
-    CookTextureFacts facts;
-    TextureLodGroup group;
-    TextureBuildSettings settings;
+    const TextureDimension dimension = prepared.dimension;
+    const TextureLodGroup& group = prepared.group;
+    TextureBuildSettings& settings = prepared.settings;
     TextureBuildResult built(allocator);
+
+    // 쿠킹 밖 값.
+    CookTextureFacts facts;
     {
         auto borrowed = registry.Resolve<Texture>(access, asset.Value());
         if (!borrowed) {
@@ -802,53 +769,11 @@ Result<void> TextureCookProcessor::Cook(CookContext& context) const noexcept {
         facts.neverStream = texture.neverStream != 0;
         facts.numCinematicMipLevels = texture.numCinematicMipLevels;
         facts.compressionCacheId = texture.compressionCacheId;
-        facts.composite = texture.compositeTexture.Handle();
+        facts.composite = prepared.composite;
         CookSamplerAddress(texture, dimension, facts.sampler);
-        group = FindTextureLodGroup(*context.profile, facts.lodGroup);
-        TextureLodGroupValues values;
-        values.minLodSize = group.minLodSize;
-        values.maxLodSize = group.maxLodSize;
-        values.lodBias = group.lodBias;
-        values.mipGenSettings = group.mipGenSettings;
-        values.downscale = group.downscale;
-        values.downscaleOptions = group.downscaleOptions;
-        // 텍스처 PerPlatformFloat downscale은 프로필 id 이름으로 고른다(없는 이름이면 기본값).
-        if (NamePool* names = context.registry->Names(); names != nullptr) {
-            auto found = names->TryFind(context.profile->id.View());
-            values.profile = found ? found.Value() : Name{};
-        }
-        if (auto resolved =
-                ResolveTextureBuildSettings(texture, dimension, values, settings, built);
-            !resolved) {
-            return CookFail(context, built.failure.code, resolved.Error(), built.failure.detail);
-        }
     }
 
-    settings.norm16Supported = context.profile->textureNorm16Supported;
     facts.sampler.filter = TextureCookSamplerFilter(facts.filter, group);
-    // 형식 선택 대상(12.17.5 4): 프로필 id의 플랫폼과 graphicsBackends. 프로필 검증을 거친 값이라
-    // 모르는 이름은 없다(있으면 InvalidSetting).
-    settings.samplerPointFilter = facts.sampler.filter == TextureSamplerFilter::Point;
-    {
-        auto platform = graphics::ParseGraphicsPlatformName(context.profile->id.View());
-        if (!platform) {
-            return CookFail(context, AssetDiagnosticCode::InvalidSetting,
-                            ErrorCode::InvalidArgument);
-        }
-
-        settings.cookPlatform = static_cast<uint8>(platform.Value());
-        settings.cookBackends = 0;
-        for (const String& name : context.profile->graphicsBackends) {
-            auto backend = graphics::ParseBackendName(name.View());
-            if (!backend) {
-                return CookFail(context, AssetDiagnosticCode::InvalidSetting,
-                                ErrorCode::InvalidArgument);
-            }
-
-            settings.cookBackends |= TextureFormatBackendBit(backend.Value());
-        }
-    }
-
     // 음수 maxAniso는 프로파일 검증이 거른다(0 = 전역 값).
     facts.sampler.maxAniso = group.maxAniso > 0 ? static_cast<uint32>(group.maxAniso) : 0u;
     if (facts.source.bulk.IsEmpty() || facts.source.bulk.rawBytes == 0) {
@@ -856,7 +781,7 @@ Result<void> TextureCookProcessor::Cook(CookContext& context) const noexcept {
     }
 
     // 합성 참조(12.18 TP4): 참조 패키지(Build 의존 — 열린 패키지의 EditorOnly 닫힘으로 이미
-    // 열렸다)의 bulk 저장소와 원본 기술을 얻는다. 참조 원본이 없으면 UE와 같이 합성을 끈다(TDD
+    // 열렸다)의 bulk 저장소를 얻고 원본을 기술한다. 참조 원본이 없으면 UE와 같이 합성을 끈다(TDD
     // 1333–1337).
     PackageBulkSource* compositeSource = nullptr;
     if (settings.compositeMode != TextureCompositeMode::Disabled) {
@@ -881,46 +806,12 @@ Result<void> TextureCookProcessor::Cook(CookContext& context) const noexcept {
             }
         }
 
-        auto borrowed = registry.Resolve<Texture>(access, facts.composite);
-        if (!borrowed) {
-            return CookFail(context, AssetDiagnosticCode::MissingDependency, borrowed.Error());
+        if (auto described = DescribeTextureComposite(registry, access, prepared); !described) {
+            return CookFail(context, prepared.failureCode, described.Error(),
+                            prepared.failureDetail);
         }
 
-        auto value = borrowed.Value().Get();
-        if (!value) {
-            return CookFail(context, AssetDiagnosticCode::None, value.Error());
-        }
-
-        const Texture& referenced = *value.Value();
-        const TextureSource& normal = referenced.source;
-        if (normal.format == TextureSourceFormat::Invalid || normal.bulk.IsEmpty() ||
-            normal.bulk.rawBytes == 0) {
-            settings.compositeMode = TextureCompositeMode::Disabled;
-            settings.compositePower = TextureBuildSettings{}.compositePower;
-        } else {
-            settings.compositeFormat = normal.format;
-            settings.compositeSizeX = normal.sizeX;
-            settings.compositeSizeY = normal.sizeY;
-            // Cube·Array·Volume이 아닌 본 텍스처는 합성 원본의 첫 slice만 쓴다(UE
-            // FTextureSourceData::Init — TextureDerivedDataTask.cpp 271–274).
-            settings.compositeSlices =
-                dimension == TextureDimension::Texture2D ? 1 : normal.numSlices;
-            // 감마는 8비트 원본에만 뜻이 있다(UE GetFormatNeedsGammaSpace — 그 밖은 키를 나누지
-            // 않게 끈다).
-            const bool gammaFormat = normal.format == TextureSourceFormat::G8 ||
-                                     normal.format == TextureSourceFormat::GA8 ||
-                                     normal.format == TextureSourceFormat::RGBA8;
-            settings.compositeSrgb = gammaFormat && referenced.srgb != 0;
-            settings.compositeLegacyGamma =
-                settings.compositeSrgb && referenced.useLegacyGamma != 0;
-            facts.compositeBulk = normal.bulk;
-        }
-    }
-
-    // 형식을 고를 수 없는 대상이면 쿠킹 전에 실패한다(TD12 — 보장 대체 없음).
-    if (TextureBuildOutput(settings, false).pixelFormat == graphics::PixelFormat::Unknown) {
-        return CookFail(context, AssetDiagnosticCode::InvalidSetting, ErrorCode::InvalidArgument,
-                        settings.cookBackends);
+        facts.compositeBulk = prepared.compositeBulk;
     }
 
     // 5–6. 너겟 조회.

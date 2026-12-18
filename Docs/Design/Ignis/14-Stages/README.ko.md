@@ -42,6 +42,8 @@ Ignis의 레벨 굽기 설정(4.2절 `lightBakeSettings`)은 UE와 같이 WorldS
 | 컴포넌트 카탈로그 | `LightBakeImportanceVolume`·`VolumeLightmapDensityVolume`(VolumeShape, CD1), `LightBakePortalComponent` 구현 단계, primitive `lightBakeSettings`·`lightmapType`, 광원 `lightBakeSettings`(4.2절) | — | IG3 |
 | Polyte | Polyte 대체 메시를 굽기 가림 대상으로 넣는 추출(14.8절 IG3e 규칙) — Polyte가 생기는 단계가 더함 | RQ-IG7 | Polyte |
 | 메시·애니메이션 에셋(축소 LOD) | 축소 LOD 빌드가 생기면 Ignis 추출 경로의 IGN009 시험(공유 LOD UV 대조 — 14.8.4절)을 더함 | RQ-IG8 | 축소 LOD 단계 |
+| 지형(Terrain) TN5·TNR1c | 지형 component 조합 머티리얼 instance(weightmap·layer 정적 파라미터)가 생기면 Ignis IG3e2(Terrain 가림 추출 — 14.8.4절)를 시작함. 지형 세션에 알림 | RQ-IG9 | IG3e2 |
+| 컴포넌트·렌더 CM6a4(ISM 렌더) | ISM 인스턴스 렌더 행렬을 굽기와 같은 규칙(인스턴스 × 컴포넌트 → 행 Gram-Schmidt — UE `ISMInstanceDataSceneProxy`)으로 만듦(14.8.4절 IG3e1) | RQ-IG10 | CM6a4 |
 | 메시·애니메이션 에셋 | 라이트맵 UV 설정 "보존" → "구현(IG2)"(스킨은 보존 유지), 경고 `LightmapUvPackFailed`·`LightmapSettingAdjusted`, 라이트맵 설정 제약(임포트·쿠킹·추출 — 14.7.3절), 빌드 입력 scheduler(14.7.2절), LOD별 원본 여부(4.1절 LOD 규칙) | — | IG2 |
 | 머티리얼 19장 | `MPQ-LightBake` 소비자 = Ignis, `LightBakePassSwitch`의 pass = `lightBake` 대상, 근사 연산 상수(6.5절) | — | IG4 |
 | [WorldSettings](../../WorldSettings/README.ko.md)(개정 1) | 14.1절 | — | WT |
@@ -69,7 +71,7 @@ Ignis의 레벨 굽기 설정(4.2절 `lightBakeSettings`)은 UE와 같이 WorldS
 | IG0 | 이 스펙(리뷰 반영) | — | 리뷰 반영, 14.3절 IG0 행 개정 |
 | IG1 | `StaticLighting` 모듈: 데이터 타입, `LevelLightingData` 에셋, 인코딩(IgnisCore)·디코딩(CPU 짝) 왕복, 등록부(11.2절), 레벨 패키지 필드. 세부 IG1a–IG1c는 14.6절 | IG0 | 13.2절 인코딩·직렬화 시험, 합성 데이터 에셋 저장·적재 |
 | IG2 | `LightmapUvLayout`(5장), 검사기, 라이트맵 제약, LOD 규칙 | IG0 | 13.2절 배치 시험 |
-| IG3 | `BakeScene` 추출·형식·revision·진단(4장), 볼륨·portal 컴포넌트, primitive·광원 설정 필드, 가림 전용 대상(ISM·Terrain — IG3e). 세부 IG3a–IG3e는 14.8절 | WT1·WT2, IG1, IG2 | 13.2절 직렬화, Cornell box 장면 함수(13.3.1절). 지문 시험(13.8절 첫 항)은 IG4b로 옮김(14.8절) |
+| IG3 | `BakeScene` 추출·형식·revision·진단(4장), 볼륨·portal 컴포넌트, primitive·광원 설정 필드, 가림 전용 대상(ISM — IG3e1, Terrain은 IG3e2로 따로 — RQ-IG9). 세부 IG3a–IG3e2는 14.8절 | WT1·WT2, IG1, IG2 | 13.2절 직렬화, Cornell box 장면 함수(13.3.1절). 지문 시험(13.8절 첫 항)은 IG4b로 옮김(14.8절) |
 | IG4 | `BakeMaterialProfile` 평가기(6장), 표면 데이터 캐시. IG4b: 입력 지문(11.3.1절)·유효성 hook 등록·광원 키 테이블(IG3에서 옮김 — 머티리얼 굽기 캐시 키가 지문에 들어가서) | IG3 | 13.2절 머티리얼 시험 전 연산, 지문 시험(13.8절 첫 항) |
 | IG5 | IgnisCore 추정식(7장) + CPU 백엔드(Embree) + `IgnisWorker` 프로세스·진행·취소, 라이트맵 직접·간접 | IG4, Embree | 13.3절 해석 장면, 13.5절 항 분리(라이트맵 몫) |
 | IG6 | Stationary 정적 그림자 SDF·채널 배정, 하늘 가림, 하늘 CapturedScene(4.3절) | IG5 | 13.3절 그림자 장면, 13.5절 |

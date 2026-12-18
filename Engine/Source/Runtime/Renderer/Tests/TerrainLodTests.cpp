@@ -117,7 +117,8 @@ TEST(Renderer_TerrainLodForViewForcedPriority) {
 }
 
 // 레코드 배치: UE 값(subsection offset = 정점 수 / heightmap 크기, layer UV 이동 = sectionBase,
-// 1 / max(0.01, blend 범위), heightmap 크기 1 이상)과 그룹 격자 값이다.
+// 1 / max(0.01, blend 범위), heightmap 크기 1 이상)과 그룹 격자 값, GPU Scene 행 bit(2^24 넘는 값 —
+// 45.2.9절)다.
 TEST(Renderer_TerrainRecordLayout) {
     TerrainRenderDesc desc = LodSettings();
     desc.heightmapScaleBias = Vec4(0.25f, 0.5f, 0.125f, 0.0f);
@@ -131,8 +132,10 @@ TEST(Renderer_TerrainRecordLayout) {
     group.min = IntVec2(1, -4);
     group.size = IntVec2(5, 6);
     group.offset = 11;
+    desc.heightmapSize = IntVec2(256, 128);
     shader::ShaderFloat4 record[render::TerrainRecordFloat4Count];
-    render::PackTerrainRecord(desc, group, 256, 128, record);
+    constexpr uint32 LargeGpuRow = (1u << 24) + 3u;
+    render::PackTerrainRecord(desc, group, LargeGpuRow, record);
     CHECK(record[render::TerrainRecordHeightmapScaleBiasFloat4].z == 0.125f);
     CHECK(record[render::TerrainRecordWeightmapScaleBiasFloat4].w == 4.0f);
     const shader::ShaderFloat4& offsets = record[render::TerrainRecordSubsectionOffsetFloat4];
@@ -149,9 +152,16 @@ TEST(Renderer_TerrainRecordLayout) {
     const shader::ShaderFloat4& heightmap = record[render::TerrainRecordHeightmapSizeFloat4];
     CHECK(heightmap.x == 256.0f && heightmap.y == 128.0f && heightmap.z == 1.0f / 256.0f &&
           heightmap.w == 1.0f / 128.0f);
+    const shader::ShaderFloat4& instance = record[render::TerrainRecordInstanceFloat4];
+    CHECK(instance.x == static_cast<float>(LargeGpuRow & 0xFFFFu) &&
+          instance.y == static_cast<float>(LargeGpuRow >> 16) && instance.z == 0.0f &&
+          instance.w == 0.0f);
+    CHECK((static_cast<uint32>(instance.x) | (static_cast<uint32>(instance.y) << 16)) ==
+          LargeGpuRow);
 
     desc.lodBlendRange = 0.001f;
-    render::PackTerrainRecord(desc, group, 0, 0, record);
+    desc.heightmapSize = IntVec2(0, 0);
+    render::PackTerrainRecord(desc, group, 0, record);
     CHECK(Near(record[render::TerrainRecordLodFloat4].w, 100.0f));
     const shader::ShaderFloat4& clamped = record[render::TerrainRecordHeightmapSizeFloat4];
     CHECK(clamped.x == 1.0f && clamped.y == 1.0f && clamped.z == 1.0f && clamped.w == 1.0f);

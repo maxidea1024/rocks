@@ -105,6 +105,7 @@ void SceneLaneRenderer::Render(RenderFrameContext& context,
 
     scenes_.SetSubsurfaceSamplingChannel(packet.settings.subsurfaceSamplingChannel);
     scenes_.SetMaxAnisotropy(packet.settings.maxAnisotropy);
+    scenes_.SetTerrainSettings(packet.settings.terrain);
     outputs_.Clear();
     {
         RenderGraph graph(MakeRenderGraphDesc(context, *pool_));

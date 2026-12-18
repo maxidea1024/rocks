@@ -28,10 +28,10 @@ bool BtInstance::HasActiveNode(BtExecutionIndex executionIndex) const noexcept {
 }
 
 void BtInstance::DeactivateNodes(BtSearchData& search, uint16 instanceIndex) const noexcept {
-    for (usize index = search.pendingUpdates.Size(); index > 0; --index) {
-        const BtSearchUpdate& update = search.pendingUpdates[index - 1];
+    for (usize index = search.state.pendingUpdates.Size(); index > 0; --index) {
+        const BtSearchUpdate& update = search.state.pendingUpdates[index - 1];
         if (update.instanceIndex == instanceIndex && update.mode == BtNodeUpdateMode::Add) {
-            (void)search.pendingUpdates.TryRemoveAt(index - 1, 1);
+            (void)search.state.pendingUpdates.TryRemoveAt(index - 1, 1);
         }
     }
 

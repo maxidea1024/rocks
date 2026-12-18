@@ -429,6 +429,7 @@
     {symbol: "BoneInfo", name: "exportName", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "BtDecoratorBlackboard", name: "stringValue", reason: "value a blackboard decorator compares with a String or Name key, or the enumerator name it resolves: game data, not display text"},
     {symbol: "BtNode", name: "nodeName", reason: "designer label of a behavior tree node used in logs and the debugger (UE FString NodeName), not translated"},
+    {symbol: "BtTaskScriptNode", name: "customDescription", reason: "editor-only designer label of a script task node shown as its title in the editor (UE FString CustomDescription), not translated"},
     {symbol: "ChannelResponse", name: "channel", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "CinematicCameraSettings", name: "defaultCropPresetName", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "CinematicCameraSettings", name: "defaultFilmbackPreset", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},

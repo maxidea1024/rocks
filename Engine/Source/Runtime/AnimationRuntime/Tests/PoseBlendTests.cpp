@@ -6,7 +6,7 @@
 #include <TestSupport/MathTestSupport.h>
 #include <TestSupport/Test.h>
 
-#include <initializer_list>
+#include <Base/InitializerList.h>
 
 // AR4a 시험이다(Docs/Design/AnimationRuntime 7.5절): 섞기·본별 가중·additive 만들기·적용.
 namespace rocks::test {

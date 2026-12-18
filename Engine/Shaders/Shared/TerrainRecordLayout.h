@@ -1,7 +1,8 @@
 // 지형 레코드 배치다(Docs/Design/Renderer 45.2.7절 TNR1b1). 그리는 지형 component마다 장면 자원
 // terrainData(RGBA32Float typed)에 레코드 하나를 두고, 정점 입력 Terrain(TNR1b2)이 그리기 상수
 // vertexInputRecord 위치에서 읽는다. C++ 채우기(Renderer PackTerrainRecord)와 HLSL이 같은 번호를
-// 쓴다. 정수값은 정수값 float다. 배치를 바꾸면 45.2.7절·셰이더·채우기를 함께 바꾼다.
+// 쓴다. 정수값은 정수값 float다(GPU Scene 행 칸만 bit 그대로다). 배치를
+// 바꾸면 45.2.7절·셰이더·채우기를 함께 바꾼다.
 #pragma once
 
 #include "ShaderStaticAssert.h"
@@ -33,11 +34,18 @@ ROCKS_TERRAIN_RECORD_CONSTANT TerrainRecordGroupFloat4 = 5;
 ROCKS_TERRAIN_RECORD_CONSTANT TerrainRecordGridFloat4 = 6;
 // (heightmap 폭, 높이, 1 / 폭, 1 / 높이)다(UE HeightmapTextureSize).
 ROCKS_TERRAIN_RECORD_CONSTANT TerrainRecordHeightmapSizeFloat4 = 7;
+// (GPU Scene 행의 아래 16 bit, 위 16 bit, 0, 0)이다(45.2.9절 TNR1b3 — 둘 다 정수값 float다. 행의 bit를
+// 그대로 실으면 거의 모든 값이 subnormal이라 flush-to-zero GPU에서 0이 된다. GPU Scene 행은 2^24를
+// 넘을 수 있어 float 하나로는 정확하지 않다). 지형 그리기는 instance 목록을 쓰지 않는다.
+ROCKS_TERRAIN_RECORD_CONSTANT TerrainRecordInstanceFloat4 = 8;
+// GPU Scene 행을 둘로 나누는 bit 수와 아래 몫의 mask다.
+ROCKS_TERRAIN_RECORD_CONSTANT TerrainRecordGpuRowHighShift = 16;
+ROCKS_TERRAIN_RECORD_CONSTANT TerrainRecordGpuRowLowMask = 0xFFFF;
 // 레코드 하나의 float4 수다.
-ROCKS_TERRAIN_RECORD_CONSTANT TerrainRecordFloat4Count = 8;
+ROCKS_TERRAIN_RECORD_CONSTANT TerrainRecordFloat4Count = 9;
 
-ROCKS_SHADER_STATIC_ASSERT(TerrainRecordHeightmapSizeFloat4 + 1 == TerrainRecordFloat4Count,
-                           "the terrain record layout must end with the heightmap size float4");
+ROCKS_SHADER_STATIC_ASSERT(TerrainRecordInstanceFloat4 + 1 == TerrainRecordFloat4Count,
+                           "the terrain record layout must end with the instance float4");
 
 #undef ROCKS_TERRAIN_RECORD_CONSTANT
 

@@ -337,6 +337,8 @@ private:
         uint32 width = 0;
         uint32 height = 0;
         uint32 mipCount = 0;
+        // 내용 revision이다(사각형 갱신마다 오른다 — 지형 값 heightmapRevision, Renderer 45.2.9절).
+        uint32 revision = 0;
     };
 
     // 지형 component 하나다(렌더러 id는 자리 번호 + generation — 추가마다 generation을 올린다).
