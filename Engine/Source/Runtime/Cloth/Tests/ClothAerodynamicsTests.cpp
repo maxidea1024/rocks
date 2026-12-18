@@ -7,11 +7,12 @@
 #include <TestSupport/Test.h>
 #include <Cloth/ClothSolver.h>
 #include "../Private/ClothSolverInternal.h"
+#include "../Private/ClothSolverTestAccess.h"
 
-// 천 solver CX6a 시험이다(Docs/Design/ClothSimulation 12.2.7절): 켜짐, 계수 자르기·바깥 값·map,
-// 공기 밀도 나눗셈, 요소 힘 golden(안·바깥 계수 — numpy float32 독립 모사), 점 기반 바람 golden
-// (double 모사, 정규화 문턱·Min 자르기·원심력과 합), 두 substep의 법선, 고정 입자 v 시점, 진행,
-// 결정성, 입력 검사.
+// 천 solver CX6a 시험이다(Docs/Design/ClothSimulation 12.2.8절): 켜짐, 계수 자르기·바깥 값·map,
+// 공기 밀도 나눗셈, 요소 힘 golden(안·바깥 계수·바깥 map — numpy float32 독립 모사), 점 기반 바람
+// golden(double 모사, 정규화 문턱·Min 자르기·원심력과 합), substep 사이 법선, frame → state 전달,
+// 고정 입자 v 시점, 진행, 결정성, 입력 검사.
 using namespace rocks;
 namespace cloth_aerodynamics_tests_file {
 
@@ -208,6 +209,36 @@ bool AeroTestRunSheet(Allocator& allocator, bool pointBased, const Vec3& wind,
     return static_cast<bool>(out.TryAppend(solver.Positions(0)));
 }
 
+// 법선 시험의 바람(m/s)과 적응 값이다.
+const Vec3 AeroTestSplitWind(5.0f, 0.0f, 0.0f);
+constexpr float AeroTestSplitAdaptation = 0.35f;
+
+// 세운 천을 바람 없는 Step 하나로 시작한 뒤 바람으로 AeroTestDelta만큼 진행한 위치다. split이면
+// delta/2 Step 둘(substep 1 — Step 끝마다 법선을 다시 계산), 아니면 delta Step 하나(substep 2)다.
+// 반복 수는 시간에 매이지 않는다(두 길의 Step 길이가 달라도 같은 반복 수).
+bool AeroTestSplitRun(Allocator& allocator, bool pointBased, bool split,
+                      Array<Vec3>& out) noexcept {
+    ClothingData data(allocator);
+    const bool built = AeroTestSheetCloth(data, allocator);
+    data.config.usePointBasedWindModel = pointBased;
+    data.sharedConfig.subdivisionCount = split ? 1 : 2;
+    const Mat4 bones[] = {Mat4::Identity()};
+    ClothSolverFrame frame = AeroTestFrame(bones);
+    frame.timeDependentIterations = false;
+    ClothSolver solver(allocator);
+    bool running =
+        built && solver.AddCloth(data, frame) && solver.SetActiveLod(0, 0) && solver.Step(frame);
+    frame.windVelocity = AeroTestSplitWind;
+    frame.windAdaptation = AeroTestSplitAdaptation;
+    frame.deltaTime = split ? AeroTestDelta * 0.5f : AeroTestDelta;
+    const uint32 stepCount = split ? 2 : 1;
+    for (uint32 step = 0; running && step < stepCount; ++step) {
+        running = static_cast<bool>(solver.Step(frame));
+    }
+
+    return running && static_cast<bool>(out.TryAppend(solver.Positions(0)));
+}
+
 } // namespace
 
 // 켜짐(12.2.3절 7): 기본 설정은 켜짐(qρ = 1.225f / 1e6f × 0.25f), 계수·압력 0이면 꺼짐, low 0·range
@@ -355,6 +386,29 @@ TEST(ClothAerodynamics_ElementGolden) {
     const Array<Vec3>& forces = direct.Lod().velocityField.forces;
     CHECK(AeroTestSameVec(forces[0], AeroTestBits(0x40aaa2f9u, 0x4025dbb6u, 0xc183edcdu)));
     CHECK(AeroTestSameVec(forces[1], AeroTestBits(0x40b5a3f6u, 0x3f0a35a2u, 0xc158c839u)));
+
+    // 바깥 계수 갈래(요소 1)는 OuterDrag map을 쓴다(Drag map과 다른 값 — 12.2.3절 5). 요소 0은
+    // 그대로다. Drag map으로 계산하면 요소 1이 (0x40902192, 0x3f5e0ade, 0xc138b213)으로 갈린다.
+    ClothSimMesh outerMesh(allocator);
+    const float outerMap[] = {0.7f, 0.1f, 0.4f};
+    REQUIRE(AeroTestAddMap(outerMesh, allocator, ClothWeightTarget::Drag,
+                           Span<const float>(dragMap, 3)));
+    REQUIRE(AeroTestAddMap(outerMesh, allocator, ClothWeightTarget::OuterDrag,
+                           Span<const float>(outerMap, 3)));
+    AeroTestDirect outer(allocator, data);
+    REQUIRE(outer.Init(allocator, Span<const Vec3>(AeroTestPositions, 3),
+                       Span<const Vec3>(AeroTestVelocities, 3),
+                       Span<const float>(AeroTestDynamic, 3),
+                       Span<const uint32>(AeroTestTwoElements, 6), outerMesh));
+    config.outerDrag = ClothWeightedValue{0.5f, 1.1f};
+    const cloth_solver::ClothVelocityFieldValues outerValues =
+        cloth_solver::MakeClothVelocityFieldValues(outer.Lod().velocityField, config, air);
+    REQUIRE(outerValues.outerDrag.weights == &outer.Lod().velocityField.outerDragWeights);
+    REQUIRE(cloth_solver::UpdateVelocityFieldAccelerations(outer.state, outer.Lod(), outerValues,
+                                                           Vec3(0.0f, 0.0f, 0.0f)));
+    const Array<Vec3>& outerForces = outer.Lod().velocityField.forces;
+    CHECK(AeroTestSameVec(outerForces[0], AeroTestBits(0x40aaa2f9u, 0x4025dbb6u, 0xc183edcdu)));
+    CHECK(AeroTestSameVec(outerForces[1], AeroTestBits(0x407e29b0u, 0x3f8212ffu, 0xc12a1c5fu)));
 }
 
 // 점 기반 바람 golden(12.2.5절): double 독립 모사 값이다. k < 1, k가 1로 잘림, α = 0이면 바람 힘
@@ -423,41 +477,81 @@ TEST(ClothAerodynamics_PointWindGolden) {
                           AeroTestBits(0x38d1b717u, 0x00000000u, 0x00000000u)));
 }
 
-// 법선 시점(12.2.5절): substep 사이에 법선을 다시 계산하지 않는다. 삼각형이 없는 입자 하나라 다시
-// 계산하면 법선이 0이 되어 바람 힘이 사라진다. 두 substep 뒤 x·v는 numpy 모사(v += a × dt,
-// p = x + v × dt, v = (p − x) / dt) 값이다.
+// 법선 시점(12.2.5절·12.2.8절): Step 안 substep 사이에는 법선을 다시 계산하지 않는다(법선 계산은
+// Step 끝뿐이다). delta Step 하나(substep 2)와 delta/2 Step 둘(substep 1 — 그 사이에 법선을 다시
+// 계산)은 법선을 쓰지 않는 요소 공기 힘에서는 같은 bit이고(두 길의 차이는 법선 재계산뿐),
+// 법선을 쓰는 점 기반 바람에서는 갈린다(첫 substep 뒤 천이 기울어 법선이 바뀐다).
 TEST(ClothAerodynamics_NormalsHeldAcrossSubsteps) {
     SystemAllocator allocator;
-    ClothingData data(allocator);
-    data.config.usePointBasedWindModel = true;
-    data.config.dampingCoefficient = 0.0f;
-    const ClothSimMesh mesh(allocator);
-    const Vec3 positions[] = {Vec3(5.0f, 6.0f, 7.0f)};
-    const Vec3 velocities[] = {Vec3(12.5f, -40.25f, 3.0f)};
-    const float inverseMasses[] = {1.4285715f};
-    AeroTestDirect direct(allocator, data);
-    REQUIRE(direct.Init(allocator, Span<const Vec3>(positions, 1), Span<const Vec3>(velocities, 1),
-                        Span<const float>(inverseMasses, 1), Span<const uint32>(), mesh));
-    direct.state.m[0] = 0.7f;
-    direct.state.normals[0] = Vec3(0.6f, 0.0f, 0.8f);
-    direct.state.windVelocity = Vec3(450.0f, 120.0f, -35.0f);
-    direct.state.windAdaptation = 0.35f;
-    direct.cloth.gravity = Vec3(0.0f, 0.0f, -980.0f);
-    const float dt = 1.0f / 120.0f;
-    // 직접 만든 천의 실행 중 설정은 데이터 설정이다(13.6.1절).
-    direct.cloth.config = direct.cloth.data->config;
-    REQUIRE(cloth_solver::AdvanceOneTimeStep(direct.state, direct.cloth, direct.Lod(), dt, 1));
-    CHECK(AeroTestSameVec(direct.state.x[0], AeroTestBits(0x40a7daf6u, 0x40b67d75u, 0x40de44d8u)));
-    CHECK(AeroTestSameVec(direct.state.v[0], AeroTestBits(0x41eba8d3u, 0xc20ea625u, 0xc0cfbabfu)));
-    // 직접 만든 천의 실행 중 설정은 데이터 설정이다(13.6.1절).
-    direct.cloth.config = direct.cloth.data->config;
-    REQUIRE(cloth_solver::AdvanceOneTimeStep(direct.state, direct.cloth, direct.Lod(), dt, 1));
-    CHECK(AeroTestSameVec(direct.state.normals[0], Vec3(0.6f, 0.0f, 0.8f)));
-    CHECK(AeroTestSameVec(direct.state.x[0], AeroTestBits(0x40b43b1eu, 0x40ae33fdu, 0x40da029bu)));
-    CHECK(AeroTestSameVec(direct.state.v[0], AeroTestBits(0x4239a257u, 0xc1f89c0fu, 0xc17f864bu)));
+    Array<Vec3> whole(allocator);
+    Array<Vec3> halves(allocator);
+    REQUIRE(AeroTestSplitRun(allocator, false, false, whole));
+    REQUIRE(AeroTestSplitRun(allocator, false, true, halves));
+    REQUIRE(whole.Size() == 4);
+    CHECK(whole[2].x > 0.0f);
+    CHECK(AeroTestSameSpan(whole.View(), halves.View()));
+
+    Array<Vec3> pointWhole(allocator);
+    Array<Vec3> pointHalves(allocator);
+    REQUIRE(AeroTestSplitRun(allocator, true, false, pointWhole));
+    REQUIRE(AeroTestSplitRun(allocator, true, true, pointHalves));
+    REQUIRE(pointWhole.Size() == 4);
+    CHECK(pointWhole[2].x > 0.0f);
+    CHECK(!AeroTestSameSpan(pointWhole.View(), pointHalves.View()));
 }
 
-// 고정 입자 v 시점(9.7.4절·12.2.7절): 둘째 substep의 요소 힘은 고정 꼭짓점의 지난 substep 끝
+// frame → state(12.2.1절·12.2.8절): Step은 frame 바람 × 100f·적응 값·끔 표지를 state로 옮기고, 요소
+// 힘의 바람은 (천 바람 × 100f) + (frame 바람 × 100f)다. 같은 값을 손으로 넣은 요소 힘(식은
+// ElementGolden이 본다)과 bit가 같다 — × 100 빠짐, 칸 복사 빠짐, 두 바람 자리 뒤바뀜이 갈린다.
+TEST(ClothAerodynamics_FrameWindReachesState) {
+    SystemAllocator allocator;
+    ClothingData data(allocator);
+    REQUIRE(AeroTestSheetCloth(data, allocator));
+    data.sharedConfig.subdivisionCount = 1;
+    const Mat4 bones[] = {Mat4::Identity()};
+    ClothSolverFrame frame = AeroTestFrame(bones);
+    frame.windVelocity = Vec3(3.0f, -1.5f, -8.2f);
+    frame.windAdaptation = 0.35f;
+    frame.pointBasedWindDisablesAerodynamics = false;
+    ClothSolver solver(allocator);
+    REQUIRE(solver.AddCloth(data, frame));
+    REQUIRE(solver.SetActiveLod(0, 0));
+    auto settings = solver.RuntimeSettings(0);
+    REQUIRE(settings);
+    ClothRuntimeSettings runtime = settings.Value();
+    runtime.windVelocity = Vec3(1.5f, 0.25f, 0.5f);
+    runtime.fluidDensity = 1.3f;
+    REQUIRE(solver.SetRuntimeSettings(0, runtime));
+    REQUIRE(solver.Step(frame));
+
+    const ClothSolverState& state = ClothSolverTestAccess::State(solver);
+    CHECK(AeroTestSameVec(state.windVelocity, frame.windVelocity * 100.0f));
+    CHECK(state.windAdaptation == 0.35f);
+    CHECK(!state.pointBasedWindDisablesAerodynamics);
+
+    const ClothSimMesh mesh(allocator);
+    const Vec3 still[4] = {};
+    const float inverseMasses[] = {0.0f, 0.0f, 1.0f, 1.0f};
+    AeroTestDirect direct(allocator, data);
+    REQUIRE(direct.Init(allocator, Span<const Vec3>(AeroTestSheet, 4), Span<const Vec3>(still, 4),
+                        Span<const float>(inverseMasses, 4),
+                        Span<const uint32>(AeroTestSheetIndices, 6), mesh));
+    cloth_solver::ClothAirInput air;
+    air.fluidDensity = runtime.fluidDensity;
+    air.clothWind = runtime.windVelocity;
+    air.solverWind = frame.windVelocity * 100.0f;
+    const cloth_solver::ClothVelocityFieldValues values =
+        cloth_solver::MakeClothVelocityFieldValues(direct.Lod().velocityField, data.config, air);
+    REQUIRE(values.enabled);
+    REQUIRE(cloth_solver::UpdateVelocityFieldAccelerations(direct.state, direct.Lod(), values,
+                                                           Vec3(0.0f, 0.0f, 0.0f)));
+    REQUIRE(state.cloths.Size() == 1);
+    const Array<Vec3>& forces = state.cloths[0].lods[0].velocityField.forces;
+    CHECK(AeroTestSameSpan(forces.View(), direct.Lod().velocityField.forces.View()));
+    CHECK(!AeroTestSameVec(forces[0], Vec3(0.0f, 0.0f, 0.0f)));
+}
+
+// 고정 입자 v 시점(9.7.4절·12.2.8절): 둘째 substep의 요소 힘은 고정 꼭짓점의 지난 substep 끝
 // (p − x) / dt(1 / (1/60f) — 0x426fffff)를 읽는다. 그 substep의 animVelocities(7)나 지난 substep의
 // animVelocities(30)로 계산하면 갈린다. 첫 substep은 속도장을 꺼 동적 입자가 그대로 있다.
 TEST(ClothAerodynamics_KinematicVelocityTiming) {
@@ -503,7 +597,7 @@ TEST(ClothAerodynamics_KinematicVelocityTiming) {
     CHECK(!AeroTestSameVec(force, AeroTestBits(0xbce1cac0u, 0x00000000u, 0xc05c8d8du)));
 }
 
-// 진행(12.2.7절): 세운 천(위 변 고정, 중력 0)에 +x 바람이면 동적 입자가 +x로 간다. 점 기반 바람도
+// 진행(12.2.8절): 세운 천(위 변 고정, 중력 0)에 +x 바람이면 동적 입자가 +x로 간다. 점 기반 바람도
 // 같다. 바람이 없으면 그대로이고, 같은 입력 두 번은 같은 bit다.
 TEST(ClothAerodynamics_WindPushesSheet) {
     SystemAllocator allocator;

@@ -168,8 +168,10 @@ Result<void> InitSelfCollisionSpheres(const ClothSolverState& state,
                                       float stiffness) noexcept {
     spheres.pairs.Clear();
     const float diameter = 2.0f * spheres.radius;
-    // 12.3.3절 2·3: k ≤ 0이면 끝이다. D = 0이면 모든 쌍이 적용에서 빠지므로 찾지 않는다.
-    if (stiffness <= 0.0f || diameter == 0.0f) {
+    const float diameterSquared = diameter * diameter;
+    // 12.3.3절 2·3: k ≤ 0이면 끝이다. D² = 0(D = 0, 또는 아주 작은 R로 underflow)이면 모든 쌍이
+    // 적용에서 빠지므로 찾지 않는다(개정 85).
+    if (stiffness <= 0.0f || diameterSquared == 0.0f) {
         return Result<void>::Success();
     }
 
@@ -198,17 +200,17 @@ Result<void> InitSelfCollisionSpheres(const ClothSolverState& state,
     for (usize i = 0; i < count; ++i) {
         const uint32 thisParticle = spheres.particles[i];
         const usize base = i * ClothSphereCellValence;
-        const int32 key[3] = {spheres.cells[base], spheres.cells[base + 1],
-                              spheres.cells[base + 2]};
+        const int32 key[ClothSphereCellValence] = {spheres.cells[base], spheres.cells[base + 1],
+                                                   spheres.cells[base + 2]};
         if (auto added = ClothSphereAddChain(state, spheres, thisParticle, spheres.next[i], key);
             !added) {
             return added;
         }
 
         for (const auto& offset : ClothSphereForwardCells) {
-            const int32 neighbor[3] = {ClothSphereWrapAdd(key[0], offset[0]),
-                                       ClothSphereWrapAdd(key[1], offset[1]),
-                                       ClothSphereWrapAdd(key[2], offset[2])};
+            const int32 neighbor[ClothSphereCellValence] = {ClothSphereWrapAdd(key[0], offset[0]),
+                                                            ClothSphereWrapAdd(key[1], offset[1]),
+                                                            ClothSphereWrapAdd(key[2], offset[2])};
             const int32 head = spheres.heads[ClothSphereBucket(spheres, neighbor)];
             if (auto added = ClothSphereAddChain(state, spheres, thisParticle, head, neighbor);
                 !added) {
