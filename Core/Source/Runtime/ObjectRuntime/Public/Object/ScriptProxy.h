@@ -55,6 +55,23 @@ struct ScriptCallOutcome<void> {
     ErrorCode reason = ErrorCode::None;
 };
 
+// object의 실제 타입이 functionId(재정의 가능 함수의 ID)를 Sparks로 재정의했는지 묻는다
+// (Docs/Design/ScriptRuntime/46-ScriptObjects.ko.md 33.12절 so-D1 — 생성 대리의 첫 판정과 같다).
+// 스크립트 노드처럼 "구현이 있을 때만 부르는" 엔진 코드가 부르기 직전에 쓴다. R2 reload가 재정의를
+// 더하거나 지우면 다음 호출부터 결과가 바뀌므로 결과를 캐시하지 않는다.
+//
+// 결과: Overridden이면 재정의가 있다. NotOverridden은 재정의 없음과 Registry 밖 객체(기본값 레코드·
+// 직접 construct)다. OffThread는 Registry 소유 스레드가 아니어서 읽지 않았다는 뜻이고, NotReady는
+// 객체가 공개 전·회수 중·파괴 뒤라 스크립트 instance가 없을 수 있다는 뜻이다. 잠금을 잡지 않고
+// 할당하지 않는다.
+//
+// 사용 예:
+//   if (QueryScriptOverride(task, ReceiveExecuteId) == ScriptOverrideCheck::Overridden) {
+//       task.ReceiveExecute(owner);
+//   }
+ROCKS_OBJECTRUNTIME_API ScriptOverrideCheck QueryScriptOverride(const Object& object,
+                                                                const Guid& functionId) noexcept;
+
 namespace detail {
 
 // object의 실제 타입이 functionId를 스크립트로 구현했는지다. 소유 스레드가 아니면 슬롯을 읽지 않고

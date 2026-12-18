@@ -5,6 +5,7 @@
 #include <AssetCooker/CookHeaderHashes.h>
 #include <AssetCooker/CookProject.h>
 #include <AssetNugget/NuggetCache.h>
+#include <AssetRuntime/LocalizedAssetCulture.h>
 #include <Base/NumericLimits.h>
 #include <Config/ConfigContext.h>
 #include <Core/Build/BuildInfo.h>
@@ -247,6 +248,14 @@ Result<void> AppendConfigField(StringBuilderBase& out, const CookConfigFailure& 
     case CookConfigField::RenderPaths:
         return out.TryAppendFormat("invalid renderPaths[{}] (ForwardPlus or Deferred, once each)",
                                    failure.index);
+    case CookConfigField::Cultures:
+        // item은 LocalizedCultureFolder다(Valid면 앞 원소와 같은 이름).
+        return failure.item == static_cast<uint32>(LocalizedCultureFolder::Valid)
+                   ? out.TryAppendFormat("invalid cultures[{}] (listed twice)", failure.index)
+                   : out.TryAppendFormat(
+                         "invalid cultures[{}] ({})", failure.index,
+                         LocalizedCultureFolderName(static_cast<LocalizedCultureFolder>(
+                             static_cast<uint8>(failure.item))));
     case CookConfigField::None:
         break;
     }

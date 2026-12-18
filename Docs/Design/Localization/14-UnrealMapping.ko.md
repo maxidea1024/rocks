@@ -26,6 +26,6 @@
 | GatherText 9단계(`Config/Localization/Editor.ini`) | `text-sync`·`text-check` | |
 | StringTable·`LOCTABLE`(STR 109–137행) | 없음(스크립트 `Loc`, 에셋 Text) | |
 | `/Game/L10N/<culture>/`(`PackageLocalizationCache.cpp` 377–395행 — 새 로드부터) | `/Game/Localized/<언어>/` | 새 로드부터(같음) |
-| `CulturesToStage`·`-CookCultures=`(CK 412–422행) | `Localization.cultures`·`--cultures` | |
+| `CulturesToStage`·`-CookCultures=`(CK 412–422행) | `CookSettings.cultures`(LZ5d2b)·`--cultures` | |
 | 편집기 저장 때 키 재발급, PIE 복제 제외(`TextHistory.cpp` 868–893행) | 복제·다른 에셋 붙여 넣기 때 재발급, Tryout 제외 | |
 | `UObjectDisplayNames`·`UObjectToolTips` 경로 키 | 메타데이터 안정 ID 키 | |

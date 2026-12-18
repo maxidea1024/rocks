@@ -2,7 +2,47 @@
 
 namespace rocks::ui {
 
-WidgetAnimation::WidgetAnimation(Allocator& allocator) noexcept : tracks_(allocator) {
+WidgetAnimation::WidgetAnimation(Allocator& allocator) noexcept
+    : tracks_(allocator), events_(allocator) {
+}
+
+Result<void> WidgetAnimation::AddEventKey(float time, Guid function) noexcept {
+    if (!math::IsFinite(time) || time < 0 || function == Guid{}) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 같은 시각 키 뒤에 넣는다(넣은 순서 유지).
+    usize index = events_.Size();
+    while (index > 0 && events_[index - 1].time > time) {
+        --index;
+    }
+
+    return events_.TryInsert(WidgetAnimationEventKey{time, function}, index);
+}
+
+Result<void> WidgetAnimation::RemoveEventKey(usize index) noexcept {
+    if (index >= events_.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return events_.TryRemoveAt(index);
+}
+
+Span<const WidgetAnimationEventKey> WidgetAnimation::EventKeys() const noexcept {
+    return events_.View();
+}
+
+void WidgetAnimation::SetEventDirections(bool forward, bool backward) noexcept {
+    eventsForward_ = forward;
+    eventsBackward_ = backward;
+}
+
+bool WidgetAnimation::FiresEventsForward() const noexcept {
+    return eventsForward_;
+}
+
+bool WidgetAnimation::FiresEventsBackward() const noexcept {
+    return eventsBackward_;
 }
 
 Result<void> WidgetAnimation::SetDuration(float seconds) noexcept {

@@ -1,11 +1,13 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
 #include <Core/TypeKey.h>
 #include <Object/ObjectRefs.h>
 #include <Object/RuntimeTypeOps.h>
 #include <ScriptWorld/ScriptInputSystem.h>
 #include <ScriptWorld/ScriptWorldContext.h>
+#include <World/ScriptObjectHost.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -54,8 +56,15 @@ class ScriptSession;
 // 파일·Tryout). catalog 없이 World를 만드는 호스트(시험)는 목록에 넣는다:
 //   config.worldSubsystems.TryPushBack(ScriptWorldSubsystem::Type());
 //
+// 스크립트 객체 host다(Docs/Design/ScriptRuntime/46-ScriptObjects.ko.md 33.12절 so-D3): Game·
+// Tryout World의 Initialize가 끝에 World::SetScriptObjectHost로 자신을 꽂는다. World 범위 Sparks
+// 객체(Ai 스크립트 노드 등)를 만들어 `$init`·prepare·Awake·Enable을 부르고, 파괴 때 Disable·
+// Destroy를 부른다(스크립트 호출 안의 파괴는 그 호출 끝까지 미룬다). EndPlay가 남은 객체를 끝내고
+// host를 뗀다.
+//
 // 스레드: World의 게임 스레드 전용이다.
-class ROCKS_SCRIPTWORLD_API ScriptWorldSubsystem final : public WorldSubsystem {
+class ROCKS_SCRIPTWORLD_API ScriptWorldSubsystem final : public WorldSubsystem,
+                                                         public ScriptObjectHost {
 public:
     explicit ScriptWorldSubsystem(Allocator& allocator) noexcept;
     ~ScriptWorldSubsystem() override;
@@ -117,6 +126,23 @@ public:
         return services_[index].object;
     }
 
+    // ScriptObjectHost(33.12절 so-D4·so-D5·so-D9 — World::CreateScriptObject 등이 부른다).
+    Result<RootRef<Object>>
+    CreateScriptObject(TypeId type, ObjectHandle outer,
+                       const ScriptObjectPrepare& prepare) noexcept override;
+    void DestroyScriptObject(ObjectHandle object) noexcept override;
+    void CancelPendingScriptCalls(ObjectHandle object) noexcept override;
+
+    // 이 host가 만들어 아직 끝내지 않은 스크립트 객체 수다(파괴 대기 포함 — 시험·진단).
+    usize ScriptObjectCount() const noexcept {
+        return scriptObjects_.Size();
+    }
+
+    // 스크립트 호출 끝까지 미룬 파괴 수다(시험·진단).
+    usize DeferredScriptObjectDestroys() const noexcept {
+        return deferredDestroys_.Size();
+    }
+
 private:
     // WorldService instance 하나의 호스트 상태다.
     struct ServiceState {
@@ -130,6 +156,17 @@ private:
         bool enabled = false;
         bool started = false;
     };
+
+    // host가 만든 스크립트 객체 하나다(so-D7 — 함수표는 캐시하지 않는다). pin은 미룬 파괴 동안의
+    // 루트다(queued일 때만).
+    struct ScriptObjectState {
+        ObjectHandle object;
+        RootRef<Object> pin;
+        // Enable이 끝났고 Disable 전인지, 파괴를 미뤘는지다.
+        bool enabled = false;
+        bool queued = false;
+    };
+
     static Result<void> RunInput(World& world, const TickContext& context, void* user) noexcept;
     static Result<void> RunFixedResume(World& world, const TickContext& context,
                                        void* user) noexcept;
@@ -166,6 +203,38 @@ private:
     // handle의 service 상태다(없으면 nullptr).
     ServiceState* FindService(ObjectHandle handle) noexcept;
 
+    // --- 스크립트 객체 host(ScriptWorldObjects.cpp — 33.12절) ---
+
+    // 추적 표에 하나를 더 넣을 자리와 미룬 파괴 목록 자리를 잡는다(가득이면 회수된 항목을 먼저
+    // 걸러 낸다 — so-D7). 실패는 OutOfMemory다.
+    Result<void> ReserveScriptObject(World& world) noexcept;
+    // CreateScriptObject의 만들기 단계(NewObject → 거울 → `$init` → prepare → Awake → Enable)다.
+    // 실패하면 만든 것을 되돌린다(원인 Error 로그).
+    Result<RootRef<Object>> MakeScriptObject(World& world, TypeId type, ObjectHandle outer,
+                                             const ScriptObjectPrepare& prepare,
+                                             StringView name) noexcept;
+    // 만든 객체를 표 끝과 색인에 넣는다(표 자리는 ReserveScriptObject가 잡았다 — 색인 실패는
+    // OutOfMemory로 표를 되돌린다).
+    Result<void> TrackScriptObject(ObjectHandle object) noexcept;
+    // 추적 항목이다(없으면 nullptr — 표가 바뀌면 무효).
+    ScriptObjectState* FindScriptObject(ObjectHandle object) noexcept;
+    // 추적 항목을 표·색인·미룬 목록에서 뺀다(끝 원소를 옮겨 채운다 — 할당 없음).
+    void ForgetScriptObject(ObjectHandle object) noexcept;
+    // 객체 파괴를 요청하고 추적 항목을 뺀다(만들기 되돌림·파괴 끝).
+    void DropScriptObject(World& world, ObjectHandle object) noexcept;
+    // 지금 끝낸다: Enable됐으면 Disable, 그다음 Destroy hook, 그다음 파괴 요청(so-D5).
+    void DestroyScriptObjectNow(World& world, ObjectHandle object) noexcept;
+    // 스크립트 객체 하나의 수명 hook이다(함수표는 부를 때 타입에서 읽는다 — 오류는 Warning 로그,
+    // 생성 hook은 호출자가 실패로 본다).
+    Result<ExternalLifecycleOutcome> RunObjectHook(World& world, ObjectHandle object,
+                                                   const ExternalLifecycleCall& call) noexcept;
+    // 남은 스크립트 객체를 표의 역순으로 모두 Disable → 모두 Destroy하고 표를 비운다(so-D6). 객체는
+    // 소유자가 쥔 채 남는다(미룬 파괴는 파괴 요청까지 한다).
+    void EndScriptObjects(World& world) noexcept;
+    // session 진입 끝의 일(ScriptSession::SetEntryEndWork — user는 이 subsystem): 미룬 파괴를 요청
+    // 순으로 적용한다(재진입은 바깥 적용이 이어 받는다).
+    static void ApplyDeferredDestroys(void* user) noexcept;
+
     // runtime 관찰자(f2b-D4 — user는 이 subsystem): service handle은 자기 상태로, 그 밖은 World로.
     static void OnStartDone(void* user, ObjectHandle handle) noexcept;
     static void OnTickState(void* user, ObjectHandle handle, bool stopped) noexcept;
@@ -185,6 +254,15 @@ private:
     World* world_ = nullptr;
     // 만든 순의 WorldService다(instance 수명은 문맥 `services`가 쥔다).
     Array<ServiceState> services_;
+    // host가 만든 스크립트 객체(빼면 끝 원소가 채운다 — so-D6), handle → 표 번호 색인, 미룬 파괴
+    // 요청(요청 순 — 용량은 표 용량 이상)이다.
+    Array<ScriptObjectState> scriptObjects_;
+    HashMap<ObjectHandle, uint32> scriptObjectIndex_;
+    Array<ObjectHandle> deferredDestroys_;
+    // 미룬 파괴를 적용하는 중이다(진입 끝 재진입 막기).
+    bool applyingDestroys_ = false;
+    // 스크립트 객체 자동 이름의 다음 번호다(`<Class>_<n>` — so-D4).
+    uint64 nextScriptObjectName_ = 0;
     // `World` 문맥 객체의 생성 루트다(묶은 동안).
     RootRef<ScriptWorldContext> context_;
     // `Input` 문맥 객체의 생성 루트다(묶은 동안).

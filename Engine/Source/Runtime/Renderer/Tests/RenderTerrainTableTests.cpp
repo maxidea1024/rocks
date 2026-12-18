@@ -12,6 +12,7 @@
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/RenderTerrainTable.h>
+#include <Renderer/TerrainLod.h>
 #include <TestSupport/Test.h>
 #include <string.h>
 
@@ -142,6 +143,8 @@ TerrainRenderDesc TerrainAt(double x) noexcept {
     desc.bounds.boxExtent = Vec3d(63.0, 63.0, 10.0);
     desc.bounds.sphereRadius = 90.0;
     desc.heightmap = render::RenderTextureRef{SlotHandle{3, 1}};
+    // component마다 다른 LOD 격자 칸이다(100 cm마다 한 칸 — 같은 칸 거부에 걸리지 않는다).
+    desc.gridCoord = IntVec2(static_cast<int32>(x / 100.0), 0);
     desc.materials = TerrainMaterials;
     desc.lodToMaterial = TerrainLodMaterials;
     desc.lastLodIndex = MaxLod;
@@ -260,8 +263,9 @@ TEST(Renderer_TerrainTableApplies) {
 
 // 거부: 모르는 id 제거·갱신, 이미 산 index, 오래된 generation, 텍스처 null, 목록 밖 lodToMaterial,
 // LOD 수와 다른 lodToMaterial, 살아 있지 않은 머티리얼, UE가 받지 않는 subsection 배치(2의
-// 거듭제곱이 아닌 정점 수·7칸 미만), 최대 LOD를 넘는 LOD 번호·강제 LOD, 0인 blend 범위. 모두
-// 세고 Error를 남기며 사용자·GPU 행을 잡지 않는다.
+// 거듭제곱이 아닌 정점 수·7칸 미만), 최대 LOD를 넘는 LOD 번호·강제 LOD, 마지막 LOD와 다른 강제
+// LOD, UE 불변식을 어긴 화면 크기(LOD0² = LOD1²·분포² = 1), ±2^24 밖 격자 좌표·시작 칸, 0인 blend
+// 범위. 모두 세고 Error를 남기며 사용자·GPU 행을 잡지 않는다.
 TEST(Renderer_TerrainTableRejects) {
     TerrainCapturedLogs logs;
     LogInstallScope installed(logs.logs);
@@ -291,11 +295,25 @@ TEST(Renderer_TerrainTableRejects) {
     tinyLayout.componentSizeQuads = 3 * Subsections;
     TerrainRenderDesc forcedTooFine = TerrainAt(0.0);
     forcedTooFine.forcedLod = MaxLod + 1;
+    TerrainRenderDesc forcedNotLast = TerrainAt(0.0);
+    forcedNotLast.forcedLod = MaxLod - 1;
+    TerrainRenderDesc sameScreenSize = TerrainAt(0.0);
+    sameScreenSize.lod1ScreenSizeSquared = sameScreenSize.lod0ScreenSizeSquared;
+    TerrainRenderDesc flatDistribution = TerrainAt(0.0);
+    flatDistribution.lodOnePlusDistributionScalarSquared = 1.0f;
+    TerrainRenderDesc farGrid = TerrainAt(0.0);
+    farGrid.gridCoord = IntVec2(render::TerrainMaxGridCoord + 1, 0);
+    TerrainRenderDesc farBase = TerrainAt(0.0);
+    farBase.sectionBase = IntVec2(0, -render::TerrainMaxGridCoord - 1);
     const RenderTerrainAdd bad[] = {
-        {Terrain(0, 2), TerrainAt(0.0)}, {Terrain(1, 0), TerrainAt(0.0)}, {Terrain(2), noTexture},
-        {Terrain(3), outOfRange},        {Terrain(4), shortLods},         {Terrain(5), dead},
-        {Terrain(6), badLayout},         {Terrain(7), tooFine},           {Terrain(8), zeroBlend},
-        {Terrain(11), tinyLayout},       {Terrain(12), forcedTooFine}};
+        {Terrain(0, 2), TerrainAt(0.0)}, {Terrain(1, 0), TerrainAt(0.0)},
+        {Terrain(2), noTexture},         {Terrain(3), outOfRange},
+        {Terrain(4), shortLods},         {Terrain(5), dead},
+        {Terrain(6), badLayout},         {Terrain(7), tooFine},
+        {Terrain(8), zeroBlend},         {Terrain(11), tinyLayout},
+        {Terrain(12), forcedTooFine},    {Terrain(13), forcedNotLast},
+        {Terrain(14), sameScreenSize},   {Terrain(15), flatDistribution},
+        {Terrain(16), farGrid},          {Terrain(17), farBase}};
     const RenderTerrainUpdate badUpdates[] = {{Terrain(9), TerrainAt(0.0)}, {Terrain(0), dead}};
     const RenderTerrainId badRemoves[] = {Terrain(10)};
     SceneChangeList changes;
@@ -303,8 +321,8 @@ TEST(Renderer_TerrainTableRejects) {
     changes.terrainUpdates = badUpdates;
     changes.terrainRemoves = badRemoves;
     REQUIRE(bench.Apply(changes));
-    CHECK(bench.table.ContractViolations() == 14 && bench.table.LiveCount() == 1);
-    CHECK(logs.Count(LogLevel::Error, ViolationTemplate) == 14);
+    CHECK(bench.table.ContractViolations() == 19 && bench.table.LiveCount() == 1);
+    CHECK(logs.Count(LogLevel::Error, ViolationTemplate) == 19);
     CHECK(bench.Users() == 1 && bench.gpu.ExternalRowCount() == 1);
     // 거부된 갱신은 값을 바꾸지 않는다.
     CHECK(bench.table.Find(Terrain(0))->materials[0] == renderer_test::DrawMaterialId);
@@ -392,6 +410,81 @@ TEST(GpuScene_ExternalRowsLifecycle) {
     TerrainBench small(1);
     REQUIRE(small.gpu.AcquireExternalRow(entry).IsOk());
     CHECK(small.gpu.AcquireExternalRow(entry).Error() == ErrorCode::CapacityExceeded);
+}
+
+// LOD 그룹 격자(45.2.7절 TNR1b1): 키 오름차순 그룹, 그룹 격자는 격자 좌표 최소·최대 사각형,
+// offset은 앞 그룹 칸 수의 합이다. 같은 칸의 둘째 행은 그리지 않고 Error, 제거·격자 좌표 교체는
+// 다시 만든다. view LOD 블록의 빈 칸은 −1, 그리는 칸은 그 view LOD다.
+TEST(Renderer_TerrainTableLodGroups) {
+    TerrainCapturedLogs logs;
+    LogInstallScope installed(logs.logs);
+    TerrainBench bench;
+    REQUIRE(bench.materials.ready);
+    const auto at = [](uint64 key, int32 x, int32 y, int32 forcedLod) noexcept {
+        TerrainRenderDesc desc = TerrainAt(0.0);
+        desc.lodGroupKey = key;
+        desc.gridCoord = IntVec2(x, y);
+        // 강제 LOD는 마지막 LOD와 같다(ValidateDesc — UE 규칙).
+        desc.forcedLod = forcedLod;
+        desc.lastLodIndex = forcedLod;
+        desc.lodToMaterial =
+            Span<const uint8>(TerrainLodMaterials, static_cast<usize>(forcedLod) + 1);
+        return desc;
+    };
+    const RenderTerrainAdd adds[] = {{Terrain(0), at(7, 2, 3, 1)},
+                                     {Terrain(1), at(7, 3, 3, 2)},
+                                     {Terrain(2), at(1, 0, 0, 3)},
+                                     {Terrain(3), at(7, 2, 5, 4)},
+                                     {Terrain(4), at(7, 3, 3, 5)}};
+    SceneChangeList first;
+    first.terrainAdds = adds;
+    REQUIRE(bench.Apply(first));
+    REQUIRE(bench.table.LodGroups().Size() == 2);
+    const render::TerrainLodGroup& small = bench.table.LodGroups()[0];
+    const render::TerrainLodGroup& large = bench.table.LodGroups()[1];
+    CHECK(small.key == 1 && small.offset == 0 && small.size == IntVec2(1, 1));
+    CHECK(large.key == 7 && large.offset == 1 && large.min == IntVec2(2, 3) &&
+          large.size == IntVec2(2, 3));
+    CHECK(bench.table.LodCellCount() == 7);
+    CHECK(bench.table.LodCell(2) == 0 && bench.table.LodCell(0) == 1 &&
+          bench.table.LodCell(1) == 2 && bench.table.LodCell(3) == 5);
+    CHECK(bench.table.LodGroupOf(0) == 1 && bench.table.LodGroupOf(2) == 0);
+    // 같은 칸(7, (3, 3))의 뒤 행(4)은 그리지 않는다.
+    CHECK(bench.table.LodCell(4) == render::NoTerrainLodCell);
+    CHECK(logs.Count(LogLevel::Error,
+                     "Render terrain {Index} shares LOD group {Key} grid cell ({X}, {Y}) with "
+                     "terrain {Other}; it is not drawn") == 1);
+
+    // view 블록: 강제 LOD가 칸 값이고 빈 칸은 −1이다(view 강제 값은 모두를 이긴다).
+    float block[7] = {};
+    render::FillTerrainLodBlock(bench.table, Vec3d(), Mat4d::Identity(), {}, block);
+    CHECK(block[0] == 3.0f && block[1] == 1.0f && block[2] == 2.0f && block[5] == 4.0f);
+    CHECK(block[3] == render::TerrainMissingLod && block[4] == render::TerrainMissingLod &&
+          block[6] == render::TerrainMissingLod);
+    render::TerrainLodOverrides overrides;
+    overrides.view = 0;
+    render::FillTerrainLodBlock(bench.table, Vec3d(), Mat4d::Identity(), overrides, block);
+    CHECK(block[0] == 0.0f && block[5] == 0.0f && block[3] == render::TerrainMissingLod);
+    // 블록 크기가 다르면 쓰지 않는다.
+    float wrong[3] = {9.0f, 9.0f, 9.0f};
+    render::FillTerrainLodBlock(bench.table, Vec3d(), Mat4d::Identity(), {}, wrong);
+    CHECK(wrong[0] == 9.0f);
+
+    // 제거하면 다시 만든다: (2, 5)가 빠지면 그룹 7은 2×1이고, 같은 칸을 놓친 행 4가 이제 그린다.
+    const RenderTerrainId removes[] = {Terrain(3), Terrain(1)};
+    SceneChangeList second;
+    second.terrainRemoves = removes;
+    REQUIRE(bench.Apply(second));
+    CHECK(bench.table.LodCellCount() == 3 && bench.table.LodGroups()[1].size == IntVec2(2, 1));
+    CHECK(bench.table.LodCell(4) == 2 && bench.table.LodCell(3) == render::NoTerrainLodCell);
+
+    // 격자 좌표 교체도 다시 만든다(같은 좌표 교체는 그대로다).
+    const RenderTerrainUpdate updates[] = {{Terrain(4), at(7, 6, 3, 5)}};
+    SceneChangeList third;
+    third.terrainUpdates = updates;
+    REQUIRE(bench.Apply(third));
+    CHECK(bench.table.LodGroups()[1].size == IntVec2(5, 1) && bench.table.LodCellCount() == 6);
+    CHECK(bench.table.LodCell(4) == 5);
 }
 
 } // namespace render_terrain_table_tests_file
