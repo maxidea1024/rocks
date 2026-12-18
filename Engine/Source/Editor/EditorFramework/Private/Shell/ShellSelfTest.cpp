@@ -45,7 +45,9 @@
 #include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellPanelIds.h>
+#include <EditorBackend/AssetEditing/AssetCreateInitializer.h>
 #include <EditorBackend/AssetEditing/AssetDocument.h>
+#include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <EditorBackend/GraphEditing/GraphEditSession.h>
 #include <EditorBackend/GraphEditing/GraphEditing.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
@@ -200,6 +202,20 @@ constexpr StringView AssetWindowSelfTestName = "HoleLayer";
 constexpr StringView MaterialWindowSelfTestPath = "/Engine/Materials/M_DefaultSurface";
 constexpr StringView MaterialWindowEditorName = "MaterialEditor";
 constexpr StringView MaterialWindowFileName = "MaterialWindow.ppm";
+// 메시 창 검사 대상이다(EditorMesh 편집기 둘 — MeshEditor 6.9절). self-test 프로젝트의 /Game에 빈
+// 메시를 만들어 연다(엔진 콘텐츠에 메시가 없다). 도구 이름으로 타입을 찾는다(EditorFramework는 Mesh
+// 모듈에 의존하지 않는다).
+struct MeshWindowSelfTestRow {
+    StringView toolName;
+    StringView path;
+    StringView editorName;
+    StringView fileName;
+};
+constexpr MeshWindowSelfTestRow MeshWindowSelfTestRows[] = {
+    {"StaticMesh", "/Game/SelfTest/SM_SelfTestMesh", "StaticMeshEditor", "StaticMeshWindow.ppm"},
+    {"SkeletalMesh", "/Game/SelfTest/SK_SelfTestMesh", "SkeletalMeshEditor",
+     "SkeletalMeshWindow.ppm"},
+};
 // 머티리얼 창 그래프 편집 검사가 초점을 주려고 누르는 빈 캔버스 자리다(창 내용 칸 비율 — 오른쪽
 // 위, 기본 배치에서 Graph 탭이고 엔진 머티리얼 노드가 없는 곳).
 constexpr float MaterialWindowCanvasClickX = 0.92f;
@@ -2072,6 +2088,76 @@ void CheckMaterialWindow(Allocator& allocator, ui::UiWindowSet& windows, ShellAs
            "the material editor window closes and keeps the package");
 }
 
+// 메시 창 검사다(MeshEditor 6.9절 MX1): self-test 프로젝트 /Game에 빈 StaticMesh·SkeletalMesh를
+// 만들어(CreateAsset — 타입 기본값) 종류 등록부로 열면 EditorMesh 편집기 창(독 영역 — Viewport 자리
+// 글·세부 탭)이 열린다. 그려졌는지 보고 캡처한 뒤 편집기 모듈 검사를 돌리고, 같은 에셋을 다시 열면
+// 같은 창인지 보고 닫는다(패키지는 열린 채다). /Game에 쓰므로 self-test 프로젝트에서만 부른다.
+void CheckMeshWindows(Allocator& allocator, ui::UiWindowSet& windows, ShellAssets& assets,
+                      AssetKindRegistry& kinds, ShellAssetEditors* assetEditors,
+                      const ShellExtensions& extensions, const auto& expect) noexcept {
+    if (assetEditors == nullptr) {
+        return;
+    }
+
+    for (const MeshWindowSelfTestRow& row : MeshWindowSelfTestRows) {
+        auto lease = assets.Types().AcquireByToolName(
+            Span<const char>(row.toolName.Data(), row.toolName.ByteCount()));
+        if (!lease) {
+            expect(false, "the shell type session has the mesh type");
+            continue;
+        }
+
+        const TypeId type = lease.Value().Schema().id;
+        AssetOperationReport report(allocator);
+        const bool created =
+            assets.Session().CreateAsset(row.path, type, AssetCreateInitializer{}, report).IsOk();
+        expect(created, "an empty mesh asset is made in the self-test project");
+        if (!created) {
+            continue;
+        }
+
+        const AssetId id = report.id;
+        const bool opened = kinds.Open(type, id).IsOk();
+        ui::UiWindow* window = assetEditors->FindWindow(id);
+        ui::Element* content = assetEditors->FindContent(id);
+        expect(opened && window != nullptr && content != nullptr &&
+                   assetEditors->FindEditorName(id) == row.editorName &&
+                   ui::ElementCast<ui::DockManager>(content) != nullptr,
+               "the mesh opens in its mesh editor window");
+        if (!opened || window == nullptr || content == nullptr || !DrawShellFrames(windows)) {
+            expect(false, "the mesh editor window is shown");
+            (void)assetEditors->Close(id);
+            (void)DrawShellFrames(windows);
+            continue;
+        }
+
+        ShellImage image(allocator);
+        if (DrawShellFrames(windows) && Capture(windows, *window, image)) {
+            auto bounds = content->GetGeometry().WindowBounds();
+            const PixelRect rect =
+                bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
+            expect(HasMarksOnOwnBackground(image.View(), rect),
+                   "the mesh editor window content is drawn");
+            expect(WriteCapture(allocator, image, row.fileName),
+                   "the mesh editor window capture is written");
+        } else {
+            expect(false, "the mesh editor window is captured");
+        }
+
+        expect(extensions.RunAssetEditorSelfCheck(type, *content, {}),
+               "the mesh editor checks its window content");
+        // 다시 열면 열린 창을 앞으로 가져온다(UE 열린 편집기 — 새 창 없음).
+        expect(kinds.Open(type, id).IsOk() && assetEditors->FindWindow(id) == window &&
+                   assetEditors->FindContent(id) == content,
+               "opening the mesh again keeps its window");
+        expect(DrawShellFrames(windows), "the mesh window draws after its content check");
+        expect(assetEditors->Close(id).IsOk() && DrawShellFrames(windows) &&
+                   assetEditors->FindWindow(id) == nullptr &&
+                   assets.Session().Packages().Find(id) != nullptr,
+               "the mesh editor window closes and keeps the package");
+    }
+}
+
 // Open Level 대화상자 검사다(33.13절 4 ST8d5b): 명령이 켜져 있고, 열면 활성 모달 창에 선택기가
 // 그려지며(OpenLevel.ppm), Escape(검색 칸 초점에서 올라온 키)가 Cancel로 닫는다 — 레벨은 열리지
 // 않는다.
@@ -3287,6 +3373,9 @@ int32 RunShellSelfTest(
         allocator, windows, primary, assets, kinds, assetEditors,
         {.progress = progress, .extensions = extensions, .mainDrawers = *content.drawers}, expect);
     CheckMaterialWindow(allocator, windows, assets, kinds, assetEditors, extensions, expect);
+    if (scratchProject) {
+        CheckMeshWindows(allocator, windows, assets, kinds, assetEditors, extensions, expect);
+    }
     CheckOpenLevelDialog(allocator, windows, primary, levels, expect);
     CheckNewLevelDialog(allocator, windows, primary, levels, expect);
     CheckImportContentDialog(allocator, windows, primary, toolBar, expect);
