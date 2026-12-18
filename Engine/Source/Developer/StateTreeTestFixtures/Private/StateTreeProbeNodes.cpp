@@ -1,0 +1,220 @@
+#include <StateTree/Execution/StateTreeExecutionContext.h>
+#include <StateTree/StateTreeBuildContext.h>
+#include <StateTreeTestFixtures/ProbeCondition.h>
+#include <StateTreeTestFixtures/ProbeConditionRuntime.h>
+#include <StateTreeTestFixtures/ProbeEvaluator.h>
+#include <StateTreeTestFixtures/ProbeEvaluatorRuntime.h>
+#include <StateTreeTestFixtures/ProbeTask.h>
+#include <StateTreeTestFixtures/ProbeTaskRuntime.h>
+#include <StateTreeTestFixtures/ProbeAllocatingInstanceData.generated.h>
+#include <StateTreeTestFixtures/TestTaskInstanceData.generated.h>
+
+// 실행 시험 노드(ProbeTask·ProbeCondition·ProbeEvaluator)의 실행 노드다(Docs/Design/StateTree
+// 4.14절). 콜백을 TestCallLog에 기록한다.
+namespace rocks::state_tree_fixture {
+
+namespace {
+
+void ProbeRecord(TestCallLog* log, const StateTreeRuntimeNode& node, TestCall call,
+                 StateTreeStateChangeType changeType, StateTreeStateHandle state,
+                 StateTreeRunStatus status, int32 value) noexcept {
+    if (log != nullptr) {
+        log->Add(node.NodeName(), call, changeType, state, status, value);
+    }
+}
+
+void ProbeCountLive(int32* live, int32 delta) noexcept {
+    if (live != nullptr) {
+        *live += delta;
+    }
+}
+
+} // namespace
+
+Result<UniquePtr<StateTreeRuntimeNode>>
+ProbeTask::CreateRuntimeNode(StateTreeBuildContext& context) const noexcept {
+    return context.MakeNode<ProbeTaskRuntime>(*this);
+}
+
+StateTreeInstanceDefaults ProbeTask::InstanceDefaults() const noexcept {
+    return StateTreeInstanceDefaults::Of(instance);
+}
+
+Result<UniquePtr<StateTreeRuntimeNode>>
+ProbeCondition::CreateRuntimeNode(StateTreeBuildContext& context) const noexcept {
+    return context.MakeNode<ProbeConditionRuntime>(*this);
+}
+
+StateTreeInstanceDefaults ProbeCondition::InstanceDefaults() const noexcept {
+    return allocatingInstance ? StateTreeInstanceDefaults::Of(allocating)
+                              : StateTreeInstanceDefaults::Of(instance);
+}
+
+Result<UniquePtr<StateTreeRuntimeNode>>
+ProbeEvaluator::CreateRuntimeNode(StateTreeBuildContext& context) const noexcept {
+    return context.MakeNode<ProbeEvaluatorRuntime>(log, liveCounter);
+}
+
+StateTreeInstanceDefaults ProbeEvaluator::InstanceDefaults() const noexcept {
+    return StateTreeInstanceDefaults::Of(instance);
+}
+
+ProbeTaskRuntime::ProbeTaskRuntime(const ProbeTask& source) noexcept
+    : log_(source.log), live_(source.liveCounter), enterResult_(source.enterResult),
+      tickResult_(source.tickResult), ticksBeforeResult_(source.ticksBeforeResult),
+      stopIn_(source.stopIn), stopStatus_(source.stopStatus), restartIn_(source.restartIn) {
+    shouldCallTick_ = source.shouldCallTick;
+    shouldStateChangeOnReselect_ = source.shouldStateChangeOnReselect;
+    shouldAffectTransitions_ = source.shouldAffectTransitions;
+    ProbeCountLive(live_, 1);
+}
+
+ProbeTaskRuntime::~ProbeTaskRuntime() noexcept {
+    ProbeCountLive(live_, -1);
+}
+
+void ProbeTaskRuntime::StopIf(StateTreeExecutionContext& context,
+                              ProbeStopPoint point) const noexcept {
+    if (stopIn_ == point) {
+        context.Stop(stopStatus_);
+    }
+
+    if (restartIn_ == point) {
+        const StateTreeRunStatus started = context.Start();
+        ProbeRecord(log_, *this, TestCall::ReentrantStart, StateTreeStateChangeType::None,
+                    StateTreeStateHandle{}, started, 0);
+        const StateTreeRunStatus ticked = context.Tick(0.0f);
+        ProbeRecord(log_, *this, TestCall::ReentrantTick, StateTreeStateChangeType::None,
+                    StateTreeStateHandle{}, ticked, 0);
+    }
+}
+
+StateTreeRunStatus
+ProbeTaskRuntime::EnterState(StateTreeExecutionContext& context,
+                             const StateTreeTransitionResult& transition) const noexcept {
+    const auto* instance = context.InstanceDataAs<TestTaskInstanceData>(*this);
+    ProbeRecord(log_, *this, TestCall::EnterState, transition.changeType, transition.currentState,
+                transition.currentRunStatus, instance->value);
+    StopIf(context, ProbeStopPoint::EnterState);
+    return enterResult_;
+}
+
+void ProbeTaskRuntime::ExitState(StateTreeExecutionContext& context,
+                                 const StateTreeTransitionResult& transition) const noexcept {
+    const auto* instance = context.InstanceDataAs<TestTaskInstanceData>(*this);
+    ProbeRecord(log_, *this, TestCall::ExitState, transition.changeType, transition.currentState,
+                transition.currentRunStatus, instance->value);
+    StopIf(context, ProbeStopPoint::ExitState);
+}
+
+void ProbeTaskRuntime::StateCompleted(
+    StateTreeExecutionContext& context, StateTreeRunStatus completionStatus,
+    const StateTreeActiveStates& completedActiveStates) const noexcept {
+    const StateTreeStateHandle leaf = completedActiveStates.IsEmpty()
+                                          ? StateTreeStateHandle{}
+                                          : completedActiveStates.Last().state;
+    ProbeRecord(log_, *this, TestCall::StateCompleted, StateTreeStateChangeType::None, leaf,
+                completionStatus, static_cast<int32>(completedActiveStates.Num()));
+    StopIf(context, ProbeStopPoint::StateCompleted);
+}
+
+StateTreeRunStatus ProbeTaskRuntime::Tick(StateTreeExecutionContext& context,
+                                          float deltaTime) const noexcept {
+    static_cast<void>(deltaTime);
+    auto* instance = context.InstanceDataAs<TestTaskInstanceData>(*this);
+    ++instance->value;
+    ProbeRecord(log_, *this, TestCall::Tick, StateTreeStateChangeType::None, StateTreeStateHandle{},
+                StateTreeRunStatus::Unset, instance->value);
+    StopIf(context, ProbeStopPoint::Tick);
+    return instance->value > ticksBeforeResult_ ? tickResult_ : StateTreeRunStatus::Running;
+}
+
+void ProbeTaskRuntime::TriggerTransitions(StateTreeExecutionContext& context) const noexcept {
+    ProbeRecord(log_, *this, TestCall::TriggerTransitions, StateTreeStateChangeType::None,
+                StateTreeStateHandle{}, StateTreeRunStatus::Unset, 0);
+    StopIf(context, ProbeStopPoint::TriggerTransitions);
+}
+
+ProbeConditionRuntime::ProbeConditionRuntime(const ProbeCondition& source) noexcept
+    : log_(source.log), live_(source.liveCounter), resultSource_(source.resultSource),
+      result_(source.result), allocating_(source.allocatingInstance) {
+    shouldCallStateChangeEvents_ = source.stateChangeEvents;
+    shouldStateChangeOnReselect_ = source.shouldStateChangeOnReselect;
+    ProbeCountLive(live_, 1);
+}
+
+ProbeConditionRuntime::~ProbeConditionRuntime() noexcept {
+    ProbeCountLive(live_, -1);
+}
+
+int32* ProbeConditionRuntime::InstanceValue(StateTreeExecutionContext& context) const noexcept {
+    if (allocating_) {
+        return &context.InstanceDataAs<ProbeAllocatingInstanceData>(*this)->value;
+    }
+
+    return &context.InstanceDataAs<TestTaskInstanceData>(*this)->value;
+}
+
+bool ProbeConditionRuntime::TestCondition(StateTreeExecutionContext& context) const noexcept {
+    // 평가 범위 instance는 평가마다 기본값이다 — 기록 뒤 값을 바꿔 다음 평가가 새 값인지 본다.
+    int32* value = InstanceValue(context);
+    ProbeRecord(log_, *this, TestCall::TestCondition, StateTreeStateChangeType::None,
+                StateTreeStateHandle{}, StateTreeRunStatus::Unset, *value);
+    *value += 1000;
+    return resultSource_ != nullptr ? *resultSource_ : result_;
+}
+
+void ProbeConditionRuntime::EnterState(StateTreeExecutionContext& context,
+                                       const StateTreeTransitionResult& transition) const noexcept {
+    ProbeRecord(log_, *this, TestCall::EnterState, transition.changeType, transition.currentState,
+                transition.currentRunStatus, *InstanceValue(context));
+}
+
+void ProbeConditionRuntime::ExitState(StateTreeExecutionContext& context,
+                                      const StateTreeTransitionResult& transition) const noexcept {
+    ProbeRecord(log_, *this, TestCall::ExitState, transition.changeType, transition.currentState,
+                transition.currentRunStatus, *InstanceValue(context));
+}
+
+void ProbeConditionRuntime::StateCompleted(
+    StateTreeExecutionContext& context, StateTreeRunStatus completionStatus,
+    const StateTreeActiveStates& completedActiveStates) const noexcept {
+    const int32 value = *InstanceValue(context);
+    const StateTreeStateHandle leaf = completedActiveStates.IsEmpty()
+                                          ? StateTreeStateHandle{}
+                                          : completedActiveStates.Last().state;
+    ProbeRecord(log_, *this, TestCall::StateCompleted, StateTreeStateChangeType::None, leaf,
+                completionStatus, value);
+}
+
+ProbeEvaluatorRuntime::ProbeEvaluatorRuntime(TestCallLog* log, int32* live) noexcept
+    : log_(log), live_(live) {
+    ProbeCountLive(live_, 1);
+}
+
+ProbeEvaluatorRuntime::~ProbeEvaluatorRuntime() noexcept {
+    ProbeCountLive(live_, -1);
+}
+
+void ProbeEvaluatorRuntime::TreeStart(StateTreeExecutionContext& context) const noexcept {
+    const auto* instance = context.InstanceDataAs<TestTaskInstanceData>(*this);
+    ProbeRecord(log_, *this, TestCall::TreeStart, StateTreeStateChangeType::None,
+                StateTreeStateHandle{}, StateTreeRunStatus::Unset, instance->value);
+}
+
+void ProbeEvaluatorRuntime::TreeStop(StateTreeExecutionContext& context) const noexcept {
+    const auto* instance = context.InstanceDataAs<TestTaskInstanceData>(*this);
+    ProbeRecord(log_, *this, TestCall::TreeStop, StateTreeStateChangeType::None,
+                StateTreeStateHandle{}, StateTreeRunStatus::Unset, instance->value);
+}
+
+void ProbeEvaluatorRuntime::Tick(StateTreeExecutionContext& context,
+                                 float deltaTime) const noexcept {
+    static_cast<void>(deltaTime);
+    auto* instance = context.InstanceDataAs<TestTaskInstanceData>(*this);
+    ++instance->value;
+    ProbeRecord(log_, *this, TestCall::Tick, StateTreeStateChangeType::None, StateTreeStateHandle{},
+                StateTreeRunStatus::Unset, instance->value);
+}
+
+} // namespace rocks::state_tree_fixture

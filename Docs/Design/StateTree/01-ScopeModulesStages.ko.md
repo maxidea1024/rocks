@@ -24,9 +24,9 @@ UE 5.8 `StateTreeModule`과 `GameplayStateTreeModule`의 런타임 몫이다. �
 - **노드 다섯 종류**: task(`EnterState`·`Tick`·`ExitState`·`StateCompleted`·`TriggerTransitions`), condition(`TestCondition`, 평가 방식 Evaluated·ForcedTrue·ForcedFalse), evaluator(`TreeStart`·`Tick`·`TreeStop`), consideration(`GetScore` — utility 선택), property function(`Execute` — binding 값을 계산한다).
   - 식: condition·consideration은 연산자(And·Or, consideration은 Multiply도 — `StateTreeTypes.h:137-150`)와 들여쓰기(`MaxExpressionIndent` 4 — `:28`)로 식을 이룬다.
   - task 플래그(`ST/Public/StateTreeTaskBase.h:113-156`): `bShouldCallTick`·`bShouldCallTickOnlyOnEvents`·`bShouldCopyBoundPropertiesOnTick`·`bShouldCopyBoundPropertiesOnExitState`·`bShouldAffectTransitions`·`TransitionHandlingPriority`·`bConsideredForCompletion`·`bConsideredForScheduling`·`bShouldStateChangeOnReselect`·`bTaskEnabled`.
-- **컴파일과 실행 데이터**: UE에서는 편집기 컴파일러(`STE/StateTreeCompiler`)가 편집 데이터를 압축 실행 표로 바꾼다:
-  - 압축 표: `FCompactStateTreeState`·`FCompactStateTransition`·`FCompactStateTreeFrame`;
-  - 노드 배열, 기본 instance data·공유 instance data, 이름 → handle 표.
+- **컴파일과 실행 데이터**: UE에서는 편집기 컴파일러(`STE/StateTreeCompiler`)가 편집 데이터를 압축 실행 테이블로 바꾼다:
+  - 압축 테이블: `FCompactStateTreeState`·`FCompactStateTransition`·`FCompactStateTreeFrame`;
+  - 노드 배열, 기본 instance data·공유 instance data, 이름 → handle 테이블.
 - **instance data**: 다음을 담는다:
   - 노드별 instance data(struct; UE는 UObject도 받는다), 실행 runtime data, 평가 범위 data;
   - 활성 상태 경로(`FStateTreeActiveStates` — frame 하나 안의 깊이 최대 8)와 실행 frame(최대 8 — 연결 하위 트리·연결 에셋). RunParallelStateTree task는 frame이 아니라 따로 instance data를 갖고 event 대기열을 공유한다;
@@ -34,7 +34,7 @@ UE 5.8 `StateTreeModule`과 `GameplayStateTreeModule`의 런타임 몫이다. �
 - **데이터 연결**:
   - 문맥 data: 스키마가 정한다(Actor·AiController 등);
   - 외부 data: linker가 찾는 subsystem·컴포넌트;
-  - property binding: 원천 경로 → 대상 경로를 복사하는 묶음이고, 출력 binding도 있다;
+  - property binding: 소스 경로 → 대상 경로를 복사하는 묶음이고, 출력 binding도 있다;
   - 매개변수: 전역·상태·연결 에셋 매개변수가 있고, `FInstancedPropertyBag`(실행 중 정하는 struct)이다;
   - property ref.
 - **event와 delegate**:
@@ -93,7 +93,7 @@ UE 5.8 `StateTreeModule`과 `GameplayStateTreeModule`의 런타임 몫이다. �
 - template 만들기:
   - 에셋을 Borrow한 동안만 만든다.
   - 33장 공유 값으로 에셋마다 하나를 나눠 쓴다. template끼리는 서로 쥐지 않는다(연결 에셋 순환이 `SharedPtr` 순환이 되지 않게).
-  - 연결 에셋(LinkedAsset 상태의 기본 에셋, override `StateTreeReferenceOverrides`, RunParallelStateTree·`BtTaskRunDynamicStateTree`의 에셋)은 behavior tree 정적 하위 트리(AID13)와 달리 실행 중 바뀐다. 그래서 묶음에 번호로 담지 않는다. 쓰는 쪽(컴포넌트)이 에셋 로드 때 쓸 수 있는 에셋의 template을 모아 instance data의 template 표(에셋 id → `SharedPtr<template>`)에 넣고, LinkedAsset frame을 올릴 때 override를 먼저 적용한 에셋 id로 표에서 찾는다. 표에 없으면 그 frame 선택이 실패한다(Error 한 번 — 로드되지 않은 에셋). 재귀는 `MaxExecutionFrames`가 막는다.
+  - 연결 에셋(LinkedAsset 상태의 기본 에셋, override `StateTreeReferenceOverrides`, RunParallelStateTree·`BtTaskRunDynamicStateTree`의 에셋)은 behavior tree 정적 하위 트리(AID13)와 달리 실행 중 바뀐다. 그래서 묶음에 번호로 담지 않는다. 쓰는 쪽(컴포넌트)이 에셋 로드 때 쓸 수 있는 에셋의 template을 모아 instance data의 template 테이블(에셋 id → `SharedPtr<template>`)에 넣고, LinkedAsset frame을 올릴 때 override를 먼저 적용한 에셋 id로 테이블에서 찾는다. 테이블에 없으면 그 frame 선택이 실패한다(Error 한 번 — 로드되지 않은 에셋). 재귀는 `MaxExecutionFrames`가 막는다.
 - instance data(활성 상태·노드 instance·event·지연 전환)는 쓰는 template들을 `SharedPtr`로 쥐고 컴포넌트가 가진다.
 
 ### 1.4 실행 모양 요약
@@ -155,9 +155,9 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 | 단계 | 내용 | 선행 |
 |---|---|---|
 | SR0 | Core `PropertyBag`: 이름·id·값 종류 서술로 실행 중 struct 배치를 만들고(XF10 런타임 struct), 값 읽기·쓰기, 서술 변경 뒤 값 옮기기, 저장 왕복을 한다(UE `FInstancedPropertyBag`) | XF10 |
-| SR1 | `StateTree` 모듈 골격과 실행 핵심:<br>에셋·상태·전환·노드 기반(condition 식 — 연산자·들여쓰기·평가 방식 포함), 컴파일(계층·task·enter condition·전환 condition·전환 켜기 — binding 없이, 결정적), instance data, Start(시작 인자 중 `RandomSeed`·태그 시작 상태)·Tick·나눠 부르는 Tick·Stop, 판정 반복 5;<br>선택(None·TryEnterState·TrySelectChildrenInOrder·TryFollowTransitions);<br>전환(완료·성공·실패·tick 전환, 대상 종류 전부, 우선순위);<br>task 완료 방식, evaluator·전역 task, 상태 변화 Changed·Sustained, `RequestTransition`·`FinishTask`.<br>세부 착수 때 다시 나눈다 | — |
+| SR1 | `StateTree` 모듈 골격과 실행 핵심:<br>에셋·상태·전환·노드 기반(condition 식 — 연산자·들여쓰기·평가 방식 포함), 컴파일(계층·task·enter condition·전환 condition·전환 켜기 — binding 없이, 결정적), instance data, Start(시작 인자 중 태그 시작 상태 — `RandomSeed`는 SR3, SRD35)·Tick·나눠 부르는 Tick·Stop, 판정 반복 5;<br>선택(None·TryEnterState·TrySelectChildrenInOrder·TryFollowTransitions);<br>전환(완료·성공·실패·tick 전환, 대상 종류 전부, 우선순위);<br>task 완료 방식, evaluator·전역 task, 상태 변화 Changed·Sustained, `RequestTransition`·`FinishTask`.<br>세부 착수 때 다시 나눈다 | — |
 | SR2 | 데이터 연결: 문맥 data·스키마, 외부 data·linker, property binding(복사 묶음·출력 binding·형 변환 규칙), 전역·상태 매개변수, property ref | SR0b(묶음 저장), SR1 |
-| SR3 | event(대기열·소비·필요 event·OnEvent 전환·payload binding), delegate(dispatcher·listener·OnDelegate 전환), 전환 지연, 약한 실행 문맥, 일정 tick(잠들기) | SR2 |
+| SR3 | event(대기열·소비·필요 event·OnEvent 전환·payload binding), delegate(dispatcher·listener·OnDelegate 전환), 전환 지연과 시작 인자 `RandomSeed`(실행 난수 stream — SRD35), 약한 실행 문맥, 일정 tick(잠들기) | SR2 |
 | SR4 | 연결 하위 트리(Linked·Subtree)·연결 에셋(LinkedAsset)과 frame, 연결 에셋 override, utility·무작위 선택(consideration), property function, consideration·property function의 평가 범위 data(condition 평가 범위는 SR1b)·실행 runtime data, 상태 선택 규칙(fallback NextSelectableSibling은 SR1b) | SR3 |
 | SR5 | 표준 노드(1.1절 목록 중 World가 필요 없는 것) | SR4 |
 | SR6 | `GameplayStateTree`: `StateTreeComponent`(BrainComponent·gameplay task owner·override·event·일정 tick)·스키마 둘·AI 컴포넌트, AI task(MoveTo·RunEnvQuery)·AI condition, behavior tree task 둘, World 객체를 쓰는 표준 노드, 에셋 로드(33장)·패키지 왕복. DebugText task(UE `DrawDebugString`)는 화면 글자가 필요해 CR23(렌더 RS13)을 기다린다 — 그 전에는 들이지 않는다 | SR5, AI8 |
@@ -172,11 +172,11 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 | 번호 | 결정 | 까닭 |
 |---|---|---|
 | SRD1 | 모듈 `StateTree`(UE StateTreeModule)와 `GameplayStateTree`(UE GameplayStateTreeModule)를 새로 만든다. 이름은 UE 그대로다(일반 용어 — behavior tree와 같다) | UE 모듈 경계. 실행기가 World 없이 시험된다 |
-| SRD2 | 컴파일은 런타임 모듈의 `StateTreeCompiler`가 한다. 저장하는 것은 편집 데이터(상태·노드·전환·binding·Guid)이고, template은 에셋 로드 준비 통지에서 만들어 에셋마다 나눈다(33장 공유 값 — 처음 Start에서 만들지 않는다). 규칙:<br>(1) 컴파일은 실행 스키마에 남는 것만 쓴다. UE는 binding 용도(Input·Output·Context·Parameter)를 편집 메타 `Category`로 정하지만(`ST/Private/StateTreePropertyBindings.cpp:35-60`, `STE/Private/StateTreeCompiler.cpp:2985,3125`) Rocks 편집 메타는 `ROCKS_WITH_EDITOR_DATA=0` 빌드에 없다. 용도는 실행 스키마에 남는 표지(리플렉션 필드 표지 또는 노드가 돌려주는 용도 표 — 형식은 SR2 세부)로 읽는다.<br>(2) 실행에 쓰는 편집 데이터는 EditorOnly가 아니다. 설명·색·펼침 같은 편집 표시만 `#if ROCKS_WITH_EDITOR_DATA` 안에 둔다.<br>(3) 컴파일은 결정적이다 — 같은 에셋이면 기계와 무관하게 상태 handle·노드 번호·전환 번호가 같다(기록 전환 `ForceTransition`이 다른 process에서 쓰인다).<br>(4) 진단은 Error 로그이고 실패한 에셋은 시작을 거부한다. 쿠킹은 같은 컴파일러로 검증해 실패하면 쿠킹을 실패시킨다 | AI 런타임 AID2(불변 실행 사본) 선례다. UE는 편집기가 컴파일한 결과와 편집 데이터를 함께 저장해 두 사본이 어긋날 수 있고, 그래서 hash로 편집기에서 다시 컴파일한다(`LastCompiledEditorDataHash`, `STE/Private/StateTreeEditorModule.cpp:345`). 한 원천에서 만들면 그 문제가 없다. 위험과 대책: 로드 때 컴파일 비용(에셋마다 한 번, 준비 통지 안 — 측정이 크면 같은 컴파일러가 만든 쿠킹 파생 결과로 바꿀 길을 남긴다), 쿠킹을 거치지 않은 loose 콘텐츠의 오류는 로드 때야 드러난다 |
+| SRD2 | 컴파일은 런타임 모듈의 `StateTreeCompiler`가 한다. 저장하는 것은 편집 데이터(상태·노드·전환·binding·Guid)이고, template은 에셋 로드 준비 통지에서 만들어 에셋마다 나눈다(33장 공유 값 — 처음 Start에서 만들지 않는다). 규칙:<br>(1) 컴파일은 실행 스키마에 남는 것만 쓴다. UE는 binding 용도(Input·Output·Context·Parameter)를 편집 메타 `Category`로 정하지만(`ST/Private/StateTreePropertyBindings.cpp:35-60`, `STE/Private/StateTreeCompiler.cpp:2985,3125`) Rocks 편집 메타는 `ROCKS_WITH_EDITOR_DATA=0` 빌드에 없다. 용도는 실행 스키마에 남는 마커(리플렉션 필드 마커 또는 노드가 돌려주는 용도 테이블 — 형식은 SR2 세부)로 읽는다.<br>(2) 실행에 쓰는 편집 데이터는 EditorOnly가 아니다. 설명·색·펼침 같은 편집 표시만 `#if ROCKS_WITH_EDITOR_DATA` 안에 둔다.<br>(3) 컴파일은 결정적이다 — 같은 에셋이면 기계와 무관하게 상태 handle·노드 번호·전환 번호가 같다(기록 전환 `ForceTransition`이 다른 process에서 쓰인다).<br>(4) 진단은 Error 로그이고 실패한 에셋은 시작을 거부한다. 쿠킹은 같은 컴파일러로 검증해 실패하면 쿠킹을 실패시킨다 | AI 런타임 AID2(불변 실행 사본) 선례다. UE는 편집기가 컴파일한 결과와 편집 데이터를 함께 저장해 두 사본이 어긋날 수 있고, 그래서 hash로 편집기에서 다시 컴파일한다(`LastCompiledEditorDataHash`, `STE/Private/StateTreeEditorModule.cpp:345`). 한 소스에서 만들면 그 문제가 없다. 위험과 대책: 로드 때 컴파일 비용(에셋마다 한 번, 준비 통지 안 — 측정이 크면 같은 컴파일러가 만든 쿠킹 파생 결과로 바꿀 길을 남긴다), 쿠킹을 거치지 않은 loose 콘텐츠의 오류는 로드 때야 드러난다 |
 | SRD3 | 노드는 에셋 노드(리플렉션 클래스 — 설정·참조, 에셋 subobject)와 실행 노드(`StateTreeRuntimeNode` 파생 C++ 객체 — 동작)로 나눈다. 에셋 노드의 `CreateRuntimeNode`가 컴파일 때 실행 노드를 만든다. 노드 instance data는 리플렉션 struct이고, 노드가 형식과 기본값을 정한다 | 리플렉션 struct는 virtual 함수를 가질 수 없다(RMC2301). UE는 노드가 virtual이 있는 USTRUCT다. behavior tree AID12와 같은 나눔이다 |
 | SRD4 | 매개변수 묶음은 Core `PropertyBag`(SR0)이다. XF10 런타임 struct 배치를 엔진이 직접 만든다(host = PropertyBag). ObjectRuntime에 둔다 | UE `FInstancedPropertyBag`은 CoreUObject StructUtils다. 매개변수는 편집기에서 C++ 형식 없이 만든다. XF10이 같은 문제(C++ 형식 없는 struct)를 이미 풀었다 |
-| SRD5 | property binding 경로는 Core 속성 경로(`PropertyPath` 해석 — 저장은 `PropertyPathBuffer`)다. 컴파일이 경로를 원천·대상 struct 스키마에 풀어 복사 명령(offset·값 종류·변환)으로 바꾼다. 원천 struct는 binding 원천 id(Guid — 노드·상태 매개변수·전역 매개변수·문맥 data)로 가리킨다 | UE `FPropertyBindingPath`(struct id + segment)와 같은 모양이다. 실행 중 이름을 풀지 않는다 |
-| SRD6 | event tag와 상태 태그는 `tags::Tag`이고, 계층 판정은 실행 문맥이 받은 태그 사전(`const tags::TagDictionary*` — 컴포넌트가 `World::Tags()`를 넘긴다)으로 한다. 컴파일이 template에 "태그 판정 필요"(event 조건·필요 event·태그 condition·태그 시작 상태)를 기록하고, 그런 template을 사전 없이 Start하면 `NotReady`로 거부한다 | AI 런타임 AID26과 같은 결과(사전 없으면 `NotReady`)다. 실행 중 판정이 조용히 거짓이 되지 않게 시작에서 막는다. UE `FGameplayTag::MatchesTag` |
+| SRD5 | property binding 경로는 Core 속성 경로(`PropertyPath` 해석 — 저장은 `PropertyPathBuffer`)다. 컴파일이 경로를 소스·대상 struct 스키마에 풀어 복사 명령(offset·값 종류·변환)으로 바꾼다. 소스 struct는 binding 소스 id(Guid — 노드·상태 매개변수·전역 매개변수·문맥 data)로 가리킨다 | UE `FPropertyBindingPath`(struct id + segment)와 같은 모양이다. 실행 중 이름을 풀지 않는다 |
+| SRD6 | event tag와 상태 태그는 `tags::Tag`이고, 계층 판정은 실행 문맥이 받은 태그 사전(`const tags::TagDictionary*` — 컴포넌트가 `World::Tags()`를 넘긴다)으로 한다. 컴파일이 template에 "태그 판정 필요"(event 조건·필요 event·태그 condition)를 기록하고, 그런 template을 사전 없이 Start하면 `NotReady`로 거부한다. 태그 시작 상태는 Start 인자라 Includes 찾기를 사전 없이 부르면 Start가 같은 `NotReady`로 거부한다(SRD36) | AI 런타임 AID26과 같은 결과(사전 없으면 `NotReady`)다. 실행 중 판정이 조용히 거짓이 되지 않게 시작에서 막는다. UE `FGameplayTag::MatchesTag` |
 | SRD7 | 실행은 game thread 하나에서 한다. 비동기 완료(delegate 콜백)는 약한 실행 문맥이 instance data를 세대 handle로 다시 찾는 길뿐이다 | UE도 실행기가 thread-safe가 아니다(`FStateTreeWeakExecutionContext`). Rocks 객체 계약(Borrow 밖에서 쥐지 않음)과 같다 |
 | SRD8 | 상한은 UE 값을 따른다: frame 하나 안의 활성 상태 깊이 8, frame 8, event 64, 식 들여쓰기 4, 한 Tick의 판정 반복 5, 노드 번호 16 bit. 깊이·들여쓰기·번호는 컴파일 Error다. frame이 넘으면 그 선택이 실패한다(Error). event가 64를 넘으면 UE처럼 Error 로그 뒤 그 event만 버리고 tree는 계속한다(`StateTreeEvents.cpp:45-49`) | UE `FStateTreeActiveStates::MaxStates`·`MaxExecutionFrames`·`MaxActiveEvents`·`MaxExpressionIndent`·`MaxIterations`·`FStateTreeIndex16`. 활성 상태·frame은 고정 칸이다. 지연 전환·공유 event는 UE처럼 가변 배열이다(실행 중 할당이 있다 — 할당 실패는 Error 뒤 Tick이 Failed) |
 | SRD9 | 스크립트 노드와 UObject instance data는 SR7이고 FR3을 기다린다 | AI7과 같은 선행이다. 그 전에는 C++ 노드만 있다 |
@@ -184,13 +184,16 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 
 ### 1.8 개정 이력
 
-- 개정 9(2026-12-18): SR1a 구현 결정(3.12절) — fixture 모듈 소스, 컴파일러 파일 나눔, 기본값 표·전환 상한, 상태 자리 수는 정적 확인, 목록 상한 문구, 시험 파일 나눔.
+- 개정 13(2026-12-18): SR1c 설계(5장)와 설계 리뷰 반영 — 시작 대상은 실행 상태 되돌림(4a) 뒤에 찾음, 압축 부모로 frame 뿌리, 바로 처리 마커는 판정 함수 전체, Start 중 요청은 frame 없음 Warning(`frameListed`), handle로 활성 id 찾기, 대기열 원소·내부 판정 결과 이름, 태그 시작 상태(너비 우선·frame 뿌리)와 태그 사전 문맥 인자(SRD36), 나눠 부르는 Tick, RequestTransition 바로 처리·대기열 32(SRD38)·소비, condition 안 바로 처리 요청 거부(SRD37), FinishTask(계약 위반 Error — SRD39), 지금 상태 마커, `RandomSeed`는 SR3(SRD35).
+- 개정 12(2026-12-18): SR1b 리뷰 반영(4장) — 새 상태 Enter event 묶음 실패면 상태를 활성에서 뺌(SRD34), 평가 범위 버퍼 사용 중 마커와 겹침 Fatal, 실행 중 빈 활성 상태·처리기 배열 넘침 Fatal, 자리 위치(instance data), fixture 칸(할당하는 condition instance 포함)·시험 파일 수, 닿지 않는 시험 줄을 검토로.
+- 개정 11(2026-12-18): SR1b 구현 정정(4장) — 헤더 경로(`StateTree/Execution/`), ResetStatus 문장(task bit 전체와 mask), 실패한 선택 걷기의 target 되돌림(SRD32), 요청 전환의 currentRunStatus, 식 값 6칸, template 상태 이름, TryFollowTransitions 따라가기 사슬의 루프 검사(SRD33), SR1b에서 닿지 않는 시험 줄(활성 형제 fallback) 정리.
 - 개정 10(2026-12-18): SR1b 실행기 핵심 설계(4장) — 실행 문맥 API·노드 함수 모양, frame 하나와 새 뿌리 전환(SRD22), 선택 규칙 Default 고정(SRD23), 문맥으로 instance 읽기(SRD24), 전역 자리는 Start가(SRD25), 실행 중 할당 실패(SRD26), 평가 범위 버퍼(SRD27), 로그 수준(SRD28), 갱신 중 호출(SRD29), 완료 칸 버퍼 9(SRD30), ResetStatus 자기 bit 고침(SRD31). 설계 리뷰 반영(대상 id 판정, 같은 뿌리 전역 Sustained 재시작, 부르지 않은 task 결과 제외, 지금 노드 검사, 들어가기 중 할당 실패).
+- 개정 9(2026-12-18): SR1a 구현 결정(3.12절) — fixture 모듈 소스, 컴파일러 파일 나눔, 기본값 테이블·전환 상한, 상태 자리 수는 정적 확인, 목록 상한 문구, 시험 파일 나눔.
 - 개정 8(2026-12-17): SR1a 설계(3장)와 설계 리뷰 반영 — SR1을 SR1a·SR1b·SR1c로 나눔, 에셋·상태·전환(에셋 하위 객체)·노드 칸, 컴파일 순서(둘째 차례 포함)·진단, 자리 종류별 번호, 완료 mask, instance 기본값은 노드 필드(SRD17), 뒤 단계 값과 지연은 `Unsupported`(SRD18), 빈 condition Error(SRD20), UE 결함 둘 고침(SRD21), SR4 줄 평가 범위·fallback 정정. 결정 SRD16–SRD21.
 - 개정 7(2026-12-16): SR0a2 컨테이너 설계(2.13절).
 - 개정 6(2026-12-16): SR0a1 리뷰 반영.
-- 개정 5(2026-12-16): 2장 재확인 반영 — 숨김 묶음 struct는 전체 나열(쿠커 지문)에서도 빠짐, 생성 스레드 밖 열기는 TypeRegistry lease 먼저·Collect는 Unregister 성공 때만, 컨테이너 상자 표(Name Map 거부), 같음은 값 단위, 주기 Collect 자리.
-- 개정 4(2026-12-16): 2장 리뷰 반영 — 배치 표 소유·생성 스레드 회수·숨김 표지, Name·Text 상자 멤버(SRD15 — XF 칸 확장 없음), 담기 규칙, Object는 실행 중 handle이고 에셋은 SoftObject, wire 형식 버전·도메인 접두·TypeId 재계산, 옮기기·키·이름 규칙 정정, SR2 선행 SR0b.
-- 개정 3(2026-12-16): 1장 리뷰 반영 — SRD2 컴파일 규칙(실행 스키마만·EditorOnly 경계·결정성·로드 준비 때 컴파일), 범위 보강(전환 대상 둘·전환 condition·식 연산자·상태·task 플래그·시작 인자·나눠 부르는 Tick·선택 규칙·CVar 고정), 연결 에셋 template 표(묶음 번호 대신), 태그 사전 문맥 인자와 `NotReady`, 1.4 Tick 흐름 정정(prelude·지연·계층 Tick·판정 순서·반복 5·postlude·Start 결과), 상한 표 정정, 모듈 나눔 문구, 대응표 보강.
+- 개정 5(2026-12-16): 2장 재확인 반영 — 숨김 묶음 struct는 전체 나열(쿠커 지문)에서도 빠짐, 생성 스레드 밖 열기는 TypeRegistry lease 먼저·Collect는 Unregister 성공 때만, 컨테이너 상자 테이블(Name Map 거부), 같음은 값 단위, 주기 Collect 자리.
+- 개정 4(2026-12-16): 2장 리뷰 반영 — 배치 테이블 소유·생성 스레드 회수·숨김 마커, Name·Text 상자 멤버(SRD15 — XF 칸 확장 없음), 담기 규칙, Object는 실행 중 handle이고 에셋은 SoftObject, wire 형식 버전·도메인 접두·TypeId 재계산, 옮기기·키·이름 규칙 정정, SR2 선행 SR0b.
+- 개정 3(2026-12-16): 1장 리뷰 반영 — SRD2 컴파일 규칙(실행 스키마만·EditorOnly 경계·결정성·로드 준비 때 컴파일), 범위 보강(전환 대상 둘·전환 condition·식 연산자·상태·task 플래그·시작 인자·나눠 부르는 Tick·선택 규칙·CVar 고정), 연결 에셋 template 테이블(묶음 번호 대신), 태그 사전 문맥 인자와 `NotReady`, 1.4 Tick 흐름 정정(prelude·지연·계층 Tick·판정 순서·반복 5·postlude·Start 결과), 상한 테이블 정정, 모듈 나눔 문구, 대응 테이블 보강.
 - 개정 2(2026-12-16): SR0 매개변수 묶음 설계(2장 — 결정 SRD11–SRD14).
 - 개정 1(2026-12-16): CR46 착수 — 범위, 모듈(`StateTree`·`GameplayStateTree`), 에셋과 World의 경계, 실행 모양 요약, 이름 대응, 단계 SR0–SR8, 결정 SRD1–SRD10.

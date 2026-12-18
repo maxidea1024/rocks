@@ -397,6 +397,13 @@ bool PlumeScriptTranslator::LowerFunctionInput(uint32 node, uint32 caller, Name 
     Span<const uint8> stored;
     bool valid = true;
     const bool linked = source.kind != FrontSource::Kind::Default;
+    // 연결 없는 dataPort 매개변수는 PU8 전 막힌 포트 마커다(포트 기본값 자리가 없다 — PUD114).
+    // 피호출 안 소비 자리가 메시지 하나를 낸다(06.12.19절 PUD112 — 0 성분 값을 조용히 쓰지 않는다).
+    if (!linked && IsDataPort(type.type)) {
+        AddOutput(node, outputPin_, MakeBlockedPort(type.type, name));
+        return true;
+    }
+
     const bool storedValue = !linked && required && FindStoredValue(caller, name, stored, valid);
     const bool hasDefaultPin = FindPin(node, defaultPin_) != nullptr;
     if (!linked && !storedValue && hasDefaultPin && !Require(node, defaultPin_)) {

@@ -216,5 +216,10 @@ TN3는 UE `ULandscapeHeightfieldCollisionComponent`(`L/Classes/LandscapeHeightfi
   - 같은 칸(clamp)의 재질 번호다. 구멍·테이블 밖이면 값이 없다.
   - 값은 테이블의 물리 재질 에셋 id다. 빈 id는 엔진 기본 재질이다(UE `GEngine->DefaultPhysMaterial`).
 - 게임 빌드의 소스(쿠킹 충돌)와 `TerrainWorldSubsystem::SampleHeight`의 게임 소스는 TN12다.
+- **TN3d 구현 세부**(개정 88).
+  - 계산은 `TerrainWorldSubsystem::CollisionHeightAtLocation`·`CollisionPhysicalMaterialAtLocation`(지형 GUID·world 점·소스)이 하고, `TerrainProxy`의 두 함수는 자기 `terrainGuid`로 그것을 부른다. UE처럼 지형 정보의 충돌 칸 테이블에서 찾으므로 같은 지형의 어느 proxy에서 불러도 같은 값이다. World에 붙지 않은 proxy는 값이 없다.
+  - 역변환과 world Z는 지형 frame(`TerrainToWorld`와 같은 값)으로 한다. 충돌 component transform은 frame에 `sectionBase`만큼 옮긴 것이라 UE의 component transform과 같은 결과다. 그래서 frame 함수(`FrameOf`)는 에디터 데이터 빌드 밖으로 옮겨 모든 빌드에 둔다(`TerrainToWorld` 공개 함수는 그대로 에디터 데이터 빌드만).
+  - 격자 칸 번호는 clamp한 격자 좌표의 floor를 마지막 칸으로 자른 값이고, 칸 안 비율은 그 칸에서 잰다 (마지막 정점은 마지막 칸의 비율 1). UE는 마지막 정점에서 칸을 자르고 비율을 0으로 두어(Chaos `ClampIndex`·`Frac`) 바로 앞 정점 높이를 주고, 재질은 칸 번호를 자르지 않아 테이블 밖(값 없음)이 된다. Rocks는 칸 키로 component를 고르므로 로컬 x·y가 늘 [0, CSQ)라 이 차이는 나오지 않는다.
+  - 시험: Terrain `Terrain_CollisionQuery*` 4(삼각형 보간·body ray 일치, 칸 재질·구멍, 형상 고르기·빗나감·다른 component, 회전·이동 frame), TerrainTools `TerrainTools_WorldMergeCollisionQuery*` 2(mip 0 복잡 = `HeightAtLocation`, mip > 0 복잡·단순 정점 값).
 
 **7. 시험.** 12.1절 충돌 행.

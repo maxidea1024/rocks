@@ -20,7 +20,7 @@ struct StateTreeCompactState {
     uint16 enterConditionsBegin = 0;
     uint16 transitionsBegin = 0;
     uint16 tasksBegin = 0;
-    // 매개변수 자리(StateParameterData)와 그 기본값 표 번호다.
+    // 매개변수 자리(StateParameterData)와 그 기본값 테이블 번호다.
     StateTreeDataHandle parameterDataHandle;
     StateTreeIndex16 parameterTemplateIndex;
     // 완료 mask(시작 bit만큼 민 값)·mask 번호(uint32 배열)·mask 안 첫 bit다.
@@ -42,11 +42,19 @@ struct StateTreeCompactState {
     bool checkPrerequisitesWhenActivatingChildDirectly = true;
     // enter condition 중 상태 변화 event를 받는 것이 있다.
     bool hasStateChangeConditions = false;
-    // 켜진 전환의 trigger 표지다.
+    // 켜진 전환의 trigger 마커다.
     bool hasTickTriggerTransitions = false;
     bool hasCompletedTriggerTransitions = false;
     bool hasSucceededTriggerTransitions = false;
     bool hasFailedTriggerTransitions = false;
+    // 실행 마커다(UE UpdateRuntimeFlags — 4.13절): 켜진 task 중 Tick을 부르는 것·전환 판정을
+    // 부르는 것이 있음, 일정 tick이 필요함(SR3가 쓴다).
+    bool hasTickTasks = false;
+    bool hasTransitionTasks = false;
+    bool cachedRequestTick = false;
+    // enter condition 평가 범위 instance 요구(byte 크기·정렬)다.
+    uint32 enterConditionScopeSize = 0;
+    uint32 enterConditionScopeAlignment = 1;
 };
 
 } // namespace rocks

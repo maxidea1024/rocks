@@ -88,7 +88,8 @@ TEST(HeightFog_HorizontalRay) {
 // 켜지고 EvaluateHeightFog가 (0, 1)이다. capture view와 주 pass 안개는 표지 0이라 값이 그대로다.
 TEST(HeightFog_RenderInMainPass) {
     render::RenderHeightFogDesc fog = OneLayer();
-    CHECK(fog.renderInMainPass && fog.visibleInRealTimeSkyCaptures);
+    CHECK(fog.renderInMainPass && fog.visibleInReflectionCaptures &&
+          fog.visibleInRealTimeSkyCaptures);
     CHECK(render::HeightFogRenderedInView(fog, false) &&
           render::HeightFogRenderedInView(fog, true));
     const render::HeightFogConstants shown = render::ComputeHeightFogConstants(

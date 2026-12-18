@@ -24,11 +24,12 @@ namespace sandbox {
 inline constexpr rocks::uint32 LocalFogVolumeSceneViewCount = 2;
 inline constexpr rocks::uint32 LocalFogVolumeSceneVolumeCount = 4;
 inline constexpr rocks::uint32 LocalFogVolumeSceneTilePixelSize = 32;
-inline constexpr rocks::uint32 LocalFogVolumeSceneRunCount = 10;
+inline constexpr rocks::uint32 LocalFogVolumeSceneRunCount = 11;
 
 // run 종류다: 기본, 설정 끔(render.local_fog_volume 0), A 우선순위 −1(A가 B 뒤), 균일 height
 // fog 위. 볼륨 안개 run(40.5f절 LFV2)은 지역 안개 끔(기준), 볼륨 주입, 주입 최대 밀도 0, 주입 끔
 // (볼륨 안개 위 해석 LFV)이다. 안개 숨김 run 둘(44.5f절 VC6c1)은 height fog·볼륨 안개(주입 끔)를 주
+// pass에 그리지 않는다. 주입 숨김 run(44.5f절 VC6c1 리뷰 반영 — 개정 451)은 볼륨 주입에 안개를 주
 // pass에 그리지 않는다.
 enum class LocalFogVolumeSceneMode : rocks::uint8 {
     Base,
@@ -40,7 +41,8 @@ enum class LocalFogVolumeSceneMode : rocks::uint8 {
     ZeroDensity,
     NotIntoVolumetricFog,
     HeightFogHidden,
-    VolumetricFogHidden
+    VolumetricFogHidden,
+    IntoVolumetricFogHidden
 };
 
 // 안개를 주 pass에 그리지 않는 run인가다(44.5f절 VC6c1).
@@ -86,9 +88,10 @@ using LocalFogVolumeSceneCheck = void (*)(bool, const char*) noexcept;
 // 모든 픽셀이 0이다. 두 경로(Forward+·Deferred) 장면 색은 같다. 볼륨 안개 run(40.5f절 LFV2): (8)
 // 주입 run의 A 픽셀이 CPU 열(지역 안개 매질 포함)과 같고 볼륨에서 먼 tile은 (7)과 같다, (9) 최대
 // 밀도 0 run은 (7)과 같다, (10) 주입 끔 run의 A 픽셀이 CPU(해석 LFV 위 볼륨 안개)와 같고 (8)과의
-// 차이가 CPU 예측 차이와 맞다. (11) 안개 숨김 run 둘(44.5f절 VC6c1)은 안개 상수 숨김 표지가 켜지고
-// 장면 색이 기본 run과 byte 같다(해석 안개·볼륨 안개 조회가 (0, 1), 지역 안개 볼륨은 그대로). run
-// 순서는 모드 값 순서다.
+// 차이가 CPU 예측 차이와 맞다. (11) 안개 숨김 run 둘(44.5f절 VC6c1)은 안개 상수 숨김 마커가 켜지고
+// 장면 색이 기본 run과 byte 같다(해석 안개·볼륨 안개 조회가 (0, 1), 지역 안개 볼륨은 그대로). (12)
+// 주입 숨김 run(개정 451)은 숨김 마커·볼륨 안개·주입이 켜지고 두 경로 장면 색이 설정 끔 run과 byte
+// 같다(주입한 볼륨도 버린다 — UE `CombineVolumetricFog`). run 순서는 모드 값 순서다.
 void CheckLocalFogVolumeScene(
     const LocalFogVolumeSceneReadback (&runs)[LocalFogVolumeSceneRunCount],
     LocalFogVolumeSceneCheck check) noexcept;

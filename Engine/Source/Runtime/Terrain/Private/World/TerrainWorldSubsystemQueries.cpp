@@ -31,8 +31,6 @@ namespace {
 
 // 칠 weight byte를 0–1로 바꾸는 분모다(UE GetLayerWeightAtLocation — byte / 255).
 constexpr float TerrainWorldQueryWeightScale = 255.0f;
-// frame을 찾는 시도 수다(World API 밖 파괴로 사라진 proxy를 정리하고 한 번 더).
-constexpr int32 TerrainWorldQueryFrameAttempts = 2;
 
 // 묶음에 넣을 component다(칸 키 행 우선 정렬 — y 다음 x).
 struct TerrainWorldQueryEntry {
@@ -260,74 +258,6 @@ bool TerrainWorldSubsystem::BuildHeightQuery(TerrainInfo& info) noexcept {
     info.heightQuery_ = Move(created.Value());
     info.queryPartial_ = unreadable != 0;
     return true;
-}
-
-Optional<Transform> TerrainWorldSubsystem::FrameOf(TerrainInfo& info) noexcept {
-    World& world = *world_;
-    for (int32 attempt = 0; attempt < TerrainWorldQueryFrameAttempts; ++attempt) {
-        ObjectHandle proxy = info.owner_;
-        if (proxy.IsNull() && info.regions_.Size() != 0) {
-            proxy = info.regions_[0].proxy;
-        }
-
-        if (proxy.IsNull()) {
-            return NullOpt;
-        }
-
-        struct Placement {
-            IntVec2 sectionBase{};
-            ObjectHandle root{};
-        };
-
-        auto placement = world.With<TerrainProxy>(proxy, [](TerrainProxy& value) noexcept {
-            return Placement{value.sectionBase, value.SceneRootHandle()};
-        });
-        if (!placement && attempt + 1 < TerrainWorldQueryFrameAttempts &&
-            terrain::IsObjectGone(world, proxy)) {
-            (void)PurgeGone(info);
-            continue;
-        }
-
-        if (!placement) {
-            Log::Warning(terrain::LogTerrain,
-                         "Terrain {Terrain}: the terrain actor (slot {Slot}) could not be borrowed "
-                         "for the world frame: {Error}",
-                         info.TerrainGuid(), proxy.slot, ErrorCodeName(placement.Error()));
-            return NullOpt;
-        }
-
-        if (placement.Value().root.IsNull()) {
-            Log::Warning(
-                terrain::LogTerrain,
-                "Terrain {Terrain}: the terrain actor (slot {Slot}) has no root component, "
-                "so world queries have no frame",
-                info.TerrainGuid(), proxy.slot);
-            return NullOpt;
-        }
-
-        auto frame =
-            world.With<SceneComponent>(placement.Value().root, [](SceneComponent& scene) noexcept {
-                return Transform(scene.WorldQuaternion(), scene.WorldLocation(),
-                                 scene.WorldScale3D());
-            });
-        if (!frame) {
-            Log::Warning(terrain::LogTerrain,
-                         "Terrain {Terrain}: the root of terrain actor (slot {Slot}) could not be "
-                         "read: {Error}",
-                         info.TerrainGuid(), proxy.slot, ErrorCodeName(frame.Error()));
-            return NullOpt;
-        }
-
-        // UE LandscapeActorToWorld: 이동을 TransformVector(−SectionBase)만큼 옮긴다.
-        Transform result = frame.Value();
-        const IntVec2 base = placement.Value().sectionBase;
-        result.translation =
-            result.translation + result.TransformVector(Vec3d(-static_cast<double>(base.x),
-                                                              -static_cast<double>(base.y), 0.0));
-        return result;
-    }
-
-    return NullOpt;
 }
 
 Optional<Transform> TerrainWorldSubsystem::TerrainToWorld(const Guid& terrainGuid) noexcept {

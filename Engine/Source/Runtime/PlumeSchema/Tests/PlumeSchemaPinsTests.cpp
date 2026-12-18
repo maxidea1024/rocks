@@ -619,4 +619,43 @@ TEST(PlumeSchema_PinsCallSharedName) {
     CheckRejected(doc, codeNode);
 }
 
+// 변환 노드도 입력과 같은 이름의 출력은 키가 "<이름>#Out"이다(UE Convert의 `Vector3f` →
+// `Vector3f` 성분 재배치 — PUD115). 접미 키가 입력과 겹치거나 출력끼리 같은 이름이면 거부다.
+TEST(PlumeSchema_PinsConvertSharedName) {
+    PlumeSchemaEnv env;
+    REQUIRE(env.ready);
+    PlumeSchemaDocument doc(env);
+    Allocator& objects = env.objects.ObjectAllocator();
+
+    PlumeConvertNodeProperties shared(objects);
+    REQUIRE(shared.inputs.TryPushBack(env.Pin("Vector3f", "vec3")));
+    REQUIRE(shared.outputs.TryPushBack(env.Pin("Vector3f", "vec3")));
+    REQUIRE(shared.outputs.TryPushBack(env.Pin("X", "float")));
+    const Guid sharedNode = doc.Add(PlumeNodeKind::Convert, shared);
+    PlumeConvertNodeProperties suffixClash(objects);
+    REQUIRE(suffixClash.inputs.TryPushBack(env.Pin("A", "float")));
+    REQUIRE(suffixClash.inputs.TryPushBack(env.Pin("A#Out", "float")));
+    REQUIRE(suffixClash.outputs.TryPushBack(env.Pin("A", "float")));
+    const Guid suffixClashNode = doc.Add(PlumeNodeKind::Convert, suffixClash);
+    PlumeConvertNodeProperties outputClash(objects);
+    REQUIRE(outputClash.inputs.TryPushBack(env.Pin("V", "vec3")));
+    REQUIRE(outputClash.outputs.TryPushBack(env.Pin("A", "float")));
+    REQUIRE(outputClash.outputs.TryPushBack(env.Pin("A", "float")));
+    const Guid outputClashNode = doc.Add(PlumeNodeKind::Convert, outputClash);
+    REQUIRE(doc.ready);
+
+    CheckPins(doc, sharedNode,
+              {{"Vector3f", In, PinOf(PlumeTypes::Vec3)},
+               {"Vector3f#Out", Out, PinOf(PlumeTypes::Vec3)},
+               {"X", Out, PinOf(PlumeTypes::Float)}});
+    nodegraph::PinList pins(env.allocator);
+    REQUIRE(doc.Pins(sharedNode, pins));
+    REQUIRE(pins.Size() == 3);
+    CHECK(pins.View()[0].displayName == "Vector3f");
+    CHECK(pins.View()[1].displayName == "Vector3f");
+    CHECK(pins.View()[2].displayName == "X");
+    CheckRejected(doc, suffixClashNode);
+    CheckRejected(doc, outputClashNode);
+}
+
 } // namespace plume_schema_pins_tests_file
