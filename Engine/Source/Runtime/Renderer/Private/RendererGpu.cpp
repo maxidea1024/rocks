@@ -962,6 +962,12 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
+    HeterogeneousVolumeAvsmShaders heterogeneousVolumeAvsm;
+    if (auto opened = OpenHeterogeneousVolumeAvsm(*allocator_, shaders, heterogeneousVolumeAvsm);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     // sky atmosphere(28.5절 RS5d2): 두 경로 모두 쓰는 엔진 타입이다.
     SkyAtmosphereShaders sky;
     if (auto opened = OpenSkyAtmosphere(*allocator_, shaders, slots, sky); !opened) {
@@ -1063,6 +1069,7 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     heterogeneousVolumeUnsupportedReported_ = false;
     heterogeneousVolumeHoldoutCompose_ = Move(heterogeneousVolumeHoldoutCompose);
     heterogeneousVolumeUpsample_ = Move(heterogeneousVolumeUpsample);
+    heterogeneousVolumeAvsm_ = Move(heterogeneousVolumeAvsm);
     heterogeneousVolumeHoldoutMissingReported_ = false;
     heterogeneousVolumeUpsampleMissingReported_ = false;
     skyAtmosphere_ = Move(sky);
@@ -2134,6 +2141,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     heterogeneousVolumeVertexEntry_ = NoShaderSetEntry;
     heterogeneousVolumeHoldoutCompose_ = FullscreenPixelShader{};
     heterogeneousVolumeUpsample_ = HeterogeneousVolumeUpsampleShaders{};
+    heterogeneousVolumeAvsm_ = HeterogeneousVolumeAvsmShaders{};
     skyAtmosphere_ = SkyAtmosphereShaders{};
     // PreintegratedGF 형식은 장치 능력으로 골랐으므로 다른 장치로 다시 열면 새로 만든다.
     preintegratedGf_.Clear();
@@ -8349,9 +8357,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
-        // 이종 볼륨 Beer 그림자 맵(47.5e절 HV6a — UE 그림자 depth 렌더링 끝, 조명 앞)이다. Deferred
-        // 직접광과 반투명 pass가 읽는다(맵이 없는 view는 1×1×1 — 광원 칸 10.y가 모두 −1).
-        GraphTexture heterogeneousVolumeShadowMaps{};
+        // 이종 볼륨 그림자 맵(47.5e절 HV6a·HV6b — UE 그림자 depth 렌더링 끝, 조명 앞)이다. Deferred
+        // 직접광·반투명 pass·이종 볼륨 자기 그림자가 읽는다(맵이 없는 view는 빈 자원 — 광원
+        // 칸 10.y가 모두 −1).
+        HeterogeneousVolumeShadowResources heterogeneousVolumeShadows{};
         if (drawMaterials) {
             auto volumeShadows = AddHeterogeneousVolumeShadowPasses(
                 device, handles, graph, cache, importedTextures, view, *parameters, bindings,
@@ -8360,7 +8369,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<void>::Failure(volumeShadows.Error());
             }
 
-            heterogeneousVolumeShadowMaps = volumeShadows.Value();
+            heterogeneousVolumeShadows = volumeShadows.Value();
         }
 
         // Deferred 조명(25.4절 — 두 prepass 순서 모두 velocity 뒤, HZB·화면 AO 뒤)이다. Unlit·
@@ -8402,7 +8411,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return sampled;
             }
 
-            lighting.heterogeneousVolumeShadowMaps = heterogeneousVolumeShadowMaps;
+            lighting.heterogeneousVolumeShadowMaps = heterogeneousVolumeShadows.maps;
+            lighting.heterogeneousVolumeShadowAvsm = heterogeneousVolumeShadows.avsm;
             lighting.viewRectMin = view.view.viewRectMin;
             lighting.renderSize = view.view.renderSize;
             lighting.bindings = &bindings;
@@ -9576,6 +9586,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             volumeInputs.shadowAtlas = sampledAtlas;
             volumeInputs.distantSkyLightLut = skyDistantLight;
             volumeInputs.volumetricFogIntegrated = volumetricFogIntegrated;
+            volumeInputs.shadows = heterogeneousVolumeShadows;
             if (HeterogeneousVolumeVelocityStorage(device, view)) {
                 volumeInputs.velocity = output.velocity;
             }
@@ -10401,22 +10412,35 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             translucentParameters->cloudShadowMaps.map1.texture = translucentCloudShadowMaps[1];
             translucentParameters->cloudShadowMaps.map1.sampler =
                 SamplerOverride::Of(VolumetricCloudSampler());
-            // 이종 볼륨 Beer 그림자 맵(47.5e절 HV6a — 그림자 pass를 거치지 않은 view는 1×1×1)이다.
-            if (heterogeneousVolumeShadowMaps.IsNull()) {
+            // 이종 볼륨 그림자 맵(47.5e절 HV6a·HV6b — 그림자 pass를 거치지 않은 view는 빈
+            // 자원)이다.
+            if (heterogeneousVolumeShadows.maps.IsNull()) {
                 auto empty = CreateHeterogeneousVolumeShadowMapEmpty(graph);
                 if (!empty) {
                     return Result<void>::Failure(empty.Error());
                 }
 
-                heterogeneousVolumeShadowMaps = empty.Value();
+                heterogeneousVolumeShadows.maps = empty.Value();
+            }
+
+            if (heterogeneousVolumeShadows.avsm.IsNull()) {
+                auto empty = CreateHeterogeneousVolumeShadowAvsmEmpty(graph);
+                if (!empty) {
+                    return Result<void>::Failure(empty.Error());
+                }
+
+                heterogeneousVolumeShadows.avsm = empty.Value();
             }
 
             translucentParameters->heterogeneousVolumeShadowMaps.texture =
-                heterogeneousVolumeShadowMaps;
+                heterogeneousVolumeShadows.maps;
             translucentParameters->heterogeneousVolumeShadowMaps.sampler =
                 SamplerOverride::Of(HeterogeneousVolumeShadowMapSampler());
-            translucentAccesses.Texture(heterogeneousVolumeShadowMaps,
-                                        graphics::ResourceAccess::SrvGraphics);
+            translucentParameters->heterogeneousVolumeShadowAvsm.view =
+                heterogeneousVolumeShadows.avsm;
+            translucentAccesses
+                .Texture(heterogeneousVolumeShadows.maps, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(heterogeneousVolumeShadows.avsm, graphics::ResourceAccess::SrvGraphics);
             translucentAccesses.Texture(translucentCloudShadowMaps[0],
                                         graphics::ResourceAccess::SrvGraphics);
             if (translucentCloudShadowMaps[1] != translucentCloudShadowMaps[0]) {

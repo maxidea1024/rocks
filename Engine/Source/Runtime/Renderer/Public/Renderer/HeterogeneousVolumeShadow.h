@@ -18,8 +18,8 @@
 // 이종 볼륨이 드리우는 그림자의 CPU 쪽이다(Docs/Design/Renderer 47.5e절 HV6a — UE
 // HeterogeneousVolumesLiveShadingPipeline.cpp RenderVolumetricShadowMapForLightWithLiveShading의
 // 행렬 식, HeterogeneousVolumesAdaptiveVolumetricShadowMapSampling.ush의 Beer 표본 식): 광원·시전
-// 볼륨 고르기, 광원별 Beer 그림자 맵 설정(면 행렬·원점·평면·cascade 분할), 광원 데이터 뒤 기록,
-// 시험용 CPU 참조 표본.
+// 볼륨 고르기, 광원별 그림자 맵 설정(면 행렬·원점·평면·cascade 분할 — Beer·AVSM 공통), 광원
+// 데이터 뒤 기록, 시험용 CPU 참조 표본(AVSM 참조는 Renderer/HeterogeneousVolumeAvsm.h — HV6b).
 //
 // 사용 예(렌더러 — BuildShadows 뒤 view마다):
 //   HeterogeneousVolumeShadowView maps(allocator);
@@ -40,10 +40,19 @@ struct ViewLightGrid;
 inline constexpr uint32 HeterogeneousVolumeShadowMaxFaces = 6;
 // 해상도 상한(UE GetShadowMapResolution clamp [1, 2048])이다.
 inline constexpr int32 HeterogeneousVolumeShadowMaxResolution = 2048;
-// GPU 기록의 float4 수다: 머리 1(해상도, 면 수, directional 1/0, 맵 배열 층) + 면마다 11(W 행
-// 넷, W⁻¹ 행 넷, (translated 원점, 0), 평면, 분할) — 47.5e절.
-inline constexpr uint32 HeterogeneousVolumeShadowHeaderFloat4Count = 1;
+// GPU 기록의 float4 수다: 머리 2((해상도, 면 수, 플래그, 맵 배열 층)와 (AVSM 표본 수 상한 M, AVSM
+// 면 칸 시작, 0, 0) — Beer는 둘째가 0) + 면마다 11(W 행 넷, W⁻¹ 행 넷, (translated 원점, 0),
+// 평면, 분할) — 47.5e절 HV6a·HV6b.
+inline constexpr uint32 HeterogeneousVolumeShadowHeaderFloat4Count = 2;
 inline constexpr uint32 HeterogeneousVolumeShadowFaceFloat4Count = 11;
+// 머리 플래그 bit다(directional, AVSM 기록).
+inline constexpr uint32 HeterogeneousVolumeShadowFlagDirectional = 1;
+inline constexpr uint32 HeterogeneousVolumeShadowFlagAvsm = 2;
+// AVSM 표본 수 상한 범위(UE GetShadowMaxSampleCount clamp [2, 64])와 맵 하나의 표본 자리 한도
+// (PixelOffset 26 bit — n·r²·S가 이것을 넘으면 그 맵을 만들지 않는다)다.
+inline constexpr uint32 HeterogeneousVolumeAvsmMinSampleCount = 2;
+inline constexpr uint32 HeterogeneousVolumeAvsmMaxSampleCount = 64;
+inline constexpr uint64 HeterogeneousVolumeAvsmMaxMapSamples = uint64{1} << 26;
 
 // directional cascade 방식이다(UE ECascadeShadowMode — Shadows.Cascades 값).
 enum class HeterogeneousVolumeCascadeMode : uint8 {
@@ -68,6 +77,10 @@ HeterogeneousVolumeShadowCascadeMode(const HeterogeneousVolumeSettings& settings
 // 아니면 0).
 ROCKS_RENDERER_API int32
 HeterogeneousVolumeShadowPixelSnapping(const HeterogeneousVolumeSettings& settings) noexcept;
+
+// AVSM 픽셀당 표본 수 상한 M이다(clamp(설정, 2, 64)).
+ROCKS_RENDERER_API uint32
+HeterogeneousVolumeAvsmSampleCount(const HeterogeneousVolumeSettings& settings) noexcept;
 
 // 맵 해상도다(clamp(설정, 1, 2048)).
 ROCKS_RENDERER_API int32
@@ -134,9 +147,18 @@ ROCKS_RENDERER_API float HeterogeneousVolumeShadowLodFactor(
 ROCKS_RENDERER_API uint32
 HeterogeneousVolumeShadowRecordFloat4Count(const HeterogeneousVolumeShadowMapSetup& setup) noexcept;
 
+// 기록의 맵 자리다: Beer 배열 층, 또는 AVSM(표본 수 상한 M, view의 면 칸 시작)이다.
+struct HeterogeneousVolumeShadowRecordPlace {
+    uint32 layer = 0;
+    bool avsm = false;
+    uint32 maxSampleCount = 0;
+    uint32 faceSlot = 0;
+};
+
 // 맵 기록을 out(HeterogeneousVolumeShadowRecordFloat4Count개)에 묶는다(47.5e절 배치).
 ROCKS_RENDERER_API void
-PackHeterogeneousVolumeShadowRecord(const HeterogeneousVolumeShadowMapSetup& setup, uint32 layer,
+PackHeterogeneousVolumeShadowRecord(const HeterogeneousVolumeShadowMapSetup& setup,
+                                    const HeterogeneousVolumeShadowRecordPlace& place,
                                     shader::ShaderFloat4* out) noexcept;
 
 // view의 시전 볼륨 하나다.
@@ -154,9 +176,10 @@ struct HeterogeneousVolumeShadowMap {
     // 광원 데이터 번호(directional, 실린 local 순서)와 장면 광원 표 행이다.
     uint32 lightIndex = 0;
     uint32 lightRow = 0;
-    // 맵 배열 층, 기록의 float4 위치(AppendHeterogeneousVolumeShadowRecords가 채운다 — 붙이지
-    // 못했으면 recorded 거짓)다.
+    // 맵 배열 층(Beer), view의 면 칸 시작(AVSM — 앞 맵들의 면 수 합), 기록의 float4 위치
+    // (AppendHeterogeneousVolumeShadowRecords가 채운다 — 붙이지 못했으면 recorded 거짓)다.
     uint32 layer = 0;
+    uint32 faceSlot = 0;
     uint32 recordOffset = 0;
     bool recorded = false;
     HeterogeneousVolumeShadowMapSetup setup;
@@ -173,16 +196,22 @@ struct HeterogeneousVolumeShadowView {
 
     Array<HeterogeneousVolumeShadowMap> maps;
     Array<HeterogeneousVolumeShadowCaster> casters;
-    // 맵 해상도, 맵들의 최대 면 수(배열 폭 = 해상도 × 이 값), 32-bit 정밀도 요청이다.
+    // 맵 해상도, 맵들의 최대 면 수(Beer 배열 폭 = 해상도 × 이 값), 32-bit 정밀도 요청이다.
     int32 resolution = 1;
     uint32 maxFaces = 0;
     bool precision32 = false;
+    // AVSM 맵인가(설정 shadowType 0 — 47.5e절 HV6b), 표본 수 상한 M, 붙인 맵들의 면 수 합(면
+    // 칸 수), 표본 자리 한도를 넘어 뺀 맵 수(Warning 판단용)다.
+    bool avsm = false;
+    uint32 maxSampleCount = 0;
+    uint32 faceSlotCount = 0;
+    uint32 avsmTooLarge = 0;
     // 맵 설정을 만들지 못한 광원 수다(Warning 판단용).
     uint32 setupFailures = 0;
 };
 
 // view의 맵 목록을 만든다(47.5e절 광원 고르기·시전 볼륨·맵 설정): wanted(Deferred view ∧ HV view
-// 목록이 비지 않음)와 설정 shadows·shadowType 1이 참일 때 광원 데이터 순서로 종류 허용 ∧
+// 목록이 비지 않음)와 설정 shadows가 참일 때(종류 0 AVSM·1 Beer) 광원 데이터 순서로 종류 허용 ∧
 // castVolumetricShadow ∧ 동적 그림자(광원 칸 6.y > 0) ∧ 시전 볼륨이 있는 광원마다 맵 하나다.
 // shadowViews는 프레임 그림자 view 전체(Renderer shadows_.views)다. 오류: 할당 실패.
 ROCKS_RENDERER_API Result<void> BuildHeterogeneousVolumeShadowView(
@@ -193,11 +222,25 @@ ROCKS_RENDERER_API Result<void> BuildHeterogeneousVolumeShadowView(
 
 // 맵 기록을 광원 데이터 뒤에 붙이고 광원 칸 10.y에 그 위치를 적는다. maxEntries(장치 typed buffer
 // 원소 상한)를 넘는 맵은 붙이지 않고 dropped를 늘린다(그 광원은 HV 그림자 없이 그린다). 붙인
-// 맵만 layer를 0부터 차례로 받는다. 오류: 할당 실패.
+// 맵만 layer(Beer)나 면 칸 시작(AVSM)을 0부터 차례로 받는다. AVSM 맵의 표본 자리(n·r²·S)가
+// HeterogeneousVolumeAvsmMaxMapSamples를 넘거나 view AVSM 버퍼((Σn + n)·r²·(4 + S))·시전 볼륨
+// list(2·r²·n·M)가 maxEntries를 넘으면 붙이지 않고 maps.avsmTooLarge를 늘린다. 다 붙인 뒤 AVSM
+// 기록의 둘째 머리 z에 Σn(maps.faceSlotCount)을 적는다. 오류: 할당 실패.
 ROCKS_RENDERER_API Result<void>
 AppendHeterogeneousVolumeShadowRecords(HeterogeneousVolumeShadowView& maps, usize maxEntries,
                                        Array<shader::ShaderFloat4>& forwardLightData,
                                        uint32& dropped) noexcept;
+
+// 표본 점의 면 둘과 섞기 비다(47.5e절 표본 — directional은 카메라 거리로 단 고르기·fade,
+// point·rect는 원점에서 최대 축 면, spot은 0): 투과율 = (1 − alpha)·T(faces[0]) +
+// alpha·T(faces[1])다.
+struct HeterogeneousVolumeShadowFaceChoice {
+    uint32 faces[2] = {0, 0};
+    double alpha = 1.0;
+};
+
+ROCKS_RENDERER_API HeterogeneousVolumeShadowFaceChoice ChooseHeterogeneousVolumeShadowFaces(
+    const HeterogeneousVolumeShadowMapSetup& setup, const Vec3d& translated) noexcept;
 
 // ---- CPU 참조(시험 — 셰이더 식 그대로) ----
 

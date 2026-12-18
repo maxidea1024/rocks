@@ -823,9 +823,13 @@ struct alignas(16) MeshPassParameters {
     // 않는 1×1×1).
     GraphTextureParameter<shader::ShaderTexture3D<>> heterogeneousVolumeLightingCache;
     // 이종 볼륨 Beer 그림자 맵 배열(Renderer 47.5e절 HV6a — RGBA16Float 또는 RGBA32Float, 층마다 맵
-    // 하나, 짝 샘플러 bilinear clamp)이다. 반투명 pass만 묶어 읽는다(광원 칸 10.y ≥ 0인 광원 — 맵이
-    // 없는 view는 1×1×1 0).
+    // 하나, 짝 샘플러 bilinear clamp)이다. 반투명 pass와 이종 볼륨 단일 산란·캐시 CS(자기 그림자 —
+    // 47.5e절 HV6b)가 묶어 읽는다(광원 칸 10.y ≥ 0인 광원 — 맵이 없는 view는 1×1×1 0).
     GraphTextureParameter<shader::ShaderTexture2DArray<>> heterogeneousVolumeShadowMaps;
+    // 이종 볼륨 AVSM 버퍼(47.5e절 HV6b — R32Uint, indirection 4·r²·Σn 뒤 표본 r²·Σn·S)다. Beer
+    // 맵과 같은 소비처가 버퍼 view slot 7(HeterogeneousVolumeShadowAvsmName)로 읽는다(AVSM 맵이
+    // 없는 view는 원소 넷 0).
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> heterogeneousVolumeShadowAvsm;
 };
 
 // Forward+ screen-space 반사 상수 slot `ForwardScreenSpaceReflections`다(Renderer 34.2절 RS10d — UE
@@ -874,6 +878,9 @@ struct alignas(16) DeferredLightingParameters {
     // 이종 볼륨 Beer 그림자 맵 배열(47.5e절 HV6a — 직접광 PS가 광원 칸 10.y ≥ 0인 광원 기여에
     // 곱한다, 짝 샘플러 bilinear clamp, 맵이 없는 view는 1×1×1 0)이다.
     GraphTextureParameter<shader::ShaderTexture2DArray<>> heterogeneousVolumeShadowMaps;
+    // 이종 볼륨 AVSM 버퍼(47.5e절 HV6b — 직접광 PS, 버퍼 view slot 2, AVSM 맵이 없는 view는
+    // 원소 넷 0)다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> heterogeneousVolumeShadowAvsm;
 };
 
 // 물 반사 합성 pass 파라미터 구조체다(Renderer 32.13절 RS9d3c — 엔진 타입
@@ -1196,6 +1203,27 @@ struct alignas(16) HeterogeneousVolumeUpsampleConstants {
     shader::ShaderInt4 rect;
     shader::ShaderInt4 controls;
     shader::ShaderInt4 extent;
+};
+
+// 이종 볼륨 AVSM 합치기·압축 CS의 자원이다(Renderer 47.5e절 HV6b — 엔진 타입
+// HeterogeneousVolumeAvsmCombineCompute·HeterogeneousVolumeAvsmCompressCompute). 합치기는 list
+// 둘(input 0·1 — 원소 2·r²·n·M)을 읽어 새 list(output)에, 압축은 list 하나(input 0)를 읽어 view
+// AVSM 버퍼(output)에 쓴다. 모두 R32Uint다.
+ROCKS_SHADER_PARAMETERS(Name = "HeterogeneousVolumeAvsm")
+struct alignas(16) HeterogeneousVolumeAvsmParameters {
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> heterogeneousVolumeAvsmListInput0;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> heterogeneousVolumeAvsmListInput1;
+    GraphBufferUavParameter<shader::ShaderRWBuffer<uint32, shader::ShaderImageR32ui>>
+        heterogeneousVolumeAvsmOutput;
+};
+
+// AVSM 합치기·압축 CS의 dispatch별 상수다(32 byte — 셰이더는 HeterogeneousVolumeAvsmRoot.<멤버>).
+// avsmMap = (해상도 r, 면 수 n, 노드 수 M, 맵 면 칸 시작 s), avsmControl = (압축 0/1, view AVSM 면
+// 칸 수 Σn, 0, 0)이다.
+ROCKS_SHADER_PARAMETERS(Name = "HeterogeneousVolumeAvsmRoot", RootConstants)
+struct alignas(16) HeterogeneousVolumeAvsmConstants {
+    shader::ShaderUint4 avsmMap;
+    shader::ShaderUint4 avsmControl;
 };
 
 // 볼륨 구름 합성 PS의 표본별 판 파라미터 구조체다(Renderer 44.5f절 VC6g — 엔진 타입

@@ -1,0 +1,156 @@
+// 이종 볼륨 AVSM 합치기·압축 CS다(엔진 셰이더 타입 HeterogeneousVolumeAvsmCombineCompute·HeterogeneousVolumeAvsmCompressCompute
+// — Docs/Design/Renderer 47.5e절 HV6b, UE HeterogeneousVolumesVoxelGridShadows.usf CombineVolumetricShadowMapsCS·
+// CompressVolumetricShadowMapCS). dispatch별 상수 HeterogeneousVolumeAvsmRoot는 C++ RendererShaders/RendererShaderParameters.h
+// HeterogeneousVolumeAvsmConstants의 생성 원문이다:
+//   - avsmMap = (해상도 r, 면 수 n, 노드 수 M, 맵 면 칸 시작 s),
+//   - avsmControl = (압축 0/1, view AVSM 면 칸 수 Σn, 0, 0)이다.
+// 스레드 (x, y, 면)이 픽셀 i = (면·r + y)·r + x 하나를 맡는다(밖이면 끝낸다). CPU 참조는 Renderer/HeterogeneousVolumeAvsm.h
+// HeterogeneousVolumeAvsmCombine·HeterogeneousVolumeAvsmCompress다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/HeterogeneousVolumeAvsmParameters.rsh"
+#include "/Engine/Generated/RendererShaders/HeterogeneousVolumeAvsmConstants.rsh"
+
+#define HETEROGENEOUS_VOLUME_AVSM_LIST heterogeneousVolumeAvsmOutput
+#include "/Engine/Private/HeterogeneousVolumes/HeterogeneousVolumeAvsmList.rsh"
+#include "/Engine/Private/HeterogeneousVolumes/HeterogeneousVolumeShadowSampling.rsh"
+
+// CS 묶음 한 변이다(UE THREADGROUP_SIZE_2D 8 — C++ HeterogeneousVolumeGroupSize와 같다).
+#define HETEROGENEOUS_VOLUME_AVSM_GROUP_SIZE 8
+
+// 이 스레드의 픽셀 번호다(맵 밖이면 거짓).
+bool HeterogeneousVolumeAvsmPixel(uint3 dispatchThread, out uint pixelIndex) {
+    const uint resolution = HeterogeneousVolumeAvsmRoot.avsmMap.x;
+    pixelIndex = (dispatchThread.z * resolution + dispatchThread.y) * resolution + dispatchThread.x;
+    return all(dispatchThread.xy < resolution) && dispatchThread.z < HeterogeneousVolumeAvsmRoot.avsmMap.y;
+}
+
+// 입력 list의 노드다(번호가 list 밖이면 (0, 1)·null).
+uint2 HeterogeneousVolumeAvsmInputNode(uint input, HeterogeneousVolumeAvsmListRef list, uint index) {
+    if (!HeterogeneousVolumeAvsmInList(list, index)) {
+        return uint2(0u, 0x3C00FFFFu);
+    }
+
+    const uint at = list.base + 2u * index;
+    return input == 0u ? uint2(heterogeneousVolumeAvsmListInput0[at], heterogeneousVolumeAvsmListInput0[at + 1u])
+                       : uint2(heterogeneousVolumeAvsmListInput1[at], heterogeneousVolumeAvsmListInput1[at + 1u]);
+}
+
+// 합치기다(UE CombineVolumetricShadowMapsCS): 두 list를 노드 0부터 걸으며 X가 작은 쪽(같으면 1번) 노드를 τ × 다른 list의
+// 직전 τ로 AddOrReplaceSample하고 그 list의 직전 τ를 그 노드 τ로 둔다. 한쪽이 끝나면 남은 노드를 다른 list 직전 τ를 곱해
+// 넣고, 마지막 노드 next = null이다.
+[numthreads(HETEROGENEOUS_VOLUME_AVSM_GROUP_SIZE, HETEROGENEOUS_VOLUME_AVSM_GROUP_SIZE, 1)]
+void HeterogeneousVolumeAvsmCombineCompute(uint3 dispatchThread : SV_DispatchThreadID) {
+    uint pixelIndex;
+    if (!HeterogeneousVolumeAvsmPixel(dispatchThread, pixelIndex)) {
+        return;
+    }
+
+    const HeterogeneousVolumeAvsmListRef list =
+        HeterogeneousVolumeAvsmMakeListRef(pixelIndex, HeterogeneousVolumeAvsmRoot.avsmMap.z);
+    const bool compression = HeterogeneousVolumeAvsmRoot.avsmControl.x != 0u;
+    uint prev = HETEROGENEOUS_VOLUME_AVSM_NULL;
+    uint index = 0u;
+    float transmittance0 = 1.0;
+    float transmittance1 = 1.0;
+    uint at0 = 0u;
+    uint at1 = 0u;
+    // 노드 수만큼만 걷는다(깨진 list에서 끝나지 않는 일을 막는다 — 정상 list는 그 안에 끝난다).
+    int guard = int(2u * HETEROGENEOUS_VOLUME_AVSM_MAX_SAMPLES);
+    [loop] while (at0 != HETEROGENEOUS_VOLUME_AVSM_NULL && at1 != HETEROGENEOUS_VOLUME_AVSM_NULL && guard-- > 0) {
+        const uint2 node0 = HeterogeneousVolumeAvsmInputNode(0u, list, at0);
+        const uint2 node1 = HeterogeneousVolumeAvsmInputNode(1u, list, at1);
+        const HeterogeneousVolumeAvsmSample data0 = HeterogeneousVolumeAvsmUnpackNode(node0);
+        const HeterogeneousVolumeAvsmSample data1 = HeterogeneousVolumeAvsmUnpackNode(node1);
+        HeterogeneousVolumeAvsmSample inserted;
+        if (data0.x < data1.x) {
+            inserted = HeterogeneousVolumeAvsmMakeSample(data0.x, data0.tau * transmittance1);
+            transmittance0 = data0.tau;
+            at0 = HeterogeneousVolumeAvsmUnpackNext(node0);
+        } else {
+            inserted = HeterogeneousVolumeAvsmMakeSample(data1.x, data1.tau * transmittance0);
+            transmittance1 = data1.tau;
+            at1 = HeterogeneousVolumeAvsmUnpackNext(node1);
+        }
+
+        HeterogeneousVolumeAvsmAddOrReplaceSample(list, inserted, compression, prev, index);
+    }
+
+    [loop] while (at0 != HETEROGENEOUS_VOLUME_AVSM_NULL && guard-- > 0) {
+        const uint2 node0 = HeterogeneousVolumeAvsmInputNode(0u, list, at0);
+        const HeterogeneousVolumeAvsmSample data0 = HeterogeneousVolumeAvsmUnpackNode(node0);
+        at0 = HeterogeneousVolumeAvsmUnpackNext(node0);
+        HeterogeneousVolumeAvsmAddOrReplaceSample(
+            list, HeterogeneousVolumeAvsmMakeSample(data0.x, data0.tau * transmittance1), compression, prev, index);
+    }
+
+    [loop] while (at1 != HETEROGENEOUS_VOLUME_AVSM_NULL && guard-- > 0) {
+        const uint2 node1 = HeterogeneousVolumeAvsmInputNode(1u, list, at1);
+        const HeterogeneousVolumeAvsmSample data1 = HeterogeneousVolumeAvsmUnpackNode(node1);
+        at1 = HeterogeneousVolumeAvsmUnpackNext(node1);
+        HeterogeneousVolumeAvsmAddOrReplaceSample(
+            list, HeterogeneousVolumeAvsmMakeSample(data1.x, data1.tau * transmittance0), compression, prev, index);
+    }
+
+    if (prev != HETEROGENEOUS_VOLUME_AVSM_NULL) {
+        HeterogeneousVolumeAvsmSetNext(list, prev, HETEROGENEOUS_VOLUME_AVSM_NULL);
+    }
+}
+
+// 압축이다(UE CompressVolumetricShadowMapCS — 47.5e절): 노드 수 c(노드 0의 next가 null이면 0 — UE 그대로), 시작·끝 X를
+// indirection[(s·r² + i)·4]에 쓰고, 표본을 PixelOffset = i·S(맵 표본 시작 4·r²·Σn + s·r²·S 기준)부터 위 단계(노드 0·4·8…)와
+// 아래 단계(Align4(⌈c/4⌉) 뒤 — 노드 k를 [max(k − 1, 0)]에, UE 1 밀림)로 놓고 남은 칸을 마지막 노드로 채운다.
+[numthreads(HETEROGENEOUS_VOLUME_AVSM_GROUP_SIZE, HETEROGENEOUS_VOLUME_AVSM_GROUP_SIZE, 1)]
+void HeterogeneousVolumeAvsmCompressCompute(uint3 dispatchThread : SV_DispatchThreadID) {
+    uint pixelIndex;
+    if (!HeterogeneousVolumeAvsmPixel(dispatchThread, pixelIndex)) {
+        return;
+    }
+
+    const uint4 map = HeterogeneousVolumeAvsmRoot.avsmMap;
+    const uint maxSampleCount = map.z;
+    const HeterogeneousVolumeAvsmListRef list = HeterogeneousVolumeAvsmMakeListRef(pixelIndex, maxSampleCount);
+    const HeterogeneousVolumeAvsmSample begin = HeterogeneousVolumeAvsmUnpackNode(HeterogeneousVolumeAvsmInputNode(0u, list, 0u));
+    HeterogeneousVolumeAvsmSample end = begin;
+    uint next = HeterogeneousVolumeAvsmUnpackNext(HeterogeneousVolumeAvsmInputNode(0u, list, 0u));
+    uint count = next == HETEROGENEOUS_VOLUME_AVSM_NULL ? 0u : 1u;
+    [loop] while (next != HETEROGENEOUS_VOLUME_AVSM_NULL && count <= maxSampleCount) {
+        ++count;
+        const uint2 node = HeterogeneousVolumeAvsmInputNode(0u, list, next);
+        end = HeterogeneousVolumeAvsmUnpackNode(node);
+        next = HeterogeneousVolumeAvsmUnpackNext(node);
+    }
+
+    const uint pixels = map.x * map.x;
+    const uint stride = HeterogeneousVolumeAvsmSampleStride(maxSampleCount);
+    const uint pixelOffset = pixelIndex * stride;
+    const uint indirectionAt = (map.w * pixels + pixelIndex) * 4u;
+    heterogeneousVolumeAvsmOutput[indirectionAt] = ((pixelOffset & 0x3FFFFFFu) << 6u) | (count & 0x3Fu);
+    heterogeneousVolumeAvsmOutput[indirectionAt + 1u] = asuint(begin.x);
+    heterogeneousVolumeAvsmOutput[indirectionAt + 2u] = asuint(end.x);
+    heterogeneousVolumeAvsmOutput[indirectionAt + 3u] = 0u;
+
+    const uint top = HeterogeneousVolumeAvsmAlign4(count) >> 2u;
+    const uint topOffset = 4u * pixels * HeterogeneousVolumeAvsmRoot.avsmControl.y + map.w * pixels * stride + pixelOffset;
+    const uint bottomOffset = topOffset + HeterogeneousVolumeAvsmAlign4(top);
+    HeterogeneousVolumeAvsmSample shadow = HeterogeneousVolumeAvsmMakeSample(0.0, 1.0);
+    uint at = 0u;
+    [loop] for (uint sampleIndex = 0u; sampleIndex < count; ++sampleIndex) {
+        const uint2 node = HeterogeneousVolumeAvsmInputNode(0u, list, at);
+        shadow = HeterogeneousVolumeAvsmUnpackNode(node);
+        at = HeterogeneousVolumeAvsmUnpackNext(node);
+        const uint packed = HeterogeneousVolumeAvsmPackSample(shadow.x, shadow.tau, begin.x, end.x);
+        heterogeneousVolumeAvsmOutput[bottomOffset + (sampleIndex > 0u ? sampleIndex - 1u : 0u)] = packed;
+        if (sampleIndex % 4u == 0u) {
+            heterogeneousVolumeAvsmOutput[topOffset + sampleIndex / 4u] = packed;
+        }
+    }
+
+    const uint last = HeterogeneousVolumeAvsmPackSample(shadow.x, shadow.tau, begin.x, end.x);
+    [loop] for (uint fill = count > 0u ? count - 1u : 0u; fill < HeterogeneousVolumeAvsmAlign4(count); ++fill) {
+        heterogeneousVolumeAvsmOutput[bottomOffset + fill] = last;
+    }
+
+    [loop] for (uint fillTop = top; fillTop < HeterogeneousVolumeAvsmAlign4(top); ++fillTop) {
+        heterogeneousVolumeAvsmOutput[topOffset + fillTop] = last;
+    }
+}

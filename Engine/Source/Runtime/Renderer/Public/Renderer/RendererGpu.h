@@ -472,6 +472,33 @@ ROCKS_RENDERER_API Result<void>
 OpenHeterogeneousVolumeUpsample(Allocator& allocator, ShaderSet& shaders,
                                 HeterogeneousVolumeUpsampleShaders& out) noexcept;
 
+// 이종 볼륨 AVSM 합치기·압축 CS 항목과 자원 지도다(47.5e절 HV6b). 옛 쿠킹이거나 형식이
+// compute를 쿠킹하지 않았으면 열리지 않는다(IsOpen 거짓 — AVSM view가 Warning 한 번 알리고 HV
+// 그림자를 그리지 않는다).
+struct HeterogeneousVolumeAvsmShaders {
+    uint32 combineEntry = NoShaderSetEntry;
+    uint32 compressEntry = NoShaderSetEntry;
+    UniquePtr<ShaderResourceMap> combineMap;
+    UniquePtr<ShaderResourceMap> compressMap;
+
+    bool IsOpen() const noexcept {
+        return combineMap != nullptr && compressMap != nullptr;
+    }
+};
+
+// AVSM 합치기·압축 CS를 연다(47.5e절 HV6b). 둘 중 하나가 집합에 없으면 비워 두고 NotFound다.
+// 지도를 만들지 못하면 Log Error와 그 오류다.
+ROCKS_RENDERER_API Result<void>
+OpenHeterogeneousVolumeAvsm(Allocator& allocator, ShaderSet& shaders,
+                            HeterogeneousVolumeAvsmShaders& out) noexcept;
+
+// view의 이종 볼륨 그림자 자원이다(47.5e절 HV6a·HV6b): Beer 맵 배열(없으면 1×1×1 clear 값)과 AVSM
+// 버퍼 읽기 view(없으면 원소 넷 0)다. 둘 다 늘 있다.
+struct HeterogeneousVolumeShadowResources {
+    GraphTexture maps;
+    GraphBufferView avsm;
+};
+
 // 이종 볼륨 pass 결과다(47.5d절 HV5): 합성이 읽는 휘도(업샘플·필터 뒤)와 그 배율(남은 배율),
 // holdout 타깃(holdout 볼륨이 없으면 null)과 그 배율(처음 축소 배율)이다.
 struct HeterogeneousVolumeOutputs {
@@ -1353,6 +1380,7 @@ private:
               volumetricCloudMinMaxComputeLocalLights(allocator),
               volumetricCloudEmptySpaceSkipping(allocator), volumetricCloudShadow(allocator),
               heterogeneousVolume(allocator), heterogeneousVolumeCache(allocator),
+              heterogeneousVolumeShadow(allocator), heterogeneousVolumeAvsmShadow(allocator),
               textures(allocator) {
         }
 
@@ -1443,6 +1471,11 @@ private:
         MaterialPassShaders heterogeneousVolumeShadow;
         ShaderBindingMap heterogeneousVolumeShadowConstants;
         bool hasHeterogeneousVolumeShadow = false;
+        // AVSM 그림자 맵 CS와 그 상수 지도(47.5e절 HV6b — 같은 형식 조건, 옛 쿠킹이면 없다)다. 두
+        // 종류의 CS 없음은 위 표지 하나로 알린다.
+        MaterialPassShaders heterogeneousVolumeAvsmShadow;
+        ShaderBindingMap heterogeneousVolumeAvsmShadowConstants;
+        bool hasHeterogeneousVolumeAvsmShadow = false;
         bool heterogeneousVolumeShadowFailureReported = false;
         // 텍스처 slot k의 렌더 handle이다(Material::referencedTextures → RenderTextureRef).
         Array<RenderHandle> textures;
@@ -1578,6 +1611,8 @@ private:
         // 장면 velocity다(storage 포함 — HeterogeneousVolumeVelocityStorage가 참일 때만, 아니면
         // null).
         GraphTexture velocity;
+        // 이 view의 그림자 자원이다(47.5e절 HV6b — 자기 그림자 표본, 둘 다 null이 아니어야 한다).
+        HeterogeneousVolumeShadowResources shadows;
     };
     // view의 이종 볼륨을 휘도 타깃((render 크기 + view min) ÷ 축소 배율, RGBA16Float, (0, 0, 0,
     // 1)에서 시작)에 가까운 것부터 그리고 업샘플·필터한 결과를 돌려준다(47.5b절·47.5d절 HV5 —
@@ -1598,14 +1633,17 @@ private:
                                                    const HeterogeneousVolumeOutputs& volumes,
                                                    const RenderView& view,
                                                    const SharedConstantBindings& bindings) noexcept;
-    // view의 이종 볼륨 Beer 그림자 맵(47.5e절 HV6a — RenderViewResult::heterogeneousVolumeShadows의
-    // 기록된 맵)을 그린 배열을 돌려준다: clear 값(무효 — 투과율 1)으로 지우고 맵마다 시전 볼륨마다
-    // 머티리얼 그림자 맵 CS를 (⌈r/8⌉, ⌈r/8⌉, 면 수)로 dispatch한다(bindings는 View·Scene·SkyLight,
-    // lightData는 기록이 붙은 광원 데이터). 맵이 없거나 장치가 형식을 storage 읽고 쓰기·선형
-    // 필터하지 못하면(Warning 한 번) CreateHeterogeneousVolumeShadowMapEmpty의 1×1×1이다. 32-bit
-    // 형식만 안 되면 Warning 한 번 뒤 RGBA16Float로 그린다. 머티리얼에 CS가 없으면 그 볼륨을
-    // 건너뛴다(머티리얼마다 Warning 한 번).
-    Result<GraphTexture> AddHeterogeneousVolumeShadowPasses(
+    // view의 이종 볼륨 그림자 맵(47.5e절 HV6a·HV6b — RenderViewResult::heterogeneousVolumeShadows의
+    // 기록된 맵)을 그린다(bindings는 View·Scene·SkyLight, lightData는 기록이 붙은 광원 데이터).
+    //   - Beer: 배열을 clear 값(무효 — 투과율 1)으로 지우고 맵마다 시전 볼륨마다 머티리얼 그림자 맵
+    //     CS를 (⌈r/8⌉, ⌈r/8⌉, 면 수)로 dispatch한다. 장치가 형식을 storage 읽고 쓰기·선형 필터하지
+    //     못하면(Warning 한 번) 1×1×1이다. 32-bit 형식만 안 되면 Warning 한 번 뒤 RGBA16Float다.
+    //   - AVSM: view 버퍼를 0(노드 0개 — 투과율 1)으로 지우고 맵마다 시전 볼륨마다 AVSM CS가 list를
+    //     만들어 앞 list와 합친 뒤 압축 CS가 view 버퍼에 쓴다. 합치기·압축 CS가 없으면 Warning 한
+    //     번, 빈 버퍼다.
+    // 머티리얼에 CS가 없으면 그 볼륨을 건너뛴다(머티리얼마다 Warning 한 번). 쓰지 않는 쪽은 빈
+    // 자원이다.
+    Result<HeterogeneousVolumeShadowResources> AddHeterogeneousVolumeShadowPasses(
         graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
         PipelineCache& cache, Array<ImportedTexture>& importedTextures,
         const RenderViewResult& view, const MeshPassParameters& sceneParameters,
@@ -1993,6 +2031,9 @@ private:
     // 알렸는가(각 한 번)다.
     FullscreenPixelShader heterogeneousVolumeHoldoutCompose_;
     HeterogeneousVolumeUpsampleShaders heterogeneousVolumeUpsample_;
+    // AVSM 합치기·압축 CS(47.5e절 HV6b — 옛 쿠킹이면 열리지 않는다)와 없음을 알렸는가다.
+    HeterogeneousVolumeAvsmShaders heterogeneousVolumeAvsm_;
+    bool heterogeneousVolumeAvsmMissingReported_ = false;
     bool heterogeneousVolumeHoldoutMissingReported_ = false;
     bool heterogeneousVolumeUpsampleMissingReported_ = false;
     // 이종 볼륨 그림자 맵(47.5e절 HV6a): 32-bit 형식이 안 돼 16-bit로 그림·형식이 전혀 안 돼 그리지

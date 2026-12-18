@@ -204,7 +204,9 @@ rocks::int32 HeterogeneousVolumeSceneCacheMode(HeterogeneousVolumeSceneMode mode
 
 bool HeterogeneousVolumeSceneShadowRun(HeterogeneousVolumeSceneMode mode) noexcept {
     return mode == HeterogeneousVolumeSceneMode::Shadow ||
-           mode == HeterogeneousVolumeSceneMode::ShadowOff;
+           mode == HeterogeneousVolumeSceneMode::ShadowOff ||
+           mode == HeterogeneousVolumeSceneMode::ShadowAvsm ||
+           mode == HeterogeneousVolumeSceneMode::SelfShadowAvsm;
 }
 
 rocks::render::RenderLightDesc
@@ -320,8 +322,8 @@ void CheckHeterogeneousVolumeScene(
     check(SceneHvSame(runs[2], none), "scene HV show flag off draws no volume");
     check(SceneHvSame(runs[3], none), "scene HV Forward+ view draws no volume");
     check(SceneHvSame(runs[4], none), "scene HV hidden volume draws nothing");
-    // (4) 그림자 run(47.5e절 HV6a)이다: 해가 바로 위라 box 밑 바닥은 box 높이 전체를 지난 빛을
-    // 받는다.
+    // (4) 그림자 run(47.5e절 HV6a·HV6b)이다: 해가 바로 위라 box 밑 바닥은 box 높이 전체를 지난
+    // 빛을 받는다.
     const HeterogeneousVolumeSceneReadback& shadowed = runs[8];
     const HeterogeneousVolumeSceneReadback& unshadowed = runs[9];
     const double top = HeterogeneousVolumeSceneFloorCenter.z + HeterogeneousVolumeSceneFloorHalf.z;
@@ -333,16 +335,44 @@ void CheckHeterogeneousVolumeScene(
     const double transmittance =
         exp(-static_cast<double>(SceneHvExtinction) * 2.0 * HeterogeneousVolumeSceneShadowExtent);
     const bool pixels = underPixel.x >= 0 && besidePixel.x >= 0;
-    const double underRatio = pixels ? SceneHvRatio(shadowed, unshadowed, underPixel) : -1.0;
-    const double besideRatio = pixels ? SceneHvRatio(shadowed, unshadowed, besidePixel) : -1.0;
-    check(underRatio >= 0.0 &&
-              rocks::math::Abs(underRatio - transmittance) <= SceneHvShadowTolerance,
-          "scene HV shadow dims the floor under the volume by the CPU transmittance");
-    check(besideRatio >= 0.0 && rocks::math::Abs(besideRatio - 1.0) <= SceneHvLitTolerance,
-          "scene HV shadow leaves the floor beside the volume lit");
-    printf("    scene HV shadow: under (%d, %d) ratio %.5f CPU %.5f, beside (%d, %d) ratio %.5f\n",
-           underPixel.x, underPixel.y, underRatio, transmittance, besidePixel.x, besidePixel.y,
-           besideRatio);
+    const struct {
+        const HeterogeneousVolumeSceneReadback* run;
+        const char* under;
+        const char* beside;
+    } shadowRuns[] = {{&shadowed,
+                       "scene HV shadow dims the floor under the volume by the CPU transmittance",
+                       "scene HV shadow leaves the floor beside the volume lit"},
+                      {&runs[10],
+                       "scene HV AVSM shadow dims the floor under the volume by the CPU "
+                       "transmittance",
+                       "scene HV AVSM shadow leaves the floor beside the volume lit"},
+                      {&runs[11],
+                       "scene HV AVSM self-shadow run dims the floor under the volume by the CPU "
+                       "transmittance",
+                       "scene HV AVSM self-shadow run leaves the floor beside the volume lit"}};
+    for (const auto& entry : shadowRuns) {
+        const double underRatio = pixels ? SceneHvRatio(*entry.run, unshadowed, underPixel) : -1.0;
+        const double besideRatio =
+            pixels ? SceneHvRatio(*entry.run, unshadowed, besidePixel) : -1.0;
+        check(underRatio >= 0.0 &&
+                  rocks::math::Abs(underRatio - transmittance) <= SceneHvShadowTolerance,
+              entry.under);
+        check(besideRatio >= 0.0 && rocks::math::Abs(besideRatio - 1.0) <= SceneHvLitTolerance,
+              entry.beside);
+        printf("    scene HV shadow (mode %u): under (%d, %d) ratio %.5f CPU %.5f, beside "
+               "(%d, %d) ratio %.5f\n",
+               static_cast<unsigned>(entry.run->mode), underPixel.x, underPixel.y, underRatio,
+               transmittance, besidePixel.x, besidePixel.y, besideRatio);
+    }
+
+    // (5) AVSM 자기 그림자(47.5e절 HV6b — 조명 캐시가 행진 대신 해의 AVSM 맵을 표본)다: 가운데
+    // 픽셀이 행진 자기 그림자 run(그림자 끈 run — 같은 장면)과 상대 3e−2 안이다.
+    const rocks::Vec3d marched = SceneHvPixel(unshadowed, SceneHvCenterPixel, SceneHvCenterPixel);
+    const rocks::Vec3d sampled = SceneHvPixel(runs[11], SceneHvCenterPixel, SceneHvCenterPixel);
+    check(SceneHvNear(sampled, marched, SceneHvShadowTolerance, SceneHvAbsoluteTolerance),
+          "scene HV AVSM self-shadow matches the marched self-shadow at the center");
+    printf("    scene HV AVSM self-shadow: center (%.5f, %.5f, %.5f) marched (%.5f, %.5f, %.5f)\n",
+           sampled.x, sampled.y, sampled.z, marched.x, marched.y, marched.z);
     printf("    scene HV: center (%.5f, %.5f, %.5f) CPU (%.5f, %.5f, %.5f), far pixels %u\n",
            actual.x, actual.y, actual.z, expected.x, expected.y, expected.z, farPixels);
 }

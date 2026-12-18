@@ -30,11 +30,15 @@ TraceScopeName ReflectionEnvironmentPassName("Renderer.ReflectionEnvironment");
 // 광원 자원의 버퍼 view 이름 자리다(Forward+ base pass와 같은 HLSL 이름 — 24.5절).
 constexpr uint32 DeferredLightDataSlot = 0;
 constexpr uint32 DeferredLightGridSlot = 1;
+// 이종 볼륨 AVSM 버퍼 자리다(47.5e절 HV6b — 직접광 PS).
+constexpr uint32 DeferredHeterogeneousVolumeShadowAvsmSlot = 2;
 
 graphics::PipelineBindingNames DeferredLightingBindingNames() noexcept {
     graphics::PipelineBindingNames names;
     names.bufferViews[DeferredLightDataSlot] = "forwardLight_lightData";
     names.bufferViews[DeferredLightGridSlot] = "forwardLight_lightGrid";
+    names.bufferViews[DeferredHeterogeneousVolumeShadowAvsmSlot] =
+        HeterogeneousVolumeShadowAvsmName;
     return names;
 }
 
@@ -139,10 +143,11 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
     }
 
     // 이종 볼륨 그림자 맵은 직접광 pass만 읽는다(47.5e절 HV6a — 맵이 없는 view도 1×1×1).
-    if (!reflection && inputs.heterogeneousVolumeShadowMaps.IsNull()) {
+    if (!reflection && (inputs.heterogeneousVolumeShadowMaps.IsNull() ||
+                        inputs.heterogeneousVolumeShadowAvsm.IsNull())) {
         Log::Error(LogRenderer,
                    "Renderer deferred lighting pass needs the heterogeneous volume shadow maps "
-                   "(an empty array when absent)");
+                   "and adaptive shadow map buffer (empty ones when absent)");
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -213,6 +218,7 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         parameters->heterogeneousVolumeShadowMaps.texture = inputs.heterogeneousVolumeShadowMaps;
         parameters->heterogeneousVolumeShadowMaps.sampler =
             SamplerOverride::Of(HeterogeneousVolumeShadowMapSampler());
+        parameters->heterogeneousVolumeShadowAvsm.view = inputs.heterogeneousVolumeShadowAvsm;
     }
 
     GraphColorTarget color;
@@ -246,8 +252,10 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
             accesses.Texture(inputs.cloudShadowMaps[1], graphics::ResourceAccess::SrvGraphics);
         }
 
-        accesses.Texture(inputs.heterogeneousVolumeShadowMaps,
-                         graphics::ResourceAccess::SrvGraphics);
+        accesses
+            .Texture(inputs.heterogeneousVolumeShadowMaps, graphics::ResourceAccess::SrvGraphics)
+            .BufferView(inputs.heterogeneousVolumeShadowAvsm,
+                        graphics::ResourceAccess::SrvGraphics);
     }
 
     DeferredLightingRecord record{

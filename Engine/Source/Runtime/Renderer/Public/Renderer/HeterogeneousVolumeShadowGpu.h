@@ -33,4 +33,10 @@ ROCKS_RENDERER_API graphics::SamplerDesc HeterogeneousVolumeShadowMapSampler() n
 ROCKS_RENDERER_API Result<GraphTexture>
 CreateHeterogeneousVolumeShadowMapEmpty(RenderGraph& graph) noexcept;
 
+// AVSM 맵이 없는 view가 묶는 원소 넷 R32Uint 버퍼의 읽기 view를 만든다(0으로 올린다 — 기록이 없어
+// 읽히지 않고, 읽어도 노드 0개라 투과율 1, 47.5e절 HV6b). 그래프 수명이다. 실패: 그래프 버퍼·view
+// 생성·업로드 오류.
+ROCKS_RENDERER_API Result<GraphBufferView>
+CreateHeterogeneousVolumeShadowAvsmEmpty(RenderGraph& graph) noexcept;
+
 } // namespace rocks::render

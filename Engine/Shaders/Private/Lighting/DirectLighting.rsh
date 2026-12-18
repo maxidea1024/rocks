@@ -29,9 +29,10 @@
 //   #define DIRECT_LIGHTING_CLOUD_SHADOW 2    // 반투명·물만(44.5d절 VC4b3b — directional 번호 0 광원에
 //                                             // DirectLightingSurface::directionalCloudShadow(정점 보간
 //                                             // 값)를 곱한다)
-//   #define DIRECT_LIGHTING_HETEROGENEOUS_VOLUME_SHADOW 1 // Deferred 조명·반투명만(47.5e절 HV6a — 광원 칸 10.y ≥ 0인
-//                                             // 광원 기여에 이종 볼륨 Beer 그림자 맵 표본을 곱한다, 텍스처
-//                                             // heterogeneousVolumeShadowMaps·짝 샘플러)
+//   #define DIRECT_LIGHTING_HETEROGENEOUS_VOLUME_SHADOW 1 // Deferred 조명·반투명만(47.5e절 HV6a·HV6b — 광원 칸
+//                                             // 10.y ≥ 0인 광원 기여에 이종 볼륨 그림자 맵 표본을 곱한다,
+//                                             // Beer 텍스처 heterogeneousVolumeShadowMaps·짝 샘플러와 AVSM
+//                                             // 버퍼 heterogeneousVolumeShadowAvsm)
 //   #include "/Engine/Private/Lighting/DirectLighting.rsh"
 //
 // 사용 예(Deferred 조명 pass — 해독한 GBuffer 표면):
@@ -74,7 +75,7 @@
 #endif
 
 // 이종 볼륨 그림자(47.5e절 HV6a — UE RenderVolumetricShadowMaskForLight·반투명 조명 볼륨 주입)다: 0 없음, 1 광원 칸
-// 10.y의 기록으로 Beer 그림자 맵을 표본해 기여에 곱한다(Deferred 조명 PS·반투명 pass).
+// 10.y의 기록으로 Beer·AVSM 그림자 맵을 표본해 기여에 곱한다(Deferred 조명 PS·반투명 pass).
 #ifndef DIRECT_LIGHTING_HETEROGENEOUS_VOLUME_SHADOW
 #define DIRECT_LIGHTING_HETEROGENEOUS_VOLUME_SHADOW 0
 #endif
@@ -83,6 +84,7 @@
 #define HETEROGENEOUS_VOLUME_SHADOW_DATA DIRECT_LIGHTING_LIGHT_DATA
 #define HETEROGENEOUS_VOLUME_SHADOW_MAPS heterogeneousVolumeShadowMaps
 #define HETEROGENEOUS_VOLUME_SHADOW_SAMPLER heterogeneousVolumeShadowMapsSampler
+#define HETEROGENEOUS_VOLUME_SHADOW_AVSM heterogeneousVolumeShadowAvsm
 #include "/Engine/Private/HeterogeneousVolumes/HeterogeneousVolumeShadowSampling.rsh"
 #endif
 

@@ -24,7 +24,8 @@
 // velocity(첫 산란 점), 오프라인 렌더(화면 jitter 파란 잡음 쌍·stochastic filtering)다.
 // CPU 참조는 Renderer/HeterogeneousVolume.h EvaluateHeterogeneousVolumeBox다(안개·jitter·holdout·축소 없음).
 // HV6a(47.5e절): 그림자 맵 CS(HeterogeneousVolumeShadowMapCompute)가 같은 원문이다 — 광원 쪽에서 볼륨을 행진해 Beer 그림자
-// 맵 텍셀을 쓴다.
+// 맵 텍셀을 쓴다. HV6b: AVSM 그림자 맵 CS(HeterogeneousVolumeAvsmShadowMapCompute)는 같은 행진으로 픽셀마다 linked list를
+// 쓰고, 자기 그림자(hvFeatures.z — UE .LightingCache.UseAVSM)는 행진 대신 그 광원의 기록(Beer·AVSM)을 표본한다.
 
 #define RENDER_PATH_DEFERRED 0
 #define RENDER_PATH_FORWARD_PLUS 1
@@ -72,6 +73,11 @@
 #include "/Engine/Private/Math/ScreenNoise.rsh"
 #include "/Engine/Private/Math/RandomNumbers.rsh"
 #include "/Engine/Private/BasePass/VelocityEncoding.rsh"
+// 자기 그림자용 그림자 맵(47.5e절 HV6b — 그림자 맵 CS는 빈 맵·빈 버퍼를 묶는다)이다.
+#define HETEROGENEOUS_VOLUME_SHADOW_DATA forwardLight_lightData
+#define HETEROGENEOUS_VOLUME_SHADOW_MAPS heterogeneousVolumeShadowMaps
+#define HETEROGENEOUS_VOLUME_SHADOW_SAMPLER heterogeneousVolumeShadowMapsSampler
+#define HETEROGENEOUS_VOLUME_SHADOW_AVSM heterogeneousVolumeShadowAvsm
 #include "/Engine/Private/HeterogeneousVolumes/HeterogeneousVolumeShadowSampling.rsh"
 
 // CS 묶음 한 변이다(UE THREADGROUP_SIZE_2D 8 — C++ HeterogeneousVolumeGroupSize와 같다).
@@ -114,6 +120,13 @@ ROCKS_IMAGE_FORMAT(rg16f) RWTexture2D<float2> HeterogeneousVolumeVelocityOutput;
 // 다른 쪽은 1×1×1이다.
 ROCKS_IMAGE_FORMAT(rgba16f) RWTexture2DArray<float4> HeterogeneousVolumeShadowMapOutput;
 ROCKS_IMAGE_FORMAT(rgba32f) RWTexture2DArray<float4> HeterogeneousVolumeShadowMapOutput32;
+// AVSM linked list(47.5e절 HV6b — AVSM 그림자 맵 CS만 쓴다, 시전 볼륨마다 원소 2·r²·n·M)다.
+ROCKS_IMAGE_FORMAT(r32ui) RWBuffer<uint> HeterogeneousVolumeAvsmLinkedListOutput;
+#define HETEROGENEOUS_VOLUME_AVSM_LIST HeterogeneousVolumeAvsmLinkedListOutput
+#include "/Engine/Private/HeterogeneousVolumes/HeterogeneousVolumeAvsmList.rsh"
+
+// 자기 그림자 표본 방식이다(UE AVSM_SAMPLE_MODE — hvFeatures.w, 1 Performance 2단 벡터, 2 Quality 이진 탐색).
+#define HETEROGENEOUS_VOLUME_AVSM_SAMPLE_PERFORMANCE 1u
 
 static MaterialInputs HeterogeneousVolumeInputs;
 
@@ -329,9 +342,28 @@ float HeterogeneousVolumeCapsuleFalloff(float3 toLight, ForwardLight light, bool
     return rcp(dot(toLight, toLight));
 }
 
-// 광원 하나의 입사 E다(UE ComputeInscattering — RayMarchingUtils.ush:273–325). translated는 표본 위치, shadowBias는 자기
-// 그림자 시작 bias(cm — UE CalcShadowBias), transmittanceCache면 자기 그림자를 투과율 캐시에서 읽는다(방식 1).
-float3 HeterogeneousVolumeInscattering(ForwardLight light, float3 translated, float shadowBias, bool transmittanceCache) {
+// 자기 그림자를 그림자 맵에서 읽을 기록이다(47.5e절 HV6b — hvFeatures.z가 켜졌고 광원 칸 10.y ≥ 0이면 기록 위치, 아니면
+// −1 — 행진한다).
+float HeterogeneousVolumeSelfShadowRecord(uint lightIndex) {
+    if (hvFeatures.z == 0u) {
+        return -1.0;
+    }
+
+    return forwardLight_lightData[lightIndex * ForwardLightFloat4Count + 10u].y;
+}
+
+// 기록 record의 점 translated 투과율이다(UE ComputeTransmittance의 AVSM 갈래 — 회색).
+float3 HeterogeneousVolumeSelfShadowFromMap(float record, float3 translated) {
+    const bool vectorized = hvFeatures.w == HETEROGENEOUS_VOLUME_AVSM_SAMPLE_PERFORMANCE;
+    const float transmittance = SampleHeterogeneousVolumeShadowMode(uint(record), translated, vectorized);
+    return float3(transmittance, transmittance, transmittance);
+}
+
+// 광원 하나의 입사 E다(UE ComputeInscattering — RayMarchingUtils.ush:273–325). lightIndex는 광원 데이터 번호, translated는
+// 표본 위치, shadowBias는 자기 그림자 시작 bias(cm — UE CalcShadowBias), transmittanceCache면 자기 그림자를 투과율 캐시에서
+// 읽는다(방식 1). 그 밖에는 기록이 있으면 그림자 맵(47.5e절 HV6b), 없으면 광원 쪽 행진이다.
+float3 HeterogeneousVolumeInscattering(ForwardLight light, uint lightIndex, float3 translated, float shadowBias,
+                                       bool transmittanceCache) {
     float3 L = light.direction;
     float3 toLight = L * HeterogeneousVolumeDirectionalShadowLength;
     float attenuation = 1.0;
@@ -384,8 +416,11 @@ float3 HeterogeneousVolumeInscattering(ForwardLight light, float3 translated, fl
     // 자기 그림자(UE bApplyShadowTransmittance = CastsVolumetricShadow — BiasedWorldPosition = 표본 + L × bias)다.
     if (light.castsVolumetricShadow && any(inscattering > 0.0)) {
         const float3 biased = translated + L * shadowBias;
+        const float record = HeterogeneousVolumeSelfShadowRecord(lightIndex);
         if (transmittanceCache) {
             inscattering *= HeterogeneousVolumeSampleCache(mul(float4(biased, 1.0), hvTranslatedToLocal).xyz);
+        } else if (record >= 0.0) {
+            inscattering *= HeterogeneousVolumeSelfShadowFromMap(record, biased);
         } else {
             inscattering *= HeterogeneousVolumeShadowTransmittance(biased, toLight);
         }
@@ -526,8 +561,10 @@ void HeterogeneousVolumeSingleScatteringCompute(uint3 dispatchThread : SV_Dispat
                     incoming = HeterogeneousVolumeSampleCache(localPosition) / preExposure;
                 } else {
                     [loop] for (uint item = 0u; item < lightCount; ++item) {
-                        const ForwardLight light = LoadForwardLight(heterogeneousVolumeLights[lightOffset + item]);
-                        incoming += HeterogeneousVolumeInscattering(light, translated, hvLightingCache.w, transmittanceCache);
+                        const uint lightIndex = heterogeneousVolumeLights[lightOffset + item];
+                        const ForwardLight light = LoadForwardLight(lightIndex);
+                        incoming += HeterogeneousVolumeInscattering(light, lightIndex, translated, hvLightingCache.w,
+                                                                    transmittanceCache);
                     }
                 }
 
@@ -638,95 +675,146 @@ void HeterogeneousVolumeLightingCacheCompute(uint3 dispatchThread : SV_DispatchT
         return;
     }
 
-    const ForwardLight light = LoadForwardLight(heterogeneousVolumeLights[hvLights.x]);
+    const uint lightIndex = heterogeneousVolumeLights[hvLights.x];
+    const ForwardLight light = LoadForwardLight(lightIndex);
     if (transmittanceMode) {
-        float3 toLight = light.direction * hvShadow.x;
-        if (light.kind != ForwardLightKindDirectional) {
-            toLight = light.position - translated;
+        // 기록이 있으면 voxel 중심(bias 없음)에서 그림자 맵을 표본한다(47.5e절 HV6b).
+        const float record = HeterogeneousVolumeSelfShadowRecord(lightIndex);
+        float3 transmittance;
+        if (record >= 0.0) {
+            transmittance = HeterogeneousVolumeSelfShadowFromMap(record, translated);
+        } else {
+            float3 toLight = light.direction * hvShadow.x;
+            if (light.kind != ForwardLightKindDirectional) {
+                toLight = light.position - translated;
+            }
+
+            transmittance = HeterogeneousVolumeShadowTransmittance(translated, toLight);
         }
 
-        HeterogeneousVolumeLightingCacheOutput[voxel] = float4(HeterogeneousVolumeShadowTransmittance(translated, toLight), 1.0);
+        HeterogeneousVolumeLightingCacheOutput[voxel] = float4(transmittance, 1.0);
         return;
     }
 
-    const float3 inscattering = HeterogeneousVolumeInscattering(light, translated, hvLightingCache.w, false);
+    const float3 inscattering = HeterogeneousVolumeInscattering(light, lightIndex, translated, hvLightingCache.w, false);
     const float3 previous = HeterogeneousVolumeLightingCacheOutput[voxel].rgb;
     HeterogeneousVolumeLightingCacheOutput[voxel] = float4(previous + inscattering * preExposure, 1.0);
 }
 
-// Beer 그림자 맵 CS다(47.5e절 HV6a — UE RenderVolumetricShadowMapForLightWithLiveShadingCS·RayMarchTransmittance
-// SHADOW_MAP_TYPE_BEER, LiveShadingShadows.usf:420–700). 시전 볼륨 하나에 대해 맵 면 z의 텍셀 (x, y)마다:
-//   1. shadow UV = (텍셀 + 화면 jitter) ÷ r(jitter는 view TAA jitter, 오프라인은 파란 잡음 쌍), 광선은 W⁻¹·(uv, 1, 1)에서
-//      W⁻¹·(uv, 0, 1) 쪽으로 맵 추적 거리(hvShadow.x)만큼이다.
-//   2. local box 교차가 있으면 그림자 step(그림자 step 크기·계수 — 계수에 LOD 계수가 곱해져 온다, UE처럼 world 방향으로
-//      잰다)으로 T ×= exp(−σ_t·step)를 쌓는다. 표본 t = min(tMin + step·(j + i), tMax)(j = jitter), 마지막 step은 jitter 없는
-//      위치에서 tMax까지다. 소멸 > 0인 첫 표본이 (T₀ = world 거리, τ₀ = 휘도(T)), 마지막 표본 거리가 T₁, τ₁ = saturate(휘도(최종 T))다.
-//   3. 초기 값 (추적 거리, 0, 1, 1)(무효)과 텍스처 값을 EXPAND로 합쳐 쓴다(배열 층 hvShadow.z, x = 면·r + 텍셀 x).
-// 기록(광원 데이터 hvShadow.y — 머리 (r, 면 수, directional, 층) + 면마다 11 float4)은 Renderer/HeterogeneousVolumeShadow.h
-// PackHeterogeneousVolumeShadowRecord가 쓴다.
-[numthreads(HETEROGENEOUS_VOLUME_GROUP_SIZE, HETEROGENEOUS_VOLUME_GROUP_SIZE, 1)]
-void HeterogeneousVolumeShadowMapCompute(uint3 dispatchThread : SV_DispatchThreadID) {
-    const uint record = uint(hvShadow.y);
-    const float4 header = forwardLight_lightData[record];
-    const uint resolution = uint(header.x);
-    const uint face = dispatchThread.z;
-    if (any(dispatchThread.xy >= resolution) || face >= uint(header.y)) {
-        return;
-    }
+// 그림자 맵 텍셀 하나의 광선이다(47.5e절 HV6a·HV6b — UE RenderVolumetricShadowMapForLightWithLiveShadingCS :420–470).
+struct HeterogeneousVolumeShadowRay {
+    uint2 pixel;
+    uint face;
+    uint resolution;
+    float3 translatedEnd;
+    float3 worldDirection;
+    float worldLength;
+    float3 localOrigin;
+    float3 localDirection;
+    float localToWorldScale;
+    float2 hit;
+};
 
-    const uint2 pixel = dispatchThread.xy;
-    const bool offline = hvView.w != 0u;
+// 텍셀 (x, y, 면)의 광선이다: shadow UV = (텍셀 + 화면 jitter) ÷ r(jitter는 view TAA jitter, 오프라인은 파란 잡음 쌍),
+// W⁻¹·(uv, 1, 1)에서 W⁻¹·(uv, 0, 1) 쪽으로 맵 추적 거리(hvShadow.x)만큼이고, hit는 local box 교차다.
+HeterogeneousVolumeShadowRay HeterogeneousVolumeMakeShadowRay(uint record, uint resolution, uint3 dispatchThread) {
+    HeterogeneousVolumeShadowRay ray;
+    ray.pixel = dispatchThread.xy;
+    ray.face = dispatchThread.z;
+    ray.resolution = resolution;
     float2 screenJitter = temporalAaParams.zw;
-    if (offline) {
-        screenJitter = float2(BlueNoiseScalar(systemTextures_blueNoise, pixel, stateFrameIndex),
-                              BlueNoiseScalar(systemTextures_blueNoise, pixel + uint2(64u, 64u), stateFrameIndex));
+    if (hvView.w != 0u) {
+        screenJitter = float2(BlueNoiseScalar(systemTextures_blueNoise, ray.pixel, stateFrameIndex),
+                              BlueNoiseScalar(systemTextures_blueNoise, ray.pixel + uint2(64u, 64u), stateFrameIndex));
     }
 
-    const float2 shadowUv = (float2(pixel) + screenJitter) / float(resolution);
-    const uint faceBase = HeterogeneousVolumeShadowFaceBase(record, face);
+    const float2 shadowUv = (float2(ray.pixel) + screenJitter) / float(resolution);
+    const uint faceBase = HeterogeneousVolumeShadowFaceBase(record, ray.face);
     const float4x4 shadowToTranslated =
         float4x4(forwardLight_lightData[faceBase + 4u], forwardLight_lightData[faceBase + 5u],
                  forwardLight_lightData[faceBase + 6u], forwardLight_lightData[faceBase + 7u]);
     const float4 startHomogeneous = mul(float4(shadowUv, 1.0, 1.0), shadowToTranslated);
     const float4 endHomogeneous = mul(float4(shadowUv, 0.0, 1.0), shadowToTranslated);
     const float3 start = startHomogeneous.xyz / startHomogeneous.w;
-    const float3 worldDirection = normalize(endHomogeneous.xyz / endHomogeneous.w - start);
-    const float worldLength = hvShadow.x;
-    const float3 translatedEnd = start + worldDirection * worldLength;
+    ray.worldDirection = normalize(endHomogeneous.xyz / endHomogeneous.w - start);
+    ray.worldLength = hvShadow.x;
+    ray.translatedEnd = start + ray.worldDirection * ray.worldLength;
+    ray.localOrigin = mul(float4(start, 1.0), hvTranslatedToLocal).xyz;
+    const float3 localEnd = mul(float4(ray.translatedEnd, 1.0), hvTranslatedToLocal).xyz;
+    ray.localDirection = localEnd - ray.localOrigin;
+    const float localLength = length(ray.localDirection);
+    ray.localDirection /= localLength;
+    ray.localToWorldScale = ray.worldLength / localLength;
+    ray.hit = HeterogeneousVolumeIntersect(ray.localOrigin, ray.localDirection, 0.0, localLength);
+    return ray;
+}
 
-    const float3 localOrigin = mul(float4(start, 1.0), hvTranslatedToLocal).xyz;
-    const float3 localEnd = mul(float4(translatedEnd, 1.0), hvTranslatedToLocal).xyz;
-    float3 localDirection = localEnd - localOrigin;
-    const float localLength = length(localDirection);
-    localDirection /= localLength;
-    const float localToWorldScale = worldLength / localLength;
+// 그림자 광선 행진 상태다: 그림자 step(그림자 step 크기·계수 — 계수에 LOD 계수가 곱해져 온다, UE처럼 world 방향으로
+// 잰다), 표본 t = min(tMin + step·(j + i), tMax)(j = jitter), 마지막 step은 jitter 없는 위치에서 tMax까지다.
+struct HeterogeneousVolumeShadowMarch {
+    float stepSize;
+    uint count;
+    float jitter;
+    float jitterSize;
+    RandomPcgState rng;
+};
 
+HeterogeneousVolumeShadowMarch HeterogeneousVolumeBeginShadowMarch(HeterogeneousVolumeShadowRay ray) {
+    HeterogeneousVolumeBeginInputs(float4(float2(ray.pixel) + 0.5, 0.0, 1.0), ray.translatedEnd);
+    HeterogeneousVolumeShadowMarch march;
+    march.jitter = hvView.y != 0u ? BlueNoiseScalar(systemTextures_blueNoise, ray.pixel, frameIndexMod8) : 0.0;
+    march.stepSize = HeterogeneousVolumeStepSize(ray.worldDirection, hvSteps.z, hvSteps.w);
+    march.count = HeterogeneousVolumeStepCount(ray.hit.x, ray.hit.y, march.stepSize);
+    march.jitterSize = march.stepSize * march.jitter;
+    // 오프라인 렌더의 난수열이다(UE RandomSequenceCreate(GetLinearIndex(면, 텍셀), StateFrameIndex)).
+    const uint linearIndex = (ray.face * ray.resolution + ray.pixel.y) * ray.resolution + ray.pixel.x;
+    march.rng = RandomPcgSeed(HashCombine(linearIndex, stateFrameIndex));
+    return march;
+}
+
+// 표본 step의 위치·크기·world 거리와 매질이다.
+HeterogeneousVolumeMedium HeterogeneousVolumeShadowMarchSample(HeterogeneousVolumeShadowRay ray,
+                                                               inout HeterogeneousVolumeShadowMarch march, uint step,
+                                                               out float size, out float worldT) {
+    const float t = min(ray.hit.x + march.stepSize * (march.jitter + float(step)), ray.hit.y);
+    size = step == march.count - 1u ? ray.hit.y - (t - march.jitterSize) : march.stepSize;
+    worldT = t * ray.localToWorldScale;
+    float3 samplePosition = ray.localOrigin + ray.localDirection * t;
+    if (hvView.w != 0u) {
+        samplePosition = HeterogeneousVolumeStochasticPosition(samplePosition, hvFeatures.y, RandomPcgNextFloat(march.rng));
+    }
+
+    return HeterogeneousVolumeSample(samplePosition);
+}
+
+// Beer 그림자 맵 CS다(47.5e절 HV6a — UE RenderVolumetricShadowMapForLightWithLiveShadingCS·RayMarchTransmittance
+// SHADOW_MAP_TYPE_BEER, LiveShadingShadows.usf:420–700). 시전 볼륨 하나에 대해 맵 면 z의 텍셀 (x, y)마다:
+//   1. 광선(HeterogeneousVolumeMakeShadowRay)의 local box 교차가 있으면 T ×= exp(−σ_t·step)를 쌓는다. 소멸 > 0인 첫 표본이
+//      (T₀ = world 거리, τ₀ = 휘도(T)), 마지막 표본 거리가 T₁, τ₁ = saturate(휘도(최종 T))다.
+//   2. 초기 값 (추적 거리, 0, 1, 1)(무효)과 텍스처 값을 EXPAND로 합쳐 쓴다(배열 층 hvShadow.z, x = 면·r + 텍셀 x).
+// 기록(광원 데이터 hvShadow.y — 머리 둘 (r, 면 수, 플래그, 층)·(M, 면 칸 시작, Σn, 0) + 면마다 11 float4)은
+// Renderer/HeterogeneousVolumeShadow.h PackHeterogeneousVolumeShadowRecord가 쓴다.
+[numthreads(HETEROGENEOUS_VOLUME_GROUP_SIZE, HETEROGENEOUS_VOLUME_GROUP_SIZE, 1)]
+void HeterogeneousVolumeShadowMapCompute(uint3 dispatchThread : SV_DispatchThreadID) {
+    const uint record = uint(hvShadow.y);
+    const float4 header = forwardLight_lightData[record];
+    const uint resolution = uint(header.x);
+    if (any(dispatchThread.xy >= resolution) || dispatchThread.z >= uint(header.y)) {
+        return;
+    }
+
+    const HeterogeneousVolumeShadowRay ray = HeterogeneousVolumeMakeShadowRay(record, resolution, dispatchThread);
     // 무효 초기 값(UE InitializeBeerShadowMapData(1, 추적 거리))이다.
-    float4 texel = float4(worldLength, 0.0, 1.0, 1.0);
-    const float2 hit = HeterogeneousVolumeIntersect(localOrigin, localDirection, 0.0, localLength);
-    if (hit.y - hit.x > 0.0) {
-        HeterogeneousVolumeBeginInputs(float4(float2(pixel) + 0.5, 0.0, 1.0), translatedEnd);
-        const float jitter = hvView.y != 0u ? BlueNoiseScalar(systemTextures_blueNoise, pixel, frameIndexMod8) : 0.0;
-        float stepSize = HeterogeneousVolumeStepSize(worldDirection, hvSteps.z, hvSteps.w);
-        const uint count = HeterogeneousVolumeStepCount(hit.x, hit.y, stepSize);
-        const float jitterSize = stepSize * jitter;
-        // 오프라인 렌더의 난수열이다(UE RandomSequenceCreate(GetLinearIndex(면, 텍셀), StateFrameIndex)).
-        const uint linearIndex = (face * resolution + pixel.y) * resolution + pixel.x;
-        RandomPcgState rng = RandomPcgSeed(HashCombine(linearIndex, stateFrameIndex));
+    float4 texel = float4(ray.worldLength, 0.0, 1.0, 1.0);
+    if (ray.hit.y - ray.hit.x > 0.0) {
+        HeterogeneousVolumeShadowMarch march = HeterogeneousVolumeBeginShadowMarch(ray);
         float3 transmittance = float3(1.0, 1.0, 1.0);
-        float lastWorldT = hit.x * localToWorldScale;
+        float lastWorldT = ray.hit.x * ray.localToWorldScale;
         bool first = true;
-        [loop] for (uint step = 0u; step < count; ++step) {
-            const float t = min(hit.x + stepSize * (jitter + float(step)), hit.y);
-            const float size = step == count - 1u ? hit.y - (t - jitterSize) : stepSize;
-            const float worldT = t * localToWorldScale;
-            float3 samplePosition = localOrigin + localDirection * t;
-            if (offline) {
-                samplePosition =
-                    HeterogeneousVolumeStochasticPosition(samplePosition, hvFeatures.y, RandomPcgNextFloat(rng));
-            }
-
-            const HeterogeneousVolumeMedium medium = HeterogeneousVolumeSample(samplePosition);
+        [loop] for (uint step = 0u; step < march.count; ++step) {
+            float size;
+            float worldT;
+            const HeterogeneousVolumeMedium medium = HeterogeneousVolumeShadowMarchSample(ray, march, step, size, worldT);
             transmittance *= exp(-medium.extinction * size);
             if (any(medium.extinction > 0.0)) {
                 lastWorldT = worldT;
@@ -747,10 +835,82 @@ void HeterogeneousVolumeShadowMapCompute(uint3 dispatchThread : SV_DispatchThrea
         texel.w = saturate(Luminance(transmittance));
     }
 
-    const uint3 at = uint3(face * resolution + pixel.x, pixel.y, uint(hvShadow.z));
+    const uint3 at = uint3(ray.face * resolution + ray.pixel.x, ray.pixel.y, uint(hvShadow.z));
     if (hvShadow.w != 0.0) {
         HeterogeneousVolumeShadowMapOutput32[at] = HeterogeneousVolumeBeerCombine(HeterogeneousVolumeShadowMapOutput32[at], texel);
     } else {
         HeterogeneousVolumeShadowMapOutput[at] = HeterogeneousVolumeBeerCombine(HeterogeneousVolumeShadowMapOutput[at], texel);
     }
+}
+
+// AVSM 그림자 맵 CS다(47.5e절 HV6b — UE RenderVolumetricShadowMapForLightWithLiveShadingCS·RayMarchTransmittance
+// SHADOW_MAP_TYPE_AVSM, LiveShadingShadows.usf:309–647). Beer CS와 같은 광선·행진으로 픽셀 i = (면·r + y)·r + x의 list(M =
+// 머리 둘 x)를 쓴다. hvShadow = (추적 거리, 기록 위치, 절대 오차 문턱, 상대 오차 문턱), hvFeatures.z = 압축 0/1이다.
+//   - 소멸 > 0인 첫 표본: AddSample(X = world 거리, τ = 휘도(T)), 기대 소멸 = 그 소멸, 기대 T = T다.
+//   - 다음 소멸 > 0 표본: 기대 T ×= exp(−기대 소멸·step), 절대·상대 오차가 둘 다 문턱보다 크면 AddOrReplaceSample 후 기대
+//     값을 이 표본으로 바꾼다.
+//   - 끝: 노드 index = (마지막 소멸 표본 거리, 휘도(최종 T)), next null이다. box 교차가 없으면 빈 list다.
+[numthreads(HETEROGENEOUS_VOLUME_GROUP_SIZE, HETEROGENEOUS_VOLUME_GROUP_SIZE, 1)]
+void HeterogeneousVolumeAvsmShadowMapCompute(uint3 dispatchThread : SV_DispatchThreadID) {
+    const uint record = uint(hvShadow.y);
+    const float4 header = forwardLight_lightData[record];
+    const float4 header2 = forwardLight_lightData[record + 1u];
+    const uint resolution = uint(header.x);
+    if (any(dispatchThread.xy >= resolution) || dispatchThread.z >= uint(header.y)) {
+        return;
+    }
+
+    const HeterogeneousVolumeShadowRay ray = HeterogeneousVolumeMakeShadowRay(record, resolution, dispatchThread);
+    const uint pixelIndex = (ray.face * resolution + ray.pixel.y) * resolution + ray.pixel.x;
+    const HeterogeneousVolumeAvsmListRef list = HeterogeneousVolumeAvsmMakeListRef(pixelIndex, uint(header2.x));
+    if (!(ray.hit.y - ray.hit.x > 0.0)) {
+        HeterogeneousVolumeAvsmEmpty(list);
+        return;
+    }
+
+    const bool compression = hvFeatures.z != 0u;
+    HeterogeneousVolumeShadowMarch march = HeterogeneousVolumeBeginShadowMarch(ray);
+    float3 transmittance = float3(1.0, 1.0, 1.0);
+    float3 expectedExtinction = float3(0.0, 0.0, 0.0);
+    float3 expectedTransmittance = float3(1.0, 1.0, 1.0);
+    float lastWorldT = ray.hit.x * ray.localToWorldScale;
+    bool first = true;
+    uint prev = HETEROGENEOUS_VOLUME_AVSM_NULL;
+    uint index = 0u;
+    [loop] for (uint step = 0u; step < march.count; ++step) {
+        float size;
+        float worldT;
+        const HeterogeneousVolumeMedium medium = HeterogeneousVolumeShadowMarchSample(ray, march, step, size, worldT);
+        transmittance *= exp(-medium.extinction * size);
+        if (any(medium.extinction > 0.0)) {
+            lastWorldT = worldT;
+            if (first) {
+                HeterogeneousVolumeAvsmAddSample(list, HeterogeneousVolumeAvsmMakeSample(worldT, Luminance(transmittance)),
+                                                 prev, index);
+                expectedExtinction = medium.extinction;
+                expectedTransmittance = transmittance;
+                first = false;
+            } else {
+                expectedTransmittance *= exp(-expectedExtinction * size);
+                const float3 error = transmittance - expectedTransmittance;
+                const float absoluteError = length(error);
+                const float relativeError = length(error / expectedTransmittance);
+                if (absoluteError > hvShadow.z && relativeError > hvShadow.w) {
+                    HeterogeneousVolumeAvsmAddOrReplaceSample(
+                        list, HeterogeneousVolumeAvsmMakeSample(worldT, Luminance(transmittance)), compression, prev,
+                        index);
+                    expectedExtinction = medium.extinction;
+                    expectedTransmittance = transmittance;
+                }
+            }
+        }
+
+        if (all(transmittance < HeterogeneousVolumeTransmittanceEpsilon)) {
+            transmittance = float3(0.0, 0.0, 0.0);
+            break;
+        }
+    }
+
+    HeterogeneousVolumeAvsmFinish(list, HeterogeneousVolumeAvsmMakeSample(lastWorldT, Luminance(transmittance)), prev,
+                                  index);
 }

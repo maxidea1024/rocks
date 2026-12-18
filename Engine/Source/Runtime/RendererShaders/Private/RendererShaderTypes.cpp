@@ -71,6 +71,8 @@ constexpr char HeterogeneousVolumeComposeSource[] =
     "/Engine/Private/HeterogeneousVolumes/HeterogeneousVolumeCompose.rsf";
 constexpr char HeterogeneousVolumeUpsampleSource[] =
     "/Engine/Private/HeterogeneousVolumes/HeterogeneousVolumeUpsample.rsf";
+constexpr char HeterogeneousVolumeAvsmSource[] =
+    "/Engine/Private/HeterogeneousVolumes/HeterogeneousVolumeAvsm.rsf";
 constexpr char VolumetricCloudDepthDownsampleSource[] =
     "/Engine/Private/Fog/VolumetricCloudDepthDownsample.rsf";
 constexpr char VolumetricCloudReconstructSource[] =
@@ -1306,6 +1308,23 @@ constexpr shader::ShaderTypeDesc MakeHeterogeneousVolumeShadowMapCompute() noexc
 constexpr shader::ShaderTypeDesc HeterogeneousVolumeShadowMapComputeDesc =
     MakeHeterogeneousVolumeShadowMapCompute();
 
+// 이종 볼륨 AVSM 그림자 맵 CS(47.5e절 HV6b)다. 거르기·파라미터는 Beer CS와 같다(list 노드를 읽고
+// 고친다 — R32Uint typed UAV load).
+constexpr shader::ShaderTypeDesc MakeHeterogeneousVolumeAvsmShadowMapCompute() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        HeterogeneousVolumeAvsmShadowMapComputeType, HeterogeneousVolumeSingleScatteringSource,
+        "HeterogeneousVolumeAvsmShadowMapCompute", shader::ShaderStageCompute,
+        shader::ShaderTypeOwner::Engine);
+    desc.requiredFeatures = shader::ShaderFeatureCompute | shader::ShaderFeatureTypedUavLoad;
+    desc.flags = shader::ShaderTypeMaterialShader | shader::ShaderTypeDomainSpecific;
+    desc.materialShouldCompile = &HeterogeneousVolumeShouldCompile;
+    desc.parameterLayouts = HeterogeneousVolumeSingleScatteringLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc HeterogeneousVolumeAvsmShadowMapComputeDesc =
+    MakeHeterogeneousVolumeAvsmShadowMapCompute();
+
 // 이종 볼륨 합성 엔진 PS(47.5b절 HV2)다.
 constexpr shader::ShaderParameterLayout HeterogeneousVolumeComposeLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
@@ -1359,6 +1378,28 @@ constexpr shader::ShaderTypeDesc HeterogeneousVolumeUpsampleComputeDesc =
 constexpr shader::ShaderTypeDesc HeterogeneousVolumeFilterComputeDesc =
     MakeHeterogeneousVolumeUpsampleType(HeterogeneousVolumeFilterComputeType,
                                         "HeterogeneousVolumeFilterCompute");
+
+// AVSM 합치기·압축 엔진 CS(47.5e절 HV6b)다. 합치기는 출력 list를 읽고 고친다(typed UAV load).
+constexpr shader::ShaderParameterLayout HeterogeneousVolumeAvsmLayouts[] = {
+    shader::ShaderParameterLayoutOf<HeterogeneousVolumeAvsmParameters>(),
+    shader::ShaderParameterLayoutOf<HeterogeneousVolumeAvsmConstants>()};
+
+constexpr shader::ShaderTypeDesc MakeHeterogeneousVolumeAvsmType(const shader::ShaderTypeName& type,
+                                                                 const char* entry) noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(type, HeterogeneousVolumeAvsmSource, entry,
+                                   shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
+    desc.requiredFeatures = shader::ShaderFeatureCompute | shader::ShaderFeatureTypedUavLoad;
+    desc.parameterLayouts = HeterogeneousVolumeAvsmLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc HeterogeneousVolumeAvsmCombineComputeDesc =
+    MakeHeterogeneousVolumeAvsmType(HeterogeneousVolumeAvsmCombineComputeType,
+                                    "HeterogeneousVolumeAvsmCombineCompute");
+constexpr shader::ShaderTypeDesc HeterogeneousVolumeAvsmCompressComputeDesc =
+    MakeHeterogeneousVolumeAvsmType(HeterogeneousVolumeAvsmCompressComputeType,
+                                    "HeterogeneousVolumeAvsmCompressCompute");
 
 // 볼륨 구름 그림자 맵 추적(44.5d절 VC4)이다: 추적 PS와 같은 거르기(Volume 영역)의 머티리얼 PS,
 // 파라미터는 메시 pass 넷·VolumetricCloudShadow(층 기하 포함)다.
@@ -1945,10 +1986,13 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &HeterogeneousVolumeSingleScatteringComputeDesc,
                                                    &HeterogeneousVolumeLightingCacheComputeDesc,
                                                    &HeterogeneousVolumeShadowMapComputeDesc,
+                                                   &HeterogeneousVolumeAvsmShadowMapComputeDesc,
                                                    &HeterogeneousVolumeComposePixelDesc,
                                                    &HeterogeneousVolumeHoldoutComposePixelDesc,
                                                    &HeterogeneousVolumeUpsampleComputeDesc,
                                                    &HeterogeneousVolumeFilterComputeDesc,
+                                                   &HeterogeneousVolumeAvsmCombineComputeDesc,
+                                                   &HeterogeneousVolumeAvsmCompressComputeDesc,
                                                    &VolumetricCloudDepthDownsamplePixelDesc,
                                                    &VolumetricCloudDepthMinMaxPixelDesc,
                                                    &VolumetricCloudDepthMinMaxReducePixelDesc,

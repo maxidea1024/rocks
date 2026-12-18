@@ -9,6 +9,8 @@ namespace {
 // clear 값 (65504, 0, 1, 1)의 RGBA16Float 비트다(little endian — 0x7BFF, 0x0000, 0x3C00, 0x3C00).
 constexpr uint8 HeterogeneousVolumeShadowClearTexel[] = {0xFF, 0x7B, 0x00, 0x00,
                                                          0x00, 0x3C, 0x00, 0x3C};
+// 빈 AVSM 버퍼(uint 넷 — indirection 한 칸 0)다.
+constexpr uint8 HeterogeneousVolumeShadowAvsmEmptyBytes[16] = {};
 
 } // namespace
 
@@ -43,6 +45,28 @@ Result<GraphTexture> CreateHeterogeneousVolumeShadowMapEmpty(RenderGraph& graph)
     }
 
     return texture;
+}
+
+Result<GraphBufferView> CreateHeterogeneousVolumeShadowAvsmEmpty(RenderGraph& graph) noexcept {
+    graphics::BufferDesc desc;
+    desc.size = sizeof(HeterogeneousVolumeShadowAvsmEmptyBytes);
+    desc.usage = graphics::BufferUsage::ShaderRead;
+    auto buffer = graph.CreateBuffer(desc, "HeterogeneousVolumeShadowAvsmEmpty");
+    if (!buffer) {
+        return Result<GraphBufferView>::Failure(buffer.Error());
+    }
+
+    if (auto uploaded = graph.UploadBuffer(
+            buffer.Value(), Span<const uint8>(HeterogeneousVolumeShadowAvsmEmptyBytes,
+                                              sizeof(HeterogeneousVolumeShadowAvsmEmptyBytes)));
+        !uploaded) {
+        return Result<GraphBufferView>::Failure(uploaded.Error());
+    }
+
+    graphics::BufferViewDesc view;
+    view.format = graphics::PixelFormat::R32Uint;
+    view.access = graphics::ViewAccess::Read;
+    return graph.CreateBufferView(buffer.Value(), view);
 }
 
 } // namespace rocks::render

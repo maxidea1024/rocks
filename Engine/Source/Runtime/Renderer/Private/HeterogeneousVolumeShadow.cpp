@@ -4,6 +4,7 @@
 #include <Core/Math/MatrixFactory.h>
 #include <Core/Math/Rotator.h>
 #include <Platform/PlatformMath.h>
+#include <Renderer/HeterogeneousVolumeAvsm.h>
 #include <Renderer/LightGrid.h>
 #include <Renderer/RenderHeterogeneousVolumeTable.h>
 #include <Renderer/RenderLightTable.h>
@@ -427,6 +428,12 @@ float HeterogeneousVolumeShadowLodFactor(const HeterogeneousVolumeSettings& sett
     return HeterogeneousVolumeLodFactor(lod, bias);
 }
 
+uint32 HeterogeneousVolumeAvsmSampleCount(const HeterogeneousVolumeSettings& settings) noexcept {
+    return static_cast<uint32>(math::Clamp(
+        settings.shadowMaxSampleCount, static_cast<int32>(HeterogeneousVolumeAvsmMinSampleCount),
+        static_cast<int32>(HeterogeneousVolumeAvsmMaxSampleCount)));
+}
+
 uint32 HeterogeneousVolumeShadowRecordFloat4Count(
     const HeterogeneousVolumeShadowMapSetup& setup) noexcept {
     return HeterogeneousVolumeShadowHeaderFloat4Count +
@@ -434,10 +441,16 @@ uint32 HeterogeneousVolumeShadowRecordFloat4Count(
 }
 
 void PackHeterogeneousVolumeShadowRecord(const HeterogeneousVolumeShadowMapSetup& setup,
-                                         uint32 layer, shader::ShaderFloat4* out) noexcept {
+                                         const HeterogeneousVolumeShadowRecordPlace& place,
+                                         shader::ShaderFloat4* out) noexcept {
+    const uint32 flags = (setup.directional ? HeterogeneousVolumeShadowFlagDirectional : 0u) |
+                         (place.avsm ? HeterogeneousVolumeShadowFlagAvsm : 0u);
     out[0] = shader::ShaderFloat4{static_cast<float>(setup.resolution),
-                                  static_cast<float>(setup.faceCount),
-                                  setup.directional ? 1.0f : 0.0f, static_cast<float>(layer)};
+                                  static_cast<float>(setup.faceCount), static_cast<float>(flags),
+                                  place.avsm ? 0.0f : static_cast<float>(place.layer)};
+    out[1] = place.avsm ? shader::ShaderFloat4{static_cast<float>(place.maxSampleCount),
+                                               static_cast<float>(place.faceSlot), 0.0f, 0.0f}
+                        : shader::ShaderFloat4{0.0f, 0.0f, 0.0f, 0.0f};
     const auto row = [](const Mat4d& matrix, int index) noexcept {
         return shader::ShaderFloat4{
             static_cast<float>(matrix.At(index, 0)), static_cast<float>(matrix.At(index, 1)),
@@ -475,7 +488,12 @@ Result<void> BuildHeterogeneousVolumeShadowView(
     out.maxFaces = 0;
     out.precision32 = settings.shadowPrecision == 1;
     out.setupFailures = 0;
-    if (!wanted || !settings.shadows || settings.shadowType != 1) {
+    // 종류 0이 AVSM(47.5e절 HV6b), 나머지는 Beer다(UE clamp 0–1).
+    out.avsm = settings.shadowType <= 0;
+    out.maxSampleCount = HeterogeneousVolumeAvsmSampleCount(settings);
+    out.faceSlotCount = 0;
+    out.avsmTooLarge = 0;
+    if (!wanted || !settings.shadows) {
         return Result<void>::Success();
     }
 
@@ -617,8 +635,23 @@ Result<void> AppendHeterogeneousVolumeShadowRecords(HeterogeneousVolumeShadowVie
                                                     uint32& dropped) noexcept {
     uint32 layer = 0;
     maps.maxFaces = 0;
+    maps.faceSlotCount = 0;
+    maps.avsmTooLarge = 0;
+    const uint64 stride = HeterogeneousVolumeAvsmSampleStride(maps.maxSampleCount);
     for (HeterogeneousVolumeShadowMap& map : maps.maps) {
         map.recorded = false;
+        // AVSM 맵의 표본 자리가 PixelOffset 26 bit를 넘거나 view 버퍼(indirection·표본)·시전 볼륨
+        // list가 장치 typed buffer 상한(maxEntries)을 넘으면 만들지 않는다(47.5e절 HV6b).
+        const uint64 resolution = static_cast<uint64>(map.setup.resolution);
+        const uint64 pixels = resolution * resolution;
+        const uint64 faces = map.setup.faceCount;
+        if (maps.avsm && (faces * pixels * stride > HeterogeneousVolumeAvsmMaxMapSamples ||
+                          (maps.faceSlotCount + faces) * pixels * (4u + stride) > maxEntries ||
+                          2u * pixels * faces * maps.maxSampleCount > maxEntries)) {
+            ++maps.avsmTooLarge;
+            continue;
+        }
+
         const usize count = HeterogeneousVolumeShadowRecordFloat4Count(map.setup);
         const usize at = forwardLightData.Size();
         if (at + count > maxEntries) {
@@ -630,13 +663,37 @@ Result<void> AppendHeterogeneousVolumeShadowRecords(HeterogeneousVolumeShadowVie
             return resized;
         }
 
-        map.layer = layer++;
+        HeterogeneousVolumeShadowRecordPlace place;
+        place.avsm = maps.avsm;
+        place.maxSampleCount = maps.maxSampleCount;
+        if (maps.avsm) {
+            map.layer = 0;
+            map.faceSlot = maps.faceSlotCount;
+            maps.faceSlotCount += map.setup.faceCount;
+        } else {
+            map.layer = layer++;
+            map.faceSlot = 0;
+        }
+
+        place.layer = map.layer;
+        place.faceSlot = map.faceSlot;
         map.recordOffset = static_cast<uint32>(at);
         map.recorded = true;
-        PackHeterogeneousVolumeShadowRecord(map.setup, map.layer, &forwardLightData[at]);
+        PackHeterogeneousVolumeShadowRecord(map.setup, place, &forwardLightData[at]);
         forwardLightData[static_cast<usize>(map.lightIndex) * ForwardLightFloat4Count + 10].y =
             static_cast<float>(at);
         maps.maxFaces = math::Max(maps.maxFaces, map.setup.faceCount);
+    }
+
+    // AVSM 기록의 둘째 머리 z = view AVSM 면 칸 수 Σn(표본 구역 시작 4·r²·Σn — 다 붙인 뒤
+    // 안다)이다.
+    if (maps.avsm) {
+        for (const HeterogeneousVolumeShadowMap& map : maps.maps) {
+            if (map.recorded) {
+                forwardLightData[static_cast<usize>(map.recordOffset) + 1].z =
+                    static_cast<float>(maps.faceSlotCount);
+            }
+        }
     }
 
     return Result<void>::Success();
@@ -765,16 +822,17 @@ float SampleFaceReference(const HeterogeneousVolumeShadowMapSetup& setup,
 
 } // namespace
 
-float SampleHeterogeneousVolumeShadowReference(const HeterogeneousVolumeShadowMapSetup& setup,
-                                               Span<const HeterogeneousVolumeBeerTexel> texels,
-                                               int32 width, const Vec3d& translated) noexcept {
-    if (setup.faceCount == 0 || setup.resolution <= 0) {
-        return 1.0f;
+HeterogeneousVolumeShadowFaceChoice
+ChooseHeterogeneousVolumeShadowFaces(const HeterogeneousVolumeShadowMapSetup& setup,
+                                     const Vec3d& translated) noexcept {
+    HeterogeneousVolumeShadowFaceChoice choice;
+    if (setup.faceCount == 0) {
+        return choice;
     }
 
     const uint32 last = setup.faceCount - 1;
-    uint32 faces[2] = {last, last};
-    double alpha = 1.0;
+    uint32* faces = choice.faces;
+    faces[0] = faces[1] = last;
     if (setup.directional) {
         const double depth = translated.Length();
         for (; faces[1] > 0; --faces[1]) {
@@ -786,12 +844,12 @@ float SampleHeterogeneousVolumeShadowReference(const HeterogeneousVolumeShadowMa
         faces[0] = faces[1] > 0 ? faces[1] - 1 : 0;
         const Vector4<double>& split = setup.faces[faces[1]].splitDepths;
         if (depth - split.x < split.z) {
-            alpha = math::Clamp((depth - split.x) / split.z, 0.0, 1.0);
+            choice.alpha = math::Clamp((depth - split.x) / split.z, 0.0, 1.0);
             faces[0] = math::Min(faces[1] + 1, last);
         }
 
         if (split.y - depth < split.w) {
-            alpha = math::Clamp((split.y - depth) / split.w, 0.0, 1.0);
+            choice.alpha = math::Clamp((split.y - depth) / split.w, 0.0, 1.0);
             faces[0] = faces[1] > 0 ? faces[1] - 1 : 0;
         }
     } else if (setup.faceCount > 1) {
@@ -804,9 +862,21 @@ float SampleHeterogeneousVolumeShadowReference(const HeterogeneousVolumeShadowMa
         faces[0] = faces[1] = axis * 2u + (components[axis] > 0.0 ? 1u : 0u);
     }
 
-    const float t0 = SampleFaceReference(setup, texels, width, faces[0], translated);
-    const float t1 = SampleFaceReference(setup, texels, width, faces[1], translated);
-    return static_cast<float>((1.0 - alpha) * t0 + alpha * t1);
+    return choice;
+}
+
+float SampleHeterogeneousVolumeShadowReference(const HeterogeneousVolumeShadowMapSetup& setup,
+                                               Span<const HeterogeneousVolumeBeerTexel> texels,
+                                               int32 width, const Vec3d& translated) noexcept {
+    if (setup.faceCount == 0 || setup.resolution <= 0) {
+        return 1.0f;
+    }
+
+    const HeterogeneousVolumeShadowFaceChoice choice =
+        ChooseHeterogeneousVolumeShadowFaces(setup, translated);
+    const float t0 = SampleFaceReference(setup, texels, width, choice.faces[0], translated);
+    const float t1 = SampleFaceReference(setup, texels, width, choice.faces[1], translated);
+    return static_cast<float>((1.0 - choice.alpha) * t0 + choice.alpha * t1);
 }
 
 } // namespace rocks::render

@@ -18,9 +18,10 @@
 #include <Renderer/ShadowSetup.h>
 #include <TestSupport/Test.h>
 
-// HV6a 시험이다(Docs/Design/Renderer 47.5e절): 설정 CVar·판정 함수, 광원·시전 볼륨 고르기, 맵 설정
-// 행렬(directional 방식 0, spot, point 6면, autofit 빈 단), 기록 배치·광원 칸 10.y·상한, Beer 보간·
-// 합치기·표본(면 고르기·단 섞기·경계 밖).
+// HV6a·HV6b 시험이다(Docs/Design/Renderer 47.5e절): 설정 CVar·판정 함수, 광원·시전 볼륨 고르기, 맵
+// 설정 행렬(directional 방식 0, spot, point 6면, autofit 빈 단), 기록 배치(머리 둘)·광원 칸 10.y·
+// 상한·AVSM 면 칸, Beer 보간·합치기·표본(면 고르기·단 섞기·경계 밖). AVSM 참조는
+// HeterogeneousVolumeAvsmTests.cpp다.
 namespace rocks::test {
 
 namespace heterogeneous_volume_shadow_tests_file {
@@ -110,6 +111,10 @@ TEST(Renderer_HeterogeneousVolumeShadowSettings) {
         CHECK(volume.shadowCascades == 1 && volume.shadowCascadePixelSnapping == 16);
         CHECK(volume.shadowLightTypeDirectional && volume.shadowLightTypePoint &&
               volume.shadowLightTypeSpot && volume.shadowLightTypeRect);
+        // AVSM(47.5e절 HV6b)이다.
+        CHECK(volume.shadowMaxSampleCount == 8 && volume.shadowAbsoluteErrorThreshold == 0.0f &&
+              volume.shadowRelativeErrorThreshold == 0.05f && volume.shadowUseAvsmCompression &&
+              !volume.lightingCacheUseAvsm);
     }
 
     test::config::ConfigFixture fixture(test::config::DevelopmentRules());
@@ -123,7 +128,12 @@ TEST(Renderer_HeterogeneousVolumeShadowSettings) {
         {"render.heterogeneous_volumes.shadows.near_clipping_distance", "5"},
         {"render.heterogeneous_volumes.shadows.cascades", "3"},
         {"render.heterogeneous_volumes.shadows.cascades.pixel_snapping", "0"},
-        {"render.heterogeneous_volumes.shadows.light_type.point", "0"}};
+        {"render.heterogeneous_volumes.shadows.light_type.point", "0"},
+        {"render.heterogeneous_volumes.shadows.max_sample_count", "100"},
+        {"render.heterogeneous_volumes.shadows.absolute_error_threshold", "0.25"},
+        {"render.heterogeneous_volumes.shadows.relative_error_threshold", "0.5"},
+        {"render.heterogeneous_volumes.shadows.use_avsm_compression", "0"},
+        {"render.heterogeneous_volumes.lighting_cache.use_avsm", "1"}};
     for (const auto& assignment : assignments) {
         REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
                                       assignment[1]));
@@ -136,6 +146,11 @@ TEST(Renderer_HeterogeneousVolumeShadowSettings) {
           volume.shadowPrecision == 1 && volume.shadowNearClippingDistance == 5.0f);
     CHECK(volume.shadowCascades == 3 && volume.shadowCascadePixelSnapping == 0 &&
           !volume.shadowLightTypePoint && volume.shadowLightTypeSpot);
+    CHECK(volume.shadowMaxSampleCount == 100 && volume.shadowAbsoluteErrorThreshold == 0.25f &&
+          volume.shadowRelativeErrorThreshold == 0.5f && !volume.shadowUseAvsmCompression &&
+          volume.lightingCacheUseAvsm);
+    // 표본 수 상한 clamp [2, 64]다.
+    CHECK(render::HeterogeneousVolumeAvsmSampleCount(volume) == 64);
 
     // 판정 함수다.
     HeterogeneousVolumeSettings settings;
@@ -160,6 +175,8 @@ TEST(Renderer_HeterogeneousVolumeShadowSettings) {
     CHECK(render::HeterogeneousVolumeShadowResolution(settings) == 1);
     settings.shadowResolution = 4096;
     CHECK(render::HeterogeneousVolumeShadowResolution(settings) == 2048);
+    settings.shadowMaxSampleCount = 1;
+    CHECK(render::HeterogeneousVolumeAvsmSampleCount(settings) == 2);
 }
 
 // 광원 고르기(종류·castVolumetricShadow·동적 그림자·wanted·shadows·shadowType)와 시전 볼륨(보임·
@@ -244,9 +261,12 @@ TEST(Renderer_HeterogeneousVolumeShadowLights) {
     HeterogeneousVolumeSettings changed = settings;
     changed.shadows = false;
     expectNone(changed, true);
+    // 종류 0은 AVSM 맵이다(47.5e절 HV6b — 고르기·설정은 Beer와 같다).
     changed = settings;
     changed.shadowType = 0;
-    expectNone(changed, true);
+    REQUIRE(render::BuildHeterogeneousVolumeShadowView(table, lights, visible, grid, shadowViews, 0,
+                                                       changed, view, true, built));
+    CHECK(built.maps.Size() == 1 && built.avsm && built.maxSampleCount == 8);
     changed = settings;
     changed.shadowLightTypeDirectional = false;
     expectNone(changed, true);
@@ -392,8 +412,9 @@ TEST(Renderer_HeterogeneousVolumeShadowSetup) {
                                                      input.globalBounds) == 1.0f);
 }
 
-// 기록 배치(머리 (r, 면 수, directional, 층), 면마다 W 행·W⁻¹ 행·원점·평면·분할)와 붙이기(광원 칸
-// 10.y = 기록 위치, 기본 −1, 상한 넘침은 dropped·layer 없음)다.
+// 기록 배치(머리 둘 — (r, 면 수, 플래그, 층)·(M, 면 칸 시작, 0, 0), 면마다 W 행·W⁻¹ 행·원점·평면·
+// 분할)와 붙이기(광원 칸 10.y = 기록 위치, 기본 −1, 상한 넘침은 dropped·layer 없음, AVSM 면 칸
+// 누적·표본 자리 한도)다.
 TEST(Renderer_HeterogeneousVolumeShadowRecord) {
     SystemAllocator allocator;
     HeterogeneousVolumeShadowMapSetup setup;
@@ -405,17 +426,27 @@ TEST(Renderer_HeterogeneousVolumeShadowRecord) {
     setup.faces[1].translatedOrigin = Vec3d(4.0, 5.0, 6.0);
     setup.faces[1].plane = Vector4<double>(0.0, 0.0, -1.0, 7.0);
     setup.faces[1].splitDepths = Vector4<double>(10.0, 20.0, 1.0, 2.0);
-    CHECK(render::HeterogeneousVolumeShadowRecordFloat4Count(setup) == 1 + 2 * 11);
-    shader::ShaderFloat4 packed[23] = {};
-    render::PackHeterogeneousVolumeShadowRecord(setup, 3, packed);
+    CHECK(render::HeterogeneousVolumeShadowRecordFloat4Count(setup) == 2 + 2 * 11);
+    shader::ShaderFloat4 packed[24] = {};
+    render::HeterogeneousVolumeShadowRecordPlace place;
+    place.layer = 3;
+    render::PackHeterogeneousVolumeShadowRecord(setup, place, packed);
     CHECK(packed[0].x == 128.0f && packed[0].y == 2.0f && packed[0].z == 1.0f &&
           packed[0].w == 3.0f);
-    const shader::ShaderFloat4* face = packed + 1 + 11;
+    CHECK(packed[1].x == 0.0f && packed[1].y == 0.0f && packed[1].z == 0.0f && packed[1].w == 0.0f);
+    const shader::ShaderFloat4* face = packed + 2 + 11;
     CHECK(face[3].x == 1.0f && face[3].y == 2.0f && face[3].z == 3.0f && face[3].w == 1.0f);
     CHECK(face[7].x == -1.0f && face[7].z == -3.0f);
     CHECK(face[8].x == 4.0f && face[8].z == 6.0f && face[8].w == 0.0f);
     CHECK(face[9].z == -1.0f && face[9].w == 7.0f);
     CHECK(face[10].x == 10.0f && face[10].y == 20.0f && face[10].z == 1.0f && face[10].w == 2.0f);
+    // AVSM 기록은 플래그 bit 1, 층 0, 둘째 머리 (M, 면 칸 시작)다.
+    place.avsm = true;
+    place.maxSampleCount = 8;
+    place.faceSlot = 5;
+    render::PackHeterogeneousVolumeShadowRecord(setup, place, packed);
+    CHECK(packed[0].z == 3.0f && packed[0].w == 0.0f && packed[1].x == 8.0f &&
+          packed[1].y == 5.0f && packed[1].z == 0.0f);
 
     // 광원 둘(칸 10.y 기본 −1)과 맵 둘이다.
     Array<shader::ShaderFloat4> lightData(allocator);
@@ -433,15 +464,46 @@ TEST(Renderer_HeterogeneousVolumeShadowRecord) {
     REQUIRE(maps.maps.TryPushBack(first));
     REQUIRE(maps.maps.TryPushBack(second));
     uint32 dropped = 0;
-    // 상한: 첫 맵(23)만 들어간다.
-    const usize limit = lightData.Size() + 23 + 10;
+    // 상한: 첫 맵(24)만 들어간다.
+    const usize limit = lightData.Size() + 24 + 10;
     REQUIRE(render::AppendHeterogeneousVolumeShadowRecords(maps, limit, lightData, dropped));
-    CHECK(dropped == 1 && lightData.Size() == 22 + 23);
+    CHECK(dropped == 1 && lightData.Size() == 22 + 24);
     CHECK(maps.maps[0].recorded && maps.maps[0].layer == 0 && maps.maps[0].recordOffset == 22);
     CHECK(!maps.maps[1].recorded && maps.maxFaces == 2);
     CHECK(lightData[render::ForwardLightFloat4Count + 10].y == 22.0f);
     CHECK(lightData[10].y == render::ForwardLightNoHeterogeneousVolumeShadow);
     CHECK(lightData[22].w == 0.0f && lightData[22].y == 2.0f);
+
+    // AVSM: 면 칸이 붙인 맵 순서로 쌓이고, 표본 자리(n·r²·S)가 2²⁶을 넘는 맵은 빠진다(r 2048·6면·S
+    // 12 → 3억 자리).
+    REQUIRE(lightData.TryResize(2 * render::ForwardLightFloat4Count));
+    render::HeterogeneousVolumeShadowMap huge;
+    huge.lightIndex = 0;
+    huge.setup.faceCount = 6;
+    huge.setup.resolution = 2048;
+    maps.maps.Clear();
+    REQUIRE(maps.maps.TryPushBack(first));
+    REQUIRE(maps.maps.TryPushBack(huge));
+    REQUIRE(maps.maps.TryPushBack(second));
+    maps.avsm = true;
+    maps.maxSampleCount = 8;
+    dropped = 0;
+    REQUIRE(render::AppendHeterogeneousVolumeShadowRecords(maps, 1u << 20, lightData, dropped));
+    CHECK(dropped == 0 && maps.avsmTooLarge == 1 && maps.faceSlotCount == 8);
+    CHECK(maps.maps[0].recorded && maps.maps[0].faceSlot == 0 && !maps.maps[1].recorded &&
+          maps.maps[2].recorded && maps.maps[2].faceSlot == 2);
+    const usize secondRecord = maps.maps[2].recordOffset;
+    CHECK(lightData[secondRecord].z == 2.0f && lightData[secondRecord + 1].x == 8.0f &&
+          lightData[secondRecord + 1].y == 2.0f && lightData[secondRecord + 1].z == 8.0f);
+    CHECK(lightData[maps.maps[0].recordOffset + 1].z == 8.0f);
+
+    // 장치 typed buffer 상한: view 버퍼((Σn + n)·r²·(4 + S))가 넘는 맵은 빠진다(첫 맵 2·128²·16 =
+    // 524288).
+    REQUIRE(lightData.TryResize(2 * render::ForwardLightFloat4Count));
+    dropped = 0;
+    REQUIRE(render::AppendHeterogeneousVolumeShadowRecords(maps, 524287, lightData, dropped));
+    CHECK(!maps.maps[0].recorded && maps.maps[2].recorded && maps.maps[2].faceSlot == 0 &&
+          maps.avsmTooLarge == 2 && maps.faceSlotCount == 6);
 }
 
 // Beer 보간(T₀ 앞 1, 지수 맞춤, ΔX 0, τ₀ 0, τ₁ 0), 합치기(무효·유효 조합, τ₀ max — UE 오타

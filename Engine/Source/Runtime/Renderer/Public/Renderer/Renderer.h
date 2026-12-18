@@ -835,8 +835,8 @@ private:
     // Warning 한 번 — 47.5e절 HV6a).
     uint32 lastHeterogeneousVolumeShadowOverLimit_ = 0;
     uint32 lastHeterogeneousVolumeShadowSetupFailures_ = 0;
-    // AVSM(그림자 종류 0)을 아직 그리지 않음을 알렸는가(Warning 한 번 — 47.5e절 HV6a, HV6b 전)다.
-    bool heterogeneousVolumeShadowTypeReported_ = false;
+    // 직전 프레임의 표본 자리 한도로 뺀 AVSM 맵 수다(바뀔 때 Warning 한 번 — 47.5e절 HV6b).
+    uint32 lastHeterogeneousVolumeAvsmTooLarge_ = 0;
 };
 
 } // namespace rocks::render

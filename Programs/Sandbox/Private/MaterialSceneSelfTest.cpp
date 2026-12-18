@@ -6896,8 +6896,18 @@ void RunHeterogeneousVolumeScene(
         desc.heterogeneousVolume.filterMode = 2;
     }
 
-    // 그림자 run(47.5e절 HV6a)은 Beer 그림자 맵을 켠다(끔 run은 같은 장면의 기준).
-    desc.heterogeneousVolume.shadows = mode == HeterogeneousVolumeSceneMode::Shadow;
+    // 그림자 run(47.5e절 HV6a)은 Beer 그림자 맵을 켠다(끔 run은 같은 장면의 기준). AVSM run
+    // 둘(47.5e절 HV6b)은 방식 0이고, 자기 그림자 run은 조명 캐시가 AVSM 맵을 표본한다.
+    desc.heterogeneousVolume.shadows = mode == HeterogeneousVolumeSceneMode::Shadow ||
+                                       mode == HeterogeneousVolumeSceneMode::ShadowAvsm ||
+                                       mode == HeterogeneousVolumeSceneMode::SelfShadowAvsm;
+    if (mode == HeterogeneousVolumeSceneMode::ShadowAvsm ||
+        mode == HeterogeneousVolumeSceneMode::SelfShadowAvsm) {
+        desc.heterogeneousVolume.shadowType = 0;
+    }
+
+    desc.heterogeneousVolume.lightingCacheUseAvsm =
+        mode == HeterogeneousVolumeSceneMode::SelfShadowAvsm;
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
     gpuDesc.screenSpaceReflectionQuality = 0;
@@ -18343,6 +18353,8 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     HeterogeneousVolumeSceneReadback(allocator),
                     HeterogeneousVolumeSceneReadback(allocator),
                     HeterogeneousVolumeSceneReadback(allocator),
+                    HeterogeneousVolumeSceneReadback(allocator),
+                    HeterogeneousVolumeSceneReadback(allocator),
                     HeterogeneousVolumeSceneReadback(allocator)};
                 const HeterogeneousVolumeSceneMode heterogeneousModes[] = {
                     HeterogeneousVolumeSceneMode::NoVolume,
@@ -18354,7 +18366,9 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     HeterogeneousVolumeSceneMode::TransmittanceCache,
                     HeterogeneousVolumeSceneMode::Downsampled,
                     HeterogeneousVolumeSceneMode::Shadow,
-                    HeterogeneousVolumeSceneMode::ShadowOff};
+                    HeterogeneousVolumeSceneMode::ShadowOff,
+                    HeterogeneousVolumeSceneMode::ShadowAvsm,
+                    HeterogeneousVolumeSceneMode::SelfShadowAvsm};
                 static_assert(sizeof(heterogeneousModes) / sizeof(heterogeneousModes[0]) ==
                               HeterogeneousVolumeSceneRunCount);
                 for (uint32 index = 0; index < HeterogeneousVolumeSceneRunCount; ++index) {

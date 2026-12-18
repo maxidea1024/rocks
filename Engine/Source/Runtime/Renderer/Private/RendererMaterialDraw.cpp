@@ -4,6 +4,7 @@
 #include <MaterialSchema/MaterialBindingNames.h>
 #include <RenderBase/ShaderSet.h>
 #include <Renderer/RendererSettings.h>
+#include <RendererShaders/RendererShaderTypes.h>
 
 // 머티리얼 메시 pass의 그리기 묶기 도구다(RendererMaterialDraw.h).
 namespace rocks::render {
@@ -17,6 +18,7 @@ graphics::PipelineBindingNames MeshPassBindingNames() noexcept {
     names.bufferViews[SkinDataSlot] = "sceneResources_skinData";
     names.bufferViews[MorphDeltasSlot] = "sceneResources_morphDeltas";
     names.bufferViews[ClothVerticesSlot] = "sceneResources_clothVertices";
+    names.bufferViews[HeterogeneousVolumeShadowAvsmSlot] = HeterogeneousVolumeShadowAvsmName;
     return names;
 }
 

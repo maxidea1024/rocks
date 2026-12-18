@@ -27,6 +27,8 @@ inline constexpr uint32 SkinDataSlot = 4;
 inline constexpr uint32 MorphDeltasSlot = 5;
 // 천 결과(SceneResources::clothVertices — 38.5e절 RS12e)다.
 inline constexpr uint32 ClothVerticesSlot = 6;
+// 이종 볼륨 AVSM 버퍼(MeshPassParameters::heterogeneousVolumeShadowAvsm — 47.5e절 HV6b)다.
+inline constexpr uint32 HeterogeneousVolumeShadowAvsmSlot = 7;
 
 // 머티리얼 생성 원문의 자원 이름은 MaterialSchema MaterialBindingNames.h다(원문 작성기·UI 렌더러와
 // 공유 — MaterialSystem 7.4절 9항).

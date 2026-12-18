@@ -767,6 +767,37 @@ constinit CVar<int32> HeterogeneousVolumesShadowsLightTypeRectVar =
               "r.HeterogeneousVolumes.Shadows.LightType.Rect).")
         .Range(0, 1);
 
+// AVSM(Renderer 47.5e절 HV6b — UE 같은 이름·기본값)이다.
+constinit CVar<int32> HeterogeneousVolumesShadowsMaxSampleCountVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.max_sample_count", 8)
+        .Help("Maximum samples per pixel of an adaptive volumetric shadow map, clamped to 2-64 "
+              "(UE r.HeterogeneousVolumes.Shadows.MaxSampleCount).")
+        .Range(1, 1024);
+
+constinit CVar<float> HeterogeneousVolumesShadowsAbsoluteErrorThresholdVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.absolute_error_threshold", 0.0f)
+        .Help("Absolute transmittance error above which an adaptive volumetric shadow map adds a "
+              "sample (UE r.HeterogeneousVolumes.Shadows.AbsoluteErrorThreshold).")
+        .Range(0.0f, 1.0f);
+
+constinit CVar<float> HeterogeneousVolumesShadowsRelativeErrorThresholdVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.relative_error_threshold", 0.05f)
+        .Help("Relative transmittance error above which an adaptive volumetric shadow map adds a "
+              "sample (UE r.HeterogeneousVolumes.Shadows.RelativeErrorThreshold).")
+        .Range(0.0f, 1000.0f);
+
+constinit CVar<int32> HeterogeneousVolumesShadowsUseAvsmCompressionVar =
+    cvar::Var("render.heterogeneous_volumes.shadows.use_avsm_compression", 1)
+        .Help("A full adaptive volumetric shadow map pixel replaces its lowest-error sample "
+              "instead of its last one (UE r.HeterogeneousVolumes.Shadows.UseAVSMCompression).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesLightingCacheUseAvsmVar =
+    cvar::Var("render.heterogeneous_volumes.lighting_cache.use_avsm", 0)
+        .Help("Heterogeneous volume self-shadowing reads the volume shadow maps instead of "
+              "marching shadow rays (UE r.HeterogeneousVolumes.LightingCache.UseAVSM).")
+        .Range(0, 1);
+
 constinit CVar<int32> VolumetricCloudApplyFogLateVar =
     cvar::Var("render.volumetric_cloud.apply_fog_late", 1)
         .Help("Apply the height fog, local fog volumes and volumetric fog over clouds when "
@@ -1306,7 +1337,12 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::HeterogeneousVolumesShadowsLightTypeDirectionalVar,
         renderer_settings_detail::HeterogeneousVolumesShadowsLightTypePointVar,
         renderer_settings_detail::HeterogeneousVolumesShadowsLightTypeSpotVar,
-        renderer_settings_detail::HeterogeneousVolumesShadowsLightTypeRectVar);
+        renderer_settings_detail::HeterogeneousVolumesShadowsLightTypeRectVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsMaxSampleCountVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsAbsoluteErrorThresholdVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsRelativeErrorThresholdVar,
+        renderer_settings_detail::HeterogeneousVolumesShadowsUseAvsmCompressionVar,
+        renderer_settings_detail::HeterogeneousVolumesLightingCacheUseAvsmVar);
 }
 
 ShadowCacheSettings ShadowCacheSettingsFromCVars() noexcept {
@@ -1394,6 +1430,13 @@ HeterogeneousVolumeSettings HeterogeneousVolumeSettingsFromCVars() noexcept {
     settings.shadowLightTypePoint = HeterogeneousVolumesShadowsLightTypePointVar.Get() != 0;
     settings.shadowLightTypeSpot = HeterogeneousVolumesShadowsLightTypeSpotVar.Get() != 0;
     settings.shadowLightTypeRect = HeterogeneousVolumesShadowsLightTypeRectVar.Get() != 0;
+    settings.shadowMaxSampleCount = HeterogeneousVolumesShadowsMaxSampleCountVar.Get();
+    settings.shadowAbsoluteErrorThreshold =
+        HeterogeneousVolumesShadowsAbsoluteErrorThresholdVar.Get();
+    settings.shadowRelativeErrorThreshold =
+        HeterogeneousVolumesShadowsRelativeErrorThresholdVar.Get();
+    settings.shadowUseAvsmCompression = HeterogeneousVolumesShadowsUseAvsmCompressionVar.Get() != 0;
+    settings.lightingCacheUseAvsm = HeterogeneousVolumesLightingCacheUseAvsmVar.Get() != 0;
     return settings;
 }
 

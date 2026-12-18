@@ -3,27 +3,16 @@
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererLog.h>
 
-// HV 그림자 맵의 프레임 CPU 단계다(Docs/Design/Renderer 47.5e절 HV6a — UE
+// HV 그림자 맵의 프레임 CPU 단계다(Docs/Design/Renderer 47.5e절 HV6a·HV6b — UE
 // RenderAdaptiveVolumetricShadowMapWithLiveShading의 광원 고르기·맵 설정). GPU 맵 pass는
 // RendererHeterogeneousVolume.cpp다.
 
 namespace rocks::render {
 
 Result<void> Renderer::BuildHeterogeneousVolumeShadows(const RenderScene& scene) noexcept {
-    // AVSM(종류 0)은 HV6b가 들인다 — 그 전에는 그리지 않고 한 번 알린다(조용히 Beer로 바꾸지
-    // 않는다).
-    if (heterogeneousVolume_.enabled && heterogeneousVolume_.shadows &&
-        heterogeneousVolume_.shadowType != 1 && !heterogeneousVolumeShadowTypeReported_) {
-        heterogeneousVolumeShadowTypeReported_ = true;
-        Log::Warning(LogRenderer,
-                     "Renderer heterogeneous volume shadows of type {Type} (adaptive volumetric "
-                     "shadow map) are not drawn yet; set the type to 1 (Beer shadow map) "
-                     "(reported once)",
-                     heterogeneousVolume_.shadowType);
-    }
-
     uint32 overLimit = 0;
     uint32 setupFailures = 0;
+    uint32 avsmTooLarge = 0;
     const Span<const ShadowViewSetup> shadowViews = shadows_.views.View();
     for (usize viewIndex = 0; viewIndex < viewCount_; ++viewIndex) {
         RenderViewResult& result = views_[viewIndex];
@@ -45,6 +34,8 @@ Result<void> Renderer::BuildHeterogeneousVolumeShadows(const RenderScene& scene)
             !appended) {
             return appended;
         }
+
+        avsmTooLarge += result.heterogeneousVolumeShadows.avsmTooLarge;
     }
 
     if (overLimit != lastHeterogeneousVolumeShadowOverLimit_ && overLimit > 0) {
@@ -65,6 +56,18 @@ Result<void> Renderer::BuildHeterogeneousVolumeShadows(const RenderScene& scene)
     }
 
     lastHeterogeneousVolumeShadowSetupFailures_ = setupFailures;
+    // AVSM 맵 표본 자리 한도(47.5e절 HV6b — PixelOffset 26 bit)다.
+    if (avsmTooLarge != lastHeterogeneousVolumeAvsmTooLarge_ && avsmTooLarge > 0) {
+        Log::Warning(LogRenderer,
+                     "{Count} heterogeneous volume adaptive shadow maps need more than 2^26 "
+                     "samples (faces x resolution^2 x sample stride) or a buffer larger than the "
+                     "device typed buffer of {Limit} elements, and their lights are drawn without "
+                     "heterogeneous volume shadows; lower the shadow resolution or the maximum "
+                     "sample count",
+                     avsmTooLarge, maxLightGridEntries_);
+    }
+
+    lastHeterogeneousVolumeAvsmTooLarge_ = avsmTooLarge;
     return Result<void>::Success();
 }
 

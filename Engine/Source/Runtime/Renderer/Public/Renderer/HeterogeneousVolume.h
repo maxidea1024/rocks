@@ -118,6 +118,15 @@ struct HeterogeneousVolumeSettings {
     bool shadowLightTypePoint = true;
     bool shadowLightTypeSpot = true;
     bool shadowLightTypeRect = true;
+    // AVSM(47.5e절 HV6b): 픽셀당 표본 수 상한(UE Shadows.MaxSampleCount 8 — [2, 64]), 표본을 더할
+    // 절대·상대 오차 문턱(UE Shadows.AbsoluteErrorThreshold 0·RelativeErrorThreshold 0.05 — 0
+    // 이상), 넘치면 최소 오차 노드를 바꾸는가(UE Shadows.UseAVSMCompression 1), HV 자기 그림자를
+    // 행진 대신 그림자 맵에서 읽는가(UE LightingCache.UseAVSM 0)다.
+    int32 shadowMaxSampleCount = 8;
+    float shadowAbsoluteErrorThreshold = 0.0f;
+    float shadowRelativeErrorThreshold = 0.05f;
+    bool shadowUseAvsmCompression = true;
+    bool lightingCacheUseAvsm = false;
 };
 
 // local bounds다(중심·반 크기). sphereRadius는 world bounds의 구 반경이다(UE FBoxSphereBounds —

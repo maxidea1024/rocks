@@ -294,6 +294,28 @@ inline constexpr char HeterogeneousVolumeShadowMapOutputName[] =
     "HeterogeneousVolumeShadowMapOutput";
 inline constexpr char HeterogeneousVolumeShadowMapOutput32Name[] =
     "HeterogeneousVolumeShadowMapOutput32";
+// 이종 볼륨 AVSM 그림자 맵 머티리얼 CS(47.5e절 HV6b — UE
+// RenderVolumetricShadowMapForLightWithLiveShadingCS SHADOW_MAP_TYPE_AVSM, 같은 원문)다. 파라미터는
+// 단일 산란 CS와 같고(hvShadow = (추적 거리, 기록 위치, 절대·상대 오차 문턱), hvFeatures.z = 압축)
+// 쓰기 버퍼 slot 0이 linked list(R32Uint — 원소 2·r²·n·M)다. 묶음은 Beer CS와 같다.
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeAvsmShadowMapComputeType,
+                       "HeterogeneousVolumeAvsmShadowMapCompute");
+inline constexpr char HeterogeneousVolumeAvsmLinkedListOutputName[] =
+    "HeterogeneousVolumeAvsmLinkedListOutput";
+// 반투명 pass·이종 볼륨 CS가 버퍼 view slot 7로, Deferred 직접광이 slot 2로 읽는 AVSM 버퍼
+// (MeshPassParameters·DeferredLightingParameters 멤버 — 47.5e절 HV6b)의 이름이다.
+inline constexpr char HeterogeneousVolumeShadowAvsmName[] = "heterogeneousVolumeShadowAvsm";
+// AVSM 합치기·압축 엔진 CS(47.5e절 HV6b — UE CombineVolumetricShadowMapsCS·
+// CompressVolumetricShadowMapCS)다. 파라미터는 HeterogeneousVolumeAvsm(버퍼 view slot 0·1 = list
+// 입력, 쓰기 버퍼 slot 0 = 출력)과 root 상수 HeterogeneousVolumeAvsmRoot, 묶음은
+// HeterogeneousVolumeGroupSize² 스레드, z가 면이다.
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeAvsmCombineComputeType,
+                       "HeterogeneousVolumeAvsmCombineCompute");
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeAvsmCompressComputeType,
+                       "HeterogeneousVolumeAvsmCompressCompute");
+inline constexpr char HeterogeneousVolumeAvsmListInput0Name[] = "heterogeneousVolumeAvsmListInput0";
+inline constexpr char HeterogeneousVolumeAvsmListInput1Name[] = "heterogeneousVolumeAvsmListInput1";
+inline constexpr char HeterogeneousVolumeAvsmOutputName[] = "heterogeneousVolumeAvsmOutput";
 // 이종 볼륨 합성 엔진 PS(47.5b절 HV2 — UE HeterogeneousVolumesComposite.usf,
 // FullscreenTriangleVertex와 짝): 휘도 타깃을 (휘도, 투과율)로 내고 블렌드가 장면 색에 합성한다.
 ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeComposePixelType, "HeterogeneousVolumeComposePixel");
