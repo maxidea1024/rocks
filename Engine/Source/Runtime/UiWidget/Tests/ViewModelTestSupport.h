@@ -214,8 +214,8 @@ struct ViewModelOneDisplay {
 }
 
 // 새 CheckBox 모델이다(checked 값을 정한다). keep이 강한 참조를 쥔다.
-ObjectHandle ViewModelMakeBox(ViewModelBench& bench, Array<RootRef<Object>>& keep,
-                              bool checked) noexcept {
+[[maybe_unused]] ObjectHandle ViewModelMakeBox(ViewModelBench& bench, Array<RootRef<Object>>& keep,
+                                               bool checked) noexcept {
     auto made = bench.objects.NewObject<Object>(bench.access, GeneratedType<CheckBoxWidget>::Id());
     if (!made) {
         return {};
@@ -232,7 +232,7 @@ ObjectHandle ViewModelMakeBox(ViewModelBench& bench, Array<RootRef<Object>>& kee
 }
 
 // widget이 Check된 상태인지다.
-bool ViewModelIsChecked(ViewModelBench& bench, ObjectHandle widget) noexcept {
+[[maybe_unused]] bool ViewModelIsChecked(ViewModelBench& bench, ObjectHandle widget) noexcept {
     auto box = bench.objects.Resolve<CheckBoxWidget>(bench.access, widget);
     return box && box.Value().Get().Value()->IsChecked();
 }

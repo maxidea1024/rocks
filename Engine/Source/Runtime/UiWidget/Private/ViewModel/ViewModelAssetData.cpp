@@ -344,6 +344,52 @@ ViewModelCompileResult ViewModelAssetData::Compile(const WidgetExtensionCompileC
             sourceType = context.nodeTypes[*node];
         }
 
+        // 객체 참조 단계를 따라 끝 클래스를 정한다(53.5.3절 6항): 단계 필드가 있고(RUI1002), 객체
+        // 참조이며(RUI1003), 한 번 결합이 아니면 Notify다(RUI1015). 빈 칸 뒤의 값은 RUI1012다.
+        bool pathEnded = false;
+        for (const Guid& hop : binding.sourcePath) {
+            if (hop == Guid{}) {
+                pathEnded = true;
+                continue;
+            }
+
+            if (pathEnded) {
+                return ViewModelCompileFail(
+                    context.diagnostic, WidgetCompileDiagnosticCode::BindingInvalid,
+                    ErrorCode::InvalidArgument, binding.widget, binding.targetField);
+            }
+
+            auto hopLease = context.source.Types().Acquire(sourceType);
+            if (!hopLease) {
+                return ViewModelCompileResult::Failure(hopLease.Error());
+            }
+
+            const usize hopIndex = hopLease.Value().FieldIndex(hop);
+            if (hopIndex == TypeLease::NoField) {
+                return ViewModelCompileFail(
+                    context.diagnostic, WidgetCompileDiagnosticCode::BindingFieldMissing,
+                    ErrorCode::NotFound, binding.widget, binding.targetField);
+            }
+
+            const ValueType& hopValue = hopLease.Value().Schema().fields[hopIndex].value;
+            if (hopValue.kind != ValueKind::ObjectReference &&
+                hopValue.kind != ValueKind::WeakObjectReference) {
+                return ViewModelCompileFail(
+                    context.diagnostic, WidgetCompileDiagnosticCode::BindingTypeMismatch,
+                    ErrorCode::TypeMismatch, binding.widget, binding.targetField);
+            }
+
+            if (binding.mode != ViewModelBindingMode::OneTime &&
+                hopLease.Value().NotifyIndex(hop) == NotifyIndexNone) {
+                return ViewModelCompileFail(
+                    context.diagnostic, WidgetCompileDiagnosticCode::ViewModelNotifyMissing,
+                    ErrorCode::InvalidArgument, binding.widget, binding.targetField);
+            }
+
+            compiled.sourcePath[compiled.sourcePathLength++] = hop;
+            sourceType = hopValue.type;
+        }
+
         const auto* target = context.nodes.Find(binding.widget);
         if (!target) {
             return ViewModelCompileFail(context.diagnostic,
