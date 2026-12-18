@@ -534,8 +534,8 @@ TEST(TextFixIdsCommand_SameAssetIdMakesNoPlan) {
     CHECK(captured.out.View().IsEmpty());
     constexpr StringView expected =
         "Content/Shop.rasset: error: /Game/Shop has the same AssetId "
-        "0b000000-0000-0000-0000-000000000022 as /Engine/UI/MenuCopy; give one of them a new "
-        "AssetId first\n"
+        "0b000000-0000-0000-0000-000000000022 as /Engine/UI/MenuCopy; run asset-fix-duplicate-id "
+        "on one of them first (it also gives its asset texts new ids)\n"
         "text-fix-ids: 1 errors in the asset texts; no plan was made\n";
     CHECK(captured.err.View() == expected);
     if (captured.err.View() != expected) {

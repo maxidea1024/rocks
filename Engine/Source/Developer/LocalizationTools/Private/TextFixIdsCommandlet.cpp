@@ -56,7 +56,8 @@ constexpr StringView FixIdsBadIdFormat =
     "asset text id '{}' of {} is not a non-zero text id in the "
     "standard form (36 lowercase characters with hyphens)";
 constexpr StringView FixIdsSameAssetIdFormat =
-    "{} has the same AssetId {} as {}; give one of them a new AssetId first";
+    "{} has the same AssetId {} as {}; run asset-fix-duplicate-id on one of them first (it also "
+    "gives its asset texts new ids)";
 constexpr StringView FixIdsKeepOutsideFormat =
     "'{}{}' does not name an asset that shares a text id";
 constexpr StringView FixIdsKeepMetadataFormat =
