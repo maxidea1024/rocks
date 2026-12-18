@@ -50,4 +50,10 @@ bool TableRowSource::IsRowSelectable(Element&, TableItem) noexcept {
     return true;
 }
 
+void TableRowSource::BeginHierarchy() noexcept {
+}
+
+void TableRowSource::EndHierarchy(bool) noexcept {
+}
+
 } // namespace rocks::ui

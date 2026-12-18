@@ -41,7 +41,8 @@ Result<void> TreeView::SetExpanded(uint64 key, bool expanded) noexcept {
         expanded_.Erase(key);
     }
 
-    Refresh();
+    // 펼침은 남는 항목의 행을 유지한다(UE RequestTreeRefresh — 같은 항목 행 재사용, 53.7.1절 12항).
+    RefreshItems();
     const uint64 changed[] = {key};
     NotifyExpansion(changed, expanded);
     return Result<void>::Success();
@@ -116,13 +117,13 @@ Result<void> TreeView::ExpandAll() noexcept {
     // 배치 중이면 다음 다시 채우기에서 모두 펼친다(visible_을 배치 도중 바꾸지 않는다 — 26.10절).
     if (IsArranging()) {
         expandAllPending_ = true;
-        Refresh();
+        RefreshItems();
         return Result<void>::Success();
     }
 
     auto result = RebuildHierarchy(true);
     if (result) {
-        ListView::Refresh();
+        ListView::RefreshItems();
     }
 
     return result;
@@ -143,12 +144,20 @@ void TreeView::CollapseAll() noexcept {
     }
 
     expanded_.Clear();
-    Refresh();
+    RefreshItems();
     NotifyExpansion(collapsed.View(), false);
 }
 
 Result<void> TreeView::RebuildHierarchy(bool expandAll) noexcept {
     NoteHierarchyRebuild();
+    // 원본은 이 사이에서 자식을 다시 묻는다(53.7.1절 12항). 실패하면 앞 계층이 남는다.
+    source_.BeginHierarchy();
+    auto rebuilt = RebuildVisible(expandAll);
+    source_.EndHierarchy(static_cast<bool>(rebuilt));
+    return rebuilt;
+}
+
+Result<void> TreeView::RebuildVisible(bool expandAll) noexcept {
     struct Cursor {
         uint64 parent;
         uint32 next;
@@ -242,7 +251,7 @@ Result<void> TreeView::SetExpandedRecursive(uint64 key, bool expanded) noexcept 
     Array<uint64> changed(allocator_);
     const auto finish = [this, &changed, expanded](Result<void> result) noexcept {
         if (!changed.IsEmpty()) {
-            Refresh();
+            RefreshItems();
             NotifyExpansion(changed.View(), expanded);
         }
 
