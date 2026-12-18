@@ -17,6 +17,7 @@
 #include <MeshTools/StaticMeshCook.h>
 #include <PrefabEditor/PrefabCook.h>
 #include <SoundGraphTools/SoundGraphCook.h>
+#include <StaticLightingCook/LevelLightingDataCook.h>
 #include <TextureTools/TextureCook.h>
 #include <UiAssetTools/WidgetAssetCook.h>
 
@@ -69,6 +70,9 @@ struct ProductCookProcessors {
     // 프리팹(Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37절 — 쿠킹 평탄화, 등록이 처리기 표의
     // TypeRegistry를 건다). 레벨 처리기의 PrefabPlacement 배치 쿠커이기도 하다(16.37.3절 B1).
     PrefabCookProcessor prefab;
+    // 레벨 조명 자료(Docs/Design/Ignis 14.6.9절 IG1c2 — 프로파일이 쓰지 않는 라이트맵 텍스처를
+    // 뺀다).
+    LevelLightingDataCookProcessor levelLightingData;
     MaterialCookProcessor material;
     // 실행 안 표·너겟에 Record가 없는 재사용 머티리얼의 묶음을 에디터 패키지로 다시 만든다(MS3d4b).
     MaterialEditorShaderSetRebuilder rebuilder{material};
