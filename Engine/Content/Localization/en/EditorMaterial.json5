@@ -28,6 +28,9 @@
     "MaterialEditor.Commands.LineWiresToolTip": {
       "source": "Draws wires as straight lines with rounded corners."
     },
+    "MaterialEditor.CreateFailed": {
+      "source": "Failed to create asset"
+    },
     "MaterialEditor.Name": {
       "source": "Material Editor"
     },
