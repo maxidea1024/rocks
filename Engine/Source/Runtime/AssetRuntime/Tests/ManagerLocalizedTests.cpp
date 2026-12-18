@@ -72,6 +72,18 @@ bool PointsTo(ManagerRig& rig, uint64 owner, Span<const uint64> targets) noexcep
     return true;
 }
 
+// ResolveLocalizedAsset(asset)이 expected인지다.
+bool ResolvedAs(ManagerRig& rig, uint64 asset, uint64 expected) noexcept {
+    auto resolved = rig.manager->ResolveLocalizedAsset(FixedId(asset));
+    return resolved && resolved.Value() == FixedId(expected);
+}
+
+// SourceAssetOf(asset)이 expected인지다.
+bool SourceOf(ManagerRig& rig, uint64 asset, uint64 expected) noexcept {
+    auto source = rig.manager->SourceAssetOf(FixedId(asset));
+    return source && source.Value() == FixedId(expected);
+}
+
 } // namespace
 
 // 요청 들머리와 Hard 의존·import(LZ5d3b): ko에서 2를 요청하면 판 3이 상주하고 lease의 Asset()은
@@ -102,6 +114,12 @@ TEST(AssetManagerLocalized_RequestAndDependencies) {
     REQUIRE(icon);
     CHECK(icon.Value().Asset() == FixedId(5));
     CHECK(rig.manager->AcquireResidentLease(FixedId(99)).Error() == ErrorCode::NotFound);
+    // 판 id 조회(LZ5d3c 요청): 판이 있으면 판, 없거나 모르는 id면 그대로, 판 id는 판 그대로다.
+    CHECK(ResolvedAs(rig, 2, 3) && ResolvedAs(rig, 5, 5) && ResolvedAs(rig, 99, 99) &&
+          ResolvedAs(rig, 3, 3));
+    // 원본 id 조회: 지금 언어와 무관하게 어느 판이든 원본, 판이 아니면 그대로다.
+    CHECK(SourceOf(rig, 3, 2) && SourceOf(rig, 4, 2) && SourceOf(rig, 8, 7) &&
+          SourceOf(rig, 2, 2) && SourceOf(rig, 5, 5) && SourceOf(rig, 99, 99));
     // 경로 조회는 바꾸지 않는다(이름 붙인 에셋 그대로 — 원본 경로는 원본, 판 경로는 판).
     auto source = rig.manager->FindByPath(rig.scene.EntryOf(2).pathHint.View());
     auto variant = rig.manager->FindByPath(rig.scene.EntryOf(3).pathHint.View());
@@ -153,8 +171,10 @@ TEST(AssetManagerLocalized_SwitchCulture) {
     REQUIRE(rig.Settle());
     CHECK(ran == 1);
 
+    CHECK(ResolvedAs(rig, 2, 4));
     // 원문 언어로 돌리면 판이 없어 원본이다.
     REQUIRE(rig.manager->SetAssetCulture(Culture("en")));
+    CHECK(ResolvedAs(rig, 2, 2) && SourceOf(rig, 4, 2));
     auto source = rig.manager->AcquireResidentLease(FixedId(2));
     REQUIRE(source);
     CHECK(source.Value().Asset() == FixedId(2));
@@ -195,6 +215,8 @@ TEST(AssetManagerLocalized_Errors) {
     {
         AssetManager idle(rig.config);
         CHECK(idle.SetAssetCulture(Culture("ko")).Error() == ErrorCode::InvalidArgument);
+        CHECK(idle.ResolveLocalizedAsset(FixedId(2)).Error() == ErrorCode::InvalidArgument);
+        CHECK(idle.SourceAssetOf(FixedId(3)).Error() == ErrorCode::InvalidArgument);
     }
 
     REQUIRE(rig.Start());

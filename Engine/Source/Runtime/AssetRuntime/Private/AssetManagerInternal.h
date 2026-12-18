@@ -225,6 +225,9 @@ struct AssetManager::Impl final : public AssetEntrySink {
     // 언어별 에셋 판 해석 표다(Localization 6.5절 LZ5d3b — 로더가 빌린다, 로더보다 먼저 만들고
     // 늦게 놓는다).
     LocalizedAssetRedirects redirects;
+    // 매니페스트 판 짝 테이블의 (원본, 판) 행을 판 GuidLess 순으로 둔 것이다(SourceAssetOf —
+    // Initialize가 짓는다).
+    Array<LocalizedAssetRedirect> variantSources;
     // AddEntries가 한 번이라도 성공했는지다(그 뒤 SetAssetCulture는 Unsupported — 판 짝 테이블은
     // 처음 매니페스트의 항목에 묶여 있다).
     bool entriesChanged = false;
