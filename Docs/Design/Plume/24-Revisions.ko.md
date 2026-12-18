@@ -57,6 +57,7 @@
 | 54 | 2026-12-17 | PU4f2d1a 구현(24.44절): schema `Engine.` 기본값 핀만 막음, 읽는 자리 Custom 기본값 핀 연결(쓰임 분류 — 필요한 그래프만 낮춤), `Begin Defaults`(단계 틀 MapGet 자리 맵·호출 틀 입구 맵), 메시지 넷(code 79개), 컴파일러 버전 8. 자체: 갱신 단계 속성 Custom 연결은 데이터셋 값·미룬 속성만 연결 값(UE `HandleReadUnknownMissingDefault`), 시스템 단계 그래프 연결은 `DefaultPinLinkNotCustom`(6.12.17절) |
 | 55 | 2026-12-17 | PU4f2d1a 구현 리뷰 반영(24.44절 리뷰 표): 속성 판정은 읽기 길과 같음(인스턴스 이름 uniform 연결은 Ignored), 연결 값이 같은 이름 기록을 덮음, `BeginDefaultsShared`(code 80개), 뿌리 검사는 쓰이는 연결만, 변수 항목 없음·FailIfPreviouslyNotSet 연결은 UE처럼 컴파일(속성 이름은 Custom만), static 분류 차례, 함수 몸체 `Begin Defaults` UE 차이 명시 |
 | 56 | 2026-12-18 | PU4f2d1b 구현(24.45절): 히스토리 표(`FrontEntryTable` — 마지막 모으기 번역이 UE 맵 히스토리 차례로 걸음), 호출 입구 평가(`EvaluateEntry` — 규칙 5 거르기·첫 접촉 핀·기본값 그래프 먼저 낮춤), PUD108 생성 단계 속성 Binding·연결 Custom, 컴파일러 버전 9. 자체: 깊은 틀 연결 핀은 읽는 자리가 알림, 별칭 판정은 푼 이름과 별칭 전 이름 비교(UE `bIsAliased`), 입구 메시지 자리는 피호출 틀, 앞 쓰기 Binding 값은 읽은 속성 아님 |
+| 57 | 2026-12-18 | PU4f2d2 구현(24.46절): 라이브러리 enum `PlumeHsvToRgbInput`(31개), 색 함수 셋 원본·패키지(UE 노출 판 그래프), golden 시험 넷(probe sin·cos, 왕복 1e−5). 정정: HSVToRGB `Use Input`은 enum Select(static 아님). 자체: UE `bSuggested`는 필드가 생기는 PU17 때 켬. 시험이 찾은 틈: 잇지 않은 optional 입력은 피호출 기본값(UE `bDefaultValueIsIgnored`) |
 | 28 | 2026-12-16 | PU4f1b 2차 반영 재리뷰(24.30절 셋째 표): 의존 설명 키의 이름 조각에서 `\`·`#`·`]` 이스케이프(이름 `A#2`와 둘째 `A`가 같은 키), 확정 실패 주석을 스펙 표기에 맞춤, 닿지 않는 오류 길 두 곳은 주입 시험 없음으로 적음(6.12.13·6.12.14절) |
 | 27 | 2026-12-16 | PU4f1b 리뷰 반영 리뷰(24.30절 둘째 표): binding은 생성의 첫 읽기 기본값·외부 상수로만 풂(UE `UniqueVarToChunk`), 근원 기본값 속성은 Binding 모드처럼 핀을 보지 않음, 순회 깊이 한도 대신 노드 수 초과는 `GraphCycle`, 확정 실패는 새 버전을 지우고 남는 상태를 적음, 의존 이름 겹침·빈 이름 허용(`#n` 키), 역할 칸은 이름만 |
 
@@ -107,3 +108,4 @@
 - [24.43 PU4f2d 설계 리뷰](24-Revisions/24.43-Pu4f2dDesignReview.ko.md)
 - [24.44 PU4f2d1a 구현·구현 리뷰](24-Revisions/24.44-Pu4f2d1aImplementation.ko.md)
 - [24.45 PU4f2d1b 구현](24-Revisions/24.45-Pu4f2d1bImplementation.ko.md)
+- [24.46 PU4f2d2 구현](24-Revisions/24.46-Pu4f2d2Implementation.ko.md)
