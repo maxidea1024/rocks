@@ -1,12 +1,12 @@
 # 머티리얼 에디터(MaterialEditor) 설계
 
-기준일: 2026-12-18, 개정 12. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
+기준일: 2026-12-18, 개정 13. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
 
 기준은 UE 5.8 Material Editor(`ED/MaterialEditor`)다. 목표는 UE와 같은 수준으로 실제 머티리얼을 만들 수 있는 편집기다. 축소하지 않는다(사용자 결정 2026-12-13). 화면 모양은 UE 구성을 따르되, 노드 그래프 그림은 NodeGraphProcessor처럼 깔끔하게 정돈한다(사용자 지시 2026-12-13, 3장).
 
 UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약어는 [NodeGraph](../NodeGraph/README.ko.md)와 같다(`ED/` = `Engine/Source/Editor/`).
 
-상태: **ME0·ME1a·ME1b 완료, ME1c1 완료(개정 11 — 5.8절)**. 결정은 모두 권장안이다. 다음은 ME1c2a다(개정 12 — 5.8절 ME1c2 세부).
+상태: **ME0·ME1a·ME1b 완료, ME1c1 완료(개정 11 — 5.8절), ME1c2a 완료(개정 13 — 5.10절)**. 결정은 모두 권장안이다. 다음은 ME1c2b다(5.8절 ME1c2 세부 — 노드 제목·핀 색, 캔버스 클립보드).
 
 ## 장
 
@@ -53,3 +53,4 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | 10 | 2026-12-17 | ME1c 세부(5.8절): ME1c1·ME1c2로 나눔, 코드 사실 정정(연결선 모양은 명령이 아닌 콤보, `RecenterEditor` 없음 → Home은 `SetView`, `MutableRegistry()` 추가, `HoleLayer` 종류 없음 → 셸 표 `TerrainLayerInfo` 줄). |
 | 11 | 2026-12-18 | ME1c1 구현 결정(5.8절 ME1c 세부 6·8–12): `TerrainLayerInfo` 줄 색·분류, `ShellExtensions::AttachGraphEditing`·`Graphs()`로 Shutdown 세션 닫기, 클립보드는 ME1c2, self-test `CheckMaterialWindow`, Viewport 안내 글 줄바꿈·흐린 색·테마 여백, `M_DefaultSurface` 원본 노드 배치와 같은 id 재임포트, 공개 `MaterialEditorIds.h`, Details 분류 순서는 ME1c2. |
 | 12 | 2026-12-18 | ME1c2 세부(5.8절): ME1c2a·b·c로 나눔. 명령 셋 `Strata.MaterialEditor`(Home·연결선 Curve·Line 라디오 명령 — 동작 항목은 창 문맥이 없어 명령으로), 창 명령 목록, host `AssetEditorContent::elementCommands`(부모 셋 명령을 Map하지 못하는 사실 — 캔버스 GraphEditor 목록을 메뉴·툴바 문맥에만), Home은 `JumpToNode`(UE와 같이 결과 노드 선택), 툴바 묶음 이름 `MaterialTools`(UE), 아이콘 규칙. |
+| 13 | 2026-12-18 | ME1c2a 구현 결정(5.8절 ME1c2 세부 9): 편집기 self-check hook `AssetEditorDesc::selfCheck`·`ShellExtensions::RunAssetEditorSelfCheck`(셸 self-test가 GraphView를 모름 — 창 안 동작은 모듈이 검사), 창 공장 `bindings` 필수, 5.10절 ME1c2a 시험 위치(EditorTests 등록·host, self-test 창 동작). |
