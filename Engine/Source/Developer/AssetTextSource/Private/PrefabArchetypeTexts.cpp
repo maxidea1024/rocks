@@ -5,7 +5,7 @@
 #include <Core/Error.h>
 #include <Core/Text/StringBuilder.h>
 
-// prefab 원형 하나의 문구 빼기 열쇠(Docs/Design/Localization 7.3절 "LZ5c3d2d 구현 규칙" d2d2).
+// prefab 원형 하나의 문구 빼기 키(Docs/Design/Localization 7.3절 "LZ5c3d2d 구현 규칙" d2d2).
 namespace rocks {
 
 namespace detail {

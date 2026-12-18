@@ -1,7 +1,7 @@
 // edit layer 목록·속성 조작 시험이다(Docs/Design/Terrain 5.5절 TN2d2 세부·10장 TN2d2a2 — 에디터
 // 데이터 빌드): 메뉴 거부 질의(로그 없음)와 조작 거부(Warning 하나·바뀐 것 없음), 입력 오류(Error),
 // Reorder 원소 쓰기와 undo·redo(참조 기록), Rename 규칙(자기 이름·대소문자·None), alpha 경계, 빼기
-// 표지 정렬 자리, 잠긴 layer가 섞인 Show Only·Show All, 병합 예약 종류, 조작 뒤 묶음 열기와 처리
+// 마커 정렬 자리, 잠긴 layer가 섞인 Show Only·Show All, 병합 예약 종류, 조작 뒤 묶음 열기와 처리
 // 결과 = 직접 병합, 진행 중 편집의 Busy, editLayers 불변식 위반(Error).
 #include <Base/Compiler.h>
 
@@ -231,7 +231,7 @@ TEST(Terrain_EditLayerOpsRefusals) {
     CHECK(scene.logs.ToolErrors() == errors);
 }
 
-// 거부가 없는 조작은 잠긴 layer에도 된다: 잠금 풀기, 빼기 표지(UE 체크 칸도 잠금을 보지 않는다),
+// 거부가 없는 조작은 잠긴 layer에도 된다: 잠금 풀기, 빼기 마커(UE 체크 칸도 잠금을 보지 않는다),
 // None 이름 질의. Reorder는 내려놓는 자리를 보지 않는다(잠긴 layer 자리로 옮길 수 있다).
 TEST(Terrain_EditLayerOpsLockedPositive) {
     OpsScene scene;
@@ -271,7 +271,7 @@ TEST(Terrain_EditLayerOpsLockedPositive) {
 }
 
 // 진행 중 InteractiveEdit가 있으면 조작은 아무것도 바꾸기 전에 Busy다. 같은 값이라 쓰지 않을
-// 조작(이미 그 상태인 빼기 표지)도 편집 진입을 본다.
+// 조작(이미 그 상태인 빼기 마커)도 편집 진입을 본다.
 TEST(Terrain_EditLayerOpsBusyDuringInteractiveEdit) {
     OpsScene scene;
     REQUIRE(scene.ready);
@@ -360,7 +360,7 @@ TEST(Terrain_EditLayerOpsBrokenStack) {
     CHECK(scene.logs.ToolWarnings() == 0);
 }
 
-// Reorder는 원소 쓰기로 순서만 바꾸고(편집 원천 그대로) 전체 병합을 예약한다. 참조 기록으로
+// Reorder는 원소 쓰기로 순서만 바꾸고(편집 소스 그대로) 전체 병합을 예약한다. 참조 기록으로
 // 되돌리고 다시 적용할 수 있다.
 TEST(Terrain_EditLayerOpsReorder) {
     OpsScene scene;
@@ -388,7 +388,7 @@ TEST(Terrain_EditLayerOpsReorder) {
     scene.Order(order);
     CHECK(OpsSameOrder(order, upperFirst));
 
-    // 편집 원천은 GUID로 이어 그대로다.
+    // 편집 소스는 GUID로 이어 그대로다.
     CHECK(world.With<TerrainComponent>(scene.component, [&](TerrainComponent& value) noexcept {
         REQUIRE(value.EditData() != nullptr);
         CHECK(value.EditData()->layers.Size() == OpsLayerCount);
@@ -430,7 +430,7 @@ TEST(Terrain_EditLayerOpsReorder) {
     CHECK(scene.logs.ToolErrors() == 0);
 }
 
-// Rename·보이기·잠그기·alpha·빼기 표지: 같은 값이면 쓰지 않고 예약도 없다. 결과에 영향을 주는
+// Rename·보이기·잠그기·alpha·빼기 마커: 같은 값이면 쓰지 않고 예약도 없다. 결과에 영향을 주는
 // 속성만 전체 병합을 예약한다.
 TEST(Terrain_EditLayerOpsProperties) {
     OpsScene scene;
@@ -492,7 +492,7 @@ TEST(Terrain_EditLayerOpsProperties) {
     scene.ReadLayer(OpsUpper,
                     [](TerrainEditLayer& layer) noexcept { CHECK(layer.weightAlpha == 0.0f); });
 
-    // 빼기 표지는 asset id 정렬 자리에 넣고 뺀다. 이미 그 상태면 바뀌지 않는다.
+    // 빼기 마커는 asset id 정렬 자리에 넣고 뺀다. 이미 그 상태면 바뀌지 않는다.
     const AssetId inserts[] = {OpsSand, OpsRock, OpsGrass};
     for (const AssetId& paint : inserts) {
         auto set = SetTerrainEditLayerSubtractive(world, terrain, upper, paint, true);
@@ -572,7 +572,8 @@ TEST(Terrain_EditLayerOpsMergeMatchesDirect) {
     OpsNoPaintLayers paintLayers;
     const TerrainVertexRect whole{IntVec2{0, 0}, IntVec2{OpsQuads, OpsQuads}};
     const auto mergedMatchesDirect = [&](Array<uint16>& merged, const Guid& top) noexcept {
-        REQUIRE(TerrainWorldMerge::Process(world, OpsTerrainGuid(), paintLayers, world.Access()));
+        REQUIRE(TerrainWorldMerge::Process(world, OpsTerrainGuid(), paintLayers,
+                                           TerrainTestCollision(), world.Access()));
         TerrainDiscardChangeSink sink;
         auto edit = TerrainWorldEdit::Open(world, OpsTerrainGuid(), sink);
         REQUIRE(edit);

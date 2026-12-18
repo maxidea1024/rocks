@@ -93,7 +93,7 @@ bool EndsWith(StringView text, StringView suffix) noexcept {
 
 } // namespace
 
-// 표시 판정은 4절 표의 순서로 처음 맞는 사유를 돌려준다.
+// 표시 판정은 4절 테이블의 순서로 처음 맞는 사유를 돌려준다.
 TEST(SplashScreen_VisibilityFollowsTheReasonOrder) {
     CHECK(DecideSplashVisibility(AllowedInput()) == SplashSkipReason::None);
     struct Case {
@@ -323,7 +323,7 @@ TEST(SplashScreen_ModelProgressText) {
     numbers.fraction = 0.5;
     bare.ApplyStatus(numbers);
     CHECK(bare.Text(SplashTextSlot::Progress) == "50%");
-    // SetText가 덮어도 다음 보고가 다시 원천의 문구로 돌린다.
+    // SetText가 덮어도 다음 보고가 다시 소스의 문구로 돌린다.
     bare.SetText(SplashTextSlot::Progress, "Custom");
     CHECK(bare.Text(SplashTextSlot::Progress) == "Custom");
     numbers.fraction = 0.6;
@@ -405,7 +405,17 @@ struct FakeRecord {
     platform::Mutex mutex;
     char lastTitle[MaxSplashLineBytes] = {};
     usize lastTitleBytes = 0;
+    // 시험 8b: 첫 Wait를 OS 이동 루프처럼 돈다(step만 되풀이 — 9.2절).
+    bool simulateMove = false;
+    test::TestGate moving;
+    test::TestGate movedPresent;
+    test::TestGate suspendedGate;
+    platform::Atomic<uint32> moveExits{0};
 };
+
+// 이동 루프 흉내의 깨움 대기 상한(ms)이다. 안전망일 뿐 시험은 이 시간에 기대지 않는다(깨움마다 한
+// 바퀴).
+constexpr uint32 FakeMoveWaitMilliseconds = 1000;
 
 class FakePresenter final : public SplashPresenter {
 public:
@@ -435,13 +445,28 @@ public:
 
         record_.presents.FetchAdd<platform::MemoryOrder::AcquireRelease>(1);
         record_.presented.Open();
+        if (inMove_ && title == StringView("Moved")) {
+            record_.movedPresent.Open();
+        }
     }
 
     void SetSuspended(bool suspended) noexcept override {
         record_.suspended.Store<platform::MemoryOrder::Release>(suspended ? 1u : 0u);
+        if (suspended) {
+            record_.suspendedGate.Open();
+        }
+    }
+
+    void SetMoveStep(SplashMoveStep step) noexcept override {
+        moveStep_ = step;
     }
 
     void Wait(uint64 timeoutNanoseconds) noexcept override {
+        if (record_.simulateMove && !moved_ && moveStep_.step != nullptr) {
+            RunMoveLoop();
+            return;
+        }
+
         // 깨움이나 제한 시간(애니메이션 간격)까지다. 시험은 이 시간에 기대지 않는다(끝 상태만
         // 본다).
         const uint64 milliseconds = timeoutNanoseconds / Millisecond + 1;
@@ -459,7 +484,25 @@ public:
     }
 
 private:
+    // OS 이동 루프처럼 Wait 밖에서 step만 되풀이한다(깨움마다 한 바퀴). step이 true(닫기·숨기기
+    // 요청)를 돌려주면 이동이 끝난다.
+    void RunMoveLoop() noexcept {
+        moved_ = true;
+        inMove_ = true;
+        record_.moving.Open();
+        while (!moveStep_.step(moveStep_.context)) {
+            (void)record_.wake.Wait(FakeMoveWaitMilliseconds);
+            record_.wake.Reset();
+        }
+
+        inMove_ = false;
+        record_.moveExits.FetchAdd<platform::MemoryOrder::AcquireRelease>(1);
+    }
+
     FakeRecord& record_;
+    SplashMoveStep moveStep_{};
+    bool moved_ = false;
+    bool inMove_ = false;
 };
 
 Result<UniquePtr<SplashPresenter>> CreateFake(Allocator& allocator, void* context) noexcept {
@@ -512,7 +555,7 @@ struct ShowEnvironment {
 
 } // namespace
 
-// 창 생성이 끝나기 전에 Hide해도 교착 없이 끝나고(생성 뒤 정리), 원천 release와 Destroy가 한
+// 창 생성이 끝나기 전에 Hide해도 교착 없이 끝나고(생성 뒤 정리), 소스 release와 Destroy가 한
 // 번씩이다.
 TEST(SplashScreen_HideDuringCreateDoesNotDeadlock) {
     SystemAllocator allocator;
@@ -544,7 +587,52 @@ TEST(SplashScreen_HideDuringCreateDoesNotDeadlock) {
     CHECK(counter.releases.Load<platform::MemoryOrder::Acquire>() == 1);
 }
 
-// 떠 있는 동안: 글자가 다른 스레드에서 전달되고, 원천을 당기며, 두 번째 Show는 AlreadyExists다.
+// 시험 8b: 창을 끄는 동안(OS 이동 루프) step이 바뀐 글자를 그리고, Hide는 이동을 끝낸 뒤 돌아온다
+// (사용자가 누르고 있어도 Hide가 막히지 않는다 — 9.2절).
+TEST(SplashScreen_MoveLoopKeepsDrawingAndHideEndsIt) {
+    SystemAllocator allocator;
+    ShowEnvironment environment;
+    REQUIRE(environment.ready);
+    FakeRecord record;
+    record.allowCreate.Open();
+    record.simulateMove = true;
+    ReleaseCounter counter;
+    SplashShowDesc desc = environment.Desc();
+    desc.source = CountingSource(counter);
+    auto shown =
+        SplashScreenTestAccess::Show(allocator, desc, SplashPresenterFactory{&CreateFake, &record});
+    REQUIRE(shown);
+    record.moving.Wait();
+    shown.Value().SetText(SplashTextSlot::Title, "Moved");
+    record.movedPresent.Wait();
+    shown.Value().Hide();
+    CHECK(shown.Value().State() == SplashState::Hidden);
+    CHECK(record.moveExits.Load<platform::MemoryOrder::Acquire>() == 1);
+    CHECK(record.destroys.Load<platform::MemoryOrder::Acquire>() == 1);
+    CHECK(counter.releases.Load<platform::MemoryOrder::Acquire>() == 1);
+}
+
+// 시험 8b: 끄는 동안 Suspend하면 이동이 끝나고 바깥 루프가 창을 숨긴다.
+TEST(SplashScreen_SuspendEndsMoveLoop) {
+    SystemAllocator allocator;
+    ShowEnvironment environment;
+    REQUIRE(environment.ready);
+    FakeRecord record;
+    record.allowCreate.Open();
+    record.simulateMove = true;
+    auto shown = SplashScreenTestAccess::Show(allocator, environment.Desc(),
+                                              SplashPresenterFactory{&CreateFake, &record});
+    REQUIRE(shown);
+    record.moving.Wait();
+    shown.Value().Suspend();
+    record.suspendedGate.Wait();
+    CHECK(record.moveExits.Load<platform::MemoryOrder::Acquire>() == 1);
+    shown.Value().Resume();
+    shown.Value().Hide();
+    CHECK(record.destroys.Load<platform::MemoryOrder::Acquire>() == 1);
+}
+
+// 떠 있는 동안: 글자가 다른 스레드에서 전달되고, 소스를 당기며, 두 번째 Show는 AlreadyExists다.
 TEST(SplashScreen_ShownSplashTakesTextAndPolls) {
     SystemAllocator allocator;
     ShowEnvironment environment;
@@ -562,7 +650,7 @@ TEST(SplashScreen_ShownSplashTakesTextAndPolls) {
     record.presented.Wait();
     CHECK(shown.Value().State() == SplashState::Shown);
 
-    // 두 번째 Show는 거부되고 그 원천은 바로 release된다.
+    // 두 번째 Show는 거부되고 그 소스는 바로 release된다.
     ReleaseCounter second;
     SplashShowDesc again = environment.Desc();
     again.source = CountingSource(second);
@@ -623,7 +711,7 @@ TEST(SplashScreen_CreateFailureIsReportedAsFailed) {
     CHECK(record.destroys.Load<platform::MemoryOrder::Acquire>() == 1);
 }
 
-// 입력 오류: 엔진·설정 경로가 없으면 InvalidArgument, 이미지가 없으면 NotFound — 둘 다 원천을
+// 입력 오류: 엔진·설정 경로가 없으면 InvalidArgument, 이미지가 없으면 NotFound — 둘 다 소스를
 // release한다.
 TEST(SplashScreen_ShowInputErrorsReleaseTheSource) {
     SystemAllocator allocator;
@@ -777,7 +865,7 @@ TEST(SplashScreen_PlacementsOverrideTheLayout) {
     }
 }
 
-// 덮어쓰기 검사: 범위 밖·NaN·중복 칸은 InvalidArgument이고, Show도 같은 이유로 거부한다(원천은
+// 덮어쓰기 검사: 범위 밖·NaN·중복 칸은 InvalidArgument이고, Show도 같은 이유로 거부한다(소스는
 // release).
 TEST(SplashScreen_PlacementValidation) {
     auto rejected = [](void (*change)(SplashTextPlacement&) noexcept) noexcept {
