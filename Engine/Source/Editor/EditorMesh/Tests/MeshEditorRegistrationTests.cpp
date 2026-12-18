@@ -1,0 +1,224 @@
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "../Private/MeshEditorRegistration.h"
+
+#include <EditorFramework/Commands/EditorCommands.h>
+#include <EditorFramework/Shell/AssetCategory.h>
+#include <EditorFramework/Shell/AssetKindRegistry.h>
+#include <EditorFramework/Shell/ShellExtensions.h>
+#include <EditorMesh/MeshEditorIds.h>
+
+#include <Core/Memory/SystemAllocator.h>
+#include <Localization/Loc.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.h>
+#include <Mesh/StaticMesh/StaticMesh.generated.h>
+#include <Mesh/StaticMesh/StaticMesh.h>
+#include <Object/NativeClass.h>
+#include <TestSupport/Test.h>
+#include <UiCore/ThemeColors.h>
+
+// 메시 편집기 등록 시험이다(Docs/Design/MeshEditor 6.10절 MX1): StaticMesh·SkeletalMesh 종류·편집기
+// 둘·명령 셋 둘을 올리고, 두 번이면 AlreadyExists, 종류가 이미 있으면 올린 것을 모두 되감는다.
+// 놓으면 모두 빠지고, 다시 올리면 같은 셋이다.
+namespace mesh_editor_registration_tests_file {
+
+using namespace rocks;
+using editor::AssetCategory;
+using editor::AssetKindRegistry;
+using editor::EditorCommands;
+using editor::MeshEditorRegistration;
+using editor::ShellExtensions;
+
+// 시험 셸 재료다.
+struct MeshEditorTestShell {
+    explicit MeshEditorTestShell(Allocator& allocator) noexcept
+        : extensions(allocator), kinds(allocator, nullptr), commands(allocator) {
+    }
+
+    MeshEditorRegistration::Shell Shell() noexcept {
+        return {.extensions = extensions, .kinds = kinds, .commands = commands};
+    }
+
+    ShellExtensions extensions;
+    AssetKindRegistry kinds;
+    EditorCommands commands;
+};
+
+TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
+    SystemAllocator allocator;
+    MeshEditorTestShell shell(allocator);
+    const TypeId staticMesh = ObjectTypeIdOf<StaticMesh>();
+    const TypeId skeletalMesh = ObjectTypeIdOf<SkeletalMesh>();
+
+    MeshEditorRegistration registration(allocator);
+    REQUIRE(registration.Register(shell.Shell(), {}));
+    CHECK(registration.IsRegistered());
+
+    // 종류는 셸 테이블에서 옮겨 온 값이다(6.4절).
+    const editor::AssetKindDesc* staticKind = shell.kinds.FindExact(staticMesh);
+    REQUIRE(staticKind != nullptr);
+    CHECK(staticKind->displayName.SourcePattern() == "Static Mesh");
+    CHECK(staticKind->icon == ui::VectorImageKey::FromPath("AssetBrowser/StaticMesh"));
+    CHECK(staticKind->tint == ui::ThemeSlot::AccentBlue);
+    CHECK(staticKind->categories == editor::AssetCategoryBit(AssetCategory::Basic));
+    CHECK(!staticKind->open.IsBound());
+    CHECK(!staticKind->create.IsBound());
+    const editor::AssetKindDesc* skeletalKind = shell.kinds.FindExact(skeletalMesh);
+    REQUIRE(skeletalKind != nullptr);
+    CHECK(skeletalKind->displayName.SourcePattern() == "Skeletal Mesh");
+    CHECK(skeletalKind->icon == ui::VectorImageKey::FromPath("AssetBrowser/SkeletalMesh"));
+    CHECK(skeletalKind->tint == ui::ThemeSlot::AccentPink);
+    CHECK(skeletalKind->categories == editor::AssetCategoryBit(AssetCategory::Animation));
+    CHECK(!skeletalKind->open.IsBound());
+    CHECK(!skeletalKind->create.IsBound());
+
+    // 편집기 이름·표시 이름은 UE 글 그대로다(6.1절).
+    CHECK(shell.extensions.AssetEditorName(staticMesh) == editor::StaticMeshEditorName);
+    REQUIRE(shell.extensions.AssetEditorDisplayName(staticMesh) != nullptr);
+    CHECK(shell.extensions.AssetEditorDisplayName(staticMesh)->SourcePattern() ==
+          "StaticMesh Editor");
+    CHECK(shell.extensions.AssetEditorName(skeletalMesh) == editor::SkeletalMeshEditorName);
+    REQUIRE(shell.extensions.AssetEditorDisplayName(skeletalMesh) != nullptr);
+    CHECK(shell.extensions.AssetEditorDisplayName(skeletalMesh)->SourcePattern() ==
+          "SkeletalMeshEditor");
+    // 첫 창 크기는 UE FallbackWindowSize, 배치 판은 1이다(6.5절 1).
+    const TypeId meshTypes[] = {staticMesh, skeletalMesh};
+    for (const TypeId type : meshTypes) {
+        uint32 width = 0;
+        uint32 height = 0;
+        CHECK(shell.extensions.AssetEditorWindowSize(type, width, height));
+        CHECK(width == 1000);
+        CHECK(height == 600);
+        CHECK(shell.extensions.AssetEditorLayoutVersion(type) == 1);
+    }
+
+    // 명령 셋 둘은 비어 있고 부모가 없다(6.6절).
+    const ui::CommandSet* staticSet =
+        shell.commands.FindSet(editor::StaticMeshEditorCommandSetName);
+    const ui::CommandSet* skeletalSet =
+        shell.commands.FindSet(editor::SkeletalMeshEditorCommandSetName);
+    REQUIRE(staticSet != nullptr);
+    REQUIRE(skeletalSet != nullptr);
+    CHECK(staticSet == registration.StaticCommandSet());
+    CHECK(skeletalSet == registration.SkeletalCommandSet());
+    CHECK(staticSet->Commands().IsEmpty());
+    CHECK(skeletalSet->Commands().IsEmpty());
+    CHECK(staticSet->Parent() == nullptr);
+    CHECK(skeletalSet->Parent() == nullptr);
+
+    // 두 번이면 AlreadyExists, 다른 등록도 같은 셋 이름·종류를 올리지 못한다.
+    CHECK(registration.Register(shell.Shell(), {}).Error() == ErrorCode::AlreadyExists);
+    MeshEditorRegistration other(allocator);
+    CHECK(other.Register(shell.Shell(), {}).Error() == ErrorCode::AlreadyExists);
+    CHECK(!other.IsRegistered());
+    // 다른 등록의 실패가 앞 등록을 건드리지 않는다.
+    CHECK(shell.kinds.FindExact(staticMesh) != nullptr);
+    CHECK(shell.commands.FindSet(editor::StaticMeshEditorCommandSetName) == staticSet);
+
+    registration.Release();
+    CHECK(!registration.IsRegistered());
+    CHECK(shell.kinds.FindExact(staticMesh) == nullptr);
+    CHECK(shell.kinds.FindExact(skeletalMesh) == nullptr);
+    CHECK(shell.extensions.AssetEditorName(staticMesh).IsEmpty());
+    CHECK(shell.extensions.AssetEditorName(skeletalMesh).IsEmpty());
+    CHECK(shell.commands.FindSet(editor::StaticMeshEditorCommandSetName) == nullptr);
+    CHECK(shell.commands.FindSet(editor::SkeletalMeshEditorCommandSetName) == nullptr);
+
+    // 놓은 뒤 다른 등록이 올릴 수 있다(앞 등록이 남기지 않았다).
+    REQUIRE(other.Register(shell.Shell(), {}));
+    other.Release();
+
+    // 다시 올리면 같은 셋 객체다(모듈 재시작 — 6.6절 3).
+    REQUIRE(registration.Register(shell.Shell(), {}));
+    CHECK(shell.commands.FindSet(editor::StaticMeshEditorCommandSetName) == staticSet);
+    CHECK(shell.commands.FindSet(editor::SkeletalMeshEditorCommandSetName) == skeletalSet);
+    registration.Release();
+}
+
+// 등록 실패 되감기(6.5절 3): 셸 테이블처럼 StaticMesh 종류가 먼저 있으면 AlreadyExists이고 명령 셋·
+// 편집기가 남지 않는다. SkeletalMesh 종류가 먼저 있으면 앞서 올린 StaticMesh 종류·편집기도 놓는다.
+// 그 종류가 빠지면 다시 올릴 수 있다.
+TEST(MeshEditor_RegisterRollsBackOnKindClash) {
+    SystemAllocator allocator;
+    MeshEditorTestShell shell(allocator);
+    const TypeId staticMesh = ObjectTypeIdOf<StaticMesh>();
+    const TypeId skeletalMesh = ObjectTypeIdOf<SkeletalMesh>();
+    MeshEditorRegistration registration(allocator);
+
+    auto staticClash =
+        shell.kinds.Register({.type = staticMesh, .displayName = Text(Invariant("Static Mesh"))});
+    REQUIRE(staticClash);
+    CHECK(registration.Register(shell.Shell(), {}).Error() == ErrorCode::AlreadyExists);
+    CHECK(!registration.IsRegistered());
+    CHECK(shell.commands.FindSet(editor::StaticMeshEditorCommandSetName) == nullptr);
+    CHECK(shell.commands.FindSet(editor::SkeletalMeshEditorCommandSetName) == nullptr);
+    CHECK(shell.extensions.AssetEditorName(staticMesh).IsEmpty());
+    CHECK(shell.kinds.FindExact(skeletalMesh) == nullptr);
+    staticClash.Value().Reset();
+
+    auto skeletalClash = shell.kinds.Register(
+        {.type = skeletalMesh, .displayName = Text(Invariant("Skeletal Mesh"))});
+    REQUIRE(skeletalClash);
+    CHECK(registration.Register(shell.Shell(), {}).Error() == ErrorCode::AlreadyExists);
+    CHECK(!registration.IsRegistered());
+    CHECK(shell.kinds.FindExact(staticMesh) == nullptr);
+    CHECK(shell.extensions.AssetEditorName(staticMesh).IsEmpty());
+    CHECK(shell.extensions.AssetEditorName(skeletalMesh).IsEmpty());
+    CHECK(shell.commands.FindSet(editor::StaticMeshEditorCommandSetName) == nullptr);
+    skeletalClash.Value().Reset();
+
+    REQUIRE(registration.Register(shell.Shell(), {}));
+    CHECK(shell.kinds.FindExact(staticMesh) != nullptr);
+    CHECK(shell.kinds.FindExact(skeletalMesh) != nullptr);
+    registration.Release();
+}
+
+// 등록 실패 되감기(6.5절 3)의 나머지 갈래: 둘째 명령 셋 이름이 이미 있으면 첫 셋도 빠지고, 스킨
+// 메시 편집기가 이미 있으면 앞서 올린 셋·종류·정적 메시 편집기가 모두 빠진다.
+TEST(MeshEditor_RegisterRollsBackOnCommandSetAndEditorClash) {
+    SystemAllocator allocator;
+    MeshEditorTestShell shell(allocator);
+    const TypeId staticMesh = ObjectTypeIdOf<StaticMesh>();
+    const TypeId skeletalMesh = ObjectTypeIdOf<SkeletalMesh>();
+    MeshEditorRegistration registration(allocator);
+
+    ui::CommandSet taken(allocator);
+    auto setClash = shell.commands.RegisterSet(editor::SkeletalMeshEditorCommandSetName, taken);
+    REQUIRE(setClash);
+    CHECK(registration.Register(shell.Shell(), {}).Error() == ErrorCode::AlreadyExists);
+    CHECK(!registration.IsRegistered());
+    CHECK(shell.commands.FindSet(editor::StaticMeshEditorCommandSetName) == nullptr);
+    CHECK(shell.commands.FindSet(editor::SkeletalMeshEditorCommandSetName) == &taken);
+    CHECK(shell.kinds.FindExact(staticMesh) == nullptr);
+    setClash.Value().Reset();
+
+    auto editorClash = shell.extensions.RegisterAssetEditor(
+        skeletalMesh,
+        {.name = "OtherSkeletalMeshEditor",
+         .displayName = Text(Invariant("Other")),
+         .make =
+             editor::AssetEditorFactory::CreateLambda([](const editor::AssetEditorArgs&) noexcept {
+                 return Result<editor::AssetEditorContent>::Failure(ErrorCode::NotReady);
+             })});
+    REQUIRE(editorClash);
+    CHECK(registration.Register(shell.Shell(), {}).Error() == ErrorCode::AlreadyExists);
+    CHECK(!registration.IsRegistered());
+    CHECK(shell.commands.FindSet(editor::StaticMeshEditorCommandSetName) == nullptr);
+    CHECK(shell.commands.FindSet(editor::SkeletalMeshEditorCommandSetName) == nullptr);
+    CHECK(shell.kinds.FindExact(staticMesh) == nullptr);
+    CHECK(shell.kinds.FindExact(skeletalMesh) == nullptr);
+    CHECK(shell.extensions.AssetEditorName(staticMesh).IsEmpty());
+    CHECK(shell.extensions.AssetEditorName(skeletalMesh) == "OtherSkeletalMeshEditor");
+    editorClash.Value().Reset();
+
+    REQUIRE(registration.Register(shell.Shell(), {}));
+    CHECK(shell.extensions.AssetEditorName(skeletalMesh) == editor::SkeletalMeshEditorName);
+    registration.Release();
+}
+
+} // namespace mesh_editor_registration_tests_file
+
+#endif // ROCKS_WITH_EDITOR_DATA

@@ -1,0 +1,62 @@
+#include <Base/Compiler.h>
+#include <Core/Module/ModuleEntry.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "EditorMeshLog.h"
+#include "MeshEditorRegistration.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <EditorShellApi/EditorShell.h>
+#include <ModuleLoader/ModuleLoader.h>
+#include <ModuleLoader/ModuleStartContext.h>
+
+namespace rocks::editor {
+
+namespace {
+
+// 메시 편집기 모듈 객체다(Docs/Design/MeshEditor 6.2절 MX1): Startup이 셸에 StaticMesh·SkeletalMesh
+// 종류와 편집기 둘·명령 셋 둘을 올리고 Shutdown이 놓는다. 셸 뒤에 싣는 에디터 기능 모듈이다
+// (EditorMaterial 뒤 — StrataFeatureModules).
+class EditorMeshModule final : public ModuleImplementation {
+public:
+    EditorMeshModule() noexcept : registration_(allocator_) {
+    }
+
+    Result<void> Startup(ModuleStartContext& context) noexcept override {
+        auto* shell = context.Loader().Find<EditorShell>(EditorShell::ModuleName);
+        if (shell == nullptr) {
+            Log::Error(LogEditorMesh, "The mesh editors need the shell module {Module}",
+                       StringView(EditorShell::ModuleName));
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        return registration_.Register({.extensions = shell->Extensions(),
+                                       .kinds = shell->AssetKinds(),
+                                       .commands = shell->Commands()},
+                                      context.Lease());
+    }
+
+    void Shutdown() noexcept override {
+        registration_.Release();
+    }
+
+private:
+    SystemAllocator allocator_;
+    MeshEditorRegistration registration_;
+};
+
+} // namespace
+
+} // namespace rocks::editor
+
+// EditorMesh 모듈의 진입점이다(Docs/Design/ModuleLoader 3.2절).
+ROCKS_IMPLEMENT_MODULE(rocks::editor::EditorMeshModule, EditorMesh)
+
+#else
+
+// 에디터 데이터가 없는 빌드의 진입점이다(메시 편집기가 없다).
+ROCKS_IMPLEMENT_MODULE(rocks::DefaultModuleImplementation, EditorMesh)
+
+#endif // ROCKS_WITH_EDITOR_DATA
