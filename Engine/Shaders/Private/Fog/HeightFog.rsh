@@ -11,6 +11,7 @@
 #define ROCKS_HEIGHT_FOG_RSH
 
 #include "/Engine/Generated/RendererShaders/HeightFogConstants.rsh"
+#include "/Engine/Private/Common/AlphaHoldout.rsh"
 #include "/Engine/Private/Fog/HeightFogInscattering.rsh"
 
 // UE FLT_EPSILON2(line integral Taylor 분기 경계)다.
@@ -109,6 +110,12 @@ float4 EvaluateHeightFogExcluding(float3 cameraToReceiver, float excludeDistance
     float4 fog = float4(0.0, 0.0, 0.0, 1.0);
     [branch] if (fogDistances.w <= 0.0) {
         fog = EvaluateHeightFogVisible(cameraToReceiver, excludeDistanceIn);
+    }
+
+    // 안개 holdout(46.6절 HO3 — UE GetExponentialHeightFog FogColor × 0, HeightFogCommon.ush:410–415)은
+    // 색만 버린다(투과 그대로).
+    if (HeightFogHoldoutActive()) {
+        fog.rgb = float3(0.0, 0.0, 0.0);
     }
 
     return fog;

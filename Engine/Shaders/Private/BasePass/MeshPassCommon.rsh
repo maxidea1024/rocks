@@ -21,7 +21,7 @@
 #include "/Engine/Private/BasePass/MaterialPassSceneSupply.rsh"
 #endif
 #include "/Engine/Private/Material/MaterialCommon.rsh"
-#include "/Engine/Shared/AlphaHoldoutDefinitions.h"
+#include "/Engine/Private/Common/AlphaHoldout.rsh"
 
 #define VERTEX_INPUT_POSITION_ONLY 0
 #define VERTEX_INPUT_MATERIAL_PASS 1
@@ -149,6 +149,5 @@ float MeshPassApplyPixelDepthOffset(inout MaterialInputs inputs) {
 // View.bPrimitiveAlphaHoldoutEnabled, BasePassPixelShader.usf:1004–1009). base pass가 장면 색
 // (0, 0, 0, 1)을 쓴다(알파 1 = 배경 — 출력 알파에서 투명).
 bool MeshPassPrimitiveAlphaHoldout() {
-    return (MeshDraw.drawFlags & MESH_DRAW_FLAG_ALPHA_HOLDOUT) != 0u &&
-           (viewFlags & VIEW_FLAG_PRIMITIVE_ALPHA_HOLDOUT) != 0u;
+    return (MeshDraw.drawFlags & MESH_DRAW_FLAG_ALPHA_HOLDOUT) != 0u && ViewPrimitiveAlphaHoldout();
 }

@@ -118,7 +118,8 @@ struct alignas(16) ViewConstants {
     // view 표지 bit word다(46.5절 HO2가 subsurface 표지 word를 넓혔다). bit 1·2는
     // Shared/SubsurfaceProfileLayout.h SubsurfaceView*(Renderer 32.6.13절 RS9b2a — Deferred view는
     // SubsurfaceViewDualSpecular, profile 이중 반사 lobe — UE FORWARD_SHADING 0)이고, bit 4는
-    // ViewFlagPrimitiveAlphaHoldout(primitive alpha holdout — 46.5절 HO2)이다.
+    // ViewFlagPrimitiveAlphaHoldout(primitive alpha holdout — 46.5절 HO2)이다. bit 8·16·32·64는
+    // ViewFlagPropagateAlpha와 환경 holdout ViewFlag*Holdout이다(46.6절 HO3).
     uint32 viewFlags = 0;
     // Deferred view면 1이다(UE FORWARD_SHADING 0 — Renderer 34.2절 RS10f: Forward+·Deferred view가
     // 같이 쓰는 반투명 pass가 Deferred view에서만 머티리얼 contact shadow를 추적한다).
@@ -562,6 +563,15 @@ inline constexpr uint32 MeshDrawFlagAlphaHoldout = 1u << 2;
 // View.bPrimitiveAlphaHoldoutEnabled, HLSL VIEW_FLAG_PRIMITIVE_ALPHA_HOLDOUT). bit 1·2는
 // SubsurfaceView*다.
 inline constexpr uint32 ViewFlagPrimitiveAlphaHoldout = 1u << 2;
+// View 상수 viewFlags bit: 이 view가 출력 알파를 전파하고 반사 capture view가 아니다(Renderer 46.6절
+// HO3 — UE bPropagateAlphaNonReflection, HLSL VIEW_FLAG_PROPAGATE_ALPHA).
+inline constexpr uint32 ViewFlagPropagateAlpha = 1u << 3;
+// View 상수 viewFlags bit: 장면의 하늘 대기·볼륨 구름·height fog가 holdout이다(Renderer 46.6절 HO3 —
+// UE EnvironmentComponentsFlags, HLSL VIEW_FLAG_*_HOLDOUT). view가 holdout을 허용하지 않거나
+// capture view면 0이다.
+inline constexpr uint32 ViewFlagSkyAtmosphereHoldout = 1u << 4;
+inline constexpr uint32 ViewFlagVolumetricCloudHoldout = 1u << 5;
+inline constexpr uint32 ViewFlagHeightFogHoldout = 1u << 6;
 
 // 메시 pass 루트 상수의 앞 16 byte다(RenderBase 10.5절 루트 상수 배치). 나머지 112 byte는 pass가
 // 쓴다.

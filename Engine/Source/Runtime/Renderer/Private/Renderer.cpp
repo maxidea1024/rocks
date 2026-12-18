@@ -21,6 +21,10 @@ namespace rocks::render {
 // primitive alpha holdout bit(HLSL Shared/AlphaHoldoutDefinitions.h — 46.5절 HO2)와 같은 값이다.
 static_assert(ViewFlagPrimitiveAlphaHoldout == VIEW_FLAG_PRIMITIVE_ALPHA_HOLDOUT);
 static_assert(MeshDrawFlagAlphaHoldout == MESH_DRAW_FLAG_ALPHA_HOLDOUT);
+static_assert(ViewFlagPropagateAlpha == VIEW_FLAG_PROPAGATE_ALPHA);
+static_assert(ViewFlagSkyAtmosphereHoldout == VIEW_FLAG_SKY_ATMOSPHERE_HOLDOUT);
+static_assert(ViewFlagVolumetricCloudHoldout == VIEW_FLAG_VOLUMETRIC_CLOUD_HOLDOUT);
+static_assert(ViewFlagHeightFogHoldout == VIEW_FLAG_HEIGHT_FOG_HOLDOUT);
 
 namespace {
 
@@ -1100,6 +1104,19 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
                                      result.view.allowPrimitiveAlphaHoldout, reflectionCapture)) {
         result.constants.viewFlags |= ViewFlagPrimitiveAlphaHoldout;
     }
+
+    // 출력 알파 전파 표지와 환경 holdout(46.6절 HO3 — UE bPropagateAlphaNonReflection·
+    // EnvironmentComponentsFlags)이다. capture view는 둘 다 0이다.
+    if (result.view.post.propagateAlpha && !reflectionCapture) {
+        result.constants.viewFlags |= ViewFlagPropagateAlpha;
+    }
+
+    const RenderLightTable& environment = scene.Lights();
+    result.constants.viewFlags |= EnvironmentHoldoutViewFlags(
+        environment.SkyAtmosphere().present && environment.SkyAtmosphere().holdout,
+        environment.VolumetricCloud().present && environment.VolumetricCloud().holdout,
+        environment.HeightFog().present && environment.HeightFog().holdout,
+        result.view.allowPrimitiveAlphaHoldout, reflectionCapture);
     if (auto gathered = scene.Lights().GatherViewLights(result.view, result.lights); !gathered) {
         return gathered;
     }

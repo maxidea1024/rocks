@@ -12,6 +12,7 @@
 #include <RenderBase/SharedConstantSlotMap.h>
 #include <RenderBase/SharedConstantSlotTable.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/AlphaHoldout.h>
 #include <Renderer/FullscreenPixelShader.h>
 #include <Renderer/SkyAtmosphere.h>
 #include <Renderer/VolumetricCloudShadow.h>
@@ -105,6 +106,8 @@ struct SkyAtmospherePassInputs {
     // View·SkyAtmosphere·CloudShadowSampling·CloudSkyAoSampling 상수가 묶인 공유 상수
     // 묶음이다(값으로 잡는다).
     const SharedConstantBindings* bindings = nullptr;
+    // 합성 blend다(46.6절 HO3 — view viewFlags로 SkyAtmosphereAlphaBlendFor가 고른다).
+    EnvironmentAlphaBlend alphaBlend = EnvironmentAlphaBlend::Rgb;
 };
 
 // 엔진 집합에서 sky atmosphere 셰이더를 연다(파이프라인 binding 이름은 쓰기 대상 하나 — LUT CS는

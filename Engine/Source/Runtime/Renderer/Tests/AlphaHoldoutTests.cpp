@@ -80,4 +80,129 @@ TEST(AlphaHoldout_RendererSetsViewFlag) {
     }
 }
 
+// 환경 holdout 표지(46.6절 HO3 — UE EnvironmentComponentsFlags)는 view 허용 ∧ capture 아님일 때만
+// 환경마다 bit 하나다. bit는 HLSL 정의와 같고 앞 bit와 겹치지 않는다.
+TEST(AlphaHoldout_EnvironmentViewFlags) {
+    for (uint32 mask = 0; mask < 32; ++mask) {
+        const bool sky = (mask & 1u) != 0;
+        const bool cloud = (mask & 2u) != 0;
+        const bool fog = (mask & 4u) != 0;
+        const bool allowed = (mask & 8u) != 0;
+        const bool capture = (mask & 16u) != 0;
+        const uint32 expected = allowed && !capture
+                                    ? (sky ? render::ViewFlagSkyAtmosphereHoldout : 0u) |
+                                          (cloud ? render::ViewFlagVolumetricCloudHoldout : 0u) |
+                                          (fog ? render::ViewFlagHeightFogHoldout : 0u)
+                                    : 0u;
+        CHECK(render::EnvironmentHoldoutViewFlags(sky, cloud, fog, allowed, capture) == expected);
+    }
+
+    static_assert(render::ViewFlagPropagateAlpha == VIEW_FLAG_PROPAGATE_ALPHA);
+    static_assert(render::ViewFlagSkyAtmosphereHoldout == VIEW_FLAG_SKY_ATMOSPHERE_HOLDOUT);
+    static_assert(render::ViewFlagVolumetricCloudHoldout == VIEW_FLAG_VOLUMETRIC_CLOUD_HOLDOUT);
+    static_assert(render::ViewFlagHeightFogHoldout == VIEW_FLAG_HEIGHT_FOG_HOLDOUT);
+    const uint32 bits[] = {render::SubsurfaceViewDualSpecular,
+                           render::SubsurfaceViewScattering,
+                           render::ViewFlagPrimitiveAlphaHoldout,
+                           render::ViewFlagPropagateAlpha,
+                           render::ViewFlagSkyAtmosphereHoldout,
+                           render::ViewFlagVolumetricCloudHoldout,
+                           render::ViewFlagHeightFogHoldout};
+    uint32 all = 0;
+    for (const uint32 bit : bits) {
+        CHECK((all & bit) == 0u);
+        all |= bit;
+    }
+}
+
+// 합성 blend 선택(46.6절 HO3): 전파가 없으면 Rgb다. 안개는 안개 holdout ∧ view holdout 켬이면
+// Holdout이고, 대기는 대기 holdout bit만 보면 Holdout이다(UE host와 같다). blend 값 셋은 UE 값이다.
+TEST(AlphaHoldout_EnvironmentAlphaBlend) {
+    using render::EnvironmentAlphaBlend;
+    const uint32 propagate = render::ViewFlagPropagateAlpha;
+    const uint32 primitive = render::ViewFlagPrimitiveAlphaHoldout;
+    const uint32 fog = render::ViewFlagHeightFogHoldout;
+    const uint32 sky = render::ViewFlagSkyAtmosphereHoldout;
+    CHECK(render::HeightFogAlphaBlendFor(fog | primitive) == EnvironmentAlphaBlend::Rgb);
+    CHECK(render::HeightFogAlphaBlendFor(propagate) == EnvironmentAlphaBlend::Propagate);
+    CHECK(render::HeightFogAlphaBlendFor(propagate | fog) == EnvironmentAlphaBlend::Propagate);
+    CHECK(render::HeightFogAlphaBlendFor(propagate | primitive) ==
+          EnvironmentAlphaBlend::Propagate);
+    CHECK(render::HeightFogAlphaBlendFor(propagate | fog | primitive) ==
+          EnvironmentAlphaBlend::Holdout);
+    CHECK(render::HeightFogAlphaBlendFor(propagate | sky | primitive) ==
+          EnvironmentAlphaBlend::Propagate);
+    CHECK(render::SkyAtmosphereAlphaBlendFor(sky | primitive) == EnvironmentAlphaBlend::Rgb);
+    CHECK(render::SkyAtmosphereAlphaBlendFor(propagate) == EnvironmentAlphaBlend::Propagate);
+    CHECK(render::SkyAtmosphereAlphaBlendFor(propagate | sky) == EnvironmentAlphaBlend::Holdout);
+    CHECK(render::SkyAtmosphereAlphaBlendFor(propagate | fog | primitive) ==
+          EnvironmentAlphaBlend::Propagate);
+
+    using graphics::BlendFactor;
+    const graphics::ColorTargetBlend rgb =
+        render::EnvironmentAlphaBlendState(EnvironmentAlphaBlend::Rgb);
+    CHECK(rgb.enable && rgb.sourceColor == BlendFactor::One &&
+          rgb.destinationColor == BlendFactor::SourceAlpha &&
+          rgb.writeMask == (graphics::ColorWriteMask::Red | graphics::ColorWriteMask::Green |
+                            graphics::ColorWriteMask::Blue));
+    const graphics::ColorTargetBlend propagated =
+        render::EnvironmentAlphaBlendState(EnvironmentAlphaBlend::Propagate);
+    CHECK(propagated.enable && propagated.sourceColor == BlendFactor::One &&
+          propagated.destinationColor == BlendFactor::InverseSourceAlpha &&
+          propagated.sourceAlpha == BlendFactor::Zero &&
+          propagated.destinationAlpha == BlendFactor::InverseSourceAlpha &&
+          propagated.writeMask == graphics::ColorWriteMask::All);
+    const graphics::ColorTargetBlend holdout =
+        render::EnvironmentAlphaBlendState(EnvironmentAlphaBlend::Holdout);
+    CHECK(holdout.enable && holdout.sourceColor == BlendFactor::One &&
+          holdout.destinationColor == BlendFactor::InverseSourceAlpha &&
+          holdout.sourceAlpha == BlendFactor::One &&
+          holdout.destinationAlpha == BlendFactor::InverseSourceAlpha &&
+          holdout.writeMask == graphics::ColorWriteMask::All);
+}
+
+// Renderer가 전파 표지와 환경 holdout 표지를 싣는다(46.6절 HO3): 장면 안개·대기가 holdout이면
+// 허용 view만 두 bit를 받고, 전파 표지는 전파 view만이다. 허용 끈 view는 환경 bit가 없다.
+TEST(AlphaHoldout_RendererSetsEnvironmentFlags) {
+    constexpr uint32 ViewCount = 3;
+    render::ViewDesc views[ViewCount];
+    for (uint32 index = 0; index < ViewCount; ++index) {
+        views[index].id = render::ViewId{SlotHandle{index, 1}};
+        views[index].renderSize = IntVec2(64, 64);
+        views[index].bufferSize = IntVec2(64, 64);
+        views[index].post.propagateAlpha = true;
+    }
+
+    views[1].allowPrimitiveAlphaHoldout = false;
+    views[2].post.propagateAlpha = false;
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    render::Renderer renderer(allocator, {&scheduler, FrameSlots});
+    renderer_test::TestMaterialContext context;
+    renderer.SetMaterialContext(&context.context);
+    render::RendererFramePacket packet;
+    packet.scene = render::RenderSceneId{4, 1, 0};
+    packet.views = views;
+    packet.changes.fogChanged = true;
+    packet.changes.fog.present = true;
+    packet.changes.fog.holdout = true;
+    packet.changes.skyAtmosphereChanged = true;
+    packet.changes.skyAtmosphere.present = true;
+    packet.changes.skyAtmosphere.holdout = true;
+    REQUIRE(renderer.ApplyFrame(packet, renderer.FrameNumber() + 1));
+    REQUIRE(renderer.Views().Size() == ViewCount);
+    const uint32 environment =
+        render::ViewFlagHeightFogHoldout | render::ViewFlagSkyAtmosphereHoldout;
+    const auto flags = [&](uint32 index) noexcept {
+        return renderer.Views()[index].constants.viewFlags;
+    };
+    CHECK((flags(0) & environment) == environment);
+    CHECK((flags(0) & render::ViewFlagVolumetricCloudHoldout) == 0u);
+    CHECK((flags(0) & render::ViewFlagPropagateAlpha) != 0u);
+    CHECK((flags(1) & environment) == 0u);
+    CHECK((flags(1) & render::ViewFlagPropagateAlpha) != 0u);
+    CHECK((flags(2) & environment) == environment);
+    CHECK((flags(2) & render::ViewFlagPropagateAlpha) == 0u);
+}
+
 } // namespace alpha_holdout_tests_file

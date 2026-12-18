@@ -20,6 +20,7 @@
 #include "MaterialSceneViewportTarget.h"
 #include "SceneLaneSelfTest.h"
 #include "MaterialSceneVolumetricFog.h"
+#include "MaterialSceneEnvironmentHoldout.h"
 #include "MaterialSceneLocalFogVolume.h"
 #include "MaterialSceneLightShaft.h"
 #include "MaterialSceneVolumeMaterial.h"
@@ -6163,6 +6164,165 @@ void RunLocalFogVolumeScene(graphics::Device& device, Allocator& allocator,
         out.present = ReadExported(device, handles, exported[0], bytes, out.colors[0]) &&
                       ReadExported(device, handles, exported[1], bytes, out.colors[1]);
         Check(out.present, "scene LF outputs read back");
+    }
+
+    for (const render::RenderHandle handle : exported) {
+        RetireHandle(device, handles, handle, removals);
+    }
+
+    for (const render::RenderHandle handle : frameRetired) {
+        RetireHandle(device, handles, handle, removals);
+    }
+
+    close();
+}
+
+// 장면 EH(환경 holdout — 46.6절 HO3)다: Unlit 상수 큐브 하나와 판마다 장면 E 안개·대기를 Forward+·
+// Deferred view로 그리고 두 장면 색을 읽는다(MaterialSceneEnvironmentHoldout.h).
+constexpr render::RenderSceneId EnvironmentHoldoutSceneId{28, 1, 0};
+constexpr double EnvironmentHoldoutSceneBoxHalf = 60.0;
+const Vec3d EnvironmentHoldoutSceneBoxCenter(500.0, 0.0, 0.0);
+
+void RunEnvironmentHoldoutScene(graphics::Device& device, Allocator& allocator,
+                                render::RenderHandleTable& handles,
+                                render::ShaderSet& engineShaders, render::ShaderSet& projectShaders,
+                                const render::SharedConstantSlotTable& slots,
+                                LoadedContent& content, const MaterialMesh& cube,
+                                EnvironmentHoldoutSceneMode mode,
+                                Array<render::RenderHandle>& removals,
+                                EnvironmentHoldoutSceneReadback& out) noexcept {
+    out.size = IntVec2(SceneSize, SceneSize);
+    out.mode = mode;
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.supportPrimitiveAlphaHoldout = EnvironmentHoldoutSceneSupport(mode);
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene EH renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    const render::RenderMaterialId boxMaterial = MaterialIdOf(TestMaterial::UnlitConstant);
+    const double boxScale = EnvironmentHoldoutSceneBoxHalf / SimpleSceneCubeHalf;
+    render::RenderInstanceAdd instance;
+    instance.id = render::RenderInstanceId{SlotHandle{0, 1}};
+    instance.desc.mesh = meshAdds[0].id;
+    instance.desc.localToWorld = Mat4d::Scale(Vec3d(boxScale, boxScale, boxScale)) *
+                                 Mat4d::Translation(EnvironmentHoldoutSceneBoxCenter);
+    instance.desc.actorWorldPosition = EnvironmentHoldoutSceneBoxCenter;
+    instance.desc.flags = render::RenderInstanceVisible;
+    instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&boxMaterial, 1);
+    const render::RenderLightAdd lights[render::RenderAtmosphereLightCount] = {
+        {render::RenderLightId{SlotHandle{0, 1}}, SceneEAtmosphereLight()},
+        {render::RenderLightId{SlotHandle{1, 1}}, SceneESecondAtmosphereLight()}};
+    render::ViewDesc views[EnvironmentHoldoutSceneViewCount];
+    views[0].id = render::ViewId{SlotHandle{0, 1}};
+    views[0].cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    views[0].renderSize = out.size;
+    views[0].bufferSize = out.size;
+    views[0].post.antiAliasing = render::AntiAliasingMethod::None;
+    views[0].post.ambientOcclusionIntensity = 0.0f;
+    views[0].post.screenSpaceReflectionIntensity = 0.0f;
+    views[0].post.propagateAlpha = EnvironmentHoldoutScenePropagate(mode);
+    views[1] = views[0];
+    views[1].id = render::ViewId{SlotHandle{1, 1}};
+    views[1].renderPath = render::RenderPath::Deferred;
+    render::RendererFramePacket packet;
+    packet.scene = EnvironmentHoldoutSceneId;
+    packet.views = Span<const render::ViewDesc>(views, EnvironmentHoldoutSceneViewCount);
+    packet.changes.materialAdds =
+        Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+    packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+    packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+    packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+    packet.changes.adds = Span<const render::RenderInstanceAdd>(&instance, 1);
+    if (EnvironmentHoldoutSceneFog(mode)) {
+        packet.changes.fogChanged = true;
+        packet.changes.fog = SceneEFog();
+        packet.changes.fog.holdout = EnvironmentHoldoutSceneHoldout(mode);
+    }
+
+    if (EnvironmentHoldoutSceneAtmosphere(mode)) {
+        packet.changes.lightAdds =
+            Span<const render::RenderLightAdd>(lights, render::RenderAtmosphereLightCount);
+        packet.changes.skyAtmosphereChanged = true;
+        packet.changes.skyAtmosphere = SceneEAtmosphere();
+        packet.changes.skyAtmosphere.holdout = EnvironmentHoldoutSceneHoldout(mode);
+    }
+
+    render::RenderGraphDesc graphDesc;
+    graphDesc.device = &device;
+    graphDesc.handles = &handles;
+    graphDesc.pool = &pool;
+    graphDesc.arena = &arena;
+    graphDesc.frame = FirstFrame;
+    Array<render::RenderHandle> frameRetired(allocator);
+    render::RenderHandle exported[EnvironmentHoldoutSceneViewCount] = {};
+    bool ok = true;
+    {
+        render::RenderGraph graph(graphDesc);
+        Array<render::RendererSceneOutput> outputs(allocator);
+        ok = renderer.ApplyFrame(packet, FirstFrame).IsOk() &&
+             gpu.UploadScene(device, handles, EnvironmentHoldoutSceneId).IsOk() &&
+             gpu.AddScenePasses(device, handles, graph, cache, EnvironmentHoldoutSceneId, outputs,
+                                frameRetired)
+                 .IsOk() &&
+             outputs.Size() == EnvironmentHoldoutSceneViewCount;
+        Check(ok, "scene EH applies, uploads and adds the scene passes of two views");
+        for (uint32 index = 0; ok && index < EnvironmentHoldoutSceneViewCount; ++index) {
+            const render::GraphTexture texture = outputs[index].sceneColor;
+            auto handle = texture.IsNull()
+                              ? Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument)
+                              : graph.ExportTexture(texture);
+            ok = handle.IsOk();
+            exported[index] = handle ? handle.Value() : render::RenderHandle{};
+        }
+
+        Check(ok, "scene EH outputs export");
+        auto executed = ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+        Check(executed.IsOk(), "the scene EH graph executes");
+        if (!executed && ok) {
+            printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                   graph.LastError().Data());
+        }
+
+        ok = executed.IsOk();
+    }
+
+    Check(device.WaitIdle().IsOk(), "the device finishes the scene EH frame");
+    if (ok) {
+        const usize bytes = static_cast<usize>(out.size.x) * out.size.y * 8;
+        out.present = ReadExported(device, handles, exported[0], bytes, out.colors[0]) &&
+                      ReadExported(device, handles, exported[1], bytes, out.colors[1]);
+        Check(out.present, "scene EH outputs read back");
     }
 
     for (const render::RenderHandle handle : exported) {
@@ -16839,6 +16999,32 @@ ROCKS_NOINLINE void RunAlphaHoldoutScenes(const char* name, graphics::Device& de
     CheckAlphaHoldoutScene(name, *holdout, *propagateOff, *supportOff, &Check);
 }
 
+// 장면 EH(46.6절 HO3 — 환경 holdout)를 판 열로 그려 대조한다. readback 배열은 이 함수 frame에만
+// 있다(RunContentChecks frame이 크다 — ROCKS_NOINLINE).
+ROCKS_NOINLINE void RunEnvironmentHoldoutScenes(const char* name, graphics::Device& device,
+                                                Allocator& allocator,
+                                                render::RenderHandleTable& handles,
+                                                render::ShaderSet& engineShaders,
+                                                render::ShaderSet& projectShaders,
+                                                const render::SharedConstantSlotTable& slots,
+                                                LoadedContent& content, const MaterialMesh& cube,
+                                                Array<render::RenderHandle>& removals) noexcept {
+    EnvironmentHoldoutSceneReadback runs[] = {
+        EnvironmentHoldoutSceneReadback(allocator), EnvironmentHoldoutSceneReadback(allocator),
+        EnvironmentHoldoutSceneReadback(allocator), EnvironmentHoldoutSceneReadback(allocator),
+        EnvironmentHoldoutSceneReadback(allocator), EnvironmentHoldoutSceneReadback(allocator),
+        EnvironmentHoldoutSceneReadback(allocator), EnvironmentHoldoutSceneReadback(allocator),
+        EnvironmentHoldoutSceneReadback(allocator), EnvironmentHoldoutSceneReadback(allocator)};
+    static_assert(sizeof(runs) / sizeof(runs[0]) == EnvironmentHoldoutSceneRunCount);
+    for (uint32 index = 0; index < EnvironmentHoldoutSceneRunCount; ++index) {
+        RunEnvironmentHoldoutScene(device, allocator, handles, engineShaders, projectShaders, slots,
+                                   content, cube, static_cast<EnvironmentHoldoutSceneMode>(index),
+                                   removals, runs[index]);
+    }
+
+    CheckEnvironmentHoldoutScene(name, runs, &Check);
+}
+
 // 장면 T(contact shadow — 34.2절 RS10e2)를 그려 대조한다: 광원 끈 판·contact 끈 판(길이 0)과 화면
 // 길이·WS 길이 판이다(그림자 프레임 대조 — 판마다 세기가 다르다). readback 넷이 크므로
 // RunContentChecks의 스택 프레임에 얹지 않게 따로 둔다(그 프레임이 이미 크다 — 드라이버·validation
@@ -17711,6 +17897,11 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 RunAlphaHoldoutScenes(name, device, allocator, handles, *resources.Shaders(),
                                       *resources.ProjectShaders(),
                                       cooked.Host().SharedConstantSlots(), content, cube, removals);
+                // 장면 EH(46.6절 HO3 — 하늘 대기·height fog holdout)다.
+                RunEnvironmentHoldoutScenes(name, device, allocator, handles, *resources.Shaders(),
+                                            *resources.ProjectShaders(),
+                                            cooked.Host().SharedConstantSlots(), content, cube,
+                                            removals);
                 // 장면 N(장면 G 큐브, point 광원이 캡슐 — 32.14절 RS9e1)이다. 그림자 프레임은
                 // 대조하지 않는다.
                 const UniquePtr<ShadingModelSceneReadback> capsuleRunOwned =

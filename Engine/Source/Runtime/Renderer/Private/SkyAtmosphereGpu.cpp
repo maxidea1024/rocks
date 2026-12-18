@@ -41,19 +41,6 @@ constexpr shader::ShaderTypeName SkyLutTypes[SkyAtmosphereLutCount] = {
 constexpr const char* SkyLutTargets[SkyAtmosphereLutCount] = {
     SkyLutTargetName, SkyLutTargetName, SkyLutTargetName, SkyVolumeTargetName, SkyLutTargetName};
 
-// UE 하늘 블렌드다(TStaticBlendState<CW_RGB, BO_Add, BF_One, BF_SourceAlpha> — 안개와 같다).
-constexpr graphics::ColorTargetBlend SkyAtmosphereBlend() noexcept {
-    graphics::ColorTargetBlend blend;
-    blend.enable = true;
-    blend.sourceColor = graphics::BlendFactor::One;
-    blend.destinationColor = graphics::BlendFactor::SourceAlpha;
-    blend.sourceAlpha = graphics::BlendFactor::Zero;
-    blend.destinationAlpha = graphics::BlendFactor::One;
-    blend.writeMask = graphics::ColorWriteMask::Red | graphics::ColorWriteMask::Green |
-                      graphics::ColorWriteMask::Blue;
-    return blend;
-}
-
 // 구름 그림자 표본 값 buffer view 이름 자리다(44.5d절 VC4b5 — sky view LUT·AP 볼륨만).
 constexpr uint32 SkyLutCloudShadowSamplingSlot = 0;
 
@@ -521,7 +508,9 @@ Result<void> AddSkyAtmospherePass(RenderGraph& graph, PipelineCache& cache, Shad
     GraphicsPipelineRequest pipeline = request.Value();
     pipeline.vertexEntry = opened.vertexEntry;
     pipeline.state.sampleCount = inputs.sampleCount;
-    SetBlend(pipeline.state, SkyAtmosphereBlend());
+    // UE 하늘 blend(SkyAtmosphereRendering.cpp:2093–2113 — 전파·holdout에 따라 셋, 46.6절
+    // HO3)다.
+    SetBlend(pipeline.state, EnvironmentAlphaBlendState(inputs.alphaBlend));
     auto handle = cache.FindOrCreate(pipeline);
     if (!handle) {
         Log::Error(LogRenderer, "Renderer sky atmosphere pipeline could not be created: {Error}",

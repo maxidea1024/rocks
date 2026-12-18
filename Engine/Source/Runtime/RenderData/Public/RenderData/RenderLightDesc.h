@@ -257,6 +257,9 @@ struct RenderHeightFogDesc {
     bool renderInMainPass = true;
     bool visibleInReflectionCaptures = true;
     bool visibleInRealTimeSkyCaptures = true;
+    // holdout이다(UE bHoldout — Renderer 46.6절 HO3). 출력 알파를 전파하고 primitive holdout을 켠
+    // view에서 안개 색을 버리고(투과 그대로) 안개 자리를 뚫는다.
+    bool holdout = false;
 };
 
 // 장면 sky atmosphere 값이다(Renderer 28.5절 RS5d — UE FAtmosphereSetup::InternalInit 변환 뒤 값,
@@ -300,6 +303,9 @@ struct RenderSkyAtmosphereDesc {
     float transmittanceMinLightElevationAngle = -90.0f;
     // 거짓이면 하늘 pass를 그리지 않는다(LUT는 만든다 — UE bRenderInMainPass).
     bool renderInMainPass = true;
+    // holdout이다(UE bHoldout — Renderer 46.6절 HO3). 출력 알파를 전파하는 view에서 하늘 자리를
+    // 뚫고(holdout을 켠 view는 하늘·AP 빛도 버린다), AP 볼륨 내산란은 늘 0이다(UE와 같다).
+    bool holdout = false;
 };
 
 // 볼륨 구름 추적 최대 거리 방식이다(UE EVolumetricCloudTracingMaxDistanceMode).

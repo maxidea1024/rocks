@@ -105,7 +105,12 @@ float4 TranslucentFog(MaterialInputs inputs) {
         // 안개를 AP 위에(AP가 보통 더 옅다): rgb = 안개 + AP × 안개 투과율, 투과율은 곱이다.
         const float2 viewUv = (inputs.svPosition.xy - viewRectMin) * invRenderSize;
         const float2 ndc = float2(viewUv.x * 2.0 - 1.0, 1.0 - viewUv.y * 2.0);
-        const float4 ap = SkyAerialPerspective(aerialPerspectiveVolume, inputs.translatedWorldPosition, ndc);
+        float4 ap = SkyAerialPerspective(aerialPerspectiveVolume, inputs.translatedWorldPosition, ndc);
+        // 대기 holdout(46.6절 HO3 — UE MaterialTemplate.ush:2446–2450)은 AP 빛을 버린다(투과 그대로).
+        if (SkyAtmosphereHoldoutActive()) {
+            ap.rgb = float3(0.0, 0.0, 0.0);
+        }
+
         fog = float4(fog.rgb + ap.rgb * fog.a, fog.a * ap.a);
     }
 

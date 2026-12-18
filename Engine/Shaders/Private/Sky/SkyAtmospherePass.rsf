@@ -18,6 +18,7 @@
 // 대기 밖 카메라의 직접 ray march는 대기 광원의 구름 그림자(Renderer 44.5d절 VC4b5 — 공유 slot CloudShadowSampling)와
 // 광원 0 다중 산란의 구름 sky AO(44.5e절 VC5b — 공유 slot CloudSkyAoSampling)를 곱한다.
 #include "/Engine/Generated/RendererShaders/CloudShadowSamplingConstants.rsh"
+#include "/Engine/Private/Common/AlphaHoldout.rsh"
 #include "/Engine/Generated/RendererShaders/CloudSkyAoSamplingConstants.rsh"
 #define CLOUD_SKY_AO_MAP 1
 #include "/Engine/Private/Fog/VolumetricCloudShadowSample.rsh"
@@ -95,7 +96,18 @@ float4 SkyAtmosphereShade(float2 pixelCenter, float depth) {
         }
     }
 
-    return float4(min(luminance * preExposure, SkyMaxOutputLuminance), transmittance);
+    float3 output = min(luminance * preExposure, SkyMaxOutputLuminance);
+    float alpha = transmittance;
+    // 출력 알파 전파(46.6절 HO3 — UE PrepareOutput·UpdateVisibleSkyAlpha, SkyAtmosphere.usf:879–907)면
+    // alpha는 coverage다. 대기 holdout ∧ view holdout 켬이면 빛을 버리고, 아니면 하늘 픽셀(깊이 0)은
+    // 완전 불투명(alpha 1 — sky dome mesh와 같게)이다.
+    if (ViewPropagatesAlpha()) {
+        const bool holdout = SkyAtmosphereHoldoutActive();
+        output = holdout ? float3(0.0, 0.0, 0.0) : output;
+        alpha = depth > 0.0 || holdout ? 1.0 - transmittance : 1.0;
+    }
+
+    return float4(output, alpha);
 }
 
 #if defined(MSAA_SAMPLE_COUNT)

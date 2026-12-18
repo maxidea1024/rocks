@@ -178,6 +178,7 @@ void FillAtmosphere(const SkyAtmosphereComponent& atmosphere,
     desc.traceSampleCountScale = settings.traceSampleCountScale;
     desc.transmittanceMinLightElevationAngle = settings.transmittanceMinLightElevationAngle;
     desc.renderInMainPass = settings.renderInMainPass;
+    desc.holdout = settings.holdout;
 }
 
 template <class T, class Function>
@@ -293,6 +294,7 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
             desc.renderInMainPass = settings.renderInMainPass;
             desc.visibleInReflectionCaptures = settings.visibleInReflectionCaptures;
             desc.visibleInRealTimeSkyCaptures = settings.visibleInRealTimeSkyCaptures;
+            desc.holdout = settings.holdout;
         })) {
         return read;
     }

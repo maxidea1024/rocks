@@ -8748,6 +8748,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 skyInputs.viewRectMin = view.view.viewRectMin;
                 skyInputs.renderSize = view.view.renderSize;
                 skyInputs.bindings = skyCopy.Value();
+                skyInputs.alphaBlend = SkyAtmosphereAlphaBlendFor(view.constants.viewFlags);
                 if (auto added =
                         AddSkyAtmospherePass(graph, cache, *shaders_, skyAtmosphere_, skyInputs);
                     !added) {
@@ -9172,6 +9173,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             fogInputs.localFogVolumeTiles = localFogVolumeTiles;
             fogInputs.localFogVolumeSkyIrradiance = sky.irradiance;
             fogInputs.lightShaftOcclusion = lightShaftOcclusion;
+            fogInputs.alphaBlend = HeightFogAlphaBlendFor(view.constants.viewFlags);
             if (auto added = AddHeightFogPass(graph, cache, *shaders_, heightFog_, fogInputs);
                 !added) {
                 return added;
