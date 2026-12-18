@@ -350,7 +350,8 @@ void ApplyVolumetricCloudRenderTarget(VolumetricCloudConstants& constants,
         inputs.historyValid ? 1u : 0u, settings.reprojectionBoxConstraint ? 1u : 0u};
     constants.cloudReconstructHistory = CloudFloat4(
         inputs.preExposureCorrection,
-        math::Max(0.0, static_cast<double>(settings.minDistanceKmToEnableReprojection)), 0.0, 0.0);
+        math::Max(0.0, static_cast<double>(settings.minDistanceKmToEnableReprojection)),
+        math::Max(0.0, static_cast<double>(settings.minDistanceKmToDisableDisocclusion)), 0.0);
     constants.cloudClipToPrevClip = ToShaderMatrix(inputs.clipToPrevClip);
     constants.cloudClipToTranslatedWorld = ToShaderMatrix(inputs.clipToTranslatedWorld);
 }

@@ -98,8 +98,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 원근·안개 PS(44.5f절 VC6h1)가 더해졌다. 볼륨 구름 재구성 PS 안개 판(44.5f절 VC6h3)이
     // 더해졌다. 반투명 holdout 초기화·합성 PS와 MSAA 판(46.7절 HO4)이 더해졌다. 분리 반투명 합성
     // alpha 통과 PS와 MSAA 판(46.8절 HO5)이 더해졌다. 볼륨 구름 추적 CS(머티리얼 — 44.5g절
-    // VC8a)가 더해졌다.
-    REQUIRE(types.Size() == 145);
+    // VC8a)가 더해졌다. min/max 깊이 추적 CS(머티리얼)·깊이 min/max PS 둘·min/max 재구성 PS
+    // 둘·min/max 합성 PS와 표본별 판(44.5g절 VC8c)이 더해졌다.
+    REQUIRE(types.Size() == 152);
     // StaticMesh·SkinnedMesh(38.5a절 RS12a)·SkinnedMeshMorph(38.5c절
     // RS12c)·SkinnedMeshCloth(38.5e절 RS12e)다.
     REQUIRE(inputs.Size() == 4);
@@ -127,6 +128,38 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     CHECK(clothDeform->stage == shader::ShaderStageCompute &&
           clothDeform->permutation.dimensions.Size() == 0 &&
           clothDeform->parameterLayouts.Size() == 1);
+    // min/max 깊이 추적 CS(44.5g절 VC8c)는 추적 CS와 원문·단계·요구 기능·거르기·layout이 같고
+    // 진입점만 다르다.
+    const shader::ShaderTypeDesc* cloudCompute = FindType("VolumetricCloudTraceCompute");
+    const shader::ShaderTypeDesc* cloudMinMax = FindType("VolumetricCloudTraceMinMaxCompute");
+    REQUIRE(cloudCompute != nullptr);
+    REQUIRE(cloudMinMax != nullptr);
+    CHECK(cloudMinMax->stage == shader::ShaderStageCompute &&
+          cloudMinMax->sourcePath == cloudCompute->sourcePath &&
+          cloudMinMax->entryPoint == StringView("VolumetricCloudTraceMinMaxCompute") &&
+          cloudMinMax->requiredFeatures == cloudCompute->requiredFeatures &&
+          cloudMinMax->flags == cloudCompute->flags &&
+          cloudMinMax->materialShouldCompile == cloudCompute->materialShouldCompile &&
+          cloudMinMax->parameterLayouts.Size() == cloudCompute->parameterLayouts.Size());
+    // min/max 엔진 PS는 같은 원문의 다른 진입점이고, 합성 표본별 판은 MSAA 퍼뮤테이션이다.
+    const char* const cloudMinMaxPixels[] = {
+        "VolumetricCloudDepthMinMaxPixel",         "VolumetricCloudDepthMinMaxReducePixel",
+        "VolumetricCloudComposeMinMaxPixel",       "VolumetricCloudComposeMinMaxMsaaPixel",
+        "VolumetricCloudReconstructMinMaxPixel",   "VolumetricCloudReconstructMinMaxFogPixel"};
+    for (const char* name : cloudMinMaxPixels) {
+        const shader::ShaderTypeDesc* type = FindType(name);
+        REQUIRE(type != nullptr);
+        CHECK(type->stage == shader::ShaderStagePixel && type->entryPoint == StringView(name));
+    }
+
+    const shader::ShaderTypeDesc* composeMinMaxMsaa =
+        FindType("VolumetricCloudComposeMinMaxMsaaPixel");
+    const shader::ShaderTypeDesc* composeMsaa = FindType("VolumetricCloudComposeMsaaPixel");
+    REQUIRE(composeMinMaxMsaa != nullptr);
+    REQUIRE(composeMsaa != nullptr);
+    CHECK(composeMinMaxMsaa->permutation.dimensions.Size() ==
+              composeMsaa->permutation.dimensions.Size() &&
+          composeMinMaxMsaa->requiredFeatures == composeMsaa->requiredFeatures);
 
     const StringView materialTypes[] = {"DepthPassVertex",     "DepthPassPixel",
                                         "ForwardOpaqueVertex", "ForwardOpaquePixel",

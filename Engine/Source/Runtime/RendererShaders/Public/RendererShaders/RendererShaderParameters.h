@@ -333,7 +333,8 @@ struct alignas(16) VolumetricCloudConstants {
     shader::ShaderUint4 cloudTraceDepthMap;
     // 재구성 (픽셀 오프셋 x, y, history 있음 1·0, 상자 제약 1·0)이다.
     shader::ShaderUint4 cloudReconstructControl;
-    // 재구성 (history 노출 전 배율 보정 — 이번 ÷ 직전, 재투영 최소 거리 km, 0, 0)이다.
+    // 재구성 (history 노출 전 배율 보정 — 이번 ÷ 직전, 재투영 최소 거리 km, disocclusion 끄는 거리
+    // km — min/max 재구성·합성(44.5g절 VC8c), 0)이다.
     shader::ShaderFloat4 cloudReconstructHistory;
     // 현재 clip → 직전 clip이다(RenderViewResult::clipToPrevClip — 행 벡터 p·M).
     shader::ShaderFloat4x4 cloudClipToPrevClip;
@@ -789,6 +790,9 @@ struct alignas(16) MeshPassParameters {
     // MATERIAL_CLOUD_FOGGING이 켜진 셰이더만 읽는다.
     GraphTextureParameter<shader::ShaderTexture2D<>> cloudOnTranslucentColor;
     GraphTextureParameter<shader::ShaderTexture2D<>> cloudOnTranslucentDepth;
+    // 1/4 장면 깊이 min/max(Renderer 44.5g절 VC8c — RG16Float (min, max) device Z, 정수 Load)다.
+    // min/max 추적 CS(VolumetricCloudTraceMinMaxCompute)만 묶는다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> cloudSceneDepthMinMax;
 };
 
 // Forward+ screen-space 반사 상수 slot `ForwardScreenSpaceReflections`다(Renderer 34.2절 RS10d — UE
@@ -1089,22 +1093,27 @@ struct alignas(16) LightShaftPassParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> lightShaftSource;
 };
 
-// 볼륨 구름 1/2 깊이 PS의 자원이다(Renderer 44.5b절 VC2 — 장면 깊이 reversed-Z, 정수 Load).
+// 볼륨 구름 깊이 축소 PS의 자원이다(Renderer 44.5b절 VC2 — 장면 깊이 reversed-Z, 정수 Load).
+// minMaxDepth는 1/2 min/max → 1/4 축소 PS(44.5g절 VC8c — RG16Float (min, max) device Z, 정수
+// Load)만 읽고, 장면 깊이를 읽는 두 PS(1/2 checkerboard·1/2 min/max)는 읽지 않는다.
 ROCKS_SHADER_PARAMETERS(Name = "VolumetricCloudDepthDownsample")
 struct alignas(16) VolumetricCloudDepthDownsampleParameters {
     GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> minMaxDepth;
 };
 
 // 볼륨 구름 합성 PS의 자원이다(Renderer 44.5b절 VC2): 장면 깊이(전체 해상도, 정수 Load), 추적
 // 결과(휘도·투과율 — 짝 샘플러 bilinear clamp)와 깊이(앞 깊이 km x, 추적 깊이 km y — 정수 Load,
 // 늦은 안개의 bilinear 갈래는 짝 샘플러)다. 늦은 안개(44.5f절 VC6b — 공유 slot Fog와 짝)는 height
 // fog pass와 같은 먼 하늘빛 LUT·볼륨 안개 적분 볼륨·지역 안개 볼륨 셋을 읽는다(늦은 안개 표지가
-// 꺼지면 읽지 않는다).
+// 꺼지면 읽지 않는다). cloudSecondary는 min/max 합성(44.5g절 VC8c — closest 휘도·투과율, 정수
+// Load)만 읽고, 깊이는 그때 (앞, 장면, closest, furthest)다.
 ROCKS_SHADER_PARAMETERS(Name = "VolumetricCloudCompose")
 struct alignas(16) VolumetricCloudComposeParameters {
     GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
     GraphTextureParameter<shader::ShaderTexture2D<>> cloudColor;
     GraphTextureParameter<shader::ShaderTexture2D<>> cloudDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> cloudSecondary;
     GraphTextureParameter<shader::ShaderTexture2D<>> skyDistantLightLut;
     GraphTextureParameter<shader::ShaderTexture3D<>> volumetricFogIntegrated;
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> localFogVolumeData;
@@ -1120,6 +1129,7 @@ struct alignas(16) VolumetricCloudComposeMsaaParameters {
     GraphTextureParameter<shader::ShaderTexture2DMS<float>> sceneDepth;
     GraphTextureParameter<shader::ShaderTexture2D<>> cloudColor;
     GraphTextureParameter<shader::ShaderTexture2D<>> cloudDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> cloudSecondary;
     GraphTextureParameter<shader::ShaderTexture2D<>> skyDistantLightLut;
     GraphTextureParameter<shader::ShaderTexture3D<>> volumetricFogIntegrated;
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> localFogVolumeData;
@@ -1129,7 +1139,8 @@ struct alignas(16) VolumetricCloudComposeMsaaParameters {
 
 // 볼륨 구름 재구성 PS의 자원이다(Renderer 44.5c절 VC3): 추적 결과 둘(1/4 — 짝 샘플러 bilinear
 // clamp, 정수 Load도 한다), 직전 재구성 결과 둘(history — 없으면 추적 결과를 묶고 읽지 않는다),
-// 1/2 깊이(checkerboard — 정수 Load)다.
+// 1/2 깊이(checkerboard — 정수 Load)다. min/max 판(44.5g절 VC8c)은 1/2 깊이 대신 closest 결과
+// 둘(traceSecondary·historySecondary — 같은 샘플러)을 읽고 깊이가 넷이다.
 ROCKS_SHADER_PARAMETERS(Name = "VolumetricCloudReconstruct")
 struct alignas(16) VolumetricCloudReconstructParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> traceColor;
@@ -1137,6 +1148,8 @@ struct alignas(16) VolumetricCloudReconstructParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> historyColor;
     GraphTextureParameter<shader::ShaderTexture2D<>> historyDepth;
     GraphTextureParameter<shader::ShaderTexture2D<float>> halfDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> traceSecondary;
+    GraphTextureParameter<shader::ShaderTexture2D<>> historySecondary;
 };
 
 // 볼륨 구름 재구성 PS 안개 판의 자원이다(Renderer 44.5f절 VC6h3 — 엔진 타입
@@ -1149,6 +1162,8 @@ struct alignas(16) VolumetricCloudReconstructFogParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> historyColor;
     GraphTextureParameter<shader::ShaderTexture2D<>> historyDepth;
     GraphTextureParameter<shader::ShaderTexture2D<float>> halfDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> traceSecondary;
+    GraphTextureParameter<shader::ShaderTexture2D<>> historySecondary;
     GraphTextureParameter<shader::ShaderTexture2D<>> skyDistantLightLut;
     GraphTextureParameter<shader::ShaderTexture3D<>> volumetricFogIntegrated;
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> localFogVolumeData;

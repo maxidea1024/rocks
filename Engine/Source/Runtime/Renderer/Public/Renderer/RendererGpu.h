@@ -595,12 +595,16 @@ public:
 
     // 마지막 AddScenePasses가 view 하나에 export한 볼륨 구름 재구성 결과(44.5c절 VC3 — Mode 0
     // history, 시험 readback: (휘도, 투과율) RGBA16Float·(앞 깊이 km, 깊이 버퍼 거리 km)
-    // RG16Float)와 그 크기· 프레임 번호다. 다음 AddScenePasses까지 유효하다. 없으면 null이다.
+    // RG16Float)와 그 크기· 프레임 번호다. min/max 갈래(44.5g절 VC8c)면 minMax가 참이고 깊이는
+    // RGBA16Float (앞, 장면, closest, furthest) km, secondary는 closest (휘도, 투과율)다. 다음
+    // AddScenePasses까지 유효하다. 없으면 null이다.
     struct VolumetricCloudHistoryHandles {
         RenderHandle color;
         RenderHandle depth;
         IntVec2 size;
         uint32 frameId = 0;
+        RenderHandle secondary;
+        bool minMax = false;
     };
     VolumetricCloudHistoryHandles LatestVolumetricCloudHistory(RenderSceneId scene,
                                                                ViewId view) const noexcept;
@@ -823,8 +827,8 @@ private:
     };
 
     // view 하나의 export한 볼륨 구름 재구성 결과다(44.5c절 VC3 — UE VolumetricReconstructRT
-    // ping-pong): 색·깊이, 크기, 프레임 번호, 노출 전 배율. historyReset이면 버리고, 크기가 바뀌면
-    // 쓰지 않는다.
+    // ping-pong): 색·깊이, 크기, 프레임 번호, 노출 전 배율, min/max 갈래(44.5g절 VC8c)면 closest
+    // 색. historyReset이면 버리고, 크기나 min/max 갈래가 바뀌면 쓰지 않는다(깊이 형식이 다르다).
     struct VolumetricCloudHistoryEntry {
         ViewId view;
         RenderHandle color;
@@ -832,6 +836,8 @@ private:
         IntVec2 size;
         uint32 frameId = 0;
         float preExposure = 1.0f;
+        RenderHandle secondary;
+        bool minMax = false;
     };
 
     // view·맵 칸 하나(대기 광원 0·1, VolumetricCloudSkyAoSlot은 sky AO)의 export한 구름 맵이다
@@ -1314,7 +1320,8 @@ private:
               decalDBuffer(allocator), decalEmissive(allocator), decalAmbientOcclusion(allocator),
               lightFunction(allocator), volumetricFogVoxelize(allocator),
               volumetricCloud(allocator), volumetricCloudCompute(allocator),
-              volumetricCloudShadow(allocator), textures(allocator) {
+              volumetricCloudMinMaxCompute(allocator), volumetricCloudShadow(allocator),
+              textures(allocator) {
         }
 
         RenderMaterialId id;
@@ -1377,6 +1384,9 @@ private:
         // 볼륨 구름 추적 CS(44.5g절 VC8a — 형식이 compute·typed UAV load를 컴파일했을 때만)다.
         MaterialPassShaders volumetricCloudCompute;
         bool hasVolumetricCloudCompute = false;
+        // min/max 깊이 추적 CS(44.5g절 VC8c — 같은 형식 조건)다.
+        MaterialPassShaders volumetricCloudMinMaxCompute;
+        bool hasVolumetricCloudMinMaxCompute = false;
         // 볼륨 구름 그림자 맵 추적 PS(44.5d절 VC4 — Volume 영역만)다.
         MaterialPassShaders volumetricCloudShadow;
         bool hasVolumetricCloudShadow = false;
@@ -1498,6 +1508,11 @@ private:
     // 영어 이유다.
     const char* PrepareVolumetricCloudPass(const RenderMaterial& material, uint32 textureCount,
                                            MaterialGpu& entry) noexcept;
+    // view의 구름 추적이 min/max 깊이 갈래인가다(44.5g절 VC8c — 깊이 축소 전에 정한다). 추적 pass와
+    // 같은 머티리얼 준비·CS 판정(VolumetricCloudTraceUsesCompute)에 Mode·직접 배치·min/max CS
+    // 항목을 더한다(VolumetricCloudTraceUsesMinMaxDepth). 머티리얼을 준비하지 못하면 거짓이다.
+    bool VolumetricCloudTraceMinMax(graphics::Device& device, RenderMaterialId cloudMaterial,
+                                    uint32 mode, bool direct, bool disableCompute) noexcept;
     // 구름 머티리얼 추적 pass를 넣는다(44.5b절 VC2 — bindings는 View·Scene·SkyLight·
     // VolumetricCloud). 머티리얼에 PS가 없거나 기록하지 못하면 빈 결과(Warning·Error 한 번)다.
     Result<VolumetricCloudTraceTargets> AddVolumetricCloudTracePass(

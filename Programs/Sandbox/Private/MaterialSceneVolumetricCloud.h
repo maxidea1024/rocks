@@ -422,7 +422,9 @@ VolumetricCloudSceneOrthoReference(VolumetricCloudSceneMode mode, const rocks::V
 struct VolumetricCloudSceneReadback {
     explicit VolumetricCloudSceneReadback(rocks::Allocator& allocator) noexcept
         : color(allocator), cloudColor(allocator), cloudDepth(allocator),
-          reconstructColor(allocator), reconstructDepth(allocator), shadowTraced(allocator),
+          reconstructColor(allocator), reconstructDepth(allocator),
+          reconstructSecondary(allocator), reconstructDepthMinMax(allocator),
+          shadowTraced(allocator),
           shadowMap(allocator), skyViewLut(allocator), skyAerialPerspective(allocator),
           skyCaptureClear(allocator), skyCaptureClouded(allocator), skyAoTraced(allocator),
           skyAoMap(allocator), skyAerialPerspectiveSeparated(allocator), localFogVolumes(allocator),
@@ -445,6 +447,14 @@ struct VolumetricCloudSceneReadback {
     rocks::Array<rocks::uint8> cloudDepth;
     rocks::Array<rocks::uint8> reconstructColor;
     rocks::Array<rocks::uint8> reconstructDepth;
+    // min/max 갈래(44.5g절 VC8c)인가(렌더러 history 표지)와 기대하는가(재구성 run ∧ OpenGL 아닌
+    // backend — CS 추적), 재구성 closest 색(RGBA16Float)과 재구성 깊이 넷(RGBA16Float (앞, 장면,
+    // closest, furthest) km)이다. min/max면 cloudDepth·reconstructDepth는 깊이 넷의 (x, y)를
+    // RG16Float로 다시 묶은 것이라 다른 대조가 그대로 읽는다.
+    bool minMax = false;
+    bool minMaxExpected = false;
+    rocks::Array<rocks::uint8> reconstructSecondary;
+    rocks::Array<rocks::uint8> reconstructDepthMinMax;
     // 반투명 위 구름이 묶은 안개 든 재구성 색(44.5f절 VC6h3 — CloudOnTranslucentFogLate run만,
     // RGBA16Float 재구성 크기)이다.
     rocks::Array<rocks::uint8> cloudOnTranslucentColor;

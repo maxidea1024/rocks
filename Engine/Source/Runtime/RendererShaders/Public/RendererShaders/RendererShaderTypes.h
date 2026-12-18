@@ -234,12 +234,30 @@ ROCKS_SHADER_TYPE_NAME(VolumetricCloudTraceComputeType, "VolumetricCloudTraceCom
 inline constexpr char VolumetricCloudTraceColorOutputName[] = "VolumetricCloudTraceColorOutput";
 inline constexpr char VolumetricCloudTraceDepthOutputName[] = "VolumetricCloudTraceDepthOutput";
 inline constexpr uint32 VolumetricCloudTraceGroupSize = 8;
+// min/max 깊이 추적 CS(44.5g절 VC8c — UE FCloudMinAndMaxDepth 퍼뮤테이션): 추적 CS와 같은 원문·
+// 거르기·요구 기능이고 진입점만 다르다. 쓰기 slot 0 색, 1 깊이 RGBA16Float
+// (VolumetricCloudTraceMinMaxDepthOutputName — 앞, 추적, closest, furthest), 2 closest 색
+// (VolumetricCloudTraceSecondaryOutputName)이다.
+ROCKS_SHADER_TYPE_NAME(VolumetricCloudTraceMinMaxComputeType, "VolumetricCloudTraceMinMaxCompute");
+inline constexpr char VolumetricCloudTraceMinMaxDepthOutputName[] =
+    "VolumetricCloudTraceMinMaxDepthOutput";
+inline constexpr char VolumetricCloudTraceSecondaryOutputName[] =
+    "VolumetricCloudTraceSecondaryOutput";
 ROCKS_SHADER_TYPE_NAME(VolumetricCloudDepthDownsamplePixelType,
                        "VolumetricCloudDepthDownsamplePixel");
+// 1/4 장면 깊이 min/max 엔진 PS 둘(44.5g절 VC8c — UE MinAndMaxDepth·
+// MinAndMaxDepthFromMinAndMaxDepth, 출력 RG16Float): 전체 → 1/2와 1/2 → 1/4다.
+ROCKS_SHADER_TYPE_NAME(VolumetricCloudDepthMinMaxPixelType, "VolumetricCloudDepthMinMaxPixel");
+ROCKS_SHADER_TYPE_NAME(VolumetricCloudDepthMinMaxReducePixelType,
+                       "VolumetricCloudDepthMinMaxReducePixel");
 ROCKS_SHADER_TYPE_NAME(VolumetricCloudComposePixelType, "VolumetricCloudComposePixel");
 // 볼륨 구름 합성의 표본별 판(44.5f절 VC6g — MSAA Forward+ view, 31.9절 RS8b1과 같은 퍼뮤테이션·요구
 // 기능)이다.
 ROCKS_SHADER_TYPE_NAME(VolumetricCloudComposeMsaaPixelType, "VolumetricCloudComposeMsaaPixel");
+// min/max 합성(44.5g절 VC8c — UE FMinMaxDepthAvailable, MSAA와 독립)의 1표본 판과 표본별 판이다.
+ROCKS_SHADER_TYPE_NAME(VolumetricCloudComposeMinMaxPixelType, "VolumetricCloudComposeMinMaxPixel");
+ROCKS_SHADER_TYPE_NAME(VolumetricCloudComposeMinMaxMsaaPixelType,
+                       "VolumetricCloudComposeMinMaxMsaaPixel");
 // 볼륨 구름 재구성 엔진 PS(44.5c절 VC3 — Mode 0, 1/4 추적 + history → 1/2, 출력 RGBA16Float·
 // RG16Float)다.
 ROCKS_SHADER_TYPE_NAME(VolumetricCloudReconstructPixelType, "VolumetricCloudReconstructPixel");
@@ -248,6 +266,12 @@ ROCKS_SHADER_TYPE_NAME(VolumetricCloudReconstructPixelType, "VolumetricCloudReco
 // 하나를 더한다)이다.
 ROCKS_SHADER_TYPE_NAME(VolumetricCloudReconstructFogPixelType,
                        "VolumetricCloudReconstructFogPixel");
+// min/max 재구성(44.5g절 VC8c — UE PERMUTATION_CLOUD_MIN_AND_MAX_DEPTH): RT0 색, RT1 깊이
+// RGBA16Float, RT2 closest 색이고 안개 판은 RT3에 안개 든 색이다.
+ROCKS_SHADER_TYPE_NAME(VolumetricCloudReconstructMinMaxPixelType,
+                       "VolumetricCloudReconstructMinMaxPixel");
+ROCKS_SHADER_TYPE_NAME(VolumetricCloudReconstructMinMaxFogPixelType,
+                       "VolumetricCloudReconstructMinMaxFogPixel");
 // 구름 위 고품질 공중 원근 PS와 구름 위 안개 PS(44.5f절 VC6h1 — 엔진 타입, 두 렌더 경로,
 // FullscreenTriangleVertex와 짝, 출력 RGBA16Float 추적 크기 또는 장면 색에 One·SrcAlpha)다.
 ROCKS_SHADER_TYPE_NAME(VolumetricCloudAerialPerspectivePixelType,

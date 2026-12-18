@@ -1194,10 +1194,11 @@ constexpr shader::ShaderTypeDesc VolumetricCloudTracePixelDesc = MakeVolumetricC
 
 // 볼륨 구름 추적 CS(44.5g절 VC8a)다: PS와 같은 원문·거르기·파라미터, compute 단계, UE typed UAV
 // load 조건(ShouldUseComputeForCloudTracing — GLES 형식은 컴파일하지 않는다).
-constexpr shader::ShaderTypeDesc MakeVolumetricCloudTraceCompute() noexcept {
-    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
-        VolumetricCloudTraceComputeType, VolumetricCloudTraceSource, "VolumetricCloudTraceCompute",
-        shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
+constexpr shader::ShaderTypeDesc
+MakeVolumetricCloudTraceCompute(shader::ShaderTypeName type) noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(type, VolumetricCloudTraceSource, type.name,
+                                   shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
     desc.requiredFeatures = shader::ShaderFeatureCompute | shader::ShaderFeatureTypedUavLoad;
     desc.flags = shader::ShaderTypeMaterialShader | shader::ShaderTypeDomainSpecific;
     desc.materialShouldCompile = &VolumetricCloudTraceShouldCompile;
@@ -1206,7 +1207,10 @@ constexpr shader::ShaderTypeDesc MakeVolumetricCloudTraceCompute() noexcept {
 }
 
 constexpr shader::ShaderTypeDesc VolumetricCloudTraceComputeDesc =
-    MakeVolumetricCloudTraceCompute();
+    MakeVolumetricCloudTraceCompute(VolumetricCloudTraceComputeType);
+// min/max 깊이 추적 CS(44.5g절 VC8c — UE FCloudMinAndMaxDepth)다.
+constexpr shader::ShaderTypeDesc VolumetricCloudTraceMinMaxComputeDesc =
+    MakeVolumetricCloudTraceCompute(VolumetricCloudTraceMinMaxComputeType);
 
 // 볼륨 구름 그림자 맵 추적(44.5d절 VC4)이다: 추적 PS와 같은 거르기(Volume 영역)의 머티리얼 PS,
 // 파라미터는 메시 pass 넷·VolumetricCloudShadow(층 기하 포함)다.
@@ -1310,6 +1314,27 @@ constexpr shader::ShaderTypeDesc VolumetricCloudReconstructFogPixelDesc =
     MakeVolumetricCloudEnginePixel(
         VolumetricCloudReconstructFogPixelType, VolumetricCloudReconstructFogSource,
         "VolumetricCloudReconstructFogPixel", VolumetricCloudReconstructFogLayouts);
+// min/max 판(44.5g절 VC8c — 같은 원문·layout, 진입점만 다르다)이다.
+constexpr shader::ShaderTypeDesc VolumetricCloudDepthMinMaxPixelDesc =
+    MakeVolumetricCloudEnginePixel(
+        VolumetricCloudDepthMinMaxPixelType, VolumetricCloudDepthDownsampleSource,
+        "VolumetricCloudDepthMinMaxPixel", VolumetricCloudDepthDownsampleLayouts);
+constexpr shader::ShaderTypeDesc VolumetricCloudDepthMinMaxReducePixelDesc =
+    MakeVolumetricCloudEnginePixel(
+        VolumetricCloudDepthMinMaxReducePixelType, VolumetricCloudDepthDownsampleSource,
+        "VolumetricCloudDepthMinMaxReducePixel", VolumetricCloudDepthDownsampleLayouts);
+constexpr shader::ShaderTypeDesc VolumetricCloudComposeMinMaxPixelDesc =
+    MakeVolumetricCloudEnginePixel(
+        VolumetricCloudComposeMinMaxPixelType, VolumetricCloudComposeSource,
+        "VolumetricCloudComposeMinMaxPixel", VolumetricCloudComposeLayouts);
+constexpr shader::ShaderTypeDesc VolumetricCloudReconstructMinMaxPixelDesc =
+    MakeVolumetricCloudEnginePixel(
+        VolumetricCloudReconstructMinMaxPixelType, VolumetricCloudReconstructSource,
+        "VolumetricCloudReconstructMinMaxPixel", VolumetricCloudReconstructLayouts);
+constexpr shader::ShaderTypeDesc VolumetricCloudReconstructMinMaxFogPixelDesc =
+    MakeVolumetricCloudEnginePixel(
+        VolumetricCloudReconstructMinMaxFogPixelType, VolumetricCloudReconstructFogSource,
+        "VolumetricCloudReconstructMinMaxFogPixel", VolumetricCloudReconstructFogLayouts);
 
 // 구름 위 고품질 공중 원근·안개 PS(44.5f절 VC6h1)다.
 constexpr shader::ShaderParameterLayout VolumetricCloudAerialPerspectiveLayouts[] = {
@@ -1537,6 +1562,10 @@ constexpr shader::ShaderTypeDesc DistortionApplyMsaaPixelDesc =
 constexpr shader::ShaderTypeDesc VolumetricCloudComposeMsaaPixelDesc =
     MakeMsaaPassPixel(VolumetricCloudComposeMsaaPixelType, VolumetricCloudComposeSource,
                       "VolumetricCloudComposeMsaaPixel", VolumetricCloudComposeMsaaLayouts);
+constexpr shader::ShaderTypeDesc VolumetricCloudComposeMinMaxMsaaPixelDesc =
+    MakeMsaaPassPixel(VolumetricCloudComposeMinMaxMsaaPixelType, VolumetricCloudComposeSource,
+                      "VolumetricCloudComposeMinMaxMsaaPixel",
+                      VolumetricCloudComposeMsaaLayouts);
 
 // 분리 반투명 합성 PS(28.4.2절 RS5c3 — 정점 입력 축 없음, 두 렌더 경로)와 표본별
 // 판(Forward+만)이다.
@@ -1741,10 +1770,16 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &VolumetricFogVoxelizePixelDesc,
                                                    &VolumetricCloudTracePixelDesc,
                                                    &VolumetricCloudTraceComputeDesc,
+                                                   &VolumetricCloudTraceMinMaxComputeDesc,
                                                    &VolumetricCloudDepthDownsamplePixelDesc,
+                                                   &VolumetricCloudDepthMinMaxPixelDesc,
+                                                   &VolumetricCloudDepthMinMaxReducePixelDesc,
                                                    &VolumetricCloudComposePixelDesc,
+                                                   &VolumetricCloudComposeMinMaxPixelDesc,
                                                    &VolumetricCloudReconstructPixelDesc,
                                                    &VolumetricCloudReconstructFogPixelDesc,
+                                                   &VolumetricCloudReconstructMinMaxPixelDesc,
+                                                   &VolumetricCloudReconstructMinMaxFogPixelDesc,
                                                    &VolumetricCloudAerialPerspectivePixelDesc,
                                                    &VolumetricCloudFogPixelDesc,
                                                    &VolumetricCloudShadowPixelDesc,
@@ -1761,6 +1796,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &SkyAtmosphereMsaaPixelDesc,
                                                    &DistortionApplyMsaaPixelDesc,
                                                    &VolumetricCloudComposeMsaaPixelDesc,
+                                                   &VolumetricCloudComposeMinMaxMsaaPixelDesc,
                                                    &TranslucencyComposePixelDesc,
                                                    &TranslucencyComposeMsaaPixelDesc,
                                                    &TranslucencyComposePassthroughPixelDesc,

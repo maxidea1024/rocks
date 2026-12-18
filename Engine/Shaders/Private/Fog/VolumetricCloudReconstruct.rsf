@@ -6,6 +6,9 @@
 //     history를 bilinear로 읽는다(화면 밖이면 추적 bilinear). history를 쓴 픽셀은 1/2 깊이의 픽셀 거리와 history 깊이 버퍼
 //     거리가 10% 넘게 다르면 이웃 추적 texel 여덟 가운데 가장 가까운 것을 쓰고, 아니면 상자 제약(설정)이다.
 // 주의(UE와 다른 점 — 44.5c절): 픽셀 거리는 재구성 픽셀 중심 NDC와 1/2 깊이로 구하고, 장치 Z 0(하늘)이면 이웃 찾기를 하지 않는다.
+// min/max 판 VolumetricCloudReconstructMinMaxPixel(44.5g절 VC8c — UE CLOUD_MIN_AND_MAX_DEPTH 1 :395–493)은 closest
+// 결과(추적·history)를 더 읽고 1/2 깊이는 읽지 않는다: RT1 RGBA16Float (앞, 장면, closest, furthest) km, RT2
+// RGBA16Float closest (휘도, 투과율).
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 #include "/Engine/Generated/RendererShaders/VolumetricCloudConstants.rsh"
@@ -15,4 +18,9 @@
 void VolumetricCloudReconstructPixel(float4 svPosition : SV_Position, out float4 outColor : SV_Target0,
                                      out float2 outDepth : SV_Target1) {
     VolumetricCloudReconstructShade(svPosition, outColor, outDepth);
+}
+
+void VolumetricCloudReconstructMinMaxPixel(float4 svPosition : SV_Position, out float4 outColor : SV_Target0,
+                                           out float4 outDepth : SV_Target1, out float4 outSecondary : SV_Target2) {
+    VolumetricCloudReconstructShadeMinMax(svPosition, outColor, outSecondary, outDepth);
 }

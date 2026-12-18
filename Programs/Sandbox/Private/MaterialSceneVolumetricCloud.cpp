@@ -410,11 +410,12 @@ double SceneClBlockBoxKm(const VolumetricCloudSceneReadback& run, rocks::int32 x
 
 // 상자 안 텍셀(블록 광선이 모두 상자)이 구름 없음 (0, 0, 0, 1)이고 깊이 버퍼 거리가 상자 거리인지
 // 센다(추적 좌표가 한두 픽셀 어긋나면 가장자리 텍셀이 하늘이 된다 — 44.5c절 개정 424). 크기 size의
-// 텍스처 전부를 본다.
+// 텍스처 전부를 본다. closest면(min/max 갈래 — 44.5g절 VC8c) color는 closest 색이고 depth는 깊이
+// 넷(RGBA16Float)이라 closest 깊이(z — 1/4 블록에서 가장 가까운 상자 점)를 본다.
 bool SceneClBoxTexelsMatch(const VolumetricCloudSceneReadback& run,
                            const rocks::Array<rocks::uint8>& color,
                            const rocks::Array<rocks::uint8>& depth, const rocks::IntVec2& size,
-                           rocks::uint32& inside) noexcept {
+                           rocks::uint32& inside, bool closest = false) noexcept {
     bool matches = true;
     for (rocks::int32 y = 0; y < size.y; ++y) {
         for (rocks::int32 x = 0; x < size.x; ++x) {
@@ -425,15 +426,16 @@ bool SceneClBoxTexelsMatch(const VolumetricCloudSceneReadback& run,
 
             ++inside;
             const rocks::Vec4d actual = SceneClRgba(color, size.x, x, y);
-            const rocks::Vec2d actualDepth = SceneClRg(depth, size.x, x, y);
+            const double depthKm = closest ? SceneClRgba(depth, size.x, x, y).z
+                                           : SceneClRg(depth, size.x, x, y).y;
             const bool ok =
                 SceneClNearColor(actual, rocks::Vec4d(0.0, 0.0, 0.0, 1.0), 0.0,
                                  SceneClBoxColorTolerance) &&
-                SceneClNear(actualDepth.y, boxKm, SceneClBoxDepthRelativeTolerance, 0.0);
+                SceneClNear(depthKm, boxKm, SceneClBoxDepthRelativeTolerance, 0.0);
             if (!ok && matches) {
                 printf("    scene CL box texel (%d, %d): (%.5f, %.5f, %.5f, %.5f) depth %.4f km, "
                        "box %.4f km\n",
-                       x, y, actual.x, actual.y, actual.z, actual.w, actualDepth.y, boxKm);
+                       x, y, actual.x, actual.y, actual.z, actual.w, depthKm, boxKm);
             }
 
             matches = matches && ok;
@@ -1408,6 +1410,14 @@ void CheckVolumetricCloudScene(
         return;
     }
 
+    // min/max 갈래(44.5g절 VC8c)는 CS 추적 backend(OpenGL 아님)의 Mode 0이고, closest 색·깊이 넷이
+    // history에 있다.
+    const rocks::usize minMaxBytes = temporal.minMax ? halfTexels * 8 : 0;
+    check(temporal.minMax == temporal.minMaxExpected &&
+              temporal.reconstructSecondary.Size() == minMaxBytes &&
+              temporal.reconstructDepthMinMax.Size() == minMaxBytes,
+          "scene CL temporal run reconstructs with min max depth on compute tracing backends");
+
     check(temporal.reconstructFrameId == SceneClTemporalFrameId &&
               temporal.traceSize ==
                   rocks::IntVec2((cloud.traceSize.x + 1) / 2, (cloud.traceSize.y + 1) / 2),
@@ -1470,9 +1480,10 @@ void CheckVolumetricCloudScene(
           "scene CL temporal reconstruction matches the CPU reference of the frame that last "
           "traced each texel");
     rocks::uint32 temporalBoxTexels = 0;
-    const bool temporalBoxMatches =
-        SceneClBoxTexelsMatch(temporal, temporal.reconstructColor, temporal.reconstructDepth,
-                              temporal.reconstructSize, temporalBoxTexels);
+    const bool temporalBoxMatches = SceneClBoxTexelsMatch(
+        temporal, temporal.minMax ? temporal.reconstructSecondary : temporal.reconstructColor,
+        temporal.minMax ? temporal.reconstructDepthMinMax : temporal.reconstructDepth,
+        temporal.reconstructSize, temporalBoxTexels, temporal.minMax);
     check(temporalBoxTexels > 0 && temporalBoxMatches,
           "scene CL reconstructed texels inside the box are cloudless at the box depth");
     // 합성: 상자에서 먼 하늘 픽셀은 재구성 텍셀 휘도다.

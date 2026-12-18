@@ -563,6 +563,8 @@ TEST(Renderer_VolumetricCloudSettingsFromCVars) {
           cloud.atmosphericLightsSampling && cloud.aerialPerspectiveSampling);
     CHECK(cloud.renderTargetMode == 0 && cloud.minDistanceKmToEnableReprojection == 0.0f &&
           !cloud.reprojectionBoxConstraint);
+    // min/max disocclusion 끄는 거리(44.5g절 VC8c — UE 기본 5 km).
+    CHECK(cloud.minDistanceKmToDisableDisocclusion == 5.0f);
     // 구름 안개(44.5f절 VC6b — UE 기본 늦게 1·모든 픽셀 0).
     CHECK(cloud.applyFogLate && !cloud.applyFogOnAllPixel);
     // 고품질 공중 원근(44.5f절 VC6h1 — UE 기본 0).
@@ -708,7 +710,12 @@ TEST(Renderer_VolumetricCloudRenderTarget) {
     CHECK(constants.cloudReconstructControl.x == 0 && constants.cloudReconstructControl.y == 1 &&
           constants.cloudReconstructControl.z == 1 && constants.cloudReconstructControl.w == 1);
     CHECK(CloudNear(constants.cloudReconstructHistory.x, 0.5) &&
-          CloudNear(constants.cloudReconstructHistory.y, 2.5));
+          CloudNear(constants.cloudReconstructHistory.y, 2.5) &&
+          CloudNear(constants.cloudReconstructHistory.z, 5.0));
+    // disocclusion 끄는 거리는 0 아래면 0이다(UE GetMinimumDistanceKmToDisableDisoclusion).
+    settings.minDistanceKmToDisableDisocclusion = -1.0f;
+    render::ApplyVolumetricCloudRenderTarget(constants, target, settings, inputs);
+    CHECK(CloudNear(constants.cloudReconstructHistory.z, 0.0));
     CHECK(CloudNear(constants.cloudClipToPrevClip.m[3][0], 0.25) &&
           CloudNear(constants.cloudClipToTranslatedWorld.m[3][1], 0.5));
 }
@@ -1246,6 +1253,17 @@ TEST(VolumetricCloud_TraceUsesCompute) {
     CHECK(constants.cloudTraceOutput.x == 1.0f && constants.cloudTraceOutput.y == 0.0f);
     render::ApplyVolumetricCloudTraceOutput(constants, false);
     CHECK(constants.cloudTraceOutput.x == 0.0f);
+
+    // min/max 깊이 갈래(44.5g절 VC8c): Mode 0 ∧ 직접 배치 아님 ∧ CS ∧ min/max 항목이다.
+    CHECK(render::VolumetricCloudTraceUsesMinMaxDepth(0, false, true, true));
+    const uint32 otherModes[] = {1, 2, 3};
+    for (const uint32 mode : otherModes) {
+        CHECK(!render::VolumetricCloudTraceUsesMinMaxDepth(mode, false, true, true));
+    }
+
+    CHECK(!render::VolumetricCloudTraceUsesMinMaxDepth(0, true, true, true));
+    CHECK(!render::VolumetricCloudTraceUsesMinMaxDepth(0, false, false, true));
+    CHECK(!render::VolumetricCloudTraceUsesMinMaxDepth(0, false, true, false));
 }
 
 } // namespace rocks::test

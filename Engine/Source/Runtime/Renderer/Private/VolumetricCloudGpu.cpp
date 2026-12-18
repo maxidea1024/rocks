@@ -28,9 +28,11 @@ TraceScopeName VolumetricCloudReconstructPassName("Renderer.VolumetricCloudRecon
 TraceScopeName
     VolumetricCloudAerialPerspectivePassName("Renderer.VolumetricCloudAerialPerspective");
 TraceScopeName VolumetricCloudFogPassName("Renderer.VolumetricCloudFog");
-// 재구성 출력 개수(색·깊이)와 안개 판(44.5f절 VC6h3 — 안개 든 색을 더한다)의 출력 개수다.
+// 재구성 출력 개수(색·깊이)와 안개 판(44.5f절 VC6h3 — 안개 든 색을 더한다)의 출력 개수다. min/max
+// 판(44.5g절 VC8c)은 closest 색을 하나 더 쓴다.
 constexpr uint32 VolumetricCloudReconstructTargetCount = 2;
 constexpr uint32 VolumetricCloudReconstructFogTargetCount = 3;
+constexpr uint32 VolumetricCloudReconstructMaxTargetCount = 4;
 
 // pass 람다가 값으로 잡는 기록이다.
 struct VolumetricCloudEngineRecord {
@@ -120,10 +122,12 @@ graphics::PipelineBindingNames VolumetricCloudComposeBindingNames() noexcept {
 
 // 합성 파라미터(1표본 판 또는 표본별 판 — 같은 멤버 이름, 44.5f절 VC6g)를 채운다. parameters가
 // null(할당 실패)이면 null을 돌려준다.
+// cloudSecondary는 min/max 합성(44.5g절 VC8c)만 읽는다(아니면 null).
 template <typename Parameters>
 const Parameters* FillVolumetricCloudComposeParameters(
     Parameters* parameters, GraphTexture sceneDepth, GraphTexture cloudColor,
-    GraphTexture cloudDepth, const VolumetricCloudComposeFogInputs& fog) noexcept {
+    GraphTexture cloudDepth, GraphTexture cloudSecondary,
+    const VolumetricCloudComposeFogInputs& fog) noexcept {
     if (parameters == nullptr) {
         return nullptr;
     }
@@ -134,6 +138,7 @@ const Parameters* FillVolumetricCloudComposeParameters(
     parameters->cloudDepth.texture = cloudDepth;
     // 늦은 안개의 bilinear 갈래는 앞 깊이도 bilinear로 읽는다(UE SafeSampleVolumetricDepthTexture).
     parameters->cloudDepth.sampler = SamplerOverride::Of(VolumetricCloudSampler());
+    parameters->cloudSecondary.texture = cloudSecondary;
     parameters->skyDistantLightLut.texture = fog.distantSkyLightLut;
     parameters->volumetricFogIntegrated.texture = fog.volumetricFogIntegrated;
     parameters->localFogVolumeData.view = fog.localFogVolumeData;
@@ -142,8 +147,9 @@ const Parameters* FillVolumetricCloudComposeParameters(
     return parameters;
 }
 
-// 재구성 파라미터(재구성 PS 또는 안개 판 — 같은 멤버 이름, 44.5f절 VC6h3)의 재구성 다섯을 채운다.
+// 재구성 파라미터(재구성 PS 또는 안개 판 — 같은 멤버 이름, 44.5f절 VC6h3)의 재구성 일곱을 채운다.
 // history가 없으면 이번 추적 결과를 그 자리에 묶는다(상수 history 칸 0 — 셰이더가 읽지 않는다).
+// closest 둘(44.5g절 VC8c)과 1/2 깊이는 읽는 판만 쓴다(아니면 null이어도 된다).
 template <typename Parameters>
 void FillVolumetricCloudReconstructParameters(
     Parameters* parameters, const VolumetricCloudReconstructSources& sources) noexcept {
@@ -158,6 +164,11 @@ void FillVolumetricCloudReconstructParameters(
     parameters->historyDepth.texture = history ? sources.historyDepth : sources.traceDepth;
     parameters->historyDepth.sampler = sampler;
     parameters->halfDepth.texture = sources.halfDepth;
+    parameters->traceSecondary.texture = sources.traceSecondary;
+    parameters->traceSecondary.sampler = sampler;
+    parameters->historySecondary.texture =
+        history ? sources.historySecondary : sources.traceSecondary;
+    parameters->historySecondary.sampler = sampler;
 }
 
 bool VolumetricCloudHighQualityInputsUsable(
@@ -395,6 +406,24 @@ Result<void> OpenVolumetricCloud(Allocator& allocator, ShaderSet& shaders,
         return built;
     }
 
+    // min/max 깊이 PS 둘(44.5g절 VC8c)은 1/2 깊이와 같은 파라미터 구조체를 쓴다.
+    if (auto built = OpenVolumetricCloudPixel(
+            allocator, shaders, slots, opened.vertexEntry, VolumetricCloudDepthMinMaxPixelType,
+            shader::ShaderParameterLayoutOf<VolumetricCloudDepthDownsampleParameters>(),
+            "depth min max", opened.depthMinMax);
+        !built) {
+        return built;
+    }
+
+    if (auto built = OpenVolumetricCloudPixel(
+            allocator, shaders, slots, opened.vertexEntry,
+            VolumetricCloudDepthMinMaxReducePixelType,
+            shader::ShaderParameterLayoutOf<VolumetricCloudDepthDownsampleParameters>(),
+            "depth min max reduce", opened.depthMinMaxReduce);
+        !built) {
+        return built;
+    }
+
     // 합성은 1표본 PS와 표본별 판(44.5f절 VC6g)을 함께 연다.
     const FullscreenPixelType composeSingle{
         VolumetricCloudComposePixelType,
@@ -407,6 +436,22 @@ Result<void> OpenVolumetricCloud(Allocator& allocator, ShaderSet& shaders,
     if (auto built = OpenSampledFullscreenPixelShaders(allocator, shaders, slots,
                                                        opened.vertexEntry, composeSingle,
                                                        composeMsaa, "compose", opened.compose);
+        !built) {
+        return built;
+    }
+
+    // min/max 합성(44.5g절 VC8c)도 같은 파라미터 구조체의 두 판이다.
+    const FullscreenPixelType composeMinMaxSingle{
+        VolumetricCloudComposeMinMaxPixelType,
+        shader::ShaderParameterLayoutOf<VolumetricCloudComposeParameters>(),
+        VolumetricCloudComposeBindingNames()};
+    const FullscreenPixelType composeMinMaxMsaa{
+        VolumetricCloudComposeMinMaxMsaaPixelType,
+        shader::ShaderParameterLayoutOf<VolumetricCloudComposeMsaaParameters>(),
+        VolumetricCloudComposeBindingNames()};
+    if (auto built = OpenSampledFullscreenPixelShaders(
+            allocator, shaders, slots, opened.vertexEntry, composeMinMaxSingle,
+            composeMinMaxMsaa, "compose min max", opened.composeMinMax);
         !built) {
         return built;
     }
@@ -424,6 +469,26 @@ Result<void> OpenVolumetricCloud(Allocator& allocator, ShaderSet& shaders,
             allocator, shaders, slots, opened.vertexEntry, VolumetricCloudReconstructFogPixelType,
             shader::ShaderParameterLayoutOf<VolumetricCloudReconstructFogParameters>(),
             "reconstruct fog", opened.reconstructFog, VolumetricCloudComposeBindingNames());
+        !built) {
+        return built;
+    }
+
+    // min/max 재구성과 그 안개 판(44.5g절 VC8c)이다.
+    if (auto built = OpenVolumetricCloudPixel(
+            allocator, shaders, slots, opened.vertexEntry,
+            VolumetricCloudReconstructMinMaxPixelType,
+            shader::ShaderParameterLayoutOf<VolumetricCloudReconstructParameters>(),
+            "reconstruct min max", opened.reconstructMinMax);
+        !built) {
+        return built;
+    }
+
+    if (auto built = OpenVolumetricCloudPixel(
+            allocator, shaders, slots, opened.vertexEntry,
+            VolumetricCloudReconstructMinMaxFogPixelType,
+            shader::ShaderParameterLayoutOf<VolumetricCloudReconstructFogParameters>(),
+            "reconstruct min max fog", opened.reconstructMinMaxFog,
+            VolumetricCloudComposeBindingNames());
         !built) {
         return built;
     }
@@ -652,16 +717,18 @@ AddVolumetricCloudSkyAoFilterPass(RenderGraph& graph, PipelineCache& cache, Shad
         outputSize, "VolumetricCloudSkyAoFiltered", VolumetricCloudSkyAoFilterPassName, &constants);
 }
 
-Result<GraphTexture>
-AddVolumetricCloudDepthDownsamplePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
-                                      const VolumetricCloudShaders& opened,
-                                      const VolumetricCloudPassInputs& inputs) noexcept {
-    if (!VolumetricCloudInputsUsable(opened, inputs)) {
-        return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
-    }
+namespace {
 
-    auto request = FullscreenPipelineRequest(shaders, opened.depthDownsample.entry,
-                                             VolumetricCloudHalfDepthFormat);
+// 깊이 축소 PS 하나(1/2 checkerboard·1/2 min/max·1/4 min/max)의 pass를 넣는다. minMaxSource가
+// null이면 장면 깊이(inputs.sceneDepth)를, 아니면 그 1/2 min/max를 읽는다.
+Result<GraphTexture>
+AddVolumetricCloudDepthReducePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                                  const VolumetricCloudShaders& opened,
+                                  const VolumetricCloudPassInputs& inputs,
+                                  const FullscreenPixelShader& pixel, graphics::PixelFormat format,
+                                  IntVec2 size, GraphTexture minMaxSource, const char* debugName,
+                                  const char* what) noexcept {
+    auto request = FullscreenPipelineRequest(shaders, pixel.entry, format);
     if (!request) {
         return Result<GraphTexture>::Failure(request.Error());
     }
@@ -671,38 +738,39 @@ AddVolumetricCloudDepthDownsamplePass(RenderGraph& graph, PipelineCache& cache, 
     auto handle = cache.FindOrCreate(pipeline);
     if (!handle) {
         Log::Error(LogRenderer,
-                   "Renderer volumetric cloud depth downsample pipeline could not be created: "
-                   "{Error}",
-                   ErrorCodeName(handle.Error()));
+                   "Renderer volumetric cloud {Pass} pipeline could not be created: {Error}",
+                   what, ErrorCodeName(handle.Error()));
         return Result<GraphTexture>::Failure(handle.Error());
     }
 
     graphics::TextureDesc desc;
-    desc.width = static_cast<uint32>(inputs.halfSize.x);
-    desc.height = static_cast<uint32>(inputs.halfSize.y);
-    desc.format = VolumetricCloudHalfDepthFormat;
+    desc.width = static_cast<uint32>(size.x);
+    desc.height = static_cast<uint32>(size.y);
+    desc.format = format;
     desc.usage = graphics::TextureUsage::RenderTarget;
-    auto target = graph.CreateTexture(desc, "VolumetricCloudHalfDepth");
+    auto target = graph.CreateTexture(desc, debugName);
     auto* parameters = graph.AllocateParameters<VolumetricCloudDepthDownsampleParameters>();
     auto failures = graph.Arena().TryNew<uint32>(0u);
     if (!target || parameters == nullptr || !failures) {
         return Result<GraphTexture>::Failure(!target ? target.Error() : ErrorCode::OutOfMemory);
     }
 
+    const GraphTexture read = minMaxSource.IsNull() ? inputs.sceneDepth : minMaxSource;
     parameters->sceneDepth.texture = inputs.sceneDepth;
+    parameters->minMaxDepth.texture = minMaxSource;
     GraphColorTarget color;
     color.texture = target.Value();
     color.load = GraphLoadAction::DontCare;
     GraphPassAccesses accesses(graph);
-    accesses.ColorTarget(color).Texture(inputs.sceneDepth, graphics::ResourceAccess::SrvGraphics);
+    accesses.ColorTarget(color).Texture(read, graphics::ResourceAccess::SrvGraphics);
     VolumetricCloudEngineRecord record(*inputs.bindings);
-    record.slotMap = opened.depthDownsample.slotMap;
-    record.resourceMap = opened.depthDownsample.resourceMap.Get();
+    record.slotMap = pixel.slotMap;
+    record.resourceMap = pixel.resourceMap.Get();
     record.parameters = parameters;
-    record.viewport = VolumetricCloudViewport(IntVec2(), inputs.halfSize);
-    record.scissor = VolumetricCloudScissor(IntVec2(), inputs.halfSize);
+    record.viewport = VolumetricCloudViewport(IntVec2(), size);
+    record.scissor = VolumetricCloudScissor(IntVec2(), size);
     record.pipeline = handle.Value();
-    record.what = "depth downsample";
+    record.what = what;
     record.failures = failures.Value();
     auto added = graph.AddPass(
         VolumetricCloudDepthPassName, GraphPassKind::Raster, GraphPassFlags::None, accesses,
@@ -714,6 +782,45 @@ AddVolumetricCloudDepthDownsamplePass(RenderGraph& graph, PipelineCache& cache, 
     return Result<GraphTexture>::Success(target.Value());
 }
 
+} // namespace
+
+Result<GraphTexture>
+AddVolumetricCloudDepthDownsamplePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                                      const VolumetricCloudShaders& opened,
+                                      const VolumetricCloudPassInputs& inputs) noexcept {
+    if (!VolumetricCloudInputsUsable(opened, inputs)) {
+        return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return AddVolumetricCloudDepthReducePass(graph, cache, shaders, opened, inputs,
+                                             opened.depthDownsample,
+                                             VolumetricCloudHalfDepthFormat, inputs.halfSize,
+                                             GraphTexture(), "VolumetricCloudHalfDepth",
+                                             "depth downsample");
+}
+
+Result<GraphTexture>
+AddVolumetricCloudDepthMinMaxPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                                    const VolumetricCloudShaders& opened,
+                                    const VolumetricCloudPassInputs& inputs) noexcept {
+    if (!VolumetricCloudInputsUsable(opened, inputs)) {
+        return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto half = AddVolumetricCloudDepthReducePass(
+        graph, cache, shaders, opened, inputs, opened.depthMinMax,
+        VolumetricCloudSceneDepthMinMaxFormat, inputs.halfSize, GraphTexture(),
+        "VolumetricCloudHalfDepthMinMax", "depth min max");
+    if (!half) {
+        return half;
+    }
+
+    return AddVolumetricCloudDepthReducePass(
+        graph, cache, shaders, opened, inputs, opened.depthMinMaxReduce,
+        VolumetricCloudSceneDepthMinMaxFormat, inputs.traceSize, half.Value(),
+        "VolumetricCloudQuarterDepthMinMax", "depth min max reduce");
+}
+
 Result<VolumetricCloudTraceTargets>
 AddVolumetricCloudReconstructPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                                   const VolumetricCloudShaders& opened,
@@ -721,9 +828,12 @@ AddVolumetricCloudReconstructPass(RenderGraph& graph, PipelineCache& cache, Shad
                                   const VolumetricCloudReconstructSources& sources,
                                   const VolumetricCloudComposeFogInputs* fog) noexcept {
     using ResultType = Result<VolumetricCloudTraceTargets>;
+    // min/max 재구성(44.5g절 VC8c)은 closest 결과를 더 읽고 1/2 깊이는 읽지 않는다.
+    const bool minMax = !sources.traceSecondary.IsNull();
     if (!VolumetricCloudInputsUsable(opened, inputs) || sources.traceColor.IsNull() ||
-        sources.traceDepth.IsNull() || sources.halfDepth.IsNull() ||
+        sources.traceDepth.IsNull() || (!minMax && sources.halfDepth.IsNull()) ||
         sources.historyColor.IsNull() != sources.historyDepth.IsNull() ||
+        (minMax && sources.historyColor.IsNull() != sources.historySecondary.IsNull()) ||
         (fog != nullptr &&
          (fog->distantSkyLightLut.IsNull() || fog->volumetricFogIntegrated.IsNull() ||
           fog->localFogVolumeData.IsNull() || fog->localFogVolumeTiles.IsNull() ||
@@ -731,11 +841,16 @@ AddVolumetricCloudReconstructPass(RenderGraph& graph, PipelineCache& cache, Shad
         return ResultType::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 안개 판(44.5f절 VC6h3)은 RT2에 안개 든 색을 더 쓴다.
+    // 안개 판(44.5f절 VC6h3)은 마지막 RT에 안개 든 색을 더 쓰고, min/max 판은 RT1 깊이가 넷이고 RT2에
+    // closest 색을 더 쓴다.
     const FullscreenPixelShader& pixel =
-        fog != nullptr ? opened.reconstructFog : opened.reconstruct;
-    const uint32 targetCount = fog != nullptr ? VolumetricCloudReconstructFogTargetCount
-                                              : VolumetricCloudReconstructTargetCount;
+        minMax ? (fog != nullptr ? opened.reconstructMinMaxFog : opened.reconstructMinMax)
+               : (fog != nullptr ? opened.reconstructFog : opened.reconstruct);
+    const uint32 targetCount = (fog != nullptr ? VolumetricCloudReconstructFogTargetCount
+                                               : VolumetricCloudReconstructTargetCount) +
+                               (minMax ? 1u : 0u);
+    const graphics::PixelFormat depthFormat =
+        minMax ? VolumetricCloudTraceMinMaxDepthFormat : VolumetricCloudDepthFormat;
     auto request = FullscreenPipelineRequest(shaders, pixel.entry, VolumetricCloudColorFormat);
     if (!request) {
         return ResultType::Failure(request.Error());
@@ -744,9 +859,12 @@ AddVolumetricCloudReconstructPass(RenderGraph& graph, PipelineCache& cache, Shad
     GraphicsPipelineRequest pipeline = request.Value();
     pipeline.vertexEntry = opened.vertexEntry;
     pipeline.state.colorTargetCount = targetCount;
-    pipeline.state.colorFormats[1] = VolumetricCloudDepthFormat;
+    pipeline.state.colorFormats[1] = depthFormat;
+    for (uint32 index = 2; index < targetCount; ++index) {
+        pipeline.state.colorFormats[index] = VolumetricCloudColorFormat;
+    }
+
     if (fog != nullptr) {
-        pipeline.state.colorFormats[2] = VolumetricCloudColorFormat;
         pipeline.state.bindings = VolumetricCloudComposeBindingNames();
     }
 
@@ -764,7 +882,17 @@ AddVolumetricCloudReconstructPass(RenderGraph& graph, PipelineCache& cache, Shad
     desc.format = VolumetricCloudColorFormat;
     desc.usage = graphics::TextureUsage::RenderTarget;
     auto color = graph.CreateTexture(desc, "VolumetricCloudReconstructColor");
-    desc.format = VolumetricCloudDepthFormat;
+    GraphTexture secondary;
+    if (minMax) {
+        auto created = graph.CreateTexture(desc, "VolumetricCloudReconstructSecondary");
+        if (!created) {
+            return ResultType::Failure(created.Error());
+        }
+
+        secondary = created.Value();
+    }
+
+    desc.format = depthFormat;
     auto depth = graph.CreateTexture(desc, "VolumetricCloudReconstructDepth");
     auto failures = graph.Arena().TryNew<uint32>(0u);
     if (!color || !depth || !failures) {
@@ -809,8 +937,16 @@ AddVolumetricCloudReconstructPass(RenderGraph& graph, PipelineCache& cache, Shad
 
     const bool history = !sources.historyColor.IsNull();
     GraphPassAccesses accesses(graph);
-    const GraphTexture outputs[VolumetricCloudReconstructFogTargetCount] = {color.Value(),
-                                                                            depth.Value(), fogged};
+    GraphTexture outputs[VolumetricCloudReconstructMaxTargetCount] = {color.Value(), depth.Value()};
+    uint32 outputCount = 2;
+    if (minMax) {
+        outputs[outputCount++] = secondary;
+    }
+
+    if (fog != nullptr) {
+        outputs[outputCount++] = fogged;
+    }
+
     for (uint32 index = 0; index < targetCount; ++index) {
         GraphColorTarget target;
         target.texture = outputs[index];
@@ -819,11 +955,19 @@ AddVolumetricCloudReconstructPass(RenderGraph& graph, PipelineCache& cache, Shad
     }
 
     accesses.Texture(sources.traceColor, graphics::ResourceAccess::SrvGraphics)
-        .Texture(sources.traceDepth, graphics::ResourceAccess::SrvGraphics)
-        .Texture(sources.halfDepth, graphics::ResourceAccess::SrvGraphics);
+        .Texture(sources.traceDepth, graphics::ResourceAccess::SrvGraphics);
+    if (minMax) {
+        accesses.Texture(sources.traceSecondary, graphics::ResourceAccess::SrvGraphics);
+    } else {
+        accesses.Texture(sources.halfDepth, graphics::ResourceAccess::SrvGraphics);
+    }
+
     if (history) {
         accesses.Texture(sources.historyColor, graphics::ResourceAccess::SrvGraphics)
             .Texture(sources.historyDepth, graphics::ResourceAccess::SrvGraphics);
+        if (minMax) {
+            accesses.Texture(sources.historySecondary, graphics::ResourceAccess::SrvGraphics);
+        }
     }
 
     if (fog != nullptr) {
@@ -854,6 +998,7 @@ AddVolumetricCloudReconstructPass(RenderGraph& graph, PipelineCache& cache, Shad
     targets.color = color.Value();
     targets.depth = depth.Value();
     targets.fogged = fogged;
+    targets.secondary = secondary;
     return ResultType::Success(targets);
 }
 
@@ -920,8 +1065,11 @@ Result<void> AddVolumetricCloudComposePass(RenderGraph& graph, PipelineCache& ca
                                            ShaderSet& shaders, const VolumetricCloudShaders& opened,
                                            const VolumetricCloudPassInputs& inputs,
                                            GraphTexture cloudColor, GraphTexture cloudDepth,
-                                           const VolumetricCloudComposeFogInputs& fog) noexcept {
+                                           const VolumetricCloudComposeFogInputs& fog,
+                                           GraphTexture cloudSecondary) noexcept {
     const bool msaa = inputs.sampleCount > 1;
+    // min/max 합성(44.5g절 VC8c — MSAA와 독립)이다.
+    const bool minMax = !cloudSecondary.IsNull();
     if (!VolumetricCloudInputsUsable(opened, inputs) || inputs.sceneColor.IsNull() ||
         cloudColor.IsNull() || cloudDepth.IsNull() || fog.distantSkyLightLut.IsNull() ||
         fog.volumetricFogIntegrated.IsNull() || fog.localFogVolumeData.IsNull() ||
@@ -930,7 +1078,8 @@ Result<void> AddVolumetricCloudComposePass(RenderGraph& graph, PipelineCache& ca
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const FullscreenPixelShader* pixel = opened.compose.For(inputs.sampleCount);
+    const FullscreenPixelShader* pixel =
+        (minMax ? opened.composeMinMax : opened.compose).For(inputs.sampleCount);
     // 렌더러는 표본 수 판정에서 열린 표본별 판을 요구하므로(44.5f절 VC6g) 이 Error는 호출 계약
     // 위반에서만 난다.
     if (pixel == nullptr) {
@@ -968,11 +1117,11 @@ Result<void> AddVolumetricCloudComposePass(RenderGraph& graph, PipelineCache& ca
     if (msaa) {
         parameters = FillVolumetricCloudComposeParameters(
             graph.AllocateParameters<VolumetricCloudComposeMsaaParameters>(), composeDepth,
-            cloudColor, cloudDepth, fog);
+            cloudColor, cloudDepth, cloudSecondary, fog);
     } else {
         parameters = FillVolumetricCloudComposeParameters(
             graph.AllocateParameters<VolumetricCloudComposeParameters>(), composeDepth, cloudColor,
-            cloudDepth, fog);
+            cloudDepth, cloudSecondary, fog);
     }
 
     auto failures = graph.Arena().TryNew<uint32>(0u);
@@ -993,6 +1142,10 @@ Result<void> AddVolumetricCloudComposePass(RenderGraph& graph, PipelineCache& ca
         .Texture(fog.localFogVolumeSkyIrradiance, graphics::ResourceAccess::SrvGraphics)
         .BufferView(fog.localFogVolumeData, graphics::ResourceAccess::SrvGraphics)
         .BufferView(fog.localFogVolumeTiles, graphics::ResourceAccess::SrvGraphics);
+    if (minMax) {
+        accesses.Texture(cloudSecondary, graphics::ResourceAccess::SrvGraphics);
+    }
+
     VolumetricCloudEngineRecord record(*inputs.bindings);
     record.slotMap = pixel->slotMap;
     record.resourceMap = pixel->resourceMap.Get();

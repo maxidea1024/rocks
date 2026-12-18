@@ -273,11 +273,70 @@ SceneFogResult SceneFogCompare(const char* label, const VolumetricCloudSceneRead
     return result;
 }
 
+// min/max 합성 PS(44.5g절 VC8c)의 bilinear로 가는 깊이 범위(km)다.
+constexpr double SceneFogComposeMinMaxRangeKm = 1.0;
+
+// min/max 합성 PS의 갈래와 경계 갈래에서 고른 텍셀이다: 경계인가, 고른 모서리(corners 번호), closest
+// 색인가, 고른 깊이(km)다.
+struct SceneFogMinMaxPick {
+    bool edge = false;
+    rocks::uint32 corner = 0;
+    bool closest = false;
+    double depthKm = 0.0;
+};
+
+// 하늘 픽셀의 min/max 합성 갈래다(44.5g절 VC8c — UE :1257–1370). corners는 (기준, x 이웃, y 이웃,
+// 대각) 재구성 텍셀이다. 넷 모두 앞 깊이 ≤ closest이고 (깊이 범위 < 1 km이거나 모든 깊이 ≥ 끄는
+// 거리)면 bilinear, 아니면 넷의 furthest·closest 가운데 픽셀 거리(하늘 — 어느 깊이보다 멀다)에
+// 가장 가까운 것, 곧 가장 먼 것을 PS 순서(기준, x 이웃, 대각, y 이웃 — 각각 furthest 다음
+// closest, 같으면 앞의 것)로 고른다.
+SceneFogMinMaxPick SceneFogPickMinMax(const VolumetricCloudSceneReadback& late,
+                                      const rocks::usize (&corners)[4]) noexcept {
+    const rocks::uint32 order[4] = {0, 1, 3, 2};
+    const double disableKm =
+        static_cast<double>(late.cloudSettings.minDistanceKmToDisableDisocclusion);
+    SceneFogMinMaxPick pick;
+    bool first = true;
+    bool allFront = true;
+    bool allFar = true;
+    double low = 1.0e30;
+    double high = 0.0;
+    for (const rocks::uint32 corner : order) {
+        const rocks::usize texel = corners[corner];
+        const double frontKm = SceneFogHalf(late.reconstructDepthMinMax, texel * 4);
+        const double sceneKm = SceneFogHalf(late.reconstructDepthMinMax, texel * 4 + 1);
+        const double closestKm = SceneFogHalf(late.reconstructDepthMinMax, texel * 4 + 2);
+        const double furthestKm = SceneFogHalf(late.reconstructDepthMinMax, texel * 4 + 3);
+        allFront = allFront && frontKm <= closestKm;
+        allFar = allFar && sceneKm >= disableKm && closestKm >= disableKm &&
+                 furthestKm >= disableKm;
+        low = rocks::math::Min(low, rocks::math::Min(closestKm, furthestKm));
+        high = rocks::math::Max(high, rocks::math::Max(closestKm, furthestKm));
+        if (first || furthestKm > pick.depthKm) {
+            pick.corner = corner;
+            pick.closest = false;
+            pick.depthKm = furthestKm;
+            first = false;
+        }
+
+        if (closestKm > pick.depthKm) {
+            pick.corner = corner;
+            pick.closest = true;
+            pick.depthKm = closestKm;
+        }
+    }
+
+    pick.edge = !(allFront && (high - low < SceneFogComposeMinMaxRangeKm || allFar));
+    return pick;
+}
+
 // 늦은 적용 합성 대조(설명은 머리 주석 (4)): 홀수 픽셀은 합성 PS의 bilinear 갈래(이웃 넷 추적
 // 깊이가 고르다)에서 재구성 텍셀 넷을 축마다 3/4·1/4로 섞은 색·앞 깊이에, 깊이 경계 갈래(넷의 추적
 // 깊이 차가 최댓값의 0.1 넘게)에서는 최댓값과의 거리 가중(1 / (차 × 1000 + 1) 정규화)으로 섞은
 // 색·앞 깊이에 그 픽셀 방향 안개를 덮는다. 넷이 모두 구름(투과율 < 0.99)인 픽셀만 본다(상자 텍셀은
-// 구름이 없다 — 하늘 픽셀이라 픽셀 거리는 넷의 추적 깊이 최댓값이다).
+// 구름이 없다 — 하늘 픽셀이라 픽셀 거리는 넷의 추적 깊이 최댓값이다). min/max 합성(44.5g절
+// VC8c)은 갈래를 SceneFogPickMinMax로 정하고, 경계 갈래는 고른 텍셀의 색(closest면 closest 색)에
+// 그 텍셀의 전체 해상도 픽셀(2 × 텍셀) 방향 안개를 고른 깊이로 덮는다.
 SceneFogResult SceneFogComposeCompare(const char* label, const VolumetricCloudSceneReadback& late,
                                       const VolumetricCloudSceneReadback& background) noexcept {
     SceneFogResult result;
@@ -286,7 +345,9 @@ SceneFogResult SceneFogComposeCompare(const char* label, const VolumetricCloudSc
     const rocks::usize pixels = static_cast<rocks::usize>(late.size.x) * late.size.y;
     if (halfTexels == 0 || late.reconstructColor.Size() != halfTexels * 8 ||
         late.reconstructDepth.Size() != halfTexels * 4 || late.color.Size() != pixels * 8 ||
-        background.color.Size() != pixels * 8 || background.size != late.size) {
+        background.color.Size() != pixels * 8 || background.size != late.size ||
+        (late.minMax && (late.reconstructDepthMinMax.Size() != halfTexels * 8 ||
+                         late.reconstructSecondary.Size() != halfTexels * 8))) {
         result.mismatches = 1;
         printf("    scene CL fog %s compose: result sizes differ\n", label);
         return result;
@@ -325,11 +386,15 @@ SceneFogResult SceneFogComposeCompare(const char* label, const VolumetricCloudSc
             // 하늘 픽셀의 거리는 넷의 추적 깊이 최댓값이다 — 차가 그 0.1을 넘으면 거리 가중 갈래다.
             // 경계 갈래는 상자 둘레 하늘 픽셀(상자 텍셀이 섞여도 가중이 작다)도 보고, bilinear
             // 갈래는 넷이 모두 구름인 픽셀만 본다.
-            const bool edge = farthest - nearest > SceneFogComposeBilinearThreshold * farthest;
+            const SceneFogMinMaxPick pick =
+                late.minMax ? SceneFogPickMinMax(late, corners) : SceneFogMinMaxPick{};
+            const double spread = farthest - nearest;
+            const bool edge =
+                late.minMax ? pick.edge : spread > SceneFogComposeBilinearThreshold * farthest;
             if (edge ? !SceneFogSkyPixel(late, x, y) : !cloudy) {
                 continue;
             }
-            if (edge) {
+            if (edge && !late.minMax) {
                 double total = 0.0;
                 for (rocks::uint32 corner = 0; corner < 4; ++corner) {
                     weights[corner] =
@@ -345,14 +410,31 @@ SceneFogResult SceneFogComposeCompare(const char* label, const VolumetricCloudSc
 
             double rgbt[4] = {};
             double frontKm = 0.0;
-            for (rocks::uint32 corner = 0; corner < 4; ++corner) {
-                const rocks::usize texel = corners[corner];
+            // 안개를 덮는 픽셀 위치다(bilinear·거리 가중은 이 픽셀 중심).
+            double fogX = x + 0.5;
+            double fogY = y + 0.5;
+            if (edge && late.minMax) {
+                const rocks::usize texel = corners[pick.corner];
+                const rocks::Array<rocks::uint8>& source =
+                    pick.closest ? late.reconstructSecondary : late.reconstructColor;
                 for (rocks::uint32 channel = 0; channel < 4; ++channel) {
-                    rgbt[channel] +=
-                        weights[corner] * SceneFogHalf(late.reconstructColor, texel * 4 + channel);
+                    rgbt[channel] = SceneFogHalf(source, texel * 4 + channel);
                 }
 
-                frontKm += weights[corner] * SceneFogHalf(late.reconstructDepth, texel * 2);
+                frontKm = pick.depthKm;
+                const rocks::usize row = static_cast<rocks::usize>(half.x);
+                fogX = SceneFogHalfScale * static_cast<double>(texel % row);
+                fogY = SceneFogHalfScale * static_cast<double>(texel / row);
+            } else {
+                for (rocks::uint32 corner = 0; corner < 4; ++corner) {
+                    const rocks::usize texel = corners[corner];
+                    for (rocks::uint32 channel = 0; channel < 4; ++channel) {
+                        rgbt[channel] += weights[corner] *
+                                         SceneFogHalf(late.reconstructColor, texel * 4 + channel);
+                    }
+
+                    frontKm += weights[corner] * SceneFogHalf(late.reconstructDepth, texel * 2);
+                }
             }
 
             if (!(rgbt[3] < SceneFogCloudTransmittance)) {
@@ -361,12 +443,12 @@ SceneFogResult SceneFogComposeCompare(const char* label, const VolumetricCloudSc
 
             const rocks::usize pixel = static_cast<rocks::usize>(y) * late.size.x + x;
             const double transmittance = rgbt[3];
-            const rocks::Vec3d direction = VolumetricCloudScenePixelRay(late, x + 0.5, y + 0.5);
+            const rocks::Vec3d direction = VolumetricCloudScenePixelRay(late, fogX, fogY);
             const double frontCm = frontKm * SceneFogKmToCm;
             const rocks::render::HeightFogSample fog =
-                SceneFogSample(late, constants, direction, frontCm, x + 0.5, y + 0.5, true, false);
+                SceneFogSample(late, constants, direction, frontCm, fogX, fogY, true, false);
             const rocks::render::HeightFogSample swapped =
-                SceneFogSample(late, constants, direction, frontCm, x + 0.5, y + 0.5, true, true);
+                SceneFogSample(late, constants, direction, frontCm, fogX, fogY, true, true);
             const rocks::render::LocalFogVolumeSample local =
                 rocks::render::EvaluateLocalFogVolumes(
                     late.localFogVolumes.instances.View(), direction, frontCm,

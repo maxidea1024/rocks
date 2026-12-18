@@ -1452,8 +1452,13 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
     scene.latestLightShaft.Clear();
     scene.previousLightShaft.Clear();
     for (const VolumetricCloudHistoryEntry& entry : scene.latestVolumetricCloud) {
-        const RenderHandle cloudHandles[] = {entry.color, entry.depth};
+        // closest 색(44.5g절 VC8c)은 min/max 갈래만 있다.
+        const RenderHandle cloudHandles[] = {entry.color, entry.depth, entry.secondary};
         for (const RenderHandle handle : cloudHandles) {
+            if (handle.IsNull()) {
+                continue;
+            }
+
             if (auto pushed = retired.TryPushBack(handle); !pushed) {
                 Log::Error(LogRenderer,
                            "Volumetric cloud history handle {Index} could not be handed back for "
@@ -4397,7 +4402,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             retired.Size() + buffers.latestExposure.Size() + buffers.latestTemporal.Size() +
             buffers.latestGtaoHistory.Size() + buffers.latestSsrHistory.Size() +
             buffers.latestSubsurfaceHistory.Size() + 2 * buffers.latestVolumetricFog.Size() +
-            buffers.latestLightShaft.Size() + 2 * buffers.latestVolumetricCloud.Size() +
+            buffers.latestLightShaft.Size() + 3 * buffers.latestVolumetricCloud.Size() +
             2 * buffers.latestVolumetricCloudShadow.Size() + 5);
         !reserved) {
         return reserved;
@@ -4584,7 +4589,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             auto state = handles.State(handle);
             return state && state.Value() == RenderResourceState::Ready;
         };
-        const bool usable = ready(entry.color) && ready(entry.depth);
+        const bool usable = ready(entry.color) && ready(entry.depth) &&
+                            (!entry.minMax || ready(entry.secondary));
         for (const RenderViewResult& view : frameViews) {
             if (usable && view.view.id == entry.view && !view.historyReset) {
                 if (auto pushed = buffers.previousVolumetricCloud.TryPushBack(entry); !pushed) {
@@ -4599,6 +4605,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 위에서 자리를 확보했다.
         (void)retired.TryPushBack(entry.color);
         (void)retired.TryPushBack(entry.depth);
+        if (!entry.secondary.IsNull()) {
+            (void)retired.TryPushBack(entry.secondary);
+        }
     }
 
     buffers.latestVolumetricCloud.Clear();
@@ -9529,11 +9538,17 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 const bool cloudDirect = view.reflectionCapture ||
                                          view.view.projection == ViewProjection::Orthographic;
                 const IntVec2 cloudHalfSize = VolumetricCloudTraceSize(view.view.renderSize);
+                // min/max 깊이 갈래(44.5g절 VC8c — UE ShouldVolumetricCloudTraceWithMinMaxDepth)는
+                // 깊이 축소 전에 정한다(추적 pass와 같은 CS 판정). history는 같은 갈래만 잇는다.
+                const bool cloudMinMax = VolumetricCloudTraceMinMax(
+                    device, view.volumetricCloudMaterial, view.volumetricCloudMode, cloudDirect,
+                    view.volumetricCloudSettings.disableCompute);
                 const VolumetricCloudHistoryEntry* cloudHistory = nullptr;
                 if (view.volumetricCloudMode == 0 && !cloudDirect) {
                     for (const VolumetricCloudHistoryEntry& entry :
                          buffers.previousVolumetricCloud) {
-                        if (entry.view == view.view.id && entry.size == cloudHalfSize) {
+                        if (entry.view == view.view.id && entry.size == cloudHalfSize &&
+                            entry.minMax == cloudMinMax) {
                             cloudHistory = &entry;
                             break;
                         }
@@ -9626,6 +9641,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 // 추적이 읽는 깊이다: 1/2 깊이, 직접 배치는 장면 깊이(UE 불투명 교차 2 — 전체
                 // 해상도).
                 GraphTexture traceDepth = depth.Value();
+                GraphTexture cloudSceneDepthMinMax;
                 if (!cloudDirect) {
                     // 물 view는 물 없는 깊이로 1/2 깊이를 만든다(44.5f절 VC6j — UE는 물
                     // 앞에서 추적하고 물 깊이로 합성한다).
@@ -9634,13 +9650,25 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         halfDepthInputs.sceneDepth = sceneDepthWithoutWater;
                     }
 
-                    auto halfDepth = AddVolumetricCloudDepthDownsamplePass(
-                        graph, cache, *shaders_, volumetricCloud_, halfDepthInputs);
-                    if (!halfDepth) {
-                        return Result<void>::Failure(halfDepth.Error());
-                    }
+                    if (cloudMinMax) {
+                        // min/max 갈래(44.5g절 VC8c)는 1/4 min/max를 읽고 추적 깊이 칸은 장면
+                        // 깊이다(UE SceneDepthZ — min/max 진입점은 읽지 않는다).
+                        auto minMaxDepth = AddVolumetricCloudDepthMinMaxPasses(
+                            graph, cache, *shaders_, volumetricCloud_, halfDepthInputs);
+                        if (!minMaxDepth) {
+                            return Result<void>::Failure(minMaxDepth.Error());
+                        }
 
-                    traceDepth = halfDepth.Value();
+                        cloudSceneDepthMinMax = minMaxDepth.Value();
+                    } else {
+                        auto halfDepth = AddVolumetricCloudDepthDownsamplePass(
+                            graph, cache, *shaders_, volumetricCloud_, halfDepthInputs);
+                        if (!halfDepth) {
+                            return Result<void>::Failure(halfDepth.Error());
+                        }
+
+                        traceDepth = halfDepth.Value();
+                    }
                 }
 
                 // 파란 잡음 시스템 텍스처(RenderBase 11.6절)다. 머티리얼 문맥이 있으면 늘 있다.
@@ -9658,6 +9686,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 traceInputs.traceSize = cloudTarget.traceSize;
                 traceInputs.disableCompute = view.volumetricCloudSettings.disableCompute;
                 traceInputs.halfDepth = traceDepth;
+                traceInputs.sceneDepthMinMax = cloudSceneDepthMinMax;
                 // 고품질 공중 원근의 직접 배치 view는 추적 크기(= view 크기) 대상에 추적하고 마지막
                 // 구름 위 pass가 장면 색에 섞는다(UE bDisableCloudBlending).
                 if (cloudDirect && !cloudHighQuality) {
@@ -9759,6 +9788,37 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         highQualityColor = fogged.Value();
                     }
 
+                    // min/max 갈래(44.5g절 VC8c — UE :3069–3112)는 closest 결과에도 같은 추적 깊이로
+                    // AP pass와 (height fog를 그리면) 안개 pass를 한 번 더 그린다(직접 배치 아님).
+                    if (!cloudTraced.secondary.IsNull()) {
+                        VolumetricCloudHighQualityInputs secondaryInputs = highQualityInputs;
+                        secondaryInputs.cloudColor = cloudTraced.secondary;
+                        secondaryInputs.sceneColor = GraphTexture{};
+                        secondaryInputs.sampleCount = 1;
+                        auto secondaryAerial = AddVolumetricCloudAerialPerspectivePass(
+                            graph, cache, *shaders_, volumetricCloud_, secondaryInputs,
+                            aerialResources);
+                        if (!secondaryAerial) {
+                            return Result<void>::Failure(secondaryAerial.Error());
+                        }
+
+                        cloudTraced.secondary = secondaryAerial.Value();
+                        if (cloudFogOver) {
+                            secondaryInputs.cloudColor = secondaryAerial.Value();
+                            VolumetricCloudFogResources fogResources;
+                            fogResources.distantSkyLightLut = cloudDistantLight;
+                            fogResources.volumetricFogIntegrated = volumetricFogIntegrated;
+                            auto secondaryFogged = AddVolumetricCloudFogPass(
+                                graph, cache, *shaders_, volumetricCloud_, secondaryInputs,
+                                fogResources);
+                            if (!secondaryFogged) {
+                                return Result<void>::Failure(secondaryFogged.Error());
+                            }
+
+                            cloudTraced.secondary = secondaryFogged.Value();
+                        }
+                    }
+
                     // 직접 배치는 장면 색에 섞었다(재구성·합성 없음 — 결과 readback도 없다).
                     cloudComposed = cloudDirect;
                     cloudTraced.color = cloudDirect ? GraphTexture{} : highQualityColor;
@@ -9780,7 +9840,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         VolumetricCloudReconstructSources sources;
                         sources.traceColor = cloudTraced.color;
                         sources.traceDepth = cloudTraced.depth;
-                        sources.halfDepth = traceDepth;
+                        // min/max 재구성(44.5g절 VC8c)은 closest를 더 읽고 1/2 깊이는 없다.
+                        sources.traceSecondary = cloudTraced.secondary;
+                        if (cloudTraced.secondary.IsNull()) {
+                            sources.halfDepth = traceDepth;
+                        }
                         if (cloudHistory != nullptr) {
                             auto historyColor =
                                 graph.ImportTexture(cloudHistory->color, "VolumetricCloudHistory");
@@ -9793,6 +9857,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
                             sources.historyColor = historyColor.Value();
                             sources.historyDepth = historyDepth.Value();
+                            if (cloudHistory->minMax) {
+                                auto historySecondary = graph.ImportTexture(
+                                    cloudHistory->secondary, "VolumetricCloudHistorySecondary");
+                                if (!historySecondary) {
+                                    return Result<void>::Failure(historySecondary.Error());
+                                }
+
+                                sources.historySecondary = historySecondary.Value();
+                            }
                         }
 
                         // 늦은 안개 ∧ CVar면 반투명용 안개 든 결과도 낸다(44.5f절 VC6h3).
@@ -9806,13 +9879,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         }
 
                         composeSource = reconstructed.Value();
-                        if (auto reserved = retired.TryReserve(retired.Size() + 2); !reserved) {
+                        if (auto reserved = retired.TryReserve(retired.Size() + 3); !reserved) {
                             return reserved;
                         }
 
+                        // min/max 갈래(44.5g절 VC8c)는 closest 색도 history다.
+                        const bool exportSecondary = !composeSource.secondary.IsNull();
                         auto exportedColor = graph.ExportTexture(composeSource.color);
                         auto exportedDepth = graph.ExportTexture(composeSource.depth);
-                        if (!exportedColor || !exportedDepth) {
+                        Result<RenderHandle> exportedSecondary =
+                            exportSecondary ? graph.ExportTexture(composeSource.secondary)
+                                            : Result<RenderHandle>::Success(RenderHandle());
+                        if (!exportedColor || !exportedDepth || !exportedSecondary) {
                             if (exportedColor) {
                                 (void)retired.TryPushBack(exportedColor.Value());
                             }
@@ -9821,18 +9899,30 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                 (void)retired.TryPushBack(exportedDepth.Value());
                             }
 
-                            return Result<void>::Failure(!exportedColor ? exportedColor.Error()
-                                                                        : exportedDepth.Error());
+                            if (exportedSecondary && !exportedSecondary.Value().IsNull()) {
+                                (void)retired.TryPushBack(exportedSecondary.Value());
+                            }
+
+                            return Result<void>::Failure(
+                                !exportedColor   ? exportedColor.Error()
+                                : !exportedDepth ? exportedDepth.Error()
+                                                 : exportedSecondary.Error());
                         }
 
                         const VolumetricCloudHistoryEntry exported{
-                            view.view.id,  exportedColor.Value(), exportedDepth.Value(),
-                            cloudHalfSize, cloudTarget.frameId,   view.view.preExposure};
+                            view.view.id,         exportedColor.Value(),
+                            exportedDepth.Value(), cloudHalfSize,
+                            cloudTarget.frameId,  view.view.preExposure,
+                            exportedSecondary.Value(), exportSecondary};
                         if (auto pushed = buffers.latestVolumetricCloud.TryPushBack(exported);
                             !pushed) {
                             // 위에서 자리를 확보했다.
                             (void)retired.TryPushBack(exported.color);
                             (void)retired.TryPushBack(exported.depth);
+                            if (exportSecondary) {
+                                (void)retired.TryPushBack(exported.secondary);
+                            }
+
                             return Result<void>::Failure(pushed.Error());
                         }
                     }
@@ -9847,7 +9937,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     output.volumetricCloudOnTranslucentColor = cloudOnTranslucent.color;
                     if (auto composed = AddVolumetricCloudComposePass(
                             graph, cache, *shaders_, volumetricCloud_, cloudInputs,
-                            composeSource.color, composeSource.depth, composeFog);
+                            composeSource.color, composeSource.depth, composeFog,
+                            composeSource.secondary);
                         !composed) {
                         return composed;
                     }

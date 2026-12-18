@@ -568,6 +568,14 @@ constinit CVar<float> VolumetricRenderTargetMinDistanceKmToEnableReprojectionVar
               "r.VolumetricRenderTarget.MinimumDistanceKmToEnableReprojection).")
         .Range(0.0f, 65504.0f);
 
+constinit CVar<float> VolumetricRenderTargetMinDistanceKmToDisableDisocclusionVar =
+    cvar::Var("render.volumetric_render_target.min_distance_km_to_disable_disocclusion",
+              VolumetricRenderTargetDefaultMinDistanceKmToDisableDisocclusion)
+        .Help("Distance in kilometers from which the min/max depth cloud reconstruction and "
+              "composition stop testing disocclusion and upsample bilinearly (UE "
+              "r.VolumetricRenderTarget.MinimumDistanceKmToDisableDisoclusion).")
+        .Range(0.0f, 65504.0f);
+
 constinit CVar<int32> VolumetricRenderTargetReprojectionBoxConstraintVar =
     cvar::Var("render.volumetric_render_target.reprojection_box_constraint", 0)
         .Help("Clamp reprojected cloud history to the neighborhood of the new samples (UE "
@@ -1052,6 +1060,8 @@ VolumetricCloudSettings VolumetricCloudSettingsFromCVars() noexcept {
         VolumetricRenderTargetMinDistanceKmToEnableReprojectionVar.Get();
     settings.reprojectionBoxConstraint =
         VolumetricRenderTargetReprojectionBoxConstraintVar.Get() != 0;
+    settings.minDistanceKmToDisableDisocclusion =
+        VolumetricRenderTargetMinDistanceKmToDisableDisocclusionVar.Get();
     settings.shadowMap = VolumetricCloudShadowMapVar.Get() != 0;
     settings.shadowMapSnapLength = VolumetricCloudShadowMapSnapLengthVar.Get();
     settings.shadowMapSnapToPixelGrid = VolumetricCloudShadowMapSnapToPixelGridVar.Get() != 0;

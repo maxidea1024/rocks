@@ -4944,6 +4944,36 @@ void ReferenceNoiseUv(const render::RenderView& view, Array<double>& out) noexce
 bool ReadExported(graphics::Device& device, render::RenderHandleTable& handles,
                   render::RenderHandle handle, usize bytes, Array<uint8>& out) noexcept;
 
+// 볼륨 구름 깊이 넷(RGBA16Float — min/max 갈래, 44.5g절 VC8c)의 (x, y)만 RG16Float로 제자리에서
+// 다시 묶는다. keep이 있으면 묶기 전 값을 거기에 복사한다. 실패: 크기가 texel 8 byte의 배수가
+// 아니거나 복사 자리를 잡지 못함.
+bool RepackCloudDepthMinMax(Array<uint8>& depth, Array<uint8>* keep) noexcept {
+    constexpr usize SourceBytes = 8;
+    constexpr usize TargetBytes = 4;
+    if (depth.Size() % SourceBytes != 0) {
+        return false;
+    }
+
+    if (keep != nullptr) {
+        if (!keep->TryResize(depth.Size())) {
+            return false;
+        }
+
+        for (usize index = 0; index < depth.Size(); ++index) {
+            (*keep)[index] = depth[index];
+        }
+    }
+
+    const usize texels = depth.Size() / SourceBytes;
+    for (usize texel = 0; texel < texels; ++texel) {
+        for (usize byte = 0; byte < TargetBytes; ++byte) {
+            depth[texel * TargetBytes + byte] = depth[texel * SourceBytes + byte];
+        }
+    }
+
+    return depth.TryResize(texels * TargetBytes).IsOk();
+}
+
 // 세 프레임이다(velocity run의 pose 유지는 가운데 프레임에 결정 pose를 보낸다 — 38.5b절).
 constexpr uint64 SkinnedSceneExportFrame = FirstFrame + 2;
 constexpr render::RenderSceneId SkinnedSceneId{12, 1, 0};
@@ -7305,16 +7335,27 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         const usize bytes = static_cast<usize>(out.size.x) * out.size.y * 8;
         out.present = ReadExported(device, handles, exported[0], bytes, out.color);
         const usize texels = static_cast<usize>(out.traceSize.x) * out.traceSize.y;
+        // 재구성 run(Mode 0)은 렌더러 history 표지로 min/max 갈래(44.5g절 VC8c — 깊이 넷)를 안다.
+        const bool reconstructed = target.mode == 0 && withCloud && !sky;
+        render::RendererGpu::VolumetricCloudHistoryHandles history;
+        if (reconstructed) {
+            history = gpu.LatestVolumetricCloudHistory(VolumetricCloudSceneId, view.id);
+        }
+
+        out.minMax = history.minMax;
+        out.minMaxExpected =
+            reconstructed && device.Info().backend != graphics::Backend::OpenGL;
+        const usize depthBytes = out.minMax ? 8 : 4;
         if (cloudExported) {
-            out.present = out.present &&
-                          ReadExported(device, handles, exported[1], texels * 8, out.cloudColor) &&
-                          ReadExported(device, handles, exported[2], texels * 4, out.cloudDepth);
+            out.present =
+                out.present &&
+                ReadExported(device, handles, exported[1], texels * 8, out.cloudColor) &&
+                ReadExported(device, handles, exported[2], texels * depthBytes, out.cloudDepth) &&
+                (!out.minMax || RepackCloudDepthMinMax(out.cloudDepth, nullptr));
         }
 
         // 시간 run: 렌더러가 history로 export한 마지막 재구성 결과를 읽는다(렌더러 소유 handle).
-        if (target.mode == 0 && withCloud && !sky) {
-            const render::RendererGpu::VolumetricCloudHistoryHandles history =
-                gpu.LatestVolumetricCloudHistory(VolumetricCloudSceneId, view.id);
+        if (reconstructed) {
             const usize halfTexels =
                 static_cast<usize>(out.reconstructSize.x) * out.reconstructSize.y;
             out.reconstructFrameId = history.frameId;
@@ -7322,7 +7363,15 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
                 out.present && !history.color.IsNull() && history.size == out.reconstructSize &&
                 ReadExported(device, handles, history.color, halfTexels * 8,
                              out.reconstructColor) &&
-                ReadExported(device, handles, history.depth, halfTexels * 4, out.reconstructDepth);
+                ReadExported(device, handles, history.depth, halfTexels * depthBytes,
+                             out.reconstructDepth);
+            if (out.minMax) {
+                out.present =
+                    out.present && !history.secondary.IsNull() &&
+                    ReadExported(device, handles, history.secondary, halfTexels * 8,
+                                 out.reconstructSecondary) &&
+                    RepackCloudDepthMinMax(out.reconstructDepth, &out.reconstructDepthMinMax);
+            }
         }
 
         if (cloudOnTranslucentFog) {

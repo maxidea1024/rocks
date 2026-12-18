@@ -80,6 +80,9 @@ inline constexpr uint32 VolumetricRenderTargetDefaultMode = 0;
 inline constexpr uint32 VolumetricRenderTargetMaxSupportedMode = 1;
 inline constexpr uint32 VolumetricRenderTargetFrameCycle = 4;
 inline constexpr float VolumetricRenderTargetDefaultMinDistanceKmToEnableReprojection = 0.0f;
+// min/max 재구성·합성이 disocclusion·업샘플을 끄는 거리 기본값(km — 44.5g절 VC8c, UE
+// r.VolumetricRenderTarget.MinimumDistanceKmToDisableDisoclusion 5)이다.
+inline constexpr float VolumetricRenderTargetDefaultMinDistanceKmToDisableDisocclusion = 5.0f;
 // 구름 그림자 맵 설정 기본값이다(44.5d절 VC4 — UE r.VolumetricCloud.ShadowMap.* :168–218):
 // snap 길이(km), 추적 표본 최대, 광원 거리 덮어쓰기(km — 0이면 쓰지 않음), 지평 표본 배수, 최대
 // 해상도, 공간 필터 반복 수(최대 4), 시간 필터 새 프레임 가중(1이면 끔)이다. 범위 상한은 CVar
@@ -158,6 +161,10 @@ struct VolumetricCloudSettings {
     float minDistanceKmToEnableReprojection =
         VolumetricRenderTargetDefaultMinDistanceKmToEnableReprojection;
     bool reprojectionBoxConstraint = false;
+    // min/max 재구성·합성(44.5g절 VC8c)이 깊이가 모두 이 거리(km) 이상이면 disocclusion을 보지 않고
+    // bilinear로 업샘플한다(UE MinimumDistanceKmToDisableDisoclusion — 0 아래는 0으로 본다).
+    float minDistanceKmToDisableDisocclusion =
+        VolumetricRenderTargetDefaultMinDistanceKmToDisableDisocclusion;
     // 구름 그림자 맵(44.5d절 VC4 — UE r.VolumetricCloud.ShadowMap.*)이다. 시간 필터 가중이 1보다
     // 작으면 1/2 해상도로 추적하고 프레임마다 오프셋을 돌린다(UE 실제 동작 — history 없음).
     bool shadowMap = true;
@@ -411,6 +418,16 @@ constexpr bool
 VolumetricCloudTraceUsesCompute(const VolumetricCloudComputeSupport& support) noexcept {
     return !support.disableCompute && support.colorStorage && support.depthStorage &&
            support.computeShader && !support.multisample && support.targetStorage;
+}
+
+// 볼륨 구름 추적이 min/max 깊이 갈래인가다(44.5g절 VC8c — UE ShouldVolumetricCloudTraceWithMinMaxDepth
+// ∧ FCloudMinAndMaxDepth): VRT Mode 0 ∧ 직접 배치(반사·capture·직교 view) 아님 ∧ CS 갈래
+// (VolumetricCloudTraceUsesCompute) ∧ 머티리얼에 min/max CS 항목 있음. 참이면 1/4 min/max 깊이·
+// closest 결과·min/max 재구성·합성을 쓴다. 예: VolumetricCloudTraceUsesMinMaxDepth(0, false, true,
+// true)는 참이고 Mode 1이면 거짓이다.
+constexpr bool VolumetricCloudTraceUsesMinMaxDepth(uint32 mode, bool direct, bool compute,
+                                                   bool minMaxShader) noexcept {
+    return mode == 0 && !direct && compute && minMaxShader;
 }
 
 // 직접 배치 view의 1표본 장면 색에 Storage 용도를 더하는가다(44.5g절 VC8b — UE SceneColor UAV):

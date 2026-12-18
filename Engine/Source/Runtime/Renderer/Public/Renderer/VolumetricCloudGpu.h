@@ -36,6 +36,12 @@ inline constexpr graphics::PixelFormat VolumetricCloudDepthFormat =
     graphics::PixelFormat::RG16Float;
 inline constexpr graphics::PixelFormat VolumetricCloudHalfDepthFormat =
     graphics::PixelFormat::R32Float;
+// min/max 갈래(44.5g절 VC8c)의 추적·재구성 깊이 형식((앞, 장면, closest, furthest) km — UE
+// FDepthData 넷)과 1/2·1/4 min/max 장면 깊이 형식((min, max) device Z — UE G16R16F)이다.
+inline constexpr graphics::PixelFormat VolumetricCloudTraceMinMaxDepthFormat =
+    graphics::PixelFormat::RGBA16Float;
+inline constexpr graphics::PixelFormat VolumetricCloudSceneDepthMinMaxFormat =
+    graphics::PixelFormat::RG16Float;
 // 구름 그림자 맵 형식이다(44.5d절 VC4 — (앞 깊이 km, 평균 소멸, 최대 광학 깊이, 0) RGBA16Float, UE
 // R11G11B10F 대신: GLES 렌더 타깃 보장·앞 깊이 정밀도).
 inline constexpr graphics::PixelFormat VolumetricCloudShadowFormat =
@@ -53,11 +59,19 @@ inline constexpr uint32 VolumetricCloudShadowComputeCount = 2;
 struct VolumetricCloudShaders {
     uint32 vertexEntry = NoShaderSetEntry;
     FullscreenPixelShader depthDownsample;
+    // min/max 깊이 PS 둘(44.5g절 VC8c — 장면 깊이 → 1/2 (min, max) → 1/4)이다.
+    FullscreenPixelShader depthMinMax;
+    FullscreenPixelShader depthMinMaxReduce;
     // 합성 PS와 그 표본별 판(44.5f절 VC6g — MSAA Forward+ view, 장치·형식에 없으면 For가 nullptr)이다.
     SampledFullscreenPixelShaders compose;
+    // min/max 합성 PS와 그 표본별 판(44.5g절 VC8c — UE FMinMaxDepthAvailable, MSAA와 독립)이다.
+    SampledFullscreenPixelShaders composeMinMax;
     FullscreenPixelShader reconstruct;
     // 재구성 PS의 안개 판(44.5f절 VC6h3 — 반투명용 안개 든 출력을 더한다)이다.
     FullscreenPixelShader reconstructFog;
+    // min/max 재구성 PS와 그 안개 판(44.5g절 VC8c — closest 결과를 더 쓴다)이다.
+    FullscreenPixelShader reconstructMinMax;
+    FullscreenPixelShader reconstructMinMaxFog;
     // 구름 위 고품질 공중 원근 PS와 구름 위 안개 PS(44.5f절 VC6h1)다.
     FullscreenPixelShader aerialPerspective;
     FullscreenPixelShader fog;
@@ -71,6 +85,9 @@ struct VolumetricCloudShaders {
     bool IsOpen() const noexcept {
         return compose.single.IsOpen() && depthDownsample.IsOpen() && reconstruct.IsOpen() &&
                reconstructFog.IsOpen() && aerialPerspective.IsOpen() && fog.IsOpen() &&
+               depthMinMax.IsOpen() && depthMinMaxReduce.IsOpen() &&
+               composeMinMax.single.IsOpen() && reconstructMinMax.IsOpen() &&
+               reconstructMinMaxFog.IsOpen() &&
                shadowMaps[VolumetricCloudShadowComputeCount - 1] != nullptr &&
                skyAoFilterMap != nullptr;
     }
@@ -178,16 +195,24 @@ struct VolumetricCloudTraceInputs {
     // 직접 배치 장면 색이 Storage 용도인가다(44.5g절 VC8b — VolumetricCloudSceneColorStorage가 참일
     // 때 장면 색을 만든 쪽이 더한다). 아니면 직접 배치는 PS다.
     bool directSceneColorStorage = false;
+    // 1/4 min/max 장면 깊이(44.5g절 VC8c — AddVolumetricCloudDepthMinMaxPasses)다. 있으면 min/max
+    // 추적 CS로 그리고(halfDepth는 장면 깊이 — 읽지 않는다) 결과에 closest(secondary)가 있다.
+    // 렌더러는 RendererGpu::VolumetricCloudTraceMinMax가 참일 때만 넣는다(아니면 InvalidArgument).
+    GraphTexture sceneDepthMinMax;
 };
 
 // 재구성 pass 입력이다(44.5c절 VC3): 이번 추적 결과 둘, 직전 재구성 결과 둘(history가 없으면 null —
-// 상수 history 칸이 0이라 읽지 않는다), 1/2 깊이다.
+// 상수 history 칸이 0이라 읽지 않는다), 1/2 깊이다. traceSecondary가 있으면 min/max 재구성(44.5g절
+// VC8c)이다: 깊이는 넷이고, history가 있으면 historySecondary도 있어야 하며, 1/2 깊이는 읽지 않는다
+// (null이어도 된다).
 struct VolumetricCloudReconstructSources {
     GraphTexture traceColor;
     GraphTexture traceDepth;
     GraphTexture historyColor;
     GraphTexture historyDepth;
     GraphTexture halfDepth;
+    GraphTexture traceSecondary;
+    GraphTexture historySecondary;
 };
 
 // 고품질 공중 원근 view(44.5f절 VC6h1)의 구름 위 pass 입력이다: 구름 (휘도, 투과율)과 (앞 깊이 km,
@@ -223,11 +248,14 @@ struct VolumetricCloudFogResources {
 
 // 추적 결과다((휘도, 투과율)·(앞 깊이, 추적 깊이)). 그리지 못했으면 비어 있다. fogged는 재구성
 // 안개 판(44.5f절 VC6h3)만 채운다: color에 늦은 안개를 덮은 (휘도, 투과율)(RGBA16Float, color와 같은
-// 크기 — 반투명 위 구름이 읽는다)이고, 그 밖에는 비어 있다.
+// 크기 — 반투명 위 구름이 읽는다)이고, 그 밖에는 비어 있다. secondary는 min/max 갈래(44.5g절 VC8c)만
+// 채운다: closest (휘도, 투과율)(RGBA16Float)이고, 그때 depth는 RGBA16Float (앞, 장면, closest,
+// furthest) km다.
 struct VolumetricCloudTraceTargets {
     GraphTexture color;
     GraphTexture depth;
     GraphTexture fogged;
+    GraphTexture secondary;
 };
 
 // 엔진 집합에서 구름 셰이더를 연다. 실패: 타입이 없음(옛 쿠킹 — NotFound, Log 없음 — 쓰려는 view가
@@ -246,6 +274,15 @@ CreateVolumetricCloudShadowBlackTexture(RenderGraph& graph) noexcept;
 ROCKS_RENDERER_API Result<VolumetricCloudTraceTargets>
 CreateVolumetricCloudOnTranslucentDummy(RenderGraph& graph) noexcept;
 
+// min/max 깊이 pass 둘(44.5g절 VC8c — 장면 깊이 2 × 2 → 1/2 크기 (min, max), 그 2 × 2 → 추적 크기)을
+// 넣고 1/4 min/max 텍스처(VolumetricCloudSceneDepthMinMaxFormat, 추적 크기)를 돌려준다. 실패: 열리지
+// 않음·빈 입력(InvalidArgument), 그래프·파이프라인 오류.
+// 예: auto quarter = AddVolumetricCloudDepthMinMaxPasses(graph, cache, shaders, opened, inputs);
+ROCKS_RENDERER_API Result<GraphTexture>
+AddVolumetricCloudDepthMinMaxPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                                    const VolumetricCloudShaders& opened,
+                                    const VolumetricCloudPassInputs& inputs) noexcept;
+
 // 1/2 깊이 pass를 넣고 R32Float 텍스처(1/2 크기)를 돌려준다.
 ROCKS_RENDERER_API Result<GraphTexture>
 AddVolumetricCloudDepthDownsamplePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
@@ -254,8 +291,10 @@ AddVolumetricCloudDepthDownsamplePass(RenderGraph& graph, PipelineCache& cache, 
 
 // 재구성 pass를 넣고 (휘도, 투과율)·(앞 깊이, 깊이 버퍼 거리) 텍스처(1/2 크기)를 돌려준다(44.5c절 —
 // Mode 0). fog가 있으면(44.5f절 VC6h3 — VolumetricCloudFogsCloudOnTranslucent가 참인 view) 안개 판을
-// 그리고 결과 fogged에 늦은 안개를 덮은 색을 채운다(bindings에 Fog가 묶여 있어야 한다). 실패: 열리지
-// 않음·빈 입력·fog 자원 하나라도 없음(InvalidArgument), 그래프·파이프라인 오류.
+// 그리고 결과 fogged에 늦은 안개를 덮은 색을 채운다(bindings에 Fog가 묶여 있어야 한다). min/max
+// 재구성(sources.traceSecondary — 44.5g절 VC8c)이면 결과 depth가 넷이고 secondary(closest)를 더
+// 채운다. 실패: 열리지 않음·빈 입력·history 짝이 맞지 않음·fog 자원 하나라도 없음(InvalidArgument),
+// 그래프·파이프라인 오류.
 ROCKS_RENDERER_API Result<VolumetricCloudTraceTargets>
 AddVolumetricCloudReconstructPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                                   const VolumetricCloudShaders& opened,
@@ -305,11 +344,14 @@ AddVolumetricCloudFogPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& s
 // 있어야 한다, null이면 InvalidArgument). 공유 상수 묶음에 Fog slot이 있어야 한다. MSAA
 // view(inputs.sampleCount > 1 — 44.5f절 VC6g)는 표본별 판이 MSAA 깊이(sceneDepthMsaa — 없으면
 // InvalidArgument)를 표본마다 읽는다. 그 표본 수의 판이 열리지 않았으면 Error와 Unsupported다.
+// cloudSecondary(closest — 재구성 결과 secondary)가 있으면 min/max 합성(44.5g절 VC8c)이고 cloudDepth는
+// 넷이다.
 ROCKS_RENDERER_API Result<void>
 AddVolumetricCloudComposePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                               const VolumetricCloudShaders& opened,
                               const VolumetricCloudPassInputs& inputs, GraphTexture cloudColor,
                               GraphTexture cloudDepth,
-                              const VolumetricCloudComposeFogInputs& fog) noexcept;
+                              const VolumetricCloudComposeFogInputs& fog,
+                              GraphTexture cloudSecondary = {}) noexcept;
 
 } // namespace rocks::render
