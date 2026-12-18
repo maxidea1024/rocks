@@ -594,9 +594,68 @@ Result<void> OutlinerActions::MakeUniqueLabel(World& world, StringView base, Obj
     return Result<void>::Success();
 }
 
+namespace {
+
+// 놓은 Actor 루트 컴포넌트의 정적 메시 필드 이름이다(StaticMeshComponent — 36.3절 24 STD230).
+constexpr StringView OutlinerStaticMeshFieldName = "staticMesh";
+
+// 놓은 Actor 루트 컴포넌트의 staticMesh에 mesh를 쓴다(같은 범위). 루트가 없거나 그 필드가 없으면
+// 계약 위반이라 Error 뒤 Rejected·UnknownField다.
+CommandResult WritePlacedStaticMesh(const OutlinerEditTarget& target, uint64 transactionId,
+                                    const CommandResult& previous, ObjectHandle actor,
+                                    const AssetId& mesh) noexcept {
+    ObjectHandle root{};
+    if (auto resolved = target.world->Objects().Resolve<Actor>(target.world->Access(), actor);
+        resolved) {
+        if (auto value = resolved.Value().Get(); value) {
+            root = value.Value()->RootComponent();
+        }
+    }
+
+    PropertyPathBuffer path;
+    if (root.IsNull() || !ParsePropertyPath(target.world->Objects(), target.world->Access(), root,
+                                            OutlinerStaticMeshFieldName, path)) {
+        Log::Error(LogLevelEditor,
+                   "The placed actor has no root component with a '{Field}' field; the "
+                   "placement is cancelled",
+                   OutlinerStaticMeshFieldName);
+        CommandResult unknown;
+        unknown.status = CommandStatus::Rejected;
+        unknown.issue = CommandIssue::UnknownField;
+        unknown.revision = previous.revision;
+        return unknown;
+    }
+
+    FieldValue value(*target.allocator);
+    value.kind = ValueKind::SoftObjectReference;
+    value.guid = mesh.value;
+    const ObjectHandle targets[] = {root};
+    return target.commands->SetProperty(OutlinerHeader(target, previous.revision, transactionId),
+                                        targets, path.View(), value);
+}
+
+} // namespace
+
 CommandResult OutlinerActions::PlaceActor(const OutlinerEditTarget& target, uint64 revision,
                                           TypeId type, StringView typeName, const Vec3d& location,
                                           bool tryoutRunning) noexcept {
+    return PlaceActorWith(target, revision, type, typeName, AssetId{}, location, tryoutRunning);
+}
+
+CommandResult OutlinerActions::PlaceMeshActor(const OutlinerEditTarget& target, uint64 revision,
+                                              TypeId type, StringView labelBase,
+                                              const AssetId& mesh, const Vec3d& location,
+                                              bool tryoutRunning) noexcept {
+    if (mesh.IsNull()) {
+        return OutlinerRejected(target, CommandIssue::InvalidValue);
+    }
+
+    return PlaceActorWith(target, revision, type, labelBase, mesh, location, tryoutRunning);
+}
+
+CommandResult OutlinerActions::PlaceActorWith(const OutlinerEditTarget& target, uint64 revision,
+                                              TypeId type, StringView typeName, const AssetId& mesh,
+                                              const Vec3d& location, bool tryoutRunning) noexcept {
     if (!target.IsValid()) {
         return OutlinerRejected(target, CommandIssue::UnknownDocument);
     }
@@ -651,6 +710,14 @@ CommandResult OutlinerActions::PlaceActor(const OutlinerEditTarget& target, uint
         }
 
         last = WriteRootLocation(target, begun.transactionId, last, last.created, location);
+        if (!last.IsSuccess()) {
+            return OutlinerFinishScope(target, begun.transactionId, last);
+        }
+    }
+
+    // 메시 Actor는 루트 컴포넌트에 메시를 쓴다(UE UActorFactoryBasicShape — 같은 범위).
+    if (!mesh.IsNull()) {
+        last = WritePlacedStaticMesh(target, begun.transactionId, last, actor, mesh);
         if (!last.IsSuccess()) {
             return OutlinerFinishScope(target, begun.transactionId, last);
         }

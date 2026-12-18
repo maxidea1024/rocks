@@ -21,7 +21,9 @@ namespace rocks::editor {
 // 등록부에서 찾는다. 고를 수 없는 이름(등록되지 않음·Actor 파생이 아님·Abstract·Deprecated·
 // NotPlaceable)은 빼고 남긴 이름 집합(자기 것 또는 받은 것) 수명 동안 이름마다 한 번 Info를 남긴다.
 // Volumes는 `Volume` 파생, All은 Actor 파생 가운데 고를 수 있고 HiddenInPicker가 아닌 것이다(표시
-// 이름 순). 메뉴(PA3)와 Place Actors 패널(PA5)이 같은 목록을 쓴다.
+// 이름 순). Shapes는 기본 도형 다섯(StaticMeshActor + `/Engine/BasicShapes/<이름>` — 36.3절 24
+// STD230, 에셋은 놓을 때 찾는다)이고, Recent의 `/`로 시작하는 이름은 그 도형 경로다. 메뉴(PA3)와
+// Place Actors 패널(PA5)이 같은 목록을 쓴다.
 //
 // 사용 예(메뉴 하위 묶음):
 //   PlacementCatalog catalog(allocator, types);
@@ -49,7 +51,7 @@ public:
     Result<void> Collect(PlacementCategory category, Span<const StringView> recent,
                          Array<PlacementItem>& out) noexcept;
 
-    // 표가 있는 분류의 타입 이름 표다(UE 항목 순서). Recent·Volumes·All은 빈 표다.
+    // 표가 있는 분류의 타입 이름 표다(UE 항목 순서). Recent·Shapes(도형 표)·Volumes·All은 빈 표다.
     static Span<const StringView> CategoryTable(PlacementCategory category) noexcept;
 
     // type의 클래스 아이콘 이름이다(자신부터 부모 사슬을 올라 아이콘 표에서 처음 만나는 이름 — UE
@@ -64,6 +66,9 @@ public:
 private:
     // name 타입을 고를 수 있으면 out 끝에 더한다(아니면 Info 한 번 — 36.3절 14).
     Result<void> AppendNamed(StringView name, Array<PlacementItem>& out) noexcept;
+    // path 기본 도형 항목(StaticMeshActor + 도형 경로)을 out 끝에 더한다(36.3절 24 — 표에 없는
+    // 경로는 그 경로로, StaticMeshActor를 고를 수 없으면 그 타입 이름으로 Info 한 번 뒤 빠짐).
+    Result<void> AppendShape(StringView path, Array<PlacementItem>& out) noexcept;
     // base 파생 가운데 고를 수 있고 HiddenInPicker가 아닌 타입을 표시 이름 순으로 더한다.
     Result<void> AppendDerived(TypeId base, Array<PlacementItem>& out) noexcept;
     Result<void> Append(const TypeLease& lease, Array<PlacementItem>& out) noexcept;

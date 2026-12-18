@@ -184,6 +184,23 @@ public:
     static CommandResult PlaceActor(const OutlinerEditTarget& target, uint64 revision, TypeId type,
                                     StringView typeName, const Vec3d& location,
                                     bool tryoutRunning) noexcept;
+
+    // 정적 메시 Actor를 놓는다(36.3절 24 STD230 — UE UActorFactoryBasicShape·끌어 놓기):
+    // PlaceActor와 같고, Spawn 뒤 같은 범위에서 루트 컴포넌트 `staticMesh`에 mesh(soft 참조)를
+    // 쓴다. label은 MakeUniqueLabel(labelBase)다(도형 이름·메시 이름). type은 루트가
+    // StaticMeshComponent인 Actor 타입(StaticMeshActor)이다. undo는 하나다.
+    //
+    // 오류: mesh가 비면 Rejected·InvalidValue, 루트가 없거나 `staticMesh` 필드가 없으면 Error 뒤
+    // Rejected·UnknownField(범위 취소), 그 밖은 PlaceActor와 같다.
+    static CommandResult PlaceMeshActor(const OutlinerEditTarget& target, uint64 revision,
+                                        TypeId type, StringView labelBase, const AssetId& mesh,
+                                        const Vec3d& location, bool tryoutRunning) noexcept;
+
+private:
+    // PlaceActor·PlaceMeshActor 공통 몸통이다(mesh가 비면 메시를 쓰지 않는다).
+    static CommandResult PlaceActorWith(const OutlinerEditTarget& target, uint64 revision,
+                                        TypeId type, StringView typeName, const AssetId& mesh,
+                                        const Vec3d& location, bool tryoutRunning) noexcept;
 };
 
 } // namespace rocks::editor

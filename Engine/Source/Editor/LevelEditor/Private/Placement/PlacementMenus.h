@@ -62,6 +62,14 @@ public:
     static CommandResult PlaceActor(Allocator& allocator, const LevelEditorMenuContext& context,
                                     TypeId type, const Vec3d& location) noexcept;
 
+    // assetPath(논리 경로 — 기본 도형 `/Engine/BasicShapes/Cube`)의 메시로 type(StaticMeshActor)
+    // Actor를 놓는다(36.3절 24 STD230 — OutlinerActions::PlaceMeshActor, label 바탕은 경로 마지막
+    // 이름). 경로는 문맥 에셋 세션 색인으로 id로 푼다. 세션이 없거나 열리지 않았거나 경로를 풀지
+    // 못하면 Warning 뒤 놓지 않는다(Rejected·InvalidValue — 빈 StaticMeshActor로 바꾸지 않는다).
+    static CommandResult PlaceAsset(Allocator& allocator, const LevelEditorMenuContext& context,
+                                    TypeId type, StringView assetPath,
+                                    const Vec3d& location) noexcept;
+
     // 메뉴 배치 위치를 정할 지금 viewport를 단다(37.12절 8 — null이면 원점). tracker는 이 객체보다
     // 오래 산다(모듈 멤버).
     void SetViewports(const LevelViewportTracker* tracker) noexcept {
@@ -86,8 +94,10 @@ private:
                               PlacementCategory category) noexcept;
     Result<void> AddItems(ui::MenuBuilder& menu, const LevelEditorMenuContext& context,
                           Span<const PlacementItem> items) noexcept;
-    // 메뉴 항목 동작이다(실패는 Warning, 성공이면 Recent 앞에 넣는다).
-    void PlaceFromMenu(const LevelEditorMenuContext& context, TypeId type) noexcept;
+    // 메뉴 항목 동작이다(실패는 Warning, 성공이면 Recent 앞에 넣는다 — asset이 있으면 PlaceAsset과
+    // 그 경로, 없으면 타입과 도구 이름).
+    void PlaceFromMenu(const LevelEditorMenuContext& context, TypeId type,
+                       StringView asset) noexcept;
     void RememberPlaced(const LevelEditorMenuContext& context, StringView typeName) noexcept;
     // 최근 배치 이름을 out 끝에 복사한다.
     Result<void> ReadRecent(const LevelEditorMenuContext& context, Array<String>& out) noexcept;

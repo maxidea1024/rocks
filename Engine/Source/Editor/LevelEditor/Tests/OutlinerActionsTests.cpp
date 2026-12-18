@@ -17,6 +17,9 @@
 #include <World/Lights/PointLight.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
+#include <WorldIntegration/Actors/StaticMeshActor.generated.h>
+#include <WorldIntegration/Components/StaticMeshComponent.generated.h>
+#include <WorldIntegration/WorldIntegrationTypes.h>
 
 // Outliner 동작 흐름 시험이다(Docs/Design/RocksStrata/24-LevelOutliner.ko.md 24.5절 세부 11
 // ST9a4a): 이름 검사(빈 이름·공백·상한·자르기), 이름 바꾸기(범위 "Rename Actor"·undo·같은 이름은
@@ -48,12 +51,14 @@ namespace {
 
 constexpr double FrameSeconds = 1.0 / 60.0;
 
-// 편집 World 하나와 그 문서·명령이다(소멸: 문서 표 해제 → 문서 → World → 등록).
+// 편집 World 하나와 그 문서·명령이다(소멸: 문서 표 해제 → 문서 → World → 등록). meshActors면
+// StaticMeshActor가 있는 WorldIntegration 타입도 등록한다(36.3절 24 PlaceMeshActor).
 struct Fixture {
-    Fixture() noexcept
+    explicit Fixture(bool meshActors = false) noexcept
         : types(allocator), modules(types, allocator), documents(allocator),
           commands(allocator, documents), structure(allocator, documents) {
-        registered = RegisterWorldTypes(modules).IsOk();
+        registered = RegisterWorldTypes(modules).IsOk() &&
+                     (!meshActors || RegisterWorldIntegrationTypes(modules).IsOk());
         WorldDesc desc;
         desc.name = "OutlinerActions";
         desc.context = {0x4F55544C41ull, 1u};
@@ -642,6 +647,66 @@ TEST(OutlinerActions_PlaceActorRecordsOneStep) {
     REQUIRE(fixture.commands.Undo(fixture.Header()).IsSuccess());
     CHECK(!fixture.IsAlive(light));
     CHECK(fixture.document->History().UndoCount() == before);
+}
+
+// 정적 메시 Actor 배치다(36.3절 24 STD230 — UE UActorFactoryBasicShape): 루트 StaticMeshComponent
+// staticMesh에 메시를 쓰고, label은 받은 이름(겹치면 숫자), undo 하나가 모두 되돌린다. 빈 메시·
+// 메시 필드가 없는 루트(SceneComponent 루트의 Actor)는 거부한다.
+TEST(OutlinerActions_PlaceMeshActorWritesRootMesh) {
+    Fixture fixture(true);
+    REQUIRE(fixture.Start());
+    const auto target = fixture.Target();
+    const usize before = fixture.document->History().UndoCount();
+    const AssetId cube{Guid{0xC195DD6C2E09400Cull, 0x83B1218178B627D1ull}};
+    const auto meshOf = [&fixture](ObjectHandle actor) noexcept {
+        auto root = fixture.world->With<Actor>(
+            actor, [](Actor& value) noexcept { return value.RootComponent(); });
+        if (!root || root.Value().IsNull()) {
+            return AssetId{};
+        }
+
+        auto mesh = fixture.world->With<StaticMeshComponent>(
+            root.Value(),
+            [](StaticMeshComponent& value) noexcept { return value.GetStaticMesh().asset; });
+        return mesh ? mesh.Value() : AssetId{};
+    };
+
+    auto placed = OutlinerActions::PlaceMeshActor(target, fixture.Revision(),
+                                                  ObjectTypeIdOf<StaticMeshActor>(), "Cube", cube,
+                                                  Vec3d(10.0, 20.0, 30.0), false);
+    REQUIRE(placed.IsSuccess());
+    CHECK(meshOf(placed.created) == cube);
+    CHECK(fixture.Label(placed.created).View() == "Cube");
+    CHECK(fixture.document->Selection().Contains(placed.created));
+    CHECK(fixture.document->History().UndoCount() == before + 1);
+    CHECK(fixture.document->History().NextUndoTitle() == OutlinerActions::PlaceTitle);
+
+    auto second = OutlinerActions::PlaceMeshActor(target, fixture.Revision(),
+                                                  ObjectTypeIdOf<StaticMeshActor>(), "Cube", cube,
+                                                  Vec3d::Zero(), false);
+    REQUIRE(second.IsSuccess());
+    CHECK(fixture.Label(second.created).View() == "Cube2");
+
+    // undo 하나가 Actor·메시·label을 함께 되돌린다.
+    REQUIRE(fixture.commands.Undo(fixture.Header()).IsSuccess());
+    CHECK(!fixture.IsAlive(second.created));
+    CHECK(fixture.IsAlive(placed.created));
+    CHECK(fixture.document->History().UndoCount() == before + 1);
+
+    // 빈 메시는 InvalidValue이고 아무것도 만들지 않는다(빈 StaticMeshActor로 바꾸지 않는다).
+    auto empty = OutlinerActions::PlaceMeshActor(target, fixture.Revision(),
+                                                 ObjectTypeIdOf<StaticMeshActor>(), "Cube",
+                                                 AssetId{}, Vec3d::Zero(), false);
+    CHECK(empty.status == CommandStatus::Rejected);
+    CHECK(empty.issue == CommandIssue::InvalidValue);
+
+    // 루트에 staticMesh가 없는 타입은 UnknownField로 범위를 취소한다(Actor가 남지 않는다).
+    auto rootless =
+        OutlinerActions::PlaceMeshActor(target, fixture.Revision(), ObjectTypeIdOf<PointLight>(),
+                                        "Light", cube, Vec3d::Zero(), false);
+    CHECK(rootless.status == CommandStatus::Rejected);
+    CHECK(rootless.issue == CommandIssue::UnknownField);
+    CHECK(fixture.document->History().UndoCount() == before + 1);
 }
 
 // 배치 위치다(RocksStrata 37.12절 8): 일반 타입은 Spawn transform, Empty Actor는 루트를 더한 뒤
