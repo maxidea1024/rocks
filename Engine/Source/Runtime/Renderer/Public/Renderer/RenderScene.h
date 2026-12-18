@@ -289,6 +289,13 @@ public:
         return lastFrame_;
     }
 
+    // 천 갱신이 값을 바꾼(그 행 ShapeFrame을 올린) 마지막 프레임이다(처음 0 — 38.5e절 RS12e). 천
+    // CX8c는 매 packet 갱신을 보내므로 렌더러는 갱신 목록 유무가 아니라 이 값으로 장면
+    // 바뀜(PathTracing 누적 무효화)을 판단한다.
+    uint64 ClothChangeFrame() const noexcept {
+        return clothChangeFrame_;
+    }
+
     // 지금까지 무시한 계약 위반 명령 수다(시험·진단).
     uint64 ContractViolations() const noexcept {
         return contractViolations_;
@@ -463,6 +470,7 @@ private:
     SkySceneCaptureState skySceneCapture_;
     uint32 liveCount_ = 0;
     uint64 lastFrame_ = 0;
+    uint64 clothChangeFrame_ = 0;
     uint64 applyCount_ = 0;
     uint64 contractViolations_ = 0;
     uint64 drawItemRebuilds_ = 0;

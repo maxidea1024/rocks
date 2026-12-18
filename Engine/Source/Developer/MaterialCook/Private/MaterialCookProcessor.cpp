@@ -481,8 +481,9 @@ private:
     Result<void> AddImpliedStaticMeshInput() noexcept {
         const uint64 skinned = shader::ShaderTypeNameHash(material::SkinnedMeshVertexInputName);
         const uint64 morph = shader::ShaderTypeNameHash(material::SkinnedMeshMorphVertexInputName);
+        const uint64 cloth = shader::ShaderTypeNameHash(material::SkinnedMeshClothVertexInputName);
         for (const uint64 id : bundles.vertexInputTypes) {
-            if (id == skinned || id == morph) {
+            if (id == skinned || id == morph || id == cloth) {
                 return AddVertexInput(
                     shader::ShaderTypeNameHash(material::StaticMeshVertexInputName));
             }
