@@ -84,21 +84,25 @@ float4 SampleVolumetricFogFiltered(float3 uvw, uint quality) {
 // CombineVolumetricFog — 삼선형, 시작 거리보다 가까우면 볼륨 없음). svPosInView는 view 사각형 기준 픽셀 위치,
 // viewDepth는 수신점의 view 깊이, distance는 카메라 → 수신점 거리다. 적분 볼륨은 노출 전 배율이 곱해져
 // 있어 나눈다. VOLUMETRIC_FOG_FILTERED를 정의한 pass(높이 안개 pass — 43.5g절 BW6a)만 필터 품질을 쓰고
-// 나머지(반투명 pass)는 삼선형이다(UE와 같다).
+// 나머지(반투명 pass)는 삼선형이다(UE와 같다). 안개 주 pass 숨김(44.5f절 VC6c1 — fogDistances.w)이면 UE처럼
+// 받은 안개까지 버리고 (0, 1)이다.
 float4 CombineVolumetricFog(float4 fog, float2 svPosInView, float viewDepth, float distance) {
-    if (!VolumetricFogApplied() || distance < volumetricFogControls.y) {
-        return fog;
+    float4 result = fog;
+    if (fogDistances.w > 0.0) {
+        result = float4(0.0, 0.0, 0.0, 1.0);
+    } else if (VolumetricFogApplied() && distance >= volumetricFogControls.y) {
+        const float3 uvw = float3(min(svPosInView * volumetricFogSvPosToVolumeUv.xy, volumetricFogSvPosToVolumeUv.zw),
+                                  VolumetricFogSliceFromDepth(viewDepth) / float(volumetricFogGridSize.z));
+#if defined(VOLUMETRIC_FOG_FILTERED)
+        float4 volume = SampleVolumetricFogFiltered(uvw, volumetricFogTemporal.w);
+#else
+        float4 volume = LoadTrilinear3D(VOLUMETRIC_FOG_INTEGRATED, volumetricFogGridSize.xyz, uvw);
+#endif
+        volume.rgb /= max(preExposure, 1.0e-10);
+        result = float4(volume.rgb + fog.rgb * volume.a, volume.a * fog.a);
     }
 
-    const float3 uvw = float3(min(svPosInView * volumetricFogSvPosToVolumeUv.xy, volumetricFogSvPosToVolumeUv.zw),
-                              VolumetricFogSliceFromDepth(viewDepth) / float(volumetricFogGridSize.z));
-#if defined(VOLUMETRIC_FOG_FILTERED)
-    float4 volume = SampleVolumetricFogFiltered(uvw, volumetricFogTemporal.w);
-#else
-    float4 volume = LoadTrilinear3D(VOLUMETRIC_FOG_INTEGRATED, volumetricFogGridSize.xyz, uvw);
-#endif
-    volume.rgb /= max(preExposure, 1.0e-10);
-    return float4(volume.rgb + fog.rgb * volume.a, volume.a * fog.a);
+    return result;
 }
 #endif
 

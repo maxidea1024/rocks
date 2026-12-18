@@ -19,8 +19,13 @@ uint32 VirtualListBudgetScene::CaseCount() const noexcept {
     return VirtualListKindCount * VirtualListSizeCount;
 }
 
+StringView VirtualListBudgetScene::NameOf(uint32 caseIndex) noexcept {
+    return caseIndex < VirtualListKindCount * VirtualListSizeCount ? VirtualListCaseNames[caseIndex]
+                                                                   : StringView{};
+}
+
 StringView VirtualListBudgetScene::CaseName(uint32 caseIndex) const noexcept {
-    return caseIndex < CaseCount() ? VirtualListCaseNames[caseIndex] : StringView{};
+    return NameOf(caseIndex);
 }
 
 VirtualListKind VirtualListBudgetScene::KindOf(uint32 caseIndex) noexcept {
@@ -85,22 +90,26 @@ Result<SharedPtr<Element>> VirtualListBudgetScene::Build(BudgetSceneContext& con
     return Result<SharedPtr<Element>>::Success(view_);
 }
 
-Result<void> VirtualListBudgetScene::Update(uint64 frame) noexcept {
-    if (!view_) {
-        return Result<void>::Failure(ErrorCode::NotReady);
-    }
-
+double VirtualListBudgetScene::ScrollOffsetAt(const ListView& view, uint64 frame) noexcept {
     // 프레임마다 정확히 한 줄씩 움직인다: 끝 줄에 닿으면 방향을 바꿔 되돌아간다(항목 100도 측정
     // 내내 한 줄씩 — 처음으로 뛰면 그 프레임에 모든 행을 다시 묶어 크기끼리의 횟수가 달라진다).
     // 배치 전(첫 프레임)이면 최대 범위가 0이라 0에 머문다.
-    const auto lines = static_cast<uint64>(view_->MaxScrollOffset() / VirtualListRowHeight);
+    const auto lines = static_cast<uint64>(view.MaxScrollOffset() / VirtualListRowHeight);
     uint64 line = 0;
     if (lines > 0) {
         const uint64 phase = frame % (2 * lines);
         line = phase <= lines ? phase : 2 * lines - phase;
     }
 
-    return view_->SetScrollOffset(static_cast<double>(line) * VirtualListRowHeight);
+    return static_cast<double>(line) * VirtualListRowHeight;
+}
+
+Result<void> VirtualListBudgetScene::Update(uint64 frame) noexcept {
+    if (!view_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    return view_->SetScrollOffset(ScrollOffsetAt(*view_, frame));
 }
 
 ListView* VirtualListBudgetScene::CountedView() const noexcept {

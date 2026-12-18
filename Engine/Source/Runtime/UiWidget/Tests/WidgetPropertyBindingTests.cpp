@@ -6,10 +6,21 @@
 #include <UiWidget/Core/Widget.generated.h>
 #include <UiWidget/Core/WidgetAsset.generated.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
+#include <UiWidget/ViewModel/ViewModelAssetData.generated.h>
 
 namespace rocks::ui {
 
-TEST(UiWidget_AssetViewModelInitializesBeforePublicationAndTracksNativeSetters) {
+namespace {
+
+constexpr Guid PropertyBindingModelId{0x50424D, 1};
+constexpr Guid PropertyBindingEnabledId{0x50424D, 2};
+constexpr Guid PropertyBindingCheckedId{0x50424D, 3};
+
+} // namespace
+
+// 수동 소스(Manual) 정의의 결합은 저장·복원·Compile 뒤 Construct 때 한 번 실행하고, 양방향 결합은
+// native setter 변경을 양쪽으로 따른다(53.5.1절 3항 — UE UMVVMView::Construct).
+TEST(UiWidget_ManualViewModelBindsOnConstructAndTracksNativeSetters) {
     SystemAllocator allocator;
     TypeRegistry types(allocator);
     ModuleRegistration registration(types, allocator);
@@ -22,12 +33,10 @@ TEST(UiWidget_AssetViewModelInitializesBeforePublicationAndTracksNativeSetters) 
     auto assetRef = objects.NewObject<WidgetAsset>(access, GeneratedType<WidgetAsset>::Id());
     REQUIRE(modelRef && assetRef);
     const auto modelHandle = modelRef.Value().Handle();
-    auto model = objects.ResolveForWrite<CheckBoxWidget>(access, modelHandle);
     auto asset = objects.ResolveForWrite<WidgetAsset>(access, assetRef.Value().Handle());
-    REQUIRE(model && asset);
+    REQUIRE(asset);
     auto* blueprint = asset.Value().Get().Value();
     REQUIRE(blueprint->Initialize(objects));
-    blueprint->SetViewModelType(GeneratedType<CheckBoxWidget>::Id());
     auto tree = objects.ResolveForWrite<WidgetTree>(access, blueprint->Tree());
     REQUIRE(tree);
     auto* design = tree.Value().Get().Value();
@@ -40,12 +49,35 @@ TEST(UiWidget_AssetViewModelInitializesBeforePublicationAndTracksNativeSetters) 
     PropertyPathBuffer checked, enabled;
     REQUIRE(ParsePropertyPath(objects, access, modelHandle, "checked", checked));
     REQUIRE(ParsePropertyPath(objects, access, child.Value().Handle(), "enabled", enabled));
-    REQUIRE(blueprint->AddPropertyBinding(
-        {checked.steps[0].fieldId, id, enabled.steps[0].fieldId, false, true}));
-    REQUIRE(blueprint->AddPropertyBinding(
-        {checked.steps[0].fieldId, id, checked.steps[0].fieldId, true}));
-    CHECK(!blueprint->AddPropertyBinding(
-        {checked.steps[0].fieldId, id, enabled.steps[0].fieldId, true}));
+    {
+        auto data = blueprint->CreateExtension(objects, GeneratedType<ViewModelAssetData>::Id());
+        REQUIRE(data);
+        CHECK(
+            blueprint->CreateExtension(objects, GeneratedType<ViewModelAssetData>::Id()).Error() ==
+            ErrorCode::AlreadyExists);
+        auto models = objects.ResolveForWrite<ViewModelAssetData>(access, data.Value().Handle());
+        REQUIRE(models);
+        ViewModelDefinition definition(allocator);
+        definition.id = PropertyBindingModelId;
+        REQUIRE(definition.name.TryAssign("Model"));
+        definition.type = GeneratedType<CheckBoxWidget>::Id();
+        REQUIRE(models.Value().Get().Value()->AddDefinition(definition));
+        REQUIRE(models.Value().Get().Value()->AddBinding({.id = PropertyBindingEnabledId,
+                                                          .source = PropertyBindingModelId,
+                                                          .sourceField = checked.steps[0].fieldId,
+                                                          .widget = id,
+                                                          .targetField = enabled.steps[0].fieldId,
+                                                          .mode = ViewModelBindingMode::TwoWay}));
+        REQUIRE(models.Value().Get().Value()->AddBinding({.id = PropertyBindingCheckedId,
+                                                          .source = PropertyBindingModelId,
+                                                          .sourceField = checked.steps[0].fieldId,
+                                                          .widget = id,
+                                                          .targetField = checked.steps[0].fieldId,
+                                                          .mode = ViewModelBindingMode::OneTime}));
+        CHECK(models.Value().Get().Value()->AddBinding({.id = PropertyBindingCheckedId}).Error() ==
+              ErrorCode::AlreadyExists);
+    }
+
     ObjectGraphSaveOptions options;
     options.externals = GraphExternalPolicy::Include;
     auto archive = SaveObjectGraph(allocator, objects, access, assetRef.Value().Handle(), options);
@@ -57,9 +89,9 @@ TEST(UiWidget_AssetViewModelInitializesBeforePublicationAndTracksNativeSetters) 
     REQUIRE(restored);
     auto runtimeAsset = game.ResolveForWrite<WidgetAsset>(runtimeAccess, restored.Value().Handle());
     REQUIRE(runtimeAsset);
+    CHECK(runtimeAsset.Value().Get().Value()->Extensions().Size() == 1);
     auto compiled = runtimeAsset.Value().Get().Value()->Compile(game, allocator);
     REQUIRE(compiled);
-    CHECK(!compiled.Value().Instantiate(game));
     auto runtimeModel =
         game.NewObject<CheckBoxWidget>(runtimeAccess, GeneratedType<CheckBoxWidget>::Id());
     REQUIRE(runtimeModel);
@@ -67,13 +99,16 @@ TEST(UiWidget_AssetViewModelInitializesBeforePublicationAndTracksNativeSetters) 
         game.ResolveForWrite<CheckBoxWidget>(runtimeAccess, runtimeModel.Value().Handle());
     REQUIRE(modelObject);
     auto* actualModel = modelObject.Value().Get().Value();
-    WidgetModelSource origin{actualModel->Handle()};
-    auto instance = compiled.Value().Instantiate(game, {}, "Screen", nullptr, origin);
+    auto instance = compiled.Value().Instantiate(game, {}, "Screen");
     REQUIRE(instance);
-    auto second = compiled.Value().Instantiate(game, {}, "SecondScreen", nullptr, origin);
+    auto second = compiled.Value().Instantiate(game, {}, "SecondScreen");
     REQUIRE(second);
     auto other = game.ResolveForWrite<UserWidget>(runtimeAccess, second.Value().Handle());
     REQUIRE(other);
+    REQUIRE(other.Value().Get().Value()->SetViewModel(game, "Model", actualModel->Handle()));
+    CHECK(
+        other.Value().Get().Value()->SetViewModel(game, "Missing", actualModel->Handle()).Error() ==
+        ErrorCode::NotFound);
     auto otherRoot = other.Value().Get().Value()->TakeElement(game);
     REQUIRE(otherRoot);
     auto* otherTarget = otherRoot.Value()->ChildAt(0);
@@ -81,7 +116,10 @@ TEST(UiWidget_AssetViewModelInitializesBeforePublicationAndTracksNativeSetters) 
     auto owner = game.ResolveForWrite<UserWidget>(runtimeAccess, instance.Value().Handle());
     REQUIRE(owner);
     auto* screen = owner.Value().Get().Value();
-    CHECK(screen->ViewModel() == actualModel->Handle());
+    REQUIRE(screen->SetViewModel(game, "Model", actualModel->Handle()));
+    auto current = screen->ViewModel(game, "Model");
+    REQUIRE(current);
+    CHECK(current.Value() == actualModel->Handle());
     auto live = screen->TakeElement(game);
     REQUIRE(live);
     Element* target = live.Value()->ChildAt(0);
@@ -106,6 +144,9 @@ TEST(UiWidget_AssetViewModelInitializesBeforePublicationAndTracksNativeSetters) 
     // Element는 미룬 통지를 전할 곳이 없다 — Docs/Design/UiToolkit 21.4절).
     screen->ReleaseElements();
     other.Value().Get().Value()->ReleaseElements();
+    // Destruct 뒤에는 구독이 없다 — 모델이 바뀌어도 떨어진 Element는 따라오지 않는다.
+    actualModel->SetChecked(false);
+    CHECK(target->IsEnabled());
 }
 
 } // namespace rocks::ui

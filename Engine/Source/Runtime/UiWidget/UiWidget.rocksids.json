@@ -848,6 +848,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::ListViewWidget::rowHeightMode_",
+      "id": "91fe33101dee483b98f1362a9ff5ac0a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::ListViewWidget::rowHeight_",
       "id": "455d8046c2454219a54a20afecbde138",
       "aliases": [],
@@ -2445,6 +2452,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::UserWidget::extensions_",
+      "id": "d43ecd798e3b403f92327e0e944a2b36",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::UserWidget::focusable_",
       "id": "d52431800799410f9adff1ef2a46a1a7",
       "aliases": [],
@@ -2462,7 +2476,7 @@
       "name": "rocks::ui::UserWidget::viewModel_",
       "id": "7b5917ae11964ad5968ba87ccf41d4e0",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
@@ -2608,6 +2622,118 @@
       "kind": "field",
       "name": "rocks::ui::VectorInputBoxWidget::z_",
       "id": "8745a58b9be24a018ea5ad96026e7ca8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ViewModelAssetData::bindings_",
+      "id": "1e126e141d7b4fd4931f2522bac43aca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ViewModelAssetData::definitions_",
+      "id": "f6ba1bc49c3549af983c17f95db5090d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ViewModelBinding::enabled",
+      "id": "0581fb6b7ce445cea8229b7b606014e2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ViewModelBinding::id",
+      "id": "ef9ee5f9de9f473fa2258953e16602ca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ViewModelBinding::mode",
+      "id": "bb3b3b51fec2421b911781a6853cbe8d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ViewModelBinding::source",
+      "id": "d681224f79a144fc9fb909984ee3de8c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ViewModelBinding::sourceField",
+      "id": "4bd5ebf32dfd41c1bbaa8091988b1db5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ViewModelBinding::sourceKind",
+      "id": "fb2b22cb3d484411b65ff3cb96d7f3f4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ViewModelBinding::targetField",
+      "id": "2f3f69b8736c4d64acc7a4dc003d83af",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ViewModelBinding::widget",
+      "id": "cb921f69058b48e591de90ef2a5839fa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ViewModelDefinition::creation",
+      "id": "7d6784008cd34e4b9fd8281f69987073",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ViewModelDefinition::id",
+      "id": "a44894e284884d4c91a4c07d7c9ca7df",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ViewModelDefinition::name",
+      "id": "441b458de02d4ed9b6aa11f090e7e673",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ViewModelDefinition::optional",
+      "id": "3b9cbde844994edfbf4c14e1ffbe8c83",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ViewModelDefinition::settable",
+      "id": "2dfa930fb21a456d9c84c82389c431d6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ViewModelDefinition::type",
+      "id": "025d8fbafe3043d9be712ef3a29b688d",
       "aliases": [],
       "retired": false
     },
@@ -2907,6 +3033,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::WidgetAsset::extensions_",
+      "id": "81e3293736b94f9699d8f5380b79189d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::WidgetAsset::parent_",
       "id": "4a80b2bdb58e42cdb09862d7baa5d150",
       "aliases": [],
@@ -2917,7 +3050,7 @@
       "name": "rocks::ui::WidgetAsset::propertyBindings_",
       "id": "bb8838e9efbd4d9fb2c9052abfa6dcb0",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
@@ -2931,7 +3064,7 @@
       "name": "rocks::ui::WidgetAsset::viewModelType_",
       "id": "fe18f46381f3445eba49237d9783d8dd",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
@@ -3092,35 +3225,35 @@
       "name": "rocks::ui::WidgetPropertyBinding::once",
       "id": "4224b49ec894401398eab0363dacaae0",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::ui::WidgetPropertyBinding::sourceField",
       "id": "6215cbc6e0cd4b61bacc9f4db28a10f6",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::ui::WidgetPropertyBinding::targetField",
       "id": "f8ec2f21701647cea1f2eb84f4c14c7d",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::ui::WidgetPropertyBinding::twoWay",
       "id": "e709dd00444b4c6789a5a1ecf3e8cb36",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::ui::WidgetPropertyBinding::widget",
       "id": "b44905f4a3c54eaea2ece0b67a137393",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
@@ -3175,6 +3308,13 @@
       "kind": "field",
       "name": "rocks::ui::WidgetTree::root_",
       "id": "88f58dbe5b704fa395ead2adf96188e1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WidgetViewModels::sources_",
+      "id": "4abca82b16784f5390584f028b7d87b7",
       "aliases": [],
       "retired": false
     },
@@ -3823,6 +3963,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::ui::UserWidgetExtension",
+      "id": "4f383a5f91ba488689ced7c2361a54ba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::ui::VectorInputBoxWidget",
       "id": "ca8f919de28c4c50a279c19b342e3420",
       "aliases": [],
@@ -3839,6 +3986,48 @@
       "kind": "type",
       "name": "rocks::ui::VerticalBoxWidgetSlot",
       "id": "d0b1677f74c449a89182d17a1f4c218d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::ViewModelAssetData",
+      "id": "9dcb40b0455a40f68e81220d16b7b3f2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::ViewModelBinding",
+      "id": "94d1d1f2215d467f966ac074a5d97902",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::ViewModelBindingMode",
+      "id": "55bbbc9cb56e40f8923029e78c5e7766",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::ViewModelCreation",
+      "id": "ef8e92b817744efb80119ae56fca4fb4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::ViewModelDefinition",
+      "id": "51a2fbd017f84fd380550313a9591528",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::ViewModelSourceKind",
+      "id": "d0476889429f47728e7854d5aafe69ba",
       "aliases": [],
       "retired": false
     },
@@ -3895,6 +4084,13 @@
       "kind": "type",
       "name": "rocks::ui::WidgetAsset",
       "id": "1ea5647fd6ab497ba2902528f6105f82",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetAssetExtension",
+      "id": "7432f3755e5d42e28dbc39226b704787",
       "aliases": [],
       "retired": false
     },
@@ -3998,6 +4194,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::ui::WidgetListRowHeightMode",
+      "id": "05ee8e40f00740e38cfc3f4a1de42322",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::ui::WidgetMenuPlacement",
       "id": "bd711d0bf17e4e17a2b5cd61ed328bff",
       "aliases": [],
@@ -4071,7 +4274,7 @@
       "name": "rocks::ui::WidgetPropertyBinding",
       "id": "7f5f6455b41f47e5ad853b9c05042e3c",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "type",
@@ -4189,6 +4392,13 @@
       "kind": "type",
       "name": "rocks::ui::WidgetVerticalAlignment",
       "id": "46cf089972dd4695ba4e3adad23de0c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetViewModels",
+      "id": "7b8c8e7dd2454615a0e31605013b6313",
       "aliases": [],
       "retired": false
     },

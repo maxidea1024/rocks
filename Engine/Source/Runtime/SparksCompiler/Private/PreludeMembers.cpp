@@ -160,6 +160,9 @@ constexpr PreludeMember Members[] = {
     {TimeTypeName, "UiDelta", F::Property, "float"},
     {TimeTypeName, "GameSeconds", F::Property, "float"},
     {TimeTypeName, "Frame", F::Property, "int"},
+    // 게임 시계 배율(ScriptRuntime 22장 26.6절 w6-D1 — UE Get/SetGlobalTimeDilation).
+    {TimeTypeName, "Dilation", F::Property, "float"},
+    {TimeTypeName, "SetDilation", F::Method, "(value: float): float"},
 
     {"Clock", "Game", F::Case, ""},
     {"Clock", "UI", F::Case, ""},

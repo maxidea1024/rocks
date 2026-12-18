@@ -100,6 +100,7 @@
 | pause 중 UI 소리의 재생 시간 | 게임이 멈추면 UI 소리의 `PlaybackTime`도 멈춤(`AudioDevice.cpp:4311–4329`), fader 동결은 컴포넌트 `bIsUISound`만 봄 | 실효 UI 값(옵션 OR 분류) 하나로 voice·시계를 함께 판정, UI는 모두 흐름(3.44.2절) | 한 판정이 두 갈래로 갈리지 않게 |
 | pause 중 정지·steal fade | steal fader·FadeOut은 멈춤(delta 0), Stop은 pause를 풀고 512 frame 꼬리(`AudioMixerSource.cpp:1182–1189`) | fade는 mix 시계로 진행해 무음으로 끝남, 꼬리 없음(3.44.3·3.44.5절) | pause 중 소리가 새지 않고 자원이 제때 풀린다 |
 | pause·해제 | fade 없이 source를 건너뜀(`AudioMixerSourceManager.cpp:2059–2071`) | `PauseFadeFrames` 64 frame fade(3.44.5절) | 클릭 방지 |
+| 재생별 pause 중 시계 | `ActiveSound::bIsPaused`여도 `PlaybackTime`은 device delta, fader는 game delta로 진행(`AudioDevice.cpp:4227–4231·4311–4329`), Stop은 pause를 풀고 512 frame 꼬리 | scene pause와 같이 record 시계 동결, Stop은 꼬리 없음(3.58.2절) | 풀린 뒤 fade·ramp가 멈춘 곳에서 이어지고, pause 중 소리가 새지 않는다 |
 | 엔진이 두는 submix | Main·BaseDefault·Reverb·EQ 필수 submix 에셋(`ERequiredSubmixes`) | Master 하나(AU7h부터 `ReverbReturn`), Master 값·BaseDefault는 `SetMasterBus`·`SetBaseDefaultBus`(3.45.2절) | EQ는 레거시, 나머지는 같은 역할 |
 | source당 send 수 | 제한 없음(`TArray`) | `MaxVoiceSends` 8(기본 send 포함), 넘으면 뒤쪽을 버리고 Warning·계수(3.45.7절) | AudioRT 고정 표 |
 | submix 수 | 제한 없음 | 믹서 칸 `maxBuses`(기본 64), 모자라면 send를 버리고 기본 버스는 Master로 — Warning·계수(3.45.8절) | 미리 잡은 버퍼 |

@@ -142,21 +142,27 @@ TN3는 UE `ULandscapeHeightfieldCollisionComponent`(`L/Classes/LandscapeHeightfi
   - `FindLayer(layerInfo, out)` → `TerrainCollisionLayer`(`minimumCollisionRelevanceWeight`, `physicalMaterial` `AssetId`).
   - `FindBodyMaterial(physicalMaterial, out)` → `BodyMaterial`(에디터는 에셋을 불러 `ReadPhysicalBodyMaterial`, 시험은 표).
   - 에디터 구현은 `TerrainEditor`가 칠 layer 원천과 같은 에셋 길로 둔다. 실패는 그 component 충돌을 그대로 두고 Error와 예약 되돌림이다(weight 원천 실패와 같다). 단, 물리 재질 읽기 실패는 그 항목만 기본 재질과 Warning `PhysMaterialUnresolved`다(메시 슬롯과 같다).
+  - 구멍 layer(`EngineTerrainHoleLayerId`)는 `FindLayer`로 묻지 않는다. 문턱(170)만 쓰고 재질은 구멍 번호라 layer 값이 쓰이지 않는다(개정 81).
+  - `FindBodyMaterial`이 돌려준 값은 `IsValidBodyMaterial`이고 `source`가 물은 id여야 한다. 아니면 읽기 실패(`InvalidArgument`)와 같이 다룬다. 빈 id(엔진 기본)는 묻지 않고 `BodyMaterial{}`이다. 표의 id마다 한 번만 묻는다(개정 81).
+  - 읽기 실패 항목의 값은 `BodyMaterial{}`(source 빈 id — 물리가 실제로 쓰는 엔진 기본 재질, hit 결과도 기본)이다. 표 칸은 재질 id별로 따로 남는다(칸 번호는 그대로 `AddUnique` 순서 — 개정 81).
+  - 이 Warning에는 재질 id만 있다. 부르는 쪽(병합 처리)이 component를 알리는 `LogContextScope`를 둔다. 만들 때마다 다시 남긴다(깨진 물리 재질은 고칠 때까지 병합마다 되풀이된다 — 개정 82).
 - **mip.** clamp(`collisionMipLevel`, 0, CeilLogTwo(SSQ + 1) − 1)다(UE `:5389–5390`). 단순 mip도 같다. UE는 저장 값 자체를 clamp하지만(`:6735–6741`) Rocks는 저장 값을 두고 쓸 때 clamp한다(결과는 같다, 크기 셋이 바뀌어도 사용자 값이 남는다 — 리뷰 m8). 단순 형상은 단순 mip > 복잡 mip일 때만 둔다.
 - **크기**(UE `FCollisionSize` `:1476–1482`): subsection 정점 수 = (SSQ + 1) >> mip, `collisionSizeQuads` = NS × (그 값 − 1), `collisionScale` = CSQ / `collisionSizeQuads`(float).
+  - 크기 계산은 `TerrainCollisionBuild::Sizes(texels, collisionMipLevel, simpleCollisionMipLevel)` → `TerrainCollisionSizes`(clamp한 두 mip·`collisionSizeQuads`·`simpleCollisionSizeQuads`·`collisionScale`)로 따로 둔다. 열기 검사(5)가 짝 데이터 크기를 지금 proxy mip과 비교할 때 같은 값을 쓴다(개정 81).
 - **높이**(`UpdateCollisionHeightBuffer` `:1757–1829`):
-  - 병합 높이·법선으로 heightmap mip 사슬을 만든다(`TerrainRenderData::BuildHeightmapMips` — 렌더 데이터와 같은 사슬).
+  - 병합 높이·법선으로 heightmap mip 사슬을 만든다(`TerrainRenderData::BuildHeightmapMips` — 렌더 데이터와 같은 사슬). 만들기 입력은 이 사슬 자체다. 병합 bounds 처리가 이미 만드는 사슬을 그대로 넘겨 두 번 만들지 않는다(개정 81).
   - mip의 texel (subX × subVerts + vx, subY × subVerts + vy)를 충돌 정점 (subX × (subVerts − 1) + vx, …)에 R << 8 | G로 넣는다.
   - subsection은 행 우선 순서이고 공유 경계는 뒤 subsection이 덮는다(UE 반복 순서). mip 0은 병합 높이와 같다.
 - **우세 layer**(`UpdateCollisionLayerData`·`UpdateDominantLayerBuffer` `:1831–1908`):
   - 후보는 component `weightmapLayerAllocations` 순서의 layer 가운데 layer info가 있는 것이고, 그 순서가 `componentLayerInfos`가 된다.
-  - 후보마다 병합 weight 평면을 texel 배치에 넣고 `TerrainRenderData::GenerateMips(Weightmap)`로 같은 mip을 만들어 읽는다(weightmap channel의 mip과 같다).
+  - 입력은 `weightmapLayerAllocations` 순서의 (layer info id, 병합 weight 평면) 목록이다. 빈 id는 후보가 아니다(UE `LayerInfo != nullptr`).
+  - 후보마다 병합 weight 평면을 texel 배치에 넣고 `TerrainRenderData::GenerateMips(Weightmap)`로 같은 mip을 만들어 읽는다(weightmap channel의 mip과 같다 — channel마다 따로 평균하므로 후보 넷씩 한 사슬의 channel에 넣어 `BuildWeightmapMips`로 만든다, 개정 81).
   - 정점마다 우세 = 255, weight = 0에서 시작해 후보를 차례로 본다:
     - 구멍 layer는 weight > 170(`TerrainHoleWeightThreshold`)이면 무조건 이긴다.
     - 다른 layer는 weight > 지금 우세 weight이고 weight ≥ uint8(`minimumCollisionRelevanceWeight` × 255)(버림)이면 이긴다. 같은 weight면 앞 layer가 남는다.
   - 후보가 없으면 표와 우세 layer를 모두 비운다.
 - 단순 데이터는 단순 mip으로 같게 만든다. 칸 재질·재질 표는 2의 규칙으로 정하고 `FindBodyMaterial`로 값을 푼다.
-- 입력 오류(크기 불일치·평면 길이)는 `InvalidArgument`다.
+- 입력 오류(무효 texels·사슬 길이·평면 길이, layer 값 `minimumCollisionRelevanceWeight`가 유한한 [0, 1] 밖, 후보 254개 초과 — 원천에 묻기 전에 확인, 개정 82)는 `InvalidArgument`이고, 만든 데이터가 `TerrainCollisionData::Validate`를 어기면 그 오류다. 범위 밖 mip은 오류가 아니라 clamp다. 실패하면 출력 데이터는 쓰지 않는다(일부만 채워졌을 수 있다 — 호출자는 임시 데이터에 만들고 성공했을 때만 짝에 넣는다, 개정 81).
 
 **5. 갱신 시점**(`TerrainTools`·`TerrainEditor`).
 
