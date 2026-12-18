@@ -563,7 +563,7 @@ Result<uint32> World::RemapRegeneratedHandles(ActorRegenerationRemap remap, void
         changed += entry.listener(entry.owner, remap, user);
     }
 
-    // 끝낸 객체 표는 이 참조 교체가 유일한 소비자다(32.79절 c6b-D1).
+    // 끝낸 객체 테이블은 이 참조 교체가 유일한 소비자다(32.79절 c6b-D1).
     regenerationEnded_.Clear();
     remappingHandles_ = false;
     // 유효 WorldSettings가 재생성으로 바뀌었으면 끝에 한 번 알린다(Level 레코드 handle은 새 Actor가
@@ -577,7 +577,7 @@ bool World::IsEndedForRegeneration(ObjectHandle object) const noexcept {
         return false;
     }
 
-    // Outer 사슬은 유한하다(패키지에서 끝난다). 회수된 객체는 표만 본다.
+    // Outer 사슬은 유한하다(패키지에서 끝난다). 회수된 객체는 테이블만 본다.
     ObjectHandle current = object;
     while (!current.IsNull()) {
         if (regenerationEnded_.Contains(current)) {
@@ -813,9 +813,9 @@ Result<void> World::PrepareRegenerationSlots(Span<const ObjectHandle> actors) no
 
 uint32 World::OriginalRegenerationPosition(ObjectHandle level, uint32 position,
                                            usize count) const noexcept {
-    // 앞 묶음의 채우지 않은 자리(끝냈고 아직 만들지 않았거나 잃은 Actor)는 지금 목록에 없다. 표의
-    // 모든 자리를 같은 기준(표를 시작할 때의 목록)으로 두려고 지금 자리를 그 기준으로 바꾼다:
-    // 기준 번호 o는 o = position + #(o보다 앞인 빠진 자리)를 만족하는 가장 작은 값이다(빠진
+    // 앞 묶음의 채우지 않은 자리(끝냈고 아직 만들지 않았거나 잃은 Actor)는 지금 목록에 없다.
+    // 테이블의 모든 자리를 같은 기준(테이블을 시작할 때의 목록)으로 두려고 지금 자리를 그 기준으로
+    // 바꾼다: 기준 번호 o는 o = position + #(o보다 앞인 빠진 자리)를 만족하는 가장 작은 값이다(빠진
     // 자리마다 뒤를 한 칸씩 민다 — 32.76절 c6a2-D3).
     uint32 original = position;
     for (;;) {
@@ -868,8 +868,8 @@ void World::ReleaseRegenerationSlotAt(usize index) noexcept {
     const ObjectHandle actor = slot.actor;
     slot.ledgerEntry = 0;
     slot.ledgerInstance = 0;
-    // 모두 놓았으면 표를 비운다. 채우지 않고 놓은 자리는 그 Actor가 영구히 빠졌다는 뜻이라 그때까지
-    // 다른 자리의 끼울 번호 계산에 빠진 자리로 남는다(32.76절 c6a2-D3).
+    // 모두 놓았으면 테이블을 비운다. 채우지 않고 놓은 자리는 그 Actor가 영구히 빠졌다는 뜻이라
+    // 그때까지 다른 자리의 끼울 번호 계산에 빠진 자리로 남는다(32.76절 c6a2-D3).
     bool open = false;
     for (const RegenerationSlot& other : regenerationSlots_) {
         open = open || !other.released;
@@ -892,7 +892,7 @@ void World::ReleaseRegenerationSlotAt(usize index) noexcept {
 }
 
 void World::ReleaseOpenRegenerationSlots() noexcept {
-    // 놓을 때 표가 비면 Size가 0이 되어 끝난다.
+    // 놓을 때 테이블이 비면 Size가 0이 되어 끝난다.
     for (usize index = 0; index < regenerationSlots_.Size(); ++index) {
         if (regenerationSlots_[index].released) {
             continue;
@@ -1673,31 +1673,8 @@ Result<void> World::RestoreComponentRegeneration(ObjectHandle component,
 }
 
 Result<void> World::FinishComponentRegeneration(ObjectHandle component) noexcept {
-    const ComponentRecord* entry = componentRecords_.Find(component.slot);
-    if (entry == nullptr || entry->component != component) {
-        return Result<void>::Failure(ErrorCode::StaleHandle);
-    }
-
-    const ObjectHandle actor = entry->actor;
-    ObjectAccessScope scope(Access());
-    auto state = ReadComponentState(component);
-    if (!state) {
-        return Result<void>::Failure(state.Error());
-    }
-
-    if (state.Value() != ComponentState::Constructed) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    // 소유 Actor가 아직 깨지 않았으면 그 FinishSpawning이 OnAwake 뒤에 진행한다(AddComponent와
-    // 같다).
-    const ActorRecord* owner = FindActorRecord(actor);
-    if (owner == nullptr || !(owner->awake || owner->registeredOnly)) {
-        return Result<void>::Success();
-    }
-
-    HookScope hooks(*this);
-    return AdvanceComponent(actor, component);
+    // 미뤄 추가와 같은 진행이다(Docs/Design/EngineRuntime 17.10절).
+    return FinishAddingComponent(component);
 }
 
 } // namespace rocks

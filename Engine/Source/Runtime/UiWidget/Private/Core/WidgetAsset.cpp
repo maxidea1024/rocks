@@ -225,6 +225,8 @@ StringView WidgetCompileDiagnosticName(WidgetCompileDiagnosticCode code) noexcep
         return "ViewModelNotifyMissing";
     case WidgetCompileDiagnosticCode::ViewModelBindingModeInvalid:
         return "ViewModelBindingModeInvalid";
+    case WidgetCompileDiagnosticCode::ViewModelConversionInvalid:
+        return "ViewModelConversionInvalid";
     }
 
     return "Unknown";

@@ -103,6 +103,55 @@ Result<ObjectHandle> World::AddComponent(ObjectHandle actor, TypeId type) noexce
     return AddComponentAt(actor, type, AppendComponentPosition, true);
 }
 
+Result<ObjectHandle> World::AddComponentDeferred(ObjectHandle actor, TypeId type) noexcept {
+    return AddComponentAt(actor, type, AppendComponentPosition, false);
+}
+
+Result<void> World::FinishAddingComponent(ObjectHandle component) noexcept {
+    // AddComponent와 같은 막기다(종료 중·소유 Actor 파괴 대기).
+    if (!CanMutate()) {
+        return Result<void>::Failure(state_ == WorldState::Created ? ErrorCode::InvalidArgument
+                                                                   : ErrorCode::ShuttingDown);
+    }
+
+    const ComponentRecord* entry = componentRecords_.Find(component.slot);
+    if (entry == nullptr || entry->component != component) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    const ObjectHandle actor = entry->actor;
+    const ActorRecord* owner = FindActorRecord(actor);
+    if (owner == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (owner->state == ActorState::PendingDestroy) {
+        return Result<void>::Failure(ErrorCode::Destroyed);
+    }
+
+    // 편집 World는 등록만 하고 상태를 Constructed로 두므로 등록 여부로도 끝냈는지 본다.
+    ObjectAccessScope scope(Access());
+    auto pending = With<Component>(component, [](Component& value) noexcept {
+        return value.state_ == ComponentState::Constructed && !value.registered_;
+    });
+    if (!pending) {
+        return Result<void>::Failure(pending.Error());
+    }
+
+    if (!pending.Value()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 소유 Actor가 아직 깨지 않았으면 그 FinishSpawning이 OnAwake 뒤에 진행한다(AddComponent와
+    // 같다).
+    if (!(owner->awake || owner->registeredOnly)) {
+        return Result<void>::Success();
+    }
+
+    HookScope hooks(*this);
+    return AdvanceComponent(actor, component);
+}
+
 Result<ObjectHandle>
 World::AddComponentAt(ObjectHandle actor, TypeId type, usize position, bool advance,
                       const ComponentRegenerationRecord* regeneration) noexcept {
@@ -679,7 +728,7 @@ Result<void> Component::RecreateSystemStateNow(SystemStateKind kind) noexcept {
     }
 
     recreatingSystemStates_ = static_cast<uint8>(recreatingSystemStates_ & ~bit);
-    // 진행 표지를 푼 뒤 통지한다(통지 안의 다시 만들기가 Busy가 되지 않게 — 7.1.19절).
+    // 진행 마커를 푼 뒤 통지한다(통지 안의 다시 만들기가 Busy가 되지 않게 — 7.1.19절).
     if (destroyed) {
         OnSystemStateChanged(kind, false);
     }
@@ -724,7 +773,7 @@ Result<void> World::RegisterComponentNow(ObjectHandle component) noexcept {
         }
 
         value.registered_ = true;
-        // 상태 bit·등록 표지를 확정한 뒤 만든 순서로 통지한다(7.1.19절).
+        // 상태 bit·등록 마커를 확정한 뒤 만든 순서로 통지한다(7.1.19절).
         for (uint32 index = 0; index < SystemStateKindCount; ++index) {
             const auto kind = static_cast<SystemStateKind>(index);
             if (value.HasSystemState(kind)) {
@@ -794,7 +843,7 @@ void World::FlushSystemStateUpdates() noexcept {
                 auto created = value.CreateSystemState(kind);
                 value.recreatingSystemStates_ =
                     static_cast<uint8>(value.recreatingSystemStates_ & ~bit);
-                // 진행 표지를 푼 뒤 Destroyed → Created 순으로 통지한다(7.1.19절).
+                // 진행 마커를 푼 뒤 Destroyed → Created 순으로 통지한다(7.1.19절).
                 value.OnSystemStateChanged(kind, false);
                 if (created) {
                     value.systemStates_ = static_cast<uint8>(value.systemStates_ | bit);
@@ -902,7 +951,7 @@ Result<void> World::SetComponentAnchor(ObjectHandle component, const Transform& 
     }
 
     // 앵커 설정이 실패할 검사를 frame을 건드리기 전에 한다 — 그 뒤 SetComponentAnchors의
-    // 실패는 앵커 표 새 키 삽입의 할당뿐이다. frame은 앵커 통지(Transform 효과)보다 먼저 바뀌어
+    // 실패는 앵커 테이블 새 키 삽입의 할당뿐이다. frame은 앵커 통지(Transform 효과)보다 먼저 바뀌어
     // 있어야 한다(통지가 월드 행렬을 읽는다).
     if (!anchor.IsValid()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -991,7 +1040,7 @@ Result<void> World::SetComponentAnchors(Span<const ObjectHandle> components,
         }
     }
 
-    // 2) 표를 바꾼다 — 새 키 삽입은 Reserve 뒤에도 삭제 칸 정리로 할당할 수 있어 실패하면 앞
+    // 2) 테이블을 바꾼다 — 새 키 삽입은 Reserve 뒤에도 삭제 칸 정리로 할당할 수 있어 실패하면 앞
     // 항목을 거꾸로 되돌린다(같은 handle이 두 번 있어도 처음 값으로 돌아간다). 이미 있는 키
     // 덮어쓰기·지우기는 할당하지 않는다.
     struct PreviousAnchor {
@@ -1028,8 +1077,8 @@ Result<void> World::SetComponentAnchors(Span<const ObjectHandle> components,
         }
     }
 
-    // 3) 표지·효과(상대 Transform 변경과 같다 — 자손까지 dirty·Transform 통지). 통지가 부른
-    // 코드가 뒤 component의 앵커를 지웠으면(부착 변경) 표지를 세우지 않는다.
+    // 3) 마커·효과(상대 Transform 변경과 같다 — 자손까지 dirty·Transform 통지). 통지가 부른
+    // 코드가 뒤 component의 앵커를 지웠으면(부착 변경) 마커를 세우지 않는다.
     for (const ObjectHandle component : components) {
         (void)With<SceneComponent>(component, [&](SceneComponent& scene) noexcept {
             if (componentAnchors_.Find(component.slot) == nullptr) {
@@ -1143,8 +1192,8 @@ Result<void> World::RecordDeclaredSubobjects(ObjectHandle actor,
         }
     }
 
-    // 부착 부모는 표의 앞쪽 subobject다(등록 검사 — 순환이 없다). hook이 바꾼 값도 같은 규칙으로
-    // 본다.
+    // 부착 부모는 테이블의 앞쪽 subobject다(등록 검사 — 순환이 없다). hook이 바꾼 값도 같은
+    // 규칙으로 본다.
     struct Attachment {
         ObjectHandle parent;
         bool scene = false;
