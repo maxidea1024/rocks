@@ -10,6 +10,7 @@
 #include <ModuleLoader/ModuleStartContext.h>
 #include <World/Camera/Lens/CinematicCameraSettings.generated.h>
 #include <World/Camera/Lens/CinematicCameraSettings.h>
+#include <World/CheatSystem.h>
 #include <World/Debug/LineBatchSubsystem.h>
 #include <World/Navigation/AvoidanceManager.h>
 #include <World/Navigation/AvoidanceSettings.generated.h>
@@ -70,7 +71,7 @@ public:
         }
 
         static const WorldSubsystemType types[] = {LineBatchSubsystem::Type(),
-                                                   AvoidanceManager::Type()};
+                                                   AvoidanceManager::Type(), CheatSystem::Type()};
         if (auto offered =
                 offer_.Offer(catalog.Value().Get(), "World", Span<const WorldSubsystemType>(types));
             !offered) {

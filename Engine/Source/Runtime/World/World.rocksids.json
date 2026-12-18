@@ -4994,6 +4994,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::CheatSet",
+      "id": "b41f63f4cc6648f8a3bb38a90cca9f24",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::CinematicCameraComponent",
       "id": "185bd9abbf634e5cb367c2dc363d8d45",
       "aliases": [],
