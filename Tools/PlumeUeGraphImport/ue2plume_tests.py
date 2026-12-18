@@ -7,7 +7,8 @@ static pins (MapGet output through a reroute, Op all-static and partly static), 
 (stored, unreadable stored → Selector pin, mismatch), Binding variables without a binding name, and
 NiagaraNodeOutputTag (properties, input pins in order without AddPin, map pins Source·Dest, literal
 defaults, unknown severity), and Op generic numeric pins fed by an enum (PU4f3c — PUD119: a linked pin stays generic
-numeric even through a reroute, only the enum literal pin is typed). Exit code 1 when a check fails.
+numeric even through a reroute, only the enum literal pin is typed), and the reader's Base text history DevNotes
+string (06.12.21 PU4f4a — FortniteMainBranch version 260). Exit code 1 when a check fails.
 """
 
 import base64
@@ -251,8 +252,34 @@ def test_static_switch_exposed_selector():
             and raises([switch_node(False, "")], "static switch without a parameter name, a switch constant or a pin"))
 
 
+def fstring_bytes(text):
+    raw = text.encode("latin-1") + b"\0"
+    return struct.pack("<i", len(raw)) + raw
+
+
+def base_text_bytes(dev_notes):
+    # FText: Flags, HistoryType 0(Base), Namespace·Key·SourceString, 그 뒤 DevNotes(버전 260 이상), 끝 표시 정수.
+    data = struct.pack("<Ib", 0, 0) + fstring_bytes("") + fstring_bytes("BE1A5FBE40A5F8EAD1C25084964073AF")
+    data += fstring_bytes("NiagaraFloat")
+    if dev_notes is not None:
+        data += fstring_bytes(dev_notes)
+    return data + struct.pack("<i", -1)
+
+
+def test_text_dev_notes():
+    # Base history FText는 FortniteMainBranch 260 이상에서 DevNotes 문자열이 뒤따른다(06.12.21 PU4f4 — 읽지 않으면
+    # 뒤 pin 필드가 어긋나 SubUV Animation 노드 71개의 pin을 잃었다). 260 미만 꼴은 DevNotes 없이 읽는다.
+    from uasset_reader import Reader
+    with_notes = Reader(base_text_bytes("note"), text_dev_notes=True)
+    text = with_notes.ftext()
+    without_notes = Reader(base_text_bytes(None))
+    old = without_notes.ftext()
+    return (text["text"] == "NiagaraFloat" and text["devNotes"] == "note" and with_notes.i32() == -1
+            and old["text"] == "NiagaraFloat" and "devNotes" not in old and without_notes.i32() == -1)
+
+
 TESTS = [test_output_tag, test_output_tag_map_pins, test_op_static, test_select_selector, test_empty_binding,
-         test_op_enum_numeric_input, test_static_switch_exposed_selector]
+         test_op_enum_numeric_input, test_static_switch_exposed_selector, test_text_dev_notes]
 
 
 def main():
