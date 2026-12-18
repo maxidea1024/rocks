@@ -100,7 +100,9 @@ UE와 같은 규칙이다(`CH/Private/Chaos/CollisionFilterData.cpp:434–513`, 
 | `blockingHit`·`startPenetrating` | 막음 여부·시작 겹침 여부. `IsValidBlockingHit` = 막음 && !시작 겹침 |
 | `faceIndex` | complex hit 삼각형 번호(`returnFaceIndex`) |
 | `component`·`actor` | 맞은 컴포넌트·Actor(약한 참조). weld 자식은 원래 자식 컴포넌트 |
-| `item`·`myItem`·`boneName`·`myBoneName`·`physicalMaterial` | instanced·skeletal·재질 단계에서 채운다 |
+| `item`·`myItem` | 번호 body(뼈 body 9.4절·인스턴스 body 13.2절)면 그 `bodyIndex`(UE `Item` — physics asset body 번호·인스턴스 번호), 아니면 −1 |
+| `boneName`·`myBoneName` | 뼈 body의 뼈 이름(인스턴스 body·컴포넌트 body는 None) |
+| `physicalMaterial` | 맞은 표면의 물리 재질(7.1.32절 PH7b3) |
 
 `OverlapResult`: `component`·`actor`·`item`·`blockingHit`(UE `OverlapResult.h`), `body`(결과를 만든 장면 body — UE `PhysicsObject`. weld 부분이면 뿌리 body, 합친 결과는 처음 나온 body — 장면 질의 하나 안에서는 가장 낮은 handle, `ComponentOverlapAll` body별 합치기는 질의 body 차례로 처음 나온 것 — 2026-12-17 천 환경 충돌 CX7c2b2, ClothSimulation 13.4.9절).
 
