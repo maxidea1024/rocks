@@ -523,17 +523,23 @@ Result<void> LowerLightBakePassSwitch(LoweringContext& context) noexcept {
     return EmitSwitch(context, SwitchOn(context, "LightBakePass", baked.Value(), realtime.Value()));
 }
 
-// UE GIReplace(HLSLMaterialTranslator.cpp:11665–11668): StaticIndirect는 번역하지만 쓰지 않는다.
+// UE GIReplace(HLSLMaterialTranslator.cpp:11665–11668): StaticIndirect는 번역하지만 쓰지 않는다. 조명
+// 굽기 컴파일러는 StaticIndirect다(UE FLightmassMaterialCompiler::GIReplace — LightmassRender.cpp:229,
+// Docs/Design/Ignis 14.9.1절).
 Result<void> LowerGlobalIlluminationPassSwitch(LoweringContext& context) noexcept {
     auto fallback = RequiredInput(context, "Default", "Missing GIReplace input 'Default'");
     if (!fallback || fallback.Value() == NoIrValue) {
         return fallback ? Result<void>::Success() : Result<void>::Failure(fallback.Error());
     }
 
-    auto unused = InputOr(context, "StaticIndirect", fallback.Value());
+    auto baked = InputOr(context, "StaticIndirect", fallback.Value());
     auto dynamic = InputOr(context, "DynamicIndirect", fallback.Value());
-    if (!unused || !dynamic) {
-        return Result<void>::Failure(!unused ? unused.Error() : dynamic.Error());
+    if (!baked || !dynamic) {
+        return Result<void>::Failure(!baked ? baked.Error() : dynamic.Error());
+    }
+
+    if (context.Target(MaterialTargetField::LightBake).lightBake) {
+        return context.Output("Result", baked.Value());
     }
 
     return EmitSwitch(

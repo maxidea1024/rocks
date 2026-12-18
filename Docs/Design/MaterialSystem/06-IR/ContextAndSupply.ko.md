@@ -100,7 +100,7 @@ MS2b는 네 묶음으로 나눈다. 묶음마다 시험을 함께 넣고, 리뷰
 | Rotator | t = Time × speed, RowX = (cos t, −1 × sin t), RowY = (sin t, cos t), O = (centerX, centerY). 좌표가 Float3면 Append(Append(dot(RowX, uv.xy − O), dot(RowY, uv.xy − O)) + O, uv.z), 아니면 Append(dot(RowX, uv − O), dot(RowY, uv − O)) + O | `:5676–5713` |
 | TruncateWorldPosition | Input이 Double이면 Float로, 아니면 그대로. 연결 없으면 `MissingInput` | `HLSLMaterialTranslator.cpp:4857–4881` |
 | ObjectLocalBounds·Bounds·PreSkinnedLocalBounds | Half Extents·Extents·Min·Max = 표의 *LocalBoundsHalf·Full·Min·Max(Bounds는 `type`으로 Instance·Object·PreSkinned). 영역은 표(Surface·Volume — V6) | `:6327–6397`. UE의 decal 영역 전용 문구 대신 V6 공통 문구다 |
-| ReflectionVector | CustomWorldNormal이 연결되면 N(Float3로 맞춤, `normalizeCustomWorldNormal`이면 normalize) → −CameraVector + N × dot(N, CameraVector) × 2(픽셀 전용 CameraVector가 V4를 낸다), 아니면 ReflectionVector 값 | `:5879–5908`, `MaterialTemplate.ush:2674–2682` |
+| ReflectionVector | CustomWorldNormal이 연결되면 N(Float3로 맞춤, `normalizeCustomWorldNormal`이면 normalize) → −CameraVector + N × dot(N, CameraVector) × 2(픽셀 전용 CameraVector가 V4를 낸다), 아니면 ReflectionVector 값. 대상 `lightBake`면 N을 번역한 뒤 상수 (0, 0, −1)이다(UE `FLightmassMaterialCompiler::ReflectionAboutCustomWorldNormal` — `ED/Lightmass/LightmassRender.cpp:168–171`, 개정 145) | `:5879–5908`, `MaterialTemplate.ush:2674–2682` |
 | XrPassthroughCameraUv | L = lerp(XrPassthroughCameraUv0, XrPassthroughCameraUv1, uv.x), 결과 = lerp(L.xy, L.zw, uv.y). 연결 없으면 `MissingInput` | `:14061–14072` |
 
 - `MATERIAL_NUM_TEXCOORDS`는 진입점에서 닿는 TexCoord의 최대 상수 색인 + 1이다(UE 정점·픽셀 UV 할당의 합 — 정점 입력에서 읽을 채널 수, 7.3절).
@@ -160,7 +160,7 @@ MS2b는 네 묶음으로 나눈다. 묶음마다 시험을 함께 넣고, 리뷰
 | ShadowPassSwitch·ReflectionCaptureSwitch·MeshPaintTextureSwitch | Select(조건 값 ShadowPass·ReflectionCapturePass·MeshPaintTextureValid, 대체 입력, Default). 두 입력 모두 필수 | `HLSLMaterialTranslator.cpp:11670–11688, 9142–9145` |
 | VirtualizedGeometryPassSwitch | 대상이 virtualized geometry를 지원하면 Select(VirtualizedGeometryPass, Nanite, Default), 아니면 Default(Nanite 입력은 번역하지 않는다) | `MaterialExpressions.cpp:18648` |
 | LightBakePassSwitch | 대상 컴파일러가 조명 굽기면 Lightmass, 아니면 Select(LightBakePass, Lightmass, Realtime)(값 없는 쪽이 있으면 남은 쪽) | `:17580–17601` |
-| GlobalIlluminationPassSwitch | Select(GlobalIlluminationPass, DynamicIndirect, Default). StaticIndirect·DynamicIndirect가 없으면 Default. StaticIndirect는 UE처럼 번역하지만 쓰지 않는다(오류는 남는다) | `HLSLMaterialTranslator.cpp:11665–11668` |
+| GlobalIlluminationPassSwitch | Select(GlobalIlluminationPass, DynamicIndirect, Default). StaticIndirect·DynamicIndirect가 없으면 Default. StaticIndirect는 UE처럼 번역하지만 쓰지 않는다(오류는 남는다). 대상 `lightBake`면 StaticIndirect(없으면 Default)다(UE `FLightmassMaterialCompiler::GIReplace` — `LightmassRender.cpp:229`, 개정 145) | `HLSLMaterialTranslator.cpp:11665–11668` |
 | RayTracingQualitySwitch | 대상이 ray tracing을 지원하면 Select(RayTracingPass, RayTraced, Normal), 아니면 Normal(RayTraced는 번역하지 않는다) | `MaterialExpressions.cpp:17757–17775` |
 | PathTracingQualitySwitch | Select(PathTracingPass, PathTraced, Normal). 두 입력 모두 필수("Missing PathTracingQualitySwitch input 'Normal'"·"'PathTraced'") | `:17808–17838` |
 | PathTracingRayTypeSwitch | Main에서 시작해 Shadow·IndirectDiffuse·IndirectSpecular·IndirectVolume 순서로 Select(그 광선 종류 조건 값, 입력, 앞 결과)를 겹친다(뒤가 이긴다). 연결 없는 입력은 Main | `HLSLMaterialTranslator.cpp:11700–11709`(광선마다 실행 중 값) |

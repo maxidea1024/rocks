@@ -421,6 +421,50 @@ TEST(MaterialCoordinates_ReflectionAboutCustomNormal) {
     CHECK(HasOnlyErrorAt(vertex, MaterialDiagnosticCode::StageViolation, reflection));
 }
 
+// 조명 굽기 대상의 사용자 노멀 반사는 상수 (0, 0, −1)이다(UE FLightmassMaterialCompiler — Docs/Design/
+// Ignis 14.9.1절). 입력은 번역하고(오류는 남는다) CameraVector는 읽지 않는다. 연결이 없으면 지금처럼
+// ReflectionVector 문맥 값이다.
+TEST(MaterialCoordinates_ReflectionAboutCustomNormalLightBake) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    MaterialTranslationTarget bake;
+    bake.lightBake = true;
+    {
+        GraphFixture fixture(env);
+        const Guid reflection = fixture.Add("Material.ReflectionVector");
+        const Guid normal = fixture.Add("Material.VertexNormal");
+        fixture.Connect(normal, "Result", reflection, "CustomWorldNormal");
+        fixture.Connect(reflection, "Result", OutputNodeId, "BaseColor");
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(fixture, Traits(), out, bake));
+        REQUIRE(out.succeeded);
+        const float down[] = {0.0f, 0.0f, -1.0f};
+        CHECK(IsFloatResult(out, "BaseColor", Span<const float>(down)));
+        CHECK(!HasExtern(out, "CameraVector"));
+    }
+
+    {
+        GraphFixture fixture(env);
+        const Guid reflection = fixture.Add("Material.ReflectionVector");
+        fixture.Connect(reflection, "Result", OutputNodeId, "BaseColor");
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(fixture, Traits(), out, bake));
+        REQUIRE(out.succeeded);
+        CHECK(HasExtern(out, "ReflectionVector"));
+    }
+
+    {
+        GraphFixture fixture(env);
+        const Guid reflection = fixture.Add("Material.ReflectionVector");
+        // 연결 없는 Ddx는 번역 오류(MissingInput)다.
+        fixture.Connect(fixture.Add("Material.Ddx"), "Result", reflection, "CustomWorldNormal");
+        fixture.Connect(reflection, "Result", OutputNodeId, "BaseColor");
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(fixture, Traits(), out, bake));
+        CHECK(!out.succeeded);
+    }
+}
+
 // TruncateWorldPosition: Double은 Float로, Float는 그대로, 연결이 없으면 MissingInput.
 TEST(MaterialCoordinates_TruncateWorldPosition) {
     TranslatorEnv env;
