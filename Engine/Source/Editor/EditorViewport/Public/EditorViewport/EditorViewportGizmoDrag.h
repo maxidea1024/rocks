@@ -20,7 +20,8 @@ struct EditorViewportGizmoDelta {
 };
 
 // gizmo 끌기 수학이다(Docs/Design/RocksStrata 42.8절 4 — UE TRS gizmo: 이동은 상호작용 평면,
-// 회전은 ScreenArc·고리 면이 옆으로 서면 화면 접선, arcball, 크기는 화면 거리 비). 시작 때
+// 회전은 ScreenArc·고리 면이 옆으로 서면 화면 접선, arcball, 크기는 UE FromStart·Directional —
+// 누른 자리에서 화면 축 방향으로 끈 거리 / 고정 길이). 시작 때
 // 틀·투영을 고정하고 Update마다 시작 픽셀과 지금 픽셀로 다시 셈한다.
 //
 // 사용 예:
@@ -31,8 +32,9 @@ struct EditorViewportGizmoDelta {
 //   }
 class ROCKS_EDITORVIEWPORT_API EditorViewportGizmoDrag {
 public:
-    // part 끌기를 pixel에서 시작한다. part가 None이거나 state 틀을 이 투영에서 볼 수 없으면
-    // 거짓이다 (끌기 없음).
+    // part 끌기를 pixel에서 시작한다. part가 None이거나, state 틀을 이 투영에서 볼 수 없거나, 시작
+    // 광선이 상호작용 평면을 못 맞히거나, 끌 화면 방향을 정할 수 없으면(축이 눈과 나란함 등)
+    // 거짓이다(끌기 없음).
     bool Begin(const EditorViewportProjection& projection, const EditorViewportGizmoState& state,
                EditorViewportGizmoPart part, const Vec2d& pixel) noexcept;
 
@@ -77,6 +79,8 @@ private:
     Vec2d screenTangent_{};
     double angle_ = 0.0;
     double lastRawAngle_ = 0.0;
+    // 크기: 끌 화면 방향(단위, 화면 y 아래)이다.
+    Vec2d scaleDirection_{};
     // 앞 걸음 결과다(맞힘 실패 걸음이 둔다).
     EditorViewportGizmoDelta last_{};
 };

@@ -113,6 +113,7 @@ Result<void> LevelViewportGizmo::Connect() noexcept {
     targets_.Clear();
     transaction_ = 0;
     written_ = false;
+    failed_ = false;
     hovered_ = EditorViewportGizmoPart::None;
     WorldDocument* document = session_.Document();
     if (document == nullptr) {
@@ -236,9 +237,22 @@ bool LevelViewportGizmo::OnLeftDown(const EditorViewportPointer& pointer) noexce
 
     pivot_ = frame->origin;
     written_ = false;
-    writeFailureNoted_ = false;
+    failed_ = false;
     viewport_.RequestRedraw();
     return true;
+}
+
+void LevelViewportGizmo::StepDrag(const Vec2d& pixel) noexcept {
+    // 쓰기가 한 번 실패하면 남은 걸음은 버리고 놓을 때 모두 되돌린다(일부만 쓴 값을 남기지 않는다).
+    if (failed_) {
+        return;
+    }
+
+    if (!ApplyDelta(drag_.Update(pixel))) {
+        failed_ = true;
+    }
+
+    viewport_.RequestRedraw();
 }
 
 void LevelViewportGizmo::OnLeftDrag(const EditorViewportPointer& pointer) noexcept {
@@ -246,8 +260,7 @@ void LevelViewportGizmo::OnLeftDrag(const EditorViewportPointer& pointer) noexce
         return;
     }
 
-    ApplyDelta(drag_.Update(pointer.pixel));
-    viewport_.RequestRedraw();
+    StepDrag(pointer.pixel);
 }
 
 void LevelViewportGizmo::OnLeftUp(const EditorViewportPointer& pointer) noexcept {
@@ -255,7 +268,7 @@ void LevelViewportGizmo::OnLeftUp(const EditorViewportPointer& pointer) noexcept
         return;
     }
 
-    ApplyDelta(drag_.Update(pointer.pixel));
+    StepDrag(pointer.pixel);
     FinishDrag();
     UpdateHover(pointer);
 }
@@ -381,32 +394,22 @@ bool LevelViewportGizmo::CollectTargets() noexcept {
         }
 
         auto read = world->With<SceneComponent>(root, [root](SceneComponent& scene) noexcept {
-            Optional<LevelViewportGizmoTarget> target;
-            const Transform relative = scene.RelativeTransform();
-            auto worldInverse = scene.WorldMatrix().TryInverse();
-            auto relativeRotation = relative.rotation.TryNormalize();
-            if (!worldInverse || !relativeRotation) {
-                return target;
-            }
-
             LevelViewportGizmoTarget value;
             value.root = root;
-            value.startRelative = relative;
+            value.startRelative = scene.RelativeTransform();
             value.startWorldLocation = scene.WorldLocation();
             value.startWorldRotation = scene.WorldQuaternion();
-            value.frameInverse = worldInverse.Value() * relative.ToMatrix();
-            value.frameRotation = value.startWorldRotation * relativeRotation.Value().Conjugate();
-            target = value;
-            return target;
+            return value;
         });
-        if (!read || !read.Value()) {
-            // 0 크기 등으로 world 행렬을 되돌릴 수 없는 actor는 빠진다.
+        if (!read) {
+            // 선택 목록과 World가 어긋났다(같은 프레임에 지워짐 등) — 그 actor는 빠진다.
             Log::Warning(LogLevelEditor,
-                         "The gizmo skips an actor whose transform cannot be inverted");
+                         "The gizmo skips an actor whose root cannot be read ({Error})",
+                         ErrorCodeName(read.Error()));
             continue;
         }
 
-        if (auto added = targets_.TryPushBack(*read.Value()); !added) {
+        if (auto added = targets_.TryPushBack(read.Value()); !added) {
             Log::Warning(LogLevelEditor, "The gizmo could not list the selected actors ({Error})",
                          ErrorCodeName(added.Error()));
             targets_.Clear();
@@ -417,38 +420,27 @@ bool LevelViewportGizmo::CollectTargets() noexcept {
     return !targets_.IsEmpty();
 }
 
-void LevelViewportGizmo::ApplyDelta(const EditorViewportGizmoDelta& delta) noexcept {
-    if (!IsIdentityDelta(delta)) {
-        written_ = true;
+bool LevelViewportGizmo::ApplyDelta(const EditorViewportGizmoDelta& delta) noexcept {
+    World* world = session_.GetWorld();
+    if (world == nullptr) {
+        return false;
     }
 
     const EditorViewportGizmoMode mode = EditorViewportGizmoModeOf(drag_.Part());
-    for (const LevelViewportGizmoTarget& target : targets_) {
+    for (LevelViewportGizmoTarget& target : targets_) {
         Vec3d worldLocation = target.startWorldLocation;
+        Quatd worldRotation = target.startWorldRotation;
+        Vec3d relativeScale = target.startRelative.scale;
         switch (mode) {
         case EditorViewportGizmoMode::Translate:
             worldLocation = target.startWorldLocation + delta.translation;
             break;
-        case EditorViewportGizmoMode::Rotate: {
+        case EditorViewportGizmoMode::Rotate:
             // pivot 둘레로 위치와 회전을 함께 돌린다(UE GizmoManipulationDeltaUpdate).
             worldLocation =
                 pivot_ + delta.rotation.RotateVector(target.startWorldLocation - pivot_);
-            const Quatd worldRotation = delta.rotation * target.startWorldRotation;
-            auto relative = (target.frameRotation.Conjugate() * worldRotation).TryNormalize();
-            if (!relative) {
-                break;
-            }
-
-            const double parts[QuaternionCount] = {relative.Value().x, relative.Value().y,
-                                                   relative.Value().z, relative.Value().w};
-            for (usize index = 0; index < QuaternionCount; ++index) {
-                if (!WriteComponent(target.root, RotationPaths[index], parts[index])) {
-                    return;
-                }
-            }
-
+            worldRotation = delta.rotation * target.startWorldRotation;
             break;
-        }
         case EditorViewportGizmoMode::Scale: {
             // 상대 크기에 곱하고, 위치도 pivot에서 actor 회전 틀로 본 차이에 같은 비를 곱한다(UE
             // AActor::EditorApplyScale).
@@ -456,10 +448,8 @@ void LevelViewportGizmo::ApplyDelta(const EditorViewportGizmoDelta& delta) noexc
             for (usize axis = 0; axis < AxisCount; ++axis) {
                 const double start = AxisOf(target.startRelative.scale, axis);
                 const double scaled = ClampScale(start * AxisOf(delta.scale, axis), start);
+                AxisOf(relativeScale, axis) = scaled;
                 AxisOf(ratio, axis) = start != 0.0 ? scaled / start : 1.0;
-                if (!WriteComponent(target.root, ScalePaths[axis], scaled)) {
-                    return;
-                }
             }
 
             const Vec3d local =
@@ -470,14 +460,56 @@ void LevelViewportGizmo::ApplyDelta(const EditorViewportGizmoDelta& delta) noexc
         }
         }
 
-        const Vec3d relativeLocation = target.frameInverse.TransformPoint(worldLocation);
+        // 부모 틀·socket·절대 성분은 SceneComponent가 SetWorldLocationAndRotation과 같은 식으로
+        // 바꾼다(42.8절 4).
+        auto relative = world->With<SceneComponent>(
+            target.root, [&worldLocation, &worldRotation](SceneComponent& scene) noexcept {
+                return scene.TryRelativeTransformForWorld(worldLocation, worldRotation);
+            });
+        if (!relative) {
+            Log::Warning(LogLevelEditor,
+                         "The gizmo could not convert a world transform to the parent frame "
+                         "({Error}); the drag is cancelled",
+                         ErrorCodeName(relative.Error()));
+            return false;
+        }
+
+        if (mode == EditorViewportGizmoMode::Rotate) {
+            const Quatd& rotation = relative.Value().rotation;
+            const double parts[QuaternionCount] = {rotation.x, rotation.y, rotation.z, rotation.w};
+            for (usize index = 0; index < QuaternionCount; ++index) {
+                if (!WriteComponent(target.root, RotationPaths[index], parts[index])) {
+                    return false;
+                }
+            }
+        } else if (mode == EditorViewportGizmoMode::Scale) {
+            for (usize axis = 0; axis < AxisCount; ++axis) {
+                if (!WriteComponent(target.root, ScalePaths[axis], AxisOf(relativeScale, axis))) {
+                    return false;
+                }
+            }
+        }
+
+        // 자리가 시작 그대로면(혼자 돌리거나 키운 pivot actor) 위치를 쓰지 않는다 — 행렬 반올림이
+        // 기록에 들어가지 않는다. 한 번 쓴 actor는 제자리로 돌아올 때도 쓴다.
+        if (worldLocation == target.startWorldLocation && !target.locationWritten) {
+            continue;
+        }
+
+        target.locationWritten = true;
         for (usize axis = 0; axis < AxisCount; ++axis) {
             if (!WriteComponent(target.root, TranslationPaths[axis],
-                                AxisOf(relativeLocation, axis))) {
-                return;
+                                AxisOf(relative.Value().translation, axis))) {
+                return false;
             }
         }
     }
+
+    if (!IsIdentityDelta(delta)) {
+        written_ = true;
+    }
+
+    return true;
 }
 
 bool LevelViewportGizmo::WriteComponent(ObjectHandle root, StringView path, double value) noexcept {
@@ -503,12 +535,10 @@ bool LevelViewportGizmo::WriteComponent(ObjectHandle root, StringView path, doub
     const CommandResult set =
         session_.Commands().SetProperty(header, targets, parsed.View(), field);
     if (!set.IsSuccess()) {
-        if (!writeFailureNoted_) {
-            writeFailureNoted_ = true;
-            Log::Warning(LogLevelEditor, "The gizmo could not write '{Field}' ({Status}, {Issue})",
-                         path, CommandStatusName(set.status), CommandIssueName(set.issue));
-        }
-
+        Log::Warning(LogLevelEditor,
+                     "The gizmo could not write '{Field}' ({Status}, {Issue}); the drag is "
+                     "cancelled",
+                     path, CommandStatusName(set.status), CommandIssueName(set.issue));
         return false;
     }
 
@@ -526,9 +556,10 @@ void LevelViewportGizmo::FinishDrag() noexcept {
         CommandHeader header;
         header.document = listened_->Id();
         header.transactionId = transaction_;
-        // 움직이지 않았으면 기록 없이 닫는다(STD245).
-        const CommandResult closed = written_ ? session_.Commands().EndTransaction(header)
-                                              : session_.Commands().CancelTransaction(header);
+        // 움직이지 않았거나 쓰기가 실패했으면 기록 없이 닫는다(STD245 — 실패면 쓴 것까지 되돌린다).
+        const CommandResult closed = written_ && !failed_
+                                         ? session_.Commands().EndTransaction(header)
+                                         : session_.Commands().CancelTransaction(header);
         if (!closed.IsSuccess()) {
             Log::Warning(LogLevelEditor, "The gizmo could not close its edit ({Status}, {Issue})",
                          CommandStatusName(closed.status), CommandIssueName(closed.issue));
@@ -537,6 +568,7 @@ void LevelViewportGizmo::FinishDrag() noexcept {
 
     transaction_ = 0;
     written_ = false;
+    failed_ = false;
     viewport_.RequestRedraw();
 }
 

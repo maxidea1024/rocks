@@ -312,6 +312,12 @@ Vec3d GizmoAnchorOf(const detail::GizmoSpace& space, Part part) noexcept {
         return space.origin + space.axes[axis] * (detail::GizmoPlanarOffset * space.unitWorld);
     }
 
+    if (axis >= 0) {
+        // 회전 고리는 카메라 쪽 반원의 가운데 점이다(셋이 모두 원점이면 순서가 정해지지 않는다).
+        const detail::GizmoRingBasis basis = detail::MakeGizmoRingBasis(space, axis);
+        return space.origin + basis.u * (detail::GizmoRingRadius * space.unitWorld);
+    }
+
     const int32 normal = detail::GizmoPlaneNormalIndexOf(part);
     if (normal >= 0) {
         const Vec3d a = space.axes[(normal + 1) % 3];

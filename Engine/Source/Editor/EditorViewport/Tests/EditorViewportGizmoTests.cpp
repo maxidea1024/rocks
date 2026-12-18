@@ -7,9 +7,9 @@
 #include <TestSupport/Test.h>
 
 // 편집 viewport 변환 gizmo 시험이다(Docs/Design/RocksStrata 42.8절 7): 투영 왕복(원근·직교), 화면
-// 일정 크기(거리 두 배여도 축 끝 잡기가 같은 픽셀), 잡기(축 끝·평면 손잡이·고리·숨긴 축·arcball은
+// 일정 크기(거리 두 배여도 축 끝 잡기가 같은 픽셀), 잡기(축 끝·평면 손잡이·고리·arcball은
 // 다른 것이 없을 때만), 그리기(Foreground 삼각형·끄는 중 한 부위), 끌기 수학(축 이동은 축 위만·
-// 평면 이동·잡은 고리 점이 커서를 따라감·크기 비).
+// 평면 이동·잡은 고리 점이 커서를 따라감·크기 비 — UE FromStart·Directional), 보기 따라 축 숨김.
 
 using namespace rocks;
 
@@ -41,6 +41,8 @@ constexpr double GizmoTranslateHandleUnits = 79.0;
 constexpr double GizmoRingUnits = 70.0;
 // 평면 손잡이 가운데(gizmo 단위 — 두 축 50 자리)다.
 constexpr double GizmoPlanarUnits = 50.0;
+// 크기 끌기 나눗수(픽셀 — UE AxisOffsetFromCenter 20 + AxisLength 62 × 1.5)다.
+constexpr double GizmoScaleDivisor = 20.0 + 62.0 * 1.5;
 
 EditorViewportGizmoState MakeGizmoState(EditorViewportGizmoMode mode,
                                         const Vec3d& origin = Vec3d::Zero()) noexcept {
@@ -164,7 +166,8 @@ TEST(EditorViewport_GizmoHitTest) {
               *projection, rotate, GizmoPixelAt(*projection, origin, ringFront, GizmoRingUnits)) ==
           EditorViewportGizmoPart::RotateZ);
     const Vec2d originPixel = *projection->WorldToPixel(origin);
-    // 위에서 내려다보면 X·Y 고리는 원점을 지나는 선이고 Z 고리는 원이다 — 그 사이 빈 곳이 arcball이다.
+    // 위에서 내려다보면 X·Y 고리는 원점을 지나는 선이고 Z 고리는 원이다 — 그 사이 빈 곳이
+    // arcball이다.
     EditorViewportCamera above;
     above.perspective.location = Vec3d(0.0, 0.0, 1000.0);
     above.perspective.rotation = Rotator<double>(-89.0, 0.0, 0.0);
@@ -175,16 +178,6 @@ TEST(EditorViewport_GizmoHitTest) {
           EditorViewportGizmoPart::RotateArcball);
     CHECK(HitTestEditorViewportGizmo(*projection, rotate, Vec2d(5.0, 5.0)) ==
           EditorViewportGizmoPart::None);
-
-    // 숨긴 축: X 축을 따라 보면(cos ≥ 0.998) X 손잡이를 잡을 수 없다.
-    EditorViewportCamera alongX;
-    alongX.perspective.location = Vec3d(-1000.0, 0.0, 0.0);
-    alongX.perspective.rotation = Rotator<double>(0.0, 0.0, 0.0);
-    auto axial = EditorViewportProjection::Make(alongX, GizmoTestSize);
-    REQUIRE(axial);
-    const Vec2d center = *axial->WorldToPixel(origin);
-    CHECK(HitTestEditorViewportGizmo(*axial, translate, center) !=
-          EditorViewportGizmoPart::TranslateX);
 
     // 틀이 유한하지 않거나 눈 뒤면 아무것도 잡지 않는다.
     EditorViewportGizmoState behind =
@@ -307,6 +300,7 @@ TEST(EditorViewport_GizmoDragRotateFollowsCursor) {
 }
 
 TEST(EditorViewport_GizmoDragScaleRatio) {
+    // UE FromStart·Directional: 비 = 1 + 화면 방향으로 끈 거리 / (20 + 62 × 1.5)다(42.8절 4).
     const EditorViewportCamera camera;
     auto projection = EditorViewportProjection::Make(camera, GizmoTestSize);
     REQUIRE(projection);
@@ -314,25 +308,85 @@ TEST(EditorViewport_GizmoDragScaleRatio) {
     const EditorViewportGizmoState state = MakeGizmoState(EditorViewportGizmoMode::Scale);
     const Vec2d originPixel = *projection->WorldToPixel(origin);
 
-    // 균일: 원점에서 커서까지 거리가 두 배면 세 성분 모두 2다.
+    // 균일: 방향은 화면 오른쪽 위다. 나눗수만큼 끌면 2, 반대로 절반이면 0.5, 직각이면 그대로다.
+    const Vec2d upRight = Vec2d(1.0, -1.0) / math::Sqrt(2.0);
+    const Vec2d downRight = Vec2d(1.0, 1.0) / math::Sqrt(2.0);
     EditorViewportGizmoDrag drag;
     const Vec2d start = originPixel + Vec2d(4.0, 3.0);
     REQUIRE(drag.Begin(*projection, state, EditorViewportGizmoPart::ScaleUniform, start));
-    EditorViewportGizmoDelta delta = drag.Update(originPixel + Vec2d(8.0, 6.0));
+    EditorViewportGizmoDelta delta = drag.Update(start + upRight * GizmoScaleDivisor);
     CHECK(math::Abs(delta.scale.x - 2.0) <= GizmoValueTolerance);
     CHECK(math::Abs(delta.scale.y - 2.0) <= GizmoValueTolerance);
     CHECK(math::Abs(delta.scale.z - 2.0) <= GizmoValueTolerance);
     CHECK(delta.translation == Vec3d::Zero());
+    delta = drag.Update(start - upRight * (GizmoScaleDivisor * 0.5));
+    CHECK(math::Abs(delta.scale.x - 0.5) <= GizmoValueTolerance);
+    delta = drag.Update(start + downRight * 40.0);
+    CHECK(math::Abs(delta.scale.x - 1.0) <= GizmoValueTolerance);
+    // 제자리로 돌아오면 변화가 없다(걸음 누적 없음).
+    delta = drag.Update(start);
+    CHECK(delta.scale == Vec3d(1.0, 1.0, 1.0));
     drag.End();
 
-    // 축: 잡은 성분만 바뀐다.
+    // 축: 그 축의 화면 방향으로 나눗수만큼 끌면 잡은 성분만 2다. 누른 자리는 상관없다(시작 기준).
     const Vec2d handle = GizmoPixelAt(*projection, origin, Vec3d::UnitX(), 62.0);
+    const Vec2d alongX = (handle - originPixel) / PixelLength(handle - originPixel);
     REQUIRE(drag.Begin(*projection, state, EditorViewportGizmoPart::ScaleX, handle));
-    delta = drag.Update(originPixel + (handle - originPixel) * 1.5);
-    CHECK(math::Abs(delta.scale.x - 1.5) <= 1.0e-3);
+    delta = drag.Update(handle + alongX * GizmoScaleDivisor);
+    CHECK(math::Abs(delta.scale.x - 2.0) <= GizmoValueTolerance);
     CHECK(delta.scale.y == 1.0);
     CHECK(delta.scale.z == 1.0);
+    // 축에 직각으로 끈 만큼은 셈하지 않는다.
+    delta = drag.Update(handle + Vec2d(-alongX.y, alongX.x) * 50.0);
+    CHECK(math::Abs(delta.scale.x - 1.0) <= GizmoValueTolerance);
     drag.End();
+
+    // 평면 XY: 두 축 화면 방향 합(정규화)으로 끌면 두 성분이 함께 바뀌고 Z는 그대로다.
+    const Vec2d handleY = GizmoPixelAt(*projection, origin, Vec3d::UnitY(), 62.0);
+    const Vec2d alongY = (handleY - originPixel) / PixelLength(handleY - originPixel);
+    const Vec2d sum = alongX + alongY;
+    const Vec2d alongXY = sum / PixelLength(sum);
+    const Vec2d planar = GizmoPixelAt(*projection, origin, Vec3d(1.0, 1.0, 0.0), GizmoPlanarUnits);
+    REQUIRE(drag.Begin(*projection, state, EditorViewportGizmoPart::ScaleXY, planar));
+    delta = drag.Update(planar + alongXY * GizmoScaleDivisor);
+    CHECK(math::Abs(delta.scale.x - 2.0) <= GizmoValueTolerance);
+    CHECK(math::Abs(delta.scale.y - 2.0) <= GizmoValueTolerance);
+    CHECK(delta.scale.z == 1.0);
+    drag.End();
+
+    // 축이 눈과 나란하면(화면 방향 없음) 끌기를 시작하지 않는다.
+    EditorViewportCamera alongView;
+    alongView.perspective.location = Vec3d(-1000.0, 0.0, 0.0);
+    alongView.perspective.rotation = Rotator<double>(0.0, 0.0, 0.0);
+    auto axial = EditorViewportProjection::Make(alongView, GizmoTestSize);
+    REQUIRE(axial);
+    CHECK(
+        !drag.Begin(*axial, state, EditorViewportGizmoPart::ScaleX, *axial->WorldToPixel(origin)));
+    CHECK(!drag.IsActive());
+}
+
+TEST(EditorViewport_GizmoHidesAxisAlongView) {
+    // X 축과 보는 방향의 cos이 0.998 이상이면 X 손잡이를 그리지 않는다(UE
+    // DefaultViewDependentAxialMaxCosAngleTol). 3.1°(cos 0.99854)는 숨고 4.05°(cos 0.99750)는
+    // 보인다 — 평면 손잡이는 두 각에서 같다(Y 법선 cos 0.054·0.071 모두 0.052 위).
+    SystemAllocator allocator;
+    const double yaws[] = {3.1, 4.05};
+    usize counts[2] = {};
+    for (usize index = 0; index < 2; ++index) {
+        const double radians = math::DegreesToRadians(yaws[index]);
+        EditorViewportCamera camera;
+        camera.perspective.location = Vec3d(math::Cos(radians), math::Sin(radians), 0.0) * -1000.0;
+        camera.perspective.rotation = Rotator<double>(0.0, yaws[index], 0.0);
+        auto projection = EditorViewportProjection::Make(camera, GizmoTestSize);
+        REQUIRE(projection);
+        SceneViewElements out(allocator);
+        REQUIRE(AppendEditorViewportGizmo(*projection,
+                                          MakeGizmoState(EditorViewportGizmoMode::Translate), out));
+        counts[index] = out.Triangles(render::RenderDepthGroup::Foreground).Size();
+    }
+
+    CHECK(counts[0] > 0);
+    CHECK(counts[1] > counts[0]);
 }
 
 } // namespace editor_viewport_gizmo_tests_file

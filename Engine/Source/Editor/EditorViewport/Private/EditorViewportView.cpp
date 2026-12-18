@@ -241,12 +241,22 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
     // 입력 hook이 받은 왼쪽 누름은 뗄 때까지 hook 몫이다(42.8절 2 STD251 — 다른 단추는 삼킨다).
     if (interactionPress_) {
         reply.handled = true;
+        const Optional<EditorViewportPointer> pointer = PointerOf(event.position, event.userId);
         if (event.type == ui::PointerEventType::Move) {
-            interaction_->OnLeftDrag(PointerOf(event.position, event.userId));
+            // 자리를 모르는 걸음은 건너뛴다(다음 걸음이 시작 대비로 다시 셈한다).
+            if (pointer) {
+                interaction_->OnLeftDrag(*pointer);
+            }
         } else if (event.type == ui::PointerEventType::Up &&
                    event.button == input::MouseButton::Left) {
-            interactionPress_ = false;
-            interaction_->OnLeftUp(PointerOf(event.position, event.userId));
+            if (pointer) {
+                interactionPress_ = false;
+                interaction_->OnLeftUp(*pointer);
+            } else {
+                // 뗀 자리를 모르면 마지막 걸음 값으로 닫는다.
+                LoseInteractionPress();
+            }
+
             reply.releaseCapture = true;
         } else if (event.type == ui::PointerEventType::Cancel) {
             LoseInteractionPress();
@@ -263,14 +273,21 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
             return reply;
         }
 
-        if (*button == EditorViewportButton::Left && !navigation_.AnyButtonDown() &&
-            interaction_ != nullptr &&
-            interaction_->OnLeftDown(PointerOf(event.position, event.userId))) {
-            interactionPress_ = true;
+        // 초점은 hook보다 먼저 옮긴다 — 다른 칸(Inspector 입력 등)이 초점을 잃으며 커밋하는 값이
+        // hook이 여는 Transaction에 섞이지 않는다(42.8절 2).
+        if (!navigation_.AnyButtonDown()) {
             if (ui::Application* app = ui::Application::Find(*this)) {
                 (void)app->SetFocus(event.userId, *this);
             }
+        }
 
+        const Optional<EditorViewportPointer> pointer =
+            *button == EditorViewportButton::Left && !navigation_.AnyButtonDown() &&
+                    interaction_ != nullptr
+                ? PointerOf(event.position, event.userId)
+                : Optional<EditorViewportPointer>();
+        if (pointer && interaction_->OnLeftDown(*pointer)) {
+            interactionPress_ = true;
             reply.handled = true;
             reply.capture = true;
             return reply;
@@ -279,9 +296,6 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
         if (!navigation_.AnyButtonDown()) {
             user_ = event.userId;
             lastPointer_ = event.position;
-            if (ui::Application* app = ui::Application::Find(*this)) {
-                (void)app->SetFocus(event.userId, *this);
-            }
         }
 
         navigation_.ButtonDown(*button);
@@ -292,8 +306,7 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
     case ui::PointerEventType::Move: {
         if (!navigation_.AnyButtonDown()) {
             if (interaction_ != nullptr) {
-                interaction_->OnHover(
-                    Optional<EditorViewportPointer>(PointerOf(event.position, event.userId)));
+                interaction_->OnHover(PointerOf(event.position, event.userId));
             }
 
             return reply;
@@ -405,15 +418,20 @@ void EditorViewportView::SetInteraction(EditorViewportInteraction* interaction) 
     interaction_ = interaction;
 }
 
-EditorViewportPointer EditorViewportView::PointerOf(Vec2 position, uint32 user) const noexcept {
+Optional<EditorViewportPointer> EditorViewportView::PointerOf(Vec2 position,
+                                                              uint32 user) const noexcept {
+    const Result<Box2<float>> bounds = GetGeometry().WindowBounds();
+    if (!bounds) {
+        return Optional<EditorViewportPointer>();
+    }
+
     EditorViewportPointer pointer;
     pointer.dpiScale = dpiScale_;
     pointer.modifiers = ModifiersOf(user);
     pointer.user = user;
-    const Result<Box2<float>> bounds = GetGeometry().WindowBounds();
-    const Vec2 local = bounds ? position - bounds.Value().min : position;
+    const Vec2 local = position - bounds.Value().min;
     pointer.pixel = Vec2d(static_cast<double>(local.x), static_cast<double>(local.y));
-    return pointer;
+    return Optional<EditorViewportPointer>(pointer);
 }
 
 void EditorViewportView::LoseInteractionPress() noexcept {

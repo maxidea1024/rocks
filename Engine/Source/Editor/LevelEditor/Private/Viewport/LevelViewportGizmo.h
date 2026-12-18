@@ -1,7 +1,6 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
-#include <Core/Math/Matrix4.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Transform.h>
 #include <Core/Optional.h>
@@ -26,10 +25,9 @@ struct LevelViewportGizmoTarget {
     Transform startRelative{};
     Vec3d startWorldLocation{};
     Quatd startWorldRotation = Quatd::Identity();
-    // world 점 → 부모 틀 점이다(시작 world 행렬 = 상대 행렬 × 부모 틀의 역).
-    Mat4d frameInverse = Mat4d::Identity();
-    // 부모 틀 회전이다(world 회전 = frameRotation × 상대 회전).
-    Quatd frameRotation = Quatd::Identity();
+    // 이번 끌기에서 위치를 쓴 적이 있는지다(회전·크기 끌기는 위치가 바뀌는 대상만 위치를 쓴다 —
+    // 바꾸지 않은 성분을 상대 변환 되풀이로 흔들지 않는다).
+    bool locationWritten = false;
 };
 
 // 레벨 viewport의 변환 gizmo다(Docs/Design/RocksStrata 42.8절 2 — UE 레벨 편집기 TRS gizmo와
@@ -117,11 +115,13 @@ private:
     bool HasSelectedAncestor(ObjectHandle actor) const noexcept;
     // 끌기 대상의 시작 상태를 모은다(없으면 거짓 — 할당 실패는 Warning 뒤 거짓).
     bool CollectTargets() noexcept;
-    // 시작 대비 변화를 대상마다 쓴다(열린 Transaction 안).
-    void ApplyDelta(const EditorViewportGizmoDelta& delta) noexcept;
+    // 시작 대비 변화를 대상마다 쓴다(열린 Transaction 안 — 실패는 Warning 뒤 거짓).
+    bool ApplyDelta(const EditorViewportGizmoDelta& delta) noexcept;
+    // pixel까지 끈 변화를 쓴다(앞 걸음이 실패했으면 버린다).
+    void StepDrag(const Vec2d& pixel) noexcept;
     // 루트 root의 relativeTransform 성분 path에 value를 쓴다(실패는 Warning 뒤 거짓).
     bool WriteComponent(ObjectHandle root, StringView path, double value) noexcept;
-    // 끌기를 닫는다(바뀐 것이 있으면 EndTransaction, 없으면 CancelTransaction).
+    // 끌기를 닫는다(바뀐 것이 있으면 EndTransaction, 없거나 쓰기가 실패했으면 CancelTransaction).
     void FinishDrag() noexcept;
     void SetHovered(EditorViewportGizmoPart part) noexcept;
     // hover를 pointer 자리로 다시 정한다.
@@ -143,8 +143,8 @@ private:
     uint64 transaction_ = 0;
     // 이번 끌기에서 쓴 것이 있는지다.
     bool written_ = false;
-    // 쓰기 실패를 알렸는지다(끌기마다 Warning 한 번).
-    bool writeFailureNoted_ = false;
+    // 이번 끌기에서 쓰기가 실패했는지다(놓을 때 모두 되돌린다).
+    bool failed_ = false;
 };
 
 } // namespace rocks::editor

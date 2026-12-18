@@ -4,6 +4,7 @@
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Optional.h>
 #include <EditorViewport/EditorViewportCamera.h>
 #include <EditorViewport/EditorViewportInteraction.h>
 #include <EditorViewport/EditorViewportNavigation.h>
@@ -174,8 +175,9 @@ public:
 
 private:
     EditorViewportModifiers ModifiersOf(uint32 user) const noexcept;
-    // 창 좌표 position의 hook 포인터다(viewport 물리 픽셀).
-    EditorViewportPointer PointerOf(Vec2 position, uint32 user) const noexcept;
+    // 창 좌표 position의 hook 포인터다(viewport 물리 픽셀). 자기 창 자리를 모르면(배치 전 등) 빈
+    // 값이다 — 그 사건은 hook에 넘기지 않는다.
+    Optional<EditorViewportPointer> PointerOf(Vec2 position, uint32 user) const noexcept;
     // hook이 받은 누름을 잃음으로 끝낸다(없으면 아무 일도 없다).
     void LoseInteractionPress() noexcept;
     void EnsureTarget() noexcept;

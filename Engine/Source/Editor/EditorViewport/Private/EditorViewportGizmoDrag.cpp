@@ -15,8 +15,17 @@ using Part = EditorViewportGizmoPart;
 constexpr double DragParallelCos = 0.0001;
 // 고리 면이 옆으로 섰다고 보는 |cos|다(UE EditorTRSGizmo DotThreshold 0.2 — 화면 접선 끌기).
 constexpr double DragEdgeOnCos = 0.2;
-// 크기 비의 시작 거리 최소값(물리 픽셀)이다 — 원점에서 잡은 균일 크기 등.
-constexpr double DragMinScaleDistance = 1.0;
+// 크기 끌기 나눗수(픽셀)다: UE InteractionDeltaDivisor = AxisOffsetFromCenter + AxisLength ×
+// SizeCoefficient(EditorTRSGizmo.cpp OnClickPressScale — 앞 항은 배율 없음, DPI도 곱하지 않는다).
+constexpr double DragScaleDivisor =
+    detail::GizmoAxisOffset + detail::GizmoScaleAxisLength * EditorViewportGizmoSizeCoefficient;
+// 균일 크기 화면 방향이다(UE ScaleInteraction.Direction (1, 1) × (1, −1) — 오른쪽 위).
+constexpr double DragUniformScaleX = 1.0;
+constexpr double DragUniformScaleY = -1.0;
+// 화면 축 방향을 재는 world 길이(요소 단위)다(UE GetScreenProjectedAxis는 64 world — 방향만 쓴다).
+constexpr double DragScreenAxisProbe = 64.0;
+// 화면 방향으로 보기에 너무 짧은 길이(픽셀)다.
+constexpr double DragMinScreenLength = 1e-6;
 // 화면 접선을 찾는 고리 표본 수다.
 constexpr uint32 DragRingSamples = 64;
 
@@ -93,7 +102,47 @@ bool EditorViewportGizmoDrag::Begin(const EditorViewportProjection& projection,
         }
 
         const Optional<Vec3d> hit = HitPlane(pixel, planeNormal_);
-        startHit_ = hit ? *hit : origin_;
+        if (!hit) {
+            End();
+            return false;
+        }
+
+        startHit_ = *hit;
+    } else if (mode == EditorViewportGizmoMode::Scale) {
+        // UE OnClickPressScale: 축은 그 축의 화면 방향, 평면은 두 축 화면 방향의 합, 균일은 고정
+        // 방향이다(모두 정규화).
+        Vec2d direction(DragUniformScaleX, DragUniformScaleY);
+        if (axis >= 0 || normal >= 0) {
+            direction = Vec2d();
+            for (int32 index = 0; index < 3; ++index) {
+                const bool used = axis >= 0 ? index == axis : index != normal;
+                if (!used) {
+                    continue;
+                }
+
+                const Optional<Vec2d> tip = projection.WorldToPixel(
+                    origin_ + axes_[index] * (DragScreenAxisProbe * space.unitWorld));
+                if (!tip) {
+                    End();
+                    return false;
+                }
+
+                const Vec2d along = *tip - originPixel_;
+                if (along.Length() < DragMinScreenLength) {
+                    End();
+                    return false;
+                }
+
+                direction += along / along.Length();
+            }
+        }
+
+        if (direction.Length() < DragMinScreenLength) {
+            End();
+            return false;
+        }
+
+        scaleDirection_ = direction / direction.Length();
     } else if (mode == EditorViewportGizmoMode::Rotate && axis >= 0) {
         planeNormal_ = axes_[axis];
         tangentPull_ = math::Abs(Dot(planeNormal_, viewDirection_)) < DragEdgeOnCos;
@@ -121,15 +170,22 @@ bool EditorViewportGizmoDrag::Begin(const EditorViewportProjection& projection,
                     continue;
                 }
 
+                // 화면에서 점으로 줄어든 표본은 방향이 없다 — 건너뛴다.
+                const Vec2d tangent = *ahead - *at;
                 const double distance = (*at - pixel).LengthSquared();
+                if (tangent.Length() < DragMinScreenLength) {
+                    continue;
+                }
+
                 if (nearest < 0.0 || distance < nearest) {
                     nearest = distance;
-                    screenTangent_ = (*ahead - *at).NormalizedOr(Vec2d(1.0, 0.0));
+                    screenTangent_ = tangent / tangent.Length();
                 }
             }
 
             if (nearest < 0.0) {
-                screenTangent_ = Vec2d(1.0, 0.0);
+                End();
+                return false;
             }
         }
     }
@@ -248,31 +304,11 @@ EditorViewportGizmoDelta EditorViewportGizmoDrag::Rotate(const Vec2d& pixel) noe
 }
 
 EditorViewportGizmoDelta EditorViewportGizmoDrag::Scale(const Vec2d& pixel) const noexcept {
+    // UE FromStart·Directional·PercentageBased: 변화 = 화면 방향 끈 거리 / 나눗수, 목표 = 시작 ×
+    // (1 + 변화). 0 아래로 가는 비는 쓰는 쪽이 최소 크기로 막는다(42.8절 4).
     EditorViewportGizmoDelta delta;
     const int32 axis = detail::GizmoAxisIndexOf(part_);
-    const Vec2d start = startPixel_ - originPixel_;
-    const Vec2d now = pixel - originPixel_;
-    double from = start.Length();
-    double to = now.Length();
-    if (axis >= 0) {
-        // 축 화면 방향 사영이다.
-        const Optional<Vec2d> tip = projection_->WorldToPixel(
-            origin_ + axes_[axis] * (detail::GizmoPlanarOffset * unitPixels_ *
-                                     projection_->WorldPerPixel(origin_)));
-        if (!tip) {
-            return last_;
-        }
-
-        const Vec2d direction = (*tip - originPixel_).NormalizedOr(Vec2d(1.0, 0.0));
-        from = Dot(start, direction);
-        to = Dot(now, direction);
-    }
-
-    if (math::Abs(from) < DragMinScaleDistance) {
-        return last_;
-    }
-
-    const double ratio = math::Max(0.0, to / from);
+    const double ratio = 1.0 + Dot(scaleDirection_, pixel - startPixel_) / DragScaleDivisor;
     const int32 normal = detail::GizmoPlaneNormalIndexOf(part_);
     if (axis >= 0) {
         SetComponent(delta.scale, axis, ratio);
