@@ -40,6 +40,8 @@
 #include <Renderer/SceneColorCopyGpu.h>
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/SkyAtmosphereGpu.h>
+#include <Renderer/TerrainBindingSlots.h>
+#include <Renderer/TerrainGeometryCache.h>
 #include <Renderer/SkyLightGpu.h>
 #include <Renderer/SkyLightTimeSlice.h>
 #include <Renderer/SubsurfaceProfileAtlasCache.h>
@@ -1203,6 +1205,8 @@ private:
         uint32 attributeMask = 0;
         SharedConstantSlotMap slotMap;
         UniquePtr<ShaderResourceMap> resourceMap;
+        // 지형 heightmap 묶기 자리다(45.2.10절 TNR1b3b1 — 지형 셰이더가 아니면 모두 없음).
+        TerrainBindingSlots terrainSlots;
     };
 
     struct PipelineKey {
@@ -1243,6 +1247,8 @@ private:
         uint32 sharedClampSlots[2] = {};
         // 텍스처 slot k의 단계 s 자리는 [k × 2 + s]다.
         Array<uint32> textureSlots;
+        // 지형 heightmap 묶기 자리다(45.2.10절 TNR1b3b1 — Terrain 정점 입력 pass만).
+        TerrainBindingSlots terrainSlots;
         bool ready = false;
     };
 
@@ -1346,6 +1352,10 @@ private:
         // skinned와 같은 규칙 — UE MATUSAGE_Clothing 없는 머티리얼은 Warning 뒤 기본 머티리얼).
         UniquePtr<MaterialGpu> cloth;
         bool clothFallbackReported = false;
+        // Terrain 정점 입력의 메시 pass와 대체 알림이다(45.2.10절 TNR1b3b1 — skinned와 같은 규칙,
+        // 묶음이 Terrain pass를 모두 가질 때만 연다. 없으면 엔진 기본 머티리얼 + Warning 한 번).
+        UniquePtr<MaterialGpu> terrain;
+        bool terrainFallbackReported = false;
     };
 
     // decal 그리기 실패 원인 bit다(MaterialGpu::decalFailuresReported).
@@ -1374,11 +1384,12 @@ private:
                           shader::VertexInputTypeId vertexInput) noexcept;
     // skinned 위치 전용 pass(depth·velocity·그림자 — 38.5a절 RS12a)의 파이프라인이다(배치는 VS
     // attributeMask로 만든 메시 배치).
-    // shaders는 그 pass의 skinned(또는 morph — 38.5c절 RS12c) 위치 전용 셰이더다.
+    // shaders는 그 pass의 skinned(또는 morph — 38.5c절 RS12c, 지형 — 45.2.10절 TNR1b3b1) 위치 전용
+    // 셰이더다. input은 실패 로그의 정점 입력 이름이다("skinned"·"terrain").
     Result<graphics::PipelineHandle>
     SkinnedPositionPipelineFor(PipelineCache& cache, MeshPass pass, graphics::CullMode cull,
                                const MaterialVertexLayout& layout, uint32 sampleCount,
-                               const PassShaders& shaders) noexcept;
+                               const PassShaders& shaders, const char* input = "skinned") noexcept;
     // morph gather pass(38.5c절 RS12c — 작업마다 CS dispatch 하나)를 더하고 더한 pass 수를 준다.
     // 자료가 준비되지 않은 메시·파이프라인 없음이면 그 행의 skinRecords를 NoSkinRecord로
     // 바꾼다(그리지 않음). 오류: 그래프 실패.
@@ -1614,16 +1625,24 @@ private:
     PassShaders shadowClothShaders_;
     bool clothPositionOpen_ = false;
     bool clothPositionMissingReported_ = false;
+    // 지형 위치 전용 pass(45.2.10절 TNR1b3b1 — Terrain 조합의 depth·그림자, velocity 없음)와 없다고
+    // 알렸는가(한 번)다.
+    PassShaders depthTerrainShaders_;
+    PassShaders shadowTerrainShaders_;
+    bool terrainPositionOpen_ = false;
+    bool terrainPositionMissingReported_ = false;
     // 편집 Wireframe pass(42.5c절 RN6c — 엔진 WireframeVertex·WireframePixel, 정점 입력마다)와
     // 없다고 알렸는가(한 번)다.
     PassShaders wireframeShaders_;
     PassShaders wireframeSkinnedShaders_;
     PassShaders wireframeMorphShaders_;
     PassShaders wireframeClothShaders_;
+    PassShaders wireframeTerrainShaders_;
     bool wireframeOpen_ = false;
     bool wireframeSkinnedOpen_ = false;
     bool wireframeMorphOpen_ = false;
     bool wireframeClothOpen_ = false;
+    bool wireframeTerrainOpen_ = false;
     bool wireframeMissingReported_ = false;
     // morph gather를 못 했다고 알렸는가(파이프라인 없음·자료 상한 — 한 번)다.
     bool morphGatherFailureReported_ = false;
@@ -1863,6 +1882,8 @@ private:
     bool materialAllocationReported_ = false;
     // 공용 기본 stream(21.5절)과 그 정점 수다.
     RenderHandle defaultStream_;
+    // 지형 공유 기하 GPU 캐시다(45.2.10절 TNR1b3b1 — 장치 수명, Close가 놓는다).
+    TerrainGeometryCache terrainGeometry_;
     // 내장 팩 noise 텍스처에 이은 handle이다(21.13절 — 수명은 팩 주인, retire는 아무것도 하지 않는
     // sink로 간다).
     SystemTextureHandles systemTextures_;

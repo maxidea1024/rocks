@@ -471,7 +471,7 @@ RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
       outputTargetsWritten_(allocator), preintegratedGf_(allocator), ltcTable_(allocator),
       subsurfaceAtlas_(allocator), scenes_(allocator), pipelines_(allocator),
       meshStates_(allocator), materials_(allocator), retiringMaterials_(allocator),
-      simpleSpriteFailedReports_(allocator) {
+      simpleSpriteFailedReports_(allocator), terrainGeometry_(allocator) {
     // VoxelSun 그림자 view는 CPU 그림자 frame이 만든다(36.6e절 BW5e).
     renderer.SetVoxelConeTracingSettings(desc.voxelConeTracing);
 }
@@ -503,9 +503,9 @@ Result<void> RendererGpu::OpenPass(ShaderSet& shaders, const SharedConstantSlotT
         return Result<void>::Failure(slotMap.Error());
     }
 
-    auto resourceMap =
-        ShaderResourceMap::Build(*allocator_, shader::ShaderParameterLayoutOf<MeshPassParameters>(),
-                                 stages, MeshPassBindingNames(), &reason);
+    auto resourceMap = ShaderResourceMap::Build(
+        *allocator_, shader::ShaderParameterLayoutOf<MeshPassParameters>(), stages,
+        MeshPassBindingNames(), &reason, &IsTerrainHeightmapResource);
     if (!resourceMap) {
         Log::Error(LogRenderer, "Renderer {Type} resource map failed: {Reason}", vertexType.name,
                    reason != nullptr ? reason : "no reason");
@@ -522,6 +522,7 @@ Result<void> RendererGpu::OpenPass(ShaderSet& shaders, const SharedConstantSlotT
     out.attributeMask = stages[0]->attributeMask;
     out.slotMap = slotMap.Value();
     out.resourceMap = Move(map.Value());
+    out.terrainSlots = FindTerrainBindingSlots(*stages[0], *stages[1]);
     return Result<void>::Success();
 }
 
@@ -1097,6 +1098,16 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
                  SkinnedMeshClothVertexInputName.hash, shadowClothShaders_,
                  SkinnedMeshClothVertexInputName.hash)
             .IsOk();
+    // 지형 위치 전용 pass(45.2.10절 TNR1b3b1 — velocity 없음, 45.2.6)다. 없으면 지형 그리기 때
+    // Error 한 번이다.
+    terrainPositionOpen_ =
+        OpenPass(shaders, slots, DepthPositionOnlyVertexType, DepthOnlyPixelType,
+                 shader::NoVertexInputType, depthTerrainShaders_, TerrainVertexInputName.hash)
+            .IsOk() &&
+        OpenPass(shaders, slots, ShadowDepthPositionOnlyVertexType, ShadowDepthLinearPixelType,
+                 TerrainVertexInputName.hash, shadowTerrainShaders_, TerrainVertexInputName.hash)
+            .IsOk();
+    terrainPositionMissingReported_ = false;
     // 편집 Wireframe pass(42.5c절 RN6c)다. 엔진 집합에 없으면(옛 쿠킹) Wireframe view 때 Error
     // 한 번이다.
     wireframeOpen_ =
@@ -1115,6 +1126,10 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
                                    SkinnedMeshClothVertexInputName.hash, wireframeClothShaders_,
                                    SkinnedMeshClothVertexInputName.hash)
                               .IsOk();
+    wireframeTerrainOpen_ =
+        OpenPass(shaders, slots, WireframeVertexType, WireframePixelType,
+                 TerrainVertexInputName.hash, wireframeTerrainShaders_, TerrainVertexInputName.hash)
+            .IsOk();
     wireframeMissingReported_ = false;
     morphGatherFailureReported_ = false;
     clothDeformFailureReported_ = false;
@@ -1951,6 +1966,8 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
         defaultStreamVertices_ = 0;
     }
 
+    terrainGeometry_.Release(retired);
+
     if (contextInstalled_) {
         renderer_->SetMaterialContext(nullptr);
         contextInstalled_ = false;
@@ -2665,7 +2682,8 @@ Result<graphics::PipelineHandle> RendererGpu::PipelineFor(PipelineCache& cache, 
 Result<graphics::PipelineHandle>
 RendererGpu::SkinnedPositionPipelineFor(PipelineCache& cache, MeshPass pass,
                                         graphics::CullMode cull, const MaterialVertexLayout& layout,
-                                        uint32 sampleCount, const PassShaders& shaders) noexcept {
+                                        uint32 sampleCount, const PassShaders& shaders,
+                                        const char* input) noexcept {
     const bool velocity = pass == MeshPass::Velocity;
     const bool shadowDepth = pass == MeshPass::ShadowDepth;
     GraphicsPipelineRequest request;
@@ -2705,7 +2723,8 @@ RendererGpu::SkinnedPositionPipelineFor(PipelineCache& cache, MeshPass pass,
     request.state.bindings = MeshPassBindingNames();
     auto pipeline = cache.FindOrCreate(request);
     if (!pipeline) {
-        Log::Error(LogRenderer, "Renderer skinned {Pass} pipeline could not be created: {Error}",
+        Log::Error(LogRenderer, "Renderer {Input} {Pass} pipeline could not be created: {Error}",
+                   input,
                    velocity                      ? "velocity pass"
                    : shadowDepth                 ? "shadow depth pass"
                    : pass == MeshPass::Wireframe ? "wireframe pass"
@@ -3085,9 +3104,9 @@ Result<void> RendererGpu::OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEn
 
     // 장면 자원은 RS0a pass와 같은 MeshPassParameters다. 머티리얼 텍스처·샘플러는 지도 밖이고
     // 이름으로 자리를 찾는다(23.5절).
-    auto resourceMap =
-        ShaderResourceMap::Build(*allocator_, shader::ShaderParameterLayoutOf<MeshPassParameters>(),
-                                 stages, MeshPassBindingNames(), &reason, &IsMaterialResource);
+    auto resourceMap = ShaderResourceMap::Build(
+        *allocator_, shader::ShaderParameterLayoutOf<MeshPassParameters>(), stages,
+        MeshPassBindingNames(), &reason, &IsMeshPassExternalResource);
     if (!resourceMap) {
         Log::Error(LogRenderer, "Renderer material resource map failed: {Reason}",
                    reason != nullptr ? reason : "no reason");
@@ -3123,6 +3142,7 @@ Result<void> RendererGpu::OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEn
     out.pixelRenderTargetMask = stages[1]->renderTargetMask;
     out.slotMap = slotMap.Value();
     out.resourceMap = Move(map.Value());
+    out.terrainSlots = FindTerrainBindingSlots(*stages[0], *stages[1]);
     out.ready = true;
     return Result<void>::Success();
 }
@@ -3556,6 +3576,27 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         }
 
         entry->cloth = Move(cloth.Value());
+    }
+
+    // 지형용 pass(45.2.10절 TNR1b3b1): 묶음이 Terrain pass를 모두 가질 때만 연다(머티리얼이 지형
+    // 사용 대상일 때 — 머티리얼 쿠킹 TNR4a. 없으면 지형 그리기가 엔진 기본 머티리얼로 대체한다).
+    if (!meshless && MaterialBundlePasses(*project_, found->bundleId, TerrainVertexInputName.hash,
+                                          found->traits) == MaterialBundleState::Complete) {
+        auto terrain = UniquePtr<MaterialGpu>::TryMake(*allocator_, *allocator_);
+        if (!terrain) {
+            return fail("out of memory");
+        }
+
+        meshInput = TerrainVertexInputName.hash;
+        target = terrain.Value().Get();
+        target->id = id;
+        target->revision = found->revision;
+        target->shadingModels = found->traits.shadingModels;
+        if (const char* reason = openMeshPasses(); reason != nullptr) {
+            return fail(reason);
+        }
+
+        entry->terrain = Move(terrain.Value());
     }
 
     if (!entry->textures.TryResize(textureCount)) {
@@ -4591,6 +4632,36 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     }
 
     parameters->sceneResources.skinData.view = skinDataView.Value();
+    // 지형 자료(45.2.9·45.2.10절 TNR1b3b1 — LOD 블록 + 레코드, RGBA32Float typed)다. 비었거나
+    // 상한을 넘은 프레임(overLimit — 렌더러가 이미 알렸다)은 0 float4 하나다(skin 자료와 같다 —
+    // 그래프는 만든 pass 없는 버퍼 읽기를 거부한다).
+    const TerrainFrame& terrainFrame = renderer_->Terrain();
+    const shader::ShaderFloat4 zeroTerrain{};
+    const Span<const shader::ShaderFloat4> uploadTerrain =
+        terrainFrame.data.IsEmpty() ? Span<const shader::ShaderFloat4>(&zeroTerrain, 1)
+                                    : terrainFrame.data.View();
+    graphics::BufferDesc terrainDesc;
+    terrainDesc.size = uploadTerrain.Size() * sizeof(shader::ShaderFloat4);
+    terrainDesc.usage = graphics::BufferUsage::ShaderRead;
+    auto terrainData = graph.CreateBuffer(terrainDesc, "TerrainData");
+    if (!terrainData) {
+        return Result<void>::Failure(terrainData.Error());
+    }
+
+    if (auto uploaded = graph.UploadBuffer(
+            terrainData.Value(),
+            Span<const uint8>(reinterpret_cast<const uint8*>(uploadTerrain.Data()),
+                              terrainDesc.size));
+        !uploaded) {
+        return uploaded;
+    }
+
+    auto terrainDataView = graph.CreateBufferView(terrainData.Value(), dataView);
+    if (!terrainDataView) {
+        return Result<void>::Failure(terrainDataView.Error());
+    }
+
+    parameters->sceneResources.terrainData.view = terrainDataView.Value();
     const Span<const RenderViewResult> views = frameViews;
     Array<ImportedBuffer> imported(*allocator_);
     Array<ImportedTexture> importedTextures(*allocator_);
@@ -5637,6 +5708,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 staticAccesses.DepthTarget(cacheTarget)
                     .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                     .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                     .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                     .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                     .BufferView(instanceIndicesView.Value(), graphics::ResourceAccess::SrvGraphics);
@@ -5734,6 +5806,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         shadowAccesses.DepthTarget(atlasTarget)
             .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
             .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+            .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
             .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
             .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
             .BufferView(instanceIndicesView.Value(), graphics::ResourceAccess::SrvGraphics);
@@ -6015,6 +6088,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             sliceAccesses
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(voxelIndexRead.Value(), graphics::ResourceAccess::SrvGraphics);
@@ -7059,6 +7133,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             depthAccesses.DepthTarget(depthTarget)
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(list.listRead, graphics::ResourceAccess::SrvGraphics);
@@ -7667,6 +7742,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             baseAccesses.DepthTarget(depthTarget)
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(finalList.Value().listRead, graphics::ResourceAccess::SrvGraphics)
@@ -7784,6 +7860,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .DepthTarget(depthTarget)
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(parameters->sceneResources.instanceIndices.view,
@@ -7883,6 +7960,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .DepthTarget(readDepth)
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(finalList.Value().listRead, graphics::ResourceAccess::SrvGraphics);
@@ -9442,6 +9520,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             waterAccesses.DepthTarget(waterDepth)
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(parameters->sceneResources.instanceIndices.view,
@@ -9799,6 +9878,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             translucentAccesses.ColorTarget(translucentColor)
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(parameters->sceneResources.instanceIndices.view,
@@ -10011,6 +10091,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .Texture(depth.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(terrainDataView.Value(), graphics::ResourceAccess::SrvGraphics)
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(parameters->sceneResources.instanceIndices.view,

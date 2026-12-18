@@ -281,7 +281,8 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
                                             sceneParameters.sceneResources.instanceIndices.view,
                                             sceneParameters.sceneResources.skinData.view,
                                             sceneParameters.sceneResources.morphDeltas.view,
-                                            sceneParameters.sceneResources.clothVertices.view};
+                                            sceneParameters.sceneResources.clothVertices.view,
+                                            sceneParameters.sceneResources.terrainData.view};
     for (const GraphBufferView buffer : sceneBuffers) {
         if (!buffer.IsNull()) {
             accesses.BufferView(buffer, graphics::ResourceAccess::SrvGraphics);
@@ -487,7 +488,8 @@ Result<RendererGpu::VolumetricCloudShadowOutputs> RendererGpu::AddVolumetricClou
                                                 sceneParameters.sceneResources.instanceIndices.view,
                                                 sceneParameters.sceneResources.skinData.view,
                                                 sceneParameters.sceneResources.morphDeltas.view,
-                                                sceneParameters.sceneResources.clothVertices.view};
+                                                sceneParameters.sceneResources.clothVertices.view,
+                                                sceneParameters.sceneResources.terrainData.view};
         for (const GraphBufferView buffer : sceneBuffers) {
             if (!buffer.IsNull()) {
                 accesses.BufferView(buffer, graphics::ResourceAccess::SrvGraphics);
