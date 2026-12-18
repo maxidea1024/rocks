@@ -1137,6 +1137,8 @@ TEST(PrefabCook_RegistersAndRejectsMissingContext) {
     REQUIRE(found);
     CHECK(found.Value() == &processor);
     CHECK(processor.Identity().processor == PrefabCookProcessorId.processor);
+    // prefab은 언어별 에셋 판을 가질 수 없다(Docs/Design/Localization 6.5절 LZ5d2c).
+    CHECK(!processor.AcceptsLocalizedVariants());
 
     AssetIndexEntry entry(scene.env.allocator);
     entry.id = FixedId(PrefabId);

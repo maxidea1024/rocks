@@ -703,6 +703,8 @@ TEST(LevelCook_ComponentDataCooked) {
     REQUIRE(scene.Editor() != nullptr && scene.Editor()->componentData.Size() == EditorRows);
     RecordingCooker cooker;
     LevelCookProcessor processor(scene.env.allocator);
+    // 레벨은 언어별 에셋 판을 가질 수 없다(Docs/Design/Localization 6.5절 LZ5d2c).
+    CHECK(!processor.AcceptsLocalizedVariants());
     REQUIRE(processor.AddComponentDataCooker(GeneratedType<CookedPayloadComponent>::Id(), cooker));
     // EditorOnly 필드로만 닿는 Inner의 형에도 건다(hook이 없지만 실리지 않으므로 거부가 없다).
     REQUIRE(processor.AddComponentDataCooker(GeneratedType<NativePayloadObject>::Id(), cooker));

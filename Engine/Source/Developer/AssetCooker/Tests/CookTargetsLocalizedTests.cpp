@@ -1,6 +1,7 @@
 #include "CookTestSupport.h"
 
 #include <AssetCooker/CookLocalizedVariants.h>
+#include <AssetCooker/CookProcessor.h>
 #include <TestSupport/NFailAllocator.h>
 
 // 쿠커의 언어별 에셋 판 시험이다(Docs/Design/Localization 6.5절 "LZ5d2b 구현 규칙"): 지정 언어
@@ -9,7 +10,8 @@
 // 지정 밖 언어 판(디렉터리는 조용히·에셋 경로 지정 경고·Hard 오류), 원본이 대상이 아니면 판 없음,
 // 판을 직접 지정하면 판만, 빈 언어 목록, 경로·언어 폴더 오류 InvalidPath, 원본 없음 InvalidPath,
 // 같은 경로 원본 DuplicatePath, 타입 다름 TypeMismatch, neverCook 판, 원본이 neverCook·
-// `/Engine/Editor/`로 빠지는 판, 같은 id 판 DuplicateAssetId, `/Engine` 판은 `/Engine` 원본, 에디터
+// `/Engine/Editor/`로 빠지는 판, 같은 id 판 DuplicateAssetId, 판을 둘 수 없는 형식(LZ5d2c)
+// LocalizedVariantTypeNotSupported, `/Engine` 판은 `/Engine` 원본, 에디터
 // 원천 모드는 판을 넣지 않음. 짝 테이블(FillCookedLocalizedVariants): 행·순서·경로 키 대소문자·
 // 원본 없는 판·원본 경로 키 둘·판 경로 키 둘·판이 아닌 항목·논리 경로가 아닌 힌트·타입이 다른
 // 짝도 행·할당 실패.
@@ -257,6 +259,72 @@ TEST(CookTargetsLocalized_ExcludedSourceAndDuplicateId) {
     CHECK(SameTargets(out, expected));
     const ExpectedDiagnostic duplicateOnly[] = {{C::DuplicateAssetId, false, SharedId, SoundId, 0}};
     CHECK(SameDiagnostics(out.diagnostics, duplicateOnly));
+}
+
+// 판을 둘 수 없는 형식(LZ5d2c): 처리기가 AcceptsLocalizedVariants 거짓이라고 답하는 타입(여기서는
+// BaseGameAsset — Prefab·레벨 처리기의 자리)의 판은 오류 LocalizedVariantTypeNotSupported(asset =
+// 판, related = 원본)이고 제외 대상이다(마운트 지정은 조용히 빼고, Hard로 거는 에셋은
+// NeverCookReferenced 오류). 원본과 다른 형식의 판은 그대로다. 처리기 표가 없는 대상 계산은
+// 판정하지 않는다.
+TEST(CookTargetsLocalized_TypeNotSupported) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    CookScene scene(env);
+    constexpr uint64 PropId = 95;
+    constexpr uint64 PropKoId = 96;
+    constexpr uint64 SoundId = 97;
+    constexpr uint64 SoundKoId = 98;
+    constexpr uint64 HolderId = 99;
+    const Dep holderDeps[] = {{PropKoId, K::Hard}};
+    const Node nodes[] = {{"Props/Prop.rasset", PropId, NodeType::Base},
+                          {"Localized/ko/Props/Prop.rasset", PropKoId, NodeType::Base},
+                          {"Audio/Sound.rasset", SoundId},
+                          {"Localized/ko/Audio/Sound.rasset", SoundKoId},
+                          {"Maps/Holder.rasset", HolderId, NodeType::Test, holderDeps}};
+    REQUIRE(scene.Build(nodes));
+    const StringView koOnly[] = {"ko"};
+    REQUIRE(SetCultures(scene.settings, koOnly));
+    REQUIRE(Push(scene.settings.alwaysCook, "/Game/"));
+
+    // BaseGameAsset 처리기만 판을 거부한다(TestAsset은 기본 처리기 — 참).
+    class NoVariantProcessor final : public CookProcessor {
+    public:
+        NuggetProcessorId Identity() const noexcept override {
+            return NuggetProcessorId{Guid{0x4e4f564152494e54ull, 1},
+                                     Guid{0x4e4f564152494e56ull, 1}};
+        }
+
+        bool AcceptsLocalizedVariants() const noexcept override {
+            return false;
+        }
+    };
+
+    DefaultCookProcessor fallback;
+    NoVariantProcessor noVariant;
+    CookProcessorTable table(env.allocator, env.types, fallback);
+    REQUIRE(table.Register(IdOf<BaseGameAsset>(), noVariant));
+    TargetProfile profile(env.allocator);
+    REQUIRE(profile.id.TryAssign("Windows"));
+    CookTargetRequest request = scene.Request();
+    request.processors = &table;
+    request.profile = &profile;
+    CHECK(DefaultCookProcessor().AcceptsLocalizedVariants());
+
+    CookTargetSet out(env.allocator);
+    REQUIRE(ComputeCookTargets(env.allocator, request, out));
+    const uint64 expected[] = {PropId, SoundId, SoundKoId, HolderId};
+    CHECK(SameTargets(out, expected));
+    const ExpectedDiagnostic diagnostics[] = {
+        {C::LocalizedVariantTypeNotSupported, false, PropKoId, PropId, 0},
+        {C::NeverCookReferenced, false, HolderId, PropKoId, 0},
+    };
+    CHECK(SameDiagnostics(out.diagnostics, diagnostics) && out.HasErrors());
+
+    // 처리기 표가 없으면 판정하지 않는다(대상 규칙만 보는 계산).
+    REQUIRE(ComputeCookTargets(env.allocator, scene.Request(), out));
+    const uint64 unjudged[] = {PropId, PropKoId, SoundId, SoundKoId, HolderId};
+    CHECK(SameTargets(out, unjudged));
+    CHECK(out.diagnostics.IsEmpty());
 }
 
 // `/Engine` 판은 `/Engine` 원본과만 짝이다(같은 상대 경로의 `/Game` 원본이 대상이어도 넣지

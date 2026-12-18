@@ -65,6 +65,10 @@ public:
 
 protected:
     Result<SharedPtr<Element>> BuildElement(ObjectRegistry& objects) noexcept override;
+    // 원본을 놓는다(붙기 전에만 — 붙은 뒤에는 Busy). 엔트리 클래스를 바꿀 때 하위 클래스가 부른다.
+    Result<void> ResetSource() noexcept;
+    // 지금 원본이다(없으면 nullptr).
+    const TableRowSource* Source() const noexcept;
     void ApplyProperties(Element& element, PropertyApplyReport& report) noexcept override;
     virtual Result<SharedPtr<Element>>
     CreateView(Allocator& allocator, const SharedRef<TableRowSource>& source) noexcept = 0;
