@@ -235,8 +235,8 @@ UE 5.8 확인 위치(경로 약어 UE/ — 37.1절): `UE/Editor/UnrealEd/Private
    - **비행**(EVC `IsFlightCameraInputModeActive`·`UpdateCameraMovement`, `FEditorCameraController`):
      - 켜짐: 원근이고 단추가 하나라도 눌렸고(왼쪽은 잠금 없음, 가운데는 Alt 없음) Ctrl·Alt·Shift가 없을 때.
      - 키(UE 기본 묶음): W·S 앞뒤, D·A 오른쪽·왼쪽, E·Q 세계 위·아래, R·F 로컬 위·아래(누른 수의 합), Z·C 화각 넓힘·좁힘 — 비행 켜짐일 때만. 화살표 위·아래·오른쪽·왼쪽은 앞뒤·좌우, PageUp·PageDown은 세계 위·아래 — 수정키 없으면 비행이 아니어도 원근에서 늘 쓴다.
-     - 물리: 가속 = (회전·(앞, 오른쪽, 로컬 위 충격) + 세계 위 충격) × 20000 × v. 속도 += 가속 × dt, 속도 −= 속도 × min(10 × dt, 0.75), 위치 += 속도 × dt. dt는 1초로 자른다. 충격이 없고 속도가 0.01 cm/s 아래면 멈춘다(`FinalVelocity` 영점).
-     - 화각: 가속 1200°/s², 감쇠 10, 범위 5°–170°. 화각 충격이 없고 비행 입력이 아니면 원래 화각으로 돌아간다(차이 × dt × 10씩, 0.1° 아래면 붙는다 — `FOVRecoil`).
+     - 물리(`FEditorCameraController::UpdatePosition` — `bUsePhysicsBasedMovement`): 가속 = (회전·(앞, 오른쪽, 로컬 위 충격) + 세계 위 충격) × 20000 × v. 속도 += 가속 × dt, 속도 −= 속도 × min(10 × dt, 0.75), 위치 += 속도 × dt. dt는 1초로 자른다(`EditorMovementDeltaUpperBound`). 속도 크기가 0.0001 cm/s(UE `KINDA_SMALL_NUMBER`) 아래면 0이다. LookAt은 같은 거리로 카메라 앞에 둔다.
+     - 화각(`UpdateFOV`·`ApplyRecoil`): 화각 속도 += 충격 × 1200 × dt, 화각 속도 −= 화각 속도 × min(10 × dt, 0.75)(0.0001 아래면 0), 화각 += 화각 속도 × dt, 범위 5°–170°. 처음 화각 충격이 올 때 원래 화각을 기억한다. 충격이 없고 비행 입력이 아니면(단추를 놓음) 화각 속도를 0으로 하고 원래 화각으로 돌아간다(차이 × dt × 10씩, 차이가 0.1° 이하면 붙이고 기억을 지운다).
    - 카메라를 바꾼 입력은 판(revision)을 올린다. 보기 종류 전환·`SetCamera`·Frame Selected는 다음 view에 `cut`을 단다(`TakeCut`).
    - `NeedsTick()`은 키가 눌렸거나 속도·화각이 아직 움직이는 동안 참이다(요소가 프레임 타이머를 쥔다).
 4. **view 채우기 `FillEditorViewportView`**(공개 `EditorViewport/EditorViewportViewFill.h` — 순수 함수).
