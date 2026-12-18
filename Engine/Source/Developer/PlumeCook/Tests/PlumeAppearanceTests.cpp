@@ -501,7 +501,8 @@ TEST(PlumeCook_ScaleSpriteSizeModes) {
 
 // 생성이 SpriteSize를 쓰지 않으면 입력 "Initial Sprite Size"의
 // Binding(Particles.Initial.SpriteSize)을 읽을 수 없다. 읽기 오류(AttributeNotWritten)와
-// CannotFindBinding이 둘 다 나온다(6.12.16절 Binding 실패 — UE도 "is not yet defined" 오류).
+// CannotFindBinding이 둘 다 나온다(6.12.16절 Binding 실패 — Rocks 단독 bench 결과다. UE 에미터
+// 컴파일에서는 갱신 단계 Particles 읽기가 데이터셋 속성으로 잡혀 생기지 않는다).
 TEST(PlumeCook_ScaleSpriteSizeNeedsSpawnSize) {
     ApSizeCase unspawned;
     unspawned.calls[0].mode = SpriteSizeNonUniform;
