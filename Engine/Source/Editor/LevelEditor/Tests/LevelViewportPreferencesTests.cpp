@@ -157,7 +157,7 @@ TEST(LevelViewportPreferences_DetachedKeepsOwnValue) {
     CHECK(RealtimeIs(preferences, LevelViewportDefaultKey, false));
     REQUIRE(preferences.SetRealtime(LevelViewportDefaultKey, true));
     CHECK(RealtimeIs(preferences, LevelViewportDefaultKey, true));
-    CHECK(preferences.Values().viewports.Size() == 2);
+    CHECK(preferences.Values().viewports.Count() == 2);
 
     auto empty = preferences.SetRealtime({}, true);
     REQUIRE(!empty);

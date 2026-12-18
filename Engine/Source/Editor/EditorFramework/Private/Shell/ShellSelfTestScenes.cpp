@@ -13,7 +13,11 @@
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <Platform/Clock.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
-#include <World/Environment/HeightFog.h>
+#include <World/Actor.generated.h>
+#include <World/Environment/HeightFog.generated.h>
+#include <World/Environment/HeightFogComponent.generated.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
+#include <World/SceneComponent.generated.h>
 #include <World/Subsystem.h>
 #include <World/World.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>

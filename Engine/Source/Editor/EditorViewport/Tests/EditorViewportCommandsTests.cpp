@@ -30,40 +30,40 @@ TEST(EditorViewport_CommandsDefine) {
     CHECK(set.Commands().Size() == EditorViewportCommandCount);
 
     // 보기 종류(UE Alt+G·H·J·K, 반대쪽은 Shift).
-    CHECK(ChordOf(set, editor::EditorViewportPerspectiveCommand) ==
-          ui::KeyChord{.key = input::Key::G, .alt = true});
-    CHECK(ChordOf(set, editor::EditorViewportFrontCommand) ==
-          ui::KeyChord{.key = input::Key::H, .alt = true});
-    CHECK(ChordOf(set, editor::EditorViewportBackCommand) ==
-          ui::KeyChord{.key = input::Key::H, .shift = true, .alt = true});
-    CHECK(ChordOf(set, editor::EditorViewportTopCommand) ==
-          ui::KeyChord{.key = input::Key::J, .alt = true});
-    CHECK(ChordOf(set, editor::EditorViewportBottomCommand) ==
-          ui::KeyChord{.key = input::Key::J, .shift = true, .alt = true});
-    CHECK(ChordOf(set, editor::EditorViewportLeftCommand) ==
-          ui::KeyChord{.key = input::Key::K, .alt = true});
-    CHECK(ChordOf(set, editor::EditorViewportRightCommand) ==
-          ui::KeyChord{.key = input::Key::K, .shift = true, .alt = true});
+    CHECK((ChordOf(set, editor::EditorViewportPerspectiveCommand) ==
+           ui::KeyChord{.key = input::Key::G, .alt = true}));
+    CHECK((ChordOf(set, editor::EditorViewportFrontCommand) ==
+           ui::KeyChord{.key = input::Key::H, .alt = true}));
+    CHECK((ChordOf(set, editor::EditorViewportBackCommand) ==
+           ui::KeyChord{.key = input::Key::H, .shift = true, .alt = true}));
+    CHECK((ChordOf(set, editor::EditorViewportTopCommand) ==
+           ui::KeyChord{.key = input::Key::J, .alt = true}));
+    CHECK((ChordOf(set, editor::EditorViewportBottomCommand) ==
+           ui::KeyChord{.key = input::Key::J, .shift = true, .alt = true}));
+    CHECK((ChordOf(set, editor::EditorViewportLeftCommand) ==
+           ui::KeyChord{.key = input::Key::K, .alt = true}));
+    CHECK((ChordOf(set, editor::EditorViewportRightCommand) ==
+           ui::KeyChord{.key = input::Key::K, .shift = true, .alt = true}));
 
     // 보기 모드(UE Alt+2–6, Reflections는 없음).
-    CHECK(ChordOf(set, editor::EditorViewportWireframeModeCommand) ==
-          ui::KeyChord{.key = input::Key::Digit2, .alt = true});
-    CHECK(ChordOf(set, editor::EditorViewportUnlitModeCommand) ==
-          ui::KeyChord{.key = input::Key::Digit3, .alt = true});
-    CHECK(ChordOf(set, editor::EditorViewportLitModeCommand) ==
-          ui::KeyChord{.key = input::Key::Digit4, .alt = true});
-    CHECK(ChordOf(set, editor::EditorViewportDetailLightingModeCommand) ==
-          ui::KeyChord{.key = input::Key::Digit5, .alt = true});
-    CHECK(ChordOf(set, editor::EditorViewportLightingOnlyModeCommand) ==
-          ui::KeyChord{.key = input::Key::Digit6, .alt = true});
+    CHECK((ChordOf(set, editor::EditorViewportWireframeModeCommand) ==
+           ui::KeyChord{.key = input::Key::Digit2, .alt = true}));
+    CHECK((ChordOf(set, editor::EditorViewportUnlitModeCommand) ==
+           ui::KeyChord{.key = input::Key::Digit3, .alt = true}));
+    CHECK((ChordOf(set, editor::EditorViewportLitModeCommand) ==
+           ui::KeyChord{.key = input::Key::Digit4, .alt = true}));
+    CHECK((ChordOf(set, editor::EditorViewportDetailLightingModeCommand) ==
+           ui::KeyChord{.key = input::Key::Digit5, .alt = true}));
+    CHECK((ChordOf(set, editor::EditorViewportLightingOnlyModeCommand) ==
+           ui::KeyChord{.key = input::Key::Digit6, .alt = true}));
     REQUIRE(set.Find(editor::EditorViewportReflectionsModeCommand) != nullptr);
     CHECK(!ChordOf(set, editor::EditorViewportReflectionsModeCommand).IsValid());
 
     // Realtime Ctrl+R, Frame Selected F.
-    CHECK(ChordOf(set, editor::EditorViewportToggleRealtimeCommand) ==
-          ui::KeyChord{.key = input::Key::R, .control = true});
-    CHECK(ChordOf(set, editor::EditorViewportFrameSelectedCommand) ==
-          ui::KeyChord{.key = input::Key::F});
+    CHECK((ChordOf(set, editor::EditorViewportToggleRealtimeCommand) ==
+           ui::KeyChord{.key = input::Key::R, .control = true}));
+    CHECK((ChordOf(set, editor::EditorViewportFrameSelectedCommand) ==
+           ui::KeyChord{.key = input::Key::F}));
 
     // 정의 순서는 보기 종류 일곱 → 보기 모드 여섯 → Realtime → Frame Selected다.
     CHECK(set.Commands()[0].id == editor::EditorViewportPerspectiveCommand);

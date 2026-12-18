@@ -3,8 +3,8 @@
 
 // 장면 바뀜 마커 시험이다(Docs/Design/RocksStrata 37.13절 4 — Realtime이 꺼진 viewport가 받아들여진
 // packet의 바뀜으로 다시 그린다): 빈 목록은 바뀜이 없다, 목록 칸 모두(칸마다 항목 하나)·바뀜 표시
-// 넷·기본 머티리얼은 바뀜이다, pendingLoads만으로는 바뀜이 아니다. SceneChangeList에 목록 칸을
-// 더하면 Lists 시험에도 한 줄 더한다.
+// 넷·기본 머티리얼은 바뀜이다, pendingLoads·천 갱신만으로는 바뀜이 아니다. SceneChangeList에 목록
+// 칸을 더하면 Lists 시험에도 한 줄 더한다.
 
 using namespace rocks;
 
@@ -32,6 +32,8 @@ TEST(EditorFramework_SceneChangeMarkerEmpty) {
     // 남은 로드 수는 packet마다 싣는 지금 값이다(바뀜 아님).
     changes.pendingLoads = 3;
     CHECK(!HasSceneChanges(changes));
+    // 천 갱신은 매 packet 온다(값 바뀜은 렌더러가 따로 본다 — 목록 유무는 바뀜 아님).
+    CHECK(!SceneChangeMarkerMarks(&SceneChangeList::clothUpdates));
 }
 
 TEST(EditorFramework_SceneChangeMarkerLists) {
@@ -45,7 +47,6 @@ TEST(EditorFramework_SceneChangeMarkerLists) {
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::transforms));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::flagUpdates));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::skinPoses));
-    CHECK(SceneChangeMarkerMarks(&SceneChangeList::clothUpdates));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::materialAssignments));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::meshRemoves));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::materialRemoves));

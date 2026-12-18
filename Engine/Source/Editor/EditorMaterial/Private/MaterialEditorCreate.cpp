@@ -6,6 +6,7 @@
 
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Move.h>
+#include <Core/Text/NamePool.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
 #include <MaterialSchema/MaterialGraphTypes.h>
