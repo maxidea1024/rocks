@@ -1,0 +1,64 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Optional.h>
+#include <IgnisCore/Scene/BakeAllocation.h>
+#include <IgnisCore/Scene/BakeDensityVolume.h>
+#include <IgnisCore/Scene/BakeImportanceVolume.h>
+#include <IgnisCore/Scene/BakeInstance.h>
+#include <IgnisCore/Scene/BakeLight.h>
+#include <IgnisCore/Scene/BakeMaterialCombo.h>
+#include <IgnisCore/Scene/BakeMesh.h>
+#include <IgnisCore/Scene/BakePortal.h>
+#include <IgnisCore/Scene/BakeSceneSettings.h>
+#include <IgnisCore/Scene/BakeSky.h>
+
+namespace rocks {
+
+// 굽기 입력 장면이다(Docs/Design/Ignis 4장·14.8.3절). 추출(Ignis)이 World에서 만들고
+// WriteBakeScene으로 파일에 쓰며, worker가 ReadBakeScene으로 읽는다. World·Material을 모르는 값
+// 형이다(포인터 없음 — 번호로 잇는다).
+//
+// 정렬(결정성 — World 순회 순서와 관계없이 같은 byte):
+// - meshes: (asset, lod), materialCombos: material(GuidLess)
+// - instances: (key, subIndex, lod), allocations: instance 번호
+// - lights·importanceVolumes·densityVolumes·portals: key(LightBakeKeyLess)
+// 같은 정렬 키는 둘 있을 수 없다. 검사는 ValidateBakeScene이다.
+//
+// materialSurfaces(IG4)·stationaryChannels(IG6)는 그 단계가 더한다. 지금 파일에는 빈 chunk로만
+// 있다.
+//
+// 예:
+//   BakeScene scene(allocator);
+//   scene.origin = Vec3d(500.0, 0.0, 0.0);
+//   (void)scene.materialCombos.TryPushBack(BakeMaterialCombo{whiteMaterial});
+//
+// 스레드: 값 형이다. 여러 스레드가 읽기만 하면 안전하다.
+struct BakeScene {
+    explicit BakeScene(Allocator& allocator) noexcept
+        : meshes(allocator), instances(allocator), instanceMaterials(allocator),
+          allocations(allocator), materialCombos(allocator), lights(allocator),
+          importanceVolumes(allocator), densityVolumes(allocator), portals(allocator) {
+    }
+
+    BakeSceneSettings settings;
+    // 장면 원점(world cm)이다. 장면의 모든 위치·변환은 이 점 기준이다(4.4절 — float 정밀도).
+    Vec3d origin;
+    Array<BakeMesh> meshes;
+    Array<BakeInstance> instances;
+    Array<uint32> instanceMaterials;
+    Array<BakeAllocation> allocations;
+    Array<BakeMaterialCombo> materialCombos;
+    Array<BakeLight> lights;
+    Optional<BakeSky> sky;
+    Array<BakeImportanceVolume> importanceVolumes;
+    Array<BakeDensityVolume> densityVolumes;
+    Array<BakePortal> portals;
+
+    Allocator& GetAllocator() const noexcept {
+        return meshes.GetAllocator();
+    }
+};
+
+} // namespace rocks

@@ -143,6 +143,7 @@ TerrainRenderDesc TerrainAt(double x) noexcept {
     desc.bounds.boxExtent = Vec3d(63.0, 63.0, 10.0);
     desc.bounds.sphereRadius = 90.0;
     desc.heightmap = render::RenderTextureRef{SlotHandle{3, 1}};
+    desc.heightmapSize = IntVec2(256, 256);
     // component마다 다른 LOD 격자 칸이다(100 cm마다 한 칸 — 같은 칸 거부에 걸리지 않는다).
     desc.gridCoord = IntVec2(static_cast<int32>(x / 100.0), 0);
     desc.materials = TerrainMaterials;

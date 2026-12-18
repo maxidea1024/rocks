@@ -10,7 +10,7 @@
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 
-#include <initializer_list>
+#include <Base/InitializerList.h>
 
 // AR2 시험이다(Docs/Design/AnimationRuntime 5.5절): 클립 연결·pose 평가·커브.
 namespace rocks::test {

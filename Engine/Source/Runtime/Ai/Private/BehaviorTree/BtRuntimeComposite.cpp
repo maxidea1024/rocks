@@ -137,7 +137,7 @@ int32 BtRuntimeComposite::FindChildToExecute(BtSearchData& search,
     BehaviorTreeComponent& owner = search.Owner();
     int32 childIndex = GetNextChild(search, CompositeMemory(search).currentChild, lastResult);
     while (childIndex >= 0 && static_cast<usize>(childIndex) < children_.Size() &&
-           !search.postponeSearch) {
+           !search.state.postponeSearch) {
         if (DoDecoratorsAllowExecution(owner, owner.ActiveInstanceIndex(), childIndex)) {
             OnChildActivation(search, childIndex);
             result = childIndex;
@@ -164,9 +164,9 @@ int32 BtRuntimeComposite::GetNextChild(BtSearchData& search, int32 lastChild,
     const uint16 activeInstance = search.Owner().ActiveInstanceIndex();
 
     // 막 활성된 노드가 탐색 범위 앞이면 범위가 든 가지를 고른다(decorator 시험용 — UE).
-    if (lastChild == BtChildNotInitialized && search.searchStart.IsSet() &&
-        BtNodeIndex{activeInstance, ExecutionIndex()}.TakesPriorityOver(search.searchStart)) {
-        return GetMatchingChildIndex(activeInstance, search.searchStart);
+    if (lastChild == BtChildNotInitialized && search.state.searchStart.IsSet() &&
+        BtNodeIndex{activeInstance, ExecutionIndex()}.TakesPriorityOver(search.state.searchStart)) {
+        return GetMatchingChildIndex(activeInstance, search.state.searchStart);
     }
 
     if (memory.overrideChild != BtChildNotInitialized && !search.Owner().IsRestartPending()) {
@@ -288,8 +288,8 @@ void BtRuntimeComposite::OnNodeDeactivation(BtSearchData& search,
     const BtNodeIndex to{activeInstance, lastExecutionIndex_};
     owner.UnregisterAuxNodesInRange(from, to);
 
-    for (usize index = search.pendingUpdates.Size(); index > 0; --index) {
-        const BtSearchUpdate& update = search.pendingUpdates[index - 1];
+    for (usize index = search.state.pendingUpdates.Size(); index > 0; --index) {
+        const BtSearchUpdate& update = search.state.pendingUpdates[index - 1];
         if (update.mode != BtNodeUpdateMode::Add) {
             continue;
         }
@@ -299,7 +299,7 @@ void BtRuntimeComposite::OnNodeDeactivation(BtSearchData& search,
                                         : static_cast<const BtRuntimeNode*>(update.taskNode);
         const BtNodeIndex updateIndex{update.instanceIndex, node->ExecutionIndex()};
         if (from.TakesPriorityOver(updateIndex) && updateIndex.TakesPriorityOver(to)) {
-            (void)search.pendingUpdates.TryRemoveAt(index - 1, 1);
+            (void)search.state.pendingUpdates.TryRemoveAt(index - 1, 1);
         }
     }
 }
@@ -461,10 +461,10 @@ void BtRuntimeComposite::RequestDelayedExecution(BehaviorTreeComponent& owner,
 
 void BtRuntimeComposite::NotifyDecoratorsOnDeactivationOutsideSearch(
     BehaviorTreeComponent& owner, int32 childIndex, BtNodeResult& result) const noexcept {
-    BtSearchData& detached = owner.detachedSearch_;
-    detached.Reset();
+    BtSearchData detached(owner, owner.detachedSearch_);
+    detached.state.Reset();
     NotifyDecoratorsOnDeactivation(detached, childIndex, result, true);
-    detached.Reset();
+    detached.state.Reset();
 }
 
 void BtRuntimeComposite::NotifyDecoratorsOnFailedActivation(BtSearchData& search, int32 childIndex,

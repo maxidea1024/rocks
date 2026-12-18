@@ -32,6 +32,7 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
     shadows_.batches.Clear();
     shadows_.ranges.Clear();
     shadows_.staticCasters.Clear();
+    shadows_.terrainDraws.Clear();
     shadows_.atlas = ShadowAtlasStats{};
     shadows_.droppedDirectional = 0;
     shadows_.droppedLocal = 0;
@@ -69,7 +70,7 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
         }
     }
 
-    // directional은 view 상한(4)과 무관하게 장면 표 전체에서 고른다(directional은 늘 보인다).
+    // directional은 view 상한(4)과 무관하게 장면 테이블 전체에서 고른다(directional은 늘 보인다).
     if (!views.IsEmpty()) {
         for (uint32 row = 0; row < lights.RowCount(); ++row) {
             if (lights.IsRowAlive(row) && lights.Desc(row).kind == RenderLightKind::Directional &&
@@ -303,6 +304,11 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
                     return pushed;
                 }
             }
+        }
+
+        // 지형 caster(45.2.9절 TNR1b3 — 정적 caster, 서명은 메시 뒤)다.
+        if (auto terrain = AddShadowTerrain(scene, setup, split, range); !terrain) {
+            return terrain;
         }
 
         range.staticCasterCount =

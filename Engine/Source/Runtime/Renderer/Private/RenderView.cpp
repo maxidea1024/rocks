@@ -173,6 +173,11 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return "wireframe background is negative or not finite";
     }
 
+    // 지형 강제 LOD(45.2.9절 TNR1b3 — −1 = 없음)다.
+    if (desc.forcedLod < -1) {
+        return "terrain forced LOD is below -1";
+    }
+
     if (desc.post.pathTracingSamplesPerPixel == 0) {
         return "path tracing samples per pixel is zero";
     }
@@ -219,6 +224,7 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.directLighting = view.lighting && desc.viewMode != RenderViewMode::Reflections;
     view.wireframe = desc.viewMode == RenderViewMode::Wireframe;
     view.wireframeBackground = desc.wireframeBackground;
+    view.forcedLod = desc.forcedLod;
     if (!view.lighting) {
         view.post.ambientOcclusionIntensity = 0.0f;
         view.post.screenSpaceReflectionIntensity = 0.0f;
@@ -451,7 +457,7 @@ void FillViewConstants(const RenderView& current, const RenderView& previous, ui
         static_cast<float>(platform::PlatformMath::Pow(2.0, mipBias));
     out.subsurfaceTransmittanceDistance = current.subsurfaceTransmittanceDistance;
     // profile 반사는 Deferred view만 이중 lobe다(32.6.13절 RS9b2a — UE FORWARD_SHADING).
-    // 산란 표지(SubsurfaceViewScattering)는 재합성 pass를 붙이는 view(subsurfaceScattering —
+    // 산란 마커(SubsurfaceViewScattering)는 재합성 pass를 붙이는 view(subsurfaceScattering —
     // Deferred ∧ enable ∧ 배율 > 0)만 켠다(RS9b2b2).
     out.subsurfaceViewFlags =
         (current.renderPath == RenderPath::Deferred ? SubsurfaceViewDualSpecular : 0u) |
