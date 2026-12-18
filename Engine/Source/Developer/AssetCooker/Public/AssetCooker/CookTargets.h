@@ -157,9 +157,16 @@ struct CookTargetSet {
 // alwaysCook·인자로 명시하면 경고지만, 항목 자신이 에디터 콘텐츠가 아닌 더 넓은 지정(`/Engine/`)이
 // 품은 에디터 콘텐츠는 진단 없이 뺀다. 부분 쿠킹 인자의 제외 대상은 자신은 넣지 않고 역방향
 // Build만 넓힌다.
+// 언어별 에셋 판(`/<마운트>/Localized/<언어>/…` — Docs/Design/Localization 6.5절 "LZ5d2b 구현
+// 규칙"): 원본이 대상이 되면 settings->cultures 언어 하나라도 고를 수 있는 언어 폴더의 판도
+// 대상이고 그 의존을 따라간다. 지정 밖 언어의 판과 원본이 neverCook·`/Engine/Editor/`로 빠지는
+// 판은 제외 대상이다(디렉터리가 품으면 진단 없음). 경로·언어 폴더 오류와 원본 없음은 오류
+// InvalidPath, 같은 경로 원본 DuplicatePath, 원본과 대표 타입이 다르면 TypeMismatch, 판 자신이
+// 같은 id면 DuplicateAssetId(asset = 판)이고 그 판은 쿠킹하지 않는다. 에디터 원천 모드는 판을
+// 넣지 않는다.
 // 오류: 요청 인자(engineContent 포함) null·모르는 mode·EditorSource의 빈 paths·디렉터리 인자·
-// existing·processors와 profile 중 하나만 줌 InvalidArgument,
-// 색인·TypeRegistry 조회 오류(ListByType·처리기 Find의 ShuttingDown 등), 할당 실패. 설정 경로는
+// existing·processors와 profile 중 하나만 줌 InvalidArgument, 색인·TypeRegistry 조회 오류
+// (ListByType·처리기 Find의 ShuttingDown 등), 언어 폴더 고르기 오류, 할당 실패. 설정 경로·언어는
 // ReadCookSettings가 검증했다고 본다(형식이 틀린 항목은 InvalidArgument).
 ROCKS_ASSETCOOKER_API Result<void> ComputeCookTargets(Allocator& allocator,
                                                       const CookTargetRequest& request,

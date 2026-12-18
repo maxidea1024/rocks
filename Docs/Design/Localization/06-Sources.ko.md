@@ -213,10 +213,10 @@ Content/Localized/ko/Textures/Signs/ShopSign
 **LZ5d 나눔**(2026-12-18 — Rocks의 영속 참조는 경로가 아니라 AssetId다(AS 4.2절). 그래서 "원본 경로만 안다"는 "원본 AssetId만 안다"이고, 판은 제 AssetId를 가진 따로인 에셋이다. 짝은 논리 경로로 짓고(에디터·쿠킹), 실행 중에는 쿠킹한 짝 테이블로 AssetId를 바꾼다)
 
 - LZ5d1 경로 규칙과 보고(아래 "LZ5d1 구현 규칙"): AssetDatabase `LocalizedAssetPath.h`(판 경로 가르기·원본 경로·언어 폴더 검사 — 에디터·쿠커·도구가 같이 쓴다)와 `text-check --assets`(빠진 판 목록, 판 경로 오류). 현지화 세션이 한다.
-- LZ5d2 쿠킹(에셋·쿠킹 세션과 맞춤): 쿠킹 매니페스트에 짝 테이블(원본 AssetId, 언어, 판 AssetId — 원본·언어 byte 순)을 더하고 매니페스트 판을 올린다. 쿠커가 원본을 쿠킹하면 프로젝트 `Localization.cultures`의 판도 함께 넣는다(다른 언어의 판은 넣지 않는다). 판과 원본의 대표 타입이 다르면 쿠킹 오류, 판 경로 오류(LZ5d1과 같은 판정)도 쿠킹 오류다.
+- LZ5d2 쿠킹(에셋·쿠킹 세션과 맞춤): 쿠킹 매니페스트에 짝 테이블(원본 AssetId, 언어, 판 AssetId — 원본·언어 byte 순)을 더하고 매니페스트 판을 올린다. 쿠커가 원본을 쿠킹하면 쿠킹 규칙 `cultures`(LZ5d2b — 처음 이름 `Localization.cultures`)의 판도 함께 넣는다(다른 언어의 판은 넣지 않는다). 판과 원본의 대표 타입이 다르면 쿠킹 오류, 판 경로 오류(LZ5d1과 같은 판정)도 쿠킹 오류다.
 - LZ5d3 실행 중 해석(엔진 런타임 세션과 맞춤): AssetRuntime의 해석기가 짝 테이블과 요청 언어로 원본 → 판 표를 짓는다(원본마다 판 언어들에 `SelectCultureFolders`). `AssetManager`가 요청·의존 로드 들머리에서 AssetId를 바꾸고, 상주 단위와 lease는 판의 것이다. 언어를 바꾸면 표만 다시 짓는다(이미 로드한 것은 그대로).
 - d2·d3 담당(엔진 런타임 세션과 맞춤, 2026-12-18): 현지화 세션이 구현한다(AssetRuntime·쿠커는 엔진 런타임 세션 영역이 아니다). 매니페스트 형식은 8 → 9로 한 번만 올리고(8은 렌더 RS9a2a — push 전에 렌더 세션에 알린다), 짝 테이블은 항목 테이블과 섞지 않고 따로 둔다(원본 AssetId·언어 byte 순, 중복은 CorruptData, 판이 없으면 빈 테이블). 형식을 올리면 TestContent·Sandbox 재쿠킹이 필요하므로 push 공지에 적는다(Sparks EI4c5a도 매니페스트를 대조한다).
-- LZ5d2 나눔: LZ5d2a 매니페스트 형식 9(아래 "LZ5d2a 구현 규칙" — AssetRuntime만), LZ5d2b 쿠커가 판을 짝지어 테이블을 채우고 지정 언어 판만 쿠킹(규칙은 착수 때 — 프로젝트 `Localization.cultures` 읽기는 LZ5b2c와 함께 본다).
+- LZ5d2 나눔: LZ5d2a 매니페스트 형식 9(아래 "LZ5d2a 구현 규칙" — AssetRuntime만), LZ5d2b 쿠커가 판을 짝지어 테이블을 채우고 지정 언어 판만 쿠킹(아래 "LZ5d2b 구현 규칙" — 언어 목록은 `CookSettings::cultures`).
 - LZ5d4 연결: TextService 언어가 바뀌면 그 언어를 AssetManager 해석기에 넘긴다(둘을 가진 엔진 시작 쪽).
 - LZ5d5 에디터 미리보기(Tryout — LZ5e와 함께): 에디터 원천 매니페스트(`EditorSourceManifest`)도 같은 짝 테이블을 지어 미리보기 언어로 판을 고른다.
 
@@ -244,3 +244,17 @@ Content/Localized/ko/Textures/Signs/ShopSign
 - **병합**(`CheckCookedManifestMerge`·증분 쿠킹): 판 테이블은 쿠커가 항목과 함께 다시 짓는다(LZ5d2b). 병합 판정 규칙은 바꾸지 않는다.
 - **시험**(ManifestTests): 빈 테이블 왕복, 행 둘 왕복(byte 결정성), 형식 8 파일 UnsupportedVersion, 검증 음성(칸마다 하나 — source 역순·같은 source의 culture 역순·중복·culture 다섯·source 없음·판의 판 둘·variant 없음·자기 자신·두 번·타입 다름), 잘림(개수만 있음·행 중간), 개수 상한 초과, 형식 9로 바뀐 기존 구조 사례(artifact 개수가 실제보다 적음 → 판 짝 개수 칸).
 - **알림**: push 전에 렌더 세션(형식 8의 RS9a2a 주인)에, push 공지에 TestContent·Sandbox 재쿠킹 필요(Sparks EI4c5a 매니페스트 대조)를 적는다.
+
+**LZ5d2b 구현 규칙**(2026-12-18 — 쿠커가 판을 고르고 짝 테이블을 채운다. UE `UCookOnTheFlyServer::GenerateLocalizationReferences`·`InitializeAllCulturesToCook`·`FRequestCluster::GetLocalizationReferences`와 같은 흐름)
+
+- **쿠킹할 언어**: `CookSettings::cultures`(Array<String>, `Config/CookSettings.json5` — UE `UProjectPackagingSettings::CulturesToStage` 자리). 처음 문서의 "프로젝트 `Localization.cultures`"가 이 칸이다(쿠킹 규칙 파일이 UE 패키징 설정 자리다). 원소는 `CheckLocalizedAssetCulture`가 `Valid`인 이름(정규화한 번역 언어 태그 — 원문 언어·pseudo·모르는 언어가 아님)이고 중복이 없다. 어기면 `ReadCookSettings`가 `InvalidSetting`(field `CookConfigField::Cultures`, index = 순번, item = 판정 값 `LocalizedCultureFolder` — 중복은 0 `Valid`)으로 거부한다. 비면 판을 쿠킹하지 않는다. 칸은 CookSettings SHA-256에 들어간다(언어를 바꾸면 부분 쿠킹 병합이 `IncompatibleCook`이라 전체 쿠킹 — 짝 테이블이 늘 그 목록의 것이다). LZ5b2c(쿠킹 루트 `.textcat`)도 같은 목록을 쓴다. 명령행 덮어쓰기(UE `-CookCultures=`)는 LZ5b2c와 함께 본다.
+- **쿠킹하는 판 언어 폴더**(UE는 지정 언어마다 상위 언어까지 넓힌다): 판의 언어 폴더 F는 지정 언어 L 하나라도 `SelectCultureFolders(L, {F})`가 F를 고르면 쿠킹 대상이다(실행 중 해석 LZ5d3과 같은 판정 — `ko-KR`을 지정하면 `ko` 폴더도, `ko`만 지정해도 `ko-KR` 폴더를 고른다: `ko`의 확장형이 `ko-Kore-KR`이다. UE `GetPrioritizedCultureNames`는 상위 언어만 더하지만, 쿠킹한 판을 실행 중에 고르지 못하거나 고를 판이 빠지지 않게 실행 중 판정을 따른다).
+- **대상 계산**(`ComputeCookTargets`, 게임 쿠킹만 — 에디터 원천은 LZ5d5): 시작 때 마운트마다 `/<마운트>/Localized` 아래 색인 항목을 본다(NeverCook·EditorOnly·에디터 콘텐츠는 건너뛴다 — 그 규칙이 먼저다). `/Localized` 아래 경로 오류는 언어 목록이 비어도 쿠킹(부분 쿠킹 포함)을 막는다(UE는 쿠킹할 언어 폴더만 훑는다 — Rocks는 잘못 둔 판을 빨리 알린다).
+  - 경로 오류(`NoCultureFolder`·`Nested`)와 언어 폴더 오류(`Valid`가 아님)는 오류 진단 `InvalidPath`(asset = 그 판, setting 0)와 영어 Log Error 한 줄이고 그 판은 쿠킹하지 않는다.
+  - 원본이 경로 규칙(neverCook·`/Engine/Editor/`)으로 빠지는 판은 진단 없이 제외 대상이다(판 경로는 그 규칙에 걸리지 않으므로 원본으로 가린다 — 고아 판이 쿠킹되지 않게). 원본의 EditorOnly 타입은 같은 타입인 판 자신이 이미 걸린다.
+  - 같은 id 판(`duplicateId`)은 위 판정을 모두 거친 뒤 짝이 될 차례에 오류 `DuplicateAssetId`(asset = 판, related = 원본)와 Log Error 한 줄이다(조용히 빠지면 원문으로 보인다). 같은 id 판은 제외 집합에 넣지 않는다(id를 함께 쓰는 다른 항목을 가리지 않게 — 그 id로 닿으면 기존 같은 id 진단이 난다).
+  - 쿠킹하는 언어 폴더가 아닌 판은 제외 대상이다(NeverCook처럼 — Hard·bundle로 닿으면 오류 `NeverCookReferenced`, Soft는 excluded, 에셋 경로로 직접 지정하면 경고 `NeverCookReferenced`, 디렉터리 지정이 품으면 진단 없이 뺀다).
+  - 쿠킹하는 언어 폴더의 판: 원본 경로(`LocalizedAssetSourcePath`)가 색인에 없으면 오류 `InvalidPath`(원본 없음), 같은 경로 파일이 둘이면 오류 `DuplicatePath`(asset = 판), 원본과 대표 타입이 다르면 오류 `TypeMismatch`(asset = 판, related = 원본)이고 셋 다 Log Error 한 줄, 그 판은 쿠킹하지 않는다. 아니면 원본 → 판 목록에 넣는다.
+  - 원본이 대상이 되면(폐포 처리 때) 그 판들도 대상으로 넣고 판의 의존도 따라간다(UE `GetLocalizationReferences`). 원본이 대상이 아니면 판도 넣지 않는다(판을 뿌리로 직접 지정하면 그대로 쿠킹하지만 짝은 없다).
+- **짝 테이블**(`FillCookedLocalizedVariants(allocator, manifest)` — AssetCooker `CookLocalizedVariants.h`, `CookPublisher::Finish`가 병합까지 끝낸 항목으로 부른다): 테이블을 비우고 항목마다 경로 힌트를 `ParseLogicalPath`로 읽어 판(`Variant`·언어 폴더 `Valid`)이면 같은 마운트의 원본 경로 비교 키를 가진 항목을 찾아 (원본, 언어 폴더 철자, 판) 행을 넣는다. 원본 항목이 없거나 경로 힌트가 논리 경로가 아니거나 판이 아니면 행이 없다(쿠킹 오류는 대상 계산이 이미 냈다). 같은 경로 키 항목이 둘이면 짝짓지 않는다. 행은 (원본 GuidLess, 언어 byte) 순이다. 대표 타입이 다른 짝은 행을 넣고 writer 검증(`LocalizedVariantType`)이 거부하게 둔다(대상 계산과 어긋난 입력 — 조용히 빼지 않는다). 오류: 할당 실패.
+- **시험**: 설정(언어 읽기·위반 여섯 — 정규화 안 됨·원문 언어·pseudo·모르는 언어·언어 아님·중복, SHA가 언어에 따라 바뀜), 대상 계산(지정 언어 판이 원본과 함께·판의 의존 폐포, 상위 언어 폴더, 지정 밖 언어 판 디렉터리 조용히·직접 지정 경고·Hard 오류, 경로 오류 다섯, 원본 없음, 같은 경로 원본, 타입 다름, NeverCook 판, 원본이 대상이 아니면 판 없음, `/Engine` 판은 `/Engine` 원본, 에디터 원천 모드는 판을 넣지 않음, 빈 언어 목록), 짝 테이블(행·순서·대소문자 다른 경로 키·원본 없는 판·같은 경로 키 둘·판이 아닌 항목·할당 실패), 쿠킹 흐름(판이 든 프로젝트를 쿠킹한 매니페스트의 짝 테이블, 부분 쿠킹 병합 뒤에도 같은 테이블).

@@ -538,4 +538,61 @@ TEST(CookProject_SkipContractViolation) {
     CHECK(Same(scene.files.Bytes(Manifest), published.View()));
 }
 
+// 언어별 에셋 판(Docs/Design/Localization 6.5절 "LZ5d2b 구현 규칙"): Leaf의 판 ko·ja를 두고
+// cultures = ko로 쿠킹하면 ko 판만 쿠킹하고 매니페스트 짝 테이블이 (Leaf, ko, 판) 한 행이다(ja 판은
+// `/Game/` 지정이 품어도 진단 없이 빠진다). Hero만 인자로 준 부분 쿠킹의 병합 뒤에도 같은 행이다.
+TEST(CookProject_LocalizedVariantTable) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ProjectScene scene(env, "cook-project-localized");
+    REQUIRE(scene.ready);
+    constexpr uint64 LeafKoId = 2810;
+    constexpr uint64 LeafJaId = 2811;
+    const uint64 variantIds[] = {LeafKoId, LeafJaId};
+    const StringView variantFiles[] = {"Content/Localized/ko/Leaf.rasset",
+                                       "Content/Localized/ja/Leaf.rasset"};
+    const StringView folders[] = {"Content/Localized", "Content/Localized/ko",
+                                  "Content/Localized/ja"};
+    for (StringView folder : folders) {
+        REQUIRE(scene.files.AddDirectory(folder));
+    }
+
+    for (usize index = 0; index < sizeof(variantIds) / sizeof(variantIds[0]); ++index) {
+        RootRef<Package> package;
+        const ObjectHandle variant = MakeAsset<TestAsset>(*env.target, variantIds[index], package);
+        REQUIRE(!variant.IsNull());
+        const Array<uint8> bytes =
+            Write(env.allocator, *env.target, package.Handle(), EditorOptions());
+        REQUIRE(!bytes.IsEmpty() && scene.files.AddFile(variantFiles[index], bytes.View()));
+    }
+
+    REQUIRE(scene.index.Rebuild(scene.files, ProjectScene::ReadOptions()));
+    String culture(env.allocator);
+    REQUIRE(culture.TryAssign("ko") && scene.settings.cultures.TryPushBack(Move(culture)));
+    CookProjectResult result(env.allocator);
+    REQUIRE(CookProject(env.allocator, scene.Request(), result));
+    CHECK(result.published && !result.HasErrors() && result.diagnostics.IsEmpty() &&
+          result.targets == 9 && result.cooked == 9);
+    auto checkTable = [&]() noexcept {
+        auto manifest = ReadCookedManifest(env.allocator, scene.files.Bytes(Manifest));
+        if (!manifest) {
+            return false;
+        }
+
+        const CookedManifest& value = manifest.Value();
+        return value.entries.Size() == 9 && value.Find(FixedId(LeafJaId)) == nullptr &&
+               value.localizedVariants.Size() == 1 &&
+               value.localizedVariants[0].source == FixedId(LeafId) &&
+               value.localizedVariants[0].variant == FixedId(LeafKoId) &&
+               value.localizedVariants[0].culture.View() == "ko";
+    };
+    CHECK(checkTable());
+
+    const StringView hero[] = {"/Game/Characters/Hero"};
+    CookProjectResult partial(env.allocator);
+    REQUIRE(CookProject(env.allocator, scene.Request(hero), partial));
+    CHECK(partial.published && partial.partial && !partial.HasErrors());
+    CHECK(checkTable());
+}
+
 } // namespace cook_project_tests_file
