@@ -1,6 +1,6 @@
 ## 37. 레벨 viewport(ST9b 상세 설계)
 
-상태: 개정 8(2026-12-18 — ST9b3 세부 37.12절: 서비스 view 등록부·공급자, 레벨 viewport 패널·툴바·명령 셋 "EditorViewport"·보기 모드 여섯·Realtime 저장 map·배치 위치·Frame Selected bounds. 편집 World subsystem은 ST9b4로, World·카메라 소스 추상은 view 등록 API로 대신). 개정 7(2026-12-18 — ST9b1 리뷰 반영(lane 시작 확인·한계 둘), ST9b2 세부 37.11절: 카메라·조작·view 채우기·요소, Realtime 저장과 World·카메라 소스 추상은 ST9b3으로). 개정 6(2026-12-18 — ST9b1 세부 37.10절: 처리기 재료·서비스 API·시험 입구·view 설정 함수·셸 링크·self-test). 개정 5(2026-12-16 — 37.2절 편집 World 사실에 40장 WS1 표시). 개정 4(2026-12-15 — 소스 호스트는 39장 ES로). 개정 3(2026-12-15 — SP-AS5 설계 확정에 맞춤). 개정 2(2026-12-14 — 설계 리뷰 반영). 개정 1(2026-12-14 — 첫 설계). 렌더 RS14(Renderer 41장 — `ViewDesc::outputTarget`, World당 view 목록, `SceneLaneRenderer`·`LaneSceneRenderer`)가 끝나 시작한다.
+상태: 개정 9(2026-12-18 — ST9b2 리뷰 반영 37.11절: 직교 끌기 확대 식·Ctrl 끌기·orbit 수정키·pitch 한계·직교 휠 칸마다·키 놓기·Tick 깨우기·커서 잠금 시점·유한 값 거부·의존). 개정 8(2026-12-18 — ST9b3 세부 37.12절: 서비스 view 등록부·공급자, 레벨 viewport 패널·툴바·명령 셋 "EditorViewport"·보기 모드 여섯·Realtime 저장 map·배치 위치·Frame Selected bounds. 편집 World subsystem은 ST9b4로, World·카메라 소스 추상은 view 등록 API로 대신). 개정 7(2026-12-18 — ST9b1 리뷰 반영(lane 시작 확인·한계 둘), ST9b2 세부 37.11절: 카메라·조작·view 채우기·요소, Realtime 저장과 World·카메라 소스 추상은 ST9b3으로). 개정 6(2026-12-18 — ST9b1 세부 37.10절: 처리기 재료·서비스 API·시험 입구·view 설정 함수·셸 링크·self-test). 개정 5(2026-12-16 — 37.2절 편집 World 사실에 40장 WS1 표시). 개정 4(2026-12-15 — 소스 호스트는 39장 ES로). 개정 3(2026-12-15 — SP-AS5 설계 확정에 맞춤). 개정 2(2026-12-14 — 설계 리뷰 반영). 개정 1(2026-12-14 — 첫 설계). 렌더 RS14(Renderer 41장 — `ViewDesc::outputTarget`, World당 view 목록, `SceneLaneRenderer`·`LaneSceneRenderer`)가 끝나 시작한다.
 
 이 장은 셸 가운데의 레벨 viewport 자리("The level viewport will appear here.", 20장 STD157)를 실제 장면 화면으로 바꾼다. 범위는 다음과 같다.
 
@@ -156,6 +156,7 @@ ST9b와 함께 정리할 다른 장 항목: 36장 STD187 (3) viewport로 끌어 
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 9 | 2026-12-18 | ST9b2 리뷰 반영(37.11절 1·3·5·6·7): 직교 왼쪽+오른쪽 확대는 픽셀 그대로 1 + 절댓값(dy) ÷ 200·위로 끌면 멀어짐(UE `TranslateDelta`·`MoveViewportCamera` 확인), Ctrl 끌기 멈춤·orbit은 Alt만(`ShouldPanOrDollyCamera`·`ShouldOrbitCamera`), pitch 90 − 0.0001, 직교 휠 칸마다 곱, 키 누름 기억·놓기는 쓴 키만·`NeedsTick` 비행 키는 단추 있을 때만, `Tick`은 Alt만일 때 쉼, 커서 잠금은 첫 이동, 마지막 단추 놓기의 capture 상실은 키를 지킴, 타이머 실패 로그 한 번, `SetCamera`·`FrameEditorViewportBox` 유한 값 거부(`Result`), 의존 목록 바로잡음 |
 | 8 | 2026-12-18 | ST9b3 세부(37.12절 — 서비스 view 등록부·공급자, 레벨 viewport 패널(셸 자리 패널 대신)·툴바·명령 셋 "EditorViewport"·보기 모드 여섯·Realtime 저장 map·원격 세션 판정·배치 위치·Frame Selected bounds·시험). 편집 World subsystem(STD194)은 ST9b4로, World·카메라 소스 추상은 view 등록 API로 대신(37.4절 2). STD196 보기 모드 여섯·Show는 ST9c, STD203 map 모양. 37.5절 패널 닫기·종료 handle 시험은 ST9b4 self-test로. 37.7절 1·5 고침, 10·11 더함. SP-RN6 끝 표시. 37.11절 1 모듈 객체가 명령 셋을 등록 |
 | 7 | 2026-12-18 | ST9b1 리뷰 반영(37.10절 1 — lane 시작을 마커로 확인, 한계 둘: 엔진 셰이더 감시 교체·프레임 slot), ST9b2 세부(37.11절 — 모듈·카메라 값·UE 조작 식·view 채우기·Frame Selected 틀·요소·시험). Realtime 저장(STD203)과 World·카메라 소스 추상은 ST9b3으로. 37.7절 7–9(Frame Selected 바로 옮김·직교 깊이 범위·빠진 조작). 용어 원천→소스·표→테이블·표지→마커 |
 | 6 | 2026-12-18 | ST9b1 세부(37.10절): `EditorLaneProcessor` 재료(호스트 서비스의 공유 slot 테이블·자기 scheduler)와 자원 판 장면 렌더러 Open, `ShellSceneRendering` 렌더 타깃·`Frame`·시험 입구(`SubmitTestFrame`·`RemoveTestScene`, 시험 세션 id), `FillEditorViewSettings`·`EditorSceneFrameSettings`, Renderer 공개 의존, self-test 우세 채널 단언 |
@@ -195,7 +196,7 @@ ST9b와 함께 정리할 다른 장 항목: 36장 STD187 (3) viewport로 끌어 
 UE 5.8 확인 위치(경로 약어 UE/ — 37.1절): `UE/Editor/UnrealEd/Private/EditorViewportClient.cpp`(아래 "EVC"), `UE/Editor/UnrealEd/Private/CameraController.cpp`, `UE/Editor/UnrealEd/Public/Settings/EditorViewportSettings.h`, `UE/Editor/UnrealEd/Classes/Editor/UnrealEdTypes.h`, `Engine/Config/BaseEditorPerProjectUserSettings.ini`.
 
 1. **모듈 `EditorViewport`**(`Engine/Source/Editor/EditorViewport` — STD189).
-   - 공개 의존: Core(수학), Input(키·마우스 단추), RenderData(`ViewDesc`), UiCore·UiFramework(요소). 비공개 의존: EditorFramework(`ShellSceneRendering`·`FillEditorViewSettings`), ModuleLoader(모듈 입구).
+   - 공개 의존: Core(수학), Input(키·마우스 단추), RenderData(`ViewDesc`), RenderBase(출력 handle), UiCore·UiFramework(요소). 비공개 의존: EditorFramework(`ShellSceneRendering`·`FillEditorViewSettings`). 모듈 입구는 엔진 모듈 규칙이 넣는다(개정 9).
    - 모듈 객체는 기본 구현이다(등록할 셸 확장이 없다 — 레벨 viewport 패널은 ST9b3 LevelEditor가 등록한다). 로그 카테고리 `EditorViewport`. 개정 8: ST9b3부터 모듈 객체가 명령 셋 "EditorViewport"를 등록한다(37.12절 3).
    - EditorTests 대상 모듈 목록에 더한다. RocksStrata에는 LevelEditor 의존으로 들어온다(ST9b3).
 2. **카메라 값 `EditorViewportCamera`**(공개 `EditorViewport/EditorViewportCamera.h`).
@@ -218,29 +219,31 @@ UE 5.8 확인 위치(경로 약어 UE/ — 37.1절): `UE/Editor/UnrealEd/Private
 3. **조작 `EditorViewportNavigation`**(공개 `EditorViewport/EditorViewportNavigation.h` — UI와 무관한 상태 기계, 시험이 이벤트 열로 돌린다).
    - 입력: 단추 누름·놓음(왼쪽·오른쪽·가운데 + 수정키 Ctrl·Shift·Alt), 포인터 이동(물리 픽셀 — 창 좌표처럼 아래가 +), 휠(칸 수 — 위로 굴리면 +), 키 누름·놓음, 모두 놓기(초점·capture를 잃음), `Tick(초)`.
    - 아래 dx는 오른쪽 +, dy는 **위 +**(UE 마우스 Y)로 옮긴 값이다. S는 마우스 감도 0.2°/픽셀(UE `MouseSensitivty`), v는 카메라 속도(`CurrentSpeed` — 기본 1, [0.00001, 10000] — EditorViewportSettings.h).
-   - **원근 끌기**(Alt 없음 — EVC `ConvertMovementToDragRot`):
+   - 수정키(개정 9): orbit은 Alt만일 때다(Ctrl·Shift 없음 — EVC `ShouldOrbitCamera`). 그 밖에 Ctrl이 눌리면 원근·직교 모두 끌기가 카메라를 움직이지 않는다(EVC `ShouldPanOrDollyCamera` — Ctrl 끌기는 물체 조작·선택 몫, ST9c). Alt + Shift는 보통 끌기다.
+   - **원근 끌기**(orbit 아님 — EVC `ConvertMovementToDragRot`):
      - 왼쪽만: 수평 앞뒤 이동 `(cos yaw, sin yaw, 0) × dy × v`, yaw += dx × S.
      - 오른쪽만: yaw += dx × S, pitch += dy × S.
      - 가운데: 카메라 기준 평행 이동 `회전 · (0, dx, dy) × v`(`bWorldSpaceVerticalPan` 끔).
      - 왼쪽+오른쪽: 세계 평행 이동 `(−dx sin yaw, dx cos yaw, dy) × v`.
-     - pitch는 ±89.999°로 자른다(UE `LockPitch`). LookAt은 같은 거리로 카메라 앞에 둔다(EVC `MoveViewportPerspectiveCamera` — 앞뒤 휠은 예외).
-   - **orbit**(Alt + 원근, 비행 아님 — EVC `InputAxisForOrbit`·`ToggleOrbitCamera`):
+     - pitch는 ±(90 − 0.0001)°로 자른다(UE `LockPitch` — 90 − `KINDA_SMALL_NUMBER`, 개정 9). LookAt은 같은 거리로 카메라 앞에 둔다(EVC `MoveViewportPerspectiveCamera` — 앞뒤 휠은 예외).
+   - **orbit**(Alt만 + 원근, 비행 아님 — EVC `InputAxisForOrbit`·`ToggleOrbitCamera`):
      - 시작할 때 LookAt을 카메라 앞 직선에 다시 놓는다(거리 = (LookAt − 위치)·앞, 10 cm 아래면 10 cm — 앞뒤 휠이 LookAt을 지나쳐도 중심이 뒤에 생기지 않게. UE는 orbit 행렬로 회전을 다시 셈한다).
      - Alt + 왼쪽: yaw += dx × S, pitch −= dy × S(위로 끌면 카메라가 위로 돌아 내려다본다), 위치 = LookAt − 거리 × 앞.
      - Alt + 가운데: LookAt과 카메라를 `(오른쪽 × dx + 위 × dy) × v`만큼 옮긴다(카메라 축).
      - Alt + 오른쪽(또는 Alt + 왼쪽+가운데): 앞으로 `(dx − dy) × v`만큼 당긴다. LookAt을 지나지 않는다(거리까지).
-   - **직교 끌기**(EVC `TranslateDelta`·`bPanMovesCanvas` 기본 켬): 오른쪽 = 화면을 잡아 끈다(위치 += (−오른쪽 × dx + 위 × (−dy)) × 직교 한 픽셀 — 내용이 포인터를 따라간다). 왼쪽+오른쪽 = 확대 비 `1 + |dy × 한 픽셀| ÷ 200`, 위로 끌면 확대(값이 작아짐). 왼쪽만은 marquee 선택이라 ST9c다(지금은 아무 일도 없다). 직교에는 orbit이 없다.
+   - **직교 끌기**(EVC `TranslateDelta`·`bPanMovesCanvas` 기본 켬): 오른쪽 = 화면을 잡아 끈다(위치 += (−오른쪽 × dx + 위 × (−dy)) × 직교 한 픽셀 — 내용이 포인터를 따라간다). 왼쪽+오른쪽 = 확대 비 `1 + |dy| ÷ 200`(dy는 픽셀 그대로 — EVC `TranslateDelta`가 (0, 0, Y)를 넘기고 `MoveViewportCamera`가 `CAMERA_ZOOM_DAMPEN`으로 나눈다), 위로 끌면 확대 × 비(값이 커져 멀어진다), 아래로 끌면 ÷ 비. 범위로 자른다(개정 9 — 개정 7의 한 픽셀 곱과 방향을 바로잡음). 왼쪽만은 marquee 선택이라 ST9c다(지금은 아무 일도 없다). 직교에는 orbit이 없다.
    - **휠**(EVC `InputKey` 3763–3788):
      - 원근·비행 아님: 앞으로 `앞 × 칸 × 3 × 32`(옛 테이블 `MouseScrollCameraSpeed` 5 → 3, `OnDollyPerspectiveCamera` — LookAt은 그대로). 기본 한 칸 96 cm.
      - 원근·비행 중: 속도를 칸마다 ±10%(`OnChangeCameraSpeed` — 범위로 자른다).
-     - 직교: 확대 비 1.125(1 + 25 ÷ 200), 위로 굴리면 확대 ÷ 비. 포인터 아래 점을 고정한다(`bCenterZoomAroundCursor` 기본 켬).
+     - 직교: 한 칸 확대 비 1.125(1 + 25 ÷ 200), 위로 굴리면 확대 ÷ 비. 한 이벤트에 여러 칸이면 칸마다 곱한다(1.125^칸 — UE는 칸마다 `OnOrthoZoom`을 부른다, 개정 9). 포인터 아래 점을 고정한다(`bCenterZoomAroundCursor` 기본 켬).
    - **비행**(EVC `IsFlightCameraInputModeActive`·`UpdateCameraMovement`, `FEditorCameraController`):
      - 켜짐: 원근이고 단추가 하나라도 눌렸고(왼쪽은 잠금 없음, 가운데는 Alt 없음) Ctrl·Alt·Shift가 없을 때.
      - 키(UE 기본 묶음): W·S 앞뒤, D·A 오른쪽·왼쪽, E·Q 세계 위·아래, R·F 로컬 위·아래(누른 수의 합), Z·C 화각 넓힘·좁힘 — 비행 켜짐일 때만. 화살표 위·아래·오른쪽·왼쪽은 앞뒤·좌우, PageUp·PageDown은 세계 위·아래 — 수정키 없으면 비행이 아니어도 원근에서 늘 쓴다.
+     - 키 상태(개정 9): 조작 키는 쓰지 않은 누름도 기억한다(UE Viewport `KeyState` — W를 누른 채 단추를 누르면 비행이 바로 간다). 누름을 쓴다고 답한 키만 놓기도 쓴다고 답한다(나머지 놓기는 다른 처리기 몫). `Tick`은 orbit 수정키(Alt만)일 때만 쉰다(EVC `UpdateCameraMovement` — `!ShouldOrbitCamera`).
      - 물리(`FEditorCameraController::UpdatePosition` — `bUsePhysicsBasedMovement`): 가속 = (회전·(앞, 오른쪽, 로컬 위 충격) + 세계 위 충격) × 20000 × v. 속도 += 가속 × dt, 속도 −= 속도 × min(10 × dt, 0.75), 위치 += 속도 × dt. dt는 1초로 자른다(`EditorMovementDeltaUpperBound`). 속도 크기가 0.0001 cm/s(UE `KINDA_SMALL_NUMBER`) 아래면 0이다. LookAt은 같은 거리로 카메라 앞에 둔다.
      - 화각(`UpdateFOV`·`ApplyRecoil`): 화각 속도 += 충격 × 1200 × dt, 화각 속도 −= 화각 속도 × min(10 × dt, 0.75)(0.0001 아래면 0), 화각 += 화각 속도 × dt, 범위 5°–170°. 처음 화각 충격이 올 때 원래 화각을 기억한다. 충격이 없고 비행 입력이 아니면(단추를 놓음) 화각 속도를 0으로 하고 원래 화각으로 돌아간다(차이 × dt × 10씩, 차이가 0.1° 이하면 붙이고 기억을 지운다).
-   - 카메라를 바꾼 입력은 판(revision)을 올린다. 보기 종류 전환·`SetCamera`·Frame Selected는 다음 view에 `cut`을 단다(`TakeCut`).
-   - `NeedsTick()`은 키가 눌렸거나 속도·화각이 아직 움직이는 동안 참이다(요소가 프레임 타이머를 쥔다).
+   - 카메라를 바꾼 입력은 판(revision)을 올린다. 보기 종류 전환·`SetCamera`·Frame Selected는 다음 view에 `cut`을 단다(`TakeCut`). `SetCamera`는 위치·회전·LookAt·화각·확대 중 유한하지 않은 값이 있으면 `InvalidArgument`이고 아무것도 바꾸지 않는다(개정 9 — 조용히 고치지 않는다).
+   - `NeedsTick()`은 움직일 키(화살표·PageUp·PageDown, 또는 단추가 눌린 동안의 비행 키)가 눌렸거나 속도·화각이 아직 움직이는 동안 참이다(요소가 프레임 타이머를 쥔다 — 단추 없이 누른 W는 깨우지 않는다, 개정 9).
 4. **view 채우기 `FillEditorViewportView`**(공개 `EditorViewport/EditorViewportViewFill.h` — 순수 함수).
    - 입력: 카메라, view id, 물리 크기, 출력 handle, `frameIndex`, `cut`, `editorView`. 크기가 0이거나 handle이 비었으면 거짓(view 없음 — STD198).
    - 채움: 위치·회전, 투영, 수평 화각(라디안), `renderSize`·`bufferSize`·`outputTargetSize` = 크기, `outputTarget` = handle slot. 직교는 `orthoWidth` = 확대 ÷ 7500 × 폭이고, 렌더러가 음수 near를 받지 않으므로 카메라를 앞의 반대로 1048576 cm 물리고 near 0·far 2097152 cm로 둔다(카메라 앞뒤가 다 보인다 — UE 직교 near가 음수인 것과 같은 꼴).
@@ -250,23 +253,24 @@ UE 5.8 확인 위치(경로 약어 UE/ — 37.1절): `UE/Editor/UnrealEd/Private
    - 반경 = max(bounds 반 크기 길이, 10 cm — `MinimumFocusRadius`).
    - 원근: 폭 ÷ 높이가 1보다 크면 반경 × 그 비. 거리 = 반경 ÷ tan(화각 ÷ 2). LookAt = 중심, 위치 = 중심 − 앞 × 거리. 회전은 그대로다.
    - 직교: 위치 = 중심. 확대를 지키라는 표시(UE Ctrl)가 없으면 확대 = 반경 ÷ (짧은 축 ÷ 2) × (짧은 축 × 15) = 반경 × 30을 범위로 자른다.
+   - 중심·반 크기·화각이 유한하지 않거나 결과 원근 위치가 넘치면 `InvalidArgument`다(`Result` — 개정 9).
    - 다음 view는 `cut`이다. 셀렉션 bounds는 ST9c·SP-AS5 뒤에 이어진다(지금은 시험과 셸 명령의 순수 함수).
 6. **요소 `EditorViewportView`**(공개 `EditorViewport/EditorViewportView.h` — UE `SEditorViewport` + 클라이언트의 입력 몫).
    - 생성: allocator와 `ShellSceneRendering*`(셸 밖·시험은 null — 그리면 배경만). 보기 종류 초깃값과 Realtime 초깃값(원근 켬·직교 끔 — STD197; 원격 세션 판정은 ST9b3 패널이 넘긴다).
    - 배치(`Arrange`): 물리 크기를 셈해 처음이면 렌더 타깃을 만들고 바뀌었으면 리사이즈한다(같은 프레임의 그리기 앞 hook이 새 크기로 그린다 — STD199). 0이면 타깃을 그대로 두고 view를 내지 않는다. 만들기·리사이즈 실패는 Error 한 번(같은 오류가 이어지면 다시 남기지 않는다).
    - 그리기: 배경을 검정(렌더 view `outputClear` 기본과 같다 — 타깃이 아직 그려지지 않은 프레임)으로 칠하고 렌더 타깃을 요소 사각형에 1:1로 그린다(STD198).
    - view: `FillView(ViewDesc&, ViewId, editorView)` — 렌더러 설정 → `FillEditorViewportView`(handle은 매번 서비스에서 다시 읽는다 — STD200). 성공하면 `frameIndex`를 늘리고 `cut`을 비운다. `NotifySceneFrame()`은 장면 프레임이 이 view를 그린 뒤 `InvalidatePaint`다(STD197).
-   - 입력: 누르면 초점을 받고 capture를 잡는다. 원근 끌기는 커서를 숨기고 잠근다(`lockCursor` — 이동량을 받는다, UE도 커서를 숨긴다). 직교 끌기는 잠그지 않고 직전 자리와의 차이를 쓴다(UE 소프트웨어 커서처럼 포인터가 내용을 잡고 움직인다). 마지막 단추를 놓으면 capture를 푼다. capture·초점을 잃으면 조작을 모두 놓는다. 수정키는 `Application`의 키 상태로 읽는다.
+   - 입력: 누르면 초점을 받고 capture를 잡는다. 원근 끌기는 처음 움직일 때 커서를 숨기고 잠근다(`lockCursor` — 이동량을 받는다. UE는 누르기만 하면 커서를 두고 움직여야 숨긴다 — 개정 9). 직교 끌기는 잠그지 않고 직전 자리와의 차이를 쓴다(UE 소프트웨어 커서처럼 포인터가 내용을 잡고 움직인다). 마지막 단추를 놓으면 capture를 푼다. 단추가 남은 채 capture를 잃거나(마지막 단추 놓기도 capture 상실을 알리므로 그때는 키를 지킨다 — 개정 9) 초점을 잃으면 조작을 모두 놓는다. 프레임 타이머 시작 실패는 같은 오류마다 Error 한 번이다(개정 9). 수정키는 `Application`의 키 상태로 읽는다.
    - 키: 조작이 쓴 키만 처리했다고 답한다(나머지는 셸 명령으로 간다 — 비행 중 F는 비행이 먼저, UE와 같다).
    - 시간: 조작 `NeedsTick()`이거나 Realtime이면 프레임 타이머를 쥔다(UI 시계 간격 — 20.3절). 타이머마다 `Tick`하고 카메라가 바뀌었거나 Realtime이면 `InvalidatePaint`다. 아니면 타이머를 놓는다(유휴 셸이 깨지 않는다).
    - 소멸: 렌더 타깃을 놓는다(STD200 — view 토큰은 ST9b3 패널이 먼저 놓는다).
 7. **EditorTests**(`Engine/Source/Editor/EditorViewport/Tests`):
    - 카메라: 기본값, 직교 회전 여섯의 앞·오른쪽·위 축(위 테이블), 직교 한 픽셀.
-   - 조작: 원근 끌기 넷(값까지), pitch 자르기, orbit 셋(LookAt 다시 놓기·거리 유지·당기기가 LookAt을 넘지 않음), 직교 잡아 끌기·확대, 휠(96 cm·LookAt 그대로, 비행 중 ±10%, 직교 포인터 고정), 비행 켜짐 조건(Ctrl·Alt·Shift면 꺼짐, 직교면 꺼짐), 비행 키 W·A·S·D·Q·E·R·F·Z·C와 화살표·PageUp·PageDown(수정키 있으면 무시), 비행 물리(한 Tick 값·dt 자르기·멈춤·화각 범위·되돌아감), 모두 놓기, `cut`·판.
+   - 조작: 원근 끌기 넷(값까지), pitch 자르기, orbit 셋(LookAt 다시 놓기·거리 유지·당기기가 LookAt을 넘지 않음), orbit 수정키(Ctrl 섞이면 멈춤·Alt + Shift는 보통 끌기), 직교 잡아 끌기·확대(비 식·양끝 자르기·Ctrl 멈춤), 직교 휠 칸마다 곱, 휠(96 cm·LookAt 그대로, 비행 중 ±10%, 직교 포인터 고정), 비행 켜짐 조건(Ctrl·Alt·Shift면 꺼짐, 직교면 꺼짐), 비행 키 W·A·S·D·Q·E·R·F·Z·C와 화살표·PageUp·PageDown(수정키 있으면 무시), 비행 물리(한 Tick 값·dt 자르기·멈춤·화각 범위·되돌아감), 모두 놓기, 쓰지 않은 키 누름 기억·놓기 답·Tick 깨우기, `SetCamera` 유한 값 거부, `cut`·판.
    - view 채우기: 원근·직교 값(직교 물림·폭), 크기 0·빈 handle이면 거짓, `cut`·`frameIndex` 그대로 실음.
    - 물리 크기: 배율 1.5에서 반올림, 0·음수·NaN.
-   - Frame Selected: 원근 거리(가로가 긴 비 포함)·최소 반경, 직교 위치·확대·확대 지킴.
-   - 요소: 서비스 없이 배치·그리기·입력 이벤트 열(오른쪽 끌기 → 카메라 회전, capture 풀림, 초점 잃음 → 키 놓음), Realtime 바뀜 통지, 타이머를 쥐고 놓는 조건.
+   - Frame Selected: 원근 거리(가로가 긴 비 포함)·최소 반경, 직교 위치·확대·확대 지킴, 유한하지 않은 입력·넘침 거부.
+   - 요소: 서비스 없이 배치·그리기·입력 이벤트 열(오른쪽 끌기 → 카메라 회전·첫 이동에 커서 잠금, capture 풀림, 마지막 단추 놓기 뒤 키 유지, 초점 잃음 → 키 놓음), Realtime 바뀜 통지, 타이머를 쥐고 놓는 조건.
 
 ### 37.12 ST9b3 세부(개정 8)
 

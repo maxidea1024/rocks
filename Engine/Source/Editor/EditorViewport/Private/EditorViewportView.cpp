@@ -22,7 +22,8 @@ constexpr LinearColor ViewportBackgroundColor{0.0f, 0.0f, 0.0f, 1.0f};
 // 렌더 타깃 이미지의 tint다(색을 바꾸지 않는다).
 constexpr LinearColor ViewportImageTint{1.0f, 1.0f, 1.0f, 1.0f};
 
-// 배치 변환의 축 길이다(창 DPI·배치 배율 — 물리 픽셀 ÷ 논리 단위).
+// 배치 변환의 축 길이다(창 DPI·배치 배율 — 물리 픽셀 ÷ 논리 단위). UI 배치 변환은 균등 배율이라
+// x축 하나로 잰다(축마다 다른 배율의 render transform은 viewport 크기에 넣지 않는다).
 float LayoutScaleOf(const ui::Geometry& geometry) noexcept {
     const ui::AffineTransform2D& layout = geometry.layout;
     return math::Sqrt(layout.m00 * layout.m00 + layout.m10 * layout.m10);
@@ -159,9 +160,6 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
         navigation_.ButtonDown(*button);
         reply.handled = true;
         reply.capture = true;
-        // 원근 카메라 끌기는 커서를 숨기고 잠근다(UE도 숨긴다). 직교는 포인터가 내용을 잡고
-        // 움직인다.
-        reply.lockCursor = navigation_.Camera().IsPerspective();
         break;
     }
     case ui::PointerEventType::Move: {
@@ -173,6 +171,13 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
         lastPointer_ = event.position;
         navigation_.MouseMove(delta, ModifiersOf(event.userId));
         reply.handled = true;
+        // 원근 카메라 끌기는 처음 움직일 때 커서를 숨기고 잠근다(UE는 누르기만 하면 커서를 두고
+        // 움직여야 숨긴다 — 클릭 선택이 커서를 잃지 않는다). 직교는 포인터가 내용을 잡고 움직인다.
+        if (!cursorLocked_ && navigation_.Camera().IsPerspective()) {
+            reply.lockCursor = true;
+            cursorLocked_ = true;
+        }
+
         break;
     }
     case ui::PointerEventType::Up: {
@@ -186,6 +191,10 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
         // 남은 단추가 있으면 capture를 쥔 채 둔다.
         reply.capture = navigation_.AnyButtonDown();
         reply.releaseCapture = !reply.capture;
+        if (reply.releaseCapture) {
+            cursorLocked_ = false;
+        }
+
         break;
     }
     case ui::PointerEventType::Wheel: {
@@ -202,6 +211,7 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
     }
     case ui::PointerEventType::Cancel:
         navigation_.ReleaseAll();
+        cursorLocked_ = false;
         break;
     }
 
@@ -214,6 +224,13 @@ void EditorViewportView::OnPointerCaptureLost(ui::PointerSource source, uint32 u
     (void)source;
     (void)user;
     (void)pointer;
+    cursorLocked_ = false;
+    // 마지막 단추의 Up도 capture를 놓으며 여기 온다 — 단추가 남았을 때만 끌기를 끊는다(창 밖
+    // 클릭·창 잃음). 그때도 키는 초점이 남아 있으면 그대로다(OnFocusLost가 놓는다).
+    if (!navigation_.AnyButtonDown()) {
+        return;
+    }
+
     navigation_.ReleaseAll();
     UpdateTimer();
 }
@@ -315,11 +332,17 @@ void EditorViewportView::UpdateTimer() noexcept {
     auto timer = app->StartFrameTimer(self, Delegate<void(double)>::CreateLambda(
                                                 [this](double delta) noexcept { OnFrame(delta); }));
     if (!timer) {
-        Log::Error(LogEditorViewport, "The viewport frame timer could not start ({Error})",
-                   ErrorCodeName(timer.Error()));
+        // 입력·배치마다 다시 시도하므로 같은 오류는 한 번만 남긴다.
+        if (reportedTimerFailure_ != timer.Error()) {
+            reportedTimerFailure_ = timer.Error();
+            Log::Error(LogEditorViewport, "The viewport frame timer could not start ({Error})",
+                       ErrorCodeName(timer.Error()));
+        }
+
         return;
     }
 
+    reportedTimerFailure_ = ErrorCode::None;
     timer_ = timer.Value();
 }
 

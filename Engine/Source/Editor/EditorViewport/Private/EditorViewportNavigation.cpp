@@ -1,6 +1,7 @@
 #include <EditorViewport/EditorViewportNavigation.h>
 
 #include <Core/Math/MathUtility.h>
+#include <Platform/PlatformMath.h>
 
 // 편집 viewport 카메라 조작이다(Docs/Design/RocksStrata 37.11절 3). 식은 UE 5.8
 // EditorViewportClient.cpp(ConvertMovementToDragRot·InputAxisForOrbit·OnDollyPerspectiveCamera·
@@ -10,8 +11,8 @@ namespace rocks::editor {
 
 namespace {
 
-// pitch 한계(도)다 — 정확히 ±90이면 앞·위 축이 겹친다.
-constexpr double NavigationPitchLimit = 89.999;
+// pitch 한계(도 — UE 90 - KINDA_SMALL_NUMBER)다. 정확히 ±90이면 앞·위 축이 겹친다.
+constexpr double NavigationPitchLimit = 90.0 - 1.0e-4;
 // orbit 중심의 최소 거리(cm — 렌더 가까운 평면과 같다)다.
 constexpr double NavigationMinOrbitDistance = 10.0;
 // 옛 카메라 속도 테이블(UE EditorViewportClient.cpp CameraSpeeds)과 휠
@@ -21,8 +22,9 @@ constexpr double NavigationScrollSpeeds[EditorViewportMaxScrollSpeed] = {0.033, 
 constexpr double NavigationScrollMultiplier = 32.0;
 // 비행 중 휠 한 칸의 속도 변화 비율(UE OnChangeCameraSpeed)이다.
 constexpr double NavigationSpeedWheelStep = 0.1;
-// 직교 휠 확대(UE OnOrthoZoom — 1 + 25 × 칸 ÷ CAMERA_ZOOM_DAMPEN)와 끌기 확대 분모다.
-constexpr double NavigationOrthoWheelStep = 25.0;
+// 직교 휠 한 칸의 확대 비율(UE OnOrthoZoom — 1 + 25 ÷ CAMERA_ZOOM_DAMPEN, 칸마다 한 번)과 끌기
+// 확대 분모(CAMERA_ZOOM_DAMPEN — 픽셀)다.
+constexpr double NavigationOrthoWheelRatio = 1.0 + 25.0 / 200.0;
 constexpr double NavigationOrthoZoomDampen = 200.0;
 // 비행 물리(UE FEditorCameraController 기본 설정)다.
 constexpr double FlightAcceleration = 20000.0;
@@ -108,6 +110,9 @@ constexpr bool IsFlightKey(NavigationKey key) noexcept {
     return static_cast<uint32>(key) <= static_cast<uint32>(NavigationKey::FovIn);
 }
 
+// 비행 키 비트 묶음이다(Forward–FovIn).
+constexpr uint32 NavigationFlightKeyMask = NavigationKeyBit(NavigationKey::FovIn) * 2u - 1u;
+
 constexpr uint8 ButtonBit(EditorViewportButton button) noexcept {
     return static_cast<uint8>(1u << static_cast<uint32>(button));
 }
@@ -120,9 +125,24 @@ double ClampOrthoZoom(double zoom) noexcept {
     return math::Clamp(zoom, EditorViewportMinOrthoZoom, EditorViewportMaxOrthoZoom);
 }
 
+bool IsFiniteTransform(const EditorViewportTransform& transform) noexcept {
+    return transform.location.IsFinite() && transform.rotation.IsFinite() &&
+           transform.lookAt.IsFinite();
+}
+
+// UE ShouldOrbitCamera(bUseUE3OrbitControls 끔)다 — Alt만, Ctrl·Shift 없이.
+constexpr bool IsOrbitModifiers(EditorViewportModifiers modifiers) noexcept {
+    return modifiers.alt && !modifiers.control && !modifiers.shift;
+}
+
 } // namespace
 
-void EditorViewportNavigation::SetCamera(const EditorViewportCamera& camera) noexcept {
+Result<void> EditorViewportNavigation::SetCamera(const EditorViewportCamera& camera) noexcept {
+    if (!IsFiniteTransform(camera.perspective) || !IsFiniteTransform(camera.ortho) ||
+        !math::IsFinite(camera.fovDegrees) || !math::IsFinite(camera.orthoZoom)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     camera_ = camera;
     camera_.orthoZoom = ClampOrthoZoom(camera_.orthoZoom);
     camera_.fovDegrees = math::Clamp(camera_.fovDegrees, FlightMinFov, FlightMaxFov);
@@ -131,6 +151,7 @@ void EditorViewportNavigation::SetCamera(const EditorViewportCamera& camera) noe
     StopMotion();
     cut_ = true;
     Changed();
+    return Result<void>::Success();
 }
 
 void EditorViewportNavigation::SetViewportType(EditorViewportType type) noexcept {
@@ -199,13 +220,20 @@ void EditorViewportNavigation::MouseMove(Vec2 delta, EditorViewportModifiers mod
     const bool middle = IsButtonDown(EditorViewportButton::Middle);
     if (!camera_.IsPerspective()) {
         orbiting_ = false;
+        // Ctrl 끌기는 카메라를 움직이지 않는다(UE ShouldPanOrDollyCamera — 물체 회전·선택 몫).
+        if (modifiers.control) {
+            return;
+        }
+
         if (left && right) {
-            // 왼쪽+오른쪽 = 확대(위로 끌면 확대 값이 작아진다 — 37.11절 3 직교 끌기).
-            const double ratio =
-                1.0 + math::Abs(dy * camera_.OrthoUnitsPerPixel()) / NavigationOrthoZoomDampen;
-            camera_.orthoZoom =
-                ClampOrthoZoom(dy > 0.0 ? camera_.orthoZoom / ratio : camera_.orthoZoom * ratio);
-            Changed();
+            // 왼쪽+오른쪽 = 확대다(UE TranslateDelta·MoveViewportCamera — 픽셀 그대로, 위로 끌면
+            // 확대 값이 커져 멀어진다).
+            if (dy != 0.0) {
+                const double ratio = 1.0 + math::Abs(dy) / NavigationOrthoZoomDampen;
+                camera_.orthoZoom = ClampOrthoZoom(dy > 0.0 ? camera_.orthoZoom * ratio
+                                                            : camera_.orthoZoom / ratio);
+                Changed();
+            }
         } else if (right) {
             MoveOrtho(dx, dy);
         }
@@ -214,12 +242,17 @@ void EditorViewportNavigation::MouseMove(Vec2 delta, EditorViewportModifiers mod
         return;
     }
 
-    if (modifiers.alt) {
+    if (IsOrbitModifiers(modifiers)) {
         Orbit(dx, dy);
         return;
     }
 
     orbiting_ = false;
+    // Ctrl 끌기(Alt·Shift와 함께여도)는 카메라를 움직이지 않는다(UE ShouldPanOrDollyCamera).
+    if (modifiers.control) {
+        return;
+    }
+
     const double speed = cameraSpeed_;
     const Rotator<double>& rotation = camera_.perspective.rotation;
     const double yaw = math::DegreesToRadians(rotation.yaw);
@@ -266,8 +299,8 @@ void EditorViewportNavigation::Wheel(float notches, Vec2 cursor, Vec2 viewSize,
     }
 
     const double oldZoom = camera_.orthoZoom;
-    const double ratio =
-        1.0 + NavigationOrthoWheelStep * math::Abs(steps) / NavigationOrthoZoomDampen;
+    // 한 이벤트에 여러 칸이면 칸마다 곱한다(UE는 칸마다 OnOrthoZoom을 부른다).
+    const double ratio = platform::PlatformMath::Pow(NavigationOrthoWheelRatio, math::Abs(steps));
     const double newZoom = ClampOrthoZoom(steps > 0.0 ? oldZoom / ratio : oldZoom * ratio);
     // 포인터 아래 점을 고정한다(bCenterZoomAroundCursor 기본 켬).
     if (viewSize.x > 0.0f && viewSize.y > 0.0f && math::IsFinite(cursor.x) &&
@@ -290,12 +323,17 @@ bool EditorViewportNavigation::KeyDown(input::Key key, EditorViewportModifiers m
         return false;
     }
 
-    keys_ |= NavigationKeyBit(navigation);
-    if (IsFlightKey(navigation)) {
-        return IsFlightActive(modifiers);
+    // 쓰지 않는 키도 눌림 상태는 기억한다(UE Viewport KeyState — W를 누른 채 오른쪽 단추를 누르면
+    // 비행이 바로 앞으로 간다).
+    const uint32 bit = NavigationKeyBit(navigation);
+    keys_ |= bit;
+    const bool handled = IsFlightKey(navigation) ? IsFlightActive(modifiers)
+                                                 : camera_.IsPerspective() && !modifiers.Any();
+    if (handled) {
+        handledKeys_ |= bit;
     }
 
-    return camera_.IsPerspective() && !modifiers.Any();
+    return handled;
 }
 
 bool EditorViewportNavigation::KeyUp(input::Key key) noexcept {
@@ -304,15 +342,18 @@ bool EditorViewportNavigation::KeyUp(input::Key key) noexcept {
         return false;
     }
 
+    // 누름을 조작이 가져간 키만 놓기도 가져간다(나머지는 다른 처리기 몫이다).
     const uint32 bit = NavigationKeyBit(navigation);
-    const bool wasDown = (keys_ & bit) != 0;
+    const bool handled = (handledKeys_ & bit) != 0;
     keys_ &= ~bit;
-    return wasDown;
+    handledKeys_ &= ~bit;
+    return handled;
 }
 
 void EditorViewportNavigation::ReleaseAll() noexcept {
     buttons_ = 0;
     keys_ = 0;
+    handledKeys_ = 0;
     orbiting_ = false;
 }
 
@@ -326,8 +367,8 @@ bool EditorViewportNavigation::IsFlightActive(EditorViewportModifiers modifiers)
 }
 
 bool EditorViewportNavigation::Tick(double seconds, EditorViewportModifiers modifiers) noexcept {
-    // 원근에서 orbit(Alt)이 아닐 때만 돈다(UE UpdateCameraMovement).
-    if (!camera_.IsPerspective() || modifiers.alt || !math::IsFinite(seconds)) {
+    // 원근에서 orbit 수정키(Alt만)가 아닐 때만 돈다(UE UpdateCameraMovement — !ShouldOrbitCamera).
+    if (!camera_.IsPerspective() || IsOrbitModifiers(modifiers) || !math::IsFinite(seconds)) {
         return false;
     }
 
@@ -338,9 +379,11 @@ bool EditorViewportNavigation::Tick(double seconds, EditorViewportModifiers modi
     const auto held = [this](NavigationKey key) noexcept {
         return (keys_ & NavigationKeyBit(key)) != 0;
     };
+
     const auto axis = [&](bool plus, bool minus) noexcept {
         return (plus ? 1.0 : 0.0) - (minus ? 1.0 : 0.0);
     };
+
     const double forward = axis((flightKeys && held(NavigationKey::Forward)) ||
                                     (unmodified && held(NavigationKey::ArrowUp)),
                                 (flightKeys && held(NavigationKey::Backward)) ||
@@ -420,7 +463,10 @@ bool EditorViewportNavigation::NeedsTick() const noexcept {
         return false;
     }
 
-    return keys_ != 0 || !(velocity_ == Vec3d()) || fovVelocity_ != 0.0 || recoilFov_ >= 0.0;
+    // 비행 키는 단추가 눌려 비행할 수 있을 때만 깨운다(그냥 누른 W로 빈 프레임을 돌리지 않는다).
+    const bool liveKeys = (keys_ & ~NavigationFlightKeyMask) != 0 ||
+                          ((keys_ & NavigationFlightKeyMask) != 0 && buttons_ != 0);
+    return liveKeys || !(velocity_ == Vec3d()) || fovVelocity_ != 0.0 || recoilFov_ >= 0.0;
 }
 
 bool EditorViewportNavigation::TakeCut() noexcept {

@@ -91,8 +91,8 @@ struct EditorViewportAxes {
 
 // 직교 보기 종류의 회전이다(37.11절 2 테이블 — UE CalcSceneView의 ViewRotationMatrix와 같은 축).
 // Perspective는 0 회전이다.
-//   EditorViewportOrthoRotation(EditorViewportType::Top);  // (-90, 180, 0): 앞 -Z, 오른쪽 -Y, 위
-//   -X
+//   EditorViewportOrthoRotation(EditorViewportType::Top);
+//   // (-90, 180, 0): 앞 -Z, 오른쪽 -Y, 위 -X
 ROCKS_EDITORVIEWPORT_API Rotator<double>
 EditorViewportOrthoRotation(EditorViewportType type) noexcept;
 

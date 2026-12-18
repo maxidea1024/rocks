@@ -46,6 +46,9 @@ EditorViewportModifiers Shift() noexcept {
     return EditorViewportModifiers{.shift = true};
 }
 
+// pitch 한계(UE 90 − KINDA_SMALL_NUMBER)다.
+constexpr double PitchLimit = 90.0 - 1.0e-4;
+
 } // namespace
 
 TEST(EditorViewport_NavigationDefaults) {
@@ -135,9 +138,9 @@ TEST(EditorViewport_NavigationPitchClamp) {
     EditorViewportNavigation navigation;
     navigation.ButtonDown(EditorViewportButton::Right);
     navigation.MouseMove(Vec2(0.0f, -1000.0f), {});
-    CHECK(Near(navigation.Camera().perspective.rotation.pitch, 89.999));
+    CHECK(Near(navigation.Camera().perspective.rotation.pitch, PitchLimit));
     navigation.MouseMove(Vec2(0.0f, 2000.0f), {});
-    CHECK(Near(navigation.Camera().perspective.rotation.pitch, -89.999));
+    CHECK(Near(navigation.Camera().perspective.rotation.pitch, -PitchLimit));
     // yaw는 (−180, 180]으로 감긴다.
     navigation.MouseMove(Vec2(1000.0f, 0.0f), {});
     const double yaw = navigation.Camera().perspective.rotation.yaw;
@@ -203,12 +206,28 @@ TEST(EditorViewport_NavigationOrbit) {
         EditorViewportNavigation navigation;
         EditorViewportCamera camera;
         camera.perspective.lookAt = camera.perspective.location - DefaultForward * 50.0;
-        navigation.SetCamera(camera);
+        REQUIRE(navigation.SetCamera(camera));
         navigation.ButtonDown(EditorViewportButton::Left);
         navigation.MouseMove(Vec2(0.0f, 0.0001f), Alt());
         const EditorViewportCamera& orbited = navigation.Camera();
         CHECK(Near((orbited.perspective.lookAt - orbited.perspective.location).Length(), 10.0,
                    1.0e-6));
+    }
+
+    // orbit은 Alt만이다(UE ShouldOrbitCamera). Ctrl이 섞이면(Alt 유무와 무관) 카메라를 움직이지
+    // 않고, Alt + Shift는 보통 끌기다(오른쪽 = 둘러보기).
+    {
+        EditorViewportNavigation navigation;
+        const uint64 revision = navigation.Revision();
+        navigation.ButtonDown(EditorViewportButton::Right);
+        navigation.MouseMove(Vec2(10.0f, 0.0f), Control());
+        navigation.MouseMove(Vec2(10.0f, 0.0f),
+                             EditorViewportModifiers{.control = true, .alt = true});
+        CHECK(navigation.Revision() == revision);
+        navigation.MouseMove(Vec2(10.0f, 0.0f),
+                             EditorViewportModifiers{.shift = true, .alt = true});
+        CHECK(Near(navigation.Camera().perspective.rotation.yaw, -88.0));
+        CHECK(NearVec(navigation.Camera().perspective.location, Vec3d(0.0, 1024.0, 512.0)));
     }
 }
 
@@ -228,16 +247,40 @@ TEST(EditorViewport_NavigationOrtho) {
         CHECK(NearVec(navigation.Camera().perspective.location, Vec3d(0.0, 1024.0, 512.0)));
     }
 
-    // 왼쪽+오른쪽 = 확대(위로 끌면 확대 값이 작아진다).
+    // 왼쪽+오른쪽 = 확대(UE: 비율 1 + |픽셀| ÷ 200, 위로 끌면 확대 값이 커져 멀어진다). 가로
+    // 이동은 확대를 바꾸지 않는다.
     {
         EditorViewportNavigation navigation;
         navigation.SetViewportType(EditorViewportType::Left);
         navigation.ButtonDown(EditorViewportButton::Left);
         navigation.ButtonDown(EditorViewportButton::Right);
         navigation.MouseMove(Vec2(0.0f, -10.0f), {});
-        CHECK(Near(navigation.Camera().orthoZoom, 10000.0 / (1.0 + 10.0 * UnitsPerPixel / 200.0)));
+        CHECK(Near(navigation.Camera().orthoZoom, 10000.0 * 1.05));
+        navigation.MouseMove(Vec2(0.0f, 20.0f), {});
+        CHECK(Near(navigation.Camera().orthoZoom, 10000.0 * 1.05 / 1.1));
+        const uint64 revision = navigation.Revision();
+        navigation.MouseMove(Vec2(30.0f, 0.0f), {});
+        CHECK(navigation.Revision() == revision);
+        // 아래로 크게 끌면 최소 확대, 위로 크게 끌면 최대 확대에서 멈춘다.
         navigation.MouseMove(Vec2(0.0f, 1.0e9f), {});
-        CHECK(Near(navigation.Camera().orthoZoom, 1.0e25));
+        CHECK(Near(navigation.Camera().orthoZoom, 250.0));
+        EditorViewportCamera camera = navigation.Camera();
+        camera.orthoZoom = 1.0e24;
+        REQUIRE(navigation.SetCamera(camera));
+        navigation.MouseMove(Vec2(0.0f, -1.0e9f), {});
+        CHECK(navigation.Camera().orthoZoom == 1.0e25);
+    }
+
+    // Ctrl 끌기는 카메라를 움직이지 않는다(UE ShouldPanOrDollyCamera).
+    {
+        EditorViewportNavigation navigation;
+        navigation.SetViewportType(EditorViewportType::Top);
+        const uint64 revision = navigation.Revision();
+        navigation.ButtonDown(EditorViewportButton::Right);
+        navigation.MouseMove(Vec2(30.0f, 10.0f), Control());
+        navigation.ButtonDown(EditorViewportButton::Left);
+        navigation.MouseMove(Vec2(0.0f, 10.0f), Control());
+        CHECK(navigation.Revision() == revision);
     }
 
     // 왼쪽만은 marquee(ST9c) — 카메라를 바꾸지 않는다. orbit도 없다.
@@ -268,9 +311,11 @@ TEST(EditorViewport_NavigationOrtho) {
             return camera.ortho.location +
                    (axes.right * 100.0 + axes.up * 50.0) * camera.OrthoUnitsPerPixel();
         };
+
         const Vec3d before = pointUnderCursor();
+        // 두 칸은 칸마다 곱한다(1.125²).
         navigation.Wheel(2.0f, Vec2(500.0f, 250.0f), Vec2(800.0f, 600.0f), {});
-        CHECK(Near(navigation.Camera().orthoZoom, 10000.0 / (1.0 + 50.0 / 200.0)));
+        CHECK(Near(navigation.Camera().orthoZoom, 10000.0 / (1.125 * 1.125)));
         CHECK(NearVec(pointUnderCursor(), before, 1.0e-6));
     }
 }
@@ -331,7 +376,10 @@ TEST(EditorViewport_NavigationKeys) {
     // 비행 키는 비행 켜짐일 때만 쓴다고 답하지만 상태는 기억한다(단추를 누르면 바로 움직인다).
     CHECK(!navigation.KeyDown(input::Key::W, {}));
     CHECK(navigation.IsKeyDown(input::Key::W));
+    // 단추 없이 눌린 비행 키는 프레임을 깨우지 않는다.
+    CHECK(!navigation.NeedsTick());
     navigation.ButtonDown(EditorViewportButton::Right);
+    CHECK(navigation.NeedsTick());
     CHECK(navigation.KeyDown(input::Key::A, {}));
     CHECK(!navigation.KeyDown(input::Key::S, Control()));
     // 화살표·PageUp·PageDown은 원근·수정키 없음이면 늘 쓴다.
@@ -342,8 +390,12 @@ TEST(EditorViewport_NavigationKeys) {
     // 조작 키가 아니면 거짓이고 기억하지 않는다.
     CHECK(!navigation.KeyDown(input::Key::Escape, {}));
     CHECK(!navigation.IsKeyDown(input::Key::Escape));
-    CHECK(navigation.KeyUp(input::Key::W));
+    // 놓기는 누름을 가져간 키만 가져간다(W 누름은 비행 전이라 다른 처리기 몫이었다).
     CHECK(!navigation.KeyUp(input::Key::W));
+    CHECK(!navigation.IsKeyDown(input::Key::W));
+    CHECK(navigation.KeyUp(input::Key::A));
+    CHECK(!navigation.KeyUp(input::Key::A));
+    CHECK(!navigation.KeyUp(input::Key::S));
     CHECK(!navigation.KeyUp(input::Key::Escape));
     // 직교에서는 화살표를 쓰지 않는다.
     navigation.SetViewportType(EditorViewportType::Top);
@@ -423,10 +475,12 @@ TEST(EditorViewport_NavigationFlightPhysics) {
         shifted.ButtonDown(EditorViewportButton::Right);
         (void)shifted.KeyDown(input::Key::W, Shift());
         CHECK(!shifted.Tick(0.1, Shift()));
-        // Alt(orbit) 중에는 돌지 않는다.
+        // Alt(orbit) 중에는 돌지 않는다. Alt + Shift는 orbit이 아니라 남은 속도로 계속 간다.
         EditorViewportNavigation orbit;
         (void)orbit.KeyDown(input::Key::Up, {});
         CHECK(!orbit.Tick(0.1, Alt()));
+        CHECK(orbit.Tick(0.1, {}));
+        CHECK(orbit.Tick(0.1, EditorViewportModifiers{.shift = true, .alt = true}));
         // 직교에서는 돌지 않는다.
         EditorViewportNavigation ortho;
         ortho.SetViewportType(EditorViewportType::Top);
@@ -502,11 +556,29 @@ TEST(EditorViewport_NavigationCameraAndSettings) {
     camera.orthoZoom = 1.0;
     camera.fovDegrees = 400.0;
     camera.perspective.rotation.pitch = 95.0;
-    navigation.SetCamera(camera);
+    REQUIRE(navigation.SetCamera(camera));
     CHECK(Near(navigation.Camera().orthoZoom, 250.0));
     CHECK(Near(navigation.Camera().fovDegrees, 170.0));
-    CHECK(Near(navigation.Camera().perspective.rotation.pitch, 89.999));
+    CHECK(Near(navigation.Camera().perspective.rotation.pitch, PitchLimit));
     CHECK(navigation.TakeCut());
+
+    // 유한하지 않은 값은 InvalidArgument이고 카메라·cut·판이 그대로다.
+    const double nan = platform::PlatformMath::QuietNaN<double>();
+    const uint64 before = navigation.Revision();
+    EditorViewportCamera broken = navigation.Camera();
+    broken.ortho.lookAt.x = nan;
+    const Result<void> rejected = navigation.SetCamera(broken);
+    CHECK(!rejected);
+    CHECK(rejected.Error() == ErrorCode::InvalidArgument);
+    broken = navigation.Camera();
+    broken.fovDegrees = nan;
+    CHECK(!navigation.SetCamera(broken));
+    broken = navigation.Camera();
+    broken.perspective.rotation.yaw = nan;
+    CHECK(!navigation.SetCamera(broken));
+    CHECK(navigation.Revision() == before);
+    CHECK(!navigation.TakeCut());
+    CHECK(Near(navigation.Camera().fovDegrees, 170.0));
 
     // 속도·휠 단계 범위다.
     CHECK(!navigation.SetCameraSpeed(platform::PlatformMath::QuietNaN<float>()));

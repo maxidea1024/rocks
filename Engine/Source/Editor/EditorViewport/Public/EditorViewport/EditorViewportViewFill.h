@@ -4,6 +4,7 @@
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Math/Vector3.h>
+#include <Core/Result.h>
 #include <EditorViewport/EditorViewportCamera.h>
 #include <RenderBase/RenderHandle.h>
 #include <RenderData/RenderIds.h>
@@ -52,8 +53,9 @@ ROCKS_EDITORVIEWPORT_API IntVec2 EditorViewportPixelSize(Vec2 layoutSize, float 
 // bounds(중심·반 크기)에 카메라를 맞춘다(37.11절 5 — UE FocusViewportOnBox, 바로 옮김). 원근은
 // 회전을 두고 거리를 옮기며 LookAt을 중심에 둔다. 직교는 위치를 중심에 두고, keepOrthoZoom(UE
 // Ctrl)이 아니면 확대를 반경 × 30으로 맞춘다. viewSize는 물리 픽셀이다(0이면 원근 비 1, 직교 기본
-// 확대). 결과를 EditorViewportNavigation::SetCamera로 넣으면 다음 view가 cut이다.
-ROCKS_EDITORVIEWPORT_API EditorViewportCamera
+// 확대). 결과를 EditorViewportNavigation::SetCamera로 넣으면 다음 view가 cut이다. 중심·반 크기·
+// 화각이 유한하지 않거나 결과 위치가 넘치면 InvalidArgument다.
+ROCKS_EDITORVIEWPORT_API Result<EditorViewportCamera>
 FrameEditorViewportBox(const EditorViewportCamera& camera, const Vec3d& center, const Vec3d& extent,
                        IntVec2 viewSize, bool keepOrthoZoom) noexcept;
 

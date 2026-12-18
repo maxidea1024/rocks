@@ -135,29 +135,33 @@ TEST(EditorViewport_FramePerspective) {
     const Vec3d center(100.0, 0.0, 0.0);
 
     // |extent| = 50, 가로가 넓으면(4:3) 반경 × 종횡비, 화각 90°라 거리 = 반경이다.
-    const EditorViewportCamera framed =
+    const auto framed =
         FrameEditorViewportBox(camera, center, Vec3d(30.0, 40.0, 0.0), IntVec2(800, 600), false);
+    REQUIRE(framed);
     const double wideRadius = 50.0 * 800.0 / 600.0;
-    CHECK(framed.perspective.lookAt == center);
-    CHECK(NearVec(framed.perspective.location, center - forward * wideRadius));
+    CHECK(framed.Value().perspective.lookAt == center);
+    CHECK(NearVec(framed.Value().perspective.location, center - forward * wideRadius));
     // 회전·직교 값은 그대로다.
-    CHECK(framed.perspective.rotation.yaw == -90.0);
-    CHECK(framed.orthoZoom == camera.orthoZoom);
+    CHECK(framed.Value().perspective.rotation.yaw == -90.0);
+    CHECK(framed.Value().orthoZoom == camera.orthoZoom);
 
     // 세로가 넓거나 크기를 모르면 반경 그대로다.
-    const EditorViewportCamera tall =
+    const auto tall =
         FrameEditorViewportBox(camera, center, Vec3d(30.0, 40.0, 0.0), IntVec2(600, 800), false);
-    CHECK(NearVec(tall.perspective.location, center - forward * 50.0));
-    const EditorViewportCamera unsized =
+    REQUIRE(tall);
+    CHECK(NearVec(tall.Value().perspective.location, center - forward * 50.0));
+    const auto unsized =
         FrameEditorViewportBox(camera, center, Vec3d(30.0, 40.0, 0.0), IntVec2(), false);
-    CHECK(NearVec(unsized.perspective.location, center - forward * 50.0));
+    REQUIRE(unsized);
+    CHECK(NearVec(unsized.Value().perspective.location, center - forward * 50.0));
 
     // 작은 상자는 최소 반경 10이다. 화각 60°면 거리 = 반경 / tan 30°.
     EditorViewportCamera narrow;
     narrow.fovDegrees = 60.0;
-    const EditorViewportCamera point =
-        FrameEditorViewportBox(narrow, center, Vec3d(), IntVec2(400, 400), false);
-    CHECK(NearVec(point.perspective.location, center - forward * (10.0 / 0.57735026918962573)));
+    const auto point = FrameEditorViewportBox(narrow, center, Vec3d(), IntVec2(400, 400), false);
+    REQUIRE(point);
+    CHECK(NearVec(point.Value().perspective.location,
+                  center - forward * (10.0 / 0.57735026918962573)));
 }
 
 TEST(EditorViewport_FrameOrtho) {
@@ -167,26 +171,55 @@ TEST(EditorViewport_FrameOrtho) {
     const Vec3d center(5.0, 6.0, 7.0);
 
     // 직교는 위치를 가운데로, 확대는 30 × 반경(종횡비와 무관)이다.
-    const EditorViewportCamera framed =
+    const auto framed =
         FrameEditorViewportBox(camera, center, Vec3d(30.0, 40.0, 0.0), IntVec2(800, 600), false);
-    CHECK(framed.ortho.location == center);
-    CHECK(framed.ortho.lookAt == center);
-    CHECK(Near(framed.orthoZoom, 1500.0));
-    CHECK(framed.perspective.location == camera.perspective.location);
+    REQUIRE(framed);
+    CHECK(framed.Value().ortho.location == center);
+    CHECK(framed.Value().ortho.lookAt == center);
+    CHECK(Near(framed.Value().orthoZoom, 1500.0));
+    CHECK(framed.Value().perspective.location == camera.perspective.location);
 
     // Ctrl은 확대를 그대로 둔다.
-    const EditorViewportCamera kept =
+    const auto kept =
         FrameEditorViewportBox(camera, center, Vec3d(30.0, 40.0, 0.0), IntVec2(800, 600), true);
-    CHECK(kept.ortho.location == center);
-    CHECK(kept.orthoZoom == 4321.0);
+    REQUIRE(kept);
+    CHECK(kept.Value().ortho.location == center);
+    CHECK(kept.Value().orthoZoom == 4321.0);
 
     // 크기를 모르면 기본 확대, 너무 크면 끝으로 자른다, 점은 최소 반경 10(= 300)이다.
-    CHECK(FrameEditorViewportBox(camera, center, Vec3d(30.0, 40.0, 0.0), IntVec2(), false)
-              .orthoZoom == 10000.0);
-    CHECK(FrameEditorViewportBox(camera, center, Vec3d(1.0e30, 0.0, 0.0), IntVec2(800, 600), false)
-              .orthoZoom == 1.0e25);
-    CHECK(Near(FrameEditorViewportBox(camera, center, Vec3d(), IntVec2(800, 600), false).orthoZoom,
-               300.0));
+    const auto unsized =
+        FrameEditorViewportBox(camera, center, Vec3d(30.0, 40.0, 0.0), IntVec2(), false);
+    REQUIRE(unsized);
+    CHECK(unsized.Value().orthoZoom == 10000.0);
+    const auto huge =
+        FrameEditorViewportBox(camera, center, Vec3d(1.0e30, 0.0, 0.0), IntVec2(800, 600), false);
+    REQUIRE(huge);
+    CHECK(huge.Value().orthoZoom == 1.0e25);
+    const auto point = FrameEditorViewportBox(camera, center, Vec3d(), IntVec2(800, 600), false);
+    REQUIRE(point);
+    CHECK(Near(point.Value().orthoZoom, 300.0));
+}
+
+TEST(EditorViewport_FrameRejectsNonFinite) {
+    // 중심·반 크기·화각이 유한하지 않거나 거리가 넘치면 InvalidArgument다(조용히 바꾸지 않는다).
+    const double nan = platform::PlatformMath::QuietNaN<double>();
+    const double infinity = platform::PlatformMath::Infinity<double>();
+    const EditorViewportCamera camera;
+    const auto badCenter = FrameEditorViewportBox(camera, Vec3d(nan, 0.0, 0.0),
+                                                  Vec3d(1.0, 1.0, 1.0), IntVec2(8, 8), false);
+    CHECK(!badCenter);
+    CHECK(badCenter.Error() == ErrorCode::InvalidArgument);
+    CHECK(
+        !FrameEditorViewportBox(camera, Vec3d(), Vec3d(0.0, infinity, 0.0), IntVec2(8, 8), false));
+    CHECK(!FrameEditorViewportBox(camera, Vec3d(), Vec3d(1.0e300, 1.0e300, 0.0), IntVec2(8, 8),
+                                  false));
+    EditorViewportCamera badFov;
+    badFov.fovDegrees = nan;
+    CHECK(!FrameEditorViewportBox(badFov, Vec3d(), Vec3d(1.0, 1.0, 1.0), IntVec2(8, 8), false));
+    // 원근 거리가 double을 넘치면(화각 0에 가까움) 거부한다.
+    EditorViewportCamera flat;
+    flat.fovDegrees = 0.0;
+    CHECK(!FrameEditorViewportBox(flat, Vec3d(), Vec3d(1.0, 1.0, 1.0), IntVec2(8, 8), false));
 }
 
 } // namespace editor_viewport_view_fill_tests_file

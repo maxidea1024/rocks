@@ -50,7 +50,7 @@ inline constexpr uint32 EditorViewportMaxScrollSpeed = 8;
 //   navigation.MouseMove(Vec2(10, 0), {});          // yaw += 2°
 //   (void)navigation.KeyDown(input::Key::W, {});    // 오른쪽 단추를 누른 동안 비행 앞으로
 //   navigation.Tick(1.0 / 60.0, {});
-//   navigation.ButtonUp(EditorViewportButton::Right, {});
+//   navigation.ButtonUp(EditorViewportButton::Right);
 //   const bool cut = navigation.TakeCut();
 class ROCKS_EDITORVIEWPORT_API EditorViewportNavigation final {
 public:
@@ -60,9 +60,10 @@ public:
         return camera_;
     }
 
-    // 카메라를 통째로 바꾼다(Frame Selected·툴바 화각·복원). 확대·화각을 범위로 자르고 비행
-    // 속도를 멈춘다. 다음 view는 cut이다.
-    void SetCamera(const EditorViewportCamera& camera) noexcept;
+    // 카메라를 통째로 바꾼다(Frame Selected·툴바 화각·복원). 확대·화각·pitch를 범위로 자르고
+    // 비행 속도를 멈춘다. 다음 view는 cut이다. 위치·회전·LookAt·화각·확대 중 유한하지 않은
+    // 값이 있으면 InvalidArgument(바꾸지 않는다).
+    Result<void> SetCamera(const EditorViewportCamera& camera) noexcept;
     // 보기 종류를 바꾼다(같으면 아무 일도 없다). 다음 view는 cut이다.
     void SetViewportType(EditorViewportType type) noexcept;
 
@@ -90,12 +91,13 @@ public:
     // 휠이다. cursor·viewSize는 직교 포인터 고정에 쓴다(물리 픽셀, 요소 왼쪽 위 기준).
     void Wheel(float notches, Vec2 cursor, Vec2 viewSize,
                EditorViewportModifiers modifiers) noexcept;
-    // 조작 키 상태를 바꾼다. 조작이 그 키를 쓰면 참이다(비행 키는 비행 켜짐일 때, 화살표·
-    // PageUp·PageDown은 원근·수정키 없음일 때). 조작 키가 아니면 거짓이고 상태도 그대로다.
+    // 조작 키의 눌림을 기억한다(UE KeyState — 쓰지 않은 키도 기억해 뒤에 비행이 켜지면 쓴다).
+    // 조작이 지금 그 키를 쓰면 참이다(비행 키는 비행 켜짐일 때, 화살표·PageUp·PageDown은 원근·
+    // 수정키 없음일 때). 조작 키가 아니면 거짓이고 상태도 그대로다.
     bool KeyDown(input::Key key, EditorViewportModifiers modifiers) noexcept;
-    // 눌렸던 조작 키를 놓으면 참이다.
+    // 키를 놓는다. 누름을 참으로 가져갔던 키면 참이다.
     bool KeyUp(input::Key key) noexcept;
-    // 조작 키가 눌려 있는가다(조작 키가 아니면 거짓).
+    // 조작 키가 눌려 있는가다(쓰지 않은 누름 포함, 조작 키가 아니면 거짓).
     bool IsKeyDown(input::Key key) const noexcept;
     // 단추·키를 모두 놓는다(capture·초점을 잃음). 남은 비행 속도는 Tick에서 줄어든다.
     void ReleaseAll() noexcept;
@@ -104,7 +106,8 @@ public:
     bool IsFlightActive(EditorViewportModifiers modifiers) const noexcept;
     // 비행 물리를 seconds만큼 진행한다(1초로 자른다). 카메라가 바뀌면 참이다.
     bool Tick(double seconds, EditorViewportModifiers modifiers) noexcept;
-    // 키가 눌렸거나 비행 속도·화각이 아직 움직이는 동안 참이다(요소가 프레임 타이머를 쥔다).
+    // 움직일 키(화살표·PageUp·PageDown, 또는 단추가 눌린 동안의 비행 키)가 눌렸거나 비행 속도·
+    // 화각이 아직 움직이는 동안 참이다(요소가 프레임 타이머를 쥔다).
     bool NeedsTick() const noexcept;
 
     // 다음 view가 cut인지 읽고 지운다.
@@ -130,6 +133,8 @@ private:
     uint8 buttons_ = 0;
     // 눌린 조작 키(내부 키 순서 비트)다.
     uint32 keys_ = 0;
+    // 그중 누름을 조작이 가져간 키다(KeyUp이 같은 키만 가져간다).
+    uint32 handledKeys_ = 0;
     // Alt orbit 끌기 중인가다(시작 때 LookAt을 앞 직선에 다시 놓는다).
     bool orbiting_ = false;
     Vec3d velocity_{};

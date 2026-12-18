@@ -134,7 +134,11 @@ private:
     uint32 frameIndex_ = 0;
     // 마지막으로 남긴 타깃 실패다(같은 오류가 이어지면 다시 남기지 않는다).
     ErrorCode reportedFailure_ = ErrorCode::None;
+    // 마지막으로 남긴 프레임 타이머 실패다(같은 오류가 이어지면 다시 남기지 않는다).
+    ErrorCode reportedTimerFailure_ = ErrorCode::None;
     bool realtime_ = false;
+    // 이번 끌기에서 커서 잠금을 요청했는가다(처음 Move에 한 번 — capture가 풀리면 지운다).
+    bool cursorLocked_ = false;
 };
 
 } // namespace rocks::editor

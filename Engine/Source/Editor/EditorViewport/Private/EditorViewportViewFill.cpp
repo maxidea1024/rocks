@@ -1,5 +1,6 @@
 #include <EditorViewport/EditorViewportViewFill.h>
 
+#include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 
 // view 채우기·물리 크기·Frame Selected 틀이다(Docs/Design/RocksStrata 37.11절 4·5).
@@ -16,7 +17,7 @@ int32 RoundPixels(float value) noexcept {
     }
 
     const double rounded = math::Floor(static_cast<double>(value) + 0.5);
-    constexpr double Largest = 2147483647.0;
+    constexpr double Largest = static_cast<double>(NumericLimits<int32>::Max());
     return static_cast<int32>(math::Min(rounded, Largest));
 }
 
@@ -62,11 +63,16 @@ IntVec2 EditorViewportPixelSize(Vec2 layoutSize, float scale) noexcept {
     return IntVec2(RoundPixels(layoutSize.x * scale), RoundPixels(layoutSize.y * scale));
 }
 
-EditorViewportCamera FrameEditorViewportBox(const EditorViewportCamera& camera, const Vec3d& center,
-                                            const Vec3d& extent, IntVec2 viewSize,
-                                            bool keepOrthoZoom) noexcept {
+Result<EditorViewportCamera> FrameEditorViewportBox(const EditorViewportCamera& camera,
+                                                    const Vec3d& center, const Vec3d& extent,
+                                                    IntVec2 viewSize, bool keepOrthoZoom) noexcept {
+    double radius = extent.Length();
+    if (!center.IsFinite() || !math::IsFinite(radius) || !math::IsFinite(camera.fovDegrees)) {
+        return Result<EditorViewportCamera>::Failure(ErrorCode::InvalidArgument);
+    }
+
     EditorViewportCamera framed = camera;
-    double radius = math::Max(extent.Length(), EditorViewportMinFocusRadius);
+    radius = math::Max(radius, EditorViewportMinFocusRadius);
     const bool sized = viewSize.x > 0 && viewSize.y > 0;
     const double aspect =
         sized ? static_cast<double>(viewSize.x) / static_cast<double>(viewSize.y) : 1.0;
@@ -80,13 +86,17 @@ EditorViewportCamera FrameEditorViewportBox(const EditorViewportCamera& camera, 
         const double distance = radius / math::Tan(halfFov);
         framed.perspective.lookAt = center;
         framed.perspective.location = center - camera.perspective.rotation.Vector() * distance;
-        return framed;
+        if (!framed.perspective.location.IsFinite()) {
+            return Result<EditorViewportCamera>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        return Result<EditorViewportCamera>::Success(framed);
     }
 
     framed.ortho.location = center;
     framed.ortho.lookAt = center;
     if (keepOrthoZoom) {
-        return framed;
+        return Result<EditorViewportCamera>::Success(framed);
     }
 
     double zoom = EditorViewportDefaultOrthoZoom;
@@ -96,7 +106,7 @@ EditorViewportCamera FrameEditorViewportBox(const EditorViewportCamera& camera, 
     }
 
     framed.orthoZoom = math::Clamp(zoom, EditorViewportMinOrthoZoom, EditorViewportMaxOrthoZoom);
-    return framed;
+    return Result<EditorViewportCamera>::Success(framed);
 }
 
 } // namespace rocks::editor

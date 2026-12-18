@@ -8,8 +8,8 @@
 
 // 편집 viewport 요소 시험이다(Docs/Design/RocksStrata 37.11절 6·7): 배치 물리 크기, Realtime과
 // 프레임 타이머(원근 켜짐·직교 꺼짐·끌 때 알림·같은 값 무시), 원근 오른쪽 끌기
-// 회전(포커스·capture·커서 잠금·놓으면 풀림), 직교 잡아 끌기(위치 차 — 잠그지 않음), 휠 당기기,
-// 비행 키와 타이머 진행, capture·포커스 상실 때 모두 놓기, 장면 렌더 없을 때 view 거절.
+// 회전(포커스·capture·첫 이동에 커서 잠금·놓으면 풀림), 직교 잡아 끌기(위치 차 — 잠그지 않음), 휠
+// 당기기, 비행 키와 타이머 진행, capture·포커스 상실 때 모두 놓기, 장면 렌더 없을 때 view 거절.
 
 using namespace rocks;
 
@@ -112,7 +112,7 @@ TEST(EditorViewport_ViewArrangeAndRealtime) {
     CHECK(view.IsRealtime());
     CHECK(view.HasFrameTimer());
 
-    int notices = 0;
+    int32 notices = 0;
     bool last = true;
     view.SetOnRealtimeChanged(
         EditorViewportView::RealtimeChangedHandler::CreateLambda([&](bool realtime) noexcept {
@@ -151,21 +151,28 @@ TEST(EditorViewport_ViewPerspectiveDrag) {
     REQUIRE(bench.ok);
     EditorViewportView& view = *bench.view;
 
-    // 오른쪽 누름: 포커스·capture를 잡고 커서를 잠근다.
+    // 오른쪽 누름: 포커스·capture를 잡는다. 커서는 아직 잠그지 않는다(UE — 움직여야 숨긴다).
     CHECK(bench.Pointer(ui::PointerEventType::Down, ViewTestCenter, input::MouseButton::Right));
     CHECK(bench.app.GetFocus(0).Get() == &view);
     CHECK(bench.app.HasMouseCapture(view, 0, 0));
-    CHECK(bench.app.IsCursorLocked(ui::PointerSource::Mouse, 0, 0));
+    CHECK(!bench.app.IsCursorLocked(ui::PointerSource::Mouse, 0, 0));
     CHECK(view.Navigation().IsButtonDown(EditorViewportButton::Right));
 
-    // 잠긴 커서는 차이로 온다 — 오른쪽 10은 yaw +2°다.
-    CHECK(bench.MoveBy(ViewTestCenter, Vec2(10.0f, 0.0f)));
+    // 처음 이동은 위치 차로 오고 커서를 잠근다 — 오른쪽 10은 yaw +2°다.
+    const Vec2 moved = ViewTestCenter + Vec2(10.0f, 0.0f);
+    CHECK(bench.Pointer(ui::PointerEventType::Move, moved, input::MouseButton::Right));
     CHECK(Near(view.Navigation().Camera().perspective.rotation.yaw, -88.0));
+    CHECK(bench.app.IsCursorLocked(ui::PointerSource::Mouse, 0, 0));
 
-    // 놓으면 capture를 푼다.
-    CHECK(bench.Pointer(ui::PointerEventType::Up, ViewTestCenter, input::MouseButton::Right));
+    // 잠긴 커서는 차이로 온다.
+    CHECK(bench.MoveBy(moved, Vec2(10.0f, 0.0f)));
+    CHECK(Near(view.Navigation().Camera().perspective.rotation.yaw, -86.0));
+
+    // 놓으면 capture와 잠금을 푼다.
+    CHECK(bench.Pointer(ui::PointerEventType::Up, moved, input::MouseButton::Right));
     CHECK(!view.Navigation().AnyButtonDown());
     CHECK(!bench.app.HasMouseCapture(view, 0, 0));
+    CHECK(!bench.app.IsCursorLocked(ui::PointerSource::Mouse, 0, 0));
 }
 
 TEST(EditorViewport_ViewOrthoDrag) {
@@ -242,9 +249,31 @@ TEST(EditorViewport_ViewIgnoresKeysWithoutFlight) {
     REQUIRE(bench.ok);
     EditorViewportView& view = *bench.view;
     REQUIRE(bench.app.SetFocus(0, view));
-    // 단추를 누르지 않았으면 비행 키는 처리하지 않는다(부모 단축키로 간다).
+    view.SetRealtime(false);
+    // 단추를 누르지 않았으면 비행 키는 처리하지 않는다(부모 단축키로 간다). 눌림은 기억하지만
+    // (UE KeyState) 프레임을 깨우지 않고, 놓기도 처리하지 않는다.
     CHECK(!bench.Key(input::Key::W, true));
+    CHECK(view.Navigation().IsKeyDown(input::Key::W));
+    CHECK(!view.HasFrameTimer());
+    CHECK(!bench.Key(input::Key::W, false));
     CHECK(!view.Navigation().IsKeyDown(input::Key::W));
+}
+
+TEST(EditorViewport_ViewReleaseKeepsKeys) {
+    ViewportBench bench(EditorViewportType::Perspective);
+    REQUIRE(bench.ok);
+    EditorViewportView& view = *bench.view;
+    view.SetRealtime(false);
+
+    // 마지막 단추를 놓아 capture가 풀려도(capture 상실 알림) 눌린 화살표는 그대로다.
+    CHECK(bench.Pointer(ui::PointerEventType::Down, ViewTestCenter, input::MouseButton::Right));
+    CHECK(bench.Key(input::Key::Up, true));
+    CHECK(bench.Pointer(ui::PointerEventType::Up, ViewTestCenter, input::MouseButton::Right));
+    CHECK(!bench.app.HasMouseCapture(view, 0, 0));
+    CHECK(view.Navigation().IsKeyDown(input::Key::Up));
+    CHECK(view.HasFrameTimer());
+    CHECK(bench.Key(input::Key::Up, false));
+    CHECK(!view.Navigation().IsKeyDown(input::Key::Up));
 }
 
 } // namespace editor_viewport_view_tests_file
