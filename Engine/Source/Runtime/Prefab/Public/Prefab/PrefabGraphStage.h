@@ -8,11 +8,15 @@
 #include <WorldBody/WorldBody.h>
 
 // 원형 부분 그래프를 한 transaction에 함께 올리는 공용 부품이다(Docs/Design/Prefab/
-// 30-Pf8cPartialGraphs.ko.md 16.38.1절 E5 — spawn·펼치기·쿠킹 평탄화가 쓴다). 그래프마다 Begin·
-// Validate → 모든 그래프 Create → 그래프마다 Apply(import = 같은 transaction의 다른 그래프 handle)
-// → 호출자 콜백(override 적용) 한 번 → 그래프마다 Required 순서다. 그래프 하나인 원형도 같은 순서라
-// StageWorldBodyObjects + afterApply와 결과가 같다. registry 소유 스레드 전용이다.
-namespace rocks::prefab_graph_stage {
+// 30-Pf8cPartialGraphs.ko.md 16.38.1절 E5 — spawn·펼치기·쿠킹 평탄화가 쓰고, 원형을 임시 Registry에
+// 올려 읽는 도구(번역 text-sync의 override 모으기 — Docs/Design/Localization 7.3절 "LZ5c3d2c 구현
+// 규칙")도 쓴다). 그래프마다 Begin·Validate → 모든 그래프 Create → 그래프마다 Apply(import = 같은
+// transaction의 다른 그래프 handle) → 호출자 콜백(override 적용) 한 번 → 그래프마다 Required
+// 순서다. 그래프 하나인 원형도 같은 순서라 StageWorldBodyObjects + afterApply와 결과가 같다. 노드가
+// MaxPrefabNodes를 넘는 원형은 그래프 여럿이고 그래프 사이 참조가 graph import라 그래프 하나씩 올릴
+// 수 없으므로 이 부품을 쓴다. registry 소유 스레드 전용이다. 부품은 한 번만 쓴다(Begin → Stage →
+// Commit → Finish).
+namespace rocks {
 
 // 모든 그래프 필드 적용 뒤·Required 검사 전 콜백이다(nodes는 원형 노드 순서의 handle — 삭제 노드는
 // null). 실패하면 Stage가 transaction을 그 오류로 고정한다.
@@ -20,7 +24,7 @@ using PrefabGraphAfterFields = Result<void> (*)(ConstructionContext& transaction
                                                 Span<const ObjectHandle> nodes,
                                                 void* user) noexcept;
 
-class PrefabGraphStage {
+class ROCKS_PREFAB_API PrefabGraphStage {
 public:
     explicit PrefabGraphStage(Allocator& allocator) noexcept;
     PrefabGraphStage(const PrefabGraphStage&) = delete;
@@ -92,4 +96,4 @@ private:
     bool staged_ = false;
 };
 
-} // namespace rocks::prefab_graph_stage
+} // namespace rocks

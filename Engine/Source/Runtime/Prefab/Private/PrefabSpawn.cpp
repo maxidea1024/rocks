@@ -769,7 +769,7 @@ struct PrefabSpawnAccess {
         load.hooks = &requiredHooks;
         // 인스턴스마다 원형 부분 그래프를 함께 올린다(Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md
         // 16.38.1절 E5 — 판정·import 타입은 그래프마다).
-        Array<UniquePtr<prefab_graph_stage::PrefabGraphStage>> stages(allocator);
+        Array<UniquePtr<PrefabGraphStage>> stages(allocator);
         Array<ObjectHandle> roots(allocator);
         Array<UniquePtr<prefab_override_apply::OverrideApply>> applies(allocator);
         // applyOf[instance]는 applies 위치 + 1이고 0은 override 없음이다.
@@ -806,7 +806,7 @@ struct PrefabSpawnAccess {
         };
         for (usize instance = 0; instance < count; ++instance) {
             Span<const uint8> skip;
-            prefab_graph_stage::PrefabGraphAfterFields after = nullptr;
+            PrefabGraphAfterFields after = nullptr;
             current = nullptr;
             if (planOf[instance] != 0) {
                 skip = plans[planOf[instance] - 1]->skip.View();
@@ -830,7 +830,7 @@ struct PrefabSpawnAccess {
             // 빈 본문(노드 0 원형 — 16.29.12절)은 graph가 노드 0개를 담지 못해 Stage할 본문이
             // 없다: 집합 적용만 afterApply 밖에서 돌려 추가 노드를 만든다(root 검사가 집합 없는 빈
             // 본문을 이미 거부했다). stages 자리는 null로 둔다(Commit 뒤 마무리가 건너뛴다).
-            UniquePtr<prefab_graph_stage::PrefabGraphStage> stage;
+            UniquePtr<PrefabGraphStage> stage;
             Span<const ObjectHandle> nodes;
             if (nodeInfo.IsEmpty()) {
                 // 방어 검사다: 집합 없는 빈 본문은 앞의 실효 root 검사가 CorruptData로 이미
@@ -849,8 +849,7 @@ struct PrefabSpawnAccess {
 
                 nodes = current->EffectiveNodes();
             } else {
-                auto made =
-                    UniquePtr<prefab_graph_stage::PrefabGraphStage>::TryMake(allocator, allocator);
+                auto made = UniquePtr<PrefabGraphStage>::TryMake(allocator, allocator);
                 if (!made) {
                     return failBody(made.Error());
                 }
@@ -918,7 +917,7 @@ struct PrefabSpawnAccess {
             Release(prefabs, slot.Value(), 0);
             return SpawnForward<void>(failure, error, asset);
         };
-        for (const UniquePtr<prefab_graph_stage::PrefabGraphStage>& stage : stages) {
+        for (const UniquePtr<PrefabGraphStage>& stage : stages) {
             // 빈 본문 인스턴스는 Stage가 없다(null 자리).
             if (stage.Get() == nullptr) {
                 continue;
