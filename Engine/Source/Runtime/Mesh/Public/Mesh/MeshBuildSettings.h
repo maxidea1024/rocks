@@ -65,7 +65,8 @@ struct MeshBuildSettings {
     bool generateDistanceFieldAsIfTwoSided = false;
     ROCKS_PROPERTY(Edit, Category = "Build Settings", Min = 0, Max = 100)
     float distanceFieldResolutionScale = 1.0f;
-    ROCKS_PROPERTY(Edit, Category = "Build Settings", Min = 0, Max = 32)
+    ROCKS_PROPERTY(Edit, Category = "Build Settings", Min = 0, Max = 32,
+                   DisplayName = "Max Radia Mesh Cards")
     int32 maxLumenMeshCards = 12;
     // 보존: 면 번호 재매핑(물리 단계).
     ROCKS_PROPERTY() bool supportFaceRemap = false;

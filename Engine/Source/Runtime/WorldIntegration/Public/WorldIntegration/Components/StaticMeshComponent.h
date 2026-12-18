@@ -429,13 +429,17 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "evaluateWorldPositionOffsetInRayTracing", Edit, Advanced,
                    Category = "Ray Tracing")
     bool evaluateWorldPositionOffsetInRayTracing_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "forceNaniteForMasked", Edit, Advanced, Category = "Rendering")
+    ROCKS_PROPERTY(ReadOnly, Name = "forceNaniteForMasked", Edit, Advanced, Category = "Rendering",
+                   DisplayName = "Force Polyte for Masked")
     bool forceNaniteForMasked_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "disallowNanite", Edit, Advanced, Category = "Rendering")
+    ROCKS_PROPERTY(ReadOnly, Name = "disallowNanite", Edit, Advanced, Category = "Rendering",
+                   DisplayName = "Disallow Polyte")
     bool disallowNanite_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "forceDisableNanite") bool forceDisableNanite_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "forceDisableNanite", DisplayName = "Force Disable Polyte")
+    bool forceDisableNanite_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "nanitePixelProgrammableDistance", Edit, Advanced,
-                   Category = "Rendering", Min = 0, Units = "Centimeters")
+                   DisplayName = "Polyte Pixel Programmable Distance", Category = "Rendering",
+                   Min = 0, Units = "Centimeters")
     float nanitePixelProgrammableDistance_ = 0.0f;
     ROCKS_PROPERTY(ReadOnly, Name = "overrideLightMapRes", Edit, Category = "Lighting",
                    InlineToggle)
