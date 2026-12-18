@@ -1335,6 +1335,19 @@ constexpr shader::ShaderTypeDesc VolumetricCloudReconstructMinMaxFogPixelDesc =
     MakeVolumetricCloudEnginePixel(
         VolumetricCloudReconstructMinMaxFogPixelType, VolumetricCloudReconstructFogSource,
         "VolumetricCloudReconstructMinMaxFogPixel", VolumetricCloudReconstructFogLayouts);
+// 한 표본 합성과 Mode 2 재구성(44.5g절 VC8e1 — 같은 원문·layout, 진입점만 다르다)이다.
+constexpr shader::ShaderTypeDesc VolumetricCloudComposeNearestPixelDesc =
+    MakeVolumetricCloudEnginePixel(
+        VolumetricCloudComposeNearestPixelType, VolumetricCloudComposeSource,
+        "VolumetricCloudComposeNearestPixel", VolumetricCloudComposeLayouts);
+constexpr shader::ShaderTypeDesc VolumetricCloudReconstructFullPixelDesc =
+    MakeVolumetricCloudEnginePixel(
+        VolumetricCloudReconstructFullPixelType, VolumetricCloudReconstructSource,
+        "VolumetricCloudReconstructFullPixel", VolumetricCloudReconstructLayouts);
+constexpr shader::ShaderTypeDesc VolumetricCloudReconstructFullFogPixelDesc =
+    MakeVolumetricCloudEnginePixel(
+        VolumetricCloudReconstructFullFogPixelType, VolumetricCloudReconstructFogSource,
+        "VolumetricCloudReconstructFullFogPixel", VolumetricCloudReconstructFogLayouts);
 
 // 구름 위 고품질 공중 원근·안개 PS(44.5f절 VC6h1)다.
 constexpr shader::ShaderParameterLayout VolumetricCloudAerialPerspectiveLayouts[] = {
@@ -1566,6 +1579,10 @@ constexpr shader::ShaderTypeDesc VolumetricCloudComposeMinMaxMsaaPixelDesc =
     MakeMsaaPassPixel(VolumetricCloudComposeMinMaxMsaaPixelType, VolumetricCloudComposeSource,
                       "VolumetricCloudComposeMinMaxMsaaPixel",
                       VolumetricCloudComposeMsaaLayouts);
+constexpr shader::ShaderTypeDesc VolumetricCloudComposeNearestMsaaPixelDesc =
+    MakeMsaaPassPixel(VolumetricCloudComposeNearestMsaaPixelType, VolumetricCloudComposeSource,
+                      "VolumetricCloudComposeNearestMsaaPixel",
+                      VolumetricCloudComposeMsaaLayouts);
 
 // 분리 반투명 합성 PS(28.4.2절 RS5c3 — 정점 입력 축 없음, 두 렌더 경로)와 표본별
 // 판(Forward+만)이다.
@@ -1780,6 +1797,9 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &VolumetricCloudReconstructFogPixelDesc,
                                                    &VolumetricCloudReconstructMinMaxPixelDesc,
                                                    &VolumetricCloudReconstructMinMaxFogPixelDesc,
+                                                   &VolumetricCloudComposeNearestPixelDesc,
+                                                   &VolumetricCloudReconstructFullPixelDesc,
+                                                   &VolumetricCloudReconstructFullFogPixelDesc,
                                                    &VolumetricCloudAerialPerspectivePixelDesc,
                                                    &VolumetricCloudFogPixelDesc,
                                                    &VolumetricCloudShadowPixelDesc,
@@ -1797,6 +1817,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &DistortionApplyMsaaPixelDesc,
                                                    &VolumetricCloudComposeMsaaPixelDesc,
                                                    &VolumetricCloudComposeMinMaxMsaaPixelDesc,
+                                                   &VolumetricCloudComposeNearestMsaaPixelDesc,
                                                    &TranslucencyComposePixelDesc,
                                                    &TranslucencyComposeMsaaPixelDesc,
                                                    &TranslucencyComposePassthroughPixelDesc,

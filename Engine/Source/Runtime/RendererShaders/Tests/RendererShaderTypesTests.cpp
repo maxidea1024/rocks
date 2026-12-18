@@ -99,8 +99,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 더해졌다. 반투명 holdout 초기화·합성 PS와 MSAA 판(46.7절 HO4)이 더해졌다. 분리 반투명 합성
     // alpha 통과 PS와 MSAA 판(46.8절 HO5)이 더해졌다. 볼륨 구름 추적 CS(머티리얼 — 44.5g절
     // VC8a)가 더해졌다. min/max 깊이 추적 CS(머티리얼)·깊이 min/max PS 둘·min/max 재구성 PS
-    // 둘·min/max 합성 PS와 표본별 판(44.5g절 VC8c)이 더해졌다.
-    REQUIRE(types.Size() == 152);
+    // 둘·min/max 합성 PS와 표본별 판(44.5g절 VC8c)이 더해졌다. 한 표본 합성 PS와 표본별 판·Mode 2
+    // 재구성 PS와 안개 판(44.5g절 VC8e1)이 더해졌다.
+    REQUIRE(types.Size() == 156);
     // StaticMesh·SkinnedMesh(38.5a절 RS12a)·SkinnedMeshMorph(38.5c절
     // RS12c)·SkinnedMeshCloth(38.5e절 RS12e)다.
     REQUIRE(inputs.Size() == 4);
@@ -145,7 +146,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     const char* const cloudMinMaxPixels[] = {
         "VolumetricCloudDepthMinMaxPixel",         "VolumetricCloudDepthMinMaxReducePixel",
         "VolumetricCloudComposeMinMaxPixel",       "VolumetricCloudComposeMinMaxMsaaPixel",
-        "VolumetricCloudReconstructMinMaxPixel",   "VolumetricCloudReconstructMinMaxFogPixel"};
+        "VolumetricCloudReconstructMinMaxPixel",   "VolumetricCloudReconstructMinMaxFogPixel",
+        "VolumetricCloudComposeNearestPixel",      "VolumetricCloudComposeNearestMsaaPixel",
+        "VolumetricCloudReconstructFullPixel",     "VolumetricCloudReconstructFullFogPixel"};
     for (const char* name : cloudMinMaxPixels) {
         const shader::ShaderTypeDesc* type = FindType(name);
         REQUIRE(type != nullptr);
@@ -160,6 +163,13 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     CHECK(composeMinMaxMsaa->permutation.dimensions.Size() ==
               composeMsaa->permutation.dimensions.Size() &&
           composeMinMaxMsaa->requiredFeatures == composeMsaa->requiredFeatures);
+    const shader::ShaderTypeDesc* composeNearestMsaa =
+        FindType("VolumetricCloudComposeNearestMsaaPixel");
+    REQUIRE(composeNearestMsaa != nullptr);
+    CHECK(composeNearestMsaa->permutation.dimensions.Size() ==
+              composeMsaa->permutation.dimensions.Size() &&
+          composeNearestMsaa->requiredFeatures == composeMsaa->requiredFeatures &&
+          composeNearestMsaa->sourcePath == composeMsaa->sourcePath);
 
     const StringView materialTypes[] = {"DepthPassVertex",     "DepthPassPixel",
                                         "ForwardOpaqueVertex", "ForwardOpaquePixel",

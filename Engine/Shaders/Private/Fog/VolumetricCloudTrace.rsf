@@ -404,9 +404,10 @@ void VolumetricCloudTraceEvaluate(float4 svPosition, bool minMax, out float4 out
     VolumetricCloudUpdate(origin + direction, 0.0);
 
     // 1/2 깊이의 깊이 버퍼 거리(UE :612–617 — device Z ≥ 1e-12, km는 65504에서 자름)다.
-    // 1/2 깊이 크기 안으로 자른다(UE SceneDepthTextureMinMaxCoord — 1/2 크기가 홀수면 마지막 texel의 오프셋 1 자리가 밖이다).
+    // 깊이 텍스처의 끝 자리(cloudTraceLayout.xy — 1/2 깊이 또는 view 원점 + view 크기 − 1, 44.5g절 VC8e1) 안으로
+    // 자른다(UE SceneDepthTextureMinMaxCoord — 크기가 배수가 아니면 마지막 texel의 오프셋 자리가 밖이다).
     const int2 depthPixel = min(int2(tracePixel * cloudTraceDepthMap.x + cloudTraceDepthMap.yz),
-                                int2(cloudReconstructSize.xy) - int2(1, 1));
+                                int2(cloudTraceLayout.xy));
     float depthKm = 0.0;
     float closestKm = 0.0;
     if (minMax) {

@@ -331,6 +331,9 @@ struct alignas(16) VolumetricCloudConstants {
     shader::ShaderFloat4 cloudTraceMap;
     // (1/2 깊이 좌표 배율 Z, 1/2 깊이 오프셋 x, y, 파란 잡음 jitter 켬 1·0)이다.
     shader::ShaderUint4 cloudTraceDepthMap;
+    // (추적 깊이 끝 x, 끝 y — 포함, 재구성 → 추적 배수 — Mode 0은 2·Mode 2는 4·그 밖 1, 0)이다
+    // (44.5g절 VC8e1).
+    shader::ShaderUint4 cloudTraceLayout;
     // 재구성 (픽셀 오프셋 x, y, history 있음 1·0, 상자 제약 1·0)이다.
     shader::ShaderUint4 cloudReconstructControl;
     // 재구성 (history 노출 전 배율 보정 — 이번 ÷ 직전, 재투영 최소 거리 km, disocclusion 끄는 거리

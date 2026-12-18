@@ -74,11 +74,14 @@ inline constexpr float VolumetricCloudMinSoftBlendingDistanceOnTranslucentKm = 0
 inline constexpr double VolumetricCloudOnTranslucentUvMargin = 0.51;
 // 구름 없음 깊이(km — UE MaxHalfFloat, 추적 RT1과 CPU 참조의 "층 없음" 값)다.
 inline constexpr double VolumetricCloudNoDepthKm = 65504.0;
-// 볼륨 렌더 타깃 방식 기본값(UE r.VolumetricRenderTarget.Mode 0)과 지원하는 가장 큰 값(1 — 2·3은
-// 후속), 픽셀 오프셋 주기(2 × 2), 재투영 최소 거리 기본값(km — UE 0)이다(44.5c절 VC3).
+// 볼륨 렌더 타깃 방식 기본값(UE r.VolumetricRenderTarget.Mode 0)과 가장 큰 값(3 — 큰 값은 UE처럼
+// 자른다), 재투영 최소 거리 기본값(km — UE 0)이다(44.5c절 VC3·44.5g절 VC8e1).
 inline constexpr uint32 VolumetricRenderTargetDefaultMode = 0;
-inline constexpr uint32 VolumetricRenderTargetMaxSupportedMode = 1;
-inline constexpr uint32 VolumetricRenderTargetFrameCycle = 4;
+inline constexpr uint32 VolumetricRenderTargetMaxMode = 3;
+// Mode 2 재구성 크기 배율의 기본값·아래 끝(44.5g절 VC8e1 — UE r.VolumetricRenderTarget.Scale 1,
+// [0.1, 1])이다.
+inline constexpr float VolumetricRenderTargetDefaultScale = 1.0f;
+inline constexpr float VolumetricRenderTargetMinScale = 0.1f;
 inline constexpr float VolumetricRenderTargetDefaultMinDistanceKmToEnableReprojection = 0.0f;
 // min/max 재구성·합성이 disocclusion·업샘플을 끄는 거리 기본값(km — 44.5g절 VC8c, UE
 // r.VolumetricRenderTarget.MinimumDistanceKmToDisableDisoclusion 5)이다.
@@ -153,9 +156,12 @@ struct VolumetricCloudSettings {
     // 기본 끔)이다. 켜고 늦은 안개(Mode 0)면 재구성이 안개 든 버퍼를 하나 더 내고 반투명이 그것을
     // 읽는다(VolumetricCloudFogsCloudOnTranslucent).
     bool applyFogLateCloudOnTranslucent = false;
-    // 볼륨 렌더 타깃 방식(44.5c절 VC3 — 0 = 1/4 추적 + 1/2 재구성 + 업샘플, 1 = 1/2 추적 + 업샘플,
-    // 2·3은 후속이라 렌더러가 Warning 한 번 뒤 0으로 그린다 — UE r.VolumetricRenderTarget.Mode)다.
+    // 볼륨 렌더 타깃 방식(44.5c절 VC3·44.5g절 VC8e1 — 0 = 1/4 추적 + 1/2 재구성 + 업샘플, 1 = 1/2
+    // 추적 + 업샘플, 2 = 재구성의 1/4 추적 + 전체 해상도 재구성, 3 = 전체 해상도 추적 — UE
+    // r.VolumetricRenderTarget.Mode, 3보다 크면 3)이다.
     uint32 renderTargetMode = VolumetricRenderTargetDefaultMode;
+    // Mode 2 재구성 크기 배율(44.5g절 VC8e1 — UE r.VolumetricRenderTarget.Scale, [0.1, 1]로 자름)이다.
+    float renderTargetScale = VolumetricRenderTargetDefaultScale;
     // 재구성이 history를 재투영하는 최소 앞 깊이(km — UE MinimumDistanceKmToEnableReprojection)와
     // history 상자 제약(UE ReprojectionBoxConstraint)이다.
     float minDistanceKmToEnableReprojection =
@@ -323,47 +329,71 @@ struct VolumetricCloudViewInputs {
 // 추적 텍스처 크기(Mode 1 — ceil(view / 2))다.
 ROCKS_RENDERER_API IntVec2 VolumetricCloudTraceSize(const IntVec2& viewSize) noexcept;
 
-// view 하나의 볼륨 렌더 타깃 배치다(44.5c절 VC3 — UE FVolumetricRenderTargetViewStateData). 크기는
-// 텍스처 크기, 오프셋은 재구성 픽셀 2 × 2 안의 이번 추적 자리다.
+// view 하나의 볼륨 렌더 타깃 배치다(44.5c절 VC3·44.5g절 VC8e1 — UE
+// FVolumetricRenderTargetViewStateData). 크기는 텍스처 크기, 오프셋은 재구성 픽셀 배수 × 배수 안의
+// 이번 추적 자리다.
 struct VolumetricCloudRenderTarget {
     uint32 mode = VolumetricRenderTargetDefaultMode;
-    // 합성이 읽는 크기(ceil(view / 2) — Mode 0 재구성, Mode 1 추적)와 추적 크기다.
+    // 합성이 읽는 크기(Mode 0 재구성 ceil(view / 2), Mode 1 추적 ceil(view / 2), Mode 2 재구성
+    // round(view × 배율), Mode 3 추적 view)와 추적 크기다.
     IntVec2 reconstructSize;
     IntVec2 traceSize;
-    // 이번 프레임 번호(0–3)와 픽셀 오프셋(Mode 1은 늘 (0, 0))이다.
+    // 재구성 → 추적 배수(Mode 0은 2, Mode 2는 4 — 재구성이 없으면 1)다.
+    uint32 reconstructDownsample = 1;
+    // 이번 프레임 번호(0 — 배수² − 1)와 픽셀 오프셋(재구성이 없으면 늘 (0, 0))이다.
     uint32 frameId = 0;
     IntVec2 pixelOffset;
-    // 추적 픽셀 t → 장면 픽셀 위치 t·S + B다.
+    // 추적 픽셀 t → 장면 픽셀 위치 t·S + B(view 기준)다.
     Vec2d traceScale;
     Vec2d traceBias;
-    // 1/2 깊이 좌표 t·Z + 오프셋이다.
+    // 추적이 읽는 깊이 좌표 t·Z + 바이어스와 끝 자리(포함)다. 1/2 깊이(Mode 0·1)는 view 기준,
+    // 장면 깊이(Mode 2·3·직접 배치 — fullResolutionDepth)는 view 원점을 더한 텍스처 좌표다.
     uint32 depthScale = 1;
     IntVec2 depthBias;
+    IntVec2 depthLast;
+    bool fullResolutionDepth = false;
     // 장면 색에 바로 추적하는 배치인가다(44.5f절 VC6c2 — 반사·sky capture view, UE VRT 없음).
     bool direct = false;
 };
 
-// 지원하는 방식이다: 0·1은 그대로, 그 밖(2·3 — 후속)은 0이다.
+// 그리는 방식이다: 3보다 크면 3이다(UE FMath::Clamp(Mode, 0, 3)). 예:
+// VolumetricCloudRenderTargetMode(7)은 3이다.
 ROCKS_RENDERER_API uint32 VolumetricCloudRenderTargetMode(uint32 requested) noexcept;
 
-// 배치를 정한다(UE Initialise·GetTracingCoordTo*ScaleBias·추적 view jitter). previousFrameId는 직전
-// 프레임 번호(history가 없으면 0)이고 이번 번호는 (직전 + 1) mod 4, 오프셋은 순서 {0, 2, 3, 1}이다.
-// mode는 VolumetricCloudRenderTargetMode를 거친 값이다.
+// 방식이 history로 재구성하는가다(44.5g절 VC8e1 — Mode 0·2, UE GetCompositionCloudTextures). 예:
+// VolumetricCloudRenderTargetReconstructs(2)는 참이다.
+constexpr bool VolumetricCloudRenderTargetReconstructs(uint32 mode) noexcept {
+    return mode == 0 || mode == 2;
+}
+
+// 구름 안개를 합성에서 늦게 덮는가다(44.5g절 VC8e1 — UE ShouldVolumetricCloudsApplyFogDuringUpsampling
+// :387): applyFogLate ∧ Mode 0·2다. 예: VolumetricCloudAppliesFogLate(true, 1)은 거짓이다.
+constexpr bool VolumetricCloudAppliesFogLate(bool applyFogLate, uint32 mode) noexcept {
+    return applyFogLate && VolumetricCloudRenderTargetReconstructs(mode);
+}
+
+// 배치를 정한다(UE Initialise·GetTracingCoordTo*ScaleBias·추적 view jitter — 44.5g절 VC8e1 표).
+// viewRectMin·viewSize는 장면 텍스처 안 view 사각형, previousFrameId는 직전 프레임 번호(history가
+// 없으면 0)이고 이번 번호는 (직전 + 1) mod 배수², 오프셋은 UE 순서(2 × 2 {0, 2, 3, 1}, 4 × 4)다.
+// scale은 Mode 2 재구성 크기 배율([0.1, 1]로 자른다 — 다른 방식은 읽지 않는다)이다. mode는
+// VolumetricCloudRenderTargetMode를 거친다.
+//
+// 사용 예:
+//   const VolumetricCloudRenderTarget target = VolumetricCloudRenderTargetOf(
+//       view.viewRectMin, view.renderSize, mode, history ? history->frameId : 0u, scale);
+ROCKS_RENDERER_API VolumetricCloudRenderTarget
+VolumetricCloudRenderTargetOf(const IntVec2& viewRectMin, const IntVec2& viewSize, uint32 mode,
+                              uint32 previousFrameId, float scale) noexcept;
+
+// 반사·sky capture·직교 view의 직접 배치다(44.5f절 VC6c2 — UE :2903–2950): 추적 크기 = view 크기,
+// 추적 픽셀 → 장면 픽셀 배율 1·치우침 0.5, 깊이는 장면 깊이 버퍼(배율 1, 바이어스 view 원점 —
+// 44.5g절 VC8e1), 재구성 없음(방식 1 — 안개는 추적 안)이다.
 //
 // 사용 예:
 //   const VolumetricCloudRenderTarget target =
-//       VolumetricCloudRenderTargetOf(view.renderSize, mode, history ? history->frameId : 0u);
-ROCKS_RENDERER_API VolumetricCloudRenderTarget VolumetricCloudRenderTargetOf(
-    const IntVec2& viewSize, uint32 mode, uint32 previousFrameId) noexcept;
-
-// 반사·sky capture view의 직접 배치다(44.5f절 VC6c2 — UE :2903–2950): 추적 크기 = view 크기, 추적
-// 픽셀 → 장면 픽셀 배율 1·치우침 0.5, 깊이는 장면 깊이 버퍼를 같은 좌표로(배율 1·오프셋 0 — view
-// 사각형 원점이 0인 capture view), 재구성 없음(방식 1 — 안개는 추적 안)이다.
-//
-// 사용 예:
-//   const VolumetricCloudRenderTarget target = VolumetricCloudDirectTargetOf(view.renderSize);
+//       VolumetricCloudDirectTargetOf(view.viewRectMin, view.renderSize);
 ROCKS_RENDERER_API VolumetricCloudRenderTarget
-VolumetricCloudDirectTargetOf(const IntVec2& viewSize) noexcept;
+VolumetricCloudDirectTargetOf(const IntVec2& viewRectMin, const IntVec2& viewSize) noexcept;
 
 // 재구성 입력이다: history가 있는가, 노출 전 배율 보정(이번 ÷ 직전), 파란 잡음 jitter를 쓰는가(주
 // view — 반사·capture는 0.5), 현재 clip → 직전 clip, TAA jitter를 뺀 clip → translated
@@ -378,8 +408,9 @@ struct VolumetricCloudReconstructInputs {
 
 // 구름 안개 칸 cloudFog(44.5f절 VC6b — UE :742–752·:2365·:2377–2388)를 싣는다. heightFog는 view가
 // 장면 height fog를 그리는가, fog는 view가 안개 pass를 그리는가(height fog ∨ 지역 안개 볼륨),
-// volumetricFog는 view가 볼륨 안개를 그리는가, mode는 실제로 그리는 VRT 방식(0·1)이다. 늦게 적용 =
-// applyFogLate ∧ mode 0이면 추적 안 안개 둘을 끄고 합성 마커를 켠다(fog일 때 — UE FApplyFog).
+// volumetricFog는 view가 볼륨 안개를 그리는가, mode는 실제로 그리는 VRT 방식(0–3)이다. 늦게 적용
+// (VolumetricCloudAppliesFogLate — applyFogLate ∧ Mode 0·2)이면 추적 안 안개 둘을 끄고 합성
+// 마커를 켠다(fog일 때 — UE FApplyFog).
 ROCKS_RENDERER_API void ApplyVolumetricCloudFog(VolumetricCloudConstants& constants,
                                                 const VolumetricCloudSettings& settings,
                                                 bool heightFog, bool fog, bool volumetricFog,
@@ -432,14 +463,14 @@ constexpr bool VolumetricCloudTraceUsesMinMaxDepth(uint32 mode, bool direct, boo
 
 // 볼륨 구름 추적 CS가 추적 안 안개에 지역 안개 볼륨을 덮는가다(44.5g절 VC8d — UE
 // FCloudLocalFogVolume, VolumetricCloudRendering.cpp:2631): view에 지역 안개 볼륨이 있음 ∧ 늦은
-// 안개 아님(applyFogLate ∧ Mode 0이 아님 — ApplyVolumetricCloudFog와 같은 식) ∧ 실시간 sky
+// 안개 아님(VolumetricCloudAppliesFogLate — ApplyVolumetricCloudFog와 같은 식) ∧ 실시간 sky
 // capture face 아님이다. 고품질 공중 원근과 무관하다(UE와 같다 — 그 안개 pass는 지역 안개가
 // 없다). PS 갈래는 참이어도 읽지 않는다. 예: VolumetricCloudTraceAppliesLocalFogVolumes(true,
 // true, 1, false)는 참이고 Mode 0이면 거짓이다.
 constexpr bool VolumetricCloudTraceAppliesLocalFogVolumes(bool hasVolumes, bool applyFogLate,
                                                           uint32 mode,
                                                           bool realTimeCapture) noexcept {
-    return hasVolumes && !(applyFogLate && mode == 0) && !realTimeCapture;
+    return hasVolumes && !VolumetricCloudAppliesFogLate(applyFogLate, mode) && !realTimeCapture;
 }
 
 // 직접 배치 view의 1표본 장면 색에 Storage 용도를 더하는가다(44.5g절 VC8b — UE SceneColor UAV):
@@ -471,12 +502,13 @@ ApplyVolumetricCloudHighQualityAerialPerspective(VolumetricCloudConstants& const
 
 // 반투명 위 구름 칸(44.5f절 VC6h2 — HeightFogConstants::cloudOnTranslucent)을 싣는다. vrt는 view가
 // 구름을 볼륨 렌더 타깃으로 그리는가(구름 pass를 그림 ∧ 반사·sky capture·직교 view 아님 — 직접
-// 배치는 버퍼가 없다)다. 켜면 (1, max(1e-4, soft km), UV 상한)이고 UV 상한은 구름 버퍼 크기 n =
-// VolumetricCloudTraceSize(viewSize)의 (n − 0.51) / n이다(Mode 0 재구성·Mode 1 추적이 같은 크기).
-// 끄면 (0, soft, 1, 1)이다. 예: ApplyVolumetricCloudOnTranslucent(fog, settings, size, true).
+// 배치는 버퍼가 없다)다. 켜면 (1, max(1e-4, soft km), UV 상한)이고 UV 상한은 구름 버퍼(합성 원본 —
+// VolumetricCloudRenderTarget::reconstructSize, 44.5g절 VC8e1) 크기 n의 (n − 0.51) / n이다. 끄면
+// (0, soft, 1, 1)이다. 예: ApplyVolumetricCloudOnTranslucent(fog, settings, target.reconstructSize,
+// true).
 ROCKS_RENDERER_API void ApplyVolumetricCloudOnTranslucent(HeightFogConstants& constants,
                                                           const VolumetricCloudSettings& settings,
-                                                          const IntVec2& viewSize,
+                                                          const IntVec2& cloudSize,
                                                           bool vrt) noexcept;
 
 // 재구성이 반투명용 안개 든 버퍼를 내는가다(44.5f절 VC6h3 — UE

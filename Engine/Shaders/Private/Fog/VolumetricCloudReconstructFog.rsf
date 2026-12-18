@@ -4,7 +4,8 @@
 // PS와 같고(history — 안개 없음), RT2 RGBA16Float는 RT0에 늦은 안개를 덮은 값이다(반투명 위 구름이 읽는다 — VC6h2).
 // 안개 픽셀은 view 원점 + 재구성 UV × view 크기(UE ScreenUV × SourceViewRectSize), 깊이는 RT1.x(앞 깊이)다.
 // min/max 판 VolumetricCloudReconstructMinMaxFogPixel(44.5g절 VC8c)은 RT0–RT2가 min/max 재구성 PS와 같고 RT3이
-// 안개 든 색이다.
+// 안개 든 색이다. Mode 2 판 VolumetricCloudReconstructFullFogPixel(44.5g절 VC8e1)은 RT0·RT1이 Mode 2 재구성 PS와
+// 같고 RT2가 안개 든 색이다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 #include "/Engine/Generated/RendererShaders/VolumetricCloudConstants.rsh"
@@ -17,6 +18,18 @@ void VolumetricCloudReconstructFogPixel(float4 svPosition : SV_Position, out flo
     float4 color;
     float2 depth;
     VolumetricCloudReconstructShade(svPosition, color, depth);
+    const float2 screenUv = svPosition.xy * cloudReconstructSize.zw;
+    const float2 fullResolutionPixel = viewRectMin + screenUv / invRenderSize;
+    outColor = color;
+    outDepth = depth;
+    outFogged = VolumetricCloudLateFog(fullResolutionPixel, depth.x, color);
+}
+
+void VolumetricCloudReconstructFullFogPixel(float4 svPosition : SV_Position, out float4 outColor : SV_Target0,
+                                            out float2 outDepth : SV_Target1, out float4 outFogged : SV_Target2) {
+    float4 color;
+    float2 depth;
+    VolumetricCloudReconstructShadeFull(svPosition, color, depth);
     const float2 screenUv = svPosition.xy * cloudReconstructSize.zw;
     const float2 fullResolutionPixel = viewRectMin + screenUv / invRenderSize;
     outColor = color;

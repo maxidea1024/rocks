@@ -565,6 +565,10 @@ TEST(Renderer_VolumetricCloudSettingsFromCVars) {
           !cloud.reprojectionBoxConstraint);
     // min/max disocclusion 끄는 거리(44.5g절 VC8c — UE 기본 5 km).
     CHECK(cloud.minDistanceKmToDisableDisocclusion == 5.0f);
+    // Mode 2 재구성 배율(44.5g절 VC8e1 — UE r.VolumetricRenderTarget.Scale 기본 1)이다.
+    CHECK(cloud.renderTargetScale == render::VolumetricRenderTargetDefaultScale &&
+          render::VolumetricRenderTargetDefaultScale == 1.0f &&
+          render::VolumetricRenderTargetMinScale == 0.1f);
     // 구름 안개(44.5f절 VC6b — UE 기본 늦게 1·모든 픽셀 0).
     CHECK(cloud.applyFogLate && !cloud.applyFogOnAllPixel);
     // 고품질 공중 원근(44.5f절 VC6h1 — UE 기본 0).
@@ -657,16 +661,20 @@ TEST(Renderer_VolumetricCloudVertexCloudShadowCVarsAreBoot) {
 
 // VC3 볼륨 렌더 타깃 배치(44.5c절): Mode 0은 재구성 ceil(view / 2)·추적 그 1/2, 오프셋은 직전 번호
 // 0에서 (0, 1)·(1, 1)·(1, 0)·(0, 0) 순환, 추적 좌표 S 4·B 2·오프셋 + 1, 1/2 깊이 Z 2·오프셋이다.
-// Mode 1은 VC2 그대로(S 2·B 1, Z 1, 오프셋 0)이고 2·3은 0이다.
+// Mode 1은 VC2 그대로(S 2·B 1, Z 1, 오프셋 0)다. 1/2 깊이의 끝 자리는 1/2 크기 − 1이다(44.5g절
+// VC8e1). 방식은 3에서 자른다.
 TEST(Renderer_VolumetricCloudRenderTarget) {
     const IntVec2 viewSize(199, 100);
+    const float scale = render::VolumetricRenderTargetDefaultScale;
     const IntVec2 offsets[] = {IntVec2(0, 1), IntVec2(1, 1), IntVec2(1, 0), IntVec2(0, 0)};
     uint32 previous = 0;
     for (const IntVec2& offset : offsets) {
         const render::VolumetricCloudRenderTarget target =
-            render::VolumetricCloudRenderTargetOf(viewSize, 0, previous);
+            render::VolumetricCloudRenderTargetOf(IntVec2(), viewSize, 0, previous, scale);
         CHECK(target.mode == 0 && target.reconstructSize == IntVec2(100, 50) &&
               target.traceSize == IntVec2(50, 25));
+        CHECK(target.reconstructDownsample == 2u && target.depthLast == IntVec2(99, 49) &&
+              !target.fullResolutionDepth);
         CHECK(target.pixelOffset == offset);
         CHECK(CloudNear(target.traceScale.x, 4.0) && CloudNear(target.traceScale.y, 4.0));
         CHECK(CloudNear(target.traceBias.x, 2.0 * offset.x + 1.0) &&
@@ -677,14 +685,76 @@ TEST(Renderer_VolumetricCloudRenderTarget) {
 
     CHECK(previous == 0);
     const render::VolumetricCloudRenderTarget half =
-        render::VolumetricCloudRenderTargetOf(viewSize, 1, 2);
+        render::VolumetricCloudRenderTargetOf(IntVec2(), viewSize, 1, 2, scale);
     CHECK(half.mode == 1 && half.reconstructSize == IntVec2(100, 50) &&
           half.traceSize == IntVec2(100, 50) && half.pixelOffset == IntVec2());
     CHECK(CloudNear(half.traceScale.x, 2.0) && CloudNear(half.traceBias.x, 1.0) &&
           CloudNear(half.traceBias.y, 1.0) && half.depthScale == 1 && half.depthBias == IntVec2());
-    CHECK(render::VolumetricCloudRenderTargetMode(2) == 0 &&
-          render::VolumetricCloudRenderTargetMode(3) == 0 &&
+    CHECK(half.depthLast == IntVec2(99, 49) && half.reconstructDownsample == 1u &&
+          half.frameId == 0u);
+    CHECK(render::VolumetricCloudRenderTargetMode(2) == 2 &&
+          render::VolumetricCloudRenderTargetMode(3) == 3 &&
+          render::VolumetricCloudRenderTargetMode(4) == 3 &&
+          render::VolumetricCloudRenderTargetMode(100) == 3 &&
           render::VolumetricCloudRenderTargetMode(1) == 1);
+    CHECK(render::VolumetricCloudRenderTargetReconstructs(0) &&
+          !render::VolumetricCloudRenderTargetReconstructs(1) &&
+          render::VolumetricCloudRenderTargetReconstructs(2) &&
+          !render::VolumetricCloudRenderTargetReconstructs(3));
+
+    // Mode 3(44.5g절 VC8e1): 재구성·추적 = view, S 1·B 0.5, 장면 깊이(배율 1, 바이어스 view 원점,
+    // 끝 view 원점 + view − 1), 순환 1이다.
+    const IntVec2 origin(10, 20);
+    const render::VolumetricCloudRenderTarget full =
+        render::VolumetricCloudRenderTargetOf(origin, viewSize, 3, 0, scale);
+    CHECK(full.mode == 3 && full.reconstructSize == viewSize && full.traceSize == viewSize &&
+          full.pixelOffset == IntVec2() && full.frameId == 0u);
+    CHECK(CloudNear(full.traceScale.x, 1.0) && CloudNear(full.traceScale.y, 1.0) &&
+          CloudNear(full.traceBias.x, 0.5) && CloudNear(full.traceBias.y, 0.5));
+    CHECK(full.fullResolutionDepth && full.depthScale == 1u && full.depthBias == origin &&
+          full.depthLast == IntVec2(208, 119) && full.reconstructDownsample == 1u);
+
+    // Mode 2 Scale 1: 재구성 = view, 추적 ⌈재구성 / 4⌉, S 4·B 오프셋 + 0.5, 장면 깊이 배율 4·바이어스
+    // 오프셋 + view 원점, 순환 16(UE 4 × 4 순서)이다.
+    const uint32 order[] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+    previous = 15;
+    for (const uint32 expected : order) {
+        const render::VolumetricCloudRenderTarget target =
+            render::VolumetricCloudRenderTargetOf(origin, viewSize, 2, previous, scale);
+        const IntVec2 offset(static_cast<int32>(expected % 4), static_cast<int32>(expected / 4));
+        CHECK(target.mode == 2 && target.reconstructSize == viewSize &&
+              target.traceSize == IntVec2(50, 25) && target.pixelOffset == offset);
+        CHECK(CloudNear(target.traceScale.x, 4.0) && CloudNear(target.traceScale.y, 4.0) &&
+              CloudNear(target.traceBias.x, offset.x + 0.5) &&
+              CloudNear(target.traceBias.y, offset.y + 0.5));
+        CHECK(target.fullResolutionDepth && target.depthScale == 4u &&
+              target.depthBias == offset + origin && target.depthLast == IntVec2(208, 119) &&
+              target.reconstructDownsample == 4u);
+        previous = target.frameId;
+    }
+
+    CHECK(previous == 15u);
+    // Scale 0.5: 재구성 round(view × 0.5) = 100 × 50, 추적 25 × 13, 배율 rd = view ÷ 재구성(1.99, 2),
+    // 깊이 배율 round(1 ÷ 0.5) × 4 = 8이다. 직전 0이면 오프셋 (0, 2)다.
+    const render::VolumetricCloudRenderTarget scaled =
+        render::VolumetricCloudRenderTargetOf(IntVec2(), viewSize, 2, 0, 0.5f);
+    CHECK(scaled.reconstructSize == IntVec2(100, 50) && scaled.traceSize == IntVec2(25, 13) &&
+          scaled.pixelOffset == IntVec2(0, 2) && scaled.depthScale == 8u &&
+          scaled.depthBias == IntVec2(0, 2));
+    CHECK(CloudNear(scaled.traceScale.x, 4.0 * 1.99, 1.0e-9) &&
+          CloudNear(scaled.traceScale.y, 8.0) &&
+          CloudNear(scaled.traceBias.x, 0.5 * 1.99, 1.0e-9) &&
+          CloudNear(scaled.traceBias.y, 2.5 * 2.0));
+    // Scale 0.05는 0.1로 자른다: 재구성 20 × 10, 추적 5 × 3, 깊이 배율 40이다.
+    const render::VolumetricCloudRenderTarget tiny =
+        render::VolumetricCloudRenderTargetOf(IntVec2(), viewSize, 2, 0, 0.05f);
+    CHECK(tiny.reconstructSize == IntVec2(20, 10) && tiny.traceSize == IntVec2(5, 3) &&
+          tiny.depthScale == 40u);
+    // Scale은 Mode 2만 쓴다.
+    CHECK(render::VolumetricCloudRenderTargetOf(IntVec2(), viewSize, 0, 0, 0.5f).reconstructSize ==
+              IntVec2(100, 50) &&
+          render::VolumetricCloudRenderTargetOf(IntVec2(), viewSize, 3, 0, 0.5f).reconstructSize ==
+              viewSize);
 
     // 상수: 크기·좌표·재구성 칸이 실린다.
     render::VolumetricCloudSettings settings;
@@ -697,7 +767,7 @@ TEST(Renderer_VolumetricCloudRenderTarget) {
     inputs.clipToPrevClip = Mat4d::Translation(Vec3d(0.25, 0.0, 0.0));
     inputs.clipToTranslatedWorld = Mat4d::Translation(Vec3d(0.0, 0.5, 0.0));
     const render::VolumetricCloudRenderTarget target =
-        render::VolumetricCloudRenderTargetOf(viewSize, 0, 0);
+        render::VolumetricCloudRenderTargetOf(IntVec2(), viewSize, 0, 0, scale);
     render::VolumetricCloudConstants constants;
     render::ApplyVolumetricCloudRenderTarget(constants, target, settings, inputs);
     CHECK(CloudNear(constants.cloudTraceSize.x, 50.0) &&
@@ -707,6 +777,14 @@ TEST(Renderer_VolumetricCloudRenderTarget) {
           CloudNear(constants.cloudTraceMap.w, 3.0));
     CHECK(constants.cloudTraceDepthMap.x == 2 && constants.cloudTraceDepthMap.y == 0 &&
           constants.cloudTraceDepthMap.z == 1 && constants.cloudTraceDepthMap.w == 1);
+    // 배치 칸(44.5g절 VC8e1): (깊이 끝 x, y, 재구성 → 추적 배수, 0)이다.
+    CHECK(constants.cloudTraceLayout.x == 99 && constants.cloudTraceLayout.y == 49 &&
+          constants.cloudTraceLayout.z == 2 && constants.cloudTraceLayout.w == 0);
+    render::VolumetricCloudConstants fullConstants;
+    render::ApplyVolumetricCloudRenderTarget(fullConstants, full, settings, inputs);
+    CHECK(fullConstants.cloudTraceLayout.x == 208 && fullConstants.cloudTraceLayout.y == 119 &&
+          fullConstants.cloudTraceLayout.z == 1 && fullConstants.cloudTraceDepthMap.y == 10 &&
+          fullConstants.cloudTraceDepthMap.z == 20);
     CHECK(constants.cloudReconstructControl.x == 0 && constants.cloudReconstructControl.y == 1 &&
           constants.cloudReconstructControl.z == 1 && constants.cloudReconstructControl.w == 1);
     CHECK(CloudNear(constants.cloudReconstructHistory.x, 0.5) &&
@@ -796,6 +874,16 @@ TEST(Renderer_VolumetricCloudConstants) {
     CHECK(fogged.cloudFog.x == 1.0f && fogged.cloudFog.y == 1.0f && fogged.cloudFog.z == 0.0f);
     render::ApplyVolumetricCloudFog(fogged, settings, true, true, false, 1u);
     CHECK(fogged.cloudFog.x == 1.0f && fogged.cloudFog.y == 0.0f);
+    // 늦은 안개는 재구성하는 방식(Mode 0·2)만이다(44.5g절 VC8e1 — UE :387).
+    render::ApplyVolumetricCloudFog(fogged, settings, true, true, true, 2u);
+    CHECK(fogged.cloudFog.x == 0.0f && fogged.cloudFog.y == 0.0f && fogged.cloudFog.z == 1.0f);
+    render::ApplyVolumetricCloudFog(fogged, settings, true, true, true, 3u);
+    CHECK(fogged.cloudFog.x == 1.0f && fogged.cloudFog.y == 1.0f && fogged.cloudFog.z == 0.0f);
+    CHECK(render::VolumetricCloudAppliesFogLate(true, 0) &&
+          render::VolumetricCloudAppliesFogLate(true, 2) &&
+          !render::VolumetricCloudAppliesFogLate(true, 1) &&
+          !render::VolumetricCloudAppliesFogLate(true, 3) &&
+          !render::VolumetricCloudAppliesFogLate(false, 0));
     render::VolumetricCloudSettings fogInTrace = settings;
     fogInTrace.applyFogLate = false;
     fogInTrace.applyFogOnAllPixel = true;
@@ -854,15 +942,22 @@ TEST(Renderer_VolumetricCloudConstants) {
 }
 
 // 직접 배치(44.5f절 VC6c2 — 반사·sky capture view): 추적 크기 = view 크기, 배율 1·치우침 0.5, 깊이
-// 배율 1·오프셋 0, 재구성 없음(방식 1 — 안개 추적 안), jitter 끔이면 깊이 칸 w 0이다.
+// 배율 1·오프셋 view 원점(44.5g절 VC8e1), 재구성 없음(방식 1 — 안개 추적 안), jitter 끔이면 깊이 칸
+// w 0이다.
 TEST(Renderer_VolumetricCloudDirectTarget) {
     const render::VolumetricCloudRenderTarget target =
-        render::VolumetricCloudDirectTargetOf(IntVec2(128, 96));
+        render::VolumetricCloudDirectTargetOf(IntVec2(), IntVec2(128, 96));
     CHECK(target.direct && target.mode == 1u);
     CHECK(target.traceSize == IntVec2(128, 96) && target.reconstructSize == IntVec2(128, 96));
     CHECK(CloudNear(target.traceScale.x, 1.0) && CloudNear(target.traceBias.y, 0.5));
     CHECK(target.depthScale == 1u && target.depthBias == IntVec2() &&
           target.pixelOffset == IntVec2());
+    CHECK(target.fullResolutionDepth && target.depthLast == IntVec2(127, 95));
+    // view 원점이 0이 아닌 view는 장면 깊이를 원점부터 읽는다.
+    const render::VolumetricCloudRenderTarget offsetView =
+        render::VolumetricCloudDirectTargetOf(IntVec2(8, 4), IntVec2(128, 96));
+    CHECK(offsetView.depthBias == IntVec2(8, 4) && offsetView.depthLast == IntVec2(135, 99) &&
+          offsetView.traceSize == IntVec2(128, 96));
     render::VolumetricCloudSettings settings;
     render::VolumetricCloudReconstructInputs inputs;
     inputs.jitter = false;
@@ -1144,21 +1239,21 @@ TEST(Renderer_VolumetricCloudLayerReferenceAerialPerspective) {
 }
 
 // 반투명 위 구름 칸(44.5f절 VC6h2 — UE TranslucentRendering.cpp:1238–1288): VRT view는 (1, soft,
-// UV 상한)이고 UV 상한은 구름 버퍼(⌈view / 2⌉) 크기 n의 (n − 0.51) / n이다. soft는 1e-4 아래로
+// UV 상한)이고 UV 상한은 구름 버퍼(합성 원본 — 44.5g절 VC8e1) 크기 n의 (n − 0.51) / n이다. soft는 1e-4 아래로
 // 내려가지 않는다. VRT가 아니면 적용 0, UV 상한 1이다.
 TEST(Renderer_VolumetricCloudOnTranslucentConstants) {
     render::VolumetricCloudSettings settings;
     render::HeightFogConstants constants{};
-    render::ApplyVolumetricCloudOnTranslucent(constants, settings, IntVec2(200, 101), true);
+    render::ApplyVolumetricCloudOnTranslucent(constants, settings, IntVec2(100, 51), true);
     CHECK(constants.cloudOnTranslucent.x == 1.0f && constants.cloudOnTranslucent.y == 0.5f);
     // 크기 100 × 51이다.
     CHECK(CloudNear(constants.cloudOnTranslucent.z, (100.0 - 0.51) / 100.0, 1.0e-6));
     CHECK(CloudNear(constants.cloudOnTranslucent.w, (51.0 - 0.51) / 51.0, 1.0e-6));
     settings.softBlendingDistanceOnTranslucentKm = 0.0f;
-    render::ApplyVolumetricCloudOnTranslucent(constants, settings, IntVec2(200, 101), true);
+    render::ApplyVolumetricCloudOnTranslucent(constants, settings, IntVec2(100, 51), true);
     CHECK(constants.cloudOnTranslucent.y == 0.0001f);
     settings.softBlendingDistanceOnTranslucentKm = 2.0f;
-    render::ApplyVolumetricCloudOnTranslucent(constants, settings, IntVec2(200, 101), false);
+    render::ApplyVolumetricCloudOnTranslucent(constants, settings, IntVec2(100, 51), false);
     CHECK(constants.cloudOnTranslucent.x == 0.0f && constants.cloudOnTranslucent.y == 2.0f &&
           constants.cloudOnTranslucent.z == 1.0f && constants.cloudOnTranslucent.w == 1.0f);
     // 안개 없는 상수(NoHeightFogConstants)는 끈 칸이다.
@@ -1259,10 +1354,13 @@ TEST(VolumetricCloud_TraceUsesCompute) {
     CHECK(render::VolumetricCloudTraceAppliesLocalFogVolumes(true, false, 0, false));
     CHECK(render::VolumetricCloudTraceAppliesLocalFogVolumes(true, false, 1, false));
     CHECK(!render::VolumetricCloudTraceAppliesLocalFogVolumes(true, true, 0, false));
-    const uint32 lateIgnoredModes[] = {1, 2, 3};
+    // 늦은 안개는 Mode 0·2만이라(44.5g절 VC8e1) Mode 1·3은 늦은 안개 설정이어도 덮는다.
+    const uint32 lateIgnoredModes[] = {1, 3};
     for (const uint32 mode : lateIgnoredModes) {
         CHECK(render::VolumetricCloudTraceAppliesLocalFogVolumes(true, true, mode, false));
     }
+
+    CHECK(!render::VolumetricCloudTraceAppliesLocalFogVolumes(true, true, 2, false));
 
     CHECK(!render::VolumetricCloudTraceAppliesLocalFogVolumes(false, false, 1, false));
     CHECK(!render::VolumetricCloudTraceAppliesLocalFogVolumes(true, false, 1, true));

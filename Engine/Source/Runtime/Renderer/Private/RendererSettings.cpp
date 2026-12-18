@@ -557,9 +557,17 @@ constinit CVar<int32> VolumetricRenderTargetModeVar =
     cvar::Var("render.volumetric_render_target.mode",
               static_cast<int32>(VolumetricRenderTargetDefaultMode))
         .Help("Volumetric render target mode: 0 traces clouds at quarter resolution and "
-              "reconstructs half resolution with history, 1 traces at half resolution; 2 and 3 "
-              "are not supported yet and draw as 0 (UE r.VolumetricRenderTarget.Mode).")
+              "reconstructs half resolution with history, 1 traces at half resolution, 2 traces "
+              "a quarter of the full resolution reconstruction with history, 3 traces at full "
+              "resolution (UE r.VolumetricRenderTarget.Mode).")
         .Range(0, 3);
+
+// Mode 2 재구성 크기 배율(Renderer 44.5g절 VC8e1 — UE r.VolumetricRenderTarget.Scale)이다.
+constinit CVar<float> VolumetricRenderTargetScaleVar =
+    cvar::Var("render.volumetric_render_target.scale", VolumetricRenderTargetDefaultScale)
+        .Help("Scale of the volumetric render target reconstruction, used by mode 2 only (UE "
+              "r.VolumetricRenderTarget.Scale).")
+        .Range(VolumetricRenderTargetMinScale, 1.0f);
 
 constinit CVar<float> VolumetricRenderTargetMinDistanceKmToEnableReprojectionVar =
     cvar::Var("render.volumetric_render_target.min_distance_km_to_enable_reprojection",
@@ -943,6 +951,8 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::VolumetricRenderTargetModeVar,
         renderer_settings_detail::VolumetricRenderTargetMinDistanceKmToEnableReprojectionVar,
         renderer_settings_detail::VolumetricRenderTargetReprojectionBoxConstraintVar,
+        renderer_settings_detail::VolumetricRenderTargetMinDistanceKmToDisableDisocclusionVar,
+        renderer_settings_detail::VolumetricRenderTargetScaleVar,
         renderer_settings_detail::VolumetricCloudShadowMapVar,
         renderer_settings_detail::VolumetricCloudShadowMapSnapLengthVar,
         renderer_settings_detail::VolumetricCloudShadowMapSnapToPixelGridVar,
@@ -1056,6 +1066,7 @@ VolumetricCloudSettings VolumetricCloudSettingsFromCVars() noexcept {
     settings.applyFogLateCloudOnTranslucent =
         VolumetricCloudApplyFogLateCloudOnTranslucentVar.Get() != 0;
     settings.renderTargetMode = static_cast<uint32>(VolumetricRenderTargetModeVar.Get());
+    settings.renderTargetScale = VolumetricRenderTargetScaleVar.Get();
     settings.minDistanceKmToEnableReprojection =
         VolumetricRenderTargetMinDistanceKmToEnableReprojectionVar.Get();
     settings.reprojectionBoxConstraint =

@@ -456,6 +456,22 @@ Result<void> OpenVolumetricCloud(Allocator& allocator, ShaderSet& shaders,
         return built;
     }
 
+    // 한 표본 합성(44.5g절 VC8e1)도 같은 파라미터 구조체의 두 판이다.
+    const FullscreenPixelType composeNearestSingle{
+        VolumetricCloudComposeNearestPixelType,
+        shader::ShaderParameterLayoutOf<VolumetricCloudComposeParameters>(),
+        VolumetricCloudComposeBindingNames()};
+    const FullscreenPixelType composeNearestMsaa{
+        VolumetricCloudComposeNearestMsaaPixelType,
+        shader::ShaderParameterLayoutOf<VolumetricCloudComposeMsaaParameters>(),
+        VolumetricCloudComposeBindingNames()};
+    if (auto built = OpenSampledFullscreenPixelShaders(
+            allocator, shaders, slots, opened.vertexEntry, composeNearestSingle,
+            composeNearestMsaa, "compose nearest", opened.composeNearest);
+        !built) {
+        return built;
+    }
+
     if (auto built = OpenVolumetricCloudPixel(
             allocator, shaders, slots, opened.vertexEntry, VolumetricCloudReconstructPixelType,
             shader::ShaderParameterLayoutOf<VolumetricCloudReconstructParameters>(), "reconstruct",
@@ -488,6 +504,25 @@ Result<void> OpenVolumetricCloud(Allocator& allocator, ShaderSet& shaders,
             VolumetricCloudReconstructMinMaxFogPixelType,
             shader::ShaderParameterLayoutOf<VolumetricCloudReconstructFogParameters>(),
             "reconstruct min max fog", opened.reconstructMinMaxFog,
+            VolumetricCloudComposeBindingNames());
+        !built) {
+        return built;
+    }
+
+    // Mode 2 재구성과 그 안개 판(44.5g절 VC8e1)이다.
+    if (auto built = OpenVolumetricCloudPixel(
+            allocator, shaders, slots, opened.vertexEntry, VolumetricCloudReconstructFullPixelType,
+            shader::ShaderParameterLayoutOf<VolumetricCloudReconstructParameters>(),
+            "reconstruct full", opened.reconstructFull);
+        !built) {
+        return built;
+    }
+
+    if (auto built = OpenVolumetricCloudPixel(
+            allocator, shaders, slots, opened.vertexEntry,
+            VolumetricCloudReconstructFullFogPixelType,
+            shader::ShaderParameterLayoutOf<VolumetricCloudReconstructFogParameters>(),
+            "reconstruct full fog", opened.reconstructFullFog,
             VolumetricCloudComposeBindingNames());
         !built) {
         return built;
@@ -828,10 +863,14 @@ AddVolumetricCloudReconstructPass(RenderGraph& graph, PipelineCache& cache, Shad
                                   const VolumetricCloudReconstructSources& sources,
                                   const VolumetricCloudComposeFogInputs* fog) noexcept {
     using ResultType = Result<VolumetricCloudTraceTargets>;
-    // min/max 재구성(44.5g절 VC8c)은 closest 결과를 더 읽고 1/2 깊이는 읽지 않는다.
+    // min/max 재구성(44.5g절 VC8c)은 closest 결과를 더 읽고 1/2 깊이는 읽지 않는다. Mode 2 판(44.5g절
+    // VC8e1)도 1/2 깊이를 읽지 않고 min/max 갈래가 없다.
     const bool minMax = !sources.traceSecondary.IsNull();
+    const bool full = inputs.renderTargetMode == 2;
+    const bool readsHalfDepth = !minMax && !full;
     if (!VolumetricCloudInputsUsable(opened, inputs) || sources.traceColor.IsNull() ||
-        sources.traceDepth.IsNull() || (!minMax && sources.halfDepth.IsNull()) ||
+        sources.traceDepth.IsNull() || (readsHalfDepth && sources.halfDepth.IsNull()) ||
+        (full && minMax) ||
         sources.historyColor.IsNull() != sources.historyDepth.IsNull() ||
         (minMax && sources.historyColor.IsNull() != sources.historySecondary.IsNull()) ||
         (fog != nullptr &&
@@ -845,6 +884,7 @@ AddVolumetricCloudReconstructPass(RenderGraph& graph, PipelineCache& cache, Shad
     // closest 색을 더 쓴다.
     const FullscreenPixelShader& pixel =
         minMax ? (fog != nullptr ? opened.reconstructMinMaxFog : opened.reconstructMinMax)
+        : full ? (fog != nullptr ? opened.reconstructFullFog : opened.reconstructFull)
                : (fog != nullptr ? opened.reconstructFog : opened.reconstruct);
     const uint32 targetCount = (fog != nullptr ? VolumetricCloudReconstructFogTargetCount
                                                : VolumetricCloudReconstructTargetCount) +
@@ -958,7 +998,7 @@ AddVolumetricCloudReconstructPass(RenderGraph& graph, PipelineCache& cache, Shad
         .Texture(sources.traceDepth, graphics::ResourceAccess::SrvGraphics);
     if (minMax) {
         accesses.Texture(sources.traceSecondary, graphics::ResourceAccess::SrvGraphics);
-    } else {
+    } else if (readsHalfDepth) {
         accesses.Texture(sources.halfDepth, graphics::ResourceAccess::SrvGraphics);
     }
 
@@ -1068,9 +1108,11 @@ Result<void> AddVolumetricCloudComposePass(RenderGraph& graph, PipelineCache& ca
                                            const VolumetricCloudComposeFogInputs& fog,
                                            GraphTexture cloudSecondary) noexcept {
     const bool msaa = inputs.sampleCount > 1;
-    // min/max 합성(44.5g절 VC8c — MSAA와 독립)이다.
+    // min/max 합성(44.5g절 VC8c — MSAA와 독립)과 한 표본 합성(44.5g절 VC8e1 — Mode 2·3)이다.
     const bool minMax = !cloudSecondary.IsNull();
+    const bool nearest = inputs.renderTargetMode >= 2;
     if (!VolumetricCloudInputsUsable(opened, inputs) || inputs.sceneColor.IsNull() ||
+        (nearest && minMax) ||
         cloudColor.IsNull() || cloudDepth.IsNull() || fog.distantSkyLightLut.IsNull() ||
         fog.volumetricFogIntegrated.IsNull() || fog.localFogVolumeData.IsNull() ||
         fog.localFogVolumeTiles.IsNull() || fog.localFogVolumeSkyIrradiance.IsNull() ||
@@ -1079,7 +1121,8 @@ Result<void> AddVolumetricCloudComposePass(RenderGraph& graph, PipelineCache& ca
     }
 
     const FullscreenPixelShader* pixel =
-        (minMax ? opened.composeMinMax : opened.compose).For(inputs.sampleCount);
+        (minMax ? opened.composeMinMax : nearest ? opened.composeNearest : opened.compose)
+            .For(inputs.sampleCount);
     // 렌더러는 표본 수 판정에서 열린 표본별 판을 요구하므로(44.5f절 VC6g) 이 Error는 호출 계약
     // 위반에서만 난다.
     if (pixel == nullptr) {

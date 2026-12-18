@@ -6868,7 +6868,8 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
                              VolumetricCloudSceneReadback& out) noexcept {
     out.size = IntVec2(SceneSize, SceneSize);
     const render::VolumetricCloudRenderTarget target = render::VolumetricCloudRenderTargetOf(
-        out.size, VolumetricCloudSceneRenderTargetMode(mode), 0u);
+        IntVec2(), out.size, VolumetricCloudSceneRenderTargetMode(mode), 0u,
+        render::VolumetricRenderTargetDefaultScale);
     out.traceSize = target.traceSize;
     out.reconstructSize = target.reconstructSize;
     out.firstFrame = FirstFrame;
@@ -7335,16 +7336,18 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         const usize bytes = static_cast<usize>(out.size.x) * out.size.y * 8;
         out.present = ReadExported(device, handles, exported[0], bytes, out.color);
         const usize texels = static_cast<usize>(out.traceSize.x) * out.traceSize.y;
-        // 재구성 run(Mode 0)은 렌더러 history 표지로 min/max 갈래(44.5g절 VC8c — 깊이 넷)를 안다.
-        const bool reconstructed = target.mode == 0 && withCloud && !sky;
+        // 재구성 run(Mode 0·2 — 44.5g절 VC8e1)은 렌더러 history를 읽고, 그 표지로 min/max
+        // 갈래(44.5g절 VC8c — Mode 0만, 깊이 넷)를 안다.
+        const bool reconstructed =
+            render::VolumetricCloudRenderTargetReconstructs(target.mode) && withCloud && !sky;
         render::RendererGpu::VolumetricCloudHistoryHandles history;
         if (reconstructed) {
             history = gpu.LatestVolumetricCloudHistory(VolumetricCloudSceneId, view.id);
         }
 
         out.minMax = history.minMax;
-        out.minMaxExpected =
-            reconstructed && device.Info().backend != graphics::Backend::OpenGL;
+        out.minMaxExpected = reconstructed && target.mode == 0 &&
+                             device.Info().backend != graphics::Backend::OpenGL;
         out.traceComputeExpected = device.Info().backend != graphics::Backend::OpenGL &&
                                    !out.cloudSettings.disableCompute;
         const usize depthBytes = out.minMax ? 8 : 4;
@@ -16634,6 +16637,21 @@ ROCKS_NOINLINE void RunVolumetricCloudComputeScene(
     CheckVolumetricCloudComputeScene(runs[0], cloudRuns, &Check);
 }
 
+// 장면 CL 볼륨 렌더 타깃 Mode 3·2 run 둘(44.5g절 VC8e1)이다. cloudRuns는 구름 없음·구름 run이 든
+// 기본 묶음이다.
+ROCKS_NOINLINE void RunVolumetricCloudRenderTargetScenes(
+    const VolumetricCloudSceneTarget& target,
+    const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount]) noexcept {
+    VolumetricCloudSceneReadback runs[] = {VolumetricCloudSceneReadback(target.allocator),
+                                           VolumetricCloudSceneReadback(target.allocator)};
+    const VolumetricCloudSceneMode modes[] = {VolumetricCloudSceneMode::CloudFullTrace,
+                                              VolumetricCloudSceneMode::CloudTemporalFull};
+    static_assert(sizeof(modes) / sizeof(modes[0]) == VolumetricCloudRenderTargetSceneRunCount);
+    RunVolumetricCloudSceneModes(target, modes, runs);
+
+    CheckVolumetricCloudRenderTargetScene(runs, cloudRuns, &Check);
+}
+
 // 장면 CL 구름 holdout run 셋(44.5f절 VC6i)이다. cloudRuns는 구름 없음·구름 run이 든 기본 묶음이다.
 ROCKS_NOINLINE void RunVolumetricCloudHoldoutScenes(
     const VolumetricCloudSceneTarget& target,
@@ -17005,6 +17023,7 @@ ROCKS_NOINLINE void RunVolumetricCloudScenes(graphics::Device& device, Allocator
     RunVolumetricCloudHoldoutScenes(target, cloudRuns);
     RunVolumetricCloudWaterScenes(target, cloudRuns);
     RunVolumetricCloudComputeScene(target, cloudRuns);
+    RunVolumetricCloudRenderTargetScenes(target, cloudRuns);
 }
 
 // 장면 LF(지역 안개 볼륨 — 40.5e절 LFV1·40.5f절 LFV2·44.5f절 VC6c1): 볼륨 하나·겹침·우선순위·빈

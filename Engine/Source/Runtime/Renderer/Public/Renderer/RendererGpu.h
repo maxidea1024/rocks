@@ -596,8 +596,9 @@ public:
     // 마지막 AddScenePasses가 view 하나에 export한 볼륨 구름 재구성 결과(44.5c절 VC3 — Mode 0
     // history, 시험 readback: (휘도, 투과율) RGBA16Float·(앞 깊이 km, 깊이 버퍼 거리 km)
     // RG16Float)와 그 크기· 프레임 번호다. min/max 갈래(44.5g절 VC8c)면 minMax가 참이고 깊이는
-    // RGBA16Float (앞, 장면, closest, furthest) km, secondary는 closest (휘도, 투과율)다. 다음
-    // AddScenePasses까지 유효하다. 없으면 null이다.
+    // RGBA16Float (앞, 장면, closest, furthest) km, secondary는 closest (휘도, 투과율)다. mode는
+    // 볼륨 렌더 타깃 방식(44.5g절 VC8e1 — 0 또는 2)이다. 다음 AddScenePasses까지 유효하다. 없으면
+    // null이다.
     struct VolumetricCloudHistoryHandles {
         RenderHandle color;
         RenderHandle depth;
@@ -605,6 +606,7 @@ public:
         uint32 frameId = 0;
         RenderHandle secondary;
         bool minMax = false;
+        uint32 mode = 0;
     };
     VolumetricCloudHistoryHandles LatestVolumetricCloudHistory(RenderSceneId scene,
                                                                ViewId view) const noexcept;
@@ -828,7 +830,8 @@ private:
 
     // view 하나의 export한 볼륨 구름 재구성 결과다(44.5c절 VC3 — UE VolumetricReconstructRT
     // ping-pong): 색·깊이, 크기, 프레임 번호, 노출 전 배율, min/max 갈래(44.5g절 VC8c)면 closest
-    // 색. historyReset이면 버리고, 크기나 min/max 갈래가 바뀌면 쓰지 않는다(깊이 형식이 다르다).
+    // 색, 볼륨 렌더 타깃 방식(44.5g절 VC8e1 — 0 또는 2). historyReset이면 버리고, 방식·크기나
+    // min/max 갈래가 바뀌면 쓰지 않는다(깊이 형식·순환이 다르다).
     struct VolumetricCloudHistoryEntry {
         ViewId view;
         RenderHandle color;
@@ -838,6 +841,7 @@ private:
         float preExposure = 1.0f;
         RenderHandle secondary;
         bool minMax = false;
+        uint32 mode = 0;
     };
 
     // view·맵 칸 하나(대기 광원 0·1, VolumetricCloudSkyAoSlot은 sky AO)의 export한 구름 맵이다

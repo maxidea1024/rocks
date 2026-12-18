@@ -936,6 +936,7 @@ RendererGpu::LatestVolumetricCloudHistory(RenderSceneId scene, ViewId view) cons
                 out.frameId = entry.frameId;
                 out.secondary = entry.secondary;
                 out.minMax = entry.minMax;
+                out.mode = entry.mode;
                 break;
             }
         }

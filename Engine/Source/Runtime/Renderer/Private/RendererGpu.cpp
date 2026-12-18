@@ -8979,8 +8979,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             HeightFogConstants fogConstants = view.fogConstants;
+            // 구름 버퍼 크기는 배치의 합성 원본 크기다(44.5g절 VC8e1 — 프레임 번호와 무관하다).
+            const IntVec2 cloudBufferSize =
+                VolumetricCloudRenderTargetOf(view.view.viewRectMin, view.view.renderSize,
+                                              view.volumetricCloudMode, 0u,
+                                              view.volumetricCloudSettings.renderTargetScale)
+                    .reconstructSize;
             ApplyVolumetricCloudOnTranslucent(fogConstants, view.volumetricCloudSettings,
-                                              view.view.renderSize, cloudsInRenderTarget);
+                                              cloudBufferSize, cloudsInRenderTarget);
             if (!volumetricFogDrawn) {
                 fogConstants.volumetricFogControls.x = 0.0f;
             } else {
@@ -9533,21 +9539,27 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                             "drawn");
                 }
             } else {
-                // 볼륨 렌더 타깃 배치(44.5c절 VC3): Mode 0은 직전 재구성 결과(같은 크기)의 프레임
-                // 번호를 잇고 그것을 history로 읽는다.
+                // 볼륨 렌더 타깃 배치(44.5c절 VC3·44.5g절 VC8e1): 재구성하는 방식(Mode 0·2)은
+                // 직전 재구성 결과(같은 방식·크기)의 프레임 번호를 잇고 그것을 history로 읽는다.
                 const bool cloudDirect = view.reflectionCapture ||
                                          view.view.projection == ViewProjection::Orthographic;
-                const IntVec2 cloudHalfSize = VolumetricCloudTraceSize(view.view.renderSize);
+                const uint32 cloudMode = VolumetricCloudRenderTargetMode(view.volumetricCloudMode);
+                const IntVec2 cloudReconstructSize =
+                    VolumetricCloudRenderTargetOf(view.view.viewRectMin, view.view.renderSize,
+                                                  cloudMode, 0u,
+                                                  view.volumetricCloudSettings.renderTargetScale)
+                        .reconstructSize;
                 // min/max 깊이 갈래(44.5g절 VC8c — UE ShouldVolumetricCloudTraceWithMinMaxDepth)는
                 // 깊이 축소 전에 정한다(추적 pass와 같은 CS 판정). history는 같은 갈래만 잇는다.
                 const bool cloudMinMax = VolumetricCloudTraceMinMax(
                     device, view.volumetricCloudMaterial, view.volumetricCloudMode, cloudDirect,
                     view.volumetricCloudSettings.disableCompute);
                 const VolumetricCloudHistoryEntry* cloudHistory = nullptr;
-                if (view.volumetricCloudMode == 0 && !cloudDirect) {
+                if (VolumetricCloudRenderTargetReconstructs(cloudMode) && !cloudDirect) {
                     for (const VolumetricCloudHistoryEntry& entry :
                          buffers.previousVolumetricCloud) {
-                        if (entry.view == view.view.id && entry.size == cloudHalfSize &&
+                        if (entry.view == view.view.id && entry.mode == cloudMode &&
+                            entry.size == cloudReconstructSize &&
                             entry.minMax == cloudMinMax) {
                             cloudHistory = &entry;
                             break;
@@ -9556,10 +9568,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
 
                 const VolumetricCloudRenderTarget cloudTarget =
-                    cloudDirect ? VolumetricCloudDirectTargetOf(view.view.renderSize)
-                                : VolumetricCloudRenderTargetOf(
-                                      view.view.renderSize, view.volumetricCloudMode,
-                                      cloudHistory != nullptr ? cloudHistory->frameId : 0u);
+                    cloudDirect
+                        ? VolumetricCloudDirectTargetOf(view.view.viewRectMin,
+                                                        view.view.renderSize)
+                        : VolumetricCloudRenderTargetOf(
+                              view.view.viewRectMin, view.view.renderSize,
+                              cloudMode, cloudHistory != nullptr ? cloudHistory->frameId : 0u,
+                              view.volumetricCloudSettings.renderTargetScale);
                 VolumetricCloudReconstructInputs reconstructInputs;
                 reconstructInputs.historyValid = cloudHistory != nullptr;
                 reconstructInputs.preExposureCorrection =
@@ -9640,13 +9655,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 cloudInputs.renderSize = view.view.renderSize;
                 cloudInputs.halfSize = cloudTarget.reconstructSize;
                 cloudInputs.traceSize = cloudTarget.traceSize;
+                cloudInputs.renderTargetMode = cloudTarget.mode;
                 cloudInputs.bindings = cloudBindings.Value();
                 cloudInputs.viewFlags = view.constants.viewFlags;
-                // 추적이 읽는 깊이다: 1/2 깊이, 직접 배치는 장면 깊이(UE 불투명 교차 2 — 전체
-                // 해상도).
+                // 추적이 읽는 깊이다: Mode 0·1은 1/2 깊이, Mode 2·3과 직접 배치는 장면 깊이(UE
+                // SceneDepthZ — 전체 해상도, 44.5g절 VC8e1). 물 view의 Mode 2·3은 물 없는
+                // 깊이다(44.5f절 VC6j).
                 GraphTexture traceDepth = depth.Value();
                 GraphTexture cloudSceneDepthMinMax;
-                if (!cloudDirect) {
+                if (!cloudDirect && cloudTarget.fullResolutionDepth &&
+                    !sceneDepthWithoutWater.IsNull()) {
+                    traceDepth = sceneDepthWithoutWater;
+                } else if (!cloudDirect && !cloudTarget.fullResolutionDepth) {
                     // 물 view는 물 없는 깊이로 1/2 깊이를 만든다(44.5f절 VC6j — UE는 물
                     // 앞에서 추적하고 물 깊이로 합성한다).
                     VolumetricCloudPassInputs halfDepthInputs = cloudInputs;
@@ -9841,15 +9861,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     composeFog.localFogVolumeTiles = localFogVolumeTiles;
                     composeFog.localFogVolumeSkyIrradiance = sky.irradiance;
                     VolumetricCloudTraceTargets composeSource = cloudTraced;
-                    if (cloudTarget.mode == 0) {
-                        // 재구성(44.5c절 VC3): 직전 결과를 import해 이번 추적과 합치고, 결과를 다음
-                        // 프레임 history로 export한다.
+                    if (VolumetricCloudRenderTargetReconstructs(cloudTarget.mode)) {
+                        // 재구성(44.5c절 VC3 — Mode 0, 44.5g절 VC8e1 — Mode 2): 직전 결과를
+                        // import해 이번 추적과 합치고, 결과를 다음 프레임 history로 export한다.
                         VolumetricCloudReconstructSources sources;
                         sources.traceColor = cloudTraced.color;
                         sources.traceDepth = cloudTraced.depth;
                         // min/max 재구성(44.5g절 VC8c)은 closest를 더 읽고 1/2 깊이는 없다.
                         sources.traceSecondary = cloudTraced.secondary;
-                        if (cloudTraced.secondary.IsNull()) {
+                        if (cloudTraced.secondary.IsNull() && !cloudTarget.fullResolutionDepth) {
                             sources.halfDepth = traceDepth;
                         }
                         if (cloudHistory != nullptr) {
@@ -9918,9 +9938,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
                         const VolumetricCloudHistoryEntry exported{
                             view.view.id,         exportedColor.Value(),
-                            exportedDepth.Value(), cloudHalfSize,
+                            exportedDepth.Value(), cloudTarget.reconstructSize,
                             cloudTarget.frameId,  view.view.preExposure,
-                            exportedSecondary.Value(), exportSecondary};
+                            exportedSecondary.Value(), exportSecondary,
+                            cloudTarget.mode};
                         if (auto pushed = buffers.latestVolumetricCloud.TryPushBack(exported);
                             !pushed) {
                             // 위에서 자리를 확보했다.

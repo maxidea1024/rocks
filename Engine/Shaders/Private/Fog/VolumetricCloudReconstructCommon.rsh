@@ -2,7 +2,7 @@
 // 안개 판(44.5f절 VC6h3 — VolumetricCloudReconstructFog.rsf)이 같이 쓴다. include하는 쪽이 ViewConstants·
 // VolumetricCloudConstants와 재구성 자원 일곱(traceColor·traceDepth·historyColor·historyDepth·halfDepth·
 // traceSecondary·historySecondary — 파라미터 생성 헤더)을 먼저 include한다. min/max 판(44.5g절 VC8c)은
-// VolumetricCloudReconstructShadeMinMax다.
+// VolumetricCloudReconstructShadeMinMax, Mode 2 판(44.5g절 VC8e1)은 VolumetricCloudReconstructShadeFull이다.
 #ifndef ROCKS_VOLUMETRIC_CLOUD_RECONSTRUCT_COMMON_RSH
 #define ROCKS_VOLUMETRIC_CLOUD_RECONSTRUCT_COMMON_RSH
 
@@ -27,8 +27,6 @@ static const float VolumetricCloudReconstructFarDistance = 99999999.0;
 static const float VolumetricCloudReconstructBoxStart = 999999999.0;
 // 하늘(장치 Z 0) 판정의 아래 끝이다(나눗셈이 무한이 되지 않게 이 값으로 자른다).
 static const float VolumetricCloudReconstructMinDeviceZ = 0.000000000001;
-// 추적 배수(재구성 → 추적 — Mode 0은 2)다.
-static const uint VolumetricCloudReconstructTraceDownsample = 2u;
 static const uint VolumetricCloudReconstructNeighborCount = 8u;
 static const int2 VolumetricCloudReconstructNeighbors[8] = {int2(1, 0),  int2(1, 1),   int2(0, 1),  int2(-1, 1),
                                                             int2(-1, 0), int2(-1, -1), int2(0, -1), int2(1, -1)};
@@ -84,9 +82,11 @@ void VolumetricCloudReconstructShade(float4 svPosition, out float4 outColor, out
     float4 color = traceColor.SampleLevel(traceColorSampler, traceUv, 0.0);
     float2 depth = traceDepth.SampleLevel(traceDepthSampler, traceUv, 0.0).xy;
     if (cloudReconstructControl.z != 0u) {
+        // 재구성 → 추적 배수(cloudTraceLayout.z — Mode 0은 2, 44.5g절 VC8e1)다.
+        const uint downsample = cloudTraceLayout.z;
         const uint2 pixel = uint2(svPosition.xy);
-        const uint2 tracePixel = pixel / VolumetricCloudReconstructTraceDownsample;
-        const uint2 sub = pixel - tracePixel * VolumetricCloudReconstructTraceDownsample;
+        const uint2 tracePixel = pixel / downsample;
+        const uint2 sub = pixel - tracePixel * downsample;
         const bool newSample = sub.x == cloudReconstructControl.x && sub.y == cloudReconstructControl.y;
         const float2 screenPosition = float2(screenUv.x * 2.0 - 1.0, 1.0 - screenUv.y * 2.0);
 
@@ -173,9 +173,10 @@ void VolumetricCloudReconstructShadeMinMax(float4 svPosition, out float4 outColo
     float4 secondary = traceSecondary.SampleLevel(traceSecondarySampler, traceUv, 0.0);
     float4 depth = traceDepth.SampleLevel(traceDepthSampler, traceUv, 0.0);
     if (cloudReconstructControl.z != 0u) {
+        const uint downsample = cloudTraceLayout.z;
         const uint2 pixel = uint2(svPosition.xy);
-        const uint2 tracePixel = pixel / VolumetricCloudReconstructTraceDownsample;
-        const uint2 sub = pixel - tracePixel * VolumetricCloudReconstructTraceDownsample;
+        const uint2 tracePixel = pixel / downsample;
+        const uint2 sub = pixel - tracePixel * downsample;
         bool newSample = sub.x == cloudReconstructControl.x && sub.y == cloudReconstructControl.y;
         const float2 screenPosition = float2(screenUv.x * 2.0 - 1.0, 1.0 - screenUv.y * 2.0);
         const int3 traceTexel = int3(VolumetricCloudReconstructTraceCoord(int2(tracePixel)), 0);
@@ -231,6 +232,46 @@ void VolumetricCloudReconstructShadeMinMax(float4 svPosition, out float4 outColo
     outColor = color;
     outSecondary = secondary;
     outDepth = depth;
+}
+
+// Mode 2 판(44.5g절 VC8e1 — UE :338–373): 재구성 픽셀 r의 추적 텍셀은 r ÷ 4다. history가 있으면 막 추적한
+// 자리(하위 자리 = 오프셋)는 추적 텍셀 Load, 아니고 직전 UV가 유효하면 history bilinear(색은 노출 보정), 아니면
+// 추적 bilinear를 화면 UV + (−(o − 1.5)) 재구성 텍셀에서 읽는다(막 추적한 픽셀이 텍셀 중심에 오게). history가
+// 없으면 화면 UV의 추적 bilinear다. 이웃 찾기·상자 제약·유한 검사·깊이 Fixup은 없고 1/2 깊이를 읽지 않는다(UE와
+// 같다).
+void VolumetricCloudReconstructShadeFull(float4 svPosition, out float4 outColor, out float2 outDepth) {
+    const float2 screenUv = svPosition.xy * cloudReconstructSize.zw;
+    float2 traceUv = screenUv;
+    if (cloudReconstructControl.z != 0u) {
+        const uint downsample = cloudTraceLayout.z;
+        const uint2 pixel = uint2(svPosition.xy);
+        const uint2 tracePixel = pixel / downsample;
+        const uint2 sub = pixel - tracePixel * downsample;
+        const uint2 offset = cloudReconstructControl.xy;
+        const int3 traceTexel = int3(VolumetricCloudReconstructTraceCoord(int2(tracePixel)), 0);
+        if (sub.x == offset.x && sub.y == offset.y) {
+            outColor = traceColor.Load(traceTexel);
+            outDepth = traceDepth.Load(traceTexel).xy;
+            return;
+        }
+
+        const float2 screenPosition = float2(screenUv.x * 2.0 - 1.0, 1.0 - screenUv.y * 2.0);
+        float2 previousUv;
+        if (VolumetricCloudReconstructPreviousUv(screenPosition, traceDepth.Load(traceTexel).x, previousUv)) {
+            const float2 historyUv = VolumetricCloudReconstructHistoryUv(previousUv);
+            const float4 history = historyColor.SampleLevel(historyColorSampler, historyUv, 0.0);
+            outColor = float4(history.rgb * cloudReconstructHistory.x, history.a);
+            outDepth = historyDepth.SampleLevel(historyDepthSampler, historyUv, 0.0).xy;
+            return;
+        }
+
+        const float center = (float(downsample) - 1.0) * 0.5;
+        traceUv = screenUv - (float2(offset) - center) * cloudReconstructSize.zw;
+    }
+
+    traceUv = VolumetricCloudReconstructTraceUv(traceUv);
+    outColor = traceColor.SampleLevel(traceColorSampler, traceUv, 0.0);
+    outDepth = traceDepth.SampleLevel(traceDepthSampler, traceUv, 0.0).xy;
 }
 
 #endif

@@ -66,12 +66,17 @@ struct VolumetricCloudShaders {
     SampledFullscreenPixelShaders compose;
     // min/max 합성 PS와 그 표본별 판(44.5g절 VC8c — UE FMinMaxDepthAvailable, MSAA와 독립)이다.
     SampledFullscreenPixelShaders composeMinMax;
+    // 한 표본 합성 PS와 그 표본별 판(44.5g절 VC8e1 — UE UpsamplingMode 2, Mode 2·3)이다.
+    SampledFullscreenPixelShaders composeNearest;
     FullscreenPixelShader reconstruct;
     // 재구성 PS의 안개 판(44.5f절 VC6h3 — 반투명용 안개 든 출력을 더한다)이다.
     FullscreenPixelShader reconstructFog;
     // min/max 재구성 PS와 그 안개 판(44.5g절 VC8c — closest 결과를 더 쓴다)이다.
     FullscreenPixelShader reconstructMinMax;
     FullscreenPixelShader reconstructMinMaxFog;
+    // Mode 2 재구성 PS와 그 안개 판(44.5g절 VC8e1 — 추적이 재구성의 1/4)이다.
+    FullscreenPixelShader reconstructFull;
+    FullscreenPixelShader reconstructFullFog;
     // 구름 위 고품질 공중 원근 PS와 구름 위 안개 PS(44.5f절 VC6h1)다.
     FullscreenPixelShader aerialPerspective;
     FullscreenPixelShader fog;
@@ -87,7 +92,8 @@ struct VolumetricCloudShaders {
                reconstructFog.IsOpen() && aerialPerspective.IsOpen() && fog.IsOpen() &&
                depthMinMax.IsOpen() && depthMinMaxReduce.IsOpen() &&
                composeMinMax.single.IsOpen() && reconstructMinMax.IsOpen() &&
-               reconstructMinMaxFog.IsOpen() &&
+               reconstructMinMaxFog.IsOpen() && composeNearest.single.IsOpen() &&
+               reconstructFull.IsOpen() && reconstructFullFog.IsOpen() &&
                shadowMaps[VolumetricCloudShadowComputeCount - 1] != nullptr &&
                skyAoFilterMap != nullptr;
     }
@@ -145,12 +151,15 @@ struct VolumetricCloudPassInputs {
     // 읽는다)다.
     uint32 sampleCount = 1;
     GraphTexture sceneDepthMsaa;
-    // 장면 view 사각형, 1/2 크기(1/2 깊이·재구성·합성 원본 — view의 1/2 올림)와 추적 텍스처
-    // 크기(Mode 0은 1/2 크기의 1/2 올림, Mode 1은 1/2 크기)다.
+    // 장면 view 사각형, 합성 원본 크기(VolumetricCloudRenderTarget::reconstructSize — 재구성 결과와
+    // Mode 0·1의 1/2 깊이 크기, Mode 0·1은 view의 1/2 올림)와 추적 텍스처 크기다.
     IntVec2 viewRectMin;
     IntVec2 renderSize;
     IntVec2 halfSize;
     IntVec2 traceSize;
+    // 볼륨 렌더 타깃 방식(44.5g절 VC8e1 — VolumetricCloudRenderTarget::mode)이다. 재구성은 Mode 2면
+    // Mode 2 판, 합성은 Mode 2·3이면 한 표본 판을 그린다.
+    uint32 renderTargetMode = 0;
     // View·VolumetricCloud 상수가 묶인 공유 상수 묶음이다(값으로 잡는다).
     const SharedConstantBindings* bindings = nullptr;
     // view 표지(View 상수 viewFlags — 44.5f절 VC6i)다. 합성 blend가 전파 bit를 본다
@@ -294,8 +303,9 @@ AddVolumetricCloudDepthDownsamplePass(RenderGraph& graph, PipelineCache& cache, 
                                       const VolumetricCloudShaders& opened,
                                       const VolumetricCloudPassInputs& inputs) noexcept;
 
-// 재구성 pass를 넣고 (휘도, 투과율)·(앞 깊이, 깊이 버퍼 거리) 텍스처(1/2 크기)를 돌려준다(44.5c절 —
-// Mode 0). fog가 있으면(44.5f절 VC6h3 — VolumetricCloudFogsCloudOnTranslucent가 참인 view) 안개 판을
+// 재구성 pass를 넣고 (휘도, 투과율)·(앞 깊이, 깊이 버퍼 거리) 텍스처(inputs.halfSize)를 돌려준다
+// (44.5c절 — Mode 0, inputs.renderTargetMode가 2면 Mode 2 판 — 44.5g절 VC8e1, 1/2 깊이를 읽지 않고
+// min/max가 아니어야 한다). fog가 있으면(44.5f절 VC6h3 — VolumetricCloudFogsCloudOnTranslucent가 참인 view) 안개 판을
 // 그리고 결과 fogged에 늦은 안개를 덮은 색을 채운다(bindings에 Fog가 묶여 있어야 한다). min/max
 // 재구성(sources.traceSecondary — 44.5g절 VC8c)이면 결과 depth가 넷이고 secondary(closest)를 더
 // 채운다. 실패: 열리지 않음·빈 입력·history 짝이 맞지 않음·fog 자원 하나라도 없음(InvalidArgument),
@@ -350,7 +360,7 @@ AddVolumetricCloudFogPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& s
 // view(inputs.sampleCount > 1 — 44.5f절 VC6g)는 표본별 판이 MSAA 깊이(sceneDepthMsaa — 없으면
 // InvalidArgument)를 표본마다 읽는다. 그 표본 수의 판이 열리지 않았으면 Error와 Unsupported다.
 // cloudSecondary(closest — 재구성 결과 secondary)가 있으면 min/max 합성(44.5g절 VC8c)이고 cloudDepth는
-// 넷이다.
+// 넷이다. inputs.renderTargetMode가 2·3이면 한 표본 합성(44.5g절 VC8e1 — min/max가 아니어야 한다)이다.
 ROCKS_RENDERER_API Result<void>
 AddVolumetricCloudComposePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                               const VolumetricCloudShaders& opened,

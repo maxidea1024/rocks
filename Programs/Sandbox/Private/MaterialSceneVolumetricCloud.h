@@ -218,7 +218,12 @@ enum class VolumetricCloudSceneMode : rocks::uint8 {
     CloudPixelShader,
     // 장면 CL 직접 배치 CS(44.5g절 VC8b): 직교 run(CloudOrtho — 형식이 지원하면 장면 색에 섞는 CS)에
     // CVar render.volumetric_cloud.disable_compute를 켠 run이다(PS 고정 섞기).
-    CloudOrthoPixelShader
+    CloudOrthoPixelShader,
+    // 장면 CL 볼륨 렌더 타깃 Mode 3·2(44.5g절 VC8e1): 구름 run(Cloud)을 Mode 3(view 크기 추적 — 재구성
+    // 없음, 한 표본 합성)으로 그린 run과, 시간 run(CloudTemporal)과 같은 장면을 Mode 2(view 크기
+    // 재구성 — 1/4 추적, 4 × 4 순환)로 순환 한 번 넘게 그린 run이다.
+    CloudFullTrace,
+    CloudTemporalFull
 };
 
 // 장면 CL MSAA run의 요청 표본 수다(44.5f절 VC6g).
@@ -252,6 +257,11 @@ constexpr bool VolumetricCloudSceneWater(VolumetricCloudSceneMode mode) noexcept
 
 // 장면 CL 추적 CS run 수다(44.5g절 VC8a — PS 강제 run 하나).
 inline constexpr rocks::uint32 VolumetricCloudComputeSceneRunCount = 1;
+
+// 장면 CL 볼륨 렌더 타깃 run 수(44.5g절 VC8e1 — Mode 3·Mode 2)와 Mode 2 run 프레임 수(4 × 4 순환
+// 한 번 + 1 — 마지막 프레임 번호가 다시 1이다)다.
+inline constexpr rocks::uint32 VolumetricCloudRenderTargetSceneRunCount = 2;
+inline constexpr rocks::uint32 VolumetricCloudSceneFullTemporalFrames = 17;
 
 // 장면 CL 구름 holdout run 수다(44.5f절 VC6i).
 inline constexpr rocks::uint32 VolumetricCloudHoldoutSceneRunCount = 3;
@@ -549,7 +559,8 @@ struct VolumetricCloudSceneGridResult {
     double highest = 0.0;
 };
 
-// Mode 1 run의 격자 추적 텍셀(시작 8·간격 16)을 회전 기저 광선의 CPU 층 참조와 대조한다.
+// 재구성 없는 run(Mode 1·3 — 추적 배율은 장면 크기 ÷ 추적 크기, 44.5g절 VC8e1)의 격자 추적
+// 텍셀(시작 8·간격 16)을 회전 기저 광선의 CPU 층 참조와 대조한다.
 // transmittance가 ShadowMap이면 opticalDepth·context가 맵 표본이다(44.5d절 VC4b). label은 첫 틀림
 // 출력의 헤더다. 추적 결과를 읽지 못했으면 matches 거짓·대조 0이다.
 VolumetricCloudSceneGridResult CompareVolumetricCloudSceneGrid(
@@ -813,6 +824,16 @@ void CheckVolumetricCloudComputeScene(
 void CheckVolumetricCloudOrthoComputeScene(const VolumetricCloudSceneReadback& pixelRun,
                                            const VolumetricCloudSceneReadback& ortho,
                                            VolumetricCloudSceneCheck check) noexcept;
+
+// 장면 CL 볼륨 렌더 타깃 run 둘(44.5g절 VC8e1)을 대조한다. Mode 3 run(runs 0)은 추적이 view
+// 크기이고 격자 CPU 참조(추적 배율 1)와 맞으며, 합성의 하늘 픽셀은 제 추적 텍셀, 상자 픽셀은 구름
+// 없음 run(cloudRuns 0)과 같다. Mode 2 run(runs 1)은 재구성이 view 크기·추적이 1/4이고 마지막
+// 프레임 번호가 1이며, 그 오프셋 (0, 2) 자리의 재구성 텍셀이 추적 텍셀과 byte 같고, 합성의 하늘
+// 픽셀은 제 재구성 텍셀이다.
+void CheckVolumetricCloudRenderTargetScene(
+    const VolumetricCloudSceneReadback (&runs)[VolumetricCloudRenderTargetSceneRunCount],
+    const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount],
+    VolumetricCloudSceneCheck check) noexcept;
 
 // 장면 CL 늦은 안개의 반투명 위 구름 run(44.5f절 VC6h3 — CloudOnTranslucentFogLate)을 안개 늦게
 // run(late — CloudFogLate)과 대조한다: 추적·재구성·장면 색이 byte 같고, 반투명이 묶은 색이 재구성

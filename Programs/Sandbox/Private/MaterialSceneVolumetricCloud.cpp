@@ -875,6 +875,15 @@ rocks::Vec3d VolumetricCloudScenePixelRay(const VolumetricCloudSceneReadback& ru
 }
 
 rocks::uint32 VolumetricCloudSceneRenderTargetMode(VolumetricCloudSceneMode mode) noexcept {
+    // 볼륨 렌더 타깃 run(44.5g절 VC8e1)은 Mode 3·2다.
+    if (mode == VolumetricCloudSceneMode::CloudFullTrace) {
+        return 3u;
+    }
+
+    if (mode == VolumetricCloudSceneMode::CloudTemporalFull) {
+        return 2u;
+    }
+
     return SceneClReconstructed(mode) ? 0u : 1u;
 }
 
@@ -889,6 +898,10 @@ rocks::uint32 VolumetricCloudSceneFrames(VolumetricCloudSceneMode mode) noexcept
 
     if (mode == VolumetricCloudSceneMode::CloudSkyRealTimeSliced) {
         return VolumetricCloudRealTimeSlicedFrames;
+    }
+
+    if (mode == VolumetricCloudSceneMode::CloudTemporalFull) {
+        return VolumetricCloudSceneFullTemporalFrames;
     }
 
     return SceneClReconstructed(mode) ? VolumetricCloudSceneTemporalFrames : 1u;
@@ -972,25 +985,28 @@ double VolumetricCloudSceneBlueNoiseJitter(const VolumetricCloudSceneReadback& r
 namespace {
 
 // 격자 추적 텍셀을 고른 광원 투과율·대기 몫의 CPU 층 참조와 대조한다(CompareVolumetricCloudSceneGrid
-// 본체 — 44.5f절 VC6f가 대기 몫을 더했다).
+// 본체 — 44.5f절 VC6f가 대기 몫을 더했다). 추적 픽셀 → 장면 픽셀 배율은 장면 크기 ÷ 추적 크기(Mode
+// 1은 2, Mode 3은 1 — 44.5g절 VC8e1)다.
 VolumetricCloudSceneGridResult SceneClCompareGrid(const VolumetricCloudSceneReadback& run,
                                                   const SceneClTransmittance& chosen,
                                                   const char* label) noexcept {
     VolumetricCloudSceneGridResult result;
     const rocks::usize texels =
         static_cast<rocks::usize>(run.traceSize.x) * static_cast<rocks::usize>(run.traceSize.y);
-    if (!run.present || texels == 0 || run.cloudColor.Size() != texels * 8 ||
-        run.cloudDepth.Size() != texels * 4) {
+    const rocks::int32 scale = texels != 0 ? run.size.x / run.traceSize.x : 0;
+    if (!run.present || texels == 0 || scale < 1 || run.traceSize.y * scale != run.size.y ||
+        run.cloudColor.Size() != texels * 8 || run.cloudDepth.Size() != texels * 4) {
         result.matches = false;
         return result;
     }
 
+    const double traceScale = static_cast<double>(scale);
     for (rocks::int32 y = SceneClGridStart; y < run.traceSize.y; y += SceneClGridStep) {
         for (rocks::int32 x = SceneClGridStart; x < run.traceSize.x; x += SceneClGridStep) {
             bool box = false;
-            for (rocks::int32 sub = 0; sub < 4; ++sub) {
-                const double pixelX = x * 2.0 + (sub % 2) + 0.5;
-                const double pixelY = y * 2.0 + (sub / 2) + 0.5;
+            for (rocks::int32 sub = 0; sub < scale * scale; ++sub) {
+                const double pixelX = x * traceScale + (sub % scale) + 0.5;
+                const double pixelY = y * traceScale + (sub / scale) + 0.5;
                 box = box || SceneClHitsBox(SceneClBasisRay(run, pixelX, pixelY));
             }
 
@@ -1001,10 +1017,10 @@ VolumetricCloudSceneGridResult SceneClCompareGrid(const VolumetricCloudSceneRead
             const rocks::Vec4d actual = SceneClRgba(run.cloudColor, run.traceSize.x, x, y);
             const rocks::Vec2d actualDepth = SceneClRg(run.cloudDepth, run.traceSize.x, x, y);
             rocks::render::VolumetricCloudLayerReferenceResult expected;
-            const SceneClOutcome outcome =
-                SceneClCompareAlong(run, SceneClBasisRay(run, (x + 0.5) * 2.0, (y + 0.5) * 2.0),
-                                    SceneClJitter(run, x, y, SceneClHalfTraceScale, 0), actual,
-                                    actualDepth, SceneClRelativeTolerance, chosen, expected);
+            const SceneClOutcome outcome = SceneClCompareAlong(
+                run, SceneClBasisRay(run, (x + 0.5) * traceScale, (y + 0.5) * traceScale),
+                SceneClJitter(run, x, y, traceScale, 0), actual, actualDepth,
+                SceneClRelativeTolerance, chosen, expected);
             result.boundary += outcome == SceneClOutcome::Boundary ? 1u : 0u;
             const bool matches = outcome != SceneClOutcome::Mismatch;
             if (!matches && result.matches) {

@@ -777,7 +777,8 @@ void Renderer::BuildSkyCloudCaptureFaces(const RenderScene& scene) noexcept {
     cloudView.reflection = true;
     FillVolumetricCloudLights(lights, cloud, volumetricCloud_, cloudView);
 
-    const VolumetricCloudRenderTarget target = VolumetricCloudDirectTargetOf(IntVec2(size, size));
+    const VolumetricCloudRenderTarget target =
+        VolumetricCloudDirectTargetOf(IntVec2(), IntVec2(size, size));
     for (uint32 face = 0; face < ReflectionCaptureFaceCount; ++face) {
         // UE 저해상도 capture view(주 view snapshot, 90°, near GReflectionCaptureNearPlane)다. 노출은
         // capture 노출(UE RealTimeReflectionCapturePreExposure)이다.
@@ -1330,15 +1331,6 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         // 볼륨 렌더 타깃 방식과 추적 크기다(44.5c절 VC3 — 오프셋·history는 GPU가 정한다).
         result.volumetricCloudMode =
             VolumetricCloudRenderTargetMode(volumetricCloud_.renderTargetMode);
-        if (result.volumetricCloud &&
-            result.volumetricCloudMode != volumetricCloud_.renderTargetMode &&
-            !volumetricCloudModeReported_) {
-            volumetricCloudModeReported_ = true;
-            Log::Warning(LogRenderer,
-                         "Volumetric render target mode {Mode} is not supported yet; clouds are "
-                         "drawn with mode 0 (Renderer 44.5c VC3)",
-                         volumetricCloud_.renderTargetMode);
-        }
 
         result.volumetricCloudSettings = volumetricCloud_;
         // capture view(44.5f절 VC6c2)와 직교 view(VC6e — UE는 직교에 볼륨 렌더 타깃을 쓰지 않는다)는
@@ -1346,10 +1338,12 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         const bool orthographic = result.view.projection == ViewProjection::Orthographic;
         result.volumetricCloudTraceSize =
             reflectionCapture || orthographic
-                ? VolumetricCloudDirectTargetOf(result.view.renderSize).traceSize
-                              : VolumetricCloudRenderTargetOf(result.view.renderSize,
-                                                              result.volumetricCloudMode, 0u)
-                                    .traceSize;
+                ? VolumetricCloudDirectTargetOf(result.view.viewRectMin, result.view.renderSize)
+                      .traceSize
+                : VolumetricCloudRenderTargetOf(result.view.viewRectMin, result.view.renderSize,
+                                                result.volumetricCloudMode, 0u,
+                                                volumetricCloud_.renderTargetScale)
+                      .traceSize;
         result.volumetricCloudConstants = VolumetricCloudConstants{};
         // 구름 그림자 맵(44.5d절 VC4)은 주 pass 그리기와 따로 본다.
         result.volumetricCloudShadow = false;

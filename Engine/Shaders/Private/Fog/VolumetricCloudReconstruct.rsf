@@ -9,6 +9,8 @@
 // min/max 판 VolumetricCloudReconstructMinMaxPixel(44.5g절 VC8c — UE CLOUD_MIN_AND_MAX_DEPTH 1 :395–493)은 closest
 // 결과(추적·history)를 더 읽고 1/2 깊이는 읽지 않는다: RT1 RGBA16Float (앞, 장면, closest, furthest) km, RT2
 // RGBA16Float closest (휘도, 투과율).
+// Mode 2 판 VolumetricCloudReconstructFullPixel(44.5g절 VC8e1 — UE VolumetricRenderTargetMode 2 :338–373)은 추적
+// 텍스처가 재구성의 1/4이고 출력이 기본 판과 같다(1/2 깊이를 읽지 않는다).
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 #include "/Engine/Generated/RendererShaders/VolumetricCloudConstants.rsh"
@@ -23,4 +25,9 @@ void VolumetricCloudReconstructPixel(float4 svPosition : SV_Position, out float4
 void VolumetricCloudReconstructMinMaxPixel(float4 svPosition : SV_Position, out float4 outColor : SV_Target0,
                                            out float4 outDepth : SV_Target1, out float4 outSecondary : SV_Target2) {
     VolumetricCloudReconstructShadeMinMax(svPosition, outColor, outSecondary, outDepth);
+}
+
+void VolumetricCloudReconstructFullPixel(float4 svPosition : SV_Position, out float4 outColor : SV_Target0,
+                                         out float2 outDepth : SV_Target1) {
+    VolumetricCloudReconstructShadeFull(svPosition, outColor, outDepth);
 }
