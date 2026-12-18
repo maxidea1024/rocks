@@ -13,6 +13,7 @@
 #include <PrefabEditor/PrefabPlacementSoftValues.h>
 #include <PrefabEditor/PrefabPlacementTypes.h>
 #include <SoundGraph/SoundGraphAssetHooks.h>
+#include <StaticLightingCook/LightingDataTags.h>
 #include <TextureTools/TextureImport.h>
 
 // 제품 에셋 타입 hook 묶음이다(Docs/Design/RocksStrata 22장 STD42 — Programs/Commandlet에서 옮김).
@@ -48,6 +49,11 @@ Result<void> RegisterProductTypeHooks(void* state, AssetTypeHookTable& table,
 
     // WaveTable bank 빌드 의존(AudioSystem 3.57.47절 — 굽는 곡선 에셋).
     if (auto registered = RegisterWaveTableBankAssetHooks(table, tokens); !registered) {
+        return registered;
+    }
+
+    // 레벨 조명 자료의 atlas 텍스처 역할 태그(Docs/Design/Ignis 14.6.9절 IG1c2).
+    if (auto registered = RegisterLevelLightingDataTypeHooks(state, table, tokens); !registered) {
         return registered;
     }
 

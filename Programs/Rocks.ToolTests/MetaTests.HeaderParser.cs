@@ -114,6 +114,25 @@ internal static partial class MetaTests
                 mode.Enumerators[2].Initializer.Count == 0, "enumerator marker and initializer");
             return Task.CompletedTask;
         });
+        suite.Add("Meta.HeaderParserDropsAttributesAfterMarker", () =>
+        {
+            const string text = """
+                ROCKS_CLASS()
+                class Mesh : public Object {
+                    ROCKS_GENERATED_BODY()
+                private:
+                    ROCKS_NATIVE() [[maybe_unused]] Config baseline {};
+                    ROCKS_NATIVE() [[maybe_unused]] bool hasBaseline = false;
+                    ROCKS_PROPERTY() [[deprecated("x")]] int32 grid[2];
+                };
+                """;
+            ParsedType mesh = ReflectionHeaderParser.Parse("Mesh.h", text)[0];
+            Verify.Equal("baseline|hasBaseline|grid", string.Join("|", mesh.Members.Select(member => member.Name)), "members behind attributes");
+            Verify.Equal("Config|bool|int32", string.Join("|", mesh.Members.Select(member => string.Join(" ", member.TypeTokens.Select(token => token.Text)))),
+                "an attribute after the marker is not part of the type spelling (the clang front end drops it too)");
+            Verify.Equal("2", string.Join("|", mesh.Members[2].Extents), "array extents still read after the attribute is dropped");
+            return Task.CompletedTask;
+        });
         suite.Add("Meta.HeaderParserRejectsUnsupportedShapes", () =>
         {
             Verify.Contains("must be followed by a class or struct definition", Rejects("ROCKS_CLASS() int x;").Message, "marker without definition");

@@ -217,10 +217,24 @@ struct ExecScene {
     ObjectHandle tree;
 };
 
-// template 하나의 실행 묶음이다(instance data + 문맥).
+// templ에서 이름이 name인 첫 상태 handle이다(없으면 무효).
+inline StateTreeStateHandle StateNamed(const StateTreeTemplate& templ, StringView name) noexcept {
+    const usize count = templ.States().Size();
+    for (usize index = 0; index < count; ++index) {
+        const StateTreeStateHandle state{static_cast<uint16>(index)};
+        if (templ.StateName(state) == name) {
+            return state;
+        }
+    }
+
+    return StateTreeStateHandle{};
+}
+
+// template 하나의 실행 묶음이다(instance data + 문맥). tags는 문맥의 태그 사전이다.
 struct ExecRun {
-    ExecRun(SharedPtr<const StateTreeTemplate> templ, Allocator& allocator) noexcept
-        : data(allocator), context(data) {
+    ExecRun(SharedPtr<const StateTreeTemplate> templ, Allocator& allocator,
+            const tags::TagDictionary* tags = nullptr) noexcept
+        : data(allocator), context(data, tags) {
         ready = templ.Get() != nullptr && data.Initialize(Move(templ)).IsOk();
     }
 

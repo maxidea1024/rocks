@@ -6,11 +6,15 @@
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/String.h>
+#include <Core/Containers/Array.h>
 #include <Core/Text/StringView.h>
 #include <Localization/Text.h>
 #include <Meta/Annotations.h>
 #include <Object/AssetId.h>
 #include <Object/ClassRef.h>
+#include <Object/Object.h>
+#include <Object/ObjectRefs.h>
+#include <Object/SoftObjectRef.h>
 #include <World/CheatSet.h>
 
 // 치트 집합 시험 fixture다(Docs/Design/CVarSystem/24-CheatSetDesign.ko.md 24.7절 CVR8b): 추상 기반
@@ -210,6 +214,39 @@ public:
     // SetCheatHook으로 정한 함수를 부른다.
     ROCKS_FUNCTION(Cheat, Help = "Run the test hook")
     void Hook() noexcept;
+
+    // obj.set으로 장부 밖 객체(치트 집합 인스턴스)를 바꾸는 시험 필드다(24.7절 CVR8c).
+    ROCKS_PROPERTY(Edit) int32 power = 0;
+};
+
+// 객체 콘솔 시험 대상이다(Docs/Design/CVarSystem/24-CheatSetDesign.ko.md 24.7절 CVR8c): 단일 값,
+// ReadOnly, 검증 hook struct, 컨테이너, weak·소프트 참조.
+ROCKS_CLASS()
+class ROCKS_WORLDTESTFIXTURES_API ConsoleProbe : public Object {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit ConsoleProbe(Allocator& allocator) noexcept : values(allocator), target(allocator) {
+    }
+
+    ROCKS_PROPERTY(Edit) int32 health = 0;
+    ROCKS_PROPERTY(ReadOnly, Edit) int32 fixed = 7;
+    ROCKS_PROPERTY(Edit) CheatSpot spot;
+    ROCKS_PROPERTY(Edit) Array<int32> values;
+    ROCKS_PROPERTY(Edit) WeakObjectRef<ConsoleProbe> buddy;
+    ROCKS_PROPERTY(Edit) SoftObjectRef<ConsoleProbe> target;
+};
+
+// 파생 클래스다(obj.list가 파생을 함께 쓰는지 본다).
+ROCKS_CLASS()
+class ROCKS_WORLDTESTFIXTURES_API ConsoleProbeChild final : public ConsoleProbe {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit ConsoleProbeChild(Allocator& allocator) noexcept : ConsoleProbe(allocator) {
+    }
+
+    ROCKS_PROPERTY(Edit) int32 extra = 0;
 };
 
 } // namespace rocks::world_fixture

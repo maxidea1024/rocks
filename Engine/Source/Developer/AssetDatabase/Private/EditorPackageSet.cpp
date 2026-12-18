@@ -6,6 +6,7 @@
 #include <AssetDatabase/ImportRecord.h>
 #include <AssetDatabase/WorldObjectSoftReferenceCheck.h>
 #include <AssetDatabase/LogicalPath.h>
+#include <AssetRuntime/DuplicatedTextId.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
 #include <AssetRuntime/PackageRangeReader.h>
@@ -2131,6 +2132,83 @@ Result<void> EditorPackageSet::FixDuplicateId(StringView fileName, AssetId newId
     return Result<void>::Success();
 }
 
+Result<void> EditorPackageSet::ReissueTextIds(AssetId id, Span<const Guid> chosen,
+                                              const AssetDatabaseLock& lock,
+                                              Array<EditorWarning>* warnings,
+                                              AssetDiagnostic* failure) noexcept {
+    Allocator& allocator = *allocator_;
+    auto fail = [&](AssetDiagnosticCode code, ErrorCode error) noexcept {
+        return editor_package_detail::EditorFail<void>(
+            failure, editor_package_detail::EditorDiagnostic(code, error, id));
+    };
+    if (registry_.Get() == nullptr || config_.hooks == nullptr ||
+        !lock.IsHeldFor(*config_.layout) || id.IsNull() || chosen.IsEmpty() ||
+        !IsChosenTextIdList(chosen)) {
+        return fail(AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
+    }
+
+    if (creating_) {
+        return fail(AssetDiagnosticCode::None, ErrorCode::Busy);
+    }
+
+    if (auto synced = SyncReferences(); !synced) {
+        return fail(AssetDiagnosticCode::None, synced.Error());
+    }
+
+    // 열린 패키지는 메모리 값이 옛 id로 남아 다음 저장이 조용히 되돌린다(다시 읽는 연산이 없다 —
+    // 호스트가 먼저 닫는다).
+    if (Find(id) != nullptr) {
+        return fail(AssetDiagnosticCode::None, ErrorCode::Busy);
+    }
+
+    // 지금 열린 id(id 순)다 — 쓰기 뒤·실패 때 이번 열기가 연 것만 닫는다.
+    Array<AssetId> before(allocator);
+    if (auto reserved = before.TryReserve(open_.Size()); !reserved) {
+        return fail(AssetDiagnosticCode::None, reserved.Error());
+    }
+
+    for (const EditorPackageInfo& info : open_) {
+        (void)before.TryPushBack(info.id);
+    }
+
+    // Open은 실패하면 스스로 닫는다. 그 닫기마저 실패했을 때를 위해 한 번 더 닫는다(무해하다).
+    if (auto opened = Open(id, warnings, failure); !opened) {
+        (void)CloseNotIn(before.View(), false);
+        return Result<void>::Failure(opened.Error());
+    }
+
+    // 여기부터 실패하면 이번에 연 패키지를 닫는다(닫기 실패는 원래 오류를 덮지 않는다).
+    auto abandon = [&](const AssetDiagnostic& diagnostic) noexcept {
+        (void)CloseNotIn(before.View(), false);
+        return editor_package_detail::EditorFail<void>(failure, diagnostic);
+    };
+    AssetDiagnostic diagnostic;
+    {
+        EditorPackageInfo& info = open_[LowerBound(id)];
+        // `/Engine` 패키지는 판정부터 엔진 쓰기 잠금 아래에서 한다(저장과 같다 — 4.7절 5).
+        EditorEngineWrite engineWrite(*this);
+        if (auto begun = engineWrite.Begin(info.mount); !begun) {
+            return abandon(editor_package_detail::EditorDiagnostic(AssetDiagnosticCode::None,
+                                                                   begun.Error(), id));
+        }
+
+        SavePlan plan(allocator);
+        if (auto planned = PlanSave(info, EditorSaveOptions{}, plan, diagnostic); !planned) {
+            return abandon(diagnostic);
+        }
+
+        // 쓰기는 교체 직전에 이번에 연 패키지를 닫는다(열린 정보는 옛 파일에 이어져 있고 메모리
+        // 값은 옛 id다 — 다음 열기가 새 파일을 읽는다). 성공하면 info는 더 쓰지 않는다.
+        plan.reissueTextIds = chosen;
+        plan.reissueOpenedBefore = before.View();
+        if (auto written = WriteAndReplace(info, plan, warnings, diagnostic); !written) {
+            return abandon(diagnostic);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> EditorPackageSet::PlanSave(EditorPackageInfo& info, const EditorSaveOptions& options,
                                         SavePlan& plan, AssetDiagnostic& diagnostic) noexcept {
     Allocator& allocator = *allocator_;
@@ -2614,14 +2692,20 @@ public:
     DuplicateFieldsRestore& operator=(const DuplicateFieldsRestore&) = delete;
 
     ~DuplicateFieldsRestore() {
-        if (fields_ != nullptr) {
-            fields_->Restore(registry_, access_, asset_);
-        }
+        RestoreNow();
     }
 
     void Arm(AssetDuplicateFields* fields, ObjectHandle asset) noexcept {
         fields_ = fields;
         asset_ = asset;
+    }
+
+    // 지금 되돌린다(한 번만 — 대표를 닫기 전, writer가 끝난 뒤).
+    void RestoreNow() noexcept {
+        if (fields_ != nullptr) {
+            fields_->Restore(registry_, access_, asset_);
+            fields_ = nullptr;
+        }
     }
 
 private:
@@ -2941,29 +3025,68 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
     };
     PackageWriteOptions write;
     FillWriteOptions(info, plan, write);
-    // 복제 hook(LevelPackage 4.2절 — ID 수정이 아닌 복제만): 사본에만 다른 bulk byte를 받는다.
-    DuplicateBulk duplicateBulk(allocator, info.store,
-                                duplicate != nullptr ? duplicate->id : AssetId{}, warnings,
+    // 제자리 문구 재발급(Docs/Design/Localization 7.3절 LZ5c3e2b1c — 복제가 아닌 쓰기에 목록이
+    // 있다)이다. type hook 출력은 복제와 같은 sink로 받는다.
+    const bool reissuing = duplicate == nullptr && !plan.reissueTextIds.IsEmpty();
+    // hook 경고·쓴 파일의 id다(복제는 사본 id, 재발급은 자기 id).
+    AssetId hookAsset{};
+    if (duplicate != nullptr) {
+        hookAsset = duplicate->id;
+    } else if (reissuing) {
+        hookAsset = id;
+    }
+
+    // 복제 hook(LevelPackage 4.2절 — ID 수정이 아닌 복제만)과 제자리 재발급 hook의 sink다: 쓸
+    // 파일에만 다른 bulk byte를 받는다(경고 종류는 둘 다 DuplicateWarning — hook 경고).
+    DuplicateBulk duplicateBulk(allocator, info.store, hookAsset, warnings,
                                 info.unresolved.Size() + 2);
     // hook이 준 사본 칸 값은 writer 전에 쓰고 모든 출구에서 되돌린다(Prefab 16.34.2절 D7).
     DuplicateFieldsRestore restoreFields(*registry_, Access());
-    // 값 그래프 본문 대표(레벨·prefab)인지다(참조 바꾸기 표의 한계 판정 — 아래).
-    bool valueGraph = false;
-    if (duplicate != nullptr && !duplicate->closeSource && config_.hooks != nullptr) {
-        auto representative = registry_->FindChild(Access(), info.package, StringView());
-        if (!representative) {
-            discard();
-            return fail(AssetDiagnosticCode::None, representative.Error());
+    // hook이 준 bulk·칸 값을 쓰기에 건다(복제·제자리 재발급 공용). 칸 값은 writer 전에 쓰고 모든
+    // 출구에서 되돌린다.
+    auto applyHookOutputs = [&](ObjectHandle representative) noexcept -> Result<void> {
+        if (duplicateBulk.Replaced()) {
+            write.bulkSource = &duplicateBulk;
+            write.bulkReplacement = &duplicateBulk;
         }
 
-        auto type = registry_->AcquireType(Access(), representative.Value());
+        if (AssetDuplicateFields* fields = duplicateBulk.Fields(); fields != nullptr) {
+            if (auto written = fields->Write(*registry_, Access(), representative); !written) {
+                return written;
+            }
+
+            restoreFields.Arm(fields, representative);
+        }
+
+        return Result<void>::Success();
+    };
+    // 복제 hook(ID 수정이 아닌 복제)과 제자리 재발급 hook이 받는 대표와 그 타입이다.
+    const bool duplicateHooks =
+        duplicate != nullptr && !duplicate->closeSource && config_.hooks != nullptr;
+    ObjectHandle representative{};
+    TypeId representativeType{};
+    if (duplicateHooks || reissuing) {
+        auto found = registry_->FindChild(Access(), info.package, StringView());
+        if (!found) {
+            discard();
+            return fail(AssetDiagnosticCode::None, found.Error());
+        }
+
+        auto type = registry_->AcquireType(Access(), found.Value());
         if (!type) {
             discard();
             return fail(AssetDiagnosticCode::None, type.Error());
         }
 
+        representative = found.Value();
+        representativeType = type.Value().Id();
+    }
+
+    // 값 그래프 본문 대표(레벨·prefab)인지다(참조 바꾸기 표의 한계 판정 — 아래).
+    bool valueGraph = false;
+    if (duplicateHooks) {
         if (!duplicate->remap.IsEmpty()) {
-            auto graph = config_.hooks->IsValueGraphRepresentative(type.Value().Id());
+            auto graph = config_.hooks->IsValueGraphRepresentative(representativeType);
             if (!graph) {
                 discard();
                 return fail(AssetDiagnosticCode::None, graph.Error());
@@ -2972,28 +3095,37 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
             valueGraph = graph.Value();
         }
 
-        if (auto prepared = config_.hooks->PrepareDuplicate(
-                *registry_, Access(), representative.Value(), type.Value().Id(), duplicate->id,
-                duplicateBulk, duplicate->group);
+        if (auto prepared = config_.hooks->PrepareDuplicate(*registry_, Access(), representative,
+                                                            representativeType, duplicate->id,
+                                                            duplicateBulk, duplicate->group);
             !prepared) {
             discard();
             return fail(AssetDiagnosticCode::None, prepared.Error());
         }
 
-        if (duplicateBulk.Replaced()) {
-            write.bulkSource = &duplicateBulk;
-            write.bulkReplacement = &duplicateBulk;
+        if (auto applied = applyHookOutputs(representative); !applied) {
+            discard();
+            return fail(AssetDiagnosticCode::None, applied.Error());
+        }
+    }
+
+    // 제자리 재발급은 type hook이 값 그래프 본문·칸의 고른 id를, writer가 리플렉션 그래프의 고른
+    // id를 바꾼다(hook 없는 리플렉션 그래프 타입은 hook이 아무것도 하지 않는다).
+    if (reissuing) {
+        if (auto prepared = config_.hooks->PrepareTextReissue(*registry_, Access(), representative,
+                                                              representativeType, id,
+                                                              plan.reissueTextIds, duplicateBulk);
+            !prepared) {
+            discard();
+            return fail(AssetDiagnosticCode::None, prepared.Error());
         }
 
-        if (AssetDuplicateFields* fields = duplicateBulk.Fields(); fields != nullptr) {
-            if (auto written = fields->Write(*registry_, Access(), representative.Value());
-                !written) {
-                discard();
-                return fail(AssetDiagnosticCode::None, written.Error());
-            }
-
-            restoreFields.Arm(fields, representative.Value());
+        if (auto applied = applyHookOutputs(representative); !applied) {
+            discard();
+            return fail(AssetDiagnosticCode::None, applied.Error());
         }
+
+        write.reissueTextIds = plan.reissueTextIds;
     }
 
     // World 객체를 가리키는 Soft 참조 거부(LevelPackage 4.3절 — 색인과 hook 표가 있을 때).
@@ -3019,6 +3151,14 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
     if (auto written = WriteVerified(info, write, temp.View(), result, reread, diagnostic);
         !written) {
         return written;
+    }
+
+    // 고른 id가 패키지 어디에도 없으면(writer도 hook도 바꾸지 않음) 교체하지 않는다(모으기 뒤
+    // 에셋이 바뀌었다 — 파일 그대로).
+    if (reissuing && !result.reissuedTexts && !duplicateBulk.Replaced() &&
+        duplicateBulk.Fields() == nullptr) {
+        discard();
+        return fail(AssetDiagnosticCode::None, ErrorCode::NotFound);
     }
 
     // 값 그래프 본문(bulk) 안의 값은 묶음 문맥이 있을 때만 바꾸기 표를 따른다(Docs/Design/Prefab/
@@ -3085,9 +3225,11 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
         }
     }
 
-    // 복제는 원본 저장소를 사본에 잇지 않는다(원본은 그대로 원본 파일에 이어져 있다).
+    // 복제는 원본 저장소를 사본에 잇지 않는다(원본은 그대로 원본 파일에 이어져 있다). 제자리
+    // 재발급도 잇지 않는다(hook이 바꾼 bulk는 크기·hash가 달라 다시 잇기가 맞지 않는다 — 교체
+    // 직전에 패키지를 닫는다).
     BulkRebindPlan rebind(allocator);
-    if (duplicate == nullptr) {
+    if (duplicate == nullptr && !reissuing) {
         if (auto prepared =
                 info.store->PrepareRebind(rebind, target, result.fingerprint, bulkOffset,
                                           contents.bulkEntries.View(), result.bulkRemap.View());
@@ -3114,6 +3256,17 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
         }
     }
 
+    // 제자리 재발급도 교체 직전에 그 호출이 연 패키지(대상과 의존)를 닫는다(ID 수정과 같다 —
+    // 실패하면 파일·색인은 그대로다). hook 칸 값은 닫기 전에 되돌린다(writer는 끝났다 — 닫은
+    // 대표에 되돌리지 않는다). 그 뒤 info는 쓰지 않는다.
+    if (reissuing) {
+        restoreFields.RestoreNow();
+        if (auto closed = CloseNotIn(plan.reissueOpenedBefore, false); !closed) {
+            discard();
+            return fail(AssetDiagnosticCode::None, closed.Error());
+        }
+    }
+
     // 교체(5.5절 6): 캐시가 쥔 대상 핸들을 먼저 닫는다.
     cache_->Close(target);
     const platform::FileStatus replaced = files.Replace(temp.View().Data(), temp.View().ByteCount(),
@@ -3124,20 +3277,21 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
         return fail(AssetDiagnosticCode::None, FileErrorCode(replaced));
     }
 
-    // 교체 뒤(5.5절 7 — 실패하지 않는다). 복제는 경고와 색인만이다(원본 정보는 그대로).
-    if (duplicate != nullptr) {
+    // 교체 뒤(5.5절 7 — 실패하지 않는다). 복제와 제자리 재발급은 경고와 색인만이다(복제는 원본
+    // 정보 그대로, 재발급은 교체 전에 패키지를 닫았다).
+    if (duplicate != nullptr || reissuing) {
         duplicateBulk.MoveWarnings();
         if (warnings != nullptr && notDurable) {
             EditorWarning warning;
             warning.kind = EditorWarningKind::NotDurable;
             warning.diagnostic = editor_package_detail::EditorDiagnostic(
-                AssetDiagnosticCode::NotDurable, FileErrorCode(replaced), duplicate->id);
+                AssetDiagnosticCode::NotDurable, FileErrorCode(replaced), hookAsset);
             (void)warnings->TryPushBack(warning);
         }
 
         config_.index->CommitRefresh(refresh);
         // 대상 디렉터리의 고아 임시 파일도 저장과 같이 정리한다.
-        DeleteOrphans(duplicate->id, target, warnings);
+        DeleteOrphans(hookAsset, target, warnings);
         return Result<void>::Success();
     }
 
