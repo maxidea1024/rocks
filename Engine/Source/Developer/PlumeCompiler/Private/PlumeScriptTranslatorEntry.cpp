@@ -80,6 +80,12 @@ bool PlumeScriptTranslator::EntryNeedsValue(const FrontEntryVariable& variable, 
         return false;
     }
 
+    // dataPort 변수는 값을 만들지 않는다(UE 입구의 데이터 인터페이스 읽기는 binding 등록 — PU8이
+    // 더한다, 06.12.19절 PUD112). 읽는 자리가 막힌 포트 마커를 만든다.
+    if (IsDataPort(variable.type)) {
+        return false;
+    }
+
     if (variable.name != variable.original) {
         const Name resolved = AliasNameIn(child, variable.original, Guid(), Name());
         if (resolved.IsNone() || resolved != variable.name) {

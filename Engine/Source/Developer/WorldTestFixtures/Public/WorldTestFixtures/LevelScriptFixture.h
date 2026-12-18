@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Compiler.h>
+#include <Base/NumericLimits.h>
 #include <Meta/Annotations.h>
 #include <World/Actor.h>
 #include <World/LevelScript.h>
@@ -28,7 +29,7 @@ struct LevelScriptTrace {
     };
 
     static constexpr usize Capacity = 64;
-    static constexpr usize NotFound = ~usize(0);
+    static constexpr usize NotFound = NumericLimits<usize>::Max();
 
     void Add(ObjectHandle actor, Event event) noexcept {
         if (count < Capacity) {

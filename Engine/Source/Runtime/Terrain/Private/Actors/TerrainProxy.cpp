@@ -104,6 +104,31 @@ Result<void> TerrainProxy::TerrainComponents(Array<ObjectHandle>& out) const noe
     return CollectTerrainProxyParts<TerrainComponent>(*this, out);
 }
 
+Optional<double> TerrainProxy::GetHeightAtLocation(const Vec3d& location,
+                                                   TerrainHeightfieldSource source) const noexcept {
+    if (!HasWorld()) {
+        return NullOpt;
+    }
+
+    auto* subsystem = GetWorld().GetSubsystem<TerrainWorldSubsystem>();
+    return subsystem == nullptr
+               ? Optional<double>()
+               : subsystem->CollisionHeightAtLocation(terrainGuid, location, source);
+}
+
+Optional<AssetId>
+TerrainProxy::GetPhysicalMaterialAtLocation(const Vec3d& location,
+                                            TerrainHeightfieldSource source) const noexcept {
+    if (!HasWorld()) {
+        return NullOpt;
+    }
+
+    auto* subsystem = GetWorld().GetSubsystem<TerrainWorldSubsystem>();
+    return subsystem == nullptr
+               ? Optional<AssetId>()
+               : subsystem->CollisionPhysicalMaterialAtLocation(terrainGuid, location, source);
+}
+
 Result<void> TerrainProxy::TerrainCollisionComponents(Array<ObjectHandle>& out) const noexcept {
     return CollectTerrainProxyParts<TerrainCollisionComponent>(*this, out);
 }

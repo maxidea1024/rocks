@@ -503,6 +503,39 @@ TEST(Renderer_ReflectionCaptureSpecifiedJobs) {
     CHECK(captureViews == render::ReflectionCaptureFaceCount);
 }
 
+// 반사 capture face view의 fog pass(44.5f절 개정 451 — UE ShouldRenderFogForView): 안개가 반사
+// capture에 보이지 않으면 fog pass를 돌지 않고(안개 상수는 있다), 보이면 돈다.
+TEST(Renderer_ReflectionCaptureFogPass) {
+    const bool visibilities[] = {false, true};
+    for (const bool visible : visibilities) {
+        SystemAllocator allocator;
+        WorkerScheduler scheduler(allocator);
+        render::RendererDesc desc{&scheduler, render::DefaultFrameSlots};
+        desc.reflectionCapturesPerFrame = 0;
+        render::Renderer renderer(allocator, desc);
+        const RenderReflectionCaptureAdd adds[] = {{Capture(0), Sphere(100.0)}};
+        render::RendererFramePacket packet;
+        packet.scene = render::RenderSceneId{14, 1, 0};
+        packet.changes.reflectionCaptureAdds = adds;
+        packet.changes.fogChanged = true;
+        packet.changes.fog.present = true;
+        packet.changes.fog.visibleInReflectionCaptures = visible;
+        REQUIRE(renderer.ApplyFrame(packet, renderer.FrameNumber() + 1));
+        uint32 captureViews = 0;
+        for (const render::RenderViewResult& view : renderer.Views()) {
+            if (!view.reflectionCapture) {
+                continue;
+            }
+
+            ++captureViews;
+            CHECK(view.fog && view.heightFog);
+            CHECK(view.fogPass == visible);
+        }
+
+        CHECK(captureViews == render::ReflectionCaptureFaceCount);
+    }
+}
+
 // 장면 capture sky light 계획(30.3절 RS7b5c2)의 시험 값이다: 작은 cube, 문턱 거리 둘, 근평면보다
 // 작은 문턱.
 constexpr uint32 SkyCaptureTestResolution = 32;

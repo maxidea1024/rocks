@@ -217,7 +217,11 @@ private:
     FrontSource ResolveSource(uint32 node, Name pin, bool throughDisabled = true) noexcept;
     // 노드가 비활성인가.
     bool NodeDisabled(uint32 node) const noexcept;
+    // 입력 핀 값이다. 막힌 포트 마커는 이 핀이 소비하는 자리라 UnsupportedFeature(subject 마커
+    // 이름)를 내고 오류 값이 된다(06.12.19절 PUD112). 값을 그대로 넘기는 자리는 ForwardValue다.
     uint32 InputValue(uint32 node, Name pin, PlumePinTypeRef type) noexcept;
+    // InputValue와 같되 막힌 포트 마커를 그대로 넘긴다(StaticSwitch·사용 선택이 고른 경우).
+    uint32 ForwardValue(uint32 node, Name pin, PlumePinTypeRef type) noexcept;
     uint32 SourceValue(const FrontSource& source, PlumePinTypeRef type) noexcept;
     // 입력 핀의 저장 값을 찾는다(있으면 true). 값을 읽지 못하면 InvalidPinValue를 남기고 valid가
     // false다.
@@ -251,6 +255,10 @@ private:
     uint32 MakeValue(PlumeTypeId type, Span<const PlumeIrValue> components) noexcept;
     uint32 MakeStatic(PlumeTypeId type, int32 value) noexcept;
     uint32 MakeMap(uint32 head) noexcept;
+    // PU8 전 dataPort 값이다(막힌 포트 마커 — subject는 변수·입력 이름, 06.12.19절 PUD112).
+    uint32 MakeBlockedPort(PlumeTypeId type, Name subject) noexcept;
+    // 데이터 포트 타입인가(포트 읽기·포트 함수는 PU7·PU8이다).
+    static bool IsDataPort(PlumeTypeId type) noexcept;
     uint32 ZeroValue(PlumePinTypeRef type, Guid node, Name pin) noexcept;
     uint32 BytesValue(PlumePinTypeRef type, Span<const uint8> bytes, Guid node, Name pin) noexcept;
     uint32 Retype(uint32 value, PlumePinTypeRef type, Guid node, Name pin) noexcept;

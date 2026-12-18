@@ -37,8 +37,8 @@ constexpr rocks::uint32 CaptureFogMinEffective = 20;
 // km의 1/3)와 CPU 맵 공간과의 허용(cm)이다.
 constexpr double CaptureShadowApartCm = 1000000.0;
 constexpr double CaptureShadowAnchorToleranceCm = 1.0e-3;
-// sky light cube 위 face 평균 휘도가 구름으로 이만큼 넘게 밝아져야 한다.
-constexpr double CaptureSkyBrighter = 1.0e-3;
+// 구름 없는 sky light capture 위 face 평균 휘도 상한(대기 없음 — 0)이다.
+constexpr double CaptureSkyClearMax = 1.0e-6;
 constexpr double CaptureNearDeviceDepth = 1.0;
 constexpr double CaptureKmToCm = 100000.0;
 
@@ -297,28 +297,46 @@ void CheckVolumetricCloudCaptureScene(
             rocks::render::VolumetricCloudLayerOf(VolumetricCloudSceneCloud(),
                                                   rocks::render::RenderSkyAtmosphereDesc{}),
             VolumetricCloudSceneSun(shadowSpace.mode), shadowSpace.captureCloudSettings,
-            CaptureViewOf(shadowSpace, 0).cameraLocation, shadowSpace.captureFrameIndexMod8);
+            CaptureViewOf(shadowSpace, 0).cameraLocation,
+            rocks::render::VolumetricCloudCaptureShadowFrameIndex);
     const double anchorError =
         (shadowSpace.captureShadowSpace.anchorCm - expectedSpace.anchorCm).Length();
     const double apart =
         (shadowSpace.captureShadowSpace.anchorCm - shadowSpace.shadowSpace.anchorCm).Length();
+    const rocks::render::VolumetricCloudShadowMap& captured = shadowSpace.captureShadowSpace;
+    const rocks::int32 tracing = static_cast<rocks::int32>(captured.tracingResolution);
+    const bool noOffset = captured.tracingOffset == rocks::IntVec2(0, 0) &&
+                          captured.tracingOffset == expectedSpace.tracingOffset;
+    const bool tracedMap = captured.tracingResolution == expectedSpace.tracingResolution &&
+                           shadowSpace.captureShadowMapSize.x <= tracing &&
+                           shadowSpace.captureShadowMapSize.y <= tracing;
     printf("    scene CL capture shadow space: capture map %s, main map %s, anchor error %g cm, "
-           "%.1f km from the main map anchor\n",
+           "%.1f km from the main map anchor, tracing %u (scale %u, offset %d, %d), map %d x %d, "
+           "other faces with a map %u\n",
            shadowSpace.captureShadowPresent ? "present" : "missing",
-           shadowSpace.shadowPresent ? "present" : "missing", anchorError, apart / CaptureKmToCm);
+           shadowSpace.shadowPresent ? "present" : "missing", anchorError, apart / CaptureKmToCm,
+           captured.tracingResolution, captured.tracingScale, captured.tracingOffset.x,
+           captured.tracingOffset.y, shadowSpace.captureShadowMapSize.x,
+           shadowSpace.captureShadowMapSize.y, shadowSpace.captureShadowOtherFaces);
     check(shadowSpace.captureShadowPresent && shadowSpace.shadowPresent &&
               anchorError <= CaptureShadowAnchorToleranceCm && apart >= CaptureShadowApartCm,
           "scene CL capture builds its cloud shadow map around the capture position");
+    check(noOffset && tracedMap,
+          "scene CL capture cloud shadow map traces without the temporal offset and keeps the "
+          "traced resolution (no view state)");
+    check(shadowSpace.captureShadowOtherFaces == 0,
+          "scene CL capture builds one cloud shadow map per capture job");
 
-    // (5) 비실시간 sky light capture는 구름을 찍는다(위 face가 구름 없는 run보다 밝다).
-    const bool skyRead = CaptureFacesRead(skyClouded) && CaptureFacesRead(skyClear);
-    const double clouded =
-        skyRead ? CaptureFaceMean(skyClouded, VolumetricCloudCaptureUpFace) : 0.0;
-    const double clear = skyRead ? CaptureFaceMean(skyClear, VolumetricCloudCaptureUpFace) : 0.0;
-    printf("    scene CL sky light scene capture up face mean: %.5f with clouds, %.5f without\n",
-           clouded, clear);
-    check(skyRead && clouded > clear + CaptureSkyBrighter,
-          "scene CL sky light scene capture draws the cloud");
+    // (5) 비실시간 sky light capture는 구름을 찍는다: 필터 전 위 face가 CPU 층 참조와 맞고 구름
+    // 없는 run의 위 face는 0이다(개정 453).
+    const CaptureFaceResult skyFace = CaptureCompareFace("sky light capture", skyClouded, nullptr);
+    check(CaptureFacePasses(skyFace), "scene CL sky light scene capture traces the cloud like the "
+                                      "CPU layer reference");
+    const bool clearRead = CaptureFacesRead(skyClear);
+    const double clear = clearRead ? CaptureFaceMean(skyClear, VolumetricCloudCaptureUpFace) : 0.0;
+    printf("    scene CL sky light scene capture: up face mean without clouds %.6f\n", clear);
+    check(clearRead && clear <= CaptureSkyClearMax,
+          "scene CL sky light scene capture without clouds leaves the up face black");
 }
 
 } // namespace sandbox

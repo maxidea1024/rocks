@@ -388,12 +388,12 @@ Result<void> PinListInputPins(const nodegraph::DynamicPinsInput& input,
 
 namespace {
 
-// 호출 출력 핀을 더한다. 키는 `PlumeCallOutputPinKeyFor`(입력에 같은 이름이 있으면
-// "<이름>#Out")이고 표시 이름은 목록 이름이다(6.11.3절 핀 세부, PUD100). 입력 핀을 먼저 더한
-// `out`을 받는다.
-Result<void> CallOutputPinsAdd(const nodegraph::DynamicPinsInput& input,
-                               nodegraph::NodePropertyReader& reader,
-                               nodegraph::PinList& out) noexcept {
+// 호출·Convert 출력 핀을 더한다. 키는 `PlumeCallOutputPinKeyFor`(입력에 같은 이름이 있으면
+// "<이름>#Out")이고 표시 이름은 목록 이름이다(6.11.3절 핀 세부, PUD100·PUD115). 입력 핀을 먼저
+// 더한 `out`을 받는다.
+Result<void> SharedOutputPinsAdd(const nodegraph::DynamicPinsInput& input,
+                                 nodegraph::NodePropertyReader& reader,
+                                 nodegraph::PinList& out) noexcept {
     auto pins = reader.OpenStructArray("outputs", GeneratedType<PlumeGraphPin>::Schema());
     if (!pins) {
         return Result<void>::Failure(PinReadError(pins.Error()));
@@ -461,7 +461,7 @@ Result<void> CallNodePins(const nodegraph::DynamicPinsInput& input,
         return inputs;
     }
 
-    return CallOutputPinsAdd(input, reader.Value(), out);
+    return SharedOutputPinsAdd(input, reader.Value(), out);
 }
 
 Result<void> AssignmentNodePins(const nodegraph::DynamicPinsInput& input,
@@ -509,7 +509,8 @@ Result<void> ConvertNodePins(const nodegraph::DynamicPinsInput& input,
         return inputs;
     }
 
-    return AddListPins(input, reader.Value(), "outputs", nodegraph::PinDirection::Output, out);
+    // UE Convert는 입력과 출력이 같은 이름일 수 있다(`Vector3f` → `Vector3f` — PUD115).
+    return SharedOutputPinsAdd(input, reader.Value(), out);
 }
 
 Result<void> OutputTagNodePins(const nodegraph::DynamicPinsInput& input,

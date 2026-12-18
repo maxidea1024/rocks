@@ -5,6 +5,7 @@
 #include <Base/Compiler.h>
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Math/Transform.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
@@ -303,24 +304,31 @@ ROCKS_PREFAB_API Result<usize> RewritePrefabOverrideSoftValues(Allocator& scratc
                                                                WireSoftRemap remap,
                                                                void* user) noexcept;
 
-// set의 payload byte 안 에셋 문구(Localized Text) id를 DeriveDuplicatedTextId(copy, 옛 id)로
+// set의 payload byte 안 에셋 문구(Localized Text) id를 DeriveDuplicatedTextId(owner, 옛 id)로
 // 제자리에서 바꾼다(Docs/Design/LevelPackage/04-CookDuplicateReferences.ko.md 4.2절 LZ5c2a2 —
-// 리플렉션 인코딩·writer는 payload 안을 보지 못한다). values payload, keys의 값 payload, added
-// record를 걷는다(key byte는 PathKey 정규형이라 Text가 없다 — 차례는 그대로다). 비어 있음·
-// Invariant·코드 문구는 그대로다. payload에는 기준 비교가 없으므로 클래스 기본값과 같은 id여도
-// 바꾼다. 걷지 못한 자리가 있으면 Debug 로그를 남긴다. 복제 hook이 사본 칸의 집합(Prefab 자기
-// 집합·중첩 배치)과 레벨 배치 hook이 사본 본문의 배치 집합에 부른다. 어느 스레드에서나 부른다(set만
-// 바꾼다).
+// 리플렉션 인코딩·writer는 payload 안을 보지 못한다). owner는 복제면 사본 id, 제자리 재발급이면
+// 자기 id다. chosen이 비면 모든 id(복제), 아니면 그 목록(GuidLess 엄격 오름차순·null 없음 —
+// IsChosenTextIdList)에 든 id만 바꾼다(text-fix-ids 제자리 재발급 — Docs/Design/Localization
+// 7.3절 "LZ5c3e2b1 구현 규칙"). values payload, keys의 값 payload, added record를 걷는다(key
+// byte는 PathKey 정규형이라 Text가 없다 — 차례는 그대로다). 비어 있음·Invariant·코드 문구는
+// 그대로다. payload에는 기준 비교가 없으므로 클래스 기본값과 같은 id여도 바꾼다. 걷지 못한
+// 자리가 있으면 Debug 로그를 남긴다. 복제 hook이 사본 칸의 집합(Prefab 자기 집합·중첩 배치)과 레벨
+// 배치 hook이 사본 본문의 배치 집합에 부른다. 어느 스레드에서나 부른다(set만 바꾼다).
 //
 // 사용 예(복제 hook — 사본 칸의 집합):
-//   auto done = RewritePrefabOverrideTextIds(allocator, copyFields.overrides, copy);
+//   auto done = RewritePrefabOverrideTextIds(allocator, copyFields.overrides, copy, {});
 //   if (!done) { return Result<void>::Failure(done.Error()); }
 //
-// 반환: 바꾼 Text 값 수. 오류: copy null InvalidArgument, payload·record·Text 손상 CorruptData,
+// 사용 예(제자리 재발급 — 고른 id만, chosen은 정렬된 목록):
+//   auto done = RewritePrefabOverrideTextIds(allocator, placement->overrides, self, chosen);
+//
+// 반환: 바꾼 Text 값 수(고르지 않아 그대로인 값은 세지 않는다). 오류: owner null·chosen이 목록
+// 꼴이 아님 InvalidArgument, payload·record·Text 손상 CorruptData,
 // 중첩 깊이 한도 CapacityExceeded, 할당 실패 OutOfMemory. 실패하면 set은 앞에서 바꾼 값까지 바뀐
 // 채다(부르는 쪽이 사본에 부른다).
-ROCKS_PREFAB_API Result<usize>
-RewritePrefabOverrideTextIds(Allocator& scratch, PrefabOverrideSet& set, AssetId copy) noexcept;
+ROCKS_PREFAB_API Result<usize> RewritePrefabOverrideTextIds(Allocator& scratch,
+                                                            PrefabOverrideSet& set, AssetId owner,
+                                                            Span<const Guid> chosen) noexcept;
 
 // override 집합에서 Text 값이 나온 자리다(ScanPrefabOverrideTexts). kind는 목록, index는 그 목록
 // 안 차례다(부르는 쪽이 set.values[index].path 등으로 자리 글자를 짓는다).

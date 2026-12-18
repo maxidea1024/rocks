@@ -179,6 +179,46 @@ InstancedStruct<> MakeSavePlacement(TypeRegistry& types, Allocator& allocator, G
     return value;
 }
 
+// 문구 재발급 hook 시험의 손상 표시 값이다(이 target을 가진 원소는 CorruptData).
+constexpr Guid CorruptTextTarget{0x0bad7e4700000000ull, 0x1};
+
+// 문구 재발급 배치 hook 시험판이다: SavePlacement에는 Text가 없어 target.entity를 문구 id 자리로
+// 쓴다. 그 값이 chosen에 들면 owner에서 파생한 값으로 바꾸고 1을 센다.
+Result<usize> SavePlacementReissue(Allocator&, InstancedStruct<>& element, AssetId owner,
+                                   Span<const Guid> chosen) noexcept {
+    SavePlacement* placement = element.Get<SavePlacement>();
+    if (placement == nullptr) {
+        return Result<usize>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    const Guid old = placement->target.entity;
+    if (old == CorruptTextTarget) {
+        return Result<usize>::Failure(ErrorCode::CorruptData);
+    }
+
+    for (const Guid& id : chosen) {
+        if (id == old) {
+            placement->target.entity = DeriveGuid(World::DuplicatedEntityDomain, owner.value, old);
+            return Result<usize>::Success(1);
+        }
+    }
+
+    return Result<usize>::Success(0);
+}
+
+constexpr EntityRemapPlacementHook ReissuePlacementHook{
+    &SavePlacementInstance, &SavePlacementDerive, &SavePlacementApply, &SavePlacementReissue};
+
+// 문구 재발급 시험의 hook 조회 user다(hook null이면 SavePlacement 타입도 hook이 없다).
+struct ReissueHookUser {
+    const EntityRemapPlacementHook* hook = nullptr;
+};
+
+const EntityRemapPlacementHook* FindReissueHook(void* user, TypeId type) noexcept {
+    const auto* found = static_cast<const ReissueHookUser*>(user);
+    return type == GeneratedType<SavePlacement>::Id() ? found->hook : nullptr;
+}
+
 // 사본 하나다(편입하지 않은 Registry의 Level과 그 Inner).
 struct DetachedCopy {
     DetachedCopy(RemapFixture& fixture, uint32 salt) noexcept
@@ -865,6 +905,138 @@ struct StagedPair {
 };
 
 } // namespace
+
+// 배치 payload 문구 재발급(Docs/Design/Localization 7.3절 "LZ5c3e2b1 구현 규칙"): 편입하지 않은
+// Level 사본의 원소마다 hook의 reissueTexts를 불러 바꾼 수를 더한다(인스턴스 Guid는 그대로).
+// reissueTexts가 null인 hook은 건너뛴다. hook 없는 원소 타입 NotFound, 인자·목록 꼴·편입한 Level
+// InvalidArgument, Level이 아닌 handle TypeMismatch, hook 오류는 그대로 돌려준다.
+TEST(WorldEntityRemap_ReissuePlacementTexts) {
+    RemapFixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto level = world.CreateLevel("ReissueTexts");
+    REQUIRE(level);
+    SpawnParams params;
+    params.level = level.Value();
+    auto actor = world.SpawnActor<SaveActor>(params);
+    REQUIRE(actor);
+    const Guid chosenText{0x7e57000000000000ull, 0x1};
+    const Guid otherText{0x7e57000000000000ull, 0x2};
+    const Guid firstInstance{0x1257a1ce00000000ull, 0x21};
+    const Guid secondInstance{0x1257a1ce00000000ull, 0x22};
+    const AssetId owner{NewAsset};
+    const auto save = [&](Guid secondTarget, DetachedCopy& copy) noexcept {
+        Array<InstancedStruct<>> placements(fixture.allocator);
+        if (!placements.TryPushBack(
+                MakeSavePlacement(fixture.types, fixture.allocator, firstInstance, chosenText)) ||
+            !placements.TryPushBack(MakeSavePlacement(fixture.types, fixture.allocator,
+                                                      secondInstance, secondTarget)) ||
+            !world.SetLevelPlacements(level.Value(), Move(placements))) {
+            return false;
+        }
+
+        return copy.Load(fixture, level.Value());
+    };
+
+    const Guid chosen[] = {chosenText};
+    ReissueHookUser withTexts{&ReissuePlacementHook};
+    const Guid fresh = DeriveGuid(World::DuplicatedEntityDomain, NewAsset, chosenText);
+    {
+        DetachedCopy copy(fixture, 21);
+        REQUIRE(save(otherText, copy));
+        auto rewritten = RewriteLevelPlacementTextIds(copy.registry, copy.registry.OwnerAccess(),
+                                                      copy.root.Handle(), &FindReissueHook,
+                                                      &withTexts, owner, Span<const Guid>(chosen));
+        REQUIRE(rewritten);
+        CHECK(rewritten.Value() == 1);
+        auto copied = copy.registry.Resolve<Level>(copy.registry.OwnerAccess(), copy.root.Handle());
+        REQUIRE(copied);
+        const Level* copiedLevel = copied.Value().Get().Value();
+        REQUIRE(copiedLevel->Placements().Size() == 2);
+        const SavePlacement* first = copiedLevel->Placements()[0].Get<SavePlacement>();
+        const SavePlacement* second = copiedLevel->Placements()[1].Get<SavePlacement>();
+        REQUIRE(first && second);
+        CHECK(first->target.entity == fresh);
+        CHECK(first->instance == firstInstance);
+        CHECK(second->target.entity == otherText);
+        CHECK(second->instance == secondInstance);
+    }
+
+    // 같은 옛 id를 둔 원소 둘은 둘 다 바뀌어 수가 더해진다.
+    {
+        DetachedCopy copy(fixture, 22);
+        REQUIRE(save(chosenText, copy));
+        auto rewritten = RewriteLevelPlacementTextIds(copy.registry, copy.registry.OwnerAccess(),
+                                                      copy.root.Handle(), &FindReissueHook,
+                                                      &withTexts, owner, Span<const Guid>(chosen));
+        REQUIRE(rewritten);
+        CHECK(rewritten.Value() == 2);
+    }
+
+    // reissueTexts가 없는 hook은 건너뛴다(0), hook 없는 원소 타입은 NotFound, hook 오류는 그대로다.
+    {
+        DetachedCopy copy(fixture, 23);
+        REQUIRE(save(CorruptTextTarget, copy));
+        ReissueHookUser withoutTexts{&SavePlacementHook};
+        auto skipped = RewriteLevelPlacementTextIds(copy.registry, copy.registry.OwnerAccess(),
+                                                    copy.root.Handle(), &FindReissueHook,
+                                                    &withoutTexts, owner, Span<const Guid>(chosen));
+        REQUIRE(skipped);
+        CHECK(skipped.Value() == 0);
+        ReissueHookUser none{};
+        CHECK(RewriteLevelPlacementTextIds(copy.registry, copy.registry.OwnerAccess(),
+                                           copy.root.Handle(), &FindReissueHook, &none, owner,
+                                           Span<const Guid>(chosen))
+                  .Error() == ErrorCode::NotFound);
+        CHECK(RewriteLevelPlacementTextIds(copy.registry, copy.registry.OwnerAccess(),
+                                           copy.root.Handle(), &FindReissueHook, &withTexts, owner,
+                                           Span<const Guid>(chosen))
+                  .Error() == ErrorCode::CorruptData);
+    }
+
+    // 인자·목록 꼴 거부, Level이 아닌 handle, 편입한 Level.
+    {
+        DetachedCopy copy(fixture, 24);
+        REQUIRE(save(otherText, copy));
+        ObjectRegistry& registry = copy.registry;
+        const ObjectAccessContext access = registry.OwnerAccess();
+        const ObjectHandle root = copy.root.Handle();
+        const Guid unsorted[] = {otherText, chosenText};
+        const Guid repeated[] = {chosenText, chosenText};
+        const Guid withNull[] = {Guid{}, chosenText};
+        const auto rejects = [&](Span<const Guid> list) noexcept {
+            return RewriteLevelPlacementTextIds(registry, access, root, &FindReissueHook,
+                                                &withTexts, owner, list)
+                       .Error() == ErrorCode::InvalidArgument;
+        };
+        CHECK(rejects(Span<const Guid>()));
+        CHECK(rejects(Span<const Guid>(unsorted)));
+        CHECK(rejects(Span<const Guid>(repeated)));
+        CHECK(rejects(Span<const Guid>(withNull)));
+        CHECK(RewriteLevelPlacementTextIds(registry, access, root, nullptr, &withTexts, owner,
+                                           Span<const Guid>(chosen))
+                  .Error() == ErrorCode::InvalidArgument);
+        CHECK(RewriteLevelPlacementTextIds(registry, access, root, &FindReissueHook, &withTexts,
+                                           AssetId{}, Span<const Guid>(chosen))
+                  .Error() == ErrorCode::InvalidArgument);
+        auto copied = registry.Resolve<Level>(access, root);
+        REQUIRE(copied);
+        const Level* copiedLevel = copied.Value().Get().Value();
+        REQUIRE(!copiedLevel->Actors().IsEmpty());
+        CHECK(RewriteLevelPlacementTextIds(registry, access, copiedLevel->Actors()[0],
+                                           &FindReissueHook, &withTexts, owner,
+                                           Span<const Guid>(chosen))
+                  .Error() == ErrorCode::TypeMismatch);
+        // 거부한 호출은 원소를 바꾸지 않았다.
+        CHECK(copiedLevel->Placements()[0].Get<SavePlacement>()->target.entity == chosenText);
+    }
+
+    CHECK(RewriteLevelPlacementTextIds(world.Objects(), world.Access(), level.Value(),
+                                       &FindReissueHook, &withTexts, owner,
+                                       Span<const Guid>(chosen))
+              .Error() == ErrorCode::InvalidArgument);
+}
 
 // staged 판(Prefab 15.17절)은 게시 판과 같은 결과다: 트랜잭션 안에서 다시 매긴 뒤 Commit한 값과
 // Commit 뒤 게시 판으로 다시 매긴 값이 같다(Actor entityGuid·같은 그래프 값은 새 값, 다른 값은

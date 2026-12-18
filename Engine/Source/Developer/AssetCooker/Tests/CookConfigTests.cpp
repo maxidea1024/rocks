@@ -776,6 +776,76 @@ TEST(CookConfig_TextureProfile) {
     }
 }
 
+// 라이트맵 칸(Docs/Design/Ignis 14.6.9절 IG1c1): 기본값은 둘 다 참, 프로젝트 파일이 칸 하나만
+// 덮음, 둘 다 거짓도 받음(UE와 같이 거부하지 않는다), SHA-256이 두 칸을 포함함, 엔진 파일은
+// 모바일(Android·IOS·IOSSimulator)만 HQ 거짓이고 LQ는 모두 참이다(UE AllowHighQualityLightmaps).
+TEST(CookConfig_LightmapProfile) {
+    ConfigScene scene;
+    REQUIRE(scene.Ready());
+    CookConfigContext context = scene.Context(scene.env.allocator);
+    TargetProfile profile(scene.env.allocator);
+    CookConfigFailure failure;
+    REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json5", "{}"));
+    REQUIRE(scene.Profile("Windows", profile, &failure));
+    CHECK(profile.highQualityLightmaps && profile.lowQualityLightmaps);
+    auto both = HashTargetProfile(context, profile);
+    REQUIRE(both);
+
+    REQUIRE(
+        scene.Write("Project/TargetProfiles/Windows.json5", "{\"highQualityLightmaps\": false}"));
+    REQUIRE(scene.Profile("Windows", profile, &failure));
+    CHECK(!profile.highQualityLightmaps && profile.lowQualityLightmaps);
+    auto lowOnly = HashTargetProfile(context, profile);
+    REQUIRE(lowOnly);
+
+    REQUIRE(
+        scene.Write("Project/TargetProfiles/Windows.json5", "{\"lowQualityLightmaps\": false}"));
+    REQUIRE(scene.Profile("Windows", profile, &failure));
+    CHECK(profile.highQualityLightmaps && !profile.lowQualityLightmaps);
+    auto highOnly = HashTargetProfile(context, profile);
+    REQUIRE(highOnly);
+
+    REQUIRE(scene.Write("Project/TargetProfiles/Windows.json5",
+                        "{\"highQualityLightmaps\": false, \"lowQualityLightmaps\": false}"));
+    REQUIRE(scene.Profile("Windows", profile, &failure));
+    CHECK(!profile.highQualityLightmaps && !profile.lowQualityLightmaps);
+    auto neither = HashTargetProfile(context, profile);
+    REQUIRE(neither);
+    CHECK(both.Value() != lowOnly.Value() && both.Value() != highOnly.Value() &&
+          both.Value() != neither.Value() && lowOnly.Value() != highOnly.Value() &&
+          lowOnly.Value() != neither.Value() && highOnly.Value() != neither.Value());
+
+    // 잘못된 값은 대입 진단이다.
+    REQUIRE(scene.Write("Project/TargetProfiles/Windows.json5", "{\"highQualityLightmaps\": 0}"));
+    auto rejected = scene.Profile("Windows", profile, &failure);
+    CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument &&
+          failure.code == AssetDiagnosticCode::InvalidSetting &&
+          failure.file == CookConfigFile::ProjectProfile && failure.field == CookConfigField::Text);
+
+    // 엔진 기본 파일(저장소 Engine/Config).
+    String engineConfig = EngineConfigFromSource(scene.env.allocator);
+    CookConfigContext real = scene.Context(scene.env.allocator);
+    real.files = &platform::PhysicalFileSystem();
+    real.engineConfigDirectory = engineConfig.View();
+    real.projectConfigDirectory = "cook-config-no-project";
+    struct Expected {
+        const char* id;
+        bool high;
+    };
+
+    const Expected expected[] = {{"Windows", true},
+                                 {"Mac", true},
+                                 {"Android", false},
+                                 {"IOS", false},
+                                 {"IOSSimulator", false}};
+    for (const Expected& item : expected) {
+        TextDiagnostics diagnostics(scene.env.allocator);
+        TargetProfile engine(scene.env.allocator);
+        REQUIRE(ReadTargetProfile(real, item.id, engine, diagnostics, &failure));
+        CHECK(engine.highQualityLightmaps == item.high && engine.lowQualityLightmaps);
+    }
+}
+
 // 에디터 원천 매니페스트 머리(Docs/Design/AssetSystem 22.4절 1): 머리 해시는 asset-cook과 같은
 // HashCookHeader(세 Hash 함수와 같음)이고, 항목·artifact 없이 머리 칸이 같은
 // 프로필·설정으로 쿠킹할 때의 값(프로필·설정·엔진 콘텐츠 해시, 셰이더 설정, 쿠커 버전, backend

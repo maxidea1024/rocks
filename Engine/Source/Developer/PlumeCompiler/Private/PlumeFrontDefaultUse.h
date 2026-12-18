@@ -15,6 +15,9 @@ enum class FrontDefaultUse : uint8 {
     Unused,
     // 연결은 Custom이지만 이름공간 규칙(외부 상수)이 늘 값을 정한다(DefaultPinLinkIgnored를 냈다).
     Ignored,
+    // dataPort 출력의 Custom 연결이다: 그래프 결함 검사만 하고 연결은 컴파일하지 않는다(출력은
+    // 막힌 포트 마커 — 06.12.19절 PUD112).
+    Blocked,
     // 연결을 쓸 수 없다(DefaultPinLinkNotCustom·InvalidDefaultPinMapSource·근원 오류를 냈다 —
     // 출력은 오류 값).
     Failed

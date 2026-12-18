@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 40. A25 볼륨 렌더링 설계(2026-12-13, 개정 347)
+## 40. A25 볼륨 렌더링 설계(2026-12-13, 개정 347·지역 안개 순서 서술 정정 451)
 
 엔진 셰이더 4.24절 A25(볼륨 렌더링)를 들인다. 볼륨 안개(froxel), 지역 안개 볼륨, 광선 축, 볼륨 구름, 이종 볼륨이 대상이다. 단계마다 구현 전에 세부 절을 덧붙인다.
 
@@ -293,10 +293,10 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
     - directional은 view의 주 directional 광원(forward 광원 데이터의 첫 directional — 대기 투과 반영 색)이다. 광원 volumetric 배율은 곱하지 않는다(UE와 같다). 그림자와 sky 가림은 없다.
   - tile 목록 순서대로 L = L·T + Lᵢ, T = T·Tᵢ로 합성한다.
 - **적용(height fog pass).**
-  - fog pass PS가 해석 안개(F) 뒤, 볼륨 안개 결합 전에 F = (LFV.rgb + F.rgb·LFV.a, LFV.a·F.a)로 얹는다(UE `RenderDuringHeightFogPass` 경로).
+  - fog pass PS가 해석 안개(F)에 F = (LFV.rgb + F.rgb·LFV.a, LFV.a·F.a)로 얹는다. 자리는 아래 정정(개정 449)대로 볼륨 주입이면 볼륨 안개 결합 전, 아니면 볼륨 안개 결합·광선 축 가림 뒤 맨 위다.
   - 볼륨 안개가 없으면 UE 기본 경로(fog 뒤에 별도 splat pass를 블렌드)와 결과가 같다. 둘 다 (S·Fa + Frgb)·La + Lrgb로 같은 식이다.
-  - 볼륨 안개가 있으면 순서가 다르다. Rocks는 LFV 위에 볼륨 안개를 결합하고, UE splat은 볼륨 안개 위에 LFV를 얹는다. LFV2가 LFV에서 볼륨 구간을 빼면 두 순서의 결과가 같아진다. LFV1에서는 볼륨 안개와 LFV가 겹치는 구간이 UE 기본 경로와 다를 수 있다(주의).
-  - **UE 순서로 정정(개정 449 — 44.5f절 VC6c1에서 찾음).** 위 주의를 없앤다. fog pass PS는 UE처럼 볼륨 주입(`bFogComposeLocalFogVolumes`)일 때만 LFV를 볼륨 안개 결합 전에 얹는다. 아니면 UE 독립 LFV pass(R/DeferredShadingRenderer.cpp:3826–3839)처럼 볼륨 안개 결합·광선 축 가림 뒤 맨 위에 얹는다(UE splat은 광선 축 가림을 쓰지 않는다). 볼륨 안개가 없으면 결과가 같다. 이 차이는 height fog 주 pass 숨김(VC6c1 — UE `CombineVolumetricFog`가 fog pass 결과를 (0, 1)로 버린다)에서 드러났다: UE에서는 볼륨 주입이 꺼져 있으면 LFV가 남는다. VC6b 구름 늦은 안개(`VolumetricCloudComposeFogOver`)는 이미 이 순서다.
+  - (개정 449 전 서술) 볼륨 안개가 있으면 LFV1 순서(LFV 위에 볼륨 안개 결합)가 UE splat(볼륨 안개 위에 LFV)과 달랐다. 아래 정정으로 없어졌다.
+  - **UE 순서로 정정(개정 449 — 44.5f절 VC6c1에서 찾음).** 위 차이를 없앤다. fog pass PS는 UE처럼 볼륨 주입(`bFogComposeLocalFogVolumes`)일 때만 LFV를 볼륨 안개 결합 전에 얹는다. 아니면 UE 독립 LFV pass(R/DeferredShadingRenderer.cpp:3826–3839)처럼 볼륨 안개 결합·광선 축 가림 뒤 맨 위에 얹는다(UE splat은 광선 축 가림을 쓰지 않는다). 볼륨 안개와 광선 축 가림이 둘 다 없을 때만 옛 순서와 결과가 같다(가림이 있으면 옛 순서는 LFV 내산란에도 가림을 곱했다 — 차이 Lrgb·(1 − mask), 개정 451 장면 LS 지역 안개 run이 본다). 이 차이는 height fog 주 pass 숨김(VC6c1 — UE `CombineVolumetricFog`가 fog pass 결과를 (0, 1)로 버린다)에서 드러났다: UE에서는 볼륨 주입이 꺼져 있으면 LFV가 남는다. VC6b 구름 늦은 안개(`VolumetricCloudComposeFogOver`)는 이미 이 순서다.
   - view에 height fog가 없어도 LFV가 있으면 fog pass를 돈다(해석 안개 = (0, 1)).
   - 투명 물체에는 적용하지 않는다(UE `r.LocalFogVolume.ApplyOnTranslucent` 기본 0 — 읽기 전용 project 설정, 후속).
   - 볼륨 안개 voxel화와 볼륨 구간 제외(`ExcludeDistance`)는 LFV2다. LFV1은 볼륨 안개가 켜져 있어도 해석 평가만 한다(UE `RenderIntoVolumetricFog` 0과 같다).
@@ -404,7 +404,7 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
   - bloom 적용: 흐린 결과를 view 사각형에 그려 장면 색 rgb에 더한다(혼합 One·One, 알파 쓰지 않음 — UE `CW_RGB`).
 - **프레임 위치(두 경로 같음).**
   - 가림은 조명 뒤, 안개 pass 앞이다(UE `RenderLightShaftOcclusion`). 장면의 directional 중 가림 켬인 광원마다 view에 그린다. 여럿이면 광원 순서상 마지막이 남는다(UE와 같다 — 출력 하나를 덮어쓴다).
-  - 안개 pass가 가림 텍스처를 view UV(UV 최소·최대로 자름)로 bilinear 표본해 안개 내산란 rgb에 곱한다. 지역 안개·볼륨 안개 결합 뒤, 노출 전이다(UE HeightFogPixelShader 순서).
+  - 안개 pass가 가림 텍스처를 view UV(UV 최소·최대로 자름)로 bilinear 표본해 안개 내산란 rgb에 곱한다. 볼륨 안개 결합(주입한 지역 안개 포함) 뒤, 주입하지 않는 지역 안개 앞, 노출 전이다(UE HeightFogPixelShader 순서 — 독립 LFV pass는 가림을 쓰지 않는다, 40.5e절 개정 449).
   - bloom은 투명 합성 뒤, 후처리 앞에 광원마다 더한다(UE `RenderLightShaftBloom`).
   - 가림은 MSAA면 resolve된 깊이를, bloom은 resolve된 장면 색을 읽는다.
 - **CPU 참조(`Renderer/LightShaft.h`).** 매개변수 계산(`ComputeLightShaftParameters` — 흐림 원점·종횡비·UV 범위·광원 화면 위치 w)과 pass 넷(다운샘플 둘·방사 흐림·가림 마무리)을 작은 영상에 셰이더와 같은 식(fp64, bilinear 표본 포함)으로 돌린다.

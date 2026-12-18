@@ -1,13 +1,17 @@
 #pragma once
 
+#include <StateTree/Execution/StateTreeActiveStates.h>
+#include <StateTree/Execution/StateTreeTransitionResult.h>
 #include <StateTree/Runtime/StateTreeRuntimeNode.h>
 
 namespace rocks {
 
+class StateTreeExecutionContext;
+
 // task 실행 노드 기반이다(UE FStateTreeTaskBase의 실행 몫 — Docs/Design/StateTree 3.6절). 에셋
-// 값(켜기·전환 우선순위)은 컴파일이 옮기고, 노드 형식이 정하는 동작 표지는 파생 생성자가 protected
-// 칸을 바꾼다(UE 기본값 그대로). 완료에 드는지는 상태의 완료 mask가 가진다. 실행 함수의 인자와
-// 기본 동작은 SR1b가 정한다 — SR1a는 UE 기본 구현 값만 둔다.
+// 값(켜기·전환 우선순위)은 컴파일이 옮기고, 노드 형식이 정하는 동작 마커는 파생 생성자가 protected
+// 칸을 바꾼다(UE 기본값 그대로). 완료에 드는지는 상태의 완료 mask가 가진다. 실행 함수는 실행
+// 문맥과 UE 인자를 받는다(4.2절). instance는 context.InstanceDataAs<T>(*this)로 읽는다.
 //
 // 사용 예:
 //   class MyWaitRuntime final : public StateTreeRuntimeTask {
@@ -65,20 +69,28 @@ public:
         return consideredForScheduling_;
     }
 
-    // 상태에 들어갈 때다(UE EnterState — 기본 Running).
-    virtual StateTreeRunStatus EnterState() const noexcept;
+    // 상태에 들어갈 때다(UE EnterState — 기본 Running). Succeeded·Failed면 상태가 바로 끝난다.
+    virtual StateTreeRunStatus
+    EnterState(StateTreeExecutionContext& context,
+               const StateTreeTransitionResult& transition) const noexcept;
 
     // 상태에서 나갈 때다(UE ExitState — 기본 아무것도 하지 않는다).
-    virtual void ExitState() const noexcept;
+    virtual void ExitState(StateTreeExecutionContext& context,
+                           const StateTreeTransitionResult& transition) const noexcept;
 
-    // 상태가 완료됐을 때다(UE StateCompleted — 기본 아무것도 하지 않는다).
-    virtual void StateCompleted() const noexcept;
+    // 상태가 완료된 뒤 새 상태를 고르기 전이다(UE StateCompleted — 잎에서 뿌리로 역순. 기본
+    // 아무것도 하지 않는다).
+    virtual void StateCompleted(StateTreeExecutionContext& context,
+                                StateTreeRunStatus completionStatus,
+                                const StateTreeActiveStates& completedActiveStates) const noexcept;
 
-    // tick이다(UE Tick — 기본 Running).
-    virtual StateTreeRunStatus Tick() const noexcept;
+    // tick이다(UE Tick — ShouldCallTick일 때만 부른다. 기본 Running).
+    virtual StateTreeRunStatus Tick(StateTreeExecutionContext& context,
+                                    float deltaTime) const noexcept;
 
-    // 전환 판단 때다(UE TriggerTransitions — 기본 아무것도 하지 않는다).
-    virtual void TriggerTransitions() const noexcept;
+    // 전환 판정 때다(UE TriggerTransitions — ShouldAffectTransitions일 때만 부른다. 기본 아무것도
+    // 하지 않는다).
+    virtual void TriggerTransitions(StateTreeExecutionContext& context) const noexcept;
 
 protected:
     StateTreeRuntimeTask() noexcept : StateTreeRuntimeNode(StateTreeNodeKind::Task) {

@@ -5,45 +5,90 @@
 #include <StateTree/StateTreeBuildContext.h>
 
 // 실행 노드 기반의 UE 기본 구현이다(Docs/Design/StateTree 3.6절): task EnterState·Tick은 Running,
-// condition TestCondition은 거짓, 나머지는 아무것도 하지 않는다.
+// condition TestCondition은 거짓, 나머지는 아무것도 하지 않는다. 실행 문맥 인자는
+// Docs/Design/StateTree 4.2절이다.
 namespace rocks {
 
 StateTreeRuntimeNode::~StateTreeRuntimeNode() noexcept = default;
 
 StateTreeRuntimeTask::~StateTreeRuntimeTask() noexcept = default;
 
-StateTreeRunStatus StateTreeRuntimeTask::EnterState() const noexcept {
+StateTreeRunStatus
+StateTreeRuntimeTask::EnterState(StateTreeExecutionContext& context,
+                                 const StateTreeTransitionResult& transition) const noexcept {
+    static_cast<void>(context);
+    static_cast<void>(transition);
     return StateTreeRunStatus::Running;
 }
 
-void StateTreeRuntimeTask::ExitState() const noexcept {
+void StateTreeRuntimeTask::ExitState(StateTreeExecutionContext& context,
+                                     const StateTreeTransitionResult& transition) const noexcept {
+    static_cast<void>(context);
+    static_cast<void>(transition);
 }
 
-void StateTreeRuntimeTask::StateCompleted() const noexcept {
+void StateTreeRuntimeTask::StateCompleted(
+    StateTreeExecutionContext& context, StateTreeRunStatus completionStatus,
+    const StateTreeActiveStates& completedActiveStates) const noexcept {
+    static_cast<void>(context);
+    static_cast<void>(completionStatus);
+    static_cast<void>(completedActiveStates);
 }
 
-StateTreeRunStatus StateTreeRuntimeTask::Tick() const noexcept {
+StateTreeRunStatus StateTreeRuntimeTask::Tick(StateTreeExecutionContext& context,
+                                              float deltaTime) const noexcept {
+    static_cast<void>(context);
+    static_cast<void>(deltaTime);
     return StateTreeRunStatus::Running;
 }
 
-void StateTreeRuntimeTask::TriggerTransitions() const noexcept {
+void StateTreeRuntimeTask::TriggerTransitions(StateTreeExecutionContext& context) const noexcept {
+    static_cast<void>(context);
 }
 
 StateTreeRuntimeCondition::~StateTreeRuntimeCondition() noexcept = default;
 
-bool StateTreeRuntimeCondition::TestCondition() const noexcept {
+bool StateTreeRuntimeCondition::TestCondition(StateTreeExecutionContext& context) const noexcept {
+    static_cast<void>(context);
     return false;
+}
+
+void StateTreeRuntimeCondition::EnterState(
+    StateTreeExecutionContext& context,
+    const StateTreeTransitionResult& transition) const noexcept {
+    static_cast<void>(context);
+    static_cast<void>(transition);
+}
+
+void StateTreeRuntimeCondition::ExitState(
+    StateTreeExecutionContext& context,
+    const StateTreeTransitionResult& transition) const noexcept {
+    static_cast<void>(context);
+    static_cast<void>(transition);
+}
+
+void StateTreeRuntimeCondition::StateCompleted(
+    StateTreeExecutionContext& context, StateTreeRunStatus completionStatus,
+    const StateTreeActiveStates& completedActiveStates) const noexcept {
+    static_cast<void>(context);
+    static_cast<void>(completionStatus);
+    static_cast<void>(completedActiveStates);
 }
 
 StateTreeRuntimeEvaluator::~StateTreeRuntimeEvaluator() noexcept = default;
 
-void StateTreeRuntimeEvaluator::TreeStart() const noexcept {
+void StateTreeRuntimeEvaluator::TreeStart(StateTreeExecutionContext& context) const noexcept {
+    static_cast<void>(context);
 }
 
-void StateTreeRuntimeEvaluator::TreeStop() const noexcept {
+void StateTreeRuntimeEvaluator::TreeStop(StateTreeExecutionContext& context) const noexcept {
+    static_cast<void>(context);
 }
 
-void StateTreeRuntimeEvaluator::Tick() const noexcept {
+void StateTreeRuntimeEvaluator::Tick(StateTreeExecutionContext& context,
+                                     float deltaTime) const noexcept {
+    static_cast<void>(context);
+    static_cast<void>(deltaTime);
 }
 
 TypeRegistry& StateTreeBuildContext::Types() const noexcept {

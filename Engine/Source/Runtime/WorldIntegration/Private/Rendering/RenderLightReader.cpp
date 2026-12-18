@@ -291,6 +291,7 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
             desc.overrideLightColorsWithFogInscatteringColors =
                 settings.overrideLightColorsWithFogInscatteringColors;
             desc.renderInMainPass = settings.renderInMainPass;
+            desc.visibleInReflectionCaptures = settings.visibleInReflectionCaptures;
             desc.visibleInRealTimeSkyCaptures = settings.visibleInRealTimeSkyCaptures;
         })) {
         return read;
