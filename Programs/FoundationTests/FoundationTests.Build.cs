@@ -234,8 +234,9 @@ public abstract class TestsModule : ModuleRules
         // (section 41.3) open levels with the EditorBackend level session test support.
         ["Inspector"] = ["WorldTestFixtures", "AssetTestFixtures", "Curves"],
         // The placement catalog tests list the world, gameplay and navigation actor types and the world fixture placement actors
-        // (Docs/Design/RocksStrata section 36.4).
-        ["LevelEditor"] = ["WorldTestFixtures", "Gameplay", "Navigation"],
+        // (Docs/Design/RocksStrata section 36.4); the level viewport panel tests open a level in the editor asset session scene
+        // (EditorBackend/Tests/EditorAssetSessionTestSupport.h — Docs/Design/RocksStrata section 37.12).
+        ["LevelEditor"] = ["WorldTestFixtures", "AssetTestFixtures", "Gameplay", "Navigation"],
         // The metadata gather tests read the editor metadata fixture types (Docs/Design/Localization section 7.3 "LZ5a2d1 implementation rules").
         // The text-fix-ids tests compute the expected new ids with DeriveDuplicatedTextId ("LZ5c3e2a implementation rules").
         ["LocalizationTools"] = ["ReflectionTestFixtures", "AssetRuntime"],
