@@ -122,7 +122,7 @@ unsigned short ToDetourFlags(NavCrowdUpdateFlags flags) noexcept {
 
 // agent 값을 읽어 Detour 매개변수를 채운다(UE GetAgentParams — 최대 속력·가속은 넣지 않는다).
 // 거부 사유가 있으면 그 문구다(그때 out은 쓰지 않는다).
-const char* ReadAgentParams(const NavCrowdAgent& agent, float maxAgentRadius,
+const char* ReadAgentParams(const INavCrowdAgent& agent, float maxAgentRadius,
                             NavCrowdAgentParams& params, dtCrowdAgentParams& out) noexcept {
     float radius = 0.0f;
     float halfHeight = 0.0f;
@@ -299,7 +299,7 @@ const NavCrowdManager::Record* NavCrowdManager::Find(NavCrowdAgentId id) const n
     return nullptr;
 }
 
-bool NavCrowdManager::IsRegistered(const NavCrowdAgent& agent) const noexcept {
+bool NavCrowdManager::IsRegistered(const INavCrowdAgent& agent) const noexcept {
     for (const Record& record : records_) {
         if (record.agent == &agent) {
             return true;
@@ -1023,7 +1023,7 @@ void NavCrowdManager::EndPlay() noexcept {
     Log::Debug(LogNavigation, "Crowd cleared {Count} agents at EndPlay", count);
 }
 
-NavCrowdAgentId NavCrowdManager::RegisterAgent(NavCrowdAgent& agent) noexcept {
+NavCrowdAgentId NavCrowdManager::RegisterAgent(INavCrowdAgent& agent) noexcept {
     if (RejectInQuery("registration")) {
         return InvalidNavCrowdAgentId;
     }
