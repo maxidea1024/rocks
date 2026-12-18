@@ -15,12 +15,16 @@
 #include <EditorShellApi/EditorShell.h>
 #include <HostConfig/HostSettings.h>
 #include <Launch/EntryPoint.h>
+#include <Localization/Text.h>
 #include <Localization/TextContext.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <ModuleLoader/ProjectManifestPluginCheck.h>
 #include <PlatformWindow/Window.h>
 #include <Progress/ProgressHub.h>
+#include <Progress/ProgressTypes.h>
 #include <SplashScreen/SplashScreen.h>
+#include <SplashScreen/StartupModuleLoads.h>
+#include <SplashScreen/StartupProgress.h>
 #include <TextCatalog/HostTextService.h>
 #include <TextCatalog/StartupCulture.h>
 #include <UiWindowHost/Rendering/StandaloneShaderHost.h>
@@ -46,6 +50,16 @@ constexpr rocks::StringView SplashVersionPrefix = "Rocks Engine ";
 constexpr rocks::usize SplashVersionBytes = 64;
 // 엔진 폴더 경로의 byte 상한이다(FindEngineDirectory).
 constexpr rocks::usize EngineDirectoryBytes = 4096;
+// 시작 진행 단계다(Docs/Design/SplashScreen 7.2a절). 셸이 프레임 경계를 알리지 않으므로
+// FirstFrame은 밝히지 않는다 — Content가 숨긴 주 창의 첫 그리기까지다.
+constexpr rocks::splash::StartupStep StrataStartupSteps[] = {
+    rocks::splash::StartupStep::HostServices, rocks::splash::StartupStep::Shaders,
+    rocks::splash::StartupStep::Content, rocks::splash::StartupStep::FirstFrame};
+// 시작 단계 보정 프로필(SplashScreen 8.2절)의 루트 기준 경로·대상 이름·경로 칸 크기다. 프로젝트가
+// 있으면 프로젝트 폴더, 없으면 엔진 폴더가 루트다.
+constexpr rocks::StringView StrataStartupProfileRelative = "Saved/Startup/StartupProfile.json";
+constexpr rocks::StringView StrataStartupProfileTarget = "RocksStrata";
+constexpr rocks::usize StrataStartupProfilePathBytes = EngineDirectoryBytes + 64;
 // 그래픽 backend 선택이다(`--graphics=D3D11` 등 — BackendName 철자,
 // Docs/Design/RocksStrata 16.12절).
 constexpr rocks::StringView GraphicsArgument = "--graphics=";
@@ -163,6 +177,66 @@ SelectGraphicsBackend(rocks::Span<const rocks::StringView> arguments) noexcept {
     return rocks::Result<rocks::graphics::Backend>::Success(DefaultGraphicsBackend);
 }
 
+// 그래픽 backend·셸·런타임·기능 모듈을 이름으로 싣는다(Docs/Design/RocksStrata 16.12절·22장 STD46·
+// 40.14절 7). 모듈마다 시작 진행 문구를 단다(SplashScreen 7.2a절 — 구간은 이 함수 안에서 닫혀 셸
+// 시작 전에 끝난다). 성공이면 0, 실패면 호스트 종료 코드다(원인은 Error 로그).
+int LoadStrataModules(rocks::ModuleLoader& modules, rocks::graphics::Backend backend,
+                      rocks::graphics::GraphicsBackendRegistry& registry) noexcept {
+    rocks::splash::StartupModuleLoads loads(
+        2 + rocks::Span<const rocks::StringView>(StrataRuntimeModules).Size() +
+        rocks::Span<const rocks::StringView>(StrataFeatureModules).Size());
+    const rocks::StringView backendModule = rocks::graphics::BackendModuleName(backend);
+    loads.Loading(backendModule);
+    const rocks::ModuleLoadReport backendLoaded = modules.Load(backendModule);
+    if (!backendLoaded.IsOk() || registry.Factory(backend) == nullptr) {
+        rocks::Log::Error(rocks::editor::LogRocksStrata,
+                          "The graphics backend module {Module} could not provide a device factory "
+                          "({Message})",
+                          backendModule, rocks::StringView(backendLoaded.message));
+        return GraphicsBackendFailed;
+    }
+
+    loads.Loading(rocks::editor::EditorShell::ModuleName);
+    const rocks::ModuleLoadReport loaded = modules.Load(rocks::editor::EditorShell::ModuleName);
+    if (!loaded.IsOk()) {
+        rocks::Log::Error(rocks::editor::LogRocksStrata,
+                          "The shell module could not load: {Module} at {Stage}: {Message}",
+                          rocks::StringView(loaded.failed), rocks::StringView(loaded.stage),
+                          rocks::StringView(loaded.message));
+        return ShellLoadFailed;
+    }
+
+    for (const rocks::StringView runtime : StrataRuntimeModules) {
+        loads.Loading(runtime);
+        const rocks::ModuleLoadReport runtimeLoaded = modules.Load(runtime);
+        if (!runtimeLoaded.IsOk()) {
+            rocks::Log::Error(rocks::editor::LogRocksStrata,
+                              "The runtime module {Runtime} could not load: {Module} at {Stage}: "
+                              "{Message}",
+                              runtime, rocks::StringView(runtimeLoaded.failed),
+                              rocks::StringView(runtimeLoaded.stage),
+                              rocks::StringView(runtimeLoaded.message));
+            return FeatureLoadFailed;
+        }
+    }
+
+    for (const rocks::StringView feature : StrataFeatureModules) {
+        loads.Loading(feature);
+        const rocks::ModuleLoadReport featureLoaded = modules.Load(feature);
+        if (!featureLoaded.IsOk()) {
+            rocks::Log::Error(rocks::editor::LogRocksStrata,
+                              "The feature module {Feature} could not load: {Module} at {Stage}: "
+                              "{Message}",
+                              feature, rocks::StringView(featureLoaded.failed),
+                              rocks::StringView(featureLoaded.stage),
+                              rocks::StringView(featureLoaded.message));
+            return FeatureLoadFailed;
+        }
+    }
+
+    return 0;
+}
+
 // 호스트 범위 진행 중계다(Docs/Design/RocksStrata 28장 STD98, ProgressReporting 7.1절). 켜지
 // 못하면 Warning이고 끄지 않는다.
 class StrataProgressHub {
@@ -192,18 +266,104 @@ private:
     bool running_ = false;
 };
 
-bool CanHideSplash(void* splash) noexcept {
-    return static_cast<rocks::splash::SplashScreen*>(splash)->CanHide();
+// 시작 화면과 시작 진행이다(Docs/Design/RocksStrata 16.14절, SplashScreen 7.2a절). 셸 넘기기
+// 콜백의 context다. 셸까지 가지 못하고 끝나면 소멸자가 시작 진행을 Abandoned로 닫고 시작 화면을
+// 닫는다.
+struct StrataSplash {
+    StrataSplash() noexcept = default;
+    StrataSplash(const StrataSplash&) = delete;
+    StrataSplash& operator=(const StrataSplash&) = delete;
+
+    ~StrataSplash() noexcept {
+        FinishStartup(rocks::ProgressOutcome::Abandoned);
+    }
+
+    void Enter(rocks::splash::StartupStep step) noexcept {
+        if (startup) {
+            startup.Value().Enter(step);
+        }
+    }
+
+    void FinishStartup(rocks::ProgressOutcome outcome) noexcept {
+        if (startup) {
+            startup.Value().Finish(outcome);
+            startup = rocks::NullOpt;
+        }
+    }
+
+    rocks::Optional<rocks::splash::SplashScreen> screen;
+    rocks::Optional<rocks::splash::StartupProgress> startup;
+    // 셸이 숨긴 주 창을 처음 그렸다(넘기기 판정의 첫 호출 — MarkReady 시점).
+    bool ready = false;
+};
+
+// 셸이 숨긴 주 창을 그린 뒤 부른다. 처음 불릴 때 준비 시점을 찍는다(SP5 — 최소 표시 대기를 단계
+// 시간에서 뺀다).
+bool CanHideSplash(void* context) noexcept {
+    auto& splash = *static_cast<StrataSplash*>(context);
+    if (!splash.ready) {
+        splash.ready = true;
+        if (splash.startup) {
+            splash.startup.Value().MarkReady();
+        }
+    }
+
+    return splash.screen.Value().CanHide();
 }
 
-void HideSplash(void* splash) noexcept {
-    static_cast<rocks::splash::SplashScreen*>(splash)->Hide();
+// 시작 진행을 닫고 시작 화면을 닫는다. 첫 그리기 전에 닫히면(주 창 닫힘·프레임 실패) Abandoned다.
+void HideSplash(void* context) noexcept {
+    auto& splash = *static_cast<StrataSplash*>(context);
+    splash.FinishStartup(splash.ready ? rocks::ProgressOutcome::Succeeded
+                                      : rocks::ProgressOutcome::Abandoned);
+    splash.screen.Value().Hide();
+}
+
+// 시작 진행(시작 작업·단계 구간)을 열어 그 상태 소스를 desc에 준다(SplashScreen 7.2a절). 진행
+// 중계가 켜져 있지 않으면 진행 없이(막대 불확정) 띄운다. 진행 문구는 에디터 UI 언어 문맥으로 푼다.
+void BeginStrataStartup(StrataSplash& splash, rocks::Allocator& allocator,
+                        rocks::StringView profileRoot,
+                        const rocks::TextContextSnapshot& textContext,
+                        rocks::splash::SplashShowDesc& desc) noexcept {
+    const rocks::Text appTitle = rocks::Text::FromValue(SplashTitle);
+    rocks::splash::StartupProgressDesc startupDesc;
+    startupDesc.appTitle = &appTitle;
+    startupDesc.steps = rocks::Span<const rocks::splash::StartupStep>(StrataStartupSteps);
+    char profilePath[StrataStartupProfilePathBytes];
+    rocks::FixedStringBuilder profile{rocks::Span<char>(profilePath)};
+    if (profile.TryAppendFormat("{}/{}", profileRoot, StrataStartupProfileRelative)) {
+        startupDesc.profilePath = profile.View();
+        startupDesc.profileTarget = StrataStartupProfileTarget;
+    } else {
+        rocks::Log::Debug(rocks::editor::LogRocksStrata,
+                          "The startup profile path is too long; step weights are not calibrated");
+    }
+
+    auto begun = rocks::splash::StartupProgress::Begin(allocator, startupDesc);
+    if (!begun) {
+        rocks::Log::Debug(rocks::editor::LogRocksStrata,
+                          "Startup progress is not reported: {Error}",
+                          rocks::ErrorCodeName(begun.Error()));
+        return;
+    }
+
+    if (auto source = begun.Value().MakeSplashSource(allocator, textContext)) {
+        desc.source = source.Value();
+    } else {
+        rocks::Log::Warning(rocks::editor::LogRocksStrata,
+                            "The splash screen shows no startup progress: {Error}",
+                            rocks::ErrorCodeName(source.Error()));
+    }
+
+    splash.startup = rocks::Move(begun.Value());
 }
 
 // Strata 시작 화면을 띄운다(Docs/Design/RocksStrata 16.14절, SplashScreen SP4). 띄우지 않기로
-// 했으면 빈 값(사유는 Debug 로그), 못 띄웠으면 Warning 뒤 빈 값이다(시작은 계속한다).
-rocks::Optional<rocks::splash::SplashScreen>
-ShowStrataSplash(rocks::Allocator& allocator, bool unattended, bool noSplash) noexcept {
+// 했으면 비어 있고(사유는 Debug 로그), 못 띄웠으면 Warning 뒤 비어 있다(시작은 계속한다). 띄웠으면
+// 시작 진행의 HostServices 단계에 들어가 있다.
+void ShowStrataSplash(StrataSplash& splash, rocks::Allocator& allocator, bool unattended,
+                      bool noSplash, rocks::StringView projectDirectory,
+                      const rocks::TextContextSnapshot& textContext) noexcept {
     rocks::splash::SplashVisibilityInput input = rocks::splash::MakeSplashVisibilityInput();
     input.interactiveHost = true;
     input.opensMainWindow = !unattended;
@@ -217,7 +377,7 @@ ShowStrataSplash(rocks::Allocator& allocator, bool unattended, bool noSplash) no
         rocks::Log::Debug(rocks::editor::LogRocksStrata,
                           "The splash screen is not shown ({Reason})",
                           rocks::splash::SplashSkipReasonName(reason));
-        return rocks::NullOpt;
+        return;
     }
 
     char engineDirectory[EngineDirectoryBytes];
@@ -227,9 +387,10 @@ ShowStrataSplash(rocks::Allocator& allocator, bool unattended, bool noSplash) no
             rocks::editor::LogRocksStrata,
             "The splash screen is not shown: the engine folder was not found ({Error})",
             rocks::ErrorCodeName(found.Error()));
-        return rocks::NullOpt;
+        return;
     }
 
+    const rocks::StringView engine(engineDirectory, found.Value());
     char versionText[rocks::EngineVersion::TextBytes];
     const rocks::usize versionLength = rocks::build::CurrentEngineVersion().ToChars(versionText);
     char versionBytes[SplashVersionBytes];
@@ -246,17 +407,22 @@ ShowStrataSplash(rocks::Allocator& allocator, bool unattended, bool noSplash) no
     };
     rocks::splash::SplashShowDesc desc;
     desc.kind = rocks::splash::SplashKind::Strata;
-    desc.engineDirectory = rocks::StringView(engineDirectory, found.Value());
+    desc.engineDirectory = engine;
     desc.texts = texts;
+    BeginStrataStartup(splash, allocator, projectDirectory.IsEmpty() ? engine : projectDirectory,
+                       textContext, desc);
     auto shown = rocks::splash::SplashScreen::Show(allocator, desc);
     if (!shown) {
         rocks::Log::Warning(rocks::editor::LogRocksStrata,
                             "The splash screen could not be shown ({Error})",
                             rocks::ErrorCodeName(shown.Error()));
-        return rocks::NullOpt;
+        // 진행을 보일 곳이 없으니 시작 작업을 닫는다(끝까지 간 시작이 아니다).
+        splash.FinishStartup(rocks::ProgressOutcome::Abandoned);
+        return;
     }
 
-    return rocks::Optional<rocks::splash::SplashScreen>(rocks::Move(shown.Value()));
+    splash.screen = rocks::Move(shown.Value());
+    splash.Enter(rocks::splash::StartupStep::HostServices);
 }
 
 // Strata의 두 TextService다(Docs/Design/Localization 8.3절 "호스트 연결"·8.4절).
@@ -475,11 +641,12 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     StrataProgressHub progressHub(context.DefaultAllocator());
     // 시작 화면은 부트 맨 앞에 띄우고 셸이 주 창 첫 프레임 뒤 닫는다(16.14절). 셸까지 가지 못하고
     // 끝나면 소멸자가 닫는다.
-    rocks::Optional<rocks::splash::SplashScreen> splash =
-        ShowStrataSplash(context.DefaultAllocator(), args.selfTest || args.snapshot,
-                         HasArgument(arguments, NoSplashArgument));
-    if (splash) {
-        args.splash = &splash.Value();
+    StrataSplash splash;
+    ShowStrataSplash(splash, context.DefaultAllocator(), args.selfTest || args.snapshot,
+                     HasArgument(arguments, NoSplashArgument), args.projectDirectory,
+                     textServices.Value().ui->Acquire());
+    if (splash.screen) {
+        args.splash = &splash;
         args.canHideSplash = &CanHideSplash;
         args.hideSplash = &HideSplash;
     }
@@ -507,6 +674,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         }
     } serviceScope{context.Modules()};
 
+    splash.Enter(rocks::splash::StartupStep::Shaders);
     rocks::ui::StandaloneShaderHost shaderHost(context.Modules());
     if (!shaderHost.IsStarted()) {
         return ShaderHostFailed;
@@ -514,53 +682,15 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
 
     ReportProjectModules(project, context.Modules());
 
-    const rocks::StringView backendModule =
-        rocks::graphics::BackendModuleName(args.graphicsBackend);
-    const rocks::ModuleLoadReport backendLoaded = context.Modules().Load(backendModule);
-    if (!backendLoaded.IsOk() || graphicsBackends.Factory(args.graphicsBackend) == nullptr) {
-        rocks::Log::Error(rocks::editor::LogRocksStrata,
-                          "The graphics backend module {Module} could not provide a device factory "
-                          "({Message})",
-                          backendModule, rocks::StringView(backendLoaded.message));
-        return GraphicsBackendFailed;
+    splash.Enter(rocks::splash::StartupStep::Content);
+    if (const int failed =
+            LoadStrataModules(context.Modules(), args.graphicsBackend, graphicsBackends);
+        failed != 0) {
+        return failed;
     }
 
-    const rocks::ModuleLoadReport loaded =
-        context.Modules().Load(rocks::editor::EditorShell::ModuleName);
-    if (!loaded.IsOk()) {
-        rocks::Log::Error(rocks::editor::LogRocksStrata,
-                          "The shell module could not load: {Module} at {Stage}: {Message}",
-                          rocks::StringView(loaded.failed), rocks::StringView(loaded.stage),
-                          rocks::StringView(loaded.message));
-        return ShellLoadFailed;
-    }
-
-    for (const rocks::StringView runtime : StrataRuntimeModules) {
-        const rocks::ModuleLoadReport runtimeLoaded = context.Modules().Load(runtime);
-        if (!runtimeLoaded.IsOk()) {
-            rocks::Log::Error(rocks::editor::LogRocksStrata,
-                              "The runtime module {Runtime} could not load: {Module} at {Stage}: "
-                              "{Message}",
-                              runtime, rocks::StringView(runtimeLoaded.failed),
-                              rocks::StringView(runtimeLoaded.stage),
-                              rocks::StringView(runtimeLoaded.message));
-            return FeatureLoadFailed;
-        }
-    }
-
-    for (const rocks::StringView feature : StrataFeatureModules) {
-        const rocks::ModuleLoadReport featureLoaded = context.Modules().Load(feature);
-        if (!featureLoaded.IsOk()) {
-            rocks::Log::Error(rocks::editor::LogRocksStrata,
-                              "The feature module {Feature} could not load: {Module} at {Stage}: "
-                              "{Message}",
-                              feature, rocks::StringView(featureLoaded.failed),
-                              rocks::StringView(featureLoaded.stage),
-                              rocks::StringView(featureLoaded.message));
-            return FeatureLoadFailed;
-        }
-    }
-
+    // 셰이더 고정·셸 시작(장치·주 창·기본 화면)부터 첫 그리기까지다(SplashScreen 7.2a절).
+    splash.Enter(rocks::splash::StartupStep::FirstFrame);
     if (!shaderHost.Freeze()) {
         return ShaderHostFailed;
     }

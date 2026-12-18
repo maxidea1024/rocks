@@ -249,6 +249,7 @@ bool AudioDeviceContext::IsMixCommand(ControlCommandType type) noexcept {
     case ControlCommandType::SetSignalBusSend:
     case ControlCommandType::WatchGraphOutput:
     case ControlCommandType::UnwatchGraphOutput:
+    case ControlCommandType::SetPlaybackPaused:
         return false;
     }
 
@@ -309,6 +310,7 @@ void AudioDeviceContext::ApplyMixCommand(const ControlCommand& command, uint64 n
     case ControlCommandType::SetSignalBusSend:
     case ControlCommandType::WatchGraphOutput:
     case ControlCommandType::UnwatchGraphOutput:
+    case ControlCommandType::SetPlaybackPaused:
         break;
     }
 }

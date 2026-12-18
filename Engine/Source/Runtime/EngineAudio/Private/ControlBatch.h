@@ -66,7 +66,9 @@ enum class ControlCommandType : uint8 {
     // SoundGraph 출력 감시(3.57.44절 f7a1b — handle·graphInput(값 출력 번호)·graphWatch)와 놓기
     // (graphWatch).
     WatchGraphOutput,
-    UnwatchGraphOutput
+    UnwatchGraphOutput,
+    // 재생별 일시정지(3.58.2절 — handle·paused).
+    SetPlaybackPaused
 };
 
 // 재생 중 모듈레이션 routing 바꾸기 방식이다(UE SetModulationRouting·Add·Remove).
@@ -125,6 +127,8 @@ struct ControlCommand {
     SoundCategoryChainRef category;
     bool alwaysPlay = false;
     bool isUiSound = false;
+    // Play: 재생별 일시정지로 연다(PlayOptions::startPaused). SetPlaybackPaused: 새 값(3.58.2절).
+    bool paused = false;
     // 리버브 send를 켤지(재생 옵션 OR 사운드 — 분류 reverb와 OR, 3.48.3절)다.
     bool reverb = false;
     float lowPassFrequency = MaxAttenuationFilterFrequency;

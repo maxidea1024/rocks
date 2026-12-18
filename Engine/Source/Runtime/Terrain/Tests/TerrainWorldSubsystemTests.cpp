@@ -1,9 +1,9 @@
 // 지형 World 색인 시험이다(Docs/Design/Terrain 2.7절 TN2c1·12.1절 "등록·질의"): 등록 순서와
-// 관계없는 같은 표(region 먼저·주인 나중 — 복사·맞춤·재저장 목록 포함), Spawn Transform으로 놓은
-// 지형의 맞춤, GUID null·크기 다른 proxy, 주인 둘(두 번째 해제), 같은 자리 region 순서, 겹친·배수
-// 아닌 component, 칸 범위, 나중에 더한·따로 파괴한 component, 해제 뒤 비움, World API 밖 파괴,
-// 게임 World, subsystem 없는 World, LOD 그룹(region 먼저 온 키 포함), 칠 layer 사용 표·병합 예약
-// 표(TN2c2a — 에디터 데이터 빌드).
+// 관계없는 같은 테이블(region 먼저·주인 나중 — 복사·맞춤·재저장 목록 포함), Spawn Transform으로
+// 놓은 지형의 맞춤, GUID null·크기 다른 proxy, 주인 둘(두 번째 해제), 같은 자리 region 순서,
+// 겹친·배수 아닌 component, 칸 범위, 나중에 더한·따로 파괴한 component, 해제 뒤 비움, World API 밖
+// 파괴, 게임 World, subsystem 없는 World, LOD 그룹(region 먼저 온 키 포함), 칠 layer 사용
+// 테이블·병합 예약 테이블(TN2c2a — 에디터 데이터 빌드).
 #include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/Rotator.h>
@@ -45,15 +45,15 @@ constexpr uint32 TerrainIndexOtherLodGroup = 5;
 constexpr double TerrainIndexStrayX = 5000.0;
 constexpr uint64 TerrainIndexGrassLayerHigh = 0x6772617373303031ull;
 constexpr uint64 TerrainIndexGrassLayerLow = 0x0123456789abcdefull;
-// TerrainMergeKind 표지 밖 값이다(RequestMerge 거부 시험).
-constexpr uint8 TerrainIndexUnknownMergeBit = 4;
+// TerrainMergeKind 마커 밖 값이다(RequestMerge 거부 시험).
+constexpr uint8 TerrainIndexUnknownMergeBit = 8;
 constexpr double TerrainIndexStrayYawDegrees = 75.0;
 constexpr double TerrainIndexOwnerX = 1000.0;
 constexpr double TerrainIndexYawDegrees = 30.0;
 constexpr double TerrainIndexScale = 100.0;
 constexpr int32 TerrainIndexUnalignedX = 10;
 constexpr double TerrainIndexStep = 1.0 / 60.0;
-// 표 모양 비교의 칸 범위다(키 0–3 × 0–2).
+// 테이블 모양 비교의 칸 범위다(키 0–3 × 0–2).
 constexpr int32 TerrainIndexShapeWidth = 4;
 constexpr int32 TerrainIndexShapeHeight = 3;
 constexpr usize TerrainIndexShapeRegions = 4;
@@ -145,7 +145,7 @@ Result<ObjectHandle> TerrainIndexSpawn(World& world, const TerrainIndexActor& de
     return Result<ObjectHandle>::Success(actor);
 }
 
-// 표 모양이다(handle 없이 두 World를 비교한다).
+// 테이블 모양이다(handle 없이 두 World를 비교한다).
 struct TerrainIndexShape {
     bool hasOwner = false;
     usize components = 0;
@@ -257,8 +257,8 @@ Result<void> TerrainIndexBuildScene(World& world, const uint32 (&order)[3],
 
 } // namespace
 
-// 주인 먼저와 region 먼저가 같은 표를 만든다: region은 sectionBase (x, y) 순, 칸 표·범위가 같다.
-// 편집 World에서는 둘이 만나는 순간 region을 맞춘다 — 다른 공유 값(castShadow)을 쓰고 Warning
+// 주인 먼저와 region 먼저가 같은 테이블을 만든다: region은 sectionBase (x, y) 순, 칸 테이블·범위가
+// 같다. 편집 World에서는 둘이 만나는 순간 region을 맞춘다 — 다른 공유 값(castShadow)을 쓰고 Warning
 // 하나, transform을 고치고 Info 하나(region마다), component 렌더 값도 따라온다(UE FixupSharedData·
 // FixupProxiesTransform).
 TEST(Terrain_InfoIsTheSameInAnyRegistrationOrder) {
@@ -405,9 +405,9 @@ TEST(Terrain_InfoSkipsNullGuidAndRejectsOtherSizes) {
     REQUIRE(world.Shutdown());
 }
 
-// 같은 GUID의 두 번째 주인은 Warning이고 첫 주인이 남지만 그 component는 칸 표에 든다(UE와 같다).
-// 같은 칸의 두 번째 component와 sectionBase가 크기의 배수가 아닌 component는 Error와 함께 넣지
-// 않는다(먼저 온 것이 남는다).
+// 같은 GUID의 두 번째 주인은 Warning이고 첫 주인이 남지만 그 component는 칸 테이블에 든다(UE와
+// 같다). 같은 칸의 두 번째 component와 sectionBase가 크기의 배수가 아닌 component는 Error와 함께
+// 넣지 않는다(먼저 온 것이 남는다).
 TEST(Terrain_InfoKeepsTheFirstOwnerAndComponent) {
     TerrainTestLogs logs;
     TerrainTestWorld fixture;
@@ -623,7 +623,8 @@ TEST(Terrain_InfoWithoutSubsystemIsQuiet) {
     REQUIRE(world.Shutdown());
 }
 
-// LOD 그룹 구성원은 GUID 순이고 키 0은 빈 목록이다. 주인의 lodGroupKey 편집과 undo가 표를 고친다.
+// LOD 그룹 구성원은 GUID 순이고 키 0은 빈 목록이다. 주인의 lodGroupKey 편집과 undo가 테이블을
+// 고친다.
 TEST(Terrain_InfoLodGroupMembers) {
     TerrainTestLogs logs;
     TerrainTestWorld fixture;
@@ -714,10 +715,10 @@ TEST(Terrain_InfoLodGroupMembers) {
 }
 
 #if ROCKS_WITH_EDITOR_DATA
-// 칠 layer 사용 표는 주인 targetLayers 순서이고, 이름이 "Hole"인 빈 자리는 구멍 layer로 채운다(UE
-// UpdateLayerInfoMapInternal — layer info가 이미 있는 Hole은 그대로). region만 있으면 비어 있다.
-// 주인 편집(AfterEdit)과 targetLayers undo(AfterUndo)가 다시 만들고, region 편집은 다시 만들지
-// 않으며, 주인이 빠지면 비운다.
+// 칠 layer 사용 테이블은 주인 targetLayers 순서이고, 이름이 "Hole"인 빈 자리는 구멍 layer로
+// 채운다(UE UpdateLayerInfoMapInternal — layer info가 이미 있는 Hole은 그대로). region만 있으면
+// 비어 있다. 주인 편집(AfterEdit)과 targetLayers undo(AfterUndo)가 다시 만들고, region 편집은 다시
+// 만들지 않으며, 주인이 빠지면 비운다.
 TEST(Terrain_InfoListsTheOwnerPaintLayers) {
     TerrainTestLogs logs;
     TerrainTestWorld fixture;
@@ -778,8 +779,8 @@ TEST(Terrain_InfoListsTheOwnerPaintLayers) {
                          EditChangeKind::Committed, origin);
     };
 
-    // Rock을 hook 없이 뺀다. region 편집은 표를 다시 만들지 않고, 주인 편집은 다시 만든다. region의
-    // lodGroupKey는 상속 필드라 주인 → region 복사(Propagation)로만 바뀐다(TN2b2b2 잠금).
+    // Rock을 hook 없이 뺀다. region 편집은 테이블을 다시 만들지 않고, 주인 편집은 다시 만든다.
+    // region의 lodGroupKey는 상속 필드라 주인 → region 복사(Propagation)로만 바뀐다(TN2b2b2 잠금).
     REQUIRE(world.With<TerrainProxy>(owner.Value(), [&](TerrainProxy& proxy) noexcept {
         CHECK(proxy.targetLayers.Erase(rock));
     }));
@@ -789,7 +790,7 @@ TEST(Terrain_InfoListsTheOwnerPaintLayers) {
     CHECK(info->LayerCount() == 2u);
     CHECK(info->FindLayer(rock) == nullptr);
 
-    // targetLayers undo가 표를 되돌린다.
+    // targetLayers undo가 테이블을 되돌린다.
     const Guid fields[] = {layersField};
     DetachedValue* const boxes[] = {&before};
     const UndoTarget undo[] = {
@@ -817,9 +818,9 @@ TEST(Terrain_InfoListsTheOwnerPaintLayers) {
     REQUIRE(world.Shutdown());
 }
 
-// 병합 예약 표: 같은 component 예약은 OR로 합치고, 꺼내기는 칸 키 행 우선(y 다음 x)으로 담고 표를
-// 비운다. 없는 지형·칸 표에 없는 component는 NotFound, 종류 None·모르는 표지는 InvalidArgument다.
-// component가 칸 표에서 빠지면 그 예약도 지운다.
+// 병합 예약 테이블: 같은 component 예약은 OR로 합치고, 꺼내기는 칸 키 행 우선(y 다음 x)으로 담고
+// 테이블을 비운다. 없는 지형·칸 테이블에 없는 component는 NotFound, 종류 None·모르는 마커는
+// InvalidArgument다. component가 칸 테이블에서 빠지면 그 예약도 지운다.
 TEST(Terrain_InfoMergeRequests) {
     TerrainTestLogs logs;
     TerrainTestWorld fixture;

@@ -1130,7 +1130,7 @@ ColorComparison CompareColors(const char* label, const render::RenderView& view,
 // GPU 자원
 // ---------------------------------------------------------------------------------------------
 
-// 장치 자원을 잇지 못한 예약 handle을 표에서 뺀다(실패 경로 — 장치 자원이 없어 바로 뺀다).
+// 장치 자원을 잇지 못한 예약 handle을 테이블에서 뺀다(실패 경로 — 장치 자원이 없어 바로 뺀다).
 void AbandonHandle(render::RenderHandleTable& handles, render::RenderHandle handle) noexcept {
     if (handles.BeginRetire(handle)) {
         (void)handles.Remove(handle);
@@ -1178,7 +1178,7 @@ Vec3d FaceTangent(const Vec3d& normal) noexcept {
     return (axis - normal * Dot(axis, normal)).NormalizedOr(Vec3d(1.0, 0.0, 0.0));
 }
 
-// 머티리얼 pass용 메시다(21.5절 location 표): 위치·UV는 내장 정점 버퍼(stride 36, offset 0·12),
+// 머티리얼 pass용 메시다(21.5절 location 테이블): 위치·UV는 내장 정점 버퍼(stride 36, offset 0·12),
 // tangent·법선은 따로 만든 Byte4Snorm 버퍼(면 법선, tangent는 FaceTangent — w = 1), 색은 없다(공용
 // 기본 stream 흰색).
 struct MaterialMesh {
@@ -1262,7 +1262,7 @@ render::RenderMeshDesc MeshDescOf(const MaterialMesh& mesh, bool plane) noexcept
     return desc;
 }
 
-// 쿠킹 텍스처를 장치에 올려 handle 표에 잇는다(lane 없이 — RenderBase 6.5절 업로드 입력 경로).
+// 쿠킹 텍스처를 장치에 올려 handle 테이블에 잇는다(lane 없이 — RenderBase 6.5절 업로드 입력 경로).
 struct UploadedTexture {
     ObjectHandle object;
     render::RenderHandle handle;
@@ -1494,7 +1494,7 @@ render::RenderSubsurfaceProfileId ProfileIdAt(usize position) noexcept {
     return render::RenderSubsurfaceProfileId{SlotHandle{static_cast<uint32>(position), 1}};
 }
 
-// 머티리얼 object(시험 머티리얼 index)의 profile 표를 월드 경로와 같은 규칙으로 풀어
+// 머티리얼 object(시험 머티리얼 index)의 profile 테이블을 월드 경로와 같은 규칙으로 풀어
 // content.profiles(에셋마다 하나)와 그 머티리얼의 profile id에 넣는다(Renderer 32.6.12절). 실패는
 // 원인을 찍고 거짓이다(풀기 실패, override — 시험 머티리얼은 Material이라 없다, 칸 수 상한, 할당).
 // 에셋 Registry 접근 범위 안에서 부른다.
@@ -1585,7 +1585,7 @@ struct LitCascade {
     double texel = 0.0;
 };
 
-// 읽지 못한 culling 표지다.
+// 읽지 못한 culling 마커다.
 constexpr uint32 NoCullingFlag = 0xFFFF'FFFFu;
 
 // 넷째 프레임에 장면 E에 넣는 height fog다(28.2절 RS5a — 두 층·시작 거리·방향성·최대 불투명도를
@@ -1887,7 +1887,7 @@ struct SceneRun {
     LitShadow shadows[SceneELightCount];
     // view마다(0 Forward+, 1 Deferred — 각자 CSM) 단이다.
     LitCascade cascades[2][render::MaxShadowCascades];
-    // 셋째 프레임 장면 D view 0의 occlusion 여부와 벽 뒤 인스턴스 표지(27.8절 — 없으면 NoFlag)다.
+    // 셋째 프레임 장면 D view 0의 occlusion 여부와 벽 뒤 인스턴스 마커(27.8절 — 없으면 NoFlag)다.
     bool sceneDOcclusion = false;
     uint32 hiddenMaskedFlag = NoCullingFlag;
     uint32 hiddenWpoFlag = NoCullingFlag;
@@ -2465,7 +2465,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     render::RenderHandle exportedLitDepth;
     render::RenderHandle exportedDeferredLitDepth;
     render::RenderHandle exportedGBufferA;
-    // 셋째 프레임 장면 D view 0의 culling 표지(27.8절)와 벽 뒤 인스턴스 후보 번호다.
+    // 셋째 프레임 장면 D view 0의 culling 마커(27.8절)와 벽 뒤 인스턴스 후보 번호다.
     render::RenderHandle exportedFlags;
     uint32 hiddenCandidates[2] = {NoCullingFlag, NoCullingFlag};
     uint32 flagCount = 0;
@@ -2679,7 +2679,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     ambientOcclusionDecalAdd.desc.decalToWorld = AmbientOcclusionDecalBox();
     ambientOcclusionDecalAdd.desc.material = MaterialIdOf(TestMaterial::DecalOcclusion);
     ambientOcclusionDecalAdd.desc.fadeScreenSize = 0.0;
-    // decal 기준 프레임은 AO 시험이 뺀 광원 다섯을 다시 넣고(30.5절 개정 148 — 표 규칙상
+    // decal 기준 프레임은 AO 시험이 뺀 광원 다섯을 다시 넣고(30.5절 개정 148 — 테이블 규칙상
     // generation을 올린다), base color·법선 decal 위 시험 광원 둘을 더한다(개정 149 — decal 신호가
     // 경로 허용의 두 배를 넘는다).
     render::RenderLightAdd decalLightAdds[SceneELightCount + DecalTestLightCount];
@@ -2895,7 +2895,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
             Check(ok, "scene D applies, uploads and adds the scene passes with a scene color");
             if (ok) {
                 out.view = renderer.Views()[0].view;
-                // 장면 D view 0의 가시 행(후보 순 — 셋째 프레임 표지 대조, 뒤 장면 적용 전에
+                // 장면 D view 0의 가시 행(후보 순 — 셋째 프레임 마커 대조, 뒤 장면 적용 전에
                 // 복사한다).
                 sceneDRows.Clear();
                 (void)sceneDRows.TryAppend(renderer.Views()[0].visibleRows.View());
@@ -3366,7 +3366,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     RetireHandle(device, handles, exportedDepth, removals);
     RetireHandle(device, handles, exportedColor, removals);
     RetireHandle(device, handles, exportedSwapped, removals);
-    // 벽 뒤 인스턴스 표지(27.8절)다.
+    // 벽 뒤 인스턴스 마커(27.8절)다.
     if (auto flagBuffer = handles.Buffer(exportedFlags); flagBuffer && flagCount > 0) {
         Array<uint32> flags(allocator);
         if (flags.TryResize(flagCount) &&
@@ -3551,7 +3551,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     const render::RendererGpu::SkyLightHandles skyHandles = gpu.LatestSkyLight(idE);
     out.skyLightCubeSize = skyHandles.size;
     // 렌더러의 선택 함수를 거치지 않고 UE 규칙(SystemTextures.cpp:539–543)으로 따로 정한다 — 선택이
-    // 틀리면 CPU 참조 표의 양자화가 달라 장면 E 대조가 어긋난다.
+    // 틀리면 CPU 참조 테이블의 양자화가 달라 장면 E 대조가 어긋난다.
     out.preintegratedGfFormat =
         graphics::HasPixelFormatCaps(device.GetPixelFormatCaps(graphics::PixelFormat::RG16Unorm),
                                      graphics::PixelFormatCaps::Sampled |
@@ -4183,7 +4183,7 @@ const SceneInstance SceneSupplyDBufferOpaque[] = {
      Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, -90.0, 0.0), Vec3d(70.0, -250.0, -65.0))}};
 constexpr uint32 SceneSupplyDBufferOpaqueCount =
     sizeof(SceneSupplyDBufferOpaque) / sizeof(SceneSupplyDBufferOpaque[0]);
-// 면마다의 probe 표지다(벽은 probe가 아니다).
+// 면마다의 probe 마커다(벽은 probe가 아니다).
 constexpr uint8 SceneSupplyDBufferMarks[SceneSupplyDBufferOpaqueCount] = {
     SceneSupplyNoPlane, SceneSupplyDBufferColorProbe, SceneSupplyDBufferNormalProbe,
     SceneSupplyDBufferSurfaceProbe, SceneSupplyDBufferAlphaProbe};
@@ -4244,7 +4244,7 @@ constexpr uint32 SceneSupplyDBufferCount = 3;
 constexpr uint32 SceneSupplyExportCount = SceneSupplyDBufferAExport + SceneSupplyDBufferCount;
 constexpr render::RenderSceneId SceneSupplySceneId{8, 8, 0};
 
-// 윤곽(래스터 덮임이 픽셀 중심 판정과 갈릴 수 있는 픽셀)이다. 8-이웃과 원래 표지가 다른 표지 있는
+// 윤곽(래스터 덮임이 픽셀 중심 판정과 갈릴 수 있는 픽셀)이다. 8-이웃과 원래 마커가 다른 마커 있는
 // 픽셀을 SceneSupplySilhouette로 바꾼다.
 void MarkSceneSupplySilhouettes(const IntVec2& bufferSize, Array<uint8>& marks) noexcept {
     Array<uint8> original(marks.GetAllocator());
@@ -4281,8 +4281,8 @@ void MarkSceneSupplySilhouettes(const IntVec2& bufferSize, Array<uint8>& marks) 
     }
 }
 
-// 장면 S plane 표지와 plane 픽셀의 view 깊이(cm), 정점 probe 픽셀의 정점 가중이다. 픽셀 중심
-// 광선으로 view 사각형 안만 정하고(밖은 NoPlane), 8-이웃과 표지가 다른 plane 픽셀은
+// 장면 S plane 마커와 plane 픽셀의 view 깊이(cm), 정점 probe 픽셀의 정점 가중이다. 픽셀 중심
+// 광선으로 view 사각형 안만 정하고(밖은 NoPlane), 8-이웃과 마커가 다른 plane 픽셀은
 // 윤곽(Silhouette)이다.
 void ReferenceSceneSupplyPlanes(const render::RenderView& view, Array<uint8>& marks,
                                 Array<float>& pixelDepth, Array<float>& vertexWeights) noexcept {
@@ -4342,8 +4342,8 @@ void ReferenceSceneSupplyPlanes(const render::RenderView& view, Array<uint8>& ma
     MarkSceneSupplySilhouettes(view.bufferSize, marks);
 }
 
-// 장면 S DBuffer view 픽셀의 probe 표지다(28.7.2절 RS5f2b — 픽셀 중심 광선이 맞은 가장 가까운
-// DBuffer 면의 표지, view 사각형 밖과 벽은 SceneSupplyNoPlane, 이웃과 다른 probe 픽셀은 윤곽).
+// 장면 S DBuffer view 픽셀의 probe 마커다(28.7.2절 RS5f2b — 픽셀 중심 광선이 맞은 가장 가까운
+// DBuffer 면의 마커, view 사각형 밖과 벽은 SceneSupplyNoPlane, 이웃과 다른 probe 픽셀은 윤곽).
 void ReferenceSceneSupplyDBufferProbes(const render::RenderView& view,
                                        Array<uint8>& marks) noexcept {
     const double frontSign = FrontSign();
@@ -4740,7 +4740,7 @@ void RunSceneSupplyFrames(graphics::Device& device, Allocator& allocator,
                     }
 
                     // Forward+ DBuffer view의 DBuffer다(decal이 보이므로 view 크기 셋이어야 한다 —
-                    // 28.7.2절 RS5f2b). probe 표지도 여기서 낸다.
+                    // 28.7.2절 RS5f2b). probe 마커도 여기서 낸다.
                     if (index >= SceneSupplyDBufferForwardView) {
                         if (view.dbufferProbes.TryResize(pixels)) {
                             ReferenceSceneSupplyDBufferProbes(rendered, view.dbufferProbes);
@@ -6375,6 +6375,8 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     desc.volumetricCloud.cloudShadowOnForwardLitTranslucent =
         VolumetricCloudSceneTranslucentFlag(mode);
     desc.volumetricCloud.cloudShadowOnSingleLayerWater = VolumetricCloudSceneWaterFlag(mode);
+    // capture run(44.5f절 VC6c2)의 반사 capture cube 크기다.
+    desc.reflectionCaptureResolution = VolumetricCloudCaptureResolution;
     desc.scheduler = &scheduler;
     desc.frameSlots = render::DefaultFrameSlots;
     desc.gpuSceneCapacity = 64;
@@ -6492,6 +6494,21 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
             Span<const render::RenderLocalFogVolumeAdd>(&localFog, 1);
     }
 
+    // capture run(44.5f절 VC6c2)은 원점에 반사 capture를 둔다(첫 프레임에 찍는다). 비실시간 sky
+    // light capture run은 sky light를 구름과 함께 첫 프레임에 넣는다(그때 장면을 찍는다).
+    render::RenderReflectionCaptureAdd captureAdd;
+    captureAdd.id = render::RenderReflectionCaptureId{SlotHandle{0, 1}};
+    captureAdd.desc.influenceRadius = VolumetricCloudCaptureInfluenceRadius;
+    if (VolumetricCloudSceneCapture(mode)) {
+        packet.changes.reflectionCaptureAdds =
+            Span<const render::RenderReflectionCaptureAdd>(&captureAdd, 1);
+    }
+
+    if (VolumetricCloudSceneCapturedSky(mode)) {
+        packet.changes.skyLightChanged = true;
+        packet.changes.skyLight = VolumetricCloudSceneSkyLight(mode);
+    }
+
     if (withCloud) {
         packet.changes.volumetricCloudChanged = true;
         packet.changes.volumetricCloud = VolumetricCloudSceneCloud();
@@ -6511,7 +6528,8 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         packet.changes.volumetricCloud.material = MaterialIdOf(cloudMaterial);
         // 대기 run은 구름을 그리지 않고 맵만 만든다(Renderer.cpp volumetricCloudShadowWanted는 주
         // pass 그리기와 따로 본다).
-        packet.changes.volumetricCloud.renderInMainPass = !sky;
+        packet.changes.volumetricCloud.renderInMainPass =
+            !sky && mode != VolumetricCloudSceneMode::CloudCaptureHidden;
     }
 
     if (atmosphere) {
@@ -6599,7 +6617,8 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         if (ok) {
             cloudExported = !outputs[0].volumetricCloudColor.IsNull() &&
                             !outputs[0].volumetricCloudDepth.IsNull();
-            Check(cloudExported == (withCloud && !sky),
+            Check(cloudExported ==
+                      (withCloud && !sky && mode != VolumetricCloudSceneMode::CloudCaptureHidden),
                   "scene CL traces the volumetric cloud exactly when the main pass draws one");
         }
 
@@ -6762,6 +6781,60 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
                              out.skyAoMap);
             Check(skyAoRead, "scene CS cloud sky AO maps read back");
             out.skyAoPresent = skyAoRead;
+        }
+
+        // capture run(44.5f절 VC6c2): 반사 capture는 렌더러가 시험 readback으로 export한 face 장면
+        // 색 cube(필터 전 mip 0)와 face view, 첫 face view의 capture 구름 그림자 맵 공간을 읽는다.
+        if (VolumetricCloudSceneCapture(mode)) {
+            const render::RendererGpu::ReflectionCaptureHandles captures =
+                gpu.LatestReflectionCaptures(VolumetricCloudSceneId);
+            auto faces = handles.Texture(captures.faces);
+            const usize bytes =
+                usize{render::CubeFaceCount} * captures.size * captures.size * 4 * sizeof(uint16);
+            const bool read =
+                faces && captures.size == VolumetricCloudCaptureResolution &&
+                out.captureFaces.TryResize(bytes) &&
+                device.ReadTexture(faces.Value(), 0, 0, out.captureFaces.View()).IsOk();
+            Check(read, "scene CL capture run reads back its reflection capture faces");
+            out.captureSize = read ? captures.size : 0u;
+            Check(out.captureViews.TryResize(VolumetricCloudCaptureFaceCount).IsOk(),
+                  "scene CL capture run allocates its capture face views");
+            uint32 faceViews = 0;
+            for (const render::RenderViewResult& captureView : renderer.Views()) {
+                if (!captureView.reflectionCapture || captureView.skyLightCapture ||
+                    captureView.captureFace >= out.captureViews.Size()) {
+                    continue;
+                }
+
+                out.captureViews[captureView.captureFace] = captureView.view;
+                ++faceViews;
+                if (captureView.captureFace == 0) {
+                    out.captureFrameIndexMod8 = captureView.constants.frameIndexMod8;
+                    out.captureCloudSettings = captureView.volumetricCloudSettings;
+                    const render::RendererGpu::VolumetricCloudShadowHandles captureShadow =
+                        gpu.LatestVolumetricCloudShadow(VolumetricCloudSceneId, captureView.view.id,
+                                                        0);
+                    out.captureShadowPresent = !captureShadow.map.IsNull();
+                    out.captureShadowSpace = captureShadow.space;
+                }
+            }
+
+            Check(faceViews == VolumetricCloudCaptureFaceCount,
+                  "scene CL capture run renders the six capture face views");
+        }
+
+        // 비실시간 sky light capture run은 sky light cube mip 0을 읽는다.
+        if (VolumetricCloudSceneCapturedSky(mode)) {
+            const render::RendererGpu::SkyLightHandles skyHandles =
+                gpu.LatestSkyLight(VolumetricCloudSceneId);
+            auto skyCube = handles.Texture(skyHandles.cube);
+            const usize bytes = usize{render::CubeFaceCount} * skyHandles.size * skyHandles.size *
+                                4 * sizeof(uint16);
+            const bool read =
+                skyCube && skyHandles.size != 0 && out.captureFaces.TryResize(bytes) &&
+                device.ReadTexture(skyCube.Value(), 0, 0, out.captureFaces.View()).IsOk();
+            Check(read, "scene CL sky light capture run reads back its sky light cube");
+            out.captureSize = read ? skyHandles.size : 0u;
         }
     }
 
@@ -8908,7 +8981,8 @@ void RunNoiseScene(graphics::Device& device, Allocator& allocator,
         return;
     }
 
-    // 내장 팩 noise 텍스처가 장치에서 RenderBase 표와 byte 단위로 같은가(11.5절 — 값 대조의 전제).
+    // 내장 팩 noise 텍스처가 장치에서 RenderBase 테이블과 byte 단위로 같은가(11.5절 — 값 대조의
+    // 전제).
     {
         const render::BuiltinTexture sources[] = {render::BuiltinTexture::PerlinGradient2D,
                                                   render::BuiltinTexture::PerlinGradient3D};
@@ -9704,7 +9778,7 @@ bool ReadExported(graphics::Device& device, render::RenderHandleTable& handles,
     return ok;
 }
 
-// 산란 타일 분류 버퍼 수(표지·목록·개수·간접 인자 — 32.8.3절 RS9b3a)다.
+// 산란 타일 분류 버퍼 수(마커·목록·개수·간접 인자 — 32.8.3절 RS9b3a)다.
 constexpr uint32 SubsurfaceTileBufferCount = 4;
 // 산란 setup·분리형 export(깊이·Setup·SubpassOne·SubpassTwo — 32.8.4절 RS9b3b) 수다.
 constexpr uint32 SubsurfaceSeparableTextureCount = 4;
@@ -10202,7 +10276,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     }
 
     const render::RenderSceneId sceneId{5, 5, 0};
-    // sky capture(30.2절 — 간접광 대조의 SH·cube)와 EnvBRDF 표 형식(장면 E와 같은 UE 규칙)을
+    // sky capture(30.2절 — 간접광 대조의 SH·cube)와 EnvBRDF 테이블 형식(장면 E와 같은 UE 규칙)을
     // 읽는다.
     bool skyCaptureRead = false;
     const auto readSkyCapture = [&]() noexcept {
@@ -10374,7 +10448,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
         graphDesc.frame = frame;
         Array<render::RenderHandle> frameRetired(allocator);
         render::RenderHandle exported[ShadingModelExportCount] = {};
-        // 산란 타일 분류 버퍼 export(표지·목록·개수·간접 인자)와 그 readback 자리다(장면 I 직접광·
+        // 산란 타일 분류 버퍼 export(마커·목록·개수·간접 인자)와 그 readback 자리다(장면 I 직접광·
         // 간접광 프레임 — 아니면 SubsurfaceTileFrameCount).
         render::RenderHandle tileExports[SubsurfaceTileBufferCount] = {};
         render::RenderHandle separableExports[SubsurfaceSeparableTextureCount] = {};
@@ -11049,7 +11123,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                                      out.voxel[VoxelSceneForwardPath].screen) &&
                         ReadExported(device, handles, voxelExports[3], voxelPixels * 4,
                                      out.voxel[VoxelSceneDeferredPath].screen);
-            // brick atlas·페이지 표·창 원점은 view마다 렌더러 상태다(렌더러 소유 handle).
+            // brick atlas·페이지 테이블·창 원점은 view마다 렌더러 상태다(렌더러 소유 handle).
             for (uint32 path = 0; read && path < 2; ++path) {
                 const render::RendererGpu::VoxelConeTracingInfo info = gpu.LatestVoxelConeTracing(
                     sceneId, views[path == VoxelSceneForwardPath ? ShadingModelForwardView
@@ -11326,9 +11400,9 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
         readSkyCapture();
     }
 
-    // 장면 I: 렌더러 profile 표 상태(A·B 행, 행 수)와 atlas readback이다(32.6.12절 — 기대값은 행
-    // 번호를 가정하지 않고 이 표 상태로 만든다). profile 변경은 첫 프레임에만 실으므로 마지막
-    // 프레임 뒤의 표는 그 프레임 atlas가 반영한 표와 같다.
+    // 장면 I: 렌더러 profile 테이블 상태(A·B 행, 행 수)와 atlas readback이다(32.6.12절 — 기대값은
+    // 행 번호를 가정하지 않고 이 테이블 상태로 만든다). profile 변경은 첫 프레임에만 실으므로
+    // 마지막 프레임 뒤의 테이블은 그 프레임 atlas가 반영한 테이블과 같다.
     if (out.kind == ShadingModelSceneKind::SubsurfaceProfile) {
         const render::RenderSubsurfaceProfileTable& table = renderer.SubsurfaceProfiles();
         const TestMaterial profileMaterials[SubsurfaceProfileSceneProfiles] = {
@@ -11426,7 +11500,7 @@ void ReferenceOverlapWinners(const render::RenderView& view, Array<uint32>& out)
         }
     }
 
-    // 경계(이웃 8 픽셀이 다른 쌍) 픽셀을 뺀다 — 둘째 목록에 표지를 모은 뒤 지운다.
+    // 경계(이웃 8 픽셀이 다른 쌍) 픽셀을 뺀다 — 둘째 목록에 마커를 모은 뒤 지운다.
     for (int32 y = 0; y < height; ++y) {
         for (int32 x = 0; x < width; ++x) {
             const usize pixel = static_cast<usize>(y) * width + x;
@@ -11733,7 +11807,7 @@ constexpr double PenumbraMinCosine = 0.25;
 // 덮임 확인이 곧 "그림자를 빼먹으면 불일치"다(리뷰).
 constexpr uint32 MinShadowedPixels = 100;
 constexpr double ShadowCoverageToleranceMultiple = 2.0;
-// 가림 표지 비트: 광원 i는 1 << i, pancaking cube가 directional을 가림은 이 비트다.
+// 가림 마커 비트: 광원 i는 1 << i, pancaking cube가 directional을 가림은 이 비트다.
 constexpr uint32 PancakeShadowBit = 1u << SceneELightCount;
 
 // 카메라 기준(translated) 점에서 광원 쪽 ray를 가리는 장면 E 인스턴스다(없으면 NoHit). inverses는
@@ -11779,7 +11853,7 @@ uint32 ShadowOccluder(const Vec3d& translated, const Vec3d& normal,
     return occluder;
 }
 
-// 장면 E 경로 수(0 Forward+ view 0, 1 Deferred view 1 — 각자 CSM·반그림자 표지)다.
+// 장면 E 경로 수(0 Forward+ view 0, 1 Deferred view 1 — 각자 CSM·반그림자 마커)다.
 constexpr uint32 LitPathCount = 2;
 
 // 반그림자 반경(cm)이다: directional은 그 경로 view의 픽셀 view 깊이 단 world texel(FadePlane 뒤
@@ -11835,7 +11909,7 @@ void CheckLitScene(const char* label, const SceneRun& run, Allocator& allocator)
     // 표면(DecodeGBuffer(EncodeGBuffer))의 조명이다.
     Array<Vec3d> normals(allocator);
     Array<Vec3d> expectedDeferred(allocator);
-    // 그림자(RS3d 26.8절): 반그림자 표지(경로 비트 — 그 경로는 대조 안 함)와 가림 표지 비트다.
+    // 그림자(RS3d 26.8절): 반그림자 마커(경로 비트 — 그 경로는 대조 안 함)와 가림 마커 비트다.
     Array<uint32> penumbra(allocator);
     Array<uint32> shadowBits(allocator);
     // 광원마다 픽셀 중심 가림·기여 비트와 반그림자 반경(픽셀 — 화면 경계 넓히기)이다.
@@ -13545,7 +13619,7 @@ Vec3d SkyAoMultiBounce(const Vec3d& color, double ao) noexcept {
     return Vec3d(channel(color.x), channel(color.y), channel(color.z));
 }
 
-// PreintegratedGF(RG16Unorm·RG8Unorm 표 byte — 셰이더와 같은 Load bilinear clamp)의 F0 배율 a와
+// PreintegratedGF(RG16Unorm·RG8Unorm 테이블 byte — 셰이더와 같은 Load bilinear clamp)의 F0 배율 a와
 // F90 배율 b다.
 void SkyEnvBrdfScaleBias(Span<const uint8> table, graphics::PixelFormat format, double roughness,
                          double noV, double& a, double& b) noexcept {
@@ -15666,7 +15740,7 @@ void CheckScene(const char* label, const SceneRun& run, Allocator& allocator) no
     Check(parities[0] > 0 && parities[1] > 0,
           "the engine default material wall shows both grid colors");
     // 벽 뒤 인스턴스(27.8절): prepass 실행의 셋째 프레임은 occlusion을 하고 마스크 plane은
-    // 가리며(표지 0 — 머티리얼 depth 간접 경로) WPO cube는 늘 보임(1)이다. prepass 없는 실행은 모두
+    // 가리며(마커 0 — 머티리얼 depth 간접 경로) WPO cube는 늘 보임(1)이다. prepass 없는 실행은 모두
     // 1차 보임이다.
     if (run.sceneDOcclusion) {
         Check(run.hiddenMaskedFlag == 0u && run.hiddenWpoFlag == 1u,
@@ -15756,7 +15830,7 @@ constexpr bool ContentHasMaterial(SceneContent kind, uint32 index) noexcept {
 // 시험 도구라 Fatal이다.
 inline constexpr LogCategory LogSandboxMaterialScene{"Sandbox.MaterialScene"};
 
-// 장면 CL·CS run이 함께 쓰는 장치·표·쿠킹 내용이다.
+// 장면 CL·CS run이 함께 쓰는 장치·테이블·쿠킹 내용이다.
 struct VolumetricCloudSceneTarget {
     graphics::Device& device;
     Allocator& allocator;
@@ -15895,7 +15969,7 @@ RunVolumetricCloudSurfaceScenes(const VolumetricCloudSceneTarget& target) noexce
 ROCKS_NOINLINE void
 RunVolumetricCloudVertexScenes(const VolumetricCloudSceneTarget& target) noexcept {
     Allocator& allocator = target.allocator;
-    // 장면 CS 정점(44.5d절 VC4b3b): 반투명·물 판마다 표지 켬·끔·켬 강도 0.
+    // 장면 CS 정점(44.5d절 VC4b3b): 반투명·물 판마다 마커 켬·끔·켬 강도 0.
     VolumetricCloudSceneReadback vertexRuns[] = {
         VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
         VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
@@ -15947,6 +16021,30 @@ RunVolumetricCloudSkyAoScenes(const VolumetricCloudSceneTarget& target) noexcept
     CheckVolumetricCloudSkyAoScene(skyAoRuns, allocator, &Check);
 }
 
+ROCKS_NOINLINE void RunVolumetricCloudCaptureScenes(
+    const VolumetricCloudSceneTarget& target,
+    const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount]) noexcept {
+    Allocator& allocator = target.allocator;
+    // 장면 CL capture(44.5f절 VC6c2): capture·구름 주 pass 끔·안개 주 pass 끔·맵 공간, 비실시간
+    // sky light capture 구름 있음·없음이다.
+    VolumetricCloudSceneReadback captureRuns[] = {
+        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
+        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator),
+        VolumetricCloudSceneReadback(allocator), VolumetricCloudSceneReadback(allocator)};
+    const VolumetricCloudSceneMode captureModes[] = {
+        VolumetricCloudSceneMode::CloudCapture,
+        VolumetricCloudSceneMode::CloudCaptureHidden,
+        VolumetricCloudSceneMode::CloudCaptureFogHidden,
+        VolumetricCloudSceneMode::CloudCaptureShadowSpace,
+        VolumetricCloudSceneMode::CloudSkyLightCapture,
+        VolumetricCloudSceneMode::NoCloudSkyLightCapture};
+    static_assert(sizeof(captureModes) / sizeof(captureModes[0]) ==
+                  VolumetricCloudCaptureSceneRunCount);
+    RunVolumetricCloudSceneModes(target, captureModes, captureRuns);
+
+    CheckVolumetricCloudCaptureScene(captureRuns, cloudRuns[1], cloudRuns[0], &Check);
+}
+
 // 장면 CL(볼륨 구름 — 44.5b절 VC2·44.5c절 VC3)과 장면 CS(구름 그림자 — 44.5d절 VC4)를 그려
 // 대조한다: 구름 run 넷, 맵 run 아홉, 표면 run 여섯, 정점 run 여섯, 대기 run 셋이다.
 // readback(view·대기 값을 담아 크다) 배열은 이 함수 frame에만 있다(부르는 쪽 frame에 남지 않게
@@ -15977,6 +16075,7 @@ ROCKS_NOINLINE void RunVolumetricCloudScenes(graphics::Device& device, Allocator
     RunVolumetricCloudVertexScenes(target);
     RunVolumetricCloudSkyScenes(target);
     RunVolumetricCloudSkyAoScenes(target);
+    RunVolumetricCloudCaptureScenes(target, cloudRuns);
 }
 
 UniquePtr<ShadingModelSceneReadback> NewSceneReadback(Allocator& allocator) noexcept {
@@ -16275,7 +16374,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
     }
 
     // 시험 콘텐츠 프로필의 shaderFormats는 Replace라 출시 backend를 복사해 둔다(Renderer 31.10절
-    // RS8c2) — 엔진 쿠킹의 Windows 프로필 표와 같아야 한다.
+    // RS8c2) — 엔진 쿠킹의 Windows 프로필 테이블과 같아야 한다.
     if (CookedSelfTestShaders& engineCook = CookedSelfTestShaders::Get(); engineCook.IsReady()) {
         Check(cooked.SameShippingBackends(engineCook),
               "the test content cook ships the engine profile backends and formats");

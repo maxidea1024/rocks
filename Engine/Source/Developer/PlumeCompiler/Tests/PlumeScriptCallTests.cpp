@@ -654,7 +654,7 @@ TEST(PlumeCompiler_ScriptCallSameInputSameBytes) {
     }
 
     CHECK(same);
-    // 상수 표와 입자 layout도 같다.
+    // 상수 테이블과 입자 layout도 같다.
     REQUIRE(first.uniforms.Size() == second.uniforms.Size());
     for (usize index = 0; index < first.uniforms.Size(); ++index) {
         const PlumeCompiledUniform& left = first.uniforms[index];
@@ -910,6 +910,22 @@ TEST(PlumeCompiler_ScriptCallPropertyErrors) {
     }
 
     {
+        // 데이터 포트 맵 읽기도 데이터 포트 단계까지 UnsupportedFeature다(subject 변수 이름 —
+        // 06.12.17절 PU4f2d3).
+        ScriptDoc doc(env);
+        const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
+        const Guid get = doc.MapGet({{"Local.Info", "dataPort"}});
+        const Guid set = doc.MapSet({{"Local.Copy", "dataPort"}});
+        const Guid output = doc.Output(PlumeScriptRole::ParticleUpdate);
+        doc.Connect(map, "Output", get, "Source");
+        doc.Connect(map, "Output", set, "Source");
+        doc.Connect(get, "Local.Info", set, "Local.Copy");
+        doc.Connect(set, "Dest", output, "Source");
+        CHECK(OnlyMessage(CallCompile(doc, output), PlumeCompileMessageCode::UnsupportedFeature,
+                          "Local.Info"));
+    }
+
+    {
         // 대상 스크립트가 빈 Guid.
         ScriptDoc doc(env);
         doc.scripts = &scripts;
@@ -1097,7 +1113,7 @@ TEST(PlumeCompiler_ScriptCallDeepStaticReadIsDefault) {
 }
 
 TEST(PlumeCompiler_ScriptCallSpawnCommitsImplicit) {
-    // 생성 단계에서 기본값 핀으로 읽기만 한 속성은 그 값으로 출력된다(기본값 표 값이 아니다 —
+    // 생성 단계에서 기본값 핀으로 읽기만 한 속성은 그 값으로 출력된다(기본값 테이블 값이 아니다 —
     // 떨어진 값 기록, PUD62).
     ScriptEnv env;
     ScriptDoc doc(env);
@@ -1123,7 +1139,7 @@ TEST(PlumeCompiler_ScriptCallSpawnCommitsImplicit) {
 }
 
 TEST(PlumeCompiler_ScriptCallStaticMarkMismatch) {
-    // static 표지만 다른 입력·출력 핀도 낡은 호출이다.
+    // static 마커만 다른 입력·출력 핀도 낡은 호출이다.
     ScriptEnv env;
     ScriptDoc function(env);
     const Guid x = ExposedInput(function, "X", "int", true);

@@ -28,6 +28,7 @@
 #include <UiWorld/BoundActionButtonWidget.h>
 #include <UiWorld/GameInputFilter.h>
 #include <UiWorld/GameViewportDpiScale.h>
+#include <UiWorld/GameViewModelCollection.h>
 #include <UiWorld/GameViewportUiSubsystem.h>
 #include <UiWorld/InputIconSettings.generated.h>
 #include <UiWorld/InputIconSettings.h>
@@ -36,9 +37,10 @@
 
 #include <UiWidget/Core/UserWidget.generated.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
+#include <UiWidget/ViewModel/ViewModelCollection.generated.h>
 
 // 게임 viewport UI 시험이다(Docs/Design/UiToolkit 51.5절 UG1·51.6절 UG2a): 플레이어 layer·Widget
-// 표·소유 플레이어 규칙·World 제거·입력 모드(viewport 상태 기계), 화면 입력(UI 먼저·메뉴 차단·
+// 테이블·소유 플레이어 규칙·World 제거·입력 모드(viewport 상태 기계), 화면 입력(UI 먼저·메뉴 차단·
 // 화면 설정 적용·PC 쪽 Sync·컨테이너 여럿·두 플레이어)을 엔진·GameInstance·LocalPlayer와 함께
 // 본다.
 
@@ -259,10 +261,13 @@ const EngineSubsystemType viewportEngineSubsystems[] = {
     MakeSubsystemType<EngineSubsystem, GameViewportUiSubsystem>("GameViewportUi")};
 const LocalPlayerSubsystemType viewportPlayerSubsystems[] = {
     MakeSubsystemType<LocalPlayerSubsystem, PlayerScreenUi>("PlayerScreenUi")};
+const GameInstanceSubsystemType viewportGameSubsystems[] = {
+    MakeSubsystemType<GameInstanceSubsystem, GameViewModelCollection>("GameViewModelCollection")};
 
 struct ViewportFixture {
     explicit ViewportFixture(bool withEngineSubsystem = true) noexcept : viewport(allocator, host) {
         game.localPlayerSubsystems = viewportPlayerSubsystems;
+        game.subsystems = viewportGameSubsystems;
         game.defaultMap.name = "Hud";
         config.modules = &test::ProcessModules();
         if (withEngineSubsystem) {
@@ -353,6 +358,23 @@ struct ViewportFixture {
         ObjectAccessScope scope(objects.OwnerAccess());
         return objects.NewObject<ui::UserWidget>(objects.OwnerAccess(),
                                                  GeneratedType<ui::UserWidget>::Id());
+    }
+
+    // widget의 전역 ViewModel 모음 handle이다.
+    ObjectHandle ViewModelCollectionOf(ObjectHandle widget) noexcept {
+        ObjectRegistry& objects = engine->Objects();
+        ObjectAccessScope scope(objects.OwnerAccess());
+        auto screen = objects.Resolve<ui::UserWidget>(objects.OwnerAccess(), widget);
+        return screen ? screen.Value().Get().Value()->ViewModelCollectionHandle() : ObjectHandle{};
+    }
+
+    // GameInstance의 GameViewModelCollection 모음 handle이다.
+    ObjectHandle GameCollection() noexcept {
+        auto found = client->WithInstance([](GameInstance& instance) noexcept {
+            auto* models = instance.GetSubsystem<GameViewModelCollection>();
+            return models != nullptr ? models->Collection() : ObjectHandle{};
+        });
+        return found ? found.Value() : ObjectHandle{};
     }
 
     ObjectHandle OwningPlayerOf(ObjectHandle widget) noexcept {
@@ -687,7 +709,7 @@ ui::ScreenInputConfig GameConfig() noexcept {
 
 using namespace rocks::ui_world_game_viewport_tests_file;
 
-// 플레이어마다 layer가 생기고, 플레이어 제거는 그 플레이어의 Widget만 떼고 표에서도 지운다.
+// 플레이어마다 layer가 생기고, 플레이어 제거는 그 플레이어의 Widget만 떼고 테이블에서도 지운다.
 // Attach 순서(플레이어가 먼저 있어도 됨)·두 번째 Attach·Detach 뒤 다시 Attach를 본다.
 TEST(UiWorld_GameViewportPlayersGetLayersAndLeaveCleanly) {
     ViewportFixture fixture;
@@ -741,7 +763,7 @@ TEST(UiWorld_GameViewportPlayersGetLayersAndLeaveCleanly) {
     REQUIRE(fixture.engine->DestroyWorld(world.Value()));
 }
 
-// 소유 플레이어 규칙과 직접 RemoveFromParent 뒤의 표, 자동 제거 slot의 world 검사를 본다.
+// 소유 플레이어 규칙과 직접 RemoveFromParent 뒤의 테이블, 자동 제거 slot의 world 검사를 본다.
 TEST(UiWorld_GameViewportOwnerRulesAndDirectRemoval) {
     ViewportFixture fixture;
     REQUIRE(fixture.Start());
@@ -767,7 +789,7 @@ TEST(UiWorld_GameViewportOwnerRulesAndDirectRemoval) {
         CHECK(fixture.OwningPlayerOf(handle) == first);
         CHECK(subsystem->AddWidget(handle, slot).Error() == ErrorCode::AlreadyExists);
 
-        // 직접 떼도 표가 맞고, 그 뒤 World 제거는 아무것도 하지 않으며 다시 붙일 수 있다.
+        // 직접 떼도 테이블이 맞고, 그 뒤 World 제거는 아무것도 하지 않으며 다시 붙일 수 있다.
         REQUIRE(fixture.RemoveFromParent(handle));
         CHECK(!subsystem->IsWidgetAdded(handle));
         CHECK(subsystem->RemoveWidget(handle).Error() == ErrorCode::NotFound);
@@ -782,8 +804,46 @@ TEST(UiWorld_GameViewportOwnerRulesAndDirectRemoval) {
     REQUIRE(fixture.engine->DestroyWorld(world.Value()));
 }
 
-// World 제거는 자동 제거 slot만 떼고 끈 slot은 남긴다(표의 World 포인터는 지운다). 여러 Widget을
-// 떼는 동안 통지가 표를 지워도 모두 떨어진다.
+// GameViewModelCollection은 엔진 Registry에 모음을 만들어 viewport Subsystem에 알리고, 붙는
+// 화면에 모음이 없으면 그것을 준다(Docs/Design/UiToolkit 53.5.1절 10항). 이미 모음이 있는 화면은
+// 그대로 둔다.
+TEST(UiWorld_GameViewportGivesViewModelCollection) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    auto* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    const ObjectHandle collection = fixture.GameCollection();
+    REQUIRE(!collection.IsNull());
+    CHECK(subsystem->ViewModelCollection() == collection);
+    auto world = fixture.engine->CreateWorld(HudWorldDesc());
+    REQUIRE(world);
+    GameViewportWidgetSlot slot;
+    slot.world = world.Value();
+    {
+        auto plain = fixture.NewScreen();
+        auto own = fixture.NewScreen();
+        REQUIRE(plain && own);
+        const ObjectHandle mine = own.Value().Handle();
+        {
+            ObjectRegistry& objects = fixture.engine->Objects();
+            ObjectAccessScope scope(objects.OwnerAccess());
+            auto screen = objects.ResolveForWrite<ui::UserWidget>(objects.OwnerAccess(), mine);
+            REQUIRE(screen);
+            screen.Value().Get().Value()->SetViewModelCollection(plain.Value().Handle());
+        }
+
+        REQUIRE(subsystem->AddWidget(plain.Value().Handle(), slot));
+        REQUIRE(subsystem->AddWidget(mine, slot));
+        CHECK(fixture.ViewModelCollectionOf(plain.Value().Handle()) == collection);
+        CHECK(fixture.ViewModelCollectionOf(mine) == plain.Value().Handle());
+        subsystem->Detach();
+    }
+
+    REQUIRE(fixture.engine->DestroyWorld(world.Value()));
+}
+
+// World 제거는 자동 제거 slot만 떼고 끈 slot은 남긴다(테이블의 World 포인터는 지운다). 여러
+// Widget을 떼는 동안 통지가 테이블을 지워도 모두 떨어진다.
 TEST(UiWorld_GameViewportWorldDestroyedRemovesAutoSlots) {
     ViewportFixture fixture;
     REQUIRE(fixture.Start());
@@ -1053,8 +1113,8 @@ TEST(UiWorld_GameViewportCaptureFollowsSceneViewportRules) {
     CHECK(!host.mouseLocked);
 }
 
-// 수명(개정 10): 해체 통지 hook이 Detach 중 다시 붙이면 Busy이고 끝난 뒤 표와 owner가 빈다. 붙은 채
-// 지운 GameViewportUi는 스스로 떨어진다.
+// 수명(개정 10): 해체 통지 hook이 Detach 중 다시 붙이면 Busy이고 끝난 뒤 테이블과 owner가 빈다.
+// 붙은 채 지운 GameViewportUi는 스스로 떨어진다.
 TEST(UiWorld_GameViewportDetachBlocksReentryAndViewportSelfDetaches) {
     ViewportFixture fixture;
     REQUIRE(fixture.Start());
@@ -2377,7 +2437,7 @@ TEST(UiWorld_ScreenActionKeysComeFromControllerBindings) {
                                    Span<const char* const>(keys, 4)));
 
     GameInputFilter filter;
-    // 첫 프레임: Sync가 키 표를 복사하기 전이라 E는 아직 게임에 간다.
+    // 첫 프레임: Sync가 키 테이블을 복사하기 전이라 E는 아직 게임에 간다.
     const input::InputEvent firstFrame[] = {input::InputEvent::KeyDown(input::Key::E),
                                             input::InputEvent::KeyUp(input::Key::E)};
     auto toGame = ScreenActionFilter(fixture, filter, Span<const input::InputEvent>(firstFrame, 2));
@@ -2599,7 +2659,7 @@ Result<ObjectHandle> ScreenInfoPush(ViewportFixture& fixture,
 // UG3b2(51.7절 UG3b 4항): 활성 화면의 표시 동작은 domain이 맞고 화면에 바인딩이 있으며 표시하는
 // 것이다. 면제 장치가 아니면 지금 장치의 key가 없는 동작을 빼고(기본은 패드만), 뒤로 key 동작은
 // 끝, 그다음 navBarPriority 오름차순, 같으면 mapping 순서다. 화면 뒤로 항목은 맨 끝이다. Touch에서
-// key가 없으면 키보드 key로 뒤로를 판정한다. 평가기 표에 없는 action은 이름·key 없이 남는다.
+// key가 없으면 키보드 key로 뒤로를 판정한다. 평가기 테이블에 없는 action은 이름·key 없이 남는다.
 // mapping에 없는 액션·주입 전용 액션도 InfoFor가 답한다.
 TEST(UiWorld_PlayerScreenInfoGathersActiveScreenActions) {
     ViewportFixture fixture;
@@ -2701,7 +2761,7 @@ TEST(UiWorld_PlayerScreenInfoGathersActiveScreenActions) {
     CHECK(actions[3].action == cancel);
     CHECK(actions[4].back && actions[4].key == input::InputKey::FromKey(input::Key::Back));
 
-    // mapping에 없는 액션과 주입 전용 액션도 표시 자료가 있다(평가기 표의 모든 action).
+    // mapping에 없는 액션과 주입 전용 액션도 표시 자료가 있다(평가기 테이블의 모든 action).
     ui::ScreenActionInfo actionInfo(fixture.allocator);
     auto known = info->InfoFor(jump, actionInfo);
     REQUIRE(known);
@@ -3489,7 +3549,7 @@ TEST(UiWorld_ScreenActionNonGenericInjectsIntoController) {
     REQUIRE(ScreenInjectEvaluate(fixture, player, Span<const Guid>(observed, 1), states));
     CHECK(states[0].found && states[0].value.IsNonZero());
 
-    // 주입 전용 항목이 표에 들거나 빠지면 snapshot이 한 번씩 알린다(리뷰 시험 g).
+    // 주입 전용 항목이 테이블에 들거나 빠지면 snapshot이 한 번씩 알린다(리뷰 시험 g).
     SharedPtr<PlayerScreenInfo> info = screens->Info();
     REQUIRE(info);
     uint32 changes = 0;
@@ -3703,7 +3763,7 @@ TEST(UiWorld_GameInputFilterScreenActionRemovesItsOwnPlayer) {
     REQUIRE(info);
     uint32 changes = 0;
     REQUIRE(info->OnChanged().TryAddLambda([&changes]() noexcept { ++changes; }));
-    // 한 프레임 돌려 키 표를 복사한다.
+    // 한 프레임 돌려 키 테이블을 복사한다.
     REQUIRE(filter.Filter(*fixture.client, fixture.viewport, {}, toGame));
     CHECK(changes == 1 && info->Actions().Size() == 1);
     const input::InputEvent events[] = {input::InputEvent::KeyDown(input::Key::Escape),
@@ -3983,7 +4043,7 @@ TEST(UiWorld_ScreenMouseActionRemovingItsPlayerStartsNoCapture) {
 
     GameInputFilter filter;
     Array<input::InputEvent> toGame(fixture.allocator);
-    // 한 프레임 돌려 키 표를 복사한다.
+    // 한 프레임 돌려 키 테이블을 복사한다.
     REQUIRE(filter.Filter(*fixture.client, fixture.viewport, {}, toGame));
     const input::InputEvent events[] = {MouseEvent(input::InputEventType::MouseDown, OutsideTarget),
                                         MouseEvent(input::InputEventType::MouseUp, OutsideTarget),
@@ -4059,8 +4119,8 @@ TEST(UiWorld_FocusLostHandlerRemovesALaterPlayerDuringSync) {
     FocusLeavingRun(false, true);
 }
 
-// f8ba8e0d6 리뷰 L5: 게임 경로 패드 — South에 묶인 화면 동작은 키 표 복사 뒤부터 맞고, 받은 South는
-// 게임에 가는 패드 상태에서 가린다.
+// f8ba8e0d6 리뷰 L5: 게임 경로 패드 — South에 묶인 화면 동작은 키 테이블 복사 뒤부터 맞고, 받은
+// South는 게임에 가는 패드 상태에서 가린다.
 TEST(UiWorld_ScreenActionMatchesGamepadButtonsOnTheGamePath) {
     ViewportFixture fixture;
     REQUIRE(fixture.Start());
@@ -4096,7 +4156,7 @@ TEST(UiWorld_ScreenActionMatchesGamepadButtonsOnTheGamePath) {
         return toGame.Size() == 1 ? toGame[0].gamepad.buttons : ~uint32{0};
     };
 
-    // 첫 프레임: Sync가 키 표를 복사하기 전이라 South는 게임에 간다.
+    // 첫 프레임: Sync가 키 테이블을 복사하기 전이라 South는 게임에 간다.
     CHECK(padFrame(south) == south && confirms == 0);
     CHECK(padFrame(0) == 0);
     // 복사 뒤: 새 South 누름은 화면 동작이고 게임에 가는 상태에서 가린다.
@@ -4333,8 +4393,8 @@ TEST(UiWorld_ScreenInputMappingFollowsActiveScreens) {
     }
 }
 
-// UG2c2: PC가 바뀌면 적용 표를 비우고 활성 화면의 context를 새 PC에 넣는다(UE와 다른 점 — 51.6절).
-// PC가 없는 Sync는 아무것도 하지 않는다. 같은 handle의 PC는 다시 넣지 않는다.
+// UG2c2: PC가 바뀌면 적용 테이블을 비우고 활성 화면의 context를 새 PC에 넣는다(UE와 다른 점
+// — 51.6절). PC가 없는 Sync는 아무것도 하지 않는다. 같은 handle의 PC는 다시 넣지 않는다.
 TEST(UiWorld_ScreenInputMappingMovesToANewController) {
     asset_test::AssetEnv env;
     input_asset_test::InputAssetScene scene(env);
@@ -4362,7 +4422,7 @@ TEST(UiWorld_ScreenInputMappingMovesToANewController) {
         PlayerController blocked(fixture.allocator);
         PlayerController first(fixture.allocator);
         PlayerController second(fixture.allocator);
-        // 다른 원천이 같은 id를 넣은 PC에서는 넣기가 고정 실패(InvalidArgument)다. 실패 기록은 PC
+        // 다른 소스가 같은 id를 넣은 PC에서는 넣기가 고정 실패(InvalidArgument)다. 실패 기록은 PC
         // 마다라 다음 PC에는 넣는다(1d4b2e82e 리뷰 L1).
         input::InputContextBundle direct(fixture.allocator);
         direct.id = menuId;
@@ -4436,7 +4496,7 @@ TEST(UiWorld_GamepadLeaveAndRejoinKeepsTheFirstPress) {
             .IsOk();
     };
 
-    // 한 프레임 돌려 키 표를 복사하고, South를 쥔 채(focus가 없어 UI 패드 상태에 맞춘다) East로
+    // 한 프레임 돌려 키 테이블을 복사하고, South를 쥔 채(focus가 없어 UI 패드 상태에 맞춘다) East로
     // 나간 뒤 모두 놓는다(놓음은 어느 플레이어에게도 가지 않는다).
     REQUIRE(padFrame(0));
     REQUIRE(padFrame(south));

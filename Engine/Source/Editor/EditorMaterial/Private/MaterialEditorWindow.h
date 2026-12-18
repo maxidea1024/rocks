@@ -23,6 +23,7 @@ namespace rocks::editor {
 
 class GraphCanvas;
 class GraphSessionModel;
+class GraphVisualRegistry;
 class ShellExtensions;
 
 // 머티리얼 편집기 창 하나를 지을 재료다. editor는 host의 공장 인자, commandSet은 편집기 명령 셋
@@ -35,6 +36,8 @@ struct MaterialEditorWindowArgs {
     SharedPtr<ui::CommandSet> commandSet;
     ShellExtensions* extensions = nullptr;
     nodegraph::NodeTypeRegistry* registry = nullptr;
+    // 캔버스 그래프 색 테이블이다(ME1c2b 세부 5 — 없으면 Build InvalidArgument).
+    SharedPtr<const GraphVisualRegistry> visuals;
     const ui::CommandSet* generic = nullptr;
     const ui::CommandSet* graphEditor = nullptr;
 };

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 
@@ -30,8 +31,8 @@ struct SplashSettingValues {
     // 게임 제목 칸을 보이는지·그 글자다. 글자가 비면 프로젝트 이름이다.
     bool gameShowTitle = true;
     StringView gameTitle;
-    // 게임의 진행 문구 칸(기본 끔)과 진행 막대(기본 켬)다.
-    bool gameShowProgressText = false;
+    // 게임의 진행 문구 칸(개발 빌드 기본 켬, Release 기본 끔)과 진행 막대(기본 켬)다.
+    bool gameShowProgressText = !IsReleaseBuild;
     bool gameShowProgressBar = true;
     // 게임 저작권 칸 글자다. 비면 보이지 않는다.
     StringView gameCopyright;

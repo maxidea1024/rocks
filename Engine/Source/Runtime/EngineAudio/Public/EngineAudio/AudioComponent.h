@@ -139,8 +139,18 @@ public:
     // 재생을 멈춘다(없으면 할 일 없음).
     void Stop(uint32 fadeFrames = audio::DefaultStopFadeFrames) noexcept;
 
-    // 재생 결과가 아직 끝나지 않았다(Pending·Playing).
+    // 재생 결과가 아직 끝나지 않았다(Pending·Playing). 일시정지여도 참이다(UE IsPlaying과 같다).
     bool IsPlaying() const noexcept;
+
+    // 재생별 일시정지다(UE UAudioComponent::SetPaused — 3.58.1절). 값은 컴포넌트에 남아 다음 Play도
+    // 멈춘 채 시작하고, Stop은 지우지 않는다. 재생 중이면 바로 반영한다(소리·시계가 멈추고, 풀면
+    // 멈춘 곳에서 이어진다 — AudioEngineSubsystem::SetPlaybackPaused). 예: 대화 창을 여는 동안
+    // 주변 소리 컴포넌트만 SetPaused(true). 오류: 할당 실패(값은 남고 지금 재생에는 실리지 않는다 —
+    // 같은 값으로 다시 부르면 실린다).
+    Result<void> SetPaused(bool paused) noexcept;
+    bool IsPaused() const noexcept {
+        return paused_;
+    }
 
     // 배수를 바꾸고 재생 중이면 바로 반영한다. 범위 밖·비유한 값은 InvalidArgument다.
     Result<void> SetVolumeMultiplier(float value) noexcept;
@@ -181,6 +191,8 @@ private:
     ROCKS_NATIVE() uint32 concurrencyCount_ = 0;
     ROCKS_NATIVE() SoundConcurrencyEntry concurrency_[MaxConcurrencyGroups];
     ROCKS_NATIVE() SoundCategoryChainRef category_;
+    // 재생별 일시정지 값이다(UE bIsPaused도 UPROPERTY가 아니다 — 3.58.1절).
+    ROCKS_NATIVE() bool paused_ = false;
     // 재생 층 모듈레이션(3.53.4절)이다.
     ROCKS_NATIVE() Optional<SoundModulationValue> modulation_;
     // 다음 Play에 쓸 버스 send다(UE PendingSubmixSends).

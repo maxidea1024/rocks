@@ -131,8 +131,9 @@ bool PlumeScriptTranslator::ModeSupported(uint32 node, uint32 frame, PlumeDefaul
                                           uint32 head, Guid id) noexcept {
     NameLease keyLease;
     const StringView keyText = NameText(key, keyLease);
-    // 깊이 2 이상 함수의 별칭 없는 이름은 입구가 모듈 표로 풀지만, UE는 MapGet 자리에서도 제 그래프
-    // 모드를 본다(FailIfPreviouslyNotSet 진단 — 7351). 제 표의 Value가 아닌 모드는 PU17까지 막는다.
+    // 깊이 2 이상 함수의 별칭 없는 이름은 입구가 모듈 테이블로 풀지만, UE는 MapGet 자리에서도 제
+    // 그래프 모드를 본다(FailIfPreviouslyNotSet 진단 — 7351). 제 테이블의 Value가 아닌 모드는
+    // PU17까지 막는다.
     if (frame != nodes_[node].frame && ownMode != PlumeDefaultMode::Value) {
         Report(PlumeCompileMessageCode::UnsupportedFeature, id, key, keyText);
         return false;
@@ -191,7 +192,7 @@ bool PlumeScriptTranslator::ModeSupported(uint32 node, uint32 frame, PlumeDefaul
 
 bool PlumeScriptTranslator::DefaultPinHidden(Name key,
                                              const PlumeCompileVariable* variable) const noexcept {
-    // UE SynchronizeDefaultInputPin: 엔진 이름은 늘 숨고(418–423), 그래프 표의 원래 모드가
+    // UE SynchronizeDefaultInputPin: 엔진 이름은 늘 숨고(418–423), 그래프 테이블의 원래 모드가
     // Binding·FailIfPreviouslyNotSet이면 숨는다(448–454).
     NameLease keyLease;
     if (ModeNamespaceIs(NameText(key, keyLease), TranslatorEngineNamespace)) {
@@ -258,9 +259,12 @@ uint32 PlumeScriptTranslator::ReadBound(uint32 node, uint32 frame,
     }
 
     // 생성 단계 속성의 binding 값은 속성 읽기 길(ReadAttribute)을 지나지 않으므로 읽은 속성에 직접
-    // 넣는다(PUD108 — 앞 쓰기가 정한 값은 읽은 속성이 아니다).
+    // 넣는다(PUD108 — 앞 쓰기가 정한 값은 읽은 속성이 아니다). 입자 생성 단계에서 정해진 값은 단계
+    // 끝 생성 값이므로 쓴 속성이기도 하다(UE 입구가 맵에 쓴다 — 합성 layout에 든다). 인스턴스
+    // 이름은 layout이 쓴 이름에서 오고 그 밖은 uniform이다(PU4e1 규칙 6 — 그대로).
     NameLease nameLease;
-    if (ReadsAttribute(NameText(name, nameLease)) && !NoteRead(name)) {
+    if (ReadsAttribute(NameText(name, nameLease)) &&
+        (!NoteRead(name) || (spawn_ && !instance_ && !NoteCommitted(name, type)))) {
         return ErrorValue();
     }
 
@@ -293,7 +297,7 @@ uint32 PlumeScriptTranslator::ReadBindingName(uint32 frame, Name binding, PlumeT
     }
 
     // 안쪽 읽기는 기본값 핀이 없다: 생성 단계에서 아무도 쓰지 않은 속성은 타입 0이다(UE GetConstant
-    // — 속성 기본값 표를 쓰지 않는다). 그 밖은 읽기 규칙 그대로다(규칙 7도 0). 0은 그 길에서만
+    // — 속성 기본값 테이블을 쓰지 않는다). 그 밖은 읽기 규칙 그대로다(규칙 7도 0). 0은 그 길에서만
     // 만든다.
     uint32 fallback = FrontNone;
     uint32 existing = FrontNone;

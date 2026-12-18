@@ -469,6 +469,111 @@ TEST(Progress_ScopeCounterFillsOnlyItsStep) {
     CHECK(task.Finish(ProgressOutcome::Succeeded));
 }
 
+// 시험 33(개정 9): 스냅샷은 지금 가장 안쪽 구간의 계수 수만 stepDone·stepTotal로 보인다.
+TEST(Progress_SnapshotShowsStepCounterCounts) {
+    Hub hub;
+    REQUIRE(hub.ready);
+    ProgressTaskHandle task = hub.Begin("StepCount");
+    {
+        auto binding = ProgressBinding::Bind(task.Id(), ProgressBindingRole::Primary);
+        REQUIRE(binding);
+        ProgressScope scope(3.0);
+        scope.EnterStep(1.0);
+        auto counter = scope.MakeCounter(4);
+        REQUIRE(counter);
+        counter.Value().Add();
+        {
+            ProgressSnapshot snapshot(hub.allocator);
+            const ProgressTaskView* view = nullptr;
+            REQUIRE(hub.View(snapshot, task.Id(), view));
+            CHECK(view->stepDone == 1);
+            CHECK(view->stepTotal == 4);
+            CHECK(view->done == 0);
+            CHECK(view->total == 0);
+        }
+
+        counter.Value().AddTotal(2);
+        counter.Value().Add(10);
+        {
+            ProgressSnapshot snapshot(hub.allocator);
+            const ProgressTaskView* view = nullptr;
+            REQUIRE(hub.View(snapshot, task.Id(), view));
+            CHECK(view->stepDone == 6);
+            CHECK(view->stepTotal == 6);
+        }
+
+        {
+            // 더 안쪽 구간이 발행되면 바깥 구간의 계수 수는 보이지 않는다.
+            ProgressScope inner(1.0);
+            inner.EnterStep(1.0);
+            ProgressSnapshot snapshot(hub.allocator);
+            const ProgressTaskView* view = nullptr;
+            REQUIRE(hub.View(snapshot, task.Id(), view));
+            CHECK(view->stepDone == 0);
+            CHECK(view->stepTotal == 0);
+        }
+
+        {
+            // 안쪽 구간이 끝나 돌아와도 구간 번호가 바뀌었으므로 0이다.
+            ProgressSnapshot snapshot(hub.allocator);
+            const ProgressTaskView* view = nullptr;
+            REQUIRE(hub.View(snapshot, task.Id(), view));
+            CHECK(view->stepDone == 0);
+            CHECK(view->stepTotal == 0);
+        }
+
+        scope.EnterStep(1.0);
+        {
+            ProgressSnapshot snapshot(hub.allocator);
+            const ProgressTaskView* view = nullptr;
+            REQUIRE(hub.View(snapshot, task.Id(), view));
+            CHECK(view->stepDone == 0);
+            CHECK(view->stepTotal == 0);
+        }
+
+        // 계수를 놓으면 같은 구간에서도 0이다.
+        counter = Result<ProgressCounter>::Success(ProgressCounter());
+        auto second = scope.MakeCounter(5);
+        REQUIRE(second);
+        second.Value().Add(2);
+        {
+            ProgressSnapshot snapshot(hub.allocator);
+            const ProgressTaskView* view = nullptr;
+            REQUIRE(hub.View(snapshot, task.Id(), view));
+            CHECK(view->stepDone == 2);
+            CHECK(view->stepTotal == 5);
+        }
+
+        second = Result<ProgressCounter>::Success(ProgressCounter());
+        {
+            ProgressSnapshot snapshot(hub.allocator);
+            const ProgressTaskView* view = nullptr;
+            REQUIRE(hub.View(snapshot, task.Id(), view));
+            CHECK(view->stepDone == 0);
+            CHECK(view->stepTotal == 0);
+        }
+
+        // 작업 수준 계수가 함께 있으면 구간 계수 수는 보이지 않는다(done·total은 작업 계수).
+        auto third = scope.MakeCounter(5);
+        REQUIRE(third);
+        third.Value().Add(1);
+        auto taskCounter = ProgressCounter::ForTask(task, 4);
+        REQUIRE(taskCounter);
+        taskCounter.Value().Add(3);
+        {
+            ProgressSnapshot snapshot(hub.allocator);
+            const ProgressTaskView* view = nullptr;
+            REQUIRE(hub.View(snapshot, task.Id(), view));
+            CHECK(view->stepDone == 0);
+            CHECK(view->stepTotal == 0);
+            CHECK(view->done == 3);
+            CHECK(view->total == 4);
+        }
+    }
+
+    CHECK(task.Finish(ProgressOutcome::Succeeded));
+}
+
 // 시험 6·6.2절: Primary 스택은 깊이별 문구를 발행하고 한 줄 문구는 가장 안쪽 문구다.
 TEST(Progress_DepthMessagesFollowSteps) {
     Hub hub;

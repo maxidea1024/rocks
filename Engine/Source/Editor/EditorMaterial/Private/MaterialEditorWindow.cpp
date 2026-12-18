@@ -21,6 +21,7 @@
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphEditorCommandIds.h>
 #include <GraphView/GraphSessionModel.h>
+#include <GraphView/GraphVisualRegistry.h>
 #include <Localization/Loc.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
@@ -62,7 +63,7 @@ constexpr TextLiteral MaterialEditorViewportHintText =
     Loc("MaterialEditor.Viewport.Hint",
         "Preview needs the editor viewport (ST9b) and the material preview session (MS5).");
 
-// 탭 하나의 생성기다: 머리는 탭 이름 레이블, 내용은 미리 만든 요소(닫았다 다시 열어도 같은 요소 —
+// 탭 하나의 생성기다: 헤더는 탭 이름 레이블, 내용은 미리 만든 요소(닫았다 다시 열어도 같은 요소 —
 // 창 내용이 쥔다). lease는 내용 코드를 독 영역이 사는 동안 보존한다(Details — Inspector).
 Result<ui::DockTabSpawner> MakeMaterialTabSpawner(Allocator& allocator,
                                                   SharedPtr<ui::TextShaper> shaper,
@@ -109,7 +110,7 @@ MaterialEditorWindow::~MaterialEditorWindow() noexcept {
 
 Result<void> MaterialEditorWindow::Build(const MaterialEditorWindowArgs& args) noexcept {
     if (args.editor == nullptr || !args.commandSet || args.extensions == nullptr ||
-        args.registry == nullptr) {
+        args.registry == nullptr || !args.visuals) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -178,6 +179,8 @@ Result<void> MaterialEditorWindow::BuildGraph(const MaterialEditorWindowArgs& ar
         return Result<void>::Failure(canvas.Error());
     }
 
+    // 머티리얼 그래프 색(UE 제목색 규칙·흰 핀과 연결선 — ME1c2b 세부 1–3)은 모델보다 먼저 단다.
+    canvas.Value()->SetVisuals(args.visuals);
     if (auto modeled = canvas.Value()->SetModel(model.Value()); !modeled) {
         return modeled;
     }

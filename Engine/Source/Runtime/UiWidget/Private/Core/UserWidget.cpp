@@ -7,7 +7,7 @@
 
 namespace rocks::ui {
 
-// UserWidgetRoot(이 파일의 익명 이름공간)가 UserWidget의 미룬 해체 번호를 다루는 통로다.
+// UserWidgetRoot(이 파일의 익명 이름공간)가 UserWidget의 미룬 해체 번호·붙는 통지를 다루는 통로다.
 struct UserWidgetTeardown {
     // 새 미룬 해체 번호를 매기고 돌려준다.
     static uint64 Begin(UserWidget& widget) noexcept {
@@ -21,6 +21,16 @@ struct UserWidgetTeardown {
             widget.FinishPendingTeardown(objects);
         }
     }
+
+    // 지금 Destruct한다(UserWidgetRoot::Detach — 명시 해제).
+    static void Destruct(UserWidget& widget, ObjectRegistry& objects) noexcept {
+        widget.RunDestruct(objects);
+    }
+
+    // 트리에 붙은 것을 확장에 알린다(UserWidgetRoot 붙는 통지 — 53.5.2절 8항).
+    static void HostAttached(UserWidget& widget, ObjectRegistry& objects) noexcept {
+        widget.NotifyHostAttached(objects);
+    }
 };
 
 namespace {
@@ -29,7 +39,8 @@ constexpr LogCategory LogUiWidget{"UiWidget"};
 
 } // namespace
 
-UserWidget::UserWidget(Allocator& allocator) noexcept : animations_(allocator) {
+UserWidget::UserWidget(Allocator& allocator) noexcept
+    : animations_(allocator), extensions_(allocator) {
     // UE UUserWidget 생성자와 같다(Docs/Design/UiToolkit 46.2절 2항): 화면 틀은 자기 hit만 빠진다.
     InitDefaultVisibility(WidgetVisibility::SelfHitTestInvisible);
 }
@@ -53,7 +64,35 @@ public:
     }
 
     void OnUiHostServicesChanged() noexcept override {
-        host_ = WeakPtr<UiHostServices>(FindUiHostServicesRef());
+        SharedPtr<UiHostServices> host = FindUiHostServicesRef();
+        host_ = WeakPtr<UiHostServices>(host);
+        if (!host || tree_.IsNull()) {
+            return;
+        }
+
+        // 확장 OnHostAttached는 트리 순회 밖(배치 전)에서 부른다(53.5.2절 8항 — 붙는 통지 안에서
+        // 사용자 결합을 돌리지 않는다). 그 사이 사라진 위젯이면 아무 일도 하지 않는다.
+        auto queued = host->DeferUntilLayout(Delegate<void()>::CreateLambda(
+            [objects = &objects_, owner = owner_.Handle()]() noexcept {
+                auto widget = objects->ResolveForWrite<UserWidget>(objects->OwnerAccess(), owner);
+                if (widget) {
+                    UserWidgetTeardown::HostAttached(*widget.Value().Get().Value(), *objects);
+                    return;
+                }
+
+                if (widget.Error() != ErrorCode::StaleHandle &&
+                    widget.Error() != ErrorCode::Destroyed) {
+                    Log::Warning(LogUiWidget,
+                                 "A user widget could not be told that it was attached ({Error})",
+                                 ErrorCodeName(widget.Error()));
+                }
+            }));
+        if (!queued) {
+            Log::Warning(LogUiWidget,
+                         "Could not queue the attach notice of a user widget ({Error}); its "
+                         "extensions are not told",
+                         ErrorCodeName(queued.Error()));
+        }
     }
 
     bool SupportsKeyboardFocus() const noexcept override {
@@ -124,8 +163,7 @@ public:
         // OnDestruct는 아직 붙어 있는 자식 Element를 볼 수 있다.
         auto owner = objects_.Resolve<UserWidget>(access, owner_.Handle());
         if (owner) {
-            owner.Value().Get().Value()->StopAllAnimations();
-            owner.Value().Get().Value()->OnDestruct();
+            UserWidgetTeardown::Destruct(*owner.Value().Get().Value(), objects_);
         }
 
         auto tree = objects_.Resolve<WidgetTree>(access, handle);
@@ -212,10 +250,6 @@ private:
 
 } // namespace
 
-ObjectHandle UserWidget::ViewModel() const noexcept {
-    return viewModel_.Handle();
-}
-
 ObjectHandle UserWidget::Tree() const noexcept {
     return tree_.Handle();
 }
@@ -244,6 +278,8 @@ Result<void> UserWidget::Initialize(ObjectRegistry& objects) noexcept {
     }
 
     initialized_ = true;
+    // UE NativeOnInitialized 순서다: 확장 먼저, 사용자 나중.
+    RunExtensionHook(objects, &UserWidgetExtension::OnInitialize);
     OnInitialized();
     return Result<void>::Success();
 }
@@ -263,6 +299,9 @@ Result<SharedPtr<Element>> UserWidget::BuildElement(ObjectRegistry& objects) noe
 
     InheritOwningPlayer(objects);
 
+    // UE NativePreConstruct 순서다: 확장 먼저, 사용자 나중.
+    extensionsPreConstructed_ = true;
+    RunExtensionHook(objects, &UserWidgetExtension::OnPreConstruct);
     OnPreConstruct();
     const auto access = objects.OwnerAccess();
     auto tree = objects.Resolve<WidgetTree>(access, Tree());
@@ -357,8 +396,27 @@ void UserWidget::OnConstruct() noexcept {
 void UserWidget::OnDestruct() noexcept {
 }
 
-void UserWidget::OnRebuilt() noexcept {
+void UserWidget::OnRebuilt(ObjectRegistry& objects) noexcept {
+    // UE NativeConstruct 순서다: 확장 먼저, 사용자 나중.
+    extensionsConstructed_ = true;
+    RunExtensionHook(objects, &UserWidgetExtension::OnConstruct);
     OnConstruct();
+}
+
+void UserWidget::NotifyHostAttached(ObjectRegistry& objects) noexcept {
+    // Construct 전이거나 이미 Destruct됐으면 알릴 확장 상태가 없다.
+    if (extensionsConstructed_) {
+        RunExtensionHook(objects, &UserWidgetExtension::OnHostAttached);
+    }
+}
+
+void UserWidget::RunDestruct(ObjectRegistry& objects) noexcept {
+    StopAllAnimations();
+    OnDestruct();
+    // 확장이 다른 확장을 떼도 같은 확장에 OnDestruct를 두 번 부르지 않는다(UE NativeDestruct).
+    extensionsConstructed_ = false;
+    extensionsPreConstructed_ = false;
+    RunExtensionHook(objects, &UserWidgetExtension::OnDestruct);
 }
 
 void UserWidget::FinishPendingTeardown(ObjectRegistry& objects) noexcept {
@@ -367,8 +425,7 @@ void UserWidget::FinishPendingTeardown(ObjectRegistry& objects) noexcept {
     }
 
     pendingTeardown_ = NoPendingTeardown;
-    StopAllAnimations();
-    OnDestruct();
+    RunDestruct(objects);
     if (auto widgets = objects.Resolve<WidgetTree>(objects.OwnerAccess(), Tree())) {
         widgets.Value().Get().Value()->ReleaseRootWidget(objects);
     }

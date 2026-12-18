@@ -30,6 +30,10 @@ constexpr wchar_t SplashFontFace[] = L"Segoe UI";
 
 // 대화상자 hook이 보내는 숨김 메시지다.
 constexpr UINT SplashDialogHideMessage = WM_APP + 1;
+// 창을 끄는 동안(OS 모달 이동 루프) 루프 한 바퀴를 도는 타이머다(9.2절 — 13절
+// kSplashMoveTickInterval). Hide가 끄는 중에 기다리는 최대 시간이기도 하다.
+constexpr UINT_PTR SplashMoveTimerId = 1;
+constexpr UINT SplashMoveTickMilliseconds = 16;
 
 // 96 DPI가 배율 1.0이다.
 constexpr double BaseDpi = 96.0;
@@ -286,6 +290,10 @@ public:
         }
     }
 
+    void SetMoveStep(SplashMoveStep step) noexcept override {
+        moveStep_ = step;
+    }
+
     void Wait(uint64 timeoutNanoseconds) noexcept override {
         uint64 milliseconds =
             (timeoutNanoseconds + NanosecondsPerMillisecond - 1) / NanosecondsPerMillisecond;
@@ -311,6 +319,18 @@ public:
     }
 
 private:
+    // 이동 tick이다: 루프 한 바퀴를 돌고, 닫기·숨기기 요청이면 capture를 놓아 OS 이동 루프를
+    // 끝낸다.
+    void MoveTick() noexcept {
+        if (!moving_ || moveStep_.step == nullptr) {
+            return;
+        }
+
+        if (moveStep_.step(moveStep_.context)) {
+            (void)ReleaseCapture();
+        }
+    }
+
     usize PixelBytes() const noexcept {
         return static_cast<usize>(layout_.window.width) * layout_.window.height * BytesPerPixel;
     }
@@ -697,12 +717,45 @@ private:
         case WM_ERASEBKGND:
             return 1;
         case WM_NCHITTEST:
-            // Strata 스플래시는 끌어서 옮길 수 있다(UE WITH_EDITOR와 같다).
-            if (self->kind_ == SplashKind::Strata) {
-                return HTCAPTION;
+            // 모든 스플래시 창은 끌어서 옮길 수 있다(9.2절 — UE는 에디터만, Rocks는 오래 보일 때
+            // 치울 수 있게 게임도).
+            return HTCAPTION;
+        case WM_NCLBUTTONDOWN:
+            // 누른 채 움직이지 않으면 DefWindowProc가 끌기 판정으로 약 0.5 s 스레드를 잡는다(이동
+            // 루프 전이라 tick이 없다). 지금 커서 자리의 마우스 이동을 미리 보내 판정을 바로
+            // 끝낸다(9.2절 — SDL과 같은 방법).
+            if (wParam == HTCAPTION) {
+                POINT cursor{};
+                if (GetCursorPos(&cursor) != 0 && ScreenToClient(window, &cursor) != 0) {
+                    (void)PostMessageW(window, WM_MOUSEMOVE, 0, MAKELPARAM(cursor.x, cursor.y));
+                }
             }
 
-            return HTCLIENT;
+            return DefWindowProcW(window, message, wParam, lParam);
+        case WM_ENTERSIZEMOVE:
+            // 끄는 동안 OS 이동 루프가 이 스레드를 잡으므로 타이머로 루프 한 바퀴를 돈다. 타이머를
+            // 못 걸면 갱신은 놓을 때까지 멈추고 Hide도 놓을 때까지 기다린다(시작은 계속한다).
+            self->moving_ =
+                SetTimer(window, SplashMoveTimerId, SplashMoveTickMilliseconds, nullptr) != 0;
+            return 0;
+        case WM_TIMER:
+            if (wParam == SplashMoveTimerId) {
+                self->MoveTick();
+                return 0;
+            }
+
+            return DefWindowProcW(window, message, wParam, lParam);
+        case WM_EXITSIZEMOVE:
+            if (self->moving_) {
+                (void)KillTimer(window, SplashMoveTimerId);
+                self->moving_ = false;
+            }
+
+            return 0;
+        case WM_DPICHANGED:
+            // 배율이 다른 모니터로 옮겨도 만들 때의 크기를 유지한다(9.2절 — 이미지·글꼴을 다시
+            // 만들지 않는다).
+            return 0;
         case WM_CLOSE:
             // 사용자가 닫지 않는다(Alt+F4). 닫기는 Hide만 한다.
             return 0;
@@ -738,6 +791,9 @@ private:
     bool comInitialized_ = false;
     bool classRegistered_ = false;
     bool dialogHidden_ = false;
+    // 창을 끄는 동안 부를 루프 한 바퀴와 이동 타이머가 걸려 있는지다(9.2절).
+    SplashMoveStep moveStep_{};
+    bool moving_ = false;
 };
 
 } // namespace

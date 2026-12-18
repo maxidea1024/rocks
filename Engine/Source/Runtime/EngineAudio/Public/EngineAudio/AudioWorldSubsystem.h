@@ -95,6 +95,10 @@ public:
                       uint32 fadeFrames = audio::DefaultStopFadeFrames) noexcept;
     Result<void> SetParameter(PlaybackHandle handle, PlaybackParameter parameter, float value,
                               uint32 rampFrames = audio::DefaultParamRampFrames) noexcept;
+    // 이 World 재생의 재생별 일시정지다(AudioEngineSubsystem::SetPlaybackPaused — 3.58.1절). World
+    // 전체는 SetPaused다.
+    Result<void> SetPlaybackPaused(PlaybackHandle handle, bool paused) noexcept;
+    bool IsPlaybackPaused(PlaybackHandle handle) const noexcept;
     // 이 World 재생의 버스 send다(AudioEngineSubsystem::SetBusSend — 3.45.9절).
     Result<void> SetBusSend(PlaybackHandle handle, const MixBusRef& bus, float level) noexcept;
     // 이 World 재생의 신호 버스 send다(AudioEngineSubsystem::SetSignalBusSend — 3.54.4절).

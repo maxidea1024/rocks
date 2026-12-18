@@ -21,6 +21,7 @@ class MaterialCookCatalog;
 namespace rocks::editor {
 
 class AssetKindRegistry;
+class GraphVisualRegistry;
 class MaterialEditorWindow;
 class ShellExtensions;
 
@@ -34,11 +35,11 @@ struct MaterialEditorCatalogDeleter {
 
 // 머티리얼 편집기 모듈의 셸 등록이다(Docs/Design/MaterialEditor 5.8절 ME1c1·ME1c2): 명령 셋
 // Strata.MaterialEditor(Home·연결선 Curve·Line — 부모 GraphEditor 셋), 편집기 툴바 묶음
-// MaterialTools·Graph와 연결선 하위 메뉴, Material 종류(셸 표에서 옮겨 온 표시 이름·아이콘·색·
+// MaterialTools·Graph와 연결선 하위 메뉴, Material 종류(셸 테이블에서 옮겨 온 표시 이름·아이콘·색·
 // 분류 — open 비움), 에셋 편집기 MaterialEditor(독 영역 Viewport·Details·Graph —
 // MaterialEditorWindow), 저장 전 hook(참조 맞춤 SyncMaterialReferences)을 올리고 놓는다. 그래프
 // 결합의 노드 종류 등록부는 편집기 전용 MaterialCookCatalog다(첫 창을 열 때 에셋 Registry의 Name
-// pool로 만든다 — 쿠킹·원천 구독자 catalog와 따로, 5.9절). catalog 소멸은 pool에 손대지 않는다(이름
+// pool로 만든다 — 쿠킹·소스 구독자 catalog와 따로, 5.9절). catalog 소멸은 pool에 손대지 않는다(이름
 // lease를 쥐지 않는다 — 셸이 끝난 뒤 Shutdown에서 부서져도 된다). 소유 스레드 전용이다.
 //
 // 사용 예(모듈 Startup·Shutdown):
@@ -63,7 +64,7 @@ public:
     MaterialEditorRegistration& operator=(const MaterialEditorRegistration&) = delete;
 
     // 명령 셋·툴바·종류·편집기·저장 전 hook을 올린다. 오류: 두 번 AlreadyExists, 각 등록의
-    // 오류(올린 것은 놓는다 — 셸 표에 Material 줄이 남아 있으면 종류 등록이 AlreadyExists).
+    // 오류(올린 것은 놓는다 — 셸 테이블에 Material 줄이 남아 있으면 종류 등록이 AlreadyExists).
     Result<void> Register(const Shell& shell, ModuleLease lease) noexcept;
 
     // 편집기(host가 그 창 내용을 놓는다)·hook·종류 등록을 놓고, 셸 그래프 편집 기반이 살아 있으면
@@ -109,6 +110,9 @@ private:
     // 편집기 catalog는 등록 토큰보다 먼저 선언된다(토큰을 먼저 놓아 창 내용이 catalog를 놓은 뒤
     // 부서진다).
     UniquePtr<MaterialCookCatalog, MaterialEditorCatalogDeleter> catalog_;
+    // 머티리얼 그래프 시각 등록 테이블이다(catalog와 같이 만든다 — ME1c2b 세부 5). 캔버스가 공유
+    // 소유로 쥔다.
+    SharedPtr<const GraphVisualRegistry> visuals_;
     // 만든 창 내용이다(self-test 검사가 창 내용으로 찾는다 — 놓인 창은 다음 Make가 치운다).
     Array<WeakPtr<MaterialEditorWindow>> windows_;
     AssetKindToken kind_;

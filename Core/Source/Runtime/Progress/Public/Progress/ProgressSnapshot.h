@@ -29,6 +29,12 @@ struct ProgressTaskView {
     // Count 모양일 때 완료 수와 총량이다(done은 total로 자른다).
     uint64 done = 0;
     uint64 total = 0;
+    // 지금 구간 계수(6.4절)의 완료 수와 총량이다. 계수가 지금 가장 안쪽 발행 구간의 것이고 아직
+    // 살아 있을 때만 값이 있다. 작업 수준 계수가 있거나(모양 Count) 아니면 둘 다 0이다(stepDone은
+    // stepTotal로 자른다).
+    // 남은 수를 문구에 보이는 받는 쪽(시작 화면 7.2절 3)이 쓴다. 프로세스 경계로는 오지 않는다.
+    uint64 stepDone = 0;
+    uint64 stepTotal = 0;
     // hub 시계 기준 시작 시각과 마지막으로 진행이 오른 것을 스냅샷이 본 시각이다.
     uint64 startNanoseconds = 0;
     uint64 lastProgressNanoseconds = 0;
