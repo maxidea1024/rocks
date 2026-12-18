@@ -313,14 +313,13 @@ TEST(MaterialCook_SkinnedUsageImpliesStaticMesh) {
     MaterialShaderBundleTable plainTable(scene.env.allocator);
     CookOut plain(scene.env.allocator);
     REQUIRE(scene.Cook(plain, nullptr, false, &plainTable));
-    const MaterialShaderBundleRecord* plainRecord =
-        plainTable.Find(asset_test::FixedId(MaterialIdValue),
-                        ContentHasher::Hash(Span<const uint8>()));
+    const MaterialShaderBundleRecord* plainRecord = plainTable.Find(
+        asset_test::FixedId(MaterialIdValue), ContentHasher::Hash(Span<const uint8>()));
     REQUIRE(plainRecord != nullptr);
     CHECK(count(*plainRecord, staticMesh) == 0);
 
-    REQUIRE(asset_test::WithBorrow<Material>(
-        registry, scene.material, [&](Material& value) noexcept {
+    REQUIRE(
+        asset_test::WithBorrow<Material>(registry, scene.material, [&](Material& value) noexcept {
             auto name = registry.Names()->TryIntern(material::SkinnedMeshVertexInputName);
             return name && material::AddVertexInput(value.usage, name.Value()).IsOk();
         }));
@@ -333,21 +332,40 @@ TEST(MaterialCook_SkinnedUsageImpliesStaticMesh) {
     CHECK(rootRecord->vertexInputTypes[1] == staticMesh);
 
     // 변형이 StaticMesh를 빼도 스킨 입력이 남으면 다시 들어간다(UE는 최종 사용 플래그로 판정).
-    REQUIRE(variants.Setup(0, scene.material, 1,
-                           [](ObjectRegistry& names, MaterialInstance& value) noexcept {
-                               auto removed =
-                                   names.Names()->TryIntern(material::StaticMeshVertexInputName);
-                               return removed && value.traitOverrides.removedVertexInputs
-                                                     .TryPushBack(removed.Value())
-                                                     .IsOk();
-                           }));
+    REQUIRE(variants.Setup(
+        0, scene.material, 1, [](ObjectRegistry& names, MaterialInstance& value) noexcept {
+            auto removed = names.Names()->TryIntern(material::StaticMeshVertexInputName);
+            return removed &&
+                   value.traitOverrides.removedVertexInputs.TryPushBack(removed.Value()).IsOk();
+        }));
     CookOut variant(scene.env.allocator);
     REQUIRE(variants.Cook(0, variant));
-    const MaterialShaderBundleRecord* variantRecord =
-        variants.Record(VariantScene::FirstIdValue);
+    const MaterialShaderBundleRecord* variantRecord = variants.Record(VariantScene::FirstIdValue);
     REQUIRE(variantRecord != nullptr);
     CHECK(count(*variantRecord, skinned) == 1);
     CHECK(count(*variantRecord, staticMesh) == 1);
+
+    // 천 입력만 남아도 다시 들어간다(Renderer 38.5e절 RS12e — SkinnedMeshCloth도 스킨 입력이다).
+    const uint64 cloth = shader::ShaderTypeNameHash(material::SkinnedMeshClothVertexInputName);
+    REQUIRE(variants.Setup(
+        1, scene.material, 1, [](ObjectRegistry& names, MaterialInstance& value) noexcept {
+            auto removedStatic = names.Names()->TryIntern(material::StaticMeshVertexInputName);
+            auto removedSkinned = names.Names()->TryIntern(material::SkinnedMeshVertexInputName);
+            auto added = names.Names()->TryIntern(material::SkinnedMeshClothVertexInputName);
+            return removedStatic && removedSkinned && added &&
+                   value.traitOverrides.removedVertexInputs.TryPushBack(removedStatic.Value())
+                       .IsOk() &&
+                   value.traitOverrides.removedVertexInputs.TryPushBack(removedSkinned.Value())
+                       .IsOk() &&
+                   value.traitOverrides.addedVertexInputs.TryPushBack(added.Value()).IsOk();
+        }));
+    CookOut clothVariant(scene.env.allocator);
+    REQUIRE(variants.Cook(1, clothVariant));
+    const MaterialShaderBundleRecord* clothRecord = variants.Record(VariantScene::FirstIdValue + 1);
+    REQUIRE(clothRecord != nullptr);
+    CHECK(count(*clothRecord, skinned) == 0);
+    CHECK(count(*clothRecord, cloth) == 1);
+    CHECK(count(*clothRecord, staticMesh) == 1);
 }
 
 // static 변형 인스턴스는 루트 그래프를 자기 static 값으로 번역해 staticPermutation·자기 Record를

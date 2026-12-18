@@ -444,6 +444,8 @@ public abstract class TestsModule : ModuleRules
         ["ScriptGame"] = ["AssetRuntime"],
         ["UiWorld"] = ["AssetRuntime"],
         ["WorldIntegration"] = ["AssetRuntime"],
+        // LevelGraphTestAccess.h: the level body tests build level graphs the World edit path rejects (Docs/Design/LevelScript section 11.8).
+        ["LevelAssets"] = ["World"],
         // VirtualMemoryTestAccess.h: the access overlap checker tests drive the virtual memory backend.
         ["Core"] = ["PlatformBase"]
     };

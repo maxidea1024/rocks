@@ -290,6 +290,34 @@ TEST(MeshTypeHooks_SkeletalMeshTags) {
     AssetTagSink second(scene.allocator);
     REQUIRE(scene.Collect(empty, TypeIdOf<SkeletalMesh>(), second));
     CHECK(SameInputs(second, morphed));
+
+    // 천 바인딩이 있는 LOD가 하나라도 있으면 SkinnedMeshCloth도 낸다(Renderer 38.5e절 RS12e — byte
+    // 순 SkinnedMesh·SkinnedMeshCloth·SkinnedMeshMorph). morph와 무관하다.
+    const auto bindCloth = [&scene](ObjectHandle target, usize lod) {
+        auto borrowed = scene.registry->ResolveForWrite<SkeletalMesh>(scene.Access(), target);
+        if (!borrowed) {
+            return false;
+        }
+
+        auto value = borrowed.Value().Get();
+        return value &&
+               value.Value()->sourceLods[lod].clothBindings.TryPushBack(SkeletalMeshClothBinding{});
+    };
+    const StringView clothed[] = {material::SkinnedMeshVertexInputName,
+                                  material::SkinnedMeshClothVertexInputName};
+    const StringView clothedMorphed[] = {material::SkinnedMeshVertexInputName,
+                                         material::SkinnedMeshClothVertexInputName,
+                                         material::SkinnedMeshMorphVertexInputName};
+    REQUIRE(bindCloth(empty, 1));
+    AssetTagSink clothMorph(scene.allocator);
+    REQUIRE(scene.Collect(empty, TypeIdOf<SkeletalMesh>(), clothMorph));
+    CHECK(SameInputs(clothMorph, clothedMorphed));
+    const ObjectHandle clothOnly = scene.Make<SkeletalMesh>(seed++);
+    REQUIRE(scene.AddLod(clothOnly, plain, {}));
+    REQUIRE(bindCloth(clothOnly, 0));
+    AssetTagSink clothSink(scene.allocator);
+    REQUIRE(scene.Collect(clothOnly, TypeIdOf<SkeletalMesh>(), clothSink));
+    CHECK(SameInputs(clothSink, clothed));
 }
 
 TEST(MeshTypeHooks_BaseHookAndRegistration) {

@@ -527,6 +527,7 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
 
         if (ApplyClothUpdate(update, frame)) {
             MarkShapeDirty(update.id.slot.index, frame);
+            clothChangeFrame_ = frame;
         }
     }
 

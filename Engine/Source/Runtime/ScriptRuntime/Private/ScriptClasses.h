@@ -193,11 +193,19 @@ struct ScriptOwnedComponent {
     uint32 draft = sparks::NoBytecodeIndex;
 };
 
+// 클래스 기록의 자기 메서드 하나다(가상 호출 대상 표 — 33.8.14): 메서드 이름(모듈 문자열)과 그
+// 모듈의 함수 번호.
+struct ScriptMethodEntry {
+    StringView member;
+    uint32 function = sparks::NoBytecodeIndex;
+};
+
 struct ScriptClassRecord {
     explicit ScriptClassRecord(Allocator& allocator) noexcept
-        : name(allocator), toolName(allocator), fields(allocator), fieldOps(allocator),
-          scriptFields(allocator), owned(allocator), subobjects(allocator), subobjectOps(allocator),
-          events(allocator), chainEvents(allocator), eventOps(allocator), initial(allocator)
+        : name(allocator), toolName(allocator), methods(allocator), fields(allocator),
+          fieldOps(allocator), scriptFields(allocator), owned(allocator), subobjects(allocator),
+          subobjectOps(allocator), events(allocator), chainEvents(allocator), eventOps(allocator),
+          initial(allocator)
 #if ROCKS_WITH_EDITOR_DATA
           ,
           fieldEditors(allocator), editorOrder(allocator)
@@ -237,6 +245,10 @@ struct ScriptClassRecord {
     ExternalTickDefaults tickDefaults{};
     String name;
     String toolName;
+    // 자기 모듈의 `<Class>.<Method>` 함수 표(메서드 이름 순 — 가상 호출 대상, 33.8.14)와 그 표를
+    // 만든 모듈이다. 처음 쓸 때 만들고, 본문 reload가 module을 바꾸면 다시 만든다.
+    Array<ScriptMethodEntry> methods;
+    const sparks::VmLinkedModule* methodsModule = nullptr;
     Array<FieldSchema> fields;
     Array<RuntimeFieldOps> fieldOps;
     Array<UniquePtr<ScriptFieldRecord>> scriptFields;
@@ -274,6 +286,13 @@ struct ScriptEventOps;
 // Sparks 이벤트 `EMIT` 통지(ScriptHost sink — context는 ScriptRuntime)다(17.6절 d2d).
 sparks::VmFaultKind EmitScriptEvent(void* context, sparks::VmHostCall& call, uint64 publisher,
                                     const sparks::VmEventKey& key) noexcept;
+
+// 가상 호출 대상 고르기(ScriptHost virtual sink — context는 ScriptRuntime, 33.8.14): 수신자
+// instance의 클래스 기록부터 Sparks 기반 쪽으로 member 메서드를 찾는다. instance가 없거나 사슬에
+// 없으면 원인 Error 로그 뒤 계약 위반, 표 할당 실패는 call 실패(OutOfMemory)다.
+sparks::VmFaultKind ResolveScriptVirtual(void* context, sparks::VmHostCall& call, uint64 receiver,
+                                         StringView name, StringView member,
+                                         sparks::VmVirtualTarget& target) noexcept;
 
 Result<void> BuildScriptEvents(ScriptClassRecord& record, const sparks::BytecodeModule& bytecode,
                                const sparks::BytecodeClass& entry,

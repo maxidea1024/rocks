@@ -24,6 +24,9 @@ inline constexpr StringView StaticMeshVertexInputName = "StaticMesh";
 // 등록한다.
 inline constexpr StringView SkinnedMeshVertexInputName = "SkinnedMesh";
 inline constexpr StringView SkinnedMeshMorphVertexInputName = "SkinnedMeshMorph";
+// 천 섹션이 있는 skinned 메시의 천 정점 입력 타입 이름이다(UE bUsedWithClothing — 천 정점 팩토리,
+// Docs/Design/Renderer 38.5e절 RS12e). 천 섹션이 있는 메시는 이 이름도 VertexInputType 태그로 낸다.
+inline constexpr StringView SkinnedMeshClothVertexInputName = "SkinnedMeshCloth";
 
 ROCKS_STRUCT()
 struct VertexInputUsage {

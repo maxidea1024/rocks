@@ -122,6 +122,9 @@ constexpr char SkinnedMeshVertexInputSource[] =
 constexpr char SkinnedMeshMorphVertexInputSource[] =
     "/Engine/Private/VertexInput/SkinnedMeshMorphVertexInput.rsh";
 constexpr char MorphGatherSource[] = "/Engine/Private/Skinning/MorphGather.rsf";
+constexpr char SkinnedMeshClothVertexInputSource[] =
+    "/Engine/Private/VertexInput/SkinnedMeshClothVertexInput.rsh";
+constexpr char ClothDeformSource[] = "/Engine/Private/Skinning/ClothDeform.rsf";
 constexpr char VolumetricFogSource[] = "/Engine/Private/Fog/VolumetricFog.rsf";
 constexpr char SimpleElementSource[] = "/Engine/Private/Utility/SimpleElement.rsf";
 constexpr char SimpleElementCompositeSource[] =
@@ -146,11 +149,13 @@ bool ReadTraits(Span<const uint8> bytes, material::MaterialShaderTraitsFixed& tr
     return true;
 }
 
-// 메시 정점 입력(StaticMesh·SkinnedMesh — 38.5a절 RS12a, SkinnedMeshMorph — 38.5c절 RS12c)인가다.
+// 메시 정점 입력(StaticMesh·SkinnedMesh — 38.5a절 RS12a, SkinnedMeshMorph — 38.5c절 RS12c,
+// SkinnedMeshCloth — 38.5e절 RS12e)인가다.
 bool IsMeshVertexInput(shader::VertexInputTypeId vertexInputType) noexcept {
     return vertexInputType == StaticMeshVertexInputName.hash ||
            vertexInputType == SkinnedMeshVertexInputName.hash ||
-           vertexInputType == SkinnedMeshMorphVertexInputName.hash;
+           vertexInputType == SkinnedMeshMorphVertexInputName.hash ||
+           vertexInputType == SkinnedMeshClothVertexInputName.hash;
 }
 
 // 머티리얼 pass 타입의 공통 거르기: 메시 정점 입력·지원 머티리얼, 그리고 pass 조건. 렌더 경로
@@ -213,7 +218,8 @@ bool GBufferPassShouldCompile(Span<const uint8> traitsBytes,
     return ReadTraits(traitsBytes, traits) && GBufferPassFitsFormat(traits, format);
 }
 
-// 엔진 메시 타입의 거르기: 메시 정점 입력(StaticMesh·SkinnedMesh·SkinnedMeshMorph)만.
+// 엔진 메시 타입의 거르기: 메시 정점
+// 입력(StaticMesh·SkinnedMesh·SkinnedMeshMorph·SkinnedMeshCloth)만.
 bool MeshVertexInputOnly(shader::VertexInputTypeId vertexInputType, uint32,
                          const shader::ShaderFormatFacts&) noexcept {
     return IsMeshVertexInput(vertexInputType);
@@ -463,6 +469,20 @@ constexpr shader::ShaderTypeDesc MakeMorphGatherCompute() noexcept {
 }
 
 constexpr shader::ShaderTypeDesc MorphGatherComputeDesc = MakeMorphGatherCompute();
+
+// 천 변형 CS다(38.5e절 RS12e — 퍼뮤테이션 없음, 모든 형식).
+constexpr shader::ShaderParameterLayout ClothDeformLayouts[] = {
+    shader::ShaderParameterLayoutOf<ClothDeformConstants>()};
+
+constexpr shader::ShaderTypeDesc MakeClothDeformCompute() noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(ClothDeformComputeType, ClothDeformSource, "ClothDeformCompute",
+                                   shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = ClothDeformLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc ClothDeformComputeDesc = MakeClothDeformCompute();
 
 // 볼륨 안개 CS 셋(40.5b절 VF2 — 퍼뮤테이션 없음, 모든 경로)이다. LightScattering의 구름 그림자
 // 표본 값(44.5d절 VC4b4)은 상수 slot이 아니라 파라미터 구조체의 buffer다(GLES uniform 상한).
@@ -1652,6 +1672,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &InstanceListWriteComputeDesc,
                                                    &IndirectArgsBuildComputeDesc,
                                                    &MorphGatherComputeDesc,
+                                                   &ClothDeformComputeDesc,
                                                    &VolumetricFogConservativeDepthComputeDesc,
                                                    &VolumetricFogMaterialSetupComputeDesc,
                                                    &VolumetricFogLightScatteringComputeDesc,
@@ -1667,6 +1688,9 @@ constexpr shader::ShaderVertexInputType VertexInputs[] = {
                                         shader::ShaderTypeOwner::Engine),
     shader::MakeMaterialVertexInputType(SkinnedMeshMorphVertexInputName,
                                         SkinnedMeshMorphVertexInputSource,
+                                        shader::ShaderTypeOwner::Engine),
+    shader::MakeMaterialVertexInputType(SkinnedMeshClothVertexInputName,
+                                        SkinnedMeshClothVertexInputSource,
                                         shader::ShaderTypeOwner::Engine)};
 
 } // namespace

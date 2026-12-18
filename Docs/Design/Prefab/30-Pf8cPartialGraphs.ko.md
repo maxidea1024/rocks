@@ -28,7 +28,7 @@
   - Import 정책은 hook에 묻지 않는다. 그래서 죽은 대상이나 원형 밖 대상의 weak 값도 import가 된다. 인코딩 뒤 import 표를 만들 때 대상을 가른다(PF8c2 리뷰 반영).
     - 죽은 대상(`GraphExternal::type`이 빈 TypeId — 저장 때 회수됨): slot은 `PrefabGraphImportNone`이고 spawn이 null import(미해결 — null로 쓰인다)로 넘긴다. 그래프 하나일 때 죽은 weak 대상이 null로 써지는 것과 같은 결과다.
     - 살아 있는데 원형 밖인 대상: 그래프 하나일 때 `PrefabEncodeHooks`가 거부하는 것과 같게 `InvalidArgument`·`PrefabExternalReference`와 Error 로그다(조용히 null로 쓰지 않는다 — 4096 이하·초과가 같은 계약).
-- **E5 spawn은 그래프를 한 트랜잭션에 함께 올린다**(Prefab Private 공용 부품 `PrefabGraphStage` — spawn·펼치기·쿠킹 평탄화가 같이 쓴다).
+- **E5 spawn은 그래프를 한 트랜잭션에 함께 올린다**(Prefab 공용 부품 `PrefabGraphStage` — spawn·펼치기·쿠킹 평탄화가 같이 쓴다. 2026-12-18 공개 API `Prefab/PrefabGraphStage.h`로 옮겼다 — 번역 text-sync의 override 모으기가 펼친 원형을 임시 Registry에 올린다, Docs/Design/Localization/07-TranslationFiles/07.03-TextSync.ko.md "LZ5c3d2c 구현 규칙").
   1. 그래프마다 `BeginWorldBody`·`ValidateWorldBody`를 한다. 판정은 그 그래프의 `judged`, 삭제 표지는 원형 전체 표지를 그 구간으로 자른 것이다. import 타입(W4)은 slot마다 원형 `NodeType(imports[i])`의 타입이다(선언 subobject 노드면 소유 타입 스키마의 그 subobject 타입, `PrefabGraphImportNone`은 빈 TypeId — weak 전용 import라 강한 값이 쓰면 graph가 거부한다). 삭제 노드를 가리키는 import도 타입은 그대로 두고 3에서 handle만 null로 넘긴다.
   2. 모든 그래프에 `CreateWorldBodyObjects`를 한다. 그 handle을 원형 노드 순서로 이어 원형 handle 표를 만든다.
   3. 그래프마다 `ApplyWorldBodyFields(imports)`를 한다. import i는 원형 handle 표의 `imports[i]` 번째이고, 삭제 노드면 null(미해결 import — 그 값은 null)이다. 모든 그래프의 객체가 이미 있으므로 방향(앞·뒤 그래프)과 순환에 제약이 없다(OF 5.4 — 같은 트랜잭션 SCC).
