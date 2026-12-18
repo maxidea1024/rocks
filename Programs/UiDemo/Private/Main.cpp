@@ -708,10 +708,11 @@ int Run(launch::ApplicationContext& context) noexcept {
         // adapter 이름은 장치가 사는 동안 유효하다.
         const graphics::DeviceInfo device = created.Value()->Info();
         // 같은 쿠킹 HUD 장면(Docs/Design/UiToolkit/51-Ut5Completion/51.10-Ug6Design.ko.md UG6b
-        // 1항)이다. 읽기 오류는 원인 Error 뒤 실패, 쿠킹 없음은 RunPixelCheck가 판정한다.
+        // 1항)이다. 쿠킹 없음·읽기 오류(낡은 쿠킹 — 로드가 원인 Error를 남긴다)는 RunPixelCheck가
+        // 그 장면만 판정하고 다른 장면은 그대로 본다. 할당 실패만 바로 끝낸다.
         SandboxHudPixelSource sandboxHud(allocator);
         auto hudLoaded = sandboxHud.Load(context.Modules());
-        if (!hudLoaded) {
+        if (!hudLoaded && hudLoaded.Error() == ErrorCode::OutOfMemory) {
             return PixelCheckFailedExitCode;
         }
 
@@ -722,7 +723,8 @@ int Run(launch::ApplicationContext& context) noexcept {
             .adapter = device.adapterName,
             .lane = inlineLane ? PixelCheckInlineLane : PixelCheckThreadLane,
             .sandboxHud = sandboxHud.Root(),
-            .sandboxHudCookRoot = sandboxHud.CookRoot()};
+            .sandboxHudCookRoot = sandboxHud.CookRoot(),
+            .sandboxHudFailed = !hudLoaded};
         return RunPixelCheck(allocator, renderer, icons, font, fonts.Spec(), options);
     }
 

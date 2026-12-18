@@ -162,6 +162,7 @@ public:
     Result<void> DeferFrameAction(Delegate<void()>&& action) noexcept;
     // 대기열을 지금 돌린다. 다시 들어오면 0이다. 돈 항목 수다.
     usize RunFrameActions() noexcept;
+    // 아직 돌지 않은 프레임 동작 수다(유휴 호스트 루프가 쉴 시간을 줄이는 데 쓴다).
     usize PendingFrameActionCount() const noexcept;
     // 돌리지 않고 버린다. 버린 수다. 버림 세대(FrameActionEpoch)가 오른다.
     usize DiscardFrameActions() noexcept;
@@ -182,6 +183,7 @@ public:
     Result<void> DeferUntilLayout(Delegate<void()>&& action) noexcept;
     // 배치를 하나 시작해(LayoutPass가 오른다) 대기열을 돌린다. 다시 들어오면 0이다. 돈 항목 수다.
     usize RunLayoutActions() noexcept;
+    // 아직 돌지 않은 배치 전 동작 수다(상한을 넘겨 다음 배치로 남은 항목 포함).
     usize PendingLayoutActionCount() const noexcept;
     // 돌리지 않고 버린다. 버린 수다.
     usize DiscardLayoutActions() noexcept;

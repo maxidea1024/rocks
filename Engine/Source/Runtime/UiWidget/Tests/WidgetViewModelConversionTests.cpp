@@ -60,11 +60,14 @@ Guid ViewModelConvertHealth(ViewModelBench& bench) noexcept {
     return ViewModelConvertField(bench, GeneratedType<ViewModelFixtureStats>::Id(), "health");
 }
 
-// 인자 하나의 서술이다: constant면 text 상수, 아니면 정의 source의 path 단계 뒤 field다.
+// 인자 하나의 서술이다: constant면 text 상수, 아니면 kind 소스(정의면 source)에서 player·stats
+// 단계(빈 값은 건너뜀)를 지난 field다.
 struct ViewModelConvertSpec {
     bool constant = false;
     StringView text{};
+    ViewModelSourceKind kind = ViewModelSourceKind::Definition;
     Guid source{};
+    Guid player{};
     Guid stats{};
     Guid field{};
 };
@@ -75,6 +78,11 @@ ViewModelConvertSpec ViewModelConvertConstant(StringView text) noexcept {
 
 ViewModelConvertSpec ViewModelConvertPath(Guid source, Guid field, Guid stats = {}) noexcept {
     return {.source = source, .stats = stats, .field = field};
+}
+
+// 자기(컨트롤러) 소스의 player → stats → field 인자다(선택 소스가 아니다).
+ViewModelConvertSpec ViewModelConvertSelf(Guid player, Guid stats, Guid field) noexcept {
+    return {.kind = ViewModelSourceKind::Self, .player = player, .stats = stats, .field = field};
 }
 
 // fixture 모델 객체를 만든다(keep이 쥔다).
@@ -171,9 +179,14 @@ struct ViewModelConvertAsset {
         for (const auto& spec : arguments) {
             ViewModelConversionArgument argument(allocator);
             argument.constant = spec.constant;
+            argument.sourceKind = spec.kind;
             argument.source = spec.source;
             argument.sourceField = spec.field;
             Result<void> filled = argument.constantText.TryAssign(spec.text);
+            if (filled && spec.player != Guid{}) {
+                filled = argument.sourcePath.TryPushBack(spec.player);
+            }
+
             if (filled && spec.stats != Guid{}) {
                 filled = argument.sourcePath.TryPushBack(spec.stats);
             }
@@ -254,6 +267,40 @@ bool ViewModelConvertMake(ViewModelBench& bench, const WidgetTemplate& compiled,
             !screen.Value().Get().Value()->SetViewModel(bench.objects, source.name, source.model)) {
             return false;
         }
+    }
+
+    auto element = screen.Value().Get().Value()->TakeElement(bench.objects);
+    if (!element) {
+        return false;
+    }
+
+    out.element = Move(element.Value());
+    return true;
+}
+
+// 화면 인스턴스를 만들어 Construct 전에 컨트롤러의 player를 채우고 요소를 꺼낸다(자기 소스
+// 인자 시험용).
+bool ViewModelConvertMakeSelf(ViewModelBench& bench, const WidgetTemplate& compiled,
+                              ObjectHandle player, ViewModelConvertScreen& out) noexcept {
+    auto instance = compiled.Instantiate(bench.objects, {}, "SelfConvertScreen");
+    if (!instance) {
+        return false;
+    }
+
+    out.owner = Move(instance.Value());
+    FieldValue value(bench.objects.ObjectAllocator());
+    value.kind = ValueKind::ObjectReference;
+    value.reference = player;
+    if (!ViewModelConvertWrite(
+            bench, out.owner.Handle(),
+            ViewModelConvertField(bench, GeneratedType<ViewModelFixtureScreen>::Id(), "player"),
+            value)) {
+        return false;
+    }
+
+    auto screen = bench.objects.ResolveForWrite<UserWidget>(bench.access, out.owner.Handle());
+    if (!screen) {
+        return false;
     }
 
     auto element = screen.Value().Get().Value()->TakeElement(bench.objects);
@@ -519,6 +566,98 @@ TEST(UiWidget_ViewModelConversionLongPathArgument) {
     CHECK(ViewModelConvertActive(bench, screen) == 0);
 }
 
+// 자기 소스 긴 경로 인자 둘(Sum(Self.player.stats.health, Self.player.stats.health)): 선택 소스가
+// 아니라 끝이 비면 실행하지 않고 결합마다 한 번만 알린다(인자마다가 아니다 — 53.5.4절 11항).
+// 다시 채우면 돌고, 또 비어도 다시 알리지 않는다.
+TEST(UiWidget_ViewModelConversionEmptyArgumentWarnsOncePerBinding) {
+    SystemAllocator allocator;
+    ViewModelBench bench(allocator);
+    REQUIRE(ViewModelConvertRegister(bench));
+    test::WarningCapture warnings;
+    REQUIRE(warnings.started);
+    ViewModelConvertAsset made(bench, GeneratedType<SliderWidget>::Id());
+    REQUIRE(made.ready);
+    const Guid player =
+        ViewModelConvertField(bench, GeneratedType<ViewModelFixtureScreen>::Id(), "player");
+    const Guid stats =
+        ViewModelConvertField(bench, GeneratedType<ViewModelFixturePlayer>::Id(), "stats");
+    const Guid health = ViewModelConvertHealth(bench);
+    const ViewModelConvertSpec both[] = {ViewModelConvertSelf(player, stats, health),
+                                         ViewModelConvertSelf(player, stats, health)};
+    const TypeId math = GeneratedType<ViewModelFixtureMath>::Id();
+    REQUIRE(made.Convert(0, "value", math, ViewModelConvertFunction(bench, math, "Sum"), both));
+    auto compiled = ViewModelCompile(bench, made.asset, allocator);
+    REQUIRE(compiled);
+    ViewModelConvertModels models(bench, allocator);
+    REQUIRE(models.ready);
+    REQUIRE(ViewModelConvertSetStats(bench, models.player, {}));
+    ViewModelConvertScreen screen;
+    REQUIRE(ViewModelConvertMakeSelf(bench, compiled.Value(), models.player, screen));
+    CHECK(warnings.UiWarnings() == 1);
+    CHECK(ViewModelConvertValue(bench, screen) == 0.0f);
+
+    REQUIRE(ViewModelConvertSetStats(bench, models.player, models.second));
+    CHECK(ViewModelConvertValue(bench, screen) == 1.0f);
+    REQUIRE(ViewModelConvertSetStats(bench, models.player, {}));
+    CHECK(ViewModelConvertValue(bench, screen) == 1.0f);
+    CHECK(warnings.UiWarnings() == 1);
+    REQUIRE(ViewModelConvertSetStats(bench, models.player, models.first));
+    CHECK(ViewModelConvertValue(bench, screen) == 0.5f);
+    CHECK(warnings.UiWarnings() == 1);
+    ViewModelConvertRelease(bench, screen);
+}
+
+// 상수 인자만 있는 변환(Scale("0.25", "2"))은 Tick이어도 Construct 때 한 번만 돈다(53.5.4절 12항)
+// — 대상을 직접 바꿔도 배치가 되돌리지 않는다.
+TEST(UiWidget_ViewModelConversionConstantOnlyTickRunsOnce) {
+    SystemAllocator allocator;
+    ViewModelBench bench(allocator);
+    REQUIRE(ViewModelConvertRegister(bench));
+    test::WarningCapture warnings;
+    REQUIRE(warnings.started);
+    ViewModelConvertAsset made(bench, GeneratedType<SliderWidget>::Id());
+    REQUIRE(made.ready);
+    const ViewModelConvertSpec constants[] = {ViewModelConvertConstant("0.25"),
+                                              ViewModelConvertConstant("2")};
+    const TypeId math = GeneratedType<ViewModelFixtureMath>::Id();
+    REQUIRE(made.Convert(0, "value", math, ViewModelConvertFunction(bench, math, "Scale"),
+                         constants, ViewModelBindingMode::OneWay, ViewModelExecution::Tick));
+    auto compiled = ViewModelCompile(bench, made.asset, allocator);
+    REQUIRE(compiled);
+    ViewModelConvertScreen screen;
+    REQUIRE(ViewModelConvertMake(bench, compiled.Value(), {}, screen));
+    CHECK(ViewModelConvertValue(bench, screen) == 0.5f);
+    Application app(allocator);
+    auto root = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    REQUIRE(root);
+    app.SetRoot(root.Value());
+    REQUIRE(root.Value()->TryAddChild(screen.element));
+    const auto layout = [&]() noexcept {
+        return static_cast<bool>(app.PrepareLayout(Geometry::Root(ViewModelConvertArea, {}), 1));
+    };
+
+    REQUIRE(layout());
+    ViewModelConvertCounter applied(bench, ViewModelConvertTarget(bench, screen), "value");
+    REQUIRE(applied.ready);
+    {
+        auto slider = bench.objects.ResolveForWrite<SliderWidget>(
+            bench.access, ViewModelConvertTarget(bench, screen));
+        REQUIRE(slider);
+        REQUIRE(slider.Value().Get().Value()->SetValue(0.125f));
+    }
+
+    CHECK(applied.count == 1);
+    for (int32 frame = 0; frame < 3; ++frame) {
+        REQUIRE(layout());
+    }
+
+    CHECK(ViewModelConvertValue(bench, screen) == 0.125f);
+    CHECK(applied.count == 1);
+    CHECK(warnings.UiWarnings() == 0);
+    (void)root.Value()->RemoveChild(*screen.element);
+    ViewModelConvertRelease(bench, screen);
+}
+
 // 기본 변환 모음(ViewModelConversions): Not(Box.checked) → checked, BoolToVisibility(Box.checked,
 // Collapsed, Visible) → visibility(enum 상수), FloatToText(First.health) → TextLabel text.
 TEST(UiWidget_ViewModelConversionDefaultLibrary) {
@@ -597,8 +736,8 @@ TEST(UiWidget_ViewModelConversionDefaultLibrary) {
 
 // Compile 거절(53.5.3절 7항): RUI1017 다섯 경우(함수 없음 NotFound, 허용 함수가 아님 Unsupported,
 // 인자 수 InvalidArgument, 형식 불일치 TypeMismatch, TwoWay·OneWayToSource InvalidArgument), 결합
-// 소스 필드와 변환 함께·결합 없는 변환 RUI1012, 인자 소스 없음 RUI1014, 인자 필드 Notify 없음
-// RUI1015. 자료 API는 빈 결합 id·같은 결합의 두 변환을 거절한다.
+// 소스 필드와 변환 함께·결합 없는 변환 RUI1012, 인자 소스 없음 RUI1014, 인자 필드·인자 중간 단계
+// Notify 없음 RUI1015(OneTime은 성공). 자료 API는 빈 결합 id·같은 결합의 두 변환을 거절한다.
 TEST(UiWidget_ViewModelConversionCompileChecks) {
     SystemAllocator allocator;
     ViewModelBench bench(allocator);
@@ -680,6 +819,14 @@ TEST(UiWidget_ViewModelConversionCompileChecks) {
     CHECK(compileWith({math, sum, silent}) == ErrorCode::InvalidArgument);
     CHECK(code == WidgetCompileDiagnosticCode::ViewModelNotifyMissing);
     CHECK(compileWith({math, sum, silent, ViewModelBindingMode::OneTime}) == ErrorCode::None);
+    const Guid quietStats =
+        ViewModelConvertField(bench, GeneratedType<ViewModelFixturePlayer>::Id(), "quietStats");
+    const ViewModelConvertSpec hop[] = {
+        ViewModelConvertPath(ViewModelConvertPlayer, health, quietStats),
+        ViewModelConvertPath(ViewModelConvertSecond, health)};
+    CHECK(compileWith({math, sum, hop}) == ErrorCode::InvalidArgument);
+    CHECK(code == WidgetCompileDiagnosticCode::ViewModelNotifyMissing);
+    CHECK(compileWith({math, sum, hop, ViewModelBindingMode::OneTime}) == ErrorCode::None);
 
     ViewModelConvertAsset orphan(bench, GeneratedType<SliderWidget>::Id());
     REQUIRE(orphan.ready);

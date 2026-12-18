@@ -24,6 +24,8 @@ struct CompiledViewModelDefinition {
     ViewModelCreation creation = ViewModelCreation::Manual;
     bool optional = false;
     bool settable = false;
+    // GlobalCollection 모음 바뀜을 따른다(53.5.4절 2항).
+    bool followCollection = false;
     String collectionName;
     Array<Guid> path;
     TypeId resolver{};

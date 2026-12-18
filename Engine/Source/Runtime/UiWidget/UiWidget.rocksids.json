@@ -2809,6 +2809,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::ViewModelDefinition::followCollection",
+      "id": "e2f6b1c9f9fb4e92845e5fa6f6dacc19",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::ViewModelDefinition::id",
       "id": "a44894e284884d4c91a4c07d7c9ca7df",
       "aliases": [],

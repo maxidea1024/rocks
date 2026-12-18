@@ -15,10 +15,26 @@ inline constexpr LogCategory LogWidgetAssetCook{"UiAssetTools.Cook"};
 // 쿠킹 진단 줄의 명령 이름이다(validate --ui와 같은 꼴).
 constexpr StringView WidgetAssetCookCommand = "asset-cook";
 
-Result<void> WidgetCookFail(const CookContext& context, ErrorCode error, uint64 detail) noexcept {
+// 대표 에셋 구조 오류를 Error로 남긴다(OutOfMemory는 쓰지 않는다).
+void WidgetCookStructureError(const CookContext& context, StringView what,
+                              ErrorCode error) noexcept {
+    if (error == ErrorCode::OutOfMemory) {
+        return;
+    }
+
+    const StringView path =
+        context.entry != nullptr ? context.entry->path.View() : StringView("(unknown)");
+    Log::Error(LogWidgetAssetCook, "{Path}: the widget package {What}: {Error}", path, what,
+               ErrorCodeName(error));
+}
+
+// compiled가 참이면 Compile 실패(InvalidWidgetAsset, detail = 위젯 진단 코드), 거짓이면 대표 에셋을
+// 찾지 못한 구조 오류다(코드 None — 다른 쿠킹 처리기와 같은 꼴).
+Result<void> WidgetCookFail(const CookContext& context, ErrorCode error, uint64 detail,
+                            bool compiled) noexcept {
     if (context.failure != nullptr) {
         *context.failure = AssetDiagnostic{};
-        context.failure->code = error == ErrorCode::OutOfMemory
+        context.failure->code = error == ErrorCode::OutOfMemory || !compiled
                                     ? AssetDiagnosticCode::None
                                     : AssetDiagnosticCode::InvalidWidgetAsset;
         context.failure->error = error;
@@ -39,12 +55,15 @@ Result<void> WidgetAssetCookProcessor::Cook(CookContext& context) const noexcept
     {
         auto asset = objects.FindChild(context.access, context.package, StringView());
         if (!asset) {
-            return WidgetCookFail(context, asset.Error(), 0);
+            WidgetCookStructureError(context, "has no representative asset", asset.Error());
+            return WidgetCookFail(context, asset.Error(), 0, false);
         }
 
         auto widgetAsset = objects.Resolve<ui::WidgetAsset>(context.access, asset.Value());
         if (!widgetAsset) {
-            return WidgetCookFail(context, widgetAsset.Error(), 0);
+            WidgetCookStructureError(context, "representative asset is not a widget asset",
+                                     widgetAsset.Error());
+            return WidgetCookFail(context, widgetAsset.Error(), 0, false);
         }
 
         auto compiled =
@@ -74,7 +93,7 @@ Result<void> WidgetAssetCookProcessor::Cook(CookContext& context) const noexcept
             }
         }
 
-        return WidgetCookFail(context, failed, static_cast<uint64>(diagnostic.code));
+        return WidgetCookFail(context, failed, static_cast<uint64>(diagnostic.code), true);
     }
 
     return WriteCookedPackage(context, 0);

@@ -276,6 +276,14 @@ public:
     //   const double wait = app.SecondsUntilNextTimer();
     //   platform::WaitForMessages(ToMilliseconds(wait));   // 입력·깨움·마감 중 먼저 온 것까지
     double SecondsUntilNextTimer() const noexcept;
+    // 호스트 서비스에 남은 프레임 동작(DeferFrameAction)이나 배치 전 동작(DeferUntilLayout)이
+    // 있는가다 — 매 프레임 결합(Tick)과 다음 배치로 넘긴 지연 결합이 다음 프레임을 기다린다. 유휴
+    // 호스트 루프는 참이면 마감 없이 쉬지 않고 약 한 프레임까지만 기다린다(Docs/Design/UiToolkit/
+    // 53-Ut6Completion/53.05-Uh1Design.ko.md 53.5.4절 9항).
+    //
+    // 사용 예(호스트 루프):
+    //   const uint32 cap = app.HasPendingHostActions() ? FrameWaitMilliseconds : IdleCap;
+    bool HasPendingHostActions() const noexcept;
 
     Result<void> SetToolTipTiming(double delay, double fade) noexcept;
     double ToolTipDelay() const noexcept;

@@ -75,6 +75,8 @@ Result<bool> ViewModelConversionRunner::Execute(ObjectRegistry& objects,
                 : ViewModelSourcePathWatch::Walk(
                       objects, root, Span<const Guid>(argument.path, argument.pathLength));
         if (end.IsNull()) {
+            emptyOptional_ = argument.kind == ViewModelSourceKind::Definition &&
+                             view_->definitions[argument.source].optional;
             return Result<bool>::Success(false);
         }
 
@@ -102,6 +104,10 @@ Result<bool> ViewModelConversionRunner::Execute(ObjectRegistry& objects,
     }
 
     return Result<bool>::Success(true);
+}
+
+bool ViewModelConversionRunner::LastEmptyWasOptional() const noexcept {
+    return emptyOptional_;
 }
 
 } // namespace rocks::ui

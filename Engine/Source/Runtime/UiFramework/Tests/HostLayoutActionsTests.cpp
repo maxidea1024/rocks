@@ -1,3 +1,5 @@
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 #include <UiCore/UiHostServices.h>
@@ -9,8 +11,34 @@
 // 돈다. 바퀴 상한을 넘는 항목은 다음 배치로 남는다.
 namespace rocks::ui {
 
+namespace {
+
+// 배치 전 대기열 상한 경고를 센다.
+class LayoutActionsWarningSink final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        if (event.level == LogLevel::Warning && event.category == "UiCore.LayoutActions") {
+            ++warnings;
+        }
+
+        return Result<void>::Success();
+    }
+
+    uint32 warnings = 0;
+};
+
+} // namespace
+
 TEST(UiFramework_HostLayoutActionsRunInRoundsBeforeLayout) {
     SystemAllocator allocator;
+    LayoutActionsWarningSink sink;
+    LogSystemConfig config;
+    config.mode = LogMode::Manual;
+    config.globalMinimum = LogLevel::Trace;
+    LogSystem logs(allocator, config);
+    REQUIRE(logs.AddSink(sink));
+    REQUIRE(logs.Start());
+    LogInstallScope installed(logs);
     UiHostServices host(allocator);
     CHECK(host.DeferUntilLayout({}).Error() == ErrorCode::InvalidArgument);
     CHECK(host.LayoutPass() == 0);
@@ -47,6 +75,8 @@ TEST(UiFramework_HostLayoutActionsRunInRoundsBeforeLayout) {
     CHECK(runs == UiHostServices::MaxLayoutRounds);
     CHECK(host.PendingLayoutActionCount() == 1);
     CHECK(host.LayoutPass() == 2);
+    (void)logs.Pump();
+    CHECK(sink.warnings == 1);
     CHECK(host.DiscardLayoutActions() == 1);
     CHECK(host.RunLayoutActions() == 0);
     CHECK(host.LayoutPass() == 3);

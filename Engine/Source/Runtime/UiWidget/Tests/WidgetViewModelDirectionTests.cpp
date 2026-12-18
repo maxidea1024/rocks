@@ -326,12 +326,15 @@ TEST(UiWidget_ViewModelRecursiveBindingWarnsOnce) {
         bench.access, ViewModelFind(bench, screen, "narrow"));
     REQUIRE(first && second);
     CHECK(warnings.UiWarnings() == 0);
+    // 결합 guard의 Warning이다(연결 층 CycleDetected가 아니다 — 53.5.4절 8항).
+    warnings.Watch("UiWidget.ViewModel", "(recursive view model binding)");
 
     // wide 0.8 → narrow 0.5(자름) → wide 0.5 → wide 통지가 실행 중인 첫 결합에 다시 들어온다.
     REQUIRE(first.Value().Get().Value()->SetValue(0.8f));
     CHECK(first.Value().Get().Value()->Value() == NarrowMaximum);
     CHECK(second.Value().Get().Value()->Value() == NarrowMaximum);
     CHECK(warnings.UiWarnings() == 1);
+    CHECK(warnings.Watched() == 1);
 
     // 자르지 않는 값은 되돌아온 쓰기가 같은 값이라 통지가 없다.
     REQUIRE(first.Value().Get().Value()->SetValue(0.2f));
