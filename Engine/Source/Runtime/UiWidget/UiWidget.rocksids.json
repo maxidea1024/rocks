@@ -3131,6 +3131,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::WidgetAnimationTrack::slot",
+      "id": "9614bbf047a840718e26fe3a146d912d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::WidgetAnimationTrack::target",
       "id": "4c4de03178514541940e9512b5ef9e07",
       "aliases": [],

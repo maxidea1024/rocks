@@ -8,8 +8,8 @@ namespace {
 
 constexpr LogCategory LogWidgetAnimationScheduler{"UiWidget.Animation"};
 
-// Application 부착 자료 key다(주소만 쓴다).
-constexpr char WidgetAnimationSchedulerKey = 0;
+// Application 부착 자료 key다(주소만 쓴다 — const가 아니라 링커가 다른 상수와 접지 않는다).
+char WidgetAnimationSchedulerKey = 0;
 
 } // namespace
 
@@ -45,21 +45,42 @@ const WidgetAnimationScheduler* WidgetAnimationScheduler::Find(const Application
         app.FindAttachment(&WidgetAnimationSchedulerKey));
 }
 
+Result<void> WidgetAnimationScheduler::StartTimer() noexcept {
+    const SharedPtr<Element>& root = app_->GetRoot();
+    auto self = self_.Lock();
+    if (!root || !self) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto timer = app_->StartFrameTimer(
+        root, Delegate<void(double)>::CreateWeak(self, &WidgetAnimationScheduler::OnFrame));
+    if (!timer) {
+        return Result<void>::Failure(timer.Error());
+    }
+
+    timer_ = Move(timer.Value());
+    return Result<void>::Success();
+}
+
+void WidgetAnimationScheduler::OnRootChanged() noexcept {
+    timer_.Reset();
+    if (players_.IsEmpty() || !app_->GetRoot()) {
+        return;
+    }
+
+    if (auto started = StartTimer(); !started) {
+        Log::Warning(LogWidgetAnimationScheduler,
+                     "The widget animation scheduler could not restart its frame timer after the "
+                     "application root changed ({Error})",
+                     ErrorCodeName(started.Error()));
+    }
+}
+
 Result<void> WidgetAnimationScheduler::Add(const SharedPtr<UserWidgetAnimation>& player) noexcept {
     if (!timer_) {
-        const SharedPtr<Element>& root = app_->GetRoot();
-        auto self = self_.Lock();
-        if (!root || !self) {
-            return Result<void>::Failure(ErrorCode::NotReady);
+        if (auto started = StartTimer(); !started) {
+            return started;
         }
-
-        auto timer = app_->StartFrameTimer(
-            root, Delegate<void(double)>::CreateWeak(self, &WidgetAnimationScheduler::OnFrame));
-        if (!timer) {
-            return Result<void>::Failure(timer.Error());
-        }
-
-        timer_ = Move(timer.Value());
     }
 
     if (auto added = players_.TryPushBack(WeakPtr<UserWidgetAnimation>(player)); !added) {

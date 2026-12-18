@@ -75,8 +75,7 @@ Result<bool> ViewModelConversionRunner::Execute(ObjectRegistry& objects,
                 : ViewModelSourcePathWatch::Walk(
                       objects, root, Span<const Guid>(argument.path, argument.pathLength));
         if (end.IsNull()) {
-            emptyOptional_ = argument.kind == ViewModelSourceKind::Definition &&
-                             view_->definitions[argument.source].optional;
+            emptyOptional_ = EmptyArgumentsOptional(objects, index);
             return Result<bool>::Success(false);
         }
 
@@ -104,6 +103,30 @@ Result<bool> ViewModelConversionRunner::Execute(ObjectRegistry& objects,
     }
 
     return Result<bool>::Success(true);
+}
+
+bool ViewModelConversionRunner::EmptyArgumentsOptional(ObjectRegistry& objects,
+                                                       usize from) const noexcept {
+    const CompiledViewModelConversion& compiled = view_->conversions[conversion_];
+    for (usize index = from; index < compiled.arguments.Size(); ++index) {
+        const CompiledViewModelConversionArgument& argument = compiled.arguments[index];
+        if (argument.constant) {
+            continue;
+        }
+
+        const ObjectHandle root = roots_[index];
+        const bool empty = root.IsNull() ||
+                           ViewModelSourcePathWatch::Walk(
+                               objects, root, Span<const Guid>(argument.path, argument.pathLength))
+                               .IsNull();
+        const bool optional = argument.kind == ViewModelSourceKind::Definition &&
+                              view_->definitions[argument.source].optional;
+        if (empty && !optional) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 bool ViewModelConversionRunner::LastEmptyWasOptional() const noexcept {

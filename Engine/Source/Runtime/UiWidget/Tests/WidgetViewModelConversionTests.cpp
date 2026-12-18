@@ -607,6 +607,39 @@ TEST(UiWidget_ViewModelConversionEmptyArgumentWarnsOncePerBinding) {
     ViewModelConvertRelease(bench, screen);
 }
 
+// 빈 인자 판정은 빈 인자 전부를 본다(53.5.4절 11항): 선택 정의 First가 빈 채로 필수 자기 소스
+// 인자까지 비면 알린다(첫 빈 인자 First만 보고 넘기지 않는다).
+TEST(UiWidget_ViewModelConversionEmptyRequiredAfterOptionalWarns) {
+    SystemAllocator allocator;
+    ViewModelBench bench(allocator);
+    REQUIRE(ViewModelConvertRegister(bench));
+    test::WarningCapture warnings;
+    REQUIRE(warnings.started);
+    ViewModelConvertAsset made(bench, GeneratedType<SliderWidget>::Id());
+    REQUIRE(made.ready);
+    const Guid player =
+        ViewModelConvertField(bench, GeneratedType<ViewModelFixtureScreen>::Id(), "player");
+    const Guid stats =
+        ViewModelConvertField(bench, GeneratedType<ViewModelFixturePlayer>::Id(), "stats");
+    const Guid health = ViewModelConvertHealth(bench);
+    const ViewModelConvertSpec mixed[] = {ViewModelConvertPath(ViewModelConvertFirst, health),
+                                          ViewModelConvertSelf(player, stats, health)};
+    const TypeId math = GeneratedType<ViewModelFixtureMath>::Id();
+    REQUIRE(made.Convert(0, "value", math, ViewModelConvertFunction(bench, math, "Sum"), mixed));
+    auto compiled = ViewModelCompile(bench, made.asset, allocator);
+    REQUIRE(compiled);
+    ViewModelConvertModels models(bench, allocator);
+    REQUIRE(models.ready);
+    REQUIRE(ViewModelConvertSetStats(bench, models.player, models.second));
+    ViewModelConvertScreen screen;
+    REQUIRE(ViewModelConvertMakeSelf(bench, compiled.Value(), models.player, screen));
+    // First만 비었다(선택 — 알리지 않는다).
+    CHECK(warnings.UiWarnings() == 0);
+    REQUIRE(ViewModelConvertSetStats(bench, models.player, {}));
+    CHECK(warnings.UiWarnings() == 1);
+    ViewModelConvertRelease(bench, screen);
+}
+
 // 상수 인자만 있는 변환(Scale("0.25", "2"))은 Tick이어도 Construct 때 한 번만 돈다(53.5.4절 12항)
 // — 대상을 직접 바꿔도 배치가 되돌리지 않는다.
 TEST(UiWidget_ViewModelConversionConstantOnlyTickRunsOnce) {

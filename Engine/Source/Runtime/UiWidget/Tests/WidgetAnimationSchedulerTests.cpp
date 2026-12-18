@@ -5,6 +5,7 @@
 #include <TestSupport/Test.h>
 #include <UiCore/ManualClock.h>
 #include <UiCore/UiClockSource.h>
+#include <UiFramework/Layout/Overlay.h>
 #include <UiWidget/Animation/WidgetAnimation.generated.h>
 #include <UiWidget/Animation/WidgetAnimationStats.h>
 #include <UiWidget/Core/UserWidget.generated.h>
@@ -95,8 +96,23 @@ struct SchedulerScene {
             return false;
         }
 
-        app.SetRoot(element.Value());
+        screenElement = Move(element.Value());
+        app.SetRoot(screenElement);
         return Step(0);
+    }
+
+    // 화면 요소를 새 Overlay 아래로 옮겨 앱 루트로 둔다(이전 부모에서는 뗀다).
+    bool Wrap(const SharedPtr<Overlay>& wrapper, const SharedPtr<Overlay>& previous = {}) noexcept {
+        if (previous && !previous->RemoveChild(*screenElement)) {
+            return false;
+        }
+
+        if (!wrapper->TryAddChild(screenElement)) {
+            return false;
+        }
+
+        app.SetRoot(wrapper);
+        return true;
     }
 
     // 시계를 seconds 올리고 프레임 하나(시작·배치)를 돈다.
@@ -166,6 +182,7 @@ struct SchedulerScene {
     ManualClock clock;
     Application app;
     RootRef<UserWidget> screenRef;
+    SharedPtr<Element> screenElement;
     ObjectHandle child{};
     RootRef<WidgetAsset> assetRef;
     Array<RootRef<WidgetAnimation>> clips{allocator};
@@ -381,6 +398,100 @@ TEST(UiWidget_AnimationEventBindingsMatchUserTags) {
     REQUIRE(last);
     last.Value()->Stop();
     CHECK(anyFinished == 2 && outroFinished == 1 && introStarted == 1);
+}
+
+// 앱 루트가 옛 루트를 담지 않는 새 루트로 바뀌어도 평가기 타이머가 새 루트로 옮겨 재생이 계속
+// 간다(2항 — OnRootChanged). 루트가 비면 타이머를 놓고 다시 붙으면 건다.
+TEST(UiWidget_AnimationSchedulerFollowsRootChange) {
+    SystemAllocator allocator;
+    SchedulerScene scene(allocator, 1606);
+    REQUIRE(scene.Build());
+    auto first = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    auto second = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    REQUIRE(first && second);
+    REQUIRE(scene.Wrap(first.Value()));
+    REQUIRE(scene.Step(0));
+    auto* fade = scene.MakeClip({}, WidgetAnimationChannel::Opacity, 1, 1);
+    auto* screen = scene.Screen();
+    REQUIRE(fade && screen);
+    auto playing = screen->PlayAnimation(scene.objects, *fade, {});
+    REQUIRE(playing);
+    REQUIRE(scene.Step(SchedulerFrame));
+    CHECK(SchedulerNear(playing.Value()->CurrentTime(), 0.125f));
+
+    REQUIRE(scene.Wrap(second.Value(), first.Value()));
+    CHECK(AnimationStats(scene.app).frameTimers == 1);
+    REQUIRE(scene.Step(SchedulerFrame));
+    CHECK(SchedulerNear(playing.Value()->CurrentTime(), 0.25f));
+
+    scene.app.SetRoot({});
+    CHECK(AnimationStats(scene.app).frameTimers == 0);
+    scene.app.SetRoot(second.Value());
+    CHECK(AnimationStats(scene.app).frameTimers == 1);
+    REQUIRE(scene.Step(SchedulerFrame));
+    CHECK(SchedulerNear(playing.Value()->CurrentTime(), 0.375f));
+}
+
+// 숨은(Collapsed·Hidden) 조상 아래 재생 위젯도 진행하지 않는다(1항 — UE는 숨은 조상 아래를 tick하지
+// 않는다).
+TEST(UiWidget_AnimationSchedulerHoldsUnderHiddenAncestor) {
+    SystemAllocator allocator;
+    SchedulerScene scene(allocator, 1607);
+    REQUIRE(scene.Build());
+    auto wrapper = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    REQUIRE(wrapper);
+    REQUIRE(scene.Wrap(wrapper.Value()));
+    REQUIRE(scene.Step(0));
+    auto* fade = scene.MakeClip({}, WidgetAnimationChannel::Opacity, 1, 1);
+    auto* screen = scene.Screen();
+    REQUIRE(fade && screen);
+    auto playing = screen->PlayAnimation(scene.objects, *fade, {});
+    REQUIRE(playing);
+    REQUIRE(scene.Step(SchedulerFrame));
+    CHECK(SchedulerNear(playing.Value()->CurrentTime(), 0.125f));
+
+    wrapper.Value()->SetVisibility(Visibility::Collapsed);
+    REQUIRE(scene.Step(SchedulerFrame));
+    CHECK(SchedulerNear(playing.Value()->CurrentTime(), 0.125f));
+    wrapper.Value()->SetVisibility(Visibility::Hidden);
+    REQUIRE(scene.Step(SchedulerFrame));
+    CHECK(SchedulerNear(playing.Value()->CurrentTime(), 0.125f));
+    wrapper.Value()->SetVisibility(Visibility::Visible);
+    REQUIRE(scene.Step(SchedulerFrame));
+    CHECK(SchedulerNear(playing.Value()->CurrentTime(), 0.25f));
+}
+
+// onStarted 안에서 멈춰도 Started 결합이 Finished 결합보다 먼저 한 번씩 불린다(5항).
+TEST(UiWidget_AnimationStartedBindingPrecedesStopInOnStarted) {
+    SystemAllocator allocator;
+    SchedulerScene scene(allocator, 1608);
+    REQUIRE(scene.Build());
+    auto* fade = scene.MakeClip({}, WidgetAnimationChannel::Opacity, 1, 1);
+    auto* screen = scene.Screen();
+    REQUIRE(fade && screen);
+    // 알림 순서 기록이다(1 = Started, 2 = Finished).
+    uint32 order[4]{};
+    uint32 count = 0;
+    const auto record = [&order, &count](uint32 event) noexcept {
+        return Delegate<void()>::CreateLambda([&order, &count, event]() noexcept {
+            if (count < 4) {
+                order[count] = event;
+            }
+
+            ++count;
+        });
+    };
+    REQUIRE(screen->BindToAnimationEvent(scene.objects, fade->StableId(),
+                                         WidgetAnimationEvent::Started, record(1)));
+    REQUIRE(screen->BindToAnimationEvent(scene.objects, fade->StableId(),
+                                         WidgetAnimationEvent::Finished, record(2)));
+    WidgetAnimationPlayback options;
+    options.onStarted =
+        Delegate<void()>::CreateLambda([screen]() noexcept { screen->StopAllAnimations(); });
+    auto playing = screen->PlayAnimation(scene.objects, *fade, Move(options));
+    REQUIRE(playing);
+    CHECK(playing.Value()->Status() == WidgetAnimationStatus::Ended);
+    CHECK(count == 2 && order[0] == 1 && order[1] == 2);
 }
 
 // 위젯 해체(Destruct)와 Application 종료는 콜백 없이 재생을 끊는다(3항·2항). restoreState면 값을

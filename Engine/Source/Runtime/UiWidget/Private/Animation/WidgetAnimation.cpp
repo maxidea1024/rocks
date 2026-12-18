@@ -37,7 +37,8 @@ Span<const WidgetAnimationTrack> WidgetAnimation::Tracks() const noexcept {
 
 Result<void> WidgetAnimation::SetTrack(Guid target, WidgetAnimationChannel channel,
                                        const TangentCurve& curve) noexcept {
-    if (static_cast<uint8>(channel) >= WidgetTransformChannelCount) {
+    if (static_cast<uint8>(channel) >= WidgetTransformChannelCount &&
+        channel != WidgetAnimationChannel::Visibility) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -63,12 +64,33 @@ Result<void> WidgetAnimation::SetMaterialTrack(Guid target, WidgetAnimationChann
     return StoreTrack(target, channel, parameter, curve);
 }
 
+Result<void> WidgetAnimation::SetPropertyTrack(Guid target, bool slot,
+                                               WidgetAnimationChannel channel, Name property,
+                                               const TangentCurve& curve) noexcept {
+    if (!IsPropertyChannel(channel)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 같은 속성에 여백과 색을 섞지 않는다(53.6.2절 2항).
+    for (const auto& track : tracks_) {
+        const auto other = static_cast<WidgetAnimationChannel>(track.channel);
+        if (track.target == target && track.slot == slot && track.parameter == property &&
+            IsPropertyChannel(other) && IsMarginChannel(other) != IsMarginChannel(channel)) {
+            return Result<void>::Failure(ErrorCode::TypeMismatch);
+        }
+    }
+
+    return StoreTrack(target, channel, property, curve, slot);
+}
+
 Result<void> WidgetAnimation::StoreTrack(Guid target, WidgetAnimationChannel channel,
-                                         Name parameter, const TangentCurve& curve) noexcept {
+                                         Name parameter, const TangentCurve& curve,
+                                         bool slot) noexcept {
     WidgetAnimationTrack track(tracks_.GetAllocator());
     track.target = target;
     track.channel = channel;
     track.parameter = parameter;
+    track.slot = slot;
     if (auto copied = track.curve.TryCopyFrom(curve); !copied) {
         return copied;
     }
@@ -79,7 +101,7 @@ Result<void> WidgetAnimation::StoreTrack(Guid target, WidgetAnimationChannel cha
 
     for (auto& existing : tracks_) {
         if (existing.target == target && existing.channel == track.channel &&
-            existing.parameter == parameter) {
+            existing.parameter == parameter && existing.slot == slot) {
             return existing.curve.TryCopyFrom(curve);
         }
     }

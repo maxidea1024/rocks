@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Math/Vector4.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Materials/MaterialBrush.h>
 #include <UiWidget/Animation/WidgetAnimation.h>
@@ -51,6 +52,11 @@ struct WidgetAnimationPlayback {
 // 위젯에 동적 머티리얼이 없으면 재생 시작이 NotReady, 파라미터가 없으면 NotFound, 종류가 다르면
 // TypeMismatch, 이름 pool이 다르면 WrongContext다. 재생 중 위젯이 brush를 바꾸면 새 brush에서
 // 파라미터를 다시 찾는다.
+// 속성 채널(여백·색)은 대상 위젯이나 그 slot의 속성 테이블 항목에 (대상, 속성)마다 프레임당 한 번
+// 쓴다(Docs/Design/UiToolkit/53-Ut6Completion/53.06-Uh2Design.ko.md 53.6.2절): 테이블에 없으면 재생
+// 시작이 NotFound, slot 트랙인데 slot이 없으면 NotFound, 여백·색 종류가 다르면 TypeMismatch다.
+// 보이기 채널은 평가 값을 반올림해 SetVisibility로 넣는다. 재생 위젯 자신을 숨기면 그 재생은 다시
+// 보일 때까지 진행하지 않는다(UE와 같다).
 class ROCKS_UIWIDGET_API UserWidgetAnimation final {
 public:
     explicit UserWidgetAnimation(Allocator& allocator) noexcept;
@@ -88,6 +94,10 @@ private:
         WidgetTransform original{}, next{};
         float originalOpacity = 1, nextOpacity = 1;
         uint8 mask = 0;
+        // 보이기 채널이 있는지와 그 처음·다음 값이다(53.6.2절 3항).
+        bool visibility = false;
+        Visibility originalVisibility = Visibility::Visible;
+        Visibility nextVisibility = Visibility::Visible;
     };
     struct Channel {
         explicit Channel(Allocator& allocator) noexcept : curve(allocator) {
@@ -96,6 +106,8 @@ private:
         usize target = 0;
         // 머티리얼 채널의 materials_ 번호다.
         usize material = 0;
+        // 속성 채널의 properties_ 번호다.
+        usize propertyRecord = 0;
         WidgetAnimationChannel property = WidgetAnimationChannel::Opacity;
         TangentCurve curve;
     };
@@ -115,6 +127,20 @@ private:
         double original[material::MaterialParameterComponents]{};
         float next[material::MaterialParameterComponents]{};
     };
+    // 값 칸 넷인 속성(여백·색)의 칸 수다.
+    static constexpr uint32 PropertyComponents = 4;
+    // (값 객체, 속성)마다 하나인 속성 기록이다(53.6.2절 2항 — 같은 속성의 칸 넷은 쓰기 한 번).
+    // owner는 대상 위젯이거나 그 slot이다. read·write는 속성 테이블 접근자다.
+    struct PropertyTarget {
+        ObjectHandle owner{};
+        Name name{};
+        Result<Vec4> (*read)(ObjectRegistry&, ObjectHandle) noexcept = nullptr;
+        Result<void> (*write)(ObjectRegistry&, ObjectHandle, Vec4) noexcept = nullptr;
+        // 애니메이션하는 값 칸이다(0–3).
+        uint8 mask = 0;
+        float original[PropertyComponents]{};
+        float next[PropertyComponents]{};
+    };
     Result<void> Bind(ObjectRegistry& objects, Application& app, UserWidget& owner,
                       const WidgetAnimation& clip, WidgetAnimationPlayback&& options,
                       const SharedPtr<UserWidgetAnimation>& self) noexcept;
@@ -133,6 +159,10 @@ private:
     // 머티리얼 채널을 기록에 잇는다((대상, 파라미터)마다 기록 하나 — 기록 번호를 돌려준다).
     Result<usize> BindMaterial(ObjectRegistry& objects, usize targetIndex,
                                const WidgetAnimationTrack& track) noexcept;
+    // 속성 채널을 기록에 잇는다((값 객체, 속성)마다 기록 하나 — 기록 번호를 돌려준다). 오류:
+    // 테이블에 없음·slot 없음 NotFound, 여백·색 종류 다름 TypeMismatch, 같은 칸 AlreadyExists.
+    Result<usize> BindProperty(ObjectRegistry& objects, usize targetIndex,
+                               const WidgetAnimationTrack& track) noexcept;
     Result<void> Apply(bool restore) noexcept;
     Result<void> Sample(bool restore) noexcept;
     // 끝까지 가는 되돌리기다(41.13절 5항 — 첫 오류를 돌려준다).
@@ -143,6 +173,9 @@ private:
     static Result<void>
     WriteMaterial(const MaterialTarget& record, MaterialBrush& brush,
                   const float (&values)[material::MaterialParameterComponents]) noexcept;
+    // record가 애니메이션하는 칸은 values, 나머지 칸은 current인 값이다.
+    static Vec4 MergedPropertyValue(const PropertyTarget& record, Vec4 current,
+                                    const float (&values)[PropertyComponents]) noexcept;
     // 처음 값을 그 brush에 되돌린다(Destroyed는 Warning — 값은 인스턴스에 들어갔다).
     Result<void> RestoreMaterial(const MaterialTarget& record, MaterialBrush& brush) noexcept;
     void Begin() noexcept;
@@ -153,6 +186,7 @@ private:
     Array<Target> targets_;
     Array<Channel> channels_;
     Array<MaterialTarget> materials_;
+    Array<PropertyTarget> properties_;
     ObjectRegistry* objects_ = nullptr;
     WeakPtr<Application*> app_;
     WeakPtr<Element> root_;

@@ -169,6 +169,10 @@ void Application::SetRoot(const SharedPtr<Element>& root) noexcept {
     cache_.Reset();
     hitGrid_.Reset();
     ApplyHostServices();
+    // 부착 자료가 루트에 묶은 것을 옮긴다(53.6.1절 2항 — 애니메이션 평가기의 프레임 타이머).
+    for (usize index = 0; index < attachments_.Size(); ++index) {
+        attachments_[index].value->OnRootChanged();
+    }
 }
 
 const SharedPtr<Element>& Application::GetRoot() const noexcept {

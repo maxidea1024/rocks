@@ -6,7 +6,8 @@
 
 namespace rocks::ui {
 
-// 여러 위젯의 불투명도와 렌더 변환 곡선을 담는 직렬화 가능한 애니메이션이다.
+// 여러 위젯의 불투명도·렌더 변환·머티리얼 파라미터·여백·색·보이기 곡선을 담는 직렬화 가능한
+// 애니메이션이다.
 // 같은 정의를 여러 UserWidget에서 재생할 수 있다. 재생 시 곡선을 복사하므로 편집 중인
 // 정의를 바꿔도 이미 실행 중인 인스턴스의 시간과 바인딩은 유지된다.
 ROCKS_CLASS()
@@ -21,8 +22,9 @@ public:
     Result<void> SetClock(WidgetAnimationClock clock) noexcept;
     WidgetAnimationClock Clock() const noexcept;
     Guid StableId() const noexcept;
-    // 변환·불투명도 채널 트랙을 두거나 곡선을 바꾼다. 오류: 머티리얼 채널·범위 밖·빈 곡선
-    // InvalidArgument.
+    // 변환·불투명도·보이기 채널 트랙을 두거나 곡선을 바꾼다. 오류: 머티리얼·속성 채널·범위 밖·빈
+    // 곡선 InvalidArgument, 보이기 키가 Constant 보간이 아니거나 WidgetVisibility 정수가 아니면
+    // InvalidArgument(53.6.2절 3항).
     Result<void> SetTrack(Guid target, WidgetAnimationChannel channel,
                           const TangentCurve& curve) noexcept;
     // 대상 위젯 동적 머티리얼의 파라미터 트랙을 두거나 곡선을 바꾼다(Docs/Design/UiToolkit 41.13절
@@ -35,13 +37,25 @@ public:
     //   curve);
     Result<void> SetMaterialTrack(Guid target, WidgetAnimationChannel channel, Name parameter,
                                   const TangentCurve& curve) noexcept;
+    // 위젯(slot이면 그 slot)의 여백·색 속성 칸 트랙을 두거나 곡선을 바꾼다(Docs/Design/UiToolkit/
+    // 53-Ut6Completion/53.06-Uh2Design.ko.md 53.6.2절 2항 — 정체는 target·slot·channel·property).
+    // property는 이 애니메이션 Registry pool의 토큰이다(예: "padding"·"tint"). 속성이 대상에
+    // 있는지는 에셋 Compile(RUI1018)이나 재생 시작(NotFound·TypeMismatch)이 본다. 오류: 속성 채널이
+    // 아니거나 이름 None·빈 곡선 InvalidArgument, 같은 속성에 여백과 색 채널을 섞으면 TypeMismatch.
+    //
+    // 사용 예:
+    //   (void)clip.SetPropertyTrack(textId, false, WidgetAnimationChannel::ColorA, tintName, fade);
+    //   (void)clip.SetPropertyTrack(textId, true, WidgetAnimationChannel::MarginLeft, paddingName,
+    //   slide);
+    Result<void> SetPropertyTrack(Guid target, bool slot, WidgetAnimationChannel channel,
+                                  Name property, const TangentCurve& curve) noexcept;
     Span<const WidgetAnimationTrack> Tracks() const noexcept;
 
 private:
     friend class WidgetAsset;
     // 검사한 트랙을 더하거나 같은 정체의 곡선을 바꾼다.
     Result<void> StoreTrack(Guid target, WidgetAnimationChannel channel, Name parameter,
-                            const TangentCurve& curve) noexcept;
+                            const TangentCurve& curve, bool slot = false) noexcept;
     ROCKS_PROPERTY(ReadOnly, Name = "stableId") Guid stableId_ {};
     ROCKS_PROPERTY(ReadOnly, Name = "duration") float duration_ = 1;
     ROCKS_PROPERTY(ReadOnly, Name = "clock")

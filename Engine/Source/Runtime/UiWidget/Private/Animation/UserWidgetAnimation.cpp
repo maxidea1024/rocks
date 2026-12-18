@@ -1,5 +1,7 @@
 #include "UserWidgetAnimationSet.h"
+#include "WidgetAnimationProperties.h"
 #include <Core/Diagnostics/Log.h>
+#include <Core/Text/NamePool.h>
 #include <UiWidget/Core/UserWidget.generated.h>
 #include <UiWidget/Core/Widget.generated.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
@@ -50,22 +52,48 @@ float& Component(WidgetTransform& transform, float& opacity,
         return transform.angle;
     case WidgetAnimationChannel::Opacity:
         return opacity;
-    // 머티리얼 채널은 변환 칸이 없다(부르는 쪽이 IsMaterialChannel로 거른다).
+    // 머티리얼·속성·보이기 채널은 변환 칸이 없다(부르는 쪽이 채널 종류로 거른다).
     case WidgetAnimationChannel::MaterialScalar:
     case WidgetAnimationChannel::MaterialVectorR:
     case WidgetAnimationChannel::MaterialVectorG:
     case WidgetAnimationChannel::MaterialVectorB:
     case WidgetAnimationChannel::MaterialVectorA:
+    case WidgetAnimationChannel::MarginLeft:
+    case WidgetAnimationChannel::MarginTop:
+    case WidgetAnimationChannel::MarginRight:
+    case WidgetAnimationChannel::MarginBottom:
+    case WidgetAnimationChannel::ColorR:
+    case WidgetAnimationChannel::ColorG:
+    case WidgetAnimationChannel::ColorB:
+    case WidgetAnimationChannel::ColorA:
+    case WidgetAnimationChannel::Visibility:
         return opacity;
     }
 
     return opacity;
 }
 
+// 보이기 평가 값의 반올림 보정과 마지막 값이다(WidgetVisibility 정수 — 53.6.2절 3항).
+constexpr float AnimationVisibilityRound = 0.5f;
+constexpr float AnimationVisibilityLast =
+    static_cast<float>(static_cast<uint8>(WidgetVisibility::SelfHitTestInvisible));
+
 } // namespace
 
+// record가 애니메이션하는 칸은 values, 나머지 칸은 current다.
+Vec4 UserWidgetAnimation::MergedPropertyValue(const PropertyTarget& record, Vec4 current,
+                                              const float (&values)[PropertyComponents]) noexcept {
+    float merged[PropertyComponents];
+    for (uint32 component = 0; component < PropertyComponents; ++component) {
+        merged[component] =
+            (record.mask & (1u << component)) != 0 ? values[component] : current[component];
+    }
+
+    return {merged[0], merged[1], merged[2], merged[3]};
+}
+
 UserWidgetAnimation::UserWidgetAnimation(Allocator& allocator) noexcept
-    : targets_(allocator), channels_(allocator), materials_(allocator) {
+    : targets_(allocator), channels_(allocator), materials_(allocator), properties_(allocator) {
 }
 
 Result<void> UserWidgetAnimation::Bind(ObjectRegistry& objects, Application& app, UserWidget& owner,
@@ -127,6 +155,7 @@ Result<void> UserWidgetAnimation::Bind(ObjectRegistry& objects, Application& app
 
         const auto property = static_cast<WidgetAnimationChannel>(track.channel);
         usize materialIndex = 0;
+        usize propertyIndex = 0;
         if (IsMaterialChannel(property)) {
             auto bound = BindMaterial(objects, targetIndex, track);
             if (!bound) {
@@ -137,6 +166,23 @@ Result<void> UserWidgetAnimation::Bind(ObjectRegistry& objects, Application& app
             }
 
             materialIndex = bound.Value();
+        } else if (IsPropertyChannel(property)) {
+            auto bound = BindProperty(objects, targetIndex, track);
+            if (!bound) {
+                Log::Error(LogWidgetAnimation,
+                           "Widget animation property channel {Channel} could not bind ({Error})",
+                           static_cast<uint8>(track.channel), ErrorCodeName(bound.Error()));
+                return Result<void>::Failure(bound.Error());
+            }
+
+            propertyIndex = bound.Value();
+        } else if (property == WidgetAnimationChannel::Visibility) {
+            // 다른 Guid가 같은 위젯이 되는 경우도 막는다.
+            if (targets_[targetIndex].visibility) {
+                return Result<void>::Failure(ErrorCode::AlreadyExists);
+            }
+
+            targets_[targetIndex].visibility = true;
         } else {
             // 변환 채널만 mask를 쓴다(값 0–7 — 검사가 범위를 먼저 막았다). 다른 Guid가 같은 위젯이
             // 되는 경우도 막는다.
@@ -155,6 +201,7 @@ Result<void> UserWidgetAnimation::Bind(ObjectRegistry& objects, Application& app
 
         added.Value()->target = targetIndex;
         added.Value()->material = materialIndex;
+        added.Value()->propertyRecord = propertyIndex;
         added.Value()->property = static_cast<WidgetAnimationChannel>(track.channel);
         auto copied = added.Value()->curve.TryCopyFrom(track.curve);
         if (!copied) {
@@ -254,14 +301,21 @@ Result<double> UserWidgetAnimation::ClockDelta(double realDelta) noexcept {
 }
 
 bool UserWidgetAnimation::CanAdvance(const Element& appRoot) const noexcept {
-    // UE는 지난 프레임에 tick했고 보이는 위젯만 진행한다(UMGSequenceTickManager.cpp 286행).
+    // UE는 지난 프레임에 tick했고 보이는 위젯만 진행한다(UMGSequenceTickManager.cpp 286행 — 숨은
+    // 조상 아래 위젯은 tick되지 않는다). 그래서 앱 루트까지의 경로를 모두 본다.
     auto root = root_.Lock();
-    if (!root || !root->IsWithin(appRoot)) {
-        return false;
+    for (const Element* node = root.Get(); node != nullptr; node = node->Parent()) {
+        const Visibility visibility = node->GetVisibility();
+        if (visibility == Visibility::Hidden || visibility == Visibility::Collapsed) {
+            return false;
+        }
+
+        if (node == &appRoot) {
+            return true;
+        }
     }
 
-    const Visibility visibility = root->GetVisibility();
-    return visibility != Visibility::Hidden && visibility != Visibility::Collapsed;
+    return false;
 }
 
 Result<void> UserWidgetAnimation::Apply(bool restore) noexcept {
@@ -330,6 +384,77 @@ Result<usize> UserWidgetAnimation::BindMaterial(ObjectRegistry& objects, usize t
     }
 
     return Result<usize>::Success(materials_.Size() - 1);
+}
+
+Result<usize> UserWidgetAnimation::BindProperty(ObjectRegistry& objects, usize targetIndex,
+                                                const WidgetAnimationTrack& track) noexcept {
+    const auto access = objects.OwnerAccess();
+    ObjectHandle owner = targets_[targetIndex].handle;
+    if (track.slot) {
+        auto widget = objects.Resolve<Widget>(access, owner);
+        if (!widget) {
+            return Result<usize>::Failure(widget.Error());
+        }
+
+        owner = widget.Value().Get().Value()->Slot();
+        if (owner.IsNull()) {
+            return Result<usize>::Failure(ErrorCode::NotFound);
+        }
+    }
+
+    NamePool* names = objects.Names();
+    if (names == nullptr) {
+        return Result<usize>::Failure(ErrorCode::NotReady);
+    }
+
+    auto name = names->Acquire(track.parameter);
+    if (!name) {
+        return Result<usize>::Failure(name.Error());
+    }
+
+    auto type = objects.AcquireType(access, owner);
+    if (!type) {
+        return Result<usize>::Failure(type.Error());
+    }
+
+    auto found = FindWidgetAnimationProperty(type.Value(), track.slot, name.Value().View());
+    if (!found) {
+        return Result<usize>::Failure(found.Error());
+    }
+
+    const auto channel = static_cast<WidgetAnimationChannel>(track.channel);
+    const bool margin = found.Value().kind == WidgetAnimationPropertyKind::Margin;
+    if (margin != IsMarginChannel(channel)) {
+        return Result<usize>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    const auto bit = static_cast<uint8>(1u << PropertyChannelComponent(channel));
+    for (usize index = 0; index < properties_.Size(); ++index) {
+        PropertyTarget& record = properties_[index];
+        if (record.owner != owner || record.name != track.parameter) {
+            continue;
+        }
+
+        // 다른 Guid가 같은 위젯이 되는 경우도 막는다.
+        if ((record.mask & bit) != 0) {
+            return Result<usize>::Failure(ErrorCode::AlreadyExists);
+        }
+
+        record.mask |= bit;
+        return Result<usize>::Success(index);
+    }
+
+    PropertyTarget record;
+    record.owner = owner;
+    record.name = track.parameter;
+    record.read = found.Value().read;
+    record.write = found.Value().write;
+    record.mask = bit;
+    if (auto added = properties_.TryPushBack(record); !added) {
+        return Result<usize>::Failure(added.Error());
+    }
+
+    return Result<usize>::Success(properties_.Size() - 1);
 }
 
 Result<void> UserWidgetAnimation::ResolveMaterial(MaterialTarget& record, Widget& widget) noexcept {
@@ -425,7 +550,7 @@ Result<void> UserWidgetAnimation::Restore() noexcept {
 
     for (usize index = 0; index < targets_.Size(); ++index) {
         Target& target = targets_[index];
-        if (target.mask == 0) {
+        if (target.mask == 0 && !target.visibility) {
             continue;
         }
 
@@ -452,6 +577,22 @@ Result<void> UserWidgetAnimation::Restore() noexcept {
         if (target.mask & 1u) {
             note(value->SetRenderOpacity(target.nextOpacity));
         }
+
+        if (target.visibility) {
+            note(value->SetVisibility(target.originalVisibility));
+        }
+    }
+
+    // 속성은 애니메이션한 칸만 처음 값으로 되돌린다(나머지 칸은 지금 값 그대로).
+    for (PropertyTarget& record : properties_) {
+        auto current = record.read(*objects_, record.owner);
+        if (!current) {
+            note(Result<void>::Failure(current.Error()));
+            continue;
+        }
+
+        note(record.write(*objects_, record.owner,
+                          MergedPropertyValue(record, current.Value(), record.original)));
     }
 
     // 마지막으로 값을 넣은 brush에 되돌린다(위젯이 그 뒤 brush를 바꿨어도 바꾼 값을 되돌린다).
@@ -481,9 +622,25 @@ Result<void> UserWidgetAnimation::Sample(bool restore) noexcept {
         auto* value = widget.Value().Get().Value();
         target.next = value->GetRenderTransform();
         target.nextOpacity = value->GetRenderOpacity();
+        target.nextVisibility = value->GetVisibility();
         if (!applied_) {
             target.original = target.next;
             target.originalOpacity = target.nextOpacity;
+            target.originalVisibility = target.nextVisibility;
+        }
+    }
+
+    // 속성은 처음 적용 때 지금 값을 잡는다(restoreState 기준 — 53.6.2절 2항).
+    if (!applied_) {
+        for (PropertyTarget& record : properties_) {
+            auto current = record.read(*objects_, record.owner);
+            if (!current) {
+                return Result<void>::Failure(current.Error());
+            }
+
+            for (uint32 component = 0; component < PropertyComponents; ++component) {
+                record.original[component] = current.Value()[component];
+            }
         }
     }
 
@@ -511,6 +668,25 @@ Result<void> UserWidgetAnimation::Sample(bool restore) noexcept {
         if (IsMaterialChannel(channel.property)) {
             // 머티리얼 값은 clamp하지 않는다(UE와 같다).
             materials_[channel.material].next[MaterialChannelComponent(channel.property)] = value;
+            continue;
+        }
+
+        if (IsPropertyChannel(channel.property)) {
+            // 속성 값도 자르지 않는다(UE와 같다 — setter가 거부하면 재생 실패다).
+            properties_[channel.propertyRecord].next[PropertyChannelComponent(channel.property)] =
+                value;
+            continue;
+        }
+
+        if (channel.property == WidgetAnimationChannel::Visibility) {
+            // 계단 키라 키 값 그대로지만 외삽·반올림 뒤 범위를 다시 본다(53.6.2절 3항).
+            const float rounded = math::Floor(value + AnimationVisibilityRound);
+            if (rounded < 0 || rounded > AnimationVisibilityLast) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            targets_[channel.target].nextVisibility =
+                static_cast<Visibility>(static_cast<uint8>(rounded));
             continue;
         }
 
@@ -548,6 +724,30 @@ Result<void> UserWidgetAnimation::Sample(bool restore) noexcept {
                 return applied;
             }
         }
+
+        if (target.visibility && value->GetVisibility() != target.nextVisibility) {
+            auto applied = value->SetVisibility(target.nextVisibility);
+            if (!applied) {
+                return applied;
+            }
+        }
+    }
+
+    // 속성은 (값 객체, 속성)마다 한 번 쓴다(애니메이션하지 않는 칸은 지금 값 그대로).
+    for (const PropertyTarget& record : properties_) {
+        auto current = record.read(*objects_, record.owner);
+        if (!current) {
+            return Result<void>::Failure(current.Error());
+        }
+
+        const Vec4 merged = MergedPropertyValue(record, current.Value(), record.next);
+        if (merged == current.Value()) {
+            continue;
+        }
+
+        if (auto written = record.write(*objects_, record.owner, merged); !written) {
+            return written;
+        }
     }
 
     // 머티리얼은 변환 뒤에 넣는다(설정 오류는 애니메이션 실패다 — 값은 인스턴스에 남는다).
@@ -570,9 +770,10 @@ void UserWidgetAnimation::Begin() noexcept {
     status_ = WidgetAnimationStatus::Playing;
     auto keepAlive = self_.Lock();
     (void)keepAlive;
+    // Started 결합을 먼저 부른다(onStarted 안의 Stop이 Finished를 먼저 내지 않게 — 53.6.1절 5항).
+    Notify(WidgetAnimationEvent::Started);
     auto callback = Move(options_.onStarted);
     callback.ExecuteIfBound();
-    Notify(WidgetAnimationEvent::Started);
 }
 
 bool UserWidgetAnimation::Finish(bool restore) noexcept {
@@ -588,6 +789,7 @@ bool UserWidgetAnimation::Finish(bool restore) noexcept {
     channels_.Reset();
     targets_.Reset();
     materials_.Reset();
+    properties_.Reset();
     return restored;
 }
 
