@@ -240,10 +240,11 @@ public abstract class TestsModule : ModuleRules
         ["LocalizationTools"] = ["ReflectionTestFixtures"],
         // The body gather tests encode World levels and prefab bodies with the WorldTestFixtures text actors
         // (Docs/Design/Localization section 7.3 "LZ5c3d2b implementation rules"). The editor package source tests reuse the AssetDatabase
-        // test scene (AssetTestFixtures test assets, Curves values) to save level and prefab packages ("LZ5c3d2d", d2d3a).
+        // test scene (AssetTestFixtures test assets, Curves values) to save level and prefab packages ("LZ5c3d2d", d2d3a). The session
+        // tests point the engine folder at a temporary one (Projects SetEngineDirectoryOverride, d2d3b).
         ["AssetTextSource"] =
             ["WorldTestFixtures", "World", "LevelAssets", "LevelAssetsEditor", "Prefab", "ObjectSerialization", "Localization", "AssetTestFixtures",
-             "Curves"],
+             "Curves", "Projects"],
         // The settings screen tests register the world fixture settings structs in their own config context (Docs/Design/RocksStrata section 31.5).
         ["SettingsEditor"] = ["WorldTestFixtures"],
         // The sample command tests run the command in process with the asset command test scene (AssetCommandlets/Tests). TextureTools: the
