@@ -223,7 +223,10 @@ enum class VolumetricCloudSceneMode : rocks::uint8 {
     // 없음, 한 표본 합성)으로 그린 run과, 시간 run(CloudTemporal)과 같은 장면을 Mode 2(view 크기
     // 재구성 — 1/4 추적, 4 × 4 순환)로 순환 한 번 넘게 그린 run이다.
     CloudFullTrace,
-    CloudTemporalFull
+    CloudTemporalFull,
+    // 장면 CL Mode 3 holdout 덮개(44.5g절 VC8e2): Mode 3 run(CloudFullTrace)에 출력 알파 전파,
+    // 렌더러 primitive alpha holdout 지원과 구름 holdout을 켠 run이다(CS 추적이면 덮개 누적).
+    CloudFullTraceHoldout
 };
 
 // 장면 CL MSAA run의 요청 표본 수다(44.5f절 VC6g).
@@ -258,9 +261,9 @@ constexpr bool VolumetricCloudSceneWater(VolumetricCloudSceneMode mode) noexcept
 // 장면 CL 추적 CS run 수다(44.5g절 VC8a — PS 강제 run 하나).
 inline constexpr rocks::uint32 VolumetricCloudComputeSceneRunCount = 1;
 
-// 장면 CL 볼륨 렌더 타깃 run 수(44.5g절 VC8e1 — Mode 3·Mode 2)와 Mode 2 run 프레임 수(4 × 4 순환
-// 한 번 + 1 — 마지막 프레임 번호가 다시 1이다)다.
-inline constexpr rocks::uint32 VolumetricCloudRenderTargetSceneRunCount = 2;
+// 장면 CL 볼륨 렌더 타깃 run 수(44.5g절 VC8e1 — Mode 3·Mode 2, VC8e2 — Mode 3 holdout)와 Mode 2
+// run 프레임 수(4 × 4 순환 한 번 + 1 — 마지막 프레임 번호가 다시 1이다)다.
+inline constexpr rocks::uint32 VolumetricCloudRenderTargetSceneRunCount = 3;
 inline constexpr rocks::uint32 VolumetricCloudSceneFullTemporalFrames = 17;
 
 // 장면 CL 구름 holdout run 수다(44.5f절 VC6i).
@@ -270,12 +273,14 @@ inline constexpr rocks::uint32 VolumetricCloudHoldoutSceneRunCount = 3;
 // 구름이 holdout인가다(44.5f절 VC6i).
 constexpr bool VolumetricCloudScenePropagate(VolumetricCloudSceneMode mode) noexcept {
     return mode == VolumetricCloudSceneMode::CloudPropagate ||
-           mode == VolumetricCloudSceneMode::CloudPropagateHoldout;
+           mode == VolumetricCloudSceneMode::CloudPropagateHoldout ||
+           mode == VolumetricCloudSceneMode::CloudFullTraceHoldout;
 }
 
 constexpr bool VolumetricCloudSceneHoldout(VolumetricCloudSceneMode mode) noexcept {
     return mode == VolumetricCloudSceneMode::CloudPropagateHoldout ||
-           mode == VolumetricCloudSceneMode::CloudHoldoutNoPropagate;
+           mode == VolumetricCloudSceneMode::CloudHoldoutNoPropagate ||
+           mode == VolumetricCloudSceneMode::CloudFullTraceHoldout;
 }
 
 // 장면 CL 반투명 위 구름 run 수와 soft run의 soft blending 거리(km)다(44.5f절 VC6h2).
@@ -829,7 +834,9 @@ void CheckVolumetricCloudOrthoComputeScene(const VolumetricCloudSceneReadback& p
 // 크기이고 격자 CPU 참조(추적 배율 1)와 맞으며, 합성의 하늘 픽셀은 제 추적 텍셀, 상자 픽셀은 구름
 // 없음 run(cloudRuns 0)과 같다. Mode 2 run(runs 1)은 재구성이 view 크기·추적이 1/4이고 마지막
 // 프레임 번호가 1이며, 그 오프셋 (0, 2) 자리의 재구성 텍셀이 추적 텍셀과 byte 같고, 합성의 하늘
-// 픽셀은 제 재구성 텍셀이다.
+// 픽셀은 제 재구성 텍셀이다. Mode 3 holdout run(runs 2 — 44.5g절 VC8e2)은 추적 투과율 T가
+// 0 < T < 0.98인 하늘 픽셀의 장면 알파가 CS 추적이면 1(배경 1 × T + 덮개 1 − T), PS 추적이면 T이고,
+// 하늘 RGB는 0, 상자 픽셀 알파는 0이다.
 void CheckVolumetricCloudRenderTargetScene(
     const VolumetricCloudSceneReadback (&runs)[VolumetricCloudRenderTargetSceneRunCount],
     const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount],

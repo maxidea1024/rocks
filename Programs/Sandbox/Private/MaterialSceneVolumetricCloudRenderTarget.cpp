@@ -10,7 +10,8 @@
 // 장면 CL 볼륨 렌더 타깃 Mode 3·2(Docs/Design/Renderer 44.5g절 VC8e1) 대조다. Mode 3은 추적이 view
 // 크기이고 합성이 한 표본(UE UpsamplingMode 2)이라 하늘 픽셀은 제 추적 텍셀, 상자 픽셀은 구름 없음
 // run과 같다. Mode 2는 재구성이 view 크기·추적이 그 1/4이고, 마지막 프레임에 막 추적한 자리(4 × 4
-// 순서의 오프셋)는 추적 텍셀을 그대로 Load한다.
+// 순서의 오프셋)는 추적 텍셀을 그대로 Load한다. Mode 3 holdout(44.5g절 VC8e2)은 CS 추적이면 덮개를
+// 장면 알파에 더한다.
 namespace sandbox {
 
 namespace {
@@ -28,6 +29,15 @@ constexpr rocks::uint32 TargetFullFrameId = 1;
 constexpr rocks::int32 TargetFullOffsetX = 0;
 constexpr rocks::int32 TargetFullOffsetY = 2;
 constexpr rocks::int32 TargetFullTraceDownsample = 4;
+// Mode 3 holdout run(44.5g절 VC8e2)의 덮개 픽셀 투과율 상한(장면 CL holdout 대조와 같다), 알파
+// 허용(CS는 덮개 R16Float 더하기라 2e-3, PS는 1e-3), 하늘 RGB 상한(× 노출), 상자 알파 어긋남 비율
+// 상한, 최소 덮개 픽셀 수다.
+constexpr double TargetHoldoutCovered = 0.98;
+constexpr double TargetHoldoutComputeAlpha = 2.0e-3;
+constexpr double TargetHoldoutPixelAlpha = 1.0e-3;
+constexpr double TargetHoldoutSkyLimit = 1.0e-4;
+constexpr double TargetHoldoutBoxRatio = 0.02;
+constexpr rocks::uint32 TargetHoldoutMinimumPixels = 100;
 
 double TargetHalf(const rocks::Array<rocks::uint8>& bytes, rocks::usize index) noexcept {
     rocks::uint16 half = 0;
@@ -202,6 +212,83 @@ void CheckFullReconstruct(const VolumetricCloudSceneReadback& run,
     printf("    scene CL mode 2: new sample pixels %u, sky pixels %u\n", newPixels, skyPixels);
 }
 
+// Mode 3 holdout run(CloudFullTraceHoldout)이다. 덮개 픽셀(추적 T가 0 < T < 0.98)의 알파는 CS 추적이면
+// 배경 1 × T + 덮개(1 − T) = 1, PS 추적이면 덮개 없이 T다(44.5g절 VC8e2 7항).
+void CheckFullTraceHoldout(const VolumetricCloudSceneReadback& run,
+                           VolumetricCloudSceneCheck check) noexcept {
+    const rocks::usize pixels = static_cast<rocks::usize>(run.size.x) * run.size.y;
+    const bool read = pixels != 0 && run.present && run.view.preExposure > 0.0f &&
+                      run.traceSize == run.size && run.color.Size() == pixels * 8 &&
+                      run.cloudColor.Size() == pixels * 8;
+    check(read, "scene CL mode 3 holdout run traces at the view size and reads back");
+    if (!read) {
+        return;
+    }
+
+    const double exposure = static_cast<double>(run.view.preExposure);
+    const double tolerance =
+        run.traceComputeExpected ? TargetHoldoutComputeAlpha : TargetHoldoutPixelAlpha;
+    rocks::uint32 covered = 0;
+    rocks::uint32 alphaMismatches = 0;
+    rocks::uint32 skyLit = 0;
+    rocks::uint32 boxPixels = 0;
+    rocks::uint32 boxMismatches = 0;
+    for (rocks::int32 y = 0; y < run.size.y; ++y) {
+        for (rocks::int32 x = 0; x < run.size.x; ++x) {
+            const rocks::Vec4d scene = TargetRgba(run.color, run.size.x, x, y);
+            if (TargetBox(run, x, y)) {
+                ++boxPixels;
+                boxMismatches += scene.w > TargetSame ? 1u : 0u;
+                continue;
+            }
+
+            if (!TargetSky(x, y)) {
+                continue;
+            }
+
+            const double maxRgb =
+                rocks::math::Max(scene.x, rocks::math::Max(scene.y, scene.z));
+            if (maxRgb > TargetHoldoutSkyLimit * exposure) {
+                if (skyLit == 0) {
+                    printf("    scene CL mode 3 holdout sky pixel (%d, %d): (%.5f, %.5f, %.5f)\n",
+                           x, y, scene.x, scene.y, scene.z);
+                }
+
+                ++skyLit;
+            }
+
+            const double transmittance = TargetRgba(run.cloudColor, run.size.x, x, y).w;
+            if (!(transmittance > 0.0 && transmittance < TargetHoldoutCovered)) {
+                continue;
+            }
+
+            ++covered;
+            const double expected = run.traceComputeExpected ? 1.0 : transmittance;
+            if (rocks::math::Abs(scene.w - expected) > tolerance) {
+                if (alphaMismatches == 0) {
+                    printf("    scene CL mode 3 holdout pixel (%d, %d): alpha %.5f expected %.5f "
+                           "(T %.5f)\n",
+                           x, y, scene.w, expected, transmittance);
+                }
+
+                ++alphaMismatches;
+            }
+        }
+    }
+
+    printf("    scene CL mode 3 holdout (%s): covered %u, alpha %u, sky lit %u, box %u of %u\n",
+           run.traceComputeExpected ? "compute" : "pixel shader", covered, alphaMismatches,
+           skyLit, boxMismatches, boxPixels);
+    check(covered >= TargetHoldoutMinimumPixels && alphaMismatches == 0,
+          run.traceComputeExpected
+              ? "scene CL mode 3 holdout adds the cloud coverage to the scene alpha (alpha 1)"
+              : "scene CL mode 3 holdout on the pixel shader path keeps the alpha at T");
+    check(skyLit == 0, "scene CL mode 3 holdout run leaves the sky color black");
+    check(boxPixels > 0 &&
+              boxMismatches <= static_cast<double>(boxPixels) * TargetHoldoutBoxRatio,
+          "scene CL mode 3 holdout run keeps the opaque box alpha at 0");
+}
+
 } // namespace
 
 void CheckVolumetricCloudRenderTargetScene(
@@ -210,6 +297,7 @@ void CheckVolumetricCloudRenderTargetScene(
     VolumetricCloudSceneCheck check) noexcept {
     CheckFullTrace(runs[0], cloudRuns[0], check);
     CheckFullReconstruct(runs[1], check);
+    CheckFullTraceHoldout(runs[2], check);
 }
 
 } // namespace sandbox

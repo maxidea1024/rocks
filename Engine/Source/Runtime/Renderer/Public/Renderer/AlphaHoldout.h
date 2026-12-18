@@ -100,7 +100,7 @@ constexpr EnvironmentAlphaBlend SkyAtmosphereAlphaBlendFor(uint32 viewFlags) noe
 // 볼륨 구름 VRT 합성 blend다(44.5f절 VC6i — UE VolumetricRenderTarget.cpp:1052–1063). 셰이더 출력은
 // (휘도, 투과 T)이고 색은 늘 dst = rgb + dst × T(One·SrcAlpha)다. 전파 view(ViewFlagPropagateAlpha)면
 // 알파도 a × T(Zero·SrcAlpha — 구름이 배경을 가린다)로 쓰고, 아니면 RGB만 쓴다. holdout 덮개를
-// 알파에 더하는 두 번째 합성(UE Mode 3 전용)은 VC8이다.
+// 알파에 더하는 두 번째 합성(UE Mode 3 전용)은 VolumetricCloudHoldoutComposeBlend다(44.5g절 VC8e2).
 //
 // 예: VolumetricCloudComposeBlendFor(ViewFlagPropagateAlpha).writeMask == ColorWriteMask::All.
 constexpr graphics::ColorTargetBlend VolumetricCloudComposeBlendFor(uint32 viewFlags) noexcept {
@@ -118,6 +118,37 @@ constexpr graphics::ColorTargetBlend VolumetricCloudComposeBlendFor(uint32 viewF
     blend.destinationAlpha = graphics::BlendFactor::One;
     blend.writeMask = graphics::ColorWriteMask::Red | graphics::ColorWriteMask::Green |
                       graphics::ColorWriteMask::Blue;
+    return blend;
+}
+
+// 볼륨 구름이 holdout 덮개를 누적하는가다(44.5g절 VC8e2 — UE bAccumulateAlphaHoldOut,
+// VolumetricCloudRendering.cpp:2844–2849): 볼륨 렌더 타깃 Mode 3 ∧ view holdout 켬
+// (ViewFlagPrimitiveAlphaHoldout) ∧ 하늘 대기·볼륨 구름·height fog holdout bit 하나라도. 참이면 추적
+// CS가 덮개(R16Float — 구름 holdout이면 1 − 평균 투과율, 대기·안개 holdout이면 AP·안개가 가린 몫)를
+// 쓰고, 합성 뒤 덮개 합성(VolumetricCloudHoldoutComposeBlend)이 장면 알파에 더한다. 직접 배치(반사·
+// 하늘빛 capture)는 호출하는 쪽이 거른다.
+//
+// 예: VolumetricCloudAccumulatesHoldout(3, ViewFlagPrimitiveAlphaHoldout |
+// ViewFlagVolumetricCloudHoldout)는 참이고, mode 1이거나 view holdout bit가 없으면 거짓이다.
+constexpr bool VolumetricCloudAccumulatesHoldout(uint32 mode, uint32 viewFlags) noexcept {
+    constexpr uint32 environment =
+        ViewFlagSkyAtmosphereHoldout | ViewFlagVolumetricCloudHoldout | ViewFlagHeightFogHoldout;
+    return mode == 3u && (viewFlags & ViewFlagPrimitiveAlphaHoldout) != 0u &&
+           (viewFlags & environment) != 0u;
+}
+
+// 볼륨 구름 덮개 합성 blend다(44.5g절 VC8e2 — UE CW_ALPHA, BO_Add·BF_One·BF_One,
+// VolumetricRenderTarget.cpp:1185–1201): 알파 = 알파 + 덮개이고 RGB는 쓰지 않는다.
+//
+// 예: VolumetricCloudHoldoutComposeBlend().writeMask == ColorWriteMask::Alpha.
+constexpr graphics::ColorTargetBlend VolumetricCloudHoldoutComposeBlend() noexcept {
+    graphics::ColorTargetBlend blend;
+    blend.enable = true;
+    blend.sourceColor = graphics::BlendFactor::One;
+    blend.destinationColor = graphics::BlendFactor::One;
+    blend.sourceAlpha = graphics::BlendFactor::One;
+    blend.destinationAlpha = graphics::BlendFactor::One;
+    blend.writeMask = graphics::ColorWriteMask::Alpha;
     return blend;
 }
 

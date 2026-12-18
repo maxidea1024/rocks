@@ -101,7 +101,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // VC8a)가 더해졌다. min/max 깊이 추적 CS(머티리얼)·깊이 min/max PS 둘·min/max 재구성 PS
     // 둘·min/max 합성 PS와 표본별 판(44.5g절 VC8c)이 더해졌다. 한 표본 합성 PS와 표본별 판·Mode 2
     // 재구성 PS와 안개 판(44.5g절 VC8e1)이 더해졌다.
-    REQUIRE(types.Size() == 156);
+    REQUIRE(types.Size() == 158);
     // StaticMesh·SkinnedMesh(38.5a절 RS12a)·SkinnedMeshMorph(38.5c절
     // RS12c)·SkinnedMeshCloth(38.5e절 RS12e)다.
     REQUIRE(inputs.Size() == 4);
@@ -148,7 +148,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         "VolumetricCloudComposeMinMaxPixel",       "VolumetricCloudComposeMinMaxMsaaPixel",
         "VolumetricCloudReconstructMinMaxPixel",   "VolumetricCloudReconstructMinMaxFogPixel",
         "VolumetricCloudComposeNearestPixel",      "VolumetricCloudComposeNearestMsaaPixel",
-        "VolumetricCloudReconstructFullPixel",     "VolumetricCloudReconstructFullFogPixel"};
+        "VolumetricCloudReconstructFullPixel",     "VolumetricCloudReconstructFullFogPixel",
+        "VolumetricCloudComposeHoldoutPixel",      "VolumetricCloudComposeHoldoutMsaaPixel"};
     for (const char* name : cloudMinMaxPixels) {
         const shader::ShaderTypeDesc* type = FindType(name);
         REQUIRE(type != nullptr);
@@ -170,6 +171,13 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
               composeMsaa->permutation.dimensions.Size() &&
           composeNearestMsaa->requiredFeatures == composeMsaa->requiredFeatures &&
           composeNearestMsaa->sourcePath == composeMsaa->sourcePath);
+    const shader::ShaderTypeDesc* composeHoldoutMsaa =
+        FindType("VolumetricCloudComposeHoldoutMsaaPixel");
+    REQUIRE(composeHoldoutMsaa != nullptr);
+    CHECK(composeHoldoutMsaa->permutation.dimensions.Size() ==
+              composeMsaa->permutation.dimensions.Size() &&
+          composeHoldoutMsaa->requiredFeatures == composeMsaa->requiredFeatures &&
+          composeHoldoutMsaa->sourcePath == composeMsaa->sourcePath);
 
     const StringView materialTypes[] = {"DepthPassVertex",     "DepthPassPixel",
                                         "ForwardOpaqueVertex", "ForwardOpaquePixel",

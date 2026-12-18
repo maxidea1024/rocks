@@ -20,4 +20,4 @@ UE 볼륨 구름(UVolumetricCloudComponent·VolumetricCloudRendering)을 들인�
 - [44.5d VC4 세부(개정 425·리뷰 반영 426·VC4b 결합 427)](44.05d-VC4.ko.md)
 - [44.5e VC5 세부(개정 435·VC5b 표본 436)](44.05e-VC5.ko.md)
 - [44.5f VC6 세부(개정 437·리뷰 반영 438)](44.05f-VC6.ko.md)
-- [44.5g VC8 세부(개정 471·VC8b 472·VC8c 473·VC8d 474·VC8e1 475)](44.05g-VC8.ko.md)
+- [44.5g VC8 세부(개정 471·VC8b 472·VC8c 473·VC8d 474·VC8e1 475·VC8e2 477)](44.05g-VC8.ko.md)

@@ -1869,6 +1869,8 @@ private:
     // 마지막으로 알린 볼륨 구름 추적 갈래다(44.5g절 VC8a — 0 없음, 1 PS, 2 CS). 바뀔 때마다 Info
     // 한 번이다.
     uint8 volumetricCloudTracePath_ = 0;
+    // Mode 3 holdout 덮개를 PS 추적 갈래가 쓰지 못함을 알렸는가(44.5g절 VC8e2 — 한 번)다.
+    bool volumetricCloudHoldoutReported_ = false;
     // view 출력 대상(41.6a절 RS14a): (렌더러 프레임 번호, 그래프) 쌍마다 이번에 들인 대상과 그
     // import다. 그래프는 같은 handle의 import를 합치지 않으므로(두 import의 끝 상태 전이가 겹친다)
     // 대상마다 한 번만 들이고 재사용하며, 처음 들인 view가 지운다. 쌍이 바뀌면 비운다.

@@ -875,8 +875,9 @@ rocks::Vec3d VolumetricCloudScenePixelRay(const VolumetricCloudSceneReadback& ru
 }
 
 rocks::uint32 VolumetricCloudSceneRenderTargetMode(VolumetricCloudSceneMode mode) noexcept {
-    // 볼륨 렌더 타깃 run(44.5g절 VC8e1)은 Mode 3·2다.
-    if (mode == VolumetricCloudSceneMode::CloudFullTrace) {
+    // 볼륨 렌더 타깃 run(44.5g절 VC8e1·VC8e2)은 Mode 3·2다.
+    if (mode == VolumetricCloudSceneMode::CloudFullTrace ||
+        mode == VolumetricCloudSceneMode::CloudFullTraceHoldout) {
         return 3u;
     }
 

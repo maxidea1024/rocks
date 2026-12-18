@@ -59,13 +59,14 @@ struct VolumetricCloudTraceRecord {
     graphics::Viewport viewport;
     graphics::ScissorRect scissor;
     uint32* failures = nullptr;
-    // CS 갈래(44.5g절 VC8a)면 참이고 쓰기 view 둘(slot 0·1)과 묶음 수를 쓴다. min/max 갈래(44.5g절
-    // VC8c)는 slot 2에 closest 색을 더 쓴다.
+    // CS 갈래(44.5g절 VC8a)면 참이고 쓰기 view 셋(slot 0·1·2)과 묶음 수를 쓴다. slot 2는 min/max
+    // 갈래(44.5g절 VC8c)면 closest 색, 아니면 holdout 덮개(VC8e2 — 누적이 아니면 1 × 1 dummy)다.
     bool compute = false;
     bool minMax = false;
     GraphTextureView colorOutput;
     GraphTextureView depthOutput;
     GraphTextureView secondaryOutput;
+    GraphTextureView holdoutOutput;
     uint32 groupsX = 0;
     uint32 groupsY = 0;
 };
@@ -80,11 +81,13 @@ graphics::PipelineBindingNames VolumetricCloudTraceComputeBufferNames() noexcept
     return names;
 }
 
-// 추적 CS의 파이프라인 이름 표다: 버퍼 view(VC8d)와 쓰기 slot 0·1(44.5g절 VC8a).
+// 추적 CS의 파이프라인 이름 표다: 버퍼 view(VC8d)와 쓰기 slot 0·1(44.5g절 VC8a)·2 holdout 덮개
+// (VC8e2).
 graphics::PipelineBindingNames VolumetricCloudTraceComputeBindingNames() noexcept {
     graphics::PipelineBindingNames names = VolumetricCloudTraceComputeBufferNames();
     names.writableTextures[0] = VolumetricCloudTraceColorOutputName;
     names.writableTextures[1] = VolumetricCloudTraceDepthOutputName;
+    names.writableTextures[2] = VolumetricCloudTraceHoldoutOutputName;
     return names;
 }
 
@@ -116,6 +119,9 @@ VolumetricCloudComputeSupport VolumetricCloudTraceSupport(graphics::Device& devi
     support.computeShader = computeShader;
     support.multisample = sampleCount > 1;
     support.targetStorage = targetStorage;
+    support.holdoutStorage =
+        graphics::HasPixelFormatCaps(device.GetPixelFormatCaps(VolumetricCloudHoldoutFormat),
+                                     graphics::PixelFormatCaps::StorageWrite);
     return support;
 }
 
@@ -157,9 +163,8 @@ void ExecuteVolumetricCloudTrace(GraphPassContext& pass,
     if (record.compute) {
         commands.SetWritableTexture(0, pass.View(record.colorOutput));
         commands.SetWritableTexture(1, pass.View(record.depthOutput));
-        if (record.minMax) {
-            commands.SetWritableTexture(2, pass.View(record.secondaryOutput));
-        }
+        commands.SetWritableTexture(
+            2, pass.View(record.minMax ? record.secondaryOutput : record.holdoutOutput));
 
         commands.Dispatch(record.groupsX, record.groupsY);
         return;
@@ -314,12 +319,13 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
         volumetricCloudTracePath_ = path;
         Log::Info(LogRenderer,
                   "Renderer volumetric cloud tracing uses the {Path} (disable_compute {Disable}, "
-                  "RGBA16Float storage {Color}, RG16Float storage {Depth}, compute shader "
-                  "{Shader})",
+                  "RGBA16Float storage {Color}, RG16Float storage {Depth}, R16Float storage "
+                  "{Holdout}, compute shader {Shader})",
                   compute ? "compute shader" : "pixel shader",
                   static_cast<uint32>(support.disableCompute),
                   static_cast<uint32>(support.colorStorage),
                   static_cast<uint32>(support.depthStorage),
+                  static_cast<uint32>(support.holdoutStorage),
                   static_cast<uint32>(support.computeShader));
     }
 
@@ -519,6 +525,31 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
         return ResultType::Failure(depth.Error());
     }
 
+    // holdout 덮개(44.5g절 VC8e2 — UE OutCloudAlphaHoldout)다. 일반 추적 CS는 쓰기 slot 2를 늘 묶는다:
+    // Mode 3 누적이면 추적 크기(지우기 pass가 0으로 지운다 — 묶기가 실패해도 덮개 0), 아니면 1 × 1
+    // dummy(UE DefaultCloudAlphaHoldout — 쓰지 않는다)다.
+    const bool holdoutBound = compute && !minMax;
+    const bool accumulateHoldout = holdoutBound && !direct && inputs.accumulateHoldout;
+    GraphTexture holdout;
+    if (holdoutBound) {
+        graphics::TextureDesc holdoutDesc;
+        holdoutDesc.format = VolumetricCloudHoldoutFormat;
+        holdoutDesc.width = accumulateHoldout ? desc.width : 1u;
+        holdoutDesc.height = accumulateHoldout ? desc.height : 1u;
+        holdoutDesc.usage =
+            accumulateHoldout
+                ? graphics::TextureUsage::RenderTarget | graphics::TextureUsage::Storage
+                : graphics::TextureUsage::Storage;
+        auto created =
+            graph.CreateTexture(holdoutDesc, accumulateHoldout ? "VolumetricCloudHoldout"
+                                                               : "VolumetricCloudHoldoutDummy");
+        if (!created) {
+            return ResultType::Failure(created.Error());
+        }
+
+        holdout = created.Value();
+    }
+
     // 대상을 "구름 없음"((0, 0, 0, 1)·(65504, 65504))으로 지운다 — 묶기가 실패해 그리지 않으면
     // 합성이 장면을 그대로 둔다(44.5b절 개정 421). 직접 배치의 장면 색은 그대로 읽어 섞는다.
     // min/max 갈래는 깊이 넷이 65504이고 closest 색도 (0, 0, 0, 1)이다(UE 시작 값 — 44.5g절 VC8c).
@@ -542,6 +573,14 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
         target.load = direct && index == 0 ? GraphLoadAction::Load : GraphLoadAction::Clear;
         target.clear = clears[index];
         targetAccesses.ColorTarget(target);
+    }
+
+    if (accumulateHoldout) {
+        GraphColorTarget target;
+        target.texture = holdout;
+        target.load = GraphLoadAction::Clear;
+        target.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 0.0f};
+        clearAccesses.ColorTarget(target);
     }
 
     GraphTextureView outputViews[VolumetricCloudTraceMinMaxTargetCount];
@@ -568,6 +607,19 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
             outputViews[index] = view.Value();
             accesses.TextureView(view.Value(), graphics::ResourceAccess::UavCompute);
         }
+    }
+
+    GraphTextureView holdoutView;
+    if (holdoutBound) {
+        graphics::TextureViewDesc writeDesc;
+        writeDesc.access = graphics::ViewAccess::ReadWrite;
+        auto view = graph.CreateTextureView(holdout, writeDesc);
+        if (!view) {
+            return ResultType::Failure(view.Error());
+        }
+
+        holdoutView = view.Value();
+        accesses.TextureView(holdoutView, graphics::ResourceAccess::UavCompute);
     }
 
     MaterialDraw& bound = *drawMaterial.Value();
@@ -598,6 +650,7 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     record.colorOutput = outputViews[0];
     record.depthOutput = outputViews[1];
     record.secondaryOutput = outputViews[2];
+    record.holdoutOutput = holdoutView;
     record.groupsX = (static_cast<uint32>(inputs.traceSize.x) + VolumetricCloudTraceGroupSize - 1) /
                      VolumetricCloudTraceGroupSize;
     record.groupsY = (static_cast<uint32>(inputs.traceSize.y) + VolumetricCloudTraceGroupSize - 1) /
@@ -616,6 +669,9 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
         targets.color = color;
         targets.depth = depth.Value();
         targets.secondary = secondary;
+        if (accumulateHoldout) {
+            targets.holdout = holdout;
+        }
     }
 
     return ResultType::Success(targets);

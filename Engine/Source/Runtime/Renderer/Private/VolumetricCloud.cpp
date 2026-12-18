@@ -454,9 +454,10 @@ void ApplyVolumetricCloudHighQualityAerialPerspective(VolumetricCloudConstants& 
 }
 
 void ApplyVolumetricCloudTraceOutput(VolumetricCloudConstants& constants, bool blendSceneColor,
-                                     bool localFogVolumes) noexcept {
+                                     bool localFogVolumes, bool accumulateHoldout) noexcept {
     constants.cloudTraceOutput =
-        CloudFloat4(blendSceneColor ? 1.0 : 0.0, localFogVolumes ? 1.0 : 0.0, 0.0, 0.0);
+        CloudFloat4(blendSceneColor ? 1.0 : 0.0, localFogVolumes ? 1.0 : 0.0,
+                    accumulateHoldout ? 1.0 : 0.0, 0.0);
 }
 
 bool VolumetricCloudFogsCloudOnTranslucent(const VolumetricCloudSettings& settings,

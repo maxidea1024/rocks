@@ -1340,6 +1340,11 @@ constexpr shader::ShaderTypeDesc VolumetricCloudComposeNearestPixelDesc =
     MakeVolumetricCloudEnginePixel(
         VolumetricCloudComposeNearestPixelType, VolumetricCloudComposeSource,
         "VolumetricCloudComposeNearestPixel", VolumetricCloudComposeLayouts);
+// 덮개 합성(44.5g절 VC8e2 — 같은 원문·layout)이다.
+constexpr shader::ShaderTypeDesc VolumetricCloudComposeHoldoutPixelDesc =
+    MakeVolumetricCloudEnginePixel(
+        VolumetricCloudComposeHoldoutPixelType, VolumetricCloudComposeSource,
+        "VolumetricCloudComposeHoldoutPixel", VolumetricCloudComposeLayouts);
 constexpr shader::ShaderTypeDesc VolumetricCloudReconstructFullPixelDesc =
     MakeVolumetricCloudEnginePixel(
         VolumetricCloudReconstructFullPixelType, VolumetricCloudReconstructSource,
@@ -1583,6 +1588,10 @@ constexpr shader::ShaderTypeDesc VolumetricCloudComposeNearestMsaaPixelDesc =
     MakeMsaaPassPixel(VolumetricCloudComposeNearestMsaaPixelType, VolumetricCloudComposeSource,
                       "VolumetricCloudComposeNearestMsaaPixel",
                       VolumetricCloudComposeMsaaLayouts);
+constexpr shader::ShaderTypeDesc VolumetricCloudComposeHoldoutMsaaPixelDesc =
+    MakeMsaaPassPixel(VolumetricCloudComposeHoldoutMsaaPixelType, VolumetricCloudComposeSource,
+                      "VolumetricCloudComposeHoldoutMsaaPixel",
+                      VolumetricCloudComposeMsaaLayouts);
 
 // 분리 반투명 합성 PS(28.4.2절 RS5c3 — 정점 입력 축 없음, 두 렌더 경로)와 표본별
 // 판(Forward+만)이다.
@@ -1798,6 +1807,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &VolumetricCloudReconstructMinMaxPixelDesc,
                                                    &VolumetricCloudReconstructMinMaxFogPixelDesc,
                                                    &VolumetricCloudComposeNearestPixelDesc,
+                                                   &VolumetricCloudComposeHoldoutPixelDesc,
                                                    &VolumetricCloudReconstructFullPixelDesc,
                                                    &VolumetricCloudReconstructFullFogPixelDesc,
                                                    &VolumetricCloudAerialPerspectivePixelDesc,
@@ -1818,6 +1828,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &VolumetricCloudComposeMsaaPixelDesc,
                                                    &VolumetricCloudComposeMinMaxMsaaPixelDesc,
                                                    &VolumetricCloudComposeNearestMsaaPixelDesc,
+                                                   &VolumetricCloudComposeHoldoutMsaaPixelDesc,
                                                    &TranslucencyComposePixelDesc,
                                                    &TranslucencyComposeMsaaPixelDesc,
                                                    &TranslucencyComposePassthroughPixelDesc,

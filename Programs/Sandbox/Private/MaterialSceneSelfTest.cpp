@@ -16637,15 +16637,17 @@ ROCKS_NOINLINE void RunVolumetricCloudComputeScene(
     CheckVolumetricCloudComputeScene(runs[0], cloudRuns, &Check);
 }
 
-// 장면 CL 볼륨 렌더 타깃 Mode 3·2 run 둘(44.5g절 VC8e1)이다. cloudRuns는 구름 없음·구름 run이 든
-// 기본 묶음이다.
+// 장면 CL 볼륨 렌더 타깃 Mode 3·2 run 둘(44.5g절 VC8e1)과 Mode 3 holdout run(VC8e2)이다.
+// cloudRuns는 구름 없음·구름 run이 든 기본 묶음이다.
 ROCKS_NOINLINE void RunVolumetricCloudRenderTargetScenes(
     const VolumetricCloudSceneTarget& target,
     const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount]) noexcept {
     VolumetricCloudSceneReadback runs[] = {VolumetricCloudSceneReadback(target.allocator),
+                                           VolumetricCloudSceneReadback(target.allocator),
                                            VolumetricCloudSceneReadback(target.allocator)};
     const VolumetricCloudSceneMode modes[] = {VolumetricCloudSceneMode::CloudFullTrace,
-                                              VolumetricCloudSceneMode::CloudTemporalFull};
+                                              VolumetricCloudSceneMode::CloudTemporalFull,
+                                              VolumetricCloudSceneMode::CloudFullTraceHoldout};
     static_assert(sizeof(modes) / sizeof(modes[0]) == VolumetricCloudRenderTargetSceneRunCount);
     RunVolumetricCloudSceneModes(target, modes, runs);
 

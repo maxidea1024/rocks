@@ -440,15 +440,20 @@ struct VolumetricCloudComputeSupport {
     // 출력 색 대상을 storage로 쓸 수 있는가다(44.5g절 VC8b): 추적 텍스처는 늘 참이고, 직접 배치는
     // 장면 색이 Storage 용도일 때(VolumetricCloudSceneColorStorage)다.
     bool targetStorage = false;
+    // R16Float가 StorageWrite를 갖는가다(44.5g절 VC8e2 — 일반 추적 CS는 holdout 덮개 쓰기 slot 2를
+    // 늘 묶는다, UE PF_R16F UAV).
+    bool holdoutStorage = false;
 };
 
-// 볼륨 구름 추적을 CS로 하는가다(44.5g절 VC8a·VC8b): CVar가 끄지 않음 ∧ 두 형식 storage 읽기·쓰기
-// ∧ CS 항목 있음 ∧ 1표본 ∧ 출력 대상 storage. 아니면 PS다(UE 정식 갈래). 예: 기본 장치에서
-// VolumetricCloudTraceUsesCompute({false, true, true, true, false, true})는 참이다.
+// 볼륨 구름 추적을 CS로 하는가다(44.5g절 VC8a·VC8b·VC8e2): CVar가 끄지 않음 ∧ 두 형식 storage
+// 읽기·쓰기 ∧ CS 항목 있음 ∧ 1표본 ∧ 출력 대상 storage ∧ R16Float storage 쓰기. 아니면 PS다(UE 정식
+// 갈래). 예: 기본 장치에서 VolumetricCloudTraceUsesCompute({false, true, true, true, false, true,
+// true})는 참이다.
 constexpr bool
 VolumetricCloudTraceUsesCompute(const VolumetricCloudComputeSupport& support) noexcept {
     return !support.disableCompute && support.colorStorage && support.depthStorage &&
-           support.computeShader && !support.multisample && support.targetStorage;
+           support.computeShader && !support.multisample && support.targetStorage &&
+           support.holdoutStorage;
 }
 
 // 볼륨 구름 추적이 min/max 깊이 갈래인가다(44.5g절 VC8c — UE ShouldVolumetricCloudTraceWithMinMaxDepth
@@ -485,11 +490,12 @@ constexpr bool VolumetricCloudSceneColorStorage(bool directBlend, uint32 sampleC
 
 // 추적 출력 칸(44.5g절 VC8b — cloudTraceOutput)을 싣는다. blendSceneColor는 추적이 장면 색에 바로
 // 섞는가(직접 배치 ∧ 고품질 공중 원근 아님)다. localFogVolumes는 추적 CS가 지역 안개 볼륨을
-// 덮는가(VC8d — VolumetricCloudTraceAppliesLocalFogVolumes)다. 예:
-// ApplyVolumetricCloudTraceOutput(constants, true, false)면 (1, 0, 0, 0)이다.
+// 덮는가(VC8d — VolumetricCloudTraceAppliesLocalFogVolumes)다. accumulateHoldout은 추적 CS가 holdout
+// 덮개를 쓰는가(VC8e2 — VolumetricCloudAccumulatesHoldout ∧ 직접 배치 아님)다. 예:
+// ApplyVolumetricCloudTraceOutput(constants, true, false, false)면 (1, 0, 0, 0)이다.
 ROCKS_RENDERER_API void ApplyVolumetricCloudTraceOutput(VolumetricCloudConstants& constants,
-                                                        bool blendSceneColor,
-                                                        bool localFogVolumes) noexcept;
+                                                        bool blendSceneColor, bool localFogVolumes,
+                                                        bool accumulateHoldout) noexcept;
 
 // 고품질 공중 원근 view의 구름 상수를 고친다(44.5f절 VC6h1 — UE bSkipAerialPerspective·
 // bSkipHeightFog): 추적 AP 칸(cloudAerialPerspective.x)과 추적 안 안개 칸(cloudFog.x·.y)을 0으로,

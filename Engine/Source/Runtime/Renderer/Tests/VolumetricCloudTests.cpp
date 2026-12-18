@@ -1313,7 +1313,7 @@ TEST(Renderer_VolumetricCloudFogsCloudOnTranslucent) {
 // 하나라도 빠지면 PS다. CVar 기본값은 CS를 막지 않는다.
 TEST(VolumetricCloud_TraceUsesCompute) {
     CHECK(!render::VolumetricCloudSettings{}.disableCompute);
-    const render::VolumetricCloudComputeSupport all{false, true, true, true, false, true};
+    const render::VolumetricCloudComputeSupport all{false, true, true, true, false, true, true};
     CHECK(render::VolumetricCloudTraceUsesCompute(all));
     render::VolumetricCloudComputeSupport support = all;
     support.disableCompute = true;
@@ -1333,6 +1333,10 @@ TEST(VolumetricCloud_TraceUsesCompute) {
     support = all;
     support.targetStorage = false;
     CHECK(!render::VolumetricCloudTraceUsesCompute(support));
+    // R16Float storage 쓰기가 없으면 holdout 쓰기 slot 2를 묶지 못해 PS다(44.5g절 VC8e2).
+    support = all;
+    support.holdoutStorage = false;
+    CHECK(!render::VolumetricCloudTraceUsesCompute(support));
 
     // 직접 배치 장면 색 Storage 용도(44.5g절 VC8b): 바로 섞음 ∧ 1표본 ∧ CS 켬 ∧ 형식 능력이다.
     CHECK(render::VolumetricCloudSceneColorStorage(true, 1, false, true));
@@ -1344,11 +1348,15 @@ TEST(VolumetricCloud_TraceUsesCompute) {
     // 추적 출력 칸(44.5g절 VC8b)은 바로 섞을 때만 1이다(기본 0 — 추적 텍스처 갈래).
     render::VolumetricCloudConstants constants{};
     CHECK(constants.cloudTraceOutput.x == 0.0f);
-    render::ApplyVolumetricCloudTraceOutput(constants, true, false);
+    render::ApplyVolumetricCloudTraceOutput(constants, true, false, false);
     CHECK(constants.cloudTraceOutput.x == 1.0f && constants.cloudTraceOutput.y == 0.0f);
-    render::ApplyVolumetricCloudTraceOutput(constants, false, true);
+    render::ApplyVolumetricCloudTraceOutput(constants, false, true, false);
     CHECK(constants.cloudTraceOutput.x == 0.0f && constants.cloudTraceOutput.y == 1.0f);
     CHECK(constants.cloudTraceOutput.z == 0.0f && constants.cloudTraceOutput.w == 0.0f);
+    // holdout 덮개 누적(44.5g절 VC8e2)은 z다.
+    render::ApplyVolumetricCloudTraceOutput(constants, false, false, true);
+    CHECK(constants.cloudTraceOutput.x == 0.0f && constants.cloudTraceOutput.y == 0.0f &&
+          constants.cloudTraceOutput.z == 1.0f && constants.cloudTraceOutput.w == 0.0f);
 
     // 추적 안 지역 안개 볼륨(44.5g절 VC8d): 볼륨 있음 ∧ 늦은 안개 아님 ∧ capture 아님이다.
     CHECK(render::VolumetricCloudTraceAppliesLocalFogVolumes(true, false, 0, false));

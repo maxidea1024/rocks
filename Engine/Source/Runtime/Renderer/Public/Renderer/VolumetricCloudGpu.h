@@ -36,6 +36,9 @@ inline constexpr graphics::PixelFormat VolumetricCloudDepthFormat =
     graphics::PixelFormat::RG16Float;
 inline constexpr graphics::PixelFormat VolumetricCloudHalfDepthFormat =
     graphics::PixelFormat::R32Float;
+// holdout 덮개 형식이다(44.5g절 VC8e2 — UE PF_R16F, 추적 CS 쓰기 slot 2).
+inline constexpr graphics::PixelFormat VolumetricCloudHoldoutFormat =
+    graphics::PixelFormat::R16Float;
 // min/max 갈래(44.5g절 VC8c)의 추적·재구성 깊이 형식((앞, 장면, closest, furthest) km — UE
 // FDepthData 넷)과 1/2·1/4 min/max 장면 깊이 형식((min, max) device Z — UE G16R16F)이다.
 inline constexpr graphics::PixelFormat VolumetricCloudTraceMinMaxDepthFormat =
@@ -68,6 +71,8 @@ struct VolumetricCloudShaders {
     SampledFullscreenPixelShaders composeMinMax;
     // 한 표본 합성 PS와 그 표본별 판(44.5g절 VC8e1 — UE UpsamplingMode 2, Mode 2·3)이다.
     SampledFullscreenPixelShaders composeNearest;
+    // 덮개 합성 PS와 그 표본별 판(44.5g절 VC8e2 — UE OutputAlphaHoldout, Mode 3)이다.
+    SampledFullscreenPixelShaders composeHoldout;
     FullscreenPixelShader reconstruct;
     // 재구성 PS의 안개 판(44.5f절 VC6h3 — 반투명용 안개 든 출력을 더한다)이다.
     FullscreenPixelShader reconstructFog;
@@ -93,6 +98,7 @@ struct VolumetricCloudShaders {
                depthMinMax.IsOpen() && depthMinMaxReduce.IsOpen() &&
                composeMinMax.single.IsOpen() && reconstructMinMax.IsOpen() &&
                reconstructMinMaxFog.IsOpen() && composeNearest.single.IsOpen() &&
+               composeHoldout.single.IsOpen() &&
                reconstructFull.IsOpen() && reconstructFullFog.IsOpen() &&
                shadowMaps[VolumetricCloudShadowComputeCount - 1] != nullptr &&
                skyAoFilterMap != nullptr;
@@ -204,6 +210,9 @@ struct VolumetricCloudTraceInputs {
     // 직접 배치 장면 색이 Storage 용도인가다(44.5g절 VC8b — VolumetricCloudSceneColorStorage가 참일
     // 때 장면 색을 만든 쪽이 더한다). 아니면 직접 배치는 PS다.
     bool directSceneColorStorage = false;
+    // Mode 3 holdout 덮개를 누적하는가다(44.5g절 VC8e2 — VolumetricCloudAccumulatesHoldout, 직접 배치는
+    // 거짓). 참이고 CS 갈래면 결과 holdout(추적 크기 VolumetricCloudHoldoutFormat)을 채운다.
+    bool accumulateHoldout = false;
     // 1/4 min/max 장면 깊이(44.5g절 VC8c — AddVolumetricCloudDepthMinMaxPasses)다. 있으면 min/max
     // 추적 CS로 그리고(halfDepth는 장면 깊이 — 읽지 않는다) 결과에 closest(secondary)가 있다.
     // 렌더러는 RendererGpu::VolumetricCloudTraceMinMax가 참일 때만 넣는다(아니면 InvalidArgument).
@@ -264,12 +273,15 @@ struct VolumetricCloudFogResources {
 // 안개 판(44.5f절 VC6h3)만 채운다: color에 늦은 안개를 덮은 (휘도, 투과율)(RGBA16Float, color와 같은
 // 크기 — 반투명 위 구름이 읽는다)이고, 그 밖에는 비어 있다. secondary는 min/max 갈래(44.5g절 VC8c)만
 // 채운다: closest (휘도, 투과율)(RGBA16Float)이고, 그때 depth는 RGBA16Float (앞, 장면, closest,
-// furthest) km다.
+// furthest) km다. holdout은 Mode 3 덮개 누적(44.5g절 VC8e2 — VolumetricCloudTraceInputs::
+// accumulateHoldout) ∧ CS 갈래만 채운다: 추적 크기 R16Float 덮개(AddVolumetricCloudComposeHoldoutPass가
+// 읽는다)다.
 struct VolumetricCloudTraceTargets {
     GraphTexture color;
     GraphTexture depth;
     GraphTexture fogged;
     GraphTexture secondary;
+    GraphTexture holdout;
 };
 
 // 엔진 집합에서 구름 셰이더를 연다. 실패: 타입이 없음(옛 쿠킹 — NotFound, Log 없음 — 쓰려는 view가
@@ -368,5 +380,20 @@ AddVolumetricCloudComposePass(RenderGraph& graph, PipelineCache& cache, ShaderSe
                               GraphTexture cloudDepth,
                               const VolumetricCloudComposeFogInputs& fog,
                               GraphTexture cloudSecondary = {}) noexcept;
+
+// 덮개 합성 pass를 넣는다(44.5g절 VC8e2 — UE OutputAlphaHoldout): 장면 알파 += 덮개
+// (VolumetricCloudHoldoutComposeBlend — RGB는 그대로). 한 표본 합성(Mode 3)과 같은 시작 거리·앞 깊이
+// 버림이고 늦은 안개는 없다. holdout은 추적 결과 holdout, cloudDepth는 같은 추적의 깊이, fog는 합성과
+// 같은 자원(같은 파라미터 구조체라 묶는다 — 읽지 않는다)이다. 합성 pass 뒤에 넣는다. 실패: 입력이 비거나
+// inputs.renderTargetMode가 3이 아님(InvalidArgument), 그 밖은 합성 pass와 같다.
+//
+// 예: AddVolumetricCloudComposeHoldoutPass(graph, cache, engineSet, opened, inputs, traced.holdout,
+// traced.depth, fog);
+ROCKS_RENDERER_API Result<void>
+AddVolumetricCloudComposeHoldoutPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                                     const VolumetricCloudShaders& opened,
+                                     const VolumetricCloudPassInputs& inputs, GraphTexture holdout,
+                                     GraphTexture cloudDepth,
+                                     const VolumetricCloudComposeFogInputs& fog) noexcept;
 
 } // namespace rocks::render

@@ -243,6 +243,8 @@ inline constexpr char VolumetricCloudTraceMinMaxDepthOutputName[] =
     "VolumetricCloudTraceMinMaxDepthOutput";
 inline constexpr char VolumetricCloudTraceSecondaryOutputName[] =
     "VolumetricCloudTraceSecondaryOutput";
+// 일반 추적 CS의 쓰기 slot 2(44.5g절 VC8e2 — UE OutCloudAlphaHoldout, R16Float holdout 덮개)다.
+inline constexpr char VolumetricCloudTraceHoldoutOutputName[] = "VolumetricCloudTraceHoldoutOutput";
 // 추적 CS 둘이 읽는 지역 안개 볼륨 버퍼(44.5g절 VC8d — MeshPassParameters 멤버, 버퍼 view slot
 // 4·5)의 이름이다.
 inline constexpr char VolumetricCloudTraceLocalFogVolumeDataName[] = "cloudLocalFogVolumeData";
@@ -267,6 +269,12 @@ ROCKS_SHADER_TYPE_NAME(VolumetricCloudComposeNearestPixelType,
                        "VolumetricCloudComposeNearestPixel");
 ROCKS_SHADER_TYPE_NAME(VolumetricCloudComposeNearestMsaaPixelType,
                        "VolumetricCloudComposeNearestMsaaPixel");
+// 덮개 합성(44.5g절 VC8e2 — UE OutputAlphaHoldout, Mode 3)의 1표본 판과 표본별 판이다. 합성과 같은
+// 파라미터 구조체이고 cloudColor 자리에 R16Float 덮개를 읽어 (0, 0, 0, 덮개)를 낸다.
+ROCKS_SHADER_TYPE_NAME(VolumetricCloudComposeHoldoutPixelType,
+                       "VolumetricCloudComposeHoldoutPixel");
+ROCKS_SHADER_TYPE_NAME(VolumetricCloudComposeHoldoutMsaaPixelType,
+                       "VolumetricCloudComposeHoldoutMsaaPixel");
 // 볼륨 구름 재구성 엔진 PS(44.5c절 VC3 — Mode 0, 1/4 추적 + history → 1/2, 출력 RGBA16Float·
 // RG16Float)다.
 ROCKS_SHADER_TYPE_NAME(VolumetricCloudReconstructPixelType, "VolumetricCloudReconstructPixel");

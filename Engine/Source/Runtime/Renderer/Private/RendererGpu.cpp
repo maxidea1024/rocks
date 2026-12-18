@@ -9607,12 +9607,17 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
 
                 // 추적이 장면 색에 바로 섞는가(44.5g절 VC8b — CS 섞기 표지)와 추적 CS가 지역 안개
-                // 볼륨을 덮는가(VC8d — 주 렌더링 view는 실시간 capture가 아니다)다.
+                // 볼륨을 덮는가(VC8d — 주 렌더링 view는 실시간 capture가 아니다)와 Mode 3 holdout
+                // 덮개를 누적하는가(VC8e2 — 직접 배치는 덮개가 없다)다.
+                const bool cloudAccumulateHoldout =
+                    !cloudDirect &&
+                    VolumetricCloudAccumulatesHoldout(cloudTarget.mode, view.constants.viewFlags);
                 ApplyVolumetricCloudTraceOutput(
                     cloudConstants, cloudDirect && !cloudHighQuality,
                     VolumetricCloudTraceAppliesLocalFogVolumes(
                         !view.localFogVolumes.instances.IsEmpty(),
-                        view.volumetricCloudSettings.applyFogLate, cloudTarget.mode, false));
+                        view.volumetricCloudSettings.applyFogLate, cloudTarget.mode, false),
+                    cloudAccumulateHoldout);
                 if (auto set = cloudBlock.Value()->SetStruct(cloudConstants); !set) {
                     return set;
                 }
@@ -9711,6 +9716,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 traceInputs.disableCompute = view.volumetricCloudSettings.disableCompute;
                 traceInputs.halfDepth = traceDepth;
                 traceInputs.sceneDepthMinMax = cloudSceneDepthMinMax;
+                traceInputs.accumulateHoldout = cloudAccumulateHoldout;
                 // 고품질 공중 원근의 직접 배치 view는 추적 크기(= view 크기) 대상에 추적하고 마지막
                 // 구름 위 pass가 장면 색에 섞는다(UE bDisableCloudBlending).
                 if (cloudDirect && !cloudHighQuality) {
@@ -9969,6 +9975,23 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                             composeSource.secondary);
                         !composed) {
                         return composed;
+                    }
+
+                    // holdout 덮개 합성(44.5g절 VC8e2 — Mode 3 누적, 합성 원본이 추적 결과다)이다. PS
+                    // 갈래는 덮개를 쓰지 않으므로 알파는 Mode 0·1과 같다(Warning 한 번).
+                    if (!cloudTraced.holdout.IsNull()) {
+                        if (auto composed = AddVolumetricCloudComposeHoldoutPass(
+                                graph, cache, *shaders_, volumetricCloud_, cloudInputs,
+                                cloudTraced.holdout, composeSource.depth, composeFog);
+                            !composed) {
+                            return composed;
+                        }
+                    } else if (cloudAccumulateHoldout && !volumetricCloudHoldoutReported_) {
+                        volumetricCloudHoldoutReported_ = true;
+                        Log::Warning(LogRenderer,
+                                     "Renderer volumetric cloud Mode 3 alpha holdout coverage "
+                                     "needs compute tracing; the clouds hold out only by their "
+                                     "transmittance");
                     }
 
                     output.volumetricCloudColor = cloudTraced.color;

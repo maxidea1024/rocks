@@ -245,6 +245,37 @@ TEST(AlphaHoldout_VolumetricCloudComposeBlend) {
     CHECK(inputs.viewFlags == 0u);
 }
 
+// 볼륨 구름 holdout 덮개 누적(44.5g절 VC8e2 — UE bAccumulateAlphaHoldOut): Mode 3 ∧ view holdout 켬
+// ∧ 환경 holdout bit 하나라도다. 덮개 합성 blend는 알파만 One·One 더하기다.
+TEST(AlphaHoldout_VolumetricCloudAccumulatesHoldout) {
+    const uint32 view = render::ViewFlagPrimitiveAlphaHoldout | render::ViewFlagPropagateAlpha;
+    const uint32 environments[] = {render::ViewFlagSkyAtmosphereHoldout,
+                                   render::ViewFlagVolumetricCloudHoldout,
+                                   render::ViewFlagHeightFogHoldout};
+    for (const uint32 environment : environments) {
+        CHECK(render::VolumetricCloudAccumulatesHoldout(3, view | environment));
+        for (uint32 mode = 0; mode < 3; ++mode) {
+            CHECK(!render::VolumetricCloudAccumulatesHoldout(mode, view | environment));
+        }
+
+        // view holdout이 꺼지면(전파만) 누적하지 않는다.
+        CHECK(!render::VolumetricCloudAccumulatesHoldout(
+            3, render::ViewFlagPropagateAlpha | environment));
+    }
+
+    CHECK(!render::VolumetricCloudAccumulatesHoldout(3, view));
+    CHECK(!render::VolumetricCloudAccumulatesHoldout(3, 0u));
+
+    using graphics::BlendFactor;
+    const graphics::ColorTargetBlend blend = render::VolumetricCloudHoldoutComposeBlend();
+    CHECK(blend.enable && blend.sourceColor == BlendFactor::One &&
+          blend.destinationColor == BlendFactor::One && blend.sourceAlpha == BlendFactor::One &&
+          blend.destinationAlpha == BlendFactor::One &&
+          blend.colorOperation == graphics::BlendOperation::Add &&
+          blend.alphaOperation == graphics::BlendOperation::Add &&
+          blend.writeMask == graphics::ColorWriteMask::Alpha);
+}
+
 // Renderer가 전파 표지와 환경 holdout 표지를 싣는다(46.6절 HO3): 장면 안개·대기가 holdout이면
 // 허용 view만 두 bit를 받고, 전파 표지는 전파 view만이다. 허용 끈 view는 환경 bit가 없다.
 TEST(AlphaHoldout_RendererSetsEnvironmentFlags) {

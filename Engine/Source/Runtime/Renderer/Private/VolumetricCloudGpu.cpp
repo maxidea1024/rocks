@@ -24,6 +24,7 @@ constexpr usize VolumetricCloudShadowBlackBytes = 8;
 
 TraceScopeName VolumetricCloudDepthPassName("Renderer.VolumetricCloudDepth");
 TraceScopeName VolumetricCloudComposePassName("Renderer.VolumetricCloudCompose");
+TraceScopeName VolumetricCloudComposeHoldoutPassName("Renderer.VolumetricCloudComposeHoldout");
 TraceScopeName VolumetricCloudReconstructPassName("Renderer.VolumetricCloudReconstruct");
 TraceScopeName
     VolumetricCloudAerialPerspectivePassName("Renderer.VolumetricCloudAerialPerspective");
@@ -468,6 +469,22 @@ Result<void> OpenVolumetricCloud(Allocator& allocator, ShaderSet& shaders,
     if (auto built = OpenSampledFullscreenPixelShaders(
             allocator, shaders, slots, opened.vertexEntry, composeNearestSingle,
             composeNearestMsaa, "compose nearest", opened.composeNearest);
+        !built) {
+        return built;
+    }
+
+    // 덮개 합성(44.5g절 VC8e2)도 같은 파라미터 구조체의 두 판이다.
+    const FullscreenPixelType composeHoldoutSingle{
+        VolumetricCloudComposeHoldoutPixelType,
+        shader::ShaderParameterLayoutOf<VolumetricCloudComposeParameters>(),
+        VolumetricCloudComposeBindingNames()};
+    const FullscreenPixelType composeHoldoutMsaa{
+        VolumetricCloudComposeHoldoutMsaaPixelType,
+        shader::ShaderParameterLayoutOf<VolumetricCloudComposeMsaaParameters>(),
+        VolumetricCloudComposeBindingNames()};
+    if (auto built = OpenSampledFullscreenPixelShaders(
+            allocator, shaders, slots, opened.vertexEntry, composeHoldoutSingle,
+            composeHoldoutMsaa, "compose holdout", opened.composeHoldout);
         !built) {
         return built;
     }
@@ -1101,18 +1118,23 @@ AddVolumetricCloudFogPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& s
                                              "VolumetricCloudFog");
 }
 
-Result<void> AddVolumetricCloudComposePass(RenderGraph& graph, PipelineCache& cache,
-                                           ShaderSet& shaders, const VolumetricCloudShaders& opened,
-                                           const VolumetricCloudPassInputs& inputs,
-                                           GraphTexture cloudColor, GraphTexture cloudDepth,
-                                           const VolumetricCloudComposeFogInputs& fog,
-                                           GraphTexture cloudSecondary) noexcept {
+namespace {
+
+// 합성 pass 본문이다: 장면 합성과 덮개 합성(holdout 참 — 44.5g절 VC8e2, cloudColor 자리가 덮개)이
+// 같은 파라미터·자원·viewport를 쓰고 PS·blend·이름만 다르다.
+Result<void> AddVolumetricCloudComposeShaded(RenderGraph& graph, PipelineCache& cache,
+                                             ShaderSet& shaders,
+                                             const VolumetricCloudShaders& opened,
+                                             const VolumetricCloudPassInputs& inputs,
+                                             GraphTexture cloudColor, GraphTexture cloudDepth,
+                                             const VolumetricCloudComposeFogInputs& fog,
+                                             GraphTexture cloudSecondary, bool holdout) noexcept {
     const bool msaa = inputs.sampleCount > 1;
     // min/max 합성(44.5g절 VC8c — MSAA와 독립)과 한 표본 합성(44.5g절 VC8e1 — Mode 2·3)이다.
     const bool minMax = !cloudSecondary.IsNull();
     const bool nearest = inputs.renderTargetMode >= 2;
     if (!VolumetricCloudInputsUsable(opened, inputs) || inputs.sceneColor.IsNull() ||
-        (nearest && minMax) ||
+        (nearest && minMax) || (holdout && (minMax || inputs.renderTargetMode != 3)) ||
         cloudColor.IsNull() || cloudDepth.IsNull() || fog.distantSkyLightLut.IsNull() ||
         fog.volumetricFogIntegrated.IsNull() || fog.localFogVolumeData.IsNull() ||
         fog.localFogVolumeTiles.IsNull() || fog.localFogVolumeSkyIrradiance.IsNull() ||
@@ -1120,9 +1142,11 @@ Result<void> AddVolumetricCloudComposePass(RenderGraph& graph, PipelineCache& ca
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const FullscreenPixelShader* pixel =
-        (minMax ? opened.composeMinMax : nearest ? opened.composeNearest : opened.compose)
-            .For(inputs.sampleCount);
+    const SampledFullscreenPixelShaders& pixels = holdout   ? opened.composeHoldout
+                                                  : minMax  ? opened.composeMinMax
+                                                  : nearest ? opened.composeNearest
+                                                            : opened.compose;
+    const FullscreenPixelShader* pixel = pixels.For(inputs.sampleCount);
     // 렌더러는 표본 수 판정에서 열린 표본별 판을 요구하므로(44.5f절 VC6g) 이 Error는 호출 계약
     // 위반에서만 난다.
     if (pixel == nullptr) {
@@ -1145,8 +1169,9 @@ Result<void> AddVolumetricCloudComposePass(RenderGraph& graph, PipelineCache& ca
     // 지역 안개 볼륨 buffer view 이름(44.5f절 VC6b — 셰이더 자원 지도와 같은 자리)이다.
     pipeline.state.bindings = VolumetricCloudComposeBindingNames();
     // 장면 색 = 장면 색 × 투과율 + 휘도다. 전파 view는 알파도 a × 투과율이다(44.5f절 VC6i — UE
-    // CW_RGBA·알파 BF_Zero·BF_SourceAlpha, 아니면 CW_RGB).
-    SetBlend(pipeline.state, VolumetricCloudComposeBlendFor(inputs.viewFlags));
+    // CW_RGBA·알파 BF_Zero·BF_SourceAlpha, 아니면 CW_RGB). 덮개 합성은 알파 += 덮개다(VC8e2).
+    SetBlend(pipeline.state, holdout ? VolumetricCloudHoldoutComposeBlend()
+                                     : VolumetricCloudComposeBlendFor(inputs.viewFlags));
     auto handle = cache.FindOrCreate(pipeline);
     if (!handle) {
         Log::Error(LogRenderer,
@@ -1196,12 +1221,35 @@ Result<void> AddVolumetricCloudComposePass(RenderGraph& graph, PipelineCache& ca
     record.viewport = VolumetricCloudViewport(inputs.viewRectMin, inputs.renderSize);
     record.scissor = VolumetricCloudScissor(inputs.viewRectMin, inputs.renderSize);
     record.pipeline = handle.Value();
-    record.what = "compose";
+    record.what = holdout ? "compose holdout" : "compose";
     record.failures = failures.Value();
     auto added = graph.AddPass(
-        VolumetricCloudComposePassName, GraphPassKind::Raster, GraphPassFlags::None, accesses,
+        holdout ? VolumetricCloudComposeHoldoutPassName : VolumetricCloudComposePassName,
+        GraphPassKind::Raster, GraphPassFlags::None, accesses,
         [record](GraphPassContext& pass) noexcept { ExecuteVolumetricCloudEngine(pass, record); });
     return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
+}
+
+} // namespace
+
+Result<void> AddVolumetricCloudComposePass(RenderGraph& graph, PipelineCache& cache,
+                                           ShaderSet& shaders, const VolumetricCloudShaders& opened,
+                                           const VolumetricCloudPassInputs& inputs,
+                                           GraphTexture cloudColor, GraphTexture cloudDepth,
+                                           const VolumetricCloudComposeFogInputs& fog,
+                                           GraphTexture cloudSecondary) noexcept {
+    return AddVolumetricCloudComposeShaded(graph, cache, shaders, opened, inputs, cloudColor,
+                                           cloudDepth, fog, cloudSecondary, false);
+}
+
+Result<void>
+AddVolumetricCloudComposeHoldoutPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                                     const VolumetricCloudShaders& opened,
+                                     const VolumetricCloudPassInputs& inputs, GraphTexture holdout,
+                                     GraphTexture cloudDepth,
+                                     const VolumetricCloudComposeFogInputs& fog) noexcept {
+    return AddVolumetricCloudComposeShaded(graph, cache, shaders, opened, inputs, holdout,
+                                           cloudDepth, fog, GraphTexture{}, true);
 }
 
 } // namespace rocks::render

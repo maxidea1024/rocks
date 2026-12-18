@@ -111,10 +111,14 @@ float4 VolumetricCloudComposeShade(float2 pixelCenter, float sceneDeviceZ) {
 
 // 한 표본 합성 값이다(44.5g절 VC8e1). 원본 UV는 view UV를 안전 여백(0.51 texel — UE SafeSampleVolumetricTexture)
 // 안으로 자른 것이다.
+float2 VolumetricCloudComposeNearestUv(float2 pixelCenter) {
+    const float2 low = VolumetricCloudComposeValidTexels * cloudReconstructSize.zw;
+    return clamp((pixelCenter - viewRectMin) * invRenderSize, low, float2(1.0, 1.0) - low);
+}
+
 float4 VolumetricCloudComposeShadeNearest(float2 pixelCenter, float sceneDeviceZ) {
     const float pixelKm = VolumetricCloudComposePixelKm(pixelCenter, sceneDeviceZ);
-    const float2 low = VolumetricCloudComposeValidTexels * cloudReconstructSize.zw;
-    const float2 uv = clamp((pixelCenter - viewRectMin) * invRenderSize, low, float2(1.0, 1.0) - low);
+    const float2 uv = VolumetricCloudComposeNearestUv(pixelCenter);
     const float4 result = cloudColor.SampleLevel(cloudColorSampler, uv, 0.0);
     const float frontKm = cloudDepth.SampleLevel(cloudDepthSampler, uv, 0.0).x;
     if (!(pixelKm > frontKm)) {
@@ -122,6 +126,21 @@ float4 VolumetricCloudComposeShadeNearest(float2 pixelCenter, float sceneDeviceZ
     }
 
     return VolumetricCloudLateFog(pixelCenter, frontKm, result);
+}
+
+// 덮개 합성 값이다(44.5g절 VC8e2 — UE OutputAlphaHoldout, VolumetricRenderTarget.usf:1431–1436). 한 표본 합성과 같은
+// 시작 거리·앞 깊이 버림이고 늦은 안개가 없다. cloudColor 자리가 R16Float 덮개(r)이고 출력은 (0, 0, 0, 덮개)다(blend가
+// 알파에 더한다).
+float4 VolumetricCloudComposeShadeHoldout(float2 pixelCenter, float sceneDeviceZ) {
+    const float pixelKm = VolumetricCloudComposePixelKm(pixelCenter, sceneDeviceZ);
+    const float2 uv = VolumetricCloudComposeNearestUv(pixelCenter);
+    const float holdout = cloudColor.SampleLevel(cloudColorSampler, uv, 0.0).r;
+    const float frontKm = cloudDepth.SampleLevel(cloudDepthSampler, uv, 0.0).x;
+    if (!(pixelKm > frontKm)) {
+        discard;
+    }
+
+    return float4(0.0, 0.0, 0.0, holdout);
 }
 
 // 후보 깊이 candidateKm이 지금 고른 것보다 픽셀 거리에 가까우면 후보로 바꾼다(UE :1257–1320 — 같으면 앞의 것).
@@ -208,6 +227,12 @@ float4 VolumetricCloudComposeNearestMsaaPixel(float4 svPosition : SV_Position,
     const int2 pixel = int2(svPosition.xy);
     return VolumetricCloudComposeShadeNearest(float2(pixel) + 0.5, sceneDepth.Load(pixel, int(sampleIndex)));
 }
+
+float4 VolumetricCloudComposeHoldoutMsaaPixel(float4 svPosition : SV_Position,
+                                              uint sampleIndex : SV_SampleIndex) : SV_Target0 {
+    const int2 pixel = int2(svPosition.xy);
+    return VolumetricCloudComposeShadeHoldout(float2(pixel) + 0.5, sceneDepth.Load(pixel, int(sampleIndex)));
+}
 #else
 float4 VolumetricCloudComposePixel(float4 svPosition : SV_Position) : SV_Target0 {
     return VolumetricCloudComposeShade(svPosition.xy, sceneDepth.Load(int3(int2(svPosition.xy), 0)));
@@ -219,5 +244,9 @@ float4 VolumetricCloudComposeMinMaxPixel(float4 svPosition : SV_Position) : SV_T
 
 float4 VolumetricCloudComposeNearestPixel(float4 svPosition : SV_Position) : SV_Target0 {
     return VolumetricCloudComposeShadeNearest(svPosition.xy, sceneDepth.Load(int3(int2(svPosition.xy), 0)));
+}
+
+float4 VolumetricCloudComposeHoldoutPixel(float4 svPosition : SV_Position) : SV_Target0 {
+    return VolumetricCloudComposeShadeHoldout(svPosition.xy, sceneDepth.Load(int3(int2(svPosition.xy), 0)));
 }
 #endif
