@@ -480,6 +480,12 @@ void PrimitiveComponent::CollectWeldTargets(Array<ObjectHandle>& targets) noexce
                 return;
             }
 
+            // weld를 거부하는 파생(per-poly·인스턴스 body)은 자동 weld도 지나지 않는다. 그 아래
+            // 자손도 이 루트가 아니라 거부한 컴포넌트 쪽에 남는다(EngineRuntime ERD167).
+            if (!primitive.IsWelded() && !primitive.AllowsWeldToParent()) {
+                return;
+            }
+
             if (targets.TryPushBack(child)) {
                 primitive.CollectWeldTargets(targets);
             }
