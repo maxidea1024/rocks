@@ -430,7 +430,13 @@ Result<void> LaneUiRenderer::UpdateTexture(UiTextureId texture, Span<const uint8
         return Result<void>::Failure(blob.Error());
     }
 
-    return lane_.UpdateTexture(entry->handle, 0, Move(blob.Value()));
+    if (auto updated = lane_.UpdateTexture(entry->handle, 0, Move(blob.Value())); !updated) {
+        return updated;
+    }
+
+    // 목록이 같아도 이 텍스처를 그리는 창이 다시 제출한다(41.18절).
+    NoteTextureContentChanged(texture);
+    return Result<void>::Success();
 }
 
 Result<void> LaneUiRenderer::ResizeRenderTarget(UiTextureId texture, uint32 width,
@@ -466,7 +472,28 @@ Result<void> LaneUiRenderer::ResizeRenderTarget(UiTextureId texture, uint32 widt
     PostMaterialTextureUpdates(texture);
     PostUploadSubmit();
     (void)lane_.Retire(old);
+    // 새 타깃은 내용이 정해지지 않았다 — 그리는 창이 새 handle로 다시 제출한다(41.18절).
+    NoteTextureContentChanged(texture);
     return Result<void>::Success();
+}
+
+void LaneUiRenderer::NoteTextureContentChanged(UiTextureId texture) noexcept {
+    TextureEntry* entry = textures_.Find(texture);
+    if (entry == nullptr) {
+        return;
+    }
+
+    ++textureContentRevision_;
+    entry->contentRevision = textureContentRevision_;
+}
+
+uint64 LaneUiRenderer::TextureContentRevision() const noexcept {
+    return textureContentRevision_;
+}
+
+uint64 LaneUiRenderer::TextureContentRevision(UiTextureId texture) const noexcept {
+    const TextureEntry* entry = textures_.Find(texture);
+    return entry != nullptr ? entry->contentRevision : 0;
 }
 
 void LaneUiRenderer::ReleaseTexture(UiTextureId texture) noexcept {

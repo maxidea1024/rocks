@@ -412,6 +412,9 @@ private:
     // 펌프 없이 크기 반영·배치·표면 기록을 하고, 다시 그려야 하면 창 대상을 buffer에 쌓는다(true).
     // 크기 조절 콜백(UiToolkit 9.1절 UW7a)도 쓴다.
     Result<bool> Render(UiWindow& window, bool refreshCursor, UiDrawBuffer& buffer) noexcept;
+    // 창이 본 뒤 UI 밖에서 내용이 바뀐 텍스처를 이 창의 그리기 묶음이 그리는지다(Docs/Design/
+    // UiToolkit 41.18절). 그리지 않으면 본 값을 지금 값으로 올린다(그리면 제출 뒤 Render가 올린다).
+    bool DrawsChangedTexture(UiWindow& window) noexcept;
     // 글꼴 언어를 공급자 문맥 언어로 맞춘다(Docs/Design/Localization 9.3절 LZ3f1). 글꼴이나
     // 공급자가 없으면 아무것도 하지 않는다. 실패는 Error 로그(문맥 revision마다 한 번)이고 이전
     // 언어를 쓴다.

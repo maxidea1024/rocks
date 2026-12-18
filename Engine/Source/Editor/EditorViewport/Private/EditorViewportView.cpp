@@ -166,6 +166,11 @@ bool EditorViewportView::FillView(render::ViewDesc& view, render::ViewId id,
 void EditorViewportView::NotifySceneFrame() noexcept {
     // 받아들여진 프레임이 그린 바뀜까지를 그렸다고 적는다(거부된 프레임은 적지 않는다).
     redraw_.Drawn();
+    // 이미지 PaintBox는 그대로라 창이 다시 제출하도록 타깃 내용이 바뀐 것을 알린다(41.18절).
+    if (scenes_ != nullptr && !target_.IsNull()) {
+        scenes_->NoteTargetDrawn(target_);
+    }
+
     InvalidatePaint();
 }
 

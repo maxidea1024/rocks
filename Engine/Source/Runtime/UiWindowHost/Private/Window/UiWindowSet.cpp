@@ -961,6 +961,10 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
         repaint = true;
     }
 
+    // UI 밖에서 내용이 바뀐 텍스처(장면 viewport 렌더 타깃 등)를 그리면 목록이 같아도 다시
+    // 제출한다(Docs/Design/UiToolkit 41.18절).
+    const uint64 textureContent = renderer_.TextureContentRevision();
+    repaint = DrawsChangedTexture(host) || repaint;
     host.stats_.Mark(FrameStage::Batch);
     host.stats_.EndFrame(host.statsIndex_);
     if (frameSamples_) {
@@ -994,7 +998,26 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
     host.presentedHeight_ = host.window_->Height();
     host.presentedIconsRevision_ = icons_.Revision();
     host.fontSerialPainted_ = fontCommitSerial_;
+    host.textureContentSeen_ = textureContent;
     return Result<bool>::Success(true);
+}
+
+bool UiWindowSet::DrawsChangedTexture(UiWindow& host) noexcept {
+    const uint64 now = renderer_.TextureContentRevision();
+    if (now == host.textureContentSeen_) {
+        return false;
+    }
+
+    for (const DrawCommand& command : host.batch_.Commands()) {
+        if (!command.resource.IsNull() &&
+            renderer_.TextureContentRevision(command.resource) > host.textureContentSeen_) {
+            return true;
+        }
+    }
+
+    // 이 창은 바뀐 텍스처를 그리지 않는다 — 다음 판정은 지금 값부터 본다.
+    host.textureContentSeen_ = now;
+    return false;
 }
 
 void UiWindowSet::RenderNow(UiWindow& window) noexcept {

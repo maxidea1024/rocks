@@ -142,6 +142,12 @@ ShellSceneRendering::RenderTargetHandle(ui::UiTextureId target) const noexcept {
     return IsOwnTarget(target) ? ui_.HandleOf(target) : render::RenderHandle{};
 }
 
+void ShellSceneRendering::NoteTargetDrawn(ui::UiTextureId target) noexcept {
+    if (IsOwnTarget(target)) {
+        ui_.NoteTextureContentChanged(target);
+    }
+}
+
 Result<void> ShellSceneRendering::CaptureRenderTarget(ui::UiTextureId target,
                                                       Array<uint8>& rgba) noexcept {
     if (!IsOwnTarget(target)) {
@@ -389,6 +395,11 @@ Result<void> ShellSceneRendering::SubmitPending(bool connectionWork) noexcept {
     // 렌더러는 제거 뒤 packet을 적용하므로 같은 프레임에 둘이 실리면 장면은 다시 산다.
     const bool testSent = testFramePending_;
     testSceneLive_ = testSent || (testSceneLive_ && !testRemovePending_);
+    if (testSent) {
+        // 시험 타깃을 그리는 창도 내용이 바뀐 것을 알아야 다시 제출한다(41.18절).
+        NoteTargetDrawn(testFrame_.target);
+    }
+
     NotifyAccepted(connectionFrame.packets);
     return Result<void>::Success();
 }

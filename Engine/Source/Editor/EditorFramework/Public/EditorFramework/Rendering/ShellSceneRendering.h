@@ -93,6 +93,11 @@ public:
     // 빈 handle이다.
     render::RenderHandle RenderTargetHandle(ui::UiTextureId target) const noexcept;
 
+    // 받아들여진 장면 프레임이 이 타깃을 그렸다(view 공급자가 그려졌다는 통지에서 부른다 — Docs/
+    // Design/UiToolkit 41.18절). UI 렌더러에 내용 바뀜을 알려, 그 타깃을 그리는 창이 그리기 목록이
+    // 같아도 다음 프레임에 다시 제출하게 한다. 이 서비스가 만들지 않은 id는 무동작이다.
+    void NoteTargetDrawn(ui::UiTextureId target) noexcept;
+
     usize LiveRenderTargets() const noexcept {
         return targets_.Size();
     }
