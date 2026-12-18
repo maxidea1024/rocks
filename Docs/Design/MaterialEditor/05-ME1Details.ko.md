@@ -330,7 +330,7 @@ ME1b3b — Window 메뉴 탭 목록·배치.
 - UE 클래스 → Rocks 노드 종류 테이블은 `MaterialUnrealClassEntries()`(MaterialSchema)다.
 - UE 5.8 기본 머티리얼 편집기는 예전 HLSL 생성기다(`IsUsingNewHLSLGenerator` 거짓). 핀은 값 타입을 모르므로 흰색(`ActivePinColor`)이다. 새 생성기의 타입별 핀 색(`GetColorForConnectionType`)은 실험 기능이라 따르지 않는다.
 
-1. **노드 제목색.** UE `UMaterialGraphNode::GetNodeTitleColor`(MaterialGraphNode.cpp 234–337행)의 판정 순서를 UE 클래스 이름 테이블로 옮긴다. 먼저 맞는 규칙이 이긴다(IsA — 파생 클래스도 포함). 색은 UE `GraphEditorSettings` 기본값이다.
+1. **노드 제목색.** UE `UMaterialGraphNode::GetNodeTitleColor`(MaterialGraphNode.cpp 234–337행)의 판정 순서를 Rocks 노드 종류 테이블로 옮긴다. 먼저 맞는 규칙이 이긴다(IsA — 파생 클래스도 포함). 색은 UE `GraphEditorSettings` 기본값이다.
    - Bool(`BooleanPinTypeColor` 0.3·0·0): StaticBool과 그 파생, `StaticBoolParameter`는 그 클래스만(Switch 매개변수는 제외 — UE 주석).
    - Float(`FloatPinTypeColor` 0.357667·1·0.06): Constant, ScalarParameter와 그 파생.
    - Vector(`VectorPinTypeColor` 1·0.591255·0.016512): Constant2Vector·Constant3Vector·Constant4Vector, VectorParameter와 그 파생.
@@ -341,14 +341,14 @@ ME1b3b — Window 메뉴 탭 목록·배치.
    - Parameter(바이트색 0·128·128 — UE가 FColor를 FLinearColor로 돌려줄 때 sRGB decode를 하므로 선형 0·0.2158·0.2158): `HasAParameterName`이 참인 클래스(위 규칙에 걸리지 않은 것), DynamicParameter.
    - Substrate(바이트색 181·29·230 — 같은 sRGB decode): SubstrateBSDF·SubstrateUtilityBase와 그 파생.
    - 그 밖은 도메인 기본 `PureFunctionCallNodeTitleColor`(0.4·0.85·0.35)다.
-   - 테이블은 EditorMaterial의 정적 테이블(UE 클래스 이름 → 규칙)이다. 등록 때 `FindMaterialNodeForUnrealClass`로 Rocks 노드 종류를 찾고, 그 종류가 머티리얼 등록부에 있을 때만 색을 단다. 플러그인 노드는 플러그인이 등록했을 때만 있다(MaterialUnrealClassEntry 계약).
-   - 테이블의 UE 클래스가 클래스 테이블에 없거나 노드가 비었으면(Excluded·Abstract) 시험이 실패한다. 실행 중에는 Error 로그를 남기고 그 줄을 건너뛴다(테이블 오류를 숨기지 않는다).
+   - 테이블은 EditorMaterial의 정적 테이블(Rocks 노드 종류 이름 → 규칙)이다. 키는 `Material.*`·플러그인 접두 종류 이름이다. UE 클래스 이름은 대응표(`MaterialNodeCatalog.json` — `MaterialUnrealClassEntries()`)에만 둔다(Rocks 용어 규칙 — 개정 16). 생성은 UE 5.8 클래스 계층으로 판정한 클래스를 대응표로 Rocks 종류로 옮긴다. 대응 종류가 없는 클래스(Excluded·Abstract)는 생성 때 빠진다. 등록 때 그 종류가 머티리얼 등록부에 있을 때만 색을 단다. 플러그인 노드는 플러그인이 등록했을 때만 있다(MaterialUnrealClassEntry 계약).
+   - 테이블의 종류 이름이 대응표의 노드 종류가 아니거나 테이블 안에서 겹치면 시험이 실패한다. 실행 중에는 대응표에 없는 이름에 Error 로그를 남기고 그 줄을 건너뛴다(테이블 오류를 숨기지 않는다). 같은 규칙은 아래 출력 마스크·마스크 색 제외·Substrate 테이블(ME1c2b1b)에도 적용한다.
 2. **핀 색.** UE 기본 모양을 따른다(`UMaterialGraphSchema::GetPinTypeColor` 675–706행).
    - 데이터 핀은 흰색(`ActivePinColor`)이다. 도메인 `defaultPinColor`·`wildcardPinColor`도 흰색이다.
-   - 마스크 출력: 출력 핀 열쇠가 `R`·`G`·`B`·`A`이고 타입이 Float1이면 빨강(1·0·0)·초록(0·1·0)·파랑(0·0·1)·회색(`AlphaPinColor` 0.5·0.5·0.5)이다(UE `PC_Mask`). UE에서 `bShowMaskColorsOnPin`을 끄는 여섯 클래스(RuntimeVirtualTextureSample·BreakMaterialAttributes·ChannelMaskParameter·FontSignedDistance·MaterialCache·SparseVolumeTextureSample)의 노드 종류는 제외한다.
-   - Surface(Substrate) 핀은 `FSubstrateWidget::GetConnectionColor`(0.16·0.015·0.24 ×4 = 0.64·0.06·0.96)다.
-   - 마스크 색은 노드 종류마다 등록한다: 머티리얼 등록부의 노드 종류마다 정적 출력 핀 서술을 보고 위 조건의 핀에 `SetPinColor`한다.
-3. **연결선.** 방식은 Fixed, 색은 흰색(`ActivePinColor` — `FMaterialGraphConnectionDrawingPolicy::DetermineWiringStyle` 128행)이다. 출력 핀 타입이 Surface면 Substrate 색이다(130–133행). hover 약화 비율은 0.4다(41행).
+   - 마스크 출력: 출력 핀 열쇠가 `R`·`G`·`B`·`A`이고 타입이 Float1이면 빨강(1·0·0)·초록(0·1·0)·파랑(0·0·1)·회색(`AlphaPinColor` 0.5·0.5·0.5)이다(UE `PC_Mask`). UE에서 `bShowMaskColorsOnPin`을 끄는 여섯 클래스(RuntimeVirtualTextureSample·BreakMaterialAttributes·ChannelMaskParameter·FontSignedDistance·MaterialCache·SparseVolumeTextureSample)의 노드 종류는 제외한다. (ME1c2b1b가 UE 출력 마스크 테이블로 대체 — ME1c2b1b 세부 2.)
+   - Surface(Substrate) 핀은 `FSubstrateWidget::GetConnectionColor`(0.16·0.015·0.24 ×4 = 0.64·0.06·0.96)다. (ME1c2b1b가 연결 상태별 규칙으로 대체 — 타입 색은 흰색, 연결 안 된 핀만 Substrate 색 — ME1c2b1b 세부 3.)
+   - 마스크 색은 노드 종류마다 등록한다: 머티리얼 등록부의 노드 종류마다 정적 출력 핀 서술을 보고 위 조건의 핀에 `SetPinColor`한다. (ME1c2b1b가 출력 마스크 테이블 줄마다 등록으로 대체.)
+3. **연결선.** 방식은 Fixed, 색은 흰색(`ActivePinColor` — `FMaterialGraphConnectionDrawingPolicy::DetermineWiringStyle` 128행)이다. 출력 핀 타입이 Surface면 Substrate 색이다(130–133행 — ME1c2b1b가 입력 쪽 판정을 더함, ME1c2b1b 세부 1). hover 약화 비율은 0.4다(41행).
 4. **GraphView 확장(NodeGraph 개정 37 — 11.4.2절).**
    - `GraphVisualRegistry::SetPinColor(domain, nodeType, pinKey, color)`: 노드 종류·핀 열쇠별 색이다(다시 주면 바꾼다). 오류: 도메인 미등록 NotFound, 빈 nodeType·pinKey InvalidArgument, 할당 실패.
    - `PinColor(domain, nodeType, pinKey, kind, type)`: (종류, 열쇠) 색 → 기존 (kind, type) 규칙이다. 흐름 핀도 (종류, 열쇠) 색이 있으면 그 색이다. 노드 내용 builder는 이 조회를 쓴다(기존 3인자 조회는 그대로 둔다 — 자리 노드·미리보기 선).
@@ -377,13 +377,20 @@ ME1b3b — Window 메뉴 탭 목록·배치.
    - `GraphDomainVisuals::unconnectedPinTypeColors`(`Span<const GraphPinTypeColor>`): 연결되지 않은 핀의 타입 색이다. 등록 때 복사한다. 같은 타입이 두 번이면 InvalidArgument다.
    - `PinColor(domain, type, pinKey, kind, pinType, connected)`의 조회 순서: (종류, 열쇠, 현재 상태) → (종류, 열쇠, Always) → (종류, 핀 타입) → 연결되지 않았으면 `unconnectedPinTypeColors` → (kind, type) 규칙. 개정 37의 5인자 조회는 이것으로 바꾼다(노드 내용 builder가 연결 상태를 넘긴다).
    - `WireColor(domain, kind, outputType, inputType)`: Fixed 방식이면 `wireTypeColors`에 출력 타입이 있으면 그 색, 없고 입력 타입이 있으면 그 색, 둘 다 없으면 `wireColor`다. 끌기 미리보기는 시작 핀 타입과 `UnresolvedPinType`을 넘긴다. OutputPin 방식은 입력 타입을 보지 않는다.
-2. **출력 마스크 테이블.** UE 생성자를 해석해 만든 정적 테이블 (UE 클래스, Rocks 출력 열쇠, 채널)을 EditorMaterial에 둔다(제목 규칙 테이블과 같은 방식 — 생성 결과를 옮기고 출처 줄을 주석에 적는다). 마스크 색 제외 클래스는 테이블에서 뺀다. 열쇠 근사(R·G·B·A Float1)는 없앤다. 등록 때 노드가 등록부에 있으면 그 출력 핀에 Always 색을 단다. 테이블의 UE 클래스가 클래스 테이블에 없거나 노드에 그 열쇠의 출력 핀이 없으면 시험이 실패한다. 실행 중에는 Error 로그 한 번(도메인마다 되풀이하지 않음)을 남기고 그 줄을 건너뛴다.
+2. **출력 마스크 테이블.** UE 생성자를 해석해 만든 정적 테이블 (Rocks 노드 종류, 출력 열쇠, 채널)을 EditorMaterial에 둔다(제목 규칙 테이블과 같은 방식 — 생성 결과를 대응표로 Rocks 종류로 옮기고 출처를 주석에 적는다). 마스크 색 제외 종류는 테이블에서 뺀다. 열쇠 근사(R·G·B·A Float1)는 없앤다. 등록 때 노드가 등록부에 있으면 그 출력 핀에 Always 색을 단다. 테이블의 종류가 대응표에 없거나 노드에 그 열쇠의 출력 핀이 없으면 시험이 실패한다. 실행 중에는 Error 로그 한 번(도메인마다 되풀이하지 않음)을 남기고 그 줄을 건너뛴다.
+   - 생성 사실(2026-12-18): 107줄이다. Rocks 열쇠는 UE 출력 이름이 같은 핀이고, 이름이 비었으면 같은 자리의 출력이다(예: PixelDepth·SceneDepth 출력 0 → `Result`, Constant2·3Vector 출력 1–3 → `R`·`G`·`B`). 이름과 자리가 어긋나는 줄은 없다.
+   - 동적 핀: DynamicParameter 출력 0–3은 동적 핀 `Param1`–`Param4`다(손 지정). 열쇠는 등록 때 pool에 intern한다(동적 핀 함수가 만드는 열쇠와 같은 pool).
+   - 줄 검증(개정 16 — 리뷰): 줄마다 동적 핀 표시(`dynamicPin`)가 있다. 정적 줄은 노드에 동적 핀 함수가 있어도(TextureSample·SceneDepth 등 — 마스크 출력은 정적 핀) 그 열쇠의 정적 출력 핀이 있어야 한다. 동적 줄은 노드에 동적 핀 함수가 있고 그 열쇠가 정적 출력이 아니어야 한다(열쇠 자체는 MaterialSchema `MaterialDynamicPins_DynamicParameterOutputs`가 본다). 어긋나면 시험이 실패하고, 실행 중에는 Error 로그 한 번과 그 줄 건너뛰기다. (종류, 열쇠) 쌍이 두 번이면 시험이 실패한다(뒤 줄이 앞 줄을 덮으므로).
+   - 아직 Rocks 정의가 없는 플러그인 노드(MaterialX TextureSampleParameterBlur·Sprite2D SpriteTextureSampler)는 UE 출력 이름(`R`·`G`·`B`·`A`)을 열쇠로 둔다. 플러그인이 등록하면 시험이 열쇠를 확인한다.
+   - 마스크 색 제외 클래스도 UE 계층에서 생성한다(열 클래스): `bShowMaskColorsOnPin`을 끄는 생성자 일곱(MaterialExpressions.cpp 여섯과 MaterialX Fractal)과 그 값을 물려받는 파생(RuntimeVirtualTextureSampleParameter·SparseVolumeTextureObjectParameter·SparseVolumeTextureSampleParameter)이다.
+   - 제외 클래스 밖에는 마스크가 아닌 `R`·`G`·`B`·`A` 열쇠 출력이 없다(생성 때 확인). 그래서 "이름이 R이어도 마스크가 아닌 출력은 흰색" 경우는 제외 클래스 시험(ME1c2b1)이 맡는다.
 3. **Substrate 핀.** Surface 타입 색은 흰색이고 `unconnectedPinTypeColors`가 {Surface → Substrate 색}이다.
-   - 연산 입력 accent는 Connected 상태 색이다(위 네 노드의 두 열쇠 — Rocks 열쇠 Top·Base, Background·Foreground, A·B).
-   - FunctionCall·FunctionInput·FunctionOutput은 `SetNodePinTypeColor(Surface → Substrate 색)`이다.
-   - SubstrateBSDF 파생 클래스(생성 테이블 — UE 클래스 계층)의 노드는 정적 Surface 출력마다 Always Substrate 색이다.
+   - 연산 입력 accent는 Connected 상태 색이다(위 네 노드의 두 열쇠 — Rocks 열쇠 Top·Base, Background·Foreground, A·B). 노드에 그 열쇠의 Surface 타입 정적 입력 핀이 없으면 시험이 실패하고, 실행 중에는 Error 로그 한 번과 그 줄 건너뛰기다(개정 16 — 리뷰).
+   - FunctionCall·FunctionInput·FunctionOutput은 `SetNodePinTypeColor(Surface → Substrate 색)`이다. UE는 `IsA(FunctionOutput)`이라 파생 MaterialLayerOutput도 들지만 Rocks `Material.LayerOutput`은 MaterialAttributes 핀뿐이라 넣지 않는다(Surface 핀이 생기면 넣는다). 테이블은 시험에 공개한다(대응표·중복·색 확인).
+   - SubstrateBSDF 파생 클래스에 대응하는 종류(생성 테이블 — UE 클래스 계층으로 판정해 Rocks 종류로 옮김)의 노드는 정적 Surface 출력마다 Always Substrate 색이다. 시험은 등록된 종류마다 정적 Surface 출력이 하나 이상이고 두 연결 상태 모두 Substrate 색인지 본다(개정 16 — 리뷰).
    - 결과 노드 `Material.Output`의 Surface 타입 입력은 Always 흰색이다.
 4. **연결선.** `wireTypeColors`는 {Surface → Substrate 색} 그대로다. 양 끝 판정은 GraphView가 한다(세부 1).
+   - 남는 차이(개정 16 — 리뷰): 출력 쪽이 자리 노드·핀 목록 실패 노드면 입력이 Surface여도 도메인 기본 핀 색(흰색)이다. UE `DetermineWiringStyle`은 입력만 Substrate여도 보라지만, Rocks는 자리 노드에서 나오는 선을 언제나 기본 색으로 그린다(NodeGraph 11.4.2절 — 오류 상태를 다른 선과 같은 색으로 숨기지 않으려고). UE에는 자리 노드가 없다.
 
 **새 머티리얼(ME1d — MED13).**
 - 일반 만들기(ME1a): EditorBackend `EditorAssetSession::CreateAsset(StringView path, TypeId type, const AssetCreateInitializer& init, AssetOperationReport& report) → Result<void>`. `CreateLevel`의 단계를 일반화한다: 이름 규칙 검사(같은 이름이면 복제 이름 규칙) → 패키지 쓰기 시작 → 대표 객체 생성 → `init`이 내용을 채움 → 바로 저장 → 닫기. 실패하면 만들기를 되돌린다(파일·색인에 남지 않는다). `CreateLevel`은 이 함수 위에 다시 쓴다(동작 같음).
@@ -472,12 +479,12 @@ ME1b3b — Window 메뉴 탭 목록·배치.
 
 **ME1c2b1.**
 - EditorTests `GraphView_VisualRegistryPinKeyAndWireTypeColors`(GraphView): (종류, 열쇠) 색이 타입 색보다 앞섬, 다른 종류·열쇠는 타입 규칙, 미등록 도메인 NotFound, 빈 종류·열쇠 InvalidArgument, 다시 주면 바뀜, Fixed 연결선의 타입 색과 그 밖 고정 색, 같은 타입 두 번 InvalidArgument, OutputPin 방식은 타입 색 테이블을 보지 않음.
-- EditorTests `MaterialEditor_VisualsFollowUnrealRules`: 테이블의 UE 클래스가 모두 클래스 테이블에 있고 노드가 비지 않음. 대표 종류의 제목색(결과 노드 Result, Constant Float, ScalarParameter Float — Parameter보다 앞, Constant3Vector Vector, TextureSample Object, TextureSampleParameter2D Object, TextureCoordinate Event, MaterialFunctionCall FunctionCall, StaticBool Bool, StaticSwitchParameter Parameter, Add 기본). 핀 색(일반 입력 흰색, Constant3Vector 출력 R·G·B 마스크 색, TextureSample A 회색, 마스크 색 제외 클래스의 등록된 노드는 출력마다 핀별 색 없이 타입 색(R·G·B·A 이름 출력도 마스크 색 아님 — 확인한 핀이 하나 이상), Surface Substrate 색). Substrate 제목색(SurfaceUnlit — 바이트 181·29·230 decode 0.4621·0.0123·0.7913), 함수 도메인의 제목색·마스크 핀. 연결선(Float 출력 흰색, Surface 출력 Substrate 색), hover 0.4, 두 도메인.
+- EditorTests `MaterialEditor_VisualsFollowUnrealRules`: 테이블의 종류 이름이 모두 대응표의 노드 종류이고 겹치지 않음(개정 16). 대표 종류의 제목색(결과 노드 Result, Constant Float, ScalarParameter Float — Parameter보다 앞, Constant3Vector Vector, TextureSample Object, TextureSampleParameter2D Object, TextureCoordinate Event, MaterialFunctionCall FunctionCall, StaticBool Bool, StaticSwitchParameter Parameter, Add 기본). 핀 색(일반 입력 흰색, Constant3Vector 출력 R·G·B 마스크 색, TextureSample A 회색, 마스크 색 제외 클래스의 등록된 노드는 출력마다 핀별 색 없이 타입 색(R·G·B·A 이름 출력도 마스크 색 아님 — 확인한 핀이 하나 이상), Surface Substrate 색). Substrate 제목색(SurfaceUnlit — 바이트 181·29·230 decode 0.4621·0.0123·0.7913), 함수 도메인의 제목색·마스크 핀. 연결선(Float 출력 흰색, Surface 출력 Substrate 색), hover 0.4, 두 도메인.
 - 캡처 `MaterialWindow.ppm`: 결과 노드 제목 주황, 상수 노드 제목 초록·노랑, 핀·연결선 흰색(직접 확인).
 
 **ME1c2b1b.**
 - EditorTests `GraphView_VisualRegistryPinColorStates`(GraphView): Connected·Unconnected·Always 열쇠 색이 상태에 맞게 쓰임, 현재 상태 색이 Always보다 앞섬, (종류, 핀 타입) 색이 열쇠 색 뒤·연결 안 된 타입 색 앞, 연결 안 된 타입 색은 연결된 핀에 쓰이지 않음, `unconnectedPinTypeColors` 같은 타입 두 번 InvalidArgument, `SetNodePinTypeColor` NotFound·InvalidArgument, Fixed 연결선의 입력 타입 판정(출력 타입이 앞섬), OutputPin 방식은 입력 타입을 보지 않음, builder가 연결 상태를 넘김.
-- EditorTests `MaterialEditor_VisualsFollowUnrealMasksAndSubstrate`: 출력 마스크 테이블의 줄마다 UE 클래스가 클래스 테이블에 있고 등록된 노드면 그 열쇠의 출력 핀이 있음, 리뷰가 든 출력(PixelDepth·SceneDepth 빨강, WorldPosition `Z` 파랑, DoubleVectorParameter `X`·`Y`·`Z`·`W` 빨강·초록·파랑·회색)과 기존 대표(Constant3Vector R·G·B, TextureSample A), 이름이 R이어도 마스크가 아닌 출력은 흰색(테이블에 없는 출력), 연산 입력의 연결 상태별 색(연결 accent·안 됨 Substrate), BSDF Surface 출력 Substrate 색(연결 상태 무관), Surface 입력 연결 흰색·안 됨 Substrate, FunctionCall Surface 핀 Substrate 색, 결과 노드 Surface 입력 흰색(두 상태), Surface 입력으로 들어가는 연결선 Substrate 색.
+- EditorTests `MaterialEditor_VisualsFollowUnrealMasksAndSubstrate`: 출력 마스크 테이블의 줄마다 종류가 대응표에 있고 등록된 노드면 정적 줄은 그 열쇠의 정적 출력 핀이 있음·동적 줄은 동적 핀 함수가 있고 정적 출력이 아님, (종류, 열쇠) 쌍 중복 없음, 연산 입력마다 Surface 정적 입력 핀 있음, BSDF·함수 테이블이 대응표에 있고 중복 없음, 등록된 BSDF 종류마다 정적 Surface 출력이 Substrate 색(센 수 > 0), FunctionInput Surface 핀 Substrate 색, 리뷰가 든 출력(PixelDepth·SceneDepth 빨강, WorldPosition `Z` 파랑, DoubleVectorParameter `X`·`Y`·`Z`·`W` 빨강·초록·파랑·회색)과 기존 대표(Constant3Vector R·G·B, TextureSample A), 마스크가 RGBA 전체인 출력 흰색(Constant3Vector `Result`), DynamicParameter 동적 핀 `Param1` 빨강·`Param4` 회색, 테이블에 제외 클래스 없음, accent 색 값(따로 계산한 sRGB decode), 연산 입력의 연결 상태별 색(연결 accent·안 됨 Substrate), BSDF Surface 출력 Substrate 색(연결 상태 무관), Surface 입력 연결 흰색·안 됨 Substrate, FunctionCall Surface 핀 Substrate 색, 결과 노드 Surface 입력 흰색(두 상태), Surface 입력으로 들어가는 연결선 Substrate 색.
 - 캡처 `MaterialWindow.ppm`: 결과 노드로 가는 Surface 연결선 Substrate 색, 결과 노드 Surface 입력 흰색, Surface Unlit 출력 Substrate 색(직접 확인).
 
 **ME1c2b2.**

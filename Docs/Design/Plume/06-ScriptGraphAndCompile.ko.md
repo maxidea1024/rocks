@@ -206,3 +206,4 @@ UE `FNiagaraOpInfo::Init`(`NiagaraEditorCommon.cpp`)의 100개를 같은 순서�
 - [6.12.16 Add Velocity(PU4f2c)](06-ScriptGraphAndCompile/06.12.16-AddVelocity.ko.md)
 - [6.12.17 Initialize Particle(PU4f2d)](06-ScriptGraphAndCompile/06.12.17-InitializeParticle.ko.md)
 - [6.12.18 Shape Location(PU4f2e·PU4f2f)](06-ScriptGraphAndCompile/06.12.18-ShapeLocation.ko.md)
+- [6.12.19 Shape Location 모듈(PU4f2f)](06-ScriptGraphAndCompile/06.12.19-ShapeLocationModule.ko.md)

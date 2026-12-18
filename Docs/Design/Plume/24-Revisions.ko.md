@@ -66,6 +66,7 @@
 | 63 | 2026-12-18 | PU4f2e 설계 리뷰 반영(24.48절): RandomPointInBox 겉면 vec4 성분(x = 판 고르기, yzw = 판 안 점), 부피 Normal·Tangent 성질, 같은 이름 Input 노드 차례(노드 배열 첫 노드 — Seed 7), PU4f2f 앞 결정 둘, 작성 꼴 항목·시험 빈틈 |
 | 64 | 2026-12-18 | PU4f2e 구현(24.49절): Shape Location 함수 아홉을 UE 그래프 변환기로 옮김(같은 이름 Input 차례 값 통일, 숨은 자동 binding은 외부 상수, 연산 핀 이름 차례 맞춤), 컴파일러 변경 없음, 시험 스물 |
 | 65 | 2026-12-18 | PU4f2e 구현 리뷰 반영(24.49절): 변환 도구를 `Tools/PlumeUeGraphImport/`로(id는 `PlumeEngineScriptIds.h`에서), 숨은 자동 binding은 `Parameter` 용도·엔진 상수 이름만 외부 상수, 빈 기본값 규칙 통일, int `RemapRange` 출력 타입은 `Clamp Results`에 따름, Box 시험 TickCount·`Emitter.RandomSeed` 0 아님·Override 거짓·차례 민감도 64행, Isolate NaN |
+| 66 | 2026-12-18 | PU4f2f 설계(6.12.19절 신설): 판독(노출 1.1 = `NiagaraScriptSource_0`, 노드 697, 옛 버전 호출 다섯·포트 호출 둘), static 33·Module 입력 62 테이블, 맵 사슬, 세부 f1–f4. PUD110(옛 버전 호출 테이블 — NEI 1.0 펼침, 연결 없는 `TransformPosition` 1.0, vec3 → position 규칙), PUD111(enum 값은 UE 패키지·Rocks 테이블에서 — PU4f2e 변환기 N = 값 결함), PUD112(데이터 포트 입구 평가 — 06.12.17절 규칙 변경), PUD113(변환기 모듈 규칙) |
 | 28 | 2026-12-16 | PU4f1b 2차 반영 재리뷰(24.30절 셋째 테이블): 의존 설명 키의 이름 조각에서 `\`·`#`·`]` 이스케이프(이름 `A#2`와 둘째 `A`가 같은 키), 확정 실패 주석을 스펙 표기에 맞춤, 닿지 않는 오류 길 두 곳은 주입 시험 없음으로 적음(6.12.13·6.12.14절) |
 | 27 | 2026-12-16 | PU4f1b 리뷰 반영 리뷰(24.30절 둘째 테이블): binding은 생성의 첫 읽기 기본값·외부 상수로만 풂(UE `UniqueVarToChunk`), 근원 기본값 속성은 Binding 모드처럼 핀을 보지 않음, 순회 깊이 한도 대신 노드 수 초과는 `GraphCycle`, 확정 실패는 새 버전을 지우고 남는 상태를 적음, 의존 이름 겹침·빈 이름 허용(`#n` 키), 역할 칸은 이름만 |
 

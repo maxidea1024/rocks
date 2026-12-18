@@ -1,7 +1,7 @@
+#include "TextAssetSourceTestSupport.h"
 #include "TextToolTestSupport.h"
 
 #include <Core/Guid.h>
-#include <Core/Memory/SystemAllocator.h>
 #include <LocalizationTools/TextSync.h>
 #include <LocalizationTools/TextSyncAssetSource.h>
 #include <LocalizationTools/TextSyncCommandlet.h>
@@ -13,12 +13,13 @@
 // 공급 연결"): 가짜 TextSyncAssetSource로 마운트마다 루트·domain(`_Root`·첫 구성 요소), 공급이 받은
 // Content 폴더와 asset 글자, 경로 순 모으기, 끝줄, 두 번째 실행·--check, 플러그인 루트의 남은
 // Assets 파일 지움, 모으기 실패의 진단과 파일 그대로, 열거·할당 실패, 메타데이터 오류면 공급을
-// 부르지 않음, 공급 계약 위반, 공급 없는 context의 Keep.
-using namespace rocks;
-
+// 부르지 않음, 공급 계약 위반, 공급 없는 context의 Keep. 공급이 준 코드 문구(CodeLiteral) 자리는
+// text-sync가 쓰지 않는다(파일·끝줄이 같다).
 namespace text_sync_asset_command_tests_file {
 
+using namespace rocks;
 using namespace rocks::texttooltest;
+using namespace rocks::textassetsourcetest;
 
 namespace {
 
@@ -47,128 +48,6 @@ constexpr StringView PluginOldBytes = "{\n"
                                       "  \"domain\": \"Old\",\n"
                                       "  \"texts\": {}\n"
                                       "}\n";
-
-// 에셋 하나의 문구 자리다.
-struct FakeText {
-    StringView key;
-    StringView source;
-    StringView field;
-};
-
-// 가짜 공급의 에셋 하나다. file은 시험 폴더 기준 상대 경로다. failure가 None이 아니면 모으기가 그
-// 오류(이유 reason)로 실패한다.
-struct FakeAsset {
-    TextSyncAssetMount mount;
-    StringView path;
-    StringView id;
-    StringView file;
-    Span<const FakeText> texts;
-    ErrorCode failure = ErrorCode::None;
-    StringView reason{};
-};
-
-// 정한 에셋을 열거하고 모으는 가짜 공급이다. 받은 인자(Content 폴더·asset 글자·모은 경로 순)를
-// 기록한다.
-class FakeAssetSource final : public TextSyncAssetSource {
-public:
-    FakeAssetSource(const CommandScratch& scratch, Span<const FakeAsset> assets) noexcept
-        : contentFolders(TextAllocator()), gathered(TextAllocator()), scratch_(scratch),
-          assets_(assets) {
-    }
-
-    Result<void> ListAssets(TextSyncAssetMount mount, StringView contentFolder,
-                            Array<TextSyncAssetEntry>& out) noexcept override {
-        ++lists;
-        String folder(TextAllocator());
-        CHECK(folder.TryAssign(contentFolder));
-        CHECK(contentFolders.TryPushBack(Move(folder)));
-        if (listFailure != ErrorCode::None && mount == listFailureMount) {
-            return Result<void>::Failure(listFailure);
-        }
-
-        out.Clear();
-        for (const FakeAsset& asset : assets_) {
-            if (asset.mount != mount) {
-                continue;
-            }
-
-            TextSyncAssetEntry entry;
-            CHECK(entry.path.TryAssign(asset.path));
-            auto id = TryParseGuid(asset.id);
-            CHECK(id);
-            entry.id = id ? id.Value() : Guid{};
-            const String file = scratch_.Path(asset.file);
-            CHECK(entry.file.TryAssign(file.View()));
-            CHECK(out.TryPushBack(Move(entry)));
-        }
-
-        return Result<void>::Success();
-    }
-
-    Result<void> GatherAsset(const TextSyncAssetEntry& entry, StringView asset,
-                             AssetTextGatherResult& out, String& reason) noexcept override {
-        String used(TextAllocator());
-        CHECK(used.TryAssign(asset));
-        CHECK(gathered.TryPushBack(Move(used)));
-        out.texts.Clear();
-        out.codeTexts.Clear();
-        for (const FakeAsset& fake : assets_) {
-            if (fake.path != entry.path.View()) {
-                continue;
-            }
-
-            if (fake.failure != ErrorCode::None) {
-                CHECK(reason.TryAssign(fake.reason));
-                return Result<void>::Failure(fake.failure);
-            }
-
-            for (const FakeText& text : fake.texts) {
-                TextSyncText added;
-                CHECK(added.key.TryAssign(text.key));
-                CHECK(added.source.TryAssign(text.source));
-                CHECK(added.asset.TryAssign(wrongAsset ? StringView("/Engine/Other") : asset));
-                CHECK(added.field.TryAssign(text.field));
-                CHECK(added.file.TryAssign(wrongFile ? StringView("Other.rasset")
-                                                     : entry.file.View()));
-                CHECK(out.texts.TryPushBack(Move(added)));
-            }
-
-            // 코드 문구 자리는 이 단계가 버린다(LZ5c3e).
-            AssetCodeTextUse code;
-            CHECK(code.key.TryAssign("Game.Start"));
-            CHECK(code.field.TryAssign("start"));
-            CHECK(out.codeTexts.TryPushBack(Move(code)));
-            return Result<void>::Success();
-        }
-
-        CHECK(false);
-        return Result<void>::Failure(ErrorCode::NotFound);
-    }
-
-    usize lists = 0;
-    // listFailureMount의 열거가 이 오류로 실패한다(None이면 실패하지 않는다).
-    ErrorCode listFailure = ErrorCode::None;
-    TextSyncAssetMount listFailureMount = TextSyncAssetMount::Engine;
-    // 문구의 asset·file을 받은 값과 다르게 채운다(공급 계약 위반).
-    bool wrongAsset = false;
-    bool wrongFile = false;
-    Array<String> contentFolders;
-    // 모은 순서의 asset 글자다.
-    Array<String> gathered;
-
-private:
-    const CommandScratch& scratch_;
-    Span<const FakeAsset> assets_;
-};
-
-// 등록부(타입 없음 — 귀속 파일이 없으면 메타데이터 문구는 없다)다.
-struct AssetCommandRegistry {
-    AssetCommandRegistry() : types(allocator) {
-    }
-
-    SystemAllocator allocator;
-    TypeRegistry types;
-};
 
 // 엔진 폴더와 플러그인 Zed(남은 에셋 파일 Old 하나), 프로젝트 폴더다.
 void MakeAssetRepository(const CommandScratch& scratch) {
@@ -235,17 +114,20 @@ constexpr FakeText HeroTexts[] = {{TextB, "Hero", "label"}};
 // 같은 에셋 같은 원문의 두 자리는 따로 센다(파일 항목은 하나).
 constexpr FakeText ButtonTexts[] = {{TextC, "Press", "lines[1]"}, {TextC, "Press", "lines[0]"}};
 constexpr FakeText ShopTexts[] = {{TextD, "Shop", "Panel:caption"}};
+// 코드 문구 자리다(text-sync는 쓰지 않는다).
+constexpr FakeCode TitleCodes[] = {{"Game.Start", "start"}};
 
 } // namespace
 
 TEST(TextSyncAssetCommand_WritesAssetFilesPerMount) {
-    AssetCommandRegistry registry;
+    FakeAssetRegistry registry;
     CommandScratch scratch;
     MakeAssetRepository(scratch);
     // 공급은 정렬하지 않은 순서로 준다.
     const FakeAsset assets[] = {
         {TextSyncAssetMount::Engine, "/Engine/UI/Menu/Title", TitleId,
-         "Engine/Content/UI/Menu/Title.rasset", Span<const FakeText>(TitleTexts)},
+         "Engine/Content/UI/Menu/Title.rasset", Span<const FakeText>(TitleTexts), ErrorCode::None,
+         StringView(), Span<const FakeCode>(TitleCodes)},
         {TextSyncAssetMount::Game, "/Game/Shop", ShopId, "Proj/Content/Shop.rasset",
          Span<const FakeText>(ShopTexts)},
         {TextSyncAssetMount::Engine, "/Engine/Hero", HeroId, "Engine/Content/Hero.rasset",
@@ -300,6 +182,7 @@ TEST(TextSyncAssetCommand_WritesAssetFilesPerMount) {
                              "0b000000-0000-0000-0000-000000000001\",\n"
                              "      \"field\": \"title\"\n"));
     CHECK(!ui.View().Contains(TextB));
+    CHECK(!ui.View().Contains("Game.Start"));
     const String engineRoot = scratch.Read(Under(EngineAssets, "_Root.json5").View());
     CHECK(engineRoot.View().Contains("\"asset\": \"/Engine/Hero "
                                      "0b000000-0000-0000-0000-000000000002\""));
@@ -323,7 +206,7 @@ TEST(TextSyncAssetCommand_WritesAssetFilesPerMount) {
 }
 
 TEST(TextSyncAssetCommand_EngineOnlyAsksOneMount) {
-    AssetCommandRegistry registry;
+    FakeAssetRegistry registry;
     CommandScratch scratch;
     MakeAssetRepository(scratch);
     const FakeAsset assets[] = {
@@ -347,7 +230,7 @@ TEST(TextSyncAssetCommand_EngineOnlyAsksOneMount) {
 }
 
 TEST(TextSyncAssetCommand_GatherFailuresChangeNothing) {
-    AssetCommandRegistry registry;
+    FakeAssetRegistry registry;
     CommandScratch scratch;
     MakeAssetRepository(scratch);
     const FakeAsset good[] = {
@@ -436,7 +319,7 @@ TEST(TextSyncAssetCommand_GatherFailuresChangeNothing) {
 }
 
 TEST(TextSyncAssetCommand_MetadataErrorsSkipAssets) {
-    AssetCommandRegistry registry;
+    FakeAssetRegistry registry;
     CommandScratch scratch;
     MakeAssetRepository(scratch);
     scratch.Write("Engine/Source/Runtime/Beta/Beta.Build.cs", "// rules\n");
@@ -459,7 +342,7 @@ TEST(TextSyncAssetCommand_MetadataErrorsSkipAssets) {
 }
 
 TEST(TextSyncAssetCommand_SourceContractViolations) {
-    AssetCommandRegistry registry;
+    FakeAssetRegistry registry;
     CommandScratch scratch;
     MakeAssetRepository(scratch);
     const String root = RootArgument(scratch);
@@ -533,7 +416,7 @@ TEST(TextSyncAssetCommand_SourceWithoutTypesIsInvalid) {
 }
 
 TEST(TextSyncAssetCommand_NoSourceKeepsAssetFiles) {
-    AssetCommandRegistry registry;
+    FakeAssetRegistry registry;
     CommandScratch scratch;
     MakeAssetRepository(scratch);
     const String uiPath = Under(EngineAssets, "UI.json5");
