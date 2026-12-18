@@ -197,7 +197,7 @@ bool WrapTestDirectSetup(WrapTestDirect& direct, Allocator& allocator, uint32 so
         }
     }
 
-    direct.cloth.data = &direct.data;
+    direct.cloth.data = direct.data;
     direct.cloth.lods[sourceLod].offset = 0;
     direct.cloth.lods[sourceLod].count = 3;
     direct.cloth.lods[targetLod].offset = 3;

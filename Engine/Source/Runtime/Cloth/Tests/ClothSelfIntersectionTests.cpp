@@ -1602,7 +1602,7 @@ struct IntersectionTestDirect {
         data.config.useSelfIntersections = true;
         data.config.selfCollisionThickness = IntersectionTestThickness;
         data.config.selfCollisionFriction = IntersectionTestFriction;
-        cloth.data = &data;
+        cloth.data = data;
     }
 
     // 입자를 놓고(x = p = 보간 애니메이션 위치) LOD를 만든다(v = 0). offset이 0이 아니면 앞에 고정
@@ -1665,10 +1665,10 @@ struct IntersectionTestDirect {
         }
 
         return cloth_solver::BuildLodVelocityField(*lod.Value(), mesh).IsOk() &&
-               cloth_solver::BuildLodCollisionSprings(state, *lod.Value(), cloth.data->config,
+               cloth_solver::BuildLodCollisionSprings(state, *lod.Value(), *cloth.data.config,
                                                       allocator)
                    .IsOk() &&
-               cloth_solver::BuildLodSelfIntersections(*lod.Value(), cloth.data->config, allocator)
+               cloth_solver::BuildLodSelfIntersections(*lod.Value(), *cloth.data.config, allocator)
                    .IsOk();
     }
 
@@ -2445,7 +2445,7 @@ TEST(ClothSelfIntersection_Placement) {
     REQUIRE(prepare(tetherFirstData, tetherFirst));
 
     // 직접 만든 천의 실행 중 설정은 데이터 설정이다(13.6.1절).
-    advanced.cloth.config = advanced.cloth.data->config;
+    advanced.cloth.config = *advanced.cloth.data.config;
     REQUIRE(cloth_solver::AdvanceOneTimeStep(advanced.state, advanced.cloth, advanced.cloth.lods[0],
                                              IntersectionTestDelta, 1));
     // tether 강성·배율 표는 진행한 천이 준비한 값을 쓴다.
