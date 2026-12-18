@@ -739,6 +739,7 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
                                           static_cast<float>(inputs.sceneColorExtent.y),
                                           static_cast<float>(temporalSize.x),
                                           static_cast<float>(temporalSize.y)};
+            dispatch.constants.alpha = {inputs.passthroughTranslucencyAlpha ? 1 : 0, 0, 0, 0};
             GraphPassAccesses accesses(graph);
             accesses.Texture(dispatch.reads[0], graphics::ResourceAccess::SrvCompute)
                 .Texture(dispatch.reads[1], graphics::ResourceAccess::SrvCompute)

@@ -20,6 +20,7 @@
 #define RENDER_PATH_FORWARD_PLUS 1
 #define MATERIAL_SUPPLY_SCENE 1
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
+#include "/Engine/Private/Distortion/DistortionCommon.rsh"
 #include "/Engine/Private/Common/ViewMode.rsh"
 #ifndef MATERIAL_CONTACT_SHADOWS
 #define MATERIAL_CONTACT_SHADOWS 0
@@ -69,6 +70,19 @@ bool TranslucentHoldout() {
 #else
     return MeshPassPrimitiveAlphaHoldout();
 #endif
+}
+
+// 굴절 IOR 머티리얼의 holdout 덮개다(46.8절 HO5 — UE BasePassPixelShader.usf:2576–2594, 경로 추적과
+// 맞춤): 굴절 방식이 IndexOfRefraction(굴절 입력 x)·IndexOfRefractionFromF0이고 IOR이 0·1이 아니면 1,
+// 아니면 coverage 그대로다. Translucent 블렌드(얇은 투명 아님)만 부른다.
+float TranslucentRefractionHoldoutCoverage(MaterialInputs inputs, SurfaceAttributes surface, float coverage) {
+    float ior = 0.0;
+#if defined(MATERIAL_REFRACTION_DEPTH_BIAS) && MATERIAL_REFRACTION_INDEX_OF_REFRACTION
+    ior = EvaluateMaterialRefractionInput(inputs).x;
+#elif defined(MATERIAL_REFRACTION_DEPTH_BIAS) && MATERIAL_REFRACTION_INDEX_OF_REFRACTION_FROM_F0
+    ior = DistortionIorFromF0(surface);
+#endif
+    return ior != 0.0 && ior != 1.0 ? 1.0 : coverage;
 }
 
 // 반투명 holdout 누적 pass의 출력이다(46.7절 HO4 — UE :2634–2702): rgb = 안개 덮개 + 배경 가시도
@@ -222,6 +236,11 @@ TranslucentPixelOutput TranslucentPixel(VertexInputVaryings varyings, bool isFro
     output.target0 = float4(color * fog.a + fog.rgb * opacity, opacity);
 #else
     output.target0 = float4(color * fog.a + fog.rgb, opacity);
+#endif
+#if !MATERIAL_BLEND_ADDITIVE && !MATERIAL_BLEND_MODULATE && !MATERIAL_BLEND_ALPHA_COMPOSITE && \
+    !MATERIAL_BLEND_ALPHA_HOLDOUT
+    // 굴절 IOR 덮개(46.8절 HO5)다. 누적 pass의 경로 투과도 이 값을 쓴다(UE Opacity 덮어쓰기).
+    holdoutCoverage = TranslucentRefractionHoldoutCoverage(inputs, surface, holdoutCoverage);
 #endif
 #endif
     // holdout(46.7절 HO4)이다. 누적 pass는 배경 가시도·경로 투과를 내고(dual-source 둘째 출력은

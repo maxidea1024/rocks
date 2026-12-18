@@ -1529,18 +1529,27 @@ constexpr shader::ShaderParameterLayout TranslucencyComposeLayouts[] = {
 constexpr shader::ShaderParameterLayout TranslucencyComposeMsaaLayouts[] = {
     shader::ShaderParameterLayoutOf<TranslucencyComposeMsaaParameters>()};
 
-constexpr shader::ShaderTypeDesc MakeTranslucencyComposePixel() noexcept {
-    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
-        TranslucencyComposePixelType, TranslucencyComposeSource, "TranslucencyComposePixel",
-        shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+constexpr shader::ShaderTypeDesc MakeTranslucencyComposePixel(shader::ShaderTypeName name,
+                                                              StringView entry) noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(name, TranslucencyComposeSource, entry,
+                                   shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
     desc.parameterLayouts = TranslucencyComposeLayouts;
     return desc;
 }
 
-constexpr shader::ShaderTypeDesc TranslucencyComposePixelDesc = MakeTranslucencyComposePixel();
+constexpr shader::ShaderTypeDesc TranslucencyComposePixelDesc =
+    MakeTranslucencyComposePixel(TranslucencyComposePixelType, "TranslucencyComposePixel");
 constexpr shader::ShaderTypeDesc TranslucencyComposeMsaaPixelDesc =
     MakeMsaaPassPixel(TranslucencyComposeMsaaPixelType, TranslucencyComposeSource,
                       "TranslucencyComposeMsaaPixel", TranslucencyComposeMsaaLayouts);
+// alpha 통과 판(46.8절 HO5)이다.
+constexpr shader::ShaderTypeDesc TranslucencyComposePassthroughPixelDesc =
+    MakeTranslucencyComposePixel(TranslucencyComposePassthroughPixelType,
+                                 "TranslucencyComposePassthroughPixel");
+constexpr shader::ShaderTypeDesc TranslucencyComposePassthroughMsaaPixelDesc = MakeMsaaPassPixel(
+    TranslucencyComposePassthroughMsaaPixelType, TranslucencyComposeSource,
+    "TranslucencyComposePassthroughMsaaPixel", TranslucencyComposeMsaaLayouts);
 
 // 반투명 holdout 초기화·합성 PS(46.7절 HO4 — 정점 입력 축 없음, 두 렌더 경로)와 표본별
 // 판(Forward+만)이다.
@@ -1737,6 +1746,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &VolumetricCloudComposeMsaaPixelDesc,
                                                    &TranslucencyComposePixelDesc,
                                                    &TranslucencyComposeMsaaPixelDesc,
+                                                   &TranslucencyComposePassthroughPixelDesc,
+                                                   &TranslucencyComposePassthroughMsaaPixelDesc,
                                                    &TranslucentHoldoutInitPixelDesc,
                                                    &TranslucentHoldoutInitMsaaPixelDesc,
                                                    &TranslucentHoldoutComposePixelDesc,

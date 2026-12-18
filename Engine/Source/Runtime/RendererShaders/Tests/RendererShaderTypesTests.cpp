@@ -96,8 +96,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // PS(44.5b절 VC2)가 더해졌다. 볼륨 구름 재구성 PS(44.5c절 VC3)가 더해졌다. 천 변형 CS(38.5e절
     // RS12e)가 더해졌다. 볼륨 구름 합성 표본별 판(44.5f절 VC6g)이 더해졌다. 구름 위 고품질 공중
     // 원근·안개 PS(44.5f절 VC6h1)가 더해졌다. 볼륨 구름 재구성 PS 안개 판(44.5f절 VC6h3)이
-    // 더해졌다.
-    REQUIRE(types.Size() == 138);
+    // 더해졌다. 반투명 holdout 초기화·합성 PS와 MSAA 판(46.7절 HO4)이 더해졌다. 분리 반투명 합성
+    // alpha 통과 PS와 MSAA 판(46.8절 HO5)이 더해졌다.
+    REQUIRE(types.Size() == 144);
     // StaticMesh·SkinnedMesh(38.5a절 RS12a)·SkinnedMeshMorph(38.5c절
     // RS12c)·SkinnedMeshCloth(38.5e절 RS12e)다.
     REQUIRE(inputs.Size() == 4);
@@ -242,6 +243,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
                type->name == StringView("DistortionApplyMsaaPixel") ||
                type->name == StringView("SceneColorCopyMsaaPixel") ||
                type->name == StringView("TranslucencyComposeMsaaPixel") ||
+               type->name == StringView("TranslucencyComposePassthroughMsaaPixel") ||
+               type->name == StringView("TranslucentHoldoutInitMsaaPixel") ||
+               type->name == StringView("TranslucentHoldoutComposeMsaaPixel") ||
                type->name == StringView("VolumetricCloudComposeMsaaPixel");
     };
     // 장면 색 복사 PS(28.7절 RS5f): 파라미터 하나(자원), 1표본은 퍼뮤테이션 없음, MSAA 판은
@@ -375,12 +379,15 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         constexpr usize DecalVertexTypeCount = 1;
         // 장면 색 복사 PS 하나(28.7절 RS5f)다.
         constexpr usize SceneColorCopyTypeCount = 1;
-        // 분리 반투명 합성 PS 하나(28.4.2절 RS5c3)다.
-        constexpr usize TranslucencyComposeTypeCount = 1;
+        // 분리 반투명 합성 PS 하나(28.4.2절 RS5c3)와 alpha 통과 판(46.8절 HO5)이다.
+        constexpr usize TranslucencyComposeTypeCount = 2;
+        // 반투명 holdout 초기화·합성 PS 둘(46.7절 HO4)이다.
+        constexpr usize TranslucentHoldoutTypeCount = 2;
         // 하늘·안개·굴절 적용 표본별 PS 셋, 장면 색 복사 MSAA 판 하나, 분리 반투명 합성 MSAA 판
-        // 하나와 볼륨 구름 합성 MSAA 판 하나 × 표본 수 퍼뮤테이션 둘(31.9절 RS8b1·28.7절 RS5f·
-        // 28.4.2절 RS5c3·44.5f절 VC6g — 기본 경로 Forward+)이다.
-        constexpr usize MsaaPassCombinationCount = 6 * 2;
+        // 둘(alpha 통과 — HO5), 볼륨 구름 합성 MSAA 판 하나와 반투명 holdout MSAA 판 둘(HO4) × 표본
+        // 수 퍼뮤테이션 둘(31.9절 RS8b1·28.7절 RS5f·28.4.2절 RS5c3·44.5f절 VC6g·46장 — 기본 경로
+        // Forward+)이다.
+        constexpr usize MsaaPassCombinationCount = 9 * 2;
         // rect light 텍스처 atlas 채움·축소 PS 둘(32.14절 RS9e2c)이다.
         constexpr usize RectLightAtlasTypeCount = 2;
         constexpr usize LightProfileAtlasTypeCount = 1;
@@ -418,7 +425,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
                     HeightFogTypeCount + DistortionApplyTypeCount + SkyAtmosphereTypeCount +
                     PostChainTypeCount + SkyLightCaptureTypeCount + DecalVertexTypeCount +
                     SceneColorCopyTypeCount + TranslucencyComposeTypeCount +
-                    MsaaPassCombinationCount + RectLightAtlasTypeCount +
+                    TranslucentHoldoutTypeCount + MsaaPassCombinationCount +
+                    RectLightAtlasTypeCount +
                     LightProfileAtlasTypeCount + VoxelizeTypeCount + LightShaftTypeCount +
                     VolumetricFogVoxelizeTypeCount + VolumetricCloudTypeCount);
         usize hzbCombinations = 0;
@@ -440,6 +448,12 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
                        combination.type == FindType("SceneColorCopyMsaaPixel") ||
                        combination.type == FindType("TranslucencyComposePixel") ||
                        combination.type == FindType("TranslucencyComposeMsaaPixel") ||
+                       combination.type == FindType("TranslucencyComposePassthroughPixel") ||
+                       combination.type == FindType("TranslucencyComposePassthroughMsaaPixel") ||
+                       combination.type == FindType("TranslucentHoldoutInitPixel") ||
+                       combination.type == FindType("TranslucentHoldoutInitMsaaPixel") ||
+                       combination.type == FindType("TranslucentHoldoutComposePixel") ||
+                       combination.type == FindType("TranslucentHoldoutComposeMsaaPixel") ||
                        combination.type == FindType("PostTonemapPixel") ||
                        combination.type == FindType("PostFxaaPixel") ||
                        combination.type == FindType("PostUpscalePixel") ||
@@ -518,6 +532,12 @@ TEST(RendererShaders_SampleRatePassTypes) {
         {"DistortionApplyMsaaPixel", "DistortionApplyPixel", render::DistortionApplyMsaaPixelType},
         {"TranslucencyComposeMsaaPixel", "TranslucencyComposePixel",
          render::TranslucencyComposeMsaaPixelType},
+        {"TranslucencyComposePassthroughMsaaPixel", "TranslucencyComposePassthroughPixel",
+         render::TranslucencyComposePassthroughMsaaPixelType},
+        {"TranslucentHoldoutInitMsaaPixel", "TranslucentHoldoutInitPixel",
+         render::TranslucentHoldoutInitMsaaPixelType},
+        {"TranslucentHoldoutComposeMsaaPixel", "TranslucentHoldoutComposePixel",
+         render::TranslucentHoldoutComposeMsaaPixelType},
         {"VolumetricCloudComposeMsaaPixel", "VolumetricCloudComposePixel",
          render::VolumetricCloudComposeMsaaPixelType}};
     for (const auto& pair : pairs) {
@@ -562,7 +582,9 @@ TEST(RendererShaders_SampleRatePassTypes) {
     REQUIRE(shader::EnumerateShaderLibraryCombinations(
         registry.Types(), registry.VertexInputTypes(), facts, shader::ShaderLibraryKind::Engine,
         false, without));
-    constexpr usize MsaaPassCombinationCount = 4 * 2;
+    // 하늘·안개·굴절 적용·분리 반투명 합성 둘·볼륨 구름 합성·반투명 holdout 둘이다(장면 색 복사
+    // MSAA 판은 요구 기능이 없어 남는다).
+    constexpr usize MsaaPassCombinationCount = 8 * 2;
     CHECK(with.Size() == without.Size() + MsaaPassCombinationCount);
     for (const shader::ShaderLibraryCombination& combination : without) {
         CHECK(combination.type->requiredFeatures == 0);

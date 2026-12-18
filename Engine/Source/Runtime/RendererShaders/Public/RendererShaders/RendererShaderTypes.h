@@ -302,6 +302,12 @@ inline constexpr char PostComposeTargetName[] = "ComposeTarget";
 // 기능 sampleRateShading(표본별), Forward+만, 파라미터 TranslucencyComposeMsaa다.
 ROCKS_SHADER_TYPE_NAME(TranslucencyComposePixelType, "TranslucencyComposePixel");
 ROCKS_SHADER_TYPE_NAME(TranslucencyComposeMsaaPixelType, "TranslucencyComposeMsaaPixel");
+// 분리 반투명 합성 PS의 alpha 통과 판(46.8절 HO5 — primitive alpha holdout view, UE
+// bPassthroughAlpha: 출력 a = 장면 색 a)이다. 원문·파라미터·MSAA 판 규칙은 위와 같다.
+ROCKS_SHADER_TYPE_NAME(TranslucencyComposePassthroughPixelType,
+                       "TranslucencyComposePassthroughPixel");
+ROCKS_SHADER_TYPE_NAME(TranslucencyComposePassthroughMsaaPixelType,
+                       "TranslucencyComposePassthroughMsaaPixel");
 // 반투명 holdout 초기화·합성 PS(46.7절 HO4, 원문 /Engine/Private/Translucency/TranslucentHoldout.rsf —
 // 엔진 타입, 두 렌더 경로)다. VS는 FullscreenTriangleVertex, 파라미터는 TranslucentHoldoutInput이다.
 // 표본별 판 *MsaaPixel은 퍼뮤테이션 MSAA_SAMPLE_COUNT {4, 2}, 요구 기능 sampleRateShading, Forward+만,

@@ -5,6 +5,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <Graphics/PipelineState.h>
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/ShaderResourceMap.h>
 #include <RenderBase/ShaderSet.h>
@@ -56,7 +57,18 @@ struct DistortionApplyInputs {
     IntVec2 renderSize;
     // View 상수가 묶인 공유 상수 묶음이다(값으로 잡는다).
     const SharedConstantBindings* bindings = nullptr;
+    // 장면 색 alpha를 그대로 두는가다(46.8절 HO5 — primitive alpha holdout view, UE
+    // DistortionRendering.cpp:969–973 Merge 블렌드 alpha Zero·One). 참이면 적용 pass의 쓰기 mask가
+    // RGB다(DistortionApplyWriteMask).
+    bool preserveAlpha = false;
 };
+
+// 굴절 적용 pass의 쓰기 mask다(46.8절 HO5): alpha 보존이면 RGB, 아니면 전부다.
+constexpr graphics::ColorWriteMask DistortionApplyWriteMask(bool preserveAlpha) noexcept {
+    return preserveAlpha ? graphics::ColorWriteMask::Red | graphics::ColorWriteMask::Green |
+                               graphics::ColorWriteMask::Blue
+                         : graphics::ColorWriteMask::All;
+}
 
 // 엔진 집합에서 굴절 적용 셰이더를 연다(표본별 판은 장치에 표본 빈도 shading이 있을 때만 —
 // FullscreenPixelShader.h). 실패: DistortionApplyPixel·DistortionApplyMsaaPixel·

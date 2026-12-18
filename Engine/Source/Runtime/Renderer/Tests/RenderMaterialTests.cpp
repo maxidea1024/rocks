@@ -1025,6 +1025,33 @@ TEST(RenderMaterial_BasePassBatchesSplitByAlphaHoldout) {
     }
 }
 
+// 시험: 물 묶음(46.8절 HO5)도 holdout 인스턴스를 나눠 플래그를 싣는다(UE 물도 불투명 base pass).
+TEST(RenderMaterial_WaterBatchesSplitByAlphaHoldout) {
+    Bench bench;
+    renderer_test::TestMaterialOptions waterOptions;
+    waterOptions.shadingModels = 1u << static_cast<uint32>(ShadingModel::SingleLayerWater);
+    renderer_test::TestMaterial water(bench.allocator, waterOptions);
+    REQUIRE(bench.AddMaterial(Material(0), water));
+    const RenderMaterialId both[] = {Material(0), Material(0)};
+    RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(both)},
+                                {Instance(1), InstanceWith(both)},
+                                {Instance(2), InstanceWith(both)}};
+    adds[0].desc.flags |= render::RenderInstanceAlphaHoldout;
+    REQUIRE(bench.Add(adds));
+
+    Array<render::InstanceBatch> batches = bench.Batches(MeshPass::SingleLayerWater);
+    REQUIRE(!batches.IsEmpty());
+    uint32 holdout = 0;
+    uint32 other = 0;
+    for (const render::InstanceBatch& batch : batches) {
+        holdout += batch.alphaHoldout ? 1u : 0u;
+        other += batch.alphaHoldout ? 0u : 1u;
+        CHECK(batch.count == (batch.alphaHoldout ? 1u : 2u));
+    }
+
+    CHECK(holdout > 0 && holdout == other);
+}
+
 // 반투명 묶음(46.7절 HO4)은 인스턴스마다 하나라 holdout 플래그를 그대로 싣는다.
 TEST(RenderMaterial_TranslucentBatchesCarryAlphaHoldout) {
     Bench bench;

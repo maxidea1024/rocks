@@ -5546,8 +5546,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                         ? RendererStencilReceiveDecal
                                         : 0u;
             draw.castContactShadow = pass == MeshPass::BasePass && batch.castContactShadow;
-            draw.alphaHoldout =
-                (pass == MeshPass::BasePass || pass == MeshPass::Translucent) && batch.alphaHoldout;
+            draw.alphaHoldout = (pass == MeshPass::BasePass || pass == MeshPass::Translucent ||
+                                 pass == MeshPass::SingleLayerWater) &&
+                                batch.alphaHoldout;
             draw.translucentHoldoutPass =
                 pass == MeshPass::Translucent && translucentBlend == TranslucentBlendPass::Holdout;
             draw.skinRecord = SkinRecordOf(batch.skinRow, mesh, batch.section);
@@ -10328,6 +10329,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             apply.sampleCount = viewSamples;
             apply.translucentColor = separatedColor;
             apply.translucentTransmittance = separatedTransmittance;
+            // holdout view는 holdout 합성이 쓴 alpha를 그대로 둔다(46.8절 HO5).
+            apply.preserveAlpha = (view.constants.viewFlags & ViewFlagPrimitiveAlphaHoldout) != 0;
             if (auto added = AddDistortionApplyPasses(graph, cache, *shaders_, distortion_, apply);
                 !added) {
                 return added;
@@ -10374,6 +10377,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 IntVec2(static_cast<int32>(depthDesc.width), static_cast<int32>(depthDesc.height));
             compose.viewRectMin = view.view.viewRectMin;
             compose.renderSize = view.view.renderSize;
+            // holdout view는 alpha 통과다(46.8절 HO5 — UE bPassthroughAlpha).
+            compose.passthroughAlpha =
+                (view.constants.viewFlags & ViewFlagPrimitiveAlphaHoldout) != 0;
             auto composed =
                 AddTranslucencyComposePass(graph, cache, *shaders_, translucencyCompose_, compose);
             if (!composed) {
@@ -10518,6 +10524,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // TAA 뒤 AfterMotionBlur 합성(28.4.2절 RS5c3)이다.
             if (afterMotionBlurInPost) {
                 post.afterMotionBlurTranslucency = afterMotionBlurColor;
+                post.passthroughTranslucencyAlpha =
+                    (view.constants.viewFlags & ViewFlagPrimitiveAlphaHoldout) != 0;
             }
 
             for (const ExposureEntry& entry : buffers.previousExposure) {

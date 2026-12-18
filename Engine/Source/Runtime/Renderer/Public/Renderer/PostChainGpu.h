@@ -147,6 +147,9 @@ struct PostChainInputs {
     // view에 주면 InvalidArgument다(렌더러가 AfterDOF 합성 뒤에 합성한다). MainUpsampling·원점 아닌
     // view 사각형의 UV 변환은 아직 GPU 시험이 없다(28.4.2절 RS-T26).
     GraphTexture afterMotionBlurTranslucency{};
+    // AfterMotionBlur 합성이 장면 색 alpha를 그대로 두는가다(46.8절 HO5 — primitive alpha holdout
+    // view, UE bPassthroughAlpha).
+    bool passthroughTranslucencyAlpha = false;
 };
 
 // 표시 대상에 쓰는 사슬 단이다(29.8절 — tone map → FXAA → spatial upscale).

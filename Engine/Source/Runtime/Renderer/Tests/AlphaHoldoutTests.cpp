@@ -5,7 +5,9 @@
 
 #include <Core/Memory/SystemAllocator.h>
 #include <Renderer/AlphaHoldout.h>
+#include <Renderer/DistortionGpu.h>
 #include <Renderer/Renderer.h>
+#include <Renderer/TranslucencyComposeGpu.h>
 #include <Renderer/TranslucencyComposition.h>
 #include <Renderer/TranslucentHoldoutGpu.h>
 #include <RendererShaders/RendererShaderParameters.h>
@@ -251,6 +253,24 @@ TEST(AlphaHoldout_RendererSetsEnvironmentFlags) {
     CHECK((flags(1) & render::ViewFlagPropagateAlpha) != 0u);
     CHECK((flags(2) & environment) == environment);
     CHECK((flags(2) & render::ViewFlagPropagateAlpha) == 0u);
+}
+
+// 시험: 굴절 적용 쓰기 mask(46.8절 HO5 — holdout view는 RGB로 alpha를 보존)와 TAA 뒤 합성 상수
+// 크기(alpha 통과 칸 — 48 byte)다. 입력 기본값은 보존·통과 끔이다.
+TEST(AlphaHoldout_ConsumersPreserveAlpha) {
+    using graphics::ColorWriteMask;
+    static_assert(render::DistortionApplyWriteMask(false) == ColorWriteMask::All);
+    static_assert(render::DistortionApplyWriteMask(true) ==
+                  (ColorWriteMask::Red | ColorWriteMask::Green | ColorWriteMask::Blue));
+    static_assert(sizeof(render::PostTranslucencyComposeConstants) == 48);
+    CHECK((render::DistortionApplyWriteMask(true) & ColorWriteMask::Alpha) ==
+          ColorWriteMask::None);
+    CHECK((render::DistortionApplyWriteMask(false) & ColorWriteMask::Alpha) ==
+          ColorWriteMask::Alpha);
+    const render::DistortionApplyInputs inputs;
+    CHECK(!inputs.preserveAlpha);
+    const render::TranslucencyComposeInputs compose;
+    CHECK(!compose.passthroughAlpha);
 }
 
 } // namespace alpha_holdout_tests_file

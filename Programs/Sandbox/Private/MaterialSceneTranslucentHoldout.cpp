@@ -6,7 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 
-// 장면 TH(Docs/Design/Renderer 46.7절 HO4 — 반투명 holdout) 대조다.
+// 장면 TH(Docs/Design/Renderer 46.7절 HO4 — 반투명 holdout, 46.8절 HO5 — 굴절·AfterDOF·물) 대조다.
 namespace sandbox {
 
 namespace {
@@ -148,6 +148,9 @@ void CheckView(const char* label,
     const rocks::Array<rocks::uint8>& t3 = ColorsOf(runs, Mode::AlphaHoldoutBlendUnsupported, view);
     const rocks::Array<rocks::uint8>& t4 =
         ColorsOf(runs, Mode::TranslucentHoldoutUnsupported, view);
+    const rocks::Array<rocks::uint8>& t5 = ColorsOf(runs, Mode::RefractionHoldout, view);
+    const rocks::Array<rocks::uint8>& t6 = ColorsOf(runs, Mode::AfterDofHoldout, view);
+    const rocks::Array<rocks::uint8>& w0 = ColorsOf(runs, Mode::WaterHoldout, view);
     const bool holdoutNeedsSupport = memcmp(t4.Data(), t0.Data(), t0.Size()) == 0;
     const double opacity = TranslucentHoldoutSceneOpacity;
     rocks::uint32 counts[PixelClassCount] = {};
@@ -155,6 +158,9 @@ void CheckView(const char* label,
     Mismatches t1Wrong;
     Mismatches t2Wrong;
     Mismatches t3Wrong;
+    Mismatches t5Wrong;
+    Mismatches t6Wrong;
+    Mismatches w0Wrong;
     for (rocks::int32 y = 0; y < size.y; ++y) {
         for (rocks::int32 x = 0; x < size.x; ++x) {
             const PixelClass kind = ClassOf(r0, t0, size, x, y);
@@ -197,6 +203,30 @@ void CheckView(const char* label,
             if (!NearPixel(t3, t1, pixel)) {
                 t3Wrong.Add(label, name, "AlphaHoldout blend without support", x, y);
             }
+
+            // T5: IOR 굴절 holdout은 덮은 픽셀을 다 뚫는다(RGB 0·a 1 — IOR 덮개 1, 굴절 합성이 alpha를
+            // 둔다). 덮지 않은 픽셀은 R0이다.
+            const bool covered = kind == PixelClass::CoveredCube || kind == PixelClass::CoveredSky;
+            const bool t5Good = covered ? NearColor(t5, r0, pixel, 0.0) &&
+                                              NearValue(HalfAt(t5, pixel, 3), 1.0)
+                                        : NearPixel(t5, r0, pixel);
+            if (!t5Good) {
+                t5Wrong.Add(label, name, "refraction holdout", x, y);
+            }
+
+            // T6: AfterDOF holdout은 T1과 같다(분리 합성이 alpha를 통과시킨다).
+            if (!NearPixel(t6, t1, pixel)) {
+                t6Wrong.Add(label, name, "After DOF holdout", x, y);
+            }
+
+            // W0: 물 holdout은 큐브 픽셀이 RGB 0·a 1이고 하늘 픽셀은 R0이다.
+            const bool cube = kind == PixelClass::Cube || kind == PixelClass::CoveredCube;
+            const bool w0Good = cube ? NearColor(w0, r0, pixel, 0.0) &&
+                                           NearValue(HalfAt(w0, pixel, 3), 1.0)
+                                     : NearPixel(w0, r0, pixel);
+            if (!w0Good) {
+                w0Wrong.Add(label, name, "water holdout", x, y);
+            }
         }
     }
 
@@ -221,6 +251,11 @@ void CheckView(const char* label,
           "scene TH AlphaHoldout blend without renderer support matches the instance holdout");
     check(holdoutNeedsSupport,
           "scene TH instance holdout without renderer support matches plain translucency");
+    check(t5Wrong.count == 0,
+          "scene TH refraction (IOR) holdout covers fully and refraction keeps the alpha");
+    check(t6Wrong.count == 0,
+          "scene TH After DOF holdout matches the instance holdout (alpha passthrough)");
+    check(w0Wrong.count == 0, "scene TH water holdout punches the water cube out");
 }
 
 } // namespace

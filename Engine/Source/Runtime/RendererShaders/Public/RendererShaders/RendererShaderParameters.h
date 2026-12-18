@@ -1910,7 +1910,7 @@ struct alignas(16) PostUpscaleConstants {
     shader::ShaderInt4 alpha;
 };
 
-// TAA 뒤 AfterMotionBlur 합성 CS의 dispatch별 상수다(32 byte, Renderer 28.4.2절 RS5c3 — 셰이더는
+// TAA 뒤 AfterMotionBlur 합성 CS의 dispatch별 상수다(48 byte, Renderer 28.4.2절 RS5c3 — 셰이더는
 // PostTranslucencyCompose.<멤버>, UE ComposeSeparateTranslucency.usf의
 // ScreenPosToSeparateTranslucencyUV· SeparateTranslucencyUVMin·Max). 출력은 원점 사각형(장면 색
 // 입력과 같은 크기)이다.
@@ -1920,6 +1920,9 @@ struct alignas(16) PostTranslucencyComposeConstants {
     shader::ShaderInt4 sourceRect;
     // 분리 색 텍스처 폭·높이, 출력 폭·높이다.
     shader::ShaderFloat4 extents;
+    // alpha 통과(0·1 — 46.8절 HO5, primitive alpha holdout view: 출력 α = 장면 색 α, 아니면
+    // S.a·a)(나머지 0)다.
+    shader::ShaderInt4 alpha;
 };
 
 // TAA MainUpsampling CS의 dispatch별 상수다(128 byte, Renderer 29.9절 RS6d1 — 셰이더는

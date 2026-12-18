@@ -6342,9 +6342,9 @@ void RunEnvironmentHoldoutScene(graphics::Device& device, Allocator& allocator,
     close();
 }
 
-// 장면 TH(반투명 holdout — 46.7절 HO4)다: Unlit 상수 큐브와 그 앞 반투명 큐브(판마다 머티리얼·
-// holdout 플래그·렌더러 지원이 다르다)를 전파 켠 Forward+·Deferred view로 그리고 두 장면 색을
-// 읽는다(MaterialSceneTranslucentHoldout.h).
+// 장면 TH(반투명 holdout — 46.7절 HO4, 소비자 판 46.8절 HO5)다: Unlit 상수 큐브(물 판은 M_Water)와
+// 그 앞 반투명 큐브(판마다 머티리얼·holdout 플래그·렌더러 지원·분리가 다르다)를 전파 켠
+// Forward+·Deferred view로 그리고 두 장면 색을 읽는다(MaterialSceneTranslucentHoldout.h).
 constexpr render::RenderSceneId TranslucentHoldoutSceneId{29, 1, 0};
 constexpr double TranslucentHoldoutSceneBoxHalf = 60.0;
 const Vec3d TranslucentHoldoutSceneBoxCenter(600.0, 0.0, 0.0);
@@ -6398,10 +6398,19 @@ void RunTranslucentHoldoutScene(graphics::Device& device, Allocator& allocator,
     const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
     const render::RenderMeshAdd meshAdds[] = {
         {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
-    const render::RenderMaterialId boxMaterial = MaterialIdOf(TestMaterial::UnlitConstant);
-    const render::RenderMaterialId plateMaterial =
-        MaterialIdOf(TranslucentHoldoutSceneAlphaHoldoutBlend(mode) ? TestMaterial::AlphaHoldout
-                                                                    : TestMaterial::Translucent);
+    const bool water = TranslucentHoldoutSceneWater(mode);
+    const render::RenderMaterialId boxMaterial =
+        MaterialIdOf(water ? TestMaterial::Water : TestMaterial::UnlitConstant);
+    TestMaterial plateTestMaterial = TestMaterial::Translucent;
+    if (TranslucentHoldoutSceneAlphaHoldoutBlend(mode)) {
+        plateTestMaterial = TestMaterial::AlphaHoldout;
+    } else if (mode == TranslucentHoldoutSceneMode::RefractionHoldout) {
+        plateTestMaterial = TestMaterial::RefractionIor;
+    } else if (mode == TranslucentHoldoutSceneMode::AfterDofHoldout) {
+        plateTestMaterial = TestMaterial::TranslucentAfterDof;
+    }
+
+    const render::RenderMaterialId plateMaterial = MaterialIdOf(plateTestMaterial);
     const double boxScale = TranslucentHoldoutSceneBoxHalf / SimpleSceneCubeHalf;
     const double plateScale = TranslucentHoldoutScenePlateHalf / SimpleSceneCubeHalf;
     render::RenderInstanceAdd instances[2];
@@ -6410,7 +6419,8 @@ void RunTranslucentHoldoutScene(graphics::Device& device, Allocator& allocator,
     instances[0].desc.localToWorld = Mat4d::Scale(Vec3d(boxScale, boxScale, boxScale)) *
                                      Mat4d::Translation(TranslucentHoldoutSceneBoxCenter);
     instances[0].desc.actorWorldPosition = TranslucentHoldoutSceneBoxCenter;
-    instances[0].desc.flags = render::RenderInstanceVisible;
+    instances[0].desc.flags =
+        render::RenderInstanceVisible | (water ? render::RenderInstanceAlphaHoldout : 0u);
     instances[0].desc.sectionMaterials = Span<const render::RenderMaterialId>(&boxMaterial, 1);
     instances[1].id = render::RenderInstanceId{SlotHandle{1, 1}};
     instances[1].desc.mesh = meshAdds[0].id;
@@ -6431,6 +6441,7 @@ void RunTranslucentHoldoutScene(graphics::Device& device, Allocator& allocator,
     views[0].post.ambientOcclusionIntensity = 0.0f;
     views[0].post.screenSpaceReflectionIntensity = 0.0f;
     views[0].post.propagateAlpha = true;
+    views[0].translucencyStandardSeparated = TranslucentHoldoutSceneSeparated(mode);
     views[1] = views[0];
     views[1].id = render::ViewId{SlotHandle{1, 1}};
     views[1].renderPath = render::RenderPath::Deferred;
@@ -17190,7 +17201,7 @@ ROCKS_NOINLINE void RunEnvironmentHoldoutScenes(const char* name, graphics::Devi
     CheckEnvironmentHoldoutScene(name, runs, &Check);
 }
 
-// 장면 TH(46.7절 HO4 — 반투명 holdout)를 판 열로 그려 대조한다. readback 배열은 이 함수 frame에만
+// 장면 TH(46.7절 HO4 — 반투명 holdout, 46.8절 HO5 — 소비자)를 판 열로 그려 대조한다. readback 배열은 이 함수 frame에만
 // 있다(RunContentChecks frame이 크다 — ROCKS_NOINLINE).
 ROCKS_NOINLINE void RunTranslucentHoldoutScenes(const char* name, graphics::Device& device,
                                                 Allocator& allocator,
@@ -17203,7 +17214,9 @@ ROCKS_NOINLINE void RunTranslucentHoldoutScenes(const char* name, graphics::Devi
     TranslucentHoldoutSceneReadback runs[] = {
         TranslucentHoldoutSceneReadback(allocator), TranslucentHoldoutSceneReadback(allocator),
         TranslucentHoldoutSceneReadback(allocator), TranslucentHoldoutSceneReadback(allocator),
-        TranslucentHoldoutSceneReadback(allocator), TranslucentHoldoutSceneReadback(allocator)};
+        TranslucentHoldoutSceneReadback(allocator), TranslucentHoldoutSceneReadback(allocator),
+        TranslucentHoldoutSceneReadback(allocator), TranslucentHoldoutSceneReadback(allocator),
+        TranslucentHoldoutSceneReadback(allocator)};
     static_assert(sizeof(runs) / sizeof(runs[0]) == TranslucentHoldoutSceneRunCount);
     for (uint32 index = 0; index < TranslucentHoldoutSceneRunCount; ++index) {
         RunTranslucentHoldoutScene(device, allocator, handles, engineShaders, projectShaders, slots,

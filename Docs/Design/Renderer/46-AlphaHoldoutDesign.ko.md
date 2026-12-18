@@ -42,7 +42,7 @@ UE 5.8의 출력 알파와 primitive alpha holdout을 들인다. 출력 알파�
 | HO2 | holdout 판정과 불투명 primitive holdout: BootCVar `render.deferred.support_primitive_alpha_holdout`, `ViewDesc::allowPrimitiveAlphaHoldout`, view 상수, GPU Scene primitive holdout 플래그, Forward+ 불투명·GBuffer pass의 holdout 출력 | HO1 |
 | HO3 | 환경 holdout: 하늘 대기·height fog(안개 pass·반투명 안개)와 view 환경 플래그 | HO2 |
 | HO4 | 반투명 holdout 누적 pass·합성과 AlphaHoldout 블렌드(머티리얼 진단 MPQ-AlphaHoldout을 렌더러 그림으로 바꾼다) | HO2 |
-| HO5 | 그 밖 소비자: 굴절·물·분리 반투명 합성·광선 축 alpha, DOF·motion blur는 그 단계(PP 카탈로그)에서 같은 규칙 | HO4 |
+| HO5 | 그 밖 소비자: 굴절·물·분리 반투명 합성·광선 축 alpha·굴절 IOR 덮개, DOF·motion blur는 그 단계(PP 카탈로그)에서 같은 규칙 | HO4 |
 
 **결정.**
 - 모바일 렌더러가 없으므로 "모바일 아님"은 늘 참이다. `r.Mobile.PropagateAlpha`는 대응하지 않는다.
@@ -278,3 +278,47 @@ UE 근거: BasePassPixelShader.usf:1004–1009(판정 `bIsHoldout` = primitive �
   - 단위: `AlphaHoldout_TranslucentBlends`(블렌드 상태 테이블), `RenderMaterial_TranslucentBatchesCarryAlphaHoldout`, `MaterialSurface_AlphaHoldoutRules`, MaterialAssetTests 그리기 가능 확인, UnrealExchange 매핑.
   - Sandbox(MaterialSceneTranslucentHoldout.cpp·장면 id {29, 1, 0}·새 머티리얼 M_AlphaHoldout): R0·T0–T4 여섯 판을 Forward+·Deferred view로 그려 46.7절 대조를 모두 한다.
 - 빌드·시험은 묶음 끝에 한 번 한다(미빌드, TestContent 재쿠킹 필요).
+
+### 46.8 HO5 세부(개정 468)
+
+**UE 동작.**
+- **굴절 합성.** 굴절 Merge pass는 view 하나라도 primitive holdout이면 블렌드가 색 One·Zero, alpha Zero·One이다(R/DistortionRendering.cpp:969–973). 장면 색 alpha(holdout 합성 결과)를 그대로 둔다.
+- **분리 반투명 합성.** `ComposeSeparateTranslucency`는 view primitive holdout이면 `bPassthroughAlpha`가 참이다(R/TranslucentRendering.cpp:797·924). 셰이더는 그때 출력 a = 장면 색 a다(S/ComposeSeparateTranslucency.usf:101–104). 아니면 a = S.a × a × 평균(T)이다. ComposeToSceneColorAlpha(holdout 합성 자체)만 거짓이다. AfterDOF·AfterMotionBlur 합성(PostProcessing.cpp) 모두 같은 함수다.
+- **물.** SingleLayerWater 머티리얼은 불투명 base pass라 HO2와 같은 holdout 출력이다(MRT0 (0, 0, 0, 1)·GBuffer 0 — S/BasePassPixelShader.usf:2598–2630). GBuffer shading model이 0(Unlit)이라 물 합성(SingleLayerWaterRendering.cpp:1814·1842 — CW_RGB)이 그 픽셀을 건너뛴다.
+- **광선 축.** bloom 적용은 CW_RGB 가산이다(R/LightShaftRendering.cpp:532). alpha를 건드리지 않는다. 가림 값은 tone map이 색에만 곱한다.
+- **굴절 IOR Opacity.** Translucent 블렌드(Substrate 아님) 머티리얼이 굴절 방식 IndexOfRefraction·IndexOfRefractionFromF0이고 IOR이 0·1이 아니면 holdout 계산의 Opacity가 1이다(S/BasePassPixelShader.usf:2576–2594 — 경로 추적과 맞춤). IOR은 굴절 입력 x거나 F0에서 얻은 값(`DielectricF0RGBToIor(ComputeF0(Specular, BaseColor, Metallic))`)이다. 이 Opacity는 보통 pass의 holdout 출력과 누적 pass의 bvAdd·ptMul(holdout이 아닌 primitive의 ptMul 포함)에 쓰인다. ThinTranslucent는 surface coverage를 쓰므로 영향이 없다.
+
+**Rocks.**
+- **굴절 적용.** `DistortionApplyInputs::preserveAlpha`(view `viewFlags`에 `ViewFlagPrimitiveAlphaHoldout`)면 적용 pass(1표본·MSAA·분리 합성판 모두)의 쓰기 mask가 RGB다. 적용 pass는 장면 색에 제자리로 쓰므로 UE Merge의 alpha Zero·One과 같다. 쓰기 mask는 `DistortionApplyWriteMask(preserveAlpha)`(constexpr)가 정한다.
+- **분리 반투명 합성(PS).** `TranslucencyComposeInputs::passthroughAlpha`면 새 진입점 `TranslucencyComposePassthroughPixel`·`TranslucencyComposePassthroughMsaaPixel`(같은 원문·같은 파라미터 구조체)을 쓴다. 출력 a = S.a다. RendererGpu는 AfterDOF·AfterMotionBlur 합성 모두 view holdout 플래그로 고른다.
+- **분리 반투명 합성(TAA 뒤 CS).** `PostTranslucencyComposeConstants`에 `alpha`(x = passthrough 0·1)를 더한다(48 byte). `PostChainInputs::passthroughTranslucencyAlpha`가 정하고 렌더러가 view holdout 플래그로 채운다.
+- **물.**
+  - `AppendInstanceBatches`가 SingleLayerWater pass에도 `BatchFlagAlphaHoldout`을 나눈다(그리기 flag 하나 — base pass와 같다). RendererGpu가 물 그리기에도 `MeshDrawFlagAlphaHoldout`을 붙인다.
+  - SingleLayerWaterPass.rsf: `MeshPassPrimitiveAlphaHoldout()`이면 Forward+ 출력은 (0, 0, 0, 1)이다. Deferred 출력은 (0, 0, 0, 1)이고 GBuffer는 Unlit 부호화라 물 합성(`shadingModel == SingleLayerWater` 판정)이 건너뛴다.
+- **광선 축.** 이미 쓰기 mask RGB(LightShaftGpu.cpp — UE와 같다)라 바꾸지 않는다.
+- **굴절 IOR 덮개.** TranslucentPass.rsf의 holdout 덮개(`holdoutCoverage`)를 Translucent 블렌드·ThinTranslucent 아님·`MATERIAL_REFRACTION_INDEX_OF_REFRACTION`(굴절 입력 x)·`MATERIAL_REFRACTION_INDEX_OF_REFRACTION_FROM_F0`이고 IOR ∉ {0, 1}이면 1로 둔다. F0 IOR 식은 굴절 누적 pass와 같은 공용 함수 `DistortionIorFromF0`(Distortion/DistortionCommon.rsh)로 옮긴다.
+- **범위 밖.** DOF·motion blur는 PP 카탈로그(PC1·PC4), AfterDOF holdout 합성(coverage 판)은 PC1, 구름은 VC6i다. Lumen·hair·OIT·Substrate는 Rocks에 없다.
+
+**시험.**
+- 단위:
+  - `DistortionApplyWriteMask`(둘), PostTranslucencyComposeConstants 크기 48.
+  - 셰이더 타입: 표본별 짝 시험에 `TranslucencyComposePassthroughMsaaPixel`과 HO4 `TranslucentHoldoutInitMsaaPixel`·`TranslucentHoldoutComposeMsaaPixel`을 더한다.
+  - 묶음: SingleLayerWater 묶음이 holdout 인스턴스를 나눠 `alphaHoldout`을 싣는다.
+- Sandbox 장면 TH에 판 셋을 더한다(R0·T0 분류 그대로):
+  - T5: 반투명 큐브를 M_RefractionIor(opacity 0, IOR 1.33)·holdout 인스턴스로, view 분리 반투명 켬(굴절 분리 합성판 경로). 덮은 픽셀은 RGB 0·a 1이다(IOR 덮개 1, 굴절 합성이 alpha 보존). 덮지 않은 픽셀은 R0과 허용 안이다.
+  - T6: 반투명 큐브를 M_TranslucentAfterDof(같은 색·opacity 0.35)·holdout 인스턴스로. 모든 분류가 T1과 허용 안이다(AfterDOF 합성 passthrough).
+  - W0: 반투명 없음, 뒤 큐브를 M_Water·holdout 인스턴스로. 큐브 픽셀은 RGB 0·a 1, 하늘 픽셀은 R0과 허용 안이다.
+
+**HO5 구현 기록(개정 468).**
+- 셰이더:
+  - TranslucencyCompose.rsf: 진입점 `TranslucencyComposePassthroughPixel`·`TranslucencyComposePassthroughMsaaPixel`(α = S.a). PostTranslucencyCompose.rsf: `alpha.x`가 1이면 α = S.a.
+  - SingleLayerWaterPass.rsf: holdout이면 Forward+ (0, 0, 0, 1), Deferred (0, 0, 0, 1)·GBuffer Unlit.
+  - DistortionCommon.rsh `DistortionIorFromF0`(DistortionPass.rsf가 같이 쓴다). TranslucentPass.rsf `TranslucentRefractionHoldoutCoverage`가 Translucent 블렌드의 holdout 덮개를 IOR ∉ {0, 1}이면 1로 둔다.
+- C++:
+  - `DistortionApplyInputs::preserveAlpha`·`DistortionApplyWriteMask`, `TranslucencyComposeInputs::passthroughAlpha`·`TranslucencyComposeShaders::passthrough`, `PostTranslucencyComposeConstants::alpha`(48 byte)·`PostChainInputs::passthroughTranslucencyAlpha`. RendererGpu가 셋 모두 view `ViewFlagPrimitiveAlphaHoldout`으로 채운다.
+  - `AppendInstanceBatches`가 SingleLayerWater pass에도 holdout 묶음 flag를 나누고 물 그리기에 `MeshDrawFlagAlphaHoldout`을 붙인다.
+- 시험:
+  - 단위: `AlphaHoldout_ConsumersPreserveAlpha`, `RenderMaterial_WaterBatchesSplitByAlphaHoldout`, 셰이더 타입 시험(총수 144, MSAA 짝에 alpha 통과·HO4 판 — HO4·VC6g 때 빠진 수도 바로잡았다).
+  - Sandbox 장면 TH에 T5(굴절 IOR)·T6(AfterDOF)·W0(물) 판을 더했다(아홉 판).
+- TAA 뒤 AfterMotionBlur 합성의 alpha 통과는 GPU 시험이 없다(장면 TH에 TAA view가 없다 — RS-T26과 같은 자리).
+- 빌드·시험은 묶음 끝에 한 번 한다(미빌드).

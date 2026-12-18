@@ -35,9 +35,7 @@ float4 DistortionPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFro
     float iorFromF0 = 1.0;
 #if MATERIAL_REFRACTION_INDEX_OF_REFRACTION_FROM_F0
     // UE DistortAccumulatePS: DielectricF0RGBToIor(ComputeF0(specular, base color, metallic)).
-    const SurfaceAttributes surface = EvaluateMaterialSurface(inputs);
-    const float3 f0 = lerp((0.08 * surface.specular).xxx, surface.baseColor, surface.metallic);
-    iorFromF0 = 2.0 / (1.0 - sqrt(min(max(f0.r, max(f0.g, f0.b)), 0.99))) - 1.0;
+    iorFromF0 = DistortionIorFromF0(EvaluateMaterialSurface(inputs));
 #endif
     float2 offset = DistortionBufferUvOffset(DistortionViewportOffset(inputs, viewNormal, iorFromF0));
     if (all(abs(offset) < invBufferSize)) {
