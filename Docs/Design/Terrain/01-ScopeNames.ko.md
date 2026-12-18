@@ -32,7 +32,7 @@ UE `Landscape` 런타임 모듈과 `LandscapeEditor` 에디터 모듈의 기능�
 | 항목 | 처리 | 이유 |
 |---|---|---|
 | edit layer 없는 옛 지형, XYOffset·Retopologize 도구 | 들이지 않는다 | UE 5.7에서 폐기(`L/Public/LandscapeDataAccess.h:16`, `L/Classes/Landscape.h:215`) |
-| `ULandscapeMeshCollisionComponent` | 들이지 않는다 | UE 5.7 폐기(컴포넌트 카탈로그 8장 표) |
+| `ULandscapeMeshCollisionComponent` | 들이지 않는다 | UE 5.7 폐기(컴포넌트 카탈로그 8장 테이블) |
 | 런타임 edge fixup(`ULandscapeHeightmapTextureEdgeFixup`·`FLandscapeGroup`·`landscape.PatchStreamingMipEdges`) | 들이지 않는다 | 쿠킹 때 맞춘다(TND15 — 9.3절) |
 | 정적 조명 lightmap(`LandscapeLight.cpp`, `StaticLightingResolution`, `bCastStaticShadow`) | 들이지 않는다 | Rocks 정적 조명 굽기 계획이 생길 때 그 문서가 정한다(렌더러 RS7 `StaticLighting::Baked` 표본) |
 | Nanite 지형(`ULandscapeNaniteComponent`) | 후속 TN15 | Polyte 선행(카탈로그 8장) |
@@ -43,14 +43,14 @@ UE `Landscape` 런타임 모듈과 `LandscapeEditor` 에디터 모듈의 기능�
 | GPU 물리 머티리얼 출력(`LandscapePhysicalMaterial.cpp`) | 후속 TN15 | 우세 layer 방식(4.3절)이 먼저 |
 | 머티리얼 위치 오프셋을 충돌에 굽기(`bBakeMaterialPositionOffsetIntoCollision` — `L/Classes/LandscapeProxy.h:868`) | 후속 TN15 | GPU 머티리얼 읽기(TNR10)와 같은 경로를 쓴다 |
 | render target으로 그리기·가져오기·내보내기(`ALandscape::RenderHeightmap`·`RenderWeightmap(s)` — `L/Classes/Landscape.h:355–381`, `LandscapeProxy.h:1259·1575–1586`) | 후속 TN15 | Rocks에 render target 에셋이 생길 때. 같은 데이터는 파일 가져오기·내보내기(8.8절)로 다룬다 |
-| distance field·간접 조명 영향·holdout 표지(`bAffectDistanceFieldLighting`·`bAffectDynamicIndirectLighting`·`bHoldout` — `LandscapeProxy.h:751–782·818`), component `bUseAsOccluder` | 렌더러 기능이 생길 때 | 렌더러에 그 기능이 생기면 공유 속성과 `TerrainRenderDesc` 표지를 함께 더한다(VSM 묶음과 같은 규칙 — 2.5절) |
+| distance field·간접 조명 영향·holdout 마커(`bAffectDistanceFieldLighting`·`bAffectDynamicIndirectLighting`·`bHoldout` — `LandscapeProxy.h:751–782·818`), component `bUseAsOccluder` | 렌더러 기능이 생길 때 | 렌더러에 그 기능이 생기면 공유 속성과 `TerrainRenderDesc` 마커를 함께 더한다(VSM 묶음과 같은 규칙 — 2.5절) |
 | foliage 칠 도구 | 범위 밖 | UE도 Foliage 모듈(별개 편집 모드)이다. 식생 문서가 정한다 |
 | 모바일 weightmap 배열(`MobileWeightmapTextureArray`) | 렌더 단계에서 판단 | GL ES 경로가 텍스처 수 상한에 걸리면 그때 넣는다(3.7절) |
 | 게임 쪽 칠 layer weight 질의 | 들이지 않는다 | UE `GetLayerWeightAtLocation`도 에디터 전용이다(`L/Classes/LandscapeComponent.h:1116–1285` `WITH_EDITOR`). 4.4절 |
 
 ### 1.4 이름
 
-Rocks 이름은 Terrain이다(2026-12-15 사용자 결정). UE 이름은 이 표와 근거 열에만 쓴다.
+Rocks 이름은 Terrain이다(2026-12-15 사용자 결정). UE 이름은 이 테이블과 근거 열에만 쓴다.
 
 | UE 5.8 | Rocks | 비고 |
 |---|---|---|

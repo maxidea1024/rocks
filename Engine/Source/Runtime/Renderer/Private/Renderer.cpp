@@ -690,7 +690,8 @@ void Renderer::BuildSkyLightFrame(RenderScene& scene) noexcept {
     }
 
     const RenderHeightFogDesc& fog = scene.Lights().HeightFog();
-    if (fog.present) {
+    // 실시간 capture는 안개의 실시간 capture 표시를 본다(44.5f절 VC6c1 — UE FogRendering.cpp:135).
+    if (fog.present && (!skyLight_.desc.realTimeCapture || fog.visibleInRealTimeSkyCaptures)) {
         skyLight_.fog = true;
         skyLight_.fogConstants =
             ComputeHeightFogConstants(fog, sky.capturePosition.z, HeightFogSunOf(scene.Lights()),
@@ -1074,6 +1075,8 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         result.fogConstants = ComputeHeightFogConstants(fog, result.view.cameraLocation.z,
                                                         HeightFogSunOf(scene.Lights()),
                                                         HeightFogAtmosphereOf(scene.Lights()));
+        // 주 pass 숨김(44.5f절 VC6c1)은 반사 capture view가 아닐 때만이다.
+        ApplyHeightFogVisibility(result.fogConstants, fog, reflectionCapture);
     }
 
     // 볼륨 안개(40.5b절 VF2 — UE ShouldRenderVolumetricFog·SetupVolumetricFogGlobalData)다.

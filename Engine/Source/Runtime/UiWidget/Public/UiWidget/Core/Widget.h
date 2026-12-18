@@ -136,7 +136,7 @@ protected:
     // 실행 중 값이 바뀌었을 때 살아 있는 Element에 하위 클래스 필드를 다시 넣는다. 실패가 있으면
     // 위젯마다 Warning 한 번이다(다시 무장은 깨끗한 Element 만들기 때 — 46.7절 4항).
     void ReapplyProperties(Element& element) noexcept;
-    virtual void OnRebuilt() noexcept;
+    virtual void OnRebuilt(ObjectRegistry& objects) noexcept;
 
 private:
     // 적용 보고를 끝낸다: 실패가 있으면 Warning 한 번이다. complete(기반 값까지 본 Element

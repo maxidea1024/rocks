@@ -129,9 +129,10 @@ rocks::Vec3d SceneLfRayAt(const rocks::render::RenderView& view, double px, doub
 // view 전방(카메라가 +X를 본다)이다.
 const rocks::Vec3d SceneLfViewForward(1.0, 0.0, 0.0);
 
-// 볼륨 안개 run의 하늘 픽셀 참조다(40.5f절 LFV2 — 셰이더 HeightFogShade 순서): 해석 안개(볼륨
-// 원평면 / cos 앞을 뺀다) 위에 지역 안개(주입이면 같은 구간을 뺀다)를 얹고, 그 위에 볼륨 열을
-// 얹는다. 볼륨 열은 적용 셰이더의 xy 삼선형처럼 이웃 froxel 넷(중심 광선 열)을 섞는다.
+// 볼륨 안개 run의 하늘 픽셀 참조다(40.5f절 LFV2 — 셰이더 HeightFogShade 순서, UE와 같다): 해석
+// 안개(볼륨 원평면 / cos 앞을 뺀다) 위에 볼륨 열을 얹는다. 지역 안개는 주입이면 볼륨 열 전에(같은
+// 구간을 뺀다), 아니면 맨 위에 얹는다(개정 449). 볼륨 열은 적용 셰이더의 xy 삼선형처럼 이웃 froxel
+// 넷(중심 광선 열)을 섞는다.
 rocks::Vec3d SceneLfVolumetricExpected(const LocalFogVolumeSceneReadback& run, rocks::int32 x,
                                        rocks::int32 y) noexcept {
     const rocks::render::VolumetricFogView& volume = run.volumetricFog;
@@ -148,7 +149,9 @@ rocks::Vec3d SceneLfVolumetricExpected(const LocalFogVolumeSceneReadback& run, r
         run.volumes.instances.View(), ray, rocks::render::LocalFogVolumeSkyDistance,
         run.volumes.globalStartDistance, run.lighting,
         run.volumes.intoVolumetricFog ? exclude : 0.0);
-    const rocks::Vec3d below = local.luminance + analytic.color * local.transmittance;
+    const bool into = run.volumes.intoVolumetricFog;
+    const rocks::Vec3d below =
+        into ? local.luminance + analytic.color * local.transmittance : analytic.color;
     // 이웃 froxel 넷의 가중치다(셀 좌표 = 픽셀 중심 / 격자 px − 0.5).
     const double cellSize = static_cast<double>(volume.pixelSize);
     const double cellX = (x + 0.5) / cellSize - 0.5;
@@ -176,8 +179,9 @@ rocks::Vec3d SceneLfVolumetricExpected(const LocalFogVolumeSceneReadback& run, r
                               weight;
     }
 
-    return rocks::Vec3d(column.x + below.x * column.w, column.y + below.y * column.w,
-                        column.z + below.z * column.w);
+    const rocks::Vec3d fogged(column.x + below.x * column.w, column.y + below.y * column.w,
+                              column.z + below.z * column.w);
+    return into ? fogged : local.luminance + fogged * local.transmittance;
 }
 
 // 볼륨 안개 run 픽셀 하나를 CPU와 대조하고 결과를 알린다.
@@ -240,7 +244,18 @@ bool LocalFogVolumeSceneVolumetric(LocalFogVolumeSceneMode mode) noexcept {
     return mode == LocalFogVolumeSceneMode::VolumetricFog ||
            mode == LocalFogVolumeSceneMode::IntoVolumetricFog ||
            mode == LocalFogVolumeSceneMode::ZeroDensity ||
-           mode == LocalFogVolumeSceneMode::NotIntoVolumetricFog;
+           mode == LocalFogVolumeSceneMode::NotIntoVolumetricFog ||
+           mode == LocalFogVolumeSceneMode::VolumetricFogHidden;
+}
+
+bool LocalFogVolumeSceneFogHidden(LocalFogVolumeSceneMode mode) noexcept {
+    return mode == LocalFogVolumeSceneMode::HeightFogHidden ||
+           mode == LocalFogVolumeSceneMode::VolumetricFogHidden;
+}
+
+bool LocalFogVolumeSceneNotInto(LocalFogVolumeSceneMode mode) noexcept {
+    return mode == LocalFogVolumeSceneMode::NotIntoVolumetricFog ||
+           mode == LocalFogVolumeSceneMode::VolumetricFogHidden;
 }
 
 rocks::render::RenderLocalFogVolumeDesc
@@ -296,6 +311,8 @@ void CheckLocalFogVolumeScene(
     const LocalFogVolumeSceneReadback& into = runs[5];
     const LocalFogVolumeSceneReadback& zeroDensity = runs[6];
     const LocalFogVolumeSceneReadback& notInto = runs[7];
+    const LocalFogVolumeSceneReadback& heightHidden = runs[8];
+    const LocalFogVolumeSceneReadback& volumetricHidden = runs[9];
     bool present = true;
     for (const LocalFogVolumeSceneReadback& run : runs) {
         present = present && run.present;
@@ -417,8 +434,9 @@ void CheckLocalFogVolumeScene(
           "scene LF volumetric fog away from the volumes is the same with or without them");
     // (9) 최대 밀도 0: 볼륨 안개 구간 안 볼륨은 해석 평가에서도 빠져 (7)과 같다.
     check(zeroDensitySame, "scene LF zero density volumes add nothing inside the volumetric fog");
-    // (10) 주입 끔: LFV1 경로(해석 LFV 위 볼륨 안개)다. 두 경로는 값이 가깝다(UE 설계 — 같은 매질을
-    // 다르게 적분). 그래서 (8)과의 차이가 CPU가 예측한 차이와 부호가 같고 크기가 그 반 안인지 본다.
+    // (10) 주입 끔: 볼륨 안개 위 해석 LFV(UE 독립 LFV pass 순서 — 개정 449)다. 두 경로는 값이
+    // 가깝다(UE 설계 — 같은 매질을 다르게 적분). 그래서 (8)과의 차이가 CPU가 예측한 차이와 부호가
+    // 같고 크기가 그 반 안인지 본다.
     const rocks::Vec3d intoA = SceneLfPixel(into, 0, SceneLfVolumetricAX, SceneLfVolumetricRow);
     const rocks::Vec3d notIntoA =
         SceneLfPixel(notInto, 0, SceneLfVolumetricAX, SceneLfVolumetricRow);
@@ -441,6 +459,20 @@ void CheckLocalFogVolumeScene(
     printf("    scene LF volumetric: A in fog %.4f (CPU %.4f), analytic %.4f (CPU %.4f), fog "
            "only %.4f, isolated pixels %u\n",
            intoA.x, intoExpected.x, notIntoA.x, notIntoExpected.x, volumetricA.x, isolatedPixels);
+    // (11) 안개 숨김 run(44.5f절 VC6c1).
+    const auto hiddenLikeBase = [&](const LocalFogVolumeSceneReadback& run) noexcept {
+        return run.fogConstants.fogDistances.w == rocks::render::HeightFogHiddenInView &&
+               SceneLfSameBytes(run.colors[0], base.colors[0]) &&
+               SceneLfSameBytes(run.colors[1], base.colors[1]);
+    };
+    const bool heightSame = hiddenLikeBase(heightHidden);
+    const bool volumetricSame =
+        volumetricHidden.volumetricFog.enabled && hiddenLikeBase(volumetricHidden);
+    printf("    scene LF fog hidden in the main pass: height fog same bytes as without fog %s, "
+           "volumetric fog %s\n",
+           heightSame ? "yes" : "no", volumetricSame ? "yes" : "no");
+    check(heightSame && volumetricSame,
+          "scene LF fog hidden in the main pass leaves only the local fog volumes");
 }
 
 } // namespace sandbox

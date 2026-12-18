@@ -254,6 +254,7 @@ TEST(Terrain_CreateTerrain) {
     CHECK(info->Owner() == terrain);
     CHECK(info->ComponentSizeQuads() == CreateSubsectionQuads);
     CHECK(info->ComponentCount() == static_cast<usize>(CreateWideComponents * CreateComponents));
+    CHECK(info->CollisionComponentCount() == info->ComponentCount());
     IntVec2 minimum;
     IntVec2 maximum;
     REQUIRE(info->ComponentBounds(minimum, maximum));
@@ -268,6 +269,15 @@ TEST(Terrain_CreateTerrain) {
             const ObjectHandle component = info->FindComponent(IntVec2{cx, cy});
             REQUIRE(!component.IsNull());
             CHECK(OpsEntryCount(world, component) == 1);
+            // 칸마다 같은 sectionBase의 충돌 짝(데이터는 첫 병합이 넣는다 — 4.6절 5).
+            const ObjectHandle pair = info->FindCollisionComponent(IntVec2{cx, cy});
+            REQUIRE(!pair.IsNull());
+            CHECK(world.With<TerrainCollisionComponent>(
+                pair, [&](TerrainCollisionComponent& value) noexcept {
+                    CHECK((value.sectionBase ==
+                           IntVec2{cx * CreateSubsectionQuads, cy * CreateSubsectionQuads}));
+                    CHECK(value.CollisionData() == nullptr);
+                }));
             CHECK(world.With<TerrainComponent>(component, [&](TerrainComponent& value) noexcept {
                 CHECK((value.sectionBase ==
                        IntVec2{cx * CreateSubsectionQuads, cy * CreateSubsectionQuads}));
@@ -311,7 +321,11 @@ TEST(Terrain_CreateTerrain) {
     CHECK(batch.full == (TerrainMergeKind::Heightmap | TerrainMergeKind::Weightmap));
     REQUIRE(scene.Subsystem().RequestFullMerge(guid, batch.full));
     OpsNoPaintLayers paintLayers;
-    REQUIRE(TerrainWorldMerge::Process(world, guid, paintLayers, world.Access()));
+    auto mergedOutcome = TerrainWorldMerge::Process(world, guid, paintLayers,
+                                                    TerrainTestCollision(), world.Access());
+    REQUIRE(mergedOutcome);
+    // 첫 병합이 모든 짝에 충돌 데이터를 넣는다.
+    CHECK(mergedOutcome.Value().collisionComponents == info->CollisionComponentCount());
     {
         TerrainDiscardChangeSink readSink;
         auto edit = TerrainWorldEdit::Open(world, guid, readSink);

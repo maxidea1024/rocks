@@ -1351,6 +1351,10 @@ TEST(LevelEditing_LightingDataPaths) {
     const PackageFingerprint original = set.Find(FixedId(LitMainId))->fingerprint;
     REQUIRE(other.OpenFromCopy(FixedId(LitMainId), copyPath.View(), mainPath.Value(), &original));
     CHECK(LightingIdOf(other, LitMainId) == FixedId(LitDataId));
+    // 편집 저장한 파일을 새 집합으로 다시 열어도 같은 값이다(메모리 값만 보지 않는다).
+    EditorPackageSet reopened(env.allocator, config);
+    REQUIRE(reopened.Initialize());
+    CHECK(LightingIdOf(reopened, LitMainId) == FixedId(LitDataId));
 
     // 복제는 사본의 조명 자료를 비운다(다른 레벨 자료를 공유하지 않는다).
     auto copyLogical = ParseLogicalPath(env.allocator, "/Game/Maps/LitCopy");

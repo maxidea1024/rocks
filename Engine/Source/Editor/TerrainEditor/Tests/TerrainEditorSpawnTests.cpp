@@ -141,7 +141,8 @@ bool SpawnRegistered(TerrainWorldSubsystem& subsystem, const Guid& guid,
 
 // 처리기와 에디터 sink를 둔 만들기 장면이다(처리기는 attach일 때만 단다).
 struct SpawnScene {
-    explicit SpawnScene(bool attach) noexcept : merge(editor.GetWorld(), editor.History(), paint) {
+    explicit SpawnScene(bool attach) noexcept
+        : merge(editor.GetWorld(), editor.History(), paint, TerrainTestCollision()) {
         ready = editor.ready && (!attach || merge.Attach().IsOk());
         SpawnHeights(params.sizing, heights);
     }
@@ -157,7 +158,7 @@ struct SpawnScene {
         return created;
     }
 
-    // 기본 layer의 편집 원천 높이가 가져온 높이와 같은지다.
+    // 기본 layer의 편집 소스 높이가 가져온 높이와 같은지다.
     bool SourceIsImported(const Guid& guid, const Guid& layerGuid) noexcept {
         Array<uint16> source(TerrainAllocator());
         if (!source.TryResize(heights.Size())) {

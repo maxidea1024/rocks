@@ -9,7 +9,7 @@
 #include <stdio.h>
 
 // PU4f2d1b 호출 입구 평가 시험 도움 함수다(Docs/Design/Plume/06-ScriptGraphAndCompile/
-// 06.12.17-InitializeParticle.ko.md 규칙 5·PUD108). 스크립트 변수 표 원소, seed가 고정된 난수,
+// 06.12.17-InitializeParticle.ko.md 규칙 5·PUD108). 스크립트 변수 테이블 원소, seed가 고정된 난수,
 // 맵 → (앞 쓰기) → 모듈 호출 → 단계 출력 컴파일, 알려진 uniform을 채운 실행.
 namespace rocks::plume_compiler_test {
 
@@ -157,6 +157,17 @@ inline float EntryRun(const PlumeCompiledScript& compiled, StringView out) noexc
 inline bool EntryReads(const PlumeCompiledScript& compiled, Name name) noexcept {
     for (const Name read : compiled.attributesRead) {
         if (read == name) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// compiled가 name을 쓴 속성(합성 layout에 드는 속성)으로 내는가.
+inline bool EntryWrites(const PlumeCompiledScript& compiled, Name name) noexcept {
+    for (const Name written : compiled.attributesWritten) {
+        if (written == name) {
             return true;
         }
     }

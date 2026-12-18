@@ -89,7 +89,7 @@ UE 적응 세분을 따른다: 가장 거친 격자에서 시작해 Static 기�
 UE `UMapBuildDataRegistry`(`EN/Classes/Engine/MapBuildDataRegistry.h:293–449`, `_BuiltData` 패키지 — `EN/Private/Level.cpp:3960–3967`)에 해당한다.
 
 - **패키지**: 레벨 패키지 `/Game/Maps/Foo`면 `/Game/Maps/Foo_LightingData`. 레벨 에셋(`LevelAsset`)에 `lightingData` 필드(Soft 참조 — 자료가 없거나 손상돼도 레벨 적재는 실패하지 않는다, IGD25)를 더한다(레벨 패키지 문서 개정 — 14.3·14.6.7절).
-- **저장할 Level**: 단독 편입한 Level의 결과는 그 Level의 `LevelLightingData`에 둔다. Level 인스턴스(`levelInstanceGuid`가 있는 편입)로 들어온 Level의 결과는 그 인스턴스를 가진 Level(1차는 주 Level)의 `LevelLightingData`에 둔다(볼륨은 인스턴스마다 따로 — 14.6.3절 `VolumeLightmapEntry`). 같은 레벨 본문이 인스턴스마다 다른 조명을 받기 때문이다(UE `ULevelInstanceSubsystem::GetOwningLevel` — `EN/Private/StaticLightingBuildContext.cpp:270–293`).
+- **저장할 Level**: 단독 편입한 Level의 결과는 그 Level의 `LevelLightingData`에 둔다. Level 인스턴스(`levelInstanceGuid`가 있는 편입)로 들어온 Level의 결과는 그 인스턴스를 가진 Level(1차는 주 Level)의 `LevelLightingData`에 둔다(볼륨은 인스턴스마다 따로 — 14.6.3절 `VolumeLightmapEntry`, UE는 소유 Level 볼륨에 합침 — IGD27). 같은 레벨 본문이 인스턴스마다 다른 조명을 받기 때문이다(UE `ULevelInstanceSubsystem::GetOwningLevel` — `EN/Private/StaticLightingBuildContext.cpp:270–293`).
 - **내용**:
   - 머리: 형식 판, `BakeScene` revision, 입력 지문(12.5절), 설정 snapshot, 백엔드·판·seed, checksum, 품질 등급.
   - 라이트맵 atlas: 별도 `Texture2D` 패키지들(HQ·LQ 계수, StaticShadow, SkyOcclusion — `<레벨>_LightingData_<종류><n>`, ImportOwner = 이 에셋, Hard 참조 — IGD24, 14.6.4절). 텍스처 파이프라인으로 쿠킹된다(압축 10.4절).

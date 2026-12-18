@@ -45,7 +45,7 @@
 
 `TerrainEditor` 모듈의 `TerrainEditMode`가 UE 1·2·3을 그대로 옮긴다.
 
-- **도구 모드·도구**는 UE 2의 표 그대로다(빠진 도구: BlueprintBrush는 TN15 script brush, MoveToLevel은 Move to Region — World Partition 영역 이동, 9장). 그래서 도구는 21개다. 도구 목록과 순서는 `,`·`.` 동작과 툴바 순서를 정하므로 UE 순서를 지킨다.
+- **도구 모드·도구**는 UE 2의 테이블 그대로다(빠진 도구: BlueprintBrush는 TN15 script brush, MoveToLevel은 Move to Region — World Partition 영역 이동, 9장). 그래서 도구는 21개다. 도구 목록과 순서는 `,`·`.` 동작과 툴바 순서를 정하므로 UE 순서를 지킨다.
 - **대상.** 현재 지형(`TerrainInfo`), 대상 종류(Height·Weight·Visibility), 칠 layer, 고른 edit layer — UE `FLandscapeToolTarget`.
 - **누르기 흐름**은 UE 3 그대로다. Ctrl 규칙은 편집기 설정 `Level Editor › Viewports › Terrain Editor Control Type`(기본 IgnoreCtrl)이다.
 - **trace(TND14).** 붓 위치는 물리 trace가 아니라 `TerrainWorldSubsystem::RayCast(terrainGuid, worldOrigin, worldDirection, maxDistance)`(2.7절 TN2c2b) — 병합된 최종 높이(5장 결과, 정점 격자 전체 해상도)와 직접 교차한다. 높이 범위 상자 계층(component → 4×4 칸 블록 → 칸 — `TerrainHeightQuery`가 만들 때 구한 범위, 4.4절 TN1f 세부)으로 좁힌 뒤 칸마다 두 삼각형(대각선 규칙 4.4절)과 교차한다. UE는 편집기 전용 충돌 형상을 하나 더 두지만, Rocks는 편집 중 높이가 바뀔 때 충돌 갱신을 기다리지 않고 같은 프레임 값으로 맞춘다. 맞지 않을 때의 구 trace(도구가 원할 때)는 UE와 같다.
@@ -58,11 +58,11 @@
 UE `SLandscapeEditor`의 배치를 따른다. 위에서 아래로:
 
 1. 도구 모드 탭(Manage·Sculpt·Paint).
-2. 도구 막대(아이콘 + 이름, 도구 모드마다). 아이콘은 `Engine/Content/Editor/Icons/Terrain/`에 SVG로 만든다(UE 아이콘 이름 대응표는 TN6 문서에).
+2. 도구 막대(아이콘 + 이름, 도구 모드마다). 아이콘은 `Engine/Content/Editor/Icons/Terrain/`에 SVG로 만든다(UE 아이콘 이름 대응 테이블은 TN6 문서에).
 3. 붓 고르기(붓 집합 — 8.1절).
 4. 설정 Details: 설정 객체 `TerrainToolSettings`(UE `ULandscapeEditorObject`)의 필드를 도구마다 보이고 숨긴다(UE `EditCondition`·사용자 정의 배치). 사용자 정의 배치는 UE 6의 목록과 같은 단위로 만든다: New, ImportExport, Resize, TargetLayers, EditLayersStack, AlphaBrush, CopyPaste, MiscTools.
 5. **TargetLayers.** 칠 layer 행(썸네일 — 머티리얼에서 그 layer만 1로 그린 미리보기, `TerrainSettings::displayTargetLayerThumbnails`가 끄면 숨김, 이름, layer info 에셋 칸, 메뉴: Create Layer Info·Fill Layer·Clear Layer·Import·Export·Rebuild Material Instances·Delete), Heightmap·Visibility 행, 정렬(UE `ELandscapeLayerDisplayMode` — Default·Alphabetical·UserSpecific), 쓰지 않는 layer 보이기(`ShowUnusedLayers` 참).
-6. **EditLayersStack.** edit layer 목록(이름 편집·보이기·잠금·alpha·blend 모드·끌어 순서 바꾸기)과 더하기 단추. 오른쪽 단추 메뉴는 UE 7 그대로: Edit Layers{Delete, Collapse, Collapse All Layers}, Visibility{Show/Hide Selected, Show Only Selected, Show All Layers}, Data{Clear(높이·칠 layer 전부·칠 layer 하나)}. Brushes 묶음은 TN15(스크립트 brush) 때 더한다. 불가능한 항목은 UE 이유 글을 툴팁에 보인다. 각 항목은 5.5절 조작 표를 부른다. 상한 8에 이르면 더하기 단추를 끈다.
+6. **EditLayersStack.** edit layer 목록(이름 편집·보이기·잠금·alpha·blend 모드·끌어 순서 바꾸기)과 더하기 단추. 오른쪽 단추 메뉴는 UE 7 그대로: Edit Layers{Delete, Collapse, Collapse All Layers}, Visibility{Show/Hide Selected, Show Only Selected, Show All Layers}, Data{Clear(높이·칠 layer 전부·칠 layer 하나)}. Brushes 묶음은 TN15(스크립트 brush) 때 더한다. 불가능한 항목은 UE 이유 글을 툴팁에 보인다. 각 항목은 5.5절 조작 테이블을 부른다. 상한 8에 이르면 더하기 단추를 끈다.
 7. 상태 줄: 오류 이유(예 "The selected edit layer is locked") — UE `ErrorReasonOnMouseUp` 문구.
 
 `TerrainToolSettings` 기본값은 UE 생성자 값이다(`LE/Private/LandscapeEditorObject.cpp:36–125`):
@@ -90,7 +90,7 @@ TN2a 세부(UE 목록과 다 맞춤 — `LandscapeSettings.h:97–167`):
 
 ### 7.6 Details의 지형 Actor·component
 
-`Terrain`·`TerrainRegion`은 일반 Inspector로 보인다. `TerrainComponent` 필드(component 단위 덮어쓰기 — 2.5절)는 구성 요소 트리(ST9b) 뒤에 보인다(7.2절). 공유 속성 meta(2.5절 — `TerrainInherited`는 region에서 읽기 전용, `TerrainOverridable`은 override 표지)를 Inspector가 그린다(TNR6). 지형 Actor Details에는 UE `FLandscapeProxyUIDetails`처럼 정보 행(component 수·정점 수·크기 cm)과 "Change Component Size"·"Recreate Collision" 단추를 둔다.
+`Terrain`·`TerrainRegion`은 일반 Inspector로 보인다. `TerrainComponent` 필드(component 단위 덮어쓰기 — 2.5절)는 구성 요소 트리(ST9b) 뒤에 보인다(7.2절). 공유 속성 meta(2.5절 — `TerrainInherited`는 region에서 읽기 전용, `TerrainOverridable`은 override 마커)를 Inspector가 그린다(TNR6). 지형 Actor Details에는 UE `FLandscapeProxyUIDetails`처럼 정보 행(component 수·정점 수·크기 cm)과 "Change Component Size"·"Recreate Collision" 단추를 둔다.
 
 ### 7.7 시험과 화면 확인
 
