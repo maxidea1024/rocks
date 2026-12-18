@@ -377,10 +377,13 @@ Vec3 RenderNormal(const Vec3& normal, const Vec3& scale) noexcept {
 Result<void> BuildRenderVertices(const MeshSource& work, const CornerBasis& basis,
                                  const WorkAttributes& attributes,
                                  const OverlappingWedges& overlaps, const Vec3& scale,
-                                 const WeldOptions& weld, StaticMeshBuildResult& result,
-                                 VertexBuffers& buffers) noexcept {
+                                 const WeldOptions& weld, const GeneratedTexCoords& generated,
+                                 StaticMeshBuildResult& result, VertexBuffers& buffers) noexcept {
     const uint32 triangles = work.Count(MeshElement::Triangle);
     const uint32 channels = result.texCoordChannels;
+    const uint32 uvAttribute = attributes.work[TexCoordSlot];
+    const uint32 sourceChannels =
+        uvAttribute == MeshNoAttribute ? 0 : work.AttributeInfo(uvAttribute).channels;
     const bool hasColors = attributes.work[ColorSlot] != MeshNoAttribute;
     if (auto resized = buffers.wedgeVertices.TryResize(static_cast<usize>(triangles) * 3);
         !resized) {
@@ -434,10 +437,13 @@ Result<void> BuildRenderVertices(const MeshSource& work, const CornerBasis& basi
             }
 
             for (uint32 channel = 0; channel < channels; ++channel) {
-                const Span<const float> uv =
-                    work.FloatValues(attributes.work[TexCoordSlot], channel);
-                pending.uvs[channel] = Vec2(uv[2 * static_cast<usize>(corner)],
-                                            uv[2 * static_cast<usize>(corner) + 1]);
+                if (channel == generated.channel) {
+                    pending.uvs[channel] = generated.corners[corner];
+                } else if (channel < sourceChannels) {
+                    const Span<const float> uv = work.FloatValues(uvAttribute, channel);
+                    pending.uvs[channel] = Vec2(uv[2 * static_cast<usize>(corner)],
+                                                uv[2 * static_cast<usize>(corner) + 1]);
+                }
             }
 
             // 겹치는 앞 wedge의 렌더 정점 가운데 같은 것을 찾는다(UE와 같이 wedge 번호 순 첫 일치).

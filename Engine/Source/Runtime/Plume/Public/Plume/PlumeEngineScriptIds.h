@@ -269,11 +269,32 @@ inline constexpr AssetId PlumeEngineScriptRemapRangeId{
 inline constexpr Guid PlumeEngineScriptRemapRangeVersionId{0x63776fef141d4fddull,
                                                            0x885b7e4b3a644873ull};
 
+// Drag Velocity: 이송 속도 기준 끌림을 적용한 속도(질량 무시 선택).
+inline constexpr AssetId PlumeEngineScriptDragVelocityId{
+    Guid{0xc6d8a704e23b452full, 0x94b764939c1777baull}};
+inline constexpr Guid PlumeEngineScriptDragVelocityVersionId{0xa9dbbf2538274111ull,
+                                                             0xa25a24d194302cc5ull};
+
+// Centimeter Meter Conversion: cm→m(× 0.01)와 m→cm(× 100).
+inline constexpr AssetId PlumeEngineScriptCentimeterMeterConversionId{
+    Guid{0xa2d7f905f7984837ull, 0x878cad65c3f8efc2ull}};
+inline constexpr Guid PlumeEngineScriptCentimeterMeterConversionVersionId{0xf5bb64e924854e99ull,
+                                                                          0xa4530574b88a090cull};
+
+// Apply Rotation Vector: 회전 속도 벡터 × dt를 사원수로 바꿔 기존 방향에 곱한다.
+inline constexpr AssetId PlumeEngineScriptApplyRotationVectorId{
+    Guid{0x73393663f2c44b3dull, 0xab8418131e01219cull}};
+inline constexpr Guid PlumeEngineScriptApplyRotationVectorVersionId{0xc350254759434560ull,
+                                                                    0x83e6897de9d0736cull};
+
 // 모든 엔진 스크립트다(경로 순).
 inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptDirectionAndLengthSafeId, PlumeEngineScriptDirectionAndLengthSafeVersionId,
      "/Engine/Plume/Functions/DirectionAndLengthSafe",
      "SourceArt/Plume/Functions/DirectionAndLengthSafe.rplumescript"},
+    {PlumeEngineScriptDragVelocityId, PlumeEngineScriptDragVelocityVersionId,
+     "/Engine/Plume/Functions/Drag/DragVelocity",
+     "SourceArt/Plume/Functions/Drag/DragVelocity.rplumescript"},
     {PlumeEngineScriptIsolateLongestVectorComponentId,
      PlumeEngineScriptIsolateLongestVectorComponentVersionId,
      "/Engine/Plume/Functions/IsolateLongestVectorComponent",
@@ -303,6 +324,10 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
      PlumeEngineScriptCalculateRandomPointInConeSphereIntersectionVersionId,
      "/Engine/Plume/Functions/Math/CalculateRandomPointInConeSphereIntersection",
      "SourceArt/Plume/Functions/Math/CalculateRandomPointInConeSphereIntersection.rplumescript"},
+    {PlumeEngineScriptCentimeterMeterConversionId,
+     PlumeEngineScriptCentimeterMeterConversionVersionId,
+     "/Engine/Plume/Functions/Math/CentimeterMeterConversion",
+     "SourceArt/Plume/Functions/Math/CentimeterMeterConversion.rplumescript"},
     {PlumeEngineScriptSaturateFloatId, PlumeEngineScriptSaturateFloatVersionId,
      "/Engine/Plume/Functions/Math/SaturateFloat",
      "SourceArt/Plume/Functions/Math/SaturateFloat.rplumescript"},
@@ -389,6 +414,9 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptRemapRangeId, PlumeEngineScriptRemapRangeVersionId,
      "/Engine/Plume/Functions/V2/RemapRange",
      "SourceArt/Plume/Functions/V2/RemapRange.rplumescript"},
+    {PlumeEngineScriptApplyRotationVectorId, PlumeEngineScriptApplyRotationVectorVersionId,
+     "/Engine/Plume/Modules/Solvers/ApplyRotationVector",
+     "SourceArt/Plume/Modules/Solvers/ApplyRotationVector.rplumescript"},
     {PlumeEngineScriptInitializeParticleId, PlumeEngineScriptInitializeParticleVersionId,
      "/Engine/Plume/Modules/Spawn/Initialization/V2/InitializeParticle",
      "SourceArt/Plume/Modules/Spawn/Initialization/V2/InitializeParticle.rplumescript"},
