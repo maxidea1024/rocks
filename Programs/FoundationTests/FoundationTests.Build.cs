@@ -237,7 +237,8 @@ public abstract class TestsModule : ModuleRules
         // (Docs/Design/RocksStrata section 36.4).
         ["LevelEditor"] = ["WorldTestFixtures", "Gameplay", "Navigation"],
         // The metadata gather tests read the editor metadata fixture types (Docs/Design/Localization section 7.3 "LZ5a2d1 implementation rules").
-        ["LocalizationTools"] = ["ReflectionTestFixtures"],
+        // The text-fix-ids tests compute the expected new ids with DeriveDuplicatedTextId ("LZ5c3e2a implementation rules").
+        ["LocalizationTools"] = ["ReflectionTestFixtures", "AssetRuntime"],
         // The body gather tests encode World levels and prefab bodies with the WorldTestFixtures text actors
         // (Docs/Design/Localization section 7.3 "LZ5c3d2b implementation rules"). The editor package source tests reuse the AssetDatabase
         // test scene (AssetTestFixtures test assets, Curves values) to save level and prefab packages ("LZ5c3d2d", d2d3a). The session
