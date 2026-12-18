@@ -261,4 +261,42 @@ private:
     ROCKS_NATIVE() Allocator* allocator_;
 };
 
+// World 스크립트 객체 host의 시험 기반이다(ScriptRuntime 46장 33.12절 so-D10): Ping은 재정의 가능
+// 함수(C++ 본문은 calls를 올린다), Call은 Sparks가 부르는 엔진 함수로 시험이 꽂은 hook을 그
+// 자리에서(스크립트 실행 중) 부른다 — 실행 중 만들기·파괴·취소를 시험이 낸다. Signal은 같은 일을
+// 정적 hook으로 한다(Probe가 아닌 Sparks 클래스 — WorldService 등 — 가 부른다, self는 null).
+ROCKS_CLASS(ScriptExtensible)
+class ScriptObjectProbe : public Object {
+    ROCKS_GENERATED_BODY()
+
+public:
+    using Hook = void (*)(void* context, ObjectHandle self, int32 code) noexcept;
+
+    ROCKS_PROPERTY() int32 calls = 0;
+    // 시험이 쓰는 hook이다(리플렉션 밖).
+    ROCKS_NATIVE() Hook hook = nullptr;
+    ROCKS_NATIVE() void* hookContext = nullptr;
+    // Signal이 부르는 hook이다. 정의는 Private/FixtureState.cpp다(공개 헤더에 쓰기 가능한 정적
+    // 저장소를 두지 않는다 — BuildTargets BD29).
+    ROCKS_REFLECTIONTESTFIXTURES_API static Hook signal;
+    ROCKS_REFLECTIONTESTFIXTURES_API static void* signalContext;
+
+    ROCKS_FUNCTION(ScriptOverridable) virtual void Ping(int32 value) noexcept {
+        static_cast<void>(value);
+        ++calls;
+    }
+
+    ROCKS_FUNCTION(ScriptCallable) void Call(int32 code) noexcept {
+        if (hook != nullptr) {
+            hook(hookContext, Handle(), code);
+        }
+    }
+
+    ROCKS_FUNCTION(ScriptCallable) static void Signal(int32 code) noexcept {
+        if (signal != nullptr) {
+            signal(signalContext, ObjectHandle{}, code);
+        }
+    }
+};
+
 } // namespace rocks::reflection_fixture

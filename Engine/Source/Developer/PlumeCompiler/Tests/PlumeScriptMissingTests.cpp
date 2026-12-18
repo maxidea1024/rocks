@@ -32,9 +32,9 @@ constexpr float MissingOpOwn = 6.0f;
 constexpr uint32 MissingVec2Components = 2;
 constexpr uint32 MissingPositionComponents = 3;
 constexpr float MissingOwner[MissingPositionComponents] = {10.0f, 20.0f, 30.0f};
-// PU4f1b 리뷰 반영이 올린 컴파일러 판이다(합성 결과가 바뀜 — 캐시·쿠킹 키가 옛 결과를 쓰지
-// 않는다).
-constexpr uint32 MissingCompilerVersion = 4;
+// PU4f3a(06.12.20절 PUD116)가 올린 컴파일러 판이다(합성 결과가 바뀜 — 캐시·쿠킹 키가 옛
+// 결과를 쓰지 않는다).
+constexpr uint32 MissingCompilerVersion = 13;
 constexpr StringView MissingMass = "Particles.Mass";
 constexpr StringView MissingMassDefaultPin = "Particles.Mass Default";
 constexpr StringView MissingCounter = "Particles.Counter";
@@ -112,13 +112,17 @@ bool MissingBindingsAre(ScriptEnv& env, const PlumeMissingAttribute& missing,
     return true;
 }
 
-// 이름·타입·byte로 기본값 원소를 만든다(bindings는 binding 이름과 타입 float).
+// 이름·타입·byte로 기본값 원소를 만든다(bindings는 binding 이름과 타입 float, 핀 있는 첫
+// 접촉 — immediate·hasPin을 고르면 그 묶음).
 PlumeMissingAttribute MissingEntry(ScriptEnv& env, StringView name, PlumeTypeId type,
                                    const Array<uint8>& bytes,
-                                   std::initializer_list<StringView> bindings = {}) noexcept {
+                                   std::initializer_list<StringView> bindings = {},
+                                   bool immediate = true, bool hasPin = true) noexcept {
     PlumeMissingAttribute missing(TestAllocator());
     missing.name = env.Intern(name);
     missing.type = type;
+    missing.immediate = immediate;
+    missing.hasPin = hasPin;
     Need(static_cast<bool>(missing.defaultValue.TryAppend(bytes.View())), "missing bytes failed");
     for (const StringView binding : bindings) {
         Need(static_cast<bool>(missing.bindings.TryPushBack(
@@ -326,9 +330,9 @@ TEST(PlumeCompiler_ScriptMissingDefaultRules) {
     // UE HandleReadUnknownMissingDefault 순회: 지역 맵 읽기 연결은 그 이름을 binding으로 두고 그
     // 기본값 핀을 따라간다(안쪽 핀부터 저장 값), 외부 상수 연결은 binding에서 멈추고(byte 없음 —
     // 읽기 값은 그 외부 값), 연산 노드 연결은 핀 자신의 저장 값(없으면 빈 byte)이다. 메시지는
-    // 없다. 같은 이름 두 읽기는 처음 낮춘 읽기, 타입이 다른 두 읽기는 TypeMismatch다. 테이블에
-    // 근원이 있는 속성(Position)은 UE Binding 모드처럼 핀을 보지 않는다(저장 값이 있어도
-    // bindings·byte 없음 — 커밋이 근원 값).
+    // 없다. 같은 이름 두 읽기는 처음 낮춘 읽기, 타입이 다른 두 읽기는 TypeMismatch다. 근원이
+    // 있는 속성(Position)도 모드가 없으면 핀 저장 값이다(06.12.20절 PUD116 규칙 6 — 근원 특례
+    // 없음).
     ScriptEnv env;
     {
         ScriptDoc doc(env);
@@ -342,7 +346,9 @@ TEST(PlumeCompiler_ScriptMissingDefaultRules) {
         REQUIRE(compiled.succeeded);
         REQUIRE(compiled.attributesMissing.Size() == 1);
         CHECK(compiled.attributesMissing[0].bindings.IsEmpty());
-        CHECK(compiled.attributesMissing[0].defaultValue.IsEmpty());
+        CHECK(MissingBytesAre(compiled.attributesMissing[0].defaultValue, stored));
+        CHECK(compiled.attributesMissing[0].immediate);
+        CHECK(compiled.attributesMissing[0].hasPin);
     }
 
     {
@@ -634,8 +640,8 @@ TEST(PlumeCompiler_ScriptSpawnCommitsMissingDefaults) {
 
     for (const MissingLocal local :
          {MissingLocal::Reads, MissingLocal::Writes, MissingLocal::None}) {
-        // 지역 binding: 생성이 그 이름을 쓰기 전에 읽었으면 그 첫 읽기 기본값(UE
-        // UniqueVarToChunk), 쓰기만 했거나 쓰지 않았으면 다음(byte)이다.
+        // 지역 binding은 읽었든 썼든 다음 이름(byte)이다(UE UniqueVarToChunk는 1차 데이터셋
+        // 속성만 — 06.12.20절 PUD116 규칙 5).
         const PlumeMissingAttribute given[] = {MissingEntry(env, MissingMass, PlumeTypes::Float,
                                                             FloatBytes({MissingOtherDefault}),
                                                             {"Local.Value"})};
@@ -665,8 +671,7 @@ TEST(PlumeCompiler_ScriptSpawnCommitsMissingDefaults) {
         REQUIRE(compiled.succeeded);
         ScriptRun run(compiled, MissingRows);
         run.Execute();
-        CHECK(run.OutFloat(MissingMass, 0, 0) ==
-              (local == MissingLocal::Reads ? MissingLocalWritten : MissingOtherDefault));
+        CHECK(run.OutFloat(MissingMass, 0, 0) == MissingOtherDefault);
     }
 
     {
@@ -900,7 +905,7 @@ TEST(PlumeCompiler_SystemSpawnLinkedCustomAttribute) {
 
 TEST(PlumeCompiler_CompilerVersionFollowsMissingDefaults) {
     // 합성 결과가 바뀌어 컴파일러 판을 올렸다(컴파일 키에 들어간다 — PlumeSystemCompileKeyTests).
-    // 뒤 단계가 판을 더 올릴 수 있다(PU4f2c1 — PlumeScriptDefaultModeTests).
+    // 뒤 단계가 판을 더 올릴 수 있다.
     CHECK(PlumeCompilerVersion >= MissingCompilerVersion);
 }
 

@@ -5025,6 +5025,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::ScriptObjectProbe::calls",
+      "id": "e378334c53b44826b822a10ec021532f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::ScriptOverrideBase::calls",
       "id": "7e70d0ef07284552ab778376a32c2d1e",
       "aliases": [],
@@ -6602,6 +6609,27 @@
       "kind": "function",
       "name": "rocks::reflection_fixture::ScriptExposureTarget::Touch",
       "id": "ae96bfc8ed8b4b0197d3762007f34f47",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ScriptObjectProbe::Call",
+      "id": "d07c9f347d0e4fd594fb54b4d4c3d4ef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ScriptObjectProbe::Ping",
+      "id": "38628e77a78547848749cbc63347f278",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ScriptObjectProbe::Signal",
+      "id": "80b422ea87524d7599c203b53861e8e2",
       "aliases": [],
       "retired": false
     },
@@ -8634,6 +8662,13 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::ScriptMarker",
       "id": "d29c8d139bfe459b8c51698a2e54957f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ScriptObjectProbe",
+      "id": "2685ab6e98c34b7e9f626f14e212c3ba",
       "aliases": [],
       "retired": false
     },

@@ -3,6 +3,7 @@
 #include <AssetCooker/CookConfig.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetNugget/NuggetReflected.h>
+#include <AssetRuntime/LocalizedAssetCulture.h>
 #include <AssetRuntime/Package.generated.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/FileError.h>
@@ -237,6 +238,28 @@ Result<void> ReadCookSettings(const CookConfigContext& context, CookSettings& ou
                 return Fail(failure, CookConfigFile::CookSettings, item.field,
                             ErrorCode::InvalidArgument, static_cast<uint32>(index));
             }
+        }
+    }
+
+    // 쿠킹할 언어(Localization 6.5절 LZ5d2b): 정규화한 번역 언어 태그이고 중복이 없다(정규화
+    // 표기라 byte 비교가 같은 언어 판정이다).
+    for (usize index = 0; index < out.cultures.Size(); ++index) {
+        const LocalizedCultureFolder verdict =
+            CheckLocalizedAssetCulture(out.cultures[index].View());
+        // 중복은 item Valid(0)로 알린다 — 이름 자체는 맞다.
+        bool repeated = false;
+        for (usize before = 0; verdict == LocalizedCultureFolder::Valid && before < index;
+             ++before) {
+            repeated = repeated || out.cultures[before].View() == out.cultures[index].View();
+        }
+
+        if (verdict != LocalizedCultureFolder::Valid || repeated) {
+            if (failure != nullptr) {
+                failure->item = static_cast<uint32>(verdict);
+            }
+
+            return Fail(failure, CookConfigFile::CookSettings, CookConfigField::Cultures,
+                        ErrorCode::InvalidArgument, static_cast<uint32>(index));
         }
     }
 

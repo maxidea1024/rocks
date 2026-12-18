@@ -721,6 +721,15 @@ public:
     Result<void> FixedStep() noexcept;
     // 정지해 있는 실행 수다.
     uint32 SuspendedCount() const noexcept;
+    // instance가 시작했거나 instance를 this로 쓰는 frame이 있는 정지 실행을 취소한다(ScriptRuntime
+    // 46장 33.12절 so-D9 — 엔진이 그 객체의 대기 중 비동기를 버린다, UE AbortLatentActions). 대기를
+    // 돌려받고 frame의 Buf를 놓으며, 하위 실행(All·Race 인자)이면 부모 묶음에 알린다(Race는 남은
+    // 인자를 기다리고 All·단독은 부모도 끝난다). 실행 중에도 부를 수 있다: 지금 도는 조각과 그
+    // 조각이 아직 기다리지 않은 하위 실행(All·Race 인자를 시작하는 중 — 대기 묶음의 맨 위를
+    // 기다리는 정지 실행이 없다)은 취소하지 않는다(취소는 await 지점에서만 — SL 6.1절, 46장 so-D9).
+    // 결과는 줄어든 정지 실행 수다(번진 취소 포함). 범위 밖·붙지 않은 번호는 0이다. 사용 예:
+    //   const uint32 cancelled = session.CancelWaitingCalls(instance);
+    uint32 CancelWaitingCalls(uint32 instance) noexcept;
     // 대기 테이블의 살아 있는 항목 수다(재개·취소된 대기는 돌려받는다 — 장시간 반복에도 일정).
     uint32 WaitCount() const noexcept;
     // ---- 지연 적용·종료(SparksRuntime 2.6절 — LC6d2) ----
