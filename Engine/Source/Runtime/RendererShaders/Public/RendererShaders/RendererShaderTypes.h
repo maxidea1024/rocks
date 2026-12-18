@@ -253,6 +253,11 @@ ROCKS_SHADER_TYPE_NAME(VolumetricCloudEmptySpaceSkippingComputeType,
                        "VolumetricCloudEmptySpaceSkippingCompute");
 inline constexpr char VolumetricCloudEmptySpaceSkippingOutputName[] =
     "VolumetricCloudEmptySpaceSkippingOutput";
+// 추적 CS 두 타입(VolumetricCloudTraceCompute·VolumetricCloudTraceMinMaxCompute)의 Bool 차원
+// VOLUMETRIC_CLOUD_LOCAL_LIGHTS(44.5h절 VC7b — UE FCloudSampleLocalLights)다. 퍼뮤테이션 1이 표본마다
+// 광원 격자의 local 광원을 더하는 판이다.
+inline constexpr char VolumetricCloudTraceLocalLightsDefine[] = "VOLUMETRIC_CLOUD_LOCAL_LIGHTS";
+inline constexpr uint32 VolumetricCloudTraceLocalLightsPermutation = 1;
 // 추적 CS 둘이 읽는 지역 안개 볼륨 버퍼(44.5g절 VC8d — MeshPassParameters 멤버, 버퍼 view slot
 // 4·5)의 이름이다.
 inline constexpr char VolumetricCloudTraceLocalFogVolumeDataName[] = "cloudLocalFogVolumeData";

@@ -375,7 +375,8 @@ struct alignas(16) VolumetricCloudConstants {
     // 읽는다.
     shader::ShaderFloat4 cloudHighQuality;
     // 추적 출력(44.5g절 VC8b — UE bBlendCloudColor): (직접 배치 섞기 1·0, 추적 안 지역 안개 볼륨
-    // 1·0, holdout 덮개 누적 1·0, 0)이다. x가 1이면 추적 CS가 쓰기 대상(장면 색)을 읽어 rgb = 현재 ×
+    // 1·0, holdout 덮개 누적 1·0, local 광원 그림자 표본 수 — 44.5h절 VC7b, local 광원 퍼뮤테이션만
+    // 읽는다)이다. x가 1이면 추적 CS가 쓰기 대상(장면 색)을 읽어 rgb = 현재 ×
     // 투과율 + 구름을 쓰고 알파는 그대로 둔다. y가 1이면 추적 CS가 추적 안 안개에 지역 안개 볼륨을
     // 덮는다(VC8d — UE FCloudLocalFogVolume). z가 1이면 추적 CS가 덮개를 쓰기 slot 2에 쓴다(VC8e2 —
     // UE bAccumulateAlphaHoldOut, Mode 3). PS는 셋 다 읽지 않는다(고정 섞기, UE도 CS 전용).

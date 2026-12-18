@@ -1391,6 +1391,9 @@ private:
         // min/max 깊이 추적 CS(44.5g절 VC8c — 같은 형식 조건)다.
         MaterialPassShaders volumetricCloudMinMaxCompute;
         bool hasVolumetricCloudMinMaxCompute = false;
+        // 두 추적 CS의 local 광원 퍼뮤테이션(44.5h절 VC7b — 그 CS가 있으면 늘 있다)이다.
+        MaterialPassShaders volumetricCloudComputeLocalLights;
+        MaterialPassShaders volumetricCloudMinMaxComputeLocalLights;
         // 빈 공간 건너뛰기 CS(44.5h절 VC7a — 같은 형식 조건)다.
         MaterialPassShaders volumetricCloudEmptySpaceSkipping;
         bool hasVolumetricCloudEmptySpaceSkipping = false;
@@ -1882,6 +1885,8 @@ private:
     uint8 volumetricCloudTracePath_ = 0;
     // Mode 3 holdout 덮개를 PS 추적 갈래가 쓰지 못함을 알렸는가(44.5g절 VC8e2 — 한 번)다.
     bool volumetricCloudHoldoutReported_ = false;
+    // local 광원 표본을 PS 추적 갈래가 하지 못함을 알렸는가(44.5h절 VC7b — 한 번)다.
+    bool volumetricCloudLocalLightsReported_ = false;
     // view 출력 대상(41.6a절 RS14a): (렌더러 프레임 번호, 그래프) 쌍마다 이번에 들인 대상과 그
     // import다. 그래프는 같은 handle의 import를 합치지 않으므로(두 import의 끝 상태 전이가 겹친다)
     // 대상마다 한 번만 들이고 재사용하며, 처음 들인 view가 지운다. 쌍이 바뀌면 비운다.

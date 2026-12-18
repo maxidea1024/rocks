@@ -1192,10 +1192,16 @@ constexpr shader::ShaderTypeDesc MakeVolumetricCloudTracePixel() noexcept {
 
 constexpr shader::ShaderTypeDesc VolumetricCloudTracePixelDesc = MakeVolumetricCloudTracePixel();
 
+// 추적 CS의 local 광원 차원이다(44.5h절 VC7b — UE FCloudSampleLocalLights, 빈 공간 건너뛰기 CS는
+// 없다).
+constexpr shader::ShaderPermutationDimension VolumetricCloudTraceComputeDimensions[] = {
+    shader::ShaderPermutationDimension::Bool(VolumetricCloudTraceLocalLightsDefine)};
+
 // 볼륨 구름 추적 CS(44.5g절 VC8a)다: PS와 같은 원문·거르기·파라미터, compute 단계, UE typed UAV
-// load 조건(ShouldUseComputeForCloudTracing — GLES 형식은 컴파일하지 않는다).
-constexpr shader::ShaderTypeDesc
-MakeVolumetricCloudTraceCompute(shader::ShaderTypeName type) noexcept {
+// load 조건(ShouldUseComputeForCloudTracing — GLES 형식은 컴파일하지 않는다). localLights면 local
+// 광원 차원을 단다(VC7b).
+constexpr shader::ShaderTypeDesc MakeVolumetricCloudTraceCompute(shader::ShaderTypeName type,
+                                                                 bool localLights) noexcept {
     shader::ShaderTypeDesc desc =
         shader::MakeShaderTypeDesc(type, VolumetricCloudTraceSource, type.name,
                                    shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
@@ -1203,17 +1209,21 @@ MakeVolumetricCloudTraceCompute(shader::ShaderTypeName type) noexcept {
     desc.flags = shader::ShaderTypeMaterialShader | shader::ShaderTypeDomainSpecific;
     desc.materialShouldCompile = &VolumetricCloudTraceShouldCompile;
     desc.parameterLayouts = VolumetricCloudTraceLayouts;
+    if (localLights) {
+        desc.permutation.dimensions = VolumetricCloudTraceComputeDimensions;
+    }
+
     return desc;
 }
 
 constexpr shader::ShaderTypeDesc VolumetricCloudTraceComputeDesc =
-    MakeVolumetricCloudTraceCompute(VolumetricCloudTraceComputeType);
+    MakeVolumetricCloudTraceCompute(VolumetricCloudTraceComputeType, true);
 // min/max 깊이 추적 CS(44.5g절 VC8c — UE FCloudMinAndMaxDepth)다.
 constexpr shader::ShaderTypeDesc VolumetricCloudTraceMinMaxComputeDesc =
-    MakeVolumetricCloudTraceCompute(VolumetricCloudTraceMinMaxComputeType);
+    MakeVolumetricCloudTraceCompute(VolumetricCloudTraceMinMaxComputeType, true);
 // 빈 공간 건너뛰기 CS(44.5h절 VC7a — UE FRenderVolumetricCloudEmptySpaceSkippingCS)다.
 constexpr shader::ShaderTypeDesc VolumetricCloudEmptySpaceSkippingComputeDesc =
-    MakeVolumetricCloudTraceCompute(VolumetricCloudEmptySpaceSkippingComputeType);
+    MakeVolumetricCloudTraceCompute(VolumetricCloudEmptySpaceSkippingComputeType, false);
 
 // 볼륨 구름 그림자 맵 추적(44.5d절 VC4)이다: 추적 PS와 같은 거르기(Volume 영역)의 머티리얼 PS,
 // 파라미터는 메시 pass 넷·VolumetricCloudShadow(층 기하 포함)다.

@@ -153,6 +153,16 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
           cloudSkipping->flags == cloudCompute->flags &&
           cloudSkipping->materialShouldCompile == cloudCompute->materialShouldCompile &&
           cloudSkipping->parameterLayouts.Size() == cloudCompute->parameterLayouts.Size());
+    // local 광원(44.5h절 VC7b)은 추적 CS 두 타입의 Bool 차원 하나이고 빈 공간 건너뛰기 CS는 없다.
+    for (const shader::ShaderTypeDesc* traced : {cloudCompute, cloudMinMax}) {
+        REQUIRE(traced->permutation.dimensions.Size() == 1);
+        CHECK(traced->permutation.dimensions[0].kind == shader::ShaderPermutationKind::Bool &&
+              traced->permutation.dimensions[0].defineName ==
+                  StringView(render::VolumetricCloudTraceLocalLightsDefine));
+    }
+
+    CHECK(cloudSkipping->permutation.dimensions.Size() == 0 &&
+          render::VolumetricCloudTraceLocalLightsPermutation == 1u);
     // min/max 엔진 PS는 같은 원문의 다른 진입점이고, 합성 표본별 판은 MSAA 퍼뮤테이션이다.
     const char* const cloudMinMaxPixels[] = {
         "VolumetricCloudDepthMinMaxPixel",         "VolumetricCloudDepthMinMaxReducePixel",

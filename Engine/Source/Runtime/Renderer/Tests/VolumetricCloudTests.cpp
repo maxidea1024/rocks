@@ -577,6 +577,8 @@ TEST(Renderer_VolumetricCloudSettingsFromCVars) {
     CHECK(!cloud.emptySpaceSkipping && cloud.emptySpaceSkippingVolumeDepthKm == 40.0f &&
           cloud.emptySpaceSkippingStartTracingSliceBias == 0.0f &&
           cloud.emptySpaceSkippingSampleCorners);
+    // local 광원 표본(44.5h절 VC7b — UE 기본 끔·그림자 표본 12).
+    CHECK(!cloud.localLightsSampling && cloud.localLightsShadowSampleCount == 12.0f);
     // 반투명 위 구름 soft blending(44.5f절 VC6h2 — UE 기본 0.5 km).
     CHECK(cloud.softBlendingDistanceOnTranslucentKm == 0.5f);
     // 늦은 안개의 반투명 위 구름(44.5f절 VC6h3 — UE 기본 0).
@@ -828,6 +830,8 @@ TEST(Renderer_VolumetricCloudConstants) {
           constants.cloudEmptySpaceSkipping.y == 0.0f &&
           constants.cloudEmptySpaceSkipping.z == 1.0f &&
           constants.cloudEmptySpaceSkipping.w == 0.0f);
+    // 추적 출력 w는 local 광원 그림자 표본 수다(44.5h절 VC7b — 기본 12).
+    CHECK(constants.cloudTraceOutput.x == 0.0f && constants.cloudTraceOutput.w == 12.0f);
     CHECK(CloudNear(constants.cloudLayerCenterKm.z, -6361.0, 1.0e-3) &&
           CloudNear(constants.cloudLayerCenterKm.w, 6360.0, 1.0e-3));
     CHECK(CloudNear(constants.cloudLayerRadiiKm.x, 6365.0, 1.0e-3) &&
@@ -1366,6 +1370,21 @@ TEST(VolumetricCloud_TraceUsesCompute) {
     render::ApplyVolumetricCloudTraceOutput(constants, false, false, true);
     CHECK(constants.cloudTraceOutput.x == 0.0f && constants.cloudTraceOutput.y == 0.0f &&
           constants.cloudTraceOutput.z == 1.0f && constants.cloudTraceOutput.w == 0.0f);
+    // w(local 광원 그림자 표본 수 — 44.5h절 VC7b)는 Apply가 둔다.
+    constants.cloudTraceOutput.w = 12.0f;
+    render::ApplyVolumetricCloudTraceOutput(constants, true, true, false);
+    CHECK(constants.cloudTraceOutput.x == 1.0f && constants.cloudTraceOutput.y == 1.0f &&
+          constants.cloudTraceOutput.z == 0.0f && constants.cloudTraceOutput.w == 12.0f);
+    // local 광원 그림자 표본 수는 0–128로 자르고, 퍼뮤테이션은 요청 ∧ CS면 1이다.
+    render::VolumetricCloudSettings localLights;
+    CHECK(render::VolumetricCloudLocalLightsShadowSampleCount(localLights) == 12.0f);
+    localLights.localLightsShadowSampleCount = 200.0f;
+    CHECK(render::VolumetricCloudLocalLightsShadowSampleCount(localLights) == 128.0f);
+    localLights.localLightsShadowSampleCount = -1.0f;
+    CHECK(render::VolumetricCloudLocalLightsShadowSampleCount(localLights) == 0.0f);
+    CHECK(render::VolumetricCloudTraceLocalLightsPermutationId(true, true) == 1u);
+    CHECK(render::VolumetricCloudTraceLocalLightsPermutationId(true, false) == 0u);
+    CHECK(render::VolumetricCloudTraceLocalLightsPermutationId(false, true) == 0u);
 
     // 빈 공간 건너뛰기(44.5h절 VC7a): 요청 ∧ CS ∧ 머티리얼 CS 있음이다. slice 깊이는 max(1, 부피
     // 깊이) km ÷ 64다.

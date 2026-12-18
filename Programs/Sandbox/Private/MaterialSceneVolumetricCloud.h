@@ -231,7 +231,11 @@ enum class VolumetricCloudSceneMode : rocks::uint8 {
     // render.volumetric_cloud.empty_space_skipping을 켜고 구름을 빈 공간 출력 노드 머티리얼(모든
     // slice에 매질 — M_VolumeEmptySpaceFull, 매질 없음 — M_VolumeEmptySpaceNone)로 바꾼 run이다.
     CloudEmptySpaceFull,
-    CloudEmptySpaceNone
+    CloudEmptySpaceNone,
+    // 장면 CL local 광원(44.5h절 VC7b): 구름 run(Cloud)에 층 바닥 50 m 아래 point light를 두고 CVar
+    // render.volumetric_cloud.enable_local_lights_sampling을 켠 run과 끈 run이다.
+    CloudLocalLight,
+    CloudLocalLightOff
 };
 
 // 장면 CL MSAA run의 요청 표본 수다(44.5f절 VC6g).
@@ -277,6 +281,18 @@ inline constexpr rocks::uint32 VolumetricCloudEmptySpaceSceneRunCount = 2;
 constexpr bool VolumetricCloudSceneEmptySpace(VolumetricCloudSceneMode mode) noexcept {
     return mode == VolumetricCloudSceneMode::CloudEmptySpaceFull ||
            mode == VolumetricCloudSceneMode::CloudEmptySpaceNone;
+}
+
+// 장면 CL local 광원 run 수, 광원을 두는 run인가, 그 광원(cm·선형 색·반경 — 바닥 1 km 층 아래 50 m,
+// 산란 배율 1, 그림자 없음)이다(44.5h절 VC7b).
+inline constexpr rocks::uint32 VolumetricCloudLocalLightSceneRunCount = 2;
+inline const rocks::Vec3d VolumetricCloudLocalLightPosition(0.0, 0.0, 95000.0);
+inline constexpr double VolumetricCloudLocalLightLevel = 1.0e8;
+inline constexpr double VolumetricCloudLocalLightRadius = 200000.0;
+
+constexpr bool VolumetricCloudSceneLocalLight(VolumetricCloudSceneMode mode) noexcept {
+    return mode == VolumetricCloudSceneMode::CloudLocalLight ||
+           mode == VolumetricCloudSceneMode::CloudLocalLightOff;
 }
 
 // 장면 CL 구름 holdout run 수다(44.5f절 VC6i).
@@ -843,6 +859,16 @@ void CheckVolumetricCloudComputeScene(
 // 같다. 허용은 VC8a 대조와 같다(텍셀마다 상대 1%·절대 1e-3 × 노출, 어긋남 1% 이하).
 void CheckVolumetricCloudEmptySpaceScene(
     const VolumetricCloudSceneReadback (&runs)[VolumetricCloudEmptySpaceSceneRunCount],
+    const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount],
+    VolumetricCloudSceneCheck check) noexcept;
+
+// 장면 CL local 광원 run 둘(44.5h절 VC7b — CloudLocalLight·Off)을 구름 run(cloudRuns 1)과 대조한다.
+// 켬 run만 CVar 표지가 켜져 있다. 끔 run은 추적 텍스처가 구름 run과 같다(광원은 Unlit 상자·빈 하늘에
+// 닿지 않는다). 켬 run은 CS 추적이면 투과율이 구름 run과 같고(1e-3), G 휘도가 구름 run보다 어두운
+// 텍셀이 없으며(1e-3 × 노출), 텍셀 10% 이상이 1e-3 × 노출보다 밝다(구름 run의 바닥 표본은 해가 닿지
+// 않아 발광 R뿐이다). PS 추적(OpenGL)이면 구름 run과 같다. 어긋남 허용은 VC8a 대조와 같다(1%).
+void CheckVolumetricCloudLocalLightScene(
+    const VolumetricCloudSceneReadback (&runs)[VolumetricCloudLocalLightSceneRunCount],
     const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount],
     VolumetricCloudSceneCheck check) noexcept;
 

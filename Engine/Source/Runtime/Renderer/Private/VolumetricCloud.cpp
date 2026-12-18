@@ -453,6 +453,12 @@ void ApplyVolumetricCloudHighQualityAerialPerspective(VolumetricCloudConstants& 
     constants.cloudHighQuality = CloudFloat4(1.0, skyInMainPass ? 1.0 : 0.0, 0.0, 0.0);
 }
 
+float
+VolumetricCloudLocalLightsShadowSampleCount(const VolumetricCloudSettings& settings) noexcept {
+    return math::Clamp(settings.localLightsShadowSampleCount, 0.0f,
+                       VolumetricCloudMaxLocalLightsShadowSampleCount);
+}
+
 double
 VolumetricCloudEmptySpaceSkippingSliceDepthCm(const VolumetricCloudSettings& settings) noexcept {
     const double volumeKm =
@@ -464,9 +470,11 @@ VolumetricCloudEmptySpaceSkippingSliceDepthCm(const VolumetricCloudSettings& set
 
 void ApplyVolumetricCloudTraceOutput(VolumetricCloudConstants& constants, bool blendSceneColor,
                                      bool localFogVolumes, bool accumulateHoldout) noexcept {
+    // w는 local 광원 그림자 표본 수(44.5h절 VC7b — ComputeVolumetricCloudConstants)라 둔다.
     constants.cloudTraceOutput =
         CloudFloat4(blendSceneColor ? 1.0 : 0.0, localFogVolumes ? 1.0 : 0.0,
-                    accumulateHoldout ? 1.0 : 0.0, 0.0);
+                    accumulateHoldout ? 1.0 : 0.0,
+                    static_cast<double>(constants.cloudTraceOutput.w));
 }
 
 bool VolumetricCloudFogsCloudOnTranslucent(const VolumetricCloudSettings& settings,
@@ -554,6 +562,10 @@ VolumetricCloudConstants ComputeVolumetricCloudConstants(
         CloudFloat4(VolumetricCloudEmptySpaceSkippingSliceDepthCm(settings),
                     static_cast<double>(settings.emptySpaceSkippingStartTracingSliceBias),
                     settings.emptySpaceSkippingSampleCorners ? 1.0 : 0.0, 0.0);
+    // 추적 출력 칸은 렌더러가 갈래마다 ApplyVolumetricCloudTraceOutput으로 xyz를 채운다. w는 local
+    // 광원 그림자 표본 수다(44.5h절 VC7b — local 광원 퍼뮤테이션만 읽는다).
+    constants.cloudTraceOutput = CloudFloat4(
+        0.0, 0.0, 0.0, static_cast<double>(VolumetricCloudLocalLightsShadowSampleCount(settings)));
     constants.cloudGroundAlbedo = CloudFloat4(cloud.groundAlbedo, 0.0);
     constants.cloudLight0Direction =
         CloudFloat4(view.lights[0].toLight, view.lights[0].enabled ? 1.0 : 0.0);

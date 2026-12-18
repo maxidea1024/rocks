@@ -116,6 +116,10 @@ inline constexpr float VolumetricCloudDefaultEmptySpaceSkippingVolumeDepthKm = 4
 inline constexpr float VolumetricCloudMinEmptySpaceSkippingVolumeDepthKm = 1.0f;
 inline constexpr uint32 VolumetricCloudEmptySpaceSkippingSliceCount = 64;
 inline constexpr uint32 VolumetricCloudEmptySpaceSkippingResolution = 32;
+// local 광원 그림자 표본 수 기본값과 상한이다(44.5h절 VC7b — UE
+// r.VolumetricCloud.LocalLights.ShadowSampleCount 12, clamp 0–128).
+inline constexpr float VolumetricCloudDefaultLocalLightsShadowSampleCount = 12.0f;
+inline constexpr float VolumetricCloudMaxLocalLightsShadowSampleCount = 128.0f;
 inline constexpr double VolumetricCloudSkyCaptureMaxEmissive = 64512.0;
 
 // 설정(render.volumetric_cloud.*)이다.
@@ -160,6 +164,12 @@ struct VolumetricCloudSettings {
     float emptySpaceSkippingVolumeDepthKm = VolumetricCloudDefaultEmptySpaceSkippingVolumeDepthKm;
     float emptySpaceSkippingStartTracingSliceBias = 0.0f;
     bool emptySpaceSkippingSampleCorners = true;
+    // local 광원 표본(44.5h절 VC7b — UE r.VolumetricCloud.EnableLocalLightsSampling, 기본 끔)이다.
+    // 켜면 추적 CS가 표본마다 광원 격자의 local 광원(산란 배율 > 0)을 광원까지 그림자 행진해 더한다
+    // (PS 추적은 하지 않는다 — UE도 CS 전용). 그림자 표본 수(UE .LocalLights.ShadowSampleCount
+    // 12 — 쓸 때 0–128)다.
+    bool localLightsSampling = false;
+    float localLightsShadowSampleCount = VolumetricCloudDefaultLocalLightsShadowSampleCount;
     // 구름 안개(44.5f절 VC6b): 늦게 적용(합성 PS — UE r.VolumetricCloud.ApplyFogLate, 기본 켬, VRT
     // Mode 0일 때만)과 모든 추적 픽셀에 적용(UE r.VolumetricCloud.ApplyFogOnAllPixel, 기본 끔)이다.
     bool applyFogLate = true;
@@ -509,6 +519,10 @@ constexpr bool VolumetricCloudSceneColorStorage(bool directBlend, uint32 sampleC
 ROCKS_RENDERER_API double
 VolumetricCloudEmptySpaceSkippingSliceDepthCm(const VolumetricCloudSettings& settings) noexcept;
 
+// local 광원 그림자 표본 수다(44.5h절 VC7b — UE clamp(CVar, 0, 128)). 예: 기본 12, 200이면 128이다.
+ROCKS_RENDERER_API float
+VolumetricCloudLocalLightsShadowSampleCount(const VolumetricCloudSettings& settings) noexcept;
+
 // 빈 공간 건너뛰기를 하는가다(44.5h절 VC7a — UE ShouldUseComputeCloudEmptySpaceSkipping ∧ 반사 아님):
 // 요청(설정 켬 ∧ 반사·하늘빛 capture view 아님 — VolumetricCloudTraceInputs::emptySpaceSkipping) ∧
 // 추적 CS 갈래(VolumetricCloudTraceUsesCompute) ∧ 머티리얼에 빈 공간 건너뛰기 CS 있음. 예:
@@ -516,6 +530,14 @@ VolumetricCloudEmptySpaceSkippingSliceDepthCm(const VolumetricCloudSettings& set
 constexpr bool VolumetricCloudUsesEmptySpaceSkipping(bool requested, bool compute,
                                                      bool shader) noexcept {
     return requested && compute && shader;
+}
+
+// 추적 CS 퍼뮤테이션이다(44.5h절 VC7b — UE FCloudSampleLocalLights): local 광원 요청 ∧ CS 갈래면
+// 1(RendererShaders VolumetricCloudTraceLocalLightsPermutation), 아니면 0이다. PS 갈래는 퍼뮤테이션이
+// 없다(렌더러가 Warning 한 번). 예: VolumetricCloudTraceLocalLightsPermutationId(true, false)는 0이다.
+constexpr uint32 VolumetricCloudTraceLocalLightsPermutationId(bool requested,
+                                                              bool compute) noexcept {
+    return requested && compute ? 1u : 0u;
 }
 
 // 추적 출력 칸(44.5g절 VC8b — cloudTraceOutput)을 싣는다. blendSceneColor는 추적이 장면 색에 바로

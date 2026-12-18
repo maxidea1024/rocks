@@ -9735,6 +9735,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 traceInputs.skyIrradiance = sky.irradiance;
                 traceInputs.blueNoise = blueNoise.Value();
                 traceInputs.lightData = lightGridOutput.lightDataView;
+                // local 광원 표본(44.5h절 VC7b — UE는 실시간 sky capture만 뺀다, 이 경로가 아니다)이다.
+                traceInputs.lightGrid = lightGridOutput.gridView;
+                traceInputs.localLights = view.volumetricCloudSettings.localLightsSampling;
                 traceInputs.shadowAtlas = sampledAtlas;
                 traceInputs.aerialPerspective = skyAerialPerspective;
                 // 대기가 없으면 분리 볼륨 자리도 빈 볼륨이다(셰이더가 읽지 않는다).

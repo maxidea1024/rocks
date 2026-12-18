@@ -510,6 +510,20 @@ constinit CVar<int32> VolumetricCloudEmptySpaceSkippingSampleCornersVar =
               "its center (UE r.VolumetricCloud.EmptySpaceSkipping.SampleCorners).")
         .Range(0, 1);
 
+constinit CVar<int32> VolumetricCloudEnableLocalLightsSamplingVar =
+    cvar::Var("render.volumetric_cloud.enable_local_lights_sampling", 0)
+        .Help("Light volumetric clouds with the local lights of the light grid while tracing "
+              "with the compute shader (expensive, for cinematics — UE "
+              "r.VolumetricCloud.EnableLocalLightsSampling).")
+        .Range(0, 1);
+
+constinit CVar<float> VolumetricCloudLocalLightsShadowSampleCountVar =
+    cvar::Var("render.volumetric_cloud.local_lights.shadow_sample_count",
+              VolumetricCloudDefaultLocalLightsShadowSampleCount)
+        .Help("Volumetric shadow samples marched toward each local light lighting a cloud sample "
+              "(used between 0 and 128 — UE r.VolumetricCloud.LocalLights.ShadowSampleCount).")
+        .Range(0.0f, 65504.0f);
+
 constinit CVar<int32> VolumetricCloudApplyFogLateVar =
     cvar::Var("render.volumetric_cloud.apply_fog_late", 1)
         .Help("Apply the height fog, local fog volumes and volumetric fog over clouds when "
@@ -1088,6 +1102,8 @@ VolumetricCloudSettings VolumetricCloudSettingsFromCVars() noexcept {
         VolumetricCloudHighQualityAerialPerspectiveVar.Get() != 0;
     settings.disableCompute = VolumetricCloudDisableComputeVar.Get() != 0;
     settings.emptySpaceSkipping = VolumetricCloudEmptySpaceSkippingVar.Get() != 0;
+    settings.localLightsSampling = VolumetricCloudEnableLocalLightsSamplingVar.Get() != 0;
+    settings.localLightsShadowSampleCount = VolumetricCloudLocalLightsShadowSampleCountVar.Get();
     settings.emptySpaceSkippingVolumeDepthKm =
         VolumetricCloudEmptySpaceSkippingVolumeDepthVar.Get();
     settings.emptySpaceSkippingStartTracingSliceBias =

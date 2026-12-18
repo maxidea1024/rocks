@@ -190,6 +190,9 @@ struct VolumetricCloudTraceInputs {
     GraphTexture cloudShadowMaps[VolumetricCloudShadowMaxLights];
     GraphBufferView lightData;
     GraphTexture shadowAtlas;
+    // view light grid(44.5h절 VC7b — local 광원 퍼뮤테이션만 읽는다, localLights면 null이 아니어야
+    // 한다)다.
+    GraphBufferView lightGrid;
     // 카메라 AP 볼륨(44.5f절 VC6a — 대기가 없으면 빈 볼륨, 셰이더가 읽지 않는다)과 Mie·Rayleigh
     // 분리 AP 볼륨(VC6a2 — 분리하지 않으면 읽지 않는 자리)이다.
     GraphTexture aerialPerspective;
@@ -221,6 +224,11 @@ struct VolumetricCloudTraceInputs {
     // 건너뛰기 CS가 있으면 추적 앞에 그 pass를 넣고 추적 CS가 앞 깊이를 읽는다
     // (VolumetricCloudUsesEmptySpaceSkipping). 아니면 추적 CS는 1 × 1 검정을 읽는다.
     bool emptySpaceSkipping = false;
+    // local 광원 표본을 요청하는가다(44.5h절 VC7b — 렌더러가 VolumetricCloudSettings::
+    // localLightsSampling으로 준다). CS 갈래면 추적 CS의 local 광원 퍼뮤테이션
+    // (VolumetricCloudTraceLocalLightsPermutationId)이 lightGrid를 읽고, PS 갈래면 렌더러가 Warning
+    // 한 번이고 local 광원 없이 추적한다.
+    bool localLights = false;
     // 1/4 min/max 장면 깊이(44.5g절 VC8c — AddVolumetricCloudDepthMinMaxPasses)다. 있으면 min/max
     // 추적 CS로 그리고(halfDepth는 장면 깊이 — 읽지 않는다) 결과에 closest(secondary)가 있다.
     // 렌더러는 RendererGpu::VolumetricCloudTraceMinMax가 참일 때만 넣는다(아니면 InvalidArgument).

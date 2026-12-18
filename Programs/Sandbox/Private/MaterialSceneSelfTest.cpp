@@ -6902,6 +6902,9 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     desc.volumetricCloud.highQualityAerialPerspective = VolumetricCloudSceneHighQuality(mode);
     // 빈 공간 run(44.5h절 VC7a)은 CVar render.volumetric_cloud.empty_space_skipping을 켠다.
     desc.volumetricCloud.emptySpaceSkipping = VolumetricCloudSceneEmptySpace(mode);
+    // local 광원 켬 run(44.5h절 VC7b)은 CVar render.volumetric_cloud.enable_local_lights_sampling을
+    // 켠다.
+    desc.volumetricCloud.localLightsSampling = mode == VolumetricCloudSceneMode::CloudLocalLight;
     // PS 강제 run(44.5g절 VC8a)은 CVar render.volumetric_cloud.disable_compute를 켠다.
     desc.volumetricCloud.disableCompute = mode == VolumetricCloudSceneMode::CloudPixelShader ||
                                           mode == VolumetricCloudSceneMode::CloudOrthoPixelShader;
@@ -7057,8 +7060,20 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     instances[1].desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
     usize instanceCount = VolumetricCloudSceneOpaqueCaster(mode) ? 2 : 1;
     instanceCount = atmosphere ? 0 : instanceCount;
-    const render::RenderLightAdd light{render::RenderLightId{SlotHandle{0, 1}},
-                                       VolumetricCloudSceneSun(mode)};
+    // local 광원 run(44.5h절 VC7b)은 층 아래 point light를 더한다.
+    render::RenderLightDesc localLight;
+    localLight.kind = render::RenderLightKind::Point;
+    localLight.position = VolumetricCloudLocalLightPosition;
+    localLight.color = Vec3d(VolumetricCloudLocalLightLevel, VolumetricCloudLocalLightLevel,
+                             VolumetricCloudLocalLightLevel);
+    localLight.attenuationRadius = VolumetricCloudLocalLightRadius;
+    localLight.cosOuterCone = render::RenderPointLightCosOuterCone;
+    localLight.invCosConeDifference = render::RenderPointLightInvCosConeDifference;
+    localLight.volumetricScatteringIntensity = 1.0f;
+    const render::RenderLightAdd lights[] = {
+        {render::RenderLightId{SlotHandle{0, 1}}, VolumetricCloudSceneSun(mode)},
+        {render::RenderLightId{SlotHandle{1, 1}}, localLight}};
+    const usize lightCount = VolumetricCloudSceneLocalLight(mode) ? 2 : 1;
     render::ViewDesc view;
     view.id = render::ViewId{SlotHandle{0, 1}};
     view.cameraLocation = VolumetricCloudSceneCamera(mode);
@@ -7088,7 +7103,7 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
     packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
     packet.changes.adds = Span<const render::RenderInstanceAdd>(instances, instanceCount);
-    packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
+    packet.changes.lightAdds = Span<const render::RenderLightAdd>(lights, lightCount);
     const bool withCloud = !VolumetricCloudSceneWithoutCloud(mode);
     // 안개 run(44.5f절 VC6b)이다.
     if (VolumetricCloudSceneFog(mode)) {
@@ -16668,6 +16683,20 @@ ROCKS_NOINLINE void RunVolumetricCloudEmptySpaceScenes(
     CheckVolumetricCloudEmptySpaceScene(runs, cloudRuns, &Check);
 }
 
+// 장면 CL local 광원 run 둘(44.5h절 VC7b)이다. cloudRuns는 구름 없음·구름 run이 든 기본 묶음이다.
+ROCKS_NOINLINE void RunVolumetricCloudLocalLightScenes(
+    const VolumetricCloudSceneTarget& target,
+    const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount]) noexcept {
+    VolumetricCloudSceneReadback runs[] = {VolumetricCloudSceneReadback(target.allocator),
+                                           VolumetricCloudSceneReadback(target.allocator)};
+    const VolumetricCloudSceneMode modes[] = {VolumetricCloudSceneMode::CloudLocalLight,
+                                              VolumetricCloudSceneMode::CloudLocalLightOff};
+    static_assert(sizeof(modes) / sizeof(modes[0]) == VolumetricCloudLocalLightSceneRunCount);
+    RunVolumetricCloudSceneModes(target, modes, runs);
+
+    CheckVolumetricCloudLocalLightScene(runs, cloudRuns, &Check);
+}
+
 // 장면 CL 볼륨 렌더 타깃 Mode 3·2 run 둘(44.5g절 VC8e1)과 Mode 3 holdout run(VC8e2)이다.
 // cloudRuns는 구름 없음·구름 run이 든 기본 묶음이다.
 ROCKS_NOINLINE void RunVolumetricCloudRenderTargetScenes(
@@ -17058,6 +17087,7 @@ ROCKS_NOINLINE void RunVolumetricCloudScenes(graphics::Device& device, Allocator
     RunVolumetricCloudComputeScene(target, cloudRuns);
     RunVolumetricCloudRenderTargetScenes(target, cloudRuns);
     RunVolumetricCloudEmptySpaceScenes(target, cloudRuns);
+    RunVolumetricCloudLocalLightScenes(target, cloudRuns);
 }
 
 // 장면 LF(지역 안개 볼륨 — 40.5e절 LFV1·40.5f절 LFV2·44.5f절 VC6c1): 볼륨 하나·겹침·우선순위·빈

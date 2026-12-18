@@ -15,6 +15,8 @@
 // 빈 공간 건너뛰기(44.5h절 VC7a — UE FRenderVolumetricCloudEmptySpaceSkippingCS)는 CS 진입점
 // VolumetricCloudEmptySpaceSkippingCompute다: view 32 × 32 칸마다 깊이 slice 64개에서 머티리얼 출력(ContainsMatter)을 보고
 // 매질이 시작하는 깊이(km)를 쓴다. 추적 CS는 머티리얼에 그 출력이 있으면 그 깊이 앞을 건너뛴다.
+// local 광원(44.5h절 VC7b — UE CLOUD_SAMPLE_LOCAL_LIGHTS)은 추적 CS 두 진입점의 퍼뮤테이션 VOLUMETRIC_CLOUD_LOCAL_LIGHTS다:
+// 산란이 있는 표본마다 광원 격자 셀의 local 광원을 광원까지 그림자 행진해 항마다 광원 합에 더한다.
 // CPU 참조는 Renderer/VolumetricCloud.h EvaluateVolumetricCloudLayerReference다. 표본 위치는 TMin + (i + jitter)·step이고 주
 // view의 jitter는 파란 잡음(UE :796–805 — 44.5c절), 그 밖은 0.5다.
 
@@ -38,6 +40,26 @@
 
 #include "/Engine/Private/Material/MaterialContext.rsh"
 #include "/Engine/Private/BasePass/MaterialPassSupply.rsh"
+
+// local 광원 퍼뮤테이션(44.5h절 VC7b — 추적 CS 두 타입의 Bool 차원, 나머지 진입점은 정의하지 않는다)이다.
+#ifndef VOLUMETRIC_CLOUD_LOCAL_LIGHTS
+#define VOLUMETRIC_CLOUD_LOCAL_LIGHTS 0
+#endif
+
+#if VOLUMETRIC_CLOUD_LOCAL_LIGHTS
+// 광원 데이터·격자(UE LightGridCommon·DeferredLightingCommon — VolumetricCloud.usf:194–199)다. 볼륨 산란 배율을 읽는다.
+#define DIRECT_LIGHTING_LIGHT_DATA forwardLight_lightData
+#define DIRECT_LIGHTING_LIGHT_GRID forwardLight_lightGrid
+#define DIRECT_LIGHTING_SHADOW_ATLAS forwardLight_shadowAtlas
+#define DIRECT_LIGHTING_SHADOW_SAMPLER forwardLight_shadowAtlasSampler
+#define SUBSURFACE_PROFILE_ATLAS forwardLight_subsurfaceProfileAtlas
+#define DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS forwardLight_lightProfileAtlas
+#define DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS_SAMPLER forwardLight_lightProfileAtlasSampler
+#define DIRECT_LIGHTING_RECT_ATLAS forwardLight_rectLightAtlas
+#define DIRECT_LIGHTING_RECT_ATLAS_SAMPLER forwardLight_rectLightAtlasSampler
+#define DIRECT_LIGHTING_VOLUMETRIC 1
+#include "/Engine/Private/Lighting/DirectLighting.rsh"
+#endif
 #include "/Engine/Generated/RendererShaders/SkyLightConstants.rsh"
 #include "/Engine/Generated/RendererShaders/VolumetricCloudConstants.rsh"
 #include "/Engine/Generated/RendererShaders/CloudShadowSamplingConstants.rsh"
@@ -418,6 +440,101 @@ void VolumetricCloudBeginInputs(float4 svPosition, float3 origin, float3 directi
     VolumetricCloudInputs.screenPosition = mul(float4(origin + direction, 1.0), translatedWorldToClip);
 }
 
+#if VOLUMETRIC_CLOUD_LOCAL_LIGHTS
+// 표본 하나의 local 광원 산란 휘도(항 0·1·2 — 위상 포함, 산란 계수 전)다(44.5h절 VC7b — UE VolumetricCloud.usf:1236–1352).
+// translated는 표본 위치, scenePixel은 추적 픽셀의 장면 픽셀(view 원점 기준), extinctionFactor1·2는 주 행진의 항 1·2 소멸
+// 배율이다. 광원 격자 셀의 local 광원 가운데 볼륨 산란 배율 > 0만 보고, 감쇠는 UE GetLocalLightAttenuation × IntegrateLight
+// (capsule DistBiasSqr 1·rect)이며, 광원까지 cloudTraceOutput.w개 그림자 표본(s = 0.5, 1.5, … — UE 식 그대로 선형)의 소멸로
+// 항마다 투과율을 낸다. 머티리얼 공급 값을 덮어쓴다(호출 뒤에는 공급 값을 읽지 않는다).
+void VolumetricCloudLocalLights(float3 translated, float2 scenePixel, float extinctionFactor1, float extinctionFactor2,
+                                out float3 octave0, out float3 octave1, out float3 octave2) {
+    octave0 = float3(0.0, 0.0, 0.0);
+    octave1 = float3(0.0, 0.0, 0.0);
+    octave2 = float3(0.0, 0.0, 0.0);
+    const uint localCount = forwardLightCounts.y;
+    if (localCount == 0u) {
+        return;
+    }
+
+    // 격자 셀은 장면 픽셀과 표본의 view 깊이다(UE ComputeLightGridCellIndex(PixelPos, SceneDepth) — 넘침이면 전부).
+    const uint directionalCount = forwardLightCounts.x;
+    const float viewDepth = mul(float4(translated, 1.0), translatedWorldToView).z;
+    const uint gridCell = ForwardLightGridCell(float4(scenePixel + viewRectMin, 0.0, 1.0), viewDepth);
+    const uint cellCount = lightGridSize.x * lightGridSize.y * lightGridSize.z;
+    const uint start = DIRECT_LIGHTING_LIGHT_GRID[gridCell * ForwardLightGridHeaderUints];
+    const uint packed = DIRECT_LIGHTING_LIGHT_GRID[gridCell * ForwardLightGridHeaderUints + 1u];
+    const bool overflow = (packed & ForwardLightGridOverflowBit) != 0u;
+    const uint iterations = overflow ? localCount : packed;
+    const uint headerCells = cellCount * (reflectionCaptureParameters.y > 0u ? 2u : 1u);
+    const uint listBase = headerCells * ForwardLightGridHeaderUints + start;
+    const float shadowSteps = cloudTraceOutput.w;
+    [loop] for (uint entry = 0u; entry < iterations; ++entry) {
+        const uint lightIndex = directionalCount + (overflow ? entry : DIRECT_LIGHTING_LIGHT_GRID[listBase + entry]);
+        const ForwardLight light = LoadForwardLight(lightIndex);
+        if (!(light.volumetricScatteringIntensity > 0.0)) {
+            continue;
+        }
+
+        // UE GetLocalLightAttenuation(반경·spot·rect 면 뒤)이다.
+        const float3 toLight = light.position - translated;
+        const float distSqr = dot(toLight, toLight);
+        const float3 L = toLight * rsqrt(max(distSqr, 1.0e-8));
+        const bool inverseSquared = light.falloffExponent == 0.0;
+        float mask = inverseSquared ? Pow2(saturate(1.0 - Pow2(distSqr * Pow2(light.invRadius))))
+                                    : pow(1.0 - saturate(distSqr * Pow2(light.invRadius)), light.falloffExponent);
+        if (light.kind == ForwardLightKindSpot) {
+            mask *= Pow2(saturate((dot(L, light.direction) - light.cosOuterCone) * light.invCosConeDifference));
+        }
+
+        if (light.kind == ForwardLightKindRect && dot(light.direction, L) < 0.0) {
+            mask = 0.0;
+        }
+
+        // UE IntegrateLight: rect는 보이는 사각형의 Lambert 조도(barn door가 다 가리면 0), capsule은 선·점 falloff
+        // (DistBiasSqr 1 — CapsuleDistanceBiasSqr, 역제곱이 아니면 1)다.
+        float lighting = 0.0;
+        if (light.kind == ForwardLightKindRect) {
+            const RectLightRect rect = MakeRectLightRect(toLight, light.direction, light.tangent, light.sourceRadius,
+                                                         light.sourceLength, light.rectBarnCosAngle, light.rectBarnLength,
+                                                         light.rectAtlasUv, light.rectAtlasMaxMip);
+            if (RectLightVisible(rect)) {
+                float NoL = 0.0;
+                RectIrradianceLambert(L, rect, lighting, NoL);
+            }
+        } else {
+            lighting = MakeForwardAreaLight(toLight, light, L, L, 1.0, inverseSquared).falloff;
+        }
+
+        const float attenuation = lighting * mask;
+        if (!(attenuation > 0.0)) {
+            continue;
+        }
+
+        const float3 combined = light.color * (attenuation * light.volumetricScatteringIntensity * VolumetricCloudIsotropicPhase);
+        // 광원까지 그림자 행진(UE :1286–1325 — 층 밖 표본은 소멸 0)이다. 표본 수 0이면 투과율 1이다(UE는 0 × ∞).
+        float3 depth = float3(0.0, 0.0, 0.0);
+        float dtMeters = 0.0;
+        if (shadowSteps > 0.0) {
+            const float lengthCm = sqrt(distSqr);
+            const float3 toLightDirection = toLight / max(1.0e-5, lengthCm);
+            dtMeters = lengthCm * VolumetricCloudCentimetersToMeters / shadowSteps;
+            for (float shadowT = 0.5; shadowT < shadowSteps; shadowT += 1.0) {
+                const float3 shadowPosition = translated + toLightDirection * (lengthCm * (shadowT / shadowSteps));
+                if (VolumetricCloudUpdate(shadowPosition, 0.0, 0.0) > 0.0 && VolumetricCloudPassNormAltitude > 0.0 &&
+                    VolumetricCloudPassNormAltitude < 1.0) {
+                    const SurfaceAttributes shadowSurface = EvaluateMaterialSurface(VolumetricCloudInputs);
+                    depth += clamp(shadowSurface.subsurfaceColor, 0.0, VolumetricCloudMaxCoefficient);
+                }
+            }
+        }
+
+        octave0 += combined * exp(-depth * dtMeters);
+        octave1 += combined * exp(-depth * (extinctionFactor1 * dtMeters));
+        octave2 += combined * exp(-depth * (extinctionFactor2 * dtMeters));
+    }
+}
+#endif
+
 // 추적 픽셀 하나의 본문이다(UE MainCommon). svPosition.xy는 추적 픽셀 중심, zw는 PS 보간 값(CS는 (0, 1))이다.
 // minMax는 진입점마다 상수다(44.5g절 VC8c — 거짓이면 closest 갈래를 컴파일러가 지운다). outDepth는 (앞 깊이, 추적
 // 깊이, closest, furthest) km — min/max가 아니면 zw는 추적 깊이다 —, outClosest는 min/max의 closest 결과다. outHoldout은 holdout 덮개
@@ -669,6 +786,17 @@ void VolumetricCloudTraceEvaluate(float4 svPosition, bool minMax, out float4 out
                 shadow1Light1 *= atmosphereToLight1;
                 shadow2Light1 *= atmosphereToLight1;
 
+#if VOLUMETRIC_CLOUD_LOCAL_LIGHTS
+                // local 광원(44.5h절 VC7b — UE :1236–1352)이다. 산란이 없으면 더할 것이 없다.
+                float3 localLight0 = float3(0.0, 0.0, 0.0);
+                float3 localLight1 = float3(0.0, 0.0, 0.0);
+                float3 localLight2 = float3(0.0, 0.0, 0.0);
+                if (any(scattering0 > 0.0)) {
+                    VolumetricCloudLocalLights(translated, scenePixel, extinctionFactor1, extinctionFactor2, localLight0,
+                                               localLight1, localLight2);
+                }
+#endif
+
                 // 높은 항부터 0으로 내려온다(UE :1356–1440 — 항 0에서 광선 투과율을 갱신한다).
                 float3 segment0 = float3(1.0, 1.0, 1.0);
                 [unroll] for (int octave = int(VolumetricCloudMaxOctaveCount) - 1; octave >= 0; --octave) {
@@ -684,6 +812,10 @@ void VolumetricCloudTraceEvaluate(float4 svPosition, bool minMax, out float4 out
                         if (octave == 0) {
                             sunSky += skyHere;
                         }
+#if VOLUMETRIC_CLOUD_LOCAL_LIGHTS
+                        // 항마다 local 광원을 더한다(UE :1377–1379).
+                        sunSky += octave == 0 ? localLight0 : (octave == 1 ? localLight1 : localLight2);
+#endif
 
                         const float3 scattered = sunSky * scattering0 * scatteringFactor + emissive;
                         const float3 safe = max(extinction * extinctionFactor, VolumetricCloudSafeExtinction);

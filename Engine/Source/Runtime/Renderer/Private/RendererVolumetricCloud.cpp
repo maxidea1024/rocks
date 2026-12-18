@@ -235,6 +235,19 @@ const char* RendererGpu::PrepareVolumetricCloudPass(const RenderMaterial& materi
         }
 
         entry.hasVolumetricCloudCompute = true;
+        // local 광원 퍼뮤테이션(44.5h절 VC7b)은 CS와 함께 컴파일된다 — 없으면 쿠킹 계약 위반이다.
+        auto localLights = project_->FindMaterialEntry(
+            material.bundleId, VolumetricCloudTraceComputeType.hash, shader::NoVertexInputType,
+            VolumetricCloudTraceLocalLightsPermutation);
+        if (!localLights) {
+            return "the volumetric cloud compute tracing local lights permutation is missing";
+        }
+
+        if (!OpenMaterialComputePass(*project_, localLights.Value(),
+                                     VolumetricCloudTraceComputeBindingNames(), textureCount,
+                                     entry.volumetricCloudComputeLocalLights)) {
+            return "volumetric cloud compute tracing local lights binding maps could not be built";
+        }
     }
 
     // min/max 깊이 추적 CS(44.5g절 VC8c — UE FCloudMinAndMaxDepth 퍼뮤테이션)도 같은 조건이다.
@@ -248,6 +261,18 @@ const char* RendererGpu::PrepareVolumetricCloudPass(const RenderMaterial& materi
         }
 
         entry.hasVolumetricCloudMinMaxCompute = true;
+        auto localLights = project_->FindMaterialEntry(
+            material.bundleId, VolumetricCloudTraceMinMaxComputeType.hash,
+            shader::NoVertexInputType, VolumetricCloudTraceLocalLightsPermutation);
+        if (!localLights) {
+            return "the volumetric cloud min max tracing local lights permutation is missing";
+        }
+
+        if (!OpenMaterialComputePass(*project_, localLights.Value(),
+                                     VolumetricCloudTraceMinMaxComputeBindingNames(), textureCount,
+                                     entry.volumetricCloudMinMaxComputeLocalLights)) {
+            return "volumetric cloud min max tracing local lights binding maps could not be built";
+        }
     }
 
     // 빈 공간 건너뛰기 CS(44.5h절 VC7a — UE FRenderVolumetricCloudEmptySpaceSkippingCS)도 같은 조건이다.
@@ -301,7 +326,8 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     if (inputs.lightData.IsNull() || inputs.shadowAtlas.IsNull() ||
         inputs.aerialPerspective.IsNull() || inputs.aerialPerspectiveSeparated.IsNull() ||
         inputs.volumetricFogIntegrated.IsNull() || inputs.transmittanceLut.IsNull() ||
-        inputs.localFogVolumeData.IsNull() || inputs.localFogVolumeTiles.IsNull()) {
+        inputs.localFogVolumeData.IsNull() || inputs.localFogVolumeTiles.IsNull() ||
+        (inputs.localLights && inputs.lightGrid.IsNull())) {
         return ResultType::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -357,9 +383,21 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
                   static_cast<uint32>(support.computeShader));
     }
 
+    // local 광원(44.5h절 VC7b)은 CS 퍼뮤테이션만이다(UE도 PS 퍼뮤테이션이 없다 — ensure).
+    const bool localLights =
+        VolumetricCloudTraceLocalLightsPermutationId(inputs.localLights, compute) != 0;
+    if (inputs.localLights && !compute && !volumetricCloudLocalLightsReported_) {
+        volumetricCloudLocalLightsReported_ = true;
+        Log::Warning(LogRenderer,
+                     "Renderer volumetric cloud local lights sampling needs compute tracing; the "
+                     "clouds are traced by the pixel shader without local lights");
+    }
+
     const MaterialPassShaders& shaders =
-        minMax    ? material->volumetricCloudMinMaxCompute
-        : compute ? material->volumetricCloudCompute
+        minMax ? (localLights ? material->volumetricCloudMinMaxComputeLocalLights
+                              : material->volumetricCloudMinMaxCompute)
+        : compute ? (localLights ? material->volumetricCloudComputeLocalLights
+                                 : material->volumetricCloudCompute)
                   : material->volumetricCloud;
     const graphics::ResourceAccess srv =
         compute ? graphics::ResourceAccess::SrvCompute : graphics::ResourceAccess::SrvGraphics;
@@ -512,6 +550,12 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
 
         parameters->cloudStartTracingDistance.texture = startTracing;
         accesses.Texture(startTracing, srv);
+    }
+
+    // local 광원 퍼뮤테이션(44.5h절 VC7b)은 광원 격자를 읽는다(광원 데이터는 위에서 묶었다).
+    if (localLights) {
+        parameters->forwardLight.lightGrid.view = inputs.lightGrid;
+        accesses.BufferView(inputs.lightGrid, srv);
     }
 
     // 추적 안 지역 안개 볼륨(44.5g절 VC8d)은 추적 CS만 읽는다(상수 표지 cloudTraceOutput.y가 꺼지면

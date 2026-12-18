@@ -182,6 +182,79 @@ void CheckVolumetricCloudEmptySpaceScene(
           "scene CL empty space skipping without matter composes like the run without clouds");
 }
 
+void CheckVolumetricCloudLocalLightScene(
+    const VolumetricCloudSceneReadback (&runs)[VolumetricCloudLocalLightSceneRunCount],
+    const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount],
+    VolumetricCloudSceneCheck check) noexcept {
+    const VolumetricCloudSceneReadback& cloud = cloudRuns[1];
+    const VolumetricCloudSceneReadback& on = runs[0];
+    const VolumetricCloudSceneReadback& off = runs[1];
+    const rocks::usize traceTexels =
+        static_cast<rocks::usize>(cloud.traceSize.x) * cloud.traceSize.y;
+    bool read = traceTexels != 0 && cloud.view.preExposure > 0.0f && cloud.present &&
+                cloud.cloudColor.Size() == traceTexels * 8;
+    for (const VolumetricCloudSceneReadback& run : runs) {
+        read = read && run.present && run.traceSize == cloud.traceSize &&
+               run.cloudColor.Size() == traceTexels * 8;
+    }
+
+    check(read, "scene CL local light runs read back their cloud traces");
+    if (!read) {
+        return;
+    }
+
+    check(on.cloudSettings.localLightsSampling && !off.cloudSettings.localLightsSampling &&
+              !cloud.cloudSettings.localLightsSampling,
+          "scene CL local light run alone enables local lights sampling");
+    const double exposure = static_cast<double>(cloud.view.preExposure);
+    const double maxTrace = static_cast<double>(traceTexels) * ComputeMaxMismatchRatio;
+    const rocks::uint32 offMismatches = ComputeMismatches(
+        off.cloudColor, cloud.cloudColor, traceTexels, exposure, "local light off trace");
+    printf("    scene CL local light off: %u of %u trace texels differ from the cloud run\n",
+           offMismatches, static_cast<rocks::uint32>(traceTexels));
+    check(offMismatches <= maxTrace,
+          "scene CL clouds ignore local lights when local lights sampling is off");
+    if (!on.traceComputeExpected) {
+        // PS 추적(OpenGL)은 local 광원 퍼뮤테이션이 없다(UE CS 전용).
+        const rocks::uint32 mismatches = ComputeMismatches(
+            on.cloudColor, cloud.cloudColor, traceTexels, exposure, "local light trace");
+        printf("    scene CL local light (pixel shader): %u of %u trace texels differ from the "
+               "cloud run\n",
+               mismatches, static_cast<rocks::uint32>(traceTexels));
+        check(mismatches <= maxTrace, "scene CL pixel shader tracing ignores local lights");
+        return;
+    }
+
+    rocks::uint32 transmittanceMismatches = 0;
+    rocks::uint32 darker = 0;
+    rocks::uint32 brighter = 0;
+    const double tolerance = ComputeAbsolute * exposure;
+    for (rocks::usize texel = 0; texel < traceTexels; ++texel) {
+        const double green = ComputeHalf(on.cloudColor, texel * 4 + 1);
+        const double cloudGreen = ComputeHalf(cloud.cloudColor, texel * 4 + 1);
+        const double transmittance = ComputeHalf(on.cloudColor, texel * 4 + 3);
+        const double cloudTransmittance = ComputeHalf(cloud.cloudColor, texel * 4 + 3);
+        if (!ComputeNear(transmittance, cloudTransmittance, ComputeAbsolute)) {
+            ++transmittanceMismatches;
+        }
+
+        if (green < cloudGreen - tolerance) {
+            ++darker;
+        } else if (green > cloudGreen + tolerance) {
+            ++brighter;
+        }
+    }
+
+    printf("    scene CL local light (compute): %u of %u trace texels brighter in green, %u "
+           "darker, %u with another transmittance\n",
+           brighter, static_cast<rocks::uint32>(traceTexels), darker, transmittanceMismatches);
+    check(transmittanceMismatches <= maxTrace,
+          "scene CL local lights leave the cloud transmittance unchanged");
+    check(darker <= maxTrace, "scene CL local lights never darken the clouds");
+    check(brighter >= static_cast<double>(traceTexels) * 0.1,
+          "scene CL local light below the layer lights the cloud bottom");
+}
+
 void CheckVolumetricCloudOrthoComputeScene(const VolumetricCloudSceneReadback& pixelRun,
                                            const VolumetricCloudSceneReadback& ortho,
                                            VolumetricCloudSceneCheck check) noexcept {
