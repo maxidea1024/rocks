@@ -65,3 +65,4 @@ Rocks Strata는 게임과 같은 UI 툴킷으로 지은 프로세스 안 네이�
 - [39. 에디터 에셋 원천 셸 연결(ES 상세 설계)](39-EditorAssetSourceHost.ko.md)
 - [40. 다른 세션 요청(편집 World subsystem·native 부가 byte)](40-PeerRequests.ko.md)
 - [41. World Settings 패널·아웃라이너 World 줄(WSP1 상세 설계)](41-WorldSettingsPanel.ko.md)
+- [42. 레벨 viewport 편집(ST9c 상세 설계)](42-LevelViewportEditing.ko.md)

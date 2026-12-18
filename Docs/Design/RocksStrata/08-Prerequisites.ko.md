@@ -56,7 +56,7 @@ Strata가 기대는 다른 영역의 작업이다. 각 항목은 소유 문서�
 | ID | 항목 | 소유 문서·단계 | 상태 | 막는 단계 |
 |---|---|---|---|---|
 | SP-RN1 | 장면을 render target에 그리는 경로(화면 마일스톤과 정식 렌더러) | [렌더러](../Renderer/README.ko.md) 41장 RS14 | 풀림(RS14 끝 — `ViewDesc::outputTarget`·`SceneLaneRenderer`, 2026-12-14). 사용 설계는 [37장](37-LevelViewport.ko.md) | — |
-| SP-RN2 | 편집용 그리기(격자·선택 외곽선·gizmo)와 picking 방식 | 없음 | 없음 | ST9b·ST9c |
+| SP-RN2 | 편집용 그리기(격자·선택 외곽선·gizmo)와 picking 방식 | 렌더러(요청 — [42장](42-LevelViewportEditing.ko.md) 42.4절 SP-RN2a picking·SP-RN2b 선택 외곽선). 격자·gizmo는 편집 단순 요소(RS13 — 37.14절·42장 STD244) | 요청함(2026-12-19) | ST9c1·ST9c4 |
 | SP-RN3 | 한 프레임에 여러 view(viewport 여러 개, 에셋 편집기 미리보기) | [렌더러](../Renderer/README.ko.md) 41장 RS14 | 풀림(World당 view 목록 — `RenderSceneMaxViewsPerWorld` 8) | — |
 | SP-RN6 | 편집 보기 모드(Unlit·Wireframe·Detail Lighting·Lighting Only·Reflections — UE `EViewModeIndex`)를 `ViewDesc`에 | 렌더러(요청 — [37장](37-LevelViewport.ko.md) 37.8절) | 요청함 | ST9b3 뒤 View Modes |
 | SP-RN4 | 에셋 thumbnail 렌더와 캐시 | 없음 | 없음 | ST8b |

@@ -9,7 +9,7 @@
 - 편집 카메라를 UE처럼 움직인다.
 - viewport 툴바(Camera·View Modes·Show·Performance and Scalability)를 둔다.
 
-picking·gizmo·격자·선택 외곽선·끌어서 배치는 ST9c(SP-RN2)다.
+picking·gizmo·선택 외곽선·끌어서 배치는 ST9c(SP-RN2)다 — [42장](42-LevelViewportEditing.ko.md). 격자 표시는 37.14절에서 앞당겼다.
 
 ### 37.1 확인한 사실(UE 5.8)
 
