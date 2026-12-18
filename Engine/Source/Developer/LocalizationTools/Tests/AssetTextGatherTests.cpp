@@ -433,7 +433,34 @@ TEST(AssetTextGather_FeedsTextSync) {
     CHECK(scratch.Read("Loc/en/Assets/UI.json5").View() == expected.View());
 }
 
-// 입력 오류: null registry·access, 빈 asset·file은 InvalidArgument이고 out의 앞 내용은 지운다.
+// 본문 노드 글자(LZ5c3d2b): node가 있으면 모든 자리 글자(에셋 문구·코드 문구, outermost와 inner)
+// 앞에 `<node>/`가 붙는다.
+TEST(AssetTextGather_NodePrefix) {
+    GatherObjects fixture;
+    auto root = fixture.Make();
+    const ObjectHandle package = root.Handle();
+    auto body = fixture.Make(package, "Body");
+    fixture.With(package, [](GatherTextHolder& value) noexcept {
+        value.title = Localized(TitleId, "Package title");
+        CHECK(value.lines.TryPushBack(Loc("Gather.Code", "Code caption")));
+    });
+    fixture.With(body.Handle(), [](GatherTextHolder& value) noexcept {
+        value.title = Localized(BodyId, "Body title");
+    });
+
+    AssetTextGatherInput input = fixture.Input(package);
+    input.node = "Level";
+    AssetTextGatherResult gathered;
+    REQUIRE(GatherAssetTexts(input, gathered));
+    REQUIRE(gathered.texts.Size() == 2);
+    CHECK(IsGathered(gathered.texts[0], TitleId, "Package title", "Level/title"));
+    CHECK(IsGathered(gathered.texts[1], BodyId, "Body title", "Level/Body:title"));
+    REQUIRE(gathered.codeTexts.Size() == 1);
+    CHECK(gathered.codeTexts[0].field.View() == "Level/lines[0]");
+}
+
+// 입력 오류: null registry·access, 빈 asset·file, `/`를 담은 node는 InvalidArgument이고 out의 앞
+// 내용은 지운다.
 TEST(AssetTextGather_InvalidInput) {
     GatherObjects fixture;
     auto root = fixture.Make();
@@ -443,12 +470,14 @@ TEST(AssetTextGather_InvalidInput) {
         CHECK(value.lines.TryPushBack(Loc("Gather.Code", "Code caption")));
     });
 
-    AssetTextGatherInput inputs[4] = {fixture.Input(package), fixture.Input(package),
-                                      fixture.Input(package), fixture.Input(package)};
+    AssetTextGatherInput inputs[5] = {fixture.Input(package), fixture.Input(package),
+                                      fixture.Input(package), fixture.Input(package),
+                                      fixture.Input(package)};
     inputs[0].registry = nullptr;
     inputs[1].access = nullptr;
     inputs[2].asset = StringView();
     inputs[3].file = StringView();
+    inputs[4].node = "Level/Actor";
     for (const AssetTextGatherInput& input : inputs) {
         AssetTextGatherResult gathered;
         REQUIRE(GatherAssetTexts(fixture.Input(package), gathered));
