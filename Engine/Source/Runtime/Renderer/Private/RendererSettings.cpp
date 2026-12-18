@@ -433,6 +433,15 @@ constinit CVar<float> VolumetricCloudShadowViewRaySampleMaxCountVar =
               "r.VolumetricCloud.Shadow.ViewRaySampleMaxCount).")
         .Range(0.0f, 65536.0f);
 
+// 반사·sky capture view의 구름 그림자 표본 수 최대(Renderer 44.5f절 VC6c2 — UE
+// r.VolumetricCloud.Shadow.ReflectionRaySampleMaxCount 기본값)다.
+constinit CVar<float> VolumetricCloudShadowReflectionRaySampleMaxCountVar =
+    cvar::Var("render.volumetric_cloud.shadow.reflection_ray_sample_max_count",
+              VolumetricCloudDefaultShadowReflectionRaySampleMaxCount)
+        .Help("Largest number of samples of cloud volume shadow rays in reflection and sky "
+              "captures (UE r.VolumetricCloud.Shadow.ReflectionRaySampleMaxCount).")
+        .Range(0.0f, 65536.0f);
+
 constinit CVar<int32> VolumetricCloudDistantSkyLightSamplingVar =
     cvar::Var("render.volumetric_cloud.enable_distant_sky_light_sampling", 1)
         .Help("Light clouds with the distant sky light (UE "
@@ -484,7 +493,7 @@ constinit CVar<int32> SkyAtmosphereSampleLightShadowmapVar =
 // 반투명·물 정점 구름 그림자(Renderer 44.5d절 VC4b3b — UE
 // r.SupportCloudShadowOnForwardLitTranslucent· r.Water.SingleLayerWater.SupportCloudShadow, 둘 다
 // 읽기 전용 기본 0)다. 프로젝트 셰이더 define 경로가 없어 시작 때 정하는 BootCVar로 두고 셰이더는
-// 상수 표지로 켜고 끈다.
+// 상수 마커로 켜고 끈다.
 constinit cvar::BootCVar<int32> SupportCloudShadowOnForwardLitTranslucentVar =
     cvar::Boot("render.support_cloud_shadow_on_forward_lit_translucent", 0)
         .Help("Shadow forward lit translucent surfaces with the volumetric cloud shadow map of "
@@ -846,6 +855,7 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::VolumetricCloudReflectionRaySampleMaxCountVar,
         renderer_settings_detail::VolumetricCloudStepSizeOnZeroConservativeDensityVar,
         renderer_settings_detail::VolumetricCloudShadowViewRaySampleMaxCountVar,
+        renderer_settings_detail::VolumetricCloudShadowReflectionRaySampleMaxCountVar,
         renderer_settings_detail::VolumetricCloudDistantSkyLightSamplingVar,
         renderer_settings_detail::VolumetricCloudAerialPerspectiveSamplingVar,
         renderer_settings_detail::VolumetricCloudApplyFogLateVar,
@@ -955,6 +965,8 @@ VolumetricCloudSettings VolumetricCloudSettingsFromCVars() noexcept {
     settings.stepSizeOnZeroConservativeDensity =
         static_cast<uint32>(VolumetricCloudStepSizeOnZeroConservativeDensityVar.Get());
     settings.shadowViewRaySampleMaxCount = VolumetricCloudShadowViewRaySampleMaxCountVar.Get();
+    settings.shadowReflectionRaySampleMaxCount =
+        VolumetricCloudShadowReflectionRaySampleMaxCountVar.Get();
     settings.distantSkyLightSampling = VolumetricCloudDistantSkyLightSamplingVar.Get() != 0;
     settings.atmosphericLightsSampling = VolumetricCloudAtmosphericLightsSamplingVar.Get() != 0;
     settings.aerialPerspectiveSampling = VolumetricCloudAerialPerspectiveSamplingVar.Get() != 0;
