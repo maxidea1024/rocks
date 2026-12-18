@@ -367,6 +367,7 @@ TEST(EditorLevelSession_EngineContentReadOnly) {
     // 표시한다.
     SessionLogs logs;
     REQUIRE(logs.started);
+    LogInstallScope installed(logs.logs);
     REQUIRE(set.Open(FixedId(EngineLevelId)));
     REQUIRE(set.MarkDirty(FixedId(EngineLevelId)));
     auto dirtyMarked = editor::MarkReadOnlyContent(set, FixedId(EngineLevelId));

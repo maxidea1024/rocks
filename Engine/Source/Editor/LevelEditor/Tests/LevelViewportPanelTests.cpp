@@ -15,6 +15,7 @@
 #include <EditorViewport/EditorViewportCommands.h>
 #include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
+#include <Localization/Loc.h>
 #include <Localization/Text.h>
 #include <TestSupport/Test.h>
 #include <UiFramework/Application/Commands.h>
@@ -98,8 +99,9 @@ struct ViewportPanelScene {
         }
 
         token = Move(registered.Value());
-        if (!play.Add(PlayWorldStopCommand, Text(), Text(),
-                      {.primary = EditorViewportFrameSelectedChord, .secondary = {}}, Text())) {
+        if (!play.Add(PlayWorldStopCommand, Invariant("Stop"), Invariant("Stops the test play"),
+                      {.primary = EditorViewportFrameSelectedChord, .secondary = {}},
+                      Invariant("Test"))) {
             return false;
         }
 

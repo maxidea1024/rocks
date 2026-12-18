@@ -57,7 +57,7 @@ TEST(EditorViewport_CommandsDefine) {
     CHECK((ChordOf(set, editor::EditorViewportLightingOnlyModeCommand) ==
            ui::KeyChord{.key = input::Key::Digit6, .alt = true}));
     REQUIRE(set.Find(editor::EditorViewportReflectionsModeCommand) != nullptr);
-    CHECK(!ChordOf(set, editor::EditorViewportReflectionsModeCommand).IsValid());
+    CHECK(ChordOf(set, editor::EditorViewportReflectionsModeCommand) == ui::KeyChord{});
 
     // Realtime Ctrl+R, Frame Selected F.
     CHECK((ChordOf(set, editor::EditorViewportToggleRealtimeCommand) ==
