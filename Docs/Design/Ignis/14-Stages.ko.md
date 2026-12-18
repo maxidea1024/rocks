@@ -239,7 +239,7 @@ UE는 HQ·LQ 라이트맵 기능이 없는 대상 플랫폼으로 쿠킹할 때 
 - **진단 코드** `StaleIndexTags`(경고 — 마지막 열거자 뒤에 더한다): 색인 태그가 패키지 자료와 맞지 않아 쿠킹 판정이 보수적으로 됐다(다시 저장하면 사라진다).
 - **시험**:
   - 태그 hook: 역할별 태그, null 칸은 태그 없음, 텍스처 둘 이상 atlas, 레벨 `LightBake.LevelData`.
-  - 두 프로파일 쿠킹(`CookProject` 흐름 — HQ·LQ 둘 다 켠 프로파일과 모바일 프로파일, alwaysCook은 디렉터리 `/Game/Maps/`): 레벨과 조명 자료가 함께 쿠킹됨(`cookSoftReferences` 거짓), 매니페스트에 든 텍스처 패키지, 쿠킹 패키지의 남은 참조와 의존, 볼륨 byte·깊이 맵 byte가 에디터 값과 같음, 쿠킹 뒤 에디터 객체의 참조가 그대로임.
+  - 두 프로파일 쿠킹(`CookProject` 흐름 — HQ·LQ 둘 다 켠 프로파일과 모바일 프로파일, alwaysCook은 디렉터리 `/Game/Maps/`): 레벨과 조명 자료가 함께 쿠킹됨(`cookSoftReferences` 거짓), 매니페스트에 든 텍스처 패키지, 쿠킹 패키지의 남은 참조와 의존, 볼륨 byte·깊이 맵 byte가 에디터 값과 같음, 쿠킹 뒤 에디터 객체의 참조가 그대로임. 시험 레벨은 Cornell box 모양(13.3.1절 — 면 일곱의 컴포넌트와 천장 rect 광원, 조명 값은 합성)이고, 조명 자료와 텍스처는 alwaysCook 밖(`/Game/Lighting/`)에 두어 레벨 처리기의 `Follow`와 조명 자료 처리기의 `Skip`만으로 대상이 정해지는지 본다(개정 15). 쿠킹 참조의 null 여부는 쿠킹 출력을 AssetManager에 올려 읽는다(텍스처 패키지가 Hard 의존이라 패키지 하나만 따로 인스턴스화하지 않는다). 시험의 atlas 텍스처는 source 없는 합성 `Texture2D`라 기본 처리기가 쿠킹한다(실제 라이트맵 텍스처는 일반 텍스처 처리기 — 위). 레벨 매니페스트 항목은 조명 자료를 Soft로만 의존하고, 런타임 World에서 만든 굽기 키(`FindValidInstance`·`FindValidLight`)가 등록부의 면 일곱과 광원을 찾는다.
   - 다른 에셋이 같은 HQ 텍스처를 Hard로 걸면 모바일 쿠킹에도 그 텍스처가 대상이다(라이트맵 참조는 그래도 null).
   - `Validate` 위반 자료는 `CorruptPackage`, 태그가 자료보다 많으면(남기는 텍스처를 `Skip`) `MissingDependency`, 태그가 없으면 경고 `StaleIndexTags`와 함께 쿠킹.
   - 쿠킹 패키지를 AssetManager로 적재해 등록부가 같은 인스턴스·광원·볼륨을 찾고, 깊이 맵·볼륨 bulk를 읽는다.

@@ -67,6 +67,7 @@
 
 ### 15.3 개정 기록
 
+- 개정 15(2026-12-18): IG1c2b 시험 장면을 정함(14.6.9절) — Cornell box 모양 레벨, 조명 자료·텍스처는 alwaysCook 밖(`Follow`·`Skip` 판정만으로 대상), 쿠킹 참조는 AssetManager 적재로 확인. 시험 파일 `StaticLightingCook/Tests/LightingCookFlowTests.cpp`.
 - 개정 14(2026-12-18): 라이트맵 굽기 시험의 기본 장면을 Cornell box 레벨로 정함(13.3.1절, IGD28 — 사용자 결정). 형태·재질 값·변형·쓰는 곳, 장면 함수는 IG3·TestContent 레벨은 IG7(14.5절).
 - 개정 13(2026-12-18): IG1c2를 IG1c2a(`StaticLightingCook` 모듈·태그 hook·처리기·진단 `StaleIndexTags`·레벨 처리기 `Follow`·등록 목록·쿠커 버전 3·단위 시험)와 IG1c2b(`CookProject` 두 프로파일 흐름·공유 HQ 텍스처·적재·레벨 로더 성공과 취소 시험)로 나눔(14.6.9절). 에셋 타입 모듈 목록에 `StaticLighting`.
 - 개정 12(2026-12-18): 14.6.9절 IG1c 세부 — IG1c1(에셋 시스템 10.2절 개정 32: 처리기의 의존 판정 `ClassifyCookDependency`(Default·Skip·Follow)·대상 계산의 처리기 표·프로파일·ImportOwner 소유자 뿌리 판정·에디터 소스 준비 폐포, TargetProfile 라이트맵 칸 둘)·IG1c2(`StaticLightingCook` 태그 hook·처리기, 레벨 처리기의 조명 자료 `Follow`, 진단 `StaleIndexTags`, 레벨 로더 성공·기다리는 중 취소 시험). 깊이 맵·볼륨 bulk는 쿠킹 패키지 안. 설계 리뷰 반영(15.4절 리뷰 6).
