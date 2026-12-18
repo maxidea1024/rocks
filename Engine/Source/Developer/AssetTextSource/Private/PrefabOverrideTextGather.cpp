@@ -47,7 +47,7 @@ bool ValidSite(StringView site) noexcept {
     return true;
 }
 
-// 미리 센 빼기 열쇠의 계약이다(비면 함수가 센다 — 주면 칸마다 같은 원형을 센 열쇠).
+// 미리 센 빼기 키의 계약이다(비면 함수가 센다 — 주면 칸마다 같은 원형을 센 키).
 bool ValidArchetypeTexts(const PrefabOverrideTextInput& input) noexcept {
     const Span<const PrefabArchetypeTexts* const> keys = input.archetypeTexts;
     if (keys.IsEmpty()) {
@@ -223,12 +223,12 @@ Result<void> GatherArchetype(const PrefabOverrideTextInput& input, const PrefabA
     return closed;
 }
 
-// 빼기 열쇠 모으기의 asset·file 자리 값이다(GatherAssetTexts가 빈 값을 받지 않는다 — 열쇠는
+// 빼기 키 모으기의 asset·file 자리 값이다(GatherAssetTexts가 빈 값을 받지 않는다 — 키는
 // id·원문만 쓰고 이 값은 버린다).
 constexpr StringView ArchetypeKeyAsset = "<prefab archetype>";
 constexpr StringView ArchetypeKeyFile = "<prefab archetype>";
 
-// 펼친 원형 결과에서 어느 빼기 열쇠에든 있는 것을 빼고 out 뒤에 붙인다(문구마다 열쇠 글자를 한 번
+// 펼친 원형 결과에서 어느 빼기 키에든 있는 것을 빼고 out 뒤에 붙인다(문구마다 키 글자를 한 번
 // 짓는다).
 Result<void> AppendChanged(Span<const PrefabArchetypeTexts* const> keys,
                            AssetTextGatherResult& expanded, AssetTextGatherResult& out) noexcept {
@@ -288,8 +288,8 @@ bool SeenBefore(Span<const SharedPtr<const PrefabArchetype>> nested, usize index
     return false;
 }
 
-// 기준 원형과 nested 원형(같은 원형은 한 번)의 빼기 열쇠를 스스로 센다(archetypeTexts가 빌 때).
-// counted가 열쇠를 갖고 keys는 그 주소다(counted를 미리 잡아 주소가 바뀌지 않는다).
+// 기준 원형과 nested 원형(같은 원형은 한 번)의 빼기 키를 스스로 센다(archetypeTexts가 빌 때).
+// counted가 키를 갖고 keys는 그 주소다(counted를 미리 잡아 주소가 바뀌지 않는다).
 Result<void> CountOwnKeys(const PrefabOverrideTextInput& input,
                           Array<PrefabArchetypeTexts>& counted,
                           Array<const PrefabArchetypeTexts*>& keys) noexcept {
@@ -337,7 +337,7 @@ Result<void> CountOwnKeys(const PrefabOverrideTextInput& input,
     return Result<void>::Success();
 }
 
-// 앞 거르기 → 펼치기 → 기준·nested 빼기 열쇠(주어진 것 또는 스스로 셈)·펼친 원형 모으기 → 빼기다
+// 앞 거르기 → 펼치기 → 기준·nested 빼기 키(주어진 것 또는 스스로 셈)·펼친 원형 모으기 → 빼기다
 // (입력은 검사했다).
 Result<void> GatherOverrideTexts(const PrefabOverrideTextInput& input,
                                  AssetTextGatherResult& out) noexcept {

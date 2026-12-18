@@ -15,11 +15,14 @@ public sealed class AssetTextSource : EngineModuleRules
     // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
     protected override UnityMode Unity => UnityMode.On;
 
-    // LocalizationTools: AssetTextGatherResult and GatherAssetTexts. WorldBody: WorldBodyTables in WorldBodyTextInput. ObjectRuntime: the
-    // temporary registry and its access context. Prefab: PrefabArchetype and PrefabOverrideSet in PrefabOverrideTextInput.
-    protected override string[] PublicDependencies => ["Core", "LocalizationTools", "WorldBody", "ObjectRuntime", "Prefab"];
+    // LocalizationTools: AssetTextGatherResult, GatherAssetTexts and TextSyncAssetSource. WorldBody: WorldBodyTables in WorldBodyTextInput.
+    // ObjectRuntime: the temporary registry and its access context. Prefab: PrefabArchetype, PrefabArchetypeCache and PrefabOverrideSet.
+    // PrefabEditor: PrefabEditorArchetypes held by EditorPackageTextSource.
+    protected override string[] PublicDependencies => ["Core", "LocalizationTools", "WorldBody", "ObjectRuntime", "Prefab", "PrefabEditor"];
 
     // Localization: the text allocator. ObjectSerialization: the body node table (ReadGraphNodeTable). LevelAssets: the level body
-    // limits and BeginLevelBody. LevelAssetsEditor: the Sparks registry binder type. World: Actor for the entity Guid node text.
-    protected override string[] PrivateDependencies => ["Localization", "ObjectSerialization", "LevelAssets", "LevelAssetsEditor", "World"];
+    // limits and BeginLevelBody. LevelAssetsEditor: the Sparks registry binder. World: Actor for the entity Guid node text.
+    // AssetDatabase: AssetService, AssetIndex, EditorPackageSet and ProjectLayout. AssetRuntime: package bulk reads and diagnostics.
+    protected override string[] PrivateDependencies =>
+        ["Localization", "ObjectSerialization", "LevelAssets", "LevelAssetsEditor", "World", "AssetDatabase", "AssetRuntime"];
 }
