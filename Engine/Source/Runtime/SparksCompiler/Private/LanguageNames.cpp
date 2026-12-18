@@ -46,6 +46,7 @@ constexpr LanguageName Names[] = {
     {"Transform", K::PreludeType, 0, ""},
     {"Color", K::PreludeType, 0, ""},
     {"Clock", K::PreludeType, 0, ""},
+    {"Object", K::PreludeType, 0, ""},
     {"WorldPosition", K::ReservedType, 0, ""},
     {"Log", K::PreludeValue, 0, ""},
     {"Assert", K::PreludeValue, 0, ""},

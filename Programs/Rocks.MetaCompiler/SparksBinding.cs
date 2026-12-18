@@ -65,6 +65,9 @@ internal static partial class SparksBinding
 
     private const string ObjectRoot = "rocks::Object";
 
+    // rocks::Object를 대상으로 하는 객체 참조의 Sparks 표기다(SL 루트 객체 타입 — ScriptRuntime 49장 ob-D2).
+    private const string ObjectRootScriptName = "Object";
+
     private const string AssetRoot = "rocks::Asset";
 
     // CoreTypeBindings 수학 미러(Binds 실제 타입의 Clang 정규 철자) → Sparks 내장·prelude 타입이다(B4 — SL 4장, 성분은 float64로 주고받는다).
@@ -488,7 +491,8 @@ internal static partial class SparksBinding
 
                 case "ObjectReference":
                 case "WeakObjectReference":
-                    return Target(reference, requireAsset: false) + (top ? "?" : "");
+                    // 대상이 rocks::Object(ObjectHandle 포함)면 루트 타입 `Object`다(개정 16 — ScriptRuntime 49장 ob-D2).
+                    return (reference is null || reference == ObjectRoot ? ObjectRootScriptName : Target(reference, requireAsset: false)) + (top ? "?" : "");
                 case "SoftObjectReference":
                     return "Soft<" + Target(reference, requireAsset: true) + ">" + (top ? "?" : "");
                 case "ClassReference":
