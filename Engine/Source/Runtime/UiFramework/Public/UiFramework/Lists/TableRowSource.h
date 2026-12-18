@@ -36,6 +36,12 @@ public:
     // 키보드 자리)와 맨 위 항목을 다시 찾을 때 쓴다. 기본은 RootKey를 앞에서부터 훑는다(항목 수
     // 비례). 키가 번호 순서로 커지는 원본(로그 줄)은 이분 탐색으로 재정의한다.
     virtual Optional<uint32> FindRootIndex(uint64 key) const noexcept;
+    // 트리가 계층을 다시 만들기 시작한다(펼침·접기·Refresh — 이 뒤 ChildCount·ChildKey를 다시
+    // 묻는다). 자식을 캐시하는 원본이 캐시를 비운다(53.7.1절 12항). 기본은 아무것도 하지 않는다.
+    virtual void BeginHierarchy() noexcept;
+    // 계층 다시 만들기가 끝났다(succeeded가 거짓이면 트리는 앞 계층을 그대로 보인다 — 원본은
+    // 앞 계층의 자원을 놓지 않는다). 기본은 아무것도 하지 않는다.
+    virtual void EndHierarchy(bool succeeded) noexcept;
     virtual uint32 ChildCount(uint64 parent) const noexcept;
     virtual uint64 ChildKey(uint64 parent, uint32 index) const noexcept;
     virtual Result<SharedPtr<Element>> CreateRow(Allocator& allocator) noexcept = 0;

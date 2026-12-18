@@ -96,6 +96,13 @@ private:
     // 엔트리 클래스나 template을 쓰는지다.
     bool UsesEntryWidgets() const noexcept;
     bool HasForeignSource() const noexcept;
+    // 트리 보기가 parent 항목의 자식 키를 준다(기본은 자식 없음 — TreeViewWidget이 재정의한다,
+    // 53.7.1절 12항). 돌려준 구간은 다음 호출까지만 쓴다.
+    virtual Span<const uint64> ItemChildKeys(ObjectRegistry& objects, uint64 parent) noexcept;
+    // 트리가 계층을 다시 만들기 시작한다(자식 키를 다시 묻는다)·끝냈다(성공하면 보이는 자식만
+    // 쥔다 — 앞 계층의 자식은 행이 다시 붙을 때까지 한 번 더 쥔다).
+    virtual void BeginItemChildren() noexcept;
+    virtual void EndItemChildren(ObjectRegistry& objects, bool succeeded) noexcept;
 
     ROCKS_PROPERTY(ReadOnly, Name = "items") ObjectRefArray<Object> items_;
     ROCKS_PROPERTY(ReadOnly, Name = "entryWidgetClass", Edit, Category = "List Entries",
@@ -111,7 +118,6 @@ private:
     ROCKS_NATIVE() SharedPtr<const WidgetTemplate> entryTemplate_;
     ROCKS_NATIVE() SharedPtr<WidgetEntryRowSource> entrySource_;
     ROCKS_NATIVE() Delegate<bool(ObjectHandle)> isItemSelectable_;
-    // UseObjectItems로 Element 원본을 걸었다.
     ROCKS_PROPERTY(ReadOnly, Name = "rowHeight", Edit, Category = "List Entries",
                    DisplayName = "Entry Height", Min = 0, ExclusiveMin)
     float rowHeight_ = 24;

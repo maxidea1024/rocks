@@ -2,6 +2,7 @@
 
 #include "PlayerScreenContext.h"
 
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <UiFramework/Controls/Image.h>
 #include <UiScreens/ScreenActionInfo.h>
