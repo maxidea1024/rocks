@@ -1,6 +1,6 @@
 ## 37. 레벨 viewport(ST9b 상세 설계)
 
-상태: 개정 7(2026-12-18 — ST9b1 리뷰 반영(lane 시작 확인·한계 둘), ST9b2 세부 37.11절: 카메라·조작·view 채우기·요소, Realtime 저장과 World·카메라 소스 추상은 ST9b3으로). 개정 6(2026-12-18 — ST9b1 세부 37.10절: 처리기 재료·서비스 API·시험 입구·view 설정 함수·셸 링크·self-test). 개정 5(2026-12-16 — 37.2절 편집 World 사실에 40장 WS1 표시). 개정 4(2026-12-15 — 소스 호스트는 39장 ES로). 개정 3(2026-12-15 — SP-AS5 설계 확정에 맞춤). 개정 2(2026-12-14 — 설계 리뷰 반영). 개정 1(2026-12-14 — 첫 설계). 렌더 RS14(Renderer 41장 — `ViewDesc::outputTarget`, World당 view 목록, `SceneLaneRenderer`·`LaneSceneRenderer`)가 끝나 시작한다.
+상태: 개정 8(2026-12-18 — ST9b3 세부 37.12절: 서비스 view 등록부·공급자, 레벨 viewport 패널·툴바·명령 셋 "EditorViewport"·보기 모드 여섯·Realtime 저장 map·배치 위치·Frame Selected bounds. 편집 World subsystem은 ST9b4로, World·카메라 소스 추상은 view 등록 API로 대신). 개정 7(2026-12-18 — ST9b1 리뷰 반영(lane 시작 확인·한계 둘), ST9b2 세부 37.11절: 카메라·조작·view 채우기·요소, Realtime 저장과 World·카메라 소스 추상은 ST9b3으로). 개정 6(2026-12-18 — ST9b1 세부 37.10절: 처리기 재료·서비스 API·시험 입구·view 설정 함수·셸 링크·self-test). 개정 5(2026-12-16 — 37.2절 편집 World 사실에 40장 WS1 표시). 개정 4(2026-12-15 — 소스 호스트는 39장 ES로). 개정 3(2026-12-15 — SP-AS5 설계 확정에 맞춤). 개정 2(2026-12-14 — 설계 리뷰 반영). 개정 1(2026-12-14 — 첫 설계). 렌더 RS14(Renderer 41장 — `ViewDesc::outputTarget`, World당 view 목록, `SceneLaneRenderer`·`LaneSceneRenderer`)가 끝나 시작한다.
 
 이 장은 셸 가운데의 레벨 viewport 자리("The level viewport will appear here.", 20장 STD157)를 실제 장면 화면으로 바꾼다. 범위는 다음과 같다.
 
@@ -68,9 +68,9 @@ picking·gizmo·격자·선택 외곽선·끌어서 배치는 ST9c(SP-RN2)다.
 | STD194 | **편집 World는 만들 때 연결에 붙는다.** 셸이 `EditorLevelSessionConfig`로 World subsystem 목록(`RenderSceneSubsystem`)과 `outerSubsystems`(셸이 가진 `RenderSceneEngineSubsystem` 대응 — 서비스 연결)를 준다. EditorBackend는 WorldIntegration에 의존하지 않는다(셸이 넣는다). 그러면 World Initialize가 연결을 붙이고 `OpenLevel`이 만드는 Render 상태가 바로 장면에 들어간다. 연결이 나중에 생기면(ST9b4 — 소스가 생김) 열린 레벨의 Render 상태를 다시 등록한다(컴포넌트 Render 상태 재생성 — UE `FGlobalComponentReregisterContext`) | 레벨이 열린 뒤 `AttachConnection` — 이미 있는 프리미티브가 들어가지 않아 장면이 빈다 | 확정(권장안) |
 | STD202 | **장면 프레임 건너뛰기.** 연결이 없거나 붙은 World가 0이면 `BeginFrame`을 부르지 않는다(GPU 완료를 기다리지 않는다). packet도 0이고 제거 장면도 0이면 `Abandon`과 `Commit(false)`다. view가 0이어도 packet이 있으면 보낸다(변경 적용·Release 마커는 `Commit(true)`에서만 움직인다) | 늘 BeginFrame — 그릴 것 없이 GPU를 기다린다 | 확정(권장안) |
 | STD195 | **카메라와 조작은 UE 규칙이다**(37.1절 5·6). 비행 속도는 `CurrentSpeed`(기본 1, 비행 중 휠 ±10%)다. 원근 휠 앞뒤는 옛 테이블 `MouseScrollCameraSpeed`(기본 5 — 한 칸 96 cm)다. 끌기 중에는 포인터를 잡고(capture) 둘러보기 중에는 커서를 숨긴다. orbit 중심은 Frame Selected가 정한 LookAt이다(없으면 카메라 앞 일정 거리) | 자체 속도 규칙 | 확정(권장안) |
-| STD196 | **툴바는 UE 묶음 이름·순서다**(`LevelEditor.ViewportToolbar` — Left·Right·ViewportSizing). 첫 판 항목: Camera(Perspective·Top·Bottom·Left·Right·Front·Back과 Alt+G/H/J/K, Field of View, Camera Speed), View Modes(Lit만), Show(빈 하위 메뉴 — 격자·통계는 ST9c), Performance and Scalability(Realtime, Ctrl+R), Settings(Mouse Scroll Camera Speed). Transform·Snapping은 ST9c, ViewportSizing은 배치 분할 때, Dynamic Channels는 대응 기능이 생길 때다. Path Tracing은 렌더러가 PathTracing view를 그리게 될 때 UE처럼 그 지원이 있을 때만 보인다 | Path Tracing을 지금 넣음 — 렌더러가 그리지 않아 옛 이미지가 남는다 | 확정(권장안) |
+| STD196 | **툴바는 UE 묶음 이름·순서다**(`LevelEditor.ViewportToolbar` — Left·Right·ViewportSizing). 첫 판 항목: Camera(Perspective·Top·Bottom·Left·Right·Front·Back과 Alt+G/H/J/K, Field of View, Camera Speed), View Modes(Lit·Unlit·Wireframe·Detail Lighting·Lighting Only·Reflections — 렌더러 `RenderViewMode` 여섯, 개정 8), Performance and Scalability(Realtime, Ctrl+R), Settings(Mouse Scroll Camera Speed). Show는 첫 항목(격자·통계 — ST9c)과 함께 넣는다(빈 하위 메뉴는 두지 않는다 — 개정 8). Transform·Snapping은 ST9c, ViewportSizing은 배치 분할 때, Dynamic Channels는 대응 기능이 생길 때다. Path Tracing은 렌더러가 PathTracing view를 그리게 될 때 UE처럼 그 지원이 있을 때만 보인다 | Path Tracing을 지금 넣음 — 렌더러가 그리지 않아 옛 이미지가 남는다 | 확정(권장안) |
 | STD197 | **Realtime은 UE 기본이다.** 원근은 켜짐(원격 세션이면 꺼짐), 직교는 꺼짐이다. 장면 프레임을 낸 viewport 요소는 그때마다 `InvalidatePaint`를 부른다(그린 창이 있어야 present가 있다). Realtime이면 `NeedsFrames`도 낸다. Realtime이 꺼지면 카메라·문서·크기 변화와 연결 변경(메시·머티리얼 Ready, 장면 제거 — 서비스가 World마다 바뀜 마커를 준다)에 다시 그린다. Tryout 동안 편집 viewport의 Realtime은 꺼진다(UE PIE override). 창이 앞에 없으면 셸 throttle 규칙을 따른다 | `NeedsFrames`만 — 대기만 줄고 새 이미지가 보이지 않는다 | 확정(권장안) |
-| STD203 | **Realtime 저장.** 편집기 설정(31장 — Branch="Editor", Section="LevelViewport")의 키 `<ViewportKey>.Realtime`(UE `<ConfigKey>.bIsRealtime` 대응 — 레벨 viewport 첫 판은 `LevelViewport0`)이다. 프로젝트가 없어 쓰기가 Unsupported면 메모리에만 두고 Info 한 줄이다. self-test는 쓰지 않으므로 저장 시험은 EditorTests다. 저장은 레벨 viewport의 몫이라 LevelEditor가 한다(ST9b3 — UE도 `SLevelViewport`가 저장한다). `EditorViewport` 요소는 Realtime 값과 바뀜 통지만 갖는다(개정 7) | 고정 struct 필드 — viewport 수가 정해진다 | 확정(권장안) |
+| STD203 | **Realtime 저장.** 편집기 설정(31장 — Branch="Editor", Section="LevelViewport")의 map `viewports[<ViewportKey>].realtime`(UE `<ConfigKey>.bIsRealtime`·`PerInstanceSettings` 대응 — 레벨 viewport 첫 판은 `LevelViewport0`, 개정 8에서 map 모양 — 설정은 반사 struct만 받는다)이다. 프로젝트가 없어 쓰기가 Unsupported면 메모리에만 두고 Info 한 줄이다. self-test는 쓰지 않으므로 저장 시험은 EditorTests다. 저장은 레벨 viewport의 몫이라 LevelEditor가 한다(ST9b3 — UE도 `SLevelViewport`가 저장한다). `EditorViewport` 요소는 Realtime 값과 바뀜 통지만 갖는다(개정 7) | 고정 struct 필드 — viewport 수가 정해진다 | 확정(권장안) |
 | STD198 | **렌더 타깃 크기는 viewport 물리 픽셀 크기다.** 배치 크기 × DPI 배율을 반올림(0.5 올림)한다. 배치나 모니터 DPI가 바뀐 프레임에 `ResizeRenderTarget`과 view `renderSize`·`bufferSize`·`outputTargetSize`를 같은 프레임(STD199)에 바꾼다. 이미지는 1:1로 그린다(확대 필터 없음). 크기 0(접힌 패널)이면 view를 내지 않는다 | 논리 픽셀 크기 — 고DPI에서 흐리다 | 확정(권장안) |
 
 ### 37.4 구조
@@ -92,7 +92,7 @@ picking·gizmo·격자·선택 외곽선·끌어서 배치는 ST9c(SP-RN2)다.
    - `EditorViewportCamera`(값): 위치·회전·화각·직교 폭·보기 종류(원근·여섯 직교)·orbit LookAt.
    - `EditorViewportNavigation`: 입력 이벤트 → 카메라 변화(순수 함수 + 상태 — 시험이 이벤트 열로 돌린다).
    - `EditorViewportViewDesc`: 카메라·크기·대상 → `ViewDesc`. view마다 늘리는 `frameIndex`, 보기 종류 전환·Frame Selected 순간 이동의 `cut`, `editorView`(호출자가 정한다 — Tryout 게임 view는 거짓)를 채운다.
-   - World 소스와 카메라 소스는 추상이다(`EditorViewportWorldSource`·`EditorViewportCameraSource`): 레벨 viewport는 편집 레벨 세션·편집 카메라, Tryout(ST10e)은 Tryout World·게임 카메라를 준다. 서비스 view 등록(`AddView` — STD192)과 함께 ST9b3이 둔다(개정 7 — 쓰는 곳 없이 먼저 두지 않는다).
+   - World 소스와 카메라 소스는 서비스 view 등록 API가 맡는다(개정 8 — 따로 추상을 두지 않는다): `AddView(World&, SceneViewProvider&)`의 World가 World 소스, 공급자가 카메라 소스다. 레벨 viewport는 편집 World와 패널 공급자, Tryout(ST10e)은 Tryout World와 게임 카메라 공급자를 건다(37.12절 2).
 3. **LevelEditor.**
    - `LevelViewportPanel`(패널 ID `LevelViewport` — 셸 자리 패널을 뺀다): 툴바 + `EditorViewportView`. 편집 레벨 세션 관찰자로 World가 바뀌면 view 토큰을 다시 건다(STD200).
    - 툴바 메뉴 등록(`LevelEditor.ViewportToolbar`)과 명령(보기 종류·Realtime·Frame Selected).
@@ -110,13 +110,12 @@ picking·gizmo·격자·선택 외곽선·끌어서 배치는 ST9c(SP-RN2)다.
   - view 채우기: 크기·대상·투영·`frameIndex` 증가·`cut`.
   - 크기 규칙: DPI 1.5에서 물리 픽셀 반올림, 크기 0이면 view 없음.
   - Realtime 값·바뀜 통지(저장 왕복은 ST9b3 — STD203).
-- **EditorTests(ST9b3 — 서비스):**
+- **EditorTests(ST9b3 — 서비스):** 37.12절 8이 자세하다.
   - Realtime 저장 왕복(STD203)과 프로젝트 없을 때 메모리 + Info.
   - view 토큰: 9개째 공급자 Error 한 번, 토큰을 놓으면 빠짐, 슬롯 재사용 generation.
-  - 패널을 닫고 다시 연 뒤 남은 UI 텍스처 0.
-  - 레벨 Close·Open 뒤 view 다시 걸기.
-  - 종료 뒤 연결 `WorldCount` 0·남은 handle 0.
-- **셸 self-check(ST9b3):** 패널이 자리 패널을 대신함, 툴바 묶음 순서(Camera·View Modes·Show·Performance and Scalability·Settings), 보기 종류 전환, Realtime 토글. snapshot에 툴바와 안내 글.
+  - 레벨 Close·Open 뒤 view 다시 걸기(패널 관찰자).
+  - 패널을 닫고 다시 연 뒤 남은 UI 텍스처 0과 종료 뒤 연결 `WorldCount` 0·남은 handle 0은 실제 서비스가 있어야 하므로 ST9b4 self-test다(개정 8).
+- **셸 self-check(ST9b3):** 패널이 자리 패널을 대신함, 툴바 묶음 순서(Camera·View Modes·Performance and Scalability·Settings), 보기 종류 전환, 보기 모드 전환, Realtime 토글. snapshot에 툴바와 안내 글.
 - **ST9b4:** snapshot — Cube 하나 든 레벨이 보인다. 카메라를 움직이면 바뀐다. Realtime 끔에서 메시가 Ready가 되면 다시 그린다.
 
 ### 37.6 단계
@@ -125,18 +124,20 @@ picking·gizmo·격자·선택 외곽선·끌어서 배치는 ST9c(SP-RN2)다.
 |---|---|---|
 | ST9b1 | UI 툴킷 33장에 pre-draw hook을 먼저 적는다. `UiWindowSet` pre-draw hook(`Step`·`RenderNow`), `EditorLaneProcessor`, `ShellSceneRendering` 뼈대(연결 없음·렌더 타깃·시험 입구), `FillEditorViewSettings`, 셸 링크에 Renderer, `StandaloneShaderHost.h` 주석 | 없음 |
 | ST9b2 | `EditorViewport` 모듈: 요소·렌더 타깃 리사이즈·카메라·조작·view 채우기·Frame Selected 틀·Realtime 값(37.11절) | 없음 |
-| ST9b3 | `LevelViewportPanel`·툴바·편집 World subsystem(STD194)·셸 view 공급·view 토큰·World·카메라 소스 추상·Realtime 저장(STD203). 배치 위치를 viewport 카메라 앞 일정 거리로(36.6절 3·STD186 — picking 없이) | 없음(장면은 SP-AS5 전 안내 글) |
-| ST9b4 | SP-AS5 소스로 연결·캐시를 만들고(소스를 만들어 서비스로 올리고 셸 프레임마다 `Tick`하는 일은 39장 ES4 `ShellAssetSource`가 먼저 한다. ST9b4는 호스트 `Start`를 장면 렌더러 셰이더 타입 등록부 Freeze 뒤로 옮겨 머티리얼 구독자를 붙인다 — 39장 STD214. 소스는 셸 viewport·Tryout의 모든 `AssetManager` 뒤 파괴)(연결이 생기면 열린 레벨 Render 상태 재등록 — STD194) 편집 World를 그린다. 호스트 `TextureRenderCache`와 lane 통지 나눔 | SP-AS5, 렌더용 파생 데이터(37.8절) |
+| ST9b3 | `LevelViewportPanel`·툴바·명령 셋 "EditorViewport"·보기 모드·셸 view 등록부·view 토큰·Realtime 저장(STD203)·Frame Selected bounds. 배치 위치를 viewport 카메라 앞 일정 거리로(36.6절 3·STD186 — picking 없이). 세부 37.12절(개정 8) | 없음(장면은 연결이 생기는 ST9b4 전 안내 글) |
+| ST9b4 | 편집 World subsystem(STD194 — 개정 8에서 ST9b3에서 옮김: 연결과 함께 붙인다). SP-AS5 소스로 연결·캐시를 만들고(소스를 만들어 서비스로 올리고 셸 프레임마다 `Tick`하는 일은 39장 ES4 `ShellAssetSource`가 먼저 한다. ST9b4는 호스트 `Start`를 장면 렌더러 셰이더 타입 등록부 Freeze 뒤로 옮겨 머티리얼 구독자를 붙인다 — 39장 STD214. 소스는 셸 viewport·Tryout의 모든 `AssetManager` 뒤 파괴)(연결이 생기면 열린 레벨 Render 상태 재등록 — STD194) 편집 World를 그린다. 호스트 `TextureRenderCache`와 lane 통지 나눔 | SP-AS5, 렌더용 파생 데이터(37.8절) |
 
 ST9b와 함께 정리할 다른 장 항목: 36장 STD187 (3) viewport로 끌어 놓기(ST9c), 29장 STD116 구성 요소 트리(ST9b와 함께), 20장 모드 콤보, 07장 viewport 합성 서술(이제 UI 렌더 타깃 — 렌더 41장 VT4).
 
 ### 37.7 UE와 다른 점
 
-1. 보기 모드는 Lit만이다(렌더러에 편집 보기 모드가 없다 — SP-RN6 요청). Path Tracing은 렌더러가 그리게 될 때 넣는다. Dynamic Channels는 대응 기능이 생길 때 넣는다. Performance and Scalability에는 Realtime만 있다.
+1. 보기 모드는 렌더러 `RenderViewMode` 여섯(Lit·Unlit·Wireframe·Detail Lighting·Lighting Only·Reflections — SP-RN6, 개정 8)이다. UE의 최적화·버퍼 시각화 보기 모드와 Lit Wireframe은 렌더러에 대응이 생길 때 넣는다. Path Tracing은 렌더러가 그리게 될 때 넣는다. Dynamic Channels는 대응 기능이 생길 때 넣는다. Performance and Scalability에는 Realtime만 있다. Show 하위 메뉴는 첫 항목과 함께 넣는다(ST9c).
 2. 편집 World 시계는 첫 판에서 흐르지 않는다(UE는 `LEVELTICK_ViewportsOnly`로 편집 World를 Tick한다). 머티리얼 시간 노드 같은 시간 의존 표시는 Realtime이어도 멈춰 있다. viewport 전용 Tick이 생기면 맞춘다. `EditorLevelSessionConfig::timeStep` 주석("편집 World는 viewport가 Tick한다, ST9b")을 이 결정에 맞게 고친다(ST9b3).
 3. SP-AS5 전에는 장면이 없다(STD193).
 4. Realtime 설정은 ini 대신 편집기 설정(Settings)에 남는다(31장 규칙).
-5. 첫 판에서 뺀 것: Camera 메뉴의 Frame and Clip·near·far 평면, Settings의 Mouse Sensitivity·반전·제스처·Advanced Settings, viewport 카메라 위치의 레벨별 저장(UE는 viewport·레벨마다 저장한다). 배치 분할(ST9c 이후)과 함께 다시 본다.
+5. 첫 판에서 뺀 것: Camera 메뉴의 Frame and Clip·near·far 평면, Settings의 Mouse Sensitivity·반전·제스처·Advanced Settings, viewport 카메라 위치의 레벨별 저장(UE는 viewport·레벨마다 저장한다), Realtime 밖의 viewport별 저장(UE `FLevelEditorViewportInstanceSettings`의 보기 종류·원근·직교 보기 모드·화각·카메라 속도 — 개정 8). 배치 분할(ST9c 이후)과 함께 다시 본다.
+10. 배치 위치는 화면 가운데 광선이 아무것도 맞지 않은 갈래만 있다(picking이 없다 — ST9c). UE는 마지막 커서 자리 광선이 맞는 곳(`GEditor->ClickLocation`)이고, 맞는 곳이 없으면 카메라 앞이다. 격자 맞춤(`SnapPointToGrid`)도 격자와 함께 ST9c다(개정 8).
+11. Actor 배치 거리의 원기둥 반경은 늘 50 cm다(UE는 Actor 기본 객체의 컴포넌트 경계 원기둥이고 0이면 50 — 배치 목록의 타입은 메시가 없어 0이다. 에셋에서 끌어 놓기가 생기면 실제 반경을 쓴다 — ST9c, 개정 8).
 6. 단순 요소 크기 배율은 첫 view 기준이다(렌더 41.6b절). viewport 여럿은 ST9c 때 다시 본다.
 7. Frame Selected는 바로 옮긴다(`cut`). UE는 `TransitionToLocation`으로 짧게 움직인다 — 카메라 이동 애니메이션은 뒤에 넣는다(37.11절 3).
 8. 직교 view 깊이 범위는 카메라 앞뒤 ±1048576 cm다. UE는 ±2097152 cm(near −`UE_OLD_WORLD_MAX`)다. Rocks 렌더러는 음수 near를 받지 않아 카메라를 뒤로 물려 같은 꼴을 만든다(37.11절 4).
@@ -148,13 +149,14 @@ ST9b와 함께 정리할 다른 장 항목: 36장 STD187 (3) viewport로 끌어 
 |---|---|---|---|
 | SP-AS5 | 에디터 에셋 소스 `EditorAssetSource`(35장 STD177 — AssetSystem 22장 개정 4: 셸은 소스 하나를 공유하고 `AssetManager`는 Engine마다 따로다. 셸 viewport의 `AssetManager`는 `CreateEngineAssetManager`로 만든다). 소스는 프로세스 안 cook-on-the-fly라 텍스처 mip·메시 버퍼가 온다 | 런타임 세션(AS5a–AS5f) | ST9b4 |
 | SP-AS6 | 개발 머티리얼 셰이더 공급(SP-AS5 소스가 주지 않음 — 그 전에는 렌더러가 머티리얼마다 엔진 기본 머티리얼로 그린다, Renderer RS0b) | 머티리얼 세션 | ST9b4 머티리얼 |
-| SP-RN6 | 편집 보기 모드(Unlit·Wireframe·Detail Lighting·Lighting Only·Reflections — UE `EViewModeIndex`)를 `ViewDesc`에 | 렌더 세션 | ST9b3 뒤 View Modes |
+| SP-RN6 | 편집 보기 모드(Unlit·Wireframe·Detail Lighting·Lighting Only·Reflections — UE `EViewModeIndex`)를 `ViewDesc`에 — 끝(`ViewDesc::viewMode`·`RenderViewMode`) | 렌더 세션 | ST9b3 View Modes |
 | SP-RN7 | Tryout Engine의 `RenderSceneEngineSubsystem`에 셸 공유 연결을 붙이는 hook(기본 맵 열기 전 — `Engine::Initialize` 안 `OnEngineReady` 전) | 런타임 세션 | ST10e |
 
 ### 37.9 개정 이력
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 8 | 2026-12-18 | ST9b3 세부(37.12절 — 서비스 view 등록부·공급자, 레벨 viewport 패널(셸 자리 패널 대신)·툴바·명령 셋 "EditorViewport"·보기 모드 여섯·Realtime 저장 map·원격 세션 판정·배치 위치·Frame Selected bounds·시험). 편집 World subsystem(STD194)은 ST9b4로, World·카메라 소스 추상은 view 등록 API로 대신(37.4절 2). STD196 보기 모드 여섯·Show는 ST9c, STD203 map 모양. 37.5절 패널 닫기·종료 handle 시험은 ST9b4 self-test로. 37.7절 1·5 고침, 10·11 더함. SP-RN6 끝 표시. 37.11절 1 모듈 객체가 명령 셋을 등록 |
 | 7 | 2026-12-18 | ST9b1 리뷰 반영(37.10절 1 — lane 시작을 마커로 확인, 한계 둘: 엔진 셰이더 감시 교체·프레임 slot), ST9b2 세부(37.11절 — 모듈·카메라 값·UE 조작 식·view 채우기·Frame Selected 틀·요소·시험). Realtime 저장(STD203)과 World·카메라 소스 추상은 ST9b3으로. 37.7절 7–9(Frame Selected 바로 옮김·직교 깊이 범위·빠진 조작). 용어 원천→소스·표→테이블·표지→마커 |
 | 6 | 2026-12-18 | ST9b1 세부(37.10절): `EditorLaneProcessor` 재료(호스트 서비스의 공유 slot 테이블·자기 scheduler)와 자원 판 장면 렌더러 Open, `ShellSceneRendering` 렌더 타깃·`Frame`·시험 입구(`SubmitTestFrame`·`RemoveTestScene`, 시험 세션 id), `FillEditorViewSettings`·`EditorSceneFrameSettings`, Renderer 공개 의존, self-test 우세 채널 단언 |
 | 5 | 2026-12-16 | 37.2절 "편집 World는 World Subsystem 없이" 사실을 설계 때 사실로 표시(40장 WS1이 catalog subsystem·셸 설정 문맥으로 바꿈). STD194의 subsystem 목록은 catalog 경로, `outerSubsystems`는 ST9b3이 더한다 |
@@ -194,7 +196,7 @@ UE 5.8 확인 위치(경로 약어 UE/ — 37.1절): `UE/Editor/UnrealEd/Private
 
 1. **모듈 `EditorViewport`**(`Engine/Source/Editor/EditorViewport` — STD189).
    - 공개 의존: Core(수학), Input(키·마우스 단추), RenderData(`ViewDesc`), UiCore·UiFramework(요소). 비공개 의존: EditorFramework(`ShellSceneRendering`·`FillEditorViewSettings`), ModuleLoader(모듈 입구).
-   - 모듈 객체는 기본 구현이다(등록할 셸 확장이 없다 — 레벨 viewport 패널은 ST9b3 LevelEditor가 등록한다). 로그 카테고리 `EditorViewport`.
+   - 모듈 객체는 기본 구현이다(등록할 셸 확장이 없다 — 레벨 viewport 패널은 ST9b3 LevelEditor가 등록한다). 로그 카테고리 `EditorViewport`. 개정 8: ST9b3부터 모듈 객체가 명령 셋 "EditorViewport"를 등록한다(37.12절 3).
    - EditorTests 대상 모듈 목록에 더한다. RocksStrata에는 LevelEditor 의존으로 들어온다(ST9b3).
 2. **카메라 값 `EditorViewportCamera`**(공개 `EditorViewport/EditorViewportCamera.h`).
    - 보기 종류 `EditorViewportType`: Perspective, Top, Bottom, Left, Right, Front, Back(UE `ELevelViewportType`의 원근과 여섯 직교 — Freelook 직교는 없다).
@@ -265,3 +267,74 @@ UE 5.8 확인 위치(경로 약어 UE/ — 37.1절): `UE/Editor/UnrealEd/Private
    - 물리 크기: 배율 1.5에서 반올림, 0·음수·NaN.
    - Frame Selected: 원근 거리(가로가 긴 비 포함)·최소 반경, 직교 위치·확대·확대 지킴.
    - 요소: 서비스 없이 배치·그리기·입력 이벤트 열(오른쪽 끌기 → 카메라 회전, capture 풀림, 초점 잃음 → 키 놓음), Realtime 바뀜 통지, 타이머를 쥐고 놓는 조건.
+
+### 37.12 ST9b3 세부(개정 8)
+
+UE 5.8 확인 위치(경로 약어 UE/ — 37.1절): `UE/Editor/UnrealEd/Private/EditorViewportCommands.cpp`(명령·단축키), `UE/Editor/UnrealEd/Private/ViewportToolbar/UnrealEdViewportToolbar.cpp`(Camera·View Modes·Camera Speed 메뉴 — `PopulateCameraMenu`·`PopulateViewModesMenu`·`CreateCameraSpeedMenu`), `UE/Editor/UnrealEd/Private/SEditorViewport.cpp`(새 툴바는 viewport 위 세로 상자 칸), `UE/Editor/UnrealEd/Private/Editor/ActorPositioning.cpp`(배치 위치), `UE/Editor/UnrealEd/Private/EditorServer.cpp`(`MoveViewportCamerasToActor` — Frame Selected bounds), `UE/Editor/UnrealEd/Public/Settings/EditorViewportSettings.h`(카메라 속도 UI 범위).
+
+1. **범위 조정.**
+   - 편집 World subsystem(STD194 — `RenderSceneSubsystem`·`outerSubsystems`)은 ST9b4로 옮긴다. 붙일 연결이 ST9b4에서 생긴다(연결 없이 subsystem만 붙이면 할 일이 없다).
+   - World·카메라 소스 추상(37.4절 2)은 따로 두지 않는다. 서비스 view 등록 `AddView(World&, SceneViewProvider&)`의 World가 World 소스, 공급자가 카메라 소스다(아래 2).
+   - lane 프레임 slot 측정(37.10절 1 한계)은 장면이 생긴 뒤(ST9b4) 묶음 끝 빌드에서 잰다.
+2. **서비스 view 등록부**(EditorFramework).
+   - 공급자 `SceneViewProvider`(공개 `EditorFramework/Rendering/SceneViewProvider.h` — 인터페이스):
+     - `FillSceneView(render::ViewDesc&, render::ViewId) → bool`: 이번 프레임 view를 채운다. 거짓이면 이 공급자의 view가 없다(크기 0·타깃 없음 — STD198).
+     - `OnSceneViewDrawn()`: 그 view를 실은 장면 프레임이 받아들여진 뒤 부른다(STD197 — 요소가 `InvalidatePaint`).
+   - 등록부 `SceneViewRegistry`(공개 `EditorFramework/Rendering/SceneViewRegistry.h` — 서비스가 하나 쥔다, 셸 UI 스레드 전용):
+     - `Add(World&, SceneViewProvider&) → Result<SceneViewRegistration>`: 슬롯 테이블에 넣는다. 빈 슬롯을 다시 쓰면 generation을 올린다(STD192 — 새 viewport가 옛 history를 물려받지 않는다). 같은 World·같은 공급자 두 번은 AlreadyExists, 할당 실패는 OutOfMemory다.
+     - 토큰 `SceneViewRegistration`은 이동만 된다. 소멸·`Reset`이 등록을 뺀다. 등록부보다 먼저 놓는다(서비스가 패널보다 오래 산다 — STD201. 남은 등록을 둔 채 등록부가 부서지면 수를 Error로 남긴다).
+     - `FillViews(World&, Span<ViewDesc> out) → uint32`: 그 World 공급자를 등록 순으로 부른다. `ViewId`는 슬롯 handle이다(`SlotHandle{index, generation}` — generation은 1부터). out 칸 수(`RenderSceneMaxViewsPerWorld`)를 넘는 공급자는 공급자마다 Error 한 번 뒤 빠진다(STD192). 채운 공급자를 이번 프레임 목록에 적는다. `RenderSceneViewSource` 꼴의 정적 thunk(`SceneViewRegistry::ViewSource` — user가 등록부)를 함께 둔다(ST9b4 `BuildFrame`이 쓴다).
+     - `NotifyDrawn()`: 이번 프레임 목록의 공급자에 `OnSceneViewDrawn`을 부르고 목록을 비운다. `DiscardFrame()`: 프레임이 거부·건너뜀이면 목록만 비운다.
+     - `ViewCount(World&)`, `Size()`: 등록 수(시험·self-check).
+     - World는 포인터로만 비교한다(역참조하지 않는다 — 레벨 Close로 World가 사라진 뒤 패널 관찰자가 토큰을 놓기 전에도 안전하다. 그 사이 장면 프레임은 없다: 레벨 Close·관찰자 통지는 같은 셸 호출 안이다).
+   - `ShellSceneRendering`: `Views()`(등록부)와 `IsSceneConnected()`(장면 연결이 있는가 — ST9b3에서는 늘 거짓, ST9b4가 연결을 만든다)를 더한다.
+3. **명령 셋 "EditorViewport"**(EditorViewport 모듈 — UE `FEditorViewportCommands`, 문맥 이름 "EditorViewport", 표시 "Common Viewport Commands").
+   - 모듈 객체가 Startup에서 셋을 정의해 셸 명령 등록부에 올리고 Shutdown에서 놓는다(부모 `Strata.Generic` — 레벨 편집 셋과 같다). 셸이 없으면 Error와 시작 실패다(LevelEditor와 같다). id는 공개 `EditorViewport/EditorViewportCommandIds.h`, 정의는 공개 `EditorViewport/EditorViewportCommands.h`(`DefineEditorViewportCommands(ui::CommandSet&)` — 시험이 같은 정의를 쓴다).
+   - 명령(글·툴팁·단축키는 UE와 같다):
+
+     | 명령 | 글 | 단축키 |
+     |---|---|---|
+     | 보기 종류 | Perspective · Front · Back · Top · Bottom · Left · Right | Alt+G · Alt+H · Alt+Shift+H · Alt+J · Alt+Shift+J · Alt+K · Alt+Shift+K |
+     | 보기 모드 | Lit View Mode · Unlit View Mode · Wireframe View Mode · Detail Lighting View Mode · Lighting Only View Mode · Reflections View Mode | Alt+4 · Alt+3 · Alt+2 · Alt+5 · Alt+6 · 없음 |
+     | Realtime | Realtime("Toggles real time rendering in this viewport") | Ctrl+R |
+     | Frame Selected | Frame Selected("Centers the viewport on the selected actors") | F |
+
+     Wireframe의 UE 글은 "Brush Wireframe View Mode"다. Rocks에는 brush가 없어 "Wireframe View Mode"다.
+   - 동작은 쓰는 쪽이 자기 명령 목록에 묶는다(UE `SEditorViewport::BindCommands` — 레벨 viewport는 패널이 묶는다, 아래 5).
+4. **viewport 요소 보강**(EditorViewport).
+   - 보기 모드: `EditorViewportView::ViewMode()`·`SetViewMode(render::RenderViewMode)`. 원근·직교가 따로 기억한다(UE `PerspViewModeIndex`·`OrthoViewModeIndex` — 기본 둘 다 Lit). 바뀌면 `InvalidatePaint`다. `EditorViewportViewInput::viewMode`로 `ViewDesc::viewMode`에 싣는다(`FillEditorViewSettings` 뒤라 설정이 덮지 않는다).
+   - 보기 종류: `EditorViewportView::SetViewportType(type)` — 조작 보기 종류(`cut`)를 바꾸고 `InvalidatePaint`·타이머를 고친다. Realtime 값은 그대로다(UE `SetViewportType`도 `bIsRealtime`을 바꾸지 않는다).
+   - Frame Selected: `EditorViewportView::FrameBox(center, extent)` — `FrameEditorViewportBox(카메라, 중심, 반 크기, 물리 크기, 확대 지킴 = 거짓)`(UE F는 Ctrl 없이 부른다)을 조작 카메라로 둔다(`cut`).
+   - 바뀜 통지: `SetOnViewChanged(Delegate<void()>)` — 보기 종류·보기 모드·Realtime이 바뀌면 부른다(툴바 글이 따라간다 — 아래 6).
+5. **레벨 viewport 패널 `LevelViewportPanel`**(LevelEditor 비공개 `Viewport/` — UE `SLevelViewport`).
+   - 패널 확장 ID는 `ShellViewportPanelId`("LevelViewport" — 다른 패널의 배치 기준 그대로), 표시 이름 "Viewport 1"(UE 탭 이름)이다. 셸 자리 패널(`ShellContent` `ViewportPanel`·문구 둘)은 뺀다. LevelEditor는 이 패널을 Outliner보다 먼저 등록한다(확장 Attach는 기준이 없으면 등록 순 — 처음 열리는 이 패널이 독 영역 가운데를 채우고, Outliner가 오른쪽 가장자리에 붙는다). placement는 기본(독 영역에 따로)이다. Output Log 닫힌 자리 선언은 이름 기준이라 그대로 둔다. 기본 배치 모양이 같아 `ShellLayoutVersion`은 그대로다.
+   - 모양(UE `SEditorViewport` 새 툴바): 세로 상자 — 툴바 줄(자동 높이) + viewport 칸(Overlay: `EditorViewportView` + 가운데 안내 글). 안내 글은 열린 레벨이 없으면 "Open a level to view it here.", 장면 연결이 없으면(`scenes`가 없거나 `IsSceneConnected()` 거짓) "Scene rendering needs the editor asset source"(STD193)다. 그릴 수 있으면 숨긴다.
+   - 명령 목록: 셋 "EditorViewport"로 목록을 만들어 묶는다 — 보기 종류 일곱(`isChecked` 라디오), 보기 모드 여섯(라디오 — 지금 보기 종류의 모드), Realtime(체크), Frame Selected(`canExecute` = 열린 레벨이 있고 선택이 비지 않음). 키는 viewport 요소가 먼저 받고(비행 키), 받지 않은 키가 패널 `OnKeyEvent`에서 목록 `Process`로 간다(Outliner와 같은 꼴). Tryout 중 Tryout 키는 양보한다(Outliner `YieldsToTryout`와 같다).
+   - view 등록: 패널은 편집 레벨 세션 관찰자다. 열린 World가 있고 `scenes`가 있으면 `AddView(world, *this)`를 쥔다. 레벨이 바뀌면(`OnLevelChanged`) 토큰을 놓고 새 World로 다시 건다(STD200). 공급자 `FillSceneView`는 `EditorViewportView::FillView(view, id, true)`, `OnSceneViewDrawn`은 `NotifySceneFrame()`이다. 소멸 순서: 관찰자 해제 → view 토큰 → 요소(렌더 타깃).
+   - Realtime 초깃값: 저장값(아래 7)이 있으면 그것, 없으면 원근이고 원격 세션이 아님(STD197)이다. 바뀌면 저장한다.
+   - 지금 viewport: 모듈의 `LevelViewportTracker`가 살아 있는 패널과 마지막으로 초점·누름을 받은 패널(UE `GCurrentLevelEditingViewportClient`)을 안다. 배치(아래 8)가 묻는다.
+6. **툴바 `LevelEditor.ViewportToolbar`**(LevelEditor가 등록 — 툴바 종류, STD196).
+   - 묶음 `Left`(지금 빈 확장 자리 — Transform·Snapping은 ST9c)와 `Right`다. `Right` 순서: Camera, View Modes, Performance and Scalability, Settings.
+   - 항목은 동적 묶음으로 채운다. 채우기 문맥 객체 `LevelViewportToolbarContext{panel}`(UE `UUnrealEdViewportToolbarContext`)에서 패널을 찾는다.
+     - Camera: 콤보 글은 지금 보기 종류 이름(UE `GetCameraSubmenuLabelFromViewportType`). 메뉴 묶음: Perspective(Perspective), Orthographic(Top·Bottom·Left·Right·Front·Back), Movement(Camera Speed 숫자 칸 — 값 범위 [0.00001, 10000], 끌기 범위 [0.33, 32], 지수 3 — UE `CreateCameraSpeedMenu`·`MinUISpeed`·`MaxUISpeed`. Frame Selected), View(Field of View 숫자 칸 — [5, 170]°).
+     - View Modes: 콤보 글은 지금 모드 이름(Lit·Unlit·Wireframe·Detail Lighting·Lighting Only·Reflections). 메뉴 묶음 View Mode에 여섯 명령(라디오).
+     - Performance and Scalability: Realtime 명령(체크).
+     - Settings: Mouse Scroll Camera Speed 숫자 칸(정수 1–8).
+   - 숫자 칸은 `SpinBox`다(값이 바뀔 때마다 조작에 넣는다 — 화각은 `SetCamera`가 아닌 화각만 바꾸는 길이라 `cut`이 없다).
+   - 셸 `ShellMenuToolBar`를 공개(`EditorFramework/Menus/ShellMenuToolBar.h`)로 옮기고 다시 짓기 요청 `RequestRebuild()`를 더한다. 패널이 툴바를 쥐고, 요소 바뀜 통지(4)마다 다시 짓기를 요청한다(콤보 글이 바뀐다 — UE 툴바 글 attribute 대응).
+7. **Realtime 저장·원격 세션.**
+   - 설정 `LevelViewportUserSettings`(LevelEditor 공개 — `Settings(Branch = "Editor", Section = "LevelViewport")`): `OrderedMap<String, LevelViewportInstanceSettings> viewports`(UserConfig — UE `PerInstanceSettings` 대응), `LevelViewportInstanceSettings{bool realtime = true}`. 키는 패널의 viewport 키(첫 판 `LevelViewport0`)다. 모듈 `RegisterSettings`가 등록한다.
+   - 읽고 쓰기는 `LevelViewportPreferences`(LevelEditor 비공개 — `PlacementPreferences`와 같은 꼴: 참조 수 Attach·Release, 사용자 층 입력을 전용 태그 `levelviewport`로 바꿔 넣고 Sync 뒤 저장, 사용자 층 폴더가 없으면 메모리만 두고 Info 한 번). `Realtime(key) → Optional<bool>`, `SetRealtime(key, value)`.
+   - 원격 세션: PlatformWindow `platform::IsRemoteSession()`(새 — UE `FPlatformMisc::IsRemoteSession`. Win64 `GetSystemMetrics(SM_REMOTESESSION)`이 0이 아니면 참, 그 밖 플랫폼은 거짓 — UE Generic과 같다).
+8. **배치 위치·Frame Selected bounds**(LevelEditor).
+   - 배치 위치 `LevelViewportPlacementLocation(const EditorViewportCamera&) → Vec3d`(UE `GetActorPositionInFrontOfCamera`): 원근은 카메라 위치 + 앞 × (50 + 768)(기본 원기둥 반경 50 cm, `BackgroundDropDistance` 768 — BaseEditorPerProjectUserSettings.ini), 직교는 직교 카메라 위치(화면 가운데)다. 배치 메뉴(`PlacementMenus`)는 지금 viewport(5)가 있으면 그 위치, 없으면 원점이다(지금과 같다 — 37.7절 10·11).
+   - `OutlinerActions::PlaceActor`가 위치를 받는다. Spawn transform으로 넣고(`SpawnParams::At`), Empty Actor는 Spawn 뒤 루트를 더하므로 Spawn transform이 닿지 않는다 — 루트를 더한 뒤 같은 범위 안에서 루트 상대 위치를 쓴다(undo 하나).
+   - Frame Selected bounds `LevelSelectionFocusBox(World&, 선택) → Optional<Box>`(UE `MoveViewportCamerasToActor`): Actor마다 `PrimitiveComponent`의 `Bounds()` 상자를 합친다(컴포넌트가 둘 이상이면 편집 초점 bounds 무시 표시가 있는 것은 뺀다 — Rocks에 그 표시가 없으면 모두 합친다). 프리미티브가 없으면 루트 컴포넌트 위치 점을 더한다. 루트도 없으면 그 Actor는 빠진다. 합친 상자가 없으면 아무 일도 하지 않는다. 그 상자의 중심·반 크기로 `FrameBox`(4)를 부른다.
+9. **그 밖.**
+   - `EditorLevelSessionConfig::timeStep` 주석을 37.7절 2에 맞게 고친다("편집 World 시계는 흐르지 않는다 — viewport 전용 Tick은 뒤").
+   - LevelEditor 의존에 EditorViewport·RenderData·PlatformWindow(이미 있음)를 더한다. RocksStrata에는 LevelEditor 의존으로 EditorViewport가 들어온다.
+10. **시험.**
+    - EditorTests(EditorFramework): `SceneViewRegistry` — 등록 순 채우기·`ViewId` generation(다시 쓴 슬롯은 +1)·World별 분리·9번째 공급자 Error 한 번(다음 프레임에 다시 남기지 않음)·거짓 공급자 건너뜀·`NotifyDrawn`은 채운 공급자만·`DiscardFrame`·토큰 놓기·같은 쌍 AlreadyExists.
+    - EditorTests(EditorViewport): 명령 정의(열다섯·단축키), 보기 모드(원근·직교 따로·`ViewDesc` 실음), `SetViewportType`(Realtime 그대로·`cut`), `FrameBox`, 바뀜 통지.
+    - EditorTests(LevelEditor): `LevelViewportPreferences` 저장 왕복·없을 때 메모리 + Info(Placement 시험 꼴), 배치 위치(원근 818 cm 앞·직교 위치), Frame Selected bounds(프리미티브 합·없으면 루트 위치·루트 없음 빠짐·빈 선택), `PlaceActor` 위치(일반 타입·Empty Actor 루트·undo 하나), 패널(서비스 없음 — 안내 글·명령 라디오·키 F → Frame·레벨 열고 닫기에 view 다시 걸기 — 시험용 등록부로).
+    - 셸 self-check(패널 `selfCheck`): 내용이 `LevelViewportPanel`, 툴바 묶음 순서, 보기 종류·보기 모드 명령 실행 → 요소 값(되돌림), Realtime 토글은 버려도 되는 프로젝트에서만(저장을 쓴다 — 아니면 Info와 건너뜀), 안내 글 보임. snapshot에 툴바와 안내 글.
