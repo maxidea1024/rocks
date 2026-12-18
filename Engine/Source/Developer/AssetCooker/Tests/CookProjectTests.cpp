@@ -9,7 +9,8 @@
 // A4d2): 전체 쿠킹 두 번(두 번째는 전부 재사용·같은 매니페스트 byte — 시나리오 13), 부분 쿠킹(바뀐
 // 기존 항목과 그것을 Hard로 쓰는 항목만 다시 쿠킹, 나머지 재사용), 기존 매니페스트 없는 부분 쿠킹은
 // 전체 쿠킹, 오류 진단이 있으면 게시하지 않음(게시본 불변·보고서는 씀·같은 입력이면 같은 보고서),
-// 깨진 기존 매니페스트는 경고 뒤 전체 쿠킹, 요청 거부·읽기 IO 오류, 할당 실패.
+// 깨진 기존 매니페스트는 경고 뒤 전체 쿠킹, 요청 거부·읽기 IO 오류, 할당 실패, 처리기 판정 계약을
+// 어긴 쿠킹은 게시하지 않음(IG1c1).
 using namespace rocks;
 
 bool rocks::cook_project_test::RegisterCookerTypes(AssetEnv& env) noexcept {
@@ -86,6 +87,24 @@ public:
 private:
     Allocator* allocator_;
     Array<AssetId>* cooked_;
+};
+
+// Hero의 Hard 의존 Base를 Skip한다고 답하지만 Cook은 기본(참조를 그대로 쓴다)이다 — 처리기 계약
+// 위반 흉내(AssetSystem 10.2절 "IG1c1 개정").
+class SkipContractBreaker final : public CookProcessor {
+public:
+    NuggetProcessorId Identity() const noexcept override {
+        return DefaultCookProcessorId;
+    }
+
+    CookDependencyRule
+    ClassifyCookDependency(const AssetIndexEntry& entry, const TargetProfile& profile,
+                           const PackageDependencyEntry& dependency) const noexcept override {
+        (void)profile;
+        return entry.id == FixedId(HeroId) && dependency.asset == FixedId(BaseId)
+                   ? CookDependencyRule::Skip
+                   : CookDependencyRule::Default;
+    }
 };
 
 bool Cooked(const Array<AssetId>& cooked, uint64 id) noexcept {
@@ -484,6 +503,39 @@ TEST(CookProject_AllocationFailures) {
 
         CHECK(failures >= (pass == IncompatiblePass ? 3u : 20u));
     }
+}
+
+// 처리기 계약을 어긴 쿠킹은 게시되지 않는다(Docs/Design/AssetSystem 10.2절 "IG1c1 개정"): 시험
+// 처리기가 Hero의 Hard 의존 Base를 Skip한다고 답하지만 Cook은 기본이라 참조를 그대로 쓴다 —
+// 매니페스트의 Hard 의존이 대상 밖이라 매니페스트 검증이 오류 진단으로 거부하고 게시본은 그대로다.
+TEST(CookProject_SkipContractViolation) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ProjectScene scene(env, "cook-project-skip-contract");
+    REQUIRE(scene.ready);
+    scene.settings.alwaysCook.Clear();
+    String hero(env.allocator);
+    REQUIRE(hero.TryAssign("/Game/Characters/Hero") &&
+            scene.settings.alwaysCook.TryPushBack(Move(hero)));
+    CookProjectResult result(env.allocator);
+    REQUIRE(CookProject(env.allocator, scene.Request(), result) && result.published);
+    const Array<uint8> published = scene.Copy(Manifest);
+
+    SkipContractBreaker breaker;
+    REQUIRE(scene.processors.Register(IdOf<TestAsset>(), breaker));
+    CookProjectResult refused(env.allocator);
+    REQUIRE(CookProject(env.allocator, scene.Request(), refused));
+    CHECK(!refused.published && refused.HasErrors());
+    bool dangling = false;
+    for (const CookDiagnostic& diagnostic : refused.diagnostics) {
+        // 매니페스트 검증의 Hard 대상 거부다(CorruptPackage — 다른 단계의 실패가 아니다).
+        dangling = dangling ||
+                   (!diagnostic.warning && diagnostic.code == AssetDiagnosticCode::CorruptPackage &&
+                    diagnostic.asset == FixedId(HeroId) && diagnostic.related == FixedId(BaseId));
+    }
+
+    CHECK(dangling);
+    CHECK(Same(scene.files.Bytes(Manifest), published.View()));
 }
 
 } // namespace cook_project_tests_file
