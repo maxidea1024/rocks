@@ -120,6 +120,10 @@ constexpr char ShadowDepthPositionOnlySource[] =
 constexpr char PositionOnlyDepthSource[] = "/Engine/Private/BasePass/PositionOnlyDepth.rsf";
 constexpr char WireframeSource[] = "/Engine/Private/BasePass/WireframePass.rsf";
 constexpr char WireframeMaterialSource[] = "/Engine/Private/BasePass/WireframeMaterialPass.rsf";
+constexpr char HitProxySource[] = "/Engine/Private/Editor/HitProxyPass.rsf";
+constexpr char HitProxyMaterialSource[] = "/Engine/Private/Editor/HitProxyMaterialPass.rsf";
+constexpr char EditorPickSource[] = "/Engine/Private/Editor/EditorPick.rsf";
+constexpr char SelectionOutlineSource[] = "/Engine/Private/Editor/SelectionOutline.rsf";
 constexpr char VelocitySource[] = "/Engine/Private/BasePass/VelocityPass.rsf";
 constexpr char HzbBuildSource[] = "/Engine/Private/Scene/BuildHzb.rsf";
 constexpr char LightGridCountSource[] = "/Engine/Private/Lighting/LightGridCount.rsf";
@@ -311,6 +315,22 @@ constexpr shader::ShaderTypeDesc WireframeMaterialVertexDesc = MakeMaterialPass(
 constexpr shader::ShaderTypeDesc WireframeMaterialPixelDesc = MakeMaterialPass(
     WireframeMaterialPixelType, WireframeMaterialSource, "WireframeMaterialPixel",
     shader::ShaderStagePixel, &MaterialPassShouldCompile<&WireframeMaterialNeeded>, 0);
+// 편집 hit proxy·선택 깊이(49.4·49.5절 SP-RN2)다: 엔진 타입 셋(정점 입력 축)과 머티리얼 타입 셋이다.
+constexpr shader::ShaderTypeDesc HitProxyVertexDesc = MakeEngineMeshPass(
+    HitProxyVertexType, HitProxySource, "HitProxyVertex", shader::ShaderStageVertex);
+constexpr shader::ShaderTypeDesc HitProxyPixelDesc = MakeEngineMeshPass(
+    HitProxyPixelType, HitProxySource, "HitProxyPixel", shader::ShaderStagePixel);
+constexpr shader::ShaderTypeDesc EditorSelectionPixelDesc = MakeEngineMeshPass(
+    EditorSelectionPixelType, HitProxySource, "EditorSelectionPixel", shader::ShaderStagePixel);
+constexpr shader::ShaderTypeDesc HitProxyMaterialVertexDesc = MakeMaterialPass(
+    HitProxyMaterialVertexType, HitProxyMaterialSource, "HitProxyMaterialVertex",
+    shader::ShaderStageVertex, &MaterialPassShouldCompile<&HitProxyMaterialNeeded>, 0);
+constexpr shader::ShaderTypeDesc HitProxyMaterialPixelDesc = MakeMaterialPass(
+    HitProxyMaterialPixelType, HitProxyMaterialSource, "HitProxyMaterialPixel",
+    shader::ShaderStagePixel, &MaterialPassShouldCompile<&HitProxyMaterialNeeded>, 0);
+constexpr shader::ShaderTypeDesc EditorSelectionMaterialPixelDesc = MakeMaterialPass(
+    EditorSelectionMaterialPixelType, HitProxyMaterialSource, "EditorSelectionMaterialPixel",
+    shader::ShaderStagePixel, &MaterialPassShouldCompile<&HitProxyMaterialNeeded>, 0);
 
 // 그림자 depth 타입(26.6절 RS3b): 메시 pass 파라미터 넷 + ShadowDepth다.
 constexpr shader::ShaderParameterLayout ShadowPassLayouts[] = {
@@ -382,6 +402,37 @@ constexpr shader::ShaderTypeDesc MakeShadowCacheCopyPixel() noexcept {
 }
 
 constexpr shader::ShaderTypeDesc ShadowCacheCopyPixelDesc = MakeShadowCacheCopyPixel();
+
+// 편집 picking 모음 CS(49.4절 SP-RN2a — 모든 형식, 단계 퍼뮤테이션)다.
+constexpr shader::ShaderParameterLayout EditorPickLayouts[] = {
+    shader::ShaderParameterLayoutOf<EditorPickConstants>(),
+    shader::ShaderParameterLayoutOf<EditorPickParameters>()};
+constexpr shader::ShaderPermutationDimension EditorPickDimensions[] = {
+    shader::ShaderPermutationDimension::IntRange("EDITOR_PICK_STEP", 0, EditorPickStepCount)};
+constexpr shader::ShaderTypeDesc MakeEditorPickCompute() noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(EditorPickComputeType, EditorPickSource, "EditorPickCompute",
+                                   shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
+    desc.permutation.dimensions = EditorPickDimensions;
+    desc.parameterLayouts = EditorPickLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc EditorPickComputeDesc = MakeEditorPickCompute();
+
+// 선택 외곽선 합성 PS(49.5절 SP-RN2b)다.
+constexpr shader::ShaderParameterLayout SelectionOutlineLayouts[] = {
+    shader::ShaderParameterLayoutOf<SelectionOutlineConstants>(),
+    shader::ShaderParameterLayoutOf<SelectionOutlineParameters>()};
+constexpr shader::ShaderTypeDesc MakeSelectionOutlinePixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        SelectionOutlinePixelType, SelectionOutlineSource, "SelectionOutlinePixel",
+        shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = SelectionOutlineLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc SelectionOutlinePixelDesc = MakeSelectionOutlinePixel();
 
 // HZB 형식 퍼뮤테이션 이름이다(HzbFormat 순서).
 constexpr StringView HzbFormatNames[] = {"R16f", "R32f"};
@@ -1920,6 +1971,12 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &WireframePixelDesc,
                                                    &WireframeMaterialVertexDesc,
                                                    &WireframeMaterialPixelDesc,
+                                                   &HitProxyVertexDesc,
+                                                   &HitProxyPixelDesc,
+                                                   &EditorSelectionPixelDesc,
+                                                   &HitProxyMaterialVertexDesc,
+                                                   &HitProxyMaterialPixelDesc,
+                                                   &EditorSelectionMaterialPixelDesc,
                                                    &HzbBuildComputeDesc,
                                                    &LightGridCountComputeDesc,
                                                    &LightGridScanGroupComputeDesc,
@@ -2065,6 +2122,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &ShadowDepthPositionOnlyVertexDesc,
                                                    &ShadowDepthLinearPixelDesc,
                                                    &ShadowCacheCopyPixelDesc,
+                                                   &EditorPickComputeDesc,
+                                                   &SelectionOutlinePixelDesc,
                                                    &InstanceOcclusionCullComputeDesc,
                                                    &InstanceListSelectComputeDesc,
                                                    &InstanceListWriteComputeDesc,
@@ -2209,6 +2268,11 @@ bool WireframeMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) 
     return traits.domain == MaterialDomain::Surface && traits.usesWpo;
 }
 
+bool HitProxyMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return traits.domain == MaterialDomain::Surface &&
+           (traits.usesOpacityMask || traits.twoSided || traits.usesWpo || traits.usesPdo);
+}
+
 bool DepthPassPixelNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
     return !TranslucentPassNeeded(traits) && !SingleLayerWaterPassNeeded(traits) &&
            (traits.usesOpacityMask || traits.usesPdo);
@@ -2293,7 +2357,10 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
         present(ShadowDepthVertexDesc, all || ShadowDepthMaterialNeeded(traits)) &&
         present(ShadowDepthPixelDesc, all || ShadowDepthMaterialNeeded(traits)) &&
         present(WireframeMaterialVertexDesc, WireframeMaterialNeeded(traits)) &&
-        present(WireframeMaterialPixelDesc, WireframeMaterialNeeded(traits));
+        present(WireframeMaterialPixelDesc, WireframeMaterialNeeded(traits)) &&
+        present(HitProxyMaterialVertexDesc, HitProxyMaterialNeeded(traits)) &&
+        present(HitProxyMaterialPixelDesc, HitProxyMaterialNeeded(traits)) &&
+        present(EditorSelectionMaterialPixelDesc, HitProxyMaterialNeeded(traits));
     return complete ? MaterialBundleState::Complete : MaterialBundleState::Incomplete;
 }
 

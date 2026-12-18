@@ -31,6 +31,7 @@
 #include <Renderer/SubsurfaceSeparableGpu.h>
 #include <Renderer/SubsurfaceTilesGpu.h>
 #include <Renderer/DistortionGpu.h>
+#include <Renderer/EditorPickGpu.h>
 #include <Renderer/HeightFogGpu.h>
 #include <Renderer/VolumetricCloudGpu.h>
 #include <Renderer/VolumetricCloudShadow.h>
@@ -89,6 +90,7 @@ struct RenderViewResult;
 struct ShadowFrame;
 class RenderGraph;
 class RenderHandleTable;
+class RenderLane;
 struct ImportedTexture;
 struct ImportedBuffer;
 struct MorphFrameData;
@@ -617,6 +619,18 @@ public:
                                 Array<RendererSceneOutput>& outputs, Array<RenderHandle>& retired,
                                 RendererDisplayTarget* display = nullptr) noexcept;
 
+    // 이번 프레임 AddScenePasses가 export한 편집 picking 결과(49.4절 SP-RN2a — 요청마다 하나)의
+    // readback을 lane에 게시하고(tag EditorPickReadbackTag, ReadbackReady 통지 frame = readback
+    // 번호) handle을 retired에 붙인다(복사가 회수보다 먼저다 — lane FIFO). 그래프를 실행한 뒤
+    // 부른다(executed = 실행 성공 — 실패면 게시하지 않고 Error 한 번). 게시 실패는 요청마다 Error
+    // 한 번이다(호스트는 그 요청의 결과를 받지 못한다).
+    //
+    // 사용 예(렌더 lane 처리기):
+    //   auto executed = graph.Execute();
+    //   gpu.PostEditorPickReadbacks(context.Lane(), executed.IsOk(), retired);
+    void PostEditorPickReadbacks(RenderLane& lane, bool executed,
+                                 Array<RenderHandle>& retired) noexcept;
+
     // 마지막 AddScenePasses가 export한 view의 노출 텍스처(29.3절 — PostExposureFormat 1×1, 다음
     // 프레임의 이력, 시험 readback)다. 없으면 null이다.
     RenderHandle LatestExposure(RenderSceneId scene, ViewId view) const noexcept;
@@ -963,8 +977,8 @@ private:
 
     struct SceneBuffers {
         explicit SceneBuffers(Allocator& allocator) noexcept
-            : viewConstants(allocator), shadowConstants(allocator), shadowCache(allocator),
-              voxelMaterialConstants(allocator), fogConstants(allocator),
+            : viewConstants(allocator), editorViewConstants(allocator), shadowConstants(allocator),
+              shadowCache(allocator), voxelMaterialConstants(allocator), fogConstants(allocator),
               skyAtmosphereConstants(allocator), forwardSsrConstants(allocator),
               volumetricCloudConstants(allocator), volumetricCloudShadowConstants(allocator),
               latestVolumetricCloudShadow(allocator), cloudShadowSamplingConstants(allocator),
@@ -989,6 +1003,8 @@ private:
         // view 순번마다 View 상수 블록이다(장면마다 따로 — 같은 그래프에 장면이 여럿이어도 섞이지
         // 않는다).
         Array<UniquePtr<ConstantBlock>> viewConstants;
+        // view 순번마다 편집 pass(hit proxy·선택 깊이 — 49.4·49.5절 SP-RN2)의 View 상수 블록이다.
+        Array<UniquePtr<ConstantBlock>> editorViewConstants;
         // 그림자 view 순번마다 ShadowDepth 상수 블록이다(26.6절).
         Array<UniquePtr<ConstantBlock>> shadowConstants;
         // whole-scene 그림자 캐시 항목이다(43.5c절 BW3a).
@@ -1387,12 +1403,13 @@ private:
     struct MaterialGpu {
         explicit MaterialGpu(Allocator& allocator) noexcept
             : base(allocator), gbuffer(allocator), depth(allocator), shadow(allocator),
-              wireframe(allocator), voxel(allocator), translucent(allocator), distortion(allocator),
-              water(allocator), waterGBuffer(allocator), decalGBuffer(allocator),
-              decalDBuffer(allocator), decalEmissive(allocator), decalAmbientOcclusion(allocator),
-              lightFunction(allocator), volumetricFogVoxelize(allocator),
-              volumetricCloud(allocator), volumetricCloudCompute(allocator),
-              volumetricCloudMinMaxCompute(allocator), volumetricCloudComputeLocalLights(allocator),
+              wireframe(allocator), hitProxy(allocator), editorSelection(allocator),
+              voxel(allocator), translucent(allocator), distortion(allocator), water(allocator),
+              waterGBuffer(allocator), decalGBuffer(allocator), decalDBuffer(allocator),
+              decalEmissive(allocator), decalAmbientOcclusion(allocator), lightFunction(allocator),
+              volumetricFogVoxelize(allocator), volumetricCloud(allocator),
+              volumetricCloudCompute(allocator), volumetricCloudMinMaxCompute(allocator),
+              volumetricCloudComputeLocalLights(allocator),
               volumetricCloudMinMaxComputeLocalLights(allocator),
               volumetricCloudEmptySpaceSkipping(allocator), volumetricCloudShadow(allocator),
               heterogeneousVolume(allocator), heterogeneousVolumeCache(allocator),
@@ -1420,6 +1437,11 @@ private:
         // WPO 머티리얼의 편집 Wireframe(42.5c절 RN6c)이다.
         MaterialPassShaders wireframe;
         bool hasWireframe = false;
+        // 편집 hit proxy·선택 깊이(49.4·49.5절 SP-RN2 — 마스크·양면·WPO·PDO 머티리얼, 묶음 필수
+        // pass, 둘은 같이 있다)다.
+        MaterialPassShaders hitProxy;
+        MaterialPassShaders editorSelection;
+        bool hasHitProxy = false;
         // VoxelConeTracing 재질 voxel화(36.4b절 VC4a — 불투명·마스크, 묶음 필수 pass 아님)다.
         MaterialPassShaders voxel;
         bool hasVoxel = false;
@@ -1804,6 +1826,18 @@ private:
     // 메시 상태 항목이다(없으면 만든다 — 할당 실패면 null).
     MeshState* MeshStateOf(RenderMeshId mesh) noexcept;
     Result<ConstantBlock*> ViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
+    Result<ConstantBlock*> EditorViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
+    // 편집 pass(HitProxy·HitProxyTranslucent·EditorSelection)의 정점 입력 input 엔진 셰이더와
+    // 열렸는가다.
+    const PassShaders& EditorPassShaders(MeshPass pass, uint32 input) const noexcept {
+        return pass == MeshPass::EditorSelection ? editorSelectionShaders_[input]
+                                                 : hitProxyShaders_[input];
+    }
+
+    bool EditorPassOpen(MeshPass pass, uint32 input) const noexcept {
+        return pass == MeshPass::EditorSelection ? editorSelectionOpen_[input]
+                                                 : hitProxyOpen_[input];
+    }
     // 장면의 SkyLight 상수 블록(30.2절 RS7a2 — 없으면 만든다)이다. 값은 PrepareSkyLight가 채운다.
     Result<ConstantBlock*> SkyLightConstantBlock(SceneBuffers& scene) noexcept;
     Result<ConstantBlock*> ShadowConstantBlock(SceneBuffers& scene, usize index) noexcept;
@@ -1879,6 +1913,15 @@ private:
     bool wireframeMorphOpen_ = false;
     bool wireframeClothOpen_ = false;
     bool wireframeMissingReported_ = false;
+    // 편집 hit proxy·선택 깊이 pass(49.4·49.5절 SP-RN2 — 엔진 HitProxyVertex와 HitProxyPixel·
+    // EditorSelectionPixel)의 정점 입력마다(Static 0, Skinned 1, Morph 2, Cloth 3) 셰이더와
+    // 열렸는가, 없다고 알렸는가(한 번)다.
+    static constexpr uint32 EditorMeshInputCount = 4;
+    PassShaders hitProxyShaders_[EditorMeshInputCount];
+    PassShaders editorSelectionShaders_[EditorMeshInputCount];
+    bool hitProxyOpen_[EditorMeshInputCount] = {};
+    bool editorSelectionOpen_[EditorMeshInputCount] = {};
+    bool hitProxyMissingReported_ = false;
     // morph gather를 못 했다고 알렸는가(파이프라인 없음·자료 상한 — 한 번)다.
     bool morphGatherFailureReported_ = false;
     // 천 변형을 못 했다고 알렸는가(파이프라인 없음 — 한 번)와 천 자료가 장치 상한을 넘었다고
@@ -1982,6 +2025,13 @@ private:
     SubsurfaceTileShaders subsurfaceTiles_;
     bool subsurfaceTilesOpen_ = false;
     bool subsurfaceTilesMissingReported_ = false;
+    // 편집 picking 모음 CS·선택 외곽선 PS(49.4·49.5절 SP-RN2)와 없다고 알렸는가(한 번)다.
+    EditorPickShaders editorPick_;
+    bool editorPickOpen_ = false;
+    bool editorPickMissingReported_ = false;
+    SelectionOutlineShaders selectionOutline_;
+    bool selectionOutlineOpen_ = false;
+    bool selectionOutlineMissingReported_ = false;
     uint32 subsurfaceTileBindFailures_ = 0;
     // 화면 공간 산란 setup·분리형 CS(32.8.4절 RS9b3b — Deferred와 같이 쿠킹)와 없음을 알렸는가(한
     // 번), 묶기 실패 수다.
@@ -2070,6 +2120,11 @@ private:
     };
     Array<OutputTargetImport> outputTargetsWritten_;
     uint64 outputTargetsFrame_ = 0;
+    // 이번 프레임 AddScenePasses가 export한 편집 picking 결과(요청마다 하나 — 49.4절 SP-RN2a)와 그
+    // Renderer 프레임 번호다. PostEditorPickReadbacks가 게시하고 비운다(게시 없이 다음 프레임이
+    // 오면 Error 한 번과 함께 버린다).
+    Array<RenderHandle> editorPickResults_;
+    uint64 editorPickResultsFrame_ = 0;
     const RenderGraph* outputTargetsGraph_ = nullptr;
     // sky atmosphere LUT·하늘 pass(28.5절 RS5d2)다.
     SkyAtmosphereShaders skyAtmosphere_;

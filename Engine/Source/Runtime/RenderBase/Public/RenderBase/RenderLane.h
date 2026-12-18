@@ -353,7 +353,17 @@ public:
     // 뒤에 복사를 제출하고, 그 fence가 끝나면 결과를 보관하고 ReadbackReady 통지(frame = 번호)를
     // 보낸다. 게임 lane은 TakeReadback으로 결과를 가져간다. 실패: 모르는 handle StaleHandle, 게시
     // 실패는 그 오류다.
-    Result<uint64> RequestReadback(RenderHandle texture) noexcept;
+    Result<uint64> RequestReadback(RenderHandle texture) noexcept {
+        return RequestReadback(texture, 0);
+    }
+
+    // 위와 같고 ReadbackReady 통지의 value에 tag를 싣는다(Docs/Design/Renderer 49.4절 SP-RN2a —
+    // 렌더 lane 쪽이 요청한 readback을 게임 lane이 종류로 가려낸다). 렌더 lane 작업 안에서 부르면
+    // 복사는 지금 작업(프레임 제출 포함) 뒤에 실행된다(재진입 게시는 큐 맨 뒤).
+    //
+    // 사용 예(렌더 lane 처리기 — 렌더러가 export한 결과 텍스처):
+    //   auto readback = context.Lane().RequestReadback(texture, EditorPickReadbackTag);
+    Result<uint64> RequestReadback(RenderHandle texture, uint64 tag) noexcept;
 
     // 끝난 readback 결과를 가져간다(한 번). 실패: 아직 없거나 모르는 번호 NotFound.
     Result<RenderBlob> TakeReadback(uint64 readback) noexcept;
@@ -439,6 +449,8 @@ private:
         graphics::ReadbackHandle device;
         uint64 bytes = 0;
         RenderHandle texture;
+        // ReadbackReady 통지의 value다(RequestReadback tag — 기본 0).
+        uint64 tag = 0;
         RenderBlob result;
         bool ready = false;
     };

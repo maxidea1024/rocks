@@ -59,8 +59,12 @@ void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow, const RenderMe
     }
 
     // 표시 비트는 정수값 float다(21.7절 — denormal 손실 방지).
+    const uint32 sceneFlags = scene.Flags(sceneRow);
     const uint32 flags =
-        scene.NegativeDeterminant(sceneRow) ? GpuSceneInstanceFlagNegativeDeterminant : 0u;
+        (scene.NegativeDeterminant(sceneRow) ? GpuSceneInstanceFlagNegativeDeterminant : 0u) |
+        ((sceneFlags & RenderInstanceEditorSelected) != 0 ? GpuSceneInstanceFlagEditorSelected
+                                                          : 0u) |
+        ((sceneFlags & RenderInstanceEditorSubdued) != 0 ? GpuSceneInstanceFlagEditorSubdued : 0u);
     out[GpuSceneCurrentPositionFloat4] = PositionFloat4(currentHigh, static_cast<float>(flags));
     MatrixColumns(current, currentHigh, out + GpuSceneCurrentMatrixFloat4);
     out[GpuScenePreviousPositionFloat4] =

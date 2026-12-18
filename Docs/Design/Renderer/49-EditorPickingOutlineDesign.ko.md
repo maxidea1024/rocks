@@ -73,30 +73,33 @@ inline constexpr uint64 EditorPickReadbackTag = 0x4B434950u; // "PICK"
 
 **hit proxy pass**(view마다, 그 view에 유효 요청이 있을 때 한 번).
 
-- 대상: `HitProxyId` RGBA8Unorm(출력 크기, 0으로 지움 — 0 = 없음)과 `HitProxyDepth` D32Float(0으로 지움 — reversed-Z), 시험 GreaterEqual·쓰기, 블렌드 없음이다.
-- view 상수: 출력 크기·jitter 없는 같은 카메라(편집 view 상수 — 장면 view 상수와 따로 만든다).
-- 그리는 것: `MeshPass::HitProxy` 항목 = 보이는(`RenderInstanceVisible`, 거리 cull 통과) 인스턴스의 모든 Draw section(정적·skinned). 반투명 section은 `ViewDesc::editorAllowSelectTranslucent`(기본 참 — UE 기본) ∨ 직교일 때만이다. 숨긴 인스턴스는 그리지 않는다.
-- 셰이더(UE `TryAddMeshBatch` 규칙): 마스크·양면·WPO(PDO 포함) section은 머티리얼 셰이더 `HitProxyMaterialVertex`·`HitProxyMaterialPixel`(마스크 버림, 양면이면 cull 없음), 나머지는 엔진 셰이더 `HitProxyVertex`·`HitProxyPixel`(위치만, 뒷면 cull)이다.
+- 대상: `EditorHitProxy` RGBA8Unorm(출력 크기, 0으로 지움 — 0 = 없음)과 `EditorHitProxyDepth`(장면 깊이 형식, 0으로 지움 — reversed-Z), 시험 GreaterEqual·쓰기, 블렌드 없음, 1표본(MSAA view도)이다.
+- view 상수: 출력 크기·jitter 없는 같은 카메라(편집 view 상수 `MakeEditorViewConstants` — 장면 view 상수와 따로 만든 블록 `SceneBuffers::editorViewConstants`, view 사각형 원점 0, 1표본)다.
+- 그리는 것: `MeshPass::HitProxy`(불투명·마스크·물 section)·`MeshPass::HitProxyTranslucent`(반투명 section) 항목 = 보이는(`RenderInstanceVisible`, 거리 cull 통과) 인스턴스의 모든 Draw section(정적·skinned). `HitProxyTranslucent`는 `ViewDesc::editorAllowSelectTranslucent`(기본 참 — UE 기본) ∨ 직교일 때만 묶는다. 숨긴 인스턴스는 그리지 않는다. 묶음은 간추리지 않은 후보 목록(`InstanceCandidateUnculledGroup`)이다.
+- 셰이더(UE `TryAddMeshBatch` 규칙 — `HitProxyMaterialNeeded`): 마스크·양면·WPO(PDO 포함) section은 항목에 머티리얼을 두고 머티리얼 셰이더 `HitProxyMaterialVertex`·`HitProxyMaterialPixel`(마스크 버림, 양면이면 cull 없음 — 그 머티리얼 묶음의 필수 pass), 나머지는 머티리얼 없는 항목으로 엔진 셰이더 `HitProxyVertex`·`HitProxyPixel`(위치만, 정점 입력 넷마다)이다. 엔진 셰이더가 없으면(옛 쿠킹) Error 한 번과 함께 엔진 셰이더 section을 빼고 그린다.
 - 값: 픽셀 색 = GPU Scene 행 + 1을 byte 넷(R = 하위 byte)으로 쓴다(`PackUintUnorm4`).
 - 지형: 지형은 렌더 인스턴스가 아니다 — 지형 hit proxy는 지형 세션 몫(49.7절 1)이다.
 
 **모음 CS**(요청마다, hit proxy pass 뒤).
 
-- 행 → 인스턴스 id 버퍼: 요청이 있는 프레임에만 장면의 GPU Scene 행마다 `RenderInstanceId`(index, generation)를 올린다(`EditorPickInstanceIds` — uint2, 행 high water까지).
+- 행 → 인스턴스 id 버퍼: Ok 요청이 있는 프레임에만 장면의 GPU Scene 행마다 (장면 행, generation)을 올린다(`Renderer::EditorPickInstanceIds` → `EditorPickInstanceIds` R32Uint 둘씩, 행 high water까지 — 렌더 장면 행 index가 곧 인스턴스 id index다).
 - 결과 텍스처: RGBA8Unorm `RenderTarget | Storage`, 폭 256, 높이 `ceil((16 + 2 × 용량) / 256)`이다. uint32 하나 = texel 하나(byte 순 R·G·B·A = little endian)다. 렌더러가 export해 PostEditorPickReadbacks까지 들고 있는다.
 - 머리(texel 0–15): magic `0x4B434950`, 형식 1, 요청 번호 하위·상위, view index·generation, `kind | status << 8`, 원점 x·y, 크기 x·y, 항목 수, 깊이 유효, 장면 깊이(float bit), 0, 0.
 - 항목(texel 16부터, 항목마다 둘 — index, generation): 빈 칸은 (0, 0)(generation 0 = null id).
-- **점**(`EditorPickPointCompute` — 8×8): 영역 픽셀마다 행 순서로 항목을 쓴다(항목 수 = 폭 × 높이, 최대 121). 클릭 픽셀에 인스턴스가 있으면 깊이 유효·장면 깊이 = 그 픽셀 hit proxy 깊이의 view 거리(cm — UE `ConvertFromDeviceZ`, 직교 포함)다. 영역에서 고르는 규칙은 Strata 몫이다(Strata 42.4절).
+- CS는 `EditorPickCompute` 하나이고 단계가 permutation `EDITOR_PICK_STEP`(0–6 — Point, RectClear, RectMark, RectCount, RectScan, RectWrite, Reject)이다. 모두 1차원 64 스레드(감싼 dispatch — `ComputeDispatch.rsh`)다.
+- **점**(`Point`): 영역 픽셀마다 행 순서로 항목을 쓴다(항목 수 = 폭 × 높이, 최대 121). 클릭 픽셀에 인스턴스가 있으면 깊이 유효·장면 깊이 = 그 픽셀 hit proxy 깊이의 view 거리(cm — UE `ConvertFromDeviceZ`, 직교 포함)다. 영역에서 고르는 규칙은 Strata 몫이다(Strata 42.4절).
 - **사각형**(UE는 사각형 지도를 다 읽고 CPU가 모은다 — Rocks는 GPU에서 모아 readback을 줄인다):
-  1. `EditorPickRectMarkCompute`(8×8): 사각형 픽셀의 행에 `seen[행] = 1`(같은 값 쓰기라 원자 연산이 필요 없다). `seen`은 요청마다 0으로 지운다.
-  2. `EditorPickRectCompactCompute`(64): 행마다 seen이면 원자 증가로 자리를 받아 항목을 쓴다. 용량 = min(사각형 픽셀 수, 행 high water)라 넘치지 않는다.
-  3. `EditorPickRectHeaderCompute`(1): 원자 계수를 항목 수로 머리에 쓴다. 순서는 정하지 않는다(계약 — 집합).
-- 거부 요청은 머리만 쓰는 CS(`EditorPickRectHeaderCompute`의 거부 permutation)로 결과 텍스처(높이 1)를 만든다.
+  1. `RectClear`(행마다): `seen[행] = 0`.
+  2. `RectMark`(사각형 픽셀마다): 그 픽셀의 행에 `seen[행] = 1`(같은 값 쓰기라 원자 연산이 필요 없다).
+  3. `RectCount`(행마다): seen 행을 0/1로 바꾸고(`seen[행]` = 묶음 안 배타 prefix) 64행 묶음마다 수를 `groupCounts`에 쓴다(`WaveOperations.rsh` GroupPrefixSumUint·GroupSumUint).
+  4. `RectScan`(묶음 하나): `groupCounts`를 배타 prefix로 바꾸고 합을 항목 수로 머리에 쓴다.
+  5. `RectWrite`(행마다): seen 행이 `groupCounts[묶음] + seen[행]` 자리에 항목을 쓴다. 용량 = min(사각형 픽셀 수, 행 high water)라 넘치지 않는다. 원자 연산 없이 결정적이다(행 순 — 계약은 집합).
+- 거부 요청(`Reject`)은 머리만 쓴 결과 텍스처(높이 1)다. 렌더러 판정 거부와, Ok였지만 그 view가 hit proxy pass를 그리지 못한 요청(Warning)이 여기 온다 — 요청마다 결과가 꼭 하나 온다. 모음 CS가 없으면(옛 쿠킹) Error 한 번이고 결과가 없다.
 
 **readback·전달**.
 
 - RenderBase: `RenderLane::RequestReadback(RenderHandle texture, uint64 tag)`를 더한다(기존 함수는 tag 0). `ReadbackReady` 통지의 `value`가 그 tag다.
-- `RendererLaneScenes::PostEditorPickReadbacks(RenderLane& lane, Array<RenderHandle>& retired)`: 처리기가 Record 뒤(같은 프레임 작업 안 아무 때)에 부른다. 이번 Record가 만든 결과 텍스처마다 `RequestReadback(texture, EditorPickReadbackTag)`을 게시하고 그 texture를 retired에 붙인다. lane 작업 FIFO라 복사는 이 프레임 제출 뒤, Retire는 복사 뒤다. 다음 Record 때 게시하지 않은 결과가 남아 있으면 Error(처리기 계약 위반 — 그 결과는 버린다)다.
+- `RendererLaneScenes::PostEditorPickReadbacks(RenderLane& lane, bool executed, Array<RenderHandle>& retired)`(→ `RendererGpu::PostEditorPickReadbacks`): 처리기가 그래프 실행 뒤, retired 회수 전에 부른다. 이번 Record가 export한 결과 텍스처마다 `RequestReadback(texture, EditorPickReadbackTag)`을 게시하고 그 texture를 retired에 붙인다. lane 작업 FIFO라 복사는 이 프레임 제출 뒤, Retire는 복사 뒤다. 그래프가 실패했으면(executed 거짓) 게시하지 않고 Error 한 번이다. 다음 프레임 AddScenePasses 때 게시하지 않은 결과가 남아 있으면 Error(처리기 계약 위반 — 그 결과는 버린다)다. 렌더러 처리기 `SceneLaneRenderer::Render`(Strata 셸)와 Sandbox `ScreenRenderer`가 부른다.
 - 게임 lane(호스트): 통지를 비울 때 `kind == ReadbackReady ∧ value == EditorPickReadbackTag`면 `lane.TakeReadback(notice.frame)` → `DecodeEditorPickResult(blob.View(), result)`다.
 
 ```cpp
@@ -115,9 +118,24 @@ struct EditorPickResult {
 };
 // 실패: magic·형식·크기가 맞지 않으면 CorruptData, 할당 실패.
 Result<void> DecodeEditorPickResult(Span<const uint8> bytes, EditorPickResult& out) noexcept;
+// 역(시험·도구가 렌더러 없이 결과 blob을 만든다). 실패: 항목 수 상한 InvalidArgument, 할당 실패.
+Result<void> EncodeEditorPickResult(const EditorPickResult& result, Array<uint8>& out) noexcept;
 ```
 
 - id는 판정 프레임의 인스턴스다. 결과가 오기 전에 그 인스턴스가 지워졌으면 호스트의 id 표에서 generation이 맞지 않는다 — 호스트가 버린다.
+
+**게임 쪽 API**(WorldIntegration `RenderSceneSubsystem` — Strata가 부른다).
+
+```cpp
+enum class EditorSelectionMark : uint8 { None, Selected, Subdued };
+// 컴포넌트 handle 표(None은 뺀다)에 남아 프리미티브 재시작·빼고 넣기에도 이어진다. 추가 때 인스턴스
+// 플래그에, 보낸 인스턴스는 다음 packet flagUpdates(전체 플래그)로 간다. 받아들여지지 않은 packet이면
+// 다시 싣는다. 사라진 컴포넌트 항목은 Prepare가 지운다.
+void SetEditorSelection(ObjectHandle component, EditorSelectionMark mark) noexcept;
+EditorSelectionMark GetEditorSelection(ObjectHandle component) const noexcept;
+// picking 결과 id → 컴포넌트. index·generation이 맞고 추가가 받아들여진 살아 있는 인스턴스만이다.
+Optional<ObjectHandle> FindComponent(render::RenderInstanceId instance) const noexcept;
+```
 
 ### 49.5 SP-RN2b 선택 외곽선 세부(개정 494)
 
@@ -128,10 +146,10 @@ Result<void> DecodeEditorPickResult(Span<const uint8> bytes, EditorPickResult& o
 
 **선택 깊이 pass**(에디터 view에 선택·하위 선택 인스턴스가 하나라도 보일 때만).
 
-- 대상: `EditorSelectionDepth` D32Float·`EditorSelectionCode` R8Unorm(출력 크기, 둘 다 0으로 지움), 시험 GreaterEqual·쓰기, cull 없음(UE `CM_None`)이다. view 상수는 hit proxy와 같은 편집 view 상수다.
-- 그리는 것: `MeshPass::EditorSelection` = flag가 켜진 보이는 인스턴스의 모든 Draw section(반투명 포함 — UE `bUseSelectionOutline` 기본 참). 셰이더는 hit proxy 셰이더의 선택 permutation(`EDITOR_SELECTION_PASS` — 같은 머티리얼 규칙)이다.
+- 대상: `EditorSelectionDepth`(장면 깊이 형식)·`EditorSelectionCode` R8Unorm(출력 크기, 둘 다 0으로 지움), 시험 GreaterEqual·쓰기, cull 없음(UE `CM_None`), 1표본이다. view 상수는 hit proxy와 같은 편집 view 상수다.
+- 그리는 것: `MeshPass::EditorSelection` = flag가 켜진 보이는 인스턴스의 `HitProxy`·`HitProxyTranslucent` 항목 전부(반투명 포함 — UE `bUseSelectionOutline` 기본 참)를 pass만 바꿔 묶은 것이다(장면 항목을 따로 두지 않는다). 셰이더는 hit proxy와 같은 머티리얼 규칙의 따로 된 타입 `EditorSelectionPixel`(엔진)·`EditorSelectionMaterialPixel`(머티리얼 — 묶음 필수 pass)이고 VS는 hit proxy VS다.
 - 코드(8 bit, UE stencil 식): Selected면 색 0·고유 id = `행 mod (32 − 4) + 4`, Subdued면 색 1·고유 id = `행 mod 32`, 코드 = 색 << 5 | id. 고유 id는 인스턴스마다다(49.7절 2).
-- 테두리 지우기: 출력 사각형 가장자리 1 px의 깊이·코드를 0으로 지운다(UE :269–306).
+- 테두리 지우기: 출력 사각형 가장자리 1 px의 깊이·코드를 0으로 본다(UE :269–306 — Rocks는 외곽선 PS가 읽을 때 가장자리를 0으로 읽는다, pass 하나 줄임).
 
 **외곽선 합성**(`SelectionOutlinePixel` — 전체 화면).
 
@@ -141,8 +159,9 @@ Result<void> DecodeEditorPickResult(Span<const uint8> bytes, EditorPickResult& o
 
 ### 49.6 시험
 
-- RendererTests: 요청 자르기(점 가장자리·사각형 뒤집힘·빈 사각형), 거부 판정 테이블, 결과 텍스처 높이·용량, 머리 encode → `DecodeEditorPickResult` 왕복, 망가진 머리 CorruptData, 선택 코드 식(선택·하위 선택·예약값), 하위 선택 기본색 식, ValidateViewDesc 새 칸, 선택 flag가 GPU Scene 비트로.
-- RenderBase 시험: tag readback 통지 `value`.
+- RendererTests(`EditorPickingTests`·`GpuSceneTests`): 요청 자르기(점 가장자리·사각형 뒤집힘·빈 사각형·출력 0), 거부 판정(에디터 아님·밖·없는 view), 결과 텍스처 높이·용량, `EncodeEditorPickResult` → `DecodeEditorPickResult` 왕복(64 bit 요청·점·거부), 망가진 blob CorruptData, 선택 코드 식(선택·하위 선택·예약값), 하위 선택 기본색, ValidateViewDesc 새 칸·강조 자르기·직교 반투명, 편집 묶음(마스크는 머티리얼·불투명은 엔진, 반투명 허용, 선택 묶음 pass·cull), 편집 view 상수, 선택 flag가 GPU Scene 비트로.
+- RenderBase 시험: tag readback 통지 `value`, 요청 직후 Retire해도 결과가 온다.
+- WorldIntegration 시험(`RenderSceneEditorSelectionTests`): 추가 플래그, 플래그 갱신·재전송·변화 없음, 숨김·다시 보임에 이어짐, FindComponent(받아들임 전·뒤, 다른 generation, 지운 뒤), 지운 컴포넌트 항목 정리.
 - Sandbox GPU self-test(형식 넷): 두 Cube가 겹친 장면 — 점 picking(가운데 id·영역 지도·깊이 cm), 사각형 picking(둘 다·하나만·빈 곳), 마스크 머티리얼 구멍 픽셀은 뒤 물체, 반투명 허용 끔, 거부 요청, 에디터 view 아님 → hit proxy·선택 pass 없음, 외곽선 테두리 픽셀 = 선택색, 가려진 테두리 무늬, 하위 선택색, 선택 없음 → pass 없음.
 
 ### 49.7 UE와 다른 점·후속
@@ -157,4 +176,4 @@ Result<void> DecodeEditorPickResult(Span<const uint8> bytes, EditorPickResult& o
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
-| 494 | 2026-12-19 | 장 신설: UE hit proxy·선택 외곽선 확인, SP-RN2a(요청·결과·hit proxy pass·모음 CS·readback tag)·SP-RN2b(flag·선택 깊이·외곽선 합성) 세부 |
+| 494 | 2026-12-19 | 장 신설: UE hit proxy·선택 외곽선 확인, SP-RN2a(요청·결과·hit proxy pass·모음 CS·readback tag)·SP-RN2b(flag·선택 깊이·외곽선 합성) 세부. 구현에서 정정: 깊이는 장면 깊이 형식·1표본, 사각형 모음은 원자 연산 없는 단계 다섯(`EditorPickCompute` permutation), 선택 깊이는 따로 된 셰이더 타입·hit proxy 항목 재묶음, 반투명은 `HitProxyTranslucent` pass, 게시 API에 executed, 결과 쓰기(`EncodeEditorPickResult`), 게임 쪽 선택·찾기 API |

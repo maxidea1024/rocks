@@ -72,6 +72,13 @@ public:
     // 오류(Error 로그 — 지금 집합 유지).
     Result<void> SetEngineShaders(PipelineCache& cache, ShaderSet& shaders) noexcept;
 
+    // 마지막 Record가 export한 편집 picking 결과의 readback을 게시한다(49.4절 SP-RN2a —
+    // RendererGpu::PostEditorPickReadbacks). 그래프 실행 뒤, retired 회수 전에 부른다.
+    void PostEditorPickReadbacks(RenderLane& lane, bool executed,
+                                 Array<RenderHandle>& retired) noexcept {
+        gpu_.PostEditorPickReadbacks(lane, executed, retired);
+    }
+
     // 모든 장면 GPU 자원을 놓는다(handle은 retired). 그 뒤 Open 전 상태다.
     void Close(graphics::Device& device, Array<RenderHandle>& retired) noexcept;
 

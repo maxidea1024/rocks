@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Span.h>
 #include <Meta/LaneTransfer.h>
+#include <RenderData/EditorPicking.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderSimpleElements.h>
 #include <RenderData/SceneChangeList.h>
@@ -17,6 +18,9 @@ struct RendererFramePacket {
     Span<const ViewDesc> views;
     // 프레임 단순 요소 집합이다(39장 RS13 — 장면 상태가 아니다, 이 프레임에만 그린다).
     Span<const RenderSimpleElementSet> simpleElements;
+    // 편집 picking 요청이다(49.4절 SP-RN2a — 이 프레임의 에디터 view 카메라로 판정, 결과는 readback
+    // 통지). 비면 hit proxy pass가 없다.
+    Span<const EditorPickRequest> editorPicks;
 };
 
 } // namespace rocks::render

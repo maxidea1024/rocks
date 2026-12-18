@@ -13,6 +13,7 @@
 #include <Renderer/ReflectionCaptureTable.h>
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderMeshTable.h>
+#include <Renderer/EditorPickPlan.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/HeightFog.h>
 #include <Renderer/IndirectLighting.h>
@@ -262,7 +263,8 @@ struct RenderViewResult {
           visibleRows(allocator), batches(allocator), velocityBatches(allocator),
           materialDepthBatches(allocator), baseBatches(allocator), translucentBatches(allocator),
           distortionBatches(allocator), waterBatches(allocator), wireframeBatches(allocator),
-          volumetricFogVoxelizeBatches(allocator), lights(allocator), lightGrid(allocator),
+          volumetricFogVoxelizeBatches(allocator), hitProxyBatches(allocator),
+          selectionBatches(allocator), lights(allocator), lightGrid(allocator),
           simpleElements(allocator) {
     }
 
@@ -360,6 +362,17 @@ struct RenderViewResult {
     Array<InstanceBatch> wireframeBatches;
     // 볼륨 머티리얼 voxel화 묶음(40.5i절 VF5 — 볼륨 안개를 그리는 view만)이다.
     Array<InstanceBatch> volumetricFogVoxelizeBatches;
+    // 편집 picking(49.4절 SP-RN2a): 이 view에 Ok 요청이 있는가와 hit proxy 묶음(HitProxy·허용이면
+    // HitProxyTranslucent 항목 — 간추리지 않는다)이다.
+    bool editorHitProxy = false;
+    Array<InstanceBatch> hitProxyBatches;
+    // 선택 깊이(49.5절 SP-RN2b): 보이는 선택·하위 선택 행이 있는가와 그 묶음(pass EditorSelection·
+    // 컬 없음 — 반투명 section 포함)이다.
+    bool editorSelection = false;
+    Array<InstanceBatch> selectionBatches;
+    // 편집 pass의 View 상수(MakeEditorViewConstants — editorHitProxy ∨ editorSelection일 때만
+    // 채운다)다.
+    ViewConstants editorConstants;
     // 반사 capture face view인가와 그 job 번호·face다(30.3절 RS7b2 — packet view 뒤에 붙는다.
     // 후처리· 이력·출력이 없고 장면 색을 capture cube로 옮긴다).
     bool reflectionCapture = false;
@@ -644,6 +657,23 @@ public:
         return unsupportedViews_;
     }
 
+    // 마지막 ApplyFrame의 picking 판정(packet 요청 순 — 49.4절 SP-RN2a)이다. 요청마다 결과 텍스처
+    // 하나가 생긴다(Ok는 모음 결과, Rejected는 머리만).
+    Span<const EditorPickPlan> EditorPicks() const noexcept {
+        return editorPicks_.View();
+    }
+
+    // GPU Scene 행마다 (장면 행, generation) 두 칸이다(Ok 요청이 있는 프레임만 — 아니면 빈다, 빈
+    // 행은 generation 0).
+    Span<const uint32> EditorPickInstanceIds() const noexcept {
+        return editorPickInstanceIds_.View();
+    }
+
+    // 거부한 picking 요청 수(누적 — 거부마다 Warning 한 번)다.
+    uint64 EditorPickRejections() const noexcept {
+        return editorPickRejections_;
+    }
+
 private:
     struct ViewHistoryEntry {
         RenderSceneId scene;
@@ -654,6 +684,15 @@ private:
     };
 
     Result<usize> FindOrCreateScene(RenderSceneId id) noexcept;
+    // 편집 picking(49.4절 SP-RN2a): 요청을 옮기고, view 결과마다 판정하고, packet view 뒤 남은
+    // 요청을 거부하고 행 → id 표를 만든다. 편집 묶음·편집 View 상수(49.5절)를 붙인다.
+    Result<void> PrepareEditorPicks(const RendererFramePacket& packet) noexcept;
+    void ResolveEditorPicks(RenderViewResult& result, uint32 viewResult) noexcept;
+    void RejectEditorPick(EditorPickPlan& plan, const char* reason) noexcept;
+    Result<void> FinishEditorPicks(const RenderScene& scene, const GpuScene& gpuScene) noexcept;
+    Result<void> AppendEditorBatches(const RenderScene& scene, const GpuScene& gpuScene,
+                                     RenderViewResult& result, bool reflectionCapture,
+                                     uint32& skipped) noexcept;
     Result<void> AddMeshes(const SceneChangeList& changes) noexcept;
     void RemoveMeshes(const SceneChangeList& changes) noexcept;
     Result<void> AddAndUpdateMaterials(const SceneChangeList& changes) noexcept;
@@ -726,6 +765,11 @@ private:
     Array<UniquePtr<GpuScene>> gpuScenes_;
     Array<uint32> instanceIndices_;
     Array<uint32> instanceCandidates_;
+    // 편집 picking(49.4절): 판정, GPU Scene 행 → 인스턴스 id, 선택 행 모음(임시)이다.
+    Array<EditorPickPlan> editorPicks_;
+    Array<uint32> editorPickInstanceIds_;
+    Array<uint32> editorSelectedRows_;
+    uint64 editorPickRejections_ = 0;
     SceneConstants sceneConstants_;
     uint32 gpuSceneCapacity_;
     uint32 maxInstanceIndices_;

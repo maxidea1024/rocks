@@ -1,0 +1,195 @@
+#include <RenderData/EditorPicking.h>
+
+#include <Platform/Memory.h>
+#include <Shared/EditorPickLayout.h>
+
+namespace rocks::render {
+
+namespace {
+
+int32 MinOf(int32 a, int32 b) noexcept {
+    return a < b ? a : b;
+}
+
+int32 MaxOf(int32 a, int32 b) noexcept {
+    return a > b ? a : b;
+}
+
+// little endian uint32 하나(texel 하나 — RGBA8 byte 순)다.
+uint32 ReadTexel(Span<const uint8> bytes, usize texel) noexcept {
+    const usize at = texel * 4;
+    return static_cast<uint32>(bytes[at]) | (static_cast<uint32>(bytes[at + 1]) << 8) |
+           (static_cast<uint32>(bytes[at + 2]) << 16) | (static_cast<uint32>(bytes[at + 3]) << 24);
+}
+
+// little endian uint32 하나를 texel 하나에 쓴다.
+void WriteTexel(Span<uint8> bytes, usize texel, uint32 value) noexcept {
+    const usize at = texel * 4;
+    bytes[at] = static_cast<uint8>(value & 0xFFu);
+    bytes[at + 1] = static_cast<uint8>((value >> 8) & 0xFFu);
+    bytes[at + 2] = static_cast<uint8>((value >> 16) & 0xFFu);
+    bytes[at + 3] = static_cast<uint8>(value >> 24);
+}
+
+} // namespace
+
+static_assert(static_cast<uint32>(EditorPickKind::Point) == EditorPickKindPointValue &&
+                  static_cast<uint32>(EditorPickKind::Rect) == EditorPickKindRectValue &&
+                  static_cast<uint32>(EditorPickStatus::Ok) == EditorPickStatusOkValue &&
+                  static_cast<uint32>(EditorPickStatus::Rejected) == EditorPickStatusRejectedValue,
+              "EditorPickKind and EditorPickStatus must match Shared/EditorPickLayout.h");
+static_assert(EditorPickReadbackTag == EditorPickMagic,
+              "The editor pick readback tag is the result magic");
+
+bool ClipEditorPickRequest(const EditorPickRequest& request, IntVec2 outputSize,
+                           EditorPickRegion& out) noexcept {
+    if (outputSize.x <= 0 || outputSize.y <= 0) {
+        return false;
+    }
+
+    int32 minX = 0;
+    int32 minY = 0;
+    int32 maxX = 0;
+    int32 maxY = 0;
+    if (request.kind == EditorPickKind::Point) {
+        // 점이 출력 사각형 밖이면 거부다(UE GetHitProxy도 viewport 밖 클릭을 받지 않는다).
+        if (request.point.x < 0 || request.point.y < 0 || request.point.x >= outputSize.x ||
+            request.point.y >= outputSize.y) {
+            return false;
+        }
+
+        minX = request.point.x - EditorPickRadius;
+        minY = request.point.y - EditorPickRadius;
+        maxX = request.point.x + EditorPickRadius;
+        maxY = request.point.y + EditorPickRadius;
+    } else {
+        minX = MinOf(request.rectMin.x, request.rectMax.x);
+        minY = MinOf(request.rectMin.y, request.rectMax.y);
+        maxX = MaxOf(request.rectMin.x, request.rectMax.x);
+        maxY = MaxOf(request.rectMin.y, request.rectMax.y);
+    }
+
+    // 끝 픽셀 포함 사각형을 [0, 출력 − 1]로 자른다(UE GetElementHandlesInRect).
+    minX = MaxOf(minX, 0);
+    minY = MaxOf(minY, 0);
+    maxX = MinOf(maxX, outputSize.x - 1);
+    maxY = MinOf(maxY, outputSize.y - 1);
+    if (minX > maxX || minY > maxY) {
+        return false;
+    }
+
+    out.origin = IntVec2(minX, minY);
+    out.size = IntVec2(maxX - minX + 1, maxY - minY + 1);
+    return true;
+}
+
+uint32 EditorPickResultHeight(uint32 capacity) noexcept {
+    const uint64 texels = static_cast<uint64>(EditorPickHeaderTexels) +
+                          static_cast<uint64>(capacity) * EditorPickEntryTexels;
+    const uint64 rows = (texels + EditorPickResultWidth - 1) / EditorPickResultWidth;
+    return rows == 0 ? 1u : static_cast<uint32>(rows);
+}
+
+Result<void> EncodeEditorPickResult(const EditorPickResult& result, Array<uint8>& out) noexcept {
+    const uint64 maxEntries =
+        (static_cast<uint64>(0xFFFF'FFFFu) - EditorPickHeaderTexels) / EditorPickEntryTexels;
+    if (result.instances.Size() > maxEntries) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const uint32 count = static_cast<uint32>(result.instances.Size());
+    const usize bytes =
+        static_cast<usize>(EditorPickResultHeight(count)) * EditorPickResultWidth * 4;
+    out.Clear();
+    if (auto resized = out.TryResize(bytes); !resized) {
+        return resized;
+    }
+
+    const Span<uint8> texels = out.View();
+    WriteTexel(texels, EditorPickHeaderMagic, EditorPickMagic);
+    WriteTexel(texels, EditorPickHeaderVersion, EditorPickFormatVersion);
+    WriteTexel(texels, EditorPickHeaderRequestLow,
+               static_cast<uint32>(result.request & 0xFFFF'FFFFu));
+    WriteTexel(texels, EditorPickHeaderRequestHigh, static_cast<uint32>(result.request >> 32));
+    WriteTexel(texels, EditorPickHeaderViewIndex, result.view.slot.index);
+    WriteTexel(texels, EditorPickHeaderViewGeneration, result.view.slot.generation);
+    WriteTexel(texels, EditorPickHeaderKindStatus,
+               static_cast<uint32>(result.kind) | (static_cast<uint32>(result.status) << 8));
+    WriteTexel(texels, EditorPickHeaderOriginX, static_cast<uint32>(result.origin.x));
+    WriteTexel(texels, EditorPickHeaderOriginY, static_cast<uint32>(result.origin.y));
+    WriteTexel(texels, EditorPickHeaderSizeX, static_cast<uint32>(result.size.x));
+    WriteTexel(texels, EditorPickHeaderSizeY, static_cast<uint32>(result.size.y));
+    WriteTexel(texels, EditorPickHeaderCount, count);
+    WriteTexel(texels, EditorPickHeaderDepthValid, result.depthValid ? 1u : 0u);
+    WriteTexel(texels, EditorPickHeaderSceneDepth, platform::BitCast<uint32>(result.sceneDepth));
+    for (uint32 entry = 0; entry < count; ++entry) {
+        const usize texel =
+            EditorPickHeaderTexels + static_cast<usize>(entry) * EditorPickEntryTexels;
+        WriteTexel(texels, texel, result.instances[entry].slot.index);
+        WriteTexel(texels, texel + 1, result.instances[entry].slot.generation);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> DecodeEditorPickResult(Span<const uint8> bytes, EditorPickResult& out) noexcept {
+    const usize rowBytes = static_cast<usize>(EditorPickResultWidth) * 4;
+    if (bytes.Size() < rowBytes || bytes.Size() % rowBytes != 0) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    if (ReadTexel(bytes, EditorPickHeaderMagic) != EditorPickMagic ||
+        ReadTexel(bytes, EditorPickHeaderVersion) != EditorPickFormatVersion) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    const uint32 kindStatus = ReadTexel(bytes, EditorPickHeaderKindStatus);
+    const uint32 kind = kindStatus & 0xFFu;
+    const uint32 status = kindStatus >> 8;
+    if (kind > EditorPickKindRectValue || status > EditorPickStatusRejectedValue) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    const uint32 count = ReadTexel(bytes, EditorPickHeaderCount);
+    const usize texels = bytes.Size() / 4;
+    if (count > (texels - EditorPickHeaderTexels) / EditorPickEntryTexels) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    const int32 sizeX = static_cast<int32>(ReadTexel(bytes, EditorPickHeaderSizeX));
+    const int32 sizeY = static_cast<int32>(ReadTexel(bytes, EditorPickHeaderSizeY));
+    // 점 지도는 폭 × 높이 칸이다.
+    if (kind == EditorPickKindPointValue && status == EditorPickStatusOkValue &&
+        static_cast<int64>(count) != static_cast<int64>(sizeX) * sizeY) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    out.request = static_cast<uint64>(ReadTexel(bytes, EditorPickHeaderRequestLow)) |
+                  (static_cast<uint64>(ReadTexel(bytes, EditorPickHeaderRequestHigh)) << 32);
+    out.view.slot.index = ReadTexel(bytes, EditorPickHeaderViewIndex);
+    out.view.slot.generation = ReadTexel(bytes, EditorPickHeaderViewGeneration);
+    out.kind = static_cast<EditorPickKind>(kind);
+    out.status = static_cast<EditorPickStatus>(status);
+    out.origin = IntVec2(static_cast<int32>(ReadTexel(bytes, EditorPickHeaderOriginX)),
+                         static_cast<int32>(ReadTexel(bytes, EditorPickHeaderOriginY)));
+    out.size = IntVec2(sizeX, sizeY);
+    out.depthValid = ReadTexel(bytes, EditorPickHeaderDepthValid) != 0;
+    out.sceneDepth = platform::BitCast<float>(ReadTexel(bytes, EditorPickHeaderSceneDepth));
+    out.instances.Clear();
+    if (auto reserved = out.instances.TryReserve(count); !reserved) {
+        return reserved;
+    }
+
+    for (uint32 entry = 0; entry < count; ++entry) {
+        const usize texel =
+            EditorPickHeaderTexels + static_cast<usize>(entry) * EditorPickEntryTexels;
+        RenderInstanceId id;
+        id.slot.index = ReadTexel(bytes, texel);
+        id.slot.generation = ReadTexel(bytes, texel + 1);
+        (void)out.instances.TryPushBack(id);
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace rocks::render

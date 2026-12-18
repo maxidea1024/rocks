@@ -793,6 +793,57 @@ TEST(RenderLane_ReadbackNoticeArrivesOnlyAfterGpuCompletion) {
     CHECK(lane.Shutdown());
 }
 
+// readback tag(Docs/Design/Renderer 49.4절 SP-RN2a): ReadbackReady 통지의 value가 요청의 tag다(기본
+// 0). 요청 바로 뒤 Retire해도 lane FIFO라 복사가 먼저 실행되어 결과가 온다(렌더러가 picking 결과를
+// 게시하고 곧바로 회수하는 순서).
+TEST(RenderLane_ReadbackNoticeCarriesTag) {
+    SystemAllocator allocator;
+    RecordingDevice device(allocator);
+    device.SetReadbackFill(0x3c);
+    TestProcessor processor;
+    RenderLane lane(allocator, device);
+    REQUIRE(lane.Start(MakeConfig(RenderLaneMode::Thread, processor)));
+    RenderHandle textures[2];
+    for (RenderHandle& texture : textures) {
+        auto reserved = lane.ReserveHandle(RenderResourceKind::Texture);
+        REQUIRE(reserved);
+        texture = reserved.Value();
+        const uint8 pixels[16] = {};
+        auto blob = RenderBlob::TryCopy(allocator, Span<const uint8>(pixels, sizeof(pixels)));
+        REQUIRE(blob);
+        REQUIRE(
+            lane.PostResource(TextureUpload{texture, 2, Move(blob.Value())}, &CreateTextureOnLane));
+    }
+
+    constexpr uint64 Tag = 0x4B434950u;
+    auto plain = lane.RequestReadback(textures[0]);
+    auto tagged = lane.RequestReadback(textures[1], Tag);
+    REQUIRE(plain && tagged);
+    CHECK(plain.Value() != tagged.Value());
+    REQUIRE(lane.Retire(textures[1]));
+    REQUIRE(lane.Drain(RenderDrainReason::Test));
+    Array<RenderNotice> notices(allocator);
+    REQUIRE(lane.Notices().TakeAll(notices));
+    bool plainSeen = false;
+    bool taggedSeen = false;
+    for (const RenderNotice& notice : notices) {
+        if (notice.kind != RenderNoticeKind::ReadbackReady || notice.error != ErrorCode::None) {
+            continue;
+        }
+
+        plainSeen = plainSeen || (notice.frame == plain.Value() && notice.value == 0);
+        taggedSeen = taggedSeen || (notice.frame == tagged.Value() && notice.value == Tag);
+    }
+
+    CHECK(plainSeen && taggedSeen);
+    auto result = lane.TakeReadback(tagged.Value());
+    REQUIRE(result);
+    REQUIRE(result.Value().Size() == 16);
+    CHECK(result.Value().View()[0] == 0x3c);
+    REQUIRE(lane.Retire(textures[0]));
+    CHECK(lane.Shutdown());
+}
+
 namespace {
 
 // notices에서 kind 통지를 모은다.

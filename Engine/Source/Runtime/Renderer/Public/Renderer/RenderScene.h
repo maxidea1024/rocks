@@ -112,6 +112,11 @@ public:
         return row < alive_.Size() && alive_[row];
     }
 
+    // 행의 지금 인스턴스 id generation이다(row < RowCount() — 편집 picking 결과 id, 49.4절).
+    uint32 Generation(uint32 row) const noexcept {
+        return generation_[row];
+    }
+
     // 행 칸이다(row < RowCount() 전제 — 죽은 행은 마지막 값이 남는다).
     // 인스턴스 종류다(38.5a절 RS12a).
     RenderInstanceKind Kind(uint32 row) const noexcept {

@@ -413,7 +413,13 @@ bool ScreenRenderer::FinishFrame(render::RenderFrameContext& context, render::Re
                                  graphics::TextureHandle capture, uint32 slot) noexcept {
     graphics::Device& device = context.Device();
     const uint64 presentsBefore = device.PresentCount();
-    if (auto executed = graph.Execute(); !executed) {
+    auto executed = graph.Execute();
+    // 편집 picking 결과 readback(Renderer 49.4절 SP-RN2a)은 그래프 실행 뒤, 회수 전에 게시한다.
+    if (scenes_.IsOpen()) {
+        scenes_.PostEditorPickReadbacks(context.Lane(), executed.IsOk(), sceneRetired_);
+    }
+
+    if (!executed) {
         ++stats_.graphFailures;
         Log::Error(LogSandboxScreen, "The screen frame graph failed: {Error} ({Detail})",
                    ErrorCodeName(executed.Error()), graph.LastError());

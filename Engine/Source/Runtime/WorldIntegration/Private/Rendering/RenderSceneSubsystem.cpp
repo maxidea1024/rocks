@@ -55,13 +55,13 @@ Result<Span<const T>> CopyToArena(FrameArena& arena, Span<const T> source) noexc
 
 RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
     : allocator_(allocator), primitives_(allocator), clothScratch_(allocator),
-      freePrimitives_(allocator), instanceGenerations_(allocator), freeInstances_(allocator),
-      removes_(allocator), lights_(allocator), freeLights_(allocator),
+      freePrimitives_(allocator), instanceGenerations_(allocator), instancePrimitives_(allocator),
+      freeInstances_(allocator), removes_(allocator), lights_(allocator), freeLights_(allocator),
       lightIdGenerations_(allocator), freeLightIds_(allocator), lightRemoves_(allocator),
       captureRemoves_(allocator), localFogVolumeRemoves_(allocator),
-      heterogeneousVolumeRemoves_(allocator), visualizers_(allocator),
-      freeVisualizers_(allocator), visualizerLines_(allocator), visualizerTriangles_(allocator),
-      visualizerSprites_(allocator) {
+      heterogeneousVolumeRemoves_(allocator), visualizers_(allocator), freeVisualizers_(allocator),
+      visualizerLines_(allocator), visualizerTriangles_(allocator), visualizerSprites_(allocator),
+      editorSelections_(allocator) {
 }
 
 RenderSceneSubsystem::~RenderSceneSubsystem() noexcept = default;
@@ -252,6 +252,68 @@ void RenderSceneSubsystem::RemovePrimitive(RenderPrimitiveId id) noexcept {
     (void)freePrimitives_.TryPushBack(id.slot.index);
 }
 
+void RenderSceneSubsystem::SetEditorSelection(ObjectHandle component,
+                                              EditorSelectionMark mark) noexcept {
+    if (component.IsNull()) {
+        return;
+    }
+
+    const EditorSelectionMark* found = editorSelections_.Find(component);
+    const EditorSelectionMark current = found != nullptr ? *found : EditorSelectionMark::None;
+    if (current == mark) {
+        return;
+    }
+
+    if (mark == EditorSelectionMark::None) {
+        (void)editorSelections_.Erase(component);
+    } else if (auto stored = editorSelections_.InsertOrAssign(component, mark); !stored) {
+        if (!selectionAllocationReported_) {
+            selectionAllocationReported_ = true;
+            Log::Error(LogRenderScene,
+                       "Render scene could not store an editor selection mark: {Error}; the "
+                       "component is not outlined",
+                       ErrorCodeName(stored.Error()));
+        }
+
+        return;
+    }
+
+    ++selectionSerial_;
+}
+
+EditorSelectionMark
+RenderSceneSubsystem::GetEditorSelection(ObjectHandle component) const noexcept {
+    return EditorSelectionOf(component);
+}
+
+EditorSelectionMark RenderSceneSubsystem::EditorSelectionOf(ObjectHandle component) const noexcept {
+    if (editorSelections_.IsEmpty()) {
+        return EditorSelectionMark::None;
+    }
+
+    const EditorSelectionMark* found = editorSelections_.Find(component);
+    return found != nullptr ? *found : EditorSelectionMark::None;
+}
+
+Optional<ObjectHandle>
+RenderSceneSubsystem::FindComponent(render::RenderInstanceId instance) const noexcept {
+    const uint32 index = instance.slot.index;
+    if (instance.slot.IsNull() || index >= instanceGenerations_.Size() ||
+        instanceGenerations_[index] != instance.slot.generation ||
+        instancePrimitives_[index] >= primitives_.Size()) {
+        return NullOpt;
+    }
+
+    const Primitive& primitive = primitives_[instancePrimitives_[index]];
+    if (primitive.state != PrimitiveState::Live || !primitive.addSent ||
+        primitive.instance.slot.index != index ||
+        primitive.instance.slot.generation != instance.slot.generation) {
+        return NullOpt;
+    }
+
+    return Optional<ObjectHandle>(primitive.component);
+}
+
 void RenderSceneSubsystem::MarkTransformDirty(RenderPrimitiveId id) noexcept {
     if (Primitive* primitive = Find(id); primitive != nullptr) {
         primitive->transformDirty = true;
@@ -313,6 +375,11 @@ Result<render::RenderInstanceId> RenderSceneSubsystem::AllocateInstance() noexce
             return Result<render::RenderInstanceId>::Failure(pushed.Error());
         }
 
+        if (auto pushed = instancePrimitives_.TryPushBack(0); !pushed) {
+            (void)instanceGenerations_.TryPopBack();
+            return Result<render::RenderInstanceId>::Failure(pushed.Error());
+        }
+
         index = static_cast<uint32>(instanceGenerations_.Size() - 1);
     }
 
@@ -324,6 +391,16 @@ Result<render::RenderInstanceId> RenderSceneSubsystem::AllocateInstance() noexce
 Result<void> RenderSceneSubsystem::Prepare() noexcept {
     if (connection_ == nullptr || world_ == nullptr) {
         return Result<void>::Success();
+    }
+
+    // 사라진 컴포넌트의 선택 표시를 지운다(49.5절 SP-RN2b — handle generation이 달라 새 객체와
+    // 섞이지 않지만 표가 자라지 않게).
+    if (!editorSelections_.IsEmpty()) {
+        World& world = *world_;
+        (void)editorSelections_.EraseIf(
+            [&world](const ObjectHandle& component, const EditorSelectionMark&) noexcept {
+                return !world.With<Component>(component, [](Component&) noexcept {});
+            });
     }
 
     for (Primitive& primitive : primitives_) {
@@ -475,6 +552,8 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
     }
 
     primitive.instance = instance.Value();
+    instancePrimitives_[instance.Value().slot.index] =
+        static_cast<uint32>(&primitive - primitives_.Data());
     primitive.state = PrimitiveState::Live;
     primitive.addSent = false;
     primitive.transformDirty = false;
@@ -503,6 +582,24 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     if (!adds || !moves) {
         return Result<void>::Failure(!adds ? adds.Error() : moves.Error());
     }
+
+    // 선택 표시가 바뀌었으면(49.5절 SP-RN2b) 보낸 인스턴스마다 표시를 다시 보고 다른 것만 플래그
+    // 갱신으로 싣는다(상한은 보낸 인스턴스 수).
+    const bool selectionScan = selectionSerial_ != selectionSerialSent_;
+    usize flagCapacity = 0;
+    if (selectionScan) {
+        for (const Primitive& primitive : primitives_) {
+            flagCapacity += primitive.state == PrimitiveState::Live && primitive.addSent ? 1u : 0u;
+        }
+    }
+
+    auto flagUpdates = arena.TryNewArray<render::RenderInstanceFlagsUpdate>(flagCapacity);
+    if (!flagUpdates) {
+        return Result<void>::Failure(flagUpdates.Error());
+    }
+
+    usize flagCount = 0;
+    selectionSerialInFlight_ = selectionSerial_;
 
     usize add = 0;
     usize move = 0;
@@ -536,6 +633,10 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
 
         const bool needsAdd = !primitive.addSent && sendable;
         const bool needsMove = primitive.addSent && primitive.transformDirty;
+        const EditorSelectionMark mark = needsAdd || (selectionScan && primitive.addSent)
+                                             ? EditorSelectionOf(primitive.component)
+                                             : primitive.markSent;
+        const bool needsFlags = primitive.addSent && mark != primitive.markSent;
         // skinned pose(38.5d절 RS12d2): 추가가 갔거나 이번에 실리는 인스턴스에 새 skinning frame만
         // 싣는다(pose 목록은 PathTracing 누적을 지운다 — 38.5b절).
         if (primitive.kind == RenderMeshKind::Skinned && (primitive.addSent || needsAdd)) {
@@ -554,7 +655,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
             }
         }
 
-        if (!needsAdd && !needsMove) {
+        if (!needsAdd && !needsMove && !needsFlags) {
             continue;
         }
 
@@ -601,6 +702,16 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                     flags |= render::RenderInstanceAlphaHoldout;
                 }
             });
+        // 편집 선택(Renderer 49.5절 SP-RN2b): 하위 선택은 선택과 함께 켠다.
+        if (mark != EditorSelectionMark::None) {
+            flags |= render::RenderInstanceEditorSelected;
+        }
+
+        if (mark == EditorSelectionMark::Subdued) {
+            flags |= render::RenderInstanceEditorSubdued;
+        }
+
+        primitive.markInFlight = mark;
         if (needsAdd) {
             auto materials =
                 CopyToArena<render::RenderMaterialId>(arena, primitive.materialIds.View());
@@ -621,11 +732,20 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
             entry.desc.sectionMaterials = materials.Value();
             primitive.addInFlight = true;
         } else {
-            render::RenderInstanceTransform& entry = moves.Value()[move++];
-            entry.id = primitive.instance;
-            entry.localToWorld = matrix;
-            entry.actorWorldPosition = location;
-            primitive.transformInFlight = true;
+            if (needsMove) {
+                render::RenderInstanceTransform& entry = moves.Value()[move++];
+                entry.id = primitive.instance;
+                entry.localToWorld = matrix;
+                entry.actorWorldPosition = location;
+                primitive.transformInFlight = true;
+            }
+
+            if (needsFlags) {
+                render::RenderInstanceFlagsUpdate& entry = flagUpdates.Value()[flagCount++];
+                entry.id = primitive.instance;
+                entry.flags = flags;
+                primitive.markUpdateInFlight = true;
+            }
         }
     }
 
@@ -637,6 +757,8 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     removesInFlight_ = removes_.Size();
     out.adds = Span<const render::RenderInstanceAdd>(adds.Value().Data(), add);
     out.transforms = Span<const render::RenderInstanceTransform>(moves.Value().Data(), moveCount);
+    out.flagUpdates =
+        Span<const render::RenderInstanceFlagsUpdate>(flagUpdates.Value().Data(), flagCount);
     out.removes = removes.Value();
     out.skinPoses = Span<const render::RenderSkinPose>(poses.Value().Data(), pose);
     out.clothUpdates = Span<const render::RenderClothUpdate>(cloths.Value().Data(), cloth);
@@ -768,6 +890,11 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
             primitive.clothTeleportPending = false;
         }
 
+        if (accepted && (primitive.addInFlight || primitive.markUpdateInFlight)) {
+            primitive.markSent = primitive.markInFlight;
+        }
+
+        primitive.markUpdateInFlight = false;
         primitive.addInFlight = false;
         primitive.transformInFlight = false;
         primitive.poseInFlight = false;
@@ -783,6 +910,7 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
 
         removes_ = Move(kept);
         defaultSent_ = defaultSent_ || defaultInFlight_;
+        selectionSerialSent_ = selectionSerialInFlight_;
     }
 
     removesInFlight_ = 0;
@@ -1054,8 +1182,7 @@ void RenderSceneSubsystem::PrepareLightTextures() noexcept {
         const bool local = light.role == static_cast<uint8>(RenderLightRole::Light);
         // 볼륨 구름(44.5a절 VC1)과 이종 볼륨(47.5a절 HV1)은 머티리얼만 잡는다.
         const bool cloud = light.role == static_cast<uint8>(RenderLightRole::VolumetricCloud);
-        const bool volume =
-            light.role == static_cast<uint8>(RenderLightRole::HeterogeneousVolume);
+        const bool volume = light.role == static_cast<uint8>(RenderLightRole::HeterogeneousVolume);
         if (!light.live || (!sky && !capture && !local && !cloud && !volume) ||
             (light.texturePrepared && !light.valuesDirty)) {
             continue;
@@ -1135,8 +1262,7 @@ void RenderSceneSubsystem::PrepareLightTextures() noexcept {
                          cloud    ? "Volumetric cloud"
                          : volume ? "Heterogeneous volume"
                                   : "Light function",
-                         wantedMaterial,
-                         ErrorCodeName(used.Error()));
+                         wantedMaterial, ErrorCodeName(used.Error()));
             continue;
         }
 
@@ -1517,8 +1643,8 @@ RenderSceneSubsystem::BuildHeterogeneousVolumeChanges(FrameArena& arena,
 
     auto adds = arena.TryNewArray<render::RenderHeterogeneousVolumeAdd>(addCount);
     auto updates = arena.TryNewArray<render::RenderHeterogeneousVolumeUpdate>(updateCount);
-    auto removes = CopyToArena<render::RenderHeterogeneousVolumeId>(
-        arena, heterogeneousVolumeRemoves_.View());
+    auto removes =
+        CopyToArena<render::RenderHeterogeneousVolumeId>(arena, heterogeneousVolumeRemoves_.View());
     if (!adds || !updates || !removes) {
         return Result<void>::Failure(!adds      ? adds.Error()
                                      : !updates ? updates.Error()

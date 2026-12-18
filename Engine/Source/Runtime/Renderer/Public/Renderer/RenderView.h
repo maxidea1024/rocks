@@ -38,6 +38,12 @@ struct RenderView {
     ViewId id;
     // 에디터 view(ViewDesc::editorView — 39.5b절 RS13b)다.
     bool editorView = false;
+    // 편집 선택 외곽선 색·하위 선택색·안쪽 강조([0, 1]로 자름)와 반투명 picking(직교는 늘 참 —
+    // 49.4·49.5절 SP-RN2)이다.
+    LinearColor editorSelectionColor{0.828f, 0.364f, 0.003f, 1.0f};
+    LinearColor editorSubduedSelectionColor{0.6624f, 0.4582f, 0.2994f, 1.0f};
+    float editorSelectionHighlightIntensity = 0.0f;
+    bool editorAllowSelectTranslucent = true;
     ViewProjection projection = ViewProjection::Perspective;
     Vec3d cameraLocation;
     Mat4d translatedWorldToView;
@@ -158,6 +164,12 @@ ROCKS_RENDERER_API Result<RenderView> MakeRenderView(const ViewDesc& desc,
 // 프레임이면 current와 같은 값), frame은 렌더러 프레임 번호다.
 ROCKS_RENDERER_API void FillViewConstants(const RenderView& current, const RenderView& previous,
                                           uint64 frame, ViewConstants& out) noexcept;
+
+// 편집 pass(hit proxy·선택 깊이 — 49.4·49.5절 SP-RN2)의 View 상수를 만든다: scene(그 view의 View
+// 상수)에서 jitter 없는 투영(UE hit proxy는 jitter가 없다), 출력 크기 대상(원점 0 — render
+// 크기·view 사각형·버퍼 크기가 출력 크기), 1표본으로 바꾼 값이다.
+ROCKS_RENDERER_API void MakeEditorViewConstants(const RenderView& view, const ViewConstants& scene,
+                                                ViewConstants& out) noexcept;
 
 // double 행렬을 셰이더 float 행렬로 옮긴다(같은 행·열 — 행 벡터 p·M 규약 그대로). 예:
 // constants.clipToPrevClip = render::ToShaderMatrix(result.clipToPrevClip).

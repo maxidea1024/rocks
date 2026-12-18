@@ -112,7 +112,8 @@ void SceneLaneRenderer::Render(RenderFrameContext& context,
         (void)scenes_.Record(context.Device(), context.Handles(), graph, *cache_,
                              context.FrameNumber(), packet.scenes, packet.removedScenes, outputs_,
                              retired_);
-        if (auto executed = graph.Execute(); !executed) {
+        auto executed = graph.Execute();
+        if (!executed) {
             ++stats_.framesFailed;
             Log::Error(LogRenderer, "The scene frame graph failed: {Error} ({Detail})",
                        ErrorCodeName(executed.Error()), graph.LastError());
@@ -121,6 +122,9 @@ void SceneLaneRenderer::Render(RenderFrameContext& context,
             ++stats_.framesRendered;
             stats_.lastOutputViews = static_cast<uint32>(outputs_.Size());
         }
+
+        // 편집 picking 결과 readback(49.4절 SP-RN2a)은 그래프 실행 뒤, 회수 전에 게시한다.
+        scenes_.PostEditorPickReadbacks(context.Lane(), executed.IsOk(), retired_);
     }
 
     // 장면 도우미의 handle(직전 HZB 등)은 그래프가 실행된 뒤 회수한다.

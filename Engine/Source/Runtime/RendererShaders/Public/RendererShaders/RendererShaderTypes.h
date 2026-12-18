@@ -527,6 +527,36 @@ ROCKS_SHADER_TYPE_NAME(WireframePixelType, "WireframePixel");
 // 타입, WireframeMaterialNeeded일 때만)이다.
 ROCKS_SHADER_TYPE_NAME(WireframeMaterialVertexType, "WireframeMaterialVertex");
 ROCKS_SHADER_TYPE_NAME(WireframeMaterialPixelType, "WireframeMaterialPixel");
+// 편집 hit proxy·선택 깊이(Renderer 49.4·49.5절 SP-RN2, 원문 /Engine/Private/Editor/HitProxyPass.rsf
+// — 엔진 타입, 정점 입력 축)다. 위치만 그린다: HitProxyPixel은 GPU Scene 행 + 1을 RGBA8 byte로,
+// EditorSelectionPixel은 선택 코드를 R8로 쓴다(VS는 둘 다 HitProxyVertex).
+ROCKS_SHADER_TYPE_NAME(HitProxyVertexType, "HitProxyVertex");
+ROCKS_SHADER_TYPE_NAME(HitProxyPixelType, "HitProxyPixel");
+ROCKS_SHADER_TYPE_NAME(EditorSelectionPixelType, "EditorSelectionPixel");
+// 마스크·양면·WPO·PDO 머티리얼의 hit proxy·선택 깊이(원문
+// /Engine/Private/Editor/HitProxyMaterialPass.rsf — 머티리얼 타입, HitProxyMaterialNeeded일 때만)다.
+ROCKS_SHADER_TYPE_NAME(HitProxyMaterialVertexType, "HitProxyMaterialVertex");
+ROCKS_SHADER_TYPE_NAME(HitProxyMaterialPixelType, "HitProxyMaterialPixel");
+ROCKS_SHADER_TYPE_NAME(EditorSelectionMaterialPixelType, "EditorSelectionMaterialPixel");
+// 편집 picking 모음 CS(49.4절, 원문 /Engine/Private/Editor/EditorPick.rsf — 엔진 타입)다. 퍼뮤테이션
+// EDITOR_PICK_STEP(EditorPickStep 값 — 0 점, 1–5 사각형 지우기·표시·세기·scan·쓰기, 6 거부), 파라미터
+// EditorPickConstants(루트 상수)·EditorPickParameters, 1차원 64 스레드(감싼 dispatch)다.
+ROCKS_SHADER_TYPE_NAME(EditorPickComputeType, "EditorPickCompute");
+// 선택 외곽선 합성 PS(49.5절 SP-RN2b, 원문 /Engine/Private/Editor/SelectionOutline.rsf — 엔진
+// 타입): FullscreenTriangleVertex와 짝, 파라미터 SelectionOutlineConstants(루트 상수)·
+// SelectionOutlineParameters, 출력은 표시 형식이다.
+ROCKS_SHADER_TYPE_NAME(SelectionOutlinePixelType, "SelectionOutlinePixel");
+// EditorPickCompute 퍼뮤테이션 값(EDITOR_PICK_STEP)이다.
+enum class EditorPickStep : uint32 {
+    Point = 0,
+    RectClear = 1,
+    RectMark = 2,
+    RectCount = 3,
+    RectScan = 4,
+    RectWrite = 5,
+    Reject = 6
+};
+inline constexpr uint32 EditorPickStepCount = 7;
 // HZB 생성 CS다(22.9.1절 개정 30, 원문 /Engine/Private/Scene/BuildHzb.rsf). 퍼뮤테이션
 // HZB_FORMAT(HzbFormat — GLES는 R32f만). 자원은 원문 선언 + 아래 이름(쓰기 slot 0 furthest, 1
 // closest), dispatch별 상수는 HzbBuildConstants다.
@@ -759,6 +789,11 @@ SingleLayerWaterPassNeeded(const material::MaterialShaderTraitsFixed& traits) no
 // 블렌드와 무관하다(투명·물 section도 Wireframe 항목을 갖는다).
 ROCKS_RENDERERSHADERS_API bool
 WireframeMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// HitProxyMaterial*·EditorSelectionMaterialPixel: Surface 영역이고 마스크·양면·WPO·PDO 가운데
+// 하나다(Renderer 49.4절 SP-RN2a — UE TryAddMeshBatch: 모든 픽셀을 쓰고 양면이 아니고 위치를 바꾸지
+// 않는 머티리얼은 기본 머티리얼로 그린다, SceneHitProxyRendering.cpp:840–884). 블렌드와 무관하다.
+ROCKS_RENDERERSHADERS_API bool
+HitProxyMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // DepthPassPixel: 마스크 또는 PDO를 쓴다.
 ROCKS_RENDERERSHADERS_API bool
 DepthPassPixelNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;

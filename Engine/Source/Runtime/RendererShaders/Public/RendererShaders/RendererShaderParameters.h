@@ -1580,6 +1580,67 @@ struct alignas(16) ShadowCacheCopyParameters {
     GraphTextureParameter<shader::ShaderTexture2D<float>> shadowCacheDepth;
 };
 
+// 편집 picking 모음 CS 상수다(Renderer 49.4절 SP-RN2a — 엔진 타입 EditorPickCompute, dispatch마다
+// 루트 상수, 셰이더는 EditorPick.<멤버>). Renderer EditorPickGpu가 채운다.
+ROCKS_SHADER_PARAMETERS(Name = "EditorPick", RootConstants)
+struct alignas(16) EditorPickConstants {
+    // (요청 번호 하위·상위 32 bit, view index, view generation)이다.
+    shader::ShaderUint4 request;
+    // 자른 영역(원점 x·y, 크기 x·y — 출력 사각형 기준 픽셀 = hit proxy texel)이다.
+    shader::ShaderUint4 region;
+    // (kind | status << 8, 결과 항목 용량, GPU Scene 행 수, 사각형 행 group 수)다.
+    shader::ShaderUint4 info;
+    // 점 요청의 클릭 픽셀(x, y)과 0, 0이다.
+    shader::ShaderUint4 point;
+    // hit proxy 깊이 → view 거리 변환(View invDeviceZToWorldZTransform과 같은 식)이다.
+    shader::ShaderFloat4 depthTransform;
+};
+
+// 편집 picking 모음 CS 자원이다(49.4절 SP-RN2a). 단계마다 쓰는 멤버만 묶는다.
+ROCKS_SHADER_PARAMETERS(Name = "EditorPickResources")
+struct alignas(16) EditorPickParameters {
+    // hit proxy 색(GPU Scene 행 + 1의 byte 넷 — RGBA8Unorm, 0 = 없음)과 깊이다(출력 크기).
+    GraphTextureParameter<shader::ShaderTexture2D<>> hitProxyIds;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> hitProxyDepth;
+    // GPU Scene 행마다 (장면 행, generation) 두 칸이다(generation 0 = 빈 행).
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> editorPickInstanceIds;
+    // 사각형: 행마다 본 표시와 행 group마다 수(scan 뒤 시작 자리)다.
+    GraphBufferUavParameter<shader::ShaderRWBuffer<uint32, shader::ShaderImageR32ui>>
+        editorPickSeen;
+    GraphBufferUavParameter<shader::ShaderRWBuffer<uint32, shader::ShaderImageR32ui>>
+        editorPickGroupCounts;
+    // 결과 텍스처(RGBA8Unorm — texel 하나 = uint32 하나, Shared/EditorPickLayout.h 배치)다.
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba8>>
+        editorPickResult;
+};
+
+// 선택 외곽선 합성 PS 상수다(Renderer 49.5절 SP-RN2b — 엔진 타입 SelectionOutlinePixel, 루트 상수,
+// 셰이더는 SelectionOutline.<멤버>).
+ROCKS_SHADER_PARAMETERS(Name = "SelectionOutline", RootConstants)
+struct alignas(16) SelectionOutlineConstants {
+    // 표시 대상의 출력 사각형(왼쪽 위 x·y, 크기 x·y — 선택 대상은 이 크기, 원점 0)이다.
+    shader::ShaderInt4 outputRect;
+    // 장면 깊이의 view 사각형(왼쪽 위 x·y, render 크기 x·y)이다.
+    shader::ShaderInt4 sceneRect;
+    // 선택색(선형 rgb)과 안쪽 강조 세기(w — UE SelectionHighlightIntensity)다.
+    shader::ShaderFloat4 selectionColor;
+    // 하위 선택색(선형 rgb, w 0)이다.
+    shader::ShaderFloat4 subduedColor;
+};
+
+// 선택 외곽선 합성 PS 자원이다(49.5절 SP-RN2b). 모두 Load로 읽는다.
+ROCKS_SHADER_PARAMETERS(Name = "SelectionOutlineResources")
+struct alignas(16) SelectionOutlineParameters {
+    // 후처리 사슬 출력(표시 형식 — 표시 대상과 같은 좌표)이다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> selectionSceneColor;
+    // 장면 깊이(render 크기)다.
+    GraphTextureParameter<shader::ShaderTexture2D<float>> selectionSceneDepth;
+    // 선택 깊이와 선택 코드(R8Unorm — 코드 ÷ 255)다(출력 크기).
+    GraphTextureParameter<shader::ShaderTexture2D<float>> editorSelectionDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> editorSelectionCode;
+};
+
 // 굴절 적용 합성판 파라미터 구조체다(Renderer 28.4.1절 RS5c2 — 엔진 타입
 // DistortionApplyCompositePixel, 1표본만). 모두 Load로 읽는다.
 ROCKS_SHADER_PARAMETERS(Name = "DistortionApplyComposite")

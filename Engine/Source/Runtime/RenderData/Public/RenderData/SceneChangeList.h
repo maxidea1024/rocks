@@ -53,7 +53,13 @@ enum RenderInstanceFlagBits : uint32 {
     // 장면에서 뚫린 자리로 그린다(UE bHoldout — Renderer 46.5절 HO2). 렌더러가 primitive alpha
     // holdout을 지원하고 view가 알파를 전파하면 base pass가 장면 색 (0, 0, 0, 1)과 Unlit GBuffer를
     // 쓴다(출력 알파에서 투명). 깊이·velocity·그림자는 그대로다.
-    RenderInstanceAlphaHoldout = 1u << 5
+    RenderInstanceAlphaHoldout = 1u << 5,
+    // 편집 선택이다(Renderer 49.5절 SP-RN2b — UE IsIndividuallySelected). 에디터 view가 선택
+    // 외곽선(ViewDesc::editorSelectionColor)을 그린다.
+    RenderInstanceEditorSelected = 1u << 6,
+    // 하위 선택이다(UE IsParentSelected의 하위 선택색 — ViewDesc::editorSubduedSelectionColor).
+    // Selected와 함께 켜지면 하위 선택색이다.
+    RenderInstanceEditorSubdued = 1u << 7
 };
 
 struct RenderInstanceDesc {

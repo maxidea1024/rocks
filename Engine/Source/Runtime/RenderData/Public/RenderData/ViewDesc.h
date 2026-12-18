@@ -198,6 +198,16 @@ struct ViewDesc {
     // 알파 전파(PostSettings::propagateAlpha)가 켜졌을 때 holdout 인스턴스(RenderInstanceAlphaHoldout)가
     // 장면 색 (0, 0, 0, 1)로 그려져 출력 알파에서 배경처럼 투명하다.
     bool allowPrimitiveAlphaHoldout = true;
+    // 편집 선택 외곽선 색(선형 — Renderer 49.5절 SP-RN2b, UE 기본 선택색 EditorStyleClasses.cpp:39)과
+    // 하위 선택색(UE GetSubduedSelectionColor — 선택색 HSV의 채도 × 0.55·명도 × 0.8)이다. 에디터
+    // view만 쓴다. r·g·b는 유한하고 음수가 아니어야 한다(ValidateViewDesc).
+    LinearColor editorSelectionColor{0.828f, 0.364f, 0.003f, 1.0f};
+    LinearColor editorSubduedSelectionColor{0.6624f, 0.4582f, 0.2994f, 1.0f};
+    // 선택 물체 안쪽 강조(UE SelectionHighlightIntensity — 기본 0, 유한, 렌더러가 [0, 1]로 자른다)다.
+    float editorSelectionHighlightIntensity = 0.0f;
+    // 반투명 인스턴스를 picking하는가다(Renderer 49.4절 — UE bAllowSelectTranslucent 기본 참, 에디터
+    // T 키). 직교 view는 늘 참이다(UE와 같다).
+    bool editorAllowSelectTranslucent = true;
 };
 
 } // namespace rocks::render

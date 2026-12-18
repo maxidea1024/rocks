@@ -62,6 +62,7 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
     : allocator_(&allocator), scheduler_(desc.scheduler), frameSlots_(desc.frameSlots),
       meshes_(allocator), subsurfaceProfiles_(allocator), materials_(allocator), scenes_(allocator),
       gpuScenes_(allocator), instanceIndices_(allocator), instanceCandidates_(allocator),
+      editorPicks_(allocator), editorPickInstanceIds_(allocator), editorSelectedRows_(allocator),
       gpuSceneCapacity_(desc.gpuSceneCapacity), maxInstanceIndices_(desc.maxInstanceIndices),
       maxSimpleElementVertices_(desc.maxSimpleElementVertices), lightGrid_(desc.lightGrid),
       maxLightGridEntries_(desc.maxLightGridEntries), volumetricFog_(desc.volumetricFog),
@@ -116,6 +117,8 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     viewCount_ = 0;
     instanceIndices_.Clear();
     instanceCandidates_.Clear();
+    editorPicks_.Clear();
+    editorPickInstanceIds_.Clear();
     sceneConstants_ = SceneConstants{};
     // 프레임 번호는 장면마다 단조 증가한다(장면을 만들거나 메시를 추가하기 전에 본다 — 실패하면
     // 아무것도 바꾸지 않는다).
@@ -934,6 +937,10 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
                                   const GpuScene& gpuScene, uint64 frame) noexcept {
     uint32 skipped = 0;
     const uint64 sceneFrame = scene.ApplyCount();
+    if (auto picks = PrepareEditorPicks(packet); !picks) {
+        return picks;
+    }
+
     for (usize index = 0; index < packet.views.Size(); ++index) {
         if (!CheckView(packet, index)) {
             continue;
@@ -1055,6 +1062,10 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
         }
     }
 
+    if (auto picks = FinishEditorPicks(scene, gpuScene); !picks) {
+        return picks;
+    }
+
     // 장면 capture sky face view(30.3절 RS7b5c2)와 반사 capture face view(30.3절 RS7b2)다(packet
     // view 뒤, 이력 없음 — sky가 먼저라 같은 프레임 반사 capture가 새 sky로 셰이딩된다).
     const usize packetViews = viewCount_;
@@ -1106,6 +1117,11 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     RenderViewResult& result = *next.Value();
     result.view = view;
     result.historyReset = historyReset;
+    result.editorHitProxy = false;
+    if (!reflectionCapture) {
+        ResolveEditorPicks(result, static_cast<uint32>(viewCount_ - 1));
+    }
+
     result.reflectionCapture = false;
     result.skyLightCapture = false;
     result.clipToPrevClip =
@@ -1518,6 +1534,12 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     result.waterBatches.Clear();
     result.wireframeBatches.Clear();
     result.volumetricFogVoxelizeBatches.Clear();
+    // 편집 hit proxy·선택 묶음(49.4·49.5절 SP-RN2 — 간추리지 않는다, Wireframe view에도 있다)이다.
+    if (auto editor = AppendEditorBatches(scene, gpuScene, result, reflectionCapture, skipped);
+        !editor) {
+        return editor;
+    }
+
     // Wireframe view(42.5c절 RN6c)는 Wireframe 묶음만 만든다(간추리지 않는다 — 투명과 같다). 다른
     // pass 목록이 비어 그 pass들은 그리지 않는다.
     if (result.view.wireframe) {
@@ -1613,6 +1635,167 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         }
 
         skipped += voxelize.Value();
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> Renderer::PrepareEditorPicks(const RendererFramePacket& packet) noexcept {
+    if (auto reserved = editorPicks_.TryReserve(packet.editorPicks.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const EditorPickRequest& request : packet.editorPicks) {
+        EditorPickPlan plan;
+        plan.request = request;
+        (void)editorPicks_.TryPushBack(plan);
+    }
+
+    return Result<void>::Success();
+}
+
+void Renderer::RejectEditorPick(EditorPickPlan& plan, const char* reason) noexcept {
+    plan.status = EditorPickStatus::Rejected;
+    plan.resolved = true;
+    ++editorPickRejections_;
+    Log::Warning(LogRenderer,
+                 "Editor pick request {Request} for view {Index}:{Generation} is rejected: "
+                 "{Reason}",
+                 plan.request.request, plan.request.view.slot.index,
+                 plan.request.view.slot.generation, StringView(reason));
+}
+
+void Renderer::ResolveEditorPicks(RenderViewResult& result, uint32 viewResult) noexcept {
+    for (EditorPickPlan& plan : editorPicks_) {
+        if (plan.resolved || plan.request.view != result.view.id) {
+            continue;
+        }
+
+        if (!result.view.editorView) {
+            RejectEditorPick(plan, "the view is not an editor view");
+            continue;
+        }
+
+        if (!ClipEditorPickRequest(plan.request, EditorPickOutputSize(result.view), plan.region)) {
+            RejectEditorPick(plan, plan.request.kind == EditorPickKind::Point
+                                       ? "the point is outside the view output rectangle"
+                                       : "the rectangle is empty inside the view output "
+                                         "rectangle");
+            continue;
+        }
+
+        plan.status = EditorPickStatus::Ok;
+        plan.resolved = true;
+        plan.viewResult = viewResult;
+        result.editorHitProxy = true;
+    }
+}
+
+Result<void> Renderer::FinishEditorPicks(const RenderScene& scene,
+                                         const GpuScene& gpuScene) noexcept {
+    bool any = false;
+    for (EditorPickPlan& plan : editorPicks_) {
+        if (!plan.resolved) {
+            RejectEditorPick(plan, "the view is not in the frame packet or is not drawn");
+        }
+
+        any = any || plan.status == EditorPickStatus::Ok;
+    }
+
+    if (!any) {
+        return Result<void>::Success();
+    }
+
+    // GPU Scene 행 → (장면 행, generation)이다(모음 CS가 hit proxy 값을 인스턴스 id로 바꾼다).
+    const uint32 gpuRows = gpuScene.InstanceCount();
+    if (auto resized = editorPickInstanceIds_.TryResize(static_cast<usize>(gpuRows) * 2u);
+        !resized) {
+        return resized;
+    }
+
+    for (uint32 row = 0; row < scene.RowCount(); ++row) {
+        const uint32 gpuRow = gpuScene.GpuRowOf(row);
+        if (scene.IsRowAlive(row) && gpuRow != NoGpuSceneRow && gpuRow < gpuRows) {
+            editorPickInstanceIds_[static_cast<usize>(gpuRow) * 2u] = row;
+            editorPickInstanceIds_[static_cast<usize>(gpuRow) * 2u + 1u] = scene.Generation(row);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> Renderer::AppendEditorBatches(const RenderScene& scene, const GpuScene& gpuScene,
+                                           RenderViewResult& result, bool reflectionCapture,
+                                           uint32& skipped) noexcept {
+    result.hitProxyBatches.Clear();
+    result.selectionBatches.Clear();
+    result.editorSelection = false;
+    if (reflectionCapture || !result.view.editorView) {
+        result.editorHitProxy = false;
+        return Result<void>::Success();
+    }
+
+    // 반투명 section은 view가 허용할 때만이다(UE bAllowTranslucentPrimitivesInHitProxy — 49.4절).
+    const auto append = [&](Span<const uint32> rows, MeshPass pass,
+                            Array<InstanceBatch>& out) noexcept -> Result<void> {
+        auto appended = AppendInstanceBatches(scene, gpuScene, rows, pass, maxInstanceIndices_,
+                                              *allocator_, instanceIndices_, out, false,
+                                              &instanceCandidates_, InstanceCandidateUnculledGroup);
+        if (!appended) {
+            return Result<void>::Failure(appended.Error());
+        }
+
+        skipped += appended.Value();
+        return Result<void>::Success();
+    };
+    if (result.editorHitProxy) {
+        if (auto opaque =
+                append(result.visibleRows.View(), MeshPass::HitProxy, result.hitProxyBatches);
+            !opaque) {
+            return opaque;
+        }
+
+        if (result.view.editorAllowSelectTranslucent) {
+            if (auto translucent = append(result.visibleRows.View(), MeshPass::HitProxyTranslucent,
+                                          result.hitProxyBatches);
+                !translucent) {
+                return translucent;
+            }
+        }
+    }
+
+    // 선택 깊이(49.5절)는 보이는 선택·하위 선택 행의 hit proxy 항목 전부다(반투명 포함 — UE
+    // bUseSelectionOutline 기본 참).
+    editorSelectedRows_.Clear();
+    for (const uint32 row : result.visibleRows) {
+        if ((scene.Flags(row) & (RenderInstanceEditorSelected | RenderInstanceEditorSubdued)) !=
+            0) {
+            if (auto pushed = editorSelectedRows_.TryPushBack(row); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    if (!editorSelectedRows_.IsEmpty()) {
+        const MeshPass passes[] = {MeshPass::HitProxy, MeshPass::HitProxyTranslucent};
+        for (const MeshPass pass : passes) {
+            if (auto appended = append(editorSelectedRows_.View(), pass, result.selectionBatches);
+                !appended) {
+                return appended;
+            }
+        }
+
+        // UE EditorSelectionDepth는 컬하지 않는다(CM_None).
+        for (InstanceBatch& batch : result.selectionBatches) {
+            batch.pass = MeshPass::EditorSelection;
+            batch.cull = graphics::CullMode::None;
+        }
+
+        result.editorSelection = !result.selectionBatches.IsEmpty();
+    }
+
+    if (result.editorHitProxy || result.editorSelection) {
+        MakeEditorViewConstants(result.view, result.constants, result.editorConstants);
     }
 
     return Result<void>::Success();

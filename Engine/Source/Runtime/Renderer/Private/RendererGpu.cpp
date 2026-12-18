@@ -17,6 +17,7 @@
 #include <RenderBase/BuiltinResources.h>
 #include <RenderBase/ComputeDispatch.h>
 #include <RenderBase/PipelineStatePresets.h>
+#include <RenderBase/RenderLane.h>
 #include <RenderBase/ShaderSet.h>
 #include <RenderBase/SharedConstantBindings.h>
 #include <RenderBase/UtilityShaderTypes.h>
@@ -54,6 +55,37 @@ static_assert(RendererVelocityNotWrittenMarker == VelocityNotWrittenMarker &&
 
 namespace {
 
+// 편집 pass(49.4·49.5절 SP-RN2 — hit proxy 둘·선택 깊이)인가다.
+bool IsEditorMeshPass(MeshPass pass) noexcept {
+    return pass == MeshPass::HitProxy || pass == MeshPass::HitProxyTranslucent ||
+           pass == MeshPass::EditorSelection;
+}
+
+// 편집 pass의 색 형식이다(hit proxy id RGBA8, 선택 코드 R8).
+graphics::PixelFormat EditorMeshPassColorFormat(MeshPass pass) noexcept {
+    return pass == MeshPass::EditorSelection ? graphics::PixelFormat::R8Unorm
+                                             : graphics::PixelFormat::RGBA8Unorm;
+}
+
+// 위치 전용·편집 pass의 로그 이름이다.
+const char* PositionPassLabel(MeshPass pass) noexcept {
+    switch (pass) {
+    case MeshPass::Velocity:
+        return "velocity pass";
+    case MeshPass::ShadowDepth:
+        return "shadow depth pass";
+    case MeshPass::Wireframe:
+        return "wireframe pass";
+    case MeshPass::HitProxy:
+    case MeshPass::HitProxyTranslucent:
+        return "hit proxy pass";
+    case MeshPass::EditorSelection:
+        return "editor selection depth pass";
+    default:
+        return "depth prepass";
+    }
+}
+
 TraceScopeName DepthPrepassName("Renderer.DepthPrepass");
 TraceScopeName VelocityPassName("Renderer.Velocity");
 TraceScopeName HzbPassName("Renderer.Hzb");
@@ -61,6 +93,8 @@ TraceScopeName MorphGatherPassName("Renderer.MorphGather");
 TraceScopeName ClothDeformPassName("Renderer.ClothDeform");
 TraceScopeName BasePassName("Renderer.BasePass");
 TraceScopeName WireframePassName("Renderer.Wireframe");
+TraceScopeName HitProxyPassName("Renderer.HitProxy");
+TraceScopeName EditorSelectionPassName("Renderer.EditorSelectionDepth");
 TraceScopeName TranslucentPassName("Renderer.Translucent");
 TraceScopeName SingleLayerWaterPassName("Renderer.SingleLayerWater");
 TraceScopeName SingleLayerWaterCopyPassName("Renderer.SingleLayerWaterCopy");
@@ -498,8 +532,8 @@ RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
                          const RendererGpuDesc& desc) noexcept
     : allocator_(&allocator), renderer_(&renderer), desc_(desc), frameCloth_(allocator),
       lastFrameShadowCacheModes_(allocator), decalSkipReports_(allocator), aoRandom_(allocator),
-      outputTargetsWritten_(allocator), preintegratedGf_(allocator), ltcTable_(allocator),
-      subsurfaceAtlas_(allocator), scenes_(allocator), pipelines_(allocator),
+      outputTargetsWritten_(allocator), editorPickResults_(allocator), preintegratedGf_(allocator),
+      ltcTable_(allocator), subsurfaceAtlas_(allocator), scenes_(allocator), pipelines_(allocator),
       meshStates_(allocator), materials_(allocator), retiringMaterials_(allocator),
       simpleSpriteFailedReports_(allocator) {
     // VoxelSun 그림자 view는 CPU 그림자 frame이 만든다(36.6e절 BW5e).
@@ -843,6 +877,24 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         }
     }
 
+    // 편집 picking 모음 CS·선택 외곽선 PS(49.4·49.5절 SP-RN2): 없으면(NotFound — 옛 쿠킹) 편집
+    // view가 picking·외곽선을 만날 때 Error 한 번이다.
+    EditorPickShaders editorPick;
+    bool editorPickOpen = false;
+    if (auto opened = OpenEditorPick(*allocator_, shaders, editorPick); opened) {
+        editorPickOpen = true;
+    } else if (opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
+    SelectionOutlineShaders selectionOutline;
+    bool selectionOutlineOpen = false;
+    if (auto opened = OpenSelectionOutline(*allocator_, shaders, slots, selectionOutline); opened) {
+        selectionOutlineOpen = true;
+    } else if (opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     // 화면 공간 산란 타일 분류 CS(32.8.3절 RS9b3a): Deferred와 같이 쿠킹된다. 없으면(NotFound — 옛
     // 쿠킹) 산란 모드 view를 만날 때 Error 한 번이다.
     SubsurfaceTileShaders subsurfaceTiles;
@@ -1133,6 +1185,12 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     subsurfaceTiles_ = Move(subsurfaceTiles);
     subsurfaceTilesOpen_ = subsurfaceTilesOpen;
     subsurfaceTilesMissingReported_ = false;
+    editorPick_ = Move(editorPick);
+    editorPickOpen_ = editorPickOpen;
+    editorPickMissingReported_ = false;
+    selectionOutline_ = Move(selectionOutline);
+    selectionOutlineOpen_ = selectionOutlineOpen;
+    selectionOutlineMissingReported_ = false;
     platform::AtomicStore(&subsurfaceTileBindFailures_, 0u);
     subsurfaceSeparable_ = Move(subsurfaceSeparable);
     subsurfaceSeparableOpen_ = subsurfaceSeparableOpen;
@@ -1214,6 +1272,23 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
                                    SkinnedMeshClothVertexInputName.hash)
                               .IsOk();
     wireframeMissingReported_ = false;
+    // 편집 hit proxy·선택 깊이 pass(49.4·49.5절 SP-RN2)다. 엔진 집합에 없으면(옛 쿠킹) 편집 view
+    // 때 Error 한 번이다.
+    const shader::VertexInputTypeId editorInputs[EditorMeshInputCount] = {
+        StaticMeshVertexInputName.hash, SkinnedMeshVertexInputName.hash,
+        SkinnedMeshMorphVertexInputName.hash, SkinnedMeshClothVertexInputName.hash};
+    for (uint32 input = 0; input < EditorMeshInputCount; ++input) {
+        hitProxyOpen_[input] =
+            OpenPass(shaders, slots, HitProxyVertexType, HitProxyPixelType, editorInputs[input],
+                     hitProxyShaders_[input], editorInputs[input])
+                .IsOk();
+        editorSelectionOpen_[input] =
+            OpenPass(shaders, slots, HitProxyVertexType, EditorSelectionPixelType,
+                     editorInputs[input], editorSelectionShaders_[input], editorInputs[input])
+                .IsOk();
+    }
+
+    hitProxyMissingReported_ = false;
     morphGatherFailureReported_ = false;
     clothDeformFailureReported_ = false;
     shadowAtlasLimitReported_ = false;
@@ -1382,6 +1457,10 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
     ReleaseShadowCache(scene, retired);
     scene.sceneConstants->Release(device);
     for (UniquePtr<ConstantBlock>& block : scene.viewConstants) {
+        block->Release(device);
+    }
+
+    for (UniquePtr<ConstantBlock>& block : scene.editorViewConstants) {
         block->Release(device);
     }
 
@@ -2132,6 +2211,10 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     subsurfaceRecombineOpen_ = false;
     subsurfaceTiles_ = SubsurfaceTileShaders{};
     subsurfaceTilesOpen_ = false;
+    editorPick_ = EditorPickShaders{};
+    editorPickOpen_ = false;
+    selectionOutline_ = SelectionOutlineShaders{};
+    selectionOutlineOpen_ = false;
     subsurfaceSeparable_ = SubsurfaceSeparableShaders{};
     subsurfaceSeparableOpen_ = false;
     subsurfaceBurley_ = SubsurfaceBurleyShaders{};
@@ -2488,6 +2571,45 @@ Result<ConstantBlock*> RendererGpu::ViewConstantBlock(SceneBuffers& scene, usize
     return Result<ConstantBlock*>::Success(scene.viewConstants[index].Get());
 }
 
+Result<ConstantBlock*> RendererGpu::EditorViewConstantBlock(SceneBuffers& scene,
+                                                            usize index) noexcept {
+    while (scene.editorViewConstants.Size() <= index) {
+        auto block = UniquePtr<ConstantBlock>::TryMake(
+            *allocator_, *allocator_, shader::ShaderParameterLayoutOf<render::ViewConstants>(),
+            ConstantBlockLifetime::PerFrame);
+        if (!block || !block.Value()->Initialize() ||
+            !scene.editorViewConstants.TryPushBack(Move(block.Value()))) {
+            return Result<ConstantBlock*>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<ConstantBlock*>::Success(scene.editorViewConstants[index].Get());
+}
+
+void RendererGpu::PostEditorPickReadbacks(RenderLane& lane, bool executed,
+                                          Array<RenderHandle>& retired) noexcept {
+    if (!executed && !editorPickResults_.IsEmpty()) {
+        Log::Error(LogRenderer,
+                   "The scene frame graph failed; {Count} editor pick requests get no result",
+                   static_cast<uint64>(editorPickResults_.Size()));
+    }
+
+    for (const RenderHandle handle : editorPickResults_) {
+        if (executed) {
+            if (auto posted = lane.RequestReadback(handle, EditorPickReadbackTag); !posted) {
+                Log::Error(LogRenderer,
+                           "An editor pick result readback could not be posted: {Error}; the "
+                           "request gets no result",
+                           ErrorCodeName(posted.Error()));
+            }
+        }
+
+        (void)retired.TryPushBack(handle);
+    }
+
+    editorPickResults_.Clear();
+}
+
 Result<ConstantBlock*> RendererGpu::SkyLightConstantBlock(SceneBuffers& scene) noexcept {
     if (!scene.skyLightConstants) {
         auto block = UniquePtr<ConstantBlock>::TryMake(
@@ -2745,9 +2867,11 @@ Result<graphics::PipelineHandle> RendererGpu::PipelineFor(PipelineCache& cache, 
     stream.stride = stride;
     const bool velocity = pass == MeshPass::Velocity;
     const bool shadowDepth = pass == MeshPass::ShadowDepth;
+    // 편집 pass(49.4·49.5절 SP-RN2)는 Static 입력(0) 엔진 셰이더다.
     const PassShaders& shaders = velocity                      ? velocityShaders_
                                  : shadowDepth                 ? shadowShaders_
                                  : pass == MeshPass::Wireframe ? wireframeShaders_
+                                 : IsEditorMeshPass(pass)      ? EditorPassShaders(pass, 0)
                                                                : depthShaders_;
     GraphicsPipelineRequest request;
     request.set = shaders_;
@@ -2771,6 +2895,12 @@ Result<graphics::PipelineHandle> RendererGpu::PipelineFor(PipelineCache& cache, 
         request.state.colorTargetCount = 1;
         request.state.colorFormats[0] = RendererSceneColorFormat;
         request.state.depthStencil = DepthReadWrite();
+    } else if (IsEditorMeshPass(pass)) {
+        // 편집 hit proxy(RGBA8 id)·선택 깊이(R8 선택 코드)다(49.4·49.5절 SP-RN2): 색 하나, 따로
+        // 지운 깊이에 시험·쓰기(1표본).
+        request.state.colorTargetCount = 1;
+        request.state.colorFormats[0] = EditorMeshPassColorFormat(pass);
+        request.state.depthStencil = DepthReadWrite();
     } else {
         request.state.colorTargetCount = 0;
         request.state.depthStencil = DepthReadWrite();
@@ -2787,11 +2917,7 @@ Result<graphics::PipelineHandle> RendererGpu::PipelineFor(PipelineCache& cache, 
     auto pipeline = cache.FindOrCreate(request);
     if (!pipeline) {
         Log::Error(LogRenderer, "Renderer {Pass} pipeline could not be created: {Error}",
-                   velocity                      ? "velocity pass"
-                   : shadowDepth                 ? "shadow depth pass"
-                   : pass == MeshPass::Wireframe ? "wireframe pass"
-                                                 : "depth prepass",
-                   ErrorCodeName(pipeline.Error()));
+                   PositionPassLabel(pass), ErrorCodeName(pipeline.Error()));
         return pipeline;
     }
 
@@ -2832,6 +2958,12 @@ RendererGpu::SkinnedPositionPipelineFor(PipelineCache& cache, MeshPass pass,
         request.state.colorTargetCount = 1;
         request.state.colorFormats[0] = RendererSceneColorFormat;
         request.state.depthStencil = DepthReadWrite();
+    } else if (IsEditorMeshPass(pass)) {
+        // 편집 hit proxy(RGBA8 id)·선택 깊이(R8 선택 코드)다(49.4·49.5절 SP-RN2): 색 하나, 따로
+        // 지운 깊이에 시험·쓰기(1표본).
+        request.state.colorTargetCount = 1;
+        request.state.colorFormats[0] = EditorMeshPassColorFormat(pass);
+        request.state.depthStencil = DepthReadWrite();
     } else {
         request.state.colorTargetCount = 0;
         request.state.depthStencil = DepthReadWrite();
@@ -2848,11 +2980,7 @@ RendererGpu::SkinnedPositionPipelineFor(PipelineCache& cache, MeshPass pass,
     auto pipeline = cache.FindOrCreate(request);
     if (!pipeline) {
         Log::Error(LogRenderer, "Renderer skinned {Pass} pipeline could not be created: {Error}",
-                   velocity                      ? "velocity pass"
-                   : shadowDepth                 ? "shadow depth pass"
-                   : pass == MeshPass::Wireframe ? "wireframe pass"
-                                                 : "depth prepass",
-                   ErrorCodeName(pipeline.Error()));
+                   PositionPassLabel(pass), ErrorCodeName(pipeline.Error()));
     }
 
     return pipeline;
@@ -3679,6 +3807,29 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             target->hasWireframe = true;
         }
 
+        // 편집 hit proxy·선택 깊이(49.4·49.5절 SP-RN2 — 마스크·양면·WPO·PDO 머티리얼, VS·PS 모두
+        // Project 집합, 묶음 필수 pass)다.
+        if (!meshless && HitProxyMaterialNeeded(found->traits)) {
+            auto proxyVertex = project_->FindMaterialEntry(
+                found->bundleId, HitProxyMaterialVertexType.hash, meshInput);
+            auto proxyPixel = project_->FindMaterialEntry(
+                found->bundleId, HitProxyMaterialPixelType.hash, meshInput);
+            auto selectionPixel = project_->FindMaterialEntry(
+                found->bundleId, EditorSelectionMaterialPixelType.hash, meshInput);
+            if (!proxyVertex || !proxyPixel || !selectionPixel) {
+                return "material hit proxy shaders are missing";
+            }
+
+            if (!OpenMaterialPass(*project_, proxyVertex.Value(), *project_, proxyPixel.Value(),
+                                  textureCount, target->hitProxy) ||
+                !OpenMaterialPass(*project_, proxyVertex.Value(), *project_, selectionPixel.Value(),
+                                  textureCount, target->editorSelection)) {
+                return "material hit proxy binding maps could not be built";
+            }
+
+            target->hasHitProxy = true;
+        }
+
         // VoxelConeTracing 재질 voxel화(36.4b절 VC4a — 불투명·마스크와 엔진 기본 머티리얼, VS·PS
         // 모두 Project 집합)다. 묶음 필수 pass가 아니라 셰이더가 없으면(옛 쿠킹) hasVoxel 거짓 —
         // 그릴 때 Warning 한 번이다.
@@ -4409,6 +4560,21 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     lastFrameVolumetricFogHistoryViews_ = 0;
     lastFrameLightShaftHistories_ = 0;
     lastFrameShadowCacheModes_.Clear();
+    // 앞 프레임 picking 결과를 게시하지 않았다(처리기가 PostEditorPickReadbacks를 부르지 않았다 —
+    // 49.4절 SP-RN2a): 그 요청은 결과를 받지 못한다.
+    if (!editorPickResults_.IsEmpty() && editorPickResultsFrame_ != renderer_->FrameNumber()) {
+        Log::Error(LogRenderer,
+                   "{Count} editor pick results were not posted for readback "
+                   "(PostEditorPickReadbacks was not called after the graph); they are dropped",
+                   static_cast<uint64>(editorPickResults_.Size()));
+        for (const RenderHandle handle : editorPickResults_) {
+            (void)retired.TryPushBack(handle);
+        }
+
+        editorPickResults_.Clear();
+    }
+
+    editorPickResultsFrame_ = renderer_->FrameNumber();
 
     // view·묶음은 마지막 ApplyFrame 것이다(다른 장면의 버퍼에 쓰지 않게 장면을 맞춘다).
     SceneBuffers* found = FindScene(scene);
@@ -5072,6 +5238,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
 
         declareSystemTextures(accesses);
+        // 그림자 depth와 편집 pass(49.4·49.5절 SP-RN2 — 출력 크기 1표본 대상)는 1표본이다.
+        const uint32 passSamples =
+            pass == MeshPass::ShadowDepth || IsEditorMeshPass(pass) ? 1u : viewSamples;
 
         const RenderMeshTable& meshes = renderer_->Meshes();
         usize drawCount = 0;
@@ -5097,13 +5266,32 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 const bool morphMesh =
                     !clothSection && mesh != nullptr && mesh->morphTargetCount != 0;
                 // Wireframe(42.5c절 RN6c)는 자기 엔진 셰이더가 열렸는가다.
+                // 편집 pass(49.4·49.5절 SP-RN2)의 정점 입력 순번이다(Skinned 1, Morph 2, Cloth 3).
+                const uint32 editorInput = clothSection ? 3u : morphMesh ? 2u : 1u;
+                const bool editorPass = IsEditorMeshPass(pass);
                 const bool positionOpen = pass == MeshPass::Wireframe
                                               ? (clothSection ? wireframeClothOpen_
                                                  : morphMesh  ? wireframeMorphOpen_
                                                               : wireframeSkinnedOpen_)
-                                              : (clothSection ? clothPositionOpen_
-                                                 : morphMesh  ? morphPositionOpen_
-                                                              : skinnedPositionOpen_);
+                                          : editorPass ? EditorPassOpen(pass, editorInput)
+                                                       : (clothSection ? clothPositionOpen_
+                                                          : morphMesh  ? morphPositionOpen_
+                                                                       : skinnedPositionOpen_);
+                if (!positionOpen && editorPass) {
+                    if (!hitProxyMissingReported_) {
+                        hitProxyMissingReported_ = true;
+                        Log::Error(LogRenderer,
+                                   "The engine shader set has no {Input} hit proxy shaders (an "
+                                   "old cook); those meshes are not drawn in editor hit proxy "
+                                   "and selection passes",
+                                   clothSection ? "SkinnedMeshCloth"
+                                   : morphMesh  ? "SkinnedMeshMorph"
+                                                : "SkinnedMesh");
+                    }
+
+                    continue;
+                }
+
                 if (!positionOpen) {
                     bool& reported = clothSection ? clothPositionMissingReported_
                                      : morphMesh  ? morphPositionMissingReported_
@@ -5132,6 +5320,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     : pass == MeshPass::Wireframe   ? (clothSection ? wireframeClothShaders_
                                                        : morphMesh  ? wireframeMorphShaders_
                                                                     : wireframeSkinnedShaders_)
+                    : editorPass                    ? EditorPassShaders(pass, editorInput)
                                                     : (clothSection ? depthClothShaders_
                                                        : morphMesh  ? depthMorphShaders_
                                                                     : depthSkinnedShaders_);
@@ -5193,9 +5382,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
                 auto skinnedIndices =
                     ImportBufferOnce(graph, imported, skinnedIndexHandle, "MeshIndices");
-                auto skinnedPipeline = SkinnedPositionPipelineFor(
-                    cache, pass, batch.cull, layout,
-                    pass == MeshPass::ShadowDepth ? 1u : viewSamples, skinnedShaders);
+                auto skinnedPipeline = SkinnedPositionPipelineFor(cache, pass, batch.cull, layout,
+                                                                  passSamples, skinnedShaders);
                 auto skinnedSections = graph.Arena().TryNewArray<RenderMeshSection>(1);
                 if (!skinnedIndices || !skinnedPipeline || !skinnedSections) {
                     Log::Error(LogRenderer,
@@ -5271,8 +5459,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             auto vertices = ImportBufferOnce(graph, imported, vertexHandle, "MeshVertices");
             auto indexBuffer = ImportBufferOnce(graph, imported, indexHandle, "MeshIndices");
-            auto pipeline = PipelineFor(cache, pass, batch.cull, position->stride,
-                                        pass == MeshPass::ShadowDepth ? 1u : viewSamples);
+            auto pipeline = PipelineFor(cache, pass, batch.cull, position->stride, passSamples);
             // 묶음은 메시 section 하나다(23.4절 개정 32 — section 단위 항목).
             auto sections = graph.Arena().TryNewArray<RenderMeshSection>(1);
             if (!vertices || !indexBuffer || !pipeline || !sections) {
@@ -5393,6 +5580,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 (pass == MeshPass::Translucent && !passes->hasTranslucent) ||
                 (pass == MeshPass::Distortion && !passes->hasDistortion) ||
                 (pass == MeshPass::Wireframe && !passes->hasWireframe) ||
+                (IsEditorMeshPass(pass) && !passes->hasHitProxy) ||
                 (pass == MeshPass::SingleLayerWater &&
                  (!passes->hasWater ||
                   !(gbuffer ? passes->waterGBuffer.ready : passes->water.ready)))) {
@@ -5421,12 +5609,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 : pass == MeshPass::VoxelMaterial ? passes->voxel
                 : pass == MeshPass::SingleLayerWater
                     ? (gbuffer ? passes->waterGBuffer : passes->water)
-                : pass == MeshPass::Translucent ? passes->translucent
-                : pass == MeshPass::Distortion  ? passes->distortion
-                : pass == MeshPass::Wireframe   ? passes->wireframe
-                : pass != MeshPass::BasePass    ? passes->depth
-                : gbuffer                       ? passes->gbuffer
-                                                : passes->base;
+                : pass == MeshPass::Translucent     ? passes->translucent
+                : pass == MeshPass::Distortion      ? passes->distortion
+                : pass == MeshPass::Wireframe       ? passes->wireframe
+                : pass == MeshPass::EditorSelection ? passes->editorSelection
+                : IsEditorMeshPass(pass)            ? passes->hitProxy
+                : pass != MeshPass::BasePass        ? passes->depth
+                : gbuffer                           ? passes->gbuffer
+                                                    : passes->base;
             MaterialVertexLayout layout;
             const MaterialLayoutResult laid =
                 BuildMaterialVertexLayout(*mesh, shaders.attributeMask, layout);
@@ -5552,6 +5742,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 request.state.colorTargetCount = 1;
                 request.state.colorFormats[0] = RendererSceneColorFormat;
                 request.state.depthStencil = DepthReadWrite();
+            } else if (IsEditorMeshPass(pass)) {
+                // 편집 hit proxy·선택 깊이(49.4·49.5절 SP-RN2): 색 하나, 따로 지운 깊이에
+                // 시험·쓰기(1표본)다.
+                request.state.colorTargetCount = 1;
+                request.state.colorFormats[0] = EditorMeshPassColorFormat(pass);
+                request.state.depthStencil = DepthReadWrite();
             } else if (pass == MeshPass::ShadowMaterial) {
                 request.state.colorTargetCount = 0;
                 request.state.depthStencil = ShadowDepthState();
@@ -5582,9 +5778,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                                 (pass == MeshPass::Translucent && withoutDepth)
                                             ? graphics::PixelFormat::Unknown
                                             : sceneDepthFormat_;
-            request.state.sampleCount =
-                pass == MeshPass::ShadowMaterial || pass == MeshPass::VoxelMaterial ? 1u
-                                                                                    : viewSamples;
+            request.state.sampleCount = pass == MeshPass::ShadowMaterial ||
+                                                pass == MeshPass::VoxelMaterial ||
+                                                IsEditorMeshPass(pass)
+                                            ? 1u
+                                            : viewSamples;
             // 재질 voxel화는 양면이다(slice 안 조각은 어느 쪽 면이든 표면이다).
             request.state.raster =
                 RasterFor(pass == MeshPass::VoxelMaterial ? graphics::CullMode::None : batch.cull);
@@ -6562,6 +6760,42 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         cloudOnTranslucentDummy = dummy.Value();
         return Result<void>::Success();
+    };
+    // 이번 장면의 picking 요청(49.4절 SP-RN2a)마다 결과를 만들었는가다(못 만든 요청은 view 루프
+    // 뒤 머리만 있는 결과다 — 요청마다 결과 하나). GPU Scene 행 → 인스턴스 id 버퍼는 처음 쓰는
+    // view가 올린다.
+    const Span<const EditorPickPlan> editorPicks = renderer_->EditorPicks();
+    Array<uint8> editorPickDone(*allocator_);
+    if (auto sized = editorPickDone.TryResize(editorPicks.Size()); !sized) {
+        return sized;
+    }
+
+    GraphBufferView editorPickIds{};
+    const auto addEditorPickResult =
+        [&](const EditorPickPassInputs& inputs) noexcept -> Result<void> {
+        auto result = AddEditorPickPasses(graph, cache, *shaders_, editorPick_, inputs);
+        if (!result) {
+            return Result<void>::Failure(result.Error());
+        }
+
+        auto exported = graph.ExportTexture(result.Value());
+        if (!exported) {
+            return Result<void>::Failure(exported.Error());
+        }
+
+        if (auto pushed = editorPickResults_.TryPushBack(exported.Value()); !pushed) {
+            (void)retired.TryPushBack(exported.Value());
+            return pushed;
+        }
+
+        return Result<void>::Success();
+    };
+    const auto reportEditorPickMissing = [this]() noexcept {
+        if (!editorPickMissingReported_) {
+            editorPickMissingReported_ = true;
+            Log::Error(LogRenderer, "The engine shader set has no EditorPick compute shaders (an "
+                                    "old cook); editor pick requests get no result");
+        }
     };
     for (usize order = 0; order < views.Size(); ++order) {
         const usize viewIndex = order < captureViews ? packetViews + order : order - captureViews;
@@ -10995,6 +11229,214 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             continue;
         }
 
+        // 편집 hit proxy·picking·선택 깊이(49.4·49.5절 SP-RN2 — UE hit proxy pass·
+        // EditorSelectionDepth): 출력 크기 대상(1표본)에 jitter 없는 편집 View 블록으로 그린다.
+        // 마스크·양면·WPO·PDO section은 머티리얼 셰이더, 나머지는 엔진 셰이더다.
+        GraphTexture editorSelectionDepth{};
+        GraphTexture editorSelectionCode{};
+        if (view.editorHitProxy || view.editorSelection) {
+            const IntVec2 editorSize = EditorPickOutputSize(view.view);
+            auto editorBlock = EditorViewConstantBlock(buffers, viewIndex);
+            if (!editorBlock) {
+                return Result<void>::Failure(editorBlock.Error());
+            }
+
+            if (auto set = editorBlock.Value()->SetStruct(view.editorConstants); !set) {
+                return set;
+            }
+
+            if (auto committed = editorBlock.Value()->Commit(device); !committed) {
+                return committed;
+            }
+
+            SharedConstantBindings editorBindings(*slots_);
+            if (!editorBindings.Bind("View", editorBlock.Value()) ||
+                !editorBindings.Bind("Scene", buffers.sceneConstants.Get()) ||
+                !editorBindings.Bind("SkyLight", sky.constants)) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            if ((!hitProxyOpen_[0] || !editorSelectionOpen_[0]) && !hitProxyMissingReported_) {
+                hitProxyMissingReported_ = true;
+                Log::Error(LogRenderer, "The engine shader set has no hit proxy shaders (an old "
+                                        "cook); editor views draw picking and selection without "
+                                        "engine-shaded meshes");
+            }
+
+            const auto addEditorMeshPass =
+                [&](MeshPass pass, Span<const InstanceBatch> batches, const char* colorName,
+                    const char* depthName, const TraceScopeName& passName, GraphTexture& colorOut,
+                    GraphTexture& depthOut) noexcept -> Result<void> {
+                GraphPassAccesses editorAccesses(graph);
+                Array<InstanceBatch> engineBatches(*allocator_);
+                Array<InstanceBatch> materialBatches(*allocator_);
+                for (const InstanceBatch& batch : batches) {
+                    Array<InstanceBatch>& target =
+                        batch.material.IsNull() ? engineBatches : materialBatches;
+                    if (auto pushed = target.TryPushBack(batch); !pushed) {
+                        return Result<void>::Failure(pushed.Error());
+                    }
+                }
+
+                Span<const DrawBatch> engineDraws;
+                if (EditorPassOpen(pass, 0)) {
+                    auto recorded = recordDraws(pass, engineBatches.View(), editorAccesses);
+                    if (!recorded) {
+                        return Result<void>::Failure(recorded.Error());
+                    }
+
+                    engineDraws = recorded.Value();
+                }
+
+                Span<const DrawBatch> materialDraws;
+                if (materials && !materialBatches.IsEmpty()) {
+                    auto recorded =
+                        recordMaterialDraws(pass, materialBatches.View(), editorAccesses);
+                    if (!recorded) {
+                        return Result<void>::Failure(recorded.Error());
+                    }
+
+                    materialDraws = recorded.Value();
+                }
+
+                const usize drawCount = engineDraws.Size() + materialDraws.Size();
+                auto draws = graph.Arena().TryNewArray<DrawBatch>(drawCount + 1);
+                auto editorFailures = graph.Arena().TryNew<PassFailures>();
+                if (!draws || !editorFailures) {
+                    return Result<void>::Failure(!draws ? draws.Error() : ErrorCode::OutOfMemory);
+                }
+
+                for (usize index = 0; index < engineDraws.Size(); ++index) {
+                    draws.Value()[index] = engineDraws[index];
+                }
+
+                for (usize index = 0; index < materialDraws.Size(); ++index) {
+                    draws.Value()[engineDraws.Size() + index] = materialDraws[index];
+                }
+
+                const uint32 width = static_cast<uint32>(editorSize.x);
+                const uint32 height = static_cast<uint32>(editorSize.y);
+                graphics::TextureDesc colorDesc;
+                colorDesc.width = width;
+                colorDesc.height = height;
+                colorDesc.format = EditorMeshPassColorFormat(pass);
+                colorDesc.usage = graphics::TextureUsage::RenderTarget;
+                graphics::TextureDesc editorDepthDesc = colorDesc;
+                editorDepthDesc.format = sceneDepthFormat_;
+                editorDepthDesc.usage = graphics::TextureUsage::DepthStencil;
+                auto color = graph.CreateTexture(colorDesc, colorName);
+                auto editorDepth = graph.CreateTexture(editorDepthDesc, depthName);
+                if (!color || !editorDepth) {
+                    return Result<void>::Failure(!color ? color.Error() : editorDepth.Error());
+                }
+
+                // 0은 "없음"이다(hit proxy 값은 GPU Scene 행 + 1, 선택 코드 0은 선택 없음).
+                GraphColorTarget colorTarget;
+                colorTarget.texture = color.Value();
+                colorTarget.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 0.0f};
+                GraphDepthTarget depthTarget;
+                depthTarget.texture = editorDepth.Value();
+                depthTarget.clearDepth = 0.0f;
+                editorAccesses.ColorTarget(colorTarget)
+                    .DepthTarget(depthTarget)
+                    .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
+                    .BufferView(parameters->sceneResources.instanceIndices.view,
+                                graphics::ResourceAccess::SrvGraphics);
+                const PassShaders& engineShaders = EditorPassShaders(pass, 0);
+                MeshPassRecord editorRecord = record;
+                editorRecord.bindings = editorBindings;
+                editorRecord.slotMap = engineShaders.slotMap;
+                editorRecord.resourceMap = engineShaders.resourceMap.Get();
+                editorRecord.parameters = parameters;
+                editorRecord.draws = Span<const DrawBatch>(draws.Value().Data(), drawCount);
+                editorRecord.viewport = graphics::Viewport{
+                    0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), 0.0f, 1.0f};
+                editorRecord.scissor = graphics::ScissorRect{0u, 0u, width, height};
+                editorRecord.failures = editorFailures.Value();
+                editorRecord.passLabel = PositionPassLabel(pass);
+                if (auto added = graph.AddPass(passName, GraphPassKind::Raster,
+                                               GraphPassFlags::None, editorAccesses,
+                                               [editorRecord](GraphPassContext& context) noexcept {
+                                                   ExecuteMeshPass(context, editorRecord);
+                                               });
+                    !added) {
+                    return Result<void>::Failure(added.Error());
+                }
+
+                colorOut = color.Value();
+                depthOut = editorDepth.Value();
+                return Result<void>::Success();
+            };
+
+            // 편집 View 블록은 1표본이다(머티리얼 pass 표본 수 검사 — 31.10절 RS8c1).
+            const uint32 sceneConstantSamples = viewConstantSamples;
+            viewConstantSamples = 1;
+            GraphTexture hitProxyIds{};
+            GraphTexture hitProxyDepth{};
+            if (view.editorHitProxy) {
+                if (auto added = addEditorMeshPass(MeshPass::HitProxy, view.hitProxyBatches.View(),
+                                                   "EditorHitProxy", "EditorHitProxyDepth",
+                                                   HitProxyPassName, hitProxyIds, hitProxyDepth);
+                    !added) {
+                    return added;
+                }
+            }
+
+            if (view.editorSelection) {
+                if (auto added = addEditorMeshPass(
+                        MeshPass::EditorSelection, view.selectionBatches.View(),
+                        "EditorSelectionCode", "EditorSelectionDepth", EditorSelectionPassName,
+                        editorSelectionCode, editorSelectionDepth);
+                    !added) {
+                    return added;
+                }
+            }
+
+            viewConstantSamples = sceneConstantSamples;
+
+            // 이 view의 Ok picking 요청마다 모음 pass와 결과 export다(49.4절 SP-RN2a).
+            for (usize pick = 0; !hitProxyIds.IsNull() && pick < editorPicks.Size(); ++pick) {
+                const EditorPickPlan& plan = editorPicks[pick];
+                if (plan.status != EditorPickStatus::Ok ||
+                    static_cast<usize>(plan.viewResult) != viewIndex) {
+                    continue;
+                }
+
+                if (!editorPickOpen_) {
+                    reportEditorPickMissing();
+                    break;
+                }
+
+                if (editorPickIds.IsNull()) {
+                    auto ids = UploadUintBuffer(graph, renderer_->EditorPickInstanceIds(),
+                                                "EditorPickInstanceIds");
+                    if (!ids) {
+                        return Result<void>::Failure(ids.Error());
+                    }
+
+                    editorPickIds = ids.Value();
+                }
+
+                EditorPickPassInputs pickInputs;
+                pickInputs.plan = &plan;
+                pickInputs.hitProxyIds = hitProxyIds;
+                pickInputs.hitProxyDepth = hitProxyDepth;
+                pickInputs.instanceIds = editorPickIds;
+                pickInputs.gpuRows =
+                    static_cast<uint32>(renderer_->EditorPickInstanceIds().Size() / 2u);
+                pickInputs.depthTransform =
+                    ComputeInvDeviceZToWorldZTransform(view.view.viewToClipNoJitter);
+                if (auto added = addEditorPickResult(pickInputs); !added) {
+                    return added;
+                }
+
+                editorPickDone[pick] = 1;
+            }
+        }
+
         // 후처리 사슬(29장 RS6a–c): 장면 색 → 표시 색. 표시 대상이 있으면 그 스왑체인의 출력
         // 사각형에, 없으면 view 버퍼와 출력 사각형을 덮는 표시 색 텍스처에 쓴다. 노출 텍스처는 다음
         // 프레임 이력으로 export한다.
@@ -11171,9 +11613,72 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 output.displayColor = displayColor.Value();
             }
 
+            // 선택 외곽선(49.5절 SP-RN2b — UE PostProcessSelectionOutline: tone map 뒤, 편집 요소
+            // 합성 앞)은 후처리 사슬 출력을 같은 좌표의 중간 텍스처로 돌리고 그것을 읽어 원래
+            // 대상에 쓴다.
+            if (!editorSelectionCode.IsNull() && !selectionOutlineOpen_ &&
+                !selectionOutlineMissingReported_) {
+                selectionOutlineMissingReported_ = true;
+                Log::Error(LogRenderer, "The engine shader set has no SelectionOutline shaders (an "
+                                        "old cook); selected objects are not outlined");
+            }
+
+            const bool outline =
+                !editorSelectionCode.IsNull() && selectionOutlineOpen_ && !output.depth.IsNull();
+            SelectionOutlineInputs outlineInputs;
+            if (outline) {
+                outlineInputs.swapChain = post.swapChain;
+                outlineInputs.outputTexture = post.outputTexture;
+                outlineInputs.clearOutput = post.clearOutput;
+                outlineInputs.clear = post.clear;
+                const uint32 outlineRight =
+                    static_cast<uint32>(view.view.outputRectMin.x + view.view.outputSize.x);
+                const uint32 outlineBottom =
+                    static_cast<uint32>(view.view.outputRectMin.y + view.view.outputSize.y);
+                graphics::TextureDesc outlineDesc;
+                outlineDesc.width = depthDesc.width > outlineRight ? depthDesc.width : outlineRight;
+                outlineDesc.height =
+                    depthDesc.height > outlineBottom ? depthDesc.height : outlineBottom;
+                outlineDesc.format = RendererDisplayFormat;
+                outlineDesc.usage = graphics::TextureUsage::RenderTarget;
+                auto outlineColor = graph.CreateTexture(outlineDesc, "SelectionOutlineSceneColor");
+                if (!outlineColor) {
+                    return Result<void>::Failure(outlineColor.Error());
+                }
+
+                outlineInputs.sceneColor = outlineColor.Value();
+                post.swapChain = graphics::SwapChainHandle{};
+                post.outputTexture = outlineColor.Value();
+                post.clearOutput = true;
+            }
+
             auto chain = AddPostChainPasses(graph, cache, post_, post);
             if (!chain) {
                 return Result<void>::Failure(chain.Error());
+            }
+
+            if (outline) {
+                const LinearColor& selected = view.view.editorSelectionColor;
+                const LinearColor& subdued = view.view.editorSubduedSelectionColor;
+                outlineInputs.sceneDepth = output.depth;
+                outlineInputs.selectionDepth = editorSelectionDepth;
+                outlineInputs.selectionCode = editorSelectionCode;
+                outlineInputs.outputRectMin = view.view.outputRectMin;
+                outlineInputs.outputSize = EditorPickOutputSize(view.view);
+                outlineInputs.viewRectMin = view.view.viewRectMin;
+                outlineInputs.renderSize = view.view.renderSize;
+                outlineInputs.selectionColor = {selected.r, selected.g, selected.b,
+                                                view.view.editorSelectionHighlightIntensity};
+                outlineInputs.subduedColor = {subdued.r, subdued.g, subdued.b, 0.0f};
+                if (auto added = AddSelectionOutlinePass(graph, cache, *shaders_, selectionOutline_,
+                                                         outlineInputs);
+                    !added) {
+                    return added;
+                }
+
+                // 뒤 편집·디버그 요소 합성은 원래 대상에 쓴다.
+                post.swapChain = outlineInputs.swapChain;
+                post.outputTexture = outlineInputs.outputTexture;
             }
 
             // 단순 요소 합성(39.5b절 RS13b): PC9a(에디터 view의 편집 수집 — 가려진 World는 어둡게
@@ -11351,6 +11856,34 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         output.hzbClosest = finalHzb.closest;
         if (auto pushed = outputs.TryPushBack(output); !pushed) {
             return pushed;
+        }
+    }
+
+    // 결과를 만들지 못한 picking 요청(거부·hit proxy를 그리지 못한 view)은 머리만 있는
+    // 결과다(49.4절 SP-RN2a — 요청마다 결과 하나, 호스트가 기다리지 않게).
+    for (usize pick = 0; pick < editorPicks.Size(); ++pick) {
+        if (editorPickDone[pick] != 0) {
+            continue;
+        }
+
+        if (!editorPickOpen_) {
+            reportEditorPickMissing();
+            break;
+        }
+
+        EditorPickPlan rejected = editorPicks[pick];
+        if (rejected.status == EditorPickStatus::Ok) {
+            Log::Warning(LogRenderer,
+                         "Editor pick request {Request} gets a rejected result: its view drew no "
+                         "hit proxy pass",
+                         rejected.request.request);
+            rejected.status = EditorPickStatus::Rejected;
+        }
+
+        EditorPickPassInputs pickInputs;
+        pickInputs.plan = &rejected;
+        if (auto added = addEditorPickResult(pickInputs); !added) {
+            return added;
         }
     }
 
