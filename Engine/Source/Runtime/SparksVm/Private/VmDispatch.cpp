@@ -1002,7 +1002,7 @@ Result<VmCallResult> VmExecution::Run(const VmLimits& limits) noexcept {
                 fault = CallHost(op, word, 0, banks, error);
                 settle();
             } else {
-                fault = CallLanguage(DecodeBx(word), window, limits.memoryBytes, error);
+                fault = CallLanguage(DecodeBx(word), window, limits.memoryBytes, at, error);
             }
             if (error != ErrorCode::None) {
                 return failed(error);

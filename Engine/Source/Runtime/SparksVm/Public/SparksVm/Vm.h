@@ -115,16 +115,6 @@ struct VmLimits {
     uint64 randomSeed = 0;
 };
 
-// `Log.*` 기록의 수준이다(SparksVm 6a절 — host 로그 연결은 LC5d).
-enum class VmLogLevel : uint8 {
-    Info,
-    Warning,
-    Error,
-    Debug
-};
-
-ROCKS_SPARKSVM_API const char* VmLogLevelName(VmLogLevel level) noexcept;
-
 // Sparks `Error` case다(SL 03.08 표준 API — 엔진 닫힌 enum, case는 끝에만 더한다).
 enum class VmScriptError : uint64 {
     NotFound,
@@ -419,8 +409,9 @@ private:
     // struct·Buf Result 명령(NEWS·GETSF·SETSF·OK·ERR — VmStructs.cpp)을 실행한다.
     VmFaultKind Structured(Opcode op, uint32 word, uint32 extra, const Banks& banks, uint64 budget,
                            ErrorCode& error) noexcept;
-    // 언어 함수 참조 ref를 창 window로 부른다(VmLibrary.cpp — SparksVm 6a절).
-    VmFaultKind CallLanguage(uint32 ref, const Banks& window, uint64 budget,
+    // 언어 함수 참조 ref를 창 window로 부른다(VmLibrary.cpp — SparksVm 6a절). word는 `CALLL`
+    // 명령의 모듈 단어 번호다(`Log.*` 위치).
+    VmFaultKind CallLanguage(uint32 ref, const Banks& window, uint64 budget, uint32 word,
                              ErrorCode& error) noexcept;
     // host 명령(GETF·SETF·GETCTX·CALLN·NEWLIT — VmHostCalls.cpp, SparksVm 6.2절)을 실행한다.
     VmFaultKind CallHost(Opcode op, uint32 word, uint32 extra, const Banks& banks,
