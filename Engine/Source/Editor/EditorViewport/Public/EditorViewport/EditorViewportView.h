@@ -1,0 +1,140 @@
+#pragma once
+
+#include <Core/Delegate.h>
+#include <Core/Math/IntVector.h>
+#include <Core/Math/Vector2.h>
+#include <Core/Memory/SharedPtr.h>
+#include <EditorViewport/EditorViewportCamera.h>
+#include <EditorViewport/EditorViewportNavigation.h>
+#include <RenderData/RenderIds.h>
+#include <RenderData/ViewDesc.h>
+#include <UiCore/Element.h>
+#include <UiCore/KeyEvent.h>
+#include <UiCore/KeyReply.h>
+#include <UiCore/Rendering/UiTexture.h>
+
+namespace rocks::ui {
+
+class UiTimer;
+
+} // namespace rocks::ui
+
+namespace rocks::editor {
+
+class ShellSceneRendering;
+
+// 편집 viewport 요소다(Docs/Design/RocksStrata 37.11절 6 — UE SEditorViewport와
+// FEditorViewportClient의 입력 몫). 셸 장면 렌더 서비스의 렌더 타깃을 요소 사각형에 1:1로 그리고,
+// 배치 물리 크기로 타깃을 만들거나 리사이즈하며(같은 프레임의 그리기 앞 hook이 새 크기로 그린다 —
+// STD199), 포인터·키·프레임 시간을 조작(EditorViewportNavigation)으로 넘긴다.
+//
+// view: 셸 view 공급자(ST9b3)가 프레임마다 FillView로 ViewDesc를 받는다(handle은 매번 서비스에서
+// 다시 읽는다 — STD200). 장면 프레임이 이 view를 그린 뒤 NotifySceneFrame이 다시 그리기를 건다.
+//
+// Realtime: 켜져 있으면 프레임 타이머를 쥐어 매 프레임 다시 그린다(STD197). 꺼져 있으면 카메라·
+// 크기가 바뀔 때만 그린다. 저장은 레벨 viewport가 한다(STD203 — ST9b3).
+//
+// 수명: scenes는 요소보다 오래 산다(셸 서비스). null이면(셸 밖·시험) 배경만 그리고 view를 내지
+// 않는다. 요소가 부서질 때 렌더 타깃을 놓는다 — view 토큰은 그 전에 놓아야 한다(STD200).
+//
+// 사용 예(레벨 viewport 패널):
+//   auto view = SharedPtr<EditorViewportView>::TryMake(allocator, allocator, context.scenes,
+//                                                      EditorViewportType::Perspective);
+//   view.Value()->SetOnRealtimeChanged(EditorViewportView::RealtimeChangedHandler::CreateLambda(
+//       [this](bool realtime) noexcept { SaveRealtime(realtime); }));
+//   ...view 공급자 안에서:
+//   if (view->FillView(desc, id, true)) { ...보낸다... }
+class ROCKS_EDITORVIEWPORT_API EditorViewportView final : public ui::Element {
+    ROCKS_UI_ELEMENT(EditorViewportView, Element)
+
+public:
+    using RealtimeChangedHandler = Delegate<void(bool)>;
+
+    // Realtime 초깃값은 UE 기본이다(원근 켬·직교 끔 — STD197).
+    EditorViewportView(Allocator& allocator, ShellSceneRendering* scenes,
+                       EditorViewportType type) noexcept;
+    ~EditorViewportView() noexcept override;
+
+    EditorViewportNavigation& Navigation() noexcept {
+        return navigation_;
+    }
+
+    const EditorViewportNavigation& Navigation() const noexcept {
+        return navigation_;
+    }
+
+    bool IsRealtime() const noexcept {
+        return realtime_;
+    }
+
+    // Realtime을 바꾼다(같으면 아무 일도 없다). 바뀌면 처리기를 부르고 다시 그린다.
+    void SetRealtime(bool realtime) noexcept;
+    void SetOnRealtimeChanged(RealtimeChangedHandler&& handler) noexcept;
+
+    // 마지막 배치의 물리 픽셀 크기다(STD198).
+    IntVec2 PixelSize() const noexcept {
+        return pixelSize_;
+    }
+
+    // 서비스에서 받은 렌더 타깃이다(없으면 NoUiTexture).
+    ui::UiTextureId RenderTarget() const noexcept {
+        return target_;
+    }
+
+    // view를 채운다(렌더러 설정 → 카메라·크기·출력 — 37.11절 6). 서비스·타깃이 없거나 크기가
+    // 0이거나 handle이 비었으면 거짓이다. 성공하면 frameIndex를 늘리고 cut을 소비한다.
+    bool FillView(render::ViewDesc& view, render::ViewId id, bool editorView) noexcept;
+    // 장면 프레임이 이 view를 그렸다 — 다시 그리기를 건다(그린 창이 있어야 present가 있다).
+    void NotifySceneFrame() noexcept;
+
+    // 장면 프레임마다 늘어나는 view 번호다(시험·진단).
+    uint32 FrameIndex() const noexcept {
+        return frameIndex_;
+    }
+
+    // 프레임 타이머를 쥐고 있는가다(시험 — Realtime이거나 조작이 Tick을 원할 때).
+    bool HasFrameTimer() const noexcept {
+        return static_cast<bool>(timer_);
+    }
+
+    Vec2 ComputeDesiredSize(float) const noexcept override;
+    Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
+    Result<void> OnPaint(ui::PaintList& list, int32 layer) const noexcept override;
+    ui::PointerReply OnPointerEvent(const ui::PointerEvent& event) noexcept override;
+    void OnPointerCaptureLost(ui::PointerSource source, uint32 user,
+                              uint32 pointer) noexcept override;
+
+    bool SupportsKeyboardFocus() const noexcept override {
+        return true;
+    }
+
+    ui::KeyReply OnKeyEvent(const ui::KeyEvent& key) noexcept override;
+    void OnFocusLost(uint32 user) noexcept override;
+
+private:
+    EditorViewportModifiers ModifiersOf(uint32 user) const noexcept;
+    void EnsureTarget() noexcept;
+    void ReportTargetFailure(ErrorCode error, bool resize) noexcept;
+    void UpdateTimer() noexcept;
+    void OnFrame(double delta) noexcept;
+    // 조작이 카메라를 바꿨으면 다시 그린다.
+    void AfterInput(uint64 revision) noexcept;
+
+    ShellSceneRendering* scenes_ = nullptr;
+    EditorViewportNavigation navigation_{};
+    RealtimeChangedHandler onRealtimeChanged_{};
+    SharedPtr<ui::UiTimer> timer_{};
+    ui::UiTextureId target_{};
+    IntVec2 targetSize_{};
+    IntVec2 pixelSize_{};
+    // 끌기 직전 포인터 자리(창 좌표 — 잠그지 않은 직교 끌기의 이동량)다.
+    Vec2 lastPointer_{};
+    // 끌기를 시작한 사용자다(프레임 Tick의 수정키).
+    uint32 user_ = 0;
+    uint32 frameIndex_ = 0;
+    // 마지막으로 남긴 타깃 실패다(같은 오류가 이어지면 다시 남기지 않는다).
+    ErrorCode reportedFailure_ = ErrorCode::None;
+    bool realtime_ = false;
+};
+
+} // namespace rocks::editor
