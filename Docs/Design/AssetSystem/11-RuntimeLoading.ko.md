@@ -127,6 +127,12 @@ A1d(`Engine/Source/Runtime/AssetRuntime` — `AssetManager.h`, 상태: 구현)�
    - Closing 단위에서 얻으면 14와 같이 다음 Pump의 Closing 판정이 단위를 되살린다(Discard하지 않는다).
    - 오류: 시작 전 InvalidArgument, WrongThread, Shutdown 뒤 ShuttingDown, 매니페스트에 없음 NotFound, 상주가 아님 NotReady(Discarding 포함), slot·할당 실패. callback·관찰자 안에서도 된다(14와 같다).
    - 시험: `AssetManager_AcquireResidentLease`(상주 lease 대표 객체·NotReady 로드 시작 없음·NotFound·Closing 되살림·Shutdown 뒤 ShuttingDown).
+17. **언어별 에셋 판(LZ5d3b, 2026-12-18 — [Localization](../Localization/06-Sources.ko.md) 6.5절 "LZ5d3 구현 규칙")**: `Result<void> AssetManager::SetAssetCulture(const CultureTag&)`가 매니페스트 판 짝 테이블로 해석 표(`LocalizedAssetRedirects`)를 짓고, 다음 요청부터 원본 AssetId를 판으로 바꾼다(UE `GetPackageRedirectInfo`의 두 자리 — 요청 들머리와 import).
+   - 바꾸는 자리: 티켓을 여는 곳(`RequestAsset`·`LoadBlocking`·`RunWhenReady`·`LoadPrimaryAsset` 구성원 — 티켓·lease의 `Asset()`은 판), `AcquireResidentLease`, `EstimatePrimaryAsset`의 시작 id와 Hard 대상. PrimaryAsset 판정·bundle은 원본 항목으로 본다. `FindByPath`·`AssetType`·lease를 받는 API는 바꾸지 않는다.
+   - 로더: `AssetLoader::SetLocalizedRedirects(table)`(Initialize가 건다)로 요청 해석이 Hard 대상을 바꾸고, 새 단위가 구성 항목 의존 중 바뀐 (원본, 판) 쌍을 쥔다. 공개는 단위 쌍으로 바꾸는 resolver(`PackageImportResolver::RedirectImport` — 기본은 그대로)를 `InstantiatePackages`에 넘긴다 — 요청 뒤 언어가 바뀌어도 그 단위의 import는 해석 때 판이다.
+   - 상주 간선은 객체 그래프 관찰(3)이라 판 객체 사이로 그대로 계수된다.
+   - 오류: 시작 전 InvalidArgument, WrongThread, callback 안 WrongContext, Shutdown 뒤 ShuttingDown, 준비자(22장)·`AddEntries`가 성공한 적이 있음 Unsupported, 해석 표 `Build` 오류(앞 표 그대로). 판 표가 비어 있지 않으면 `AddEntries`가 Unsupported다(판 짝이 매니페스트 항목에 묶여 있다).
+   - 시험: `AssetManagerLocalized_RequestAndDependencies`·`_SwitchCulture`·`_InFlightKeepsCulture`·`_Errors`·`_AllocationFailures`, `AssetManager_PrimaryAssetLocalized`, `AssetManagerPrepare_AssetCultureUnsupported`.
 
 ### 11.8 구현에서 정한 점(A1e — EngineAssets)
 

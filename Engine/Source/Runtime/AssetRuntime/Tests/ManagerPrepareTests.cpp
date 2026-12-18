@@ -6,6 +6,7 @@
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Localization/CultureTag.h>
 #include <Platform/Fatal.h>
 #include <Platform/Process.h>
 #include <Platform/Thread.h>
@@ -286,6 +287,18 @@ TEST(AssetManagerPrepare_PreparedThenLoads) {
     CHECK(ready.calls == 1);
     CHECK(prepare.preparer.contractViolations == 0);
     CHECK(prepare.preparer.pathKeyMisses > 0);
+}
+
+// 에디터 원천 모드는 언어별 판 짝을 모른다(Localization 6.5절 LZ5d3b — LZ5d5): SetAssetCulture는
+// Unsupported다.
+TEST(AssetManagerPrepare_AssetCultureUnsupported) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    PrepareRig prepare(env);
+    REQUIRE(StartChain(prepare));
+    auto culture = CultureTag::Parse("ko");
+    REQUIRE(culture);
+    CHECK(prepare.rig.manager->SetAssetCulture(culture.Value()).Error() == ErrorCode::Unsupported);
 }
 
 // 상주·진행 중(Held) 대상은 준비하지 않는다(Begin 0회). 상주한 Hard 대상을 가진 새 에셋은 그

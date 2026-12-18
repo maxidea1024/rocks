@@ -343,7 +343,8 @@ Result<TypeId> AssetLoader::AssetType(AssetId asset) const noexcept {
 void AssetLoader::RequireEntryAccess() const noexcept {
     // AssetManager 내부 조회라 어기면 계약 위반이다.
     if (impl_ == nullptr || !impl_->OnOwnerThread()) {
-        platform::Fatal("AssetLoader entry table read before Initialize or off the owner thread");
+        platform::Fatal(
+            "AssetLoader entry table accessed before Initialize or off the owner thread");
     }
 }
 
@@ -366,6 +367,11 @@ AssetEntryReplaceState AssetLoader::EntryReplaceState(AssetId asset) const noexc
     RequireEntryAccess();
     const uint32 slot = impl_->FindEntry(asset);
     return slot == LoaderNoIndex ? AssetEntryReplaceState::Free : impl_->ReplaceState(slot);
+}
+
+void AssetLoader::SetLocalizedRedirects(const LocalizedAssetRedirects* table) noexcept {
+    RequireEntryAccess();
+    impl_->redirects = table;
 }
 
 Result<uint32> AssetLoader::PrepareAddEntries(Span<const CookedManifestEntry> add,

@@ -34,6 +34,7 @@ namespace rocks {
 
 class AssetManager;
 class AssetScope;
+class CultureTag;
 
 // 요청이 기다리는 준비 수준이다(비트). Cpu는 객체 공개와 PostLoad까지다. Render는 계약이다
 // (UnsupportedCapability — GPU 자원 준비는 렌더 단계가 정한다).
@@ -200,7 +201,8 @@ public:
     PrimaryAssetLease(const PrimaryAssetLease&) = delete;
     PrimaryAssetLease& operator=(const PrimaryAssetLease&) = delete;
 
-    // 대표 에셋이 먼저이고 그다음 구성원이 AssetId 순이다.
+    // 대표 에셋이 먼저이고 그다음 구성원이 (원본) AssetId 순이다(언어별 판으로 바뀐 구성원은
+    // Asset()이 판이고 자리는 원본 순 — SetAssetCulture).
     Span<const AssetLease> Leases() const noexcept {
         return leases_.View();
     }
@@ -521,12 +523,34 @@ public:
     // ShuttingDown, 초기화 전 InvalidArgument.
     Result<AssetManagerPumpResult> Pump(const AssetManagerPumpBudget& budget = {}) noexcept;
 
+    // 에셋 언어를 정한다(Localization 6.5절 LZ5d3b, UE 현재 언어의 LocalizedPackages). 매니페스트의
+    // 언어별 판 짝 테이블과 culture로 해석 표를 다시 짓고, 다음 요청부터 원본 AssetId를 그 언어의
+    // 판으로 바꾼다 — RequestAsset·LoadBlocking·RunWhenReady·AcquireResidentLease·LoadPrimaryAsset·
+    // EstimatePrimaryAsset의 대상과 로드하는 Hard 의존·import(티켓·lease의 Asset()은 판이다).
+    // FindByPath·AssetType·lease를 받는 API·AddEntries는 바꾸지 않는다. 처음은 원본(빈 표)이고,
+    // 원문 언어(en)는 en 계열 지역 판(en-US 등)이 없는 한 원본이고 pseudo 언어는 언제나 원본이다.
+    // 이미 상주한 에셋과 진행 중 요청은 그대로다(언어를 바꾸면 레벨을 다시 읽는다 — 옛 판으로 읽은
+    // 레벨의 의존을 AcquireResidentLease로 찾으면 NotReady다).
+    //
+    // 예:
+    //   auto culture = CultureTag::Parse("ko-KR");
+    //   if (auto set = manager.SetAssetCulture(culture.Value()); !set) { /* 표 그대로 */ }
+    //
+    // 오류: 시작 전 InvalidArgument, WrongThread, callback 안 WrongContext, Shutdown 뒤
+    // ShuttingDown, 준비자가 있음(에디터 원천 모드)·AddEntries가 성공한 적이 있음 Unsupported, 표에
+    // 없는 언어 Unsupported·빈 태그 InvalidArgument, 짝 테이블 위반 CorruptData, 한 원본에 맞는 판
+    // 폴더가 너무 많음 CapacityExceeded, 할당 실패(LocalizedAssetRedirects::Build — 실패하면 앞
+    // 언어 그대로).
+    Result<void> SetAssetCulture(const CultureTag& culture) noexcept;
+
     // 로더 항목 표와 AssetManager 표를 한 묶음으로 바꾼다(AS 22.4절 1 — 에디터 원천 준비자가
     // 쿠킹한 항목을 넘긴다). add는 덧붙이거나 같은 id 칸을 덮고(같은 항목이면 무동작), remove는
     // 칸을 빈 칸으로 만든다. 칸 번호는 바뀌지 않는다. 예:
     //   if (auto added = manager.AddEntries(cooked.View(), {}, &diagnostic); !added) { ... }
     // 오류: 시작 전 InvalidArgument, WrongThread, callback 안 WrongContext, Shutdown 뒤
-    // ShuttingDown, 그 밖은 AssetLoader::PrepareAddEntries와 같다(실패하면 두 표 모두 그대로).
+    // ShuttingDown, 언어별 판 해석 표가 비어 있지 않음(SetAssetCulture — 판 짝이 매니페스트 항목에
+    // 묶여 있다) Unsupported, 그 밖은 AssetLoader::PrepareAddEntries와 같다(실패하면 두 표 모두
+    // 그대로).
     Result<void> AddEntries(Span<const CookedManifestEntry> add, Span<const AssetId> remove,
                             AssetDiagnostic* failure = nullptr) noexcept;
 
