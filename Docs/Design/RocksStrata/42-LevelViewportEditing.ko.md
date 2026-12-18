@@ -1,6 +1,6 @@
 ## 42. 레벨 viewport 편집(ST9c 상세 설계)
 
-상태: 개정 3(2026-12-19 — 42.8절 겹침·여러 actor 크기·대상·Alt 보강. 개정 2: ST9c2 gizmo 상세 42.8절·STD250–STD253. 개정 1 초안: 범위·UE 확인·결정 STD240–STD249·단계 ST9c1–ST9c5·렌더 요청 SP-RN2a·SP-RN2b — 렌더 접수함). 단계마다 구현 전에 세부 절을 덧붙인다.
+상태: 개정 4(2026-12-19 — 42.8절 크기 끌기를 UE FromStart·Directional로 바로잡음, 쓰기는 SceneComponent 변환(절대 성분), 초점 순서·실패 취소·고리 깊이. 개정 3: 42.8절 겹침·여러 actor 크기·대상·Alt 보강. 개정 2: ST9c2 gizmo 상세 42.8절·STD250–STD253. 개정 1 초안: 범위·UE 확인·결정 STD240–STD249·단계 ST9c1–ST9c5·렌더 요청 SP-RN2a·SP-RN2b — 렌더 접수함). 단계마다 구현 전에 세부 절을 덧붙인다.
 
 이 장은 [37장](37-LevelViewport.ko.md)(ST9b — 장면 화면·카메라·툴바)에 이어 레벨 viewport에서 **편집**을 한다. 사용자 보고(2026-12-18·19)가 범위를 정했다: "선택한 오브젝트 아웃라인도 없다", "viewport에서 클릭해도 선택이 안 된다", "기본 프리미티브 액터 만드는 메뉴도 없다"(Add 메뉴는 36장 PA2로 풀림). 범위는 다음과 같다.
 
@@ -106,7 +106,7 @@
 6. gizmo 표면은 UE 머티리얼(`TransformGizmoMaterial_PseudoLitMasked` — 에셋이라 식을 읽을 수 없다) 대신 삼각형마다 CPU 음영이다(42.8절 3). 회전 중 각도 글·이동 중 delta 글(UE `DeltaLabel`)과 회전 delta 부채꼴은 뒤다(STD252).
 7. 모드·좌표계는 저장하지 않는다(세션 안에서만 — STD253).
 
-### 42.8 ST9c2 gizmo 상세(개정 2)
+### 42.8 ST9c2 gizmo 상세(개정 2, 4)
 
 **1. UE 값(UE 5.8 TRS gizmo).** 경로 약어 **EIT/** = `Engine/Source/Editor/Experimental/EditorInteractiveToolsFramework`.
 
@@ -121,10 +121,10 @@
   - 화면 회전 고리: 반지름 123.9 px(`Radius` + `ScreenSpaceRadiusOffset` 12.6), 선 1 px(`ScreenSpaceLineThickness` 0.625 × 1.5, 최소 1), 색 선형 0.9(`ScreenSpaceCircleColor`).
   - arcball: 고리 안쪽 원(반지름 105 px, 잡기 우선순위 −10 — 다른 것이 없을 때만). 기본 상태는 보이지 않고 hover·끌기 때 채움이 보인다.
 - 크기(GizmoElementScale.h 30–200행): 축은 30 px에서 시작해 93 px(`AxisLength` 62)·반지름 1.125 px, 머리 정육면체 한 변 12 px(`HeadSize` 8). 평면 손잡이는 이동과 같다(75 px 자리·15 px). 가운데 균일 크기 정육면체 한 변 15 px(`Uniform.Size` 10). 크기 gizmo는 늘 actor 축(Local)이다.
-- 상태 색(TransformGizmo.h `FTransformGizmoStyle`): 기본은 축 색, hover 주황 선형 (1, 0.5526, 0.0245), 끄는 중 노랑 (1, 1, 0). hover 때 선·관 굵기 × 1.5(`HoverLineThicknessMultiplier`). 음영 `bUseShading` 켬·`ShadingAmbient` 0.8.
+- 상태 색(TransformGizmo.h `FTransformGizmoStyle`): 기본은 축 색, hover 주황 선형 (1, 0.5526, 0.0245), 끄는 중 노랑 (1, 1, 0). hover 때 선·관 굵기 × 1.5(`HoverLineThicknessMultiplier` — 선 요소인 화면 이동 테두리·화면 고리와 회전 고리 관 `SetHoverInnerRadiusMultiplier`에만 건다. 축 원기둥·평면 상자·머리는 선 요소가 아니라 굵기가 그대로다, 끄는 중 배율은 1 — EditorTRSGizmo.cpp 3284–3287행, GizmoElementRotateAxis.cpp 785–786행). 음영 `bUseShading` 켬·`ShadingAmbient` 0.8.
 - 보기 따라 숨김(Runtime/InteractiveToolsFramework/Public/BaseGizmos/GizmoElementBase.h 34–35행): 축이 보는 방향과 거의 나란하면(|cos| ≥ 0.998) 축 요소를 숨기고, 평면이 보는 방향과 거의 나란하면(법선 |cos| ≤ 0.052) 평면 요소를 숨긴다.
 - 잡기: 요소마다 화면 거리 문턱 15 px(`PixelHitDistanceThreshold`). 끄는 중 커서는 UE GrabHandClosed다.
-- 회전 끌기 기본 방식 `ScreenArc`(GizmoElementRotate.h 200행), 고리 면이 보는 방향과 거의 나란하면(|cos| < 0.2 — EditorTRSGizmo.cpp 7182행 `DotThreshold`) 화면 접선 끌기로 바꾼다. 크기 끌기는 화면에서 원점까지 거리의 비다(EditorTRSGizmo.cpp 6540–6600행 — 시작 거리 대 지금 거리).
+- 회전 끌기 기본 방식 `ScreenArc`(GizmoElementRotate.h 200행), 고리 면이 보는 방향과 거의 나란하면(|cos| < 0.2 — EditorTRSGizmo.cpp 7182행 `DotThreshold`) 화면 접선 끌기로 바꾼다. 크기 끌기는 누른 자리에서 화면 방향으로 끈 거리를 고정 나눗수로 나눈 비율이다(기본 `DistanceSource` FromStart·`DistanceType` Directional·`ScaleType` PercentageBased — GizmoElementScale.h, EditorTRSGizmo.cpp 6455–6735행 `OnClickPressScale`·`OnClickDragScale`, 6880–6900행 목표 = 시작 × (1 + 변화)). 화면 방향은 축이면 그 축의 화면 방향(정규화 — TransformGizmo.cpp 3746행 `GetScreenProjectedAxis`), 평면이면 두 축 화면 방향의 합(정규화), 균일이면 오른쪽 위 (1, −1)(`ScaleInteraction.Direction` (1, 1) × (1, −1))이고, 나눗수는 `AxisOffsetFromCenter` 20 + `AxisLength` 62 × 1.5 = 113 픽셀이다(앞 항은 배율 없음, DPI도 곱하지 않는다 — 6553행 그대로).
 
 **2. 구조(Rocks).**
 
@@ -141,21 +141,23 @@
 - 색은 선형 값을 sRGB 8비트로 부호화한다(축 색은 격자 축선과 같은 값 — 37.14절). hover 주황 (255, 196, 43), 끄는 중 노랑 (255, 255, 0).
 - 끄는 동안은 잡은 부위만 그린다(UE도 끄는 동안 다른 부위를 흐리게 숨긴다 — `SubdueColor`. 첫 판은 숨김).
 - arcball 채움은 반투명이 필요해 뒤다(단순 요소 삼각형은 불투명 — 잡기는 된다).
-- 겹침: Foreground 단순 요소는 자기들끼리 깊이 시험 없이 낸 순서대로 그려진다(렌더러 PC9a). 그래서 gizmo가 CPU에서 뒷면을 버리고(바깥 법선 · 눈 방향 ≤ 0) 부위를 먼 것부터 낸다(원근은 눈까지 거리², 직교는 앞 방향 내적 — 화가 순서). 이동 원점 점은 맨 끝이다.
+- 겹침: Foreground 단순 요소는 자기들끼리 깊이 시험 없이 낸 순서대로 그려진다(렌더러 PC9a). 그래서 gizmo가 CPU에서 뒷면을 버리고(바깥 법선 · 눈 방향 ≤ 0) 부위를 먼 것부터 낸다(원근은 눈까지 거리², 직교는 앞 방향 내적 — 화가 순서). 이동 원점 점은 맨 끝이다. 부위 깊이 기준점은 축·평면이면 손잡이 자리, 회전 고리면 카메라 쪽 반원의 가운데 점(원점 + 반원 가운데 방향 × 105 px)이다(셋 다 원점이면 순서가 정해지지 않는다 — 개정 4).
 
 **4. 끌기 수학.** 시작 때 틀(pivot·축)을 고정하고 걸음마다 시작 픽셀과 지금 픽셀로 다시 셈한다(걸음 누적 없음).
 
-- 이동 축: 축을 품고 카메라를 가장 마주 보는 평면(법선 = 축 × (보는 방향 × 축))에 두 광선을 맞혀 차이를 축에 사영한다. 평면: 그 평면에 맞힌 차이다. 화면 이동: 원점을 지나 보는 방향에 수직인 평면이다. 광선이 평면과 거의 나란하면(|cos| < 0.0001) 그 걸음은 앞 값을 둔다.
-- 회전 축: 고리 평면에 두 광선을 맞혀 원점에서 본 각 차이다(고리 위 잡은 점이 커서를 따라간다 — UE ScreenArc). 고리 면이 보는 방향과 거의 나란하면(|cos| < 0.2) 화면에 그린 고리 접선 방향 끌기 픽셀 ÷ 고리 화면 반지름(라디안)이다. 화면 고리: 보는 방향 축으로, 원점 화면 자리에서 본 커서 각 차이다. arcball: 화면 끌기 벡터에 수직인 화면 축으로, 끌기 픽셀 ÷ 105 px(라디안)다.
-- 크기 축·평면·균일: 원점 화면 자리에서 커서까지 거리(축은 축 화면 방향 사영)의 시작 대비 비 r를 잡은 축 성분에 곱한다(균일은 셋 다). r ≤ 0이면 최소 크기 0.0001(UE `MinimumScale`)로 자른다.
+- 이동 축: 축을 품고 카메라를 가장 마주 보는 평면(법선 = 축 × (보는 방향 × 축))에 두 광선을 맞혀 차이를 축에 사영한다. 평면: 그 평면에 맞힌 차이다. 화면 이동: 원점을 지나 보는 방향에 수직인 평면이다. 광선이 평면과 거의 나란하면(|cos| < 0.0001) 그 걸음은 앞 값을 둔다. 누른 자리의 광선이 평면을 못 맞히면 끌기를 시작하지 않는다(누름은 gizmo가 받지 않는다).
+- 회전 축: 고리 평면에 두 광선을 맞혀 원점에서 본 각 차이다(고리 위 잡은 점이 커서를 따라간다 — UE ScreenArc). 고리 면이 보는 방향과 거의 나란하면(|cos| < 0.2) 화면에 그린 고리 접선 방향 끌기 픽셀 ÷ 고리 화면 반지름(라디안)이다(접선은 누른 자리에 가장 가까운 고리 표본의 것 — 화면에서 점으로 줄어든 표본은 건너뛰고, 쓸 표본이 없으면 끌기를 시작하지 않는다). 화면 고리: 보는 방향 축으로, 원점 화면 자리에서 본 커서 각 차이다. arcball: 화면 끌기 벡터에 수직인 화면 축으로, 끌기 픽셀 ÷ 105 px(라디안)다.
+- 크기 축·평면·균일(UE FromStart·Directional — 위 1, 개정 4에서 바로잡음): r = 1 + (화면 방향 · (커서 − 누른 자리)) ÷ 113(화면 픽셀 — 위 1의 px 배율 없음)을 잡은 축 성분에 곱한다(평면은 두 성분, 균일은 셋 다). 원점에서 잡아도 같은 거리면 같은 비다. 화면 방향을 정할 수 없으면(축이 보는 방향과 나란해 화면 길이 0) 끌기를 시작하지 않는다. 결과 성분은 아래 쓰기의 최소 크기로 자른다.
 - 여러 actor: 이동은 같은 변화를 더한다. 회전은 pivot 둘레로 위치와 회전을 함께 돌린다. 크기는 각 actor의 상대 크기에 곱하고, 위치도 pivot에서 그 actor 회전 틀로 본 차이에 같은 비를 곱해 옮긴다(UE `AActor::EditorApplyScale` — 개정 3에서 바로잡음).
 - 대상: 선택에서 조상 actor가 함께 선택된 actor는 뺀다(부모가 옮기면 따라온다 — UE `GetEditorNormalizedSelectionSet`의 `FollowAttachment`). 루트 컴포넌트가 없는 actor도 뺀다.
-- 쓰기: 새 world 값을 루트의 부모 틀(시작 때 world 행렬 = 상대 행렬 × 부모 틀로 구한 것)로 상대 값으로 바꿔 루트 컴포넌트 상대 위치·회전·크기 필드(`relativeTransform`의 성분)에 쓴다(부모 없으면 그대로). 크기 성분의 절댓값이 0.0001보다 작아지면 부호를 두고 0.0001로 자른다.
+- 쓰기: 새 world 위치·회전을 `SceneComponent::TryRelativeTransformForWorld`(`SetWorldLocationAndRotation`과 같은 변환 — 부모 틀·socket·절대 위치·회전 성분을 따른다, 바꾸지 않는다)로 상대 값으로 바꿔 루트 컴포넌트 상대 위치·회전·크기 필드(`relativeTransform`의 성분)에 명령으로 쓴다. 크기는 상대 값에 바로 곱한다. 크기 성분의 절댓값이 0.0001(UE `MinimumScale`)보다 작아지면 부호를 두고 0.0001로 자른다.
+- 쓰는 성분: 회전 끌기는 회전, 크기 끌기는 크기를 쓰고, 위치는 world 위치가 시작과 달라진 actor만 쓴다(혼자 돌리거나 키운 pivot actor는 위치를 쓰지 않는다 — 상대 변환 되풀이의 반올림이 기록에 들어가지 않는다). 한 번 위치를 쓴 actor는 제자리로 돌아와도 쓴다.
+- 쓰기 실패(명령 거부·변환 실패): Warning을 남기고 그 끌기의 남은 걸음은 버리며, 놓을 때 CancelTransaction으로 이미 쓴 값까지 모두 되돌린다(일부만 바뀐 actor를 남기지 않는다).
 - Snapping은 ST9c5가 끈다(그 전에는 끔 — STD249 값은 ST9c5에서 처음 켠다).
 
 **5. 입력·명령.**
 
-- 왼쪽 누름이 gizmo 부위에 닿으면 끌기를 시작한다(STD245 BeginTransaction — 제목 "Move Actors"·"Rotate Actors"·"Scale Actors"). 뗄 때 바뀐 것이 있으면 EndTransaction, 없으면 CancelTransaction이다. capture를 잃으면 뗌과 같다(지금 값으로 끝낸다). Alt를 누른 왼쪽 누름은 ST9c2에서 받지 않는다(카메라 궤도 — Alt 복제 끌기는 ST9c3, STD245).
+- 왼쪽 누름이 gizmo 부위에 닿으면 끌기를 시작한다(STD245 BeginTransaction — 제목 "Move Actors"·"Rotate Actors"·"Scale Actors"). 뗄 때 바뀐 것이 있으면 EndTransaction, 없으면 CancelTransaction이다. capture를 잃으면 뗌과 같다(지금 값으로 끝낸다). viewport는 왼쪽 누름을 hook에 주기 **전에** 초점을 자기에게 옮긴다 — 다른 칸(Inspector 입력 등)이 초점을 잃으며 커밋하는 값이 gizmo Transaction에 섞이지 않는다. 자기 창 자리를 모르는 사건(배치 전)은 hook에 주지 않는다(뗌이면 지금 값으로 끝낸다). Alt를 누른 왼쪽 누름은 ST9c2에서 받지 않는다(카메라 궤도 — Alt 복제 끌기는 ST9c3, STD245).
 - 단추 없이 움직이면 hover 부위를 다시 정하고 바뀌면 다시 그린다. 포인터가 떠나면 hover를 지운다.
 - 명령(셋 "EditorViewport", 단축키 UE 그대로): Translate Mode(W)·Rotate Mode(E)·Scale Mode(R)·Cycle Between Translate, Rotate, and Scale(Space)·Cycle Transform Coordinate System(Ctrl+\`). 툴바 왼쪽에 모드 버튼 셋(고른 것 강조)과 좌표계 버튼(World 지구·Local 상자 아이콘 — 자체 SVG)을 둔다(UE 새 viewport 툴바 왼쪽 Transform 묶음).
 - 선택이 비었거나 열린 레벨이 없으면 gizmo가 없다. 선택이 바뀌거나 actor가 움직이면(Outliner·Inspector·undo) 다음 그리기 때 pivot을 다시 읽는다.
@@ -169,7 +171,7 @@
 | STD252 | 끄는 중 각도·거리 글(UE DeltaLabel)과 회전 부채꼴, arcball 반투명 채움은 뒤다(글은 HUD 그리기, 채움은 반투명 단순 요소가 필요하다) | 지금 같이 | 확정(권장안) |
 | STD253 | 모드·좌표계는 viewport 패널마다 세션 안에서만 기억한다(UE는 모드 도구 하나가 모든 viewport에 같다 — Rocks도 레벨 편집기 하나에 하나를 둔다) | 설정 저장 | 확정(권장안) |
 
-**7. 시험.** 투영 왕복(원근·직교), 화면 일정 크기(거리 두 배여도 화살표 픽셀 길이 같음), 잡기(축 끝·평면 손잡이·고리 앞 반원만·숨긴 축 못 잡음·arcball은 다른 것 없을 때만), 끌기 수학(축 이동이 축 위만·평면 이동·회전 각 부호 — 잡은 고리 점이 커서를 따라감·화면 접선 대체·크기 비·여러 actor pivot 회전), 레벨 gizmo(끌기 하나 = undo 하나, 제자리 놓기 기록 없음, 부모 있는 actor 상대 값, W·E·R·Space·Ctrl+\` 명령), 화면(Cube 선택 → 세 모드 gizmo 캡처, hover 주황, 끌기 뒤 위치와 undo).
+**7. 시험.** 투영 왕복(원근·직교), 화면 일정 크기(거리 두 배여도 화살표 픽셀 길이 같음), 잡기(축 끝·평면 손잡이·고리 앞 반원만·arcball은 다른 것 없을 때만), 보기 따라 숨김(cos 0.99854는 X 축 삼각형이 빠지고 0.99750은 있음 — 삼각형 수 비교), 끌기 수학(축 이동이 축 위만·평면 이동·회전 각 부호 — 잡은 고리 점이 커서를 따라감·화면 접선 대체·크기 FromStart·Directional — 방향으로 113 화면 픽셀이면 2, 반대 절반이면 0.5, 직각이면 그대로, 축이 눈과 나란하면 시작 거부), 레벨 gizmo(끌기 하나 = undo 하나, 제자리 놓기 기록 없음, 옮기고 돌리고 키운 부모 아래 actor는 world 축으로만 움직임, 절대 위치 actor는 상대 값이 곧 world, 혼자 키운 pivot actor는 위치 안 씀, W·E·R·Space·Ctrl+\` 명령), 화면(Cube 선택 → 세 모드 gizmo 캡처, hover 주황, 끌기 뒤 위치와 undo).
 
 ### 42.9 개정 이력
 
@@ -178,3 +180,4 @@
 | 1 | 2026-12-19 | 초안: 범위, UE 확인(클릭 규칙·hit proxy·외곽선·gizmo·편집 명령), 결정 STD240–STD249, 렌더 요청 SP-RN2a·b, 단계 ST9c1–ST9c5 |
 | 2 | 2026-12-19 | ST9c2 상세(42.8절): UE 5.8 기본 gizmo는 TRS gizmo로 바로잡음(42.1절 4), STD244·STD245 고침(끌기는 Transaction — actor마다 값), 결정 STD250–STD253, 툴바 Transform 묶음을 ST9c2로 |
 | 3 | 2026-12-19 | 42.8절 3 겹침(뒷면 버림·화가 순서), 4 여러 actor 크기는 위치도 옮김(UE EditorApplyScale)·조상 선택 actor 뺌·부모 틀·최소 크기, 5 Alt 누름은 ST9c3까지 받지 않음 |
+| 4 | 2026-12-19 | 구현 리뷰 반영: 42.8절 1·4 크기 끌기를 UE FromStart·Directional(누른 자리 기준 ÷ 113 화면 픽셀)로 바로잡음, 1 hover 굵기는 선 요소·고리 관에만(UE 그대로), 3 고리 깊이 기준점, 4 쓰기는 `SceneComponent::TryRelativeTransformForWorld`(절대 성분)·바뀐 위치만 씀·실패하면 끌기 전체 취소·시작 광선이 못 맞히면 거부, 5 초점을 hook보다 먼저, 7 시험 보강 |
