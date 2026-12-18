@@ -23,7 +23,7 @@ namespace rocks::sparks {
 class VmExecution;
 enum class VmFaultKind : uint8;
 
-// host 묶기 요청 하나다(참조 표 항목 하나 — 6.1절).
+// host 묶기 요청 하나다(참조 테이블 항목 하나 — 6.1절).
 struct VmBindRequest {
     BytecodeRefKind kind = BytecodeRefKind::NativeFunction;
     uint32 ref = 0;  // 참조 번호(진단용)
@@ -32,7 +32,7 @@ struct VmBindRequest {
     // 서술자(6a절 문법, 없으면 빈 글자)
     StringView descriptor;
     StringView literal;        // Literal의 글자(`"Game.Door"`의 내용)
-    StringView namedArguments; // Literal의 이름 지정 인자 표(`이름=bank글자;…`, 없으면 빈 글자)
+    StringView namedArguments; // Literal의 이름 지정 인자 테이블(`이름=bank글자;…`, 없으면 빈 글자)
     StringView typeArgument;   // 타입 인자를 단 호출의 첫 타입 인자 이름(`Find<Hp>` → `Hp`)
     // 그 타입 인자 Type 참조의 ID다(BytecodeRef::id — Sparks 클래스는 manifest TypeId, 발급 대기는
     // 0, ScriptRuntime 19.7절 f2c-D2). host가 generic 엔진 함수의 첫 ClassRef 인자로 넣는다.
@@ -49,7 +49,7 @@ struct VmBindRequest {
     bool written = false;
     bool initialized = false;
     // 엔진 선언 Field 참조를 `on X.F.Changed`가 감시하는지다(handler 경로의 마지막 마디 — 링크가
-    // 정한다, ScriptRuntime 18절 e1-D1). host는 이때 Changed 원천을 묶어 changes·eventKey를
+    // 정한다, ScriptRuntime 18절 e1-D1). host는 이때 Changed 소스를 묶어 changes·eventKey를
     // 돌려준다(통지 대상이 아닌 필드는 거부).
     bool changed = false;
 };
@@ -82,7 +82,7 @@ struct VmHostBinding {
     // 바꾼다(참조 이름만 다른 두 모듈의 같은 이벤트가 같은 key). 감시 Field 참조(changed 요청)도
     // 같다 — Changed 항목의 대조 key다.
     VmEventKey eventKey;
-    // 감시 Field 참조의 host Changed 원천 번호다(0이 아님 — 엔진 Event 묶음 id와 같은 번호 공간,
+    // 감시 Field 참조의 host Changed 소스 번호다(0이 아님 — 엔진 Event 묶음 id와 같은 번호 공간,
     // ScriptRuntime 18절 e1-D2). VM은 Changed 연결의 host 통지 묶음으로 쓴다.
     uint64 changes = 0;
 };
@@ -101,6 +101,22 @@ struct VmVirtualTarget {
 // frame 끝까지(인자는 수신자 먼저 bank별로 앞에서부터, 결과는 결과 bank의 0번부터), GETF는 결과
 // 레지스터 묶음, SETF는 값 레지스터 묶음(읽기만), GETCTX는 결과 Ref 하나다.
 class VmSession;
+
+// 무시한 요청의 위치별 기록이다(ScriptRuntime 42장 34.3절 ls3-D1): host가 VmHostCall::Ignore로 알린
+// 요청의 (모듈과 그 링크 세대, 함수, 주소, reason)마다 첫 상세(원문 위치·instance handle)와 횟수다.
+// fault가 아니다(격리 집계·결과에 들지 않는다 — SL 8.3절). 다시 링크한 새 revision은 새 위치다.
+// module은 VmSession::FaultRecord와 같이 빌린 포인터다: 그 모듈을 session에서 빼거나 해제한 뒤에는
+// 역참조하지 않는다(OnIgnored 안에서는 살아 있다).
+struct VmIgnoredSite {
+    const VmLinkedModule* module = nullptr;
+    uint64 generation = 0;
+    uint32 function = NoBytecodeIndex; // 그 모듈의 함수 번호
+    uint32 address = NoBytecodeIndex;  // 함수 첫 단어부터의 주소
+    uint32 reason = 0;                 // host 정의 번호(0 아님)
+    BytecodeLocation location;
+    uint64 instance = 0; // 첫 요청의 instance handle(없으면 0)
+    uint64 count = 0;
+};
 
 class ROCKS_SPARKSVM_API VmHostCall final {
 public:
@@ -146,6 +162,21 @@ public:
         return error_;
     }
 
+    // 요청을 받았지만 효과 없이 무시했다(fault 아님 — ScriptRuntime 42장 34.3절 ls3-D1). reason은
+    // 0이 아닌 host 정의 번호다(VM은 뜻을 모른다). 호출이 fault·실패 없이 끝나면 VM이 그 위치를
+    // 기록하고(VmSession::IgnoredSites — 같은 위치는 수만 센다) 처음이면 VmHost::OnIgnored를
+    // 부른다. 두 번 부르면 마지막 값이다.
+    //
+    // 사용 예(엔진이 요청을 거부한 native 호출):
+    //   if (refused) { call.Ignore(MyIgnoredReason); }
+    void Ignore(uint32 reason) noexcept {
+        ignored_ = reason;
+    }
+
+    uint32 Ignored() const noexcept {
+        return ignored_;
+    }
+
     // 이 호출을 낸 실행 조각의 관찰 문맥이다(VmHost::IsVisible의 viewer — ScriptRuntime 12장 15절
     // b2-D7). host가 VM 밖으로 나가는 참조(native 인자, 엔진 필드·struct·컨테이너 쓰기)를 스크립트
     // 관찰과 같은 규칙으로 변환할 때 쓴다. 없으면 0이다.
@@ -162,6 +193,7 @@ private:
     VmBuffer* struct_ = nullptr;
     VmExecution* execution_ = nullptr;
     ErrorCode error_ = ErrorCode::None;
+    uint32 ignored_ = 0;
 };
 
 // 끝난 로드 요청의 결과다(SparksRuntime 2.6절, Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md 29.11절
@@ -189,7 +221,7 @@ public:
     virtual bool IsAlive(uint64 handle) noexcept = 0;
     // handle(0이 아님)의 파괴가 적용됐고 아직 정리 전인지다(Registry로는 Alive — SL 4.3절 적용
     // 시점). VM이 스스로 고르는 진입(재개·전달·대기 일치·reload 재시작)의 admission이 instance
-    // 표지와 함께 본다. 기본 구현은 거짓이다(파괴 지연이 없는 host).
+    // 마커와 함께 본다. 기본 구현은 거짓이다(파괴 지연이 없는 host).
     virtual bool IsPendingDestroy(uint64 handle) noexcept;
     // 스크립트가 handle(0이 아님)을 있음으로 읽는지다(ScriptRuntime 12장 15절 b2-D7): 살아 있고,
     // 파괴 대기가 아니거나 파괴 대기인 viewer(실행 조각의 instance handle — 없으면 0)와 같은 수명
@@ -250,7 +282,7 @@ public:
     // 같은 모듈 Sparks 클래스 필드의 SETF가 handle instance의 값을 바꿨다(같은 값이면 부르지 않는다
     // — Scalar·Ref 비트, Buf는 값 비교). module은 실행 중 모듈, field는 그 모듈의 CLAS 필드 절대
     // 번호(classIndex 클래스 범위 안)다. `$init`·초기값 캡처·reload 기본값 계산에서는 부르지
-    // 않는다. VM을 다시 부르지 않고 할당하지 않는다(표지만 — 통지는 VM 진입이 끝난 뒤 host가 한다).
+    // 않는다. VM을 다시 부르지 않고 할당하지 않는다(마커만 — 통지는 VM 진입이 끝난 뒤 host가 한다).
     virtual void OnFieldWritten(uint64 handle, const VmLinkedModule& module, uint32 classIndex,
                                 uint32 field) noexcept;
 
@@ -270,7 +302,7 @@ public:
     // 둔다). VM을 다시 부르지 않는다.
     virtual Result<void> OnEventConnected(uint64 publisher, uint64 subscriber, uint64 binding,
                                           const VmEventKey& key) noexcept;
-    // 그 연결 하나가 없어졌다(원천 변경·Detach·격리 구독자·reload 확정·CloseSession·
+    // 그 연결 하나가 없어졌다(소스 변경·Detach·격리 구독자·reload 확정·CloseSession·
     // DisconnectPublisher). subscriber는 연결 때와 같은 handle이다. VM을 다시 부르지 않는다.
     virtual void OnEventDisconnected(uint64 publisher, uint64 subscriber, uint64 binding) noexcept;
 
@@ -290,6 +322,12 @@ public:
     // 문맥(초기화·Awake·Enable·Disable·Destroy)의 조각이다. 사용자 Sparks 코드를 부르지 않는다
     // (값 읽기의 계산 속성 getter만). 기본 구현은 아무것도 하지 않는다.
     virtual void OnFragmentEnded(bool suppressed) noexcept;
+
+    // ---- ScriptRuntime 42장 34.3절 ls3-D1 — 기본 구현은 아무것도 하지 않는다. ----
+    // VmHostCall::Ignore로 알린 요청의 위치를 처음 기록했다(위치마다 한 번 — 같은 위치의 다음
+    // 요청은 VmSession::IgnoredSites의 count만 는다). session 없는 실행 문맥은 테이블이 없어
+    // 요청마다 부른다(count 1). host는 여기서 위치를 붙여 한 번 알린다. VM을 다시 부르지 않는다.
+    virtual void OnIgnored(const VmIgnoredSite& site) noexcept;
 };
 
 // 링크된 모듈이다: 모듈과 host, 참조 번호별 묶음. 모듈과 host는 이 객체보다 오래 살아야 한다.
@@ -383,7 +421,7 @@ private:
     const BytecodeModule* module_ = nullptr;
     VmHost* host_ = nullptr;
     Array<VmHostBinding> hosts_;
-    // host가 묶은 언어 함수의 languageIndex_ 표지다(묶음은 hosts_ — ScriptRuntime 22절 a-D3).
+    // host가 묶은 언어 함수의 languageIndex_ 마커다(묶음은 hosts_ — ScriptRuntime 22절 a-D3).
     static constexpr uint32 HostLanguageIndex = NoBytecodeIndex - 1;
 
     // 언어 함수 묶음(참조 번호 → languages_의 묶음 번호, 언어 함수가 아니거나 묶지 않은 host 언어
@@ -413,7 +451,7 @@ ROCKS_SPARKSVM_API Result<void> LinkModule(const BytecodeModule& module, VmHost*
 // Sparks 필드 참조(`<경로>:Class.Field`)를 그 모듈의 선언 클래스 필드로 푼다(6.5절, ScriptRuntime
 // 34장 32.92절 EI6e4 — 순환 import도 된다). 모든 module은 링크에 성공했고 같은 host여야 한다. 대상
 // 모듈을 다시 링크하면 그 import는 무효가 되어 부르거나 그 필드를 쓰면 ContractViolation이다 —
-// 다시 LinkImports한다. 모듈들은 실행 동안 살아 있어야 한다. 함수는 대상의 함수 표 모양(bank별
+// 다시 LinkImports한다. 모듈들은 실행 동안 살아 있어야 한다. 함수는 대상의 함수 테이블 모양(bank별
 // 매개변수 수·반환 bank·slot 수)이, 필드는 서술자 `>T`의 bank·slot 수와 그 참조를 쓰는 필드
 // 명령의 bank·slot 수가 대상 필드와 같아야 한다. 실패: 대상 모듈·함수·클래스·필드가 없거나 모양이
 // 다르면 InvalidArgument(reason에 `ref <번호> (<종류> <이름>): <사유>` 또는 `function <이름> word

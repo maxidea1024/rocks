@@ -25,14 +25,14 @@ constexpr uint32 VmFaultHookTryCode = 2;
 constexpr uint32 VmFaultMissingElementCode = 3;
 // 아직 실행 모델이 없는 형태(가상 async 함수의 하위 실행 — SparksRuntime 2.5절).
 constexpr uint32 VmFaultUnsupportedCode = 4;
-// AWAIT EXTRA의 "대기가 요청을 쥔다" 표지 위치다(SparksBytecode — 형식 v4).
+// AWAIT EXTRA의 "대기가 요청을 쥔다" 마커 위치다(SparksBytecode — 형식 v4).
 constexpr uint32 VmAwaitOwnedShift = 16;
 
 // 합성 곱 묶음의 slot 수다.
 constexpr uint32 VmQuatSlots = 4;
 constexpr uint32 VmMat4Slots = 16;
 
-// RET·RETERR가 한 번에 돌려주는 slot 수의 상한(함수 표 returnSlots — 5비트 표지)이다.
+// RET·RETERR가 한 번에 돌려주는 slot 수의 상한(함수 테이블 returnSlots — 5비트 마커)이다.
 constexpr uint32 VmMaxReturnSlots = 32;
 
 // TOSTR 표기의 inline 크기다(mat4 16성분도 inline에 든다).
@@ -364,7 +364,7 @@ Result<VmCallResult> VmExecution::Run(const VmLimits& limits) noexcept {
                 // enum은 TYPE 구역의 case 이름이다(SparksVm 2.2절).
                 const uint32 typeIndex = module.refs[extra & MaxBx].detail;
                 if (typeIndex == NoBytecodeIndex) {
-                    // 엔진 enum: host 이름 표(6.5절).
+                    // 엔진 enum: host 이름 테이블(6.5절).
                     VmHost* host = link_->host_;
                     if (host == nullptr ||
                         !host->AppendEnumName(link_->hosts_[extra & MaxBx].id, s[bb], text)) {
@@ -384,7 +384,7 @@ Result<VmCallResult> VmExecution::Run(const VmLimits& limits) noexcept {
                         module.typeFields[type.firstField + static_cast<uint32>(s[bb])].name));
                 }
             } else if ((extra >> 16) == static_cast<uint32>(ScalarKind::Name)) {
-                // Name·Tag: host 이름 표(6.5절).
+                // Name·Tag: host 이름 테이블(6.5절).
                 VmHost* host = link_->host_;
                 if (host == nullptr || !host->AppendName(s[bb], text)) {
                     if (text.HasFailed()) {
@@ -505,7 +505,7 @@ Result<VmCallResult> VmExecution::Run(const VmLimits& limits) noexcept {
             break;
         }
         case Opcode::RetErrS: {
-            // Scalar Result A..A+B의 오류 코드를 이 함수의 Result 모양(함수 표)으로 돌려준다.
+            // Scalar Result A..A+B의 오류 코드를 이 함수의 Result 모양(함수 테이블)으로 돌려준다.
             const BytecodeFunction& current =
                 module.functions[frames_[frames_.Size() - 1].function];
             const uint64 code = s[a];
@@ -795,6 +795,7 @@ Result<VmCallResult> VmExecution::Run(const VmLimits& limits) noexcept {
             banks.b = b;
             VmVirtualTarget target;
             ErrorCode error = ErrorCode::None;
+            ignored_ = 0; // 앞 호출이 실패·fault로 끝나 남긴 값을 버린다(LS3a 리뷰 M1)
             fault = ResolveVirtualCall(DecodeBx(word), banks, target, error);
             settle();
             if (error != ErrorCode::None) {
@@ -803,6 +804,10 @@ Result<VmCallResult> VmExecution::Run(const VmLimits& limits) noexcept {
 
             if (fault != VmFaultKind::None) {
                 return MakeFault(fault, at, steps);
+            }
+
+            if (ignored_ != 0) {
+                NoteIgnored(at);
             }
 
             if (target.native) {
@@ -878,7 +883,7 @@ Result<VmCallResult> VmExecution::Run(const VmLimits& limits) noexcept {
                 return MakeFault(VmFaultKind::ContractViolation, at, steps);
             }
 
-            // 표지 없는 값은 로드 요청 handle이다(SparksRuntime 2.6절 — LC6d5): 요청 대기를 만든다.
+            // 마커 없는 값은 로드 요청 handle이다(SparksRuntime 2.6절 — LC6d5): 요청 대기를 만든다.
             if (!IsVmWaitHandle(wait)) {
                 ErrorCode error = ErrorCode::None;
                 // EXTRA bit 16: 피연산자가 지역이 아닌 요청이다(대기가 쥐고 멈춘다 — LC6d5 리뷰 1).
@@ -987,6 +992,7 @@ Result<VmCallResult> VmExecution::Run(const VmLimits& limits) noexcept {
             }
 
             ErrorCode error = ErrorCode::None;
+            ignored_ = 0; // 앞 호출이 실패·fault로 끝나 남긴 값을 버린다(LS3a 리뷰 M1)
             // host가 묶은 언어 함수는 CALLN과 같은 host 호출이다(ScriptRuntime 22절 a-D3).
             if (link_->languageIndex_[DecodeBx(word)] == VmLinkedModule::HostLanguageIndex) {
                 Banks banks;
@@ -1004,6 +1010,10 @@ Result<VmCallResult> VmExecution::Run(const VmLimits& limits) noexcept {
 
             if (fault != VmFaultKind::None) {
                 return MakeFault(fault, at, steps);
+            }
+
+            if (ignored_ != 0) {
+                NoteIgnored(at);
             }
 
             break;
@@ -1060,6 +1070,7 @@ Result<VmCallResult> VmExecution::Run(const VmLimits& limits) noexcept {
             banks.s = s;
             banks.r = r;
             banks.b = b;
+            ignored_ = 0; // 앞 호출이 실패·fault로 끝나 남긴 값을 버린다(LS3a 리뷰 M1)
             fault = CallHost(op, word, extra, banks, error);
             settle();
             if (error != ErrorCode::None) {
@@ -1068,6 +1079,10 @@ Result<VmCallResult> VmExecution::Run(const VmLimits& limits) noexcept {
 
             if (fault != VmFaultKind::None) {
                 return MakeFault(fault, at, steps);
+            }
+
+            if (ignored_ != 0) {
+                NoteIgnored(at);
             }
 
             break;

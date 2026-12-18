@@ -1,5 +1,6 @@
 #include "WorldInternal.h"
 
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogContext.h>
 #include <Object/ConstructionContext.h>
@@ -9,6 +10,7 @@
 #include <World/LevelScript.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/Primitives/PrimitiveComponent.h>
+#include <Object/RefusedRequestCapture.h>
 #include <World/World.h>
 #include <World/WorldLog.h>
 
@@ -45,6 +47,13 @@ bool World::IsProtectedLevelScript(ObjectHandle actor) const noexcept {
 }
 
 Result<void> World::RejectLevelScriptDestroy(ObjectHandle actor) noexcept {
+    // 위치를 아는 호출자(Sparks host)가 창을 열었으면 그쪽이 위치마다 알린다(ScriptRuntime 42장
+    // 34.3절 ls3-D2). 이 instance당 Warning은 창 없는 호출자(C++)의 것이다.
+    if (RefusedRequestCapture* capture = RefusedRequestCapture::Current(); capture != nullptr) {
+        capture->Note(actor, DiagLevelScriptDestroyRejected);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     ActorRecord* record = FindActorRecord(actor);
     if (record != nullptr && !record->destroyRejectReported) {
         record->destroyRejectReported = true;
@@ -154,7 +163,7 @@ Result<ObjectHandle> World::CheckAdoptedLevelScript(const detail::ActorBatch& ba
     }
 
     LogContextScope context("World", Name());
-    // 필드가 null인데 하나 있어도 중복이다(어느 것이 Level의 것인지 정할 수 없다 — 4.9절 표).
+    // 필드가 null인데 하나 있어도 중복이다(어느 것이 Level의 것인지 정할 수 없다 — 4.9절 테이블).
     if (count > 1 || (count == 1 && field.Value().IsNull())) {
         Log::Error(LogWorld,
                    "Cannot adopt a level with {Count} level script actors that its levelScript "

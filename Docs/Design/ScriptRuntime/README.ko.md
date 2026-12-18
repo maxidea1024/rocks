@@ -15,7 +15,7 @@
 - [EI2f8 스크립트 필드 형식](07-EI2f8.ko.md)
 - [EI2f9 component 필드](08-EI2f9.ko.md)
 - [EI2f10 interface 대상 필드](09-EI2f10.ko.md)
-- [EI2g 런타임 노출 표지](10-EI2g.ko.md)
+- [EI2g 런타임 노출 마커](10-EI2g.ko.md)
 - [EI3 World bridge — 하위 단계](11-EI3-Plan.ko.md)
 - [EI3b2 지연 적용·격리·종료](12-EI3b2.ko.md)
 - [EI3c·EI3d Delegate·이벤트 연결](13-EI3c-EI3d.ko.md)
