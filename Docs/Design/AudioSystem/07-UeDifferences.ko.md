@@ -178,7 +178,7 @@
 | SoundGraph 공간·음악 | ITD 지연 ease 안 씀·엇갈린 변경 판정·굳는 왼쪽 이득, Mid-Side Side 페이드 건너뜀·클래스 이름 뒤바뀜, MIDI To Frequency Int 결과 정수 Hz, Linear To Log Frequency 범위 핀 변경 놓침, Note Quantizer 꼭대기 후보 늘 12 | τ 0.1 s ease·늘 선형 페이드, 따로 페이드·Rocks id는 표시 이름대로, float, 블록마다, 범위(3.57.43절) | UE 결함 |
 | SoundGraph Patch | 참조 Patch를 재생 때 하위 그래프 operator로 빌드(Patch 에셋을 런타임에 올림) | 쿠킹 컴파일 때 펼침(프로그램에 Patch 없음, Patch는 Build 의존 — 3.57.46절) | 쿠킹 때 컴파일(3.57.4절) |
 | SoundGraph Random Get SameNode(Patch 안) | 그 Patch를 쓰는 모든 소리가 한 상태(전역 관리자) | 같은 그래프 에셋·장치 안(묶음 키는 UE와 같은 (노드, Patch 에셋 사슬) — 3.57.46절 f9b) | 공유 테이블이 팩토리·장치 범위(3.57.32절) |
-| SoundGraph 형식 잇기(편집) | 결합 테이블(`TryGetInterfaceBoundEdges`)는 노드 출력 형식 → 노드 입력 형식에만, 그래프 입력·출력 쪽은 같은 interface끼리 이름으로만 잇는다(DocumentBuilder) | 입력 형식 노드·문서 출력 노드에도 결합 테이블을 써서 형식이 달라도 잇는다(예: Stereo Patch → Mono 출력은 왼쪽만 — 3.57.46절 f9b2) | 확장(같은 규칙 하나) |
+| SoundGraph 형식 잇기(편집) | 결합 테이블(`TryGetInterfaceBoundEdges`)은 노드 출력 형식 → 노드 입력 형식에만, 그래프 입력·출력 쪽은 같은 interface끼리 이름으로만 잇는다(DocumentBuilder) | 입력 형식 노드·문서 출력 노드에도 결합 테이블을 써서 형식이 달라도 잇는다(예: Stereo Patch → Mono 출력은 왼쪽만 — 3.57.46절 f9b2) | 확장(같은 규칙 하나) |
 | SoundGraph 재생 중 고치기 | live update(노드 상태를 이음) | `ReplaceGraph` 새 인스턴스 + 교차 페이드, 제자리 고치기는 AU10h(3.57.10절) | 단순·꼬리 보존 |
 | 절차 PCM 큐 | `QueueAudio` 무한 큐, 언더플로 delegate | `SoundPcmQueue` 고정 용량(CapacityExceeded), 굶음 이벤트(3.57.11절) | 무할당 |
 | WaveTable sampler | one-shot이 테이블 끝을 넘어 블록 끝까지 테이블 앞부분을 냄·끝 판정이 출력을 지우지 않아 다음 블록도 통째로 냄·끝 판정이 phase·phaseMod 더한 색인(반만·여러 번 끝남), sync 블록 끝 색인이 틀려 다음 블록 위상이 튐, 음수 색인 `%`, Cubic 접선이 비트 깊이마다 다르고 P1 접선이 한 칸 짧음, MaxValue 보간·freqMod 인자 | 끝 frame부터 무음·한 번만 끝남, sync 뒤 연속, floor 나머지 감기, Catmull-Rom 한 식(정규화 값), MaxValue·freqMod 없음(노드가 쓰지 않음 — 3.57.47절 f10a) | UE 결함 수정 |

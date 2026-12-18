@@ -356,7 +356,7 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
     }
 
     ApplyMasterGain(batch.masterGain);
-    // 버스 테이블(참조 없는 버스 빼기·plan·칸 놓기·값)와 바뀐 라우팅을 낸다(3.45.8절).
+    // 버스 테이블(참조 없는 버스 빼기·plan·칸 놓기·값)과 바뀐 라우팅을 낸다(3.45.8절).
     UpdateBuses();
     // 리버브 값을 게시하고, send 활성이 바뀌면 라우팅을 다시 내게 한다(3.48.3절).
     UpdateReverb(mixer_.CompletedMixFrame());
