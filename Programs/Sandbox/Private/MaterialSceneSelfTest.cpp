@@ -6908,6 +6908,9 @@ void RunHeterogeneousVolumeScene(
 
     desc.heterogeneousVolume.lightingCacheUseAvsm =
         mode == HeterogeneousVolumeSceneMode::SelfShadowAvsm;
+    // 반투명 합성(47.5e절 HV6c1 — Beer 카메라 맵, composition 0이라 반투명 앞 합성)이다.
+    desc.heterogeneousVolume.translucencyComposite =
+        mode == HeterogeneousVolumeSceneMode::TranslucentFrontComposite;
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
     gpuDesc.screenSpaceReflectionQuality = 0;
@@ -6953,6 +6956,18 @@ void RunHeterogeneousVolumeScene(
     floor.desc.actorWorldPosition = HeterogeneousVolumeSceneFloorCenter;
     floor.desc.flags = render::RenderInstanceVisible;
     floor.desc.sectionMaterials = Span<const render::RenderMaterialId>(&floorMaterial, 1);
+    // 반투명 run의 볼륨 앞 판(Unlit 반투명 상자)이다.
+    const render::RenderMaterialId planeMaterial =
+        MaterialIdOf(TestMaterial::TranslucentCloudFogging);
+    render::RenderInstanceAdd plane;
+    plane.id = render::RenderInstanceId{SlotHandle{0, 1}};
+    plane.desc.mesh = floorMesh.id;
+    plane.desc.localToWorld =
+        Mat4d::Scale(HeterogeneousVolumeScenePlaneHalf * (1.0 / SimpleSceneCubeHalf)) *
+        Mat4d::Translation(HeterogeneousVolumeScenePlaneCenter);
+    plane.desc.actorWorldPosition = HeterogeneousVolumeScenePlaneCenter;
+    plane.desc.flags = render::RenderInstanceVisible;
+    plane.desc.sectionMaterials = Span<const render::RenderMaterialId>(&planeMaterial, 1);
     render::ViewDesc view;
     view.id = render::ViewId{SlotHandle{0, 1}};
     view.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
@@ -6980,6 +6995,9 @@ void RunHeterogeneousVolumeScene(
     if (HeterogeneousVolumeSceneShadowRun(mode)) {
         packet.changes.meshAdds = Span<const render::RenderMeshAdd>(&floorMesh, 1);
         packet.changes.adds = Span<const render::RenderInstanceAdd>(&floor, 1);
+    } else if (HeterogeneousVolumeSceneTranslucentRun(mode)) {
+        packet.changes.meshAdds = Span<const render::RenderMeshAdd>(&floorMesh, 1);
+        packet.changes.adds = Span<const render::RenderInstanceAdd>(&plane, 1);
     }
 
     packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
@@ -18341,9 +18359,11 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             }
 
             // 장면 HV(이종 볼륨 — 47.5b–47.5e절): 없음·볼륨·show flag 끔·Forward+·숨김·캐시
-            // 끔·투과율 캐시·축소 2·그림자 켬·끔(바닥 cube).
+            // 끔·투과율 캐시·축소 2·그림자 켬·끔(바닥 cube)·AVSM 둘·반투명 판 앞 합성 끔·켬.
             if (meshes && testContent) {
                 HeterogeneousVolumeSceneReadback heterogeneousRuns[] = {
+                    HeterogeneousVolumeSceneReadback(allocator),
+                    HeterogeneousVolumeSceneReadback(allocator),
                     HeterogeneousVolumeSceneReadback(allocator),
                     HeterogeneousVolumeSceneReadback(allocator),
                     HeterogeneousVolumeSceneReadback(allocator),
@@ -18368,7 +18388,9 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     HeterogeneousVolumeSceneMode::Shadow,
                     HeterogeneousVolumeSceneMode::ShadowOff,
                     HeterogeneousVolumeSceneMode::ShadowAvsm,
-                    HeterogeneousVolumeSceneMode::SelfShadowAvsm};
+                    HeterogeneousVolumeSceneMode::SelfShadowAvsm,
+                    HeterogeneousVolumeSceneMode::TranslucentFront,
+                    HeterogeneousVolumeSceneMode::TranslucentFrontComposite};
                 static_assert(sizeof(heterogeneousModes) / sizeof(heterogeneousModes[0]) ==
                               HeterogeneousVolumeSceneRunCount);
                 for (uint32 index = 0; index < HeterogeneousVolumeSceneRunCount; ++index) {

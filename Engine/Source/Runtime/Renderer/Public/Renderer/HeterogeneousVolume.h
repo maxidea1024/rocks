@@ -127,6 +127,15 @@ struct HeterogeneousVolumeSettings {
     float shadowRelativeErrorThreshold = 0.05f;
     bool shadowUseAvsmCompression = true;
     bool lightingCacheUseAvsm = false;
+    // 반투명 합성(47.5e절 HV6c1): 반투명과 합성하는가(UE r.Translucency.HeterogeneousVolumes 0),
+    // 카메라 맵 종류(0 AVSM — HV6c2, 1 Beer — UE .Type 1, clamp 0–1), 합성 순서(0 반투명 앞·1
+    // 뒤 — UE Composition 0, 합성이 꺼져 있으면 늘 뒤), 굴절 누적을 카메라 맵 투과율로 거르는가와
+    // 그 문턱(UE CompositeWithTranslucency.Refraction.UseAVSM 1·TransmittanceThreshold 0.9)이다.
+    bool translucencyComposite = false;
+    int32 translucencyType = 1;
+    int32 composition = 0;
+    bool refractionUseAvsm = true;
+    float refractionTransmittanceThreshold = 0.9f;
 };
 
 // local bounds다(중심·반 크기). sphereRadius는 world bounds의 구 반경이다(UE FBoxSphereBounds —

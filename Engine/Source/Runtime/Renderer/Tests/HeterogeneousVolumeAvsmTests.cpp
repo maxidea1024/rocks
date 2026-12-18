@@ -327,4 +327,77 @@ TEST(Renderer_HeterogeneousVolumeAvsmReference) {
                half, QuantizedTolerance));
 }
 
+// 반투명 합성 카메라 맵(47.5e절 HV6c1)이다: Beer 텍셀 → AVSM 픽셀 변환(수 2, 시작·끝 X, 위 t[0] =
+// (T₀, τ₀), 나머지 칸 (T₁, τ₁) — 다른 픽셀 자리는 그대로), 두 표본 방식의 값(T₀ 앞 1, 사이 지수
+// 맞춤, T₁ 뒤 τ₁), 지운 값(무효 — 어디서나 1)과 안개 위 합성 가중(0·1·SafeRcp·saturate)이다.
+TEST(Renderer_HeterogeneousVolumeAvsmCameraMap) {
+    CHECK(render::HeterogeneousVolumeAvsmSampleStride(
+              render::HeterogeneousVolumeBeerCameraSampleCount) == 8);
+    uint32 samples[16] = {};
+    uint32 indirection[4] = {};
+    render::ConvertHeterogeneousVolumeBeerToAvsm(
+        render::HeterogeneousVolumeBeerTexel{100.0f, 300.0f, 0.8f, 0.2f}, 8, indirection,
+        Span<uint32>(samples, 16));
+    const HeterogeneousVolumeAvsmIndirection unpacked =
+        render::UnpackHeterogeneousVolumeAvsmIndirection(indirection);
+    CHECK(unpacked.pixelOffset == 8 && unpacked.sampleCount == 2 && unpacked.beginX == 100.0f &&
+          unpacked.endX == 300.0f);
+    for (usize at = 0; at < 8; ++at) {
+        CHECK(samples[at] == 0);
+    }
+
+    const double xTolerance = 200.0 / 65504.0;
+    const HeterogeneousVolumeAvsmSample first =
+        render::UnpackHeterogeneousVolumeAvsmSample(samples[8], unpacked);
+    CHECK(Near(first.x, 100.0, xTolerance) && Near(first.tau, 0.8, QuantizedTolerance));
+    for (usize at = 9; at < 16; ++at) {
+        const HeterogeneousVolumeAvsmSample rest =
+            render::UnpackHeterogeneousVolumeAvsmSample(samples[at], unpacked);
+        CHECK(Near(rest.x, 300.0, xTolerance) && Near(rest.tau, 0.2, QuantizedTolerance));
+    }
+
+    const Span<const uint32> view(samples, 16);
+    const auto both = [&](const uint32(&packed)[4], Span<const uint32> data, float z,
+                          double expected) noexcept {
+        CHECK(Near(render::HeterogeneousVolumeAvsmSampleBinary(packed, data, z), expected,
+                   QuantizedTolerance));
+        CHECK(Near(render::HeterogeneousVolumeAvsmSampleVectorized(packed, data, z), expected,
+                   QuantizedTolerance));
+    };
+    both(indirection, view, 50.0f, 1.0);
+    both(indirection, view, 400.0f, 0.2);
+    // 사이는 지수 맞춤 τ₀·(τ₁/τ₀)^((z − T₀)/(T₁ − T₀))다.
+    both(indirection, view, 200.0f, 0.4);
+    both(indirection, view, 150.0f, 0.8 * PlatformMath::Pow(0.25, 0.25));
+
+    // 지운 값(최대 추적 거리, 0, 1, 1 — 산란이 없는 픽셀)은 어디서나 1이다.
+    uint32 clearedSamples[8] = {};
+    uint32 clearedIndirection[4] = {};
+    render::ConvertHeterogeneousVolumeBeerToAvsm(
+        render::HeterogeneousVolumeBeerTexel{1.0e6f, 0.0f, 1.0f, 1.0f}, 0, clearedIndirection,
+        Span<uint32>(clearedSamples, 8));
+    const Span<const uint32> clearedView(clearedSamples, 8);
+    both(clearedIndirection, clearedView, 50.0f, 1.0);
+    both(clearedIndirection, clearedView, 2.0e6f, 1.0);
+
+    // 안개 위 합성: T = 1이면 안개 그대로, T = a(볼륨 전체가 앞)면 가중 1, a = 1(볼륨 없음)이면
+    // SafeRcp 0, T < a는 가중 saturate 1, 사이는 (1 − T)/(1 − a)다.
+    const Vector4<double> fog(0.1, 0.2, 0.3, 0.5);
+    const Vec3d radiance(2.0, 4.0, 6.0);
+    const Vector4<double> none = render::HeterogeneousVolumeTranslucentFog(fog, radiance, 0.2, 1.0);
+    CHECK(Near(none.x, 0.1, 1.0e-12) && Near(none.z, 0.3, 1.0e-12) && Near(none.w, 0.5, 1.0e-12));
+    const Vector4<double> full = render::HeterogeneousVolumeTranslucentFog(fog, radiance, 0.2, 0.2);
+    CHECK(Near(full.x, 2.0 + 0.02, 1.0e-12) && Near(full.y, 4.0 + 0.04, 1.0e-12) &&
+          Near(full.w, 0.1, 1.0e-12));
+    const Vector4<double> empty =
+        render::HeterogeneousVolumeTranslucentFog(fog, radiance, 1.0, 0.5);
+    CHECK(Near(empty.x, 0.05, 1.0e-12) && Near(empty.w, 0.25, 1.0e-12));
+    const Vector4<double> over = render::HeterogeneousVolumeTranslucentFog(fog, radiance, 0.6, 0.2);
+    CHECK(Near(over.x, 2.0 + 0.02, 1.0e-12));
+    const Vector4<double> partial =
+        render::HeterogeneousVolumeTranslucentFog(fog, radiance, 0.2, 0.6);
+    CHECK(Near(partial.x, 1.0 + 0.06, 1.0e-12) && Near(partial.z, 3.0 + 0.18, 1.0e-12) &&
+          Near(partial.w, 0.3, 1.0e-12));
+}
+
 } // namespace rocks::test

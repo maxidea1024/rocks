@@ -274,6 +274,10 @@ inline constexpr char HeterogeneousVolumeRadianceOutputName[] = "HeterogeneousVo
 // HV5 — 쓰지 않는 dispatch는 1×1을 묶는다).
 inline constexpr char HeterogeneousVolumeHoldoutOutputName[] = "HeterogeneousVolumeHoldoutOutput";
 inline constexpr char HeterogeneousVolumeVelocityOutputName[] = "HeterogeneousVolumeVelocityOutput";
+// 쓰기 slot 3은 Beer 카메라 텍스처(47.5e절 HV6c1 — RGBA16Float 읽고 쓰기, HeterogeneousVolume 상수
+// hvLights.z가 0이면 쓰지 않는다 — 그때 1×1)다.
+inline constexpr char HeterogeneousVolumeBeerCameraOutputName[] =
+    "HeterogeneousVolumeBeerCameraOutput";
 inline constexpr char HeterogeneousVolumeLightsName[] = "heterogeneousVolumeLights";
 inline constexpr uint32 HeterogeneousVolumeGroupSize = 8;
 // 이종 볼륨 조명 캐시 머티리얼 CS(47.5c절 HV3 — UE FRenderLightingCacheWithLiveShadingCS, 같은
@@ -306,19 +310,26 @@ inline constexpr char HeterogeneousVolumeAvsmLinkedListOutputName[] =
 // (MeshPassParameters·DeferredLightingParameters 멤버 — 47.5e절 HV6b)의 이름이다.
 inline constexpr char HeterogeneousVolumeShadowAvsmName[] = "heterogeneousVolumeShadowAvsm";
 // AVSM 합치기·압축 엔진 CS(47.5e절 HV6b — UE CombineVolumetricShadowMapsCS·
-// CompressVolumetricShadowMapCS)다. 파라미터는 HeterogeneousVolumeAvsm(버퍼 view slot 0·1 = list
-// 입력, 쓰기 버퍼 slot 0 = 출력)과 root 상수 HeterogeneousVolumeAvsmRoot, 묶음은
-// HeterogeneousVolumeGroupSize² 스레드, z가 면이다.
+// CompressVolumetricShadowMapCS)와 Beer 카메라 변환 CS(47.5e절 HV6c1 — UE
+// ConvertBeerLawShadowMapToVolumetricShadowMapCS)다. 파라미터는 HeterogeneousVolumeAvsm(버퍼 view
+// slot 0·1 = list 입력, 쓰기 버퍼 slot 0 = 출력, Beer 카메라 텍스처)과 root 상수
+// HeterogeneousVolumeAvsmRoot, 묶음은 HeterogeneousVolumeGroupSize² 스레드, z가 면이다.
 ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeAvsmCombineComputeType,
                        "HeterogeneousVolumeAvsmCombineCompute");
 ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeAvsmCompressComputeType,
                        "HeterogeneousVolumeAvsmCompressCompute");
+ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeBeerToAvsmComputeType,
+                       "HeterogeneousVolumeBeerToAvsmCompute");
 inline constexpr char HeterogeneousVolumeAvsmListInput0Name[] = "heterogeneousVolumeAvsmListInput0";
 inline constexpr char HeterogeneousVolumeAvsmListInput1Name[] = "heterogeneousVolumeAvsmListInput1";
 inline constexpr char HeterogeneousVolumeAvsmOutputName[] = "heterogeneousVolumeAvsmOutput";
 // 이종 볼륨 합성 엔진 PS(47.5b절 HV2 — UE HeterogeneousVolumesComposite.usf,
 // FullscreenTriangleVertex와 짝): 휘도 타깃을 (휘도, 투과율)로 내고 블렌드가 장면 색에 합성한다.
 ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeComposePixelType, "HeterogeneousVolumeComposePixel");
+// 합성 PS가 버퍼 view slot 0으로 읽는 광원 데이터(카메라 기록 — 47.5e절 HV6c1)의 이름이다(slot 1은
+// HeterogeneousVolumeShadowAvsmName).
+inline constexpr char HeterogeneousVolumeComposeLightDataName[] =
+    "heterogeneousVolumeComposeLightData";
 // holdout alpha 합성 PS(47.5d절 HV5 — UE HeterogeneousVolumesCompositeCS의 VolumeOpacity 몫, 같은
 // 원문)다. 색 쓰기 mask A, One·One으로 alpha에 holdout을 더한다.
 ROCKS_SHADER_TYPE_NAME(HeterogeneousVolumeHoldoutComposePixelType,

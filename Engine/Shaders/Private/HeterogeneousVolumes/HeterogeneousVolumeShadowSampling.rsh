@@ -2,11 +2,13 @@
 // HeterogeneousVolumesBeerShadowMapUtils.ush·HeterogeneousVolumesAdaptiveVolumetricShadowMapSampling.ush
 // BeerShadowMap_SampleTransmittance·AVSM_SampleTransmittance). Beer 텍셀은 (T₀, T₁, τ₀, τ₁)이다: T는 광선 시작에서 잰
 // world 거리(cm), τ는 회색 투과율, T₁ ≤ T₀이면 무효다. AVSM은 view 버퍼 하나에 indirection(면 칸·픽셀마다 uint 넷)과
-// 표본(픽셀마다 S = Align4(⌈M/4⌉) + Align4(M) 자리 — 위 단계·아래 단계)을 차례로 둔다. CPU 참조는
+// 표본(픽셀마다 S = Align4(⌈M/4⌉) + Align4(M) 자리 — 위 단계·아래 단계)을 차례로 두고, 반투명 합성 카메라 맵(47.5e절
+// HV6c1)은 그 뒤 구역에 indirection(w·h·4)과 표본(w·h·8)을 둔다. CPU 참조는
 // Renderer/HeterogeneousVolumeShadow.h HeterogeneousVolumeBeer*·SampleHeterogeneousVolumeShadowReference와
 // Renderer/HeterogeneousVolumeAvsm.h다.
 //
-// 표본 함수(SampleHeterogeneousVolumeShadow)를 쓰려면 include 전에 정의한다:
+// 표본 함수(SampleHeterogeneousVolumeShadow)를 쓰려면 include 전에 넷 모두를, 카메라 맵 표본
+// (SampleHeterogeneousVolumeCameraMap)만 쓰려면 DATA·AVSM 둘을 정의한다:
 //   #define HETEROGENEOUS_VOLUME_SHADOW_DATA forwardLight_lightData       // 기록이 붙은 광원 데이터(float4 Buffer)
 //   #define HETEROGENEOUS_VOLUME_SHADOW_MAPS heterogeneousVolumeShadowMaps // Texture2DArray<float4>(Beer)
 //   #define HETEROGENEOUS_VOLUME_SHADOW_SAMPLER heterogeneousVolumeShadowMapsSampler // bilinear clamp
@@ -20,12 +22,13 @@
 #pragma once
 
 // 기록 배치(C++ HeterogeneousVolumeShadowHeaderFloat4Count·FaceFloat4Count와 같다)다. 머리 둘은 (r, 면 수, 플래그, 층)과
-// (M, 면 칸 시작 s, view AVSM 면 칸 수 Σn, 0)이다.
+// (M, 면 칸 시작 s, view AVSM 면 칸 수 Σn, 0)이다. 카메라 기록은 (w, 1, 플래그, h)와 (2, 광원 r, Σn, 광원 M)이다.
 #define HETEROGENEOUS_VOLUME_SHADOW_HEADER_FLOAT4S 2u
 #define HETEROGENEOUS_VOLUME_SHADOW_FACE_FLOAT4S 11u
 // 머리 플래그다(C++ HeterogeneousVolumeShadowFlagDirectional·FlagAvsm).
 #define HETEROGENEOUS_VOLUME_SHADOW_FLAG_DIRECTIONAL 1u
 #define HETEROGENEOUS_VOLUME_SHADOW_FLAG_AVSM 2u
+#define HETEROGENEOUS_VOLUME_SHADOW_FLAG_CAMERA 4u
 // AVSM 표본 X 고정 소수 배율이다(UE MaxHalfFloat).
 #define HETEROGENEOUS_VOLUME_AVSM_FIXED_SCALE 65504.0
 
@@ -92,6 +95,10 @@ bool HeterogeneousVolumeShadowAvsm(float4 header) {
     return (uint(header.z) & HETEROGENEOUS_VOLUME_SHADOW_FLAG_AVSM) != 0u;
 }
 
+bool HeterogeneousVolumeShadowCamera(float4 header) {
+    return (uint(header.z) & HETEROGENEOUS_VOLUME_SHADOW_FLAG_CAMERA) != 0u;
+}
+
 uint HeterogeneousVolumeAvsmAlign4(uint value) {
     return (value + 3u) & ~3u;
 }
@@ -131,8 +138,7 @@ float2 HeterogeneousVolumeAvsmUnpackSample(uint packed, HeterogeneousVolumeAvsmI
                   f16tof32(packed >> 16u));
 }
 
-#if defined(HETEROGENEOUS_VOLUME_SHADOW_DATA) && defined(HETEROGENEOUS_VOLUME_SHADOW_MAPS) &&                            \
-    defined(HETEROGENEOUS_VOLUME_SHADOW_SAMPLER) && defined(HETEROGENEOUS_VOLUME_SHADOW_AVSM)
+#if defined(HETEROGENEOUS_VOLUME_SHADOW_DATA) && defined(HETEROGENEOUS_VOLUME_SHADOW_AVSM)
 
 // AVSM 버퍼의 표본 하나((X, τ))다.
 float2 HeterogeneousVolumeAvsmLoadSample(uint at, HeterogeneousVolumeAvsmIndirection indirection) {
@@ -241,8 +247,9 @@ float HeterogeneousVolumeShadowDepth(float4 header, uint base, float3 P) {
 }
 
 // AVSM 면 하나의 투과율이다(UE AVSM_SampleTransmittance의 면 몫 — w ≤ 0이거나 (all(s > 0) ∨ all(s.xy < 1))가
-// 아니면 1, UE 식 그대로 논리합). c = clamp(s.xy·r − 0.5, 0, r − 1)의 정수 4곳을 표본해 frac(c)로 섞는다. vectorized면
-// 2단 벡터, 아니면 이진 탐색이다.
+// 아니면 1, UE 식 그대로 논리합). c = clamp(s.xy·(w, h) − 0.5, 0, (w, h) − 1)의 정수 4곳을 표본해 frac(c)로 섞는다.
+// vectorized면 2단 벡터, 아니면 이진 탐색이다. 광원 맵은 w = h = r, indirection (s + f)·r²·4, 표본 시작 4·r²·Σn + s·r²·S이고,
+// 카메라 맵은 구역 시작 R = 광원 r²·Σn·(4 + S(광원 M))에서 indirection R, 표본 시작 R + 4·w·h다.
 float HeterogeneousVolumeAvsmFace(uint record, float4 header, float4 header2, uint face, float3 P, bool vectorized) {
     const uint base = HeterogeneousVolumeShadowFaceBase(record, face);
     const float4x4 toShadow = float4x4(HETEROGENEOUS_VOLUME_SHADOW_DATA[base], HETEROGENEOUS_VOLUME_SHADOW_DATA[base + 1u],
@@ -259,21 +266,30 @@ float HeterogeneousVolumeAvsmFace(uint record, float4 header, float4 header2, ui
     }
 
     const float shadowZ = HeterogeneousVolumeShadowDepth(header, base, P);
-    const uint resolution = uint(header.x);
-    const uint pixels = resolution * resolution;
-    const uint maxSampleCount = uint(header2.x);
-    const uint mapSlot = uint(header2.y);
-    const uint slotCount = uint(header2.z);
-    const uint stride = HeterogeneousVolumeAvsmSampleStride(maxSampleCount);
-    // 표본 구역은 indirection(4·r²·Σn) 뒤이고 맵 표본 시작은 s·r²·S다.
-    const uint mapBase = 4u * pixels * slotCount + mapSlot * pixels * stride;
-    const float last = float(resolution) - 1.0;
-    const float2 c = clamp(s.xy * float(resolution) - 0.5, float2(0.0, 0.0), float2(last, last));
+    const uint width = uint(header.x);
+    const uint height = HeterogeneousVolumeShadowCamera(header) ? uint(header.w) : width;
+    const uint pixels = width * height;
+    const uint stride = HeterogeneousVolumeAvsmSampleStride(uint(header2.x));
+    uint indirectionBase;
+    uint mapBase;
+    if (HeterogeneousVolumeShadowCamera(header)) {
+        const uint lightPixels = uint(header2.y) * uint(header2.y);
+        indirectionBase = lightPixels * uint(header2.z) * (4u + HeterogeneousVolumeAvsmSampleStride(uint(header2.w)));
+        mapBase = indirectionBase + 4u * pixels;
+    } else {
+        // 표본 구역은 indirection(4·r²·Σn) 뒤이고 맵 표본 시작은 s·r²·S다.
+        const uint mapSlot = uint(header2.y);
+        indirectionBase = (mapSlot + face) * pixels * 4u;
+        mapBase = 4u * pixels * uint(header2.z) + mapSlot * pixels * stride;
+    }
+
+    const float2 last = float2(float(width), float(height)) - 1.0;
+    const float2 c = clamp(s.xy * float2(float(width), float(height)) - 0.5, float2(0.0, 0.0), last);
     const int2 cell = int2(c);
     float values[4];
     [unroll] for (uint corner = 0u; corner < 4u; ++corner) {
-        const int2 at = clamp(cell + int2(corner & 1u, corner >> 1u), int2(0, 0), int2(last, last));
-        const uint indirectionAt = ((mapSlot + face) * pixels + uint(at.y) * resolution + uint(at.x)) * 4u;
+        const int2 at = clamp(cell + int2(corner & 1u, corner >> 1u), int2(0, 0), int2(last));
+        const uint indirectionAt = indirectionBase + (uint(at.y) * width + uint(at.x)) * 4u;
         values[corner] = vectorized ? HeterogeneousVolumeAvsmSampleVectorized(indirectionAt, mapBase, shadowZ)
                                     : HeterogeneousVolumeAvsmSampleBinary(indirectionAt, mapBase, shadowZ);
     }
@@ -281,6 +297,15 @@ float HeterogeneousVolumeAvsmFace(uint record, float4 header, float4 header2, ui
     const float2 w = c - floor(c);
     return lerp(lerp(values[0], values[1], w.x), lerp(values[2], values[3], w.x), w.y);
 }
+
+// 반투명 합성 카메라 맵의 점 P(translated world)의 투과율이다(47.5e절 HV6c1 — UE AVSM_SampleTransmittance(카메라 맵, P,
+// 카메라): 면 하나, ShadowZ = |P − 카메라|, 이진 탐색). record는 카메라 기록 위치다.
+float SampleHeterogeneousVolumeCameraMap(uint record, float3 P) {
+    return HeterogeneousVolumeAvsmFace(record, HETEROGENEOUS_VOLUME_SHADOW_DATA[record],
+                                       HETEROGENEOUS_VOLUME_SHADOW_DATA[record + 1u], 0u, P, false);
+}
+
+#if defined(HETEROGENEOUS_VOLUME_SHADOW_MAPS) && defined(HETEROGENEOUS_VOLUME_SHADOW_SAMPLER)
 
 // Beer 면 하나의 투과율이다(UE BeerShadowMap_SampleTransmittance의 면 몫 — 경계 밖·w ≤ 0이면 1). 배열 텍셀 좌표 c의 정수
 // 4곳을 텍셀 모서리 bilinear로 읽고 각각 보간한 뒤 frac(c)로 섞는다. 읽는 x는 n·r − 0.5 이하다(배열 폭이 더 넓을 수 있다).
@@ -386,4 +411,5 @@ float SampleHeterogeneousVolumeShadow(uint record, float3 P) {
     return SampleHeterogeneousVolumeShadowMode(record, P, false);
 }
 
+#endif
 #endif

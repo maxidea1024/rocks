@@ -837,6 +837,10 @@ private:
     uint32 lastHeterogeneousVolumeShadowSetupFailures_ = 0;
     // 직전 프레임의 표본 자리 한도로 뺀 AVSM 맵 수다(바뀔 때 Warning 한 번 — 47.5e절 HV6b).
     uint32 lastHeterogeneousVolumeAvsmTooLarge_ = 0;
+    // 반투명 합성 카메라 맵 경고(47.5e절 HV6c1 — 종류 0·설정 실패는 한 번, 한도 넘침은 바뀔 때)다.
+    bool heterogeneousVolumeCameraTypeReported_ = false;
+    bool heterogeneousVolumeCameraSetupReported_ = false;
+    uint32 lastHeterogeneousVolumeCameraTooLarge_ = 0;
 };
 
 } // namespace rocks::render

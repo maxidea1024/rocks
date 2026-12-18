@@ -428,6 +428,147 @@ float HeterogeneousVolumeShadowLodFactor(const HeterogeneousVolumeSettings& sett
     return HeterogeneousVolumeLodFactor(lod, bias);
 }
 
+bool HeterogeneousVolumeCompositeAfterTranslucency(
+    const HeterogeneousVolumeSettings& settings) noexcept {
+    return !settings.translucencyComposite || math::Clamp(settings.composition, 0, 1) == 1;
+}
+
+bool HeterogeneousVolumeBeerCameraMap(const HeterogeneousVolumeSettings& settings) noexcept {
+    return settings.translucencyComposite && math::Clamp(settings.translucencyType, 0, 1) == 1;
+}
+
+Result<HeterogeneousVolumeCameraMapSetup>
+SetupHeterogeneousVolumeCameraMap(const HeterogeneousVolumeSettings& settings,
+                                  const RenderView& view) noexcept {
+    using SetupResult = Result<HeterogeneousVolumeCameraMapSetup>;
+    const IntVec2 size = HeterogeneousVolumeDownsampledSize(
+        view.renderSize, HeterogeneousVolumeDownsampleFactor(settings));
+    const double p00 = view.viewToClip.At(0, 0);
+    // 직교 view는 만들지 않는다(UE는 원근 행렬만 만든다 — 47.5e절 결정).
+    if (size.x <= 0 || size.y <= 0 || view.viewToClip.At(2, 3) == 0.0 || !(p00 > 0.0)) {
+        return SetupResult::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto perspective = TryMakePerspective(
+        PlatformMath::Atan(1.0 / p00), static_cast<double>(size.x), static_cast<double>(size.y),
+        1.0, static_cast<double>(settings.maxTraceDistance), DepthRange::Standard);
+    if (!perspective) {
+        return SetupResult::Failure(ErrorCode::InvalidArgument);
+    }
+
+    HeterogeneousVolumeCameraMapSetup camera;
+    camera.width = size.x;
+    camera.height = size.y;
+    const Mat4d matrix = view.translatedWorldToView * perspective.Value() * ShadowScreenMatrix();
+    auto inverse = matrix.TryInverse();
+    if (!inverse) {
+        return SetupResult::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 원점은 카메라(translated 원점)다: Beer 카메라 데이터 T가 카메라에서 잰 거리다(UE
+    // ShadowToTranslatedWorld.GetOrigin()은 투영 역행렬의 이동 행이라 카메라 옆 약 1 cm 점 —
+    // 47.5e절 결정).
+    camera.face.translatedWorldToShadow = matrix;
+    camera.face.shadowToTranslatedWorld = inverse.Value();
+    camera.face.translatedOrigin = Vec3d();
+    camera.face.plane = Vector4<double>(0.0, 0.0, 0.0, 0.0);
+    camera.face.splitDepths = Vector4<double>(0.0, 0.0, 0.0, 0.0);
+    return camera;
+}
+
+void PackHeterogeneousVolumeCameraRecord(const HeterogeneousVolumeCameraMapSetup& camera,
+                                         uint32 lightResolution, uint32 lightFaceSlots,
+                                         uint32 lightSampleCount,
+                                         shader::ShaderFloat4* out) noexcept {
+    HeterogeneousVolumeShadowMapSetup setup;
+    setup.faceCount = 1;
+    setup.resolution = camera.width;
+    setup.faces[0] = camera.face;
+    HeterogeneousVolumeShadowRecordPlace place;
+    place.avsm = true;
+    place.maxSampleCount = HeterogeneousVolumeBeerCameraSampleCount;
+    PackHeterogeneousVolumeShadowRecord(setup, place, out);
+    out[0] = shader::ShaderFloat4{
+        static_cast<float>(camera.width), 1.0f,
+        static_cast<float>(HeterogeneousVolumeShadowFlagAvsm | HeterogeneousVolumeShadowFlagCamera),
+        static_cast<float>(camera.height)};
+    out[1] = shader::ShaderFloat4{static_cast<float>(HeterogeneousVolumeBeerCameraSampleCount),
+                                  static_cast<float>(lightResolution),
+                                  static_cast<float>(lightFaceSlots),
+                                  static_cast<float>(lightSampleCount)};
+}
+
+void BuildHeterogeneousVolumeCameraMap(const HeterogeneousVolumeSettings& settings,
+                                       const RenderView& view, bool wanted,
+                                       HeterogeneousVolumeShadowView& out) noexcept {
+    out.cameraWanted = false;
+    out.camera = HeterogeneousVolumeCameraMapSetup{};
+    out.cameraRecordOffset = -1;
+    out.cameraUnsupportedType = 0;
+    out.cameraSetupFailures = 0;
+    out.cameraTooLarge = 0;
+    if (!wanted || !settings.translucencyComposite) {
+        return;
+    }
+
+    // 종류 0(AVSM 카메라 맵)은 47.5e절 HV6c2다 — 조용히 Beer로 바꾸지 않는다.
+    if (!HeterogeneousVolumeBeerCameraMap(settings)) {
+        out.cameraUnsupportedType = 1;
+        return;
+    }
+
+    auto camera = SetupHeterogeneousVolumeCameraMap(settings, view);
+    if (!camera) {
+        out.cameraSetupFailures = 1;
+        return;
+    }
+
+    out.camera = camera.Value();
+    out.cameraWanted = true;
+}
+
+shader::ShaderFloat4
+HeterogeneousVolumeOnTranslucentConstants(const HeterogeneousVolumeSettings& settings,
+                                          const RenderView& view,
+                                          const HeterogeneousVolumeShadowView& maps) noexcept {
+    if (maps.cameraRecordOffset < 0) {
+        return shader::ShaderFloat4{0.0f, 0.0f, 0.0f, 0.0f};
+    }
+
+    const int32 factor = HeterogeneousVolumeDownsampleFactor(settings);
+    const IntVec2 target = HeterogeneousVolumeDownsampledSize(
+        IntVec2(view.renderSize.x + view.viewRectMin.x, view.renderSize.y + view.viewRectMin.y),
+        factor);
+    const double width = static_cast<double>(factor) * math::Max(target.x, 1);
+    const double height = static_cast<double>(factor) * math::Max(target.y, 1);
+    return shader::ShaderFloat4{
+        static_cast<float>(maps.cameraRecordOffset), static_cast<float>(1.0 / width),
+        static_cast<float>(1.0 / height),
+        settings.refractionUseAvsm ? settings.refractionTransmittanceThreshold : 0.0f};
+}
+
+uint64
+HeterogeneousVolumeAvsmLightRegionElements(const HeterogeneousVolumeShadowView& maps) noexcept {
+    if (!maps.avsm) {
+        return 0;
+    }
+
+    const uint64 resolution = static_cast<uint64>(math::Max(maps.resolution, 0));
+    return resolution * resolution * maps.faceSlotCount *
+           (4u + HeterogeneousVolumeAvsmSampleStride(maps.maxSampleCount));
+}
+
+uint64 HeterogeneousVolumeAvsmViewElements(const HeterogeneousVolumeShadowView& maps) noexcept {
+    uint64 elements = HeterogeneousVolumeAvsmLightRegionElements(maps);
+    if (maps.cameraRecordOffset >= 0) {
+        elements +=
+            static_cast<uint64>(maps.camera.width) * static_cast<uint64>(maps.camera.height) *
+            (4u + HeterogeneousVolumeAvsmSampleStride(HeterogeneousVolumeBeerCameraSampleCount));
+    }
+
+    return elements;
+}
+
 uint32 HeterogeneousVolumeAvsmSampleCount(const HeterogeneousVolumeSettings& settings) noexcept {
     return static_cast<uint32>(math::Clamp(
         settings.shadowMaxSampleCount, static_cast<int32>(HeterogeneousVolumeAvsmMinSampleCount),
@@ -693,6 +834,35 @@ Result<void> AppendHeterogeneousVolumeShadowRecords(HeterogeneousVolumeShadowVie
                 forwardLightData[static_cast<usize>(map.recordOffset) + 1].z =
                     static_cast<float>(maps.faceSlotCount);
             }
+        }
+    }
+
+    // 반투명 합성 카메라 기록(47.5e절 HV6c1 — 광원 기록 뒤)이다.
+    maps.cameraRecordOffset = -1;
+    maps.cameraTooLarge = 0;
+    if (maps.cameraWanted) {
+        const uint64 pixels =
+            static_cast<uint64>(maps.camera.width) * static_cast<uint64>(maps.camera.height);
+        const uint64 cameraStride =
+            HeterogeneousVolumeAvsmSampleStride(HeterogeneousVolumeBeerCameraSampleCount);
+        const usize at = forwardLightData.Size();
+        if (pixels * cameraStride > HeterogeneousVolumeAvsmMaxMapSamples ||
+            HeterogeneousVolumeAvsmLightRegionElements(maps) + pixels * (4u + cameraStride) >
+                maxEntries ||
+            at + HeterogeneousVolumeCameraRecordFloat4Count > maxEntries) {
+            maps.cameraTooLarge = 1;
+        } else {
+            if (auto resized =
+                    forwardLightData.TryResize(at + HeterogeneousVolumeCameraRecordFloat4Count);
+                !resized) {
+                return resized;
+            }
+
+            PackHeterogeneousVolumeCameraRecord(
+                maps.camera, maps.avsm ? static_cast<uint32>(maps.resolution) : 0u,
+                maps.avsm ? maps.faceSlotCount : 0u, maps.avsm ? maps.maxSampleCount : 0u,
+                &forwardLightData[at]);
+            maps.cameraRecordOffset = static_cast<int32>(at);
         }
     }
 

@@ -798,6 +798,44 @@ constinit CVar<int32> HeterogeneousVolumesLightingCacheUseAvsmVar =
               "marching shadow rays (UE r.HeterogeneousVolumes.LightingCache.UseAVSM).")
         .Range(0, 1);
 
+// 반투명 합성(Renderer 47.5e절 HV6c1 — UE 같은 이름·기본값)이다.
+constinit CVar<int32> TranslucencyHeterogeneousVolumesVar =
+    cvar::Var("render.translucency.heterogeneous_volumes", 0)
+        .Help("Composite heterogeneous volumes with translucency: translucent surfaces read a "
+              "camera transmittance map of the volumes (UE r.Translucency.HeterogeneousVolumes).")
+        .Range(0, 1);
+
+constinit CVar<int32> TranslucencyHeterogeneousVolumesTypeVar =
+    cvar::Var("render.translucency.heterogeneous_volumes.type", 1)
+        .Help("Camera map type for compositing heterogeneous volumes with translucency: 0 "
+              "adaptive volumetric shadow map, 1 Beer shadow map (UE "
+              "r.Translucency.HeterogeneousVolumes.Type).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesCompositionVar =
+    cvar::Var("render.heterogeneous_volumes.composition", 0)
+        .Help("Heterogeneous volume composition order when composited with translucency: 0 "
+              "before translucency, 1 after; without translucency compositing volumes always "
+              "compose after translucency (UE r.HeterogeneousVolumes.Composition).")
+        .Range(0, 1);
+
+constinit CVar<int32> HeterogeneousVolumesRefractionUseAvsmVar =
+    cvar::Var("render.heterogeneous_volumes.composite_with_translucency.refraction.use_avsm", 1)
+        .Help("Refraction is accumulated only where the heterogeneous volume camera map "
+              "transmittance reaches the threshold (UE "
+              "r.HeterogeneousVolumes.CompositeWithTranslucency.Refraction.UseAVSM).")
+        .Range(0, 1);
+
+constinit CVar<float> HeterogeneousVolumesRefractionTransmittanceThresholdVar =
+    cvar::Var("render.heterogeneous_volumes.composite_with_translucency.refraction."
+              "transmittance_threshold",
+              0.9f)
+        .Help("Minimum heterogeneous volume camera map transmittance at which refraction is "
+              "accumulated (UE "
+              "r.HeterogeneousVolumes.CompositeWithTranslucency.Refraction."
+              "TransmittanceThreshold).")
+        .Range(0.0f, 1.0f);
+
 constinit CVar<int32> VolumetricCloudApplyFogLateVar =
     cvar::Var("render.volumetric_cloud.apply_fog_late", 1)
         .Help("Apply the height fog, local fog volumes and volumetric fog over clouds when "
@@ -1437,6 +1475,12 @@ HeterogeneousVolumeSettings HeterogeneousVolumeSettingsFromCVars() noexcept {
         HeterogeneousVolumesShadowsRelativeErrorThresholdVar.Get();
     settings.shadowUseAvsmCompression = HeterogeneousVolumesShadowsUseAvsmCompressionVar.Get() != 0;
     settings.lightingCacheUseAvsm = HeterogeneousVolumesLightingCacheUseAvsmVar.Get() != 0;
+    settings.translucencyComposite = TranslucencyHeterogeneousVolumesVar.Get() != 0;
+    settings.translucencyType = TranslucencyHeterogeneousVolumesTypeVar.Get();
+    settings.composition = HeterogeneousVolumesCompositionVar.Get();
+    settings.refractionUseAvsm = HeterogeneousVolumesRefractionUseAvsmVar.Get() != 0;
+    settings.refractionTransmittanceThreshold =
+        HeterogeneousVolumesRefractionTransmittanceThresholdVar.Get();
     return settings;
 }
 

@@ -14,16 +14,19 @@
 // 이종 볼륨 하나(해상도 16³, pivot 중심, world 중심 (2100, 0, 0), local unit = 37.5 cm — world 반
 // 크기 300)를 둔다. 해(위)는 그림자 맵 없이 볼륨 그림자만 켠다. 그림자 run 둘(47.5e절 HV6a)은 같은
 // world box를 local 범위 128(local unit = 600/256 cm — 광선이 box를 지나는 local 길이 256)로
-// 두고, 그 아래 DefaultLit 바닥(M_LitOccluded — 윗면 z −900)과 그림자 맵을 켠 해를 더한다.
+// 두고, 그 아래 DefaultLit 바닥(M_LitOccluded — 윗면 z −900)과 그림자 맵을 켠 해를 더한다. 반투명
+// run 둘(47.5e절 HV6c1)은 볼륨 앞(x 1000)에 Unlit 반투명 판(M_TranslucentCloudFogging — 발광
+// (0.2, 0.3, 0.4), opacity 0.5)을 둔다.
 namespace sandbox {
 
-inline constexpr rocks::uint32 HeterogeneousVolumeSceneRunCount = 12;
+inline constexpr rocks::uint32 HeterogeneousVolumeSceneRunCount = 14;
 
 // run 종류다: 볼륨 없음(기준), 볼륨(Deferred — 기본 조명 캐시 in-scattering), show flag 끔,
 // Forward+ view, 숨긴 볼륨, 조명 캐시 끔(방식 0), 투과율 캐시(방식 1 — 47.5c절 HV3), 축소 2(업샘플
 // bilinear·필터 Gaussian 3×3 — 47.5d절 HV5), 바닥 위 볼륨 그림자 켬·끔(47.5e절 HV6a), AVSM
-// 그림자 맵(방식 0)·AVSM 그림자 맵과 조명 캐시 자기 그림자(47.5e절 HV6b). runner는 jitter·CLOD를
-// 끈다(CPU 참조와 같은 step).
+// 그림자 맵(방식 0)·AVSM 그림자 맵과 조명 캐시 자기 그림자(47.5e절 HV6b), 볼륨 앞 반투명 판의
+// 반투명 합성 끔·켬(47.5e절 HV6c1 — 끔은 볼륨을 반투명 뒤에 합성, 켬은 Beer 카메라 맵·반투명 앞
+// 합성). runner는 jitter·CLOD를 끈다(CPU 참조와 같은 step).
 enum class HeterogeneousVolumeSceneMode : rocks::uint8 {
     NoVolume,
     Volume,
@@ -36,7 +39,9 @@ enum class HeterogeneousVolumeSceneMode : rocks::uint8 {
     Shadow,
     ShadowOff,
     ShadowAvsm,
-    SelfShadowAvsm
+    SelfShadowAvsm,
+    TranslucentFront,
+    TranslucentFrontComposite
 };
 
 // run의 조명 캐시 방식 값이다(scalability Cinematic에서 — 47.5c절).
@@ -53,6 +58,10 @@ inline const rocks::Vec3d HeterogeneousVolumeSceneFloorCenter(2100.0, 0.0, -910.
 inline const rocks::Vec3d HeterogeneousVolumeSceneFloorHalf(1500.0, 1500.0, 10.0);
 rocks::render::RenderLightDesc
 HeterogeneousVolumeSceneSun(HeterogeneousVolumeSceneMode mode) noexcept;
+// 반투명 run(볼륨 앞 판)인가와 판(Unlit 반투명 상자 — 앞면 x 995, 반 크기 y·z 400)이다.
+bool HeterogeneousVolumeSceneTranslucentRun(HeterogeneousVolumeSceneMode mode) noexcept;
+inline const rocks::Vec3d HeterogeneousVolumeScenePlaneCenter(1000.0, 0.0, 0.0);
+inline const rocks::Vec3d HeterogeneousVolumeScenePlaneHalf(5.0, 400.0, 400.0);
 // run의 볼륨이다(그림자 run은 world box가 같고 local 범위 128, castShadow).
 rocks::render::RenderHeterogeneousVolumeDesc
 HeterogeneousVolumeSceneVolume(rocks::render::RenderMaterialId material, bool visible,
@@ -80,7 +89,8 @@ using HeterogeneousVolumeSceneCheck = void (*)(bool, const char*) noexcept;
 // 볼륨 없는 run과 같다, (4) 그림자 run의 볼륨 밑 바닥 픽셀 ÷ 그림자 끈 run의 같은 픽셀이 CPU 참조
 // 투과율 exp(−σ·256)과 3e−2 안이고, 그림자 밖 바닥 픽셀의 비는 1과 1e−2 안이다(AVSM run 둘도
 // 같다), (5) AVSM 자기 그림자 run의 가운데 픽셀은 행진 자기 그림자(그림자 끈 run)와 상대 3e−2
-// 안이다.
+// 안이다. (6) 반투명 합성 끔 run의 가운데 픽셀은 볼륨 run + T·α·E(볼륨을 판 뒤에 합성 — T는 가운데
+// 광선의 CPU 투과율), 켬 run은 α·E + (1 − α)·볼륨 run(판이 볼륨 앞)과 상대 1e−2 안이다.
 void CheckHeterogeneousVolumeScene(
     const HeterogeneousVolumeSceneReadback (&runs)[HeterogeneousVolumeSceneRunCount],
     HeterogeneousVolumeSceneCheck check) noexcept;

@@ -11,6 +11,11 @@
 #define MATERIAL_SUPPLY_SCENE 1
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
 #include "/Engine/Private/Distortion/DistortionCommon.rsh"
+// 이종 볼륨 반투명 합성 카메라 맵(47.5e절 HV6c1 — Fog 상수 heterogeneousVolumeOnTranslucent)이다.
+#include "/Engine/Generated/RendererShaders/HeightFogConstants.rsh"
+#define HETEROGENEOUS_VOLUME_SHADOW_DATA forwardLight_lightData
+#define HETEROGENEOUS_VOLUME_SHADOW_AVSM heterogeneousVolumeShadowAvsm
+#include "/Engine/Private/HeterogeneousVolumes/HeterogeneousVolumeShadowSampling.rsh"
 // 하늘(장면 깊이 0)의 view 깊이다(깊이 가중이 1이 되는 큰 값).
 #define DISTORTION_SKY_VIEW_DEPTH 3.0e38
 
@@ -31,6 +36,14 @@ float4 DistortionPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFro
     // 불투명 깊이보다 뒤(reversed-Z — 작은 값)면 버린다.
     const float sceneDeviceDepth = sceneDepth.Load(int3(int2(inputs.svPosition.xy), 0));
     clip(inputs.svPosition.z - sceneDeviceDepth);
+    // 앞 이종 볼륨 투과율이 문턱보다 작으면 굴절하지 않는다(47.5e절 HV6c1 — UE
+    // r.HeterogeneousVolumes.CompositeWithTranslucency.Refraction.UseAVSM·TransmittanceThreshold, 카메라 맵이 있고
+    // 문턱이 양수일 때만).
+    if (heterogeneousVolumeOnTranslucent.y > 0.0 && heterogeneousVolumeOnTranslucent.w > 0.0 &&
+        SampleHeterogeneousVolumeCameraMap(uint(heterogeneousVolumeOnTranslucent.x), inputs.translatedWorldPosition) <
+            heterogeneousVolumeOnTranslucent.w) {
+        discard;
+    }
     const float3 viewNormal = normalize(mul(float4(inputs.pixelNormal, 0.0), translatedWorldToView).xyz);
     float iorFromF0 = 1.0;
 #if MATERIAL_REFRACTION_INDEX_OF_REFRACTION_FROM_F0

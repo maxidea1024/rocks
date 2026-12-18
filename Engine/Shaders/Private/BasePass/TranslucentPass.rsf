@@ -121,6 +121,21 @@ VertexInputVaryings TranslucentVertex(VertexInputAttributes input, uint instance
     return varyings;
 }
 
+// 안개(rgb 노출 배율 곱하기 전, a 투과율) 위에 자기 앞 이종 볼륨을 덮는다(47.5e절 HV6c1 — UE BasePassPixelShader
+// 반투명 HeterogeneousVolumes 합성, CPU 참조 Renderer/HeterogeneousVolumeAvsm.h HeterogeneousVolumeTranslucentFog).
+// T는 카메라 맵의 이 점 투과율, 휘도 (L, a)는 픽셀 위치 × UV 배율(Fog 칸 yz)에서 읽는다: 가중 w = saturate((1 − T)·
+// SafeRcp(1 − a)), 결과 = (L·w + 안개 rgb·T, 안개 a·T)다.
+float4 HeterogeneousVolumeOverTranslucentFog(float4 fog, float2 svPosition, float3 translatedWorldPosition) {
+    float4 radiance = heterogeneousVolumeOnTranslucentRadiance.SampleLevel(
+        heterogeneousVolumeOnTranslucentRadianceSampler, svPosition * heterogeneousVolumeOnTranslucent.yz, 0.0);
+    radiance.rgb /= preExposure;
+    const float transmittance =
+        SampleHeterogeneousVolumeCameraMap(uint(heterogeneousVolumeOnTranslucent.x), translatedWorldPosition);
+    const float opacity = 1.0 - radiance.a;
+    const float weight = saturate((1.0 - transmittance) * (opacity != 0.0 ? 1.0 / opacity : 0.0));
+    return float4(radiance.rgb * weight + fog.rgb * transmittance, fog.a * transmittance);
+}
+
 #if MATERIAL_CLOUD_FOGGING
 // 안개(rgb 노출 배율 곱하기 전, a 투과율) 위에 자기 앞 구름을 덮는다(44.5f절 VC6h2 — UE
 // GetCloudLuminanceTransmittanceOverFog, VolumetricCloudCommon.ush:76–117). viewUv는 view 안 UV,
@@ -169,6 +184,10 @@ float4 TranslucentFog(MaterialInputs inputs) {
 
     fog = CombineVolumetricFog(fog, inputs.svPosition.xy - viewRectMin, dot(inputs.translatedWorldPosition, viewForward),
                                length(inputs.translatedWorldPosition));
+    // 반투명 위 이종 볼륨(47.5e절 HV6c1)은 카메라 맵을 만든 view만이다(UV 배율 칸 — 볼륨 안개 뒤·구름 앞).
+    if (heterogeneousVolumeOnTranslucent.y > 0.0) {
+        fog = HeterogeneousVolumeOverTranslucentFog(fog, inputs.svPosition.xy, inputs.translatedWorldPosition);
+    }
 #if MATERIAL_CLOUD_FOGGING
     // 반투명 위 구름(44.5f절 VC6h2)은 볼륨 렌더 타깃으로 구름을 그린 view만이다(적용 칸).
     if (cloudOnTranslucent.x > 0.0) {

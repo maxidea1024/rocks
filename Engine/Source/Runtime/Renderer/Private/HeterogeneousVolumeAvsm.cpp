@@ -341,6 +341,39 @@ void HeterogeneousVolumeAvsmCompress(const HeterogeneousVolumeAvsmList& list, ui
     }
 }
 
+void ConvertHeterogeneousVolumeBeerToAvsm(const HeterogeneousVolumeBeerTexel& texel,
+                                          uint32 pixelOffset, uint32 (&indirection)[4],
+                                          Span<uint32> samples) noexcept {
+    HeterogeneousVolumeAvsmIndirection unpacked;
+    unpacked.pixelOffset = pixelOffset;
+    unpacked.sampleCount = static_cast<int32>(HeterogeneousVolumeBeerCameraSampleCount);
+    unpacked.beginX = texel.t0;
+    unpacked.endX = texel.t1;
+    PackHeterogeneousVolumeAvsmIndirection(unpacked, indirection);
+    const uint32 first = PackHeterogeneousVolumeAvsmSample({texel.t0, texel.tau0}, unpacked);
+    const uint32 last = PackHeterogeneousVolumeAvsmSample({texel.t1, texel.tau1}, unpacked);
+    const uint32 stride =
+        HeterogeneousVolumeAvsmSampleStride(HeterogeneousVolumeBeerCameraSampleCount);
+    for (uint32 index = 0; index < stride; ++index) {
+        const usize at = static_cast<usize>(pixelOffset) + index;
+        if (at < samples.Size()) {
+            samples[at] = index == 0 ? first : last;
+        }
+    }
+}
+
+Vector4<double> HeterogeneousVolumeTranslucentFog(const Vector4<double>& fog, const Vec3d& radiance,
+                                                  double radianceAlpha,
+                                                  double transmittance) noexcept {
+    // UE SafeRcp(0) = 0이다.
+    const double opacity = 1.0 - radianceAlpha;
+    const double weight =
+        math::Clamp((1.0 - transmittance) * (opacity != 0.0 ? 1.0 / opacity : 0.0), 0.0, 1.0);
+    return Vector4<double>(radiance.x * weight + fog.x * transmittance,
+                           radiance.y * weight + fog.y * transmittance,
+                           radiance.z * weight + fog.z * transmittance, fog.w * transmittance);
+}
+
 float HeterogeneousVolumeAvsmInterpolate(HeterogeneousVolumeAvsmSample a,
                                          HeterogeneousVolumeAvsmSample b, float z) noexcept {
     if (a.tau <= 0.0f) {

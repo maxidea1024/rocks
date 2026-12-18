@@ -36,6 +36,9 @@ constexpr double SceneHvSameTolerance = 1.0e-4;
 constexpr double SceneHvShadowTolerance = 3.0e-2;
 constexpr double SceneHvLitTolerance = 1.0e-2;
 constexpr double SceneHvLitOffsetY = 700.0;
+// 반투명 판(원본 M_TranslucentCloudFogging)의 발광·opacity다.
+const rocks::Vec3d SceneHvPlaneEmissive(0.2, 0.3, 0.4);
+constexpr double SceneHvPlaneOpacity = 0.5;
 
 double SceneHvHalfAt(const rocks::Array<rocks::uint8>& bytes, rocks::usize index) noexcept {
     rocks::uint16 half = 0;
@@ -209,6 +212,11 @@ bool HeterogeneousVolumeSceneShadowRun(HeterogeneousVolumeSceneMode mode) noexce
            mode == HeterogeneousVolumeSceneMode::SelfShadowAvsm;
 }
 
+bool HeterogeneousVolumeSceneTranslucentRun(HeterogeneousVolumeSceneMode mode) noexcept {
+    return mode == HeterogeneousVolumeSceneMode::TranslucentFront ||
+           mode == HeterogeneousVolumeSceneMode::TranslucentFrontComposite;
+}
+
 rocks::render::RenderLightDesc
 HeterogeneousVolumeSceneSun(HeterogeneousVolumeSceneMode mode) noexcept {
     rocks::render::RenderLightDesc light;
@@ -373,6 +381,33 @@ void CheckHeterogeneousVolumeScene(
           "scene HV AVSM self-shadow matches the marched self-shadow at the center");
     printf("    scene HV AVSM self-shadow: center (%.5f, %.5f, %.5f) marched (%.5f, %.5f, %.5f)\n",
            sampled.x, sampled.y, sampled.z, marched.x, marched.y, marched.z);
+    // (6) 반투명 합성(47.5e절 HV6c1)이다. 가운데 광선은 box(local 반 크기 8)를 곧게 지난다(투과율
+    // exp(−σ·16)).
+    const rocks::Vec3d volumeCenter = SceneHvPixel(volume, SceneHvCenterPixel, SceneHvCenterPixel);
+    const double centerTransmittance =
+        exp(-static_cast<double>(SceneHvExtinction) * HeterogeneousVolumeSceneResolution);
+    const rocks::Vec3d plane =
+        SceneHvPlaneEmissive * (SceneHvPlaneOpacity * volume.view.preExposure);
+    const struct {
+        const HeterogeneousVolumeSceneReadback* run;
+        rocks::Vec3d expected;
+        const char* what;
+    } translucentRuns[] = {
+        {&runs[12], volumeCenter + plane * centerTransmittance,
+         "scene HV without translucency compositing composes the volume over the plane in front"},
+        {&runs[13], plane + volumeCenter * (1.0 - SceneHvPlaneOpacity),
+         "scene HV composited with translucency keeps the plane in front of the volume"}};
+    for (const auto& entry : translucentRuns) {
+        const rocks::Vec3d pixel = SceneHvPixel(*entry.run, SceneHvCenterPixel, SceneHvCenterPixel);
+        check(
+            SceneHvNear(pixel, entry.expected, SceneHvRelativeTolerance, SceneHvAbsoluteTolerance),
+            entry.what);
+        printf("    scene HV translucency (mode %u): center (%.5f, %.5f, %.5f) expected (%.5f, "
+               "%.5f, %.5f)\n",
+               static_cast<unsigned>(entry.run->mode), pixel.x, pixel.y, pixel.z, entry.expected.x,
+               entry.expected.y, entry.expected.z);
+    }
+
     printf("    scene HV: center (%.5f, %.5f, %.5f) CPU (%.5f, %.5f, %.5f), far pixels %u\n",
            actual.x, actual.y, actual.z, expected.x, expected.y, expected.z, farPixels);
 }

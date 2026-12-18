@@ -607,4 +607,179 @@ TEST(Renderer_HeterogeneousVolumeBeer) {
     CHECK(Near(sampleAt(6000.0), 0.2, 1.0e-6));
 }
 
+// 반투명 합성(47.5e절 HV6c1)이다: CVar 기본값·대입, 합성 자리·Beer 카메라 맵 판정(clamp), 카메라
+// 맵 설정(중앙·방향·직교 실패·합성 끔), 기록 배치, 붙이기(광원 구역 뒤 카메라 구역·한도), Fog 칸.
+TEST(Renderer_HeterogeneousVolumeCameraMap) {
+    {
+        test::config::ConfigFixture fixture(test::config::DevelopmentRules());
+        config::ConfigContext& context = fixture.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        const HeterogeneousVolumeSettings volume = render::HeterogeneousVolumeSettingsFromCVars();
+        CHECK(!volume.translucencyComposite && volume.translucencyType == 1 &&
+              volume.composition == 0 && volume.refractionUseAvsm &&
+              volume.refractionTransmittanceThreshold == 0.9f);
+    }
+
+    {
+        test::config::ConfigFixture fixture(test::config::DevelopmentRules());
+        config::ConfigContext& context = fixture.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        const char* const assignments[][2] = {
+            {"render.translucency.heterogeneous_volumes", "1"},
+            {"render.translucency.heterogeneous_volumes.type", "0"},
+            {"render.heterogeneous_volumes.composition", "1"},
+            {"render.heterogeneous_volumes.composite_with_translucency.refraction.use_avsm", "0"},
+            {"render.heterogeneous_volumes.composite_with_translucency.refraction."
+             "transmittance_threshold",
+             "0.5"}};
+        for (const auto& assignment : assignments) {
+            REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
+                                          assignment[1]));
+        }
+
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        const HeterogeneousVolumeSettings volume = render::HeterogeneousVolumeSettingsFromCVars();
+        CHECK(volume.translucencyComposite && volume.translucencyType == 0 &&
+              volume.composition == 1 && !volume.refractionUseAvsm &&
+              volume.refractionTransmittanceThreshold == 0.5f);
+    }
+
+    // 합성 자리: 합성이 꺼져 있으면 composition과 무관하게 반투명 뒤, 켜져 있으면
+    // clamp(composition, 0, 1) = 1이 뒤다. Beer 카메라 맵은 합성 켬 ∧ clamp(종류, 0, 1) = 1이다.
+    HeterogeneousVolumeSettings settings;
+    CHECK(render::HeterogeneousVolumeCompositeAfterTranslucency(settings));
+    CHECK(!render::HeterogeneousVolumeBeerCameraMap(settings));
+    settings.translucencyComposite = true;
+    CHECK(!render::HeterogeneousVolumeCompositeAfterTranslucency(settings));
+    CHECK(render::HeterogeneousVolumeBeerCameraMap(settings));
+    settings.composition = 5;
+    CHECK(render::HeterogeneousVolumeCompositeAfterTranslucency(settings));
+    settings.composition = -3;
+    CHECK(!render::HeterogeneousVolumeCompositeAfterTranslucency(settings));
+    settings.translucencyType = 7;
+    CHECK(render::HeterogeneousVolumeBeerCameraMap(settings));
+    settings.translucencyType = -1;
+    CHECK(!render::HeterogeneousVolumeBeerCameraMap(settings));
+    settings.translucencyType = 1;
+    settings.composition = 0;
+
+    // 카메라 맵 설정: 크기는 ceil(render ÷ f), 앞 중앙이 (0.5, 0.5), 오른쪽(+Y)은 u가 크고 위(+Z)는
+    // v가 작다. 원점은 카메라(translated 0)다.
+    settings.downsampleFactor = 2.0f;
+    const render::RenderView view = MakeView();
+    auto camera = render::SetupHeterogeneousVolumeCameraMap(settings, view);
+    REQUIRE(camera);
+    CHECK(camera.Value().width == 640 && camera.Value().height == 360);
+    const render::HeterogeneousVolumeShadowFace& face = camera.Value().face;
+    const Vec3d center = Project(face, Vec3d(1000.0, 0.0, 0.0));
+    CHECK(Near(center.x, 0.5, 1.0e-9) && Near(center.y, 0.5, 1.0e-9));
+    CHECK(Project(face, Vec3d(1000.0, 300.0, 0.0)).x > 0.5);
+    CHECK(Project(face, Vec3d(1000.0, 0.0, 300.0)).y < 0.5);
+    CHECK(face.translatedOrigin.x == 0.0 && face.translatedOrigin.y == 0.0 &&
+          face.translatedOrigin.z == 0.0);
+    // 90° 수평 시야의 오른쪽 끝은 u = 1이다.
+    CHECK(Near(Project(face, Vec3d(1000.0, 1000.0, 0.0)).x, 1.0, 1.0e-9));
+
+    // 직교 view는 만들지 않는다(47.5e절 결정).
+    render::ViewDesc orthoDesc;
+    orthoDesc.id = render::ViewId{SlotHandle{0, 1}};
+    orthoDesc.projection = render::ViewProjection::Orthographic;
+    orthoDesc.orthoWidth = 1000.0;
+    orthoDesc.renderSize = IntVec2(1280, 720);
+    orthoDesc.bufferSize = IntVec2(1280, 720);
+    auto orthoView = render::MakeRenderView(orthoDesc);
+    REQUIRE(orthoView);
+    const render::RenderView& ortho = orthoView.Value();
+    CHECK(!render::SetupHeterogeneousVolumeCameraMap(settings, ortho));
+
+    SystemAllocator allocator;
+    render::HeterogeneousVolumeShadowView maps(allocator);
+    render::BuildHeterogeneousVolumeCameraMap(settings, ortho, true, maps);
+    CHECK(!maps.cameraWanted && maps.cameraSetupFailures == 1);
+    // 종류 0(AVSM 카메라 맵 — HV6c2)은 조용히 Beer로 바꾸지 않는다.
+    settings.translucencyType = 0;
+    render::BuildHeterogeneousVolumeCameraMap(settings, view, true, maps);
+    CHECK(!maps.cameraWanted && maps.cameraUnsupportedType == 1 && maps.cameraSetupFailures == 0);
+    settings.translucencyType = 1;
+    // HV를 그리지 않는 view·합성 끔은 만들지 않는다.
+    render::BuildHeterogeneousVolumeCameraMap(settings, view, false, maps);
+    CHECK(!maps.cameraWanted && maps.cameraUnsupportedType == 0);
+    settings.translucencyComposite = false;
+    render::BuildHeterogeneousVolumeCameraMap(settings, view, true, maps);
+    CHECK(!maps.cameraWanted);
+    settings.translucencyComposite = true;
+    render::BuildHeterogeneousVolumeCameraMap(settings, view, true, maps);
+    CHECK(maps.cameraWanted && maps.camera.width == 640 && maps.camera.height == 360);
+
+    // 기록: 머리 (w, 1, AVSM | 카메라, h)와 (2, 광원 r, Σn, 광원 M), 면 하나다.
+    shader::ShaderFloat4 packed[render::HeterogeneousVolumeCameraRecordFloat4Count] = {};
+    render::PackHeterogeneousVolumeCameraRecord(maps.camera, 128, 3, 8, packed);
+    CHECK(render::HeterogeneousVolumeCameraRecordFloat4Count == 13);
+    CHECK(packed[0].x == 640.0f && packed[0].y == 1.0f && packed[0].z == 6.0f &&
+          packed[0].w == 360.0f);
+    CHECK(packed[1].x == 2.0f && packed[1].y == 128.0f && packed[1].z == 3.0f &&
+          packed[1].w == 8.0f);
+    CHECK(packed[2 + 8].x == 0.0f && packed[2 + 8].y == 0.0f && packed[2 + 8].z == 0.0f);
+
+    // 붙이기: 광원 맵이 없으면 카메라 구역이 버퍼 시작(광원 구역 0)이고 원소는 w·h·(4 + 8)다.
+    Array<shader::ShaderFloat4> lightData(allocator);
+    REQUIRE(lightData.TryResize(render::ForwardLightFloat4Count));
+    uint32 dropped = 0;
+    REQUIRE(render::AppendHeterogeneousVolumeShadowRecords(maps, 1u << 24, lightData, dropped));
+    CHECK(maps.cameraRecordOffset == static_cast<int32>(render::ForwardLightFloat4Count) &&
+          maps.cameraTooLarge == 0);
+    CHECK(lightData.Size() == render::ForwardLightFloat4Count + 13);
+    CHECK(render::HeterogeneousVolumeAvsmLightRegionElements(maps) == 0);
+    CHECK(render::HeterogeneousVolumeAvsmViewElements(maps) == 640ull * 360ull * 12ull);
+    CHECK(lightData[render::ForwardLightFloat4Count + 1].y == 0.0f &&
+          lightData[render::ForwardLightFloat4Count + 1].z == 0.0f);
+
+    // Fog 칸: (기록 위치, 1/(f·ceil((render + min) ÷ f)), 문턱 — 굴절 AVSM 끄면 0)이다.
+    shader::ShaderFloat4 onTranslucent =
+        render::HeterogeneousVolumeOnTranslucentConstants(settings, view, maps);
+    CHECK(onTranslucent.x == static_cast<float>(render::ForwardLightFloat4Count));
+    CHECK(Near(onTranslucent.y, 1.0 / 1280.0, 1.0e-9) &&
+          Near(onTranslucent.z, 1.0 / 720.0, 1.0e-9) && onTranslucent.w == 0.9f);
+    // 픽셀 중앙(640, 360)은 UV (0.5, 0.5)다.
+    CHECK(Near(640.0 * onTranslucent.y, 0.5, 1.0e-6) && Near(360.0 * onTranslucent.z, 0.5, 1.0e-6));
+    settings.refractionUseAvsm = false;
+    CHECK(render::HeterogeneousVolumeOnTranslucentConstants(settings, view, maps).w == 0.0f);
+    settings.refractionUseAvsm = true;
+
+    // AVSM 광원 맵(r 128·면 2·M 8 — S 12)이 있으면 카메라 구역은 128²·2·16 원소 뒤다.
+    HeterogeneousVolumeShadowMapSetup lightSetup;
+    lightSetup.faceCount = 2;
+    lightSetup.resolution = 128;
+    render::HeterogeneousVolumeShadowMap lightMap;
+    lightMap.lightIndex = 0;
+    lightMap.setup = lightSetup;
+    REQUIRE(maps.maps.TryPushBack(lightMap));
+    maps.avsm = true;
+    maps.resolution = 128;
+    maps.maxSampleCount = 8;
+    REQUIRE(lightData.TryResize(render::ForwardLightFloat4Count));
+    REQUIRE(render::AppendHeterogeneousVolumeShadowRecords(maps, 1u << 24, lightData, dropped));
+    CHECK(maps.maps[0].recorded &&
+          maps.cameraRecordOffset ==
+              static_cast<int32>(render::ForwardLightFloat4Count + 2 + 2 * 11));
+    CHECK(render::HeterogeneousVolumeAvsmLightRegionElements(maps) ==
+          128ull * 128ull * 2ull * 16ull);
+    CHECK(render::HeterogeneousVolumeAvsmViewElements(maps) ==
+          128ull * 128ull * 2ull * 16ull + 640ull * 360ull * 12ull);
+    const usize cameraAt = static_cast<usize>(maps.cameraRecordOffset);
+    CHECK(lightData[cameraAt + 1].y == 128.0f && lightData[cameraAt + 1].z == 2.0f &&
+          lightData[cameraAt + 1].w == 8.0f);
+
+    // 한도: view 버퍼 전체가 장치 상한을 넘으면 카메라 기록을 붙이지 않는다(Fog 칸 0).
+    REQUIRE(lightData.TryResize(render::ForwardLightFloat4Count));
+    REQUIRE(render::AppendHeterogeneousVolumeShadowRecords(
+        maps, 128u * 128u * 2u * 16u + 640u * 360u * 12u - 1u, lightData, dropped));
+    CHECK(maps.maps[0].recorded && maps.cameraRecordOffset == -1 && maps.cameraTooLarge == 1);
+    onTranslucent = render::HeterogeneousVolumeOnTranslucentConstants(settings, view, maps);
+    CHECK(onTranslucent.x == 0.0f && onTranslucent.y == 0.0f && onTranslucent.w == 0.0f);
+}
+
 } // namespace rocks::test

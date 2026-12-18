@@ -472,41 +472,57 @@ ROCKS_RENDERER_API Result<void>
 OpenHeterogeneousVolumeUpsample(Allocator& allocator, ShaderSet& shaders,
                                 HeterogeneousVolumeUpsampleShaders& out) noexcept;
 
-// 이종 볼륨 AVSM 합치기·압축 CS 항목과 자원 지도다(47.5e절 HV6b). 옛 쿠킹이거나 형식이
-// compute를 쿠킹하지 않았으면 열리지 않는다(IsOpen 거짓 — AVSM view가 Warning 한 번 알리고 HV
-// 그림자를 그리지 않는다).
+// 이종 볼륨 AVSM 합치기·압축·Beer 카메라 변환 CS 항목과 자원 지도다(47.5e절 HV6b·HV6c1). 옛
+// 쿠킹이거나 형식이 compute를 쿠킹하지 않았으면 열리지 않는다(IsOpen 거짓 — AVSM view가 Warning
+// 한 번 알리고 HV 그림자를 그리지 않으며, 반투명 합성 카메라 맵을 만들지 않는다).
 struct HeterogeneousVolumeAvsmShaders {
     uint32 combineEntry = NoShaderSetEntry;
     uint32 compressEntry = NoShaderSetEntry;
+    uint32 beerToAvsmEntry = NoShaderSetEntry;
     UniquePtr<ShaderResourceMap> combineMap;
     UniquePtr<ShaderResourceMap> compressMap;
+    UniquePtr<ShaderResourceMap> beerToAvsmMap;
 
     bool IsOpen() const noexcept {
-        return combineMap != nullptr && compressMap != nullptr;
+        return combineMap != nullptr && compressMap != nullptr && beerToAvsmMap != nullptr;
     }
 };
 
-// AVSM 합치기·압축 CS를 연다(47.5e절 HV6b). 둘 중 하나가 집합에 없으면 비워 두고 NotFound다.
-// 지도를 만들지 못하면 Log Error와 그 오류다.
+// AVSM 합치기·압축·Beer 변환 CS를 연다(47.5e절 HV6b·HV6c1). 하나라도 집합에 없으면 비워 두고
+// NotFound다. 지도를 만들지 못하면 Log Error와 그 오류다.
 ROCKS_RENDERER_API Result<void>
 OpenHeterogeneousVolumeAvsm(Allocator& allocator, ShaderSet& shaders,
                             HeterogeneousVolumeAvsmShaders& out) noexcept;
 
 // view의 이종 볼륨 그림자 자원이다(47.5e절 HV6a·HV6b): Beer 맵 배열(없으면 1×1×1 clear 값)과 AVSM
-// 버퍼 읽기 view(없으면 원소 넷 0)다. 둘 다 늘 있다.
+// 버퍼 읽기 view(없으면 원소 넷 0)다. 둘 다 늘 있다. avsmWrite는 view AVSM 버퍼(광원 AVSM 맵이나
+// 반투명 합성 카메라 기록이 있을 때 — 47.5e절 HV6c1)의 쓰기 view이고 없으면 null이다(카메라
+// 구역은 이종 볼륨 pass의 Beer 변환이 쓴다).
 struct HeterogeneousVolumeShadowResources {
     GraphTexture maps;
     GraphBufferView avsm;
+    GraphBufferView avsmWrite;
 };
 
 // 이종 볼륨 pass 결과다(47.5d절 HV5): 합성이 읽는 휘도(업샘플·필터 뒤)와 그 배율(남은 배율),
-// holdout 타깃(holdout 볼륨이 없으면 null)과 그 배율(처음 축소 배율)이다.
+// holdout 타깃(holdout 볼륨이 없으면 null)과 그 배율(처음 축소 배율)이다. 반투명 합성(47.5e절
+// HV6c1)이 켜져 있으면 cameraComposite가 참이고, 카메라 맵을 채웠으면 cameraRecord가 그 기록
+// 위치(아니면 −1 — 투과율 1)이며 합성 PS가 장면 깊이·광원 데이터·AVSM 버퍼(휘도가 있으면 늘
+// 있다)에서 투과율을 읽는다.
 struct HeterogeneousVolumeOutputs {
     GraphTexture radiance;
     int32 radianceFactor = 1;
     GraphTexture holdout;
     int32 holdoutFactor = 1;
+    bool cameraComposite = false;
+    int32 cameraRecord = -1;
+    GraphTexture sceneDepth;
+    GraphBufferView lightData;
+    GraphBufferView avsm;
 };
+
+// 이종 볼륨 합성 PS의 이름 표다(47.5e절 HV6c1 — 버퍼 view slot 0 광원 데이터, 1 AVSM 버퍼).
+ROCKS_RENDERER_API graphics::PipelineBindingNames HeterogeneousVolumeComposeBindingNames() noexcept;
 
 class ROCKS_RENDERER_API RendererGpu {
 public:

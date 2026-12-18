@@ -24,6 +24,7 @@
 #include <Renderer/Distortion.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/HeightFog.h>
+#include <Renderer/HeterogeneousVolumeShadow.h>
 #include <Renderer/HeterogeneousVolumeShadowGpu.h>
 #include <Renderer/MaterialVertexLayout.h>
 #include <Renderer/SkinRecords.h>
@@ -927,8 +928,9 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     if (composeVertex && composePixel) {
         if (auto opened = OpenFullscreenPixelShader(
                 *allocator_, shaders, slots, composeVertex.Value(), composePixel.Value(),
-                shader::ShaderParameterLayoutOf<HeterogeneousVolumeComposeParameters>(), {},
-                "heterogeneous volume compose", heterogeneousVolumeCompose);
+                shader::ShaderParameterLayoutOf<HeterogeneousVolumeComposeParameters>(),
+                HeterogeneousVolumeComposeBindingNames(), "heterogeneous volume compose",
+                heterogeneousVolumeCompose);
             !opened) {
             return opened;
         }
@@ -946,8 +948,9 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     if (composeVertex && holdoutPixel) {
         if (auto opened = OpenFullscreenPixelShader(
                 *allocator_, shaders, slots, composeVertex.Value(), holdoutPixel.Value(),
-                shader::ShaderParameterLayoutOf<HeterogeneousVolumeComposeParameters>(), {},
-                "heterogeneous volume holdout compose", heterogeneousVolumeHoldoutCompose);
+                shader::ShaderParameterLayoutOf<HeterogeneousVolumeComposeParameters>(),
+                HeterogeneousVolumeComposeBindingNames(), "heterogeneous volume holdout compose",
+                heterogeneousVolumeHoldoutCompose);
             !opened) {
             return opened;
         }
@@ -9067,8 +9070,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             VolumetricFogHistoryUsable(volumetricFogSettings, view.volumetricFog, view.historyReset,
                                        volumetricFogHistory);
 
-        if (drawMaterials &&
-            (view.fog || translucentDraws || cloudFogResources || heterogeneousVolumesDrawn)) {
+        // 굴절 pass도 Fog 상수의 이종 볼륨 칸을 읽는다(47.5e절 HV6c1).
+        if (drawMaterials && (view.fog || translucentDraws || cloudFogResources ||
+                              heterogeneousVolumesDrawn || !view.distortionBatches.IsEmpty())) {
             auto fogBlock = FogConstantBlock(buffers, viewIndex);
             if (!fogBlock) {
                 return Result<void>::Failure(fogBlock.Error());
@@ -9083,6 +9087,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     .reconstructSize;
             ApplyVolumetricCloudOnTranslucent(fogConstants, view.volumetricCloudSettings,
                                               cloudBufferSize, cloudsInRenderTarget);
+            // 반투명 위 이종 볼륨(47.5e절 HV6c1 — 카메라 기록이 없으면 0)이다.
+            fogConstants.heterogeneousVolumeOnTranslucent =
+                HeterogeneousVolumeOnTranslucentConstants(
+                    renderer_->GetHeterogeneousVolumeSettings(), view.view,
+                    view.heterogeneousVolumeShadows);
             if (!volumetricFogDrawn) {
                 fogConstants.volumetricFogControls.x = 0.0f;
             } else {
@@ -10138,8 +10147,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
 
         // 이종 볼륨 합성(47.5b절 HV2 — UE DeferredShadingRenderer.cpp:3956, 안개·구름 합성
-        // 뒤·반투명 앞)이다.
-        if (!heterogeneousVolumes.radiance.IsNull()) {
+        // 뒤·반투명 앞)이다. 반투명 합성이 꺼져 있거나 composition 1이면 반투명·굴절 뒤에
+        // 합성한다(47.5e절 HV6c1 — UE GetHeterogeneousVolumesComposition).
+        const bool heterogeneousVolumesAfterTranslucency =
+            HeterogeneousVolumeCompositeAfterTranslucency(
+                renderer_->GetHeterogeneousVolumeSettings());
+        if (!heterogeneousVolumes.radiance.IsNull() && !heterogeneousVolumesAfterTranslucency) {
             if (auto composed = AddHeterogeneousVolumeComposePass(
                     graph, cache, output.sceneColor, heterogeneousVolumes, view.view, bindings);
                 !composed) {
@@ -10441,6 +10454,23 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             translucentAccesses
                 .Texture(heterogeneousVolumeShadows.maps, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(heterogeneousVolumeShadows.avsm, graphics::ResourceAccess::SrvGraphics);
+            // 반투명 위 이종 볼륨 휘도(47.5e절 HV6c1 — 그리지 않은 view는 1×1 검정, Fog 칸이 0이라
+            // 읽지 않는다)다.
+            GraphTexture heterogeneousVolumeRadiance = heterogeneousVolumes.radiance;
+            if (heterogeneousVolumeRadiance.IsNull()) {
+                if (auto black = sceneColorCopyBlackOf(); !black) {
+                    return black;
+                }
+
+                heterogeneousVolumeRadiance = sceneColorCopyBlack;
+            }
+
+            translucentParameters->heterogeneousVolumeOnTranslucentRadiance.texture =
+                heterogeneousVolumeRadiance;
+            translucentParameters->heterogeneousVolumeOnTranslucentRadiance.sampler =
+                SamplerOverride::Of(HeterogeneousVolumeShadowMapSampler());
+            translucentAccesses.Texture(heterogeneousVolumeRadiance,
+                                        graphics::ResourceAccess::SrvGraphics);
             translucentAccesses.Texture(translucentCloudShadowMaps[0],
                                         graphics::ResourceAccess::SrvGraphics);
             if (translucentCloudShadowMaps[1] != translucentCloudShadowMaps[0]) {
@@ -10711,6 +10741,23 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             distortionParameters->sceneColorCopy.sampler =
                 SamplerOverride::Of(SceneColorCopySampler());
             distortionAccesses.Texture(sceneColorCopyBlack, graphics::ResourceAccess::SrvGraphics);
+            // 이종 볼륨 카메라 맵(47.5e절 HV6c1 — 굴절 AVSM 문턱, Fog 상수 칸이 0이면 읽지
+            // 않는다)의 광원 데이터(카메라 기록)와 view AVSM 버퍼다.
+            if (heterogeneousVolumeShadows.avsm.IsNull()) {
+                auto empty = CreateHeterogeneousVolumeShadowAvsmEmpty(graph);
+                if (!empty) {
+                    return Result<void>::Failure(empty.Error());
+                }
+
+                heterogeneousVolumeShadows.avsm = empty.Value();
+            }
+
+            distortionParameters->forwardLight.lightData.view = lightGridOutput.lightDataView;
+            distortionParameters->heterogeneousVolumeShadowAvsm.view =
+                heterogeneousVolumeShadows.avsm;
+            distortionAccesses
+                .BufferView(lightGridOutput.lightDataView, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(heterogeneousVolumeShadows.avsm, graphics::ResourceAccess::SrvGraphics);
             // 굴절 누적 머티리얼의 GBuffer id·AO id 읽기다(투명과 같은 거름).
             bool distortionGBufferReads = false;
             bool distortionAoReads = false;
@@ -10740,7 +10787,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(parameters->sceneResources.instanceIndices.view,
                             graphics::ResourceAccess::SrvGraphics);
+            // Fog 묶음은 굴절 view에도 만들었다(위 조건).
+            if (fogBindings == nullptr) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
             MeshPassRecord distortionRecord = record;
+            distortionRecord.bindings = *fogBindings;
             distortionRecord.parameters = distortionParameters;
             distortionRecord.draws = drawsOf.Value();
             distortionRecord.failures = distortionFailures.Value();
@@ -10770,6 +10823,17 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             if (auto added = AddDistortionApplyPasses(graph, cache, *shaders_, distortion_, apply);
                 !added) {
                 return added;
+            }
+        }
+
+        // 반투명 뒤 이종 볼륨 합성(47.5e절 HV6c1 — UE DeferredShadingRenderer.cpp
+        // HeterogeneousVolumes Composition AfterTranslucent): 반투명·holdout·굴절 뒤, DOF 뒤 분리
+        // 반투명 합성 앞이다.
+        if (!heterogeneousVolumes.radiance.IsNull() && heterogeneousVolumesAfterTranslucency) {
+            if (auto composed = AddHeterogeneousVolumeComposePass(
+                    graph, cache, output.sceneColor, heterogeneousVolumes, view.view, bindings);
+                !composed) {
+                return composed;
             }
         }
 

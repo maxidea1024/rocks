@@ -499,6 +499,13 @@ struct alignas(16) HeightFogConstants {
     // (적용 1·0, soft blending 거리 km, 구름 버퍼 UV 상한 x·y). 적용이 0이면 나머지는 읽지 않는다.
     // 구름 버퍼는 메시 pass 파라미터 cloudOnTranslucentColor·Depth다.
     shader::ShaderFloat4 cloudOnTranslucent;
+    // 반투명 위 이종 볼륨(Renderer 47.5e절 HV6c1 — UE TranslucentBasePass HeterogeneousVolumes
+    // 합성·DistortionPass 굴절 AVSM 문턱, Renderer/HeterogeneousVolumeShadow.h
+    // HeterogeneousVolumeOnTranslucentConstants가 채운다): (카메라 맵 기록 위치 — forward light
+    // data float4 번호, 휘도 UV 배율 x·y — 1/(축소 배율·휘도 타깃 크기), 굴절 투과율 문턱)이다.
+    // 배율 x가 0이면 합성하지 않고, 문턱이 0 이하면 굴절을 거르지 않는다. 휘도는 메시 pass
+    // 파라미터 heterogeneousVolumeOnTranslucentRadiance다.
+    shader::ShaderFloat4 heterogeneousVolumeOnTranslucent;
 };
 
 // 볼륨 안개 시간 표지(volumetricFogTemporal.z — 40.5c절 VF3)다: jitter, 시간 재투영 켬(history가
@@ -830,6 +837,10 @@ struct alignas(16) MeshPassParameters {
     // 맵과 같은 소비처가 버퍼 view slot 7(HeterogeneousVolumeShadowAvsmName)로 읽는다(AVSM 맵이
     // 없는 view는 원소 넷 0).
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> heterogeneousVolumeShadowAvsm;
+    // 반투명 위 이종 볼륨 휘도(47.5e절 HV6c1 — 업샘플 뒤 휘도 타깃, rgb 휘도 × 노출 전 배율·a
+    // 투과율, 짝 샘플러 bilinear clamp)다. 반투명 pass만 묶고 Fog 상수
+    // heterogeneousVolumeOnTranslucent.y가 0이면 읽지 않는다(그리지 않은 view는 1×1 검정).
+    GraphTextureParameter<shader::ShaderTexture2D<>> heterogeneousVolumeOnTranslucentRadiance;
 };
 
 // Forward+ screen-space 반사 상수 slot `ForwardScreenSpaceReflections`다(Renderer 34.2절 RS10d — UE
@@ -1167,16 +1178,24 @@ struct alignas(16) VolumetricCloudComposeParameters {
 // 이종 볼륨 합성 PS의 파라미터 구조체다(Renderer 47.5b절 HV2 — 엔진 타입
 // HeterogeneousVolumeComposePixel·HeterogeneousVolumeHoldoutComposePixel): 휘도 타깃(rgb 휘도 ×
 // 노출 전 배율, a 투과율 — 정수 Load)과 holdout 타깃(47.5d절 HV5 — R32Float, holdout PS만
-// 읽는다)이다.
+// 읽는다)이다. 반투명 합성 카메라 맵(47.5e절 HV6c1 — 합성 PS만, 그리기별 상수 factors.z ≥ 0일
+// 때)은 장면 깊이(1표본 reversed-Z) 점의 투과율을 광원 데이터(카메라 기록 — 버퍼 view slot 0)와
+// view AVSM 버퍼(slot 1)에서 읽는다(이름 표 HeterogeneousVolumeComposeBindingNames).
 ROCKS_SHADER_PARAMETERS(Name = "HeterogeneousVolumeCompose")
 struct alignas(16) HeterogeneousVolumeComposeParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> heterogeneousVolumeRadiance;
     GraphTextureParameter<shader::ShaderTexture2D<float>> heterogeneousVolumeHoldout;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> heterogeneousVolumeSceneDepth;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>>
+        heterogeneousVolumeComposeLightData;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> heterogeneousVolumeShadowAvsm;
 };
 
 // 이종 볼륨 합성 PS의 그리기별 상수다(16 byte, Renderer 47.5d절 HV5 — 셰이더는
 // HeterogeneousVolumeComposeRoot.<멤버>). factors = (휘도를 읽는 배율 — 업샘플 뒤 남은 배율,
-// holdout을 읽는 배율 — 처음 축소 배율, 0, 0)이다. view 픽셀 ÷ 배율에서 정수 Load한다.
+// holdout을 읽는 배율 — 처음 축소 배율, 카메라 맵 기록 위치 — 없으면 −1(47.5e절 HV6c1), 반투명
+// 합성 켬 1/0)이다. view 픽셀 ÷ 배율에서 정수 Load한다. 반투명 합성이 켜져 있으면 투과율은 카메라
+// 맵 표본이고 맵이 없으면 1이다(UE 그대로).
 ROCKS_SHADER_PARAMETERS(Name = "HeterogeneousVolumeComposeRoot", RootConstants)
 struct alignas(16) HeterogeneousVolumeComposeConstants {
     shader::ShaderInt4 factors;
@@ -1205,21 +1224,26 @@ struct alignas(16) HeterogeneousVolumeUpsampleConstants {
     shader::ShaderInt4 extent;
 };
 
-// 이종 볼륨 AVSM 합치기·압축 CS의 자원이다(Renderer 47.5e절 HV6b — 엔진 타입
-// HeterogeneousVolumeAvsmCombineCompute·HeterogeneousVolumeAvsmCompressCompute). 합치기는 list
-// 둘(input 0·1 — 원소 2·r²·n·M)을 읽어 새 list(output)에, 압축은 list 하나(input 0)를 읽어 view
-// AVSM 버퍼(output)에 쓴다. 모두 R32Uint다.
+// 이종 볼륨 AVSM 합치기·압축·Beer 변환 CS의 자원이다(Renderer 47.5e절 HV6b·HV6c1 — 엔진 타입
+// HeterogeneousVolumeAvsmCombineCompute·HeterogeneousVolumeAvsmCompressCompute·
+// HeterogeneousVolumeBeerToAvsmCompute). 합치기는 list 둘(input 0·1 — 원소 2·r²·n·M)을 읽어 새
+// list(output)에, 압축은 list 하나(input 0)를 읽어 view AVSM 버퍼(output)에 쓴다. 모두
+// R32Uint다. Beer 변환은 Beer 카메라 텍스처(RGBA16Float (T₀, T₁, τ₀, τ₁) — 정수 Load)를 읽어 view
+// AVSM 버퍼의 카메라 구역에 쓴다.
 ROCKS_SHADER_PARAMETERS(Name = "HeterogeneousVolumeAvsm")
 struct alignas(16) HeterogeneousVolumeAvsmParameters {
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> heterogeneousVolumeAvsmListInput0;
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> heterogeneousVolumeAvsmListInput1;
     GraphBufferUavParameter<shader::ShaderRWBuffer<uint32, shader::ShaderImageR32ui>>
         heterogeneousVolumeAvsmOutput;
+    GraphTextureParameter<shader::ShaderTexture2D<>> heterogeneousVolumeBeerCameraInput;
 };
 
-// AVSM 합치기·압축 CS의 dispatch별 상수다(32 byte — 셰이더는 HeterogeneousVolumeAvsmRoot.<멤버>).
-// avsmMap = (해상도 r, 면 수 n, 노드 수 M, 맵 면 칸 시작 s), avsmControl = (압축 0/1, view AVSM 면
-// 칸 수 Σn, 0, 0)이다.
+// AVSM 합치기·압축·Beer 변환 CS의 dispatch별 상수다(32 byte — 셰이더는
+// HeterogeneousVolumeAvsmRoot.<멤버>). avsmMap = (폭 w, 높이 h, 면 수 n, 노드 수 M),
+// avsmControl = (압축 0/1, indirection 시작 원소, 표본 시작 원소, Beer 텍셀 offset x | y <<
+// 16)이다. 광원 맵은 (r, r, n, M)과 (압축, 4·r²·s, 4·r²·Σn + r²·s·S, 0), 카메라 맵은 (w, h, 1, 2)와
+// (0, R, R + 4·w·h, offset)이다(s 맵 면 칸 시작, Σn view 면 칸 수, R 카메라 구역 시작 — 47.5e절).
 ROCKS_SHADER_PARAMETERS(Name = "HeterogeneousVolumeAvsmRoot", RootConstants)
 struct alignas(16) HeterogeneousVolumeAvsmConstants {
     shader::ShaderUint4 avsmMap;
@@ -2141,7 +2165,7 @@ struct alignas(16) HeterogeneousVolumeConstants {
     shader::ShaderFloat4 hvResolution;
     // (step 크기 — 0 이하면 voxel에서, step 계수, 그림자 step 크기, 그림자 step 계수)다.
     shader::ShaderFloat4 hvSteps;
-    // (광원 번호 목록 offset, 광원 수, 0, 0)이다.
+    // (광원 번호 목록 offset, 광원 수, Beer 카메라 텍스처 쓰기 0/1 — 47.5e절 HV6c1, 0)이다.
     shader::ShaderUint4 hvLights;
     // 조명 캐시(47.5c절 HV3): (캐시 해상도 xyz — float, 캐시를 쓰지 않으면 0, 그림자 bias cm —
     // UE CalcShadowBias), (voxel 범위 min xyz, 캐시 방식 0–2), (voxel 범위 max xyz, 발광·투과율
@@ -2149,14 +2173,16 @@ struct alignas(16) HeterogeneousVolumeConstants {
     shader::ShaderFloat4 hvLightingCache;
     shader::ShaderUint4 hvCacheVoxelMin;
     shader::ShaderUint4 hvCacheVoxelMax;
-    // (최대 그림자 추적 거리 cm — UE MaxShadowTraceDistance, 0, 0, 0)이다.
+    // (최대 그림자 추적 거리 cm — UE MaxShadowTraceDistance, 그림자 맵 CS의 기록 위치, AVSM 절대·
+    // 상대 오차 문턱 — 47.5e절 HV6a·HV6b)이다.
     shader::ShaderFloat4 hvShadow;
     // 안개(47.5d절 HV5): (안개 배수 — 방식 0은 광원 수, 방식 1은 이 dispatch 광원이 있으면 1, 방식
     // 2는 1, 안개 방식 0–2, height fog 0/1, 볼륨 안개 0/1)다(float).
     shader::ShaderFloat4 hvFog;
     // (축소 배율, jitter 0/1, holdout 0/1 — 볼륨 holdout ∧ view primitive holdout, 오프라인 0/1)다.
     shader::ShaderUint4 hvView;
-    // (velocity 쓰기 0/1, stochastic filtering 방식 0–3, 0, 0)이다.
+    // (velocity 쓰기 0/1, stochastic filtering 방식 0–3, 자기 그림자 맵 0/1 — AVSM 그림자 맵 CS는
+    // 압축 0/1, 자기 그림자 표본 방식 1·2 — 47.5e절 HV6b)이다.
     shader::ShaderUint4 hvFeatures;
 };
 

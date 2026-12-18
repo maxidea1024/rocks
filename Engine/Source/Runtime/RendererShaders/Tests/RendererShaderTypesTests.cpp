@@ -104,7 +104,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 이종 볼륨 단일 산란 CS(머티리얼)·합성 PS(47.5b절 HV2)·조명 캐시 CS(머티리얼 — 47.5c절 HV3)가
     // 더해졌다. 이종 볼륨 holdout 합성 PS·업샘플 CS·필터 CS(47.5d절 HV5)가 더해졌다. 이종 볼륨 Beer
     // 그림자 맵 CS(머티리얼 — 47.5e절 HV6a)가 더해졌다.
-    REQUIRE(types.Size() == 170);
+    REQUIRE(types.Size() == 171);
     // StaticMesh·SkinnedMesh(38.5a절 RS12a)·SkinnedMeshMorph(38.5c절
     // RS12c)·SkinnedMeshCloth(38.5e절 RS12e)다.
     REQUIRE(inputs.Size() == 4);

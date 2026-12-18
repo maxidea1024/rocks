@@ -123,6 +123,9 @@ ROCKS_IMAGE_FORMAT(rgba32f) RWTexture2DArray<float4> HeterogeneousVolumeShadowMa
 // AVSM linked list(47.5e절 HV6b — AVSM 그림자 맵 CS만 쓴다, 시전 볼륨마다 원소 2·r²·n·M)다.
 ROCKS_IMAGE_FORMAT(r32ui) RWBuffer<uint> HeterogeneousVolumeAvsmLinkedListOutput;
 #define HETEROGENEOUS_VOLUME_AVSM_LIST HeterogeneousVolumeAvsmLinkedListOutput
+// Beer 카메라 텍스처(47.5e절 HV6c1 — 휘도 타깃 크기 RGBA16Float, 단일 산란 CS가 hvLights.z ≠ 0일 때만 쓴다, 아니면
+// 쓰지 않는 1×1)다.
+ROCKS_IMAGE_FORMAT(rgba16f) RWTexture2D<float4> HeterogeneousVolumeBeerCameraOutput;
 #include "/Engine/Private/HeterogeneousVolumes/HeterogeneousVolumeAvsmList.rsh"
 
 // 자기 그림자 표본 방식이다(UE AVSM_SAMPLE_MODE — hvFeatures.w, 1 Performance 2단 벡터, 2 Quality 이진 탐색).
@@ -532,6 +535,8 @@ void HeterogeneousVolumeSingleScatteringCompute(uint3 dispatchThread : SV_Dispat
     float4 previousFog = float4(0.0, 0.0, 0.0, 0.0);
     // 첫 산란 t(UE LocalScatterTMin — σ > 0인 첫 표본, 없으면 tMax)다.
     float scatterT = hit.y;
+    // 첫 산란 step 앞의 휘도(T)다(UE RayMarchingContext.Transmittance0 — Beer 카메라 텍스처).
+    float scatterTransmittance = previous.a;
     bool firstScatter = true;
     const float jitterSize = stepSize * jitter;
     [loop] for (uint step = 0u; step < count; ++step) {
@@ -595,6 +600,7 @@ void HeterogeneousVolumeSingleScatteringCompute(uint3 dispatchThread : SV_Dispat
 
         if (scattering && firstScatter) {
             scatterT = t;
+            scatterTransmittance = Luminance(transmittance);
             firstScatter = false;
         }
 
@@ -619,6 +625,20 @@ void HeterogeneousVolumeSingleScatteringCompute(uint3 dispatchThread : SV_Dispat
     if (applyEmissionAndTransmittance) {
         if (holdout) {
             HeterogeneousVolumeHoldoutOutput[pixel] += previous.a - Luminance(transmittance);
+        }
+
+        // Beer 카메라 텍스처(47.5e절 HV6c1 — UE bCreateBeerShadowMap :855–880)다: 시작 (최대 추적 거리, 0, T₀, T₀)이고
+        // 산란 step이 있으면 (첫 산란 world 거리, box 끝 world 거리 — UE LocalRayTMax, 그 step 앞 휘도(T), 휘도(최종 T))다.
+        // 기존 값과 EXPAND로 합친다(산란이 없으면 시작 값이 무효라 기존 값이 남는다 — UE는 값이 정해지지 않는다).
+        if (hvLights.z != 0u) {
+            float4 beer = float4(hvBoundsOrigin.w, 0.0, previous.a, previous.a);
+            if (!firstScatter) {
+                beer = float4(scatterT * localToWorldScale, hit.y * localToWorldScale, scatterTransmittance,
+                              Luminance(transmittance));
+            }
+
+            HeterogeneousVolumeBeerCameraOutput[pixel] =
+                HeterogeneousVolumeBeerCombine(HeterogeneousVolumeBeerCameraOutput[pixel], beer);
         }
 
         // velocity(UE :842–855 — Cinematic만)다: 첫 산란 점이 구간 안이고 불투명도가 0.5를 넘어서면 그 점(정지 —

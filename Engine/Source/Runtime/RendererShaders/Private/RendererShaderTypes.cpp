@@ -980,12 +980,14 @@ constexpr shader::ShaderTypeDesc TranslucentVertexDesc =
 constexpr shader::ShaderTypeDesc TranslucentPixelDesc =
     MakeTranslucentPass(TranslucentPixelType, "TranslucentPixel", shader::ShaderStagePixel);
 
-// 굴절 누적 pass(28.4절 RS5c — 머티리얼 pass, 두 경로, 메시 pass 넷)다.
+// 굴절 누적 pass(28.4절 RS5c — 머티리얼 pass, 두 경로, 메시 pass 넷 + Fog — 47.5e절 HV6c1 이종
+// 볼륨 굴절 문턱)다.
 constexpr shader::ShaderParameterLayout DistortionLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<SceneConstants>(),
     shader::ShaderParameterLayoutOf<MeshPassParameters>(),
-    shader::ShaderParameterLayoutOf<MeshDrawConstants>()};
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
+    shader::ShaderParameterLayoutOf<HeightFogConstants>()};
 
 // 물 pass(32.13절 RS9d3a — 머티리얼 pass, 메시 pass 여섯 + CloudShadowSampling — 44.5d절 VC4b3b
 // 정점 구름 그림자)다. shading model 전용 타입이라 엔진 기본 머티리얼 완결 검사 밖이다
@@ -1400,6 +1402,10 @@ constexpr shader::ShaderTypeDesc HeterogeneousVolumeAvsmCombineComputeDesc =
 constexpr shader::ShaderTypeDesc HeterogeneousVolumeAvsmCompressComputeDesc =
     MakeHeterogeneousVolumeAvsmType(HeterogeneousVolumeAvsmCompressComputeType,
                                     "HeterogeneousVolumeAvsmCompressCompute");
+// Beer 카메라 텍스처 → AVSM 카메라 구역 변환 CS(47.5e절 HV6c1 — 같은 원문·파라미터)다.
+constexpr shader::ShaderTypeDesc HeterogeneousVolumeBeerToAvsmComputeDesc =
+    MakeHeterogeneousVolumeAvsmType(HeterogeneousVolumeBeerToAvsmComputeType,
+                                    "HeterogeneousVolumeBeerToAvsmCompute");
 
 // 볼륨 구름 그림자 맵 추적(44.5d절 VC4)이다: 추적 PS와 같은 거르기(Volume 영역)의 머티리얼 PS,
 // 파라미터는 메시 pass 넷·VolumetricCloudShadow(층 기하 포함)다.
@@ -1993,6 +1999,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &HeterogeneousVolumeFilterComputeDesc,
                                                    &HeterogeneousVolumeAvsmCombineComputeDesc,
                                                    &HeterogeneousVolumeAvsmCompressComputeDesc,
+                                                   &HeterogeneousVolumeBeerToAvsmComputeDesc,
                                                    &VolumetricCloudDepthDownsamplePixelDesc,
                                                    &VolumetricCloudDepthMinMaxPixelDesc,
                                                    &VolumetricCloudDepthMinMaxReducePixelDesc,

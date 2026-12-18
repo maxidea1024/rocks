@@ -130,6 +130,23 @@ ROCKS_RENDERER_API float HeterogeneousVolumeAvsmSampleVectorized(const uint32 (&
                                                                  Span<const uint32> samples,
                                                                  float z) noexcept;
 
+// Beer 카메라 텍셀 하나를 AVSM 픽셀로 바꾼다(47.5e절 HV6c1 — UE
+// ConvertBeerLawShadowMapToVolumetricShadowMapCS): 수 2(데이터가 무효여도), 시작·끝 X = T₀·T₁,
+// 위 단계 t[0] = (T₀, τ₀), 아래 단계 b[0] = (T₁, τ₁)이고 나머지 칸(t[1–3]·b[1–3])은 HV6b 압축
+// 채우기처럼 (T₁, τ₁)이다(UE는 쓰지 않는다 — 결정). samples[pixelOffset .. pixelOffset + 8)을
+// 쓴다.
+ROCKS_RENDERER_API void
+ConvertHeterogeneousVolumeBeerToAvsm(const HeterogeneousVolumeBeerTexel& texel, uint32 pixelOffset,
+                                     uint32 (&indirection)[4], Span<uint32> samples) noexcept;
+
+// 반투명 안개 위 HV 합성이다(47.5e절 HV6c1 — UE AVSM_SampleCameraRadianceAndTransmittance4와
+// BasePassPixelShader 식): 가중 = saturate((1 − T)·SafeRcp(1 − radianceAlpha)), 결과 =
+// (radiance·가중 + fog.rgb·T, fog.a·T)다. radiance는 노출 전 배율을 나눈 값이다.
+ROCKS_RENDERER_API Vector4<double> HeterogeneousVolumeTranslucentFog(const Vector4<double>& fog,
+                                                                     const Vec3d& radiance,
+                                                                     double radianceAlpha,
+                                                                     double transmittance) noexcept;
+
 // 맵 표본 참조다(UE AVSM_SampleTransmittance — 면 고르기·단 섞기는 Beer와 같고, 면 안은 정수 4곳
 // 이진 탐색 bilinear). indirection은 맵의 4·n·r² uint, samples는 맵 표본 시작 기준이다.
 ROCKS_RENDERER_API float
