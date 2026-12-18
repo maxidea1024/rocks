@@ -23,10 +23,23 @@ namespace {
 
 constexpr uint64 LevelId = 5101;
 constexpr uint64 MissingId = 5199;
+// 레벨 조명 자료 대상 id다(태그만 본다 — 패키지는 없다).
+constexpr uint64 LightingId = 5198;
 
 bool HasTag(const AssetIndexEntry& entry, StringView key, StringView value) noexcept {
     for (const PackageTag& tag : entry.tags) {
         if (tag.key.View() == key && tag.value.View() == value) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// tags에 key 태그가 있는지다.
+bool HasTagKey(Span<const PackageTag> tags, StringView key) noexcept {
+    for (const PackageTag& tag : tags) {
+        if (tag.key.View() == key) {
             return true;
         }
     }
@@ -101,6 +114,33 @@ TEST(LevelAssetsEditor_NewLevelHooksAndClassification) {
             REQUIRE(asset != nullptr && owner != nullptr);
             CHECK(asset->objectCount == 2 && asset->actorCount == 1 &&
                   asset->bodyTypes.Size() == 2);
+            // 조명 자료 태그(Docs/Design/Ignis 14.6.9절 IG1c2): 새 레벨은 lightingData가 비어
+            // 태그가 없고, 대상이 있으면 그 AssetId 표준 문자열 하나다.
+            CHECK(!HasTagKey(entry.Value()->tags.View(), LevelLightingDataTagKey));
+            REQUIRE(asset->lightingData.TryAssign(FixedId(LightingId), ""));
+            AssetTagSink lightingTags(env.allocator);
+            REQUIRE(hooks.CollectTags(set.Registry(), set.Registry().OwnerAccess(),
+                                      representative.Value(), GeneratedType<LevelAsset>::Id(),
+                                      FixedId(LevelId), lightingTags));
+            usize lightingMatches = 0;
+            usize lightingKeys = 0;
+            for (const PackageTag& tag : lightingTags.Tags()) {
+                if (tag.key.View() != LevelLightingDataTagKey) {
+                    continue;
+                }
+
+                ++lightingKeys;
+                auto parsed = AssetId::TryParse(tag.value.View());
+                lightingMatches += parsed && parsed.Value() == FixedId(LightingId) ? 1 : 0;
+            }
+
+            CHECK(lightingKeys == 1 && lightingMatches == 1);
+            REQUIRE(asset->lightingData.TryAssign(AssetId{}, ""));
+            AssetTagSink cleared(env.allocator);
+            REQUIRE(hooks.CollectTags(set.Registry(), set.Registry().OwnerAccess(),
+                                      representative.Value(), GeneratedType<LevelAsset>::Id(),
+                                      FixedId(LevelId), cleared));
+            CHECK(!HasTagKey(cleared.Tags(), LevelLightingDataTagKey));
             auto bytes = owner->BulkBytes(asset->body);
             REQUIRE(bytes);
             ObjectRegistry target(env.allocator, env.types, {0x4c4145ull, 7});

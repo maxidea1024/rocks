@@ -271,11 +271,15 @@ ROCKS_SPARKSVM_API const char* BytecodeClassNativeKindName(BytecodeClassNativeKi
 // - function: 엔진 FunctionId(IR-D14 재정의·interface 구현은 interface 함수 ID)다.
 // - body: 이 모듈 함수 표 번호(그 클래스의 메서드)다. Interface 항목의 NoBytecodeIndex는 구현을
 //   Sparks 기반 클래스에서 물려받았다는 뜻이고 host가 등록 때 기반 사슬에서 같은 이름으로 잇는다.
+// - descriptor: Override는 컴파일한 엔진 함수 서술자(NativeFunction 참조와 같은 문법 — 수신자 `x`
+//   먼저)의 문자열 번호이고 host가 지금 엔진 시그니처와 글자로 대조한다. Interface는
+//   NoBytecodeIndex다(형식 22 — ScriptRuntime 44장 33.10.2 d-D3a).
 struct BytecodeClassNative {
     BytecodeClassNativeKind kind = BytecodeClassNativeKind::Override;
     BytecodeStableId owner{};
     BytecodeStableId function{};
     uint32 body = NoBytecodeIndex;
+    uint32 descriptor = NoBytecodeIndex;
 };
 
 // CLASS 클래스 표지 비트다(형식 17). 패키지 manifest `services`가 가리킨 `WorldService` 파생

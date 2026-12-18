@@ -16,19 +16,21 @@ t8 = "Lister.Interact"
 t9 = "Lister.Press"
 t10 = "Pane"
 t11 = "Gauge"
-t12 = "Knob"
-t13 = "Faces"
-t14 = "ScriptableComponent"
-t15 = "Lister"
-t16 = "Relister"
-t17 = "sparks 0.4.0"
-t18 = "Main"
+t12 = "x>f32"
+t13 = "Knob"
+t14 = "x,x>void"
+t15 = "Faces"
+t16 = "ScriptableComponent"
+t17 = "Lister"
+t18 = "Relister"
+t19 = "sparks 0.4.0"
+t20 = "Main"
 class0 = Pane : Gauge s0 r0 b0 base 5a7e0000000000000000000000000040
-  native override owner 5a7e0000000000000000000000000040 function 5a7e0000000000000000000000000401 -> Pane.Reading
+  native override owner 5a7e0000000000000000000000000040 function 5a7e0000000000000000000000000401 -> Pane.Reading "x>f32"
   native interface owner 5a7e0000000000000000000000000032 function 5a7e0000000000000000000000000321 -> Pane.Press
 class1 = Knob : Gauge s0 r0 b0 base 5a7e0000000000000000000000000040
-  native override owner 5a7e0000000000000000000000000040 function 5a7e0000000000000000000000000401 -> Knob.Reading
-  native override owner 5a7e0000000000000000000000000040 function 5a7e0000000000000000000000000311 -> Knob.Interact
+  native override owner 5a7e0000000000000000000000000040 function 5a7e0000000000000000000000000401 -> Knob.Reading "x>f32"
+  native override owner 5a7e0000000000000000000000000040 function 5a7e0000000000000000000000000311 -> Knob.Interact "x,x>void"
   native interface owner 5a7e0000000000000000000000000032 function 5a7e0000000000000000000000000321 -> Knob.Press
 class2 = Faces : ScriptableComponent s0 r0 b0 base 5a7e0000000000000000000000000007
   native interface owner 5a7e0000000000000000000000000032 function 5a7e0000000000000000000000000321 -> Faces.Press

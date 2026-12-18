@@ -3,6 +3,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Text/StringView.h>
 #include <Mesh/MeshBuildSettings.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshClothBinding.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshReductionSettings.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshSourceLod.h>
 #include <MeshSource/MeshSource.h>
@@ -28,6 +29,9 @@ struct SkeletalMeshImportLod {
     Span<const StringView> bonesToRemove{};
     Span<const StringView> bonesToPrioritize{};
     float weightOfPrioritization = SkeletalMeshSourceLod::DefaultWeightOfPrioritization;
+    // 섹션 → 천 바인딩이다(section 엄격 증가, dataIndex = 명세 clothing 번호, clothLod = 그 천
+    // lodMap[이 LOD] — ClothSimulation 7.7절).
+    Span<const SkeletalMeshClothBinding> clothBindings{};
 };
 
 } // namespace rocks

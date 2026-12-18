@@ -3,7 +3,8 @@ using Rocks.Build.Rules;
 
 // Product asset cook processors (Docs/Design/MeshAnimationAssets section 13.1 item 1, Docs/Design/RocksStrata section 39 STD212): one
 // processor set for the texture, mesh, physics asset, animation, sound, wave table, curve table, level, prefab and material cook, shared by
-// the command-line tool (asset-cook) and the editor asset source host so that both cook with the same processors. The process-wide material
+// the command-line tool (asset-cook) and the editor asset source host so that both cook with the same processors. The baked lighting
+// data processor (StaticLightingCook — Docs/Design/Ignis section 14.6.9) strips the lightmap textures a target profile does not use. The process-wide material
 // shader bundle binding stays with the command-line tool, which runs the shader library cook stage.
 public sealed class ProductCookProcessors : EngineModuleRules
 {
@@ -14,5 +15,5 @@ public sealed class ProductCookProcessors : EngineModuleRules
     // The processor set members and the cook processor table in the public header.
     protected override string[] PublicDependencies =>
         ["Core", "AssetCooker", "AnimationTools", "AudioTools", "CurveAssetTools", "LevelAssetsEditor", "MaterialCook", "MeshTools", "PrefabEditor",
-            "SoundGraphTools", "TextureTools", "UiAssetTools"];
+            "SoundGraphTools", "StaticLightingCook", "TextureTools", "UiAssetTools"];
 }
