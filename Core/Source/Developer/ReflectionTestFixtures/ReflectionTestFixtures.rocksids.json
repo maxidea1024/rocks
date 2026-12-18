@@ -6670,6 +6670,13 @@
     },
     {
       "kind": "function",
+      "name": "rocks::reflection_fixture::ScriptOverrideShapes::List",
+      "id": "4b4c3132ffe146e4ba240ffd758c1aa1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::reflection_fixture::SoftTarget::Exact",
       "id": "cb9e234647044fec8ff3d60e0ca0edfb",
       "aliases": [],
@@ -8569,8 +8576,22 @@
     },
     {
       "kind": "type",
+      "name": "rocks::reflection_fixture::ScriptOverrideMute",
+      "id": "f19ab7c5aa5b45529260859ddb3b2a2b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::reflection_fixture::ScriptOverrideQuiet",
       "id": "1cbce664be604b55b9f03a96be02c996",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ScriptOverrideShapes",
+      "id": "f8e7eef7b18845f9a629a67025bd01b2",
       "aliases": [],
       "retired": false
     },

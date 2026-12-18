@@ -1,7 +1,7 @@
 // Physics 모듈 PH13a–PH13c heightfield 장면 시험이다(Docs/Design/PhysicsModule 12.3절): 삼각형
 // 열거(구멍·라이브러리가 늘린 표본 빼기, 나눠 받기·상자 거르기 — Rocks 수정), 구멍 옆 활성
 // 모서리(Rocks 수정), 칸 슬롯 재질(전치), Clone이 구멍을 지킴, N = 3·최대, 칸 재질의 hit 재질·
-// 접촉 마찰·표 밖 번호, 동적 삼각형 메시 body와의 쌍, 데이터 바꾸기(12.4절 PH13c). Rocks 형상
+// 접촉 마찰·테이블 밖 번호, 동적 삼각형 메시 body와의 쌍, 데이터 바꾸기(12.4절 PH13c). Rocks 형상
 // 만들기(MakeJoltShape)로 만든 형상을 Jolt로 직접 보거나 장면(JoltPhysicsScene)에 둔다. Jolt를 직접
 // 쓰므로 Monolithic 시험(EngineTests)에서만 돈다. Release 구성은 실행 중 heightfield를 만들지
 // 않는다.
@@ -71,7 +71,7 @@ constexpr double PartialMax = 550.0;
 constexpr uint64 FakeRegistry = 1;
 constexpr uint32 FakeGeneration = 1;
 // 재질 시험 격자: 행 y ≤ SlipperyLastRow는 슬롯 0(마찰 0·Min), ≤ GrippyLastRow는 슬롯 1(기본
-// 마찰), 나머지는 표 밖 슬롯 OutOfTableSlot(부분 재질 — 마찰 0·Min)이다.
+// 마찰), 나머지는 테이블 밖 슬롯 OutOfTableSlot(부분 재질 — 마찰 0·Min)이다.
 constexpr uint32 SlipperyLastRow = 2;
 constexpr uint32 GrippyLastRow = 4;
 constexpr uint8 OutOfTableSlot = 7;
@@ -368,7 +368,7 @@ BodyMaterial Grippy() noexcept {
     return material;
 }
 
-// 재질 격자(RowField — 슬롯 표 {Slippery, Grippy}, 부분 재질 Slippery)를 둔다.
+// 재질 격자(RowField — 슬롯 테이블 {Slippery, Grippy}, 부분 재질 Slippery)를 둔다.
 bool AddRowField(FieldScene& scene) noexcept {
     const BodyShapeElement ground[] = {BodyShapeElement::Heightfield(RowField())};
     const BodyMaterial table[] = {Slippery(SlotAsset), Grippy()};
@@ -472,7 +472,7 @@ bool SameGround(const FieldScene& first, const FieldScene& second, uint32 sample
     return true;
 }
 
-// heightfield 하나뿐인 정적 body를 둔다(슬롯 표 {Slippery, Grippy}, 부분 재질 Slippery — 칸 재질을
+// heightfield 하나뿐인 정적 body를 둔다(슬롯 테이블 {Slippery, Grippy}, 부분 재질 Slippery — 칸 재질을
 // hit 재질로 가른다).
 PhysicsBodyHandle AddField(FieldScene& scene, SharedPtr<HeightfieldData> data) noexcept {
     const BodyShapeElement ground[] = {BodyShapeElement::Heightfield(Move(data))};
@@ -632,7 +632,7 @@ TEST(PhysicsHeightfield_CloneKeepsHoles) {
           JPH::HeightFieldShapeConstants::cNoHoleMaterialIndex);
 }
 
-// 칸 재질 hit(PH13b — UE face 재질): complex trace가 맞은 칸의 슬롯 재질을 싣고, 표 밖 번호는 부분
+// 칸 재질 hit(PH13b — UE face 재질): complex trace가 맞은 칸의 슬롯 재질을 싣고, 테이블 밖 번호는 부분
 // 재질이다(PartMaterialAt).
 TEST(PhysicsHeightfield_CellHitMaterials) {
     if constexpr (!RuntimeHeightfields) {
@@ -663,7 +663,7 @@ TEST(PhysicsHeightfield_CellHitMaterials) {
     }
 }
 
-// 칸 재질 접촉 마찰(PH13b): 슬롯 0 행(마찰 0·Min)과 표 밖 번호 행(부분 재질 — 마찰 0·Min)에서는
+// 칸 재질 접촉 마찰(PH13b): 슬롯 0 행(마찰 0·Min)과 테이블 밖 번호 행(부분 재질 — 마찰 0·Min)에서는
 // 미끄러지고, 슬롯 1 행(기본)에서는 감속한다.
 TEST(PhysicsHeightfield_CellContactFriction) {
     if constexpr (!RuntimeHeightfields) {
@@ -882,7 +882,7 @@ TEST(PhysicsHeightfield_ReplaceKeepsSleepers) {
 
 // 오류는 이전 형상·데이터를 둔다: 옛 handle·없는 부분(StaleHandle), 범위 밖 원소·다른 종류·data
 // 없음·잘못된 data(InvalidArgument). 실패 뒤 scale을 바꿔 원소 값으로 형상을 다시 만들어도
-// 같다(원소 데이터가 그대로다). 쿠킹 형상만 가진 원소는 쿠킹 heightfield(PH13d) 뒤에 시험한다.
+// 같다(원소 데이터가 그대로다). 쿠킹 형상만 가진 원소는 PhysicsHeightfieldCookTests.cpp가 본다.
 TEST(PhysicsHeightfield_ReplaceErrorsKeepShape) {
     if constexpr (!RuntimeHeightfields) {
         return;

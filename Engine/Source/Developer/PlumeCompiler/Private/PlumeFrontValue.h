@@ -2,6 +2,7 @@
 
 #include "PlumeFrontNone.h"
 
+#include <Core/Text/Name.h>
 #include <Plume/PlumeTypeId.h>
 
 // 단계 스크립트 번역기(PlumeScriptTranslator) 내부 자료다. 모듈 밖에 보이지 않는다.
@@ -24,9 +25,16 @@ struct FrontValue {
     bool stored = false;
     uint32 storedOffset = 0;
     uint32 storedSize = 0;
+    // 막힌 포트 마커면 메시지 subject 이름이다(PU8 전 dataPort 값 — 06.12.19절 PUD112). 성분이
+    // 없고, 포트 호출이 아닌 소비 자리가 UnsupportedFeature를 낸다. 오류 값이 아니다.
+    Name blockedPort;
 
     bool IsError() const noexcept {
         return !type.IsValid();
+    }
+
+    bool IsBlockedPort() const noexcept {
+        return !blockedPort.IsNone();
     }
 };
 

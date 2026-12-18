@@ -32,6 +32,8 @@ from ue2plume import ConvertError, convert  # noqa: E402
 
 SHAPE_DOC = "Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.18-ShapeLocation.ko.md PU4f2e"
 SHAPE_HEADER = "Shape Location library function, converted from the UE graph"
+MODULE_DOC = "Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.19-ShapeLocationModule.ko.md PU4f2f"
+MODULE_HEADER = "spawn location on a shape primitive, converted from the UE graph"
 PROJECT_FILE = '{\n  "fileVersion": 1,\n  "engineVersion": "0.1",\n  "plugins": []\n}\n'
 
 # path: UE content path under /Niagara (= Rocks /Engine/Plume path). source: the script source export of the
@@ -55,6 +57,12 @@ SCRIPTS = [
      "description": "Generates Cartesian Coordinates from a spherical coordinate using normalized 0-1 angles, or radians.\n\nBy default, uses \nX = Cos(a) * Cos(p)\nY = Sin(a) * Cos(p)\nZ = Sin(p)\n\nToggling \"Use Polar Coordinate Form\"\nX = Cos(a) * Sin(a)\nY = Sin(p) * Sin(a)\nZ = Cos(a)"},
     {"path": "Functions/V2/RemapRange", "source": "NiagaraScriptSource_0", "minor": 0, "mask": 7,
      "category": "Utility", "description": "Remaps an input value from the input range to the output range."},
+    # 모듈(06.12.19 PU4f2f): 노출 1.1의 소스는 NiagaraScriptSource_0이다.
+    {"path": "Modules/Spawn/Location/V2/ShapeLocation", "source": "NiagaraScriptSource_0", "minor": 1, "mask": 248,
+     "role": "Module", "suggested": True, "category": "Location",
+     "keywords": "Sphere Cylinder Ring Torus Knot Disc Disk Cone Plane Box",
+     "description": "Spawn particles using number of different shape primitives",
+     "doc": MODULE_DOC, "header": MODULE_HEADER},
 ]
 
 
@@ -84,6 +92,8 @@ def version_properties(script):
     if script["minor"]:
         properties["version.minor"] = script["minor"]
     properties["libraryVisibility"] = "Library"
+    if script.get("suggested"):
+        properties["suggested"] = True
     for key in ("category", "keywords", "description"):
         if key in script:
             properties[key] = script[key]
@@ -134,10 +144,12 @@ def main():
         package = content / (path + ".uasset")
         try:
             text, node_count, edge_count = convert({
-                "engine": ENGINE, "ue_exports": read_exports(package), "source": script["source"], "path": path,
-                "role": "Function", "asset_id": asset_id, "version_id": version_id,
+                "engine": ENGINE, "content": content, "ue_exports": read_exports(package), "source": script["source"],
+                "path": path,
+                "role": script.get("role", "Function"), "asset_id": asset_id, "version_id": version_id,
                 "properties": version_properties(script),
-                "header": [f"{path.rsplit('/', 1)[-1]}: {SHAPE_HEADER} ({SHAPE_DOC})."],
+                "header": [f"{path.rsplit('/', 1)[-1]}: {script.get('header', SHAPE_HEADER)} "
+                           f"({script.get('doc', SHAPE_DOC)})."],
             })
         except ConvertError as error:
             raise SystemExit(f"{path}: {error}")

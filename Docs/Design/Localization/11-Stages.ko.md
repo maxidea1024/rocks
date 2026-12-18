@@ -149,7 +149,10 @@ LZ5도 하위 단계로 나눈다(2026-12-16). 메타데이터(LZ5a)는 현지�
 | LZ5c3d2e | Strata 등록(Strata 세션): `RunStrataTextSync`의 `context.assets`·Build.cs 의존 |
 | LZ5c3e1 | `text-check` 에셋 행(공용 에셋 모으기, 에셋 범위 비교 — 에셋 간 같은 id, CodeLiteral 키 없음) |
 | LZ5c3e2a | `text-fix-ids` 계획·미리보기(남길 에셋 — 경로 순 첫 것·`--keep=`, 메타데이터 id 겹침은 모두 바꿈, 새 id `DeriveDuplicatedTextId`, 메타데이터 모으기 공용으로 옮김) |
-| LZ5c3e2b1 | 고른 에셋 문구 id 재발급 기반: writer hook·`WorldBodyRewrite`·Prefab override 재발급의 id 목록 거르개(비면 모두 — 복제 길 그대로), `EditorPackageSet` 제자리 다시 쓰기와 서비스 진입점(이 세션 구현 — 엔진 런타임 세션 합의, 그 세션 소유 두 곳은 push 전 확인) |
+| LZ5c3e2b1a | 고른 id 판정 `DeriveChosenTextId`·`IsChosenTextIdList`와 필터: writer `reissueTextIds`(제자리)·`WorldBodyRewrite.textIds`·`RewritePrefabOverrideTextIds` 목록(비면 모두 — 복제 길 그대로, 엔진 런타임 세션 소유 두 곳은 push 전 diff 범위 확인) |
+| LZ5c3e2b1b1 | type hook `reissueTexts`와 테이블 `PrepareTextReissue`(hook 없는 값 그래프 대표 Unsupported), World `RewriteLevelPlacementTextIds`·배치 hook `reissueTexts`, 레벨 hook `ReissueLevelTexts`(본문·배치 override의 고른 id만 다시 인코딩) |
+| LZ5c3e2b1b2 | prefab hook `ReissuePrefabTexts`: 본문·자기 override·중첩 배치 집합의 고른 id, 칸 `ReplaceFields`, contentRevision 다시 세기(낡음 Unsupported, `ComputePrefabNormalizedRevision`이 textIds를 넘김, 복제와 같이 쓰는 부품은 `PrefabBodyRecode.h`) |
+| LZ5c3e2b1c | writer `reissuedTexts`·목록과 함께 `bulkReplacement`, `EditorPackageSet::ReissueTextIds`(저장 판정·쓰기 길, 열린 패키지 Busy, 바뀐 것 없음 NotFound, 교체 직전에 연 패키지 닫기, `/Engine` 받음)와 `AssetService::ReissueTextIds`(경로·expected — WrongContext) |
 | LZ5c3e2b2 | `text-fix-ids --apply`: `TextSyncAssetWriter` interface, context `writer`, 에셋별 쓰기·출력·끝줄(가짜 writer 시험) |
 | LZ5c3e2b3 | Strata 명령 모드가 세션 서비스로 writer를 구현하고 DB 잠금을 쥔다(Strata 몫) |
 | LZ5d | 언어별 에셋 판(6.5절): `Content/Localized/<언어>/` 경로 해석기(언어 사슬 순, 언어를 바꾸면 해석 cache만 다시), 형식 불일치 쿠킹 오류, `text-check --assets`, 지정 언어 판만 쿠킹(에셋 세션과 맞춤) |

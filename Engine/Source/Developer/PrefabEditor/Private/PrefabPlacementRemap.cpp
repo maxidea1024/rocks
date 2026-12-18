@@ -672,11 +672,28 @@ Result<void> Apply(Allocator& scratch, const EntityRemapAssets* assets, Instance
         return Result<void>::Success();
     }
 
-    auto texts = RewritePrefabOverrideTextIds(scratch, placement->overrides, assets->textCopy);
+    auto texts = RewritePrefabOverrideTextIds(scratch, placement->overrides, assets->textCopy, {});
     return texts ? Result<void>::Success() : Result<void>::Failure(texts.Error());
 }
 
-constexpr EntityRemapPlacementHook PlacementRemapHook{&Instance, &Derive, &Apply};
+// 배치 override payload의 고른 에셋 문구 id만 owner에서 파생한 값으로 바꾼다(Localization 7.3절
+// LZ5c3e2b1 — 제자리 재발급, 인스턴스 Guid·Entity ID는 그대로).
+Result<usize> ReissueTexts(Allocator& scratch, InstancedStruct<>& element, AssetId owner,
+                           Span<const Guid> chosen) noexcept {
+    PrefabPlacement* placement = element.Get<PrefabPlacement>();
+    if (placement == nullptr) {
+        return Result<usize>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    // 빈 목록은 RewritePrefabOverrideTextIds에서 "모두"라 제자리 재발급 계약(하나 이상)과 다르다.
+    if (chosen.IsEmpty()) {
+        return Result<usize>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return RewritePrefabOverrideTextIds(scratch, placement->overrides, owner, chosen);
+}
+
+constexpr EntityRemapPlacementHook PlacementRemapHook{&Instance, &Derive, &Apply, &ReissueTexts};
 
 // 걷기 쌍 정렬 차례다(from, 같으면 to).
 bool EntityPairLess(const EntityRemap& left, const EntityRemap& right) noexcept {

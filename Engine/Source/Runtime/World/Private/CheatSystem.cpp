@@ -1,5 +1,7 @@
 #include <World/CheatSystem.h>
 
+#include "CheatConsoleText.h"
+
 #include <Config/CVarCommand.h>
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
@@ -8,6 +10,7 @@
 #include <Core/Text/NumberText.h>
 #include <Core/Text/StringBuilder.h>
 #include <Object/FunctionCall.h>
+#include <Object/ObjectAccessContext.h>
 #include <Platform/Fatal.h>
 #include <ReflectionText/TextAssignments.h>
 #include <ReflectionText/TextCodecOptions.h>
@@ -22,6 +25,10 @@ namespace rocks {
 
 namespace {
 
+using cheat_console::CheatsDisabledProblem;
+using cheat_console::IsSpace;
+using cheat_console::ToView;
+using cheat_console::WriteLine;
 using reflection_text::AssignmentTarget;
 using reflection_text::TextAssignment;
 using reflection_text::TextCodecContext;
@@ -33,9 +40,6 @@ using reflection_text::TextSource;
 
 // 치트 명령의 cvar.find 분류다.
 constexpr StringView CheatCategory = "cheat";
-// 치트 허용 상태가 꺼졌을 때의 사유다(핸들 명령과 같은 문구 — 24.4절 1단계).
-constexpr StringView CheatsDisabledProblem =
-    "is a cheat and cheats are disabled (cheat.enabled is false)";
 // Authority 치트를 Client 역할에서 부를 때의 사유다(CV8-D6).
 constexpr StringView AuthorityProblem = "needs server authority";
 
@@ -49,14 +53,6 @@ constexpr bool IsAsciiLower(char letter) noexcept {
 
 constexpr bool IsAsciiDigit(char letter) noexcept {
     return letter >= '0' && letter <= '9';
-}
-
-constexpr bool IsSpace(char letter) noexcept {
-    return letter == ' ' || letter == '\t' || letter == '\r' || letter == '\n';
-}
-
-StringView ToView(Span<const char> text) noexcept {
-    return StringView(text.Data(), text.Size());
 }
 
 // 함수의 실효 이름(도구 이름, 없으면 C++ 이름)이다.
@@ -84,19 +80,6 @@ bool CheatSystemShouldCreate(const void* owner) noexcept {
     } else {
         return WorldSubsystemGameOnly(owner);
     }
-}
-
-template <class... Args>
-Result<void> WriteLine(const cvar::CommandContext& context, Allocator& allocator,
-                       const char* format, const Args&... args) noexcept {
-    StringBuilder<256> line(allocator);
-    static_cast<void>(line.TryAppendFormat(format, args...));
-    static_cast<void>(line.TryAppend("\n"));
-    if (auto status = line.Status(); !status) {
-        return status;
-    }
-
-    return context.Write(line.View());
 }
 
 // 단일 값 형식의 usage 표기다(enum·struct·ClassRef는 도구 이름).
@@ -734,6 +717,11 @@ Result<void> CheatSystem::Initialize(World& world) noexcept {
         return collected;
     }
 
+    if (auto added = AddObjectCommands(); !added) {
+        Release();
+        return added;
+    }
+
     return Result<void>::Success();
 }
 
@@ -947,6 +935,8 @@ Result<void> CheatSystem::Run(cvar::CommandContext& context, StringView argument
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 객체 명령과 같이 실행 동안 World 접근 문맥을 연다(24.5절 객체 접근 문맥).
+    ObjectAccessScope scope(self->world_->Access());
     const StringView name = context.Command();
     for (const Command& command : self->commands_) {
         if (command.name.View() == name) {
@@ -1072,6 +1062,8 @@ void CheatSystem::Release() noexcept {
                 static_cast<void>(config_->RemoveCommandHandler(command.name.View(), *this));
             }
         }
+
+        RemoveObjectCommands();
     }
 
     commands_.Clear();

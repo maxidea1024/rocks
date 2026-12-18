@@ -98,8 +98,8 @@ ErrorCode BodyError(ErrorCode error) noexcept {
 }
 
 // 본문 인코딩의 graph hook이다: Soft 값 쓰임을 모으고 rewrite로 바꾸며, 복제면 에셋 문구 id를
-// 사본 id에서 파생한다(rewrite.textCopy). 그 밖의 모든 호출은 호출자 hook(없으면 기본 동작)으로
-// 넘긴다.
+// 사본 id에서 파생한다(rewrite.textCopy — textIds가 있으면 그 id만). 그 밖의 모든 호출은 호출자
+// hook(없으면 기본 동작)으로 넘긴다.
 class EncodeHooks final : public FieldCodecHooks {
 public:
     EncodeHooks(Allocator& allocator, WorldBodyRewrite rewrite, FieldCodecHooks* user) noexcept
@@ -124,7 +124,8 @@ public:
 
     Result<Guid> SubstituteTextId(Guid id) noexcept override {
         if (!rewrite_.textCopy.IsNull()) {
-            return Result<Guid>::Success(DeriveDuplicatedTextId(rewrite_.textCopy, id));
+            return Result<Guid>::Success(
+                DeriveChosenTextId(rewrite_.textCopy, rewrite_.textIds, id));
         }
 
         return user_ != nullptr ? user_->SubstituteTextId(id) : Result<Guid>::Success(id);
@@ -201,6 +202,12 @@ Result<void> EncodeWorldBody(Allocator& allocator, ObjectRegistry& objects, Type
     out.softUses.Clear();
     out.externals.Clear();
     out.nodes.Clear();
+    // 고른 id 목록은 textCopy와 함께 목록 꼴로만 준다(Localization 7.3절 LZ5c3e2b1).
+    if (!options.rewrite.textIds.IsEmpty() &&
+        (options.rewrite.textCopy.IsNull() || !IsChosenTextIdList(options.rewrite.textIds))) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     const bool cooked = options.configuration == ClassDefaultsConfiguration::Cooked;
     EncodeHooks hooks(allocator, options.rewrite, options.hooks);
     ObjectGraphSaveOptions graph;

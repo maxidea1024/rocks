@@ -1,0 +1,62 @@
+# 메시 편집기(MeshEditor) 설계
+
+## 4. 단계
+
+### 4.1 단계 표
+
+단계마다 이 문서에 세부를 먼저 더하고(스펙 먼저), 리뷰어 하나를 거쳐 구현한다. 화면 단계는 push 전에 스냅샷을 직접 본다. 빌드·검증은 묶음 끝에 한 번이다.
+
+순서는 천 패널(CX9d)이 먼저다: MX1 → MX3 → MX2 → MX4 → MX5 → MX6 → MX7 → MX8 → MX9. MX3은 화면이 없어 MX1과 나란히 해도 된다.
+
+| 단계 | 내용 | 선행 | 완료 기준 |
+|---|---|---|---|
+| MX1 | `EditorMesh` 모듈, `StaticMesh`·`SkeletalMesh` 종류 등록(MXD1), 편집기 둘 등록(MXD2), 배치(MXD3·MXD4 — 이 단계 탭은 Viewport 자리·Details·Asset Details), 툴바 `CommonActions`, 명령 셋 뼈대(MXD6). Viewport 탭은 막힌 사유 글("The preview viewport will appear here." — ST9b 대기) | — | 두 종류를 더블클릭하면 각 편집기 창이 열리고 Details에 메시 필드가 보임, 배치 저장·복원, EditorTests 등록 시험, self-test 창 열기 |
+| MX3 | 천 편집 함수 층(MXC1–MXC3 — 세부 5장: `CreateClothFromSection`·`CreateClothLodFromSection`(remap 없이)·`BindCloth`·`UnbindCloth`·`DeleteCloth`·`RenameCloth`·`DeleteLastClothLod`·마스크 연산), 쿠킹 LOD 고르기 공용 함수(5.2절 — 이동), 섹션 `disabled` 저장·쿠킹(MXC15·5.6절 — MeshAnimationAssets 개정) | — | 4.4절 MX3 시험 |
+| MX2 | Inspector 사용자 정의 행(MXR1), 메시 Details 배치(MXD8 — LOD 범주·섹션 행: 머티리얼 슬롯·그림자·Clothing 콤보 자리, LOD 설정 Apply Changes), Reimport 명령(MXD5 — 제자리 재임포트 MXR5) | MX1, MXR1, MXR5 | 섹션 행이 UE 순서로 보임, 슬롯 바꾸기·undo, Apply Changes 전에는 LOD 설정이 적용되지 않음, 열린 창에서 Reimport 뒤 창이 새 값 |
+| MX4 | Details 섹션 Clothing 콤보(MXC4), Clothing 탭(MXC6 — 천·LOD·마스크 목록과 문맥 메뉴, Mesh Proxy Deformer, 천 Details). 탭은 Window 메뉴로 연다(토글은 MX6) | MX2, MX3 | 콤보로 묶기·풀기·undo, 묶기 실패 때 끊은 상태와 "None", 탭에서 마스크 더하기·대상 바꾸기·켜기(같은 대상 다른 마스크 꺼짐)·이름 바꾸기·지우기, 천 이름 바꾸기·지우기, 저장 뒤 다시 열어도 같음, 스냅샷 |
+| MX5 | 미리보기 장면(MXD7)과 viewport(정적·스킨 둘 다), Preview Scene Settings 탭, viewport LOD 메뉴, 섹션 클릭 고르기·강조(MXD9), viewport 섹션 메뉴(MXC5 — Asset·Clothing·LOD 묶음, 만들기·LOD 만들기·묶기·풀기), `disabled` 섹션 그리기 확인 | MX4, Strata ST9b2 `EditorViewport`, ST9b4(SP-AS5 에디터 에셋 원천), SP-AS6(개발 머티리얼 셰이더), MXR3, MXR6 | 메시가 보이고 카메라 조작, 섹션 오른쪽 클릭으로 천 만들기·묶기, 항목 흐림 조건이 UE와 같음, Remove From Mesh 섹션이 안 그려짐, 고친 뒤 미리보기가 새 값(완료 이벤트로 기다림) |
+| MX6 | 칠하기 모드(MXC7–MXC11 — 툴바 토글, 섹션 숨기기·H·J 키, picking, Brush·Gradient·Smooth·Fill·Smooth Mesh, 보기 설정, 정점 색 디버그 메시, 값 글, 한 획 Transaction) | MX5, MXR2 | 칠한 값이 마스크에 들어감, undo 한 번에 한 획, 도구별 결과가 UE 식과 같음(순수 함수 시험), 스냅샷에 값 색 |
+| MX7 | 시뮬레이션 미리보기(MXC12), `CreateClothLodFromSection`의 마스크 옮기기(UE `FVertexParameterMapper`), 정점 색 `colors`와 Copy From Vertex Color(MXC3 — 천 시뮬레이션 2장·UnrealExchange UX10b 개정), Add Clothing(`CopyClothFrom`), Rebuild Asset Parameter Masks(`RebuildClothMasks`) | MX6 | 미리보기에서 천이 흔들림, 설정 고치면 시뮬레이션이 새 값, LOD 만들기에서 마스크가 옮겨짐, 교환 천에 정점 색 |
+| MX8 | 정적 메시 전용: Socket Manager 탭, 충돌 명령(Asset 메뉴 — 1.1절 4)·Collision 탭(Convex Decomposition), Show 토글(1.1절 5)·Collision·UV 툴바 콤보, Secondary Toolbar 탭 | MX5 | 충돌 더하기·지우기·undo, 소켓 더하기·옮기기, 토글별 그리기 |
+| MX9 | 스킨 메시 나머지(공용 부품 — MXD12): Skeleton 트리·Morph Target Previewer·Anim Curves·Details(본·소켓)·Toolbox·Find/Replace·`Persona` 툴바 묶음(에셋 가족 줄)·Mesh Controller Mapping, Reset Bone Transforms, Bake Out Materials, 섹션 메뉴 LOD 묶음 | MX5 | 본 고르기·소켓 편집, morph 미리보기 값, 커브 메타데이터 편집 |
+
+### 4.2 선행·막힘
+
+- **MX1:** 막힘 없음.
+- **MX3:** 막힘 없음. `disabled`는 저장·쿠킹까지이고, 그리기에서 빠지는 것은 MXR6 뒤 MX5에서 확인한다(MXC15).
+- **MX2:** Inspector 사용자 정의 행(MXR1)과 제자리 재임포트 진입점(MXR5)이다. 둘 다 물리 세션이 Strata 29장·23장 개정으로 직접 하므로 막힘은 아니다(Strata 스펙 확인만 기다림).
+- **MX5:**
+  - Strata ST9b2 `EditorViewport`(37장 — 아직 구현 전), 렌더 연결(RS14 — 끝남).
+  - 미리보기 장면이 기본 머티리얼·메시를 받는 길: ST9b4의 SP-AS5(에디터 패키지 AssetManager — 엔진 런타임)와 SP-AS6(개발 머티리얼 셰이더 — 머티리얼 세션, 그 전에는 엔진 기본 머티리얼로 그림).
+  - 편집 중 객체의 미리보기 빌드(MXR3)와 `disabled` 섹션 건너뛰기(MXR6).
+- **MX6:** 정점 색 디버그 메시·섹션 숨기기(MXR2)다.
+- **MX7:** 미리보기 World의 물리·천 subsystem(물리 세션 몫 — 이 문서를 쓰는 세션이다)이다.
+
+### 4.3 다른 세션 요청
+
+| 번호 | 대상 | 내용 | 단계 |
+|---|---|---|---|
+| MXR1 | Strata(29장 Inspector) | 사용자 정의 행: 범주에 이름 칸·값 칸 위젯을 주는 행(UE `IDetailCategoryBuilder::AddCustomRow`), 행 고르기·강조 상태, 다시 짓기 요청(콤보 열기 때 항목 갱신 등). **물리 세션이 29장을 개정하고 구현한다**(Strata 답 2026-12-18 — 구현 전 스펙 diff를 Strata에 보여 29장 규칙 충돌을 확인받는다) | MX2 |
+| MXR2 | 렌더(Renderer 39.5d절 RS13d1 World 디버그 그리기) | `DrawDebugMesh` 판: 정점별 색(길이 = 정점 수, unlit, 색 알파로 반투명), 와이어프레임 겹치기, 앞 깊이 그룹(UE `SDPG_Foreground`), 뒷면 처리 고르기. 미리보기 `SkeletalMeshComponent`의 섹션 숨기기. 렌더가 맡지 않으면 물리 세션이 39.5d절 개정과 함께 구현한다 | MX6 |
+| MXR3 | Strata(39장 에디터 에셋 원천)·엔진 런타임·렌더 | 편집 중(저장 전) 메시 객체의 미리보기 빌드: 고친 객체에서 렌더 데이터를 다시 만들어 미리보기 컴포넌트에 주는 길과 완료 이벤트. 에셋 원천(SP-AS5)은 저장된 패키지를 쿠킹하므로, 에셋이 아닌 렌더 데이터를 올리는 길은 렌더 세션과 정한다. **Strata가 ST9b4와 같은 때 39장 개정으로 받음**(2026-12-18) | MX5 |
+| MXR4 | Strata(37장 viewport) | 미리보기 장면(MXD7)의 자리. **정해짐** — `EditorViewport`(37장 STD189, 장면 렌더 `ShellSceneRendering` STD191·`AddView` STD192). ST9b2가 끝나면 Strata가 알림 | MX5 |
+| MXR5 | Strata(23장 임포트) | 열린 문서를 둔 채 제자리 재임포트하고 문서를 새 값으로 바꾸는 공개 진입점(지금 STD51은 열린 출력을 먼저 닫고 dirty면 Busy, 진입점은 AssetBrowser 안쪽). "+ LODs"(LOD 원본 재임포트)와 "Reimport Content"(Geometry·Skinning And Weights만 다시 읽기)도 포함. **물리 세션이 23장을 개정하고 구현한다**(Strata 답 — 구현 전 스펙 diff를 보여 STD51 충돌을 확인받는다) | MX2 |
+| MXR6 | 렌더 | 쿠킹 `MeshRenderSection::disabled`(MXC15) 섹션을 그리지 않기(정적·스킨 공통 렌더 섹션 — 그림자·hit proxy 포함) | MX5 |
+
+### 4.4 시험
+
+- **MX1:** EditorTests — 종류 등록(아이콘·범주), 편집기 등록 이름·표시 이름·크기, 창 열기·다시 열면 앞으로, 배치 판. self-test — 정적·스킨 메시 창을 열고 닫음, 스냅샷.
+- **MX3**(MeshTools 시험 — 모든 연산이 검증 통과 메시를 만듦):
+  - LOD 고르기 이동: 쿠킹 결과 byte가 이동 전과 같음(기존 스킨 메시 쿠킹 시험 그대로 통과).
+  - 섹션에서 만들기: 평면 섹션(용접 정점 — 같은 위치 둘), 영향 여럿, 고정밀 가중치(메시 설정이 8비트여도 / 65535 값), 가중치 0 칸이 `(ClothUnusedBoneSlot, 0)`이고 이름을 더하지 않음, 넓이 0 삼각형 거부(메시 그대로), 빈 섹션·이미 묶인 섹션 거부, 원본 없는 LOD 거부, baked 생성 LOD는 baked에서 추출, 예산 경고, 이름 고유화(가장 작은 빈 접미 — 결정적), 공유 설정 복사, `referenceBoneIndex` 0, `removeFromMesh` → 섹션 `disabled`, UE 방식 용접(O(n²) 첫 일치)과 같은 결과.
+  - LOD 만들기(remap 없이): 끝에 더하기, 바꾸기(새 마스크는 MaxDistance 하나, LOD 설정 유지), 바꾸기 뒤 기존 바인딩·`lodMap` 그대로, `usedBoneNames` 이어 붙이기, 전환 자료 비움, Remove From Mesh.
+  - 묶기: `lodMap` 설정·기준 본 계산, 천 LOD가 `lodMap`에 이미 있으면 거부(같은 메시 LOD·다른 메시 LOD 둘 다 — 알림 경우), `lodMap[lod]`가 다른 천 LOD면 거부(알림 없는 경우), 없는 천 LOD 거부, 섹션 번호가 다각형 묶음 수 밖이면 거부.
+  - `disabled` 켜기: 항목이 없던 슬롯 대응 섹션이 머티리얼을 유지, (0, k)를 켜도 항목 없는 LOD 1의 섹션 k는 꺼지지 않음.
+  - 풀기(`lodMap` 칸 해제)·천 지우기(뒤 천 `dataIndex` 당김)·마지막 LOD 지우기(`lodMap`·바인딩·전환 자료 정리, LOD 하나뿐이면 거부)·이름 바꾸기(자르기·정리·고유화, None 거부, `Cloth_3` → `Cloth_3_1`).
+  - 마스크 연산 뒤 `simMesh.weightMaps`·`fixedVertexCount`가 마스크와 맞음, 대상 None 마스크 켜기 거부.
+  - 마스크 더하기("New Mask"·None·0)·지우기·이름 바꾸기·대상(None이면 꺼짐)·켜기(같은 대상의 다른 마스크 꺼짐)·다른 마스크에서 복사.
+  - 추출 순수 함수(`ExtractClothSection`): 격자 해시 용접이 O(n²) 첫 일치와 같은 결과(무작위 점 구름 포함), 기준 본(공통 조상) 계산.
+  - `disabled`: 쿠킹 렌더 섹션에 실림, 섹션 쿠킹 키가 바뀜, 삼각형은 그대로.
+  - 실패하면 메시 바이트가 그대로(직렬화 비교).
+- **MX4:** EditorTests — 콤보 항목 글("None", "{이름} - LOD{n}")과 고르기 → 바인딩·undo·redo, 묶기 실패 때 "None". self-test — Clothing 탭 열기(떠 있는 창), 마스크 행. 스냅샷 직접 확인.
+- **MX5–MX9:** 단계 세부에서 정한다(화면은 스냅샷을 직접 본다, 비동기는 완료 이벤트로 기다린다).
