@@ -1,0 +1,3 @@
+# The game clock scale (ScriptRuntime 22-EI5e 26.6 w6-D2): Time.Dilation lowers to a CALLL ">f64" and Time.SetDilation to a
+# CALLL "f64>f64", both with no receiver (no GETCTX).
+clean

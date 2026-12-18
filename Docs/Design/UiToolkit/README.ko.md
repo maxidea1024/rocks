@@ -79,3 +79,4 @@ Rocks의 게임 UI와 에디터(Rocks Strata)는 하나의 UI 툴킷을 사용�
 - [50. UT3 판정과 예산 측정(UB)](50-Ut3Completion/README.ko.md)
 - [51. UT5 판정과 게임 연결(UG)](51-Ut5Completion/README.ko.md)
 - [52. 꼭짓점 픽셀 맞춤(PS)](52-PixelSnapping.ko.md)
+- [53. UT6 판정과 완성(UH)](53-Ut6Completion/README.ko.md)

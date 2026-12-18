@@ -213,7 +213,7 @@ UE 원본:
 - **condition 자리**(`EvaluationScopeInstanceData`): UE 5.8 기본(`bEnableConditionWithEvaluationScopeInstanceData` 참)처럼 condition instance data는 평가하는 동안만 산다. 번호 = 지금까지의 평가 범위 자리 수이고 instance가 없으면 자리가 없다. 평가 범위 버퍼(식 하나의 크기·정렬 합 — enter condition 목록·전환마다)는 SR1b 실행기가 쓴다.
 
 `StateTreeInstanceData`(`StateTree/StateTreeInstanceData.h`): 컴포넌트가 가진 실행 상태다(1.3절). SR1a는 만들기·소멸과 전역 자리만 둔다.
-- `StateTreeInstanceData(Allocator&)`, `Initialize(SharedPtr<const StateTreeTemplate>) → Result<void>`(전역 자리를 기본값 복사로 만든다 — 실패하면 만든 것을 소멸하고 그 오류), `Reset()`(모든 자리 소멸·template 놓기).
+- `StateTreeInstanceData(Allocator&)`, `Initialize(SharedPtr<const StateTreeTemplate>) → Result<void>`(SR1a: 전역 자리를 기본값 복사로 만든다 — 실패하면 만든 것을 소멸하고 그 오류. SR1b부터 template만 쥐고 전역 자리는 Start가 만든다 — 4.3절·SRD25), `Reset()`(모든 자리 소멸·template 놓기).
 - 활성 자리·활성 상태·frame·완료 상태는 SR1b가 더한다.
 - 자리 값 접근은 `StateTreeDataHandle`로 한다(`GetMutable(handle) → void*`, 형식 확인 `TypeOf(handle)`).
 - 자리 저장은 기본값 표처럼 `{ TypeLease, 값 byte }`이고 InstancedStruct가 아니다(매개변수 자리 `StateTreeCompactParameters`는 묶음을 담아 InstancedStruct에 넣을 수 없다 — 2.3절).

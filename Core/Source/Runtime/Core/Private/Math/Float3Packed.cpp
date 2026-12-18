@@ -22,6 +22,8 @@ constexpr uint32 Float3PackedExponentBiasDelta = 112;
 constexpr uint32 Float3PackedSmallestNormal = 0x38800000u;
 // 비정규 변환의 shift 기준(113 = 127 − 14)이다.
 constexpr uint32 Float3PackedDenormalShiftBase = 113;
+// 이 이상 밀면 implicit bit(2^23)까지 모두 빠져 0이다(가수 23 bit + implicit bit 하나).
+constexpr uint32 Float3PackedDenormalShiftZero = 24;
 
 // 채널 하나의 배치다(float11은 가수 6 bit, float10은 5 bit).
 struct Float3PackedChannel {
@@ -78,7 +80,13 @@ uint32 PackFloat3PackedChannel(float value, const Float3PackedChannel& channel) 
         // 비정규 값이다.
         const uint32 shift =
             Float3PackedDenormalShiftBase - (magnitude >> Float3PackedMantissaShift);
-        magnitude = (Float3PackedImplicitBit | (magnitude & Float3PackedMantissaMask)) >> shift;
+        // UE PackedVector.cpp:47–51은 shift를 거르지 않아 2^-46 미만(0·float32 비정규 포함)에서
+        // 32 bit 이상 shift(정의되지 않은 동작 — x86은 shift & 31이라 2^-47이 3.05e-5가 된다)다.
+        // Rocks는 수학적 결과 0으로 둔다(Docs/Design/Ignis 15.2절).
+        magnitude =
+            shift >= Float3PackedDenormalShiftZero
+                ? 0u
+                : (Float3PackedImplicitBit | (magnitude & Float3PackedMantissaMask)) >> shift;
     } else {
         magnitude += Float3PackedRebias;
     }

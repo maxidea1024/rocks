@@ -462,6 +462,11 @@ inline constexpr bool IsSpanV<Span<R>> = true;
 using WorldSettingsListener = void (*)(void* owner, World& world, ObjectHandle previous,
                                        ObjectHandle current) noexcept;
 
+// Level이 World에 들어오거나 나간다는 알림이다(World::AddLevelListener — Docs/Design/Ignis
+// 14.6.6절).
+using LevelListener = void (*)(void* owner, World& world, ObjectHandle level,
+                               LevelChange change) noexcept;
+
 // Actor의 실행 환경이다. 자기 ObjectRegistry(독립 실행 문맥), Level(Actor 소유 묶음), Actor 수명
 // 기록, TickScheduler, 게임 시계, WorldSubsystem을 소유한다. GameDirector 없이도 동작한다.
 //
@@ -1462,6 +1467,24 @@ public:
     Result<void> AddWorldSettingsListener(WorldSettingsListener listener, void* owner) noexcept;
     Result<void> RemoveWorldSettingsListener(WorldSettingsListener listener, void* owner) noexcept;
 
+    // Level이 편입될 때(LevelChange::Adopted — 확정 뒤·Actor 시작 앞)와 파괴 요청될 때
+    // (Removing — 첫 요청에서 한 번, Actor 파괴를 큐에 넣기 전) 더한 순서로 부를 listener를
+    // 더한다·지운다(Docs/Design/Ignis 14.6.6절). CreateLevel·persistent Level·EndPlay·Shutdown
+    // 정리는 알리지 않는다. Removing은 Adopted를 받은 Level만 받는다(CreateLevel로 만든 Level의
+    // 파괴는 알리지 않는다). listener는 hook이다 — 그 안의 편입(AdoptLevel)·파괴(DestroyLevel)·
+    // Shutdown은 Busy다. owner는 그동안 살아 있어야 한다.
+    // 오류: listener가 null InvalidArgument, 같은 (listener, owner)가 있으면 AlreadyExists,
+    // 지울 것이 없으면 NotFound, 알리는 중(listener 안)이면 Busy, 할당 실패 OutOfMemory.
+    //
+    // 사용 예:
+    //   static void OnLevel(void* owner, World& world, ObjectHandle level,
+    //                       LevelChange change) noexcept {
+    //       static_cast<Registry*>(owner)->OnLevel(world, level, change);
+    //   }
+    //   (void)world.AddLevelListener(&OnLevel, &registry);
+    Result<void> AddLevelListener(LevelListener listener, void* owner) noexcept;
+    Result<void> RemoveLevelListener(LevelListener listener, void* owner) noexcept;
+
     // 맡아 둔 유효 WorldSettings 값(중력·KillZ·시간 범위 — Docs/Design/WorldSettings 3.4.2절)이다.
     // 유효 WorldSettings가 바뀔 때(listener보다 먼저)·물리 장면 접점을 바꿀 때·Tick 시작·
     // RefreshWorldSettingsValues·전체 정리(EndPlay·Shutdown) 끝에서 다시 읽는다. 유효 것이 없으면
@@ -1491,7 +1514,8 @@ public:
 
     // Level 파괴를 요청한다. 소속 Actor를 모두 파괴 대기로 만들고, 정리 단계에서 Actor가 모두
     // 정리되면 Level을 회수한다(Tick 밖에서 비어 있으면 즉시). 영구 Level은 InvalidArgument, 이미
-    // 요청됐으면 성공, 모르는 handle은 StaleHandle이다.
+    // 요청됐으면 성공, 모르는 handle은 StaleHandle, 레벨 listener 안이면 Busy다(Docs/Design/Ignis
+    // 14.6.6절).
     Result<void> DestroyLevel(ObjectHandle level) noexcept;
 
     // --- 레벨 스크립트(Docs/Design/LevelScript 11장) ---
@@ -1857,6 +1881,15 @@ public:
     // level을 편입할 때 받은 레벨 패키지 AssetId다(CreateLevel·패키지 없는 편입은 빈 값 —
     // LevelPackage 6.6절). 이 World의 Level이 아니면 StaleHandle이다.
     Result<AssetId> GetLevelAsset(ObjectHandle level) const noexcept;
+
+    // level을 편입할 때 받은 레벨 조명 자료 AssetId다(LevelAdoptOptions::lightingData —
+    // CreateLevel·자료 없는 편입은 빈 값, Docs/Design/Ignis 14.6.6절). 이 World의 Level이 아니면
+    // StaleHandle이다.
+    //
+    // 사용 예:
+    //   auto data = world.GetLevelLightingData(level);
+    //   if (data && !data.Value().IsNull()) { /* 자료 요청 */ }
+    Result<AssetId> GetLevelLightingData(ObjectHandle level) const noexcept;
 
     // level을 레벨 인스턴스로 편입했으면 그 Guid다(LevelAdoptOptions::levelInstanceGuid — 단독
     // 편입·CreateLevel은 빈 Guid, WorldEditing 2.3절). 그 Level의 Actor는 World 안 Entity ID가
@@ -2373,6 +2406,10 @@ private:
         // 편입한 레벨 패키지의 AssetId다(CreateLevel·패키지 없는 편입은 빈 값 —
         // LevelPackage 6.6절).
         AssetId levelAsset;
+        // 편입 때 받은 레벨 조명 자료 AssetId다(Docs/Design/Ignis 14.6.6절 — 없으면 빈 값).
+        AssetId lightingData;
+        // 레벨 listener에 Adopted를 알렸다(Removing은 이 Level만 알린다 — 14.6.6절).
+        bool announced = false;
         // Level이 World에 있는 동안 살려 둘 것이다(편입 옵션 — 레코드를 지운 뒤 소멸, 6.8절).
         UniquePtr<LevelKeepAlive> keepAlive;
         // sync가 묶인 타입의 spawn hook이 통째로 실패해(오류·잘못된 실패 수) 보관을 장담할 수 없는
@@ -2990,6 +3027,8 @@ private:
     // 유효 WorldSettings가 마지막으로 알린 것과 다르면 listener를 hook 범위 안에서 부른다(정리
     // 중이면 기록만, 알리는 중이면 바깥 알림이 끝난 뒤 다시 본다).
     void NotifyWorldSettingsIfChanged() noexcept;
+    // 레벨 listener를 hook 범위 안에서 더한 순서로 부른다(Docs/Design/Ignis 14.6.6절).
+    void NotifyLevelListeners(ObjectHandle level, LevelChange change) noexcept;
     // World API 밖에서 파괴된 Actor를 World 파괴로 돌린다(Tick·GC 앞 복구). Level의 WorldSettings면
     // Error를 남기고 정리한 뒤 알린다.
     void DestroyBypassedActor(ObjectHandle actor) noexcept;
@@ -3146,6 +3185,12 @@ private:
     };
     Array<WorldSettingsListenerEntry> worldSettingsListeners_;
     bool notifyingWorldSettings_ = false;
+    struct LevelListenerEntry {
+        LevelListener listener = nullptr;
+        void* owner = nullptr;
+    };
+    Array<LevelListenerEntry> levelListeners_;
+    bool notifyingLevels_ = false;
     // 맡아 둔 유효 WorldSettings 값(3.4.2절)과 비정상 값 Warning 기억(필드마다 마지막 값의
     // bit — 같은 값이 이어지는 동안 한 번)이다.
     WorldSettingsValues settingsValues_;

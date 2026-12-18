@@ -1,11 +1,12 @@
 // 지형 병합 처리기의 끄는 동안 병합과 프레임 처리 지점 시험이다(Docs/Design/Terrain 5.7절 TN2d4c2 —
 // 에디터 데이터 빌드): 설정 끔(문맥 없음·미등록)이면 끄는 동안 예약하지 않고 놓을 때(changed가 아닌
 // Commit 포함) 한 번, 끄는 중 설정 바꾸기, 켬이면 갱신마다 예약하고 Tick이 높이를 병합하며 경계는
-// 놓을 때 그 Transaction에 쓰고 undo가 되돌림, 켬 Cancel은 원래대로·기록 0, 칠 layer 집합이 바뀌는
-// weight는 놓을 때 배치와 함께, 지형 이동은 설정을 따르고 켬이면 높이만 예약해 Tick이 법선을 병합,
-// 끄는 동안 지속 실패는 Warning 한 번(떼었다 달면 풀림)·Transaction 없이 끈 실패는 놓은 뒤 Tick이
-// 다시, Transaction 없는 끌기 뒤 Tick이 미룬 쓰기를 마저 함, Tick 규칙(뗀 뒤·표지 없음·열린
-// Transaction·기록 없는 구간 Busy·기록 없는 구간 밖 편집).
+// 놓을 때 그 Transaction에 쓰고 undo가 되돌림(충돌은 미루는 동안 그대로·놓기·undo·redo 뒤 다시
+// 만듦), 켬 Cancel은 원래대로·기록 0, 칠 layer 집합이 바뀌는 weight는 놓을 때 배치와 함께, 지형
+// 이동은 설정을 따르고 켬이면 높이만 예약해 Tick이 법선을 병합, 끄는 동안 지속 실패는 Warning 한
+// 번(떼었다 달면 풀림)·Transaction 없이 끈 실패는 놓은 뒤 Tick이 다시, Transaction 없는 끌기 뒤
+// Tick이 미룬 쓰기를 마저 함, Tick 규칙(뗀 뒤·마커 없음·열린 Transaction·기록 없는 구간 Busy·기록
+// 없는 구간 밖 편집).
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -16,9 +17,12 @@
 #include <Object/PropertyPath.h>
 #include <Object/RuntimeTypeOps.h>
 #include <Object/TypeLease.h>
+#include <Terrain/Components/TerrainCollisionComponent.generated.h>
+#include <Terrain/Components/TerrainCollisionData.h>
 #include <Terrain/TerrainModule.h>
 #include <Terrain/TerrainSettings.generated.h>
 #include <Terrain/TerrainSettings.h>
+#include <Terrain/World/TerrainInfo.h>
 #include <TerrainEditor/TerrainEditorMerge.h>
 #include <TerrainTools/World/TerrainEditLayerOps.h>
 #include <TestSupport/Test.h>
@@ -79,7 +83,7 @@ struct DragSettings {
     bool ready = false;
 };
 
-// 칠 layer 섞기 값 원천이다: 부른 수를 세고 fail이면 NotFound다.
+// 칠 layer 섞기 값 소스다: 부른 수를 세고 fail이면 NotFound다.
 class DragPaint final : public TerrainPaintLayerSource {
 public:
     Result<void> Find(const AssetId& layerInfo, TerrainPaintLayerBlend& out) noexcept override {
@@ -203,6 +207,27 @@ bool DragSameHeights(const Array<uint16>& left, const Array<uint16>& right) noex
     return true;
 }
 
+// 장면 component((0, 0) 칸) 충돌 짝의 높이다(데이터가 없으면 빈 배열).
+Array<uint16> DragCollisionHeights(OpsScene& scene) noexcept {
+    Array<uint16> heights(TerrainAllocator());
+    const TerrainInfo* info = scene.Subsystem().FindInfo(OpsTerrainGuid());
+    CHECK(info != nullptr);
+    const ObjectHandle pair =
+        info != nullptr ? info->FindCollisionComponent(IntVec2{0, 0}) : ObjectHandle{};
+    CHECK(!pair.IsNull());
+    if (pair.IsNull()) {
+        return heights;
+    }
+
+    CHECK(scene.GetWorld().With<TerrainCollisionComponent>(
+        pair, [&](TerrainCollisionComponent& value) noexcept {
+            if (value.CollisionData() != nullptr) {
+                CHECK(heights.TryAppend(value.CollisionData()->heights.View()));
+            }
+        }));
+    return heights;
+}
+
 // component의 병합 법선 X byte다.
 Array<uint8> DragNormals(World& world, ObjectHandle component) noexcept {
     Array<uint8> normals(TerrainAllocator());
@@ -296,7 +321,7 @@ TEST(TerrainEditor_MergeDragSettingOff) {
     OpsScene& scene = editor.scene;
     World& world = editor.GetWorld();
     OpsNoPaintLayers paint;
-    TerrainEditorMerge merge(world, editor.History(), paint);
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
     REQUIRE(merge.Attach());
     DragSettle(editor, merge);
     const Box<double> shown = DragBox(world, scene.component);
@@ -333,7 +358,7 @@ TEST(TerrainEditor_MergeDragSettingUnregistered) {
     OpsScene& scene = editor.scene;
     World& world = editor.GetWorld();
     OpsNoPaintLayers paint;
-    TerrainEditorMerge merge(world, editor.History(), paint);
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
     REQUIRE(merge.Attach());
     PropertyPathBuffer alpha;
     {
@@ -361,7 +386,7 @@ TEST(TerrainEditor_MergeDragSettingToggle) {
     OpsScene& scene = editor.scene;
     World& world = editor.GetWorld();
     OpsNoPaintLayers paint;
-    TerrainEditorMerge merge(world, editor.History(), paint);
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
     REQUIRE(merge.Attach());
     PropertyPathBuffer alpha;
     {
@@ -382,7 +407,7 @@ TEST(TerrainEditor_MergeDragSettingToggle) {
     CHECK(editor.EditorErrors() == 0);
 }
 
-// 켬: 갱신마다 예약하고 Tick이 끄는 동안 높이를 병합한다(경계 그대로·Heightmap 되돌림·미룸 표지 —
+// 켬: 갱신마다 예약하고 Tick이 끄는 동안 높이를 병합한다(경계 그대로·Heightmap 되돌림·미룸 마커 —
 // 다음 갱신이 다시 예약하고 Tick이 다시 병합한다).
 // 놓으면 닫기가 경계를 그 Transaction에 쓰고 undo가 병합 결과·경계를 되돌린다(기록부 Warning 0).
 TEST(TerrainEditor_MergeDragSettingOn) {
@@ -393,11 +418,13 @@ TEST(TerrainEditor_MergeDragSettingOn) {
     OpsScene& scene = editor.scene;
     World& world = editor.GetWorld();
     DragPaint paint;
-    TerrainEditorMerge merge(world, editor.History(), paint);
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
     REQUIRE(merge.Attach());
     DragSettle(editor, merge);
     const Box<double> shown = DragBox(world, scene.component);
     const Array<uint16> heights = DragHeights(world, scene.component);
+    // 충돌은 맞춘 병합 높이로 만들어져 있다(mip 0).
+    CHECK(DragSameHeights(heights, DragCollisionHeights(scene)));
     PropertyPathBuffer alpha;
     {
         TransactionScope scope(editor.History(), "Drag Alpha");
@@ -411,6 +438,8 @@ TEST(TerrainEditor_MergeDragSettingOn) {
         CHECK(merge.HasDeferredWrites());
         CHECK(!DragSameHeights(heights, DragHeights(world, scene.component)));
         CHECK(DragSameBox(shown, DragBox(world, scene.component)));
+        // 높이를 미룬 동안 충돌은 다시 만들지 않는다.
+        CHECK(DragSameHeights(heights, DragCollisionHeights(scene)));
         CHECK(scene.HasMerge());
         const uint32 calls = paint.calls;
         merge.Tick();
@@ -430,10 +459,21 @@ TEST(TerrainEditor_MergeDragSettingOn) {
     CHECK(!merge.HasDeferredWrites());
     const Box<double> moved = DragBox(world, scene.component);
     CHECK(!DragSameBox(shown, moved));
+    // 닫기가 경계를 쓰며 충돌도 놓은 높이로 다시 만든다.
+    const Array<uint16> committed = DragHeights(world, scene.component);
+    CHECK(!DragSameHeights(heights, committed));
+    CHECK(DragSameHeights(committed, DragCollisionHeights(scene)));
     CHECK(editor.History().UndoCount() == 1);
     REQUIRE(editor.History().Undo());
     CHECK(DragSameBox(shown, DragBox(world, scene.component)));
     CHECK(DragSameHeights(heights, DragHeights(world, scene.component)));
+    // 충돌 데이터는 기록하지 않는다 — undo 뒤 병합이 다시 만든다(4.6절 5).
+    CHECK(DragSameHeights(heights, DragCollisionHeights(scene)));
+    CHECK(!scene.HasMerge());
+    REQUIRE(editor.History().Redo());
+    CHECK(DragSameBox(moved, DragBox(world, scene.component)));
+    CHECK(DragSameHeights(committed, DragHeights(world, scene.component)));
+    CHECK(DragSameHeights(committed, DragCollisionHeights(scene)));
     CHECK(!scene.HasMerge());
     CHECK(editor.BackendWarnings() == 0);
     CHECK(editor.EditorWarnings() == 0);
@@ -449,7 +489,7 @@ TEST(TerrainEditor_MergeDragCancel) {
     OpsScene& scene = editor.scene;
     World& world = editor.GetWorld();
     DragPaint paint;
-    TerrainEditorMerge merge(world, editor.History(), paint);
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
     REQUIRE(merge.Attach());
     DragSettle(editor, merge);
     const Box<double> shown = DragBox(world, scene.component);
@@ -487,7 +527,7 @@ TEST(TerrainEditor_MergeDragWeightsDeferred) {
     OpsScene& scene = editor.scene;
     World& world = editor.GetWorld();
     DragPaint paint;
-    TerrainEditorMerge merge(world, editor.History(), paint);
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
     REQUIRE(merge.Attach());
     DragSettle(editor, merge);
     const usize allocations = DragAllocations(world, scene.component);
@@ -528,7 +568,7 @@ TEST(TerrainEditor_MergeDragMoveNormals) {
     OpsScene& scene = editor.scene;
     World& world = editor.GetWorld();
     OpsNoPaintLayers paint;
-    TerrainEditorMerge merge(world, editor.History(), paint);
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
     REQUIRE(merge.Attach());
     DragSlope(world, scene.component);
     DragSettle(editor, merge);
@@ -574,7 +614,7 @@ TEST(TerrainEditor_MergeDragMove) {
     OpsScene& scene = editor.scene;
     World& world = editor.GetWorld();
     OpsNoPaintLayers paint;
-    TerrainEditorMerge merge(world, editor.History(), paint);
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
     REQUIRE(merge.Attach());
     PropertyPathBuffer scaleZ;
     REQUIRE(DragParsePath(world, ObjectTypeIdOf<SceneComponent>(), "relativeTransform.scale.z",
@@ -608,7 +648,7 @@ TEST(TerrainEditor_MergeDragFailureOnce) {
     OpsScene& scene = editor.scene;
     World& world = editor.GetWorld();
     DragPaint paint;
-    TerrainEditorMerge merge(world, editor.History(), paint);
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
     REQUIRE(merge.Attach());
     DragSettle(editor, merge);
     PropertyPathBuffer alpha;
@@ -655,7 +695,7 @@ TEST(TerrainEditor_MergeDragFailureOnce) {
     CHECK(editor.EditorErrors() == 0);
 }
 
-// Transaction 없이(기록 없는 구간) 끈 뒤: 놓는 Commit이 같은 값이라 예약하지 않아도 미룸 표지로
+// Transaction 없이(기록 없는 구간) 끈 뒤: 놓는 Commit이 같은 값이라 예약하지 않아도 미룸 마커로
 // 다음 Tick이 경계를 기록 없는 구간에서 쓴다(기록부 Warning 0).
 TEST(TerrainEditor_MergeDragWithoutTransaction) {
     DragSettings settings(true);
@@ -665,7 +705,7 @@ TEST(TerrainEditor_MergeDragWithoutTransaction) {
     OpsScene& scene = editor.scene;
     World& world = editor.GetWorld();
     DragPaint paint;
-    TerrainEditorMerge merge(world, editor.History(), paint);
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
     REQUIRE(merge.Attach());
     DragSettle(editor, merge);
     const Box<double> shown = DragBox(world, scene.component);
@@ -705,7 +745,7 @@ TEST(TerrainEditor_MergeDragFailureWithoutTransaction) {
     OpsScene& scene = editor.scene;
     World& world = editor.GetWorld();
     DragPaint paint;
-    TerrainEditorMerge merge(world, editor.History(), paint);
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
     REQUIRE(merge.Attach());
     DragSettle(editor, merge);
     const Box<double> shown = DragBox(world, scene.component);
@@ -734,7 +774,7 @@ TEST(TerrainEditor_MergeDragFailureWithoutTransaction) {
     CHECK(editor.EditorErrors() == 0);
 }
 
-// Tick 규칙: 뗀 뒤·새 예약 표지 없음(직접 예약)·열린 Transaction 중에는 처리하지 않는다. 기록 없는
+// Tick 규칙: 뗀 뒤·새 예약 마커 없음(직접 예약)·열린 Transaction 중에는 처리하지 않는다. 기록 없는
 // 구간에서 한 편집의 예약은 다음 Tick이 기록 없는 구간에서 처리한다(기록부 Warning 0).
 TEST(TerrainEditor_MergeTickRules) {
     EditorScene editor;
@@ -742,7 +782,7 @@ TEST(TerrainEditor_MergeTickRules) {
     OpsScene& scene = editor.scene;
     World& world = editor.GetWorld();
     OpsNoPaintLayers paint;
-    TerrainEditorMerge merge(world, editor.History(), paint);
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
     REQUIRE(scene.Subsystem().RequestFullMerge(OpsTerrainGuid(), DragAllKinds));
     merge.Tick();
     CHECK(scene.HasMerge());
@@ -789,7 +829,7 @@ TEST(TerrainEditor_MergeTickRules) {
     CHECK(editor.EditorErrors() == 0);
 }
 
-// Tick 중 기록 없는 구간이 열리지 않으면(Busy — 이미 열린 구간) Debug만 남기고 표지를 둔 채 다음
+// Tick 중 기록 없는 구간이 열리지 않으면(Busy — 이미 열린 구간) Debug만 남기고 마커를 둔 채 다음
 // 프레임에 다시 한다.
 TEST(TerrainEditor_MergeTickBusy) {
     EditorScene editor;
@@ -797,7 +837,7 @@ TEST(TerrainEditor_MergeTickBusy) {
     OpsScene& scene = editor.scene;
     World& world = editor.GetWorld();
     OpsNoPaintLayers paint;
-    TerrainEditorMerge merge(world, editor.History(), paint);
+    TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision());
     REQUIRE(merge.Attach());
     const uint32 warningsBefore = editor.BackendWarnings();
     {

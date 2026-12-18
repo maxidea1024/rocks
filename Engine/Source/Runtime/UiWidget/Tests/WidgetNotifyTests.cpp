@@ -1,7 +1,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 #include <UiFramework/Application/Application.h>
-#include <UiWidget/Binding/WidgetModelSource.h>
+#include <UiWidget/Binding/WidgetModelConnections.h>
 #include <UiWidget/Controls/CheckBoxWidget.generated.h>
 #include <UiWidget/Controls/ProgressBarWidget.generated.h>
 #include <UiWidget/Controls/RadialSliderWidget.generated.h>
@@ -12,10 +12,11 @@
 #include <UiWidget/Core/WidgetTree.generated.h>
 #include <UiWidget/Numeric/VectorInputBoxWidget.generated.h>
 #include <UiWidget/Text/EditableTextWidget.generated.h>
+#include <UiWidget/ViewModel/ViewModelAssetData.generated.h>
 
 // 위젯 필드 통지 시험이다(Docs/Design/UiToolkit 40장 — CN5 UI 몫): 공개 setter·범위 자름·Element
 // 사건이 Notify 필드를 알린다, 양방향 기본 역방향(경로 쓰기), 대상이 사라진 연결의 자동 해제,
-// Notify가 아닌 원천 바인딩의 자산 컴파일 거부.
+// Notify가 아닌 소스 바인딩의 자산 컴파일 거부.
 namespace rocks::ui {
 
 namespace {
@@ -191,7 +192,7 @@ TEST(UiWidget_TwoWayDefaultReverseWritesModelPath) {
     CHECK(bench.objects->Stats().notifiedObjects == 0);
 }
 
-// 대상이 사라지면 다음 통지에서 그 연결을 지운다. 원천이 사라지면 연결 수에서 빠진다.
+// 대상이 사라지면 다음 통지에서 그 연결을 지운다. 소스가 사라지면 연결 수에서 빠진다.
 TEST(UiWidget_BindingsDropDeadTargetsAndSources) {
     NotifyBench bench;
     REQUIRE(bench.Build(4));
@@ -217,7 +218,7 @@ TEST(UiWidget_BindingsDropDeadTargetsAndSources) {
     CHECK(bindings.BindingCount() == 0);
 }
 
-// Notify가 아닌 원천 필드의 단방향 바인딩은 자산 컴파일에서 막힌다(게시 뒤 구독 실패가 아니다).
+// Notify가 아닌 소스 필드의 단방향 바인딩은 자산 컴파일에서 막힌다(게시 뒤 구독 실패가 아니다).
 TEST(UiWidget_AssetRejectsBindingFromPlainField) {
     NotifyBench bench;
     REQUIRE(bench.Build(5));
@@ -231,7 +232,6 @@ TEST(UiWidget_AssetRejectsBindingFromPlainField) {
     REQUIRE(asset);
     auto* blueprint = asset.Value().Get().Value();
     REQUIRE(blueprint->Initialize(*bench.objects));
-    blueprint->SetViewModelType(GeneratedType<CheckBoxWidget>::Id());
     auto tree = bench.objects->ResolveForWrite<WidgetTree>(access, blueprint->Tree());
     REQUIRE(tree);
     auto child = tree.Value().Get().Value()->ConstructWidget(
@@ -245,15 +245,31 @@ TEST(UiWidget_AssetRejectsBindingFromPlainField) {
     REQUIRE(ParsePropertyPath(*bench.objects, access, modelRef.Value().Handle(), "indeterminate",
                               indeterminate));
     REQUIRE(ParsePropertyPath(*bench.objects, access, child.Value().Handle(), "enabled", enabled));
-    auto added = blueprint->AddPropertyBinding({indeterminate.steps[0].fieldId,
-                                                widget.Value().Get().Value()->StableId(),
-                                                enabled.steps[0].fieldId, false, false});
-    if (added) {
-        auto compiled = blueprint->Compile(*bench.objects, bench.allocator);
-        CHECK(!compiled && compiled.Error() == ErrorCode::InvalidArgument);
-    } else {
-        CHECK(added.Error() == ErrorCode::InvalidArgument);
+    auto data = blueprint->CreateExtension(*bench.objects, GeneratedType<ViewModelAssetData>::Id());
+    REQUIRE(data);
+    {
+        auto models =
+            bench.objects->ResolveForWrite<ViewModelAssetData>(access, data.Value().Handle());
+        REQUIRE(models);
+        constexpr Guid PlainModel{0x504C4E, 1};
+        constexpr Guid PlainBinding{0x504C4E, 2};
+        ViewModelDefinition definition(bench.allocator);
+        definition.id = PlainModel;
+        REQUIRE(definition.name.TryAssign("Model"));
+        definition.type = GeneratedType<CheckBoxWidget>::Id();
+        REQUIRE(models.Value().Get().Value()->AddDefinition(definition));
+        REQUIRE(models.Value().Get().Value()->AddBinding(
+            {.id = PlainBinding,
+             .source = PlainModel,
+             .sourceField = indeterminate.steps[0].fieldId,
+             .widget = widget.Value().Get().Value()->StableId(),
+             .targetField = enabled.steps[0].fieldId}));
     }
+
+    WidgetCompileDiagnostic diagnostic(bench.allocator);
+    auto compiled = blueprint->Compile(*bench.objects, bench.allocator, nullptr, &diagnostic);
+    CHECK(!compiled && compiled.Error() == ErrorCode::InvalidArgument);
+    CHECK(diagnostic.code == WidgetCompileDiagnosticCode::BindingInvalid);
 }
 
 namespace {

@@ -93,10 +93,12 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 편집 Wireframe 엔진 VS·PS와 WPO 머티리얼 VS·PS(42.5c절 RN6c)가 더해졌다. 광선 축 PS
     // 다섯(40.5g절 LS1b)·광선 축 TAA CS(40.5h절 LS1c)가 더해졌다.
     // 볼륨 머티리얼 voxel화 VS·PS(40.5i절 VF5)가 더해졌다. 볼륨 구름 추적(머티리얼)·1/2 깊이·합성
-    // PS(44.5b절 VC2)가 더해졌다. 볼륨 구름 재구성 PS(44.5c절 VC3)가 더해졌다.
-    REQUIRE(types.Size() == 133);
-    // StaticMesh·SkinnedMesh(38.5a절 RS12a)·SkinnedMeshMorph(38.5c절 RS12c)다.
-    REQUIRE(inputs.Size() == 3);
+    // PS(44.5b절 VC2)가 더해졌다. 볼륨 구름 재구성 PS(44.5c절 VC3)가 더해졌다. 천 변형 CS(38.5e절
+    // RS12e)가 더해졌다.
+    REQUIRE(types.Size() == 134);
+    // StaticMesh·SkinnedMesh(38.5a절 RS12a)·SkinnedMeshMorph(38.5c절
+    // RS12c)·SkinnedMeshCloth(38.5e절 RS12e)다.
+    REQUIRE(inputs.Size() == 4);
 
     // 정점 입력 id는 머티리얼 사용 대상 이름의 해시다(21.5절 — 변환 표가 없다).
     CHECK(inputs[0].id == shader::ShaderTypeNameHash(material::StaticMeshVertexInputName));
@@ -105,14 +107,22 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     CHECK(inputs[1].id == render::SkinnedMeshVertexInputName.hash);
     CHECK(inputs[2].id == shader::ShaderTypeNameHash(material::SkinnedMeshMorphVertexInputName));
     CHECK(inputs[2].id == render::SkinnedMeshMorphVertexInputName.hash);
+    CHECK(inputs[3].id == shader::ShaderTypeNameHash(material::SkinnedMeshClothVertexInputName));
+    CHECK(inputs[3].id == render::SkinnedMeshClothVertexInputName.hash);
     CHECK(inputs[0].usedWithMaterials && inputs[1].usedWithMaterials &&
-          inputs[2].usedWithMaterials);
+          inputs[2].usedWithMaterials && inputs[3].usedWithMaterials);
     // morph gather CS는 퍼뮤테이션 없는 엔진 compute 타입이다.
     const shader::ShaderTypeDesc* morphGather = FindType("MorphGatherCompute");
     REQUIRE(morphGather != nullptr);
     CHECK(morphGather->stage == shader::ShaderStageCompute &&
           morphGather->permutation.dimensions.Size() == 0 &&
           morphGather->parameterLayouts.Size() == 1);
+    // 천 변형 CS도 퍼뮤테이션 없는 엔진 compute 타입이다.
+    const shader::ShaderTypeDesc* clothDeform = FindType("ClothDeformCompute");
+    REQUIRE(clothDeform != nullptr);
+    CHECK(clothDeform->stage == shader::ShaderStageCompute &&
+          clothDeform->permutation.dimensions.Size() == 0 &&
+          clothDeform->parameterLayouts.Size() == 1);
 
     const StringView materialTypes[] = {"DepthPassVertex",     "DepthPassPixel",
                                         "ForwardOpaqueVertex", "ForwardOpaquePixel",
@@ -375,12 +385,12 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 6방향 축소 CS(36.6d절 BW5d)를 더한다.
         constexpr usize VoxelizeTypeCount = 7;
         // 엔진 메시 타입 셋 + 그림자 엔진 메시 타입 둘 + Wireframe 엔진 타입 둘(42.5c절 RN6c) ×
-        // 메시 정점 입력 셋(StaticMesh·SkinnedMesh — 38.5a절 RS12a, SkinnedMeshMorph — 38.5c절
-        // RS12c).
+        // 메시 정점 입력 넷(StaticMesh·SkinnedMesh — 38.5a절 RS12a, SkinnedMeshMorph — 38.5c절
+        // RS12c, SkinnedMeshCloth — 38.5e절 RS12e).
         constexpr usize EngineMeshTypeCount = 7;
-        constexpr usize MeshVertexInputCount = 3;
-        // morph gather CS(38.5c절 RS12c — 모든 경로)다.
-        constexpr usize MorphGatherTypeCount = 1;
+        constexpr usize MeshVertexInputCount = 4;
+        // morph gather CS(38.5c절 RS12c)와 천 변형 CS(38.5e절 RS12e — 모두 모든 경로)다.
+        constexpr usize MorphGatherTypeCount = 2;
         // 볼륨 안개 CS 셋(40.5b절 VF2 — 모든 경로)이다.
         constexpr usize VolumetricFogTypeCount = 4;
         // 단순 요소 VS 하나, PS 퍼뮤테이션 넷(출력 부호화 × sprite — 39.5a절 RS13a·39.5c절 RS13c),
@@ -449,7 +459,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             } else {
                 CHECK(combination.vertexInputType == render::StaticMeshVertexInputName.hash ||
                       combination.vertexInputType == render::SkinnedMeshVertexInputName.hash ||
-                      combination.vertexInputType == render::SkinnedMeshMorphVertexInputName.hash);
+                      combination.vertexInputType == render::SkinnedMeshMorphVertexInputName.hash ||
+                      combination.vertexInputType == render::SkinnedMeshClothVertexInputName.hash);
             }
         }
 
@@ -471,13 +482,14 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     }
 
     // 엔진 메시 타입은 메시 정점 입력(StaticMesh·SkinnedMesh — 38.5a절 RS12a, SkinnedMeshMorph —
-    // 38.5c절 RS12c)만 컴파일하고 다른 정점 입력 타입은 빠진다.
+    // 38.5c절 RS12c, SkinnedMeshCloth — 38.5e절 RS12e)만 컴파일하고 다른 정점 입력 타입은 빠진다.
     const shader::ShaderFormatFacts d3d12 = FormatFacts("D3D12_SM6");
     for (const StringView name : engineTypes) {
         const shader::ShaderTypeDesc* type = FindType(name);
         CHECK(type->shouldCompile(render::StaticMeshVertexInputName.hash, 0, d3d12));
         CHECK(type->shouldCompile(render::SkinnedMeshVertexInputName.hash, 0, d3d12));
         CHECK(type->shouldCompile(render::SkinnedMeshMorphVertexInputName.hash, 0, d3d12));
+        CHECK(type->shouldCompile(render::SkinnedMeshClothVertexInputName.hash, 0, d3d12));
         CHECK(!type->shouldCompile(shader::ShaderTypeNameHash("ParticleSprite"), 0, d3d12));
     }
 }
@@ -654,6 +666,7 @@ TEST(RendererShaders_MaterialFilterTable) {
     const uint64 otherInput = shader::ShaderTypeNameHash("ParticleSprite");
     const uint64 skinnedMesh = render::SkinnedMeshVertexInputName.hash;
     const uint64 morphMesh = render::SkinnedMeshMorphVertexInputName.hash;
+    const uint64 clothMesh = render::SkinnedMeshClothVertexInputName.hash;
     usize checked = 0;
     for (const shader::ShaderFormatFacts& facts : formats) {
         const MaterialCapabilityTier formatTier = material::MaterialCapabilityTierOf(facts);
@@ -770,6 +783,10 @@ TEST(RendererShaders_MaterialFilterTable) {
                                   forwardVertex->materialShouldCompile(bytes.View(), staticMesh, 0,
                                                                        facts));
                             CHECK(forwardVertex->materialShouldCompile(bytes.View(), morphMesh, 0,
+                                                                       facts) ==
+                                  forwardVertex->materialShouldCompile(bytes.View(), staticMesh, 0,
+                                                                       facts));
+                            CHECK(forwardVertex->materialShouldCompile(bytes.View(), clothMesh, 0,
                                                                        facts) ==
                                   forwardVertex->materialShouldCompile(bytes.View(), staticMesh, 0,
                                                                        facts));

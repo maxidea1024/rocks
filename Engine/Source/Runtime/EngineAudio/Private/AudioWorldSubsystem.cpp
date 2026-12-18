@@ -205,6 +205,20 @@ Result<void> AudioWorldSubsystem::SetParameter(PlaybackHandle handle, PlaybackPa
     return engine_->SetParameter(handle, parameter, value, rampFrames);
 }
 
+Result<void> AudioWorldSubsystem::SetPlaybackPaused(PlaybackHandle handle, bool paused) noexcept {
+    if (engine_ == nullptr || !engine_->IsPlaybackInScene(handle, scene_)) {
+        return handle.IsValid() ? Result<void>::Success()
+                                : Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return engine_->SetPlaybackPaused(handle, paused);
+}
+
+bool AudioWorldSubsystem::IsPlaybackPaused(PlaybackHandle handle) const noexcept {
+    return engine_ != nullptr && engine_->IsPlaybackInScene(handle, scene_) &&
+           engine_->IsPlaybackPaused(handle);
+}
+
 Result<void> AudioWorldSubsystem::SetBusSend(PlaybackHandle handle, const MixBusRef& bus,
                                              float level) noexcept {
     if (engine_ == nullptr || !engine_->IsPlaybackInScene(handle, scene_)) {

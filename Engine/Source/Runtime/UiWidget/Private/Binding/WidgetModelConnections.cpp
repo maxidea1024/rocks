@@ -1,5 +1,5 @@
 #include <Core/ScopeExit.h>
-#include <UiWidget/Binding/WidgetModelSource.h>
+#include <UiWidget/Binding/WidgetModelConnections.h>
 
 namespace rocks::ui {
 
@@ -11,6 +11,25 @@ WidgetModelConnections::WidgetModelConnections(Allocator& allocator,
 Result<void> WidgetModelConnections::Add(ObjectHandle source, Guid field, ObjectHandle target,
                                          WidgetFieldBindings::Setter setter) noexcept {
     return pending_.TryPushBack({source, field, target, Move(setter)});
+}
+
+Result<void> WidgetModelConnections::AddToSource(ObjectHandle target, Guid targetField,
+                                                 ObjectHandle source,
+                                                 WidgetFieldBindings::Setter writer) noexcept {
+    return pending_.TryPushBack({target, targetField, source, Move(writer)});
+}
+
+WidgetFieldBindings::Setter WidgetModelConnections::FieldWriter(Guid field) noexcept {
+    return WidgetFieldBindings::Setter::CreateLambda(
+        [field](ObjectRegistry& objects, ObjectHandle handle, const FieldValue& value) noexcept {
+            const PathStep step{field};
+            return PathWrite(objects, objects.OwnerAccess(), handle, PropertyPath{{&step, 1}},
+                             value);
+        });
+}
+
+usize WidgetModelConnections::BindingCount() const noexcept {
+    return bindings_.BindingCount();
 }
 
 Result<void> WidgetModelConnections::Activate() noexcept {
@@ -77,18 +96,7 @@ Result<void> WidgetModelConnections::AddTwoWay(ObjectHandle model, Guid field, O
     }
 
     pair.Value()->forward = Move(forward);
-    if (!reverse.IsBound()) {
-        // 모델 필드 경로 쓰기다 — CN1b가 모델 필드 통지를 낸다.
-        reverse = WidgetFieldBindings::Setter::CreateLambda(
-            [field](ObjectRegistry& objects, ObjectHandle handle,
-                    const FieldValue& value) noexcept {
-                const PathStep step{field};
-                return PathWrite(objects, objects.OwnerAccess(), handle, PropertyPath{{&step, 1}},
-                                 value);
-            });
-    }
-
-    pair.Value()->reverse = Move(reverse);
+    pair.Value()->reverse = reverse.IsBound() ? Move(reverse) : FieldWriter(field);
     auto connect = [&](bool toSource) noexcept {
         return WidgetFieldBindings::Setter::CreateLambda(
             [edge = pair.Value(), toSource](ObjectRegistry& objects, ObjectHandle handle,

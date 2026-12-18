@@ -1,4 +1,5 @@
 // 레벨 조명 자료 에셋의 표 검사와 찾기(Docs/Design/Ignis 14.6.4절).
+#include <Base/NumericLimits.h>
 #include <GraphicsTypes/PixelFormat.h>
 #include <StaticLighting/LevelLightingData.h>
 
@@ -8,6 +9,12 @@ namespace {
 
 // 깊이 표본 하나(half float)의 byte 수다.
 constexpr uint64 StaticShadowDepthSampleBytes = 2;
+
+// 벽돌 atlas 한 축의 최대 벽돌 수다(UE ImportVolumetricLightmap.cpp:1014
+// MaxBricksInLayoutOneDim = 1 << 8).
+constexpr int64 VolumeMaxBricksPerAxis = 256;
+// uint64의 최댓값이다(곱셈 넘침 검사).
+constexpr uint64 LevelLightingMaxBytes = NumericLimits<uint64>::Max();
 
 // 볼륨 층 하나가 받는 형식 수의 최대다(SH·하늘 층의 BGRA8·RGBA8 — 9.5절).
 constexpr usize VolumeLayerFormatChoices = 2;
@@ -38,15 +45,33 @@ bool LevelLightingKeyLodLess(const LightBakeKey& leftKey, uint32 leftLod,
     return leftLod < rightLod;
 }
 
-// dimensions의 texel 수다. 음수 차원이면 false다(int32 세 값의 곱은 uint64에 들어간다).
+// left × right를 out에 둔다. uint64를 넘치면 false다(손상 자료의 byte 수가 감겨 맞아 보이지 않게).
+bool LevelLightingMultiply(uint64 left, uint64 right, uint64& out) noexcept {
+    if (left != 0 && right > LevelLightingMaxBytes / left) {
+        return false;
+    }
+
+    out = left * right;
+    return true;
+}
+
+// dimensions의 texel 수다. 음수 차원이거나 곱이 uint64를 넘치면 false다.
 bool VolumeTexelCount(const IntVec3& dimensions, uint64& texels) noexcept {
     if (dimensions.x < 0 || dimensions.y < 0 || dimensions.z < 0) {
         return false;
     }
 
-    texels = static_cast<uint64>(dimensions.x) * static_cast<uint64>(dimensions.y) *
-             static_cast<uint64>(dimensions.z);
-    return true;
+    uint64 plane = 0;
+    return LevelLightingMultiply(static_cast<uint64>(dimensions.x),
+                                 static_cast<uint64>(dimensions.y), plane) &&
+           LevelLightingMultiply(plane, static_cast<uint64>(dimensions.z), texels);
+}
+
+// 벽돌 atlas 한 축의 texel 수가 (brickSize + 1)의 양의 배수이고 UE 상한(256 벽돌) 안인지다
+// (UE BrickDataDimensions = BrickLayoutDimensions × PaddedBrickSize — :1127).
+bool VolumeBrickAxisValid(int32 extent, int64 paddedBrickSize) noexcept {
+    return extent > 0 && extent % paddedBrickSize == 0 &&
+           extent / paddedBrickSize <= VolumeMaxBricksPerAxis;
 }
 
 // 층이 비었거나, 받는 형식이고 byte 수가 texels × texel byte인지다.
@@ -66,7 +91,9 @@ bool VolumeLayerMatches(const VolumeLightmapLayer& layer, uint64 texels,
     }
 
     const uint64 texelBytes = graphics::GetPixelFormatInfo(layer.Format()).blockBytes;
-    return texels != 0 && layer.data.rawBytes == texels * texelBytes;
+    uint64 bytes = 0;
+    return texels != 0 && LevelLightingMultiply(texels, texelBytes, bytes) &&
+           layer.data.rawBytes == bytes;
 }
 
 bool VolumeBrickLayersEmpty(const VolumeLightmapData& data) noexcept {
@@ -95,6 +122,24 @@ bool VolumeDataValid(const VolumeLightmapData& data) noexcept {
         return VolumeBrickLayersEmpty(data);
     }
 
+    // 벽돌이 있으면 indirection·ambient·SH 여섯·directional 가림 층이 모두 찬다(UE는 이 층들을
+    // 늘 만든다 — :1127–1137, 하늘 bent normal만 조건부). 벽돌 atlas 차원은 (brickSize + 1)의
+    // 배수다.
+    const int64 paddedBrickSize = static_cast<int64>(data.brickSize) + 1;
+    if (!VolumeBrickAxisValid(data.brickDataDimensions.x, paddedBrickSize) ||
+        !VolumeBrickAxisValid(data.brickDataDimensions.y, paddedBrickSize) ||
+        !VolumeBrickAxisValid(data.brickDataDimensions.z, paddedBrickSize) ||
+        data.indirection.IsEmpty() || data.ambientVector.IsEmpty() ||
+        data.directionalLightShadowing.IsEmpty()) {
+        return false;
+    }
+
+    for (const VolumeLightmapLayer& layer : data.shCoefficients) {
+        if (layer.IsEmpty()) {
+            return false;
+        }
+    }
+
     bool valid =
         VolumeLayerMatches(data.ambientVector, brickTexels, VolumeAmbientFormats) &&
         VolumeLayerMatches(data.skyBentNormal, brickTexels, VolumeColorFormats) &&
@@ -112,9 +157,11 @@ bool DepthMapValid(const StaticShadowDepthMap& map) noexcept {
                map.depthSamples.rawBytes == 0;
     }
 
-    const uint64 bytes = static_cast<uint64>(map.sizeX) * static_cast<uint64>(map.sizeY) *
-                         StaticShadowDepthSampleBytes;
-    return !map.depthSamples.IsEmpty() && map.depthSamples.rawBytes == bytes;
+    uint64 samples = 0;
+    uint64 bytes = 0;
+    return !map.depthSamples.IsEmpty() && LevelLightingMultiply(map.sizeX, map.sizeY, samples) &&
+           LevelLightingMultiply(samples, StaticShadowDepthSampleBytes, bytes) &&
+           map.depthSamples.rawBytes == bytes;
 }
 
 } // namespace
@@ -128,7 +175,8 @@ Result<void> LevelLightingData::Validate() const noexcept {
     for (usize index = 0; index < instances.Size(); ++index) {
         const LightmapInstanceEntry& entry = instances[index];
         if (entry.key.IsNull() || entry.atlas < NoLightmapAtlas || entry.atlas >= atlasCount ||
-            (entry.shadowChannelMask & ~StaticShadowChannelMaskBits) != 0) {
+            (entry.shadowChannelMask & ~StaticShadowChannelMaskBits) != 0 ||
+            (entry.atlas == NoLightmapAtlas && entry.shadowChannelMask != 0)) {
             return LevelLightingCorrupt();
         }
 

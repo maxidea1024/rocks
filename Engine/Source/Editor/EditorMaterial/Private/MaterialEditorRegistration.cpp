@@ -5,10 +5,13 @@
 #include "MaterialEditorRegistration.h"
 
 #include "EditorMaterialLog.h"
+#include "MaterialEditorVisuals.h"
 #include "MaterialEditorWindow.h"
 
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
+#include <EditorFramework/Menus/MenuEntryDesc.h>
+#include <EditorFramework/Menus/MenuSectionDesc.h>
 #include <EditorFramework/Shell/AssetCategory.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/AssetPreSaveExtension.h>
@@ -22,6 +25,7 @@
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/GraphEditing/GraphEditing.h>
 #include <GraphView/GraphEditorCommandIds.h>
+#include <GraphView/GraphVisualRegistry.h>
 #include <Localization/Loc.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
@@ -38,7 +42,7 @@ namespace rocks::editor {
 
 namespace {
 
-// Material 종류다(셸 표에서 옮겨 왔다 — 같은 Loc 키·아이콘·색·분류, 5.8절 Startup 1).
+// Material 종류다(셸 테이블에서 옮겨 왔다 — 같은 Loc 키·아이콘·색·분류, 5.8절 Startup 1).
 constexpr TextLiteral MaterialKindText = Loc("AssetKind.Material", "Material");
 constexpr ui::VectorImageKey MaterialKindIcon =
     ui::VectorImageKey::FromPath("AssetBrowser/Material");
@@ -49,10 +53,68 @@ constexpr uint32 MaterialEditorWindowWidth = 1000;
 constexpr uint32 MaterialEditorWindowHeight = 600;
 constexpr uint32 MaterialEditorLayoutVersion = 1;
 
+// 명령 문구다(5.8절 ME1c2 세부 2 — UE FMaterialEditorCommands CameraHome, 범주는 UE 문맥 표시
+// 이름).
+constexpr TextLiteral MaterialEditorCommandCategory =
+    Loc("MaterialEditor.Commands.Category", "Material Editor");
+constexpr TextLiteral MaterialEditorHomeText = Loc("MaterialEditor.Commands.Home", "Home");
+constexpr TextLiteral MaterialEditorHomeToolTip =
+    Loc("MaterialEditor.Commands.HomeToolTip", "Goes home on the canvas.");
+constexpr TextLiteral MaterialEditorCurveWiresText =
+    Loc("MaterialEditor.Commands.CurveWires", "Curve");
+constexpr TextLiteral MaterialEditorCurveWiresToolTip =
+    Loc("MaterialEditor.Commands.CurveWiresToolTip", "Draws wires as curves.");
+constexpr TextLiteral MaterialEditorLineWiresText =
+    Loc("MaterialEditor.Commands.LineWires", "Line");
+constexpr TextLiteral MaterialEditorLineWiresToolTip =
+    Loc("MaterialEditor.Commands.LineWiresToolTip",
+        "Draws wires as straight lines with rounded corners.");
+
+// 명령 정의 한 줄이다(단축키 없음 — UE도 없다).
+struct MaterialEditorCommandRow {
+    Guid id;
+    TextLiteral label;
+    TextLiteral toolTip;
+};
+
+constexpr MaterialEditorCommandRow MaterialEditorCommandRows[] = {
+    {MaterialEditorHomeCommand, MaterialEditorHomeText, MaterialEditorHomeToolTip},
+    {MaterialEditorCurveWiresCommand, MaterialEditorCurveWiresText,
+     MaterialEditorCurveWiresToolTip},
+    {MaterialEditorLineWiresCommand, MaterialEditorLineWiresText, MaterialEditorLineWiresToolTip},
+};
+
+// 메뉴 소유자 이름은 모듈 이름이다(다른 편집기 모듈과 같은 관례 — AssetBrowser·Inspector).
+constexpr StringView MaterialEditorMenuOwnerName = "EditorMaterial";
+// 툴바 항목이다(5.8절 ME1c2 세부 7·8).
+constexpr StringView MaterialEditorHomeEntry = "Home";
+constexpr StringView MaterialEditorAutoArrangeEntry = "AutoArrange";
+constexpr StringView MaterialEditorWiresEntry = "Wires";
+constexpr StringView MaterialEditorCurveWiresEntry = "CurveWires";
+constexpr StringView MaterialEditorLineWiresEntry = "LineWires";
+constexpr TextLiteral MaterialEditorWiresText = Loc("MaterialEditor.ToolBar.Wires", "Wires");
+constexpr TextLiteral MaterialEditorWiresToolTip =
+    Loc("MaterialEditor.ToolBar.WiresToolTip", "Choose how wires are drawn");
+constexpr ui::VectorImageKey MaterialEditorHomeIcon =
+    ui::VectorImageKey::FromPath("MaterialEditor/Home");
+constexpr ui::VectorImageKey MaterialEditorAutoArrangeIcon =
+    ui::VectorImageKey::FromPath("MaterialEditor/AutoArrange");
+constexpr ui::VectorImageKey MaterialEditorWireStyleIcon =
+    ui::VectorImageKey::FromPath("MaterialEditor/WireStyle");
+
+MenuEntryDesc
+MaterialEditorCommandEntry(StringView name, Guid command, ui::VectorImageKey icon = {},
+                           ui::MenuCheckKind check = ui::MenuCheckKind::None) noexcept {
+    return MenuEntryDesc{.kind = MenuEntryKind::Command,
+                         .name = name,
+                         .action = {.check = check, .icon = icon},
+                         .command = command};
+}
+
 } // namespace
 
 MaterialEditorRegistration::MaterialEditorRegistration(Allocator& allocator) noexcept
-    : allocator_(allocator) {
+    : allocator_(allocator), windows_(allocator) {
 }
 
 MaterialEditorRegistration::~MaterialEditorRegistration() noexcept {
@@ -64,6 +126,21 @@ Result<void> MaterialEditorRegistration::Register(const Shell& shell, ModuleLeas
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
+    // 명령 셋과 툴바를 먼저 올린다(창 공장이 셋으로 창 명령 목록을 만든다). 뒤 등록이 실패하면
+    // 놓는다.
+    if (auto commands = RegisterCommands(shell, lease); !commands) {
+        return commands;
+    }
+
+    if (auto toolBar = RegisterToolBar(shell, lease); !toolBar) {
+        ReleaseCommands();
+        return toolBar;
+    }
+
+    const auto unwind = [this]() noexcept {
+        menuOwner_.Reset();
+        ReleaseCommands();
+    };
     const TypeId material = ObjectTypeIdOf<Material>();
     auto kind = shell.kinds.Register({.type = material,
                                       .displayName = Text(MaterialKindText),
@@ -76,6 +153,7 @@ Result<void> MaterialEditorRegistration::Register(const Shell& shell, ModuleLeas
     if (!kind) {
         Log::Error(LogEditorMaterial, "The Material asset kind could not be registered ({Error})",
                    ErrorCodeName(kind.Error()));
+        unwind();
         return Result<void>::Failure(kind.Error());
     }
 
@@ -88,10 +166,15 @@ Result<void> MaterialEditorRegistration::Register(const Shell& shell, ModuleLeas
                    .windowWidth = MaterialEditorWindowWidth,
                    .windowHeight = MaterialEditorWindowHeight,
                    .layoutVersion = MaterialEditorLayoutVersion,
+                   .selfCheck = AssetEditorSelfCheck::CreateLambda(
+                       [self](ui::Element& content, const PanelSelfCheckContext&) noexcept {
+                           return self->SelfCheck(content);
+                       }),
                    .lease = lease});
     if (!editor) {
         Log::Error(LogEditorMaterial, "The material editor could not be registered ({Error})",
                    ErrorCodeName(editor.Error()));
+        unwind();
         return Result<void>::Failure(editor.Error());
     }
 
@@ -105,6 +188,7 @@ Result<void> MaterialEditorRegistration::Register(const Shell& shell, ModuleLeas
         Log::Error(LogEditorMaterial,
                    "The material pre-save reference sync could not be registered ({Error})",
                    ErrorCodeName(preSave.Error()));
+        unwind();
         return Result<void>::Failure(preSave.Error());
     }
 
@@ -121,6 +205,8 @@ void MaterialEditorRegistration::Release() noexcept {
     editor_.Reset();
     preSave_.Reset();
     kind_.Reset();
+    menuOwner_.Reset();
+    ReleaseCommands();
     if (catalog_) {
         // 셸이 살아 있으면 이 등록부의 그래프 세션을 닫는다(창을 닫아도 세션은 남는다 — 5.1절).
         // 셸이 끝났으면 세션은 셸 그래프 편집 기반과 함께 이미 없다(5.8절 ME1c 세부 8).
@@ -139,8 +225,149 @@ void MaterialEditorRegistration::Release() noexcept {
         catalog_.Reset();
     }
 
+    visuals_.Reset();
     extensions_ = nullptr;
     commands_ = nullptr;
+}
+
+Result<void> MaterialEditorRegistration::RegisterCommands(const Shell& shell,
+                                                          const ModuleLease& lease) noexcept {
+    // 셋은 첫 Register에서 한 번 만든다(다시 올리면 같은 셋 — 열린 창 명령 목록도 같은 셋을 쥔다).
+    if (!commandSet_) {
+        auto made = SharedPtr<ui::CommandSet>::TryMake(allocator_, allocator_);
+        if (!made) {
+            Log::Error(LogEditorMaterial,
+                       "The material editor command set could not be made ({Error})",
+                       ErrorCodeName(made.Error()));
+            return Result<void>::Failure(made.Error());
+        }
+
+        commandSet_ = Move(made.Value());
+    }
+
+    ui::CommandSet& set = *commandSet_;
+    for (const MaterialEditorCommandRow& row : MaterialEditorCommandRows) {
+        if (set.Find(row.id) != nullptr) {
+            continue;
+        }
+
+        if (auto added = set.Add(row.id, row.label, row.toolTip, {}, MaterialEditorCommandCategory);
+            !added) {
+            Log::Error(LogEditorMaterial,
+                       "The material editor commands could not be defined ({Error})",
+                       ErrorCodeName(added.Error()));
+            return added;
+        }
+    }
+
+    // 부모는 GraphEditor 셋이다(단축키 겹침 검사 범위). 없으면 창이 NotReady로 열리지 않는다.
+    const ui::CommandSet* graphEditor = shell.commands.FindSet(GraphEditorCommandSetName);
+    if (graphEditor == nullptr) {
+        Log::Warning(LogEditorMaterial, "The material editor commands have no graph editor command "
+                                        "set to check shortcut clashes against");
+    }
+
+    if (auto parented = set.SetParent(graphEditor); !parented) {
+        Log::Error(LogEditorMaterial,
+                   "The material editor commands could not take the graph editor parent ({Error})",
+                   ErrorCodeName(parented.Error()));
+        return parented;
+    }
+
+    auto token = shell.commands.RegisterSet(MaterialEditorCommandSetName, set, lease);
+    if (!token) {
+        Log::Error(LogEditorMaterial,
+                   "The material editor commands could not be registered ({Error})",
+                   ErrorCodeName(token.Error()));
+        ReleaseCommands();
+        return Result<void>::Failure(token.Error());
+    }
+
+    commandsToken_ = Move(token.Value());
+    return Result<void>::Success();
+}
+
+void MaterialEditorRegistration::ReleaseCommands() noexcept {
+    commandsToken_.Reset();
+    // 부모(GraphEditor)는 GraphView 모듈이 쥐므로 끊는다(다음 Register가 다시 잇는다 — SetParent
+    // 수명 계약). 셋은 열린 창 명령 목록이 놓을 때까지 산다.
+    if (commandSet_) {
+        (void)commandSet_->SetParent(nullptr);
+    }
+}
+
+Result<void> MaterialEditorRegistration::RegisterToolBar(const Shell& shell,
+                                                         const ModuleLease& lease) noexcept {
+    auto owner = shell.menus.CreateOwner(MaterialEditorMenuOwnerName, lease);
+    if (!owner) {
+        Log::Error(LogEditorMaterial, "The material editor menu owner could not be made ({Error})",
+                   ErrorCodeName(owner.Error()));
+        return Result<void>::Failure(owner.Error());
+    }
+
+    // 툴바는 host가 창을 열 때 등록한다(등록 전 이름에도 더한다 — 25장 STD74). 묶음 순서는
+    // 부모 CommonActions 뒤 MaterialTools·Graph다.
+    MenuRegistry& menus = shell.menus;
+    const MenuOwnerToken& token = owner.Value();
+    Result<void> added =
+        menus.AddSection(token, MaterialEditorToolBarName, {.name = MaterialEditorToolsSection});
+    if (added) {
+        added = menus.AddSection(token, MaterialEditorToolBarName,
+                                 {.name = MaterialEditorGraphSection});
+    }
+
+    if (added) {
+        added = menus.AddEntry(token, MaterialEditorToolBarName, MaterialEditorToolsSection,
+                               MaterialEditorCommandEntry(MaterialEditorHomeEntry,
+                                                          MaterialEditorHomeCommand,
+                                                          MaterialEditorHomeIcon));
+    }
+
+    // Auto Arrange는 캔버스 GraphEditor 목록에서 찾는다(창 내용 elementCommands — 세부 4).
+    if (added) {
+        added = menus.AddEntry(token, MaterialEditorToolBarName, MaterialEditorGraphSection,
+                               MaterialEditorCommandEntry(MaterialEditorAutoArrangeEntry,
+                                                          GraphAutoArrangeCommand,
+                                                          MaterialEditorAutoArrangeIcon));
+    }
+
+    if (added) {
+        added = menus.RegisterMenu(token, MaterialEditorWiresMenuName);
+    }
+
+    if (added) {
+        added = menus.AddEntry(token, MaterialEditorToolBarName, MaterialEditorGraphSection,
+                               {.kind = MenuEntryKind::SubMenu,
+                                .name = MaterialEditorWiresEntry,
+                                .label = Text(MaterialEditorWiresText),
+                                .action = {.icon = MaterialEditorWireStyleIcon,
+                                           .toolTip = Text(MaterialEditorWiresToolTip)},
+                                .subMenu = MaterialEditorWiresMenuName});
+    }
+
+    if (added) {
+        added = menus.AddEntry(token, MaterialEditorWiresMenuName, MaterialEditorWireShapeSection,
+                               MaterialEditorCommandEntry(MaterialEditorCurveWiresEntry,
+                                                          MaterialEditorCurveWiresCommand, {},
+                                                          ui::MenuCheckKind::Radio));
+    }
+
+    if (added) {
+        added = menus.AddEntry(token, MaterialEditorWiresMenuName, MaterialEditorWireShapeSection,
+                               MaterialEditorCommandEntry(MaterialEditorLineWiresEntry,
+                                                          MaterialEditorLineWiresCommand, {},
+                                                          ui::MenuCheckKind::Radio));
+    }
+
+    if (!added) {
+        Log::Error(LogEditorMaterial,
+                   "The material editor toolbar could not be registered ({Error})",
+                   ErrorCodeName(added.Error()));
+        return added;
+    }
+
+    menuOwner_ = Move(owner.Value());
+    return Result<void>::Success();
 }
 
 Result<void> MaterialEditorRegistration::SyncReferences(const AssetPreSaveArgs& args) noexcept {
@@ -165,13 +392,27 @@ Result<AssetEditorContent> MaterialEditorRegistration::Make(const AssetEditorArg
 
     const MaterialEditorWindowArgs windowArgs{
         .editor = &args,
+        .commandSet = commandSet_,
         .extensions = extensions_,
         .registry = &catalog_->MutableRegistry(),
+        .visuals = visuals_,
         .generic = commands_ != nullptr ? commands_->FindSet(GenericCommandSetName) : nullptr,
         .graphEditor =
             commands_ != nullptr ? commands_->FindSet(GraphEditorCommandSetName) : nullptr};
     if (auto built = window.Value()->Build(windowArgs); !built) {
         return Result<AssetEditorContent>::Failure(built.Error());
+    }
+
+    // self-test 검사가 찾을 수 있게 약하게 쥔다(놓인 창은 여기서 치운다).
+    for (usize index = windows_.Size(); index > 0; --index) {
+        if (!windows_[index - 1].Lock()) {
+            (void)windows_.TryRemoveAt(index - 1);
+        }
+    }
+
+    if (auto kept = windows_.TryPushBack(WeakPtr<MaterialEditorWindow>(window.Value())); !kept) {
+        window.Value()->Release();
+        return Result<AssetEditorContent>::Failure(kept.Error());
     }
 
     // 창 내용 객체는 release가 쥔다(host가 release를 부른 뒤 놓는다).
@@ -184,10 +425,24 @@ Result<AssetEditorContent> MaterialEditorRegistration::Make(const AssetEditorArg
     }
 
     const SharedPtr<ui::DockManager>& docks = window.Value()->Docks();
-    return Result<AssetEditorContent>::Success({.element = SharedPtr<ui::Element>(docks),
-                                                .commands = {},
-                                                .docks = docks.Get(),
-                                                .release = Move(release.Value())});
+    return Result<AssetEditorContent>::Success(
+        {.element = SharedPtr<ui::Element>(docks),
+         .commands = window.Value()->Commands(),
+         .elementCommands = window.Value()->ElementCommands(),
+         .docks = docks.Get(),
+         .release = Move(release.Value())});
+}
+
+bool MaterialEditorRegistration::SelfCheck(ui::Element& content) noexcept {
+    for (const WeakPtr<MaterialEditorWindow>& weak : windows_) {
+        SharedPtr<MaterialEditorWindow> window = weak.Lock();
+        if (window && window->Docks().Get() == &content) {
+            return window->SelfCheck();
+        }
+    }
+
+    Log::Error(LogEditorMaterial, "The material editor self check got content it did not make");
+    return false;
 }
 
 void MaterialEditorCatalogDeleter::operator()(MaterialCookCatalog* catalog) const noexcept {
@@ -224,6 +479,15 @@ Result<void> MaterialEditorRegistration::EnsureCatalog(const AssetEditorArgs& ar
         return ready;
     }
 
+    // 그래프 색 테이블은 catalog 등록부로 만든다(ME1c2b 세부 5 — 실패면 창을 열지 않는다).
+    auto visuals = MakeMaterialEditorVisuals(allocator_, made->Registry());
+    if (!visuals) {
+        Log::Error(LogEditorMaterial, "The material graph colors could not be built ({Error})",
+                   ErrorCodeName(visuals.Error()));
+        return Result<void>::Failure(visuals.Error());
+    }
+
+    visuals_ = Move(visuals.Value());
     catalog_ = Move(made);
     return Result<void>::Success();
 }

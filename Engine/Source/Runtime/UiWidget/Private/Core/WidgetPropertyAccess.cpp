@@ -92,11 +92,27 @@ Result<WidgetPropertyAccess> ResolveWidgetProperty(const TypeLease& widget, Guid
     return Result<WidgetPropertyAccess>::Failure(ErrorCode::Unsupported);
 }
 
-Result<WidgetPropertyAccess>
-ValidateWidgetPropertyBinding(const TypeLease& source, const TypeLease& target,
-                              const WidgetPropertyBinding& binding) noexcept {
-    const usize from = source.FieldIndex(binding.sourceField);
-    const usize to = target.FieldIndex(binding.targetField);
+namespace {
+
+// 결합이 소스 필드에 쓸 수 있는지 본다(TwoWay·OneWayToSource — 위젯 소스는 setter, 그 밖은
+// ReadOnly가 아닌 쓰기).
+bool BindingSourceWritable(const TypeLease& source, usize field, Guid fieldId) noexcept {
+    if (source.IsNativeA(NativeTypeKey<Widget>())) {
+        return static_cast<bool>(ResolveWidgetProperty(source, fieldId));
+    }
+
+    const auto* ops = source.FieldOps(field);
+    return ops && ops->write && !HasFlag(source.Schema().fields[field].flags, FieldFlags::ReadOnly);
+}
+
+} // namespace
+
+Result<WidgetPropertyAccess> ValidateWidgetPropertyBinding(const TypeLease& source,
+                                                           const TypeLease& target,
+                                                           Guid sourceField, Guid targetField,
+                                                           ViewModelBindingMode mode) noexcept {
+    const usize from = source.FieldIndex(sourceField);
+    const usize to = target.FieldIndex(targetField);
     if (from == TypeLease::NoField || to == TypeLease::NoField) {
         return Result<WidgetPropertyAccess>::Failure(ErrorCode::NotFound);
     }
@@ -107,41 +123,52 @@ ValidateWidgetPropertyBinding(const TypeLease& source, const TypeLease& target,
         return Result<WidgetPropertyAccess>::Failure(ErrorCode::TypeMismatch);
     }
 
+    if (mode == ViewModelBindingMode::OneWayToSource) {
+        // 대상 → 소스만 간다(53.5.2절 7항): 대상 필드를 읽고 통지를 받아 소스에 쓴다. 소스 Notify·
+        // 소스 읽기·대상 setter는 쓰지 않는다 — 대상 접근자는 없다.
+        const auto* targetOps = target.FieldOps(to);
+        if (!targetOps || !targetOps->read) {
+            return Result<WidgetPropertyAccess>::Failure(ErrorCode::Unsupported);
+        }
+
+        if (target.NotifyIndex(targetField) == NotifyIndexNone) {
+            return Result<WidgetPropertyAccess>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (!BindingSourceWritable(source, from, sourceField)) {
+            return Result<WidgetPropertyAccess>::Failure(ErrorCode::Unsupported);
+        }
+
+        return Result<WidgetPropertyAccess>::Success(WidgetPropertyAccess{});
+    }
+
     const auto* ops = source.FieldOps(from);
     if (!ops || !ops->read) {
         return Result<WidgetPropertyAccess>::Failure(ErrorCode::Unsupported);
     }
 
-    auto forward = ResolveWidgetProperty(target, binding.targetField);
+    auto forward = ResolveWidgetProperty(target, targetField);
     if (!forward) {
         return forward;
     }
 
-    // 바뀔 때 따라가려면 원천이 Notify 필드여야 한다(자산 컴파일 때 막는다 — 게시 뒤 구독 실패가
-    // 아니게).
-    if (!binding.once && source.NotifyIndex(binding.sourceField) == NotifyIndexNone) {
+    // 바뀔 때 따라가려면 소스가 Notify 필드여야 한다(자산 컴파일 때 막는다 — 갱신된다고 믿은 결합이
+    // 조용히 멈추지 않게, 53.5.3절 3항).
+    if (mode != ViewModelBindingMode::OneTime &&
+        source.NotifyIndex(sourceField) == NotifyIndexNone) {
         return Result<WidgetPropertyAccess>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (!binding.twoWay) {
+    if (mode != ViewModelBindingMode::TwoWay) {
         return forward;
     }
 
-    if (binding.once) {
-        return Result<WidgetPropertyAccess>::Failure(ErrorCode::Unsupported);
-    }
-
     // 양방향은 대상 쪽 변경도 받는다 — 대상 필드도 Notify다.
-    if (target.NotifyIndex(binding.targetField) == NotifyIndexNone) {
+    if (target.NotifyIndex(targetField) == NotifyIndexNone) {
         return Result<WidgetPropertyAccess>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (source.IsNativeA(NativeTypeKey<Widget>())) {
-        auto reverse = ResolveWidgetProperty(source, binding.sourceField);
-        if (!reverse) {
-            return Result<WidgetPropertyAccess>::Failure(ErrorCode::Unsupported);
-        }
-    } else if (HasFlag(source.Schema().fields[from].flags, FieldFlags::ReadOnly) || !ops->write) {
+    if (!BindingSourceWritable(source, from, sourceField)) {
         return Result<WidgetPropertyAccess>::Failure(ErrorCode::Unsupported);
     }
 

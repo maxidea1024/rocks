@@ -133,9 +133,23 @@ HeightFogConstants ComputeHeightFogConstants(const RenderHeightFogDesc& fog, dou
     return constants;
 }
 
+bool HeightFogRenderedInView(const RenderHeightFogDesc& fog, bool reflectionCapture) noexcept {
+    return fog.renderInMainPass || reflectionCapture;
+}
+
+void ApplyHeightFogVisibility(HeightFogConstants& constants, const RenderHeightFogDesc& fog,
+                              bool reflectionCapture) noexcept {
+    constants.fogDistances.w =
+        HeightFogRenderedInView(fog, reflectionCapture) ? 0.0f : HeightFogHiddenInView;
+}
+
 HeightFogSample EvaluateHeightFog(const HeightFogConstants& constants,
                                   const Vec3d& cameraToReceiverIn,
                                   const Vec3d& distantSkyLight) noexcept {
+    if (constants.fogDistances.w > 0.0f) {
+        return HeightFogSample{};
+    }
+
     const shader::ShaderFloat4& p1 = constants.exponentialFogParameters;
     const shader::ShaderFloat4& p2 = constants.exponentialFogParameters2;
     const shader::ShaderFloat4& p3 = constants.exponentialFogParameters3;

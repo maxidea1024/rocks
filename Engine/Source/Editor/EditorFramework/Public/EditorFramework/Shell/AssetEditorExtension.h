@@ -1,6 +1,7 @@
 #pragma once
 
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
+#include <EditorFramework/Shell/PanelSelfCheckContext.h>
 
 #include <Core/Delegate.h>
 #include <Core/Lifetime/ModuleLease.h>
@@ -83,9 +84,15 @@ struct AssetEditorArgs {
 // 거짓으로 둔다. lease는 공장이 아니라 ShellExtensions::MakeAssetEditor가 채운다(등록 lease 사본 —
 // 창이 내용을 놓을 때까지 내용 코드를 보존한다). lease는 마지막 멤버라 가장 먼저 부서지지만 계수만
 // 줄이고 코드는 host가 창이 부서진 뒤 놓는다(retired lease).
+//
+// elementCommands는 내용 안 요소의 명령 목록이다(없어도 된다 — 예: 그래프 캔버스 GraphEditor 목록,
+// MaterialEditor 5.8절 ME1c2 세부 4). host는 메뉴 막대·툴바 채우기 문맥에만 commands 뒤에 달고 창
+// Application에는 달지 않는다(단축키는 그 요소가 키 초점일 때 요소가 처리한다 — 창에도 달면 같은
+// 키가 두 번 처리된다). release 뒤 그 명령의 canExecute도 거짓이어야 한다.
 struct AssetEditorContent {
     SharedPtr<ui::Element> element{};
     SharedPtr<ui::CommandList> commands{};
+    SharedPtr<ui::CommandList> elementCommands{};
     ui::DockManager* docks = nullptr;
     Delegate<void()> release{};
     ModuleLease lease{};
@@ -93,6 +100,11 @@ struct AssetEditorContent {
 
 // 창 내용 공장이다. 오류: 재료가 모자람 InvalidArgument·NotReady, 내용 짓기의 오류.
 using AssetEditorFactory = Delegate<Result<AssetEditorContent>(const AssetEditorArgs&)>;
+// 셸 self-test가 열린 편집기 창 내용(공장이 돌려준 element)에 부르는 검사다(MaterialEditor
+// 5.8절 ME1c2 세부 9 — 패널 검사 PanelSelfCheck와 같은 모양). 셸이 모르는 내용 안 동작(그래프
+// 보기·연결선 모양 등)을 편집기 모듈이 본다. 실패는 모듈이 Error 로그로 남기고 거짓이다.
+using AssetEditorSelfCheck =
+    Delegate<bool(ui::Element& content, const PanelSelfCheckContext& context)>;
 
 // 에셋 편집기 등록이다(MaterialEditor 5.7절 — UE FAssetEditorToolkit 등록 자리). name은 영문자·
 // 숫자(1–52바이트, `GenericAssetEditor`는 예약)이고 등록부가 복사한다. displayName은 사람에게
@@ -115,6 +127,8 @@ struct AssetEditorDesc {
     uint32 windowWidth = 1000;
     uint32 windowHeight = 600;
     uint32 layoutVersion = 1;
+    // 선택이다(비면 self-test가 내용 검사를 하지 않는다 — AssetEditorSelfCheck).
+    AssetEditorSelfCheck selfCheck{};
     ModuleLease lease{};
 };
 

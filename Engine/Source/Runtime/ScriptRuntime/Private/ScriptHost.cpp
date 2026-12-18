@@ -11,6 +11,7 @@
 #include <Object/FunctionCall.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/ObjectRegistryOptions.h>
+#include <Object/RefusedRequestCapture.h>
 #include <Object/PathTarget.h>
 #include <Object/PropertyPath.h>
 #include <Object/TypeRegistry.h>
@@ -26,6 +27,16 @@ namespace rocks {
 namespace {
 
 constexpr LogCategory LogScriptHost{"ScriptHost"};
+
+// VmHostCall::Ignore의 host 번호다(42장 34.3절 ls3-D3 — 0은 없음, VM은 뜻을 모른다). 권한 없는
+// `@net` 쓰기 무시는 Networking 단계가 다음 번호로 더한다.
+enum class ScriptIgnoredReason : uint32 {
+    LevelScriptDestroy = 1
+};
+
+// World가 레벨 스크립트 파괴 요청을 거부할 때 적는 진단 이름이다(World
+// DiagLevelScriptDestroyRejected — ScriptRuntime은 World에 의존하지 않는다).
+constexpr StringView LevelScriptDestroyRejectedCode = "LevelScriptDestroyRejected";
 
 // VM Ref 값의 slot 칸 위치다(상위 32비트 — SR-D2).
 constexpr uint32 SlotShift = 32;
@@ -108,7 +119,7 @@ const char* LetterOfKind(ValueKind kind) noexcept {
     }
 }
 
-// 엔진 값 형식의 VM 서술자 글자다(수학 미러 struct는 미러 표 — 12절 EI2f4, 그 밖의 struct는
+// 엔진 값 형식의 VM 서술자 글자다(수학 미러 struct는 미러 테이블 — 12절 EI2f4, 그 밖의 struct는
 // 대응이 없다).
 const char* LetterOf(const ValueType& type) noexcept {
     // 태그 저장 값은 언어 값이다(최상위 Tag는 `Tag?`, TagSet은 버퍼 — 18장 22.5절 a2-D2).
@@ -326,9 +337,9 @@ sparks::VmFaultKind StopOf(const sparks::VmHostCall& call, StringView member) no
 
 namespace {
 
-// 엔진 실패 코드 → Sparks `Error` case 표다(12절 EI2f1 — case 순서는 SL 03.08). 앞선 분류(VM 실패
-// OutOfMemory, 계약 위반 WrongThread·WrongContext·ShuttingDown)에 없는 모든 ErrorCode가 여기 있어야
-// 한다(시험 ScriptResult_ErrorTableCoversEveryCode).
+// 엔진 실패 코드 → Sparks `Error` case 테이블이다(12절 EI2f1 — case 순서는 SL 03.08). 앞선 분류(VM
+// 실패 OutOfMemory, 계약 위반 WrongThread·WrongContext·ShuttingDown)에 없는 모든 ErrorCode가 여기
+// 있어야 한다(시험 ScriptResult_ErrorTableCoversEveryCode).
 struct ErrorCase {
     ErrorCode code;
     sparks::VmScriptError script;
@@ -358,7 +369,7 @@ constexpr ErrorCase ErrorCases[] = {
     {ErrorCode::PermissionDenied, sparks::VmScriptError::Failed},
 };
 
-// 값 형식이 수학 미러면 그 표 항목이다(12절 EI2f4).
+// 값 형식이 수학 미러면 그 테이블 항목이다(12절 EI2f4).
 const script_math::MathMirror* MirrorOf(const ValueType& type) noexcept {
     return type.kind == ValueKind::Struct ? script_math::FindMathMirror(type.type) : nullptr;
 }
@@ -494,6 +505,17 @@ void ScriptHost::TruncateBindings(usize count) noexcept {
     }
 }
 
+// name의 마지막 '.' 자리다(없으면 NotFound — 가상 호출 묶음 이름 `Owner.Method`, 33.8.14).
+usize VirtualMemberDot(StringView name) noexcept {
+    for (usize at = name.ByteCount(); at > 0; --at) {
+        if (name.Data()[at - 1] == '.') {
+            return at - 1;
+        }
+    }
+
+    return StringView::NotFound;
+}
+
 // 에셋 클래스 대상 객체 참조 멤버의 거부 사유다(25장 29.9절 a2b-D1 — 에셋 값은 World Registry
 // 객체가 아니다).
 constexpr const char* AssetObjectReference =
@@ -527,7 +549,7 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
     binding.name = request.name;
     sparks::VmHostBinding out;
     TypeRegistry& types = registry_->Types();
-    // 묶은 선언의 Sparks 노출 표지다(저장 필드·struct 멤버는 FieldFlags, 엔진 함수는
+    // 묶은 선언의 Sparks 노출 마커다(저장 필드·struct 멤버는 FieldFlags, 엔진 함수는
     // FunctionFlags — 모양 검사 뒤 switch 끝에서 본다, 10장 g-D4).
     uint32 exposure = 0;
     switch (request.kind) {
@@ -702,7 +724,7 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
             }
         }
 
-        // 찾은 함수 표를 주인 lease와 함께 쥔다(부를 때마다 다시 찾지 않는다 — Binding 설명).
+        // 찾은 함수 테이블을 주인 lease와 함께 쥔다(부를 때마다 다시 찾지 않는다 — Binding 설명).
         auto lease = function.Value().Owner().Clone();
         if (!lease) {
             return Out::Failure(lease.Error());
@@ -1114,7 +1136,7 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
 
         StringBuilder<DescriptorBytes> expected(*allocator_);
         expected.Append("x");
-        // 인자 형식 표는 함수 매개변수와 같다(13장 d1b2).
+        // 인자 형식 테이블은 함수 매개변수와 같다(13장 d1b2).
         for (const ParameterSchema& parameter : field.eventParameters) {
             const char* why = nullptr;
             // 엔진 이벤트의 태그 인자는 소비자가 생길 때 연다(18장 22.5절 — frame 변환이 없다).
@@ -1199,6 +1221,28 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         out.eventKey = EventKeyOf(*eventBindings_[eventBindings_.Size() - 1]);
         return Out::Success(out);
     }
+    case sparks::BytecodeRefKind::VirtualFunction: {
+        // 가상 호출(33.8.14): 이름만 기억하고 대상은 실행 때 수신자 클래스 사슬에서 고른다(Sparks
+        // 클래스는 링크 뒤 등록된다). 서술자 모양 대조는 VM이 대상 함수와 한다.
+        if (virtualSink_ == nullptr) {
+            return refuse(ErrorCode::Unsupported,
+                          "virtual calls need a Sparks runtime to pick the target (no virtual "
+                          "sink is set on the host)");
+        }
+
+        const usize dot = VirtualMemberDot(request.name);
+        if (dot == StringView::NotFound || dot + 1 == request.name.ByteCount()) {
+            return refuse(ErrorCode::InvalidArgument,
+                          "a virtual call reference needs an 'Owner.Method' name");
+        }
+
+        if (auto pushed = bindings_.TryPushBack(Move(binding)); !pushed) {
+            return Out::Failure(pushed.Error());
+        }
+
+        out.id = bindings_.Size() - 1;
+        return Out::Success(out);
+    }
     case sparks::BytecodeRefKind::Literal:
         return BindLiteral(request, reason);
     case sparks::BytecodeRefKind::LanguageFunction:
@@ -1233,8 +1277,8 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
     }
 
     // 노출 검사(10장 g-D4): 엔진 함수는 ScriptCallable, 저장 필드·struct 멤버는 읽기·쓰기 노출
-    // 표지가 있어야 하고, 일반 쓰기는 ScriptWritable이어야 한다 — 생성 쓰기(NEWC·NEWS 인자)는 읽기
-    // 노출로 충분하다(UE 생성 핀, SL 생성 인자). 계산 속성은 BindComputed가 접근자 표지로 봤다.
+    // 마커가 있어야 하고, 일반 쓰기는 ScriptWritable이어야 한다 — 생성 쓰기(NEWC·NEWS 인자)는 읽기
+    // 노출로 충분하다(UE 생성 핀, SL 생성 인자). 계산 속성은 BindComputed가 접근자 마커로 봤다.
     // ScriptOverridable은 노출을 포함한다(ScriptRuntime 40장 e10-D1 — ScriptCallable을 따로 쓰지
     // 않는다).
     if (request.kind == sparks::BytecodeRefKind::NativeFunction &&
@@ -1291,7 +1335,7 @@ Result<void> ScriptHost::BindChanged(const sparks::VmBindRequest& request, uint3
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
-    // 대상마다 원천 하나다(파생 타입 이름으로 쓴 같은 필드도 같은 key — e1-D2).
+    // 대상마다 소스 하나다(파생 타입 이름으로 쓴 같은 필드도 같은 key — e1-D2).
     for (usize at = 0; at < eventBindings_.Size(); ++at) {
         const EventBinding& known = *eventBindings_[at];
         if (known.changed && known.target == field.member) {
@@ -1535,7 +1579,7 @@ Result<void> ScriptHost::OnEventConnected(uint64 publisher, uint64 subscriber, u
         return entry.connect(entry.context, event->languageValue, publisher, subscriber, key);
     }
 
-    // host 정의 이벤트는 C++ 구독이 없다(연결은 VM 발행자별 표에만 — 19.14절 f3e-D2).
+    // host 정의 이벤트는 C++ 구독이 없다(연결은 VM 발행자별 테이블에만 — 19.14절 f3e-D2).
     if (event != nullptr && event->hosted != 0) {
         return Result<void>::Success();
     }
@@ -1610,7 +1654,7 @@ Result<void> ScriptHost::EventArgumentsFromVm(sparks::VmHostCall& call, StringVi
             continue;
         }
 
-        // 노출 형식 표(17.4절)에 Optional·엔진 struct는 없다 — 등록이 막는다(안전장치).
+        // 노출 형식 테이블(17.4절)에 Optional·엔진 struct는 없다 — 등록이 막는다(안전장치).
         if (parameter.value.kind == ValueKind::Optional || IsEngineStruct(parameter.value)) {
             return unfit(index);
         }
@@ -1833,7 +1877,7 @@ Result<void> ScriptHost::FrameArgumentsToVm(Span<const ParameterSchema> paramete
             break;
         }
         default:
-            return Result<void>::Failure(ErrorCode::Unsupported); // 묶기가 막는다(형식 표)
+            return Result<void>::Failure(ErrorCode::Unsupported); // 묶기가 막는다(형식 테이블)
         }
     }
 
@@ -2230,7 +2274,7 @@ sparks::VmFaultKind ScriptHost::CallNative(sparks::VmHostCall& call) noexcept {
         return sparks::VmFaultKind::ContractViolation;
     }
 
-    // 묶을 때 찾은 함수 표로 부른다(호출은 주인 lease 사본을 쥔다).
+    // 묶을 때 찾은 함수 테이블로 부른다(호출은 주인 lease 사본을 쥔다).
     const Binding& binding = bindings_[call.Binding()];
     auto owner = binding.functionOwner.Clone();
     if (!owner) {
@@ -2274,12 +2318,64 @@ sparks::VmFaultKind ScriptHost::CallNative(sparks::VmHostCall& call) noexcept {
         }
     }
 
+    // 엔진이 요청 때 거부한 요청(레벨 스크립트 파괴 — LevelScript LD16)은 World 대신 위치마다 한
+    // 번 알린다(42장 34.3절 ls3-D2·D3). 오류 값은 그대로 엔진 함수의 결과다.
+    RefusedRequestCapture capture;
     const sparks::VmFaultKind invoked = InvokeFromWindow(call, binding, invocation, self, cursor);
+    if (capture.Refused()) {
+        NoteRefused(call, binding.name, capture.Target(), capture.Code());
+    }
+
     if (invoked != sparks::VmFaultKind::None || call.Error() != ErrorCode::None) {
         return invoked;
     }
 
     return WriteFunctionResult(call, binding, invocation);
+}
+
+void ScriptHost::NoteRefused(sparks::VmHostCall& call, StringView function, ObjectHandle target,
+                             StringView code) noexcept {
+    if (code != LevelScriptDestroyRejectedCode) {
+        Log::Error(LogScriptHost,
+                   "Engine function {Function} refused a request with an unknown code {Code}; it "
+                   "is not reported per script location",
+                   function, code);
+        return;
+    }
+
+    ignoredTarget_ = target;
+    ignoredFunction_ = function;
+    call.Ignore(static_cast<uint32>(ScriptIgnoredReason::LevelScriptDestroy));
+}
+
+void ScriptHost::OnIgnored(const sparks::VmIgnoredSite& site) noexcept {
+    if (site.reason != static_cast<uint32>(ScriptIgnoredReason::LevelScriptDestroy)) {
+        Log::Error(LogScriptHost, "Sparks recorded an ignored request with unknown reason {Reason}",
+                   site.reason);
+        return;
+    }
+
+    StringView module;
+    StringView function;
+    if (site.module != nullptr) {
+        const sparks::BytecodeModule& code = site.module->Module();
+        module = code.path != sparks::NoBytecodeIndex ? code.String(code.path) : StringView();
+        function = site.function < code.functions.Size()
+                       ? code.String(code.functions[site.function].name)
+                       : StringView();
+    }
+
+    // 창은 모든 엔진 함수를 감싸므로 거부를 낸 엔진 함수 이름을 그대로 쓴다(RequestDestroy만이
+    // 아니다 — 안에서 레벨 스크립트 파괴를 부르는 다른 함수도 있다, LS3a 리뷰 S4).
+    Log::Warning(
+        LogScriptHost,
+        "{Function} in Sparks module {Module} at {Line}:{Column}: {Request} tried to "
+        "destroy level script #{Actor} and was ignored; a level script is removed with its "
+        "level ({Code}). Later requests here are counted, not logged",
+        function, module, site.location.line, site.location.column, ignoredFunction_,
+        ignoredTarget_.slot, LevelScriptDestroyRejectedCode);
+    ignoredTarget_ = ObjectHandle{};
+    ignoredFunction_ = StringView();
 }
 
 sparks::VmFaultKind ScriptHost::InvokeFromWindow(sparks::VmHostCall& call, const Binding& binding,
@@ -2536,7 +2632,7 @@ Result<void> ScriptHost::BindComputed(const sparks::VmBindRequest& request, Bind
         return refuse(getter.Error(), "no engine getter function with this stable ID");
     }
 
-    // 모양(SparksBinding B31): Const·Pure, static·Result 아님, 매개변수 없음, 값 반환. 노출 표지
+    // 모양(SparksBinding B31): Const·Pure, static·Result 아님, 매개변수 없음, 값 반환. 노출 마커
     // (ScriptGetter·ScriptSetter — 10장 g-D4)는 모양 검사 뒤 끝에서 본다.
     const FunctionSchema& get = getter.Value().Schema();
     if (!HasFunctionFlag(get.flags, FunctionFlags::Const) ||
@@ -2775,7 +2871,7 @@ bool ScriptHost::KnowsErrorCode(ErrorCode error) noexcept {
 }
 
 uint64 ScriptHost::ErrorCaseCode(const Binding& binding, ErrorCode error) noexcept {
-    // 표에 없는 코드는 Failed와 원인 경고(새로 생긴 ErrorCode — 표에 더한다).
+    // 테이블에 없는 코드는 Failed와 원인 경고(새로 생긴 ErrorCode — 테이블에 더한다).
     for (const ErrorCase& entry : ErrorCases) {
         if (entry.code == error) {
             return sparks::VmErrorResultCode(entry.script);
@@ -2860,6 +2956,20 @@ sparks::VmFaultKind ScriptHost::MakeLiteral(sparks::VmHostCall& call) noexcept {
     return literal.make(literal.provider, literal.providerValue, call);
 }
 
+sparks::VmFaultKind ScriptHost::ResolveVirtual(sparks::VmHostCall& call, uint64 receiver,
+                                               sparks::VmVirtualTarget& target) noexcept {
+    if (call.Binding() >= bindings_.Size() ||
+        bindings_[call.Binding()].kind != sparks::BytecodeRefKind::VirtualFunction ||
+        virtualSink_ == nullptr) {
+        return sparks::VmFaultKind::ContractViolation;
+    }
+
+    const StringView name = bindings_[call.Binding()].name;
+    const usize dot = VirtualMemberDot(name); // 묶을 때 있음을 봤다
+    const StringView member(name.Data() + dot + 1, name.ByteCount() - dot - 1);
+    return virtualSink_(virtualContext_, call, receiver, name, member, target);
+}
+
 bool ScriptHost::IsA(uint64 handle, uint64 type) noexcept {
     // host 값은 객체 타입이 아니다(c2-D2).
     if (IsScriptHostValue(handle) || type >= bindings_.Size() ||
@@ -2868,7 +2978,7 @@ bool ScriptHost::IsA(uint64 handle, uint64 type) noexcept {
         return false;
     }
 
-    // 엔진·Sparks 클래스는 기반 사슬, 엔진 interface는 구현 표다(SR-D4).
+    // 엔진·Sparks 클래스는 기반 사슬, 엔진 interface는 구현 테이블이다(SR-D4).
     auto lease = registry_->AcquireType(access_, FromVm(handle));
     if (!lease) {
         return false;
@@ -3085,7 +3195,7 @@ Result<void> ScriptHost::SoftSlotsOf(const Guid& asset, uint32 count, StringView
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // `Soft<T>?`는 있음 표지 뒤에 둔다.
+    // `Soft<T>?`는 있음 마커 뒤에 둔다.
     const uint32 first = count - ScriptSoftSlots;
     if (first != 0) {
         slots[0] = 1;
@@ -3176,7 +3286,7 @@ bool ScriptHost::ScalarsOf(const ValueType& type, const FieldValue& value,
         }
     } else if (type.kind == ValueKind::ClassReference) {
         // 클래스 TypeId → 최상위 `Class<T>?` [있음, 번호](23장 27.9절 g4c1-D3 — 처음 보는 클래스면
-        // 표에 더한다).
+        // 테이블에 더한다).
         if (!ClassSlotsOf(value.guid, static_cast<uint32>(SlotsOf(type)), slots)) {
             return false;
         }

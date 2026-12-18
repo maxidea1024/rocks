@@ -36,6 +36,13 @@ public:
     // pool이어야 찾는다, Docs/Design/UiToolkit 41.15절 b7b1 2항). names는 이 호스트보다 오래 살아야
     // 한다. 없으면 자기 pool이다.
     Result<void> Initialize(FontText& text, NamePool* names = nullptr) noexcept;
+    // 위젯·화면 형식 밖의 형식(결합할 모델 등)을 등록할 자리다. Initialize 전에 등록한다(객체
+    // 등록부를 만들기 전 — Docs/Design/UiToolkit/51-Ut5Completion/51.10-Ug6Design.ko.md UG6c 6항).
+    //
+    // 사용 예:
+    //   if (auto registered = budget::RegisterBudgetModelTypes(host.Modules()); !registered) { ...
+    //   }
+    ModuleRegistration& Modules() noexcept;
     ObjectRegistry& Objects() noexcept;
     Allocator& GetAllocator() noexcept;
     NamePool& Names() noexcept;

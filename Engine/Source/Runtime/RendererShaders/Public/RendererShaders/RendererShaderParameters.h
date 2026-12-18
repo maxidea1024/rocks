@@ -168,6 +168,10 @@ struct alignas(16) SceneResources {
     // morph 변화량 합(R32Uint — 정점마다 위치 xyz·0·법선 xyz·0의 float 비트, Renderer 38.5c절
     // RS12c)이다. morph 그리기가 없으면 1원소 0이다. SkinnedMeshMorph 정점 입력만 읽는다.
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> morphDeltas;
+    // 천 결과(R32Uint — 천 섹션 정점마다 현재 (P′.xyz, w_t)·(X_c.xyz, 0)·(Z_c.xyz, 0), 이전 구간은
+    // 정점마다 (P′_prev.xyz, w_t_prev)의 float 비트, Renderer 38.5e절 RS12e)다. 천 그리기가 없으면
+    // 1원소 0이다. SkinnedMeshCloth 정점 입력만 읽는다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> clothVertices;
 };
 
 // Forward+ 광원 공유 자원 구조체다(Renderer 24.5절 RS1d — 상수 없음). 메시 pass 파라미터가 멤버
@@ -420,7 +424,8 @@ struct alignas(16) HeightFogConstants {
     shader::ShaderFloat4 inscatteringLightDirection;
     // 방향성 inscattering 색(× 광원 휘도)과 exponent(w)다.
     shader::ShaderFloat4 directionalInscatteringColor;
-    // (끝 거리 — 0이면 없음, 하늘 픽셀 거리, 카메라 world Z, 0)이다(cm).
+    // (끝 거리 — 0이면 없음, 하늘 픽셀 거리, 카메라 world Z — cm, 주 pass 숨김 1·0 — 44.5f절
+    // VC6c1)다.
     shader::ShaderFloat4 fogDistances;
     // 대기 하늘 ambient(rgb — 색 배율 × 대기 heightFogContribution, 대기가 없으면 0)다(28.8절 —
     // 셰이더가 먼 하늘빛 LUT를 곱해 안개 색에 더한다).
@@ -604,6 +609,23 @@ struct alignas(16) MorphGatherConstants {
     // 정점 수, morph 수, 가중치 첫 원소(MorphWeights), 변화량 첫 uint 원소(MorphDeltasOut)다.
     shader::ShaderUint4 counts;
     // 메시 morphOffsets·morphEntries 버퍼 안 시작 원소(byte offset / 원소 크기)와 예약 0 둘이다.
+    shader::ShaderUint4 sources;
+};
+
+// 천 변형 CS의 dispatch별 상수다(32 byte, Renderer 38.5e절 RS12e — 셰이더는 ClothDeform.<멤버>로
+// 읽는다).
+//
+// 사용 예:
+//   render::ClothDeformConstants constants;
+//   constants.counts = {job.vertexCount, job.influenceCount, job.simFirst, job.outputFirst};
+//   constants.sources = {mappingFirst, job.simVertexCount, job.outputQuads, 0};
+ROCKS_SHADER_PARAMETERS(Name = "ClothDeform", RootConstants)
+struct alignas(16) ClothDeformConstants {
+    // 정점 수, 정점당 매핑(영향) 수, 시뮬레이션 자료 작업 머리 원소(ClothSimData), 출력 첫 uint
+    // 원소(ClothVerticesOut)다.
+    shader::ShaderUint4 counts;
+    // 메시 버퍼 안 매핑 첫 uint 원소(byte offset / 4), 시뮬레이션 정점 수, 정점당 출력 quad 수(3
+    // 현재·1 이전), 예약 0이다.
     shader::ShaderUint4 sources;
 };
 

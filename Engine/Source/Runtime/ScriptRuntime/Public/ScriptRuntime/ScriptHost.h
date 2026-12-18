@@ -101,7 +101,7 @@ inline constexpr uint64 ScriptHostValueIndexMask = (uint64(1) << ScriptHostValue
 
 // host 값의 종류다(c2-D1 — 번호는 고정이라 같은 값이 실행마다 같다). InputAction은 액션 이름 사전
 // 번호(20장), CVar는 `cvar::Index` 값(21장 d-D2 — Sparks `CVarRef<T>`)이다. Asset은 로드한 에셋
-// 값(에셋 표 칸 — 25장 29.5절 a1-D3), LoadRequest는 로드 요청 handle(유지 자원)이다.
+// 값(에셋 테이블 칸 — 25장 29.5절 a1-D3), LoadRequest는 로드 요청 handle(유지 자원)이다.
 // InputContextHold는 `Input.StartContext`가 얻은 입력 context(유지 자원 — 20장 24.13절 c4b-D2)다.
 // AudioLoop은 `World.Audio.StartLoop`이 얻은 loop 재생(유지 자원 `LoopHandle` — 26장 30.1절
 // f-D5)다.
@@ -150,7 +150,7 @@ using ScriptHostValueQuery = bool (*)(void* context, uint64 index) noexcept;
 //   Guid 칸, Asset은 소프트 참조 칸 — 25장 29.7절 a2-D2). toId는 VM 번호 → 엔진 id(모르는 번호면
 //   거짓)이고 부작용이 없다. fromId는 엔진 id → VM 번호(받지 못하면 거짓 — 종류가 원인을 로그로
 //   남긴다)이고, target은 그 자리의 대상 타입이다(Asset은 대표 에셋 타입을 대조한다, 대상이 없는
-//   자리는 빈 TypeId). fromId는 그 id의 VM 값을 만들 수 있다(Asset은 상주 에셋의 에셋 표 칸 —
+//   자리는 빈 TypeId). fromId는 그 id의 VM 값을 만들 수 있다(Asset은 상주 에셋의 에셋 테이블 칸 —
 //   a2-D4). 둘이 함께 있어야 한다.
 // - release: 유지 자원 host 값의 해제다(VmHost::ReleaseHeld 계약 — 사용자 코드·할당·실패 없음,
 //   이미 놓은 번호도 받는다).
@@ -174,8 +174,8 @@ struct ScriptHostValueOps {
 };
 
 // 검증 리터럴 하나의 묶기 요청이다(22절 a-D4). type은 결과 타입 이름(`Tag`·`Soft<DataAsset>`),
-// text는 글자(`Tag("A.B")`의 `A.B`), namedArguments는 이름 지정 인자 표(`이름=bank글자;…` — 없으면
-// 빈 글자)다. 글자는 묶는 동안만 유효하다.
+// text는 글자(`Tag("A.B")`의 `A.B`), namedArguments는 이름 지정 인자 테이블(`이름=bank글자;…` —
+// 없으면 빈 글자)다. 글자는 묶는 동안만 유효하다.
 struct ScriptLiteralRequest {
     StringView type;
     StringView text;
@@ -207,7 +207,7 @@ using ScriptLiteralMake = sparks::VmFaultKind (*)(void* context, uint64 value,
 // 없고 대상 TypeId가 있으면 이 종류의 공급자를 쓴다(ScriptAssets bridge가 등록한다).
 inline constexpr StringView ScriptHardAssetLiteralKind = "Asset";
 
-// 리터럴 종류 하나의 공급자다(22절 a-D4). kind는 리터럴 결과 타입 이름의 `<` 앞 머리다(`Text`·
+// 리터럴 종류 하나의 공급자다(22절 a-D4). kind는 리터럴 결과 타입 이름의 `<` 앞부분이다(`Text`·
 // `InputAction`·`CVarRef`·`Soft`·하드 참조 에셋 타입 이름). context는 runtime보다 오래 산다.
 //   ScriptLiteralProvider action{"InputAction", &actions, &BindAction, &MakeAction};
 //   runtime.RegisterLiteralProvider(action);
@@ -229,7 +229,7 @@ using ScriptLanguageBind = Result<uint64> (*)(void* context, StringView name, St
 using ScriptLanguageCall = sparks::VmFaultKind (*)(void* context, uint64 value,
                                                    sparks::VmHostCall& call) noexcept;
 
-// host 언어 함수 하나다(VM `Deferred` 표의 이름 — `Time.Delta`·`CVars.Find` 등, 타입 인자는 뗀
+// host 언어 함수 하나다(VM `Deferred` 테이블의 이름 — `Time.Delta`·`CVars.Find` 등, 타입 인자는 뗀
 // 이름). 초기값 캡처 중에는 부르지 않는다(SL 필드 초기값은 상수식 — CALLN과 같다). context는
 // runtime보다 오래 산다.
 struct ScriptLanguageFunction {
@@ -276,7 +276,7 @@ using ScriptLanguageEventDisconnect = void (*)(void* context, uint64 value, uint
                                                uint64 subscriber) noexcept;
 
 // host 언어 이벤트 하나다(SL 부록 B 언어 이벤트 — 안정 ID 없는 Event 참조, 예
-// `InputAction.Started`). 같은 발행자를 여러 instance가 듣되 각자 자기 원천에서 받는 이벤트는
+// `InputAction.Started`). 같은 발행자를 여러 instance가 듣되 각자 자기 소스에서 받는 이벤트는
 // 공급자가 `VmSession::PostNativeTo`로 그 구독자에게만 낸다. context는 runtime보다 오래 산다.
 //
 // 사용 예:
@@ -366,7 +366,7 @@ public:
     bool ScalarsOf(const ValueType& type, const FieldValue& value,
                    uint64 (&slots)[MaxValueSlots]) noexcept;
     // VM slot들(SlotsOf(type.kind)개)을 type의 FieldValue로 옮긴다. VM이 만들 수 없는 값(없는
-    // enum case, 있음 표지가 0·1 밖이거나 에셋 없는 Soft)이면 거짓이다.
+    // enum case, 있음 마커가 0·1 밖이거나 에셋 없는 Soft)이면 거짓이다.
     bool FromScalars(const ValueType& type, const uint64* slots, FieldValue& out) noexcept;
     // 엔진 struct type의 host 배치 번호다(처음이면 struct 스키마로 만든다 — 대응하는 멤버가 없으면
     // Unsupported, struct가 아니면 NotFound).
@@ -424,15 +424,15 @@ public:
     // VM Ref 값을 이 Registry의 handle로 되살린다(0은 null handle). 검증 전 값이다 — 쓰는 쪽은 늘
     // Registry의 생존·문맥 검사를 거친다(살아 있는지는 IsAlive가 본다).
     ObjectHandle FromVm(uint64 value) const noexcept;
-    // 살아 있는 object가 expected 타입(엔진·Sparks 클래스는 기반 사슬, 엔진 interface는 구현 표)이
-    // 아닌지다(12절 EI2f8d2b — Core 쓰기 검증의 native 파생은 같은 C++ 기반의 다른 Sparks 클래스를
-    // 가르지 못한다). 타입을 얻지 못하는 객체(죽음 — weak는 null로 읽힌다, 다른 Registry는 ToVm이
-    // 거부한다)와 expected 0(Object)은 거짓이다.
+    // 살아 있는 object가 expected 타입(엔진·Sparks 클래스는 기반 사슬, 엔진 interface는 구현
+    // 테이블)이 아닌지다(12절 EI2f8d2b — Core 쓰기 검증의 native 파생은 같은 C++ 기반의 다른 Sparks
+    // 클래스를 가르지 못한다). 타입을 얻지 못하는 객체(죽음 — weak는 null로 읽힌다, 다른 Registry는
+    // ToVm이 거부한다)와 expected 0(Object)은 거짓이다.
     bool IsOtherTypeObject(ObjectHandle object, TypeId expected) const noexcept;
 
     // 문맥 이름 kind(`World` 등)가 가리킬 객체를 둔다(19.1절 f1-D2 — ScriptWorld가 World마다 문맥
     // 객체를 둔다). null이면 비운다: 그 문맥을 읽는 명령은 ContractViolation fault이고(원인 Error는
-    // 종류마다 한 번), 경로 원천(`on World.X`)은 연결이 없다. 이미 맺은 연결은 그대로다(다시 풀 때
+    // 종류마다 한 번), 경로 소스(`on World.X`)는 연결이 없다. 이미 맺은 연결은 그대로다(다시 풀 때
     // 바뀐다). 실패: 이 Registry의 handle이 아님 WrongContext, kind가 Count 이상 InvalidArgument.
     //
     // 사용 예:
@@ -476,7 +476,7 @@ public:
     }
 
     // VM이 Sparks 클래스 필드의 값을 바꿨을 때(OnFieldWritten — handle은 VM Ref 값, fieldId는 그
-    // 필드의 FieldId) 부를 함수다(ScriptRuntime 10절 — runtime이 표지만 켜고 FlushFieldWrites가
+    // 필드의 FieldId) 부를 함수다(ScriptRuntime 10절 — runtime이 마커만 켜고 FlushFieldWrites가
     // 통지한다). 할당하지 않고 VM을 다시 부르지 않아야 한다. null이면 버린다.
     using FieldWriteSink = void (*)(void* context, uint64 handle, Guid fieldId) noexcept;
     void SetFieldWriteSink(FieldWriteSink sink, void* context) noexcept {
@@ -493,7 +493,7 @@ public:
             : name(allocator), structTypes(allocator), structLayouts(allocator) {
         }
 
-        TypeLease owner; // 이벤트 필드를 가진 타입(연산표·schema 수명)
+        TypeLease owner; // 이벤트 필드를 가진 타입(연산 테이블·schema 수명)
         TypeId ownerId{};
         Guid field{};
         const FieldSchema* schema = nullptr;
@@ -503,7 +503,7 @@ public:
         // — 발행마다 다시 찾지 않는다, 13장 d1b2 리뷰), 아니면 빈 lease.
         Array<TypeLease> structTypes;
         Array<usize> structLayouts;
-        // Changed 원천(18절 e1-D2)이면 참이다: target은 통지 대상(저장 필드 FieldId 또는 계산 속성
+        // Changed 소스(18절 e1-D2)면 참이다: target은 통지 대상(저장 필드 FieldId 또는 계산 속성
         // getter FunctionId), reader는 값을 읽는 필드 묶음 번호(GETF id —
         // VmSession::ReadHostField), bank·slots는 그 창 배치다. 그때 field·schema·ops는 비어 있다.
         bool changed = false;
@@ -512,7 +512,7 @@ public:
         uint8 bank = 0;
         uint8 slots = 0;
         // host 정의 이벤트(15장 19.14절 f3e-D1)면 정의 번호 + 1이다: 그때 field는 정의 ID이고
-        // schema·ops는 비어 있다(C++ 구독이 없다 — 연결은 VM 발행자별 표에만 있다).
+        // schema·ops는 비어 있다(C++ 구독이 없다 — 연결은 VM 발행자별 테이블에만 있다).
         uint32 hosted = 0;
         // 언어 이벤트(20장 24.8절 c3-D3)면 공급자 번호 + 1과 bind 값이다(연결 통지는 공급자로
         // 간다). 그때 field·schema·ops는 비어 있다.
@@ -541,7 +541,7 @@ public:
     // (주인, ID)의 정의는 AlreadyExists, 정의 상한은 CapacityExceeded, 할당 실패는 OutOfMemory다.
     Result<void> DefineHostFunction(const ScriptHostFunctionDesc& desc) noexcept;
 
-    // 리터럴 공급자·host 언어 함수 표의 상한이다(22절 a-D4).
+    // 리터럴 공급자·host 언어 함수 테이블의 상한이다(22절 a-D4).
     static constexpr usize MaxLiteralProviders = 32;
     static constexpr usize MaxLanguageFunctions = 64;
 
@@ -552,7 +552,7 @@ public:
     Result<void> AddLiteralProvider(const ScriptLiteralProvider& provider) noexcept;
     Result<void> AddLanguageFunction(const ScriptLanguageFunction& function) noexcept;
 
-    // 언어 이벤트 표의 상한이다(20장 24.8절 c3-D3).
+    // 언어 이벤트 테이블의 상한이다(20장 24.8절 c3-D3).
     static constexpr usize MaxLanguageEvents = 16;
 
     // 언어 이벤트 공급자를 더한다(c3-D3 — ScriptRuntime이 모듈 링크 전에 부른다). 이름은 복사한다.
@@ -573,7 +573,7 @@ public:
                                     const sparks::BytecodeTypeField& field) noexcept;
 
     // host 값 종류의 생존 질의와 선택 연산(ScriptHostValueOps — id 변환·해제·로드 조회·타입
-    // 표지)을 둔다(20장 24.5절 c2-D2 — ScriptRuntime이 모듈 링크 전에 부른다). context는
+    // 마커)을 둔다(20장 24.5절 c2-D2 — ScriptRuntime이 모듈 링크 전에 부른다). context는
     // runtime보다 오래 산다. 실패(원인 Error 로그): kind가 None·Count 밖이거나 query가 null이거나
     // id 변환의 한쪽만 있으면 InvalidArgument, 이미 있는 종류는 AlreadyExists.
     Result<void> AddHostValueKind(ScriptHostValueKind kind, ScriptHostValueQuery query,
@@ -623,14 +623,14 @@ public:
     // 거짓이다(계약 위반 — 호출자가 ContractViolation으로 돌려준다). out은 버퍼가 살아 있는 동안
     // 유효하다.
     static bool TextOfBuffer(const sparks::VmBuffer* buffer, const Text*& out) noexcept;
-    // 스크립트 `Loc` 표의 패턴 수다(키·원문 쌍마다 하나 — 같은 쌍은 다시 묶어도 하나, 시험).
+    // 스크립트 `Loc` 테이블의 패턴 수다(키·원문 쌍마다 하나 — 같은 쌍은 다시 묶어도 하나, 시험).
     usize LocPatternCount() const noexcept {
         return locPatterns_.Size();
     }
 
     // ---- 엔진 태그 값 변환(18장 22.5절 a2-D3 — 사전이 묶여 있어야 한다, member는 로그 이름) ----
     // 엔진 → VM `Tag?`: 빈 Guid는 없음, 사전에 없는 Guid도 없음이고 member 이름으로 Warning을
-    // 남긴다. slots는 TagSlots개(있음 표지·이름 번호)다.
+    // 남긴다. slots는 TagSlots개(있음 마커·이름 번호)다.
     void TagSlotsOf(Guid id, StringView member, uint64* slots) const noexcept;
     // 엔진 → VM `Tag`(없음이 없다): 저장 id의 이름 번호다. 빈·사전에 없는 id는 0이다(로그 없음 —
     // 호출자가 계약 위반을 알린다).
@@ -650,18 +650,18 @@ public:
 
     // ---- 클래스 이름 번호(Docs/Design/ScriptRuntime/23-EI5g.ko.md 27.7절 g4a-D1·D2) ----
     // 엔진 → VM `Class<T>`(count 1 — [번호])·`Class<T>?`(count 2 — [있음, 번호]): 클래스 type의
-    // slot들이다. null은 모든 slot 0이다. 처음 보는 클래스면 표에 더한다(같은 클래스는 늘 같은 번호
-    // — 표는 runtime 수명 동안 늘기만 한다). 표가 가득 차면(2^32 - 1개) 원인 로그 뒤
+    // slot들이다. null은 모든 slot 0이다. 처음 보는 클래스면 테이블에 더한다(같은 클래스는 늘 같은
+    // 번호 — 테이블은 runtime 수명 동안 늘기만 한다). 테이블이 가득 차면(2^32 - 1개) 원인 로그 뒤
     // CapacityExceeded, 할당 실패는 OutOfMemory다.
     //   uint64 slots[2];
     //   host.ClassSlotsOf(TypeIdOf<Enemy>(), 1, slots); // slots[0] = Enemy의 번호
     Result<void> ClassSlotsOf(TypeId type, uint32 count, uint64* slots) noexcept;
-    // VM → 엔진: slot들(ClassSlotsOf와 같은 count)의 클래스 TypeId다(번호 0은 null). 표 밖 번호나
-    // VM이 만들 수 없는 Optional 표지([1, 0] 등)면 member 이름으로 원인 로그를 남기고 거짓이다(계약
-    // 위반).
+    // VM → 엔진: slot들(ClassSlotsOf와 같은 count)의 클래스 TypeId다(번호 0은 null). 테이블 밖
+    // 번호나 VM이 만들 수 없는 Optional 마커([1, 0] 등)면 member 이름으로 원인 로그를 남기고
+    // 거짓이다(계약 위반).
     bool ClassOfSlots(const uint64* slots, uint32 count, StringView member,
                       TypeId& out) const noexcept;
-    // 클래스 이름 표의 클래스 수다(시험).
+    // 클래스 이름 테이블의 클래스 수다(시험).
     usize ClassNameCount() const noexcept {
         return classNames_.Size();
     }
@@ -716,7 +716,7 @@ public:
                                       Span<const ParameterSchema> parameters,
                                       Span<const RuntimeParameterOps> ops, void* frame) noexcept;
 
-    // 엔진 Event 연결 통지를 받을 곳이다(13장 d1-D3 — ScriptRuntime의 구독 표). 비어 있으면
+    // 엔진 Event 연결 통지를 받을 곳이다(13장 d1-D3 — ScriptRuntime의 구독 테이블). 비어 있으면
     // 통지를 받기만 한다(구독 없음 — host만 쓰는 시험).
     struct EventLinkSink {
         Result<void> (*connected)(void* context, uint64 publisher,
@@ -740,6 +740,19 @@ public:
         emitContext_ = context;
     }
 
+    // 가상 호출(CALLV — Sparks `open fn`·`override fn`·Sparks interface 메서드)의 대상을 고를
+    // 곳이다(ScriptRuntime 41장 33.8.14 — ScriptRuntime의 클래스 기록 사슬). member는 묶음 이름의
+    // 메서드 이름, name은 묶음 이름 전체(`<경로>:Owner.Method` — 원인 로그)다. 결과는
+    // ResolveVirtual과 같다. null이면 VirtualFunction 묶기를 거부한다(Unsupported — 조용한 fault
+    // 없음).
+    using VirtualSink = sparks::VmFaultKind (*)(void* context, sparks::VmHostCall& call,
+                                                uint64 receiver, StringView name, StringView member,
+                                                sparks::VmVirtualTarget& target) noexcept;
+    void SetVirtualSink(VirtualSink sink, void* context) noexcept {
+        virtualSink_ = sink;
+        virtualContext_ = context;
+    }
+
     // VM 조각 끝 통지(OnFragmentEnded — 18절 e1b)를 받을 곳이다(ScriptRuntime의 Changed 칸 판정).
     // null이면 아무것도 하지 않는다.
     using FragmentEndSink = void (*)(void* context, bool suppressed) noexcept;
@@ -759,6 +772,9 @@ public:
     void OnEventDisconnected(uint64 publisher, uint64 subscriber, uint64 binding) noexcept override;
     sparks::VmFaultKind OnScriptEventEmitted(sparks::VmHostCall& call, uint64 publisher,
                                              const sparks::VmEventKey& key) noexcept override;
+    // 엔진이 거부한 요청(CallNative의 RefusedRequestCapture)을 위치마다 한 번 Warning으로 알린다
+    // (42장 34.3절 ls3-D3).
+    void OnIgnored(const sparks::VmIgnoredSite& site) noexcept override;
 
     Result<sparks::VmHostBinding> Bind(const sparks::VmBindRequest& request,
                                        StringBuilderBase& reason) noexcept override;
@@ -772,11 +788,14 @@ public:
     sparks::VmFaultKind SetField(sparks::VmHostCall& call, uint64 object) noexcept override;
     sparks::VmFaultKind CallNative(sparks::VmHostCall& call) noexcept override;
     sparks::VmFaultKind MakeLiteral(sparks::VmHostCall& call) noexcept override;
+    // VirtualFunction 묶음의 대상을 SetVirtualSink의 sink로 고른다(33.8.14).
+    sparks::VmFaultKind ResolveVirtual(sparks::VmHostCall& call, uint64 receiver,
+                                       sparks::VmVirtualTarget& target) noexcept override;
     bool IsA(uint64 handle, uint64 type) noexcept override;
     sparks::VmFaultKind InitializeStruct(sparks::VmHostCall& call) noexcept override;
     bool AppendEnumName(uint64 type, uint64 value, StringBuilderBase& out) noexcept override;
     // Tag 범위 번호(22절 a-D1)는 사전 이름, 클래스 이름 번호(23장 g4a-D5)는 그 클래스의 도구
-    // 이름이다. 그 밖·표와 사전에 없는 번호는 거짓이다.
+    // 이름이다. 그 밖·테이블과 사전에 없는 번호는 거짓이다.
     bool AppendName(uint64 value, StringBuilderBase& out) noexcept override;
     void OnFieldWritten(uint64 handle, const sparks::VmLinkedModule& module, uint32 classIndex,
                         uint32 field) noexcept override;
@@ -806,8 +825,8 @@ public:
     // 아니다(IsAlive 거짓) — 같은 index에 같은 값.
     uint64 ComponentDraftHandle(uint32 index) noexcept override;
 
-    // error가 Result 함수 실패 분류(12절 EI2f1 — VM 실패·계약 위반·`Error` case 표)에 있는지다(새
-    // ErrorCode를 표에 빠뜨리지 않게 시험이 전 범위를 본다).
+    // error가 Result 함수 실패 분류(12절 EI2f1 — VM 실패·계약 위반·`Error` case 테이블)에
+    // 있는지다(새 ErrorCode를 테이블에 빠뜨리지 않게 시험이 전 범위를 본다).
     static bool KnowsErrorCode(ErrorCode error) noexcept;
 
     // 지금까지 묶은 수다. 실패한 모듈 추가가 그 모듈의 묶음을 되돌린다(TruncateBindings).
@@ -815,14 +834,14 @@ public:
         return bindings_.Size();
     }
 
-    // 묶음 표를 count개로 줄인다(그 뒤에 묶은 것을 버린다 — ScriptRuntime::AddModule 실패).
+    // 묶음 테이블을 count개로 줄인다(그 뒤에 묶은 것을 버린다 — ScriptRuntime::AddModule 실패).
     void TruncateBindings(usize count) noexcept;
 
     // module의 Sparks 클래스 TypeId를 아는 클래스로 더한다(링크 전 — 타입 참조가 아직 등록되지 않은
     // Sparks 클래스를 가리켜도 묶는다, 10절). 할당 실패는 OutOfMemory.
     Result<void> AddScriptClasses(const sparks::BytecodeModule& module) noexcept;
 
-    // 아는 Sparks 클래스 수와 그 표를 count개로 줄이기(AddModule 실패의 되돌림)다.
+    // 아는 Sparks 클래스 수와 그 테이블을 count개로 줄이기(AddModule 실패의 되돌림)다.
     usize ScriptClassCount() const noexcept {
         return scriptClasses_.Size();
     }
@@ -855,7 +874,7 @@ public:
         ValueType element{};
         // ReadOnly 멤버다(VM → 엔진 쓰기에서 건너뛴다 — 12절 EI2f5f).
         bool readOnly = false;
-        // 멤버의 Sparks 노출 표지(FieldFlags의 ScriptReadOnly·ScriptWritable 비트 — StructField
+        // 멤버의 Sparks 노출 마커(FieldFlags의 ScriptReadOnly·ScriptWritable 비트 — StructField
         // 묶기가 본다, 10장 g-D4)다.
         uint32 exposure = 0;
         uint8 bank = 0;
@@ -892,11 +911,11 @@ public:
     // (TYPE은 bank별 선언 순이라 같다 — 여러 runtime의 등록 공유는 EI3 때 정한다).
     void RetireStructLayout(TypeId type) noexcept;
     // type 배치의 기본값 그림이 쥔 분리 상자를 놓는다(상자는 시작 위치의 struct lease를 쥔다 —
-    // 런타임 struct 해제 전에 부른다, 12절 EI2f8e3e2). 그림은 다시 만들게 표지를 지운다.
+    // 런타임 struct 해제 전에 부른다, 12절 EI2f8e3e2). 그림은 다시 만들게 마커를 지운다.
     void ReleaseStructImages(TypeId type) noexcept;
     // type의 지금 배치를 "대체됨"으로 두고 그 번호를 돌려준다(없으면 NoStructLayout — Sparks struct
     // 선언 변경, 29장 32.15절 b4b-D3). 대체된 배치는 타입 조회(StructLayoutIndex)와
-    // AddStructLayout의 중복 검사에서 빠지지만 번호로는 계속 쓴다(옛 revision 함수표·그림).
+    // AddStructLayout의 중복 검사에서 빠지지만 번호로는 계속 쓴다(옛 revision 함수 테이블·그림).
     // 되돌리기는 RestoreStructLayout, 옛 기록을 놓을 때는
     // RetireStructLayoutAt·ReleaseStructImagesAt이다.
     //   const usize old = host.SupersedeStructLayout(pairId);
@@ -912,10 +931,10 @@ public:
     static constexpr usize NoStructLayout = NumericLimits<usize>::Max();
 
 private:
-    // 묶음 하나다(VmHostBinding::id가 이 표의 번호 — SR-D4). 필드는 ID로 기억하고 쓸 때마다 실제
-    // 타입에서 찾는다(파생·객체 밖 필드). 엔진 함수는 묶을 때 찾은 함수 표를 주인 lease와 함께
-    // 쥔다(엔진 C++ 타입은 reload하지 않고, lease는 runtime이 TypeRegistry보다 먼저 소멸하는 종료
-    // 순서와 맞다 — SR-D2).
+    // 묶음 하나다(VmHostBinding::id가 이 테이블의 번호 — SR-D4). 필드는 ID로 기억하고 쓸 때마다
+    // 실제 타입에서 찾는다(파생·객체 밖 필드). 엔진 함수는 묶을 때 찾은 함수 테이블을 주인 lease와
+    // 함께 쥔다(엔진 C++ 타입은 reload하지 않고, lease는 runtime이 TypeRegistry보다 먼저 소멸하는
+    // 종료 순서와 맞다 — SR-D2).
     struct Binding {
         sparks::BytecodeRefKind kind = sparks::BytecodeRefKind::Type;
         TypeId owner{};
@@ -927,15 +946,15 @@ private:
         StringView name;
         // Context: 문맥 종류(19.1절 f1-D1).
         ScriptContextKind context = ScriptContextKind::World;
-        // NativeFunction: 함수를 찾은 타입의 lease와 그 함수 schema·연산표.
+        // NativeFunction: 함수를 찾은 타입의 lease와 그 함수 schema·연산 테이블.
         TypeLease functionOwner;
         const FunctionSchema* function = nullptr;
         const RuntimeFunctionOps* functionOps = nullptr;
         // NativeFunction: generic 함수의 타입 인자 TypeId(첫 ClassRef 인자 — 0이면 generic 아님)와
-        // 결과 null 금지 표지(서술자 결과가 `x` — ScriptNonNull)다(19.7절 f2c-D3·D4).
+        // 결과 null 금지 마커(서술자 결과가 `x` — ScriptNonNull)다(19.7절 f2c-D3·D4).
         TypeId typeArgument{};
         bool nonNull = false;
-        // Field: 값이 수학 미러면 그 표 항목이다(12절 EI2f4 — 잎 경로로 읽고 쓴다).
+        // Field: 값이 수학 미러면 그 테이블 항목이다(12절 EI2f4 — 잎 경로로 읽고 쓴다).
         const script_math::MathMirror* mirror = nullptr;
         // Field: 값이 엔진 struct면 그 host 배치 번호다(12절 EI2f5c — 아니면 Max). Optional 필드는
         // 내부(element)의 것이다(EI2f5e).
@@ -1021,7 +1040,7 @@ private:
     // ImageSizes).
     static constexpr usize ImageArrays = 6;
 
-    // 필드 쓰기 방식 표지다(FieldWriteKind — 생성 setter·읽기 getter가 있는지).
+    // 필드 쓰기 방식 마커다(FieldWriteKind — 생성 setter·읽기 getter가 있는지).
     static constexpr uint8 SetterField = 1;
     static constexpr uint8 GetterField = 2;
 
@@ -1090,9 +1109,9 @@ private:
         ScriptHost& host;
         uint64 viewer;
     };
-    // 감시 Field 참조(request.changed)의 Changed 원천을 묶는다(18절 e1-D2): out.id의 필드 묶음이
+    // 감시 Field 참조(request.changed)의 Changed 소스를 묶는다(18절 e1-D2): out.id의 필드 묶음이
     // 통지 대상이어야 한다(저장 필드는 fieldFlags의 Notify, 계산 속성은 getter Notify). 대상마다
-    // 원천 하나(처음 묶은 참조 이름이 정규 key)이고 out.changes·out.eventKey를 채운다.
+    // 소스 하나(처음 묶은 참조 이름이 정규 key)이고 out.changes·out.eventKey를 채운다.
     // 엔진 Event 참조를 host 정의 이벤트 event(번호)로 묶는다(15장 19.14절 f3e-D1 — 서술자 대조,
     // 같은 정의는 묶음 하나).
     // 안정 ID 없는 Event 참조를 이름으로 언어 이벤트에 묶는다(c3-D3 — 없으면 사유와 함께 거부).
@@ -1128,14 +1147,14 @@ private:
     // 엔진 함수의 실패 코드를 Sparks `Error` case + 1로 바꾼다(같은 이름이 없으면 InvalidArgument와
     // 원인 경고).
     uint64 ErrorCaseCode(const Binding& binding, ErrorCode error) noexcept;
-    // mirror의 잎 멤버 FieldId 표(slot마다 MaxLeafDepth개 — 두 번째가 0이면 한 단계)다. 미러마다
-    // 처음 한 번 struct 스키마에서 이름으로 찾아 캐시한다(12절 EI2f4). 스키마에 잎이 없으면
-    // NotFound다.
+    // mirror의 잎 멤버 FieldId 테이블(slot마다 MaxLeafDepth개 — 두 번째가 0이면 한 단계)이다.
+    // 미러마다 처음 한 번 struct 스키마에서 이름으로 찾아 캐시한다(12절 EI2f4). 스키마에 잎이
+    // 없으면 NotFound다.
     Result<const Guid*> MathLeafIds(const script_math::MathMirror& mirror) noexcept;
     // object의 수학 미러 필드(binding)를 잎마다 경로로 읽어 out(slot 수만큼 — VM 순서 f64)에 둔다.
     Result<void> ReadMathField(ObjectHandle object, const Binding& binding, double* out) noexcept;
     // target(게시된 객체 또는 staged 객체) 필드 field의 쓰기 방식(SetterField·GetterField
-    // 표지)이다. 객체 밖 필드는 Unsupported다.
+    // 마커)이다. 객체 밖 필드는 Unsupported다.
     Result<uint8> FieldWriteKind(const PathTarget& target, Guid field) noexcept;
     // source를 target의 aggregate 필드(binding)에 넣는다: 게시된 객체는 필드를 상자로 분리해 모든
     // 멤버를 쓴 뒤 setter면 setter 한 번, 아니면 자리 교환과 통지 한 번(12절 EI2f4·EI2f5c — 값
@@ -1196,7 +1215,7 @@ private:
                                          ObjectHandle object) noexcept;
     sparks::VmFaultKind SetOptionalField(sparks::VmHostCall& call, const Binding& binding,
                                          const PathTarget& target) noexcept;
-    // 창의 다음 단일 값 Optional(element 내부)을 FieldValue(kind 내부·present)로 옮긴다. 표지가
+    // 창의 다음 단일 값 Optional(element 내부)을 FieldValue(kind 내부·present)로 옮긴다. 마커가
     // 0·1 밖이거나 0이 아닌 slot을 단 없음이면 원인 로그 뒤 거짓이다.
     bool ReadOptionalArgument(sparks::VmHostCall& call, const ValueType& element,
                               WindowCursor& cursor, FieldValue& out) noexcept;
@@ -1213,8 +1232,8 @@ private:
     // layout(중첩 struct 포함)에 강한 참조(ObjectRef) 멤버가 있는지다(12절 EI2f5f).
     bool LayoutHasStrongReference(usize layout) noexcept;
     // 엔진 매개변수 하나의 서술자 글자를 expected에 붙인다(first면 앞 쉼표 없이). 함수 매개변수와
-    // 엔진 Event 인자가 같은 형식 표를 쓴다(13장 d1b2 — Optional은 단일 값 내부, 강한 참조 struct·
-    // 컨테이너는 아직 없음). 받지 않는 형식이면 why에 원인 글자를 두고 거짓이다.
+    // 엔진 Event 인자가 같은 형식 테이블을 쓴다(13장 d1b2 — Optional은 단일 값 내부, 강한 참조
+    // struct· 컨테이너는 아직 없음). 받지 않는 형식이면 why에 원인 글자를 두고 거짓이다.
     bool AppendParameterLetter(const ParameterSchema& parameter, bool first,
                                StringBuilderBase& expected, const char*& why) noexcept;
     // value의 모든 멤버를 쓰기 전에 검증한다: 참조는 살아 있으면 멤버 기대 클래스인지, 그 밖은 엔진
@@ -1292,7 +1311,7 @@ private:
     sparks::VmFaultKind Fault(sparks::VmHostCall& call, const Binding& binding,
                               const char* operation, ErrorCode error) noexcept;
 
-    // Literal·LanguageFunction 참조를 공급자 표(내장 Tag 먼저)로 묶는다(22절 a-D4·a-D5 —
+    // Literal·LanguageFunction 참조를 공급자 테이블(내장 Tag 먼저)로 묶는다(22절 a-D4·a-D5 —
     // ScriptHostLiterals.cpp). 거부는 reason("'이름': 사유")과 오류다.
     Result<sparks::VmHostBinding> BindLiteral(const sparks::VmBindRequest& request,
                                               StringBuilderBase& reason) noexcept;
@@ -1426,12 +1445,24 @@ private:
     void* emitContext_ = nullptr;
     FragmentEndSink fragmentSink_ = nullptr;
     void* fragmentContext_ = nullptr;
+    // 엔진 함수 호출 안에서 거부된 요청을 VM 무시 기록으로 넘긴다(ls3-D3 — 모르는 code는 Error).
+    void NoteRefused(sparks::VmHostCall& call, StringView function, ObjectHandle target,
+                     StringView code) noexcept;
+    // 마지막으로 거부된 엔진 요청의 대상과 그 요청을 낸 엔진 함수 이름(모듈 문자열 — 모듈은
+    // runtime보다 오래 산다)이다. CallNative가 적고, VM은 같은 host 호출이 성공으로 돌아온 직후
+    // 같은 스레드에서 OnIgnored를 부르므로(VmHostCall::Ignore 계약) 그 사이 다른 호출이 덮지
+    // 않는다. OnIgnored가 읽고 비운다(위치가 이미 있어 알리지 않으면 다음 NoteRefused가 덮는다 —
+    // ls3-D3).
+    ObjectHandle ignoredTarget_{};
+    StringView ignoredFunction_;
+    VirtualSink virtualSink_ = nullptr;
+    void* virtualContext_ = nullptr;
     // VM struct 값 쓰기의 중첩 수다(자기 참조 struct — 상자 원소마다 새 쓰기 — 의 C 스택 방어,
     // XF-D31: 엔진 값의 깊이는 Core 붙이기가 정확히 막는다).
     usize writeNesting_ = 0;
     // 마지막 Fault의 원인 오류다(ReplayFieldWrite가 fault를 오류로 돌려준다).
     ErrorCode lastFault_ = ErrorCode::None;
-    // 등록한 리터럴 공급자·host 언어 함수(22절 a-D4 — 내장 Tag는 표 밖)와 태그 사전이다.
+    // 등록한 리터럴 공급자·host 언어 함수(22절 a-D4 — 내장 Tag는 테이블 밖)와 태그 사전이다.
     struct LiteralProviderEntry {
         explicit LiteralProviderEntry(Allocator& allocator) noexcept : kind(allocator) {
         }
@@ -1476,7 +1507,7 @@ private:
     // 태그 저장 struct의 멤버 FieldId다(PrepareTagValues가 처음 채운다 — 22.5절 a2-D2).
     Guid tagIdField_{};
     Guid tagSetTagsField_{};
-    // 스크립트 `Loc` 표(23.2절 b-D7·b-D8): 패턴(키·원문·host allocator의 패턴 Text — 이 host가
+    // 스크립트 `Loc` 테이블(23.2절 b-D7·b-D8): 패턴(키·원문·host allocator의 패턴 Text — 이 host가
     // 소멸할 때 놓는다, 추가만 한다), 키 → 최신 패턴 색인, 묶은 리터럴마다 패턴과 인자 배치(창의
     // 순서)다.
     enum class LocArgumentKind : uint8 {
@@ -1511,10 +1542,10 @@ private:
     Array<LocPattern> locPatterns_;
     HashMap<String, uint32> locKeys_;
     Array<LocLiteral> locLiterals_;
-    // 클래스 이름 표(23장 27.7절 g4a-D1): 번호 - 1 → TypeId, TypeId → 번호 - 1이다.
+    // 클래스 이름 테이블(23장 27.7절 g4a-D1): 번호 - 1 → TypeId, TypeId → 번호 - 1이다.
     Array<TypeId> classNames_;
     HashMap<TypeId, uint32> classNumbers_;
-    // 클래스 이름 번호의 도구 이름을 붙인다(AppendName — 표 밖이면 거짓).
+    // 클래스 이름 번호의 도구 이름을 붙인다(AppendName — 테이블 밖이면 거짓).
     bool AppendClassName(uint64 value, StringBuilderBase& out) noexcept;
     // struct 멤버 slot들의 엔진 값이다(ClassRef는 멤버 slot 수로, 그 밖은 FromScalars — VM이 만들
     // 수 없는 값이면 거짓).

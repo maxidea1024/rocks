@@ -441,6 +441,14 @@ public:
         return graphEditorCommands_.Get();
     }
 
+    // 같은 GraphEditor 목록의 공유 포인터다(없으면 비었다). 호스트가 메뉴·툴바 채우기 문맥에 단다
+    // (Docs/Design/MaterialEditor 5.8절 ME1c2 세부 4 — AssetEditorContent::elementCommands). 다음
+    // SetCommands가 새 목록을 만들면 쥔 쪽은 옛 목록을 쥔다(옛 목록 명령은 이 캔버스를 부르므로
+    // 캔버스보다 오래 쥐지 않는다).
+    const SharedPtr<ui::CommandList>& GraphEditorCommandList() const noexcept {
+        return graphEditorCommands_;
+    }
+
     // 복사·붙여넣기 문맥을 둔다(GD-V62 — 값으로 쥔다, 수명은 GraphCanvasClipboard). text가 null이면
     // Info 로그를 남기고 Copy·Cut·Paste·Duplicate가 꺼진다.
     void SetClipboard(const GraphCanvasClipboard& clipboard) noexcept;

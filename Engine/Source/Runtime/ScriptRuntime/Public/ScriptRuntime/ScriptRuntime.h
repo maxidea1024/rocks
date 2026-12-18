@@ -17,6 +17,7 @@ struct ScriptEnumRecord;
 struct ScriptStructRecord;
 struct ScriptClassOps;
 struct ScriptEventOps;
+struct ScriptVirtualOps;
 struct ScriptEventBlock;
 class ScriptEventLinks;
 struct ScriptSharedModule;
@@ -664,6 +665,12 @@ public:
         regenerationHandler_ = handler;
     }
 
+    // 지금 단 재생성 처리기다(없으면 nullptr). 감싸는 처리기(예: 시험의 기록 처리기)가 안쪽으로
+    // 넘길 때 쓴다 — 감싼 처리기를 떼기 전에 이 처리기로 되돌린다.
+    ScriptRegenerationHandler* RegenerationHandler() const noexcept {
+        return regenerationHandler_;
+    }
+
     // 바깥 수명 진입의 경계를 host에 알린다(ScriptRuntime 12장 15절 EI3b2 D2 — World 변경 지연):
     // 가장 바깥 진입(수명 통로·OpenStage·Advance·FixedStep·RunWantedStarts·SettleStarts)이 시작할
     // 때 begin, 그 진입이 끝난 뒤(필드 통지·Start 관찰자까지 끝나고 진입 표지를 내린 뒤) end를
@@ -715,6 +722,7 @@ public:
 private:
     friend struct detail::ScriptClassOps;
     friend struct detail::ScriptEventOps;
+    friend struct detail::ScriptVirtualOps;
     friend struct ScriptLifecycleEntry;
     friend class ScriptTypeShare;
 

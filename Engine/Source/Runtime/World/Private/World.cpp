@@ -161,9 +161,9 @@ World::World(Allocator& allocator, TypeRegistry& types, const WorldDesc& desc) n
       regenerationListeners_(allocator),
       worldSettingsType_(desc.worldSettingsType != TypeId{} ? desc.worldSettingsType
                                                             : ObjectTypeIdOf<WorldSettings>()),
-      worldSettingsListeners_(allocator), gcBudget_(desc.gcBudget), gcScheduler_(desc.gcScheduler),
-      settings_(desc.settings), tags_(desc.tags), collisionProfiles_(allocator),
-      gcSchedule_(desc.gcSchedule) {
+      worldSettingsListeners_(allocator), levelListeners_(allocator), gcBudget_(desc.gcBudget),
+      gcScheduler_(desc.gcScheduler), settings_(desc.settings), tags_(desc.tags),
+      collisionProfiles_(allocator), gcSchedule_(desc.gcSchedule) {
     kind_ = desc.kind;
     outer_ = desc.outerSubsystems;
     registryPolicyConflict_ = desc.objects.policy.worldOnlyCreationKey != nullptr;

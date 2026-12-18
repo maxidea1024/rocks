@@ -290,6 +290,8 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
                 settings.volumetricFogStaticLightingScatteringIntensity;
             desc.overrideLightColorsWithFogInscatteringColors =
                 settings.overrideLightColorsWithFogInscatteringColors;
+            desc.renderInMainPass = settings.renderInMainPass;
+            desc.visibleInRealTimeSkyCaptures = settings.visibleInRealTimeSkyCaptures;
         })) {
         return read;
     }

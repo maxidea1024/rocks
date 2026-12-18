@@ -151,6 +151,7 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
     // WorldEditing 2.5절).
     levelEntry.Value()->instanceGuid = options.levelInstanceGuid;
     levelEntry.Value()->levelAsset = options.levelAsset;
+    levelEntry.Value()->lightingData = options.lightingData;
     levelEntry.Value()->clustered = options.clustered;
     levelEntry.Value()->worldSettings = listedSettings.Value().first;
     levelEntry.Value()->levelScript = levelScript.Value();
@@ -202,6 +203,14 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
     if (navigationSystem_ != nullptr) {
         navigationSystem_->OnLevelAdopting(level, options.navigationData);
     }
+
+    // 레벨 listener도 같은 자리다(Docs/Design/Ignis 14.6.6절 — 조명 등록부가 자료를 올린다).
+    // 알린 Level만 Removing을 받는다.
+    if (LevelRecord* announced = FindLevelRecord(level); announced != nullptr) {
+        announced->announced = true;
+    }
+
+    NotifyLevelListeners(level, LevelChange::Adopted);
 
     // --- 5. Actor 정리·부착 재구성(29.2절 3·5) ---
     RebuildActorBatchGraph(batch);
