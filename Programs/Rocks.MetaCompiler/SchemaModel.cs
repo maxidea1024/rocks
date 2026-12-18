@@ -83,7 +83,7 @@ internal sealed class FieldModel
     public string? Reference { get; set; }
 
     // 리플렉션 이벤트 필드(rocks::Event<Args...> — Docs/Design/EventReflection.ko.md ED18)다. 값 종류(Kind)는 Opaque이고 인자는
-    // EventParameters(Params 이름·Args 형식의 합성 칸 — 함수 매개변수와 같은 칸 규칙)다. 값 연산표·Trace·로그 방문에서 빠진다.
+    // EventParameters(Params 이름·Args 형식의 합성 칸 — 함수 매개변수와 같은 칸 규칙)다. 값 연산 테이블·Trace·로그 방문에서 빠진다.
     public bool IsEvent { get; set; }
 
     public List<FieldModel> EventParameters { get; } = [];
@@ -112,7 +112,7 @@ internal sealed class FieldModel
     // 정적 배열 T x[N] 필드다(리플렉션 B9g — Docs/Design/ReflectionExtensions.ko.md 8절). 원소 종류는 ElementKind, N은 MaxElements다.
     public bool IsStaticArray => Kind == StaticArrayRules.StaticArray;
 
-    // 원소·내부·값 형식(런타임 FieldSchema::element)을 갖는 컨테이너 필드다(배열·정적 배열·Optional·Map·Set — 성질 표 Container).
+    // 원소·내부·값 형식(런타임 FieldSchema::element)을 갖는 컨테이너 필드다(배열·정적 배열·Optional·Map·Set — 성질 테이블 Container).
     public bool HasElement => IsArray || IsStaticArray || IsOptional || IsMap || IsSet;
 
     // 원소 수 상한(MaxElements 지정자)을 갖는 컨테이너 필드다(배열·Map·Set). 정적 배열의 MaxElements는 지정자가 아니라 N이다.
@@ -137,7 +137,7 @@ internal sealed class FieldModel
     // FieldTargetType과 같은 규칙). Map 키는 KeyKind다.
     public string TargetKind => HasElement ? ElementKind ?? "Opaque" : Kind;
 
-    // Map 키가 대상 타입 ID를 쓰는 종류다(Enum·ClassReference·SoftObjectReference — 성질 표 HasTargetType).
+    // Map 키가 대상 타입 ID를 쓰는 종류다(Enum·ClassReference·SoftObjectReference — 성질 테이블 HasTargetType).
     public bool KeyHasTargetType => KeyKind is not null && ValueKindTable.Has(KeyKind, ValueKindProperty.HasTargetType);
 
     // struct 필드이거나 struct 원소 배열이다(깊이·순위·형질·생성 헤더 include의 간선).
@@ -147,12 +147,12 @@ internal sealed class FieldModel
     // 아니다(값 필드이고 원소 struct가 참조를 담는다).
     public bool IsObjectReferenceFieldKind => TargetKind == "ObjectReference";
 
-    // 대상 타입 ID를 쓰는 종류다(배열이면 원소 — 성질 표 HasTargetType): 강한 참조·소프트 참조의 기대 타입, Enum의 enum ID,
+    // 대상 타입 ID를 쓰는 종류다(배열이면 원소 — 성질 테이블 HasTargetType): 강한 참조·소프트 참조의 기대 타입, Enum의 enum ID,
     // Struct의 struct ID. 스키마·descriptor에는 배열이면 element.type, 아니면 value.type으로 나간다.
     public bool HasTargetType => ValueKindTable.Has(TargetKind, ValueKindProperty.HasTargetType);
 
-    // Required를 쓸 수 있는 종류다(성질 표 AcceptsRequired): 강한 참조와 소프트 참조, 그리고 그 원소의 배열(원소마다 non-null).
-    // Optional은 대상 종류가 내부 종류이고 Optional 내부 종류는 모두 Required를 받지 않는다(성질 표 불변식 — ToolTests
+    // Required를 쓸 수 있는 종류다(성질 테이블 AcceptsRequired): 강한 참조와 소프트 참조, 그리고 그 원소의 배열(원소마다 non-null).
+    // Optional은 대상 종류가 내부 종류이고 Optional 내부 종류는 모두 Required를 받지 않는다(성질 테이블 불변식 — ToolTests
     // Meta.ValueKindTableMatchesRuntime). 원본 선언은 SchemaValidator가 Optional 전용 문구로 먼저 거부한다.
     public bool AcceptsRequired => ValueKindTable.Has(TargetKind, ValueKindProperty.AcceptsRequired);
 
@@ -306,7 +306,7 @@ internal static class ArrayRules
 }
 
 // 리플렉션 정적 배열 필드 규칙을 한 곳에 둔다(리플렉션 B9g — Docs/Design/ReflectionExtensions.ko.md 8·15절). T x[N]은 클래스 필드·struct
-// 멤버에만 두고 원소는 성질 표의 정적 배열 원소 종류(단일 값·참조·enum·struct — 참조 struct 포함)다. N은 1..MaxStaticArrayElements(UE 생성
+// 멤버에만 두고 원소는 성질 테이블의 정적 배열 원소 종류(단일 값·참조·enum·struct — 참조 struct 포함)다. N은 1..MaxStaticArrayElements(UE 생성
 // 코드의 uint16 ArrayDim과 같은 상한)이고 다차원·컨테이너·Optional·cv 원소와 N 범위 밖은 RMC2307이다. 런타임 MetaSchema의
 // MaxStaticArrayElements와 같은 값이다.
 internal static class StaticArrayRules
@@ -355,7 +355,7 @@ internal static class StaticArrayRules
 }
 
 // 리플렉션 Optional 필드 규칙을 한 곳에 둔다(리플렉션 B9e — Docs/Design/ReflectionExtensions.ko.md 6절). Optional<T>는 클래스
-// 필드·struct 멤버에만 두고 내부 T는 성질 표의 Optional 내부 종류(단일 값·String·Name·enum·값 struct)다.
+// 필드·struct 멤버에만 두고 내부 T는 성질 테이블의 Optional 내부 종류(단일 값·String·Name·enum·값 struct)다.
 internal static class OptionalRules
 {
     public const string Optional = "Optional";
@@ -393,7 +393,7 @@ internal static class OptionalRules
 }
 
 // 리플렉션 Map·Set 필드 규칙을 한 곳에 둔다(리플렉션 B9f2 — Docs/Design/ReflectionExtensions.ko.md 7.2·15절). OrderedMap<K, V>·
-// OrderedSet<T>는 클래스 필드·struct 멤버에만 두고 키·원소는 성질 표의 Map 키·Set 원소 종류, 값은 Map 값 종류(강한 참조는 ObjectRefMap —
+// OrderedSet<T>는 클래스 필드·struct 멤버에만 두고 키·원소는 성질 테이블의 Map 키·Set 원소 종류, 값은 Map 값 종류(강한 참조는 ObjectRefMap —
 // 리플렉션 B9f4)다. 기본 해시·같음 정책만 받는다. HashMap·HashSet은 순서가 없어 저장할 수 없다(RMC2305). ObjectRefMap<K, T>(리플렉션 B9f4 —
 // 7.4절)는 키가 Map 키 종류, 값이 T(클래스, 기본 rocks::Object)의 강한 참조인 Map 필드다(Registry 컨테이너 — 클래스 필드·인라인 struct
 // 멤버에 둔다).
@@ -530,7 +530,7 @@ internal static class EnumRules
     public const int MaxEnumerators = 4096;
 
     // underlying(ValueKind 이름 — UE와 같은 정수 8종)의 값 범위다. 지원하지 않는 underlying이면 null이다. 저장 값이 int64이므로
-    // UInt64의 최댓값은 long.MaxValue다(런타임 EnumUnderlyingRange와 같은 표).
+    // UInt64의 최댓값은 long.MaxValue다(런타임 EnumUnderlyingRange와 같은 테이블).
     public static (long Minimum, long Maximum)? Range(string underlying) => underlying switch
     {
         "UInt8" => (0L, byte.MaxValue),
@@ -740,6 +740,60 @@ internal static class FunctionRules
         spelling.StartsWith(ResultPrefix, StringComparison.Ordinal) && spelling.EndsWith('>') ? spelling[ResultPrefix.Length..^1].Trim() : null;
 }
 
+// 치트 함수 규칙이다(ROCKS_FUNCTION(Cheat) — Docs/Design/CVarSystem/24-CheatSetDesign.ko.md 24.2절). 콘솔 이름 변환은 World CheatSystem의
+// CheatConsoleName과 같은 규칙이다(양쪽 시험이 같은 테이블을 쓴다).
+internal static class CheatRules
+{
+    // 치트 함수를 선언할 수 있는 클래스의 기반이다(World 모듈 CheatSet).
+    public const string CheatSetSpelling = "rocks::CheatSet";
+
+    // 도움말 상한이다(편집 Help와 같은 한도 — 런타임 MaxHelpBytes·cvar::MaxVarHelpBytes와 같다).
+    public const int MaxHelpBytes = EditorSpecifiers.MaxHelpBytes;
+
+    // 콘솔 이름 전체의 byte 상한이다(런타임 cvar::MaxVarNameBytes와 같다).
+    public const int MaxConsoleNameBytes = 128;
+
+    // 콘솔 인자로 읽는 매개변수 값 종류다(단일 값과 struct — 컨테이너·Optional·객체 참조는 콘솔 표기가 없다).
+    public static readonly HashSet<string> ArgumentKinds = new(StringComparer.Ordinal)
+    {
+        "Bool", "Int8", "Int16", "Int32", "Int64", "UInt8", "UInt16", "UInt32", "UInt64", "Float32", "Float64", "Utf8String", "Name", "Text", "Guid",
+        "AssetId", "Enum", "ClassReference", "Struct"
+    };
+
+    // 도구 이름의 콘솔 이름 `cheat.<소문자 밑줄 형태>`다. 대문자 앞에 `_`를 넣되 앞 글자가 소문자·숫자이거나, 앞 글자가 대문자이고 뒤 글자가
+    // 소문자일 때만 넣는다(`GiveItem` → `cheat.give_item`, `SpawnAI` → `cheat.spawn_ai`, `AIDebug` → `cheat.ai_debug`).
+    public static string ConsoleName(string toolName)
+    {
+        System.Text.StringBuilder name = new("cheat.");
+        for (int index = 0; index < toolName.Length; ++index)
+        {
+            char letter = toolName[index];
+            if (char.IsAsciiLetterUpper(letter) && index != 0)
+            {
+                char previous = toolName[index - 1];
+                bool nextLower = index + 1 < toolName.Length && char.IsAsciiLetterLower(toolName[index + 1]);
+                if (char.IsAsciiLetterLower(previous) || char.IsAsciiDigit(previous) || (char.IsAsciiLetterUpper(previous) && nextLower))
+                {
+                    name.Append('_');
+                }
+            }
+
+            name.Append(char.ToLowerInvariant(letter));
+        }
+
+        return name.ToString();
+    }
+
+    // 치트 도움말 문자열 규칙이다: 비어 있지 않고, 편집 Help와 같은 표시 문자열(제어 문자는 줄바꿈만, MaxHelpBytes 이하)이다. 런타임
+    // 동적 명령 등록(NUL 없는 UTF-8)보다 좁으므로 컴파일을 지난 help는 CheatSystem의 AddCommandHandler에서 거부되지 않는다.
+    public static bool IsHelpText(string help) => help.Length != 0 && EditorSpecifiers.IsDisplayText(help, MaxHelpBytes, allowNewline: true);
+
+    // 콘솔 이름 문법(런타임 config::IsConsoleSettingName — 점으로 나눈 마디가 `[a-z][a-z0-9_]*`)에 맞는가다.
+    public static bool IsConsoleName(string name) =>
+        name.Length <= MaxConsoleNameBytes && name.Split('.').All(part => part.Length != 0 && char.IsAsciiLetterLower(part[0]) &&
+            part.All(letter => char.IsAsciiLetterLower(letter) || char.IsAsciiDigit(letter) || letter == '_'));
+}
+
 // 리플렉션 함수 하나다(ROCKS_FUNCTION — Docs/Design/FunctionReflection.ko.md). 매개변수·반환은 합성 FieldModel이다(이름·소유자·철자 —
 // 정규 형식 탐침과 값 종류 판정을 필드와 같은 경로로 지난다, FD9). Result는 반환 값 칸(void·Result<void>면 null)이고 ReturnsResult는
 // 반환이 Result<…>인지다. import 함수(descriptor)는 이름·ID·flag만 채운다(다른 모듈의 상속 이름 검사용).
@@ -796,14 +850,14 @@ internal sealed class FunctionModel
 
     // 실행 schema의 FunctionFlags 비트다(Static 1, Const 2, Pure 4, EditorOnly 8, ReturnsResult 16, Notify 32 — ChangeNotification CN-D1,
     // Sparks 노출 ScriptCallable 64·ScriptGetter 128·ScriptSetter 256 — ScriptRuntime 10장 g-D1, ScriptOverridable 512·ScriptAbstract 1024 —
-    // ScriptRuntime 40장 a-D2).
+    // ScriptRuntime 40장 a-D2, Cheat 2048·Authority 4096 — CVarSystem 24.2절).
     public uint Flags => (IsStatic ? 1u : 0u) | (IsConst ? 2u : 0u) | (Spec.Pure ? 4u : 0u) | (Spec.EditorOnly ? 8u : 0u) |
         (ReturnsResult ? 16u : 0u) | (Spec.Notify ? 32u : 0u) | (Spec.ScriptCallable ? 64u : 0u) |
         (Spec.ScriptGetter.Length != 0 ? 128u : 0u) | (Spec.ScriptSetter.Length != 0 ? 256u : 0u) |
-        (Spec.ScriptOverridable ? 512u : 0u) | (ScriptAbstract ? 1024u : 0u);
+        (Spec.ScriptOverridable ? 512u : 0u) | (ScriptAbstract ? 1024u : 0u) | (Spec.Cheat ? 2048u : 0u) | (Spec.Authority ? 4096u : 0u);
 }
 
-// 리플렉션 클래스가 선언한 표지 없는 멤버 함수 하나다(이름·자리·`override`·`final` — ScriptRuntime 40장 a-D1 RMC2716·2717). 이 모듈 클래스만 채운다.
+// 리플렉션 클래스가 선언한 마커 없는 멤버 함수 하나다(이름·자리·`override`·`final` — ScriptRuntime 40장 a-D1 RMC2716·2717). 이 모듈 클래스만 채운다.
 internal sealed record UnreflectedFunctionModel(string Name, SourceSite Site, bool Override, bool Final);
 
 // 리플렉션 타입(ROCKS_CLASS 클래스, ROCKS_STRUCT struct, ROCKS_ENUM enum) 모델이다. enum은 IsEnum이고 Base는 "",
@@ -881,7 +935,7 @@ internal sealed class ClassModel
     // 앞단이 푼 교체 형 철자의 정규 이름이다(SubobjectClassSpellings와 같은 순서 — clang 앞단은 CompilerDriver, header 앞단은 정규화).
     public List<string> SubobjectClassResolved { get; set; } = [];
 
-    // SchemaValidator가 리플렉션 클래스로 확정한 교체 형 이름이다(같은 순서). 모듈 안 등록 순서와 펼친 표가 쓴다.
+    // SchemaValidator가 리플렉션 클래스로 확정한 교체 형 이름이다(같은 순서). 모듈 안 등록 순서와 펼친 테이블이 쓴다.
     public List<string> SubobjectClassTypes { get; set; } = [];
 
     // 실효 소유 구조 지정자(상속 포함)의 필드 ID다(없으면 null). 생성 스키마의 subobjectListField·RootField·AttachField와 descriptor다.
@@ -891,7 +945,7 @@ internal sealed class ClassModel
 
     public string? SubobjectAttachId { get; set; }
 
-    // 펼친 선언 subobject 표(base 표 뒤에 자기 항목 — Docs/Design/Prefab 10.2절)다. SchemaValidator가 채우고 import 클래스는
+    // 펼친 선언 subobject 테이블(base 테이블 뒤에 자기 항목 — Docs/Design/Prefab 10.2절)이다. SchemaValidator가 채우고 import 클래스는
     // descriptor에서 온다.
     public List<SubobjectModel> Subobjects { get; set; } = [];
 
@@ -923,7 +977,7 @@ internal sealed class ClassModel
     // 클래스만 채우고 SchemaValidator가 Interfaces로 푼다.
     public List<string> InterfaceBaseSpellings { get; } = [];
 
-    // 클래스만: interface 구현 표의 interface 정규 이름이다(펼친 표 — base 클래스 표 뒤에 자기 base 목록의 interface마다 조상 interface를
+    // 클래스만: interface 구현 테이블의 interface 정규 이름이다(펼친 테이블 — base 클래스 테이블 뒤에 자기 base 목록의 interface마다 조상 interface를
     // 뿌리부터, IR-D4). 이 모듈 클래스는 SchemaValidator가, import 클래스는 descriptor `interfaces`가 정한다.
     public List<string> Interfaces { get; set; } = [];
 
@@ -933,7 +987,7 @@ internal sealed class ClassModel
     // 클래스만: C++ `final` 클래스다(Sparks 대리 클래스가 상속할 수 없다 — ScriptRuntime 40장 RMC2711). 이 모듈 클래스만 채운다.
     public bool Final { get; init; }
 
-    // 클래스만: 표지 없는 멤버 함수 목록이다(재정의 가능 함수의 가림·final 재구현 검사 — RMC2716·2717). 이 모듈 클래스만 채운다.
+    // 클래스만: 마커 없는 멤버 함수 목록이다(재정의 가능 함수의 가림·final 재구현 검사 — RMC2716·2717). 이 모듈 클래스만 채운다.
     public List<UnreflectedFunctionModel> UnreflectedFunctions { get; } = [];
 
     // Name="…" 지정자의 타입 도구 이름이다(클래스·struct — 한정하지 않은 C++ 이름과 같거나 없으면 ""). import 타입은 descriptor의
@@ -1058,8 +1112,8 @@ internal sealed class ClassModel
 // setter는 생성 소스가 정의를 쓰고, getter는 매크로가 인라인 정의한다(메타 컴파일러는 대상만 검사한다).
 internal sealed record AccessorModel(string Name, string Field, bool Setter, SourceSite Site);
 
-// 펼친 선언 subobject 표의 항목 하나다(Docs/Design/Prefab 10.2절). Id는 소유 필드의 FieldId(= SubobjectGuid), Field는 소유 필드 C++
-// 이름(생성 접근자), ToolName은 객체 이름이 되는 실효 도구 이름, Type은 만드는 클래스의 정규 이름, AttachParent는 펼친 표 index(-1 = 붙이지
+// 펼친 선언 subobject 테이블의 항목 하나다(Docs/Design/Prefab 10.2절). Id는 소유 필드의 FieldId(= SubobjectGuid), Field는 소유 필드 C++
+// 이름(생성 접근자), ToolName은 객체 이름이 되는 실효 도구 이름, Type은 만드는 클래스의 정규 이름, AttachParent는 펼친 테이블 index(-1 = 붙이지
 // 않음), Owner는 필드를 선언한 클래스다.
 internal sealed record SubobjectModel(string Id, string Field, string ToolName, string Type, string TypeId, int AttachParent, bool Root, string Owner);
 

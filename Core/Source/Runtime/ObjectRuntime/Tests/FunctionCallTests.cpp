@@ -206,7 +206,7 @@ Span<const char> Text(const char* text) noexcept {
     return Span<const char>(text, StringView(text).ByteCount());
 }
 
-// Counter의 함수 다섯이다. 표는 수정 시험이 고칠 수 있게 값으로 만든다.
+// Counter의 함수 다섯이다. 테이블은 수정 시험이 고칠 수 있게 값으로 만든다.
 struct CounterFunctions {
     ParameterSchema addParameters[1] = {
         Slot("amount", ValueKind::Int32, offsetof(AddFrame, amount))};
@@ -321,7 +321,7 @@ ErrorCode CallError(const Result<void>& result) noexcept {
     return result ? ErrorCode::None : result.Error();
 }
 
-// 시험 객체 상태를 읽는다(Registry 해석 — 실패하면 표지 값).
+// 시험 객체 상태를 읽는다(Registry 해석 — 실패하면 마커 값).
 constexpr int32 MissingValue = -1;
 
 int32 ValueOf(ObjectRegistry& registry, ObjectHandle handle) noexcept {
@@ -547,7 +547,7 @@ TEST(FunctionCall_RegistrationRejectsBadTables) {
                ErrorCode::InvalidArgument);
         expect([](CounterFunctions& f) noexcept { f.schemas[2].toolName = Text("bad name"); },
                ErrorCode::InvalidArgument);
-        // Sparks 노출 표지는 함수마다 하나다(ScriptRuntime 10장 g-D1).
+        // Sparks 노출 마커는 함수마다 하나다(ScriptRuntime 10장 g-D1).
         expect(
             [](CounterFunctions& f) noexcept {
                 f.schemas[0].flags |=
@@ -560,6 +560,70 @@ TEST(FunctionCall_RegistrationRejectsBadTables) {
                     Flag(FunctionFlags::ScriptGetter) | Flag(FunctionFlags::ScriptSetter);
             },
             ErrorCode::InvalidArgument);
+        // 치트 함수 규칙(CVarSystem 24.2절): Authority는 Cheat와 함께만, Cheat는
+        // static·EditorOnly가 아니고, help는 치트 함수만 갖는다(UTF-8, MaxHelpBytes 이하).
+        expect(
+            [](CounterFunctions& f) noexcept {
+                f.schemas[0].flags |= Flag(FunctionFlags::Authority);
+            },
+            ErrorCode::InvalidArgument);
+        expect(
+            [](CounterFunctions& f) noexcept {
+                f.schemas[2].flags |= Flag(FunctionFlags::Cheat);
+                f.schemas[2].help = Text("Static cheat");
+            },
+            ErrorCode::InvalidArgument);
+        expect(
+            [](CounterFunctions& f) noexcept {
+                f.schemas[0].flags |= Flag(FunctionFlags::Cheat) | Flag(FunctionFlags::EditorOnly);
+                f.schemas[0].help = Text("Editor cheat");
+            },
+            ErrorCode::InvalidArgument);
+        expect([](CounterFunctions& f) noexcept { f.schemas[0].help = Text("Not a cheat"); },
+               ErrorCode::InvalidArgument);
+        static constexpr char BrokenUtf8[] = {'A', static_cast<char>(0xC3)};
+        expect(
+            [](CounterFunctions& f) noexcept {
+                f.schemas[0].flags |= Flag(FunctionFlags::Cheat);
+                f.schemas[0].help = Span<const char>(BrokenUtf8, sizeof(BrokenUtf8));
+            },
+            ErrorCode::InvalidArgument);
+        static char longHelp[MaxHelpBytes + 1];
+        for (char& letter : longHelp) {
+            letter = 'h';
+        }
+
+        expect(
+            [](CounterFunctions& f) noexcept {
+                f.schemas[0].flags |= Flag(FunctionFlags::Cheat);
+                f.schemas[0].help = Span<const char>(longHelp, sizeof(longHelp));
+            },
+            ErrorCode::InvalidArgument);
+
+        // 규칙에 맞는 치트 함수(Cheat·Authority·help 한도 끝)는 등록되고 help를 깊게 복사한다.
+        {
+            CounterFunctions functions;
+            char help[] = {'G', 'i', 'v', 'e'};
+            functions.schemas[0].flags |=
+                Flag(FunctionFlags::Cheat) | Flag(FunctionFlags::Authority);
+            functions.schemas[0].help = Span<const char>(help, sizeof(help));
+            functions.schemas[1].flags |= Flag(FunctionFlags::Cheat);
+            functions.schemas[1].help = Span<const char>(longHelp, MaxHelpBytes);
+            auto registered = RegisterCounter(types, functions);
+            REQUIRE(registered);
+            help[0] = 'X';
+            // 함수 핸들은 타입을 붙잡으므로 해제 전에 범위를 닫는다.
+            {
+                auto found = types.FindFunctionByName(CounterType, "Add");
+                REQUIRE(found);
+                const FunctionSchema& schema = found.Value().Schema();
+                CHECK(schema.flags & Flag(FunctionFlags::Authority));
+                CHECK(schema.help.Data() != help);
+                CHECK(StringView(schema.help.Data(), schema.help.Size()) == StringView("Give"));
+            }
+
+            CHECK(types.Unregister(registered.Value()));
+        }
 
         // struct 등록은 함수를 받지 않는다.
         {

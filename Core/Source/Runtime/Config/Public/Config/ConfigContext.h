@@ -36,8 +36,8 @@
 //
 // 스레드: 소유 스레드(만든 스레드 — 게임 lane)에서 쓴다. 다른 스레드의 호출은 WrongThread다(Get은
 // Fatal). 예외는 Acquire·ClearLayer와 CVar 핸들의 `Set`·`Clear`(쓰기 큐 —
-// Docs/Design/CVarSystem.ko.md 6.2·10.1절)다. 다른 스레드가 snapshot을 쥐기만 해도(마지막 참조를 그
-// 스레드가 놓으면 해제도 그 스레드에서 한다) allocator가 여러 스레드의 동시 호출을 받아야
+// Docs/Design/CVarSystem/README.ko.md 6.2·10.1절)다. 다른 스레드가 snapshot을 쥐기만 해도(마지막
+// 참조를 그 스레드가 놓으면 해제도 그 스레드에서 한다) allocator가 여러 스레드의 동시 호출을 받아야
 // 한다(SystemAllocator 등). 값은 Sync에서만 바뀌므로 그 사이 Get이 돌려준 참조의 내용은 바뀌지
 // 않는다. 소유 스레드는 문맥이 스스로 최신 snapshot에 묶는다(Initialize·Register·Sync — 그 스레드에
 // 명시 묶음이 없을 때). 한 스레드가 여러 문맥의 게임 lane이면 가장 최근에 게시하거나 Sync한 문맥이
@@ -163,8 +163,8 @@ struct SettingsTypeInfo {
     TypeId type;
     StringView branch;
     StringView section;
-    // 필드 설정 지정자 표다(UserConfig·RestartRequired — 설정 화면의 대상 층·재시작 표시). 생성
-    // 코드의 정적 표이고 null이 아니다.
+    // 필드 설정 지정자 테이블이다(UserConfig·RestartRequired — 설정 화면의 대상 층·재시작 표시).
+    // 생성 코드의 정적 테이블이고 null이 아니다.
     const SettingsSchema* schema = nullptr;
 };
 
@@ -175,8 +175,8 @@ class ConfigContext;
 // 적용된다 — 사용자 층이면 SaveUserConfig가 저장한다). name은 독립 콘솔 설정이면 콘솔 이름, 설정
 // struct 필드면 `<Branch>.<Section>.<필드 도구 이름>`이다. pending·current는 표기다(필드는 compact
 // JSON — `4`·`"High"`·`[1,2]`, 콘솔 설정은 콘솔 표기). view는 다음 Sync까지 유효하다.
-// CVar 설계(Docs/Design/CVarSystem.ko.md 9절, VD15)의 `BootCVar` + `UserSetting()` 다음 실행용 값과
-// Explain `pending restart`가 이 목록을 쓴다(CVR4).
+// CVar 설계(Docs/Design/CVarSystem/README.ko.md 9절, VD15)의 `BootCVar` + `UserSetting()` 다음
+// 실행용 값과 Explain `pending restart`가 이 목록을 쓴다(CVR4).
 struct ConfigPendingRestart {
     StringView name;
     StringView pending;
@@ -200,14 +200,14 @@ struct ConfigVariableInfo {
 using ConfigVariableVisitor = void (*)(void* context, const ConfigVariableInfo& variable) noexcept;
 
 // 다른 스레드에서 넣은 쓰기(`CVar::Set`·`Clear`·`ClearLayer`)가 한 번의 Sync 전까지 쓰기 큐에 머물
-// 수 있는 수다(넘으면 Busy — 버리지 않는다, Docs/Design/CVarSystem.ko.md 10.1절 표). 소유 스레드의
-// 입력은 이 한도와 무관하다.
+// 수 있는 수다(넘으면 Busy — 버리지 않는다, Docs/Design/CVarSystem/README.ko.md 10.1절 테이블).
+// 소유 스레드의 입력은 이 한도와 무관하다.
 inline constexpr usize MaxQueuedChanges = 65536;
 
 // ReportUnresolved가 제안할 가까운 이름의 최대 편집 거리다(CVar 12절).
 inline constexpr usize MaxSuggestionDistance = 3;
 
-// Sync 한 번의 변경 목록이다(ConfigContext::OnSynced 인자 — CVarSystem.ko.md 7.3절, VD9).
+// Sync 한 번의 변경 목록이다(ConfigContext::OnSynced 인자 — CVarSystem/README.ko.md 7.3절, VD9).
 // variables는 유효값이 바뀐 CVar 핸들 번호(이름 순서), settings는 값이 바뀐 설정 struct(등록
 // 순서)다. 바뀐 것이 없는 Sync도 빈 목록으로 한 번 부른다. view는 콜백 동안만 유효하다.
 struct SyncChanges {
@@ -254,6 +254,37 @@ struct DynamicVarDefinition {
     bool hasRange = false;
     double minimum = 0;
     double maximum = 0;
+};
+
+// 동적 명령의 실행 함수다(ConfigContext::AddCommandHandler — CVar 24.3절). arguments는 명령 이름 뒤
+// 줄의 나머지(앞뒤 공백을 뗀 텍스트)이고 해석은 처리기가 한다. 대상은 context.Target<T>(), 명령
+// 이름은 context.Command()다.
+using DynamicCommandFunction = Result<void> (*)(cvar::CommandContext& context,
+                                                StringView arguments) noexcept;
+
+// 이름이 실행 중에 정해지는 콘솔 명령 하나의 정의다(CVar 24.3절 — 치트 집합·객체 콘솔). 문맥이
+// 복사하므로 view는 호출 동안만 빌린다.
+//
+// 사용 예:
+//   DynamicCommandDefinition god;
+//   god.name = "cheat.god";
+//   god.help = "Toggle invulnerability";
+//   god.usage = "<enable: bool>";
+//   god.flags = static_cast<uint32>(cvar::VarFlags::Cheat);
+//   god.invoke = &RunCheat;
+//   auto added = config.AddCommandHandler(god, cheatSystem);
+struct DynamicCommandDefinition {
+    // 소문자 점 경로(IsConsoleSettingName), 첫 마디는 등록된 영역 이름 공간.
+    StringView name;
+    // 도움말(필수).
+    StringView help;
+    // cvar.find 분류(비어도 된다).
+    StringView category;
+    // `<이름> ?`가 보이는 매개변수 표기(`<enable: bool>` — 비어도 된다).
+    StringView usage;
+    // 성질 비트(cvar::VarFlags의 Cheat만).
+    uint32 flags = 0;
+    DynamicCommandFunction invoke = nullptr;
 };
 
 // 다른 스레드의 콘솔 입구다(CVar 10.1·15절 — ConfigContext::MakeConsoleInputPort가 만든다). 문맥의
@@ -318,7 +349,7 @@ public:
     ConfigContext(ConfigContext&&) = delete;
     ConfigContext& operator=(ConfigContext&&) = delete;
 
-    // 옵션을 복사·검사하고 기본 branch 표를 등록한다. 다른 API보다 먼저 한 번 부른다.
+    // 옵션을 복사·검사하고 기본 branch 테이블을 등록한다. 다른 API보다 먼저 한 번 부른다.
     // 오류: 두 번째 호출·옵션 범위(mode·maxDiagnostics 0) InvalidArgument, 다른 스레드 WrongThread,
     // 할당 실패. 실패하면 문맥은 쓸 수 없다(다시 Initialize할 수 없다).
     Result<void> Initialize() noexcept;
@@ -433,8 +464,8 @@ public:
     // InvalidArgument(진단 UnknownTarget), 다른 스레드 WrongThread, 할당 실패.
     Result<void> ClearPath(ConfigLayer layer, StringView target) noexcept;
 
-    // sync 지점이다(Docs/Design/CVarSystem.ko.md 10절 순서): 0) sync hook을 등록 순서대로 부른다
-    // 1) 쓰기 큐를 넣은 순서대로 적용한다(다른 스레드에서 넣은 쓰기는 여기서 다시 검사하고,
+    // sync 지점이다(Docs/Design/CVarSystem/README.ko.md 10절 순서): 0) sync hook을 등록 순서대로
+    // 부른다 1) 쓰기 큐를 넣은 순서대로 적용한다(다른 스레드에서 넣은 쓰기는 여기서 다시 검사하고,
     // 거부되면 진단을 남기고 버린다) 2) 모든 섹션 값·콘솔 설정 값과 출처 스택을 다시 합친다(묶음
     // 펼침 반복은 CVR5 — 지금은 한 번) 3) 유효값이 바뀐 CVar 칸의 세대를 올린다 4) 바뀐 조각만 새로
     // 만든 snapshot을 게시하고 게임 lane을 다시 묶는다(바뀐 것이 없으면 같은 snapshot) 5) 큐에 든
@@ -526,7 +557,7 @@ public:
     // 값은 층 입력(branch 파일의 `Settings` 섹션, 콘솔 이름 대입)으로 들어오고 Sync에서만 바뀐다.
     // 등록 전에 들어온 이름의 값은 대기 값으로 남았다가 등록 때 넘어간다.
 
-    // 영역 이름 공간(콘솔 이름의 첫 마디 — `[a-z][a-z0-9_]*`)을 더한다. 기본 표는
+    // 영역 이름 공간(콘솔 이름의 첫 마디 — `[a-z][a-z0-9_]*`)을 더한다. 기본 테이블은
     // DefaultConsoleRegions다. 오류: 형식 InvalidArgument, 이미 있으면 AlreadyExists, 다른 스레드
     // WrongThread.
     Result<void> RegisterConsoleRegion(StringView region) noexcept;
@@ -537,7 +568,7 @@ public:
     // 값은 진단을 남기고 건너뛴다) 새 칸을 더한 snapshot을 바로 게시한다(Register와 같다). 번호는
     // 이 문맥에서만 뜻이 있다. 읽기는 cvar::ReadDynamic(snapshot, 번호, fallback)이고, 게임 lane
     // 도구는 FindConsoleSetting·ConsoleValue로 이름으로 본다.
-    // 오류: 초기화 전, 이름 문법·영역 표에 없음, 빈 help, 모르는 성질 비트(부팅 변수의 Cheat·
+    // 오류: 초기화 전, 이름 문법·영역 테이블에 없음, 빈 help, 모르는 성질 비트(부팅 변수의 Cheat·
     // Replicated 포함), 수가 아닌 타입의 범위·minimum > maximum·유한하지 않은 범위·정수 타입의
     // 정수가 아니거나 표현 범위를 넘는 범위 끝, Enum과 enumType
     // 불일치, 기본값 거부 InvalidArgument, enumType이 TypeRegistry에 없으면 그 조회 오류, 같은
@@ -545,15 +576,16 @@ public:
     // AlreadyExists), 출시 빌드의 Cheat 변수 Unsupported, 다른 스레드 WrongThread, 할당 실패.
     Result<cvar::Index> RegisterDynamic(const DynamicVarDefinition& definition) noexcept;
 
-    // CVar 핸들(`CVar<T>`·`BootCVar<T>` — Config/CVar.h)을 등록한다(Docs/Design/CVarSystem.ko.md
-    // 5절, VD1). 모듈 등록 함수에서 그 모듈의 핸들을 모두 넘긴다(Policy `cvar-registration`이
-    // 누락을 잡는다). 핸들 번호(Index)는 처음 등록될 때 프로세스 전체에서 한 번 정해진다(문맥이
-    // 여럿이어도 같은 핸들은 같은 번호). 이미 들어온 층 입력(대기 값)을 바로 검사·적용한다(거부한
-    // 값은 진단을 남기고 건너뛴다 — 등록은 성공한다). 등록한 변수는 독립 콘솔 설정과 같은 이름
-    // 공간·값 저장소에 들고(게임 lane 도구는 FindConsoleSetting·ConsoleValue로 본다), 등록은 바로
-    // 보인다: 기존 칸은 그대로 두고 새 칸만 더한 snapshot을 그 자리에서 게시하고 게임 lane을 다시
-    // 묶는다(VD17 — 등록 직후 같은 프레임에 `Get()`해도 된다. 등록 전에 만든 snapshot에는 칸이
-    // 없다). 출시 빌드의 `Cheat()` 변수는 건너뛴다(13.1절 — 번호도 받지 않는다).
+    // CVar 핸들(`CVar<T>`·`BootCVar<T>` — Config/CVar.h)을
+    // 등록한다(Docs/Design/CVarSystem/README.ko.md 5절, VD1). 모듈 등록 함수에서 그 모듈의 핸들을
+    // 모두 넘긴다(Policy `cvar-registration`이 누락을 잡는다). 핸들 번호(Index)는 처음 등록될 때
+    // 프로세스 전체에서 한 번 정해진다(문맥이 여럿이어도 같은 핸들은 같은 번호). 이미 들어온 층
+    // 입력(대기 값)을 바로 검사·적용한다(거부한 값은 진단을 남기고 건너뛴다 — 등록은 성공한다).
+    // 등록한 변수는 독립 콘솔 설정과 같은 이름 공간·값 저장소에 들고(게임 lane 도구는
+    // FindConsoleSetting·ConsoleValue로 본다), 등록은 바로 보인다: 기존 칸은 그대로 두고 새 칸만
+    // 더한 snapshot을 그 자리에서 게시하고 게임 lane을 다시 묶는다(VD17 — 등록 직후 같은 프레임에
+    // `Get()`해도 된다. 등록 전에 만든 snapshot에는 칸이 없다). 출시 빌드의 `Cheat()` 변수는
+    // 건너뛴다(13.1절 — 번호도 받지 않는다).
     //
     // 넘긴 핸들을 모두 검사한 뒤에 등록한다(하나라도 거부하면 아무것도 등록하지 않고 진단도 남기지
     // 않는다). 같은 핸들을 다시 넘기면(같은 호출 안 포함) 성공이다(멱등). 프리셋 묶음(CVarGroup)은
@@ -569,13 +601,13 @@ public:
     //       return config.Register(ShadowDistance, ShadowQualityLevel, GraphicsBackend);
     //   }
     //
-    // 오류: 초기화 전 InvalidArgument, 영역 표에 없는 이름의 첫 마디 InvalidArgument, 호출 스레드
-    // 스택 위의 지역 핸들 InvalidArgument(Debug·Development — 핸들은 정적 저장 기간이어야 한다),
-    // 같은 이름을 다른 핸들·동적 변수·설정 struct 필드가 이미 쓰면 같은 타입 AlreadyExists·다른
-    // 타입 TypeMismatch, 콘솔 명령이 쓰면 AlreadyExists, Name 변수인데 문맥 Registry에 NamePool이
-    // 없으면 Unsupported(pool의 오류 — ShuttingDown 등 — 는 그대로), 소유 스레드가 아니면 모든
-    // 구성에서 WrongThread, 할당 실패. 호스트는 AlreadyExists·TypeMismatch를 부트 실패로 다룬다.
-    // 스레드: 게임 lane(소유 스레드) 전용이다.
+    // 오류: 초기화 전 InvalidArgument, 영역 테이블에 없는 이름의 첫 마디 InvalidArgument, 호출
+    // 스레드 스택 위의 지역 핸들 InvalidArgument(Debug·Development — 핸들은 정적 저장 기간이어야
+    // 한다), 같은 이름을 다른 핸들·동적 변수·설정 struct 필드가 이미 쓰면 같은 타입
+    // AlreadyExists·다른 타입 TypeMismatch, 콘솔 명령이 쓰면 AlreadyExists, Name 변수인데 문맥
+    // Registry에 NamePool이 없으면 Unsupported(pool의 오류 — ShuttingDown 등 — 는 그대로), 소유
+    // 스레드가 아니면 모든 구성에서 WrongThread, 할당 실패. 호스트는 AlreadyExists·TypeMismatch를
+    // 부트 실패로 다룬다. 스레드: 게임 lane(소유 스레드) 전용이다.
     template <class... Handles>
     Result<void> Register(const Handles&... handles) noexcept {
         static_assert(sizeof...(Handles) != 0, "ConfigContext::Register needs at least one handle");
@@ -653,6 +685,49 @@ public:
         return BindCommandTarget(cvar::detail::HandleAccess::Definition(command), nullptr, nullptr,
                                  &expected);
     }
+
+    // 동적 명령(이름이 실행 중에 정해지는 명령 — CVar 24.3절)에 처리기 target을 더한다. 처음 더하면
+    // 명령을 등록하고(정의를 복사한다 — 이름 공간이 바뀌므로 Register처럼 그 자리에서 게시해 다른
+    // 스레드 입구·자동완성에 바로 보인다), 같은 이름을 다시 더하면 정의가 같아야 하고 target을
+    // 처리기 목록 끝에 넣는다(게시 없음). 실행 대상은 목록의 마지막
+    // 처리기다(CommandContext::Target<T>() — 타입 확인은 BindCommand와 같다). 처리기가 없으면
+    // 입력을 `<이름> has no handler`로 거부한다. 수명: 처리기가 남은 채 문맥을 없애면 Fatal이다.
+    // 더하기·빼기는 게임 lane 전용이다(다른 스레드면 Fatal — BindCommand와 같다). 오류: 초기화
+    // 전·이름 문법·영역 테이블에 없음·빈 help·텍스트 길이·UTF-8·모르는 성질 비트·invoke 없음
+    // InvalidArgument, 같은 이름이 변수·설정 필드·핸들 명령이거나 정의가 다르거나 같은 target이
+    // 이미 있으면 AlreadyExists, 출시 빌드·출시 규칙의 Cheat 명령 Unsupported, 할당 실패.
+    //
+    // 사용 예:
+    //   REQUIRE(config.AddCommandHandler(god, cheats));
+    //   ... 끝날 때: config.RemoveCommandHandler(god.name, cheats);
+    template <class T>
+    Result<void> AddCommandHandler(const DynamicCommandDefinition& definition, T& target) noexcept {
+        return AddCommandHandlerTarget(definition, &target, TypeKeyOf<T>());
+    }
+
+    // 동적 명령 name의 처리기 목록에서 target을 뺀다(목록 어디에 있어도 — 목록이 비어도 명령은
+    // 남는다). 오류: 초기화 전 InvalidArgument, 동적 명령이 아니거나 target이 없으면 NotFound. 다른
+    // 스레드면 Fatal이다.
+    template <class T>
+    Result<void> RemoveCommandHandler(StringView name, T& target) noexcept {
+        return RemoveCommandHandlerTarget(name, &target);
+    }
+
+    // 출시 규칙(ConfigContextOptions::releaseRules)으로 동작하는지다(CVar 24.6절 — 치트 집합이 출시
+    // 규칙에서 아무것도 만들지 않는다).
+    bool UsesReleaseRules() const noexcept {
+        return options_.releaseRules;
+    }
+
+    // 범위 scope에서 치트가 허용되는지다(CVar 13.1절 판정 — Global 실효값 AND 범위 사슬에서 처음
+    // 만난 `cheat.enabled` 범위 값, 마지막 게시 snapshot 기준). CheatsEnabled.Get(scope)는 범위
+    // 값이 Global을 이기는 읽기 규칙이라 판정에 쓰지 않는다. Global 범위(`{}`)면 Global
+    // 실효값이다. 초기화 전이면 true(치트 허용 상태 변수가 아직 없다). 게임 lane 전용이다(다른
+    // 스레드면 Fatal).
+    //
+    // 사용 예:
+    //   if (!config.CheatsAllowed(world.CVarScope())) { /* cheats are disabled */ }
+    bool CheatsAllowed(cvar::CVarScopeId scope) const noexcept;
 
     // 다른 스레드의 콘솔 입구를 만든다(CVar 10.1·15절 — 쓰기 통로를 참조 계수로 쥔다). 입구는
     // 문맥보다 오래 살아도 되고, 문맥이 없어진 뒤의 입력은 ShuttingDown이다. 초기화 전이면 빈
@@ -764,11 +839,11 @@ public:
     // 스레드 WrongThread, 할당 실패(그때는 봉인하지 않는다 — 다시 부를 수 있다).
     Result<void> CompleteStartup() noexcept;
 
-    // 마지막으로 게시한 설정 snapshot이다(Docs/Design/CVarSystem.ko.md 7.2절 — CVar 칸과 RenderRead
-    // 이름 블록, Config 5.3절). 어느 스레드에서나 부를 수 있다(게시와 함께 짧은 잠금을 잡는다 —
-    // 읽기 경로가 아니다). Initialize가 빈 snapshot을 게시하므로 초기화 뒤에는 null이 아니다(초기화
-    // 전이면 null). 바뀐 것이 없는 Sync는 같은 snapshot(같은 세대)을 남긴다. 렌더 lane·worker는 이
-    // snapshot을 cvar::SnapshotBinding으로 묶어 `CVar::Get()`으로 읽는다.
+    // 마지막으로 게시한 설정 snapshot이다(Docs/Design/CVarSystem/README.ko.md 7.2절 — CVar 칸과
+    // RenderRead 이름 블록, Config 5.3절). 어느 스레드에서나 부를 수 있다(게시와 함께 짧은 잠금을
+    // 잡는다 — 읽기 경로가 아니다). Initialize가 빈 snapshot을 게시하므로 초기화 뒤에는 null이
+    // 아니다(초기화 전이면 null). 바뀐 것이 없는 Sync는 같은 snapshot(같은 세대)을 남긴다. 렌더
+    // lane·worker는 이 snapshot을 cvar::SnapshotBinding으로 묶어 `CVar::Get()`으로 읽는다.
     //
     // 사용 예(다른 스레드):
     //   cvar::SnapshotBinding bind{config.Acquire()};
@@ -801,6 +876,9 @@ private:
     RegisterHandles(Span<const cvar::detail::VarDefinition* const> definitions) noexcept;
     Result<void> BindCommandTarget(const cvar::detail::VarDefinition& command, void* target,
                                    const void* targetType, const void* expected) noexcept;
+    Result<void> AddCommandHandlerTarget(const DynamicCommandDefinition& definition, void* target,
+                                         const void* targetType) noexcept;
+    Result<void> RemoveCommandHandlerTarget(StringView name, void* target) noexcept;
 
     Allocator* allocator_;
     ObjectRegistry* objects_;

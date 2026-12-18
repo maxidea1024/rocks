@@ -5,7 +5,7 @@
 #include <Platform/Clock.h>
 #include <Platform/Memory.h>
 
-// 설정 snapshot의 조회·만들기·게시다(Docs/Design/CVarSystem.ko.md 7.2·10절 — CVR2).
+// 설정 snapshot의 조회·만들기·게시다(Docs/Design/CVarSystem/README.ko.md 7.2·10절 — CVR2).
 namespace rocks::config {
 
 namespace {

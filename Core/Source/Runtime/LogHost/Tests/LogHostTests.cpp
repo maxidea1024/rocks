@@ -219,7 +219,7 @@ TEST(LogHostKeepsThePresetByDefault) {
 }
 
 // 실행 중 log.level·log.levels 변경은 sync 지점에서 적용되고(Watch — OnSynced + Watcher), 시작 뒤
-// 고정 설정(BootCVar)의 콘솔 변경은 넣을 때 거부한다(BootSealed — Docs/Design/CVarSystem.ko.md
+// 고정 설정(BootCVar)의 콘솔 변경은 넣을 때 거부한다(BootSealed — Docs/Design/CVarSystem/README.ko.md
 // 9절). 문법이 틀린 log.levels는 설정 단계에서 거부한다(Validate — L18).
 TEST(LogHostAppliesRuntimeLevelChangesAndRejectsStartupOnlyChanges) {
     LogSettingsFixture fixture;
@@ -441,7 +441,7 @@ public:
 
 // Watch의 기준점은 Start가 읽은 snapshot이다: Start와 Watch 사이 Sync의 변경은 Watch가 바로
 // 적용한다. 적용이 일시적으로 실패하면(sink 안의 sync 지점 — LogSystem Busy) 다음 Sync에 다시
-// 시도한다(Docs/Design/CVarSystem.ko.md 20절 CVR7 리뷰 반영).
+// 시도한다(Docs/Design/CVarSystem/README.ko.md 20절 CVR7 리뷰 반영).
 TEST(LogHostWatchCatchesUpAndRetriesBusyApplies) {
     LogSettingsFixture fixture;
     fixture.Apply(R"({"log.mode": "sync"})");

@@ -4,6 +4,7 @@
 #include "ViewModelBindingGuard.h"
 #include <Core/Memory/SharedPtr.h>
 #include <UiCore/UiHostServices.h>
+#include <UiWidget/ViewModel/ViewModelExecution.h>
 
 namespace rocks::ui {
 
@@ -52,6 +53,12 @@ struct ViewModelDeferredBindings {
     void Rebind(const SharedPtr<UiHostServices>& host) noexcept;
     // 대기 목록·세대·호스트를 비운다(Destruct — UE RemoveDelayedBindings).
     void Reset() noexcept;
+    // 구독 delegate다. 즉시 결합은 통지 값을 guard로 바로 쓰고, 지연 결합은 key를 state 대기
+    // 목록에 넣는다(값은 실행 때 다시 읽는다 — 53.5.2절 8항).
+    static WidgetFieldBindings::Setter
+    NotifySetter(const SharedPtr<ViewModelBindingGuard>& guard,
+                 const SharedPtr<ViewModelDeferredBindings>& state, ViewModelExecution execution,
+                 usize key) noexcept;
 };
 
 } // namespace rocks::ui

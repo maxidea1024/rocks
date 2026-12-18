@@ -2,7 +2,7 @@ using Rocks.Tooling.Checks;
 
 namespace Rocks.ToolTests;
 
-// self 시험 중 CVar 등록 정책 검사다(Docs/Design/CVarSystem.ko.md 5·19절 — cvar-registration·cvar-macro). 같은 모듈의
+// self 시험 중 CVar 등록 정책 검사다(Docs/Design/CVarSystem/README.ko.md 5·19절 — cvar-registration·cvar-macro). 같은 모듈의
 // Register 인자에 나오는 핸들은 통과하고, 빠뜨린 핸들·함수 본문 안의 핸들·다른 모듈의 등록·CVar 소스의 #define은 거부한다.
 internal static partial class SelfTests
 {

@@ -4,7 +4,7 @@
 #include <Config/CVarEnum.h>
 #include <Config/CVarHandle.h>
 
-// CVar 정의 빌더다(Docs/Design/CVarSystem.ko.md 4.2·4.3절 — CVR1). 진입점(`cvar::Var`·`cvar::Boot`)
+// CVar 정의 빌더다(Docs/Design/CVarSystem/README.ko.md 4.2·4.3절 — CVR1). 진입점(`cvar::Var`·`cvar::Boot`)
 // 에서 시작해 `&&` 체인으로 성질을 잇고, 끝의 consteval 변환이 핸들을 만든다. 모든 검사(이름 문법,
 // 도움말, 범위 순서, 기본값의 범위·enum 표·`Validate`)는 그 변환 안에서 컴파일 때 끝난다. 위반은
 // 컴파일 오류이고 진단에 detail::CVarError_* 표지 함수 이름이 나온다. 타입에 맞지 않는 빌더 호출은

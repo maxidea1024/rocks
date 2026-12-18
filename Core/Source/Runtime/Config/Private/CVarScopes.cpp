@@ -5,7 +5,7 @@
 #include <Platform/Clock.h>
 #include <Platform/Thread.h>
 
-// CVar 범위 계층이다(Docs/Design/CVarSystem.ko.md 8·10.1·13.1절 — CVR3): 범위 생성·파괴(게임 lane
+// CVar 범위 계층이다(Docs/Design/CVarSystem/README.ko.md 8·10.1·13.1절 — CVR3): 범위 생성·파괴(게임 lane
 // 상태, 다음 Sync가 게시), Sync가 copy-on-write 사본에 적용하는 범위 쓰기, 범위 치트 판정.
 namespace rocks::config {
 
