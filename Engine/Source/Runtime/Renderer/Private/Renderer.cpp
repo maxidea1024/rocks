@@ -742,13 +742,15 @@ void Renderer::BuildSimpleElements(const RendererFramePacket& packet) noexcept {
                                        ? result.view.outputSize
                                        : result.view.renderSize;
         result.simpleElements.Clear();
+        // 장면 안 수집은 jitter 행렬로 TAA가 함께 거르고, PostChain 뒤 합성 수집은 jitter를 뺀
+        // 행렬로 그린다(39.5b절 — 아니면 멈춘 카메라에서도 편집 선이 프레임마다 흔들린다).
         const uint32 dropped =
             BuildSimpleElementVertices(result.view, packet.simpleElements, result.view.renderSize,
-                                       normalMask, maxSimpleElementVertices_,
-                                       result.simpleElements) +
+                                       normalMask, SimpleElementProjection::Jittered,
+                                       maxSimpleElementVertices_, result.simpleElements) +
             BuildSimpleElementVertices(result.view, packet.simpleElements, outputSize,
-                                       compositeMask, maxSimpleElementVertices_,
-                                       result.simpleElements);
+                                       compositeMask, SimpleElementProjection::NoJitter,
+                                       maxSimpleElementVertices_, result.simpleElements);
         if (dropped != 0 && !simpleElementDroppedReported_) {
             simpleElementDroppedReported_ = true;
             Log::Warning(LogRenderer,

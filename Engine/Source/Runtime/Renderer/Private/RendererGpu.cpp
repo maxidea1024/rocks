@@ -10395,6 +10395,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                                                              : view.view.renderSize;
                 compositeInputs.viewRectMin = view.view.viewRectMin;
                 compositeInputs.renderSize = view.view.renderSize;
+                compositeInputs.sceneDepthJitter =
+                    view.view.temporalAA ? view.view.temporalJitter : Vec2(0.0f, 0.0f);
                 compositeInputs.occludedDither = dither;
                 compositeInputs.textures = SimpleElementTextureSource{
                     &device, &handles, &importedTextures, &simpleSpriteFailedReports_};

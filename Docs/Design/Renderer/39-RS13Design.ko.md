@@ -67,7 +67,7 @@
   - `RenderSimpleElementSet{collection, group, view(null이면 모든 view), lines, points}`이고 `RendererFramePacket::simpleElements`(packet arena — 렌더러가 그 프레임 안에 쓴다)다.
   - 검사(그 집합을 거부, Error 한 번): 유한하지 않은 좌표·두께·크기, 음수 두께, 크기 < 1, 모르는 view.
 - **정점(Renderer `SimpleElementVertices.h` — CPU, view마다 `Renderer::ApplyFrame` 뒤).**
-  - 정점은 clip 좌표 float4 + 색 UByte4Unorm(sRGB 값 그대로)이다. CPU가 view의 `translatedWorldToClip`(jitter 포함 — 장면과 같다)으로 투영한다. 카메라 상대로 먼저 빼서 double로 계산한다.
+  - 정점은 clip 좌표 float4 + 색 UByte4Unorm(sRGB 값 그대로)이다. CPU가 view의 `translatedWorldToClip`(jitter 포함 — 장면과 같다)으로 투영한다. 카메라 상대로 먼저 빼서 double로 계산한다. RS13b 합성 수집은 jitter를 뺀 행렬로 투영한다(39.5b절 — 렌더러 개정 484, 인자 `SimpleElementProjection`).
   - 1픽셀 선은 `LineList` 정점 둘이다(clip 좌표 그대로 — 근평면 자르기는 장치가 한다).
   - 두꺼운 선은 먼저 근평면(w > `SimpleElementMinClipW`)으로 자르고, 화면 공간 수직 방향으로 반 두께씩 펼친 사각형(삼각형 둘)이다. 각 꼭짓점 깊이는 그 끝점 clip z/w를 유지한다(UE와 같다).
   - 점은 화면 정사각형(삼각형 둘)이다. w가 하한보다 작으면 그리지 않는다.
@@ -100,9 +100,10 @@
   - 표시 대상은 sRGB 형식이라 PS가 선형 값(`SIMPLE_ELEMENT_LINEAR_OUTPUT` 1)을 쓰면 장치가 부호화해 입력 sRGB 색 그대로 표시된다. tone map·FXAA·업스케일을 거치지 않는다(39.4절 (d)).
   - 블렌드는 알파 블렌드다(src α, 1 − src α — RocksStrata 37.14절 4 STD224, 렌더러 개정 481). 합성 PS는 정점 알파(sprite는 1)를 내므로 알파 255 선·삼각형은 불투명일 때와 같고, 알파가 작은 선은 반투명이다(UE PDI `DrawTranslucentLine` — 편집 격자의 거리 흐려짐). 이전에는 불투명이었다(UE 디버그 합성의 직접 그리기와 같은 결과).
 - **가림 판정 — PS가 장면 깊이를 읽는다(깊이 attachment 없음).** 표시 대상이 스왑체인이면 그래프가 백버퍼만 붙여 깊이 attachment를 둘 수 없다. 그래서 깊이 사본·깊이 시험 대신 합성 PS(`SimpleElementCompositePixel`)가 장면 깊이(1표본 `SceneDepth` — MSAA는 resolve된 것)를 읽어 조각 깊이와 비교한다.
-  - 출력 픽셀 → render 픽셀은 최근접 대응이다(`viewRectMin + floor((출력 − outputRectMin) × renderSize / outputSize)`). TAA 시간 upscale은 하지 않는다 — 주의.
-  - World: 조각 깊이 ≥ 장면 깊이(reversed Z)면 보인다. 아니면 PC9b는 discard, PC9a는 가림 표시(아래)다. Foreground는 판정하지 않는다.
-  - 상수는 그리기마다 root constant(`SimpleElementCompositeConstants` — 출력·render 사각형, 깊이 판정·가림 표시 여부)다.
+  - **jitter(렌더러 개정 484 — 사용자 보고 "Lit에서 가만히 있어도 격자가 일렁인다, Unlit은 괜찮다").** 합성은 TAA 뒤라 jitter가 걸러지지 않는다. 그래서 합성 수집 정점은 `translatedWorldToClipNoJitter`로 만든다(`BuildSimpleElementVertices(…, SimpleElementProjection::NoJitter, …)` — UE `CreateCompositePrimitiveView`의 `HackRemoveTemporalAAProjectionJitter`). 장면 안 일반 경로(39.5a절)는 그대로 jitter 행렬이다(TAA가 함께 거른다). 장면 깊이는 jitter가 든 채이므로 PS가 jitter만큼 옮긴 자리에서 읽는다(아래). 이전(개정 335–481)에는 합성 선도 jitter 행렬이라 멈춘 카메라에서 선이 프레임마다 서브픽셀 흔들렸고, 최근접 깊이를 여유 없이 비교해 바닥과 같은 높이의 격자 선이 프레임마다 가림 dither와 보임을 오갔다. Unlit은 후처리가 꺼져 TAA가 없어 괜찮았다.
+  - 출력 픽셀 → render 픽셀: 출력 픽셀 중심을 render 연속 좌표 `viewRectMin + (SV_Position.xy − outputRectMin) × renderSize / outputSize + jitter`로 옮겨 장면 깊이를 겹선형(texel 넷 `Load` — 표본기 없음, render 사각형 안으로 자름)으로 읽는다. jitter는 TAA일 때 `temporalJitter`(render 픽셀), 아니면 0이다. 부호는 Rocks TAA 투영(`ApplyTemporalJitter` — 장면이 +jitter 픽셀 옮겨짐)과 UE `MainTemporalUpsampleDepthPS`의 `PPCo`와 같다. 겹선형은 UE 합성의 "de-jitter 겹선형 표본"이다(평면 깊이가 흔들리지 않는다 — 실루엣은 그대로, UE 주석과 같다). TAA 시간 upscale(UE `TemporalUpsampleDepth`)은 하지 않는다 — 주의.
+  - World: 보임 정도 `saturate(1 − (장면 깊이 − 조각 깊이) / 0.00005)`(reversed Z — UE `ComputeDepthMask`의 `DeviceDepthFade`)가 0.5 이상이면 보인다. 같은 깊이의 선(바닥 위 격자)은 보인다. 아니면 PC9b는 discard, PC9a는 가림 표시(아래)다. Foreground는 판정하지 않는다. UE는 보임 정도로 밝기·dither를 섞는다 — Rocks는 0.5에서 나눈다(주의만).
+  - 상수는 그리기마다 root constant(`SimpleElementCompositeConstants` 64 byte — 출력·render 사각형, 깊이 판정·가림 표시 여부, 장면 깊이 jitter)다.
   - UE와 다른 점(주의만): 선끼리 깊이 쓰기가 없어 겹친 선의 앞뒤는 그리기 순서다(UE 디버그 합성도 World 선은 깊이를 쓰지 않는다).
 - **정점.** 합성 수집(Debug·Editor)은 출력 크기 기준으로 만든다(두께·점 크기가 출력 픽셀). Normal은 render 크기 그대로다. `BuildSimpleElementVertices`가 픽셀 크기와 수집 mask를 받는다.
 - **PC9b(디버그 그리기 빌드).**

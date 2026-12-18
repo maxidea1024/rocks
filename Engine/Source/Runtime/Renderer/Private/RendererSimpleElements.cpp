@@ -569,6 +569,7 @@ Result<bool> AddSimpleElementComposite(RenderGraph& graph, PipelineCache& cache,
         constants.sceneRect = {inputs.viewRectMin.x, inputs.viewRectMin.y, inputs.renderSize.x,
                                inputs.renderSize.y};
         constants.flags = {world ? 1u : 0u, inputs.occludedDither ? 1u : 0u, 0u, 0u};
+        constants.depthJitter = {inputs.sceneDepthJitter.x, inputs.sceneDepthJitter.y, 0.0f, 0.0f};
         const Array<SimpleElementVertex>* lists[3] = {
             &batches[group].lines, &batches[group].triangles, &batches[group].sprites};
         const graphics::PrimitiveTopology topologies[3] = {
