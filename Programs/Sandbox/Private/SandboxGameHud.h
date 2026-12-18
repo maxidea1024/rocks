@@ -55,6 +55,8 @@ inline constexpr StringView SandboxGameHudIconSetsSetting =
 struct SandboxGameHudActionBarState {
     usize entries = 0;
     usize iconsShown = 0;
+    // 아직 로드 중인 아이콘 자료 수다(0이면 NotReady로 접힌 아이콘이 없다).
+    usize pendingIconSets = 0;
     bool showKeys = true;
 };
 

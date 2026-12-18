@@ -1,5 +1,9 @@
 #include "SandboxMenuScreens.h"
 
+#include "SandboxPadSettings.h"
+#include "SandboxPadSettingsScreen.h"
+#include "SandboxPauseScreen.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <Object/ObjectRegistry.h>
 #include <UiScreens/Screen.generated.h>

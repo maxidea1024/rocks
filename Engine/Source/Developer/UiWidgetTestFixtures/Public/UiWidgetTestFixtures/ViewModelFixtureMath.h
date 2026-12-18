@@ -6,7 +6,8 @@
 namespace rocks::ui_widget_fixture {
 
 // ViewModel 변환 함수 시험 모음이다(Docs/Design/UiToolkit 53.5.3절 7항). Sum·Scale은 허용
-// 함수(Static·Pure)이고 Twice(Pure 아님)·Touch(반환 없음)는 거절 사례다.
+// 함수(Static·Pure)이고 Twice·Touch는 Pure가 아니라 Pure 검사에서 거절되는 사례다(Touch는 반환이
+// 없다 — Pure void는 MetaCompiler가 막는다).
 ROCKS_CLASS()
 class ViewModelFixtureMath : public ui::ViewModelConversionLibrary {
     ROCKS_GENERATED_BODY()
