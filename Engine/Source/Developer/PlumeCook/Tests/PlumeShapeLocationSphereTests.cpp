@@ -1,4 +1,4 @@
-#include "PlumeShapeLocationExpected.h"
+#include "PlumeShapeLocationBench.h"
 
 #include <Base/InitializerList.h>
 #include <Plume/PlumeLibraryEnums.h>
@@ -14,75 +14,16 @@ namespace rocks::plume_cook_test {
 
 namespace {
 
-namespace pct = plume_compiler_test;
-
-constexpr StringView SlPositionName = "Particles.Position";
-constexpr StringView SlVectorName = "Particles.ShapeLocation.ShapeVector";
-constexpr StringView SlShapePositionName = "Particles.ShapeLocation.ShapePosition";
-constexpr StringView SlNormalName = "Particles.ShapeLocation.ShapeNormal";
-constexpr StringView SlTangentName = "Particles.ShapeLocation.ShapeTangent";
-constexpr StringView SlBitangentName = "Particles.ShapeLocation.ShapeBitangent";
-constexpr usize SlHemisphereComponents = 2;
-// 반지름 허용 범위다(무작위 점은 반지름 안 — 분포 성질).
-constexpr float SlRadiusSlack = 1.0001f;
-
-// 엔진 값이다: Uniform Count binding(Engine.ExecutionCount)과 Override 거짓 seed G.
-uint32 SlValues(PlumeUniformSourceKind kind, StringView name, uint32 component) noexcept {
-    if (kind == PlumeUniformSourceKind::Engine && component == 0) {
-        if (name == "Engine.ExecutionCount") {
-            return static_cast<uint32>(SlExecutionCount);
-        }
-
-        if (name == "Emitter.RandomSeed") {
-            return static_cast<uint32>(SlEmitterSeed);
-        }
-    }
-
-    return BenchValues(kind, name, component);
-}
-
-bool SlSameBits(const float* left, const float* right, usize count) noexcept {
-    for (usize index = 0; index < count; ++index) {
-        if (pct::FloatBits(left[index]) != pct::FloatBits(right[index])) {
-            return false;
-        }
-    }
-
-    return true;
-}
-
-// 기본값과 bit가 다르면 name(타입 type)에 value를 쓴다.
-void SlWrite(BenchChain& chain, StringView name, StringView type, const float* value,
-             const float* base, usize count) noexcept {
-    if (SlSameBits(value, base, count)) {
-        return;
-    }
-
-    Array<uint8> bytes = pct::FloatBytes({value[0]});
-    for (usize index = 1; index < count; ++index) {
-        const Array<uint8> next = pct::FloatBytes({value[index]});
-        pct::Need(bytes.TryAppend(next.View()).IsOk(), "shape location bytes failed");
-    }
-
-    chain.Write(name, type, bytes);
-}
-
-void SlWriteInt(BenchChain& chain, StringView name, int32 value, int32 base) noexcept {
-    if (value != base) {
-        chain.Write(name, "int", pct::IntBytes({value}));
-    }
-}
-
 // 앞 모듈 쓰기(Particles.Position)와 모듈 입력 override(별칭 이름 ShapeLocation.<입력>)다.
 void SlSphereInputs(BenchChain& chain, const SlSphereCase& test) noexcept {
     const SlSphereCase base;
-    chain.Write(SlPositionName, "position",
-                pct::FloatBytes({test.origin.v[0], test.origin.v[1], test.origin.v[2]}));
-    SlWriteInt(chain, "ShapeLocation.Random Seed", test.randomSeed, base.randomSeed);
+    SlWriteOrigin(chain, test.origin);
+    SlWriteInt(chain, "ShapeLocation.Random Seed", "int", test.randomSeed, base.randomSeed);
     SlWrite(chain, "ShapeLocation.Sphere Radius", "float", &test.sphereRadius, &base.sphereRadius,
             1);
     if (test.overrideCount) {
-        chain.Write("ShapeLocation.Uniform Count", "int", pct::IntBytes({test.uniformCount}));
+        chain.Write("ShapeLocation.Uniform Count", "int",
+                    plume_compiler_test::IntBytes({test.uniformCount}));
     }
 
     SlWrite(chain, "ShapeLocation.Uniform Distribution", "float", &test.uniformDistribution,
@@ -93,7 +34,7 @@ void SlSphereInputs(BenchChain& chain, const SlSphereCase& test) noexcept {
             &base.spiralAmount, 1);
     if (test.overrideIndex) {
         chain.Write("ShapeLocation.Uniform Particle Index", "int",
-                    pct::IntBytes({test.particleIndex}));
+                    plume_compiler_test::IntBytes({test.particleIndex}));
     }
 
     SlWrite(chain, "ShapeLocation.U Position", "float", &test.uPosition, &base.uPosition, 1);
@@ -101,7 +42,7 @@ void SlSphereInputs(BenchChain& chain, const SlSphereCase& test) noexcept {
     SlWrite(chain, "ShapeLocation.Sphere Radius Position", "float", &test.radiusPosition,
             &base.radiusPosition, 1);
     SlWrite(chain, "ShapeLocation.Hemisphere Distribution", "vec2", test.hemisphere,
-            base.hemisphere, SlHemisphereComponents);
+            base.hemisphere, SlVector2Lanes);
     SlWrite(chain, "ShapeLocation.Sphere Surface Distribution", "float", &test.surfaceDistribution,
             &base.surfaceDistribution, 1);
 }
@@ -109,49 +50,11 @@ void SlSphereInputs(BenchChain& chain, const SlSphereCase& test) noexcept {
 // 앞 쓰기 → Shape Location 호출(static은 호출 핀)이다.
 void SlSphereBuild(BenchFunctionEmitter& function, const SlSphereCase& test) noexcept {
     SlSphereInputs(function.spawn, test);
-    const Guid call = SlModuleCall(function);
-    SlFixedTransform(function, call);
-    function.SetInt(call, "Shape Primitive", SlShapeSphere);
+    const Guid call = SlShapeCall(function, SlShapeSphere, test.overrideSeed);
     function.SetInt(call, "Sphere Distribution", test.distribution);
     function.SetInt(call, "Hemisphere Angle Type", test.hemisphereAngleType);
     function.SetBool(call, "Surface Only", false);
-    function.SetBool(call, "Fixed Random Seed", false);
-    function.SetBool(call, "Override Seed", test.overrideSeed);
-    function.SetInt(call, "Randomness Mode", 0);
-    function.spawn.Then(call);
-}
-
-// 행 row의 name 성분 셋이 value와 bit로 같은가.
-bool SlRowIs(BenchExecution& run, StringView name, usize row, const VmVec3& value) noexcept {
-    for (uint32 component = 0; component < VmVector3; ++component) {
-        if (pct::FloatBits(run.particleSpawn.OutFloat(name, component, row)) !=
-            pct::FloatBits(value.v[component])) {
-            return false;
-        }
-    }
-
-    return true;
-}
-
-VmVec3 SlRow(BenchExecution& run, StringView name, usize row) noexcept {
-    VmVec3 out;
-    for (uint32 component = 0; component < VmVector3; ++component) {
-        out.v[component] = run.particleSpawn.OutFloat(name, component, row);
-    }
-
-    return out;
-}
-
-float SlLength(const VmVec3& value) noexcept {
-    return platform::PlatformMath::Sqrt(VmDot(value.v, value.v, VmVector3));
-}
-
-bool SlIsZero(const VmVec3& value) noexcept {
-    return value.v[0] == 0.0f && value.v[1] == 0.0f && value.v[2] == 0.0f;
-}
-
-bool SlSameVector(const VmVec3& left, const VmVec3& right) noexcept {
-    return SlSameBits(left.v, right.v, VmVector3);
+    SlFinishCall(function, call);
 }
 
 // 분포 성질이다(기대값 식과 따로 — golden이 틀린 식을 같이 굳히지 않게): 점은 반지름 안, Uniform·
@@ -181,72 +84,13 @@ void SlSphereProperties(const SlSphereCase& test, const VmVec3& vector, const Vm
     CHECK(unit >= 1.0f / SlRadiusSlack);
 }
 
-// 행마다 기대값을 계산해 비교한다(입자 seed와 Engine.ExecIndex는 행마다 다르다). vectors가 있으면
-// 행마다 실행 모양 벡터를 담는다(경우 사이 비교).
+// 행마다 기대값을 계산해 비교한다(입자 seed와 Engine.ExecIndex는 행마다 다르다).
 void SlSphereCheck(const SlSphereCase& test, VmVec3* vectors = nullptr) noexcept {
-    SlExpected expected[BenchRows];
-    BenchProbeSetup setup;
-    setup.determinism = true;
-    setup.values = SlValues;
-    BenchWithProbes(
-        setup, [&](BenchFunctionEmitter& function) { SlSphereBuild(function, test); },
-        [&](FunctionProbes& probes) {
-            for (usize row = 0; row < BenchRows; ++row) {
-                expected[row] = SlSphereOf(test, row, probes);
-            }
-        },
-        [&](BenchExecution& run) {
-            for (usize row = 0; row < BenchRows; ++row) {
-                const SlExpected& wanted = expected[row];
-                CHECK(SlRowIs(run, SlVectorName, row, wanted.vector));
-                CHECK(SlRowIs(run, SlShapePositionName, row, wanted.position));
-                CHECK(SlRowIs(run, SlPositionName, row, wanted.position));
-                CHECK(SlRowIs(run, SlNormalName, row, wanted.normal));
-                CHECK(SlRowIs(run, SlTangentName, row, wanted.tangent));
-                CHECK(SlRowIs(run, SlBitangentName, row, wanted.bitangent));
-                const VmVec3 vector = SlRow(run, SlVectorName, row);
-                SlSphereProperties(test, vector, SlRow(run, SlNormalName, row),
-                                   SlRow(run, SlTangentName, row));
-                if (vectors != nullptr) {
-                    vectors[row] = vector;
-                }
-            }
-        });
-}
-
-// 행 셋의 벡터가 서로 다른가.
-bool SlRowsDistinct(const VmVec3* vectors) noexcept {
-    for (usize row = 0; row < BenchRows; ++row) {
-        for (usize other = row + 1; other < BenchRows; ++other) {
-            if (SlSameVector(vectors[row], vectors[other])) {
-                return false;
-            }
-        }
-    }
-
-    return true;
-}
-
-// 두 경우의 행 벡터가 모두 bit로 같은가.
-bool SlRunsSame(const VmVec3* left, const VmVec3* right) noexcept {
-    for (usize row = 0; row < BenchRows; ++row) {
-        if (!SlSameVector(left[row], right[row])) {
-            return false;
-        }
-    }
-
-    return true;
-}
-
-// 두 경우의 행 벡터가 모든 행에서 다른가.
-bool SlRunsDiffer(const VmVec3* left, const VmVec3* right) noexcept {
-    for (usize row = 0; row < BenchRows; ++row) {
-        if (SlSameVector(left[row], right[row])) {
-            return false;
-        }
-    }
-
-    return true;
+    SlCheck([&](BenchFunctionEmitter& function) { SlSphereBuild(function, test); },
+            [&](usize row, FunctionProbes& probes) { return SlSphereOf(test, row, probes); },
+            [&](BenchExecution&, usize, const VmVec3& vector, const VmVec3& normal,
+                const VmVec3& tangent) { SlSphereProperties(test, vector, normal, tangent); },
+            vectors);
 }
 
 } // namespace

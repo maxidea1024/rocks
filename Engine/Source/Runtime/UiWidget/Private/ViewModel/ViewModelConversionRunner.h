@@ -27,14 +27,20 @@ public:
     // 지금 인자 값으로 함수를 불러 반환 값을 target에 쓴다. 인자 소스나 경로 끝이 비었으면 실행하지
     // 않고 false다. 읽기·호출·쓰기 오류는 그대로다.
     Result<bool> Execute(ObjectRegistry& objects, ObjectHandle target) noexcept;
+    // 마지막 Execute가 빈 인자로 false였을 때 빈 인자가 모두 선택 정의 소스였는지다(선택이면
+    // 알리지 않는다 — 53.5.4절 11항).
+    bool LastEmptyWasOptional() const noexcept;
 
 private:
+    // from부터 끝이 빈 인자가 모두 선택 정의 소스인지다(Construct의 판정과 같다 — 53.5.4절 11항).
+    bool EmptyArgumentsOptional(ObjectRegistry& objects, usize from) const noexcept;
     FunctionCall call_;
     SharedPtr<const ViewModelViewData> view_;
     usize conversion_ = IndexNone;
     Array<ObjectHandle> roots_;
     ObjectHandle self_{};
     WidgetFieldBindings::Setter write_;
+    bool emptyOptional_ = false;
 };
 
 } // namespace rocks::ui

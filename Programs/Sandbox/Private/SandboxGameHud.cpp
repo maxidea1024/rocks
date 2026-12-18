@@ -1,6 +1,6 @@
 #include "SandboxGameHud.h"
 
-#include "SandboxMenuScreens.h"
+#include "SandboxPauseScreen.h"
 #include "ScreenHost.h"
 
 #include <AssetRuntime/AssetManager.h>
@@ -248,6 +248,23 @@ void SandboxGameHud::Hide() noexcept {
         screen_->AttachGameViewport(nullptr);
     }
 
+    // 화면 동작 mapping은 플레이어 화면 입력에 남으므로 뗀다 — 남으면 같은 플레이어로 다시 Show할
+    // 때 AddActionMapping이 AlreadyExists다. 붙이기 전에 실패했으면 NotFound다(할 일 없음).
+    const AssetId mapped[] = {jumpAction_, pauseAction_};
+    for (const AssetId& action : mapped) {
+        if (action.IsNull()) {
+            continue;
+        }
+
+        auto removed = WithPlayerScreens([&action](PlayerScreenUi& screens) noexcept {
+            return screens.RemoveActionMapping(Guid{}, action.value);
+        });
+        if (!removed && removed.Error() != ErrorCode::NotFound) {
+            Log::Warning(LogSandboxHud, "A game HUD action mapping could not be removed: {Error}",
+                         ErrorCodeName(removed.Error()));
+        }
+    }
+
     (void)viewport_.App().SetAssetResolver(nullptr);
     // Detach가 화면 스택 등록을 지운다(창을 떼면 등록이 모두 지워진다 — AddScreens).
     subsystem_->Detach();
@@ -465,6 +482,7 @@ Result<SandboxGameHudActionBarState> SandboxGameHud::ActionBarState() noexcept {
     SandboxGameHudActionBarState state;
     if (auto* icons = engine_->GetSubsystem<InputIconSubsystem>(); icons != nullptr) {
         state.showKeys = icons->ShowKeys();
+        state.pendingIconSets = icons->PendingIconSets();
     }
 
     ObjectRegistry& objects = engine_->Objects();

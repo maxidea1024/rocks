@@ -549,6 +549,9 @@ public:
                               Span<const uint8> data) noexcept override;
     Result<void> UpdateTexture(TextureHandle texture, uint32 mipLevel,
                                Span<const uint8> pixels) noexcept override;
+    Result<void> UpdateTextureRegion(TextureHandle texture, uint32 mipLevel,
+                                     const TextureRegion2D& region, uint64 sourceRowPitch,
+                                     Span<const uint8> pixels) noexcept override;
     Result<GpuFencePoint> SubmitUploads() noexcept override;
     UploadStats UploadStatistics() const noexcept override;
     Result<StagingBuffer> AcquireStaging(uint64 bytes) noexcept override;

@@ -23,7 +23,7 @@
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Navigation/NavCrowd.h>
-#include <World/Navigation/NavCrowdAgent.h>
+#include <World/Navigation/INavCrowdAgent.h>
 #include <World/Navigation/NavCrowdFollowerDefaults.h>
 #include <World/Navigation/NavFilterArea.h>
 #include <World/Navigation/NavPathQuery.h>
@@ -129,7 +129,7 @@ class TestAgent;
 // 시험 agent 콜백 안 동작이다.
 using AgentHook = void (*)(TestAgent& agent) noexcept;
 
-class TestAgent final : public NavCrowdAgent {
+class TestAgent final : public INavCrowdAgent {
 public:
     explicit TestAgent(const Vec3d& at) noexcept : location(at) {
         params = NavCrowdFollowerDefaults::Params();

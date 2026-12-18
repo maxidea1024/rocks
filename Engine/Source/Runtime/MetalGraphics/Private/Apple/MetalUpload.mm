@@ -83,6 +83,61 @@ Result<void> MetalDevice::UpdateTexture(TextureHandle handle, uint32 mipLevel,
     return RecordTextureUpload(*record, mipLevel, space.Value().buffer, space.Value().offset);
 }
 
+// 사각형은 ring에 꽉 찬 블록 행으로 옮기고(시작은 블록 byte 배수 — BlitAlignment) 대상 원점
+// (x, y)로 blit한다. sourceSize는 texel 사각형이다(CheckTextureRegion이 블록 배수이거나 mip 끝에
+// 닿는 것만 받는다).
+Result<void> MetalDevice::UpdateTextureRegion(TextureHandle handle, uint32 mipLevel,
+                                              const TextureRegion2D& region, uint64 sourceRowPitch,
+                                              Span<const uint8> pixels) noexcept {
+    platform::LockGuard lock(gate_);
+    const TextureRecord* record = textures_.Find(handle.slot);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (record->view || record->renderTarget || record->depthTarget) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    TextureDesc desc;
+    desc.dimension = record->dimension;
+    desc.width = record->width;
+    desc.height = record->height;
+    desc.depth = record->depth;
+    desc.arraySize = record->slices;
+    desc.format = record->format;
+    desc.mipLevels = record->mipLevels;
+    desc.sampleCount = record->sampleCount;
+    auto layout = CheckTextureRegion(desc, mipLevel, region, sourceRowPitch, pixels.Size());
+    if (!layout) {
+        return Result<void>::Failure(layout.Error());
+    }
+
+    const TextureRegionLayout& shape = layout.Value();
+    const uint64 alignment = BlitAlignment(record->format);
+    auto space = StageUpload(shape.rowBytes * shape.blockRows + alignment);
+    if (!space) {
+        return Result<void>::Failure(space.Error());
+    }
+
+    const uint64 base = space.Value().offset;
+    const uint64 start = (base + alignment - 1) / alignment * alignment;
+    CopyTextureRegionRows(shape, pixels.Data(), sourceRowPitch, space.Value().data + (start - base),
+                          shape.rowBytes);
+    UploadOp op;
+    op.kind = UploadOp::Kind::BufferToTexture;
+    op.buffer = space.Value().buffer;
+    op.bufferOffset = start;
+    op.bytesPerRow = shape.rowBytes;
+    op.bytesPerImage = 0;
+    op.texture = record->texture.Get();
+    op.slice = 0;
+    op.level = mipLevel;
+    op.origin = MTLOriginMake(region.x, region.y, 0);
+    op.extent = MTLSizeMake(region.width, region.height, 1);
+    return PushUpload(op);
+}
+
 Result<GpuFencePoint> MetalDevice::SubmitUploads() noexcept {
     auto owner = ownership_.Check();
     if (!owner) {
@@ -531,7 +586,7 @@ Result<uint64> MetalDevice::FlushUploadsLocked() noexcept {
                                   toTexture:op.texture
                            destinationSlice:op.slice
                            destinationLevel:op.level
-                          destinationOrigin:MTLOriginMake(0, 0, 0)
+                          destinationOrigin:op.origin
                                     options:op.options];
                     break;
                 case UploadOp::Kind::TextureToBuffer:

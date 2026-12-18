@@ -91,6 +91,89 @@ Result<void> GlesDevice::UpdateTexture(TextureHandle handle, uint32 mipLevel,
     return UploadMip(*record, mipLevel, pixels.Data());
 }
 
+// GL ES에는 업로드 ring이 없다 — UpdateTexture처럼 바로 TexSubImage2D를 부른다. 비압축 형식은
+// 행 간격이 texel byte로 나누어떨어지면 GL_UNPACK_ROW_LENGTH로 읽고(부른 뒤 0으로 되돌린다),
+// 아니면 임시 버퍼에 꽉 찬 행으로 옮긴다. 블록 압축은 행 간격이 꽉 찬 값이 아니면 임시 버퍼에
+// 옮긴 뒤 CompressedTexSubImage2D다.
+Result<void> GlesDevice::UpdateTextureRegion(TextureHandle handle, uint32 mipLevel,
+                                             const TextureRegion2D& region, uint64 sourceRowPitch,
+                                             Span<const uint8> pixels) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return owner;
+    }
+
+    const TextureRecord* record = textures_.Find(handle.slot);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (record->isView || record->renderTarget || record->depthTarget ||
+        record->target != GL_TEXTURE_2D) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    TextureDesc desc;
+    desc.dimension = record->dimension;
+    desc.width = record->width;
+    desc.height = record->height;
+    desc.depth = record->depth;
+    desc.arraySize = record->slices;
+    desc.format = record->format;
+    desc.mipLevels = record->mipLevels;
+    desc.sampleCount = record->sampleCount;
+    auto layout = CheckTextureRegion(desc, mipLevel, region, sourceRowPitch, pixels.Size());
+    if (!layout) {
+        return Result<void>::Failure(layout.Error());
+    }
+
+    if (!MakeCurrentForResources()) {
+        return Fail("cannot make the OpenGL context current");
+    }
+
+    const TextureRegionLayout& shape = layout.Value();
+    const GlesTextureFormat* format = FindTextureFormat(record->format, features_);
+    const bool compressed = format->Is(GlesCompressed);
+    const bool rowLengthFits = !compressed && sourceRowPitch % shape.blockBytes == 0;
+    const uint8* source = pixels.Data();
+    Array<uint8> packed(allocator_);
+    if (sourceRowPitch != shape.rowBytes && !rowLengthFits) {
+        if (!packed.TryResize(static_cast<usize>(shape.rowBytes * shape.blockRows))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        CopyTextureRegionRows(shape, pixels.Data(), sourceRowPitch, packed.Data(), shape.rowBytes);
+        source = packed.Data();
+    }
+
+    BindUnitTexture(UploadTextureUnit, record->target, record->texture);
+    gl_.PixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    const auto x = static_cast<GLint>(region.x);
+    const auto y = static_cast<GLint>(region.y);
+    const auto width = static_cast<GLsizei>(region.width);
+    const auto height = static_cast<GLsizei>(region.height);
+    if (compressed) {
+        gl_.CompressedTexSubImage2D(GL_TEXTURE_2D, static_cast<GLint>(mipLevel), x, y, width,
+                                    height, format->internalFormat,
+                                    static_cast<GLsizei>(shape.rowBytes * shape.blockRows), source);
+        return Result<void>::Success();
+    }
+
+    const bool rowLength = source == pixels.Data() && sourceRowPitch != shape.rowBytes;
+    if (rowLength) {
+        gl_.PixelStorei(GL_UNPACK_ROW_LENGTH,
+                        static_cast<GLint>(sourceRowPitch / shape.blockBytes));
+    }
+
+    gl_.TexSubImage2D(GL_TEXTURE_2D, static_cast<GLint>(mipLevel), x, y, width, height,
+                      format->externalFormat, format->externalType, source);
+    if (rowLength) {
+        gl_.PixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    }
+
+    return Result<void>::Success();
+}
+
 Result<GpuFencePoint> GlesDevice::SubmitUploads() noexcept {
     auto owner = ownership_.Check();
     if (!owner) {

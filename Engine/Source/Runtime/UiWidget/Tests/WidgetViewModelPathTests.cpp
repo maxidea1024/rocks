@@ -216,6 +216,62 @@ bool ViewModelPathRegister(ViewModelBench& bench) noexcept {
            generated::UiWidgetTestFixtures::RegisterModuleTypes(bench.modules);
 }
 
+// 컨트롤러를 ViewModelFixtureScreen으로 두고 자기(Self) 소스의 세 단계 경로(player → stats →
+// health) 결합 id를 meter value에 건다.
+bool ViewModelSelfPathBind(ViewModelBench& bench, ViewModelPathAsset& made, uint64 id,
+                           ViewModelBindingMode mode, ViewModelExecution execution) noexcept {
+    const TypeId screenType = GeneratedType<ViewModelFixtureScreen>::Id();
+    {
+        auto asset = bench.objects.ResolveForWrite<WidgetAsset>(bench.access, made.asset);
+        if (!asset) {
+            return false;
+        }
+
+        asset.Value().Get().Value()->SetController(ClassRef<UserWidget>(screenType));
+    }
+
+    ViewModelBinding binding{.id = ViewModelTestId(id),
+                             .sourceKind = ViewModelSourceKind::Self,
+                             .sourceField = ViewModelPathField(
+                                 bench, GeneratedType<ViewModelFixtureStats>::Id(), "health"),
+                             .widget = ViewModelStableId(bench, made.meter),
+                             .targetField = ViewModelField(bench, made.meter, "value"),
+                             .mode = mode,
+                             .execution = execution};
+    binding.sourcePath[0] = ViewModelPathField(bench, screenType, "player");
+    binding.sourcePath[1] =
+        ViewModelPathField(bench, GeneratedType<ViewModelFixturePlayer>::Id(), "stats");
+    return static_cast<bool>(ViewModelBind(bench, made.data, binding));
+}
+
+// 화면 인스턴스를 만들어 Construct 전에 컨트롤러의 player를 채우고 요소를 꺼낸다.
+bool ViewModelSelfPathMake(ViewModelBench& bench, const WidgetTemplate& compiled,
+                           ObjectHandle player, ViewModelPathScreen& out) noexcept {
+    auto instance = compiled.Instantiate(bench.objects, {}, "SelfPathScreen");
+    if (!instance) {
+        return false;
+    }
+
+    out.owner = Move(instance.Value());
+    if (!ViewModelPathSetReference(bench, out.owner.Handle(),
+                                   GeneratedType<ViewModelFixtureScreen>::Id(), "player", player)) {
+        return false;
+    }
+
+    auto owner = bench.objects.ResolveForWrite<UserWidget>(bench.access, out.owner.Handle());
+    if (!owner) {
+        return false;
+    }
+
+    auto element = owner.Value().Get().Value()->TakeElement(bench.objects);
+    if (!element) {
+        return false;
+    }
+
+    out.element = Move(element.Value());
+    return true;
+}
+
 } // namespace
 
 // 두 단계 경로(stats → health): 첫 실행, 끝 필드 변경, 중간 객체 교체 즉시 새 값, 옛 끝 필드는
@@ -456,6 +512,93 @@ TEST(UiWidget_ViewModelSourcePathWarnsOnceOnEmptyEnd) {
     REQUIRE(ViewModelPathSetHealth(bench, models.first, 0.4f));
     CHECK(ViewModelPathValue(bench, screen) == 0.4f);
     CHECK(warnings.UiWarnings() == 1);
+    ViewModelPathRelease(bench, screen);
+}
+
+// 자기 소스 세 단계 경로의 OneWayToSource: 끝이 빈 채로 Construct하면 한 번 알리고, 그 뒤 대상
+// 변경(역방향 쓰기)은 쓸 곳이 없어도 다시 알리지 않는다(결합마다 한 번 — 53.5.4절 11항). 끝을
+// 채우면 그 끝에 쓴다.
+TEST(UiWidget_ViewModelSourcePathToSourceWarnsOnceOnEmptyEnd) {
+    SystemAllocator allocator;
+    ViewModelBench bench(allocator);
+    REQUIRE(ViewModelPathRegister(bench));
+    test::WarningCapture warnings;
+    REQUIRE(warnings.started);
+    ViewModelPathAsset made(bench);
+    REQUIRE(made.IsValid());
+    REQUIRE(ViewModelSelfPathBind(bench, made, ViewModelPathIdBase + 8,
+                                  ViewModelBindingMode::OneWayToSource,
+                                  ViewModelExecution::Immediate));
+    auto compiled = ViewModelCompile(bench, made.asset, allocator);
+    REQUIRE(compiled);
+    ViewModelPathModels models(bench, allocator);
+    REQUIRE(models.ready);
+    const TypeId playerType = GeneratedType<ViewModelFixturePlayer>::Id();
+    REQUIRE(ViewModelPathSetReference(bench, models.player, playerType, "stats", {}));
+    ViewModelPathScreen screen;
+    REQUIRE(ViewModelSelfPathMake(bench, compiled.Value(), models.player, screen));
+    CHECK(warnings.UiWarnings() == 1);
+    const auto slide = [&](float value) noexcept {
+        auto slider = bench.objects.ResolveForWrite<SliderWidget>(
+            bench.access, ViewModelPathMeter(bench, screen));
+        return slider && static_cast<bool>(slider.Value().Get().Value()->SetValue(value));
+    };
+
+    REQUIRE(slide(0.6f));
+    REQUIRE(slide(0.7f));
+    CHECK(warnings.UiWarnings() == 1);
+    REQUIRE(ViewModelPathSetReference(bench, models.player, playerType, "stats", models.second));
+    REQUIRE(slide(0.8f));
+    CHECK(ViewModelPathHealth(bench, models.second) == 0.8f);
+    CHECK(ViewModelPathHealth(bench, models.first) == 0.25f);
+    CHECK(warnings.UiWarnings() == 1);
+    ViewModelPathRelease(bench, screen);
+}
+
+// 자기 소스 세 단계 경로의 Tick: 끝이 비면 Construct 때 한 번만 알리고 매 배치는 조용히 넘긴다.
+// 끝을 채우면 다음 배치에서 돈다.
+TEST(UiWidget_ViewModelSourcePathTickWarnsOnceOnEmptyEnd) {
+    SystemAllocator allocator;
+    ViewModelBench bench(allocator);
+    REQUIRE(ViewModelPathRegister(bench));
+    test::WarningCapture warnings;
+    REQUIRE(warnings.started);
+    ViewModelPathAsset made(bench);
+    REQUIRE(made.IsValid());
+    REQUIRE(ViewModelSelfPathBind(bench, made, ViewModelPathIdBase + 9,
+                                  ViewModelBindingMode::OneWay, ViewModelExecution::Tick));
+    auto compiled = ViewModelCompile(bench, made.asset, allocator);
+    REQUIRE(compiled);
+    ViewModelPathModels models(bench, allocator);
+    REQUIRE(models.ready);
+    const TypeId playerType = GeneratedType<ViewModelFixturePlayer>::Id();
+    REQUIRE(ViewModelPathSetReference(bench, models.player, playerType, "stats", {}));
+    ViewModelPathScreen screen;
+    REQUIRE(ViewModelSelfPathMake(bench, compiled.Value(), models.player, screen));
+    CHECK(warnings.UiWarnings() == 1);
+    Application app(allocator);
+    auto root = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    REQUIRE(root);
+    app.SetRoot(root.Value());
+    REQUIRE(root.Value()->TryAddChild(screen.element));
+    const auto layout = [&]() noexcept {
+        return static_cast<bool>(app.PrepareLayout(Geometry::Root(ViewModelPathArea, {}), 1));
+    };
+
+    for (int32 frame = 0; frame < 3; ++frame) {
+        REQUIRE(layout());
+    }
+
+    CHECK(warnings.UiWarnings() == 1);
+    REQUIRE(ViewModelPathSetReference(bench, models.player, playerType, "stats", models.second));
+    REQUIRE(layout());
+    CHECK(ViewModelPathValue(bench, screen) == 0.5f);
+    REQUIRE(ViewModelPathSetReference(bench, models.player, playerType, "stats", {}));
+    REQUIRE(layout());
+    REQUIRE(layout());
+    CHECK(ViewModelPathValue(bench, screen) == 0.5f);
+    CHECK(warnings.UiWarnings() == 1);
+    (void)root.Value()->RemoveChild(*screen.element);
     ViewModelPathRelease(bench, screen);
 }
 

@@ -2809,6 +2809,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::ViewModelDefinition::followCollection",
+      "id": "e2f6b1c9f9fb4e92845e5fa6f6dacc19",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::ViewModelDefinition::id",
       "id": "a44894e284884d4c91a4c07d7c9ca7df",
       "aliases": [],
@@ -3075,6 +3082,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::WidgetAnimation::clock_",
+      "id": "9c5c9846e7ee43fa99454b813b577805",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::WidgetAnimation::duration_",
       "id": "306a2d76efdc4a29a0bc6b5282a42268",
       "aliases": [],
@@ -3112,6 +3126,13 @@
       "kind": "field",
       "name": "rocks::ui::WidgetAnimationTrack::parameter",
       "id": "51b61555a05141aaa6bf1618b6f6ae48",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WidgetAnimationTrack::slot",
+      "id": "9614bbf047a840718e26fe3a146d912d",
       "aliases": [],
       "retired": false
     },
@@ -4273,6 +4294,20 @@
       "kind": "type",
       "name": "rocks::ui::WidgetAnimationChannel",
       "id": "8af0d947e5d242578340816e35e2c34a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetAnimationClock",
+      "id": "373609c02e534792a9e239948bcde4e3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetAnimationEvent",
+      "id": "f857543469b4406ab8fe882aef73f8b0",
       "aliases": [],
       "retired": false
     },

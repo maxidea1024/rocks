@@ -7,6 +7,7 @@
 #include <UiWidget/Core/WidgetAsset.generated.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
 #include <UiWidget/ViewModel/ViewModelAssetData.generated.h>
+#include <UiWidget/ViewModel/ViewModelResolver.generated.h>
 
 namespace rocks::ui {
 
@@ -15,6 +16,7 @@ namespace {
 constexpr Guid PropertyBindingModelId{0x50424D, 1};
 constexpr Guid PropertyBindingEnabledId{0x50424D, 2};
 constexpr Guid PropertyBindingCheckedId{0x50424D, 3};
+constexpr Guid PropertyBindingStoredId{0x50424D, 4};
 
 } // namespace
 
@@ -62,6 +64,19 @@ TEST(UiWidget_ManualViewModelBindsOnConstructAndTracksNativeSetters) {
         REQUIRE(definition.name.TryAssign("Model"));
         definition.type = GeneratedType<CheckBoxWidget>::Id();
         REQUIRE(models.Value().Get().Value()->AddDefinition(definition));
+        // 생성 방식 자료 필드도 저장·복원된다(53.5.4절 14항 — UH1a2에서 더한 필드).
+        ViewModelDefinition stored(allocator);
+        stored.id = PropertyBindingStoredId;
+        REQUIRE(stored.name.TryAssign("Stored"));
+        stored.type = GeneratedType<CheckBoxWidget>::Id();
+        stored.creation = ViewModelCreation::GlobalCollection;
+        stored.optional = true;
+        stored.settable = true;
+        stored.followCollection = true;
+        REQUIRE(stored.collectionName.TryAssign("Party"));
+        REQUIRE(stored.path.TryPushBack(checked.steps[0].fieldId));
+        stored.resolver = ClassRef<ViewModelResolver>::Of<ViewModelResolver>();
+        REQUIRE(models.Value().Get().Value()->AddDefinition(stored));
         REQUIRE(models.Value().Get().Value()->AddBinding({.id = PropertyBindingEnabledId,
                                                           .source = PropertyBindingModelId,
                                                           .sourceField = checked.steps[0].fieldId,
@@ -90,6 +105,21 @@ TEST(UiWidget_ManualViewModelBindsOnConstructAndTracksNativeSetters) {
     auto runtimeAsset = game.ResolveForWrite<WidgetAsset>(runtimeAccess, restored.Value().Handle());
     REQUIRE(runtimeAsset);
     CHECK(runtimeAsset.Value().Get().Value()->Extensions().Size() == 1);
+    {
+        auto data = game.Resolve<ViewModelAssetData>(
+            runtimeAccess, runtimeAsset.Value().Get().Value()->Extensions()[0]);
+        REQUIRE(data);
+        const Span<const ViewModelDefinition> definitions =
+            data.Value().Get().Value()->Definitions();
+        REQUIRE(definitions.Size() == 2);
+        const ViewModelDefinition& back = definitions[1];
+        CHECK(back.id == PropertyBindingStoredId && back.name.View() == "Stored");
+        CHECK(back.creation == ViewModelCreation::GlobalCollection);
+        CHECK(back.optional && back.settable && back.followCollection);
+        CHECK(back.collectionName.View() == "Party");
+        CHECK(back.path.Size() == 1 && back.path[0] == checked.steps[0].fieldId);
+        CHECK(back.resolver.Id() == GeneratedType<ViewModelResolver>::Id());
+    }
     auto compiled = runtimeAsset.Value().Get().Value()->Compile(game, allocator);
     REQUIRE(compiled);
     auto runtimeModel =

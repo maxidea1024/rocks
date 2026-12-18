@@ -31,6 +31,9 @@ public:
     Result<void> Activate() noexcept;
     // 소스가 살아 있는 구독 수다(시험·진단 — WidgetFieldBindings::BindingCount).
     usize BindingCount() const noexcept;
+    // 연결의 재진입 검사를 끈다(Activate 전 — WidgetFieldBindings::AllowReentrantSetters). setter가
+    // 스스로 재귀를 막는 ViewModel 결합이 쓴다.
+    void AllowReentrantSetters() noexcept;
 
 private:
     struct Pending {

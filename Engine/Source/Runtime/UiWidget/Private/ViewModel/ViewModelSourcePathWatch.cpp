@@ -223,8 +223,14 @@ void ViewModelSourcePathWatch::OnHopChanged(usize hop) noexcept {
 
 Result<void> ViewModelSourcePathWatch::WriteReverse(ObjectRegistry& objects,
                                                     const FieldValue& value) noexcept {
+    if (!setup_.reverse) {
+        return Result<void>::Success();
+    }
+
+    // 끝이 비면 쓸 곳이 없다 — 조용히 버리지 않고 결합마다 한 번 알린다(53.5.4절 11항).
     const ObjectHandle leaf = Leaf();
-    if (leaf.IsNull() || !setup_.reverse) {
+    if (leaf.IsNull()) {
+        WarnEmpty();
         return Result<void>::Success();
     }
 
@@ -232,11 +238,12 @@ Result<void> ViewModelSourcePathWatch::WriteReverse(ObjectRegistry& objects,
 }
 
 void ViewModelSourcePathWatch::WarnEmpty() noexcept {
-    if (warned_ || setup_.optional) {
+    // 표시는 결합마다 하나다(WidgetViewModels·다른 감시자와 함께 — 53.5.4절 11항). 감시자를 다시
+    // 지어도 이어진다.
+    if (setup_.optional || !setup_.deferred || !setup_.deferred->FirstEmpty(setup_.key / 2)) {
         return;
     }
 
-    warned_ = true;
     Log::Warning(LogViewModelPaths,
                  "The view model binding {Binding} was not executed because its source path ends "
                  "at an empty reference",
