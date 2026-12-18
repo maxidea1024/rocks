@@ -141,3 +141,5 @@ chunk: Settings | Meshes | Instances | Allocations | MaterialCombos | MaterialSu
 | `IGN030` 참조 텍스처 없음 | Error | 하늘 cubemap·IES 텍스처가 비었거나, 형이 다르거나, 읽거나 빌드할 수 없음(14.8.4절) |
 | `IGN031` 라이트맵 설정 제약 적용 | Warning | 추출이 메시 라이트맵 좌표 번호·해상도를 제약으로 바꿈(14.7.3절 (3)항 `LightmapSettingAdjusted`). 메시 에셋마다 |
 | `IGN032` 메시 원본 없음 | Error | 컴포넌트가 쓰는 메시 패키지를 에디터 집합에서 열 수 없거나 원본 LOD 빌드가 실패함(14.8.4절 "원본 열기"). 메시 에셋마다 |
+| `IGN033` 머티리얼 번역 실패 | Error | `lightBake` 번역 실패·의존 누락·번역 대상 형식 사실 없음·평가기 계약 위반(14.9.1절). 조합마다 |
+| `IGN034` 머티리얼 텍스처 없음 | Error | 머티리얼 slot 텍스처가 비었거나, 형이 다르거나, 읽거나 빌드할 수 없음(14.9.4절). 텍스처·조합마다 |

@@ -49,6 +49,11 @@
 | IGD39 | 원본 없는 텍스처는 에디터 패키지 Texture의 `platformData`(차이 저장)를 풀고 IGN023으로 알린다. 원본·쿠킹 풀기 함수는 TextureTools 공용 API다 | AssetManager lease로 쿠킹 사본 받기: 비동기라 추출 결과가 적재 상태에 따라 달라진다. Ignis 안에 디코더: 머티리얼 평가(6.4절)·다른 도구와 중복된다 |
 | IGD40 | IG3e를 둘로 나눈다: ISM(IG3e1)은 지금, Terrain(IG3e2)은 지형 조합 머티리얼 instance(지형 TN5·TNR1c)가 생긴 뒤(RQ-IG9 — 그 전에는 IGN010 detail 2). ISM 인스턴스 world는 인스턴스 × 컴포넌트를 행 Gram-Schmidt로 직교화한 값(UE 렌더·GPU Lightmass와 같다)이고 LOD 0만 넣는다. IGN010은 굽기 집합 컴포넌트만 낸다 | Terrain을 지형 머티리얼 하나나 엔진 기본 머티리얼로 지금 추출: layer blend가 빠져 반사 색이 조용히 틀린다. CPU Lightmass식 곱만: 렌더 기하와 shear가 달라진다. 굽기 LOD마다 인스턴스: UE는 ISM에 LOD 0만 쓰고, 표본점이 없는 가림 LOD는 어떤 광선에도 맞지 않는다. 굽기 집합 밖에도 IGN010: 굽지 않는 Level마다 알림이 쌓인다 |
 | IGD41 | 굽기가 읽는 텍스처 값은 호스트 에디터 프로필로 돌린 텍스처 빌드(쿠킹과 같은 규칙 — 보정·위도·경도 → cube·`maxTextureSize`·합성·형식 선택)에서 쿠킹 LOD 편향과 마지막 손실 부호화만 뺀 값이다(TextureTools `BuildTextureLinear` — 형식 표본 규칙: 인코더 채널 배치 → 값 범위 → view swizzle). 하늘은 UE scratch cube(`CopyCubemapToCubeFaceColorPS`)처럼 첫 mip bilinear·이음매 없는 면 경계·하반구 섞기·a = 1·FP16 범위(32F는 배율 되돌림)·half 반올림이다. IES는 `TextureLightProfile`만 받고 밝기 둘을 모든 광원 종류에 담는다 | 원본 mip 0을 그대로 풀기(IG3d3): 보정·위도·경도 원본·크기 제한이 빠져 UE 에디터 화면과 값이 다르다. 쿠킹된 압축 값을 풀기: UE도 압축된 자원으로 굽고 쿠킹 너겟을 다시 쓸 수 있다. 그러나 압축 오차와 형식 대체(Android ASTC LDR — HDR 하늘이 [0, 1]로 잘림)가 프로필마다 달라 같은 장면이 프로필마다 다르게 구워진다. 압축 오차는 에셋의 뜻이 아니다. 대상 플랫폼 프로필로 빌드하기: 같은 이유로 기각한다. 선택안도 프로필(LOD 그룹·형식 범위)에 달리므로 호스트 에디터 프로필로 고정하고 쿠킹 편향을 뺀다(UE 에디터 자원과 같은 mip 사슬). 선택안의 비용: 굽기마다 빌드(mip 사슬·보정)를 다시 돌리고, 6.4절 캐시 키가 유효 빌드 설정·`TextureBuildVersion`까지 넓어진다. 캐시가 이 비용을 덮는다. 상자 평균 축소: UE는 첫 mip만 읽는다. UE의 그다음 단계(GGX prefilter mip 0·8면체 다시 표본)는 재현하지 않는다(15.2절) |
+| IGD42 | 굽기 번역 대상은 호스트 에디터 프로필 첫 셰이더 형식 사실 + 품질 High + `lightBake`다(14.9.1절) | 품질 None(쿠킹 기본): UE Lightmass 내보내기는 에디터 현재 품질(기본 High)로 컴파일한 머티리얼을 렌더한다. 대상 플랫폼 형식: IGD41과 같은 이유로 프로필마다 굽기가 달라진다 |
+| IGD43 | 격자 평가의 미분은 8 × 8 tile 안 2 × 2 quad 차분(`ddx_fine` 규칙)이고 Implicit mip은 그 미분의 D3D LOD 식이다(14.9.2·14.9.4절). 정점 평가만 미분 0(IGN021). 개정 26까지의 "미분 0"을 바꾼다 | 미분 0: 재질 공간 128 격자에서 고해상 텍스처를 mip 0으로 표본해 aliasing이 생기고 UE(GPU 렌더 미분)와 값이 다르다. 식 자동 미분: GPU 결과(quad 차분)와 뜻이 달라진다 |
+| IGD44 | 라이트맵 할당이 없는 인스턴스(가림 전용)의 인스턴스 공간 머티리얼은 정점에서 평가하고 hit에서 보간한다(14.9.5절, IGN021) | 재질 공간 값으로: 정점 색·world 값이 조용히 빠진다. 할당 없는 인스턴스에 임시 UV 배치: 가림 메시마다 IG2 배치를 돌려야 하고 해상도 근거가 없다 |
+| IGD45 | Grayscale 수동 감마 근사(`MATERIAL_MANUAL_GRAYSCALE_SRGB`)는 굽기에 적용하지 않는다(14.9.4절) | 호스트 형식대로 적용: 빌드 값은 이미 정확히 선형화되어 두 번 바뀐다 |
+| IGD46 | 표면 채널 다섯을 모두 `lightBake` 번역 하나로 평가한다(14.9.5절) | UE처럼 Translucent·Modulate 색만 Lightmass 상수 없는 번역: 그 값은 내보내기 view의 시점 값에 기대 뜻이 없고 번역이 둘로 는다 |
 
 ### 15.2 UE와 다른 점
 
@@ -74,7 +79,10 @@
 | Static 광원 편집 뒤 | 광원만 무효(라이트맵 그대로 — 직접광 겹침) | 관련 primitive·볼륨 라이트맵도 미구움 | IGD20 |
 | 미리보기 전달 | 에디터 안 preview 가상 텍스처 | worker 스냅샷 파일 + 미리보기 텍스처 | IGD21 |
 | `BakeWhatYouSee` | 있음 | 가상 텍스처 스펙 뒤 | 1.3절 |
-| 화면 미분(ddx·ddy) | 머티리얼을 GPU로 렌더해 실제 미분 | 0 | 6.5절 |
+| 화면 미분(ddx·ddy) | 머티리얼을 GPU로 렌더해 실제 미분 | 격자 평가는 같은 quad 차분(같은 뜻), 할당 없는 가림 인스턴스의 정점 평가만 0 | IGD43·IGD44 |
+| 할당 없는 인스턴스의 정점 색·world 값 머티리얼 | 상수화(정점 색 1·위치 0) | 정점에서 평가해 보간 | IGD44 |
+| Grayscale 수동 감마(단일 채널 sRGB 없는 형식) | 그 형식 렌더면 적용 | 적용 안 함(빌드 값이 이미 선형) | IGD45 |
+| Translucent·Modulate 색 내보내기 | Lightmass 상수 없는 컴파일러(내보내기 view 값) | `lightBake` 번역 하나 | IGD46 |
 | `StaticLightingLevelScale` | CPU Lightmass 표본 간격·반경 배율 | 두지 않음(GPU Lightmass도 쓰지 않음) | 5.4절 |
 | 반사 capture | 굽기 때 capture를 찍어 결과에 저장 | 실행 중 capture가 라이트맵을 표본 | 11.7절 |
 | `Float3Packed` 아주 작은 값 | 2⁻⁴⁶ 미만(0·float32 비정규 포함)에서 비정규 shift가 32 이상(정의되지 않은 동작 — x86은 shift & 31이라 2⁻⁴⁷이 3.05e−5) | 0(수학적 결과) | 결정성(IG1a 리뷰) |
@@ -102,6 +110,7 @@
 - 개정 24(2026-12-19): IG3e를 IG3e1(ISM)·IG3e2(Terrain — RQ-IG9 지형 조합 머티리얼 instance 뒤, 그 전에는 IGN010 detail 2)로 나눔(IGD40). ISM 인스턴스 world(곱 → 행 Gram-Schmidt, UE 렌더와 같다 — RQ-IG10)·LOD 0만·플래그·라이트맵 진단 제외·진단 object 후보·축척 0·custom data, 시험 항목. 4.1절 Terrain 행.
 - 개정 25(2026-12-19): IG3d3 리뷰 반영(IG3d4) — 텍스처를 빌드 값으로 풀기(TextureTools `PrepareTextureBuild`·`BuildTextureLinear`, 추출 인자 `profile`은 호스트 에디터 프로필, IGD41 — 위도·경도 cube·보정·크기 제한이 빠지던 문제, 쿠킹 LOD 편향은 UE 에디터처럼 뺌, 형식 표본 규칙은 인코더 채널 배치 → 범위 → swizzle), 하늘 다시 표본을 UE scratch cube 규칙으로(첫 mip bilinear·이음매 없는 면 경계·하반구 섞기·a = 1·FP16, 32F는 배율 되돌림 — 상자 축소 지움), IES는 `TextureLightProfile`만·`iesBrightness`(모든 광원 종류, Lights chunk schema 2), 쿠킹 풀기 sRGB → swizzle 순서, 꼬리 mip byte 자르기, 너무 큰 `cubemapResolution`은 IGN030.
 - 개정 26(2026-12-19): IG3d4 구현 리뷰 반영 — 32F 하늘 배율은 다시 표본·하반구 섞기 뒤 목표 해상도 FP32 cube의 최대로 정함(UE `ComputeSpecifiedCubemapColorScale`), Directional만 쓰는 IES는 텍스처를 빌드·풀지 않고 밝기만 읽음, 면 경계 대응은 방향 기하(테이블 아님)로 문구 정정, 시험 보강(합성 참조·IGN030 원인·바둑판 편향·최대 크기·BC4·BC7 무알파·norm16 대체·HalfFloat).
+- 개정 27(2026-12-19): IG4 세부(14.9절) — IG4a1 번역 연결(`GlobalIlluminationPassSwitch` → StaticIndirect, 조합 `variantHash`·공간, 상태 검사), IG4a2 해석기(연산 99개, 64점 묶음 = 8 × 8 tile·quad 미분), IG4a3 문맥 값 247개 규칙, IG4a4 텍스처(빌드 값 공유·샘플 종류·주소·filter·mip 방식·gather), IG4a5 표면 데이터(재질 공간·인스턴스 격자·정점 평가, 캐시 키), chunk 5·6 schema 2. 진단 IGN033·IGN034, IGD42–IGD46. 6.3절 `MaterialReachQuery` 언급 정정, 6.4·6.5절 미분 규칙 갱신.
 - 개정 23(2026-12-19): IG3d3 세부 — 텍스처 풀기(원본·쿠킹 경로, slice 수, 하늘 다시 표본·회전 UE 식, IES 첫 채널, 스레드), 원본 없는 텍스처는 `platformData`(IGD39), TextureTools 공용 풀기 API(AssetSystem 12.17.7절).
 - 개정 22(2026-12-19): IG3d2 세부 — 추출이 메시·텍스처 원본을 에디터 패키지 집합에서 연다(IGD37), 메시 원본 없음 Error IGN032(IGD38), 메시 빌드는 게임 스레드·UV 검사와 LOD 대조는 `scheduler` 병렬, Cornell box 메시 함수 분리, 4.5절 용어(헤더·테이블).
 - 개정 21(2026-12-19): IG3a 구현 — 새 모듈 `StaticLightingTypes`(굽기 설정 형·enum·`ValidateLightBakeWorldSettings`, 의존에 ObjectRuntime — 리플렉션), WorldSettings `lightBakeSettings`·`forceNoPrecomputedLighting`·`forceVolumeLightmapsOnly`, primitive `lightmapType`·`lightBakeSettings`, `LightComponent` `lightBakeSettings`, `LevelLightingData` 판 2(snapshot 셋, `Auto` 거부).
