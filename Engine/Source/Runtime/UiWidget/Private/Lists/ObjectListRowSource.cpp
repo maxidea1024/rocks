@@ -1,7 +1,14 @@
 #include "ObjectListRowSource.h"
+#include <Core/Diagnostics/Log.h>
 #include <UiWidget/Lists/ListViewWidget.generated.h>
 
 namespace rocks::ui {
+
+namespace {
+
+constexpr LogCategory LogObjectListRows{"UiWidget.List"};
+
+} // namespace
 
 ObjectListRowSource::ObjectListRowSource(ObjectRegistry& objects, ObjectHandle owner,
                                          ListViewWidget::CreateEntry&& create,
@@ -33,8 +40,24 @@ Result<SharedPtr<Element>> ObjectListRowSource::CreateRow(Allocator& allocator) 
 }
 
 Result<void> ObjectListRowSource::BindRow(Element& row, TableItem item) noexcept {
-    return bind_.Execute(row, {owner_.registry,
-                               static_cast<uint32>(item.key >> ObjectListRowKeySlotShift),
-                               static_cast<uint32>(item.key)});
+    return bind_.Execute(row, ItemOf(item));
 }
+
+bool ObjectListRowSource::IsItemSelectable(TableItem item) const noexcept {
+    auto owner = objects_.Resolve<ListViewWidget>(objects_.OwnerAccess(), owner_);
+    if (!owner) {
+        Log::Warning(LogObjectListRows,
+                     "A list row source could not reach its list ({Error}); items stay selectable",
+                     ErrorCodeName(owner.Error()));
+        return true;
+    }
+
+    const auto& selectable = owner.Value().Get().Value()->isItemSelectable_;
+    return !selectable || selectable.Execute(ItemOf(item));
+}
+
+ObjectHandle ObjectListRowSource::ItemOf(TableItem item) const noexcept {
+    return ObjectListRowItem(owner_.registry, item.key);
+}
+
 } // namespace rocks::ui
