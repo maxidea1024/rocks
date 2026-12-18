@@ -26,7 +26,7 @@ public sealed class RocksStrataProgram : ModuleRules
             // starts them after the shell and before the feature modules (StrataRuntimeModules in Main.cpp), and the command mode registers their
             // types (section 40.14 item 7).
             DynamicModules = ["EditorFramework", "EditorViewport", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView", "TerrainEditor", "EditorMaterial", "D3D11Graphics", "D3D12Graphics", "VulkanGraphics",
-                "Ai", "EngineAudio", "Plume", "PlumeSchema", "ScriptRuntime", "ScriptWorld", "StaticLighting", "StaticLightingWorld", "Terrain", "UiScreens", "UiWidget", "UiWorld", "WorldIntegration"]
+                "Ai", "EngineAudio", "Plume", "PlumeSchema", "ScriptRuntime", "ScriptWorld", "StateTree", "StaticLighting", "StaticLightingWorld", "Terrain", "UiBudgetModels", "UiScreens", "UiWidget", "UiWorld", "WorldIntegration"]
         };
     }
 }
