@@ -290,6 +290,9 @@ TEST(StaticLighting_LevelLightingDataDefaults) {
     CHECK(data.seed == 0);
     CHECK(data.backendVersion.View().IsEmpty());
     CHECK(data.levelFingerprint == 0);
+    CHECK(data.bakedBackend == LightBakeBackend::Cpu);
+    CHECK(data.bakedQuality == LightBakeQuality::Medium);
+    CHECK(data.bakedSettings == LightBakeWorldSettings{});
 #endif
     CHECK(data.Validate());
     CHECK(data.FindInstance(KeyA, 0) == nullptr);
@@ -316,6 +319,16 @@ TEST(StaticLighting_LevelLightingDataValidateAcceptsBoundaries) {
 
 TEST(StaticLighting_LevelLightingDataValidateRejectsHeaderAndInstances) {
     CheckCorrupt([](LevelLightingData& data) { data.formatVersion = 0; });
+    // 판 1(설정 snapshot 칸이 없던 IG1 자료)은 옮기지 않고 거부한다(14.8.1절, IGD32).
+    CheckCorrupt([](LevelLightingData& data) { data.formatVersion = 1; });
+#if ROCKS_WITH_EDITOR_DATA
+    // 실제로 쓴 백엔드만 담는다(Auto·범위 밖 거부), 등급도 범위 안이어야 한다.
+    CheckCorrupt([](LevelLightingData& data) { data.bakedBackend = LightBakeBackend::Auto; });
+    CheckCorrupt(
+        [](LevelLightingData& data) { data.bakedBackend = static_cast<LightBakeBackend>(3); });
+    CheckCorrupt(
+        [](LevelLightingData& data) { data.bakedQuality = static_cast<LightBakeQuality>(4); });
+#endif
     CheckCorrupt(
         [](LevelLightingData& data) { data.formatVersion = LevelLightingDataFormatVersion + 1; });
     CheckCorrupt([](LevelLightingData& data) { data.instances[0].key = LightBakeKey{}; });
@@ -541,6 +554,11 @@ bool FillRoundTrip(LightingRig& rig, const ObjectHandle (&textures)[AtlasTexture
             value.checksum = ContentHasher::Hash(checksumSeed);
             value.seed = 0x5eed;
             value.levelFingerprint = 0xf1f2f3f4ull;
+            value.bakedBackend = LightBakeBackend::Gpu;
+            value.bakedQuality = LightBakeQuality::Production;
+            value.bakedSettings.maxBounces = 7;
+            value.bakedSettings.environmentColor = LinearColor{0.25f, 0.5f, 0.75f, 1.0f};
+            value.bakedSettings.denoiser = LightBakeDenoiser::FireflyRemover;
             if (!value.backendVersion.TryAssign(StringView("Ignis.Cpu.1")).IsOk()) {
                 return false;
             }
@@ -722,8 +740,14 @@ void CheckRoundTrip(PackageKind kind) noexcept {
         CHECK(loaded->bakeSceneRevision == rig.data->bakeSceneRevision);
         CHECK(loaded->checksum == rig.data->checksum);
         CHECK(loaded->bakeSceneRevision != loaded->checksum);
+        CHECK(loaded->bakedBackend == LightBakeBackend::Gpu);
+        CHECK(loaded->bakedQuality == LightBakeQuality::Production);
+        CHECK(loaded->bakedSettings == rig.data->bakedSettings);
+        CHECK(loaded->bakedSettings.maxBounces == 7);
     } else {
         CHECK(loaded->seed == 0);
+        CHECK(loaded->bakedBackend == LightBakeBackend::Cpu);
+        CHECK(loaded->bakedSettings == LightBakeWorldSettings{});
         CHECK(loaded->levelFingerprint == 0);
         CHECK(loaded->backendVersion.View().IsEmpty());
         CHECK(loaded->bakeSceneRevision == ContentHash{});

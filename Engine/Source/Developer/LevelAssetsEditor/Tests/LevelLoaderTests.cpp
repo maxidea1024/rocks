@@ -283,8 +283,13 @@ bool CookLevel(AssetEnv& env, const CookSetup& setup, Array<uint8>& package, Arr
                 [](world_fixture::EditorNoteWorldSettings& value) noexcept {
 #if ROCKS_WITH_EDITOR_DATA
                     value.editorNote = EditorNoteValue;
+                    // 굽기 설정은 EditorOnly라 쿠킹이 뺀다(Ignis 14.8.1절).
+                    value.lightBakeSettings.maxBounces = 5;
+                    value.lightBakeSettings.quality = LightBakeQuality::Production;
 #endif
                     value.gameValue = GameNoteValue;
+                    value.forceNoPrecomputedLighting = true;
+                    value.forceVolumeLightmapsOnly = true;
                 })) {
             return false;
         }
@@ -1807,10 +1812,14 @@ TEST(LevelPackage_WorldSettingsCookDropsEditorOnlyFields) {
     CHECK(LoadedActorAt(*scene.world, level, 0) == settings);
     auto values = scene.world->With<world_fixture::EditorNoteWorldSettings>(
         settings, [](world_fixture::EditorNoteWorldSettings& value) noexcept {
+            // 굽기 bool 둘은 게임 필드라 남는다(렌더러·굽기가 읽는다 — Ignis 14.8.1절).
+            const bool bakeFlags =
+                value.forceNoPrecomputedLighting && value.forceVolumeLightmapsOnly;
 #if ROCKS_WITH_EDITOR_DATA
-            return value.gameValue == GameNoteValue && value.editorNote == 0;
+            return bakeFlags && value.gameValue == GameNoteValue && value.editorNote == 0 &&
+                   value.lightBakeSettings == LightBakeWorldSettings{};
 #else
-            return value.gameValue == GameNoteValue;
+            return bakeFlags && value.gameValue == GameNoteValue;
 #endif
         });
     CHECK(values && values.Value());

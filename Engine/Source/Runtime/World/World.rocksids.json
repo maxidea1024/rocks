@@ -1228,6 +1228,55 @@
     },
     {
       "kind": "field",
+      "name": "rocks::LightBakeLightSettings::indirectLightingSaturation",
+      "id": "ec8b301650f24e7b9ce67e6750062d25",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightBakeLightSettings::useAreaShadowsForStationaryLight",
+      "id": "2099b17d72324a0e811d1ff34a1f9d7e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightBakePrimitiveSettings::diffuseBoost",
+      "id": "4fb152aa95684e438e0971204c7ebf59",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightBakePrimitiveSettings::emissiveBoost",
+      "id": "e822e42272b34e12bdca833fa7b71796",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightBakePrimitiveSettings::shadowIndirectOnly",
+      "id": "54bb4718ca0c4a8c90320a3ee657fb4a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightBakePrimitiveSettings::useEmissiveForStaticLighting",
+      "id": "8e55156c5c1b455cb3ab2ed62255849d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightBakePrimitiveSettings::useTwoSidedLighting",
+      "id": "8e326f9f6011430d89c58f3ccc2fa20e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::LightComponent::bloomMaxBrightness_",
       "id": "59d3dbc36aa44ddd9c7f8025e82e0d95",
       "aliases": [],
@@ -1321,6 +1370,13 @@
       "kind": "field",
       "name": "rocks::LightComponent::iesTexture_",
       "id": "c5bdc75406134635bf08156d5288bd87",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightComponent::lightBakeSettings_",
+      "id": "4a0cf43ed48341d0953e6f7504ce20d6",
       "aliases": [],
       "retired": false
     },
@@ -3223,8 +3279,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrimitiveComponent::lightBakeSettings_",
+      "id": "2101203c6018405f9fcb05026f8f90f2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrimitiveComponent::lightingChannels_",
       "id": "165915b85233497d8d7b9083a5f6a59c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrimitiveComponent::lightmapType_",
+      "id": "688b991b3d8c4581836ab001d5211870",
       "aliases": [],
       "retired": false
     },
@@ -4616,6 +4686,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::WorldSettings::forceNoPrecomputedLighting",
+      "id": "a1b8db4cd72440bda88c170bcc4fb99f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WorldSettings::forceVolumeLightmapsOnly",
+      "id": "b6b1887ed0714d7f99dd71a77bb4b5c0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::WorldSettings::globalGravityZ",
       "id": "96e4204a8c2446d386740acf60eca97f",
       "aliases": [],
@@ -4625,6 +4709,13 @@
       "kind": "field",
       "name": "rocks::WorldSettings::killZ",
       "id": "0e89b9ed4354498a9a754d5bb2743f5a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WorldSettings::lightBakeSettings",
+      "id": "c287310efe2846e5a4a142e930826956",
       "aliases": [],
       "retired": false
     },
@@ -5162,6 +5253,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::LightBakeLightSettings",
+      "id": "7b2d968796ba4e3cb2a53111422c6b40",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LightBakePrimitiveSettings",
+      "id": "7752c03b076b4f08bff8a39c6b68daa7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::LightComponent",
       "id": "93a5fa5557e848b091a8c3c1f05f17b6",
       "aliases": [],
@@ -5185,6 +5290,13 @@
       "kind": "type",
       "name": "rocks::LightingChannels",
       "id": "0138ba673eb140a59e23cdd8dfb1c7bc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LightmapType",
+      "id": "90471734ad174e96a6446b8575677d8a",
       "aliases": [],
       "retired": false
     },
