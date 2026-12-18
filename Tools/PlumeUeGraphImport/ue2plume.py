@@ -59,7 +59,40 @@ UE_ENUMS = {
     "ENiagaraTorusDistributionMode": "PlumeTorusDistributionMode",
     "ENiagara_AttributeSamplingApplyOutput": "PlumeAttributeSamplingApplyOutput",
     "ENiagaraHSVToRGBInputSelector": "PlumeHsvToRgbInput",
+    "ENiagaraCompileUsageStaticSwitch": "PlumeCompileUsage", "ENiagaraScriptContextStaticSwitch": "PlumeScriptContext",
 }
+# 패키지가 없는 UE C++ enum의 항목 이름(차례 = 값): NiagaraTypes.h 632, NiagaraCommon.h 1173·1189.
+NATIVE_ENUMS = {
+    "ENiagaraCoordinateSpace": ["Simulation", "World", "Local"],
+    "ENiagaraCompileUsageStaticSwitch": ["Spawn", "Update", "Event", "SimulationStage", "Default"],
+    "ENiagaraScriptContextStaticSwitch": ["System", "Emitter", "Particle"],
+}
+DATA_INTERFACE_PREFIX = "NiagaraDataInterface"
+# Plume.Call·Plume.Convert 출력이 입력과 같은 이름이면 핀 키에 붙는 접미다(PlumeCallSharedOutputPinSuffix — PUD100·PUD115).
+SHARED_OUTPUT_SUFFIX = "#Out"
+# 노출 판이 아닌 UE 버전을 고른 호출(06.12.19 PUD110): (피호출 경로, UE 버전 Guid) → 처리.
+# rename: UE 핀 → 노출 판 핀, drop: 노출 판에 없는 핀(연결이 있으면 확인 또는 오류), retype: 노출 판 핀 타입
+# (연결이 있으면 오류 — vec3 → position Convert 규칙은 쓰는 호출이 생길 때 넣는다), inline: 그 버전 그래프를 펼침.
+OLD_VERSIONS = {
+    ("Functions/Localspace/TransformVector", "E2FA8534416015E3F1F21E9E9155CE60"): {"drop": ["InputMap"]},
+    ("Functions/Localspace/TransformPosition", "DEFB239040459867E846A4A9D85E0AC1"): {
+        "rename": {"InPosition": "Position", "OutPosition": "Position"}, "drop": ["InputMap"],
+        "retype": {"InPosition": "position", "OutPosition": "position"}},
+    ("Functions/DirectionAndLengthSafe", "25933E6F43129927B4A40B91DF6E2B1E"): {
+        "rename": {"V": "Vector", "Fallback": "Fallback Vector"}, "drop": ["Fallback Length"]},
+    ("Functions/NormalizedExecutionIndex", "BEFABE4947FE3C7A200F37859488418C"): {"inline": True},
+}
+# UE 변수 목록에만 있고 피호출 그래프에 노드가 없어 Rocks 인터페이스에 넣지 않은 호출 핀(06.12.15절·06.12.16절).
+# 호출 노드의 이 핀과 그 전파는 값이 아무 데도 닿지 않으므로 버린다(연결이 있으면 오류).
+INTERFACE_ONLY_PINS = {
+    ("Functions/Rotation/TransformStack/TransformStack_Rotation", "Rotation Angle Type"),
+}
+# 데이터 인터페이스 Input의 기본값 하위 객체를 PU8로 미룬 자리(06.12.19 PUD114): (스크립트 경로, Input 이름).
+# PU8이 RichCurve 읽기·포트 기본값을 더하고 다시 만든다. 그 밖의 하위 객체는 ConvertError다.
+DEFERRED_DATA_INTERFACE_DEFAULTS = {
+    ("Modules/Spawn/Location/V2/ShapeLocation", "LatheCurve"),
+}
+ROCKS_ENUM_SOURCES = ("Runtime/Plume/Private/PlumeLibraryEnums.cpp", "Runtime/Plume/Private/PlumeEngineConstants.cpp")
 FLOAT_WIDTH = {"float": 1, "vec2": 2, "vec3": 3, "vec4": 4, "color": 4, "quat": 4, "position": 3, "matrix": 16}
 INPUT_USAGE = {"Parameter": "Parameter", "SystemConstant": "SystemConstant",
                "TranslatorConstant": "TranslatorConstant", "Attribute": "Attribute"}
@@ -83,6 +116,9 @@ def rocks_type(ref):
         return UE_TYPES[name]
     if name in UE_ENUMS:
         return UE_ENUMS[name]
+    if name.startswith(DATA_INTERFACE_PREFIX):
+        # 데이터 인터페이스는 포트 class가 PU8에서 정해질 때까지 dataPort다(06.12.17 Mesh 분기 전례).
+        return "dataPort"
     raise ConvertError(f"unknown UE type {ref!r}")
 
 
@@ -99,8 +135,8 @@ def zero_bytes(type_name):
     return b"\0" * 4
 
 
-def parse_default(text, type_name):
-    """UE pin default text → value bytes (None for an empty text)."""
+def parse_default(text, type_name, enum_value=None):
+    """UE pin default text → value bytes (None for an empty text). enum_value: enum text → value."""
     if text == "":
         return None
     if type_name == "bool":
@@ -110,12 +146,30 @@ def parse_default(text, type_name):
     if type_name == "int":
         return struct.pack("<i", int(text))
     if type_name.startswith("Plume"):
-        match = re.fullmatch(r"NewEnumerator(\d+)", text)
-        if not match:
-            raise ConvertError(f"enum default {text!r}")
-        return struct.pack("<i", int(match.group(1)))
+        if enum_value is None:
+            raise ConvertError(f"enum default {text!r} without its UE enum")
+        return struct.pack("<i", enum_value(text))
     if type_name in FLOAT_WIDTH or type_name == "genericNumeric":
-        values = [float(part) for part in text.split(",")]
+        if "=" in text:
+            # FVector2f·FVector4f·FLinearColor 핀은 UE ExportText 꼴("X=1.000 Y=1.000", "(R=…,G=…)")이다.
+            # 성분 이름은 그 타입 이름(XYZW 또는 RGBA)이 차례대로 모두 있어야 한다(06.12.19 PUD113).
+            body = text.strip()
+            if body.startswith("(") and body.endswith(")"):
+                body = body[1:-1]
+            tokens = [token for token in re.split(r"[,\s]+", body) if token]
+            pairs = [token.split("=", 1) for token in tokens]
+            keys = "".join(pair[0] for pair in pairs)
+            if any(len(pair) != 2 for pair in pairs) or keys not in ("XY", "XYZ", "XYZW", "RGBA"):
+                raise ConvertError(f"default {text!r} for {type_name}")
+            try:
+                values = [float(pair[1]) for pair in pairs]
+            except ValueError:
+                raise ConvertError(f"default {text!r} for {type_name}") from None
+        else:
+            try:
+                values = [float(part) for part in text.split(",")]
+            except ValueError:
+                raise ConvertError(f"default {text!r} for {type_name}") from None
         width = 1 if type_name == "genericNumeric" else FLOAT_WIDTH[type_name]
         if len(values) != width:
             raise ConvertError(f"default {text!r} for {type_name}")
@@ -145,16 +199,27 @@ class Callees:
         body = json.loads("".join(line for line in text.splitlines(True) if not line.startswith("//")))
         statics = set()
         required = {}
+        inputs = set()
+        outputs = set()
+        takes_map = False
         for graph in body["graph"]["graphs"]:
             for node in graph["nodes"]:
+                value = node["properties"]["value"]
                 if node["type"] == "Plume.Input":
-                    value = node["properties"]["value"]
+                    if value.get("usage") != "Parameter" or not value.get("exposed", True):
+                        continue
+                    if value["type"] == "parameterMap":
+                        takes_map = True
+                        continue
+                    inputs.add(value["name"])
                     if value.get("isStatic"):
                         statics.add(value["name"])
                     else:
                         required[value["name"]] = value.get("defaultValue", "") == ""
+                elif node["type"] == "Plume.Output":
+                    outputs.update(item["name"] for item in value.get("outputs", []))
         return {"asset": match.group(1), "version": body["version"]["id"], "statics": statics,
-                "noDefault": required}
+                "noDefault": required, "inputs": inputs, "outputs": outputs, "takesMap": takes_map}
 
 
 def load_op_pins(engine):
@@ -170,7 +235,8 @@ def load_op_pins(engine):
             continue
         spans = re.findall(r"\.(inputs|outputs) = Span<const PlumeOpPin>\((\w*)\)", block)
         pins = {kind: arrays.get(array, []) for kind, array in spans}
-        ops[name.group(1)] = (pins.get("inputs", []), pins.get("outputs", []))
+        added = re.search(r"\.addedInputType = PlumeTypes::(\w+)", block)
+        ops[name.group(1)] = (pins.get("inputs", []), pins.get("outputs", []), added.group(1) if added else "")
     return ops
 
 
@@ -182,6 +248,119 @@ def load_engine_constants(engine):
     if not table:
         raise ConvertError("PlumeEngineConstants.cpp has no EngineConstantTable")
     return set(re.findall(r'\{"([^"]+)", ', table.group(1)))
+
+
+def load_rocks_enums(engine):
+    """Rocks enum type name → entry names by value, from the Plume enum registration tables."""
+    tables = {}
+    for rel in ROCKS_ENUM_SOURCES:
+        text = (Path(engine) / "Source" / rel).read_text(encoding="utf-8")
+        arrays = {}
+        for match in re.finditer(r"constexpr PlumeEnumValue (\w+)\[\] = \{(.*?)\n\};", text, re.S):
+            rows = re.findall(r'\{"([^"]+)", ([^}]+)\}', match.group(2))
+            entries = {}
+            for index, (name, value) in enumerate(rows):
+                # 값이 enum 상수(static_cast)인 테이블은 배열 차례가 값이다.
+                number = value.strip()
+                entries[int(number) if re.fullmatch(r"-?\d+", number) else index] = name
+            arrays[match.group(1)] = entries
+        for type_name, array in re.findall(r"\{(Plume\w+)TypeName,\s*Span<const PlumeEnumValue>\((\w+)\)\}", text):
+            if array not in arrays:
+                raise ConvertError(f"{rel}: {type_name} table {array} not found")
+            tables[type_name] = arrays[array]
+    return tables
+
+
+class Enums:
+    """UE enum value and case names (06.12.19 PUD111): UE enum packages give the values (enumNames) and
+    display strings (DisplayNameMap); C++ enums come from NATIVE_ENUMS. Rocks entry names come from the Plume
+    enum tables by value."""
+
+    def __init__(self, content, engine):
+        self.content = Path(content) if content else None
+        self.rocks = load_rocks_enums(engine)
+        self.cache = {}
+
+    def table(self, ref):
+        """[(key, display)] in value order; key is the UE default text (NewEnumeratorN or C++ entry name)."""
+        if ref in self.cache:
+            return self.cache[ref]
+        name = ref_name(ref)
+        if name in NATIVE_ENUMS:
+            rows = [(entry, entry) for entry in NATIVE_ENUMS[name]]
+        else:
+            if self.content is None:
+                raise ConvertError(f"enum {ref} needs the Niagara content dir")
+            path = ref.split(".", 1)[0]
+            if not path.startswith("/Niagara/"):
+                raise ConvertError(f"enum outside /Niagara: {ref}")
+            from uasset_reader import read_exports
+            exports = read_exports(self.content / (path[len("/Niagara/"):] + ".uasset"))
+            enum = next((e for e in exports if e.get("class") == "UserDefinedEnum"), None)
+            if enum is None:
+                raise ConvertError(f"{ref}: no UserDefinedEnum export")
+            displays = {key: value["text"] for key, value in enum["props"].get("DisplayNameMap", [])}
+            values = sorted(((value, full.split("::", 1)[1]) for full, value in enum["enumNames"]))
+            if values and values[-1][1].endswith("_MAX"):
+                values = values[:-1]
+            if [value for value, _ in values] != list(range(len(values))):
+                raise ConvertError(f"{ref}: enum values are not 0..n-1")
+            rows = []
+            for _, key in values:
+                if key not in displays:
+                    raise ConvertError(f"{ref}: {key} has no display name")
+                rows.append((key, displays[key]))
+        rocks_name = rocks_type(ref)
+        entries = self.rocks.get(rocks_name)
+        if entries is None or sorted(entries) != list(range(len(rows))):
+            raise ConvertError(f"{ref}: UE has {len(rows)} entries, Rocks {rocks_name} {sorted(entries or {})}")
+        self.cache[ref] = rows
+        return rows
+
+    def value(self, ref, text):
+        for value, (key, _) in enumerate(self.table(ref)):
+            if key == text:
+                return value
+        raise ConvertError(f"{ref}: unknown enum default {text!r}")
+
+    def case_name(self, ref, display):
+        """UE static switch case display string → Rocks entry name."""
+        native = ref_name(ref) in NATIVE_ENUMS
+        for value, (key, shown) in enumerate(self.table(ref)):
+            if (native and display.replace(" ", "") == key) or (not native and display == shown):
+                return self.rocks[rocks_type(ref)][value]
+        raise ConvertError(f"{ref}: unknown enum case {display!r}")
+
+
+class UeScripts:
+    """UE script packages under the Niagara content dir: exposed version and per-version script source."""
+
+    def __init__(self, content):
+        self.content = Path(content) if content else None
+        self.cache = {}
+
+    def exports(self, path):
+        if path not in self.cache:
+            if self.content is None:
+                raise ConvertError(f"{path}: reading the UE package needs the Niagara content dir")
+            from uasset_reader import read_exports
+            self.cache[path] = read_exports(self.content / (path + ".uasset"))
+        return self.cache[path]
+
+    def script(self, path):
+        for export in self.exports(path):
+            if export.get("class") == "NiagaraScript":
+                return export["props"]
+        raise ConvertError(f"{path}: no NiagaraScript export")
+
+    def exposed(self, path):
+        return self.script(path).get("ExposedVersion", "")
+
+    def source_for(self, path, version):
+        for data in self.script(path).get("VersionData", []):
+            if data["Version"]["VersionGuid"] == version:
+                return data["Source"]["ref"].rsplit(".", 1)[-1]
+        raise ConvertError(f"{path}: no version {version}")
 
 
 def ref_name_path(ue_ref):
@@ -224,6 +403,7 @@ def convert(spec):
     op_pins = load_op_pins(spec["engine"])
     alias = {}
     generic = {}
+    added_inputs = {}
     for name in order:
         export = by_name[name]
         if export["class"] != "NiagaraNodeOp":
@@ -231,19 +411,52 @@ def convert(spec):
         op_name = export["props"]["OpName"]
         if op_name not in op_pins:
             raise ConvertError(f"{name}: op {op_name} is not in the Rocks op table")
+        # UE 더한 핀(AddedPins)은 표 핀 뒤에 온다. Rocks addedInputs로 옮기고 이름은 그대로 둔다.
+        added_names = [item["PinName"] for item in export["props"].get("AddedPins", [])]
+        if added_names and not op_pins[op_name][2]:
+            raise ConvertError(f"{name}: {op_name} takes no added inputs")
+        added_inputs[name] = []
         for direction, rocks_pins in (("in", op_pins[op_name][0]), ("out", op_pins[op_name][1])):
             rocks_names = [pin[0] for pin in rocks_pins]
             ue_pins = [pin for pin in export.get("pins") or []
                        if pin and pin["direction"] == direction and pin["type"]["category"] != "Misc"
                        and pin["name"] != "Add"]
+            if direction == "in" and added_names:
+                extra = ue_pins[len(rocks_names):]
+                if [pin["name"] for pin in extra] != added_names:
+                    raise ConvertError(f"{name}: added pins {added_names} do not follow the table pins")
+                for pin in extra:
+                    alias[(name, "in", pin["name"])] = pin["name"]
+                    generic[(name, "in", pin["name"])] = op_pins[op_name][2] == "GenericNumeric"
+                    added_inputs[name].append(pin_record(pin["name"], pin_type(pin)))
+                ue_pins = ue_pins[:len(rocks_names)]
             if len(ue_pins) != len(rocks_names):
                 raise ConvertError(f"{name}: {op_name} has {len(ue_pins)} {direction} pins, Rocks {len(rocks_names)}")
             for pin, (rocks_name, rocks_type_name) in zip(ue_pins, rocks_pins):
                 alias[(name, direction, pin["name"])] = rocks_name
                 generic[(name, direction, rocks_name)] = rocks_type_name == "GenericNumeric"
 
+    # enum static switch 경우 핀: UE "<출력> if <표시 문자열>" → Rocks "<출력> if <항목 이름>"(PUD111).
+    enums = Enums(spec.get("content"), spec["engine"])
+    ue_scripts = UeScripts(spec.get("content"))
+    for name in order:
+        export = by_name[name]
+        if export["class"] != "NiagaraNodeStaticSwitch":
+            continue
+        data = export["props"].get("SwitchTypeData") or {}
+        if data.get("SwitchType", "").split("::")[-1] != "Enum":
+            continue
+        for pin in export.get("pins") or []:
+            if pin and pin["direction"] == "in" and " if " in pin["name"]:
+                output, display = pin["name"].rsplit(" if ", 1)
+                alias[(name, "in", pin["name"])] = f"{output} if {enums.case_name(data['Enum']['ref'], display)}"
+
     def pin_name(node, direction, name):
         return alias.get((node, direction, name), name)
+
+    def pin_default(pin, type_name):
+        ref = pin["type"].get("object") or ""
+        return parse_default(pin["default"], type_name, lambda text: enums.value(ref, text))
 
     def source_of(label):
         """Link label "Node.Pin" of an input pin → (node, pin) after reroutes."""
@@ -257,6 +470,14 @@ def convert(spec):
         if by_name[node]["class"] == "NiagaraNodeInput":
             pin_name = "Output"
         return node, alias.get((node, "out", pin_name), pin_name)
+
+    def ue_source_pin(label):
+        """Link label of an input pin → the UE output pin it reads after reroutes."""
+        node, pin_name = label.split(".", 1)
+        while node.startswith("NiagaraNodeReroute_"):
+            links = [link["label"] for link in pins_by_id[(node, "InputPin", "in")]["links"] if link]
+            node, pin_name = links[0].split(".", 1)
+        return node, pins_by_id[(node, pin_name, "out")]
 
     # 같은 이름 Input 노드는 UE에서 노드 배열 첫 노드의 차례 값만 쓰인다(FindInputNodes 중복 거르기).
     # 가져온 그래프는 노드 차례를 지키지 않으므로, 같은 이름 노드 모두에 그 값을 둔다.
@@ -297,27 +518,66 @@ def convert(spec):
                 if pin and pin["direction"] == direction and pin["type"]["category"] != "Misc"
                 and pin["name"] != "Add"]
 
+    # 펼친 호출(PUD110)의 출력은 펼친 그래프 안 근원(node id, 핀)으로 바꿔 잇는다.
+    redirect = {}
+
+    def output_key(node, pin):
+        """Rocks key of output `pin`: Plume.Call and Plume.Convert outputs named like an input are "<name>#Out" (PUD100·PUD115)."""
+        export = by_name[node]
+        if export["class"] not in ("NiagaraNodeConvert", "NiagaraNodeFunctionCall"):
+            return pin
+        dropped = set(plans.get(node, {}).get("drop", ()))
+        inputs = {pin_name(node, "in", item["name"]) for item in real_pins(export, "in") if item["name"] not in dropped}
+        return pin + SHARED_OUTPUT_SUFFIX if pin in inputs else pin
+
+    def source_ref(label):
+        node, pin = source_of(label)
+        if (node, pin) in redirect:
+            return list(redirect[(node, pin)])
+        return [node_id(node), output_key(node, pin)]
+
     def wire_inputs(name, export, skip=()):
         for pin in real_pins(export, "in"):
             if pin["name"] in skip:
                 continue
-            for link in pin["links"]:
-                if link:
-                    from_node, from_pin = source_of(link["label"])
-                    edges.append({"from": [node_id(from_node), from_pin],
-                                  "to": [node_id(name), pin_name(name, "in", pin["name"])]})
+            for link in linked(pin):
+                connect(link["label"], name, pin)
+
+    def connect(label, name, pin):
+        """Edge from a UE link into (name, pin). vec3 ↔ position links get a component Convert (06.12.19 PUD110)."""
+        target = [node_id(name), pin_name(name, "in", pin["name"])]
+        source_name, source = ue_source_pin(label)
+        # 옛 버전 호출의 retype 핀은 노출 판 타입이다(PUD110 — TransformPosition 1.0 vec3 → position).
+        from_type = retyped.get((source_name, "out", source["name"])) or pin_type(source)
+        to_type = retyped.get((name, "in", pin["name"])) or pin_type(pin)
+        if {from_type, to_type} != {"vec3", "position"}:
+            edges.append({"from": source_ref(label), "to": target})
+            return
+        key = f"{name}/{pin['name']} Convert"
+        source_node = by_name[label.split(".", 1)[0]].get("props", {})
+        target_node = by_name[name].get("props", {})
+        nodes.append({
+            "id": node_id(key), "type": "Plume.Convert", "typeVersion": 1,
+            "properties": {"type": "PlumeConvertNodeProperties", "value": {
+                "inputs": [pin_record("Input", from_type)], "outputs": [pin_record("Output", to_type)],
+                "connections": [{"fromPin": "Input", "fromComponent": axis, "toPin": "Output", "toComponent": axis}
+                                for axis in "XYZ"]}},
+            "layout": {"x": (float(source_node.get("NodePosX", 0)) + float(target_node.get("NodePosX", 0))) / 2,
+                       "y": (float(source_node.get("NodePosY", 0)) + float(target_node.get("NodePosY", 0))) / 2}})
+        edges.append({"from": source_ref(label), "to": [node_id(key), "Input"]})
+        edges.append({"from": [node_id(key), "Output"], "to": target})
 
     def literal_defaults(export, typed=True):
         node = export["name"]
         defaults = {}
         pin_types = []
         for pin in real_pins(export, "in"):
-            if any(pin["links"]):
+            if linked(pin):
                 continue
             type_name = pin_type(pin)
             if type_name == "genericNumeric":
                 type_name = "float"
-            raw = parse_default(pin["default"], type_name)
+            raw = pin_default(pin, type_name)
             if raw is None:
                 # UE 핀의 빈 기본값 문자열은 그 타입의 0이다(연결 없는 literal 핀 — 노드 종류와 무관).
                 raw = zero_bytes(type_name)
@@ -329,6 +589,167 @@ def convert(spec):
     def var_outputs(props):
         return [pin_record(var["name"], rocks_type(var["type"]["ClassStructOrEnum"]["ref"]))
                 for var in props["OutputVars"]]
+
+    def dangling(label):
+        """True when the link comes from a reroute chain that ends in an unlinked reroute input."""
+        node = label.split(".", 1)[0]
+        while node.startswith("NiagaraNodeReroute_"):
+            links = [link["label"] for link in pins_by_id[(node, "InputPin", "in")]["links"] if link]
+            if not links:
+                return True
+            node = links[0].split(".", 1)[0]
+        return False
+
+    def linked(pin):
+        # UE 컴파일 그래프는 reroute를 따라가고, 입력 없는 reroute에서 끝나면 연결 없음이다
+        # (NiagaraGraphDigest TraceThroughIgnoredNodes — 받는 핀은 자기 기본값을 쓴다).
+        return [link for link in pin["links"] if link and not dangling(link["label"])]
+
+    def forward_targets(label):
+        """Link label of an output pin's link → non-reroute (node, pin) targets after reroutes."""
+        node, pin = label.split(".", 1)
+        if not node.startswith("NiagaraNodeReroute_"):
+            return [(node, pin)]
+        found = []
+        for link in linked(pins_by_id[(node, "OutputPin", "out")]):
+            found.extend(forward_targets(link["label"]))
+        return found
+
+    def check_dropped_map(name, pin):
+        """A dropped map link keeps the map history order only when every node that receives the call's
+        results is a MapSet whose map chain already reaches the dropped link's origin (06.12.19 PUD110)."""
+        links = linked(pin)
+        if not links:
+            return
+        origin = source_of(links[0]["label"])[0]
+        consumers = set()
+        for out in real_pins(by_name[name], "out"):
+            for link in linked(out):
+                consumers.update(node for node, _ in forward_targets(link["label"]))
+        if not consumers:
+            raise ConvertError(f"{name}: dropped map link but no result is used")
+        for consumer in consumers:
+            if by_name[consumer]["class"] != "NiagaraNodeParameterMapSet":
+                raise ConvertError(f"{name}: dropped map link and result goes to {consumer}, not a MapSet")
+            seen = set()
+            stack = [consumer]
+            reached = False
+            while stack and not reached:
+                current = stack.pop()
+                if current in seen:
+                    continue
+                seen.add(current)
+                reached = current == origin
+                for item in real_pins(by_name[current], "in"):
+                    if (item["type"].get("object") or "").endswith("NiagaraParameterMap"):
+                        stack.extend(source_of(link["label"])[0] for link in linked(item))
+            if not reached:
+                raise ConvertError(f"{name}: dropped map link origin {origin} is not on {consumer}'s map chain")
+
+        # 1.0 피호출이 맵에서 읽는 이름은 외부 상수뿐이어야 한다(입구 평가에서 빠지는 이름 — 결과가 같다).
+        props = by_name[name]["props"]
+        path = ref_name_path(props["FunctionScript"]["ref"])
+        callee_source = ue_scripts.source_for(path, props["SelectedScriptVersion"])
+        for export in ue_scripts.exports(path):
+            if export.get("class") != "NiagaraNodeParameterMapGet":
+                continue
+            if callee_source not in (export.get("outer") or "").split("."):
+                continue
+            for out in export.get("pins") or []:
+                if out and out["direction"] == "out" and out["type"]["category"] != "Misc" \
+                        and out["name"] != "Add" and out["name"] not in engine_constants:
+                    raise ConvertError(f"{name}: dropped map but {path} reads {out['name']!r} from it")
+
+    # 호출 계획(06.12.19 PUD110·PUD113): 옛 버전 처리, 맵을 받는 피호출의 Source 핀, 노출 판 핀 이름.
+    plans = {}
+    retyped = {}
+    for name in order:
+        export = by_name[name]
+        if export["class"] == "NiagaraNodeOutput":
+            for pin in real_pins(export, "in"):
+                if pin_type(pin) == "parameterMap":
+                    alias[(name, "in", pin["name"])] = "Source"
+        if export["class"] != "NiagaraNodeFunctionCall":
+            continue
+        props = export["props"]
+        ref = (props.get("FunctionScript") or {}).get("ref")
+        if not ref:
+            plans[name] = {"port": True}
+            continue
+        path = ref_name_path(ref)
+        selected = props.get("SelectedScriptVersion") or ""
+        rule = {}
+        if selected and selected != ue_scripts.exposed(path):
+            rule = OLD_VERSIONS.get((path, selected))
+            if rule is None:
+                raise ConvertError(f"{name}: {path} version {selected} is not exposed and has no rule")
+        interface_only = [pin for callee_path, pin in sorted(INTERFACE_ONLY_PINS) if callee_path == path]
+        if interface_only:
+            rule = dict(rule, drop=list(rule.get("drop", ())) + interface_only)
+        plans[name] = rule
+        if rule.get("inline"):
+            continue
+        callee = callees.find(ref)
+        for pin in real_pins(export, "in") + real_pins(export, "out"):
+            direction = pin["direction"]
+            if pin["name"] in rule.get("drop", ()):
+                continue
+            if direction == "in" and pin_type(pin) == "parameterMap":
+                if not callee["takesMap"]:
+                    raise ConvertError(f"{name}: map pin {pin['name']!r} but {path} takes no map")
+                alias[(name, "in", pin["name"])] = "Source"
+                continue
+            rocks_name = rule.get("rename", {}).get(pin["name"], pin["name"])
+            alias[(name, direction, pin["name"])] = rocks_name
+            if pin["name"] in rule.get("retype", {}):
+                retyped[(name, direction, pin["name"])] = rule["retype"][pin["name"]]
+            if rocks_name not in (callee["inputs"] if direction == "in" else callee["outputs"]):
+                raise ConvertError(f"{name}: {path} has no {direction}put {rocks_name!r}")
+
+    def inline_call(name, export):
+        """Copies the selected version graph of the callee in place of the call (06.12.19 PUD110)."""
+        props = export["props"]
+        path = ref_name_path(props["FunctionScript"]["ref"])
+        sub_text, _, _ = convert({
+            "engine": spec["engine"], "content": spec.get("content"), "ue_exports": ue_scripts.exports(path),
+            "source": ue_scripts.source_for(path, props["SelectedScriptVersion"]), "path": f"{spec['path']}/{name}",
+            "role": "Function", "asset_id": ZERO_GUID, "version_id": ZERO_GUID, "properties": {}, "header": []})
+        body = json.loads("".join(line for line in sub_text.splitlines(True) if not line.startswith("//")))
+        graph = body["graph"]["graphs"][0]
+        by_id = {node["id"]: node for node in graph["nodes"]}
+        inputs = {node["id"]: node["properties"]["value"] for node in graph["nodes"] if node["type"] == "Plume.Input"}
+        outputs = {node["id"] for node in graph["nodes"] if node["type"] == "Plume.Output"}
+        for node in graph["nodes"]:
+            if node["id"] in inputs or node["id"] in outputs:
+                continue
+            if node["type"] == "Plume.Call":
+                raise ConvertError(f"{name}: inlined {path} has calls")
+            nodes.append(node)
+        call_pins = {pin["name"]: pin for pin in real_pins(export, "in")}
+        for edge in graph["edges"]:
+            (from_id, from_pin), (to_id, to_pin) = edge["from"], edge["to"]
+            if to_id in outputs:
+                if from_id in inputs:
+                    raise ConvertError(f"{name}: inlined {path} passes an input straight to an output")
+                redirect[(name, to_pin)] = (from_id, from_pin)
+            elif from_id in inputs:
+                value = inputs[from_id]
+                if value["isStatic"] or value["usage"] != "Parameter" or value["name"] not in call_pins:
+                    raise ConvertError(f"{name}: inlined input {value['name']!r} has no call pin")
+                pin = call_pins[value["name"]]
+                if linked(pin):
+                    for link in linked(pin):
+                        edges.append({"from": source_ref(link["label"]), "to": [to_id, to_pin]})
+                    continue
+                target = by_id[to_id]
+                if target["type"] == "Plume.Op":
+                    raise ConvertError(f"{name}: inlined literal {value['name']!r} into an op pin")
+                type_name = pin_type(pin)
+                raw = pin_default(pin, type_name)
+                target.setdefault("inputDefaults", {})[to_pin] = {
+                    "type": "PlumePinValue", "value": {"value": b64(raw if raw is not None else zero_bytes(type_name))}}
+            else:
+                edges.append(edge)
 
     for name in order:
         export = by_name[name]
@@ -345,8 +766,10 @@ def convert(spec):
             hidden = bool(exposure.get("bHidden", False))
             type_name = rocks_type(value["type"]["ClassStructOrEnum"]["ref"])
             data = bytes.fromhex(value.get("data", ""))
-            if type_name == "genericNumeric":
+            if type_name in ("genericNumeric", "parameterMap", "dataPort"):
                 data = b""
+            if props.get("DataInterface") and (spec["path"], value["name"]) not in DEFERRED_DATA_INTERFACE_DEFAULTS:
+                raise ConvertError(f"{name}: data interface default of {value['name']!r} has no rule (PUD114)")
             if not exposed and auto_bind and usage == "Parameter":
                 # 숨은 자동 binding 매개변수 Input은 엔진 상수 읽기다(6.12.15절 SimulationPosition 전례).
                 # 다른 용도(TranslatorConstant·Attribute·SystemConstant)는 UE 값을 그대로 둔다.
@@ -368,7 +791,10 @@ def convert(spec):
             wire_inputs(name, export)
         elif cls == "NiagaraNodeOp":
             defaults, pin_types = literal_defaults(export)
-            value = {"addedInputs": [], "op": props["OpName"]}
+            # pinTypes는 연산 테이블 핀만 받는다. 더한 입력의 타입은 addedInputs 목록 타입이다(06.12.19).
+            added_names = {item["name"] for item in added_inputs.get(name, [])}
+            pin_types = [item for item in pin_types if item["name"] not in added_names]
+            value = {"addedInputs": added_inputs.get(name, []), "op": props["OpName"]}
             if pin_types:
                 value["pinTypes"] = pin_types
             add(name, "Plume.Op", "PlumeOpNodeProperties", value, export, defaults or None)
@@ -414,45 +840,137 @@ def convert(spec):
             data = props.get("SwitchTypeData") or {}
             switch_type = data.get("SwitchType", "ENiagaraStaticSwitchType::Bool").split("::")[-1]
             enum_type = rocks_type(data["Enum"]["ref"]) if switch_type == "Enum" else ""
-            if switch_type == "Enum":
-                raise ConvertError(f"{name}: enum static switch case names need the UE display name map")
             defaults, _ = literal_defaults(export, typed=False)
+            # 컴파일러가 정하는 switch(SwitchConstant — Script.Usage 등)는 UE에 매개변수 이름이 없다.
+            # SwitchConstant가 있으면 그것이 우선이고 이름은 버린다(UE IsSetByCompiler — PUD113).
+            switch_constant = data.get("SwitchConstant", "") or ""
+            input_parameter = "" if switch_constant else props.get("InputParameterName", "")
+            if not input_parameter and not switch_constant:
+                raise ConvertError(f"{name}: static switch without a parameter name or a switch constant")
             add(name, "Plume.StaticSwitch", "PlumeStaticSwitchNodeProperties", {
                 "switchType": {"Bool": "Bool", "Integer": "Integer", "Enum": "Enum"}[switch_type],
                 "enumType": enum_type, "caseCount": int(props.get("NumOptionsPerVariable", 2)),
-                "inputParameter": props["InputParameterName"], "exposeAsPin": bool(data.get("bExposeAsPin", False)),
-                "switchConstant": data.get("SwitchConstant", "") or "", "outputs": var_outputs(props)},
+                "inputParameter": input_parameter, "exposeAsPin": bool(data.get("bExposeAsPin", False)),
+                "switchConstant": switch_constant, "outputs": var_outputs(props)},
                 export, defaults or None)
             wire_inputs(name, export)
-        elif cls == "NiagaraNodeFunctionCall":
-            callee = callees.find(props["FunctionScript"]["ref"])
+        elif cls == "NiagaraNodeParameterMapGet":
+            # 기본값 핀(UE 이름 "None")은 출력과 persistent id로 짝지어 Rocks "<출력> Default"로 옮긴다(PUD113).
             ins = real_pins(export, "in")
-            outs = real_pins(export, "out")
-            propagated = [item["SwitchParameter"]["name"] for item in props.get("PropagatedStaticSwitchParameters", [])]
-            for item in props.get("PropagatedStaticSwitchParameters", []):
-                if item.get("PropagatedName"):
-                    raise ConvertError(f"{name}: renamed propagation {item['PropagatedName']!r}")
+            pairs = dict((output, default) for output, default in props.get("PinOutputToPinDefaultPersistentId", []))
+            by_persistent = {pin["persistent"]: pin for pin in ins if pin["name"] != "Source"}
             defaults = {}
-            for pin in ins:
-                if any(pin["links"]) or pin["name"] in propagated:
+            outputs = []
+            used = set()
+            for out in real_pins(export, "out"):
+                type_name = pin_type(out)
+                outputs.append(pin_record(out["name"], type_name))
+                default_pin = by_persistent.get(pairs.get(out["persistent"], ""))
+                if default_pin is None or default_pin["id"] in used:
+                    raise ConvertError(f"{name}: output {out['name']!r} has no default pin of its own")
+                used.add(default_pin["id"])
+                target = out["name"] + " Default"
+                if linked(default_pin):
+                    for link in linked(default_pin):
+                        edges.append({"from": source_ref(link["label"]), "to": [node_id(name), target]})
+                    continue
+                raw = pin_default(default_pin, type_name)
+                if raw is None and type_name != "dataPort":
+                    raw = zero_bytes(type_name)
+                if raw is not None:
+                    defaults[target] = raw
+            if len(used) != len(by_persistent):
+                raise ConvertError(f"{name}: default pins without an output")
+            add(name, "Plume.MapGet", "PlumePinListProperties", {"inputs": [], "outputs": outputs}, export,
+                defaults or None)
+            wire_inputs(name, export, skip=("None",))
+        elif cls == "NiagaraNodeParameterMapSet":
+            values = [pin for pin in real_pins(export, "in") if pin["name"] != "Source"]
+            defaults = {}
+            for pin in values:
+                if linked(pin):
                     continue
                 type_name = pin_type(pin)
-                raw = parse_default(pin["default"], type_name)
-                if raw is None and callee["noDefault"].get(pin["name"]):
+                raw = pin_default(pin, type_name)
+                defaults[pin["name"]] = raw if raw is not None else zero_bytes(type_name)
+            add(name, "Plume.MapSet", "PlumePinListProperties", {
+                "inputs": [pin_record(pin["name"], pin_type(pin)) for pin in values], "outputs": []}, export,
+                defaults or None)
+            wire_inputs(name, export)
+        elif cls == "NiagaraNodeFunctionCall" and plans[name].get("port"):
+            # 데이터 포트 함수 호출(PU8 전에는 컴파일러가 UnsupportedFeature — 06.12.17 Mesh 분기 전례).
+            ins = real_pins(export, "in")
+            port_class = ref_name(ins[0]["type"].get("object") or "") if ins else ""
+            if not port_class.startswith(DATA_INTERFACE_PREFIX):
+                raise ConvertError(f"{name}: port call without a data interface first pin")
+            defaults = {}
+            for pin in ins:
+                if not linked(pin):
+                    raw = pin_default(pin, pin_type(pin))
+                    if raw is not None:
+                        defaults[pin["name"]] = raw
+            add(name, "Plume.Call", "PlumeCallNodeProperties", {
+                "name": props["FunctionDisplayName"], "script": ZERO_GUID, "scriptVersion": ZERO_GUID,
+                "function": props["Signature"]["Name"], "portType": port_class[len(DATA_INTERFACE_PREFIX):],
+                "debugState": "NoDebug", "inputs": [pin_record(pin["name"], pin_type(pin)) for pin in ins],
+                "outputs": [pin_record(pin["name"], pin_type(pin)) for pin in real_pins(export, "out")]}, export,
+                defaults or None)
+            wire_inputs(name, export)
+        elif cls == "NiagaraNodeFunctionCall" and plans[name].get("inline"):
+            inline_call(name, export)
+        elif cls == "NiagaraNodeFunctionCall":
+            plan = plans[name]
+            callee = callees.find(props["FunctionScript"]["ref"])
+            dropped = set(plan.get("drop", ()))
+            retype = plan.get("retype", {})
+            ins = [pin for pin in real_pins(export, "in") if pin["name"] not in dropped]
+            outs = real_pins(export, "out")
+            for pin in real_pins(export, "in"):
+                if pin["name"] not in dropped:
+                    continue
+                if pin_type(pin) == "parameterMap":
+                    check_dropped_map(name, pin)
+                elif linked(pin):
+                    raise ConvertError(f"{name}: dropped pin {pin['name']!r} is linked")
+
+            def call_type(pin):
+                return retype.get(pin["name"]) or pin_type(pin)
+
+            # 전파(UE PropagatedStaticSwitchParameters): 호출 핀 이름 → 이 스크립트 static 이름.
+            # PropagatedName이 있으면 그 이름의 static에서 받는다(UE 전파 이름 바꿈 — 6.12.16절 Cone Angle Mode 전례).
+            propagated = {}
+            for item in props.get("PropagatedStaticSwitchParameters", []):
+                inner = item["SwitchParameter"]["name"]
+                if inner in dropped:
+                    continue
+                propagated[inner] = item.get("PropagatedName") or inner
+            defaults = {}
+            for pin in ins:
+                if linked(pin) or pin["name"] in propagated:
+                    continue
+                type_name = call_type(pin)
+                rocks_name = pin_name(name, "in", pin["name"])
+                raw = pin_default(pin, pin_type(pin))
+                if raw is None and callee["noDefault"].get(rocks_name):
                     # UE 핀의 빈 기본값 문자열은 0 값이다(피호출 기본값이 없는 필수 입력).
                     raw = zero_bytes(type_name)
                 if raw is not None:
-                    defaults[pin["name"]] = raw
+                    defaults[rocks_name] = raw
             add(name, "Plume.Call", "PlumeCallNodeProperties", {
                 "name": props["FunctionDisplayName"], "script": callee["asset"], "scriptVersion": callee["version"],
                 "function": "", "portType": "", "debugState": "NoDebug",
-                "inputs": [pin_record(pin["name"], pin_type(pin), pin["name"] in callee["statics"]) for pin in ins],
-                "outputs": [pin_record(pin["name"], pin_type(pin)) for pin in outs]}, export, defaults or None)
-            wire_inputs(name, export, skip=propagated)
-            for parameter in propagated:
-                if parameter not in statics:
-                    raise ConvertError(f"{name}: propagated {parameter!r} is not a static of this script")
-                edges.append({"from": [node_id("Static/" + parameter), "Output"], "to": [node_id(name), parameter]})
+                "inputs": [pin_record(pin_name(name, "in", pin["name"]), call_type(pin),
+                                      pin_name(name, "in", pin["name"]) in callee["statics"]) for pin in ins],
+                "outputs": [pin_record(pin_name(name, "out", pin["name"]), call_type(pin)) for pin in outs]},
+                export, defaults or None)
+            wire_inputs(name, export, skip=set(propagated) | dropped)
+            for parameter, source_static in propagated.items():
+                if source_static not in statics:
+                    raise ConvertError(f"{name}: propagated {source_static!r} is not a static of this script")
+                rocks_name = pin_name(name, "in", parameter)
+                if rocks_name not in callee["statics"]:
+                    raise ConvertError(f"{name}: propagated pin {rocks_name!r} is not a static of the callee")
+                edges.append({"from": [node_id("Static/" + source_static), "Output"], "to": [node_id(name), rocks_name]})
         else:
             raise ConvertError(f"{name}: unsupported node class {cls}")
 
@@ -465,10 +983,33 @@ def convert(spec):
                           "required": True}},
                       "layout": {"x": -400.0, "y": 120.0 * index}})
 
+    # 스크립트 변수(06.12.16절): static이 아니고 기본값 모드가 Value가 아닌 변수만 적는다(빠진 변수는 Value).
+    # binding 이름은 Binding 모드일 때만 적는다(UE는 모드를 바꿔도 binding을 지우지 않는다).
+    variables = []
+    for export in exports:
+        if export.get("class") != "NiagaraScriptVariable" or source not in (export.get("outer") or "").split("."):
+            continue
+        props = export.get("props", {})
+        mode = props.get("DefaultMode", "ENiagaraDefaultMode::Value").split("::")[-1]
+        if props.get("bIsStaticSwitch") or mode == "Value":
+            continue
+        variable = props["Variable"]
+        item = {"name": variable["name"], "type": rocks_type(variable["type"]["ClassStructOrEnum"]["ref"]),
+                "defaultMode": mode}
+        if mode == "Binding":
+            binding = (props.get("DefaultBinding") or {}).get("Name", "")
+            if not binding:
+                raise ConvertError(f"variable {variable['name']!r} is Binding without a binding name")
+            item["defaultBinding"] = binding
+        variables.append(item)
+
     graph_id = str(uuid.uuid5(NAMESPACE, prefix + "graph"))
+    version = {"id": spec["version_id"], "properties": spec["properties"]}
+    if variables:
+        version["variables"] = variables
     document = {
         "format": "rocks.plume-script-source", "formatVersion": 1, "properties": {"role": spec["role"]},
-        "version": {"id": spec["version_id"], "properties": spec["properties"]},
+        "version": version,
         "graph": {"format": "rocks.graph-document", "formatVersion": 1, "domain": "Plume", "documentFormatVersion": 1,
                   "mainGraph": graph_id,
                   "graphs": [{"id": graph_id, "role": "Main", "nodes": nodes, "edges": edges, "comments": [],

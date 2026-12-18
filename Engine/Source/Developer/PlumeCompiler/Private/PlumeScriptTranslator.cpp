@@ -605,10 +605,23 @@ bool PlumeScriptTranslator::PeekStatic(uint32 node, Name pin, int32& out) noexce
 }
 
 uint32 PlumeScriptTranslator::InputValue(uint32 node, Name pin, PlumePinTypeRef type) noexcept {
+    const uint32 value = ForwardValue(node, pin, type);
+    if (value == FrontNone || !values_[value].IsBlockedPort()) {
+        return value;
+    }
+
+    // 막힌 포트 마커를 소비하는 자리다(포트 호출은 입력을 따라가기 전에 막는다 — PUD112).
+    ReportName(PlumeCompileMessageCode::UnsupportedFeature, GraphNodeOf(node).id, pin,
+               values_[value].blockedPort);
+    return ErrorValue();
+}
+
+uint32 PlumeScriptTranslator::ForwardValue(uint32 node, Name pin, PlumePinTypeRef type) noexcept {
     const FrontSource source = ResolveSource(node, pin);
     const uint32 value = SourceValue(source, type);
-    if (value == FrontNone || values_[value].IsError() || !type.type.IsValid() ||
-        type.type == PlumeTypes::GenericNumeric || type.type == PlumeTypes::Wildcard) {
+    if (value == FrontNone || values_[value].IsError() || values_[value].IsBlockedPort() ||
+        !type.type.IsValid() || type.type == PlumeTypes::GenericNumeric ||
+        type.type == PlumeTypes::Wildcard) {
         return value;
     }
 
@@ -787,6 +800,19 @@ uint32 PlumeScriptTranslator::MakeMap(uint32 head) noexcept {
     value.isMap = true;
     value.map = head;
     return AddValue(value);
+}
+
+uint32 PlumeScriptTranslator::MakeBlockedPort(PlumeTypeId type, Name subject) noexcept {
+    ErrorValue();
+    FrontValue value;
+    value.type = type;
+    value.blockedPort = subject;
+    return AddValue(value);
+}
+
+bool PlumeScriptTranslator::IsDataPort(PlumeTypeId type) noexcept {
+    const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(type);
+    return layout != nullptr && layout->typeClass == PlumeTypeClass::DataPort;
 }
 
 bool PlumeScriptTranslator::StaticOf(uint32 value, int32& out) const noexcept {

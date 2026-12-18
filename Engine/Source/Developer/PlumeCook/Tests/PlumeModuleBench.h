@@ -38,8 +38,8 @@
 //   BenchExecution run(compiled.data);
 namespace rocks::plume_cook_test {
 
-// 엔진 원본 크기 상한이다(원본 하나 — 1 MiB).
-inline constexpr uint64 BenchMaxSourceBytes = 1024u * 1024u;
+// 엔진 원본·패키지 파일 하나의 크기 상한이다(4 MiB — Shape Location 패키지가 1 MiB를 넘는다).
+inline constexpr uint64 BenchMaxSourceBytes = 4u * 1024u * 1024u;
 // 시험 소스에서 저장소 Engine 폴더까지 걷어 낼 경로 조각
 // 수다(파일·Tests·PlumeCook·Developer·Source).
 inline constexpr uint32 BenchLevelsBelowEngine = 5;

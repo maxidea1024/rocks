@@ -1,6 +1,7 @@
 #include <PlumeTestFixtures/PlumeScriptCallTestEnv.h>
 
 #include <Base/InitializerList.h>
+#include <NodeGraph/NodeTypeRegistry.h>
 #include <PlumeSchema/PlumeAssignmentNodeProperties.generated.h>
 #include <TestSupport/Test.h>
 
@@ -885,6 +886,136 @@ TEST(PlumeCompiler_ScriptCallStaticSetDirectly) {
                       "Switch.Mode"));
 }
 
+// 막힌 포트 마커(06.12.19절 PUD112): PU8 전 dataPort 값은 메시지 없이 만들어지고, 포트 호출이 아닌
+// 소비 자리에서만 UnsupportedFeature 하나다.
+TEST(PlumeCompiler_ScriptCallBlockedPort) {
+    ScriptEnv env;
+    {
+        // 같은 MapGet의 dataPort 출력을 아무도 받지 않으면 메시지가 없다(Lathe를 끈 Cylinder 꼴).
+        ScriptDoc doc(env);
+        const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
+        const Guid get = doc.MapGet({{"Local.Info", "dataPort"}, {"Particles.Age", "float"}});
+        const Guid set = doc.MapSet({{"Particles.Age", "float"}});
+        const Guid output = doc.Output(PlumeScriptRole::ParticleUpdate);
+        doc.Connect(map, "Output", get, "Source");
+        doc.Connect(map, "Output", set, "Source");
+        doc.Connect(get, "Particles.Age", set, "Particles.Age");
+        doc.Connect(set, "Dest", output, "Source");
+        const PlumeCompiledScript compiled = CallCompile(doc, output);
+        CHECK(compiled.succeeded);
+        CHECK(compiled.messages.IsEmpty());
+    }
+
+    {
+        // StaticSwitch는 고른 경우의 마커를 그대로 넘기고, 받는 MapSet만 메시지를 낸다.
+        ScriptDoc doc(env);
+        const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
+        const Guid get = doc.MapGet({{"Local.Info", "dataPort"}});
+        PlumeStaticSwitchNodeProperties properties(env.allocator);
+        properties.switchType = PlumeStaticSwitchType::Integer;
+        properties.caseCount = static_cast<int32>(CallSwitchCases);
+        env.Pins(properties.outputs, {{"Value", "dataPort"}});
+        const Guid choose = doc.Add(PlumeNodeKind::StaticSwitch, properties);
+        const Guid set = doc.MapSet({{"Local.Copy", "dataPort"}});
+        const Guid output = doc.Output(PlumeScriptRole::ParticleUpdate);
+        doc.Connect(map, "Output", get, "Source");
+        doc.Connect(map, "Output", set, "Source");
+        doc.Connect(get, "Local.Info", choose, CallSwitchPins[0]);
+        doc.Connect(choose, "Value", set, "Local.Copy");
+        doc.Connect(set, "Dest", output, "Source");
+        const PlumeCompiledScript compiled = CallCompile(doc, output);
+        CHECK(OnlyMessage(compiled, PlumeCompileMessageCode::UnsupportedFeature, "Local.Info"));
+    }
+
+    {
+        // 맨 위 dataPort Input도 마커이고, 스크립트 호출 핀이 소비 자리다(subject 입력 이름 —
+        // 피호출 안 MapSet은 오류 값을 받아 메시지를 더하지 않는다).
+        ScriptDoc callee(env);
+        const ModuleShell shell = MakeModuleShell(callee);
+        const Guid curve = ExposedInput(callee, "Curve", "dataPort", true);
+        const Guid copy = callee.MapSet({{"Local.Copy", "dataPort"}});
+        callee.Connect(shell.map, "Output", copy, "Source");
+        callee.Connect(curve, "Output", copy, "Local.Copy");
+        callee.Connect(copy, "Dest", shell.output, "Source");
+        ScriptLibrary scripts;
+        scripts.Add(CallScriptId(1), callee);
+        ScriptDoc doc(env);
+        doc.scripts = &scripts;
+        const Guid info = doc.Input("Info", "dataPort", PlumeInputUsage::Parameter);
+        const CallStage stage =
+            CallSimpleStage(doc, "Copy", CallScriptId(1), {{"Curve", "dataPort"}});
+        doc.Connect(info, "Output", stage.call, "Curve");
+        const PlumeCompiledScript compiled = CallCompile(doc, stage.output);
+        CHECK(OnlyMessage(compiled, PlumeCompileMessageCode::UnsupportedFeature, "Info"));
+    }
+
+    {
+        // Reroute도 넘기는 자리다: Reroute→StaticSwitch→MapSet은 MapSet 메시지 하나다.
+        ScriptDoc doc(env);
+        const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
+        const Guid get = doc.MapGet({{"Local.Info", "dataPort"}});
+        const Guid reroute = doc.AddReroute();
+        PlumeStaticSwitchNodeProperties properties(env.allocator);
+        properties.switchType = PlumeStaticSwitchType::Integer;
+        properties.caseCount = static_cast<int32>(CallSwitchCases);
+        env.Pins(properties.outputs, {{"Value", "dataPort"}});
+        const Guid choose = doc.Add(PlumeNodeKind::StaticSwitch, properties);
+        const Guid set = doc.MapSet({{"Local.Copy", "dataPort"}});
+        const Guid output = doc.Output(PlumeScriptRole::ParticleUpdate);
+        doc.Connect(map, "Output", get, "Source");
+        doc.Connect(map, "Output", set, "Source");
+        doc.Connect(get, "Local.Info", reroute, nodegraph::ReroutePinIn);
+        doc.Connect(reroute, nodegraph::ReroutePinOut, choose, CallSwitchPins[0]);
+        doc.Connect(choose, "Value", set, "Local.Copy");
+        doc.Connect(set, "Dest", output, "Source");
+        const PlumeCompiledScript compiled = CallCompile(doc, output);
+        CHECK(OnlyMessage(compiled, PlumeCompileMessageCode::UnsupportedFeature, "Local.Info"));
+    }
+
+    {
+        // 쓰지 않는 dataPort 출력의 Custom 기본값 연결은 컴파일하지 않는다(Blocked — 메시지 없음).
+        ScriptDoc doc(env);
+        const PlumeCompileVariable custom[] = {PlumeCompileVariable{
+            env.Intern("Local.Info"), PlumeTypes::DataPort, PlumeDefaultMode::Custom, Name()}};
+        doc.variables = custom;
+        const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
+        const Guid curve = doc.Input("Curve", "dataPort", PlumeInputUsage::Parameter);
+        const Guid get = doc.MapGet({{"Local.Info", "dataPort"}, {"Particles.Age", "float"}});
+        const Guid set = doc.MapSet({{"Particles.Age", "float"}});
+        const Guid output = doc.Output(PlumeScriptRole::ParticleUpdate);
+        doc.Connect(map, "Output", get, "Source");
+        doc.Connect(map, "Output", set, "Source");
+        doc.Connect(curve, "Output", get, "Local.Info Default");
+        doc.Connect(get, "Particles.Age", set, "Particles.Age");
+        doc.Connect(set, "Dest", output, "Source");
+        const PlumeCompiledScript compiled = CallCompile(doc, output);
+        CHECK(compiled.succeeded);
+        CHECK(compiled.messages.IsEmpty());
+    }
+
+    {
+        // 그래프 결함 검사는 남는다: Value 항목에 연결하면 DefaultPinLinkNotCustom 하나이고, 출력은
+        // 오류 값이라 받는 MapSet이 메시지를 더하지 않는다.
+        ScriptDoc doc(env);
+        const PlumeCompileVariable value[] = {PlumeCompileVariable{
+            env.Intern("Local.Info"), PlumeTypes::DataPort, PlumeDefaultMode::Value, Name()}};
+        doc.variables = value;
+        const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
+        const Guid curve = doc.Input("Curve", "dataPort", PlumeInputUsage::Parameter);
+        const Guid get = doc.MapGet({{"Local.Info", "dataPort"}});
+        const Guid set = doc.MapSet({{"Local.Copy", "dataPort"}});
+        const Guid output = doc.Output(PlumeScriptRole::ParticleUpdate);
+        doc.Connect(map, "Output", get, "Source");
+        doc.Connect(map, "Output", set, "Source");
+        doc.Connect(curve, "Output", get, "Local.Info Default");
+        doc.Connect(get, "Local.Info", set, "Local.Copy");
+        doc.Connect(set, "Dest", output, "Source");
+        const PlumeCompiledScript compiled = CallCompile(doc, output);
+        CHECK(
+            OnlyMessage(compiled, PlumeCompileMessageCode::DefaultPinLinkNotCustom, "Local.Info"));
+    }
+}
+
 TEST(PlumeCompiler_ScriptCallPropertyErrors) {
     ScriptEnv env;
     ScriptDoc callee(env);
@@ -910,8 +1041,8 @@ TEST(PlumeCompiler_ScriptCallPropertyErrors) {
     }
 
     {
-        // 데이터 포트 맵 읽기도 데이터 포트 단계까지 UnsupportedFeature다(subject 변수 이름 —
-        // 06.12.17절 PU4f2d3).
+        // 데이터 포트 맵 읽기는 막힌 포트 마커이고, 받는 MapSet이 소비 자리라 UnsupportedFeature다
+        // (subject 변수 이름 — 06.12.19절 PUD112).
         ScriptDoc doc(env);
         const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
         const Guid get = doc.MapGet({{"Local.Info", "dataPort"}});

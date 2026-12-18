@@ -37,12 +37,6 @@ constexpr StringView NodeColorComponents[] = {"R", "G", "B", "A"};
 constexpr StringView NodeIdComponents[] = {"Index", "AcquireTag"};
 constexpr StringView NodeScalarComponent = "Value";
 
-// 데이터 포트 타입인가(포트 읽기·포트 함수는 PU7·PU8이다 — 06.12.17 PU4f2d3 Mesh 분기 자리).
-bool NodeIsDataPort(PlumeTypeId type) noexcept {
-    const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(type);
-    return layout != nullptr && layout->typeClass == PlumeTypeClass::DataPort;
-}
-
 bool NodeFindIn(Span<const StringView> names, StringView name, usize count, uint32& out) noexcept {
     for (usize index = 0; index < count && index < names.Size(); ++index) {
         if (names[index] == name) {
@@ -177,7 +171,8 @@ bool PlumeScriptTranslator::LowerReroute(uint32 node) noexcept {
         return false;
     }
 
-    AddOutput(node, outPin_, InputValue(node, inPin_, PlumePinTypeRef{}));
+    // Reroute는 값을 넘기는 자리다(막힌 포트 마커도 그대로 — 06.12.19절 PUD112).
+    AddOutput(node, outPin_, ForwardValue(node, inPin_, PlumePinTypeRef{}));
     return true;
 }
 
@@ -260,6 +255,14 @@ bool PlumeScriptTranslator::LowerInput(uint32 node) noexcept {
                   parameter ? InputValue(caller, sourcePin_,
                                          PlumePinTypeRef{PlumeTypes::ParameterMap, false})
                             : MakeMap(FrontNone));
+        return true;
+    }
+
+    // 맨 위 dataPort Input(Lathe Profile 기본값 그래프의 LatheCurve 등)은 PU8 전 막힌 포트 마커다
+    // (06.12.19절 PUD112). 컴파일 상수·모은 이름 기록보다 먼저다. 피호출 매개변수는 호출 핀
+    // 값이라(LowerFunctionInput) 메시지는 호출 자리 하나다.
+    if (!parameter && IsDataPort(type.type)) {
+        AddOutput(node, output->key, MakeBlockedPort(type.type, name.Value()));
         return true;
     }
 
@@ -407,6 +410,14 @@ uint32 PlumeScriptTranslator::MapGetOutputValue(uint32 node, Name key, PlumePinT
                                                 bool entry) noexcept {
     const Guid id = GraphNodeOf(node).id;
     const bool mapFailed = values_[map].IsError();
+    // 데이터 포트 맵 읽기는 PU8 전에는 메시지 없는 막힌 포트 마커다(subject 별칭 전 변수 이름 —
+    // 06.12.19절 PUD112). 기본값·사슬 읽기보다 먼저다: 포트 class가 없어 값을 만들 수 없고(조용히
+    // 0을 쓰지 않는다), 소비 자리가 막는다. 기본값 연결 결함(Failed)은 이미 보고했다.
+    if (IsDataPort(type.type)) {
+        return mapFailed || use == FrontDefaultUse::Failed ? ErrorValue()
+                                                           : MakeBlockedPort(type.type, key);
+    }
+
     const uint32 head = mapFailed ? FrontNone : values_[map].map;
     uint32 defaultValue = FrontNone;
     Span<const uint8> stored;
@@ -487,11 +498,6 @@ uint32 PlumeScriptTranslator::MapGetOutputValue(uint32 node, Name key, PlumePinT
     // 모드).
     recordHidden_ = DefaultPinHidden(key, ownVariable);
     if (mapFailed || name.IsNone() || use == FrontDefaultUse::Failed) {
-        value = ErrorValue();
-    } else if (NodeIsDataPort(type.type)) {
-        // 데이터 포트 맵 읽기는 PU8 전에는 막는다(subject 별칭 전 변수 이름 — 입구 평가와 읽는
-        // 자리가 같은 메시지라 하나로 합쳐진다).
-        ReportName(PlumeCompileMessageCode::UnsupportedFeature, id, key, key);
         value = ErrorValue();
     } else if (!ModeSupported(node, defaultsFrame, mode, ownMode, key, name, aliasedText, type,
                               rapidPath, head, id)) {
@@ -738,7 +744,8 @@ bool PlumeScriptTranslator::PassCase(uint32 node, uint32 chosenCase, bool resolv
         const PlumePinTypeRef declared =
             output != nullptr ? PlumePinTypeOf(output->type) : PlumePinTypeRef{};
         if (declared.type != PlumeTypes::GenericNumeric) {
-            AddOutput(node, outputs[index], InputValue(node, caseInputs[base + index], declared));
+            // 고른 경우 값을 그대로 넘긴다(막힌 포트 마커도 — 소비 자리가 막는다, PUD112).
+            AddOutput(node, outputs[index], ForwardValue(node, caseInputs[base + index], declared));
             continue;
         }
 
@@ -1186,8 +1193,9 @@ bool PlumeScriptTranslator::LowerConvert(uint32 node) noexcept {
             }
         }
 
-        NameLease outputLease;
-        const StringView outputText = NameText(output.key, outputLease);
+        // 연결의 toPin은 출력 목록 이름(표시 이름)이다. 입력과 같은 이름인 출력은 키가
+        // "<이름>#Out"이라 키와 다르다(PUD115).
+        const StringView outputText = output.displayName;
         bool failed = false;
         for (usize index = 0; index < connections.Value().Count() && !failed; ++index) {
             auto connection = connections.Value().Element(index);

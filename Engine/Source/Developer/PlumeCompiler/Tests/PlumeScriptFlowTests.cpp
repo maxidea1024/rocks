@@ -331,6 +331,50 @@ TEST(PlumeCompiler_ScriptConvertComponents) {
     }
 }
 
+TEST(PlumeCompiler_ScriptConvertSharedName) {
+    // 입력·출력이 같은 이름 "V"인 성분 재배치다(UE Convert `Vector3f` → `Vector3f` — PUD115).
+    // 출력 간선 키는 "V#Out", 연결의 toPin은 목록 이름 "V"다. 결과는 (In.Z, In.Y, In.X)다.
+    ScriptEnv env;
+    ScriptDoc doc(env);
+    PlumeConvertNodeProperties properties(env.allocator);
+    env.Pins(properties.inputs, {{"V", "vec3"}});
+    env.Pins(properties.outputs, {{"V", "vec3"}});
+    FlowConnect(env, properties, "V", "Z", "V", "X");
+    FlowConnect(env, properties, "V", "Y", "V", "Y");
+    FlowConnect(env, properties, "V", "X", "V", "Z");
+
+    const Guid convert = doc.Add(PlumeNodeKind::Convert, properties);
+    const Guid map = FlowMapInput(doc);
+    const Guid get = doc.MapGet({{"Particles.Velocity", "vec3"}});
+    const Guid set = doc.MapSet({{"Particles.Velocity", "vec3"}});
+    const Guid output = doc.Output(PlumeScriptRole::ParticleUpdate);
+    doc.Connect(map, "Output", get, "Source");
+    doc.Connect(map, "Output", set, "Source");
+    doc.Connect(get, "Particles.Velocity", convert, "V");
+    doc.Connect(convert, "V#Out", set, "Particles.Velocity");
+    doc.Connect(set, "Dest", output, "Source");
+    const PlumeScriptAttribute attributes[] = {
+        {env.Intern("Particles.Velocity"), PlumeTypes::Vec3}};
+    const PlumeCompiledScript compiled =
+        doc.Compile(output, PlumeScriptRole::ParticleUpdate, attributes);
+    REQUIRE(compiled.succeeded);
+    ScriptRun run(compiled, FlowRows);
+    for (usize row = 0; row < FlowRows; ++row) {
+        for (uint32 component = 0; component < 3; ++component) {
+            run.SetFloat("Particles.Velocity", component, row,
+                         static_cast<float>(row * 10 + component));
+        }
+    }
+
+    run.Execute();
+    for (usize row = 0; row < FlowRows; ++row) {
+        const float base = static_cast<float>(row * 10);
+        CHECK(run.OutFloat("Particles.Velocity", 0, row) == base + 2.0f);
+        CHECK(run.OutFloat("Particles.Velocity", 1, row) == base + 1.0f);
+        CHECK(run.OutFloat("Particles.Velocity", 2, row) == base);
+    }
+}
+
 TEST(PlumeCompiler_ScriptConvertInvalidComponent) {
     ScriptEnv env;
     ScriptDoc doc(env);
