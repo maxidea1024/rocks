@@ -147,8 +147,9 @@ constexpr StringView FrameStatsArgument = "--frame-stats";
 constexpr StringView PixelCheckArgument = "--pixel-check";
 // --pixel-check가 비교 대신 기준 PNG를 쓴다(D3D11 WARP·Thread lane에서 쓰고 눈으로 확인한다).
 constexpr StringView WriteReferenceArgument = "--write-reference";
-// UI 예산 측정 장면이다(Game·Editor·VirtualList — Docs/Design/UiToolkit 50.2절). 창을 띄우는
-// 하드웨어 실행이고 결과는 Saved/UiDemo/Budget에 남는다.
+// UI 예산 측정 장면이다(Game·Editor·VirtualList — Docs/Design/UiToolkit 50.2절, 그 Widget 판
+// GameWidget·EditorWidget·VirtualListWidget — 51.10절 UG6c). 창을 띄우는 하드웨어 실행이고 결과는
+// Saved/UiDemo/Budget에 남는다.
 constexpr StringView BudgetArgument = "--budget=";
 // 경우마다 잴 프레임 수다(기본 600 — 데움 120은 따로).
 constexpr StringView BudgetFramesArgument = "--budget-frames=";

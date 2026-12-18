@@ -17,6 +17,7 @@ struct ScriptEnumRecord;
 struct ScriptStructRecord;
 struct ScriptClassOps;
 struct ScriptEventOps;
+struct ScriptVirtualOps;
 struct ScriptEventBlock;
 class ScriptEventLinks;
 struct ScriptSharedModule;
@@ -715,6 +716,7 @@ public:
 private:
     friend struct detail::ScriptClassOps;
     friend struct detail::ScriptEventOps;
+    friend struct detail::ScriptVirtualOps;
     friend struct ScriptLifecycleEntry;
     friend class ScriptTypeShare;
 

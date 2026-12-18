@@ -29,6 +29,26 @@ constexpr double SceneClTiltedYaw = 30.0;
 // 공중 원근 run(44.5f절 VC6a)의 카메라 pitch·yaw(도 — 지평 가까이 본다)다.
 constexpr double SceneClAerialPitch = 8.0;
 constexpr double SceneClAerialYaw = 30.0;
+// 안개 run의 height fog(1/cm — 구름 층 몇 km에서 투과율이 0.3–0.9가 되는 값)와 색이다.
+constexpr float SceneClFogDensity = 2.0e-6f;
+constexpr float SceneClFogHeightFalloff = 2.0e-6f;
+const rocks::Vec3d SceneClFogColor = rocks::Vec3d(0.3, 0.4, 0.5);
+// 볼륨 안개 run의 원평면(cm)과 소멸 배율이다: 추적 안 run은 구름 앞(view 깊이 약 0.7–2.7 km)이
+// 원평면 앞뒤로 걸리고, 늦은 run은 구름 층(1 km) 앞에서 끝나 해석 안개가 뒤를 잇는다. 배율은 볼륨
+// 안개 투과율을 눈에 띄게(약 0.5) 만들어 지역 안개와의 합성 순서가 갈리게 한다.
+constexpr float SceneClVolumetricFogTraceDistance = 150000.0f;
+constexpr float SceneClVolumetricFogLateDistance = 60000.0f;
+constexpr float SceneClVolumetricFogExtinctionScale = 8.0f;
+// 지역 안개 볼륨(늦은 run의 카메라와 구름 층 사이 — 볼륨 안개 원평면이 가운데를 지난다)이다.
+// 반경·높이 소멸은 coverage 곱으로 합쳐지므로(UE — 둘 다 있어야 보인다) 둘 다 0보다 크게, 높이
+// falloff는 UI 하한(1 — 단위 구 안에서 거의 고르다)으로 둔다. 소멸 0.1이면 중심을 지나는 투과율이
+// 약 0.005라, 주입 run이 볼륨 안개 원평면 앞 절반을 빼도 남은 뒤 절반으로 합성 순서가 갈린다.
+const rocks::Vec3d SceneClLocalFogCenter(30000.0, 0.0, 60000.0);
+constexpr double SceneClLocalFogRadius = 30000.0;
+constexpr float SceneClLocalFogExtinction = 0.1f;
+constexpr float SceneClLocalFogHeightFalloff = 1.0f;
+const rocks::Vec3 SceneClLocalFogAlbedo(0.5f, 0.5f, 0.5f);
+const rocks::Vec3 SceneClLocalFogEmissive(0.5f, 0.2f, 0.0f);
 // 공중 원근 분리 run의 Mie fade·Rayleigh 시작·fade 거리(km — 서로 다른 0 아닌 값으로 fade 칸을
 // 본다)다.
 constexpr float SceneClAerialMieFadeKm = 3.0f;
@@ -413,7 +433,29 @@ SceneClCompareAlong(const VolumetricCloudSceneReadback& run, const rocks::Vec3d&
     return boundary ? SceneClOutcome::Boundary : SceneClOutcome::Mismatch;
 }
 
+// 기운 카메라·해로 추적 안 안개를 보는 run(Mode 1)이다.
+bool SceneClFogTilted(VolumetricCloudSceneMode mode) noexcept {
+    return mode == VolumetricCloudSceneMode::CloudFogTrace ||
+           mode == VolumetricCloudSceneMode::CloudFogAllPixel ||
+           mode == VolumetricCloudSceneMode::CloudVolumetricFogTrace ||
+           mode == VolumetricCloudSceneMode::CloudLocalFogTrace;
+}
+
+// 시간 재구성(Mode 0)으로 여러 프레임 그리는 run이다.
+bool SceneClReconstructed(VolumetricCloudSceneMode mode) noexcept {
+    return mode == VolumetricCloudSceneMode::CloudTemporal ||
+           mode == VolumetricCloudSceneMode::CloudFogLate ||
+           mode == VolumetricCloudSceneMode::CloudFogInTrace ||
+           mode == VolumetricCloudSceneMode::CloudVolumetricFogLate ||
+           mode == VolumetricCloudSceneMode::CloudLocalFogInto ||
+           mode == VolumetricCloudSceneMode::CloudLocalFogNotInto;
+}
+
 } // namespace
+
+bool VolumetricCloudSceneRayHitsBox(const rocks::Vec3d& direction) noexcept {
+    return SceneClHitsBox(direction);
+}
 
 rocks::render::RenderLightDesc VolumetricCloudSceneSun(VolumetricCloudSceneMode mode) noexcept {
     rocks::render::RenderLightDesc light;
@@ -427,7 +469,8 @@ rocks::render::RenderLightDesc VolumetricCloudSceneSun(VolumetricCloudSceneMode 
                         mode == VolumetricCloudSceneMode::CloudShadowApplied ||
                         mode == VolumetricCloudSceneMode::CloudShadowNone || opaque || surface ||
                         sky || VolumetricCloudSceneAerial(mode) ||
-                        mode == VolumetricCloudSceneMode::CloudTiltedAerialOff;
+                        mode == VolumetricCloudSceneMode::CloudTiltedAerialOff ||
+                        SceneClFogTilted(mode);
     light.direction = tilted ? SceneClTiltedToLight : SceneClToLight;
     // 장면 CS run만 castCloudShadows를 켠다(44.5d절 VC4a — 맵 없음 run 제외). 강도 0 run은 맵을
     // 만들지 않고, 적용 run은 강도 0.5다.
@@ -506,6 +549,65 @@ bool VolumetricCloudSceneSkyAo(VolumetricCloudSceneMode mode) noexcept {
            VolumetricCloudSceneSkyAoSpace(mode);
 }
 
+bool VolumetricCloudSceneFog(VolumetricCloudSceneMode mode) noexcept {
+    return SceneClFogTilted(mode) ||
+           (SceneClReconstructed(mode) && mode != VolumetricCloudSceneMode::CloudTemporal) ||
+           (VolumetricCloudSceneWithoutCloud(mode) && mode != VolumetricCloudSceneMode::NoCloud);
+}
+
+bool VolumetricCloudSceneWithoutCloud(VolumetricCloudSceneMode mode) noexcept {
+    return mode == VolumetricCloudSceneMode::NoCloud ||
+           mode == VolumetricCloudSceneMode::NoCloudFog ||
+           mode == VolumetricCloudSceneMode::NoCloudVolumetricFog ||
+           mode == VolumetricCloudSceneMode::NoCloudLocalFogInto ||
+           mode == VolumetricCloudSceneMode::NoCloudLocalFogNotInto;
+}
+
+bool VolumetricCloudSceneLocalFog(VolumetricCloudSceneMode mode) noexcept {
+    return mode == VolumetricCloudSceneMode::CloudLocalFogTrace ||
+           mode == VolumetricCloudSceneMode::CloudLocalFogNotInto ||
+           mode == VolumetricCloudSceneMode::NoCloudLocalFogNotInto ||
+           VolumetricCloudSceneLocalFogInto(mode);
+}
+
+bool VolumetricCloudSceneLocalFogInto(VolumetricCloudSceneMode mode) noexcept {
+    return mode == VolumetricCloudSceneMode::CloudLocalFogInto ||
+           mode == VolumetricCloudSceneMode::NoCloudLocalFogInto;
+}
+
+rocks::render::RenderLocalFogVolumeDesc VolumetricCloudSceneLocalFogDesc() noexcept {
+    rocks::render::RenderLocalFogVolumeDesc volume;
+    volume.location = SceneClLocalFogCenter;
+    volume.radius = SceneClLocalFogRadius;
+    volume.radialFogExtinction = SceneClLocalFogExtinction;
+    volume.heightFogExtinction = SceneClLocalFogExtinction;
+    volume.heightFogFalloff = SceneClLocalFogHeightFalloff;
+    volume.fogAlbedo = SceneClLocalFogAlbedo;
+    volume.fogEmissive = SceneClLocalFogEmissive;
+    return volume;
+}
+
+rocks::render::RenderHeightFogDesc
+VolumetricCloudSceneFogDesc(VolumetricCloudSceneMode mode) noexcept {
+    rocks::render::RenderHeightFogDesc fog;
+    fog.present = true;
+    fog.density[0] = SceneClFogDensity;
+    fog.heightFalloff[0] = SceneClFogHeightFalloff;
+    fog.height[0] = 0.0;
+    fog.inscatteringColor = SceneClFogColor;
+    fog.directionalInscatteringColor = rocks::Vec3d();
+    fog.startDistance = 0.0f;
+    fog.maxOpacity = 1.0f;
+    fog.volumetricFog = VolumetricCloudSceneLocalFog(mode) ||
+                        mode == VolumetricCloudSceneMode::CloudVolumetricFogTrace ||
+                        mode == VolumetricCloudSceneMode::CloudVolumetricFogLate ||
+                        mode == VolumetricCloudSceneMode::NoCloudVolumetricFog;
+    fog.volumetricFogDistance = SceneClFogTilted(mode) ? SceneClVolumetricFogTraceDistance
+                                                       : SceneClVolumetricFogLateDistance;
+    fog.volumetricFogExtinctionScale = SceneClVolumetricFogExtinctionScale;
+    return fog;
+}
+
 void ApplyVolumetricCloudAerialSeparated(rocks::render::RenderVolumetricCloudDesc& cloud) noexcept {
     cloud.aerialPerspectiveMieScatteringStartDistanceKm = VolumetricCloudAerialMieStartKm;
     cloud.aerialPerspectiveMieScatteringFadeDistanceKm = SceneClAerialMieFadeKm;
@@ -578,7 +680,7 @@ rocks::Rotator<double> VolumetricCloudSceneRotation(VolumetricCloudSceneMode mod
     }
 
     return mode == VolumetricCloudSceneMode::CloudTilted ||
-                   mode == VolumetricCloudSceneMode::CloudTiltedAerialOff
+                   mode == VolumetricCloudSceneMode::CloudTiltedAerialOff || SceneClFogTilted(mode)
                ? rocks::Rotator<double>(SceneClTiltedPitch, SceneClTiltedYaw, 0.0)
                : rocks::Rotator<double>(SceneClUpPitch, 0.0, 0.0);
 }
@@ -644,7 +746,7 @@ rocks::Vec3d VolumetricCloudScenePixelRay(const VolumetricCloudSceneReadback& ru
 }
 
 rocks::uint32 VolumetricCloudSceneRenderTargetMode(VolumetricCloudSceneMode mode) noexcept {
-    return mode == VolumetricCloudSceneMode::CloudTemporal ? 0u : 1u;
+    return SceneClReconstructed(mode) ? 0u : 1u;
 }
 
 rocks::uint32 VolumetricCloudSceneFrames(VolumetricCloudSceneMode mode) noexcept {
@@ -656,8 +758,7 @@ rocks::uint32 VolumetricCloudSceneFrames(VolumetricCloudSceneMode mode) noexcept
         return SceneClSkyCaptureFrames;
     }
 
-    return mode == VolumetricCloudSceneMode::CloudTemporal ? VolumetricCloudSceneTemporalFrames
-                                                           : 1u;
+    return SceneClReconstructed(mode) ? VolumetricCloudSceneTemporalFrames : 1u;
 }
 
 float VolumetricCloudSceneShadowWeight(VolumetricCloudSceneMode mode) noexcept {

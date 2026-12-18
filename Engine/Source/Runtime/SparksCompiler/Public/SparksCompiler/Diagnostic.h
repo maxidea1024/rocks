@@ -96,6 +96,8 @@ enum class DiagnosticCode : uint16 {
     InvalidService = 325,
     UnknownMember = 326,
     BaseCall = 327,
+    AbstractNotImplemented = 328,
+    InterfaceAlreadyImplemented = 329,
     TypeMismatch = 401,
     NotCallable = 402,
     ArgumentCount = 403,

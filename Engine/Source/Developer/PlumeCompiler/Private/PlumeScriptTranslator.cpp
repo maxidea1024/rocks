@@ -74,7 +74,8 @@ PlumeScriptTranslator::PlumeScriptTranslator(const PlumeScriptCompileRequest& re
       entries_(allocator), implicit_(allocator), moduleAliased_(allocator),
       defaultSites_(allocator), ignoredDefaults_(allocator), stack_(allocator),
       codeVariables_(allocator), codeMapWrites_(allocator), codeWork_(allocator),
-      codeValues_(allocator), codePinNames_(allocator) {
+      codeValues_(allocator), codePinNames_(allocator), history_(allocator), walked_(allocator),
+      walkTouches_(allocator) {
     NamePool& names = request.registry.Names();
     sourcePin_ = TranslatorFindName(names, PlumeSourcePinName);
     destPin_ = TranslatorFindName(names, PlumeDestPinName);
@@ -178,23 +179,13 @@ PlumeScriptTranslator::Translate(const PlumeDataSetLayout& layout,
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    while (!stack_.IsEmpty() && !outOfMemory_) {
-        const uint32 node = stack_.Last();
-        pendingNode_ = FrontNone;
-        lowering_ = node;
-        if (LowerNode(node) || pendingNode_ == FrontNone) {
-            nodes_[node].state = FrontNodeState::Done;
-            static_cast<void>(stack_.TryPopBack());
-            continue;
-        }
-
-        nodes_[pendingNode_].state = FrontNodeState::Visiting;
-        if (!stack_.TryPushBack(pendingNode_)) {
-            outOfMemory_ = true;
-        }
+    RunStack(0);
+    lowering_ = FrontNone;
+    // 모으기 번역은 맵 히스토리 표를 걷는다(마지막 번역의 호출 입구 평가 — 06.12.17 PU4f2d1b).
+    if (collect_ && !outOfMemory_) {
+        static_cast<void>(WalkHistory());
     }
 
-    lowering_ = FrontNone;
     if (!outOfMemory_) {
         ReportMissingEmitterRefs();
     }
@@ -256,7 +247,9 @@ uint32 PlumeScriptTranslator::MessageFrame(Guid node) const noexcept {
         return FrontNone;
     }
 
-    const uint32 current = lowering_ != FrontNone ? nodes_[lowering_].frame : 0;
+    const uint32 current = messageFrame_ != FrontNone ? messageFrame_
+                           : lowering_ != FrontNone   ? nodes_[lowering_].frame
+                                                      : 0;
     if (node == Guid() || NodeIndex(current, node) >= 0) {
         return current;
     }
@@ -514,7 +507,12 @@ bool PlumeScriptTranslator::FindStoredValue(uint32 node, Name pin, Span<const ui
     return false;
 }
 
-FrontSource PlumeScriptTranslator::ResolveSource(uint32 node, Name pin) noexcept {
+bool PlumeScriptTranslator::NodeDisabled(uint32 node) const noexcept {
+    return GraphNodeOf(node).enableState == nodegraph::NodeEnableState::Disabled;
+}
+
+FrontSource PlumeScriptTranslator::ResolveSource(uint32 node, Name pin,
+                                                 bool throughDisabled) noexcept {
     uint32 current = node;
     Name currentPin = pin;
     const uint32 frame = nodes_[node].frame;
@@ -544,7 +542,7 @@ FrontSource PlumeScriptTranslator::ResolveSource(uint32 node, Name pin) noexcept
         }
 
         const nodegraph::GraphNode& sourceNode = GraphNodeOf(static_cast<uint32>(source));
-        if (sourceNode.enableState != nodegraph::NodeEnableState::Disabled) {
+        if (sourceNode.enableState != nodegraph::NodeEnableState::Disabled || !throughDisabled) {
             return FrontSource{FrontSource::Kind::Node, static_cast<uint32>(source), edge->fromPin};
         }
 

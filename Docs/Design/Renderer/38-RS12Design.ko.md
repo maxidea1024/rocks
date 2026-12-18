@@ -194,7 +194,7 @@
   - **구현 기록(개정 331).** 머티리얼 원문의 목록 값은 쉼표 목록 텍스트(`"usage.vertexInputs": "StaticMesh,SkinnedMesh"`)다. JSON 배열은 값 텍스트가 아니라 거부되고, 괄호는 이름에 들어가 등록되지 않은 정점 입력이 된다. 결과: 네 형식 모두 투명 기둥 픽셀 967, 두 경로 색 어긋남 0.
   - **RS12 끝.** 남은 후속: 조각 view(skin 레코드 넘침 — RS12d 측정 뒤), skin cache(compute), 컴포넌트 경로 시연(최종 화면).
 
-#### 38.5e RS12e 천 정점 입력 SkinnedMeshCloth(개정 445 — 천 CX8b)
+#### 38.5e RS12e 천 정점 입력 SkinnedMeshCloth(개정 445 — 천 CX8b, 개정 448 — RS12e2 구현 기록)
 
 [천 시뮬레이션](../ClothSimulation/05-Render.ko.md) 5.2절 요청 CXR1의 구현 설계다. 렌더 세션이 동의해(2026-12-18) 물리 세션이 구현한다. 식은 천 14.2절 CPU 참조 `ApplyClothToRenderVertices`(UE 정점 팩토리 천 갈래)이고, GPU 결과는 그 함수와 대조한다.
 
@@ -222,7 +222,7 @@
    - 갱신은 그 인스턴스의 천 자료 전체를 바꾼다. 빈 `data`면 천을 끈다(천 섹션은 skin만). 갱신이 없는 프레임은 직전 값을 현재·이전으로 쓴다(skin pose 규칙과 같음). 처음 받은 dataIndex와 teleport는 이전 = 현재다. teleport는 그 프레임 동안 유지한다(같은 프레임 뒤 갱신도 이전 = 새 값 — 변환 teleport 규칙과 같음).
    - 거부(그 갱신 전체 — Error, 계약 위반 수): skinned가 아님, 메시에 천 섹션이 없음, 메시 천 섹션에 없는 dataIndex·중복, positions·normals 길이가 다르거나 그 dataIndex 섹션의 `requiredSimVertices`보다 작음, 유한하지 않은 값(위치·법선·행렬·blendWeight·worldScale).
    - 결과 LOD 판정(결과 LOD ≠ 그리는 LOD면 보내지 않음 — 천 5.2절)은 보내는 쪽(CX8c 컴포넌트) 몫이다. 렌더러 메시는 LOD 하나라 LOD를 모른다.
-   - `IsSkinMoving`은 이번 프레임 천 갱신이 있고 이전 ≠ 현재(위치·법선·행렬 중 하나)여도 참이다. 갱신은 `ShapeFrame`을 올리고 `HasSceneChanges`도 참이다(PathTracing 누적 무효화 — pose와 같음).
+   - `IsSkinMoving`은 이번 프레임 천 갱신이 있고 이전 ≠ 현재(위치·법선·행렬 중 하나)여도 참이다. 값이 바뀐 갱신(자료 구성·직전 현재와 다른 값·섞기 무게·world scale)만 `ShapeFrame`을 올리고 `HasSceneChanges`도 그때만 참이다(PathTracing 누적 무효화 — 천 CX8c가 매 packet 보내므로 목록 유무로 판단하지 않는다, 천 14.3절).
 5. **프레임 자료**(`BuildSkinRecords` 확장 — `ClothFrameData`).
    - 천 섹션(skinned 행 × 메시 천 섹션)마다 레코드 묶음 2원소를 행 레코드 뒤에 붙인다. 머리 복사본(x·y·z는 행 머리와 같음, w = 천 머리 원소 또는 -1)과 천 머리(정수값 float — 현재 quad, 이전 quad, `firstVertex`, 이전 stride quad 수 1·3)다. 그 섹션 dataIndex의 자료가 없으면 w = -1(skin만)이다.
    - 그리기는 `SkinRecordOf(row, section)`으로 묶음 머리를 받는다(천 섹션이 아니면 행 레코드). 천 섹션 정점 입력은 w를 천 머리로만 읽는다(morph 없음 — UE).
@@ -275,6 +275,23 @@
 - WorldIntegration: `MakeSkinnedClothRenderSections`(`MakeSkinnedMeshRenderDesc` 뒤 — 그 함수가 desc를 새로 채운다)를 메시 렌더 캐시가 부른다. 모든 정점이 skin만인 천 섹션의 `requiredSimVertices`는 1이다(메시 표가 0을 거부하므로 — 천 결과 정점 하나 이상이면 된다).
 - `HasSceneChanges`의 `clothUpdates`는 `Renderer.cpp`라 RS12e2로 옮겼다(렌더 VC6b push 전 편집 금지 파일).
 - 시험: `RenderMeshTable_ClothSectionsAreValidated`, `RenderScene_ClothUpdates`, `ClothRecords_SectionBlocksAndJobs`(Renderer), `WorldIntegration_SkinnedClothRenderSections`.
+
+**구현 기록 RS12e2(천 CX8b2, 2026-12-18, 개정 448 — 렌더 VC6b 리뷰 반영 447·VC6c 세부 446과 같은 때라 다음 번호).**
+
+- 셰이더: `Skinning/ClothDeform.rsf`(`ClothDeformCompute`)가 CPU 참조 `ClothRenderDeformVertex`를 옮겼다. 매핑은 uint 16개(위치·법선·tangent 무게중심 12, 번호 uint16 넷을 uint 둘에, weight 1, 채움 1)로 읽는다. 천 영향이 아닌 영향은 건너뛴다(UE·CPU처럼 — 그 매핑 값이 유한하지 않아도 섞이지 않는다). w_t = 0 정점은 값을 곱하지 않고 0을 고른다. 정점 입력은 `SkinnedMeshClothVertexInput.rsh`(`STATIC_MESH_SKINNED`·`STATIC_MESH_CLOTH`)이고 `StaticMeshVertexFetch.rsh`가 `STATIC_MESH_CLOTH`일 때 `SV_VertexID`를 더하고 위치·이전 위치·기저를 섞는다(MORPH와 함께면 `#error`). 천 결과는 `SkinnedMeshSkinning.rsh`의 `ClothPositionOf`·`ClothBasisOf`가 읽는다. 머리 w가 음수면 quad 0을 읽고 0을 고른다(곱하지 않음 — 버린 작업의 초기화 안 된 값이 NaN이어도 섞이지 않는다).
+- 셰이더 타입·이름: `ClothDeformComputeType`(이름 `ClothMappings`·`ClothSimData`·`ClothVerticesOut`, 그룹 64), `ClothDeformConstants`(`Name = "ClothDeform"`, RootConstants), `SceneResources::clothVertices`, 정점 입력 `SkinnedMeshClothVertexInputName`(MaterialSchema 같은 이름)이다. 엔진 타입 134, 정점 입력 넷이다.
+- 쿠킹 유도: `MeshTypeHooks`가 원본 LOD 하나라도 `clothBindings`가 있으면 `SkinnedMeshCloth` 태그를 낸다(쿠킹 `clothSections`의 원천 — 에디터 객체에는 쿠킹 LOD가 없다). 암시 StaticMesh 규칙에 천 입력을 넣었다.
+- 렌더러:
+  - `BuildClothRecords`는 `BuildSkinRecords` 뒤, skin 자료 올리기 전이다. 결과는 멤버 `frameCloth_`(프레임마다 다시 채움)와 `frameClothReady_`다. Unsupported면 Error 한 번 뒤 그 프레임 천 섹션을 그리지 않는다.
+  - `ClothSimData`는 RGBA32Float로 올린다. `ClothVertices`는 `CreateUintBuffer`(원소 `vertexElements`)이고 작업마다 dispatch 하나다(`AddClothDeformPasses`). pass가 없으면 0 대체 buffer다. 대체는 quad 셋(uint 12)이라 천 결과 없는 섹션의 VS 읽기도 범위 안이다.
+  - 섹션을 빼는 경우: 파이프라인이 없으면 Error 한 번 뒤 모든 천 섹션을 뺀다. 매핑 버퍼가 준비되지 않았으면 메시 상태 보고 뒤 그 섹션을 뺀다. 매핑 view를 만들지 못하면(OutOfMemory 제외) Error 한 번 뒤 그 섹션을 뺀다(리뷰 반영 — 프레임 실패로 키우지 않음).
+  - 그리기 레코드는 `SkinRecordOf(row, mesh, section)`이다. 천 섹션은 천 묶음만 쓰고(`frameCloth_.records` 이진 검색 — 없으면 NoSkinRecord, 행 레코드로 대체하지 않음) morph가 준비되지 않아 지운 행 레코드와는 무관하다(천 섹션은 morph를 쓰지 않는다 — UE도 그린다).
+  - pass 고르기: 위치 전용(depth·velocity·그림자·Wireframe)은 `depthClothShaders_` 등이고, 머티리얼 pass는 `MaterialGpu::cloth`다. 없으면 엔진 기본 머티리얼(Warning 한 번)이다. 엔진 기본 머티리얼 묶음은 `usedWithMaterials` 입력 전부라 천 pass도 있다.
+  - 자원 자리는 `ClothVerticesSlot` 6이다(`MeshPassBindingNames`). `morphDeltasView`를 선언하던 pass 접근 열 곳과 구름·안개 voxel화의 장면 buffer 목록 셋에 천 결과 view를 더했다.
+- `HasSceneChanges`: `RenderScene::ClothChangeFrame()`(값이 바뀐 천 갱신이 `ShapeFrame`을 올린 마지막 프레임)이 이번 프레임이면 PathTracing 누적을 무효화한다. 천 목록 유무는 보지 않는다.
+- UE와 다른 점(리뷰 확인, 결정 7 그대로): UE는 기저 행렬 셋째 줄까지(쌍법선 `cross(Z_c, X_c)·부호` 포함) 섞는다. Rocks는 섞은 T·N에서 B = cross(N′, T′)·부호를 다시 만든다(정점 입력 기저가 T·N·부호만 나른다). 0 < w_t < 1에서 B가 조금 다르다(법선은 같다). RS12e3 대조는 GBuffer A 법선이라 영향이 없고, 대조 머티리얼은 법선 맵을 쓰지 않는다.
+- GLES 자원 수(개정 443 방식 — GLES31_PC `sampledTextures`를 3으로 낮춘 캐시 없는 쿠킹의 오류 문구): 천 VS(depth·base·GBuffer·그림자·velocity·Wireframe·voxel)는 정점 단계 텍스처 단위 4(instanceData·instanceIndices·skinData·clothVertices — morph VS와 같다, morph VS는 clothVertices 대신 morphDeltas), 반투명 VS는 6이다(상한 16 — 머티리얼 VS 텍스처 몫 10 이상). 천 변형 CS는 2(매핑·시뮬레이션 자료)이고 쓰기 image 하나다.
+- 확인: 바뀐 시험(`RendererShaders_*` 13, `MeshTypeHooks_SkeletalMeshTags`, `MaterialCook_SkinnedUsageImpliesStaticMesh`·`UsageDerivationRealMeshes`, `RenderScene_ClothUpdates` — ClothChangeFrame·무효화, `ClothRecords_*`, `PathTracing_*`, `RenderScene_Skinned`·`Morph`)이 통과했다. 캐시 없는 쿠킹(엔진 Windows 형식 셋, Sandbox TestContent 형식 넷 — 395개 쿠킹·재사용 0)이 오류 없이 끝났다. GPU 결과와 CPU 참조의 대조는 RS12e3(장면 W)이다.
 
 #### 38.5f 이후
 

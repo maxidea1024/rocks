@@ -1,8 +1,8 @@
-#include "PrefabGraphStage.h"
+#include <Prefab/PrefabGraphStage.h>
 #include <Core/Diagnostics/Log.h>
 
 // 원형 부분 그래프 함께 올리기다(Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 E5).
-namespace rocks::prefab_graph_stage {
+namespace rocks {
 
 namespace {
 
@@ -212,4 +212,4 @@ Result<uint32> PrefabGraphStage::RemovedReferences(uint32 node) const noexcept {
     return Result<uint32>::Success(count);
 }
 
-} // namespace rocks::prefab_graph_stage
+} // namespace rocks

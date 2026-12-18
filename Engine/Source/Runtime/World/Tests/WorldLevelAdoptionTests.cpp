@@ -620,6 +620,106 @@ TEST(LevelAdoption_WhilePlaying) {
     REQUIRE(world.Shutdown());
 }
 
+namespace {
+
+// 레벨 listener 기록이다(알림 때 Actor 상태·조명 자료 id·listener 안 추가·제거 결과도 적는다).
+struct LevelEvents {
+    static void Record(void* owner, World& world, ObjectHandle level, LevelChange change) noexcept {
+        auto* events = static_cast<LevelEvents*>(owner);
+        if (change == LevelChange::Adopted) {
+            ++events->adopted;
+        } else {
+            ++events->removing;
+        }
+
+        events->level = level;
+        auto state = world.GetActorState(events->watched);
+        events->watchedState = state ? state.Value() : ActorState::PendingDestroy;
+        auto lighting = world.GetLevelLightingData(level);
+        events->lighting = lighting ? lighting.Value() : AssetId{};
+        auto added = world.AddLevelListener(&Record, nullptr);
+        events->addBusy = !added && added.Error() == ErrorCode::Busy;
+        auto removed = world.RemoveLevelListener(&Record, owner);
+        events->removeBusy = !removed && removed.Error() == ErrorCode::Busy;
+    }
+
+    uint32 adopted = 0;
+    uint32 removing = 0;
+    ObjectHandle level;
+    ObjectHandle watched;
+    ActorState watchedState = ActorState::PendingDestroy;
+    AssetId lighting;
+    bool addBusy = false;
+    bool removeBusy = false;
+};
+
+constexpr uint64 LightingDataIdHigh = 0x1167D47A00000001ull;
+constexpr AssetId LevelLightingId{Guid{LightingDataIdHigh, 1}};
+
+} // namespace
+
+// Docs/Design/Ignis 14.6.6절: 레벨 listener는 편입 확정 뒤·Actor 시작 앞(Adopted)과 첫 파괴 요청
+// (Removing)에서 한 번씩 불리고, CreateLevel·Shutdown 정리는 알리지 않는다. 편입 옵션의 조명 자료
+// id는 Level 레코드에 남아 GetLevelLightingData로 돌아온다.
+TEST(LevelAdoption_LevelListenerAndLightingData) {
+    AdoptionFixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    LevelEvents events;
+    CHECK(world.AddLevelListener(nullptr, &events).Error() == ErrorCode::InvalidArgument);
+    REQUIRE(world.AddLevelListener(&LevelEvents::Record, &events));
+    CHECK(world.AddLevelListener(&LevelEvents::Record, &events).Error() ==
+          ErrorCode::AlreadyExists);
+
+    // 원본 Level은 CreateLevel이라 알림이 없고 조명 자료가 비었다.
+    LoadedGraph graph;
+    REQUIRE(BuildLoadedGraph(fixture, graph));
+    CHECK(events.adopted == 0);
+    LoadedGraph other;
+    REQUIRE(BuildLoadedGraph(fixture, other));
+    REQUIRE(world.BeginPlay());
+
+    LevelAdoptOptions options = InstanceOptions(fixture.Instance());
+    options.lightingData = LevelLightingId;
+    events.watched = graph.actorA;
+    REQUIRE(world.AdoptLevel(Move(graph.root), Move(options)));
+    CHECK(events.adopted == 1);
+    CHECK(events.removing == 0);
+    CHECK(events.level == graph.level);
+    // Actor 시작 앞이다(편입은 확정 — 조명 자료 id가 이미 보인다).
+    CHECK(events.watchedState == ActorState::Constructed);
+    CHECK(events.lighting == LevelLightingId);
+    CHECK(events.addBusy);
+    CHECK(events.removeBusy);
+    auto lighting = world.GetLevelLightingData(graph.level);
+    CHECK(lighting && lighting.Value() == LevelLightingId);
+
+    events.watched = other.actorA;
+    REQUIRE(world.AdoptLevel(Move(other.root), InstanceOptions(fixture.Instance())));
+    CHECK(events.adopted == 2);
+    CHECK(events.lighting.IsNull());
+    auto none = world.GetLevelLightingData(other.level);
+    CHECK(none && none.Value().IsNull());
+
+    // 첫 파괴 요청에서 한 번, Actor 파괴를 넣기 전이다.
+    events.watched = graph.actorA;
+    REQUIRE(world.DestroyLevel(graph.level));
+    CHECK(events.removing == 1);
+    CHECK(events.level == graph.level);
+    CHECK(events.watchedState == ActorState::Initialized);
+    REQUIRE(world.DestroyLevel(graph.level));
+    CHECK(events.removing == 1);
+    REQUIRE(world.Settle());
+    CHECK(world.GetLevelLightingData(graph.level).Error() == ErrorCode::StaleHandle);
+
+    // Shutdown 정리는 알리지 않는다.
+    REQUIRE(world.Shutdown());
+    CHECK(events.removing == 1);
+    REQUIRE(world.RemoveLevelListener(&LevelEvents::Record, &events));
+    CHECK(world.RemoveLevelListener(&LevelEvents::Record, &events).Error() == ErrorCode::NotFound);
+}
+
 // 영속 Entity ID(Docs/Design/WorldEditing.ko.md 2.2·2.3절): Spawn 발급·이어받기, 살아 있는 값과
 // 겹친 이어받기 거부, 파괴 요청 때 색인에서 빠져 같은 값으로 다시 만들 수 있음.
 TEST(EntityId_SpawnIssuesInheritsAndForgetsOnDestroyRequest) {

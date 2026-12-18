@@ -137,7 +137,8 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     }
 
     if (inputs.lightData.IsNull() || inputs.shadowAtlas.IsNull() ||
-        inputs.aerialPerspective.IsNull() || inputs.aerialPerspectiveSeparated.IsNull()) {
+        inputs.aerialPerspective.IsNull() || inputs.aerialPerspectiveSeparated.IsNull() ||
+        inputs.volumetricFogIntegrated.IsNull()) {
         return ResultType::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -245,6 +246,9 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     parameters->aerialPerspectiveSeparated.texture = inputs.aerialPerspectiveSeparated;
     accesses.Texture(inputs.aerialPerspective, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.aerialPerspectiveSeparated, graphics::ResourceAccess::SrvGraphics);
+    // 추적 안 볼륨 안개(44.5f절 VC6b)다.
+    parameters->volumetricFogIntegrated.texture = inputs.volumetricFogIntegrated;
+    accesses.Texture(inputs.volumetricFogIntegrated, graphics::ResourceAccess::SrvGraphics);
 
     if (!sceneParameters.systemTextures.perlinNoiseGradient.texture.IsNull()) {
         accesses
@@ -258,7 +262,8 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     const GraphBufferView sceneBuffers[] = {sceneParameters.sceneResources.instanceData.view,
                                             sceneParameters.sceneResources.instanceIndices.view,
                                             sceneParameters.sceneResources.skinData.view,
-                                            sceneParameters.sceneResources.morphDeltas.view};
+                                            sceneParameters.sceneResources.morphDeltas.view,
+                                            sceneParameters.sceneResources.clothVertices.view};
     for (const GraphBufferView buffer : sceneBuffers) {
         if (!buffer.IsNull()) {
             accesses.BufferView(buffer, graphics::ResourceAccess::SrvGraphics);
@@ -450,7 +455,8 @@ Result<RendererGpu::VolumetricCloudShadowOutputs> RendererGpu::AddVolumetricClou
         const GraphBufferView sceneBuffers[] = {sceneParameters.sceneResources.instanceData.view,
                                                 sceneParameters.sceneResources.instanceIndices.view,
                                                 sceneParameters.sceneResources.skinData.view,
-                                                sceneParameters.sceneResources.morphDeltas.view};
+                                                sceneParameters.sceneResources.morphDeltas.view,
+                                                sceneParameters.sceneResources.clothVertices.view};
         for (const GraphBufferView buffer : sceneBuffers) {
             if (!buffer.IsNull()) {
                 accesses.BufferView(buffer, graphics::ResourceAccess::SrvGraphics);

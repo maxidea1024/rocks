@@ -494,6 +494,17 @@ void ScriptHost::TruncateBindings(usize count) noexcept {
     }
 }
 
+// name의 마지막 '.' 자리다(없으면 NotFound — 가상 호출 묶음 이름 `Owner.Method`, 33.8.14).
+usize VirtualMemberDot(StringView name) noexcept {
+    for (usize at = name.ByteCount(); at > 0; --at) {
+        if (name.Data()[at - 1] == '.') {
+            return at - 1;
+        }
+    }
+
+    return StringView::NotFound;
+}
+
 // 에셋 클래스 대상 객체 참조 멤버의 거부 사유다(25장 29.9절 a2b-D1 — 에셋 값은 World Registry
 // 객체가 아니다).
 constexpr const char* AssetObjectReference =
@@ -1197,6 +1208,28 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
 
         out.id = eventBindings_.Size();
         out.eventKey = EventKeyOf(*eventBindings_[eventBindings_.Size() - 1]);
+        return Out::Success(out);
+    }
+    case sparks::BytecodeRefKind::VirtualFunction: {
+        // 가상 호출(33.8.14): 이름만 기억하고 대상은 실행 때 수신자 클래스 사슬에서 고른다(Sparks
+        // 클래스는 링크 뒤 등록된다). 서술자 모양 대조는 VM이 대상 함수와 한다.
+        if (virtualSink_ == nullptr) {
+            return refuse(ErrorCode::Unsupported,
+                          "virtual calls need a Sparks runtime to pick the target (no virtual "
+                          "sink is set on the host)");
+        }
+
+        const usize dot = VirtualMemberDot(request.name);
+        if (dot == StringView::NotFound || dot + 1 == request.name.ByteCount()) {
+            return refuse(ErrorCode::InvalidArgument,
+                          "a virtual call reference needs an 'Owner.Method' name");
+        }
+
+        if (auto pushed = bindings_.TryPushBack(Move(binding)); !pushed) {
+            return Out::Failure(pushed.Error());
+        }
+
+        out.id = bindings_.Size() - 1;
         return Out::Success(out);
     }
     case sparks::BytecodeRefKind::Literal:
@@ -2858,6 +2891,20 @@ sparks::VmFaultKind ScriptHost::MakeLiteral(sparks::VmHostCall& call) noexcept {
 
     const Binding& literal = bindings_[call.Binding()];
     return literal.make(literal.provider, literal.providerValue, call);
+}
+
+sparks::VmFaultKind ScriptHost::ResolveVirtual(sparks::VmHostCall& call, uint64 receiver,
+                                               sparks::VmVirtualTarget& target) noexcept {
+    if (call.Binding() >= bindings_.Size() ||
+        bindings_[call.Binding()].kind != sparks::BytecodeRefKind::VirtualFunction ||
+        virtualSink_ == nullptr) {
+        return sparks::VmFaultKind::ContractViolation;
+    }
+
+    const StringView name = bindings_[call.Binding()].name;
+    const usize dot = VirtualMemberDot(name); // 묶을 때 있음을 봤다
+    const StringView member(name.Data() + dot + 1, name.ByteCount() - dot - 1);
+    return virtualSink_(virtualContext_, call, receiver, name, member, target);
 }
 
 bool ScriptHost::IsA(uint64 handle, uint64 type) noexcept {

@@ -1,8 +1,15 @@
+#include "WarningCapture.h"
+
 #include <Core/Memory/SystemAllocator.h>
+#include <Object/ConstructionContext.h>
+#include <Object/PropertyPath.h>
+#include <ObjectSerialization/ObjectGraph.h>
 #include <TestSupport/Test.h>
 #include <UiCore/Styles/MetricStyles.h>
 #include <UiWidget/Controls/ButtonWidget.generated.h>
 #include <UiWidget/Lists/ListViewWidget.generated.h>
+#include <UiWidget/Lists/TileViewWidget.generated.h>
+#include <UiWidget/Lists/WidgetListRowHeightMode.generated.h>
 #include <UiFramework/Controls/Button.h>
 
 namespace rocks::ui {
@@ -95,6 +102,147 @@ TEST(UiWidget_ListScrollBarProperties) {
           element.GetScrollbarPadding().z == 3.0f && element.IsScrollbarShown());
     list->SetShowScrollbar(false);
     CHECK(!element.IsScrollbarShown());
+}
+
+// 줄 높이 방식(51.10절 UG6c 5항)은 만든 목록과 살아 있는 목록 모두에 가고, 여러 열 타일 보기는
+// Measured를 받지 않는다.
+TEST(UiWidget_ListRowHeightModeReachesTheViewAndTilesRefuseMeasured) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration modules(types, allocator);
+    REQUIRE(RegisterWidgetTypes(modules));
+    ObjectRegistry objects(allocator, types, {0x554957, 35});
+    const auto access = objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    auto listRef = objects.NewObject<ListViewWidget>(access, GeneratedType<ListViewWidget>::Id());
+    auto tileRef = objects.NewObject<TileViewWidget>(access, GeneratedType<TileViewWidget>::Id());
+    REQUIRE(listRef && tileRef);
+    auto listBorrow = objects.ResolveForWrite<ListViewWidget>(access, listRef.Value().Handle());
+    auto tileBorrow = objects.ResolveForWrite<TileViewWidget>(access, tileRef.Value().Handle());
+    REQUIRE(listBorrow && tileBorrow);
+    auto* list = listBorrow.Value().Get().Value();
+    auto* tile = tileBorrow.Value().Get().Value();
+    const auto noItems = [&objects](ListViewWidget& widget) noexcept {
+        return widget.UseObjectItems(
+            objects, ListViewWidget::CreateEntry::CreateLambda([](Allocator& storage) noexcept {
+                return SharedPtr<Element>::TryMake(storage, storage);
+            }),
+            ListViewWidget::BindEntry::CreateLambda(
+                [](Element&, ObjectHandle) noexcept { return Result<void>::Success(); }));
+    };
+    REQUIRE(noItems(*list));
+    REQUIRE(noItems(*tile));
+    CHECK(list->RowHeightMode() == ListRowHeightMode::Fixed);
+    REQUIRE(list->SetRowHeightMode(ListRowHeightMode::Measured));
+    CHECK(tile->SetRowHeightMode(ListRowHeightMode::Measured).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(tile->RowHeightMode() == ListRowHeightMode::Fixed);
+    CHECK(list->SetRowHeightMode(static_cast<ListRowHeightMode>(7)).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(list->RowHeightMode() == ListRowHeightMode::Measured);
+    auto view = list->TakeElement(objects);
+    REQUIRE(view);
+    auto& element = StaticElementCast<ListView>(*view.Value());
+    CHECK(element.RowHeightMode() == ListRowHeightMode::Measured);
+    REQUIRE(list->SetRowHeightMode(ListRowHeightMode::Fixed));
+    CHECK(element.RowHeightMode() == ListRowHeightMode::Fixed);
+    auto tileView = tile->TakeElement(objects);
+    REQUIRE(tileView);
+    CHECK(StaticElementCast<ListView>(*tileView.Value()).RowHeightMode() ==
+          ListRowHeightMode::Fixed);
+}
+
+namespace {
+
+// 항목 없는 객체 목록으로 둔다(Element를 만들 수 있게).
+bool UseNoRowHeightItems(ObjectRegistry& objects, ListViewWidget& widget) noexcept {
+    return static_cast<bool>(widget.UseObjectItems(
+        objects, ListViewWidget::CreateEntry::CreateLambda([](Allocator& storage) noexcept {
+            return SharedPtr<Element>::TryMake(storage, storage);
+        }),
+        ListViewWidget::BindEntry::CreateLambda(
+            [](Element&, ObjectHandle) noexcept { return Result<void>::Success(); })));
+}
+
+} // namespace
+
+// 줄 높이 방식(51.10절 UG6c 7항)은 저장·복원되고 Element를 다시 만들어도 남는다. setter를 거치지
+// 않고 여러 열 타일 보기에 들어간 Measured는 Fixed로 읽고 한 번 알린다.
+TEST(UiWidget_ListRowHeightModeSurvivesSaveLoadAndRebuild) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration modules(types, allocator);
+    REQUIRE(RegisterWidgetTypes(modules));
+    ObjectRegistry source(allocator, types, {0x554957, 36});
+    ObjectRegistry target(allocator, types, {0x554957, 37});
+    Array<uint8> bytes(allocator);
+    {
+        const auto access = source.OwnerAccess();
+        ObjectAccessScope scope(access);
+        auto made = source.NewObject<ListViewWidget>(access, GeneratedType<ListViewWidget>::Id());
+        REQUIRE(made);
+        auto borrow = source.ResolveForWrite<ListViewWidget>(access, made.Value().Handle());
+        REQUIRE(borrow);
+        REQUIRE(borrow.Value().Get().Value()->SetRowHeightMode(ListRowHeightMode::Measured));
+        auto saved = SaveObjectGraph(allocator, source, access, made.Value().Handle());
+        REQUIRE(saved);
+        bytes = Move(saved.Value());
+    }
+
+    {
+        const auto access = target.OwnerAccess();
+        ObjectAccessScope scope(access);
+        auto loaded = LoadObjectGraph(allocator, target, types, access, bytes.View());
+        REQUIRE(loaded);
+        auto borrow = target.ResolveForWrite<ListViewWidget>(access, loaded.Value().Handle());
+        REQUIRE(borrow);
+        auto* list = borrow.Value().Get().Value();
+        CHECK(list->RowHeightMode() == ListRowHeightMode::Measured);
+        REQUIRE(UseNoRowHeightItems(target, *list));
+        for (int round = 0; round < 2; ++round) {
+            list->ReleaseElements();
+            auto view = list->TakeElement(target);
+            REQUIRE(view);
+            CHECK(StaticElementCast<ListView>(*view.Value()).RowHeightMode() ==
+                  ListRowHeightMode::Measured);
+        }
+
+        list->ReleaseElements();
+    }
+
+    const auto access = target.OwnerAccess();
+    ObjectAccessScope scope(access);
+    // 손으로 고친 애셋처럼 공개 전 객체의 초기값으로 넣는다(staged 쓰기는 ReadOnly·setter를 거치지
+    // 않는다 — Object/PathTarget.h).
+    ObjectHandle handle{};
+    {
+        ConstructionContext construction(target, access);
+        auto staged = construction.Create<TileViewWidget>(GeneratedType<TileViewWidget>::Id());
+        REQUIRE(staged);
+        handle = staged.Value();
+        const PathTarget stagedTile = PathTarget::Staged(construction, handle);
+        PropertyPathBuffer path;
+        REQUIRE(ParsePropertyPath(target, access, stagedTile, "rowHeightMode", path));
+        FieldValue value(allocator);
+        value.kind = ValueKind::Enum;
+        value.type = GeneratedType<WidgetListRowHeightMode>::Id();
+        value.signedInteger = static_cast<int64>(WidgetListRowHeightMode::Measured);
+        REQUIRE(PathWrite(target, access, stagedTile, path.View(), value));
+        REQUIRE(construction.Commit());
+    }
+
+    auto borrow = target.ResolveForWrite<TileViewWidget>(access, handle);
+    REQUIRE(borrow);
+    auto* tile = borrow.Value().Get().Value();
+    CHECK(tile->RowHeightMode() == ListRowHeightMode::Measured);
+    REQUIRE(UseNoRowHeightItems(target, *tile));
+    test::WarningCapture warnings;
+    REQUIRE(warnings.started);
+    auto view = tile->TakeElement(target);
+    REQUIRE(view);
+    CHECK(StaticElementCast<ListView>(*view.Value()).RowHeightMode() == ListRowHeightMode::Fixed);
+    CHECK(warnings.UiWarnings() == 1);
+    tile->ReleaseElements();
 }
 
 } // namespace rocks::ui

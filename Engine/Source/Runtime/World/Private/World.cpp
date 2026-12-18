@@ -161,9 +161,9 @@ World::World(Allocator& allocator, TypeRegistry& types, const WorldDesc& desc) n
       regenerationListeners_(allocator),
       worldSettingsType_(desc.worldSettingsType != TypeId{} ? desc.worldSettingsType
                                                             : ObjectTypeIdOf<WorldSettings>()),
-      worldSettingsListeners_(allocator), gcBudget_(desc.gcBudget), gcScheduler_(desc.gcScheduler),
-      settings_(desc.settings), tags_(desc.tags), collisionProfiles_(allocator),
-      gcSchedule_(desc.gcSchedule) {
+      worldSettingsListeners_(allocator), levelListeners_(allocator), gcBudget_(desc.gcBudget),
+      gcScheduler_(desc.gcScheduler), settings_(desc.settings), tags_(desc.tags),
+      collisionProfiles_(allocator), gcSchedule_(desc.gcSchedule) {
     kind_ = desc.kind;
     outer_ = desc.outerSubsystems;
     registryPolicyConflict_ = desc.objects.policy.worldOnlyCreationKey != nullptr;
@@ -635,8 +635,8 @@ Result<void> World::EndPlay(EndPlayReason reason) noexcept {
     ChangeTermination termination(*this);
     state_ = WorldState::EndingPlay;
     // 모든 Actor를 그 이유로 정리 대기에 넣고 바로 정리한다(프레임 밖이므로 안전 지점을 기다리지
-    // 않는다 — WorldSettings는 마지막, DestroyAllActors). LevelScript가 생기면 Level마다
-    // LevelScript를 먼저 넣는다(LD8 — DestroyLevel과 같은 규칙).
+    // 않는다 — Level마다 레벨 스크립트가 먼저, WorldSettings는 마지막, DestroyAllActors — LD8,
+    // DestroyLevel과 같은 규칙).
     DestroyAllActors(reason);
     {
         HookScope hooks(*this);

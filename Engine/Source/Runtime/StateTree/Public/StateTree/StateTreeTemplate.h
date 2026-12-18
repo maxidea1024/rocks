@@ -1,0 +1,144 @@
+#pragma once
+
+#include <Base/Guid.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Text/String.h>
+#include <Core/Text/StringView.h>
+#include <Object/ObjectHandle.h>
+#include <StateTree/Runtime/StateTreeRuntimeNode.h>
+#include <StateTree/StateTreeCompactFrame.h>
+#include <StateTree/StateTreeCompactState.h>
+#include <StateTree/StateTreeCompactTransition.h>
+#include <StateTree/StateTreeInstanceValue.h>
+#include <StateTree/StateTreeTypes.h>
+
+namespace rocks {
+
+// StateTree 에셋 하나의 불변 실행 사본이다(UE UStateTree의 컴파일 결과 — Docs/Design/StateTree
+// 3.8절). BuildStateTreeTemplate가 만들고 SharedPtr<const StateTreeTemplate>으로 나눈다. 에셋
+// 객체를 쥐지 않는다(Asset은 같은 에셋 판정용 handle이다).
+//
+// 사용 예:
+//   auto built = BuildStateTreeTemplate(assets, access, tree, allocator);
+//   if (!built) { return Result<void>::Failure(built.Error()); }
+//   const StateTreeTemplate& templ = *built.Value();
+//   const StateTreeCompactState& root = templ.States()[StateTreeStateHandle::Root().index];
+//
+// 스레드: 만든 뒤 바뀌지 않으므로 여러 스레드가 함께 읽는다.
+class ROCKS_STATETREE_API StateTreeTemplate {
+public:
+    // id → 번호 표 원소다(id 순).
+    struct IdEntry {
+        Guid id;
+        uint16 index = 0;
+    };
+
+    explicit StateTreeTemplate(Allocator& allocator) noexcept;
+    ~StateTreeTemplate() noexcept;
+    StateTreeTemplate(const StateTreeTemplate&) = delete;
+    StateTreeTemplate& operator=(const StateTreeTemplate&) = delete;
+
+    // 상태 배열이다(번호 = StateTreeStateHandle::index).
+    Span<const StateTreeCompactState> States() const noexcept {
+        return states_.View();
+    }
+
+    Span<const StateTreeCompactTransition> Transitions() const noexcept {
+        return transitions_.View();
+    }
+
+    Span<const StateTreeCompactFrame> Frames() const noexcept {
+        return frames_.View();
+    }
+
+    // 실행 노드 수와 번호 index의 노드다(번호 순: evaluator → 전역 task → 상태 task → 상태마다
+    // enter condition·전환 condition). index가 범위 밖이면 Fatal이다.
+    usize NodeCount() const noexcept {
+        return nodes_.Size();
+    }
+
+    const StateTreeRuntimeNode& Node(usize index) const noexcept;
+
+    uint16 EvaluatorsBegin() const noexcept {
+        return evaluatorsBegin_;
+    }
+
+    uint16 EvaluatorsNum() const noexcept {
+        return evaluatorsNum_;
+    }
+
+    uint16 GlobalTasksBegin() const noexcept {
+        return globalTasksBegin_;
+    }
+
+    uint16 GlobalTasksNum() const noexcept {
+        return globalTasksNum_;
+    }
+
+    // 전역 task 완료 mask(bit 0부터)와 완료 방식이다.
+    uint32 CompletionGlobalTasksMask() const noexcept {
+        return completionGlobalTasksMask_;
+    }
+
+    StateTreeTaskCompletionType CompletionGlobalTasksControl() const noexcept {
+        return completionGlobalTasksControl_;
+    }
+
+    // instance 기본값 표다(노드 InstanceTemplateIndex·상태 parameterTemplateIndex 번호). 앞
+    // GlobalInstanceDataNum개가 전역 자리 기본값이다.
+    Span<const StateTreeInstanceValue> InstanceTemplates() const noexcept {
+        return instanceTemplates_.View();
+    }
+
+    uint16 GlobalInstanceDataNum() const noexcept {
+        return globalInstanceDataNum_;
+    }
+
+    // id로 찾는다(없으면 무효). 컴파일이 id가 비지 않고 겹치지 않음을 보장한다.
+    StateTreeStateHandle FindState(const Guid& id) const noexcept;
+    StateTreeIndex16 FindNode(const Guid& id) const noexcept;
+    StateTreeIndex16 FindTransition(const Guid& id) const noexcept;
+
+    // 에셋 이름(로그)과 에셋 handle(같은 에셋 판정)이다.
+    StringView AssetName() const noexcept {
+        return assetName_.View();
+    }
+
+    ObjectHandle Asset() const noexcept {
+        return asset_;
+    }
+
+    // 실행에 태그 사전이 필요한지다(SRD6 — SR1c 태그 시작 상태가 켠다).
+    bool NeedsTagDictionary() const noexcept {
+        return needsTagDictionary_;
+    }
+
+private:
+    friend class StateTreeCompiler;
+
+    Array<StateTreeCompactState> states_;
+    Array<StateTreeCompactTransition> transitions_;
+    Array<StateTreeCompactFrame> frames_;
+    Array<UniquePtr<StateTreeRuntimeNode>> nodes_;
+    Array<StateTreeInstanceValue> instanceTemplates_;
+    Array<IdEntry> stateIds_;
+    Array<IdEntry> nodeIds_;
+    Array<IdEntry> transitionIds_;
+    // 노드 이름 글자다(노드 NodeName이 가리킨다).
+    String text_;
+    String assetName_;
+    ObjectHandle asset_;
+    uint32 completionGlobalTasksMask_ = 0;
+    uint16 evaluatorsBegin_ = 0;
+    uint16 evaluatorsNum_ = 0;
+    uint16 globalTasksBegin_ = 0;
+    uint16 globalTasksNum_ = 0;
+    uint16 globalInstanceDataNum_ = 0;
+    StateTreeTaskCompletionType completionGlobalTasksControl_ = StateTreeTaskCompletionType::Any;
+    bool needsTagDictionary_ = false;
+};
+
+} // namespace rocks

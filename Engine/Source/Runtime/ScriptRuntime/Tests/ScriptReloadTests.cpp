@@ -537,6 +537,73 @@ fn Step(): int {
 }
 )";
 
+// 가상 호출 reload(41장 33.8.14 — 구현 리뷰 should 1·4)다: Lib의 Root가 Tick에서 `open fn Step`을
+// CALLV로 부르고, Main의 Leaf가 재정의(base 호출 포함), Plain은 물려받는다. v2는 Root.Step 본문만,
+// MainV2는 Leaf.Step 본문만, MainV3는 Leaf에 필드를 더하고(R2 revision) Step 본문을 바꾼다.
+constexpr StringView VirtualLibV1 = R"(open class Root : Actor {
+    var Score: int = 0;
+
+    on Tick() {
+        Score = Step();
+    }
+
+    open fn Step(): int {
+        return 1;
+    }
+}
+)";
+
+constexpr StringView VirtualLibV2 = R"(open class Root : Actor {
+    var Score: int = 0;
+
+    on Tick() {
+        Score = Step();
+    }
+
+    open fn Step(): int {
+        return 2;
+    }
+}
+)";
+
+constexpr StringView VirtualMainV1 = R"(import Lib;
+
+class Leaf : Root {
+    override fn Step(): int {
+        return base.Step() + 10;
+    }
+}
+
+class Plain : Root {
+}
+)";
+
+constexpr StringView VirtualMainV2 = R"(import Lib;
+
+class Leaf : Root {
+    override fn Step(): int {
+        return base.Step() + 30;
+    }
+}
+
+class Plain : Root {
+}
+)";
+
+constexpr StringView VirtualMainV3 = R"(import Lib;
+
+class Leaf : Root {
+    var Extra: int = 5;
+
+    override fn Step(): int {
+        return base.Step() + 40;
+    }
+}
+
+class Plain : Root {
+}
+)";
+
 constexpr TypeId CounterType{0, 0x701};
 constexpr TypeId SpecialType{0, 0x702};
 constexpr TypeId MarkerType{0, 0x703};
@@ -559,6 +626,25 @@ constexpr TypeId ToneType{0, 0x709};
 constexpr Guid ShineId{0, 0x720};
 constexpr Guid GemGlintId{0, 0x721};
 constexpr Guid GlintAId{0, 0x722};
+
+constexpr TypeId VirtualLeafType{0, 0x70b};
+constexpr TypeId VirtualPlainType{0, 0x70c};
+constexpr Guid VirtualScoreId{0, 0x730};
+
+constexpr StringView VirtualManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Lib.Root", "id": "0000000000000000000000000000070a", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Lib.Root.Score", "id": "00000000000000000000000000000730", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Leaf", "id": "0000000000000000000000000000070b", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Plain", "id": "0000000000000000000000000000070c", "aliases": [], "retired": false }
+] })json";
+
+constexpr StringView VirtualExtraManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Lib.Root", "id": "0000000000000000000000000000070a", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Lib.Root.Score", "id": "00000000000000000000000000000730", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Leaf", "id": "0000000000000000000000000000070b", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Leaf.Extra", "id": "00000000000000000000000000000731", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Plain", "id": "0000000000000000000000000000070c", "aliases": [], "retired": false }
+] })json";
 
 constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Main.Counter", "id": "00000000000000000000000000000701", "aliases": [], "retired": false },
@@ -1257,6 +1343,84 @@ TEST(ScriptReload_SharedRuntimesJoin) {
                           "runtime with ScriptTypeShare::ReloadModules"));
     REQUIRE(owner.Tick(a));
     CHECK(owner.Score(a) == 221);
+}
+
+// 가상 호출과 본문 reload(41장 33.8.14): 기반 모듈(Lib)만 바꾸면 기반 기록의 메서드 표가 새 모듈로
+// 다시 만들어져 물려받은 Plain과 Leaf의 base 호출이 새 Root.Step을 쓰고, 파생 모듈(Main)만 바꾸면
+// Leaf 재정의가 새 본문이다. 다른 모듈 파생의 기록은 그대로 둔 채 기반 기록의 모듈만 바뀐다.
+TEST(ScriptReload_VirtualCallsFollowBodies) {
+    SystemAllocator allocator;
+    Scene scene(allocator);
+    REQUIRE(scene.Prepare());
+    Program first(allocator, scene, VirtualLibV1, VirtualMainV1, VirtualManifest);
+    Program lib(allocator, scene, VirtualLibV2, VirtualMainV1, VirtualManifest);
+    Program main(allocator, scene, VirtualLibV2, VirtualMainV2, VirtualManifest);
+    REQUIRE(first.built && lib.built && main.built);
+    Bench bench(allocator, scene);
+    REQUIRE(bench.Start(first));
+    const ObjectHandle leaf = bench.Spawn(VirtualLeafType);
+    const ObjectHandle plain = bench.Spawn(VirtualPlainType);
+    REQUIRE(!leaf.IsNull() && !plain.IsNull());
+    REQUIRE(bench.Tick(leaf) && bench.Tick(plain));
+    CHECK(bench.Field(leaf, VirtualScoreId) == 11);
+    CHECK(bench.Field(plain, VirtualScoreId) == 1);
+
+    REQUIRE(Applied(bench.Reload(lib), bench));
+    REQUIRE(bench.Tick(leaf) && bench.Tick(plain));
+    CHECK(bench.Field(leaf, VirtualScoreId) == 12);
+    CHECK(bench.Field(plain, VirtualScoreId) == 2);
+
+    auto local = bench.Reload(main);
+    REQUIRE(Applied(local, bench));
+    CHECK(local.Value().modules == 1);
+    REQUIRE(bench.Tick(leaf) && bench.Tick(plain));
+    CHECK(bench.Field(leaf, VirtualScoreId) == 32);
+    CHECK(bench.Field(plain, VirtualScoreId) == 2);
+}
+
+// 가상 호출과 R2 revision: Leaf에 필드를 더한 reload 뒤 같은 객체의 가상 호출이 새 기록(새
+// Leaf.Step) 으로 간다.
+TEST(ScriptReload_VirtualCallsAfterRevision) {
+    SystemAllocator allocator;
+    Scene scene(allocator);
+    REQUIRE(scene.Prepare());
+    Program first(allocator, scene, VirtualLibV1, VirtualMainV1, VirtualManifest);
+    Program field(allocator, scene, VirtualLibV1, VirtualMainV3, VirtualExtraManifest);
+    REQUIRE(first.built && field.built);
+    Bench bench(allocator, scene);
+    REQUIRE(bench.Start(first));
+    const ObjectHandle leaf = bench.Spawn(VirtualLeafType);
+    REQUIRE(!leaf.IsNull());
+    REQUIRE(bench.Tick(leaf));
+    CHECK(bench.Field(leaf, VirtualScoreId) == 11);
+    const uint32 revision = bench.CurrentRevision(leaf);
+    REQUIRE(Applied(bench.Reload(field), bench));
+    CHECK(bench.CurrentRevision(leaf) > revision);
+    REQUIRE(bench.Tick(leaf));
+    CHECK(bench.Field(leaf, VirtualScoreId) == 41);
+}
+
+// 함께 쓰는 등록(ScriptTypeShare): 등록 runtime과 합류 runtime이 같은 클래스의 가상 호출을 각자의
+// 모듈로 푼다(합류는 본문만 다른 build — Root.Step 2).
+TEST(ScriptReload_VirtualCallsSharedRuntimes) {
+    SystemAllocator allocator;
+    Scene scene(allocator);
+    REQUIRE(scene.Prepare());
+    Program first(allocator, scene, VirtualLibV1, VirtualMainV1, VirtualManifest);
+    Program body(allocator, scene, VirtualLibV2, VirtualMainV1, VirtualManifest);
+    REQUIRE(first.built && body.built);
+    ScriptTypeShare share(allocator, scene.types);
+    Bench owner(allocator, scene, &share);
+    REQUIRE(owner.Start(first));
+    Bench joined(allocator, scene, &share, 2);
+    REQUIRE(joined.Start(body));
+    const ObjectHandle a = owner.Spawn(VirtualLeafType);
+    const ObjectHandle b = joined.Spawn(VirtualLeafType);
+    REQUIRE(!a.IsNull() && !b.IsNull());
+    REQUIRE(owner.Tick(a));
+    REQUIRE(joined.Tick(b));
+    CHECK(owner.Field(a, VirtualScoreId) == 11);
+    CHECK(joined.Field(b, VirtualScoreId) == 12);
 }
 
 // 할당 실패 전수: reload의 n번째 할당이 실패하면 OutOfMemory와 이전 revision 그대로(옛 Step —

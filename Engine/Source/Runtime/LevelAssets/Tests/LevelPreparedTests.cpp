@@ -2,21 +2,38 @@
 #include <Core/Memory/UniquePtr.h>
 #include <LevelAssets/LevelAdopt.h>
 #include <LevelAssets/LevelBody.h>
+#include <Object/ClassRef.h>
+#include <Object/InstancedStruct.h>
 #include <TestSupport/Test.h>
+#include <World/Actor.generated.h>
+#include <World/Component.generated.h>
 #include <World/Level.generated.h>
+#include <World/LevelScript.generated.h>
+#include <World/LevelScript.h>
+#include <World/Private/LevelGraphTestAccess.h>
 #include <World/World.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
+#include <WorldTestFixtures/LevelScriptFixture.generated.h>
+#include <WorldTestFixtures/LevelScriptFixture.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
+#include <WorldTestFixtures/SaveFixture.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
 // 편입 전 본문 준비 시험이다(Docs/Design/WorldSettings 4.4절 1 — WT2): PrepareLevelBody가 Commit·
 // 검사 뒤 World 생성 허가를 놓고 편입 전 Level을 PreparedLevel로 주며(예약하면 그 WorldSettings가
 // 유효 것), AdoptPreparedLevel의 편입 결과가 AdoptLevelBody와 같고, 편입하지 않고 놓으면 GC가
 // 회수한다. 쿠킹 본문 검사의 WorldSettings 위반은 CorruptData, 편집 World 수리는 없는 것을 만들고,
-// 게임 World 수리는 InvalidArgument다(허가는 모두 놓인다).
+// 게임 World 수리는 InvalidArgument다(허가는 모두 놓인다). 레벨 스크립트는 배치 펼치기·참조
+// 되살리기 뒤에 깨어난다(Docs/Design/LevelScript 11.5절 — 펼친 Actor가 먼저 켜진다). 레벨 스크립트
+// 규칙 위반 본문은 쿠킹 본문 검사에서 CorruptData다(11.8절).
 using namespace rocks;
+using world_fixture::LevelScriptTrace;
+using world_fixture::PlainLevelScript;
 using world_fixture::SaveActor;
+using world_fixture::SavePlacement;
+using world_fixture::TraceActor;
+using world_fixture::TraceLevelScript;
 namespace level_prepared_tests_file {
 
 namespace {
@@ -121,6 +138,110 @@ struct TypesScope {
     ModuleRegistration modules;
     bool registered = false;
 };
+
+// 배치 hook 기록이다: 부른 수, 그때 레벨 스크립트 상태, 펼친 Actor.
+struct ScriptPlacementProbe {
+    LevelScriptTrace* trace = nullptr;
+    uint32 calls = 0;
+    bool sawConstructed = false;
+    ObjectHandle expanded;
+};
+
+// 원소마다 TraceActor 하나를 펼친다(지연 spawn으로 기록할 곳을 먼저 잇는다).
+Result<uint32> SpawnTraceActors(World& world, ObjectHandle level, Span<const uint32> elements,
+                                void* user) noexcept {
+    ScriptPlacementProbe& probe = *static_cast<ScriptPlacementProbe*>(user);
+    ++probe.calls;
+    const ObjectHandle script = world.GetLevelScript(level);
+    auto state = world.GetActorState(script);
+    probe.sawConstructed = !script.IsNull() && state && state.Value() == ActorState::Constructed;
+    uint32 failed = 0;
+    for (usize index = 0; index < elements.Size(); ++index) {
+        SpawnParams params;
+        params.level = level;
+        auto made = world.SpawnActorDeferred<TraceActor>(params);
+        if (!made) {
+            ++failed;
+            continue;
+        }
+
+        (void)world.With<TraceActor>(
+            made.Value(), [&](TraceActor& value) noexcept { value.trace = probe.trace; });
+        if (!world.FinishSpawning(made.Value())) {
+            ++failed;
+            continue;
+        }
+
+        probe.expanded = made.Value();
+    }
+
+    return Result<uint32>::Success(failed);
+}
+
+// 편집 World의 CreateLevel에 TraceActor 하나·레벨 스크립트(TraceLevelScript)·배치 원소 하나를 두고
+// 편집 구성으로 인코딩한다.
+bool EncodeScriptSource(SystemAllocator& allocator, TypeRegistry& types,
+                        LevelBodyEncodeResult& body) noexcept {
+    UniquePtr<World> source = MakeWorld(allocator, types, WorldKind::Editor, 11);
+    if (source.Get() == nullptr) {
+        return false;
+    }
+
+    auto level = source->CreateLevel("Map");
+    if (!level) {
+        return false;
+    }
+
+    SpawnParams params;
+    params.level = level.Value();
+    if (!source->SpawnActor<TraceActor>(params) ||
+        !source->SetLevelScript(level.Value(), ClassRef<LevelScript>::Of<TraceLevelScript>())) {
+        return false;
+    }
+
+    InstancedStruct<> element;
+    if (!element.Emplace<SavePlacement>(types, allocator)) {
+        return false;
+    }
+
+    Array<InstancedStruct<>> placements(allocator);
+    if (!placements.TryPushBack(Move(element)) ||
+        !source->SetLevelPlacements(level.Value(), Move(placements))) {
+        return false;
+    }
+
+    return EncodeLevelBody(allocator, source->Objects(), types, source->Access(), level.Value(),
+                           LevelSaveConfig::Editor, body)
+               .IsOk() &&
+           source->Shutdown().IsOk();
+}
+
+// 편집 World의 CreateLevel에 레벨 스크립트(PlainLevelScript)를 두고 levelScript 필드를 비워 편집
+// 구성으로 인코딩한다(편집 경로가 만들지 못하는 본문 — 필드가 null인데 레벨 스크립트가 하나, LD5).
+bool EncodeUnnamedScriptSource(SystemAllocator& allocator, TypeRegistry& types,
+                               LevelBodyEncodeResult& body) noexcept {
+    UniquePtr<World> source = MakeWorld(allocator, types, WorldKind::Editor, 14);
+    if (source.Get() == nullptr) {
+        return false;
+    }
+
+    auto level = source->CreateLevel("Map");
+    if (!level) {
+        return false;
+    }
+
+    auto script =
+        source->SetLevelScript(level.Value(), ClassRef<LevelScript>::Of<PlainLevelScript>());
+    if (!script ||
+        !detail::LevelGraphTestAccess::SetLevelScript(*source, level.Value(), ObjectHandle{})) {
+        return false;
+    }
+
+    return EncodeLevelBody(allocator, source->Objects(), types, source->Access(), level.Value(),
+                           LevelSaveConfig::Editor, body)
+               .IsOk() &&
+           source->Shutdown().IsOk();
+}
 
 } // namespace
 
@@ -371,6 +492,93 @@ TEST(LevelPackage_WorldSettingsPrepareChecks) {
         stage.Value().Reset();
         REQUIRE(world->Shutdown());
     }
+}
+
+// AdoptPreparedLevel은 레벨 스크립트를 미뤄 편입하고 배치 펼치기·참조 되살리기 뒤에 깨운다: 배치
+// hook 때 레벨 스크립트는 Constructed이고, 배치 Actor와 펼친 Actor가 모두 레벨 스크립트 OnAwake보다
+// 먼저 켜지며, 레벨 스크립트 OnEnable은 그 둘을 켜진 것으로 본다. 편입 뒤 레벨 스크립트는
+// Initialized다.
+TEST(LevelPackage_LevelScriptWakesAfterPlacements) {
+    SystemAllocator allocator;
+    TypesScope scope(allocator);
+    REQUIRE(scope.registered);
+    TypeRegistry& types = scope.types;
+    LevelBodyEncodeResult body(allocator);
+    REQUIRE(EncodeScriptSource(allocator, types, body));
+    UniquePtr<World> world = MakeWorld(allocator, types, WorldKind::Game, 12);
+    REQUIRE(world.Get() != nullptr);
+    REQUIRE(world->BeginPlay());
+    LevelScriptTrace trace;
+    ScriptPlacementProbe probe;
+    probe.trace = &trace;
+    LevelPlacementHooks hooks;
+    hooks.spawn = &SpawnTraceActors;
+    hooks.user = &probe;
+    REQUIRE(world->BindLevelPlacementHooks(GeneratedType<SavePlacement>::Id(), hooks));
+    {
+        auto stage = Stage(allocator, types, *world, body);
+        REQUIRE(stage);
+        auto prepared = PrepareLevelBody(allocator, *world, *stage.Value());
+        REQUIRE(prepared);
+        stage.Value().Reset();
+        const ObjectHandle level = prepared.Value().Level();
+        // 0번은 WorldSettings, 1번은 배치 TraceActor, 2번은 레벨 스크립트다.
+        const ObjectHandle placed = ActorAt(*world, level, 1);
+        const ObjectHandle script = ActorAt(*world, level, 2);
+        REQUIRE(world->With<TraceActor>(placed,
+                                        [&](TraceActor& value) noexcept { value.trace = &trace; }));
+        REQUIRE(world->With<TraceLevelScript>(
+            script, [&](TraceLevelScript& value) noexcept { value.trace = &trace; }));
+
+        auto adopted = AdoptPreparedLevel(*world, Move(prepared.Value()));
+        REQUIRE(adopted);
+        CHECK(adopted.Value().failedActors == 0 && adopted.Value().failedPlacements == 0);
+        CHECK(world->GetLevelScript(level) == script);
+        CHECK(probe.calls == 1 && probe.sawConstructed);
+        REQUIRE(!probe.expanded.IsNull());
+        const usize scriptAwake = trace.Find(script, LevelScriptTrace::Event::Awake);
+        REQUIRE(scriptAwake != LevelScriptTrace::NotFound);
+        CHECK(trace.Find(placed, LevelScriptTrace::Event::Enable) < scriptAwake);
+        CHECK(trace.Find(probe.expanded, LevelScriptTrace::Event::Enable) < scriptAwake);
+        auto seen = world->With<TraceLevelScript>(
+            script, [](TraceLevelScript& value) noexcept { return value.enabledSeen; });
+        CHECK(seen && seen.Value() == 2);
+        auto state = world->GetActorState(script);
+        CHECK(state && state.Value() == ActorState::Initialized);
+    }
+
+    REQUIRE(world->Shutdown());
+}
+
+// 쿠킹 본문 검사는 레벨 스크립트 규칙도 본다(Docs/Design/LevelScript 11.8절): levelScript 필드를
+// 비운 본문(레벨 스크립트가 actors에 하나)은 CorruptData이고 World에 Level이 남지 않으며, 만든
+// 객체는 GC가 회수하고 허가는 놓인다.
+TEST(LevelPackage_LevelScriptCookedLoadRejects) {
+    SystemAllocator allocator;
+    TypesScope scope(allocator);
+    REQUIRE(scope.registered);
+    TypeRegistry& types = scope.types;
+    LevelBodyEncodeResult body(allocator);
+    REQUIRE(EncodeUnnamedScriptSource(allocator, types, body));
+    UniquePtr<World> world = MakeWorld(allocator, types, WorldKind::Game, 13);
+    REQUIRE(world.Get() != nullptr);
+    const usize levels = LevelCount(*world);
+    REQUIRE(world->Objects().Collect(world->Access()));
+    const uint32 live = world->Objects().Stats().liveObjects;
+    {
+        auto stage = Stage(allocator, types, *world, body);
+        REQUIRE(stage);
+        LevelBodyAdoptChecks checks;
+        checks.cookedLoad = true;
+        CHECK(PrepareLevelBody(allocator, *world, *stage.Value(), {}, checks).Error() ==
+              ErrorCode::CorruptData);
+        stage.Value().Reset();
+    }
+
+    CHECK(world->ExternalCreationPermits() == 0 && LevelCount(*world) == levels);
+    REQUIRE(world->Objects().Collect(world->Access()));
+    CHECK(world->Objects().Stats().liveObjects == live);
+    REQUIRE(world->Shutdown());
 }
 
 } // namespace level_prepared_tests_file

@@ -1170,34 +1170,6 @@ TEST(SparksBytecodeFile_AllocationFailureEverywhere) {
     CHECK(failures > 0);
 }
 
-// 컴파일러가 표에서 빼는 두 경로(41장 33.8.10): IR-D14 interface를 다시 쓴 class는 같은 function
-// ID의 재정의 항목만 남기고(Again — b2의 S0329가 이 모듈을 거부하게 된다), 엔진 함수가 interface를
-// 구현하면 싣지 않는다(Strider — b2의 S0324 확장). 두 경우 모두 verifier를 지난다.
-TEST(SparksBytecodeFile_ClassNativeSkips) {
-    SystemAllocator allocator;
-    Array<uint8> file(allocator);
-    REQUIRE(CompileFile(allocator, file, R"(class Again : Pawn, IScore {
-    override fn Score(): int { return 2; }
-    override fn Signal() {}
-}
-
-class Strider : Walker, IGreet {}
-)",
-                        NativeSchema));
-    BytecodeModule loaded(allocator);
-    BytecodeRejection rejection;
-    REQUIRE(ReadBytecodeFile(file.View(), loaded, rejection));
-    CHECK(VerifyBytecode(loaded).error == BytecodeLoadError::None);
-    StringBuilder<8192> dump(allocator);
-    REQUIRE(AppendBytecodeDump(dump, loaded));
-    StringBuilder<512> summary(allocator);
-    REQUIRE(AppendNativeSummary(dump.View(), summary));
-    CHECK(summary.View() == StringView("Again\n"
-                                       "  override 000b 0c01 Again.Score\n"
-                                       "  override 000b 0b02 Again.Signal\n"
-                                       "Strider\n"));
-}
-
 // 엔진 재정의·interface 구현 표(형식 21 — ScriptRuntime 41장 33.8.2): 컴파일러가 싣는 항목, 왕복,
 // 덤프, verifier 거부(범위·종류·ID·본문·function 중복·CALLN 참조 종류)와 읽기 거부(종류·채움 byte).
 TEST(SparksBytecodeFile_ClassNativeTable) {

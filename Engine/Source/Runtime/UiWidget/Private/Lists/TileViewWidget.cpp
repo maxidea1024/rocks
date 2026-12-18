@@ -26,6 +26,10 @@ Result<void> TileViewWidget::SetTileWidth(float width, bool stretchToFill) noexc
     return Result<void>::Success();
 }
 
+bool TileViewWidget::SupportsMeasuredRows() const noexcept {
+    return false;
+}
+
 void TileViewWidget::ApplyProperties(Element& element, PropertyApplyReport& report) noexcept {
     ListViewWidget::ApplyProperties(element, report);
     // 직접 편집한 폭(0 이하·무한대)은 setter를 거치지 않으므로 여기서 거부된다.

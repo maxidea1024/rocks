@@ -79,6 +79,22 @@ bool SameClothBone(const RenderSkinBone& left, const RenderSkinBone& right) noex
     return true;
 }
 
+// 두 벡터 열이 값까지 같은가다(천 갱신 바뀜 — 14.3절).
+bool SameClothVectors(Span<const Vec3> left, Span<const Vec3> right) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.Size(); ++index) {
+        if (left[index].x != right[index].x || left[index].y != right[index].y ||
+            left[index].z != right[index].z) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 } // namespace
 
 RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
@@ -509,8 +525,10 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
             continue;
         }
 
-        ApplyClothUpdate(update, frame);
-        MarkShapeDirty(update.id.slot.index, frame);
+        if (ApplyClothUpdate(update, frame)) {
+            MarkShapeDirty(update.id.slot.index, frame);
+            clothChangeFrame_ = frame;
+        }
     }
 
     for (const RenderInstanceFlagsUpdate& update : changes.flagUpdates) {
@@ -757,8 +775,24 @@ const char* RenderScene::ClothUpdateViolation(const RenderClothUpdate& update,
     return nullptr;
 }
 
-void RenderScene::ApplyClothUpdate(const RenderClothUpdate& update, uint64 frame) noexcept {
+bool RenderScene::ApplyClothUpdate(const RenderClothUpdate& update, uint64 frame) noexcept {
     RowCloth& cloth = cloths_[update.id.slot.index];
+    // 직전 현재와 비교한 바뀜이다(구성·값·행렬·섞기 무게·world scale — 천 14.3절). 같은 값을 다시
+    // 보낸 갱신은 ShapeFrame을 올리지 않는다(CX8c가 매 packet 보낸다).
+    bool changed = cloth.current.Size() != update.data.Size() ||
+                   cloth.blendWeight != update.blendWeight ||
+                   !SameClothVectors(Span<const Vec3>(&cloth.worldScale, 1),
+                                     Span<const Vec3>(&update.worldScale, 1));
+    for (usize index = 0; index < update.data.Size() && !changed; ++index) {
+        const ClothEntry& old = cloth.current[index];
+        const RenderClothData& data = update.data[index];
+        const Span<const Vec3> values = cloth.currentValues.View();
+        changed = old.dataIndex != data.dataIndex || old.count != data.positions.Size() ||
+                  !SameClothBone(old.clothToLocal, data.clothToLocal) ||
+                  !SameClothVectors(values.Slice(old.start, old.count), data.positions) ||
+                  !SameClothVectors(values.Slice(old.start + old.count, old.count), data.normals);
+    }
+
     // 이전 값의 출처다: 이 프레임 첫 갱신이면 직전 현재, 두 번째부터는 이미 정한 이전(프레임 시작
     // 값)이다. 출처에 없는 dataIndex와 teleport는 새 값이다. teleport는 그 프레임 동안 유지한다.
     if (update.teleport) {
@@ -830,6 +864,7 @@ void RenderScene::ApplyClothUpdate(const RenderClothUpdate& update, uint64 frame
     cloth.blendWeight = update.blendWeight;
     cloth.worldScale = update.worldScale;
     cloth.updateFrame = frame;
+    return changed;
 }
 
 void RenderScene::ResetCloth(uint32 row) noexcept {

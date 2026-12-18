@@ -32,7 +32,7 @@ STL 비사용 Core · Object와 점진 GC · 단일 UI 툴킷 에디터 · GPU-d
 
 **1.15 에디터 내 실행 이름 Tryout:** 사용자 결정(2026-11-19)으로 UE PIE에 대응하는 Rocks 기능 이름을 Tryout으로 정한다. 이름의 뜻·표기 규칙·변형 이름·버린 후보는 22.6절에 둔다. 이 문서와 Docs/Design의 다른 설계 문서, Docs/Implementation의 개념 표기를 함께 바꾸었다. 이어서 코드 식별자도 바꾸었다: 필드 지정자·`FieldFlags` 값 `NonPIEDuplicateTransient` → `NonTryoutDuplicateTransient`(비트 32는 그대로), 텍스트 용도 `TextUse::PieCopy` → `TextUse::TryoutCopy`, 그것을 설명하는 Docs/Implementation 표기와 게임 템플릿 README. 하위호환 별칭은 두지 않는다. 옛 지정자 이름은 MetaCompiler가 알 수 없는 지정자로 거부한다.
 
-**1.16 레벨 스크립트:** 사용자 결정(2026-11-20, 모든 항목 권장안)으로 Blueprint 제외를 유지하고, UE Level Blueprint에 해당하는 빈 곳을 Sparks 기반 타입 `LevelScript`(레벨마다 숨은 Actor 0 또는 1개, 배치 불가)로 채운다. 노드 기반 시각 편집기는 보류 선택지로만 둔다(만든다면 Sparks 코드로 내보내고 실행은 Sparks). 엔진 Actor가 물리 이벤트 `TriggerEntered`·`TriggerExited`·`CollisionEntered`·`CollisionExited`를 노출하고, 배치한 Actor에 편집기에서 ScriptableComponent를 붙일 수 있음을 명시한다. 정본은 [레벨 스크립트](LevelScript.ko.md)(결정 LD1–LD20)다. 개정 범위는 표지·20.2·20.4·20.5·22.1·22.3·23.1·24.1·33.2·33.7·33.19절이다.
+**1.16 레벨 스크립트:** 사용자 결정(2026-11-20, 모든 항목 권장안)으로 Blueprint 제외를 유지하고, UE Level Blueprint에 해당하는 빈 곳을 Sparks 기반 타입 `LevelScript`(레벨마다 숨은 Actor 0 또는 1개, 배치 불가)로 채운다. 노드 기반 시각 편집기는 보류 선택지로만 둔다(만든다면 Sparks 코드로 내보내고 실행은 Sparks). 엔진 Actor가 물리 이벤트 `TriggerEntered`·`TriggerExited`·`CollisionEntered`·`CollisionExited`를 노출하고, 배치한 Actor에 편집기에서 ScriptableComponent를 붙일 수 있음을 명시한다. 정본은 [레벨 스크립트](LevelScript/README.ko.md)(결정 LD1–LD20)다. 개정 범위는 표지·20.2·20.4·20.5·22.1·22.3·23.1·24.1·33.2·33.7·33.19절이다.
 
 **1.17 오디오:** 오디오 구현 정본을 [오디오 시스템](AudioSystem/README.ko.md)(결정 AD1–AD28, 단계 AU1–AU10)으로 둔다. 18절의 AudioRT 금지 목록·handle 세대·stop mailbox·epoch ACK·성능 목표는 그대로다. 실행 구조만 UE 5.8과 같게 고친다: 전용 AudioRT 스레드가 블록을 렌더해 출력 링에 넣고, 장치 콜백은 링에서 복사하고 잠금 없이 AudioRT를 깨우기만 한다(AD2). 개정 범위는 표지·18절이다.
 
@@ -1788,7 +1788,7 @@ Component는 Entity 소유의 Object이며 TransformComponent만 SceneNodeHandle
 
 **Construct → ApplyDefaults/Fixup → Attach → Initialize → Register → Activate/BeginPlay → Tick → Deactivate/EndPlay → Unregister → Retire**의 순서를 정의한다. BeginPlay/EndPlay는 world session과 별도 event로 기록하여 Tryout 재시작·셀 unload·prefab 재적용 중 중복 실행을 방지한다. disabled와 unregistered, editor-only, pending destruction은 서로 다른 상태다.
 
-수명 hook의 이름은 Unity의 hook 체계(종류·호출 순서·의미)를 따르고 Rocks 어휘를 사용한다(2026-11-12 결정). 단계와 hook의 대응은 Initialize→`Awake`, Activate→`Enable`, BeginPlay→`Start`, 가변·고정·LateUpdate tick→`Tick`·`FixedTick`·`LateTick`, Deactivate→`Disable`, EndPlay→`Destroy`이며, 자기 Entity의 모든 collider의 물리 통지는 `TriggerEnter`·`TriggerExit`·`CollisionEnter`·`CollisionExit`, 편집기 재구성은 `Validate`다. 다른 객체가 이 통지를 받을 때는 Actor(이 절의 Entity)가 노출하는 이벤트 `TriggerEntered`·`TriggerExited`·`CollisionEntered`·`CollisionExited`(인자는 같은 이름 hook과 같다)를 쓴다. 같은 물리 batch에서 hook 다음에 발행하며, Actor마다 delegate 필드를 두지 않고 지연 할당 이벤트 slot 표에 연결을 두어 구독이 있을 때만 비용이 든다(1M Actor 기준). 이름은 hook과 겹치지 않게 과거형이다([레벨 스크립트](LevelScript.ko.md) LD9). C++ 가상 함수는 `On` 접두를 붙여 오디오·타임라인의 일반 `Start()` 메서드와 충돌하지 않게 하고 Sparks의 `on Start()`와 1:1로 대응한다. 단계 이름(Initialize·BeginPlay 등)은 엔진 내부 단계 이름으로 유지한다. 같은 hook 체계를 WorldService·WidgetController에도 적용한다. spawn 묶음(`World.Spawn` 또는 prefab instantiate 1회가 생성한 객체 graph)의 Awake가 모두 성공하면 graph 순서로 Enable하고, Start는 같은 스크립트 단계의 발행 큐에서 시작한다. Start는 준비 대기만 기다리며 끝나기 전에는 그 객체의 Tick을 시작하지 않는다. Disable은 그 객체의 스크립트 실행 취소·유지 자원 해제·이벤트 연결 비활성화를 수반한다. `RequestDestroy`·부모 파괴·셀 unload·서브 레벨 unload·travel·Tryout Stop·process 종료에서는 Disable(활성이면)·Destroy hook을 실행한 뒤 Detach하고(Level을 내릴 때는 그 Level의 `LevelScript`가 먼저 — LevelScript LD8), fault로 인한 격리와 GC 도달 불가 경로에서는 Disable을 실행하지 않는다(SD20).
+수명 hook의 이름은 Unity의 hook 체계(종류·호출 순서·의미)를 따르고 Rocks 어휘를 사용한다(2026-11-12 결정). 단계와 hook의 대응은 Initialize→`Awake`, Activate→`Enable`, BeginPlay→`Start`, 가변·고정·LateUpdate tick→`Tick`·`FixedTick`·`LateTick`, Deactivate→`Disable`, EndPlay→`Destroy`이며, 자기 Entity의 모든 collider의 물리 통지는 `TriggerEnter`·`TriggerExit`·`CollisionEnter`·`CollisionExit`, 편집기 재구성은 `Validate`다. 다른 객체가 이 통지를 받을 때는 Actor(이 절의 Entity)가 노출하는 이벤트 `TriggerEntered`·`TriggerExited`·`CollisionEntered`·`CollisionExited`(인자는 같은 이름 hook과 같다)를 쓴다. 같은 물리 batch에서 hook 다음에 발행하며, Actor마다 delegate 필드를 두지 않고 지연 할당 이벤트 slot 표에 연결을 두어 구독이 있을 때만 비용이 든다(1M Actor 기준). 이름은 hook과 겹치지 않게 과거형이다([레벨 스크립트](LevelScript/README.ko.md) LD9). C++ 가상 함수는 `On` 접두를 붙여 오디오·타임라인의 일반 `Start()` 메서드와 충돌하지 않게 하고 Sparks의 `on Start()`와 1:1로 대응한다. 단계 이름(Initialize·BeginPlay 등)은 엔진 내부 단계 이름으로 유지한다. 같은 hook 체계를 WorldService·WidgetController에도 적용한다. spawn 묶음(`World.Spawn` 또는 prefab instantiate 1회가 생성한 객체 graph)의 Awake가 모두 성공하면 graph 순서로 Enable하고, Start는 같은 스크립트 단계의 발행 큐에서 시작한다. Start는 준비 대기만 기다리며 끝나기 전에는 그 객체의 Tick을 시작하지 않는다. Disable은 그 객체의 스크립트 실행 취소·유지 자원 해제·이벤트 연결 비활성화를 수반한다. `RequestDestroy`·부모 파괴·셀 unload·서브 레벨 unload·travel·Tryout Stop·process 종료에서는 Disable(활성이면)·Destroy hook을 실행한 뒤 Detach하고(Level을 내릴 때는 그 Level의 `LevelScript`가 먼저 — LevelScript LD8), fault로 인한 격리와 GC 도달 불가 경로에서는 Disable을 실행하지 않는다(SD20).
 
 ~~~cpp
 class Component : public Object {
@@ -1819,7 +1819,7 @@ singleton-per-entity·required component·mutually exclusive 규칙을 type meta
 
 엔진이 제공하는 컴포넌트 종류(메시·광원·대기·캡처·충돌 형상·오디오·입력 등)와 그 선행·도입 순서는 [컴포넌트 도입](ComponentCatalog/README.ko.md)이 정한다.
 
-editor는 배치한 Actor에 ScriptableComponent를 바로 붙일 수 있다. 직접 배치한 Actor는 그 component 목록에 추가해 레벨과 함께 저장하고, prefab 배치는 instance override의 노드 추가로 저장한다(Prefab PF4 선행). 이것은 레벨·배치 데이터 편집이므로 Sparks core에서도 되며, 실행 중 스크립트가 component를 추가하는 것(Sparks full 전용)과 구분한다([레벨 스크립트](LevelScript.ko.md) LD15).
+editor는 배치한 Actor에 ScriptableComponent를 바로 붙일 수 있다. 직접 배치한 Actor는 그 component 목록에 추가해 레벨과 함께 저장하고, prefab 배치는 instance override의 노드 추가로 저장한다(Prefab PF4 선행). 이것은 레벨·배치 데이터 편집이므로 Sparks core에서도 되며, 실행 중 스크립트가 component를 추가하는 것(Sparks full 전용)과 구분한다([레벨 스크립트](LevelScript/README.ko.md) LD15).
 
 ### 20.3 프리팹·중첩·변형·인스턴스 오버라이드
 
@@ -1852,7 +1852,7 @@ GameSession, WorldSession, MatchRules, MatchState, PlayerState, LocalPlayer, Pla
 
 Input은 action/context, key/gamepad/touch, rebinding, dead zone, chord, haptics, focus를 지원한다. editor shortcut·viewport camera·Tryout game input의 우선순위를 명시한다. 입력 snapshot은 fixed tick에 timestamp를 포함하며 replay·prediction에서 재사용한다. text 입력과 key binding을 구분하여 IME를 지원한다.
 
-게임플레이 스크립팅은 자체 커스텀 언어를 정식 수단으로 채택한다. Blueprint 및 Blueprint 유사 범용 visual scripting은 지원 범위에서 제외한다. UE Level Blueprint(레벨마다 하나인 연결 스크립트)에 해당하는 것은 Sparks 기반 타입 `LevelScript`가 맡고, 노드 기반 시각 편집기는 보류 선택지로만 둔다(만든다면 그래프를 Sparks 코드로 내보내고 실행은 Sparks — [레벨 스크립트](LevelScript.ko.md) LD1·LD2). 언어·컴파일러·VM·디버거와 Object·GC·RPC·프리팹 연동은 23절의 필수 구현 대상으로 정의한다. 머티리얼·애니메이션·VFX 전용 그래프와 컷씬 타임라인은 선언형 제작 도구이며 게임플레이 스크립팅 언어를 대체하지 않는다.
+게임플레이 스크립팅은 자체 커스텀 언어를 정식 수단으로 채택한다. Blueprint 및 Blueprint 유사 범용 visual scripting은 지원 범위에서 제외한다. UE Level Blueprint(레벨마다 하나인 연결 스크립트)에 해당하는 것은 Sparks 기반 타입 `LevelScript`가 맡고, 노드 기반 시각 편집기는 보류 선택지로만 둔다(만든다면 그래프를 Sparks 코드로 내보내고 실행은 Sparks — [레벨 스크립트](LevelScript/README.ko.md) LD1·LD2). 언어·컴파일러·VM·디버거와 Object·GC·RPC·프리팹 연동은 23절의 필수 구현 대상으로 정의한다. 머티리얼·애니메이션·VFX 전용 그래프와 컷씬 타임라인은 선언형 제작 도구이며 게임플레이 스크립팅 언어를 대체하지 않는다.
 
 ### 20.5 권한별 프레임워크와 프리팹 식별자
 
@@ -1862,7 +1862,7 @@ CameraDirector는 UE `APlayerCameraManager`(view target·blend·camera modifier)
 
 nested prefab의 주소는 PrefabInstanceGuid + 중첩 instance 경로 + NodeGuid + PropertyPath(필드 ID + keyed collection의 key — ElementGuid 없음, [Prefab](Prefab/03-ArchetypeSpawnOverride.ko.md) 3.4절 D4)다. 같은 NodeGuid를 가진 원본이 여러 번 중첩되어도 충돌하지 않는다. instance EntityGuid는 저장 시 보존하고 새 복제 시 재발급한다(노드 ID는 인스턴스 Guid와 주소에서 `DeriveGuid`로 파생하므로 함께 보존·재발급된다 — Prefab 3.4절). runtime component 추가/제거·class default 갱신·script reload·network subobject 생성은 같은 instancing registry를 사용한다.
 
-Behavior/State tree의 조건·action, ability task·UI binding·sequence event는 자체 언어의 검증된 함수와 typed data를 사용한다. 범용 event/action node로 게임플레이를 작성하는 우회 Blueprint 체계는 도입하지 않는다. 레벨 단위 연결(트리거와 문 잇기, 시작 연출)은 `LevelScript`로 하고 레벨 사이 연락은 World 이벤트로 한다(이름 문자열 호출 없음 — [레벨 스크립트](LevelScript.ko.md) LD10).
+Behavior/State tree의 조건·action, ability task·UI binding·sequence event는 자체 언어의 검증된 함수와 typed data를 사용한다. 범용 event/action node로 게임플레이를 작성하는 우회 Blueprint 체계는 도입하지 않는다. 레벨 단위 연결(트리거와 문 잇기, 시작 연출)은 `LevelScript`로 하고 레벨 사이 연락은 World 이벤트로 한다(이름 문자열 호출 없음 — [레벨 스크립트](LevelScript/README.ko.md) LD10).
 
 ## 21. VFX·게임 UI·환경 시스템
 
@@ -1934,7 +1934,7 @@ SetProperty(requestId, worldId, actorGuid, componentGuid,
 
 backend는 thread affinity·권한·field type·range·대상 세대·revision을 검증한다. 프로세스 안 명령은 대상을 object handle(slot + generation — 세대 검증)로 받고, 외부 RPC의 stable ID(`actorGuid`·`componentGuid`·EntityRef)는 전달 계층이 handle로 바꿔 넘긴다([Rocks Strata](RocksStrata/18-SelectionAndCommands/README.ko.md) 18.6절 STD25). mouse drag는 preview update를 병합하고 release 시 하나의 undo command로 commit한다. 구조 변경과 저장은 원자적인 transaction boundary를 갖는다. 외부 RPC는 연결 출처와 허용 명령을 검증하고 에디터 화면과 같은 validator를 거친다.
 
-레벨 스크립트 명령("레벨 스크립트 열기"·"레벨 스크립트에 참조 추가"·"이벤트 추가"·"레벨 스크립트 제거")도 이 backend 명령이며 transaction 하나로 기록한다. 소스 편집은 Sparks 언어 서버에 LSP `workspace/executeCommand`로 요청하고 서버가 `workspace/applyEdit`로 편집기에 보낸다. backend는 시간 대기 없이 컴파일 완료 통지(revision)를 받은 뒤 필드 값을 지정한다. LevelScript는 Outliner의 일반 Actor 줄에 보이지 않고 Level마다 "레벨 스크립트" 항목 하나로만 노출된다([레벨 스크립트](LevelScript.ko.md) 4.1·4.8절).
+레벨 스크립트 명령("레벨 스크립트 열기"·"레벨 스크립트에 참조 추가"·"이벤트 추가"·"레벨 스크립트 제거")도 이 backend 명령이며 transaction 하나로 기록한다. 소스 편집은 Sparks 언어 서버에 LSP `workspace/executeCommand`로 요청하고 서버가 `workspace/applyEdit`로 편집기에 보낸다. backend는 시간 대기 없이 컴파일 완료 통지(revision)를 받은 뒤 필드 값을 지정한다. LevelScript는 Outliner의 일반 Actor 줄에 보이지 않고 Level마다 "레벨 스크립트" 항목 하나로만 노출된다([레벨 스크립트](LevelScript/README.ko.md) 4.1·4.8절).
 
 ### 22.2 제작 기능과 transaction
 
@@ -1950,7 +1950,7 @@ Tryout은 별도 World와 입력 context, 별도 network session으로 실행한
 
 ### 22.3 Rocks 제작 템플릿과 사용자 카탈로그
 
-Rocks는 반복적인 파일 생성·설정·콘텐츠 조립을 제작 템플릿으로 자동화한다. 이 절의 템플릿은 C++ template과 구분되는 선언·파일·에셋·설정 묶음이다. 생성 타입은 `rocks::Object`, `rocks::Entity`, `rocks::Component`처럼 명명하고 U/F/A/T/R 타입 접두사를 사용하지 않는다. 게임 동작은 C++와 커스텀 언어로 작성하며 Blueprint를 생성하지 않는다. 레벨 스크립트는 Sparks 파일 `<패키지>/Levels/<레벨 경로 이름>.spark`로 생성한다([레벨 스크립트](LevelScript.ko.md) LD14).
+Rocks는 반복적인 파일 생성·설정·콘텐츠 조립을 제작 템플릿으로 자동화한다. 이 절의 템플릿은 C++ template과 구분되는 선언·파일·에셋·설정 묶음이다. 생성 타입은 `rocks::Object`, `rocks::Entity`, `rocks::Component`처럼 명명하고 U/F/A/T/R 타입 접두사를 사용하지 않는다. 게임 동작은 C++와 커스텀 언어로 작성하며 Blueprint를 생성하지 않는다. 레벨 스크립트는 Sparks 파일 `<패키지>/Levels/<레벨 경로 이름>.spark`로 생성한다([레벨 스크립트](LevelScript/README.ko.md) LD14).
 
 기본 카탈로그는 프로젝트, 런타임·도구 모듈, 테스트 fixture, 컴포넌트, 레벨 스크립트(Copy, 기반 클래스는 프로젝트 설정 `DefaultLevelScriptClass` — LevelScript LD20), prefab/variant, material, UI widget/화면, 컷씬/shot, input profile, import recipe, build/test/cook preset을 포함한다. 프로젝트에는 모듈·샘플·검증 명령을 함께 제공한다. Required/Optional capability를 선언하며 초기 미지원 플랫폼의 구현을 강제하지 않는다.
 
@@ -2036,7 +2036,7 @@ Stop은 비동기 전이로 일반 작업 차단→World 정상 종료(스크립
 
 ### 23.1 언어 범위와 구현 단계
 
-**게임플레이는 C++와 자체 정적 타입 언어 Sparks로 작성한다. Blueprint, 범용 visual scripting, Lua/C#를 기본 게임플레이 언어로 채택하지 않는다.** UE Level Blueprint 대응은 Sparks 기반 타입 `LevelScript`이고 노드 시각 편집은 보류 선택지다([레벨 스크립트](LevelScript.ko.md)). 소스는 `.spark`, 컴파일 모듈은 `.sparkc`이며 파일 경로가 import 경로다. 문법·타입·이벤트·수명·로딩·VM의 전체 설계와 결정 SD1–SD21은 [Sparks 언어 설계](SparksLanguage/README.ko.md)에 두고, 이 절은 엔진과의 계약과 완료 기준을 정의한다.
+**게임플레이는 C++와 자체 정적 타입 언어 Sparks로 작성한다. Blueprint, 범용 visual scripting, Lua/C#를 기본 게임플레이 언어로 채택하지 않는다.** UE Level Blueprint 대응은 Sparks 기반 타입 `LevelScript`이고 노드 시각 편집은 보류 선택지다([레벨 스크립트](LevelScript/README.ko.md)). 소스는 `.spark`, 컴파일 모듈은 `.sparkc`이며 파일 경로가 import 경로다. 문법·타입·이벤트·수명·로딩·VM의 전체 설계와 결정 SD1–SD21은 [Sparks 언어 설계](SparksLanguage/README.ko.md)에 두고, 이 절은 엔진과의 계약과 완료 기준을 정의한다.
 
 설계 목표는 프로그래머가 아닌 사용자도 실수할 여지가 적은 언어다. 진단은 경고 없이 오류만 두고 모든 오류에 수정 예를 제시한다. 한 가지 일에는 한 가지 방법만 두며, 실수가 잦은 구조는 lint가 아니라 언어 규칙으로 제거한다. [S93](https://go.dev/doc/faq) 문법은 C 계열이고 수명 hook은 Unity 체계를 따른다(20.2절). Epic이 UE6의 게임플레이 프로그래밍 모델을 Verse로 전환한다고 밝혔으나 [S95](https://www.unrealengine.com/news/the-road-to-ue-6), Sparks는 Verse의 문법을 채택하지 않고 failure context·구조적 동시성·persistable 호환성 검사 등의 의미만 차용한다. [S94](https://verselang.github.io/book/)
 
@@ -2131,7 +2131,7 @@ Unreal에서 참고할 대상은 작업 흐름·데이터 규약·검증 체계�
 | StateTree / EQS / Smart Objects | 상태 평가·공간 query·상호작용 슬롯 예약·AI budget | P2 · M6–M7 |
 | Mass 계열 대량 처리 | NPC/traffic/foliage용 SoA chunk·processor, Entity presentation bridge | P2 · M7 |
 | Data Layers / HLOD / Level Instance | cell layer·prefab level instance·HLOD cook·편집 preview | P2 · M7 |
-| Level Blueprint | Sparks `LevelScript`(레벨마다 숨은 Actor 0/1, `Level.levelScript`, 편집기 명령·템플릿, Actor 물리 이벤트). 노드 시각 편집은 보류 선택지([레벨 스크립트](LevelScript.ko.md)) | P1 · Sparks L2 이후 M4–M5(레벨 패키지·편집기 단계 뒤) |
+| Level Blueprint | Sparks `LevelScript`(레벨마다 숨은 Actor 0/1, `Level.levelScript`, 편집기 명령·템플릿, Actor 물리 이벤트). 노드 시각 편집은 보류 선택지([레벨 스크립트](LevelScript/README.ko.md)) | P1 · Sparks L2 이후 M4–M5(레벨 패키지·편집기 단계 뒤) |
 | PCG 계열 | seed·typed point/attribute 데이터·생성 규칙·incremental rebuild·bake | P2/P3 · M7–M8 |
 | MetaSounds / Quartz 계열 | typed DSP graph, parameter automation, sample clock 예약 | P2 · M6–M7 |
 | Device Profile / Scalability / CVar | 품질 계층·caps·예산 profile, override 우선순위·재현 설정 | P0부터, P1 완성 M5 |
@@ -2931,7 +2931,7 @@ Snowdrop, IW 관련 Call of Duty 기술, RAGE의 공개 개발 자료를 비교�
 | logging·profiler·상태 관찰 | 29.4/29.5·C06/C18/C26 | OB01–06, 기록·분석·viewer와 손실·clock 오차 표시 |
 | 누수 방지·안정성·촘촘한 하네스 | 29.6/29.7·모든 작업 | NL01–08·HT01–06, fault·수명·병렬·negative-control 회귀 |
 | AAA 공개 기술 비교 | 33.6·후속 시스템별 gate | Snowdrop/IW/RAGE 공개 범위·unknown·자체 계약·검증 구별 |
-| Blueprint 제외·커스텀 언어 | 23절·전체 editor/runtime 경계, Level Blueprint 대응은 [LevelScript](LevelScript.ko.md)(노드 시각 편집은 보류 선택지) | gameplay VM conformance; material·UI·cutscene 전문 편집은 유지; LevelScript 시험(LevelScript 8절) |
+| Blueprint 제외·커스텀 언어 | 23절·전체 editor/runtime 경계, Level Blueprint 대응은 [LevelScript](LevelScript/README.ko.md)(노드 시각 편집은 보류 선택지) | gameplay VM conformance; material·UI·cutscene 전문 편집은 유지; LevelScript 시험(LevelScript 8절) |
 
 입력 상세안은 keyboard·mouse·gamepad·hotplug·rebinding·IME·UI/Tryout routing·haptics·replay·console provider 경계를 포함한다. 콘솔 실지원은 해당 SDK·개발 장비·실제 인증 시험이 확보된 단계에 판정하며, provider skeleton만으로 완료하지 않는다. 라이선스나 장비가 없는 실행은 NOT RUN으로 남긴다.
 

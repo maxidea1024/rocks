@@ -287,6 +287,8 @@ struct LevelCopySource {
 
     BulkDataRef body{};
     AssetId original{};
+    // 원본에 조명 자료가 있는지다(복제는 사본 칸을 비운다 — Docs/Design/Ignis 14.6.7절).
+    bool lit = false;
     uint32 objectCount = 0;
     Array<WorldBodyType> types;
     Array<WorldBodySubobject> subobjects;
@@ -320,6 +322,7 @@ Result<void> ReadLevelCopySource(const AssetTypeHookContext& context, bool withR
 
     out.body = level.body;
     out.original = level.Id();
+    out.lit = !level.lightingData.asset.IsNull() || level.lightingData.objectPath.ByteCount() != 0;
     out.objectCount = level.objectCount;
     Array<LevelEntityLevel> rows(level.entityLevels.GetAllocator());
     if (!out.types.TryAppend(level.bodyTypes.View()) ||
@@ -601,7 +604,7 @@ Result<void> CollectCrossLevelRemaps(const AssetTypeHookContext& context, AssetI
 class LevelDuplicateFields final : public AssetDuplicateFields {
 public:
     explicit LevelDuplicateFields(Allocator& allocator) noexcept
-        : entityLevels(allocator), componentData(allocator) {
+        : entityLevels(allocator), componentData(allocator), lightingData(allocator) {
     }
 
     Result<void> Write(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -623,6 +626,9 @@ public:
 
     Array<LevelEntityLevel> entityLevels;
     Array<LevelComponentData> componentData;
+    // 사본의 조명 자료다(늘 비어 있다 — 다른 레벨의 자료를 공유하지 않는다, Entity Guid도 다시
+    // 매겨져 맞지 않는다: Docs/Design/Ignis 14.6.7절).
+    SoftObjectRef<LevelLightingData> lightingData;
 
 private:
     // 칸을 asset과 맞바꾼다. asset을 쓰기로 얻지 못하면 아무것도 바꾸지 않는다.
@@ -644,6 +650,9 @@ private:
         Array<LevelComponentData> heldData = Move(pointer.Value()->componentData);
         pointer.Value()->componentData = Move(componentData);
         componentData = Move(heldData);
+        SoftObjectRef<LevelLightingData> heldLighting = Move(pointer.Value()->lightingData);
+        pointer.Value()->lightingData = Move(lightingData);
+        lightingData = Move(heldLighting);
         return Result<void>::Success();
     }
 };
@@ -748,7 +757,7 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
     algo::Sort(source.componentData.View(), &LevelComponentDataLess);
 
     // 행 level은 원본 값이다 — writer가 묶음 표로 사본 id를 쓴다.
-    if (changedRows != 0 || !source.componentData.IsEmpty()) {
+    if (changedRows != 0 || !source.componentData.IsEmpty() || source.lit) {
         auto fields = UniquePtr<LevelDuplicateFields>::TryMake(allocator, allocator);
         if (!fields) {
             return Result<void>::Failure(fields.Error());

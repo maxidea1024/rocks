@@ -144,6 +144,10 @@
       "source": "Box",
       "context": "Category Box"
     },
+    "3b19db23-1a48-621c-5475-2d7dde5ec877": {
+      "source": "M",
+      "context": "rocks::core_type_bindings::Mat4Binding::m DisplayName"
+    },
     "3b278df1-56a6-d26e-155c-7d41bc0aec81": {
       "source": "Yaw",
       "context": "rocks::core_type_bindings::RotatordBinding::yaw DisplayName"
@@ -292,6 +296,10 @@
       "source": "X",
       "context": "rocks::core_type_bindings::Vec3dBinding::x DisplayName"
     },
+    "7408a95a-157a-1d84-acde-199e51618ab2": {
+      "source": "Mat 4Binding",
+      "context": "rocks::core_type_bindings::Mat4Binding DisplayName"
+    },
     "746952dc-3054-1a68-5737-27a74516c3ee": {
       "source": "Min",
       "context": "rocks::core_type_bindings::BoxdBinding::min DisplayName"
@@ -299,6 +307,10 @@
     "75dd708e-864a-0140-bc9f-e6c0b3d66160": {
       "source": "B",
       "context": "rocks::core_type_bindings::ColorBinding::b DisplayName"
+    },
+    "78a73817-52b8-c0b2-0454-30ac3865de33": {
+      "source": "M",
+      "context": "rocks::core_type_bindings::Mat4dBinding::m DisplayName"
     },
     "794196aa-aff1-ac8e-090d-9956d4774d1c": {
       "source": "Rotator Binding",
@@ -444,6 +456,10 @@
       "source": "In Value",
       "context": "rocks::core_type_bindings::InterpCurvePointVectorBinding::inValue DisplayName"
     },
+    "bba167d7-8f68-2809-1ab8-66733c087360": {
+      "source": "Matrix",
+      "context": "Category Matrix"
+    },
     "c1e63678-d450-f92a-5f37-7836f4f9e312": {
       "source": "Curve Auto",
       "context": "rocks::core_type_bindings::InterpCurveModeBinding::CurveAuto DisplayName"
@@ -491,6 +507,10 @@
     "d1278fbd-4494-5756-dd3d-7e92bc43238b": {
       "source": "Curve User",
       "context": "rocks::core_type_bindings::InterpCurveModeBinding::CurveUser DisplayName"
+    },
+    "d261d007-2b50-4e9f-423f-d16c7d12aa93": {
+      "source": "Mat 4d Binding",
+      "context": "rocks::core_type_bindings::Mat4dBinding DisplayName"
     },
     "d3e5a90f-e9ff-6f85-deb2-e87bdd1bd2c0": {
       "source": "Leave Tangent",

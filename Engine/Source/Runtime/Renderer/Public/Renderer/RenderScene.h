@@ -289,6 +289,13 @@ public:
         return lastFrame_;
     }
 
+    // 천 갱신이 값을 바꾼(그 행 ShapeFrame을 올린) 마지막 프레임이다(처음 0 — 38.5e절 RS12e). 천
+    // CX8c는 매 packet 갱신을 보내므로 렌더러는 갱신 목록 유무가 아니라 이 값으로 장면
+    // 바뀜(PathTracing 누적 무효화)을 판단한다.
+    uint64 ClothChangeFrame() const noexcept {
+        return clothChangeFrame_;
+    }
+
     // 지금까지 무시한 계약 위반 명령 수다(시험·진단).
     uint64 ContractViolations() const noexcept {
         return contractViolations_;
@@ -421,8 +428,9 @@ private:
     // 천 갱신 하나를 검사한다(위반이면 이유 — 통과면 nullptr).
     const char* ClothUpdateViolation(const RenderClothUpdate& update,
                                      const RenderMeshTable& meshes) const noexcept;
-    // 검사를 통과한 천 갱신을 적용한다(용량은 Reserve가 확보했다).
-    void ApplyClothUpdate(const RenderClothUpdate& update, uint64 frame) noexcept;
+    // 검사를 통과한 천 갱신을 적용한다(용량은 Reserve가 확보했다). 직전 현재와 달랐으면(구성·값·
+    // 행렬·섞기 무게·world scale) true다(그때만 ShapeFrame을 올린다 — 천 14.3절).
+    bool ApplyClothUpdate(const RenderClothUpdate& update, uint64 frame) noexcept;
     void ResetCloth(uint32 row) noexcept;
 
     Allocator* allocator_;
@@ -462,6 +470,7 @@ private:
     SkySceneCaptureState skySceneCapture_;
     uint32 liveCount_ = 0;
     uint64 lastFrame_ = 0;
+    uint64 clothChangeFrame_ = 0;
     uint64 applyCount_ = 0;
     uint64 contractViolations_ = 0;
     uint64 drawItemRebuilds_ = 0;

@@ -91,6 +91,18 @@ public:
     // 칸 키의 component handle이다. 없으면 null이다. O(1).
     ObjectHandle FindComponent(IntVec2 key) const noexcept;
 
+    // 칸 키의 충돌 component handle이다(Docs/Design/Terrain 4.6절 1 — UE XYtoCollisionComponentMap,
+    // 같은 칸 키의 TerrainComponent와 짝). 없으면 null이다. O(1).
+    ObjectHandle FindCollisionComponent(IntVec2 key) const noexcept;
+
+    // 충돌 칸 표에 넣은 충돌 component의 칸 키다(없으면 빈 값). O(1).
+    Optional<IntVec2> CollisionComponentKey(ObjectHandle component) const noexcept;
+
+    // 충돌 칸 표에 넣은 충돌 component 수다(렌더 칸 표와 따로 센다). O(1).
+    usize CollisionComponentCount() const noexcept {
+        return collisionComponents_.Count();
+    }
+
     // 칸 표에 넣은 component의 칸 키다(FindComponent의 역표). 표에 없는 component(null 포함)는 빈
     // 값이다. O(1).
     //
@@ -188,6 +200,9 @@ private:
     HashMap<uint64, ComponentEntry> components_{TerrainAllocator()};
     // 칸 표의 역표다(component → 칸 키 — 해제·예약이 칸 표를 훑지 않게). components_와 늘 짝이다.
     HashMap<ObjectHandle, uint64> componentKeys_{TerrainAllocator()};
+    // 충돌 칸 표와 그 역표다(4.6절 1 — 범위·질의 묶음과 관계없다).
+    HashMap<uint64, ComponentEntry> collisionComponents_{TerrainAllocator()};
+    HashMap<ObjectHandle, uint64> collisionKeys_{TerrainAllocator()};
     bool hasBounds_ = false;
     IntVec2 boundsMin_{};
     IntVec2 boundsMax_{};

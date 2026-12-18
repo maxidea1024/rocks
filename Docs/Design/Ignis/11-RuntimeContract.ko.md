@@ -16,7 +16,7 @@
 
 ### 11.2 적재와 연결
 
-- `LevelAsset.lightingData`(Hard 참조, 9.6절)라서 Level과 함께 적재된다. Level을 편입하면 `StaticLighting`이 World별 등록부(`LevelLightingRegistry`, World subsystem)에 그 Level의 데이터를 올리고, 해제하면 내린다. Level 인스턴스로 편입한 Level은 그 인스턴스를 가진 Level의 데이터를 쓴다(9.6절).
+- `LevelAsset.lightingData`(Soft 참조, 9.6절)는 게임 레벨 로더가 레벨과 함께 읽는다. Level을 편입하면 `StaticLightingWorld`가 World별 등록부(`LevelLightingRegistry`, World subsystem)에 그 Level의 데이터를 올리고, 해제하면 내린다. 상주가 아니면(편집 열기) 요청해 준비되면 올린다. Level 인스턴스로 편입한 Level은 그 인스턴스를 가진 Level(1차는 주 Level)의 데이터를 쓴다(9.6절). 통로·규칙은 14.6.6–14.6.8절.
 - **인스턴스 연결**: 렌더 proxy를 만들 때 컴포넌트의 굽기 키(9.6절)와 LOD로 등록부를 찾는다(LOD를 공유하는 메시는 LOD 0 항목). 찾으면 그 항목(atlas·scale·bias·상수)을 proxy의 정적 조명 자료로 둔다. UE `UStaticMeshComponent::GetMeshMapBuildData`와 같은 자리다. 컴포넌트에 새 저장 필드는 없다(키는 Entity Guid와 경로로 만든다).
 - **광원 연결**: 광원 proxy를 만들 때 같은 방식으로 광원 표(그림자 채널·정적 조명 포함 여부)를 찾는다.
 - 데이터가 늦게 적재되거나 다시 게시되면(12.4절) 등록부가 바뀐 Level의 proxy를 다시 만든다(Renderer의 proxy 재생성 경로).

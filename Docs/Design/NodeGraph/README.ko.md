@@ -71,7 +71,7 @@ UE 근거는 UE 5.8.4(`release`, 로컬 클론 `C:\github\UnrealEngine`, commit 
 **범위 밖(GD20).**
 - Blueprint와 범용 gameplay 비주얼 스크립팅은 만들지 않는다.
 - 공통 층은 실행 VM을 갖지 않는다.
-- Sparks 시각 편집은 [레벨 스크립트](../LevelScript.ko.md) LD2대로 보류 선택지다.
+- Sparks 시각 편집은 [레벨 스크립트](../LevelScript/README.ko.md) LD2대로 보류 선택지다.
 
 ## 목차
 

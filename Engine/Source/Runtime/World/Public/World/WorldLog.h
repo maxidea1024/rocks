@@ -159,5 +159,18 @@ inline constexpr char DiagComponentOverlapUnsupported[] = "ComponentOverlapUnsup
 inline constexpr char DiagComponentQueryTargetMissing[] = "ComponentQueryTargetMissing";
 inline constexpr char DiagAutoTickPrerequisiteCycleSkipped[] = "AutoTickPrerequisiteCycleSkipped";
 inline constexpr char DiagBeginPlayDispatchContractViolated[] = "BeginPlayDispatchContractViolated";
+// 레벨 스크립트 규칙(Docs/Design/LevelScript 4.9·11.4절):
+// - LevelScriptSpawnRejected: SpawnActor·AdoptActors·RestoreActor에 LevelScript 파생(Error — 편집
+//   World SetLevelScript만 만든다).
+inline constexpr char DiagLevelScriptSpawnRejected[] = "LevelScriptSpawnRejected";
+// - LevelScriptDestroyRejected: 레벨 스크립트 파괴 요청(Warning, instance마다 한 번), World API 밖
+//   파괴 복구(Error).
+inline constexpr char DiagLevelScriptDestroyRejected[] = "LevelScriptDestroyRejected";
+// - LevelScriptCollider: 레벨 스크립트의 PrimitiveComponent(Error).
+inline constexpr char DiagLevelScriptCollider[] = "LevelScriptCollider";
+// - DuplicateLevelScript·LevelScriptNotInLevel: 편입하는 Level의 레벨 스크립트가 둘 이상이거나
+//   levelScript가 그 하나가 아니다(Error — LD5).
+inline constexpr char DiagDuplicateLevelScript[] = "DuplicateLevelScript";
+inline constexpr char DiagLevelScriptNotInLevel[] = "LevelScriptNotInLevel";
 
 } // namespace rocks

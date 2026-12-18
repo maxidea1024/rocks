@@ -13,6 +13,8 @@
 //                              38.5a절 RS12a, 위치 전용 갈래 포함).
 //   STATIC_MESH_MORPH          1이면(SKINNED와 함께) 정점 번호를 더하고 skin 전에 morph 변화량을 더한다
 //                              (SkinnedMeshMorph — 38.5c절 RS12c).
+//   STATIC_MESH_CLOTH          1이면(SKINNED와 함께, MORPH 없이) 정점 번호를 더하고 skin 결과를 천 결과와 섞는다
+//                              (SkinnedMeshCloth — 38.5e절 RS12e).
 #pragma once
 
 #ifndef STATIC_MESH_SKINNED
@@ -23,8 +25,21 @@
 #define STATIC_MESH_MORPH 0
 #endif
 
+#ifndef STATIC_MESH_CLOTH
+#define STATIC_MESH_CLOTH 0
+#endif
+
 #if STATIC_MESH_MORPH && !STATIC_MESH_SKINNED
 #error "STATIC_MESH_MORPH needs STATIC_MESH_SKINNED"
+#endif
+
+#if STATIC_MESH_CLOTH && !STATIC_MESH_SKINNED
+#error "STATIC_MESH_CLOTH needs STATIC_MESH_SKINNED"
+#endif
+
+// 천 섹션에는 morph를 적용하지 않는다(UE bSectionUsingMorph에 !bSectionUsingCloth).
+#if STATIC_MESH_CLOTH && STATIC_MESH_MORPH
+#error "STATIC_MESH_CLOTH cannot be combined with STATIC_MESH_MORPH"
 #endif
 
 #include "/Engine/Private/Scene/GpuSceneRead.rsh"
@@ -68,8 +83,8 @@ struct VertexInputAttributes {
     uint4 boneIndicesExtra : ATTRIBUTE10;
     float4 boneWeightsExtra : ATTRIBUTE11;
 #endif
-#if STATIC_MESH_MORPH
-    // 정점 번호다(그리기는 base vertex 0 — index 값이 곧 morph 변화량의 정점 번호다).
+#if STATIC_MESH_MORPH || STATIC_MESH_CLOTH
+    // 정점 번호다(그리기는 base vertex 0 — index 값이 곧 morph 변화량·천 결과의 정점 번호다).
     uint vertexId : SV_VertexID;
 #endif
 };
@@ -82,6 +97,9 @@ struct VertexInputAttributes {
 float3 GetVertexInputLocalPosition(VertexInputAttributes input) {
 #if STATIC_MESH_MORPH
     return SkinApplyPosition(SkinBlendOf(input, false), input.position + MorphDeltaOf(input, false).position);
+#elif STATIC_MESH_CLOTH
+    const float4 cloth = ClothPositionOf(input, false);
+    return lerp(SkinApplyPosition(SkinBlendOf(input, false), input.position), cloth.xyz, cloth.w);
 #elif STATIC_MESH_SKINNED
     return SkinApplyPosition(SkinBlendOf(input, false), input.position);
 #else
@@ -93,6 +111,10 @@ float3 GetVertexInputLocalPosition(VertexInputAttributes input) {
 float3 GetVertexInputPreviousLocalPosition(VertexInputAttributes input) {
 #if STATIC_MESH_MORPH
     return SkinApplyPosition(SkinBlendOf(input, true), input.position + MorphDeltaOf(input, true).position);
+#elif STATIC_MESH_CLOTH
+    // 이전 천 결과는 이전 시뮬레이션 값·이전 clothToLocal과 지금 섞기 무게·world scale로 CS가 계산했다(UE).
+    const float4 cloth = ClothPositionOf(input, true);
+    return lerp(SkinApplyPosition(SkinBlendOf(input, true), input.position), cloth.xyz, cloth.w);
 #elif STATIC_MESH_SKINNED
     return SkinApplyPosition(SkinBlendOf(input, true), input.position);
 #else
@@ -157,8 +179,19 @@ StaticMeshTangentBasis GetVertexInputTangentBasis(VertexInputAttributes input, f
     const float3 localTangent = input.tangent.xyz;
 #endif
     StaticMeshTangentBasis skinned;
+#if STATIC_MESH_CLOTH
+    // 천 기저(X_c·Z_c — 정규화하지 않음)와 skin 기저를 섞기 무게로 섞는다(UE SkinTangents 끝 — ClothTangent ×
+    // w + TangentToLocal × (1 − w), 다시 정규화하지 않음).
+    const ClothBasis cloth = ClothBasisOf(input);
+    const float keep = 1.0 - cloth.weight;
+    skinned.tangent =
+        mul(cloth.tangentX * cloth.weight + normalize(SkinApplyVector(blend, localTangent)) * keep, skinnedNoScale);
+    skinned.normal =
+        mul(cloth.tangentZ * cloth.weight + normalize(SkinApplyVector(blend, localNormal)) * keep, skinnedNoScale);
+#else
     skinned.tangent = mul(normalize(SkinApplyVector(blend, localTangent)), skinnedNoScale);
     skinned.normal = mul(normalize(SkinApplyVector(blend, localNormal)), skinnedNoScale);
+#endif
     skinned.sign = tangentSign * determinantSign;
     return skinned;
 #else

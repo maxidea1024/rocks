@@ -1,0 +1,378 @@
+// HueShiftLinearColor: Initialize Particle color library function (Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.17-InitializeParticle.ko.md PU4f2d2).
+// Asset id e1270e85-21e3-4a7f-922b-788c1e1612f4.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Function"
+  },
+  "version": {
+    "id": "e3b0663e-b467-4261-b94e-38e1600c1815",
+    "properties": {
+      "version.major": 1,
+      "libraryVisibility": "Library",
+      "category": "Color",
+      "keywords": "Color Hue Saturation Value",
+      "description": "Rotates a linear color around the hue circle by a normalized angle (1 = full turn) and scales its saturation and value.",
+      "moduleUsageMask": 249,
+      "numericOutputTypeSelection": "Largest"
+    }
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "52eff6a5-66ad-4e04-84aa-a9aaa472f311",
+    "graphs": [
+      {
+        "id": "52eff6a5-66ad-4e04-84aa-a9aaa472f311",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "16728268-5cec-42bb-bb94-75a750784eb2",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "LinearColor",
+                "type": "color",
+                "defaultValue": "AACAPwAAgD8AAIA/AACAPw==",
+                "callSortPriority": 1,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "82e4ff83-6942-4636-b236-763ee3ebca18",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Hue",
+                "type": "float",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 2,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 80.0
+            }
+          },
+          {
+            "id": "88aad743-c70f-4e45-b168-97ba08cf6fa1",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Saturation",
+                "type": "float",
+                "defaultValue": "AACAPw==",
+                "callSortPriority": 3,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 160.0
+            }
+          },
+          {
+            "id": "4f8c6c00-be24-4b6d-920e-82e5b67885a8",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Value",
+                "type": "float",
+                "defaultValue": "AACAPw==",
+                "callSortPriority": 4,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 240.0
+            }
+          },
+          {
+            "id": "ec5ddbd3-dbc5-48e7-9196-ac62c0a87dda",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul",
+                "pinTypes": [
+                  {
+                    "name": "B",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "B": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAC0Qw=="
+                }
+              }
+            },
+            "layout": {
+              "x": 300.0,
+              "y": 80.0
+            }
+          },
+          {
+            "id": "60e1f502-85a4-4ae5-871f-91b8e4884f17",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Max",
+                "pinTypes": [
+                  {
+                    "name": "B",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "B": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 300.0,
+              "y": 160.0
+            }
+          },
+          {
+            "id": "1a0e6b7a-5f49-490d-b571-5b1e29547334",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Max",
+                "pinTypes": [
+                  {
+                    "name": "B",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "B": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 300.0,
+              "y": 240.0
+            }
+          },
+          {
+            "id": "1b7159b6-a423-4309-9c25-562afb65b916",
+            "type": "Plume.CustomCode",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCustomCodeNodeProperties",
+              "value": {
+                "code": "float vscos = v*s*cos(h*3.1415927/180);\nfloat vssin = v*s*sin(h*3.1415927/180);\n\n\nOutputColor.r = (.299*v + .701*vscos + .168*vssin)*InputColor.r\n    +   (.587*v - .587*vscos + .330*vssin)*InputColor.g\n    +   (.114*v - .114*vscos - .497*vssin)*InputColor.b;\n\nOutputColor.g = (.299*v - .299*vscos - .328*vssin)*InputColor.r\n    +   (.587*v + .413*vscos + .035*vssin)*InputColor.g\n    +   (.114*v - .114*vscos + .292*vssin)*InputColor.b;\n\nOutputColor.b = (.299*v - .300*vscos + 1.25*vssin)*InputColor.r\n    +   (.587*v - .588*vscos - 1.05*vssin)*InputColor.g\n    +   (.114*v + .886*vscos - .203*vssin)*InputColor.b;\nOutputColor.a = InputColor.a;\n",
+                "gpuOnly": false,
+                "expression": false,
+                "inputs": [
+                  {
+                    "name": "InputColor",
+                    "type": "color",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "h",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "s",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "v",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "OutputColor",
+                    "type": "color",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 600.0,
+              "y": 100.0
+            }
+          },
+          {
+            "id": "fc725c13-c515-407e-a10b-3fe5686fa768",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "NewOutput",
+                    "type": "color",
+                    "isStatic": false
+                  }
+                ],
+                "role": "Function",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 900.0,
+              "y": 100.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "82e4ff83-6942-4636-b236-763ee3ebca18",
+              "Output"
+            ],
+            "to": [
+              "ec5ddbd3-dbc5-48e7-9196-ac62c0a87dda",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "88aad743-c70f-4e45-b168-97ba08cf6fa1",
+              "Output"
+            ],
+            "to": [
+              "60e1f502-85a4-4ae5-871f-91b8e4884f17",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "4f8c6c00-be24-4b6d-920e-82e5b67885a8",
+              "Output"
+            ],
+            "to": [
+              "1a0e6b7a-5f49-490d-b571-5b1e29547334",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "16728268-5cec-42bb-bb94-75a750784eb2",
+              "Output"
+            ],
+            "to": [
+              "1b7159b6-a423-4309-9c25-562afb65b916",
+              "InputColor"
+            ]
+          },
+          {
+            "from": [
+              "ec5ddbd3-dbc5-48e7-9196-ac62c0a87dda",
+              "Result"
+            ],
+            "to": [
+              "1b7159b6-a423-4309-9c25-562afb65b916",
+              "h"
+            ]
+          },
+          {
+            "from": [
+              "60e1f502-85a4-4ae5-871f-91b8e4884f17",
+              "Result"
+            ],
+            "to": [
+              "1b7159b6-a423-4309-9c25-562afb65b916",
+              "s"
+            ]
+          },
+          {
+            "from": [
+              "1a0e6b7a-5f49-490d-b571-5b1e29547334",
+              "Result"
+            ],
+            "to": [
+              "1b7159b6-a423-4309-9c25-562afb65b916",
+              "v"
+            ]
+          },
+          {
+            "from": [
+              "1b7159b6-a423-4309-9c25-562afb65b916",
+              "OutputColor"
+            ],
+            "to": [
+              "fc725c13-c515-407e-a10b-3fe5686fa768",
+              "NewOutput"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

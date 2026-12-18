@@ -237,6 +237,7 @@ Result<void> EncodeLevelForTryout(Allocator& allocator, World& edit, ObjectHandl
                                   const LevelScriptRegistryBinder* binder,
                                   TryoutLevelBody& out) noexcept {
     out.level = AssetId{};
+    out.lightingData = AssetId{};
     out.bytes.Clear();
     out.types.Clear();
     out.subobjects.Clear();
@@ -259,6 +260,8 @@ Result<void> EncodeLevelForTryout(Allocator& allocator, World& edit, ObjectHandl
     }
 
     out.level = asset.Value();
+    auto lighting = edit.GetLevelLightingData(level);
+    out.lightingData = lighting ? lighting.Value() : AssetId{};
     out.main = edit.MainLevel() == level;
     // 저장 길과 같은 안전 지점이다(06-World 6.3절) — 정리는 SyncLevelsForTryout이 한다.
     if (!edit.IsSettled()) {
@@ -394,6 +397,7 @@ Result<PreparedLevel> PrepareTryoutLevel(Allocator& allocator, World& tryout,
     // 3. 편입 전 준비(Commit·쿠킹 본문 검사). Entity Guid는 다시 매기지 않는다(WE-D4).
     LevelAdoptOptions adopt;
     adopt.levelAsset = body.level;
+    adopt.lightingData = body.lightingData;
     adopt.main = body.main;
     LevelBodyAdoptChecks checks;
     checks.cookedLoad = true;

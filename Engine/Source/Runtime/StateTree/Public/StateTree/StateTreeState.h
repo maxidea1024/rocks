@@ -1,0 +1,65 @@
+#pragma once
+
+#include <Base/Guid.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Text/Name.h>
+#include <Meta/Annotations.h>
+#include <Object/Object.h>
+#include <Object/ObjectRefArray.h>
+#include <StateTree/StateTreeCondition.h>
+#include <StateTree/StateTreeTask.h>
+#include <StateTree/StateTreeTransition.h>
+#include <StateTree/StateTreeTypes.h>
+#include <Tags/Tag.h>
+
+namespace rocks {
+
+// StateTree 상태다(UE UStateTreeState — Docs/Design/StateTree 3.5절). 에셋 하위 객체다. 부모는
+// 저장하지 않는다 — 컴파일이 subTrees·children을 따라가며 정한다.
+//
+// 사용 예:
+//   StateTreeState* state = ...;  // 쓰기 Borrow 안
+//   state->selectionBehavior = StateTreeStateSelectionBehavior::TryEnterState;
+//   registry.AddReference(access, stateHandle, state->tasks, taskHandle);
+ROCKS_CLASS()
+class ROCKS_STATETREE_API StateTreeState final : public Object {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit StateTreeState(Allocator& allocator) noexcept
+        : enterConditions(allocator), tasks(allocator), transitions(allocator),
+          children(allocator) {
+    }
+
+    // 상태 id다(UE ID — 전환 대상·이름 표·기록 전환). 에셋 안에서 비지 않고 겹치지 않아야 한다.
+    ROCKS_PROPERTY(Edit, Category = "State") Guid id;
+    // 상태 이름이다(UE Name).
+    ROCKS_PROPERTY(Edit, Category = "State") Name name;
+    // 상태 태그다(UE Tag — 태그 시작 상태·조회).
+    ROCKS_PROPERTY(Edit, Category = "State") tags::Tag tag;
+    // 상태 종류다(UE Type).
+    ROCKS_PROPERTY(Edit, Category = "State") StateTreeStateType type = StateTreeStateType::State;
+    // 자식 선택 방식이다(UE SelectionBehavior).
+    ROCKS_PROPERTY(Edit, Category = "State")
+    StateTreeStateSelectionBehavior selectionBehavior =
+        StateTreeStateSelectionBehavior::TrySelectChildrenInOrder;
+    // task 완료 방식이다(UE TasksCompletion).
+    ROCKS_PROPERTY(Edit, Category = "State")
+    StateTreeTaskCompletionType tasksCompletion = StateTreeTaskCompletionType::Any;
+    // 켜기다(UE bEnabled — 꺼진 상태도 번호를 받는다).
+    ROCKS_PROPERTY(Edit, Category = "State") bool enabled = true;
+    // 자식을 바로 활성할 때 이 상태의 선행 조건을 검사한다(UE
+    // bCheckPrerequisitesWhenActivatingChildDirectly).
+    ROCKS_PROPERTY(Edit, Category = "State")
+    bool checkPrerequisitesWhenActivatingChildDirectly = true;
+    // 들어갈 때 검사하는 condition이다(UE EnterConditions — 목록 순 식).
+    ROCKS_PROPERTY(Edit, Category = "State") ObjectRefArray<StateTreeCondition> enterConditions;
+    // 상태 task다(UE Tasks).
+    ROCKS_PROPERTY(Edit, Category = "State") ObjectRefArray<StateTreeTask> tasks;
+    // 전환이다(UE Transitions).
+    ROCKS_PROPERTY(Edit, Category = "State") ObjectRefArray<StateTreeTransition> transitions;
+    // 자식 상태다(UE Children).
+    ROCKS_PROPERTY(Edit, Category = "State") ObjectRefArray<StateTreeState> children;
+};
+
+} // namespace rocks

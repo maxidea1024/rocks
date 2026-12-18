@@ -45,7 +45,7 @@ internal static partial class MetaTests
                 ("Span<const char>(\"probe::Vec3Binding\", 18)", "schema name is the mirror name"),
                 ("using BoundType = ::rocks::Vector3<float>;", "verification alias of the real type"),
                 ("static_assert(::rocks::IsSameV<decltype(BoundType::x), float>", "member type static_assert"),
-                ("static_assert(::rocks::IsSameV<decltype(&BoundType::x), float (BoundType::*)>", "member declared in the real type itself"),
+                ("static_assert(::rocks::IsSameV<decltype(&BoundType::x), ::rocks::TypeIdentityT<float> BoundType::*>", "member declared in the real type itself"),
                 ("static_assert(::rocks::IsStandardLayoutV<BoundType>", "standard layout for the order check"),
                 ("static_assert(ROCKS_OFFSET_OF(BoundType, x) < ROCKS_OFFSET_OF(BoundType, y)", "declaration order check"),
                 ("[[maybe_unused]] const auto& [m0, m1, m2] = value;", "structured binding count check"),
@@ -61,6 +61,28 @@ internal static partial class MetaTests
             Verify.That(!generated.Contains("GeneratedType<::probe::Vec3Binding>", StringComparison.Ordinal), "no specialization of the mirror type");
             Verify.That(generated.IndexOf("structGeneratedType<::rocks::Vector3<double>>", StringComparison.Ordinal) <
                 generated.IndexOf("structGeneratedType<::probe::Pair>", StringComparison.Ordinal), "mirrors used by a mirror come first");
+        });
+        // Ignis IG1a(Mat4·Mat4d 미러): 실제 타입의 정적 배열 멤버도 미러로 나열한다. 멤버 포인터 대조가 배열 형(T[N])에서도
+        // 맞는 철자(TypeIdentityT<T[N]> BoundType::*)로 나오고 생성 코드 검증 컴파일을 지난다.
+        suite.Add("Meta.BindsStaticArrayMember", async () =>
+        {
+            using Probe probe = new(options, actualEnvironment, generator, compiler, BindsModule);
+            string source = BindsPreamble +
+                "struct Grid {\nfloat cells[4];\n};\n" +
+                "ROCKS_STRUCT(Binds = \"probe::Grid\")\nstruct GridBinding {\nROCKS_PROPERTY() float cells[4] = {};\n};\n" +
+                "ROCKS_CLASS()\nstruct Value : public rocks::Object {\nROCKS_PROPERTY() Grid grid;\n};\n}\n" +
+                "template <> inline constexpr bool rocks::BoundCoreValueV<probe::Grid> = true;\n";
+            await probe.GenerateAsync(source);
+            string generated = Compact(probe.GeneratedText());
+            foreach ((string expected, string reason) in new[]
+            {
+                ("static_assert(::rocks::IsSameV<decltype(BoundType::cells), float[4]>", "array member type static_assert"),
+                ("static_assert(::rocks::IsSameV<decltype(&BoundType::cells), ::rocks::TypeIdentityT<float[4]> BoundType::*>", "array member declared in the real type itself"),
+                ("struct GeneratedType<::probe::Grid>", "specialization of the real type")
+            })
+            {
+                Verify.That(generated.Contains(Compact(expected), StringComparison.Ordinal), "generated code missing " + reason + ": " + expected);
+            }
         });
         // CurveData CV9: Core enum의 Binds 미러(ROCKS_ENUM(Binds = ...))는 실제 enum의 GeneratedType을 내고 열거자 값을 실제
         // enum과 대조한다. 실제 타입 필드(enum)는 미러로 풀린다. 실제 타입이 GeneratedType friend를 선언하면 미러가 private

@@ -852,7 +852,7 @@ Result<void> OverrideApply::PushIssue(const PrefabOverrideIssue& issue, uint32 n
     return Result<void>::Success();
 }
 
-Result<void> OverrideApply::ReportBodyReferences(const prefab_graph_stage::PrefabGraphStage& stage,
+Result<void> OverrideApply::ReportBodyReferences(const PrefabGraphStage& stage,
                                                  uint32 layer) noexcept {
     // 층 본문 노드 수 = 그 층 원형 노드 수다(원형 계약 — 다르면 호출자 잘못이다).
     if (layer >= plan_.layerStarts.Size() || stage.NodeCount() != plan_.LayerCount(layer)) {

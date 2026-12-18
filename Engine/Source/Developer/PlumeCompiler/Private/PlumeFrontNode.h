@@ -36,6 +36,17 @@ struct FrontNode {
     // 반영).
     bool defaultsClaimed = false;
     uint32 defaultsHead = 0;
+    // StaticSwitch·UsageSelect·TargetSelect가 고른 경우 번호다(못 골랐으면 -1 — 맵 히스토리 걷기,
+    // 06.12.17 PU4f2d1b).
+    int32 chosenCase = -1;
+    // Plume.Call 입구 평가 상태다(06.12.17 PU4f2d1b — 마지막 번역). 기본값 그래프를 기다리며 다시
+    // 들어와도 이어서 한다: entryRange는 히스토리 표 구간 자리(없으면 -1), entryCursor는 다음 변수
+    // 자리, entryUse는 지금 변수의 기본값 핀 쓰임(entryUseSet이면 정했다).
+    bool entryStarted = false;
+    int32 entryRange = -1;
+    uint32 entryCursor = 0;
+    bool entryUseSet = false;
+    FrontDefaultUse entryUse = FrontDefaultUse::Unlinked;
     // outputs_ 자리.
     uint32 firstOutput = 0;
     uint32 outputCount = 0;
