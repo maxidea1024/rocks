@@ -194,7 +194,7 @@
   - **구현 기록(개정 331).** 머티리얼 원문의 목록 값은 쉼표 목록 텍스트(`"usage.vertexInputs": "StaticMesh,SkinnedMesh"`)다. JSON 배열은 값 텍스트가 아니라 거부되고, 괄호는 이름에 들어가 등록되지 않은 정점 입력이 된다. 결과: 네 형식 모두 투명 기둥 픽셀 967, 두 경로 색 어긋남 0.
   - **RS12 끝.** 남은 후속: 조각 view(skin 레코드 넘침 — RS12d 측정 뒤), skin cache(compute), 컴포넌트 경로 시연(최종 화면).
 
-#### 38.5e RS12e 천 정점 입력 SkinnedMeshCloth(개정 445 — 천 CX8b, 개정 448 — RS12e2 구현 기록, 개정 449 — RS12e3 세부)
+#### 38.5e RS12e 천 정점 입력 SkinnedMeshCloth(개정 445 — 천 CX8b, 개정 448 — RS12e2 구현 기록, 개정 452 — RS12e3 세부·구현 기록)
 
 [천 시뮬레이션](../ClothSimulation/05-Render.ko.md) 5.2절 요청 CXR1의 구현 설계다. 렌더 세션이 동의해(2026-12-18) 물리 세션이 구현한다. 식은 천 14.2절 CPU 참조 `ApplyClothToRenderVertices`(UE 정점 팩토리 천 갈래)이고, GPU 결과는 그 함수와 대조한다.
 
@@ -266,7 +266,7 @@
   - 천이 움직인 픽셀 하한(같은 pose skinned run 대비)을 둔다.
   - 형식 넷 모두 어긋남 0이어야 한다. 셰이더 include가 바뀌므로 캐시 없는 쿠킹으로 확인한다.
 
-**세부 RS12e3(천 CX8b3, 2026-12-18, 개정 449).** 장면 W 천 run은 영향 4 변종에서만 돈다. 머티리얼은 엔진 기본 머티리얼(법선 맵 없음)이다.
+**세부 RS12e3(천 CX8b3, 2026-12-18, 개정 452).** 장면 W 천 run은 영향 4 변종에서만 돈다. 머티리얼은 엔진 기본 머티리얼(법선 맵 없음)이다.
 
 - 메시:
   - GPU 천 run의 기둥은 섹션 둘이다. 섹션 0은 아래 뚜껑(천 아님 — `SkinnedMesh` 셰이더)이고 섹션 1은 옆면·위 뚜껑(천 섹션)이다. index는 아래 뚜껑 삼각형을 앞으로 옮긴 순서다. 천 섹션 정점 구간은 메시 정점 전부이고 dataIndex 0이다. 아래 뚜껑 정점도 구간 안이지만 섹션 1 삼각형이 쓰지 않으므로 skin만 매핑이다.
@@ -317,7 +317,7 @@
 - GLES 자원 수(개정 443 방식 — GLES31_PC `sampledTextures`를 3으로 낮춘 캐시 없는 쿠킹의 오류 문구): 천 VS(depth·base·GBuffer·그림자·velocity·Wireframe·voxel)는 정점 단계 텍스처 단위 4(instanceData·instanceIndices·skinData·clothVertices — morph VS와 같다, morph VS는 clothVertices 대신 morphDeltas), 반투명 VS는 6이다(상한 16 — 머티리얼 VS 텍스처 몫 10 이상). 천 변형 CS는 2(매핑·시뮬레이션 자료)이고 쓰기 image 하나다.
 - 확인: 바뀐 시험(`RendererShaders_*` 13, `MeshTypeHooks_SkeletalMeshTags`, `MaterialCook_SkinnedUsageImpliesStaticMesh`·`UsageDerivationRealMeshes`, `RenderScene_ClothUpdates` — ClothChangeFrame·무효화, `ClothRecords_*`, `PathTracing_*`, `RenderScene_Skinned`·`Morph`)이 통과했다. 캐시 없는 쿠킹(엔진 Windows 형식 셋, Sandbox TestContent 형식 넷 — 395개 쿠킹·재사용 0)이 오류 없이 끝났다. GPU 결과와 CPU 참조의 대조는 RS12e3(장면 W)이다.
 
-**구현 기록 RS12e3(천 CX8b3, 2026-12-18, 개정 449).**
+**구현 기록 RS12e3(천 CX8b3, 2026-12-18, 개정 452).**
 
 - Sandbox: 천 자료·CPU 참조는 `MaterialSceneSkinnedCloth.h/.cpp`(`BuildSkinnedSceneCloth`·`DeformSkinnedSceneCloth`·`SkinnedSceneClothColumns`·`CheckSkinnedClothVelocity`)다. run 다섯(`GpuCloth`·`CpuCloth`·`GpuClothMultiple`·`CpuClothMultiple`·`GpuClothChange`)은 `RunSkinnedScene` 모드이고 `RunSkinnedClothScenes`(ROCKS_NOINLINE — 장면 W 스택 크기)가 돌린다. Sandbox 모듈이 Cloth에 의존한다.
 - velocity 광선 대조는 `CheckColumnVelocity`(index·현재·이전 위치를 받음)로 일반화해 skin·morph·천 run이 같이 쓴다.
