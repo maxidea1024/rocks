@@ -154,6 +154,11 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
         return ResultType::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 표본 수 > 1은 직접 배치(MSAA 직교 view — 44.5f절 VC6g)만이다.
+    if (inputs.sampleCount == 0 || (inputs.sampleCount > 1 && inputs.directSceneColor.IsNull())) {
+        return ResultType::Failure(ErrorCode::InvalidArgument);
+    }
+
     MaterialGpu* material = PrepareMaterial(device, cloudMaterial);
     if (material == nullptr || !material->hasVolumetricCloud) {
         // 준비 실패는 PrepareMaterial이 revision마다 알린다. PS가 없으면 여기서 한 번 알린다.
@@ -181,6 +186,9 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     request.state.colorFormats[1] = VolumetricCloudDepthFormat;
     if (direct) {
         request.state.blend[0] = VolumetricCloudDirectBlend();
+        // MSAA 장면 색이면 픽셀 빈도로 모든 표본에 쓴다(UE도 SceneColor.Target에 바로 그린다 —
+        // VolumetricCloudRendering.cpp:2905–2937).
+        request.state.sampleCount = inputs.sampleCount;
     }
 
     request.state.depthStencil.depthTest = false;
@@ -307,6 +315,8 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     }
 
     desc.format = VolumetricCloudDepthFormat;
+    // 직접 배치의 임시 깊이 대상은 장면 색과 같은 표본 수다(UE Cloud.DummyDepth NumSamples).
+    desc.sampleCount = direct ? inputs.sampleCount : 1u;
     auto depth =
         graph.CreateTexture(desc, direct ? "VolumetricCloudDummyDepth" : "VolumetricCloudDepth");
     if (!depth) {

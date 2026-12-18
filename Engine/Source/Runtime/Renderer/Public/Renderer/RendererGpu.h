@@ -1823,7 +1823,6 @@ private:
     // MSAA view에서 그리지 않음을 알렸는가(한 번)다.
     VolumetricCloudShaders volumetricCloud_;
     bool volumetricCloudMissingReported_ = false;
-    bool volumetricCloudMsaaReported_ = false;
     // 실시간 sky light capture가 구름을 추적할 문맥이 없음을 알렸는가(44.5f절 VC6d1 — 한 번)다.
     bool skyCloudCaptureReported_ = false;
     // view 출력 대상(41.6a절 RS14a): (렌더러 프레임 번호, 그래프) 쌍마다 이번에 들인 대상과 그

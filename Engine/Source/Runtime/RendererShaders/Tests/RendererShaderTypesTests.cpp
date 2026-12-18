@@ -94,8 +94,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 다섯(40.5g절 LS1b)·광선 축 TAA CS(40.5h절 LS1c)가 더해졌다.
     // 볼륨 머티리얼 voxel화 VS·PS(40.5i절 VF5)가 더해졌다. 볼륨 구름 추적(머티리얼)·1/2 깊이·합성
     // PS(44.5b절 VC2)가 더해졌다. 볼륨 구름 재구성 PS(44.5c절 VC3)가 더해졌다. 천 변형 CS(38.5e절
-    // RS12e)가 더해졌다.
-    REQUIRE(types.Size() == 134);
+    // RS12e)가 더해졌다. 볼륨 구름 합성 표본별 판(44.5f절 VC6g)이 더해졌다.
+    REQUIRE(types.Size() == 135);
     // StaticMesh·SkinnedMesh(38.5a절 RS12a)·SkinnedMeshMorph(38.5c절
     // RS12c)·SkinnedMeshCloth(38.5e절 RS12e)다.
     REQUIRE(inputs.Size() == 4);
@@ -239,7 +239,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
                type->name == StringView("SkyAtmosphereMsaaPixel") ||
                type->name == StringView("DistortionApplyMsaaPixel") ||
                type->name == StringView("SceneColorCopyMsaaPixel") ||
-               type->name == StringView("TranslucencyComposeMsaaPixel");
+               type->name == StringView("TranslucencyComposeMsaaPixel") ||
+               type->name == StringView("VolumetricCloudComposeMsaaPixel");
     };
     // 장면 색 복사 PS(28.7절 RS5f): 파라미터 하나(자원), 1표본은 퍼뮤테이션 없음, MSAA 판은
     // MSAA_SAMPLE_COUNT 하나이고 픽셀 빈도라 요구 기능이 없다.
@@ -374,10 +375,10 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         constexpr usize SceneColorCopyTypeCount = 1;
         // 분리 반투명 합성 PS 하나(28.4.2절 RS5c3)다.
         constexpr usize TranslucencyComposeTypeCount = 1;
-        // 하늘·안개·굴절 적용 표본별 PS 셋, 장면 색 복사 MSAA 판 하나와 분리 반투명 합성 MSAA 판
-        // 하나 × 표본 수 퍼뮤테이션 둘(31.9절 RS8b1·28.7절 RS5f·28.4.2절 RS5c3 — 기본 경로
-        // Forward+)이다.
-        constexpr usize MsaaPassCombinationCount = 5 * 2;
+        // 하늘·안개·굴절 적용 표본별 PS 셋, 장면 색 복사 MSAA 판 하나, 분리 반투명 합성 MSAA 판
+        // 하나와 볼륨 구름 합성 MSAA 판 하나 × 표본 수 퍼뮤테이션 둘(31.9절 RS8b1·28.7절 RS5f·
+        // 28.4.2절 RS5c3·44.5f절 VC6g — 기본 경로 Forward+)이다.
+        constexpr usize MsaaPassCombinationCount = 6 * 2;
         // rect light 텍스처 atlas 채움·축소 PS 둘(32.14절 RS9e2c)이다.
         constexpr usize RectLightAtlasTypeCount = 2;
         constexpr usize LightProfileAtlasTypeCount = 1;
@@ -454,6 +455,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
                        combination.type == FindType("VolumetricFogVoxelizeVertex") ||
                        combination.type == FindType("VolumetricCloudDepthDownsamplePixel") ||
                        combination.type == FindType("VolumetricCloudComposePixel") ||
+                       combination.type == FindType("VolumetricCloudComposeMsaaPixel") ||
                        combination.type == FindType("VolumetricCloudReconstructPixel")) {
                 CHECK(combination.vertexInputType == shader::NoVertexInputType);
             } else {
@@ -509,7 +511,9 @@ TEST(RendererShaders_SampleRatePassTypes) {
         {"SkyAtmosphereMsaaPixel", "SkyAtmospherePixel", render::SkyAtmosphereMsaaPixelType},
         {"DistortionApplyMsaaPixel", "DistortionApplyPixel", render::DistortionApplyMsaaPixelType},
         {"TranslucencyComposeMsaaPixel", "TranslucencyComposePixel",
-         render::TranslucencyComposeMsaaPixelType}};
+         render::TranslucencyComposeMsaaPixelType},
+        {"VolumetricCloudComposeMsaaPixel", "VolumetricCloudComposePixel",
+         render::VolumetricCloudComposeMsaaPixelType}};
     for (const auto& pair : pairs) {
         const shader::ShaderTypeDesc* msaa = FindType(pair.msaa);
         const shader::ShaderTypeDesc* single = FindType(pair.single);

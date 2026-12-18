@@ -761,7 +761,7 @@ rocks::Rotator<double> VolumetricCloudSceneRotation(VolumetricCloudSceneMode mod
         return rocks::Rotator<double>(SceneClAerialPitch, SceneClAerialYaw, 0.0);
     }
 
-    if (mode == VolumetricCloudSceneMode::CloudOrtho) {
+    if (VolumetricCloudSceneOrtho(mode)) {
         return rocks::Rotator<double>(VolumetricCloudOrthoPitch, 0.0, 0.0);
     }
 
@@ -832,12 +832,24 @@ rocks::Vec3d VolumetricCloudSceneCamera(VolumetricCloudSceneMode mode) noexcept 
         return VolumetricCloudCaptureShadowCamera;
     }
 
-    if (mode == VolumetricCloudSceneMode::CloudOrtho) {
+    if (VolumetricCloudSceneOrtho(mode)) {
         return VolumetricCloudOrthoCamera;
     }
 
     return VolumetricCloudSceneSurface(mode) ? VolumetricCloudSceneSurfaceCamera
                                              : rocks::Vec3d(0.0, 0.0, 0.0);
+}
+
+bool VolumetricCloudSceneOrtho(VolumetricCloudSceneMode mode) noexcept {
+    return mode == VolumetricCloudSceneMode::CloudOrtho ||
+           mode == VolumetricCloudSceneMode::CloudOrthoMsaa;
+}
+
+rocks::uint32 VolumetricCloudSceneSampleCount(VolumetricCloudSceneMode mode) noexcept {
+    return mode == VolumetricCloudSceneMode::CloudMsaa ||
+                   mode == VolumetricCloudSceneMode::CloudOrthoMsaa
+               ? VolumetricCloudSceneMsaaSamples
+               : 1u;
 }
 
 rocks::Vec3d VolumetricCloudScenePixelRay(const VolumetricCloudSceneReadback& run, double pixelX,

@@ -113,6 +113,30 @@ graphics::PipelineBindingNames VolumetricCloudComposeBindingNames() noexcept {
     return names;
 }
 
+// 합성 파라미터(1표본 판 또는 표본별 판 — 같은 멤버 이름, 44.5f절 VC6g)를 채운다. parameters가
+// null(할당 실패)이면 null을 돌려준다.
+template <typename Parameters>
+const Parameters* FillVolumetricCloudComposeParameters(
+    Parameters* parameters, GraphTexture sceneDepth, GraphTexture cloudColor,
+    GraphTexture cloudDepth, const VolumetricCloudComposeFogInputs& fog) noexcept {
+    if (parameters == nullptr) {
+        return nullptr;
+    }
+
+    parameters->sceneDepth.texture = sceneDepth;
+    parameters->cloudColor.texture = cloudColor;
+    parameters->cloudColor.sampler = SamplerOverride::Of(VolumetricCloudSampler());
+    parameters->cloudDepth.texture = cloudDepth;
+    // 늦은 안개의 bilinear 갈래는 앞 깊이도 bilinear로 읽는다(UE SafeSampleVolumetricDepthTexture).
+    parameters->cloudDepth.sampler = SamplerOverride::Of(VolumetricCloudSampler());
+    parameters->skyDistantLightLut.texture = fog.distantSkyLightLut;
+    parameters->volumetricFogIntegrated.texture = fog.volumetricFogIntegrated;
+    parameters->localFogVolumeData.view = fog.localFogVolumeData;
+    parameters->localFogVolumeTiles.view = fog.localFogVolumeTiles;
+    parameters->localFogVolumeSkyIrradiance.texture = fog.localFogVolumeSkyIrradiance;
+    return parameters;
+}
+
 TraceScopeName VolumetricCloudShadowFilterPassName("Renderer.VolumetricCloudShadowFilter");
 TraceScopeName VolumetricCloudShadowExpandPassName("Renderer.VolumetricCloudShadowExpand");
 TraceScopeName VolumetricCloudSkyAoFilterPassName("Renderer.VolumetricCloudSkyAoFilter");
@@ -221,10 +245,18 @@ Result<void> OpenVolumetricCloud(Allocator& allocator, ShaderSet& shaders,
         return built;
     }
 
-    if (auto built = OpenVolumetricCloudPixel(
-            allocator, shaders, slots, opened.vertexEntry, VolumetricCloudComposePixelType,
-            shader::ShaderParameterLayoutOf<VolumetricCloudComposeParameters>(), "compose",
-            opened.compose, VolumetricCloudComposeBindingNames());
+    // 합성은 1표본 PS와 표본별 판(44.5f절 VC6g)을 함께 연다.
+    const FullscreenPixelType composeSingle{
+        VolumetricCloudComposePixelType,
+        shader::ShaderParameterLayoutOf<VolumetricCloudComposeParameters>(),
+        VolumetricCloudComposeBindingNames()};
+    const FullscreenPixelType composeMsaa{
+        VolumetricCloudComposeMsaaPixelType,
+        shader::ShaderParameterLayoutOf<VolumetricCloudComposeMsaaParameters>(),
+        VolumetricCloudComposeBindingNames()};
+    if (auto built = OpenSampledFullscreenPixelShaders(allocator, shaders, slots,
+                                                       opened.vertexEntry, composeSingle,
+                                                       composeMsaa, "compose", opened.compose);
         !built) {
         return built;
     }
@@ -609,21 +641,35 @@ Result<void> AddVolumetricCloudComposePass(RenderGraph& graph, PipelineCache& ca
                                            const VolumetricCloudPassInputs& inputs,
                                            GraphTexture cloudColor, GraphTexture cloudDepth,
                                            const VolumetricCloudComposeFogInputs& fog) noexcept {
+    const bool msaa = inputs.sampleCount > 1;
     if (!VolumetricCloudInputsUsable(opened, inputs) || inputs.sceneColor.IsNull() ||
         cloudColor.IsNull() || cloudDepth.IsNull() || fog.distantSkyLightLut.IsNull() ||
         fog.volumetricFogIntegrated.IsNull() || fog.localFogVolumeData.IsNull() ||
-        fog.localFogVolumeTiles.IsNull() || fog.localFogVolumeSkyIrradiance.IsNull()) {
+        fog.localFogVolumeTiles.IsNull() || fog.localFogVolumeSkyIrradiance.IsNull() ||
+        inputs.sampleCount == 0 || (msaa && inputs.sceneDepthMsaa.IsNull())) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto request =
-        FullscreenPipelineRequest(shaders, opened.compose.entry, RendererSceneColorFormat);
+    const FullscreenPixelShader* pixel = opened.compose.For(inputs.sampleCount);
+    // 렌더러는 표본 수 판정에서 열린 표본별 판을 요구하므로(44.5f절 VC6g) 이 Error는 호출 계약
+    // 위반에서만 난다.
+    if (pixel == nullptr) {
+        Log::Error(LogRenderer,
+                   "Renderer volumetric cloud compose has no shader for {Samples} samples (sample "
+                   "rate shading is missing or the count is not 1, 2 or 4); the clouds are not "
+                   "composed",
+                   inputs.sampleCount);
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    auto request = FullscreenPipelineRequest(shaders, pixel->entry, RendererSceneColorFormat);
     if (!request) {
         return Result<void>::Failure(request.Error());
     }
 
     GraphicsPipelineRequest pipeline = request.Value();
     pipeline.vertexEntry = opened.vertexEntry;
+    pipeline.state.sampleCount = inputs.sampleCount;
     // 지역 안개 볼륨 buffer view 이름(44.5f절 VC6b — 셰이더 자원 지도와 같은 자리)이다.
     pipeline.state.bindings = VolumetricCloudComposeBindingNames();
     // 장면 색 = 장면 색 × 투과율 + 휘도(UE TStaticBlendState<CW_RGB, BO_Add, BF_One,
@@ -645,29 +691,29 @@ Result<void> AddVolumetricCloudComposePass(RenderGraph& graph, PipelineCache& ca
         return Result<void>::Failure(handle.Error());
     }
 
-    auto* parameters = graph.AllocateParameters<VolumetricCloudComposeParameters>();
+    const GraphTexture composeDepth = msaa ? inputs.sceneDepthMsaa : inputs.sceneDepth;
+    const void* parameters = nullptr;
+    if (msaa) {
+        parameters = FillVolumetricCloudComposeParameters(
+            graph.AllocateParameters<VolumetricCloudComposeMsaaParameters>(), composeDepth,
+            cloudColor, cloudDepth, fog);
+    } else {
+        parameters = FillVolumetricCloudComposeParameters(
+            graph.AllocateParameters<VolumetricCloudComposeParameters>(), composeDepth, cloudColor,
+            cloudDepth, fog);
+    }
+
     auto failures = graph.Arena().TryNew<uint32>(0u);
     if (parameters == nullptr || !failures) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    parameters->sceneDepth.texture = inputs.sceneDepth;
-    parameters->cloudColor.texture = cloudColor;
-    parameters->cloudColor.sampler = SamplerOverride::Of(VolumetricCloudSampler());
-    parameters->cloudDepth.texture = cloudDepth;
-    // 늦은 안개의 bilinear 갈래는 앞 깊이도 bilinear로 읽는다(UE SafeSampleVolumetricDepthTexture).
-    parameters->cloudDepth.sampler = SamplerOverride::Of(VolumetricCloudSampler());
-    parameters->skyDistantLightLut.texture = fog.distantSkyLightLut;
-    parameters->volumetricFogIntegrated.texture = fog.volumetricFogIntegrated;
-    parameters->localFogVolumeData.view = fog.localFogVolumeData;
-    parameters->localFogVolumeTiles.view = fog.localFogVolumeTiles;
-    parameters->localFogVolumeSkyIrradiance.texture = fog.localFogVolumeSkyIrradiance;
     GraphColorTarget color;
     color.texture = inputs.sceneColor;
     color.load = GraphLoadAction::Load;
     GraphPassAccesses accesses(graph);
     accesses.ColorTarget(color)
-        .Texture(inputs.sceneDepth, graphics::ResourceAccess::SrvGraphics)
+        .Texture(composeDepth, graphics::ResourceAccess::SrvGraphics)
         .Texture(cloudColor, graphics::ResourceAccess::SrvGraphics)
         .Texture(cloudDepth, graphics::ResourceAccess::SrvGraphics)
         .Texture(fog.distantSkyLightLut, graphics::ResourceAccess::SrvGraphics)
@@ -676,8 +722,8 @@ Result<void> AddVolumetricCloudComposePass(RenderGraph& graph, PipelineCache& ca
         .BufferView(fog.localFogVolumeData, graphics::ResourceAccess::SrvGraphics)
         .BufferView(fog.localFogVolumeTiles, graphics::ResourceAccess::SrvGraphics);
     VolumetricCloudEngineRecord record(*inputs.bindings);
-    record.slotMap = opened.compose.slotMap;
-    record.resourceMap = opened.compose.resourceMap.Get();
+    record.slotMap = pixel->slotMap;
+    record.resourceMap = pixel->resourceMap.Get();
     record.parameters = parameters;
     record.viewport = VolumetricCloudViewport(inputs.viewRectMin, inputs.renderSize);
     record.scissor = VolumetricCloudScissor(inputs.viewRectMin, inputs.renderSize);

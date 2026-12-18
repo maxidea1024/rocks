@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 44. 볼륨 구름 설계(2026-12-16, 개정 414·VC1 세부 415·416·기록 417·VC2 세부 418·리뷰 반영 419·VC6 나눔·VC6a·b 세부 437·리뷰 반영 438·UE 요소 빼지 않음 439·VC6b 추적 안 LFV는 CS(VC8)로 443·VC6b 구현·시험 run 444·VC6c 세부 446·VC6b 리뷰 반영 447·VC6c1 구현 449·VC6c2 구현 450·VC6c1 리뷰 반영 451·VC6c2 리뷰 반영 453·VC6d 세부 454·VC6e 세부 455·VC6f 세부 456)
+## 44. 볼륨 구름 설계(2026-12-16, 개정 414·VC1 세부 415·416·기록 417·VC2 세부 418·리뷰 반영 419·VC6 나눔·VC6a·b 세부 437·리뷰 반영 438·UE 요소 빼지 않음 439·VC6b 추적 안 LFV는 CS(VC8)로 443·VC6b 구현·시험 run 444·VC6c 세부 446·VC6b 리뷰 반영 447·VC6c1 구현 449·VC6c2 구현 450·VC6c1 리뷰 반영 451·VC6c2 리뷰 반영 453·VC6d 세부 454·VC6e 세부 455·VC6f 세부 456·VC6g 세부·구현 457)
 
 UE 볼륨 구름(UVolumetricCloudComponent·VolumetricCloudRendering)을 들인다. 40.2절이 "구름(VC)은 설계 장을 따로 둔다"고 정했고, 머티리얼 볼륨 domain(VF5 — 40.5i절)과 `VolumetricAdvancedOutput` 노드가 이미 있어 선행이 갖춰졌다. 이 장은 범위·결정·단계를 정한다. 단계마다 세부(식·시험)는 구현 전에 덧붙인다(40장과 같다).
 
@@ -100,7 +100,7 @@ UE 볼륨 구름(UVolumetricCloudComponent·VolumetricCloudRendering)을 들인�
 - **합성(`VolumetricCloudComposePixel` — 엔진 PS, 전체 해상도).** UE `UpsamplingMode` 4의 Mode 1 경로(S/VolumetricRenderTarget.usf `ComposeVolumetricRTOverScenePS` :976–1215, `MINMAXDEPTH_AVAILABLE` 0)다. 픽셀 거리(km) < 시작 거리면 버린다(clip). 이웃 텍셀 넷 = 픽셀/2 + (0,0)·(dx,0)·(dx,dy)·(0,dy)(dx·dy = 픽셀이 짝수면 −1, 홀수면 +1, 0 아래는 0)이다. 픽셀 거리를 넷의 y 최댓값으로 자르고, |픽셀 거리 − y|의 최댓값이 픽셀 거리 × 0.1보다 크면 가중치 1/(차 × 1000 + 1)(정규화)로 섞고, 아니면 bilinear(UV = (텍셀0 + 0.25 + (오프셋 × 0.5 + 0.5) × 0.5) ÷ 크기)다. 물 픽셀 경로는 없다(single layer water 구름 합성은 후속 — 주의: UE Forward 셰이딩은 모든 픽셀을 물 픽셀로 본다). 혼합은 장면 색 × 투과율 + 휘도(One·SrcAlpha — 출력 a = 투과율)다. 자리: height fog 뒤·물 pass 앞(두 경로 — UE DeferredShadingRenderer.cpp:3823 → 3859: 안개 다음에 구름을 합성하고, 구름 앞 공기의 안개는 추적 안에서 tAP로 적용한다 — 그 적용은 VC6, 개정 421). 투명은 그 뒤에 그린다.
 - **조건.** 장면에 구름이 있고(present·`renderInMainPass`), `render.volumetric_cloud` 1, 머티리얼 Ready·Volume, view가 조명 view이며 반사·capture view가 아니면 그린다(반사·sky capture는 VC6). 아니면 기존 결과와 byte 같다(44.4 (a)).
 - **CPU 참조(VC1 넓힘).** `EvaluateVolumetricCloudLayerReference(층, 광선, 설정, 매질, 광원)`: 구 층(정규 고도로 안팎), 구간·표본 수(평가·추적)는 VC1 함수, 그림자는 위 ray march와 같은 x² 분포, 상수 매질(층 안 상수 — 시험 머티리얼), 출력 RT0·RT1 부호화까지 셰이더와 같다. `EvaluateVolumetricCloudSlab`은 그대로 둔다.
-- **MSAA view.** 합성은 1표본 장면 깊이를 읽는다. MSAA view는 VC2에서 구름을 그리지 않고 Warning 한 번이다(UE MSAA 합성 퍼뮤테이션은 후속).
+- **MSAA view.** 합성은 1표본 장면 깊이를 읽는다. MSAA view는 VC2에서 구름을 그리지 않고 Warning 한 번이다(UE MSAA 합성 퍼뮤테이션은 후속 — VC6g(개정 457)가 들이고 Warning을 지웠다).
 - **직교 view(개정 421).** 추적은 카메라를 광선 원점으로 둔다. UE 직교 경로(픽셀마다 원점 :483–485, 층 안 먼 평면 자르기 :563–570, 먼 평면 앞만 깊이 시험 :625)는 VC6에서 들인다 — 그때까지 직교 view는 구름을 그리지 않고 Warning 한 번이다.
 - **추적 대상 load(개정 421).** 두 추적 대상은 "구름 없음" 값((0, 0, 0, 1)·(65504, 65504))으로 Clear load 한다. 추적 묶기가 실패하면(Error 한 번) 합성이 정해지지 않은 값을 섞지 않고 장면을 그대로 둔다.
 - **단계.**
@@ -345,7 +345,7 @@ VC4를 둘로 나눈다. **VC4a**는 그림자 맵을 만든다(데이터·CVar�
   - 합성 PS: `VolumetricCloudComposeParameters`에 먼 하늘빛 LUT·볼륨 안개·LFV 셋을 더하고 layout에 Fog slot을 더한다. 텍스처 단위는 지금 3에서 9(LFV buffer 둘은 GLES에서 texture buffer)이고 uniform은 127 + 약 25다.
 - **CPU 참조(개정 444).** 층 참조에 콜백을 더하지 않는다: 안개는 추적이 끝난 (L, T̄, tAP)에 덮는 식 하나라, 안개 없는 같은 run의 readback 텍셀에 CPU 안개(해석 안개 `EvaluateHeightFog`, 볼륨 안개 `EvaluateVolumetricFogColumnAtDepth`, 지역 안개 `EvaluateLocalFogVolumes`)를 덮은 값과 안개 run을 견준다(VC6a 공중 원근과 같은 몫 대조). 합성 기대값은 readback 재구성 텍셀·깊이와 구름 없는 안개 run의 장면 색으로 만든다.
 - **시험.** 단위: CVar 둘과 안개 칸(`ApplyVolumetricCloudFog` — 늦게·Mode 1·모든 픽셀·height fog 없음·안개 pass 없음). 장면 CL 안개 run(형식 넷, 대기 없음): height fog(km 규모 밀도·높이 감쇠)와 구름 — Mode 1 run: 추적 텍셀 = 안개 없는 run 텍셀에 tAP 점 CPU 안개를 덮은 값, Mode 0 run: 추적·재구성은 안개 없는 run과 byte 같고 합성 픽셀 = 안개 장면 색 × T + 재구성 RGBT·깊이에 CPU 안개를 덮은 값, CVar 끔 run(Mode 0)은 재구성 텍셀이 Mode 1과 같은 식이다. 볼륨 안개 run 둘: 추적 안(원평면 1.5 km — 구름 앞이 원평면 앞뒤로 걸린다: z 보간과 원평면 너머)과 늦게(원평면 0.6 km — 해석 안개가 그 뒤만 남는다). LFV run 둘(Mode 0 — 합성, 볼륨 안개와 함께): 볼륨 주입·비주입 — 순서 갈림(UE S/VolumetricRenderTarget.usf:51–79)을 보고, 순서를 바꾼 기대값이 허용 밖으로 갈리는 픽셀이 있어야 한다(대조가 순서를 가르는가). LFV는 반경·높이 소멸을 모두 0보다 크게 둔다(UE coverage 곱 — 하나가 0이면 볼륨이 보이지 않는다). 볼륨이 덮는 대조 픽셀(LFV 투과율 < 0.95)도 문턱 이상이어야 한다(볼륨이 대조 픽셀에 실제로 걸리는가). Mode 1 LFV run은 없다(추적 PS에 LFV가 없다 — Mode 1 LFV run은 추적이 LFV 없이 byte 같음을 본다). all-pixel run: `apply_fog_on_all_pixel` 1(Mode 1)은 추적 결과가 기본 run과 byte 같다(가중 합 0인 텍셀은 휘도 0·T̄ 1이라 덮개 0 — 안개 몫이 0이다. UE all-pixel의 차이는 holdout 덮개에서 나고 VC6i가 본다). 안개 몫도 스침 시선 텍셀과 끔 run 대비 차 대조(VC6a와 같은 허용)로 본다.
-- **VC6b 리뷰 반영(개정 447).** 합성 PS 안개 함수는 반환 하나다(덮는 몸통을 `VolumetricCloudComposeFogOver`로 떼었다 — 이른 반환 뒤 `[loop]` 든 LFV 적분은 FXC X4000 위험). 구름 안개 자원(Fog 블록·LFV·빈 볼륨)은 구름 pass를 그리는 view만 만든다(capture·직교·MSAA·셰이더 없음 제외 — pass 조건과 같은 판정). 합성 대조는 깊이 경계(거리 가중) 갈래도 본다: 상자 둘레 하늘 픽셀(중심 광선이 상자를 비켜 감 — 픽셀 거리 = 넷의 추적 깊이 최댓값)에서 가중 RGBT·앞 깊이를 CPU로 만들고, 그 갈래 픽셀이 넷 이상이어야 한다(D3D12: 높이 안개 29, 볼륨 안개 run 7). all-pixel run은 가중 합 0 텍셀의 안개 몫이 정의상 0이라 마커가 GPU에 닿는지 가르지 못한다(단위 시험이 CVar → 상수를 본다 — 가르는 run은 holdout VC6i). 볼륨 안개 셰이더가 없는 옛 쿠킹에서 LFV 주입 마커가 켜진 채 볼륨 구간을 빼는 것은 height fog pass와 같은 기존 결함이다(그 경우 Error 한 번 — 고치기는 볼륨 안개 쪽 후속).
+- **VC6b 리뷰 반영(개정 447).** 합성 PS 안개 함수는 반환 하나다(덮는 몸통을 `VolumetricCloudComposeFogOver`로 떼었다 — 이른 반환 뒤 `[loop]` 든 LFV 적분은 FXC X4000 위험). 구름 안개 자원(Fog 블록·LFV·빈 볼륨)은 구름 pass를 그리는 view만 만든다(capture·직교·MSAA·셰이더 없음 제외 — pass 조건과 같은 판정, 직교는 VC6e·MSAA는 VC6g부터 그린다). 합성 대조는 깊이 경계(거리 가중) 갈래도 본다: 상자 둘레 하늘 픽셀(중심 광선이 상자를 비켜 감 — 픽셀 거리 = 넷의 추적 깊이 최댓값)에서 가중 RGBT·앞 깊이를 CPU로 만들고, 그 갈래 픽셀이 넷 이상이어야 한다(D3D12: 높이 안개 29, 볼륨 안개 run 7). all-pixel run은 가중 합 0 텍셀의 안개 몫이 정의상 0이라 마커가 GPU에 닿는지 가르지 못한다(단위 시험이 CVar → 상수를 본다 — 가르는 run은 holdout VC6i). 볼륨 안개 셰이더가 없는 옛 쿠킹에서 LFV 주입 마커가 켜진 채 볼륨 구간을 빼는 것은 height fog pass와 같은 기존 결함이다(그 경우 Error 한 번 — 고치기는 볼륨 안개 쪽 후속).
 
 **VC6c 세부(개정 446).** 둘로 나눈다: VC6c1 안개 표시 마커, VC6c2 capture view 구름.
 
@@ -469,3 +469,26 @@ VC4를 둘로 나눈다. **VC4a**는 그림자 맵을 만든다(데이터·CVar�
   - 셰이더: `VolumetricCloudAtmosphereTransmittance`·`VOLUMETRIC_CLOUD_GROUND_CONTRIBUTION`(Fog/VolumetricCloudTrace.rsf). 지면 기여 상수는 셰이더·C++(`VolumetricCloudGround*` — VolumetricCloud.h)에 같은 값이다.
   - CPU: `ComputeSkyAtmosphereTransmittance`(SkyAtmosphere.h), `VolumetricCloudAtmosphereTransmittanceFunction`, `VolumetricCloudLayerReferenceInput::atmosphereTransmittance`·`atmosphereTransmittanceContext`·`groundContribution`·`groundAlbedo`.
   - 시험: 단위 `RenderLightTable_AtmosphereLightTransmittance`(대기 밖 조도), `RenderLightTable_VolumetricCloudPerSampleTransmittance`, `Renderer_VolumetricCloudConstantsRawIlluminance`, `Renderer_VolumetricCloudLayerReferenceAtmosphereTransmittance`, `Renderer_VolumetricCloudLayerReferenceGroundContribution`, `SkyAtmosphere_AtmosphereTransmittanceAtPosition`. Sandbox 시험 머티리얼 M_VolumeGroundContribution(TestContent — 쿠킹 결과 `.rasset`은 묶음 끝 쿠킹이 만든다), 장면 CL run `CloudGround`·`CloudPerSample` — 대조 `CheckVolumetricCloudGroundScene`·`CheckVolumetricCloudPerSampleScene`(MaterialSceneVolumetricCloud.cpp, 격자 대조 본체 `SceneClCompareGrid`가 대기 몫을 받는다).
+
+**VC6g 세부(개정 457).** MSAA view(Forward+ — Deferred view는 늘 1표본이다, 31.3절)의 구름이다. VC2부터 Warning만 내고 그리지 않던 것을 들인다.
+
+근거(UE 5.8): S/VolumetricRenderTarget.usf:784–880(`ComposeVolumetricRTOverScenePS` — `PERMUTATION_MSAA_SAMPLE_COUNT` > 1이면 `SV_SampleIndex`를 입력으로 받고, `MSAADepthTexture.Load(픽셀, 표본)`이 장면 깊이 Load를 대신한다), R/VolumetricRenderTarget.cpp:977(MSAA 퍼뮤테이션은 forward 셰이딩·`RHISupportsMSAA`에서만 컴파일)·:1095–1114(Deferred는 1표본), R/VolumetricCloudRendering.cpp:2730(추적·1/2 깊이는 resolve 깊이 `SceneTextures.Depth.Resolve`를 읽는다)·:2905–2937(VRT 없는 직접 배치는 장면 색 `SceneColor.Target`에 바로 그리고, 임시 깊이 대상의 표본 수를 장면 색에 맞춘다).
+
+- **합성.** 표본별 판 `VolumetricCloudComposeMsaaPixel`을 둔다. 원문은 같은 VolumetricCloudCompose.rsf, 퍼뮤테이션은 MSAA_SAMPLE_COUNT {4, 2}, 요구 기능은 sampleRateShading이고 Forward+에서만 쓴다(31.9절 RS8b1 `MakeMsaaPassPixel`과 같다). 파라미터 `VolumetricCloudComposeMsaaParameters`는 HLSL 이름이 1표본 판과 같고 `sceneDepth`만 `Texture2DMS<float>`다.
+  - 셰이더 몸통을 `VolumetricCloudComposeShade(픽셀 중심, device z)`로 뗀다. 1표본 판은 SV_Position과 Load(표본 0)로, 표본별 판은 픽셀 중심(int(SV_Position) + 0.5)과 MSAA 깊이 Load(픽셀, 표본 번호)로 부른다. 버림(clip)은 그 표본만 버린다.
+  - 파이프라인 표본 수 = view 표본 수다.
+  - **UE와 다른 점(결정).** UE는 표본 빈도 SV_Position(표본 위치)으로 UV와 방향을 구한다. Rocks는 다른 표본별 pass(31.9절 — 표본 위치는 backend마다 달라 쓰지 않는다)처럼 픽셀 중심을 쓴다. 합성은 1/2 원본을 읽으므로 차이는 표본 오프셋(0.5 픽셀 미만)만큼의 bilinear 몫뿐이다.
+- **1/2 깊이·추적.** resolve 깊이(SceneDepth — MSAA view에서는 resolve B 뒤의 1표본 깊이)를 그대로 읽는다. 지금 코드와 같다.
+- **직접 배치.** 직교 view가 해당한다(capture face view는 1표본이다). 추적 파이프라인 표본 수를 view 표본 수로 두고 픽셀 빈도로 그린다(셰이더는 그대로다). 대상은 MSAA 장면 색이고, 임시 깊이 대상(`VolumetricCloudDummyDepth`)도 view 표본 수로 만든다. `VolumetricCloudTraceInputs::sampleCount`(기본 1)를 두며, 직접 배치가 아닌데 1이 아니면 InvalidArgument다.
+- **렌더러.**
+  - MSAA Warning과 `volumetricCloudMsaaReported_`를 지운다. `cloudsTraced`(구름 안개 자원 조건)에서 1표본 조건을 뺀다.
+  - `VolumetricCloudPassInputs`에 `sampleCount`(기본 1)와 `sceneDepthMsaa`를 둔다. `sceneDepthMsaa`는 표본 수 > 1일 때의 MSAA 깊이 attachment이고 합성만 읽는다. 표본 수 > 1인데 비었거나 열린 표본별 판이 없으면 InvalidArgument·Unsupported(Error)다.
+  - 표본 수 판정(31.9절 RS8b2 `DecideMsaaSampleCount`)은 구름 셰이더가 열렸으면 합성 표본별 판도 요구한다. 없으면 다른 표본별 pass처럼 1표본으로 낮추고 Warning을 낸다.
+- **시험.**
+  - 단위: 엔진 타입 수 134 → 135, 표본별 pass 조합 5 × 2 → 6 × 2, 표본별 판 짝 목록·Forward+만 목록·정점 입력 없음 목록에 합성 표본별 판을 더한다.
+  - Sandbox 장면 CL MSAA run 둘(형식 넷): `CloudMsaa`(`Cloud` + MSAA 4×)와 `CloudOrthoMsaa`(`CloudOrtho` + MSAA 4×)다. 출력 표본 수가 4이고, resolve된 장면 색이 같은 설정의 1표본 run(`Cloud`·`CloudOrtho`)과 맞는다. 모든 픽셀을 보며 rgb가 상대 1%·절대 1e-3 × 노출 안이면 맞음이다. 맞지 않는 픽셀은 2% 이하(물체 가장자리 — MSAA가 섞는다), 맞는 픽셀 가운데 구름이 있는 것(휘도 > 1e-3 × 노출)은 100 이상이다. `CloudMsaa`는 상자 가장자리에 1표본 run과 다른 픽셀이 하나 이상 있어야 한다(MSAA가 실제로 켜졌다는 확인).
+- **VC6g 구현 기록(개정 457).** 설계대로다.
+  - 셰이더 타입: `VolumetricCloudComposeMsaaPixelType`(RendererShaderTypes.h), `VolumetricCloudComposeMsaaParameters`(RendererShaderParameters.h), 등록 `MakeMsaaPassPixel`(RendererShaderTypes.cpp). 셰이더는 `VolumetricCloudComposeShade`와 진입점 둘(`#if defined(MSAA_SAMPLE_COUNT)`)이다.
+  - GPU: `VolumetricCloudShaders::compose`가 `SampledFullscreenPixelShaders`다(`OpenSampledFullscreenPixelShaders`). `VolumetricCloudPassInputs::sampleCount`·`sceneDepthMsaa`, `VolumetricCloudTraceInputs::sampleCount`를 두었다. 합성 파라미터는 `FillVolumetricCloudComposeParameters`(두 판 공용 template)로 채운다.
+  - RendererGpu: MSAA Warning과 `volumetricCloudMsaaReported_`를 지웠다. `cloudsTraced`에서 1표본 조건을 뺐고, `DecideMsaaSampleCount`에 `cloudComposeMissing`을 더했다.
+  - 시험: 단위 `RendererShaders_RegistersTypesAndEnumeratesEngineTypes`(135·Forward+만 목록·정점 입력 없음 목록·조합 6 × 2), `RendererShaders_SampleRatePassTypes`(짝 목록). Sandbox 장면 CL `CloudMsaa`·`CloudOrthoMsaa`, 대조 `CheckVolumetricCloudMsaaScene`(MaterialSceneVolumetricCloudMsaa.cpp). 빌드·실행은 묶음 끝에 한 번 한다.

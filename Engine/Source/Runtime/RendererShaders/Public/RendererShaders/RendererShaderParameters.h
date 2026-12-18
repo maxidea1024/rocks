@@ -1069,6 +1069,21 @@ struct alignas(16) VolumetricCloudComposeParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> localFogVolumeSkyIrradiance;
 };
 
+// 볼륨 구름 합성 PS의 표본별 판 파라미터 구조체다(Renderer 44.5f절 VC6g — 엔진 타입
+// VolumetricCloudComposeMsaaPixel). HLSL 이름은 1표본 판과 같고 장면 깊이만 MSAA다(표본 번호로
+// Load).
+ROCKS_SHADER_PARAMETERS(Name = "VolumetricCloudComposeMsaa")
+struct alignas(16) VolumetricCloudComposeMsaaParameters {
+    GraphTextureParameter<shader::ShaderTexture2DMS<float>> sceneDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> cloudColor;
+    GraphTextureParameter<shader::ShaderTexture2D<>> cloudDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> skyDistantLightLut;
+    GraphTextureParameter<shader::ShaderTexture3D<>> volumetricFogIntegrated;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> localFogVolumeData;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> localFogVolumeTiles;
+    GraphTextureParameter<shader::ShaderTexture2D<>> localFogVolumeSkyIrradiance;
+};
+
 // 볼륨 구름 재구성 PS의 자원이다(Renderer 44.5c절 VC3): 추적 결과 둘(1/4 — 짝 샘플러 bilinear
 // clamp, 정수 Load도 한다), 직전 재구성 결과 둘(history — 없으면 추적 결과를 묶고 읽지 않는다),
 // 1/2 깊이(checkerboard — 정수 Load)다.

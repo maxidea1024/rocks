@@ -975,7 +975,6 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     volumetricFogMissingReported_ = false;
     volumetricCloud_ = Move(volumetricCloud);
     volumetricCloudMissingReported_ = false;
-    volumetricCloudMsaaReported_ = false;
     skyAtmosphere_ = Move(sky);
     skyLight_ = Move(skyLight);
     distortion_ = Move(distortion);
@@ -2579,7 +2578,11 @@ void RendererGpu::DecideMsaaSampleCount(const graphics::Device& device) noexcept
     }
 
     // 그 수의 resolve·표본별 PS가 엔진 집합에 있어야 한다(조용히 다른 수로 그리지 않는다). 2·4
-    // 퍼뮤테이션은 함께 쿠킹되므로 더 낮은 수는 시도하지 않고 1이다.
+    // 퍼뮤테이션은 함께 쿠킹되므로 더 낮은 수는 시도하지 않고 1이다. 볼륨 구름 합성 표본별
+    // 판(44.5f절 VC6g)은 구름 셰이더가 열렸을 때만 본다(옛 쿠킹은 구름을 그리지 않는다 — Error 한
+    // 번).
+    const bool cloudComposeMissing =
+        volumetricCloud_.IsOpen() && volumetricCloud_.compose.For(selected) == nullptr;
     const char* missing = !msaaResolveOpen_                           ? "MSAA resolve"
                           : heightFog_.pixel.For(selected) == nullptr ? "height fog sample rate"
                           : skyAtmosphere_.pass.For(selected) == nullptr
@@ -2588,7 +2591,8 @@ void RendererGpu::DecideMsaaSampleCount(const graphics::Device& device) noexcept
                           : sceneColorCopy_.pixel.For(selected) == nullptr ? "scene color copy MSAA"
                           : translucencyCompose_.pixel.For(selected) == nullptr
                               ? "translucency composition sample rate"
-                              : nullptr;
+                          : cloudComposeMissing ? "volumetric cloud compose sample rate"
+                                                : nullptr;
     if (missing != nullptr) {
         Log::Warning(LogRenderer,
                      "Renderer MSAA {Samples}x falls back to 1 sample: the {Shader} shaders are "
@@ -8786,10 +8790,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // VC6b — 추적 안·합성 안개)도 같은 블록을 묶는다.
         SharedConstantBindings* fogBindings = nullptr;
         ConstantBlock* fogBlockForClouds = nullptr;
-        // 구름 pass를 그리는 view다(MSAA·셰이더 없음은 아래에서 그리지 않는다 — 반사·sky capture
-        // view(44.5f절 VC6c2)와 직교 view(VC6e)는 직접 배치로 그린다).
+        // 구름 pass를 그리는 view다(셰이더 없음은 아래에서 그리지 않는다 — 반사·sky capture
+        // view(44.5f절 VC6c2)와 직교 view(VC6e)는 직접 배치로, MSAA view(VC6g)는 표본별 합성으로
+        // 그린다).
         const bool cloudsTraced =
-            drawMaterials && view.volumetricCloud && viewSamples == 1 && volumetricCloud_.IsOpen();
+            drawMaterials && view.volumetricCloud && volumetricCloud_.IsOpen();
         const bool cloudFogResources = cloudsTraced;
         // 볼륨 안개(40.5b절 VF2)는 셰이더가 열렸을 때만 적용한다(아니면 적용 마커를 끈 상수 — Error
         // 한 번).
@@ -9147,15 +9152,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 볼륨 구름(44.5b절 VC2 — UE처럼 height fog 뒤·물 앞, 두 경로): 1/2 깊이 → 머티리얼 추적 →
         // 합성이다. 반사·sky capture view(44.5f절 VC6c2)와 직교 view(VC6e — UE는 직교에 볼륨 렌더
         // 타깃을 쓰지 않는다)는 직접 배치로 장면 색에 바로 추적한다(1/2 깊이·재구성·합성 없음).
-        // MSAA view·옛 쿠킹은 그리지 않고 한 번 알린다.
+        // MSAA view(VC6g)는 1/2 깊이·추적이 resolve 깊이를 읽고 합성이 표본마다 MSAA 깊이를
+        // 읽는다(직접 배치는 MSAA 장면 색에 픽셀 빈도로 그린다). 옛 쿠킹은 그리지 않고 한 번 알린다.
         if (drawMaterials && view.volumetricCloud) {
-            if (viewSamples > 1) {
-                if (!volumetricCloudMsaaReported_) {
-                    volumetricCloudMsaaReported_ = true;
-                    Log::Warning(LogRenderer, "Volumetric clouds are not drawn in MSAA views "
-                                              "yet (Renderer 44.5b VC2)");
-                }
-            } else if (!volumetricCloud_.IsOpen()) {
+            if (!volumetricCloud_.IsOpen()) {
                 if (!volumetricCloudMissingReported_) {
                     volumetricCloudMissingReported_ = true;
                     Log::Error(LogRenderer, "The engine shader set has no volumetric cloud "
@@ -9240,6 +9240,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 VolumetricCloudPassInputs cloudInputs;
                 cloudInputs.sceneDepth = depth.Value();
                 cloudInputs.sceneColor = output.sceneColor;
+                cloudInputs.sampleCount = viewSamples;
+                if (viewSamples > 1) {
+                    cloudInputs.sceneDepthMsaa = depthAttachment;
+                }
+
                 cloudInputs.viewRectMin = view.view.viewRectMin;
                 cloudInputs.renderSize = view.view.renderSize;
                 cloudInputs.halfSize = cloudTarget.reconstructSize;
@@ -9274,6 +9279,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 traceInputs.halfDepth = traceDepth;
                 if (cloudDirect) {
                     traceInputs.directSceneColor = output.sceneColor;
+                    traceInputs.sampleCount = viewSamples;
                 }
 
                 traceInputs.distantSkyLightLut = cloudDistantLight;

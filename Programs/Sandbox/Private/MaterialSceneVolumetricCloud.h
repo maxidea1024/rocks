@@ -183,8 +183,15 @@ enum class VolumetricCloudSceneMode : rocks::uint8 {
     // 장면 CL 표본마다 대기 투과율(44.5f절 VC6f): 공중 원근 끔 run(CloudAerialOff — 대기, 기운 해·
     // 카메라)에 구름 usePerSampleAtmosphericLightTransmittance 켬, 먼 sky light 표본 끔(CVar
     // render.volumetric_cloud.enable_distant_sky_light_sampling)이다.
-    CloudPerSample
+    CloudPerSample,
+    // 장면 CL MSAA(44.5f절 VC6g): 구름 run(Cloud)과 직교 run(CloudOrtho)을 MSAA 4×(Forward+)로
+    // 그린다.
+    CloudMsaa,
+    CloudOrthoMsaa
 };
+
+// 장면 CL MSAA run의 요청 표본 수다(44.5f절 VC6g).
+inline constexpr rocks::uint32 VolumetricCloudSceneMsaaSamples = 4;
 
 // 장면 CS run 수와 1/2 추적 run 프레임 수(오프셋 넷을 한 바퀴 돈다)다.
 inline constexpr rocks::uint32 VolumetricCloudShadowSceneRunCount = 9;
@@ -262,6 +269,10 @@ bool VolumetricCloudSceneTranslucentFlag(VolumetricCloudSceneMode mode) noexcept
 bool VolumetricCloudSceneWaterFlag(VolumetricCloudSceneMode mode) noexcept;
 bool VolumetricCloudSceneDeferred(VolumetricCloudSceneMode mode) noexcept;
 rocks::Vec3d VolumetricCloudSceneCamera(VolumetricCloudSceneMode mode) noexcept;
+// 직교 run(44.5f절 VC6e — MSAA 판 VC6g 포함)인가와 run의 렌더러 MSAA 표본 수(1 또는
+// VolumetricCloudSceneMsaaSamples)다.
+bool VolumetricCloudSceneOrtho(VolumetricCloudSceneMode mode) noexcept;
+rocks::uint32 VolumetricCloudSceneSampleCount(VolumetricCloudSceneMode mode) noexcept;
 // run에 그림자 상자가 있는가다(불투명 그림자 run 둘).
 bool VolumetricCloudSceneOpaqueCaster(VolumetricCloudSceneMode mode) noexcept;
 // run이 대기 run인가(44.5d절 VC4b5 — 장면 E 대기, 물체 없음)와 해의 대기 광원 번호(구름 그림자 맵을
@@ -354,6 +365,8 @@ struct VolumetricCloudSceneReadback {
     rocks::IntVec2 reconstructSize;
     rocks::uint64 firstFrame = 0;
     rocks::uint32 reconstructFrameId = 0;
+    // 장면 출력의 표본 수(44.5f절 VC6g — MSAA run은 4)다.
+    rocks::uint32 sampleCount = 1;
     rocks::Array<rocks::uint8> color;
     rocks::Array<rocks::uint8> cloudColor;
     rocks::Array<rocks::uint8> cloudDepth;
@@ -648,6 +661,14 @@ double VolumetricCloudSceneBlueNoiseJitter(const VolumetricCloudSceneReadback& r
 // 뺀다.
 void CheckVolumetricCloudOrthoScene(const VolumetricCloudSceneReadback& run,
                                     VolumetricCloudSceneCheck check) noexcept;
+
+// 장면 CL MSAA run(44.5f절 VC6g)을 같은 설정 1표본 run(single)과 대조한다: 출력 표본 수가 4이고,
+// resolve된 장면 색 rgb가 1표본 run과 상대 1%·절대 1e-3 × 노출 안인 픽셀이 98% 이상(나머지는 물체
+// 가장자리), 그 가운데 구름이 있는 것이 100 이상이다. edges면 1표본 run과 다른 픽셀(상자
+// 가장자리)이 하나 이상이다.
+void CheckVolumetricCloudMsaaScene(const VolumetricCloudSceneReadback& msaa,
+                                   const VolumetricCloudSceneReadback& single, bool edges,
+                                   VolumetricCloudSceneCheck check) noexcept;
 
 // 장면 CL 지면 기여 run(44.5f절 VC6f)을 대조한다: 격자 추적 텍셀이 지면 기여 CPU 층 참조(구름 지면
 // albedo, 해 raw 조도)와 맞고, 장면 CL 대조 텍셀이 구름 run(cloud)보다 2% 넘게 밝다.

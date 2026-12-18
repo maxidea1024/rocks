@@ -229,6 +229,9 @@ ROCKS_SHADER_TYPE_NAME(VolumetricCloudTracePixelType, "VolumetricCloudTracePixel
 ROCKS_SHADER_TYPE_NAME(VolumetricCloudDepthDownsamplePixelType,
                        "VolumetricCloudDepthDownsamplePixel");
 ROCKS_SHADER_TYPE_NAME(VolumetricCloudComposePixelType, "VolumetricCloudComposePixel");
+// 볼륨 구름 합성의 표본별 판(44.5f절 VC6g — MSAA Forward+ view, 31.9절 RS8b1과 같은 퍼뮤테이션·요구
+// 기능)이다.
+ROCKS_SHADER_TYPE_NAME(VolumetricCloudComposeMsaaPixelType, "VolumetricCloudComposeMsaaPixel");
 // 볼륨 구름 재구성 엔진 PS(44.5c절 VC3 — Mode 0, 1/4 추적 + history → 1/2, 출력 RGBA16Float·
 // RG16Float)다.
 ROCKS_SHADER_TYPE_NAME(VolumetricCloudReconstructPixelType, "VolumetricCloudReconstructPixel");

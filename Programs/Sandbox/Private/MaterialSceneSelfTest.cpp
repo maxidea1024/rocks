@@ -6555,6 +6555,8 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.irisNormal = content.irisNormal;
     gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
     gpuDesc.depthPrepass = true;
+    // MSAA run(44.5f절 VC6g)은 MSAA 4×다(Forward+ — 장면 CL은 Deferred가 아니다).
+    gpuDesc.msaaSampleCount = VolumetricCloudSceneSampleCount(mode);
     // capture run(44.5f절 VC6c2)은 필터 전 face 장면 색 cube를 시험 readback으로 받는다(개정 453
     // — 시험 호스트만 켠다).
     gpuDesc.exportCaptureFaces = true;
@@ -6647,8 +6649,8 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     view.post.antiAliasing = render::AntiAliasingMethod::None;
     view.post.ambientOcclusionIntensity = 0.0f;
     view.post.screenSpaceReflectionIntensity = 0.0f;
-    // 직교 run(44.5f절 VC6e)이다.
-    const bool orthographic = mode == VolumetricCloudSceneMode::CloudOrtho;
+    // 직교 run(44.5f절 VC6e — MSAA 판 VC6g 포함)이다.
+    const bool orthographic = VolumetricCloudSceneOrtho(mode);
     if (orthographic) {
         view.projection = render::ViewProjection::Orthographic;
         view.orthoWidth = VolumetricCloudOrthoWidth;
@@ -6821,6 +6823,7 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         }
 
         if (ok && last) {
+            out.sampleCount = outputs[0].sampleCount;
             out.view = renderer.Views()[0].view;
             out.skyView = renderer.Views()[0].skyAtmosphereView;
             out.cloudSettings = renderer.Views()[0].volumetricCloudSettings;
@@ -16351,14 +16354,28 @@ RunVolumetricCloudRealTimeAerialScenes(const VolumetricCloudSceneTarget& target)
     CheckVolumetricCloudRealTimeOpaqueScene(opaqueRuns[0], opaqueRuns[1], &Check);
 }
 
-// 장면 CL 직교 run(44.5f절 VC6e)이다(readback 배열은 이 함수 frame에만 있다).
+// 장면 CL 직교 run(44.5f절 VC6e)과 그 MSAA 판(VC6g)이다(readback 배열은 이 함수 frame에만 있다).
 ROCKS_NOINLINE void
 RunVolumetricCloudOrthoScenes(const VolumetricCloudSceneTarget& target) noexcept {
-    VolumetricCloudSceneReadback orthoRuns[] = {VolumetricCloudSceneReadback(target.allocator)};
-    const VolumetricCloudSceneMode orthoModes[] = {VolumetricCloudSceneMode::CloudOrtho};
+    VolumetricCloudSceneReadback orthoRuns[] = {VolumetricCloudSceneReadback(target.allocator),
+                                                VolumetricCloudSceneReadback(target.allocator)};
+    const VolumetricCloudSceneMode orthoModes[] = {VolumetricCloudSceneMode::CloudOrtho,
+                                                   VolumetricCloudSceneMode::CloudOrthoMsaa};
     RunVolumetricCloudSceneModes(target, orthoModes, orthoRuns);
 
     CheckVolumetricCloudOrthoScene(orthoRuns[0], &Check);
+    CheckVolumetricCloudMsaaScene(orthoRuns[1], orthoRuns[0], false, &Check);
+}
+
+// 장면 CL MSAA run(44.5f절 VC6g)이다. 장면 CL 구름 run(cloud — 1표본)과 견준다.
+ROCKS_NOINLINE void
+RunVolumetricCloudMsaaScenes(const VolumetricCloudSceneTarget& target,
+                             const VolumetricCloudSceneReadback& cloud) noexcept {
+    VolumetricCloudSceneReadback runs[] = {VolumetricCloudSceneReadback(target.allocator)};
+    const VolumetricCloudSceneMode modes[] = {VolumetricCloudSceneMode::CloudMsaa};
+    RunVolumetricCloudSceneModes(target, modes, runs);
+
+    CheckVolumetricCloudMsaaScene(runs[0], cloud, true, &Check);
 }
 
 // 장면 CL 지면 기여·표본마다 대기 투과율 run(44.5f절 VC6f)이다(readback 배열은 이 함수 frame에만
@@ -16438,6 +16455,7 @@ ROCKS_NOINLINE void RunVolumetricCloudScenes(graphics::Device& device, Allocator
     RunVolumetricCloudRealTimeAerialScenes(target);
     RunVolumetricCloudOrthoScenes(target);
     RunVolumetricCloudAtmosphereLightScenes(target, cloudRuns[1]);
+    RunVolumetricCloudMsaaScenes(target, cloudRuns[1]);
 }
 
 // 장면 LF(지역 안개 볼륨 — 40.5e절 LFV1·40.5f절 LFV2·44.5f절 VC6c1): 볼륨 하나·겹침·우선순위·빈

@@ -1453,6 +1453,12 @@ constexpr shader::ShaderParameterLayout SkyAtmospherePassMsaaLayouts[] = {
 constexpr shader::ShaderParameterLayout DistortionApplyMsaaLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<DistortionApplyMsaaParameters>()};
+// 볼륨 구름 합성 표본별 판(44.5f절 VC6g)이다.
+constexpr shader::ShaderParameterLayout VolumetricCloudComposeMsaaLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<VolumetricCloudConstants>(),
+    shader::ShaderParameterLayoutOf<HeightFogConstants>(),
+    shader::ShaderParameterLayoutOf<VolumetricCloudComposeMsaaParameters>()};
 
 constexpr shader::ShaderTypeDesc
 MakeMsaaPassPixel(shader::ShaderTypeName name, StringView source, StringView entry,
@@ -1474,6 +1480,9 @@ constexpr shader::ShaderTypeDesc SkyAtmosphereMsaaPixelDesc =
 constexpr shader::ShaderTypeDesc DistortionApplyMsaaPixelDesc =
     MakeMsaaPassPixel(DistortionApplyMsaaPixelType, DistortionApplySource,
                       "DistortionApplyMsaaPixel", DistortionApplyMsaaLayouts);
+constexpr shader::ShaderTypeDesc VolumetricCloudComposeMsaaPixelDesc =
+    MakeMsaaPassPixel(VolumetricCloudComposeMsaaPixelType, VolumetricCloudComposeSource,
+                      "VolumetricCloudComposeMsaaPixel", VolumetricCloudComposeMsaaLayouts);
 
 // 분리 반투명 합성 PS(28.4.2절 RS5c3 — 정점 입력 축 없음, 두 렌더 경로)와 표본별
 // 판(Forward+만)이다.
@@ -1657,6 +1666,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &HeightFogMsaaPixelDesc,
                                                    &SkyAtmosphereMsaaPixelDesc,
                                                    &DistortionApplyMsaaPixelDesc,
+                                                   &VolumetricCloudComposeMsaaPixelDesc,
                                                    &TranslucencyComposePixelDesc,
                                                    &TranslucencyComposeMsaaPixelDesc,
                                                    &SkyCaptureComputeDesc,

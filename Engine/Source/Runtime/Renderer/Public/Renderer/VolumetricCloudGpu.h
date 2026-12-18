@@ -53,7 +53,8 @@ inline constexpr uint32 VolumetricCloudShadowComputeCount = 2;
 struct VolumetricCloudShaders {
     uint32 vertexEntry = NoShaderSetEntry;
     FullscreenPixelShader depthDownsample;
-    FullscreenPixelShader compose;
+    // 합성 PS와 그 표본별 판(44.5f절 VC6g — MSAA Forward+ view, 장치·형식에 없으면 For가 nullptr)이다.
+    SampledFullscreenPixelShaders compose;
     FullscreenPixelShader reconstruct;
     // 그림자 맵 CS 둘(44.5d절 VC4 — 공유 상수 없음)이다.
     uint32 shadowEntries[VolumetricCloudShadowComputeCount] = {NoShaderSetEntry, NoShaderSetEntry};
@@ -63,7 +64,7 @@ struct VolumetricCloudShaders {
     UniquePtr<ShaderResourceMap> skyAoFilterMap;
 
     bool IsOpen() const noexcept {
-        return compose.IsOpen() && depthDownsample.IsOpen() && reconstruct.IsOpen() &&
+        return compose.single.IsOpen() && depthDownsample.IsOpen() && reconstruct.IsOpen() &&
                shadowMaps[VolumetricCloudShadowComputeCount - 1] != nullptr &&
                skyAoFilterMap != nullptr;
     }
@@ -113,9 +114,14 @@ struct VolumetricCloudComposeFogInputs {
 
 // view 하나의 입력이다(그래프 자원 — 같은 그래프의 것).
 struct VolumetricCloudPassInputs {
-    // 1표본 장면 깊이(reversed-Z)와 장면 색(합성 대상)이다.
+    // 1표본 장면 깊이(reversed-Z — MSAA view는 resolve 결과)와 장면 색(합성 대상 — MSAA view는 MSAA
+    // 장면 색)이다.
     GraphTexture sceneDepth;
     GraphTexture sceneColor;
+    // view 표본 수와 MSAA 장면 깊이(44.5f절 VC6g — 표본 수 > 1이면 깊이 attachment, 합성 표본별 판만
+    // 읽는다)다.
+    uint32 sampleCount = 1;
+    GraphTexture sceneDepthMsaa;
     // 장면 view 사각형, 1/2 크기(1/2 깊이·재구성·합성 원본 — view의 1/2 올림)와 추적 텍스처
     // 크기(Mode 0은 1/2 크기의 1/2 올림, Mode 1은 1/2 크기)다.
     IntVec2 viewRectMin;
@@ -154,6 +160,9 @@ struct VolumetricCloudTraceInputs {
     // BF_Zero·BF_SourceAlpha) 깊이 출력은 버리는 임시 대상(UE Cloud.DummyDepth)이며, 결과
     // (VolumetricCloudTraceTargets)는 비어 있다. halfDepth는 이때 장면 깊이다.
     GraphTexture directSceneColor;
+    // 직접 배치 장면 색의 표본 수(44.5f절 VC6g — MSAA 직교 view, 픽셀 빈도로 모든 표본에 쓴다)다.
+    // 직접 배치가 아니면 1이어야 한다(아니면 InvalidArgument).
+    uint32 sampleCount = 1;
 };
 
 // 재구성 pass 입력이다(44.5c절 VC3): 이번 추적 결과 둘, 직전 재구성 결과 둘(history가 없으면 null —
@@ -218,7 +227,9 @@ AddVolumetricCloudSkyAoFilterPass(RenderGraph& graph, PipelineCache& cache, Shad
 
 // 합성 pass를 넣는다: 장면 색 = 장면 색 × 투과율 + 휘도(One·SrcAlpha, rgb만). 원본은 1/2 크기다.
 // 구름 상수의 늦은 안개 마커(44.5f절 VC6b)가 켜지면 합성 표본에 안개를 덮는다(fog 자원 — 모두
-// 있어야 한다, null이면 InvalidArgument). 공유 상수 묶음에 Fog slot이 있어야 한다.
+// 있어야 한다, null이면 InvalidArgument). 공유 상수 묶음에 Fog slot이 있어야 한다. MSAA
+// view(inputs.sampleCount > 1 — 44.5f절 VC6g)는 표본별 판이 MSAA 깊이(sceneDepthMsaa — 없으면
+// InvalidArgument)를 표본마다 읽는다. 그 표본 수의 판이 열리지 않았으면 Error와 Unsupported다.
 ROCKS_RENDERER_API Result<void>
 AddVolumetricCloudComposePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                               const VolumetricCloudShaders& opened,
