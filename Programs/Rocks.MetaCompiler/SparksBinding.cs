@@ -492,6 +492,8 @@ internal static partial class SparksBinding
                 case "ObjectReference":
                 case "WeakObjectReference":
                     // 대상이 rocks::Object(ObjectHandle 포함)면 루트 타입 `Object`다(개정 16 — ScriptRuntime 49장 ob-D2).
+                    // 대상이 null인 참조는 다른 모듈 descriptor의 ObjectHandle 인자다(ReferenceId가 없다 —
+                    // 같은 모듈은 SchemaValidator가 rocks::Object로 채운다). 대상이 없는 참조는 그것뿐이다.
                     return (reference is null || reference == ObjectRoot ? ObjectRootScriptName : Target(reference, requireAsset: false)) + (top ? "?" : "");
                 case "SoftObjectReference":
                     return "Soft<" + Target(reference, requireAsset: true) + ">" + (top ? "?" : "");

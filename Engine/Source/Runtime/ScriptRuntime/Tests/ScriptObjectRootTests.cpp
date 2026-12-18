@@ -18,7 +18,8 @@
 // 36.3절). 엔진 ObjectHandle 인자가 `Object?`로 보여 Sparks class가 그 interface 함수를 구현하고
 // (C++가 아무 객체를 넘기면 스크립트가 `as?`로 원래 타입을 되찾는다), 스크립트가 ObjectHandle 인자
 // 엔진 함수에 객체·null을 넘기며, `Object?` 필드와 `Array<Object>` 필드가 대상 TypeId 없는 약한
-// 참조로 등록된다(ob-D2·ob-D4).
+// 참조로 등록된다(ob-D2·ob-D4). Sparks struct 멤버 `Object?`도 같다(struct 필드 Held가 있어도 class
+// 등록이 성공한다).
 using namespace rocks;
 using namespace rocks::test::script_runtime;
 using reflection_fixture::IFixtureItemTaker;
@@ -35,6 +36,8 @@ constexpr usize ReasonBytes = 256;
 constexpr int64 NoItem = -1;
 constexpr int64 OtherItem = 0;
 constexpr int64 ShelfItem = 1;
+// Run이 부르지 못했을 때의 값이다(Kind의 결과와 겹치지 않는다).
+constexpr int64 RunFailed = -100;
 
 constexpr StringView SchemaText =
     R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
@@ -44,9 +47,14 @@ constexpr StringView SchemaText =
   { "name": "Show", "id": @{ScriptItemShelf:Show}, "parameters": [ { "name": "item", "type": "Object?" } ] } ] }
 ] })";
 
-constexpr StringView Program = R"(class Entry : Shelf, ItemTaker {
+constexpr StringView Program = R"(struct Slot {
+    var Item: Object? = null;
+}
+
+class Entry : Shelf, ItemTaker {
     var Item: Object? = null;
     var Seen: Array<Object> = [];
+    var Held: Slot = Slot();
 
     fn Take(item: Object?) {
         Item = item;
@@ -89,7 +97,10 @@ constexpr Guid SeenId{0, 0x5a2};
 constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Main.Entry", "id": "00000000000000000000000000000501", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Entry.Item", "id": "000000000000000000000000000005a1", "aliases": [], "retired": false },
-{ "kind": "field", "name": "Game/Main.Entry.Seen", "id": "000000000000000000000000000005a2", "aliases": [], "retired": false }
+{ "kind": "field", "name": "Game/Main.Entry.Seen", "id": "000000000000000000000000000005a2", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Entry.Held", "id": "000000000000000000000000000005a4", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Slot", "id": "00000000000000000000000000000502", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Slot.Item", "id": "000000000000000000000000000005a3", "aliases": [], "retired": false }
 ] })json";
 
 // 타입 등록·binding schema·컴파일·Registry·runtime 한 벌이다(소멸 때 종료 순서 — 객체 회수,
@@ -172,14 +183,14 @@ struct Bench {
         return vm ? vm.Value() : 0;
     }
 
-    // owner로 Entry의 name을 refs 인자로 부르고 반환 Scalar 0번을 돌려준다(실패하면 -100).
+    // owner로 Entry의 name을 refs 인자로 부르고 반환 Scalar 0번을 돌려준다(실패하면 RunFailed).
     int64 Run(ObjectHandle owner, StringView name, Span<const uint64> refs = {}) noexcept {
         auto called = runtime.Session().Call(
             runtime.Session().Find(Vm(owner)), *main, FunctionNamed(main->Module(), name),
             Span<const uint64>(), refs, Span<sparks::VmBuffer* const>());
         if (!called || called.Value().outcome != sparks::VmOutcome::Returned) {
             static_cast<void>(FailWith("call", name));
-            return -100;
+            return RunFailed;
         }
 
         const auto returned = runtime.Session().Execution().ReturnedSlots();

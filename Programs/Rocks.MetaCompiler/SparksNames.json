@@ -38,6 +38,7 @@
     "Transform",
     "Color",
     "Clock",
+    "Object",
     "WorldPosition",
     "Log",
     "Assert",

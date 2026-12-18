@@ -4513,8 +4513,9 @@ struct ScriptClassOps {
                 return Refuse(ErrorCode::Unsupported, AssetValueKey);
             }
 
-            if (target != TypeId{}) {
-                // 객체 키는 엔진 형식이 weak 키라 죽은 대상의 null 키가 겹친다(12절 EI2f8d2).
+            if (target != TypeId{} || inner == ObjectRootNotation) {
+                // 객체 키는 엔진 형식이 weak 키라 죽은 대상의 null 키가 겹친다(12절 EI2f8d2 —
+                // `Object` 키도 같다, 49장 ob-D4).
                 return Refuse(ErrorCode::Unsupported,
                               "object set elements and map keys wait for destruction "
                               "notifications (EI3) to remove dead keys");
@@ -4615,8 +4616,9 @@ struct ScriptClassOps {
                 return Refuse(ErrorCode::NotFound, UnregisteredSparksEnum);
             } else if (IsModuleType(bytecode, inner, sparks::BytecodeTypeKind::Struct)) {
                 return RefuseStruct(inner);
-            } else if (inner == ObjectRootNotation) {
-                // 원소·키·값 `Object`는 대상 TypeId가 없는 약한 참조다(49장 ob-D4).
+            } else if (inner == ObjectRootNotation || inner == OptionalObjectRootNotation) {
+                // 원소·값·struct 멤버 `Object`(`Object?`)는 대상 TypeId가 없는 약한 참조다(49장
+                // ob-D4).
                 out = ValueType{ValueKind::WeakObjectReference, TypeId{}};
             } else if (target == TypeId{}) {
                 return Refuse(ErrorCode::InvalidArgument,

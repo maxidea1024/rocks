@@ -230,9 +230,11 @@ bool TypeFacts::IsEquatable(uint32 type) const noexcept {
 
     // `Class<T>`는 이름 번호를 비교한다(ScriptRuntime 23장 27.11절 g4d-D1 — 같은 클래스는 같은
     // 번호).
+    // `Object`는 참조 같음이다(49장 ob-D1).
     if (target.kind == SymbolKind::PreludeType) {
         return target.name == "Tag" || target.name == "InputAction" || target.name == "Soft" ||
-               target.name == "Row" || target.name == "Clock" || target.name == "Class";
+               target.name == "Row" || target.name == "Clock" || target.name == "Class" ||
+               target.name == ObjectRootName;
     }
 
     if (target.kind == SymbolKind::Enum) {
@@ -305,6 +307,8 @@ bool TypeFacts::SymbolIsObject(uint32 at) const noexcept {
     switch (entry.kind) {
     case SymbolKind::PreludeType:
         return entry.name == ObjectRootName;
+    // EngineTypeParameter는 지금 IsReference가 거짓이라 IsAssignable에서 닿지 않는다(제약 판정
+    // `IsDerived(T, Object)`가 이 자리를 쓴다 — ob-D2).
     case SymbolKind::Interface:
     case SymbolKind::EngineTypeParameter:
         return true;
@@ -477,10 +481,11 @@ bool TypeChecker::HasDefault(uint32 type) const noexcept {
     case SymbolKind::BuiltinType:
         return true;
     case SymbolKind::PreludeType:
-        // Tag·InputAction·Soft·Row에는 기본값이 없다(3.2절 SD19).
+        // Tag·InputAction·Soft·Row에는 기본값이 없다(3.2절 SD19). `Object`도 객체 참조라 없다
+        // (null 금지 — 49장 ob-D1).
         return !(entry.name == "Tag" || entry.name == "InputAction" || entry.name == "Soft" ||
                  entry.name == "Row" || entry.name == "Result" || entry.name == "LoadRequest" ||
-                 entry.name == "CVarRef" || entry.name == "Class");
+                 entry.name == "CVarRef" || entry.name == "Class" || entry.name == ObjectRootName);
     case SymbolKind::Enum:
         return true;
     case SymbolKind::Struct:

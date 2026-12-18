@@ -1514,6 +1514,9 @@ ExpressionValue TypeChecker::CastOfValue(const CheckContext& context, uint32 nod
     StringView problem;
     if (!IsReference(source)) {
         problem = "'as?' needs an object value.";
+    } else if (facts.IsObjectRoot(target) && IsAssetType(source)) {
+        // 에셋 값은 객체가 아니다(49장 ob-D1 — 에셋은 `Object`로 올리지 않는다).
+        problem = "Asset values are not objects, so they never convert to 'Object'.";
     } else if (facts.IsObjectRoot(target)) {
         // 모든 객체는 이미 `Object`다(ScriptRuntime 49장 ob-D1 — 올림 변환).
         problem = "Every object is already an 'Object', so 'as?' is not needed.";
