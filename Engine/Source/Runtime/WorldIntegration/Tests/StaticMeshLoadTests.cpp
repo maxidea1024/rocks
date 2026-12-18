@@ -18,8 +18,10 @@
 #include <Material/MaterialBase.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Meta/GeneratedType.h>
+#include <Object/EditObjects.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
+#include <Object/PropertyPath.h>
 #include <Physics/PhysicsShapeCook.h>
 #include <Physics/PhysicsWorldSubsystem.h>
 #include <PhysicsAssets/PhysicalMaterial.generated.h>
@@ -1350,6 +1352,62 @@ TEST(MeshLoad_ReplaceDiscardsStaleNotice) {
     REQUIRE(rig.Settle());
     CHECK(rig.ResidentUnits() == 0);
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+// 33.7절 10(ERD162): 리플렉션 편집(setter AssignStaticMesh)으로 staticMesh를 바꾸면 사본을 지우고
+// 새 메시를 요청한다. 같은 값 편집은 요청하지 않고, undo로 돌아가면 옛 메시를 다시 요청한다.
+TEST(MeshLoad_EditRequestsNewMesh) {
+    LoadRig rig;
+    REQUIRE(rig.StartAssets() && rig.StartWorld());
+    ObjectHandle actor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn(MeshA, actor, mesh));
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.View(mesh).loaded && rig.View(mesh).slots == SlotsA);
+
+    World& world = *rig.world;
+    auto type = rig.types.Acquire(ObjectTypeIdOf<StaticMeshComponent>());
+    REQUIRE(type);
+    PropertyPathBuffer meshPath;
+    REQUIRE(ParsePropertyPath(type.Value(), StringView("staticMesh"), meshPath));
+    const Guid meshField = meshPath.View().steps[0].fieldId;
+    DetachedValue before(world.Objects().ObjectAllocator());
+    REQUIRE(CaptureUndoValue(world.Objects(), world.Access(), mesh, meshField, before));
+
+    const ObjectHandle targets[] = {mesh};
+    FieldValue meshB(rig.allocator);
+    meshB.kind = ValueKind::SoftObjectReference;
+    meshB.guid = FixedId(MeshB).value;
+    auto edited = EditField(world.Objects(), world.Access(), targets, meshPath.View(), meshB,
+                            EditChangeKind::Committed, EditOrigin::Tool);
+    REQUIRE(edited);
+    // ReadOnly지만 setter가 있어 쓰인다(CN-D14).
+    CHECK(edited.Value().written == 1 && edited.Value().failed == 0);
+    CHECK(!rig.View(mesh).loaded && rig.View(mesh).pending);
+    REQUIRE(rig.Settle());
+    CHECK(rig.View(mesh).loaded && rig.View(mesh).slots == SlotsB);
+    const auto requests = rig.Loader()->Stats().requests;
+
+    // 같은 값은 쓰지 않아 다시 요청하지 않는다(사본 그대로).
+    auto same = EditField(world.Objects(), world.Access(), targets, meshPath.View(), meshB,
+                          EditChangeKind::Committed, EditOrigin::Tool);
+    REQUIRE(same);
+    CHECK(same.Value().unchanged == 1 && same.Value().written == 0);
+    CHECK(rig.View(mesh).loaded && !rig.View(mesh).pending);
+    CHECK(rig.Loader()->Stats().requests == requests);
+
+    // undo는 A를 되쓰고 다시 요청한다.
+    const Guid fields[] = {meshField};
+    DetachedValue* const boxes[] = {&before};
+    const UndoTarget undo[] = {
+        {mesh, Span<const Guid>(fields, 1), Span<DetachedValue* const>(boxes, 1)}};
+    REQUIRE(ApplyUndo(world.Objects(), world.Access(), Span<const UndoTarget>(undo, 1)));
+    CHECK(!rig.View(mesh).loaded && rig.View(mesh).pending);
+    REQUIRE(rig.Settle());
+    CHECK(rig.View(mesh).loaded && rig.View(mesh).slots == SlotsA);
+    CHECK(rig.View(mesh).extent.x == HalfA);
+}
+#endif
 
 // 33.7절 3: 컴포넌트 파괴는 lease를 놓는다(Settle 뒤 상주 0). 대기 중 파괴는 늦은 통지가
 // 무동작이다.

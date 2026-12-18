@@ -394,8 +394,12 @@ protected:
     }
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "staticMesh", Edit, Category = "Static Mesh")
+    // 메시 참조다. 리플렉션 쓰기(인스펙터·레벨 에디터 배치·prefab override)는 setter를 지나고
+    // undo는 Apply로 메시를 다시 요청한다(33.3절 1 ERD162 — 실행 중 API는 SetStaticMesh).
+    ROCKS_PROPERTY(ReadOnly, Apply = "RestartMeshLoad", Name = "staticMesh", Edit,
+                   Category = "Static Mesh")
     SoftObjectRef<StaticMesh> staticMesh_;
+    ROCKS_SETTER(AssignStaticMesh, staticMesh_)
     ROCKS_PROPERTY(ReadOnly, Name = "forcedLodModel", Edit, Advanced, Category = "LOD", Min = 0,
                    Help = "LOD to draw plus one. Zero picks the LOD by screen size.")
     int32 forcedLodModel_ = 0;
@@ -486,6 +490,10 @@ private:
     void RequestMeshLoad() noexcept;
     // 메시 요청을 놓는다(대기 해제·lease 놓기).
     void ReleaseMeshLoad() noexcept;
+    // 참조가 바뀐 뒤의 교체다(옛 요청 놓기·사본 지우기·Render 다시 만들기 표시·등록된 동안 새
+    // 요청). SetStaticMesh가 부르고, `staticMesh` 필드 Apply라 리플렉션 쓰기(setter
+    // AssignStaticMesh — 편집·경로 쓰기)와 undo·취소 되쓰기도 부른다(33.3절 1 ERD162).
+    void RestartMeshLoad() noexcept;
     // 사본이 바뀐 뒤 시스템 상태를 갱신한다(렌더 갱신·물리 다시 만들기 — 33.4절).
     void OnLoadedMeshChanged() noexcept;
     // 시스템 상태 하나를 지금 다시 만든다(실패는 Warning — 조용히 넘기지 않는다).
