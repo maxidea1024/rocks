@@ -9,7 +9,7 @@ namespace rocks {
 //
 // 사용 예:
 //   const BtNodeIndex task{instanceIndex, node.ExecutionIndex()};
-//   if (search.searchEnd.IsSet() && !task.TakesPriorityOver(search.searchEnd)) { ... }
+//   if (search.state.searchEnd.IsSet() && !task.TakesPriorityOver(search.state.searchEnd)) { ... }
 struct BtNodeIndex {
     // 우선순위가 앞서는지다(UE TakesPriorityOver): instance 번호가 작거나, 같으면 실행 순번이 작다.
     constexpr bool TakesPriorityOver(const BtNodeIndex& other) const noexcept {

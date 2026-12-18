@@ -2,6 +2,7 @@
 #include "ObjectListRowSource.h"
 #include "WidgetEntryRowSource.h"
 #include <UiWidget/Lists/ListViewWidget.h>
+#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <UiFramework/Lists/ListView.h>
 #include <UiWidget/Core/UserWidget.generated.h>
@@ -17,7 +18,7 @@ constexpr LogCategory LogListViewWidget{"UiWidget.List"};
 
 ListViewWidget::ListViewWidget(Allocator& allocator) noexcept
     : ListViewBaseWidget(allocator), items_(allocator), entryWidgets_(allocator),
-      entryGenerated_(allocator), entryReleased_(allocator) {
+      entryGenerated_(allocator), entryReleased_(allocator), itemIndex_(allocator) {
 }
 
 Result<void> ListViewWidget::UseObjectItems(ObjectRegistry& objects, CreateEntry&& create,
@@ -203,9 +204,46 @@ Span<const ObjectHandle> ListViewWidget::Items() const noexcept {
     return items_.View();
 }
 
+bool ListViewWidget::EnsureItemIndex() const noexcept {
+    if (itemIndexValid_) {
+        return true;
+    }
+
+    itemIndex_.Clear();
+    const Span<const ObjectHandle> items = items_.View();
+    for (uint32 i = 0; i < items.Size(); ++i) {
+        // 불러온 배열의 중복은 앞 번호를 둔다(훑기와 같다).
+        if (auto inserted = itemIndex_.Insert(items[i], i); !inserted) {
+            Log::Warning(LogListViewWidget,
+                         "A list could not index its {Count} items ({Error}); item lookups "
+                         "scan the list",
+                         items.Size(), ErrorCodeName(inserted.Error()));
+            itemIndex_.Clear();
+            return false;
+        }
+    }
+
+    itemIndexValid_ = true;
+    return true;
+}
+
 Optional<uint32> ListViewWidget::FindItem(ObjectHandle item) const noexcept {
-    for (uint32 i = 0; i < items_.Size(); ++i) {
-        if (items_.View()[i] == item) {
+    if (item.IsNull()) {
+        return {};
+    }
+
+    const Span<const ObjectHandle> items = items_.View();
+    if (EnsureItemIndex()) {
+        const uint32* index = itemIndex_.Find(item);
+        if (index != nullptr && *index < items.Size() && items[*index] == item) {
+            return *index;
+        }
+
+        return {};
+    }
+
+    for (uint32 i = 0; i < items.Size(); ++i) {
+        if (items[i] == item) {
             return i;
         }
     }
@@ -227,18 +265,31 @@ Result<void> ListViewWidget::InsertItem(ObjectRegistry& objects, usize index,
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
+    const bool appended = index == items_.Size();
     auto added = objects.InsertReferenceAt(objects.OwnerAccess(), Handle(), items_, index, item);
-    if (added) {
-        Refresh();
+    if (!added) {
+        return added;
     }
 
+    // 끝에 더하면 색인에 하나만 더한다(AddItem을 거듭해도 항목 수에 비례하지 않는다).
+    if (!appended || !itemIndexValid_ ||
+        !itemIndex_.Insert(item, static_cast<uint32>(items_.Size() - 1))) {
+        itemIndexValid_ = false;
+    }
+
+    RefreshItems();
     return added;
 }
 
 Result<void> ListViewWidget::RemoveItem(ObjectRegistry& objects, ObjectHandle item) noexcept {
+    if (item.IsNull()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     auto removed = objects.RemoveReference(objects.OwnerAccess(), Handle(), items_, item);
     if (removed) {
-        Refresh();
+        itemIndexValid_ = false;
+        RefreshItems();
     }
 
     return removed;
@@ -247,6 +298,8 @@ Result<void> ListViewWidget::RemoveItem(ObjectRegistry& objects, ObjectHandle it
 Result<void> ListViewWidget::ClearItems(ObjectRegistry& objects) noexcept {
     auto cleared = objects.ClearReferences(objects.OwnerAccess(), Handle(), items_);
     if (cleared) {
+        itemIndex_.Clear();
+        itemIndexValid_ = true;
         Refresh();
         ClearSelection();
     }
@@ -254,29 +307,84 @@ Result<void> ListViewWidget::ClearItems(ObjectRegistry& objects) noexcept {
     return cleared;
 }
 
-Result<void> ListViewWidget::SetSelectedItem(ObjectHandle item) noexcept {
-    auto i = FindItem(item);
-    return i ? SelectIndex(*i) : Result<void>::Failure(ErrorCode::NotFound);
-}
-
-ObjectHandle ListViewWidget::SelectedItem() const noexcept {
-    const Optional<uint64> key = SelectedKey();
-    if (!key) {
-        return {};
+Result<void> ListViewWidget::SetListItems(ObjectRegistry& objects,
+                                          Span<const ObjectHandle> items) noexcept {
+    if (items.Size() > NumericLimits<uint32>::Max()) {
+        return Result<void>::Failure(ErrorCode::Overflow);
     }
 
-    for (const ObjectHandle item : Items()) {
-        if (ObjectListRowKey(item) == *key) {
-            return item;
+    // 빈 handle·중복은 새 색인을 만들며 거른다(실패하면 색인은 무효 — 다음 찾기가 옛 배열에서
+    // 다시 만든다).
+    itemIndexValid_ = false;
+    itemIndex_.Clear();
+    for (uint32 i = 0; i < items.Size(); ++i) {
+        if (items[i].IsNull()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        auto inserted = itemIndex_.Insert(items[i], i);
+        if (!inserted) {
+            return Result<void>::Failure(inserted.Error());
+        }
+
+        if (inserted.Value() == InsertOutcome::AlreadyPresent) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     }
 
-    return {};
+    auto assigned = objects.AssignReferences(objects.OwnerAccess(), Handle(), items_, items);
+    if (!assigned) {
+        return assigned;
+    }
+
+    itemIndexValid_ = true;
+    RefreshItems();
+    return Result<void>::Success();
+}
+
+Result<void> ListViewWidget::SetSelectedItem(ObjectHandle item) noexcept {
+    if (item.IsNull()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 보이는 모델의 번호로 고른다 — 트리는 펼친 행 목록이라 뿌리 번호(FindItem)와 다르다. UE
+    // SetSelectedItem처럼 선택 방식과 무관하게 그 항목 하나만 고르고 키보드 자리도 옮긴다.
+    auto live = CachedElement();
+    if (!live) {
+        return Result<void>::Failure(FindItem(item) ? ErrorCode::NotReady : ErrorCode::NotFound);
+    }
+
+    auto& view = StaticElementCast<ListView>(*live);
+    auto index = view.FindIndex(ObjectListRowKey(item));
+    return index ? view.SelectIndex(index.Value()) : Result<void>::Failure(index.Error());
+}
+
+Result<void> ListViewWidget::SetItemSelection(ObjectHandle item, bool selected) noexcept {
+    if (item.IsNull()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return ListViewBaseWidget::SetItemSelection(ObjectListRowKey(item), selected);
+}
+
+ObjectHandle ListViewWidget::SelectedItem() const noexcept {
+    // 키가 곧 handle이다(슬롯·세대 — 53.7.2절 6항). UE GetSelectedItem처럼 빠진 항목도 다음
+    // 배치가 선택을 지울 때까지 돌려준다.
+    const Optional<uint64> key = SelectedKey();
+    return key ? ObjectListRowItem(Handle().registry, *key) : ObjectHandle{};
 }
 
 Result<void> ListViewWidget::ScrollObjectIntoView(ObjectHandle item) noexcept {
-    auto i = FindItem(item);
-    return i ? ScrollIndexIntoView(*i) : Result<void>::Failure(ErrorCode::NotFound);
+    if (item.IsNull()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 보이는 모델의 번호로 찾는다(트리 자식 포함 — 뿌리 번호와 다르다).
+    if (!CachedElement()) {
+        return Result<void>::Failure(FindItem(item) ? ErrorCode::NotReady : ErrorCode::NotFound);
+    }
+
+    return ScrollItemIntoView(ObjectListRowKey(item));
 }
 
 Result<SharedPtr<Element>>
@@ -324,6 +432,8 @@ ListRowHeightMode ListViewWidget::RowHeightMode() const noexcept {
 
 void ListViewWidget::ApplyProperties(Element& element, PropertyApplyReport& report) noexcept {
     ListViewBaseWidget::ApplyProperties(element, report);
+    // 리플렉션 편집·되돌리기가 항목 배열을 setter 없이 바꿨을 수 있다.
+    itemIndexValid_ = false;
     auto& view = StaticElementCast<ListView>(element);
     // 직접 편집한 값(범위 밖, 여러 열 보기의 Measured)은 Fixed로 읽고 보고한다.
     const ListRowHeightMode mode = ToElement(rowHeightMode_);

@@ -1,5 +1,9 @@
 #include "PlumeNumericOutput.h"
 
+#include <Plume/PlumeTypeClass.h>
+#include <Plume/PlumeTypeLayout.h>
+#include <Plume/PlumeTypeRegistry.h>
+
 // 수치 출력 타입 규칙이다(Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md 6.12.5절 공통 순서 4, UE
 // FNiagaraTypeDefinition::GetNumericOutputType·IsFloatPrimitive).
 namespace rocks::plume_compiler_detail {
@@ -37,6 +41,16 @@ bool NumericIsFloatStruct(PlumeTypeId type) noexcept {
     return false;
 }
 
+// UE IntStructs다(Scalar 규칙의 int 쪽 — enum의 GetStruct는 IntStruct라 enum도 여기다, PUD119).
+bool NumericIsIntStruct(PlumeTypeId type) noexcept {
+    if (type == PlumeTypes::Int) {
+        return true;
+    }
+
+    const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(type);
+    return layout != nullptr && layout->typeClass == PlumeTypeClass::Enum;
+}
+
 // UE IsFloatPrimitive다(FloatStructs와 matrix).
 constexpr PlumeTypeId NumericFloatPrimitives[] = {
     PlumeTypes::Float,  PlumeTypes::Vec2,  PlumeTypes::Vec3,     PlumeTypes::Vec4,
@@ -57,7 +71,7 @@ PlumeTypeId PlumeNumericOutputType(Span<const PlumeTypeId> types,
         bool bools = false;
         for (const PlumeTypeId type : types) {
             floats = floats || NumericIsFloatStruct(type);
-            ints = ints || type == PlumeTypes::Int;
+            ints = ints || NumericIsIntStruct(type);
             bools = bools || type == PlumeTypes::Bool;
         }
 

@@ -17,7 +17,8 @@
       "keywords": "Sphere Cylinder Ring Torus Knot Disc Disk Cone Plane Box",
       "description": "Spawn particles using number of different shape primitives",
       "moduleUsageMask": 248,
-      "numericOutputTypeSelection": "Largest"
+      "numericOutputTypeSelection": "Largest",
+      "changeNote": "Add support for an Inner Angle in Cone mode\r\n\r\nDefault Cone Orientation was off by 90 degrees, now all shapes match when transformed via axis/angle/Quat etc."
     },
     "variables": [
       {

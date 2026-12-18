@@ -79,5 +79,19 @@ inline constexpr StringView PlumeAttributeSamplingApplyOutputTypeName =
 // UE ENiagaraHSVToRGBInputSelector: Hsv, HueSaturationValueAlpha(HSVToRGB 2.0 입력 고르기 —
 // 06.12.17절 PU4f2d2).
 inline constexpr StringView PlumeHsvToRgbInputTypeName = "PlumeHsvToRgbInput";
+// UE ENiagara_ScaleSpriteSize: Uniform, UniformCurve, NonUniform, NonUniformCurve(Scale Sprite Size
+// 1.1 모드 — 06.12.21절 PU4f4a).
+inline constexpr StringView PlumeScaleSpriteSizeTypeName = "PlumeScaleSpriteSize";
+// UE ENiagara_SubUVLookupModeV2: Linear, Curve, Random, InfiniteLoop, DirectIndex(SubUV Animation
+// V2 모드 — 06.12.22절 PU4f4b).
+inline constexpr StringView PlumeSubUvLookupModeV2TypeName = "PlumeSubUvLookupModeV2";
+// UE ENiagara_AutomaticManual: Automatic, Manual(SubUV 설정 출처 — 06.12.22절 PU4f4b).
+inline constexpr StringView PlumeAutomaticManualTypeName = "PlumeAutomaticManual";
+// UE ENiagaraMeshOrSprite: Sprite, Mesh(렌더러 종류 — 06.12.22절 PU4f4b).
+inline constexpr StringView PlumeMeshOrSpriteTypeName = "PlumeMeshOrSprite";
+// UE ENiagara_FPSPlayrate: LoopsPerSecond, FramesPerSecond(SubUV 재생 단위 — 06.12.22절 PU4f4b).
+inline constexpr StringView PlumeFpsPlayrateTypeName = "PlumeFpsPlayrate";
+// UE ENiagara_WrapClamp: Clamp, Wrap(범위 경계 — 06.12.22절 PU4f4b).
+inline constexpr StringView PlumeWrapClampTypeName = "PlumeWrapClamp";
 
 } // namespace rocks

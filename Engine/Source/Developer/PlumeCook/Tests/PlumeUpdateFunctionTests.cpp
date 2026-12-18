@@ -38,7 +38,7 @@ bool UpdateSameBits(const float* left, const float* right, usize count) noexcept
 
 // ---- Drag Velocity ----
 
-struct DragCase {
+struct DragVelocityCase {
     VmVec3 velocity;
     VmVec3 advection;
     float inverseMass = 1.0f;
@@ -55,7 +55,7 @@ struct DragCase {
 // (V − A) ÷ (max(IgnoreMass ? Drag : Drag × InverseMass, 0) × dt + 1) + A다. UE 노드는 Op_11
 // Subtract, Op_2 Mul(Drag × InverseMass), Select_0, Op_33 Max, Op_31 Mul(× dt), Op_32 Add(+ 1),
 // Op_10 Div, Op_16 Add다(연산이 순수해 계산 차례는 bit에 영향이 없다).
-VmVec3 DragOf(const DragCase& test) noexcept {
+VmVec3 DragOf(const DragVelocityCase& test) noexcept {
     const float scaled = test.drag * test.inverseMass;
     const float chosen = test.ignoreMass ? test.drag : scaled;
     const float clamped = VmMax(chosen, 0.0f);
@@ -70,8 +70,8 @@ VmVec3 DragOf(const DragCase& test) noexcept {
     return out;
 }
 
-DragCase DragInputs(float drag, float deltaTime, bool ignoreMass) noexcept {
-    DragCase test;
+DragVelocityCase DragInputs(float drag, float deltaTime, bool ignoreMass) noexcept {
+    DragVelocityCase test;
     test.velocity = VmVec3{{100.0f, -50.0f, 20.0f}};
     test.advection = VmVec3{{10.0f, 5.0f, -3.0f}};
     test.inverseMass = 0.5f;
@@ -157,11 +157,12 @@ RotationVectorCase RotationVectorInputs(const VmVec3& velocity, float deltaTime,
 // IgnoreMass만 핀 기본값인 호출(1·거짓이 결과에 드러난다)이다.
 TEST(PlumeCook_UpdateDragVelocity) {
     constexpr usize cases = 9;
-    DragCase tests[cases] = {DragInputs(2.0f, 0.016f, false), DragInputs(2.0f, 0.016f, true),
-                             DragInputs(-3.0f, 0.5f, true),   DragInputs(1.0f, -1.0f, true),
-                             DragInputs(0.7f, 0.1f, false),   DragCase{},
-                             DragInputs(-3.0f, 0.5f, false),  DragInputs(2.0f, 0.016f, false),
-                             DragInputs(2.0f, 0.016f, false)};
+    DragVelocityCase tests[cases] = {
+        DragInputs(2.0f, 0.016f, false), DragInputs(2.0f, 0.016f, true),
+        DragInputs(-3.0f, 0.5f, true),   DragInputs(1.0f, -1.0f, true),
+        DragInputs(0.7f, 0.1f, false),   DragVelocityCase{},
+        DragInputs(-3.0f, 0.5f, false),  DragInputs(2.0f, 0.016f, false),
+        DragInputs(2.0f, 0.016f, false)};
     tests[4].inverseMass = 4.0f;
     tests[4].velocity = VmVec3{{1.0f, 2.0f, 3.0f}};
     tests[4].advection = VmVec3{};
@@ -188,7 +189,7 @@ TEST(PlumeCook_UpdateDragVelocity) {
         false,
         [&](BenchFunctionEmitter& function) {
             for (usize index = 0; index < cases; ++index) {
-                const DragCase& test = tests[index];
+                const DragVelocityCase& test = tests[index];
                 const Guid call =
                     function.Call(UpdateCallNames[index], PlumeEngineScriptDragVelocityId,
                                   {{"Velocity", "vec3"},

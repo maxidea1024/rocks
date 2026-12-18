@@ -166,8 +166,9 @@ LZ5도 하위 단계로 나눈다(2026-12-16). 메타데이터(LZ5a)는 현지�
 | LZ5d3b | `AssetManager::SetAssetCulture`, 요청 들머리·로더 Hard 의존·import 해석의 AssetId 바꾸기(단위마다 쌍 고정), `PackageImportResolver::RedirectImport` |
 | LZ5d3c | AssetId를 키로 쥐는 쓰는 쪽 점검(Discard 관찰자·프리팹 원형 캐시 — 엔진 런타임 세션과 맞춤) |
 | LZ5d4 | TextService 언어 → AssetManager 해석기 연결 |
-| LZ5d5 | 에디터 원천 매니페스트의 짝 테이블과 미리보기 언어(LZ5e와 함께) |
-| LZ5e | 에디터 미리보기 언어 메뉴(8.4절): 게임 미리보기 언어 고르기 UI, Tryout 창 subtree 연결(ST10e) |
+| LZ5d5 | 에디터 Engine은 판으로 바꾸지 않음(6.5절 "LZ5d5 구현 규칙" — `EngineConfig::editor`·UE `GIsEditor`, Tryout이 참). 처음 계획(에디터 원천 짝 테이블로 Tryout 판 고르기)은 하지 않음 |
+| LZ5d6 | Sandbox 원천 모드(게임 호스트)의 판 짝 테이블 — 준비자가 색인에서 짝을 지음(후속, 쓰는 곳이 생기면) |
+| LZ5e | 에디터 미리보기 언어 메뉴(8.4절): 게임 미리보기 언어 고르기 UI, Tryout 창 subtree 연결(ST10e), Standalone 실행에 미리보기 언어 인자(LZ5d5) |
 
 ### 11.2 순서와 선행
 

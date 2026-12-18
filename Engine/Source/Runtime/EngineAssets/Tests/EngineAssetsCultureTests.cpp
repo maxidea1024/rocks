@@ -154,4 +154,33 @@ TEST(EngineAssets_AssetCultureWithoutProvider) {
     CHECK(engine.Shutdown());
 }
 
+// 에디터 Engine(EngineConfig::editor — Tryout)은 ko 공급자가 있어도 에셋 언어를 걸지 않는다
+// (LZ5d5 — UE GIsEditor). 원본 2를 읽고 Info 로그가 없다.
+TEST(EngineAssets_AssetCultureEditorEngine) {
+    ManualEngineAssetsLogs logs;
+    LogInstallScope logInstalled(logs.logs);
+    DiskScene disk("culture-editor");
+    REQUIRE(WriteLocalizedScene(disk));
+    ConfigFixture fixture(DevelopmentRules());
+    REQUIRE(PrepareSettings(fixture.Context(), disk.Root()));
+    SystemAllocator allocator;
+    CultureProvider provider;
+    REQUIRE(provider.Set("ko"));
+    const TextContextProviderScope installed(&provider);
+    const EngineSubsystemType subsystems[] = {EngineAssetsSubsystemType()};
+    EngineConfig config = MakeEngineConfig(&fixture.Context(), subsystems, nullptr);
+    config.editor = true;
+    Engine engine(allocator);
+    REQUIRE(engine.Initialize(config));
+    EngineAssetsSubsystem* assets = engine.GetSubsystem<EngineAssetsSubsystem>();
+    REQUIRE(assets != nullptr);
+    REQUIRE(provider.Set("ko"));
+    REQUIRE(engine.RunFrame());
+    CHECK(assets->Stats().assetCultureChanges == 0 && assets->Stats().assetCultureFailures == 0);
+    CHECK(LoadedAsset(*assets, 2) == FixedId(2));
+    logs.Pump();
+    CHECK(CapturedLogs.Count(LogLevel::Info, CultureFollowedLog) == 0);
+    CHECK(engine.Shutdown());
+}
+
 } // namespace engine_assets_culture_tests_file

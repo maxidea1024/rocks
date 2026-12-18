@@ -5,6 +5,7 @@
 #include <Object/ClassRef.h>
 #include <World/Actor.h>
 #include <World/WorldSettingsValues.h>
+#include <StaticLightingTypes/LightBakeWorldSettings.h>
 
 #if ROCKS_WITH_EDITOR_DATA
 #include <Object/EditChange.h>
@@ -96,7 +97,29 @@ public:
                    Help = "Longest frame time the game clock advances by.")
     double maxUndilatedFrameTime = DefaultMaxUndilatedFrameTime;
 
+    // --- 미리 계산한 조명(Docs/Design/WorldSettings 3.2절 IG3 행, Ignis 4.2·14.8.1절) ---
+
+    // 참이면 이 맵은 미리 계산한 조명을 쓰지 않는다(UE bForceNoPrecomputedLighting). 굽기 추출이
+    // 굽지 않고(Disabled·IGN027), 렌더러는 미구움 경고를 내지 않는다.
+    ROCKS_PROPERTY(Edit, Advanced, ScriptReadOnly, Category = "Light Bake",
+                   DisplayName = "Force No Precomputed Lighting",
+                   Help = "The map uses no precomputed lighting. The bake is refused.")
+    bool forceNoPrecomputedLighting = false;
+    // 참이면 모든 메시가 라이트맵 없이 볼륨 라이트맵만 받는다(UE bForceVolumetricLightmapsOnly).
+    // 굽기의 가림·반사에는 그대로 참여한다.
+    ROCKS_PROPERTY(Edit, Advanced, ScriptReadOnly, Category = "Light Bake",
+                   DisplayName = "Force Volumetric Lightmaps Only",
+                   Help = "All meshes receive the volumetric lightmap instead of lightmaps.")
+    bool forceVolumeLightmapsOnly = false;
+
 #if ROCKS_WITH_EDITOR_DATA
+    // 이 맵의 굽기 설정이다(EditorOnly — UE LightmassSettings, Ignis 4.2절 테이블). 굽기 추출이
+    // 읽고 굽기 결과(LevelLightingData)가 snapshot을 남긴다. 범위는
+    // ValidateLightBakeWorldSettings가 본다(위반은 굽기 진단 IGN026).
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Light Bake", DisplayName = "Light Bake Settings",
+                   Help = "Settings of the light bake of this map.")
+    LightBakeWorldSettings lightBakeSettings;
+
     // 편집 가능 판정 hook이다(Docs/Design/WorldSettings 2.2절 — UE bActorLabelEditable = false,
     // WorldSettings.cpp:152). 사용자·도구 편집의 label만 잠근다(Inspector 이름 칸·경로 쓰기 거부).
     // 그 밖의 필드와 undo·복사는 참이다. 편집 진입점(EditObjects·EditField·InteractiveEdit)이

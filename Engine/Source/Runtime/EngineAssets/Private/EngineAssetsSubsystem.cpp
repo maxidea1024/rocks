@@ -427,7 +427,10 @@ void EngineAssetsSubsystem::OnFrameEnd(Engine& engine) noexcept {
 }
 
 void EngineAssetsSubsystem::SyncAssetCulture() noexcept {
-    if (preparer_ != nullptr) {
+    // 에디터 Engine은 판으로 바꾸지 않는다(UE Linker.cpp "The editor must not redirect packages for
+    // localization" — 미리보기 언어는 문구만, 판은 Standalone 실행의 언어 인자가 고른다). 원천
+    // 모드는 판 짝 테이블이 없다(LZ5d5 — Sandbox 원천 모드의 짝은 후속).
+    if (engine_->IsEditor() || preparer_ != nullptr) {
         return;
     }
 

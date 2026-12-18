@@ -108,7 +108,7 @@ struct VertexInputIntermediates {
 VertexInputIntermediates VertexInputGetIntermediates(VertexInputAttributes input, uint instanceId) {
     const TerrainRecord record = LoadTerrainRecord();
     VertexInputIntermediates intermediates;
-    intermediates.instanceIndex = GpuSceneInstanceIndex(instanceId);
+    intermediates.instanceIndex = GetVertexInputInstanceIndex(instanceId);
     intermediates.instance = LoadGpuSceneInstance(intermediates.instanceIndex);
     intermediates.vertex = ComputeTerrainVertex(input, record);
     intermediates.texCoords = ComputeTerrainTexCoords(intermediates.vertex, record);

@@ -263,6 +263,162 @@ Result<void> Encode(Allocator& allocator, const Level& level, const TextureForma
     return Result<void>::Success();
 }
 
+// 형식에 저장되는 채널 배치다(인코더 입력 배치 — Docs/Design/Ignis 14.8.4절 "TextureTools API" 표).
+enum class StoredLayout : uint8 {
+    Rgba,
+    // R만(G·B = 0, A = 1).
+    Red,
+    // R·G만(B = 0, A = 1).
+    RedGreen,
+    // RGB(A = 1).
+    Rgb,
+    // ASTC 노멀 L+A(RGB = 입력 R, A = 입력 G).
+    NormalLa,
+};
+
+// 형식 값 범위다.
+enum class StoredRange : uint8 {
+    // [0, 1](UNORM·sRGB·블록 LDR — NaN → 0).
+    Unit,
+    // ±65504(16F — NaN → 0).
+    Half,
+    // [0, 65504](BC6H UF16 — NaN·음수 → 0).
+    UnsignedHalf,
+    // ±FLT_MAX(32F — NaN → 0).
+    Single,
+};
+
+StoredLayout LayoutOf(const TextureFormatChoice& choice) noexcept {
+    switch (choice.encoding) {
+    case TextureFormatEncoding::Bc4:
+    case TextureFormatEncoding::EacR11:
+        return StoredLayout::Red;
+    case TextureFormatEncoding::Bc5:
+        return StoredLayout::RedGreen;
+    case TextureFormatEncoding::Bc1:
+    case TextureFormatEncoding::Bc6h:
+        return StoredLayout::Rgb;
+    case TextureFormatEncoding::Bc7:
+        return choice.alphaProfile ? StoredLayout::Rgba : StoredLayout::Rgb;
+    case TextureFormatEncoding::Astc:
+        return choice.astcMode == TextureAstcMode::NormalLa ? StoredLayout::NormalLa
+               : choice.astcMode == TextureAstcMode::Rgb    ? StoredLayout::Rgb
+                                                            : StoredLayout::Rgba;
+    case TextureFormatEncoding::Bc3:
+    case TextureFormatEncoding::Uncompressed:
+        break;
+    }
+
+    switch (choice.pixelFormat) {
+    case graphics::PixelFormat::R8Unorm:
+    case graphics::PixelFormat::R16Unorm:
+    case graphics::PixelFormat::R16Float:
+    case graphics::PixelFormat::R32Float:
+        return StoredLayout::Red;
+    default:
+        return StoredLayout::Rgba;
+    }
+}
+
+StoredRange RangeOf(const TextureFormatChoice& choice, const EncodeOptions& options) noexcept {
+    if (choice.encoding == TextureFormatEncoding::Bc6h) {
+        return StoredRange::UnsignedHalf;
+    }
+
+    switch (choice.pixelFormat) {
+    case graphics::PixelFormat::R16Float:
+        return options.clampUnit ? StoredRange::Unit : StoredRange::Half;
+    case graphics::PixelFormat::RGBA16Float:
+        return StoredRange::Half;
+    case graphics::PixelFormat::R32Float:
+    case graphics::PixelFormat::RGBA32Float:
+        return StoredRange::Single;
+    default:
+        return StoredRange::Unit;
+    }
+}
+
+float ApplyRange(float value, StoredRange range) noexcept {
+    switch (range) {
+    case StoredRange::Unit:
+        return Clamp01NansTo0(value);
+    case StoredRange::Half:
+        return value != value
+                   ? 0.0f
+                   : (value > Half16Max ? Half16Max : (value < -Half16Max ? -Half16Max : value));
+    case StoredRange::UnsignedHalf:
+        return value > 0.0f ? (value < Half16Max ? value : Half16Max) : 0.0f;
+    case StoredRange::Single:
+        break;
+    }
+
+    return QuantizeSingle(value);
+}
+
+float Swizzled(const float (&stored)[Channels], TextureSwizzle swizzle) noexcept {
+    switch (swizzle) {
+    case TextureSwizzle::R:
+    case TextureSwizzle::G:
+    case TextureSwizzle::B:
+    case TextureSwizzle::A:
+        return stored[static_cast<usize>(swizzle)];
+    case TextureSwizzle::Zero:
+        return 0.0f;
+    case TextureSwizzle::One:
+        break;
+    }
+
+    return 1.0f;
+}
+
+Result<void> EncodeLinear(const Level& level, const TextureFormatChoice& choice,
+                          const EncodeOptions& options, Array<uint8>& out) noexcept {
+    const usize texels = level.texels.Size() / Channels;
+    if (auto sized = out.TryResize(texels * Channels * sizeof(float)); !sized) {
+        return sized;
+    }
+
+    const StoredLayout layout = LayoutOf(choice);
+    const StoredRange range = RangeOf(choice, options);
+    for (usize index = 0; index < texels; ++index) {
+        const float* texel = level.texels.Data() + index * Channels;
+        float stored[Channels] = {texel[Red], texel[Green], texel[Blue], texel[Alpha]};
+        switch (layout) {
+        case StoredLayout::Red:
+            stored[Green] = 0.0f;
+            stored[Blue] = 0.0f;
+            stored[Alpha] = 1.0f;
+            break;
+        case StoredLayout::RedGreen:
+            stored[Blue] = 0.0f;
+            stored[Alpha] = 1.0f;
+            break;
+        case StoredLayout::Rgb:
+            stored[Alpha] = 1.0f;
+            break;
+        case StoredLayout::NormalLa:
+            stored[Alpha] = texel[Green];
+            stored[Green] = texel[Red];
+            stored[Blue] = texel[Red];
+            break;
+        case StoredLayout::Rgba:
+            break;
+        }
+
+        for (float& value : stored) {
+            value = ApplyRange(value, range);
+        }
+
+        uint8* target = out.Data() + index * Channels * sizeof(float);
+        for (usize c = 0; c < Channels; ++c) {
+            const float value = Swizzled(stored, choice.swizzle[c]);
+            StoreLe32(target + c * sizeof(float), platform::BitCast<uint32>(value));
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // 채널 복제(12.17절 TD6 — UE ReplicateRedChannel·ReplicateAlphaChannel, 선형 float).
 void Replicate(Level& level, TextureChannelReplicate replicate) noexcept {
     if (replicate == TextureChannelReplicate::None) {

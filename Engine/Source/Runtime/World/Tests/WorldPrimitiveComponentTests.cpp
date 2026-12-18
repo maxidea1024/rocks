@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -274,6 +275,28 @@ TEST(Primitive_SettersValidateWithoutMobility) {
         CHECK(!shape.GeneratesOverlapEvents() && shape.LightingChannels() == channels);
         // Shape 크기도 Mobility를 보지 않는다.
         CHECK(shape.SetBoxExtent(Vec3d(10.0, 20.0, 30.0)));
+        // 굽기 필드(Ignis 14.8.1절): lightmapType은 기본 Default, boost는 음수·비유한을 거부하고
+        // 값을 그대로 둔다.
+        CHECK(shape.LightmapType() == LightmapType::Default);
+        shape.SetLightmapType(LightmapType::ForceVolumetric);
+        CHECK(shape.LightmapType() == LightmapType::ForceVolumetric);
+#if ROCKS_WITH_EDITOR_DATA
+        CHECK(shape.LightBakeSettings() == LightBakePrimitiveSettings{});
+        LightBakePrimitiveSettings bake;
+        bake.diffuseBoost = -0.5f;
+        CHECK(ErrorOf(shape.SetLightBakeSettings(bake)) == ErrorCode::InvalidArgument);
+        bake.diffuseBoost = 1.0f;
+        bake.emissiveBoost = nan;
+        CHECK(ErrorOf(shape.SetLightBakeSettings(bake)) == ErrorCode::InvalidArgument);
+        bake.emissiveBoost = infinity;
+        CHECK(ErrorOf(shape.SetLightBakeSettings(bake)) == ErrorCode::InvalidArgument);
+        CHECK(shape.LightBakeSettings() == LightBakePrimitiveSettings{});
+        bake.emissiveBoost = 0.0f;
+        bake.diffuseBoost = 3.0f;
+        bake.useTwoSidedLighting = true;
+        CHECK(shape.SetLightBakeSettings(bake));
+        CHECK(shape.LightBakeSettings() == bake);
+#endif
     });
     CHECK(checked);
     REQUIRE(world.Shutdown());
@@ -520,12 +543,20 @@ TEST(Primitive_ReflectionAndSaveRoundTrip) {
     // 선언 root 1이다(Prefab 10.7절). 에디터 데이터 빌드는 Actor에 편집 전용 label 필드가 하나 더
     // 있다(Docs/Design/LevelPackage/ 06-World.ko.md 6.1절 LP-W2).
     constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
+    // Primitive 굽기 필드(Docs/Design/Ignis 14.8.1절 IG3a): lightmapType 하나와 에디터 데이터
+    // 빌드의 EditorOnly lightBakeSettings.
+    constexpr usize PrimitiveBakeFields = 1 + (ROCKS_WITH_EDITOR_DATA ? 1 : 0);
     const Expected expected[] = {
-        {ObjectTypeIdOf<PrimitiveComponent>(), ObjectTypeIdOf<SceneComponent>(), 72, true},
-        {ObjectTypeIdOf<ShapeComponent>(), ObjectTypeIdOf<PrimitiveComponent>(), 76, true},
-        {ObjectTypeIdOf<BoxComponent>(), ObjectTypeIdOf<ShapeComponent>(), 77, false},
-        {ObjectTypeIdOf<SphereComponent>(), ObjectTypeIdOf<ShapeComponent>(), 77, false},
-        {ObjectTypeIdOf<CapsuleComponent>(), ObjectTypeIdOf<ShapeComponent>(), 78, false},
+        {ObjectTypeIdOf<PrimitiveComponent>(), ObjectTypeIdOf<SceneComponent>(),
+         72 + PrimitiveBakeFields, true},
+        {ObjectTypeIdOf<ShapeComponent>(), ObjectTypeIdOf<PrimitiveComponent>(),
+         76 + PrimitiveBakeFields, true},
+        {ObjectTypeIdOf<BoxComponent>(), ObjectTypeIdOf<ShapeComponent>(), 77 + PrimitiveBakeFields,
+         false},
+        {ObjectTypeIdOf<SphereComponent>(), ObjectTypeIdOf<ShapeComponent>(),
+         77 + PrimitiveBakeFields, false},
+        {ObjectTypeIdOf<CapsuleComponent>(), ObjectTypeIdOf<ShapeComponent>(),
+         78 + PrimitiveBakeFields, false},
         {ObjectTypeIdOf<TriggerBase>(), ObjectTypeIdOf<Actor>(), 12 + ActorEditorFields, true},
         {ObjectTypeIdOf<TriggerBox>(), ObjectTypeIdOf<TriggerBase>(), 13 + ActorEditorFields,
          false},
@@ -567,6 +598,18 @@ TEST(Primitive_ReflectionAndSaveRoundTrip) {
             if (auto set = shape.SetDesiredMaxDrawDistance(1234.0f); !set) {
                 return set;
             }
+
+            // 굽기 필드 저장 왕복(Ignis 14.8.1절).
+            shape.SetLightmapType(LightmapType::ForceSurface);
+#if ROCKS_WITH_EDITOR_DATA
+            LightBakePrimitiveSettings bake;
+            bake.shadowIndirectOnly = true;
+            bake.useEmissiveForStaticLighting = true;
+            bake.emissiveBoost = 2.5f;
+            if (auto set = shape.SetLightBakeSettings(bake); !set) {
+                return set;
+            }
+#endif
 
             return shape.SetBoxExtent(Vec3d(5.0, 6.0, 7.0));
         });
@@ -698,6 +741,13 @@ TEST(Primitive_ReflectionAndSaveRoundTrip) {
         CHECK(shape->CustomDepthStencilWriteMask() == RendererStencilMask::Mask8);
         CHECK(shape->CanCharacterStepUpOn() == CanBeCharacterBase::No);
         CHECK(shape->DesiredMaxDrawDistance() == 1234.0f);
+        CHECK(shape->LightmapType() == LightmapType::ForceSurface);
+#if ROCKS_WITH_EDITOR_DATA
+        CHECK(shape->LightBakeSettings().shadowIndirectOnly);
+        CHECK(shape->LightBakeSettings().useEmissiveForStaticLighting);
+        CHECK(shape->LightBakeSettings().emissiveBoost == 2.5f);
+        CHECK(!shape->LightBakeSettings().useTwoSidedLighting);
+#endif
         CHECK(NearVector(shape->UnscaledBoxExtent(), 5.0, 6.0, 7.0));
         CHECK(shape->CollisionProfileName() == StringView("Trigger"));
         CHECK(shape->IsHiddenInGame());

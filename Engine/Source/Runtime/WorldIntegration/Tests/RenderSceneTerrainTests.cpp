@@ -141,8 +141,17 @@ TEST(WorldIntegration_RenderSceneTerrain) {
           frame.packets[0].changes.terrainAdds.IsEmpty());
     rig.connection->Commit(true);
 
-    // 다시 추가한 component는 새 generation으로 간다.
-    auto again = terrain->AddComponent(TerrainValues(SlotHandle{}, 0.0), materials, AssetId{});
+    // 다시 추가한 component는 새 generation으로 간다(heightmap은 등록부에 있어야 한다 — 지운
+    // 텍스처·null은 InvalidArgument, Renderer 45.2.9절).
+    CHECK(terrain->AddComponent(TerrainValues(SlotHandle{}, 0.0), materials, AssetId{}).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(
+        terrain->AddComponent(TerrainValues(texture.Value(), 0.0), materials, AssetId{}).Error() ==
+        ErrorCode::InvalidArgument);
+    auto secondTexture = terrain->AddTexture(textureDesc, pixels);
+    REQUIRE(secondTexture.IsOk());
+    auto again =
+        terrain->AddComponent(TerrainValues(secondTexture.Value(), 0.0), materials, AssetId{});
     REQUIRE(again.IsOk());
     REQUIRE(rig.Frame(frame));
     REQUIRE(frame.packets[0].changes.terrainAdds.Size() == 1);
@@ -150,6 +159,76 @@ TEST(WorldIntegration_RenderSceneTerrain) {
           frame.packets[0].changes.terrainAdds[0].id.slot.generation > id.slot.generation);
     rig.connection->Commit(true);
     terrain->RemoveComponent(again.Value());
+    terrain->RemoveTexture(secondTexture.Value());
+    REQUIRE(rig.Frame(frame));
+    rig.connection->Commit(true);
+}
+
+// heightmap 크기·내용 revision(Renderer 45.2.9절): 값은 삽입 텍스처 등록부에서 채우고(공급자 값은
+// 무시한다), 사각형 갱신은 revision을 올려 그 텍스처를 쓰는 component를 값 교체로 다시 보낸다(다른
+// 텍스처의 component는 그대로다).
+TEST(WorldIntegration_RenderSceneTerrainHeightmapValues) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    RenderTerrainScene* terrain = rig.world->GetRenderTerrainScene();
+    REQUIRE(terrain != nullptr);
+    uint8 pixels[TextureBytes] = {};
+    const render::TerrainTextureDesc textureDesc{TextureSize, TextureSize, TextureMips};
+    auto shared = terrain->AddTexture(textureDesc, pixels);
+    auto other = terrain->AddTexture(textureDesc, pixels);
+    REQUIRE(shared.IsOk() && other.IsOk());
+    rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+    const AssetId materials[1] = {MaterialAsset};
+    render::TerrainRenderDesc first = TerrainValues(shared.Value(), 0.0);
+    first.heightmapSize = IntVec2(999, 999);
+    first.heightmapRevision = 42;
+    auto a = terrain->AddComponent(first, materials, AssetId{});
+    auto b = terrain->AddComponent(TerrainValues(shared.Value(), 300.0), materials, AssetId{});
+    auto c = terrain->AddComponent(TerrainValues(other.Value(), 600.0), materials, AssetId{});
+    REQUIRE(a.IsOk() && b.IsOk() && c.IsOk());
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    const render::SceneChangeList& added = frame.packets[0].changes;
+    REQUIRE(added.terrainAdds.Size() == 3);
+    for (const render::RenderTerrainAdd& add : added.terrainAdds) {
+        CHECK(add.desc.heightmapSize.x == static_cast<int32>(TextureSize) &&
+              add.desc.heightmapSize.y == static_cast<int32>(TextureSize) &&
+              add.desc.heightmapRevision == 0);
+    }
+
+    rig.connection->Commit(true);
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.terrainUpdates.IsEmpty());
+    rig.connection->Commit(true);
+
+    // 같은 텍스처를 쓰는 둘만 revision 1로 다시 간다.
+    const uint8 region[2 * 2 * TexelBytes] = {};
+    REQUIRE(terrain->UpdateTextureRegion(shared.Value(), 1, 0, 0, 2, 2, region));
+    REQUIRE(rig.Frame(frame));
+    const render::SceneChangeList& updated = frame.packets[0].changes;
+    REQUIRE(updated.terrainUpdates.Size() == 2);
+    for (const render::RenderTerrainUpdate& update : updated.terrainUpdates) {
+        CHECK(update.desc.heightmap.slot == shared.Value() && update.desc.heightmapRevision == 1 &&
+              update.desc.heightmapSize.x == static_cast<int32>(TextureSize));
+    }
+
+    rig.connection->Commit(true);
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.terrainUpdates.IsEmpty());
+    rig.connection->Commit(true);
+
+    // 값 교체는 지금 revision을 싣는다.
+    REQUIRE(terrain->UpdateComponent(a.Value(), TerrainValues(shared.Value(), 50.0), materials,
+                                     AssetId{}));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.terrainUpdates.Size() == 1);
+    CHECK(frame.packets[0].changes.terrainUpdates[0].desc.heightmapRevision == 1);
+    rig.connection->Commit(true);
+    terrain->RemoveComponent(a.Value());
+    terrain->RemoveComponent(b.Value());
+    terrain->RemoveComponent(c.Value());
+    terrain->RemoveTexture(shared.Value());
+    terrain->RemoveTexture(other.Value());
     REQUIRE(rig.Frame(frame));
     rig.connection->Commit(true);
 }

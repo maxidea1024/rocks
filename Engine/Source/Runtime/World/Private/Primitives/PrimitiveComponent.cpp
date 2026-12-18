@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Base/NumericLimits.h>
 #include <Collision/BodySettings.generated.h>
 #include <Collision/CollisionShape.h>
@@ -75,6 +76,21 @@ Result<void> PrimitiveComponent::SetTranslucencySortDistanceOffset(float offset)
     Change(translucencySortDistanceOffset_, offset);
     return Result<void>::Success();
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void>
+PrimitiveComponent::SetLightBakeSettings(const LightBakePrimitiveSettings& settings) noexcept {
+    // UE FLightmassPrimitiveSettings에는 하한이 없다 — 음수 boost는 음의 빛이라 거부한다(Ignis
+    // 15.2절). 렌더러가 쓰지 않으므로 Render 다시 보내기는 없다.
+    if (!math::IsFinite(settings.diffuseBoost) || settings.diffuseBoost < 0.0f ||
+        !math::IsFinite(settings.emissiveBoost) || settings.emissiveBoost < 0.0f) {
+        return component_checks::Invalid();
+    }
+
+    lightBakeSettings_ = settings;
+    return Result<void>::Success();
+}
+#endif
 
 Result<void> PrimitiveComponent::SetBoundsScale(float scale) noexcept {
     if (!math::IsFinite(scale) || scale <= 0.0f) {
