@@ -9,9 +9,11 @@
 
 namespace rocks::ui {
 
-// Compile한 ViewModel 정의 하나다(53.5.1절 2항). Manual은 optional이 늘 참이다.
+// Compile한 ViewModel 정의 하나다(53.5.1절 2·10항). Manual·Context는 optional이 늘 참이다.
+// resolver는 해석기 클래스 TypeId다(Resolver가 아니면 0).
 struct CompiledViewModelDefinition {
-    explicit CompiledViewModelDefinition(Allocator& allocator) noexcept : name(allocator) {
+    explicit CompiledViewModelDefinition(Allocator& allocator) noexcept
+        : name(allocator), collectionName(allocator), path(allocator) {
     }
 
     Guid id;
@@ -20,11 +22,15 @@ struct CompiledViewModelDefinition {
     ViewModelCreation creation = ViewModelCreation::Manual;
     bool optional = false;
     bool settable = false;
+    String collectionName;
+    Array<Guid> path;
+    TypeId resolver{};
 };
 
 // Compile한 결합 하나다. source는 kind가 Definition이면 정의 번호, Widget이면 노드 칸 번호다(Self는
-// 쓰지 않는다). target은 노드 칸 번호다. forward는 대상 setter, reverse는 위젯 소스의 양방향
-// 역방향 setter다(모델 소스는 reverse 없이 경로 쓰기 — 40.3절).
+// 쓰지 않는다). target은 노드 칸 번호다. forward는 대상 setter(OneWayToSource는 비어 있다),
+// reverse는 위젯 소스의 TwoWay·OneWayToSource 역방향 setter다(모델 소스는 reverse 없이 경로 쓰기 —
+// 40.3절).
 struct CompiledViewModelBinding {
     Guid id;
     ViewModelSourceKind kind = ViewModelSourceKind::Definition;

@@ -140,6 +140,7 @@ VmFaultKind VmExecution::ResolveVirtualCall(uint32 ref, const Banks& banks, VmVi
     }
 
     error = call.error_;
+    ignored_ = call.ignored_;
     return fault;
 }
 
@@ -447,6 +448,7 @@ VmFaultKind VmExecution::CallHost(Opcode op, uint32 word, uint32 extra, const Ba
     }
 
     error = call.error_;
+    ignored_ = call.ignored_;
     return fault;
 }
 
@@ -457,6 +459,39 @@ uint64 VmHostCall::Viewer() const noexcept {
 
 bool VmHost::IsPendingDestroy(uint64) noexcept {
     return false;
+}
+
+void VmHost::OnIgnored(const VmIgnoredSite&) noexcept {
+}
+
+void VmExecution::NoteIgnored(uint32 word) noexcept {
+    const uint32 reason = ignored_;
+    ignored_ = 0;
+    if (reason == 0 || frames_.IsEmpty()) {
+        return;
+    }
+
+    VmIgnoredSite site;
+    const uint32 function = frames_[frames_.Size() - 1].function;
+    site.module = link_;
+    site.generation = link_ != nullptr ? link_->generation_ : 0;
+    site.function = function;
+    site.address = word - module_->functions[function].firstWord;
+    site.reason = reason;
+    if (word < module_->locations.Size()) {
+        site.location = module_->locations[word];
+    }
+
+    if (session_ != nullptr) {
+        session_->RecordIgnored(site);
+        return;
+    }
+
+    // session이 없으면 테이블이 없다 — 요청마다 알린다(count 1).
+    site.count = 1;
+    if (link_ != nullptr && link_->host_ != nullptr) {
+        link_->host_->OnIgnored(site);
+    }
 }
 
 bool VmHost::IsVisible(uint64 handle, uint64) noexcept {

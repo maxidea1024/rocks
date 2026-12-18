@@ -26,8 +26,9 @@ constinit BootCVar<String> SplashGameTitleVar =
         .Help("Title text of the game splash. Empty uses the project name.");
 
 constinit BootCVar<bool> SplashGameShowProgressTextVar =
-    cvar::Boot("ui.splash.game.show_progress_text", false)
-        .Help("Shows the startup progress text on the game splash.");
+    cvar::Boot("ui.splash.game.show_progress_text", !IsReleaseBuild)
+        .Help("Shows the startup progress text on the game splash. On by default outside Release "
+              "builds.");
 
 constinit BootCVar<bool> SplashGameShowProgressBarVar =
     cvar::Boot("ui.splash.game.show_progress_bar", true)

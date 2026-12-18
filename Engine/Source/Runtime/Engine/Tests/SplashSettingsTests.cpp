@@ -17,7 +17,8 @@ TEST(SplashSettings_DefaultsMatchTheDesign) {
     CHECK(values.enabled);
     CHECK(values.gameShowTitle);
     CHECK(values.gameShowProgressBar);
-    CHECK(!values.gameShowProgressText);
+    // 개발 빌드는 진행 문구를 보이고 Release는 UE 게임처럼 끈다(6.3절, 개정 10).
+    CHECK(values.gameShowProgressText == !IsReleaseBuild);
     CHECK(values.gameImage.IsEmpty());
     CHECK(values.gameTitle.IsEmpty());
     CHECK(values.gameCopyright.IsEmpty());
@@ -33,8 +34,10 @@ TEST(SplashSettings_AssignmentsAreRead) {
     REQUIRE(RegisterSplashSettings(context));
     REQUIRE(
         context.AddAssignment(config::ConfigLayer::Session, "test", "ui.splash.enabled", "false"));
+    // 기본값의 반대를 넣어 층 대입이 읽히는지 본다(기본은 빌드 구성마다 다르다).
     REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
-                                  "ui.splash.game.show_progress_text", "true"));
+                                  "ui.splash.game.show_progress_text",
+                                  IsReleaseBuild ? "true" : "false"));
     REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", "ui.splash.game.title",
                                   "My Game"));
     REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", "ui.splash.game.image",
@@ -46,7 +49,7 @@ TEST(SplashSettings_AssignmentsAreRead) {
     const SplashSettingValues values = ReadSplashSettings();
     CHECK(values.minimumSeconds == 0.5f);
     CHECK(!values.enabled);
-    CHECK(values.gameShowProgressText);
+    CHECK(values.gameShowProgressText == IsReleaseBuild);
     CHECK(values.gameTitle == "My Game");
     CHECK(values.gameImage == "{ProjectDir}/Art/Splash.png");
 }

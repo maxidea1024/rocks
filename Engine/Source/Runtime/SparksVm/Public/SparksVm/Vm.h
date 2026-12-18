@@ -49,7 +49,7 @@ inline constexpr uint32 MaxCallDepth = 256;
 // 다시 생성하는 사슬의 native stack 보호). 넘는 VmSession::BeginSpawn은 CapacityExceeded다.
 inline constexpr uint32 VmMaxSpawnNesting = 16;
 
-// fault 종류다(SL 8.3절 표 + VM의 두 자리).
+// fault 종류다(SL 8.3절 테이블 + VM의 두 자리).
 enum class VmFaultKind : uint8 {
     None,
     IndexOutOfRange,
@@ -77,7 +77,7 @@ enum class VmOutcome : uint8 {
     Suspended // AWAIT — 실행이 session에 정지했다(SparksRuntime 2.4절 — wait·suspension)
 };
 
-// 대기 handle의 표지다(SparksRuntime 2.4절): 위 두 bit가 01이다(bit 62만 선다). host 객체 handle은
+// 대기 handle의 마커다(SparksRuntime 2.4절): 위 두 bit가 01이다(bit 62만 선다). host 객체 handle은
 // 두 bit를 쓰지 않고, bit 63이 선 값은 host 값 공간이다(ScriptRuntime host 값 — 로드 요청 등,
 // ScriptRuntime 25장 29.5절 a1-D9). VM은 IsVmWaitHandle로만 가른다.
 inline constexpr uint64 VmWaitTag = uint64(1) << 62;
@@ -177,10 +177,10 @@ public:
     VmExecution(const VmExecution&) = delete;
     VmExecution& operator=(const VmExecution&) = delete;
 
-    // module의 function을 부른다. scalars·refs·buffers는 그 bank의 매개변수 slot(함수 표 parameters
-    // — this 포함, 선언 순)이다. Scalar 인자는 정규형이어야 한다(정수는 그 타입 범위의 부호·0 확장,
-    // bool은 0·1, float32는 float 값의 double, 유한한 실수 — 검사는 LC5d host 경계가 매개변수
-    // 종류로 한다). 실행은 결정적 부동소수점 환경 안에서
+    // module의 function을 부른다. scalars·refs·buffers는 그 bank의 매개변수 slot(함수 테이블
+    // parameters — this 포함, 선언 순)이다. Scalar 인자는 정규형이어야 한다(정수는 그 타입 범위의
+    // 부호·0 확장, bool은 0·1, float32는 float 값의 double, 유한한 실수 — 검사는 LC5d host 경계가
+    // 매개변수 종류로 한다). 실행은 결정적 부동소수점 환경 안에서
     // 한다(platform::RunWithDeterministicFloatingPoint). buffers는 빌려 준다(호출이 참조를 더하고
     // host의 참조는 그대로다 — null은 null 값). module은 verifier를 통과해야
     // 한다(ReadBytecodeFile·VerifyBytecode — 통과하지 않은 모듈은 정의되지 않은 동작). 이전 호출의
@@ -192,7 +192,7 @@ public:
                               Span<VmBuffer* const> buffers,
                               const VmLimits& limits = VmLimits()) noexcept;
 
-    // 마지막 Call이 Returned일 때 돌려준 Scalar·Ref 값 slot이다(함수 표 returnBank의 원시 값,
+    // 마지막 Call이 Returned일 때 돌려준 Scalar·Ref 값 slot이다(함수 테이블 returnBank의 원시 값,
     // returnSlots 개 — Buf 반환이면 비어 있다). 다음 Call 전까지 유효하다.
     Span<const uint64> ReturnedSlots() const noexcept {
         return returned_.View();
@@ -437,12 +437,19 @@ private:
                                    ErrorCode& error) noexcept;
     // 오류 코드 code의 Buf Result(값 없음)를 만든다.
     Allocation MakeErrorResult(uint64 code, uint64 budget) noexcept;
+    // 방금 끝난 host 호출이 무시한 요청(ignored_)을 지금 frame의 word 자리로 기록하고 마커를
+    // 지운다(ScriptRuntime 42장 34.3절 ls3-D1).
+    void NoteIgnored(uint32 word) noexcept;
 
     Allocator* allocator_;
     const BytecodeModule* module_ = nullptr;
     const VmLinkedModule* link_ = nullptr;
     // 이 실행 문맥을 가진 session(없으면 로컬 필드 명령은 ContractViolation — SparksRuntime 2.2절).
     VmSession* session_ = nullptr;
+    // 방금 끝난 host 호출의 VmHostCall::Ignore 값이다(0이면 없음). 실행 루프가 host 호출 앞에서
+    // 비우고, 호출이 성공으로 돌아오면 NoteIgnored로 기록한다. 실패·fault로 끝난 호출의 값은
+    // 기록하지 않는다(fault 진단이 위치를 준다 — 42장 34.3절 ls3-D1).
+    uint32 ignored_ = 0;
     // 참이면 Call이 로그 기록을 지우지 않는다(session의 hook 사슬이 여러 호출의 기록을 모은다).
     bool keepLogs_ = false;
     // Call이 실행 중이다(host 콜백 안에서 같은 실행 문맥을 다시 부르면 바깥 frame·레지스터가 무효가

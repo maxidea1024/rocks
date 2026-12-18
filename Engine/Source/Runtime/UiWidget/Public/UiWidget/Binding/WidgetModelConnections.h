@@ -19,6 +19,13 @@ public:
     Result<void> AddTwoWay(ObjectHandle model, Guid field, ObjectHandle target, Guid targetField,
                            WidgetFieldBindings::Setter forward,
                            WidgetFieldBindings::Setter reverse) noexcept;
+    // 한 방향 → 소스다(OneWayToSource — 53.5.2절 7항): target의 targetField가 바뀌면 writer로
+    // source에 쓴다. targetField는 Notify여야 한다.
+    Result<void> AddToSource(ObjectHandle target, Guid targetField, ObjectHandle source,
+                             WidgetFieldBindings::Setter writer) noexcept;
+    // 모델 field 경로 쓰기 setter다(모델 소스의 TwoWay·OneWayToSource 역방향 — CN1b가 모델 필드
+    // 통지를 낸다).
+    static WidgetFieldBindings::Setter FieldWriter(Guid field) noexcept;
     // 쌓아 둔 연결을 구독한다(게시 뒤 한 번 — 모두 걸거나 하나도 걸지 않는다). 구독 오류(소스
     // 필드가 Notify가 아니면 InvalidArgument 등)는 그대로다.
     Result<void> Activate() noexcept;

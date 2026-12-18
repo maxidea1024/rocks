@@ -2,6 +2,7 @@
 #include <UiWidget/ViewModel/ViewModelAssetData.h>
 #include <UiWidget/ViewModel/ViewModelAssetData.generated.h>
 #include <UiWidget/Core/Widget.generated.h>
+#include <UiWidget/ViewModel/ViewModelResolver.generated.h>
 
 #include <Core/Text/NameComponent.h>
 
@@ -70,6 +71,50 @@ Result<usize> ViewModelNodeSlot(Array<usize>& slots, usize node) noexcept {
     return Result<usize>::Success(slots.Size() - 1);
 }
 
+// 생성 방식 자료를 검사한다(53.5.1절 10항): GlobalCollection은 빈 이름, PropertyPath는 빈 경로,
+// Resolver는 빈 클래스·Abstract 클래스·해석기가 아닌 클래스를 거절한다.
+Result<void> CheckViewModelCreationData(const WidgetExtensionCompileContext& context,
+                                        const ViewModelDefinition& definition) noexcept {
+    switch (definition.creation) {
+    case ViewModelCreation::Manual:
+    case ViewModelCreation::CreateInstance:
+    case ViewModelCreation::Context:
+        return Result<void>::Success();
+    case ViewModelCreation::GlobalCollection:
+        return definition.collectionName.IsEmpty()
+                   ? Result<void>::Failure(ErrorCode::InvalidArgument)
+                   : Result<void>::Success();
+    case ViewModelCreation::PropertyPath:
+        return definition.path.IsEmpty() ? Result<void>::Failure(ErrorCode::InvalidArgument)
+                                         : Result<void>::Success();
+    case ViewModelCreation::Resolver:
+        break;
+    }
+
+    if (definition.creation != ViewModelCreation::Resolver) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (definition.resolver.Id() == TypeId{}) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto resolver = context.source.Types().Acquire(definition.resolver.Id());
+    if (!resolver) {
+        return Result<void>::Failure(resolver.Error());
+    }
+
+    if (!resolver.Value().IsA(GeneratedType<ViewModelResolver>::Id())) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    if ((resolver.Value().Schema().flags & static_cast<uint32>(TypeFlags::Abstract)) != 0) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    return Result<void>::Success();
+}
+
 // 사슬 자료 하나의 정의를 검사해 view에 더한다.
 ViewModelCompileResult AppendViewModelDefinitions(const WidgetExtensionCompileContext& context,
                                                   Span<const ViewModelDefinition> definitions,
@@ -90,12 +135,11 @@ ViewModelCompileResult AppendViewModelDefinitions(const WidgetExtensionCompileCo
                                         type.Error(), definition.id);
         }
 
-        // 전역 모음·속성 경로·해석기·문맥은 UH1a2다(53.5.1절 6–7항) — 그 전에는 거절한다.
-        if (definition.creation != ViewModelCreation::Manual &&
-            definition.creation != ViewModelCreation::CreateInstance) {
+        // 생성 방식 자료를 본다(53.5.1절 10항). 경로 단계의 형식 검사는 UH1c다.
+        if (auto checked = CheckViewModelCreationData(context, definition); !checked) {
             return ViewModelCompileFail(context.diagnostic,
                                         WidgetCompileDiagnosticCode::ViewModelDefinitionInvalid,
-                                        ErrorCode::Unsupported, definition.id);
+                                        checked.Error(), definition.id);
         }
 
         // CreateInstance는 Construct마다 만들 수 있는 클래스여야 한다(Abstract면 만들 수 없다).
@@ -115,17 +159,31 @@ ViewModelCompileResult AppendViewModelDefinitions(const WidgetExtensionCompileCo
         }
 
         CompiledViewModelDefinition compiled(context.allocator);
-        auto named = compiled.name.TryAssign(definition.name.View());
-        if (!named) {
-            return ViewModelCompileResult::Failure(named.Error());
+        Result<void> copied = compiled.name.TryAssign(definition.name.View());
+        if (copied) {
+            copied = compiled.collectionName.TryAssign(definition.collectionName.View());
+        }
+
+        if (copied) {
+            copied = compiled.path.TryAppend(definition.path.View());
+        }
+
+        if (!copied) {
+            return ViewModelCompileResult::Failure(copied.Error());
         }
 
         compiled.id = definition.id;
         compiled.type = definition.type;
         compiled.creation = definition.creation;
         // 수동 소스는 늘 선택이다(UE MVVMViewBlueprintCompiler.cpp 2781–2785행).
-        compiled.optional = definition.optional || definition.creation == ViewModelCreation::Manual;
-        compiled.settable = definition.settable || definition.creation == ViewModelCreation::Manual;
+        // 문맥 소스는 늘 선택이고 설정할 수 없다(UE IsParentContextReference — 53.5.1절 2항).
+        const bool manual = definition.creation == ViewModelCreation::Manual;
+        const bool context = definition.creation == ViewModelCreation::Context;
+        compiled.optional = definition.optional || manual || context;
+        compiled.settable = (definition.settable || manual) && !context;
+        compiled.resolver = definition.creation == ViewModelCreation::Resolver
+                                ? definition.resolver.Id()
+                                : TypeId{};
         auto stored = view.definitions.TryPushBack(Move(compiled));
         if (!stored) {
             return ViewModelCompileResult::Failure(stored.Error());
@@ -163,6 +221,16 @@ Result<void> ViewModelAssetData::AddDefinition(const ViewModelDefinition& defini
     copy.creation = definition.creation;
     copy.optional = definition.optional;
     copy.settable = definition.settable;
+    copy.resolver = definition.resolver;
+    Result<void> copied = copy.collectionName.TryAssign(definition.collectionName.View());
+    if (copied) {
+        copied = copy.path.TryAppend(definition.path.View());
+    }
+
+    if (!copied) {
+        return copied;
+    }
+
     return definitions_.TryPushBack(Move(copy));
 }
 
@@ -313,8 +381,9 @@ ViewModelCompileResult ViewModelAssetData::Compile(const WidgetExtensionCompileC
         }
 
         compiled.forward = accessor.Value();
-        if (binding.mode == ViewModelBindingMode::TwoWay &&
-            sourceLease.Value().IsNativeA(NativeTypeKey<Widget>())) {
+        const bool writesSource = binding.mode == ViewModelBindingMode::TwoWay ||
+                                  binding.mode == ViewModelBindingMode::OneWayToSource;
+        if (writesSource && sourceLease.Value().IsNativeA(NativeTypeKey<Widget>())) {
             // 위젯 소스는 setter로 되돌린다(검사가 이미 setter를 확인했다).
             auto reverse = ResolveWidgetProperty(sourceLease.Value(), binding.sourceField);
             if (!reverse) {
