@@ -474,17 +474,20 @@ public:
     // 22 A2g — AssetImportIds, 기본은 모두 새 id).
     //
     // 오류(failure 진단): Initialize 전·잠금 아님·원본 없음 InvalidArgument, 경로 규칙 InvalidPath,
-    // 별칭·점유(색인 밖 디스크 파일 포함 — 원본을 읽기 전) DuplicatePath / AlreadyExists, 지정
-    // 출력 항목 규칙(키·0 id·같은 키·상한 MaxImportOutputs - 1) InvalidImportOption /
-    // InvalidArgument(detail = 항목 번호), 지정 id 점유 DuplicateAssetId / AlreadyExists(related =
-    // 그 id), 지정 출력 키를 임포터가 만들지 않음 InvalidImportOption / InvalidArgument(detail =
-    // 항목 번호), 임포터 없음(이름·확장자·표 없음)·원본 확장자의 기본이 다름
-    // UnsupportedSourceFormat / NotFound·Unsupported, 역할이 임포터 roles와 다름·옵션 대입 오류
-    // InvalidImportOption / InvalidArgument, 원본 루트 표·원본 위치(상대 경로 등)·읽기 오류
-    // InvalidSource / 그 오류, 원본 없음 MissingSource / NotFound, 원본 합 상한 InvalidSource /
-    // CapacityExceeded, 옵션도 설정도 아닌 이름 UnknownProperty / InvalidArgument(detail = 대입
-    // 번호), 임포터 실패(Fail로 남긴 진단 또는 None), 주 출력을 만들지 않음 InvalidArgument, 설정
-    // 대입 오류 InvalidArgument(진단 None — diagnostics), 기록 쓰기·저장의 오류, 할당 실패.
+    // 집합이 쓰기 보호하는 마운트(EditorPackageSet::ProtectsMount — 편집기의 `/Engine`)
+    // PermissionDenied(진단 None — 원본을 읽기 전), OpenAsset 대상·전파 대상이 쓰기 보호
+    // PermissionDenied(진단 None, asset = 그 대상), 별칭·점유(색인 밖 디스크 파일 포함 — 원본을
+    // 읽기 전) DuplicatePath / AlreadyExists, 지정 출력 항목 규칙(키·0 id·같은 키·상한
+    // MaxImportOutputs - 1) InvalidImportOption / InvalidArgument(detail = 항목 번호), 지정 id 점유
+    // DuplicateAssetId / AlreadyExists(related = 그 id), 지정 출력 키를 임포터가 만들지 않음
+    // InvalidImportOption / InvalidArgument(detail = 항목 번호), 임포터 없음(이름·확장자·표
+    // 없음)·원본 확장자의 기본이 다름 UnsupportedSourceFormat / NotFound·Unsupported, 역할이 임포터
+    // roles와 다름·옵션 대입 오류 InvalidImportOption / InvalidArgument, 원본 루트 표·원본
+    // 위치(상대 경로 등)·읽기 오류 InvalidSource / 그 오류, 원본 없음 MissingSource / NotFound,
+    // 원본 합 상한 InvalidSource / CapacityExceeded, 옵션도 설정도 아닌 이름 UnknownProperty /
+    // InvalidArgument(detail = 대입 번호), 임포터 실패(Fail로 남긴 진단 또는 None), 주 출력을
+    // 만들지 않음 InvalidArgument, 설정 대입 오류 InvalidArgument(진단 None — diagnostics), 기록
+    // 쓰기·저장의 오류, 할당 실패.
     //
     // 사용 예:
     //   const AssetImportSourceInput sources[] = {{DefaultImportSourceRole, "C:/Art/Rock.png"}};
@@ -509,7 +512,8 @@ public:
     //
     // 오류(failure 진단): Initialize 전·잠금 아님 InvalidArgument, 경로 규칙 InvalidPath, 없음
     // NotFound(진단 None), 같은 경로 키 둘 DuplicatePath, 같은 id 둘 DuplicateAssetId(주 출력·출력
-    // — asset), 읽기 전용 NewerVersion / Unsupported, 기록 없음·참조 기록(related = owner)·출력의
+    // — asset), 읽기 전용 NewerVersion / Unsupported, 집합이 쓰기 보호하는 마운트
+    // PermissionDenied(진단 None, asset = 주 출력), 기록 없음·참조 기록(related = owner)·출력의
     // 기록이 이 owner의 참조 기록이 아님(asset·related) InvalidArgument, 주 출력·출력이 열려 있음
     // Busy(asset), 임포터 없음 UnsupportedSourceFormat / Unsupported, 기록 임포터 버전이 더 새
     // NewerVersion / Unsupported, 기록 역할이 임포터 roles와 다름·모르는 바꾸기 역할·`--source=`의

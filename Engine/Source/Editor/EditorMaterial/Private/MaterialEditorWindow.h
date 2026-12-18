@@ -103,7 +103,8 @@ public:
     // 배율을 지키는지, Line·Curve 명령이 연결선 모양과 체크를 바꾸는지, 툴바 Auto Arrange(캔버스
     // GraphEditor 목록)가 배치를 바꾸고 undo 하나로 되돌아가는지, 클립보드(ME1c2b2 — 메모리
     // 대역으로 바꿔 OS 클립보드를 건드리지 않는다)가 노드 하나를 복사·붙여넣고 결과 노드는 빼는지
-    // 본다. 실패는 Error 로그와 거짓이다.
+    // 본다. 읽기 전용 문서(ME1b4a — /Engine 에셋)면 Home·연결선 모양 뒤 편집 대신 읽기 전용 검사를
+    // 한다. 실패는 Error 로그와 거짓이다.
     bool SelfCheck() noexcept;
 
 private:
@@ -112,6 +113,10 @@ private:
     Result<void> BuildCommands(const MaterialEditorWindowArgs& args) noexcept;
     // 클립보드 self-check다(ME1c2b2 — 5.10절). 실패는 Error 로그와 거짓이다.
     bool SelfCheckClipboard() noexcept;
+    // 읽기 전용 self-check다(MaterialEditor 5.7절 ME1b4 세부 6): 그래프 모델이 읽기 전용이고,
+    // 전체를 골라도 Copy만 켜져 복사되며 Cut·Paste·Delete·Duplicate·Auto Arrange는 꺼지고 노드 수는
+    // 그대로다. 실패는 Error 로그와 거짓이다.
+    bool SelfCheckReadOnly() noexcept;
     // 지금 문서의 노드 수와 결과 노드 수다(모델이 없거나 읽지 못하면 false).
     bool CountNodes(usize& nodes, usize& results) const noexcept;
     // 결과 노드가 아닌 첫 노드다(문서 순서 — 없으면 0 Guid).

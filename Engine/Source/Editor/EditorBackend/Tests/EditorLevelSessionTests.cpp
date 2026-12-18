@@ -7,6 +7,7 @@
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Text/NamePool.h>
 #include <EditorBackend/AssetEditing/AssetOperationRecord.h>
+#include <EditorBackend/AssetEditing/EditableContent.h>
 #include <EditorBackend/Documents/AutosaveService.h>
 #include <EditorBackend/Transactions/TransactionClosingListener.h>
 #include <EditorBackend/Transactions/TransactionListener.h>
@@ -74,9 +75,14 @@ constexpr const char* PlainSubsystemName = "EditorTestPlain";
 constexpr const char* GameOnlySubsystemName = "EditorTestGameOnly";
 constexpr const char* EditorOnlySubsystemName = "EditorTestEditorOnly";
 constexpr const char* GameDependentSubsystemName = "EditorTestGameDependent";
+// 엔진 콘텐츠 레벨이다(MaterialEditor 5.7절 ME1b4 세부 7 — 쓸 수 없는 마운트).
+constexpr uint64 EngineLevelId = 5711;
+constexpr StringView EngineLevelPath = "/Engine/Maps/EngineLevel";
 // 세션 로그 머리말이다(EditorLevelSession.cpp의 Info).
 constexpr StringView NoCatalogPrefix = "The editor World opens without module subsystems";
 constexpr StringView SkippedPrefix = "The editor World skipped";
+// MarkReadOnlyContent의 dirty Warning 본문이다(EditableContent.cpp).
+constexpr StringView ReadOnlyDirtyText = "is in read-only content and has unsaved changes";
 // 설정 문맥 Registry 문맥 ID다(시험 전용 고정 값).
 constexpr ContextId EditorSettingContext{0x45444C5653455400ull, 1};
 
@@ -155,7 +161,19 @@ struct EditorSettingScene {
 class SessionLogSink final : public RuntimeLogSink {
 public:
     Result<void> Write(const LogEvent& event) noexcept override {
-        if (event.category != "EditorBackend" || event.level != LogLevel::Info) {
+        if (event.category != "EditorBackend") {
+            return Result<void>::Success();
+        }
+
+        if (event.level == LogLevel::Warning) {
+            if (event.message.Contains(ReadOnlyDirtyText, StringComparison::CaseSensitive)) {
+                ++readOnlyDirty;
+            }
+
+            return Result<void>::Success();
+        }
+
+        if (event.level != LogLevel::Info) {
             return Result<void>::Success();
         }
 
@@ -170,6 +188,7 @@ public:
 
     uint32 noCatalog = 0;
     uint32 skipped = 0;
+    uint32 readOnlyDirty = 0;
 };
 
 // 세션 로그를 받는 수동 로그 시스템이다.
@@ -214,10 +233,13 @@ public:
     void OnLevelChanged(EditorLevelSession& session) noexcept override {
         ++calls;
         lastGeneration = session.Generation();
+        lastReadOnly = session.IsReadOnly();
     }
 
     uint32 calls = 0;
     uint64 lastGeneration = 0;
+    // 알림 때 세션이 읽기 전용이었는지다(패널이 열림 알림에서 읽는 값).
+    bool lastReadOnly = false;
 };
 
 } // namespace
@@ -302,6 +324,66 @@ TEST(EditorLevelSession_DirtyCloseAndSave) {
     CHECK(!levels.IsOpen() && scene.Info(MainLevelId) == nullptr);
     REQUIRE(levels.Open(FixedId(MainLevelId)));
     CHECK(levels.OpenResult().actors == 2 && !levels.IsDirty());
+}
+
+// 쓸 수 없는 콘텐츠의 레벨(MaterialEditor 5.7절 ME1b4 세부 7 — 셸 레벨 열기의 순서): 패키지를
+// 먼저 열어 MarkReadOnlyContent로 표시한 뒤 세션을 열면 열림 알림 때 이미 읽기 전용이고, 세션은
+// 그 패키지를 그대로 쓴다. 메모리 안 편집은 되지만 저장은 거부된다. 표시 전에 dirty면 Warning을
+// 남긴다. `/Game` 레벨은 표시하지 않고, 열리지 않은 패키지는 NotFound다.
+TEST(EditorLevelSession_EngineContentReadOnly) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    LevelScene scene(env);
+    REQUIRE(scene.Start(env));
+    REQUIRE(scene.MakeLevel(env, EngineLevelPath, EngineLevelId));
+    EditorLevelSession& levels = *scene.levels;
+    CountingListener listener;
+    REQUIRE(levels.AddListener(listener));
+    auto& set = scene.base.session.Packages();
+
+    CHECK(editor::MarkReadOnlyContent(set, FixedId(EngineLevelId)).Error() == ErrorCode::NotFound);
+    REQUIRE(set.Open(FixedId(EngineLevelId)));
+    auto marked = editor::MarkReadOnlyContent(set, FixedId(EngineLevelId));
+    REQUIRE(marked);
+    CHECK(marked.Value() && scene.Info(EngineLevelId)->writeProtected &&
+          !scene.Info(EngineLevelId)->readOnly);
+    REQUIRE(levels.Open(FixedId(EngineLevelId)));
+    CHECK(listener.calls == 1 && listener.lastReadOnly);
+    CHECK(levels.IsReadOnly());
+    // 다시 불러도 그대로 참이다(이미 읽기 전용).
+    auto again = editor::MarkReadOnlyContent(set, FixedId(EngineLevelId));
+    CHECK(again && again.Value());
+
+    // 메모리 안 편집은 되고(dirty) 저장은 읽기 전용으로 거부된다.
+    REQUIRE(!scene.Spawn().IsNull());
+    CHECK(levels.IsDirty());
+    const uint64 savesBefore = scene.Info(EngineLevelId)->saves;
+    CHECK(!scene.SaveSettled());
+    CHECK(scene.Info(EngineLevelId)->saves == savesBefore && levels.IsDirty());
+    REQUIRE(levels.Close(true));
+    CHECK(scene.Info(EngineLevelId) == nullptr);
+
+    // 표시 전에 이미 dirty면(열 때 원본 재구성 등) 저장할 수 없다는 Warning을 한 번 남기고
+    // 표시한다.
+    SessionLogs logs;
+    REQUIRE(logs.started);
+    REQUIRE(set.Open(FixedId(EngineLevelId)));
+    REQUIRE(set.MarkDirty(FixedId(EngineLevelId)));
+    auto dirtyMarked = editor::MarkReadOnlyContent(set, FixedId(EngineLevelId));
+    CHECK(dirtyMarked && dirtyMarked.Value() && scene.Info(EngineLevelId)->writeProtected);
+    logs.Pump();
+    CHECK(logs.sink.readOnlyDirty == 1);
+    REQUIRE(set.Close(FixedId(EngineLevelId)));
+
+    // `/Game` 레벨: 표시하지 않는다(거짓, 읽기 전용 아님).
+    REQUIRE(set.Open(FixedId(MainLevelId)));
+    auto game = editor::MarkReadOnlyContent(set, FixedId(MainLevelId));
+    REQUIRE(game);
+    CHECK(!game.Value() && !scene.Info(MainLevelId)->writeProtected);
+    const uint32 callsBefore = listener.calls;
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    CHECK(listener.calls == callsBefore + 1 && !listener.lastReadOnly && !levels.IsReadOnly());
+    levels.RemoveListener(listener);
 }
 
 // AssetPackageCloser: 열린 레벨이 dirty면 버리기 아닌 닫기는 Busy(열린 채), 버리기면 레벨을

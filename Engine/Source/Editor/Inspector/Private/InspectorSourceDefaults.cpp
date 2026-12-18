@@ -211,7 +211,7 @@ void InspectorSource::OnResetToDefault(uint64 key) noexcept {
         return;
     }
 
-    if (commands_ == nullptr || IsReadOnlyNode(*node) || node->unreadable || dragKey_ != 0) {
+    if (!CanEdit() || IsReadOnlyNode(*node) || node->unreadable || dragKey_ != 0) {
         Log::Warning(LogInspector, "The Inspector could not reset {Field} ({Error})",
                      node->persistId.View(),
                      ErrorCodeName(dragKey_ != 0 ? ErrorCode::Busy : ErrorCode::PermissionDenied));

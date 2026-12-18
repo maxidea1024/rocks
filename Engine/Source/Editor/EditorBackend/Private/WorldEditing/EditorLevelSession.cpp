@@ -291,7 +291,7 @@ bool EditorLevelSession::IsReadOnly() const noexcept {
 
     const EditorPackageInfo* info =
         config_.assets->IsOpen() ? config_.assets->Packages().Find(levelId_) : nullptr;
-    return info != nullptr && info->readOnly;
+    return info != nullptr && (info->readOnly || info->writeProtected);
 }
 
 Result<void> EditorLevelSession::AddListener(EditorLevelSessionListener& listener) noexcept {
