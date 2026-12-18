@@ -4,11 +4,12 @@
 #include <Platform/Clock.h>
 #include <Platform/Thread.h>
 
-// CVar 핸들·동적 변수 등록과 번호다(Docs/Design/CVarSystem/README.ko.md 5절 — CVR1, 동적 변수 CVR7).
-// 핸들은 독립 콘솔 설정과 같은 저장소(ConsoleSettingState)에 들어가 대기 값·층·출처·콘솔 경로를
-// 그대로 쓴다. 번호는 프로세스 전체에서 한 번 정해진다(조각 snapshot의 칸 번호 — CVR2). 프리셋
-// 묶음(CVarGroup — CVR5)은 int32 변수로 같은 길을 가고, 등급 표를 묶음 상태(GroupState)로 더
-// 둔다(펼침은 다음 Sync — 11절).
+// CVar 핸들·동적 변수 등록과 번호다(Docs/Design/CVarSystem/README.ko.md 5절 — CVR1, 동적 변수
+// CVR7). 핸들은 독립 콘솔 설정과 같은 저장소(ConsoleSettingState)에 들어가 대기 값·층·출처·콘솔
+// 경로를 그대로 쓴다. 번호는 프로세스 전체에서 한 번 정해진다(조각 snapshot의 칸 번호 — CVR2).
+// 프리셋 묶음(CVarGroup — CVR5)은 int32 변수로 같은 길을 가고, 등급 테이블을 묶음
+// 상태(GroupState)로 더 둔다(펼침은 다음 Sync — 11절). 동적 명령의 처리기 쌓기(AddCommandHandler
+// — 24.3절, CVR8a)도 여기다.
 namespace rocks::config {
 
 namespace detail {
@@ -32,6 +33,23 @@ uint32 ConsoleFlagsOfDefinition(const cvar::detail::VarDefinition& definition) n
     }
 
     return flags;
+}
+
+// 이름의 첫 마디가 등록된 영역인지다.
+bool HasKnownRegion(const ConfigState& state, StringView name) noexcept {
+    StringView region;
+    StringView rest;
+    if (!name.Split(".", region, rest, StringComparison::CaseSensitive)) {
+        return false;
+    }
+
+    for (const String& candidate : state.regions) {
+        if (candidate.View() == region) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 } // namespace detail
@@ -68,26 +86,9 @@ void AssignIndex(const VarDefinition& definition) noexcept {
         slot, expected, fresh));
 }
 
-// 이름의 첫 마디가 등록된 영역인지다.
-bool HasKnownRegion(const ConfigState& state, StringView name) noexcept {
-    StringView region;
-    StringView rest;
-    if (!name.Split(".", region, rest, StringComparison::CaseSensitive)) {
-        return false;
-    }
-
-    for (const String& candidate : state.regions) {
-        if (candidate.View() == region) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
 // 같은 이름의 기존 설정과 정의가 같은 타입인지다(enum은 열거자 스키마까지 같아야 한다).
 // 설정 struct 필드의 콘솔 설정은 type 칸을 쓰지 않으므로 값 종류(kind)로 비교한다. enum은 등록된
-// 스키마 ID가 같으면 같은 enum이고, ID가 없는 enum(ADL 이름 표)은 스키마 주소로 비교한다.
+// 스키마 ID가 같으면 같은 enum이고, ID가 없는 enum(ADL 이름 테이블)은 스키마 주소로 비교한다.
 bool SameType(const ConsoleSettingState& setting, const VarDefinition& definition) noexcept {
     if (setting.kind != ConsoleValueKind(definition.type)) {
         return false;
@@ -386,7 +387,209 @@ Result<void> MakeDynamicSetting(ConfigState& state, ObjectRegistry& objects,
     return Result<void>::Success();
 }
 
+// 동적 명령이 받는 성질 비트다(24.3절).
+constexpr uint32 DynamicCommandFlags = static_cast<uint32>(VarFlags::Cheat);
+
+// 처리기 더하기·빼기를 게임 lane 밖에서 부를 때의 Fatal 문구다(24.3절 — 사망 시험이 같은 문구를
+// 본다).
+constexpr const char* HandlerThreadMessage =
+    "ConfigContext::AddCommandHandler/RemoveCommandHandler called from a thread other than the "
+    "context owner";
+
+// 동적 명령 정의의 규칙(이름·도움말·텍스트·성질·실행 함수)을 본다(cvar::Command의 consteval 검사와
+// 같은 규칙 — usage는 도움말 한도).
+bool IsValidDynamicCommand(const ConfigState& state,
+                           const DynamicCommandDefinition& definition) noexcept {
+    return IsConsoleSettingName(definition.name) && HasKnownRegion(state, definition.name) &&
+           !definition.help.IsEmpty() && definition.name.ByteCount() <= cvar::MaxVarNameBytes &&
+           definition.help.ByteCount() <= cvar::MaxVarHelpBytes &&
+           definition.category.ByteCount() <= cvar::MaxVarCategoryBytes &&
+           definition.usage.ByteCount() <= cvar::MaxVarHelpBytes &&
+           cvar::detail::IsDefinitionText(definition.help) &&
+           cvar::detail::IsDefinitionText(definition.category) &&
+           cvar::detail::IsDefinitionText(definition.usage) &&
+           (definition.flags & ~DynamicCommandFlags) == 0 && definition.invoke != nullptr;
+}
+
+// 등록된 동적 명령의 정의가 definition과 같은지다(같은 이름 다시 더하기 — 24.3절).
+bool SameDynamicCommand(const detail::DynamicCommandState& dynamic,
+                        const DynamicCommandDefinition& definition) noexcept {
+    return dynamic.help.View() == definition.help &&
+           dynamic.category.View() == definition.category &&
+           dynamic.usage.View() == definition.usage &&
+           dynamic.definition.flags == definition.flags && dynamic.invoke == definition.invoke;
+}
+
+// 동적 명령 상태(정의 사본·첫 처리기)를 만든다.
+Result<void> MakeDynamicCommand(ConfigState& state, const DynamicCommandDefinition& source,
+                                const detail::CommandHandler& handler,
+                                UniquePtr<detail::ConsoleCommandState>& out) noexcept {
+    auto made = UniquePtr<detail::ConsoleCommandState>::TryMake(state.allocator, state.allocator);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    auto dynamic =
+        UniquePtr<detail::DynamicCommandState>::TryMake(state.allocator, state.allocator);
+    if (!dynamic) {
+        return Result<void>::Failure(dynamic.Error());
+    }
+
+    detail::DynamicCommandState& owned = *dynamic.Value();
+    Result<void> filled = owned.name.TryAssign(source.name);
+    if (filled) {
+        filled = owned.help.TryAssign(source.help);
+    }
+
+    if (filled) {
+        filled = owned.category.TryAssign(source.category);
+    }
+
+    if (filled) {
+        filled = owned.usage.TryAssign(source.usage);
+    }
+
+    if (filled) {
+        filled = owned.handlers.TryPushBack(handler);
+    }
+
+    detail::ConsoleCommandState& command = *made.Value();
+    if (filled) {
+        filled = command.name.TryAssign(source.name);
+    }
+
+    if (filled) {
+        filled = command.help.TryAssign(source.help);
+    }
+
+    if (!filled) {
+        return filled;
+    }
+
+    cvar::detail::CommandDefinition& definition = owned.definition;
+    definition.name = owned.name.View();
+    definition.help = owned.help.View();
+    definition.category = owned.category.View();
+    definition.kind = HandleKind::Command;
+    definition.flags = source.flags;
+    owned.invoke = source.invoke;
+    command.definition = &owned.definition;
+    command.dynamic = Move(dynamic.Value());
+    out = Move(made.Value());
+    return Result<void>::Success();
+}
+
 } // namespace
+
+Result<void> ConfigContext::AddCommandHandlerTarget(const DynamicCommandDefinition& definition,
+                                                    void* target, const void* targetType) noexcept {
+    ConfigState* state = state_.Get();
+    if (state == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 처리기 더하기·빼기는 게임 lane 전용이다(BindCommand와 같다 — 대상의 파괴도 게임 lane에서
+    // 한다).
+    if (platform::CurrentThreadId() != state->owner) {
+        platform::Fatal(HandlerThreadMessage);
+    }
+
+    // 출시 빌드·출시 규칙의 Cheat 명령은 등록하지 않는다(RegisterDynamic과 같다 — 24.6절).
+    if ((IsReleaseBuild || state->releaseRules) &&
+        cvar::HasFlag(definition.flags, VarFlags::Cheat)) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    if (!IsValidDynamicCommand(*state, definition) || target == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const detail::CommandHandler handler{target, targetType};
+    if (const usize existing = state->FindCommand(definition.name); existing != IndexNone) {
+        detail::ConsoleCommandState& command = *state->commands[existing];
+        if (!command.dynamic || !SameDynamicCommand(*command.dynamic, definition)) {
+            return Result<void>::Failure(ErrorCode::AlreadyExists);
+        }
+
+        for (const detail::CommandHandler& present : command.dynamic->handlers) {
+            if (present.target == target) {
+                return Result<void>::Failure(ErrorCode::AlreadyExists);
+            }
+        }
+
+        // 처리기만 바뀌면 이름 공간이 그대로라 게시하지 않는다.
+        return command.dynamic->handlers.TryPushBack(handler);
+    }
+
+    if (state->FindSetting(definition.name) != IndexNone) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    UniquePtr<detail::ConsoleCommandState> made;
+    if (auto filled = MakeDynamicCommand(*state, definition, handler, made); !filled) {
+        return filled;
+    }
+
+    if (auto reserved = state->commands.TryReserve(state->commands.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    // 등록은 바로 보인다(VD17 — 게시하는 snapshot의 콘솔 이름 색인에 새 이름이 든다).
+    UniquePtr<detail::ConsoleCommandState> registering[] = {Move(made)};
+    if (auto published = PublishRegistration(
+            *state, {}, Span<const UniquePtr<detail::ConsoleCommandState>>(registering, 1), {}, {});
+        !published) {
+        return published;
+    }
+
+    static_cast<void>(state->commands.TryPushBack(Move(registering[0]))); // 예약했다
+    return Result<void>::Success();
+}
+
+Result<void> ConfigContext::RemoveCommandHandlerTarget(StringView name, void* target) noexcept {
+    ConfigState* state = state_.Get();
+    if (state == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (platform::CurrentThreadId() != state->owner) {
+        platform::Fatal(HandlerThreadMessage);
+    }
+
+    const usize existing = state->FindCommand(name);
+    if (existing == IndexNone || !state->commands[existing]->dynamic) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    Array<detail::CommandHandler>& handlers = state->commands[existing]->dynamic->handlers;
+    for (usize index = 0; index < handlers.Size(); ++index) {
+        if (handlers[index].target == target) {
+            return handlers.TryRemoveAt(index);
+        }
+    }
+
+    return Result<void>::Failure(ErrorCode::NotFound);
+}
+
+bool ConfigContext::CheatsAllowed(cvar::CVarScopeId scope) const noexcept {
+    const ConfigState* state = state_.Get();
+    if (state == nullptr) {
+        return true;
+    }
+
+    if (platform::CurrentThreadId() != state->owner) {
+        platform::Fatal("ConfigContext::CheatsAllowed called from a thread other than the context "
+                        "owner");
+    }
+
+    SharedPtr<const ConfigSnapshot> current;
+    {
+        platform::LockGuard lock(state->channel->mutex);
+        current = state->channel->current;
+    }
+
+    return detail::SnapshotCheatsAllowed(current.Get(), scope.value);
+}
 
 Result<cvar::Index>
 ConfigContext::RegisterDynamic(const DynamicVarDefinition& definition) noexcept {
@@ -512,7 +715,7 @@ Result<void> ConfigContext::RegisterHandles(Span<const VarDefinition* const> def
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
-        // 콘솔 명령(ConsoleCommand)은 값 칸이 없고 명령 표에 든다(CVar 13·15절).
+        // 콘솔 명령(ConsoleCommand)은 값 칸이 없고 명령 테이블에 든다(CVar 13·15절).
         if (definition->kind == HandleKind::Command) {
             const usize existingCommand = state->FindCommand(definition->name);
             if (existingCommand != IndexNone &&
@@ -661,7 +864,7 @@ Result<void> ConfigContext::RegisterHandles(Span<const VarDefinition* const> def
         return reserved;
     }
 
-    // 프리셋 묶음의 등급 표(항목 코드 값의 콘솔 표기)를 만든다.
+    // 프리셋 묶음의 등급 테이블(항목 코드 값의 콘솔 표기)을 만든다.
     Array<UniquePtr<detail::GroupState>> groups(*allocator_);
     for (const VarDefinition* definition : added) {
         if (definition->kind != HandleKind::Group) {

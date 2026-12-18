@@ -6,7 +6,8 @@
 #include <Core/Text/StringBuilder.h>
 #include <Platform/Clock.h>
 
-// 콘솔 입력과 명령이다(Docs/Design/CVarSystem/README.ko.md 13·15절 — CVR6): 콘솔 입력 문법(`<이름>`·`?`·
+// 콘솔 입력과 명령이다(Docs/Design/CVarSystem/README.ko.md 13·15절 — CVR6): 콘솔 입력
+// 문법(`<이름>`·`?`·
 // `<값>`·`reset`·명령), Explain·출처 스택 표시, 내장 `cvar.find`·`cvar.explain`·`cvar.dump`, 명령
 // 인자 읽기와 실행(Sync 5단계), 다른 스레드 입력의 이름 색인, 치트 허용 상태·네트워크 역할 권한,
 // 복제 목록 Export/Import, 콘솔 값 덤프.
@@ -283,11 +284,15 @@ Result<void> ShowSetting(ConfigState& state, const ConsoleSettingState& setting,
                      sources.IsEmpty() ? "  <- applied" : "");
 }
 
-// 명령의 도움말과 매개변수다(`<명령> ?`).
+// 명령의 도움말과 매개변수다(`<명령> ?` — 동적 명령은 정의의 usage, 24.3절).
 Result<void> ShowCommand(ConfigState& state, const ConsoleCommandState& command,
                          ConsoleSink* output) noexcept {
     StringBuilder<256> line(state.allocator);
     static_cast<void>(line.TryAppendFormat("{} (command", command.name.View()));
+    if (command.dynamic && !command.dynamic->usage.IsEmpty()) {
+        static_cast<void>(line.TryAppendFormat(" {}", command.dynamic->usage.View()));
+    }
+
     const cvar::detail::CommandDefinition& definition = *command.definition;
     for (uint32 index = 0; index < definition.argumentCount; ++index) {
         ConsoleSettingState shape(state.allocator);
@@ -772,6 +777,30 @@ void RunPendingCommand(ConfigContext& context, ConfigState& state,
         return;
     }
 
+    // 동적 명령은 처리기 목록의 마지막 대상에 줄의 나머지 텍스트를 넘긴다(24.3절 — 넣은 뒤 처리기가
+    // 빠졌으면 같은 사유를 쓴다).
+    if (command.dynamic) {
+        const DynamicCommandState& dynamic = *command.dynamic;
+        if (dynamic.handlers.IsEmpty()) {
+            static_cast<void>(WriteLine(state, pending.sink.Get(), "{} {}", command.name.View(),
+                                        NoHandlerMessage));
+            return;
+        }
+
+        const CommandHandler& handler = dynamic.handlers[dynamic.handlers.Size() - 1];
+        cvar::CommandContext invocation(context, pending.sink.Get(), handler.target,
+                                        handler.targetType, command.name.View(), state.allocator);
+        if (auto executed = dynamic.invoke(invocation, pending.arguments.View().TrimAscii());
+            !executed) {
+            Log::Warning(LogConfig, "Console command {Command} failed ({Error})",
+                         command.name.View(), ErrorCodeName(executed.Error()));
+            static_cast<void>(WriteLine(state, pending.sink.Get(), "{}: command failed ({})",
+                                        command.name.View(), ErrorCodeName(executed.Error())));
+        }
+
+        return;
+    }
+
     Array<FieldValue> arguments(state.allocator);
     auto parsed = ParseArguments(state, *command.definition, pending.arguments.View(), arguments);
     if (!parsed || !parsed.Value().IsEmpty()) {
@@ -888,15 +917,22 @@ Result<ConsoleLineResult> ExecuteOnOwner(ConfigContext& context, ConfigState& st
         return reject(name, problem);
     }
 
-    // 인자를 지금 검사한다(실행 때 다시 읽는다).
-    Array<FieldValue> arguments(state.allocator);
-    auto parsed = ParseArguments(state, *found.definition, rest, arguments);
-    if (!parsed) {
-        return fail(parsed.Error());
-    }
+    // 동적 명령은 처리기가 있어야 하고 인자는 처리기가 읽는다(24.3절). 핸들 명령은 인자를 지금
+    // 검사한다(실행 때 다시 읽는다).
+    if (found.dynamic) {
+        if (found.dynamic->handlers.IsEmpty()) {
+            return reject(name, NoHandlerMessage);
+        }
+    } else {
+        Array<FieldValue> arguments(state.allocator);
+        auto parsed = ParseArguments(state, *found.definition, rest, arguments);
+        if (!parsed) {
+            return fail(parsed.Error());
+        }
 
-    if (!parsed.Value().IsEmpty()) {
-        return reject(name, parsed.Value());
+        if (!parsed.Value().IsEmpty()) {
+            return reject(name, parsed.Value());
+        }
     }
 
     PendingCommand pending(state.allocator);

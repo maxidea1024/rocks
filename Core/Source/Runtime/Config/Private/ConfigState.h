@@ -196,13 +196,40 @@ struct ConsoleSettingState {
     String text;
     // 독립 설정의 출처 스택(입력 순번 — 약한 것부터).
     Array<uint64> sources;
-    // CVar면 그 정의다(범위·보정·Validate 검사와 멱등 등록 판정 — Docs/Design/CVarSystem/README.ko.md
-    // 5절). 핸들 정의는 정적 저장 기간이라 문맥보다 오래 살고, 동적 변수 정의는 문맥이
-    // 소유한다(dynamicVars). 설정 struct 필드는 null이다.
+    // CVar면 그 정의다(범위·보정·Validate 검사와 멱등 등록 판정 —
+    // Docs/Design/CVarSystem/README.ko.md 5절). 핸들 정의는 정적 저장 기간이라 문맥보다 오래 살고,
+    // 동적 변수 정의는 문맥이 소유한다(dynamicVars). 설정 struct 필드는 null이다.
     const cvar::detail::VarDefinition* definition = nullptr;
 };
 
-// 콘솔 명령 하나다(ConsoleCommand 핸들 — CVar 13·15절). target은 BindCommand로 묶은 대상이다.
+// 동적 명령의 처리기 하나다(대상과 그 타입 마커 — CVar 24.3절).
+struct CommandHandler {
+    void* target = nullptr;
+    const void* targetType = nullptr;
+};
+
+// 동적 명령 하나의 정의다(ConfigContext::AddCommandHandler — CVar 24.3절). definition은 이 객체의
+// 문자열을 가리키는 사본이고(argumentCount 0·invoke null — 인자는 줄의 나머지 텍스트), 실행은
+// invoke와 처리기 목록의 마지막 대상이다. definition의 view가 이 객체를 가리키므로 힙에 두고 옮기지
+// 않는다.
+struct DynamicCommandState {
+    explicit DynamicCommandState(Allocator& allocator) noexcept
+        : name(allocator), help(allocator), category(allocator), usage(allocator),
+          handlers(allocator) {
+    }
+
+    String name;
+    String help;
+    String category;
+    String usage;
+    cvar::detail::CommandDefinition definition;
+    DynamicCommandFunction invoke = nullptr;
+    Array<CommandHandler> handlers;
+};
+
+// 콘솔 명령 하나다(ConsoleCommand 핸들 — CVar 13·15절, 동적 명령 — 24.3절). target은 BindCommand로
+// 묶은 대상이다(핸들 명령만). 동적 명령은 dynamic이 정의 사본·처리기 목록을 갖고 definition이 그
+// 사본을 가리킨다.
 struct ConsoleCommandState {
     explicit ConsoleCommandState(Allocator& allocator) noexcept : name(allocator), help(allocator) {
     }
@@ -211,8 +238,9 @@ struct ConsoleCommandState {
     String help;
     const cvar::detail::CommandDefinition* definition = nullptr;
     void* target = nullptr;
-    // 묶은 대상의 타입 표지(cvar::detail::TargetTypeTag<T>의 주소)다.
+    // 묶은 대상의 타입 마커(cvar::detail::TargetTypeTag<T>의 주소)다.
     const void* targetType = nullptr;
+    UniquePtr<DynamicCommandState> dynamic;
 };
 
 // 다음 Sync 5단계에 게임 lane이 할 콘솔 일 하나다: 명령 실행(command — 인자는 arguments 텍스트를
@@ -302,7 +330,7 @@ struct ScopeValue {
 
 // 범위 하나다(게임 lane 상태 — id·부모 id·번호 순서의 범위 값). Sync는 그 Sync에서 처음 바뀌는
 // 범위만 사본을 만든다(값 배열은 포인터 복사 — copy-on-write, 8절). node는 이 상태로 만든 snapshot
-// 노드의 캐시다(값·부모가 바뀌면 비운다 — 바뀌지 않은 범위는 앞 표의 노드를 그대로 쓴다).
+// 노드의 캐시다(값·부모가 바뀌면 비운다 — 바뀌지 않은 범위는 앞 테이블의 노드를 그대로 쓴다).
 struct ScopeState {
     explicit ScopeState(Allocator& allocator) noexcept : values(allocator) {
     }
@@ -376,8 +404,8 @@ struct ConfigState {
     // 범위(id 순서 — CVar 8절)다. 생성·파괴는 바로 바뀌고 다음 Sync가 게시한다(scopesChanged).
     Array<SharedPtr<ScopeState>> scopes;
     bool scopesChanged = false;
-    // 게시하는 snapshot의 범위 표를 만들 범위 상태다(Sync가 적용한 사본 — null이면 앞 snapshot의
-    // 표를 공유한다).
+    // 게시하는 snapshot의 범위 테이블을 만들 범위 상태다(Sync가 적용한 사본 — null이면 앞
+    // snapshot의 테이블을 공유한다).
     const Array<SharedPtr<ScopeState>>* publishingScopes = nullptr;
     // 쓰기 통로(문맥과 snapshot들이 공유)와 마지막으로 게시한 snapshot이다.
     SharedPtr<WriteChannel> channel;
@@ -758,7 +786,7 @@ Result<void> ApplyScopeChange(ConfigState& state, Array<SharedPtr<ScopeState>>& 
 bool ScopeCheatsAllowed(const ConfigState& state, const Array<SharedPtr<ScopeState>>& scopes,
                         uint64 scope, bool global) noexcept;
 
-// 범위 상태로 snapshot의 범위 표를 만든다(범위가 없으면 null — ConfigSnapshot.cpp). 노드 캐시가
+// 범위 상태로 snapshot의 범위 테이블을 만든다(범위가 없으면 null — ConfigSnapshot.cpp). 노드 캐시가
 // 있는 범위는 그 노드를 그대로 쓰고, 없는 범위만 새 노드를 만들어 캐시에 둔다.
 Result<SharedPtr<const ScopeTable>>
 BuildScopeTable(ConfigState& state, const Array<SharedPtr<ScopeState>>& scopes) noexcept;
@@ -807,6 +835,12 @@ bool CheatsAllowed(const ConfigState& state) noexcept;
 // snapshot의 `cheat.enabled` 값이다(칸이 없으면 기본값 true — 다른 스레드의 쓰기 검사가 쓴다).
 // scope가 있으면 그 범위 사슬의 `cheat.enabled` 범위 값이 먼저다(CVar 13.1절).
 bool SnapshotCheatsAllowed(const ConfigSnapshot* snapshot, uint64 scope = 0) noexcept;
+
+// 이름의 첫 마디가 등록된 영역인지다(CVarRegistration.cpp).
+bool HasKnownRegion(const ConfigState& state, StringView name) noexcept;
+
+// 동적 명령에 처리기가 없을 때 쓰는 사유다(CVar 24.3절 — 넣을 때·실행 때 같은 문구).
+inline constexpr StringView NoHandlerMessage = "has no handler";
 
 // 문맥이 스스로 등록하는 핸들(`cheat.enabled`·`cvar.find`·`cvar.explain`·`cvar.dump`)을 등록한다
 // (Initialize). 오류: Register와 같다.

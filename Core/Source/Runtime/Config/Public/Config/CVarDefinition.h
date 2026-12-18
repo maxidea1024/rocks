@@ -7,12 +7,13 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 
-// CVar 핸들의 상수 정의 부분이다(Docs/Design/CVarSystem/README.ko.md 4·5·10.1절 — CVR1). 핸들(`CVar<T>`·
-// `BootCVar<T>` — Config/CVar.h)은 이 정의를 상수 초기화로 품고, ConfigContext::Register는 타입을
-// 지운 정의(detail::VarDefinition)를 받는다. 사용자는 Config/CVar.h만 include한다.
+// CVar 핸들의 상수 정의 부분이다(Docs/Design/CVarSystem/README.ko.md 4·5·10.1절 — CVR1).
+// 핸들(`CVar<T>`· `BootCVar<T>` — Config/CVar.h)은 이 정의를 상수 초기화로 품고,
+// ConfigContext::Register는 타입을 지운 정의(detail::VarDefinition)를 받는다. 사용자는
+// Config/CVar.h만 include한다.
 //
 // 스레드: 정의의 상수 부분은 컴파일 때 정해져 어느 스레드가 읽어도 경쟁이 없다. 바뀌는 칸은 번호
-// (VarDefinition::index) 하나이고 첫 Register가 원자적 CAS로 한 번만 쓴다(10.1절 표).
+// (VarDefinition::index) 하나이고 첫 Register가 원자적 CAS로 한 번만 쓴다(10.1절 테이블).
 namespace rocks::cvar {
 
 // CVar 범위 id다(8절 — ConfigContext::CreateScope가 준다). 값 0은 Global(문맥의 뿌리)이다. id는
@@ -33,7 +34,7 @@ struct CVarScopeId {
 // 사용 예:
 //   if (ShadowDistance.Index().IsValid()) { ... }   // 등록된 적이 있다
 struct Index {
-    // 번호 없음(아직 등록되지 않음) 표지다.
+    // 번호 없음(아직 등록되지 않음) 마커다.
     static constexpr uint32 None = NumericLimits<uint32>::Max();
 
     uint32 value = None;
@@ -45,7 +46,7 @@ struct Index {
     friend constexpr bool operator==(Index left, Index right) noexcept = default;
 };
 
-// 핸들 종류다. 정의의 공통 머리(VarDefinition)에 있어 ConfigContext::Register가 타입을 지운 정의를
+// 핸들 종류다. 정의의 공통 헤더(VarDefinition)에 있어 ConfigContext::Register가 타입을 지운 정의를
 // 종류대로 다룬다(Group이면 GroupDefinition — Config/CVarGroup.h, Command면 CommandDefinition —
 // Config/CVarCommand.h).
 enum class HandleKind : uint8 {
@@ -81,8 +82,8 @@ constexpr bool HasFlag(uint32 flags, VarFlags flag) noexcept {
     return (flags & static_cast<uint32>(flag)) != 0;
 }
 
-// 값을 직접 정한 enum의 이름 표 항목이다(4.4절 — `CVarEnumNames`가 `Span<const EnumEntry>`를 돌려줄
-// 때).
+// 값을 직접 정한 enum의 이름 테이블 항목이다(4.4절 — `CVarEnumNames`가 `Span<const EnumEntry>`를
+// 돌려줄 때).
 struct EnumEntry {
     StringView name;
     int64 value = 0;
@@ -97,7 +98,7 @@ inline constexpr bool IsNumericVarType =
 template <class T>
 inline constexpr bool IsTextVarType = IsSameV<T, String> || IsSameV<T, rocks::Name>;
 
-// CVar가 받는 타입인지다(4.1절 표): bool·int32·int64·float·double·String·Name·enum class.
+// CVar가 받는 타입인지다(4.1절 테이블): bool·int32·int64·float·double·String·Name·enum class.
 template <class T>
 inline constexpr bool IsVarType =
     IsSameV<T, bool> || IsNumericVarType<T> || IsTextVarType<T> || IsScopedEnumV<T>;
@@ -151,7 +152,7 @@ constexpr bool IsPrintableAscii(StringView text) noexcept {
     return true;
 }
 
-// 컴파일 때 검사의 표지 함수다. constexpr이 아니므로 consteval 변환 안에서 부르면 컴파일 오류가
+// 컴파일 때 검사의 마커 함수다. constexpr이 아니므로 consteval 변환 안에서 부르면 컴파일 오류가
 // 나고 진단에 함수 이름이 나온다(LogCategory와 같은 방식 — 4.3절).
 inline void CVarError_InvalidName() noexcept {
 }
@@ -186,7 +187,7 @@ inline void CVarError_InvalidUtf8() noexcept {
 inline void CVarError_NameDefaultNotAscii() noexcept {
 }
 
-// 프리셋 묶음(11절)의 표지 함수다.
+// 프리셋 묶음(11절)의 마커 함수다.
 inline void CVarError_DuplicateLevel() noexcept {
 }
 
@@ -229,7 +230,7 @@ using CheckValueFunction = ValueCheck (*)(const VarDefinition& definition, Scala
                                           StringView& reason) noexcept;
 
 // enum 값의 열거자 스키마를 돌려주는 함수다(리플렉션 enum은 생성 메타데이터, 그 밖은
-// `CVarEnumNames` 표로 만든 상수 스키마 — Config/CVarEnum.h).
+// `CVarEnumNames` 테이블로 만든 상수 스키마 — Config/CVarEnum.h).
 using EnumSchemaFunction = const EnumSchema& (*)() noexcept;
 
 // 핸들 하나의 상수 정의다(타입을 지운 부분). 빌더의 consteval 변환이 채우고, 핸들 안에서 상수

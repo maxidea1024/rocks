@@ -3,10 +3,10 @@
 #include <Core/TypeKey.h>
 #include <Config/CVarBuilder.h>
 
-// 콘솔 명령이다(Docs/Design/CVarSystem/README.ko.md 4.2·13·15절 — CVR6, UE FAutoConsoleCommand 대응).
-// 명령은 `cvar::Command<&Function>(이름)` 빌더 한 문장으로 정의하는 상수 초기화 핸들이고, 모듈 등록
-// 함수에서 ConfigContext::Register로 올린다(CVar와 섞어도 된다 — Policy cvar-registration 대상).
-// 콘솔 입력
+// 콘솔 명령이다(Docs/Design/CVarSystem/README.ko.md 4.2·13·15절 — CVR6, UE FAutoConsoleCommand
+// 대응). 명령은 `cvar::Command<&Function>(이름)` 빌더 한 문장으로 정의하는 상수 초기화 핸들이고,
+// 모듈 등록 함수에서 ConfigContext::Register로 올린다(CVar와 섞어도 된다 — Policy cvar-registration
+// 대상). 콘솔 입력
 // `<명령> <인자…>`는 큐에 들어가 Sync 5단계(값 적용·게시 뒤, OnSynced 전)에 게임 lane이 실행하고,
 // 출력은 입력 때 받은 sink로 간다.
 //
@@ -78,6 +78,11 @@ public:
         return *allocator_;
     }
 
+    // 실행 중인 명령의 이름이다(동적 명령의 처리기 하나가 여러 명령을 처리할 때 — CVar 24.3절).
+    StringView Command() const noexcept {
+        return command_;
+    }
+
 private:
     config::ConfigContext* config_;
     config::ConsoleSink* sink_;
@@ -130,8 +135,8 @@ struct CommandArgument {
 using CommandInvokeFunction = Result<void> (*)(CommandContext& context,
                                                const FieldValue* arguments) noexcept;
 
-// 명령의 상수 정의다(공통 머리 VarDefinition — kind가 Command, 이름·도움말·분류·Cheat 플래그 — 위에
-// 매개변수 표와 호출 함수).
+// 명령의 상수 정의다(공통 헤더 VarDefinition — kind가 Command, 이름·도움말·분류·Cheat 플래그 — 위에
+// 매개변수 테이블과 호출 함수).
 struct CommandDefinition : VarDefinition {
     uint32 argumentCount = 0;
     CommandArgument arguments[MaxCommandArguments]{};
@@ -206,7 +211,7 @@ Result<void> InvokeCommand(CommandContext& context, const FieldValue* arguments)
     return CommandSignature<decltype(Function)>::template Invoke<Function>(context, arguments);
 }
 
-// enum 매개변수면 이름 표 조건을 확인한다.
+// enum 매개변수면 이름 테이블 조건을 확인한다.
 template <class T>
 consteval bool CheckCommandArgumentNames() noexcept {
     if constexpr (IsScopedEnumV<T>) {
@@ -267,7 +272,7 @@ private:
 };
 
 // `cvar::Command`가 돌려주는 빌더다. 복사·이동할 수 없고 rvalue 체인으로만 쓴다. 끝의 consteval
-// 변환이 이름 문법·도움말·텍스트 규칙을 검사한다(CVar와 같은 표지 함수). 함수 서명과 매개변수
+// 변환이 이름 문법·도움말·텍스트 규칙을 검사한다(CVar와 같은 마커 함수). 함수 서명과 매개변수
 // 타입은 static_assert다.
 template <auto Function>
 class CommandBuilder {

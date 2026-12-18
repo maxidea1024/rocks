@@ -15,7 +15,7 @@ namespace rocks::detail {
 
 namespace {
 
-// Sparks 노출 표지 셋이다(하나까지 — Docs/Design/ScriptRuntime/10-EI2g.ko.md g-D1).
+// Sparks 노출 마커 셋이다(하나까지 — Docs/Design/ScriptRuntime/10-EI2g.ko.md g-D1).
 // ScriptOverridable은 노출을 포함한다(40-EI10-Plan.ko.md e10-D1).
 constexpr uint32 ScriptFunctionExposureFlags =
     static_cast<uint32>(FunctionFlags::ScriptCallable) |
@@ -32,7 +32,7 @@ constexpr usize AlignUp(usize value, usize alignment) noexcept {
 }
 
 // FieldValue로 통째 읽고 쓰지 않는 칸 형식이다(struct·컨테이너 — 필드의 IsAggregateField와 같은
-// 갈래). 그런 칸의 연산표에는 write·read가 없다(값 ops의 copy로 넣고 꺼낸다).
+// 갈래). 그런 칸의 연산 테이블에는 write·read가 없다(값 ops의 copy로 넣고 꺼낸다).
 bool IsAggregateSlot(const ParameterSchema& slot) noexcept {
     switch (slot.value.kind) {
     case ValueKind::Struct:
@@ -107,7 +107,7 @@ Result<FunctionBlockLayout> ValidateFunctionList(Span<const FunctionSchema> func
             return Result<FunctionBlockLayout>::Failure(ErrorCode::InvalidArgument);
         }
 
-        // Sparks 노출 표지는 하나까지다(Docs/Design/ScriptRuntime/10-EI2g.ko.md g-D1).
+        // Sparks 노출 마커는 하나까지다(Docs/Design/ScriptRuntime/10-EI2g.ko.md g-D1).
         const uint32 exposure = function.flags & ScriptFunctionExposureFlags;
         if ((exposure & (exposure - 1)) != 0) {
             return Result<FunctionBlockLayout>::Failure(ErrorCode::InvalidArgument);
@@ -121,6 +121,17 @@ Result<FunctionBlockLayout> ValidateFunctionList(Span<const FunctionSchema> func
         const bool scriptAbstract =
             (function.flags & static_cast<uint32>(FunctionFlags::ScriptAbstract)) != 0;
         if ((scriptAbstract && !overridable) || (overridable && (isStatic || editorOnly || pure))) {
+            return Result<FunctionBlockLayout>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // 치트 함수는 대상 객체(CheatSet 인스턴스)의 멤버이고 개발 게임 빌드에 있어야 한다.
+        // Authority는 Cheat와 함께만, help는 치트 함수만 갖는다(CVarSystem 24.2절).
+        const bool cheat = (function.flags & static_cast<uint32>(FunctionFlags::Cheat)) != 0;
+        const bool authority =
+            (function.flags & static_cast<uint32>(FunctionFlags::Authority)) != 0;
+        if ((authority && !cheat) || (cheat && (isStatic || editorOnly)) ||
+            (!cheat && function.help.Size() != 0) || function.help.Size() > MaxHelpBytes ||
+            !StringView(function.help.Data(), function.help.Size()).ValidateUtf8()) {
             return Result<FunctionBlockLayout>::Failure(ErrorCode::InvalidArgument);
         }
 
@@ -177,7 +188,8 @@ Result<FunctionBlockLayout> ValidateFunctionList(Span<const FunctionSchema> func
 
         layout.parameters += function.parameters.Size();
         if (!AddBytes(layout.textBytes, function.name.Size()) ||
-            !AddBytes(layout.textBytes, function.toolName.Size())) {
+            !AddBytes(layout.textBytes, function.toolName.Size()) ||
+            !AddBytes(layout.textBytes, function.help.Size())) {
             return Result<FunctionBlockLayout>::Failure(ErrorCode::Overflow);
         }
 
@@ -234,6 +246,7 @@ void CopyFunctions(const FunctionBlockLayout& layout, uint8* block,
         FunctionSchema* function = ::new (copiedFunctions + index) FunctionSchema(source);
         function->name = CopyBytes(source.name, text);
         function->toolName = CopyBytes(source.toolName, text);
+        function->help = CopyBytes(source.help, text);
         RuntimeFunctionOps* functionOpsCopy =
             ::new (copiedOps + index) RuntimeFunctionOps(sourceOps[index]);
         const usize count = source.parameters.Size();
@@ -269,8 +282,8 @@ Result<EventBlockLayout> ValidateEventList(const TypeSchema& schema,
 
         const RuntimeEventOps& event = ops.events[eventIndex++];
         const usize count = field.eventParameters.Size();
-        // 연산표는 이벤트 필드와 같은 순서다(값 필드 연산표는 ID로 맞추지만 이벤트는 순서까지).
-        // 기대 배치(frameLayout)는 frame 크기·정렬·칸 수가 연산표와 같다.
+        // 연산 테이블은 이벤트 필드와 같은 순서다(값 필드 연산 테이블은 ID로 맞추지만 이벤트는
+        // 순서까지). 기대 배치(frameLayout)는 frame 크기·정렬·칸 수가 연산 테이블과 같다.
         const FrameLayout* expected = event.frameLayout;
         if (event.fieldId != field.id || event.bind == nullptr || event.unbind == nullptr ||
             event.unbindFunction == nullptr || event.unbindAll == nullptr ||

@@ -1,6 +1,6 @@
 ## 24. CVR8 상세 — 치트 집합·객체 콘솔
 
-14.3·14.4절의 기본형을 구현 단위로 푼다(개정 23 — 선 리뷰 반영 개정 24). 함수 리플렉션([FunctionReflection](../FunctionReflection.ko.md) FR1)과 CVR6 명령 경로 위에 얹는다.
+14.3·14.4절의 기본형을 구현 단위로 푼다(개정 23 — 선 리뷰 반영 개정 24, CVR8a 리뷰 반영 개정 25). 함수 리플렉션([FunctionReflection](../FunctionReflection.ko.md) FR1)과 CVR6 명령 경로 위에 얹는다.
 
 UE 대응은 `UCheatManager`·`UCheatManagerExtension`(`Engine/Classes/GameFramework/CheatManager.h`)과 콘솔 `obj list`·`get`·`set`이다. 다른 점:
 - UE는 확장을 자동으로 만들지 않고 게임 코드가 `AddCheatManagerExtension`으로 붙인다(`OnCheatManagerCreated`). Rocks는 등록된 `CheatSet` 파생 클래스를 자동으로 만든다(CV8-D7).
@@ -20,15 +20,15 @@ UE 대응은 `UCheatManager`·`UCheatManagerExtension`(`Engine/Classes/GameFrame
 ### 24.2 함수 지정자와 schema(CVR8a)
 
 - `ROCKS_FUNCTION(Cheat, Help = "…")`: 치트 함수다. `Help`는 필수다(`cvar::Command`의 `Help`와 같다 — 콘솔 `?`·`cvar.find`가 보인다). `Authority`는 서버 권한 치트다(`Cheat`와 함께만 — 24.4 실행 규칙). `Name = "…"`은 지금처럼 도구 이름이고 콘솔 이름의 바탕이 된다.
-- `FunctionFlags`: `Cheat = 1 << 11`, `Authority = 1 << 12`(`KnownFunctionFlags = (1 << 13) - 1`). 등록 검사(TypeRegistry): `Authority`는 `Cheat`와 함께만, `Cheat`는 `Static`·`EditorOnly`와 함께 쓸 수 없다(InvalidArgument).
+- `FunctionFlags`: `Cheat = 1 << 11`, `Authority = 1 << 12`(`KnownFunctionFlags = (1 << 13) - 1`). 등록 검사(TypeRegistry): `Authority`는 `Cheat`와 함께만, `Cheat`는 `Static`·`EditorOnly`와 함께 쓸 수 없다(InvalidArgument). 빈 help는 등록 검사가 막지 않는다(출시 빌드의 생성 코드가 help를 비운다 — 비어 있지 않은 help는 메타 컴파일러 RMC2707이 강제한다).
 - `FunctionSchema::help`(`Span<const char>` — 치트 함수의 도움말, 마지막 칸): 치트가 아닌 함수는 비어 있어야 하고, UTF-8이고 `MaxHelpBytes`(Meta, 1024 — `cvar::MaxVarHelpBytes`와 같은 값) 이하다(InvalidArgument). FD12대로 편집 메타 블록이 아니라 실행 schema에 둔다(에디터 데이터가 없는 개발 게임 빌드의 콘솔이 쓴다). FR2가 일반 함수의 `Help`를 받게 되면 그것은 편집 메타 블록(같은 1024 한도 — `EditorSpecifiers.MaxHelpBytes`, RMC3404)으로 가고, 이 칸은 치트 전용으로 남는다.
 - 생성 코드: 치트 함수의 help literal은 `#if ROCKS_BUILD_RELEASE` 아래에서 빈 값이다(출시 실행 파일에 도움말이 남지 않는다 — 24.6).
 - 메타 컴파일러 검사(메시지 영어):
-  - **RMC2707**(치트 함수 규칙): 소유 클래스가 `rocks::CheatSet` 파생이 아님, `static`, `EditorOnly`, Sparks 노출·재정의·계산 속성·`Notify`·`Pure`와 함께 씀, 반환이 `void`·`Result<void>`가 아님, `Help` 없음·1024 byte 초과, 콘솔 이름(`cheat.` + 소문자 밑줄 이름)이 콘솔 이름 문법(`IsConsoleSettingName`, 128 byte 이하)에 맞지 않음, 콘솔에서 읽을 수 없는 매개변수 형식(아래).
+  - **RMC2707**(치트 함수 규칙): 소유 클래스가 `rocks::CheatSet` 파생이 아님, `static`, `EditorOnly`, Sparks 노출·재정의·계산 속성·`Notify`·`Pure`와 함께 씀, 반환이 `void`·`Result<void>`가 아님, `Help` 없음·1024 byte 초과·편집 Help와 같은 표시 문자열 규칙 위반(제어 문자는 줄바꿈만 — `EditorSpecifiers.IsDisplayText`, 런타임 동적 명령 텍스트 규칙보다 좁아 CheatSystem 등록에서 거부되지 않는다), 콘솔 이름(`cheat.` + 소문자 밑줄 이름)이 콘솔 이름 문법(`IsConsoleSettingName`, 128 byte 이하)에 맞지 않음, 콘솔 이름이 클래스와 기반 사슬(import 포함)의 다른 치트와 겹침(`GiveItem`·`Give_Item` — 런타임의 "앞 것만"은 모듈 사이 뒤늦은 겹침만 남는다), 콘솔에서 읽을 수 없는 매개변수 형식(아래).
   - **RMC2708**(지정자 짝): `Authority` 또는 `Help`를 `Cheat` 없이 씀.
-  - 매개변수 형식: `bool`, 정수 8종, `float`·`double`, `String`·`StringView`, `Name`, `Text`, `Guid`, `AssetId`, ROCKS_ENUM enum, `ClassRef<T>`, 강한 참조가 없는 ROCKS_STRUCT·Binds 미러(`const&`). 컨테이너·`Optional`·객체 참조(`ObjectHandle`·`WeakObjectRef`·`SoftObjectRef`)는 RMC2707이다(콘솔 표기를 정하지 않았다 — 요구 시 더한다). 수 상한은 `MaxFunctionParameters`(16)다(`cvar::MaxCommandArguments` 8은 핸들 명령만이다).
+  - 매개변수 형식: `bool`, 정수 8종, `float`·`double`, `String`·`StringView`, `Name`, `Text`, `Guid`, `AssetId`, ROCKS_ENUM enum, `ClassRef<T>`, 강한 참조·참조 배열이 없는 ROCKS_STRUCT·Binds 미러(값 또는 `const&` — 호출 frame이 사본을 담으므로 둘은 같다. 참조를 담은 struct는 struct 형질을 계산한 뒤 RMC2707로 거부한다 — 일반 함수의 RMC2704 static_assert보다 먼저). 컨테이너·`Optional`·객체 참조(`ObjectHandle`·`WeakObjectRef`·`SoftObjectRef`)는 RMC2707이다(콘솔 표기를 정하지 않았다 — 요구 시 더한다). 수 상한은 `MaxFunctionParameters`(16)다(`cvar::MaxCommandArguments` 8은 핸들 명령만이다).
 - descriptor schema 22: 함수 flags에 `Cheat`·`Authority`, 함수 항목에 `help`(치트가 아니면 ""). reader는 등록 검사와 같은 조합을 거부한다(RMC1000).
-- 콘솔 이름 변환 `CheatConsoleName(toolName)`(MetaCompiler `CheatRules.ConsoleName`과 World가 같은 규칙 — 양쪽 시험이 같은 표를 쓴다): `cheat.` + 도구 이름의 소문자 밑줄 형태. 대문자 앞에 `_`를 넣되, 앞 글자가 소문자·숫자이거나, 앞 글자가 대문자이고 뒤 글자가 소문자일 때만 넣는다(`God` → `cheat.god`, `GiveItem` → `cheat.give_item`, `SpawnAI` → `cheat.spawn_ai`, `AIDebug` → `cheat.ai_debug`, `Teleport2D` → `cheat.teleport2_d`). 이미 있는 `_`는 그대로 둔다.
+- 콘솔 이름 변환 `CheatConsoleName(toolName)`(MetaCompiler `CheatRules.ConsoleName`과 World가 같은 규칙 — 양쪽 시험이 같은 테이블을 쓴다): `cheat.` + 도구 이름의 소문자 밑줄 형태. 대문자 앞에 `_`를 넣되, 앞 글자가 소문자·숫자이거나, 앞 글자가 대문자이고 뒤 글자가 소문자일 때만 넣는다(`God` → `cheat.god`, `GiveItem` → `cheat.give_item`, `SpawnAI` → `cheat.spawn_ai`, `AIDebug` → `cheat.ai_debug`, `Teleport2D` → `cheat.teleport2_d`). 이미 있는 `_`는 그대로 둔다.
 
 ### 24.3 Config 동적 명령 처리기(CVR8a)
 
@@ -40,7 +40,7 @@ using DynamicCommandFunction = Result<void> (*)(cvar::CommandContext& context,
                                                 StringView arguments) noexcept;
 
 struct DynamicCommandDefinition {
-    StringView name;      // 콘솔 이름(영역 표 안)
+    StringView name;      // 콘솔 이름(영역 테이블 안)
     StringView help;      // 필수
     StringView category;
     StringView usage;     // `?`가 보이는 매개변수 표기(`<enable: bool>` — 비어도 된다)
@@ -57,16 +57,17 @@ bool CheatsAllowed(cvar::CVarScopeId scope) const noexcept;   // 새 공개 — 
 StringView Command() const noexcept;                          // 실행 중인 명령 이름
 ```
 
-- **처음 더하기**는 명령을 등록한다(문맥이 정의를 복사한다). 이름·도움말·텍스트 규칙은 `cvar::Command`와 같다(콘솔 이름 문법·영역 표·빈 help·길이·UTF-8, 모르는 flag, invoke 없음 — InvalidArgument). 같은 이름이 변수·설정 필드·핸들 명령이면 AlreadyExists다. 등록은 이름 공간을 바꾸므로 정적 등록과 같이 그 자리에서 snapshot을 게시한다(VD17 — 그래서 바로 다른 스레드 입구·자동완성에 보인다).
+- **처음 더하기**는 명령을 등록한다(문맥이 정의를 복사한다). 이름·도움말·텍스트 규칙은 `cvar::Command`와 같다(콘솔 이름 문법·영역 테이블·빈 help·길이·UTF-8, 모르는 flag, invoke 없음 — InvalidArgument). 같은 이름이 변수·설정 필드·핸들 명령이면 AlreadyExists다. 등록은 이름 공간을 바꾸므로 정적 등록과 같이 그 자리에서 snapshot을 게시한다(VD17 — 그래서 바로 다른 스레드 입구·자동완성에 보인다).
 - **같은 이름 다시 더하기**는 정의(help·category·usage·flags·invoke)가 같아야 한다(다르면 AlreadyExists). 대상을 처리기 목록 끝에 넣는다. 같은 대상이 이미 있으면 AlreadyExists다. 처리기만 더하고 빼는 것은 이름 공간을 바꾸지 않으므로 게시하지 않는다.
 - **실행 대상**은 목록의 마지막 대상이다(`CommandContext::Target<T>()` — 타입 확인은 `BindCommand`와 같다). `CommandContext::Command()`가 실행 중인 명령 이름을 준다(대상 하나가 여러 명령을 처리한다).
 - **빼기**는 그 대상을 목록 어디서든 뺀다(없으면 NotFound). 목록이 비어도 명령은 남는다(이름 공간·`?`·자동완성). 명령 자리를 지우지 않으므로 대기 중인 명령 번호(`PendingCommand::command`)가 무효가 되지 않는다.
 - **처리기 없음**: 게임 lane 입력은 넣을 때 `<이름> has no handler`로 거부한다(Rejected). 실행 때도 다시 보아 그 사이에 빠졌으면 같은 줄을 쓴다. 다른 스레드 입구(snapshot 이름 색인)는 처리기 유무를 모르므로 실행 때만 걸린다.
 - **인자**는 줄의 나머지(앞뒤 공백을 뗀 텍스트) 하나다. 넣을 때 인자를 검사하지 않는다(처리기가 읽는다 — 24.4).
 - **권한**: `Cheat` 명령은 핸들 명령과 같이 치트 허용 상태(13.1절)를 넣을 때·실행 때 본다(같은 문구·진단 코드 `CheatsDisabled`). 출시 규칙(`UsesReleaseRules()`)에서 `Cheat` 명령 더하기는 Unsupported다(`RegisterDynamic`과 같다).
-- **`CheatsAllowed(scope)`**: 13.1절 판정(Global 실효값 AND 범위 사슬에서 처음 만난 `cheat.enabled` 범위 값)을 마지막 게시 snapshot으로 한다(콘솔 쓰기 판정 `SnapshotCheatsAllowed`와 한 구현). `CheatsEnabled.Get(scope)`는 범위 값이 Global을 이기는 읽기 규칙이라 판정에 쓰지 않는다. Global 범위면 Global 값이다. 게임 lane 전용(다른 스레드 Fatal — 읽기 전제 위반).
+- **`CheatsAllowed(scope)`**: 13.1절 판정(Global 실효값 AND 범위 사슬에서 처음 만난 `cheat.enabled` 범위 값)을 마지막 게시 snapshot으로 한다(콘솔 쓰기 판정 `SnapshotCheatsAllowed`와 한 구현). `CheatsEnabled.Get(scope)`는 범위 값이 Global을 이기는 읽기 규칙이라 판정에 쓰지 않는다. Global 범위(`{}` — 기본 인자 없이 넘긴다)면 Global 값이다. 초기화 전 문맥은 true다(`cheat.enabled`가 아직 없다 — 치트 판정은 초기화 뒤에만 의미가 있다). 게임 lane 전용(다른 스레드 Fatal — 읽기 전제 위반).
 - **수명·스레드**: 처리기가 남은 채 문맥을 없애면 Fatal이다(`BindCommand`의 묶인 대상과 같은 규칙). 더하기·빼기는 게임 lane 전용이고 다른 스레드면 Fatal이다(`BindCommand`와 같다 — 대상의 파괴도 게임 lane에서 한다).
-- **상태 모양**: `ConsoleCommandState`에 `UniquePtr<DynamicCommandState> dynamic`을 둔다. 동적 상태는 문맥이 소유한 정의 사본(`CommandDefinition` — `VarDefinition` 머리의 name·help·category·flags가 상태의 문자열을 가리키고 `argumentCount` 0·`invoke` null), usage 문자열, 처리기 목록(대상·타입 표지 쌍), `DynamicCommandFunction`을 가진다. `definition`은 그 사본을 가리킨다. 명령을 쓰는 곳별 동작:
+- **재진입**: 처리기는 실행 중에 문맥을 다시 불러도 된다. 자기 처리기를 빼면 그 실행은 끝까지 가고(실행은 invoke 뒤 처리기를 다시 읽지 않는다), 같은 Sync에 남은 같은 명령 줄은 `has no handler`다. 새 동적 명령을 더하면 Sync 5단계 도중 바로 게시된다(남은 대기 명령은 번호로 찾으므로 그대로 실행된다).
+- **상태 모양**: `ConsoleCommandState`에 `UniquePtr<DynamicCommandState> dynamic`을 둔다. 동적 상태는 문맥이 소유한 정의 사본(`CommandDefinition` — `VarDefinition` 헤더의 name·help·category·flags가 상태의 문자열을 가리키고 `argumentCount` 0·`invoke` null), usage 문자열, 처리기 목록(대상·타입 마커 쌍), `DynamicCommandFunction`을 가진다. `definition`은 그 사본을 가리킨다. 명령을 쓰는 곳별 동작:
 
 | 쓰는 곳 | 핸들 명령 | 동적 명령 |
 |---|---|---|
@@ -125,9 +126,9 @@ StringView Command() const noexcept;                          // 실행 중인 �
 
 - **C# meta(CVR8a)**:
   - 지정자 묶음의 descriptor·생성 schema golden(flag 비트·help·`#if ROCKS_BUILD_RELEASE`)과 생성 코드 컴파일.
-  - RMC2707 사례마다(파생 아님·static·EditorOnly·노출 조합·반환·Help 없음·길이·이름·매개변수 형식 각각), RMC2708 둘.
-  - 모듈 사이: 기반 모듈의 치트 flag·help가 descriptor로 전해짐, reader 거부(Cheat 없는 Authority·치트 아닌 함수의 help·Static 치트).
-  - 콘솔 이름 변환 표.
+  - RMC2707 사례마다(파생 아님·static·EditorOnly·노출 조합·반환·Help 없음·길이·제어 문자·이름·콘솔 이름 겹침·매개변수 형식 각각 — 컨테이너·`Optional`·객체 참조 셋·참조 struct), RMC2708 둘. 받는 형식 전부(정수 8종·`float`·`Name`·`Text`·`Guid`·`AssetId`·값 struct)와 1024 byte·줄바꿈 help의 양성 사례, 출시 빌드 가지 컴파일.
+  - 모듈 사이: 기반 모듈의 치트 flag·help가 descriptor로 전해짐, reader 거부(Cheat 없는 Authority·치트 아닌 함수의 help·Static·EditorOnly·Pure·Notify 치트·빈·1025 byte·제어 문자 help).
+  - 콘솔 이름 변환 테이블.
 - **C++ TypeRegistry(CVR8a)**: `Authority` 단독·`Cheat`+`Static`·`Cheat`+`EditorOnly`·치트 아닌 함수의 help·UTF-8 아닌 help·1025 byte help 거부, 1024 byte help 등록과 깊은 복사.
 - **Config(CVR8a)**:
   - 처음 등록·같은 정의 다시 더하기·다른 정의 AlreadyExists·변수/핸들 명령과 이름 겹침(양방향)·같은 대상 두 번·정의 규칙 위반 InvalidArgument.
@@ -138,8 +139,10 @@ StringView Command() const noexcept;                          // 실행 중인 �
   - 치트 명령 CheatsDisabled(같은 문구), 출시 규칙 Unsupported.
   - `CheatsAllowed(scope)`: Global false + 범위 true → false, Global true + 범위 false → false, 범위 값 없음 → Global, Global 범위.
   - 할당 실패 전수.
+  - 재진입: 처리기 안에서 자기 빼기(같은 Sync의 다음 줄은 처리기 없음), 새 동적 명령 더하기(Sync 도중 게시·다음 입력부터 실행).
+  - 사망 시험(`cvar-death`): 다른 스레드의 더하기·빼기, 다른 스레드의 `CheatsAllowed`, 처리기가 남은 문맥 파괴, 동적 명령 대상을 다른 타입으로 꺼냄.
 - **World(CVR8b)**:
-  - fixture 치트 집합: 추상 기반(치트 있음) + 구체 둘, 구체 A와 그 구체 파생 A2(A는 인스턴스 없음), 서로 다른 함수의 콘솔 이름 겹침(Warning·앞 것만), 매개변수 형식 표 전부, `Result<void>` 실패, `Authority`.
+  - fixture 치트 집합: 추상 기반(치트 있음) + 구체 둘, 구체 A와 그 구체 파생 A2(A는 인스턴스 없음), 서로 다른 함수의 콘솔 이름 겹침(Warning·앞 것만), 매개변수 형식 테이블 전부, `Result<void>` 실패, `Authority`.
   - 콘솔 줄 → Sync → 호출 값 확인, `Print` 출력.
   - 치트 판정: Global false + World 범위 true → 거부, Global true + World 범위 false → 거부.
   - `Client` 역할의 `Authority` 거부, `Standalone`·`Server` 실행.
@@ -156,7 +159,7 @@ StringView Command() const noexcept;                          // 실행 중인 �
 
 | 번호 | 결정(권장안) | 버린 안 | 까닭 |
 |---|---|---|---|
-| CV8-D1 | 치트 명령 표를 실행 중 함수 schema(`Cheat` flag)에서 만든다 | 메타 컴파일러가 따로 치트 표를 생성(14.3절 초안) | 함수 schema가 이름·매개변수·help를 이미 담는다. 생성 표를 따로 두면 같은 정보가 둘이 되고 모듈 사이 상속(다른 모듈의 `CheatSet` 파생)을 다시 풀어야 한다 |
+| CV8-D1 | 치트 명령 테이블을 실행 중 함수 schema(`Cheat` flag)에서 만든다 | 메타 컴파일러가 따로 치트 테이블을 생성(14.3절 초안) | 함수 schema가 이름·매개변수·help를 이미 담는다. 생성 테이블을 따로 두면 같은 정보가 둘이 되고 모듈 사이 상속(다른 모듈의 `CheatSet` 파생)을 다시 풀어야 한다 |
 | CV8-D2 | 동적 명령 + 처리기 쌓기(마지막 대상이 실행) | 명령마다 대상 하나(`BindCommand`) | 게임 World가 여럿(Tryout 서버·클라이언트 World, 겹친 Tryout)이고 같은 치트 이름을 쓴다. 뒤 World가 끝나면 앞 World로 돌아가야 한다. 플레이어·네트워크 단계가 대상 규칙을 다시 정한다 |
 | CV8-D3 | 매개변수마다 토큰, 따옴표 문자열, 괄호 struct 대입, 마지막 문자열은 나머지 | 공백으로 나눈 struct 성분(14.1절 초안) | 매개변수 수와 토큰 수가 언제나 1:1이라 오류 사유가 분명하다. 괄호 안은 ReflectionText 대입 묶음이 그대로 읽는다 |
 | CV8-D4 | 객체 지정은 `#slot:generation`, `<outermost 이름>`, `<outermost 이름>:<경로>` — `obj.list` 출력과 왕복 | 객체 id만 / 최상위부터 점 경로 | 이름 있는 객체는 사람이 경로로, 이름 없는 Actor는 id로 쓴다. 세대가 있어 회수된 자리를 다른 객체로 착각하지 않는다. `GetObjectPath`는 outermost 이름을 넣지 않으므로 구분자로 나눠야 출력과 왕복한다 |
