@@ -61,6 +61,7 @@ Result<void> AudioComponent::Play(uint32 startFrame) noexcept {
 
     options.alwaysPlay = alwaysPlay;
     options.isUiSound = isUiSound;
+    options.startPaused = paused_;
     options.reverb = reverb;
     if (enableLowPassFilter) {
         options.lowPassFrequency = lowPassFilterFrequency;
@@ -224,6 +225,20 @@ bool AudioComponent::IsPlaying() const noexcept {
 
     const PlaybackStatus status = audio->Status(playback_);
     return status == PlaybackStatus::Pending || status == PlaybackStatus::Playing;
+}
+
+Result<void> AudioComponent::SetPaused(bool paused) noexcept {
+    if (paused_ == paused) {
+        return Result<void>::Success();
+    }
+
+    paused_ = paused;
+    // UE도 재생 중일 때만 오디오 쪽에 보낸다(AudioComponent.cpp:1168).
+    if (AudioWorldSubsystem* audio = Subsystem(); audio != nullptr && playback_.IsValid()) {
+        return audio->SetPlaybackPaused(playback_, paused);
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> AudioComponent::SetVolumeMultiplier(float value) noexcept {
