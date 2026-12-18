@@ -413,4 +413,52 @@ TEST(UiFramework_MenuClosesWhenWindowLosesFocus) {
     CHECK(!bench.plain->IsOpen());
 }
 
+// 초점 밖 Esc(20.15절 — Strata STD239): 마우스로 연 메뉴는 초점을 넣지 않으므로 초점이 메뉴 밖에
+// 남는다. 그래도 Esc가 메뉴를 닫고, 그 Esc는 초점 요소에 가지 않는다(소비). 닫힌 뒤 Esc는 평소대로
+// 초점 요소에 간다(전처리기를 뗐다).
+TEST(UiFramework_MenuClosesOnEscapeWithFocusOutside) {
+    menu_outside_press_tests_file::MenuBench bench;
+    REQUIRE(bench.Build());
+    REQUIRE(bench.app.SetFocus(0, bench.other, FocusCause::Pointer));
+    REQUIRE(bench.plain->Open());
+    REQUIRE(bench.Draw());
+    REQUIRE(bench.app.GetFocus(0) == bench.other);
+    auto routed = bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Escape));
+    REQUIRE(routed);
+    CHECK(routed.Value());
+    CHECK(!bench.plain->IsOpen());
+    CHECK(bench.app.GetFocus(0) == bench.other);
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyUp(input::Key::Escape)));
+    REQUIRE(bench.Draw());
+    auto after = bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Escape));
+    REQUIRE(after);
+    CHECK(!after.Value());
+
+    // 하위 메뉴까지 연 stack도 초점이 밖이면 Esc 하나로 닫힌다(바깥 쪽 anchor가 먼저 받는다).
+    REQUIRE(bench.anchor->Open());
+    REQUIRE(bench.Draw());
+    REQUIRE(bench.inner->Open());
+    REQUIRE(bench.Draw());
+    REQUIRE(bench.app.SetFocus(0, bench.other, FocusCause::Pointer));
+    auto stack = bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Escape));
+    REQUIRE(stack);
+    CHECK(stack.Value());
+    REQUIRE(bench.Draw());
+    CHECK(!bench.anchor->IsOpen());
+    CHECK(!bench.inner->IsOpen());
+    CHECK(!bench.app.HasOpenPopups());
+
+    // 초점이 메뉴 stack 안(하위 메뉴 anchor)이면 전처리기는 비켜서고 평소 길이 닫는다.
+    REQUIRE(bench.anchor->Open());
+    REQUIRE(bench.Draw());
+    REQUIRE(bench.inner->Open());
+    REQUIRE(bench.Draw());
+    REQUIRE(bench.app.SetFocus(0, bench.inner, FocusCause::Navigation));
+    auto inside = bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Escape));
+    REQUIRE(inside);
+    CHECK(inside.Value());
+    REQUIRE(bench.Draw());
+    CHECK(!bench.inner->IsOpen());
+}
+
 } // namespace rocks::ui
