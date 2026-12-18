@@ -139,6 +139,7 @@ void MakeScene(BakeScene& scene, bool optional) noexcept {
             CHECK(profile.values.TryPushBack(0.1f * static_cast<float>(index + 1)).IsOk());
         }
 
+        rect.iesBrightness.Emplace(BakeIesBrightness{1500.0f, 2.0f});
         rect.useIesBrightness = true;
         rect.iesBrightnessScale = 0.75f;
     }
@@ -332,9 +333,14 @@ TEST(BakeScene_RoundTripIsExactAndDeterministic) {
         CHECK(loaded.lights[1].mobility == BakeLightMobility::Stationary);
         CHECK(!loaded.lights[1].castShadow);
         CHECK(loaded.lights[0].iesProfile.HasValue() == optional);
+        CHECK(loaded.lights[0].iesBrightness.HasValue() == optional);
+        CHECK(!loaded.lights[1].iesBrightness.HasValue());
         CHECK(loaded.sky.HasValue() == optional);
         if (optional) {
             CHECK(loaded.lights[0].iesProfile.Value().values[5] == 0.6f);
+            REQUIRE(loaded.lights[0].iesBrightness.HasValue());
+            CHECK(loaded.lights[0].iesBrightness.Value().brightness == 1500.0f);
+            CHECK(loaded.lights[0].iesBrightness.Value().textureMultiplier == 2.0f);
             CHECK(loaded.sky.Value().faces[23] == LinearColor(23.0f, 1.0f, 0.0f, 1.0f));
             CHECK(!loaded.sky.Value().lowerHemisphereIsBlack);
             CHECK(loaded.sky.Value().color == LinearColor(1.0f, 0.5f, 0.25f, 1.0f));
@@ -494,6 +500,13 @@ TEST(BakeScene_InvalidChunkContentIsCorruptData) {
     CHECK(swapped.TryAppend(portals.Slice(76, 64)).IsOk());
     CHECK(swapped.TryAppend(portals.Slice(12, 64)).IsOk());
     CHECK(ReadPatched(allocator, raw, BakeSceneChunk::Portals, 0, swapped.View()) ==
+          ErrorCode::CorruptData);
+
+    // Lights는 schema 2다(IG3d4 — IES 밝기). 옛 판 1은 읽지 않는다(IGD32).
+    const uint8 lightsOld[] = {1, 0, 0, 0};
+    CHECK(raw.Chunk(static_cast<uint32>(BakeSceneChunk::Lights) - 1)[0] ==
+          BakeSceneLightsSchemaVersion);
+    CHECK(ReadPatched(allocator, raw, BakeSceneChunk::Lights, 0, Span<const uint8>(lightsOld)) ==
           ErrorCode::CorruptData);
 
     // 빈 chunk(MaterialSurfaces)의 개수가 0이 아니면 schema 1 위반이다.

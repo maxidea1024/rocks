@@ -329,10 +329,10 @@ Result<void> CollectLight(ExtractState& state, const LevelScope& scope, ObjectHa
         light.useIesBrightness = value.UsesIesBrightness();
         light.iesBrightnessScale = value.IesBrightnessScale();
         lightFunction = !value.LightFunctionMaterial().asset.IsNull();
-        // IES는 국소 광원만 쓴다(UE 방향 광원은 IES를 무시한다).
-        if (kind != LightKind::Directional) {
-            record.ies = value.IesTexture().asset;
-        }
+        // IES 밝기는 모든 종류가 쓰고(UE ComputeLightBrightness), 방향 테이블은 국소 광원만
+        // 쓴다(UE GPU Lightmass 방향 광원 IESAtlasIndex = INDEX_NONE — 14.8.4절).
+        record.ies = value.IesTexture().asset;
+        record.iesTable = kind != LightKind::Directional;
     });
     if (!common) {
         return common;

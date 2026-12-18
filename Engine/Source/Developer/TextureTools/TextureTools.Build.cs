@@ -21,7 +21,9 @@ public sealed class TextureTools : EngineModuleRules
     // translator types, AssetRuntime for the type hook table.
     // AssetCooker for the cook processor interface and the target profile LOD group table, AssetNugget for the texture nugget
     // records (section 12.14).
-    protected override string[] PublicDependencies => ["Core", "Texture", "AssetRuntime", "AssetDatabase", "AssetCooker", "AssetNugget"];
+    // TargetProfiles for the build preparation the cook and the Ignis bake extraction share (section 12.13.1).
+    protected override string[] PublicDependencies =>
+        ["Core", "Texture", "AssetRuntime", "AssetDatabase", "AssetCooker", "AssetNugget", "TargetProfiles"];
 
     // ImageCodec decodes the source files (sections 12.9-12.11). DeterministicMath gives the build the same bytes on every host
     // (sRGB and gamma curves — section 12.13). AstcEncoder encodes ASTC for the Android cook (section 12.17.8).

@@ -15,14 +15,16 @@ public sealed class Ignis : EngineModuleRules
 
     // IgnisCore: the BakeScene types and the diagnostic codes. StaticLighting: the bake keys. StaticLightingTypes: the bake settings.
     // World: the EntityRef of a diagnostic and the World the extraction reads. AssetDatabase: the editor package set the sources open
-    // from. Core: containers and results. ObjectRuntime: asset ids and handles. Task: the scheduler the options carry.
+    // from. Core: containers and results. ObjectRuntime: asset ids and handles. Task: the scheduler the options carry. TargetProfiles:
+    // the texture build profile the options carry (section 14.8.4, decision IGD41).
     protected override string[] PublicDependencies =>
-        ["Core", "ObjectRuntime", "IgnisCore", "StaticLighting", "StaticLightingTypes", "World", "AssetDatabase", "Task"];
+        ["Core", "ObjectRuntime", "IgnisCore", "StaticLighting", "StaticLightingTypes", "World", "AssetDatabase", "Task",
+            "TargetProfiles"];
 
     // StaticLightingWorld: MakeLightBakeKey. WorldIntegration: the static mesh components. Mesh and MeshTools: the static mesh asset, the
     // bake LOD build, the lightmap restrictions, the UV check and the shared LOD comparison. AssetRuntime: the mesh package bulk.
     // Material: the engine default surface material that stands in for an empty slot. Texture and TextureTools: the sky cube and IES
-    // texture assets and their linear decode. Terrain: the terrain components the extraction reports (IGN010).
+    // texture assets, their build values and the cooked decode. Terrain: the terrain components the extraction reports (IGN010).
     protected override string[] PrivateDependencies =>
         ["StaticLightingWorld", "WorldIntegration", "Mesh", "MeshSource", "MeshTools", "AssetRuntime", "Material", "Texture",
             "TextureTools", "Terrain"];

@@ -136,6 +136,8 @@ struct LightRecord {
     // 광원 컴포넌트(텍스처 진단의 object)와 IES 텍스처 에셋이다(빈 값 = IES 없음).
     ObjectHandle component{};
     AssetId ies;
+    // IES 방향 테이블을 담는지다(국소 광원만 — Directional은 밝기만, 14.8.4절).
+    bool iesTable = false;
 };
 
 // 중요도·밀도 볼륨 하나다(형상은 world).
@@ -174,7 +176,7 @@ struct SkyRecord {
 struct ExtractState {
     ExtractState(World& extractWorld, const BakeExtractOptions& extractOptions,
                  Allocator& extractAllocator) noexcept
-        : world(extractWorld), packages(*extractOptions.packages),
+        : world(extractWorld), packages(*extractOptions.packages), profile(*extractOptions.profile),
           scheduler(extractOptions.scheduler), allocator(extractAllocator),
           meshes(extractAllocator), meshIndex(extractAllocator), meshComponents(extractAllocator),
           instances(extractAllocator), lights(extractAllocator),
@@ -184,6 +186,7 @@ struct ExtractState {
 
     World& world;
     EditorPackageSet& packages;
+    const TargetProfile& profile;
     WorkerScheduler* scheduler = nullptr;
     Allocator& allocator;
     BakeSceneSettings settings;

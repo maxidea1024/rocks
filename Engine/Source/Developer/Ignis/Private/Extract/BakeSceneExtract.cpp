@@ -72,7 +72,7 @@ Result<void> Disable(World& world, BakeExtractResult& out) noexcept {
 Result<void> ExtractBakeScene(World& world, const BakeExtractOptions& options,
                               BakeExtractResult& out) noexcept {
     out = BakeExtractResult();
-    if (options.packages == nullptr) {
+    if (options.packages == nullptr || options.profile == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

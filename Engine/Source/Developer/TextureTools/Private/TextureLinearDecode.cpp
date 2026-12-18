@@ -22,6 +22,9 @@ constexpr float Unorm8Max = 255.0f;
 constexpr float Unorm16Max = 65535.0f;
 constexpr float EacR11Max = static_cast<float>(TextureEacR11Max);
 
+// RGBA 채널 수다(네 채널 형식의 texel·BC6H half 블록 출력).
+constexpr uint32 RgbaChannels = 4;
+
 // 비압축 형식의 texel 배치다(성분 수·성분 형식·BGRA 순서).
 enum class Component : uint8 {
     Unorm8,
@@ -52,28 +55,28 @@ bool PlainLayoutOf(PixelFormat format, PlainLayout& out) noexcept {
         out = {1, Component::Unorm16, false, false};
         return true;
     case PixelFormat::RGBA8Unorm:
-        out = {4, Component::Unorm8, false, false};
+        out = {RgbaChannels, Component::Unorm8, false, false};
         return true;
     case PixelFormat::RGBA8UnormSrgb:
-        out = {4, Component::Unorm8, false, true};
+        out = {RgbaChannels, Component::Unorm8, false, true};
         return true;
     case PixelFormat::BGRA8Unorm:
-        out = {4, Component::Unorm8, true, false};
+        out = {RgbaChannels, Component::Unorm8, true, false};
         return true;
     case PixelFormat::BGRA8UnormSrgb:
-        out = {4, Component::Unorm8, true, true};
+        out = {RgbaChannels, Component::Unorm8, true, true};
         return true;
     case PixelFormat::R16Float:
         out = {1, Component::Half, false, false};
         return true;
     case PixelFormat::RGBA16Float:
-        out = {4, Component::Half, false, false};
+        out = {RgbaChannels, Component::Half, false, false};
         return true;
     case PixelFormat::R32Float:
         out = {1, Component::Float, false, false};
         return true;
     case PixelFormat::RGBA32Float:
-        out = {4, Component::Float, false, false};
+        out = {RgbaChannels, Component::Float, false, false};
         return true;
     default:
         return false;
@@ -150,12 +153,12 @@ bool BlockLayoutOf(PixelFormat format, BlockLayout& out) noexcept {
 uint32 ComponentBytes(Component component) noexcept {
     switch (component) {
     case Component::Unorm8:
-        return 1;
+        return sizeof(uint8);
     case Component::Unorm16:
     case Component::Half:
-        return 2;
+        return sizeof(uint16);
     case Component::Float:
-        return 4;
+        return sizeof(float);
     }
 
     return 0;
@@ -198,8 +201,8 @@ void DecodePlain(const PlainLayout& layout, Span<const uint8> bytes,
             continue;
         }
 
-        float channels[4] = {};
-        for (uint32 channel = 0; channel < 4; ++channel) {
+        float channels[RgbaChannels] = {};
+        for (uint32 channel = 0; channel < RgbaChannels; ++channel) {
             channels[channel] = ReadComponent(texel + channel * component, layout.component);
         }
 
@@ -227,10 +230,10 @@ void DecodeBlocks(TextureBlockFormat format, Span<const uint8> bytes, uint32 siz
                 offset += blockBytes;
                 LinearColor texels[TextureBlockTexels];
                 if (format == TextureBlockFormat::Bc6h) {
-                    uint16 halfs[TextureBlockTexels * 4] = {};
+                    uint16 halfs[TextureBlockTexels * RgbaChannels] = {};
                     DecodeTextureBlockHalf(block, halfs);
                     for (uint32 texel = 0; texel < TextureBlockTexels; ++texel) {
-                        const uint16* h = halfs + texel * 4;
+                        const uint16* h = halfs + texel * RgbaChannels;
                         texels[texel] = LinearColor(
                             Float16::FromBits(h[0]).ToFloat(), Float16::FromBits(h[1]).ToFloat(),
                             Float16::FromBits(h[2]).ToFloat(), Float16::FromBits(h[3]).ToFloat());
@@ -291,20 +294,21 @@ bool IsIdentitySwizzle(const TexturePlatformData& data) noexcept {
            data.swizzleB == TextureSwizzle::B && data.swizzleA == TextureSwizzle::A;
 }
 
-// 스위즐을 적용하고 srgb면 RGB를 선형으로 바꾼다.
+// srgb면 저장된 RGB를 선형으로 바꾸고, 그 뒤 스위즐을 적용한다(GPU 표본 순서 — sRGB 디코드는
+// 저장 채널에 걸리고 view 스위즐은 그 결과를 섞는다).
 void Finish(const TexturePlatformData& data, bool srgb, Array<LinearColor>& out) noexcept {
     const bool swizzle = !IsIdentitySwizzle(data);
     for (LinearColor& value : out) {
-        if (swizzle) {
-            value = LinearColor(
-                SwizzleChannel(value, data.swizzleR), SwizzleChannel(value, data.swizzleG),
-                SwizzleChannel(value, data.swizzleB), SwizzleChannel(value, data.swizzleA));
-        }
-
         if (srgb) {
             value = LinearColor(static_cast<float>(deterministic::SrgbToLinear(value.r)),
                                 static_cast<float>(deterministic::SrgbToLinear(value.g)),
                                 static_cast<float>(deterministic::SrgbToLinear(value.b)), value.a);
+        }
+
+        if (swizzle) {
+            value = LinearColor(
+                SwizzleChannel(value, data.swizzleR), SwizzleChannel(value, data.swizzleG),
+                SwizzleChannel(value, data.swizzleB), SwizzleChannel(value, data.swizzleA));
         }
     }
 }

@@ -542,6 +542,12 @@ void EncodeLights(const BakeScene& scene, ChunkEncoder& encoder) noexcept {
             }
         }
 
+        encoder.Bool(light.iesBrightness.HasValue());
+        if (light.iesBrightness.HasValue()) {
+            encoder.F32(light.iesBrightness.Value().brightness);
+            encoder.F32(light.iesBrightness.Value().textureMultiplier);
+        }
+
         encoder.Bool(light.useIesBrightness);
         encoder.F32(light.iesBrightnessScale);
     }
@@ -595,6 +601,12 @@ void DecodeLights(ChunkDecoder& decoder, BakeScene& scene) noexcept {
             profile.width = decoder.U32();
             profile.height = decoder.U32();
             decoder.Elements(profile.values, 4, [&]() noexcept { return decoder.F32(); });
+        }
+
+        if (decoder.Bool()) {
+            BakeIesBrightness& brightness = light.iesBrightness.Emplace();
+            brightness.brightness = decoder.F32();
+            brightness.textureMultiplier = decoder.F32();
         }
 
         light.useIesBrightness = decoder.Bool();
@@ -693,12 +705,18 @@ void DecodePortals(ChunkDecoder& decoder, BakeScene& scene) noexcept {
     });
 }
 
+// chunk의 schema 판이다(Lights만 2 — IG3d4).
+uint32 SchemaOf(BakeSceneChunk kind) noexcept {
+    return kind == BakeSceneChunk::Lights ? BakeSceneLightsSchemaVersion
+                                          : BakeSceneChunkSchemaVersion;
+}
+
 } // namespace
 
 Result<void> EncodeChunk(const BakeScene& scene, BakeSceneChunk kind,
                          ArchiveWriter& writer) noexcept {
     ChunkEncoder encoder(writer);
-    encoder.U32(BakeSceneChunkSchemaVersion);
+    encoder.U32(SchemaOf(kind));
     switch (kind) {
     case BakeSceneChunk::Settings:
         EncodeSettings(scene, encoder);
@@ -739,7 +757,7 @@ Result<void> EncodeChunk(const BakeScene& scene, BakeSceneChunk kind,
 
 Result<void> DecodeChunk(BakeSceneChunk kind, ArchiveReader& reader, BakeScene& scene) noexcept {
     ChunkDecoder decoder(reader);
-    if (decoder.U32() != BakeSceneChunkSchemaVersion) {
+    if (decoder.U32() != SchemaOf(kind)) {
         decoder.Fail(ErrorCode::CorruptData);
         return decoder.Finish();
     }

@@ -3,6 +3,7 @@
 // 형식마다 알려진 texel, sRGB 짝, BGRA 순서, 단일 채널 (R, 0, 0, 1), 스위즐, 블록 형식은 블록
 // 디코더와 같은 값·가장자리 블록, ASTC는 DecodeAstcBlocks와 같은 값), 오류(mip 범위·크기
 // 0·형식·byte 수).
+#include <Base/InitializerList.h>
 #include <Core/Math/Float16.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <DeterministicMath/DeterministicMath.h>
@@ -176,7 +177,7 @@ TEST(TextureLinearDecode_Source) {
 }
 
 // 비압축 쿠킹 형식마다 알려진 texel이다: RGBA8(sRGB 짝), BGRA8 순서, R8·R16·R16F·R32F는 (R, 0,
-// 0, 1), RGBA16F·RGBA32F는 그대로, data.srgb도 선형으로 바꾼다.
+// 0, 1), RGBA16F·RGBA32F는 그대로, data.srgb도 선형으로 바꾼다. sRGB 변환은 스위즐 앞이다.
 TEST(TextureLinearDecode_PlainFormats) {
     SystemAllocator allocator;
     Array<LinearColor> out(allocator);
@@ -236,6 +237,13 @@ TEST(TextureLinearDecode_PlainFormats) {
     floats.swizzleA = TextureSwizzle::Zero;
     REQUIRE(DecodeTexturePlatformMip(allocator, floats, 0, BytesOf(rgba32f), out).IsOk());
     CHECK(NearColor(out[0], 1.0f, 1.5f, 1.0f, 0.0f));
+
+    // sRGB는 저장 채널에 먼저 걸리고 스위즐은 그 뒤다: 선형 A가 R로 가고(sRGB 변환 없음), sRGB로
+    // 푼 R이 A로 간다.
+    srgb.swizzleR = TextureSwizzle::A;
+    srgb.swizzleA = TextureSwizzle::R;
+    REQUIRE(DecodeTexturePlatformMip(allocator, srgb, 0, BytesOf(rgba8), out).IsOk());
+    CHECK(NearColor(out[0], 64 / Unorm8, Srgb(128), Srgb(250), Srgb(10)));
 }
 
 // 블록 형식은 블록 디코더와 같은 값이다(가장자리 블록은 그림 안 texel만). BC1 단색, BC6H·EAC R11

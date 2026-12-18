@@ -133,6 +133,10 @@ inline constexpr uint64 BakeTestTextureHigh = 0x49474e5354455800ull;
 // - texels: slice 순·행 우선 선형 값이다(size² × slices개).
 // - cooked: 참이면 원본 없이 platformData mip 0만 cookedFormat으로 둔다(RGBA32Float·RGBA16Float의
 //   선형 값, 그 밖의 형식은 texel마다 0 byte 하나 — 지원하지 않는 형식 시험용).
+// - compression·adjustBrightness·lodBias·maxTextureSize: 원본 텍스처의 빌드 설정이다(기본
+//   HDR_F32 — 빌드 값이 원본과 같다).
+// - iesBrightness·iesTextureMultiplier: IES 에셋 밝기다(TextureLightProfile).
+// - plainTexture2D: 참이면 cube 대신 TextureLightProfile이 아닌 Texture2D다(형 불일치 시험).
 struct BakeTestTextureSpec {
     StringView path;
     uint64 variant = 0;
@@ -142,6 +146,13 @@ struct BakeTestTextureSpec {
     Span<const LinearColor> texels;
     bool cooked = false;
     graphics::PixelFormat cookedFormat = graphics::PixelFormat::RGBA32Float;
+    TextureCompressionSettings compression = TextureCompressionSettings::HDR_F32;
+    float adjustBrightness = 1.0f;
+    int32 lodBias = 0;
+    int32 maxTextureSize = 0;
+    float iesBrightness = -1.0f;
+    float iesTextureMultiplier = 1.0f;
+    bool plainTexture2D = false;
 };
 
 struct CornellBoxMaterials {
@@ -616,8 +627,9 @@ inline Result<AssetId> MakeBakeTestTexture(EditorPackageSet& set, uint64 guidSee
         return Out::Failure(path.Error());
     }
 
-    const TypeId type =
-        spec.cube ? GeneratedType<TextureCube>::Id() : GeneratedType<TextureLightProfile>::Id();
+    const TypeId type = spec.plainTexture2D ? GeneratedType<Texture2D>::Id()
+                        : spec.cube         ? GeneratedType<TextureCube>::Id()
+                                            : GeneratedType<TextureLightProfile>::Id();
     auto package = set.Create(path.Value(), type, id);
     if (!package) {
         return Out::Failure(package.Error());
@@ -654,7 +666,27 @@ inline Result<AssetId> MakeBakeTestTexture(EditorPackageSet& set, uint64 guidSee
     }
 
     Texture& value = *texture.Value();
+    if (!spec.cube && !spec.plainTexture2D) {
+        auto profile =
+            registry.ResolveForWrite<TextureLightProfile>(access, representative.Value());
+        if (!profile) {
+            return Out::Failure(profile.Error());
+        }
+
+        auto profileValue = profile.Value().Get();
+        if (!profileValue) {
+            return Out::Failure(profileValue.Error());
+        }
+
+        profileValue.Value()->brightness = spec.iesBrightness;
+        profileValue.Value()->textureMultiplier = spec.iesTextureMultiplier;
+    }
+
     if (!spec.cooked) {
+        value.compressionSettings = spec.compression;
+        value.adjustBrightness = spec.adjustBrightness;
+        value.lodBias = spec.lodBias;
+        value.maxTextureSize = spec.maxTextureSize;
         value.source.format = TextureSourceFormat::RGBA32F;
         value.source.sizeX = spec.size;
         value.source.sizeY = spec.size;

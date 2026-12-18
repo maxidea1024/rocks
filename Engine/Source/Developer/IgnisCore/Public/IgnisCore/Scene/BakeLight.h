@@ -38,6 +38,16 @@ struct BakeIesProfile {
     Array<float> values;
 };
 
+// IES 텍스처 에셋의 밝기 값이다(Docs/Design/Ignis 14.8.4절 — IG3d4). 광원 밝기는 Rocks
+// LightComponent::ComputeLightBrightness(UE LightComponent.cpp:560–579)와 같은 식으로 IG5가 정한다:
+// useIesBrightness면 brightness × iesBrightnessScale, 그리고 늘 × textureMultiplier.
+struct BakeIesBrightness {
+    // 에셋 brightness다(UE UTextureLightProfile::Brightness — 기본 −1, 검사하지 않는다).
+    float brightness = -1.0f;
+    // 에셋 textureMultiplier다(UE UTextureLightProfile::TextureMultiplier).
+    float textureMultiplier = 1.0f;
+};
+
 // 굽기 장면의 광원 하나다(Docs/Design/Ignis 14.8.3절 — UE SceneExport.h FLightData·
 // FPointLightData·FSpotLightData·FRectLightData·FDirectionalLightData에서 굽기에 쓰는 칸). 위치·
 // 방향은 장면 원점 기준이다. 종류에 해당하지 않는 칸은 기본값으로 둔다.
@@ -86,8 +96,10 @@ struct BakeLight {
     bool castShadow = true;
     bool useAreaShadowsForStationaryLight = false;
 
-    // IES(없으면 빈다).
+    // IES 방향 테이블이다(국소 광원만 — 없으면 빈다).
     Optional<BakeIesProfile> iesProfile;
+    // IES 텍스처 밝기다(모든 광원 종류 — IES 텍스처가 없으면 빈다).
+    Optional<BakeIesBrightness> iesBrightness;
     bool useIesBrightness = false;
     float iesBrightnessScale = 1.0f;
 };

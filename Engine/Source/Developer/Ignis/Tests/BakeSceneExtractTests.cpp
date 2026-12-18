@@ -21,6 +21,8 @@
 #include <Object/PropertyPath.h>
 #include <StaticLightingTypes/LightBakeWorldSettingsField.h>
 #include <StaticLightingWorld/ComponentLightBakeKey.h>
+#include <TargetProfiles/TargetProfile.h>
+#include <Task/WorkerScheduler.h>
 #include <Terrain/Actors/Terrain.generated.h>
 #include <Terrain/Actors/Terrain.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
@@ -79,6 +81,10 @@ constexpr float SpotOuter = 35.0f;
 constexpr float PointRadius = 700.0f;
 
 constexpr float Tolerance = 1.0e-3f;
+// 텍스처 빌드 프로필 id다(호스트 에디터 — Windows).
+constexpr StringView HostProfileId = "Windows";
+// 텍스처 scheduler 시험의 worker 수다.
+constexpr uint32 TestWorkerCount = 4;
 
 bool Near(float value, float expected, float tolerance = Tolerance) noexcept {
     const bool same = math::Abs(value - expected) <= tolerance;
@@ -140,9 +146,10 @@ struct Fixture {
                      RegisterTerrainTypes(env.modules).IsOk()),
           project(env.allocator, disk != nullptr ? disk->Root() : StringView(MemoryRoot)),
           hooks(env.allocator, env.types), set(env.allocator, SaveConfig(env, project, hooks)),
-          scene(env, 1) {
+          scene(env, 1), profile(env.allocator) {
         ready = env.Ready() && registered && project.ready && project.files.Ready() &&
-                project.Rebuild() && set.Initialize().IsOk() && scene.Ready();
+                project.Rebuild() && set.Initialize().IsOk() && scene.Ready() &&
+                profile.id.TryAssign(HostProfileId).IsOk();
     }
 
     World& GetWorld() noexcept {
@@ -178,6 +185,7 @@ struct Fixture {
                            Span<const ObjectHandle> levels = {}) noexcept {
         BakeExtractOptions options;
         options.packages = &set;
+        options.profile = &profile;
         options.buildLevels = levels;
         return ExtractBakeScene(*target.world, options, out);
     }
@@ -237,7 +245,9 @@ struct Fixture {
     }
 
     // 하늘을 SpecifiedCubemap으로 cube 에셋에 잇는다(회전 각도·목표 한 변 포함).
-    bool UseSkyCube(AssetId cube, float angle, int32 resolution) noexcept {
+    // 하반구 섞기는 lowerBlack일 때만이다(시험 기본은 끔 — 면 색을 그대로 본다).
+    bool UseSkyCube(AssetId cube, float angle, int32 resolution, bool lowerBlack = false,
+                    const LinearColor& lowerColor = LinearColor::Black()) noexcept {
         SoftObjectRef<Object> reference(env.allocator);
         if (!reference.TryAssign(cube, "").IsOk()) {
             return false;
@@ -246,6 +256,14 @@ struct Fixture {
         return Edit<SkyLightComponent>(box.sky, [&](SkyLightComponent& sky) noexcept {
             if (auto source = sky.SetSourceType(SkyLightSourceType::SpecifiedCubemap); !source) {
                 return source;
+            }
+
+            if (auto black = sky.SetLowerHemisphereIsBlack(lowerBlack); !black) {
+                return black;
+            }
+
+            if (auto color = sky.SetLowerHemisphereColor(lowerColor); !color) {
+                return color;
             }
 
             if (auto assigned = sky.SetCubemap(reference); !assigned) {
@@ -329,6 +347,8 @@ struct Fixture {
     AssetTypeHookTable hooks;
     EditorPackageSet set;
     TestWorld scene;
+    // 텍스처 빌드 프로필이다(호스트 에디터 — 결정 IGD41).
+    TargetProfile profile;
     AssetId mesh;
     CornellBoxScene box;
     bool ready = false;
@@ -1235,12 +1255,14 @@ constexpr LinearColor FaceColors[CubeFaces] = {
 constexpr usize RotatedSource[CubeFaces] = {2, 3, 1, 0, 4, 5};
 constexpr float QuarterTurn = 90.0f;
 
-// 하늘 cube 한 변(원본 = 목표)과 상자 평균 시험의 원본·목표 한 변이다.
+// 하늘 cube 한 변(원본 = 목표)과 첫 mip bilinear 시험의 원본·목표 한 변이다.
 constexpr uint32 SkySize = 8;
 constexpr uint32 LargeSkySize = 64;
 constexpr uint32 SmallSkyTarget = 16;
-// 상자 평균 단계 수(64 → 32 → 16)만큼 한 texel이 덮는 원본 texel 수(한 축)다.
+// 목표 texel 하나가 덮는 원본 texel 수(한 축)다.
 constexpr uint32 BoxSpan = LargeSkySize / SmallSkyTarget;
+// half 반올림 허용 오차다(상대 2^-11 — 값 4 이하).
+constexpr float HalfTolerance = 4.0f / 2048.0f;
 
 // IES 텍스처 한 변이다.
 constexpr uint32 IesSize = 4;
@@ -1282,7 +1304,7 @@ Array<LinearColor> PositionCube(Allocator& allocator, uint32 size) noexcept {
 Array<LinearColor> IesTexels(Allocator& allocator) noexcept {
     Array<LinearColor> texels(allocator);
     for (uint32 index = 0; index < IesSize * IesSize; ++index) {
-        const float value = static_cast<float>(index) / 16.0f;
+        const float value = static_cast<float>(index) / static_cast<float>(IesSize * IesSize);
         CHECK(texels.TryPushBack(LinearColor(value, 1.0f - value, 0.5f, 1.0f)).IsOk());
     }
 
@@ -1340,7 +1362,51 @@ bool HasDiagnostic(const BakeExtractResult& result, IgnisDiagnosticCode code, ui
     return false;
 }
 
+// IGN030처럼 detail 위 32bit에 원인을 두는 진단이 아래 32bit(종류)로 있는지다.
+bool HasDiagnosticKind(const BakeExtractResult& result, IgnisDiagnosticCode code, uint64 kind,
+                       IgnisDiagnosticSeverity severity, const LightBakeKey& object) noexcept {
+    constexpr uint64 KindMask = 0xffffffffull;
+    for (const BakeDiagnostic& diagnostic : result.diagnostics) {
+        if (diagnostic.code == code && (diagnostic.detail & KindMask) == kind &&
+            diagnostic.severity == severity && diagnostic.objectKey == object) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 } // namespace
+
+// 14.8.7절: 위도·경도 원본 cube(slice 1 — HDRI 하늘)도 IGN030 없이 읽는다(빌드 첫 단계가 6면으로
+// 바꾼다). 한 색 원본이면 모든 면이 그 색이다.
+TEST(BakeSceneExtract_SkyLongLat) {
+    const LinearColor color(0.5f, 0.25f, 2.0f, 1.0f);
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    CornellBoxOptions options;
+    options.skyLight = true;
+    REQUIRE(fixture.Build(options));
+    Array<LinearColor> texels(fixture.env.allocator);
+    for (uint32 index = 0; index < SkySize * SkySize; ++index) {
+        REQUIRE(texels.TryPushBack(color).IsOk());
+    }
+
+    BakeTestTextureSpec spec = CubeSpec(texels, SkySize);
+    spec.slices = 1;
+    auto cube = MakeBakeTestTexture(fixture.set, Seed, spec);
+    REQUIRE(static_cast<bool>(cube));
+    REQUIRE(fixture.UseSkyCube(cube.Value(), 0.0f, static_cast<int32>(SkySize)));
+    BakeExtractResult result;
+    REQUIRE(fixture.Extract(result).IsOk());
+    PrintDiagnostics(result);
+    CHECK(result.status == BakeExtractStatus::Ok);
+    CHECK(CountCode(result, IgnisDiagnosticCode::ReferencedTextureMissing) == 0);
+    REQUIRE(result.scene.sky.HasValue());
+    for (usize face = 0; face < CubeFaces; ++face) {
+        CHECK(FaceIs(result.scene.sky.Value(), face, color));
+    }
+}
 
 // 14.8.7절 텍스처 풀기: 면마다 단색인 cube 원본이면 faces가 그 색이다. sourceCubemapAngle 90°면
 // 옆면 색이 돈다(+X에 +Y — UE CopyCubemapToCubeFaceColorPS). IES가 없으면 iesProfile도 없다.
@@ -1374,9 +1440,10 @@ TEST(BakeSceneExtract_SkyCubeFaces) {
     }
 }
 
-// 14.8.7절: 원본 한 변 64·목표 16이면 2 × 2 상자 평균을 두 번 한 값이다(목표 texel = 원본 4 × 4
-// 블록 평균 — r·g는 블록 가운데 자리, b는 면 번호).
-TEST(BakeSceneExtract_SkyBoxDownsample) {
+// 14.8.7절: 원본 한 변 64·목표 16이면 첫 mip을 bilinear로 읽은 값이다(상자 축소 없음 — 목표
+// texel 중심은 원본 4x + 1.5 자리라 r·g는 두 texel의 가운데, b는 면 번호. UE
+// CopyCubemapToCubeFaceColorPS는 TextureCubeSampleLevel(…, 0)이다).
+TEST(BakeSceneExtract_SkyFirstMipBilinear) {
     Fixture fixture;
     REQUIRE(fixture.ready);
     CornellBoxOptions options;
@@ -1492,6 +1559,7 @@ TEST(BakeSceneExtract_TextureDiagnostics) {
         SkyFormat,
         SkyMissing
     };
+
     for (const Case which : {Case::SkyIsTexture2D, Case::IesIsCube, Case::SkySlices,
                              Case::SkyFormat, Case::SkyMissing}) {
         Fixture fixture;
@@ -1513,7 +1581,8 @@ TEST(BakeSceneExtract_TextureDiagnostics) {
             spec.slices = static_cast<uint32>(CubeFaces);
             break;
         case Case::SkySlices:
-            spec.slices = 1;
+            // slice 1은 위도·경도 원본이라 받는다 — 2는 cube 규칙 위반이다.
+            spec.slices = 2;
             break;
         case Case::SkyFormat:
             spec.slices = static_cast<uint32>(CubeFaces);
@@ -1543,9 +1612,286 @@ TEST(BakeSceneExtract_TextureDiagnostics) {
         CHECK(CountCode(result, IgnisDiagnosticCode::ReferencedTextureMissing) == 1);
         CHECK(CountCode(result, IgnisDiagnosticCode::TextureSourceMissing) == 0);
         const bool ies = which == Case::IesIsCube;
-        CHECK(HasDiagnostic(result, IgnisDiagnosticCode::ReferencedTextureMissing, ies ? 2 : 1,
-                            IgnisDiagnosticSeverity::Error,
-                            fixture.KeyOf(ies ? fixture.box.light : fixture.box.sky)));
+        CHECK(HasDiagnosticKind(result, IgnisDiagnosticCode::ReferencedTextureMissing, ies ? 2 : 1,
+                                IgnisDiagnosticSeverity::Error,
+                                fixture.KeyOf(ies ? fixture.box.light : fixture.box.sky)));
+    }
+}
+
+// 14.8.7절: 면 경계·꼭짓점은 이웃 면과 섞인다(D3D10 이후 cube 표본). 원본 한 변 1·목표 2이면
+// +X 면 texel (0, 0)의 bilinear 네 자리는 (−1, −1)·(0, −1)·(−1, 0)·(0, 0)이고 무게는 1/16·3/16·
+// 3/16·9/16이다. +X의 왼쪽(u < −1)은 +Z, 위쪽(v < −1)은 +Y이고, 꼭짓점은 세 면 평균이다.
+TEST(BakeSceneExtract_SkySeamlessEdges) {
+    constexpr uint32 Source = 1;
+    constexpr uint32 Target = 2;
+    constexpr usize PlusX = 0;
+    constexpr usize PlusY = 2;
+    constexpr usize PlusZ = 4;
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    CornellBoxOptions options;
+    options.skyLight = true;
+    REQUIRE(fixture.Build(options));
+    const Array<LinearColor> texels = SolidCube(fixture.env.allocator, Source);
+    auto cube = MakeBakeTestTexture(fixture.set, Seed, CubeSpec(texels, Source));
+    REQUIRE(static_cast<bool>(cube));
+    REQUIRE(fixture.UseSkyCube(cube.Value(), 0.0f, static_cast<int32>(Target)));
+    BakeExtractResult result;
+    REQUIRE(fixture.Extract(result).IsOk());
+    PrintDiagnostics(result);
+    REQUIRE(result.scene.sky.HasValue());
+    const BakeSky& sky = result.scene.sky.Value();
+    REQUIRE(sky.resolution == Target);
+    const LinearColor& self = FaceColors[PlusX];
+    const LinearColor& up = FaceColors[PlusY];
+    const LinearColor& left = FaceColors[PlusZ];
+    constexpr float Corner = 1.0f / 16.0f;
+    constexpr float Side = 3.0f / 16.0f;
+    constexpr float Center = 9.0f / 16.0f;
+    const auto expected = [&](float a, float b, float c) noexcept {
+        return Corner * (a + b + c) / 3.0f + Side * b + Side * c + Center * a;
+    };
+
+    const LinearColor& texel = sky.faces[0];
+    CHECK(Near(texel.r, expected(self.r, up.r, left.r), HalfTolerance));
+    CHECK(Near(texel.g, expected(self.g, up.g, left.g), HalfTolerance));
+    CHECK(Near(texel.b, expected(self.b, up.b, left.b), HalfTolerance));
+    CHECK(texel.a == 1.0f);
+}
+
+// 14.8.7절: 하반구 검정(lowerHemisphereIsBlack)이면 z < 0 방향 texel이 하반구 색이다(−Z 면 전부,
+// +Z 면은 그대로). 색 a = 0.5면 반씩 섞인다(UE lerp(rgb, Lower.rgb, Lower.a)).
+TEST(BakeSceneExtract_SkyLowerHemisphere) {
+    constexpr usize PlusZ = 4;
+    constexpr usize MinusZ = 5;
+    const LinearColor lower(0.25f, 0.5f, 1.0f, 1.0f);
+    for (const float alpha : {1.0f, 0.5f}) {
+        Fixture fixture;
+        REQUIRE(fixture.ready);
+        CornellBoxOptions options;
+        options.skyLight = true;
+        REQUIRE(fixture.Build(options));
+        const Array<LinearColor> texels = SolidCube(fixture.env.allocator, SkySize);
+        auto cube = MakeBakeTestTexture(fixture.set, Seed, CubeSpec(texels, SkySize));
+        REQUIRE(static_cast<bool>(cube));
+        const LinearColor color(lower.r, lower.g, lower.b, alpha);
+        REQUIRE(fixture.UseSkyCube(cube.Value(), 0.0f, static_cast<int32>(SkySize), true, color));
+        BakeExtractResult result;
+        REQUIRE(fixture.Extract(result).IsOk());
+        REQUIRE(result.scene.sky.HasValue());
+        const BakeSky& sky = result.scene.sky.Value();
+        const LinearColor& source = FaceColors[MinusZ];
+        const LinearColor mixed(source.r + (lower.r - source.r) * alpha,
+                                source.g + (lower.g - source.g) * alpha,
+                                source.b + (lower.b - source.b) * alpha, 1.0f);
+        CHECK(FaceIs(sky, MinusZ, mixed));
+        CHECK(FaceIs(sky, PlusZ, FaceColors[PlusZ]));
+    }
+}
+
+// 14.8.7절: 빌드 값이다 — 보정(adjustBrightness)이 반영되고, LOD 편향이 켜져도 한 변이 줄지
+// 않으며(쿠킹 편향 제외 — UE 에디터 자원), maxTextureSize는 반영된다.
+TEST(BakeSceneExtract_TextureBuildValues) {
+    enum class Case : uint8 {
+        Brightness,
+        LodBias,
+        MaxSize
+    };
+
+    constexpr float Brightness = 2.0f;
+    constexpr int32 Bias = 1;
+    constexpr int32 MaxSize = SkySize / 2;
+    for (const Case which : {Case::Brightness, Case::LodBias, Case::MaxSize}) {
+        Fixture fixture;
+        REQUIRE(fixture.ready);
+        CornellBoxOptions options;
+        options.skyLight = true;
+        REQUIRE(fixture.Build(options));
+        const Array<LinearColor> texels = SolidCube(fixture.env.allocator, SkySize);
+        BakeTestTextureSpec spec = CubeSpec(texels, SkySize);
+        spec.adjustBrightness = which == Case::Brightness ? Brightness : 1.0f;
+        spec.lodBias = which == Case::LodBias ? Bias : 0;
+        spec.maxTextureSize = which == Case::MaxSize ? MaxSize : 0;
+        auto cube = MakeBakeTestTexture(fixture.set, Seed, spec);
+        REQUIRE(static_cast<bool>(cube));
+        // 목표 한 변은 원본과 같다 — maxTextureSize면 원본 첫 mip이 반이라 bilinear가 면 색을 준다.
+        REQUIRE(fixture.UseSkyCube(cube.Value(), 0.0f, static_cast<int32>(SkySize)));
+        BakeExtractResult result;
+        REQUIRE(fixture.Extract(result).IsOk());
+        PrintDiagnostics(result);
+        CHECK(result.status == BakeExtractStatus::Ok);
+        REQUIRE(result.scene.sky.HasValue());
+        const BakeSky& sky = result.scene.sky.Value();
+        const LinearColor& source = FaceColors[0];
+        const float scale = which == Case::Brightness ? Brightness : 1.0f;
+        // 면 가운데 texel(이웃 면과 섞이지 않는 자리)을 본다.
+        const usize center = (SkySize / 2) * SkySize + SkySize / 2;
+        CHECK(NearColor(sky.faces[center],
+                        LinearColor(source.r * scale, source.g * scale, source.b * scale, 1.0f)));
+    }
+}
+
+// 14.8.7절: 원본 형식 범위다 — HDR_F32(32F) 하늘의 65504 초과는 잘리지 않고(UE 렌더러 배율
+// 되돌림), 16F(HDR) 하늘은 [0, 65504]로 잘린다. 음수는 0이다.
+TEST(BakeSceneExtract_SkyHdrRange) {
+    constexpr float Huge = 131072.0f;
+    for (const bool singleFloat : {true, false}) {
+        Fixture fixture;
+        REQUIRE(fixture.ready);
+        CornellBoxOptions options;
+        options.skyLight = true;
+        REQUIRE(fixture.Build(options));
+        Array<LinearColor> texels(fixture.env.allocator);
+        for (usize index = 0; index < CubeFaces * SkySize * SkySize; ++index) {
+            REQUIRE(texels.TryPushBack(LinearColor(Huge, -1.0f, 1.0f, 1.0f)).IsOk());
+        }
+
+        BakeTestTextureSpec spec = CubeSpec(texels, SkySize);
+        spec.compression =
+            singleFloat ? TextureCompressionSettings::HDR_F32 : TextureCompressionSettings::HDR;
+        auto cube = MakeBakeTestTexture(fixture.set, Seed, spec);
+        REQUIRE(static_cast<bool>(cube));
+        REQUIRE(fixture.UseSkyCube(cube.Value(), 0.0f, static_cast<int32>(SkySize)));
+        BakeExtractResult result;
+        REQUIRE(fixture.Extract(result).IsOk());
+        PrintDiagnostics(result);
+        REQUIRE(result.scene.sky.HasValue());
+        const LinearColor& texel = result.scene.sky.Value().faces[0];
+        CHECK(Near(texel.r, singleFloat ? Huge : 65504.0f, Huge * HalfTolerance));
+        CHECK(texel.g == 0.0f);
+        CHECK(Near(texel.b, 1.0f, HalfTolerance));
+        CHECK(texel.a == 1.0f);
+    }
+}
+
+// 14.8.7절: IES 밝기다 — iesBrightness가 에셋 brightness·textureMultiplier이고, 같은 IES 에셋을
+// 쓰는 광원은 같은 테이블이다. Directional에 IES면 밝기만 있고 테이블은 없다(UE GPU Lightmass 방향
+// 광원은 IES 모양을 쓰지 않는다).
+TEST(BakeSceneExtract_IesBrightness) {
+    constexpr float Brightness = 1500.0f;
+    constexpr float Multiplier = 2.0f;
+    for (const BakeLightType type : {BakeLightType::Rect, BakeLightType::Directional}) {
+        Fixture fixture;
+        REQUIRE(fixture.ready);
+        CornellBoxOptions options;
+        options.light = type;
+        REQUIRE(fixture.Build(options));
+        const Array<LinearColor> texels = IesTexels(fixture.env.allocator);
+        BakeTestTextureSpec spec = IesSpec(texels);
+        spec.iesBrightness = Brightness;
+        spec.iesTextureMultiplier = Multiplier;
+        auto ies = MakeBakeTestTexture(fixture.set, Seed, spec);
+        REQUIRE(static_cast<bool>(ies));
+        REQUIRE(fixture.UseIes(ies.Value()));
+        BakeExtractResult result;
+        REQUIRE(fixture.Extract(result).IsOk());
+        PrintDiagnostics(result);
+        CHECK(result.status == BakeExtractStatus::Ok);
+        REQUIRE(result.scene.lights.Size() == 1);
+        const BakeLight& light = result.scene.lights[0];
+        REQUIRE(light.iesBrightness.HasValue());
+        CHECK(light.iesBrightness.Value().brightness == Brightness);
+        CHECK(light.iesBrightness.Value().textureMultiplier == Multiplier);
+        CHECK(light.iesProfile.HasValue() == (type != BakeLightType::Directional));
+    }
+}
+
+// 14.8.7절: IES에 TextureLightProfile이 아닌 Texture2D·cube 크기 상한을 넘는 cubemapResolution은
+// IGN030이다. profile이 null이면 InvalidArgument다.
+TEST(BakeSceneExtract_TextureLimits) {
+    {
+        Fixture fixture;
+        REQUIRE(fixture.ready);
+        CornellBoxOptions options;
+        options.skyLight = true;
+        REQUIRE(fixture.Build(options));
+        const Array<LinearColor> texels = SolidCube(fixture.env.allocator, SkySize);
+        auto cube = MakeBakeTestTexture(fixture.set, Seed, CubeSpec(texels, SkySize));
+        REQUIRE(static_cast<bool>(cube));
+        // 6 t² × 16 byte가 4 GiB를 넘는 한 변이다.
+        constexpr int32 TooLarge = 8192;
+        REQUIRE(fixture.UseSkyCube(cube.Value(), 0.0f, TooLarge));
+        BakeExtractResult result;
+        REQUIRE(fixture.Extract(result).IsOk());
+        CHECK(result.status == BakeExtractStatus::Blocked);
+        CHECK(HasDiagnostic(result, IgnisDiagnosticCode::ReferencedTextureMissing, 1,
+                            IgnisDiagnosticSeverity::Error, fixture.KeyOf(fixture.box.sky)));
+    }
+
+    {
+        Fixture fixture;
+        REQUIRE(fixture.ready);
+        REQUIRE(fixture.Build());
+        const Array<LinearColor> texels = IesTexels(fixture.env.allocator);
+        BakeTestTextureSpec spec = IesSpec(texels);
+        spec.plainTexture2D = true;
+        auto plain = MakeBakeTestTexture(fixture.set, Seed, spec);
+        REQUIRE(static_cast<bool>(plain));
+        REQUIRE(fixture.UseIes(plain.Value()));
+        BakeExtractResult result;
+        REQUIRE(fixture.Extract(result).IsOk());
+        CHECK(result.status == BakeExtractStatus::Blocked);
+        CHECK(HasDiagnostic(result, IgnisDiagnosticCode::ReferencedTextureMissing, 2,
+                            IgnisDiagnosticSeverity::Error, fixture.KeyOf(fixture.box.light)));
+    }
+
+    {
+        Fixture fixture;
+        REQUIRE(fixture.ready);
+        REQUIRE(fixture.Build());
+        BakeExtractOptions options;
+        options.packages = &fixture.set;
+        BakeExtractResult result;
+        auto extracted = ExtractBakeScene(fixture.GetWorld(), options, result);
+        REQUIRE(!extracted);
+        CHECK(extracted.Error() == ErrorCode::InvalidArgument);
+    }
+}
+
+// 14.8.7절: scheduler가 있으면 텍스처 단위로 나눠 돌고 결과는 없을 때와 같다.
+TEST(BakeSceneExtract_TextureScheduler) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    CornellBoxOptions options;
+    options.skyLight = true;
+    REQUIRE(fixture.Build(options));
+    const Array<LinearColor> cubeTexels = PositionCube(fixture.env.allocator, SkySize);
+    auto cube = MakeBakeTestTexture(fixture.set, Seed, CubeSpec(cubeTexels, SkySize));
+    REQUIRE(static_cast<bool>(cube));
+    const Array<LinearColor> iesTexels = IesTexels(fixture.env.allocator);
+    auto ies = MakeBakeTestTexture(fixture.set, Seed, IesSpec(iesTexels));
+    REQUIRE(static_cast<bool>(ies));
+    REQUIRE(fixture.UseSkyCube(cube.Value(), QuarterTurn, static_cast<int32>(SmallSkyTarget)));
+    REQUIRE(fixture.UseIes(ies.Value()));
+    BakeExtractResult serial;
+    REQUIRE(fixture.Extract(serial).IsOk());
+    WorkerScheduler workers(fixture.env.allocator);
+    WorkerSchedulerConfig config;
+    config.workerCount = TestWorkerCount;
+    REQUIRE(workers.Start(config));
+    BakeExtractOptions parallel;
+    parallel.packages = &fixture.set;
+    parallel.profile = &fixture.profile;
+    parallel.scheduler = &workers;
+    BakeExtractResult split;
+    REQUIRE(ExtractBakeScene(fixture.GetWorld(), parallel, split).IsOk());
+    REQUIRE(workers.Shutdown());
+    REQUIRE(serial.scene.sky.HasValue() && split.scene.sky.HasValue());
+    const Array<LinearColor>& a = serial.scene.sky.Value().faces;
+    const Array<LinearColor>& b = split.scene.sky.Value().faces;
+    REQUIRE(a.Size() == b.Size());
+    bool same = true;
+    for (usize index = 0; index < a.Size() && same; ++index) {
+        same = a[index] == b[index];
+    }
+
+    CHECK(same);
+    REQUIRE(split.scene.lights.Size() == 1 && split.scene.lights[0].iesProfile.HasValue());
+    const Array<float>& serialIes = serial.scene.lights[0].iesProfile.Value().values;
+    const Array<float>& splitIes = split.scene.lights[0].iesProfile.Value().values;
+    REQUIRE(serialIes.Size() == splitIes.Size());
+    for (usize index = 0; index < serialIes.Size(); ++index) {
+        CHECK(serialIes[index] == splitIes[index]);
     }
 }
 
