@@ -1,6 +1,7 @@
 #include <Gameplay/Camera/CameraDirector.generated.h>
 #include <Gameplay/Camera/CameraDirector.h>
 #include <Gameplay/Camera/CameraModifier.h>
+#include <World/World.h>
 
 // CameraModifier다(Docs/Design/EngineRuntime 37.4절 — UE CameraModifier.cpp).
 namespace rocks {
@@ -45,7 +46,13 @@ void CameraModifier::ToggleModifier() noexcept {
 }
 
 ObjectHandle CameraModifier::ViewTarget() const noexcept {
-    return director_ != nullptr ? director_->ViewTarget() : ObjectHandle();
+    if (world_ == nullptr) {
+        return ObjectHandle();
+    }
+
+    auto target = world_->With<CameraDirector>(
+        director_, [](const CameraDirector& director) noexcept { return director.ViewTarget(); });
+    return target ? target.Value() : ObjectHandle();
 }
 
 bool CameraModifier::ModifyCamera(double deltaSeconds, CameraView& view) noexcept {
@@ -92,7 +99,8 @@ void CameraModifier::UpdateAlpha(double deltaSeconds) noexcept {
 }
 
 void CameraModifier::Attach(CameraDirector& director) noexcept {
-    director_ = &director;
+    director_ = director.Handle();
+    world_ = &director.GetWorld();
 }
 
 } // namespace rocks

@@ -8,6 +8,7 @@ namespace rocks {
 
 class CameraDirector;
 struct CameraView;
+class World;
 
 // CameraDirector의 view를 고치는 단계다(UE UCameraModifier, Docs/Design/EngineRuntime 37.4절).
 // CameraDirector가 소유한다(AddCameraModifier가 넘겨받고 RemoveCameraModifier·Director 끝에서
@@ -86,9 +87,21 @@ public:
     void EnableModifier() noexcept;
     void ToggleModifier() noexcept;
 
-    // 소유 CameraDirector다(추가 전에는 null).
-    CameraDirector* Director() const noexcept {
+    // 소유 CameraDirector의 핸들이다(추가 전에는 null 핸들). 본체는
+    // GetWorld()->With<CameraDirector>로 빌려 쓴다 — modifier는 Director의 native 목록에 값으로
+    // 담겨 Object 포인터를 들 수 없다(RMC2205).
+    //
+    // 사용 예:
+    //   GetWorld()->With<CameraDirector>(Director(), [&](CameraDirector& director) noexcept {
+    //       director.SetViewTarget(target);
+    //   });
+    ObjectHandle Director() const noexcept {
         return director_;
+    }
+
+    // 소유 CameraDirector의 World다(추가 전에는 null). Director보다 오래 산다.
+    World* GetWorld() const noexcept {
+        return world_;
     }
 
     // Director의 ViewTarget()이다(전환 중이면 도착 대상 — 추가 전에는 null 핸들).
@@ -130,7 +143,8 @@ private:
 
     void Attach(CameraDirector& director) noexcept;
 
-    CameraDirector* director_ = nullptr;
+    ObjectHandle director_;
+    World* world_ = nullptr;
     double alphaInTime_ = 0.0;
     double alphaOutTime_ = 0.0;
     double alpha_ = 0.0;
