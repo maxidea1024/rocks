@@ -102,6 +102,18 @@ public:
     //       [&progress]() noexcept { progress.SyncWindow(); }));
     void SetFrameUpdate(Delegate<void()>&& update) noexcept;
 
+    // 그리기 앞 갱신이다(Docs/Design/UiToolkit 33.22절): 창마다 갱신(입력·배치·그리기 목록)이 끝난
+    // 뒤, 그 프레임 제출 바로 앞에서 한 번 부른다. Step과 바로 그리기(live resize·OS 파일 끌기)에서
+    // 둘 다 부르고, 모달 프레임(PumpModalFrame)과 창 캡처(CaptureWindow)에서는 부르지 않는다.
+    // 그린 창이 없어도 부른다. 이번 프레임 배치 크기로 장면을 렌더 lane에 먼저 내는 일(Strata 레벨
+    // viewport)에 쓴다. 안에서 창을 더하거나 빼지 않는다(그 일은 SetFrameUpdate). 안에서 바꾼 요소
+    // 상태는 다음 프레임에 그려진다. 잡은 대상은 집합보다 오래 산다. 비우면 부르지 않는다.
+    //
+    // 사용 예:
+    //   windows.SetPreDrawUpdate(Delegate<void()>::CreateLambda(
+    //       [&scenes]() noexcept { scenes.SubmitFrame(); }));
+    void SetPreDrawUpdate(Delegate<void()>&& update) noexcept;
+
     // 모달 프레임 갱신이다(33.17절): PumpModalFrame 맨 앞에서만 부른다 — 막는 작업 중 진행 창 같은
     // 창을 여닫는 일만 둔다. 프레임 갱신(SetFrameUpdate)은 모달 프레임에서 부르지 않는다(막는 작업
     // 안에서 Tick·자동 저장 같은 프레임 일이 재진입하지 않게). 비우면 부르지 않는다.
@@ -499,6 +511,8 @@ private:
     Delegate<text::FontRasterPolicy()> fontRasterPolicy_;
     // Step 맨 앞 프레임 갱신이다(SetFrameUpdate — 바로 그리기에서는 부르지 않는다).
     Delegate<void()> frameUpdate_;
+    // 제출 바로 앞 갱신이다(SetPreDrawUpdate — 모달 프레임·창 캡처에서는 부르지 않는다).
+    Delegate<void()> preDrawUpdate_;
     // 모달 프레임 맨 앞 창 여닫기다(SetModalFrameUpdate).
     Delegate<void()> modalFrameUpdate_;
     // 주 창 닫기 guard다(SetCloseGuard — 비면 묻지 않는다).

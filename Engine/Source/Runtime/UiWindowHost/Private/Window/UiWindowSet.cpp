@@ -1022,6 +1022,8 @@ void UiWindowSet::RenderNow(UiWindow& window) noexcept {
     auto rendered = Render(window, false, buffer);
     Result<void> drawn = Result<void>::Success();
     if (rendered) {
+        // 크기를 끄는 중에도 장면이 새 배치 크기로 나오게 제출 앞에서 부른다(33.22절).
+        preDrawUpdate_.ExecuteIfBound();
         drawn = DrawFrame(buffer);
     }
 
@@ -1042,6 +1044,10 @@ void UiWindowSet::SetBackgroundUpdate(Delegate<bool()>&& update) noexcept {
 
 void UiWindowSet::SetFrameUpdate(Delegate<void()>&& update) noexcept {
     frameUpdate_ = Move(update);
+}
+
+void UiWindowSet::SetPreDrawUpdate(Delegate<void()>&& update) noexcept {
+    preDrawUpdate_ = Move(update);
 }
 
 void UiWindowSet::SetModalFrameUpdate(Delegate<void()>&& update) noexcept {
@@ -1314,6 +1320,8 @@ Result<bool> UiWindowSet::Step() noexcept {
         }
     }
 
+    // 이번 배치 크기로 장면 프레임을 UI 제출보다 먼저 lane에 낸다(33.22절 — 그린 창이 없어도).
+    preDrawUpdate_.ExecuteIfBound();
     submitStats_.Begin();
     auto drawn = DrawFrame(frame_);
     submitStats_.Mark(FrameStage::Submit);
