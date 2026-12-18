@@ -253,6 +253,10 @@ public:
     // 등록 없음 NotFound, 공장이 빈 element를 돌려줌 InvalidArgument(release는 부른다), 그 밖은
     // 공장의 오류.
     Result<AssetEditorContent> MakeAssetEditor(TypeId type, const AssetEditorArgs& args) noexcept;
+    // type 편집기의 self-test 내용 검사를 부른다(content는 그 편집기 창 내용). 편집기 등록이
+    // 없으면 Error와 거짓, 검사가 없으면 참(할 것이 없다)이다.
+    bool RunAssetEditorSelfCheck(TypeId type, ui::Element& content,
+                                 const PanelSelfCheckContext& context) const noexcept;
 
     // 편집기 등록이 빠지기 직전 알림을 받는 쪽이다(셸 에셋 편집기 host 하나 — null이면 뗀다).
     // 받는 쪽은 이 등록부보다 먼저 null로 뗀다.

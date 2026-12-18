@@ -12,6 +12,8 @@
 #include <Object/ObjectAccessContext.h>
 #include <Object/TypeRegistry.h>
 #include <Prefab/PrefabBody.h>
+#include <Prefab/PrefabModule.h>
+#include <Prefab/PrefabPlacement.generated.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
@@ -19,6 +21,7 @@
 #include <World/World.h>
 #include <World/WorldTypes.generated.h>
 #include <WorldTestFixtures/DuplicateTextFixture.generated.h>
+#include <WorldTestFixtures/SaveFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
 // 레벨·Prefab 본문 문구 모으기 시험이다(Docs/Design/Localization 7.3절 "LZ5c3d2b 구현 규칙"): World
@@ -51,6 +54,12 @@ constexpr uint32 SceneMaxSteps = 8;
 constexpr StringView KeptKey = "kept";
 // 잘린 본문 시험이 떼는 byte 수다.
 constexpr usize CutBytes = 3;
+// 배치 꺼내기 시험의 배치 값이다.
+constexpr Guid PlacedInstance{0x9f1a, 1};
+constexpr Guid SavedInstance{0x9f1a, 2};
+constexpr int32 SavedValue = 7;
+constexpr Guid PlacedOuterFrame{0x9f1a, 3};
+constexpr uint8 PlacedRevisionByte = 0x5a;
 
 Text Localized(const Guid& id, StringView source) noexcept {
     auto made = Text::Localized(id, TextRevision, source);
@@ -76,7 +85,7 @@ struct BodyScene {
     BodyScene() noexcept
         : types(allocator), modules(types, allocator), body(allocator), prefab(allocator),
           prefabNodes(allocator), partPath(allocator) {
-        registered = RegisterWorldTypes(modules).IsOk() &&
+        registered = RegisterWorldTypes(modules).IsOk() && RegisterPrefabTypes(modules).IsOk() &&
                      generated::WorldTestFixtures::RegisterModuleTypes(modules).IsOk();
         WorldDesc desc;
         desc.name = "WorldBodyText";
@@ -268,6 +277,46 @@ public:
     mutable uint32 releases = 0;
 };
 
+// 장면 World에 새 Level을 만들어 배치 둘(PrefabPlacement·SavePlacement)을 넣고 레벨 본문으로
+// 인코딩한다.
+bool EncodePlacedLevel(BodyScene& scene, LevelBodyEncodeResult& out) noexcept {
+    auto level = scene.world->CreateLevel("Placed");
+    if (!level) {
+        return false;
+    }
+
+    InstancedStruct<> prefab;
+    InstancedStruct<> saved;
+    if (!prefab.Emplace<PrefabPlacement>(scene.types, scene.allocator) ||
+        !saved.Emplace<world_fixture::SavePlacement>(scene.types, scene.allocator)) {
+        return false;
+    }
+
+    // heap을 쓰는 필드(entityFrame·layerRevisions)도 채워 깊은 복사를 본다.
+    PrefabPlacement* placement = prefab.Get<PrefabPlacement>();
+    placement->instanceGuid = PlacedInstance;
+    ContentHash revision;
+    revision.bytes[0] = PlacedRevisionByte;
+    if (!placement->entityFrame.TryPushBack(PlacedOuterFrame) ||
+        !placement->entityFrame.TryPushBack(PlacedInstance) ||
+        !placement->layerRevisions.TryPushBack(revision)) {
+        return false;
+    }
+
+    world_fixture::SavePlacement* save = saved.Get<world_fixture::SavePlacement>();
+    save->instance = SavedInstance;
+    save->value = SavedValue;
+    Array<InstancedStruct<>> placements(scene.allocator);
+    if (!placements.TryPushBack(Move(prefab)) || !placements.TryPushBack(Move(saved)) ||
+        !scene.world->SetLevelPlacements(level.Value(), Move(placements))) {
+        return false;
+    }
+
+    return EncodeLevelBody(scene.allocator, scene.world->Objects(), scene.types,
+                           scene.world->Access(), level.Value(), LevelSaveConfig::Editor, out)
+        .IsOk();
+}
+
 } // namespace
 
 // 레벨 본문: Actor마다 entity Guid 접두로 모으고(필드·배열 원소·클래스 기본값 문구), 선언 subobject
@@ -421,6 +470,75 @@ TEST(WorldBodyTextGather_Errors) {
     CHECK(missing.Error() == ErrorCode::NotFound);
     CHECK(none.texts.IsEmpty());
     CHECK(bareModules.Unregister().IsOk());
+}
+
+// 레벨 배치 꺼내기(Docs/Design/Localization 7.3절 "LZ5c3d2d 구현 규칙" d2d1): levelPlacements를
+// 주면 Level 배치 둘(PrefabPlacement·SavePlacement)이 같은 차례·값으로 깊은 복사되고(앞 내용은
+// 지워진다) 임시 Registry가 닫힌 뒤에도 산다. 배치 없는 레벨은 빈 배열, null이면 손대지 않음,
+// Prefab 종류에 주면 InvalidArgument(바꾸지 않는다).
+TEST(WorldBodyTextGather_LevelPlacements) {
+    BodyScene scene;
+    REQUIRE(scene.ready);
+    LevelBodyEncodeResult placed(scene.allocator);
+    REQUIRE(EncodePlacedLevel(scene, placed));
+
+    // 시험 끝에 scene보다 먼저 사라진다(원소가 scene.types의 TypeLease를 쥔다).
+    Array<InstancedStruct<>> placements(scene.allocator);
+    InstancedStruct<> stale;
+    REQUIRE(stale.Emplace<world_fixture::SavePlacement>(scene.types, scene.allocator));
+    REQUIRE(placements.TryPushBack(Move(stale)));
+
+    WorldBodyTextInput input = scene.Input();
+    input.bytes = placed.bytes.View();
+    input.tables =
+        WorldBodyTables{placed.description.types.View(), placed.description.subobjects.View()};
+    input.levelPlacements = &placements;
+    AssetTextGatherResult gathered;
+    REQUIRE(GatherWorldBodyTexts(input, gathered));
+    CHECK(gathered.texts.IsEmpty());
+    REQUIRE(placements.Size() == 2);
+    const PrefabPlacement* prefab = placements[0].Get<PrefabPlacement>();
+    REQUIRE(prefab != nullptr);
+    CHECK(prefab->instanceGuid == PlacedInstance);
+    REQUIRE(prefab->entityFrame.Size() == 2);
+    CHECK(prefab->entityFrame[0] == PlacedOuterFrame);
+    CHECK(prefab->entityFrame[1] == PlacedInstance);
+    REQUIRE(prefab->layerRevisions.Size() == 1);
+    CHECK(prefab->layerRevisions[0].bytes[0] == PlacedRevisionByte);
+    // 원소와 그 안의 heap 내용은 배열의 allocator에 있다(임시 Registry가 닫힌 뒤에도 산다).
+    CHECK(placements[0].GetAllocator() == &scene.allocator);
+    CHECK(placements[1].GetAllocator() == &scene.allocator);
+    const world_fixture::SavePlacement* save = placements[1].Get<world_fixture::SavePlacement>();
+    REQUIRE(save != nullptr);
+    CHECK(save->instance == SavedInstance);
+    CHECK(save->value == SavedValue);
+
+    // 배치 없는 레벨(장면 본문): 앞 내용이 지워진 빈 배열이고 문구는 그대로 모인다.
+    WorldBodyTextInput empty = scene.Input();
+    empty.levelPlacements = &placements;
+    AssetTextGatherResult texts;
+    REQUIRE(GatherWorldBodyTexts(empty, texts));
+    CHECK(placements.IsEmpty());
+    CHECK(!texts.texts.IsEmpty());
+
+    // null이면 손대지 않는다(배치 있는 레벨이어도).
+    InstancedStruct<> kept;
+    REQUIRE(kept.Emplace<world_fixture::SavePlacement>(scene.types, scene.allocator));
+    REQUIRE(placements.TryPushBack(Move(kept)));
+    WorldBodyTextInput untouched = input;
+    untouched.levelPlacements = nullptr;
+    AssetTextGatherResult again;
+    REQUIRE(GatherWorldBodyTexts(untouched, again));
+    REQUIRE(placements.Size() == 1);
+    CHECK(placements[0].Get<world_fixture::SavePlacement>() != nullptr);
+
+    WorldBodyTextInput prefabKind = scene.PrefabInput();
+    prefabKind.levelPlacements = &placements;
+    AssetTextGatherResult none;
+    auto refused = GatherWorldBodyTexts(prefabKind, none);
+    REQUIRE(!refused);
+    CHECK(refused.Error() == ErrorCode::InvalidArgument);
+    CHECK(placements.Size() == 1);
 }
 
 } // namespace world_body_text_gather_tests_file

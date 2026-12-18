@@ -415,6 +415,15 @@ inline constexpr uint32 TickHookCount = 3;
 inline constexpr uint8 TickHookFunctionFirst = 3;
 } // namespace detail
 
+// Level이 World에 들어오거나 나가는 때다(World::AddLevelListener — Docs/Design/Ignis 14.6.6절).
+enum class LevelChange : uint8 {
+    // 편입이 확정된 뒤·Actor 시작 앞이다(내비게이션 OnLevelAdopting과 같은 자리 — 컴포넌트 등록
+    // 전).
+    Adopted,
+    // Level 파괴 요청의 첫 번째 때·Actor 파괴를 큐에 넣기 전이다(OnLevelRemoving과 같은 자리).
+    Removing,
+};
+
 // 레벨 편입 옵션이다(World::AdoptLevel — Docs/Design/LevelPackage/06-World.ko.md 6.6·6.8절).
 struct LevelAdoptOptions {
     // 레벨 인스턴스 Guid다. 비면 단독 편입이다(WE-D15 — Actor의 World 안 Entity ID가
@@ -445,6 +454,10 @@ struct LevelAdoptOptions {
     // 반드시 불러야 한다 — 부르지 않으면 레벨 스크립트는 Level과 함께 지워질 때까지 Constructed로
     // 남는다(hook·Tick 없음, 보호는 된다).
     bool deferLevelScript = false;
+    // 레벨 조명 자료 에셋의 AssetId다(Docs/Design/Ignis 14.6.6절 — 비면 없음, UE
+    // ULevel::MapBuildData). World는 형식을 모르고 Level 레코드에 두어
+    // World::GetLevelLightingData로 돌려주기만 한다(로드는 조명 등록부가 한다).
+    AssetId lightingData{};
 };
 
 // 레벨 편입 결과다(World::AdoptLevel — Docs/Design/EngineRuntime 29절).

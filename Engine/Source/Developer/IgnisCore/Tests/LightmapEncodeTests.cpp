@@ -39,6 +39,9 @@ constexpr float MaximumRelativeWidth = 0.2f;
 // 시험 texel 밝기 범위(L)다. LQ add 하한(0.01)이 걸리지 않도록 어두운 쪽을 띄운다.
 constexpr float MinimumLuminance = 0.05f;
 constexpr float MaximumLuminance = 20.0f;
+// 매우 밝은 texel 범위다(13.2절 경계 입력 — LQ가 담는 상한 2^8 아래).
+constexpr float BrightMinimumLuminance = 50.0f;
+constexpr float BrightMaximumLuminance = 200.0f;
 
 bool Near(float actual, float expected) noexcept {
     const float bound = math::Max(AbsoluteSlack, math::Abs(expected) * RelativeSlack);
@@ -82,12 +85,13 @@ struct Interval {
     }
 };
 
-// 색 비율이 [0.7, 1.3]이고 밝기가 [MinimumLuminance, MaximumLuminance](로그 고르게)인 색이다.
-Vec3 RandomColor(RandomStream& random) noexcept {
+// 색 비율이 [0.7, 1.3]이고 밝기가 [minimum, maximum](로그 고르게)인 색이다.
+Vec3 RandomColor(RandomStream& random, float minimum = MinimumLuminance,
+                 float maximum = MaximumLuminance) noexcept {
     const Vec3 tint(random.NextFloatInRange(0.7f, 1.3f), random.NextFloatInRange(0.7f, 1.3f),
                     random.NextFloatInRange(0.7f, 1.3f));
-    const float logMinimum = platform::PlatformMath::Log2(MinimumLuminance);
-    const float logMaximum = platform::PlatformMath::Log2(MaximumLuminance);
+    const float logMinimum = platform::PlatformMath::Log2(minimum);
+    const float logMaximum = platform::PlatformMath::Log2(maximum);
     const float target =
         platform::PlatformMath::Pow(2.0f, random.NextFloatInRange(logMinimum, logMaximum));
     const float scale = target / Luminance(tint);
@@ -99,11 +103,12 @@ Vec3 RandomDirection(RandomStream& random) noexcept {
                 random.NextFloatInRange(-0.1f, 0.1f));
 }
 
-ignis::LightmapTexelValue RandomTexel(RandomStream& random) noexcept {
+ignis::LightmapTexelValue RandomTexel(RandomStream& random, float minimum = MinimumLuminance,
+                                      float maximum = MaximumLuminance) noexcept {
     ignis::LightmapTexelValue texel;
-    texel.coefficients[LightmapHqCoefficientIndex] = RandomColor(random);
+    texel.coefficients[LightmapHqCoefficientIndex] = RandomColor(random, minimum, maximum);
     texel.coefficients[LightmapHqCoefficientIndex + 1] = RandomDirection(random);
-    texel.coefficients[LightmapLqCoefficientIndex] = RandomColor(random);
+    texel.coefficients[LightmapLqCoefficientIndex] = RandomColor(random, minimum, maximum);
     texel.coefficients[LightmapLqCoefficientIndex + 1] = RandomDirection(random);
     texel.skyOcclusion = Vec3(0.0f, 0.0f, random.NextFloatInRange(0.1f, 1.0f));
     texel.aoMaterialMask = random.NextFloatInRange(0.0f, 1.0f);
@@ -284,11 +289,14 @@ TEST(IgnisCore_ConvertLightmapTexelGuardsZeroLuma) {
 }
 
 // 고정 seed texel을 양자화하고 디코딩한 빛이 반 단계 구간 안이다(HQ·LQ, 법선 넷).
-TEST(IgnisCore_QuantizeLightmapRoundTripsThroughDecode) {
+namespace {
+
+// 밝기 [minimum, maximum]의 덮인 texel들을 양자화·디코딩해 HQ·LQ가 양자화 구간 안인지 본다.
+void CheckQuantizedRoundTrip(float minimum, float maximum) noexcept {
     RandomStream random(EncodeTestSeed);
     ignis::LightmapTexelValue texels[EncodeTestTexels];
     for (ignis::LightmapTexelValue& texel : texels) {
-        texel = RandomTexel(random);
+        texel = RandomTexel(random, minimum, maximum);
     }
 
     ignis::QuantizedLightmapTexel quantized[EncodeTestTexels];
@@ -335,6 +343,17 @@ TEST(IgnisCore_QuantizeLightmapRoundTripsThroughDecode) {
             }
         }
     }
+}
+
+} // namespace
+
+TEST(IgnisCore_QuantizeLightmapRoundTripsThroughDecode) {
+    CheckQuantizedRoundTrip(MinimumLuminance, MaximumLuminance);
+}
+
+// 매우 밝은 덮인 texel도 같은 구간 안이다(13.2절 경계 입력 — 리뷰 반영).
+TEST(IgnisCore_QuantizeLightmapRoundTripsBrightTexels) {
+    CheckQuantizedRoundTrip(BrightMinimumLuminance, BrightMaximumLuminance);
 }
 
 // 같은 입력은 같은 byte·범위다(결정적).

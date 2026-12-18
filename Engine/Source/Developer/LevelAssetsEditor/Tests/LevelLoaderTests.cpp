@@ -9,6 +9,9 @@
 #include <Base/Compiler.h>
 #include <Config/Tests/ConfigTestSupport.h>
 #include <ContentHashing/ContentHasher.h>
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
+#include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelAssetsModule.h>
@@ -52,6 +55,11 @@ constexpr uint32 LoadedActors = LevelActors + 1;
 // 쿠킹 색인에 없는 에셋이다(저장 때 없던 대상 — 의존 목록 밖 Soft 값).
 constexpr uint64 MissingAssetId = 5399;
 constexpr Guid InstanceGuid{0x1e5e1000aa000000ull, 0x77};
+// 쿠킹 색인에 없는 레벨 조명 자료다(Docs/Design/Ignis 14.6.7절 — 읽지 못한다).
+constexpr uint64 MissingLightingId = 5398;
+// 레벨 요청 하나가 끝날 때까지 돌리는 진행 횟수의 상한이다(단계마다 한 번 — 시간에 기대지
+// 않는다).
+constexpr uint32 LoadRounds = 8;
 
 struct LevelFields {
     BulkDataRef body{};
@@ -62,6 +70,8 @@ struct LevelFields {
     BulkDataRef navigation{};
     // componentData 행이다(키 순 — 07-ComponentData.ko.md 7.2절).
     Span<const LevelComponentData> componentData{};
+    // lightingData 대상이다(비면 없음 — Docs/Design/Ignis 14.6.7절).
+    AssetId lighting{};
 };
 
 Result<void> WriteFields(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -104,6 +114,12 @@ Result<void> WriteFields(ObjectRegistry& registry, const ObjectAccessContext& ac
 
         if (auto pushed = level.componentData.TryPushBack(Move(copy)); !pushed) {
             return pushed;
+        }
+    }
+
+    if (!fields.lighting.IsNull()) {
+        if (auto assigned = level.lightingData.TryAssign(fields.lighting, ""); !assigned) {
+            return assigned;
         }
     }
 
@@ -186,6 +202,8 @@ struct CookSetup {
     // 참이면 편집 World 설정 클래스가 EditorNoteWorldSettings이고 Level의 것에 editorNote =
     // EditorNoteValue·gameValue = GameNoteValue를 둔다(쿠킹이 EditorOnly 필드를 빼는지 — WT2).
     bool editorNoteSettings = false;
+    // 비지 않으면 LevelAsset.lightingData 대상이다(Docs/Design/Ignis 14.6.7절).
+    AssetId lightingData{};
 };
 
 constexpr int32 EditorNoteValue = 7;
@@ -433,6 +451,7 @@ bool CookLevel(AssetEnv& env, const CookSetup& setup, Array<uint8>& package, Arr
 
     auto staged = set.StageBulk(FixedId(LevelId), Move(editor.bytes));
     LevelFields fields{staged ? staged.Value() : BulkDataRef{}, &editor, base};
+    fields.lighting = setup.lightingData;
     if (!setup.navigation.IsEmpty()) {
         Array<uint8> navigation(env.allocator);
         if (!navigation.TryAppend(setup.navigation)) {
@@ -1363,6 +1382,104 @@ TEST(LevelLoader_DropsUnusableNavigationData) {
     REQUIRE(ticket);
     REQUIRE(scene.Run());
     CHECK(SameBytes(scene.navigation.adopted.View(), Span<const uint8>(bytes)));
+}
+
+namespace {
+
+// "Lighting data" Warning 수를 센다(Docs/Design/Ignis 14.6.7절).
+class LightingWarningCounter final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        constexpr char needle[] = "Lighting data";
+        const usize bytes = sizeof(needle) - 1;
+        const StringView text = event.message;
+        if (event.level != LogLevel::Warning) {
+            return Result<void>::Success();
+        }
+
+        for (usize start = 0; start + bytes <= text.ByteCount(); ++start) {
+            if (memcmp(text.Data() + start, needle, bytes) == 0) {
+                ++count;
+                break;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    uint32 count = 0;
+};
+
+// 시험 구간 동안 조명 자료 Warning을 센다(Manual 모드 — Pump로 받는다).
+struct LightingLogs {
+    LightingLogs() noexcept : logs(logAllocator, Config()), installed(logs) {
+        started = logs.Start().IsOk() && logs.AddSink(counter).IsOk();
+    }
+
+    static LogSystemConfig Config() noexcept {
+        LogSystemConfig config;
+        config.mode = LogMode::Manual;
+        config.globalMinimum = LogLevel::Debug;
+        return config;
+    }
+
+    uint32 Count() noexcept {
+        (void)logs.Pump();
+        return counter.count;
+    }
+
+    LightingWarningCounter counter;
+    SystemAllocator logAllocator;
+    LogSystem logs;
+    LogInstallScope installed;
+    bool started = false;
+};
+
+// record가 끝날 때까지(상한 LoadRounds) 장면을 진행한다.
+bool RunUntilLoaded(LevelLoadScene& scene, const LoadRecord& record) noexcept {
+    for (uint32 round = 0; round < LoadRounds && record.calls == 0; ++round) {
+        if (!scene.Run()) {
+            return false;
+        }
+    }
+
+    return record.calls != 0;
+}
+
+} // namespace
+
+// Docs/Design/Ignis 14.6.7절: 레벨 조명 자료를 읽지 못하면(쿠킹 색인에 없음) Warning 하나 뒤
+// 자료 없이 편입한다(레벨 적재는 실패하지 않는다 — 미구움으로 그린다). Level 인스턴스 편입은
+// 조명 자료를 요청하지 않는다(Warning 없음, id 빈 값). 자료가 있는 성공 경로(lease를 keepAlive에)는
+// 쿠킹 처리기가 생기는 IG1c가 쿠킹 패키지로 시험한다.
+TEST(LevelLoader_UnloadableLightingDataLoadsUnbuilt) {
+    AssetEnv env;
+    REQUIRE(RegisterTypes(env));
+    LightingLogs logs;
+    REQUIRE(logs.started);
+    LoadRecord record;
+    LevelLoadScene scene(env);
+    CookSetup setup{CookBulkCodec::None, true};
+    setup.lightingData = FixedId(MissingLightingId);
+    REQUIRE(scene.Start(setup));
+    auto ticket = scene.Request(record);
+    REQUIRE(ticket);
+    REQUIRE(RunUntilLoaded(scene, record));
+    CHECK(record.error == ErrorCode::None);
+    auto lighting = scene.world->GetLevelLightingData(record.level.Level());
+    CHECK(lighting && lighting.Value().IsNull());
+    CHECK(logs.Count() == 1u);
+    CHECK(scene.loader->UnloadLevel(Move(record.level)));
+
+    LoadRecord instanced;
+    auto second = scene.Request(instanced, InstanceGuid);
+    REQUIRE(second);
+    REQUIRE(RunUntilLoaded(scene, instanced));
+    CHECK(instanced.error == ErrorCode::None);
+    auto none = scene.world->GetLevelLightingData(instanced.level.Level());
+    CHECK(none && none.Value().IsNull());
+    CHECK(logs.Count() == 1u);
+    CHECK(scene.loader->UnloadLevel(Move(instanced.level)));
 }
 
 // 쿠킹 navigation 설정(NV5b2): 설정 문맥 없음 InvalidArgument, NavigationSettings 미등록 NotFound,
