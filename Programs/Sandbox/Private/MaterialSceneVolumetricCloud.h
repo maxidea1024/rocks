@@ -208,7 +208,11 @@ enum class VolumetricCloudSceneMode : rocks::uint8 {
     // holdout만 켠 run이다.
     CloudPropagate,
     CloudPropagateHoldout,
-    CloudHoldoutNoPropagate
+    CloudHoldoutNoPropagate,
+    // 장면 CL 물 위 구름(44.5f절 VC6j): 구름 run과 구름 없음 run의 가림 상자를 물 상자(M_Water —
+    // 굴절 없음)로 바꾼 run이다.
+    CloudWater,
+    NoCloudWater
 };
 
 // 장면 CL MSAA run의 요청 표본 수다(44.5f절 VC6g).
@@ -232,6 +236,14 @@ inline constexpr rocks::uint32 VolumetricCloudSkyAoSceneRunCount = 6;
 inline constexpr rocks::uint32 VolumetricCloudAerialSceneRunCount = 6;
 // 장면 CL 고품질 공중 원근 run 수다(44.5f절 VC6h1).
 inline constexpr rocks::uint32 VolumetricCloudHighQualitySceneRunCount = 2;
+// 장면 CL 물 위 구름 run 수와, 가림 상자가 물 상자인 run인가다(44.5f절 VC6j).
+inline constexpr rocks::uint32 VolumetricCloudWaterSceneRunCount = 2;
+
+constexpr bool VolumetricCloudSceneWater(VolumetricCloudSceneMode mode) noexcept {
+    return mode == VolumetricCloudSceneMode::CloudWater ||
+           mode == VolumetricCloudSceneMode::NoCloudWater;
+}
+
 // 장면 CL 구름 holdout run 수다(44.5f절 VC6i).
 inline constexpr rocks::uint32 VolumetricCloudHoldoutSceneRunCount = 3;
 
@@ -753,6 +765,15 @@ void CheckVolumetricCloudOnTranslucentScene(
 // 같다. 전파 끔 holdout run은 구름 run과 장면 색이 byte 같다.
 void CheckVolumetricCloudHoldoutScene(
     const VolumetricCloudSceneReadback (&runs)[VolumetricCloudHoldoutSceneRunCount],
+    const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount],
+    VolumetricCloudSceneCheck check) noexcept;
+
+// 장면 CL 물 위 구름 run 둘(44.5f절 VC6j — CloudWater·NoCloudWater)을 구름 없음·구름
+// run(cloudRuns 0·1)과 대조한다. 물 픽셀은 구름 없음 run의 색이 있는 픽셀이다. 물 픽셀 색은 두
+// run이 같고(구름이 물 위·물 없는 장면에 들지 않는다), 하늘 픽셀 색은 구름 run과 같으며, 물 픽셀
+// 위 추적 텍셀에 구름이 있다(1/2 깊이가 물을 뺀다).
+void CheckVolumetricCloudWaterScene(
+    const VolumetricCloudSceneReadback (&runs)[VolumetricCloudWaterSceneRunCount],
     const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount],
     VolumetricCloudSceneCheck check) noexcept;
 

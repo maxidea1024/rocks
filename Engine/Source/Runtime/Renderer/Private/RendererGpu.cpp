@@ -8697,6 +8697,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             skyConstants = skyBlock.Value();
         }
 
+        // 하늘 대기 pass 입력이다(44.5f절 VC6j — pass는 물 뒤에 더한다).
+        SkyAtmospherePassInputs skyPass;
+        bool skyPassWanted = false;
         if (drawMaterials && view.skyAtmosphere) {
             auto skyCopy = graph.Arena().TryNew<SharedConstantBindings>(bindings);
             if (!skyCopy) {
@@ -8756,7 +8759,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             skyAerialPerspective = viewLuts.Value().aerialPerspective;
             skyAerialPerspectiveSeparated = viewLuts.Value().aerialPerspectiveSeparated;
             if (view.skyAtmosphereMainPass) {
-                SkyAtmospherePassInputs skyInputs;
+                SkyAtmospherePassInputs& skyInputs = skyPass;
+                skyPassWanted = true;
                 skyInputs.sceneColor = output.sceneColor;
                 skyInputs.depth = depthAttachment;
                 skyInputs.sampleCount = viewSamples;
@@ -8769,11 +8773,6 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 skyInputs.renderSize = view.view.renderSize;
                 skyInputs.bindings = skyCopy.Value();
                 skyInputs.alphaBlend = SkyAtmosphereAlphaBlendFor(view.constants.viewFlags);
-                if (auto added =
-                        AddSkyAtmospherePass(graph, cache, *shaders_, skyAtmosphere_, skyInputs);
-                    !added) {
-                    return added;
-                }
             }
         }
 
@@ -9076,6 +9075,227 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             volumetricFogIntegrated = empty.Value();
         }
 
+        // 물 pass(32.13절 RS9d3a — UE RenderSingleLayerWater, 두 경로)다. 카메라가 물 위인 UE 순서다
+        // (44.5f절 VC6j — DeferredShadingRenderer.cpp:3881·:3911–3914): 볼륨 안개·구름 1/2 깊이
+        // 원본 뒤, 하늘 대기 pass·광선 축·height fog·구름 합성 앞이라 그것들이 물 깊이를 본다. 물
+        // 없는 장면 색·깊이를 복사해 물 셰이더가 scene 공급 칸으로 읽고, 물 pass가 장면
+        // 색(Deferred는 GBuffer A·B·C도)과 깊이를 쓴다. MSAA view는 아직 그리지 않는다(후속 — Error
+        // 한 번). 물 없는 깊이는 구름 1/2 깊이도 읽는다(UE는 물 앞에서 구름을 추적한다).
+        GraphTexture sceneDepthWithoutWater;
+        if (drawMaterials && !view.waterBatches.IsEmpty() && viewSamples > 1) {
+            if (!waterMsaaReported_) {
+                waterMsaaReported_ = true;
+                Log::Error(LogRenderer,
+                           "SingleLayerWater materials are not drawn in MSAA views yet "
+                           "(Renderer 32.13 RS9d3 follow-up, reported once)");
+            }
+        } else if (drawMaterials && !view.waterBatches.IsEmpty()) {
+            graphics::TextureDesc colorCopyDesc;
+            colorCopyDesc.width = depthDesc.width;
+            colorCopyDesc.height = depthDesc.height;
+            colorCopyDesc.format = RendererSceneColorFormat;
+            colorCopyDesc.usage = graphics::TextureUsage::RenderTarget;
+            auto colorCopy = graph.CreateTexture(colorCopyDesc, "SceneColorWithoutWater");
+            if (!colorCopy) {
+                return Result<void>::Failure(colorCopy.Error());
+            }
+
+            // 깊이는 2-plane 형식이라 CopyTexture가 받지 않는다 — 엔진 CopyDepthToColorPixel로
+            // R32Float에 옮긴다(장면 깊이 SRV와 같은 값).
+            auto depthCopy = AddDepthToColorCopyPass(
+                graph, cache, *shaders_, msaaResolve_, depthAttachment,
+                IntVec2(static_cast<int32>(depthDesc.width), static_cast<int32>(depthDesc.height)),
+                "SceneDepthWithoutWater");
+            if (!depthCopy) {
+                return Result<void>::Failure(depthCopy.Error());
+            }
+
+            const GraphTexture colorSource = output.sceneColor;
+            const GraphTexture colorTarget = colorCopy.Value();
+            const GraphTexture depthTarget = depthCopy.Value();
+            sceneDepthWithoutWater = depthTarget;
+            GraphPassAccesses copyAccesses(graph);
+            copyAccesses.Texture(colorSource, graphics::ResourceAccess::CopySource)
+                .Texture(colorTarget, graphics::ResourceAccess::CopyDestination);
+            if (auto added = graph.AddPass(
+                    SingleLayerWaterCopyPassName, GraphPassKind::Copy, GraphPassFlags::None,
+                    copyAccesses,
+                    [colorSource, colorTarget](GraphPassContext& pass) noexcept {
+                        auto color = pass.Commands().CopyTexture(pass.Texture(colorTarget),
+                                                                 pass.Texture(colorSource));
+                        if (!color) {
+                            Log::Error(LogRenderer,
+                                       "Renderer could not copy the scene color without water: "
+                                       "{Error}",
+                                       ErrorCodeName(color.Error()));
+                        }
+                    });
+                !added) {
+                return Result<void>::Failure(added.Error());
+            }
+
+            GraphPassAccesses waterAccesses(graph);
+            auto waterDraws = recordMaterialDraws(
+                MeshPass::SingleLayerWater, view.waterBatches.View(), waterAccesses, deferred);
+            MeshPassParameters* waterParameters = graph.AllocateParameters<MeshPassParameters>();
+            auto waterFailures = graph.Arena().TryNew<PassFailures>();
+            if (!waterDraws || waterParameters == nullptr || !waterFailures) {
+                return Result<void>::Failure(!waterDraws ? waterDraws.Error()
+                                                         : ErrorCode::OutOfMemory);
+            }
+
+            *waterParameters = *parameters;
+            GraphTexture waterCloudShadowMaps[VolumetricCloudShadowMaxLights];
+            waterParameters->forwardLight.lightData.view = lightGridOutput.lightDataView;
+            waterParameters->forwardLight.lightGrid.view = lightGridOutput.gridView;
+            waterParameters->forwardLight.shadowAtlas.texture = sampledAtlas;
+            waterParameters->forwardLight.skyLightCube.texture = sky.cube;
+            waterParameters->forwardLight.skyLightCube.sampler =
+                SamplerOverride::Of(SkyLightCubeSampler());
+            waterParameters->forwardLight.skyIrradiance.texture = sky.irradiance;
+            waterParameters->forwardLight.reflectionCubeArray.texture = reflectionArray;
+            waterParameters->forwardLight.reflectionCubeArray.sampler =
+                SamplerOverride::Of(SkyLightCubeSampler());
+            // 물은 화면 AO를 곱하지 않는다(흰 자리 — 반투명과 같다).
+            waterParameters->forwardLight.indirectOcclusion.texture = aoWhite;
+            // 물·투명은 voxel 확산 GI가 없다(VC7 — 검은 자리).
+            waterParameters->forwardLight.indirectIrradiance.texture = irradianceBlack;
+            waterAccesses.Texture(irradianceBlack, graphics::ResourceAccess::SrvGraphics);
+            waterParameters->forwardLight.subsurfaceProfileAtlas.texture = subsurfaceAtlas;
+            waterParameters->forwardLight.lightProfileAtlas.texture = sky.lightProfileAtlas;
+            waterParameters->forwardLight.lightProfileAtlas.sampler =
+                SamplerOverride::Of(LightProfileAtlasSampler());
+            waterParameters->forwardLight.rectLightAtlas.texture = rectLightAtlas;
+            waterParameters->forwardLight.rectLightAtlas.sampler =
+                SamplerOverride::Of(RectLightAtlasSampler());
+            // 물 EnvBRDF 테이블(UE BasePassPixelShader.usf:46)다.
+            waterParameters->forwardLight.preintegratedGf.texture = sky.preintegratedGf;
+            // 대표 directional 광원의 정점 구름 그림자(44.5d절 VC4b3b — 마커가 꺼져 있으면 VS가
+            // 읽지 않는다)다.
+            if (auto sampled = sampledCloudShadowMaps(waterCloudShadowMaps); !sampled) {
+                return sampled;
+            }
+
+            waterParameters->cloudShadowMaps.map0.texture = waterCloudShadowMaps[0];
+            waterParameters->cloudShadowMaps.map0.sampler =
+                SamplerOverride::Of(VolumetricCloudSampler());
+            waterParameters->cloudShadowMaps.map1.texture = waterCloudShadowMaps[1];
+            waterParameters->cloudShadowMaps.map1.sampler =
+                SamplerOverride::Of(VolumetricCloudSampler());
+            waterAccesses.Texture(waterCloudShadowMaps[0], graphics::ResourceAccess::SrvGraphics);
+            if (waterCloudShadowMaps[1] != waterCloudShadowMaps[0]) {
+                waterAccesses.Texture(waterCloudShadowMaps[1],
+                                      graphics::ResourceAccess::SrvGraphics);
+            }
+
+            // 물 없는 장면(정수 Load — 색은 RGBA16Float 그대로, 부호화 복사본이 아니다)이다.
+            waterParameters->sceneDepth.texture = depthTarget;
+            waterParameters->sceneColorCopy.texture = colorTarget;
+            waterParameters->sceneColorCopy.sampler = SamplerOverride::Of(SceneColorCopySampler());
+            GraphColorTarget waterColor;
+            waterColor.texture = output.sceneColor;
+            waterColor.load = GraphLoadAction::Load;
+            waterAccesses.ColorTarget(waterColor);
+            if (deferred) {
+                for (GraphTexture gbufferTarget :
+                     {output.gbufferA, output.gbufferB, output.gbufferC}) {
+                    GraphColorTarget target;
+                    target.texture = gbufferTarget;
+                    target.load = GraphLoadAction::Load;
+                    waterAccesses.ColorTarget(target);
+                }
+            }
+
+            GraphDepthTarget waterDepth;
+            waterDepth.texture = depthAttachment;
+            waterDepth.depthLoad = GraphLoadAction::Load;
+            waterDepth.stencilLoad = GraphLoadAction::Load;
+            waterAccesses.DepthTarget(waterDepth)
+                .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(parameters->sceneResources.instanceIndices.view,
+                            graphics::ResourceAccess::SrvGraphics)
+                .BufferView(lightGridOutput.lightDataView, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(lightGridOutput.gridView, graphics::ResourceAccess::SrvGraphics)
+                .Texture(sampledAtlas, graphics::ResourceAccess::SrvGraphics)
+                .Texture(sky.cube, graphics::ResourceAccess::SrvGraphics)
+                .Texture(sky.irradiance, graphics::ResourceAccess::SrvGraphics)
+                .Texture(reflectionArray, graphics::ResourceAccess::SrvGraphics)
+                .Texture(aoWhite, graphics::ResourceAccess::SrvGraphics)
+                .Texture(subsurfaceAtlas, graphics::ResourceAccess::SrvGraphics)
+                .Texture(sky.preintegratedGf, graphics::ResourceAccess::SrvGraphics)
+                .Texture(sky.lightProfileAtlas, graphics::ResourceAccess::SrvGraphics)
+                .Texture(rectLightAtlas, graphics::ResourceAccess::SrvGraphics)
+                .Texture(colorTarget, graphics::ResourceAccess::SrvGraphics)
+                .Texture(depthTarget, graphics::ResourceAccess::SrvGraphics);
+            MeshPassRecord waterRecord = record;
+            waterRecord.parameters = waterParameters;
+            waterRecord.draws = waterDraws.Value();
+            waterRecord.failures = waterFailures.Value();
+            waterRecord.passLabel = "single layer water pass";
+            if (auto added = graph.AddPass(SingleLayerWaterPassName, GraphPassKind::Raster,
+                                           GraphPassFlags::None, waterAccesses,
+                                           [waterRecord](GraphPassContext& pass) noexcept {
+                                               ExecuteMeshPass(pass, waterRecord);
+                                           });
+                !added) {
+                return Result<void>::Failure(added.Error());
+            }
+
+            // Deferred 반사 합성(32.13절 RS9d3c — UE RenderSingleLayerWaterReflections, Forward+는
+            // 물 pass가 반사를 더했다)이다.
+            if (deferred && !waterCompositeOpen_) {
+                if (!waterCompositeMissingReported_) {
+                    waterCompositeMissingReported_ = true;
+                    Log::Error(
+                        LogRenderer,
+                        "SingleLayerWaterCompositePixel is missing from the engine shader set "
+                        "(recook the engine shaders); Deferred water has no reflection "
+                        "(reported once)");
+                }
+            } else if (deferred) {
+                DeferredLightingInputs lighting;
+                lighting.sceneColor = output.sceneColor;
+                lighting.depth = depth.Value();
+                lighting.gbufferA = output.gbufferA;
+                lighting.gbufferB = output.gbufferB;
+                lighting.gbufferC = output.gbufferC;
+                lighting.screenAmbientOcclusion = screenAo;
+                lighting.screenIndirectIrradiance = viewIrradiance;
+                lighting.screenVoxelSpecular = viewSpecular;
+                lighting.lightData = lightGridOutput.lightDataView;
+                lighting.lightGrid = lightGridOutput.gridView;
+                lighting.shadowAtlas = sampledAtlas;
+                lighting.skyLightCube = sky.cube;
+                lighting.skyIrradiance = sky.irradiance;
+                lighting.preintegratedGf = sky.preintegratedGf;
+                lighting.lightProfileAtlas = sky.lightProfileAtlas;
+                lighting.rectLightAtlas = rectLightAtlas;
+                lighting.reflectionCubeArray = reflectionArray;
+                lighting.subsurfaceProfileAtlas = subsurfaceAtlas;
+                lighting.viewRectMin = view.view.viewRectMin;
+                lighting.renderSize = view.view.renderSize;
+                lighting.bindings = &bindings;
+                if (auto added = AddSingleLayerWaterCompositePass(
+                        graph, cache, *shaders_, waterComposite_, lighting, depthTarget);
+                    !added) {
+                    return added;
+                }
+            }
+        }
+
+        // 하늘 대기 pass(28.5절 RS5d2)는 물 뒤다(44.5f절 VC6j — UE RenderLightShaftSkyFogAndCloud가
+        // 물 뒤에 하늘을 그린다). 물 픽셀은 깊이가 있어 하늘을 받지 않는다.
+        if (skyPassWanted) {
+            if (auto added =
+                    AddSkyAtmospherePass(graph, cache, *shaders_, skyAtmosphere_, skyPass);
+                !added) {
+                return added;
+            }
+        }
+
         // 광선 축 가림(40.5g절 LS1b — UE RenderLightShaftOcclusion: 조명 뒤, 안개 pass 앞)이다.
         // capture view는 그리지 않는다. 가림이 없으면 안개 pass가 1×1 흰색을 읽는다.
         const bool captureView = view.skyLightCapture || view.reflectionCapture;
@@ -9200,7 +9420,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
-        // 볼륨 구름(44.5b절 VC2 — UE처럼 height fog 뒤·물 앞, 두 경로): 1/2 깊이 → 머티리얼 추적 →
+        // 볼륨 구름(44.5b절 VC2 — UE처럼 물·height fog 뒤, 두 경로 — 44.5f절 VC6j): 1/2 깊이 → 머티리얼 추적 →
         // 합성이다. 반사·sky capture view(44.5f절 VC6c2)와 직교 view(VC6e — UE는 직교에 볼륨 렌더
         // 타깃을 쓰지 않는다)는 직접 배치로 장면 색에 바로 추적한다(1/2 깊이·재구성·합성 없음).
         // MSAA view(VC6g)는 1/2 깊이·추적이 resolve 깊이를 읽고 합성이 표본마다 MSAA 깊이를
@@ -9317,8 +9537,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 // 해상도).
                 GraphTexture traceDepth = depth.Value();
                 if (!cloudDirect) {
+                    // 물 view는 물 없는 깊이로 1/2 깊이를 만든다(44.5f절 VC6j — UE는 물
+                    // 앞에서 추적하고 물 깊이로 합성한다).
+                    VolumetricCloudPassInputs halfDepthInputs = cloudInputs;
+                    if (!sceneDepthWithoutWater.IsNull()) {
+                        halfDepthInputs.sceneDepth = sceneDepthWithoutWater;
+                    }
+
                     auto halfDepth = AddVolumetricCloudDepthDownsamplePass(
-                        graph, cache, *shaders_, volumetricCloud_, cloudInputs);
+                        graph, cache, *shaders_, volumetricCloud_, halfDepthInputs);
                     if (!halfDepth) {
                         return Result<void>::Failure(halfDepth.Error());
                     }
@@ -9532,213 +9759,6 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
                     output.volumetricCloudColor = cloudTraced.color;
                     output.volumetricCloudDepth = cloudTraced.depth;
-                }
-            }
-        }
-
-        // 물 pass(32.13절 RS9d3a — UE RenderSingleLayerWater: 안개 뒤·반투명 앞, 두 경로)다. 물
-        // 없는 장면 색·깊이를 복사해 물 셰이더가 scene 공급 칸으로 읽고, 물 pass가 장면
-        // 색(Deferred는 GBuffer A·B·C도)과 깊이를 쓴다. MSAA view는 아직 그리지 않는다(후속 — Error
-        // 한 번).
-        if (drawMaterials && !view.waterBatches.IsEmpty() && viewSamples > 1) {
-            if (!waterMsaaReported_) {
-                waterMsaaReported_ = true;
-                Log::Error(LogRenderer,
-                           "SingleLayerWater materials are not drawn in MSAA views yet "
-                           "(Renderer 32.13 RS9d3 follow-up, reported once)");
-            }
-        } else if (drawMaterials && !view.waterBatches.IsEmpty()) {
-            graphics::TextureDesc colorCopyDesc;
-            colorCopyDesc.width = depthDesc.width;
-            colorCopyDesc.height = depthDesc.height;
-            colorCopyDesc.format = RendererSceneColorFormat;
-            colorCopyDesc.usage = graphics::TextureUsage::RenderTarget;
-            auto colorCopy = graph.CreateTexture(colorCopyDesc, "SceneColorWithoutWater");
-            if (!colorCopy) {
-                return Result<void>::Failure(colorCopy.Error());
-            }
-
-            // 깊이는 2-plane 형식이라 CopyTexture가 받지 않는다 — 엔진 CopyDepthToColorPixel로
-            // R32Float에 옮긴다(장면 깊이 SRV와 같은 값).
-            auto depthCopy = AddDepthToColorCopyPass(
-                graph, cache, *shaders_, msaaResolve_, depthAttachment,
-                IntVec2(static_cast<int32>(depthDesc.width), static_cast<int32>(depthDesc.height)),
-                "SceneDepthWithoutWater");
-            if (!depthCopy) {
-                return Result<void>::Failure(depthCopy.Error());
-            }
-
-            const GraphTexture colorSource = output.sceneColor;
-            const GraphTexture colorTarget = colorCopy.Value();
-            const GraphTexture depthTarget = depthCopy.Value();
-            GraphPassAccesses copyAccesses(graph);
-            copyAccesses.Texture(colorSource, graphics::ResourceAccess::CopySource)
-                .Texture(colorTarget, graphics::ResourceAccess::CopyDestination);
-            if (auto added = graph.AddPass(
-                    SingleLayerWaterCopyPassName, GraphPassKind::Copy, GraphPassFlags::None,
-                    copyAccesses,
-                    [colorSource, colorTarget](GraphPassContext& pass) noexcept {
-                        auto color = pass.Commands().CopyTexture(pass.Texture(colorTarget),
-                                                                 pass.Texture(colorSource));
-                        if (!color) {
-                            Log::Error(LogRenderer,
-                                       "Renderer could not copy the scene color without water: "
-                                       "{Error}",
-                                       ErrorCodeName(color.Error()));
-                        }
-                    });
-                !added) {
-                return Result<void>::Failure(added.Error());
-            }
-
-            GraphPassAccesses waterAccesses(graph);
-            auto waterDraws = recordMaterialDraws(
-                MeshPass::SingleLayerWater, view.waterBatches.View(), waterAccesses, deferred);
-            MeshPassParameters* waterParameters = graph.AllocateParameters<MeshPassParameters>();
-            auto waterFailures = graph.Arena().TryNew<PassFailures>();
-            if (!waterDraws || waterParameters == nullptr || !waterFailures) {
-                return Result<void>::Failure(!waterDraws ? waterDraws.Error()
-                                                         : ErrorCode::OutOfMemory);
-            }
-
-            *waterParameters = *parameters;
-            GraphTexture waterCloudShadowMaps[VolumetricCloudShadowMaxLights];
-            waterParameters->forwardLight.lightData.view = lightGridOutput.lightDataView;
-            waterParameters->forwardLight.lightGrid.view = lightGridOutput.gridView;
-            waterParameters->forwardLight.shadowAtlas.texture = sampledAtlas;
-            waterParameters->forwardLight.skyLightCube.texture = sky.cube;
-            waterParameters->forwardLight.skyLightCube.sampler =
-                SamplerOverride::Of(SkyLightCubeSampler());
-            waterParameters->forwardLight.skyIrradiance.texture = sky.irradiance;
-            waterParameters->forwardLight.reflectionCubeArray.texture = reflectionArray;
-            waterParameters->forwardLight.reflectionCubeArray.sampler =
-                SamplerOverride::Of(SkyLightCubeSampler());
-            // 물은 화면 AO를 곱하지 않는다(흰 자리 — 반투명과 같다).
-            waterParameters->forwardLight.indirectOcclusion.texture = aoWhite;
-            // 물·투명은 voxel 확산 GI가 없다(VC7 — 검은 자리).
-            waterParameters->forwardLight.indirectIrradiance.texture = irradianceBlack;
-            waterAccesses.Texture(irradianceBlack, graphics::ResourceAccess::SrvGraphics);
-            waterParameters->forwardLight.subsurfaceProfileAtlas.texture = subsurfaceAtlas;
-            waterParameters->forwardLight.lightProfileAtlas.texture = sky.lightProfileAtlas;
-            waterParameters->forwardLight.lightProfileAtlas.sampler =
-                SamplerOverride::Of(LightProfileAtlasSampler());
-            waterParameters->forwardLight.rectLightAtlas.texture = rectLightAtlas;
-            waterParameters->forwardLight.rectLightAtlas.sampler =
-                SamplerOverride::Of(RectLightAtlasSampler());
-            // 물 EnvBRDF 테이블(UE BasePassPixelShader.usf:46)다.
-            waterParameters->forwardLight.preintegratedGf.texture = sky.preintegratedGf;
-            // 대표 directional 광원의 정점 구름 그림자(44.5d절 VC4b3b — 마커가 꺼져 있으면 VS가
-            // 읽지 않는다)다.
-            if (auto sampled = sampledCloudShadowMaps(waterCloudShadowMaps); !sampled) {
-                return sampled;
-            }
-
-            waterParameters->cloudShadowMaps.map0.texture = waterCloudShadowMaps[0];
-            waterParameters->cloudShadowMaps.map0.sampler =
-                SamplerOverride::Of(VolumetricCloudSampler());
-            waterParameters->cloudShadowMaps.map1.texture = waterCloudShadowMaps[1];
-            waterParameters->cloudShadowMaps.map1.sampler =
-                SamplerOverride::Of(VolumetricCloudSampler());
-            waterAccesses.Texture(waterCloudShadowMaps[0], graphics::ResourceAccess::SrvGraphics);
-            if (waterCloudShadowMaps[1] != waterCloudShadowMaps[0]) {
-                waterAccesses.Texture(waterCloudShadowMaps[1],
-                                      graphics::ResourceAccess::SrvGraphics);
-            }
-
-            // 물 없는 장면(정수 Load — 색은 RGBA16Float 그대로, 부호화 복사본이 아니다)이다.
-            waterParameters->sceneDepth.texture = depthTarget;
-            waterParameters->sceneColorCopy.texture = colorTarget;
-            waterParameters->sceneColorCopy.sampler = SamplerOverride::Of(SceneColorCopySampler());
-            GraphColorTarget waterColor;
-            waterColor.texture = output.sceneColor;
-            waterColor.load = GraphLoadAction::Load;
-            waterAccesses.ColorTarget(waterColor);
-            if (deferred) {
-                for (GraphTexture gbufferTarget :
-                     {output.gbufferA, output.gbufferB, output.gbufferC}) {
-                    GraphColorTarget target;
-                    target.texture = gbufferTarget;
-                    target.load = GraphLoadAction::Load;
-                    waterAccesses.ColorTarget(target);
-                }
-            }
-
-            GraphDepthTarget waterDepth;
-            waterDepth.texture = depthAttachment;
-            waterDepth.depthLoad = GraphLoadAction::Load;
-            waterDepth.stencilLoad = GraphLoadAction::Load;
-            waterAccesses.DepthTarget(waterDepth)
-                .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
-                .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
-                .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
-                .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
-                .BufferView(parameters->sceneResources.instanceIndices.view,
-                            graphics::ResourceAccess::SrvGraphics)
-                .BufferView(lightGridOutput.lightDataView, graphics::ResourceAccess::SrvGraphics)
-                .BufferView(lightGridOutput.gridView, graphics::ResourceAccess::SrvGraphics)
-                .Texture(sampledAtlas, graphics::ResourceAccess::SrvGraphics)
-                .Texture(sky.cube, graphics::ResourceAccess::SrvGraphics)
-                .Texture(sky.irradiance, graphics::ResourceAccess::SrvGraphics)
-                .Texture(reflectionArray, graphics::ResourceAccess::SrvGraphics)
-                .Texture(aoWhite, graphics::ResourceAccess::SrvGraphics)
-                .Texture(subsurfaceAtlas, graphics::ResourceAccess::SrvGraphics)
-                .Texture(sky.preintegratedGf, graphics::ResourceAccess::SrvGraphics)
-                .Texture(sky.lightProfileAtlas, graphics::ResourceAccess::SrvGraphics)
-                .Texture(rectLightAtlas, graphics::ResourceAccess::SrvGraphics)
-                .Texture(colorTarget, graphics::ResourceAccess::SrvGraphics)
-                .Texture(depthTarget, graphics::ResourceAccess::SrvGraphics);
-            MeshPassRecord waterRecord = record;
-            waterRecord.parameters = waterParameters;
-            waterRecord.draws = waterDraws.Value();
-            waterRecord.failures = waterFailures.Value();
-            waterRecord.passLabel = "single layer water pass";
-            if (auto added = graph.AddPass(SingleLayerWaterPassName, GraphPassKind::Raster,
-                                           GraphPassFlags::None, waterAccesses,
-                                           [waterRecord](GraphPassContext& pass) noexcept {
-                                               ExecuteMeshPass(pass, waterRecord);
-                                           });
-                !added) {
-                return Result<void>::Failure(added.Error());
-            }
-
-            // Deferred 반사 합성(32.13절 RS9d3c — UE RenderSingleLayerWaterReflections, Forward+는
-            // 물 pass가 반사를 더했다)이다.
-            if (deferred && !waterCompositeOpen_) {
-                if (!waterCompositeMissingReported_) {
-                    waterCompositeMissingReported_ = true;
-                    Log::Error(
-                        LogRenderer,
-                        "SingleLayerWaterCompositePixel is missing from the engine shader set "
-                        "(recook the engine shaders); Deferred water has no reflection "
-                        "(reported once)");
-                }
-            } else if (deferred) {
-                DeferredLightingInputs lighting;
-                lighting.sceneColor = output.sceneColor;
-                lighting.depth = depth.Value();
-                lighting.gbufferA = output.gbufferA;
-                lighting.gbufferB = output.gbufferB;
-                lighting.gbufferC = output.gbufferC;
-                lighting.screenAmbientOcclusion = screenAo;
-                lighting.screenIndirectIrradiance = viewIrradiance;
-                lighting.screenVoxelSpecular = viewSpecular;
-                lighting.lightData = lightGridOutput.lightDataView;
-                lighting.lightGrid = lightGridOutput.gridView;
-                lighting.shadowAtlas = sampledAtlas;
-                lighting.skyLightCube = sky.cube;
-                lighting.skyIrradiance = sky.irradiance;
-                lighting.preintegratedGf = sky.preintegratedGf;
-                lighting.lightProfileAtlas = sky.lightProfileAtlas;
-                lighting.rectLightAtlas = rectLightAtlas;
-                lighting.reflectionCubeArray = reflectionArray;
-                lighting.subsurfaceProfileAtlas = subsurfaceAtlas;
-                lighting.viewRectMin = view.view.viewRectMin;
-                lighting.renderSize = view.view.renderSize;
-                lighting.bindings = &bindings;
-                if (auto added = AddSingleLayerWaterCompositePass(
-                        graph, cache, *shaders_, waterComposite_, lighting, depthTarget);
-                    !added) {
-                    return added;
                 }
             }
         }

@@ -613,6 +613,7 @@ bool VolumetricCloudSceneFog(VolumetricCloudSceneMode mode) noexcept {
 
 bool VolumetricCloudSceneWithoutCloud(VolumetricCloudSceneMode mode) noexcept {
     return mode == VolumetricCloudSceneMode::NoCloud ||
+           mode == VolumetricCloudSceneMode::NoCloudWater ||
            mode == VolumetricCloudSceneMode::NoCloudFog ||
            mode == VolumetricCloudSceneMode::NoCloudVolumetricFog ||
            mode == VolumetricCloudSceneMode::NoCloudLocalFogInto ||

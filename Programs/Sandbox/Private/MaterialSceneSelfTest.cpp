@@ -6967,6 +6967,11 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
                               : TestMaterial::TranslucentContactOff;
     }
 
+    // 물 위 구름 run(44.5f절 VC6j)은 가림 상자가 물 상자다.
+    if (VolumetricCloudSceneWater(mode)) {
+        boxTestMaterial = TestMaterial::Water;
+    }
+
     // 반투명 위 구름 run(44.5f절 VC6h2)은 가림 상자 대신 구름 층 위 반투명 판이다.
     const bool cloudOnTranslucent = VolumetricCloudSceneOnTranslucent(mode);
     if (cloudOnTranslucent) {
@@ -16549,6 +16554,20 @@ RunVolumetricCloudOnTranslucentScenes(const VolumetricCloudSceneTarget& target) 
     CheckVolumetricCloudOnTranslucentScene(runs, &Check);
 }
 
+// 장면 CL 물 위 구름 run 둘(44.5f절 VC6j)이다. cloudRuns는 구름 없음·구름 run이 든 기본 묶음이다.
+ROCKS_NOINLINE void RunVolumetricCloudWaterScenes(
+    const VolumetricCloudSceneTarget& target,
+    const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount]) noexcept {
+    VolumetricCloudSceneReadback runs[] = {VolumetricCloudSceneReadback(target.allocator),
+                                           VolumetricCloudSceneReadback(target.allocator)};
+    const VolumetricCloudSceneMode modes[] = {VolumetricCloudSceneMode::CloudWater,
+                                              VolumetricCloudSceneMode::NoCloudWater};
+    static_assert(sizeof(modes) / sizeof(modes[0]) == VolumetricCloudWaterSceneRunCount);
+    RunVolumetricCloudSceneModes(target, modes, runs);
+
+    CheckVolumetricCloudWaterScene(runs, cloudRuns, &Check);
+}
+
 // 장면 CL 구름 holdout run 셋(44.5f절 VC6i)이다. cloudRuns는 구름 없음·구름 run이 든 기본 묶음이다.
 ROCKS_NOINLINE void RunVolumetricCloudHoldoutScenes(
     const VolumetricCloudSceneTarget& target,
@@ -16913,6 +16932,7 @@ ROCKS_NOINLINE void RunVolumetricCloudScenes(graphics::Device& device, Allocator
     RunVolumetricCloudMsaaScenes(target, cloudRuns[1]);
     RunVolumetricCloudOnTranslucentScenes(target);
     RunVolumetricCloudHoldoutScenes(target, cloudRuns);
+    RunVolumetricCloudWaterScenes(target, cloudRuns);
 }
 
 // 장면 LF(지역 안개 볼륨 — 40.5e절 LFV1·40.5f절 LFV2·44.5f절 VC6c1): 볼륨 하나·겹침·우선순위·빈
