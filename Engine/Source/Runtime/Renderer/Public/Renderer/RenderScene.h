@@ -16,16 +16,17 @@
 #include <Renderer/ReflectionCaptureTable.h>
 #include <Renderer/RenderDecalTable.h>
 #include <Renderer/RenderLocalFogVolumeTable.h>
+#include <Renderer/RenderTerrainTable.h>
 #include <Renderer/RenderMaterialTable.h>
 
-// 렌더러 장면이다(Docs/Design/Renderer 22.3절, 4.2절). 렌더 lane 소유 SoA 표이고 행 =
+// 렌더러 장면이다(Docs/Design/Renderer 22.3절, 4.2절). 렌더 lane 소유 SoA 테이블이고 행 =
 // RenderInstanceId.slot.index다(빈 행은 살아 있지 않음). 장면 id마다 하나다(결정 RA2).
 //
 // 적용(ApplyInstanceChanges)은 23.4절 순서의 인스턴스 부분이다: 제거 → 추가 → 변환 갱신 → 플래그
-// 갱신 → 머티리얼 배정, 각 목록은 순서대로. 메시·머티리얼 추가·제거는 렌더러가 앞뒤에서 표에 한다.
-// 계약 위반(없는 id·다른 generation, 살아 있는 index의 추가, 없는 메시, 유한하지 않은 행렬, 잘못된
-// kind, section 머티리얼 수가 메시 section 수와 다름, 살아 있지 않은 머티리얼, 범위 밖 section)은
-// 그 명령만 무시하고 Log Error다.
+// 갱신 → 머티리얼 배정, 각 목록은 순서대로. 메시·머티리얼 추가·제거는 렌더러가 앞뒤에서 테이블에
+// 한다. 계약 위반(없는 id·다른 generation, 살아 있는 index의 추가, 없는 메시, 유한하지 않은 행렬,
+// 잘못된 kind, section 머티리얼 수가 메시 section 수와 다름, 살아 있지 않은 머티리얼, 범위 밖
+// section)은 그 명령만 무시하고 Log Error다.
 //
 // section 판정(23.4절): section마다 Draw(머티리얼 판정 Draw)·Skip(머티리얼 없음·머티리얼 Skip)·
 // Wait(머티리얼 Wait)다. Draw가 아닌 section은 모든 pass에서 빠진다. 상태가 바뀔 때 Warning(Skip)·
@@ -36,7 +37,7 @@
 // 다음 프레임 적용 끝에 직전 이동 목록의 행 가운데 이번에 갱신이 없는 행은 이전 = 현재로 바꾸고
 // 변경 행이 된다(GPU 항목을 다시 올린다). 추가된 행과 teleport는 이전 = 현재다.
 //
-// 결정성: 변경 행·제거 행 목록은 행 번호 오름차순이다. 같은 packet 열이면 같은 표·목록이다.
+// 결정성: 변경 행·제거 행 목록은 행 번호 오름차순이다. 같은 packet 열이면 같은 테이블·목록이다.
 //
 // 스레드: 렌더 lane 전용이다(동기화 없음).
 namespace rocks::render {
@@ -301,7 +302,7 @@ public:
         return contractViolations_;
     }
 
-    // 장면 광원 표다(24.2절 — 렌더러가 인스턴스 적용 뒤 Apply한다).
+    // 장면 광원 테이블이다(24.2절 — 렌더러가 인스턴스 적용 뒤 Apply한다).
     RenderLightTable& Lights() noexcept {
         return lights_;
     }
@@ -310,7 +311,7 @@ public:
         return lights_;
     }
 
-    // 장면 반사 capture 표다(30.3절 RS7b — 렌더러가 광원 뒤에 Apply한다).
+    // 장면 반사 capture 테이블이다(30.3절 RS7b — 렌더러가 광원 뒤에 Apply한다).
     ReflectionCaptureTable& ReflectionCaptures() noexcept {
         return captures_;
     }
@@ -319,7 +320,7 @@ public:
         return captures_;
     }
 
-    // 장면 decal 표다(30.5절 RS7d — 렌더러가 반사 capture 뒤에 Apply한다).
+    // 장면 decal 테이블이다(30.5절 RS7d — 렌더러가 반사 capture 뒤에 Apply한다).
     RenderDecalTable& Decals() noexcept {
         return decals_;
     }
@@ -328,13 +329,23 @@ public:
         return decals_;
     }
 
-    // 장면 지역 안개 볼륨 표다(40.5e절 LFV1 — 렌더러가 decal 뒤에 Apply한다).
+    // 장면 지역 안개 볼륨 테이블이다(40.5e절 LFV1 — 렌더러가 decal 뒤에 Apply한다).
     RenderLocalFogVolumeTable& LocalFogVolumes() noexcept {
         return localFogVolumes_;
     }
 
     const RenderLocalFogVolumeTable& LocalFogVolumes() const noexcept {
         return localFogVolumes_;
+    }
+
+    // 장면 지형 테이블이다(45.2.3절 TNR1 — 렌더러가 지역 안개 볼륨 뒤, 머티리얼 제거 앞에
+    // Apply한다).
+    RenderTerrainTable& Terrains() noexcept {
+        return terrains_;
+    }
+
+    const RenderTerrainTable& Terrains() const noexcept {
+        return terrains_;
     }
 
     // 장면 capture sky light의 계획 값이다(30.3절 RS7b5c2 — Renderer가 쓴다).
@@ -467,6 +478,7 @@ private:
     ReflectionCaptureTable captures_;
     RenderDecalTable decals_;
     RenderLocalFogVolumeTable localFogVolumes_;
+    RenderTerrainTable terrains_;
     SkySceneCaptureState skySceneCapture_;
     uint32 liveCount_ = 0;
     uint64 lastFrame_ = 0;

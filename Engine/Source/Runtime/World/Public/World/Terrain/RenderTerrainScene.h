@@ -1,0 +1,80 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/SlotArray.h>
+#include <Core/Containers/Span.h>
+#include <Core/Result.h>
+#include <Object/AssetId.h>
+
+namespace rocks::render {
+
+// RenderData 값이다(World는 RenderData에 의존하지 않는다 — 앞선 선언과 const 참조로만 받는다).
+struct TerrainRenderDesc;
+struct TerrainTextureDesc;
+
+} // namespace rocks::render
+
+namespace rocks {
+
+// 지형의 렌더 장면 접점이다(Docs/Design/Renderer 45.2.1절 TNR1 — UE FLandscapeComponentSceneProxy
+// 생성·갱신과 heightmap·weightmap 텍스처 생성·사각형 갱신의 게임 쪽 몫). World 모듈은 렌더 장면을
+// 모르므로 지형 모듈(TN4)이 이 접점에 삽입 텍스처와 component 렌더 값을 보내고,
+// 구현(WorldIntegration RenderSceneSubsystem)이 머티리얼을 렌더 id로 바꿔 프레임 끝 렌더러 변경
+// 목록으로 보낸다. World::SetRenderTerrainScene으로 꽂는다.
+//
+// 사용 예(지형 component Render 상태 — 렌더 값은 RenderData RenderTerrainDesc.h):
+//   RenderTerrainScene* scene = GetWorld().GetRenderTerrainScene();
+//   auto heightmap = scene->AddTexture(textureDesc, pixels);          // 삽입 텍스처
+//   desc.heightmap = render::RenderTextureRef{heightmap.Value()};     // 같은 slot 값
+//   auto added = scene->AddComponent(desc, materials, holeMaterial);  // CreateSystemState(Render)
+//   scene->UpdateTextureRegion(heightmap.Value(), 0, x, y, w, h, rect);  // 편집 붓
+//   // DestroySystemState(Render):
+//   scene->RemoveComponent(added.Value());
+//   scene->RemoveTexture(heightmap.Value());
+//
+// 스레드: World의 게임 스레드 전용이고, 렌더 연결의 BuildFrame과 Commit 사이에 부르면 Fatal이다.
+// 렌더 연결이 없으면 추가가 null handle을 돌려주고(그 값은 보내지 않는다) 나머지는 무동작이다.
+class RenderTerrainScene {
+public:
+    virtual ~RenderTerrainScene() = default;
+
+    // heightmap·weightmap 삽입 텍스처를 만든다(텍스처 에셋이 아니다 — Terrain 9.4절). pixels는 mip
+    // 0부터 꽉 찬 행으로 이은 mip 사슬 전체(BGRA8 — 4 byte texel)이고 구현이 복사한다(호출 뒤
+    // 버려도 된다). 돌려준 handle의 slot이 render::RenderTextureRef 값이다. 오류: 크기 0·mip 수 0
+    // 또는 그 크기의 mip 수 초과·픽셀 byte 수 불일치 InvalidArgument, 할당·lane 오류.
+    virtual Result<SlotHandle> AddTexture(const render::TerrainTextureDesc& desc,
+                                          Span<const uint8> pixels) noexcept = 0;
+
+    // 텍스처를 놓는다. 렌더러에 간 값이 그 텍스처를 더는 가리키지 않게 된 packet이 받아들여진 뒤
+    // 렌더 lane Retire를 건다(그 텍스처를 쓰는 component는 빼거나 다른 텍스처로 갱신한다).
+    // 모르는 handle은 무동작이다.
+    virtual void RemoveTexture(SlotHandle texture) noexcept = 0;
+
+    // 편집 붓이 바꾼 사각형만 올린다(RenderBase 6.2절 TNR2). pixels는 꽉 찬 행(width × 4 byte
+    // 간격)이다. 오류: 모르는 handle StaleHandle, mip·사각형이 텍스처 밖이거나 byte 수 불일치
+    // InvalidArgument, 할당·lane 오류.
+    virtual Result<void> UpdateTextureRegion(SlotHandle texture, uint32 mipLevel, uint32 x,
+                                             uint32 y, uint32 width, uint32 height,
+                                             Span<const uint8> pixels) noexcept = 0;
+
+    // component 렌더 값을 장면에 넣는다. materials는 LOD 머티리얼 목록 순 머티리얼 에셋(null은
+    // 엔진 기본 머티리얼), holeMaterial은 구멍 머티리얼(없으면 null)이다. desc.materials·
+    // holeMaterial은 무시한다(구현이 렌더 id로 채운다). desc의 Span은 호출 동안만 빌린다.
+    // 머티리얼이 모두 준비된 프레임에 보낸다. 오류: materials 또는 desc.lodToMaterial이 비었거나
+    // lodToMaterial이 목록 밖을 가리킴 InvalidArgument, 할당 실패, id 상한 CapacityExceeded.
+    virtual Result<SlotHandle> AddComponent(const render::TerrainRenderDesc& desc,
+                                            Span<const AssetId> materials,
+                                            AssetId holeMaterial) noexcept = 0;
+
+    // 값 전체를 다시 보낸다(인자 규칙은 AddComponent와 같다 — 머티리얼이 바뀌면 새 머티리얼이
+    // 준비된 프레임에 보낸다). 오류: 모르는 handle StaleHandle, 나머지는 AddComponent와 같다.
+    virtual Result<void> UpdateComponent(SlotHandle component,
+                                         const render::TerrainRenderDesc& desc,
+                                         Span<const AssetId> materials,
+                                         AssetId holeMaterial) noexcept = 0;
+
+    // component를 뺀다. 모르는 handle은 무동작이다.
+    virtual void RemoveComponent(SlotHandle component) noexcept = 0;
+};
+
+} // namespace rocks
