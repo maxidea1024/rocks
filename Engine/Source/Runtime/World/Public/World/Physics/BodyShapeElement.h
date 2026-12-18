@@ -45,12 +45,12 @@ enum class BodyElementMotionRule : uint8 {
 //   적용한다.
 // - Heightfield: heightfield(PhysicsModule 12장 PH13 — 정사각 높이 격자, 칸 재질·구멍). center는
 //   원소 원점이고 rotation은 단위여야 한다. Static body만 받는다. 질량에 들지 않고 양면이다.
-// - Convex·TriangleMesh는 cooked(쿠킹 형상 — 7.1.30절 PH6e3a)를 함께 또는 홀로 가질 수 있다. 형식이
-//   장면 값과 맞으면 물리가 복원해 쓰고(점·삼각형은 보지 않는다), 다르면 원인 Warning 뒤 개발
-//   구성은 점·삼각형으로 만들고 Release·원천 없음은 거부한다. 쿠킹 원소는 center 0·rotation
-//   단위여야 한다(메시 경로).
+// - Convex·TriangleMesh·Heightfield는 cooked(쿠킹 형상 — 7.1.30절 PH6e3a·12.5절 PH13d)를 함께
+//   또는 홀로 가질 수 있다. 형식이 장면 값과 맞으면 물리가 복원해 쓰고(점·삼각형·표본은 보지
+//   않는다), 다르면 원인 Warning 뒤 개발 구성은 소스로 만들고 Release·소스 없음은 거부한다. 쿠킹
+//   원소는 center 0·rotation 단위여야 한다(메시 경로).
 //
-// 질의 역할(simpleQuery·complexQuery — 7.1.29절, UE 형상 SimpleCollision·ComplexCollision 표지):
+// 질의 역할(simpleQuery·complexQuery — 7.1.29절, UE 형상 SimpleCollision·ComplexCollision 마커):
 // 단순 질의(traceComplex 거짓)는 simpleQuery, complex 질의는 complexQuery인 원소만 맞는다. 기본은
 // 둘 다 참이다(UE Shape 컴포넌트의 SimpleAsComplex). 메시 컴포넌트가 complexity로 정한다.
 // motionRule이 None이 아니면 body 운동에 따라 역할이 바뀐다(BodyElementMotionRule).
@@ -77,7 +77,8 @@ struct BodyShapeElement {
     SharedPtr<TriangleMeshData> triangles;
     // Heightfield의 표본·칸 재질이다(공유 — 바꾸지 않는다). 다른 종류는 비어 있다.
     SharedPtr<HeightfieldData> heightfield;
-    // Convex·TriangleMesh의 쿠킹 형상이다(공유 — 바꾸지 않는다, 위 설명). 없으면 비어 있다.
+    // Convex·TriangleMesh·Heightfield의 쿠킹 형상이다(공유 — 바꾸지 않는다, 위 설명). 없으면 비어
+    // 있다.
     SharedPtr<CookedShape> cooked;
     // 질의 역할이다(위 설명).
     bool simpleQuery = true;
@@ -163,7 +164,8 @@ struct BodyShapeElement {
         return element;
     }
 
-    // 쿠킹 형상만 가진 hull·삼각형 메시 원소다(7.1.30절 PH6e3a — Release 로드 경로).
+    // 쿠킹 형상만 가진 hull·삼각형 메시·heightfield 원소다(7.1.30절 PH6e3a·12.5절 PH13d — Release
+    // 로드 경로).
     static BodyShapeElement CookedConvex(SharedPtr<CookedShape> shape) noexcept {
         BodyShapeElement element;
         element.kind = BodyGeometryKind::Convex;
@@ -174,6 +176,13 @@ struct BodyShapeElement {
     static BodyShapeElement CookedTriangleMesh(SharedPtr<CookedShape> shape) noexcept {
         BodyShapeElement element;
         element.kind = BodyGeometryKind::TriangleMesh;
+        element.cooked = Move(shape);
+        return element;
+    }
+
+    static BodyShapeElement CookedHeightfield(SharedPtr<CookedShape> shape) noexcept {
+        BodyShapeElement element;
+        element.kind = BodyGeometryKind::Heightfield;
         element.cooked = Move(shape);
         return element;
     }

@@ -36,12 +36,15 @@ public:
     // 에셋의 AssetId가 entry.id와 다르면 WrongContext다. oldIds는 GuidLess 오름차순이고
     // 중복·null이 없으며 하나 이상이다. entry·oldIds·reason은 호출 동안만 유효하고, reason은 빈
     // 채로 온다.
-    // 모으기 뒤 에셋이 바뀌어 oldIds 중 하나라도 그 에셋에 없으면 NotFound다. 호스트에 그 에셋이
-    // 저장하지 않은 편집과 함께 열려 있으면, 디스크만 고치면 다음 저장이 덮어쓰므로 Busy로
-    // 거부하거나 메모리 판에도 같이 적용한다(조용히 잃지 않는다).
-    // 실패면 오류 코드를 돌려주고 사람이 읽을 이유(영어 — 비어도 된다)를 reason에 둔다. 명령은 그
-    // 에셋의 진단을 내고 남은 에셋을 계속 쓴다(OutOfMemory는 명령 실패다). 실패한 에셋은 바뀌지
-    // 않은 채여야 한다(반쯤 쓴 파일을 남기지 않는다).
+    // 모으기 뒤 에셋이 바뀌어 oldIds가 하나도 그 에셋에 없으면 NotFound다(일부만 없으면 있는 것만
+    // 바뀔 수 있다 — AssetDatabase 집합 연산이 id별 적중을 알지 못한다. 그때 명령의 `changed` 줄은
+    // 바뀌지 않은 id도 적어 과장될 수 있다. 명령은 같은 잠금 아래 모은 직후 써서 이 틈을 좁힌다).
+    // 호스트에 그 에셋이 열려 있으면 디스크만 고치면 메모리의 옛 id를 다음 저장이
+    // 되쓰므로 Busy로 거부하거나 메모리 판에도 같이 적용한다(조용히 잃지 않는다 —
+    // AssetService::ReissueTextIds는 열린 패키지를 Busy로 거부한다). 실패면 오류 코드를 돌려주고
+    // 사람이 읽을 이유(영어 — 비어도 된다)를 reason에 둔다. 명령은 그 에셋의 진단을 내고 남은
+    // 에셋을 계속 쓴다(OutOfMemory는 명령 실패다). 실패한 에셋은 바뀌지 않은 채여야 한다(반쯤 쓴
+    // 파일을 남기지 않는다).
     virtual Result<void> ReissueTextIds(const TextSyncAssetEntry& entry, Span<const Guid> oldIds,
                                         String& reason) noexcept = 0;
 

@@ -1,6 +1,6 @@
 ## 24. CVR8 상세 — 치트 집합·객체 콘솔
 
-14.3·14.4절의 기본형을 구현 단위로 푼다(개정 23 — 선 리뷰 반영 개정 24, CVR8a 리뷰 반영 개정 25, CVR8b 리뷰 반영 개정 26). 함수 리플렉션([FunctionReflection](../FunctionReflection.ko.md) FR1)과 CVR6 명령 경로 위에 얹는다.
+14.3·14.4절의 기본형을 구현 단위로 푼다(개정 23 — 선 리뷰 반영 개정 24, CVR8a 리뷰 반영 개정 25, CVR8b 리뷰 반영 개정 26, CVR8c 구현 상세 개정 27, CVR8c 리뷰 반영 개정 28). 함수 리플렉션([FunctionReflection](../FunctionReflection.ko.md) FR1)과 CVR6 명령 경로 위에 얹는다.
 
 UE 대응은 `UCheatManager`·`UCheatManagerExtension`(`Engine/Classes/GameFramework/CheatManager.h`)과 콘솔 `obj list`·`get`·`set`이다. 다른 점:
 - UE는 확장을 자동으로 만들지 않고 게임 코드가 `AddCheatManagerExtension`으로 붙인다(`OnCheatManagerCreated`). Rocks는 등록된 `CheatSet` 파생 클래스를 자동으로 만든다(CV8-D7).
@@ -110,7 +110,7 @@ StringView Command() const noexcept;                          // 실행 중인 �
 |---|---|---|
 | `obj.list <클래스>` | 아님 | 그 World registry에서 클래스(도구 이름, 파생 포함)의 살아 있는 객체를 slot 순서로 한 줄씩 쓴다: `#<slot>:<generation> <클래스 도구 이름> <이름 지정 또는 ->`. `ObjectConsoleMaxLines`(1000, `World/CheatSystem.h`)줄을 넘으면 `... <n> more`로 끝낸다. 목록을 얻지 못하면(생성 트랜잭션 중 Busy 등) `obj.list failed (<오류>)` |
 | `obj.get <객체> <경로>` | 아님 | 경로가 가리키는 값과 그 아래 값을 ReflectionText 줄 형식(`<경로>=<값>`)으로 쓴다 |
-| `obj.set <객체> <경로> <값>` | 예 | 대입 하나를 대입 묶음으로 준비·게시한다(`AssignmentTarget::Live`, struct 검증 hook 켬). 진단은 줄마다 쓴다. 성공하면 `<경로>=<새 값>` 한 줄 |
+| `obj.set <객체> <경로> <값>` | 예 | 대입 하나를 대입 묶음으로 준비·게시한다(`AssignmentTarget::Live`, struct 검증 hook 켬). 진단은 줄마다 쓴다. 성공하면 `obj.get`과 같은 규칙으로 그 경로의 줄(아래 `obj.set` 결과) |
 
 - **객체 지정**(CV8-D4) — `obj.list` 출력과 그대로 왕복한다:
   - `#<slot>:<generation>`: 그 World registry의 handle(언제나 출력된다).
@@ -118,6 +118,15 @@ StringView Command() const noexcept;                          // 실행 중인 �
   - `<outermost 이름>:<경로>`: `FindObject(outermost, 경로)`다(경로는 `GetObjectPath` 형식 — outermost에 대표 자식이 있으면 그 아래에서 시작하고, 빈 경로는 대표 자식이다).
   - outermost에 이름이 없는 객체는 이름으로 지정할 수 없다(`obj.list`는 `-`를 쓴다 — id로 쓴다).
   - 없거나 사라진 객체는 `<명령> <객체> not found`.
+- **명령 정의**: 셋 다 category `object`이고 usage는 `<class>`·`<object> <path>`·`<object> <path> <value>`다. `obj.set`만 `VarFlags::Cheat`다. 설정 문맥이 없거나 출시 규칙이면 더하지 않는다(치트 명령과 같다). 구현은 `World/Private/CheatSystemObjects.cpp`다(`CheatSystem`의 기능별 파일).
+- **인자**: 공백으로 나눈다. 수가 모자라거나(`<명령> has too few arguments`) 남으면(`obj.list`·`obj.get` — `<명령> has too many arguments`) 사유 줄과 `usage: <명령> <usage>` 줄을 쓴다. `obj.set`의 값은 경로 뒤 줄의 나머지(앞뒤 공백 제거)를 ReflectionText 값 표기 그대로 받는다(따옴표를 풀지 않는다). 경로 낱말에 `[...]`·key 따옴표 밖의 `=`가 있으면 대입이 다른 경로로 나뉘므로 `obj.set <객체> <경로>: path must not contain '='`로 거부한다. 경로 낱말의 `[`·key 따옴표가 닫히지 않으면(뒤에 붙인 `=`를 최상위에서 찾지 못한다) `obj.set <객체> <경로>: path has an unclosed '[' or quote`다.
+- **`obj.list` 오류**: 모르는 도구 이름은 `obj.list <클래스> is not a known class`, 클래스가 아닌 타입은 `obj.list <클래스> is not a class`다. 클래스는 `TypeRegistry::AcquireByToolName`(ASCII 대소문자 무시)으로 찾는다. 이름 지정 열은 아래 지정 규칙으로 만든 뒤 그대로 다시 풀어 같은 객체가 나올 때만 쓴다(아니면 `-`).
+- **경로 정규화**: 경로 해석은 필드 이름을 ASCII 대소문자 무시로 찾으므로, 줄을 고르기 전에 요청 경로를 그 객체 스키마로 해석해(`ParsePropertyPath` 객체 문맥 판) 정규 텍스트(`FormatPropertyPath` — 도구 이름·정규 key 표기)로 바꾼다. 해석하지 못하면(없는 필드·hook이 필요한 key 등) 입력 그대로 고른다.
+- **`obj.get` 출력**: 객체 전체를 `ExportLines`(`TextUse::Report`)로 쓴 줄 중 경로가 요청 경로와 같거나 그 아래(`<경로>.`·`<경로>[`로 시작)인 줄만 쓴다. 비운 Optional 줄(`--unset=<경로>`)도 같은 규칙이다. 그런 줄이 없고 요청 경로가 한 줄로 묶인 컨테이너의 원소면(`values[0]` — 줄 경로 뒤가 `[`로 이어진다) 그 컨테이너 줄(`values=1,2,3`)을 쓴다. 그래도 없으면 `obj.get <객체> has no value at <경로>`다.
+- **`obj.set` 결과**: 대입 진단은 줄마다 `obj.set <객체> <진단 경로>: <사유>`다. struct 검증 hook은 게시 때 돌고 같은 진단을 남기므로 게시 실패도 진단이 있으면 진단 줄이다. 진단 없이 실패하면(`Busy` 등) `obj.set failed (<오류>)`다. 성공하면 `obj.get`과 같은 규칙으로 그 경로의 줄을 쓰고, 고를 줄이 없으면 `obj.set <객체> has no value at <경로>`를 쓴다(조용히 끝내지 않는다). 게시 뒤 출력에서 할당이 실패하면 값은 이미 바뀌었고 명령만 `OutOfMemory`로 끝난다.
+- **참조 값 텍스트**(콘솔 resolver — `TextReferenceResolver`): 강한·weak 참조는 출력이 `#<slot>:<generation>`이고 입력은 객체 지정 세 형식을 모두 받는다(같은 World registry, 기대 타입의 파생이 아니면 resolver가 거부). 소프트 참조는 `<AssetId>` 또는 `<AssetId>:<객체 경로>`다(로드하지 않는다). AssetId는 36자 소문자 표기 하나뿐이다(`AssetId::TryParse`·Guid 값 텍스트와 같다 — 대문자는 거부). 에셋 논리 경로는 에셋 도구 resolver의 몫이라 콘솔은 쓰지 않는다.
+- **객체 접근 문맥**: 치트 함수와 객체 명령 모두 실행 동안 그 World의 `ObjectAccessScope`를 연다(`ObjectAccessScope::Current()`에 기대는 API를 치트 안에서도 쓸 수 있다).
+- **실행 계약**: 객체 명령도 치트와 같은 `executing_` 표시 안에서 돌므로 실행 중 World 종료(게시의 변경 알림 hook 등)는 같은 Fatal이다. 표시가 한 자리라 사망 시험은 치트 쪽 하나로 덮는다.
 - `obj.set`은 치트라 24.4의 1단계(`CheatsAllowed(world.CVarScope())`)를 똑같이 거친다. 실행 자체가 Sync 5단계이므로 값은 그 Sync에 바뀐다(14.4절의 "다음 Sync에 적용").
 - ReadOnly·편집 불가 필드, 강한 참조 쓰기 규칙은 대입 묶음 규칙 그대로다(콘솔이 따로 풀지 않는다). World 장부 밖 객체(`CheatSet` 인스턴스 등)도 registry 객체라 쓸 수 있다. 장부 안 Actor·Component를 바꿔도 World hook은 없다(`World.h` 소유·수명 규약의 Registry 직접 조작과 같은 취지 — 값만 바뀐다).
 
@@ -160,8 +169,11 @@ StringView Command() const noexcept;                          // 실행 중인 �
 - **World(CVR8c)**:
   - `obj.list`: 파생 포함·slot 순서·이름 없는 객체 `-`·클래스 아님·모르는 이름·`ObjectConsoleMaxLines` 넘김.
   - `obj.list` 출력의 id·이름 지정을 그대로 `obj.get`에 넣어 성공(왕복), 대표 자식이 있는 outermost, outermost 자신.
-  - `obj.get`: 단일 값·struct·컨테이너·없는 경로.
+  - `obj.get`: 단일 값·struct·컨테이너·묶인 컨테이너 원소(`values[0]`)·없는 경로·경로 앞부분만 같은 이름(`spo`).
   - `obj.set`: 성공·ReadOnly 거부·struct 검증 hook 거부·치트 꺼짐(Global·World 범위)·사라진 id·장부 밖 객체(`CheatSet` 인스턴스).
+  - 참조 값: weak 필드에 id·이름 지정·`none` 대입과 `#<slot>:<generation>` 출력, 기대 타입의 파생 아님 거부. 소프트 필드에 `<AssetId>`·`<AssetId>:<경로>`·`none` 왕복, 36자 미만·37번째가 `:`가 아님·형식이 틀린 Guid·대문자 Guid 거부.
+  - 경로 대소문자 무시(`obj.get ProbeA Health`, `obj.set ProbeA HEALTH 2` → `health=2`), 경로 낱말의 `=` 거부·닫히지 않은 `[` 거부, `obj.set`의 사라진 id(세대+1·세대 0·회수된 id), `obj.list` 생성 트랜잭션 중 `obj.list failed (Busy)`.
+  - 세 명령의 인자 수 부족·초과 사유와 usage 줄, World 둘의 쌓기·종료 뒤 처리기 없음.
 
 ### 24.8 결정
 

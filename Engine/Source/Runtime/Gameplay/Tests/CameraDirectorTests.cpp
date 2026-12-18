@@ -250,6 +250,13 @@ public:
         ++destroyedModifiers;
     }
 
+    // 소유 Director를 빌려 function을 부른다(빌리면 참).
+    template <class F>
+    bool WithDirector(F&& function) noexcept {
+        return GetWorld() != nullptr &&
+               GetWorld()->With<CameraDirector>(Director(), Forward<F>(function)).IsOk();
+    }
+
     // 다음 OnModifyCamera에서 Director에서 뺄 modifier·더할 modifier다.
     CameraModifier* removeOnModify = nullptr;
     bool addOnModify = false;
@@ -274,25 +281,32 @@ protected:
         view.fov += 1.0;
         ++calls;
         if (switchOnCall != 0 && calls == switchOnCall) {
-            Director()->SetViewTarget(switchTarget);
+            CHECK(WithDirector(
+                [&](CameraDirector& director) noexcept { director.SetViewTarget(switchTarget); }));
         }
 
         if (reenter) {
             reenter = false;
-            Director()->UpdateCamera(Step);
-            Rotator<double> rotation;
-            Rotator<double> delta;
-            Director()->ProcessViewRotation(Step, rotation, delta);
+            CHECK(WithDirector([](CameraDirector& director) noexcept {
+                director.UpdateCamera(Step);
+                Rotator<double> rotation;
+                Rotator<double> delta;
+                director.ProcessViewRotation(Step, rotation, delta);
+            }));
         }
 
         if (removeOnModify != nullptr) {
-            CHECK(Director()->RemoveCameraModifier(removeOnModify));
+            CHECK(WithDirector([&](CameraDirector& director) noexcept {
+                CHECK(director.RemoveCameraModifier(removeOnModify));
+            }));
             removeOnModify = nullptr;
         }
 
         if (addOnModify) {
             addOnModify = false;
-            CHECK(Director()->AddNewCameraModifier<TestModifier>('n', uint8{0}).IsOk());
+            CHECK(WithDirector([](CameraDirector& director) noexcept {
+                CHECK(director.AddNewCameraModifier<TestModifier>('n', uint8{0}).IsOk());
+            }));
         }
 
         return stop_;
@@ -307,7 +321,9 @@ protected:
 
         delta.yaw += 1.0;
         if (removeOnRotate != nullptr) {
-            CHECK(Director()->RemoveCameraModifier(removeOnRotate));
+            CHECK(WithDirector([&](CameraDirector& director) noexcept {
+                CHECK(director.RemoveCameraModifier(removeOnRotate));
+            }));
             removeOnRotate = nullptr;
         }
 
@@ -852,7 +868,8 @@ TEST(CameraDirector_ModifierOrder) {
         CHECK(camera.AddNewCameraModifier<TestModifier>('f', uint8{30}).IsOk());
         auto empty = camera.AddCameraModifier(UniquePtr<CameraModifier>());
         CHECK(!empty && empty.Error() == ErrorCode::InvalidArgument);
-        CHECK(first->added == 1 && first->Director() == &camera);
+        CHECK(first->added == 1 && first->Director() == camera.Handle() &&
+              first->GetWorld() == &camera.GetWorld());
         CHECK(first->ViewTarget() == camera.ViewTarget());
     }));
     CameraView view = fixture.Update(director, Step);
