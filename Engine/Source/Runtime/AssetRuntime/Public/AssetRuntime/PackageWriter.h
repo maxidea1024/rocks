@@ -190,8 +190,9 @@ struct PackageWriteOptions {
     // bulk raw byte를 얻는 곳이다. 저장 그래프에 빈 값이 아닌 BulkDataRef가 있는데 null이면
     // InvalidArgument다.
     PackageBulkSource* bulkSource = nullptr;
-    // 복제 쓰기의 bulk 대체 표다(duplicateId가 있을 때만 — 아니면 InvalidArgument, 위
-    // PackageBulkReplacement).
+    // 복제 쓰기의 bulk 대체 테이블이다(duplicateId가 있거나 reissueTextIds가 비지 않을 때만 —
+    // 아니면 InvalidArgument, 위 PackageBulkReplacement. 제자리 문구 재발급은 값 그래프 본문을 type
+    // hook이 바꾼 byte로 쓴다 — Docs/Design/Localization 7.3절 LZ5c3e2b1c).
     const PackageBulkReplacement* bulkReplacement = nullptr;
     // Soft 참조 값 검사다(null이면 하지 않는다 — 위 PackageSoftReferenceCheck).
     PackageSoftReferenceCheck* softReferenceCheck = nullptr;
@@ -262,6 +263,10 @@ struct PackageWriteResult {
     // 쓴 선택 sidecar 파일의 크기·SHA-256이다(Optional bulk가 없으면 0 — AS 21.1 4).
     uint64 optionalSidecarBytes = 0;
     ContentHash optionalSidecarHash{};
+    // 제자리 재발급 쓰기(PackageWriteOptions::reissueTextIds)가 리플렉션 그래프의 에셋 문구 id를
+    // 하나라도 바꿨는지다(값 그래프 본문 bulk 안 문구는 세지 않는다 — type hook이 바꾼다).
+    // 다른 쓰기는 false다.
+    bool reissuedTexts = false;
 };
 
 // package(패키지 정책 Registry의 Package)와 소속 객체를 패키지 포맷 v1로 sink에
