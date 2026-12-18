@@ -804,6 +804,8 @@ ScriptRuntime::ReloadModulesIn(Span<const sparks::BytecodeModule* const> modules
             }
 
             record->module = now;
+            record->methods.Clear(); // 가상 호출 표는 새 모듈로 다시 만든다(33.8.14)
+            record->methodsModule = nullptr;
         }
 
         static_cast<void>(retired_.TryPushBack(Move(modules_[at]))); // 예약했다
