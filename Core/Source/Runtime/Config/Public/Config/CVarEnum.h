@@ -4,7 +4,7 @@
 #include <Core/Containers/Span.h>
 #include <Meta/GeneratedType.h>
 
-// enum CVar의 이름 표다(Docs/Design/CVarSystem.ko.md 4.4절, VD11). 찾는 순서는 리플렉션 enum
+// enum CVar의 이름 표다(Docs/Design/CVarSystem/README.ko.md 4.4절, VD11). 찾는 순서는 리플렉션 enum
 // (ROCKS_ENUM — 생성 메타데이터의 열거자 이름·도구 이름) → 같은 namespace의 constexpr
 // `CVarEnumNames(E)`(ADL)다. 둘 다 없으면 static_assert다.
 //

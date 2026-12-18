@@ -21,7 +21,8 @@
 //                     경고로 남는다).
 //   --invariants      `Invariant` 쓰인 자리 목록을 표준 출력에 낸다.
 //
-// 출력: 진단은 표준 오류에 `<경로>:<행>:<열>: error|warning: <메시지>`, 언어마다 개수 줄과
+// 출력: 진단은 표준 오류에 `<경로>:<행>:<열>: error|warning: <메시지>`(행이 없으면 `<경로>:
+// error|warning: <메시지>`), 에셋 줄(에셋 행이 돌 때 — 언어 줄 앞)·언어마다 개수 줄과
 // `--invariants` 목록은 표준 출력, 끝줄 `text-check: <오류 수> errors, <경고 수> warnings`는 표준
 // 오류다.
 //
@@ -37,8 +38,21 @@ inline constexpr int32 TextCheckCommandSuccess = 0;
 inline constexpr int32 TextCheckCommandFailed = 1;
 inline constexpr int32 TextCheckCommandUsage = 2;
 
-// 명령 본체다. context는 쓰지 않는다(nullptr). 파일은 물리 파일 시스템에서 읽는다(쓰지 않는다).
-// Result 실패는 출력 실패(그 오류)와 output.write가 없음(InvalidArgument)뿐이다.
+// 명령 본체다. context는 nullptr(RocksCommandlet — 에셋 행 없음)이거나 TextSyncCommandContext*다.
+// context는 빌린다(명령이 도는 동안만 쓴다). 그 assets 공급이 있으면 에셋 행도 본다(7.3절
+// "LZ5c3e1 구현 규칙"): `/Engine`과 `--project`면 `/Game`의 에셋 문구를 모아(코드 문구 lexer
+// 오류가 없을 때만) 에셋 번역 파일까지 비교한다. 서로 다른 에셋의 같은 id·서식 오류 등은 동기화
+// 진단으로 나온다. 에셋의 CodeLiteral 키가 코드 문구에 없으면 오류다(`/Engine` 에셋은 엔진 쪽
+// 루트 — 엔진·엔진 플러그인 — 의 키만). 모으지 못한 에셋이 있으면 그 진단을 오류로 세고 에셋
+// 파일은 비교하지 않는다. 에셋 행이 돌면 표준 출력에 `text-check: <N> assets, <N> asset texts, <N>
+// code text uses`가 붙는다. types는 쓰지 않는다. 파일은 물리 파일 시스템에서 읽는다(쓰지 않는다).
+// 공급의 열거 실패는 종료 Failed(`text-check: failed (<오류 이름>)`)다. Result 실패는 출력
+// 실패(그 오류), output.write가 없음(InvalidArgument), 공급 계약 위반(InvalidArgument — text-sync와
+// 같다)이다.
+//
+// 사용 예(에셋 행이 있는 호스트 — Strata 명령 모드):
+//   TextSyncCommandContext context{&types, &session.Value()->Source()};
+//   auto checked = RunTextCheckCommand(&context, args, output);
 ROCKS_LOCALIZATIONTOOLS_API Result<int32>
 RunTextCheckCommand(void* context, Span<const StringView> args, CommandletOutput& output) noexcept;
 

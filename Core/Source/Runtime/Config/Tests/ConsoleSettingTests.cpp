@@ -2,7 +2,7 @@
 
 #include <Platform/Thread.h>
 
-// 콘솔 설정 시험이다(Docs/Design/ConfigSystem.ko.md 5.1절, CVarSystem.ko.md 5절 — 동적 변수는
+// 콘솔 설정 시험이다(Docs/Design/ConfigSystem.ko.md 5.1절, CVarSystem/README.ko.md 5절 — 동적 변수는
 // RegisterDynamic, CVR7): 등록 전 값(대기 값)의 이관과 그 검사, 성질별 거부(콘솔 읽기
 // 전용·품질 묶음 층·치트·사용자 설정·부팅 값), 설정 struct 필드의 콘솔 이름이 같은 값 저장소를
 // 쓰는지, 타입·범위·enum, 이름 문법·영역 표·겹침, snapshot 읽기(ReadDynamic), 소유 스레드 밖 호출.

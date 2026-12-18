@@ -518,6 +518,12 @@ ConfigContext::~ConfigContext() {
             platform::Fatal("ConfigContext destroyed while a console command is still bound to a "
                             "target; unbind it before the context goes away");
         }
+
+        // 동적 명령의 처리기도 같다(CVar 24.3절).
+        if (command->dynamic && !command->dynamic->handlers.IsEmpty()) {
+            platform::Fatal("ConfigContext destroyed while a dynamic console command still has a "
+                            "handler; remove it before the context goes away");
+        }
     }
 
     detail::WriteChannel& channel = *state->channel;
@@ -703,7 +709,7 @@ Result<void> ConfigContext::RegisterSettingsType(const detail::SettingsTypeOps& 
         return Result<void>::Failure(lease.Error());
     }
 
-    // 생성 SettingsSchema의 필드는 그 struct의 필드여야 한다(다른 등록과 섞인 표를 거부한다).
+    // 생성 SettingsSchema의 필드는 그 struct의 필드여야 한다(다른 등록과 섞인 테이블을 거부한다).
     for (const SettingsFieldSchema& field : ops.settings->fields) {
         if (lease.Value().FieldIndex(field.field) == IndexNone ||
             (field.flags & ~KnownSettingsFieldFlags) != 0) {
@@ -1465,7 +1471,7 @@ Result<void> ConfigContext::Sync() noexcept {
     }
 
     // 범위 쓰기를 범위 상태의 copy-on-write 사본에 큐 순서로 적용한다(CVar 8절 — 게시가 성공하면
-    // 맞바꾼다). 범위 생성·파괴만 있어도 새 범위 표를 게시한다. 적용 진단은 게시가 실패하면
+    // 맞바꾼다). 범위 생성·파괴만 있어도 새 범위 테이블을 게시한다. 적용 진단은 게시가 실패하면
     // 되돌린다.
     Array<SharedPtr<detail::ScopeState>> nextScopes(*allocator_);
     bool scopesChanged = false;

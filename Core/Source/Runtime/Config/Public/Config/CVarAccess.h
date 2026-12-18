@@ -3,7 +3,7 @@
 #include <Config/CVarHandle.h>
 #include <Config/ConfigSnapshot.h>
 
-// CVar 읽기·쓰기 보조다(Docs/Design/CVarSystem.ko.md 6.3·7.1·7.3절 — CVR2): 스레드 묶음
+// CVar 읽기·쓰기 보조다(Docs/Design/CVarSystem/README.ko.md 6.3·7.1·7.3절 — CVR2): 스레드 묶음
 // `SnapshotBinding`·`ContextLaneBinding`, 변경 감지 `Watcher`, 범위 임시 변경 `ScopedOverride`.
 // 사용자는 Config/CVar.h를 include한다.
 namespace rocks::config {
