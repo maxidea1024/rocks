@@ -214,6 +214,12 @@ Result<void> LevelViewportPanel::Arrange(const ui::Geometry& geometry) noexcept 
 
     if (!toolBarTried_) {
         BuildToolBar();
+        // 새 툴바는 이번 측정이 끝난 뒤 붙었다 — 배치 전에 패널이 자식에게 주는 배율로 잰다(재지
+        // 않은 툴바는 배율 0으로 숨은 항목을 재다 InvalidArgument로 프레임을 멈춘다).
+        if (auto measured = toolBarHost_->Prepass(MeasuredLayoutScale() * RelativeLayoutScale());
+            !measured) {
+            return measured;
+        }
     }
 
     // 장면 연결은 서비스가 정한다(ST9b4) — 배치마다 안내 글을 맞춘다.

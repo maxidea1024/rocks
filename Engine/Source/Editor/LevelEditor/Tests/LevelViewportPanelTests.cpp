@@ -3,6 +3,7 @@
 #include "../Private/Outliner/OutlinerActions.h"
 #include "../Private/Outliner/OutlinerLevelTarget.h"
 #include "../Private/Viewport/LevelViewportPanel.h"
+#include "../Private/Viewport/LevelViewportToolbar.h"
 #include "../Private/Viewport/LevelViewportTracker.h"
 
 #include <Core/Memory/UniquePtr.h>
@@ -10,6 +11,8 @@
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
+#include <EditorFramework/Menus/MenuRegistry.h>
+#include <EditorFramework/Menus/ShellMenuToolBar.h>
 #include <EditorFramework/Rendering/SceneViewRegistry.h>
 #include <EditorFramework/Shell/ShellTryoutState.h>
 #include <EditorViewport/EditorViewportCommands.h>
@@ -18,7 +21,10 @@
 #include <Localization/Loc.h>
 #include <Localization/Text.h>
 #include <TestSupport/Test.h>
+#include <UiCore/ManualClock.h>
+#include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
+#include <UiFramework/Layout/Overlay.h>
 #include <World/Actor.generated.h>
 #include <World/World.h>
 
@@ -26,7 +32,7 @@
 // 등록부로): 안내 글(레벨 없음·장면 연결 없음), 지금 viewport 등록, 보기 종류·보기 모드 명령
 // 라디오(원근·직교 따로), 키 F(패널 OnKeyEvent) → Frame Selected(선택 없음은 꺼짐, Tryout 중
 // Play World 키면 양보), 레벨 열고 닫기에 view 다시 걸기, 패널이 부서지면 등록·지금 viewport가
-// 빠짐.
+// 빠짐, 창에 붙은 패널의 첫 배치(툴바를 짓고 바로 잼).
 #if ROCKS_WITH_EDITOR_DATA
 
 namespace level_viewport_panel_tests_file {
@@ -41,6 +47,9 @@ constexpr uint64 ViewportPanelLevelId = 3390;
 constexpr StringView ViewportPanelLevelPath = "/Game/Maps/ViewportPanel";
 // 배치 위치다(Frame Selected가 이 점으로 카메라를 옮긴다).
 constexpr double ViewportPanelActorX = 1500.0;
+// 창 배치 시험의 창 크기·프레임 간격이다.
+constexpr Vec2 ViewportPanelFrameSize{640.0f, 480.0f};
+constexpr double ViewportPanelFrameSeconds = 1.0 / 60.0;
 
 // 시험용 Tryout 상태다(시험이 inProgress를 바꾼다).
 struct ViewportPanelTryout final : ShellTryoutState {
@@ -242,6 +251,56 @@ TEST(LevelViewportPanel_CommandsHintsAndViews) {
     CHECK(scene.tracker.Size() == 0);
     CHECK(!scene.tracker.CurrentCamera().HasValue());
     REQUIRE(scene.levels->Close(true));
+}
+
+// 창에 붙은 패널이 첫 배치에서 툴바를 짓고 바로 잰다(37.12절 6). 툴바는 측정이 끝난 뒤 Arrange에서
+// 붙는다 — 재지 않고 배치하면 툴바가 배율 0으로 숨은 항목을 재다 InvalidArgument로 셸 첫 프레임을
+// 멈췄다. 두 번째 프레임도 같은 툴바다.
+TEST(LevelViewportPanel_ToolBarArrangesOnFirstFrame) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ViewportPanelScene scene(env);
+    REQUIRE(scene.Start(env));
+    auto shaper =
+        SharedPtr<ui::test::ToolElementsTestShaper>::TryMake(env.allocator, env.allocator);
+    REQUIRE(shaper);
+    MenuRegistry menus(env.allocator);
+    auto owner = menus.CreateOwner("LevelEditor");
+    REQUIRE(owner);
+    LevelViewportToolbar toolbar(env.allocator);
+    REQUIRE(toolbar.Register(menus, owner.Value()));
+    ViewportPanelTryout tryout;
+    const LevelViewportPanelArgs args{.views = &scene.views,
+                                      .commands = &scene.commands,
+                                      .menus = &menus,
+                                      .tryout = &tryout,
+                                      .tracker = &scene.tracker};
+    auto made = SharedPtr<LevelViewportPanel>::TryMake(env.allocator, env.allocator, *scene.levels,
+                                                       shaper.Value(), args);
+    REQUIRE(made);
+    REQUIRE(made.Value()->Initialize());
+
+    ui::ManualClock clock;
+    ui::Application app(env.allocator);
+    app.SetClock(clock.Function());
+    auto host = SharedPtr<ui::Overlay>::TryMake(env.allocator, env.allocator);
+    REQUIRE(host);
+    REQUIRE(host.Value()->TryAddChild(made.Value()));
+    app.SetRoot(host.Value());
+    const auto frame = [&app, &clock]() noexcept {
+        clock.Advance(ViewportPanelFrameSeconds);
+        app.BeginFrame();
+        return app.PrepareLayout(ui::Geometry::Root(ViewportPanelFrameSize, {}), 1);
+    };
+
+    auto first = frame();
+    CHECK(first.IsOk());
+    const ShellMenuToolBar* built = made.Value()->ToolBar();
+    CHECK(built != nullptr);
+    CHECK(frame().IsOk());
+    CHECK(made.Value()->ToolBar() == built);
+
+    app.SetRoot({});
 }
 
 } // namespace level_viewport_panel_tests_file
