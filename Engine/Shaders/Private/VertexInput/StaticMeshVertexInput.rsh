@@ -131,15 +131,6 @@ VertexInputIntermediates VertexInputGetIntermediates(VertexInputAttributes input
     return intermediates;
 }
 
-// actor 위치의 이전 프레임 값이다: actor의 local 좌표를 이전 변환으로 옮긴다(UE MaterialTemplate.ush:
-// 1460–1462).
-float3 StaticMeshPreviousActorRelative(GpuSceneInstance instance) {
-    const float3 actorLocal = mul(instance.actorOffset - GpuSceneRelativeOrigin(instance),
-                                  InverseMatrix3x3(GpuSceneLocalToWorldLinear(instance)));
-    return GpuSceneRelativePosition(instance.previousLocalToRelative0, instance.previousLocalToRelative1,
-                                    instance.previousLocalToRelative2, actorLocal);
-}
-
 // 정점 문맥 구조체를 채우고 공급 상태(인스턴스·정점 UV)를 둔다(21.6.1절).
 MaterialVertexInputs VertexInputGetMaterialVertexInputs(VertexInputAttributes input,
                                                         VertexInputIntermediates intermediates) {
@@ -154,7 +145,7 @@ MaterialVertexInputs VertexInputGetMaterialVertexInputs(VertexInputAttributes in
     const float3 previousRelative =
         GpuSceneRelativePosition(instance.previousLocalToRelative0, instance.previousLocalToRelative1,
                                  instance.previousLocalToRelative2, intermediates.previousLocalPosition);
-    const float3 previousActor = StaticMeshPreviousActorRelative(instance);
+    const float3 previousActor = GpuScenePreviousActorRelative(instance);
 
     MaterialVertexInputs inputs = (MaterialVertexInputs)0;
     MATERIAL_PASS_FILL_VIEW_FIELDS(inputs);
