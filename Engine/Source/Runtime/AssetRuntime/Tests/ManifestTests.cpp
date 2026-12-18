@@ -851,7 +851,9 @@ TEST(CookedManifest_StructureTampering) {
                      raw.overrideArtifactCount = true;
                      raw.artifactCount = 3;
                  }),
-                 F::File, Head));
+                 F::LocalizedVariantCount, Head));
+    // v9: artifact 셋 뒤의 넷째 artifact 앞 4 byte(kind 1·이름 길이 7·0·0 = 1793)를 판 짝 개수로
+    // 읽어 남은 byte 묶음에 걸린다.
     // v7 backend flags: 미리보기 bit 밖은 손상이다(그 backend 번호).
     const uint8 badFlags[] = {2, 0x81, 0xFF};
     for (uint8 flags : badFlags) {
@@ -864,8 +866,8 @@ TEST(CookedManifest_StructureTampering) {
     }
 
     {
-        // 표가 빈 매니페스트: backend 1개(남은 byte는 artifact 개수 칸 4뿐 — 13 미만)와, 형식
-        // 하나인 backend의 형식 개수 2(남은 13 byte — 8 × 2 미만)는 개수 칸이다.
+        // 표가 빈 매니페스트: backend 1개(남은 byte는 artifact·판 짝 개수 칸 8뿐 — 13 미만)와,
+        // 형식 하나인 backend의 형식 개수 3(남은 17 byte — 8 × 3 미만)은 개수 칸이다.
         CookedManifest bare(allocator);
         FillManifestHeader(bare);
         ManifestRaw oneBackend;
@@ -874,10 +876,10 @@ TEST(CookedManifest_StructureTampering) {
         CHECK(expect(EncodeManifest(allocator, bare, oneBackend), F::BackendCount, Head));
         const StringView single[] = {"X"};
         REQUIRE(AddBackend(bare, "D3D12", single));
-        ManifestRaw twoFormats;
-        twoFormats.overrideFormatCount = true;
-        twoFormats.formatCount = 2;
-        CHECK(expect(EncodeManifest(allocator, bare, twoFormats), F::FormatCount, 0));
+        ManifestRaw threeFormats;
+        threeFormats.overrideFormatCount = true;
+        threeFormats.formatCount = 3;
+        CHECK(expect(EncodeManifest(allocator, bare, threeFormats), F::FormatCount, 0));
     }
 
     // 잘못된 UTF-8(모델 String은 담을 수 없어 byte로 넣는다): 프로파일·경로·bundle의 첫 byte를
@@ -1018,8 +1020,8 @@ TEST(CookedManifest_EntryTruncation) {
         entryBytes += range.bytes;
     }
 
-    // 항목 1 뒤에는 artifact 개수 칸(0)이 있고 그 뒤가 CRC다(v2 — 표가 빈 장면).
-    const usize body = valid.Size() - 2 * sizeof(uint32);
+    // 항목 1 뒤에는 artifact 개수 칸(0)과 v9 판 짝 개수 칸(0)이 있고 그 뒤가 CRC다(표가 빈 장면).
+    const usize body = valid.Size() - 3 * sizeof(uint32);
     usize at = body - entryBytes;
     for (const Range& range : ranges) {
         bool all = true;
@@ -1783,6 +1785,7 @@ TEST(CookedManifest_TableTruncation) {
         {F::FormatCount, CountBytes + VulkanFormats * LengthBytes, 1},
         {F::ShaderFormat, VulkanFormats * FormatBytes - VulkanFormats * LengthBytes, 1},
         {F::ArtifactCount, CountBytes, Head},
+        {F::LocalizedVariantCount, CountBytes, Head},
     };
     CHECK(check(backendBytes, backendRanges));
 
@@ -1797,11 +1800,34 @@ TEST(CookedManifest_TableTruncation) {
     Array<uint8> artifactBytes(allocator);
     REQUIRE(WriteCookedManifest(allocator, artifacts, artifactBytes));
     const Range artifactRanges[] = {
-        {F::ArtifactKind, sizeof(uint8), 2},     {F::ArtifactName, LengthBytes + 7, 2},
-        {F::ArtifactFormat, LengthBytes + 9, 2}, {F::ArtifactBytes, sizeof(uint64), 2},
-        {F::ArtifactHash, DigestBytes, 2},       {F::ArtifactCookKey, DigestBytes, 2},
+        {F::ArtifactKind, sizeof(uint8), 2},
+        {F::ArtifactName, LengthBytes + 7, 2},
+        {F::ArtifactFormat, LengthBytes + 9, 2},
+        {F::ArtifactBytes, sizeof(uint64), 2},
+        {F::ArtifactHash, DigestBytes, 2},
+        {F::ArtifactCookKey, DigestBytes, 2},
+        {F::LocalizedVariantCount, CountBytes, Head},
     };
     CHECK(check(artifactBytes, artifactRanges));
+
+    // v9 판 짝 테이블(Localization 6.5절 LZ5d2a): 마지막 행을 자른다. 첫 행의 culture가 길어야
+    // (검증하지 않는 인코더 — 구조 잘림은 검증 전이다) 둘째 행 안을 잘라도 개수 칸 묶음(남은 byte ≥
+    // 두 행 최소 byte)을 지나 그 행의 칸에서 멈춘다.
+    CookedManifest variants(allocator);
+    FillManifestHeader(variants);
+    REQUIRE(AddEntry(variants, 1, "Intro") != nullptr &&
+            AddEntry(variants, 2, "IntroKo") != nullptr &&
+            AddEntry(variants, 3, "IntroPt") != nullptr);
+    REQUIRE(AddLocalizedVariant(variants, 1, longA.View(), 2) &&
+            AddLocalizedVariant(variants, 1, "pt-BR", 3));
+    const Array<uint8> variantBytes = EncodeManifest(allocator, variants);
+    constexpr usize GuidBytes = 16;
+    const Range variantRanges[] = {
+        {F::LocalizedVariantSource, GuidBytes, 1},
+        {F::LocalizedVariantCulture, LengthBytes + 5, 1},
+        {F::LocalizedVariantTarget, GuidBytes, 1},
+    };
+    CHECK(check(variantBytes, variantRanges));
 }
 
 // FindArtifact(10.3절 8항): 있는 키는 그 항목, 없는 키는 앞(kind 0·이름 앞)·사이(형식 사이·이름
@@ -1984,5 +2010,190 @@ TEST(CookedManifest_TableJudgementOrder) {
     CHECK(!ReadCookedManifest(allocator, EncodeManifest(allocator, structureFirst, raw).View(),
                               &decoded) &&
           CorruptAt(decoded, F::ArtifactCount, Head));
+}
+
+namespace {
+
+// v9 판 짝 테이블 시험 장면이다: 원본 1·4, 판 2(1의 ko)·3(1의 pt-BR)·5(4의 ja), 같은 타입.
+bool MakeLocalizedBase(CookedManifest& manifest) noexcept {
+    FillManifestHeader(manifest);
+    const uint64 ids[] = {1, 2, 3, 4, 5};
+    const StringView names[] = {"Intro", "IntroKo", "IntroPt", "Sign", "SignJa"};
+    for (usize index = 0; index < sizeof(ids) / sizeof(ids[0]); ++index) {
+        if (AddEntry(manifest, ids[index], names[index]) == nullptr) {
+            return false;
+        }
+    }
+
+    return AddLocalizedVariant(manifest, 1, "ko", 2) &&
+           AddLocalizedVariant(manifest, 1, "pt-BR", 3) &&
+           AddLocalizedVariant(manifest, 4, "ja", 5);
+}
+
+// 판 짝 테이블 위반 하나다(기대 칸·행·진단 asset·related low id — 0은 null).
+struct VariantViolation {
+    const char* name;
+    bool (*mutate)(CookedManifest&);
+    CookedManifestField field;
+    uint64 detail;
+    uint64 asset;
+    uint64 related;
+};
+
+// 행의 culture를 바꾼다(할당 실패면 거짓 — 위반 장면이 만들어지지 않은 것이다).
+bool SetVariantCulture(CookedManifest& manifest, usize row, StringView culture) noexcept {
+    return static_cast<bool>(manifest.localizedVariants[row].culture.TryAssign(culture));
+}
+
+bool SetVariantSource(CookedManifest& manifest, usize row, uint64 low) noexcept {
+    manifest.localizedVariants[row].source = FixedId(low);
+    return true;
+}
+
+bool SetVariantTarget(CookedManifest& manifest, usize row, uint64 low) noexcept {
+    manifest.localizedVariants[row].variant = FixedId(low);
+    return true;
+}
+
+const VariantViolation VariantViolations[] = {
+    {"order", [](CookedManifest& m) { return SetVariantCulture(m, 1, "en-GB"); },
+     F::LocalizedVariantOrder, 1, 1, 0},
+    {"duplicate", [](CookedManifest& m) { return SetVariantCulture(m, 1, "ko"); },
+     F::LocalizedVariantOrder, 1, 1, 0},
+    {"culture order within a source", [](CookedManifest& m) { return SetVariantSource(m, 2, 1); },
+     F::LocalizedVariantOrder, 2, 1, 0},
+    {"source order", [](CookedManifest& m) { return SetVariantSource(m, 0, 4); },
+     F::LocalizedVariantOrder, 1, 1, 0},
+    {"not normalized", [](CookedManifest& m) { return SetVariantCulture(m, 0, "KO"); },
+     F::LocalizedVariantCulture, 0, 1, 0},
+    {"source culture", [](CookedManifest& m) { return SetVariantCulture(m, 2, "en"); },
+     F::LocalizedVariantCulture, 2, 4, 0},
+    {"pseudo", [](CookedManifest& m) { return SetVariantCulture(m, 2, "en-XA"); },
+     F::LocalizedVariantCulture, 2, 4, 0},
+    {"unknown language", [](CookedManifest& m) { return SetVariantCulture(m, 2, "qaa"); },
+     F::LocalizedVariantCulture, 2, 4, 0},
+    {"not a culture", [](CookedManifest& m) { return SetVariantCulture(m, 2, "Korean1"); },
+     F::LocalizedVariantCulture, 2, 4, 0},
+    {"no source entry", [](CookedManifest& m) { return SetVariantSource(m, 2, 9); },
+     F::LocalizedVariantSource, 2, 9, 0},
+    {"no variant entry", [](CookedManifest& m) { return SetVariantTarget(m, 2, 9); },
+     F::LocalizedVariantTarget, 2, 4, 9},
+    {"variant is source", [](CookedManifest& m) { return SetVariantTarget(m, 2, 4); },
+     F::LocalizedVariantTarget, 2, 4, 4},
+    {"variant of a variant", [](CookedManifest& m) { return SetVariantTarget(m, 0, 4); },
+     F::LocalizedVariantTarget, 0, 1, 4},
+    {"variant twice", [](CookedManifest& m) { return SetVariantTarget(m, 2, 2); },
+     F::LocalizedVariantTarget, 2, 4, 2},
+    {"source is a variant", [](CookedManifest& m) { return SetVariantSource(m, 2, 3); },
+     F::LocalizedVariantTarget, 1, 1, 3},
+    {"type",
+     [](CookedManifest& m) {
+         m.entries[4].type = FixedId(77).value;
+         return true;
+     },
+     F::LocalizedVariantType, 2, 4, 5},
+};
+
+} // namespace
+
+// v9 판 짝 테이블 왕복(Docs/Design/Localization 6.5절 "LZ5d2a 구현 규칙"): 빈 테이블과 행 셋이
+// 같은 모델로 돌아오고 쓰기가 결정적이다. 형식 8 파일(판 테이블 없는 배치)은
+// UnsupportedVersion이다.
+TEST(CookedManifest_LocalizedVariantsRoundTrip) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Allocator& allocator = env.allocator;
+    CookedManifest empty(allocator);
+    FillManifestHeader(empty);
+    REQUIRE(AddEntry(empty, 1, "Intro") != nullptr);
+    Array<uint8> emptyBytes(allocator);
+    REQUIRE(WriteCookedManifest(allocator, empty, emptyBytes));
+    auto emptyRead = ReadCookedManifest(allocator, emptyBytes.View());
+    REQUIRE(emptyRead);
+    CHECK(emptyRead.Value().localizedVariants.IsEmpty());
+
+    CookedManifest manifest(allocator);
+    REQUIRE(MakeLocalizedBase(manifest));
+    Array<uint8> bytes(allocator);
+    REQUIRE(WriteCookedManifest(allocator, manifest, bytes));
+    Array<uint8> again(allocator);
+    REQUIRE(WriteCookedManifest(allocator, manifest, again));
+    CHECK(SameBytes(Span<const uint8>(bytes.Data(), bytes.Size()),
+                    Span<const uint8>(again.Data(), again.Size())));
+    const Array<uint8> encoded = EncodeManifest(allocator, manifest);
+    CHECK(SameBytes(Span<const uint8>(encoded.Data(), encoded.Size()),
+                    Span<const uint8>(bytes.Data(), bytes.Size())));
+    auto read = ReadCookedManifest(allocator, bytes.View());
+    REQUIRE(read);
+    const Array<CookedManifestLocalizedVariant>& rows = read.Value().localizedVariants;
+    REQUIRE(rows.Size() == 3);
+    CHECK(rows[0].source == FixedId(1) && rows[0].culture.View() == StringView("ko") &&
+          rows[0].variant == FixedId(2));
+    CHECK(rows[1].source == FixedId(1) && rows[1].culture.View() == StringView("pt-BR") &&
+          rows[1].variant == FixedId(3));
+    CHECK(rows[2].source == FixedId(4) && rows[2].culture.View() == StringView("ja") &&
+          rows[2].variant == FixedId(5));
+
+    ManifestRaw older;
+    older.formatVersion = CookedManifestFormatVersion - 1;
+    older.omitVariantTable = true;
+    AssetDiagnostic failure;
+    auto old =
+        ReadCookedManifest(allocator, EncodeManifest(allocator, manifest, older).View(), &failure);
+    CHECK(!old && old.Error() == ErrorCode::Unsupported &&
+          failure.code == AssetDiagnosticCode::UnsupportedVersion);
+}
+
+// v9 판 짝 테이블 규칙: 위반마다 검증·쓰기는 InvalidArgument(쓰기 out 그대로), 읽기는
+// CorruptData이고 칸·행·asset·related가 같다. 개수 칸이 상한·남은 byte를 넘으면 구조 손상이다
+// (행 하나가 다 들어가지 않으면 남은 byte 묶음에 먼저 걸린다 — 행 안 잘림은 TableTruncation).
+TEST(CookedManifest_LocalizedVariantRules) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Allocator& allocator = env.allocator;
+    for (const VariantViolation& violation : VariantViolations) {
+        CookedManifest manifest(allocator);
+        REQUIRE(MakeLocalizedBase(manifest));
+        REQUIRE(violation.mutate(manifest));
+        auto same = [&](const AssetDiagnostic& failure, ErrorCode error) {
+            return CorruptAt(failure, violation.field, violation.detail, error) &&
+                   SameIds(failure, violation.asset, violation.related);
+        };
+        AssetDiagnostic validated;
+        CHECK(!ValidateCookedManifest(manifest, allocator, &validated));
+        Array<uint8> out = Prefilled(allocator);
+        AssetDiagnostic written;
+        CHECK(WriteCookedManifest(allocator, manifest, out, &written).Error() ==
+              ErrorCode::InvalidArgument);
+        CHECK(IsPrefilled(out));
+        AssetDiagnostic read;
+        CHECK(!ReadCookedManifest(allocator, EncodeManifest(allocator, manifest).View(), &read));
+        if (!same(validated, ErrorCode::InvalidArgument) ||
+            !same(written, ErrorCode::InvalidArgument) || !same(read, ErrorCode::CorruptData)) {
+            test::RecordFailure(violation.name, __FILE__, __LINE__);
+        }
+    }
+
+    CookedManifest manifest(allocator);
+    REQUIRE(MakeLocalizedBase(manifest));
+    auto structure = [&](const ManifestRaw& raw, CookedManifestField field, uint64 detail) {
+        AssetDiagnostic failure;
+        return !ReadCookedManifest(allocator, EncodeManifest(allocator, manifest, raw).View(),
+                                   &failure) &&
+               CorruptAt(failure, field, detail);
+    };
+    ManifestRaw over;
+    over.overrideVariantCount = true;
+    over.variantCount = CookedManifestMaxLocalizedVariants + 1;
+    CHECK(structure(over, F::LocalizedVariantCount, Head));
+    ManifestRaw more;
+    more.overrideVariantCount = true;
+    more.variantCount = 4;
+    CHECK(structure(more, F::LocalizedVariantCount, Head));
+    ManifestRaw cut;
+    cut.truncateFirstVariant = true;
+    cut.overrideVariantCount = true;
+    cut.variantCount = 1;
+    CHECK(structure(cut, F::LocalizedVariantCount, Head));
 }
 } // namespace manifest_tests_file

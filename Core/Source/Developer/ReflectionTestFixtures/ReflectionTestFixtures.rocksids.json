@@ -5109,6 +5109,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::ScriptScoreHolder::score",
+      "id": "9d1ec098171549d199dd5004da889a4c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::SkipHolder::link",
       "id": "1715c79f7def4a5e8fe2f1f1efe6d7de",
       "aliases": [],
@@ -6418,6 +6425,13 @@
     },
     {
       "kind": "function",
+      "name": "rocks::reflection_fixture::IFixtureSignaled::Signal",
+      "id": "7d9623234aee4e978b9dbf2e15846789",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::reflection_fixture::IScriptOverrideProbe::Probe",
       "id": "69bf9a4bf10348c88111f40015636384",
       "aliases": [],
@@ -7694,6 +7708,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::reflection_fixture::IFixtureSignaled",
+      "id": "b5de51dab8a6426cb5a5a3232d18d07b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::reflection_fixture::IFixtureUsable",
       "id": "7157f3a22f54498ea61241eb4a2b0380",
       "aliases": [],
@@ -8662,6 +8683,13 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::ScriptPoint",
       "id": "f5ec9f59565a4d86b2fe353538f8d172",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ScriptScoreHolder",
+      "id": "4c3c47c0801c473c9f02ef870bd63048",
       "aliases": [],
       "retired": false
     },

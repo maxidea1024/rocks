@@ -203,8 +203,9 @@ public:
     // 리플렉션 interface를 등록한다(Docs/Design/InterfaceReflection.ko.md IR-D3, 생성 코드는
     // GeneratedType<I>::Register). interface는 객체를 만들지 않는 타입이라 레코드 종류가
     // TypeKind::Interface이고 AcquireValueType(id, TypeKind::Interface)로 연다. 스키마의 fields·
-    // functions·subobject 칸·editorOnlyFieldIds·withinType은 비어 있어야 하고(interface 함수는
-    // IF1c), flags는 EditorOnly·NativeOnly만 받는다. baseType은 base interface다(없으면 0 — 먼저
+    // subobject 칸·editorOnlyFieldIds·withinType은 비어 있어야 하고, functions는 interface 함수
+    // (IF1c — 인스턴스 함수만, EditorOnly 함수는 EditorOnly interface만)이며, flags는 EditorOnly·
+    // NativeOnly만 받는다. baseType은 base interface다(없으면 0 — 먼저
     // 등록되어 있어야 하고 의존으로 붙잡힌다, EditorOnly·NativeOnly는 상속된다). 입력 버퍼는 호출
     // 동안 유효해야 하며 이름 바이트를 깊게 복사한다. 주요 실패:
     // - InvalidArgument: id 0, version 0, 빈 이름·UTF-8이 아닌 이름, 형식에 맞지 않는 타입 도구

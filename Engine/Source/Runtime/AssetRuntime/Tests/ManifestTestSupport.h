@@ -113,6 +113,21 @@ inline CookedManifestArtifact* AddArtifact(CookedManifest& manifest, StringView 
     return ok ? &artifact : nullptr;
 }
 
+// v9 판 짝 행(source low id, culture, variant low id)을 끝에 더한다(Localization 6.5절 LZ5d2a).
+inline bool AddLocalizedVariant(CookedManifest& manifest, uint64 source, StringView culture,
+                                uint64 variant) noexcept {
+    auto added =
+        manifest.localizedVariants.TryEmplaceBack(manifest.localizedVariants.GetAllocator());
+    if (!added) {
+        return false;
+    }
+
+    CookedManifestLocalizedVariant& row = *added.Value();
+    row.source = FixedId(source);
+    row.variant = FixedId(variant);
+    return row.culture.TryAssign(culture).IsOk();
+}
+
 // 시험 인코더가 덮어쓸 원시 값이다(없으면 모델 값 — AS 10.1절 1 배치 그대로).
 struct ManifestRaw {
     bool overrideCount = false;
@@ -140,6 +155,12 @@ struct ManifestRaw {
     uint32 formatCount = 0;
     bool overrideArtifactCount = false;
     uint32 artifactCount = 0;
+    // v9 판 짝 테이블 개수 칸을 이 값으로 쓰거나(내용은 모델 그대로), 테이블을 통째로 빼거나(v8
+    // 배치), 첫 행을 culture 앞에서 자른다.
+    bool overrideVariantCount = false;
+    uint32 variantCount = 0;
+    bool omitVariantTable = false;
+    bool truncateFirstVariant = false;
     // flagsBackend번 backend의 flags byte를 이 값으로 쓴다(v7 — 그 밖은 모델 preview).
     bool overrideBackendFlags = false;
     usize flagsBackend = 0;
@@ -255,6 +276,23 @@ inline Array<uint8> EncodeManifest(Allocator& allocator, const CookedManifest& m
              out.WriteU64(artifact.bytes).IsOk() &&
              out.WriteRaw(Span<const uint8>(artifact.hash.bytes, 32)).IsOk() &&
              out.WriteRaw(Span<const uint8>(artifact.cookKey.bytes, 32)).IsOk();
+    }
+
+    if (!raw.omitVariantTable) {
+        ok = ok && out.WriteU32(raw.overrideVariantCount
+                                    ? raw.variantCount
+                                    : static_cast<uint32>(manifest.localizedVariants.Size()))
+                       .IsOk();
+        for (usize index = 0; index < manifest.localizedVariants.Size(); ++index) {
+            const CookedManifestLocalizedVariant& row = manifest.localizedVariants[index];
+            ok = ok && out.WriteGuid(row.source.value).IsOk();
+            if (index == 0 && raw.truncateFirstVariant) {
+                break;
+            }
+
+            ok = ok && out.WriteString(row.culture.View()).IsOk() &&
+                 out.WriteGuid(row.variant.value).IsOk();
+        }
     }
 
     for (usize index = 0; ok && index < raw.trailing; ++index) {

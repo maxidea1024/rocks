@@ -21,6 +21,5 @@ public sealed class AssetDatabase : EngineModuleRules
     protected override string[] PublicDependencies => ["AssetRuntime", "HostConfig", "ModuleLoader", "ReflectionText"];
 
     // Class default revert (asset-set --reset=) calls ObjectSerialization directly.
-    // Localization: culture folder checks of localized asset variants (Docs/Design/Localization section 6.5, LZ5d1).
-    protected override string[] PrivateDependencies => ["ContentHashing", "ObjectSerialization", "Localization"];
+    protected override string[] PrivateDependencies => ["ContentHashing", "ObjectSerialization"];
 }
