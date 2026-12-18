@@ -299,6 +299,7 @@ TEST(Plume_AssetClassesAndUeDefaults) {
     CHECK(scriptVersionValue->version.major == 1 && scriptVersionValue->version.minor == 0);
     CHECK(!scriptVersionValue->deprecated);
     CHECK(scriptVersionValue->libraryVisibility == PlumeLibraryVisibility::Unexposed);
+    CHECK(!scriptVersionValue->suggested);
     CHECK(scriptVersionValue->moduleUsageMask == PlumeDefaultModuleUsageMask);
     CHECK((scriptVersionValue->moduleUsageMask &
            (1u << static_cast<uint32>(PlumeScriptRole::ParticleSimulationStage))) != 0);

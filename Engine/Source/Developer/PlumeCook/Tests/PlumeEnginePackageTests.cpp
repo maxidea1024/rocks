@@ -115,7 +115,7 @@ bool EnginePackageGraphText(Allocator& allocator, NamePool& names, ObjectRegistr
 
 // 비교하는 칸 수다(스키마 필드 수 — 칸이 늘면 시험이 실패해 비교를 더하게 한다).
 constexpr usize EnginePackageScriptFields = 5;
-constexpr usize EnginePackageVersionFields = 18;
+constexpr usize EnginePackageVersionFields = 19;
 constexpr usize EnginePackageAssetVersionFields = 4;
 constexpr usize EnginePackageDependencyFields = 6;
 constexpr usize EnginePackageRenameFields = 2;
@@ -210,6 +210,7 @@ void EnginePackageVersionSame(const PlumeScriptVersion& stored, NamePool& stored
     CHECK(stored.description.IsIdentical(fresh.description));
     CHECK(stored.keywords.IsIdentical(fresh.keywords));
     CHECK(stored.libraryVisibility == fresh.libraryVisibility);
+    CHECK(stored.suggested == fresh.suggested);
     CHECK(stored.moduleUsageMask == fresh.moduleUsageMask);
     REQUIRE(stored.moduleDependencies.Size() == fresh.moduleDependencies.Size());
     for (usize index = 0; index < stored.moduleDependencies.Size(); ++index) {
@@ -375,6 +376,21 @@ TEST(PlumeCook_EnginePackagesCurrent) {
     REQUIRE(bench.ImportAll());
     for (usize index = 0; index < bench.Count(); ++index) {
         EnginePackageCheck(PlumeEngineScripts[index], bench, index);
+    }
+}
+
+// UE bSuggested가 참인 엔진 스크립트(Add Velocity 1.2, RGBToHSV·HSVToRGB 2.0)만 suggested다
+// (원본 버전 속성 — 06.12.16·06.12.17절).
+TEST(PlumeCook_EngineScriptsSuggested) {
+    ModuleBench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(bench.ImportAll());
+    for (usize index = 0; index < bench.Count(); ++index) {
+        const AssetId id = PlumeEngineScripts[index].id;
+        const bool expected = id == PlumeEngineScriptAddVelocityId ||
+                              id == PlumeEngineScriptRGBToHSVId ||
+                              id == PlumeEngineScriptHSVToRGBId;
+        CHECK(bench.Version(index).suggested == expected);
     }
 }
 

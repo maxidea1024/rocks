@@ -507,7 +507,12 @@ bool PlumeScriptTranslator::FindStoredValue(uint32 node, Name pin, Span<const ui
     return false;
 }
 
-FrontSource PlumeScriptTranslator::ResolveSource(uint32 node, Name pin) noexcept {
+bool PlumeScriptTranslator::NodeDisabled(uint32 node) const noexcept {
+    return GraphNodeOf(node).enableState == nodegraph::NodeEnableState::Disabled;
+}
+
+FrontSource PlumeScriptTranslator::ResolveSource(uint32 node, Name pin,
+                                                 bool throughDisabled) noexcept {
     uint32 current = node;
     Name currentPin = pin;
     const uint32 frame = nodes_[node].frame;
@@ -537,7 +542,7 @@ FrontSource PlumeScriptTranslator::ResolveSource(uint32 node, Name pin) noexcept
         }
 
         const nodegraph::GraphNode& sourceNode = GraphNodeOf(static_cast<uint32>(source));
-        if (sourceNode.enableState != nodegraph::NodeEnableState::Disabled) {
+        if (sourceNode.enableState != nodegraph::NodeEnableState::Disabled || !throughDisabled) {
             return FrontSource{FrontSource::Kind::Node, static_cast<uint32>(source), edge->fromPin};
         }
 

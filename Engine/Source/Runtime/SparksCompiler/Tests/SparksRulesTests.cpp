@@ -191,6 +191,61 @@ constexpr StringView WideEventProgram = "class Ear : Actor {\n"                 
 
 constexpr usize WideEventDiagnostics = 4;
 
+// const 엔진 함수 재정의 문맥(ScriptRuntime 41장 33.8.6·33.8.13)의 문장: const 문맥 문장과 fix,
+// 문맥 attribute와 함께일 때 attribute가 막는 효과의 문장, 오류인 재정의의 효과를 부르는 쪽에
+// 전하지 않음.
+constexpr StringView ConstSchema =
+    R"({ "format": 1, "package": "Rocks", "module": "Engine", "types": [
+{ "name": "Actor", "id": "5a7e0000000000000000000000000001", "kind": "object", "scriptExtensible": true },
+{ "name": "Component", "id": "5a7e0000000000000000000000000002", "kind": "object" },
+{ "name": "Gauge", "id": "5a7e0000000000000000000000000040", "kind": "object", "base": "Component", "scriptExtensible": true, "functions": [ { "name": "Label", "id": "5a7e0000000000000000000000000403", "overridable": true, "const": true, "returns": "string" }, { "name": "Stamp", "id": "5a7e0000000000000000000000000404", "effects": [ "wallClock" ], "returns": "float32" } ] }
+] })";
+
+constexpr StringView ConstProgram = "class Meter : Gauge {\n"                            // 1
+                                    "    var Count = 0;\n"                               // 2
+                                    "\n"                                                 // 3
+                                    "    override fn Label(): string {\n"                // 4
+                                    "        Count = 1;\n"                               // 5 const
+                                    "        Note();\n"                                  // 6 const
+                                    "        return \"m\";\n"                            // 7
+                                    "    }\n"                                            // 8
+                                    "\n"                                                 // 9
+                                    "    fn Note() {\n"                                  // 10
+                                    "        Count = 2;\n"                               // 11
+                                    "    }\n"                                            // 12
+                                    "}\n"                                                // 13
+                                    "\n"                                                 // 14
+                                    "class Timed : Gauge {\n"                            // 15
+                                    "    var Ticks = 0;\n"                               // 16
+                                    "\n"                                                 // 17
+                                    "    @deterministic override fn Label(): string {\n" // 18
+                                    "        Ticks = 1;\n"                               // 19 const
+                                    "        _ = Stamp();\n"                    // 20 deterministic
+                                    "        Peek();\n"                         // 21 deterministic
+                                    "        return \"t\";\n"                   // 22
+                                    "    }\n"                                   // 23
+                                    "\n"                                        // 24
+                                    "    fn Peek() {\n"                         // 25
+                                    "        Ticks = 2;\n"                      // 26
+                                    "        _ = Stamp();\n"                    // 27
+                                    "    }\n"                                   // 28
+                                    "}\n"                                       // 29
+                                    "\n"                                        // 30
+                                    "class Calm : Gauge {\n"                    // 31
+                                    "    var Level = 0;\n"                      // 32
+                                    "\n"                                        // 33
+                                    "    @pure override fn Label(): string {\n" // 34
+                                    "        Level = 1;\n"                      // 35 pure
+                                    "        return \"c\";\n"                   // 36
+                                    "    }\n"                                   // 37
+                                    "}\n"                                       // 38
+                                    "\n"                                        // 39
+                                    "@pure fn Read(gauge: Gauge): string {\n"   // 40
+                                    "    return gauge.Label();\n"               // 41 pure
+                                    "}\n";                                      // 42
+
+constexpr usize ConstProgramDiagnostics = 7;
+
 } // namespace
 
 TEST(SparksRules_WideEventHandlerTypes) {
@@ -255,6 +310,52 @@ TEST(SparksRules_Messages) {
         CHECK(fixture.Says(5, C::MisplacedReentrancyPolicy, 27, 1,
                            "A reentrancy policy is only for event handlers and physics hooks.",
                            "Remove the attribute."));
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// const 엔진 함수 재정의 문맥의 문장·fix다(33.8.13). Read의 Label 호출은 Meter·Calm의 쓰기를
+// 가져오지 않는다(그 재정의 자리에서 알렸다).
+TEST(SparksRules_ConstOverrideMessages) {
+    SystemAllocator allocator;
+    {
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Schema(ConstSchema));
+        const uint32 game = fixture.Package("Game");
+        fixture.Module(game, "Game", "Main.spark", ConstProgram);
+        REQUIRE(fixture.Check());
+        if (fixture.diagnostics.Count() != ConstProgramDiagnostics) {
+            fixture.Print();
+        }
+
+        REQUIRE(fixture.diagnostics.Count() == ConstProgramDiagnostics);
+        const StringView readOnly =
+            "Keep the override read-only; make the change in a hook or an event handler instead.";
+        const StringView move = "Move this code to a hook or function that allows it, such as "
+                                "'on Start()' or an event handler.";
+        CHECK(fixture.Says(0, C::ContextEffect, 5, 9,
+                           "An override of a const engine function cannot change fields.",
+                           readOnly));
+        CHECK(fixture.Says(1, C::ContextEffect, 6, 9,
+                           "An override of a const engine function cannot change fields, and "
+                           "'Note' does.",
+                           readOnly));
+        CHECK(fixture.Says(2, C::ContextEffect, 19, 9,
+                           "An override of a const engine function cannot change fields.",
+                           readOnly));
+        CHECK(fixture.Says(3, C::ContextEffect, 20, 13,
+                           "An '@deterministic' function cannot use input, output or the wall "
+                           "clock.",
+                           move));
+        CHECK(fixture.Says(4, C::ContextEffect, 21, 9,
+                           "An '@deterministic' function cannot use input, output or the wall "
+                           "clock, and 'Peek' does.",
+                           move));
+        CHECK(fixture.Says(5, C::ContextEffect, 35, 9, "An '@pure' function cannot change fields.",
+                           move));
+        CHECK(fixture.Says(6, C::ContextEffect, 41, 12,
+                           "An '@pure' function cannot call engine functions that are not pure.",
+                           move));
     }
     CHECK(allocator.Stats().liveAllocations == 0);
 }

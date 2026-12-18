@@ -927,6 +927,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeScriptVersion::suggested",
+      "id": "2d196320b5064a19b6a3016c2379750f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeScriptVersion::variables",
       "id": "e5b11d20643b4565bfdbc505fbcdd049",
       "aliases": [],

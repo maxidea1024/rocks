@@ -13,7 +13,7 @@
       "libraryVisibility": "Library",
       "category": "Color",
       "keywords": "Color Hue Saturation Value",
-      "description": "Shifts the hue of a linear color in degrees as a fraction of a full turn and scales its saturation and value.",
+      "description": "Rotates a linear color around the hue circle by a normalized angle (1 = full turn) and scales its saturation and value.",
       "moduleUsageMask": 249,
       "numericOutputTypeSelection": "Largest"
     }
