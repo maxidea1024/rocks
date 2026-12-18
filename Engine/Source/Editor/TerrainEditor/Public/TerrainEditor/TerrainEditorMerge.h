@@ -8,6 +8,7 @@
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
+#include <Core/Text/StringView.h>
 #include <EditorBackend/Transactions/TransactionClosingListener.h>
 #include <EditorBackend/Transactions/TransactionListener.h>
 #include <Object/AssetId.h>
@@ -19,6 +20,8 @@
 namespace rocks {
 
 class TerrainCollisionSource;
+class TerrainComponentTexels;
+class TerrainInfo;
 class TerrainPaintLayerSource;
 class TerrainWorldSubsystem;
 class World;
@@ -150,7 +153,12 @@ public:
     // ProcessPending을 부른다(처리 실패는 Warning — 예약은 남고 새 예약 마커를 켜 다음 Tick이 한 번
     // 다시 한다). 묶음을 열지 못했거나 패키지 목록 자리를 잡지 못한 지형(편집 소스가 없는
     // component — 손상 행 등, 할당 실패)은 Warning을 남기고 건너뛴다(아무것도 바꾸기 전). 맞춤의
-    // 할당 실패는 이미 맞춘 평면이 남으므로 Warning을 남기고 맞춘 지형처럼 다룬다. 값은 기록하지
+    // 할당 실패는 이미 맞춘 평면이 남으므로 Warning을 남기고 맞춘 지형처럼 다룬다. 이어서(건너뛴
+    // 지형은 빼고) 충돌 짝을 본다(4.6절 5 TN3c3 — UE ALandscapeProxy::PostLoad): proxy에 붙은 충돌
+    // component 가운데 색인에 없거나 같은 칸에 TerrainComponent가 없거나 칸의 proxy가 다른 것은
+    // 없애고, 짝 없는 component는 짝을 만들며(지형마다 Warning 하나씩), 데이터가
+    // 없거나 크기가 칸 proxy mip과 다르거나 source 있는 재질 값이 충돌 소스의 지금 값과 다른 짝은
+    // Collision을 예약한다. 바꾼 지형은 맞춘 지형과 같이 dirty로 두고 끝에 처리한다. 값은 기록하지
     // 않는다. 달려 있지 않거나 지형 색인이 없거나 처리 중이거나 열린 Transaction이 있으면(Debug)
     // 아무것도 하지 않는다. 스스로 기록 없는 구간을 열지 않는다 — 부르는 쪽(셸
     // 서비스 started)이 열어 재저장 목록 통지와 하나로 묶는다.
@@ -238,8 +246,49 @@ private:
     // 통지의 revived에서 되살린 지형 proxy·component를 예약한다(위 되살림 규칙).
     void ReserveRevived(Span<const ObjectHandle> revived) noexcept;
 
-    // 열기 검사의 지형 하나다(겹친 정점을 맞췄으면 참 — 패키지 dirty와 병합 예약까지 한다).
+    // 열기 검사의 지형 하나다(겹친 정점을 맞췄거나 충돌 짝을 바꿨으면 참 — 패키지 dirty와 병합
+    // 예약까지 한다).
     bool CheckOpenedTerrain(TerrainWorldSubsystem& subsystem, const Guid& terrainGuid) noexcept;
+
+    // 열기 검사의 겹친 정점 맞춤 결과다.
+    enum class OpenedReconcile : uint8 {
+        // 편집 데이터를 열지 못해 지형을 건너뛰었다(Warning — 충돌도 보지 않는다).
+        Skipped,
+        // 겹친 정점이 이미 같았다.
+        Kept,
+        // 맞추고 패키지 dirty와 병합 예약까지 했다.
+        Reconciled,
+    };
+
+    // 열기 검사의 겹친 정점 맞춤이다. name은 로그 이름이다.
+    OpenedReconcile ReconcileOpenedTerrain(TerrainWorldSubsystem& subsystem,
+                                           const Guid& terrainGuid, StringView name) noexcept;
+
+    // 열기 검사의 충돌 짝 검사다(짝을 만들거나 없앴거나 Collision을 예약했으면 참).
+    bool CheckOpenedCollision(TerrainWorldSubsystem& subsystem, const Guid& terrainGuid,
+                              StringView name) noexcept;
+
+    // info의 proxy(주인과 region)마다 붙은 충돌 component를 out 끝에 잇는다(파괴 대기는 뺀다).
+    // 오류: Actor·component를 읽지 못한 오류, OutOfMemory.
+    Result<void> OpenedCollisionComponents(const TerrainInfo& info,
+                                           Array<ObjectHandle>& out) noexcept;
+
+    // proxy에 붙은 충돌 component pair를 버릴지다: 충돌 칸 테이블에 없음(같은 칸 두 번째 등), 같은
+    // 칸에 TerrainComponent가 없음, 칸의 proxy가 owner와 다름.
+    static bool OpenedCollisionDiscarded(const TerrainInfo& info, ObjectHandle pair,
+                                         ObjectHandle owner) noexcept;
+
+    // 짝의 데이터가 낡았는지다: 없음, 크기가 칸 proxy mip과 다름, source 있는 재질 값이 충돌
+    // 소스의 지금 값과 다름(읽기 실패 포함). 짝·proxy를 읽지 못하면 그 오류다.
+    Result<bool> OpenedCollisionStale(ObjectHandle pair, ObjectHandle proxy,
+                                      const TerrainComponentTexels& texels) noexcept;
+
+    // component와 같은 칸 key에 충돌 짝을 미뤄 추가로 만든다(sectionBase·상대 자리를 먼저 넣고
+    // 등록한다). 등록 뒤 info의 충돌 칸 테이블 key 칸이 그 짝이 아니면(색인이 거부 — Error는
+    // 지형 색인이 남긴다) 없애고 AlreadyExists다. 그 밖의 실패도 만든 것을 없애고 그 오류다.
+    Result<ObjectHandle> AddOpenedCollisionPair(const TerrainInfo& info, IntVec2 key,
+                                                ObjectHandle proxy,
+                                                ObjectHandle component) noexcept;
 
     // 주인 지형 전체에 kinds를, component 하나에 높이·weight 병합을 예약한다.
     void ReserveTerrain(ObjectHandle terrain, TerrainMergeKind kinds) noexcept;
