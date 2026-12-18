@@ -564,6 +564,8 @@ TEST(Renderer_VolumetricCloudSettingsFromCVars) {
           !cloud.reprojectionBoxConstraint);
     // 구름 안개(44.5f절 VC6b — UE 기본 늦게 1·모든 픽셀 0).
     CHECK(cloud.applyFogLate && !cloud.applyFogOnAllPixel);
+    // 고품질 공중 원근(44.5f절 VC6h1 — UE 기본 0).
+    CHECK(!cloud.highQualityAerialPerspective);
     // 구름 그림자 맵(44.5d절 VC4 — UE 기본값).
     CHECK(cloud.shadowMap && cloud.shadowMapSnapLength == 20.0f && cloud.shadowMapSnapToPixelGrid);
     CHECK(cloud.shadowMapRaySampleMaxCount == 128.0f &&
@@ -597,6 +599,9 @@ TEST(Renderer_VolumetricCloudSettingsFromCVars) {
         "render.volumetric_cloud.enable_aerial_perspective_sampling", "0"));
     REQUIRE(noAerialContext.AddAssignment(config::ConfigLayer::Session, "test",
                                           "render.volumetric_cloud.apply_fog_late", "0"));
+    REQUIRE(noAerialContext.AddAssignment(
+        config::ConfigLayer::Session, "test",
+        "render.volumetric_cloud.high_quality_aerial_perspective", "1"));
     REQUIRE(noAerialContext.AddAssignment(config::ConfigLayer::Session, "test",
                                           "render.volumetric_cloud.apply_fog_on_all_pixel", "1"));
     REQUIRE(noAerialContext.AddAssignment(
@@ -609,7 +614,7 @@ TEST(Renderer_VolumetricCloudSettingsFromCVars) {
     REQUIRE(noAerialContext.CompleteStartup());
     const render::VolumetricCloudSettings overridden = render::VolumetricCloudSettingsFromCVars();
     CHECK(!overridden.aerialPerspectiveSampling && !overridden.applyFogLate &&
-          overridden.applyFogOnAllPixel);
+          overridden.applyFogOnAllPixel && overridden.highQualityAerialPerspective);
     CHECK(overridden.skyCaptureResolutionDivider == 4);
     CHECK(overridden.skyCaptureShadowFromOpaque);
 }
@@ -780,6 +785,31 @@ TEST(Renderer_VolumetricCloudConstants) {
     CHECK(fogged.cloudFog.x == 0.0f && fogged.cloudFog.y == 0.0f && fogged.cloudFog.z == 0.0f);
     render::ApplyVolumetricCloudFog(fogged, settings, false, false, false, 0u);
     CHECK(fogged.cloudFog.z == 0.0f);
+    // 고품질 공중 원근(44.5f절 VC6h1 — UE :2765–2770): 공중 원근 표본·대기·CVar가 모두 켜지고
+    // capture view가 아닐 때만 쓴다. 쓰면 추적 AP·추적 안 안개 칸이 0이고 늦은 칸은 그대로다.
+    render::VolumetricCloudSettings highQuality = settings;
+    CHECK(!render::VolumetricCloudUsesHighQualityAerialPerspective(highQuality, true, false));
+    highQuality.highQualityAerialPerspective = true;
+    CHECK(render::VolumetricCloudUsesHighQualityAerialPerspective(highQuality, true, false));
+    CHECK(!render::VolumetricCloudUsesHighQualityAerialPerspective(highQuality, false, false));
+    CHECK(!render::VolumetricCloudUsesHighQualityAerialPerspective(highQuality, true, true));
+    highQuality.aerialPerspectiveSampling = false;
+    CHECK(!render::VolumetricCloudUsesHighQualityAerialPerspective(highQuality, true, false));
+    render::VolumetricCloudConstants highQualityConstants = constants;
+    CHECK(highQualityConstants.cloudHighQuality.x == 0.0f);
+    highQualityConstants.cloudAerialPerspective.x = 1.0f;
+    highQualityConstants.cloudFog.x = 1.0f;
+    highQualityConstants.cloudFog.y = 1.0f;
+    highQualityConstants.cloudFog.z = 1.0f;
+    render::ApplyVolumetricCloudHighQualityAerialPerspective(highQualityConstants, true);
+    CHECK(highQualityConstants.cloudAerialPerspective.x == 0.0f &&
+          highQualityConstants.cloudFog.x == 0.0f && highQualityConstants.cloudFog.y == 0.0f &&
+          highQualityConstants.cloudFog.z == 1.0f);
+    CHECK(highQualityConstants.cloudHighQuality.x == 1.0f &&
+          highQualityConstants.cloudHighQuality.y == 1.0f &&
+          highQualityConstants.cloudHighQuality.z == 0.0f);
+    render::ApplyVolumetricCloudHighQualityAerialPerspective(highQualityConstants, false);
+    CHECK(highQualityConstants.cloudHighQuality.y == 0.0f);
     CHECK(CloudNear(constants.cloudTraceSize.x, 100.0) &&
           CloudNear(constants.cloudTraceSize.w, 1.0 / 50.0, 1.0e-9));
     // 그림자 배율 100이면 그림자 view 최대 80이다.

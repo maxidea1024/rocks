@@ -606,7 +606,8 @@ bool VolumetricCloudSceneFog(VolumetricCloudSceneMode mode) noexcept {
             mode != VolumetricCloudSceneMode::NoCloudSkyRealTime) ||
            mode == VolumetricCloudSceneMode::CloudCaptureFogHidden ||
            mode == VolumetricCloudSceneMode::CloudTranslucentFog ||
-           mode == VolumetricCloudSceneMode::CloudTranslucentFogHidden;
+           mode == VolumetricCloudSceneMode::CloudTranslucentFogHidden ||
+           mode == VolumetricCloudSceneMode::CloudHighQualityFog;
 }
 
 bool VolumetricCloudSceneWithoutCloud(VolumetricCloudSceneMode mode) noexcept {
@@ -681,7 +682,13 @@ bool VolumetricCloudSceneAerial(VolumetricCloudSceneMode mode) noexcept {
            mode == VolumetricCloudSceneMode::CloudAerialStart ||
            mode == VolumetricCloudSceneMode::CloudAerialSeparated ||
            mode == VolumetricCloudSceneMode::CloudAerialHidden ||
-           mode == VolumetricCloudSceneMode::CloudPerSample;
+           mode == VolumetricCloudSceneMode::CloudPerSample ||
+           VolumetricCloudSceneHighQuality(mode);
+}
+
+bool VolumetricCloudSceneHighQuality(VolumetricCloudSceneMode mode) noexcept {
+    return mode == VolumetricCloudSceneMode::CloudHighQualityAerial ||
+           mode == VolumetricCloudSceneMode::CloudHighQualityFog;
 }
 
 bool VolumetricCloudSceneAerialDisabled(VolumetricCloudSceneMode mode) noexcept {

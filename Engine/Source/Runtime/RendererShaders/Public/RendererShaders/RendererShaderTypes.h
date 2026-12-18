@@ -235,6 +235,11 @@ ROCKS_SHADER_TYPE_NAME(VolumetricCloudComposeMsaaPixelType, "VolumetricCloudComp
 // 볼륨 구름 재구성 엔진 PS(44.5c절 VC3 — Mode 0, 1/4 추적 + history → 1/2, 출력 RGBA16Float·
 // RG16Float)다.
 ROCKS_SHADER_TYPE_NAME(VolumetricCloudReconstructPixelType, "VolumetricCloudReconstructPixel");
+// 구름 위 고품질 공중 원근 PS와 구름 위 안개 PS(44.5f절 VC6h1 — 엔진 타입, 두 렌더 경로,
+// FullscreenTriangleVertex와 짝, 출력 RGBA16Float 추적 크기 또는 장면 색에 One·SrcAlpha)다.
+ROCKS_SHADER_TYPE_NAME(VolumetricCloudAerialPerspectivePixelType,
+                       "VolumetricCloudAerialPerspectivePixel");
+ROCKS_SHADER_TYPE_NAME(VolumetricCloudFogPixelType, "VolumetricCloudFogPixel");
 // 볼륨 구름 그림자 맵(44.5d절 VC4): Volume 영역 전용 머티리얼 추적 PS(추적 PS와 같은 거르기·공급 —
 // 파라미터는 메시 pass 넷·VolumetricCloudShadow, 출력 RGBA16Float (앞 깊이 km,
 // 평균 소멸, 최대 광학 깊이))와 엔진 CS 둘(2×2 축소·1/2 추적 복제 — VolumetricCloudShadowFilter

@@ -65,6 +65,19 @@ inline constexpr double SkyPlanetRadiusRatioSafeEdge = 1.00000155763;
 inline constexpr double SkySampleOffset = 0.3;
 // 기본 ray 끝 상한(km — UE IntegrateSingleScatteredLuminance tMaxMax 기본)이다.
 inline constexpr double SkyDefaultMaxTraceKm = 9000000.0;
+
+// 직접 ray march(EvaluateSkyAtmosphereRayMarch)의 선택 인자다(44.5f절 VC6h1 — 구름 위 고품질 공중
+// 원근, UE SAMPLE_ATMOSPHERE_ON_CLOUDS). 기본은 하늘 픽셀 ray march와 같다.
+struct SkyAtmosphereRayMarchOptions {
+    // 대기 꼭대기로 옮긴 뒤 방향으로 더하는 시작 거리(km — 보통 view AP 시작 거리)다.
+    double startKm = 0.0;
+    // 옮긴 시작점부터 잰 적분 끝 상한(km — 구름 앞 깊이)이다.
+    double maxDistanceKm = SkyDefaultMaxTraceKm;
+    // 광학 깊이·산란 구간 배율(대기 aerialPerspectiveViewDistanceScale)이다.
+    double viewDistanceScale = 1.0;
+    // 휘도에 skyLuminanceFactor를 곱하는가다(UE 구름 위 AP는 LuminanceScale 1 — 거짓).
+    bool applyLuminanceFactor = true;
+};
 // 태양 원반 휘도 상한(UE MaxLightLuminance)과 하늘 pass 출력 상한(UE Max10BitsFloat × 0.5)이다.
 inline constexpr double SkyMaxLightDiskLuminance = 64000.0;
 inline constexpr double SkyMaxOutputLuminance = 64512.0 * 0.5;
@@ -295,11 +308,15 @@ ROCKS_RENDERER_API Vec4d SampleSkyLut3D(Span<const float> lut, uint32 width, uin
 // 하늘 픽셀과 sky light capture CS 공용: 대기 꼭대기로 옮긴 뒤 가변 표본 수, 원반 없음). 결과는
 // 휘도 × skyLuminanceFactor(노출·출력 상한 전)와 회색 transmittance이고, 광선이 대기를 지나지
 // 않으면 휘도 0·transmittance 1이다. cloudShadow는 선택 구름 그림자 표본이다(null이면 곱하지
-// 않는다). 예(capture texel): min(EvaluateSkyAtmosphereRayMarch(…).luminance × 노출, half 최대).
+// 않는다). options는 시작·끝 거리·거리 배율·휘도 배율 곱함이다(44.5f절 VC6h1 — 기본은 하늘 픽셀).
+// 예(capture texel): min(EvaluateSkyAtmosphereRayMarch(…).luminance × 노출, half 최대).
+// 예(구름 위 AP — 앞 깊이 tKm): options = {view.aerialPerspectiveStartDepthKm, tKm,
+//    atmosphere.aerialPerspectiveViewDistanceScale, false}.
 ROCKS_RENDERER_API SkyAtmospherePixel EvaluateSkyAtmosphereRayMarch(
     const RenderSkyAtmosphereDesc& atmosphere, const SkyAtmosphereViewData& view,
     const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount], const SkyAtmosphereLuts& luts,
-    const Vec3d& direction, const SkyCloudShadowSampler* cloudShadow = nullptr) noexcept;
+    const Vec3d& direction, const SkyCloudShadowSampler* cloudShadow = nullptr,
+    const SkyAtmosphereRayMarchOptions& options = {}) noexcept;
 
 // 카메라 AP 볼륨 조회다(UE GetAerialPerspectiveLuminanceTransmittance — 셰이더
 // SkyAerialPerspectiveWithStart와 같은 식, 출력 상한 없음). volume은 AP 볼륨 texel(RGBA float —

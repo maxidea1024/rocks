@@ -454,6 +454,14 @@ constinit CVar<int32> VolumetricCloudAerialPerspectiveSamplingVar =
               "r.VolumetricCloud.EnableAerialPerspectiveSampling).")
         .Range(0, 1);
 
+constinit CVar<int32> VolumetricCloudHighQualityAerialPerspectiveVar =
+    cvar::Var("render.volumetric_cloud.high_quality_aerial_perspective", 0)
+        .Help("Ray march the aerial perspective over clouds at the tracing resolution instead of "
+              "reading the aerial perspective volume, then apply the height fog and volumetric "
+              "fog over the clouds in a separate pass (UE "
+              "r.VolumetricCloud.HighQualityAerialPerspective).")
+        .Range(0, 1);
+
 constinit CVar<int32> VolumetricCloudApplyFogLateVar =
     cvar::Var("render.volumetric_cloud.apply_fog_late", 1)
         .Help("Apply the height fog, local fog volumes and volumetric fog over clouds when "
@@ -991,6 +999,8 @@ VolumetricCloudSettings VolumetricCloudSettingsFromCVars() noexcept {
     settings.distantSkyLightSampling = VolumetricCloudDistantSkyLightSamplingVar.Get() != 0;
     settings.atmosphericLightsSampling = VolumetricCloudAtmosphericLightsSamplingVar.Get() != 0;
     settings.aerialPerspectiveSampling = VolumetricCloudAerialPerspectiveSamplingVar.Get() != 0;
+    settings.highQualityAerialPerspective =
+        VolumetricCloudHighQualityAerialPerspectiveVar.Get() != 0;
     settings.applyFogLate = VolumetricCloudApplyFogLateVar.Get() != 0;
     settings.applyFogOnAllPixel = VolumetricCloudApplyFogOnAllPixelVar.Get() != 0;
     settings.renderTargetMode = static_cast<uint32>(VolumetricRenderTargetModeVar.Get());

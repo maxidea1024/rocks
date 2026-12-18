@@ -1241,13 +1241,16 @@ Vec4d SampleSkyLut3D(Span<const float> lut, uint32 width, uint32 height, uint32 
 SkyAtmospherePixel EvaluateSkyAtmosphereRayMarch(
     const RenderSkyAtmosphereDesc& atmosphere, const SkyAtmosphereViewData& view,
     const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount], const SkyAtmosphereLuts& luts,
-    const Vec3d& direction, const SkyCloudShadowSampler* cloudShadow) noexcept {
+    const Vec3d& direction, const SkyCloudShadowSampler* cloudShadow,
+    const SkyAtmosphereRayMarchOptions& options) noexcept {
     SkyAtmospherePixel pixel;
     Vec3d position = PlanetCameraKm(view);
     if (!MoveToTopAtmosphere(position, direction, atmosphere.topRadiusKm)) {
         return pixel;
     }
 
+    // 시작 거리는 대기 꼭대기로 옮긴 뒤 더한다(UE :1094 — 44.5f절 VC6h1).
+    position = position + direction * options.startKm;
     const SkySampleCounts counts = ResolveSkySampleCounts(atmosphere);
     SkyIntegration input;
     input.sampling.variable = true;
@@ -1260,8 +1263,12 @@ SkyAtmospherePixel EvaluateSkyAtmosphereRayMarch(
     input.multiScattering = luts.multiScattering.View();
     input.cloudShadow = cloudShadow;
     input.cloudShadowView = &view;
+    input.viewDistanceScale = options.viewDistanceScale;
+    input.maxTraceKm = options.maxDistanceKm;
     const SkyIntegrationResult result = Integrate(atmosphere, position, direction, input);
-    pixel.luminance = Multiply(result.luminance, atmosphere.skyLuminanceFactor);
+    pixel.luminance = options.applyLuminanceFactor
+                          ? Multiply(result.luminance, atmosphere.skyLuminanceFactor)
+                          : result.luminance;
     pixel.transmittance = GreyScale(result.transmittance);
     return pixel;
 }

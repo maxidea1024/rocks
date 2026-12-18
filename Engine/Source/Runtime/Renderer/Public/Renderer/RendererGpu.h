@@ -325,7 +325,7 @@ struct RendererSceneOutput {
     GraphTexture skyAerialPerspectiveSeparated{};
     // 볼륨 구름 추적 결과(44.5b절 VC2 — 시험·진단이 export해 읽는다, 구름을 그린 view만): (휘도 ×
     // 노출 전 배율, 회색 투과율) RGBA16Float와 (앞 깊이 km, 추적 깊이 km) RG16Float, 크기는 view의
-    // 1/2 올림이다.
+    // 1/2 올림이다. 고품질 공중 원근 view(44.5f절 VC6h1)의 색은 구름 위 AP·안개 pass를 덮은 결과다.
     GraphTexture volumetricCloudColor{};
     GraphTexture volumetricCloudDepth{};
     // 반투명 scene 공급의 장면 색 복사본(28.7절 RS5f — 시험·진단이 export해 읽는다,

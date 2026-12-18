@@ -187,7 +187,12 @@ enum class VolumetricCloudSceneMode : rocks::uint8 {
     // 장면 CL MSAA(44.5f절 VC6g): 구름 run(Cloud)과 직교 run(CloudOrtho)을 MSAA 4×(Forward+)로
     // 그린다.
     CloudMsaa,
-    CloudOrthoMsaa
+    CloudOrthoMsaa,
+    // 장면 CL 고품질 공중 원근(44.5f절 VC6h1): 공중 원근 run(CloudAerial — 대기, 낮게 보는 카메라,
+    // 기운 해)에 CVar render.volumetric_cloud.high_quality_aerial_perspective를 켠 run과, 그것에 장면
+    // CL height fog를 둔 run이다(구름 위 안개 pass).
+    CloudHighQualityAerial,
+    CloudHighQualityFog
 };
 
 // 장면 CL MSAA run의 요청 표본 수다(44.5f절 VC6g).
@@ -209,6 +214,8 @@ inline constexpr rocks::uint32 VolumetricCloudSkyAoSceneRunCount = 6;
 // 장면 CL 공중 원근 run 수(44.5f절 VC6a — 켬·끔·시작 거리·대기 없는 끔)와 시작 거리 run의 대기
 // AP 시작 거리(km)다.
 inline constexpr rocks::uint32 VolumetricCloudAerialSceneRunCount = 6;
+// 장면 CL 고품질 공중 원근 run 수다(44.5f절 VC6h1).
+inline constexpr rocks::uint32 VolumetricCloudHighQualitySceneRunCount = 2;
 // 장면 CL 안개 run 수다(44.5f절 VC6b).
 inline constexpr rocks::uint32 VolumetricCloudFogSceneRunCount = 13;
 inline constexpr float VolumetricCloudAerialStartKm = 3.0f;
@@ -289,6 +296,8 @@ bool VolumetricCloudSceneSkyAoSpace(VolumetricCloudSceneMode mode) noexcept;
 // CloudTiltedAerialOff)인가다.
 bool VolumetricCloudSceneAerial(VolumetricCloudSceneMode mode) noexcept;
 bool VolumetricCloudSceneAerialDisabled(VolumetricCloudSceneMode mode) noexcept;
+// 고품질 공중 원근 CVar를 켜는 run(44.5f절 VC6h1)인가다.
+bool VolumetricCloudSceneHighQuality(VolumetricCloudSceneMode mode) noexcept;
 rocks::render::RenderSkyLightDesc
 VolumetricCloudSceneSkyLight(VolumetricCloudSceneMode mode) noexcept;
 rocks::uint32 VolumetricCloudSceneSunIndex(VolumetricCloudSceneMode mode) noexcept;
@@ -412,6 +421,9 @@ struct VolumetricCloudSceneReadback {
     // 안개 run(44.5f절 VC6b)의 렌더러 view 볼륨 안개 격자, 지역 안개 볼륨 목록(tile 목록은
     // 비운다)과 그 조명이다.
     rocks::render::VolumetricFogView volumetricFog;
+    // 렌더러 view의 height fog 상수(44.5f절 VC6h1 — 구름 위 안개 CPU 대조, 안개 없으면
+    // NoHeightFogConstants)다.
+    rocks::render::HeightFogConstants fogConstants = rocks::render::NoHeightFogConstants();
     rocks::render::LocalFogVolumeView localFogVolumes;
     rocks::render::LocalFogVolumeLighting localFogVolumeLighting;
     // capture run(44.5f절 VC6c2)이다: face 여섯 장(RGBA16Float, face 우선 — 렌더러가 시험
@@ -669,6 +681,16 @@ void CheckVolumetricCloudOrthoScene(const VolumetricCloudSceneReadback& run,
 void CheckVolumetricCloudMsaaScene(const VolumetricCloudSceneReadback& msaa,
                                    const VolumetricCloudSceneReadback& single, bool edges,
                                    VolumetricCloudSceneCheck check) noexcept;
+
+// 장면 CL 고품질 공중 원근 run 둘(44.5f절 VC6h1 — CloudHighQualityAerial·CloudHighQualityFog)을
+// 대조한다: 격자 추적 텍셀의 투과율·앞 깊이가 공중 원근 끔 run(off — CloudAerialOff)과 byte 같고,
+// 휘도가 끔 run 텍셀에 CPU 대기 ray march(앞 깊이까지 — EvaluateSkyAtmosphereRayMarch 선택 인자)를
+// 덮은 값(안개 run은 그 위에 CPU height fog)과 상대 2%·절대 2e-3 × 노출 안이다. 구름 없는 텍셀은
+// (0, 0, 0, 1)이다.
+void CheckVolumetricCloudHighQualityScene(
+    const VolumetricCloudSceneReadback (&runs)[VolumetricCloudHighQualitySceneRunCount],
+    const VolumetricCloudSceneReadback& off, rocks::Allocator& allocator,
+    VolumetricCloudSceneCheck check) noexcept;
 
 // 장면 CL 지면 기여 run(44.5f절 VC6f)을 대조한다: 격자 추적 텍셀이 지면 기여 CPU 층 참조(구름 지면
 // albedo, 해 raw 조도)와 맞고, 장면 CL 대조 텍셀이 구름 run(cloud)보다 2% 넘게 밝다.

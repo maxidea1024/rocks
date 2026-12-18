@@ -69,6 +69,9 @@ constexpr char VolumetricCloudDepthDownsampleSource[] =
 constexpr char VolumetricCloudReconstructSource[] =
     "/Engine/Private/Fog/VolumetricCloudReconstruct.rsf";
 constexpr char VolumetricCloudShadowSource[] = "/Engine/Private/Fog/VolumetricCloudShadow.rsf";
+constexpr char VolumetricCloudAerialPerspectiveSource[] =
+    "/Engine/Private/Sky/VolumetricCloudAerialPerspective.rsf";
+constexpr char VolumetricCloudFogSource[] = "/Engine/Private/Fog/VolumetricCloudFog.rsf";
 constexpr char VolumetricCloudShadowFilterSource[] =
     "/Engine/Private/Fog/VolumetricCloudShadowFilter.rsf";
 constexpr char VolumetricCloudSkyAoFilterSource[] =
@@ -1279,6 +1282,28 @@ constexpr shader::ShaderTypeDesc VolumetricCloudReconstructPixelDesc =
         VolumetricCloudReconstructPixelType, VolumetricCloudReconstructSource,
         "VolumetricCloudReconstructPixel", VolumetricCloudReconstructLayouts);
 
+// 구름 위 고품질 공중 원근·안개 PS(44.5f절 VC6h1)다.
+constexpr shader::ShaderParameterLayout VolumetricCloudAerialPerspectiveLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<VolumetricCloudConstants>(),
+    shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
+    shader::ShaderParameterLayoutOf<VolumetricCloudAerialPerspectiveParameters>(),
+    shader::ShaderParameterLayoutOf<CloudShadowSamplingConstants>(),
+    shader::ShaderParameterLayoutOf<CloudSkyAoSamplingConstants>()};
+constexpr shader::ShaderParameterLayout VolumetricCloudFogLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<VolumetricCloudConstants>(),
+    shader::ShaderParameterLayoutOf<HeightFogConstants>(),
+    shader::ShaderParameterLayoutOf<VolumetricCloudFogParameters>()};
+constexpr shader::ShaderTypeDesc VolumetricCloudAerialPerspectivePixelDesc =
+    MakeVolumetricCloudEnginePixel(VolumetricCloudAerialPerspectivePixelType,
+                                   VolumetricCloudAerialPerspectiveSource,
+                                   "VolumetricCloudAerialPerspectivePixel",
+                                   VolumetricCloudAerialPerspectiveLayouts);
+constexpr shader::ShaderTypeDesc VolumetricCloudFogPixelDesc =
+    MakeVolumetricCloudEnginePixel(VolumetricCloudFogPixelType, VolumetricCloudFogSource,
+                                   "VolumetricCloudFogPixel", VolumetricCloudFogLayouts);
+
 // 굴절 적용 PS(28.4절 — 정점 입력 축 없음, 두 렌더 경로)다.
 constexpr shader::ShaderParameterLayout DistortionApplyLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
@@ -1653,6 +1678,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &VolumetricCloudDepthDownsamplePixelDesc,
                                                    &VolumetricCloudComposePixelDesc,
                                                    &VolumetricCloudReconstructPixelDesc,
+                                                   &VolumetricCloudAerialPerspectivePixelDesc,
+                                                   &VolumetricCloudFogPixelDesc,
                                                    &VolumetricCloudShadowPixelDesc,
                                                    &VolumetricCloudShadowFilterComputeDesc,
                                                    &VolumetricCloudShadowTemporalComputeDesc,

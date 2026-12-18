@@ -56,6 +56,9 @@ struct VolumetricCloudShaders {
     // 합성 PS와 그 표본별 판(44.5f절 VC6g — MSAA Forward+ view, 장치·형식에 없으면 For가 nullptr)이다.
     SampledFullscreenPixelShaders compose;
     FullscreenPixelShader reconstruct;
+    // 구름 위 고품질 공중 원근 PS와 구름 위 안개 PS(44.5f절 VC6h1)다.
+    FullscreenPixelShader aerialPerspective;
+    FullscreenPixelShader fog;
     // 그림자 맵 CS 둘(44.5d절 VC4 — 공유 상수 없음)이다.
     uint32 shadowEntries[VolumetricCloudShadowComputeCount] = {NoShaderSetEntry, NoShaderSetEntry};
     UniquePtr<ShaderResourceMap> shadowMaps[VolumetricCloudShadowComputeCount];
@@ -65,6 +68,7 @@ struct VolumetricCloudShaders {
 
     bool IsOpen() const noexcept {
         return compose.single.IsOpen() && depthDownsample.IsOpen() && reconstruct.IsOpen() &&
+               aerialPerspective.IsOpen() && fog.IsOpen() &&
                shadowMaps[VolumetricCloudShadowComputeCount - 1] != nullptr &&
                skyAoFilterMap != nullptr;
     }
@@ -175,6 +179,37 @@ struct VolumetricCloudReconstructSources {
     GraphTexture halfDepth;
 };
 
+// 고품질 공중 원근 view(44.5f절 VC6h1)의 구름 위 pass 입력이다: 구름 (휘도, 투과율)과 (앞 깊이 km,
+// 추적 깊이 km)(추적 크기 — 추적 결과 또는 앞 pass 결과)와 추적 크기다. sceneColor가 있으면(직접
+// 배치 view — 추적 크기가 view 크기) 결과를 장면 색에 섞고(rgb = src + dst × src.a, a = dst.a ×
+// src.a, 표본 수 sampleCount의 픽셀 빈도 — viewport·섞기는 직접 배치 추적과 같다), 없으면 추적 크기
+// RGBA16Float 결과를 만든다(sampleCount는 1이어야 한다). bindings에는 View·VolumetricCloud와 pass마다
+// SkyAtmosphere·CloudShadowSampling·CloudSkyAoSampling(AP) 또는 Fog(안개)가 묶여 있어야 한다.
+struct VolumetricCloudHighQualityInputs {
+    GraphTexture cloudColor;
+    GraphTexture cloudDepth;
+    IntVec2 traceSize;
+    GraphTexture sceneColor;
+    uint32 sampleCount = 1;
+    const SharedConstantBindings* bindings = nullptr;
+};
+
+// AP pass의 대기 자원이다: 장면 투과율·다중 산란 LUT와 대기 광원 0·1의 구름 그림자 맵·구름 sky AO
+// 맵(맵이 없으면 검정 1×1 — null은 거부)이다.
+struct VolumetricCloudAerialPerspectiveResources {
+    GraphTexture transmittanceLut;
+    GraphTexture multiScatteringLut;
+    GraphTexture cloudShadowMaps[VolumetricCloudShadowMaxLights];
+    GraphTexture cloudSkyAoMap;
+};
+
+// 구름 위 안개 pass의 자원이다: 먼 하늘빛 LUT(height fog — 대기가 없으면 1×1 검정)와 볼륨 안개
+// 적분 볼륨(끄면 빈 볼륨)이다.
+struct VolumetricCloudFogResources {
+    GraphTexture distantSkyLightLut;
+    GraphTexture volumetricFogIntegrated;
+};
+
 // 추적 결과다((휘도, 투과율)·(앞 깊이, 추적 깊이)). 그리지 못했으면 비어 있다.
 struct VolumetricCloudTraceTargets {
     GraphTexture color;
@@ -224,6 +259,24 @@ AddVolumetricCloudSkyAoFilterPass(RenderGraph& graph, PipelineCache& cache, Shad
                                   const VolumetricCloudShaders& opened, GraphTexture source,
                                   uint32 size,
                                   const VolumetricCloudSkyAoFilterConstants& constants) noexcept;
+
+// 구름 위 고품질 공중 원근 pass를 넣고 결과(추적 크기 RGBA16Float, 장면 색 출력이면 그 장면 색)를
+// 돌려준다(44.5f절 VC6h1 — 추적 픽셀마다 앞 깊이까지 대기 직접 ray march). 실패: 열리지 않음·입력
+// 없음·크기 0·표본 수 0(InvalidArgument), 그래프·파이프라인 오류.
+// 예: auto aerial = AddVolumetricCloudAerialPerspectivePass(graph, cache, shaders, opened, inputs,
+//     sky);
+ROCKS_RENDERER_API Result<GraphTexture> AddVolumetricCloudAerialPerspectivePass(
+    RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+    const VolumetricCloudShaders& opened, const VolumetricCloudHighQualityInputs& inputs,
+    const VolumetricCloudAerialPerspectiveResources& resources) noexcept;
+
+// 구름 위 안개 pass를 넣고 결과(AP pass와 같은 규칙)를 돌려준다(44.5f절 VC6h1 — height fog·볼륨
+// 안개). 실패는 AP pass와 같다.
+ROCKS_RENDERER_API Result<GraphTexture>
+AddVolumetricCloudFogPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                          const VolumetricCloudShaders& opened,
+                          const VolumetricCloudHighQualityInputs& inputs,
+                          const VolumetricCloudFogResources& resources) noexcept;
 
 // 합성 pass를 넣는다: 장면 색 = 장면 색 × 투과율 + 휘도(One·SrcAlpha, rgb만). 원본은 1/2 크기다.
 // 구름 상수의 늦은 안개 마커(44.5f절 VC6b)가 켜지면 합성 표본에 안개를 덮는다(fog 자원 — 모두

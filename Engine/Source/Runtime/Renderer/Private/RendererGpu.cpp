@@ -9153,7 +9153,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 합성이다. 반사·sky capture view(44.5f절 VC6c2)와 직교 view(VC6e — UE는 직교에 볼륨 렌더
         // 타깃을 쓰지 않는다)는 직접 배치로 장면 색에 바로 추적한다(1/2 깊이·재구성·합성 없음).
         // MSAA view(VC6g)는 1/2 깊이·추적이 resolve 깊이를 읽고 합성이 표본마다 MSAA 깊이를
-        // 읽는다(직접 배치는 MSAA 장면 색에 픽셀 빈도로 그린다). 옛 쿠킹은 그리지 않고 한 번 알린다.
+        // 읽는다(직접 배치는 MSAA 장면 색에 픽셀 빈도로 그린다). 고품질 공중 원근 view(VC6h1)는
+        // 추적이 AP·추적 안 안개를 빼고, 추적 결과 위에 AP pass·(height fog를 그리면) 안개 pass를
+        // 그린다 — 그 결과가 재구성·합성의 추적 색이고, 직접 배치는 마지막 pass가 장면 색에 섞는다.
+        // 옛 쿠킹은 그리지 않고 한 번 알린다.
         if (drawMaterials && view.volumetricCloud) {
             if (!volumetricCloud_.IsOpen()) {
                 if (!volumetricCloudMissingReported_) {
@@ -9202,6 +9205,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 ApplyVolumetricCloudFog(cloudConstants, view.volumetricCloudSettings,
                                         view.heightFog, view.fog, volumetricFogDrawn,
                                         cloudTarget.mode);
+                // 고품질 공중 원근(44.5f절 VC6h1 — UE :2765–2770)은 대기를 그리는 주 view만이다.
+                const bool cloudHighQuality = VolumetricCloudUsesHighQualityAerialPerspective(
+                    view.volumetricCloudSettings, view.skyAtmosphere, view.reflectionCapture);
+                if (cloudHighQuality) {
+                    ApplyVolumetricCloudHighQualityAerialPerspective(cloudConstants,
+                                                                     view.skyAtmosphereMainPass);
+                }
+
                 auto cloudBlock = VolumetricCloudConstantBlock(buffers, viewIndex);
                 if (!cloudBlock) {
                     return Result<void>::Failure(cloudBlock.Error());
@@ -9277,7 +9288,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 VolumetricCloudTraceInputs traceInputs;
                 traceInputs.traceSize = cloudTarget.traceSize;
                 traceInputs.halfDepth = traceDepth;
-                if (cloudDirect) {
+                // 고품질 공중 원근의 직접 배치 view는 추적 크기(= view 크기) 대상에 추적하고 마지막
+                // 구름 위 pass가 장면 색에 섞는다(UE bDisableCloudBlending).
+                if (cloudDirect && !cloudHighQuality) {
                     traceInputs.directSceneColor = output.sceneColor;
                     traceInputs.sampleCount = viewSamples;
                 }
@@ -9315,14 +9328,76 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     return Result<void>::Failure(traced.Error());
                 }
 
-                if (!traced.Value().color.IsNull()) {
-                    VolumetricCloudTraceTargets composeSource = traced.Value();
+                // 추적 결과(고품질 공중 원근 view는 구름 위 pass를 덮은 결과)다.
+                VolumetricCloudTraceTargets cloudTraced = traced.Value();
+                bool cloudComposed = false;
+                if (!cloudTraced.color.IsNull() && cloudHighQuality) {
+                    VolumetricCloudHighQualityInputs highQualityInputs;
+                    highQualityInputs.cloudColor = cloudTraced.color;
+                    highQualityInputs.cloudDepth = cloudTraced.depth;
+                    highQualityInputs.traceSize = cloudTarget.traceSize;
+                    highQualityInputs.bindings = cloudBindings.Value();
+                    // 구름 위 안개(UE RenderFogOnClouds)는 view가 장면 height fog를 그릴 때다.
+                    const bool cloudFogOver = view.heightFog && view.fogPass;
+                    if (cloudDirect && !cloudFogOver) {
+                        highQualityInputs.sceneColor = output.sceneColor;
+                        highQualityInputs.sampleCount = viewSamples;
+                    }
+
+                    VolumetricCloudAerialPerspectiveResources aerialResources;
+                    aerialResources.transmittanceLut = output.skyTransmittanceLut;
+                    aerialResources.multiScatteringLut = output.skyMultiScatteringLut;
+                    if (auto sampled = sampledCloudShadowMaps(aerialResources.cloudShadowMaps);
+                        !sampled) {
+                        return sampled;
+                    }
+
+                    if (auto sampled = sampledCloudSkyAoMap(aerialResources.cloudSkyAoMap);
+                        !sampled) {
+                        return sampled;
+                    }
+
+                    auto aerial = AddVolumetricCloudAerialPerspectivePass(
+                        graph, cache, *shaders_, volumetricCloud_, highQualityInputs,
+                        aerialResources);
+                    if (!aerial) {
+                        return Result<void>::Failure(aerial.Error());
+                    }
+
+                    GraphTexture highQualityColor = aerial.Value();
+                    if (cloudFogOver) {
+                        highQualityInputs.cloudColor = aerial.Value();
+                        if (cloudDirect) {
+                            highQualityInputs.sceneColor = output.sceneColor;
+                            highQualityInputs.sampleCount = viewSamples;
+                        }
+
+                        VolumetricCloudFogResources fogResources;
+                        fogResources.distantSkyLightLut = cloudDistantLight;
+                        fogResources.volumetricFogIntegrated = volumetricFogIntegrated;
+                        auto fogged =
+                            AddVolumetricCloudFogPass(graph, cache, *shaders_, volumetricCloud_,
+                                                      highQualityInputs, fogResources);
+                        if (!fogged) {
+                            return Result<void>::Failure(fogged.Error());
+                        }
+
+                        highQualityColor = fogged.Value();
+                    }
+
+                    // 직접 배치는 장면 색에 섞었다(재구성·합성 없음 — 결과 readback도 없다).
+                    cloudComposed = cloudDirect;
+                    cloudTraced.color = cloudDirect ? GraphTexture{} : highQualityColor;
+                }
+
+                if (!cloudComposed && !cloudTraced.color.IsNull()) {
+                    VolumetricCloudTraceTargets composeSource = cloudTraced;
                     if (cloudTarget.mode == 0) {
                         // 재구성(44.5c절 VC3): 직전 결과를 import해 이번 추적과 합치고, 결과를 다음
                         // 프레임 history로 export한다.
                         VolumetricCloudReconstructSources sources;
-                        sources.traceColor = traced.Value().color;
-                        sources.traceDepth = traced.Value().depth;
+                        sources.traceColor = cloudTraced.color;
+                        sources.traceDepth = cloudTraced.depth;
                         sources.halfDepth = traceDepth;
                         if (cloudHistory != nullptr) {
                             auto historyColor =
@@ -9390,8 +9465,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         return composed;
                     }
 
-                    output.volumetricCloudColor = traced.Value().color;
-                    output.volumetricCloudDepth = traced.Value().depth;
+                    output.volumetricCloudColor = cloudTraced.color;
+                    output.volumetricCloudDepth = cloudTraced.depth;
                 }
             }
         }

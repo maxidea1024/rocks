@@ -24,6 +24,9 @@ constexpr usize VolumetricCloudShadowBlackBytes = 8;
 TraceScopeName VolumetricCloudDepthPassName("Renderer.VolumetricCloudDepth");
 TraceScopeName VolumetricCloudComposePassName("Renderer.VolumetricCloudCompose");
 TraceScopeName VolumetricCloudReconstructPassName("Renderer.VolumetricCloudReconstruct");
+TraceScopeName
+    VolumetricCloudAerialPerspectivePassName("Renderer.VolumetricCloudAerialPerspective");
+TraceScopeName VolumetricCloudFogPassName("Renderer.VolumetricCloudFog");
 // 재구성 출력 개수(색·깊이)다.
 constexpr uint32 VolumetricCloudReconstructTargetCount = 2;
 
@@ -135,6 +138,98 @@ const Parameters* FillVolumetricCloudComposeParameters(
     parameters->localFogVolumeTiles.view = fog.localFogVolumeTiles;
     parameters->localFogVolumeSkyIrradiance.texture = fog.localFogVolumeSkyIrradiance;
     return parameters;
+}
+
+bool VolumetricCloudHighQualityInputsUsable(
+    const VolumetricCloudShaders& opened, const VolumetricCloudHighQualityInputs& inputs) noexcept {
+    const bool sceneOutput = !inputs.sceneColor.IsNull();
+    return opened.IsOpen() && inputs.bindings != nullptr && !inputs.cloudColor.IsNull() &&
+           !inputs.cloudDepth.IsNull() && inputs.traceSize.x > 0 && inputs.traceSize.y > 0 &&
+           inputs.sampleCount > 0 && (sceneOutput || inputs.sampleCount == 1);
+}
+
+// 구름 위 pass 하나(AP·안개 — 44.5f절 VC6h1)를 넣는다. accesses에는 pass가 읽는 자원이 이미
+// 있고, 여기서 구름 두 텍스처와 출력을 더한다. 장면 색 출력이면 그것을, 아니면 만든 추적 크기
+// 결과를 돌려준다.
+Result<GraphTexture> AddVolumetricCloudHighQualityPass(
+    RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+    const VolumetricCloudShaders& opened, const FullscreenPixelShader& pixel,
+    const VolumetricCloudHighQualityInputs& inputs, const void* parameters,
+    GraphPassAccesses& accesses, TraceScopeName& name, const char* what) noexcept {
+    using ResultType = Result<GraphTexture>;
+    const bool sceneOutput = !inputs.sceneColor.IsNull();
+    auto request = FullscreenPipelineRequest(
+        shaders, pixel.entry, sceneOutput ? RendererSceneColorFormat : VolumetricCloudColorFormat);
+    if (!request) {
+        return ResultType::Failure(request.Error());
+    }
+
+    GraphicsPipelineRequest pipeline = request.Value();
+    pipeline.vertexEntry = opened.vertexEntry;
+    if (sceneOutput) {
+        // 직접 배치 추적과 같은 섞기다(UE BF_One·BF_SourceAlpha, 알파 BF_Zero·BF_SourceAlpha).
+        graphics::ColorTargetBlend blend;
+        blend.enable = true;
+        blend.sourceColor = graphics::BlendFactor::One;
+        blend.destinationColor = graphics::BlendFactor::SourceAlpha;
+        blend.sourceAlpha = graphics::BlendFactor::Zero;
+        blend.destinationAlpha = graphics::BlendFactor::SourceAlpha;
+        SetBlend(pipeline.state, blend);
+        pipeline.state.sampleCount = inputs.sampleCount;
+    }
+
+    auto handle = cache.FindOrCreate(pipeline);
+    if (!handle) {
+        Log::Error(LogRenderer,
+                   "Renderer volumetric cloud {Pass} pipeline could not be created: {Error}", what,
+                   ErrorCodeName(handle.Error()));
+        return ResultType::Failure(handle.Error());
+    }
+
+    GraphTexture output = inputs.sceneColor;
+    if (!sceneOutput) {
+        graphics::TextureDesc desc;
+        desc.width = static_cast<uint32>(inputs.traceSize.x);
+        desc.height = static_cast<uint32>(inputs.traceSize.y);
+        desc.format = VolumetricCloudColorFormat;
+        desc.usage = graphics::TextureUsage::RenderTarget;
+        auto created = graph.CreateTexture(desc, what);
+        if (!created) {
+            return created;
+        }
+
+        output = created.Value();
+    }
+
+    auto failures = graph.Arena().TryNew<uint32>(0u);
+    if (parameters == nullptr || !failures) {
+        return ResultType::Failure(ErrorCode::OutOfMemory);
+    }
+
+    GraphColorTarget target;
+    target.texture = output;
+    target.load = sceneOutput ? GraphLoadAction::Load : GraphLoadAction::DontCare;
+    accesses.ColorTarget(target)
+        .Texture(inputs.cloudColor, graphics::ResourceAccess::SrvGraphics)
+        .Texture(inputs.cloudDepth, graphics::ResourceAccess::SrvGraphics);
+    // 장면 색 출력도 직접 배치 추적과 같은 viewport(원점 0, 추적 크기 = view 크기)다.
+    VolumetricCloudEngineRecord record(*inputs.bindings);
+    record.slotMap = pixel.slotMap;
+    record.resourceMap = pixel.resourceMap.Get();
+    record.parameters = parameters;
+    record.viewport = VolumetricCloudViewport(IntVec2(), inputs.traceSize);
+    record.scissor = VolumetricCloudScissor(IntVec2(), inputs.traceSize);
+    record.pipeline = handle.Value();
+    record.what = what;
+    record.failures = failures.Value();
+    auto added = graph.AddPass(
+        name, GraphPassKind::Raster, GraphPassFlags::None, accesses,
+        [record](GraphPassContext& pass) noexcept { ExecuteVolumetricCloudEngine(pass, record); });
+    if (!added) {
+        return ResultType::Failure(added.Error());
+    }
+
+    return ResultType::Success(output);
 }
 
 TraceScopeName VolumetricCloudShadowFilterPassName("Renderer.VolumetricCloudShadowFilter");
@@ -265,6 +360,23 @@ Result<void> OpenVolumetricCloud(Allocator& allocator, ShaderSet& shaders,
             allocator, shaders, slots, opened.vertexEntry, VolumetricCloudReconstructPixelType,
             shader::ShaderParameterLayoutOf<VolumetricCloudReconstructParameters>(), "reconstruct",
             opened.reconstruct);
+        !built) {
+        return built;
+    }
+
+    // 구름 위 고품질 공중 원근·안개 PS(44.5f절 VC6h1)다.
+    if (auto built = OpenVolumetricCloudPixel(
+            allocator, shaders, slots, opened.vertexEntry,
+            VolumetricCloudAerialPerspectivePixelType,
+            shader::ShaderParameterLayoutOf<VolumetricCloudAerialPerspectiveParameters>(),
+            "aerial perspective", opened.aerialPerspective);
+        !built) {
+        return built;
+    }
+
+    if (auto built = OpenVolumetricCloudPixel(
+            allocator, shaders, slots, opened.vertexEntry, VolumetricCloudFogPixelType,
+            shader::ShaderParameterLayoutOf<VolumetricCloudFogParameters>(), "fog", opened.fog);
         !built) {
         return built;
     }
@@ -634,6 +746,65 @@ AddVolumetricCloudReconstructPass(RenderGraph& graph, PipelineCache& cache, Shad
     targets.color = color.Value();
     targets.depth = depth.Value();
     return ResultType::Success(targets);
+}
+
+Result<GraphTexture> AddVolumetricCloudAerialPerspectivePass(
+    RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+    const VolumetricCloudShaders& opened, const VolumetricCloudHighQualityInputs& inputs,
+    const VolumetricCloudAerialPerspectiveResources& resources) noexcept {
+    if (!VolumetricCloudHighQualityInputsUsable(opened, inputs) ||
+        resources.transmittanceLut.IsNull() || resources.multiScatteringLut.IsNull() ||
+        resources.cloudShadowMaps[0].IsNull() || resources.cloudShadowMaps[1].IsNull() ||
+        resources.cloudSkyAoMap.IsNull()) {
+        return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto* parameters = graph.AllocateParameters<VolumetricCloudAerialPerspectiveParameters>();
+    GraphPassAccesses accesses(graph);
+    if (parameters != nullptr) {
+        parameters->cloudColor.texture = inputs.cloudColor;
+        parameters->cloudDepth.texture = inputs.cloudDepth;
+        parameters->transmittanceLut.texture = resources.transmittanceLut;
+        parameters->multiScatteringLut.texture = resources.multiScatteringLut;
+        FillCloudShadowMapResources(resources.cloudShadowMaps, parameters->cloudShadowMaps);
+        FillCloudSkyAoMapResource(resources.cloudSkyAoMap, parameters->cloudSkyAoMap);
+        accesses.Texture(resources.transmittanceLut, graphics::ResourceAccess::SrvGraphics)
+            .Texture(resources.multiScatteringLut, graphics::ResourceAccess::SrvGraphics);
+        AddCloudShadowMapAccesses(resources.cloudShadowMaps, graphics::ResourceAccess::SrvGraphics,
+                                  accesses);
+        AddCloudSkyAoMapAccess(resources.cloudShadowMaps, resources.cloudSkyAoMap,
+                               graphics::ResourceAccess::SrvGraphics, accesses);
+    }
+
+    return AddVolumetricCloudHighQualityPass(
+        graph, cache, shaders, opened, opened.aerialPerspective, inputs, parameters, accesses,
+        VolumetricCloudAerialPerspectivePassName, "VolumetricCloudAerialPerspective");
+}
+
+Result<GraphTexture>
+AddVolumetricCloudFogPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                          const VolumetricCloudShaders& opened,
+                          const VolumetricCloudHighQualityInputs& inputs,
+                          const VolumetricCloudFogResources& resources) noexcept {
+    if (!VolumetricCloudHighQualityInputsUsable(opened, inputs) ||
+        resources.distantSkyLightLut.IsNull() || resources.volumetricFogIntegrated.IsNull()) {
+        return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto* parameters = graph.AllocateParameters<VolumetricCloudFogParameters>();
+    GraphPassAccesses accesses(graph);
+    if (parameters != nullptr) {
+        parameters->cloudColor.texture = inputs.cloudColor;
+        parameters->cloudDepth.texture = inputs.cloudDepth;
+        parameters->skyDistantLightLut.texture = resources.distantSkyLightLut;
+        parameters->volumetricFogIntegrated.texture = resources.volumetricFogIntegrated;
+        accesses.Texture(resources.distantSkyLightLut, graphics::ResourceAccess::SrvGraphics)
+            .Texture(resources.volumetricFogIntegrated, graphics::ResourceAccess::SrvGraphics);
+    }
+
+    return AddVolumetricCloudHighQualityPass(graph, cache, shaders, opened, opened.fog, inputs,
+                                             parameters, accesses, VolumetricCloudFogPassName,
+                                             "VolumetricCloudFog");
 }
 
 Result<void> AddVolumetricCloudComposePass(RenderGraph& graph, PipelineCache& cache,

@@ -364,6 +364,10 @@ struct alignas(16) VolumetricCloudConstants {
     // CLOUD_PER_SAMPLE_ATMOSPHERE_TRANSMITTANCE) 1·0, 광원 1의 w는 0이다.
     shader::ShaderFloat4 cloudLight0RawIlluminance;
     shader::ShaderFloat4 cloudLight1RawIlluminance;
+    // 고품질 공중 원근(44.5f절 VC6h1 — UE r.VolumetricCloud.HighQualityAerialPerspective): (켬 1·0,
+    // 대기를 주 pass에 그림 1·0, 0, 0)이다. 켜면 추적 AP·추적 안 안개 칸이 0이고 AP pass가 y를
+    // 읽는다.
+    shader::ShaderFloat4 cloudHighQuality;
 };
 
 // 볼륨 구름 그림자 맵 상수 slot `VolumetricCloudShadow`다(Renderer 44.5d절 VC4 — view·광원마다
@@ -1302,6 +1306,32 @@ struct alignas(16) SkyAtmospherePassMsaaParameters {
     GraphTextureParameter<shader::ShaderTexture3D<>> aerialPerspectiveVolume;
     CloudShadowMapResources cloudShadowMaps;
     GraphTextureParameter<shader::ShaderTexture2D<>> cloudSkyAoMap;
+};
+
+// 구름 위 고품질 공중 원근 PS의 자원이다(Renderer 44.5f절 VC6h1 — 엔진 타입
+// VolumetricCloudAerialPerspectivePixel). 구름 (휘도, 투과율)·(앞 깊이 km, 추적 깊이 km)은 추적
+// 크기이고 정수 Load로 읽는다. 대기 투과율·다중 산란 LUT와 대기 광원 0·1의 구름 그림자 맵·구름 sky
+// AO 맵은 하늘 pass 직접 ray march와 같다(표본 값은 공유 slot CloudShadowSampling·
+// CloudSkyAoSampling).
+ROCKS_SHADER_PARAMETERS(Name = "VolumetricCloudAerialPerspective")
+struct alignas(16) VolumetricCloudAerialPerspectiveParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> cloudColor;
+    GraphTextureParameter<shader::ShaderTexture2D<>> cloudDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> transmittanceLut;
+    GraphTextureParameter<shader::ShaderTexture2D<>> multiScatteringLut;
+    CloudShadowMapResources cloudShadowMaps;
+    GraphTextureParameter<shader::ShaderTexture2D<>> cloudSkyAoMap;
+};
+
+// 구름 위 안개 PS의 자원이다(Renderer 44.5f절 VC6h1 — 엔진 타입 VolumetricCloudFogPixel, 공유 slot
+// Fog와 짝). 구름 두 텍스처는 AP pass와 같고, height fog의 먼 하늘빛 LUT(1×1)와 볼륨 안개 적분
+// 볼륨(끄면 빈 볼륨 — 셰이더가 읽지 않는다)을 읽는다.
+ROCKS_SHADER_PARAMETERS(Name = "VolumetricCloudFog")
+struct alignas(16) VolumetricCloudFogParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> cloudColor;
+    GraphTextureParameter<shader::ShaderTexture2D<>> cloudDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> skyDistantLightLut;
+    GraphTextureParameter<shader::ShaderTexture3D<>> volumetricFogIntegrated;
 };
 
 // 굴절 적용 pass 파라미터 구조체다(Renderer 28.4절 RS5c — 엔진 타입 DistortionApplyPixel). 둘 다

@@ -368,6 +368,21 @@ void ApplyVolumetricCloudFog(VolumetricCloudConstants& constants,
                                      late && fog ? 1.0 : 0.0, 0.0);
 }
 
+bool VolumetricCloudUsesHighQualityAerialPerspective(const VolumetricCloudSettings& settings,
+                                                     bool atmospherePresent,
+                                                     bool reflectionCapture) noexcept {
+    return settings.aerialPerspectiveSampling && atmospherePresent &&
+           settings.highQualityAerialPerspective && !reflectionCapture;
+}
+
+void ApplyVolumetricCloudHighQualityAerialPerspective(VolumetricCloudConstants& constants,
+                                                      bool skyInMainPass) noexcept {
+    constants.cloudAerialPerspective.x = 0.0f;
+    constants.cloudFog.x = 0.0f;
+    constants.cloudFog.y = 0.0f;
+    constants.cloudHighQuality = CloudFloat4(1.0, skyInMainPass ? 1.0 : 0.0, 0.0, 0.0);
+}
+
 double VolumetricCloudAerialPerspectiveFadeInverse(float fadeKm) noexcept {
     return 1.0 / math::Max(static_cast<double>(fadeKm), VolumetricCloudMinAerialPerspectiveFadeKm);
 }

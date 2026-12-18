@@ -125,6 +125,10 @@ struct VolumetricCloudSettings {
     // r.VolumetricCloud.EnableAerialPerspectiveSampling, 기본 켬). 대기가 없는 view는 켜도 적용하지
     // 않는다.
     bool aerialPerspectiveSampling = true;
+    // 고품질 공중 원근(44.5f절 VC6h1 — UE r.VolumetricCloud.HighQualityAerialPerspective, 기본 끔)이다.
+    // 켜면 추적은 AP·추적 안 안개를 빼고, 추적 해상도 AP ray march pass와 구름 위 안개 pass가 구름
+    // 버퍼를 덮는다(VolumetricCloudUsesHighQualityAerialPerspective가 view마다 정한다).
+    bool highQualityAerialPerspective = false;
     // 구름 안개(44.5f절 VC6b): 늦게 적용(합성 PS — UE r.VolumetricCloud.ApplyFogLate, 기본 켬, VRT
     // Mode 0일 때만)과 모든 추적 픽셀에 적용(UE r.VolumetricCloud.ApplyFogOnAllPixel, 기본 끔)이다.
     bool applyFogLate = true;
@@ -356,6 +360,24 @@ ROCKS_RENDERER_API void ApplyVolumetricCloudFog(VolumetricCloudConstants& consta
                                                 const VolumetricCloudSettings& settings,
                                                 bool heightFog, bool fog, bool volumetricFog,
                                                 uint32 mode) noexcept;
+
+// 고품질 공중 원근(44.5f절 VC6h1 — UE :2765–2770)을 view에 쓰는가다: 공중 원근 표본 켬 ∧
+// atmospherePresent(view가 장면 대기를 그린다) ∧ 설정 켬 ∧ 반사·sky capture view 아님
+// (reflectionCapture 거짓). 예: VolumetricCloudUsesHighQualityAerialPerspective(settings, true,
+// false).
+ROCKS_RENDERER_API bool
+VolumetricCloudUsesHighQualityAerialPerspective(const VolumetricCloudSettings& settings,
+                                                bool atmospherePresent,
+                                                bool reflectionCapture) noexcept;
+
+// 고품질 공중 원근 view의 구름 상수를 고친다(44.5f절 VC6h1 — UE bSkipAerialPerspective·
+// bSkipHeightFog): 추적 AP 칸(cloudAerialPerspective.x)과 추적 안 안개 칸(cloudFog.x·.y)을 0으로,
+// cloudHighQuality를 (1, skyInMainPass, 0, 0)으로 둔다. 늦은 안개 칸(cloudFog.z)은 그대로다.
+// skyInMainPass는 대기를 주 pass에 그리는가다(아니면 AP pass 휘도가 0 — UE 주 pass 숨김).
+// ApplyVolumetricCloudFog 뒤에 부른다.
+ROCKS_RENDERER_API void
+ApplyVolumetricCloudHighQualityAerialPerspective(VolumetricCloudConstants& constants,
+                                                 bool skyInMainPass) noexcept;
 
 // 배치·재구성 값을 구름 상수에 싣는다(추적 크기·합성 크기·추적 좌표·1/2 깊이 좌표·재구성 칸).
 ROCKS_RENDERER_API void

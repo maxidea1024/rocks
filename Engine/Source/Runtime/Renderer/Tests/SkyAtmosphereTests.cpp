@@ -894,6 +894,69 @@ TEST(SkyAtmosphere_RayMarchMatchesSpacePixel) {
     CHECK(up.transmittance == 1.0);
 }
 
+// 시험: 직접 ray march 선택 인자(44.5f절 VC6h1 — 구름 위 고품질 공중 원근). 기본 인자는 인자 없는
+// 호출과 byte 같고, 최대 거리가 짧으면 휘도가 작고 투과율이 크며, 휘도 배율을 곱하지 않으면 배율로
+// 나눈 값이고, 거리 배율 2면 투과율이 작으며, 시작 거리를 늘리면 같은 길이의 더 높은(옅은) 구간을
+// 적분해 투과율이 크다.
+TEST(SkyAtmosphere_RayMarchOptions) {
+    render::RenderSkyAtmosphereDesc earth = EarthAtmosphere();
+    earth.skyLuminanceFactor = Vec3d(2.0, 2.0, 2.0);
+    render::SkyAtmosphereLuts luts(TestAllocator());
+    REQUIRE(render::BuildSkyTransmittanceLut(earth, luts.transmittance).IsOk());
+    REQUIRE(
+        render::BuildSkyMultiScatteringLut(earth, luts.transmittance.View(), luts.multiScattering)
+            .IsOk());
+    render::RenderLightDesc sunDesc = Sun(10.0, 0);
+    sunDesc.direction = Vec3d(0.0, 0.6, 0.8);
+    const render::SkyAtmosphereLight lights[render::RenderAtmosphereLightCount] = {
+        render::MakeSkyAtmosphereLight(&sunDesc), render::SkyAtmosphereLight{}};
+    // 지면 가까운 카메라(대기 안 — 꼭대기로 옮기지 않는다)가 수평에 가깝게 본다.
+    const render::SkyAtmosphereViewData view = render::ComputeSkyAtmosphereViewData(
+        earth, Vec3d(0.0, 0.0, 50000.0), Vec3d(1.0, 0.0, 0.0), 10.0);
+    const Vec3d direction = Vec3d(1.0, 0.0, 0.05).NormalizedOr(Vec3d(1.0, 0.0, 0.0));
+    const render::SkyAtmospherePixel plain =
+        render::EvaluateSkyAtmosphereRayMarch(earth, view, lights, luts, direction);
+    const render::SkyAtmospherePixel defaulted = render::EvaluateSkyAtmosphereRayMarch(
+        earth, view, lights, luts, direction, nullptr, render::SkyAtmosphereRayMarchOptions{});
+    CHECK(defaulted.luminance.x == plain.luminance.x &&
+          defaulted.luminance.y == plain.luminance.y &&
+          defaulted.luminance.z == plain.luminance.z &&
+          defaulted.transmittance == plain.transmittance);
+
+    render::SkyAtmosphereRayMarchOptions shortRay;
+    shortRay.maxDistanceKm = 20.0;
+    const render::SkyAtmospherePixel near =
+        render::EvaluateSkyAtmosphereRayMarch(earth, view, lights, luts, direction, nullptr,
+                                              shortRay);
+    CHECK(near.luminance.x > 0.0 && near.luminance.x < plain.luminance.x);
+    CHECK(near.transmittance > plain.transmittance);
+
+    render::SkyAtmosphereRayMarchOptions unscaled = shortRay;
+    unscaled.applyLuminanceFactor = false;
+    const render::SkyAtmospherePixel raw =
+        render::EvaluateSkyAtmosphereRayMarch(earth, view, lights, luts, direction, nullptr,
+                                              unscaled);
+    CHECK(math::Abs(raw.luminance.x * 2.0 - near.luminance.x) <= 1.0e-12 * near.luminance.x);
+    CHECK(raw.transmittance == near.transmittance);
+
+    // 거리 배율 2는 같은 구간의 광학 깊이를 두 배로 한다(투과율이 작다).
+    render::SkyAtmosphereRayMarchOptions denser = unscaled;
+    denser.viewDistanceScale = 2.0;
+    const render::SkyAtmospherePixel dense =
+        render::EvaluateSkyAtmosphereRayMarch(earth, view, lights, luts, direction, nullptr,
+                                              denser);
+    CHECK(dense.transmittance < raw.transmittance);
+
+    // 시작 5 km는 위로 기운 광선의 5–25 km 구간이다(같은 길이, 더 높아 옅다).
+    render::SkyAtmosphereRayMarchOptions started = unscaled;
+    started.startKm = 5.0;
+    const render::SkyAtmospherePixel later =
+        render::EvaluateSkyAtmosphereRayMarch(earth, view, lights, luts, direction, nullptr,
+                                              started);
+    CHECK(later.luminance.x > 0.0);
+    CHECK(later.transmittance > raw.transmittance);
+}
+
 // AP 볼륨 조회(44.5f절 VC6a — SampleSkyAerialPerspective): (1) view 시작 거리·1 cm fade면 하늘 pass
 // AP 경로(EvaluateSkyAtmospherePixel 깊이 있는 픽셀)와 같다, (2) 시작 거리를 Δ 늘리면 같은 방향의
 // Δ 가까운 점과 같다(깊이 slice를 그 시작에서 잰다 — UE 그대로), (3) 시작 거리보다 가까우면 (0,

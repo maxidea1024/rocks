@@ -6514,6 +6514,9 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     // 공중 원근 끔 run은 CVar render.volumetric_cloud.enable_aerial_perspective_sampling을
     // 끈다(44.5f절 VC6a).
     desc.volumetricCloud.aerialPerspectiveSampling = !VolumetricCloudSceneAerialDisabled(mode);
+    // 고품질 공중 원근 run(44.5f절 VC6h1)은 CVar
+    // render.volumetric_cloud.high_quality_aerial_perspective를 켠다.
+    desc.volumetricCloud.highQualityAerialPerspective = VolumetricCloudSceneHighQuality(mode);
     // 안개 run(44.5f절 VC6b)은 CVar render.volumetric_cloud.apply_fog_late·apply_fog_on_all_pixel을
     // run마다 고른다.
     desc.volumetricCloud.applyFogLate = mode != VolumetricCloudSceneMode::CloudFogInTrace;
@@ -6828,6 +6831,7 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
             out.skyView = renderer.Views()[0].skyAtmosphereView;
             out.cloudSettings = renderer.Views()[0].volumetricCloudSettings;
             out.volumetricFog = renderer.Views()[0].volumetricFog;
+            out.fogConstants = renderer.Views()[0].fogConstants;
             const render::LocalFogVolumeView& localFogVolumes = renderer.Views()[0].localFogVolumes;
             out.localFogVolumes.globalStartDistance = localFogVolumes.globalStartDistance;
             out.localFogVolumes.intoVolumetricFog = localFogVolumes.intoVolumetricFog;
@@ -16123,6 +16127,20 @@ void RunVolumetricCloudSceneModes(const VolumetricCloudSceneTarget& target,
     }
 }
 
+// 장면 CL 고품질 공중 원근 run 둘(44.5f절 VC6h1)이다. 공중 원근 끔 run(off)과 견준다.
+ROCKS_NOINLINE void
+RunVolumetricCloudHighQualityScenes(const VolumetricCloudSceneTarget& target,
+                                    const VolumetricCloudSceneReadback& off) noexcept {
+    VolumetricCloudSceneReadback runs[] = {VolumetricCloudSceneReadback(target.allocator),
+                                           VolumetricCloudSceneReadback(target.allocator)};
+    const VolumetricCloudSceneMode modes[] = {VolumetricCloudSceneMode::CloudHighQualityAerial,
+                                              VolumetricCloudSceneMode::CloudHighQualityFog};
+    static_assert(sizeof(modes) / sizeof(modes[0]) == VolumetricCloudHighQualitySceneRunCount);
+    RunVolumetricCloudSceneModes(target, modes, runs);
+
+    CheckVolumetricCloudHighQualityScene(runs, off, target.allocator, &Check);
+}
+
 // 아래 묶음 함수는 readback 배열(view·대기 값을 담아 크다)을 제 frame에만 둔다. debug 빌드는
 // 블록 지역을 겹치지 않아 묶음을 한 함수에 두면 주 스레드 스택이 넘친다(0xC00000FD — 44.5f절
 // VC6b에서 안개 run이 열셋이 되며 드러남). 그래서 묶음마다 ROCKS_NOINLINE 함수로 나눠 frame이
@@ -16147,6 +16165,7 @@ ROCKS_NOINLINE void RunVolumetricCloudAerialScenes(
     RunVolumetricCloudSceneModes(target, aerialModes, aerialRuns);
 
     CheckVolumetricCloudAerialScene(aerialRuns, cloudRuns[2], allocator, &Check);
+    RunVolumetricCloudHighQualityScenes(target, aerialRuns[1]);
 }
 
 ROCKS_NOINLINE void RunVolumetricCloudFogScenes(
