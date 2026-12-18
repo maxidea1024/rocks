@@ -7,6 +7,7 @@
 #include "../Private/Viewport/LevelViewportToolbar.h"
 #include "../Private/Viewport/LevelViewportTracker.h"
 
+#include <Base/Compiler.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Math/MathUtility.h>
 #include <EditorBackend/Commands/EditCommands.h>

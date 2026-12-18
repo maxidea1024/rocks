@@ -3,6 +3,7 @@
 #include <EditorFramework/Rendering/SceneViewRegistry.h>
 #include <EditorFramework/Rendering/ShellSceneTestFrame.h>
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/IntVector.h>
@@ -43,7 +44,7 @@ class SceneLaneRenderer;
 namespace rocks::editor {
 
 // 시험 장면 id의 세션 칸이다(37.10절 2 — 렌더 장면 연결이 주는 세션과 겹치지 않는다).
-inline constexpr uint64 ShellSceneTestSession = ~uint64{0};
+inline constexpr uint64 ShellSceneTestSession = NumericLimits<uint64>::Max();
 
 // 셸 장면 렌더 서비스다(Docs/Design/RocksStrata 37장 STD191·STD199·STD202, 37.10절 2). 셸 렌더
 // lane의 장면 렌더러로 장면 프레임을 보내고, viewport가 그릴 렌더 타깃(UI 렌더 타깃 — UI가 같은

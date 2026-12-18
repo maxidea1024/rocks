@@ -1,5 +1,6 @@
 #include "../Private/Viewport/LevelViewportFocus.h"
 
+#include <Base/Compiler.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
