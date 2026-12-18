@@ -38,13 +38,15 @@ struct BodyCreateDesc {
     // 머티리얼 슬롯마다). 삼각형의 슬롯 번호(TriangleMeshData::materialSlots)로 고르고, 비었거나
     // 범위 밖이면 material이다. 장면이 복사한다.
     Span<const BodyMaterial> triangleMaterials;
-    // physics asset body 번호다(UE InstanceBodyIndex — PhysicsModule 9.4절). NoBodyIndex면 컴포넌트
-    // body이고, 0 이상이면 articulated body다: 결과 반영이 컴포넌트에 쓰지 않고(컴포넌트가 end
-    // physics에서 읽는다) 질의·접촉 hit의 item이 된다. NoBodyIndex보다 작으면 InvalidArgument다.
+    // body 번호다(UE InstanceBodyIndex — PhysicsModule 9.4절·13.2절). NoBodyIndex면 컴포넌트
+    // body이고, 0 이상이면 번호 body(physics asset 뼈 body·ISM 인스턴스 body)다: 결과 반영이
+    // 컴포넌트에 쓰지 않고(뼈 body는 컴포넌트가 end physics에서 읽는다) 질의·접촉 hit의 item이
+    // 된다. 만든 뒤에는 PhysicsScene::SetBodyIndex로 바꾼다. NoBodyIndex보다 작으면
+    // InvalidArgument다.
     int32 bodyIndex = NoBodyIndex;
-    // 그 body의 뼈 이름이다(hit의 boneName — articulated body가 아니면 쓰지 않는다).
+    // 그 body의 뼈 이름이다(hit의 boneName — 뼈 body가 아니면 None).
     Name boneName;
-    // overlap 결과를 articulated body마다 낼지다(PrimitiveComponent::multiBodyOverlap — UE
+    // overlap 결과를 번호 body마다 낼지다(PrimitiveComponent::multiBodyOverlap — UE
     // bMultiBodyOverlap). CreateBody 때 값을 쓴다.
     bool multiBodyOverlap = false;
 };

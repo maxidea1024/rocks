@@ -37,6 +37,8 @@ UE 경로 약어: `E/` = `Engine/Source/Runtime/Engine/`(UE 5.8.4), `Bodies.cpp`
 - 깨움·잠듦 이벤트는 body마다 낸다(9.4절). 인스턴스 body는 Kinematic·Static이라 이벤트가 없다.
 - 코드 주석의 "articulated body" 문구(`BodyCreateDesc.h`의 `bodyIndex`·`boneName`·`multiBodyOverlap`, `HitResult`·`OverlapResult`의 `item`)를 "번호 body(뼈 body·인스턴스 body)"로 고친다.
 - **overlap 합치기 비용**(PH14a에 넣는다): 지금 `FlushOverlaps`는 번호 body 결과마다 앞 결과를 모두 훑어 같은 (컴포넌트, item)을 찾는다(`JoltPhysicsSceneQueries.cpp:1091–1102` — 결과 k개에 O(k²)). (칸, 부분) 중복은 그 앞에서 이미 지웠으므로(`:1055–1068`) `multiBodyOverlap` 부분의 item은 body마다 유일하다. 그래서 `part.multiBodyOverlap`이면 이 훑기를 건너뛴다. 결과는 같다(인스턴스 수천 개가 한 질의에 걸리는 경우의 제곱 비용만 없앤다).
+  - 전제: 한 컴포넌트의 `multiBodyOverlap` body 번호는 서로 다르다. 이것은 쓰는 쪽 계약이고 장면은 번호 중복을 보지 않는다(13.2.1절). 번호가 겹치면(컴포넌트 버그, 인스턴스 번호를 하나씩 바꾸는 사이의 질의) 예전에는 결과 하나로 합쳤지만 지금은 같은 item 결과가 body마다 나온다. 43장 컴포넌트는 hook 안에서 번호를 다 바꾼 뒤에만 질의를 받는다.
+  - `multiBodyOverlap`이 아닌 번호 body(skeletal 뼈 body)는 지금처럼 앞 결과를 모두 훑는다. 한 질의에 인스턴스 결과 수천 개와 skeletal 결과가 함께 걸리면 그 둘의 곱만큼 든다. 측정에서 문제가 되면 (컴포넌트, item) 해시로 바꾼다.
 
 ### 13.2.1 `SetBodyIndex`·`BodyIndex`(새 API)
 
@@ -76,8 +78,10 @@ virtual Result<int32> BodyIndex(PhysicsBodyHandle body) const noexcept = 0;
 //   if (auto created = scene.CreateBodies(descs.View(), handles.View()); !created) { ... }
 //
 // 오류: out 크기가 descs와 다르면 InvalidArgument. desc 하나의 CreateBody 오류(값 InvalidArgument·
-// 용량 CapacityExceeded·할당 실패)면 그 오류다. 실패하면 장면은 호출 전과 같고(칸·빈 칸 목록·세대
-// 포함) out은 그대로다. descs가 비면 성공·무동작.
+// 용량 CapacityExceeded·할당 실패)면 그 오류다. 모든 desc의 값 검사가 용량 검사보다 먼저다(그래서
+// 차례 CreateBody가 먼저 용량에 걸릴 묶음도 잘못된 desc가 있으면 InvalidArgument다). 실패하면 장면은
+// 호출 전과 같고(칸·빈 칸 목록·세대·응답 묶음 빈 칸 순서 포함) out은 그대로다. descs가 비면 성공·
+// 무동작.
 virtual Result<void> CreateBodies(Span<const BodyCreateDesc> descs,
                                   Span<PhysicsBodyHandle> out) noexcept = 0;
 ```
@@ -86,8 +90,14 @@ virtual Result<void> CreateBodies(Span<const BodyCreateDesc> descs,
 
 1. **준비**(칸을 건드리지 않음): desc마다 `CreateBody`와 같은 검사를 하고 형상·부분(`MakeBodyShape`·`MakeTriangleMaterials` 등 — `JoltPhysicsScene.cpp:375–401`)을 만든다. 형상 값 오류는 여기서 나온다. 장면 용량(빈 칸 + 칸 상한)과 Jolt 용량(`GetNumBodies() + n ≤ GetMaxBodies()`)도 여기서 본다. 실패하면 만든 형상·부분을 버린다. 메모리 최대치는 desc 수만큼의 형상 참조·부분 목록이다(공유 형상은 참조만 늘어난다 — 7.1.30절 PH6e1).
 2. **넣기**: 칸을 `CreateBody` 차례대로 받고(빈 칸 재사용 순서 포함) Jolt body를 만든 뒤(넣지 않음), `BodyInterface::AddBodiesPrepare`·`AddBodiesFinalize`로 넣는다. `AddBodiesPrepare`는 받은 배열 순서를 섞으므로 handle 대응은 별도 사본 배열로 지킨다. `AddBodiesFinalize`는 묶음 하나에 깨움 방식 하나라(`BodyInterface.h:121–128`) 깨울 body 묶음(Dynamic이고 `startAwake`)과 깨우지 않을 묶음으로 나눠 두 번 넣는다. 활성 전이 기록 끄기(`activations_.SetRecordTransitions(false)`)는 `CreateBody`와 같이 감싼다(`:487–493`). 이 단계에서 할당이 실패하면(response set 용량 등) 새로 붙인 칸을 잘라 내고 빈 칸 목록 순서를 되돌린다 — 호출 전 상태와 같아서 다음 `CreateBody`의 handle도 호출 전과 같다.
+   - 깨우기: 깨울 묶음도 `DontActivate`로 넣은 뒤 desc 차례 사본으로 `ActivateBodies`를 따로 부른다. `AddBodiesFinalize(Activate)`는 `AddBodiesPrepare`가 broadphase 층 기준으로 섞은 차례로 깨우므로 Jolt 활성 목록 순서가 차례 `CreateBody`와 달라진다.
+   - 되돌리기 순서: 준비 단계에서 잡은 응답 묶음·형상은 받은 차례의 거꾸로 놓는다. 응답 묶음 표와 Jolt body ID는 빈 칸을 LIFO로 다시 쓰므로 앞에서부터 놓으면 빈 칸 순서가 뒤집힌다. 그러면 다음 body의 object layer bit와 BodyID가 실패 없는 장면과 달라진다. 넣기 단계에서 Jolt가 body를 거부하는 경로(앞 용량 검사 때문에 오지 않는다)도 만든 body를 거꾸로 지운다.
+   - 준비 목록과 넣기 임시 목록(칸 번호·ID·층·깨움 사본)은 장면이 쥐고 용량을 재사용한다. 단건 `CreateBody`(뼈 body·일반 컴포넌트)가 호출마다 할당하지 않는다.
 
-- 같은 원인의 desc별 Warning(`WarnCookedTrianglesWithoutSlots`, deformable 첫 빌드 Warning 등)은 공유 형상 때문에 desc 수만큼 반복되므로 `CreateBodies`에서는 묶음당 한 번만 남긴다.
+- 같은 원인의 desc별 Warning(`WarnCookedTrianglesWithoutSlots`, deformable 첫 빌드 Warning 등)은 공유 형상 때문에 desc 수만큼 반복되므로 `CreateBodies`에서는 묶음당 한 번만 남긴다. 원인은 문구별이다.
+  - Dynamic 원기둥, Dynamic 삼각형 메시, 재질 값, 삼각형 재질 값, 응답 묶음은 각각 묶음당 한 번이다.
+  - ComplexAsSimple의 두 문구("단순 형상이 대신 시뮬레이션"과 "시뮬레이션 충돌 없음")는 원인이 달라 따로 센다.
+  - deformable 첫 빌드 Warning(거부 사유, 재질 나눔, 퇴화 삼각형 제거 — `TriangleMeshReport`)은 원인이 소스 메시다. 그래서 바로 앞 deformable desc와 같은 소스일 때만 조용히 만든다. 다른 소스이거나 deformable이 아닌 desc는 차례 `CreateBody`처럼 알린다. 거부 사유가 조용히 사라져 묶음이 로그 없이 실패하는 일은 없다(같은 소스의 거부는 그 소스의 첫 desc에서 이미 알리고 실패한다).
 - "같다"의 범위: 만든 직후의 handle·body 값·정렬된 질의 결과 집합이다. broadphase 트리는 하나씩 넣을 때와 다르게 만들어지므로(`BodyInterface.h:96–97`) 그 뒤 step 결과의 bit 일치는 약속하지 않는다(PMD37).
 - UE는 Movable이 아닌 컴포넌트만 묶는다. Rocks는 운동 종류와 상관없이 쓴다.
 

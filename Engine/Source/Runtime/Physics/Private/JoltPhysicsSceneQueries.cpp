@@ -1074,7 +1074,7 @@ Result<bool> JoltPhysicsScene::FlushOverlaps(Array<OverlapResult>& all,
         return Result<bool>::Failure(reserved.Error());
     }
 
-    // articulated body(9.4절)는 multiBodyOverlap이면 (컴포넌트, body 번호)마다, 아니면 컴포넌트마다
+    // 번호 body(9.4절·13.2절)는 multiBodyOverlap이면 (컴포넌트, body 번호)마다, 아니면 컴포넌트마다
     // 하나다(다른 칸의 같은 컴포넌트를 처음 나온 자리에 합친다). Rocks 결정이다: UE FOverlapKey는
     // PhysicsObject를 키에 넣어 body마다 결과를 내고 컴포넌트 overlap 층이 합친다(9.8절). perBody면
     // UE처럼 합치지 않는다(QueryParams::overlapPerBody).
@@ -1088,7 +1088,9 @@ Result<bool> JoltPhysicsScene::FlushOverlaps(Array<OverlapResult>& all,
         overlap.item = part.multiBodyOverlap ? part.bodyIndex : NoBodyIndex;
         overlap.body = PhysicsBodyHandle{slot, slots_[slot].generation};
         overlap.blockingHit = queryHits_[index].reportBlocking;
-        if (part.bodyIndex != NoBodyIndex && !perBody) {
+        // multiBodyOverlap 부분은 (칸, 부분) 합치기로 이미 body마다 하나라 item이 겹치지 않는다
+        // (weld 부분은 NoBodyIndex) — 앞 결과 훑기(결과 k개에 O(k²))를 건너뛴다(13.2절).
+        if (part.bodyIndex != NoBodyIndex && !perBody && !part.multiBodyOverlap) {
             OverlapResult* merged = nullptr;
             for (usize earlier = firstNew; earlier < all.Size(); ++earlier) {
                 if (all[earlier].component == overlap.component &&
