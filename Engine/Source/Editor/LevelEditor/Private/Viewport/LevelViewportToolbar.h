@@ -25,12 +25,10 @@ inline constexpr StringView LevelViewportToolbarLeftSection = "Left";
 inline constexpr StringView LevelViewportToolbarRightSection = "Right";
 
 // Camera 메뉴 숫자 칸 범위다(UE CreateCameraSpeedMenu — 값 [AbsoluteMinSpeed, AbsoluteMaxSpeed],
-// 끌기 [MinUISpeed, MaxUISpeed], 지수 3. Field of View는 UE CreateFOVMenu [5, 170]).
+// 끌기 [MinUISpeed, MaxUISpeed], 지수 3. Field of View 범위는 EditorViewportMinFov·MaxFov).
 inline constexpr double LevelViewportCameraSpeedSliderMin = 0.33;
 inline constexpr double LevelViewportCameraSpeedSliderMax = 32.0;
 inline constexpr float LevelViewportCameraSpeedExponent = 3.0f;
-inline constexpr double LevelViewportFovMin = 5.0;
-inline constexpr double LevelViewportFovMax = 170.0;
 
 // 레벨 viewport 툴바 등록이다(37.12절 6 — UE UnrealEdViewportToolbar). 툴바 메뉴를 등록하고
 // `Left`(빈 확장 자리 — Transform·Snapping은 ST9c)와 동적 묶음 `Right`(Camera·View Modes·

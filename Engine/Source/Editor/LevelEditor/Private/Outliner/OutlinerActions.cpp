@@ -239,7 +239,9 @@ CommandResult OutlinerFailed(const OutlinerEditTarget& target, ErrorCode error) 
 CommandResult WriteRootLocation(const OutlinerEditTarget& target, uint64 transactionId,
                                 const CommandResult& previous, ObjectHandle root,
                                 const Vec3d& location) noexcept {
-    static constexpr StringView AxisPaths[] = {
+    // 위치 축 수다(x·y·z).
+    constexpr usize AxisCount = 3;
+    static constexpr StringView AxisPaths[AxisCount] = {
         "relativeTransform.translation.x",
         "relativeTransform.translation.y",
         "relativeTransform.translation.z",
@@ -249,10 +251,10 @@ CommandResult WriteRootLocation(const OutlinerEditTarget& target, uint64 transac
         return previous;
     }
 
-    const double axes[] = {location.x, location.y, location.z};
+    const double axes[AxisCount] = {location.x, location.y, location.z};
     const ObjectHandle targets[] = {root};
     CommandResult last = previous;
-    for (usize axis = 0; axis < 3; ++axis) {
+    for (usize axis = 0; axis < AxisCount; ++axis) {
         PropertyPathBuffer path;
         if (!ParsePropertyPath(target.world->Objects(), target.world->Access(), root,
                                AxisPaths[axis], path)) {

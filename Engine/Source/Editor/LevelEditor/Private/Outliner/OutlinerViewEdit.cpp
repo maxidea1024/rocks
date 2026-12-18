@@ -4,6 +4,7 @@
 #include "OutlinerMenus.h"
 #include "OutlinerRow.h"
 #include "OutlinerViewWarnings.h"
+#include "../LevelEditorTryoutKeys.h"
 #include "../Selection/LevelEditorCommands.h"
 
 #include <EditorBackend/Commands/EditCommands.h>
@@ -14,7 +15,6 @@
 #include <EditorFramework/Commands/CommandMenuItems.h>
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
-#include <EditorFramework/Shell/ShellTryoutState.h>
 #include <Localization/Loc.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <UiFramework/Application/Application.h>
@@ -512,19 +512,7 @@ bool OutlinerView::CanApplySelection(LevelSelectionKind kind) const noexcept {
 }
 
 bool OutlinerView::YieldsToTryout(const ui::KeyChord& chord) const noexcept {
-    if (menuContext_.tryout == nullptr || !menuContext_.tryout->IsTryoutInProgress() ||
-        shellCommands_ == nullptr) {
-        return false;
-    }
-
-    const ui::CommandSet* play = shellCommands_->FindSet(PlayWorldCommandSetName);
-    if (play == nullptr) {
-        return false;
-    }
-
-    const Optional<ui::CommandChordMatch> match =
-        shellCommands_->Bindings().FindByChord(chord, *play);
-    return match.HasValue() && match.Value().set == play;
+    return LevelEditorYieldsToTryout(menuContext_.tryout, shellCommands_, chord);
 }
 
 void OutlinerView::ApplySelection(LevelSelectionKind kind) noexcept {

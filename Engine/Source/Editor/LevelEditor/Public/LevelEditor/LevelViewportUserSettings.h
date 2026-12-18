@@ -2,19 +2,10 @@
 
 #include <Core/Containers/OrderedMap.h>
 #include <Core/Text/String.h>
+#include <LevelEditor/LevelViewportInstanceSettings.h>
 #include <Meta/Annotations.h>
 
 namespace rocks::editor {
-
-// 레벨 viewport 하나의 저장 값이다(Docs/Design/RocksStrata 37.12절 7 — UE
-// FLevelEditorViewportInstanceSettings의 bIsRealtime). 첫 판은 Realtime만 둔다(37.7절 5).
-ROCKS_STRUCT()
-struct LevelViewportInstanceSettings {
-    ROCKS_GENERATED_BODY()
-
-    // 매 프레임 다시 그리는가다(STD203 — 저장값이 없을 때의 초깃값은 패널이 정한다).
-    ROCKS_PROPERTY() bool realtime = true;
-};
 
 // 레벨 viewport 사용자 설정이다(37.12절 7 — UE ULevelEditorViewportSettings PerInstanceSettings,
 // EditorPerProjectUserSettings). Editor branch의 설정 struct이고 바꾼 값은 사용자 층

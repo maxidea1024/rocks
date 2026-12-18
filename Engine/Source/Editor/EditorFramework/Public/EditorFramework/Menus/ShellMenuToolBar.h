@@ -69,6 +69,13 @@ public:
         return fill_;
     }
 
+    // Build에 준 창 Application이 app이고 아직 살아 있는가다(패널이 다른 창으로 옮겨 가면 거짓 —
+    // 쓰는 쪽이 툴바를 놓고 새 창에서 다시 짓는다).
+    bool IsBuiltFor(const ui::Application& app) const noexcept {
+        auto locked = app_.Lock();
+        return locked && *locked == &app;
+    }
+
     // 다음 프레임 다시 짓기를 기다리는지다(self-test).
     bool IsRebuildPending() const noexcept {
         return static_cast<bool>(rebuild_);

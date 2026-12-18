@@ -1,6 +1,7 @@
 #include "LevelViewportPanel.h"
 
 #include "../LevelEditorLog.h"
+#include "../LevelEditorTryoutKeys.h"
 #include "LevelViewportFocus.h"
 #include "LevelViewportPreferences.h"
 #include "LevelViewportToolbar.h"
@@ -11,12 +12,10 @@
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/Commands/EditorCommands.h>
-#include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Menus/ShellMenuToolBar.h>
 #include <EditorFramework/Rendering/SceneViewRegistry.h>
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
-#include <EditorFramework/Shell/ShellTryoutState.h>
 #include <EditorViewport/EditorViewportCommands.h>
 #include <Platform/File.h>
 #include <PlatformWindow/RemoteSession.h>
@@ -203,7 +202,16 @@ Result<void> LevelViewportPanel::Arrange(const ui::Geometry& geometry) noexcept 
         return Result<void>::Success();
     }
 
-    // 툴바는 창에 붙은 뒤 짓는다(Application이 다시 짓기 타이머를 쥔다).
+    // 툴바는 창에 붙은 뒤 짓는다(Application이 다시 짓기 타이머를 쥔다). 패널이 다른 창으로 옮겨
+    // 가면(독 창 사이) 옛 창 툴바를 놓고 이 창에서 다시 짓는다.
+    if (toolBar_) {
+        const ui::Application* app = ui::Application::Find(*this);
+        if (app != nullptr && !toolBar_->IsBuiltFor(*app)) {
+            toolBar_.Reset();
+            toolBarTried_ = false;
+        }
+    }
+
     if (!toolBarTried_) {
         BuildToolBar();
     }
@@ -307,10 +315,10 @@ Result<void> LevelViewportPanel::BuildCommands() noexcept {
         const render::RenderViewMode mode = command.mode;
         mapped = list.Value()->Map(
             command.id, {.execute = Delegate<void()>::CreateLambda([self, mode]() noexcept {
-                             if (auto set = self->viewport_->SetViewMode(mode); !set) {
+                             if (auto changed = self->viewport_->SetViewMode(mode); !changed) {
                                  Log::Warning(LogLevelEditor,
                                               "The view mode could not be changed ({Error})",
-                                              ErrorCodeName(set.Error()));
+                                              ErrorCodeName(changed.Error()));
                              }
                          }),
                          .isChecked = Delegate<bool()>::CreateLambda([self, mode]() noexcept {
@@ -449,19 +457,7 @@ void LevelViewportPanel::SaveRealtime(bool realtime) noexcept {
 }
 
 bool LevelViewportPanel::YieldsToTryout(const ui::KeyChord& chord) const noexcept {
-    if (args_.tryout == nullptr || !args_.tryout->IsTryoutInProgress() ||
-        args_.commands == nullptr) {
-        return false;
-    }
-
-    const ui::CommandSet* play = args_.commands->FindSet(PlayWorldCommandSetName);
-    if (play == nullptr) {
-        return false;
-    }
-
-    const Optional<ui::CommandChordMatch> match =
-        args_.commands->Bindings().FindByChord(chord, *play);
-    return match.HasValue() && match.Value().set == play;
+    return LevelEditorYieldsToTryout(args_.tryout, args_.commands, chord);
 }
 
 } // namespace rocks::editor

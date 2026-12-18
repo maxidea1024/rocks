@@ -34,8 +34,6 @@ constexpr double FlightMaxDeltaSeconds = 1.0;
 constexpr double FlightSmallNumber = 1.0e-4;
 constexpr double FlightFovAcceleration = 1200.0;
 constexpr double FlightFovDamping = 10.0;
-constexpr double FlightMinFov = 5.0;
-constexpr double FlightMaxFov = 170.0;
 constexpr double FlightFovRecoilSpeed = 10.0;
 constexpr double FlightFovRecoilSnap = 0.1;
 
@@ -145,7 +143,8 @@ Result<void> EditorViewportNavigation::SetCamera(const EditorViewportCamera& cam
 
     camera_ = camera;
     camera_.orthoZoom = ClampOrthoZoom(camera_.orthoZoom);
-    camera_.fovDegrees = math::Clamp(camera_.fovDegrees, FlightMinFov, FlightMaxFov);
+    camera_.fovDegrees =
+        math::Clamp(camera_.fovDegrees, EditorViewportMinFov, EditorViewportMaxFov);
     camera_.perspective.rotation.pitch = ClampPitch(camera_.perspective.rotation.pitch);
     orbiting_ = false;
     StopMotion();
@@ -173,7 +172,7 @@ Result<void> EditorViewportNavigation::SetFieldOfView(double degrees) noexcept {
 
     fovVelocity_ = 0.0;
     recoilFov_ = -1.0;
-    const double clamped = math::Clamp(degrees, FlightMinFov, FlightMaxFov);
+    const double clamped = math::Clamp(degrees, EditorViewportMinFov, EditorViewportMaxFov);
     if (camera_.fovDegrees != clamped) {
         camera_.fovDegrees = clamped;
         Changed();
@@ -446,8 +445,8 @@ bool EditorViewportNavigation::Tick(double seconds, EditorViewportModifiers modi
         fovVelocity_ = 0.0;
     }
 
-    camera_.fovDegrees =
-        math::Clamp(camera_.fovDegrees + fovVelocity_ * dt, FlightMinFov, FlightMaxFov);
+    camera_.fovDegrees = math::Clamp(camera_.fovDegrees + fovVelocity_ * dt, EditorViewportMinFov,
+                                     EditorViewportMaxFov);
     if (recoilFov_ >= 0.0 && !anyImpulse && !flightInput) {
         fovVelocity_ = 0.0;
         const double distance = math::Abs(camera_.fovDegrees - recoilFov_);

@@ -9,7 +9,9 @@
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/Commands/EditorCommands.h>
+#include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/Rendering/SceneViewRegistry.h>
+#include <EditorFramework/Shell/ShellTryoutState.h>
 #include <EditorViewport/EditorViewportCommands.h>
 #include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
@@ -21,8 +23,9 @@
 
 // 레벨 viewport 패널 시험이다(Docs/Design/RocksStrata 37.12절 10 — 셸 서비스 없이 시험용 view
 // 등록부로): 안내 글(레벨 없음·장면 연결 없음), 지금 viewport 등록, 보기 종류·보기 모드 명령
-// 라디오(원근·직교 따로), 키 F → Frame Selected(선택 없음은 꺼짐), 레벨 열고 닫기에 view 다시
-// 걸기, 패널이 부서지면 등록·지금 viewport가 빠짐.
+// 라디오(원근·직교 따로), 키 F(패널 OnKeyEvent) → Frame Selected(선택 없음은 꺼짐, Tryout 중
+// Play World 키면 양보), 레벨 열고 닫기에 view 다시 걸기, 패널이 부서지면 등록·지금 viewport가
+// 빠짐.
 #if ROCKS_WITH_EDITOR_DATA
 
 namespace level_viewport_panel_tests_file {
@@ -38,21 +41,37 @@ constexpr StringView ViewportPanelLevelPath = "/Game/Maps/ViewportPanel";
 // 배치 위치다(Frame Selected가 이 점으로 카메라를 옮긴다).
 constexpr double ViewportPanelActorX = 1500.0;
 
+// 시험용 Tryout 상태다(시험이 inProgress를 바꾼다).
+struct ViewportPanelTryout final : ShellTryoutState {
+    bool IsTryoutInProgress() const noexcept override {
+        return inProgress;
+    }
+
+    bool inProgress = false;
+};
+
+// 키 F 누름을 패널에 보낸다(실제 키 경로 — 패널 OnKeyEvent).
+ui::KeyReply PressViewportPanelFrameKey(LevelViewportPanel& panel) noexcept {
+    return panel.OnKeyEvent(ui::KeyEvent{.input = input::InputEvent::KeyDown(input::Key::F),
+                                         .chord = EditorViewportFrameSelectedChord});
+}
+
 // 안내 글 원문이다(빈 Text면 빈 글자).
 StringView ViewportPanelHintSource(const Text& text, TextPersistentView& view) noexcept {
     return text.TryGetPersistentForm(view) ? view.source : StringView();
 }
 
-// 에셋 세션(레벨 하나)과 레벨 세션, 명령 등록부(셋 "EditorViewport")다. 소멸: 명령 토큰 → 레벨
-// 세션 → 에셋 세션.
+// 에셋 세션(레벨 하나)과 레벨 세션, 명령 등록부(셋 "EditorViewport"와 F를 묶은 시험용 Play World
+// 셋 — Tryout 양보 확인용)다. 소멸: 명령 토큰 → 레벨 세션 → 에셋 세션.
 struct ViewportPanelScene {
     explicit ViewportPanelScene(AssetEnv& env) noexcept
         : allocator(env.allocator), base(env, "viewport-panel-project", "viewport-panel-engine"),
-          commands(env.allocator), set(env.allocator), views(env.allocator),
+          commands(env.allocator), set(env.allocator), play(env.allocator), views(env.allocator),
           tracker(env.allocator) {
     }
 
     ~ViewportPanelScene() {
+        playToken.Reset();
         token.Reset();
         levels.Reset();
     }
@@ -79,6 +98,17 @@ struct ViewportPanelScene {
         }
 
         token = Move(registered.Value());
+        if (!play.Add(PlayWorldStopCommand, Text(), Text(),
+                      {.primary = EditorViewportFrameSelectedChord, .secondary = {}}, Text())) {
+            return false;
+        }
+
+        auto playRegistered = commands.RegisterSet(PlayWorldCommandSetName, play);
+        if (!playRegistered) {
+            return false;
+        }
+
+        playToken = Move(playRegistered.Value());
         return true;
     }
 
@@ -97,7 +127,9 @@ struct ViewportPanelScene {
     SessionScene base;
     EditorCommands commands;
     ui::CommandSet set;
+    ui::CommandSet play;
     CommandSetToken token;
+    CommandSetToken playToken;
     SceneViewRegistry views;
     LevelViewportTracker tracker;
     UniquePtr<EditorLevelSession> levels;
@@ -113,8 +145,11 @@ TEST(LevelViewportPanel_CommandsHintsAndViews) {
     auto shaper =
         SharedPtr<ui::test::ToolElementsTestShaper>::TryMake(env.allocator, env.allocator);
     REQUIRE(shaper);
-    const LevelViewportPanelArgs args{
-        .views = &scene.views, .commands = &scene.commands, .tracker = &scene.tracker};
+    ViewportPanelTryout tryout;
+    const LevelViewportPanelArgs args{.views = &scene.views,
+                                      .commands = &scene.commands,
+                                      .tryout = &tryout,
+                                      .tracker = &scene.tracker};
 
     {
         auto made = SharedPtr<LevelViewportPanel>::TryMake(env.allocator, env.allocator,
@@ -157,7 +192,7 @@ TEST(LevelViewportPanel_CommandsHintsAndViews) {
 
         // 레벨이 없으면 F가 켜지지 않는다.
         CHECK(!panel.CanFrameSelection());
-        CHECK(!commands->Process(EditorViewportFrameSelectedChord, false));
+        CHECK(!PressViewportPanelFrameKey(panel).IsHandled());
 
         // 레벨을 열면 그 World에 view를 건다(장면 연결이 없어 장면 안내 글이다).
         REQUIRE(scene.levels->Open(FixedId(ViewportPanelLevelId)));
@@ -176,7 +211,14 @@ TEST(LevelViewportPanel_CommandsHintsAndViews) {
         REQUIRE(placed.IsSuccess());
         CHECK(panel.CanFrameSelection());
         const Vec3d before = panel.Viewport().Navigation().Camera().perspective.location;
-        CHECK(commands->Process(EditorViewportFrameSelectedChord, false));
+
+        // Tryout 중 Play World에 묶인 키는 창 목록에 양보한다(카메라가 그대로다).
+        tryout.inProgress = true;
+        CHECK(!PressViewportPanelFrameKey(panel).IsHandled());
+        CHECK(panel.Viewport().Navigation().Camera().perspective.location == before);
+        tryout.inProgress = false;
+
+        CHECK(PressViewportPanelFrameKey(panel).IsHandled());
         const Vec3d after = panel.Viewport().Navigation().Camera().perspective.location;
         CHECK(after != before);
         CHECK(panel.Viewport().Navigation().Camera().perspective.lookAt ==

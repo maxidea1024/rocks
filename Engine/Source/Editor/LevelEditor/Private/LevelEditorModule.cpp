@@ -273,9 +273,10 @@ public:
         }
 
         if (!added) {
-            menus.Value().Reset();
-            token.Value().Reset();
+            // 패널(창 목록 등록)을 먼저 놓아 열린 패널이 메뉴 확장보다 먼저 닫히게 한다.
             viewport.Value().Reset();
+            token.Value().Reset();
+            menus.Value().Reset();
             commandsToken_.Reset();
             return added;
         }
@@ -289,9 +290,10 @@ public:
     }
 
     void Shutdown() noexcept override {
-        menus_.Reset();
-        token_.Reset();
+        // 등록의 역순 — 패널을 먼저 닫아 패널이 쓰는 메뉴·tool bar 확장이 그 뒤에 빠진다.
         viewportToken_.Reset();
+        token_.Reset();
+        menus_.Reset();
         placement_.SetViewports(nullptr);
         commandsToken_.Reset();
     }

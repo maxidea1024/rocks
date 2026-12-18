@@ -11,12 +11,12 @@ namespace rocks::editor {
 class LevelViewportPanel;
 
 // 살아 있는 레벨 viewport 패널과 지금 viewport를 아는 곳이다(Docs/Design/RocksStrata 37.12절 5 —
-// UE GCurrentLevelEditingViewportClient). 지금 viewport는 마지막으로 초점·누름을 받은 패널이고,
+// UE GCurrentLevelEditingViewportClient). 지금 viewport는 마지막으로 누름을 받은 패널이고,
 // 그런 패널이 없으면 먼저 열린 패널이다. 배치 메뉴(37.12절 8)가 그 카메라로 놓을 자리를 정한다.
 //
 // 사용 예(패널):
 //   (void)tracker.Add(*this);          // 만들 때
-//   tracker.SetCurrent(*this);         // 초점·누름
+//   tracker.SetCurrent(*this);         // 누름
 //   tracker.Remove(*this);             // 부서질 때
 //   // 배치:
 //   const Optional<EditorViewportCamera> camera = tracker.CurrentCamera();

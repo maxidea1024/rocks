@@ -8,6 +8,7 @@
 #include <EditorFramework/Menus/MenuFillContext.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorViewport/EditorViewportCommands.h>
+#include <EditorViewport/EditorViewportNavigation.h>
 #include <Localization/Loc.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/ToolBars/ToolBarBuilder.h>
@@ -221,9 +222,15 @@ Result<void> LevelViewportToolbar::FillCamera(ui::MenuBuilder& menu,
     menu.AddWidget(Text(LevelViewportCameraSpeedLabel), speed.Value());
     AddLevelViewportCommand(menu, panel, EditorViewportFrameSelectedCommand,
                             ui::MenuCheckKind::None);
+    // 화각은 원근에서만 보인다(UE PopulateCameraMenu — CameraFOV Visibility = IsPerspective).
+    // 메뉴는 열 때마다 다시 채우므로 보기 종류를 바꾸면 따라간다.
+    if (!navigation.Camera().IsPerspective()) {
+        return Result<void>::Success();
+    }
+
     auto fov = MakeLevelViewportSpin(
         allocator_, panel.Shaper(), ui::NumericKind::Double, navigation.Camera().fovDegrees,
-        LevelViewportFovMin, LevelViewportFovMax,
+        EditorViewportMinFov, EditorViewportMaxFov,
         Delegate<void(double)>::CreateLambda([target](double value) noexcept {
             if (auto set = target->Viewport().SetFieldOfView(value); !set) {
                 Log::Warning(LogLevelEditor, "The field of view could not be changed ({Error})",
@@ -289,11 +296,11 @@ Result<ui::MenuFill> LevelViewportToolbar::MakeFill(
                                                LevelViewportPanel&) noexcept) noexcept {
     LevelViewportToolbar* self = this;
     LevelViewportPanel* target = &panel;
-    // 객체·패널·멤버 함수 포인터는 inline 한도를 넘는다 — allocator에 만든다.
-    return ui::MenuFill::TryCreateLambda(allocator_,
-                                         [self, target, fill](ui::MenuBuilder& menu) noexcept {
-                                             return (self->*fill)(menu, *target);
-                                         });
+    // 객체·패널·멤버 함수 포인터(8 + 8 + 최대 16 byte)는 inline 한도(48) 안이다.
+    return Result<ui::MenuFill>::Success(
+        ui::MenuFill::CreateLambda([self, target, fill](ui::MenuBuilder& menu) noexcept {
+            return (self->*fill)(menu, *target);
+        }));
 }
 
 } // namespace rocks::editor

@@ -37,6 +37,9 @@ inline constexpr float EditorViewportMaxCameraSpeed = 10000.0f;
 inline constexpr uint32 EditorViewportDefaultScrollSpeed = 5;
 inline constexpr uint32 EditorViewportMinScrollSpeed = 1;
 inline constexpr uint32 EditorViewportMaxScrollSpeed = 8;
+// 원근 화각 범위(도)다(UE FOV 메뉴 [5, 170] — 비행 화각 움직임·SetFieldOfView·툴바 칸이 같이 쓴다).
+inline constexpr double EditorViewportMinFov = 5.0;
+inline constexpr double EditorViewportMaxFov = 170.0;
 
 // 편집 viewport 카메라 조작이다(Docs/Design/RocksStrata 37.11절 3 — UE FEditorViewportClient의
 // 끌기· orbit·휠·비행과 FEditorCameraController 물리). UI를 모르는 상태 기계라 시험이 이벤트 열로

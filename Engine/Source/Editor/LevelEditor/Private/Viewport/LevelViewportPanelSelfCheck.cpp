@@ -23,6 +23,8 @@ namespace {
 
 // self-check 화면 캡처 파일 이름이다(셸 self-test 출력 폴더).
 constexpr StringView LevelViewportCaptureFileName = "LevelViewport.ppm";
+// 툴바 묶음 수다(Left·Right — 37.12절 6).
+constexpr usize LevelViewportToolbarSections = 2;
 
 } // namespace
 
@@ -43,16 +45,17 @@ bool LevelViewportPanel::SelfCheck(const PanelSelfCheckContext& context) noexcep
         const bool outlined = args_.menus->Outline(LevelViewportToolbarMenuName, outline).IsOk();
         expect(outlined, "the level viewport tool bar menu is registered");
         if (outlined) {
-            StringView sections[2] = {};
+            StringView sections[LevelViewportToolbarSections] = {};
             usize count = 0;
             for (const MenuOutlineItem& item : outline) {
-                if (item.kind == MenuOutlineKind::Section && count < 2) {
+                if (item.kind == MenuOutlineKind::Section && count < LevelViewportToolbarSections) {
                     sections[count] = item.name;
                     ++count;
                 }
             }
 
-            expect(count == 2 && sections[0] == LevelViewportToolbarLeftSection &&
+            expect(count == LevelViewportToolbarSections &&
+                       sections[0] == LevelViewportToolbarLeftSection &&
                        sections[1] == LevelViewportToolbarRightSection,
                    "the level viewport tool bar sections are Left then Right");
         }

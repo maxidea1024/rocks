@@ -1,6 +1,9 @@
 #include "LevelViewportFocus.h"
 
+#include "../LevelEditorLog.h"
+
 #include <Core/Containers/Array.h>
+#include <Core/Diagnostics/Log.h>
 #include <World/Actor.h>
 #include <World/Primitives/PrimitiveComponent.h>
 #include <World/SceneComponent.h>
@@ -10,25 +13,29 @@ namespace rocks::editor {
 
 namespace {
 
-// actor의 컴포넌트 handle을 out에 담는다(추가 순서). 이 World의 Actor가 아니면 빈 채 성공이다.
-Result<void> LevelFocusComponentsOf(World& world, ObjectHandle actor,
+// actor의 컴포넌트 handle을 out에 담는다(추가 순서). 목록을 읽지 못하면 Warning 뒤 거짓이다(그
+// Actor는 빠진다 — 루트 위치로 대신하지 않는다). 오류: 할당 실패.
+Result<bool> LevelFocusComponentsOf(World& world, ObjectHandle actor,
                                     Array<ObjectHandle>& out) noexcept {
     out.Clear();
     auto count = world.GetComponents(actor, {});
+    if (count) {
+        if (auto resized = out.TryResize(count.Value()); !resized) {
+            return Result<bool>::Failure(resized.Error());
+        }
+
+        count = world.GetComponents(actor, out.View());
+    }
+
     if (!count) {
-        return Result<void>::Success();
-    }
-
-    if (auto resized = out.TryResize(count.Value()); !resized) {
-        return resized;
-    }
-
-    auto filled = world.GetComponents(actor, out.View());
-    if (!filled) {
         out.Clear();
+        Log::Warning(LogLevelEditor,
+                     "Frame Selected skips an actor whose components could not be listed ({Error})",
+                     ErrorCodeName(count.Error()));
+        return Result<bool>::Success(false);
     }
 
-    return Result<void>::Success();
+    return Result<bool>::Success(true);
 }
 
 } // namespace
@@ -61,12 +68,22 @@ Result<Optional<Box<double>>> LevelSelectionFocusBox(World& world,
             continue;
         }
 
-        if (auto listed = LevelFocusComponentsOf(world, actor, components); !listed) {
+        auto listed = LevelFocusComponentsOf(world, actor, components);
+        if (!listed) {
             return Result<Optional<Box<double>>>::Failure(listed.Error());
+        }
+
+        if (!listed.Value()) {
+            continue;
         }
 
         bool primitive = false;
         for (const ObjectHandle component : components) {
+            // 파괴 대기 컴포넌트는 곧 빠진다(UE IsRegistered로 거른다).
+            if (world.IsPendingDestroy(component)) {
+                continue;
+            }
+
             // 프리미티브가 아니면(SceneComponent 등) With가 실패한다 — 건너뛴다.
             auto bounds = world.With<PrimitiveComponent>(
                 component, [](PrimitiveComponent& value) noexcept { return value.Bounds(); });
@@ -84,6 +101,10 @@ Result<Optional<Box<double>>> LevelSelectionFocusBox(World& world,
             auto location = world.With<SceneComponent>(
                 root.Value(), [](SceneComponent& value) noexcept { return value.WorldLocation(); });
             if (!location) {
+                Log::Warning(LogLevelEditor,
+                             "Frame Selected skips an actor whose root location could not be read "
+                             "({Error})",
+                             ErrorCodeName(location.Error()));
                 continue;
             }
 
