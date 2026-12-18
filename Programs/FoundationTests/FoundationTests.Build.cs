@@ -301,8 +301,9 @@ public abstract class TestsModule : ModuleRules
         // the collision bodies in a World with the physics subsystem.
         ["Terrain"] = ["AssetTestFixtures", "ConfigTestFixtures", "ObjectSerialization", "Physics"],
         // The terrain tryout copy test (Docs/Design/Terrain section 12.1 "edit source hook", TN2f) encodes an edit World level with
-        // LevelAssetsEditor and adopts it into a Tryout World with types registered by the asset test support.
-        ["TerrainTools"] = ["AssetDatabase", "AssetTestFixtures", "ContentHashing", "LevelAssetsEditor"],
+        // LevelAssetsEditor and adopts it into a Tryout World with types registered by the asset test support; TN3c3 traces the copied
+        // collision pairs in both Worlds with the physics subsystem.
+        ["TerrainTools"] = ["AssetDatabase", "AssetTestFixtures", "ContentHashing", "LevelAssetsEditor", "Physics"],
         // The lighting data asset tests (Docs/Design/Ignis section 14.6, IG1a) save and read LevelLightingData and its atlas texture
         // packages with the asset test support, which includes ContentHashing.
         ["StaticLighting"] = ["AssetTestFixtures", "ContentHashing", "ObjectSerialization"],

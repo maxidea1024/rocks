@@ -252,7 +252,7 @@ void TerrainWorldSubsystem::RegisterProxy(TerrainProxy& proxy) noexcept {
             RebuildLayers(info, &proxy);
 #endif
         } else {
-            // UE와 같다: 먼저 온 주인을 지키고, 이 Actor의 component는 칸 표에 넣는다.
+            // UE와 같다: 먼저 온 주인을 지키고, 이 Actor의 component는 칸 테이블에 넣는다.
             Log::Warning(terrain::LogTerrain,
                          "Multiple terrain actors with the same GUID: '{Existing}' (slot "
                          "{ExistingSlot}) stays the terrain owner, '{Name}' (slot {Slot}) does not",
@@ -314,7 +314,7 @@ void TerrainWorldSubsystem::RegisterProxy(TerrainProxy& proxy) noexcept {
         }
     }
 
-    // 충돌 component도 같은 규칙으로 충돌 칸 표에 넣는다(4.6절 1).
+    // 충돌 component도 같은 규칙으로 충돌 칸 테이블에 넣는다(4.6절 1).
     if (auto listed = proxy.TerrainCollisionComponents(components); !listed) {
         Log::Error(terrain::LogTerrain,
                    "The collision components of terrain actor '{Name}' (slot {Slot}) were not "
@@ -389,7 +389,7 @@ void TerrainWorldSubsystem::UnregisterProxy(TerrainProxy& proxy) noexcept {
 
 void TerrainWorldSubsystem::DropProxy(TerrainInfo& info, ObjectHandle proxy) noexcept {
     // 그 proxy가 가진 칸을 모두 뺀다. 해제 hook 때 World는 component를 이미 파괴 대기로 두어
-    // TerrainComponents가 비므로 칸 표의 proxy로 찾는다.
+    // TerrainComponents가 비므로 칸 테이블의 proxy로 찾는다.
     auto erased = info.components_.EraseIf(
         [&](const uint64, const TerrainInfo::ComponentEntry& value) noexcept {
             if (value.proxy != proxy) {
@@ -625,8 +625,8 @@ void TerrainWorldSubsystem::AddComponent(TerrainInfo& info, ObjectHandle proxy,
         return;
     }
 
-    // 같은 component가 다른 칸에 이미 있다(등록 뒤 sectionBase가 바뀌고 다시 등록됐다). 칸 표와
-    // 역표가 어긋나지 않게 넣지 않는다.
+    // 같은 component가 다른 칸에 이미 있다(등록 뒤 sectionBase가 바뀌고 다시 등록됐다). 칸 테이블과
+    // 역 테이블이 어긋나지 않게 넣지 않는다.
     if (const uint64* previous = info.componentKeys_.Find(component)) {
         const IntVec2 previousKey = TerrainInfo::UnpackKey(*previous);
         Log::Error(terrain::LogTerrain,
@@ -730,12 +730,23 @@ void TerrainWorldSubsystem::AddCollisionComponent(TerrainInfo& info, ObjectHandl
         existing = info.collisionComponents_.Find(packed);
     }
 
+    // 칸을 가진 짝이 파괴 대기면(정리 전 — 다음 Tick에 등록 해제) 새 짝이 칸을 넘겨받는다(UE
+    // DestroyComponent는 즉시 등록을 해제한다 — 4.6절 1). 옛 짝의 해제는 칸이 자기 것일 때만
+    // 칸을 비운다.
+    if (existing != nullptr && existing->component != component) {
+        auto state = world.GetComponentState(existing->component);
+        if (state && state.Value() == ComponentState::PendingDestroy) {
+            (void)info.collisionComponents_.Erase(packed);
+            existing = nullptr;
+        }
+    }
+
     if (existing != nullptr) {
         if (existing->component == component) {
             return;
         }
 
-        // 렌더 칸 표와 같다: 먼저 온 것을 지킨다.
+        // 렌더 칸 테이블과 같다: 먼저 온 것을 지킨다.
         Log::Error(terrain::LogTerrain,
                    "Terrain collision component '{Name}' (slot {Slot}) overlaps '{Other}' (slot "
                    "{OtherSlot}) at section ({X}, {Y}) and was not added to the terrain index",
@@ -802,7 +813,7 @@ Result<void> TerrainWorldSubsystem::RequestMerge(const Guid& terrainGuid, Object
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    // 칸 표에 있는 component만 예약한다(빠진 component의 예약은 처리할 곳이 없다). World API 밖
+    // 칸 테이블에 있는 component만 예약한다(빠진 component의 예약은 처리할 곳이 없다). World API 밖
     // 파괴로 사라진 component는 정리하고 거부한다(AddComponent와 같은 규칙).
     if (info->componentKeys_.Find(component) == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);
@@ -849,7 +860,7 @@ Result<void> TerrainWorldSubsystem::TakeMergeRequests(const Guid& terrainGuid,
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    // 칸 키 행 우선 순서로 담는다(표 순서는 정해져 있지 않다 — 결과가 결정적이도록).
+    // 칸 키 행 우선 순서로 담는다(테이블 순서는 정해져 있지 않다 — 결과가 결정적이도록).
     struct Keyed {
         IntVec2 key{};
         TerrainMergeRequest request{};
@@ -867,8 +878,8 @@ Result<void> TerrainWorldSubsystem::TakeMergeRequests(const Guid& terrainGuid,
                                               TerrainMergeRequest{value.component, *kind}});
             }
         });
-    // 예약은 칸 표의 component에만 있다(칸을 빼는 모든 길이 예약도 지운다). 짝이 없는 예약은 계약
-    // 위반이라 버리기 전에 알린다.
+    // 예약은 칸 테이블의 component에만 있다(칸을 빼는 모든 길이 예약도 지운다). 짝이 없는 예약은
+    // 계약 위반이라 버리기 전에 알린다.
     if (keyed.Size() != info->mergeRequests_.Count()) {
         Log::Error(terrain::LogTerrain,
                    "{Count} terrain merge requests had no component in the terrain index and were "
