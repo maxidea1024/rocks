@@ -25,6 +25,8 @@ public sealed class LocalizationTools : EngineModuleRules
     // and the path key text hook that GatherAssetTexts uses (section 7.3 "LZ5c3c implementation rules"). ObjectSerialization: the
     // unsaveable object test (IsUnsaveableObject) that keeps GatherAssetTexts to the objects a cooked package writes.
     // AssetRuntime: text-fix-ids derives the new asset text ids with DeriveDuplicatedTextId, the same derivation as an editor
-    // duplicate (Docs/Design/Localization section 7.3 "LZ5c3e2a implementation rules").
-    protected override string[] PrivateDependencies => ["Projects", "ReflectionText", "ObjectSerialization", "AssetRuntime"];
+    // duplicate (Docs/Design/Localization section 7.3 "LZ5c3e2a implementation rules"). AssetDatabase: text-check --assets pairs
+    // localized asset variants with their originals by logical path keys (LocalizedAssetPath.h — section 6.5 "LZ5d1
+    // implementation rules").
+    protected override string[] PrivateDependencies => ["Projects", "ReflectionText", "ObjectSerialization", "AssetRuntime", "AssetDatabase"];
 }
