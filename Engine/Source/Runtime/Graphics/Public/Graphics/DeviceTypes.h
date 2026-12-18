@@ -490,6 +490,54 @@ ROCKS_GRAPHICS_API uint64 TextureMipPlaneBytes(const TextureDesc& desc, uint32 l
 // 0이다.
 ROCKS_GRAPHICS_API uint64 TextureDataBytes(const TextureDesc& desc) noexcept;
 
+// 텍스처 mip 하나 안의 사각형이다(texel — Device::UpdateTextureRegion, UE FUpdateTextureRegion2D의
+// 대상 쪽 DestX·DestY·Width·Height). 원본 시작점은 두지 않는다 — 원본은 사각형 왼쪽 위에서
+// 시작한다.
+struct TextureRegion2D {
+    uint32 x = 0;
+    uint32 y = 0;
+    uint32 width = 0;
+    uint32 height = 0;
+
+    bool operator==(const TextureRegion2D&) const noexcept = default;
+};
+
+// CheckTextureRegion이 확인한 사각형 업로드의 배치다(블록 압축 형식은 블록 단위, 비압축은 texel).
+struct TextureRegionLayout {
+    // 사각형 왼쪽 위 블록 좌표다(x / blockWidth, y / blockHeight).
+    uint32 blockX = 0;
+    uint32 blockY = 0;
+    // 사각형을 덮는 블록 열·행 수다.
+    uint32 blockColumns = 0;
+    uint32 blockRows = 0;
+    // 블록 하나의 byte와 블록 행 하나(blockColumns개)의 byte다.
+    uint32 blockBytes = 0;
+    uint64 rowBytes = 0;
+};
+
+// 사각형 업로드 규칙이다(RenderBase 6.2절 개정 85 — 모든 backend가 같은 검사를 쓴다). desc는 대상
+// 텍스처, sourceRowPitch는 원본 블록 행 사이 byte, pixelBytes는 원본 크기다.
+// 실패는 모두 InvalidArgument다:
+// - 2D 텍스처 하나가 아님(차원 Texture2D, arraySize 1, depth 1, sampleCount 1, 색·블록 압축 형식)
+// - mip 범위 밖, 빈 사각형, mip 크기를 넘는 사각형
+// - 블록 압축 형식인데 x·y가 블록 크기의 배수가 아니거나, width·height가 블록 크기의 배수도 아니고
+//   mip 끝에 닿지도 않음(D3D12·Vulkan 복사 규칙)
+// - sourceRowPitch < 행 byte, pixelBytes < sourceRowPitch × (행 수 − 1) + 행 byte
+// 사용 예:
+//   auto layout = CheckTextureRegion(record.desc, mip, region, pitch, pixels.Size());
+//   if (!layout) { return Result<void>::Failure(layout.Error()); }
+ROCKS_GRAPHICS_API Result<TextureRegionLayout>
+CheckTextureRegion(const TextureDesc& desc, uint32 mipLevel, const TextureRegion2D& region,
+                   uint64 sourceRowPitch, uint64 pixelBytes) noexcept;
+
+// 검사한 사각형의 블록 행 layout.blockRows개를 source(행 간격 sourceRowPitch)에서
+// destination(행 간격 destinationRowPitch ≥ layout.rowBytes)으로 옮긴다. 행 사이 padding은 쓰지
+// 않는다. backend가 ring·임시 버퍼에 꽉 찬 행이나 정렬 행으로 다시 담을 때 쓴다.
+ROCKS_GRAPHICS_API void CopyTextureRegionRows(const TextureRegionLayout& layout,
+                                              const uint8* source, uint64 sourceRowPitch,
+                                              uint8* destination,
+                                              uint64 destinationRowPitch) noexcept;
+
 // 장치와 무관한 텍스처 설정 규칙이다(backend가 생성 전에 부른다).
 // InvalidArgument:
 // - 모르는 차원·용도·형식, 0 크기, 무효 샘플러·swizzle

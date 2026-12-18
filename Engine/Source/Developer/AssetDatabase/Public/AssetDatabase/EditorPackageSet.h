@@ -602,6 +602,40 @@ public:
                                 Array<EditorWarning>* warnings = nullptr,
                                 AssetDiagnostic* failure = nullptr) noexcept;
 
+    // id 패키지의 에셋 문구 가운데 id가 chosen에 든 것만 DeriveDuplicatedTextId(id, 옛 id)로 바꿔
+    // 같은 경로에 다시 쓴다(Docs/Design/Localization 7.3절 "LZ5c3e2b1 구현 규칙" e2b1c —
+    // text-fix-ids `--apply`). 그 패키지를 열고(의존 닫힘째) 저장과 같은 판정·쓰기 길(임시 파일 →
+    // WritePackage → 재검증 → 교체 → 색인 갱신)로 쓴다. 리플렉션 그래프의 문구는 writer가
+    // (PackageWriteOptions::reissueTextIds), 값 그래프 본문 대표(레벨·prefab)의 본문 bulk와 칸 값은
+    // type hook(AssetTypeHookTable::PrepareTextReissue)이 바꾼다. AssetId·다른 문구·
+    // DuplicateTransient 필드·ImportRecord는 그대로다. 다만 열기가 낡은 저장 원본을 다시 구운
+    // 것(AssetSourceRebuildCause::Open — UE에서 열고 저장하는 것과 같다)은 함께 쓴다. 교체 직전에
+    // 이번에 연 패키지(대상과 의존 닫힘 — 호출 전에 열려 있던 것은 그대로)를 닫는다(열린 정보를
+    // 새 파일에 다시 잇지 않는다 — 다음 열기가 새 파일을 읽는다). `/Engine` 패키지도 받는다
+    // (AssetId가 그대로라 FixDuplicateId와 달리 거부할 까닭이 없다 — 엔진 쓰기 잠금 아래에서
+    // 판정하고 쓴다).
+    //
+    // 사용 예(서비스 — 색인 항목의 id와 고른 옛 id):
+    //   const Guid chosen[] = {oldTextId};   // GuidLess 정렬
+    //   auto reissued = set.ReissueTextIds(entry->id, chosen, lock, &warnings, &failure);
+    //
+    // 인자: chosen은 비지 않은 GuidLess 엄격 오름차순·null 없는 목록(IsChosenTextIdList)이고 호출
+    // 동안만 쓴다. warnings·failure는 null일 수 있다(warnings가 있으면 저장과 hook의 경고를
+    // 붙인다).
+    //
+    // 오류(failure 진단 — 앞에서 걸리면 아무것도 쓰지 않는다): Initialize 전·hook 표 없음·잠금
+    // 아님·null id·빈·꼴이 아닌 chosen InvalidArgument, Create 초기화 안 Busy, 그 id가 열려 있음
+    // Busy(메모리 값이 옛 id로 남아 다음 저장이 되돌린다 — 호스트가 먼저 닫는다), 열기의 오류(같은
+    // id 파일이 둘이면 DuplicateAssetId / AlreadyExists), `/Engine` 엔진 쓰기 잠금을 못 잡음(Busy
+    // 등 잠금 오류), 저장 판정의 오류(읽기 전용 NewerVersion / Unsupported, 미해결 import
+    // MissingDependency / InvalidArgument, 외부 변경 ExternalModification / StaleHandle), hook의
+    // 오류(진단 None), 고른 id가 패키지 어디에도 없음 NotFound(진단 None — 파일 그대로, 일부만 없는
+    // 것은 가리지 않는다), WritePackage·IO·재검증의 오류, `/Engine` 패키지가 `/Game`을 참조함
+    // CrossMountReference / InvalidArgument, 교체 직전 닫기의 Discard 오류, 할당 실패. 모든 오류는
+    // 파일·색인을 그대로 두고 이번에 연 패키지를 닫는다(닫기마저 실패하면 원래 오류를 돌려준다).
+    Result<void> ReissueTextIds(AssetId id, Span<const Guid> chosen, const AssetDatabaseLock& lock,
+                                Array<EditorWarning>* warnings, AssetDiagnostic* failure) noexcept;
+
     // 열린 패키지 정보다(없으면 null). 다음 Open까지 유효하다.
     const EditorPackageInfo* Find(AssetId id) const noexcept;
 

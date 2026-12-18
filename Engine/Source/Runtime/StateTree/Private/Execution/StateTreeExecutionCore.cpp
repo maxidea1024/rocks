@@ -1,0 +1,450 @@
+#include "StateTreeExecutionCore.h"
+#include "../StateTreeLog.h"
+
+#include <Platform/Fatal.h>
+#include <StateTree/Execution/StateTreeExecutionTypes.h>
+#include <StateTree/Runtime/StateTreeRuntimeCondition.h>
+#include <StateTree/Runtime/StateTreeRuntimeEvaluator.h>
+#include <StateTree/Runtime/StateTreeRuntimeTask.h>
+
+// 실행기 Start·Stop·Tick과 공용 도움이다(Docs/Design/StateTree 4.5–4.7절).
+namespace rocks {
+
+namespace {
+
+// 로그 들여쓰기 한 단계의 칸 수다(UE UE::StateTree::DebugIndentSize).
+constexpr uint32 StateTreeLogIndentSize = 2;
+
+// 들여쓰기 글자다(깊이 상한 + 1단계까지).
+constexpr char StateTreeLogIndentText[] = "                    ";
+
+static_assert(sizeof(StateTreeLogIndentText) - 1 >=
+                  (StateTreeMaxActiveStates + 2) * StateTreeLogIndentSize,
+              "indent text covers the deepest active state");
+
+} // namespace
+
+StateTreeExecutionCore::StateTreeExecutionCore(StateTreeExecutionContext& context) noexcept
+    : context_(context), data_(context.data_), templ_(*context.data_.Template()),
+      state_(context.data_.state_) {
+}
+
+StateTreeRunStatus
+StateTreeExecutionCore::Start(const StateTreeStartParameters& parameters) noexcept {
+    // 4.5절 2: 노드 콜백 안에서 부른 Start(UE ensure).
+    if (state_.phase != StateTreeUpdatePhase::Unset) {
+        Log::Error(LogStateTree, "State Tree ({Asset}) can't be started while it is updating",
+                   templ_.AssetName());
+        return StateTreeRunStatus::Failed;
+    }
+
+    if (state_.treeRunStatus == StateTreeRunStatus::Running) {
+        Stop(StateTreeRunStatus::Stopped);
+    }
+
+    // 4.5절 4a: 실행 상태를 초기값으로 되돌린다(요청 대기열 포함). 시작 대상 찾기가 실패해도
+    // 실행 상태는 시작 전이다(UE InstanceData.Reset 1493 뒤 GetSelectStartStateInfo 1520).
+    data_.ResetExecution();
+    StateTreeStateHandle startTarget;
+    StateTreeStateHandle frameRoot;
+    if (!FindStartState(parameters, startTarget, frameRoot)) {
+        return StateTreeRunStatus::Failed;
+    }
+
+    // 4.5절 4b: frame을 만든다(SRD26 — 그 자리 Failed는 이 단계뿐이다).
+    if (auto made = data_.CreateFrame(frameRoot); !made) {
+        Log::Error(LogStateTree, "State Tree ({Asset}) can't be started: {Code}",
+                   templ_.AssetName(), ErrorCodeName(made.Error()));
+        data_.ResetExecution();
+        return StateTreeRunStatus::Failed;
+    }
+
+    state_.phase = StateTreeUpdatePhase::StartTree;
+
+    StateTreeTransitionResult startTransition;
+    startTransition.changeType = StateTreeStateChangeType::Changed;
+    startTransition.currentRunStatus = StateTreeRunStatus::Running;
+    StateTreeRunStatus globalStatus = StartGlobals(startTransition);
+    if (globalStatus == StateTreeRunStatus::Running) {
+        // UE 1570: 시작 때는 evaluator만 tick한다.
+        TickEvaluators(0.0f);
+        state_.treeRunStatus = StateTreeRunStatus::Running;
+        state_.lastTickStatus = StateTreeRunStatus::Unset;
+
+        SelectArgs args;
+        args.active = state_.frame.activeStates.View();
+        args.activeRoot = state_.frame.rootState;
+        args.target = startTarget;
+        StateTreeSelectionResult selection;
+        if (SelectState(args, selection)) {
+            // UE 1599: 들어가기 전환의 대상은 frame 뿌리다(시작 태그로 고른 상태가 아니다).
+            StateTreeTransitionResult enterTransition;
+            enterTransition.targetState = frameRoot;
+            enterTransition.currentRunStatus = StateTreeRunStatus::Unset;
+            state_.lastTickStatus = EnterState(selection, enterTransition);
+            if (state_.lastTickStatus != StateTreeRunStatus::Running) {
+                StateCompleted();
+            }
+
+            if (state_.frame.activeStates.IsEmpty()) {
+                Log::Error(LogStateTree,
+                           "State Tree ({Asset}) failed to enter the initial state. Check that the "
+                           "State Tree logic can always select a state at start.",
+                           templ_.AssetName());
+                globalStatus = StateTreeRunStatus::Failed;
+                state_.treeRunStatus = StateTreeRunStatus::Failed;
+            }
+        } else {
+            Log::Error(LogStateTree,
+                       "State Tree ({Asset}) failed to select the initial state. Check that the "
+                       "State Tree logic can always select a state at start.",
+                       templ_.AssetName());
+            globalStatus = StateTreeRunStatus::Failed;
+            state_.treeRunStatus = StateTreeRunStatus::Failed;
+        }
+    }
+
+    if (globalStatus != StateTreeRunStatus::Running) {
+        state_.treeRunStatus = globalStatus;
+    }
+
+    // 4.5절 9: 활성 상태가 없으므로 전역만 멈추고 frame을 없앤다.
+    if (state_.treeRunStatus != StateTreeRunStatus::Running) {
+        StateTreeTransitionResult stopTransition;
+        stopTransition.targetState = StateTreeCompletionHandle(globalStatus);
+        stopTransition.currentRunStatus = globalStatus;
+        stopTransition.changeType = StateTreeStateChangeType::Changed;
+        StopGlobals(stopTransition);
+        data_.DestroyFrame();
+    }
+
+    state_.phase = StateTreeUpdatePhase::Unset;
+    StateTreeRunStatus result = state_.treeRunStatus;
+    if (state_.requestedStop != StateTreeRunStatus::Unset &&
+        result == StateTreeRunStatus::Running) {
+        result = Stop(state_.requestedStop);
+    }
+
+    return result;
+}
+
+StateTreeRunStatus StateTreeExecutionCore::Stop(StateTreeRunStatus completion) noexcept {
+    if (completion == StateTreeRunStatus::Unset || completion == StateTreeRunStatus::Running) {
+        completion = StateTreeRunStatus::Stopped;
+    }
+
+    // 4.6절 3: 갱신 중이면 미룬다(Start·Tick 끝이 처리하고 Stop 안이면 5가 지운다).
+    if (state_.phase != StateTreeUpdatePhase::Unset) {
+        Log::Trace(LogStateTree, "Deferring Stop at the end of the update");
+        state_.requestedStop = completion;
+        return StateTreeRunStatus::Running;
+    }
+
+    state_.phase = StateTreeUpdatePhase::StopTree;
+    StateTreeRunStatus result = state_.treeRunStatus;
+    if (state_.treeRunStatus == StateTreeRunStatus::Running) {
+        StateTreeTransitionResult transition;
+        transition.targetState = StateTreeCompletionHandle(completion);
+        transition.currentRunStatus = completion;
+        ExitState(nullptr, transition);
+        result = completion;
+    }
+
+    // 4.6절 5: UE InstanceData.Reset — treeRunStatus도 Unset이 된다.
+    data_.ResetExecution();
+    return result;
+}
+
+StateTreeRunStatus StateTreeExecutionCore::Tick(float deltaTime) noexcept {
+    const StateTreeRunStatus prelude = TickPrelude();
+    if (prelude != StateTreeRunStatus::Running) {
+        return prelude;
+    }
+
+    TickUpdateTasksInternal(deltaTime);
+    TickTriggerTransitionsInternal();
+    return TickPostlude();
+}
+
+StateTreeRunStatus StateTreeExecutionCore::TickUpdateTasks(float deltaTime) noexcept {
+    const StateTreeRunStatus prelude = TickPrelude();
+    if (prelude != StateTreeRunStatus::Running) {
+        return prelude;
+    }
+
+    TickUpdateTasksInternal(deltaTime);
+    return TickPostlude();
+}
+
+StateTreeRunStatus StateTreeExecutionCore::TickTriggerTransitions() noexcept {
+    const StateTreeRunStatus prelude = TickPrelude();
+    if (prelude != StateTreeRunStatus::Running) {
+        return prelude;
+    }
+
+    TickTriggerTransitionsInternal();
+    return TickPostlude();
+}
+
+StateTreeRunStatus StateTreeExecutionCore::TickPrelude() noexcept {
+    // 4.7절 1(UE TickPrelude).
+    if (state_.treeRunStatus != StateTreeRunStatus::Running) {
+        return state_.treeRunStatus;
+    }
+
+    if (state_.phase != StateTreeUpdatePhase::Unset) {
+        Log::Error(LogStateTree, "State Tree ({Asset}) can't be ticked while it is updating",
+                   templ_.AssetName());
+        return StateTreeRunStatus::Failed;
+    }
+
+    state_.phase = StateTreeUpdatePhase::TickStateTree;
+    return StateTreeRunStatus::Running;
+}
+
+StateTreeRunStatus StateTreeExecutionCore::TickPostlude() noexcept {
+    // 4.7절 4(UE TickPostlude).
+    state_.phase = StateTreeUpdatePhase::Unset;
+    if (state_.requestedStop != StateTreeRunStatus::Unset) {
+        Log::Trace(LogStateTree, "Processing the deferred Stop");
+        return Stop(state_.requestedStop);
+    }
+
+    return state_.treeRunStatus;
+}
+
+void StateTreeExecutionCore::TickUpdateTasksInternal(float deltaTime) noexcept {
+    // 4.7절 2(UE TickUpdateTasksInternal).
+    if (state_.requestedStop != StateTreeRunStatus::Unset) {
+        return;
+    }
+
+    const float clampedDelta = deltaTime > 0.0f ? deltaTime : 0.0f;
+    const StateTreeRunStatus previous = state_.lastTickStatus;
+    state_.lastTickStatus = TickTasks(clampedDelta);
+    if (state_.lastTickStatus != StateTreeRunStatus::Running &&
+        state_.requestedStop == StateTreeRunStatus::Unset &&
+        previous == StateTreeRunStatus::Running) {
+        StateCompleted();
+    }
+}
+
+void StateTreeExecutionCore::TickTriggerTransitionsInternal() noexcept {
+    // 4.7절 3(UE TickTriggerTransitionsInternal — 실패한 들어가기가 같은 Tick에 새 상태를 찾게
+    // 반복한다).
+    if (state_.requestedStop != StateTreeRunStatus::Unset) {
+        return;
+    }
+
+    for (uint32 iteration = 0; iteration < StateTreeMaxTransitionIterations; ++iteration) {
+        if (TriggerTransitions()) {
+            const bool completion = request_.transition.targetState.IsCompletionState();
+            ExitState(completion ? nullptr : &request_.selection, request_.transition);
+            if (completion) {
+                // 나가기가 전역을 멈추고 frame을 없앴다.
+                state_.treeRunStatus = StateTreeCompletionStatusOf(request_.transition.targetState);
+                break;
+            }
+
+            state_.lastTickStatus = EnterState(request_.selection, request_.transition);
+            request_ = StateTreeRequestedTransition{};
+            if (state_.lastTickStatus != StateTreeRunStatus::Running) {
+                StateCompleted();
+            }
+        }
+
+        if (state_.lastTickStatus == StateTreeRunStatus::Running) {
+            break;
+        }
+    }
+}
+
+void* StateTreeExecutionCore::NodeInstance(const StateTreeRuntimeNode& node,
+                                           TypeId& type) noexcept {
+    if (context_.currentNode_ != &node) {
+        platform::Fatal("StateTree node instance read outside of that node's callback");
+    }
+
+    type = TypeId{};
+    const StateTreeDataHandle handle = node.InstanceDataHandle();
+    const StateTreeInstanceValue* slot = nullptr;
+    switch (handle.source) {
+    case StateTreeDataSourceType::GlobalInstanceData:
+        slot = handle.index < data_.globals_.Size() ? &data_.globals_[handle.index] : nullptr;
+        break;
+    case StateTreeDataSourceType::ActiveInstanceData:
+        slot = handle.index < data_.slots_.Size() ? &data_.slots_[handle.index] : nullptr;
+        break;
+    case StateTreeDataSourceType::EvaluationScopeInstanceData: {
+        // 평가 범위 instance는 그 목록을 평가하는 동안만 산다(지금 노드 확인이 보장한다).
+        const StateTreeRuntimeCondition& condition =
+            static_cast<const StateTreeRuntimeCondition&>(node);
+        type = templ_.InstanceTemplates()[node.InstanceTemplateIndex().value].Type().Id();
+        return static_cast<uint8*>(data_.evaluationScope_) + condition.EvaluationScopeOffset();
+    }
+    default:
+        return nullptr;
+    }
+
+    if (slot == nullptr || slot->IsEmpty()) {
+        return nullptr;
+    }
+
+    type = slot->Type().Id();
+    return const_cast<void*>(slot->Data());
+}
+
+void StateTreeExecutionCore::TickEvaluators(float deltaTime) noexcept {
+    const uint32 end = static_cast<uint32>(templ_.EvaluatorsBegin()) + templ_.EvaluatorsNum();
+    for (uint32 index = templ_.EvaluatorsBegin(); index < end; ++index) {
+        const StateTreeRuntimeEvaluator& evaluator = EvaluatorAt(index);
+        Log::Trace(LogStateTree, "  Tick: '{Node}'", evaluator.NodeName());
+        CallNode(StateTreeStateHandle::Invalid(), evaluator,
+                 [&]() noexcept { evaluator.Tick(context_, deltaTime); });
+    }
+}
+
+uint32 StateTreeExecutionCore::NextStateId() noexcept {
+    ++state_.uniqueIdGenerator;
+    if (state_.uniqueIdGenerator == 0) {
+        ++state_.uniqueIdGenerator;
+    }
+
+    return state_.uniqueIdGenerator;
+}
+
+void StateTreeExecutionCore::RequestStop(StateTreeRunStatus status) noexcept {
+    state_.requestedStop = StateTreePriorityRunStatus(state_.requestedStop, status);
+}
+
+StateTreeTasksCompletionStatus StateTreeExecutionCore::GlobalTasksStatus() noexcept {
+    StateTreeExecutionFrame& frame = state_.frame;
+    return StateTreeTasksCompletionStatus(
+        &frame.firstCompletionBits[0], &frame.secondCompletionBits[0],
+        templ_.CompletionGlobalTasksMask(), 0, templ_.GlobalTasksNum(),
+        templ_.CompletionGlobalTasksControl());
+}
+
+StateTreeTasksCompletionStatus
+StateTreeExecutionCore::StateTasksStatus(StateTreeStateHandle state) noexcept {
+    const StateTreeCompactState& compact = StateOf(state);
+    StateTreeExecutionFrame& frame = state_.frame;
+    const uint32 buffer = compact.completionTasksMaskBufferIndex;
+    if (buffer >= StateTreeMaxTasksStatusMasks) {
+        platform::Fatal("StateTree state completion buffer is out of range");
+    }
+
+    return StateTreeTasksCompletionStatus(
+        &frame.firstCompletionBits[buffer], &frame.secondCompletionBits[buffer],
+        compact.completionTasksMask, compact.completionTasksMaskBitsOffset, compact.tasksNum,
+        compact.completionTasksControl);
+}
+
+const StateTreeCompactState&
+StateTreeExecutionCore::StateOf(StateTreeStateHandle state) const noexcept {
+    const Span<const StateTreeCompactState> states = templ_.States();
+    if (state.index >= states.Size()) {
+        platform::Fatal("StateTree state handle is out of range");
+    }
+
+    return states[state.index];
+}
+
+const StateTreeRuntimeTask& StateTreeExecutionCore::TaskAt(uint32 nodeIndex) const noexcept {
+    const StateTreeRuntimeNode& node = templ_.Node(nodeIndex);
+    if (node.Kind() != StateTreeNodeKind::Task) {
+        platform::Fatal("StateTree node is not a task");
+    }
+
+    return static_cast<const StateTreeRuntimeTask&>(node);
+}
+
+const StateTreeRuntimeCondition&
+StateTreeExecutionCore::ConditionAt(uint32 nodeIndex) const noexcept {
+    const StateTreeRuntimeNode& node = templ_.Node(nodeIndex);
+    if (node.Kind() != StateTreeNodeKind::Condition) {
+        platform::Fatal("StateTree node is not a condition");
+    }
+
+    return static_cast<const StateTreeRuntimeCondition&>(node);
+}
+
+const StateTreeRuntimeEvaluator&
+StateTreeExecutionCore::EvaluatorAt(uint32 nodeIndex) const noexcept {
+    const StateTreeRuntimeNode& node = templ_.Node(nodeIndex);
+    if (node.Kind() != StateTreeNodeKind::Evaluator) {
+        platform::Fatal("StateTree node is not an evaluator");
+    }
+
+    return static_cast<const StateTreeRuntimeEvaluator&>(node);
+}
+
+bool StateTreeExecutionCore::HasEntered(uint32 nodeIndex) const noexcept {
+    const StateTreeIndex16 active = state_.frame.activeNodeIndex;
+    return active.IsValid() && nodeIndex <= active.value;
+}
+
+StringView StateTreeExecutionCore::StateNameOf(StateTreeStateHandle state) const noexcept {
+    if (state == StateTreeStateHandle::Succeeded()) {
+        return "Succeeded";
+    }
+
+    if (state == StateTreeStateHandle::Failed()) {
+        return "Failed";
+    }
+
+    if (state == StateTreeStateHandle::Stopped()) {
+        return "Stopped";
+    }
+
+    if (!state.IsValid() || state.index >= templ_.States().Size()) {
+        return "(none)";
+    }
+
+    return templ_.StateName(state);
+}
+
+void StateTreeExecutionCore::AppendPath(FixedStringBuilder& out,
+                                        Span<const StateTreeActiveState> states) const noexcept {
+    for (usize index = 0; index < states.Size(); ++index) {
+        if (index != 0) {
+            out.Append(".");
+        }
+
+        out.Append(StateNameOf(states[index].state));
+    }
+}
+
+StringView StateTreeExecutionCore::Indent(uint32 depth) noexcept {
+    const uint32 limit = StateTreeMaxActiveStates + 2;
+    return StringView(StateTreeLogIndentText,
+                      (depth < limit ? depth : limit) * StateTreeLogIndentSize);
+}
+
+StringView StateTreeExecutionCore::RunStatusName(StateTreeRunStatus status) noexcept {
+    switch (status) {
+    case StateTreeRunStatus::Running:
+        return "Running";
+    case StateTreeRunStatus::Stopped:
+        return "Stopped";
+    case StateTreeRunStatus::Succeeded:
+        return "Succeeded";
+    case StateTreeRunStatus::Failed:
+        return "Failed";
+    default:
+        return "Unset";
+    }
+}
+
+StringView StateTreeExecutionCore::ChangeTypeName(StateTreeStateChangeType type) noexcept {
+    switch (type) {
+    case StateTreeStateChangeType::Changed:
+        return "Changed";
+    case StateTreeStateChangeType::Sustained:
+        return "Sustained";
+    default:
+        return "None";
+    }
+}
+
+} // namespace rocks

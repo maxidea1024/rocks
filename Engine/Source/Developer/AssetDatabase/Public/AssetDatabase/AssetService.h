@@ -605,6 +605,30 @@ public:
                                 AssetFixIdResult& result, Array<EditorWarning>* warnings = nullptr,
                                 AssetDiagnostic* failure = nullptr) noexcept;
 
+    // text-fix-ids `--apply`의 에셋 하나다(Docs/Design/Localization 7.3절 "LZ5c3e2b1 구현 규칙"
+    // e2b1c — Strata의 TextSyncAssetWriter가 부른다): path(지금 이름 — 별칭으로 풀지 않는다)의 색인
+    // 항목을 찾아 그 AssetId가 expected인지 보고, 에셋 문구 가운데 id가 chosen에 든 것만
+    // DeriveDuplicatedTextId(expected, 옛 id)로 바꿔 같은 경로에 쓴다(EditorPackageSet::
+    // ReissueTextIds). 경로로 찾아 expected와 대조하는 것은 모은 뒤 그 경로가 여전히 같은 에셋인지
+    // 보기 위해서다(다른 에셋에 쓰지 않는다). `/Engine` 경로도 받는다(AssetId가 그대로다 —
+    // 엔진 쓰기 잠금이 필요하다).
+    //
+    // 사용 예(호스트 writer):
+    //   auto reissued = service.ReissueTextIds(lock, entry.path.View(), entry.id, oldIds,
+    //                                          &warnings, &failure);
+    //
+    // 인자: chosen은 비지 않은 GuidLess 엄격 오름차순·null 없는 목록이고 호출 동안만 쓴다.
+    // warnings·failure는 null일 수 있다.
+    //
+    // 오류(failure 진단 — 앞에서 걸리면 아무것도 쓰지 않는다): Initialize 전·잠금 아님
+    // InvalidArgument, 경로 규칙 InvalidPath / InvalidArgument, 없음 NotFound(진단 None), 같은 경로
+    // 키 둘 DuplicatePath / AlreadyExists, 찾은 AssetId가 expected와 다름 WrongContext(진단 None,
+    // asset = 찾은 id, related = expected), EditorPackageSet::ReissueTextIds의 오류(같은 id 파일이
+    // 둘이면 열기의 DuplicateAssetId — 어느 파일인지 가리지 않고 쓰지 않는다), 할당 실패.
+    Result<void> ReissueTextIds(const AssetDatabaseLock& lock, StringView path, AssetId expected,
+                                Span<const Guid> chosen, Array<EditorWarning>* warnings,
+                                AssetDiagnostic* failure) noexcept;
+
     // asset-duplicate <path|AssetId> <새 path>: 원본을 열고(열기와 같다 — 별칭을 따른다) 그 메모리
     // 상태를 새 id로 새 경로에 쓴다(7.1절 17 A2e3b — EditorPackageSet::Duplicate). 대상 경로가
     // 어느 에셋의 별칭이든 점유다(새 에셋에는 별칭이 없다). 사본은 열지 않는다.

@@ -75,15 +75,36 @@ public:
                                    ObjectHandle content) noexcept;
     // 화면에 연결된 Application이 재생 중인 애니메이션의 시간을 진행한다(화면 트리에 붙은 뒤 부른다
     // — 붙은 트리의 Application을 찾는다, 26.3절. 아니면 NotReady).
-    // QueuePlayAnimation은 다음 프레임 시작까지 초기값과 시작 콜백 적용을 미룬다.
+    // PlayAnimation은 반환 전에 첫 평가를 한다 — 시작 콜백과 시작 시각(정방향 0, 역방향 끝)의
+    // 이벤트 키 함수가 이 호출 안에서 불린다(53.6.3절 5항). QueuePlayAnimation은 다음 프레임
+    // 시작까지 초기값·시작 콜백·시작 키 적용을 미룬다.
     Result<SharedPtr<UserWidgetAnimation>>
     PlayAnimation(ObjectRegistry& objects, const WidgetAnimation& clip,
                   WidgetAnimationPlayback options = {}) noexcept;
     Result<SharedPtr<UserWidgetAnimation>>
     QueuePlayAnimation(ObjectRegistry& objects, const WidgetAnimation& clip,
                        WidgetAnimationPlayback options = {}) noexcept;
+    // 재생을 모두 멈춘다(재생마다 onEnded(Stopped)와 Finished 결합 — UE StopAllAnimations).
     void StopAllAnimations() noexcept;
+    // 재생을 모두 콜백 없이 끝낸다(해체가 부른다 — UE TearDown, Docs/Design/UiToolkit/
+    // 53-Ut6Completion/53.06-Uh2Design.ko.md 53.6.1절 3항). restoreState 재생은 값을 되돌린다.
+    void CancelAllAnimations() noexcept;
     bool IsAnyAnimationPlaying() const noexcept;
+    // 애니메이션 사건 결합을 더한다(UE BindToAnimationEvent — 53.6.1절 5항). animation은
+    // 애니메이션 stable ID다. userTag가 None이면 모든 재생에, 아니면 그 tag 재생에만 부른다.
+    // Started는 첫 평가 뒤, Finished는 끝(Finished·Stopped) 뒤다. 결합 id를 돌려준다. 오류: 빈
+    // ID·빈 delegate·범위 밖 사건 InvalidArgument, 할당 실패 OutOfMemory.
+    //
+    // 사용 예:
+    //   auto id = screen.BindToAnimationEvent(objects, fadeId, WidgetAnimationEvent::Finished,
+    //                                         Delegate<void()>::CreateLambda(...));
+    Result<uint64> BindToAnimationEvent(ObjectRegistry& objects, Guid animation,
+                                        WidgetAnimationEvent event, Delegate<void()> callback,
+                                        Name userTag = {}) noexcept;
+    // 결합 하나를 지운다(없으면 NotFound).
+    Result<void> UnbindFromAnimationEvent(uint64 binding) noexcept;
+    // 그 애니메이션의 결합을 모두 지운다.
+    void UnbindAllFromAnimation(Guid animation) noexcept;
     void ReleaseElements() noexcept override;
     // 호스트가 화면 또는 분할 화면 플레이어 영역에 배치한 캔버스에 부착한다.
     // 기본 배치는 영역 전체를 채우며 z 순서는 같은 영역의 화면 사이에서 비교한다.
@@ -190,6 +211,8 @@ private:
     // AddExtension이 지난 hook을 따라 부르고 RemoveExtension이 OnDestruct를 부를지 정한다).
     ROCKS_NATIVE() bool extensionsPreConstructed_ = false;
     ROCKS_NATIVE() bool extensionsConstructed_ = false;
+    // 재생 목록·결합 묶음을 처음 쓸 때 만든다.
+    Result<UserWidgetAnimationSet*> AnimationSet(ObjectRegistry& objects) noexcept;
     Result<SharedPtr<UserWidgetAnimation>> StartAnimation(ObjectRegistry& objects,
                                                           const WidgetAnimation& clip,
                                                           WidgetAnimationPlayback&& options,

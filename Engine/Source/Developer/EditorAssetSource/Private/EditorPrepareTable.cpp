@@ -25,7 +25,8 @@ LoadPriority PrepareHigher(LoadPriority left, LoadPriority right) noexcept {
     return static_cast<uint8>(left) >= static_cast<uint8>(right) ? left : right;
 }
 
-// 폐포 탐색이다: 셸 색인에서 뿌리부터 Hard 의존과(PrimaryAsset이면) bundle 구성원을 따라간다.
+// 폐포 탐색이다: 셸 색인에서 뿌리부터 처리기 판정을 거친 Hard 의존(과 Follow한 Soft 의존)과
+// (PrimaryAsset이면) bundle 구성원을 따라간다.
 // 색인에서 찾을 수 없는 대상(없음·같은 id 둘)은 넣지 않는다(쿠킹 진단이 답한다).
 class PrepareClosureWalk {
 public:
@@ -48,8 +49,16 @@ public:
                 return pushed;
             }
 
+            // 대상 계산(EditorSource 모드)과 같은 판정이다 — Skip한 Hard는 빠지고 Follow한 Soft는
+            // 따라간다(AssetSystem 10.2절 "IG1c1 개정").
+            auto classifier = FindCookDependencyClassifier(impl_.config.processors, entry);
+            if (!classifier) {
+                return Result<void>::Failure(classifier.Error());
+            }
+
             for (const PackageDependencyEntry& dependency : entry.dependencies) {
-                if (dependency.kind != PackageDependencyKind::Hard) {
+                if (!CookDependencyFollowed(classifier.Value(), &impl_.profile, entry, dependency,
+                                            false)) {
                     continue;
                 }
 

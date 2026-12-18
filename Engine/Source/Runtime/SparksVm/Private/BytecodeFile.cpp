@@ -29,8 +29,8 @@ constexpr usize RefBytes = 13 + 64; // 종류·이름·보조·인자 + id·owne
 constexpr usize TypeBytes = 4 + 1 + 4 + 4 + 2 * BytecodeBankCount + 1 + 16 + 4;
 constexpr usize TypeFieldBytes = 4 + 1 + 1 + 4;
 constexpr usize TypeEntryFieldBytes = TypeFieldBytes + 4 + 16 + 4 + 16 + 16;
-// 형식 21: 엔진 재정의·interface 구현 표의 범위.
-constexpr usize ClassBytes = 4 * 11 + 2 * BytecodeBankCount + 4 + 16 + 16 + 4 + 4 + 4;
+// 형식 21: 엔진 재정의·interface 구현 표의 범위, 23: 클래스 interface 표의 범위.
+constexpr usize ClassBytes = 4 * 11 + 2 * BytecodeBankCount + 4 + 16 + 16 + 4 + 4 + 4 + 4 + 4;
 // 형식 14: `@tick` 표지·phase·interval·priority, 18: 재진입 정책.
 constexpr usize HookBytes = 1 + 4 + 1 + 1 + 8 + 4 + 1;
 constexpr usize HandlerBytes = 4 + 4 + 4 + 1 + 1 + 4 + 4 + 4;
@@ -41,8 +41,10 @@ constexpr usize EventBytes = 4 + 4 + 16 + 4;
 constexpr usize CVarBytes = 4 * 4 + 1 + 1 + 8 + 8 + 8;
 // 형식 20: owner·종류·표지, 필드, Min·Max.
 constexpr usize EditRangeBytes = 1 + 1 + 1 + 4 + 8 + 8;
-// 형식 21: 종류·채움 3 byte, owner, function, body.
-constexpr usize ClassNativeBytes = 1 + 3 + 16 + 16 + 4;
+// 형식 21: 종류·채움 3 byte, owner, function, body, 22: 서술자, 23: 구현 이름.
+constexpr usize ClassNativeBytes = 1 + 3 + 16 + 16 + 4 + 4 + 4;
+// 형식 23: 클래스 interface 표의 TypeId.
+constexpr usize ClassInterfaceBytes = 16;
 constexpr usize ClassNativePadding = 3;
 constexpr usize FunctionBytes =
     4 * 3 + 2 * 3 * BytecodeBankCount + 2 + BytecodeHashBytes + 4 * 4 + 2 * 2;
@@ -301,6 +303,8 @@ Result<void> WriteBytecodeFile(const BytecodeModule& module, Array<uint8>& out) 
             writer.WriteU32LE(entry.flags);
             writer.WriteU32LE(entry.firstNative);
             writer.WriteU32LE(entry.nativeCount);
+            writer.WriteU32LE(entry.firstInterface);
+            writer.WriteU32LE(entry.interfaceCount);
         }
 
         writer.WriteU32LE(static_cast<uint32>(module.classFields.Size()));
@@ -394,6 +398,14 @@ Result<void> WriteBytecodeFile(const BytecodeModule& module, Array<uint8>& out) 
             writer.WriteU64LE(native.function.high);
             writer.WriteU64LE(native.function.low);
             writer.WriteU32LE(native.body);
+            writer.WriteU32LE(native.descriptor);
+            writer.WriteU32LE(native.member);
+        }
+
+        writer.WriteU32LE(static_cast<uint32>(module.classInterfaces.Size()));
+        for (const BytecodeStableId& id : module.classInterfaces) {
+            writer.WriteU64LE(id.high);
+            writer.WriteU64LE(id.low);
         }
     });
     WriteSection(writer, FunctionsTag, [&]() noexcept {
@@ -737,6 +749,8 @@ private:
             entry.flags = reader.ReadU32LE();
             entry.firstNative = reader.ReadU32LE();
             entry.nativeCount = reader.ReadU32LE();
+            entry.firstInterface = reader.ReadU32LE();
+            entry.interfaceCount = reader.ReadU32LE();
         }
 
         if (!Count(reader, ClassFieldBytes, count) || !Resize(out_.classFields, count)) {
@@ -892,6 +906,17 @@ private:
             native.function.high = reader.ReadU64LE();
             native.function.low = reader.ReadU64LE();
             native.body = reader.ReadU32LE();
+            native.descriptor = reader.ReadU32LE();
+            native.member = reader.ReadU32LE();
+        }
+
+        if (!Count(reader, ClassInterfaceBytes, count) || !Resize(out_.classInterfaces, count)) {
+            return Failure();
+        }
+
+        for (BytecodeStableId& id : out_.classInterfaces) {
+            id.high = reader.ReadU64LE();
+            id.low = reader.ReadU64LE();
         }
 
         return Result<void>::Success();
@@ -1219,6 +1244,7 @@ public:
         // 범위, 기반은 앞선 클래스, 필드는 자기 bank 구역 안, hook 종류는 클래스 안에서 하나, 함수
         // 번호, 초기화 함수는 this(Ref 1) 하나.
         uint32 natives = 0;
+        uint32 interfaces = 0;
         for (uint32 index = 0; index < module_.classes.Size(); ++index) {
             const BytecodeClass& entry = module_.classes[index];
             const bool ranges =
@@ -1274,6 +1300,30 @@ public:
             for (uint32 at = entry.firstNative; at < entry.firstNative + entry.nativeCount; ++at) {
                 if (!ValidClassNative(entry, at)) {
                     return Reject(BytecodeLoadError::BadTable);
+                }
+            }
+
+            // 클래스 interface 표(형식 23 — ScriptRuntime 45장 33.11 e-D1): 클래스 순서대로
+            // 빈틈없이, ID는 0이 아니고 클래스 안에서 하나다.
+            if (entry.firstInterface != interfaces ||
+                usize(entry.firstInterface) + entry.interfaceCount >
+                    module_.classInterfaces.Size()) {
+                return Reject(BytecodeLoadError::BadTable);
+            }
+
+            interfaces += entry.interfaceCount;
+            for (uint32 at = entry.firstInterface; at < entry.firstInterface + entry.interfaceCount;
+                 ++at) {
+                const BytecodeStableId& id = module_.classInterfaces[at];
+                if (id.IsZero()) {
+                    return Reject(BytecodeLoadError::BadTable);
+                }
+
+                for (uint32 before = entry.firstInterface; before < at; ++before) {
+                    const BytecodeStableId& other = module_.classInterfaces[before];
+                    if (other.high == id.high && other.low == id.low) {
+                        return Reject(BytecodeLoadError::BadTable);
+                    }
                 }
             }
 
@@ -1441,8 +1491,10 @@ public:
             return Reject(BytecodeLoadError::BadTable);
         }
 
-        // 엔진 재정의·interface 구현 표는 클래스 범위가 모두 덮는다(남는 항목 없음).
-        if (natives != module_.classNatives.Size()) {
+        // 엔진 재정의·interface 구현 표와 클래스 interface 표는 클래스 범위가 모두 덮는다(남는
+        // 항목 없음).
+        if (natives != module_.classNatives.Size() ||
+            interfaces != module_.classInterfaces.Size()) {
             return Reject(BytecodeLoadError::BadTable);
         }
 
@@ -1479,11 +1531,20 @@ private:
     // 33.8.2): owner·function은 0이 아니고(엔진 ID는 발급 대기가 없다), body는 그 클래스의
     // 메서드(이름 `<클래스>.`로 시작)이며 Interface만 NoBytecodeIndex(물려받은 구현)일 수 있고,
     // 같은 클래스 안에서 function은 종류와 상관없이 하나다(e10-D12 — Override와 Interface가 같은
-    // ID를 갖지 않는다).
+    // ID를 갖지 않는다). descriptor는 문자열 표 안이다(Override 형식 22 — 44장 33.10.2 d-D3a,
+    // Interface 형식 23 — 45장 33.11 e-D1). member는 Interface면 문자열 표 안, Override면
+    // NoBytecodeIndex다(형식 23).
     bool ValidClassNative(const BytecodeClass& owner, uint32 at) const noexcept {
         const BytecodeClassNative& native = module_.classNatives[at];
         if (native.kind >= BytecodeClassNativeKind::Count || native.owner.IsZero() ||
             native.function.IsZero()) {
+            return false;
+        }
+
+        if (native.descriptor >= module_.stringOffsets.Size() ||
+            (native.kind == BytecodeClassNativeKind::Override
+                 ? native.member != NoBytecodeIndex
+                 : native.member >= module_.stringOffsets.Size())) {
             return false;
         }
 

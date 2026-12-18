@@ -7,6 +7,7 @@
 #include <Object/ObjectRefs.h>
 #include <UiWidget/Extensions/UserWidgetExtension.h>
 #include <UiWidget/ViewModel/ViewModelResolver.h>
+#include <UiWidget/ViewModel/ViewModelSourceKind.h>
 
 namespace rocks::ui {
 
@@ -102,6 +103,14 @@ private:
                            bool manual) noexcept;
     // 소스가 index인 결합을 실행하고(모두면 IndexNone) 구독을 다시 건다.
     Result<void> ConnectBindings(ObjectRegistry& objects, usize index) noexcept;
+    // 변환 결합 하나를 실행하고(정의 index를 쓰면 — 모두면 IndexNone) 인자 구독을 건다(53.5.3절
+    // 7항).
+    Result<void> ConnectConversion(ObjectRegistry& objects, usize binding, usize index,
+                                   WidgetModelConnections& connections) noexcept;
+    // 소스 종류·칸 번호의 소스 handle이다(비었으면 빈 handle).
+    ObjectHandle SourceHandle(ViewModelSourceKind kind, usize source) const noexcept;
+    // 결합 하나가 정의 index를 소스로 쓰는지다(변환이면 인자 중 하나라도).
+    bool BindingUsesDefinition(usize binding, usize index) const noexcept;
     // 결합 하나의 소스 handle이다(비었으면 빈 handle).
     ObjectHandle BindingSource(usize binding) const noexcept;
     // 결합 하나의 소스 경로 끝 객체다(경로가 없으면 소스 — 53.5.3절 6항).
@@ -135,7 +144,6 @@ private:
     ROCKS_NATIVE() Array<bool> manual_;
     // 정의마다 소스를 해석기가 만들었는지다(Release 대상).
     ROCKS_NATIVE() Array<bool> resolved_;
-    ROCKS_NATIVE() Array<bool> warned_;
     // 정의마다 문맥 조상 WidgetViewModels handle과 그 정의 번호다(Context가 아니면 빈 값).
     ROCKS_NATIVE() Array<ObjectHandle> contextParents_;
     ROCKS_NATIVE() Array<usize> contextIndices_;
@@ -145,6 +153,8 @@ private:
     // 결합마다 긴 소스 경로 감시자다(경로가 없거나 OneTime·Tick이면 null — ConnectBindings가 새로
     // 만든다).
     ROCKS_NATIVE() Array<SharedPtr<ViewModelSourcePathWatch>> paths_;
+    // 변환 인자의 긴 소스 경로 감시자다(결합 순서·인자 순서 — ConnectBindings가 새로 만든다).
+    ROCKS_NATIVE() Array<SharedPtr<ViewModelSourcePathWatch>> argumentPaths_;
     // 정의마다 PropertyPath 경로 감시자다(그 밖은 null — Construct가 만든다).
     ROCKS_NATIVE() Array<SharedPtr<ViewModelSourcePathWatch>> definitionPaths_;
     // 지연·매 프레임 실행 상태다(첫 ConnectBindings가 만든다).
@@ -154,6 +164,8 @@ private:
     ROCKS_NATIVE() DelegateHandle collectionSubscription_ {};
     ROCKS_NATIVE() ObjectHandle owner_ {};
     ROCKS_NATIVE() bool constructed_ = false;
+    // CreateInstance 객체 이름 번호다(`<정의 이름>_<n>` — 53.5.4절 3항). 오르기만 한다.
+    ROCKS_NATIVE() uint64 createdNames_ = 0;
 };
 
 } // namespace rocks::ui

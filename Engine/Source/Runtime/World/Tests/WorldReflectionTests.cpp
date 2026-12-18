@@ -11,6 +11,7 @@
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Level.generated.h>
+#include <World/LevelScript.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/WorldTypes.generated.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
@@ -249,7 +250,7 @@ FieldValue Int32Value(Allocator& allocator, int32 value) noexcept {
 } // namespace
 
 // 네 World 타입은 생성 코드로 등록한 WorldOnly 리플렉션 클래스이고(SceneComponent는 상속), 필드는
-// 표대로 ReadOnly + 도구 이름이다. 다른 모듈 fixture는 상속 필드를 같은 ID로 담고 WorldOnly를
+// 테이블대로 ReadOnly + 도구 이름이다. 다른 모듈 fixture는 상속 필드를 같은 ID로 담고 WorldOnly를
 // 물려받는다. 등록은 멱등이다(같은 registration은 다시 등록하지 않고, 다른 registration은 lease를
 // 붙잡는다).
 TEST(WorldReflection_TypesAreWorldOnlyReflectedClasses) {
@@ -259,7 +260,7 @@ TEST(WorldReflection_TypesAreWorldOnlyReflectedClasses) {
     const uint32 readOnly = static_cast<uint32>(FieldFlags::ReadOnly);
     const uint32 required = static_cast<uint32>(FieldFlags::Required);
     const uint32 notify = static_cast<uint32>(FieldFlags::Notify);
-    // 스크립트 읽기 노출 표지다(ScriptRuntime 10장 EI2g — 필드 flags에 실린다).
+    // 스크립트 읽기 노출 마커다(ScriptRuntime 10장 EI2g — 필드 flags에 실린다).
     const uint32 scriptRead = static_cast<uint32>(FieldFlags::ScriptReadOnly);
     struct Expected {
         TypeId id;
@@ -273,11 +274,12 @@ TEST(WorldReflection_TypesAreWorldOnlyReflectedClasses) {
     const Expected expected[] = {
         // tickSettings(A5c)가 Actor·Component에 하나씩, 태그(31.4절 tags·componentTags)가 하나씩,
         // Actor 이벤트 필드 셋(actorHit·actorOverlapBegan·actorOverlapEnded — PhysicsModule
-        // 7.1.14절)이 더해졌다(파생은 상속 필드를 함께 센다). Actor 표지 셋(hidden·
+        // 7.1.14절)이 더해졌다(파생은 상속 필드를 함께 센다). Actor 마커 셋(hidden·
         // actorEnableCollision·initialLifeSpan — WorldSettings 3.4.1절)도 더해졌다.
         // Level: actors·name + 실행 중 생성 목록 spawnedActors(Transient — Prefab 12.2.1절) + 배치
-        // 기록 placements(Prefab 14.7절) + 펼친 노드 참조 행 expandedReferences(Prefab 14.8절).
-        {ObjectTypeIdOf<Level>(), TypeId{}, 5},
+        // 기록 placements(Prefab 14.7절) + 펼친 노드 참조 행 expandedReferences(Prefab 14.8절) +
+        // 레벨 스크립트 levelScript(LevelScript LS1).
+        {ObjectTypeIdOf<Level>(), TypeId{}, 6},
         {ObjectTypeIdOf<Actor>(), TypeId{}, 12 + ActorEditorFields},
         {ObjectTypeIdOf<Component>(), TypeId{}, 3},
         // SceneComponent: relativeTransform + CM0b 부착·절대·Mobility·가시성 8개(23.3절) + 변환
@@ -322,6 +324,12 @@ TEST(WorldReflection_TypesAreWorldOnlyReflectedClasses) {
         CHECK(placements->element.type == TypeId{});
         CHECK(placements->flags == readOnly);
         CHECK(placements->maxElements == MaxLevelPlacements);
+        // 레벨 스크립트: LevelScript 강한 참조(ReadOnly — LevelScript LD4).
+        const FieldSchema* levelScript = FindField(level.Value().Schema(), "levelScript");
+        REQUIRE(levelScript != nullptr);
+        CHECK(levelScript->kind == FieldKind::ObjectReference);
+        CHECK(levelScript->value.type == ObjectTypeIdOf<LevelScript>());
+        CHECK(levelScript->flags == readOnly);
     }
 
     Guid componentsId{};
@@ -659,7 +667,7 @@ TEST(WorldReflection_LevelGraphRoundTripsWithoutHierarchy) {
             return disabled;
         }
 
-        // Actor 표지 셋(WorldSettings 3.4.1절)도 왕복한다.
+        // Actor 마커 셋(WorldSettings 3.4.1절)도 왕복한다.
         if (auto hidden = actor.SetActorHiddenInGame(true); !hidden) {
             return hidden;
         }
@@ -1127,7 +1135,7 @@ TEST(WorldReflection_PathReadsWorldFieldsAndWritesOnlyFixtureFields) {
     REQUIRE(world.Shutdown());
 }
 
-// WorldSettings 3.4.1절: Actor 표지(hidden·actorEnableCollision)의 경로 쓰기(편집·undo·prefab
+// WorldSettings 3.4.1절: Actor 마커(hidden·actorEnableCollision)의 경로 쓰기(편집·undo·prefab
 // override)는 값만 바꾸고 효과·장부 사본은 flush가 맞춘다. initialLifeSpan은 사본만 바로 맞춘다.
 TEST(WorldReflection_ActorFlagPathWritesApplyOnFlush) {
     ReflectedWorld fixture(8);

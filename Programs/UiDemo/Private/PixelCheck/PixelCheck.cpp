@@ -38,7 +38,7 @@ constexpr float PixelCheckLayoutScale = 1;
 // 장면 SandboxHud의 바탕이다(Sandbox --hud-only 화면 바탕과 같은 불투명 검정 — UG6b 1·2항).
 constexpr LinearColor SandboxHudPixelClear{0, 0, 0, 1};
 
-// 장면 SandboxHud의 표 칸이다(트리는 options.sandboxHud — build·mask 없음).
+// 장면 SandboxHud의 테이블 칸이다(트리는 options.sandboxHud — build·mask 없음).
 constexpr PixelScene SandboxHudPixelScene{.name = SandboxHudPixelSceneName,
                                           .width = SandboxHudPixelWidth,
                                           .height = SandboxHudPixelHeight};
@@ -109,7 +109,7 @@ Result<void> RenderPixelRoot(Allocator& allocator, UiRenderer& renderer, VectorI
                                    : Result<void>::Failure(ErrorCode::CorruptData);
 }
 
-// 표 장면을 font(장면 글꼴)로 그려 RGBA8을 읽는다.
+// 테이블 장면을 font(장면 글꼴)로 그려 RGBA8을 읽는다.
 Result<void> RenderPixelScene(Allocator& allocator, UiRenderer& renderer, VectorImageAtlas& icons,
                               FontText& font, const PixelScene& scene,
                               Array<uint8>& rgba) noexcept {
@@ -347,7 +347,7 @@ uint8 PixelToleranceFor(const PixelCheckOptions& options) noexcept {
 }
 
 // 거리장 장면을 장면마다 새 견본 글꼴로 그린다(앞 장면이 만든 글리프 cache·spread 이력에 기대지
-// 않게 — 장면 결과가 표 순서와 무관하다). 글꼴은 장면 트리보다 오래 산다(트리는 RenderPixelScene
+// 않게 — 장면 결과가 테이블 순서와 무관하다). 글꼴은 장면 트리보다 오래 산다(트리는 RenderPixelScene
 // 안에서 놓인다).
 Result<void> RenderDistanceFieldScene(Allocator& allocator, UiRenderer& renderer,
                                       VectorImageAtlas& icons,
@@ -396,11 +396,21 @@ int RunPixelCheck(Allocator& allocator, UiRenderer& renderer, VectorImageAtlas& 
     bool passed = true;
     Array<uint8> rgba(allocator);
     StringBuilder<> name(allocator);
-    // 표 장면 뒤에 SandboxHud(UG6b)를 본다. 쿠킹이 없으면 대조는 건너뛰고 기준 쓰기는 실패다.
+    // 테이블 장면 뒤에 SandboxHud(UG6b)를 본다. 쿠킹이 없으면 대조는 건너뛰고(기준 쓰기는 실패),
+    // 쿠킹이 있는데 읽지 못하면(낡은 쿠킹) 실패다.
     const usize tableScenes = PixelScenes().Size();
     for (usize index = 0; index <= tableScenes; ++index) {
         const bool sandboxHud = index == tableScenes;
         const PixelScene& scene = sandboxHud ? SandboxHudPixelScene : PixelScenes()[index];
+        if (sandboxHud && options.sandboxHudFailed) {
+            Log::Error(LogPixelCheck,
+                       "{Scene} failed: the TestContent cook at {Root} could not be "
+                       "loaded (stale cook? run ui-sample-content and asset-cook)",
+                       scene.name, options.sandboxHudCookRoot);
+            passed = false;
+            break;
+        }
+
         if (sandboxHud && !options.sandboxHud) {
             if (options.writeReference) {
                 Log::Error(LogPixelCheck,

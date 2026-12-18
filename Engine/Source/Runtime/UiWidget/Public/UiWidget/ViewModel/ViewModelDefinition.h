@@ -46,6 +46,9 @@ struct ViewModelDefinition {
     ROCKS_PROPERTY() String collectionName;
     ROCKS_PROPERTY() Array<Guid> path;
     ROCKS_PROPERTY() ClassRef<ViewModelResolver> resolver;
+    // GlobalCollection 정의가 모음 바뀜을 따라 소스를 다시 찾는가다(UE
+    // bGlobalViewModelCollectionUpdate — 기본 거짓, 53.5.4절 2항). 다른 생성 방식에서는 무시한다.
+    ROCKS_PROPERTY() bool followCollection = false;
 };
 
 } // namespace rocks::ui

@@ -1,0 +1,144 @@
+#pragma once
+
+#include <Meta/GeneratedType.h>
+#include <Meta/TypeSchema.h>
+#include <StateTree/Execution/StateTreeActiveStates.h>
+#include <StateTree/Execution/StateTreeStartParameters.h>
+#include <StateTree/Execution/StateTreeTransitionRequest.h>
+#include <StateTree/StateTreeTypes.h>
+
+namespace rocks {
+
+namespace tags {
+class TagDictionary;
+} // namespace tags
+
+class StateTreeExecutionCore;
+class StateTreeInstanceData;
+class StateTreeRuntimeNode;
+class StateTreeRuntimeTask;
+class StateTreeTemplate;
+
+// StateTree 실행 문맥이다(UE FStateTreeExecutionContext — Docs/Design/StateTree 4.2절). 실행
+// 상태를 가진 StateTreeInstanceData를 빌려 그 template으로 실행한다. 문맥 자신은 호출 중인
+// 노드 마커 말고는 상태가 없어 쓰는 쪽이 호출마다 만든다. 노드 콜백은 받은 문맥으로 자기
+// instance를 읽고 Stop을 부른다(콜백 안의 Stop은 갱신 끝으로 미뤄진다 — 4.6절).
+//
+// 사용 예:
+//   StateTreeInstanceData data(allocator);
+//   if (auto made = data.Initialize(templ); !made) { return made; }
+//   StateTreeExecutionContext context(data);
+//   context.Start();
+//   while (context.Tick(deltaTime) == StateTreeRunStatus::Running) { ... }
+//
+// 노드 콜백 예:
+//   StateTreeRunStatus MyTask::Tick(StateTreeExecutionContext& context, float dt) const noexcept {
+//       auto* instance = context.InstanceDataAs<MyTaskInstance>(*this);
+//       instance->elapsed += dt;
+//       return instance->elapsed >= duration_ ? StateTreeRunStatus::Succeeded
+//                                             : StateTreeRunStatus::Running;
+//   }
+//
+// 스레드: data를 가진 쪽 스레드 전용이다.
+class ROCKS_STATETREE_API StateTreeExecutionContext {
+public:
+    // data가 Initialize된 뒤 쓴다(template이 없으면 Start·Stop·Tick이 Warning 뒤 Failed). tags는
+    // 태그 계층 판정에 쓰는 사전이다(SRD6·SRD36 — 컴포넌트는 World::Tags()를 넘긴다). 사전이
+    // 필요한 판정(Includes 시작 태그 등)을 사전 없이 부르면 그 호출이 Error 뒤 실패한다. 사전은
+    // 문맥보다 오래 살아야 한다.
+    explicit StateTreeExecutionContext(StateTreeInstanceData& data,
+                                       const tags::TagDictionary* tags = nullptr) noexcept
+        : data_(data), tags_(tags) {
+    }
+
+    StateTreeExecutionContext(const StateTreeExecutionContext&) = delete;
+    StateTreeExecutionContext& operator=(const StateTreeExecutionContext&) = delete;
+
+    // 실행을 Root에서 시작한다(4.5절 — Running이면 먼저 Stop한다). 결과: Running·Succeeded·
+    // Failed·Stopped. 갱신 중(노드 콜백 안)이면 Error 뒤 Failed.
+    StateTreeRunStatus Start() noexcept;
+
+    // 인자로 시작한다(5.2절). startState가 있으면 그 태그로 찾은 상태에서 시작하고 frame 뿌리는
+    // 그 상태의 맨 위 조상이다. 찾지 못하면 Warning, Includes인데 사전이 없으면 Error 뒤 Failed다.
+    // 실패해도 실행 상태는 시작 전(RunStatus Unset)으로 남는다.
+    StateTreeRunStatus Start(const StateTreeStartParameters& parameters) noexcept;
+
+    // 실행을 멈춘다(4.6절). completion이 Unset·Running이면 Stopped. 갱신 중이면 미루고 Running을
+    // 돌려준다. 멈춘 뒤 실행 상태는 시작 전으로 돌아간다(RunStatus Unset).
+    StateTreeRunStatus Stop(StateTreeRunStatus completion = StateTreeRunStatus::Stopped) noexcept;
+
+    // task tick과 전환을 한 번 처리한다(4.7절). deltaTime은 초(음수는 0). Running이 아니면 그
+    // 실행 상태를 그대로 돌려준다.
+    StateTreeRunStatus Tick(float deltaTime) noexcept;
+
+    // Tick의 앞 절반이다(5.3절 — task tick과 완료만, 전환은 TickTriggerTransitions가 한다). 끝에서
+    // 미룬 Stop을 처리한다. 다른 tree 안에서 이 tree를 나눠 돌릴 때 쓴다(UE RunParallel task).
+    StateTreeRunStatus TickUpdateTasks(float deltaTime) noexcept;
+
+    // Tick의 뒤 절반이다(5.3절 — 전환 판정과 적용). 앞 갱신의 결과로 판정한다.
+    StateTreeRunStatus TickTriggerTransitions() noexcept;
+
+    // 상태 전환을 요청한다(5.4절). 전환 판정 중(task TriggerTransitions 콜백 안)이면 바로 판정에
+    // 넣고 — 선택이 실패하면 요청은 없다 — 그 밖이면 대기열에 넣어 다음 판정 처음에 처리한다.
+    // 대기열 요청의 소스는 지금 콜백 중인 상태(없으면 뿌리)이고, 소비 전에 그 상태가 빠지면
+    // 무시된다.
+    // 오류(로그 뒤 무시): frame 없음·활성 상태 없음 Warning, 대기열 32개 넘침 Error, condition
+    // 콜백 안 바로 처리 Error(SRD37).
+    void RequestTransition(const StateTreeTransitionRequest& request) noexcept;
+
+    void RequestTransition(
+        StateTreeStateHandle target,
+        StateTreeTransitionPriority priority = StateTreeTransitionPriority::Normal,
+        StateTreeSelectionFallback fallback = StateTreeSelectionFallback::None) noexcept;
+
+    // task를 끝낸다(5.5절). task 콜백(EnterState·ExitState·StateCompleted·Tick·TriggerTransitions)
+    // 안에서 그 task로만 부른다 — 아니면 Error 뒤 무시한다(SRD39). 완료 칸은 높은 결과만
+    // 덮어쓰므로 콜백이 뒤이어 Running을 돌려줘도 끝낸 결과가 남는다. Tick 안이면 같은 Tick에,
+    // 그 밖이면 다음 판정에서 상태가 끝난 것으로 처리된다.
+    void FinishTask(const StateTreeRuntimeTask& task, StateTreeFinishTaskType type) noexcept;
+
+    // tree 실행 상태다(UE GetStateTreeRunStatus — 시작 전·Stop 뒤 Unset).
+    StateTreeRunStatus RunStatus() const noexcept;
+
+    // 마지막 task 결과다(UE GetLastTickStatus — 처음 Failed).
+    StateTreeRunStatus LastTickStatus() const noexcept;
+
+    // 활성 상태 경로다(frame이 없으면 빈 값).
+    const StateTreeActiveStates& ActiveStates() const noexcept;
+
+    const StateTreeTemplate* Template() const noexcept;
+
+    // 이 문맥이 빌린 실행 상태다(UE GetMutableInstanceData). 노드 콜백이 같은 상태로 다른 문맥을
+    // 만들 때 쓴다 — 새 문맥은 지금 노드·지금 상태 마커가 없다(5.6절).
+    StateTreeInstanceData& InstanceData() const noexcept {
+        return data_;
+    }
+
+    // 노드 콜백 안에서 그 노드의 instance 자리다(전역·활성·평가 범위 — handle 종류로). instance가
+    // 없는 노드는 nullptr. node가 지금 콜백 중인 노드가 아니면 Fatal이다(UE GetInstanceData의
+    // check). 자리는 그 콜백이 끝날 때까지 유효하다.
+    void* InstanceDataOf(const StateTreeRuntimeNode& node) noexcept;
+
+    // 위 자리를 T로 본다. 자리 형식이 T가 아니면(instance 없음 포함) Fatal이다 — 노드는 자기
+    // instance 형식을 안다. T의 MetaCompiler 생성 헤더가 먼저 포함돼야 한다.
+    template <class T>
+    T* InstanceDataAs(const StateTreeRuntimeNode& node) noexcept {
+        return static_cast<T*>(InstanceDataOfType(node, TypeIdOf<T>()));
+    }
+
+private:
+    friend class StateTreeExecutionCore;
+
+    void* InstanceDataOfType(const StateTreeRuntimeNode& node, TypeId type) noexcept;
+
+    StateTreeInstanceData& data_;
+    const tags::TagDictionary* tags_ = nullptr;
+    // 이 문맥으로 호출 중인 실행 핵심이다(Start·Stop·Tick 동안만 — 바로 처리 요청이 쓴다).
+    StateTreeExecutionCore* core_ = nullptr;
+    // 지금 콜백 중인 노드다(UE FNodeInstanceDataScope — 없으면 nullptr).
+    const StateTreeRuntimeNode* currentNode_ = nullptr;
+    // 지금 콜백 중인 노드가 속한 상태다(UE CurrentlyProcessedState — 전역 노드는 무효, 5.6절).
+    StateTreeStateHandle currentState_;
+};
+
+} // namespace rocks

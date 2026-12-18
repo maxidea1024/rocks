@@ -1,6 +1,7 @@
 #include "PackageInternal.h"
 
 #include <AssetRuntime/CookedManifest.h>
+#include <AssetRuntime/LocalizedAssetCulture.h>
 
 #include <Base/Endian.h>
 #include <Core/Hash/Crc32.h>
@@ -32,6 +33,8 @@ constexpr usize MinBackendBytes = LengthPrefixBytes + sizeof(uint8) + sizeof(uin
 // artifact 하나의 최소 byte다(kind + 이름·formatId 길이 칸 + bytes + hash + cookKey).
 constexpr usize MinArtifactBytes =
     sizeof(uint8) + 2 * LengthPrefixBytes + sizeof(uint64) + 2 * DigestBytes;
+// v9 언어별 에셋 판 짝 하나의 최소 byte다(source·variant Guid + culture 길이 칸).
+constexpr usize MinLocalizedVariantBytes = 2 * GuidBytes + LengthPrefixBytes;
 // artifact 경로의 SHA-256 hex 앞 글자 수다(패키지 경로와 같다 — AS 4.2절).
 constexpr usize ArtifactHashChars = 16;
 // 비교 키·식별자 문자열 builder의 내장 용량이다. 키 길이는 경로 상한까지 다양하므로 작게 두고
@@ -223,6 +226,95 @@ bool ManifestDependencyLess(const CookedManifestDependency& left,
     }
 
     return static_cast<uint32>(left.kind) < static_cast<uint32>(right.kind);
+}
+
+// rows(source 순 정렬을 이미 확인한 것)에 source가 asset인 행이 있는지다.
+bool HasLocalizedSourceRow(const Array<CookedManifestLocalizedVariant>& rows,
+                           AssetId asset) noexcept {
+    usize low = 0;
+    usize high = rows.Size();
+    while (low < high) {
+        const usize middle = low + (high - low) / 2;
+        if (GuidLess(rows[middle].source.value, asset.value)) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+
+    return low < rows.Size() && rows[low].source == asset;
+}
+
+// v9 언어별 에셋 판 짝 테이블의 규칙이다(Docs/Design/Localization 6.5절 "LZ5d2a 구현 규칙"):
+// (source, culture) 엄격 오름차순, 정규화한 번역 언어, 원본·판 모두 항목이고 대표 타입이 같음, 판의
+// 판 없음(판이 다른 행의 원본이 아니고 원본이 다른 행의 판이 아님), 판 하나는 행 하나.
+Result<void> ValidateLocalizedVariants(const CookedManifest& manifest, Allocator& scratch,
+                                       AssetDiagnostic* failure) noexcept {
+    const Array<CookedManifestLocalizedVariant>& rows = manifest.localizedVariants;
+    if (rows.Size() > CookedManifestMaxLocalizedVariants) {
+        return ManifestCorrupt<void>(failure, Field::LocalizedVariantCount, CookedManifestNoEntry);
+    }
+
+    for (usize index = 1; index < rows.Size(); ++index) {
+        const CookedManifestLocalizedVariant& previous = rows[index - 1];
+        const CookedManifestLocalizedVariant& row = rows[index];
+        const bool ordered = GuidLess(previous.source.value, row.source.value) ||
+                             (previous.source == row.source &&
+                              ByteLess(previous.culture.View(), row.culture.View()));
+        if (!ordered) {
+            return ManifestCorrupt<void>(failure, Field::LocalizedVariantOrder, index, row.source);
+        }
+    }
+
+    for (usize index = 0; index < rows.Size(); ++index) {
+        const CookedManifestLocalizedVariant& row = rows[index];
+        if (CheckLocalizedAssetCulture(row.culture.View()) != LocalizedCultureFolder::Valid) {
+            return ManifestCorrupt<void>(failure, Field::LocalizedVariantCulture, index,
+                                         row.source);
+        }
+
+        const CookedManifestEntry* source = manifest.Find(row.source);
+        if (source == nullptr) {
+            return ManifestCorrupt<void>(failure, Field::LocalizedVariantSource, index, row.source);
+        }
+
+        const CookedManifestEntry* variant = manifest.Find(row.variant);
+        if (variant == nullptr || row.variant == row.source ||
+            HasLocalizedSourceRow(rows, row.variant)) {
+            return ManifestCorrupt<void>(failure, Field::LocalizedVariantTarget, index, row.source,
+                                         row.variant);
+        }
+
+        if (!(source->type == variant->type)) {
+            return ManifestCorrupt<void>(failure, Field::LocalizedVariantType, index, row.source,
+                                         row.variant);
+        }
+    }
+
+    // 판 하나가 두 행에 나오면 위반이다(판 순으로 정렬해 이웃을 본다). 원본이 다른 행의 판인 경우는
+    // 위에서 그 행의 판이 원본 행을 가리켜 LocalizedVariantTarget으로 잡혔다.
+    Array<uint32> order(scratch);
+    if (auto reserved = order.TryReserve(rows.Size()); !reserved) {
+        return ManifestResource<void>(failure, reserved.Error());
+    }
+
+    for (usize index = 0; index < rows.Size(); ++index) {
+        (void)order.TryPushBack(static_cast<uint32>(index));
+    }
+
+    order.Sort([&rows](uint32 left, uint32 right) noexcept {
+        return GuidLess(rows[left].variant.value, rows[right].variant.value) ||
+               (rows[left].variant == rows[right].variant && left < right);
+    });
+    for (usize position = 1; position < order.Size(); ++position) {
+        const CookedManifestLocalizedVariant& row = rows[order[position]];
+        if (rows[order[position - 1]].variant == row.variant) {
+            return ManifestCorrupt<void>(failure, Field::LocalizedVariantTarget, order[position],
+                                         row.source, row.variant);
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 // 경로 힌트(AS 4.2절)를 검사하고, 받으면 caseless 키를 key 뒤에 붙인다. 규칙 위반은
@@ -675,7 +767,11 @@ Result<void> ValidateManifestModel(const CookedManifest& manifest, Allocator& sc
         }
     }
 
-    return ValidateArtifacts(manifest, failure);
+    if (auto artifacts = ValidateArtifacts(manifest, failure); !artifacts) {
+        return artifacts;
+    }
+
+    return ValidateLocalizedVariants(manifest, scratch, failure);
 }
 
 } // namespace
@@ -791,6 +887,16 @@ Result<void> WriteCookedManifestWithLimit(Allocator& allocator, const CookedMani
         step(writer.WriteU64(artifact.bytes));
         step(writer.WriteRaw(Span<const uint8>(artifact.hash.bytes, DigestBytes)));
         step(writer.WriteRaw(Span<const uint8>(artifact.cookKey.bytes, DigestBytes)));
+    }
+
+    // v9 언어별 에셋 판 짝 테이블(Localization 6.5절 LZ5d2a)이다.
+    step(writer.WriteU32(static_cast<uint32>(manifest.localizedVariants.Size())));
+    for (usize index = 0; error == ErrorCode::None && index < manifest.localizedVariants.Size();
+         ++index) {
+        const CookedManifestLocalizedVariant& row = manifest.localizedVariants[index];
+        step(writer.WriteGuid(row.source.value));
+        step(writer.WriteString(row.culture.View()));
+        step(writer.WriteGuid(row.variant.value));
     }
 
     // CRC32 자리를 같이 써 두고 다 쓴 뒤 채운다(AS 10.1절 1 — 앞의 모든 byte).
@@ -1147,6 +1253,47 @@ Result<CookedManifest> ReadCookedManifest(Allocator& allocator, Span<const uint8
         if (!readDigest(artifact.cookKey)) {
             return ManifestCorrupt<Out>(failure, Field::ArtifactCookKey, index);
         }
+    }
+
+    // v9 언어별 에셋 판 짝 테이블(Localization 6.5절 LZ5d2a): 개수는 상한과 남은 byte로 먼저
+    // 묶는다. 칸 규칙(언어·정렬·항목)은 ValidateCookedManifest가 본다. 잘림 진단은 artifact 표처럼
+    // 행 번호만 둔다(에셋 id 없음 — 읽다 만 칸을 믿지 않는다). culture 할당 실패는 이미 읽은
+    // source를 asset으로 둔다(항목 표의 할당 실패와 같다).
+    auto variantCount = in.ReadU32();
+    if (!variantCount || variantCount.Value() > CookedManifestMaxLocalizedVariants ||
+        variantCount.Value() > in.Remaining() / MinLocalizedVariantBytes) {
+        return ManifestCorrupt<Out>(failure, Field::LocalizedVariantCount, CookedManifestNoEntry);
+    }
+
+    if (auto reserved = manifest.localizedVariants.TryReserve(variantCount.Value()); !reserved) {
+        return ManifestResource<Out>(failure, reserved.Error());
+    }
+
+    for (uint32 index = 0; index < variantCount.Value(); ++index) {
+        // 행 수만큼 예약했다(빈 culture 추가는 할당하지 않는다).
+        CookedManifestLocalizedVariant& row =
+            *manifest.localizedVariants.TryEmplaceBack(allocator).Value();
+        auto source = in.ReadGuid();
+        if (!source) {
+            return ManifestCorrupt<Out>(failure, Field::LocalizedVariantSource, index);
+        }
+
+        row.source = AssetId{source.Value()};
+        auto culture = in.ReadStringView();
+        if (!culture) {
+            return ManifestCorrupt<Out>(failure, Field::LocalizedVariantCulture, index);
+        }
+
+        if (auto assigned = row.culture.TryAssign(culture.Value()); !assigned) {
+            return ManifestResource<Out>(failure, assigned.Error(), index, row.source);
+        }
+
+        auto variant = in.ReadGuid();
+        if (!variant) {
+            return ManifestCorrupt<Out>(failure, Field::LocalizedVariantTarget, index);
+        }
+
+        row.variant = AssetId{variant.Value()};
     }
 
     if (!in.AtEnd()) {

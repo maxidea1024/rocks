@@ -36,9 +36,11 @@ bool HasSceneChanges(const SceneChangeList& changes) noexcept {
            !changes.reflectionCaptureUpdates.IsEmpty() || !changes.decalRemoves.IsEmpty() ||
            !changes.decalAdds.IsEmpty() || !changes.decalUpdates.IsEmpty() ||
            !changes.localFogVolumeRemoves.IsEmpty() || !changes.localFogVolumeAdds.IsEmpty() ||
-           !changes.localFogVolumeUpdates.IsEmpty() || !changes.skinPoses.IsEmpty() ||
-           changes.skyLightChanged || changes.fogChanged || changes.skyAtmosphereChanged ||
-           changes.volumetricCloudChanged || !changes.engineDefaultMaterial.IsNull();
+           !changes.localFogVolumeUpdates.IsEmpty() || !changes.terrainRemoves.IsEmpty() ||
+           !changes.terrainAdds.IsEmpty() || !changes.terrainUpdates.IsEmpty() ||
+           !changes.skinPoses.IsEmpty() || changes.skyLightChanged || changes.fogChanged ||
+           changes.skyAtmosphereChanged || changes.volumetricCloudChanged ||
+           !changes.engineDefaultMaterial.IsNull();
 }
 
 } // namespace
@@ -184,6 +186,9 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     scene.Decals().Apply(packet.changes);
     // 지역 안개 볼륨(40.5e절 LFV1 — 제거 → 추가 → 값 교체)이다.
     scene.LocalFogVolumes().Apply(packet.changes);
+    // 지형 component(45.2.3절 TNR1 — 제거 → 추가 → 값 교체, 머티리얼 제거 앞)다. GPU Scene 바깥
+    // 행은 아래 gpuScene.Update가 올린다.
+    scene.Terrains().Apply(packet.changes, materials_, gpuScene);
     RemoveMeshes(packet.changes);
     RemoveMaterials(packet.changes);
     RemoveSubsurfaceProfiles(packet.changes);
@@ -690,8 +695,9 @@ void Renderer::BuildSkyLightFrame(RenderScene& scene) noexcept {
     }
 
     const RenderHeightFogDesc& fog = scene.Lights().HeightFog();
-    // 실시간 capture는 안개의 실시간 capture 표시를 본다(44.5f절 VC6c1 — UE FogRendering.cpp:135).
-    if (fog.present && (!skyLight_.desc.realTimeCapture || fog.visibleInRealTimeSkyCaptures)) {
+    // 실시간 capture는 안개의 실시간 capture 표시를 본다(44.5f절 VC6c1 — UE FogRendering.cpp:135,
+    // 비실시간 capture는 위에서 돌아갔다).
+    if (fog.present && fog.visibleInRealTimeSkyCaptures) {
         skyLight_.fog = true;
         skyLight_.fogConstants =
             ComputeHeightFogConstants(fog, sky.capturePosition.z, HeightFogSunOf(scene.Lights()),
@@ -1101,6 +1107,11 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     }
 
     result.fog = result.fog || !result.localFogVolumes.instances.IsEmpty();
+    // 반사 capture view는 장면 height fog가 반사 capture에 보이지 않으면 fog pass를 돌지
+    // 않는다(44.5f절 개정 451 — UE FogRendering.cpp:520–531, 그 pass가 합성하는 지역 안개 볼륨도
+    // 빠진다).
+    result.fogPass =
+        result.fog && !(reflectionCapture && fogDrawn && !fog.visibleInReflectionCaptures);
     // 볼륨 주입(40.5f절 LFV2 — UE ShouldRenderLocalFogVolumeInVolumetricFog)이다.
     result.localFogVolumes.intoVolumetricFog = localFogVolume_.renderIntoVolumetricFog &&
                                                result.volumetricFog.enabled &&

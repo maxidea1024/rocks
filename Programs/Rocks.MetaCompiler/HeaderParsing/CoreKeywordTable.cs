@@ -87,6 +87,7 @@ internal static class CoreKeywordTable
         ["rocks::Quatd"] = "rocks::Quaternion<double>",
         ["rocks::Transform3f"] = "rocks::Transform3<float>",
         ["rocks::Transform3d"] = "rocks::Transform3<double>",
+        ["rocks::Mat4"] = "rocks::Matrix4<float>",
         ["rocks::Mat4d"] = "rocks::Matrix4<double>"
     };
 

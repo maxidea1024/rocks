@@ -330,6 +330,28 @@ LevelCookProcessor::AddComponentDataCooker(TypeId nodeType,
     return componentCookers_.TryInsert(LevelComponentDataCookerRow{nodeType, &cooker}, at);
 }
 
+CookDependencyRule LevelCookProcessor::ClassifyCookDependency(
+    const AssetIndexEntry& entry, const TargetProfile& profile,
+    const PackageDependencyEntry& dependency) const noexcept {
+    (void)profile;
+    if (dependency.kind != PackageDependencyKind::Soft) {
+        return CookDependencyRule::Default;
+    }
+
+    for (const PackageTag& tag : entry.tags) {
+        if (tag.key.View() != LevelLightingDataTagKey) {
+            continue;
+        }
+
+        auto id = AssetId::TryParse(tag.value.View());
+        if (id && id.Value() == dependency.asset) {
+            return CookDependencyRule::Follow;
+        }
+    }
+
+    return CookDependencyRule::Default;
+}
+
 Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     if (context.allocator == nullptr || context.registry == nullptr || context.entry == nullptr ||
         context.index == nullptr || context.hooks == nullptr || context.dependencies == nullptr ||

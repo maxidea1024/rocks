@@ -1232,7 +1232,15 @@ uint32 UiWindowSet::IdleWaitMilliseconds() const noexcept {
         }
     }
 
-    const uint32 cap = backgroundPending_ ? BackgroundUpdateMilliseconds : MaxIdleWaitMilliseconds;
+    // 남은 프레임 동작·배치 전 동작(매 프레임 결합·다음 배치로 넘긴 지연 결합)이 있으면 약 한
+    // 프레임까지만 기다린다 — 입력 없는 창에서도 매 프레임 돈다(53.5.4절 9항).
+    bool hostActions = false;
+    for (const auto& window : windows_) {
+        hostActions = hostActions || window->app_.HasPendingHostActions();
+    }
+
+    const uint32 cap =
+        backgroundPending_ || hostActions ? BackgroundUpdateMilliseconds : MaxIdleWaitMilliseconds;
     return milliseconds >= cap ? cap : static_cast<uint32>(milliseconds);
 }
 

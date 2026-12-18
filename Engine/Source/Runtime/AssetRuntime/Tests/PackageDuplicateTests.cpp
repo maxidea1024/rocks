@@ -241,4 +241,135 @@ TEST(AssetPackage_DuplicateWrite) {
               .Error() == ErrorCode::InvalidArgument);
 }
 
+// 고른 id 판정(Docs/Design/Localization 7.3절 "LZ5c3e2b1 구현 규칙"): 빈 목록은 모든 id(복제와
+// 같은 값), 든 id만 파생 값, 안 든 id는 그대로다. 목록 꼴은 GuidLess 엄격 오름차순·null 없음이다.
+TEST(AssetPackage_ChosenTextIdFilter) {
+    const AssetId owner = FixedId(SourceId);
+    const Guid derivedTitle = DeriveDuplicatedTextId(owner, TitleId);
+    CHECK(DeriveChosenTextId(owner, Span<const Guid>(), TitleId) == derivedTitle);
+    const Guid chosen[] = {TitleId};
+    CHECK(DeriveChosenTextId(owner, Span<const Guid>(chosen), TitleId) == derivedTitle);
+    CHECK(DeriveChosenTextId(owner, Span<const Guid>(chosen), LineId) == LineId);
+    const Guid both[] = {TitleId, LineId};
+    CHECK(DeriveChosenTextId(owner, Span<const Guid>(both), LineId) ==
+          DeriveDuplicatedTextId(owner, LineId));
+
+    CHECK(IsChosenTextIdList(Span<const Guid>()));
+    CHECK(IsChosenTextIdList(Span<const Guid>(both)));
+    const Guid unsorted[] = {LineId, TitleId};
+    CHECK(!IsChosenTextIdList(Span<const Guid>(unsorted)));
+    const Guid repeated[] = {TitleId, TitleId};
+    CHECK(!IsChosenTextIdList(Span<const Guid>(repeated)));
+    const Guid withNull[] = {Guid{}, TitleId};
+    CHECK(!IsChosenTextIdList(Span<const Guid>(withNull)));
+}
+
+// 제자리 재발급 쓰기(PackageWriteOptions::reissueTextIds — LZ5c3e2b1): 목록의 id만 자기 id에서
+// 파생한 값이고(같은 옛 id의 모든 자리 — 에셋 안 복사본·배열 원소), 다른 문구·클래스 소유 문구·
+// AssetId·DuplicateTransient 필드는 그대로다. 복제와 함께·쿠킹·목록 꼴이 아니면 InvalidArgument.
+TEST(AssetPackage_ReissueChosenTextIds) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ObjectRegistry& registry = *env.source;
+    auto made =
+        NewPackage(registry, registry.OwnerAccess(), FixedId(SourceId), PackageKind::Editor);
+    REQUIRE(made);
+    RootRef<Package> package = Move(made.Value());
+    const ObjectHandle asset =
+        Make<DuplicableAsset>(registry, GeneratedType<DuplicableAsset>::Id(), package.Handle(), "");
+    DuplicableAsset* value = Pointer<DuplicableAsset>(registry, asset);
+    REQUIRE(value != nullptr);
+    value->cache = Cache;
+    value->instance = Instance;
+    value->title = MakeLocalized(TitleId, TitleRevision, "Title");
+    value->titleCopy = MakeLocalized(TitleId, TitleRevision, "Title");
+    REQUIRE(value->lines.TryPushBack(MakeLocalized(LineId, LineRevision, "Line")));
+    REQUIRE(value->classLines.TryPushBack(MakeLocalized(TitleId, TitleRevision, "Title")));
+
+    const Guid chosen[] = {TitleId};
+    PackageWriteOptions reissue = EditorOptions();
+    reissue.reissueTextIds = Span<const Guid>(chosen);
+    const Array<uint8> bytes = Write(env.allocator, registry, package.Handle(), reissue);
+    REQUIRE(!bytes.IsEmpty());
+    auto read = ReadPackage(env.allocator, bytes.View(), LoadOptions(PackageKind::Editor).read);
+    REQUIRE(read);
+    CHECK(read.Value().header.assetId == FixedId(SourceId));
+
+    RootRef<Object> root;
+    ObjectHandle handle;
+    const DuplicableAsset* loaded = LoadAsset(env, bytes, root, handle);
+    REQUIRE(loaded != nullptr);
+    const TextId fresh = DeriveDuplicatedTextId(FixedId(SourceId), TitleId);
+    CHECK(HasForm(loaded->title, TextPersistentForm::Localized, "Title", fresh, TitleRevision));
+    CHECK(HasForm(loaded->titleCopy, TextPersistentForm::Localized, "Title", fresh, TitleRevision));
+    REQUIRE(loaded->lines.Size() == 1);
+    CHECK(HasForm(loaded->lines[0], TextPersistentForm::Localized, "Line", LineId, LineRevision));
+    CHECK(IdOf(loaded->classTitle) == asset_fixture::DuplicableClassTitleId);
+    REQUIRE(loaded->classLines.Size() == 2);
+    CHECK(IdOf(loaded->classLines[0]) == asset_fixture::DuplicableClassLineId);
+    CHECK(IdOf(loaded->classLines[1]) == fresh);
+    // 복제가 아니므로 DuplicateTransient 필드는 쓴다.
+    CHECK(loaded->cache == Cache && loaded->instance == Instance);
+    // 원본 객체는 바뀌지 않는다.
+    CHECK(IdOf(value->title) == TitleId);
+
+    // 결과는 바꿨는지를 알린다(고른 id가 그래프에 없으면 false — 집합 연산의 NotFound 판정, 목록
+    // 없는 쓰기도 false). 제자리 재발급 쓰기는 bulk 대체 테이블을 받는다(값 그래프 본문 — e2b1c).
+    struct NoReissueReplacement final : PackageBulkReplacement {
+        const BulkDataRef* Find(const BulkDataRef&) const noexcept override {
+            return nullptr;
+        }
+    } replacement;
+    PackageWriteOptions withReplacement = reissue;
+    withReplacement.bulkReplacement = &replacement;
+    MemoryPackageSink hitSink(env.allocator);
+    auto hit = WritePackage(env.allocator, registry, registry.OwnerAccess(), package.Handle(),
+                            withReplacement, hitSink);
+    REQUIRE(hit);
+    CHECK(hit.Value().reissuedTexts);
+    constexpr Guid AbsentTextId{0xab5e, 1};
+    const Guid absent[] = {AbsentTextId};
+    PackageWriteOptions missing = EditorOptions();
+    missing.reissueTextIds = Span<const Guid>(absent);
+    MemoryPackageSink missSink(env.allocator);
+    auto miss = WritePackage(env.allocator, registry, registry.OwnerAccess(), package.Handle(),
+                             missing, missSink);
+    REQUIRE(miss);
+    CHECK(!miss.Value().reissuedTexts);
+    MemoryPackageSink plainSink(env.allocator);
+    auto plain = WritePackage(env.allocator, registry, registry.OwnerAccess(), package.Handle(),
+                              EditorOptions(), plainSink);
+    REQUIRE(plain);
+    CHECK(!plain.Value().reissuedTexts);
+
+    // 거부: 복제와 함께, 쿠킹, 정렬 안 됨, null.
+    AssetDiagnostic failure;
+    PackageWriteOptions withDuplicate = reissue;
+    withDuplicate.duplicateId = FixedId(CopyId);
+    MemoryPackageSink duplicateSink(env.allocator);
+    CHECK(WritePackage(env.allocator, registry, registry.OwnerAccess(), package.Handle(),
+                       withDuplicate, duplicateSink, &failure)
+              .Error() == ErrorCode::InvalidArgument);
+    PackageWriteOptions cooked = CookedOptions();
+    cooked.reissueTextIds = Span<const Guid>(chosen);
+    MemoryPackageSink cookedSink(env.allocator);
+    CHECK(WritePackage(env.allocator, registry, registry.OwnerAccess(), package.Handle(), cooked,
+                       cookedSink, &failure)
+              .Error() == ErrorCode::InvalidArgument);
+    const Guid unsorted[] = {LineId, TitleId};
+    PackageWriteOptions badOrder = EditorOptions();
+    badOrder.reissueTextIds = Span<const Guid>(unsorted);
+    MemoryPackageSink orderSink(env.allocator);
+    CHECK(WritePackage(env.allocator, registry, registry.OwnerAccess(), package.Handle(), badOrder,
+                       orderSink, &failure)
+              .Error() == ErrorCode::InvalidArgument);
+    const Guid withNull[] = {Guid{}};
+    PackageWriteOptions nullId = EditorOptions();
+    nullId.reissueTextIds = Span<const Guid>(withNull);
+    MemoryPackageSink nullSink(env.allocator);
+    CHECK(WritePackage(env.allocator, registry, registry.OwnerAccess(), package.Handle(), nullId,
+                       nullSink, &failure)
+              .Error() == ErrorCode::InvalidArgument);
+}
+
 } // namespace package_duplicate_tests_file

@@ -35,6 +35,9 @@
 | IGD25 | `LevelAsset.lightingData`는 Soft 참조이고 게임 레벨 로더가 레벨과 함께 읽는다(14.6.7절). World에는 AssetId만 넘기고 등록부가 lease를 얻어 테이블을 복사한다(14.6.6·14.6.8절) | Hard 참조: 자료 실패가 레벨 적재 실패가 되어 미구움 규칙(13.8절)과 맞지 않는다. World에 에셋 객체 handle: Registry가 달라 수명이 맞지 않는다(에셋 시스템 6.1절) |
 | IGD26 | LQ 라이트맵 디코딩의 LogL은 인코딩(Lightmass `GetLUVW`)과 같은 휘도 계수 0.3·0.59·0.11로 구한다(14.6.5절). CPU 디코딩과 RS7e 셰이더가 이 계수를 직접 쓴다 | UE 5.8 셰이더의 `Luminance()`: 기본이 작업 색 공간 계수(0.2126·0.7152·0.0722)라 Lightmass가 0.3·0.59·0.11로 인코딩한 값과 어긋나 색 있는 빛의 LQ 밝기가 달라진다. 인코딩과 디코딩은 같은 계수여야 왕복이 맞는다 |
 | IGD27 | Level 인스턴스의 볼륨 라이트맵은 주 Level 자료 안에 인스턴스마다 따로 두고(`VolumeLightmapEntry::levelInstance`) 등록부가 인스턴스 Guid로 찾는다(14.6.8절). UE는 소유 Level 볼륨 하나에 합치고 소유자가 아닌 Level은 볼륨을 장면에 넣지 않는다(`EN/Private/Level.cpp:3486–3490, 3739–3743`) | 인스턴스를 내리면 그 벽돌도 빠져야 한다(UE는 내린 인스턴스 자리의 벽돌이 남는다) |
+| IGD28 | 라이트맵 굽기 시험의 기본 장면은 Cornell box 레벨이다(13.3.1절 — 사용자 결정 2026-12-18 "라이트맵 빌드 테스트는 코넬 박스 형태로 구성한다음해"). 시험은 광원·이동성·칸막이 같은 변형만 더한다 | 시험마다 따로 만든 장면: 결과를 서로 대조하기 어렵고 다중 반사·색 번짐이 드러나지 않는 장면이 섞인다. 식 정답 장면(white furnace·평면)은 정답 계산을 위해 따로 둔다 |
+| IGD29 | 라이트맵 UV 검사기는 굽기가 실제로 읽는 채널(제약을 적용한 `lightMapCoordinateIndex`)을 검사한다(14.7.4절) | UE 일괄 보고 `CheckLightMapUVs`처럼 좌표 번호 0 이하·채널 둘 이상이면 1을 검사: 굽기 보고에 굽기가 쓰지 않는 채널의 결과가 들어간다(UE Lightmass도 `LightMapCoordinateIndex`를 쓴다) |
+| IGD30 | UE `FLayoutUV` 결과와의 chart 수·면적 비 대조는 IG-U(13.9절)에서 한다. IG2는 해석 가능한 입력(평면·상자·원통·격자)으로 배치 규칙을 확인한다(14.7.5절) | IG2에서 대조: UE가 만든 라이트맵 UV를 담은 교환 묶음이 아직 없어 대조 기준이 없다 |
 
 ### 15.2 UE와 다른 점
 
@@ -63,9 +66,21 @@
 | 큰 값·+Inf의 byte 변환 | SSE `cvtss2si`가 2³¹ 이상·+Inf에서 INT_MIN을 내 clamp가 0 — ARM은 포화라 255(플랫폼마다 다름) | 255(포화) | 플랫폼 독립 결정성(IG1a 리뷰) |
 | LQ 디코딩 휘도 계수 | 셰이더 `Luminance()`(작업 색 공간 계수) — 인코딩 0.3·0.59·0.11과 다름 | 인코딩과 같은 0.3·0.59·0.11 | IGD26 |
 | Level 인스턴스 볼륨 라이트맵 | 소유 Level 볼륨에 합침, 인스턴스 Level은 볼륨을 장면에 넣지 않음 | 인스턴스마다 따로 두고 편입·해제 때 합치고 뺀다 | IGD27 |
+| 라이트맵 UV 배치 래스터 정수 | int32(2048 초과에서 넘침) | int64(설정 상한 2048이라 결과 같음) | 14.7.1절 |
+| 라이트맵 UV 배치 정렬 | `Algo::IntroSort`(불안정) | 같은 IntroSort를 그대로 옮김 | 결정적이고 UE와 bit 같음(14.7.1절) |
+| 라이트맵 UV `minLightmapResolution` 범위 | 메타값 1–2048, 3 미만이면 uint32로 감김 | 3–2048, 밖이면 `InvalidSetting` | 14.7.2절 |
+| 라이트맵 설정 제약 시점 | 빌드·`PostLoad`에서 에셋 값을 고침 | 임포트만 에셋에 쓰고, 쿠킹·추출·렌더 proxy는 제약한 값을 씀 | 14.7.3절 |
+| 빌드 LOD UV 채널 0개 | `NumUVs > 0` check 실패 | 1로 셈 | 14.7.3절 |
+| baked LOD가 있는 메시의 LOD 공유 | (baked LOD 없음 — 축소 LOD는 base UV 상속) | 따로 굽기(LOD 0 UV는 Rocks가, baked LOD UV는 UE가 만듦) | 14.7.4절 |
+| 라이트맵 UV 검사 채널 | 좌표 번호 0 이하·채널 둘 이상이면 1 | 굽기가 읽는 채널 | IGD29 |
 
 ### 15.3 개정 기록
 
+- 개정 16(2026-12-18): IG2 세부(14.7절) — 세 커밋(IG2a `LightmapUvLayout`·2D 할당기, IG2b 빌드 연결·채널 규칙·`LightmapUvPackFailed`·설정 제약·`LightmapSettingAdjusted`·임포트 기본값·쿠킹 키, IG2c 검사기·해상도·LOD 규칙), UE 옮김 값(임계값·배율 탐색·병렬 문턱), 시험(14.7.5절). IGD29(검사 채널)·IGD30(UE 대조는 IG-U). 리뷰 반영: 배치 실패는 경고(UE와 같이 빌드 계속), 첫 성공 탐색은 빈 래스터로 끝남(`ScaleUnderflow` 없음), 검사기 식(외적 곱 ≥ 0.001), 쿠킹 제약은 render 경로, 임포트 해상도는 UE Interchange와 같이 쓰지 않음(4), `WorkerScheduler`, wedge 단위 입력, 스킨 보존 유지, baked LOD·complex 충돌 빌드는 생성 안 함, 설정 검증, 병렬 중단 규칙, 5장 정정(배율 하나·좌표 번호는 임포트가 맞춤·검사 시점).
+- 개정 15(2026-12-18): IG1c2b 시험 장면을 정함(14.6.9절) — Cornell box 모양 레벨, 조명 자료·텍스처는 alwaysCook 밖(`Follow`·`Skip` 판정만으로 대상), 쿠킹 참조는 AssetManager 적재로 확인. 시험 파일 `StaticLightingCook/Tests/LightingCookFlowTests.cpp`.
+- 개정 14(2026-12-18): 라이트맵 굽기 시험의 기본 장면을 Cornell box 레벨로 정함(13.3.1절, IGD28 — 사용자 결정). 형태·재질 값·변형·쓰는 곳, 장면 함수는 IG3·TestContent 레벨은 IG7(14.5절).
+- 개정 13(2026-12-18): IG1c2를 IG1c2a(`StaticLightingCook` 모듈·태그 hook·처리기·진단 `StaleIndexTags`·레벨 처리기 `Follow`·등록 목록·쿠커 버전 3·단위 시험)와 IG1c2b(`CookProject` 두 프로파일 흐름·공유 HQ 텍스처·적재·레벨 로더 성공과 취소 시험)로 나눔(14.6.9절). 에셋 타입 모듈 목록에 `StaticLighting`.
+- 개정 12(2026-12-18): 14.6.9절 IG1c 세부 — IG1c1(에셋 시스템 10.2절 개정 32: 처리기의 의존 판정 `ClassifyCookDependency`(Default·Skip·Follow)·대상 계산의 처리기 표·프로파일·ImportOwner 소유자 뿌리 판정·에디터 소스 준비 폐포, TargetProfile 라이트맵 칸 둘)·IG1c2(`StaticLightingCook` 태그 hook·처리기, 레벨 처리기의 조명 자료 `Follow`, 진단 `StaleIndexTags`, 레벨 로더 성공·기다리는 중 취소 시험). 깊이 맵·볼륨 bulk는 쿠킹 패키지 안. 설계 리뷰 반영(15.4절 리뷰 6).
 - 개정 11(2026-12-18): IG1b2 리뷰 반영(15.4절 리뷰 5) — 주 Level은 레벨 listener 알림 안에서도 `MainLevel()`(14.6.6절 — 주 편입은 `Adopted` 앞, 파괴는 `Removing` 뒤), 자료를 내린 뒤 남은 자료가 있으면 인스턴스 Level 재알림(14.6.8절에 적음), 알림 안 `BindManager` Busy, 올린 자료 옮기기에 할당 없음, 시험 다섯(손상·훑기·기다리던 Level 내리기·재알림·칸마다 사본).
 - 개정 10(2026-12-18): IG1b2 구현 — `StaticLightingWorld` 모듈(`LevelLightingRegistry`·찾기 결과 넷·`LightingValidityProvider`·`MakeLightBakeKey`, 관측 값 `LevelLightingRegistryStats`), 테이블 검색 공용 함수 `StaticLighting/LevelLightingSearch.h`, `World::IsLevelPendingDestroy`(레벨 패키지 06장 개정 12). 실림: EngineTests·Commandlet·RocksStrata(`DynamicModules`·`StrataRuntimeModules`). 시험 `StaticLightingWorld_` 10개.
 - 개정 9(2026-12-18): IG1b1 리뷰 반영(15.4절 리뷰 3) — 14.6.6절 `Removing`은 `Adopted`를 받은 Level만, 알림 안 `DestroyLevel` Busy. 로더 시험에 준비 callback 실패(TypeMismatch)·동기 준비 경로, 편집 저장 값을 새 집합으로 다시 읽기.
@@ -79,6 +94,20 @@
 - 개정 1(2026-12-16): 초안. IG0 범위 전부(1–15장). 사용자 결정 반영: 이름 Ignis·서술형 이름 유지(1.4절), WorldSettings 정식 구현 선행(IGD14), 없는 기반을 임시안으로 메우지 않음(하늘 capture 전부 계산 — 4.3절, 볼륨 라이트맵 레벨 나누기 — 9.5.2절).
 
 ### 15.4 리뷰
+
+리뷰 6(2026-12-18, IG1c 설계 — 14.6.9절·에셋 시스템 10.2절 "IG1c1 개정", 서브에이전트 하나, 읽기 전용):
+
+| 지적 | 반영 |
+| --- | --- |
+| 계약을 어긴 결과를 "로드 NotFound"로 적음 — 실제로는 매니페스트 검증이 게시를 막고 소스는 색인 낡음 실패 | 두 문서의 결과 문장 정정 |
+| 디렉터리 alwaysCook(`/Game/Maps/`)·부분 쿠킹 디렉터리 인자가 텍스처를 직접 뿌리로 넣어 제외를 우회 | 디렉터리·PrimaryAsset 뿌리는 ImportOwner 소유자 처리기의 판정으로 뺌, 에셋 경로 뿌리는 남김 |
+| `lightingData`가 Soft라 기본 설정에서 조명 자료가 쿠킹되지 않음(14.6.7절 문장 틀림) | hook을 세 갈래 판정(`Default`·`Skip`·`Follow`)으로, 레벨 처리기가 `LightBake.LevelData` 태그 간선을 `Follow` |
+| 에디터 소스 준비 폐포(`EditorPrepareTable`)가 판정 없이 Hard를 따라가 붙을 기록이 어긋남 | 공용 판정 helper를 소스 폐포도 씀 |
+| UE 근거가 런타임 판정(`AllowHighQualityLightmaps`)뿐 | 쿠킹 기준 `SupportsFeature`·Android Vulkan SM5·IOS Metal SM5/SM6, ES3.1급 형식이라 거짓임을 적음 |
+| `r.SupportLowQualityLightmaps`는 쿠킹 기준이 아님 | `lowQualityLightmaps`는 Rocks 확장, UE 굽기 쪽 대응은 IG3 후속, VT·서버 쿠킹 기록 |
+| 낡은 태그를 `CorruptPackage`로, 반대 방향은 조용히 통과 | 남기는 텍스처 `Skip`은 `MissingDependency`(NotFound), 태그 없음은 경고 `StaleIndexTags` |
+| 빠진 의존이 색인에 없을 때 단계마다 결과가 다름 | 실행기 `MissingDependency`가 맞다고 기록(에디터 자료 손상) |
+| 시험·계약 빈칸(디렉터리 뿌리·계약 위반·타입 0·소스 붙기·hook 스레드·그림자 역할) | 시험 목록, hook 계약(Registry 안 건드림·소스 스레드), 대표 타입 0은 판정 없음, `LightBake.ShadowTexture` |
 
 리뷰 5(2026-12-18, IG1b2 구현, 서브에이전트 하나, 읽기 전용):
 

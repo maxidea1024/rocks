@@ -10,11 +10,13 @@
 #include <TestSupport/Test.h>
 #include <UiAssetTools/UiValidateCommandlet.h>
 #include <UiAssetTools/WidgetAssetCook.h>
+#include <UiWidget/Animation/WidgetAnimation.generated.h>
 #include <UiWidget/Controls/CheckBoxWidget.generated.h>
 #include <UiWidget/Core/Widget.generated.h>
 #include <UiWidget/Core/WidgetAsset.generated.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
 #include <UiWidget/ViewModel/ViewModelAssetData.generated.h>
+#include <UiWidget/ViewModel/ViewModelConversions.generated.h>
 #include <Object/PropertyPath.h>
 
 // UI 에셋 도구 시험이다(Docs/Design/UiToolkit/51-Ut5Completion/51.09-Ug5Design.ko.md UG5):
@@ -167,9 +169,11 @@ Guid ValidateFieldId(ObjectRegistry& objects, ObjectHandle object, StringView fi
     return path.steps[0].fieldId;
 }
 
-// 프로젝트에 W_Notify를 저장한다: Box 하나와 Manual 정의 Model(CheckBox), 통지 없는 소스
-// indeterminate → Box.checked OneWay 결합(RUI1015 — 53.5.3절 5항).
-void WriteNotifyProject(Allocator& allocator, ValidateRun& run, StringView project) noexcept {
+// 프로젝트에 W_Notify(conversion이면 W_Convert)를 저장한다: Box 하나와 Manual 정의 Model(CheckBox).
+// 결합은 통지 없는 소스 indeterminate → Box.checked OneWay(RUI1015 — 53.5.3절 5항), conversion이면
+// Not(Model.checked) 변환을 둔 TwoWay(RUI1017 — 53.5.3절 7항)다.
+void WriteNotifyProject(Allocator& allocator, ValidateRun& run, StringView project,
+                        bool conversion = false) noexcept {
     EditSession session(run.context);
     Result<int32> failure = Result<int32>::Success(1);
     CommandletOutput output = run.captured.Output();
@@ -177,7 +181,8 @@ void WriteNotifyProject(Allocator& allocator, ValidateRun& run, StringView proje
                         failure));
     EditorPackageSet& set = session.service->Packages();
     ObjectRegistry& objects = set.Registry();
-    auto path = ParseLogicalPath(allocator, "/Game/Ui/W_Notify");
+    auto path =
+        ParseLogicalPath(allocator, conversion ? "/Game/Ui/W_Convert" : "/Game/Ui/W_Notify");
     REQUIRE(path);
     auto package = set.Create(path.Value(), GeneratedType<WidgetAsset>::Id(), BadId);
     REQUIRE(package);
@@ -205,18 +210,117 @@ void WriteNotifyProject(Allocator& allocator, ValidateRun& run, StringView proje
         REQUIRE(definition.name.TryAssign("Model"));
         definition.type = GeneratedType<CheckBoxWidget>::Id();
         REQUIRE(models.Value().Get().Value()->AddDefinition(definition));
-        REQUIRE(models.Value().Get().Value()->AddBinding(
-            {.id = NotifyBinding,
-             .source = NotifyModel,
-             .sourceField = ValidateFieldId(objects, box, "indeterminate"),
-             .widget = stableId,
-             .targetField = ValidateFieldId(objects, box, "checked")}));
+        const Guid checked = ValidateFieldId(objects, box, "checked");
+        if (!conversion) {
+            REQUIRE(models.Value().Get().Value()->AddBinding(
+                {.id = NotifyBinding,
+                 .source = NotifyModel,
+                 .sourceField = ValidateFieldId(objects, box, "indeterminate"),
+                 .widget = stableId,
+                 .targetField = checked}));
+        } else {
+            REQUIRE(
+                models.Value().Get().Value()->AddBinding({.id = NotifyBinding,
+                                                          .widget = stableId,
+                                                          .targetField = checked,
+                                                          .mode = ViewModelBindingMode::TwoWay}));
+            auto function = objects.Types().FindFunctionByName(
+                GeneratedType<ViewModelConversions>::Id(), "Not");
+            REQUIRE(function);
+            ViewModelConversionArgument argument(allocator);
+            argument.source = NotifyModel;
+            argument.sourceField = checked;
+            ViewModelConversion invert(allocator);
+            invert.binding = NotifyBinding;
+            invert.owner = GeneratedType<ViewModelConversions>::Id();
+            invert.function = function.Value().Schema().id;
+            REQUIRE(invert.arguments.TryPushBack(Move(argument)));
+            REQUIRE(models.Value().Get().Value()->AddConversion(invert));
+        }
     }
 
     REQUIRE(set.Save(BadId, session.lock, EditorSaveOptions{}, &session.warnings));
 }
 
+// 프로젝트에 W_Anim을 저장한다: Box 하나와 애니메이션 Slide. event면 controller에 없는 함수의
+// 이벤트 키(RUI1019 — 53.6.3절 1항), 아니면 Box에 없는 속성 "glow"의 색 트랙(RUI1018 — 53.6.2절
+// 4항)이다.
+void WriteAnimationProject(Allocator& allocator, ValidateRun& run, StringView project,
+                           bool event) noexcept {
+    EditSession session(run.context);
+    Result<int32> failure = Result<int32>::Success(1);
+    CommandletOutput output = run.captured.Output();
+    REQUIRE(OpenSession(output, allocator, "ui-asset-tools-test", project, {}, {}, true, session,
+                        failure));
+    EditorPackageSet& set = session.service->Packages();
+    ObjectRegistry& objects = set.Registry();
+    auto path = ParseLogicalPath(allocator, "/Game/Ui/W_Anim");
+    REQUIRE(path);
+    auto package = set.Create(path.Value(), GeneratedType<WidgetAsset>::Id(), BadId);
+    REQUIRE(package);
+    {
+        const ObjectAccessContext access = objects.OwnerAccess();
+        ObjectAccessScope scope(access);
+        auto asset = objects.FindChild(access, package.Value(), StringView());
+        REQUIRE(asset);
+        const ObjectHandle box = BuildWidgetAsset(objects, asset.Value(), false, Guid{});
+        REQUIRE(!box.IsNull());
+        auto widget = objects.Resolve<Widget>(access, box);
+        REQUIRE(widget);
+        const Guid stableId = widget.Value().Get().Value()->StableId();
+        auto widgetAsset = objects.ResolveForWrite<WidgetAsset>(access, asset.Value());
+        REQUIRE(widgetAsset);
+        auto clip = widgetAsset.Value().Get().Value()->CreateAnimation(objects, "Slide");
+        REQUIRE(clip);
+        auto animation = objects.ResolveForWrite<WidgetAnimation>(access, clip.Value().Handle());
+        REQUIRE(animation);
+        if (event) {
+            constexpr Guid MissingFunction{0x5255493130313900ull, 1};
+            REQUIRE(animation.Value().Get().Value()->AddEventKey(0.5f, MissingFunction));
+        } else {
+            TangentCurve curve(allocator);
+            REQUIRE(curve.TryAddKey(0, 0));
+            REQUIRE(curve.TryAddKey(1, 1));
+            REQUIRE(objects.Names() != nullptr);
+            auto glow = objects.Names()->TryIntern("glow");
+            REQUIRE(glow);
+            REQUIRE(animation.Value().Get().Value()->SetPropertyTrack(
+                stableId, false, WidgetAnimationChannel::ColorR, glow.Value(), curve));
+        }
+    }
+
+    REQUIRE(set.Save(BadId, session.lock, EditorSaveOptions{}, &session.warnings));
+}
+
+// validate --ui를 W_Anim 프로젝트에 돌려 줄 line이 있는지 본다.
+void ValidateAnimationLine(bool event, const char* scene, StringView line) noexcept {
+    SystemAllocator allocator;
+    ValidateRun run(allocator);
+    CommandScene root(scene);
+    REQUIRE(root.ready);
+    WriteAnimationProject(allocator, run, root.root.Root(), event);
+    char project[512] = {};
+    FixedStringBuilder projectOption{Span<char>(project)};
+    REQUIRE(projectOption.TryAppendFormat("--project={}", root.root.Root()));
+    const StringView all[] = {"--ui", projectOption.View()};
+    CHECK(run.Call(all) == 1);
+    CHECK(StringView(run.captured.error.View()).Contains(line));
+    CHECK(StringView(run.captured.out.View()) == "validate: 1 widget assets, 1 failed\n");
+}
+
 } // namespace
+
+// validate --ui: 대상에 없는 애니메이션 속성은 RUI1018 줄과 종료 코드 1이다(53.6.2절 4항).
+TEST(UiAssetTools_ValidateReportsAnimationPropertyInvalid) {
+    ValidateAnimationLine(false, "ui-asset-tools-validate-anim-property",
+                          "validate: RUI1018: /Game/Ui/W_Anim: AnimationPropertyInvalid: widget ");
+}
+
+// validate --ui: controller에 없는 이벤트 키 함수는 RUI1019 줄과 종료 코드 1이다(53.6.3절 1항).
+TEST(UiAssetTools_ValidateReportsAnimationEventInvalid) {
+    ValidateAnimationLine(true, "ui-asset-tools-validate-anim-event",
+                          "validate: RUI1019: /Game/Ui/W_Anim: AnimationEventInvalid: widget ");
+}
 
 // validate --ui: 통지 없는 ViewModel 결합은 RUI1015 줄과 종료 코드 1이다(53.5.3절 5항).
 TEST(UiAssetTools_ValidateReportsViewModelNotifyMissing) {
@@ -232,6 +336,24 @@ TEST(UiAssetTools_ValidateReportsViewModelNotifyMissing) {
     CHECK(run.Call(all) == 1);
     CHECK(StringView(run.captured.error.View())
               .Contains("validate: RUI1015: /Game/Ui/W_Notify: ViewModelNotifyMissing: widget "));
+    CHECK(StringView(run.captured.out.View()) == "validate: 1 widget assets, 1 failed\n");
+}
+
+// validate --ui: 양방향 결합의 변환은 RUI1017 줄과 종료 코드 1이다(53.5.3절 7항).
+TEST(UiAssetTools_ValidateReportsViewModelConversionInvalid) {
+    SystemAllocator allocator;
+    ValidateRun run(allocator);
+    CommandScene scene("ui-asset-tools-validate-conversion");
+    REQUIRE(scene.ready);
+    WriteNotifyProject(allocator, run, scene.root.Root(), true);
+    char project[512] = {};
+    FixedStringBuilder projectOption{Span<char>(project)};
+    REQUIRE(projectOption.TryAppendFormat("--project={}", scene.root.Root()));
+    const StringView all[] = {"--ui", projectOption.View()};
+    CHECK(run.Call(all) == 1);
+    CHECK(StringView(run.captured.error.View())
+              .Contains("validate: RUI1017: /Game/Ui/W_Convert: ViewModelConversionInvalid: "
+                        "widget "));
     CHECK(StringView(run.captured.out.View()) == "validate: 1 widget assets, 1 failed\n");
 }
 

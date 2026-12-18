@@ -223,6 +223,12 @@ Result<int32> RunUiValidateCommand(void* context, Span<const StringView> args,
         }
     }
 
+    // 패키지를 열며 모은 편집 경고(제외된 의존 등)를 쓴다 — 진단 코드 없는 Compile 실패의 원인일
+    // 수 있다(asset-info와 같은 꼴).
+    if (auto warned = WriteWarnings(output, allocator, ValidateName, session.warnings); !warned) {
+        return warned;
+    }
+
     session.warnings.Clear();
     StringBuilder<LineBytes> summary(allocator);
     auto formatted = summary.TryAppendFormat("{}: {} widget assets, {} failed", ValidateName,

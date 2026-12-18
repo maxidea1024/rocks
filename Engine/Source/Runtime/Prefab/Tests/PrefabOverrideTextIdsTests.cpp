@@ -211,7 +211,7 @@ TEST(PrefabOverride_RewriteTextIds) {
         PrefabOverrideSet set(allocator);
         Fill(allocator, set);
         const Array<uint8> invariantBefore = InvariantBytes(allocator);
-        auto rewritten = RewritePrefabOverrideTextIds(allocator, set, CopyAsset);
+        auto rewritten = RewritePrefabOverrideTextIds(allocator, set, CopyAsset, {});
         REQUIRE(rewritten);
         // 값 1, Record 안 2, Map 값 1, 추가 record 3.
         CHECK(rewritten.Value() == 4);
@@ -246,9 +246,43 @@ TEST(PrefabOverride_RewriteTextIds) {
 
         // Text가 없는 집합은 0이다.
         PrefabOverrideSet empty(allocator);
-        auto none = RewritePrefabOverrideTextIds(allocator, empty, CopyAsset);
+        auto none = RewritePrefabOverrideTextIds(allocator, empty, CopyAsset, {});
         REQUIRE(none);
         CHECK(none.Value() == 0);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 고른 id 목록(Localization 7.3절 LZ5c3e2b1 — 제자리 재발급): 목록의 id만 바꾸고(값과 Map 값의 옛
+// id 1, 추가 record의 3) 안 든 id 2는 그대로다. 수는 바꾼 값만 센다. 목록 꼴이 아니면
+// InvalidArgument이고 집합은 그대로다.
+TEST(PrefabOverride_RewriteChosenTextIds) {
+    SystemAllocator allocator;
+    {
+        PrefabOverrideSet set(allocator);
+        Fill(allocator, set);
+        const Guid chosen[] = {OldId(1), OldId(3)};
+        auto rewritten =
+            RewritePrefabOverrideTextIds(allocator, set, CopyAsset, Span<const Guid>(chosen));
+        REQUIRE(rewritten);
+        CHECK(rewritten.Value() == 3);
+        REQUIRE(set.values.Size() == 3);
+        CHECK(IdIn(set.values[0].payload.View()) == DeriveDuplicatedTextId(CopyAsset, OldId(1)));
+        CHECK(IdInRecord(allocator, set.values[1].payload.View()) == OldId(2));
+        REQUIRE(set.keys.Size() == 1);
+        CHECK(IdIn(set.keys[0].value.View()) == DeriveDuplicatedTextId(CopyAsset, OldId(1)));
+        REQUIRE(set.added.Size() == 1);
+        CHECK(IdInRecord(allocator, set.added[0].record.View()) ==
+              DeriveDuplicatedTextId(CopyAsset, OldId(3)));
+
+        PrefabOverrideSet untouched(allocator);
+        Fill(allocator, untouched);
+        const Guid unsorted[] = {OldId(3), OldId(1)};
+        CHECK(RewritePrefabOverrideTextIds(allocator, untouched, CopyAsset,
+                                           Span<const Guid>(unsorted))
+                  .Error() == ErrorCode::InvalidArgument);
+        CHECK(IdIn(untouched.values[0].payload.View()) == OldId(1));
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);
@@ -260,7 +294,7 @@ TEST(PrefabOverride_RewriteTextIdsErrors) {
     {
         PrefabOverrideSet set(allocator);
         Fill(allocator, set);
-        CHECK(RewritePrefabOverrideTextIds(allocator, set, AssetId{}).Error() ==
+        CHECK(RewritePrefabOverrideTextIds(allocator, set, AssetId{}, {}).Error() ==
               ErrorCode::InvalidArgument);
         CHECK(IdIn(set.values[0].payload.View()) == OldId(1));
 
@@ -268,7 +302,7 @@ TEST(PrefabOverride_RewriteTextIdsErrors) {
         Array<uint8> cut = LocalizedBytes(allocator, OldId(1));
         REQUIRE(cut.TryResize(cut.Size() - 1));
         AddValue(broken, WireType::Text, Move(cut));
-        CHECK(RewritePrefabOverrideTextIds(allocator, broken, CopyAsset).Error() ==
+        CHECK(RewritePrefabOverrideTextIds(allocator, broken, CopyAsset, {}).Error() ==
               ErrorCode::CorruptData);
     }
 

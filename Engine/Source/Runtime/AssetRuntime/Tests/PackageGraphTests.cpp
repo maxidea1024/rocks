@@ -318,9 +318,9 @@ TEST(AssetPackage_SoftReferenceCheckRejectsValues) {
           failure.asset == FixedId(430));
 }
 
-// bulk 대체 표(LevelPackage 4.2절 — PackageBulkReplacement)는 복제 쓰기에만 쓴다: 복제가 아닌
-// 쓰기에 주면 옵션 오류 InvalidArgument다.
-TEST(AssetPackage_BulkReplacementNeedsDuplicate) {
+// bulk 대체 테이블(LevelPackage 4.2절 — PackageBulkReplacement)는 복제 쓰기와 제자리 문구 재발급
+// 쓰기에만 쓴다: 둘 다 아닌 쓰기에 주면 옵션 오류 InvalidArgument다.
+TEST(AssetPackage_BulkReplacementNeedsDuplicateOrReissue) {
     AssetEnv env;
     REQUIRE(env.Ready());
     ObjectRegistry& source = *env.source;

@@ -30,10 +30,10 @@ bool IsModifierKey(input::Key key) noexcept {
 Application::Application(Allocator& allocator) noexcept
     : dragCandidates_(allocator), dragCandidateIndex_(allocator), dragDetects_(allocator),
       drags_(allocator), allocator_(allocator), cache_(allocator), hitGrid_(allocator),
-      timers_(allocator), toolTips_(allocator), hover_(allocator), pointerMemory_(allocator),
-      captures_(allocator), pointerButtons_(allocator), focus_(allocator), windowFocus_(allocator),
-      modifiers_(allocator), commandScopes_(allocator), pressObservers_(allocator),
-      pendingPressObservers_(allocator), inputPreprocessors_(allocator),
+      timers_(allocator), attachments_(allocator), toolTips_(allocator), hover_(allocator),
+      pointerMemory_(allocator), captures_(allocator), pointerButtons_(allocator),
+      focus_(allocator), windowFocus_(allocator), modifiers_(allocator), commandScopes_(allocator),
+      pressObservers_(allocator), pendingPressObservers_(allocator), inputPreprocessors_(allocator),
       pendingInputPreprocessors_(allocator), windowCommands_(allocator),
       navigationConfigs_(allocator), appStyleName_(allocator), deferredFocus_(allocator),
       deferredCaptures_(allocator) {
@@ -116,6 +116,7 @@ Application::~Application() noexcept {
         context_.Reset();
     }
 
+    CloseAttachments();
     ResetInput();
     // 루트에서 묶음을 뗀 뒤(밖에서 루트를 붙잡아도 죽은 앱의 묶음을 쥐지 않게) 트리를 놓는다. 요소
     // 소멸자가 넣는 해체 통지는 묶음이 아직 살아 있어 세어 버린다(돌리지 않는다 — 21.4절).
@@ -168,6 +169,10 @@ void Application::SetRoot(const SharedPtr<Element>& root) noexcept {
     cache_.Reset();
     hitGrid_.Reset();
     ApplyHostServices();
+    // 부착 자료가 루트에 묶은 것을 옮긴다(53.6.1절 2항 — 애니메이션 평가기의 프레임 타이머).
+    for (usize index = 0; index < attachments_.Size(); ++index) {
+        attachments_[index].value->OnRootChanged();
+    }
 }
 
 const SharedPtr<Element>& Application::GetRoot() const noexcept {
@@ -294,6 +299,8 @@ usize Application::PendingTeardownCount() const noexcept {
 void Application::Shutdown() noexcept {
     SetRoot({});
     (void)RunDeferredTeardown();
+    // 부착 자료(애니메이션 평가기 등)는 남은 작업을 콜백 없이 끊는다(53.6.1절 2항).
+    CloseAttachments();
     if (host_) {
         // 닫는 앱에서는 프레임 동작(팝업 열기 등)을 하지 않는다(22.6절).
         (void)host_->DiscardFrameActions();
@@ -509,6 +516,51 @@ Result<void> Application::SetSystemModalService(SharedPtr<SystemModalService> se
 
     host->SetSystemModalService(Move(service));
     return Result<void>::Success();
+}
+
+Result<void> Application::SetClockSource(UiClock clock, SharedPtr<UiClockSource> source) noexcept {
+    UiHostServices* host = EnsureHostServices();
+    if (!host) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return host->SetClockSource(clock, Move(source));
+}
+
+Result<void> Application::AddAttachment(const void* key,
+                                        SharedPtr<ApplicationAttachment> attachment) noexcept {
+    if (key == nullptr || !attachment) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (attachmentsClosed_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (FindAttachment(key)) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    return attachments_.TryPushBack(Attachment{key, Move(attachment)});
+}
+
+ApplicationAttachment* Application::FindAttachment(const void* key) const noexcept {
+    for (const Attachment& item : attachments_) {
+        if (item.key == key) {
+            return item.value.Get();
+        }
+    }
+
+    return nullptr;
+}
+
+void Application::CloseAttachments() noexcept {
+    // 부르는 동안 목록이 바뀌지 않게 먼저 옮긴다(더한 순서대로 닫는다).
+    attachmentsClosed_ = true;
+    Array<Attachment> closing = Move(attachments_);
+    for (Attachment& item : closing) {
+        item.value->OnShutdown();
+    }
 }
 
 bool Application::IsCursorLocked(PointerSource source, uint32 user, uint32 pointer) const noexcept {

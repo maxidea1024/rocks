@@ -774,6 +774,17 @@ public:
     virtual Result<void> UpdateTexture(TextureHandle texture, uint32 mipLevel,
                                        Span<const uint8> pixels) noexcept = 0;
 
+    // 2D 텍스처 mip 하나의 사각형만 바꾼다(RenderBase 6.2절 개정 85 — UE RHIUpdateTexture2D, 지형
+    // 편집 붓). pixels는 사각형 왼쪽 위 블록 행부터 sourceRowPitch byte 간격의 블록 행이다(호출
+    // 뒤 버려도 된다 — 장치가 업로드 공간으로 복사한다). 실행 순서는 UpdateTexture와 같다.
+    // 실패: 모르는 handle StaleHandle, view·렌더 타깃·깊이 타깃이거나 CheckTextureRegion 규칙
+    // 위반 InvalidArgument, ring·staging을 잡지 못하면 그 오류다.
+    // 사용 예:
+    //   device.UpdateTextureRegion(heightmap, 0, TextureRegion2D{16, 8, 32, 32}, 32 * 4, pixels);
+    virtual Result<void> UpdateTextureRegion(TextureHandle texture, uint32 mipLevel,
+                                             const TextureRegion2D& region, uint64 sourceRowPitch,
+                                             Span<const uint8> pixels) noexcept = 0;
+
     // 쌓인 업로드 기록을 지금 제출하고 그 완료 지점을 돌려준다(소유 스레드). 쌓인 것이 없으면 null
     // 지점이다. 기록 중이면 Busy다.
     virtual Result<GpuFencePoint> SubmitUploads() noexcept = 0;

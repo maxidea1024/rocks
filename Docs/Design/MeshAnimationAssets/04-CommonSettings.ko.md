@@ -45,7 +45,9 @@ struct MeshMaterialSlot {                                            // 참조 s
 
 ### 4.4 섹션 정보 `MeshSectionInfo`
 
-(LOD, 섹션) 쌍마다 `materialIndex`, `enableCollision`, `castShadow`, `visibleInRayTracing`, `affectDistanceFieldLighting`, `forceOpaque`를 둔다(UE `FMeshSectionInfo`, StaticMesh.h:350-370). 기본은 섹션 번호 = 슬롯 번호다. `castShadow`·`materialIndex`는 **구현**, 나머지는 **보존**이다.
+(LOD, 섹션) 쌍마다 `materialIndex`, `enableCollision`, `castShadow`, `visibleInRayTracing`, `affectDistanceFieldLighting`, `forceOpaque`, `disabled`를 둔다(UE `FMeshSectionInfo`, StaticMesh.h:350-370). 기본은 섹션 번호 = 슬롯 번호다. `castShadow`·`materialIndex`는 **구현**, 나머지는 **보존**이다.
+
+`disabled`(기본 거짓)는 스킨 메시 섹션을 그리지 않는 표시다(UE `FSkelMeshSourceSectionUserData::bDisabled` — 천 "Remove From Mesh", [MeshEditor](../MeshEditor/03-Clothing.ko.md) MXC15). UE 정적 메시에는 없는 값이라 정적 메시 Details는 숨긴다(MeshEditor MX2). 빌드는 바꾸지 않고(삼각형·충돌·천 매핑 그대로) 쿠킹 섹션에 옮긴다. 렌더러가 건너뛰는 것은 MeshEditor 요청 MXR6이다. **LOD 0 대체로 물려받지 않는다**: 다른 다섯 값은 (lod, 섹션) 항목이 없으면 LOD 0 항목을 쓰지만(5.5.2절 6), `disabled`는 UE처럼 LOD마다라 대체 항목을 쓸 때 거짓이다.
 
 ### 4.5 소켓 `MeshSocket`
 

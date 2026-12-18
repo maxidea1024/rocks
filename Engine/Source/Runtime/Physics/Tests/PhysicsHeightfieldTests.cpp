@@ -627,12 +627,13 @@ TEST(PhysicsHeightfield_SurfaceExtraction) {
     CHECK(!ExtractBodyElementSurface(broken, PhysicsSettings{}, vertices, indices));
     CHECK(vertices.Size() == before);
 
-    // 쿠킹 heightfield는 아직 없다(PH13d) — 원천이 있어도 거부한다.
-    BodyShapeElement cooked = BodyShapeElement::Heightfield(FlatField(DropSamples, false));
+    // 형식이 다른 쿠킹 형상만 가진 원소는 거부되고 배열은 그대로다(쿠킹 heightfield 표면은
+    // PhysicsHeightfieldCookTests.cpp — 12.5절 PH13d).
     auto shape = SharedPtr<CookedShape>::TryMake(allocator, allocator);
     REQUIRE(shape);
-    cooked.cooked = Move(shape.Value());
-    CHECK(!ExtractBodyElementSurface(cooked, PhysicsSettings{}, vertices, indices));
+    const BodyShapeElement cooked = BodyShapeElement::CookedHeightfield(Move(shape.Value()));
+    auto rejected = ExtractBodyElementSurface(cooked, PhysicsSettings{}, vertices, indices);
+    CHECK(!rejected && rejected.Error() == ErrorCode::Unsupported);
     CHECK(vertices.Size() == before);
 }
 

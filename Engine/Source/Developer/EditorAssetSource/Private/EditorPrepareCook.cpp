@@ -198,6 +198,9 @@ Result<void> RunEditorCook(EditorAssetSource::Impl& impl) noexcept {
     targetRequest.settings = &impl.settings;
     targetRequest.engineContent = config.engineContent;
     targetRequest.paths = rootPaths.View();
+    // 프로파일별 의존 제외(AssetSystem 10.2절 "IG1c1 개정" — 원천은 호스트 프로파일로 쿠킹한다).
+    targetRequest.processors = config.processors;
+    targetRequest.profile = &impl.profile;
     CookTargetSet targets(allocator);
     if (auto computed = ComputeCookTargets(allocator, targetRequest, targets); !computed) {
         return computed;

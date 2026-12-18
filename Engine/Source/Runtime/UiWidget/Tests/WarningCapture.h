@@ -47,6 +47,21 @@ struct WarningCapture {
         return sink.other;
     }
 
+    // 이후 category(정확히)의 Warning 이상 기록 가운데 문구에 text가 든 것을 센다(문자열은 이
+    // 수집기보다 오래 살아야 한다 — 보통 리터럴).
+    void Watch(StringView category, StringView text) noexcept {
+        (void)logs.Pump();
+        sink.watchCategory = category;
+        sink.watchText = text;
+        sink.watched = 0;
+    }
+
+    // Watch 뒤 맞은 기록 수다.
+    uint32 Watched() noexcept {
+        (void)logs.Pump();
+        return sink.watched;
+    }
+
     // category가 root 자신이거나 "root." 아래 하위 범주인가.
     static bool IsUiCategory(StringView category, StringView root) noexcept {
         return category.StartsWith(root, StringComparison::CaseSensitive) &&
@@ -61,6 +76,11 @@ struct WarningCapture {
                 return Result<void>::Success();
             }
 
+            if (!watchText.IsEmpty() && event.category == watchCategory &&
+                event.message.Contains(watchText, StringComparison::CaseSensitive)) {
+                ++watched;
+            }
+
             if (IsUiCategory(event.category, "UiWidget") ||
                 IsUiCategory(event.category, "UiFramework")) {
                 ++ui;
@@ -73,6 +93,9 @@ struct WarningCapture {
 
         uint32 ui = 0;
         uint32 other = 0;
+        StringView watchCategory;
+        StringView watchText;
+        uint32 watched = 0;
     };
 
     Sink sink;

@@ -19,6 +19,8 @@ namespace {
 constexpr LogCategory LogViewModelSources{"UiWidget.ViewModel"};
 // 해석기 객체 이름의 바탕이다(같은 이름이 있으면 _2, _3 …).
 constexpr StringView ViewModelResolverObjectName = "Resolver";
+// CreateInstance 이름 번호가 밖에서 만든 객체와 겹칠 때 더 볼 번호 수의 상한이다.
+constexpr usize MaxCreatedNameAttempts = 64;
 
 // handle 클래스가 type 파생인지 본다. 읽지 못하면 그 오류다.
 Result<bool> ViewModelSourceIsA(ObjectRegistry& objects, ObjectHandle model, TypeId type) noexcept {
@@ -58,9 +60,30 @@ ObjectHandle ViewModelSourcePreparation::CreateInstance(ObjectRegistry& objects,
                                                         WidgetViewModels& models,
                                                         usize index) noexcept {
     const auto& definition = models.view_->definitions[index];
-    // 옛 Construct의 객체가 GC 전이라 이름을 쥐고 있을 수 있어 빈 이름을 고른다.
+    // 옛 Construct의 객체가 GC 전이라 이름을 쥐고 있을 수 있어 인스턴스 번호로 새 이름을 만든다
+    // (53.5.4절 3항 — 빈 이름을 차례로 찾지 않는다). 밖에서 만든 객체가 그 이름을 쓰면 다음 번호다.
     StringBuilder<> name(objects.ObjectAllocator());
-    Result<void> named = FindFreeChildName(objects, models.owner_, definition.name.View(), name);
+    Result<void> named = Result<void>::Failure(ErrorCode::CapacityExceeded);
+    for (usize attempt = 0; attempt < MaxCreatedNameAttempts; ++attempt) {
+        name.Clear();
+        named = name.TryAppendFormat("{}_{}", definition.name.View(), ++models.createdNames_);
+        if (!named) {
+            break;
+        }
+
+        auto taken = objects.IsNameTaken(objects.OwnerAccess(), models.owner_, name.View());
+        if (!taken) {
+            named = Result<void>::Failure(taken.Error());
+            break;
+        }
+
+        if (!taken.Value()) {
+            break;
+        }
+
+        named = Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
     if (named) {
         auto created = objects.NewObject<Object>(objects.OwnerAccess(), definition.type,
                                                  models.owner_, name.View());

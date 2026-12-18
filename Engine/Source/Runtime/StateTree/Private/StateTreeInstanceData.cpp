@@ -1,10 +1,18 @@
 #include <Core/Move.h>
+#include <Platform/Fatal.h>
 #include <StateTree/StateTreeInstanceData.h>
 
 namespace rocks {
 
+namespace {
+
+// 평가 범위 버퍼 할당 tag다('STES').
+constexpr uint32 StateTreeEvaluationScopeTag = 0x53544553u;
+
+} // namespace
+
 StateTreeInstanceData::StateTreeInstanceData(Allocator& allocator) noexcept
-    : allocator_(allocator), globals_(allocator) {
+    : allocator_(allocator), globals_(allocator), slots_(allocator) {
 }
 
 StateTreeInstanceData::~StateTreeInstanceData() noexcept {
@@ -17,10 +25,26 @@ Result<void> StateTreeInstanceData::Initialize(SharedPtr<const StateTreeTemplate
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 전역 자리 기본값은 기본값 표의 앞 GlobalInstanceDataNum개다(UE DefaultInstanceData 앞
+    template_ = Move(templ);
+    return Result<void>::Success();
+}
+
+void StateTreeInstanceData::Reset() noexcept {
+    ResetExecution();
+    template_.Reset();
+}
+
+Result<void> StateTreeInstanceData::CreateFrame(StateTreeStateHandle root) noexcept {
+    DestroyFrame();
+    if (template_.Get() == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 전역 자리 기본값은 기본값 테이블의 앞 GlobalInstanceDataNum개다(UE DefaultInstanceData 앞
     // NumGlobalInstanceData — 3.8절).
-    const Span<const StateTreeInstanceValue> defaults = templ->InstanceTemplates();
-    const usize count = templ->GlobalInstanceDataNum();
+    const StateTreeTemplate& templ = *template_;
+    const Span<const StateTreeInstanceValue> defaults = templ.InstanceTemplates();
+    const usize count = templ.GlobalInstanceDataNum();
     if (count > defaults.Size()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -32,34 +56,79 @@ Result<void> StateTreeInstanceData::Initialize(SharedPtr<const StateTreeTemplate
     for (usize index = 0; index < count; ++index) {
         auto copy = defaults[index].TryClone(allocator_);
         if (!copy) {
-            globals_.Empty();
+            DestroyFrame();
             return Result<void>::Failure(copy.Error());
         }
 
         if (auto pushed = globals_.TryPushBack(Move(copy.Value())); !pushed) {
-            globals_.Empty();
+            DestroyFrame();
             return pushed;
         }
     }
 
-    template_ = Move(templ);
+    if (templ.MaxEvaluationScopeSize() != 0) {
+        auto memory =
+            allocator_.Allocate(templ.MaxEvaluationScopeSize(), templ.MaxEvaluationScopeAlignment(),
+                                StateTreeEvaluationScopeTag);
+        if (!memory) {
+            DestroyFrame();
+            return Result<void>::Failure(memory.Error());
+        }
+
+        evaluationScope_ = memory.Value();
+    }
+
+    state_.frame = StateTreeExecutionFrame{};
+    state_.frame.rootState = root;
+    state_.hasFrame = true;
     return Result<void>::Success();
 }
 
-void StateTreeInstanceData::Reset() noexcept {
-    // 자리를 만든 역순으로 소멸하고 저장소도 놓는다(Array::Empty).
+void StateTreeInstanceData::DestroyFrame() noexcept {
+    // 활성 자리(잎 쪽이 뒤)를 먼저, 그다음 전역 자리를 만든 역순으로 소멸한다.
+    slots_.Empty();
     globals_.Empty();
-    template_.Reset();
+    if (evaluationScope_ != nullptr) {
+        if (!allocator_.Deallocate(evaluationScope_)) {
+            platform::Fatal("StateTreeInstanceData evaluation scope ownership mismatch");
+        }
+
+        evaluationScope_ = nullptr;
+    }
+
+    state_.frame = StateTreeExecutionFrame{};
+    state_.hasFrame = false;
+}
+
+void StateTreeInstanceData::ResetExecution() noexcept {
+    DestroyFrame();
+    state_ = StateTreeExecutionState{};
 }
 
 const StateTreeInstanceValue*
 StateTreeInstanceData::Slot(StateTreeDataHandle handle) const noexcept {
-    if (handle.source != StateTreeDataSourceType::GlobalInstanceData ||
-        handle.index >= globals_.Size()) {
+    switch (handle.source) {
+    case StateTreeDataSourceType::GlobalInstanceData:
+        return handle.index < globals_.Size() ? &globals_[handle.index] : nullptr;
+    case StateTreeDataSourceType::ActiveInstanceData:
+    case StateTreeDataSourceType::StateParameterData: {
+        // 다른 상태의 자리를 돌려주지 않게 handle 상태가 활성인지 본다.
+        if (handle.index >= slots_.Size() || !state_.hasFrame) {
+            return nullptr;
+        }
+
+        const StateTreeActiveStates& active = state_.frame.activeStates;
+        for (uint32 index = 0; index < active.Num(); ++index) {
+            if (active[index].state == handle.state) {
+                return &slots_[handle.index];
+            }
+        }
+
         return nullptr;
     }
-
-    return &globals_[handle.index];
+    default:
+        return nullptr;
+    }
 }
 
 void* StateTreeInstanceData::GetMutable(StateTreeDataHandle handle) noexcept {

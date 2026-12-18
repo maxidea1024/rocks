@@ -3,6 +3,13 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::ui_widget_fixture::AnimationFixtureScreen::trace",
+      "id": "8d7f81889e534bb0aa127c7304f99c1f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui_widget_fixture::ViewModelFixturePlayer::quietStats",
       "id": "c658e54204214779a5a0f56b678406a2",
       "aliases": [],
@@ -40,6 +47,132 @@
       "kind": "field",
       "name": "rocks::ui_widget_fixture::ViewModelFixtureStats::quiet",
       "id": "3e44d42f5e434d2e9dd58299ac996e82",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui_widget_fixture::AnimationFixtureScreen::Count",
+      "id": "b7d35259883f42608d16171824f4b10c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui_widget_fixture::AnimationFixtureScreen::Global",
+      "id": "ece2b652e2b24f41bc49d4fd0747845b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui_widget_fixture::AnimationFixtureScreen::Halt",
+      "id": "e532b506f9074e0fa2bb1f258b40bf80",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui_widget_fixture::AnimationFixtureScreen::Hold",
+      "id": "5bfcff91148f4998999c83873f6d47fd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui_widget_fixture::AnimationFixtureScreen::MarkA",
+      "id": "0ca8bb4b42d94323b4cdcc9927bba717",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui_widget_fixture::AnimationFixtureScreen::MarkB",
+      "id": "47d1e2a397bb4b1ab4beebf4b557f485",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui_widget_fixture::AnimationFixtureScreen::MarkC",
+      "id": "ee4d693ff9734e2a8a48410af9ce94dc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui_widget_fixture::AnimationFixtureScreen::Refuse",
+      "id": "55f43efd8dfa4937ad0abad46e4b0a31",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui_widget_fixture::AnimationFixtureScreen::Rewind",
+      "id": "8ca3593bad6540d29422cd6f4999d3ab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui_widget_fixture::AnimationFixtureScreen::Take",
+      "id": "9280f7e51e8c41b68f06393dac7ec20a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui_widget_fixture::ViewModelFixtureMath::Scale",
+      "id": "e4c983cd531c45fc915a1192a6453619",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui_widget_fixture::ViewModelFixtureMath::Sum",
+      "id": "06f0b8ecfdde46e79fae05aa84de3855",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui_widget_fixture::ViewModelFixtureMath::Touch",
+      "id": "bd1620c1bf9943628f0842e02e9d798e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui_widget_fixture::ViewModelFixtureMath::Twice",
+      "id": "279e3502320f473698fe444023cc47fa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui_widget_fixture::ViewModelFixtureScreen::Bump",
+      "id": "e03877c0615d4a89903fb4b5d4772cfd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui_widget_fixture::ViewModelFixtureScreen::Half",
+      "id": "d239ec632c1b4ed58a2e5c92010fad0b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui_widget_fixture::AnimationFixtureScreen",
+      "id": "cfe6eeb75804445fbc2da57a012d4283",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui_widget_fixture::ViewModelFixtureMath",
+      "id": "2d4ecbed423e4eb08b90cffe21dc92be",
       "aliases": [],
       "retired": false
     },

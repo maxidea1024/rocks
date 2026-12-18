@@ -18,6 +18,7 @@
 #include <Platform/Fatal.h>
 #include <Platform/Memory.h>
 #include <SparksVm/Vm.h>
+#include <SparksVm/VmSession.h>
 
 // Sparks VM의 엔진 host다(Docs/Design/ScriptRuntime/README.ko.md SR-D2·SR-D4–SR-D6): handle
 // 변환·생존, 엔진 함수·필드·타입을 안정 ID로 묶고 서술자를 대조하며, 창의 값과 FieldValue를 오가며
@@ -369,6 +370,22 @@ constexpr ErrorCase ErrorCases[] = {
     {ErrorCode::PermissionDenied, sparks::VmScriptError::Failed},
 };
 
+// Sparks `Error` case → 엔진 실패 코드 테이블이다(44장 d-D7 — 재정의 `Result<T>`의 실패 칸).
+// ErrorCases는 여러 코드가 한 case로 모이므로 역은 따로 정한다(case마다 하나 — 시험
+// ScriptOverride_ResultWriting).
+constexpr ErrorCase ScriptErrorCodes[] = {
+    {ErrorCode::NotFound, sparks::VmScriptError::NotFound},
+    {ErrorCode::InvalidArgument, sparks::VmScriptError::InvalidArgument},
+    {ErrorCode::IoError, sparks::VmScriptError::LoadFailed},
+    {ErrorCode::DependencyFailed, sparks::VmScriptError::SpawnFailed},
+    {ErrorCode::PermissionDenied, sparks::VmScriptError::NotAuthority},
+    {ErrorCode::Busy, sparks::VmScriptError::AlreadyTraveling},
+    {ErrorCode::ShuttingDown, sparks::VmScriptError::ModuleUnloading},
+    {ErrorCode::Unsupported, sparks::VmScriptError::Unsupported},
+    {ErrorCode::Busy, sparks::VmScriptError::Busy},
+    {ErrorCode::DependencyFailed, sparks::VmScriptError::Failed},
+};
+
 // 값 형식이 수학 미러면 그 테이블 항목이다(12절 EI2f4).
 const script_math::MathMirror* MirrorOf(const ValueType& type) noexcept {
     return type.kind == ValueKind::Struct ? script_math::FindMathMirror(type.type) : nullptr;
@@ -536,6 +553,128 @@ bool HoldsAssetObjectReference(const ScriptHost& host, const Schema& schema) noe
            IsAssetObjectReference(host, schema.element) || IsAssetObjectReference(host, schema.key);
 }
 
+// 엔진 객체 참조 결과(`?<x>`)를 null 금지 `x`(ScriptNonNull — SparksBinding B14 개정 10)로 쓴
+// 서술자인지다(19.7절 f2c-D3). resultAt은 expected에서 결과 글자가 시작하는 byte 위치다.
+bool IsNonNullResultOf(StringView expected, usize resultAt, StringView actual) noexcept {
+    return actual.ByteCount() == resultAt + 1 &&
+           actual.StartsWith(expected.SliceBytes(0, resultAt), StringComparison::CaseSensitive) &&
+           actual.EndsWith("x", StringComparison::CaseSensitive);
+}
+
+Result<usize> ScriptHost::EngineDescriptor(const FunctionSchema& schema,
+                                           const RuntimeFunctionOps& ops, usize firstParameter,
+                                           StringBuilderBase& expected,
+                                           const char*& refusal) noexcept {
+    using Out = Result<usize>;
+    refusal = nullptr;
+    const auto refuse = [&](ErrorCode error, const char* why) noexcept {
+        refusal = why;
+        return Out::Failure(error);
+    };
+    // Result 반환 함수는 결과가 `R<T>`다(12절 EI2f1 — `Result<void>`는 `R<void>`).
+    const bool returnsResult = HasFunctionFlag(schema.flags, FunctionFlags::ReturnsResult);
+    if (HoldsAssetObjectReference(*this, schema.result)) {
+        return refuse(ErrorCode::Unsupported, AssetObjectReference);
+    }
+
+    for (const ParameterSchema& parameter : schema.parameters) {
+        if (HoldsAssetObjectReference(*this, parameter)) {
+            return refuse(ErrorCode::Unsupported, AssetObjectReference);
+        }
+    }
+
+    // 수신자 `x` 먼저 — static은 없음(SparksVm 6.1절).
+    const bool isStatic = HasFunctionFlag(schema.flags, FunctionFlags::Static);
+    bool first = isStatic;
+    if (!isStatic) {
+        expected.Append("x");
+    }
+
+    for (usize index = firstParameter; index < schema.parameters.Size(); ++index) {
+        const char* why = nullptr;
+        if (!AppendParameterLetter(schema.parameters[index], first, expected, why)) {
+            return refuse(ErrorCode::Unsupported, why);
+        }
+
+        first = false;
+    }
+
+    if (IsEngineStruct(schema.result.value) && !StructLayoutIndex(schema.result.value.type)) {
+        return refuse(ErrorCode::Unsupported, "the struct result has no script layout");
+    }
+
+    // 태그 결과는 사전이 있어야 하고 Result 안에는 둘 수 없다(18장 22.5절 a2-D1·a2-D4).
+    if (IsTagValue(schema.result.value)) {
+        if (returnsResult) {
+            return refuse(ErrorCode::Unsupported,
+                          "a Result of a tag value is not exposed to scripts");
+        }
+
+        const char* why = nullptr;
+        if (auto prepared = PrepareTagValues(why); !prepared) {
+            return refuse(prepared.Error(), why);
+        }
+    }
+
+    expected.Append(returnsResult ? ">R<" : ">");
+    const usize resultAt = expected.View().ByteCount();
+    if (returnsResult && (IsNullableKind(schema.result.value.kind) ||
+                          schema.result.value.kind == ValueKind::Optional)) {
+        // 성공 값이 null일 수 있는 Result는 Sparks에 없다(SparksBinding B14 — RMC2601).
+        return refuse(ErrorCode::Unsupported,
+                      "a Result of an object or Soft reference is not exposed to scripts");
+    }
+
+    if (schema.result.value.kind == ValueKind::Opaque) {
+        expected.Append("void");
+    } else if (schema.result.value.kind == ValueKind::Optional) {
+        // 엔진 struct 내부는 버퍼(없으면 null)로 읽기만 한다(27장 31.1절 i-D5).
+        if (!IsOptionalInner(schema.result.element) ||
+            script_math::FindMathMirror(schema.result.element.type) != nullptr) {
+            return refuse(ErrorCode::Unsupported,
+                          "an Optional result must hold a number, enum, string or engine "
+                          "struct");
+        }
+
+        if (IsEngineStruct(schema.result.element) &&
+            !StructLayoutIndex(schema.result.element.type)) {
+            return refuse(ErrorCode::Unsupported,
+                          "the Optional struct result has no script layout");
+        }
+
+        expected.Append("?<").Append(LetterOf(schema.result.element)).Append(">");
+    } else if (schema.result.value.kind == ValueKind::Array) {
+        // Array 결과는 원소마다 VM 배열로 읽는다(27장 31.4절 i3-D2 — Map·Set은 아직 없다).
+        const char* element = ElementLetter(schema.result.element);
+        if (returnsResult || element == nullptr || IsTagValue(schema.result.element) ||
+            ops.result.array == nullptr) {
+            return refuse(ErrorCode::Unsupported,
+                          "an Array result must hold numbers, enums, strings, Soft or class "
+                          "references, weak object references, math values or engine structs");
+        }
+
+        if (IsEngineStruct(schema.result.element) &&
+            !StructLayoutIndex(schema.result.element.type)) {
+            return refuse(ErrorCode::Unsupported, "the Array struct element has no script layout");
+        }
+
+        expected.Append("A<").Append(element).Append(">");
+    } else if (const char* letter = LetterOf(schema.result.value); letter != nullptr) {
+        expected.Append(letter);
+    } else {
+        return refuse(ErrorCode::Unsupported,
+                      "the result type has no script value mapping yet (EI2f)");
+    }
+
+    expected.Append(returnsResult ? ">" : "");
+
+    if (expected.HasFailed()) {
+        return Out::Failure(expected.Status().Error());
+    }
+
+    return Out::Success(resultAt);
+}
+
 Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& request,
                                                StringBuilderBase& reason) noexcept {
     using Out = Result<sparks::VmHostBinding>;
@@ -553,15 +692,20 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
     // FunctionFlags — 모양 검사 뒤 switch 끝에서 본다, 10장 g-D4).
     uint32 exposure = 0;
     switch (request.kind) {
-    case sparks::BytecodeRefKind::NativeFunction: {
+    case sparks::BytecodeRefKind::NativeFunction:
+    case sparks::BytecodeRefKind::NativeBaseFunction: {
         // 엔진 함수는 주인 TypeId·FunctionId로 찾는다(이름으로 대신 찾지 않는다 — ID가 없으면
-        // 거부). 조회는 자기·기반 사슬·구현 interface다(FindFunction).
+        // 거부). 조회는 자기·기반 사슬·구현 interface다(FindFunction). 기반 구현 호출
+        // (NativeBaseFunction — 44장 33.10절 d-D5)도 같은 조회·서술자 대조이고 부를 때
+        // InvokeBase다.
         if (request.id.IsZero() || request.owner.IsZero()) {
             return refuse(ErrorCode::InvalidArgument, "the engine function has no stable ID");
         }
 
-        // host 정의 함수가 reflection 함수보다 먼저다(25장 29.18절 b-D2).
-        for (usize at = 0; at < hostFunctions_.Size(); ++at) {
+        binding.baseCall = request.kind == sparks::BytecodeRefKind::NativeBaseFunction;
+        // host 정의 함수가 reflection 함수보다 먼저다(25장 29.18절 b-D2). 기반 구현 호출은 재정의
+        // 가능한 reflection 함수만이다.
+        for (usize at = 0; !binding.baseCall && at < hostFunctions_.Size(); ++at) {
             if (hostFunctions_[at].owner == GuidOf(request.owner) &&
                 hostFunctions_[at].id == GuidOf(request.id)) {
                 return BindHostFunction(request, at, reason);
@@ -574,18 +718,15 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         }
 
         const FunctionSchema& schema = function.Value().Schema();
+        // 기반 구현 호출은 인스턴스의 재정의 가능 함수만이다(컴파일러가 막는다 — 손상 방어). IR-D14
+        // 재정의는 ID로 찾으면 interface 함수라 아래 노출 검사가 구현 클래스의 표시를 본다.
+        if (binding.baseCall && HasFunctionFlag(schema.flags, FunctionFlags::Static)) {
+            return refuse(ErrorCode::InvalidArgument,
+                          "a base implementation call needs an instance function");
+        }
+
         // Result 반환 함수는 결과가 `R<T>`다(12절 EI2f1 — `Result<void>`는 `R<void>`).
         const bool returnsResult = HasFunctionFlag(schema.flags, FunctionFlags::ReturnsResult);
-        if (HoldsAssetObjectReference(*this, schema.result)) {
-            return refuse(ErrorCode::Unsupported, AssetObjectReference);
-        }
-
-        for (const ParameterSchema& parameter : schema.parameters) {
-            if (HoldsAssetObjectReference(*this, parameter)) {
-                return refuse(ErrorCode::Unsupported, AssetObjectReference);
-            }
-        }
-
         // generic 함수(19.7절 f2c-D3): 타입 인자는 C++ 첫 ClassRef 매개변수로 넣으므로 서술자에
         // 없다. ID는 Type 참조처럼 등록된 타입이거나 이 runtime의 Sparks 클래스여야 한다(기반
         // 대조는 호출의 SetArgument — Sparks 클래스는 링크 뒤에 등록된다).
@@ -615,97 +756,21 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
             firstParameter = 1;
         }
 
-        // 함수 schema 시그니처를 같은 문법으로 만들어 글자로 대조한다(수신자 `x` 먼저 — static은
-        // 없음, SparksVm 6.1절).
+        // 함수 schema 시그니처를 같은 문법으로 만들어 글자로 대조한다(EngineDescriptor — 재정의
+        // 링크 대조도 같은 함수다, 44장 33.10.2 d-D3 (c)).
         StringBuilder<DescriptorBytes> expected(*allocator_);
-        const bool isStatic = HasFunctionFlag(schema.flags, FunctionFlags::Static);
-        bool first = isStatic;
-        if (!isStatic) {
-            expected.Append("x");
-        }
-
-        for (usize index = firstParameter; index < schema.parameters.Size(); ++index) {
-            const char* why = nullptr;
-            if (!AppendParameterLetter(schema.parameters[index], first, expected, why)) {
-                return refuse(ErrorCode::Unsupported, why);
+        const char* refusal = nullptr;
+        auto described =
+            EngineDescriptor(schema, function.Value().Ops(), firstParameter, expected, refusal);
+        if (!described) {
+            if (refusal == nullptr) {
+                return Out::Failure(described.Error());
             }
 
-            first = false;
+            return refuse(described.Error(), refusal);
         }
 
-        if (IsEngineStruct(schema.result.value) && !StructLayoutIndex(schema.result.value.type)) {
-            return refuse(ErrorCode::Unsupported, "the struct result has no script layout");
-        }
-
-        // 태그 결과는 사전이 있어야 하고 Result 안에는 둘 수 없다(18장 22.5절 a2-D1·a2-D4).
-        if (IsTagValue(schema.result.value)) {
-            if (returnsResult) {
-                return refuse(ErrorCode::Unsupported,
-                              "a Result of a tag value is not exposed to scripts");
-            }
-
-            const char* why = nullptr;
-            if (auto prepared = PrepareTagValues(why); !prepared) {
-                return refuse(prepared.Error(), why);
-            }
-        }
-
-        expected.Append(returnsResult ? ">R<" : ">");
-        const usize resultAt = expected.View().ByteCount();
-        if (returnsResult && (IsNullableKind(schema.result.value.kind) ||
-                              schema.result.value.kind == ValueKind::Optional)) {
-            // 성공 값이 null일 수 있는 Result는 Sparks에 없다(SparksBinding B14 — RMC2601).
-            return refuse(ErrorCode::Unsupported,
-                          "a Result of an object or Soft reference is not exposed to scripts");
-        }
-
-        if (schema.result.value.kind == ValueKind::Opaque) {
-            expected.Append("void");
-        } else if (schema.result.value.kind == ValueKind::Optional) {
-            // 엔진 struct 내부는 버퍼(없으면 null)로 읽기만 한다(27장 31.1절 i-D5).
-            if (!IsOptionalInner(schema.result.element) ||
-                script_math::FindMathMirror(schema.result.element.type) != nullptr) {
-                return refuse(ErrorCode::Unsupported,
-                              "an Optional result must hold a number, enum, string or engine "
-                              "struct");
-            }
-
-            if (IsEngineStruct(schema.result.element) &&
-                !StructLayoutIndex(schema.result.element.type)) {
-                return refuse(ErrorCode::Unsupported,
-                              "the Optional struct result has no script layout");
-            }
-
-            expected.Append("?<").Append(LetterOf(schema.result.element)).Append(">");
-        } else if (schema.result.value.kind == ValueKind::Array) {
-            // Array 결과는 원소마다 VM 배열로 읽는다(27장 31.4절 i3-D2 — Map·Set은 아직 없다).
-            const char* element = ElementLetter(schema.result.element);
-            if (returnsResult || element == nullptr || IsTagValue(schema.result.element) ||
-                function.Value().Ops().result.array == nullptr) {
-                return refuse(ErrorCode::Unsupported,
-                              "an Array result must hold numbers, enums, strings, Soft or class "
-                              "references, weak object references, math values or engine structs");
-            }
-
-            if (IsEngineStruct(schema.result.element) &&
-                !StructLayoutIndex(schema.result.element.type)) {
-                return refuse(ErrorCode::Unsupported,
-                              "the Array struct element has no script layout");
-            }
-
-            expected.Append("A<").Append(element).Append(">");
-        } else if (const char* letter = LetterOf(schema.result.value); letter != nullptr) {
-            expected.Append(letter);
-        } else {
-            return refuse(ErrorCode::Unsupported,
-                          "the result type has no script value mapping yet (EI2f)");
-        }
-
-        expected.Append(returnsResult ? ">" : "");
-
-        if (expected.HasFailed()) {
-            return Out::Failure(expected.Status().Error());
-        }
+        const usize resultAt = described.Value();
 
         // 객체 참조 결과는 `?<x>`와 null 금지 `x`(ScriptNonNull — SparksBinding B14 개정 10)를 모두
         // 받는다(19.7절 f2c-D3).
@@ -713,10 +778,8 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
             const bool objectResult =
                 !returnsResult && (schema.result.value.kind == ValueKind::ObjectReference ||
                                    schema.result.value.kind == ValueKind::WeakObjectReference);
-            binding.nonNull = objectResult && request.descriptor.ByteCount() == resultAt + 1 &&
-                              request.descriptor.StartsWith(expected.View().SliceBytes(0, resultAt),
-                                                            StringComparison::CaseSensitive) &&
-                              request.descriptor.EndsWith("x", StringComparison::CaseSensitive);
+            binding.nonNull =
+                objectResult && IsNonNullResultOf(expected.View(), resultAt, request.descriptor);
             if (!binding.nonNull) {
                 reason.AppendFormat("'{}': descriptor '{}' differs from the engine signature '{}'",
                                     request.name, request.descriptor, expected.View());
@@ -1286,6 +1349,12 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         !HasFunctionFlag(exposure, FunctionFlags::ScriptOverridable)) {
         return refuse(ErrorCode::InvalidArgument,
                       "the engine function is not exposed to scripts (ScriptCallable)");
+    }
+
+    if (request.kind == sparks::BytecodeRefKind::NativeBaseFunction &&
+        !HasFunctionFlag(exposure, FunctionFlags::ScriptOverridable)) {
+        return refuse(ErrorCode::InvalidArgument,
+                      "a base implementation call needs a script overridable engine function");
     }
 
     const bool member = (request.kind == sparks::BytecodeRefKind::Field && !binding.computed) ||
@@ -1884,6 +1953,450 @@ Result<void> ScriptHost::FrameArgumentsToVm(Span<const ParameterSchema> paramete
     return Result<void>::Success();
 }
 
+Result<void> ScriptHost::PlanOverride(TypeId engineBase, TypeId owner, const Guid& function,
+                                      const sparks::BytecodeFunction& body, StringView descriptor,
+                                      ScriptOverridePlan& plan, StringBuilderBase& why) noexcept {
+    using Out = Result<void>;
+    const auto mismatch = [&](const char* text) noexcept {
+        why.Append(text);
+        return Out::Failure(ErrorCode::InvalidArgument);
+    };
+    TypeRegistry& types = registry_->Types();
+    auto found = types.FindFunction(engineBase, function);
+    if (!found) {
+        if (found.Error() == ErrorCode::OutOfMemory) {
+            return Out::Failure(found.Error());
+        }
+
+        return mismatch("the engine function is not in the class's engine base chain");
+    }
+
+    auto ancestor = types.IsA(engineBase, owner);
+    if (!ancestor || !ancestor.Value()) {
+        return mismatch("the engine function's owner is not an engine base of the class");
+    }
+
+    // IR-D14 재정의(41장 33.8.7): ID로 찾으면 interface 함수다. 대리가 부르는 frame과 재정의
+    // 표시는 구현 클래스 owner의 같은 이름 리플렉션 override 것이다(NativeFunction 묶기의 노출
+    // 규칙과 같다).
+    const FunctionSchema* schema = &found.Value().Schema();
+    const RuntimeFunctionOps* ops = &found.Value().Ops();
+    auto lease = found.Value().Owner().Clone();
+    if (!lease) {
+        return Out::Failure(lease.Error());
+    }
+
+    if (lease.Value().Kind() == TypeKind::Interface) {
+        const StringView name(schema->name.Data(), schema->name.Size());
+        auto own = types.FindFunctionByName(owner, name);
+        if (!own || own.Value().Owner().Kind() == TypeKind::Interface ||
+            StringView(own.Value().Schema().name.Data(), own.Value().Schema().name.Size()) !=
+                name) {
+            return mismatch("the class does not reflect its override of the interface function");
+        }
+
+        auto ownLease = own.Value().Owner().Clone();
+        if (!ownLease) {
+            return Out::Failure(ownLease.Error());
+        }
+
+        schema = &own.Value().Schema();
+        ops = &own.Value().Ops();
+        lease = Move(ownLease);
+    }
+
+    if (!HasFunctionFlag(schema->flags, FunctionFlags::ScriptOverridable)) {
+        return mismatch("the engine function is not script overridable");
+    }
+
+    if (HasFunctionFlag(schema->flags, FunctionFlags::Static)) {
+        return mismatch("the engine function is static");
+    }
+
+    return PlanShape(*schema, *ops, Move(lease.Value()), body, descriptor, plan, why);
+}
+
+Result<void> ScriptHost::PlanInterface(TypeId owner, const Guid& function,
+                                       const sparks::BytecodeFunction& body, StringView descriptor,
+                                       ScriptOverridePlan& plan, StringBuilderBase& why) noexcept {
+    using Out = Result<void>;
+    const auto mismatch = [&](const char* text) noexcept {
+        why.Append(text);
+        return Out::Failure(ErrorCode::InvalidArgument);
+    };
+    // interface 함수는 본디 구현 대상이라 ScriptOverridable을 요구하지 않는다(45장 e-D4). Sparks
+    // 클래스의 엔진 기반은 이 interface를 구현하지 않으므로 owner(선언 interface)에서 찾는다.
+    TypeRegistry& types = registry_->Types();
+    auto found = types.FindFunction(owner, function);
+    if (!found) {
+        if (found.Error() == ErrorCode::OutOfMemory) {
+            return Out::Failure(found.Error());
+        }
+
+        return mismatch("the interface no longer declares the function");
+    }
+
+    auto lease = found.Value().Owner().Clone();
+    if (!lease) {
+        return Out::Failure(lease.Error());
+    }
+
+    if (lease.Value().Kind() != TypeKind::Interface) {
+        return mismatch("the function's owner is not an engine interface");
+    }
+
+    const FunctionSchema& schema = found.Value().Schema();
+    if (HasFunctionFlag(schema.flags, FunctionFlags::Static)) {
+        return mismatch("the interface function is static");
+    }
+
+    return PlanShape(schema, found.Value().Ops(), Move(lease.Value()), body, descriptor, plan, why);
+}
+
+Result<void> ScriptHost::PlanShape(const FunctionSchema& function, const RuntimeFunctionOps& ops,
+                                   TypeLease owner, const sparks::BytecodeFunction& body,
+                                   StringView descriptor, ScriptOverridePlan& plan,
+                                   StringBuilderBase& why) noexcept {
+    using Out = Result<void>;
+    const auto mismatch = [&](const char* text) noexcept {
+        why.Append(text);
+        return Out::Failure(ErrorCode::InvalidArgument);
+    };
+    TypeRegistry& types = registry_->Types();
+    const FunctionSchema* schema = &function;
+    const auto unconvertible = [&](StringView place, const char* text) noexcept {
+        why.AppendFormat("{} has no script override conversion ({})", place, text);
+        return Out::Failure(ErrorCode::Unsupported);
+    };
+    if (!plan.structTypes.TryReserve(schema->parameters.Size()) ||
+        !plan.structLayouts.TryReserve(schema->parameters.Size())) {
+        return Out::Failure(ErrorCode::OutOfMemory);
+    }
+
+    // 매개변수 모양(this가 Ref 0번 — 엔진 Event 인자 변환 FrameArgumentsToVm과 같은 칸 규칙).
+    usize expected[sparks::BytecodeBankCount] = {0, 1, 0};
+    for (const ParameterSchema& parameter : schema->parameters) {
+        StringBuilder<64> place(*allocator_);
+        place.AppendFormat("parameter '{}'",
+                           StringView(parameter.name.Data(), parameter.name.Size()));
+        StringBuilder<32> letter(*allocator_);
+        const char* reason = nullptr;
+        if (IsTagValue(parameter.value) || IsTagValue(parameter.element)) {
+            return unconvertible(place.View(), "a tag value");
+        }
+
+        if (!AppendParameterLetter(parameter, true, letter, reason)) {
+            return unconvertible(place.View(), reason);
+        }
+
+        TypeLease structType;
+        usize layout = 0;
+        if (const script_math::MathMirror* mirror = MirrorOf(parameter.value)) {
+            expected[ScalarBank] += mirror->slots;
+        } else if (parameter.value.kind == ValueKind::Optional) {
+            if (parameter.element.kind == ValueKind::Utf8String) {
+                expected[BufBank] += 1;
+            } else {
+                expected[ScalarBank] += 1 + SlotsOf(parameter.element);
+            }
+        } else if (IsEngineStruct(parameter.value)) {
+            auto value = types.AcquireValueType(parameter.value.type, TypeKind::Struct);
+            auto index = StructLayoutIndex(parameter.value.type);
+            if (!value || !index) {
+                return unconvertible(place.View(), "no script struct layout");
+            }
+
+            structType = Move(value.Value());
+            layout = index.Value();
+            expected[BufBank] += 1;
+        } else {
+            const uint8 bank = BankOf(parameter.value);
+            expected[bank] += bank == ScalarBank ? SlotsOf(parameter.value) : 1;
+        }
+
+        static_cast<void>(plan.structTypes.TryPushBack(Move(structType)));
+        static_cast<void>(plan.structLayouts.TryPushBack(layout));
+    }
+
+    // 결과 모양(WriteFunctionResult·WriteOutcome의 역 — Result는 코드 slot 0번 + 값, 또는 결과
+    // 버퍼 하나).
+    const ValueType& result = schema->result.value;
+    const bool returnsResult = HasFunctionFlag(schema->flags, FunctionFlags::ReturnsResult);
+    const ValueType& valueType =
+        result.kind == ValueKind::Optional ? schema->result.element : result;
+    // 결과 struct의 값 형식·배치를 쥔다(받지 않으면 원인 글자). 결과 frame 칸의 struct 경로 쓰기는
+    // 강한 참조를 막으므로(12절 EI2f5f) 객체 참조를 담은 struct는 받지 않는다(d-D3 (d) — 리뷰 S2).
+    const auto takeStruct = [&]() noexcept -> const char* {
+        auto value = types.AcquireValueType(valueType.type, TypeKind::Struct);
+        auto index = StructLayoutIndex(valueType.type);
+        if (!value || !index) {
+            return "no script struct layout";
+        }
+
+        if (LayoutHasStrongReference(index.Value())) {
+            return "an engine struct holding object references";
+        }
+
+        plan.resultStruct = Move(value.Value());
+        plan.resultLayout = index.Value();
+        return nullptr;
+    };
+    uint8 resultBank = ScalarBank;
+    usize resultSlots = 0;
+    if (IsTagValue(result) || IsTagValue(schema->result.element) ||
+        result.kind == ValueKind::Array || IsContainerKind(result.kind)) {
+        return unconvertible("result", "a container or tag value");
+    }
+
+    if (returnsResult) {
+        if (IsNullableKind(result.kind) || result.kind == ValueKind::Optional) {
+            return unconvertible("result", "a Result of a nullable value");
+        }
+
+        if (result.kind == ValueKind::Opaque) {
+            resultSlots = 1;
+        } else if (const script_math::MathMirror* mirror = MirrorOf(result)) {
+            resultSlots = 1 + mirror->slots;
+        } else if (IsEngineStruct(result)) {
+            if (const char* refused = takeStruct()) {
+                return unconvertible("result", refused);
+            }
+
+            resultBank = BufBank;
+            resultSlots = 1;
+        } else if (BankOf(result) == ScalarBank) {
+            resultSlots = 1 + SlotsOf(result);
+        } else if (BankOf(result) == BufBank) {
+            resultBank = BufBank;
+            resultSlots = 1;
+        } else {
+            return unconvertible("result", "no script value mapping");
+        }
+    } else if (result.kind == ValueKind::Opaque) {
+        resultSlots = 0;
+    } else if (result.kind == ValueKind::Optional) {
+        if (!IsOptionalInner(valueType) || MirrorOf(valueType) != nullptr) {
+            return unconvertible("result", "an Optional of a math value or an aggregate");
+        }
+
+        // Optional 결과 칸은 상자라 struct 경로 쓰기 대상이 없다(d-D3 (d) — d2 정정 405).
+        if (IsEngineStruct(valueType)) {
+            return unconvertible("result", "an Optional of an engine struct");
+        }
+
+        if (valueType.kind == ValueKind::Utf8String) {
+            resultBank = BufBank;
+            resultSlots = 1;
+        } else {
+            resultSlots = 1 + SlotsOf(valueType);
+        }
+    } else if (const script_math::MathMirror* mirror = MirrorOf(result)) {
+        resultSlots = mirror->slots;
+    } else if (IsEngineStruct(result)) {
+        if (const char* refused = takeStruct()) {
+            return unconvertible("result", refused);
+        }
+
+        resultBank = BufBank;
+        resultSlots = 1;
+    } else {
+        resultBank = BankOf(result);
+        if (resultBank == NoBank) {
+            return unconvertible("result", "no script value mapping");
+        }
+
+        resultSlots = resultBank == ScalarBank ? SlotsOf(result) : 1;
+    }
+
+    // 서술자 대조(형식 22 — d-D3 (c)): bank별 slot 수만으로는 같은 bank 안의 형식 변화를 잡지
+    // 못한다. 객체 참조 결과의 null 금지 `x`는 묶기처럼 받는다.
+    StringBuilder<DescriptorBytes> engine(*allocator_);
+    const char* refusal = nullptr;
+    auto described = EngineDescriptor(*schema, ops, 0, engine, refusal);
+    if (!described) {
+        if (refusal == nullptr) {
+            return Out::Failure(described.Error());
+        }
+
+        if (described.Error() == ErrorCode::Unsupported) {
+            return unconvertible("signature", refusal);
+        }
+
+        why.Append(refusal);
+        return Out::Failure(described.Error());
+    }
+
+    const bool objectResult = !returnsResult && (result.kind == ValueKind::ObjectReference ||
+                                                 result.kind == ValueKind::WeakObjectReference);
+    if (engine.View() != descriptor &&
+        !(objectResult && IsNonNullResultOf(engine.View(), described.Value(), descriptor))) {
+        why.AppendFormat("the compiled signature '{}' differs from the engine signature '{}'",
+                         descriptor, engine.View());
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 서술자가 맞으면 언제나 같다(손상된 bytecode 방어 — d-D3 (c2)).
+    for (usize bank = 0; bank < sparks::BytecodeBankCount; ++bank) {
+        if (body.parameters[bank] != expected[bank]) {
+            return mismatch("the script function's parameters differ from the engine signature");
+        }
+    }
+
+    if (body.returnSlots != resultSlots || (resultSlots != 0 && body.returnBank != resultBank)) {
+        return mismatch("the script function's result differs from the engine signature");
+    }
+
+    plan.owner = Move(owner);
+    plan.function = schema;
+    plan.functionOps = &ops;
+    return Out::Success();
+}
+
+Result<void> ScriptHost::WriteOverrideResult(const ScriptOverridePlan& plan,
+                                             const sparks::VmSyncResult& synced,
+                                             void* frame) noexcept {
+    using Out = Result<void>;
+    const FunctionSchema& schema = *plan.function;
+    auto* bytes = static_cast<unsigned char*>(frame);
+    unsigned char* slot = bytes + schema.result.offset;
+    const ValueType& result = schema.result.value;
+    if (synced.slots > sparks::VmSyncMaxReturnSlots || synced.bank >= sparks::BytecodeBankCount) {
+        return Out::Failure(ErrorCode::CorruptData);
+    }
+
+    // 반환 slot을 한 배열로 본다(Buf는 버퍼 포인터 값 — WriteOutcome의 valueSlots와 같다).
+    uint64 returned[sparks::VmSyncMaxReturnSlots] = {};
+    for (uint32 at = 0; at < synced.slots; ++at) {
+        returned[at] = synced.bank == BufBank
+                           ? static_cast<uint64>(reinterpret_cast<usize>(synced.buffers[at]))
+                           : synced.values[at];
+    }
+
+    uint8 bank = static_cast<uint8>(synced.bank);
+    Span<const uint64> slots(returned, synced.slots);
+    if (HasFunctionFlag(schema.flags, FunctionFlags::ReturnsResult)) {
+        // Scalar Result는 slot 0번이 코드, Buf Result는 결과 버퍼(slot 0번 코드, 1번부터 값).
+        uint64 code = 0;
+        if (bank == ScalarBank) {
+            if (slots.IsEmpty()) {
+                return Out::Failure(ErrorCode::CorruptData);
+            }
+
+            code = slots[0];
+            slots = slots.Slice(1, slots.Size() - 1);
+        } else {
+            const sparks::VmBuffer* outcome =
+                bank == BufBank && slots.Size() == 1 ? synced.buffers[0] : nullptr;
+            if (outcome == nullptr || outcome->kind != sparks::VmBufferKind::Result ||
+                outcome->count == 0) {
+                return Out::Failure(ErrorCode::CorruptData);
+            }
+
+            const auto* content = reinterpret_cast<const uint64*>(outcome->Bytes());
+            code = content[0];
+            slots = Span<const uint64>(content + 1, outcome->count - 1);
+            bank = outcome->valueBank;
+        }
+
+        auto* error = reinterpret_cast<ErrorCode*>(bytes + plan.functionOps->errorOffset);
+        if (code != 0) {
+            for (const ErrorCase& entry : ScriptErrorCodes) {
+                if (sparks::VmErrorResultCode(entry.script) == code) {
+                    *error = entry.code;
+                    return Out::Success();
+                }
+            }
+
+            return Out::Failure(ErrorCode::CorruptData);
+        }
+
+        *error = ErrorCode::None;
+        if (result.kind == ValueKind::Opaque) {
+            return slots.IsEmpty() ? Out::Success() : Out::Failure(ErrorCode::CorruptData);
+        }
+
+        return WriteOverrideValue(plan, result, bank, slots, slot);
+    }
+
+    if (result.kind == ValueKind::Opaque) {
+        return slots.IsEmpty() ? Out::Success() : Out::Failure(ErrorCode::CorruptData);
+    }
+
+    if (result.kind == ValueKind::Optional) {
+        // 단일 값 내부만이다(PlanOverride가 수학 미러·struct 내부를 막았다).
+        const bool text = schema.result.element.kind == ValueKind::Utf8String;
+        if (bank != (text ? BufBank : ScalarBank) || (text && slots.Size() != 1)) {
+            return Out::Failure(ErrorCode::CorruptData);
+        }
+
+        FieldValue value(*allocator_);
+        auto read = OptionalFromVm(schema.result.element, text ? Span<const uint64>() : slots,
+                                   text ? synced.buffers[0] : nullptr, value);
+        if (!read) {
+            return read;
+        }
+
+        return plan.functionOps->result.write(*registry_, access_, slot, value, *allocator_);
+    }
+
+    return WriteOverrideValue(plan, result, bank, slots, slot);
+}
+
+Result<void> ScriptHost::WriteOverrideValue(const ScriptOverridePlan& plan, const ValueType& type,
+                                            uint8 bank, Span<const uint64> slots,
+                                            void* slot) noexcept {
+    using Out = Result<void>;
+    // 수학 값은 성분을 엔진 정밀도로 옮겨 칸의 C++ 값을 채운다(이벤트 인자와 같은 미러 — float
+    // 범위 밖은 원인 로그 뒤 거짓).
+    if (const script_math::MathMirror* mirror = MirrorOf(type)) {
+        if (bank != ScalarBank || slots.Size() != mirror->slots) {
+            return Out::Failure(ErrorCode::CorruptData);
+        }
+
+        double values[script_math::MaxMathSlots] = {};
+        if (!script_math::ValuesFromSlots(*mirror, slots.Data(), values)) {
+            return Out::Failure(ErrorCode::InvalidArgument);
+        }
+
+        mirror->toBox(values, slot);
+        return Out::Success();
+    }
+
+    const sparks::VmBuffer* buffer = nullptr;
+    if (bank == BufBank) {
+        if (slots.Size() != 1) {
+            return Out::Failure(ErrorCode::CorruptData);
+        }
+
+        buffer = reinterpret_cast<const sparks::VmBuffer*>(static_cast<usize>(slots[0]));
+        slots = Span<const uint64>();
+    }
+
+    // 엔진 struct는 struct 버퍼를 결과 칸의 struct에 경로로 쓴다(SetStructArgument의 칸 대상판 —
+    // PlanOverride가 객체 참조를 담은 struct를 막았다).
+    if (IsEngineStruct(type)) {
+        if (bank != BufBank || !StructShapeMatches(buffer, plan.resultLayout)) {
+            return Out::Failure(ErrorCode::CorruptData);
+        }
+
+        PathStep steps[MaxPropertyPathSteps];
+        return WriteStructMembers(
+            PathTarget::Value(plan.resultStruct, plan.resultStruct.Struct(), slot, *allocator_),
+            steps, 0, plan.resultLayout, *buffer);
+    }
+
+    if (bank != BankOf(type)) {
+        return Out::Failure(ErrorCode::CorruptData);
+    }
+
+    FieldValue value(*allocator_);
+    if (auto read = ValueFromVm(type, slots, buffer, value); !read) {
+        return read;
+    }
+
+    return plan.functionOps->result.write(*registry_, access_, slot, value, *allocator_);
+}
+
 bool ScriptHost::IsAlive(uint64 handle) noexcept {
     if (handle == 0) {
         return false;
@@ -2270,7 +2783,8 @@ sparks::VmFaultKind ScriptHost::CallNative(sparks::VmHostCall& call) noexcept {
 
     ObserveScope observe(*this, call);
     if (call.Binding() >= bindings_.Size() ||
-        bindings_[call.Binding()].kind != sparks::BytecodeRefKind::NativeFunction) {
+        (bindings_[call.Binding()].kind != sparks::BytecodeRefKind::NativeFunction &&
+         bindings_[call.Binding()].kind != sparks::BytecodeRefKind::NativeBaseFunction)) {
         return sparks::VmFaultKind::ContractViolation;
     }
 
@@ -2470,8 +2984,13 @@ sparks::VmFaultKind ScriptHost::InvokeFromWindow(sparks::VmHostCall& call, const
         }
     }
 
-    if (auto invoked = invocation.Invoke(*registry_, access_, self); !invoked) {
-        return Fault(call, binding, "invoke", invoked.Error());
+    // 기반 구현 호출(`base.F(...)`)은 대상 실제 타입의 대리 기반 호출 표로 가장 가까운 C++ 구현을
+    // 비가상으로 부른다(44장 33.10절 d-D5).
+    auto invoked = binding.baseCall ? invocation.InvokeBase(*registry_, access_, self)
+                                    : invocation.Invoke(*registry_, access_, self);
+    if (!invoked) {
+        return Fault(call, binding, binding.baseCall ? "invoke the base implementation" : "invoke",
+                     invoked.Error());
     }
 
     return sparks::VmFaultKind::None;
@@ -3061,7 +3580,8 @@ void ScriptHost::OnFieldWritten(uint64 handle, const sparks::VmLinkedModule& mod
 
 bool ScriptHost::ReadArgument(sparks::VmHostCall& call, const ValueType& type, WindowCursor& cursor,
                               FieldValue& out) noexcept {
-    out.kind = type.kind;
+    Span<const uint64> slots;
+    const sparks::VmBuffer* buffer = nullptr;
     switch (BankOf(type)) {
     case ScalarBank: {
         const usize count = SlotsOf(type);
@@ -3070,50 +3590,80 @@ bool ScriptHost::ReadArgument(sparks::VmHostCall& call, const ValueType& type, W
             return false;
         }
 
-        const uint64* slots = call.Scalars().Data() + cursor.scalar;
+        slots = Span<const uint64>(call.Scalars().Data() + cursor.scalar, count);
         cursor.scalar += count;
-        return FromScalars(type, slots, out);
+        break;
     }
     case RefBank:
         if (cursor.ref >= call.Refs().Size()) {
             return false;
         }
 
-        // 죽은·숨은 handle은 null로 읽힌다(VM 계약 — 생존은 쓸 때 관찰 문맥으로 판정, SparksVm
-        // 6.2절·b2-D7). non-null을 요구하는 대상(Required)만 엔진이 거부한다.
-        {
-            const uint64 value = call.Refs()[cursor.ref++];
-            out.reference = value != 0 && Observable(value) ? FromVm(value) : ObjectHandle{};
-        }
-        return true;
-    case BufBank: {
+        slots = Span<const uint64>(call.Refs().Data() + cursor.ref, 1);
+        ++cursor.ref;
+        break;
+    case BufBank:
         if (cursor.buf >= call.Buffers().Size()) {
             return false;
         }
 
-        const sparks::VmBuffer* buffer = call.Buffers()[cursor.buf++];
+        buffer = call.Buffers()[cursor.buf++];
+        break;
+    default:
+        return false;
+    }
+
+    auto read = ValueFromVm(type, slots, buffer, out);
+    if (!read && read.Error() == ErrorCode::OutOfMemory) {
+        call.Fail(read.Error());
+    }
+
+    return static_cast<bool>(read);
+}
+
+Result<void> ScriptHost::ValueFromVm(const ValueType& type, Span<const uint64> slots,
+                                     const sparks::VmBuffer* buffer, FieldValue& out) noexcept {
+    using Out = Result<void>;
+    out.kind = type.kind;
+    switch (BankOf(type)) {
+    case ScalarBank:
+        if (slots.Size() != SlotsOf(type)) {
+            return Out::Failure(ErrorCode::CorruptData);
+        }
+
+        return FromScalars(type, slots.Data(), out) ? Out::Success()
+                                                    : Out::Failure(ErrorCode::InvalidArgument);
+    case RefBank: {
+        if (slots.Size() != 1) {
+            return Out::Failure(ErrorCode::CorruptData);
+        }
+
+        // 죽은·숨은 handle은 null로 읽힌다(VM 계약 — 생존은 쓸 때 관찰 문맥으로 판정, SparksVm
+        // 6.2절·b2-D7). non-null을 요구하는 대상(Required)만 엔진이 거부한다.
+        const uint64 value = slots[0];
+        out.reference = value != 0 && Observable(value) ? FromVm(value) : ObjectHandle{};
+        return Out::Success();
+    }
+    case BufBank: {
+        if (!slots.IsEmpty()) {
+            return Out::Failure(ErrorCode::CorruptData);
+        }
+
         if (type.kind == ValueKind::Text) {
             // null은 빈 Text다(b-D5). 문자열 버퍼가 오면 손상이다(링크가 서술자를 대조했다).
             const Text* text = nullptr;
             if (!TextOfBuffer(buffer, text)) {
-                return false;
+                return Out::Failure(ErrorCode::CorruptData);
             }
 
             out.text = text != nullptr ? text->Clone() : Text();
-            return true;
+            return Out::Success();
         }
 
-        auto assigned =
-            out.string.TryAssign(buffer == nullptr ? StringView() : sparks::VmStringOf(buffer));
-        if (!assigned) {
-            call.Fail(assigned.Error());
-            return false;
-        }
-
-        return true;
+        return out.string.TryAssign(buffer == nullptr ? StringView() : sparks::VmStringOf(buffer));
     }
     default:
-        return false;
+        return Out::Failure(ErrorCode::Unsupported);
     }
 }
 

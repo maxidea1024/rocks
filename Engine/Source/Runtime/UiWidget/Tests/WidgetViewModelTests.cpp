@@ -490,6 +490,7 @@ TEST(UiWidget_ViewModelGlobalCollectionFollowsChanges) {
     REQUIRE(ViewModelFill<CheckBoxWidget>(definition, ViewModelTestId(61), "Party",
                                           ViewModelCreation::GlobalCollection, true));
     REQUIRE(definition.collectionName.TryAssign("PartyEntry"));
+    definition.followCollection = true;
     REQUIRE(ViewModelAddDefinition(bench, parts.data, definition));
     REQUIRE(ViewModelBind(bench, parts.data,
                           {.id = ViewModelTestId(62),
@@ -894,6 +895,154 @@ TEST(UiWidget_UserWidgetExtensionApi) {
     REQUIRE(screen.RemoveExtension(bench.objects, added.Value()));
     CHECK(screen.RemoveExtension(bench.objects, added.Value()).Error() == ErrorCode::NotFound);
     CHECK(screen.Extensions().Size() == 1);
+}
+
+// 53.5.4절 리뷰 반영: Destruct 없이 다시 Construct되면 앞 상태를 먼저 정리한다(해석기 Release 짝),
+// 같은 값 SetViewModel은 아무것도 하지 않는다(수동 표시 그대로 — 다음 Construct가 새로 만든다),
+// CreateInstance에 optional을 주면 Compile이 거절한다.
+TEST(UiWidget_ViewModelReconstructAndSameValueAndOptionalCreate) {
+    SystemAllocator allocator;
+    ViewModelBench bench(allocator);
+    REQUIRE(RegisterWidgetTypes(bench.modules));
+    auto resolverType = RegisterNativeClass<ViewModelTestResolver>(bench.types);
+    REQUIRE(resolverType);
+    ViewModelResolverCalls() = {};
+    test::WarningCapture warnings;
+    REQUIRE(warnings.started);
+    const ViewModelOneDisplay parts = ViewModelMakeOneDisplay(bench);
+    REQUIRE(!parts.display.IsNull() && !parts.data.IsNull());
+    ViewModelDefinition resolved(bench.objects.ObjectAllocator());
+    REQUIRE(ViewModelFill<CheckBoxWidget>(resolved, ViewModelTestId(901), "Resolved",
+                                          ViewModelCreation::Resolver));
+    resolved.resolver = ClassRef<ViewModelResolver>(ObjectTypeIdOf<ViewModelTestResolver>());
+    REQUIRE(ViewModelAddDefinition(bench, parts.data, resolved));
+    ViewModelDefinition created(bench.objects.ObjectAllocator());
+    REQUIRE(ViewModelFill<CheckBoxWidget>(created, ViewModelTestId(902), "Created",
+                                          ViewModelCreation::CreateInstance, true));
+    REQUIRE(ViewModelAddDefinition(bench, parts.data, created));
+    REQUIRE(ViewModelBind(bench, parts.data,
+                          {.id = ViewModelTestId(904),
+                           .source = ViewModelTestId(902),
+                           .sourceField = parts.checked,
+                           .widget = ViewModelStableId(bench, parts.display),
+                           .targetField = parts.checked}));
+    auto compiled = ViewModelCompile(bench, parts.asset, allocator);
+    REQUIRE(compiled);
+    auto instance = compiled.Value().Instantiate(bench.objects, {}, "ReconstructScreen");
+    REQUIRE(instance);
+    auto owner = bench.objects.ResolveForWrite<UserWidget>(bench.access, instance.Value().Handle());
+    REQUIRE(owner);
+    UserWidget& screen = *owner.Value().Get().Value();
+    auto element = screen.TakeElement(bench.objects);
+    REQUIRE(element);
+    CHECK(ViewModelResolverCalls().resolves == 1);
+    auto firstCreated = screen.ViewModel(bench.objects, "Created");
+    REQUIRE(firstCreated);
+    REQUIRE(!firstCreated.Value().IsNull());
+
+    // 앱에 붙은 적 없는 Element를 버리면 OnDestruct가 돌지 못한다(UiWidget Warning 하나). 다시
+    // TakeElement하면 Construct가 앞 해석기 소스를 먼저 Release한다.
+    element.Value().Reset();
+    CHECK(warnings.UiWarnings() == 1);
+    auto again = screen.TakeElement(bench.objects);
+    REQUIRE(again);
+    CHECK(ViewModelResolverCalls().resolves == 2);
+    CHECK(ViewModelResolverCalls().releases == 1);
+
+    // 같은 값으로 다시 설정해도 수동이 되지 않는다 — Destruct 뒤 다음 Construct가 새로 만든다.
+    auto current = screen.ViewModel(bench.objects, "Created");
+    REQUIRE(current);
+    REQUIRE(screen.SetViewModel(bench.objects, "Created", current.Value()));
+    screen.ReleaseElements();
+    auto third = screen.TakeElement(bench.objects);
+    REQUIRE(third);
+    auto fresh = screen.ViewModel(bench.objects, "Created");
+    REQUIRE(fresh);
+    CHECK(!fresh.Value().IsNull() && fresh.Value() != current.Value());
+    const ObjectHandle shown = ViewModelFind(bench, screen, "display");
+    screen.ReleaseElements();
+    CHECK(ViewModelResolverCalls().releases == ViewModelResolverCalls().resolves);
+    // Destruct 뒤 구독이 실제로 풀렸다 — 만든 모델을 바꿔도 대상 값은 그대로다(동어반복인
+    // ActiveBindingCount 대신 값으로 본다 — 53.5.4절 14항).
+    {
+        auto model = bench.objects.ResolveForWrite<CheckBoxWidget>(bench.access, fresh.Value());
+        REQUIRE(model);
+        model.Value().Get().Value()->SetChecked(true);
+    }
+
+    CHECK(!ViewModelIsChecked(bench, shown));
+    CHECK(warnings.UiWarnings() == 1);
+    ViewModelResolverCalls() = {};
+
+    // CreateInstance는 선택일 수 없다(UE 컴파일러 ensure(bIsOptional == false)).
+    const ViewModelOneDisplay optionalParts = ViewModelMakeOneDisplay(bench);
+    REQUIRE(!optionalParts.data.IsNull());
+    ViewModelDefinition optional(bench.objects.ObjectAllocator());
+    REQUIRE(ViewModelFill<CheckBoxWidget>(optional, ViewModelTestId(903), "Optional",
+                                          ViewModelCreation::CreateInstance));
+    optional.optional = true;
+    REQUIRE(ViewModelAddDefinition(bench, optionalParts.data, optional));
+    WidgetCompileDiagnostic diagnostic(allocator);
+    auto rejected = ViewModelCompile(bench, optionalParts.asset, allocator, &diagnostic);
+    REQUIRE(!rejected);
+    CHECK(rejected.Error() == ErrorCode::InvalidArgument);
+    CHECK(diagnostic.code == WidgetCompileDiagnosticCode::ViewModelDefinitionInvalid);
+}
+
+// 모음 바뀜 따르기는 정의마다 고른다(UE bGlobalViewModelCollectionUpdate 기본 거짓 — 53.5.4절
+// 2항): followCollection이 거짓이면 Construct 때 한 번 찾고, 그 뒤 더하기는 따라가지 않으며 모음을
+// 구독하지 않는다.
+TEST(UiWidget_ViewModelGlobalCollectionFollowIsOptIn) {
+    SystemAllocator allocator;
+    ViewModelBench bench(allocator);
+    REQUIRE(RegisterWidgetTypes(bench.modules));
+    test::WarningCapture warnings;
+    REQUIRE(warnings.started);
+    const ViewModelOneDisplay parts = ViewModelMakeOneDisplay(bench);
+    REQUIRE(!parts.display.IsNull() && !parts.data.IsNull());
+    ViewModelDefinition definition(bench.objects.ObjectAllocator());
+    REQUIRE(ViewModelFill<CheckBoxWidget>(definition, ViewModelTestId(911), "Party",
+                                          ViewModelCreation::GlobalCollection));
+    REQUIRE(definition.collectionName.TryAssign("PartyEntry"));
+    definition.optional = true;
+    REQUIRE(ViewModelAddDefinition(bench, parts.data, definition));
+    auto compiled = ViewModelCompile(bench, parts.asset, allocator);
+    REQUIRE(compiled);
+    auto collectionRef = bench.objects.NewObject<ViewModelCollection>(
+        bench.access, GeneratedType<ViewModelCollection>::Id());
+    REQUIRE(collectionRef);
+    const ObjectHandle collectionHandle = collectionRef.Value().Handle();
+    Array<RootRef<Object>> keep(allocator);
+    const ObjectHandle first = ViewModelMakeBox(bench, keep, true);
+    REQUIRE(!first.IsNull());
+    auto instance = compiled.Value().Instantiate(bench.objects, {}, "OptInScreen");
+    REQUIRE(instance);
+    auto owner = bench.objects.ResolveForWrite<UserWidget>(bench.access, instance.Value().Handle());
+    REQUIRE(owner);
+    UserWidget& screen = *owner.Value().Get().Value();
+    screen.SetViewModelCollection(collectionHandle);
+    auto element = screen.TakeElement(bench.objects);
+    REQUIRE(element);
+    {
+        auto collection =
+            bench.objects.ResolveForWrite<ViewModelCollection>(bench.access, collectionHandle);
+        REQUIRE(collection);
+        CHECK(!collection.Value().Get().Value()->OnChanged().IsBound());
+        REQUIRE(collection.Value().Get().Value()->Add(
+            bench.objects, GeneratedType<CheckBoxWidget>::Id(), "PartyEntry", first));
+    }
+
+    auto source = screen.ViewModel(bench.objects, "Party");
+    REQUIRE(source);
+    CHECK(source.Value().IsNull());
+    // 다음 Construct는 다시 찾는다.
+    screen.ReleaseElements();
+    auto again = screen.TakeElement(bench.objects);
+    REQUIRE(again);
+    auto found = screen.ViewModel(bench.objects, "Party");
+    REQUIRE(found);
+    CHECK(found.Value() == first);
+    screen.ReleaseElements();
 }
 
 } // namespace rocks::ui

@@ -1,6 +1,6 @@
 # Ignis — 정적 조명 베이커 상세 설계
 
-기준일: 2026-12-18 · 개정 11(IG1b2 리뷰 반영 — 알림 안 주 Level, 인스턴스 재알림) · 개정 10(IG1b2 구현 — `StaticLightingWorld` 등록부) · 개정 9(IG1b1 리뷰 반영 — 알린 Level만 Removing, listener 안 DestroyLevel Busy) · 개정 8(14.6.8절 IG1b2 세부 — 찾기 결과·대상 Level 알림·인스턴스 볼륨) · 개정 7(IG1a 리뷰 반영 — Validate 넘침·벽돌 층 규칙, Float3Packed 작은 값) · 개정 6(IG1b 나눔·14.6.6–14.6.7절 정정) · 개정 5(IG1a 구현 반영) · 상태: **설계(리뷰 반영) — IG1 진행**
+기준일: 2026-12-18 · 개정 17(IG2a 구현 — `LayoutLightmapUvs`·2D 할당기, 정렬은 UE IntroSort 이식, 시험 장면 보강) · 개정 16(IG2 세부 — UV 배치·빌드 연결·설정 제약·검사기·LOD 규칙, IGD29·IGD30, 리뷰 반영) · 개정 15(IG1c2b 쿠킹 흐름 시험 장면 — Cornell box 모양, 조명 자료는 alwaysCook 밖) · 개정 14(라이트맵 굽기 시험 기본 장면 Cornell box — IGD28) · 개정 13(IG1c2를 IG1c2a·IG1c2b로 나눔 — 처리기·태그·레벨 판정과 쿠킹 흐름·적재 시험, 에셋 타입 모듈 목록에 `StaticLighting`, 쿠커 버전 3) · 개정 12(14.6.9절 IG1c 세부 — 처리기 의존 판정·`StaticLightingCook`, 설계 리뷰 반영) · 개정 11(IG1b2 리뷰 반영 — 알림 안 주 Level, 인스턴스 재알림) · 개정 10(IG1b2 구현 — `StaticLightingWorld` 등록부) · 개정 9(IG1b1 리뷰 반영 — 알린 Level만 Removing, listener 안 DestroyLevel Busy) · 개정 8(14.6.8절 IG1b2 세부 — 찾기 결과·대상 Level 알림·인스턴스 볼륨) · 개정 7(IG1a 리뷰 반영 — Validate 넘침·벽돌 층 규칙, Float3Packed 작은 값) · 개정 6(IG1b 나눔·14.6.6–14.6.7절 정정) · 개정 5(IG1a 구현 반영) · 상태: **설계(리뷰 반영) — IG1 진행**
 
 Ignis는 Rocks의 정적 조명 베이커다(이름: 사용자 결정 2026-12-16). UE 5.8.4의 CPU Lightmass와 GPU Lightmass가 하는 일을 한 기능 안의 CPU·GPU 두 백엔드로 제공한다. 이 문서는 [전체 구현 계획](../EngineImplementationPlan.ko.md) 14.10절이 요구한 "bake 스펙"이다. 렌더러 RS7e(`StaticLighting::Baked` 표본 — [RS7 설계](../Renderer/30-RS7Design.ko.md))가 이 문서를 기다린다.
 

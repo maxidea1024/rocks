@@ -11,15 +11,15 @@ constexpr LogCategory LogWidgetBinding{"UiWidget.Binding"};
 } // namespace
 
 // 구독 하나다. 구독 delegate가 이 연결을 강하게 잡는다(전달 중 구독이 지워져도 그 호출 동안
-// 살아 있다 — CN-D7). 묶음 포인터는 생존 표지를 본 뒤에만 쓴다.
+// 살아 있다 — CN-D7). 묶음 포인터는 생존 마커를 본 뒤에만 쓴다.
 struct WidgetFieldBindings::Connection {
     Connection(ObjectHandle sourceHandle, ObjectHandle targetHandle, Setter callback) noexcept
         : source(sourceHandle), target(targetHandle), setter(Move(callback)) {
     }
 
     Result<void> Apply(ObjectRegistry& objects) noexcept {
-        // 적용이 다시 같은 통지를 부르는 순환(대상 setter가 원천을 바꿈)을 막는다.
-        if (applying) {
+        // 적용이 다시 같은 통지를 부르는 순환(대상 setter가 소스를 바꿈)을 막는다.
+        if (applying && !reentrant) {
             return Result<void>::Failure(ErrorCode::CycleDetected);
         }
 
@@ -46,6 +46,8 @@ struct WidgetFieldBindings::Connection {
     PropertyPathBuffer path;
     FieldNotifyHandle handle;
     bool applying = false;
+    // 재진입을 setter가 막는다(AllowReentrantSetters).
+    bool reentrant = false;
 };
 
 WidgetFieldBindings::WidgetFieldBindings(ObjectRegistry& objects) noexcept
@@ -53,7 +55,7 @@ WidgetFieldBindings::WidgetFieldBindings(ObjectRegistry& objects) noexcept
 }
 
 WidgetFieldBindings::~WidgetFieldBindings() noexcept {
-    // 전달 중인 delegate가 이 묶음에 더 닿지 않게 생존 표지를 먼저 놓는다.
+    // 전달 중인 delegate가 이 묶음에 더 닿지 않게 생존 마커를 먼저 놓는다.
     life_.Reset();
     // 구독 delegate가 이 묶음을 가리킨다 — 남기지 않는다(객체가 이미 파괴됐으면 false — 할 일
     // 없음).
@@ -117,7 +119,8 @@ Result<FieldNotifyHandle> WidgetFieldBindings::Connect(ObjectHandle source,
 
     Connection& entry = *made.Value();
     entry.path = path;
-    // 구독을 먼저 건다(Notify가 아닌 원천은 첫 값 전에 거부 — InvalidArgument), 첫 값은 그 뒤다.
+    entry.reentrant = reentrantSetters_;
+    // 구독을 먼저 건다(Notify가 아닌 소스는 첫 값 전에 거부 — InvalidArgument), 첫 값은 그 뒤다.
     auto subscribed = objects_.TrySubscribe(
         objects_.OwnerAccess(), source, NotifyTarget{path.steps[0].fieldId},
         FieldChangeDelegate::CreateLambda([this, registry = &objects_, life = WeakPtr<uint8>(life_),
@@ -216,6 +219,10 @@ void WidgetFieldBindings::Unbind(const FieldNotifyHandle& handle) noexcept {
             return;
         }
     }
+}
+
+void WidgetFieldBindings::AllowReentrantSetters() noexcept {
+    reentrantSetters_ = true;
 }
 
 usize WidgetFieldBindings::BindingCount() const noexcept {

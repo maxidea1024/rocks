@@ -2973,6 +2973,179 @@ TEST(MaterialCook_UsageDerivation) {
     }
 }
 
+// 지형 태그 시험의 고정 id와 그 36자 텍스트다(hook은 할당자가 없어 텍스트를 상수로 둔다 — 시험이
+// FixedId 서식과 같은지 먼저 확인한다).
+constexpr uint64 TerrainMaterialIdValue = 0xa60;
+constexpr uint64 TerrainInstanceIdValue = 0xa61;
+constexpr StringView TerrainMaterialIdText = "5e570000-a55e-7000-0000-000000000a60";
+constexpr StringView TerrainInstanceIdText = "5e570000-a55e-7000-0000-000000000a61";
+constexpr StringView TerrainBadTagValue = "not-an-asset-id";
+
+// 레벨 대신 쓰는 시험 에셋의 태그다: 지형이 쓰는 머티리얼 M·instance I의 id, 그리고 참조자 전체에
+// 붙는 VertexInputType 하나.
+Result<void> TestTerrainLevelTags(const AssetTypeHookContext&, AssetTagSink& sink) noexcept {
+    if (auto added = sink.Add(material::TerrainMaterialTagKey, TerrainMaterialIdText); !added) {
+        return added;
+    }
+
+    if (auto added = sink.Add(material::TerrainMaterialTagKey, TerrainInstanceIdText); !added) {
+        return added;
+    }
+
+    return sink.Add(material::VertexInputTypeTagKey, TestVertexInputName);
+}
+
+// AssetId로 읽지 못하는 지형 태그 값을 내는 시험 에셋이다.
+Result<void> TestBadTerrainTags(const AssetTypeHookContext&, AssetTagSink& sink) noexcept {
+    return sink.Add(material::TerrainMaterialTagKey, TerrainBadTagValue);
+}
+
+// TNR4a(12.8절, MS-T11b): TerrainMaterial 태그는 값이 가리키는 머티리얼·instance에만 Terrain을
+// 붙이고, 같은 참조자의 VertexInputType은 참조자 전체에 붙는다. 읽지 못하는 값은 InvalidArgument다.
+TEST(MaterialCook_UsageDerivationTerrain) {
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    Allocator& allocator = scene.env.allocator;
+    asset_database_test::TempProject root("material-cook-usage-terrain");
+    editor_set_test::Project project(allocator, root.Root());
+    AssetDatabaseLock lock;
+    REQUIRE(root.made && project.ready && project.files.Ready() && project.Rebuild());
+    REQUIRE(lock.Acquire(project.layout, 0));
+    AssetTypeHookTable hooks(allocator, scene.env.types);
+    auto levelToken =
+        hooks.Register(GeneratedType<asset_fixture::TestAsset>::Id(),
+                       AssetTypeHooks{&TestTerrainLevelTags, nullptr, nullptr, nullptr});
+    REQUIRE(levelToken);
+    auto badToken = hooks.Register(GeneratedType<asset_fixture::TestRequiredAsset>::Id(),
+                                   AssetTypeHooks{&TestBadTerrainTags, nullptr, nullptr, nullptr});
+    REQUIRE(badToken);
+    EditorPackageSetConfig config = editor_set_test::Config(scene.env, project);
+    config.hooks = &hooks;
+    EditorPackageSet set(allocator, config);
+    REQUIRE(set.Initialize());
+    scene.editing = &set.Registry();
+
+    // hook 텍스트 상수는 FixedId 서식과 같다.
+    StringBuilder<> materialText(allocator);
+    StringBuilder<> instanceText(allocator);
+    REQUIRE(materialText.TryAppendFormat("{}", asset_test::FixedId(TerrainMaterialIdValue)));
+    REQUIRE(instanceText.TryAppendFormat("{}", asset_test::FixedId(TerrainInstanceIdValue)));
+    REQUIRE(materialText.View() == TerrainMaterialIdText);
+    REQUIRE(instanceText.View() == TerrainInstanceIdText);
+
+    constexpr uint64 TerrainOtherIdValue = 0xa62;
+    constexpr uint64 TerrainParentIdValue = 0xa63;
+    constexpr uint64 TerrainLevelIdValue = 0xa64;
+    constexpr uint64 TerrainBadLevelIdValue = 0xa65;
+    const AssetId materialId = asset_test::FixedId(TerrainMaterialIdValue);
+    const auto create = [&](StringView path, TypeId type, uint64 id) noexcept {
+        auto logical = ParseLogicalPath(allocator, path);
+        return logical && set.Create(logical.Value(), type, asset_test::FixedId(id)).IsOk()
+                   ? editor_set_test::RepresentativeOf(set, id)
+                   : ObjectHandle{};
+    };
+
+    // M(지형 머티리얼)·N(지형 밖 머티리얼)·P(지형 instance I의 부모)다.
+    const ObjectHandle material =
+        create("/Game/TerrainMaterial", GeneratedType<Material>::Id(), TerrainMaterialIdValue);
+    REQUIRE(!material.IsNull());
+    REQUIRE(scene.BuildGraph(material, false));
+    REQUIRE(set.Save(materialId, lock, EditorSaveOptions{}));
+    const ObjectHandle other =
+        create("/Game/TerrainOther", GeneratedType<Material>::Id(), TerrainOtherIdValue);
+    REQUIRE(!other.IsNull());
+    REQUIRE(set.Save(asset_test::FixedId(TerrainOtherIdValue), lock, EditorSaveOptions{}));
+    const ObjectHandle parent =
+        create("/Game/TerrainParent", GeneratedType<Material>::Id(), TerrainParentIdValue);
+    REQUIRE(!parent.IsNull());
+    REQUIRE(set.Save(asset_test::FixedId(TerrainParentIdValue), lock, EditorSaveOptions{}));
+    const ObjectHandle instance = create(
+        "/Game/TerrainInstance", GeneratedType<MaterialInstance>::Id(), TerrainInstanceIdValue);
+    REQUIRE(!instance.IsNull());
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        set.Registry(), instance, [&](MaterialInstance& value) noexcept {
+            return set.Registry().SetReference(set.Access(), instance, value.parent, parent).IsOk();
+        }));
+    REQUIRE(set.Save(asset_test::FixedId(TerrainInstanceIdValue), lock, EditorSaveOptions{}));
+
+    // 레벨 대신 시험 에셋이 M·N·I를 Hard로 참조한다.
+    const ObjectHandle level = create(
+        "/Game/TerrainLevel", GeneratedType<asset_fixture::TestAsset>::Id(), TerrainLevelIdValue);
+    REQUIRE(!level.IsNull());
+    REQUIRE(asset_test::WithBorrow<asset_fixture::TestAsset>(
+        set.Registry(), level, [&](asset_fixture::TestAsset& value) noexcept {
+            return set.Registry()
+                       .AddReference(set.Access(), level, value.hardList, material)
+                       .IsOk() &&
+                   set.Registry().AddReference(set.Access(), level, value.hardList, other).IsOk() &&
+                   set.Registry()
+                       .AddReference(set.Access(), level, value.hardList, instance)
+                       .IsOk();
+        }));
+    REQUIRE(set.Save(asset_test::FixedId(TerrainLevelIdValue), lock, EditorSaveOptions{}));
+
+    // M은 Terrain + 참조자 전체 태그, N은 참조자 전체 태그만, P는 instance I를 거쳐 M과 같다(byte
+    // 순 — "Terrain" < "TestSkinnedMesh").
+    Array<String> derived(allocator);
+    REQUIRE(DeriveMaterialVertexInputs(project.index, materialId, derived));
+    REQUIRE(derived.Size() == 2);
+    CHECK(derived[0].View() == material::TerrainVertexInputName);
+    CHECK(derived[1].View() == TestVertexInputName);
+    REQUIRE(DeriveMaterialVertexInputs(project.index, asset_test::FixedId(TerrainOtherIdValue),
+                                       derived));
+    REQUIRE(derived.Size() == 1);
+    CHECK(derived[0].View() == TestVertexInputName);
+    REQUIRE(DeriveMaterialVertexInputs(project.index, asset_test::FixedId(TerrainParentIdValue),
+                                       derived));
+    REQUIRE(derived.Size() == 2);
+    CHECK(derived[0].View() == material::TerrainVertexInputName);
+    CHECK(derived[1].View() == TestVertexInputName);
+
+    // M의 Record 정점 입력에 Terrain이 한 번 든다.
+    MaterialCookProcessor processor(allocator, Span<const shader::ShaderFormatFacts>(scene.formats),
+                                    nullptr);
+    const EditorPackageInfo* info = set.Find(materialId);
+    REQUIRE(info != nullptr);
+    uint64 opens = 0;
+    EditorDependencyOpener dependencies(set, opens);
+    CookOut out(allocator);
+    CookContext context = scene.Context(info->package, TerrainMaterialIdValue, out);
+    context.registry = &set.Registry();
+    context.access = set.Access();
+    context.bulkSource = info->store;
+    context.dependencies = &dependencies;
+    context.index = &project.index;
+    MaterialShaderBundleRecord record(allocator);
+    REQUIRE(processor.BuildBundles(context, record));
+    usize terrainInputs = 0;
+    for (const shader::VertexInputTypeId id : record.vertexInputTypes) {
+        terrainInputs +=
+            id == shader::ShaderTypeNameHash(material::TerrainVertexInputName) ? 1u : 0u;
+    }
+
+    CHECK(terrainInputs == 1);
+
+    // 읽지 못하는 지형 태그 값을 낸 참조자는 그것이 쓰는 머티리얼의 유도를 InvalidArgument로 멈추고
+    // 목록을 비운다 — 정상 참조자(레벨)도 함께 쓰는 N이라도 멈춘다. 그 참조자를 거치지 않는 M은
+    // 그대로다.
+    const ObjectHandle badLevel =
+        create("/Game/TerrainBadLevel", GeneratedType<asset_fixture::TestRequiredAsset>::Id(),
+               TerrainBadLevelIdValue);
+    REQUIRE(!badLevel.IsNull());
+    REQUIRE(asset_test::WithBorrow<asset_fixture::TestRequiredAsset>(
+        set.Registry(), badLevel, [&](asset_fixture::TestRequiredAsset& value) noexcept {
+            return set.Registry().SetReference(set.Access(), badLevel, value.target, other).IsOk();
+        }));
+    REQUIRE(set.Save(asset_test::FixedId(TerrainBadLevelIdValue), lock, EditorSaveOptions{}));
+    CHECK(
+        DeriveMaterialVertexInputs(project.index, asset_test::FixedId(TerrainOtherIdValue), derived)
+            .Error() == ErrorCode::InvalidArgument);
+    CHECK(derived.IsEmpty());
+    REQUIRE(DeriveMaterialVertexInputs(project.index, materialId, derived));
+    REQUIRE(derived.Size() == 2);
+    CHECK(derived[0].View() == material::TerrainVertexInputName);
+}
+
 // MS3g 끝까지(12.8절, 메시 MA8 hook): 실제 StaticMesh(머티리얼 직접)·SkeletalMesh(Morph- 속성 원본
 // LOD, 인스턴스 경유)의 VertexInputType 태그가 색인을 거쳐 머티리얼 유도 목록과 Record 정점 입력에
 // 든다 — 목록은 byte 순 SkinnedMesh·SkinnedMeshMorph·StaticMesh다.
@@ -3505,12 +3678,23 @@ TEST(MaterialCook_EngineDefaultMaterialComplete) {
         // MS3e: 기본 머티리얼의 job은 사용 대상이 비어도 등록부 머티리얼 정점 입력 전부로 센다.
         REQUIRE(jobs.Size() == 1);
         CHECK(jobs[0].vertexInputs == render::RendererVertexInputTypes().Size());
-        // 기본 머티리얼은 머티리얼 정점 입력 전부(StaticMesh·SkinnedMesh — 38.5a절 RS12a)다.
+        // 기본 머티리얼은 렌더러 머티리얼 정점 입력 전부(StaticMesh·SkinnedMesh — 38.5a절 RS12a,
+        // SkinnedMeshMorph — 38.5c절 RS12c, SkinnedMeshCloth — 38.5e절 RS12e)다. 입력이 늘어도
+        // 시험이 깨지지 않게 위치 대신 포함 여부로 본다.
         REQUIRE(sink.inputs.Size() == render::RendererVertexInputTypes().Size());
-        // 묶음 입력은 id 순이다.
-        const bool staticFirst = sink.inputs[0] == render::StaticMeshVertexInputName.hash;
-        CHECK(sink.inputs[staticFirst ? 0 : 1] == render::StaticMeshVertexInputName.hash);
-        CHECK(sink.inputs[staticFirst ? 1 : 0] == render::SkinnedMeshVertexInputName.hash);
+        for (const shader::ShaderVertexInputType& input : render::RendererVertexInputTypes()) {
+            usize matches = 0;
+            for (const shader::VertexInputTypeId id : sink.inputs) {
+                matches += id == input.id ? 1u : 0u;
+            }
+
+            CHECK(matches == 1);
+        }
+
+        // 묶음 입력은 id 순이다(등록부 Freeze 정렬).
+        for (usize index = 1; index < sink.inputs.Size(); ++index) {
+            CHECK(sink.inputs[index - 1] < sink.inputs[index]);
+        }
     }
 
     // UI 머티리얼 pass 두 타입(UiMaterialVertex·Pixel)도 머티리얼 셰이더 타입이라 완결 검사가

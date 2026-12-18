@@ -51,6 +51,7 @@ class NavigationSystem;
 class BodyMaterialResolver;
 class RenderLightScene;
 class RenderVisualizerScene;
+class RenderTerrainScene;
 class World;
 
 // World 수명과 같이하는 Subsystem의 기반이다(SubsystemCollection 참고).
@@ -411,9 +412,9 @@ struct WorldDesc {
     // Level이 클러스터 루트이고 SpawnActor·AddComponent로 만든 리플렉션 Actor·Component가 가입한다.
     // 끄는 것은 측정 비교와 객체 단위 마킹 순서를 보는 시험용이다.
     bool levelClusters = true;
-    // 설정 문맥이다(선택 — Docs/Design/CVarSystem/README.ko.md 14.2절). 있으면 Initialize가 Global의 자식
-    // CVar 범위를 만들고 Shutdown이 파괴한다(CVarScope). World와 같은 게임 lane이 소유하고
-    // World보다 오래 살아야 한다(범위가 남은 채 문맥을 파괴하면 문맥이 Fatal로 잡는다).
+    // 설정 문맥이다(선택 — Docs/Design/CVarSystem/README.ko.md 14.2절). 있으면 Initialize가
+    // Global의 자식 CVar 범위를 만들고 Shutdown이 파괴한다(CVarScope). World와 같은 게임 lane이
+    // 소유하고 World보다 오래 살아야 한다(범위가 남은 채 문맥을 파괴하면 문맥이 Fatal로 잡는다).
     config::ConfigContext* settings = nullptr;
     // 계층 태그 사전이다(선택 — Docs/Design/TagDictionary.ko.md 7절). 빌림이며 World보다 오래
     // 살아야 한다. Engine::CreateWorld는 WorldCreateDesc::tags가 없으면 엔진 사전을 넣는다. 없으면
@@ -686,6 +687,16 @@ public:
 
     // 접점을 꽂거나(scene) 뗀다(nullptr). 규칙은 SetRenderLightScene과 같다.
     Result<void> SetRenderVisualizerScene(RenderVisualizerScene* scene) noexcept;
+
+    // 지형 렌더 장면 접점이다(Docs/Design/Renderer 45.2.1절 TNR1). WorldIntegration의
+    // RenderSceneSubsystem이 꽂고, 없으면 nullptr이다(렌더 장면 없는 World — 지형은 Render 상태만
+    // 갖고 보내지 않는다).
+    RenderTerrainScene* GetRenderTerrainScene() const noexcept {
+        return renderTerrainScene_;
+    }
+
+    // 접점을 꽂거나(scene) 뗀다(nullptr). 규칙은 SetRenderLightScene과 같다.
+    Result<void> SetRenderTerrainScene(RenderTerrainScene* scene) noexcept;
 
     WorldState State() const noexcept {
         return state_;
@@ -2036,6 +2047,43 @@ public:
 
     Result<ObjectHandle> AddComponent(ObjectHandle actor, TypeId type) noexcept;
 
+    // actor에 T를 추가하되 진행(등록·OnAwake·OnEnable)을 FinishAddingComponent로 미룬다
+    // (Docs/Design/EngineRuntime 17.10절 — UE NewObject → 값 설정 → RegisterComponent). 생성·이름·
+    // 출처·타입 규칙·장부 넣기와 오류는 AddComponent와 같고, 돌려준 Component는
+    // Constructed다(hook을 하나도 부르지 않았다). 같은 호출 흐름 안에서 FinishAddingComponent로
+    // 끝내거나 DestroyComponent로 없앤다(끝내지 않으면 등록되지 않은 Component로 남는다).
+    //
+    // 사용 예(등록이 읽는 값을 먼저 넣고, 넣기가 실패하면 없앤다):
+    //   auto added = world.AddComponentDeferred<TerrainCollisionComponent>(proxy);
+    //   if (added) {
+    //       auto placed = world.With<TerrainCollisionComponent>(added.Value(), [&](auto& c)
+    //       noexcept {
+    //           c.sectionBase = base;
+    //           return c.SetRelativeLocation(location);
+    //       });
+    //       if (!placed) {
+    //           (void)world.DestroyComponent(added.Value());
+    //       } else if (auto finished = world.FinishAddingComponent(added.Value()); !finished) {
+    //           // 진행 실패 — Component는 이미 정리 대기다.
+    //       }
+    //   }
+    template <class T>
+    Result<ObjectHandle> AddComponentDeferred(ObjectHandle actor) noexcept {
+        static_assert(IsBaseOfV<Component, T>);
+        return AddComponentDeferred(actor, ObjectTypeIdOf<T>());
+    }
+
+    Result<ObjectHandle> AddComponentDeferred(ObjectHandle actor, TypeId type) noexcept;
+
+    // AddComponentDeferred로 만든 Component의 진행을 끝낸다: 소유 Actor가 깨어 있으면 지금
+    // 등록·OnAwake·OnEnable(OnStart는 Actor 시작 또는 다음 프레임 시작)이고, 소유 Actor가 아직
+    // Constructed면 그 FinishSpawning이 맡는다(성공 — 그때까지는 다시 불러도 성공이다). 편집
+    // World는 등록까지만 한다(AddComponent와 같다). 진행이 실패하면 AddComponent처럼 Component를
+    // 정리 대기로 두고 그 오류다. 오류: 종료 중이면 ShuttingDown(초기화 전이면 InvalidArgument),
+    // 장부 밖이면 StaleHandle, 소유 Actor가 파괴 대기면 Destroyed, 이미 끝냈거나(등록됨)
+    // Component가 파괴 대기면 InvalidArgument.
+    Result<void> FinishAddingComponent(ObjectHandle component) noexcept;
+
     // Component 파괴를 요청한다. 이미 요청됐으면 성공이다. 이 World의 Component가 아니면
     // StaleHandle, 이 World registry에 있지만 World 장부 밖(AddComponent 밖에서 만든) 객체면
     // InvalidArgument다.
@@ -3233,6 +3281,7 @@ private:
     // 광원 렌더 장면 접점이다(빌림 — RenderSceneSubsystem이 소유).
     RenderLightScene* renderLightScene_ = nullptr;
     RenderVisualizerScene* renderVisualizerScene_ = nullptr;
+    RenderTerrainScene* renderTerrainScene_ = nullptr;
     // Physics 단계의 고정 스텝 루프 안이다(InFixedSteps).
     bool inFixedSteps_ = false;
     // 이번 Tick의 Physics 고정 스텝 루프가 끝났다(FramePhysicsPending).
