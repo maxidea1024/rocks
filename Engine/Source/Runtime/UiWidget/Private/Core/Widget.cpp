@@ -205,6 +205,10 @@ Result<void> Widget::SetVisibility(Visibility visibility) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> Widget::SetVisibility(WidgetVisibility visibility) noexcept {
+    return SetVisibility(ToElement(visibility));
+}
+
 Visibility Widget::GetVisibility() const noexcept {
     if (auto live = CachedElement()) {
         return live->GetVisibility();
