@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 44. 볼륨 구름 설계(2026-12-16, 개정 414·VC1 세부 415·416·기록 417·VC2 세부 418·리뷰 반영 419·VC6 나눔·VC6a·b 세부 437·리뷰 반영 438·UE 요소 빼지 않음 439·VC6b 추적 안 LFV는 CS(VC8)로 443·VC6b 구현·시험 run 444·VC6c 세부 446)
+## 44. 볼륨 구름 설계(2026-12-16, 개정 414·VC1 세부 415·416·기록 417·VC2 세부 418·리뷰 반영 419·VC6 나눔·VC6a·b 세부 437·리뷰 반영 438·UE 요소 빼지 않음 439·VC6b 추적 안 LFV는 CS(VC8)로 443·VC6b 구현·시험 run 444·VC6c 세부 446·VC6b 리뷰 반영 447)
 
 UE 볼륨 구름(UVolumetricCloudComponent·VolumetricCloudRendering)을 들인다. 40.2절이 "구름(VC)은 설계 장을 따로 둔다"고 정했고, 머티리얼 볼륨 domain(VF5 — 40.5i절)과 `VolumetricAdvancedOutput` 노드가 이미 있어 선행이 갖춰졌다. 이 장은 범위·결정·단계를 정한다. 단계마다 세부(식·시험)는 구현 전에 덧붙인다(40장과 같다).
 
@@ -345,6 +345,7 @@ VC4를 둘로 나눈다. **VC4a**는 그림자 맵을 만든다(데이터·CVar�
   - 합성 PS: `VolumetricCloudComposeParameters`에 먼 하늘빛 LUT·볼륨 안개·LFV 셋을 더하고 layout에 Fog slot을 더한다. 텍스처 단위는 지금 3에서 9(LFV buffer 둘은 GLES에서 texture buffer)이고 uniform은 127 + 약 25다.
 - **CPU 참조(개정 444).** 층 참조에 콜백을 더하지 않는다: 안개는 추적이 끝난 (L, T̄, tAP)에 덮는 식 하나라, 안개 없는 같은 run의 readback 텍셀에 CPU 안개(해석 안개 `EvaluateHeightFog`, 볼륨 안개 `EvaluateVolumetricFogColumnAtDepth`, 지역 안개 `EvaluateLocalFogVolumes`)를 덮은 값과 안개 run을 견준다(VC6a 공중 원근과 같은 몫 대조). 합성 기대값은 readback 재구성 텍셀·깊이와 구름 없는 안개 run의 장면 색으로 만든다.
 - **시험.** 단위: CVar 둘과 안개 칸(`ApplyVolumetricCloudFog` — 늦게·Mode 1·모든 픽셀·height fog 없음·안개 pass 없음). 장면 CL 안개 run(형식 넷, 대기 없음): height fog(km 규모 밀도·높이 감쇠)와 구름 — Mode 1 run: 추적 텍셀 = 안개 없는 run 텍셀에 tAP 점 CPU 안개를 덮은 값, Mode 0 run: 추적·재구성은 안개 없는 run과 byte 같고 합성 픽셀 = 안개 장면 색 × T + 재구성 RGBT·깊이에 CPU 안개를 덮은 값, CVar 끔 run(Mode 0)은 재구성 텍셀이 Mode 1과 같은 식이다. 볼륨 안개 run 둘: 추적 안(원평면 1.5 km — 구름 앞이 원평면 앞뒤로 걸린다: z 보간과 원평면 너머)과 늦게(원평면 0.6 km — 해석 안개가 그 뒤만 남는다). LFV run 둘(Mode 0 — 합성, 볼륨 안개와 함께): 볼륨 주입·비주입 — 순서 갈림(UE S/VolumetricRenderTarget.usf:51–79)을 보고, 순서를 바꾼 기대값이 허용 밖으로 갈리는 픽셀이 있어야 한다(대조가 순서를 가르는가). LFV는 반경·높이 소멸을 모두 0보다 크게 둔다(UE coverage 곱 — 하나가 0이면 볼륨이 보이지 않는다). 볼륨이 덮는 대조 픽셀(LFV 투과율 < 0.95)도 문턱 이상이어야 한다(볼륨이 대조 픽셀에 실제로 걸리는가). Mode 1 LFV run은 없다(추적 PS에 LFV가 없다 — Mode 1 LFV run은 추적이 LFV 없이 byte 같음을 본다). all-pixel run: `apply_fog_on_all_pixel` 1(Mode 1)은 추적 결과가 기본 run과 byte 같다(가중 합 0인 텍셀은 휘도 0·T̄ 1이라 덮개 0 — 안개 몫이 0이다. UE all-pixel의 차이는 holdout 덮개에서 나고 VC6i가 본다). 안개 몫도 스침 시선 텍셀과 끔 run 대비 차 대조(VC6a와 같은 허용)로 본다.
+- **VC6b 리뷰 반영(개정 447).** 합성 PS 안개 함수는 반환 하나다(덮는 몸통을 `VolumetricCloudComposeFogOver`로 떼었다 — 이른 반환 뒤 `[loop]` 든 LFV 적분은 FXC X4000 위험). 구름 안개 자원(Fog 블록·LFV·빈 볼륨)은 구름 pass를 그리는 view만 만든다(capture·직교·MSAA·셰이더 없음 제외 — pass 조건과 같은 판정). 합성 대조는 깊이 경계(거리 가중) 갈래도 본다: 상자 둘레 하늘 픽셀(중심 광선이 상자를 비켜 감 — 픽셀 거리 = 넷의 추적 깊이 최댓값)에서 가중 RGBT·앞 깊이를 CPU로 만들고, 그 갈래 픽셀이 넷 이상이어야 한다(D3D12: 높이 안개 29, 볼륨 안개 run 7). all-pixel run은 가중 합 0 텍셀의 안개 몫이 정의상 0이라 표지가 GPU에 닿는지 가르지 못한다(단위 시험이 CVar → 상수를 본다 — 가르는 run은 holdout VC6i). 볼륨 안개 셰이더가 없는 옛 쿠킹에서 LFV 주입 표지가 켜진 채 볼륨 구간을 빼는 것은 height fog pass와 같은 기존 결함이다(그 경우 Error 한 번 — 고치기는 볼륨 안개 쪽 후속).
 
 **VC6c 세부(개정 446).** 둘로 나눈다: VC6c1 안개 표시 표지, VC6c2 capture view 구름.
 
