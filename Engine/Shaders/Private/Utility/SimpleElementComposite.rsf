@@ -4,8 +4,9 @@
 // 깊이와 비교한다. 정점은 jitter가 없으므로(UE HackRemoveTemporalAAProjectionJitter) 출력 픽셀 중심을 render 픽셀 연속
 // 좌표로 옮기고 TAA jitter만큼 더한 자리에서 겹선형으로 읽는다(UE 합성의 de-jitter 겹선형 표본 — 평면 깊이가 프레임마다
 // 흔들리지 않는다). 판정은 UE ComputeDepthMask의 부드러운 여유(장치 깊이 0.00005)를 둔다 — 바닥과 같은 높이의 격자 선이
-// 반쯤 가려져 깜빡이지 않는다. 상수 flags.x가 0이면(Foreground) 판정하지 않는다. 가려진 조각은 flags.y가 0이면(PC9b)
-// 버리고, 1이면(PC9a) 2×2 체커 한 칸 걸러 버린 뒤 색 × 0.5로 그린다(UE 가림 dither).
+// 반쯤 가려져 깜빡이지 않는다. 상수 flags.x가 0이면(PC9b Foreground) 판정하지 않는다. 가려진 조각은 flags.y가 0이면
+// (World — 렌더러 개정 485, UE는 깊이 사본에 깊이 시험) 버리고, 1이면(PC9a Foreground) 2×2 체커 한 칸 걸러 버린 뒤
+// 색 × 0.5로 그린다(UE 가림 dither).
 // SIMPLE_ELEMENT_TEXTURED이면 sprite다(39.5c절 RS13c — SimpleElement.rsf와 같은 masked 판정, 출력 알파 1).
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Private/Color/TransferFunctions.rsh"

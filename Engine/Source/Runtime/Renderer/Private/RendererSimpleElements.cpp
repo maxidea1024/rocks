@@ -568,7 +568,12 @@ Result<bool> AddSimpleElementComposite(RenderGraph& graph, PipelineCache& cache,
                                 inputs.outputSize.y};
         constants.sceneRect = {inputs.viewRectMin.x, inputs.viewRectMin.y, inputs.renderSize.x,
                                inputs.renderSize.y};
-        constants.flags = {world ? 1u : 0u, inputs.occludedDither ? 1u : 0u, 0u, 0u};
+        // 가려진 World는 늘 버리고, 장면 뒤 Foreground는 편집 합성만 어둡게 dither한다(39.5b절
+        // 렌더러 개정 485 — UE는 World를 깊이 사본에 깊이 시험으로 그리고 dither는 Foreground
+        // 몫이다).
+        const bool depthTest = world || inputs.occludedDither;
+        const bool dither = !world && inputs.occludedDither;
+        constants.flags = {depthTest ? 1u : 0u, dither ? 1u : 0u, 0u, 0u};
         constants.depthJitter = {inputs.sceneDepthJitter.x, inputs.sceneDepthJitter.y, 0.0f, 0.0f};
         const Array<SimpleElementVertex>* lists[3] = {
             &batches[group].lines, &batches[group].triangles, &batches[group].sprites};

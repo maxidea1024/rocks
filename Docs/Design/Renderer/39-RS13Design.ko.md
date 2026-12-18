@@ -35,7 +35,7 @@
     - 그리기: World는 사본에 깊이 시험(쓰기 없음), Foreground는 `Always`로 출력 대상에 바로 그린다.
     - 색은 그 대상의 부호화 그대로 쓴다(display sRGB 대상이면 선형 값, LDR 부호화 대상이면 sRGB 값 — 결과 표시 색이 입력 sRGB와 같다).
     - Shipping은 디버그 집합을 일반 경로로 그린다(UE처럼 처리기를 빼지 않는다).
-  - **편집(PC9a — 에디터 view만).** `ViewDesc::editorView`가 참인 view만이다(아니면 PC9a가 frame graph에 없다 — 17절 (c)). 디버그와 같이 그리되 World의 가려진 부분을 버리지 않고 어둡게(0.5) dither(2×2)로 그린다(UE 합성 셰이더의 가림 표시). PC9a가 PC9b 앞이다(UE 순서).
+  - **편집(PC9a — 에디터 view만).** `ViewDesc::editorView`가 참인 view만이다(아니면 PC9a가 frame graph에 없다 — 17절 (c)). 디버그와 같이 그리되 Foreground도 장면 깊이로 판정해 가려진 부분을 버리지 않고 어둡게(0.5) dither(2×2)로 그린다(UE 합성 셰이더의 가림 표시 — "foreground primitive that end up behind scene opaque primitives"). World의 가려진 부분은 디버그와 같이 버린다(렌더러 개정 485). PC9a가 PC9b 앞이다(UE 순서).
 - **MSAA.** 합성은 표본 1이다(UE 기본 4는 후속 — 주의만). 선 가장자리는 계단이다.
 - **빈 경우.** 집합이 없으면 pass를 더하지 않는다(PostChain 마지막 단계가 그대로 display를 쓴다).
 
@@ -102,7 +102,7 @@
 - **가림 판정 — PS가 장면 깊이를 읽는다(깊이 attachment 없음).** 표시 대상이 스왑체인이면 그래프가 백버퍼만 붙여 깊이 attachment를 둘 수 없다. 그래서 깊이 사본·깊이 시험 대신 합성 PS(`SimpleElementCompositePixel`)가 장면 깊이(1표본 `SceneDepth` — MSAA는 resolve된 것)를 읽어 조각 깊이와 비교한다.
   - **jitter(렌더러 개정 484 — 사용자 보고 "Lit에서 가만히 있어도 격자가 일렁인다, Unlit은 괜찮다").** 합성은 TAA 뒤라 jitter가 걸러지지 않는다. 그래서 합성 수집 정점은 `translatedWorldToClipNoJitter`로 만든다(`BuildSimpleElementVertices(…, SimpleElementProjection::NoJitter, …)` — UE `CreateCompositePrimitiveView`의 `HackRemoveTemporalAAProjectionJitter`). 장면 안 일반 경로(39.5a절)는 그대로 jitter 행렬이다(TAA가 함께 거른다). 장면 깊이는 jitter가 든 채이므로 PS가 jitter만큼 옮긴 자리에서 읽는다(아래). 이전(개정 335–481)에는 합성 선도 jitter 행렬이라 멈춘 카메라에서 선이 프레임마다 서브픽셀 흔들렸고, 최근접 깊이를 여유 없이 비교해 바닥과 같은 높이의 격자 선이 프레임마다 가림 dither와 보임을 오갔다. Unlit은 후처리가 꺼져 TAA가 없어 괜찮았다.
   - 출력 픽셀 → render 픽셀: 출력 픽셀 중심을 render 연속 좌표 `viewRectMin + (SV_Position.xy − outputRectMin) × renderSize / outputSize + jitter`로 옮겨 장면 깊이를 겹선형(texel 넷 `Load` — 표본기 없음, render 사각형 안으로 자름)으로 읽는다. jitter는 TAA일 때 `temporalJitter`(render 픽셀), 아니면 0이다. 부호는 Rocks TAA 투영(`ApplyTemporalJitter` — 장면이 +jitter 픽셀 옮겨짐)과 UE `MainTemporalUpsampleDepthPS`의 `PPCo`와 같다. 겹선형은 UE 합성의 "de-jitter 겹선형 표본"이다(평면 깊이가 흔들리지 않는다 — 실루엣은 그대로, UE 주석과 같다). TAA 시간 upscale(UE `TemporalUpsampleDepth`)은 하지 않는다 — 주의.
-  - World: 보임 정도 `saturate(1 − (장면 깊이 − 조각 깊이) / 0.00005)`(reversed Z — UE `ComputeDepthMask`의 `DeviceDepthFade`)가 0.5 이상이면 보인다. 같은 깊이의 선(바닥 위 격자)은 보인다. 아니면 PC9b는 discard, PC9a는 가림 표시(아래)다. Foreground는 판정하지 않는다. UE는 보임 정도로 밝기·dither를 섞는다 — Rocks는 0.5에서 나눈다(주의만).
+  - World: 보임 정도 `saturate(1 − (장면 깊이 − 조각 깊이) / 0.00005)`(reversed Z — UE `ComputeDepthMask`의 `DeviceDepthFade`)가 0.5 이상이면 보인다. 같은 깊이의 선(바닥 위 격자)은 보인다. 아니면 discard다(PC9a·PC9b 모두 — UE는 깊이 사본에 World를 `DepthNearOrEqual`로 그려 가려진 조각이 남지 않는다). Foreground는 PC9b에서 판정하지 않고, PC9a에서 같은 식으로 판정해 가려지면 가림 표시(아래)다(렌더러 개정 485 — 이전 개정 335–484는 PC9a가 가려진 World를 dither하고 Foreground를 판정하지 않아, 에디터에서 격자가 놓은 Cube를 뚫고 점무늬로 비쳤다. 2026-12-19 Rocks Strata 화면 확인). UE는 보임 정도로 밝기·dither를 섞는다 — Rocks는 0.5에서 나눈다(주의만).
   - 상수는 그리기마다 root constant(`SimpleElementCompositeConstants` 64 byte — 출력·render 사각형, 깊이 판정·가림 표시 여부, 장면 깊이 jitter)다.
   - UE와 다른 점(주의만): 선끼리 깊이 쓰기가 없어 겹친 선의 앞뒤는 그리기 순서다(UE 디버그 합성도 World 선은 깊이를 쓰지 않는다).
 - **정점.** 합성 수집(Debug·Editor)은 출력 크기 기준으로 만든다(두께·점 크기가 출력 픽셀). Normal은 render 크기 그대로다. `BuildSimpleElementVertices`가 픽셀 크기와 수집 mask를 받는다.
@@ -110,9 +110,10 @@
   - `ROCKS_RENDER_DEBUG_DRAWING` = `!ROCKS_BUILD_RELEASE || ROCKS_WITH_EDITOR`(Core `Base/Compiler.h` 구성 매크로 — UE `UE_ENABLE_DEBUG_DRAWING`과 같은 식)이다.
   - 1이면 Debug 수집을 PC9b로 그린다: World는 장면 깊이 판정, Foreground는 판정 없음.
   - 0이면 Debug 수집은 Normal과 같이 일반 경로다(UE Shipping과 같다 — 39.2절).
-- **PC9a(에디터 view).** `ViewDesc::editorView`가 참이면 Editor 수집을 PC9b와 같이 그리되, World는 두 번 그린다.
+- **PC9a(에디터 view).** `ViewDesc::editorView`가 참이면 Editor 수집을 PC9b와 같이 그리되, Foreground도 장면 깊이로 판정한다(렌더러 개정 485).
   - 보이는 조각은 원래 색이다.
-  - 가려진 조각은 색 × 0.5(선형)이고 2×2 체커의 한 칸 걸러 discard한다. UE 합성 셰이더의 가림 dither와 같은 뜻이다.
+  - 가려진 World 조각은 버린다. 가려진 Foreground 조각은 색 × 0.5(선형)이고 2×2 체커의 한 칸 걸러 discard한다. UE 합성 셰이더의 가림 dither와 같은 뜻이다.
+  - 상수 `flags.x`는 깊이 판정(World 늘, Foreground는 PC9a만), `flags.y`는 가려진 조각을 dither할지(PC9a Foreground만 — 아니면 discard)다.
   - `editorView`가 거짓이면 Editor 수집은 그리지 않고 PC9a pass가 frame graph에 없다(39.4절 (c)). UE도 게임 view에서 편집 primitive를 합성하지 않는다.
   - 순서: PC9a → PC9b(UE 순서).
 - **셰이더.** 합성 PS `SimpleElementCompositePixel`(퍼뮤테이션 없음 — 깊이 판정·가림 표시는 상수, 출력은 선형)이고 VS는 RS13a `SimpleElementVertex`다.
@@ -121,7 +122,7 @@
   - (b) 같은 선 집합을 Debug 수집으로 그린 run: 표시 대상 readback에서 선 표본의 보임·가림 판정이 Normal run의 장면 색 판정과 같다.
   - (d) Debug run의 보이는 선 픽셀이 입력 sRGB 바이트와 같다(채널 ±1). Normal run의 같은 선 픽셀은 tone map을 받아 절반 이상 다르다(tone map이 거의 항등인 색은 같을 수 있다 — D3D12 17개 중 15개).
   - (c) 에디터 아닌 view는 PC9a pass 0, `editorView` view는 1 이상이다.
-  - PC9a 가림 dither: Editor run에서 가려진 표본 주변 2×2에 어두운 선 색(선형 × 0.5 → 다시 sRGB, ±2)과 상자 색이 섞인다.
+  - PC9a 가림 dither: Editor run에서 상자 뒤 Foreground 선 표본 주변 2×2에 어두운 선 색(선형 × 0.5 → 다시 sRGB, ±2)과 상자 색이 섞이고, 가려진 World 선 표본은 그려지지 않는다(렌더러 개정 485).
 - **구현 기록(개정 336).**
   - `ROCKS_RENDER_DEBUG_DRAWING`은 `Renderer/SimpleElementVertices.h` 매크로다. `Renderer::BuildSimpleElements`가 일반 수집(render 크기)과 합성 수집(출력 크기)을 따로 만들고, `BuildSimpleElementVertices`는 픽셀 크기·수집 mask를 받아 붙인다.
   - 합성은 `AddPostChainPasses` 바로 뒤 `AddSimpleElementComposite`(UR/RendererSimpleElements.cpp — pass 이름 `Renderer.CompositeEditorPrimitives`·`Renderer.CompositeDebugPrimitives`)다. World·Foreground 선·삼각형을 그리기마다 root constant로 그린다.
