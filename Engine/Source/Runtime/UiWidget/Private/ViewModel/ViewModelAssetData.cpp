@@ -381,8 +381,9 @@ ViewModelCompileResult ViewModelAssetData::Compile(const WidgetExtensionCompileC
         }
 
         compiled.forward = accessor.Value();
-        if (binding.mode == ViewModelBindingMode::TwoWay &&
-            sourceLease.Value().IsNativeA(NativeTypeKey<Widget>())) {
+        const bool writesSource = binding.mode == ViewModelBindingMode::TwoWay ||
+                                  binding.mode == ViewModelBindingMode::OneWayToSource;
+        if (writesSource && sourceLease.Value().IsNativeA(NativeTypeKey<Widget>())) {
             // 위젯 소스는 setter로 되돌린다(검사가 이미 setter를 확인했다).
             auto reverse = ResolveWidgetProperty(sourceLease.Value(), binding.sourceField);
             if (!reverse) {

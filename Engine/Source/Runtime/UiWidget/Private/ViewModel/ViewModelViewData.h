@@ -28,8 +28,9 @@ struct CompiledViewModelDefinition {
 };
 
 // Compile한 결합 하나다. source는 kind가 Definition이면 정의 번호, Widget이면 노드 칸 번호다(Self는
-// 쓰지 않는다). target은 노드 칸 번호다. forward는 대상 setter, reverse는 위젯 소스의 양방향
-// 역방향 setter다(모델 소스는 reverse 없이 경로 쓰기 — 40.3절).
+// 쓰지 않는다). target은 노드 칸 번호다. forward는 대상 setter(OneWayToSource는 비어 있다),
+// reverse는 위젯 소스의 TwoWay·OneWayToSource 역방향 setter다(모델 소스는 reverse 없이 경로 쓰기 —
+// 40.3절).
 struct CompiledViewModelBinding {
     Guid id;
     ViewModelSourceKind kind = ViewModelSourceKind::Definition;

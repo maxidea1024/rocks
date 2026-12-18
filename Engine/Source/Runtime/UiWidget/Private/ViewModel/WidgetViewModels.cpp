@@ -9,6 +9,7 @@
 #include <UiWidget/ViewModel/ViewModelResolver.generated.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/ScopeExit.h>
 #include <Object/PropertyPath.h>
 
 namespace rocks::ui {
@@ -20,6 +21,44 @@ constexpr LogCategory LogWidgetViewModels{"UiWidget.ViewModel"};
 // 대상 객체가 이미 사라졌다는 오류인지다(구독·등록을 풀 때 조용히 넘어가도 되는 경우).
 bool ViewModelObjectGone(ErrorCode error) noexcept {
     return error == ErrorCode::StaleHandle || error == ErrorCode::Destroyed;
+}
+
+// 구독으로 실행되는 결합 한쪽이다. 실행 중에 같은 쪽이 다시 들어오면 건너뛴다(53.5.2절 7항).
+struct ViewModelBindingGuard {
+    WidgetFieldBindings::Setter setter;
+    Guid binding;
+    bool running = false;
+};
+
+// setter를 재귀 막기로 감싼다(UE View/MVVMView.cpp 816–828행 — Warning 후 건너뛰고, 건너뛴 실행은
+// 실패가 아니다).
+Result<WidgetFieldBindings::Setter>
+GuardViewModelBinding(Allocator& allocator, Guid binding,
+                      WidgetFieldBindings::Setter setter) noexcept {
+    auto made = SharedPtr<ViewModelBindingGuard>::TryMake(allocator);
+    if (!made) {
+        return Result<WidgetFieldBindings::Setter>::Failure(made.Error());
+    }
+
+    made.Value()->setter = Move(setter);
+    made.Value()->binding = binding;
+    return Result<WidgetFieldBindings::Setter>::Success(WidgetFieldBindings::Setter::CreateLambda(
+        [guard = made.Value()](ObjectRegistry& objects, ObjectHandle target,
+                               const FieldValue& value) noexcept -> Result<void> {
+            if (guard->running) {
+                Log::Warning(LogWidgetViewModels,
+                             "The view model binding {Binding} was skipped because it is already "
+                             "running (recursive view model binding)",
+                             guard->binding);
+                return Result<void>::Success();
+            }
+
+            guard->running = true;
+            ROCKS_ON_SCOPE_EXIT {
+                guard->running = false;
+            };
+            return guard->setter.Execute(objects, target, value);
+        }));
 }
 
 } // namespace
@@ -554,14 +593,18 @@ Result<void> WidgetViewModels::ConnectBindings(ObjectRegistry& objects, usize in
             continue;
         }
 
-        const bool run = index == IndexNone || (compiled.kind == ViewModelSourceKind::Definition &&
-                                                compiled.source == index);
+        // OneWayToSource는 첫 실행이 없다 — UE는 → 대상 결합만 첫 실행한다(53.5.2절 7항).
+        const bool toSource = compiled.mode == ViewModelBindingMode::OneWayToSource;
+        const bool touched =
+            index == IndexNone ||
+            (compiled.kind == ViewModelSourceKind::Definition && compiled.source == index);
+        const bool run = touched && !toSource;
         const ObjectHandle source = BindingSource(binding);
         const ObjectHandle target = nodes_[compiled.target];
         if (source.IsNull()) {
             const bool optional = compiled.kind == ViewModelSourceKind::Definition &&
                                   view_->definitions[compiled.source].optional;
-            if (run && !optional && !warned_[binding]) {
+            if (touched && !optional && !warned_[binding]) {
                 warned_[binding] = true;
                 Log::Warning(LogWidgetViewModels,
                              "The view model binding {Binding} was not executed because its "
@@ -590,13 +633,35 @@ Result<void> WidgetViewModels::ConnectBindings(ObjectRegistry& objects, usize in
             continue;
         }
 
+        // 구독으로 실행되는 쪽마다 재귀 막기로 감싼다(TwoWay는 두 쪽 — UE도 두 결합이다).
+        const bool forwardSide = compiled.mode != ViewModelBindingMode::OneWayToSource;
+        const bool reverseSide = compiled.mode == ViewModelBindingMode::TwoWay ||
+                                 compiled.mode == ViewModelBindingMode::OneWayToSource;
+        auto forward =
+            forwardSide
+                ? GuardViewModelBinding(allocator, compiled.id, compiled.forward.live())
+                : Result<WidgetFieldBindings::Setter>::Success(WidgetFieldBindings::Setter{});
+        auto reverse =
+            reverseSide
+                ? GuardViewModelBinding(allocator, compiled.id,
+                                        compiled.hasReverse ? compiled.reverse.live()
+                                                            : WidgetModelConnections::FieldWriter(
+                                                                  compiled.sourceField))
+                : Result<WidgetFieldBindings::Setter>::Success(WidgetFieldBindings::Setter{});
+        if (!forward || !reverse) {
+            return Result<void>::Failure(!forward ? forward.Error() : reverse.Error());
+        }
+
         Result<void> added = Result<void>::Success();
         if (compiled.mode == ViewModelBindingMode::TwoWay) {
-            added = connections.AddTwoWay(
-                source, compiled.sourceField, target, compiled.targetField, compiled.forward.live(),
-                compiled.hasReverse ? compiled.reverse.live() : WidgetFieldBindings::Setter{});
+            added =
+                connections.AddTwoWay(source, compiled.sourceField, target, compiled.targetField,
+                                      Move(forward.Value()), Move(reverse.Value()));
+        } else if (compiled.mode == ViewModelBindingMode::OneWayToSource) {
+            added = connections.AddToSource(target, compiled.targetField, source,
+                                            Move(reverse.Value()));
         } else {
-            added = connections.Add(source, compiled.sourceField, target, compiled.forward.live());
+            added = connections.Add(source, compiled.sourceField, target, Move(forward.Value()));
         }
 
         if (!added) {
