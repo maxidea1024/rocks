@@ -141,9 +141,9 @@ inline bool SlotNames(MeshSource& mesh, Span<const StringView> names) noexcept {
     return true;
 }
 
-// 축 정렬 정육면체(한 변 size, 원점 중심): 정점 8, 면마다 새 코너(24), 면마다 UV 평면 매핑, 묶음
-// 하나.
-inline bool BuildCube(MeshSource& mesh, float size) noexcept {
+// 축 정렬 정육면체(한 변 size, 원점 중심)의 형태만이다: 정점 8, 면마다 새 코너(24), 묶음 하나, UV
+// 속성 없음.
+inline bool BuildCubeShape(MeshSource& mesh, float size) noexcept {
     const float h = size * 0.5f;
     const Vec3 points[8] = {Vec3(-h, -h, -h), Vec3(h, -h, -h), Vec3(h, h, -h), Vec3(-h, h, -h),
                             Vec3(-h, -h, h),  Vec3(h, -h, h),  Vec3(h, h, h),  Vec3(-h, h, h)};
@@ -155,7 +155,12 @@ inline bool BuildCube(MeshSource& mesh, float size) noexcept {
         polygons[face] = {Span<const uint32>(Faces[face], 4), 0};
     }
 
-    if (!BuildPolygonMesh(mesh, points, polygons, 1, false)) {
+    return BuildPolygonMesh(mesh, points, polygons, 1, false);
+}
+
+// BuildCubeShape에 면마다 UV 평면 매핑(코너 UV 채널 0 — 면마다 [0, 1]²)을 더한 정육면체다.
+inline bool BuildCube(MeshSource& mesh, float size) noexcept {
+    if (!BuildCubeShape(mesh, size)) {
         return false;
     }
 

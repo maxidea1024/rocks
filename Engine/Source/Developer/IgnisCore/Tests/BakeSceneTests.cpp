@@ -73,8 +73,8 @@ void MakeScene(BakeScene& scene, bool optional) noexcept {
         CHECK(quad.indices.TryPushBack(index).IsOk());
     }
 
-    CHECK(quad.sections.TryPushBack(BakeMeshSection{0, 1, 0}).IsOk());
-    CHECK(quad.sections.TryPushBack(BakeMeshSection{3, 1, 1}).IsOk());
+    CHECK(quad.sections.TryPushBack(BakeMeshSection{0, 1}).IsOk());
+    CHECK(quad.sections.TryPushBack(BakeMeshSection{3, 1}).IsOk());
     BakeMesh& triangle = *scene.meshes.TryEmplaceBack(allocator).Value();
     triangle.asset = Asset(5, 0);
     triangle.lod = 1;
@@ -83,7 +83,7 @@ void MakeScene(BakeScene& scene, bool optional) noexcept {
         CHECK(triangle.indices.TryPushBack(index).IsOk());
     }
 
-    CHECK(triangle.sections.TryPushBack(BakeMeshSection{0, 1, 1}).IsOk());
+    CHECK(triangle.sections.TryPushBack(BakeMeshSection{0, 1}).IsOk());
 
     BakeInstance first;
     first.key = Key(1, 0);
@@ -95,12 +95,14 @@ void MakeScene(BakeScene& scene, bool optional) noexcept {
     BakeInstance coarse = first;
     coarse.mesh = 1;
     coarse.lod = 1;
+    coarse.firstMaterial = 2;
     coarse.flags = BakeInstanceFlagBit(BakeInstanceFlags::OccluderOnly);
     coarse.allocation = BakeNoAllocation;
     BakeInstance mirrored;
     mirrored.key = Key(2, 5);
     mirrored.subIndex = 3;
     mirrored.mesh = 0;
+    mirrored.firstMaterial = 3;
     mirrored.localToWorld.axisX = Vec3(-1.0f, 0.0f, 0.0f);
     mirrored.flags = BakeInstanceFlagBit(BakeInstanceFlags::NegativeDeterminant) |
                      BakeInstanceFlagBit(BakeInstanceFlags::CastShadow);
@@ -110,6 +112,11 @@ void MakeScene(BakeScene& scene, bool optional) noexcept {
     CHECK(scene.instances.TryPushBack(first).IsOk());
     CHECK(scene.instances.TryPushBack(coarse).IsOk());
     CHECK(scene.instances.TryPushBack(mirrored).IsOk());
+    // section 머티리얼: first(quad 둘) 0·1, coarse(삼각형 하나) 1, mirrored(quad 둘) 1·0.
+    for (const uint32 combo : {0u, 1u, 1u, 1u, 0u}) {
+        CHECK(scene.instanceMaterials.TryPushBack(combo).IsOk());
+    }
+
     CHECK(scene.allocations.TryPushBack(BakeAllocation{0, 128, 1}).IsOk());
     CHECK(scene.allocations.TryPushBack(BakeAllocation{2, 64, 1}).IsOk());
 
@@ -154,6 +161,7 @@ void MakeScene(BakeScene& scene, bool optional) noexcept {
         }
 
         sky.lowerHemisphereIsBlack = false;
+        sky.color = LinearColor(1.0f, 0.5f, 0.25f, 1.0f);
         sky.lowerHemisphereColor = LinearColor(0.2f, 0.2f, 0.2f, 1.0f);
     }
 
@@ -311,7 +319,9 @@ TEST(BakeScene_RoundTripIsExactAndDeterministic) {
         CHECK(loaded.origin == scene.origin);
         REQUIRE(loaded.meshes.Size() == 2 && loaded.instances.Size() == 3);
         CHECK(loaded.meshes[0].positions[3] == Vec3(3.0f, 6.0f, -3.0f));
-        CHECK(loaded.meshes[0].sections[1] == (BakeMeshSection{3, 1, 1}));
+        CHECK(loaded.meshes[0].sections[1] == (BakeMeshSection{3, 1}));
+        REQUIRE(loaded.instanceMaterials.Size() == 5);
+        CHECK(loaded.instanceMaterials[3] == 1 && loaded.instanceMaterials[4] == 0);
         CHECK(loaded.meshes[1].lightmapUvs.Size() == 0 && loaded.meshes[1].colors.Size() == 0);
         CHECK(loaded.instances[2] == scene.instances[2]);
         CHECK(loaded.allocations[1] == (BakeAllocation{2, 64, 1}));
@@ -327,6 +337,7 @@ TEST(BakeScene_RoundTripIsExactAndDeterministic) {
             CHECK(loaded.lights[0].iesProfile.Value().values[5] == 0.6f);
             CHECK(loaded.sky.Value().faces[23] == LinearColor(23.0f, 1.0f, 0.0f, 1.0f));
             CHECK(!loaded.sky.Value().lowerHemisphereIsBlack);
+            CHECK(loaded.sky.Value().color == LinearColor(1.0f, 0.5f, 0.25f, 1.0f));
         }
 
         CHECK(loaded.importanceVolumes[0].shape.kind == VolumeShapeKind::Box);
@@ -525,8 +536,9 @@ TEST(BakeScene_WriteRejectsInvalidScene) {
     CHECK(rejected([](BakeScene& value) noexcept { value.instances[1].allocation = 0; }));
     CHECK(rejected([](BakeScene& value) noexcept { value.allocations[1].instance = 1; }));
     CHECK(rejected([](BakeScene& value) noexcept { value.meshes[0].indices[0] = 4; }));
-    CHECK(
-        rejected([](BakeScene& value) noexcept { value.meshes[0].sections[1].materialCombo = 2; }));
+    CHECK(rejected([](BakeScene& value) noexcept { value.instanceMaterials[1] = 2; }));
+    CHECK(rejected([](BakeScene& value) noexcept { value.instances[2].firstMaterial = 2; }));
+    CHECK(rejected([](BakeScene& value) noexcept { (void)value.instanceMaterials.TryPopBack(); }));
     CHECK(
         rejected([](BakeScene& value) noexcept { value.meshes[0].sections[1].triangleCount = 2; }));
     CHECK(rejected([](BakeScene& value) noexcept { (void)value.meshes[0].normals.TryPopBack(); }));
@@ -558,10 +570,10 @@ TEST(BakeScene_DiagnosticCodesMatchTable) {
     CHECK(static_cast<uint16>(IgnisDiagnosticCode::LodLightmapUvMismatch) == 9);
     CHECK(static_cast<uint16>(IgnisDiagnosticCode::SettingOutOfRange) == 26);
     CHECK(static_cast<uint16>(IgnisDiagnosticCode::VolumeShapeMissing) == 28);
-    CHECK(static_cast<uint16>(IgnisDiagnosticCode::LightmapSettingAdjusted) ==
+    CHECK(static_cast<uint16>(IgnisDiagnosticCode::MeshSourceUnavailable) ==
           IgnisDiagnosticCodeMax);
-    CHECK(!IsKnownIgnisDiagnosticCode(0) && IsKnownIgnisDiagnosticCode(31) &&
-          !IsKnownIgnisDiagnosticCode(32));
+    CHECK(!IsKnownIgnisDiagnosticCode(0) && IsKnownIgnisDiagnosticCode(32) &&
+          !IsKnownIgnisDiagnosticCode(33));
 }
 
 } // namespace rocks::test::bake_scene_tests_file

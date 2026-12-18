@@ -49,7 +49,7 @@ bool LengthMatches(usize length, usize vertices, bool mayBeEmpty) noexcept {
     return length == vertices || (mayBeEmpty && length == 0);
 }
 
-Result<void> ValidateMesh(const BakeMesh& mesh, usize comboCount) noexcept {
+Result<void> ValidateMesh(const BakeMesh& mesh) noexcept {
     const usize vertices = mesh.positions.Size();
     if (!LengthMatches(mesh.normals.Size(), vertices, false) ||
         !LengthMatches(mesh.tangents.Size(), vertices, false) ||
@@ -67,7 +67,7 @@ Result<void> ValidateMesh(const BakeMesh& mesh, usize comboCount) noexcept {
 
     const uint64 triangles = mesh.indices.Size() / 3;
     for (const BakeMeshSection& section : mesh.sections) {
-        if (section.materialCombo >= comboCount || section.firstIndex % 3 != 0) {
+        if (section.firstIndex % 3 != 0) {
             return Invalid();
         }
 
@@ -137,15 +137,15 @@ Result<void> ValidateBakeScene(const BakeScene& scene) noexcept {
             return bake_scene_validate::Invalid();
         }
 
-        if (auto mesh =
-                bake_scene_validate::ValidateMesh(scene.meshes[index], scene.materialCombos.Size());
-            !mesh) {
+        if (auto mesh = bake_scene_validate::ValidateMesh(scene.meshes[index]); !mesh) {
             return mesh;
         }
     }
 
     const usize instanceCount = scene.instances.Size();
     const usize allocationCount = scene.allocations.Size();
+    // 인스턴스 section 머티리얼은 인스턴스 순서대로 빈틈없이 잇는다.
+    uint64 nextMaterial = 0;
     for (usize index = 0; index < instanceCount; ++index) {
         const BakeInstance& instance = scene.instances[index];
         if (index > 0 && !bake_scene_validate::InstanceLess(scene.instances[index - 1], instance)) {
@@ -153,14 +153,27 @@ Result<void> ValidateBakeScene(const BakeScene& scene) noexcept {
         }
 
         if (instance.mesh >= scene.meshes.Size() ||
-            (instance.flags & ~BakeInstanceKnownFlags) != 0) {
+            (instance.flags & ~BakeInstanceKnownFlags) != 0 ||
+            instance.firstMaterial != nextMaterial) {
             return bake_scene_validate::Invalid();
         }
+
+        nextMaterial += scene.meshes[instance.mesh].sections.Size();
 
         // 인스턴스가 가리키는 할당은 그 인스턴스를 가리킨다.
         if (instance.allocation != BakeNoAllocation &&
             (instance.allocation >= allocationCount ||
              scene.allocations[instance.allocation].instance != index)) {
+            return bake_scene_validate::Invalid();
+        }
+    }
+
+    if (nextMaterial != scene.instanceMaterials.Size()) {
+        return bake_scene_validate::Invalid();
+    }
+
+    for (const uint32 combo : scene.instanceMaterials) {
+        if (combo >= scene.materialCombos.Size()) {
             return bake_scene_validate::Invalid();
         }
     }

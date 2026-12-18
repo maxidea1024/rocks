@@ -42,10 +42,11 @@ enum class IgnisDiagnosticCode : uint16 {
     MultipleSkyLights = 29,
     ReferencedTextureMissing = 30,
     LightmapSettingAdjusted = 31,
+    MeshSourceUnavailable = 32,
 };
 
 // 가장 큰 진단 번호다(4.6절 테이블의 끝).
-inline constexpr uint16 IgnisDiagnosticCodeMax = 31;
+inline constexpr uint16 IgnisDiagnosticCodeMax = 32;
 
 // value가 정해진 진단 번호(1–IgnisDiagnosticCodeMax)인지다.
 constexpr bool IsKnownIgnisDiagnosticCode(uint16 value) noexcept {

@@ -23,6 +23,8 @@ struct BakeSky {
     Array<LinearColor> faces;
     bool lowerHemisphereIsBlack = true;
     LinearColor lowerHemisphereColor = LinearColor::Black();
+    // 광원 색이다(선형 — UE GPU Lightmass는 색 × 세기를 cube에 곱한다, Scene.cpp:625).
+    LinearColor color = LinearColor::White();
     float intensity = 1.0f;
     float indirectLightingIntensity = 1.0f;
 };

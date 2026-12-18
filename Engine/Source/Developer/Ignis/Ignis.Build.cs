@@ -1,0 +1,27 @@
+using Rocks.Build;
+using Rocks.Build.Rules;
+
+// Ignis module (Docs/Design/Ignis section 3.2): the editor side of the Ignis static lighting baker. Stage IG3d adds the bake scene
+// extraction (section 14.8.4): it walks the World, opens mesh and texture sources in the editor package set, builds the bake LODs and
+// produces the BakeScene, the per level target tables and the bake diagnostics. Later stages add the material bake, the worker launch,
+// the publish step and the bake-lighting commandlet.
+public sealed class Ignis : EngineModuleRules
+{
+    protected override string Group => "Developer";
+
+    protected override string ModuleName => "Ignis";
+
+    protected override UnityMode Unity => UnityMode.On;
+
+    // IgnisCore: the BakeScene types and the diagnostic codes. StaticLighting: the bake keys. StaticLightingTypes: the bake settings.
+    // World: the EntityRef of a diagnostic and the World the extraction reads. AssetDatabase: the editor package set the sources open
+    // from. Core: containers and results. ObjectRuntime: asset ids and handles. Task: the scheduler the options carry.
+    protected override string[] PublicDependencies =>
+        ["Core", "ObjectRuntime", "IgnisCore", "StaticLighting", "StaticLightingTypes", "World", "AssetDatabase", "Task"];
+
+    // StaticLightingWorld: MakeLightBakeKey. WorldIntegration: the static mesh components. Mesh and MeshTools: the static mesh asset, the
+    // bake LOD build, the lightmap restrictions, the UV check and the shared LOD comparison. AssetRuntime: the mesh package bulk.
+    // Material: the engine default surface material that stands in for an empty slot.
+    protected override string[] PrivateDependencies =>
+        ["StaticLightingWorld", "WorldIntegration", "Mesh", "MeshSource", "MeshTools", "AssetRuntime", "Material"];
+}

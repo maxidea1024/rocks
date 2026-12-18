@@ -9,11 +9,11 @@
 
 namespace rocks {
 
-// 메시 section이다: 삼각형 범위와 머티리얼 조합 번호(BakeScene::materialCombos의 번호)다.
+// 메시 section이다: 삼각형 범위다. 머티리얼은 인스턴스마다 다르므로(컴포넌트 override) 인스턴스가
+// 담는다(BakeInstance::firstMaterial).
 struct BakeMeshSection {
     uint32 firstIndex = 0;
     uint32 triangleCount = 0;
-    uint32 materialCombo = 0;
 
     friend constexpr bool operator==(const BakeMeshSection&,
                                      const BakeMeshSection&) noexcept = default;

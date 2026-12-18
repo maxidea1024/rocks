@@ -48,6 +48,9 @@ struct BakeInstance {
     uint32 mesh = 0;
     // 쿠킹 LOD 번호다.
     uint32 lod = 0;
+    // BakeScene::instanceMaterials 안 이 인스턴스 몫의 시작이다. 메시 section마다 머티리얼 조합
+    // 번호 하나(section 순서)이고, 인스턴스 순서대로 빈틈없이 잇는다.
+    uint32 firstMaterial = 0;
     // 장면 원점 기준 지역 → world 변환이다.
     BakeTransform localToWorld;
     // BakeInstanceFlags bit 합이다.

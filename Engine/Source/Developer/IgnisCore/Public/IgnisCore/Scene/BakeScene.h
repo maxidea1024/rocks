@@ -37,9 +37,9 @@ namespace rocks {
 // 스레드: 값 형이다. 여러 스레드가 읽기만 하면 안전하다.
 struct BakeScene {
     explicit BakeScene(Allocator& allocator) noexcept
-        : meshes(allocator), instances(allocator), allocations(allocator),
-          materialCombos(allocator), lights(allocator), importanceVolumes(allocator),
-          densityVolumes(allocator), portals(allocator) {
+        : meshes(allocator), instances(allocator), instanceMaterials(allocator),
+          allocations(allocator), materialCombos(allocator), lights(allocator),
+          importanceVolumes(allocator), densityVolumes(allocator), portals(allocator) {
     }
 
     BakeSceneSettings settings;
@@ -47,6 +47,7 @@ struct BakeScene {
     Vec3d origin;
     Array<BakeMesh> meshes;
     Array<BakeInstance> instances;
+    Array<uint32> instanceMaterials;
     Array<BakeAllocation> allocations;
     Array<BakeMaterialCombo> materialCombos;
     Array<BakeLight> lights;

@@ -1,0 +1,1131 @@
+// 굽기 장면 추출 시험이다(Docs/Design/Ignis 14.8.7절 IG3d): Cornell box 기본 장면의 개수·원점·키·
+// 변환·대상 Level 테이블, 결정성(두 번·만드는 순서·seed), 포함 규칙(이동성·ForceSurface·숨김·그림자
+// 플래그·광원 조건), 광원 종류별 값 복사, 진단 양성·음성(라이트맵·설정·하늘·볼륨·광원 함수·메시
+// 원본), LOD, 부분 굽기, 거울 변환, half UV, 연 패키지 닫기. 텍스처 풀기(하늘 cube·IES)는 IG3d3,
+// ISM·지형은 IG3e 시험이다.
+#include "../../AssetDatabase/Tests/EditorPackageSetTestSupport.h"
+#include "IgnisTestScenes.h"
+
+#include <AssetDatabase/AssetDatabaseLock.h>
+#include <Base/InitializerList.h>
+#include <Core/Math/Float16.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Ignis/BakeExtractOptions.h>
+#include <Ignis/BakeExtractResult.h>
+#include <Ignis/BakeSceneExtract.h>
+#include <IgnisCore/Scene/BakeSceneFile.h>
+#include <Meta/GeneratedType.h>
+#include <Object/PathTarget.h>
+#include <Object/PropertyPath.h>
+#include <StaticLightingTypes/LightBakeWorldSettingsField.h>
+#include <StaticLightingWorld/ComponentLightBakeKey.h>
+#include <TestSupport/Test.h>
+#include <World/Actor.generated.h>
+#include <World/LightBake/LightBakeImportanceVolumeComponent.generated.h>
+#include <World/LightBake/LightBakeImportanceVolumeComponent.h>
+#include <World/Lights/LightComponent.h>
+#include <World/Lights/LocalLightComponent.h>
+#include <World/Lights/SkyLightComponent.h>
+#include <World/Lights/SpotLightComponent.h>
+#include <World/World.h>
+#include <World/WorldSettings.h>
+#include <WorldIntegration/Components/StaticMeshComponent.generated.h>
+#include <WorldIntegration/WorldIntegrationTypes.h>
+#include <stdio.h>
+
+using namespace rocks;
+namespace bake_scene_extract_tests_file {
+
+using namespace rocks::editor_set_test;
+using namespace rocks::ignis_test;
+
+namespace {
+
+constexpr uint64 Seed = 0x5eed;
+constexpr uint64 OtherSeed = 0x5eee;
+constexpr CornellBoxMaterials Materials{AssetId{Guid{0x4d41540000000000ull, 1}},
+                                        AssetId{Guid{0x4d41540000000000ull, 2}},
+                                        AssetId{Guid{0x4d41540000000000ull, 3}}};
+// 집합 색인에 없는 메시 id다.
+constexpr AssetId MissingMesh{Guid{0x4d495353494e4700ull, 1}};
+
+// Cornell box 기본 개수다(벽 다섯·블록 둘).
+constexpr usize CornellInstances = CornellWallCount + CornellBlockCount;
+
+// 벽 바깥 면까지의 X 가운데(cm)다 — 원점 = floor(center + 이 값).
+constexpr double BoundsCenterX = 5.0;
+
+// 라이트맵 해상도 시험 값이다(setter가 거부하는 값 — 저장 데이터처럼 Raw로 쓴다).
+constexpr int32 ZeroResolution = 0;
+constexpr int32 SmallResolution = 2;
+constexpr int32 NegativeResolution = -1;
+constexpr int32 HugeResolution = 5000;
+
+// 크기가 2의 거듭제곱이 아닌 packed 텍스처 크기다(IGN026).
+constexpr int32 BadTextureSize = 1000;
+
+// 광원 종류 시험 값이다.
+constexpr float SpotInner = 20.0f;
+constexpr float SpotOuter = 35.0f;
+constexpr float PointRadius = 700.0f;
+
+constexpr float Tolerance = 1.0e-3f;
+
+bool Near(float value, float expected, float tolerance = Tolerance) noexcept {
+    const bool same = math::Abs(value - expected) <= tolerance;
+    if (!same) {
+        printf("  value %.9g, expected %.9g\n", static_cast<double>(value),
+               static_cast<double>(expected));
+    }
+
+    return same;
+}
+
+bool NearVector(const Vec3& value, float x, float y, float z) noexcept {
+    return Near(value.x, x) && Near(value.y, y) && Near(value.z, z);
+}
+
+bool HasFlag(const BakeInstance& instance, BakeInstanceFlags flag) noexcept {
+    return (instance.flags & BakeInstanceFlagBit(flag)) != 0;
+}
+
+// 편집 World 하나다(끝에 Shutdown).
+struct TestWorld {
+    TestWorld(AssetEnv& env, uint64 context) noexcept {
+        WorldDesc desc;
+        desc.name = "IgnisExtract";
+        desc.kind = WorldKind::Editor;
+        desc.context = {0x49474e5857000000ull | context, 1};
+        desc.timeStep = {1.0 / 60.0, 0.25, 8};
+        auto made = UniquePtr<World>::TryMake(env.allocator, env.allocator, env.types, desc);
+        if (!made || !made.Value()->Initialize()) {
+            return;
+        }
+
+        world = Move(made.Value());
+        auto created = world->CreateLevel("CornellBox");
+        if (created) {
+            level = created.Value();
+        }
+    }
+
+    ~TestWorld() noexcept {
+        if (world.Get() != nullptr) {
+            CHECK(world->Shutdown().IsOk());
+        }
+    }
+
+    bool Ready() const noexcept {
+        return world.Get() != nullptr && !level.IsNull() && !world->WorldSettingsActor().IsNull();
+    }
+
+    UniquePtr<World> world;
+    ObjectHandle level;
+};
+
+// 시험 환경이다: 에셋·World 타입, 메모리 프로젝트(disk가 있으면 그 루트 — 저장 시험), 빈 hook
+// 테이블로 연 에디터 패키지 집합, 편집 World 하나.
+struct Fixture {
+    explicit Fixture(const TempProject* disk = nullptr) noexcept
+        : registered(RegisterWorldIntegrationTypes(env.modules).IsOk()),
+          project(env.allocator, disk != nullptr ? disk->Root() : StringView(MemoryRoot)),
+          hooks(env.allocator, env.types), set(env.allocator, SaveConfig(env, project, hooks)),
+          scene(env, 1) {
+        ready = env.Ready() && registered && project.ready && project.files.Ready() &&
+                project.Rebuild() && set.Initialize().IsOk() && scene.Ready();
+    }
+
+    World& GetWorld() noexcept {
+        return *scene.world;
+    }
+
+    // Cornell box 메시를 만들고 장면을 짓는다.
+    bool Build(const CornellBoxOptions& options = {}) noexcept {
+        auto made = MakeCornellBoxMesh(set, options.guidSeed);
+        if (!made) {
+            return false;
+        }
+
+        mesh = made.Value();
+        return BuildIn(scene, options);
+    }
+
+    bool BuildIn(TestWorld& target, const CornellBoxOptions& options) noexcept {
+        auto built = BuildCornellBox(*target.world, target.level, mesh, Materials, options);
+        if (!built) {
+            return false;
+        }
+
+        box = built.Value();
+        return true;
+    }
+
+    Result<void> Extract(BakeExtractResult& out, Span<const ObjectHandle> levels = {}) noexcept {
+        return ExtractIn(scene, out, levels);
+    }
+
+    Result<void> ExtractIn(TestWorld& target, BakeExtractResult& out,
+                           Span<const ObjectHandle> levels = {}) noexcept {
+        BakeExtractOptions options;
+        options.packages = &set;
+        options.buildLevels = levels;
+        return ExtractBakeScene(*target.world, options, out);
+    }
+
+    LightBakeKey KeyOf(ObjectHandle object) noexcept {
+        auto key = MakeLightBakeKey(GetWorld(), env.allocator, object);
+        return key ? key.Value() : LightBakeKey{};
+    }
+
+    LightBakeKey PartKey(CornellPart part) noexcept {
+        return KeyOf(box.meshes[static_cast<usize>(part)]);
+    }
+
+    template <class T, class Fn>
+    bool Edit(ObjectHandle object, Fn&& fn) noexcept {
+        return static_cast<bool>(GetWorld().With<T>(object, fn));
+    }
+
+    template <class Fn>
+    bool EditPart(CornellPart part, Fn&& fn) noexcept {
+        return Edit<StaticMeshComponent>(box.meshes[static_cast<usize>(part)], fn);
+    }
+
+    template <class Fn>
+    bool EditSettings(Fn&& fn) noexcept {
+        return static_cast<bool>(GetWorld().WithWorldSettings<WorldSettings>(fn));
+    }
+
+    // setter를 거치지 않는 int32 필드 쓰기다(저장 데이터처럼 setter 범위 밖 값을 만든다 — Raw
+    // 경로는 ReadOnly·setter·통지 없음).
+    bool RawWriteInt(CornellPart part, const char* field, int32 value) noexcept {
+        auto lease = env.types.Acquire(ObjectTypeIdOf<StaticMeshComponent>());
+        if (!lease) {
+            return false;
+        }
+
+        PropertyPathBuffer path;
+        if (!ParsePropertyPath(lease.Value(), field, path)) {
+            return false;
+        }
+
+        FieldValue written(env.allocator);
+        written.kind = ValueKind::Int32;
+        written.signedInteger = value;
+        World& world = GetWorld();
+        return EditPart(part, [&](StaticMeshComponent& component) noexcept {
+            return PathWrite(world.Objects(), world.Access(),
+                             PathTarget::Raw(component, lease.Value()), path.View(), written);
+        });
+    }
+
+    // 라이트맵 해상도 override를 setter 범위 밖 값으로 둔다.
+    bool OverrideResolution(CornellPart part, int32 resolution) noexcept {
+        return EditPart(part,
+                        [](StaticMeshComponent& component) noexcept {
+                            component.SetOverrideLightMapRes(true);
+                        }) &&
+               RawWriteInt(part, "overriddenLightMapRes", resolution);
+    }
+
+    AssetEnv env;
+    bool registered = false;
+    Project project;
+    AssetTypeHookTable hooks;
+    EditorPackageSet set;
+    TestWorld scene;
+    AssetId mesh;
+    CornellBoxScene box;
+    bool ready = false;
+};
+
+usize CountCode(const BakeExtractResult& result, IgnisDiagnosticCode code) noexcept {
+    usize count = 0;
+    for (const BakeDiagnostic& diagnostic : result.diagnostics) {
+        count += diagnostic.code == code ? 1 : 0;
+    }
+
+    return count;
+}
+
+const BakeDiagnostic* FindCode(const BakeExtractResult& result, IgnisDiagnosticCode code) noexcept {
+    for (const BakeDiagnostic& diagnostic : result.diagnostics) {
+        if (diagnostic.code == code) {
+            return &diagnostic;
+        }
+    }
+
+    return nullptr;
+}
+
+void PrintDiagnostics(const BakeExtractResult& result) noexcept {
+    for (const BakeDiagnostic& diagnostic : result.diagnostics) {
+        printf("  IGN%03u detail %llu\n", static_cast<unsigned>(diagnostic.code),
+               static_cast<unsigned long long>(diagnostic.detail));
+    }
+}
+
+const BakeInstance* FindInstance(const BakeExtractResult& result, const LightBakeKey& key,
+                                 uint32 lod = 0) noexcept {
+    for (const BakeInstance& instance : result.scene.instances) {
+        if (instance.key == key && instance.lod == lod) {
+            return &instance;
+        }
+    }
+
+    return nullptr;
+}
+
+usize InstanceCount(const BakeExtractResult& result, const LightBakeKey& key) noexcept {
+    usize count = 0;
+    for (const BakeInstance& instance : result.scene.instances) {
+        count += instance.key == key ? 1 : 0;
+    }
+
+    return count;
+}
+
+// 인스턴스의 할당 해상도다(없으면 0).
+uint32 ResolutionOf(const BakeExtractResult& result, const BakeInstance& instance) noexcept {
+    if (instance.allocation == BakeNoAllocation) {
+        return 0;
+    }
+
+    return result.scene.allocations[instance.allocation].resolution;
+}
+
+// 인스턴스의 첫 머티리얼 조합 에셋이다.
+AssetId FirstMaterialOf(const BakeExtractResult& result, const BakeInstance& instance) noexcept {
+    const uint32 combo = result.scene.instanceMaterials[instance.firstMaterial];
+    return result.scene.materialCombos[combo].material;
+}
+
+ContentHash RevisionOf(const BakeExtractResult& result) noexcept {
+    auto revision = BakeSceneRevision(result.scene);
+    CHECK(static_cast<bool>(revision));
+    return revision ? revision.Value() : ContentHash{};
+}
+
+} // namespace
+
+// 14.8.7절 IG3d: 기본 장면은 인스턴스 7·할당 7(벽 128·블록 64)·rect 광원 1·메시 1·조합 3·중요도
+// 볼륨 1·진단 0이다. 원점 = floor(center + (5, 0, 0)), 키 = MakeLightBakeKey, 변환은 원점 기준이다.
+TEST(BakeSceneExtract_CornellBoxDefaultScene) {
+    for (const Vec3d center :
+         {Vec3d(0.0, 0.0, 0.0), Vec3d(0.5, 0.0, 0.0), Vec3d(100.25, -50.5, 30.0)}) {
+        Fixture fixture;
+        REQUIRE(fixture.ready);
+        CornellBoxOptions options;
+        options.center = center;
+        options.guidSeed = Seed;
+        REQUIRE(fixture.Build(options));
+        BakeExtractResult result;
+        REQUIRE(fixture.Extract(result).IsOk());
+        PrintDiagnostics(result);
+        CHECK(result.status == BakeExtractStatus::Ok);
+        CHECK(result.diagnostics.IsEmpty());
+        const BakeScene& scene = result.scene;
+        CHECK(scene.instances.Size() == CornellInstances);
+        CHECK(scene.allocations.Size() == CornellInstances);
+        CHECK(scene.lights.Size() == 1);
+        CHECK(scene.meshes.Size() == 1);
+        CHECK(scene.materialCombos.Size() == 3);
+        CHECK(scene.importanceVolumes.Size() == 1);
+        CHECK(scene.densityVolumes.IsEmpty());
+        CHECK(scene.portals.IsEmpty());
+        CHECK(!scene.sky);
+        const Vec3d origin(math::Floor(center.x + BoundsCenterX), math::Floor(center.y),
+                           math::Floor(center.z));
+        CHECK(scene.origin == origin);
+        REQUIRE(!scene.meshes.IsEmpty());
+        CHECK(scene.meshes[0].asset == fixture.mesh);
+        CHECK(scene.meshes[0].lod == 0);
+        CHECK(!scene.meshes[0].lightmapUvs.IsEmpty());
+
+        // 면마다 키·해상도·머티리얼·변환이다.
+        for (usize index = 0; index < CornellInstances; ++index) {
+            const CornellPart part = static_cast<CornellPart>(index);
+            const BakeInstance* instance = FindInstance(result, fixture.PartKey(part));
+            REQUIRE(instance != nullptr);
+            CHECK(instance->mesh == 0);
+            CHECK(HasFlag(*instance, BakeInstanceFlags::CastShadow));
+            CHECK(!HasFlag(*instance, BakeInstanceFlags::NegativeDeterminant));
+            const bool block = part == CornellPart::ShortBlock || part == CornellPart::TallBlock;
+            CHECK(ResolutionOf(result, *instance) ==
+                  static_cast<uint32>(block ? CornellBlockResolution : CornellWallResolution));
+            CHECK(result.scene.allocations[instance->allocation].lightmapUvChannel == 1);
+            CHECK(FirstMaterialOf(result, *instance) ==
+                  ignis_test::detail::CornellPartMaterial(part, Materials));
+            const Transform expected = ignis_test::detail::CornellPartTransform(part, center);
+            const Vec3d offset = expected.translation - origin;
+            CHECK(NearVector(instance->localToWorld.translation, static_cast<float>(offset.x),
+                             static_cast<float>(offset.y), static_cast<float>(offset.z)));
+        }
+
+        // 바닥은 회전 없이 (565, 575, 10)으로 늘인 단위 정육면체다.
+        const BakeInstance* floor = FindInstance(result, fixture.PartKey(CornellPart::Floor));
+        REQUIRE(floor != nullptr);
+        CHECK(NearVector(floor->localToWorld.axisX, 565.0f, 0.0f, 0.0f));
+        CHECK(NearVector(floor->localToWorld.axisY, 0.0f, 575.0f, 0.0f));
+        CHECK(NearVector(floor->localToWorld.axisZ, 0.0f, 0.0f, 10.0f));
+
+        // 광원은 천장 바로 아래에서 −Z를 본다.
+        REQUIRE(scene.lights.Size() == 1);
+        const BakeLight& light = scene.lights[0];
+        CHECK(light.key == fixture.KeyOf(fixture.box.light));
+        CHECK(light.type == BakeLightType::Rect);
+        CHECK(light.mobility == BakeLightMobility::Static);
+        CHECK(light.castShadow);
+        CHECK(NearVector(light.direction, 0.0f, 0.0f, -1.0f));
+        const Vec3d lightAt =
+            center + Vec3d(0.0, 0.0, CornellInner * 0.5 - CornellLightDrop) - origin;
+        CHECK(NearVector(light.position, static_cast<float>(lightAt.x),
+                         static_cast<float>(lightAt.y), static_cast<float>(lightAt.z)));
+        CHECK(Near(light.sourceWidth, CornellLightWidth));
+        CHECK(Near(light.sourceHeight, CornellLightHeight));
+        CHECK(scene.importanceVolumes[0].key == fixture.KeyOf(fixture.box.volume));
+
+        // 대상 Level 테이블은 인스턴스·광원·볼륨과 같은 길이이고 모두 그 Level(패키지 없는
+        // Level)이다.
+        CHECK(result.instanceLevels.Size() == scene.instances.Size());
+        CHECK(result.lightLevels.Size() == scene.lights.Size());
+        CHECK(result.volumeLevels.Size() ==
+              scene.importanceVolumes.Size() + scene.densityVolumes.Size());
+        for (const BakeTargetLevel& level : result.instanceLevels) {
+            CHECK(level == BakeTargetLevel{});
+        }
+
+        // 쓰기가 추출 결과를 그대로 받는다(정렬·번호 규칙).
+        CHECK(static_cast<bool>(BakeSceneRevision(scene)));
+    }
+}
+
+// 14.8.7절: 같은 World 두 번, 같은 seed로 다른 순서로 만든 장면은 revision이 같고 seed가 다르면
+// 다르다.
+TEST(BakeSceneExtract_Deterministic) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    CornellBoxOptions options;
+    options.guidSeed = Seed;
+    REQUIRE(fixture.Build(options));
+    BakeExtractResult first;
+    BakeExtractResult second;
+    REQUIRE(fixture.Extract(first).IsOk());
+    REQUIRE(fixture.Extract(second).IsOk());
+    const ContentHash revision = RevisionOf(first);
+    CHECK(RevisionOf(second) == revision);
+
+    TestWorld reversed(fixture.env, 2);
+    REQUIRE(reversed.Ready());
+    options.reverseOrder = true;
+    REQUIRE(fixture.BuildIn(reversed, options));
+    BakeExtractResult other;
+    REQUIRE(fixture.ExtractIn(reversed, other).IsOk());
+    CHECK(RevisionOf(other) == revision);
+
+    TestWorld reseeded(fixture.env, 3);
+    REQUIRE(reseeded.Ready());
+    options.reverseOrder = false;
+    options.guidSeed = OtherSeed;
+    REQUIRE(fixture.BuildIn(reseeded, options));
+    BakeExtractResult different;
+    REQUIRE(fixture.ExtractIn(reseeded, different).IsOk());
+    CHECK(different.status == BakeExtractStatus::Ok);
+    CHECK(!(RevisionOf(different) == revision));
+}
+
+// 14.8.7절 포함 규칙: 블록 Movable은 빠지고, ForceSurface면 들어가며, 숨긴 벽은 빠진다. 그림자
+// 끄기는 CastShadow 플래그를 지운다.
+TEST(BakeSceneExtract_MeshInclusionRules) {
+    {
+        Fixture fixture;
+        REQUIRE(fixture.ready);
+        CornellBoxOptions options;
+        options.blockMobility = ComponentMobility::Movable;
+        REQUIRE(fixture.Build(options));
+        BakeExtractResult result;
+        REQUIRE(fixture.Extract(result).IsOk());
+        CHECK(result.scene.instances.Size() == CornellWallCount);
+        CHECK(FindInstance(result, fixture.PartKey(CornellPart::ShortBlock)) == nullptr);
+
+        for (const CornellPart block : {CornellPart::ShortBlock, CornellPart::TallBlock}) {
+            REQUIRE(fixture.EditPart(block, [](StaticMeshComponent& component) noexcept {
+                component.SetLightmapType(LightmapType::ForceSurface);
+            }));
+        }
+
+        BakeExtractResult forced;
+        REQUIRE(fixture.Extract(forced).IsOk());
+        CHECK(forced.scene.instances.Size() == CornellInstances);
+        CHECK(forced.scene.allocations.Size() == CornellInstances);
+    }
+
+    {
+        Fixture fixture;
+        REQUIRE(fixture.ready);
+        REQUIRE(fixture.Build());
+        REQUIRE(fixture.EditPart(CornellPart::Back, [](StaticMeshComponent& component) noexcept {
+            component.SetVisibility(false);
+        }));
+        REQUIRE(fixture.EditPart(CornellPart::Left, [](StaticMeshComponent& component) noexcept {
+            component.SetCastStaticShadow(false);
+        }));
+        REQUIRE(fixture.EditPart(CornellPart::Right, [](StaticMeshComponent& component) noexcept {
+            component.SetCastShadow(false);
+        }));
+        BakeExtractResult result;
+        REQUIRE(fixture.Extract(result).IsOk());
+        CHECK(result.scene.instances.Size() == CornellInstances - 1);
+        CHECK(FindInstance(result, fixture.PartKey(CornellPart::Back)) == nullptr);
+        const BakeInstance* left = FindInstance(result, fixture.PartKey(CornellPart::Left));
+        const BakeInstance* right = FindInstance(result, fixture.PartKey(CornellPart::Right));
+        const BakeInstance* floor = FindInstance(result, fixture.PartKey(CornellPart::Floor));
+        REQUIRE(left != nullptr);
+        REQUIRE(right != nullptr);
+        REQUIRE(floor != nullptr);
+        CHECK(!HasFlag(*left, BakeInstanceFlags::CastShadow));
+        CHECK(!HasFlag(*right, BakeInstanceFlags::CastShadow));
+        CHECK(HasFlag(*floor, BakeInstanceFlags::CastShadow));
+    }
+}
+
+// 14.8.7절 포함 규칙: Movable·세기 0·affectsWorld 거짓 광원은 빠지고(광원·하늘이 없어 IGN001),
+// Stationary는 들어가며, castStaticShadows 거짓이면 castShadow가 거짓이다.
+TEST(BakeSceneExtract_LightInclusionRules) {
+    enum class Change : uint8 {
+        Movable,
+        ZeroIntensity,
+        NotAffectingWorld
+    };
+    for (const Change change :
+         {Change::Movable, Change::ZeroIntensity, Change::NotAffectingWorld}) {
+        Fixture fixture;
+        REQUIRE(fixture.ready);
+        CornellBoxOptions options;
+        options.lightMobility =
+            change == Change::Movable ? ComponentMobility::Movable : ComponentMobility::Static;
+        REQUIRE(fixture.Build(options));
+        REQUIRE(fixture.Edit<LightComponentBase>(
+            fixture.box.light, [&](LightComponentBase& light) noexcept -> Result<void> {
+                if (change == Change::ZeroIntensity) {
+                    return light.SetIntensity(0.0f);
+                }
+
+                if (change == Change::NotAffectingWorld) {
+                    return light.SetAffectsWorld(false);
+                }
+
+                return Result<void>::Success();
+            }));
+        BakeExtractResult result;
+        REQUIRE(fixture.Extract(result).IsOk());
+        CHECK(result.scene.lights.IsEmpty());
+        CHECK(CountCode(result, IgnisDiagnosticCode::NothingToBake) == 1);
+        CHECK(result.status == BakeExtractStatus::Ok);
+    }
+
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    CornellBoxOptions options;
+    options.lightMobility = ComponentMobility::Stationary;
+    REQUIRE(fixture.Build(options));
+    REQUIRE(
+        fixture.Edit<LightComponentBase>(fixture.box.light, [](LightComponentBase& light) noexcept {
+            return light.SetCastStaticShadows(false);
+        }));
+    BakeExtractResult result;
+    REQUIRE(fixture.Extract(result).IsOk());
+    REQUIRE(result.scene.lights.Size() == 1);
+    CHECK(result.scene.lights[0].mobility == BakeLightMobility::Stationary);
+    CHECK(!result.scene.lights[0].castShadow);
+    CHECK(result.diagnostics.IsEmpty());
+}
+
+// 14.8.7절: point·spot·directional·rect마다 위치·방향(원점 기준)·각·크기·감쇠 칸이 컴포넌트 값과
+// 같다. spot이 point로 잘못 갈리지 않는다.
+TEST(BakeSceneExtract_LightKindValues) {
+    for (const BakeLightType type : {BakeLightType::Point, BakeLightType::Spot,
+                                     BakeLightType::Directional, BakeLightType::Rect}) {
+        Fixture fixture;
+        REQUIRE(fixture.ready);
+        CornellBoxOptions options;
+        options.light = type;
+        REQUIRE(fixture.Build(options));
+        if (type == BakeLightType::Point || type == BakeLightType::Spot) {
+            REQUIRE(fixture.Edit<LocalLightComponent>(
+                fixture.box.light, [](LocalLightComponent& light) noexcept {
+                    return light.SetAttenuationRadius(PointRadius);
+                }));
+        }
+
+        if (type == BakeLightType::Spot) {
+            REQUIRE(fixture.Edit<SpotLightComponent>(
+                fixture.box.light, [](SpotLightComponent& light) noexcept -> Result<void> {
+                    if (auto outer = light.SetOuterConeAngle(SpotOuter); !outer) {
+                        return outer;
+                    }
+
+                    return light.SetInnerConeAngle(SpotInner);
+                }));
+        }
+
+        BakeExtractResult result;
+        REQUIRE(fixture.Extract(result).IsOk());
+        REQUIRE(result.scene.lights.Size() == 1);
+        const BakeLight& light = result.scene.lights[0];
+        CHECK(light.type == type);
+        const Vec3d origin = result.scene.origin;
+        switch (type) {
+        case BakeLightType::Point:
+        case BakeLightType::Spot:
+        case BakeLightType::Rect: {
+            const Vec3d at = Vec3d(0.0, 0.0, CornellInner * 0.5 - CornellLightDrop) - origin;
+            CHECK(NearVector(light.position, static_cast<float>(at.x), static_cast<float>(at.y),
+                             static_cast<float>(at.z)));
+            CHECK(NearVector(light.direction, 0.0f, 0.0f, -1.0f));
+            break;
+        }
+        case BakeLightType::Directional: {
+            const double pitch = CornellSunPitch * math::Pi<double> / 180.0;
+            CHECK(NearVector(light.direction, static_cast<float>(math::Cos(pitch)), 0.0f,
+                             static_cast<float>(math::Sin(pitch))));
+            break;
+        }
+        }
+
+        if (type == BakeLightType::Point || type == BakeLightType::Spot) {
+            CHECK(Near(light.attenuationRadius, PointRadius));
+        }
+
+        if (type == BakeLightType::Spot) {
+            CHECK(Near(light.innerConeAngle, SpotInner));
+            CHECK(Near(light.outerConeAngle, SpotOuter));
+        }
+
+        if (type == BakeLightType::Rect) {
+            CHECK(Near(light.sourceWidth, CornellLightWidth));
+            CHECK(Near(light.sourceHeight, CornellLightHeight));
+        }
+    }
+}
+
+// 14.8.7절 라이트맵 진단: UV 채널 없음 IGN002 detail 2, override 0 IGN002 detail 1(할당 없음),
+// override 2 IGN015, override −1·5000 IGN004(Blocked), ForceVolumetric + 5000은 진단 없음.
+TEST(BakeSceneExtract_LightmapResolutionDiagnostics) {
+    struct Case {
+        int32 resolution;
+        IgnisDiagnosticCode code;
+        uint64 detail;
+        bool allocated;
+        BakeExtractStatus status;
+    };
+
+    const Case cases[] = {
+        {ZeroResolution, IgnisDiagnosticCode::LightmapUvMissing, 1, false, BakeExtractStatus::Ok},
+        {SmallResolution, IgnisDiagnosticCode::LightmapResolutionTooSmall,
+         static_cast<uint64>(SmallResolution), true, BakeExtractStatus::Ok},
+        {NegativeResolution, IgnisDiagnosticCode::LightmapResolutionOutOfRange,
+         static_cast<uint64>(static_cast<int64>(NegativeResolution)), false,
+         BakeExtractStatus::Blocked},
+        {HugeResolution, IgnisDiagnosticCode::LightmapResolutionOutOfRange,
+         static_cast<uint64>(HugeResolution), false, BakeExtractStatus::Blocked},
+    };
+
+    for (const Case& item : cases) {
+        Fixture fixture;
+        REQUIRE(fixture.ready);
+        REQUIRE(fixture.Build());
+        REQUIRE(fixture.OverrideResolution(CornellPart::Floor, item.resolution));
+        BakeExtractResult result;
+        REQUIRE(fixture.Extract(result).IsOk());
+        PrintDiagnostics(result);
+        CHECK(result.status == item.status);
+        REQUIRE(result.diagnostics.Size() == 1);
+        const BakeDiagnostic& diagnostic = result.diagnostics[0];
+        CHECK(diagnostic.code == item.code);
+        CHECK(diagnostic.detail == item.detail);
+        CHECK(diagnostic.objectKey == fixture.PartKey(CornellPart::Floor));
+        if (item.status == BakeExtractStatus::Ok) {
+            const BakeInstance* floor = FindInstance(result, fixture.PartKey(CornellPart::Floor));
+            REQUIRE(floor != nullptr);
+            CHECK((floor->allocation != BakeNoAllocation) == item.allocated);
+            CHECK(result.scene.allocations.Size() ==
+                  (item.allocated ? CornellInstances : CornellInstances - 1));
+        }
+    }
+
+    // 볼륨 라이트맵 강제면 해상도를 보지 않는다.
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    REQUIRE(fixture.Build());
+    REQUIRE(fixture.OverrideResolution(CornellPart::Floor, HugeResolution));
+    REQUIRE(fixture.EditPart(CornellPart::Floor, [](StaticMeshComponent& component) noexcept {
+        component.SetLightmapType(LightmapType::ForceVolumetric);
+    }));
+    BakeExtractResult result;
+    REQUIRE(fixture.Extract(result).IsOk());
+    CHECK(result.status == BakeExtractStatus::Ok);
+    CHECK(result.diagnostics.IsEmpty());
+    CHECK(result.scene.allocations.Size() == CornellInstances - 1);
+    const BakeInstance* floor = FindInstance(result, fixture.PartKey(CornellPart::Floor));
+    REQUIRE(floor != nullptr);
+    CHECK(floor->allocation == BakeNoAllocation);
+    CHECK(HasFlag(*floor, BakeInstanceFlags::ForceVolumetric));
+}
+
+// 14.8.7절 라이트맵 UV 진단: UV 채널이 없는 메시는 컴포넌트마다 IGN002 detail 2(할당 없음), 겹친
+// 라이트맵 UV는 (메시, LOD)마다 IGN003 하나, 좌표 번호 3인 UV 1채널 메시는 IGN031 detail 1과 채널
+// 0 굽기다.
+TEST(BakeSceneExtract_LightmapUvDiagnostics) {
+    {
+        Fixture fixture;
+        REQUIRE(fixture.ready);
+        BakeTestMeshSpec spec;
+        spec.uvs = BakeTestUvs::None;
+        spec.generateLightmapUvs = false;
+        spec.lightMapCoordinateIndex = 0;
+        auto made = MakeBakeTestMesh(fixture.set, Seed, spec);
+        REQUIRE(static_cast<bool>(made));
+        fixture.mesh = made.Value();
+        REQUIRE(fixture.BuildIn(fixture.scene, CornellBoxOptions{}));
+        BakeExtractResult result;
+        REQUIRE(fixture.Extract(result).IsOk());
+        PrintDiagnostics(result);
+        CHECK(CountCode(result, IgnisDiagnosticCode::LightmapUvMissing) == CornellInstances);
+        const BakeDiagnostic* missing = FindCode(result, IgnisDiagnosticCode::LightmapUvMissing);
+        REQUIRE(missing != nullptr);
+        CHECK(missing->detail == 2);
+        CHECK(result.scene.instances.Size() == CornellInstances);
+        CHECK(result.scene.allocations.IsEmpty());
+    }
+
+    {
+        Fixture fixture;
+        REQUIRE(fixture.ready);
+        BakeTestMeshSpec spec;
+        spec.generateLightmapUvs = false;
+        spec.lightMapCoordinateIndex = 0;
+        auto made = MakeBakeTestMesh(fixture.set, Seed, spec);
+        REQUIRE(static_cast<bool>(made));
+        fixture.mesh = made.Value();
+        REQUIRE(fixture.BuildIn(fixture.scene, CornellBoxOptions{}));
+        BakeExtractResult result;
+        REQUIRE(fixture.Extract(result).IsOk());
+        PrintDiagnostics(result);
+        CHECK(result.status == BakeExtractStatus::Ok);
+        CHECK(CountCode(result, IgnisDiagnosticCode::LightmapUvOverlap) == 1);
+        CHECK(result.scene.allocations.Size() == CornellInstances);
+    }
+
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    BakeTestMeshSpec spec;
+    spec.generateLightmapUvs = false;
+    spec.lightMapCoordinateIndex = 3;
+    auto made = MakeBakeTestMesh(fixture.set, Seed, spec);
+    REQUIRE(static_cast<bool>(made));
+    fixture.mesh = made.Value();
+    REQUIRE(fixture.BuildIn(fixture.scene, CornellBoxOptions{}));
+    BakeExtractResult result;
+    REQUIRE(fixture.Extract(result).IsOk());
+    PrintDiagnostics(result);
+    const BakeDiagnostic* adjusted = FindCode(result, IgnisDiagnosticCode::LightmapSettingAdjusted);
+    REQUIRE(adjusted != nullptr);
+    CHECK(adjusted->detail == 1);
+    CHECK(CountCode(result, IgnisDiagnosticCode::LightmapSettingAdjusted) == 1);
+    REQUIRE(result.scene.allocations.Size() == CornellInstances);
+    for (const BakeAllocation& allocation : result.scene.allocations) {
+        CHECK(allocation.lightmapUvChannel == 0);
+    }
+}
+
+// 14.8.7절 설정·장면 진단: 중요도 볼륨 없음 IGN006, 설정 범위 밖 IGN026(Blocked),
+// forceNoPrecomputedLighting은 Disabled·IGN027, forceVolumeLightmapsOnly는 할당 0·ForceVolumetric.
+TEST(BakeSceneExtract_SettingDiagnostics) {
+    {
+        Fixture fixture;
+        REQUIRE(fixture.ready);
+        CornellBoxOptions options;
+        options.importanceVolume = false;
+        REQUIRE(fixture.Build(options));
+        BakeExtractResult result;
+        REQUIRE(fixture.Extract(result).IsOk());
+        CHECK(result.status == BakeExtractStatus::Ok);
+        REQUIRE(result.diagnostics.Size() == 1);
+        CHECK(result.diagnostics[0].code == IgnisDiagnosticCode::ImportanceVolumeMissing);
+        CHECK(result.scene.importanceVolumes.IsEmpty());
+    }
+
+    {
+        Fixture fixture;
+        REQUIRE(fixture.ready);
+        REQUIRE(fixture.Build());
+        REQUIRE(fixture.EditSettings([](WorldSettings& settings) noexcept {
+            settings.lightBakeSettings.packedLightAndShadowMapTextureSize = BadTextureSize;
+        }));
+        BakeExtractResult result;
+        REQUIRE(fixture.Extract(result).IsOk());
+        CHECK(result.status == BakeExtractStatus::Blocked);
+        REQUIRE(result.diagnostics.Size() == 1);
+        const BakeDiagnostic& diagnostic = result.diagnostics[0];
+        CHECK(diagnostic.code == IgnisDiagnosticCode::SettingOutOfRange);
+        CHECK(diagnostic.severity == IgnisDiagnosticSeverity::Error);
+        CHECK(diagnostic.detail ==
+              static_cast<uint64>(LightBakeWorldSettingsField::PackedLightAndShadowMapTextureSize));
+        CHECK(diagnostic.objectKey == fixture.KeyOf(fixture.GetWorld().WorldSettingsActor()));
+    }
+
+    {
+        Fixture fixture;
+        REQUIRE(fixture.ready);
+        REQUIRE(fixture.Build());
+        REQUIRE(fixture.EditSettings(
+            [](WorldSettings& settings) noexcept { settings.forceNoPrecomputedLighting = true; }));
+        BakeExtractResult result;
+        REQUIRE(fixture.Extract(result).IsOk());
+        CHECK(result.status == BakeExtractStatus::Disabled);
+        REQUIRE(result.diagnostics.Size() == 1);
+        CHECK(result.diagnostics[0].code == IgnisDiagnosticCode::PrecomputedLightingDisabled);
+        CHECK(result.diagnostics[0].severity == IgnisDiagnosticSeverity::Info);
+        CHECK(result.scene.instances.IsEmpty());
+        CHECK(result.scene.lights.IsEmpty());
+        // 메시를 열지 않았다(집합의 패키지 수가 그대로).
+        CHECK(fixture.set.Count() == 1);
+    }
+
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    REQUIRE(fixture.Build());
+    REQUIRE(fixture.EditSettings(
+        [](WorldSettings& settings) noexcept { settings.forceVolumeLightmapsOnly = true; }));
+    BakeExtractResult result;
+    REQUIRE(fixture.Extract(result).IsOk());
+    CHECK(result.status == BakeExtractStatus::Ok);
+    CHECK(result.scene.settings.forceVolumeLightmapsOnly);
+    CHECK(result.scene.allocations.IsEmpty());
+    REQUIRE(result.scene.instances.Size() == CornellInstances);
+    for (const BakeInstance& instance : result.scene.instances) {
+        CHECK(HasFlag(instance, BakeInstanceFlags::ForceVolumetric));
+    }
+}
+
+// 14.8.7절 하늘 진단: CapturedScene 하늘 IGN008 detail 1(Blocked), cubemap 없는 SpecifiedCubemap
+// IGN030 detail 1(Blocked), 하늘 둘은 키가 큰 쪽에 IGN029.
+TEST(BakeSceneExtract_SkyDiagnostics) {
+    for (const SkyLightSourceType source :
+         {SkyLightSourceType::CapturedScene, SkyLightSourceType::SpecifiedCubemap}) {
+        Fixture fixture;
+        REQUIRE(fixture.ready);
+        CornellBoxOptions options;
+        options.skyLight = true;
+        REQUIRE(fixture.Build(options));
+        REQUIRE(
+            fixture.Edit<SkyLightComponent>(fixture.box.sky, [&](SkyLightComponent& sky) noexcept {
+                return sky.SetSourceType(source);
+            }));
+        BakeExtractResult result;
+        REQUIRE(fixture.Extract(result).IsOk());
+        PrintDiagnostics(result);
+        CHECK(result.status == BakeExtractStatus::Blocked);
+        const IgnisDiagnosticCode code = source == SkyLightSourceType::CapturedScene
+                                             ? IgnisDiagnosticCode::SkyCaptureSourceMissing
+                                             : IgnisDiagnosticCode::ReferencedTextureMissing;
+        const BakeDiagnostic* diagnostic = FindCode(result, code);
+        REQUIRE(diagnostic != nullptr);
+        CHECK(diagnostic->detail == 1);
+        CHECK(diagnostic->severity == IgnisDiagnosticSeverity::Error);
+        CHECK(diagnostic->objectKey == fixture.KeyOf(fixture.box.sky));
+    }
+
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    CornellBoxOptions options;
+    options.skyLight = true;
+    REQUIRE(fixture.Build(options));
+    const ObjectHandle first = fixture.box.sky;
+    CornellBoxScene secondScene;
+    options.guidSeed = OtherSeed;
+    REQUIRE(
+        ignis_test::detail::SpawnSky(fixture.GetWorld(), fixture.scene.level, options, secondScene)
+            .IsOk());
+    BakeExtractResult result;
+    REQUIRE(fixture.Extract(result).IsOk());
+    const BakeDiagnostic* multiple = FindCode(result, IgnisDiagnosticCode::MultipleSkyLights);
+    REQUIRE(multiple != nullptr);
+    CHECK(CountCode(result, IgnisDiagnosticCode::MultipleSkyLights) == 1);
+    const LightBakeKey firstKey = fixture.KeyOf(first);
+    const LightBakeKey secondKey = fixture.KeyOf(secondScene.sky);
+    const LightBakeKey larger = LightBakeKeyLess(firstKey, secondKey) ? secondKey : firstKey;
+    CHECK(multiple->objectKey == larger);
+}
+
+// 14.8.7절 볼륨·광원 진단: 부모가 형상이 아닌 볼륨 역할은 IGN028 detail 1, 광원 함수는 IGN011.
+TEST(BakeSceneExtract_VolumeAndLightFunctionDiagnostics) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    REQUIRE(fixture.Build());
+    World& world = fixture.GetWorld();
+    SpawnParams params;
+    params.level = fixture.scene.level;
+    auto actor = world.SpawnActor<Actor>(params);
+    REQUIRE(static_cast<bool>(actor));
+    auto role = world.AddComponent<LightBakeImportanceVolumeComponent>(actor.Value());
+    REQUIRE(static_cast<bool>(role));
+
+    SoftObjectRef<Object> function(fixture.env.allocator);
+    REQUIRE(function.TryAssign(Materials.white, "").IsOk());
+    REQUIRE(fixture.Edit<LightComponent>(fixture.box.light, [&](LightComponent& light) noexcept {
+        return light.SetLightFunctionMaterial(function);
+    }));
+    BakeExtractResult result;
+    REQUIRE(fixture.Extract(result).IsOk());
+    PrintDiagnostics(result);
+    const BakeDiagnostic* shape = FindCode(result, IgnisDiagnosticCode::VolumeShapeMissing);
+    REQUIRE(shape != nullptr);
+    CHECK(shape->detail == 1);
+    CHECK(shape->objectKey == fixture.KeyOf(role.Value()));
+    const BakeDiagnostic* ignored = FindCode(result, IgnisDiagnosticCode::LightFunctionIgnored);
+    REQUIRE(ignored != nullptr);
+    CHECK(ignored->objectKey == fixture.KeyOf(fixture.box.light));
+    // 광원은 함수 없이 굽는다.
+    CHECK(result.scene.lights.Size() == 1);
+    CHECK(result.scene.importanceVolumes.Size() == 1);
+}
+
+// 14.8.7절 메시 원본: 색인에 없는 메시 id는 IGN032 detail 1(Blocked, 그 인스턴스 없음), 원본 LOD가
+// 모두 빈 메시는 IGN032 detail 2다. packages null은 InvalidArgument다.
+TEST(BakeSceneExtract_MeshSourceDiagnostics) {
+    {
+        Fixture fixture;
+        REQUIRE(fixture.ready);
+        REQUIRE(fixture.Build());
+        SoftObjectRef<StaticMesh> missing(fixture.env.allocator);
+        REQUIRE(missing.TryAssign(MissingMesh, "").IsOk());
+        REQUIRE(fixture.EditPart(CornellPart::Floor, [&](StaticMeshComponent& component) noexcept {
+            return component.SetStaticMesh(missing);
+        }));
+        BakeExtractResult result;
+        REQUIRE(fixture.Extract(result).IsOk());
+        PrintDiagnostics(result);
+        CHECK(result.status == BakeExtractStatus::Blocked);
+        const BakeDiagnostic* unavailable =
+            FindCode(result, IgnisDiagnosticCode::MeshSourceUnavailable);
+        REQUIRE(unavailable != nullptr);
+        CHECK(unavailable->detail == 1);
+        CHECK(unavailable->objectKey == fixture.PartKey(CornellPart::Floor));
+        CHECK(FindInstance(result, fixture.PartKey(CornellPart::Floor)) == nullptr);
+        CHECK(result.scene.instances.Size() == CornellInstances - 1);
+    }
+
+    {
+        Fixture fixture;
+        REQUIRE(fixture.ready);
+        BakeTestMeshSpec spec;
+        spec.emptySources = true;
+        auto made = MakeBakeTestMesh(fixture.set, Seed, spec);
+        REQUIRE(static_cast<bool>(made));
+        fixture.mesh = made.Value();
+        REQUIRE(fixture.BuildIn(fixture.scene, CornellBoxOptions{}));
+        BakeExtractResult result;
+        REQUIRE(fixture.Extract(result).IsOk());
+        PrintDiagnostics(result);
+        CHECK(result.status == BakeExtractStatus::Blocked);
+        CHECK(CountCode(result, IgnisDiagnosticCode::MeshSourceUnavailable) == 1);
+        const BakeDiagnostic* unavailable =
+            FindCode(result, IgnisDiagnosticCode::MeshSourceUnavailable);
+        REQUIRE(unavailable != nullptr);
+        CHECK(unavailable->detail == 2);
+        CHECK(result.scene.instances.IsEmpty());
+    }
+
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    REQUIRE(fixture.Build());
+    BakeExtractOptions options;
+    BakeExtractResult result;
+    auto extracted = ExtractBakeScene(fixture.GetWorld(), options, result);
+    REQUIRE(!extracted);
+    CHECK(extracted.Error() == ErrorCode::InvalidArgument);
+    CHECK(result.scene.instances.IsEmpty());
+}
+
+// 14.8.7절: Blocked일 때 진단이 여럿(IGN004·IGN026·IGN008)이면 모두 나온다.
+TEST(BakeSceneExtract_BlockedKeepsAllErrors) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    CornellBoxOptions options;
+    options.skyLight = true;
+    REQUIRE(fixture.Build(options));
+    REQUIRE(fixture.OverrideResolution(CornellPart::Floor, HugeResolution));
+    REQUIRE(fixture.EditSettings([](WorldSettings& settings) noexcept {
+        settings.lightBakeSettings.packedLightAndShadowMapTextureSize = BadTextureSize;
+    }));
+    REQUIRE(fixture.Edit<SkyLightComponent>(fixture.box.sky, [](SkyLightComponent& sky) noexcept {
+        return sky.SetSourceType(SkyLightSourceType::CapturedScene);
+    }));
+    BakeExtractResult result;
+    REQUIRE(fixture.Extract(result).IsOk());
+    PrintDiagnostics(result);
+    CHECK(result.status == BakeExtractStatus::Blocked);
+    CHECK(CountCode(result, IgnisDiagnosticCode::LightmapResolutionOutOfRange) == 1);
+    CHECK(CountCode(result, IgnisDiagnosticCode::SettingOutOfRange) == 1);
+    CHECK(CountCode(result, IgnisDiagnosticCode::SkyCaptureSourceMissing) == 1);
+
+    // 진단은 (code, object 유무, 키, detail) 순이다.
+    for (usize index = 1; index < result.diagnostics.Size(); ++index) {
+        CHECK(static_cast<uint16>(result.diagnostics[index - 1].code) <=
+              static_cast<uint16>(result.diagnostics[index].code));
+    }
+}
+
+// 14.8.7절 LOD: 원본 LOD 둘인 메시는 LOD마다 인스턴스·할당(64 → 32)이고, 축소 LOD만 둔 메시는
+// LOD 0 인스턴스만이다.
+TEST(BakeSceneExtract_LodInstances) {
+    {
+        Fixture fixture;
+        REQUIRE(fixture.ready);
+        BakeTestMeshSpec spec;
+        spec.sourceLods = 2;
+        auto made = MakeBakeTestMesh(fixture.set, Seed, spec);
+        REQUIRE(static_cast<bool>(made));
+        fixture.mesh = made.Value();
+        REQUIRE(fixture.BuildIn(fixture.scene, CornellBoxOptions{}));
+        BakeExtractResult result;
+        REQUIRE(fixture.Extract(result).IsOk());
+        PrintDiagnostics(result);
+        CHECK(result.scene.meshes.Size() == 2);
+        CHECK(result.scene.instances.Size() == CornellInstances * 2);
+        CHECK(result.scene.allocations.Size() == CornellInstances * 2);
+        const LightBakeKey key = fixture.PartKey(CornellPart::ShortBlock);
+        const BakeInstance* lod0 = FindInstance(result, key, 0);
+        const BakeInstance* lod1 = FindInstance(result, key, 1);
+        REQUIRE(lod0 != nullptr);
+        REQUIRE(lod1 != nullptr);
+        CHECK(ResolutionOf(result, *lod0) == static_cast<uint32>(CornellBlockResolution));
+        CHECK(ResolutionOf(result, *lod1) == static_cast<uint32>(CornellBlockResolution / 2));
+        CHECK(lod0->mesh != lod1->mesh);
+    }
+
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    BakeTestMeshSpec spec;
+    spec.reducedLods = 1;
+    auto made = MakeBakeTestMesh(fixture.set, Seed, spec);
+    REQUIRE(static_cast<bool>(made));
+    fixture.mesh = made.Value();
+    REQUIRE(fixture.BuildIn(fixture.scene, CornellBoxOptions{}));
+    BakeExtractResult result;
+    REQUIRE(fixture.Extract(result).IsOk());
+    CHECK(result.scene.meshes.Size() == 1);
+    CHECK(result.scene.instances.Size() == CornellInstances);
+    CHECK(InstanceCount(result, fixture.PartKey(CornellPart::Floor)) == 1);
+}
+
+// 14.8.7절 부분 굽기: buildLevels = 주 Level이면 다른 Level 메시는 OccluderOnly·할당 없음이고 그
+// Level 광원은 들어간다.
+TEST(BakeSceneExtract_PartialBuild) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    REQUIRE(fixture.Build());
+    World& world = fixture.GetWorld();
+    auto other = world.CreateLevel("Other");
+    REQUIRE(static_cast<bool>(other));
+    CornellBoxOptions options;
+    options.light = BakeLightType::Point;
+    options.guidSeed = OtherSeed;
+    CornellBoxScene extra;
+    REQUIRE(ignis_test::detail::SpawnPart(world, other.Value(), fixture.mesh, Materials, options,
+                                          CornellPart::Divider, extra)
+                .IsOk());
+    REQUIRE(ignis_test::detail::SpawnLight(world, other.Value(), options, extra).IsOk());
+
+    const ObjectHandle levels[] = {fixture.scene.level};
+    BakeExtractResult result;
+    REQUIRE(fixture.Extract(result, levels).IsOk());
+    PrintDiagnostics(result);
+    CHECK(result.scene.instances.Size() == CornellInstances + 1);
+    CHECK(result.scene.allocations.Size() == CornellInstances);
+    const BakeInstance* occluder =
+        FindInstance(result, fixture.KeyOf(extra.meshes[static_cast<usize>(CornellPart::Divider)]));
+    REQUIRE(occluder != nullptr);
+    CHECK(HasFlag(*occluder, BakeInstanceFlags::OccluderOnly));
+    CHECK(occluder->allocation == BakeNoAllocation);
+    CHECK(result.scene.lights.Size() == 2);
+    CHECK(result.lightLevels.Size() == 2);
+}
+
+// 14.8.7절 변환·UV: 거울 변환(축척 −1) 인스턴스는 NegativeDeterminant이고, useFullPrecisionUVs가
+// 거짓(기본)이면 담긴 라이트맵 UV가 half로 나타낼 수 있는 값이다.
+TEST(BakeSceneExtract_MirroredAndHalfUvs) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    REQUIRE(fixture.Build());
+    World& world = fixture.GetWorld();
+    SpawnParams params = SpawnParams::At(
+        Transform(Quatd::Identity(), Vec3d(0.0, 0.0, 0.0), Vec3d(-50.0, 50.0, 50.0)),
+        fixture.scene.level);
+    params.entityGuid = Guid{0x4d4952524f520000ull, Seed};
+    auto actor = world.SpawnActor<StaticMeshActor>(params);
+    REQUIRE(static_cast<bool>(actor));
+    auto component =
+        world.With<StaticMeshActor>(actor.Value(), [](StaticMeshActor& value) noexcept {
+            return value.StaticMeshComponentHandle();
+        });
+    REQUIRE(static_cast<bool>(component));
+    SoftObjectRef<StaticMesh> meshRef(fixture.env.allocator);
+    REQUIRE(meshRef.TryAssign(fixture.mesh, "").IsOk());
+    REQUIRE(fixture.Edit<StaticMeshComponent>(component.Value(),
+                                              [&](StaticMeshComponent& value) noexcept {
+                                                  value.SetMobility(ComponentMobility::Static);
+                                                  return value.SetStaticMesh(meshRef);
+                                              }));
+
+    BakeExtractResult result;
+    REQUIRE(fixture.Extract(result).IsOk());
+    const BakeInstance* mirrored = FindInstance(result, fixture.KeyOf(component.Value()));
+    REQUIRE(mirrored != nullptr);
+    CHECK(HasFlag(*mirrored, BakeInstanceFlags::NegativeDeterminant));
+    const BakeInstance* floor = FindInstance(result, fixture.PartKey(CornellPart::Floor));
+    REQUIRE(floor != nullptr);
+    CHECK(!HasFlag(*floor, BakeInstanceFlags::NegativeDeterminant));
+
+    REQUIRE(result.scene.meshes.Size() == 1);
+    const Array<Vec2>& uvs = result.scene.meshes[0].lightmapUvs;
+    REQUIRE(!uvs.IsEmpty());
+    for (const Vec2& uv : uvs) {
+        CHECK(Float16::FromFloat(uv.x).ToFloat() == uv.x);
+        CHECK(Float16::FromFloat(uv.y).ToFloat() == uv.y);
+    }
+}
+
+// 14.8.7절: 추출이 연 패키지는 끝나면 닫혀 있고, 미리 열어 둔 패키지는 열린 채다.
+TEST(BakeSceneExtract_ClosesPackagesItOpened) {
+    TempProject root("ignis-extract");
+    REQUIRE(root.made);
+    Fixture fixture(&root);
+    REQUIRE(fixture.ready);
+    AssetDatabaseLock lock;
+    REQUIRE(lock.Acquire(fixture.project.layout, 0).IsOk());
+    REQUIRE(fixture.Build());
+    REQUIRE(fixture.set.Save(fixture.mesh, lock, EditorSaveOptions{}).IsOk());
+    REQUIRE(fixture.set.Close(fixture.mesh).IsOk());
+    REQUIRE(fixture.set.Find(fixture.mesh) == nullptr);
+
+    // 다른 메시는 열어 둔다(저장하지 않은 새 패키지).
+    BakeTestMeshSpec spec;
+    spec.path = "/Game/Ignis/OpenCube";
+    spec.variant = 1;
+    auto open = MakeBakeTestMesh(fixture.set, Seed, spec);
+    REQUIRE(static_cast<bool>(open));
+
+    BakeExtractResult result;
+    REQUIRE(fixture.Extract(result).IsOk());
+    PrintDiagnostics(result);
+    CHECK(result.status == BakeExtractStatus::Ok);
+    CHECK(result.scene.instances.Size() == CornellInstances);
+    CHECK(fixture.set.Find(fixture.mesh) == nullptr);
+    CHECK(fixture.set.Find(open.Value()) != nullptr);
+}
+
+} // namespace bake_scene_extract_tests_file

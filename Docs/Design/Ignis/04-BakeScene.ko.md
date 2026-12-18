@@ -94,8 +94,8 @@
 ### 4.5 파일 형식
 
 ```
-BakeScene 파일 = 머리 + chunk 목록
-머리: 매직 "RIGB", 형식 판, revision(BLAKE3 256 bit), chunk 표(종류·offset·크기·해시)
+BakeScene 파일 = 헤더 + chunk 목록
+헤더: 매직 "RIGB", 형식 판, revision(BLAKE3 256 bit), chunk 테이블(종류·offset·크기·해시)
 chunk: Settings | Meshes | Instances | Allocations | MaterialCombos | MaterialSurfaces | Lights | Sky | Volumes | Portals | StationaryChannels
 ```
 
@@ -140,3 +140,4 @@ chunk: Settings | Meshes | Instances | Allocations | MaterialCombos | MaterialSu
 | `IGN029` 하늘 광원 여럿 | Warning | 굽기 키가 가장 작은 하늘 하나만 씀(IGD35). 쓰지 않은 쪽마다 |
 | `IGN030` 참조 텍스처 없음 | Error | 하늘 cubemap·IES 텍스처가 비었거나 읽을 수 없음(14.8.4절) |
 | `IGN031` 라이트맵 설정 제약 적용 | Warning | 추출이 메시 라이트맵 좌표 번호·해상도를 제약으로 바꿈(14.7.3절 (3)항 `LightmapSettingAdjusted`). 메시 에셋마다 |
+| `IGN032` 메시 원본 없음 | Error | 컴포넌트가 쓰는 메시 패키지를 에디터 집합에서 열 수 없거나 원본 LOD 빌드가 실패함(14.8.4절 "원본 열기"). 메시 에셋마다 |

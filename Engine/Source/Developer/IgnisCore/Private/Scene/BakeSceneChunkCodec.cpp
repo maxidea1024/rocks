@@ -319,7 +319,7 @@ private:
 
 // 원소마다 적어도 이만큼 byte가 있다(개수 검사용 — 실제보다 작거나 같다).
 constexpr usize MeshMinBytes = 16 + 4 + 8 * 8;
-constexpr usize InstanceMinBytes = 16 + 4 * 3 + 12 * 4 + 4 * 4;
+constexpr usize InstanceMinBytes = 16 + 4 * 4 + 12 * 4 + 4 * 4;
 constexpr usize AllocationMinBytes = 12;
 constexpr usize MaterialComboMinBytes = 16;
 constexpr usize LightMinBytes = 16 + 2;
@@ -393,7 +393,6 @@ void EncodeMeshes(const BakeScene& scene, ChunkEncoder& encoder) noexcept {
         for (const BakeMeshSection& section : mesh.sections) {
             encoder.U32(section.firstIndex);
             encoder.U32(section.triangleCount);
-            encoder.U32(section.materialCombo);
         }
     }
 }
@@ -423,11 +422,10 @@ void DecodeMeshes(ChunkDecoder& decoder, BakeScene& scene) noexcept {
         decoder.Elements(mesh.lightmapUvs, 8, [&]() noexcept { return decoder.Vector2(); });
         decoder.Elements(mesh.colors, 16, [&]() noexcept { return decoder.Color(); });
         decoder.Elements(mesh.indices, 4, [&]() noexcept { return decoder.U32(); });
-        decoder.Elements(mesh.sections, 12, [&]() noexcept {
+        decoder.Elements(mesh.sections, 8, [&]() noexcept {
             BakeMeshSection section;
             section.firstIndex = decoder.U32();
             section.triangleCount = decoder.U32();
-            section.materialCombo = decoder.U32();
             return section;
         });
     }
@@ -440,11 +438,17 @@ void EncodeInstances(const BakeScene& scene, ChunkEncoder& encoder) noexcept {
         encoder.U32(instance.subIndex);
         encoder.U32(instance.mesh);
         encoder.U32(instance.lod);
+        encoder.U32(instance.firstMaterial);
         encoder.Transform(instance.localToWorld);
         encoder.U32(instance.flags);
         encoder.F32(instance.diffuseBoost);
         encoder.F32(instance.emissiveBoost);
         encoder.U32(instance.allocation);
+    }
+
+    encoder.Count(scene.instanceMaterials.Size());
+    for (const uint32 combo : scene.instanceMaterials) {
+        encoder.U32(combo);
     }
 }
 
@@ -455,6 +459,7 @@ void DecodeInstances(ChunkDecoder& decoder, BakeScene& scene) noexcept {
         instance.subIndex = decoder.U32();
         instance.mesh = decoder.U32();
         instance.lod = decoder.U32();
+        instance.firstMaterial = decoder.U32();
         instance.localToWorld = decoder.Transform();
         instance.flags = decoder.U32();
         instance.diffuseBoost = decoder.F32();
@@ -462,6 +467,7 @@ void DecodeInstances(ChunkDecoder& decoder, BakeScene& scene) noexcept {
         instance.allocation = decoder.U32();
         return instance;
     });
+    decoder.Elements(scene.instanceMaterials, 4, [&]() noexcept { return decoder.U32(); });
 }
 
 void EncodeAllocations(const BakeScene& scene, ChunkEncoder& encoder) noexcept {
@@ -614,6 +620,7 @@ void EncodeSky(const BakeScene& scene, ChunkEncoder& encoder) noexcept {
 
     encoder.Bool(sky.lowerHemisphereIsBlack);
     encoder.Color(sky.lowerHemisphereColor);
+    encoder.Color(sky.color);
     encoder.F32(sky.intensity);
     encoder.F32(sky.indirectLightingIntensity);
 }
@@ -631,6 +638,7 @@ void DecodeSky(ChunkDecoder& decoder, BakeScene& scene) noexcept {
     decoder.Elements(sky.faces, 16, [&]() noexcept { return decoder.Color(); });
     sky.lowerHemisphereIsBlack = decoder.Bool();
     sky.lowerHemisphereColor = decoder.Color();
+    sky.color = decoder.Color();
     sky.intensity = decoder.F32();
     sky.indirectLightingIntensity = decoder.F32();
 }

@@ -44,6 +44,8 @@
 | IGD34 | LOD 공유 UV 대조(IGN009)는 IG3d가 함수와 손으로 만든 LOD 시험까지 만들고, 추출 경로 시험은 축소 LOD 빌드가 생기는 단계가 더한다(RQ-IG8) | IGN009를 미룸: 축소 LOD가 생길 때 대조 규칙이 없다. 원본 LOD로 시험: 원본이 있는 LOD는 공유가 아니라서 만들 수 없다 |
 | IGD35 | 하늘 광원이 둘 이상이면 굽기 키가 가장 작은 것을 쓰고 나머지마다 IGN029 | UE GPU Lightmass(나중 등록한 것): Rocks 등록 순서는 결정적이지 않다. CPU Lightmass(모두): 런타임 렌더러는 하늘 하나만 써서 굽기와 런타임이 어긋난다 |
 | IGD36 | `BakeScene` Settings chunk에는 결과를 바꾸는 값만 넣는다. backend·진행 막대·workload·예산은 worker 인자로 넘긴다 | 설정 전부: 진행 막대를 바꿔도 revision이 바뀌어 재개가 깨진다(4.5절 "실행 환경은 넣지 않는다") |
+| IGD37 | 추출은 메시·텍스처 원본을 에디터 패키지 집합(`EditorPackageSet::Open`)에서 읽고, 새로 연 패키지는 끝에 닫는다. UE Lightmass가 에디터 `UStaticMesh` 원본 모델을 읽는 것과 같다 | 컴포넌트 렌더 사본(`ComponentAssetLoader` lease): 에디터 AssetManager는 `EditorAssetSource`가 쿠킹한 객체라 원본 bulk가 없다. 연 패키지를 그대로 둠: 큰 레벨 굽기마다 메시 패키지가 쌓인다 |
+| IGD38 | 메시 원본을 열 수 없거나 빌드할 수 없으면 Error IGN032로 막는다(IGN030과 같은 규칙) | 렌더러처럼 빼고 진행: 쿠킹 사본은 그려지는데 굽기만 빠지면 결과가 조용히 어긋난다. Result 실패: 사용자가 어느 컴포넌트인지 알 수 없고 다른 진단을 한 번에 보지 못한다 |
 
 ### 15.2 UE와 다른 점
 
@@ -89,6 +91,7 @@
 
 ### 15.3 개정 기록
 
+- 개정 22(2026-12-19): IG3d2 세부 — 추출이 메시·텍스처 원본을 에디터 패키지 집합에서 연다(IGD37), 메시 원본 없음 Error IGN032(IGD38), 메시 빌드는 게임 스레드·UV 검사와 LOD 대조는 `scheduler` 병렬, Cornell box 메시 함수 분리, 4.5절 용어(헤더·테이블).
 - 개정 21(2026-12-19): IG3a 구현 — 새 모듈 `StaticLightingTypes`(굽기 설정 형·enum·`ValidateLightBakeWorldSettings`, 의존에 ObjectRuntime — 리플렉션), WorldSettings `lightBakeSettings`·`forceNoPrecomputedLighting`·`forceVolumeLightmapsOnly`, primitive `lightmapType`·`lightBakeSettings`, `LightComponent` `lightBakeSettings`, `LevelLightingData` 판 2(snapshot 셋, `Auto` 거부).
 - 개정 20(2026-12-19): IG3 세부(14.8절) — IG3a 설정 형(새 모듈 `StaticLightingTypes`)·필드, IG3b 볼륨·portal, IG3c `BakeScene` 형식(필드 순서·표기·정렬·읽기 검사), IG3d 추출(조작·굽기 집합, ForceSurface, 그림자 AND, IES, 대상 Level 테이블, Task 병렬), IG3e 가림 전용 ISM·Terrain. 지문·hook·광원 테이블은 IG4b로. 진단 IGN026–IGN031(4.6절), IGD31–IGD36, RQ-IG7·RQ-IG8, 4.2절 광원 설정 자리 `LightComponent`. 설계 리뷰 반영(15.4절 리뷰 7).
 - 개정 16(2026-12-18): IG2 세부(14.7절) — 세 커밋(IG2a `LightmapUvLayout`·2D 할당기, IG2b 빌드 연결·채널 규칙·`LightmapUvPackFailed`·설정 제약·`LightmapSettingAdjusted`·임포트 기본값·쿠킹 키, IG2c 검사기·해상도·LOD 규칙), UE 옮김 값(임계값·배율 탐색·병렬 문턱), 시험(14.7.5절). IGD29(검사 채널)·IGD30(UE 대조는 IG-U). 리뷰 반영: 배치 실패는 경고(UE와 같이 빌드 계속), 첫 성공 탐색은 빈 래스터로 끝남(`ScaleUnderflow` 없음), 검사기 식(외적 곱 ≥ 0.001), 쿠킹 제약은 render 경로, 임포트 해상도는 UE Interchange와 같이 쓰지 않음(4), `WorkerScheduler`, wedge 단위 입력, 스킨 보존 유지, baked LOD·complex 충돌 빌드는 생성 안 함, 설정 검증, 병렬 중단 규칙, 5장 정정(배율 하나·좌표 번호는 임포트가 맞춤·검사 시점).
