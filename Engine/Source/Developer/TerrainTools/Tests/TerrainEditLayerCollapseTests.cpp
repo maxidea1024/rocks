@@ -1,6 +1,6 @@
 // edit layer Collapse·Collapse All 시험이다(Docs/Design/Terrain 10장 TN2d2b2 — 에디터 데이터 빌드):
 // 거부 질의 순서와 이유 글, Collapse 결과 항목(숨긴 layer도 켜서 합침·다른 layer 빼기·두 layer 직접
-// 병합 높이·최종 정규화 뒤 weight 내림·구멍 layer·i−1 alpha와 빼기 표지 그대로·0 평면 빼기와 새
+// 병합 높이·최종 정규화 뒤 weight 내림·구멍 layer·i−1 alpha와 빼기 마커 그대로·0 평면 빼기와 새
 // 평면 끝에 더하기), 기록 순서와 되돌리기·다시 적용, 항목 순서가 목록 순서와 다를 때의 기록 자리,
 // 예산 Warning, sink 기록·구조 함수·목록 쓰기 실패, Busy, 섞기 값 없음, Collapse All 결과(직접 최종
 // 병합·숨긴 layer 버림)와 합친 뒤 병합 처리 결과.
@@ -45,7 +45,7 @@ inline constexpr usize CollapseReorderedUpperIndex = 1;
 inline constexpr usize CollapseUpperEntryPosition = 2;
 inline constexpr usize CollapseSplinesEntryPosition = 1;
 
-// grass·rock을 FinalWeightBlending으로 주는 섞기 값 원천이다(구멍 layer는 정규화에서 빠진다).
+// grass·rock을 FinalWeightBlending으로 주는 섞기 값 소스다(구멍 layer는 정규화에서 빠진다).
 class CollapseBlendedTable final : public TerrainPaintLayerSource {
 public:
     Result<void> Find(const AssetId& layerInfo, TerrainPaintLayerBlend& out) noexcept override {
@@ -194,7 +194,8 @@ void CollapseProcessedHeights(OpsScene& scene, Array<uint16>& out) noexcept {
     OpsPaintTable paintLayers;
     REQUIRE(scene.Subsystem().RequestFullMerge(OpsTerrainGuid(), TerrainMergeKind::Heightmap |
                                                                      TerrainMergeKind::Weightmap));
-    REQUIRE(TerrainWorldMerge::Process(world, OpsTerrainGuid(), paintLayers, world.Access()));
+    REQUIRE(TerrainWorldMerge::Process(world, OpsTerrainGuid(), paintLayers, TerrainTestCollision(),
+                                       world.Access()));
     TerrainDiscardChangeSink sink;
     auto edit = TerrainWorldEdit::Open(world, OpsTerrainGuid(), sink);
     REQUIRE(edit);
@@ -348,7 +349,7 @@ TEST(Terrain_EditLayerCollapseRefusals) {
 // Collapse는 i−1과 i만 섞는다: 숨긴 i도 켜고, 위의 다른 layer는 섞지 않는다. i−1 높이는 두 layer
 // 직접 병합이고 weight는 최종 정규화(여기서는 대상 없음) 뒤 값의 내림(구멍 layer 포함 — 없던 평면은
 // 병합 순서대로 끝에 더한다)이다.
-// i−1의 alpha·빼기 표지는 그대로다. 기록은 component마다 i−1 Removed·Added, 그다음 component마다 i
+// i−1의 alpha·빼기 마커는 그대로다. 기록은 component마다 i−1 Removed·Added, 그다음 component마다 i
 // Removed이고, 되돌리면 두 항목이 byte까지 돌아오고 다시 적용하면 결과로 간다. i 객체를 없애고 전체
 // 병합을 예약한다.
 TEST(Terrain_EditLayerCollapse) {
@@ -888,7 +889,7 @@ TEST(Terrain_EditLayerCollapseListFailure) {
 }
 
 // 진행 중 InteractiveEdit가 있으면 Collapse·Collapse All은 아무것도 바꾸기 전에 Busy다(로그·기록
-// 없음). 섞기 값 원천이 칠 layer를 모르면 원인 Error와 NotFound이고 아무것도 바꾸지 않는다.
+// 없음). 섞기 값 소스가 칠 layer를 모르면 원인 Error와 NotFound이고 아무것도 바꾸지 않는다.
 TEST(Terrain_EditLayerCollapseBusyAndMissingBlend) {
     OpsScene scene(OpsLayerCount, true);
     REQUIRE(scene.ready);

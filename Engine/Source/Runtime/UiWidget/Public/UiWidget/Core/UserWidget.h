@@ -4,10 +4,9 @@
 #include <UiWidget/Animation/UserWidgetAnimation.h>
 #include <UiWidget/Core/ViewportWidgetOwner.h>
 #include <UiFramework/Layout/AnchorCanvas.h>
+#include <UiWidget/Extensions/UserWidgetExtension.h>
 
 namespace rocks::ui {
-
-class WidgetModelConnections;
 
 // 위젯 트리를 소유하는 게임 화면이다. 부착과 해제에 따라 OnConstruct와 OnDestruct가 호출된다.
 ROCKS_CLASS()
@@ -19,7 +18,28 @@ public:
 
     Result<void> Initialize(ObjectRegistry& objects) noexcept;
     ObjectHandle Tree() const noexcept;
-    ObjectHandle ViewModel() const noexcept;
+    // 이 인스턴스의 확장 객체다(Docs/Design/UiToolkit 53.5.1절 1항 — UE GetExtension·AddExtension).
+    // FindExtension은 type(파생 포함)인 첫 확장, 없으면 빈 handle이다. AddExtension은 type 확장을
+    // 이 Widget 아래 만들어 붙이고, 이미 지난 수명 사건(Initialize·PreConstruct·Construct)의 hook을
+    // 바로 부른다(UE UUserWidget::AddExtension). RemoveExtension은 목록에서 떼고 Construct된
+    // 동안이면 OnDestruct를 부른다(UE RemoveExtension). 오류: type이 UserWidgetExtension 파생이
+    // 아니면 TypeMismatch, 목록에 없는 handle NotFound, 생성·참조 오류는 그대로다.
+    //
+    // 사용 예:
+    //   auto added = screen.AddExtension(objects, GeneratedType<ScoreExtension>::Id());
+    ObjectHandle FindExtension(ObjectRegistry& objects, TypeId type) const noexcept;
+    Result<ObjectHandle> AddExtension(ObjectRegistry& objects, TypeId type) noexcept;
+    Result<void> RemoveExtension(ObjectRegistry& objects, ObjectHandle extension) noexcept;
+    Span<const ObjectHandle> Extensions() const noexcept;
+    // ViewModel 확장(WidgetViewModels)의 소스를 바꾸거나 읽는다(53.5.1절 3항 — UE
+    // UMVVMView::SetViewModel). 확장이 없으면 NotFound다. 그 밖의 오류는
+    // WidgetViewModels::SetViewModel·ViewModel과 같다.
+    //
+    // 사용 예:
+    //   REQUIRE(screen.SetViewModel(objects, "Health", health.Handle()));
+    Result<void> SetViewModel(ObjectRegistry& objects, StringView name,
+                              ObjectHandle model) noexcept;
+    Result<ObjectHandle> ViewModel(ObjectRegistry& objects, StringView name) const noexcept;
     // 에셋에서 복제한 애니메이션은 화면 안에서 이름 또는 안정 ID로 조회한다.
     Result<ObjectHandle> FindAnimation(ObjectRegistry& objects, Guid id) const noexcept;
     Result<ObjectHandle> FindAnimation(ObjectRegistry& objects, StringView name) const noexcept;
@@ -64,10 +84,10 @@ public:
     // 이 Widget을 붙인 viewport 소유자다. 붙지 않았거나 소유자 없이 붙었으면 null이다.
     ViewportWidgetOwner* ViewportOwner() const noexcept;
     // 소유자가 owner일 때만 통지 없이 소유자 포인터를 지운다. 떼기가 실패해 통지가 오지 않은
-    // Widget을 소유자가 표에서 버릴 때 부른다(낡은 포인터가 남지 않게 — 51.5절 수명).
+    // Widget을 소유자가 테이블에서 버릴 때 부른다(낡은 포인터가 남지 않게 — 51.5절 수명).
     //
     // 사용 예:
-    //   screen.ForgetViewportOwner(this);   // 표 항목을 지운 뒤
+    //   screen.ForgetViewportOwner(this);   // 테이블 항목을 지운 뒤
     void ForgetViewportOwner(const ViewportWidgetOwner* owner) noexcept;
 
     // 이 화면의 소유 플레이어(LocalPlayer handle — UE SetPlayerContext·GetOwningLocalPlayer)다.
@@ -126,7 +146,7 @@ protected:
     //   }
     virtual Result<void> OnInitializeTree(ObjectRegistry& objects) noexcept;
     Result<SharedPtr<Element>> BuildElement(ObjectRegistry& objects) noexcept final;
-    void OnRebuilt() noexcept override;
+    void OnRebuilt(ObjectRegistry& objects) noexcept override;
 
 private:
     friend class WidgetTemplate;
@@ -141,8 +161,18 @@ private:
     // 소유 플레이어가 없으면 outer 사슬의 가장 가까운 조상 UserWidget 값을 받는다.
     void InheritOwningPlayer(ObjectRegistry& objects) noexcept;
     ROCKS_PROPERTY(ReadOnly, Name = "animations") ObjectRefArray<WidgetAnimation> animations_;
-    ROCKS_PROPERTY(Transient, ReadOnly, Name = "viewModel") ObjectRef<Object> viewModel_;
-    ROCKS_NATIVE() SharedPtr<WidgetModelConnections> modelConnections_;
+    // 확장 hook을 목록 사본 순서로 부른다(확장이 다른 확장을 더하거나 뗄 수 있다 — UE와 같다).
+    void RunExtensionHook(ObjectRegistry& objects,
+                          void (UserWidgetExtension::*hook)(ObjectRegistry&,
+                                                            UserWidget&) noexcept) noexcept;
+    // Destruct 순서다(UE NativeDestruct): 애니메이션 정지 → 사용자 OnDestruct → 확장 OnDestruct.
+    void RunDestruct(ObjectRegistry& objects) noexcept;
+    ROCKS_PROPERTY(Transient, ReadOnly, Name = "extensions")
+    ObjectRefArray<UserWidgetExtension> extensions_;
+    // 확장이 지금 PreConstruct·Construct된 상태다(UE bAreExtensionsPreConstructed·Constructed —
+    // AddExtension이 지난 hook을 따라 부르고 RemoveExtension이 OnDestruct를 부를지 정한다).
+    ROCKS_NATIVE() bool extensionsPreConstructed_ = false;
+    ROCKS_NATIVE() bool extensionsConstructed_ = false;
     Result<SharedPtr<UserWidgetAnimation>> StartAnimation(ObjectRegistry& objects,
                                                           const WidgetAnimation& clip,
                                                           WidgetAnimationPlayback&& options,
@@ -158,7 +188,7 @@ private:
     ROCKS_NATIVE() ObjectHandle owningPlayer_ {};
     ROCKS_NATIVE() CanvasSlot viewportSlot_ {.anchorMax = {1, 1}, .offset = {}, .alignment = {} };
     ROCKS_PROPERTY(ReadOnly, Name = "widgetTree") ObjectRef<WidgetTree> tree_;
-    // 미룬 해체 번호의 "없음" 표지다.
+    // 미룬 해체 번호의 "없음" 마커다.
     static constexpr uint64 NoPendingTeardown = 0;
     // 남은 미룬 해체의 번호다. 대기열 항목은 자기 번호일 때만 해체한다 — 그 사이 다시 구성하면
     // BuildElement가 먼저 끝내고 번호를 지운다.

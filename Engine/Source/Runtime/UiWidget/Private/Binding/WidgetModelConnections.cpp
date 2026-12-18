@@ -1,5 +1,5 @@
 #include <Core/ScopeExit.h>
-#include <UiWidget/Binding/WidgetModelSource.h>
+#include <UiWidget/Binding/WidgetModelConnections.h>
 
 namespace rocks::ui {
 
@@ -11,6 +11,10 @@ WidgetModelConnections::WidgetModelConnections(Allocator& allocator,
 Result<void> WidgetModelConnections::Add(ObjectHandle source, Guid field, ObjectHandle target,
                                          WidgetFieldBindings::Setter setter) noexcept {
     return pending_.TryPushBack({source, field, target, Move(setter)});
+}
+
+usize WidgetModelConnections::BindingCount() const noexcept {
+    return bindings_.BindingCount();
 }
 
 Result<void> WidgetModelConnections::Activate() noexcept {

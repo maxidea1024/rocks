@@ -126,6 +126,12 @@ Result<void> World::DestroyLevel(ObjectHandle level) noexcept {
         return Result<void>::Failure(ErrorCode::WrongContext);
     }
 
+    // 레벨 listener 안에서는 World 구조를 바꾸지 않는다(Docs/Design/Ignis 14.6.6절 — 편입 알림
+    // 뒤 편입이 이어서 그 Level의 Actor를 다룬다).
+    if (notifyingLevels_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
     LevelRecord* record = FindLevelRecord(level);
     if (record == nullptr) {
         return Result<void>::Failure(ErrorCode::StaleHandle);
@@ -141,6 +147,7 @@ Result<void> World::DestroyLevel(ObjectHandle level) noexcept {
 
     ObjectAccessScope scope(Access());
     record->pendingDestroy = true;
+    const bool announced = record->announced;
     // 주 Level이면 요청 때 주 표시를 지운다(Docs/Design/WorldSettings 2.4절 — 유효 WorldSettings가
     // persistent Level의 것으로 돌아간다. 알림은 아래 파괴 요청을 마친 뒤).
     const bool wasMain = level == mainLevel_;
@@ -158,7 +165,10 @@ Result<void> World::DestroyLevel(ObjectHandle level) noexcept {
     }
 
     // 레벨 listener도 같은 자리다(Docs/Design/Ignis 14.6.6절 — 조명 등록부가 자료를 놓는다).
-    NotifyLevelListeners(level, LevelChange::Removing);
+    // Adopted를 알린 Level만 알린다(CreateLevel로 만든 Level은 알리지 않는다).
+    if (announced) {
+        NotifyLevelListeners(level, LevelChange::Removing);
+    }
 
     // 레벨 스크립트를 먼저 큐에 넣는다 — 정리 round가 큐 순서라 그 Disable·Destroy가 다른 Actor보다
     // 먼저 돈다(Docs/Design/LevelScript 11.6절). Level을 빌리기 전에 넣어 간선 끊기(Level 필드

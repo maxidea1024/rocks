@@ -1,4 +1,3 @@
-#include "WidgetPropertyAccess.h"
 #include <UiWidget/Core/WidgetTemplate.h>
 #include <UiWidget/Animation/WidgetAnimation.generated.h>
 #include <UiWidget/Binding/WidgetEventCatalog.h>
@@ -6,27 +5,20 @@
 #include <UiWidget/Core/UserWidget.generated.h>
 #include <UiWidget/Core/Widget.generated.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
+#include <UiWidget/Extensions/UserWidgetExtension.generated.h>
 
-#include <Core/Diagnostics/Log.h>
 #include <Core/Memory/UniquePtr.h>
 
 namespace rocks::ui {
 
-namespace {
-
-constexpr LogCategory LogWidgetTemplate{"UiWidget.Template"};
-
-} // namespace
-
 WidgetTemplate::WidgetTemplate(Allocator& allocator) noexcept
-    : properties_(allocator), animations_(allocator), graph_(allocator), bindings_(allocator),
-      events_(allocator) {
+    : animations_(allocator), graph_(allocator), bindings_(allocator), events_(allocator),
+      extensions_(allocator) {
 }
 
-Result<RootRef<UserWidget>> WidgetTemplate::Instantiate(ObjectRegistry& objects, ObjectHandle outer,
-                                                        StringView name,
-                                                        const WidgetEventCatalog* events,
-                                                        WidgetModelSource model) const noexcept {
+Result<RootRef<UserWidget>>
+WidgetTemplate::Instantiate(ObjectRegistry& objects, ObjectHandle outer, StringView name,
+                            const WidgetEventCatalog* events) const noexcept {
     const auto access = objects.OwnerAccess();
     auto& allocator = objects.ObjectAllocator();
     ObjectGraphStage graph(allocator, objects, objects.Types(), access);
@@ -156,7 +148,7 @@ Result<RootRef<UserWidget>> WidgetTemplate::Instantiate(ObjectRegistry& objects,
             return Result<RootRef<UserWidget>>::Failure(ErrorCode::NotReady);
         }
 
-        // 대상 모듈의 등록표에서 다시 검사하고 트리를 공개하기 전에 결합한다.
+        // 대상 모듈의 등록 테이블에서 다시 검사하고 트리를 공개하기 전에 결합한다.
         auto connected =
             events->Connect(transaction, objects, graph.Nodes()[event.nodeIndex], event.senderType,
                             owner.Value(), controller_.Id(), event.bindings.View());
@@ -165,44 +157,34 @@ Result<RootRef<UserWidget>> WidgetTemplate::Instantiate(ObjectRegistry& objects,
         }
     }
 
-    auto bound = ConnectViewModel(objects, transaction, owner.Value(), *user.Value(), graph.Nodes(),
-                                  Move(model));
-    if (!bound) {
-        return Result<RootRef<UserWidget>>::Failure(bound.Error());
+    if (!extensions_.IsEmpty()) {
+        // 확장 객체는 트리 노드를 handle로 받아 같은 트랜잭션에서 만든다(53.5.1절 1항).
+        Array<ObjectHandle> instances(allocator);
+        for (const auto& extension : extensions_) {
+            auto made = extension->CreateInstance(transaction, owner.Value(), graph.Nodes());
+            if (!made) {
+                return Result<RootRef<UserWidget>>::Failure(made.Error());
+            }
+
+            if (made.Value().IsNull()) {
+                continue;
+            }
+
+            if (auto kept = instances.TryPushBack(made.Value()); !kept) {
+                return Result<RootRef<UserWidget>>::Failure(kept.Error());
+            }
+        }
+
+        auto attachedExtensions = transaction.AssignReferences(
+            owner.Value(), user.Value()->extensions_, instances.View());
+        if (!attachedExtensions) {
+            return Result<RootRef<UserWidget>>::Failure(attachedExtensions.Error());
+        }
     }
 
     auto root = transaction.Commit();
     if (!root) {
         return Result<RootRef<UserWidget>>::Failure(root.Error());
-    }
-
-    // 모델·위젯 필드 통지 구독은 게시된 객체에만 건다(40.3절 — 생성 중에는 연결만 쌓았다).
-    {
-        auto published = objects.ResolveForWrite<UserWidget>(access, root.Value().Handle());
-        if (!published) {
-            return Result<RootRef<UserWidget>>::Failure(published.Error());
-        }
-
-        auto screen = published.Value().Get();
-        if (!screen) {
-            return Result<RootRef<UserWidget>>::Failure(screen.Error());
-        }
-
-        if (screen.Value()->modelConnections_) {
-            auto activated = screen.Value()->modelConnections_->Activate();
-            if (!activated) {
-                // 게시된 화면을 연결 없이 남기지 않는다 — 파괴를 요청하고 실패를 돌려준다.
-                if (auto destroyed = objects.RequestDestroy(access, root.Value().Handle());
-                    !destroyed) {
-                    Log::Warning(LogWidgetTemplate,
-                                 "A screen that failed to connect its bindings could not be "
-                                 "destroyed: {Error}",
-                                 ErrorCodeName(destroyed.Error()));
-                }
-
-                return Result<RootRef<UserWidget>>::Failure(activated.Error());
-            }
-        }
     }
 
     // 게시된 객체에 저장된 이벤트 바인딩을 다시 만든다(EventReflection ED21 — 만들지 못한 바인딩은
@@ -213,101 +195,6 @@ Result<RootRef<UserWidget>> WidgetTemplate::Instantiate(ObjectRegistry& objects,
     }
 
     return objects.TryPin<UserWidget>(access, root.Value().Handle());
-}
-
-Result<void> WidgetTemplate::ConnectViewModel(ObjectRegistry& objects, ConstructionContext& stage,
-                                              ObjectHandle owner, UserWidget& screen,
-                                              Span<const ObjectHandle> nodes,
-                                              WidgetModelSource model) const noexcept {
-    if (properties_.IsEmpty()) {
-        return Result<void>::Success();
-    }
-
-    const bool external = viewModelType_ != TypeId{};
-    if (external != !model.object.IsNull()) {
-        return Result<void>::Failure(ErrorCode::WrongContext);
-    }
-
-    const auto access = objects.OwnerAccess();
-    auto& allocator = objects.ObjectAllocator();
-    const ObjectHandle handle = external ? model.object : owner;
-    const PathTarget origin = external ? PathTarget(handle) : PathTarget::Staged(stage, handle);
-    auto type =
-        external ? objects.AcquireType(access, handle) : objects.Types().Acquire(controller_.Id());
-    if (!type || (external && !type.Value().IsA(viewModelType_))) {
-        return Result<void>::Failure(type ? ErrorCode::TypeMismatch : type.Error());
-    }
-
-    auto pinned = stage.SetReference(owner, screen.viewModel_, handle);
-    if (!pinned) {
-        return pinned;
-    }
-
-    for (const auto& connection : properties_) {
-        auto destination = objects.Types().Acquire(connection.targetType);
-        if (!destination) {
-            return Result<void>::Failure(destination.Error());
-        }
-
-        auto accessor =
-            ValidateWidgetPropertyBinding(type.Value(), destination.Value(), connection.binding);
-        if (!accessor) {
-            return Result<void>::Failure(accessor.Error());
-        }
-
-        FieldValue value(allocator);
-        const PathStep step{connection.binding.sourceField};
-        auto read = PathRead(objects, access, origin, PropertyPath{{&step, 1}}, value);
-        if (!read) {
-            return read;
-        }
-
-        const auto target = nodes[connection.nodeIndex];
-        auto applied = accessor.Value().apply(stage, target, value, allocator);
-        if (!applied) {
-            return applied;
-        }
-
-        if (connection.binding.once) {
-            continue;
-        }
-
-        if (!screen.modelConnections_) {
-            // 통지는 모델·위젯 객체의 Notify 필드 구독이다(40.3절 — 모델 종류와 무관).
-            auto links = SharedPtr<WidgetModelConnections>::TryMake(allocator, allocator, objects);
-            if (!links) {
-                return Result<void>::Failure(links.Error());
-            }
-
-            screen.modelConnections_ = Move(links.Value());
-        }
-
-        Result<void> linked = Result<void>::Success();
-        if (connection.binding.twoWay) {
-            WidgetFieldBindings::Setter reverse;
-            if (type.Value().IsNativeA(NativeTypeKey<Widget>())) {
-                auto sourceProperty = ResolveWidgetProperty(type.Value(), step.fieldId);
-                if (!sourceProperty) {
-                    return Result<void>::Failure(sourceProperty.Error());
-                }
-
-                reverse = sourceProperty.Value().live();
-            }
-
-            linked = screen.modelConnections_->AddTwoWay(handle, step.fieldId, target,
-                                                         connection.binding.targetField,
-                                                         accessor.Value().live(), Move(reverse));
-        } else {
-            linked = screen.modelConnections_->Add(handle, step.fieldId, target,
-                                                   accessor.Value().live());
-        }
-
-        if (!linked) {
-            return linked;
-        }
-    }
-
-    return Result<void>::Success();
 }
 
 } // namespace rocks::ui

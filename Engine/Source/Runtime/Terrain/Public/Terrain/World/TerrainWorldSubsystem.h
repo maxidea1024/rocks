@@ -71,9 +71,9 @@ public:
     Result<void> LodGroupMembers(uint32 key, Array<Guid>& out) const noexcept;
 
     // World API 밖 파괴(해제 hook을 받지 못함)로 사라진 Actor·component를 지형 색인(주인
-    // 자리·region 목록·칸 표·병합 예약)에서 Warning과 함께 뺀다. 칸 표의 component를 빌리기 전에
-    // 부른다(사라진 handle을 빌리면 실패한다). 하나라도 뺐으면 참이고, 없는 지형이나 뺄 것이 없으면
-    // 거짓이다. 할당하지 않는다.
+    // 자리·region 목록·칸 테이블·병합 예약)에서 Warning과 함께 뺀다. 칸 테이블의 component를 빌리기
+    // 전에 부른다(사라진 handle을 빌리면 실패한다). 하나라도 뺐으면 참이고, 없는 지형이나 뺄 것이
+    // 없으면 거짓이다. 할당하지 않는다.
     //
     // 사용 예:
     //   (void)subsystem->PruneGone(guid);
@@ -81,8 +81,8 @@ public:
     bool PruneGone(const Guid& terrainGuid) noexcept;
 
 #if ROCKS_WITH_EDITOR_DATA
-    // 병합 예약 표다(2.7절 TN2c2a·5.4절 — 예약하는 쪽과 처리는 에디터 TN2d). 예약은 종류를 OR로
-    // 더하고, 꺼내기가 비운다. component가 칸 표에서 빠지면 그 예약도 지운다.
+    // 병합 예약 테이블이다(2.7절 TN2c2a·5.4절 — 예약하는 쪽과 처리는 에디터 TN2d). 예약은 종류를
+    // OR로 더하고, 꺼내기가 비운다. component가 칸 테이블에서 빠지면 그 예약도 지운다.
     //
     // 사용 예(도구 적용 뒤):
     //   if (auto requested = subsystem->RequestMerge(guid, component, TerrainMergeKind::Heightmap);
@@ -90,15 +90,15 @@ public:
     //   TerrainMergeBatch batch;
     //   if (subsystem->TakeMergeRequests(guid, batch)) { /* batch.full·batch.components 병합 */ }
     //
-    // 오류: 지형이 색인에 없거나 component가 그 지형 칸 표에 없으면 NotFound(World API 밖 파괴로
-    // 사라진 component도 — 그때 사라진 항목을 Warning과 함께 정리한다), kind가 None이거나 모르는
-    // 표지면 InvalidArgument, 할당 실패는 OutOfMemory(예약은 그대로).
+    // 오류: 지형이 색인에 없거나 component가 그 지형 칸 테이블에 없으면 NotFound(World API 밖
+    // 파괴로 사라진 component도 — 그때 사라진 항목을 Warning과 함께 정리한다), kind가 None이거나
+    // 모르는 마커면 InvalidArgument, 할당 실패는 OutOfMemory(예약은 그대로).
     Result<void> RequestMerge(const Guid& terrainGuid, ObjectHandle component,
                               TerrainMergeKind kind) noexcept;
     Result<void> RequestFullMerge(const Guid& terrainGuid, TerrainMergeKind kind) noexcept;
 
-    // 지형의 예약을 out에 담고(먼저 비운다) 표를 비운다. component는 칸 키 행 우선(y 다음 x)
-    // 순서다. 지형이 없으면 NotFound, 할당 실패면 OutOfMemory이고 표는 그대로다.
+    // 지형의 예약을 out에 담고(먼저 비운다) 테이블을 비운다. component는 칸 키 행 우선(y 다음 x)
+    // 순서다. 지형이 없으면 NotFound, 할당 실패면 OutOfMemory이고 테이블은 그대로다.
     Result<void> TakeMergeRequests(const Guid& terrainGuid, TerrainMergeBatch& out) noexcept;
 
     // 지형에 남은 예약이 있는지다(없는 지형은 거짓). 할당하지 않는다. 스레드: World의 게임
@@ -114,15 +114,15 @@ public:
     //     (void)subsystem->ClearModifiedProxies(info.TerrainGuid());
     Result<void> ClearModifiedProxies(const Guid& terrainGuid) noexcept;
 
-    // World 질의다(2.7절 TN2c2b·4.4절 — UE ULandscapeInfo·ALandscapeProxy 질의). 지금 높이 원천은
-    // component 편집 원천의 병합 높이라 에디터 데이터 빌드에만 있다(쿠킹 원천과 게임 빌드는 TN3).
+    // World 질의다(2.7절 TN2c2b·4.4절 — UE ULandscapeInfo·ALandscapeProxy 질의). 지금 높이 소스는
+    // component 편집 소스의 병합 높이라 에디터 데이터 빌드에만 있다(쿠킹 소스와 게임 빌드는 TN3).
     // "지형 정점 공간"은 x·y가 지형 정점 좌표(quad 단위), z가 로컬 높이(cm, Actor scale 전)다
     // (4.4절 TN1f). world와는 TerrainToWorld로 바꾼다.
     //
     // 높이 질의 묶음(component 병합 높이 사본·구멍 칸 — 칸 왼쪽 위 정점의 구멍 layer weight >
-    // TerrainHoleWeightThreshold)은 지형마다 첫 질의 때 만들고, 칸 표나 component 편집 원천
+    // TerrainHoleWeightThreshold)은 지형마다 첫 질의 때 만들고, 칸 테이블이나 component 편집 소스
     // (SetEditData·ResetEditData)이 바뀌면 버린다. 병합 결과를 고쳤으면 NotifyMergedDataChanged로
-    // 알린다(안 하면 옛 사본 값으로 답한다). 묶음에서 빠진 component(편집 원천 없음·평면 길이
+    // 알린다(안 하면 옛 사본 값으로 답한다). 묶음에서 빠진 component(편집 소스 없음·평면 길이
     // 틀림·빌릴 수 없음)는 묶음을 만들 때 Warning으로 알린다. 묶음을 만들 때 component를 빌리므로
     // 질의 함수는 const가 아니다(Borrow는 겹칠 수 있어 terrain component의 With 안에서 불러도
     // 된다).
@@ -184,8 +184,9 @@ public:
     //       return subsystem->NotifyMergedDataChanged(guid, handle, TerrainMergeKind::Heightmap);
     //   });
     //
-    // 오류: 지형이 없거나 component가 그 지형 칸 표에 없으면 NotFound(World API 밖 파괴로 사라진
-    // component도 — 정리한다), kind가 None이거나 모르는 표지면 InvalidArgument, component를 빌리지
+    // 오류: 지형이 없거나 component가 그 지형 칸 테이블에 없으면 NotFound(World API 밖 파괴로
+    // 사라진 component도 — 정리한다), kind가 None이거나 모르는 마커이거나 Collision이 들어 있으면
+    // InvalidArgument(충돌은 질의 묶음이 읽지 않는다 — 4.6절 5), component를 빌리지
     // 못하면 그 오류(묶음은 버린다), 사본 임시 배열 할당 실패는 OutOfMemory(묶음은 버린다).
     Result<void> NotifyMergedDataChanged(const Guid& terrainGuid, ObjectHandle component,
                                          TerrainMergeKind kind) noexcept;
@@ -207,16 +208,16 @@ private:
     void RegisterComponent(TerrainComponent& component) noexcept;
     void UnregisterComponent(TerrainComponent& component) noexcept;
 
-    // 충돌 component를 충돌 칸 표에 넣고 뺀다(TerrainCollisionComponent의 OnRegister 끝·
+    // 충돌 component를 충돌 칸 테이블에 넣고 뺀다(TerrainCollisionComponent의 OnRegister 끝·
     // OnUnregister 처음 — 4.6절 1). proxy가 등록돼 있지 않으면 아무것도 하지 않는다.
     void RegisterCollisionComponent(TerrainCollisionComponent& component) noexcept;
     void UnregisterCollisionComponent(TerrainCollisionComponent& component) noexcept;
 
-    // 주인의 LOD 그룹 키와(에디터 데이터 빌드) 칠 layer 사용 표가 바뀌었을 수 있다(TerrainProxy의
-    // 편집·undo 뒤). proxy가 그 색인의 주인일 때만 고친다.
+    // 주인의 LOD 그룹 키와(에디터 데이터 빌드) 칠 layer 사용 테이블이 바뀌었을 수
+    // 있다(TerrainProxy의 편집·undo 뒤). proxy가 그 색인의 주인일 때만 고친다.
     void RefreshOwnerSettings(TerrainProxy& proxy) noexcept;
 
-    // 등록된 proxy의 색인 GUID와 칸 표에 넣은 그 proxy component 수다(component 등록이 주인을
+    // 등록된 proxy의 색인 GUID와 칸 테이블에 넣은 그 proxy component 수다(component 등록이 주인을
     // 빌리지 않고 색인을 찾고, proxy 해제가 남은 칸을 알아챈다).
     struct ProxyEntry {
         Guid guid{};
@@ -234,7 +235,7 @@ private:
     void AddComponent(TerrainInfo& info, ObjectHandle proxy, ObjectHandle component,
                       IntVec2 sectionBase) noexcept;
     void RemoveComponent(TerrainInfo& info, ObjectHandle component) noexcept;
-    // 충돌 칸 표의 넣기·빼기다(같은 칸 두 번·배수 아닌 sectionBase는 Error 로그와 함께 넣지
+    // 충돌 칸 테이블의 넣기·빼기다(같은 칸 두 번·배수 아닌 sectionBase는 Error 로그와 함께 넣지
     // 않는다).
     void AddCollisionComponent(TerrainInfo& info, ObjectHandle proxy, ObjectHandle component,
                                IntVec2 sectionBase) noexcept;
@@ -244,10 +245,10 @@ private:
     // 참조로, 나머지는 handle로 빌린다. 값이 바뀌면 region을 info의 재저장 목록에 넣는다.
     void SyncRegion(TerrainInfo& info, Terrain* borrowedOwner, ObjectHandle owner,
                     TerrainRegion* borrowedRegion, ObjectHandle region) noexcept;
-    // 칠 layer 사용 표를 주인 targetLayers로 다시 만든다(owner가 null이면 비운다).
+    // 칠 layer 사용 테이블을 주인 targetLayers로 다시 만든다(owner가 null이면 비운다).
     void RebuildLayers(TerrainInfo& info, const TerrainProxy* owner) noexcept;
 
-    // component의 편집 원천이 바뀌었다(TerrainComponent::SetEditData·ResetEditData — 그
+    // component의 편집 소스가 바뀌었다(TerrainComponent::SetEditData·ResetEditData — 그
     // component가 든 지형의 질의 묶음을 버린다).
     void ComponentEditDataReplaced(TerrainComponent& component) noexcept;
     // 질의 함수가 쓰는 지형의 높이 질의 묶음이다(없으면 만든다). 지형이 없거나 만들기가 실패하면

@@ -84,6 +84,40 @@ TEST(HeightFog_HorizontalRay) {
     CHECK(Near(sample.color.z, 1.0 * (1.0 - expected)));
 }
 
+// 시험 1b(44.5f절 VC6c1): 주 pass에 그리지 않는 안개는 반사 capture view가 아니면 숨김 표지가
+// 켜지고 EvaluateHeightFog가 (0, 1)이다. capture view와 주 pass 안개는 표지 0이라 값이 그대로다.
+TEST(HeightFog_RenderInMainPass) {
+    render::RenderHeightFogDesc fog = OneLayer();
+    CHECK(fog.renderInMainPass && fog.visibleInRealTimeSkyCaptures);
+    CHECK(render::HeightFogRenderedInView(fog, false) &&
+          render::HeightFogRenderedInView(fog, true));
+    const render::HeightFogConstants shown = render::ComputeHeightFogConstants(
+        fog, FogHeight, nullptr, render::HeightFogAtmosphereInputs{});
+    render::HeightFogConstants main = shown;
+    render::ApplyHeightFogVisibility(main, fog, false);
+    CHECK(main.fogDistances.w == 0.0f);
+    const render::HeightFogSample visible =
+        render::EvaluateHeightFog(main, Vec3d(1000.0, 0.0, 0.0), Vec3d());
+    CHECK(visible.transmittance < 1.0);
+
+    fog.renderInMainPass = false;
+    CHECK(!render::HeightFogRenderedInView(fog, false) &&
+          render::HeightFogRenderedInView(fog, true));
+    render::HeightFogConstants hidden = shown;
+    render::ApplyHeightFogVisibility(hidden, fog, false);
+    CHECK(hidden.fogDistances.w == render::HeightFogHiddenInView);
+    const render::HeightFogSample none =
+        render::EvaluateHeightFog(hidden, Vec3d(1000.0, 0.0, 0.0), Vec3d());
+    CHECK(none.transmittance == 1.0 && none.color.x == 0.0 && none.color.y == 0.0 &&
+          none.color.z == 0.0);
+    render::HeightFogConstants capture = shown;
+    render::ApplyHeightFogVisibility(capture, fog, true);
+    CHECK(capture.fogDistances.w == 0.0f);
+    const render::HeightFogSample captured =
+        render::EvaluateHeightFog(capture, Vec3d(1000.0, 0.0, 0.0), Vec3d());
+    CHECK(captured.transmittance == visible.transmittance && captured.color.x == visible.color.x);
+}
+
 // 시험 2: 위로 가는 수직 광선은 밀도 × (1 − 2^(−f·L)) / f 적분의 2^(−·)이고, 카메라가 층 위면 원점
 // 접기 = 밀도 × 2^(−f × (카메라 − 층))이다.
 TEST(HeightFog_VerticalRayAndCollapsedOrigin) {

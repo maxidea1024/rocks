@@ -21,6 +21,11 @@ struct UserWidgetTeardown {
             widget.FinishPendingTeardown(objects);
         }
     }
+
+    // 지금 Destruct한다(UserWidgetRoot::Detach — 명시 해제).
+    static void Destruct(UserWidget& widget, ObjectRegistry& objects) noexcept {
+        widget.RunDestruct(objects);
+    }
 };
 
 namespace {
@@ -29,7 +34,8 @@ constexpr LogCategory LogUiWidget{"UiWidget"};
 
 } // namespace
 
-UserWidget::UserWidget(Allocator& allocator) noexcept : animations_(allocator) {
+UserWidget::UserWidget(Allocator& allocator) noexcept
+    : animations_(allocator), extensions_(allocator) {
     // UE UUserWidget 생성자와 같다(Docs/Design/UiToolkit 46.2절 2항): 화면 틀은 자기 hit만 빠진다.
     InitDefaultVisibility(WidgetVisibility::SelfHitTestInvisible);
 }
@@ -124,8 +130,7 @@ public:
         // OnDestruct는 아직 붙어 있는 자식 Element를 볼 수 있다.
         auto owner = objects_.Resolve<UserWidget>(access, owner_.Handle());
         if (owner) {
-            owner.Value().Get().Value()->StopAllAnimations();
-            owner.Value().Get().Value()->OnDestruct();
+            UserWidgetTeardown::Destruct(*owner.Value().Get().Value(), objects_);
         }
 
         auto tree = objects_.Resolve<WidgetTree>(access, handle);
@@ -212,10 +217,6 @@ private:
 
 } // namespace
 
-ObjectHandle UserWidget::ViewModel() const noexcept {
-    return viewModel_.Handle();
-}
-
 ObjectHandle UserWidget::Tree() const noexcept {
     return tree_.Handle();
 }
@@ -244,6 +245,8 @@ Result<void> UserWidget::Initialize(ObjectRegistry& objects) noexcept {
     }
 
     initialized_ = true;
+    // UE NativeOnInitialized 순서다: 확장 먼저, 사용자 나중.
+    RunExtensionHook(objects, &UserWidgetExtension::OnInitialize);
     OnInitialized();
     return Result<void>::Success();
 }
@@ -263,6 +266,9 @@ Result<SharedPtr<Element>> UserWidget::BuildElement(ObjectRegistry& objects) noe
 
     InheritOwningPlayer(objects);
 
+    // UE NativePreConstruct 순서다: 확장 먼저, 사용자 나중.
+    extensionsPreConstructed_ = true;
+    RunExtensionHook(objects, &UserWidgetExtension::OnPreConstruct);
     OnPreConstruct();
     const auto access = objects.OwnerAccess();
     auto tree = objects.Resolve<WidgetTree>(access, Tree());
@@ -357,8 +363,20 @@ void UserWidget::OnConstruct() noexcept {
 void UserWidget::OnDestruct() noexcept {
 }
 
-void UserWidget::OnRebuilt() noexcept {
+void UserWidget::OnRebuilt(ObjectRegistry& objects) noexcept {
+    // UE NativeConstruct 순서다: 확장 먼저, 사용자 나중.
+    extensionsConstructed_ = true;
+    RunExtensionHook(objects, &UserWidgetExtension::OnConstruct);
     OnConstruct();
+}
+
+void UserWidget::RunDestruct(ObjectRegistry& objects) noexcept {
+    StopAllAnimations();
+    OnDestruct();
+    // 확장이 다른 확장을 떼도 같은 확장에 OnDestruct를 두 번 부르지 않는다(UE NativeDestruct).
+    extensionsConstructed_ = false;
+    extensionsPreConstructed_ = false;
+    RunExtensionHook(objects, &UserWidgetExtension::OnDestruct);
 }
 
 void UserWidget::FinishPendingTeardown(ObjectRegistry& objects) noexcept {
@@ -367,8 +385,7 @@ void UserWidget::FinishPendingTeardown(ObjectRegistry& objects) noexcept {
     }
 
     pendingTeardown_ = NoPendingTeardown;
-    StopAllAnimations();
-    OnDestruct();
+    RunDestruct(objects);
     if (auto widgets = objects.Resolve<WidgetTree>(objects.OwnerAccess(), Tree())) {
         widgets.Value().Get().Value()->ReleaseRootWidget(objects);
     }

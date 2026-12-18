@@ -17,6 +17,7 @@
 #include <UiWidget/Layout/UniformGridPanelWidget.generated.h>
 #include <UiWidget/Layout/VerticalBoxWidget.generated.h>
 #include <UiWidget/Text/TextLabelWidget.generated.h>
+#include <UiWidget/ViewModel/ViewModelAssetData.generated.h>
 
 namespace rocks::ui::budget {
 
@@ -50,9 +51,13 @@ Result<void> GameWidgetSizeText(ObjectRegistry& objects, ObjectHandle label) noe
                 : Result<void>::Failure(text.Error());
 }
 
-// 단방향 결합 하나(모델 sourcePath → 대상 Widget targetPath)를 에셋에 더한다.
-Result<void> GameWidgetBind(ObjectRegistry& objects, WidgetAsset& asset, ObjectHandle model,
-                            StringView sourcePath, ObjectHandle target,
+// 칸 모델 ViewModel 정의의 id·이름이다(수동 소스 — 칸마다 SetViewModel로 준다).
+constexpr Guid GameWidgetModelId{0x4757424D4F44454Cull, 1};
+constexpr StringView GameWidgetModelName = "Cell";
+
+// 단방향 결합 하나(모델 sourcePath → 대상 Widget targetPath)를 ViewModel 자료에 더한다.
+Result<void> GameWidgetBind(ObjectRegistry& objects, ViewModelAssetData& data, Guid id,
+                            ObjectHandle model, StringView sourcePath, ObjectHandle target,
                             StringView targetPath) noexcept {
     auto source = GameWidgetFieldId(objects, model, sourcePath);
     auto destination = GameWidgetFieldId(objects, target, targetPath);
@@ -63,9 +68,11 @@ Result<void> GameWidgetBind(ObjectRegistry& objects, WidgetAsset& asset, ObjectH
                                                     : widget.Error());
     }
 
-    return asset.AddPropertyBinding({.sourceField = source.Value(),
-                                     .widget = widget.Value().Get().Value()->StableId(),
-                                     .targetField = destination.Value()});
+    return data.AddBinding({.id = id,
+                            .source = GameWidgetModelId,
+                            .sourceField = source.Value(),
+                            .widget = widget.Value().Get().Value()->StableId(),
+                            .targetField = destination.Value()});
 }
 
 } // namespace
@@ -161,19 +168,44 @@ Result<WidgetTemplate> GameWidgetBudgetScene::CompileCell(ObjectRegistry& object
         }
     }
 
-    // 결합은 첫 모델로 원천 필드 ID를 읽는다(모델 형식이 같다).
+    // 결합은 첫 모델로 소스 필드 ID를 읽는다(모델 형식이 같다).
     const ObjectHandle model = models_[0].Handle();
-    asset.SetViewModelType(GeneratedType<BudgetCellModel>::Id());
+    ObjectHandle dataHandle{};
     if (built) {
-        built = GameWidgetBind(objects, asset, model, "title", title.Value().Handle(), "text");
+        auto created = asset.CreateExtension(objects, GeneratedType<ViewModelAssetData>::Id());
+        built = created ? Result<void>::Success() : Result<void>::Failure(created.Error());
+        dataHandle = created ? created.Value().Handle() : ObjectHandle{};
     }
 
     if (built) {
-        built = GameWidgetBind(objects, asset, model, "value", value.Value().Handle(), "text");
-    }
+        auto edited = objects.ResolveForWrite<ViewModelAssetData>(access, dataHandle);
+        if (!edited) {
+            return Result<WidgetTemplate>::Failure(edited.Error());
+        }
 
-    if (built) {
-        built = GameWidgetBind(objects, asset, model, "progress", bar.Value().Handle(), "value");
+        ViewModelAssetData& data = *edited.Value().Get().Value();
+        ViewModelDefinition definition(allocator_);
+        definition.id = GameWidgetModelId;
+        definition.type = GeneratedType<BudgetCellModel>::Id();
+        built = definition.name.TryAssign(GameWidgetModelName);
+        if (built) {
+            built = data.AddDefinition(definition);
+        }
+
+        if (built) {
+            built = GameWidgetBind(objects, data, {GameWidgetModelId.high, 2}, model, "title",
+                                   title.Value().Handle(), "text");
+        }
+
+        if (built) {
+            built = GameWidgetBind(objects, data, {GameWidgetModelId.high, 3}, model, "value",
+                                   value.Value().Handle(), "text");
+        }
+
+        if (built) {
+            built = GameWidgetBind(objects, data, {GameWidgetModelId.high, 4}, model, "progress",
+                                   bar.Value().Handle(), "value");
+        }
     }
 
     if (!built) {
@@ -198,13 +230,19 @@ Result<void> GameWidgetBudgetScene::AddCell(const WidgetTemplate& cell, ObjectHa
         return Result<void>::Failure(outer.Error());
     }
 
-    auto instance = cell.Instantiate(objects, outer.Value(), name.View(), nullptr,
-                                     WidgetModelSource{models_[index].Handle()});
+    auto instance = cell.Instantiate(objects, outer.Value(), name.View());
     if (!instance) {
         return Result<void>::Failure(instance.Error());
     }
 
     const ObjectHandle user = instance.Value().Handle();
+    // 결합은 Construct 때 실행한다 — 소스는 칸을 붙이기 전에 준다(53.5.1절 3항).
+    auto modelled = host.Edit<UserWidget>(user, [&](UserWidget& widget) noexcept {
+        return widget.SetViewModel(objects, GameWidgetModelName, models_[index].Handle());
+    });
+    if (!modelled) {
+        return modelled;
+    }
     if (auto kept = host.Keep(Move(instance.Value())); !kept) {
         return kept;
     }

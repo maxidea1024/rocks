@@ -21,4 +21,6 @@
 | SPD13 | 설정은 `Engine` 모듈(모든 대상)이 등록하는 `ui.splash.*` 부팅 CVar, 동작은 ClientOnly 모듈 | 서버도 같은 설정 파일을 읽는다. 설정 struct와 달리 호스트마다 리플렉션 타입 등록이 필요 없다(개정 2) |
 | SPD14 | Windows Show는 스레드만 띄우고 돌아온다 | UE와 같다. 디코딩이 시작 경로에 들어가지 않는다 |
 | SPD15 | 최소 표시 시간 `ui.splash.min_seconds`(기본 2초), 호스트가 `CanHide()`를 보고 넘기며 그동안 엔진은 계속 돈다 | 사용자 요구(개정 4). UE `MinimumLoadingScreenDisplayTime`과 같은 뜻. `Hide`는 막히지 않는다 |
+| SPD17 | 모든 스플래시 창을 끌어 옮길 수 있다(이동 중 step 타이머, 닫기 요청이면 capture를 놓아 이동을 끝냄) | 사용자 요구(개정 10). UE는 에디터만. 모달 이동 루프가 갱신과 Hide를 막지 않게 한다 |
+| SPD18 | 게임·엔진 프로그램 진행 문구는 개발 빌드 기본 켬, Release 기본 끔 | 사용자 요구(개정 10, "무엇을 하고 있는지 디테일하게"). Release는 UE 게임과 같다 |
 | SPD16 | 칸·막대 배치 덮어쓰기와 Custom 칸은 코드 API(`SplashShowDesc::placements`·`bar`)로만 연다 | UE `RegisterUserSplashText`와 같다. CVar로는 이름이 90개가 된다(개정 5) |

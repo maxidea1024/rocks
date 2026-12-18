@@ -260,6 +260,9 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
         case ControlCommandType::SetParameter:
             ApplySetParameter(command, now);
             break;
+        case ControlCommandType::SetPlaybackPaused:
+            ApplySetPlaybackPaused(command, batch, now);
+            break;
         case ControlCommandType::RemoveScene:
             ApplyRemoveScene(command, batch);
             break;
@@ -353,7 +356,7 @@ void AudioDeviceContext::Process(ControlBatch& batch) noexcept {
     }
 
     ApplyMasterGain(batch.masterGain);
-    // 버스 표(참조 없는 버스 빼기·plan·칸 놓기·값)와 바뀐 라우팅을 낸다(3.45.8절).
+    // 버스 테이블(참조 없는 버스 빼기·plan·칸 놓기·값)과 바뀐 라우팅을 낸다(3.45.8절).
     UpdateBuses();
     // 리버브 값을 게시하고, send 활성이 바뀌면 라우팅을 다시 내게 한다(3.48.3절).
     UpdateReverb(mixer_.CompletedMixFrame());
@@ -464,7 +467,7 @@ engine_audio_detail::BeatPlayDecision AudioDeviceContext::CommitBeatPlay(uint32 
         return BeatPlayDecision::Ended;
     }
 
-    // 일시정지된 scene의 비 UI 재생은 다음 경계로 미룬다(3.52.4절).
+    // 멈춘 재생(scene pause의 비 UI 재생·재생별 pause)은 다음 경계로 미룬다(3.52.4·3.58.2절).
     if (record.paused) {
         return BeatPlayDecision::ReschedulePaused;
     }
@@ -641,7 +644,7 @@ void AudioDeviceContext::Abandon() noexcept {
         owner = 0;
     }
 
-    // 버스 칸·효과는 믹서와 함께 사라진다(3.45.8·3.47.6절 — 재정의·프리셋 갱신 표는 게임 의도라
+    // 버스 칸·효과는 믹서와 함께 사라진다(3.45.8·3.47.6절 — 재정의·프리셋 갱신 테이블은 게임 의도라
     // 남긴다).
     for (BusEntry& entry : busEntries_) {
         ReleaseBusModulation(entry.modulation);
@@ -777,6 +780,10 @@ AudioControlStats AudioDeviceContext::StatsWithoutStreams() const noexcept {
             ++stats.pausedPlaybacks;
         }
 
+        if (record.state != RecordState::Inactive && record.manualPaused) {
+            ++stats.manualPausedPlaybacks;
+        }
+
         // 리버브 send를 실은 재생(3.48.3절)이다.
         if (record.state == RecordState::Submitted && record.reverbSend) {
             ++stats.reverbSends;
@@ -887,8 +894,10 @@ void AudioDeviceContext::ApplyPlay(ControlCommand& command, ControlBatch& batch)
     record.isUiSound = command.isUiSound || record.categoryValues.isUiSound;
     record.reverb = command.reverb;
     record.reverbSend = false;
-    // 일시정지된 scene의 UI 아닌 재생은 시계가 멈춘 채 연다(3.44.2절).
-    record.paused = scenes_[command.scene].paused && !record.isUiSound;
+    // 일시정지된 scene의 UI 아닌 재생과 startPaused 재생은 시계가 멈춘 채 연다(3.44.2·3.58.2절).
+    record.scenePaused = scenes_[command.scene].paused && !record.isUiSound;
+    record.manualPaused = command.paused;
+    record.paused = record.scenePaused || record.manualPaused;
     record.pauseStartMixFrame = now;
     record.voicePaused = false;
     record.cursorUnread = 0;
@@ -1581,7 +1590,7 @@ audio::AudioVoiceParams AudioDeviceContext::ParamsFor(const Record& record,
     params.centerChannelOnly = record.categoryValues.centerChannelOnly;
     params.panMode = audio::AudioPanMode::Direct;
     if (record.soundfield) {
-        // 4채널 앰비소닉 원본은 (청자 × 원천) 회전으로 decode한다(3.55.3절).
+        // 4채널 앰비소닉 원본은 (청자 × 소스) 회전으로 decode한다(3.55.3절).
         params.panMode = audio::AudioPanMode::Soundfield;
         params.soundfieldRotation = SoundfieldRotationFor(record);
     } else if (record.spatial.azimuthPan) {
@@ -1705,9 +1714,9 @@ Result<uint32> AudioDeviceContext::AcquireGeneratorClip(const SoundPlayable& pla
             return Acquired::Failure(services.Error());
         }
 
-        // Send·Receive 채널은 장치 표에서 잡는다(3.57.44절 f7b).
+        // Send·Receive 채널은 장치 테이블에서 잡는다(3.57.44절 f7b).
         services.Value()->transmitter = graphTransmit_;
-        // 모듈레이터 칸은 그 재생(교체면 교체 재생) 스냅숏의 표로 만든다(3.57.44절 f7c).
+        // 모듈레이터 칸은 그 재생(교체면 교체 재생) 스냅숏의 테이블로 만든다(3.57.44절 f7c).
         uint32 modulatorEntries[soundgraph::MaxSoundGraphModulators] = {};
         uint32 modulatorCount = 0;
         auto modulation = AcquireGraphModulation(
@@ -1718,7 +1727,7 @@ Result<uint32> AudioDeviceContext::AcquireGeneratorClip(const SoundPlayable& pla
         }
 
         services.Value()->modulation = Move(modulation.Value());
-        // 신호 버스 patcher도 그 스냅숏의 버스 표로 만든다(3.57.44절 f7d).
+        // 신호 버스 patcher도 그 스냅숏의 버스 테이블로 만든다(3.57.44절 f7d).
         auto patcher = MakeGraphPatcher(
             record.graphReplacement.IsValid() ? *record.graphReplacement.Get() : playable);
         if (!patcher) {
@@ -1740,7 +1749,7 @@ Result<uint32> AudioDeviceContext::AcquireGeneratorClip(const SoundPlayable& pla
         services.Value()->beatSceneEpoch =
             record.sceneEpoch != 0 ? record.sceneEpoch : EngineSceneEpoch;
         environment.services = services.Value().Get();
-        // WaveTable bank 표도 그 스냅숏의 표다(3.57.47절 f10d3).
+        // WaveTable bank 테이블도 그 스냅숏의 테이블이다(3.57.47절 f10d3).
         auto created = graph->CreateGraph(
             allocator_, environment, this,
             (record.graphReplacement.IsValid() ? *record.graphReplacement.Get() : playable)
@@ -1754,7 +1763,7 @@ Result<uint32> AudioDeviceContext::AcquireGeneratorClip(const SoundPlayable& pla
 
         soundgraph::SoundGraphInstance* instance = &created.Value()->Instance();
         soundgraph::SoundGraphGenerator* generator = created.Value().Get();
-        // 프로그램 clip 표의 상주 압축 clip 디코더를 준비한다(3.57.34절).
+        // 프로그램 clip 테이블의 상주 압축 clip 디코더를 준비한다(3.57.34절).
         PrepareGraphProgramClips(*instance);
         // 감시 칸은 생성기를 믹서에 넣기 전에 켠다(첫 블록 값·trigger를 잃지 않는다 — f7a1b).
         BindGraphWatches(record, *services.Value(), instance->Program(), true);

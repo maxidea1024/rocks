@@ -92,11 +92,12 @@ Result<WidgetPropertyAccess> ResolveWidgetProperty(const TypeLease& widget, Guid
     return Result<WidgetPropertyAccess>::Failure(ErrorCode::Unsupported);
 }
 
-Result<WidgetPropertyAccess>
-ValidateWidgetPropertyBinding(const TypeLease& source, const TypeLease& target,
-                              const WidgetPropertyBinding& binding) noexcept {
-    const usize from = source.FieldIndex(binding.sourceField);
-    const usize to = target.FieldIndex(binding.targetField);
+Result<WidgetPropertyAccess> ValidateWidgetPropertyBinding(const TypeLease& source,
+                                                           const TypeLease& target,
+                                                           Guid sourceField, Guid targetField,
+                                                           ViewModelBindingMode mode) noexcept {
+    const usize from = source.FieldIndex(sourceField);
+    const usize to = target.FieldIndex(targetField);
     if (from == TypeLease::NoField || to == TypeLease::NoField) {
         return Result<WidgetPropertyAccess>::Failure(ErrorCode::NotFound);
     }
@@ -112,32 +113,29 @@ ValidateWidgetPropertyBinding(const TypeLease& source, const TypeLease& target,
         return Result<WidgetPropertyAccess>::Failure(ErrorCode::Unsupported);
     }
 
-    auto forward = ResolveWidgetProperty(target, binding.targetField);
+    auto forward = ResolveWidgetProperty(target, targetField);
     if (!forward) {
         return forward;
     }
 
-    // 바뀔 때 따라가려면 원천이 Notify 필드여야 한다(자산 컴파일 때 막는다 — 게시 뒤 구독 실패가
-    // 아니게).
-    if (!binding.once && source.NotifyIndex(binding.sourceField) == NotifyIndexNone) {
+    // 바뀔 때 따라가려면 소스가 Notify 필드여야 한다(자산 컴파일 때 막는다 — 갱신된다고 믿은 결합이
+    // 조용히 멈추지 않게, 53.5.3절 3항).
+    if (mode != ViewModelBindingMode::OneTime &&
+        source.NotifyIndex(sourceField) == NotifyIndexNone) {
         return Result<WidgetPropertyAccess>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (!binding.twoWay) {
+    if (mode != ViewModelBindingMode::TwoWay) {
         return forward;
     }
 
-    if (binding.once) {
-        return Result<WidgetPropertyAccess>::Failure(ErrorCode::Unsupported);
-    }
-
     // 양방향은 대상 쪽 변경도 받는다 — 대상 필드도 Notify다.
-    if (target.NotifyIndex(binding.targetField) == NotifyIndexNone) {
+    if (target.NotifyIndex(targetField) == NotifyIndexNone) {
         return Result<WidgetPropertyAccess>::Failure(ErrorCode::InvalidArgument);
     }
 
     if (source.IsNativeA(NativeTypeKey<Widget>())) {
-        auto reverse = ResolveWidgetProperty(source, binding.sourceField);
+        auto reverse = ResolveWidgetProperty(source, sourceField);
         if (!reverse) {
             return Result<WidgetPropertyAccess>::Failure(ErrorCode::Unsupported);
         }

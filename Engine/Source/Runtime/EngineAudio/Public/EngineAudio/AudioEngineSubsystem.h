@@ -146,6 +146,17 @@ public:
 
     PlaybackStatus Status(PlaybackHandle handle) const noexcept;
 
+    // 재생별 일시정지다(UE UAudioComponent::SetPaused → FAudioDevice::PauseActiveSound — 3.58절).
+    // scene 일시정지(SetScenePaused)와 OR이고, UI 재생도 멈춘다. 멈추면 소리(64 frame fade)와
+    // 시계(fade·ramp·재생 위치)가 멈추고, 풀면 멈춘 곳에서 이어진다. 멈춘 채 Stop하면 꼬리 없이
+    // 끝난다. 같은 값이면 할 일이 없다. 낡은 handle·Ignored·끝난 재생은 아무 일도 하지 않는다.
+    // 예: 대화 창이 열린 동안 배경 loop만 멈춘다 — SetPlaybackPaused(loop, true), 닫을 때 false.
+    // 오류: 무효 handle(generation 0)은 InvalidArgument.
+    Result<void> SetPlaybackPaused(PlaybackHandle handle, bool paused) noexcept;
+    // SetPlaybackPaused·PlayOptions::startPaused로 요청한 값이다(scene 일시정지는 들어가지 않는다
+    // — UE bIsPaused). 낡은 handle·끝난 재생은 거짓이다.
+    bool IsPlaybackPaused(PlaybackHandle handle) const noexcept;
+
     // handle이 지금 그 scene 소유의 살아 있는 재생인지다(World 쪽 Stop·SetParameter·Status가 다른
     // World·엔진 소유 재생을 건드리지 않게 확인한다).
     bool IsPlaybackInScene(PlaybackHandle handle, AudioSceneId scene) const noexcept;
@@ -727,6 +738,8 @@ private:
         // 냈는지다.
         SharedPtr<const soundgraph::SoundGraphProgram> graph;
         bool graphWarned = false;
+        // 재생별 일시정지 요청 값이다(3.58.1절 — 같은 값이면 명령을 싣지 않는다).
+        bool paused = false;
     };
 
     struct GameReadyTicket {

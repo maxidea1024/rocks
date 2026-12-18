@@ -20,6 +20,7 @@
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Actors/TerrainRegion.generated.h>
 #include <Terrain/Actors/TerrainTargetLayerSettings.h>
+#include <Terrain/Components/TerrainCollisionComponent.generated.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
 #include <Terrain/Edit/TerrainComponentEditData.h>
 #include <Terrain/EditLayers/TerrainEditLayer.generated.h>
@@ -45,6 +46,7 @@
 #include <World/World.h>
 
 #include "../../../Runtime/Terrain/Tests/TerrainWorldTestSupport.h"
+#include "TerrainTestCollisionSource.h"
 
 namespace rocks::test::terrain_edit_layer_ops {
 
@@ -68,7 +70,7 @@ inline constexpr float OpsNegativeWeightAlpha = -0.5f;
 inline constexpr uint8 OpsGrassWeight = 200;
 inline constexpr uint8 OpsRockWeight = 100;
 inline constexpr uint8 OpsHoleWeight = 255;
-// 모르는 Clear 대상 표지 bit다.
+// 모르는 Clear 대상 마커 bit다.
 inline constexpr uint8 OpsUnknownClearTarget = 8;
 // 기록 sink가 실패를 내지 않는 자리다.
 inline constexpr usize OpsNeverFail = NumericLimits<usize>::Max();
@@ -107,7 +109,7 @@ inline constexpr AssetId OpsSand = AssetId{Guid{0x3000000000000003ull, OpsPaintL
 
 const char* const OpsLayerNames[OpsLayerCount] = {"Base", "Splines", "Upper"};
 
-// 칠 layer가 없는 장면의 섞기 값 원천이다(부르면 NotFound).
+// 칠 layer가 없는 장면의 섞기 값 소스다(부르면 NotFound).
 class OpsNoPaintLayers final : public TerrainPaintLayerSource {
 public:
     Result<void> Find(const AssetId& layerInfo, TerrainPaintLayerBlend& out) noexcept override {
@@ -140,7 +142,7 @@ inline void OpsAddWeights(TerrainEditLayerData& layer, const AssetId& layerInfo,
     }
 }
 
-// component 편집 원천이다(layer마다 고른 높이 — spline layer는 중립). painted면 Base에 grass,
+// component 편집 소스다(layer마다 고른 높이 — spline layer는 중립). painted면 Base에 grass,
 // Upper에 grass·rock(alpha 평면)·구멍 weight를 둔다.
 inline TerrainComponentEditData OpsEditData(usize layerCount, bool painted = false) noexcept {
     auto created = TerrainComponentEditData::TryCreate(OpsQuads);
@@ -182,7 +184,7 @@ inline TerrainComponentEditData OpsEditData(usize layerCount, bool painted = fal
 }
 
 // 지형 주인의 칠 layer 설정 하나다(targetLayers 항목 — 이름과 layer info id. 빈 id는 이름만
-// 있는 자리다 — 구멍 이름이면 사용 표가 엔진 구멍 layer로 채운다).
+// 있는 자리다 — 구멍 이름이면 사용 테이블이 엔진 구멍 layer로 채운다).
 struct OpsTargetLayer {
     const char* name = nullptr;
     AssetId layerInfo{};
@@ -198,11 +200,24 @@ struct OpsSpawned {
 // world에 지형 주인 하나(component 하나)와 edit layer layerCount개(Base 표준·Splines spline·Upper
 // 표준 순)를 놓는다(OpsScene과 에디터 레벨 World 시험 — Docs/Design/Terrain 5.7절 TN2d4c3).
 // painted면 칠 weight를 두고(OpsEditData), targets는 FinishSpawning 전에 주인 targetLayers에
-// 넣는다(칠 layer 사용 표 — TerrainInfo::LayerAt). 이름은 names로 만든다(world Registry의 이름
-// pool). terrainGuid는 지형 표지다(지형 둘을 놓는 시험이 바꾼다). level은 놓을 레벨이다(null이면
+// 넣는다(칠 layer 사용 테이블 — TerrainInfo::LayerAt). 이름은 names로 만든다(world Registry의 이름
+// pool). terrainGuid는 지형 마커다(지형 둘을 놓는 시험이 바꾼다). level은 놓을 레벨이다(null이면
 // persistent level — 에디터 레벨 세션 시험은 열린 레벨을 넘겨 레벨 패키지에 둔다). 끝에 만들기의
 // 병합 예약을 비운다(world에 지형 색인이 없으면 NotFound). 실패해도 그때까지 놓은 객체는 out에
 // 있다.
+// actor(지연 spawn 중인 proxy)에 sectionBase base 칸의 충돌 짝을 더한다(만들기와 같은 짝 —
+// Docs/Design/Terrain 4.6절 5). 짝은 proxy 원점 칸에만 두므로 상대 자리는 기본 0 그대로다.
+inline Result<void> OpsAddCollisionPair(World& world, ObjectHandle actor, IntVec2 base) noexcept {
+    auto added = world.AddComponent<TerrainCollisionComponent>(actor);
+    if (!added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    return world.With<TerrainCollisionComponent>(
+        added.Value(),
+        [&](TerrainCollisionComponent& value) noexcept { value.sectionBase = base; });
+}
+
 inline Result<void> OpsSpawnTerrain(World& world, NamePool& names, usize layerCount, bool painted,
                                     Span<const OpsTargetLayer> targets, OpsSpawned& out,
                                     const Guid& terrainGuid = OpsTerrainGuid(),
@@ -266,6 +281,10 @@ inline Result<void> OpsSpawnTerrain(World& world, NamePool& names, usize layerCo
             });
         !set) {
         return set;
+    }
+
+    if (auto paired = OpsAddCollisionPair(world, owner, IntVec2{0, 0}); !paired) {
+        return paired;
     }
 
     if (auto finished = world.FinishSpawning(owner); !finished) {
@@ -350,11 +369,17 @@ inline Result<void> OpsFillRegion(World& world, ObjectHandle region, usize layer
     }
 
     component = added.Value();
-    return world.With<TerrainComponent>(
-        component, [&](TerrainComponent& value) noexcept -> Result<void> {
-            value.sectionBase = base;
-            return value.SetEditData(OpsEditData(layerCount, painted));
-        });
+    if (auto set = world.With<TerrainComponent>(
+            component,
+            [&](TerrainComponent& value) noexcept -> Result<void> {
+                value.sectionBase = base;
+                return value.SetEditData(OpsEditData(layerCount, painted));
+            });
+        !set) {
+        return set;
+    }
+
+    return OpsAddCollisionPair(world, region, base);
 }
 
 // world에 OpsSpawnTerrain 지형(OpsTerrainGuid)의 region 하나를 오른쪽 칸 (1, 0)에 놓는다(component
@@ -694,7 +719,7 @@ inline void OpsApplyEntries(World& world, const OpsRecordingSink& sink, bool und
     }
 }
 
-// 칠 layer 섞기 값 표다(grass·rock은 섞기 없음, 구멍 layer).
+// 칠 layer 섞기 값 테이블이다(grass·rock은 섞기 없음, 구멍 layer).
 class OpsPaintTable final : public TerrainPaintLayerSource {
 public:
     Result<void> Find(const AssetId& layerInfo, TerrainPaintLayerBlend& out) noexcept override {
@@ -821,7 +846,7 @@ inline bool OpsSameOrder(const Array<Guid>& order, const Guid (&expected)[OpsLay
     return true;
 }
 
-// 질의가 실패하면 거부 값 밖의 표지다(시험 실패로 남는다).
+// 질의가 실패하면 거부 값 밖의 마커다(시험 실패로 남는다).
 inline constexpr TerrainEditLayerRefusal OpsQueryFailed =
     static_cast<TerrainEditLayerRefusal>(0xff);
 

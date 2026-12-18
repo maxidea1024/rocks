@@ -16,11 +16,11 @@ namespace {
 
 constexpr StringView FilterEmitterName = "A";
 constexpr uint64 FilterEmitterIndex = 1;
-// 히스토리 표에 호출 구간이 없을 때의 InternalError 주제다(PlumeScriptTranslatorEntry.cpp).
+// 히스토리 테이블에 호출 구간이 없을 때의 InternalError 주제다(PlumeScriptTranslatorEntry.cpp).
 constexpr StringView FilterMissingRange = "history range missing for call";
 constexpr float FilterCodeWritten = 1.0f;
-// binding 안쪽 읽기가 생성 단계에서 쓰지 않은 속성에 주는 값이다(UE GetConstant — 속성 기본값 표를
-// 쓰지 않는다).
+// binding 안쪽 읽기가 생성 단계에서 쓰지 않은 속성에 주는 값이다(UE GetConstant — 속성 기본값
+// 테이블을 쓰지 않는다).
 constexpr float FilterUnwrittenBound = 0.0f;
 // Assignment binding은 대상과 같은 타입의 엔진 상수다(PUD64).
 constexpr StringView FilterAssignmentBinding = "Engine.DeltaTime";
@@ -239,6 +239,12 @@ TEST(PlumeCompiler_EntryEmitterFrameModule) {
         const float first = EntryRun(alone, "A.Out");
         CHECK(EntryRun(both, "A.Out") == first);
         CHECK(EntryRun(both, "A.Mass") != first);
+        // 인스턴스 이름의 Custom 연결 값은 쓴 속성이 아니다(PUD108 쓴 속성은 입자 속성만 —
+        // 인스턴스 이름은 PU4e1 규칙 6).
+        if (entry.role == PlumeScriptRole::SystemSpawn) {
+            CHECK(!EntryWrites(alone, env.Intern("A.Foo")));
+            CHECK(!EntryWrites(both, env.Intern("A.Foo")));
+        }
     }
 }
 
@@ -365,6 +371,8 @@ TEST(PlumeCompiler_EntrySpawnCustomAttribute) {
     CHECK(compiled.messages.IsEmpty());
     CHECK(EntryUniform(compiled, EntryLinkedName) != nullptr);
     CHECK(EntryReads(compiled, env.Intern("Particles.Foo")));
+    // 정해진 값은 생성 값이라 쓴 속성이기도 하다(시스템 합성 layout에 든다).
+    CHECK(EntryWrites(compiled, env.Intern("Particles.Foo")));
     CHECK(EntryRun(compiled, "Particles.Foo") == EntryLinked);
 }
 

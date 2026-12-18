@@ -205,6 +205,11 @@ Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
     }
 
     // 레벨 listener도 같은 자리다(Docs/Design/Ignis 14.6.6절 — 조명 등록부가 자료를 올린다).
+    // 알린 Level만 Removing을 받는다.
+    if (LevelRecord* announced = FindLevelRecord(level); announced != nullptr) {
+        announced->announced = true;
+    }
+
     NotifyLevelListeners(level, LevelChange::Adopted);
 
     // --- 5. Actor 정리·부착 재구성(29.2절 3·5) ---

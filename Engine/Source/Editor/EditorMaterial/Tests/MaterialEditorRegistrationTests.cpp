@@ -5,11 +5,17 @@
 #include "../Private/MaterialEditorRegistration.h"
 
 #include <EditorFramework/Commands/EditorCommands.h>
+#include <EditorFramework/Menus/MenuOutlineItem.h>
+#include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorMaterial/MaterialEditorIds.h>
 
+#include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <GraphView/GraphEditorCommandIds.h>
+#include <GraphView/GraphEditorCommands.h>
+#include <Localization/Loc.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
 #include <Object/NativeClass.h>
@@ -24,6 +30,10 @@ using namespace rocks;
 using editor::AssetKindRegistry;
 using editor::EditorCommands;
 using editor::MaterialEditorRegistration;
+using editor::MenuEntryKind;
+using editor::MenuOutlineItem;
+using editor::MenuOutlineKind;
+using editor::MenuRegistry;
 using editor::ShellExtensions;
 
 TEST(MaterialEditor_RegistersKindEditorAndPreSave) {
@@ -31,11 +41,12 @@ TEST(MaterialEditor_RegistersKindEditorAndPreSave) {
     ShellExtensions extensions(allocator);
     AssetKindRegistry kinds(allocator, nullptr);
     EditorCommands commands(allocator);
+    MenuRegistry menus(allocator);
     const TypeId material = ObjectTypeIdOf<Material>();
 
     MaterialEditorRegistration registration(allocator);
-    REQUIRE(registration.Register({.extensions = extensions, .kinds = kinds, .commands = commands},
-                                  {}));
+    REQUIRE(registration.Register(
+        {.extensions = extensions, .kinds = kinds, .commands = commands, .menus = menus}, {}));
     CHECK(registration.IsRegistered());
     const editor::AssetKindDesc* kind = kinds.FindExact(material);
     REQUIRE(kind != nullptr);
@@ -49,12 +60,17 @@ TEST(MaterialEditor_RegistersKindEditorAndPreSave) {
     // 편집기 catalog는 첫 창을 열 때 만든다.
     CHECK(registration.Catalog() == nullptr);
 
-    // 두 번이면 AlreadyExists, 다른 등록도 같은 종류를 올리지 못한다(셸 표 줄이 남아 있던 경우).
-    CHECK(
-        registration.Register({.extensions = extensions, .kinds = kinds, .commands = commands}, {})
-            .Error() == ErrorCode::AlreadyExists);
+    // 두 번이면 AlreadyExists, 다른 등록도 같은 셋 이름·종류를 올리지 못한다.
+    CHECK(registration
+              .Register(
+                  {.extensions = extensions, .kinds = kinds, .commands = commands, .menus = menus},
+                  {})
+              .Error() == ErrorCode::AlreadyExists);
     MaterialEditorRegistration other(allocator);
-    CHECK(other.Register({.extensions = extensions, .kinds = kinds, .commands = commands}, {})
+    CHECK(other
+              .Register(
+                  {.extensions = extensions, .kinds = kinds, .commands = commands, .menus = menus},
+                  {})
               .Error() == ErrorCode::AlreadyExists);
     CHECK(!other.IsRegistered());
 
@@ -65,8 +81,129 @@ TEST(MaterialEditor_RegistersKindEditorAndPreSave) {
     CHECK(extensions.AssetPreSave().Find(material) == nullptr);
 
     // 놓은 뒤 다른 등록이 올릴 수 있다(앞 등록이 남기지 않았다).
-    REQUIRE(other.Register({.extensions = extensions, .kinds = kinds, .commands = commands}, {}));
+    REQUIRE(other.Register(
+        {.extensions = extensions, .kinds = kinds, .commands = commands, .menus = menus}, {}));
     other.Release();
+}
+
+// 명령 셋과 툴바(5.8절 ME1c2 세부 2·7): 셋 Strata.MaterialEditor는 부모가 GraphEditor 셋이고
+// Home·Curve·Line(단축키 없음, 범주 "Material Editor")을 가진다. 편집기 툴바는 MaterialTools(Home)·
+// Graph(Auto Arrange·Wires 하위 메뉴) 순서이고 Wires 하위 메뉴는 Curve·Line이다. 놓으면 셋·항목이
+// 빠진다.
+TEST(MaterialEditor_CommandSetAndToolBar) {
+    SystemAllocator allocator;
+    ShellExtensions extensions(allocator);
+    AssetKindRegistry kinds(allocator, nullptr);
+    EditorCommands commands(allocator);
+    MenuRegistry menus(allocator);
+    ui::CommandSet graphEditor(allocator);
+    REQUIRE(editor::DefineGraphEditorCommands(graphEditor));
+    auto graphToken = commands.RegisterSet(editor::GraphEditorCommandSetName, graphEditor);
+    REQUIRE(graphToken);
+    // 툴바 메뉴는 host가 창을 열 때 등록한다 — 시험이 대신 등록한다(항목은 먼저 더해져 있다).
+    auto hostOwner = menus.CreateOwner("MaterialEditorTestHost");
+    REQUIRE(hostOwner);
+
+    MaterialEditorRegistration registration(allocator);
+    REQUIRE(registration.Register(
+        {.extensions = extensions, .kinds = kinds, .commands = commands, .menus = menus}, {}));
+    REQUIRE(menus.RegisterMenu(hostOwner.Value(), editor::MaterialEditorToolBarName,
+                               {.kind = editor::MenuKind::ToolBar}));
+
+    const ui::CommandSet* set = commands.FindSet(editor::MaterialEditorCommandSetName);
+    REQUIRE(set != nullptr);
+    CHECK(set->Parent() == &graphEditor);
+    const Guid ids[] = {editor::MaterialEditorHomeCommand, editor::MaterialEditorCurveWiresCommand,
+                        editor::MaterialEditorLineWiresCommand};
+    for (const Guid id : ids) {
+        const ui::CommandInfo* info = set->Find(id);
+        REQUIRE(info != nullptr);
+        CHECK(info->defaults.primary == ui::KeyChord{});
+        CHECK(info->defaults.secondary == ui::KeyChord{});
+        CHECK(info->category.SourcePattern() == "Material Editor");
+    }
+
+    CHECK(set->Find(editor::MaterialEditorHomeCommand)->label.SourcePattern() == "Home");
+    CHECK(set->Find(editor::MaterialEditorHomeCommand)->description.SourcePattern() ==
+          "Goes home on the canvas.");
+    CHECK(set->Commands().Size() == 3);
+
+    Array<MenuOutlineItem> outline(allocator);
+    REQUIRE(menus.Outline(editor::MaterialEditorToolBarName, outline));
+    REQUIRE(outline.Size() == 5);
+    CHECK(outline[0].kind == MenuOutlineKind::Section);
+    CHECK(outline[0].name == editor::MaterialEditorToolsSection);
+    CHECK(outline[1].name == "Home");
+    CHECK(outline[1].entry == MenuEntryKind::Command);
+    CHECK(outline[2].kind == MenuOutlineKind::Section);
+    CHECK(outline[2].name == editor::MaterialEditorGraphSection);
+    CHECK(outline[3].name == "AutoArrange");
+    CHECK(outline[3].entry == MenuEntryKind::Command);
+    CHECK(outline[4].name == "Wires");
+    CHECK(outline[4].entry == MenuEntryKind::SubMenu);
+    CHECK(outline[4].subMenu == editor::MaterialEditorWiresMenuName);
+
+    Array<MenuOutlineItem> wires(allocator);
+    REQUIRE(menus.Outline(editor::MaterialEditorWiresMenuName, wires));
+    REQUIRE(wires.Size() == 3);
+    CHECK(wires[0].name == editor::MaterialEditorWireShapeSection);
+    CHECK(wires[1].name == "CurveWires");
+    CHECK(wires[2].name == "LineWires");
+
+    registration.Release();
+    CHECK(commands.FindSet(editor::MaterialEditorCommandSetName) == nullptr);
+    Array<MenuOutlineItem> released(allocator);
+    REQUIRE(menus.Outline(editor::MaterialEditorToolBarName, released));
+    CHECK(released.IsEmpty());
+    CHECK(!menus.IsRegistered(editor::MaterialEditorWiresMenuName));
+
+    // 다시 올리면 같은 정의로 다시 등록한다(모듈 재시작).
+    REQUIRE(registration.Register(
+        {.extensions = extensions, .kinds = kinds, .commands = commands, .menus = menus}, {}));
+    CHECK(commands.FindSet(editor::MaterialEditorCommandSetName) == set);
+    CHECK(set->Commands().Size() == 3);
+    registration.Release();
+}
+
+// 등록 실패 되감기(ME1c2 세부 2): 셸 표에 Material 종류가 남아 있어 종류 등록이 AlreadyExists면
+// 먼저 올린 명령 셋 등록·툴바 항목을 놓고 셋의 부모(GraphEditor)를 끊는다. 그 종류가 빠지면 다시
+// 올릴 수 있다.
+TEST(MaterialEditor_RegisterRollsBackOnKindClash) {
+    SystemAllocator allocator;
+    ShellExtensions extensions(allocator);
+    AssetKindRegistry kinds(allocator, nullptr);
+    EditorCommands commands(allocator);
+    MenuRegistry menus(allocator);
+    ui::CommandSet graphEditor(allocator);
+    REQUIRE(editor::DefineGraphEditorCommands(graphEditor));
+    auto graphToken = commands.RegisterSet(editor::GraphEditorCommandSetName, graphEditor);
+    REQUIRE(graphToken);
+    const TypeId material = ObjectTypeIdOf<Material>();
+    const MaterialEditorRegistration::Shell shell{
+        .extensions = extensions, .kinds = kinds, .commands = commands, .menus = menus};
+
+    // 셋을 한 번 올려 그 셋을 잡는다(다시 올리면 같은 셋이다).
+    MaterialEditorRegistration registration(allocator);
+    REQUIRE(registration.Register(shell, {}));
+    const ui::CommandSet* set = commands.FindSet(editor::MaterialEditorCommandSetName);
+    REQUIRE(set != nullptr);
+    registration.Release();
+
+    auto clash = kinds.Register({.type = material, .displayName = Text(Invariant("Material"))});
+    REQUIRE(clash);
+    CHECK(registration.Register(shell, {}).Error() == ErrorCode::AlreadyExists);
+    CHECK(!registration.IsRegistered());
+    CHECK(commands.FindSet(editor::MaterialEditorCommandSetName) == nullptr);
+    CHECK(set->Parent() == nullptr);
+    CHECK(!menus.IsRegistered(editor::MaterialEditorWiresMenuName));
+    CHECK(extensions.AssetEditorName(material).IsEmpty());
+
+    clash.Value().Reset();
+    REQUIRE(registration.Register(shell, {}));
+    CHECK(commands.FindSet(editor::MaterialEditorCommandSetName) == set);
+    CHECK(set->Parent() == &graphEditor);
+    registration.Release();
+    CHECK(set->Parent() == nullptr);
 }
 
 } // namespace material_editor_registration_tests_file

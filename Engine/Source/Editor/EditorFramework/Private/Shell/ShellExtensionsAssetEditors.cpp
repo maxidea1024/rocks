@@ -102,6 +102,17 @@ bool ShellExtensions::AssetEditorWindowSize(TypeId type, uint32& width,
     return true;
 }
 
+bool ShellExtensions::RunAssetEditorSelfCheck(TypeId type, ui::Element& content,
+                                              const PanelSelfCheckContext& context) const noexcept {
+    const EditorEntry* entry = FindEditor(type);
+    if (entry == nullptr) {
+        Log::Error(LogEditorFramework, "No asset editor is registered for the self check");
+        return false;
+    }
+
+    return !entry->desc.selfCheck.IsBound() || entry->desc.selfCheck.Execute(content, context);
+}
+
 Result<AssetEditorContent> ShellExtensions::MakeAssetEditor(TypeId type,
                                                             const AssetEditorArgs& args) noexcept {
     const EditorEntry* entry = FindEditor(type);
